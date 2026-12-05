@@ -1,31 +1,31 @@
-# TTL tương đối và mốc thời gian tuyệt đối
+# Relative TTL and Absolute Expiration Timestamps
 
-## 1. Cùng là “hết hạn”, nhưng có hai ý định khác nhau
+## 1. Both Mean "Expire," Yet They Express Two Different Intents
 
-Trong **Spring Data Couchbase**, document có thể mang metadata về thời điểm hết hạn (expiry). Khi hết thời hạn, Couchbase coi document là không còn hiệu lực để đọc như dữ liệu đang tồn tại. Tuy nhiên, câu “giữ document trong 30 phút” và câu “giữ document đến 17:00 ngày 1 tháng 1” không diễn đạt cùng một chính sách.
+In **Spring Data Couchbase**, a document can carry metadata specifying its expiration time (expiry). Once the deadline passes, Couchbase treats the document as no longer valid to be read as existing data. However, saying "keep the document for 30 minutes" and saying "keep the document until 17:00 on January 1" do not express the same policy.
 
-- **TTL tương đối (relative TTL)**: sống thêm một khoảng thời gian sau khi một thao tác gán expiry diễn ra.
-- **Mốc thời gian tuyệt đối (absolute expiry)**: hết hiệu lực tại một thời điểm cố định trên trục thời gian.
+- **Relative TTL (Time To Live)**: lives for an additional duration after an expiry-assigning operation executes.
+- **Absolute expiration timestamp (absolute expiry)**: becomes invalid at a fixed point on the timeline.
 
-Phân biệt này quan trọng khi ứng dụng có retry, nhiều lần lưu lại entity, tác vụ nền, lịch khuyến mãi, mã OTP hoặc giỏ hàng cần gia hạn. Nếu một thao tác lặp lại relative TTL, nó có thể **đẩy hạn sử dụng ra xa**; nếu thao tác lặp lại cùng một absolute deadline, hạn cuối vẫn cố định.
+This distinction matters when an application has retries, multiple entity saves, background jobs, promotional schedules, OTP codes, or renewable carts. If an operation repeats a relative TTL, it can **push the deadline farther into the future**; if an operation reuses the same absolute deadline, the final cutoff remains fixed.
 
-Bài học thuộc chương **Thời gian hết hạn** của module **SPRING_DATA_COUCHBASE**. Module hướng đến xây dựng tầng truy cập bằng document mapping, `CouchbaseRepository`, `CouchbaseTemplate` và SQL++; học cách bố trí bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive để bảo đảm hiệu năng, nhất quán, vận hành.
+This lesson belongs to the **Expiration** chapter of the **SPRING_DATA_COUCHBASE** module. The module focuses on building the data access layer with document mapping, `CouchbaseRepository`, `CouchbaseTemplate`, and SQL++; and covers bucket/scope/collection layout, indexes, TTL, CAS, transactions, and reactive APIs to ensure performance, consistency, and operability.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích bằng timeline sự khác nhau giữa relative TTL và absolute expiry.
-2. Sử dụng `java.time.Duration` và `java.time.Instant` đúng ngữ nghĩa trong Couchbase Java SDK.
-3. Chuyển deadline theo múi giờ nghiệp vụ thành mốc UTC rõ ràng.
-4. Tránh lỗi đơn vị số giây, quy tắc 30 ngày ở API thấp và timestamp Unix.
-5. Quyết định lúc nào **gia hạn**, **bảo toàn** hoặc **không đặt TTL** khi cập nhật.
-6. Thiết kế expiry an toàn khi retry, CAS, giao dịch, repository và reactive.
-7. Kiểm chứng expiry hiệu lực khi có `maxTTL`, thay đổi đồng hồ hoặc race condition.
+1. Explain via a timeline the difference between relative TTL and absolute expiry.
+2. Use `java.time.Duration` and `java.time.Instant` with the right semantics in the Couchbase Java SDK.
+3. Convert deadlines in a business timezone into unambiguous UTC timestamps.
+4. Avoid pitfalls with second units, the 30-day rule in low-level APIs, and Unix timestamps.
+5. Decide when to **extend**, **preserve**, or **omit TTL** on updates.
+6. Design safe expiry across retries, CAS, transactions, repositories, and reactive flows.
+7. Verify effective expiry in the presence of `maxTTL`, clock drift, or race conditions.
 
-Các ví dụ viết theo phong cách **Spring Boot 3.x, Spring Data Couchbase 5.x, Couchbase Java SDK 3.x**. Cách diễn giải raw numeric expiry, API mapping và chính sách maxTTL thay đổi theo version; nên xác nhận bằng đúng artifact/server đang triển khai.
+The examples follow the **Spring Boot 3.x, Spring Data Couchbase 5.x, Couchbase Java SDK 3.x** style. Interpretation of raw numeric expiry, mapping APIs, and `maxTTL` policies varies by version; verify them against your exact deployed artifacts/server.
 
-## 2. Mô hình thời gian của một document
+## 2. Time Model of a Document
 
-Ví dụ một keyspace:
+An example keyspace:
 
 ~~~text
 Bucket: commerce
@@ -37,7 +37,7 @@ Bucket: commerce
     └── Collection: reservations
 ~~~
 
-Một document gồm key, content và metadata, trong đó có expiry:
+A document consists of a key, content, and metadata, which includes expiry:
 
 ~~~text
 Document key: cart::u-42
@@ -46,101 +46,101 @@ Content:
 
 Metadata:
   CAS: ...
-  expiry: một mốc thời gian hoặc không có expiry
+  expiry: a point in time or no expiry
 ~~~
 
-**Điểm mấu chốt:** Couchbase lưu và thực thi **trạng thái hết hạn hiệu lực của document**; relative TTL là cách caller **yêu cầu tạo ra** một thời điểm hết hạn khi thao tác được thực hiện. Khi đã áp dụng, “thêm 30 phút” dẫn tới một deadline cụ thể.
+**Key takeaway:** Couchbase stores and enforces the **effective expiration state of the document**; a relative TTL is simply how a caller **requests generating** an expiration point at the moment the operation executes. Once applied, "add 30 minutes" resolves to a specific deadline.
 
 ~~~mermaid
 flowchart LR
-    A["Yêu cầu mutation"] --> B{"Kiểu expiry?"}
-    B -- "Duration 30 phút" --> C["Tính hạn từ thời điểm áp dụng"]
-    B -- "Instant cố định" --> D["Giữ mốc tuyệt đối"]
-    C --> E["Server xác định expiry hiệu lực"]
+    A["Mutation request"] --> B{"Expiry type?"}
+    B -- "30-minute Duration" --> C["Compute deadline from application time"]
+    B -- "Fixed Instant" --> D["Keep absolute timestamp"]
+    C --> E["Server determines effective expiry"]
     D --> E
     F["Bucket/collection maxTTL"] --> E
-    E --> G["Document hết hạn theo metadata"]
+    E --> G["Document expires per metadata"]
 ~~~
 
-Không nhầm expiry với `kvTimeout`, `queryTimeout` hay transaction timeout: ba giới hạn kia điều khiển **thời gian chờ công việc**, không trực tiếp quy định document sống bao lâu.
+Do not confuse expiry with `kvTimeout`, `queryTimeout`, or transaction timeout: those three limits control **how long to wait for work**, not directly how long a document lives.
 
-## 3. TTL tương đối là gì?
+## 3. What Is Relative TTL?
 
-TTL tương đối có dạng “tính từ lúc gán expiry, sống thêm N đơn vị thời gian”. Java biểu diễn nó bằng `Duration`.
+Relative TTL takes the form "starting from when expiry is assigned, live for N more time units." Java represents it with `Duration`.
 
-Ví dụ: lúc 10:00 ứng dụng tạo giỏ hàng với TTL 30 phút.
+For example, at 10:00 the application creates a cart with a 30-minute TTL.
 
 ~~~text
-10:00   Ghi cart::u-42 với TTL 30 phút
-10:15   Cart chưa hết hạn
-10:29   Cart chưa hết hạn
-10:30   Mốc expiry dự kiến
-10:31   Cart được coi là hết hiệu lực
+10:00   Write cart::u-42 with 30-minute TTL
+10:15   Cart has not expired
+10:29   Cart has not expired
+10:30   Expected expiry timestamp
+10:31   Cart is considered invalid
 ~~~
 
-Nếu lúc 10:20 ứng dụng **chủ động đặt lại TTL 30 phút** khi người dùng cập nhật giỏ, hạn có thể dịch đến 10:50:
+If at 10:20 the application **intentionally resets a 30-minute TTL** when the user updates the cart, the deadline shifts to 10:50:
 
 ~~~text
 10:00 ─────── 10:20 ───────────────────── 10:50
   │             │                           │
-  │             └─ Áp lại TTL 30 phút ─────┘
-  └─ Hạn cũ ban đầu: 10:30
+  │             └─ Reapply 30-minute TTL ──┘
+  └─ Original deadline: 10:30
 ~~~
 
-Vậy relative TTL thường phù hợp với:
+Thus, relative TTL typically suits:
 
-- Giỏ hàng tạm còn hoạt động.
-- Bộ nhớ đệm có thời hạn sau lần ghi.
-- Phiên làm việc có **idle timeout** nếu chính sách cho gia hạn.
-- Dữ liệu trung gian chỉ cần một khoảng thời gian tồn tại kể từ lần tạo/sửa.
+- Active temporary shopping carts.
+- Caches with a lifetime from write time.
+- Sessions with an **idle timeout** when policy permits renewal.
+- Intermediate data that only needs to persist for a span after creation/modification.
 
-### 3.1. Khi nào nên dùng relative TTL?
+### 3.1. When Should Relative TTL Be Used?
 
-Chọn relative TTL khi nghiệp vụ thật sự được định nghĩa theo **khoảng cách so với sự kiện**: “30 phút sau lần cập nhật giỏ gần nhất” hoặc “2 giờ sau khi cache entry được tạo”.
+Choose relative TTL when the business rule is truly defined as a **distance from an event**: "30 minutes after the last cart update" or "2 hours after the cache entry was created."
 
-Đừng tự động gia hạn sau **mọi** lần đọc. “30 phút sau lần sửa gần nhất” khác “30 phút sau lần xem gần nhất”. Lời gọi `get(id)` bình thường không phải `touch`; nếu service tự động gọi `touch` sau đọc, bạn đã thay đổi chính sách nghiệp vụ.
+Do not automatically extend after **every** read. "30 minutes after the last edit" differs from "30 minutes after the last view." A normal `get(id)` call is not a `touch`; if a service automatically calls `touch` after reads, you have changed the business policy.
 
-## 4. Mốc thời gian tuyệt đối là gì?
+## 4. What Is an Absolute Expiration Timestamp?
 
-Absolute expiry diễn đạt “document hết hạn **vào đúng một thời điểm xác định**”, bất kể lúc ứng dụng tạo hoặc sửa content.
+Absolute expiry expresses "the document expires **at an exact specified point in time**," regardless of when the application creates or modifies content.
 
-Ví dụ chiến dịch phải kết thúc vào `2027-01-01T00:00:00Z`:
+For example, a campaign must end at `2027-01-01T00:00:00Z`:
 
 ~~~text
-2026-12-20   Tạo campaign
-2026-12-29   Sửa mô tả
-2026-12-31   Sửa tên chiến dịch
+2026-12-20   Create campaign
+2026-12-29   Edit description
+2026-12-31   Edit campaign name
 2027-01-01
-00:00 UTC     Deadline không đổi
+00:00 UTC     Deadline unchanged
 ~~~
 
-Cách biểu diễn phù hợp trong Java là `Instant`. Mỗi lần cập nhật cần truyền **cùng deadline** hoặc bảo toàn expiry metadata đã đặt.
+The appropriate Java representation is `Instant`. Each update must pass **the same deadline** or preserve the already-set expiry metadata.
 
-Absolute expiry thích hợp với:
+Absolute expiry suits:
 
-- Mã OTP hết hạn đúng 5 phút sau khi phát hành, không được gia hạn khi kiểm tra sai.
-- Giấy giữ chỗ hết hiệu lực tại giờ đã xác nhận với người dùng.
-- Chiến dịch có ngày giờ kết thúc công bố trước.
-- Session có **absolute maximum lifetime**.
-- Một tài liệu có thời điểm kết thúc theo hợp đồng hoặc lịch.
+- OTP codes expiring exactly 5 minutes after issuance, not extended on invalid attempts.
+- Reservations expiring at a time already confirmed to the user.
+- Campaigns with a pre-announced end date and time.
+- Sessions with an **absolute maximum lifetime**.
+- Documents with a contractual or calendar-based termination time.
 
-### 4.1. Bảng so sánh
+### 4.1. Comparison Table
 
-| Câu hỏi | TTL tương đối | Absolute expiry |
+| Question | Relative TTL | Absolute Expiry |
 | --- | --- | --- |
-| Kiểu Java rõ nghĩa | `Duration` | `Instant` |
-| Dữ liệu đầu vào | 30 phút | `2027-01-01T00:00:00Z` |
-| Mốc tham chiếu | Thời điểm áp TTL | Deadline đã xác định |
-| Khi retry vào thời điểm sau | Có thể đẩy deadline ra xa | Giữ nguyên deadline nếu dùng lại cùng `Instant` |
-| Khi sửa nội dung | Quyết định có làm mới TTL hay không | Thường giữ cùng deadline |
-| Nhu cầu timezone | Không cần cho một khoảng thời gian thuần | Cần nếu deadline xuất phát từ lịch địa phương |
-| Rủi ro | Sliding TTL ngoài ý muốn | Clock/timezone sai, deadline quá khứ |
+| Clear Java type | `Duration` | `Instant` |
+| Input data | 30 minutes | `2027-01-01T00:00:00Z` |
+| Reference point | Time when TTL is applied | Predefined deadline |
+| On later retry | May push deadline farther | Preserves deadline if reusing same `Instant` |
+| On content edit | Must decide whether to refresh TTL | Usually keeps the same deadline |
+| Timezone need | Not needed for a pure duration | Needed if deadline comes from a local calendar |
+| Risk | Unintended sliding TTL | Wrong clock/timezone, deadline in the past |
 
-**Không có lựa chọn tốt hơn tuyệt đối cho mọi loại document.** Lựa chọn phải đi từ quy tắc nghiệp vụ, không phải API nào viết ít code hơn.
+**Neither choice is universally better for all document types.** The choice must come from business rules, not which API takes fewer lines of code.
 
-## 5. Dùng `Duration` trong Couchbase Java SDK
+## 5. Using `Duration` in the Couchbase Java SDK
 
-Ví dụ tạo cart ở `commerce.checkout.carts`:
+Example creating a cart in `commerce.checkout.carts`:
 
 ~~~java
 import java.time.Duration;
@@ -148,7 +148,7 @@ import com.couchbase.client.java.Collection;
 import com.couchbase.client.java.json.JsonObject;
 import com.couchbase.client.java.kv.UpsertOptions;
 
-// carts là Collection handle đã trỏ đúng commerce.checkout.carts.
+// carts is a Collection handle pointing to commerce.checkout.carts.
 JsonObject content = JsonObject.create()
         .put("userId", "u-42")
         .put("itemCount", 2);
@@ -161,11 +161,11 @@ carts.upsert(
 );
 ~~~
 
-Khi thao tác thành công, yêu cầu expiry tương đối đã được gửi tới server. Thời hạn thực tế có thể chịu giới hạn `maxTTL` ở bucket/collection. Ví dụ không tự tạo tài nguyên Couchbase; keyspace và quyền truy cập phải có từ trước.
+When the operation succeeds, the relative expiry request has been sent to the server. The actual lifetime may be bounded by bucket/collection `maxTTL`. This example does not create Couchbase resources automatically; the keyspace and access permissions must already exist.
 
-### 5.1. API khác có thể đặt relative TTL
+### 5.1. Other APIs That Can Set Relative TTL
 
-Ví dụ tạo mã xác minh chỉ khi key chưa tồn tại:
+Example creating a verification code only if the key does not already exist:
 
 ~~~java
 import java.time.Duration;
@@ -180,17 +180,17 @@ verificationCodes.insert(
 );
 ~~~
 
-`insert` và `upsert` có semantics khác nhau: `insert` từ chối key đã tồn tại, còn `upsert` có thể thay content. Với mã dùng một lần, chọn key/chiến lược tạo mới theo yêu cầu idempotency và chống cấp mã trùng; **TTL không thay thế rate limit, kiểm tra mã đã dùng hoặc bảo vệ secret**.
+`insert` and `upsert` have different semantics: `insert` rejects an existing key, whereas `upsert` can replace content. For one-time codes, choose keys and regeneration strategies according to idempotency and duplicate-issuance prevention requirements; **TTL does not replace rate limiting, used-code checks, or secret protection**.
 
-### 5.2. `Duration.ofDays(1)` không đồng nghĩa “hết cuối ngày”
+### 5.2. `Duration.ofDays(1)` Does Not Mean "End of Day"
 
-`Duration.ofDays(1)` là 24 giờ. Nếu người dùng tạo order lúc 18:00 hôm nay, áp TTL 24 giờ sẽ hết lúc 18:00 ngày mai, **không phải** 00:00 ngày mai.
+`Duration.ofDays(1)` is 24 hours. If a user creates an order at 18:00 today, applying a 24-hour TTL expires it at 18:00 tomorrow, **not** 00:00 tomorrow.
 
-Đối với “hết ngày” hay “đầu kỳ mới”, phải tính bằng ngày lịch và múi giờ, rồi chuyển sang `Instant`.
+For "end of day" or "start of next period," compute using a calendar date and timezone, then convert to `Instant`.
 
-## 6. Dùng `Instant` cho deadline cố định
+## 6. Using `Instant` for a Fixed Deadline
 
-Ví dụ campaign sẽ hết hạn lúc 00:00 UTC ngày 1 tháng 1 năm 2027:
+Example of a campaign expiring at 00:00 UTC on January 1, 2027:
 
 ~~~java
 import java.time.Instant;
@@ -208,11 +208,11 @@ campaigns.upsert(
 );
 ~~~
 
-Ưu điểm: nếu ứng dụng cần cập nhật nội dung ngày 29/12, deadline đã lưu vẫn có thể được truyền lại **y nguyên**. Không cần “tính số phút còn lại” rồi cộng vào mỗi lần retry, vốn dễ bị dịch hạn theo thời gian chờ.
+Advantage: if the application needs to update content on December 29, the stored deadline can be passed back **unchanged**. There is no need to "calculate remaining minutes" and add them on each retry, which easily drifts with wait time.
 
-### 6.1. Tính deadline từ thời điểm phát hành
+### 6.1. Computing the Deadline from Issuance Time
 
-Ví dụ OTP hết hạn đúng 5 phút kể từ khi **phát hành**, không phải từ lần ghi lại sau cùng:
+Example of an OTP expiring exactly 5 minutes from **issuance**, not from the last rewrite:
 
 ~~~java
 import java.time.Clock;
@@ -225,23 +225,23 @@ Instant issuedAt = Instant.now(clock);
 Instant expiresAt = issuedAt.plus(Duration.ofMinutes(5));
 ~~~
 
-Lưu `expiresAt` như dữ liệu nghiệp vụ nếu cần đối soát, đồng thời dùng **chính `expiresAt` đó** khi đặt metadata expiry.
+Store `expiresAt` as business data if needed for reconciliation, and use **that exact `expiresAt`** when setting expiry metadata.
 
-Nếu retry hoặc cập nhật số lần thử thất bại, dùng lại biến/mốc deadline đã lưu; **không gọi `Instant.now().plus(5m)` lần nữa** để tính hạn mới.
+When retrying or updating failed attempt counts, reuse the stored deadline variable/timestamp; **do not call `Instant.now().plus(5m)` again** to compute a new deadline.
 
-### 6.2. Điều kiện trước khi ghi
+### 6.2. Pre-Write Conditions
 
-Một `Instant` thuộc quá khứ hoặc quá gần hiện tại có thể khiến document hết hiệu lực ngay hoặc chỉ tồn tại rất ngắn. Khi cấp mã/phiên, service nên xác nhận:
+An `Instant` in the past or too close to now can cause the document to become invalid immediately or live only briefly. When issuing a code or session, the service should verify:
 
-- Deadline chưa qua.
-- Khoảng thời gian hợp lệ theo chính sách sản phẩm.
-- Đồng hồ ứng dụng được đồng bộ đáng tin cậy.
-- Mốc deadline không bị dịch chuyển bởi retry.
-- Server `maxTTL` không rút ngắn thời hạn ngoài mong đợi.
+- The deadline has not already passed.
+- The duration is valid per product policy.
+- Application clocks are reliably synchronized.
+- The deadline is not shifted by retries.
+- Server `maxTTL` does not shorten the lifetime unexpectedly.
 
-## 7. Múi giờ địa phương và thời điểm UTC
+## 7. Local Timezones and UTC Timestamps
 
-Ví dụ sản phẩm áp dụng tại Việt Nam có khuyến mãi kết thúc lúc **đầu ngày 1/1/2027 theo giờ Việt Nam**. Phải chuyển ngày lịch với `ZoneId`:
+For example, a product offered in Vietnam has a promotion ending at the **start of January 1, 2027 in Vietnam time**. You must convert the calendar date using `ZoneId`:
 
 ~~~java
 import java.time.Instant;
@@ -255,19 +255,19 @@ Instant endExclusive = LocalDate.of(2027, 1, 1)
         .toInstant();
 ~~~
 
-Mốc tính được là **2026-12-31T17:00:00Z**, khác `2027-01-01T00:00:00Z`.
+The resulting timestamp is **2026-12-31T17:00:00Z**, different from `2027-01-01T00:00:00Z`.
 
-| Yêu cầu | Mốc UTC tương ứng |
+| Requirement | Corresponding UTC Timestamp |
 | --- | --- |
-| 00:00 ngày 1/1/2027 ở Việt Nam (UTC+7) | 17:00 ngày 31/12/2026 UTC |
-| 00:00 ngày 1/1/2027 UTC | 07:00 ngày 1/1/2027 ở Việt Nam |
-| Sống thêm 24 giờ từ lúc ghi | Phụ thuộc thời điểm ghi; không gắn ngày lịch |
+| 00:00 on Jan 1, 2027 in Vietnam (UTC+7) | 17:00 on Dec 31, 2026 UTC |
+| 00:00 on Jan 1, 2027 UTC | 07:00 on Jan 1, 2027 in Vietnam |
+| Live 24 hours from write time | Depends on write time; not tied to a calendar date |
 
-Với vùng có DST, việc “đầu ngày mai” càng không nên suy bằng cách thêm đúng 24 giờ. Dùng `LocalDate`, `ZoneId` và `Instant` là cách biểu diễn rõ hợp đồng.
+In regions with DST, "start of tomorrow" especially must not be guessed by adding exactly 24 hours. Using `LocalDate`, `ZoneId`, and `Instant` states the contract clearly.
 
-### 7.1. Lưu deadline trong JSON và metadata
+### 7.1. Storing the Deadline in JSON and Metadata
 
-Một document có thể lưu:
+A document might store:
 
 ~~~json
 {
@@ -277,131 +277,131 @@ Một document có thể lưu:
 }
 ~~~
 
-Nhưng field JSON `endsAt` **không tự trở thành** metadata expiration. Phải có code đặt `UpsertOptions.expiry(instant)`, mapping hỗ trợ hoặc thao tác server tương ứng.
+However, the JSON field `endsAt` **does not automatically become** expiration metadata. Code must set `UpsertOptions.expiry(instant)`, use a supported mapping mechanism, or execute the corresponding server operation.
 
-Nếu giữ cả field JSON và expiry metadata, hãy thống nhất nguồn sự thật, cách cập nhật và các điều kiện retry. Field JSON hữu ích cho truy vấn/hiển thị, nhưng metadata server quyết định việc document hết hạn.
+If both a JSON field and expiry metadata are kept, align the source of truth, update strategy, and retry conditions. The JSON field helps with querying/display, while server metadata determines document expiration.
 
-## 8. Vì sao một số API nhắc đến ngưỡng 30 ngày?
+## 8. Why Do Some APIs Mention a 30-Day Threshold?
 
-Khi dùng **giá trị expiry số nguyên thô** trong một số giao thức/API Couchbase, quy tắc lịch sử thường được mô tả như sau:
+When using **raw integer expiry values** in certain Couchbase protocols/APIs, the historical rule is commonly described as:
 
-- Giá trị dương ngắn (tới khoảng 30 ngày tính bằng giây) có thể được diễn giải là số giây **tương đối**.
-- Giá trị dương lớn hơn ngưỡng có thể được diễn giải là **Unix timestamp tuyệt đối**.
-- Giá trị 0 thường mang nghĩa **không đặt expiry ở cấp document**, nhưng phải xét `maxTTL`.
+- Short positive values (up to about 30 days in seconds) may be interpreted as **relative** seconds.
+- Positive values above the threshold may be interpreted as an **absolute Unix timestamp**.
+- A value of 0 typically means **no document-level expiry**, subject to `maxTTL`.
 
-Ngưỡng thường được nhắc tới là **30 × 24 × 60 × 60 = 2.592.000 giây**. Đây là **cảnh báo về biểu diễn số thấp tầng/legacy**, không phải lời khuyên tự viết logic phân nhánh ở ứng dụng Java hiện đại.
+The commonly cited threshold is **30 × 24 × 60 × 60 = 2,592,000 seconds**. This is a **warning about low-level/legacy numeric representations**, not advice to write manual branching logic in a modern Java application.
 
-### 8.1. Sai lầm khi chuyển thủ công số giây
+### 8.1. Mistake When Converting Seconds Manually
 
 ~~~java
-// Tránh tự truyền một số giây mơ hồ cho API raw.
+// Avoid manually passing an ambiguous number of seconds to a raw API.
 long fortyFiveDaysInSeconds = Duration.ofDays(45).getSeconds();
 ~~~
 
-Một API thô có thể diễn giải con số lớn như timestamp gần epoch 1970 thay vì “45 ngày tính từ bây giờ”. Hậu quả có thể là document hết hạn ngay hoặc sai lệch nghiêm trọng.
+A raw API may interpret the large number as a timestamp near the 1970 epoch instead of "45 days from now." The consequence can be immediate expiration or severe skew.
 
-**Cách phòng tránh:** dùng overload biểu đạt ngữ nghĩa như `expiry(Duration.ofDays(45))` hoặc `expiry(Instant)` do Couchbase Java SDK phiên bản đang dùng hỗ trợ. Khi giao tiếp qua REST/SQL++ hoặc API khác, xác nhận hợp đồng expiry và các thay đổi ở **server/SDK version thực tế**.
+**How to prevent it:** use semantic overloads such as `expiry(Duration.ofDays(45))` or `expiry(Instant)` supported by your Couchbase Java SDK version. When communicating over REST/SQL++ or another API, confirm the expiry contract and any changes in your **actual server/SDK version**.
 
-### 8.2. Không dùng timestamp theo mili giây thay cho giây
+### 8.2. Do Not Use Millisecond Timestamps Instead of Seconds
 
-Unix timestamp có thể ở hai độ phân giải phổ biến:
+Unix timestamps come in two common resolutions:
 
-- `Instant.getEpochSecond()`: giây từ Unix epoch.
-- `Instant.toEpochMilli()`: mili giây từ Unix epoch.
+- `Instant.getEpochSecond()`: seconds since the Unix epoch.
+- `Instant.toEpochMilli()`: milliseconds since the Unix epoch.
 
-Chúng không thể thay thế nhau bằng cùng một numeric parameter. Nếu API thô yêu cầu giây mà bạn truyền mili giây, thời điểm sẽ sai rất xa. Ưu tiên `Instant` để không phải tự quyết định đơn vị.
+They are not interchangeable in the same numeric parameter. If a raw API expects seconds and you pass milliseconds, the timestamp will be wildly off. Prefer `Instant` so you do not have to manage units manually.
 
-## 9. Khi nào document không có expiry?
+## 9. When Does a Document Have No Expiry?
 
-Một document sản phẩm có thể được thiết kế **không tự hết hạn**. Ở mức Couchbase, expiry bằng 0 thường được dùng để biểu đạt không có thời hạn ở cấp document.
+A product document may be designed **not to auto-expire**. At the Couchbase level, an expiry of 0 is typically used to indicate no document-level lifetime.
 
-Tuy nhiên, **không TTL** không đồng nghĩa **bất tử**:
+However, **no TTL** does not mean **immortal**:
 
-1. Document có thể bị xóa bằng `remove` hoặc nghiệp vụ.
-2. Bucket, scope hoặc collection có thể bị xóa.
-3. Server có thể có chính sách maximum TTL ở cấp bucket/collection.
-4. Dữ liệu có thể bị ảnh hưởng bởi các quy trình backup/restore và vận hành khác.
-5. Expiry không tự bảo đảm xóa vật lý khỏi mọi bản sao ở một thời điểm.
+1. The document can be deleted via `remove` or business workflows.
+2. The bucket, scope, or collection can be deleted.
+3. The server may have a maximum TTL policy at the bucket/collection level.
+4. Data can be affected by backup/restore and other operational procedures.
+5. Expiry does not guarantee physical erasure from all replicas at a given instant.
 
-Nếu `products` cần lưu dài hạn nhưng collection bị ép `maxTTL` một ngày, việc bỏ thuộc tính `expiry` trong Java **không đủ** để đảm bảo retention.
+If `products` must be retained long-term while the collection enforces a one-day `maxTTL`, omitting the `expiry` attribute in Java is **not enough** to guarantee retention.
 
-### 9.1. “Không chỉ định expiry” khác “preserve expiry”
+### 9.1. "Omitting Expiry" Differs from "Preserve Expiry"
 
-Một mutation không truyền expiry **không được mặc nhiên hiểu là giữ hạn cũ**. Một số thao tác thay thế/upsert có thể reset metadata expiry hoặc chịu maxTTL server, trong khi option **preserve expiry** yêu cầu giữ đúng hạn đang có.
+A mutation that omits expiry **must not be assumed to preserve the old deadline**. Some replace/upsert operations may reset expiry metadata or fall back to server `maxTTL`, whereas the **preserve expiry** option explicitly requests keeping the existing deadline.
 
-Bảng phân biệt:
+Distinction table:
 
-| Ý định | Diễn đạt |
+| Intent | Expression |
 | --- | --- |
-| Không có hạn ở cấp document | Expiry bằng 0 khi policy/server cho phép |
-| Sống thêm N phút | `Duration` tương đối |
-| Hết tại giờ cố định | `Instant` tuyệt đối |
-| Giữ hạn cũ khi cập nhật content | `preserveExpiry(true)` khi API hỗ trợ |
-| Làm mới hạn vì có hoạt động hợp lệ | `touch` hoặc mutation đặt expiry mới |
+| No document-level deadline | Expiry = 0 when server/policy allows |
+| Live N more minutes | Relative `Duration` |
+| Expire at a fixed time | Absolute `Instant` |
+| Keep old deadline on content edit | `preserveExpiry(true)` when supported by API |
+| Refresh deadline due to valid activity | `touch` or mutation setting a new expiry |
 
-Không gom cả năm ý định thành “đặt TTL”.
+Do not lump all five intents under "set TTL."
 
-## 10. Chính sách `maxTTL` có thể thay đổi hạn thực tế
+## 10. `maxTTL` Policy Can Alter the Effective Deadline
 
-Couchbase Server có thể cấu hình maximum TTL trên bucket hoặc collection tùy phiên bản. Khi ghi document, expiry hiệu lực chịu tác động của **request + policy server**.
+Couchbase Server can configure a maximum TTL on a bucket or collection depending on version. When writing a document, the effective expiry reflects **request + server policy**.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng yêu cầu expiry"] --> C["Couchbase Server"]
+    A["Application requests expiry"] --> C["Couchbase Server"]
     B["Bucket/Collection maxTTL"] --> C
-    C --> D["Expiry metadata hiệu lực"]
-    D --> E["Thao tác KV / SQL++ nhìn nhận document"]
+    C --> D["Effective expiry metadata"]
+    D --> E["KV / SQL++ operations observe document"]
 ~~~
 
-Ví dụ:
+Examples:
 
-| Expiry ứng dụng muốn | maxTTL server | Cần kiểm tra |
+| Desired Application Expiry | Server `maxTTL` | What to Verify |
 | --- | --- | --- |
-| Cart 30 phút | Không có giới hạn ngắn hơn | Khoảng 30 phút nếu request áp đúng |
-| Cart 30 phút | Collection maxTTL 10 phút | Có thể hết sau 10 phút |
-| Campaign hết cuối tháng | Collection maxTTL 1 tuần | Có thể hết trước deadline sự kiện |
-| Product không TTL | Bucket ép maxTTL 1 ngày | Không bảo đảm sống dài hạn |
-| OTP 5 phút | maxTTL 1 giờ | TTL 5 phút vẫn có thể hợp lệ |
+| Cart 30 minutes | No shorter limit | ~30 minutes if request applies it properly |
+| Cart 30 minutes | Collection `maxTTL` 10 minutes | May expire after 10 minutes |
+| Campaign ends month-end | Collection `maxTTL` 1 week | May expire before the event deadline |
+| Product no TTL | Bucket enforces `maxTTL` 1 day | Long-term persistence not guaranteed |
+| OTP 5 minutes | `maxTTL` 1 hour | 5-minute TTL can still hold |
 
-Quy tắc chi tiết về áp dụng, kế thừa hoặc ưu tiên giữa maxTTL bucket/collection cần được xác nhận theo **server version và cấu hình keyspace thực**. `@Document` không thể vượt qua một ràng buộc server.
+Exact rules on application, inheritance, or precedence between bucket and collection `maxTTL` must be confirmed against your **actual server version and keyspace configuration**. `@Document` cannot override a server constraint.
 
-### 10.1. Đặt tài liệu vào collection hợp lý
+### 10.1. Place Documents in Appropriate Collections
 
-Thiết kế thường tốt hơn khi tách collection theo chính sách expiry:
+It is usually better design to separate collections by expiry policy:
 
 ~~~text
-commerce.catalog.products        → không ép TTL ngắn
-commerce.checkout.carts          → cho phép TTL theo hoạt động
-commerce.checkout.otp_codes      → TTL rất ngắn
-commerce.catalog.campaigns       → deadline tuyệt đối
+commerce.catalog.products        → no short TTL enforced
+commerce.checkout.carts          → activity-based TTL allowed
+commerce.checkout.otp_codes      → very short TTL
+commerce.catalog.campaigns       → absolute deadline
 ~~~
 
-Không đặt sản phẩm lâu dài và OTP trong cùng collection có maxTTL 5 phút chỉ vì chúng cùng một service.
+Do not place long-lived products and OTPs in the same collection with a 5-minute `maxTTL` just because they belong to the same service.
 
-## 11. Update có thể làm deadline dịch chuyển
+## 11. Updates Can Shift the Deadline
 
-Giả sử OTP được tạo lúc 10:00, deadline 10:05. Lúc 10:03 người dùng nhập sai và ứng dụng cần ghi lại số lần thử.
+Suppose an OTP is created at 10:00 with a 10:05 deadline. At 10:03 the user enters a wrong code and the application needs to record the attempt count.
 
 ~~~mermaid
 sequenceDiagram
     participant App as Checkout Service
     participant CB as Couchbase
-    App->>CB: 10:00 tạo OTP, hạn 10:05
-    Note over CB: Deadline cố định
-    alt Áp lại TTL tương đối 5 phút
-      App->>CB: 10:03 cập nhật, TTL 5 phút
-      Note over CB: Có thể trôi hạn thành 10:08
-    else Giữ expiry hoặc dùng lại Instant gốc
-      App->>CB: 10:03 cập nhật, preserve/deadline 10:05
-      Note over CB: Vẫn hết hạn 10:05
+    App->>CB: 10:00 create OTP, deadline 10:05
+    Note over CB: Fixed deadline
+    alt Reapply 5-minute relative TTL
+      App->>CB: 10:03 update, TTL 5 min
+      Note over CB: Deadline may drift to 10:08
+    else Preserve expiry or reuse original Instant
+      App->>CB: 10:03 update, preserve/deadline 10:05
+      Note over CB: Still expires 10:05
     end
 ~~~
 
-Với OTP, “ghi tăng bộ đếm sai” **không phải sự kiện được phép gia hạn**. Giữ deadline là yêu cầu an toàn nghiệp vụ, không chỉ lựa chọn tối ưu hiệu năng.
+For OTPs, "incrementing the failed-attempt counter" is **not an event allowed to extend the lifetime**. Keeping the deadline is a business safety requirement, not just a performance option.
 
-### 11.1. Bảo toàn expiry bằng SDK khi cập nhật
+### 11.1. Preserving Expiry in the SDK on Update
 
-Ví dụ `ReplaceOptions`:
+`ReplaceOptions` example:
 
 ~~~java
 import com.couchbase.client.java.kv.ReplaceOptions;
@@ -413,13 +413,13 @@ verificationCodes.replace(
 );
 ~~~
 
-`preserveExpiry(true)` yêu cầu giữ expiration cũ nếu API/server hỗ trợ. `completeUpdatedJson` phải chứa nội dung đầy đủ vì `replace` thay toàn bộ document content; không nhầm đây là thao tác sửa một field riêng lẻ.
+`preserveExpiry(true)` requests retaining the old expiration if supported by the API/server. `completeUpdatedJson` must contain the full document content because `replace` overwrites the entire document; do not mistake it for a single-field patch.
 
-**CAS là vấn đề khác:** nếu hai request cùng cập nhật số lần OTP nhập sai, cần dùng CAS hoặc optimistic locking để tránh lost update. Preserve expiry không tự ngăn xung đột.
+**CAS is a separate concern:** if two requests concurrently update the OTP failed-attempt count, use CAS or optimistic locking to prevent lost updates. Preserving expiry does not prevent conflicts on its own.
 
-### 11.2. Sliding TTL qua `touch`
+### 11.2. Sliding TTL via `touch`
 
-Ví dụ người dùng đã sửa giỏ và nghiệp vụ cho gia hạn 30 phút:
+Suppose a user edited the cart and business rules grant a 30-minute extension:
 
 ~~~java
 import java.time.Duration;
@@ -430,24 +430,24 @@ carts.touch(
 );
 ~~~
 
-`touch` thay metadata expiry, không yêu cầu ghi lại JSON content. Chỉ gọi từ nơi nghiệp vụ cho phép. Nếu gọi mỗi lần người dùng *xem* giỏ thay vì *sửa*, policy đã chuyển từ “30 phút sau lần sửa” sang “30 phút sau mọi tương tác”.
+`touch` updates expiry metadata without rewriting JSON content. Call it only where business logic allows. Calling it every time the user *views* the cart rather than *edits* it changes the policy from "30 minutes after the last edit" to "30 minutes after any interaction."
 
-## 12. Relative TTL khi có retry và kết quả mutation mơ hồ
+## 12. Relative TTL with Retries and Ambiguous Mutation Outcomes
 
-Một thao tác ghi có thể bị timeout dù server đã thực hiện mutation. Với `AmbiguousTimeoutException`, ứng dụng **không biết chắc** ghi đã thành công hay chưa.
+A write operation may time out even though the server already executed the mutation. With `AmbiguousTimeoutException`, the application **cannot be sure** whether the write succeeded.
 
-Vấn đề của relative TTL:
+The problem with relative TTL:
 
 ~~~text
-10:00:00   Gửi mutation OTP TTL 5 phút
-10:00:01   Client không nhận response → ambiguous timeout
-10:00:04   Retry với TTL 5 phút
-10:05:04   Hạn mới có thể muộn hơn hạn phát hành dự kiến
+10:00:00   Send OTP mutation with 5-minute TTL
+10:00:01   Client receives no response → ambiguous timeout
+10:00:04   Retry with 5-minute TTL
+10:05:04   New deadline may be later than intended issuance deadline
 ~~~
 
-Trong khi đó, nếu mọi lần thử dùng cùng `Instant deadline = issuedAt + 5m`, retry không tự dịch thời hạn.
+By contrast, if every attempt uses the same `Instant deadline = issuedAt + 5m`, retries do not shift the deadline.
 
-### 12.1. Mẫu đặt deadline một lần
+### 12.1. Compute-Deadline-Once Pattern
 
 ~~~java
 import java.time.Clock;
@@ -460,7 +460,7 @@ Clock clock = Clock.systemUTC();
 Instant issuedAt = Instant.now(clock);
 Instant expiresAt = issuedAt.plus(Duration.ofMinutes(5));
 
-// expiresAt được tính MỘT LẦN cho nghiệp vụ phát hành này.
+// expiresAt is computed ONCE for this issuance flow.
 verificationCodes.upsert(
         otpKey,
         JsonObject.create()
@@ -471,28 +471,28 @@ verificationCodes.upsert(
 );
 ~~~
 
-Nếu cần retry, **tái sử dụng `expiresAt` và identity nghiệp vụ**, không tạo deadline khác. Mẫu trên không tự giải quyết việc two writers cùng cấp mã; cần thêm semantics insert/upsert, idempotency key và CAS/transaction tùy bài toán.
+If a retry is needed, **reuse `expiresAt` and the business identity** rather than generating a different deadline. This pattern alone does not solve two writers concurrently issuing codes; add insert/upsert semantics, idempotency keys, and CAS/transactions as required by the problem.
 
-### 12.2. Phân biệt retry đọc và retry ghi
+### 12.2. Distinguishing Read Retries from Write Retries
 
-Đọc theo ID thường có thể thử lại khi lỗi tạm thời với deadline tổng hợp lý. Ghi làm phát sinh side effect cần kiểm tra:
+Key-based reads can typically be retried on transient errors within a reasonable overall deadline. Writes that cause side effects require checking:
 
-- Mutation có idempotent theo **nghiệp vụ** không?
-- Key document đã cố định hay thay đổi mỗi lần retry?
-- Kết quả của lần trước có thể đã được áp dụng?
-- Deadline phải cố định hay được phép kéo dài?
-- Phải đọc lại trạng thái/CAS trước khi thử tiếp không?
+- Is the mutation **business-idempotent**?
+- Is the document key fixed or regenerated on every retry?
+- Could the previous attempt already have been applied?
+- Must the deadline remain fixed or is extension allowed?
+- Must state/CAS be re-read before retrying?
 
-Đừng chồng retry ở SDK, service và HTTP gateway mà không có giới hạn tổng.
+Do not stack retries across the SDK, service layer, and HTTP gateway without an overall bound.
 
-## 13. Một session có cả idle TTL và hard deadline
+## 13. Sessions with Both Idle TTL and Hard Deadline
 
-Một phiên đăng nhập thường cần **hai giới hạn**:
+A login session often requires **two limits**:
 
-- Idle TTL: ví dụ 20 phút kể từ tương tác hợp lệ gần nhất.
-- Absolute lifetime: tối đa 8 giờ từ lúc phát hành, bất kể người dùng còn hoạt động.
+- Idle TTL: e.g., 20 minutes from the latest valid interaction.
+- Absolute lifetime: at most 8 hours from issuance, regardless of user activity.
 
-Nếu chỉ gọi `touch(Duration.ofMinutes(20))` mãi, phiên có thể được gia hạn vô hạn. Chính sách đúng lấy **deadline sớm hơn**.
+Repeatedly calling `touch(Duration.ofMinutes(20))` could keep the session alive indefinitely. The correct policy takes the **earlier deadline**.
 
 ~~~text
 issuedAt:           09:00
@@ -502,7 +502,7 @@ idleDeadline:       17:10
 effectiveDeadline:  17:00
 ~~~
 
-Một hàm Java dùng `Clock` để dễ test:
+A testable Java helper using `Clock`:
 
 ~~~java
 import java.time.Clock;
@@ -525,11 +525,11 @@ static Instant nextSessionExpiry(
 }
 ~~~
 
-Hàm chỉ tính deadline. Service phải kiểm tra session đã hết hạn hay chưa trước khi gia hạn, và ghi `Instant` hiệu lực bằng thao tác phù hợp. **Không reset `issuedAt` mỗi lần refresh** nếu field này phục vụ hard deadline.
+This function only computes the deadline. The service must verify the session has not already expired before extending it, and apply the effective `Instant` with the appropriate operation. **Never reset `issuedAt` on refresh** if that field enforces the hard deadline.
 
-### 13.1. Tại sao `Clock` có ích?
+### 13.1. Why Is `Clock` Useful?
 
-Gọi `Instant.now()` trực tiếp trong mọi method khiến test phụ thuộc đồng hồ hệ thống. Với `Clock.fixed(...)`, bạn có thể chứng minh một session lúc 16:50 không được gia hạn quá 17:00:
+Calling `Instant.now()` directly everywhere makes tests depend on the system clock. With `Clock.fixed(...)`, you can prove a session at 16:50 is not extended past 17:00:
 
 ~~~java
 import java.time.Clock;
@@ -542,17 +542,17 @@ Clock testClock = Clock.fixed(
 );
 ~~~
 
-Tất cả thời gian đầu vào của test phải dùng cùng time basis. Phần test này xác minh phép tính nghiệp vụ, **không thay thế integration test expiry ở Couchbase Server**.
+All input timestamps in the test must use the same time basis. This test verifies business calculations; **it does not replace expiry integration tests against Couchbase Server**.
 
-## 14. Spring Data `@Document(expiry)` và ranh giới phiên bản
+## 14. Spring Data `@Document(expiry)` and Version Boundaries
 
-Khi expiry đơn giản và giống nhau cho toàn bộ entity class, Spring Data Couchbase có thể dùng TTL tĩnh:
+When expiry is simple and uniform across an entire entity class, Spring Data Couchbase can use a static TTL:
 
 ~~~java
 import org.springframework.data.annotation.Id;
 import org.springframework.data.couchbase.core.mapping.Document;
 
-@Document(expiry = 900) // Thông thường: 900 giây
+@Document(expiry = 900) // Typically: 900 seconds
 public class ShortLivedSessionDocument {
 
     @Id
@@ -572,35 +572,35 @@ public class ShortLivedSessionDocument {
 }
 ~~~
 
-Ở những release hỗ trợ, `expiry` trong annotation là một số **giây** tĩnh được mapper Spring Data sử dụng theo contract của version đó.
+In supported releases, `expiry` in the annotation is a static number of **seconds** used by the Spring Data mapper under that version's contract.
 
-Nhưng annotation này **không trực tiếp biểu diễn một `Instant` khác nhau cho từng document**. Nếu chính sách là “mỗi OTP hết hạn đúng 5 phút sau lúc phát hành, không gia hạn khi cập nhật”, cần xác minh mapping create/update và khả năng expiry động.
+However, this annotation **does not directly express a different `Instant` per document**. If the policy is "each OTP expires exactly 5 minutes after issuance, without extending on updates," verify create/update mapping and dynamic expiry capabilities.
 
-Một số phiên bản Spring Data Couchbase có các cơ chế liên quan đến **expiry expression** hoặc annotation `@Expiry`. Tên property, cú pháp SpEL, kiểu kết quả và độ ưu tiên so với `expiry` tĩnh cần được xác nhận trong Javadoc/artifact của bản đang dùng. Không suy luận rằng các khả năng đó tồn tại ở mọi bản Spring Data Couchbase.
+Some Spring Data Couchbase versions have features around **expiry expressions** or the `@Expiry` annotation. Property names, SpEL syntax, return types, and precedence over static `expiry` must be confirmed in the Javadoc/artifact of the version in use. Do not assume those features exist in every Spring Data Couchbase release.
 
-### 14.1. Bảng lựa chọn API
+### 14.1. API Selection Table
 
-| Nhu cầu | API thường phù hợp | Cần lưu ý |
+| Need | Typically Suitable API | Things to Watch |
 | --- | --- | --- |
-| Mọi session cùng TTL 15 phút | `@Document(expiry = 900)` | Kiểm tra mapper update có gia hạn không |
-| TTL theo config/instance | Cơ chế expiry động của Spring Data nếu version hỗ trợ | Xác minh type/đơn vị và precedence |
-| Tạo cart với relative TTL | SDK `UpsertOptions.expiry(Duration)` | Không tự áp mapping entity |
-| Campaign deadline cố định | SDK `UpsertOptions.expiry(Instant)` | Kiểm tra timezone và deadline quá khứ |
-| Giữ hạn khi sửa | SDK `preserveExpiry(true)` nếu operation hỗ trợ | Không thay CAS |
-| Gia hạn sau hoạt động | SDK `touch(Duration)` hoặc cách API tương ứng | Có thể gây sliding TTL |
-| Document lâu dài | Không đặt expiry ở cấp document | Vẫn kiểm tra maxTTL server |
+| Every session shares a 15-min TTL | `@Document(expiry = 900)` | Check whether mapper updates extend it |
+| TTL per config/instance | Spring Data dynamic expiry if supported by version | Verify type/units and precedence |
+| Create cart with relative TTL | SDK `UpsertOptions.expiry(Duration)` | Does not auto-apply entity mapping |
+| Campaign fixed deadline | SDK `UpsertOptions.expiry(Instant)` | Check timezone and past deadlines |
+| Keep deadline on edit | SDK `preserveExpiry(true)` if operation supports it | Does not replace CAS |
+| Extend after activity | SDK `touch(Duration)` or equivalent API | Can create sliding TTL |
+| Long-lived document | Omit document-level expiry | Still check server `maxTTL` |
 
-`CouchbaseRepository`/`CouchbaseTemplate` có thể sử dụng entity mapping; SDK operations trên `Collection` không tự đọc annotation. Nếu hệ thống kết hợp nhiều đường ghi, hãy xây dựng một chính sách expiry thống nhất ở tầng nghiệp vụ.
+`CouchbaseRepository`/`CouchbaseTemplate` can use entity mapping; SDK operations on `Collection` do not read annotations automatically. If the system combines multiple write paths, establish a unified expiry policy at the business layer.
 
-## 15. Khi thay đổi code từ repository sang SDK
+## 15. When Refactoring Code from Repository to SDK
 
-Giả sử code trước dùng:
+Suppose code previously used:
 
 ~~~java
 sessionRepository.save(session);
 ~~~
 
-Sau refactor, developer sử dụng:
+After refactoring, a developer uses:
 
 ~~~java
 sessions.upsert(
@@ -609,22 +609,22 @@ sessions.upsert(
 );
 ~~~
 
-Nếu entity có `@Document(expiry = 900)`, **thao tác SDK thuần không biết annotation đó**. Thời hạn thực tế có thể khác sau refactor, đặc biệt nếu SDK upsert không chỉ định expiry trên document đang tồn tại.
+If the entity had `@Document(expiry = 900)`, **the raw SDK operation knows nothing about that annotation**. Actual lifetimes can change after refactoring, especially if the SDK upsert omits expiry on an existing document.
 
-Khi đổi đường truy cập, cần đánh giá lại:
+When changing access paths, re-evaluate:
 
-1. Cách encode JSON và metadata mapping.
-2. `@Version`/CAS để chống lost update.
-3. Relative hay absolute expiry được sử dụng.
-4. Preserve/reset khi upsert/replace.
-5. `maxTTL` của keyspace.
-6. Các thao tác reactive hoặc transaction có đi theo đường mới không.
+1. JSON encoding and mapping metadata.
+2. `@Version`/CAS to prevent lost updates.
+3. Whether relative or absolute expiry is used.
+4. Preserve/reset semantics on upsert/replace.
+5. Keyspace `maxTTL`.
+6. Whether reactive or transaction operations follow the new path.
 
-Đừng coi refactor từ repository sang SDK chỉ là thay đổi hiệu năng; nó có thể làm đổi **ngữ nghĩa vòng đời dữ liệu**.
+Do not treat refactoring from a repository to the SDK as merely a performance tweak; it can alter **data lifecycle semantics**.
 
-## 16. Đọc metadata expiry: kiểm chứng thay vì đoán
+## 16. Reading Expiry Metadata: Verify Instead of Guessing
 
-Sau một mutation, SDK Java có thể yêu cầu trả về expiry metadata khi đọc:
+After a mutation, the Java SDK can request expiry metadata on read:
 
 ~~~java
 import com.couchbase.client.java.kv.GetOptions;
@@ -639,25 +639,25 @@ result.expiryTime().ifPresent(deadline ->
 );
 ~~~
 
-`withExpiry(true)` yêu cầu metadata theo API SDK hỗ trợ; `expiryTime()` trả giá trị tùy chọn trong những SDK 3.x cung cấp API này. Nếu không có giá trị, phải đọc hợp đồng API phiên bản cụ thể và điều kiện document, không suy ra deadline.
+`withExpiry(true)` requests metadata per supported SDK APIs; `expiryTime()` returns an optional value in SDK 3.x releases providing this API. If no value is present, read the specific version's API contract and document state rather than guessing a deadline.
 
-**Kiểm chứng hữu ích:**
+**Useful checks:**
 
-- Với relative TTL: so expiry metadata với khoảng `thời điểm ghi + Duration`, có độ dung sai.
-- Với absolute expiry: so với **mốc `Instant` đã chọn**.
-- Khi update preserve: xác minh deadline trước/sau là như nhau (trong độ chính xác API).
-- Khi touch: xác minh mốc đã chuyển theo chính sách.
-- Khi server có maxTTL: xác minh giới hạn được áp ra sao.
+- For relative TTL: compare expiry metadata against `writeTime + Duration`, with tolerance.
+- For absolute expiry: compare against the **chosen `Instant`**.
+- On preserve update: verify before/after deadlines match (within API precision).
+- On touch: verify the timestamp shifted per policy.
+- When server has `maxTTL`: verify how the cap is enforced.
 
-Không cần bật đọc expiry metadata ở mọi request production chỉ để ghi log; dùng khi test, chẩn đoán hoặc nghiệp vụ thực sự cần.
+Do not enable reading expiry metadata on every production request just for logging; use it in tests, diagnostics, or when business logic genuinely requires it.
 
-## 17. Kiểm thử với đồng hồ giả lập và Couchbase thật
+## 17. Testing with Mock Clocks and Real Couchbase
 
-Nên tách **unit test logic thời gian** và **integration test metadata server**.
+Separate **time-logic unit tests** from **server-metadata integration tests**.
 
-### 17.1. Unit test không cần server
+### 17.1. Unit Tests Without a Server
 
-Ví dụ xác nhận deadline OTP cố định:
+Example confirming a fixed OTP deadline:
 
 ~~~java
 import java.time.Duration;
@@ -678,29 +678,29 @@ class ExpiryPolicyTest {
         assertThat(expiresAt)
                 .isEqualTo(Instant.parse("2027-01-01T10:05:00Z"));
 
-        // retryAt không được dùng để phát hành deadline mới.
+        // retryAt must not be used to issue a new deadline.
         assertThat(retryAt.plus(Duration.ofMinutes(5)))
                 .isNotEqualTo(expiresAt);
     }
 }
 ~~~
 
-Test trên chỉ chứng minh cách tính và chính sách. Nó không chứng minh SDK/server đã thực thi expiration.
+This test only verifies calculations and policy. It does not prove the SDK/server executed expiration.
 
-### 17.2. Integration test với collection riêng
+### 17.2. Integration Tests with a Dedicated Collection
 
-Một kịch bản:
+A scenario:
 
-1. Tạo unique key, ví dụ `expiry-it::UUID`.
-2. Upsert với `Duration.ofSeconds(5)`.
-3. Đọc `expiryTime()` để xác minh mốc gần `now + 5s`.
-4. Thử replace với `preserveExpiry(true)` và xác minh hạn cũ giữ nguyên.
-5. Với key khác, upsert bằng `Instant` cố định đủ xa trong tương lai.
-6. Đọc metadata sau mutation, so với `Instant` trong dung sai thích hợp.
-7. Sau deadline có khoảng dự phòng, polling hữu hạn cho đến khi KV không tìm thấy document.
-8. Đảm bảo cleanup test data còn sót nếu test thất bại.
+1. Generate a unique key, e.g. `expiry-it::UUID`.
+2. Upsert with `Duration.ofSeconds(5)`.
+3. Read `expiryTime()` to confirm it is near `now + 5s`.
+4. Attempt a replace with `preserveExpiry(true)` and verify the old deadline remains intact.
+5. For another key, upsert with a fixed `Instant` sufficiently far in the future.
+6. Read metadata after the mutation and compare with `Instant` within appropriate tolerance.
+7. After the deadline plus a buffer, perform bounded polling until KV no longer finds the document.
+8. Ensure leftover test data is cleaned up if the test fails.
 
-Ví dụ mutation test:
+Test mutation example:
 
 ~~~java
 import java.time.Duration;
@@ -718,19 +718,19 @@ testCollection.upsert(
 );
 ~~~
 
-**Đừng assert đúng từng mili giây.** TTL có độ phân giải/thao tác xử lý riêng; lập lịch test và đồng hồ client/server cũng có sai số. Ưu tiên kiểm tra khoảng dung sai và polling với deadline để giảm flaky tests.
+**Do not assert to the exact millisecond.** TTL has its own resolution and processing mechanics; test scheduling and client/server clocks also introduce skew. Prefer tolerance ranges and bounded polling to reduce flaky tests.
 
-### 17.3. Test maxTTL có chủ đích
+### 17.3. Deliberately Testing `maxTTL`
 
-Nếu muốn chứng minh behavior của maxTTL, cần biết chính xác cấu hình bucket/collection test. Không thể kết luận từ một entity Java đơn lẻ. Không thay đổi maxTTL của keyspace production chỉ để chạy test.
+To prove `maxTTL` behavior, you must know the exact test bucket/collection configuration. You cannot conclude it from a single Java entity. Never modify production keyspace `maxTTL` settings just to run tests.
 
-## 18. SQL++, chỉ mục và document đã hết hạn
+## 18. SQL++, Indexes, and Expired Documents
 
-Spring Data Couchbase hỗ trợ derived queries và `CouchbaseTemplate` gọi SQL++. Khi một document đã hết hạn logic, ứng dụng không nên coi nó là một document còn hiệu lực chỉ vì backend storage chưa thu hồi hết dữ liệu vật lý.
+Spring Data Couchbase supports derived queries and `CouchbaseTemplate` executing SQL++. When a document has logically expired, the application should not treat it as valid simply because backend storage has not finished reclaiming physical data.
 
-Tuy nhiên, một query không trả về document **không phải bằng chứng duy nhất rằng TTL đã hết**. Nó có thể thất bại do Query service, index hoặc scan consistency.
+However, a query returning no document **is not sole proof that TTL has expired**. It could fail due to Query service issues, indexes, or scan consistency.
 
-Ví dụ truy vấn campaign:
+Example campaign query:
 
 ~~~sql
 SELECT c.name
@@ -738,33 +738,33 @@ FROM `commerce`.`catalog`.`campaigns` AS c
 WHERE META(c).id = "campaign::NEW_YEAR";
 ~~~
 
-Nếu nghiệp vụ cần kiểm tra sự tồn tại/expiry của **một key đã biết**, KV `get(id)` là đường kiểm tra trực tiếp hơn SQL++ và không yêu cầu secondary index.
+If business logic needs to check the existence/expiry of **a known key**, KV `get(id)` is a more direct check than SQL++ and requires no secondary index.
 
-### 18.1. Field deadline có thể phục vụ tìm kiếm
+### 18.1. Deadline Fields Can Support Searching
 
-Nếu bạn lưu `expiresAt` như JSON field, có thể dùng SQL++ để truy vấn các campaign gần kết thúc, sau khi tạo index phù hợp. Nhưng field JSON chỉ hỗ trợ truy vấn nghiệp vụ; **không thay thế metadata expiry** trừ khi code ghi đúng cả hai.
+If you store `expiresAt` as a JSON field, you can use SQL++ to query campaigns nearing expiration once an appropriate index exists. However, the JSON field only supports business queries; **it does not replace expiry metadata** unless code writes both accurately.
 
-## 19. CAS, transaction và reactive khi gần deadline
+## 19. CAS, Transactions, and Reactive Near Deadlines
 
-### 19.1. CAS và `@Version`
+### 19.1. CAS and `@Version`
 
-Hai client có thể cập nhật cùng cart hoặc OTP đồng thời. CAS (Compare-And-Swap) hoặc Spring Data `@Version` giúp tránh lost update khi đi qua API hỗ trợ. Expiry và CAS có vai trò riêng:
+Two clients may update the same cart or OTP concurrently. CAS (Compare-And-Swap) or Spring Data `@Version` helps prevent lost updates through supported APIs. Expiry and CAS have distinct roles:
 
-- **CAS** xác định document có bị người khác thay đổi kể từ lúc đọc hay không.
-- **Expiry** xác định document còn tồn tại hợp lệ đến khi nào.
-- **Timeout** cho biết request chưa hoàn tất đúng ngân sách, không chứng minh document hết hạn.
+- **CAS** determines whether another writer modified the document since it was read.
+- **Expiry** determines how long the document remains valid.
+- **Timeout** indicates a request did not finish within its budget, not that the document expired.
 
-Một document có thể hết hạn giữa lúc đọc và replace, dẫn tới not-found. Đừng biến trường hợp đó thành một mutation tạo mới vô điều kiện nếu nghiệp vụ muốn từ chối phiên hoặc giữ chỗ đã hết hạn.
+A document can expire between read and replace, leading to not-found. Do not turn that into an unconditional creation mutation if business rules require rejecting an expired session or reservation.
 
-### 19.2. Transaction và deadline
+### 19.2. Transactions and Deadlines
 
-Thời hạn của document **không phải** transaction timeout. Không dùng TTL như một cơ chế tự động commit/rollback transaction chính xác vào một mốc thời gian.
+Document lifetime **is not** a transaction timeout. Do not use TTL as a mechanism to automatically commit or roll back a transaction at an exact timestamp.
 
-Nếu nghiệp vụ cần giữ hàng đến deadline rồi xác nhận đơn, phải kiểm tra trạng thái và deadline khi thực hiện mutation hoặc transaction, kết hợp CAS/fencing khi cần. TTL hỗ trợ dọn dữ liệu, không thay mọi kiểm tra tính hợp lệ ở logic nghiệp vụ.
+If business logic requires holding inventory until a deadline before confirming an order, validate state and deadline during mutations or transactions, combining CAS/fencing as needed. TTL assists with cleanup; it does not replace business-logic validity checks.
 
-### 19.3. Reactive cũng có relative và absolute expiry
+### 19.3. Reactive Also Supports Relative and Absolute Expiry
 
-SDK reactive sử dụng cùng operation options:
+The reactive SDK uses the same operation options:
 
 ~~~java
 import java.time.Instant;
@@ -781,30 +781,30 @@ Mono<?> write = verificationCodes.reactive().upsert(
 );
 ~~~
 
-Tạo `Mono` chưa có nghĩa write đã được thực thi; phải có subscription. `Mono.timeout(...)` giới hạn thời gian pipeline, **không** đặt document TTL. Retry/resubscribe có thể lặp mutation, vì vậy việc tính một `Instant` bên ngoài pipeline hữu ích khi deadline phải cố định.
+Creating a `Mono` does not mean the write has executed; a subscription is required. `Mono.timeout(...)` bounds pipeline execution time; it does **not** set document TTL. Retries/resubscriptions can repeat the mutation, so computing an `Instant` outside the pipeline is helpful when the deadline must remain fixed.
 
-Cancellation cũng không bảo đảm mutation đã gửi tới server bị rollback. Với kết quả ambiguous, cần idempotency và đối soát.
+Cancellation also does not guarantee a mutation already sent to the server is rolled back. For ambiguous outcomes, use idempotency and reconciliation.
 
-## 20. Những lỗi thường gặp
+## 20. Common Mistakes
 
-| Triệu chứng | Nguyên nhân cần xét | Cách tiếp cận |
+| Symptom | Cause to Investigate | Approach |
 | --- | --- | --- |
-| OTP được gia hạn sau lần nhập sai | Update áp lại relative TTL | Dùng fixed `Instant` hoặc preserve expiry |
-| Campaign hết lệch 7 giờ | Nhầm UTC với giờ Việt Nam | Dùng `ZoneId` và chuyển `Instant` |
-| Document 45 ngày biến mất sớm | Raw numeric expiry bị diễn giải như epoch | Dùng `Duration`/`Instant` API cấp cao |
-| Document không có TTL vẫn hết hạn | Server maxTTL | Kiểm tra policy bucket/collection |
-| Update làm mất hạn cũ | Mutation không preserve | Dùng preserve hoặc mốc absolute phù hợp |
-| Document sống lâu hơn dự kiến | Retry/touch/save gia hạn | Kiểm tra timeline và operation path |
-| Metadata khác giá trị annotation | Mapper/version hoặc maxTTL | Đọc expiry thực tế, rà soát pipeline |
-| Chỉ SDK path có TTL sai | SDK không đọc `@Document` | Truyền expiry option rõ ràng |
-| SQL++ không thấy nhưng KV còn | Index/query consistency hoặc keyspace | Chẩn đoán SQL++ riêng |
-| Giao dịch thất bại gần deadline | Deadline transaction khác document TTL | Xử lý hợp đồng transaction riêng |
-| Test hết hạn chập chờn | Kiểm tra sát ranh giới từng ms | Dùng Clock và polling có dung sai |
-| Retry viết nhiều bản dữ liệu | Không có idempotency/CAS | Chọn key ổn định và đối soát |
+| OTP extended after failed attempt | Update reapplies relative TTL | Use fixed `Instant` or preserve expiry |
+| Campaign ends 7 hours off | Confusing UTC with Vietnam time | Use `ZoneId` and convert to `Instant` |
+| 45-day document disappears early | Raw numeric expiry parsed as epoch | Use high-level `Duration`/`Instant` API |
+| Document with no TTL still expires | Server `maxTTL` | Check bucket/collection policy |
+| Update loses old deadline | Mutation did not preserve | Use preserve or appropriate absolute timestamp |
+| Document lives longer than expected | Retry/touch/save extended it | Inspect timeline and operation path |
+| Metadata differs from annotation value | Mapper/version or `maxTTL` | Read actual expiry, review pipeline |
+| Only SDK path has wrong TTL | SDK does not read `@Document` | Pass explicit expiry options |
+| SQL++ misses it while KV still has it | Index/query consistency or keyspace | Diagnose SQL++ separately |
+| Transaction fails near deadline | Transaction deadline differs from document TTL | Handle transaction contract separately |
+| Expiry test is flaky | Checking right at millisecond boundary | Use `Clock` and polling with tolerance |
+| Retries write multiple records | Missing idempotency/CAS | Choose stable keys and reconcile |
 
-## 21. Bài tập tình huống
+## 21. Scenario Exercise
 
-Một ứng dụng đặt hàng có:
+An ordering application has:
 
 ~~~text
 commerce.checkout.carts
@@ -813,51 +813,50 @@ commerce.checkout.reservations
 commerce.catalog.campaigns
 ~~~
 
-Các yêu cầu:
+Requirements:
 
-1. Cart hết hạn 30 phút sau lần sửa giỏ hợp lệ gần nhất.
-2. OTP hết hạn 5 phút sau lúc phát hành và không gia hạn khi nhập sai.
-3. Reservation chỉ hợp lệ đến **17:00 ngày 1/1/2027 theo giờ Việt Nam**.
-4. Campaign hết hạn **00:00 UTC ngày 1/1/2027**.
-5. Collection cart có maxTTL 10 phút; các collection khác có chính sách phù hợp.
-6. Hệ thống có retry khi mutation timeout và đôi khi chuyển từ repository sang SDK.
+1. Cart expires 30 minutes after the latest valid cart edit.
+2. OTP expires 5 minutes after issuance and is not extended on wrong attempts.
+3. Reservation is valid only until **17:00 on Jan 1, 2027 Vietnam time**.
+4. Campaign expires **00:00 UTC on Jan 1, 2027**.
+5. Collection `carts` has a 10-minute `maxTTL`; other collections have suitable policies.
+6. The system retries on mutation timeouts and occasionally switches from repositories to the SDK.
 
-**Câu hỏi:**
+**Questions:**
 
-- Dữ liệu nào phù hợp `Duration`? Dữ liệu nào phải dùng `Instant`?
-- Mốc UTC của reservation là bao nhiêu? Có bằng mốc campaign không?
-- Vì sao cart không nhất thiết sống được 30 phút dù code truyền `Duration.ofMinutes(30)`?
-- Nếu retry một OTP sau 60 giây, dùng relative TTL mới có vấn đề gì?
-- Khi cập nhật số lần thử OTP, chọn `preserveExpiry(true)` hay reset TTL? Vì sao?
-- Nếu áp `@Document(expiry = 300)` trong repository nhưng chuyển ghi sang SDK, cần xem lại điều gì?
-- Cách kiểm chứng expiry hiệu lực bằng SDK nào sẽ tách được vấn đề TTL khỏi vấn đề SQL++ index?
-- CAS có giải quyết lỗi deadline bị gia hạn không? Nếu không, nó giải quyết điều gì?
+- Which data fits `Duration`? Which must use `Instant`?
+- What is the UTC timestamp for the reservation? Does it match the campaign timestamp?
+- Why might a cart not live for 30 minutes even when code passes `Duration.ofMinutes(30)`?
+- If retrying an OTP after 60 seconds, what goes wrong if a new relative TTL is used?
+- When updating OTP attempt counts, choose `preserveExpiry(true)` or reset TTL? Why?
+- If `@Document(expiry = 300)` was applied via a repository but writes move to the SDK, what must be revisited?
+- Which SDK verification method isolates TTL issues from SQL++ index issues?
+- Does CAS solve the bug of an accidentally extended deadline? If not, what does it solve?
 
-**Đáp án định hướng:** cart dùng relative TTL nhưng maxTTL 10 phút có thể giới hạn hạn thực; OTP dùng deadline cố định; reservation 17:00 ngày 1/1/2027 Việt Nam tương ứng **2027-01-01T10:00:00Z**; campaign là **2027-01-01T00:00:00Z**, lệch 10 giờ. CAS bảo vệ cập nhật cạnh tranh chứ không tự giữ deadline. Muốn kiểm chứng, đọc expiry metadata trên đúng collection và test update/retry.
+**Guided Answers:** carts use relative TTL, though a 10-minute `maxTTL` can cap effective lifetime; OTP uses a fixed deadline; reservation 17:00 on Jan 1, 2027 Vietnam time corresponds to **2027-01-01T10:00:00Z**; campaign is **2027-01-01T00:00:00Z**, a 10-hour difference. CAS protects concurrent updates rather than preserving deadlines. To verify, read expiry metadata on the right collection and test updates/retries.
 
-## 22. Checklist trước khi triển khai
+## 22. Pre-Deployment Checklist
 
-- [ ] Mỗi entity được mô tả rõ theo relative TTL, absolute deadline hoặc không TTL.
-- [ ] Relative TTL chỉ được gia hạn bởi sự kiện nghiệp vụ cho phép.
-- [ ] Absolute expiry được tính một lần cho nghiệp vụ và tái sử dụng khi retry.
-- [ ] Các giá trị thời gian có đơn vị rõ ràng, không truyền raw epoch theo cảm tính.
-- [ ] Deadline địa phương được chuyển thành `Instant` với đúng `ZoneId`.
-- [ ] Không dùng `Duration.ofDays(1)` thay cho “hết ngày lịch” nếu policy không yêu cầu 24 giờ.
-- [ ] Đã kiểm tra `maxTTL` bucket/collection ở môi trường đích.
-- [ ] `@Document(expiry)` được hiểu đúng đơn vị/version và không bị bỏ qua bởi SDK trực tiếp.
-- [ ] Đường update xác định rõ reset, preserve hay touch.
-- [ ] Retry mutation tính đến `AmbiguousTimeoutException` và idempotency.
-- [ ] Sliding session có hard deadline nếu nghiệp vụ yêu cầu.
-- [ ] CAS/`@Version` dùng cho cạnh tranh cập nhật, không thay thế TTL.
-- [ ] Transaction deadline và KV/Query timeout được tách khỏi document expiry.
-- [ ] Có unit test với `Clock.fixed` và integration test đọc `expiryTime()`.
-- [ ] Không coi expiry logic là bằng chứng xóa vật lý tức thì khỏi mọi bản sao/backup.
+- [ ] Every entity is clearly classified under relative TTL, absolute deadline, or no TTL.
+- [ ] Relative TTL is extended only by permitted business events.
+- [ ] Absolute expiry is computed once per business action and reused on retries.
+- [ ] Time values have explicit units; no raw epoch guesses are passed.
+- [ ] Local deadlines are converted to `Instant` with the proper `ZoneId`.
+- [ ] `Duration.ofDays(1)` is not used in place of "end of calendar day" unless policy specifies 24 hours.
+- [ ] Bucket/collection `maxTTL` is verified in target environments.
+- [ ] `@Document(expiry)` unit/version semantics are understood and not bypassed by direct SDK writes.
+- [ ] Update paths clearly specify reset, preserve, or touch.
+- [ ] Mutation retries account for `AmbiguousTimeoutException` and idempotency.
+- [ ] Sliding sessions enforce a hard deadline when required by business rules.
+- [ ] CAS/`@Version` handles concurrent updates without substituting for TTL.
+- [ ] Transaction deadlines and KV/Query timeouts are kept separate from document expiry.
+- [ ] Unit tests use `Clock.fixed` and integration tests inspect `expiryTime()`.
+- [ ] Logical expiry is not treated as immediate physical erasure across all replicas/backups.
 
-## 23. Tổng kết
+## 23. Summary
 
-**TTL tương đối** dùng `Duration` để nói document sống thêm bao lâu kể từ một thao tác gán expiry; **mốc tuyệt đối** dùng `Instant` để nói document hết hạn vào lúc nào trên trục thời gian. Cùng một yêu cầu lưu trữ nhưng lựa chọn sai kiểu thời gian có thể khiến document bị gia hạn ngoài ý muốn, đặc biệt khi update hoặc retry.
+**Relative TTL** uses `Duration` to express how much longer a document lives from an expiry-setting operation; **absolute expiry** uses `Instant` to express when a document expires on the timeline. Even for the same retention requirement, choosing the wrong temporal type can accidentally extend a document's lifetime, especially across updates or retries.
 
-Couchbase Java SDK cho phép biểu đạt hai ý định bằng các API expiry tương ứng; Spring Data Couchbase có mapping TTL tĩnh như `@Document(expiry = ...)` và các cơ chế nâng cao phụ thuộc phiên bản. Hạn thực còn chịu chính sách `maxTTL` ở server và hành vi của mutation.
+The Couchbase Java SDK lets you express both intents with the corresponding expiry options; Spring Data Couchbase provides static TTL mapping such as `@Document(expiry = ...)` and version-dependent advanced mechanisms. Actual lifetimes remain subject to server `maxTTL` policies and mutation behavior.
 
-Khi chọn chính sách theo nghiệp vụ, dùng mốc thời gian rõ ràng, kiểm tra metadata và kết hợp đúng CAS, transaction, SQL++ index cũng như reactive API, hệ thống có thể quản lý vòng đời dữ liệu nhất quán mà không nhầm document expiration với timeout của request.
-
+By choosing policies based on business rules, using explicit timestamps, checking metadata, and properly combining CAS, transactions, SQL++ indexes, and reactive APIs, a system can manage data lifecycles consistently without confusing document expiration with request timeouts.

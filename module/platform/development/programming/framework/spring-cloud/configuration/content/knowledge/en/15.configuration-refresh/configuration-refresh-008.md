@@ -1,50 +1,50 @@
-# Tham số cần khởi động lại như cổng, bean condition và lựa chọn hạ tầng
+# Parameters Requiring Restarts Such as Ports, Bean Conditions, and Infrastructure Choices
 
-Spring Cloud Config giúp thay đổi cấu hình tập trung mà không phải đóng gói lại ứng dụng cho mỗi lần chỉnh sửa. Tuy nhiên, việc client nhận được giá trị mới không đồng nghĩa mọi thành phần đang chạy đều tự thay đổi theo. Một số thuộc tính có thể được cập nhật trong `Environment`, một số bean có thể được bind lại hoặc tạo lại, còn những quyết định đã được thực hiện khi Spring khởi tạo application context thường cần khởi động lại ứng dụng.
+Spring Cloud Config enables centralized configuration changes without repackaging the application for every edit. However, a client receiving new values does not mean every running component automatically updates along with them. Some properties can be updated in the `Environment`, some beans can be rebound or recreated, while decisions made when Spring initialized the application context usually require restarting the application.
 
-Với hệ thống nhiều ứng dụng Spring Boot, cần phân biệt rõ **refresh cấu hình** và **restart ứng dụng**. Bài học này tập trung vào các trường hợp thường phải khởi động lại như `server.port`, điều kiện tạo bean và lựa chọn hạ tầng, đồng thời hướng dẫn cách nhận diện thay đổi nào có thể refresh an toàn.
+In systems with multiple Spring Boot applications, clearly distinguish between **configuration refresh** and **application restart**. This lesson focuses on cases that typically require a restart—such as `server.port`, bean creation conditions, and infrastructure choices—while explaining how to identify which changes can be safely refreshed.
 
-## 1. Refresh không đồng nghĩa khởi động lại application context
+## 1. Refresh Does Not Mean Restarting the Application Context
 
-Khi cấu hình trong Git thay đổi, Config Server có thể đọc được phiên bản mới. Client đang chạy không tự động nhận mọi thay đổi chỉ vì commit đã được push. Client cần một cơ chế lấy lại cấu hình và áp dụng nó.
+When configuration in Git changes, the Config Server can read the new version. A running client does not automatically pick up every change just because a commit was pushed. The client needs a mechanism to re-fetch configuration and apply it.
 
-Trong Spring Cloud, quá trình refresh thường gồm các bước chính:
+In Spring Cloud, the refresh process typically involves these main steps:
 
-1. Client lấy lại các property source từ xa và cập nhật `Environment`.
-2. Spring phát sự kiện thay đổi môi trường (`EnvironmentChangeEvent`) cho các thành phần quan tâm.
-3. Các bean cấu hình được hỗ trợ có thể được bind lại.
-4. Các bean nằm trong `@RefreshScope` bị loại khỏi cache của refresh scope; target mới được tạo khi bean được sử dụng lần tiếp theo.
+1. The client re-fetches remote property sources and updates the `Environment`.
+2. Spring publishes an environment change event (`EnvironmentChangeEvent`) to interested components.
+3. Supported configuration beans can be rebound.
+4. Beans in `@RefreshScope` are evicted from the refresh scope cache; a new target is created the next time the bean is used.
 
-Quá trình này không tạo lại toàn bộ application context. Nó cũng không tự khởi tạo lại embedded web server, không chạy lại toàn bộ auto-configuration và không đánh giá lại mọi điều kiện `@Conditional` đã được kiểm tra lúc startup.
+This process does not recreate the entire application context. Nor does it automatically reinitialize the embedded web server, re-run all auto-configuration, or re-evaluate every `@Conditional` condition checked at startup.
 
 ```mermaid
 flowchart TD
-    A[Thay đổi cấu hình trong Git] --> B[Config Server đọc phiên bản mới]
-    B --> C[Client nhận refresh event]
-    C --> D[Environment được cập nhật]
-    D --> E[Rebind các bean cấu hình được hỗ trợ]
-    D --> F[Invalidate target trong RefreshScope]
-    E --> G[Giá trị động có thể được cập nhật]
-    F --> H[Target mới tạo khi được dùng]
-    D --> I{Thay đổi cần tạo lại context hoặc hạ tầng?}
-    I -->|Có| J[Restart ứng dụng]
-    I -->|Không| K[Tiếp tục chạy]
+    A[Configuration change in Git] --> B[Config Server reads new version]
+    B --> C[Client receives refresh event]
+    C --> D[Environment is updated]
+    D --> E[Rebind supported configuration beans]
+    D --> F[Invalidate targets in RefreshScope]
+    E --> G[Dynamic values can be updated]
+    F --> H[New target created when used]
+    D --> I{Change requires recreating context or infrastructure?}
+    I -->|Yes| J[Restart application]
+    I -->|No| K[Continue running]
 ```
 
-Vì vậy, cần xem mỗi thuộc tính ảnh hưởng đến dữ liệu mà ứng dụng đọc trong lúc chạy, vòng đời bean, hay cấu trúc hạ tầng được dựng lúc khởi động.
+Therefore, evaluate whether each property affects data the application reads at runtime, bean lifecycle, or infrastructure built at startup.
 
-## 2. Những thay đổi thường có thể refresh
+## 2. Changes That Can Usually Be Refreshed
 
-Một thuộc tính có thể refresh khi thành phần sử dụng nó được thiết kế để đọc giá trị mới hoặc được Spring hỗ trợ bind lại/tạo lại an toàn.
+A property can be refreshed when the component using it is designed to read new values or is supported by Spring for safe rebinding/recreation.
 
-Ví dụ thường gặp:
+Common examples:
 
-- Nội dung thông báo, nhãn hiển thị hoặc một số cờ nghiệp vụ được đọc mỗi lần xử lý.
-- Giới hạn nghiệp vụ đơn giản như số lượng tối đa, nếu logic đọc giá trị mới thay vì giữ một bản sao bất biến.
-- Tham số của một bean được quản lý bằng `@RefreshScope`, khi việc tạo lại target không làm hỏng tài nguyên hoặc trạng thái bên ngoài.
-- Một số bean `@ConfigurationProperties` được Spring Cloud hỗ trợ rebind sau sự kiện refresh.
+- Message text, display labels, or certain business flags read on each processing call.
+- Simple business limits such as maximum counts, if logic reads the new value rather than keeping an immutable copy.
+- Parameters of a bean managed by `@RefreshScope`, when recreating the target does not break external resources or state.
+- Certain `@ConfigurationProperties` beans supported by Spring Cloud for rebinding after a refresh event.
 
-Ví dụ một service đọc thông điệp từ bean refresh-scoped:
+Example of a service reading a message from a refresh-scoped bean:
 
 ```java
 @Component
@@ -60,9 +60,9 @@ public class GreetingService {
 }
 ```
 
-Khi `app.greeting` thay đổi và client thực hiện refresh, target của `GreetingService` có thể được tạo lại. Lần gọi tiếp theo qua proxy sẽ nhận target mới và giá trị mới.
+When `app.greeting` changes and the client performs a refresh, the target of `GreetingService` can be recreated. The next call through the proxy receives the new target and the new value.
 
-Với nhóm thuộc tính có cấu trúc, có thể dùng `@ConfigurationProperties`:
+For structured property groups, you can use `@ConfigurationProperties`:
 
 ```java
 @ConfigurationProperties(prefix = "app.limits")
@@ -80,39 +80,39 @@ public class LimitProperties {
 }
 ```
 
-Đăng ký lớp cấu hình bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties`. Spring Cloud có cơ chế rebind cho các bean cấu hình được quản lý, nhưng thành phần tiêu thụ vẫn phải đọc giá trị đã cập nhật. Nếu một bean khác sao chép giá trị vào field riêng trong constructor hoặc dùng giá trị để khởi tạo tài nguyên một lần, việc rebind `LimitProperties` không tự cập nhật bản sao đó.
+Register the configuration class using `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties`. Spring Cloud has a rebinding mechanism for managed configuration beans, yet consuming components must still read the updated value. If another bean copies the value into a private field in its constructor or uses the value to initialize a resource once, rebinding `LimitProperties` does not automatically update that copy.
 
-Không nên xem `@RefreshScope` như một nút làm mới toàn bộ đồ thị bean. Annotation này tạo proxy và quản lý target của bean trong refresh scope. Những đối tượng đã giữ tham chiếu đến tài nguyên cũ, trạng thái bên ngoài hoặc bean không được quản lý trong scope có thể vẫn giữ hành vi cũ.
+Do not treat `@RefreshScope` as a button that refreshes the entire bean graph. This annotation creates a proxy and manages the bean's target inside refresh scope. Objects that already hold references to old resources, external state, or beans not managed in the scope may retain old behavior.
 
-## 3. Vì sao `server.port` cần restart?
+## 3. Why Does `server.port` Require a Restart?
 
-`server.port` được sử dụng khi Spring Boot khởi tạo embedded web server và bind socket lắng nghe. Khi ứng dụng đã chạy, connector đã gắn với cổng cụ thể. Refresh có thể cập nhật giá trị thuộc tính trong `Environment`, nhưng không tự động đóng socket cũ, dựng connector mới và chuyển traffic sang cổng mới.
+`server.port` is used when Spring Boot initializes the embedded web server and binds its listening socket. Once the application is running, the connector is already bound to a specific port. Refresh can update the property value in the `Environment`, but it does not automatically close the old socket, build a new connector, and move traffic to the new port.
 
-Ví dụ cấu hình ban đầu:
+Initial configuration example:
 
 ```yaml
 server:
   port: 8081
 ```
 
-Sau đó đổi trong Config Server thành:
+Later changed in Config Server to:
 
 ```yaml
 server:
   port: 8082
 ```
 
-Nếu client chỉ nhận refresh event, ứng dụng thường vẫn tiếp tục lắng nghe trên cổng `8081`. Đọc lại property `server.port` có thể cho thấy giá trị mới, nhưng điều đó không chứng minh web server đã chuyển sang cổng `8082`.
+If the client only receives a refresh event, the application usually continues listening on port `8081`. Re-reading the `server.port` property may show the new value, but that does not prove the web server switched to port `8082`.
 
-Để thay đổi cổng, cần khởi động lại instance với cấu hình mới. Trong hệ thống nhiều replica, có thể triển khai rolling restart: tạo instance mới dùng cổng/cấu hình mới, chờ readiness thành công, chuyển traffic, rồi dừng instance cũ theo quy trình triển khai.
+To change the port, you must restart the instance with the new configuration. In a multi-replica system, you can perform a rolling restart: start a new instance with the new port/configuration, wait for readiness to pass, shift traffic, and stop the old instance per the deployment workflow.
 
-Không dùng `@RefreshScope` trên một bean tùy ý để kỳ vọng embedded server đổi cổng. Web server là hạ tầng được dựng trong lifecycle khởi động của application context; refresh scope không thực hiện lại toàn bộ lifecycle đó.
+Do not place `@RefreshScope` on an arbitrary bean expecting the embedded server to change ports. The web server is infrastructure constructed during the startup lifecycle of the application context; refresh scope does not re-execute that entire lifecycle.
 
-## 4. Điều kiện tạo bean không được đánh giá lại khi refresh
+## 4. Bean Creation Conditions Are Not Re-Evaluated on Refresh
 
-Spring Boot thường dùng các điều kiện như `@ConditionalOnProperty`, `@ConditionalOnClass`, `@ConditionalOnBean` và các điều kiện auto-configuration để quyết định bean nào được đăng ký trong application context. Những điều kiện này được đánh giá trong quá trình tạo context.
+Spring Boot commonly uses conditions such as `@ConditionalOnProperty`, `@ConditionalOnClass`, `@ConditionalOnBean`, and auto-configuration conditions to decide which beans are registered in the application context. These conditions are evaluated during context creation.
 
-Ví dụ:
+Example:
 
 ```java
 @Configuration
@@ -129,7 +129,7 @@ public class S3StorageConfiguration {
 }
 ```
 
-Giả sử ứng dụng khởi động với:
+Suppose the application starts with:
 
 ```yaml
 app:
@@ -137,37 +137,37 @@ app:
     provider: s3
 ```
 
-Spring đánh giá điều kiện và tạo `StorageClient` dùng S3. Nếu Config Server đổi `app.storage.provider` thành `filesystem` rồi client refresh, Spring không chạy lại toàn bộ quá trình component scan và auto-configuration. Bean S3 đã được đăng ký vẫn tồn tại; bean filesystem không tự xuất hiện chỉ vì `Environment` đã có giá trị mới.
+Spring evaluates the condition and creates the S3 `StorageClient`. If the Config Server changes `app.storage.provider` to `filesystem` and the client refreshes, Spring does not re-run the entire component scan and auto-configuration process. The already-registered S3 bean remains; the filesystem bean does not automatically appear just because the `Environment` now has the new value.
 
-Những thay đổi thường thuộc nhóm cần restart:
+Changes that typically belong in the restart-required category:
 
-- Bật/tắt một cấu hình `@Configuration` bằng `@ConditionalOnProperty`.
-- Chuyển implementation được chọn bằng điều kiện lúc startup.
-- Thay đổi điều kiện phụ thuộc classpath hoặc bean khác.
-- Thay đổi cấu trúc dependency injection, component scan hoặc auto-configuration.
+- Enabling/disabling a `@Configuration` class via `@ConditionalOnProperty`.
+- Switching an implementation selected by startup-time conditions.
+- Changing conditions depending on the classpath or other beans.
+- Changing dependency injection structure, component scanning, or auto-configuration.
 
-Nếu thực sự cần đổi implementation trong lúc chạy, hãy thiết kế một cơ chế định tuyến động có chủ đích, chẳng hạn một registry/strategy bean giữ nhiều implementation đã được tạo sẵn và chọn implementation theo cấu hình runtime. Cơ chế này phải xử lý an toàn việc đóng tài nguyên, đồng bộ trạng thái, lỗi chuyển đổi và rollback. Đó là thiết kế runtime riêng, không phải hành vi tự động của `@ConditionalOnProperty`.
+If you truly need to switch implementations at runtime, design an intentional dynamic routing mechanism—such as a registry/strategy bean holding multiple pre-created implementations and selecting one based on runtime configuration. This mechanism must safely handle resource closing, state synchronization, switching errors, and rollback. That is a custom runtime design, not automatic `@ConditionalOnProperty` behavior.
 
-## 5. Lựa chọn hạ tầng thường cần restart
+## 5. Infrastructure Choices Usually Requiring a Restart
 
-Nhiều thuộc tính hạ tầng được dùng để tạo kết nối hoặc tài nguyên trong startup. Thay đổi chúng trong `Environment` không đảm bảo tài nguyên đang chạy được thay thế.
+Many infrastructure properties are used to create connections or resources during startup. Changing them in the `Environment` does not guarantee running resources are replaced.
 
-| Nhóm cấu hình | Ví dụ | Hành vi khi refresh | Hướng xử lý thường dùng |
+| Configuration group | Examples | Behavior on refresh | Common handling approach |
 |---|---|---|---|
-| Web server | `server.port`, SSL listener, địa chỉ bind | Connector/socket đã được khởi tạo; refresh không tự bind lại. | Restart instance. |
-| Bean condition | `app.storage.provider`, `feature.adapter` dùng `@ConditionalOnProperty` | Điều kiện không được đánh giá lại; bean graph giữ cấu trúc cũ. | Restart hoặc thiết kế router runtime. |
-| Database pool | JDBC URL, driver, pool implementation, credential kết nối | Pool đang chạy có thể giữ connection và cấu hình cũ; `HikariDataSource` mặc định thuộc nhóm không refreshable của Spring Cloud. | Restart hoặc chủ động tạo/đóng pool mới với quy trình an toàn. |
-| Messaging client | Broker endpoint, protocol, serializer, consumer topology | Connection, channel, listener container có thể tiếp tục dùng cấu hình cũ. | Restart hoặc triển khai cơ chế tái tạo client/container có kiểm soát. |
-| Cache provider | Redis/embedded provider, cluster topology, serialization | Client và cache manager có thể đã giữ connection, topology hoặc object serializer cũ. | Thường restart; chỉ refresh nếu provider hỗ trợ thay đổi động đã được thiết kế. |
-| Service discovery | Registry endpoint, namespace, transport hoặc identity | Discovery client có thể đã khởi tạo scheduler, connection và registration state. | Restart hoặc cập nhật bằng API lifecycle chuyên biệt. |
-| TLS và bảo mật | Keystore, truststore, key material, authentication provider | Listener/client connection đã tạo có thể tiếp tục dùng SSL context cũ. | Reload theo khả năng thư viện hoặc restart; xác minh handshake mới. |
-| Thread pool | Số worker, queue capacity, executor implementation | Một số executor hỗ trợ resize; thay implementation hoặc cấu trúc pool không tự động được áp dụng. | Dùng API quản lý pool nếu hỗ trợ, nếu không restart. |
+| Web server | `server.port`, SSL listener, bind address | Connector/socket already initialized; refresh does not rebind automatically. | Restart instance. |
+| Bean condition | `app.storage.provider`, `feature.adapter` using `@ConditionalOnProperty` | Condition is not re-evaluated; bean graph retains old structure. | Restart or design a runtime router. |
+| Database pool | JDBC URL, driver, pool implementation, connection credentials | Running pool may retain old connections and config; `HikariDataSource` defaults to Spring Cloud's non-refreshable group. | Restart or proactively create/close new pool with a safe procedure. |
+| Messaging client | Broker endpoint, protocol, serializer, consumer topology | Connections, channels, and listener containers may continue using old config. | Restart or implement controlled client/container recreation. |
+| Cache provider | Redis/embedded provider, cluster topology, serialization | Client and cache manager may hold old connections, topology, or object serializers. | Usually restart; refresh only if provider supports designed dynamic updates. |
+| Service discovery | Registry endpoint, namespace, transport, or identity | Discovery client may have initialized schedulers, connections, and registration state. | Restart or update via specialized lifecycle APIs. |
+| TLS and security | Keystore, truststore, key material, authentication provider | Existing listener/client connections may continue using old SSL context. | Reload per library capabilities or restart; verify new handshakes. |
+| Thread pool | Worker count, queue capacity, executor implementation | Some executors support resizing; changing pool implementation or structure is not applied automatically. | Use pool management API if supported; otherwise restart. |
 
-Đây là phân loại vận hành điển hình, không phải quy tắc tuyệt đối cho mọi thư viện. Một số hạ tầng hỗ trợ reload hoặc reconfigure động qua API riêng. Cần xác nhận capability của implementation cụ thể và kiểm tra vòng đời tài nguyên trước khi cho phép refresh.
+This is a typical operational classification, not an absolute rule for every library. Some infrastructure supports dynamic reloading or reconfiguration via dedicated APIs. Confirm the capabilities of the specific implementation and test resource lifecycles before allowing refresh.
 
-## 6. Cấu hình datasource và giới hạn của refresh scope
+## 6. Datasource Configuration and Refresh Scope Limitations
 
-Một ví dụ dễ gây hiểu nhầm là thay JDBC URL hoặc thông tin pool trong khi ứng dụng đang chạy:
+An easily misunderstood example is changing a JDBC URL or pool settings while the application is running:
 
 ```yaml
 spring:
@@ -177,20 +177,20 @@ spring:
     password: ${ORDERS_DB_PASSWORD}
 ```
 
-Datasource thường tạo connection pool lúc khởi động. Việc thay `spring.datasource.url` trong `Environment` không tự động làm các connection hiện có chuyển sang database mới. HikariCP được Spring Cloud mặc định xem là datasource không refreshable để tránh làm hỏng pool đang được sử dụng.
+A datasource usually creates its connection pool at startup. Changing `spring.datasource.url` in the `Environment` does not automatically move existing connections to the new database. HikariCP is marked non-refreshable by default in Spring Cloud to avoid breaking an active pool in use.
 
-Nếu cần chuyển database, có hai hướng:
+If you need to switch databases, there are two approaches:
 
-1. **Restart có kiểm soát:** triển khai instance mới với datasource mới, kiểm tra health và truy vấn, chuyển traffic rồi dừng instance cũ.
-2. **Tái tạo pool có chủ đích:** tạo pool mới, kiểm tra kết nối, chuyển các request mới sang pool mới, chờ request đang chạy hoàn tất rồi đóng pool cũ. Cách này cần code quản lý lifecycle và đồng bộ, không chỉ thêm `@RefreshScope` vào bean.
+1. **Controlled restart:** deploy new instances with the new datasource, verify health and queries, shift traffic, then stop old instances.
+2. **Intentional pool recreation:** create a new pool, verify connections, route new requests to the new pool, wait for in-flight requests to finish, then close the old pool. This requires lifecycle management and synchronization code, not simply adding `@RefreshScope` to a bean.
 
-Không đóng pool cũ trước khi các request đang dùng nó kết thúc. Nếu credential hoặc endpoint mới sai, cần có khả năng giữ pool cũ hoặc rollback mà không làm gián đoạn dịch vụ.
+Do not close the old pool before requests using it have completed. If the new credentials or endpoint are wrong, maintain the ability to keep the old pool or roll back without service disruption.
 
-## 7. `@RefreshScope` làm gì và không làm gì?
+## 7. What Does `@RefreshScope` Do and Not Do?
 
-`@RefreshScope` tạo một proxy cho bean và quản lý target bên trong refresh scope. Khi refresh xảy ra, target hiện tại bị loại khỏi cache; lần gọi tiếp theo qua proxy sẽ tạo target mới bằng cấu hình hiện tại.
+`@RefreshScope` creates a proxy for a bean and manages the target inside refresh scope. When a refresh occurs, the current target is evicted from the cache; the next call through the proxy creates a new target using the current configuration.
 
-Ví dụ:
+Example:
 
 ```java
 @Component
@@ -215,19 +215,19 @@ public class PartnerApiClient {
 }
 ```
 
-Nếu `partner.api.base-url` thay đổi, target `PartnerApiClient` có thể được tạo lại với URL mới sau refresh. Tuy nhiên, cần lưu ý:
+If `partner.api.base-url` changes, the `PartnerApiClient` target can be recreated with the new URL after refresh. However, note:
 
-- Bean phải được truy cập qua proxy do Spring quản lý.
-- Các tham chiếu đã giữ target hoặc tài nguyên bên ngoài có thể không tự đổi.
-- Việc tạo target mới có thể thất bại nếu cấu hình mới không hợp lệ.
-- Refresh scope không đánh giá lại `@ConditionalOnProperty` hay tạo lại toàn bộ context.
-- Tài nguyên của target cũ cần được giải phóng đúng lifecycle.
+- The bean must be accessed through the Spring-managed proxy.
+- References already holding a target or external resources may not update automatically.
+- Creating a new target can fail if the new configuration is invalid.
+- Refresh scope does not re-evaluate `@ConditionalOnProperty` or recreate the entire context.
+- Resources of the old target must be released properly according to its lifecycle.
 
-`@RefreshScope` phù hợp với bean có thể tạo lại độc lập và có lifecycle rõ ràng. Không gắn annotation hàng loạt vào mọi bean hoặc dùng nó để thay thế quy trình restart cho hạ tầng.
+`@RefreshScope` is suitable for beans that can be recreated independently and have a clear lifecycle. Do not apply the annotation wholesale to every bean or use it as a substitute for restarting infrastructure.
 
-## 8. Refresh qua Actuator và Spring Cloud Bus
+## 8. Refresh via Actuator and Spring Cloud Bus
 
-Với client đã cấu hình Spring Boot Actuator và Spring Cloud Context, endpoint refresh có thể được sử dụng để yêu cầu instance nạp lại cấu hình. Ví dụ:
+For clients configured with Spring Boot Actuator and Spring Cloud Context, the refresh endpoint can be used to instruct an instance to reload configuration. Example:
 
 ```yaml
 management:
@@ -237,91 +237,91 @@ management:
         include: health,info,refresh
 ```
 
-Gửi POST đến instance cần refresh:
+Send a POST to the instance to refresh:
 
 ```bash
 curl -X POST http://orders-service:8081/actuator/refresh
 ```
 
-Endpoint này tác động đến instance nhận request. Nó không restart tiến trình và không làm thay đổi các thành phần cần được dựng lại lúc startup.
+This endpoint affects the instance receiving the request. It does not restart the process and does not alter components that must be built at startup.
 
-Trong hệ thống nhiều instance, Spring Cloud Bus có thể phân phối sự kiện refresh qua message broker:
+In multi-instance systems, Spring Cloud Bus can distribute refresh events via a message broker:
 
 ```bash
 curl -X POST http://config-client:8081/actuator/busrefresh
 ```
 
-Bus refresh giúp các client đã kết nối broker nhận sự kiện để cập nhật cấu hình. Nó không biến refresh thành restart: `server.port`, điều kiện bean và lựa chọn hạ tầng vẫn cần quy trình khởi động lại hoặc cơ chế tái cấu hình chuyên biệt.
+Bus refresh enables broker-connected clients to receive events to update configuration. It does not turn refresh into a restart: `server.port`, bean conditions, and infrastructure choices still require a restart workflow or specialized reconfiguration mechanism.
 
-Các endpoint quản trị phải được bảo vệ bằng xác thực, phân quyền và giới hạn truy cập mạng. Chỉ expose endpoint thực sự cần thiết; không công khai `refresh` hoặc `busrefresh` ra Internet nếu không có lớp bảo vệ thích hợp.
+Management endpoints must be protected with authentication, authorization, and network access restrictions. Expose only the endpoints truly needed; do not expose `refresh` or `busrefresh` to the Internet without proper protection layers.
 
-## 9. Lập danh mục thuộc tính: refresh hay restart?
+## 9. Cataloging Properties: Refresh or Restart?
 
-Trước khi triển khai thay đổi, hãy lập danh mục các khóa cấu hình và cách ứng dụng sử dụng chúng. Một bảng phân loại có thể gồm:
+Before deploying changes, catalog configuration keys and how the application uses them. A classification table might include:
 
-| Câu hỏi | Nếu câu trả lời là “có” | Hành động |
+| Question | If the answer is "yes" | Action |
 |---|---|---|
-| Giá trị chỉ được đọc mỗi lần xử lý và không tạo tài nguyên? | Có thể là cấu hình runtime. | Kiểm tra bean có đọc giá trị mới sau refresh. |
-| Bean được rebind hoặc target nằm trong `@RefreshScope`? | Có thể cập nhật mà không restart. | Kiểm tra dependency, proxy và lifecycle của target. |
-| Thuộc tính được dùng để tạo socket, pool, connection hoặc listener lúc startup? | Tài nguyên có thể vẫn giữ cấu hình cũ. | Ưu tiên restart hoặc quy trình tái tạo tài nguyên chuyên biệt. |
-| Thuộc tính quyết định `@Conditional`, auto-configuration hoặc component graph? | Điều kiện không tự chạy lại. | Restart application context. |
-| Thay đổi có ảnh hưởng đến port, protocol, TLS hoặc identity? | Có thể làm hạ tầng không đồng bộ. | Lập kế hoạch restart/rollout và kiểm tra kết nối. |
+| Is the value only read per operation and creates no resources? | Likely runtime configuration. | Verify the bean reads the new value after refresh. |
+| Is the bean rebound or is the target in `@RefreshScope`? | Can be updated without restart. | Check dependencies, proxying, and target lifecycle. |
+| Is the property used to create sockets, pools, connections, or listeners at startup? | Resources may retain old configuration. | Prefer restart or a specialized resource recreation workflow. |
+| Does the property govern `@Conditional`, auto-configuration, or the component graph? | Conditions do not re-run automatically. | Restart the application context. |
+| Does the change affect ports, protocols, TLS, or identity? | Can leave infrastructure out of sync. | Plan a restart/rollout and verify connectivity. |
 
-Một thuộc tính có thể được rebind thành công nhưng vẫn cần restart để áp dụng lên tài nguyên mà nó đã cấu hình. Vì vậy, phân loại dựa trên cách thuộc tính được tiêu thụ, không chỉ dựa vào kiểu dữ liệu hoặc tên property.
+A property may rebind successfully yet still require a restart to take effect on the resources it previously configured. Therefore, classify properties based on how they are consumed, not merely on data type or property name.
 
-## 10. Quy trình restart an toàn khi cấu hình thay đổi
+## 10. Safe Restart Workflow When Configuration Changes
 
-Với thay đổi cần restart, hãy xử lý như một đợt triển khai mới:
+For changes requiring a restart, treat them as a new deployment:
 
-1. **Phân loại thay đổi:** xác định khóa nào cần restart và instance/service nào bị ảnh hưởng.
-2. **Kiểm tra cấu hình mới:** xác minh application, profile, label, giá trị bắt buộc và secret đã được cung cấp.
-3. **Kiểm tra tương thích:** bảo đảm cổng mới không xung đột, endpoint mới có thể truy cập và hạ tầng đích sẵn sàng.
-4. **Tạo instance mới:** khởi động với phiên bản cấu hình mới hoặc revision triển khai mới.
-5. **Chờ readiness:** kiểm tra health, kết nối database/message broker, TLS handshake và các probe nghiệp vụ.
-6. **Chuyển traffic:** chỉ chuyển traffic sau khi instance mới sẵn sàng.
-7. **Dừng instance cũ:** dùng graceful shutdown để hoàn tất request đang chạy và đóng tài nguyên.
-8. **Theo dõi và rollback:** quan sát lỗi, latency, connection pool và khả năng xử lý; quay lại revision cấu hình trước nếu có sự cố.
+1. **Classify the change:** identify which keys require a restart and which instances/services are affected.
+2. **Validate the new configuration:** verify application, profile, label, required values, and provided secrets.
+3. **Check compatibility:** ensure the new port does not conflict, new endpoints are reachable, and target infrastructure is ready.
+4. **Start new instances:** boot with the new configuration version or new deployment revision.
+5. **Wait for readiness:** verify health, database/message broker connections, TLS handshakes, and business probes.
+6. **Shift traffic:** shift traffic only after new instances are ready.
+7. **Stop old instances:** use graceful shutdown to finish in-flight requests and close resources.
+8. **Monitor and roll back:** observe errors, latency, connection pools, and throughput; revert to the previous configuration revision if issues arise.
 
-Với Kubernetes, có thể dùng rolling update hoặc thay đổi pod template để tạo rollout mới. Chỉ sửa ConfigMap/Secret mount không đảm bảo ứng dụng tự áp dụng mọi thay đổi; hành vi cập nhật file và refresh phụ thuộc cách mount, Config Client và bean sử dụng cấu hình. Với thay đổi như `server.port` hoặc điều kiện bean, cần tạo pod mới hoặc restart container theo chính sách triển khai.
+With Kubernetes, you can use rolling updates or modify the pod template to trigger a new rollout. Merely editing a mounted ConfigMap/Secret does not guarantee the application automatically picks up all changes; file update and refresh behavior depend on mount style, the Config Client, and how beans consume configuration. For changes like `server.port` or bean conditions, create new pods or restart containers per deployment policy.
 
-## 11. Kiểm tra sau refresh và sau restart
+## 11. Post-Refresh and Post-Restart Verification
 
-Sau refresh, xác minh cả cấu hình và hành vi thực tế:
+After refresh, verify both configuration and actual behavior:
 
-- Client đã lấy đúng application, profile và label chưa?
-- Environment đã nhận giá trị mới chưa?
-- Bean refresh-scoped có được tạo lại khi truy cập không?
-- Bean cấu hình có được rebind và consumer có đọc giá trị mới không?
-- Các request mới có sử dụng giá trị mong đợi không?
-- Có lỗi tạo target mới, lỗi validation hoặc lỗi kết nối backend không?
+- Did the client pull the right application, profile, and label?
+- Did the Environment receive the new value?
+- Was the refresh-scoped bean recreated upon access?
+- Was the configuration bean rebound and are consumers reading the new value?
+- Are new requests using the expected values?
+- Were there any errors creating new targets, validation errors, or backend connection errors?
 
-Sau restart, cần xác minh thêm:
+After restart, additionally verify:
 
-- Tiến trình mới đã bind đúng `server.port` hoặc địa chỉ listener chưa?
-- Đúng bean implementation đã được tạo theo điều kiện mới chưa?
-- Database pool, messaging client, cache provider và TLS context có dùng endpoint/credential mới không?
-- Readiness và health check có thành công không?
-- Instance cũ đã được rút khỏi traffic và đóng tài nguyên chưa?
+- Did the new process bind the correct `server.port` or listener address?
+- Were the right bean implementations created under the new conditions?
+- Do database pools, messaging clients, cache providers, and TLS contexts use the new endpoints/credentials?
+- Do readiness and health checks succeed?
+- Were old instances drained from traffic and their resources closed?
 
-Không chỉ dựa vào endpoint `env` hoặc response refresh để kết luận thay đổi hạ tầng đã có hiệu lực. Cần kiểm tra socket thực tế, connection, bean đang được sử dụng và hành vi của request.
+Do not rely solely on the `env` endpoint or refresh response to conclude that infrastructure changes have taken effect. Verify actual sockets, connections, active beans, and request behavior.
 
-## 12. Những lỗi vận hành thường gặp
+## 12. Common Operational Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `server.port` trong Environment đổi nhưng ứng dụng vẫn nghe cổng cũ | Embedded web server đã bind socket lúc startup. | Restart instance với cấu hình mới. |
-| Đổi `@ConditionalOnProperty` nhưng bean cũ vẫn tồn tại | Condition chỉ được đánh giá khi tạo application context. | Restart hoặc thiết kế strategy/router runtime. |
-| JDBC URL đổi nhưng query vẫn đi database cũ | Datasource/pool đang giữ connection đã tạo. | Restart hoặc triển khai quy trình thay pool có lifecycle an toàn. |
-| `@RefreshScope` bean vẫn dùng cấu hình cũ | Consumer không đi qua proxy, target chưa được tạo lại hoặc bean khác giữ bản sao giá trị. | Kiểm tra proxy, scope và nơi giá trị được capture. |
-| Bus refresh thành công nhưng cổng/listener không đổi | Bus chỉ phát sự kiện refresh, không restart hạ tầng. | Thực hiện rollout/restart cho thuộc tính startup-only. |
-| Instance mới không sẵn sàng sau restart | Cấu hình mới sai, secret thiếu, port xung đột hoặc backend không truy cập được. | Kiểm tra startup log, readiness, kết nối và rollback revision. |
+| `server.port` in Environment changed, yet app still listens on old port | Embedded web server bound socket at startup. | Restart the instance with the new configuration. |
+| Changed `@ConditionalOnProperty`, yet old bean still exists | Condition is evaluated only when creating the application context. | Restart or design a runtime strategy/router. |
+| JDBC URL changed, yet queries still hit old database | Datasource/pool is holding already-created connections. | Restart or implement a pool-replacement workflow with safe lifecycle handling. |
+| `@RefreshScope` bean still uses old config | Consumer does not go through proxy, target not yet recreated, or another bean holds a copy of the value. | Check proxy, scope, and where the value was captured. |
+| Bus refresh succeeded, yet port/listener unchanged | Bus only broadcasts refresh events; it does not restart infrastructure. | Perform a rollout/restart for startup-only properties. |
+| New instance fails readiness after restart | Invalid new configuration, missing secret, port conflict, or unreachable backend. | Check startup logs, readiness, connectivity, and roll back revision. |
 
-## 13. Tổng kết
+## 13. Summary
 
-- Refresh cập nhật `Environment`, rebind một số bean cấu hình và làm mới target trong `@RefreshScope`; nó không tạo lại toàn bộ application context.
-- `server.port` cần restart vì web server đã bind socket trong quá trình khởi động.
-- `@ConditionalOnProperty` và các điều kiện auto-configuration không được đánh giá lại khi refresh.
-- Lựa chọn database pool, messaging client, cache provider, service discovery, TLS và các tài nguyên hạ tầng thường cần restart hoặc cơ chế tái tạo chuyên biệt.
-- `@RefreshScope` chỉ quản lý lifecycle target của bean qua proxy; nó không thay thế restart và không tự cập nhật mọi tham chiếu đã capture.
-- `/actuator/refresh` và Spring Cloud Bus `/actuator/busrefresh` phát động refresh, không khởi động lại tiến trình.
-- Phân loại từng property theo cách nó được tiêu thụ; dùng rolling restart, readiness, graceful shutdown và rollback cho thay đổi startup-only.
+- Refresh updates the `Environment`, rebinds certain configuration beans, and invalidates targets in `@RefreshScope`; it does not recreate the entire application context.
+- `server.port` requires a restart because the web server binds its socket during startup.
+- `@ConditionalOnProperty` and auto-configuration conditions are not re-evaluated on refresh.
+- Database pools, messaging clients, cache providers, service discovery, TLS, and infrastructure resources usually require restarts or specialized recreation mechanisms.
+- `@RefreshScope` only manages a bean's target lifecycle via a proxy; it does not replace restarts and does not automatically update every captured reference.
+- `/actuator/refresh` and Spring Cloud Bus `/actuator/busrefresh` trigger refreshes, not process restarts.
+- Classify each property by how it is consumed; use rolling restarts, readiness probes, graceful shutdown, and rollback for startup-only changes.

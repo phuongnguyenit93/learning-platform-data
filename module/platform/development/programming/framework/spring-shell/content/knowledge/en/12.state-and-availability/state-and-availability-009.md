@@ -1,14 +1,14 @@
-# Vòng đời bean và giới hạn của việc lưu trạng thái trong đối tượng lệnh
+# Bean Lifecycle and Limits of Storing State in Command Objects
 
-Trong Spring Shell, các phương thức command được khai báo trong những lớp do Spring quản lý. Điều này cho phép nhiều command dùng chung dependency và trạng thái của cùng một đối tượng. Ví dụ, command `connect` có thể cập nhật trạng thái kết nối, còn command `download` đọc trạng thái đó để quyết định có thể chạy hay chưa.
+In Spring Shell, command methods are declared inside classes managed by Spring. This allows multiple commands to share dependencies and state belonging to the same object. For example, a `connect` command can update the connection state, while a `download` command reads that state to decide whether it can run yet.
 
-Khả năng chia sẻ này phụ thuộc vào vòng đời bean. Mặc định, Spring tạo bean theo scope `singleton`: một instance cho mỗi bean definition trong một `ApplicationContext`. Vì thế, field trong lớp command có thể giữ giá trị giữa nhiều lần gọi command trong cùng tiến trình. Trạng thái đó có giới hạn: nó thuộc về instance và application context hiện tại, không tự tồn tại sau khi ứng dụng khởi động lại, cũng không tự được tách riêng cho từng người dùng hoặc từng lần gọi.
+This sharing capability depends on the bean lifecycle. By default, Spring creates beans with `singleton` scope: one instance per bean definition within an `ApplicationContext`. Consequently, fields in a command class can retain values across multiple command invocations within the same process. That state has limits: it belongs to the current instance and application context, does not automatically survive an application restart, and is not automatically isolated per user or per invocation.
 
-## 1. Lớp command là Spring bean
+## 1. Command classes are Spring beans
 
-Trong mô hình annotation của Spring Shell 4, `@Command` đánh dấu một phương thức là command. Lớp chứa phương thức phải là Spring bean, thường được đăng ký qua component scanning. Với Spring Boot, command scanning được auto-configuration bật; khi không dùng Spring Boot, cần cấu hình `@EnableCommand` để đăng ký các lớp command.
+In Spring Shell 4's annotation model, `@Command` marks a method as a command. The class containing the method must be a Spring bean, typically registered via component scanning. With Spring Boot, command scanning is enabled by auto-configuration; when not using Spring Boot, `@EnableCommand` must be configured to register command classes.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -17,54 +17,54 @@ import org.springframework.stereotype.Component;
 @Component
 class GreetingCommands {
 
-    @Command(name = "hello", description = "Chào người dùng")
+    @Command(name = "hello", description = "Greet the user")
     public String hello() {
-        return "Xin chào!";
+        return "Hello!";
     }
 }
 ```
 
-Spring Shell đăng ký command dựa trên các phương thức và bean chứa chúng. Khi command được gọi, Spring Shell thực thi phương thức trên target object đã đăng ký. Việc người dùng gọi một command không đồng nghĩa Spring tạo một đối tượng command mới cho lần gọi đó.
+Spring Shell registers commands based on the methods and the beans containing them. When a command is invoked, Spring Shell executes the method on the registered target object. A user invoking a command does not mean Spring creates a new command object for that invocation.
 
-Với Spring Shell 4, các command liên quan thường được đặt trong cùng một lớp. `@CommandGroup` giúp gom chúng theo chức năng và thêm prefix chung. Cách tổ chức này cũng cho phép các phương thức dùng chung state trong bean.
+With Spring Shell 4, related commands are commonly placed in the same class. `@CommandGroup` groups them by feature and adds a common prefix. This organization also lets methods share state within the bean.
 
-## 2. Vòng đời bean trong ứng dụng CLI
+## 2. Bean lifecycle in a CLI application
 
-Một bean command thường đi qua các giai đoạn sau:
+A command bean typically goes through the following stages:
 
 ```mermaid
 flowchart TD
-    A[Spring tạo ApplicationContext] --> B[Phát hiện bean command]
-    B --> C[Khởi tạo đối tượng]
-    C --> D[Inject dependency và xử lý bean]
-    D --> E[Chạy callback khởi tạo]
-    E --> F[Bean sẵn sàng]
-    F --> G[Spring Shell đăng ký command]
-    G --> H[Người dùng gọi command nhiều lần]
-    H --> I[Phương thức chạy trên target object]
+    A[Spring creates ApplicationContext] --> B[Discover command beans]
+    B --> C[Instantiate object]
+    C --> D[Inject dependencies and process bean]
+    D --> E[Run initialization callbacks]
+    E --> F[Bean ready]
+    F --> G[Spring Shell registers commands]
+    G --> H[User invokes commands multiple times]
+    H --> I[Method executes on target object]
     I --> H
-    H --> J[ApplicationContext đóng]
-    J --> K[Callback hủy bean và giải phóng tài nguyên]
+    H --> J[ApplicationContext closes]
+    J --> K[Bean destruction callbacks and resource release]
 ```
 
-Các mốc chính:
+Key milestones:
 
-1. **Phát hiện bean:** Spring tìm lớp command qua component scanning hoặc cấu hình bean.
-2. **Tạo instance:** container khởi tạo đối tượng theo bean definition và scope.
-3. **Inject dependency:** các service, repository hoặc cấu hình được đưa vào bean.
-4. **Khởi tạo:** `@PostConstruct`, `afterPropertiesSet()` hoặc init method được gọi theo cơ chế lifecycle đã cấu hình.
-5. **Sử dụng:** Spring Shell đăng ký command; các lần gọi command tiếp theo sử dụng target object tương ứng.
-6. **Hủy:** khi `ApplicationContext` đóng, singleton bean được hủy và các callback như `@PreDestroy` được gọi để giải phóng tài nguyên.
+1. **Bean discovery:** Spring locates command classes via component scanning or bean configuration.
+2. **Instance creation:** the container instantiates the object according to its bean definition and scope.
+3. **Dependency injection:** services, repositories, or configuration are wired into the bean.
+4. **Initialization:** `@PostConstruct`, `afterPropertiesSet()`, or init methods are called per the configured lifecycle mechanism.
+5. **Usage:** Spring Shell registers the commands; subsequent command invocations use the corresponding target object.
+6. **Destruction:** when the `ApplicationContext` closes, singleton beans are destroyed and callbacks such as `@PreDestroy` are invoked to release resources.
 
-Trong một ứng dụng CLI thông thường, `ApplicationContext` được tạo khi tiến trình khởi động và đóng khi ứng dụng kết thúc. Do đó, trạng thái đặt trong singleton command thường sống qua nhiều lệnh trong cùng một lần chạy chương trình.
+In a typical CLI application, the `ApplicationContext` is created when the process starts and closed when the application exits. Therefore, state placed in a singleton command typically lives across multiple commands within a single program run.
 
-## 3. Scope `singleton`: trạng thái dùng chung giữa các command
+## 3. `singleton` scope: state shared across commands
 
-`singleton` là scope mặc định của Spring. Một bean definition có một instance dùng chung trong một Spring container. Đây là singleton theo container và bean definition, không phải một instance toàn cục cho mọi JVM hay mọi application context.
+`singleton` is Spring's default scope. A bean definition has one shared instance within a Spring container. This is a singleton per container and bean definition, not a global instance across every JVM or every application context.
 
-Spring Shell minh họa cách dùng này với một lớp nhóm command có field `authenticated`: command `login` đặt field thành `true`, command `logout` đặt thành `false`, và command khác có thể đọc giá trị đó. Cả các phương thức đều thao tác trên cùng bean command.
+Spring Shell illustrates this usage with a command group class holding an `authenticated` field: the `login` command sets the field to `true`, the `logout` command sets it to `false`, and another command can read that value. All methods operate on the same command bean.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -77,46 +77,46 @@ class RemoteCommands {
 
     private boolean connected;
 
-    @Command(name = "connect", description = "Kết nối máy chủ")
+    @Command(name = "connect", description = "Connect to the server")
     public String connect() {
         connected = true;
-        return "Đã kết nối";
+        return "Connected";
     }
 
-    @Command(name = "status", description = "Xem trạng thái kết nối")
+    @Command(name = "status", description = "View connection status")
     public String status() {
         return connected ? "CONNECTED" : "DISCONNECTED";
     }
 
-    @Command(name = "disconnect", description = "Ngắt kết nối")
+    @Command(name = "disconnect", description = "Disconnect")
     public String disconnect() {
         connected = false;
-        return "Đã ngắt kết nối";
+        return "Disconnected";
     }
 }
 ```
 
-Một phiên sử dụng:
+An example session:
 
 ```text
 shell:>remote status
 DISCONNECTED
 
 shell:>remote connect
-Đã kết nối
+Connected
 
 shell:>remote status
 CONNECTED
 
 shell:>remote disconnect
-Đã ngắt kết nối
+Disconnected
 ```
 
-Field `connected` không được tạo lại sau mỗi command. Vì vậy, thay đổi do `remote connect` thực hiện được `remote status` nhìn thấy. Khi bean bị tạo lại trong một application context mới, field trở về giá trị khởi tạo ban đầu.
+The `connected` field is not recreated after each command. Thus, the change made by `remote connect` is visible to `remote status`. When the bean is recreated in a new application context, the field resets to its initial value.
 
-## 4. Dùng trạng thái để điều khiển command availability
+## 4. Using state to control command availability
 
-Spring Shell có `AvailabilityProvider` để mô tả command có thể chạy trong trạng thái hiện tại hay không. Đây là cách phù hợp để báo cho người dùng rằng một command chỉ dùng được sau khi kết nối hoặc đăng nhập.
+Spring Shell provides `AvailabilityProvider` to describe whether a command can run in the current state. This is the right way to tell users that a command is only usable after connecting or logging in.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -132,15 +132,15 @@ class RemoteCommands {
 
     private boolean connected;
 
-    @Command(name = "connect", description = "Kết nối máy chủ")
+    @Command(name = "connect", description = "Connect to the server")
     public void connect() {
-        // Thực hiện kết nối thực tế tại đây.
+        // Perform the actual connection here.
         connected = true;
     }
 
     @Command(name = "download", availabilityProvider = "downloadAvailability")
     public void download() {
-        // Tải dữ liệu sau khi kết nối.
+        // Download data after connecting.
     }
 
     @Bean
@@ -152,13 +152,13 @@ class RemoteCommands {
 }
 ```
 
-Khi `connected` là `false`, Spring Shell vẫn biết command `remote download` tồn tại nhưng thông báo command hiện chưa khả dụng. Sau khi `remote connect` cập nhật state, provider có thể trả về `Availability.available()`.
+When `connected` is `false`, Spring Shell still knows the `remote download` command exists, but reports that the command is currently unavailable. After `remote connect` updates state, the provider can return `Availability.available()`.
 
-Availability là hướng dẫn sử dụng và kiểm soát luồng tương tác. Nó không thay thế kiểm tra quyền hoặc điều kiện nghiệp vụ trong service. Nếu service tải dữ liệu cũng có thể được gọi từ API, batch hoặc command khác, service vẫn phải tự kiểm tra kết nối và quyền cần thiết.
+Availability provides usage guidance and interactive flow control. It does not replace permission or business condition checks inside services. If the data download service can also be called from an API, batch job, or another command, the service must still verify the connection and required permissions on its own.
 
-## 5. Phân biệt trạng thái của bean với biến cục bộ của lần gọi
+## 5. Distinguishing bean state from per-invocation local variables
 
-Biến instance và biến cục bộ có vòng đời khác nhau:
+Instance fields and local variables have different lifecycles:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -178,53 +178,53 @@ class CounterCommands {
 }
 ```
 
-- `totalCalls` là field của bean. Giá trị được giữ sau khi phương thức kết thúc và có thể được command khác trong bean đọc.
-- `currentCallNumber` là biến cục bộ. Mỗi lần gọi `counter next`, method tạo một biến mới với giá trị ban đầu `1`.
+- `totalCalls` is a bean field. Its value is retained after the method finishes and can be read by other commands in the bean.
+- `currentCallNumber` is a local variable. Each time `counter next` is called, the method creates a new variable initialized to `1`.
 
-Nếu chạy command nhiều lần, `totalCalls` tăng dần còn `currentCallNumber` luôn bắt đầu từ `1`. Hãy dùng biến cục bộ cho dữ liệu chỉ cần trong một lần thực thi; chỉ dùng field khi thực sự muốn giữ state giữa các lần gọi.
+If you run the command multiple times, `totalCalls` increments while `currentCallNumber` always starts at `1`. Use local variables for data needed only during a single execution; only use fields when you genuinely want to retain state across invocations.
 
-## 6. State trong command object có những giới hạn nào?
+## 6. What are the limits of state inside a command object?
 
-### Chỉ tồn tại trong application context hiện tại
+### Exists only within the current application context
 
-Field của singleton tồn tại cùng instance bean. Khi ứng dụng kết thúc hoặc context bị đóng, state trong bộ nhớ mất đi. Chạy một tiến trình CLI mới sẽ tạo application context mới và bean mới.
+Singleton fields live alongside the bean instance. When the application exits or the context closes, in-memory state is lost. Starting a new CLI process creates a new application context and new beans.
 
-Nếu cần nhớ dữ liệu qua nhiều lần chạy, hãy lưu vào file cấu hình, database hoặc kho lưu trữ phù hợp. Đừng dùng field của command làm nơi lưu lịch sử lâu dài, trạng thái công việc hoặc dữ liệu cần khôi phục sau sự cố.
+If data must be remembered across runs, store it in a configuration file, database, or suitable repository. Do not use command fields to store long-term history, job status, or data that needs crash recovery.
 
-### Các command cùng bean nhìn thấy cùng state
+### Commands in the same bean see the same state
 
-Đây là lợi ích khi các command thuộc một nhóm nghiệp vụ, nhưng cũng có thể gây tác dụng phụ ngoài dự kiến. Nếu một command thay đổi field, các command khác trong cùng bean có thể nhìn thấy giá trị mới. Một command chạy lại sau đó cũng nhận state đã được cập nhật từ lần trước.
+This is an advantage when commands belong to a cohesive business group, but it can also cause unintended side effects. If one command modifies a field, other commands in the same bean see the new value. A command invoked again later also observes state updated from the previous run.
 
-Hãy đặt tên field rõ nghĩa, cung cấp thao tác reset/logout và tránh thay đổi state ở những command chỉ có mục đích đọc.
+Name fields clearly, provide reset/logout operations, and avoid mutating state inside read-only commands.
 
-### State không tự được tách theo người dùng hoặc phiên đăng nhập
+### State is not automatically isolated per user or login session
 
-Singleton là một instance dùng chung trong container. Nếu nhiều người dùng hoặc nhiều luồng cùng truy cập một application context, field trong command sẽ được chia sẻ. Một người đặt `connected = true` có thể làm command availability của người khác thay đổi theo.
+A singleton is one shared instance within the container. If multiple users or multiple threads access the same application context, fields in a command are shared. One person setting `connected = true` can change command availability for someone else.
 
-Một CLI cục bộ thường phục vụ một người dùng tương tác tại một thời điểm, nhưng không nên giả định mô hình đó nếu ứng dụng được nhúng trong service, mở command cho nhiều client hoặc thực thi command song song. Khi cần tách state, hãy tạo mô hình session có định danh riêng và lưu state theo session thay vì một boolean toàn cục.
+A local CLI usually serves one interactive user at a time, but do not assume that model if the application is embedded in a service, exposes commands to multiple clients, or executes commands concurrently. When isolation is needed, design a session model with explicit identifiers and store state per session instead of a global boolean.
 
-### Mutable state có thể gặp race condition
+### Mutable state can suffer from race conditions
 
-Nếu nhiều thread gọi command hoặc service cùng lúc, các thao tác đọc/ghi field có thể xen kẽ. Ví dụ, một luồng đang tải dữ liệu trong khi luồng khác gọi `disconnect`. Kết quả phụ thuộc thứ tự thực thi nếu ứng dụng không thiết kế đồng bộ.
+If multiple threads invoke commands or services simultaneously, field reads and writes can interleave. For example, one thread is downloading data while another calls `disconnect`. The outcome depends on execution order if the application lacks proper synchronization.
 
-Với state dùng chung:
+For shared state:
 
-- Ưu tiên state bất biến hoặc thao tác cập nhật nguyên tử khi có thể.
-- Dùng `synchronized`, lock hoặc cấu trúc dữ liệu concurrent nếu nhiều thread thực sự cùng truy cập.
-- Giữ thao tác trên state trong một service chuyên trách thay vì rải field mutable qua nhiều command.
-- Xác định rõ command nào có thể chạy song song và command nào cần tuần tự.
+- Prefer immutable state or atomic update operations whenever possible.
+- Use `synchronized`, locks, or concurrent data structures if multiple threads genuinely access it concurrently.
+- Keep state operations inside a dedicated service instead of scattering mutable fields across many commands.
+- Clearly define which commands can run concurrently and which must run sequentially.
 
-Không nên cho rằng `singleton` tự làm cho object thread-safe. Scope chỉ quyết định số lượng instance, không tự đồng bộ các method hoặc field.
+Do not assume `singleton` automatically makes an object thread-safe. Scope only controls instance count, not thread synchronization of methods or fields.
 
-### State có thể làm test phụ thuộc lẫn nhau
+### State can cause tests to depend on each other
 
-Nếu test dùng chung một `ApplicationContext`, các singleton bean cũng có thể được tái sử dụng giữa các test. Một test gọi `connect` có thể để lại `connected = true` cho test tiếp theo.
+If tests share an `ApplicationContext`, singleton beans may also be reused across tests. One test calling `connect` can leave `connected = true` for the next test.
 
-Hãy reset state trong setup/teardown, tạo fixture độc lập hoặc thiết kế state service có phương thức reset dành cho test. Mỗi test cần xác định rõ trạng thái ban đầu thay vì phụ thuộc thứ tự chạy.
+Reset state in setup/teardown, create independent fixtures, or design the state service with a reset method for testing. Each test must establish a clean initial state instead of relying on execution order.
 
-## 7. Tách state khỏi lớp command khi ứng dụng lớn dần
+## 7. Extracting state out of command classes as the application grows
 
-Với một ví dụ nhỏ, field trong lớp command là cách đơn giản để chia sẻ trạng thái. Khi có nhiều command, nhiều service hoặc nhiều quy tắc vòng đời, hãy chuyển state vào một bean riêng.
+For a small example, a field inside the command class is a simple way to share state. When you have multiple commands, multiple services, or multiple lifecycle rules, move state into a separate bean.
 
 ```java
 import org.springframework.stereotype.Component;
@@ -259,7 +259,7 @@ class RemoteSessionState {
 }
 ```
 
-Command sử dụng state service qua constructor injection:
+Commands use the state service via constructor injection:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -295,15 +295,15 @@ class RemoteCommands {
 }
 ```
 
-State service giúp các command dùng chung một nguồn sự thật. Có thể kiểm thử nó độc lập, dùng nó từ availability provider và đặt quy tắc đồng bộ ở một nơi. Ví dụ trên minh họa chia sẻ state trong một process; nó vẫn không tự lưu state qua lần khởi động mới.
+A state service gives commands a single source of truth. You can test it independently, consume it from availability providers, and centralize synchronization rules in one place. The example above illustrates sharing state within a single process; it still does not persist state across restarts.
 
-## 8. Khi nào nên dùng scope `prototype`?
+## 8. When should `prototype` scope be used?
 
-Spring có scope `prototype`: mỗi lần container được yêu cầu lấy bean theo bean definition đó, container tạo một instance mới. Scope này có thể hữu ích cho object mang dữ liệu tạm thời hoặc một tác vụ cần instance riêng.
+Spring provides the `prototype` scope: each time the container is asked for a bean of that definition, it creates a new instance. This scope can be useful for objects carrying temporary data or tasks needing a dedicated instance.
 
-Tuy nhiên, không nên suy luận rằng gắn `@Scope("prototype")` lên lớp command sẽ tự tạo một command object mới cho mỗi lần người dùng nhập lệnh. Trong mô hình annotation, Spring Shell chuyển phương thức thành command adapter; API `MethodInvokerCommandAdapter` nhận một `targetObject` cụ thể để gọi phương thức. Vì vậy, vòng đời object command gắn với cách Spring Shell đăng ký target. Hãy xác minh hành vi trên phiên bản đang dùng trước khi dựa vào prototype để cách ly từng lần gọi.
+However, do not assume that placing `@Scope("prototype")` on a command class automatically creates a new command object on every user command invocation. In the annotation model, Spring Shell adapts methods into command adapters; the `MethodInvokerCommandAdapter` API receives a specific `targetObject` to invoke the method. Thus, the command object's lifecycle is tied to how Spring Shell registers its target. Verify behavior in your target version before relying on prototype scope to isolate individual invocations.
 
-Nếu thật sự cần một object prototype mới cho từng lần thực thi, hãy yêu cầu nó một cách tường minh bên trong method bằng `ObjectProvider`:
+If you truly need a fresh prototype object per execution, request it explicitly inside the method using `ObjectProvider`:
 
 ```java
 import org.springframework.beans.factory.ObjectProvider;
@@ -327,7 +327,7 @@ class ReportCommands {
 }
 ```
 
-Khai báo object xử lý theo prototype:
+Declare the processing object as prototype:
 
 ```java
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
@@ -339,25 +339,25 @@ import org.springframework.stereotype.Component;
 class ReportInvocation {
 
     public String generate(String name) {
-        // Dữ liệu tạm thời chỉ thuộc lần generate này.
-        return "Đã tạo báo cáo " + name;
+        // Temporary data belonging only to this generate invocation.
+        return "Generated report " + name;
     }
 }
 ```
 
-Mỗi lần `getObject()` được gọi, Spring cung cấp một prototype instance mới. Nếu prototype giữ tài nguyên như stream, socket hoặc file handle, phía yêu cầu instance phải tự giải phóng tài nguyên; Spring không tự gọi destroy callback cho prototype khi object bị bỏ tham chiếu. Không dùng prototype chỉ để che giấu một thiết kế state chưa rõ ràng.
+Each time `getObject()` is called, Spring supplies a new prototype instance. If the prototype holds resources such as streams, sockets, or file handles, the caller requesting the instance must release those resources; Spring does not automatically invoke destruction callbacks on prototype beans when references are dropped. Do not use prototype scope merely to mask an unclear state design.
 
-## 9. CLI không có sẵn web request/session scope
+## 9. CLIs do not have built-in web request/session scopes
 
-Các scope `request`, `session`, `application` và `websocket` của Spring Framework cần một web-aware `ApplicationContext`. Một ứng dụng Spring Shell CLI thông thường dùng context chuẩn, không có HTTP request hoặc HTTP session để làm ranh giới state.
+Spring Framework's `request`, `session`, `application`, and `websocket` scopes require a web-aware `ApplicationContext`. A typical Spring Shell CLI application uses a standard context without HTTP requests or HTTP sessions to act as state boundaries.
 
-Vì vậy, `@SessionScope` không tự tạo một phiên đăng nhập riêng cho người dùng đang dùng terminal. Nếu cần session logic trong CLI, hãy tự định nghĩa đối tượng session hoặc state manager, xác định lúc tạo, reset và hủy nó. Nếu ứng dụng có nhiều session cùng lúc, hãy dùng khóa session rõ ràng thay vì một singleton boolean.
+Therefore, `@SessionScope` does not automatically create an isolated login session for a user operating a terminal. If session logic is needed in a CLI, define your own session object or state manager, explicitly deciding when it is created, reset, and destroyed. If the application handles multiple concurrent sessions, use explicit session keys rather than a singleton boolean.
 
-`ThreadLocal` cũng không phải session scope. Nó gắn dữ liệu với thread hiện tại; tác vụ chạy qua executor có thể chuyển thread và thread pool có thể tái sử dụng thread cho công việc khác. Nếu dùng `ThreadLocal`, cần có cơ chế dọn dữ liệu trong `finally` và không dùng nó thay thế mô hình session.
+`ThreadLocal` is not a session scope either. It binds data to the current thread; tasks run via an executor may switch threads, and thread pools reuse threads for other work. If using `ThreadLocal`, ensure cleanup in `finally` and never use it as a substitute for a session model.
 
-## 10. Quản lý khởi tạo và giải phóng tài nguyên
+## 10. Managing initialization and resource release
 
-Bean singleton có thể dùng `@PostConstruct` để kiểm tra cấu hình hoặc chuẩn bị cấu trúc dữ liệu sau khi dependency đã được inject. Dùng `@PreDestroy` để đóng tài nguyên do bean quản lý khi application context kết thúc.
+Singleton beans can use `@PostConstruct` to validate configuration or prepare data structures after dependencies are injected. Use `@PreDestroy` to close resources managed by the bean when the application context shuts down.
 
 ```java
 import jakarta.annotation.PostConstruct;
@@ -371,7 +371,7 @@ class RemoteConnectionManager {
 
     @PostConstruct
     void initialize() {
-        // Kiểm tra cấu hình cần thiết; chưa cần kết nối mạng ở đây.
+        // Check required configuration; no need to open network connections here.
     }
 
     public synchronized void rememberConnection(AutoCloseable connection) {
@@ -388,80 +388,80 @@ class RemoteConnectionManager {
 }
 ```
 
-`@PostConstruct` chạy trong giai đoạn khởi tạo bean; không nên dùng nó để tự động đăng nhập hoặc mở kết nối từ xa nếu hành động đó phải do người dùng chủ động. `@PreDestroy` là nơi thích hợp để đóng kết nối, stream hoặc executor khi context đóng.
+`@PostConstruct` runs during bean initialization; do not use it to auto-login or open remote connections if those actions should be user-initiated. `@PreDestroy` is the right place to close connections, streams, or executors when the context closes.
 
-Với singleton, Spring quản lý cả callback hủy khi context đóng. Với prototype, Spring tạo và cấu hình instance nhưng không quản lý đầy đủ giai đoạn hủy; phía lấy prototype phải chịu trách nhiệm giải phóng tài nguyên. Đây là khác biệt quan trọng nếu object tạm thời giữ tài nguyên hệ điều hành.
+For singletons, Spring manages destruction callbacks when the context closes. For prototypes, Spring creates and configures the instance but does not manage the full destruction phase; the code retrieving the prototype is responsible for releasing resources. This is a critical distinction if temporary objects hold OS resources.
 
-## 11. Chọn nơi lưu state theo thời gian tồn tại cần thiết
+## 11. Choosing where to store state by required lifetime
 
-| Nhu cầu | Nơi lưu phù hợp | Giới hạn |
+| Requirement | Appropriate storage | Limitation |
 |---|---|---|
-| Chỉ trong một lần gọi command | Biến cục bộ hoặc object invocation | Mất khi method kết thúc |
-| Chia sẻ giữa các command trong cùng CLI process | Field của command singleton hoặc state service singleton | Dùng chung trong context; mất khi context đóng |
-| Dữ liệu tạm riêng cho mỗi lần thực thi | Object mới tạo bằng factory hoặc `ObjectProvider` prototype | Caller chịu trách nhiệm dọn tài nguyên prototype |
-| Dữ liệu phải tồn tại qua lần chạy | File, database hoặc kho lưu trữ bền vững | Cần định dạng, xử lý lỗi và chính sách đồng bộ |
-| Nhiều session logic trong cùng process | Session manager lưu state theo session ID | Cần tạo, hủy, timeout và cô lập session rõ ràng |
-| Thông tin bí mật | Secret manager hoặc credential store phù hợp | Tránh in ra shell, log hoặc lưu thô trong field lâu dài |
+| Only within a single command call | Local variable or invocation object | Lost when the method returns |
+| Shared across commands in the same CLI process | Singleton command field or singleton state service | Shared across the context; lost when context closes |
+| Isolated temporary data per execution | New object via factory or prototype `ObjectProvider` | Caller is responsible for cleaning up prototype resources |
+| Data that must survive across runs | File, database, or persistent store | Requires formatting, error handling, and sync policies |
+| Multiple logical sessions in the same process | Session manager storing state by session ID | Requires explicit creation, destruction, timeouts, and isolation |
+| Secrets | Secret manager or appropriate credential store | Avoid printing to shell, logging, or holding raw in long-lived fields |
 
-Không nên giữ mật khẩu hoặc token lâu hơn mức cần thiết. Availability provider có thể cần biết đã xác thực hay chưa, nhưng thường chỉ cần giữ một trạng thái xác thực hoặc tham chiếu phiên; không cần lưu lại mật khẩu thô trong command object.
+Do not retain passwords or tokens longer than necessary. An availability provider may need to know whether the user is authenticated, yet usually only needs an authentication flag or session reference; there is no need to retain raw passwords in command objects.
 
-## 12. Kiểm thử vòng đời và state
+## 12. Testing lifecycle and state
 
-Kiểm thử state nên bao gồm cả thứ tự command và ranh giới vòng đời:
+State tests should cover both command ordering and lifecycle boundaries:
 
-1. Khởi tạo application context mới và xác nhận trạng thái ban đầu là `DISCONNECTED`.
-2. Gọi `connect`, sau đó gọi `status` và xác nhận state được chia sẻ.
-3. Gọi `download` trước khi kết nối và xác nhận availability trả lý do phù hợp.
-4. Gọi `connect`, sau đó kiểm tra `download` trở nên khả dụng.
-5. Gọi `disconnect` và xác nhận availability trở lại trạng thái không khả dụng.
-6. Tạo application context mới và xác nhận state singleton được khởi tạo lại.
-7. Nếu dùng prototype invocation object, xác nhận hai lần `ObjectProvider.getObject()` trả về hai instance khác nhau.
-8. Nếu bean giữ kết nối hoặc tài nguyên, đóng context và xác nhận callback giải phóng tài nguyên được gọi.
-9. Chạy test theo nhiều thứ tự để phát hiện test phụ thuộc state còn sót lại.
+1. Initialize a new application context and verify the initial state is `DISCONNECTED`.
+2. Invoke `connect`, then `status`, and verify state is shared.
+3. Invoke `download` before connecting and verify availability returns the appropriate reason.
+4. Invoke `connect`, then verify `download` becomes available.
+5. Invoke `disconnect` and verify availability returns to the unavailable state.
+6. Create a new application context and verify singleton state resets to initial values.
+7. If using prototype invocation objects, verify two `ObjectProvider.getObject()` calls return two distinct instances.
+8. If a bean holds connections or resources, close the context and verify the resource-release callback is invoked.
+9. Run tests in varied orders to uncover tests that depend on leftover state.
 
-Với state dùng chung, nên có test cho các lần gọi lặp lại và trường hợp lỗi giữa chừng. Ví dụ, nếu `connect` thất bại thì state không được đặt thành `connected = true`. Cập nhật state chỉ sau khi thao tác nền tảng đã thành công.
+For shared state, include tests for repeated invocations and mid-operation failures. For example, if `connect` fails, state must not be set to `connected = true`. Update state only after the underlying operation succeeds.
 
-## 13. Bài tập thực hành
+## 13. Practice exercise
 
-Xây dựng CLI quản lý một kết nối tới máy chủ từ xa với các command:
+Build a CLI managing a connection to a remote server with these commands:
 
-- `remote connect --endpoint <url>`: thiết lập kết nối.
-- `remote status`: hiển thị trạng thái và tài khoản hiện tại.
-- `remote download --file <path>`: chỉ khả dụng khi đã kết nối.
-- `remote disconnect`: ngắt kết nối và xóa state phiên.
+- `remote connect --endpoint <url>`: establishes the connection.
+- `remote status`: displays current status and account.
+- `remote download --file <path>`: only available when connected.
+- `remote disconnect`: disconnects and clears session state.
 
-Hãy thực hiện:
+Implement the following:
 
-1. Đăng ký các command trong một lớp Spring bean và gom bằng `@CommandGroup`.
-2. Lưu trạng thái kết nối trong một state service singleton.
-3. Cấu hình `AvailabilityProvider` cho command `download`.
-4. Bảo đảm service tải file vẫn kiểm tra kết nối trước khi thực hiện thao tác.
-5. Thêm `@PreDestroy` để đóng kết nối khi application context kết thúc.
-6. Kiểm tra state được chia sẻ giữa các command trong cùng tiến trình.
-7. Khởi động tiến trình mới và xác nhận state trong bộ nhớ không còn.
-8. Viết test cho kết nối thành công, kết nối thất bại, ngắt kết nối và đóng context.
-9. Giải thích vì sao field `connected` trong command không phù hợp để lưu lịch sử kết nối qua nhiều lần chạy.
+1. Register the commands in a Spring bean class and group them with `@CommandGroup`.
+2. Store connection state in a singleton state service.
+3. Configure an `AvailabilityProvider` for the `download` command.
+4. Ensure the file download service still checks connection state before performing the operation.
+5. Add `@PreDestroy` to close the connection when the application context shuts down.
+6. Verify state is shared between commands in the same process.
+7. Start a new process and verify in-memory state is no longer present.
+8. Write tests for successful connection, failed connection, disconnection, and context shutdown.
+9. Explain why a `connected` field inside a command is unsuitable for persisting connection history across runs.
 
-**Kết quả cần nộp:** các lớp command và state service, cấu hình availability, kiểm thử vòng đời, sơ đồ state transition và mô tả ranh giới tồn tại của state.
+**Deliverables:** command and state service classes, availability configuration, lifecycle tests, a state transition diagram, and a description of state lifetime boundaries.
 
-## 14. Checklist thiết kế state cho command
+## 14. Checklist for designing command state
 
-- [ ] Lớp command được đăng ký như một Spring bean.
-- [ ] Đã xác định scope thực tế của bean và hiểu `singleton` là mặc định.
-- [ ] Field chỉ chứa state cần chia sẻ giữa các lần gọi command.
-- [ ] Dữ liệu chỉ dùng trong một lần thực thi được đặt ở biến cục bộ hoặc invocation object.
-- [ ] Đã xác định state mất đi khi nào và có cần lưu bền vững hay không.
-- [ ] Đã xác định command nào đọc hoặc thay đổi cùng state.
-- [ ] Đã xử lý đồng bộ nếu nhiều thread có thể truy cập state.
-- [ ] Availability provider phản ánh state nhưng service vẫn kiểm tra điều kiện nghiệp vụ.
-- [ ] Đã có thao tác reset/logout/disconnect khi state cần được xóa.
-- [ ] Không giả định prototype command bean tạo instance mới cho mỗi lần gọi nếu chưa xác minh cách đăng ký target.
-- [ ] Prototype object được yêu cầu tường minh nếu cần instance mới mỗi lần; tài nguyên của prototype được caller giải phóng.
-- [ ] Không dùng web session scope trong CLI context chuẩn.
-- [ ] `@PreDestroy` đóng tài nguyên khi context kết thúc.
-- [ ] Test không phụ thuộc thứ tự và không để state rò rỉ giữa các test.
+- [ ] Command class is registered as a Spring bean.
+- [ ] Actual bean scope is identified and `singleton` is understood as the default.
+- [ ] Fields only hold state that needs to be shared across command invocations.
+- [ ] Data used only for a single execution is placed in local variables or invocation objects.
+- [ ] Defined when state is lost and whether durable persistence is required.
+- [ ] Identified which commands read or mutate the same state.
+- [ ] Synchronization is handled if multiple threads can access state.
+- [ ] Availability provider reflects state while the service still verifies business preconditions.
+- [ ] Reset/logout/disconnect operations exist when state needs to be cleared.
+- [ ] Do not assume a prototype command bean creates a new instance per call without verifying target registration behavior.
+- [ ] Prototype objects are requested explicitly when a fresh instance is needed each time; prototype resources are released by the caller.
+- [ ] Web session scopes are not used in a standard CLI context.
+- [ ] `@PreDestroy` closes resources when the context shuts down.
+- [ ] Tests are order-independent and do not leak state between tests.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell Reference — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html)
 - [Spring Shell Reference — Organizing Commands](https://docs.spring.io/spring-shell/reference/commands/organize.html)

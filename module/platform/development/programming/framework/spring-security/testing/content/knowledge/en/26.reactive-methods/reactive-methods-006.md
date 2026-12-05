@@ -1,52 +1,52 @@
-# Quyền theo dữ liệu trả về hoặc tham số khi cơ chế đó được hỗ trợ
+# Authorization Based on Return Data or Parameters When Supported
 
-Trong ứng dụng Spring WebFlux, chỉ kiểm tra rằng người dùng có vai trò `USER` chưa đủ để bảo vệ dữ liệu. Ví dụ, cả Alice lẫn Bob đều đăng nhập hợp lệ nhưng Alice chỉ được đọc hồ sơ của mình; một tài khoản hỗ trợ có quyền `DOC_ADMIN` có thể đọc hồ sơ của cả hai. Quyết định cho phép hoặc từ chối phải xét **tham số của phương thức** (chủ hồ sơ được yêu cầu) hoặc **dữ liệu phương thức thực sự trả về** (chủ sở hữu bản ghi lấy từ kho dữ liệu).
+In a Spring WebFlux application, merely checking whether a user has the `USER` role is not enough to protect data. For instance, both Alice and Bob may be validly logged in, yet Alice may only read her own profile; a support account with the `DOC_ADMIN` permission can read both profiles. The allow/deny decision must evaluate **method parameters** (the requested profile owner) or **the data the method actually returns** (the record's owner fetched from the data store).
 
-Chương **Phương thức Reactive** của module **`SPRING_SECURITY_TESTING`** hướng dẫn kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên Servlet và Reactive. Bài này sử dụng **`@EnableReactiveMethodSecurity`, `@PreAuthorize`, `@PostAuthorize`, `WebTestClient` và `StepVerifier`** để kiểm tra chính những điều kiện gắn với tham số hoặc đối tượng kết quả. Khi cần áp dụng `@PreFilter` hay `@PostFilter`, ta sẽ chỉ dùng chúng ở cấu hình và kiểu dữ liệu mà phiên bản Spring Security đang chạy hỗ trợ.
+The **Reactive Methods** chapter of the **`SPRING_SECURITY_TESTING`** module teaches how to verify authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive stacks. This lesson uses **`@EnableReactiveMethodSecurity`, `@PreAuthorize`, `@PostAuthorize`, `WebTestClient`, and `StepVerifier`** to test conditions tied to parameters or result objects. When `@PreFilter` or `@PostFilter` is needed, we only use them in configurations and data types supported by the running Spring Security version.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định điểm khác nhau giữa phân quyền HTTP theo URL và **phân quyền ngay trên Spring service method**.
-- Viết biểu thức SpEL `@PreAuthorize` dựa trên `#owner`, `authentication.name` và authorities.
-- Viết `@PostAuthorize` dựa trên `returnObject.owner` để tránh trả nhầm dữ liệu của người khác.
-- Tạo test WebFlux sử dụng `WebTestClient`, `mockUser()` và `mockJwt()`, kiểm tra kết quả `200/401/403`.
-- Kiểm tra trực tiếp bean service qua `StepVerifier` và `ReactiveSecurityContextHolder.withAuthentication(...)`.
-- Nhận biết vai trò cũng như giới hạn của `@PreFilter`/`@PostFilter`, của Spring AOP proxy, của Reactor Context và của phân quyền sau khi đã lấy dữ liệu.
+- Identify the difference between URL-based HTTP authorization and **authorization directly on a Spring service method**.
+- Write `@PreAuthorize` SpEL expressions based on `#owner`, `authentication.name`, and authorities.
+- Write `@PostAuthorize` based on `returnObject.owner` to avoid accidentally returning someone else's data.
+- Create WebFlux tests using `WebTestClient`, `mockUser()`, and `mockJwt()`, checking `200/401/403` outcomes.
+- Test service beans directly via `StepVerifier` and `ReactiveSecurityContextHolder.withAuthentication(...)`.
+- Recognize the role and limits of `@PreFilter`/`@PostFilter`, Spring AOP proxies, Reactor Context, and authorization after data retrieval.
 
-## 1. Có ba thời điểm để quyết định quyền
+## 1. Three Moments to Make Authorization Decisions
 
-Khi một request `GET /api/documents/a-1` đến ứng dụng, kiểm tra ở HTTP filter có thể chỉ biết user đã đăng nhập. Những kiểm tra đặc thù dữ liệu được đặt tại service:
+When a `GET /api/documents/a-1` request arrives at the application, checks in the HTTP filter may only know that the user is logged in. Data-specific checks belong in the service:
 
 ```mermaid
 flowchart TD
     A["WebTestClient: request"] --> B["SecurityWebFilterChain"]
-    B --> C{"Đã xác thực?"}
-    C -->|Không| D["HTTP 401 hoặc entry point được cấu hình"]
-    C -->|Có| E["Controller gọi Spring service proxy"]
-    E --> F{"@PreAuthorize theo tham số"}
-    F -->|Từ chối| G["AccessDeniedException → HTTP 403"]
-    F -->|Cho phép| H["Service tạo Mono/Flux"]
-    H --> I["Phát ra đối tượng kết quả"]
-    I --> J{"@PostAuthorize theo returnObject"}
-    J -->|Từ chối| G
-    J -->|Cho phép| K["Handler trả nội dung cho client"]
+    B --> C{"Authenticated?"}
+    C -->|No| D["HTTP 401 or configured entry point"]
+    C -->|Yes| E["Controller invokes Spring service proxy"]
+    E --> F{"@PreAuthorize on parameters"}
+    F -->|Denied| G["AccessDeniedException → HTTP 403"]
+    F -->|Allowed| H["Service creates Mono/Flux"]
+    H --> I["Emits result object"]
+    I --> J{"@PostAuthorize on returnObject"}
+    J -->|Denied| G
+    J -->|Allowed| K["Handler returns content to client"]
 ```
 
-| Cơ chế | Khi nào ra quyết định? | Dữ liệu có thể dùng | Tác dụng |
+| Mechanism | When Is the Decision Made? | Available Data | Effect |
 | --- | --- | --- | --- |
-| `authorizeExchange(...)` | Ở tầng WebFlux security filter | Path, method, Authentication, request context | Chặn route khi chưa xác thực hoặc thiếu quyền chung |
-| `@PreAuthorize` | Trước lời gọi service method được AOP bảo vệ | Authentication, method arguments, bean policy | Ngăn method chạy nếu quyền theo tham số không đạt |
-| `@PostAuthorize` | Sau khi method tạo kết quả, trước khi kết quả bị cung cấp cho caller | Authentication, `returnObject` | Ngăn trả một kết quả không thuộc quyền xem |
-| `@PreFilter` | Lọc dữ liệu đầu vào của method, khi được hỗ trợ | `filterObject` ở collection/argument phù hợp | Chỉ chuyển tiếp phần tử đạt điều kiện |
-| `@PostFilter` | Lọc các phần tử đầu ra, khi được hỗ trợ | `filterObject` của collection/publisher | Bỏ các phần tử không đạt điều kiện |
+| `authorizeExchange(...)` | At the WebFlux security filter layer | Path, method, Authentication, request context | Blocks routes when unauthenticated or lacking general permissions |
+| `@PreAuthorize` | Before the AOP-protected service method call | Authentication, method arguments, bean policies | Prevents the method from running if parameter-based permissions fail |
+| `@PostAuthorize` | After the method produces a result, before delivering it to the caller | Authentication, `returnObject` | Prevents returning a result the caller is not permitted to view |
+| `@PreFilter` | Filters method input data, when supported | `filterObject` in supported collections/arguments | Only forwards elements satisfying the condition |
+| `@PostFilter` | Filters output elements, when supported | `filterObject` of the collection/publisher | Drops elements not satisfying the condition |
 
-`@PreAuthorize` phù hợp khi tham số đã đủ quyết định quyền: ví dụ Bob không được gọi `findForOwner("alice")`. `@PostAuthorize` phù hợp khi quyền chỉ xác định được **sau khi đọc bản ghi**: ví dụ `findById("a-1")` cần truy xuất database mới biết owner là Alice.
+`@PreAuthorize` fits when parameters suffice to decide permission: e.g., Bob must not call `findForOwner("alice")`. `@PostAuthorize` fits when permission can only be determined **after reading the record**: e.g., `findById("a-1")` must query the database first to learn the owner is Alice.
 
-**Không xem `@PostAuthorize` là cơ chế rollback.** Phương thức có thể đã thực hiện thao tác hoặc gọi hệ thống ngoài trước khi điều kiện sau lời gọi phát hiện lỗi. Với phương thức **ghi dữ liệu**, nên xác minh quyền **trước khi thay đổi trạng thái** hoặc kiểm tra quyền trong cùng giao dịch/câu truy vấn phù hợp. Với trả dữ liệu stream, cần chú ý cả phần tử đã phát ra trước khi lỗi xuất hiện.
+**Do not treat `@PostAuthorize` as a rollback mechanism.** The method may already have performed operations or called external systems before the post-call condition detects a failure. For **write** methods, verify permissions **before mutating state** or enforce checks within the appropriate transaction/query. For streaming data, also watch out for elements already emitted before an error occurs.
 
-## 2. Bật Reactive Method Security và giữ đúng Reactor Context
+## 2. Enabling Reactive Method Security and Preserving Reactor Context
 
-Ví dụ sử dụng Java 17+, Spring Boot 3.x và Spring Security 6.x, với các dependency cơ bản:
+Examples use Java 17+, Spring Boot 3.x, and Spring Security 6.x, with the basic dependencies:
 
 ```text
 implementation:
@@ -56,12 +56,12 @@ implementation:
 testImplementation:
   spring-boot-starter-test
   spring-security-test
-  reactor-test  (nếu chưa có qua bộ test dependencies)
+  reactor-test  (if not already included via test dependencies)
 ```
 
-Đây là **ứng dụng WebFlux**, không phải Servlet. Hãy dùng `SecurityWebFilterChain` và `WebTestClient`; không dùng `MockMvc` hoặc `@EnableMethodSecurity` của luồng Servlet làm thay thế cho `@EnableReactiveMethodSecurity`.
+This is a **WebFlux application**, not Servlet. Use `SecurityWebFilterChain` and `WebTestClient`; do not use Servlet's `MockMvc` or `@EnableMethodSecurity` as substitutes for `@EnableReactiveMethodSecurity`.
 
-### Cấu hình Spring Security Reactive
+### Spring Security Reactive Configuration
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -90,15 +90,15 @@ class ReactiveDocumentSecurityConfig {
 }
 ```
 
-`@EnableReactiveMethodSecurity(useAuthorizationManager = true)` bật các interceptor Reactive dựa trên `AuthorizationManager`. API này được giới thiệu từ Spring Security 5.8 và có mặt trong nhánh 6.x. Với các phiên bản khác, cần kiểm tra API/tham số annotation tương ứng trước khi đưa code vào project.
+`@EnableReactiveMethodSecurity(useAuthorizationManager = true)` enables Reactive interceptors backed by `AuthorizationManager`. This API was introduced in Spring Security 5.8 and is present in the 6.x line. For other versions, check the matching API/annotation attributes before adding code to a project.
 
-Ở đây `authorizeExchange(...)` yêu cầu đăng nhập cho mọi endpoint `/api/documents/**`. Nó **không tự kiểm tra quyền sở hữu từng tài liệu**; các rule đó sẽ nằm trong service.
+Here `authorizeExchange(...)` requires login for all `/api/documents/**` endpoints. It **does not automatically check per-document ownership**; those rules live in the service.
 
-`httpBasic()` được bật, còn form login bị tắt để nhánh chưa xác thực có phản hồi HTTP 401 dễ kiểm chứng với test API. Một ứng dụng OAuth2 Login hoặc Bearer Resource Server có thể dùng entry point khác; khi ấy kết quả 401/302 phải theo cấu hình thực.
+`httpBasic()` is enabled while form login is disabled so the unauthenticated branch produces an HTTP 401 response that is easy to verify in API tests. An OAuth2 Login or Bearer Resource Server application may use a different entry point; in that case 401/302 outcomes must match the actual configuration.
 
-### Reactor Context thay cho ThreadLocal
+### Reactor Context Instead of ThreadLocal
 
-Reactive method security đọc `Authentication` từ **Reactor Context**, thông qua cơ chế `ReactiveSecurityContextHolder`. Vì Publisher có thể chạy qua nhiều thread/scheduler, việc chỉ đọc `SecurityContextHolder.getContext()` ở ThreadLocal của Servlet có thể cho kết quả trống hoặc sai.
+Reactive method security reads `Authentication` from the **Reactor Context** via `ReactiveSecurityContextHolder`. Because a Publisher can execute across multiple threads/schedulers, reading Servlet's ThreadLocal `SecurityContextHolder.getContext()` can return empty or wrong results.
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -112,27 +112,27 @@ Mono<String> currentName() {
 }
 ```
 
-Không `block()` trong biểu thức `@PreAuthorize` để lấy Authentication hay gọi database: điều đó có thể chặn event loop và gây lỗi luồng. Với điều kiện đơn giản, biểu thức SpEL trả `boolean`; nếu rule phải truy vấn bất đồng bộ, cân nhắc policy bean hỗ trợ reactive theo đúng phiên bản framework, hoặc kiểm tra trong pipeline/service với phản hồi từ chối rõ ràng.
+Do not call `block()` inside a `@PreAuthorize` expression to read Authentication or query a database: that can block the event loop and cause threading failures. For simple checks, SpEL expressions return `boolean`; if a rule must query asynchronously, consider reactive-aware policy beans supported by your framework version, or check within the pipeline/service with a clear rejection signal.
 
-### Method security dùng Spring AOP proxy
+### Method Security Uses Spring AOP Proxies
 
-Những annotation trên chỉ có hiệu lực khi method được gọi **qua Spring bean proxy**:
+The annotations above only take effect when methods are invoked **through a Spring bean proxy**:
 
-- Cách đúng: controller inject `DocumentService` từ application context rồi gọi `service.read("a-1")`.
-- Cách dễ sai: test tự `new DocumentService()`, do đó không có method interceptor.
-- Cách dễ sai khác: method cùng class gọi `this.read(id)`. Lời gọi nội bộ (self-invocation) thường bỏ qua proxy và không kích hoạt annotation.
-- Việc gắn annotation lên `private` hoặc một đường gọi không được Spring AOP intercept không chứng minh có bảo vệ. Nên dùng method service công khai, gọi qua Spring bean và kiểm tra cả ca bị từ chối.
+- Right way: the controller injects `DocumentService` from the application context and calls `service.read("a-1")`.
+- Common mistake: a test calls `new DocumentService()`, so there is no method interceptor.
+- Another common mistake: another method in the same class calls `this.read(id)`. Internal calls (self-invocation) usually bypass the proxy and do not trigger annotations.
+- Placing annotations on `private` methods or call paths not intercepted by Spring AOP does not prove protection. Use public service methods, invoke via the Spring bean, and test denied cases too.
 
-Những nguyên tắc này có ý nghĩa trong test: nếu mọi yêu cầu đều trả 200, hãy xác nhận bạn đang thực sự gọi proxy chứ không gọi object được khởi tạo thủ công.
+These rules matter in tests: if every request returns 200, confirm you are actually calling the proxy rather than a manually instantiated object.
 
-## 3. Ví dụ: quyền dựa trên tham số và quyền sở hữu kết quả
+## 3. Example: Parameter-Based and Result-Ownership Authorization
 
-Giả sử tài liệu có `id`, `owner` và `content`. Có hai tình huống cần bảo vệ:
+Suppose a document has `id`, `owner`, and `content`. There are two scenarios to protect:
 
-1. `GET /api/documents/owner/alice`: tên owner đã nằm trong tham số; chỉ Alice hoặc người có `DOC_ADMIN` được gọi service.
-2. `GET /api/documents/a-1`: client chỉ biết ID. Service đọc bản ghi rồi dùng `@PostAuthorize` để kiểm tra owner của **đối tượng thực tế** trước khi trả.
+1. `GET /api/documents/owner/alice`: the owner name is already in the parameter; only Alice or someone with `DOC_ADMIN` may invoke the service.
+2. `GET /api/documents/a-1`: the client only knows the ID. The service reads the record and then uses `@PostAuthorize` to check the owner of **the actual object** before returning it.
 
-### DTO kết quả
+### Result DTO
 
 ```java
 public class DocumentView {
@@ -160,9 +160,9 @@ public class DocumentView {
 }
 ```
 
-Getter `getOwner()` cho phép Spring Expression Language đọc `returnObject.owner` từ một đối tượng `DocumentView`. Lớp không chứa credential hay token; trường `owner` là thuộc tính nghiệp vụ để đối chiếu với principal hiện tại.
+The `getOwner()` getter lets Spring Expression Language read `returnObject.owner` from a `DocumentView` instance. The class holds no credentials or tokens; the `owner` field is a business attribute compared against the current principal.
 
-### Service có `@PreAuthorize` và `@PostAuthorize`
+### Service with `@PreAuthorize` and `@PostAuthorize`
 
 ```java
 import java.util.Map;
@@ -175,7 +175,7 @@ import reactor.core.publisher.Mono;
 @Service
 public class DocumentService {
 
-    // Dữ liệu cố định để ví dụ không phụ thuộc database.
+    // Fixed data so the example does not depend on a database.
     private final Map<String, DocumentView> documents = Map.of(
             "a-1", new DocumentView("a-1", "alice", "Alice's report"),
             "b-1", new DocumentView("b-1", "bob", "Bob's report")
@@ -184,7 +184,7 @@ public class DocumentService {
     @PreAuthorize(
             "#owner == authentication.name or hasAuthority('DOC_ADMIN')")
     public Mono<DocumentView> findForOwner(@P("owner") String owner) {
-        // Chỉ được chạy sau khi quyền theo tham số đã đạt.
+        // Only runs after parameter-based authorization passes.
         return Mono.just(new DocumentView(
                 "owner-" + owner, owner, "Private summary"));
     }
@@ -192,21 +192,21 @@ public class DocumentService {
     @PostAuthorize(
             "returnObject.owner == authentication.name or hasAuthority('DOC_ADMIN')")
     public Mono<DocumentView> read(String id) {
-        // Chỉ tại đây mới xác định được chủ sở hữu của ID.
+        // Only here is the owner of the ID determined.
         return Mono.justOrEmpty(documents.get(id));
     }
 }
 ```
 
-`@P("owner")` giúp Spring Security nhận diện tên tham số trong SpEL ngay cả khi build không giữ metadata Java parameter names. Nếu không dùng `@P`, project có thể cần compile option `-parameters` hoặc cơ chế discovery tương thích. Không viết một test phụ thuộc `#owner` rồi bỏ qua cách tên tham số được khôi phục tại runtime.
+`@P("owner")` helps Spring Security resolve the parameter name in SpEL even when builds do not retain Java parameter-name metadata. Without `@P`, the project may need the `-parameters` compiler flag or a compatible discovery mechanism. Never write a test depending on `#owner` and overlook how parameter names are resolved at runtime.
 
-Biểu thức `#owner == authentication.name` so sánh chủ hồ sơ được yêu cầu với tên `Authentication` hiện tại. Mệnh đề `hasAuthority('DOC_ADMIN')` cho phép một quyền quản trị riêng vượt qua giới hạn chủ sở hữu. `DOC_ADMIN` là **authority chính xác**, không phải role mặc định `ROLE_ADMIN`.
+The expression `#owner == authentication.name` compares the requested profile owner with the current `Authentication` name. The `hasAuthority('DOC_ADMIN')` clause allows a separate administrative authority to override ownership restrictions. `DOC_ADMIN` is an **exact authority**, not the default `ROLE_ADMIN` role.
 
-Ở `read(String id)`, method chưa biết owner cho tới khi dữ liệu được tìm. Với `Mono<DocumentView>`, cơ chế after-method authorization có thể đánh giá giá trị `DocumentView` được phát ra so với `authentication.name`. Kết quả không được phép sẽ bị từ chối trước khi được giao cho caller. Khi publisher rỗng, không có đối tượng để kiểm tra; ứng dụng cần xác định xử lý “không tìm thấy” riêng, chẳng hạn `404 Not Found`, thay vì gộp tự động với `403`.
+In `read(String id)`, the method does not know the owner until the data is looked up. With `Mono<DocumentView>`, after-method authorization evaluates the emitted `DocumentView` against `authentication.name`. Unauthorized results are denied before delivery to the caller. When the publisher is empty, there is no object to check; applications need dedicated handling for "not found", such as `404 Not Found`, rather than conflating it with `403`.
 
-Điều kiện quyền của ví dụ chỉ dành cho mục đích học: với mô hình dữ liệu thật cần xử lý cả tenant, trạng thái tài liệu, role được cấp, delegation và các quy tắc khác. So sánh một string `owner` không đủ làm chính sách phân quyền đa tenant nếu account ID không được ràng buộc với tenant.
+The example's permission condition is purely instructional: real data models must consider tenants, document state, granted roles, delegation, and other rules. Comparing an `owner` string alone is insufficient for multi-tenant authorization if account IDs are not bound to tenants.
 
-### Controller gọi qua Spring bean
+### Controller Invoking the Spring Bean
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -237,13 +237,13 @@ class DocumentController {
 }
 ```
 
-Controller không tự thay thế logic `@PreAuthorize`/`@PostAuthorize`. Nó chỉ gọi service qua bean đã được inject. Khi service báo `AccessDeniedException` cho một request đã xác thực, security exception handling ở WebFlux thường trả HTTP `403 Forbidden`. Request chưa có Authentication phù hợp sẽ bị HTTP chain chặn trước service.
+The controller does not duplicate `@PreAuthorize`/`@PostAuthorize` logic. It simply calls the service via the injected bean. When the service signals `AccessDeniedException` for an authenticated request, WebFlux security exception handling typically returns HTTP `403 Forbidden`. Requests lacking appropriate Authentication are blocked by the HTTP chain before reaching the service.
 
-Để chạy mẫu trong một Spring Boot WebFlux project, tạo lớp `@SpringBootApplication` ở package bao trùm `ReactiveDocumentSecurityConfig`, `DocumentService` và `DocumentController`. Khi file Java tách riêng theo class, không đặt nhiều `public class` độc lập trong cùng một file.
+To run the sample in a Spring Boot WebFlux project, place a `@SpringBootApplication` class in a package enclosing `ReactiveDocumentSecurityConfig`, `DocumentService`, and `DocumentController`. When Java files are split by class, do not place multiple independent `public class` declarations in the same file.
 
-## 4. Kiểm thử qua HTTP bằng WebTestClient
+## 4. Testing Over HTTP with WebTestClient
 
-Bộ test này kiểm chứng cả HTTP security chain và method interceptors. `WebTestClient` bind vào application context, áp dụng `springSecurity()`, sau đó dùng `mockUser()` để cung cấp Authentication thử nghiệm cho request.
+This test suite verifies both the HTTP security chain and method interceptors. `WebTestClient` binds to the application context, applies `springSecurity()`, and uses `mockUser()` to supply test Authentication for each request.
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -310,7 +310,7 @@ class ReactiveDocumentSecurityHttpTest {
 
     @Test
     void anotherOwnersReturnedDocument_isForbidden() {
-        // Chỉ có ID trong URL; owner được biết sau service.read().
+        // Only the ID is in the URL; owner is known after service.read().
         client.mutateWith(mockUser("bob").roles("USER"))
                 .get()
                 .uri("/api/documents/a-1")
@@ -340,24 +340,24 @@ class ReactiveDocumentSecurityHttpTest {
 }
 ```
 
-Các test bao phủ hai điểm quyết định riêng:
+The tests cover two separate decision points:
 
-| Test | Authentication mô phỏng | Điều kiện quyết định | HTTP kỳ vọng |
+| Test | Simulated Authentication | Decision Condition | Expected HTTP |
 | --- | --- | --- | --- |
 | `correctOwnerArgument_isAllowed` | Alice + `ROLE_USER` | `#owner == authentication.name` | `200` |
-| `anotherOwnersArgument_isForbiddenBeforeMethod` | Bob + `ROLE_USER` | `#owner` là Alice, không có `DOC_ADMIN` | `403` |
-| `ownReturnedDocument_isAllowed` | Alice | `returnObject.owner` là Alice | `200` |
-| `anotherOwnersReturnedDocument_isForbidden` | Bob | Bản ghi `a-1` thuộc Alice | `403` |
-| `documentAdmin_isAllowedAcrossOwners` | Auditor + `DOC_ADMIN` | Nhánh quyền admin cho phép | `200` |
-| `anonymousRequest_isRejectedByHttpChain` | Không có authentication | `/api/documents/**` cần đăng nhập | `401` |
+| `anotherOwnersArgument_isForbiddenBeforeMethod` | Bob + `ROLE_USER` | `#owner` is Alice, lacks `DOC_ADMIN` | `403` |
+| `ownReturnedDocument_isAllowed` | Alice | `returnObject.owner` is Alice | `200` |
+| `anotherOwnersReturnedDocument_isForbidden` | Bob | Record `a-1` belongs to Alice | `403` |
+| `documentAdmin_isAllowedAcrossOwners` | Auditor + `DOC_ADMIN` | Admin permission branch allows | `200` |
+| `anonymousRequest_isRejectedByHttpChain` | No authentication | `/api/documents/**` requires login | `401` |
 
-**Giữ đúng điều kiện của test:** `mockUser()` chỉ tạo Authentication để đưa vào security context. Nó không kiểm tra mật khẩu, OAuth2 login, bearer token hoặc chữ ký JWT. Test trên xác minh logic method security **sau khi đã có danh tính**. Với ứng dụng sử dụng JWT thực tế, bổ sung test resource server riêng để xác nhận JWT claims được chuyển thành authorities đúng trước khi các rule method được áp dụng.
+**Keep test conditions accurate:** `mockUser()` only creates Authentication to put into the security context. It does not check passwords, OAuth2 login, bearer tokens, or JWT signatures. The tests above verify method security logic **once identity is already established**. For applications using real JWTs, add separate resource server tests confirming JWT claims map to the right authorities before method rules execute.
 
-Nếu ứng dụng dùng `formLogin()`, callback OAuth2 hay entry point khác, status khi chưa đăng nhập có thể là redirect thay vì 401. Không thay đổi assertion tùy ý để “cho xanh”: cần đọc đúng cấu hình security của endpoint và định nghĩa HTTP contract tương ứng.
+If the application uses `formLogin()`, OAuth2 callbacks, or another entry point, unauthenticated status codes may be redirects instead of 401. Never alter assertions arbitrarily to "make them green": read the endpoint's security configuration and define the matching HTTP contract.
 
-## 5. Kiểm tra trực tiếp reactive service bằng StepVerifier
+## 5. Directly Testing the Reactive Service with StepVerifier
 
-HTTP test xác minh wiring giữa controller, filter chain và Spring service. Khi muốn kiểm tra chính sách service độc lập với HTTP, inject **Spring bean đã qua proxy** rồi gắn Authentication vào Reactor Context của subscription:
+HTTP tests verify wiring among the controller, filter chain, and Spring service. When you want to test service policies independently of HTTP, inject the **proxied Spring bean** and attach Authentication to the subscription's Reactor Context:
 
 ```java
 import java.util.List;
@@ -428,15 +428,15 @@ class ReactiveDocumentServiceTest {
 }
 ```
 
-`StepVerifier` **subscribe** vào Publisher, vì vậy interceptor Reactive có cơ hội chạy trong Reactor Context đã được thiết lập. Nếu chỉ gọi `service.read("a-1")` rồi bỏ đó, một pipeline Reactive lười thực thi chưa chắc đã đi qua nhánh cần kiểm tra.
+`StepVerifier` **subscribes** to the Publisher, giving the Reactive interceptor a chance to run inside the configured Reactor Context. Merely calling `service.read("a-1")` and discarding it may leave a lazy Reactive pipeline unexecuted on the branch you want to test.
 
-`withAuthentication(...)` tạo Context cho chính subscription đó, giúp mỗi test dùng một principal riêng. Không phải tự đặt `SecurityContextHolder` global, không phải tạo fake HTTP request và không phải dùng `.block()`. Đối tượng `UsernamePasswordAuthenticationToken` được khởi tạo bằng constructor có authorities nên được coi là authenticated cho mục đích test.
+`withAuthentication(...)` creates a Context specifically for that subscription, allowing each test to use a distinct principal. There is no need to mutate global `SecurityContextHolder`, forge fake HTTP requests, or call `.block()`. A `UsernamePasswordAuthenticationToken` created with the authorities constructor is treated as authenticated for testing purposes.
 
-Một điểm cần nhớ: nếu thay `@Autowired DocumentService` bằng `new DocumentService()` thì annotation method security có thể không được thực thi vì không còn Spring proxy. Test mong `AccessDeniedException` sẽ thất bại; khi gặp tình huống này, kiểm tra wiring trước khi sửa SpEL.
+One thing to keep in mind: if `@Autowired DocumentService` is replaced by `new DocumentService()`, method security annotations will not execute because there is no longer a Spring proxy. Tests expecting `AccessDeniedException` will fail; when encountering that, check wiring before editing SpEL.
 
-## 6. `@PreAuthorize`: kiểm tra tham số trước khi gọi service
+## 6. `@PreAuthorize`: Checking Parameters Before Calling the Service
 
-Đôi khi quyền phụ thuộc vào hai hoặc nhiều tham số:
+Sometimes permissions depend on two or more parameters:
 
 ```java
 @PreAuthorize(
@@ -451,9 +451,9 @@ public Mono<DocumentView> find(
 }
 ```
 
-Đoạn trên chỉ là **ví dụ mở rộng có điều kiện**: `authentication.details.tenant` phải thực sự tồn tại trong kiểu Authentication mà ứng dụng sử dụng. `mockUser()` mặc định không có một tenant object như vậy. Với app đa tenant, nên thiết kế `tenant` dựa trên danh tính/tokens đã xác thực và policy kiểm tra nguồn dữ liệu tin cậy; không để client tự truyền một tenant rồi mặc định coi nó là chính chủ.
+The snippet above is only a **conditional extended example**: `authentication.details.tenant` must actually exist on the Authentication type used by the application. Default `mockUser()` has no such tenant object. In multi-tenant apps, derive `tenant` from verified identities/tokens and policies checking trusted data sources; never let clients pass an arbitrary tenant parameter and assume ownership automatically.
 
-Để giữ quy tắc dễ đọc, có thể chuyển kiểm tra sang Spring bean:
+To keep rules readable, you can move checks into a Spring bean:
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -473,7 +473,7 @@ class DocumentPolicy {
 }
 ```
 
-Service gọi biểu thức:
+The service invokes the expression:
 
 ```java
 @PreAuthorize("@documentPolicy.mayReadOwner(#owner, authentication)")
@@ -482,17 +482,17 @@ public Mono<DocumentView> findForOwner(@P("owner") String owner) {
 }
 ```
 
-Lợi ích là policy có thể được kiểm tra bằng unit test và tái sử dụng. Hàm kiểm tra `mayReadOwner(...)` trong ví dụ chỉ xử lý dữ liệu trong bộ nhớ và trả boolean ngay, không truy vấn database hay gọi network.
+The benefit is that the policy can be unit-tested and reused. In the example, `mayReadOwner(...)` inspects in-memory data and returns a boolean immediately without database queries or network calls.
 
-Trong Reactive Method Security dựa trên AuthorizationManager, hỗ trợ các dạng biểu thức và policy trả kết quả Reactive đã phát triển theo phiên bản. Nếu muốn trả `Mono<Boolean>` từ SpEL hoặc quyết định bất đồng bộ bằng custom `ReactiveAuthorizationManager`, hãy dựa vào API/version đang dùng và viết test riêng cho cả cho phép, từ chối, error và publisher rỗng. **Không gọi `Mono.block()` trong một biểu thức để “ép” trả boolean.**
+In AuthorizationManager-based Reactive Method Security, support for expression forms and reactive-returning policies has evolved across versions. If you want to return `Mono<Boolean>` from SpEL or decide asynchronously using a custom `ReactiveAuthorizationManager`, verify against your running API/version and write dedicated tests for allow, deny, error, and empty publishers. **Never call `Mono.block()` inside an expression to "force" a boolean return.**
 
-### Quy tắc không nên chỉ dựa vào tên hiển thị
+### Rules Should Not Rely Solely on Display Names
 
-`authentication.name` là cách đơn giản để minh họa quyền theo owner, nhưng một ứng dụng thực có thể dùng subject ID, tenant ID, account ID hoặc quan hệ group. Hai người thuộc hai tenant có thể có cùng username. Nếu dữ liệu có nhiều chiều sở hữu, policy nên kiểm tra bằng các ID ổn định đã xác thực, không chỉ bằng một tên hiển thị do request cung cấp.
+`authentication.name` is a simple way to illustrate owner-based access, whereas real applications often use subject IDs, tenant IDs, account IDs, or group relationships. Two users in different tenants might share the same username. When data has multiple ownership dimensions, policies should compare verified, stable IDs rather than a display name supplied in the request.
 
-## 7. `@PostAuthorize`: kiểm tra chính đối tượng đã được lấy ra
+## 7. `@PostAuthorize`: Checking the Retrieved Object Itself
 
-Với `read("a-1")`, tham số ID không cho biết chủ sở hữu. Service phải đọc dữ liệu rồi mới quyết định:
+With `read("a-1")`, the ID parameter does not reveal the owner. The service must fetch the data first before deciding:
 
 ```java
 @PostAuthorize(
@@ -503,26 +503,26 @@ public Mono<DocumentView> read(String id) {
 }
 ```
 
-Trong trường hợp `Mono<DocumentView>` và cơ chế Reactive after-method authorization được bật, `returnObject` đại diện cho giá trị tài liệu được kiểm tra, cho phép đối chiếu `getOwner()` với Authentication. Khi bị từ chối, Publisher kết thúc bằng lỗi authorization và không trả tài liệu bị chặn cho subscriber.
+When `Mono<DocumentView>` is used and Reactive after-method authorization is enabled, `returnObject` represents the inspected document value, allowing `getOwner()` to be compared against Authentication. When denied, the Publisher terminates with an authorization error and does not deliver the blocked document to the subscriber.
 
-Khác với `@PreAuthorize`, **công việc đọc dữ liệu có thể đã diễn ra** trước khi `@PostAuthorize` ra quyết định. Vì vậy:
+Unlike `@PreAuthorize`, **data retrieval work may have already executed** before `@PostAuthorize` makes its decision. Therefore:
 
-- Với **phương thức chỉ đọc một đối tượng**, after-method check có thể là một lớp bảo vệ hữu ích, đặc biệt khi ID không trực tiếp thể hiện owner.
-- Với **phương thức ghi, gửi email, gọi thanh toán hoặc phát sự kiện**, không đặt authorization duy nhất ở `@PostAuthorize`; side effect có thể đã xảy ra trước lúc bị từ chối.
-- Với **kho dữ liệu lớn**, tránh lấy toàn bộ dữ liệu rồi lọc quyền sau; nên áp dụng giới hạn tenant/owner ngay trong truy vấn để giảm truy cập dư thừa và tránh lộ dữ liệu qua log/cache.
-- Với **Publisher rỗng hoặc lỗi nghiệp vụ**, cần kiểm tra riêng hợp đồng không tìm thấy/không hợp lệ. Không tự động diễn giải `Mono.empty()` thành “đã xác thực và được phép”.
+- For **read-only single-object methods**, after-method checks can serve as a useful safeguard, especially when the ID does not directly convey ownership.
+- For **write methods, sending emails, triggering payments, or emitting events**, never place authorization solely on `@PostAuthorize`; side effects may already have happened prior to denial.
+- For **large data stores**, avoid fetching everything and filtering permissions afterward; enforce tenant/owner constraints right in the query to minimize redundant reads and prevent data leaks in logs/caches.
+- For **empty Publishers or business errors**, test not-found/invalid contracts separately. Never implicitly equate `Mono.empty()` with "authenticated and permitted".
 
-Điều kiện `returnObject.owner` giả định object có getter/property có thể được SpEL đọc. Với dữ liệu dạng `Map`, biểu thức có thể cần `returnObject['owner']`; với DTO khác, hãy dùng getter thực tế. Không áp một biểu thức cho mọi kiểu return value mà không có test.
+The condition `returnObject.owner` assumes the object exposes a getter/property readable by SpEL. For `Map`-shaped data, expressions may need `returnObject['owner']`; for other DTOs, use their actual getters. Never apply one expression across every return type without testing.
 
-### Phân biệt `@PostAuthorize` và `@PostFilter`
+### Distinguishing `@PostAuthorize` and `@PostFilter`
 
-`@PostAuthorize` đưa ra quyết định **cho phép hoặc từ chối một kết quả**. `@PostFilter` (nếu được hỗ trợ với kiểu trả về/phiên bản cụ thể) **lọc từng phần tử**, có thể chỉ trả các phần tử hợp lệ. Khi cần trả nhiều bản ghi của cùng tenant, filtering thường phù hợp hơn từ chối toàn bộ, nhưng phép lọc ở tầng service không thay thế truy vấn database bảo đảm giới hạn dữ liệu.
+`@PostAuthorize` decides **whether to allow or deny a single result**. `@PostFilter` (when supported for a given return type/version) **filters individual elements**, returning only permitted items. When multiple records belonging to the same tenant need to be returned, filtering is often more appropriate than rejecting the whole response, though service-layer filtering does not replace database queries enforcing data boundaries.
 
-## 8. `@PreFilter` và `@PostFilter`: dùng khi kiểu dữ liệu và phiên bản hỗ trợ
+## 8. `@PreFilter` and `@PostFilter`: Use When Data Types and Versions Support Them
 
-Spring Security có các interceptor Reactive `PreFilterAuthorizationReactiveMethodInterceptor` và `PostFilterAuthorizationReactiveMethodInterceptor` trong cơ chế AuthorizationManager. Chúng cho phép dùng biểu thức dựa trên `filterObject`. Tuy nhiên, cách các interceptor xử lý loại Publisher, tham số collection, cấu trúc phần tử và hành vi filter còn phụ thuộc phiên bản/mode. Vì thế **đừng mặc định một ví dụ Collection/Stream của Servlet có thể áp nguyên xi cho `Flux` Reactive** mà chưa kiểm chứng.
+Spring Security includes Reactive interceptors `PreFilterAuthorizationReactiveMethodInterceptor` and `PostFilterAuthorizationReactiveMethodInterceptor` within the AuthorizationManager infrastructure. They enable expressions referencing `filterObject`. However, how these interceptors handle Publisher types, collection arguments, element structures, and filtering behavior depends on the version and mode. Therefore **never assume a Servlet Collection/Stream example applies verbatim to Reactive `Flux`** without verification.
 
-### Ví dụ ý tưởng cho `@PostFilter` trên Flux
+### Conceptual Example for `@PostFilter` on Flux
 
 ```java
 import org.springframework.security.access.prepost.PostFilter;
@@ -538,18 +538,18 @@ public Flux<DocumentView> findVisibleDocuments() {
 }
 ```
 
-Trong cấu hình có interceptor hỗ trợ lọc từng item của `Flux`, Alice nhận bản ghi Alice, Bob nhận bản ghi Bob, còn `DOC_ADMIN` nhận cả hai. Có thể kiểm tra bằng `StepVerifier.expectNextMatches(...)` và xác nhận kết thúc với số phần tử mong đợi.
+In configurations where the interceptor supports filtering individual `Flux` items, Alice receives Alice's record, Bob receives Bob's record, and `DOC_ADMIN` receives both. You can verify this with `StepVerifier.expectNextMatches(...)` and confirm completion with the expected item count.
 
-Nhưng đây là **ví dụ phụ thuộc khả năng hỗ trợ của phiên bản**. Trước khi chọn nó làm cơ chế an toàn của sản phẩm, phải chạy test chứng minh:
+However, this is an **example dependent on version support**. Before choosing it as a production safety mechanism, run tests proving:
 
-1. Interceptor đang được kích hoạt trên **Spring proxied bean**, không phải object khởi tạo bằng `new`.
-2. `filterObject` được hiểu là **từng `DocumentView`** chứ không phải chính đối tượng Publisher.
-3. Người dùng chỉ nhận các mục được phép, không có phần tử bí mật được phát ra trước khi filter.
-4. Một publisher lớn hoặc vô hạn không bị gom toàn bộ vào bộ nhớ.
+1. The interceptor is active on a **Spring proxied bean**, not an object created with `new`.
+2. `filterObject` resolves to **each `DocumentView`** rather than the Publisher instance itself.
+3. Users receive only permitted items, with no secret elements emitted prior to filtering.
+4. A large or infinite publisher is not buffered entirely into memory.
 
-Nếu framework không hỗ trợ đúng kiểu mong muốn, cách chắc chắn hơn là áp quyền tại repository/query hoặc dùng một filter Reactive do ứng dụng định nghĩa với context đã xác thực, rồi viết test bằng `StepVerifier`. Bản thân `Flux.filter(...)` chỉ là phép lọc dữ liệu; nếu không ràng buộc với danh tính đã xác thực và không được áp dụng nhất quán, nó không tự trở thành giải pháp phân quyền.
+If the framework does not support the exact shape desired, a safer approach is enforcing permissions in the repository/query or applying an application-defined Reactive filter using the verified context, then testing with `StepVerifier`. `Flux.filter(...)` by itself is just data filtering; unless bound to verified identity and applied consistently, it is not automatically an authorization solution.
 
-### Ví dụ ý tưởng cho `@PreFilter` với collection đầu vào
+### Conceptual Example for `@PreFilter` with Input Collections
 
 ```java
 import java.util.List;
@@ -560,18 +560,18 @@ import org.springframework.security.access.prepost.PreFilter;
     value = "filterObject.owner == authentication.name")
 public Mono<Integer> processDocuments(
         @P("documents") List<DocumentView> documents) {
-    // Chỉ minh họa việc method nhận danh sách đã lọc.
+    // Only illustrates the method receiving the filtered list.
     return Mono.just(documents.size());
 }
 ```
 
-`@PreFilter` có thể giảm các phần tử không thuộc người gọi trước khi method xử lý, nếu collection/argument được interceptor tương ứng hỗ trợ. Với dữ liệu **ghi/đổi trạng thái**, việc âm thầm bỏ những phần tử trái phép có thể gây hiểu nhầm (“gửi 10 yêu cầu nhưng chỉ xử lý 3”). Trong nhiều API nghiệp vụ, phù hợp hơn là **từ chối toàn bộ request** và trả lỗi tường minh khi danh sách chứa item không được phép.
+`@PreFilter` can strip elements not belonging to the caller before the method processes them, provided the collection/argument is supported by the matching interceptor. For **write/state-mutating** operations, silently dropping unauthorized items can be misleading ("sent 10 items, only 3 processed"). In many business APIs, it is better to **reject the entire request** with an explicit error when the list contains any unauthorized item.
 
-Ngoài ra, dữ liệu truyền vào có thể là immutable list, custom collection hay một Publisher; test cần xác minh framework có thể lọc mà không phá contract của method hoặc thay đổi collection ngoài ý muốn. Khi có nhiều tham số dạng collection, `filterTarget` hoặc cách đặt tên tham số phải chính xác.
+Furthermore, input data might be an immutable list, custom collection, or Publisher; tests must confirm the framework can filter without breaking the method contract or mutating collections unexpectedly. When multiple collection parameters exist, `filterTarget` or parameter naming must be exact.
 
-### Lọc quyền ở database thường hiệu quả hơn
+### Filtering Permissions at the Database Is Usually More Efficient
 
-Thay vì đọc mọi tài liệu rồi dùng post-filter, có thể xác định principal và đưa điều kiện owner/tenant vào query:
+Instead of reading all documents and post-filtering, resolve the principal and push owner/tenant criteria into the query:
 
 ```java
 public Flux<DocumentView> findOwnedDocuments() {
@@ -582,11 +582,11 @@ public Flux<DocumentView> findOwnedDocuments() {
 }
 ```
 
-Đây là ý tưởng về phân tách trách nhiệm; `repository.findByOwner(...)` phải là phương thức truy vấn Reactive thật trong ứng dụng. Với `DOC_ADMIN` hoặc delegated access, policy cần chọn query phù hợp thay vì chỉ so sánh tên. Luôn kiểm tra quyền tenant trước khi cấp dữ liệu, và dùng test nhiều principal để tránh lộ dữ liệu giữa các subscription.
+This illustrates separation of concerns; `repository.findByOwner(...)` must be a real Reactive query method in the application. For `DOC_ADMIN` or delegated access, the policy needs to select the right query rather than only comparing names. Always verify tenant permissions before supplying data, and test with multiple principals to prevent cross-subscription data leaks.
 
-## 9. Đưa JWT/OAuth2/OIDC giả lập vào rule phương thức
+## 9. Passing Mock JWT/OAuth2/OIDC Principals into Method Rules
 
-Với Resource Server sử dụng JWT, `mockJwt()` của `spring-security-test` cho phép tạo sẵn `JwtAuthenticationToken` trong WebTestClient. Khi service yêu cầu scope cụ thể:
+For Resource Servers using JWT, `mockJwt()` from `spring-security-test` lets you pre-build a `JwtAuthenticationToken` in WebTestClient. When a service requires a specific scope:
 
 ```java
 @PreAuthorize(
@@ -616,83 +616,83 @@ client.mutateWith(mockJwt()
     .expectStatus().isOk();
 ```
 
-Đoạn này minh họa **cách gắn JWT principal và authority**, nhưng để thực thi thì controller `/api/documents/owner/alice` phải gọi đúng method `readForOwner` có annotation vừa thêm. Nếu controller vẫn gọi `findForOwner` ở mục 3, test sẽ kiểm tra policy của method đó chứ không phải `readForOwner`.
+This snippet illustrates **how to attach a JWT principal and authority**, but to execute it the `/api/documents/owner/alice` controller must actually call the newly annotated `readForOwner` method. If the controller still calls `findForOwner` from Section 3, the test evaluates that method's policy instead of `readForOwner`.
 
-`mockJwt().authorities(...)` **gắn thẳng authorities vào Authentication**; test không chứng minh converter thật đã tạo `SCOPE_documents.read` từ claim `scope`, cũng không xác minh chữ ký JWT. Muốn kiểm tra bearer HTTP thực sự, gửi header `Authorization: Bearer ...` và dùng `ReactiveJwtDecoder` giả lập để kiểm tra bước giải mã/chuyển đổi; muốn kiểm chứng cryptographic validation, dùng decoder thật và token đã ký bằng khóa test.
+`mockJwt().authorities(...)` **attaches authorities directly onto Authentication**; the test does not prove a real converter derived `SCOPE_documents.read` from the `scope` claim, nor does it verify JWT signatures. To test real HTTP bearer handling, send an `Authorization: Bearer ...` header and use a mock `ReactiveJwtDecoder` to verify decoding/conversion; to verify cryptographic validation, use a real decoder and tokens signed with a test key.
 
-Tương tự, `mockOidcLogin()` tạo `OidcUser` đã được xác thực ở request, nhưng không chạy toàn bộ OAuth2/OIDC redirect, state, authorization code hay ID token verification. Nó phù hợp để test quyền **sau đăng nhập**, khi policy dựa trên claims/authorities của OIDC principal.
+Similarly, `mockOidcLogin()` creates an authenticated `OidcUser` on the request, without running the full OAuth2/OIDC redirect, state, authorization code, or ID token verification flow. It is suited for testing **post-login** permissions when policies rely on OIDC principal claims/authorities.
 
-Với ứng dụng dùng nhiều cơ chế, hãy xác minh kiểu Authentication, issuer/tenant claim và scope mapping trong các test chuyên biệt. Không suy ra `ROLE_ADMIN` từ `SCOPE_admin` nếu ứng dụng không có converter định nghĩa rõ việc đó.
+For applications using multiple mechanisms, verify the Authentication type, issuer/tenant claims, and scope mappings in dedicated tests. Do not infer `ROLE_ADMIN` from `SCOPE_admin` unless the application explicitly defines a converter doing so.
 
-## 10. Những lỗi kiểm thử thường gặp
+## 10. Common Testing Mistakes
 
-**1. Gắn `@EnableMethodSecurity` thay vì `@EnableReactiveMethodSecurity`.** WebFlux có cơ chế riêng dựa trên Reactor Context và interceptor Reactive. Hãy bật đúng annotation và chạy test chứng minh denied branch thực sự hoạt động.
+**1. Using `@EnableMethodSecurity` instead of `@EnableReactiveMethodSecurity`.** WebFlux has its own mechanism built on Reactor Context and Reactive interceptors. Enable the right annotation and run tests proving the denied branch actually works.
 
-**2. Gọi service bằng `new` hoặc self-invocation.** Spring AOP không intercept lời gọi không đi qua proxy; `@PreAuthorize`/`@PostAuthorize` có thể bị bỏ qua. Inject Spring bean và đặt method bảo vệ trong bean được gọi từ bean khác.
+**2. Calling the service with `new` or self-invocation.** Spring AOP does not intercept calls bypassing the proxy; `@PreAuthorize`/`@PostAuthorize` can be skipped. Inject Spring beans and place protected methods on beans called from other beans.
 
-**3. Bỏ quên `-parameters` hoặc `@P`.** SpEL `#owner` có thể không nhận ra tên tham số; thêm `@P("owner")` hoặc cấu hình compiler phù hợp, rồi kiểm tra test cả cho phép và từ chối.
+**3. Forgetting `-parameters` or `@P`.** SpEL `#owner` may fail to resolve parameter names; add `@P("owner")` or configure the compiler appropriately, then test both allowed and denied paths.
 
-**4. Test chỉ assert `200 OK`.** Nếu method security chưa kích hoạt, tất cả request có thể trả 200. Cần ca Bob xem tài liệu Alice trả `403` và ca Alice được phép trả 200.
+**4. Tests only assert `200 OK`.** If method security is inactive, every request may return 200. Include a case where Bob requests Alice's document and gets `403`, alongside Alice's allowed `200` case.
 
-**5. Nhầm quyết định ở HTTP với quyết định ở method.** Nếu HTTP filter đã trả 403 trước controller thì test chưa chứng minh `@PostAuthorize`. Ví dụ bài này chỉ yêu cầu `authenticated()` ở HTTP, để quyền theo owner được quyết định bên trong service.
+**5. Confusing HTTP decisions with method decisions.** If the HTTP filter already returns 403 before the controller, the test has not proven `@PostAuthorize`. This lesson's example only requires `authenticated()` at HTTP so owner permissions are decided inside the service.
 
-**6. Dùng `@PostAuthorize` cho lệnh ghi dữ liệu.** Trước khi bị chặn, side effect đã có thể xảy ra. Với thay đổi trạng thái, kiểm tra quyền trước thao tác hoặc trong transaction/query.
+**6. Using `@PostAuthorize` on data-mutating commands.** Before denial occurs, side effects may already have run. For state changes, check permissions prior to the operation or inside the transaction/query.
 
-**7. Dùng `@PostFilter` để lọc toàn bộ bảng lớn trong bộ nhớ.** Cách đó có thể tốn tài nguyên, làm sai pagination và không đảm bảo dữ liệu không xuất hiện ở log/cache trung gian. Giới hạn theo owner/tenant ngay tại repository khi có thể.
+**7. Using `@PostFilter` to filter an entire large table in memory.** That can waste resources, break pagination, and fail to stop data from appearing in intermediate logs/caches. Filter by owner/tenant at the repository whenever possible.
 
-**8. Giả định filtering annotations hỗ trợ mọi dạng `Flux`/`Mono`.** Kiểm tra version, shape của method argument/return type, `filterObject` và readback test. Nếu không hỗ trợ, dùng policy/query rõ ràng.
+**8. Assuming filtering annotations support every `Flux`/`Mono` shape.** Verify version, method argument/return type shapes, `filterObject`, and readback tests. If unsupported, use explicit policies/queries.
 
-**9. Dùng `block()` trong rule truy cập dữ liệu Reactive.** Expression nên nhanh, không chặn. Nếu phải query policy async, dùng cơ chế Reactive phù hợp với phiên bản đang triển khai.
+**9. Calling `block()` inside Reactive data access rules.** Expressions should be fast and non-blocking. If asynchronous policy lookups are required, use Reactive mechanisms supported by your deployed version.
 
-**10. Quên Reactor Context trong test service.** Gọi StepVerifier mà không `contextWrite(withAuthentication(...))` có thể khiến policy không tìm được Authentication. WebTestClient với `springSecurity()` đặt context giúp ở tầng HTTP.
+**10. Forgetting Reactor Context in service tests.** Calling StepVerifier without `contextWrite(withAuthentication(...))` can leave policies unable to find Authentication. WebTestClient with `springSecurity()` populates context at the HTTP layer.
 
-**11. Nhầm `hasRole` với `hasAuthority`.** `hasRole("ADMIN")` tìm `ROLE_ADMIN`, trong khi `hasAuthority("DOC_ADMIN")` tìm chính xác authority này; JWT scopes có thể được ánh xạ thành `SCOPE_...`.
+**11. Confusing `hasRole` with `hasAuthority`.** `hasRole("ADMIN")` looks for `ROLE_ADMIN`, while `hasAuthority("DOC_ADMIN")` looks for that exact string; JWT scopes may map to `SCOPE_...`.
 
-**12. Quyền theo username nhưng bỏ qua tenant.** Username không phải lúc nào là identifier duy nhất; policy dữ liệu nên dùng account/tenant IDs từ Authentication đã kiểm chứng.
+**12. Checking username-based permissions while ignoring tenant.** Usernames are not always globally unique identifiers; data policies should use verified account/tenant IDs from Authentication.
 
-**13. Bỏ qua subscription/lỗi sau khi tạo Publisher.** Test chỉ gọi method mà không subscribe có thể chưa kích hoạt đường đi cần quan sát. Dùng `StepVerifier` hoặc `WebTestClient` và assert cả success/error.
+**13. Neglecting subscription/errors after creating a Publisher.** Tests that only call a method without subscribing may never execute the path under observation. Use `StepVerifier` or `WebTestClient` and assert both success and error cases.
 
-**14. Đồng nhất “không tìm thấy” và “không được phép”.** `Mono.empty()`, lỗi authorization và lỗi repository là ba loại kết quả khác nhau; API có thể chọn 404 để hạn chế tiết lộ sự tồn tại của tài nguyên nhưng phải định nghĩa rõ policy đó và test nhất quán.
+**14. Conflating "not found" with "forbidden".** `Mono.empty()`, authorization errors, and repository errors are three distinct outcomes; an API may choose 404 to avoid disclosing resource existence, but must define that policy clearly and test it consistently.
 
-## 11. Checklist và bài tập thực hành
+## 11. Checklist and Practice Exercises
 
-Trước khi coi một bài test **quyền theo dữ liệu** là đầy đủ, hãy xác nhận:
+Before considering a **data-driven authorization** test suite complete, confirm:
 
-1. `@EnableReactiveMethodSecurity` được bật trên WebFlux configuration và service là Spring bean đã qua proxy.
-2. `@PreAuthorize` từ chối đúng khi tham số owner khác principal và chấp nhận khi đúng owner/quyền admin.
-3. `@PostAuthorize` từ chối tài liệu thực sự thuộc user khác, kể cả khi URL chỉ chứa ID.
-4. HTTP test dùng `WebTestClient` đã `apply(springSecurity())`, có cả 200, 403 và 401 phù hợp security entry point.
-5. Service test dùng `StepVerifier` trên Spring bean, gắn Authentication vào Reactor Context bằng `contextWrite(...)`.
-6. Nếu dùng `@PreFilter`/`@PostFilter`, test chứng minh lọc đúng từng item và đúng kiểu dữ liệu trên chính phiên bản Spring Security đang chạy.
-7. Các quyền `ROLE_`/`SCOPE_`/custom authorities được kiểm tra đúng chuỗi; không mặc định rằng các loại Authentication khác nhau có mapping giống nhau.
-8. Các phương thức có side effect kiểm tra quyền **trước khi thay đổi trạng thái**; truy vấn dữ liệu lớn được giới hạn theo owner/tenant sớm nhất có thể.
+1. `@EnableReactiveMethodSecurity` is enabled on the WebFlux configuration and the service is a proxied Spring bean.
+2. `@PreAuthorize` denies when the owner parameter differs from the principal and allows matching owners/admin permissions.
+3. `@PostAuthorize` denies records actually owned by another user, even when the URL only contains an ID.
+4. HTTP tests use `WebTestClient` with `apply(springSecurity())`, covering 200, 403, and 401 per the security entry point.
+5. Service tests use `StepVerifier` on the Spring bean, attaching Authentication to the Reactor Context via `contextWrite(...)`.
+6. If `@PreFilter`/`@PostFilter` is used, tests prove item-by-item filtering on the exact data types and running Spring Security version.
+7. `ROLE_`/`SCOPE_`/custom authorities are checked with exact strings; never assume different Authentication types share identical mappings.
+8. Side-effecting methods check permissions **before mutating state**; large data queries are scoped by owner/tenant as early as possible.
 
-### Bài tập 1 — Quyền theo tham số
+### Exercise 1 — Parameter-Based Authorization
 
-Viết thêm endpoint `GET /api/documents/owner/{owner}` có rule `@PreAuthorize("#owner == authentication.name")`. Chạy với Alice gọi Alice (200) và Bob gọi Alice (403). Sau đó thêm `DOC_ADMIN` và kiểm tra trường hợp admin.
+Add an endpoint `GET /api/documents/owner/{owner}` with `@PreAuthorize("#owner == authentication.name")`. Run with Alice requesting Alice (200) and Bob requesting Alice (403). Then add `DOC_ADMIN` and test the admin scenario.
 
-### Bài tập 2 — Quyền theo kết quả
+### Exercise 2 — Result-Based Authorization
 
-Tạo một service `readById(id)` trả `Mono<DocumentView>` từ repository. Dùng `@PostAuthorize("returnObject.owner == authentication.name")`. Bổ sung ca user nhìn tài liệu của mình, của người khác và ID không tồn tại. Xác định cách ứng dụng phân biệt 403 với 404.
+Create a `readById(id)` service method returning `Mono<DocumentView>` from a repository. Use `@PostAuthorize("returnObject.owner == authentication.name")`. Add cases for a user viewing their own document, someone else's document, and a non-existent ID. Define how the application distinguishes 403 from 404.
 
-### Bài tập 3 — Giới hạn Spring AOP
+### Exercise 3 — Spring AOP Limitations
 
-Viết method nội bộ gọi `this.read("a-1")` trong cùng class rồi so sánh với controller inject bean và gọi `service.read("a-1")`. Giải thích trường hợp nào annotation được intercept và sửa bằng cách chuyển logic được bảo vệ sang bean riêng.
+Write an internal method calling `this.read("a-1")` inside the same class and compare it with a controller injecting the bean and calling `service.read("a-1")`. Explain which case intercepts the annotation and fix it by moving protected logic to a separate bean.
 
-### Bài tập 4 — Lọc dữ liệu nhiều phần tử
+### Exercise 4 — Filtering Multi-Element Data
 
-Nếu phiên bản hỗ trợ `@PostFilter` cho `Flux<DocumentView>`, viết test Alice chỉ thấy các bản ghi có `owner=alice` và admin thấy tất cả. Nếu không hỗ trợ đúng semantics, triển khai repository `findByOwner` hoặc policy filter Reactive trong service, rồi test bằng StepVerifier.
+If your version supports `@PostFilter` for `Flux<DocumentView>`, write tests showing Alice sees only `owner=alice` records and admin sees all. If the exact semantics are unsupported, implement a repository `findByOwner` or a Reactive service filter policy, then test with StepVerifier.
 
-### Bài tập 5 — Quyền lấy từ JWT
+### Exercise 5 — Authorities Derived from JWT
 
-Tạo test `mockJwt()` có `sub=alice` và `SCOPE_documents.read` để kiểm tra policy method phù hợp; sau đó dùng `ReactiveJwtDecoder` mock với header bearer để xác minh việc chuyển claim thành authority trong pipeline thật. Nêu rõ bằng chứng mà mỗi test cung cấp.
+Create a `mockJwt()` test with `sub=alice` and `SCOPE_documents.read` to test the matching method policy; then use a mock `ReactiveJwtDecoder` with a bearer header to verify claim-to-authority conversion in the real pipeline. State clearly what evidence each test provides.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security — Reactive Method Security](https://docs.spring.io/spring-security/reference/6.5/reactive/authorization/method.html)
 - [Spring Security — Reactive Authorization](https://docs.spring.io/spring-security/reference/reactive/authorization/index.html)
 - [Spring Security — Reactive WebTestClient Support](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html)
-- [Spring Security — Method Security Concepts and Filtering](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html) (các ví dụ Servlet để đối chiếu; cần xác minh hỗ trợ Reactive trước khi áp dụng)
+- [Spring Security — Method Security Concepts and Filtering](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html) (Servlet examples for reference; verify Reactive support before applying)
 - [Spring Security — Reactive Security Context](https://docs.spring.io/spring-security/reference/reactive/authentication/index.html)
 
-Quyền theo **tham số** phù hợp với `@PreAuthorize` khi caller đã cung cấp thông tin cần kiểm tra; quyền theo **đối tượng được tìm thấy** phù hợp với `@PostAuthorize` khi chỉ service mới biết chủ sở hữu thật. Kết hợp WebTestClient và StepVerifier trên Spring proxy giúp kiểm chứng cả HTTP response lẫn quyết định method security trong Reactor Context. Khi xử lý danh sách, stream hoặc dữ liệu có side effect, chỉ áp dụng lọc/kiểm tra sau khi đã xác minh chính xác khả năng hỗ trợ của framework và hợp đồng nghiệp vụ, đồng thời giữ giới hạn owner/tenant ở tầng dữ liệu khi có thể.
+**Parameter-based** authorization fits `@PreAuthorize` when callers already supply the information to check; **retrieved-object** authorization fits `@PostAuthorize` when only the service knows the true owner. Combining WebTestClient and StepVerifier on Spring proxies verifies both HTTP responses and method security decisions in the Reactor Context. When working with lists, streams, or side-effecting data, apply filtering/checks only after verifying exact framework support and business contracts, while enforcing owner/tenant boundaries at the data layer whenever possible.

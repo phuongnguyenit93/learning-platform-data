@@ -1,29 +1,29 @@
-# Ca biên theo chủ sở hữu, tenant và trạng thái tài nguyên
+# Edge Cases by Owner, Tenant, and Resource State
 
-> **Chương:** Chiến lược kiểm thử  
-> **Module:** `SPRING_SECURITY_TESTING` — kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Bài tập trung vào kiểm soát truy cập theo đối tượng, tenant và vòng đời tài nguyên bằng `MockMvc`, `WebTestClient` và danh tính được thiết lập trong `SecurityContext`.
+> **Chapter:** Testing Strategies  
+> **Module:** `SPRING_SECURITY_TESTING` — verifying authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications. This lesson focuses on object-, tenant-, and lifecycle-level access control using `MockMvc`, `WebTestClient`, and identities configured in `SecurityContext`.
 
-## 1. Vì sao role đúng vẫn có thể truy cập sai dữ liệu?
+## 1. Why Can the Right Role Still Access the Wrong Data?
 
-Một rule như `hasAuthority("ORDER_READ")` chỉ trả lời một phần câu hỏi: principal có quyền đọc loại tài nguyên này không? Nó chưa trả lời người đó được đọc **đơn hàng nào**.
+A rule like `hasAuthority("ORDER_READ")` answers only part of the question: is the principal allowed to read this type of resource? It does not answer **which order** that person may read.
 
-Ví dụ `an` và `binh` đều có authority `ORDER_READ`. Đơn `42` thuộc `an`, đơn `43` thuộc `binh`. Nếu `binh` thay ID trên URL từ `/api/orders/43` thành `/api/orders/42` mà vẫn đọc được đơn `42`, ứng dụng có lỗi phân quyền ở cấp đối tượng, thường được gọi là **IDOR** hoặc **BOLA**.
+For example, `an` and `binh` both hold authority `ORDER_READ`. Order `42` belongs to `an`, and order `43` belongs to `binh`. If `binh` changes the ID in the URL from `/api/orders/43` to `/api/orders/42` and still reads order `42`, the application has an object-level authorization vulnerability, commonly called **IDOR** or **BOLA**.
 
-Tương tự, hai người dùng có cùng role nhưng thuộc hai tenant khác nhau không nhất thiết được xem cùng dữ liệu. Một admin có thể có quyền quản trị trong tenant `acme` nhưng không được tự động vượt sang tenant `beta` nếu chính sách yêu cầu cô lập tenant.
+Similarly, two users with the same role belonging to two different tenants must not automatically view the same data. An admin may hold administrative privileges within tenant `acme` yet must not automatically cross into tenant `beta` if policy requires tenant isolation.
 
-Ngoài danh tính và quyền, trạng thái tài nguyên cũng ảnh hưởng hành động. Chủ đơn có thể hủy đơn `DRAFT` nhưng không được hủy đơn `SHIPPED`; nhân viên có thể refund thanh toán `SETTLED` nhưng không được refund lần hai khi đã `REFUNDED`.
+Beyond identity and permissions, resource state also governs actions. An order owner can cancel a `DRAFT` order yet cannot cancel a `SHIPPED` order; a staff member can refund a `SETTLED` payment yet cannot refund a second time once it is `REFUNDED`.
 
-Bài này tập trung vào ba chiều cần kiểm tra cùng nhau:
+This lesson focuses on three dimensions that must be tested together:
 
-- **Chủ sở hữu (owner):** tài nguyên thuộc về ai?
-- **Tenant / phạm vi dữ liệu:** tài nguyên thuộc tổ chức, khách hàng hoặc workspace nào?
-- **Trạng thái tài nguyên (resource state):** hành động có hợp lệ ở thời điểm hiện tại không?
+- **Owner:** whom does the resource belong to?
+- **Tenant / data scope:** which organization, customer, or workspace owns the resource?
+- **Resource state:** is the action valid at the current point in the lifecycle?
 
-Một test chỉ dùng `@WithMockUser(roles = "USER")` rồi assert `200`/`403` thường chưa đủ để chứng minh các chiều này.
+A test using only `@WithMockUser(roles = "USER")` and asserting `200`/`403` is usually insufficient to prove these dimensions.
 
-## 2. Viết chính sách theo đối tượng, không chỉ theo URL
+## 2. Writing Policy Around the Object, Not Just the URL
 
-Trước khi tạo test, mô tả quyền theo bộ thuộc tính:
+Before writing tests, express permissions in terms of attributes:
 
 ```text
 Decision = Policy(
@@ -37,83 +37,83 @@ Decision = Policy(
 )
 ```
 
-Ví dụ hợp đồng của API quản lý đơn hàng:
+Example contract for an order management API:
 
-| Hành động | Điều kiện cho phép | Trường hợp từ chối |
+| Action | Allow Condition | Deny Cases |
 |---|---|---|
-| Đọc đơn | Chủ đơn hoặc nhân viên có quyền đọc trong đúng tenant | Người khác chủ, tenant khác, tài nguyên không được chia sẻ |
-| Sửa địa chỉ giao hàng | Chủ đơn, đúng tenant, đơn ở `DRAFT` hoặc `CONFIRMED` theo nghiệp vụ | Sai owner/tenant hoặc đơn đã gửi đi |
-| Hủy đơn | Chủ đơn hoặc support được phân công, đơn ở trạng thái có thể hủy | Sai owner, support không được phân công, đơn đã giao |
-| Refund | Nhân viên có `PAYMENT_REFUND` trong tenant sở hữu payment, payment `SETTLED` | Sai tenant, thiếu authority, đã refund hoặc trạng thái không hợp lệ |
-| Admin xem dữ liệu | Có `ROLE_ADMIN` trong phạm vi tenant được cấp | Admin tenant khác nếu không có quyền cross-tenant |
+| Read order | Order owner or staff with read authority in matching tenant | Different owner, different tenant, unshared resource |
+| Update shipping address | Order owner, right tenant, order in `DRAFT` or `CONFIRMED` per business rules | Wrong owner/tenant or order already shipped |
+| Cancel order | Order owner or assigned support, order in cancellable state | Wrong owner, unassigned support, order already delivered |
+| Refund | Staff with `PAYMENT_REFUND` in payment's tenant, payment `SETTLED` | Wrong tenant, missing authority, already refunded, or invalid state |
+| Admin view data | Has `ROLE_ADMIN` within granted tenant scope | Admin of another tenant if no cross-tenant permission |
 
-Đây là contract minh họa. Một sản phẩm có thể định nghĩa admin toàn hệ thống hoặc admin theo tenant; có thể trả `403` hoặc `404` cho tài nguyên không được truy cập. Test phải phản ánh policy đã chọn.
+This is an illustrative contract. A product may define system-wide admins or per-tenant admins; it may return `403` or `404` for inaccessible resources. Tests must reflect the chosen policy.
 
-### Tách ba câu hỏi
+### Separating Three Questions
 
-1. **Authentication:** principal có được xác thực không? Ví dụ `an` đã đăng nhập.
-2. **Coarse-grained authorization:** principal có quyền thực hiện loại hành động không? Ví dụ có `ORDER_CANCEL`.
-3. **Object-level authorization và state policy:** principal có quyền trên chính đơn `42`, trong tenant cụ thể và trạng thái hiện tại không?
+1. **Authentication:** is the principal authenticated? E.g., `an` is logged in.
+2. **Coarse-grained authorization:** does the principal hold permission for this kind of action? E.g., has `ORDER_CANCEL`.
+3. **Object-level authorization and state policy:** does the principal have rights over order `42` specifically, in the right tenant and current state?
 
-Có thể kiểm tra ba câu hỏi ở các tầng khác nhau, nhưng phải có ít nhất một đường kiểm thử tích hợp chứng minh chúng được nối đúng với endpoint thực tế.
+You can test these three questions at different layers, yet there must be at least one integration path proving they are wired properly to the real endpoint.
 
-## 3. Dựng fixture có khả năng phát hiện lỗi
+## 3. Building Fixtures That Catch Bugs
 
-Fixture tốt phải tạo ra các đối tượng chỉ khác nhau ở một thuộc tính quan trọng. Ví dụ:
+Good fixtures create objects differing by only one key attribute. For example:
 
-| Tài nguyên | Owner | Tenant | State | Ghi chú |
+| Resource | Owner | Tenant | State | Notes |
 |---|---|---|---|---|
-| Đơn `42` | `an` | `acme` | `DRAFT` | Đơn của người thử chính |
-| Đơn `43` | `binh` | `acme` | `DRAFT` | Cùng tenant, khác owner |
-| Đơn `44` | `an` | `acme` | `SHIPPED` | Cùng owner, state khác |
-| Đơn `50` | `chi` | `beta` | `DRAFT` | Khác tenant |
-| Đơn `51` | null | `acme` | `DRAFT` | Dữ liệu thiếu owner, nếu domain cho phép |
-| Đơn `52` | `an` | `acme` | `CANCELLED` | Đã hủy |
+| Order `42` | `an` | `acme` | `DRAFT` | Primary test subject's order |
+| Order `43` | `binh` | `acme` | `DRAFT` | Same tenant, different owner |
+| Order `44` | `an` | `acme` | `SHIPPED` | Same owner, different state |
+| Order `50` | `chi` | `beta` | `DRAFT` | Different tenant |
+| Order `51` | null | `acme` | `DRAFT` | Data missing owner, if domain allows |
+| Order `52` | `an` | `acme` | `CANCELLED` | Already cancelled |
 
-Danh tính mẫu:
+Sample identities:
 
-| Principal | Authorities | Tenant | Vai trò trong ma trận |
+| Principal | Authorities | Tenant | Role in Matrix |
 |---|---|---|---|
-| `an` | `ORDER_READ`, `ORDER_EDIT`, `ORDER_CANCEL` | `acme` | Chủ đơn 42, 44, 52 |
-| `binh` | `ORDER_READ`, `ORDER_CANCEL` | `acme` | Cùng tenant nhưng không sở hữu đơn 42 |
-| `chi` | `ORDER_READ`, `ORDER_CANCEL` | `beta` | Khác tenant |
-| `support-1` | `ORDER_SUPPORT` | `acme` | Nhân viên hỗ trợ được phân công theo policy |
-| `admin-acme` | `ROLE_ADMIN` | `acme` | Admin giới hạn tenant |
-| `admin-global` | `ROLE_PLATFORM_ADMIN` | Toàn hệ thống | Admin xuyên tenant nếu policy cho phép |
-| Anonymous | Không có | — | Không có danh tính |
+| `an` | `ORDER_READ`, `ORDER_EDIT`, `ORDER_CANCEL` | `acme` | Owner of orders 42, 44, 52 |
+| `binh` | `ORDER_READ`, `ORDER_CANCEL` | `acme` | Same tenant, does not own order 42 |
+| `chi` | `ORDER_READ`, `ORDER_CANCEL` | `beta` | Different tenant |
+| `support-1` | `ORDER_SUPPORT` | `acme` | Support staff assigned per policy |
+| `admin-acme` | `ROLE_ADMIN` | `acme` | Tenant-scoped admin |
+| `admin-global` | `ROLE_PLATFORM_ADMIN` | System-wide | Cross-tenant admin if policy permits |
+| Anonymous | None | — | No identity |
 
-Nếu chỉ có một user và một đơn hàng, test có thể xanh ngay cả khi hệ thống bỏ qua owner. Cặp `42`/`43` chứng minh owner; cặp `42`/`50` chứng minh tenant; cặp `42`/`44` chứng minh trạng thái.
+If there is only one user and one order, tests can stay green even when the system ignores owner checks. Pair `42`/`43` proves ownership; pair `42`/`50` proves tenant isolation; pair `42`/`44` proves state enforcement.
 
-Với dữ liệu owner null, cần xác định domain có cho phép tài nguyên chưa gán owner không. Nếu không, đó là dữ liệu lỗi cần xử lý an toàn; tuyệt đối không để phép so sánh null làm tài nguyên trở thành công khai.
+For null-owner data, determine whether the domain allows unassigned resources. If not, treat it as corrupted data to handle safely; never let a null check make a resource public.
 
-## 4. Ma trận ca biên theo owner, tenant và state
+## 4. Edge-Case Matrix by Owner, Tenant, and State
 
-Giả định API `GET /api/orders/{id}` cho phép chủ đơn và admin cùng tenant; `DELETE /api/orders/{id}` yêu cầu `ORDER_CANCEL` và đơn phải ở trạng thái `DRAFT`. Nhánh session bật CSRF cho DELETE.
+Assume `GET /api/orders/{id}` allows the order owner and same-tenant admins; `DELETE /api/orders/{id}` requires `ORDER_CANCEL` and the order must be in `DRAFT` status. The session branch enables CSRF for DELETE.
 
-| ID | Principal | Tài nguyên | Điều kiện | Kết quả mong đợi |
+| ID | Principal | Resource | Condition | Expected Outcome |
 |---|---|---|---|---|
-| O01 | `an` | Đơn 42 | Đúng owner, đúng tenant | Đọc được `200` |
-| O02 | `binh` | Đơn 42 | Cùng tenant, khác owner | Bị từ chối `403`/`404` theo contract |
-| O03 | `chi` | Đơn 42 | Khác tenant, khác owner | Bị từ chối; không lộ dữ liệu |
-| O04 | `admin-acme` | Đơn 42 | Admin cùng tenant | Cho phép theo policy |
-| O05 | `admin-acme` | Đơn 50 | Admin tenant acme truy cập beta | Bị từ chối nếu admin bị giới hạn tenant |
-| O06 | `admin-global` | Đơn 50 | Có quyền cross-tenant rõ ràng | Cho phép theo policy |
-| O07 | `an` | Đơn 44 | Đúng owner nhưng state SHIPPED | Không được hủy; lỗi state theo contract |
-| O08 | `an` | Đơn 52 | Đúng owner nhưng đã CANCELLED | Không hủy lần hai |
-| O09 | `binh` | Đơn 42 | Có ORDER_CANCEL nhưng sai owner; CSRF hợp lệ | Bị từ chối; không ghi/gateway/event |
-| O10 | `an` | Đơn 42 | Đủ quyền, đúng owner, DRAFT; thiếu CSRF | CSRF từ chối trước nghiệp vụ |
-| O11 | `an` | ID không tồn tại | Tài nguyên không có | `404` theo contract |
-| O12 | `an` | Đơn 51 | Owner null hoặc dữ liệu bất thường | Fail closed; không cho truy cập mặc định |
-| O13 | `an` | Đơn 42 | Gửi ownerId/tenantId giả trong request | Server vẫn dùng owner/tenant đã lưu |
-| O14 | `binh` | Đơn 42 | ID đổi từ đơn của mình sang đơn người khác | Bị từ chối; phát hiện IDOR |
-| O15 | `support-1` | Đơn 42 | Đúng tenant nhưng không được phân công | Bị từ chối nếu policy yêu cầu assignment |
-| O16 | `support-1` | Đơn 42 | Đúng tenant và được phân công | Cho phép nếu role và assignment đều hợp lệ |
+| O01 | `an` | Order 42 | Right owner, right tenant | Readable `200` |
+| O02 | `binh` | Order 42 | Same tenant, different owner | Denied `403`/`404` per contract |
+| O03 | `chi` | Order 42 | Different tenant, different owner | Denied; no data leaked |
+| O04 | `admin-acme` | Order 42 | Admin in same tenant | Allowed per policy |
+| O05 | `admin-acme` | Order 50 | `acme` admin accessing `beta` | Denied if admin is tenant-scoped |
+| O06 | `admin-global` | Order 50 | Explicit cross-tenant privilege | Allowed per policy |
+| O07 | `an` | Order 44 | Right owner, yet `SHIPPED` state | Cannot cancel; state error per contract |
+| O08 | `an` | Order 52 | Right owner, yet already `CANCELLED` | Cannot cancel twice |
+| O09 | `binh` | Order 42 | Has `ORDER_CANCEL`, wrong owner; valid CSRF | Denied; no write/gateway/event |
+| O10 | `an` | Order 42 | Sufficient permission, right owner, `DRAFT`; missing CSRF | CSRF rejects before business logic |
+| O11 | `an` | Non-existent ID | Resource does not exist | `404` per contract |
+| O12 | `an` | Order 51 | Null owner or anomalous data | Fail closed; no default access |
+| O13 | `an` | Order 42 | Spoofed `ownerId`/`tenantId` sent in request | Server still uses persisted owner/tenant |
+| O14 | `binh` | Order 42 | ID changed from own order to another user's | Denied; catches IDOR |
+| O15 | `support-1` | Order 42 | Right tenant, yet unassigned | Denied if policy requires assignment |
+| O16 | `support-1` | Order 42 | Right tenant and assigned | Allowed if both role and assignment hold |
 
-`O07`/`O08` là từ chối theo **vòng đời nghiệp vụ**, không nhất thiết là authorization failure. Có thể dùng `409 Conflict` khi trạng thái hiện tại không cho phép chuyển đổi. `O02`/`O03` là từ chối truy cập tài nguyên; sản phẩm có thể dùng `404` để che giấu sự tồn tại tài nguyên.
+`O07`/`O08` are denials due to **business lifecycle**, not necessarily authorization failures. You may use `409 Conflict` when the current state forbids the transition. `O02`/`O03` are resource-access denials; a product may use `404` to hide resource existence.
 
-## 5. Kiểm tra IDOR: đổi ID không được đổi quyền
+## 5. Testing IDOR: Changing the ID Must Not Bypass Permissions
 
-Một trong những test có giá trị cao nhất là giữ nguyên principal và thay resource ID:
+One of the highest-value tests keeps the principal fixed and changes the resource ID:
 
 ```text
 Request A:
@@ -129,13 +129,13 @@ Request B:
   -> DENY
 ```
 
-Nếu cả hai request đều `200`, route có thể chỉ kiểm tra `ORDER_READ` mà không kiểm tra owner. Nếu test chỉ có request B mà không có request A, endpoint có thể đang chặn tất cả và test vẫn xanh; cặp allow/deny giúp xác nhận policy có phân biệt đúng.
+If both requests return `200`, the route may be checking only `ORDER_READ` without checking ownership. If the suite has only Request B without Request A, the endpoint might be blocking everyone and the test would still stay green; the allow/deny pair confirms the policy actually distinguishes owners.
 
-ID dạng UUID hoặc khó đoán không thay thế authorization. Kẻ tấn công có thể nhận ID qua log, URL chia sẻ, response, referrer hoặc dữ liệu khác. Quyền phải được kiểm tra ở server cho từng tài nguyên.
+UUIDs or hard-to-guess IDs do not replace authorization. Attackers can obtain IDs via logs, shared URLs, responses, referrers, or other data. Permissions must be enforced server-side for every resource.
 
-### Không tin ownerId hoặc tenantId do client gửi
+### Never Trust Client-Supplied ownerId or tenantId
 
-Một payload như:
+A payload like:
 
 ```json
 {
@@ -145,31 +145,31 @@ Một payload như:
 }
 ```
 
-không phải bằng chứng người gửi là `an` hoặc thuộc tenant `acme`. Danh tính lấy từ principal đã xác thực; owner/tenant của tài nguyên lấy từ dữ liệu phía server. Nếu API cho phép chuyển owner hoặc chuyển tenant, đó phải là một thao tác nghiệp vụ riêng với quyền và quy trình xác nhận riêng.
+is not proof that the sender is `an` or belongs to tenant `acme`. Identity comes from the authenticated principal; the resource's owner/tenant comes from server-side storage. If an API supports transferring ownership or tenant, that must be a separate business operation with its own permissions and verification workflow.
 
-Test cần thử gửi owner/tenant giả và xác minh server không dùng các trường này để cấp quyền.
+Tests should attempt sending spoofed owner/tenant values and verify the server does not use those fields to grant permissions.
 
-## 6. Kiểm tra tenant isolation và admin scope
+## 6. Testing Tenant Isolation and Admin Scope
 
-Tenant isolation thường có nhiều lớp:
+Tenant isolation often spans multiple layers:
 
-- Principal thuộc tenant nào?
-- Tài nguyên thuộc tenant nào?
-- Repository query có giới hạn tenant không?
-- Admin là admin trong một tenant hay admin toàn nền tảng?
-- Một tài khoản có thể thuộc nhiều tenant không, và tenant active được chọn từ đâu?
+- Which tenant does the principal belong to?
+- Which tenant does the resource belong to?
+- Do repository queries filter by tenant?
+- Is an admin restricted to one tenant or platform-wide?
+- Can an account belong to multiple tenants, and where is the active tenant resolved from?
 
-Một lỗi phổ biến là kiểm tra role nhưng bỏ tenant:
+A common bug is checking roles while skipping tenant:
 
 ```java
-// Không đủ nếu dữ liệu cần được giới hạn theo tenant:
+// Insufficient if data must be scoped by tenant:
 @PreAuthorize("hasAuthority('ORDER_READ')")
 public Order read(Long id) {
     return repository.findById(id).orElseThrow();
 }
 ```
 
-Có thể cần kiểm tra cả authority lẫn tenant/owner trong policy. Ví dụ biểu thức method security có thể gọi bean policy, hoặc service tải tài nguyên rồi kiểm tra:
+Policy may need to verify both authority and tenant/owner. For example, a method-security expression can call a policy bean, or the service can load the resource and check:
 
 ```java
 @PreAuthorize("hasAuthority('ORDER_READ')")
@@ -189,28 +189,28 @@ public Order read(Long id, Actor actor) {
 }
 ```
 
-Ví dụ trên giả định `Actor` được dựng từ security context phía server, không nhận trực tiếp từ request body. Trong production có thể dùng `@AuthenticationPrincipal` ở controller để lấy principal rồi truyền xuống service, hoặc một `CurrentActor` resolver đọc context.
+This example assumes `Actor` is built server-side from the security context, never accepted straight from a request body. In production, you can use `@AuthenticationPrincipal` in a controller to extract the principal and pass it down, or a `CurrentActor` resolver reading the context.
 
-**Admin không đồng nghĩa toàn quyền toàn hệ thống.** Nếu admin tenant `acme` chỉ được quản trị `acme`, test `O05` là bắt buộc. Nếu sản phẩm có platform admin xuyên tenant, hãy cấp authority riêng như `ROLE_PLATFORM_ADMIN` và test riêng `O06`. Không dùng một chuỗi `ROLE_ADMIN` mơ hồ cho cả hai phạm vi.
+**Admin does not automatically mean system-wide privilege.** If an `acme` tenant admin may administer only `acme`, test `O05` is mandatory. If the product has cross-tenant platform admins, assign a distinct authority like `ROLE_PLATFORM_ADMIN` and test `O06` separately. Do not overload a single ambiguous `ROLE_ADMIN` string for both scopes.
 
-### Tenant filter trong repository
+### Tenant Filtering in Repositories
 
-Một cách giảm nguy cơ là giới hạn query ngay tại data access, ví dụ tìm đơn theo cả ID và tenant:
+One way to reduce risk is scoping queries directly at data access, e.g., finding an order by both ID and tenant:
 
 ```java
 Optional<Order> findByIdAndTenantId(Long id, String tenantId);
 ```
 
-Nhưng query có tenant filter không thay thế policy owner/role. Test cần chứng minh:
+Yet tenant-filtered queries do not replace owner/role policies. Tests must prove:
 
-- Tenant khác không lấy được bản ghi.
-- Cùng tenant nhưng khác owner vẫn bị chặn nếu policy yêu cầu owner.
-- Admin có quyền rộng hơn chỉ trong phạm vi được cấp.
-- Các query update/delete cũng áp dụng cùng tenant boundary, không chỉ query đọc.
+- Another tenant cannot fetch the record.
+- A different owner in the same tenant is still blocked if policy requires ownership.
+- Admins have broader access only within their granted scope.
+- Update/delete queries enforce the same tenant boundary, not only read queries.
 
-## 7. Kiểm tra state transition, không chỉ so sánh một status
+## 7. Testing State Transitions, Not Just Comparing One Status
 
-Tài nguyên có vòng đời thường được mô tả bằng state machine. Ví dụ đơn hàng:
+Lifecycle-bound resources are often modeled as a state machine. For example, an order:
 
 ```mermaid
 stateDiagram-v2
@@ -223,41 +223,41 @@ stateDiagram-v2
     DELIVERED --> [*]
 ```
 
-Không phải mọi chuyển đổi đều hợp lệ. Policy hủy đơn có thể là:
+Not every transition is valid. An order cancellation policy might require:
 
-- Chủ đơn hoặc support được phân công.
-- Đúng tenant.
-- Có authority cần thiết.
-- Trạng thái hiện tại thuộc `DRAFT` hoặc `CONFIRMED`.
-- CSRF hợp lệ trên nhánh session/cookie.
-- Chuyển đổi chỉ xảy ra một lần.
+- Order owner or assigned support.
+- Right tenant.
+- Required authority.
+- Current status in `DRAFT` or `CONFIRMED`.
+- Valid CSRF on the session/cookie branch.
+- Transition happens at most once.
 
-Tạo ma trận chuyển trạng thái:
+Build a state-transition matrix:
 
-| Current state | Action | Principal/context | Expected |
+| Current State | Action | Principal / Context | Expected |
 |---|---|---|---|
-| `DRAFT` | Cancel | Owner, đúng tenant, đủ quyền | Cho phép |
-| `CONFIRMED` | Cancel | Owner, đúng tenant, đủ quyền | Cho phép theo policy |
-| `SHIPPED` | Cancel | Owner, đúng tenant, đủ quyền | Từ chối state |
-| `CANCELLED` | Cancel | Owner, đúng tenant, đủ quyền | Từ chối duplicate transition |
-| `DRAFT` | Cancel | Non-owner, đủ authority chung | Từ chối owner |
-| `DRAFT` | Cancel | Owner, sai tenant context | Từ chối tenant |
-| `DRAFT` | Cancel | Owner, thiếu CSRF | Từ chối request protection |
+| `DRAFT` | Cancel | Owner, right tenant, sufficient permission | Allowed |
+| `CONFIRMED` | Cancel | Owner, right tenant, sufficient permission | Allowed per policy |
+| `SHIPPED` | Cancel | Owner, right tenant, sufficient permission | State denial |
+| `CANCELLED` | Cancel | Owner, right tenant, sufficient permission | Duplicate-transition denial |
+| `DRAFT` | Cancel | Non-owner, sufficient general authority | Owner denial |
+| `DRAFT` | Cancel | Owner, wrong tenant context | Tenant denial |
+| `DRAFT` | Cancel | Owner, missing CSRF | Request-protection denial |
 
-Phân biệt nguyên nhân từ chối:
+Distinguish denial reasons:
 
-- **403/404:** principal không có quyền trên đối tượng.
-- **409:** principal có quyền nhưng trạng thái hiện tại không cho phép hành động.
-- **401:** chưa có authentication hợp lệ.
-- **403 do CSRF:** request token không hợp lệ; chưa chứng minh owner/state policy.
+- **403/404:** principal lacks rights on the object.
+- **409:** principal has rights, yet current state disallows the action.
+- **401:** no valid authentication yet.
+- **403 due to CSRF:** invalid request token; owner/state policy not yet proved.
 
-Status thực tế phải theo contract của API. Quan trọng là test không gom mọi loại từ chối vào một assertion duy nhất, vì khi đó khó biết policy nào đã chặn.
+Actual status codes must match the API contract. Crucially, tests must not collapse every denial type into one generic assertion, or it becomes hard to tell which policy blocked the request.
 
-## 8. Dựng principal có tenant/claim phù hợp trong MockMvc
+## 8. Building Principals with Matching Tenant/Claims in MockMvc
 
-`@WithMockUser` tiện cho username và authorities, nhưng principal mặc định không chứa tenant tùy chỉnh. Nếu policy đọc `tenantId` từ principal, hãy dùng authentication có principal đúng kiểu.
+`@WithMockUser` is convenient for username and authorities, yet its default principal holds no custom tenant. If policy reads `tenantId` from the principal, construct an authentication with the right principal type.
 
-Ví dụ model:
+Example model:
 
 ```java
 public record AppPrincipal(
@@ -271,7 +271,7 @@ public record AppPrincipal(
 }
 ```
 
-Tạo request post-processor:
+Create a request post-processor:
 
 ```java
 private static RequestPostProcessor actor(
@@ -292,7 +292,7 @@ private static RequestPostProcessor actor(
 }
 ```
 
-Test hai chiều owner/tenant:
+Test both owner and tenant dimensions:
 
 ```java
 @Test
@@ -318,15 +318,15 @@ void differentTenantCannotReadOrder() throws Exception {
 }
 ```
 
-Ví dụ giả định app dùng principal `AppPrincipal` trong authentication và controller/service đọc principal đó. Imports được lược bỏ. Nếu dùng `@WithUserDetails` với `UserDetails` tùy chỉnh hoặc annotation `@WithSecurityContext`, có thể tái sử dụng fixture theo cách phù hợp với test context.
+This example assumes the app uses `AppPrincipal` in authentication and controller/service read that principal. Imports are omitted. If using `@WithUserDetails` with a custom `UserDetails` or a custom `@WithSecurityContext` annotation, fixtures can be reused in a way suited to the test context.
 
-Không ép principal thành `User` mặc định khi production code thực tế cần `AppPrincipal`; cast sai kiểu có thể làm test thất bại vì fixture chứ không phải policy.
+Do not force the principal to default `User` when production code actually expects `AppPrincipal`; a class-cast error would fail the test due to fixture mismatch rather than policy.
 
-## 9. Kiểm thử endpoint qua MockMvc với dữ liệu thật ở lớp repository
+## 9. Testing Endpoints via MockMvc with Real Data at the Repository Layer
 
-Một web slice có thể mock service để kiểm tra matcher URL, nhưng nó không kiểm chứng owner/tenant policy nếu policy nằm trong service. Đối với policy ở service, dùng integration test giữ service và repository thật hoặc ít nhất giữ policy thật.
+A web slice can mock the service to test URL matchers, yet it does not verify owner/tenant policy if that policy lives in the service. For service-level policy, use an integration test keeping the real service and repository, or at least keeping the policy real.
 
-Ví dụ endpoint nhận `Authentication` từ Spring MVC và truyền xuống service:
+Example endpoint receiving `Authentication` from Spring MVC and passing it to the service:
 
 ```java
 @RestController
@@ -347,7 +347,7 @@ class OrderController {
 }
 ```
 
-Service giữ policy:
+Service enforcing the policy:
 
 ```java
 @Service
@@ -378,19 +378,19 @@ class OrderService {
 }
 ```
 
-Đây là ví dụ minh họa; production nên cân nhắc trả `404` để che giấu tài nguyên và xử lý exception qua handler phù hợp. Test tích hợp có thể seed đơn `42`/`43`/`50` trong DB test, gửi các principal tương ứng và assert response lẫn dữ liệu.
+This is an illustrative example; production code should consider returning `404` to hide resources and handling exceptions via an appropriate handler. Integration tests can seed orders `42`/`43`/`50` in the test DB, send corresponding principals, and assert both responses and persisted data.
 
-Với test `@SpringBootTest` + `@AutoConfigureMockMvc`:
+With `@SpringBootTest` + `@AutoConfigureMockMvc`:
 
-- Không mock `OrderService` nếu mục tiêu là policy trong service.
-- Không tắt filters nếu cần kiểm tra request security.
-- Có thể dùng repository test fixture để tạo owner/tenant/state.
-- Sau request bị từ chối, đọc lại DB để bảo đảm không có thay đổi.
-- Kiểm tra response body không lộ thông tin đơn hàng.
+- Do not mock `OrderService` when the target is policy inside the service.
+- Do not disable filters when request security must be checked.
+- Use repository test fixtures to seed owner/tenant/state.
+- After denied requests, re-read the DB to ensure nothing changed.
+- Check the response body does not leak order information.
 
-## 10. Reactive WebFlux: cùng policy, khác context và client
+## 10. Reactive WebFlux: Same Policy, Different Context and Client
 
-Với WebFlux, `SecurityWebFilterChain` bảo vệ route; principal và context có thể nằm trong Reactor context. Khi policy cần tenant, custom principal có thể cung cấp tenant ID:
+In WebFlux, `SecurityWebFilterChain` protects routes; principal and context travel in the Reactor context. When policy needs a tenant, a custom principal can supply the tenant ID:
 
 ```java
 public record ReactiveActor(
@@ -404,7 +404,7 @@ public record ReactiveActor(
 }
 ```
 
-Dựng authentication cho `WebTestClient` bằng mock principal phù hợp:
+Build authentication for `WebTestClient` using a matching mock principal:
 
 ```java
 var auth = UsernamePasswordAuthenticationToken.authenticated(
@@ -418,27 +418,27 @@ client.mutateWith(mockAuthentication(auth))
     .expectStatus().isForbidden();
 ```
 
-Ví dụ này giả định endpoint dùng policy đọc actor từ Reactive security context. `mockAuthentication` là helper Reactive tương ứng trong `SecurityMockServerConfigurers`; với principal đơn giản chỉ cần username và authorities, `mockUser()` có thể đủ, nhưng tenant custom cần principal phù hợp.
+This example assumes the endpoint uses a policy reading the actor from the Reactive security context. `mockAuthentication` is the corresponding Reactive helper in `SecurityMockServerConfigurers`; for simple principals needing only username and authorities, `mockUser()` may suffice, whereas custom tenants need an appropriate principal.
 
-Nếu dùng `@EnableReactiveMethodSecurity`, test phải gọi bean Reactive được Spring quản lý và subscribe publisher thông qua `WebTestClient` hoặc Reactor test tool. Không kiểm tra context Reactive bằng `SecurityContextHolder` kiểu ThreadLocal.
+If using `@EnableReactiveMethodSecurity`, tests must call a Spring-managed Reactive bean and subscribe to the publisher via `WebTestClient` or Reactor test tools. Never inspect Reactive context using ThreadLocal-based `SecurityContextHolder`.
 
-### Side effect trong Reactive
+### Side Effects in Reactive
 
-Một publisher chỉ thực thi khi được subscribe. Khi owner/tenant policy từ chối, test cần chứng minh publisher ghi dữ liệu hoặc gọi gateway không được subscribe. Ví dụ có thể dùng Mockito verification hoặc test publisher để quan sát việc subscribe.
+A publisher executes only when subscribed. When owner/tenant policy denies, tests must prove the data-writing or gateway-calling publisher is never subscribed. For example, use Mockito verification or a test publisher to observe subscriptions.
 
-Nếu service trả `Mono.error(new AccessDeniedException(...))` trước nhánh `repository.save`/gateway, test nên kiểm tra cả error/status lẫn không có interaction với nhánh mutation. Đừng gọi external API ngay khi tạo publisher trước khi kiểm tra policy.
+If the service returns `Mono.error(new AccessDeniedException(...))` before the `repository.save`/gateway branch, tests should assert both error/status and zero interaction with the mutation branch. Never invoke an external API eagerly while building the publisher before checking policy.
 
-## 11. Tài nguyên thiếu, null owner, deleted và nested resource
+## 11. Missing Resources, Null Owners, Deleted Records, and Nested Resources
 
-Các trường hợp biên thường bị bỏ qua vì fixture “bình thường” luôn có owner và tenant hợp lệ.
+Boundary cases are often skipped because “normal” fixtures always have valid owners and tenants.
 
-### Tài nguyên không tồn tại
+### Non-Existent Resource
 
-`GET /api/orders/999` có thể trả `404`. Không nên trả `403` cho một ID không tồn tại trừ khi API có contract riêng. Nếu hệ thống dùng `404` cho cả “không tồn tại” và “không được phép”, test cần xác minh cả hai trường hợp không tiết lộ dữ liệu và response không cho phép dò ID.
+`GET /api/orders/999` may return `404`. Do not return `403` for a non-existent ID unless the API specifies that contract. If the system uses `404` for both “does not exist” and “not permitted”, tests must verify both leak no data and responses do not allow ID enumeration.
 
-### Owner null hoặc tenant null
+### Null Owner or Null Tenant
 
-Nếu dữ liệu cũ/import lỗi có owner null, policy phải fail closed. Không nên viết logic kiểu:
+If legacy or badly imported data has a null owner, policy must fail closed. Never write logic like:
 
 ```java
 if (order.getOwnerId() == null
@@ -447,44 +447,44 @@ if (order.getOwnerId() == null
 }
 ```
 
-Điều kiện trên biến tài nguyên không có owner thành tài nguyên công khai cho mọi user. Nếu domain có tài nguyên chưa gán owner, hãy định nghĩa rõ ai được phép truy cập (ví dụ admin trong tenant) và test riêng.
+That condition turns ownerless resources into public resources accessible to every user. If the domain legitimately has unassigned resources, explicitly define who may access them (such as tenant admins) and test it separately.
 
-### Tài nguyên đã xóa hoặc soft-delete
+### Deleted or Soft-Deleted Resources
 
-Nếu dùng soft delete, repository có thể trả về tài nguyên đã xóa. Test phải xác định:
+With soft deletion, repositories might still return deleted rows. Tests must clarify:
 
-- User thông thường có được xem tài nguyên đã xóa không?
-- Admin có thể restore không?
-- API trả `404` hay trạng thái riêng?
-- Các endpoint update/delete có vô tình thao tác trên bản ghi đã xóa không?
+- Can regular users view deleted resources?
+- Can admins restore them?
+- Does the API return `404` or a specific status?
+- Can update/delete endpoints accidentally operate on already-deleted records?
 
-### Nested resource và parent-child mismatch
+### Nested Resources and Parent-Child Mismatches
 
-Một URL như `/api/accounts/10/orders/42` chứa hai ID. Phải xác minh đơn `42` thực sự thuộc account `10` và account đó thuộc tenant/principal được phép. Không được chỉ kiểm tra quyền trên parent hoặc chỉ kiểm tra owner của child mà bỏ liên kết giữa hai đối tượng.
+A URL like `/api/accounts/10/orders/42` contains two IDs. You must verify order `42` truly belongs to account `10` and that account belongs to an authorized tenant/principal. Never check permissions only on the parent or only on the child's owner while ignoring the link between them.
 
-Tạo fixture sai liên kết (order 42 thuộc account 11 nhưng request gọi account 10) và assert bị từ chối. Đây là một ca tốt để phát hiện BOLA qua nested route.
+Create a mismatched fixture (order 42 belongs to account 11, yet request hits account 10) and assert denial. This is a strong test for catching BOLA on nested routes.
 
-### Tài nguyên được chia sẻ hoặc ủy quyền
+### Shared or Delegated Resources
 
-Nếu owner chia sẻ tài liệu cho user khác, policy có thể cho phép collaborator với quyền `DOCUMENT_READ`. Test cần phân biệt owner, collaborator được chia sẻ, user không được chia sẻ và admin. Không suy ra mọi user cùng tenant đều được xem mọi tài liệu.
+If an owner shares a document with another user, policy may allow collaborators with `DOCUMENT_READ`. Tests must distinguish owner, shared collaborator, unshared user, and admin. Never conclude every user in the same tenant may view every document.
 
-## 12. Cạnh tranh và TOCTOU: quyền đúng lúc đọc có thể sai lúc ghi
+## 12. Concurrency and TOCTOU: Valid at Read Time Can Be Invalid at Write Time
 
-Một lỗi tinh vi xảy ra khi dữ liệu thay đổi giữa lúc kiểm tra quyền và lúc mutation:
+A subtle bug arises when data changes between the permission check and the mutation:
 
-1. Service đọc đơn `42`, thấy owner là `an`.
-2. Một transaction khác chuyển đơn sang tenant khác hoặc thay owner.
-3. Request đầu tiếp tục ghi dựa trên dữ liệu cũ.
+1. Service reads order `42` and sees owner is `an`.
+2. Another transaction moves the order to another tenant or changes its owner.
+3. The first request proceeds to write based on stale data.
 
-Đây là rủi ro **TOCTOU** (*time of check to time of use*). Tùy domain, có thể giảm bằng:
+This is a **TOCTOU** (*time of check to time of use*) risk. Depending on the domain, mitigate it by:
 
-- Thực hiện kiểm tra và ghi trong transaction có isolation phù hợp.
-- Dùng optimistic locking với `@Version` để phát hiện bản ghi thay đổi.
-- Dùng pessimistic lock khi cần đảm bảo thứ tự và đã đánh giá tác động.
-- Đưa tenant/owner/state vào điều kiện update/delete nguyên tử.
-- Thiết kế command idempotent để request lặp không tạo mutation nhiều lần.
+- Performing check and write inside a transaction with appropriate isolation.
+- Using optimistic locking with `@Version` to detect concurrent modifications.
+- Using pessimistic locking when strict ordering is required and impact has been evaluated.
+- Including tenant/owner/state in an atomic conditional update/delete.
+- Designing idempotent commands so repeated requests do not mutate multiple times.
 
-Ví dụ repository update có điều kiện:
+Example conditional repository update:
 
 ```sql
 UPDATE orders
@@ -496,71 +496,71 @@ WHERE id = :id
   AND status = 'DRAFT'
 ```
 
-Nếu số dòng cập nhật là 0, không được giả định thao tác thành công; có thể tài nguyên không tồn tại, không còn thuộc owner/tenant đó hoặc đã đổi trạng thái. API cần ánh xạ kết quả theo contract và tránh lộ thông tin không cần thiết.
+If updated row count is 0, never assume the operation succeeded; the resource may not exist, no longer belong to that owner/tenant, or have already changed state. The API must map the result per contract without leaking unnecessary information.
 
-Không phải test đơn vị nào cũng tái hiện được race condition. Với rủi ro cao, cần integration/concurrency test dùng DB thật phù hợp, hai transaction cạnh tranh và xác minh chỉ một chuyển đổi thành công.
+Not every unit test can reproduce race conditions. For high-risk areas, write integration/concurrency tests against a real suitable DB with two competing transactions verifying only one transition succeeds.
 
-## 13. Thiết kế bộ test tối thiểu nhưng đủ sức phát hiện lỗi
+## 13. Designing a Minimal Yet Bug-Catching Test Suite
 
-Với mỗi hành động nhạy cảm, cân nhắc các nhóm:
+For each sensitive action, consider these groups:
 
-| Nhóm | Ví dụ tối thiểu |
+| Group | Minimal Example |
 |---|---|
-| Authentication | Anonymous bị chặn |
-| Coarse permission | Có/thiếu authority |
-| Owner | Chủ tài nguyên được phép; người khác chủ bị từ chối |
-| Tenant | Cùng tenant được xét tiếp; tenant khác bị từ chối |
-| Admin scope | Admin trong tenant; platform admin nếu có |
-| Resource state | Trạng thái hợp lệ; trạng thái cấm; trạng thái đã hoàn tất |
-| Resource integrity | ID không tồn tại; owner null; nested parent-child mismatch |
-| Client tampering | Giả mạo ownerId/tenantId không làm thay đổi quyết định |
-| Side effect | Denied request không ghi DB/gọi gateway/phát event |
-| Concurrency | Không ghi dựa trên owner/state đã lỗi thời khi rủi ro đòi hỏi |
+| Authentication | Anonymous blocked |
+| Coarse permission | Has / lacks authority |
+| Owner | Resource owner allowed; non-owner denied |
+| Tenant | Same tenant proceeds; different tenant denied |
+| Admin scope | Tenant-scoped admin; platform admin if applicable |
+| Resource state | Allowed state; disallowed state; already-completed state |
+| Resource integrity | Non-existent ID; null owner; nested parent-child mismatch |
+| Client tampering | Spoofed `ownerId`/`tenantId` does not alter decision |
+| Side effects | Denied request makes no DB write, gateway call, or event |
+| Concurrency | No write based on stale owner/state when risk requires |
 
-Không nhất thiết nhân tất cả tổ hợp thành hàng trăm test. Giữ lại các cặp chỉ khác một thuộc tính và những ranh giới có hậu quả cao. Mỗi policy quan trọng phải có ca cho phép đối chứng; nếu mọi test đều bị từ chối, hệ thống có thể đang chặn tất cả thay vì thực thi đúng quyền.
+You do not need to multiply all combinations into hundreds of tests. Keep pairs differing by one attribute plus high-impact boundaries. Every important policy must have an allowed control case; if every test is denied, the system might simply be blocking everything rather than enforcing the right permissions.
 
-Một test cần đỏ khi:
+A test must turn red when:
 
-- Bỏ owner check.
-- Bỏ tenant check.
-- Đổi role admin tenant thành quyền toàn hệ thống.
-- Cho phép hủy đơn đã giao.
-- Tin ownerId/tenantId do client gửi.
-- Không kiểm tra quan hệ giữa parent và child resource.
-- Không kiểm soát race khi dữ liệu bị thay đổi đồng thời (nếu đây là rủi ro trong scope).
+- The owner check is removed.
+- The tenant check is removed.
+- A tenant admin role turns into system-wide privilege.
+- Cancelling a shipped order is allowed.
+- Client-supplied `ownerId`/`tenantId` is trusted.
+- Parent-child relationship checks are omitted.
+- Concurrent state modifications go unchecked (when in scope).
 
-## 14. Bài tập thực hành: tài liệu nhiều tenant
+## 14. Practice Exercise: Multi-Tenant Documents
 
-Một ứng dụng quản lý tài liệu có:
+A document management application exposes:
 
-- `GET /api/tenants/{tenantId}/documents/{documentId}`: chủ tài liệu hoặc collaborator được chia sẻ có `DOCUMENT_READ` được xem trong tenant tương ứng.
-- `PATCH /api/tenants/{tenantId}/documents/{documentId}`: chủ tài liệu có `DOCUMENT_EDIT` được sửa khi tài liệu ở trạng thái `DRAFT`; session web yêu cầu CSRF.
-- `POST /api/tenants/{tenantId}/documents/{documentId}/archive`: chỉ admin tenant hoặc owner có quyền archive; tài liệu không được ở trạng thái `ARCHIVED`.
-- Platform admin có quyền cross-tenant riêng.
+- `GET /api/tenants/{tenantId}/documents/{documentId}`: document owner or shared collaborator with `DOCUMENT_READ` may view within the matching tenant.
+- `PATCH /api/tenants/{tenantId}/documents/{documentId}`: document owner with `DOCUMENT_EDIT` may edit when the document is in `DRAFT` status; web sessions require CSRF.
+- `POST /api/tenants/{tenantId}/documents/{documentId}/archive`: only tenant admin or owner may archive; document must not already be `ARCHIVED`.
+- Platform admins hold a separate cross-tenant permission.
 
-Hãy tạo fixture tối thiểu:
+Create minimal fixtures:
 
-- Document `D1` owner `an`, tenant `acme`, `DRAFT`.
-- Document `D2` owner `binh`, tenant `acme`, `DRAFT`.
-- Document `D3` owner `chi`, tenant `beta`, `DRAFT`.
-- Document `D4` owner `an`, tenant `acme`, `ARCHIVED`.
-- Một collaborator được chia sẻ `D1` với quyền đọc nhưng không có quyền sửa.
+- Document `D1` owned by `an`, tenant `acme`, `DRAFT`.
+- Document `D2` owned by `binh`, tenant `acme`, `DRAFT`.
+- Document `D3` owned by `chi`, tenant `beta`, `DRAFT`.
+- Document `D4` owned by `an`, tenant `acme`, `ARCHIVED`.
+- A collaborator shared on `D1` with read permission but no edit permission.
 
-Viết tối thiểu 12 test gồm:
+Write at least 12 tests covering:
 
-1. Owner đọc được tài liệu của mình.
-2. User cùng tenant nhưng khác owner và không được chia sẻ bị từ chối.
-3. Collaborator được chia sẻ đọc được nhưng không sửa được.
-4. User khác tenant bị từ chối dù có `DOCUMENT_READ`.
-5. Admin `acme` không tự động đọc tài liệu `beta` nếu policy giới hạn tenant.
-6. Platform admin truy cập cross-tenant theo quyền riêng.
-7. Owner sửa tài liệu `DRAFT` với CSRF hợp lệ.
-8. Owner thiếu CSRF bị chặn và tài liệu không đổi.
-9. Owner sửa tài liệu `ARCHIVED` bị từ chối theo state policy.
-10. Client gửi tenantId/ownerId giả không vượt quyền.
-11. Nested route dùng tenant ID không khớp document bị từ chối.
-12. Hai request archive cạnh tranh không tạo hai sự kiện archive hoặc hai mutation không hợp lệ.
+1. Owner reads their own document.
+2. Same-tenant, different-owner, unshared user is denied.
+3. Shared collaborator can read yet cannot edit.
+4. Different-tenant user is denied despite holding `DOCUMENT_READ`.
+5. `acme` admin cannot automatically read `beta` documents if policy restricts to tenant.
+6. Platform admin accesses cross-tenant per separate privilege.
+7. Owner edits `DRAFT` document with valid CSRF.
+8. Owner missing CSRF is blocked and document stays unchanged.
+9. Owner editing an `ARCHIVED` document is denied per state policy.
+10. Client sending spoofed `tenantId`/`ownerId` does not bypass permissions.
+11. Nested route with mismatched tenant ID for the document is denied.
+12. Two concurrent archive requests do not produce two archive events or two invalid mutations.
 
-Với từng test, nêu rõ tầng từ chối (filter chain, method security hay resource policy), HTTP status theo contract, body có lộ dữ liệu không, và DB/event state sau request.
+For each test, state the denial layer (filter chain, method security, or resource policy), HTTP status per contract, whether body leaks data, and DB/event state after the request.
 
-**Tiêu chí hoàn thành:** Bộ test phân biệt được quyền trên loại tài nguyên với quyền trên từng đối tượng, kiểm tra owner và tenant độc lập, kiểm tra chuyển trạng thái hợp lệ, và phát hiện việc giả mạo ID hoặc race condition. Khi đó các ca biên mới bảo vệ được dữ liệu thực tế thay vì chỉ chứng minh một role có thể gọi một URL.
+**Completion criteria:** The test suite distinguishes resource-type permissions from object-level permissions, tests owner and tenant independently, verifies valid state transitions, and catches ID spoofing or race conditions. Only then do edge-case tests protect real data rather than merely proving a role can call a URL.

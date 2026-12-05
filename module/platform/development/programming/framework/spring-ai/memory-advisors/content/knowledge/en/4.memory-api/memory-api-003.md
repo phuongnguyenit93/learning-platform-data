@@ -1,34 +1,34 @@
-# Lấy ngữ cảnh theo mã hội thoại bằng ChatMemory.get
+# Retrieving Context by Conversation ID with ChatMemory.get
 
-> **Chương:** API bộ nhớ  
-> **Module:** SPRING_AI_MEMORY_ADVISORS — quản lý ngữ cảnh hội thoại trong Spring AI bằng ChatMemory, ChatMemoryRepository và các Advisor gắn với ChatClient.
+> **Chapter:** Memory API  
+> **Module:** SPRING_AI_MEMORY_ADVISORS — managing conversation context in Spring AI using ChatMemory, ChatMemoryRepository, and Advisors attached to ChatClient.
 
-## 1. Bài toán: làm sao lấy đúng lịch sử cho một cuộc trò chuyện?
+## 1. The Problem: How to Retrieve the Right History for a Conversation?
 
-Giả sử một nền tảng học trực tuyến có nhiều người dùng hỏi trợ lý AI:
+Suppose an online learning platform has multiple users asking an AI assistant:
 
-- Trong cuộc hội thoại **A**, người học nói: “Tôi đang học Spring AI bằng Java”.
-- Trong cuộc hội thoại **B**, một người khác nói: “Tôi muốn tìm hiểu Vector Store”.
-- Khi người học ở A hỏi “Tôi đang học ngôn ngữ nào?”, ứng dụng cần lấy **lịch sử của A**, không được đọc nhầm dữ liệu từ B.
+- In conversation **A**, a learner says: “I am learning Spring AI in Java”.
+- In conversation **B**, another user says: “I want to learn about Vector Store”.
+- When the learner in A asks “Which language am I learning?”, the application must retrieve **A's history**, and must not accidentally read data from B.
 
-Một lần gọi mô hình AI riêng lẻ không có nghĩa là mô hình đã biết toàn bộ những cuộc trò chuyện trước đó. Ứng dụng phải quản lý lịch sử, chọn phần cần sử dụng và đưa nó vào prompt. Với Spring AI, **ChatMemory.get(conversationId)** là thao tác đọc các thông điệp đang được bộ nhớ quản lý cho **một mã hội thoại cụ thể**.
+A single call to an AI model does not mean the model knows about any previous conversations. The application must manage history, select what to use, and inject it into the prompt. With Spring AI, **ChatMemory.get(conversationId)** is the operation that reads messages currently managed by memory for **a specific conversation ID**.
 
-Đây là thao tác nền tảng để xây dựng trợ lý có ngữ cảnh, đồng thời là điểm cần kiểm soát quyền riêng tư, cửa sổ ngữ cảnh, chi phí token và tính nhất quán.
+This is the foundational operation for building a context-aware assistant, and also the point where privacy, context window, token cost, and consistency must be controlled.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Hiểu chữ ký và ý nghĩa của `ChatMemory.get(String conversationId)`.
-2. Lấy và kiểm tra danh sách thông điệp của từng cuộc hội thoại mà không trộn dữ liệu giữa các ID.
-3. Hiểu mối quan hệ giữa `ChatMemory`, `ChatMemoryRepository`, chính sách cửa sổ và `ChatClient`.
-4. Phân biệt **đọc dữ liệu đã nhớ** với **thực sự đưa dữ liệu đó vào prompt**.
-5. Dùng `ChatMemory.get` trực tiếp hoặc để Memory Advisor thực hiện việc truy xuất tự động.
-6. Thiết kế kiểm tra quyền truy cập, giới hạn chi phí và xử lý các tình huống song song, dữ liệu cũ, lịch sử trống.
+1. Understand the signature and semantics of `ChatMemory.get(String conversationId)`.
+2. Retrieve and inspect each conversation's message list without mixing data across IDs.
+3. Understand the relationship between `ChatMemory`, `ChatMemoryRepository`, window policies, and `ChatClient`.
+4. Distinguish **reading remembered data** from **actually injecting that data into the prompt**.
+5. Use `ChatMemory.get` directly or let a Memory Advisor perform retrieval automatically.
+6. Design access control checks, cost limits, and handle concurrency, stale data, and empty history scenarios.
 
-## 2. ChatMemory.get là gì?
+## 2. What Is ChatMemory.get?
 
-`ChatMemory` là API quản lý thông điệp hội thoại. Một hợp đồng điển hình của API bao gồm:
+`ChatMemory` is the API for managing conversation messages. A typical contract for the API includes:
 
 ```java
 public interface ChatMemory {
@@ -43,43 +43,43 @@ public interface ChatMemory {
 }
 ```
 
-> Đoạn mã trên tóm lược các thao tác để giải thích nguyên lý; cần dùng interface thực tế từ **phiên bản Spring AI mà dự án cài đặt**, thay vì sao chép đoạn minh họa này vào dự án.
+> The snippet above summarizes the operations to explain the principle; use the actual interface from **the Spring AI version installed in your project**, rather than copying this illustrative snippet into your codebase.
 
-Phương thức quan tâm trong bài:
+The method of interest in this lesson:
 
 ```java
 List<Message> history = chatMemory.get(conversationId);
 ```
 
-Trong đó:
+Where:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `chatMemory` | Đối tượng triển khai `ChatMemory`, ví dụ `MessageWindowChatMemory`. |
-| `conversationId` | Khóa xác định cuộc hội thoại muốn đọc. |
-| `get(...)` | Truy xuất những thông điệp mà triển khai bộ nhớ hiện tại trả về cho khóa này. |
-| `List<Message>` | Danh sách đối tượng thông điệp, có thể gồm các vai trò như `USER`, `ASSISTANT` và các loại khác tùy trường hợp. |
+| `chatMemory` | An object implementing `ChatMemory`, such as `MessageWindowChatMemory`. |
+| `conversationId` | The key identifying the conversation to read. |
+| `get(...)` | Retrieves the messages that the current memory implementation returns for this key. |
+| `List<Message>` | A list of message objects, which may include roles such as `USER`, `ASSISTANT`, and other types depending on the case. |
 
-**Điều cần nhớ:** `get` **không gọi mô hình AI** và **không tự tạo câu trả lời**. Nó đọc ngữ cảnh từ hệ thống bộ nhớ để ứng dụng hoặc Advisor sử dụng khi cần.
+**Key point to remember:** `get` **does not call the AI model** and **does not generate an answer**. It reads context from the memory system for the application or Advisor to use when needed.
 
-Với triển khai lưu trữ thông thường, nếu hội thoại chưa có dữ liệu, `get` trả danh sách rỗng. Dù vậy, cần xem xét hợp đồng và hành vi của triển khai `ChatMemory` cụ thể nếu sử dụng một triển khai tùy chỉnh.
+With standard storage implementations, if a conversation has no data yet, `get` returns an empty list. Even so, review the contract and behavior of your specific `ChatMemory` implementation if using a custom implementation.
 
-## 3. Mã hội thoại quyết định phạm vi truy xuất
+## 3. Conversation ID Determines the Retrieval Scope
 
-Cùng một đối tượng `ChatMemory` có thể quản lý nhiều hội thoại. Hai khóa khác nhau phải đại diện cho hai không gian ngữ cảnh khác nhau trong triển khai đúng.
+The same `ChatMemory` instance can manage multiple conversations. Two different keys must represent two distinct context spaces in a proper implementation.
 
 ```text
 ChatMemory
 ├── conversationId = "course-a-session-01"
-│   ├── USER:      Tôi đang học Spring AI bằng Java
-│   └── ASSISTANT: Bạn muốn bắt đầu từ phần nào?
+│   ├── USER:      I am learning Spring AI in Java
+│   └── ASSISTANT: Which part would you like to start with?
 │
 └── conversationId = "course-b-session-02"
-    ├── USER:      Tôi muốn tìm hiểu Vector Store
-    └── ASSISTANT: Ta sẽ tìm hiểu embedding và truy xuất
+    ├── USER:      I want to learn about Vector Store
+    └── ASSISTANT: We can start with embeddings and retrieval
 ```
 
-Các lời gọi đọc khác nhau:
+Separate read calls:
 
 ```java
 List<Message> historyA =
@@ -89,41 +89,41 @@ List<Message> historyB =
         chatMemory.get("course-b-session-02");
 ```
 
-Kết quả của A phản ánh dữ liệu thuộc khóa A; kết quả của B phản ánh dữ liệu thuộc khóa B. Đây là **cách phân vùng logic theo khóa** của bộ nhớ, nhưng **chưa đủ để coi là cơ chế phân quyền**.
+The result for A reflects data belonging to key A; the result for B reflects data belonging to key B. This is **logical key-based partitioning** of memory, but **not sufficient to serve as an authorization mechanism**.
 
-### 3.1. Conversation ID không phải User ID
+### 3.1. Conversation ID Is Not User ID
 
-Một người dùng có thể mở nhiều cuộc trò chuyện, và một nhóm học tập có thể có một cuộc hội thoại chung. Vì thế:
+One user can open multiple conversations, and a study group can share a single conversation. Therefore:
 
-- **User ID** định danh người dùng.
-- **Conversation ID** định danh một luồng hội thoại.
-- **Tenant ID** định danh tổ chức hoặc phạm vi dữ liệu khi hệ thống phục vụ nhiều tổ chức.
+- **User ID** identifies a user.
+- **Conversation ID** identifies a conversation thread.
+- **Tenant ID** identifies an organization or data scope in a multi-tenant system.
 
-Ví dụ thiết kế khóa:
+Example key design:
 
 ```text
 tenant-17 / user-204 / conversation-7f3e...
 ```
 
-Tên khóa có thể bao gồm các namespace để giảm nguy cơ va chạm, nhưng **việc đặt tên không thay thế kiểm tra quyền**. Backend phải kiểm tra người đang gọi được phép truy cập conversation ID trước khi thực thi `get`. Không được tin tưởng một chuỗi ID do client tự nhập rồi dùng nó để đọc tùy ý.
+Key names can include namespaces to reduce collision risk, but **naming does not replace permission checks**. The backend must verify that the caller is authorized to access the conversation ID before executing `get`. Never trust a raw ID string supplied by the client and use it to read arbitrarily.
 
-### 3.2. Quy tắc tạo và duy trì ID
+### 3.2. Rules for Creating and Maintaining IDs
 
-Nên tạo mã hội thoại khó đoán, không chứa dữ liệu nhạy cảm, ổn định giữa các lượt nhắn trong cùng cuộc hội thoại. Không tạo ID mới cho mỗi tin nhắn nếu mục đích là nối tiếp ngữ cảnh.
+Conversation IDs should be hard to guess, free of sensitive data, and stable across turns within the same conversation. Do not generate a new ID for every message if the goal is to continue context.
 
-Nếu hệ thống lưu hội thoại qua nhiều thiết bị hoặc sau khi người dùng đăng nhập lại, cần lưu ánh xạ **người dùng ↔ hội thoại** trong nguồn dữ liệu quản lý quyền truy cập. Tránh dùng một ID mặc định chung cho toàn ứng dụng, vì nhiều người dùng có thể bị trộn lịch sử.
+If the system persists conversations across devices or after users log back in, store the **user ↔ conversation** mapping in an authoritative access-control data source. Avoid using a single shared default ID across the whole application, as multiple users' histories would get mixed together.
 
-## 4. Dữ liệu đi từ đâu đến ChatMemory.get?
+## 4. Where Does Data Flow Before Reaching ChatMemory.get?
 
-Một cấu hình phổ biến gồm ba lớp:
+A typical setup consists of three layers:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng hoặc Memory Advisor"]
+    A["Application or Memory Advisor"]
     B["ChatMemory.get(conversationId)"]
-    C["MessageWindowChatMemory<br/>chính sách cửa sổ thông điệp"]
+    C["MessageWindowChatMemory<br/>message window policy"]
     D["ChatMemoryRepository"]
-    E["Bộ nhớ RAM hoặc cơ sở dữ liệu"]
+    E["In-memory RAM or database"]
     F["List&lt;Message&gt;"]
 
     A --> B
@@ -136,20 +136,20 @@ flowchart TD
     F --> A
 ```
 
-**ChatMemory** là hợp đồng thao tác với lịch sử; **ChatMemoryRepository** phụ trách lưu và truy xuất dữ liệu ở tầng thấp hơn. Triển khai như `MessageWindowChatMemory` còn thực hiện chính sách giữ số thông điệp trong cửa sổ.
+**ChatMemory** is the contract for interacting with history; **ChatMemoryRepository** handles storing and retrieving data at a lower layer. An implementation like `MessageWindowChatMemory` also enforces the policy for how many messages are kept in the window.
 
-Vì vậy, kết quả `get` phản ánh **chính sách của ChatMemory hiện hành**. Không được tự động kết luận đó là toàn bộ những thông điệp từng tồn tại trong đời một cuộc hội thoại.
+Therefore, the result of `get` reflects **the current ChatMemory policy**. Do not automatically conclude it represents every message that ever existed in a conversation's lifetime.
 
-Ví dụ:
+For example:
 
-- Một bộ nhớ giới hạn 10 message có thể chỉ trả các message được giữ trong cửa sổ.
-- Một repository trong RAM có thể không còn dữ liệu sau khi khởi động lại ứng dụng.
-- Một repository bền vững vẫn cần được cấu hình đúng nguồn dữ liệu; tính bền vững không tự xuất hiện chỉ từ việc gọi `get`.
-- Bộ nhớ ngữ nghĩa trong Vector Store sử dụng chiến lược truy xuất tương đồng; nó không phải cùng thao tác với lấy danh sách message theo khóa.
+- A memory limited to 10 messages may only return the messages kept inside the window.
+- An in-memory repository may lose all data after an application restart.
+- A durable repository still requires proper data source configuration; persistence does not happen merely by calling `get`.
+- Semantic memory in a Vector Store uses a similarity retrieval strategy; it is not the same operation as fetching a message list by key.
 
-## 5. Ví dụ Java: thêm thông điệp rồi đọc bằng get
+## 5. Java Example: Adding Messages and Reading with get
 
-Để học API, bắt đầu với `InMemoryChatMemoryRepository` và `MessageWindowChatMemory`. Ví dụ phù hợp với cách xây dựng ChatMemory bằng builder trong các phiên bản Spring AI sử dụng API này.
+To learn the API, start with `InMemoryChatMemoryRepository` and `MessageWindowChatMemory`. The example matches building `ChatMemory` with its builder in Spring AI versions that use this API.
 
 ```java
 import java.util.List;
@@ -177,9 +177,9 @@ public class ReadConversationExample {
                 conversationA,
                 List.of(
                         new UserMessage(
-                                "Tôi đang học Spring AI bằng Java"),
+                                "I am learning Spring AI in Java"),
                         new AssistantMessage(
-                                "Bạn có thể bắt đầu với ChatClient.")
+                                "You can start with ChatClient.")
                 )
         );
 
@@ -187,9 +187,9 @@ public class ReadConversationExample {
                 conversationB,
                 List.of(
                         new UserMessage(
-                                "Tôi muốn tìm hiểu Vector Store"),
+                                "I want to learn about Vector Store"),
                         new AssistantMessage(
-                                "Ta có thể bắt đầu từ embedding.")
+                                "We can start with embeddings.")
                 )
         );
 
@@ -212,50 +212,50 @@ public class ReadConversationExample {
 }
 ```
 
-Trong ví dụ này, mỗi ID được thêm hai message nên, khi không có thao tác khác hoặc chính sách loại bỏ đặc biệt, cả A và B đều có hai message. Vòng lặp chỉ in nội dung thuộc A.
+In this example, two messages are added to each ID, so when there are no other operations or special eviction policies, both A and B contain two messages. The loop only prints content belonging to A.
 
-Đối tượng `Message` cho biết **loại message** và **nội dung văn bản**. Trong ứng dụng thực tế, message cũng có thể chứa metadata hoặc nội dung đa phương thức; không nên coi `getText()` là biểu diễn đầy đủ mọi trường hợp.
+The `Message` object exposes **message type** and **text content**. In real applications, messages may also carry metadata or multimodal content; do not assume `getText()` represents every case completely.
 
-> **Lưu ý riêng tư:** Ví dụ dùng `System.out.println` để quan sát hành vi trong môi trường học tập với dữ liệu giả. Không ghi nguyên văn lịch sử người dùng vào log vận hành.
+> **Privacy note:** The example uses `System.out.println` to observe behavior in a learning environment with synthetic data. Never write verbatim user history into production logs.
 
-### 5.1. Chỉ đọc ngữ cảnh, không làm thay đổi lịch sử
+### 5.1. Reading Context Only, Without Mutating History
 
 ```java
 List<Message> history =
         chatMemory.get("student-a");
 ```
 
-Lời gọi này mô tả thao tác **đọc**. Để cập nhật bộ nhớ, dùng `add`; để xóa lịch sử theo khóa, dùng `clear`:
+This call represents a **read** operation. To update memory, use `add`; to delete history by key, use `clear`:
 
 ```java
 chatMemory.add(
         "student-a",
         List.of(new UserMessage(
-                "Tôi muốn học tiếp phần Advisor"))
+                "I want to continue learning the Advisor section"))
 );
 
 chatMemory.clear("student-b");
 ```
 
-Sau `clear("student-b")`, truy xuất ở B thường trả danh sách rỗng đối với triển khai chuẩn; nó không làm xóa A nếu repository thực hiện cách ly theo conversation ID đúng cách. Trên hệ thống thật, chức năng xóa còn phải tính đến bản sao lưu, chỉ mục ngữ nghĩa và các nguồn lưu độc lập khác.
+After `clear("student-b")`, reading B typically returns an empty list in standard implementations; it does not delete A if the repository isolates by conversation ID properly. In a production system, deletion must also account for backups, semantic indexes, and other independent stores.
 
-### 5.2. Khi chưa có dữ liệu
+### 5.2. When No Data Exists Yet
 
 ```java
 List<Message> history =
         chatMemory.get("new-conversation");
 
 if (history.isEmpty()) {
-    // Hội thoại chưa có thông điệp trong bộ nhớ hiện tại.
-    // Ứng dụng có thể bắt đầu một lượt trao đổi mới.
+    // Conversation has no messages in current memory yet.
+    // Application can start a new exchange turn.
 }
 ```
 
-Danh sách rỗng **không có nghĩa chắc chắn người dùng chưa từng trò chuyện**. Nó cũng có thể xảy ra do mã hội thoại khác trước, bộ nhớ đã bị xóa, dữ liệu không được lưu bền vững, hoặc chính sách cửa sổ và triển khai riêng đã loại bỏ dữ liệu.
+An empty list **does not prove the user has never chatted before**. It can also happen due to a different previous conversation ID, cleared memory, non-persistent storage, or a window policy and custom implementation dropping the data.
 
-## 6. Giới hạn cửa sổ thay đổi kết quả get như thế nào?
+## 6. How Does Window Limiting Change get Results?
 
-`MessageWindowChatMemory` thường được cấu hình bởi `maxMessages`:
+`MessageWindowChatMemory` is commonly configured with `maxMessages`:
 
 ```java
 ChatMemory memory = MessageWindowChatMemory.builder()
@@ -265,57 +265,57 @@ ChatMemory memory = MessageWindowChatMemory.builder()
         .build();
 ```
 
-Giả sử lịch sử của một hội thoại nhận ba lượt hỏi–đáp, mỗi lượt có một `UserMessage` và một `AssistantMessage`:
+Suppose a conversation's history receives three Q&A turns, each with one `UserMessage` and one `AssistantMessage`:
 
-| Thứ tự | Loại | Nội dung minh họa |
+| Order | Type | Sample Content |
 | --- | --- | --- |
-| 1 | USER | Tôi học Java 17 |
-| 2 | ASSISTANT | Tôi sẽ minh họa bằng Java 17 |
-| 3 | USER | Tôi muốn tìm hiểu ChatMemory |
-| 4 | ASSISTANT | Bắt đầu từ API get/add/clear |
-| 5 | USER | Tiếp theo là Advisor |
-| 6 | ASSISTANT | Advisor tham gia vòng đời ChatClient |
+| 1 | USER | I am learning Java 17 |
+| 2 | ASSISTANT | I will illustrate using Java 17 |
+| 3 | USER | I want to learn ChatMemory |
+| 4 | ASSISTANT | Start from the get/add/clear API |
+| 5 | USER | Next is Advisor |
+| 6 | ASSISTANT | Advisors participate in the ChatClient lifecycle |
 
-Với cửa sổ tối đa bốn message và không có loại thông điệp được giữ riêng, kết quả `get` sau khi cập nhật sẽ thường bao gồm các message số **3, 4, 5, 6**. Thông tin “Java 17” có thể đã rời khỏi bộ nhớ theo chính sách cửa sổ.
+With a maximum window of four messages and no separately preserved message types, the `get` result after the update will typically include messages **3, 4, 5, 6**. The “Java 17” detail may have left memory under the window policy.
 
-Phân biệt ba đơn vị:
+Distinguish these three units:
 
-- **Message**: một đối tượng thông điệp, ví dụ câu người dùng hoặc câu trả lời.
-- **Lượt trao đổi**: thường bao gồm một câu người dùng và một câu trợ lý, nhưng có thể khác khi có tool call hoặc luồng phức tạp.
-- **Token**: đơn vị sử dụng của mô hình, không đồng nghĩa với message và biến động theo văn bản cũng như tokenizer.
+- **Message**: a single message object, such as a user prompt or an assistant reply.
+- **Turn**: usually consists of one user message and one assistant message, though it may differ with tool calls or complex flows.
+- **Token**: the model's consumption unit, not synonymous with message, varying by text and tokenizer.
 
-Vì thế `maxMessages(4)` **không bảo đảm prompt chỉ dùng bốn token**, và không bảo đảm luôn giữ đúng hai lượt trao đổi. Một số chiến lược có quy định riêng cho system message hoặc các loại message khác; cần kiểm tra chính sách triển khai trước khi dựa vào số đếm chính xác.
+Thus `maxMessages(4)` **does not guarantee the prompt uses only four tokens**, nor does it guarantee always keeping exactly two exchange turns. Some strategies have special rules for system messages or other message types; check the implementation policy before relying on exact counts.
 
-### 6.1. Giới hạn cửa sổ không phải truy xuất ngữ nghĩa
+### 6.1. Window Limiting Is Not Semantic Retrieval
 
-Nếu câu hỏi hiện tại đề cập đến một chi tiết đã bị loại khỏi cửa sổ, `ChatMemory.get` không tự tìm lại chi tiết đó từ toàn bộ lịch sử dài hạn.
+If the current question refers to a detail already evicted from the window, `ChatMemory.get` cannot automatically search for that detail across long-term history.
 
-Khi ứng dụng cần **bộ nhớ ngữ nghĩa**, có thể lưu các thông tin đã chọn vào **Vector Store** và tìm theo độ tương đồng. Tuy nhiên, truy xuất ngữ nghĩa có thể lấy thông tin lỗi thời, bỏ sót kết quả hoặc lấy dữ liệu không liên quan. Cần kết hợp bộ lọc quyền truy cập và chiến lược ưu tiên dữ liệu mới; không coi Vector Store là nguồn chuẩn cho trạng thái nghiệp vụ cần tính chính xác tuyệt đối.
+When an application needs **semantic memory**, it can store selected information in a **Vector Store** and search by similarity. However, semantic retrieval can fetch outdated facts, miss relevant results, or pull in unrelated data. Combine it with authorization filters and freshness-prioritization strategies; do not treat a Vector Store as the source of truth for business state requiring strict accuracy.
 
-## 7. Từ get đến ChatClient: đọc lịch sử khác với gửi lịch sử
+## 7. From get to ChatClient: Reading History vs. Sending History
 
-Bước thường gây nhầm lẫn nhất là:
+The step that most often causes confusion is:
 
 ```java
 List<Message> history = chatMemory.get(conversationId);
 ```
 
-Sau khi gọi dòng trên, **biến `history` tồn tại trong ứng dụng Java**. Mô hình AI **chưa tự động nhìn thấy** biến đó. Muốn phản hồi có ngữ cảnh, ứng dụng phải đưa các message phù hợp vào prompt, hoặc sử dụng một Memory Advisor làm việc này.
+After running that line, **the `history` variable exists in the Java application**. The AI model **does not automatically see** that variable yet. For a context-aware response, the application must put the appropriate messages into the prompt, or use a Memory Advisor to do so.
 
 ```mermaid
 flowchart LR
     M["ChatMemory.get(ID)"] --> H["List&lt;Message&gt;"]
-    H --> P{"Ai đưa ngữ cảnh vào prompt?"}
-    P -->|Tự thao tác| A["Ứng dụng tạo Prompt"]
-    P -->|Memory Advisor| B["Advisor xây dựng yêu cầu"]
+    H --> P{"Who puts context into the prompt?"}
+    P -->|Manual handling| A["Application builds Prompt"]
+    P -->|Memory Advisor| B["Advisor builds request"]
     A --> C["ChatModel"]
     B --> C
-    C --> R["Phản hồi"]
+    C --> R["Response"]
 ```
 
-Có hai cách thực hành. Trong sản phẩm thông thường, cách dùng Memory Advisor giúp giảm phần xử lý lặp. Cách thao tác thủ công hữu ích để hiểu chính xác `get` cung cấp gì.
+There are two practical patterns. In typical production apps, using a Memory Advisor reduces boilerplate. The manual approach is helpful for understanding exactly what `get` provides.
 
-### 7.1. Cách 1: ứng dụng đọc và ghép prompt thủ công
+### 7.1. Approach 1: Application Reads and Assembles the Prompt Manually
 
 ```java
 import java.util.ArrayList;
@@ -341,8 +341,8 @@ public class ManualMemoryAssistant {
     }
 
     public String ask(String conversationId, String question) {
-        // Ví dụ rút gọn: quyền truy cập conversationId phải
-        // được xác thực ở tầng ứng dụng trước khi gọi.
+        // Simplified example: conversationId access must
+        // be authorized at the application layer before calling.
         List<Message> messages =
                 new ArrayList<>(memory.get(conversationId));
 
@@ -358,7 +358,7 @@ public class ManualMemoryAssistant {
 
         if (answer == null) {
             throw new IllegalStateException(
-                    "Model khong tra ve noi dung");
+                    "Model did not return content");
         }
 
         memory.add(
@@ -374,22 +374,22 @@ public class ManualMemoryAssistant {
 }
 ```
 
-Luồng trên thể hiện rõ:
+This flow clearly shows:
 
-1. `get(conversationId)` lấy lịch sử hiện có.
-2. Ứng dụng thêm câu hỏi mới vào danh sách để lập prompt.
-3. ChatClient gửi prompt đến mô hình và nhận câu trả lời.
-4. `add(conversationId, ...)` cập nhật message của lượt mới.
+1. `get(conversationId)` fetches the current history.
+2. The application appends the new question to the list to build the prompt.
+3. `ChatClient` sends the prompt to the model and receives the answer.
+4. `add(conversationId, ...)` updates the messages for the new turn.
 
-**Điều kiện của ví dụ:** ChatClient này **không được đồng thời cài Memory Advisor tự chèn/ghi cùng lịch sử**. Nếu vừa ghép thủ công vừa dùng Memory Advisor cho cùng bộ nhớ, ngữ cảnh và thao tác ghi có thể bị trùng lặp.
+**Condition for this example:** this `ChatClient` **must not simultaneously have a Memory Advisor configured that inserts/writes the same history**. If you both assemble manually and use a Memory Advisor on the same memory, context and writes can be duplicated.
 
-Mã trên minh họa một lượt **đồng bộ hoàn tất thành công**. Trong ứng dụng thực tế còn cần xác thực đầu vào, xử lý lỗi và timeout, phòng chống ghi lặp khi retry, giới hạn độ dài câu hỏi và chính sách xử lý yêu cầu đồng thời.
+The code above illustrates a **synchronous turn completing successfully**. Real applications also need input validation, error and timeout handling, duplicate-write prevention on retries, question length limits, and concurrency policies.
 
-### 7.2. Cách 2: để MessageChatMemoryAdvisor đọc bộ nhớ
+### 7.2. Approach 2: Letting MessageChatMemoryAdvisor Read Memory
 
-Khi ChatClient được cấu hình với **MessageChatMemoryAdvisor**, ứng dụng không cần gọi `get` rồi tự chèn lịch sử cho mỗi yêu cầu. Advisor làm việc với `ChatMemory` trên đường xử lý của ChatClient.
+When `ChatClient` is configured with **MessageChatMemoryAdvisor**, the application does not need to call `get` and manually inject history on every request. The Advisor interacts with `ChatMemory` within `ChatClient`'s execution pipeline.
 
-Ví dụ cấu hình trong ứng dụng Spring Boot:
+Example configuration in a Spring Boot application:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -432,7 +432,7 @@ class MemoryConfiguration {
 }
 ```
 
-Một lượt hỏi:
+A query turn:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -458,61 +458,61 @@ public class AdvisorBasedAssistant {
 }
 ```
 
-Tham số `ChatMemory.CONVERSATION_ID` giúp Advisor xác định bộ nhớ của hội thoại. Tùy loại Advisor, lịch sử có thể được đưa vào dạng danh sách message hoặc nội dung prompt. Vì vậy, cần phân biệt **cấu hình phương thức lấy dữ liệu** và **cấu hình cách đưa dữ liệu vào yêu cầu mô hình**.
+The `ChatMemory.CONVERSATION_ID` parameter helps the Advisor identify the conversation's memory. Depending on the Advisor type, history may be injected as a message list or prompt content. Therefore, distinguish between **configuring how data is retrieved** and **configuring how data is injected into the model request**.
 
-Ở chế độ này, nếu muốn quan sát sau mỗi lượt mà không tự tạo prompt, có thể đọc:
+In this mode, if you want to inspect after each turn without building a prompt yourself, you can read:
 
 ```java
 List<Message> currentHistory =
         chatMemory.get(conversationId);
 ```
 
-Việc đọc để kiểm tra này khác với việc tự thêm lịch sử vào lời gọi ChatClient. Hãy ưu tiên quan sát số lượng, loại message và metadata không nhạy cảm trong môi trường vận hành.
+Reading for inspection is different from manually injecting history into a `ChatClient` call. Prefer inspecting counts, message types, and non-sensitive metadata in production environments.
 
-### 7.3. Ví dụ ba lượt hội thoại
+### 7.3. Three-Turn Conversation Example
 
-Giả sử Advisor được cấu hình đúng và backend đã xác thực quyền với các mã:
+Assume the Advisor is configured properly and the backend has authorized permissions for these IDs:
 
 ```java
 assistant.ask("alice-lesson-1",
-        "Tôi đang học Java và Spring AI.");
+        "I am learning Java and Spring AI.");
 
 assistant.ask("alice-lesson-1",
-        "Tôi đang học công nghệ nào?");
+        "Which technology am I learning?");
 
 assistant.ask("bob-lesson-1",
-        "Tôi đang học công nghệ nào?");
+        "Which technology am I learning?");
 ```
 
-Trước lượt thứ hai của Alice, Advisor có thể lấy lịch sử lượt thứ nhất bằng cùng ID. Khi hỏi bằng ID của Bob, Advisor chỉ nên lấy ngữ cảnh từ cuộc hội thoại Bob; nếu chưa có dữ liệu, mô hình không nên được cung cấp lịch sử của Alice.
+Before Alice's second turn, the Advisor can retrieve the first turn's history using the same ID. When querying with Bob's ID, the Advisor should only retrieve context from Bob's conversation; if no data exists yet, the model should not be given Alice's history.
 
-**Để kiểm thử khả năng cách ly**, hãy kiểm tra dữ liệu mà `chatMemory.get("alice-lesson-1")` và `chatMemory.get("bob-lesson-1")` trả về. Một câu trả lời của AI nghe có vẻ đúng chưa đủ chứng minh việc truy xuất được cách ly chính xác.
+**To test isolation**, inspect the data returned by `chatMemory.get("alice-lesson-1")` and `chatMemory.get("bob-lesson-1")`. A plausible-sounding AI answer alone is not sufficient proof that retrieval is properly isolated.
 
-## 8. Một hàm đọc lịch sử an toàn hơn cho ứng dụng
+## 8. A Safer History-Reading Method for Applications
 
-Trong ứng dụng có đăng nhập, **không truyền trực tiếp ID từ HTTP request vào `ChatMemory.get`** khi chưa xác thực. Luồng nên như sau:
+In an authenticated application, **do not pass an ID directly from an HTTP request into `ChatMemory.get`** without authorization. The flow should be:
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant API as Controller
-    participant Auth as Quyền truy cập hội thoại
+    participant Auth as Conversation Access Control
     participant Memory as ChatMemory
 
     User->>API: GET /conversations/{id}/history
-    API->>Auth: Kiểm tra user/tenant có quyền với id
-    alt Không có quyền
-        Auth-->>API: Từ chối
-        API-->>User: 403 / 404 theo chính sách
-    else Có quyền
-        Auth-->>API: ID hội thoại đã xác thực
+    API->>Auth: Check user/tenant permission for id
+    alt Unauthorized
+        Auth-->>API: Denied
+        API-->>User: 403 / 404 per policy
+    else Authorized
+        Auth-->>API: Verified conversation ID
         API->>Memory: get(verifiedId)
         Memory-->>API: List<Message>
-        API-->>User: Dữ liệu đã lọc theo chính sách API
+        API-->>User: Data filtered per API policy
     end
 ```
 
-Mã giả thể hiện ranh giới tin cậy:
+Pseudocode demonstrating the trust boundary:
 
 ```java
 public List<Message> getAuthorizedHistory(
@@ -529,127 +529,127 @@ public List<Message> getAuthorizedHistory(
 }
 ```
 
-Ở đây `conversationAccess` là **thành phần nghiệp vụ do dự án tự xây dựng**, không phải một lớp có sẵn của Spring AI. Nó phải kiểm tra người dùng và tenant với nguồn dữ liệu quyền truy cập có thẩm quyền.
+Here `conversationAccess` is a **project-defined business component**, not a built-in Spring AI class. It must verify the user and tenant against an authoritative access-control data source.
 
-`List.copyOf(...)` giúp bên gọi không tùy ý sửa danh sách trả về. Nó **không bảo đảm deep copy**: các đối tượng `Message` và metadata bên trong vẫn phải được đối xử phù hợp với hợp đồng bất biến của từng loại dữ liệu.
+`List.copyOf(...)` prevents callers from arbitrarily mutating the returned list. It **does not guarantee a deep copy**: the `Message` objects and internal metadata inside must still be treated according to each type's immutability contract.
 
-Nếu hiển thị lịch sử lên giao diện, thường nên ánh xạ sang DTO chỉ chứa trường cần thiết. Tránh vô tình trả về system prompt, tool result, metadata nội bộ hoặc dữ liệu không được phép hiển thị.
+When rendering history to a UI, you should typically map it to a DTO containing only the necessary fields. Avoid accidentally returning system prompts, tool results, internal metadata, or restricted data.
 
-## 9. Bảng phân biệt get, add, clear và Advisor
+## 9. Comparison Table: get, add, clear, and Advisor
 
-| Thao tác | Đầu vào chính | Kết quả/ảnh hưởng | Dùng khi |
+| Operation | Primary Input | Result / Effect | When to Use |
 | --- | --- | --- | --- |
-| `ChatMemory.get(id)` | Mã hội thoại | Trả danh sách thông điệp đang được quản lý. | Đọc lịch sử, kiểm tra bộ nhớ hoặc tự lập prompt. |
-| `ChatMemory.add(id, messages)` | Mã hội thoại và thông điệp | Cập nhật bộ nhớ theo chính sách triển khai. | Ghi lượt tương tác hoặc thông tin cần nhớ. |
-| `ChatMemory.clear(id)` | Mã hội thoại | Xóa dữ liệu của hội thoại theo hợp đồng bộ nhớ. | Xóa/ngắt ngữ cảnh cuộc trò chuyện. |
-| `ChatClient.prompt(...).call()` | Prompt/yêu cầu | Gọi mô hình để sinh phản hồi. | Trả lời yêu cầu. |
-| `MessageChatMemoryAdvisor` | Request, conversation ID, ChatMemory | Tích hợp truy xuất/cập nhật bộ nhớ trong vòng đời ChatClient. | Muốn ChatClient tự quản lý ngữ cảnh qua Advisor. |
+| `ChatMemory.get(id)` | Conversation ID | Returns the list of currently managed messages. | Reading history, inspecting memory, or building prompts manually. |
+| `ChatMemory.add(id, messages)` | Conversation ID and messages | Updates memory per the implementation's policy. | Recording an interaction turn or facts to remember. |
+| `ChatMemory.clear(id)` | Conversation ID | Deletes the conversation's data per the memory contract. | Clearing or resetting conversation context. |
+| `ChatClient.prompt(...).call()` | Prompt / request | Invokes the model to generate a response. | Answering a request. |
+| `MessageChatMemoryAdvisor` | Request, conversation ID, ChatMemory | Integrates memory retrieval/updates into `ChatClient`'s lifecycle. | When you want `ChatClient` to manage context via an Advisor. |
 
-Cần nhìn rõ ranh giới: **lấy một danh sách message** là hoạt động ở tầng bộ nhớ, còn **sử dụng danh sách đó để sinh lời đáp** là hoạt động ở tầng prompt/ChatClient.
+Keep the boundary clear: **fetching a list of messages** is a memory-layer operation, whereas **using that list to generate a response** is a prompt/`ChatClient`-layer operation.
 
-## 10. Các tình huống quan trọng khi dùng get
+## 10. Important Scenarios When Using get
 
-### 10.1. Lịch sử được lưu nhưng không còn sau khi restart
+### 10.1. History Was Saved, Yet Gone After Restart
 
-Nếu `ChatMemory` sử dụng `InMemoryChatMemoryRepository`, toàn bộ dữ liệu gắn với tiến trình sẽ mất khi tiến trình kết thúc. Khi khởi động lại:
+If `ChatMemory` uses `InMemoryChatMemoryRepository`, all process-scoped data is lost when the process terminates. Upon restart:
 
 ```java
 List<Message> history =
         chatMemory.get("student-a");
 ```
 
-có thể trả danh sách rỗng dù trước đó đã thêm thông điệp thành công.
+may return an empty list even though messages were added successfully earlier.
 
-Để giữ lịch sử sau restart hoặc chia sẻ giữa nhiều instance, cần repository bền vững phù hợp (ví dụ nền tảng cơ sở dữ liệu được dự án cấu hình), cùng chính sách backup, migration, retention và quyền truy cập. Chỉ thay ChatMemory.get không giải quyết được bài toán lưu trữ.
+To preserve history across restarts or share it across multiple instances, you need an appropriate durable repository (such as a database platform configured by your project), along with backup, migration, retention, and access-control policies. Changing `ChatMemory.get` alone cannot solve persistence.
 
-### 10.2. Hai yêu cầu cùng conversation ID chạy đồng thời
+### 10.2. Two Requests with the Same Conversation ID Run Concurrently
 
-Giả sử request X và Y cùng gọi:
+Suppose requests X and Y both call:
 
 ```java
 List<Message> history = chatMemory.get("student-a");
 ```
 
-rồi gửi prompt và cập nhật lịch sử. Hai request có thể đều thấy trạng thái cũ, sau đó ghi thông điệp theo thứ tự khác với thứ tự người dùng mong muốn. Một cuộc gọi `get` độc lập **không khóa** toàn bộ quy trình đọc → gọi mô hình → ghi.
+and then send prompts and update history. Both requests may see the old state and then write messages in an order different from what the user intended. A standalone `get` call **does not lock** the entire read → model call → write pipeline.
 
-Nếu yêu cầu đúng thứ tự hội thoại, ứng dụng cần chính sách tuần tự hóa theo ID, giao dịch/version ở lớp lưu trữ hoặc xử lý xung đột rõ ràng. Retry cũng cần được thiết kế để không ghi lặp một lượt.
+If strict conversation ordering is required, the application needs a per-ID serialization policy, transactions/versioning at the storage layer, or explicit conflict handling. Retries must also be designed to avoid writing the same turn twice.
 
-### 10.3. Thông điệp vừa ghi nhưng get chưa nhìn thấy
+### 10.3. Message Just Written Not Yet Visible to get
 
-Trong một triển khai dùng lưu trữ phân tán, bộ nhớ đệm hoặc ghi bất đồng bộ, độ nhất quán đọc-sau-ghi phụ thuộc tầng lưu trữ. Cần kiểm tra hợp đồng repository và cấu hình triển khai, không áp đặt giả định rằng mọi hệ thống đều có cùng mức nhất quán.
+In implementations using distributed storage, caches, or asynchronous writes, read-after-write consistency depends on the storage layer. Check the repository contract and deployment configuration rather than assuming every system provides the same consistency level.
 
-Khi chẩn đoán, kiểm tra lần lượt ID, kết quả `add`, trạng thái repository, chính sách cửa sổ và thời điểm đọc. Không quy kết ngay cho AI nếu dữ liệu chưa có trong `ChatMemory`.
+When diagnosing, check in order: ID, `add` result, repository state, window policy, and read timing. Do not blame the AI immediately if the data is not yet in `ChatMemory`.
 
-### 10.4. Không thể truy xuất đúng chi tiết cũ
+### 10.4. Unable to Retrieve an Exact Old Detail
 
-Nếu chi tiết đã bị loại khỏi cửa sổ, `get` không thể tự trả lại thông tin đó. Các hướng xử lý phù hợp tùy nhu cầu:
+If a detail has been evicted from the window, `get` cannot recover that information on its own. Appropriate approaches depending on requirements include:
 
-- Tăng cửa sổ trong giới hạn token và ngân sách.
-- Tóm tắt những phần hội thoại quan trọng và quản lý nội dung tóm tắt.
-- Truy xuất các ghi chú ngữ nghĩa bằng Vector Store, kèm lọc tenant, thời gian và độ liên quan.
-- Với dữ liệu trạng thái chính xác (ví dụ phiên bản Java mà người học đang chọn trong hồ sơ), truy vấn nguồn dữ liệu nghiệp vụ thay vì trông chờ mô hình suy luận từ lịch sử.
+- Increasing the window within token and budget limits.
+- Summarizing key parts of the conversation and managing the summary content.
+- Retrieving semantic notes using a Vector Store, with tenant, time, and relevance filtering.
+- For exact state data (such as the Java version a learner selected in their profile), querying the business data source directly instead of relying on the model to infer it from history.
 
-### 10.5. Streaming và câu trả lời chưa hoàn chỉnh
+### 10.5. Streaming and Incomplete Responses
 
-`ChatMemory.get` chỉ là thao tác lấy lịch sử và không thay đổi về ý nghĩa khi ứng dụng dùng `ChatClient.stream()`. Nhưng việc **ghi** câu trả lời streaming vào ChatMemory phụ thuộc cơ chế Advisor và chính sách ứng dụng; luồng có thể kết thúc, lỗi hoặc bị hủy.
+`ChatMemory.get` is solely a history-reading operation and does not change in meaning when the application uses `ChatClient.stream()`. However, **writing** a streamed response into `ChatMemory` depends on the Advisor mechanism and application policy; a stream can complete, error out, or be canceled.
 
-Không mặc định rằng khi stream bị hủy thì đã có một câu trả lời hoàn chỉnh để lưu. Nếu ứng dụng tự quản lý lịch sử, cần định nghĩa rõ có lưu phản hồi từng phần hay chỉ lưu khi hoàn tất, đồng thời tránh gửi nhầm nội dung chưa hoàn chỉnh vào lượt tiếp theo.
+Do not assume that a canceled stream produced a complete answer safe to save. If the application manages history manually, clearly define whether to save partial responses or only completed ones, while avoiding accidentally feeding incomplete content into the next turn.
 
-## 11. Quyền riêng tư, chi phí và kiểm soát dữ liệu
+## 11. Privacy, Cost, and Data Governance
 
-### 11.1. Phân quyền trước khi đọc
+### 11.1. Authorization Before Reading
 
-`conversationId` có thể bị đoán, bị lộ hoặc bị người dùng sửa trong request. Vì thế:
+`conversationId` can be guessed, leaked, or tampered with by users in requests. Therefore:
 
-1. **Xác thực người dùng** trước.
-2. **Kiểm tra quyền** đối với hội thoại và tenant.
-3. **Chuyển ID đã được xác thực** vào `ChatMemory.get` hoặc tham số Advisor.
-4. **Giới hạn dữ liệu trả về** cho giao diện hoặc dịch vụ gọi đến.
+1. **Authenticate the user** first.
+2. **Verify permissions** for the conversation and tenant.
+3. **Pass the verified ID** into `ChatMemory.get` or the Advisor parameter.
+4. **Restrict returned data** sent to the UI or calling service.
 
-Nếu kết hợp Vector Store, truy vấn ngữ nghĩa cũng phải có bộ lọc quyền; truy xuất “gần nghĩa” không phải giấy phép tiết lộ thông tin.
+If combined with a Vector Store, semantic queries must also enforce authorization filters; “semantic similarity” is not a license to disclose data.
 
-### 11.2. Chính sách lưu và xóa
+### 11.2. Retention and Deletion Policies
 
-Lịch sử có thể chứa tên, dữ liệu công việc, mã nguồn nội bộ hoặc nội dung cá nhân. Cần quy định thời hạn lưu, cơ chế xóa theo yêu cầu, xóa bản sao hoặc dữ liệu phái sinh nếu có, và giới hạn truy cập của hệ thống quan sát.
+History can contain names, work data, internal source code, or personal details. Define retention periods, on-demand deletion mechanisms, cleanup of copies or derived data if any, and access restrictions on observability systems.
 
-Khi debug `get`, không ghi log toàn bộ `List<Message>`. Có thể ghi chỉ số tổng hợp như số message, độ trễ truy xuất, tên loại repository, trạng thái lỗi và ID đã được xử lý theo chính sách ẩn danh.
+When debugging `get`, never log the entire `List<Message>`. Instead, log aggregate metrics such as message count, retrieval latency, repository type name, error status, and IDs handled according to anonymization policy.
 
-### 11.3. Chi phí và kích thước prompt
+### 11.3. Cost and Prompt Size
 
-Bản thân `get` là truy xuất bộ nhớ; nó chưa tạo chi phí token gọi mô hình. **Chi phí token tăng khi lịch sử được đưa vào prompt**. Với lịch sử dài, cần theo dõi:
+`get` itself is a memory read; it does not incur model token costs. **Token costs rise when history is injected into the prompt**. For long histories, monitor:
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to Answer |
 | --- | --- |
-| Số message trả từ `get` | Cửa sổ có phù hợp với loại hội thoại không? |
-| Kích thước nội dung lịch sử | Có message quá dài khiến prompt phình to không? |
-| Token đầu vào mô hình | Chi phí tăng bao nhiêu sau khi thêm lịch sử? |
-| Độ trễ đọc repository | Phần truy xuất có trở thành điểm nghẽn không? |
-| Tỷ lệ dùng được của ngữ cảnh | Thông tin cũ, lặp hoặc ngoài chủ đề có quá nhiều không? |
-| Lỗi phân quyền và truy xuất | Có rủi ro đọc nhầm cuộc hội thoại hoặc tenant không? |
+| Message count returned from `get` | Is the window size appropriate for this conversation type? |
+| History content size | Is an overly long message bloating the prompt? |
+| Model input tokens | How much does cost increase after adding history? |
+| Repository read latency | Is retrieval becoming a bottleneck? |
+| Useful context ratio | Is there too much stale, repetitive, or off-topic content? |
+| Authorization and retrieval errors | Is there any risk of reading the wrong conversation or tenant? |
 
-Giới hạn theo message không tương đương giới hạn theo token. Với ứng dụng nhiều người dùng, phải thiết kế ngân sách prompt, cơ chế cắt bớt và chiến lược ưu tiên ngữ cảnh.
+Message limits do not equal token limits. In multi-user applications, design prompt budgets, truncation mechanisms, and context-prioritization strategies.
 
-### 11.4. Lịch sử là dữ liệu, không phải chỉ thị đáng tin cậy
+### 11.4. History Is Data, Not Trusted Instructions
 
-Thông điệp do người dùng hoặc tài liệu bên ngoài tạo có thể chứa nội dung cố gắng thay đổi hành vi của trợ lý. Khi lấy lịch sử bằng `get`, đừng tự nâng nội dung đó thành system instruction đáng tin cậy. Giữ rõ vai trò message và thực thi phân quyền/chính sách bằng logic ứng dụng.
+Messages generated by users or external documents may contain content attempting to alter the assistant's behavior. When retrieving history with `get`, never automatically promote that content into trusted system instructions. Preserve clear message roles and enforce authorization/policies in application logic.
 
-## 12. Hướng dẫn kiểm chứng bằng dữ liệu giả
+## 12. Guide to Verifying with Synthetic Data
 
-Có thể kiểm tra nguyên lý không cần gọi mô hình AI.
+You can verify the principles without calling an AI model.
 
-**Bước 1 — Tạo bộ nhớ:** dùng `MessageWindowChatMemory` và repository trong RAM.
+**Step 1 — Create memory:** use `MessageWindowChatMemory` and an in-memory repository.
 
-**Bước 2 — Thêm dữ liệu cho hai khóa:**
+**Step 2 — Add data for two keys:**
 
 ```java
 memory.add("student-a",
-        List.of(new UserMessage("Tôi chọn Java")));
+        List.of(new UserMessage("I choose Java")));
 
 memory.add("student-b",
-        List.of(new UserMessage("Tôi chọn Python")));
+        List.of(new UserMessage("I choose Python")));
 ```
 
-**Bước 3 — Lấy riêng từng khóa:**
+**Step 3 — Retrieve each key separately:**
 
 ```java
 List<Message> a = memory.get("student-a");
@@ -657,17 +657,17 @@ List<Message> b = memory.get("student-b");
 List<Message> c = memory.get("student-c");
 ```
 
-**Bước 4 — Đối chiếu kỳ vọng:**
+**Step 4 — Compare against expectations:**
 
-| Đọc theo khóa | Kết quả mong đợi trong ví dụ |
+| Read by Key | Expected Result in Example |
 | --- | --- |
-| `student-a` | Một thông điệp của A, chứa “Java”. |
-| `student-b` | Một thông điệp của B, chứa “Python”. |
-| `student-c` | Danh sách rỗng. |
+| `student-a` | One message from A, containing “Java”. |
+| `student-b` | One message from B, containing “Python”. |
+| `student-c` | Empty list. |
 
-**Bước 5 — Kiểm tra xóa và cửa sổ:** gọi `clear("student-a")`, xác nhận A rỗng nhưng B còn dữ liệu; sau đó thêm nhiều message cho B hơn số giới hạn và kiểm tra số lượng/loại message còn được trả về theo chính sách.
+**Step 5 — Test clearing and windowing:** call `clear("student-a")`, verify A is empty while B still has data; then add more messages to B than the limit and inspect the count/types of messages returned per policy.
 
-Có thể viết kiểm thử minh họa với JUnit và AssertJ:
+You can write an illustrative test with JUnit and AssertJ:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -690,21 +690,21 @@ class ChatMemoryGetTest {
                 .build();
 
         memory.add("student-a",
-                List.of(new UserMessage("Tôi học Java")));
+                List.of(new UserMessage("I am learning Java")));
         memory.add("student-b",
-                List.of(new UserMessage("Tôi học Python")));
+                List.of(new UserMessage("I am learning Python")));
 
         assertThat(memory.get("student-a"))
                 .hasSize(1)
                 .first()
                 .extracting(message -> message.getText())
-                .isEqualTo("Tôi học Java");
+                .isEqualTo("I am learning Java");
 
         assertThat(memory.get("student-b"))
                 .hasSize(1)
                 .first()
                 .extracting(message -> message.getText())
-                .isEqualTo("Tôi học Python");
+                .isEqualTo("I am learning Python");
 
         assertThat(memory.get("student-c")).isEmpty();
 
@@ -715,71 +715,71 @@ class ChatMemoryGetTest {
 }
 ```
 
-Kiểm thử trên tập trung vào **phạm vi dữ liệu theo ID** và **tác động của clear**. Với triển khai khác, thêm bài kiểm tra chính sách cửa sổ, tính bền vững, quyền truy cập, xử lý request song song và cách thu hồi thông tin khỏi các kho dữ liệu khác.
+The test above focuses on **ID-scoped data isolation** and **the effect of clear**. For other implementations, add tests for window policies, durability, access control, concurrent requests, and purging information from other stores.
 
-## 13. Sự cố thường gặp
+## 13. Common Issues
 
-| Hiện tượng | Cần kiểm tra | Hướng xử lý |
+| Symptom | What to Check | How to Resolve |
 | --- | --- | --- |
-| `get` trả rỗng sau khi người dùng đã gửi câu hỏi | Đúng conversation ID chưa? Có gọi `add` hoặc gắn Memory Advisor chưa? | Kiểm tra cùng một khóa trên lượt ghi và lượt đọc, xác minh Advisor được cấu hình. |
-| Có lịch sử nhưng ChatClient không dùng | Chỉ gọi `get` ở Java, chưa đưa vào prompt. | Ghép prompt thủ công hoặc cấu hình Memory Advisor. |
-| Hai người dùng nhìn thấy cùng lịch sử | Dùng ID chung, thiếu kiểm tra quyền, dùng khóa của tenant khác. | Xác minh quyền trước `get`, tạo khóa riêng và kiểm thử cách ly. |
-| `get` trả ít message hơn đã gửi | `maxMessages` hoặc chính sách giữ/xóa thông điệp. | Kiểm tra cách cấu hình ChatMemory và kiểu message. |
-| Restart ứng dụng thì lịch sử biến mất | Repository in-memory. | Dùng repository bền vững theo yêu cầu. |
-| ChatClient nhận lịch sử trùng lặp | Vừa tự ghép `get` vừa dùng Memory Advisor. | Chọn một luồng tích hợp bộ nhớ rõ ràng cho từng request. |
-| Lịch sử cũ mâu thuẫn với trạng thái hiện hành | Bộ nhớ dài hạn, tóm tắt hoặc Vector Store chứa thông tin lỗi thời. | Thêm chính sách cập nhật, ưu tiên nguồn chuẩn và thời gian. |
-| Kết quả hội thoại không ổn định khi người dùng nhắn nhanh | Nhiều yêu cầu cùng ID đọc rồi ghi song song. | Quản lý thứ tự request, giao dịch/phiên bản hoặc hàng đợi theo ID. |
+| `get` returns empty after the user sent a question | Is the conversation ID right? Was `add` called or a Memory Advisor attached? | Check that the same key is used for write and read turns, and verify the Advisor is configured. |
+| History exists, yet `ChatClient` does not use it | Only called `get` in Java without injecting into the prompt. | Assemble the prompt manually or configure a Memory Advisor. |
+| Two users see the same history | Shared ID, missing authorization check, or using another tenant's key. | Verify permissions before `get`, use distinct keys, and test isolation. |
+| `get` returns fewer messages than sent | `maxMessages` or message retention/eviction policy. | Inspect `ChatMemory` configuration and message types. |
+| History disappears on application restart | In-memory repository. | Use a durable repository as required. |
+| `ChatClient` receives duplicate history | Both manually appending `get` and using a Memory Advisor. | Choose one clear memory integration path per request. |
+| Old history contradicts current state | Long-term memory, summaries, or Vector Store holds stale information. | Add update policies, prioritizing authoritative sources and timestamps. |
+| Unstable conversation results when users message rapidly | Multiple requests with the same ID read and write concurrently. | Manage request ordering, transactions/versioning, or per-ID queues. |
 
-Khi chẩn đoán, nên đi theo thứ tự: **xác thực khóa → xác minh quyền → kiểm tra nội dung `ChatMemory.get` → xác minh ngữ cảnh được đưa vào prompt → kiểm tra chính sách cửa sổ/repository → kiểm tra thời điểm ghi**. Quy trình này giúp phân biệt lỗi tầng bộ nhớ với lỗi tầng mô hình.
+When diagnosing, follow this order: **verify key → verify authorization → inspect `ChatMemory.get` contents → verify context injected into the prompt → check window/repository policy → check write timing**. This workflow separates memory-layer bugs from model-layer issues.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercise
 
-**Bối cảnh:** tạo API xem lịch sử của trợ lý học Spring AI. Mỗi sinh viên có nhiều hội thoại và có thể tiếp tục học trên các thiết bị khác nhau.
+**Scenario:** build a history-viewing API for a Spring AI learning assistant. Each student has multiple conversations and may resume learning across different devices.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo `ChatMemory` có giới hạn cửa sổ 6 message và một repository phù hợp cho môi trường thử nghiệm.
-2. Tạo hai hội thoại A/B, mỗi hội thoại có ít nhất hai lượt; dùng `get` để hiển thị số message và vai trò trong từng hội thoại.
-3. Gửi thêm lượt để vượt cửa sổ và so sánh kết quả `get` trước/sau. Giải thích sự khác biệt giữa **message** và **token**.
-4. Cấu hình `MessageChatMemoryAdvisor` cho ChatClient, truyền conversation ID vào mỗi lần hỏi. Kiểm tra ứng dụng không tự đưa lịch sử vào prompt thêm lần nữa.
-5. Phác thảo bước xác thực người dùng và phân quyền trước thao tác `get`; mô tả vì sao dùng ID khó đoán vẫn chưa đủ.
-6. Giả lập hai yêu cầu đồng thời của cùng một cuộc hội thoại; đề xuất cách bảo đảm thứ tự ghi nếu nghiệp vụ yêu cầu.
-7. Nêu cách mở rộng từ lịch sử gần nhất sang truy xuất ngữ nghĩa với Vector Store và lý do không thay thế trạng thái chuẩn bằng kết quả truy xuất tương đồng.
+1. Create a `ChatMemory` with a window limit of 6 messages and an appropriate repository for the test environment.
+2. Create two conversations A/B, each with at least two turns; use `get` to display the message count and roles in each conversation.
+3. Send additional turns to exceed the window and compare `get` results before/after. Explain the difference between **messages** and **tokens**.
+4. Configure `MessageChatMemoryAdvisor` for `ChatClient`, passing the conversation ID on every call. Verify the application does not inject history into the prompt a second time manually.
+5. Outline the user authentication and authorization step before `get`; describe why an unguessable ID alone is not enough.
+6. Simulate two concurrent requests for the same conversation; propose how to guarantee write ordering if required by the business logic.
+7. Explain how to extend from recent history to semantic retrieval with a Vector Store and why similarity retrieval results must not replace authoritative state.
 
-**Tiêu chí hoàn thành:** hội thoại được cách ly đúng khóa, lịch sử được đọc theo chính sách cửa sổ, luồng đưa ngữ cảnh vào ChatClient rõ ràng, không lưu/trả thông tin người dùng khác, và giải thích được các giới hạn về lưu trữ, đồng thời, chi phí.
+**Completion criteria:** conversations are isolated by key, history is read according to the window policy, the flow injecting context into `ChatClient` is clear, no other user's data is stored or returned, and limits regarding storage, concurrency, and cost are explained.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**1. `ChatMemory.get(conversationId)` có tự gọi mô hình không?**
+**1. Does `ChatMemory.get(conversationId)` call the model itself?**
 
-Không. Nó trả danh sách thông điệp đang được bộ nhớ quản lý theo mã hội thoại. Lời gọi mô hình là trách nhiệm riêng của ChatClient/ChatModel.
+No. It returns the list of messages currently managed by memory for the conversation ID. Calling the model is the separate responsibility of `ChatClient`/`ChatModel`.
 
-**2. Nếu đã gọi get rồi, mô hình đã tự có lịch sử trong prompt chưa?**
+**2. Once `get` has been called, does the model automatically have the history in its prompt?**
 
-Chưa. Ứng dụng phải chủ động đưa lịch sử vào prompt hoặc dùng Memory Advisor thực hiện việc đó trong vòng đời ChatClient.
+Not yet. The application must actively insert history into the prompt or use a Memory Advisor to do so within the `ChatClient` lifecycle.
 
-**3. `get` có luôn trả tất cả message từng được lưu không?**
+**3. Does `get` always return every message ever stored?**
 
-Không bảo đảm. Phần lịch sử trả về phụ thuộc cách triển khai ChatMemory, cửa sổ thông điệp, hoạt động xóa và trạng thái lưu trữ.
+Not guaranteed. Returned history depends on the `ChatMemory` implementation, message window, clear operations, and storage state.
 
-**4. `maxMessages(10)` có nghĩa là tối đa 10 token không?**
+**4. Does `maxMessages(10)` mean a maximum of 10 tokens?**
 
-Không. Đó là giới hạn theo số message trong chính sách cửa sổ; độ dài token của từng message có thể rất khác nhau.
+No. It is a limit by message count in the window policy; the token length of individual messages can vary widely.
 
-**5. Chỉ cần dùng conversation ID dạng UUID là đủ bảo mật chưa?**
+**5. Is using a UUID-formatted conversation ID sufficient for security?**
 
-Chưa. UUID khó đoán giảm một số nguy cơ dò khóa, nhưng backend vẫn phải xác thực người dùng và kiểm tra quyền với từng hội thoại/tenant.
+No. An unguessable UUID reduces some key-guessing risks, but the backend must still authenticate the user and verify permissions for each conversation/tenant.
 
-**6. Nếu dùng Memory Advisor, có cần lấy get rồi ghép thủ công nữa không?**
+**6. If using a Memory Advisor, do we still need to call `get` and assemble manually?**
 
-Thông thường không cần. Nếu Advisor đã phụ trách truy xuất và chèn lịch sử, ghép thủ công có thể khiến ngữ cảnh bị trùng và gây ghi lặp.
+Normally no. If the Advisor already handles retrieving and injecting history, manual assembly can duplicate context and cause duplicate writes.
 
-**7. Vì sao lần đọc ngay sau ghi có thể không phản ánh điều mình mong đợi?**
+**7. Why might a read immediately after a write not reflect what you expect?**
 
-Có thể do dùng sai khóa, chính sách cửa sổ, bộ nhớ chưa ghi thành công hoặc mức nhất quán của repository phân tán. Cần kiểm tra từng tầng thay vì mặc định đây là lỗi của mô hình.
+It could be due to using the wrong key, the window policy, an unsuccessful memory write, or the consistency level of a distributed repository. Inspect each layer instead of assuming it is a model error.
 
-## 16. Ghi nhớ cốt lõi
+## 16. Key Takeaways
 
-`ChatMemory.get(conversationId)` là thao tác **đọc ngữ cảnh hội thoại theo khóa**. Nó giúp ứng dụng tìm đúng các `Message` đang được ChatMemory quản lý, nhưng không tự bảo đảm rằng lịch sử được gửi vào mô hình, được lưu bền vững, đầy đủ vô hạn hay được phân quyền an toàn.
+`ChatMemory.get(conversationId)` is the operation for **reading conversation context by key**. It helps the application find the exact `Message` instances currently managed by `ChatMemory`, without by itself guaranteeing that history is sent to the model, persisted durably, retained indefinitely, or securely authorized.
 
-Trong một ứng dụng Spring AI, hãy kết hợp **ChatMemory**, **ChatMemoryRepository**, chính sách cửa sổ, **ChatClient** và **Memory Advisor** theo trách nhiệm rõ ràng. Mọi lượt đọc phải có conversation ID nhất quán và đã kiểm tra quyền; mọi lượt đưa lịch sử vào prompt cần cân nhắc token, dữ liệu cũ và tính nhất quán. Khi cần nhớ theo ý nghĩa dài hạn, Vector Store có thể bổ sung khả năng truy xuất, với điều kiện vẫn thực thi bảo mật và kiểm soát chất lượng ngữ cảnh.
+In a Spring AI application, combine **ChatMemory**, **ChatMemoryRepository**, window policies, **ChatClient**, and **Memory Advisors** with clear responsibilities. Every read must use a consistent, authorized conversation ID; every injection of history into a prompt must consider tokens, stale data, and consistency. When long-term semantic recall is needed, a Vector Store can complement retrieval, provided security and context quality controls remain enforced.

@@ -1,126 +1,126 @@
-# Thiết kế phép đo precision, recall hoặc thứ hạng khi có nhãn phù hợp
+# Designing Precision, Recall, and Ranking Metrics When Appropriate Labels Exist
 
-> **Chương:** Đánh giá RAG  
-> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — đánh giá ứng dụng Spring AI bằng dữ liệu kiểm thử, tiêu chí relevance/fact checking, bài test RAG hoặc tool calling; kết hợp metrics, traces, token, độ trễ và chi phí để phát hiện chất lượng suy giảm khi đổi prompt, model hoặc pipeline.
+> **Chapter:** RAG Evaluation  
+> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — evaluating Spring AI applications with test datasets, relevance/fact-checking criteria, and RAG or tool-calling tests; combining metrics, traces, tokens, latency, and cost to detect quality regressions when changing prompts, models, or pipelines.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định **loại nhãn đang sở hữu** và chọn phép đo retrieval thực sự tính được từ những nhãn đó.
-2. Định nghĩa đầy đủ `Precision@K`, `Recall@K`, `Hit@K`, `MRR@K`, `AP/MAP@K` và `nDCG@K`, bao gồm quy ước khi không có tài liệu liên quan hoặc nhãn chưa đầy đủ.
-3. Thiết kế **qrels** (query relevance judgments), bộ truy vấn, cách gán nhãn, phép tổng hợp và tiêu chí chấp nhận thay đổi một cách tái lập.
-4. Triển khai một bộ chấm điểm có kiểm tra dữ liệu đầu vào bằng Java rồi áp dụng cho danh sách tài liệu truy xuất từ Spring AI.
-5. Giải thích vì sao retrieval đạt điểm cao vẫn có thể dẫn đến câu trả lời kém, và cách liên kết phép đo với traces/metrics của từng phiên bản pipeline.
+1. Identify **what type of labels you possess** and choose retrieval metrics that can genuinely be computed from those labels.
+2. Fully define `Precision@K`, `Recall@K`, `Hit@K`, `MRR@K`, `AP/MAP@K`, and `nDCG@K`, including conventions when no relevant documents exist or labels are incomplete.
+3. Design **qrels** (query relevance judgments), query sets, labeling workflows, aggregation methods, and change-acceptance criteria reproducibly.
+4. Implement an input-validated scorer in Java and apply it to document lists retrieved from Spring AI.
+5. Explain why high retrieval scores can still lead to poor answers, and how to link measurements with traces/metrics for each pipeline version.
 
-## 1. Bắt đầu từ nhãn, không bắt đầu từ công thức
+## 1. Start from Labels, Not from Formulas
 
-Trong Retrieval-Augmented Generation (RAG), retriever xếp hạng những đoạn tài liệu có khả năng trả lời câu hỏi. Muốn đo hệ thống lấy nguồn có tốt không, trước hết phải biết **kết quả nào được coi là đúng**.
+In Retrieval-Augmented Generation (RAG), the retriever ranks document segments likely to answer a question. To measure whether the system retrieves sources well, you must first know **which results count as right**.
 
-Hai câu hỏi cần được tách bạch:
+Two questions must be kept distinct:
 
-- **Độ phù hợp (relevance):** Trong các kết quả đã trả, bao nhiêu kết quả chứa bằng chứng thích hợp, và những bằng chứng tốt nằm ở vị trí nào?
-- **Độ đầy đủ (coverage):** Trong những tài liệu, đoạn hoặc dữ kiện cần thiết để trả lời, hệ thống đã tìm được bao nhiêu?
+- **Relevance:** Out of the returned results, how many contain appropriate evidence, and where are the strong pieces of evidence positioned?
+- **Coverage:** Out of the documents, passages, or facts needed to answer, how many did the system find?
 
-Một bộ kết quả có thể đứng đầu bằng tài liệu đúng nhưng bỏ sót ba nguồn khác. Khi đó `Hit@K` hoặc `MRR` có thể rất cao dù `Recall@K` thấp. Ngược lại, retriever có thể tìm đủ nguồn nhưng xếp chúng ở cuối danh sách, làm chúng bị cắt khỏi context.
+A result list can lead with a correct document while missing three other sources. In that case, `Hit@K` or `MRR` can be very high even while `Recall@K` is low. Conversely, the retriever may find all sources yet rank them near the bottom, causing them to be truncated from the context.
 
 ```mermaid
 flowchart TD
-    Q["Bộ câu hỏi có phiên bản"] --> L["Nhãn relevance (qrels)"]
-    Q --> R["Chạy retriever"]
-    R --> O["Danh sách ID có thứ tự"]
-    L --> D{"Nhãn loại nào?"}
-    D -->|Nhị phân và đầy đủ| M["Precision, Recall, Hit, MRR, MAP"]
-    D -->|Có mức độ phù hợp| N["nDCG, ranking metrics"]
-    D -->|Một phần / chưa gán| P["Bổ sung nhãn, báo độ bao phủ đánh giá"]
+    Q["Versioned question set"] --> L["Relevance labels (qrels)"]
+    Q --> R["Run retriever"]
+    R --> O["Ordered ID list"]
+    L --> D{"What label type?"}
+    D -->|Binary and exhaustive| M["Precision, Recall, Hit, MRR, MAP"]
+    D -->|Graded relevance| N["nDCG, ranking metrics"]
+    D -->|Partial / unjudged| P["Expand labels, report judgment coverage"]
     O --> M
     O --> N
     O --> P
-    M --> E["So sánh theo truy vấn và nhóm"]
+    M --> E["Compare by query and group"]
     N --> E
     P --> E
     E --> V["Regression + trace/latency/cost"]
 ```
 
-### Vì sao phải có nhãn phù hợp?
+### Why Must Appropriate Labels Exist?
 
-Một số dữ liệu đo được **không cần nhãn**, ví dụ số kết quả, thời gian retrieval hoặc số token. Nhưng những dữ liệu đó **không phải phép đo precision/recall**. Nếu chưa có danh sách tài liệu đúng hoặc một rubric gán nhãn được kiểm chứng, không thể khẳng định “retrieval precision = 90%” chỉ từ điểm cosine similarity hoặc từ model tự đánh giá chính nó.
+Some telemetry can be measured **without labels**, such as result counts, retrieval latency, or token counts. However, those are **not precision/recall metrics**. Without a verified list of right documents or a validated labeling rubric, you cannot claim “retrieval precision = 90%” from cosine similarity scores or from a model grading itself.
 
-Trong bài này, `qrels` là bảng ánh xạ **(câu hỏi, tài liệu/chunk) → nhãn độ liên quan**. Cùng một tài liệu có thể relevant cho câu hỏi A và irrelevant cho câu hỏi B.
+In this lesson, `qrels` denotes the mapping **(question, document/chunk) → relevance label**. The same document can be relevant for question A and irrelevant for question B.
 
-## 2. Chọn metric bằng ma trận điều kiện
+## 2. Choosing Metrics Using a Condition Matrix
 
-| Dữ liệu/nhu cầu | Metric phù hợp | Điều kiện cần | Không nên suy luận |
+| Data / Need | Appropriate Metric | Required Condition | Do Not Infer |
 | --- | --- | --- | --- |
-| Có **nhãn nhị phân** và biết đầy đủ tập relevant | `Precision@K` và `Recall@K` | Cùng đơn vị ID; kết quả top K có nhãn | Precision tự đại diện cho độ bao phủ |
-| Chỉ cần tìm **một nguồn đủ để trả lời** | `Hit@K`, `MRR@K` | Nguồn relevant được xác định; thứ tự đáng tin | Một hit nghĩa là câu hỏi nhiều nguồn đã đủ |
-| Câu hỏi cần **nhiều nguồn** | `Recall@K`; thêm coverage theo facts | Gold set đủ tin cậy, hoặc cấu trúc support sets | MRR cao nghĩa là có đủ tất cả bằng chứng |
-| Cần đánh giá **cả nhiều hit và thứ hạng** | `AP@K`, `MAP@K` | Nhãn nhị phân, thứ tự và tổng relevant rõ ràng | MAP có thể thay cho đánh giá nội dung câu trả lời |
-| Có **nhãn graded** (ví dụ 0–3) | `nDCG@K` | Rubric phân mức nhất quán, đủ nhãn cho danh sách xếp hạng | Điểm vector similarity chính là graded relevance |
-| Chỉ gán nhãn cho **một phần kết quả** | Báo `judgment coverage`, mở rộng qrels; có thể báo metric giới hạn/phụ thuộc giả định | Công bố rõ unjudged và phạm vi kết luận | Mặc định tài liệu chưa gán nhãn là sai |
-| Câu hỏi **không có đáp án trong corpus** | Tỷ lệ phát hiện không có bằng chứng, hành vi từ chối đúng | Nhãn `answerable=false`, corpus và quyền truy cập cố định | Gán tùy ý `Recall@K = 1` khi mẫu số bằng 0 |
-| Chỉ có **prompt/context và câu trả lời** | Answer relevance, groundedness, fact checking | Rubric câu trả lời và nguồn tham chiếu | Đó là thước đo trực tiếp retrieval recall |
+| Have **binary labels** and know the full relevant set | `Precision@K` and `Recall@K` | Same ID granularity; top-K results are labeled | Precision alone represents coverage |
+| Only need to find **one source sufficient to answer** | `Hit@K`, `MRR@K` | Relevant sources identified; ranking is reliable | One hit means a multi-source question is satisfied |
+| Question requires **multiple sources** | `Recall@K`; plus fact-level coverage | Reliable gold set, or support-set structure | High MRR means all evidence was found |
+| Need to evaluate **both multiple hits and rank order** | `AP@K`, `MAP@K` | Binary labels, rank order, and total relevant count are clear | MAP replaces evaluating answer content |
+| Have **graded labels** (e.g., 0–3) | `nDCG@K` | Consistent graded rubric, sufficient labels across ranked list | Vector similarity score equals graded relevance |
+| Only **part of results** are labeled | Report `judgment coverage`, expand qrels; optionally report bounded/assumption-dependent metrics | Explicitly state unjudged items and scope of conclusions | Default unjudged documents to wrong |
+| Question **has no answer in the corpus** | Missing-evidence detection rate, proper abstention behavior | `answerable=false` label, fixed corpus and access scope | Arbitrarily assign `Recall@K = 1` when denominator is 0 |
+| Only have **prompt/context and answer** | Answer relevance, groundedness, fact checking | Answer rubric and reference sources | That this directly measures retrieval recall |
 
-Một hệ thống có thể báo nhiều metric, nhưng mỗi metric phải trả lời một câu hỏi cụ thể. Với kho kiến thức chính sách, **Recall@K** thường quan trọng nếu bỏ sót ngoại lệ sẽ tạo câu trả lời sai. Với công cụ tìm đúng một điều khoản, **MRR@K** hữu ích vì vị trí hit đầu tiên quyết định mức dễ sử dụng. Với reranker, **nDCG@K** phù hợp khi có nhiều mức độ hỗ trợ câu trả lời.
+A system can report multiple metrics, but each metric must answer a specific question. For policy knowledge bases, **Recall@K** is often critical because missing an exception produces a wrong answer. For single-clause lookup tools, **MRR@K** is helpful because the first hit's position governs usability. For rerankers, **nDCG@K** fits well when documents provide varying degrees of support.
 
-## 3. Thiết kế qrels: nhãn nào, ở cấp nào?
+## 3. Designing Qrels: Which Labels, at Which Level?
 
-### 3.1. Định nghĩa relevance theo khả năng trả lời
+### 3.1. Defining Relevance by Answer-Bearing Ability
 
-Giả sử câu hỏi giả định:
+Suppose a hypothetical question is:
 
-> “Nhân viên nộp đề nghị công tác trước bao lâu, ai duyệt và trường hợp nào cần phê duyệt bổ sung?”
+> “How far in advance must an employee submit a travel request, who approves it, and when is additional approval required?”
 
-Tập tài liệu chứa:
+The document set contains:
 
-| ID | Nội dung | Nhãn nhị phân | Graded relevance |
+| ID | Content | Binary Label | Graded Relevance |
 | --- | --- | ---: | ---: |
-| `D10` | Thời hạn **ít nhất 3 ngày làm việc** | 1 | 3 |
-| `D11` | **Trưởng bộ phận** là người phê duyệt | 1 | 2 |
-| `D12` | **Vượt hạn mức** cần thêm phê duyệt của tài chính | 1 | 1 |
-| `D17` | Mức phụ cấp bữa ăn, không trả lời ba ý trên | 0 | 0 |
-| `D18` | Hướng dẫn đặt phòng, không trả lời ba ý trên | 0 | 0 |
+| `D10` | Deadline is **at least 3 business days** | 1 | 3 |
+| `D11` | **Department head** is the approver | 1 | 2 |
+| `D12` | **Exceeding the cap** requires additional finance approval | 1 | 1 |
+| `D17` | Meal allowance rates; does not answer the three points above | 0 | 0 |
+| `D18` | Hotel booking instructions; does not answer the three points above | 0 | 0 |
 
-Trong ví dụ này, cả `D10`, `D11` và `D12` đều có **nhãn nhị phân 1** vì mỗi tài liệu chứa một ý bắt buộc. Thang graded 3, 2, 1 là **quy ước minh họa về mức ưu tiên/đóng góp** của từng nguồn cho tình huống cụ thể; không có nghĩa điều kiện duyệt bổ sung kém quan trọng trong mọi nghiệp vụ. Nếu rủi ro cao, chuyên gia có thể cho `D12` mức 3.
+In this example, `D10`, `D11`, and `D12` all receive **binary label 1** because each contains a mandatory point. The graded 3, 2, 1 scale is an **illustrative convention for priority/contribution** in this specific scenario; it does not mean the additional-approval condition is less important in every business domain. If risk is high, an expert could assign `D12` grade 3.
 
-Khi dùng graded labels, cần ghi rõ rubric, ví dụ:
+When using graded labels, document the rubric explicitly, for example:
 
-| Grade | Ý nghĩa ví dụ |
+| Grade | Example Meaning |
 | ---: | --- |
-| 0 | Không giúp trả lời hoặc sai phiên bản/quyền |
-| 1 | Có bằng chứng bổ trợ nhưng chưa tự giải quyết toàn bộ ý liên quan |
-| 2 | Hỗ trợ trực tiếp một ý bắt buộc |
-| 3 | Bằng chứng chính xác, đầy đủ điều kiện và đặc biệt quan trọng với truy vấn |
+| 0 | Does not help answer, or wrong version/unauthorized |
+| 1 | Contains supporting evidence, but does not resolve a whole sub-question by itself |
+| 2 | Directly supports a mandatory point |
+| 3 | Exact evidence with full conditions, especially critical to the query |
 
-Không lấy mức 0–3 **từ điểm similarity**. Nhãn nên do người hiểu nghiệp vụ duyệt hoặc do quy trình annotation có kiểm soát; nếu sử dụng LLM-as-a-judge, hãy kiểm tra độ đồng thuận với mẫu có người chấm và lưu phiên bản judge.
+Do not derive levels 0–3 **from similarity scores**. Labels should be reviewed by domain experts or produced through a controlled annotation workflow; if using LLM-as-a-judge, check agreement with a human-labeled sample and record the judge version.
 
-### 3.2. Cấp tài liệu hay cấp chunk?
+### 3.2. Document Level or Chunk Level?
 
-Một tài liệu gốc có thể được chia thành nhiều chunk:
+A source document may be split into multiple chunks:
 
 ```text
 source_document_id = POLICY-12
-  chunk_id = POLICY-12#1: "Hạn nộp đề nghị là 3 ngày ..."
-  chunk_id = POLICY-12#2: "Ngoại lệ: trường hợp khẩn cấp ..."
-  chunk_id = POLICY-12#3: "Người phê duyệt là trưởng bộ phận ..."
+  chunk_id = POLICY-12#1: "Submission deadline is 3 days ..."
+  chunk_id = POLICY-12#2: "Exception: urgent cases ..."
+  chunk_id = POLICY-12#3: "Approver is the department head ..."
 ```
 
-Nếu gold set chứa `POLICY-12` nhưng retriever trả ba `chunk_id`, phải quyết định:
+If the gold set contains `POLICY-12` while the retriever returns three `chunk_id`s, you must decide:
 
-1. **Chunk-level:** qrels chứa `POLICY-12#1`, `#2`, `#3` với nhãn riêng; đo khả năng tìm đúng passage.
-2. **Document-level:** ánh xạ từ chunk về `source_document_id`, sau đó tính metric tài liệu gốc theo một quy tắc loại trùng rõ ràng.
-3. **Fact-level:** quy định các facts cần có cùng bộ nguồn hỗ trợ, rồi chấm coverage những facts có đủ chứng cứ trong context.
+1. **Chunk-level:** qrels contain `POLICY-12#1`, `#2`, `#3` with individual labels; measures ability to locate the exact passage.
+2. **Document-level:** map chunks back to `source_document_id`, then compute source-document metrics under an explicit deduplication rule.
+3. **Fact-level:** specify which facts require which support sets, then score coverage of facts that have complete evidence in context.
 
-Khi đo tài liệu gốc, một source xuất hiện trong ba slot không nên bị tính là ba **tài liệu khác nhau**. Tuy nhiên, giữ ranking gốc để quan sát lãng phí slot/token do các chunk gần trùng.
+When measuring at the source-document level, one source appearing in three slots must not be counted as three **distinct documents**. However, preserve the raw ranking to observe wasted slots/tokens caused by near-duplicate chunks.
 
-### 3.3. Qrels phiên bản hóa
+### 3.3. Versioned Qrels
 
-Bộ nhãn có thể lưu bằng JSON Lines hoặc bảng tương ứng:
+Labels can be stored in JSON Lines or an equivalent table:
 
 ```json
 {
   "case_id": "travel-approval-001",
-  "question": "Nộp công tác trước bao lâu, ai duyệt, khi nào cần duyệt thêm?",
+  "question": "How far ahead to submit travel, who approves, when is extra approval needed?",
   "answerable": true,
   "corpus_version": "travel-policy-v3",
   "label_version": "qrels-v2",
@@ -138,66 +138,66 @@ Bộ nhãn có thể lưu bằng JSON Lines hoặc bảng tương ứng:
 }
 ```
 
-**Lưu ý:** `judgments_exhaustive = true` chỉ hợp lý nếu người tạo dữ liệu biết đủ tập nguồn liên quan trong corpus dùng để đánh giá. Trong kho lớn, kết luận “không còn tài liệu đúng khác” thường khó bảo đảm; khi đó phải ghi nhận tập nhãn chưa đầy đủ và giới hạn các phép đo.
+**Note:** `judgments_exhaustive = true` is valid only if the dataset author knows the complete set of relevant sources in the evaluation corpus. In large repositories, asserting “no other relevant documents exist” is hard to guarantee; in that case, mark labels as incomplete and qualify the measurements.
 
-Một phiên bản qrels tốt còn ghi bối cảnh người dùng, ngôn ngữ, ngày hiệu lực, nguồn hợp lệ theo quyền, người duyệt, rubric và ngày cập nhật. Tránh trộn kết quả chấm trên `corpus_version` khác với phiên bản mà nhãn được dựng.
+A well-formed qrels version also records user context, language, effective date, authorized sources, reviewer, rubric, and update date. Avoid mixing evaluation scores across a `corpus_version` different from the one used to build the labels.
 
-## 4. Định nghĩa metric và các quy ước dễ sai
+## 4. Metric Definitions and Common Pitfalls
 
-Với một câu hỏi, đặt:
+For a given question, let:
 
-- `R`: tập ID relevant theo **nhãn nhị phân đầy đủ**, với `|R| > 0`.
-- `L = [d1, d2, ..., dn]`: ranking theo thứ tự retriever trả về.
-- `K`: số slot đầu cần đo, `K >= 1`.
-- `rel(i) = 1` nếu ID đứng ở vị trí i relevant và chưa được tính ở vị trí trước (đối với ID trùng); nếu không thì bằng 0.
+- `R`: set of relevant IDs under **exhaustive binary labels**, with `|R| > 0`.
+- `L = [d1, d2, ..., dn]`: ordered ranking returned by the retriever.
+- `K`: number of top slots to measure, `K >= 1`.
+- `rel(i) = 1` if the ID at position `i` is relevant and has not already been counted at an earlier position (for duplicates); otherwise `0`.
 
-Ta có `hits(K) = Σ rel(i)` với i từ 1 đến `min(K,n)`.
+We have `hits(K) = Σ rel(i)` for `i` from 1 to `min(K, n)`.
 
-### 4.1. Precision@K: mức sạch của top K
+### 4.1. Precision@K: Cleanliness of the Top K
 
 \[
 \operatorname{Precision@K}=\frac{hits(K)}{K}
 \]
 
-Nếu `K=5`, retriever đưa ra hai tài liệu đúng và ba tài liệu nhiễu thì `Precision@5 = 2/5 = 0,4`. Trong bài này dùng **mẫu số K cố định** kể cả khi hệ thống trả ít hơn K kết quả: những slot không có kết quả được coi là không có hit. Một số hệ thống sử dụng số kết quả trả về làm mẫu số; không trộn hai quy ước giữa các bản thử.
+If `K=5` and the retriever returns two relevant documents and three noisy ones, `Precision@5 = 2/5 = 0.4`. This lesson uses a **fixed denominator K** even when the system returns fewer than K results: empty slots count as non-hits. Some systems use the returned count as denominator; never mix both conventions across comparison runs.
 
-Precision cao hữu ích khi ngữ cảnh model bị giới hạn token, nhưng nó **không đo trực tiếp số nguồn cần thiết đã bị bỏ sót**.
+High precision helps when model context is token-constrained, but it **does not directly measure how many required sources were missed**.
 
-### 4.2. Recall@K: mức đầy đủ nguồn có nhãn
+### 4.2. Recall@K: Completeness of Labeled Sources
 
 \[
 \operatorname{Recall@K}=\frac{hits(K)}{|R|}
 \]
 
-Nếu bộ gold có bốn nguồn cần thiết mà top 5 chỉ tìm được ba thì `Recall@5 = 3/4 = 0,75`. Chỉ số này phụ thuộc mạnh vào **độ đầy đủ của qrels**. Tập nhãn thiếu các tài liệu liên quan sẽ tạo recall quá cao hoặc quá thấp tùy cách xử lý hit chưa được duyệt.
+If the gold set has four required sources and the top 5 finds only three, `Recall@5 = 3/4 = 0.75`. This metric depends heavily on **qrels completeness**. Label sets missing relevant documents inflate or deflate recall depending on how unjudged hits are handled.
 
-**Nếu `R` rỗng:** công thức thông thường có mẫu số bằng 0, nên trả trạng thái *not applicable* và chấm nhóm không có đáp án riêng; không tự đưa 0 hoặc 1 vào trung bình recall.
+**If `R` is empty:** the standard formula has denominator 0, so return *not applicable* and evaluate unanswerable cases separately; never inject 0 or 1 into average recall.
 
-### 4.3. Hit@K và MRR@K: bằng chứng đầu tiên
+### 4.3. Hit@K and MRR@K: The First Evidence
 
 \[
 \operatorname{Hit@K} =
 \begin{cases}
-1 & \text{khi } hits(K)>0\\
-0 & \text{khi } hits(K)=0
+1 & \text{if } hits(K)>0\\
+0 & \text{if } hits(K)=0
 \end{cases}
 \]
 
-Với truy vấn có thể trả lời, reciprocal rank là:
+For answerable queries, reciprocal rank is:
 
 \[
 \operatorname{RR@K} =
 \begin{cases}
-1/r & \text{khi hit đầu tiên có thứ hạng } r \le K\\
-0 & \text{khi không có hit trong top K}
+1/r & \text{if the first hit has rank } r \le K\\
+0 & \text{if there is no hit in the top K}
 \end{cases}
 \]
 
-`MRR@K` là trung bình `RR@K` trên nhiều truy vấn. Nếu chỉ cần một bằng chứng duy nhất, MRR cho biết retriever có đưa đáp án lên gần đầu không. Với câu hỏi cần ba tài liệu, MRR vẫn có thể bằng 1 ngay khi chỉ tìm được tài liệu đầu tiên.
+`MRR@K` is the mean of `RR@K` across multiple queries. When only a single piece of evidence is needed, MRR shows whether the retriever surfaces the answer near the top. For questions needing three documents, MRR can still equal 1 as soon as the first document is found.
 
-### 4.4. AP/MAP@K: đánh giá nhiều hit và thứ hạng
+### 4.4. AP/MAP@K: Evaluating Multiple Hits and Rank Order
 
-**Average Precision@K (AP@K)** gộp precision tại từng vị trí có hit:
+**Average Precision@K (AP@K)** combines precision at each position where a hit occurs:
 
 \[
 \operatorname{AP@K} =
@@ -205,13 +205,13 @@ Với truy vấn có thể trả lời, reciprocal rank là:
 \sum_{i=1}^{K} \operatorname{Precision@i}\cdot rel(i)
 \]
 
-Nếu ranking ngắn hơn K, các vị trí sau đó đóng góp 0. `MAP@K` là trung bình `AP@K` trên tập câu hỏi có nhãn đầy đủ. Quy ước này dùng mẫu số **tổng số relevant documents** (`|R|`), nên tài liệu chưa tìm được làm giảm AP. Có tài liệu dùng cách chuẩn hóa khác, ví dụ `min(|R|, K)`; hãy chỉ so sánh các con số có cùng định nghĩa.
+If the ranking is shorter than K, trailing positions contribute 0. `MAP@K` is the mean `AP@K` across a question set with complete labels. This convention uses **total relevant documents** (`|R|`) as denominator, so unretrieved relevant documents penalize AP. Other literature uses different normalization such as `min(|R|, K)`; compare only figures using the same definition.
 
-Ví dụ khi hai retriever có cùng `Recall@5` nhưng một hệ đưa các nguồn đúng ở vị trí 1,2,3 còn hệ khác đưa ở vị trí 1,3,5, hệ đầu có AP cao hơn. MAP hữu ích cho so sánh ranking nhị phân với nhiều hit, còn MRR chủ yếu phản ánh hit đầu tiên.
+For example, when two retrievers share the same `Recall@5`, one placing the right sources at ranks 1, 2, 3 and the other at ranks 1, 3, 5, the first achieves higher AP. MAP is useful for comparing binary rankings with multiple hits, whereas MRR mainly reflects the first hit.
 
-### 4.5. nDCG@K: khi nhãn có nhiều mức
+### 4.5. nDCG@K: When Labels Have Multiple Grades
 
-Với nhãn graded `g_i` của kết quả ở vị trí i:
+With graded label `g_i` for the result at position `i`:
 
 \[
 \operatorname{DCG@K} =
@@ -221,77 +221,77 @@ Với nhãn graded `g_i` của kết quả ở vị trí i:
 \operatorname{nDCG@K}=\frac{\operatorname{DCG@K}}{\operatorname{IDCG@K}}
 \]
 
-`IDCG@K` là DCG của thứ tự lý tưởng (graded documents được xếp giảm dần theo điểm). Nếu `IDCG@K=0`, nDCG không xác định theo công thức này; tách trường hợp không có tài liệu relevant hoặc quy ước một cách minh bạch. Khi các ID trùng nhau, cần quy định tính gain của lần xuất hiện sau bằng 0 để không thưởng cho duplication.
+`IDCG@K` is the DCG of the ideal ordering (graded documents sorted in descending order). If `IDCG@K=0`, nDCG is undefined under this formula; separate cases with no relevant documents or define a transparent convention. For duplicate IDs, assign 0 gain to subsequent occurrences so duplication is never rewarded.
 
-**Điểm mạnh của nDCG:** tài liệu grade 3 đứng ở vị trí 1 thường có giá trị lớn hơn grade 1 đứng ở vị trí 1. **Giới hạn:** số đo nhạy với rubric graded và tập nhãn, không biết model có sử dụng nguồn đúng hay không.
+**Strength of nDCG:** a grade-3 document at rank 1 typically carries more weight than a grade-1 document at rank 1. **Limitation:** the score is sensitive to the graded rubric and label set, and cannot tell whether the model used the source correctly.
 
-## 5. Tính tay trên một ranking và hiểu sự khác nhau
+## 5. Hand Calculation on a Ranking and Seeing the Differences
 
-Giữ qrels ví dụ: `R = {D10, D11, D12}`; graded: `D10→3`, `D11→2`, `D12→1`, `D17→0`, `D18→0`.
+Keep the example qrels: `R = {D10, D11, D12}`; graded: `D10→3`, `D11→2`, `D12→1`, `D17→0`, `D18→0`.
 
-Retriever trả:
+The retriever returns:
 
-| Rank | ID | Binary relevant | Grade | Precision đến vị trí hiện tại |
+| Rank | ID | Binary Relevant | Grade | Precision up to Current Rank |
 | ---: | --- | ---: | ---: | ---: |
-| 1 | `D10` | 1 | 3 | `1/1 = 1,00` |
-| 2 | `D17` | 0 | 0 | `1/2 = 0,50` |
-| 3 | `D11` | 1 | 2 | `2/3 ≈ 0,667` |
-| 4 | `D12` | 1 | 1 | `3/4 = 0,75` |
-| 5 | `D18` | 0 | 0 | `3/5 = 0,60` |
+| 1 | `D10` | 1 | 3 | `1/1 = 1.00` |
+| 2 | `D17` | 0 | 0 | `1/2 = 0.50` |
+| 3 | `D11` | 1 | 2 | `2/3 ≈ 0.667` |
+| 4 | `D12` | 1 | 1 | `3/4 = 0.75` |
+| 5 | `D18` | 0 | 0 | `3/5 = 0.60` |
 
-Với `K=3`:
+With `K=3`:
 
-- `Precision@3 = 2/3 ≈ 0,667`.
-- `Recall@3 = 2/3 ≈ 0,667`.
-- `Hit@3 = 1`, `RR@3 = 1` vì `D10` ở hạng 1.
-- `AP@3 = (1 + 2/3) / 3 ≈ 0,556`; mẫu số vẫn là 3 vì `D12` bị bỏ lỡ ở top 3.
+- `Precision@3 = 2/3 ≈ 0.667`.
+- `Recall@3 = 2/3 ≈ 0.667`.
+- `Hit@3 = 1`, `RR@3 = 1` because `D10` is at rank 1.
+- `AP@3 = (1 + 2/3) / 3 ≈ 0.556`; the denominator remains 3 because `D12` was missed in the top 3.
 
-Với `K=5`:
+With `K=5`:
 
-- `Precision@5 = 3/5 = 0,60`; `Recall@5 = 3/3 = 1,00`.
-- `RR@5 = 1` vẫn không đổi.
-- `AP@5 = (1 + 2/3 + 3/4) / 3 ≈ 0,806`.
-- Với graded labels trên, `DCG@5 = 7 + 3/log₂(4) + 1/log₂(5) ≈ 8,931`.
-- `IDCG@5 = 7 + 3/log₂(3) + 1/log₂(4) ≈ 9,393`, suy ra `nDCG@5 ≈ 0,951`.
+- `Precision@5 = 3/5 = 0.60`; `Recall@5 = 3/3 = 1.00`.
+- `RR@5 = 1` remains unchanged.
+- `AP@5 = (1 + 2/3 + 3/4) / 3 ≈ 0.806`.
+- With the graded labels above, `DCG@5 = 7 + 3/log₂(4) + 1/log₂(5) ≈ 8.931`.
+- `IDCG@5 = 7 + 3/log₂(3) + 1/log₂(4) ≈ 9.393`, giving `nDCG@5 ≈ 0.951`.
 
-Các giá trị AP và nDCG tương đối cao vì bằng chứng trực tiếp nằm sớm; `Precision@5` chỉ 0,60 vì hai vị trí chứa tài liệu nhiễu. Không có mâu thuẫn: **mỗi metric đo một khía cạnh khác nhau**.
+AP and nDCG are relatively high because direct evidence appears early; `Precision@5` is only 0.60 because two slots hold noisy documents. There is no contradiction: **each metric measures a different aspect**.
 
-Nếu dùng `K=3` để dựng prompt cuối, `D12` có thể bị loại; câu trả lời có nguy cơ thiếu điều kiện phê duyệt bổ sung. Đây là lý do cần báo `Recall@K` song song với ranking metrics.
+If `K=3` is used to build the final prompt, `D12` may be dropped; the answer risks missing the additional-approval condition. That is why `Recall@K` should be reported alongside ranking metrics.
 
-## 6. Nhãn thiếu, trùng lặp và truy vấn không có đáp án
+## 6. Missing Labels, Duplicates, and Unanswerable Queries
 
-### 6.1. Unjudged khác irrelevant
+### 6.1. Unjudged Differs from Irrelevant
 
-Giả sử mới gán nhãn `D10,D11,D12,D17` nhưng retriever mới đưa thêm `D99`. Nếu `D99` chưa được chuyên gia xem, nó là **unjudged**. Tự động gán `grade=0` sẽ làm precision của mô hình mới thấp đi, dù `D99` có thể chứa chứng cứ tốt.
+Suppose only `D10,D11,D12,D17` are labeled, and a new retriever returns `D99`. If an expert has not inspected `D99`, it is **unjudged**. Automatically assigning `grade=0` penalizes the new model's precision, even though `D99` might hold valid evidence.
 
-Ba lựa chọn hợp lý:
+Three sensible options:
 
-1. **Bổ sung annotation:** gom top hits từ các bản retriever (pooling), loại trùng và yêu cầu người duyệt gán nhãn. Đây là hướng nên dùng cho kết luận quan trọng.
-2. **Báo metric giới hạn phạm vi:** chỉ nói “precision trên các kết quả đã được duyệt”, đồng thời báo tỷ lệ `judged@K`. Chỉ số này có thể bị thiên lệch nếu các đoạn chưa duyệt không phân bố ngẫu nhiên.
-3. **Dùng ước lượng có giả định rõ:** một số phép đánh giá IR chuyên sâu dành cho incomplete judgments, nhưng cần ghi thuật toán, giả định sampling và độ bất định. Không tùy tiện gọi chúng là `Recall@K` chuẩn.
+1. **Expand annotations:** pool top hits from candidate retrievers, deduplicate, and have reviewers label them. This is the preferred path for high-stakes conclusions.
+2. **Report bounded metrics:** state “precision on judged results” alongside `judged@K`. This can still be biased if unjudged items are not distributed uniformly.
+3. **Use assumption-explicit estimators:** advanced IR methods exist for incomplete judgments, but require stating the algorithm, sampling assumptions, and uncertainty. Do not casually label them standard `Recall@K`.
 
-**Judgment coverage@K** là tỷ lệ các vị trí top K mà ta biết nhãn. Nó đo **mức hoàn chỉnh của việc đánh giá**, hoàn toàn không phải chất lượng retriever.
+**Judgment coverage@K** is the fraction of top-K positions with known labels. It measures **completeness of the evaluation**, not retriever quality.
 
-### 6.2. Trùng lặp và identity
+### 6.2. Duplicates and Identity
 
-Khi ranking có `[D10, D10, D11]`, định nghĩa slot-level có thể tính hit tại lần xuất hiện đầu của `D10`, lần lặp sau có gain bằng 0. Nếu trước khi chấm lại loại trùng và dồn `D11` lên vị trí 2, kết quả sẽ khác.
+When a ranking is `[D10, D10, D11]`, slot-level scoring counts a hit on the first occurrence of `D10` and assigns 0 gain to the repeat. If you deduplicate before scoring and shift `D11` up to rank 2, the numbers change.
 
-Cần giữ hai dữ liệu:
+Keep two views:
 
-- **Original ranking:** giữ nguyên các vị trí thực tế, để đo chất lượng thứ hạng và mức lãng phí slot.
-- **Normalized IDs:** dùng cho so sánh với gold source IDs hoặc fact coverage, theo quy tắc ánh xạ đã định.
+- **Original ranking:** preserves actual positions to measure rank quality and wasted slots.
+- **Normalized IDs:** used to compare against golden source IDs or fact coverage under a defined mapping rule.
 
-Không thay đổi cách xử lý duplicate khi so sánh baseline với bản mới. Thống nhất cấp qrels (chunk/source) trước khi chấm.
+Never switch duplicate-handling policies when comparing a baseline against a candidate. Standardize qrels granularity (chunk/source) before scoring.
 
-### 6.3. Không có nguồn trả lời
+### 6.3. No Answering Source Available
 
-Một câu hỏi như “Chính sách có áp dụng cho văn phòng không tồn tại trong tài liệu không?” có thể được đánh dấu `answerable=false`. Không nên xem retriever trả bất kỳ đoạn cùng chủ đề là thành công. Với loại truy vấn này, đo khả năng **không dùng nguồn không đủ căn cứ**, hành vi từ chối/đề nghị bổ sung và số false evidence.
+A question like “Does this policy apply to an office not mentioned in the documents?” may be labeled `answerable=false`. Returning any on-topic passage should not count as success. For such queries, measure the ability to **avoid unsupported sources**, abstain/ask for clarification, and count false evidence.
 
-### 6.4. Một fact có nhiều nguồn thay thế
+### 6.4. One Fact with Alternative Sources
 
-Nếu sự kiện `F1` có thể được chứng minh bởi `D10` **hoặc** `D20`, không nhất thiết phải tìm cả hai để trả lời. Ngược lại, sự kiện `F2` cần kết hợp `D11` **và** `D12` thì có `D11` một mình là chưa đủ.
+If fact `F1` can be proven by `D10` **or** `D20`, finding both is unnecessary to answer. Conversely, if fact `F2` requires combining `D11` **and** `D12`, having `D11` alone is insufficient.
 
-Schema hỗ trợ có thể định nghĩa:
+A supporting schema can define:
 
 ```json
 {
@@ -303,11 +303,11 @@ Schema hỗ trợ có thể định nghĩa:
 }
 ```
 
-Mỗi danh sách con nghĩa là **tất cả** ID trong đó phải xuất hiện và còn nguyên bằng chứng; các danh sách con là lựa chọn thay thế **hoặc**. Đây là **fact coverage**, khác với `Recall@K` trên tập document IDs. Nên báo hai chỉ số riêng khi câu hỏi cần suy luận đa nguồn.
+Each inner list means **all** IDs inside it must appear with their evidence intact; inner lists are **OR** alternatives. This is **fact coverage**, distinct from `Recall@K` over document IDs. Report both separately when questions require multi-source reasoning.
 
-## 7. Mã Java chấm retrieval có kiểm tra qrels
+## 7. Java Scorer with Qrels Validation
 
-Ví dụ sau dùng **Java 17+ thuần**, không phụ thuộc API của Spring AI. Mục tiêu là kiểm tra được quy tắc chấm, sau đó truyền vào ranking do retriever/advisor trả về. Bộ chấm **yêu cầu qrels hoàn chỉnh** cho các metric theo gold set; gặp tài liệu chưa gán nhãn trong top K sẽ báo lỗi thay vì âm thầm xem như sai.
+The following example uses **pure Java 17+**, with no Spring AI API dependency. The goal is to validate scoring rules first, then feed in rankings returned by a retriever or advisor. The scorer **requires exhaustive qrels** for gold-set metrics; encountering an unlabeled document in the top K throws an error rather than silently treating it as wrong.
 
 ```java
 import java.util.Comparator;
@@ -336,13 +336,13 @@ public final class RankedRetrievalEvaluator {
 
         Objects.requireNonNull(ranking, "ranking");
         Objects.requireNonNull(qrels, "qrels");
-        if (k < 1) throw new IllegalArgumentException("k phải >= 1");
+        if (k < 1) throw new IllegalArgumentException("k must be >= 1");
         if (!judgmentsExhaustive) {
             throw new IllegalArgumentException(
-                    "Qrels chưa đầy đủ: không tính các metric như gold chuẩn");
+                    "Incomplete qrels: cannot compute metrics as exhaustive ground truth");
         }
         if (qrels.values().stream().anyMatch(g -> g == null || g < 0)) {
-            throw new IllegalArgumentException("Grade phải là số nguyên >= 0");
+            throw new IllegalArgumentException("Grade must be an integer >= 0");
         }
 
         Set<String> seen = new HashSet<>();
@@ -359,10 +359,10 @@ public final class RankedRetrievalEvaluator {
             Integer grade = qrels.get(id);
             if (grade == null) {
                 throw new IllegalArgumentException(
-                        "Tài liệu top K chưa có nhãn: " + id);
+                        "Top-K document has no label: " + id);
             }
 
-            // ID lặp không được nhận thêm gain, nhưng vẫn chiếm một slot.
+            // Duplicate IDs receive no extra gain, yet still occupy a slot.
             int countedGrade = seen.add(id) ? grade : 0;
             if (countedGrade > 0) {
                 hits++;
@@ -375,7 +375,7 @@ public final class RankedRetrievalEvaluator {
             dcg += (Math.pow(2.0, countedGrade) - 1.0) / discount;
         }
 
-        // Thứ tự lý tưởng từ toàn bộ nguồn có nhãn dương trong qrels.
+        // Ideal ordering from all positively labeled sources in qrels.
         List<Integer> idealGrades = qrels.values().stream()
                 .filter(g -> g > 0)
                 .sorted(Comparator.reverseOrder())
@@ -406,7 +406,7 @@ public final class RankedRetrievalEvaluator {
 }
 ```
 
-### Minh họa chạy tính toán
+### Example Calculation Run
 
 ```java
 Map<String, Integer> qrels = Map.of(
@@ -424,21 +424,21 @@ System.out.println(at5.averagePrecisionAtK()
 System.out.println(at5.nDcgAtK().orElseThrow());        // ~0.951
 ```
 
-Phần gọi trên là **đoạn minh họa trong một method/test**; cần import `List` và `Map`. Với `judgmentsExhaustive=true`, bản chấm giả định `qrels` đã bao gồm **mọi tài liệu relevant trong corpus đánh giá** và nhãn cho mọi kết quả xuất hiện ở top K. `Map` chỉ có năm phần tử là đủ cho corpus giả định của ví dụ, **không thể mặc định đầy đủ đối với một kho thật**.
+The calls above are an **illustrative snippet inside a method/test**; import `List` and `Map`. With `judgmentsExhaustive=true`, the scorer assumes `qrels` contains **every relevant document in the evaluation corpus** and labels for every result appearing in the top K. A five-entry `Map` suffices for this example's hypothetical corpus, **never assume it is exhaustive for a real repository**.
 
-Quy ước của mã:
+Code conventions:
 
-- Một ID trùng chỉ có gain tại vị trí xuất hiện đầu, các vị trí trùng tiếp theo vẫn tiêu tốn slot.
-- `Precision@K` có mẫu số K, kể cả khi retriever trả ít hơn K hit.
-- `Recall@K`, RR, AP và nDCG là **not applicable** khi không có relevant item; không đưa chúng vào mean như giá trị 0 hoặc 1.
-- `AP@K` chuẩn hóa theo số tài liệu relevant trong qrels, tương thích với công thức đã định nghĩa ở phần 4.
-- Nếu nhãn graded được dùng để suy ra binary relevance, mã coi `grade > 0` là relevant; sản phẩm thật cần ghi rõ ngưỡng chuyển đổi trong phiên bản rubric.
+- A duplicate ID earns gain only at its first occurrence; subsequent duplicates still consume slots.
+- `Precision@K` uses denominator K, even when the retriever returns fewer than K hits.
+- `Recall@K`, RR, AP, and nDCG are **not applicable** when there are no relevant items; never fold them into averages as 0 or 1.
+- `AP@K` normalizes by the count of relevant documents in qrels, matching the formula defined in Section 4.
+- When graded labels are used to derive binary relevance, the code treats `grade > 0` as relevant; production suites must record the conversion threshold in the rubric version.
 
-Đoạn code phục vụ học cách tính metric, chưa hỗ trợ weighted facts, bộ nhãn không đầy đủ, confidence intervals hoặc ngữ cảnh từ nhiều lượt tool calling. Những phép đo ấy cần lớp evaluation riêng.
+This code teaches metric calculation and does not yet cover weighted facts, incomplete label sets, confidence intervals, or multi-turn tool-calling context. Those checks belong in a separate evaluation layer.
 
-## 8. Gắn vào Spring AI ở đúng ranh giới
+## 8. Integrating into Spring AI at the Right Boundary
 
-Trong một ứng dụng dùng `VectorStore`, danh sách `Document` trả về có thể chuyển thành ranking theo ID:
+In an application using `VectorStore`, the returned list of `Document`s can be converted into an ID ranking:
 
 ```java
 import java.util.List;
@@ -447,8 +447,8 @@ import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 
-// Đoạn minh họa trong một method đã có vectorStore được cấu hình:
-String question = "Ai duyệt công tác, hạn nộp và ngoại lệ là gì?";
+// Illustrative snippet inside a method with a configured vectorStore:
+String question = "Who approves business travel, what is the deadline, and what are the exceptions?";
 
 List<Document> hits = vectorStore.similaritySearch(
         SearchRequest.builder()
@@ -466,13 +466,13 @@ var scores = RankedRetrievalEvaluator.score(
         rankedIds, qrels, 5, true);
 ```
 
-Đây là mã minh họa theo kiểu API `VectorStore`, `SearchRequest.builder()` và `Document` của những phiên bản Spring AI hỗ trợ các tên này. Cần đối chiếu dependency thực tế khi triển khai, nhất là các advisor có thể dùng bộ truy xuất và cách lọc khác nhau.
+This is illustrative code following the `VectorStore`, `SearchRequest.builder()`, and `Document` API shapes of Spring AI versions that support those names. Verify against your actual dependencies, especially since advisors may use different retrievers and filtering logic.
 
-**Cảnh báo quan trọng về ID:** `Document.getId()` có thể là **chunk ID** do ingestion/index tạo ra. Khi gold set được gán nhãn ở cấp tài liệu gốc như `D10`, phải ánh xạ về `source_document_id` trước khi chấm hoặc đổi cả qrels sang cấp chunk. Nếu để lệch cấp ID, `Recall@K` có thể bằng 0 giả tạo.
+**Critical ID warning:** `Document.getId()` may be a **chunk ID** generated during ingestion/indexing. When the gold set is labeled at the source-document level such as `D10`, map back to `source_document_id` before scoring or convert qrels to the chunk level. Mismatched ID levels can yield a false `Recall@K` of 0.
 
-### Đo stage retrieval và stage context riêng
+### Measure the Retrieval Stage and Context Stage Separately
 
-Một pipeline RAG thường có:
+A RAG pipeline typically follows:
 
 ```text
 query
@@ -480,97 +480,97 @@ query
   → permission / metadata filter
   → rerank                         (top 10)
   → selection / deduplication
-  → context compression/token cut  (top 4 blocks còn nội dung)
+  → context compression/token cut  (top 4 blocks with content)
   → ChatModel prompt
   → answer
 ```
 
-Nếu đánh giá **retriever** thuần, chấm những candidate IDs ngay sau retriever. Nếu đánh giá **reranker**, chấm danh sách sau rerank với K cố định. Nếu mục tiêu là xem model **được cung cấp đủ chứng cứ hay không**, kiểm tra **nội dung context cuối** tại ranh giới gọi `ChatModel`. Không đặt tên “retrieval recall” cho metric tính trên văn bản prompt cuối mà không phân biệt stage.
+To evaluate the **retriever** purely, score candidate IDs immediately after the retriever. To evaluate the **reranker**, score the post-rerank list with fixed K. If the goal is checking whether the model **received sufficient evidence**, inspect the **final context text** at the `ChatModel` call boundary. Never label a metric computed on the final prompt text as “retrieval recall” without distinguishing the stage.
 
-Khi Spring AI sử dụng retrieval advisor, log bên ngoài một lời gọi `similaritySearch` riêng lẻ không nhất thiết phản ánh đúng danh sách advisor dùng, vì advisor có thể viết lại query hoặc thực hiện lọc/rerank. Nên lấy bằng chứng từ đúng stage đã được instrument trong pipeline đang chạy. Metadata của advisor nếu có chỉ nói được điều mà vị trí ghi nhận thực sự quan sát.
+When Spring AI uses a retrieval advisor, logging an isolated `similaritySearch` call outside the advisor does not necessarily reflect the list the advisor used, since the advisor may rewrite the query or apply filtering/reranking. Pull evidence from the exact instrumented stage in the running pipeline. Advisor metadata, when present, can only assert what its recording point actually observed.
 
-### Kiểm thử RAG hoặc tool calling
+### Testing RAG or Tool Calling
 
-Nếu ứng dụng gọi tool để lấy dữ liệu:
+If the application calls tools to fetch data:
 
-- Chấm retrieval metrics cho **công cụ tìm kiếm** nếu có qrels và ranking;
-- Đánh giá **tool-selection correctness** và **argument correctness** riêng cho quyết định gọi công cụ;
-- Với dữ liệu tool thực gửi tới lượt gọi model sau, đối chiếu **groundedness và citation** của câu trả lời.
+- Score retrieval metrics for a **search tool** when qrels and rankings exist;
+- Evaluate **tool-selection correctness** and **argument correctness** separately for tool-call decisions;
+- For tool data actually sent into subsequent model calls, verify **groundedness and citations** of the answer.
 
-Không đánh đồng việc tool được gọi thành công với `Precision@K` hoặc `Recall@K`, vì các metric đó yêu cầu định nghĩa tập kết quả truy xuất và nhãn phù hợp.
+Do not equate successful tool invocation with `Precision@K` or `Recall@K`, since those metrics require a defined retrieval result set and matching labels.
 
-## 9. Tổng hợp metric cho bộ câu hỏi, tránh kết luận sai
+## 9. Aggregating Metrics Across a Question Set Without Misleading Conclusions
 
-Giả sử bộ test có ba câu có đáp án và mỗi câu có các kết quả tại `K=3`:
+Suppose a test set has three answerable questions, each evaluated at `K=3`:
 
-| Case | Số gold relevant | Số hit trong top 3 | Precision@3 | Recall@3 |
+| Case | Gold Relevant Count | Hits in Top 3 | Precision@3 | Recall@3 |
 | --- | ---: | ---: | ---: | ---: |
 | A | 1 | 1 | `1/3` | `1` |
 | B | 3 | 2 | `2/3` | `2/3` |
 | C | 5 | 2 | `2/3` | `2/5` |
 
-**Macro recall** là trung bình mỗi câu một trọng số:
+**Macro recall** weights every question equally:
 
 \[
 \operatorname{MacroRecall@3} =
 \frac{1 + 2/3 + 2/5}{3} \approx 0.689.
 \]
 
-**Micro recall** cộng toàn bộ hit và toàn bộ gold relevant:
+**Micro recall** sums all hits and all gold relevant items across the set:
 
 \[
 \operatorname{MicroRecall@3} =
 \frac{1+2+2}{1+3+5} = \frac{5}{9}\approx 0.556.
 \]
 
-Hai con số khác nhau vì case C có nhiều tài liệu relevant nên ảnh hưởng mạnh hơn đến micro recall. Không có cách nào “đúng tuyệt đối”: macro giúp mỗi câu hỏi có trọng số bằng nhau, micro phản ánh tỷ lệ tìm được trên toàn bộ tập nguồn chuẩn. Cần báo rõ cách tổng hợp, và tách case không có đáp án khỏi phép tính recall.
+The two numbers differ because case C has more relevant documents and thus weighs more heavily in micro recall. Neither is “universally right”: macro gives each question equal weight, while micro reflects the retrieval rate across the entire pool of golden sources. State the aggregation method explicitly, and exclude unanswerable cases from recall calculations.
 
-**Macro precision@3** trong ví dụ là `(1/3 + 2/3 + 2/3)/3 = 5/9 ≈ 0,556`. Với K không đổi và cả ba case trả đầy đủ thứ tự slot, micro precision cũng bằng `5/9`; nếu K thay đổi theo case hoặc dùng quy ước mẫu số khác, kết quả có thể khác.
+**Macro precision@3** in this example is `(1/3 + 2/3 + 2/3)/3 = 5/9 ≈ 0.556`. With constant K and all three cases returning full slot counts, micro precision is also `5/9`; if K varies per case or another denominator rule is used, results can differ.
 
-### Đo theo nhóm và độ bất định
+### Measure by Cohort and Uncertainty
 
-Nên báo số lượng case và metric phân theo:
+Report case counts and metrics broken down by:
 
-- Câu một nguồn và nhiều nguồn;
-- Câu hỏi phủ định/điều kiện/ngoại lệ;
-- Câu cần từ khóa chính xác hoặc mã sản phẩm;
-- Tài liệu vừa cập nhật, tài liệu lỗi thời và câu không có đáp án;
-- Quyền truy cập/tenant, ngôn ngữ và độ dài câu hỏi.
+- Single-source and multi-source questions;
+- Negation, conditional, and exception questions;
+- Queries requiring exact keywords or product codes;
+- Newly updated documents, stale documents, and unanswerable questions;
+- Access permissions/tenant, language, and query length.
 
-Với tập test nhỏ, chênh vài phần trăm có thể do một vài case. Khi so sánh hai retriever trên **cùng** câu hỏi, có thể dùng paired bootstrap theo `case_id` để ước lượng khoảng tin cậy cho chênh lệch metric. Không lấy khoảng tin cậy trên hàng triệu chunk như thể chúng là những câu hỏi độc lập.
+On small test sets, a few percentage points of difference can stem from a handful of cases. When comparing two retrievers on the **same** questions, you can use paired bootstrap over `case_id` to estimate confidence intervals for metric differences. Do not compute confidence intervals across millions of chunks as if they were independent questions.
 
-## 10. Thiết kế regression evaluation trước và sau khi thay pipeline
+## 10. Designing Regression Evaluation Before and After Pipeline Changes
 
-### 10.1. Cố định biến và lưu phiên bản
+### 10.1. Freeze Variables and Record Versions
 
-Với mỗi lần chạy, lưu tối thiểu:
+For each run, store at minimum:
 
-| Thông tin | Để làm gì? |
+| Information | Purpose |
 | --- | --- |
-| `run_id`, `case_id`, `trace_id` | Liên kết điểm chấm với truy vấn và trace |
-| `qrels_version`, `corpus_version` | Giữ tập gold và dữ liệu nguồn tương ứng |
-| `retriever_version`, `index_version` | Giải thích thay đổi embedding, chunking, hybrid search |
-| `reranker_version`, `filter_version` | Tách sự thay đổi stage và quy tắc quyền truy cập |
-| `K`, duplicate policy, unjudged policy | Bảo đảm con số so sánh cùng định nghĩa |
-| `prompt_version`, `model_version` | Liên hệ tác động đến câu trả lời cuối |
-| `ranked_ids` và stage | Phân tích lý do tăng/giảm metric theo từng truy vấn |
+| `run_id`, `case_id`, `trace_id` | Link scores to the query and trace |
+| `qrels_version`, `corpus_version` | Keep gold set and source data aligned |
+| `retriever_version`, `index_version` | Explain embedding, chunking, and hybrid search changes |
+| `reranker_version`, `filter_version` | Isolate stage changes and access-control rules |
+| `K`, duplicate policy, unjudged policy | Guarantee compared numbers share the same definition |
+| `prompt_version`, `model_version` | Connect retrieval changes to final answer impact |
+| `ranked_ids` and stage | Analyze per-query reasons for metric gains or drops |
 
-Chạy hai bản trên **cùng câu hỏi và cùng điều kiện** khi muốn đo thay đổi retrieval. Nếu corpus hoặc quyền truy cập đổi, phải ghi rõ đây không còn là phép so sánh “chỉ thay retriever”.
+Run both versions on the **same questions and same conditions** when measuring retrieval changes. If the corpus or access permissions changed, state clearly that this is no longer a “retriever-only” comparison.
 
-### 10.2. Đặt ngưỡng có điều kiện
+### 10.2. Set Conditional Thresholds
 
-Không có một ngưỡng universal như “Recall@5 luôn phải trên 90%”. Với tác vụ chính sách có hậu quả nếu bỏ sót ngoại lệ, có thể yêu cầu:
+There is no universal threshold such as “Recall@5 must always exceed 90%.” For policy tasks where missing an exception is costly, you might require:
 
-- `Recall@K` không giảm so với baseline trên toàn bộ tập holdout;
-- Coverage những **sự kiện bắt buộc** đạt ngưỡng riêng cho nhóm rủi ro cao;
-- `nDCG@K` hoặc `MRR@K` không suy giảm đáng kể ở nhóm câu một nguồn;
-- Độ trễ p95, token và chi phí không vượt ngưỡng vận hành đã được phê duyệt.
+- No drop in `Recall@K` vs. baseline across the holdout set;
+- Coverage of **mandatory facts** meets a dedicated threshold for high-risk groups;
+- No significant regression in `nDCG@K` or `MRR@K` on single-source queries;
+- p95 latency, tokens, and cost stay within approved operational budgets.
 
-Những tiêu chí này phải gắn với kích thước tập test, độ tin cậy của nhãn và chi phí của lỗi nghiệp vụ. Cải thiện `Recall@20` nhưng tăng độ trễ và làm giảm groundedness có thể không đáng triển khai.
+These criteria must align with test set size, label reliability, and business cost of errors. Improving `Recall@20` while raising latency and hurting groundedness may not be worth shipping.
 
-### 10.3. Kết hợp evaluation với observability
+### 10.3. Combining Evaluation with Observability
 
-Ví dụ bản ghi một case (dữ liệu giả định):
+Example single-case record (hypothetical data):
 
 ```json
 {
@@ -600,70 +600,70 @@ Ví dụ bản ghi một case (dữ liệu giả định):
 }
 ```
 
-Traces/metrics giúp truy vết sự thay đổi: reranker có đẩy `D12` từ vị trí 10 lên 4 không, bước token trimming có bỏ nó khỏi context không, lời gọi model có tăng độ trễ do thêm nguồn không? Token usage và chi phí phụ thuộc model/provider và cách tính phí tại thời điểm chạy, nên phải lưu phiên bản/bảng giá khi ước tính tiền.
+Traces and metrics help trace changes: did the reranker promote `D12` from rank 10 to rank 4, did token trimming drop it from context, and did extra sources increase model latency? Token usage and cost depend on the model/provider and pricing at execution time, so record the version/pricing sheet when estimating spend.
 
-Không đưa câu hỏi hay nội dung tài liệu nhạy cảm vào span attributes/metric labels; thường chỉ lưu count, trạng thái, phiên bản, fingerprint, ID cần thiết tại kho có phân quyền. Không dùng `case_id` hay `trace_id` làm nhãn cho metric time series có cardinality lớn.
+Do not put sensitive questions or document contents into span attributes or metric labels; typically store only counts, states, versions, fingerprints, and necessary IDs in access-controlled storage. Never use `case_id` or `trace_id` as high-cardinality labels on time-series metrics.
 
-## 11. Khi retrieval metric tốt nhưng câu trả lời vẫn sai
+## 11. When Retrieval Metrics Look Good Yet Answers Remain Wrong
 
-Giả sử `Recall@5 = 1` và `nDCG@5 = 0,95` trên ví dụ chính sách, nhưng model vẫn trả sai người duyệt. Ba khả năng cần tách:
+Suppose `Recall@5 = 1` and `nDCG@5 = 0.95` on the policy example, yet the model still returns the wrong approver. Separate three possibilities:
 
-1. **Tài liệu retrieval tìm đúng nhưng context mất nguồn:** Rerank, giới hạn token, nén hoặc template đã loại đoạn chứa câu “trưởng bộ phận phê duyệt”.
-2. **Context đủ bằng chứng nhưng model dùng sai:** Prompt/model thêm thông tin không được hỗ trợ; cần chấm groundedness, factual correctness và citation accuracy trên **nội dung cuối**.
-3. **Nhãn/qrels không đúng:** Nhãn được tạo trên bản chính sách cũ, sai quyền người dùng hoặc annotation đã bỏ sót ngoại lệ.
+1. **Retrieval found it, but context dropped the source:** Reranking, token limits, compression, or templates dropped the sentence “approved by the department head.”
+2. **Context had full evidence, but the model misused it:** Prompt/model added unsupported info; evaluate groundedness, factual correctness, and citation accuracy on the **final content**.
+3. **Labels/qrels are wrong:** Labels were built against an old policy version, wrong user permissions, or annotators missed an exception.
 
-Một thí nghiệm có kiểm soát là giữ cùng prompt/model, chạy generation với **retrieved context** và **oracle context** (đoạn được người duyệt xác nhận là đầy đủ). Nếu oracle context sửa được lỗi, tập trung vào retrieval/context assembly; nếu cả hai sai, điều tra generation hoặc chất lượng dữ liệu chuẩn. Kết quả chỉ mang tính khoanh vùng, vì thứ tự và độ dài context cũng có thể ảnh hưởng.
+A controlled experiment keeps the same prompt/model and runs generation with **retrieved context** vs. **oracle context** (passages verified by reviewers as complete). If oracle context fixes the error, focus on retrieval/context assembly; if both fail, investigate generation or ground-truth data quality. Results are diagnostic rather than absolute proof, since ordering and context length also have effects.
 
-## 12. Bộ kiểm tra trước khi công bố con số
+## 12. Pre-Publication Metric Checklist
 
-| Câu hỏi kiểm tra | Nếu không đạt |
+| Check Question | If It Fails |
 | --- | --- |
-| Qrels có cùng cấp ID với ranking không? | Sửa mapping chunk/source trước khi đo |
-| Corpus và quyền truy cập có cùng phiên bản với gold không? | Đóng băng lại dữ liệu và nhãn |
-| Tất cả top K đã có nhãn hoặc có chính sách unjudged rõ ràng? | Mở rộng annotation/ghi hạn chế kết quả |
-| Có ghi rõ mẫu số Precision@K và AP@K? | Khóa công thức và test lại |
-| Có quy ước xử lý duplicate/tie/ít hơn K hit? | Định nghĩa và giữ nguyên cho mọi bản thử |
-| Có tách câu không có đáp án? | Đánh giá nhóm này theo tiêu chí abstention/no-evidence |
-| Có báo K, số câu, nhóm câu và micro/macro? | Bổ sung trước khi so sánh phần trăm |
-| Đã gắn retrieval stage, prompt version và model version? | Bổ sung provenance/trace |
-| Có xem các case giảm điểm và context cuối? | Chưa kết luận nguyên nhân chất lượng RAG |
+| Do qrels match the ranking's ID granularity? | Fix chunk/source mapping before measuring |
+| Do corpus and access permissions match the gold set version? | Re-freeze data and labels |
+| Are all top-K items labeled, or is an unjudged policy defined? | Expand annotations / document limitations |
+| Are denominators for Precision@K and AP@K documented? | Lock the formula and retest |
+| Are duplicate/tie/fewer-than-K-hit conventions defined? | Define and keep constant across all runs |
+| Are unanswerable questions separated? | Evaluate them via abstention/no-evidence criteria |
+| Are K, question count, cohorts, and micro/macro reported? | Add before comparing percentages |
+| Are retrieval stage, prompt version, and model version attached? | Add provenance/trace |
+| Were regressed cases and final context inspected? | Do not conclude RAG root causes yet |
 
-## 13. Bài thực hành
+## 13. Practice Exercise
 
-Một hệ thống trả lời câu hỏi nghỉ phép được đánh giá với các nguồn giả định:
+A leave-request QA system is evaluated with these hypothetical sources:
 
-| ID | Nội dung | Graded label |
+| ID | Content | Graded Label |
 | --- | --- | ---: |
-| `P01` | Tổng phép năm của nhân viên | 3 |
-| `P02` | Quy tắc nộp đơn nghỉ dài ngày | 2 |
-| `P03` | Người phê duyệt đơn | 1 |
-| `P08` | Lịch nghỉ lễ, không trực tiếp trả lời | 0 |
-| `P09` | Tin nhắn nhắc đặt lịch | 0 |
+| `P01` | Employee's annual leave total | 3 |
+| `P02` | Rules for submitting long leave requests | 2 |
+| `P03` | Approver for leave requests | 1 |
+| `P08` | Holiday schedule, does not directly answer | 0 |
+| `P09` | Calendar reminder message | 0 |
 
-Gold binary relevant là `{P01, P02, P03}`. Retriever X trả `[P01, P08, P02, P09, P03]`; retriever Y trả `[P02, P03, P01, P08, P09]`.
+Gold binary relevant set is `{P01, P02, P03}`. Retriever X returns `[P01, P08, P02, P09, P03]`; retriever Y returns `[P02, P03, P01, P08, P09]`.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Tính `Precision@3` và `Recall@3` cho X và Y.
-2. Tính `RR@3`. Giải thích vì sao RR không giúp phân biệt rõ hai hệ này.
-3. Tính `AP@3` theo quy ước của bài. Hệ nào cho nhiều bằng chứng đúng sớm hơn?
-4. Theo graded labels 3, 2, 1, hãy tính hoặc dự đoán hệ nào có `nDCG@3` cao hơn. Kết quả có cùng thứ tự với `Recall@3` không?
-5. Nếu `P03` được đổi thành “unjudged” vì chưa kiểm tra revision mới, bạn còn có thể báo `Recall@3` như trước không?
-6. Nếu prompt cuối của Y bị cắt mất phần `P03`, retrieval metric nào cho biết điều này?
+1. Compute `Precision@3` and `Recall@3` for X and Y.
+2. Compute `RR@3`. Explain why RR fails to clearly distinguish these two systems.
+3. Compute `AP@3` using the lesson's convention. Which system surfaces more right evidence earlier?
+4. Using graded labels 3, 2, 1, compute or predict which system achieves higher `nDCG@3`. Does the ranking match `Recall@3`?
+5. If `P03` changes to “unjudged” because a new revision has not been reviewed yet, can you still report `Recall@3` as before?
+6. If Y's final prompt truncates away `P03`, which retrieval metric reveals this?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. X: trong top 3 có `P01,P02`, nên `Precision@3 = 2/3`, `Recall@3 = 2/3`. Y: cả ba nguồn trong top 3, nên `Precision@3 = 3/3 = 1`, `Recall@3 = 3/3 = 1`.
-2. Cả X và Y đều có hit ở vị trí đầu, do đó `RR@3 = 1`. RR không phản ánh hit thứ hai/thứ ba.
-3. X có relevant tại vị trí 1 và 3: `AP@3 = (1 + 2/3)/3 ≈ 0,556`. Y có ba relevant liên tiếp: `AP@3 = (1+1+1)/3 = 1`. Y xếp nguồn đúng sớm hơn.
-4. **X có `nDCG@3` cao hơn**, dù recall thấp hơn: X xếp `P01` (grade 3) ở vị trí 1 và `P02` (grade 2) ở vị trí 3, nên `DCG@3 = 7 + 3/log₂(4) = 8,5`. Y xếp `P02` (grade 2), `P03` (grade 1), `P01` (grade 3), nên `DCG@3 = 3 + 1/log₂(3) + 7/log₂(4) ≈ 7,131`. `IDCG@3 = 7 + 3/log₂(3) + 1/log₂(4) ≈ 9,393`. Vậy `nDCG@3` của X ≈ 0,905, Y ≈ 0,759. Điều này minh họa **một hệ có Recall@3 cao hơn vẫn có nDCG@3 thấp hơn** do xếp nguồn quan trọng nhất muộn.
-5. Không được khẳng định qrels vẫn đầy đủ nếu nhãn `P03` chưa được kiểm chứng. Cần xác minh lại version và gán nhãn, hoặc báo kết quả có giới hạn, tránh coi unjudged là irrelevant.
-6. **Không có metric retrieval nào từ ranking IDs** chứng minh tài liệu đã sống sót đến prompt cuối. Phải đo **final-prompt evidence coverage** và kiểm tra ngữ cảnh thực được gửi tới model.
+1. X: top 3 contains `P01, P02`, so `Precision@3 = 2/3`, `Recall@3 = 2/3`. Y: all three sources are in top 3, so `Precision@3 = 3/3 = 1`, `Recall@3 = 3/3 = 1`.
+2. Both X and Y have a hit at rank 1, so `RR@3 = 1`. RR does not reflect the second or third hits.
+3. X has relevant hits at ranks 1 and 3: `AP@3 = (1 + 2/3)/3 ≈ 0.556`. Y has three consecutive relevant hits: `AP@3 = (1+1+1)/3 = 1`. Y places right sources earlier.
+4. **X has higher `nDCG@3`**, despite lower recall: X places `P01` (grade 3) at rank 1 and `P02` (grade 2) at rank 3, giving `DCG@3 = 7 + 3/log₂(4) = 8.5`. Y places `P02` (grade 2), `P03` (grade 1), `P01` (grade 3), giving `DCG@3 = 3 + 1/log₂(3) + 7/log₂(4) ≈ 7.131`. `IDCG@3 = 7 + 3/log₂(3) + 1/log₂(4) ≈ 9.393`. Thus X's `nDCG@3 ≈ 0.905` and Y's `≈ 0.759`. This illustrates that **a system with higher Recall@3 can still have lower nDCG@3** by ranking the most important source later.
+5. You cannot claim qrels remain exhaustive if `P03`'s label is unverified. Re-verify the version and label it, or report bounded results without treating unjudged as irrelevant.
+6. **No retrieval metric computed from ranked IDs** proves a document survived into the final prompt. You must measure **final-prompt evidence coverage** and inspect the actual context sent to the model.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Chọn metric theo nhãn và mục tiêu:** precision/recall cần nhãn nhị phân đáng tin; MRR phù hợp khi tìm hit đầu; MAP đánh giá nhiều hit có thứ tự; nDCG cần nhãn graded.
-- **Không có gold phù hợp thì không có precision/recall đáng tin:** similarity score, token count hay output trôi chảy không thay thế qrels.
-- **Thống nhất quy ước:** K, mẫu số, duplicate, unjudged, tie, đơn vị chunk/source, corpus/version và cách tổng hợp.
-- **Báo cả mức đầy đủ và vị trí:** Hit/MRR cao có thể che khuất nguồn bắt buộc bị bỏ sót; Recall cao có thể kèm nhiều nhiễu và chi phí.
-- **Kiểm chứng end-to-end:** retrieval metrics cần được nối với final-context coverage, groundedness, factual correctness, traces, latency, token và chi phí khi đánh giá ứng dụng Spring AI.
+- **Choose metrics by labels and goals:** precision/recall require reliable binary labels; MRR fits finding the first hit; MAP evaluates multiple ordered hits; nDCG requires graded labels.
+- **Without a proper gold set, precision/recall are unreliable:** similarity scores, token counts, or fluent outputs cannot replace qrels.
+- **Lock down conventions:** K, denominators, duplicates, unjudged items, ties, chunk/source unit, corpus/version, and aggregation method.
+- **Report both completeness and rank position:** high Hit/MRR can hide missed mandatory sources; high Recall can bring noise and cost.
+- **Verify end-to-end:** retrieval metrics must connect with final-context coverage, groundedness, factual correctness, traces, latency, tokens, and cost when evaluating Spring AI applications.

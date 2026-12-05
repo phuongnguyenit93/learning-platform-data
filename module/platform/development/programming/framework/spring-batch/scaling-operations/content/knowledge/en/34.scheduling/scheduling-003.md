@@ -1,35 +1,35 @@
-# JobOperator và điều khiển runtime trong Spring Batch
+# JobOperator and Runtime Control in Spring Batch
 
-> **Chương:** Scheduling  
-> **Mục tiêu:** Dùng `JobOperator` để khởi chạy, quan sát, yêu cầu dừng, restart và đánh dấu abandon một batch job một cách **có kiểm soát**. Biết phân biệt `JobInstance` với `JobExecution`, hiểu trạng thái runtime, xây lớp điều phối scheduler/API an toàn cho workload lớn, nhiều thread, partition và remote workers; thực hành xử lý job treo, lịch chạy trùng, mất kết nối và phục hồi theo checkpoint. Bài sử dụng **Spring Batch 5.2.x**, Java 17 và hạ tầng JDBC JobRepository.
+> **Chapter:** Scheduling  
+> **Goal:** Use `JobOperator` to launch, observe, request stops, restart, and mark batch jobs as abandoned in a **controlled** manner. Know how to distinguish `JobInstance` from `JobExecution`, understand runtime statuses, build safe scheduler/API orchestration layers for high-volume workloads, multiple threads, partitions, and remote workers; practice handling hung jobs, duplicate schedules, lost connections, and checkpoint-based recovery. This lesson uses **Spring Batch 5.2.x**, Java 17, and a JDBC JobRepository infrastructure.
 
-## 1. Vì sao hệ thống batch cần một cơ chế điều khiển runtime?
+## 1. Why Does a Batch System Need Runtime Control?
 
-Một ứng dụng ETL xử lý 30 triệu dòng dữ liệu mỗi đêm. Scheduler phát lệnh chạy lúc 02:15, một số partition chạy hàng giờ, API downstream có thể tạm thời quá tải, và đội vận hành cần trả lời:
+An ETL application processes 30 million rows every night. The scheduler issues a launch command at 02:15, some partitions run for hours, downstream APIs may temporarily overload, and operations teams need to answer:
 
-- Job nào đang chạy? `JobExecution` và `StepExecution` nào đang giữ tài nguyên?
-- Có thể **yêu cầu dừng** một job trước khi quá tải DB không?
-- Khi job `FAILED` hoặc `STOPPED`, làm sao **restart từ checkpoint** thay vì nhập lại từ đầu?
-- Khi job đã `COMPLETED`, làm sao tạo lượt chạy mới cho ngày tiếp theo?
-- Nếu worker JVM chết nhưng metadata vẫn là `STARTED`, có thể an toàn phục hồi bằng cách nào?
-- Nếu scheduler chạy trên ba pod, làm sao tránh khởi chạy cùng ngày ba lần?
-- Làm sao phát hành API vận hành mà không cho người dùng tùy ý sửa `BATCH_JOB_EXECUTION`?
+- Which jobs are currently running? Which `JobExecution` and `StepExecution` instances are holding resources?
+- Can we **request a stop** on a job before it overloads the DB?
+- When a job is `FAILED` or `STOPPED`, how do we **restart from a checkpoint** instead of re-ingesting from scratch?
+- Once a job is `COMPLETED`, how do we create a new run for the next day?
+- If a worker JVM dies while metadata still shows `STARTED`, how can we safely recover?
+- If the scheduler runs on three pods, how do we prevent launching the same day three times?
+- How do we expose an operations API without letting users arbitrarily edit `BATCH_JOB_EXECUTION`?
 
-`JobLauncher` phù hợp để khởi chạy job qua API lập trình, nhưng không gom toàn bộ tác vụ điều hành. `JobExplorer` phù hợp để **đọc** metadata. Spring Batch cung cấp **`JobOperator`** để tập hợp các thao tác điều hành thường gặp: `start`, `restart`, `stop`, `abandon`, `startNextInstance` và truy vấn các lần thực thi.
+`JobLauncher` fits programmatic job launches, but does not bundle all operational controls. `JobExplorer` is built for **reading** metadata. Spring Batch provides **`JobOperator`** to unify common operational actions: `start`, `restart`, `stop`, `abandon`, `startNextInstance`, and querying executions.
 
-**Ý tưởng chính:** `JobOperator` là **bề mặt điều khiển (control plane)** của Spring Batch, không phải một hệ scheduler phân tán, không phải cơ chế “kill” thread tức thì và không thay thế transaction, idempotency hay checkpoint của worker.
+**Core idea:** `JobOperator` is the **control plane** of Spring Batch—not a distributed scheduler, not an instant thread-kill mechanism, and not a substitute for worker transactions, idempotency, or checkpoints.
 
-## 2. Kiến trúc: Scheduler phát lệnh, JobOperator điều phối
+## 2. Architecture: Scheduler Triggers, JobOperator Coordinates
 
 ```mermaid
 flowchart TD
     CRON["Cron / Quartz / Airflow / Enterprise scheduler"] --> ADAPTER["Batch control service<br/>RBAC + audit + validation"]
-    ADMIN["Vận hành viên / Admin API"] --> ADAPTER
+    ADMIN["Operator / Admin API"] --> ADAPTER
     ADAPTER --> OP["JobOperator<br/>Spring Batch 5.2"]
-    OP --> REG["JobRegistry<br/>tìm định nghĩa Job"]
-    OP --> LAUNCH["JobLauncher<br/>tạo JobExecution + thực thi"]
-    OP --> EXP["JobExplorer<br/>đọc metadata"]
-    OP --> REPO["JobRepository<br/>metadata + trạng thái"]
+    OP --> REG["JobRegistry<br/>look up Job definition"]
+    OP --> LAUNCH["JobLauncher<br/>create JobExecution + execute"]
+    OP --> EXP["JobExplorer<br/>read metadata"]
+    OP --> REPO["JobRepository<br/>metadata + state"]
     LAUNCH --> JOB["Job / Step / Worker"]
     JOB --> REPO
     JOB --> DB[("Business DB / files / queues")]
@@ -37,30 +37,30 @@ flowchart TD
     EXP --> META
 ```
 
-Trong Spring Batch 5.2:
+In Spring Batch 5.2:
 
-- **`JobOperator`:** API điều hành và tra cứu. Implementation phổ biến là `SimpleJobOperator`.
-- **`JobRegistry`:** Tra cứu định nghĩa `Job` theo tên, khác với bảng lưu execution. Một job có metadata trong DB nhưng định nghĩa không còn được đăng ký vẫn có thể **không restart được**.
-- **`JobLauncher`:** Tạo/khởi chạy một lượt thực thi; có thể dùng executor đồng bộ hoặc bất đồng bộ.
-- **`JobRepository`:** Lưu `JobInstance`, `JobExecution`, `StepExecution`, `ExecutionContext`, status/counters/checkpoint.
-- **`JobExplorer`:** Đọc metadata bằng object domain để giám sát mà không sửa snapshot.
-- **Scheduler:** Quyết định *khi nào* phát yêu cầu; Spring Batch không tự cung cấp lịch cron chỉ bằng cách tạo `JobOperator`.
+- **`JobOperator`:** Operational and lookup API. The standard implementation is `SimpleJobOperator`.
+- **`JobRegistry`:** Looks up `Job` definitions by name, separate from execution tables. A job with metadata in the DB whose definition is no longer registered may **fail to restart**.
+- **`JobLauncher`:** Creates/starts an execution; can use a synchronous or asynchronous executor.
+- **`JobRepository`:** Stores `JobInstance`, `JobExecution`, `StepExecution`, `ExecutionContext`, statuses/counters/checkpoints.
+- **`JobExplorer`:** Reads domain metadata objects for monitoring without modifying snapshots.
+- **Scheduler:** Decides *when* to issue requests; Spring Batch does not provide cron scheduling merely by registering `JobOperator`.
 
-Một request HTTP được API tiếp nhận **không đồng nghĩa** job đã xử lý xong. Tương tự, `stop()` trả `true` chỉ nói **tín hiệu dừng đã được gửi**, chưa chứng minh worker đã ngừng.
+An HTTP request accepted by the API **does not mean** the job has finished processing. Likewise, `stop()` returning `true` only indicates **the stop signal was sent**, not that workers have already stopped.
 
-## 3. Phân biệt Job, JobInstance, JobExecution và StepExecution
+## 3. Distinguishing Job, JobInstance, JobExecution, and StepExecution
 
-Đây là nền tảng quan trọng nhất trước khi gọi các method điều hành.
+This is the most critical foundation before invoking operational methods.
 
-| Đối tượng | Ý nghĩa | Có thay đổi khi restart không? |
+| Object | Meaning | Changes on Restart? |
 | --- | --- | --- |
-| **`Job`** | Định nghĩa luồng xử lý, ví dụ `dailySettlementJob` | Có thể thay đổi code/config giữa các deploy, cần quản lý tương thích |
-| **`JobInstance`** | Một công việc logic, xác định bởi **job name + identifying JobParameters** | **Không** nếu restart đúng cùng logical job |
-| **`JobExecution`** | Một lần cố gắng chạy của JobInstance | **Có**; restart hợp lệ tạo `JobExecution ID` mới |
-| **`StepExecution`** | Một lần thực thi step/partition | Có thể khác theo lần chạy hoặc retry/restart |
-| **`ExecutionContext`** | Checkpoint/state phục vụ restart của job/step | Được framework cập nhật và sử dụng lại theo vòng đời |
+| **`Job`** | Processing workflow definition, e.g., `dailySettlementJob` | Code/config may change across deploys; compatibility must be managed |
+| **`JobInstance`** | A logical unit of work, identified by **job name + identifying JobParameters** | **No**, when restarting the exact same logical job |
+| **`JobExecution`** | A single execution attempt of a JobInstance | **Yes**; a valid restart creates a new `JobExecution ID` |
+| **`StepExecution`** | A single execution of a step/partition | Can differ across runs or retries/restarts |
+| **`ExecutionContext`** | Checkpoint/state used for job/step restart | Updated and reused by the framework across the lifecycle |
 
-Ví dụ:
+Example:
 
 ```text
 Job name: dailySettlementJob
@@ -73,98 +73,98 @@ JobInstance ID 501
     JobExecution ID 9002 → STARTED → STOPPED
     JobExecution ID 9003 → STARTED → COMPLETED
 
-Ngày kế tiếp hoặc snapshot có identity khác:
+Next day or snapshot with a different identity:
 JobInstance ID 502
     JobExecution ID 9004 → STARTED → COMPLETED
 ```
 
-Các ID chỉ minh họa. `restart(9001)` khi hợp lệ tạo một execution **mới** cho **cùng `JobInstance 501`**, không phải sửa `JobExecution 9001` thành “chạy lại”. Khi `JobInstance 501` đã `COMPLETED`, cố restart thông thường bị từ chối.
+The IDs are illustrative. When valid, `restart(9001)` creates a **new** execution for **the same `JobInstance 501`**, rather than mutating `JobExecution 9001` into "running again". Once `JobInstance 501` is `COMPLETED`, attempting to restart is normally rejected.
 
-### Identifying JobParameters: Đừng vô tình tạo việc mới
+### Identifying JobParameters: Do Not Accidentally Create New Work
 
-`run.id=System.currentTimeMillis()` hoặc UUID mới **cho mỗi attempt** có thể biến cùng một input thành **JobInstance mới**, khiến job nhập lại toàn bộ dữ liệu thay vì restart.
+Passing `run.id=System.currentTimeMillis()` or a new UUID **on every attempt** turns the same input into a **new JobInstance**, causing the job to re-ingest all data from the start instead of restarting.
 
-Ngược lại, dùng **một bộ identifying parameters y hệt cho hai ngày dữ liệu khác nhau** có thể khiến lượt chạy thứ hai bị coi là trùng logical job.
+Conversely, using **the exact same identifying parameters for two different data days** causes the second run to be treated as a duplicate logical job.
 
-**Khuyến nghị:** Với lịch EOD, dùng `businessDate` và định danh `inputSnapshot` hoặc manifest bất biến làm identity phù hợp nghiệp vụ. Các tham số như `requestedBy` hoặc `traceId` chỉ nên là non-identifying nếu không ảnh hưởng danh tính logic và policy đã thống nhất.
+**Recommendation:** For EOD schedules, use `businessDate` and an immutable `inputSnapshot` or manifest identifier as the business identity. Parameters like `requestedBy` or `traceId` should be non-identifying as long as they do not affect logical identity and policy rules agree.
 
-## 4. Bảng API JobOperator chính trong Spring Batch 5.2
+## 4. Core JobOperator API Reference in Spring Batch 5.2
 
-Giao diện `org.springframework.batch.core.launch.JobOperator` của Spring Batch **5.2.x** cung cấp:
+The `org.springframework.batch.core.launch.JobOperator` interface in Spring Batch **5.2.x** provides:
 
-| API | Đầu vào | Kết quả | Ý nghĩa |
+| API | Input | Output | Meaning |
 | --- | --- | --- | --- |
-| `start(String, Properties)` | Job name + tham số | `Long` execution ID | Bắt đầu **JobInstance mới** theo identifying parameters |
-| `restart(long)` | **JobExecution ID** đã fail/stop | `Long` execution ID mới | Restart **cùng JobInstance** nếu được phép |
-| `stop(long)` | JobExecution ID đang chạy | `boolean` | Gửi **yêu cầu dừng**, không đợi job dừng hẳn |
-| `abandon(long)` | JobExecution ID đã được xác minh không chạy | `JobExecution` | Đánh dấu `ABANDONED`; không dùng như stop tức thì |
-| `startNextInstance(String)` | Job name | `Long` execution ID | Tạo instance mới bằng `JobParametersIncrementer` |
-| `getJobNames()` | — | `Set<String>` | Các job đã đăng ký để điều khiển |
-| `getRunningExecutions(String)` | Job name | `Set<Long>` | ID các execution đang được repository xem là chạy |
-| `getJobInstances(String,int,int)` | Job name, offset, count | `List<Long>` | Trang lịch sử JobInstance ID |
-| `getExecutions(long)` | **JobInstance ID** | `List<Long>` | Lịch sử JobExecution ID của một instance |
-| `getParameters(long)` | JobExecution ID | `String` | Hiển thị JobParameters dạng text |
-| `getSummary(long)` | JobExecution ID | `String` | Mô tả tóm tắt trạng thái execution |
-| `getStepExecutionSummaries(long)` | JobExecution ID | `Map<Long,String>` | Tóm tắt các step executions |
+| `start(String, Properties)` | Job name + parameters | `Long` execution ID | Starts a **new JobInstance** based on identifying parameters |
+| `restart(long)` | Failed/stopped **JobExecution ID** | New `Long` execution ID | Restarts **the same JobInstance** if permitted |
+| `stop(long)` | Running JobExecution ID | `boolean` | Sends a **stop request**, does not wait for full shutdown |
+| `abandon(long)` | JobExecution ID verified not running | `JobExecution` | Marks `ABANDONED`; not an instant stop |
+| `startNextInstance(String)` | Job name | `Long` execution ID | Creates a new instance via `JobParametersIncrementer` |
+| `getJobNames()` | — | `Set<String>` | Registered jobs available for control |
+| `getRunningExecutions(String)` | Job name | `Set<Long>` | IDs of executions currently marked running by the repository |
+| `getJobInstances(String,int,int)` | Job name, offset, count | `List<Long>` | Paginated history of JobInstance IDs |
+| `getExecutions(long)` | **JobInstance ID** | `List<Long>` | History of JobExecution IDs for an instance |
+| `getParameters(long)` | JobExecution ID | `String` | Text representation of JobParameters |
+| `getSummary(long)` | JobExecution ID | `String` | Human-readable summary of execution status |
+| `getStepExecutionSummaries(long)` | JobExecution ID | `Map<Long,String>` | Summaries of step executions |
 
-**Hai nhóm ID rất dễ nhầm:** `getExecutions(instanceId)` nhận **JobInstance ID**, trong khi `getSummary(executionId)`, `stop(executionId)` và `restart(executionId)` nhận **JobExecution ID**.
+**Two ID types that are easy to confuse:** `getExecutions(instanceId)` takes a **JobInstance ID**, whereas `getSummary(executionId)`, `stop(executionId)`, and `restart(executionId)` take a **JobExecution ID**.
 
-Các phương thức `getSummary`/`getParameters` trả về **chuỗi để hiển thị**, không phải JSON schema được đảm bảo ổn định cho hệ thống máy đọc. Để xây API có cấu trúc, dùng `JobExplorer` và mapping sang DTO riêng.
+`getSummary`/`getParameters` return **human-readable display strings**, not a guaranteed stable JSON schema for machine parsing. To build structured APIs, use `JobExplorer` and map into dedicated DTOs.
 
-### Phân biệt start, restart và startNextInstance
+### Distinguishing start, restart, and startNextInstance
 
-| Ý định người vận hành | Thao tác | Đặc điểm |
+| Operator Intent | Operation | Characteristics |
 | --- | --- | --- |
-| Chạy ngày/snapshot chưa chạy | `start(jobName, parameters)` | Tạo logical instance theo identifying params |
-| Phục hồi một job `FAILED` hoặc `STOPPED` | `restart(executionId)` | Giữ identity và checkpoint |
-| Tạo kỳ chạy **mới** theo sequence | `startNextInstance(jobName)` | Cần incrementer; **không** phải restart |
-| Dừng có kiểm soát một lượt đang chạy | `stop(executionId)` | Trạng thái dừng hoàn tất là bất đồng bộ |
-| Không cho phép phục hồi execution đã xác minh không chạy | `abandon(executionId)` | Quyết định có hậu quả, cần audit/phê duyệt |
+| Run an unexecuted date/snapshot | `start(jobName, parameters)` | Creates a logical instance per identifying params |
+| Recover a `FAILED` or `STOPPED` job | `restart(executionId)` | Preserves identity and checkpoints |
+| Create a **new** sequential run | `startNextInstance(jobName)` | Requires an incrementer; **not** a restart |
+| Gracefully stop a running execution | `stop(executionId)` | Reaching stopped state is asynchronous |
+| Disallow recovery of a confirmed dead execution | `abandon(executionId)` | Consequential decision; requires audit/approval |
 
-**Không** dùng `startNextInstance` để “vượt” lỗi `JobInstanceAlreadyCompleteException` rồi reprocess cùng dữ liệu mà chưa xác định business impact.
+**Do not** use `startNextInstance` to "bypass" `JobInstanceAlreadyCompleteException` and reprocess the same data without evaluating business impact.
 
-## 5. Trạng thái runtime: STARTED khác STOPPING và STOPPED
+## 5. Runtime States: STARTED vs. STOPPING and STOPPED
 
-Một vòng đời đơn giản:
+A simplified lifecycle:
 
 ```mermaid
 stateDiagram-v2
     [*] --> STARTING
     STARTING --> STARTED
-    STARTED --> COMPLETED: các step hoàn tất
-    STARTED --> FAILED: lỗi không phục hồi
-    STARTED --> STOPPING: stop được tiếp nhận
-    STOPPING --> STOPPED: framework đạt điểm dừng
-    STARTING --> FAILED: launch / startup lỗi
-    STOPPED --> [*]: có thể restart nếu hợp lệ
-    FAILED --> [*]: có thể restart nếu hợp lệ
-    COMPLETED --> [*]: không restart cùng instance
+    STARTED --> COMPLETED: all steps finish
+    STARTED --> FAILED: unrecoverable error
+    STARTED --> STOPPING: stop accepted
+    STOPPING --> STOPPED: framework reaches stop point
+    STARTING --> FAILED: launch / startup error
+    STOPPED --> [*]: restartable if valid
+    FAILED --> [*]: restartable if valid
+    COMPLETED --> [*]: cannot restart same instance
 ```
 
-Ngoài các trạng thái chính, còn `ABANDONED` và `UNKNOWN` cần xử lý rất thận trọng. Sơ đồ minh họa đường thông dụng, **không biểu diễn tất cả chuyển trạng thái hoặc error path** mà framework có thể gặp.
+Beyond the main states, `ABANDONED` and `UNKNOWN` require special care. This diagram shows common paths and **does not depict every state transition or error path** the framework may encounter.
 
-| BatchStatus | Diễn giải vận hành | Hành động thường gặp |
+| BatchStatus | Operational Interpretation | Typical Action |
 | --- | --- | --- |
-| `STARTING` | Đã tạo execution, bắt đầu khởi động | Theo dõi khởi chạy |
-| `STARTED` | Framework đang xem execution là hoạt động | Giám sát, có thể yêu cầu stop |
-| `STOPPING` | Đã yêu cầu dừng, chưa chứng minh đã dừng | Poll và đợi checkpoint/step kết thúc |
-| `STOPPED` | Dừng có kiểm soát, metadata đã phản ánh | Có thể đánh giá restart |
-| `FAILED` | Thất bại | Điều tra, sửa nguyên nhân, restart nếu an toàn |
-| `COMPLETED` | Job hoàn tất theo flow | Đối soát business quality trước publish |
-| `ABANDONED` | Đã chủ ý đánh dấu bỏ execution | Không dùng restart thông thường cho execution này |
-| `UNKNOWN` | Trạng thái không rõ/không đáng tin | Reconcile, không tự quyết định restart |
+| `STARTING` | Execution created, startup beginning | Monitor launch |
+| `STARTED` | Framework considers execution active | Monitor, may request stop |
+| `STOPPING` | Stop requested, not yet confirmed stopped | Poll and wait for checkpoint/step completion |
+| `STOPPED` | Gracefully stopped, metadata updated | Evaluate for restart |
+| `FAILED` | Failed | Investigate, fix root cause, restart if safe |
+| `COMPLETED` | Job completed workflow | Run business quality reconciliation before publish |
+| `ABANDONED` | Intentionally abandoned execution | Do not normally restart this execution |
+| `UNKNOWN` | Unclear/unreliable state | Reconcile; do not blindly restart |
 
-**`ExitStatus` khác `BatchStatus`.** Một job có thể có exit code tùy biến để scheduler đọc, nhưng không nên giả định mọi exit code “OK” là `BatchStatus.COMPLETED` hoặc mọi StepExecution có status giống JobExecution.
+**`ExitStatus` differs from `BatchStatus`.** A job may emit a custom exit code for a scheduler to inspect, but never assume every "OK" exit code equals `BatchStatus.COMPLETED` or that every StepExecution shares the JobExecution's status.
 
-### Tính cuối cùng của trạng thái
+### State Finality
 
-Một status ở database là **ảnh chụp tại thời điểm đọc**. Nó không thể tự chứng minh tiến trình JVM tương ứng còn sống. Nếu worker bị `kill -9`, JobRepository có thể còn `STARTED` trong khi process thực tế đã chết.
+A database status is a **snapshot at read time**. It cannot prove the corresponding JVM process is still alive. If a worker is killed with `kill -9`, `JobRepository` may still show `STARTED` while the actual process is dead.
 
-Không dùng riêng `LAST_UPDATED` lâu không đổi như bằng chứng quyết định “worker đã chết”: có step chạy rất lâu trong custom tasklet hoặc một cuộc gọi HTTP đang treo mà chưa về lại checkpoint. Cần kết hợp process/lease/orchestrator evidence và business side effects.
+Do not rely on an unchanged `LAST_UPDATED` timestamp alone as decisive proof that "the worker is dead": a step might be executing a long custom tasklet or a hanging HTTP call that has not returned to a checkpoint. Combine process/lease/orchestrator evidence with business side effects.
 
-## 6. Cấu hình hạ tầng JobOperator trong Spring Batch 5.2
+## 6. Configuring JobOperator Infrastructure in Spring Batch 5.2
 
-Nếu dùng Spring Batch 5.2 với `@EnableBatchProcessing`, hạ tầng cơ bản có thể cung cấp các bean:
+When using Spring Batch 5.2 with `@EnableBatchProcessing`, the base infrastructure can provide these beans:
 
 ```text
 jobRepository
@@ -175,7 +175,7 @@ jobLauncher
 stepScope / jobScope
 ```
 
-Một cấu hình tối thiểu để minh họa nơi đặt định nghĩa job:
+A minimal configuration illustrating where job definitions live:
 
 ```java
 package com.example.batch.scheduling;
@@ -204,29 +204,29 @@ public class BatchJobsConfig {
 }
 ```
 
-Bean `settleInvoicesStep` do ứng dụng cung cấp; cần `DataSource`, `PlatformTransactionManager`, DB schema cho JobRepository và các thành phần reader/processor/writer. Đây **không** phải project runnable nếu thiếu những phần ấy.
+The `settleInvoicesStep` bean is supplied by the application; it requires a `DataSource`, `PlatformTransactionManager`, JobRepository DB schema, and reader/processor/writer components. This is **not** a runnable project without those pieces.
 
-**Lưu ý Spring Boot:** Nếu ứng dụng đang dựa vào Spring Boot auto-configuration của Batch, thêm `@EnableBatchProcessing` tùy tiện có thể thay đổi hoặc làm Boot back off một phần auto-configuration. Hãy chọn **một mô hình cấu hình hạ tầng rõ ràng** theo Spring Boot/Spring Batch version dự án, không copy annotation vào mọi class.
+**Spring Boot note:** If the application relies on Spring Boot's Batch auto-configuration, adding `@EnableBatchProcessing` arbitrarily can alter or cause Boot to back off part of its auto-configuration. Pick **one clear infrastructure setup** matching your project's Spring Boot/Spring Batch version instead of copying annotations onto every class.
 
-### Vai trò JobRegistry
+### Role of JobRegistry
 
-`JobOperator.start("dailySettlementJob", ...)` dựa vào tên job và `JobRegistry` để tìm bean `Job`. Nếu job metadata còn trong DB nhưng job definition đã bị đổi tên hoặc gỡ khỏi deployment, `restart(executionId)` có thể báo `NoSuchJobException`.
+`JobOperator.start("dailySettlementJob", ...)` relies on the job name and `JobRegistry` to locate the `Job` bean. If metadata exists in the DB but the job definition was renamed or removed from the deployment, `restart(executionId)` may throw `NoSuchJobException`.
 
-Từ Spring Batch 5.2, `JobRegistrySmartInitializingSingleton` là cơ chế đăng ký job singleton được khuyến nghị hơn `JobRegistryBeanPostProcessor` đã deprecated. Cần kiểm tra registration trong ứng dụng multi-context; **`getJobNames()`** là một bước preflight hữu ích.
+Starting in Spring Batch 5.2, `JobRegistrySmartInitializingSingleton` is recommended over the deprecated `JobRegistryBeanPostProcessor` for registering singleton jobs. Verify registration in multi-context applications; calling **`getJobNames()`** is a useful preflight check.
 
-JobRegistry là registry **định nghĩa**, không phải distributed lock hay nguồn chân lý runtime status.
+`JobRegistry` is a **definition** registry, not a distributed lock or source of truth for runtime status.
 
-## 7. Ví dụ JobOperator.start với Properties và identifying parameters
+## 7. Example: JobOperator.start with Properties and Identifying Parameters
 
-`JobOperator.start(String, Properties)` nhận tham số qua `Properties`, được chuyển thành `JobParameters` bởi converter tương ứng. Với converter mặc định của Spring Batch 5.2, dạng thường gặp là:
+`JobOperator.start(String, Properties)` accepts parameters via `Properties`, which are converted into `JobParameters` by the configured converter. With Spring Batch 5.2's default converter, the typical format is:
 
 ```text
 parameterName=value,fully.qualified.JavaType,identifying
 ```
 
-Ví dụ: `businessDate=2026-11-25,java.time.LocalDate,true`.
+Example: `businessDate=2026-11-25,java.time.LocalDate,true`.
 
-Đoạn service khởi chạy một snapshot cụ thể:
+Service launching a specific snapshot:
 
 ```java
 package com.example.batch.scheduling;
@@ -267,27 +267,27 @@ public class SettlementLaunchService {
         p.setProperty("requestedBy",
                 requester + ",java.lang.String,false");
 
-        // start tạo một JobInstance mới theo các identifying params.
+        // start creates a new JobInstance according to the identifying params.
         return jobOperator.start(JOB_NAME, p);
     }
 }
 ```
 
-**Những giả định quan trọng:**
+**Important assumptions:**
 
-1. `businessDate` và `inputSnapshot` là **identifying**. Cùng hai giá trị nghĩa là cùng logical job; không tạo ngày giờ ngẫu nhiên để lách kiểm tra trùng.
-2. `requestedBy` là non-identifying, không được dùng để phân biệt một batch run mới. `requester` cần được validation/normalization trước khi đặt vào Properties; ví dụ rút gọn và chưa xử lý mọi ký tự phân tách của converter.
-3. `inputSnapshot` phải tồn tại và **bất biến** trong quá trình chạy/restart. Chỉ truyền một ID tự đặt mà file nguồn thay đổi theo thời gian sẽ phá reproducibility.
-4. Việc truyền string parameters qua `Properties` có ngữ nghĩa converter; phải kiểm chứng format trong hạ tầng thực tế nếu có `JobParametersConverter` tùy chỉnh.
-5. `start(...)` có thể ném `NoSuchJobException`, `JobInstanceAlreadyExistsException`, `JobParametersInvalidException` hoặc lỗi runtime/DB khác. Đừng bắt `Exception` rồi tự sinh run.id mới để retry vô điều kiện.
-6. `start(...)` trả **JobExecution ID** của lượt được khởi chạy; đó **không phải chứng nhận job đã COMPLETED**. Với JobLauncher đồng bộ, lời gọi có thể block tới lúc job xong; với bất đồng bộ, nó có thể trả về khi execution vừa được nhận.
-7. Không đặt password, API token hoặc thông tin nhạy cảm trong `JobParameters`: chúng được lưu vào metadata và có thể xuất hiện khi operator gọi `getParameters`.
+1. `businessDate` and `inputSnapshot` are **identifying**. The same two values mean the same logical job; do not generate random timestamps to bypass duplicate checks.
+2. `requestedBy` is non-identifying and must not be used to distinguish a new batch run. `requester` should be validated/normalized before placing it into `Properties`; this snippet is simplified and does not escape every converter delimiter.
+3. `inputSnapshot` must exist and remain **immutable** across execution and restarts. Passing a synthetic ID while the underlying file changes over time breaks reproducibility.
+4. Passing string parameters through `Properties` depends on converter semantics; verify exact formatting in your real infrastructure if a custom `JobParametersConverter` is registered.
+5. `start(...)` may throw `NoSuchJobException`, `JobInstanceAlreadyExistsException`, `JobParametersInvalidException`, or other runtime/DB exceptions. Never catch `Exception` and unconditionally mint a new `run.id` to retry.
+6. `start(...)` returns the **JobExecution ID** of the launched attempt; it is **not proof that the job is COMPLETED**. With a synchronous `JobLauncher`, the call may block until the job finishes; with an async launcher, it may return as soon as the execution is accepted.
+7. Never store passwords, API tokens, or sensitive secrets in `JobParameters`: they are persisted in metadata and exposed when operators call `getParameters`.
 
-**Nếu đã dùng `JobLauncher` trực tiếp**, có thể tạo parameters dạng type-safe bằng `JobParametersBuilder.addLocalDate(..., true)` và `addString(...)`. Với `JobOperator.start(...)`, interface 5.2 nhận `Properties`; hai cách **không dùng cùng chữ ký**.
+**If using `JobLauncher` directly**, you can build type-safe parameters via `JobParametersBuilder.addLocalDate(..., true)` and `addString(...)`. With `JobOperator.start(...)`, the 5.2 interface takes `Properties`; the two **do not share the same signature**.
 
-## 8. Scheduling theo business date, không theo thời điểm ngẫu nhiên
+## 8. Scheduling by Business Date, Not Arbitrary Clock Time
 
-Spring `@Scheduled` là một cách phát lệnh khởi chạy. Với EOD, lịch chạy lúc 02:15 ngày N thường xử lý **businessDate N−1**, cần thống nhất timezone nghiệp vụ.
+Spring `@Scheduled` is one way to issue launch commands. For EOD jobs, a 02:15 schedule on day N typically processes **businessDate N−1**, using an agreed business timezone.
 
 ```java
 package com.example.batch.scheduling;
@@ -324,8 +324,8 @@ public class SettlementSchedule {
         LocalDate businessDate =
                 LocalDate.now(BUSINESS_ZONE).minusDays(1);
 
-        // Business service tự đảm bảo snapshot đã sẵn sàng,
-        // checksum/manifest cố định và có thể tra cứu qua restart.
+        // Business service guarantees the snapshot is ready,
+        // checksum/manifest is immutable, and it remains queryable across restarts.
         String snapshotId =
                 manifestService.requirePublishedSnapshot(businessDate);
 
@@ -337,8 +337,8 @@ public class SettlementSchedule {
                             "snapshot={} executionId={}",
                     businessDate, snapshotId, executionId);
         } catch (Exception ex) {
-            // Production: phân loại duplicate vs lỗi hạ tầng,
-            // ghi audit và phát alert; không lẳng lặng bỏ qua.
+            // Production: distinguish duplicates vs. infrastructure errors,
+            // write audit logs and emit alerts; never silently swallow.
             log.error("Cannot launch dailySettlementJob for " +
                             "businessDate={} snapshot={}",
                     businessDate, snapshotId, ex);
@@ -346,62 +346,62 @@ public class SettlementSchedule {
         }
     }
 
-    // Interface minh họa: cần hiện thực bằng manifest service thật.
+    // Illustrative interface: implement with a real manifest service.
     public interface ImmutableManifestService {
         String requirePublishedSnapshot(LocalDate businessDate);
     }
 }
 ```
 
-Đoạn code cần `@EnableScheduling` ở cấu hình ứng dụng tương ứng, nếu scheduling chưa được bật; `ImmutableManifestService` là contract giả lập. Hơn nữa:
+This snippet requires `@EnableScheduling` in the corresponding application configuration if scheduling is not yet enabled; `ImmutableManifestService` is an illustrative contract. Furthermore:
 
-- **Cron 6 field** của Spring: second, minute, hour, day-of-month, month, day-of-week.
-- `zone="Asia/Ho_Chi_Minh"` giúp gắn thời điểm trigger với timezone nghiệp vụ. Hệ thống nhiều vùng giờ hoặc DST phải có policy rõ cho ngày chuyển giờ; không suy ra mọi timezone đều không có DST.
-- Nếu deploy trên ba pod có cùng `@Scheduled`, **cả ba pod đều có thể fire**. `@Scheduled` tự thân **không tạo distributed leader election**.
-- Scheduler cần biết cách **bù kỳ chạy bị lỡ** sau downtime. Cron in-memory không đảm bảo tự catch up mọi ngày; có thể dùng Quartz persistent/enterprise scheduler hoặc một bảng control schedule có ledger.
-- `requirePublishedSnapshot` có thể fail khi nguồn chưa sẵn sàng; cần chính sách retry **ở tầng scheduling/orchestration** có giới hạn, không tự tạo snapshot ID khác cho cùng ngày.
-- Với JobLauncher đồng bộ, lời gọi start có thể block thread scheduler. Với job dài nên cấu hình launcher bất đồng bộ hoặc để scheduler gọi một process/queue điều phối riêng.
+- Spring's **6-field cron**: second, minute, hour, day-of-month, month, day-of-week.
+- `zone="Asia/Ho_Chi_Minh"` ties trigger firing to the business timezone. Multi-region or DST-observing systems need explicit policies for clock-shift days; never assume all timezones lack DST.
+- If deployed across three pods with the same `@Scheduled`, **all three pods can fire**. `@Scheduled` by itself **does not provide distributed leader election**.
+- The scheduler needs a strategy to **catch up on missed periods** after downtime. In-memory cron does not guarantee automatic catch-up; consider persistent Quartz, an enterprise scheduler, or a schedule-control ledger table.
+- `requirePublishedSnapshot` can fail when upstream data is not ready; define a bounded retry policy **at the scheduling/orchestration layer** without generating a different snapshot ID for the same day.
+- With a synchronous `JobLauncher`, `start` can block the scheduler thread. For long jobs, configure an async launcher or have the scheduler dispatch to a separate coordinator/queue.
 
-**Không dùng `LocalDate.now()` không timezone để làm business date** nếu yêu cầu phải nhất quán trên các server có default timezone khác nhau.
+**Do not use timezone-less `LocalDate.now()` as the business date** if consistency is required across servers with differing default timezones.
 
-## 9. Tránh scheduler overlap và kích hoạt trùng ở nhiều JVM
+## 9. Avoiding Scheduler Overlap and Multi-JVM Duplicate Triggers
 
-Có hai dạng “trùng” khác nhau:
+There are two kinds of "duplicates":
 
-1. **Cùng JobInstance**: Hai scheduler cùng cố chạy `dailySettlementJob` với cùng `businessDate` và `inputSnapshot`.
-2. **Hai JobInstance khác nhau nhưng tranh cùng tài nguyên**: Job ngày N chưa kết thúc thì lịch ngày N+1 bắt đầu; cả hai ghi chung bảng/dịch vụ.
+1. **Same JobInstance**: Two schedulers both try to run `dailySettlementJob` with the same `businessDate` and `inputSnapshot`.
+2. **Two different JobInstances contending for shared resources**: Day N's job is still running when day N+1's schedule fires; both write to the same tables/services.
 
-Ở dạng 1, `JobRepository` JDBC cùng DB và các unique constraint/transaction isolation giúp chặn race tạo cùng logical instance. Nhưng **không** coi `getRunningExecutions(...)` rồi `start(...)` là một distributed lock nguyên tử:
+For case 1, a shared JDBC `JobRepository` with proper unique constraints and transaction isolation stops races creating the same logical instance. However, **never** treat `getRunningExecutions(...)` followed by `start(...)` as an atomic distributed lock:
 
 ```text
-Pod A: getRunningExecutions(job) → rỗng
-Pod B: getRunningExecutions(job) → rỗng
+Pod A: getRunningExecutions(job) → empty
+Pod B: getRunningExecutions(job) → empty
 Pod A: start(params N)
 Pod B: start(params N) → race / already exists / DB error
 ```
 
-**Mô hình an toàn hơn:**
+**Safer pattern:**
 
-- Dùng một nguồn lịch đáng tin cậy hoặc **leader/distributed lock** nếu cần chỉ một scheduler phát lệnh.
-- Dùng identifying parameters **tất định** theo kỳ và snapshot, để JobRepository phân xử duplicate logical instance.
-- Xử lý duplicate launch/constraint exceptions như kết quả của một race cần điều tra/log, không tự tạo parameters mới để “đảm bảo có job chạy”.
-- Nếu scheduler có thể mất ACK sau khi start, tra cứu **JobInstance theo business parameters**/metadata trước khi phát lại.
-- Dùng giới hạn **max in-flight jobs** và workflow queue nếu các JobInstance khác nhau không được chạy đồng thời.
-- Nếu nhiều instance phải chạy song song, bảo đảm partition/business key không chồng chéo, DB pool và downstream rate limits đủ.
+- Use a single authoritative schedule source or **leader/distributed lock** when only one scheduler should issue triggers.
+- Use **deterministic** identifying parameters per period and snapshot so `JobRepository` arbitrates duplicate logical instances.
+- Handle duplicate-launch/constraint exceptions as race outcomes to inspect/log, rather than minting new parameters to "force a job to run".
+- If the scheduler might lose an ACK after starting, look up the **JobInstance by business parameters**/metadata before re-issuing.
+- Enforce **max in-flight jobs** and workflow queues if different JobInstances must not run concurrently.
+- If multiple instances must run in parallel, ensure partitions/business keys do not overlap and DB pools plus downstream rate limits have capacity.
 
-### Một businessDate không đủ khi input snapshot thay đổi
+### One businessDate Is Not Enough When the Input Snapshot Changes
 
-Nếu dữ liệu của ngày N được sửa **sau** khi lần chạy trước `COMPLETED`, cần quyết định:
+If day N's data is corrected **after** a prior run `COMPLETED`, decide deliberately:
 
-- Giữ nguyên snapshot cũ và không rerun cùng business date;
-- tạo **version/correction** có identity rõ;
-- hay xây một job bù trừ/correction job riêng.
+- Keep the old snapshot and never re-run the same business date;
+- create a **version/correction** with an explicit identity;
+- or build a dedicated adjustment/correction job.
 
-Đừng thêm `run.id` ngẫu nhiên chỉ để nhập lại dữ liệu ngày cũ. Điều đó có thể nhân đôi output ở hệ thống đích.
+Do not add a random `run.id` just to re-import an old date. That can duplicate outputs in target systems.
 
-## 10. stop(executionId) là yêu cầu dừng, không phải kill
+## 10. stop(executionId) Is a Stop Request, Not a Kill
 
-`JobOperator.stop(long executionId)` gửi yêu cầu dừng một execution được xem là đang chạy. Theo Javadoc Spring Batch 5.2, **`true` chỉ nghĩa là tín hiệu đã được gửi thành công**, không có nghĩa job đã dừng.
+`JobOperator.stop(long executionId)` sends a stop request to an execution considered running. Per the Spring Batch 5.2 Javadoc, **`true` only means the signal was successfully sent**, not that the job has stopped.
 
 ```mermaid
 sequenceDiagram
@@ -410,29 +410,29 @@ sequenceDiagram
     participant R as JobRepository
     participant W as Running Job/Step
     O->>J: stop(jobExecutionId)
-    J->>R: Ghi tín hiệu STOPPING
+    J->>R: Write STOPPING signal
     J-->>O: true (stop requested)
-    Note over O,W: Job có thể vẫn đang xử lý một chunk / lời gọi ngoài
-    W->>R: Framework kiểm tra tín hiệu khi có cơ hội
-    W->>W: Hoàn tất / rollback phù hợp
-    W->>R: Lưu STOPPED nếu dừng thành công
+    Note over O,W: Job may still be processing a chunk / external call
+    W->>R: Framework checks signal at safe points
+    W->>W: Commit / rollback as appropriate
+    W->>R: Persist STOPPED if stopped cleanly
     O->>R: Poll status
     R-->>O: STOPPING → STOPPED
 ```
 
-### Stop là cooperative
+### Stop Is Cooperative
 
-Spring Batch không có cơ chế an toàn để cưỡng ép mọi business method dừng ngay, nhất là khi worker đang:
+Spring Batch cannot safely force arbitrary business code to halt instantaneously, especially when a worker is:
 
-- Chờ JDBC query/network timeout dài.
-- Thực thi custom `Tasklet.execute` kéo dài mà không trả quyền điều khiển về framework.
-- Ghi file lớn hoặc gọi external API không hỗ trợ cancellation.
-- Chạy remote worker không đọc stop signal của manager.
-- Đang ở transaction không thể tùy ý hủy nếu không làm hỏng dữ liệu.
+- Waiting on a long JDBC query or network timeout.
+- Executing a long custom `Tasklet.execute` without returning control to the framework.
+- Writing a large file or calling an external API without cancellation support.
+- Running a remote worker that does not read the manager's stop signal.
+- Inside a transaction that cannot be aborted arbitrarily without corrupting data.
 
-Framework thường phản ứng khi về được các điểm kiểm tra trong lifecycle/chunk. Vì thế `STOPPING` có thể kéo dài. Không nên tự `Thread.stop()` hoặc kill container chỉ vì `stop()` trả `true` mà chưa thấy `STOPPED`.
+The framework typically reacts when reaching lifecycle/chunk checkpoints. Thus `STOPPING` can take time. Never call `Thread.stop()` or kill a container simply because `stop()` returned `true` while `STOPPED` has not yet appeared.
 
-### Ví dụ vận hành
+### Operational Example
 
 ```java
 import org.springframework.batch.core.launch.JobOperator;
@@ -443,15 +443,15 @@ if (!accepted) {
             "Stop request was not accepted for execution 9001");
 }
 
-// Sau đó poll JobExplorer / getSummary để chờ STOPPED.
-// Không đánh dấu dừng thành công chỉ từ boolean accepted.
+// Then poll JobExplorer / getSummary to wait for STOPPED.
+// Do not mark the stop as complete solely from boolean accepted.
 ```
 
-Khi đã `STOPPED`, chỉ restart nếu dữ liệu/side effects và checkpoint được đối soát. Dừng có kiểm soát **không** đồng nghĩa rollback toàn bộ các chunk đã commit trước đó.
+Once `STOPPED`, restart only after reconciling data/side effects and checkpoints. A controlled stop **does not** roll back chunks committed earlier.
 
-## 11. Poll trạng thái bằng JobExplorer thay vì parse chuỗi
+## 11. Polling Status with JobExplorer Instead of Parsing Strings
 
-`JobOperator.getSummary(id)` trả `String`, tiện cho CLI và dashboard đơn giản:
+`JobOperator.getSummary(id)` returns a `String`, handy for CLIs and simple dashboards:
 
 ```java
 String summary = jobOperator.getSummary(9001L);
@@ -459,7 +459,7 @@ Map<Long, String> steps =
         jobOperator.getStepExecutionSummaries(9001L);
 ```
 
-Nhưng API HTTP phục vụ client thường nên trả DTO rõ kiểu. `JobExplorer` cho phép đọc object `JobExecution`:
+However, HTTP APIs serving clients should return strongly typed DTOs. `JobExplorer` exposes `JobExecution` domain objects:
 
 ```java
 package com.example.batch.scheduling;
@@ -506,15 +506,15 @@ public class ExecutionStatusService {
 }
 ```
 
-`ExecutionStatus` là **ảnh chụp**, không phải luồng push real-time. Nếu expose qua REST, cần:
+`ExecutionStatus` is a **point-in-time snapshot**, not a real-time push stream. When exposing over REST:
 
-- Không trả `exitDescription` nguyên văn nếu có stack trace chứa token/PII.
-- Chuẩn hóa error mapping (`404` khi ID không tồn tại, `409` khi thao tác không hợp lệ).
-- Phân quyền theo job/tenant/môi trường.
-- Cân nhắc polling interval để tránh dashboard tạo tải lớn lên JobRepository.
-- Không cho phép client sửa/ghi ngược một `JobExecution` được đọc qua `JobExplorer`.
+- Do not return raw `exitDescription` if stack traces may contain tokens or PII.
+- Standardize error mapping (`404` when ID does not exist, `409` for invalid state transitions).
+- Enforce authorization by job/tenant/environment.
+- Tune polling intervals so dashboards do not overload `JobRepository`.
+- Never allow clients to mutate or write back a `JobExecution` read via `JobExplorer`.
 
-### Chờ dừng thế nào cho đúng?
+### How to Poll Properly While Stopping
 
 ```text
 POST /ops/batch/executions/9001/stop → 202 Accepted
@@ -523,54 +523,54 @@ GET  /ops/batch/executions/9001      → STOPPING
 GET  /ops/batch/executions/9001      → STOPPED
 ```
 
-Nếu bị kẹt ở `STOPPING`, đưa ra cảnh báo và điều tra worker; không “xóa status” hay ép `STOPPED` theo phản xạ.
+If stuck in `STOPPING`, raise an alert and inspect the worker; do not reflexively "clear status" or force `STOPPED`.
 
-## 12. Restart: Tạo JobExecution mới cho cùng JobInstance
+## 12. Restart: Creating a New JobExecution for the Same JobInstance
 
-Khi một execution `FAILED` hoặc `STOPPED` và cấu hình cho phép restart:
+When an execution is `FAILED` or `STOPPED` and configuration allows restarts:
 
 ```java
 long previousExecutionId = 9001L;
 
-// Spring Batch tạo JobExecution ID mới cho cùng JobInstance.
+// Spring Batch creates a new JobExecution ID for the same JobInstance.
 long newExecutionId =
         jobOperator.restart(previousExecutionId);
 ```
 
-Thông thường:
+Typically:
 
-- **JobInstance ID giữ nguyên**, các identifying JobParameters giữ nguyên.
-- **JobExecution ID thay đổi**.
-- Những step đã hoàn thành có thể được bỏ qua theo flow/restart semantics; step chưa hoàn thành được xử lý lại từ checkpoint phù hợp.
-- `ItemStream`/`ExecutionContext` phải được thiết kế để khôi phục reader đúng dữ liệu.
-- Những chunk/partition đã commit trước khi failure **không được rollback bởi restart**.
-- Nếu job `COMPLETED`, gọi restart không phải đường mở một lượt chạy mới; có thể bị từ chối.
-- Nếu job khai báo không restartable hoặc metadata/định nghĩa job không tương thích, `JobRestartException` hoặc exception khác có thể xuất hiện.
+- **JobInstance ID stays unchanged**, and identifying JobParameters stay unchanged.
+- **JobExecution ID changes**.
+- Already-completed steps can be skipped per flow/restart semantics; incomplete steps resume from their saved checkpoint.
+- `ItemStream`/`ExecutionContext` must be designed to restore reader position accurately.
+- Chunks/partitions committed before failure **are not rolled back by restart**.
+- If the job is `COMPLETED`, calling restart is not the path to start a new run and may be rejected.
+- If the job is marked non-restartable or metadata/job definition is incompatible, `JobRestartException` or another error may occur.
 
-### Cùng JobInstance không có nghĩa cùng tập dữ liệu nếu nguồn không bất biến
+### Same JobInstance Does Not Mean Same Dataset If the Source Is Mutable
 
-Phản ví dụ: JobParameters chỉ có `businessDate=2026-11-25`, nhưng reader mở đường dẫn `/latest/invoices.csv`. Sau failure, đối tác thay file. Restart đọc dữ liệu khác trên cùng logical instance, làm checkpoint sai.
+Counter-example: JobParameters only include `businessDate=2026-11-25`, while the reader opens `/latest/invoices.csv`. After a failure, a partner replaces that file. Restarting reads different data under the same logical instance, invalidating checkpoints.
 
-Thiết kế đúng cần `inputSnapshot`/checksum/manifest bất biến và các partition keys ổn định.
+Proper design requires an immutable `inputSnapshot`/checksum/manifest and stable partition keys.
 
-### Không dùng restart để “xóa vết” lỗi nghiệp vụ
+### Do Not Use Restart to "Sweep Away" Business Errors
 
-Trước restart cần biết:
+Before restarting, verify:
 
-1. Lỗi đã hết chưa (DB outage, schema migration, file missing)?
-2. Có side effect ngoài transaction chưa được xác nhận không?
-3. Reader checkpoint có còn hợp lệ với snapshot không?
-4. Writer có idempotent với replay sau rollback/mất reply không?
-5. Job definition mới có tương thích metadata/ExecutionContext cũ không?
-6. Các worker cũ có chắc đã ngừng chưa?
+1. Is the root cause resolved (DB outage, schema migration, missing file)?
+2. Are there unconfirmed external side effects outside the DB transaction?
+3. Are reader checkpoints still valid against the snapshot?
+4. Is the writer idempotent across replays after rollback or lost replies?
+5. Is the new job definition compatible with old metadata/`ExecutionContext`?
+6. Have all old workers definitely stopped?
 
-**Restart sai thời điểm** có thể tạo hai worker xử lý cùng partition, hoặc phát lại payment/notification đã thực hiện.
+**Restarting at the wrong moment** can leave two workers processing the same partition, or re-send already-executed payments or notifications.
 
-## 13. startNextInstance và RunIdIncrementer: Khác hoàn toàn restart
+## 13. startNextInstance and RunIdIncrementer: Completely Different from Restart
 
-`JobOperator.startNextInstance(jobName)` dựa vào `JobParametersIncrementer` gắn trên `Job` để tạo bộ parameters cho **JobInstance mới**.
+`JobOperator.startNextInstance(jobName)` uses the `JobParametersIncrementer` attached to the `Job` to build parameters for a **new JobInstance**.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.batch.core.Job;
@@ -591,129 +591,129 @@ Job demoIncrementedJob(
 }
 ```
 
-Sau đó:
+Then:
 
 ```java
 long firstOrNextExecutionId =
         jobOperator.startNextInstance("demoIncrementedJob");
 ```
 
-Đặc điểm:
+Characteristics:
 
-- `RunIdIncrementer` thường bổ sung/tăng `run.id` để tạo bộ parameters khác.
-- `startNextInstance` vẫn có thể khởi tạo **JobInstance mới** dù lần trước `FAILED`; đó **không** phải recovery từ checkpoint cũ.
-- Với dữ liệu được chọn theo business date, một incrementer ngẫu nhiên có thể làm cùng input được xử lý lại từ đầu. Đây là rủi ro lớn với writer không idempotent.
-- Tạo các instance khác nhau **không** bảo đảm những instance ấy không chạy song song hay không tranh DB.
-- Nếu nhiều scheduler cùng gọi `startNextInstance`, có thể phát sinh race trên bộ parameters tiếp theo; dùng điều phối/leader phù hợp và xử lý exception.
+- `RunIdIncrementer` typically adds/increments `run.id` to produce distinct parameters.
+- `startNextInstance` can still launch a **new JobInstance** even if the previous run `FAILED`; it is **not** recovery from an old checkpoint.
+- For data keyed by business date, an arbitrary incrementer can reprocess the exact same input from the beginning—a major risk for non-idempotent writers.
+- Creating distinct instances **does not** prevent those instances from running concurrently or contending on the DB.
+- If multiple schedulers call `startNextInstance` concurrently, races on the next parameter set can occur; use leader/coordination and handle exceptions.
 
-**Quy tắc thực hành:** `restart` phục hồi **công việc cũ**; `startNextInstance` tạo **công việc logic mới**. Nếu bạn cần “chạy lại ngày N có sửa dữ liệu”, hãy định nghĩa identity và chính sách correction rõ ràng trước khi quyết định thao tác.
+**Rule of thumb:** `restart` recovers **old work**; `startNextInstance` creates **new logical work**. If you need to "re-run day N with corrected data", define identity and a correction policy clearly before acting.
 
-## 14. abandon: Từ bỏ execution không phải dừng worker
+## 14. abandon: Abandoning an Execution Is Not Stopping a Worker
 
-`JobOperator.abandon(jobExecutionId)` đánh dấu một `JobExecution` là `ABANDONED`. Đây là thao tác có hậu quả vận hành:
+`JobOperator.abandon(jobExecutionId)` marks a `JobExecution` as `ABANDONED`. This operation carries serious operational consequences:
 
-- Được sử dụng khi một execution **không còn hoạt động**, và tổ chức quyết định không tiếp tục restart execution ấy theo đường thông thường.
-- Theo Javadoc 5.2, gọi `abandon` cho execution vẫn **đang chạy** có thể ném `JobExecutionAlreadyRunningException`.
-- `ABANDONED` **không** là kết quả bình thường của `stop`. Nó thể hiện quyết định từ bỏ, không phải hoàn tất thành công.
-- Đừng coi `ABANDONED` như `FAILED`: trạng thái `FAILED` có thể restart nếu job cho phép; abandoned không phải target restart hợp lệ theo hợp đồng framework.
-- `StepExecution` cũng có trạng thái abandoned với ý nghĩa đặc biệt trong restart flow; không tùy tiện sửa step status trực tiếp.
+- Used when an execution is **no longer running**, and the organization decides not to restart it normally.
+- Per the 5.2 Javadoc, calling `abandon` on an execution still **running** may throw `JobExecutionAlreadyRunningException`.
+- `ABANDONED` is **not** the normal outcome of `stop`. It represents giving up on recovery, not successful termination.
+- Do not treat `ABANDONED` like `FAILED`: `FAILED` can be restarted if the job permits; abandoned is not a valid restart target under the framework contract.
+- `StepExecution` also has an abandoned state with special semantics in restart flows; never edit step status directly.
 
-### Vì sao abandon nguy hiểm?
+### Why Is Abandon Dangerous?
 
-Một vận hành viên thấy job `STARTED` từ 2 giờ trước và nghĩ process đã chết. Họ tự ý force metadata rồi gọi `abandon` trong khi worker ở máy khác **vẫn đang ghi dữ liệu**. Hậu quả có thể là:
+An operator sees a job `STARTED` two hours ago and assumes the process died. They manually alter metadata and call `abandon` while a worker on another host **is still writing data**. Consequences include:
 
-- Metadata không còn phản ánh tiến trình thật.
-- Worker cũ vẫn thực hiện side effect sau khi control plane coi execution đã từ bỏ.
-- Lần chạy mới phát sinh duplicate hoặc cạnh tranh business key.
-- Đội vận hành đánh mất thông tin cần cho recovery/reconciliation.
+- Metadata no longer reflects real progress.
+- The old worker continues causing side effects after the control plane marked the execution abandoned.
+- A new run generates duplicates or business-key conflicts.
+- Operations loses context needed for recovery/reconciliation.
 
-**Chỉ dùng abandon sau khi chứng minh execution không còn thực thi**, kiểm tra side effects và thực hiện runbook có thẩm quyền. Không mở một nút “abandon mọi STARTED job” trên dashboard.
+**Only call `abandon` after proving the execution is no longer running**, checking side effects, and following an authorized runbook. Never put an "abandon all STARTED jobs" button on a dashboard.
 
-## 15. Job treo STARTED sau kill -9 hoặc mất node: Xử lý thế nào?
+## 15. Job Stuck in STARTED After kill -9 or Node Loss: How to Handle
 
-Một tình huống đặc biệt nguy hiểm:
+A particularly hazardous scenario:
 
 ```text
 02:15 JobExecution 9001 STARTED
-03:05 Worker JVM bị kill -9 hoặc node chết
-03:10 DB metadata vẫn STARTED
-03:15 Scheduler muốn restart
-      → JobRepository có thể xem JobInstance đang chạy
+03:05 Worker JVM receives kill -9 or node dies
+03:10 DB metadata still shows STARTED
+03:15 Scheduler attempts restart
+      → JobRepository still considers the JobInstance running
 ```
 
-**Không có bằng chứng chắc chắn chỉ từ cột `STATUS` rằng worker còn sống.** Core JobRepository không tự trở thành distributed process supervisor và không tự suy “process chết → execution FAILED”.
+**The `STATUS` column alone never proves a worker is alive.** Core `JobRepository` is not a distributed process supervisor and does not infer "process died → execution FAILED".
 
-Một quy trình xử lý sự cố:
+Incident handling procedure:
 
-1. **Xác minh process/lease:** Kiểm tra pod/VM/process, orchestrator events, hostname/worker ID, deployment rollout, queue consumer sessions và heartbeats do ứng dụng thiết kế.
-2. **Ngăn split-brain:** Không để worker cũ bất ngờ trở lại trong khi job mới bắt đầu; nếu có remote worker cần lease/fencing/ownership.
-3. **Đối soát side effect:** Kiểm tra business DB, outbox, file output, message ACK, DLQ và các giao dịch commit gần thời điểm crash.
-4. **Đọc checkpoint:** Xem `JobExplorer`, `ExecutionContext`, StepExecution counters, trạng thái partition.
-5. **Quyết định khôi phục:** Nếu dữ liệu checkpoint hợp lệ và có thể restart, cần đưa metadata về trạng thái **cho phép restart** bằng quy trình recovery **được hỗ trợ/kiểm soát**. Nếu không thể restart hoặc phải từ bỏ, cân nhắc abandoned theo runbook.
-6. **Ghi audit:** Ai xác nhận worker đã chết? Bằng chứng nào? Business data đã đối soát ra sao?
-7. **Thử ở môi trường test:** Cùng failure window và worker topology trước khi áp quy trình khẩn cấp.
+1. **Verify process/lease:** Inspect pods/VMs/processes, orchestrator events, hostname/worker ID, rollout history, queue consumer sessions, and application-level heartbeats.
+2. **Prevent split-brain:** Ensure the old worker cannot unexpectedly resume while a new job starts; use leases/fencing/ownership for remote workers.
+3. **Reconcile side effects:** Inspect business DB, outbox, output files, message ACKs, DLQs, and transactions committed near the crash timestamp.
+4. **Inspect checkpoints:** Read `JobExplorer`, `ExecutionContext`, `StepExecution` counters, and partition states.
+5. **Decide recovery path:** If checkpoints are valid and restartable, transition metadata to a **restartable** state via a **supported/controlled** recovery procedure. If unrecoverable or intentionally skipped, consider `ABANDONED` per runbook.
+6. **Record audit trail:** Who confirmed the worker died? With what evidence? How was business data reconciled?
+7. **Test in staging:** Reproduce the same failure window and worker topology before applying emergency procedures.
 
-### Giới hạn JobOperator 5.2
+### Spring Batch 5.2 JobOperator Limitations
 
-`JobOperator` trong **Spring Batch 5.2** có `stop` và `abandon`, nhưng **không cung cấp một API `recover(JobExecution)` như các phiên bản mới hơn**. `stop` là cooperative và không thể buộc một process đã chết xử lý tín hiệu. `abandon` có kiểm tra điều kiện “đang chạy” và không phải lệnh biến mọi `STARTED` thành `FAILED`.
+`JobOperator` in **Spring Batch 5.2** provides `stop` and `abandon`, but **does not offer a `recover(JobExecution)` API as in newer versions**. `stop` is cooperative and cannot force a dead process to handle signals. `abandon` enforces a "not running" check and is not a command to turn any `STARTED` execution into `FAILED`.
 
-Vì vậy **không hứa “chỉ cần gọi JobOperator.stop/restart là hồi phục job kẹt STARTED”**. Với metadata kẹt do crash, cần runbook recovery phù hợp phiên bản, quyền vận hành, backup và xác minh trạng thái — không tự update `BATCH_JOB_EXECUTION.STATUS`/`VERSION` bằng SQL vô kiểm soát. Lưu ý API recovery có thay đổi trong Spring Batch 6; không copy cách gọi mới sang dự án 5.2.
+Therefore **never promise "just call JobOperator.stop/restart to recover a stuck STARTED job"**. For crash-stuck metadata, follow a version-appropriate recovery runbook with proper permissions, backups, and state verification—never update `BATCH_JOB_EXECUTION.STATUS`/`VERSION` with ad-hoc SQL. Note that recovery APIs changed in Spring Batch 6; do not copy newer signatures back into a 5.2 project.
 
-## 16. Điều khiển runtime khi dùng multi-threaded step
+## 16. Runtime Control with Multi-Threaded Steps
 
-Trong multi-threaded step, nhiều chunk của cùng `StepExecution` có thể chạy trên `TaskExecutor`. Nếu operator yêu cầu stop:
+In a multi-threaded step, multiple chunks of the same `StepExecution` run on a `TaskExecutor`. If an operator requests stop:
 
-- Không phải mọi worker thread dừng tức thì.
-- Những chunk đã commit trước tín hiệu stop vẫn tồn tại ở business DB.
-- Một số chunk đang chạy có thể hoàn thành/rollback trước khi framework phản ứng.
-- `StepExecution` vẫn là metadata của step, không có một `StepExecution` riêng cho mỗi thread.
-- Reader/processor/writer dùng chung phải thread-safe; `stop()` không sửa concurrency bug.
-- Khi restart, một số item có thể được đọc lại theo checkpoint và chunk commit ordering. Writer nên idempotent, đặc biệt khi reader state không an toàn với xử lý out-of-order.
+- Not all worker threads stop instantaneously.
+- Chunks committed prior to the stop signal remain in the business DB.
+- In-flight chunks may complete or roll back before the framework reacts.
+- `StepExecution` remains step-level metadata; there is no separate `StepExecution` per thread.
+- Shared reader/processor/writer beans must be thread-safe; `stop()` does not fix concurrency bugs.
+- On restart, some items may be re-read depending on checkpoint and chunk commit ordering. Writers should be idempotent, especially when reader state cannot track out-of-order processing.
 
 ```mermaid
 flowchart LR
     O["JobOperator.stop(executionId)"] --> R[("JobRepository<br/>STOPPING")]
-    R -. "tín hiệu" .-> S["Multi-threaded Step"]
-    S --> A["chunk A<br/>đã commit"]
-    S --> B["chunk B<br/>đang chạy"]
-    S --> C["chunk C<br/>chờ executor"]
-    B --> D["Framework đạt điểm kiểm tra"]
-    D --> F["STOPPED nếu dừng thành công"]
+    R -. "signal" .-> S["Multi-threaded Step"]
+    S --> A["chunk A<br/>committed"]
+    S --> B["chunk B<br/>in progress"]
+    S --> C["chunk C<br/>queued in executor"]
+    B --> D["Framework reaches checkpoint"]
+    D --> F["STOPPED if stopped cleanly"]
 ```
 
-Cần **timeout và quan sát executor**: queue depth, active threads, DB pool pending, chunk duration và worker health. Một `stop()` được gửi vào lúc writer đang block ở HTTP timeout 5 phút có thể không hoàn tất ngay.
+Enforce **timeouts and executor observability**: queue depth, active threads, DB pool wait, chunk duration, and worker health. A `stop()` issued while a writer is blocked on a 5-minute HTTP timeout will not finish immediately.
 
-## 17. Parallel steps, local partitioning và remote partitioning
+## 17. Parallel Steps, Local Partitioning, and Remote Partitioning
 
-### Parallel steps
+### Parallel Steps
 
-Một job có nhiều flow chạy song song. `JobOperator.stop(jobExecutionId)` áp dụng lên **job execution**, nhưng các flow có thể đang trong những transaction độc lập. Trạng thái tổng chỉ ổn định sau khi framework kết thúc/ghi nhận từng flow theo policy.
+A job has multiple flows running in parallel. `JobOperator.stop(jobExecutionId)` targets **the job execution**, yet flows may operate in independent transactions. Overall status stabilizes only after the framework finishes/records each flow according to policy.
 
-### Local partitioning
+### Local Partitioning
 
-Mỗi partition có `StepExecution` riêng và có thể commit độc lập. Khi manager nhận stop:
+Each partition owns its own `StepExecution` and commits independently. When the manager receives stop:
 
-- Một số partition có thể đã `COMPLETED`.
-- Partition đang chạy cần phản hồi điểm dừng/checkpoint của worker.
-- Restart cần partition name và input range/manifest ổn định.
-- Không dùng một `stop()` như rollback toàn bộ partitions.
+- Some partitions may already be `COMPLETED`.
+- Active partitions must reach their worker stop/checkpoint boundaries.
+- Restart requires stable partition names and input ranges/manifests.
+- Never treat `stop()` as rolling back all partitions.
 
-### Remote partitioning
+### Remote Partitioning
 
-Manager và worker ở các JVM khác nhau. `JobOperator` nhìn thấy metadata repository, **không tự điều khiển hệ điều hành hoặc kill mọi worker remote**.
+Manager and workers run in separate JVMs. `JobOperator` inspects the metadata repository; it **cannot control remote OS processes or kill remote workers**.
 
-Khi manager/worker timeout:
+When manager/worker timeouts happen:
 
-1. Xác định worker cũ còn sống không.
-2. Ngăn hai workers cùng xử lý một `StepExecution`/business range.
-3. Kiểm tra lease/fencing/dedup của dispatcher, broker và transaction boundaries.
-4. Chỉ sau đó mới đưa job/partition vào recovery/restart đúng lifecycle.
+1. Verify whether old workers are still alive.
+2. Prevent two workers from processing the same `StepExecution`/business range simultaneously.
+3. Verify dispatcher/broker leases, fencing, deduplication, and transaction boundaries.
+4. Only then move the job/partition into lifecycle-compliant recovery/restart.
 
-Một lỗi `OptimisticLockingFailureException` metadata có thể báo hai updater cạnh tranh cùng `StepExecution`; đừng “sửa” bằng cách tăng `VERSION` thủ công hoặc restart liên tục.
+Metadata `OptimisticLockingFailureException` often signals two updaters contending on the same `StepExecution`; never "fix" it by manually bumping `VERSION` or looping restarts.
 
-## 18. Remote chunking: Stop và restart không ngăn duplicate messages
+## 18. Remote Chunking: Stop and Restart Do Not Prevent Duplicate Messages
 
-Remote chunking gồm manager phát `ChunkRequest`, worker xử lý và trả `ChunkResponse` qua middleware.
+Remote chunking involves a manager sending `ChunkRequest`s and workers processing and returning `ChunkResponse`s over middleware.
 
 ```mermaid
 sequenceDiagram
@@ -723,41 +723,41 @@ sequenceDiagram
     participant W as Remote Worker
     participant D as Business DB
     O->>M: Request STOP
-    M->>Q: Có thể còn chunk in-flight
+    M->>Q: In-flight chunks may remain
     Q->>W: ChunkRequest #42
-    W->>D: Ghi business data
+    W->>D: Write business data
     D-->>W: COMMIT
-    Note over W: Mất reply trước ACK
-    Q->>W: Redelivery nếu transport cho phép
+    Note over W: Reply lost before ACK
+    Q->>W: Redelivery if transport permits
     W->>D: Idempotent replay
     D-->>W: No-op / verify same event
-    Note over M: Stop/restart cần reconcile<br/>in-flight replies và checkpoint
+    Note over M: Stop/restart must reconcile<br/>in-flight replies and checkpoints
 ```
 
-Trong sơ đồ, thứ tự ACK/response chỉ là mô hình khái niệm; cấu hình JMS/AMQP cụ thể có thể khác.
+In this diagram, ACK/response order is conceptual; exact JMS/AMQP behavior depends on configuration.
 
-**Những giới hạn cần nhớ:**
+**Limitations to remember:**
 
-- `stop()` không xóa các messages đã được giao hay đảm bảo broker dừng tức thì.
-- Worker có thể commit DB nhưng manager chưa nhận reply, nên restart/redelivery có thể xử lý lại cùng item.
-- `JobOperator` không thay thế request correlation, reply timeout, DLQ, redelivery backoff hoặc idempotency.
-- Business unique key/processed marker phải dựa vào **event ID ổn định**, không dựa vào `JobExecution ID` hoặc `chunkSequence` có thể thay đổi khi restart.
-- Nếu worker remote có transaction riêng, không giả định nó dùng chung transaction với manager/JobRepository.
-- Nếu cần stop đáng tin cậy, triển khai cơ chế shutdown/drain/cancel hợp tác ở middleware/worker tương ứng, không chỉ thay status tại manager.
+- `stop()` does not purge already-dispatched messages or halt the broker immediately.
+- A worker may commit to the DB before the manager receives the reply, so restart/redelivery can reprocess the same items.
+- `JobOperator` does not replace request correlation, reply timeouts, DLQs, redelivery backoff, or idempotency.
+- Business unique keys/processed markers must rely on **stable event IDs**, not on `JobExecution ID` or `chunkSequence` that can change across restarts.
+- If remote workers manage their own transactions, do not assume they share a transaction with the manager/`JobRepository`.
+- If reliable stopping is required, implement cooperative shutdown/drain/cancellation in middleware and workers, not merely a status update at the manager.
 
-**Exactly-once ở output không tự xuất hiện chỉ vì JobOperator cho phép stop và restart.**
+**Exactly-once output does not appear automatically just because `JobOperator` supports stop and restart.**
 
-## 19. JobLauncher đồng bộ và bất đồng bộ: Ảnh hưởng đến API vận hành
+## 19. Synchronous vs. Asynchronous JobLauncher: Impact on Operational APIs
 
-`JobOperator` dùng `JobLauncher` để bắt đầu thực thi. Trong Spring Batch 5.2, `TaskExecutorJobLauncher` có thể dùng `TaskExecutor` thích hợp để khởi chạy job.
+`JobOperator` delegates execution startup to `JobLauncher`. In Spring Batch 5.2, `TaskExecutorJobLauncher` can use an appropriate `TaskExecutor` to launch jobs.
 
-| Launcher mode | Hành vi tương đối | Phù hợp với |
+| Launcher Mode | Relative Behavior | Suitable For |
 | --- | --- | --- |
-| Đồng bộ | Caller có thể chờ job kết thúc | CLI nhỏ, thử nghiệm hoặc tác vụ ngắn |
-| Bất đồng bộ | Caller sớm nhận execution ID, job chạy ở executor | HTTP control API hoặc scheduler không muốn block |
-| Remote orchestration | Caller chuyển yêu cầu đến service/worker khác | Cụm nhiều JVM, cần transport/health/correlation |
+| Synchronous | Caller waits until the job finishes | Small CLIs, tests, or short tasks |
+| Asynchronous | Caller receives execution ID early; job runs on executor | HTTP control APIs or non-blocking schedulers |
+| Remote orchestration | Caller delegates execution to another service/worker | Multi-JVM clusters needing transport/health/correlation |
 
-**Một skeleton cấu hình có kiểm soát** (chỉ dùng khi quyết định tự sở hữu bean `jobLauncher` thay vì Boot/Spring Batch auto-config):
+**A controlled configuration skeleton** (only use if intentionally owning the `jobLauncher` bean instead of Boot/Spring Batch auto-configuration):
 
 ```java
 import org.springframework.batch.core.launch.JobLauncher;
@@ -796,20 +796,20 @@ public class AsyncBatchLaunchConfig {
 }
 ```
 
-**Cảnh báo cấu hình thực tế:**
+**Real-world configuration warnings:**
 
-- Chỉ nên tự định nghĩa `jobLauncher` khi hiểu cách `JobOperator` hiện tại được wiring; nếu operator vẫn dùng một launcher khác, thay bean ở ví dụ có thể **không làm API trở thành async**.
-- Spring Boot và `@EnableBatchProcessing` có thể tự cung cấp launcher; tránh tạo bean trùng, kiểm tra auto-configuration conditions.
-- `ThreadPoolTaskExecutor` có queue/concurrency hữu hạn; cần policy cho queue full/rejection. Không ngầm dùng executor không giới hạn trong production.
-- Việc method `start(...)` trả execution ID **không nói job đã hoàn tất**; UI phải poll và xử lý trạng thái terminal.
-- Một hệ HTTP trả `202 Accepted` nên trả ID và URL trạng thái, không giữ connection đến khi batch job chạy xong.
-- Việc executor nhận task **không** phải durability guarantee cho một deployment nhiều node; JobRepository metadata, queue/scheduler và restart/recovery phải được thiết kế riêng.
+- Define `jobLauncher` manually only when you understand how `JobOperator` is wired; if the operator still references another launcher, adding this bean may **fail to make the API async**.
+- Spring Boot and `@EnableBatchProcessing` may auto-create launchers; avoid duplicate beans and inspect auto-configuration conditions.
+- `ThreadPoolTaskExecutor` has bounded queues and concurrency; define queue-full/rejection policies. Never implicitly run an unbounded executor in production.
+- Returning an execution ID from `start(...)` **does not mean the job finished**; UIs must poll and handle terminal states.
+- An HTTP endpoint returning `202 Accepted` should return the ID and status URL rather than holding the connection until the batch completes.
+- An executor accepting a task **is not** a durability guarantee across multi-node deployments; `JobRepository` metadata, queues/schedulers, and restart/recovery must be engineered separately.
 
-## 20. Xây Admin API an toàn với RBAC và audit
+## 20. Building a Safe Admin API with RBAC and Audit
 
-Một endpoint điều hành job có quyền lớn: có thể dừng xử lý tiền, tạo JobInstance mới hoặc làm thay đổi dữ liệu sau restart. Không expose `JobOperator` trực tiếp cho mọi caller.
+A job control endpoint holds high privilege: it can halt financial processing, launch new `JobInstance`s, or alter data via restarts. Never expose `JobOperator` directly to arbitrary callers.
 
-Ví dụ REST endpoint **chỉ gửi yêu cầu stop**, không cho client tự sửa metadata:
+Example REST endpoint **that only requests a stop**, without letting clients modify metadata directly:
 
 ```java
 package com.example.batch.scheduling;
@@ -849,48 +849,48 @@ public class BatchStopController {
 }
 ```
 
-Mẫu này đòi hỏi Spring Web + Spring Security, `@EnableMethodSecurity` và cấu hình xác thực/ủy quyền hoạt động **thật**. Để production-ready còn cần:
+This pattern requires Spring Web + Spring Security, `@EnableMethodSecurity`, and real working authentication/authorization configuration. Production readiness also requires:
 
-1. **RBAC theo môi trường/job/tenant:** `BATCH_STOP` là một quyền tối thiểu, không tự thay thế kiểm tra đối tượng cụ thể.
-2. **Audit:** Ghi người yêu cầu, thời điểm, reason, execution ID, job name, previous status, request correlation và kết quả.
-3. **Idempotent command handling:** Hai lần stop gần nhau có thể gây `JobExecutionNotRunningException`; API cần mapping trạng thái rõ ràng, không gọi vô hạn.
-4. **CSRF/transport protection:** TLS, mạng nội bộ, token, CSRF tùy cơ chế authentication và nguy cơ browser.
-5. **Rate limit:** Tránh hàng loạt start/stop/restart gây metadata contention.
-6. **Separation of duties:** Quyền `abandon` thường cần phê duyệt cao hơn quyền `stop` hoặc quyền xem trạng thái.
-7. **Safe responses:** Không expose stack trace, connection string, secrets trong `JobParameters`/`ExitStatus`.
-8. **Không dùng GET để thay đổi trạng thái:** Start/stop/restart cần endpoint có semantics command (thường POST) và audit.
+1. **RBAC scoped by environment/job/tenant:** `BATCH_STOP` is a baseline authority and does not replace object-level checks.
+2. **Audit logging:** Record actor, timestamp, reason, execution ID, job name, previous status, request correlation, and outcome.
+3. **Idempotent command handling:** Back-to-back stop calls can throw `JobExecutionNotRunningException`; map states cleanly rather than looping blindly.
+4. **CSRF/transport protection:** TLS, internal network isolation, tokens, and CSRF protection depending on auth mechanism and browser exposure.
+5. **Rate limiting:** Prevent rapid bursts of start/stop/restart from causing metadata contention.
+6. **Separation of duties:** `abandon` permission typically requires stricter approval than `stop` or read-only status views.
+7. **Safe responses:** Never expose stack traces, connection strings, or secrets from `JobParameters`/`ExitStatus`.
+8. **Never use GET for state-changing commands:** Start/stop/restart require command semantics (typically `POST`) and auditing.
 
-Một `abandon` endpoint nên có workflow xác nhận process đã chết, reconciliation và phê duyệt; **không** cho phép client gọi trực tiếp dựa chỉ vào một checkbox “stale”.
+An `abandon` endpoint should enforce a workflow verifying process death, reconciliation, and approval; **never** let clients call it based solely on a "stale" checkbox.
 
-## 21. Lỗi thường gặp khi điều khiển runtime
+## 21. Common Runtime Control Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `NoSuchJobException` khi start | Job name không có trong JobRegistry/deploy này | Kiểm tra `getJobNames()`, job registration/config |
-| Metadata có job nhưng không restart được | Định nghĩa job đã đổi tên/gỡ bỏ | Khôi phục version/config tương thích trước restart |
-| Start cùng ngày bị từ chối | Identifying parameters trùng instance đã tồn tại | Xác định cần no-op, restart hay correction job |
-| Scheduler mỗi pod tạo một request | `@Scheduled` chạy trên nhiều instance | Leader/distributed lock + deterministic parameters |
-| `startNextInstance` tạo output trùng | Incrementer tạo logical instance mới cho cùng input | Không dùng để lách restart; dùng business identity |
-| `stop()` trả true nhưng job vẫn STARTED/STOPPING | Stop cooperative, worker đang block | Poll, quan sát thread/DB, điều tra timeout và in-flight |
-| `restart` bị từ chối vì COMPLETE | Cùng JobInstance đã hoàn tất | Tạo kỳ mới đúng identity nếu nghiệp vụ cần |
-| `restart` bị từ chối vì đang chạy | Metadata `STARTED` hoặc worker cũ còn hoạt động | Xác minh process và recovery runbook |
-| `abandon` ném JobExecutionAlreadyRunningException | Execution vẫn được xem là running | Không ép; xác minh trạng thái/ownership |
-| Job STARTED sau kill -9 | Repository không biết process đã chết | Runbook controlled recovery; không SQL status mù |
-| Dashboard không thấy job | Đang kết nối sai datasource/schema/table prefix | Kiểm tra JobExplorer/JobRepository cùng DB |
-| `getSummary` parse hỏng sau update | Dùng string human-readable như machine API | Dùng JobExplorer và DTO riêng |
-| Job async từ API nhưng client tưởng completed | 202 Accepted bị diễn giải là success cuối | Poll terminal status + quality gate |
-| Job restart xử lý file khác | Reader dùng “latest” thay vì snapshot | Immutable manifest, checksum và input identity |
-| Remote worker vẫn ghi sau stop | Stop manager không cancel worker tức thì | Drain/lease/fencing/idempotency |
-| `OptimisticLockingFailureException` khi scale | Hai updater/worker cạnh tranh StepExecution | Sửa ownership; không chỉnh VERSION thủ công |
-| Job `COMPLETED` nhưng output thiếu | Skip/retry hoặc quality gate không được kiểm soát | Đối soát business rows, skip quota, checksum |
-| DB metadata chậm khi nhiều dashboard poll | Poll quá dày hoặc connection pool bị chia nhỏ | Poll interval, cache/sampling, index và sizing |
-| Job không chạy vào ngày bị mất lịch | Cron scheduler không bù missed trigger | Persistent scheduler + backfill controller |
+| `NoSuchJobException` on start | Job name missing from `JobRegistry`/this deployment | Check `getJobNames()`, job registration/config |
+| Metadata has job, but restart fails | Job definition renamed or removed | Restore compatible version/config before restarting |
+| Starting same day is rejected | Identifying parameters match an existing instance | Determine whether to no-op, restart, or run a correction job |
+| Every pod's scheduler submits a request | `@Scheduled` running on multiple instances | Leader/distributed lock + deterministic parameters |
+| `startNextInstance` creates duplicate output | Incrementer creates new logical instance for same input | Never use to bypass restart; use business identity |
+| `stop()` returns true, job stays STARTED/STOPPING | Cooperative stop, worker is blocked | Poll, inspect threads/DB, check timeouts and in-flight work |
+| `restart` rejected as COMPLETE | Same JobInstance already completed | Create a new period with proper identity if business needs it |
+| `restart` rejected as already running | Metadata `STARTED` or old worker still active | Verify processes and follow recovery runbook |
+| `abandon` throws JobExecutionAlreadyRunningException | Execution still considered running | Do not force; verify state/ownership |
+| Job stays STARTED after kill -9 | Repository unaware process died | Controlled recovery runbook; no blind SQL status edits |
+| Dashboard misses jobs | Connected to wrong datasource/schema/table prefix | Verify `JobExplorer`/`JobRepository` share the same DB |
+| `getSummary` parsing breaks after upgrade | Treating human-readable string as machine API | Use `JobExplorer` and typed DTOs |
+| Async API job assumed completed by client | `202 Accepted` misinterpreted as final success | Poll terminal status + run quality gate |
+| Restarted job reads a different file | Reader points to "latest" instead of snapshot | Immutable manifest, checksum, and input identity |
+| Remote worker keeps writing after stop | Manager stop does not immediately cancel workers | Drain/lease/fencing/idempotency |
+| `OptimisticLockingFailureException` when scaling | Two updaters/workers contend on `StepExecution` | Fix ownership; never manually bump `VERSION` |
+| Job `COMPLETED` but output rows missing | Uncontrolled skips/retries or missing quality gate | Reconcile business rows, skip quotas, checksums |
+| Slow metadata DB with many polling dashboards | Excessive polling or undersized connection pool | Tune poll intervals, caching/sampling, indexes, pool sizing |
+| Job skipped on missed schedule day | Cron scheduler does not catch up missed triggers | Persistent scheduler + backfill controller |
 
-## 22. Vận hành, SLO và quan sát hệ thống
+## 22. Operations, SLOs, and System Observability
 
-JobOperator hữu ích khi kết hợp với logs/metrics, không phải thay thế observability.
+`JobOperator` works best alongside structured logs and metrics, not as a replacement for observability.
 
-### Trường log nên có
+### Recommended Log Fields
 
 ```text
 timestamp=2026-11-26T02:15:00+07:00
@@ -904,7 +904,7 @@ requestedBy=nightly-scheduler
 result=ACCEPTED
 ```
 
-Ví dụ khác:
+Another example:
 
 ```text
 event=BATCH_STOP_REQUESTED
@@ -916,117 +916,117 @@ stopSignalAccepted=true
 finalStatus=NOT_YET_CONFIRMED
 ```
 
-Không log access token, password, raw account number hoặc payload nhạy cảm. Với đa tenant, kiểm tra quyền trước khi cho người vận hành xem JobParameters.
+Never log access tokens, passwords, raw account numbers, or sensitive payloads. In multi-tenant setups, enforce authorization before allowing operators to view `JobParameters`.
 
-### Metrics nên theo dõi
+### Metrics to Monitor
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `batch_job_active` theo job | Có bao nhiêu job thực sự đang chạy |
-| `batch_job_duration_seconds` | Thời gian chạy p50/p95/p99 |
-| `batch_job_terminal_total` theo status | Tỷ lệ COMPLETED/FAILED/STOPPED |
-| `batch_job_stop_request_total` | Số stop requests |
-| `batch_job_stopping_duration_seconds` | Dừng mất bao lâu |
-| `batch_job_restart_total` | Tần suất phục hồi |
-| `batch_step_skipped_total`, `rollbackCount` | Dữ liệu bị skip/chi phí rollback |
-| `batch_partition_active`/failed | Phân bố worker/partition |
-| `db_pool_pending`, `db_lock_wait_seconds` | Bottleneck DB/metadata |
-| `broker_redelivery_total`, `dlq_depth` | Khôi phục remote chunking |
-| `schedule_missed_period_total` | Kỳ lịch chưa được chạy hoặc hoàn tất |
-| `business_reconciliation_mismatch_total` | Sai lệch output nguồn–đích |
+| `batch_job_active` per job | How many jobs are genuinely running |
+| `batch_job_duration_seconds` | Runtime distribution (p50/p95/p99) |
+| `batch_job_terminal_total` by status | Rates of COMPLETED/FAILED/STOPPED |
+| `batch_job_stop_request_total` | Count of stop requests |
+| `batch_job_stopping_duration_seconds` | How long stopping takes |
+| `batch_job_restart_total` | Recovery frequency |
+| `batch_step_skipped_total`, `rollbackCount` | Skipped records / rollback cost |
+| `batch_partition_active`/failed | Worker/partition distribution |
+| `db_pool_pending`, `db_lock_wait_seconds` | DB/metadata bottlenecks |
+| `broker_redelivery_total`, `dlq_depth` | Remote chunking recovery health |
+| `schedule_missed_period_total` | Scheduled periods unrun or incomplete |
+| `business_reconciliation_mismatch_total` | Source-to-target output discrepancies |
 
-**Không đưa `jobExecutionId`, `stepExecutionId`, business event ID hoặc inputSnapshot ID có cardinality lớn vào Prometheus metric labels.** Những ID này phù hợp với structured logs/traces; metric labels nên giới hạn ở job name, step name, status, exception family và environment.
+**Never place high-cardinality IDs such as `jobExecutionId`, `stepExecutionId`, business event IDs, or `inputSnapshot` IDs in Prometheus metric labels.** Those belong in structured logs/traces; keep metric labels bounded to job name, step name, status, exception family, and environment.
 
-### Các cảnh báo quan trọng
+### Critical Alerts
 
-- Job `STARTED` lâu hơn SLO nhưng `LAST_UPDATED` không đổi: *cảnh báo để điều tra*, không tự kill.
-- `STOPPING` quá lâu: rà soát custom tasklet, HTTP timeout, worker health.
-- Job `FAILED` liên tiếp nhiều ngày hoặc nhiều partition cùng fail.
-- Duplicate launch/restart attempts tăng sau khi scale scheduler.
-- Có kỳ lịch chưa có JobInstance hoặc chưa có kết quả business quality gate.
-- Đã `COMPLETED` nhưng số row được đối soát sai.
+- Job `STARTED` longer than SLO while `LAST_UPDATED` stalls: *alert for investigation*, do not auto-kill.
+- `STOPPING` stuck too long: inspect custom tasklets, HTTP timeouts, worker health.
+- Consecutive `FAILED` runs across days or simultaneous failures across multiple partitions.
+- Rising duplicate launch/restart attempts after scaling schedulers.
+- A scheduled period has no `JobInstance` or lacks a business quality gate result.
+- Job is `COMPLETED` yet reconciled row counts mismatch.
 
-## 23. Runbook: Chọn thao tác nào cho từng sự cố?
+## 23. Runbook: Choosing the Right Action per Incident
 
-| Tình huống | Nên làm | Không nên làm |
+| Scenario | Do | Do Not |
 | --- | --- | --- |
-| Muốn dừng job đang xử lý để bảo vệ DB | `stop(id)`, poll STOPPING/STOPPED, kiểm tra checkpoint | Kill -9 ngay lập tức |
-| Job FAILED do network/database outage đã khôi phục | Đối soát side effects, sau đó `restart(failedExecutionId)` | `startNextInstance` để lách metadata |
-| Job STOPPED có input bất biến | Restart cùng JobInstance khi worker cũ đã dừng | Tạo random run.id |
-| Job COMPLETED và đến kỳ dữ liệu mới | `start(...)` với businessDate/snapshot mới | Restart instance hoàn tất |
-| Muốn chạy lại cùng dữ liệu để sửa sai | Thiết kế correction/reprocess theo business identity | Tạo JobInstance mới không kiểm tra output |
-| Lịch trùng trên hai pod | Giải quyết leader/dedup, dùng identifying params | Chỉ pre-check getRunningExecutions |
-| Stale STARTED sau crash | Xác minh process chết, audit, controlled recovery, reconcile | Ép VERSION/STATUS bằng SQL tùy ý |
-| Remote worker còn in-flight khi manager stop | Drain/ownership/fencing và idempotency | Coi stop=true là đã dừng mọi worker |
-| API payment response mất | Idempotency key + lookup/reconcile | Retry POST với ID mới |
-| Không còn muốn restart execution đã thực sự chết | Cân nhắc `abandon` với runbook/phê duyệt | Gọi abandon khi đang chạy |
-| `UNKNOWN` metadata sau sự cố DB | Backup, đối soát, điều tra hạ tầng | Tự gán COMPLETED |
-| Dashboard cần trạng thái typed | `JobExplorer` + DTO, poll hạn chế | Parse `getSummary` thành protocol cứng |
+| Need to stop running job to protect DB | `stop(id)`, poll STOPPING/STOPPED, inspect checkpoints | Immediate `kill -9` |
+| Job `FAILED` due to resolved network/DB outage | Reconcile side effects, then `restart(failedExecutionId)` | `startNextInstance` to bypass metadata |
+| Job `STOPPED` with immutable input | Restart same `JobInstance` once old workers stopped | Generate random `run.id` |
+| Job `COMPLETED` and new data period arrives | `start(...)` with new `businessDate`/snapshot | Restart the completed instance |
+| Need to reprocess same data to fix a bug | Design correction/reprocess with clear business identity | Create new `JobInstance` without output checks |
+| Duplicate schedule firing on two pods | Fix leader/dedup, use identifying params | Rely solely on pre-checking `getRunningExecutions` |
+| Stale `STARTED` after crash | Confirm dead process, audit, controlled recovery, reconcile | Arbitrarily hack `VERSION`/`STATUS` via SQL |
+| Remote worker still in-flight when manager stops | Drain/ownership/fencing and idempotency | Assume `stop=true` halted every worker |
+| Lost payment API response | Idempotency key + lookup/reconcile | Retry POST with a new ID |
+| Execution confirmed dead and no longer want restart | Consider `abandon` with runbook/approval | Call `abandon` while still running |
+| `UNKNOWN` metadata after DB incident | Back up, reconcile, investigate infrastructure | Manually set `COMPLETED` |
+| Dashboard needs typed status | `JobExplorer` + DTO, bounded polling | Parse `getSummary` as a brittle protocol |
 
-### Quy trình trước khi restart
+### Pre-Restart Checklist
 
-1. Định vị **JobInstance ID**, **JobExecution ID**, identifying parameters và snapshot.
-2. Kiểm tra worker cũ đã dừng và không có duplicate remote execution.
-3. Xác định nguyên nhân failure đã được sửa.
-4. Đọc `StepExecution`/`ExecutionContext`, đối chiếu input manifest/checksum.
-5. Kiểm tra output business, side effects đã commit, outbox/DLQ và potential duplicates.
-6. Xác nhận writer idempotent, không có payment/email side effect không kiểm soát.
-7. Gọi `JobOperator.restart(executionId)` đúng execution còn restartable.
-8. Theo dõi ID execution **mới** tới trạng thái terminal.
-9. Chạy quality gate và đối soát dữ liệu, không chỉ nhìn `COMPLETED`.
-10. Ghi audit quyết định và bài học vận hành.
+1. Locate **JobInstance ID**, **JobExecution ID**, identifying parameters, and snapshot.
+2. Verify old workers have stopped and no duplicate remote execution exists.
+3. Confirm the failure root cause is fixed.
+4. Read `StepExecution`/`ExecutionContext`; verify input manifest/checksum.
+5. Inspect business outputs, committed side effects, outbox/DLQ, and potential duplicates.
+6. Confirm the writer is idempotent with no uncontrolled payment/email side effects.
+7. Invoke `JobOperator.restart(executionId)` on the eligible restartable execution.
+8. Monitor the **new** execution ID through to terminal status.
+9. Run quality gates and data reconciliation—do not stop at checking `COMPLETED`.
+10. Record audit trail of the decision and operational lessons learned.
 
-## 24. Bài thực hành và fault injection
+## 24. Hands-On Labs and Fault Injection
 
-**Bài A — Liệt kê và tra cứu.** Tạo hai Job bean, tiêm `JobOperator`. Gọi `getJobNames()`, `getJobInstances(name, 0, 10)`, `getExecutions(instanceId)` và `getSummary(executionId)`. Phân biệt ID của instance với execution và xác minh khi chưa có dữ liệu.
+**Lab A — List and inspect.** Create two `Job` beans and inject `JobOperator`. Call `getJobNames()`, `getJobInstances(name, 0, 10)`, `getExecutions(instanceId)`, and `getSummary(executionId)`. Distinguish instance IDs from execution IDs and verify empty-state behavior.
 
-**Bài B — Đúng identity.** Chạy `dailySettlementJob` với `businessDate` + `inputSnapshot` cố định. Cố start lần hai bằng cùng identifying parameters, quan sát chính sách từ chối trùng; không tự đổi run.id. Sau đó tạo ngày mới với snapshot mới.
+**Lab B — Proper identity.** Run `dailySettlementJob` with fixed `businessDate` + `inputSnapshot`. Attempt a second `start` with identical identifying parameters and observe duplicate rejection; do not change `run.id`. Then run a new date with a new snapshot.
 
-**Bài C — Restart.** Làm một step fail có kiểm soát sau khi vài chunk đã commit. Gọi `restart(failedExecutionId)`. Xác nhận `JobInstance ID` giữ nguyên, `JobExecution ID` mới và output không trùng.
+**Lab C — Restart.** Force a step to fail in a controlled way after a few chunks commit. Call `restart(failedExecutionId)`. Confirm `JobInstance ID` stays the same, `JobExecution ID` is new, and outputs contain no duplicates.
 
-**Bài D — stop cooperative.** Tạo chunk step đọc 1000 item với writer chậm; gọi `stop(executionId)` khi đang chạy. Ghi thời điểm operator trả true, thời điểm status chuyển STOPPING/STOPPED và số chunk đã commit.
+**Lab D — Cooperative stop.** Build a chunk step reading 1,000 items with a slow writer; call `stop(executionId)` mid-run. Record when the operator returns `true`, when status moves `STOPPING`/`STOPPED`, and how many chunks committed.
 
-**Bài E — Custom tasklet bị block.** Tạo tasklet có lời gọi HTTP timeout dài. Gửi stop, đo thời gian phản ứng. Sửa tasklet để có timeout hợp lý và điểm kiểm tra dừng, không dùng `Thread.stop()`.
+**Lab E — Blocked custom tasklet.** Create a tasklet performing a long-timeout HTTP call. Issue `stop` and measure response lag. Fix the tasklet with proper timeouts and stop checkpoints without using `Thread.stop()`.
 
-**Bài F — Phân biệt startNextInstance.** Thêm `RunIdIncrementer` vào demo job. So sánh `restart(failedId)` với `startNextInstance("demoIncrementedJob")` về JobInstance ID, run.id và dữ liệu được xử lý lại.
+**Lab F — Distinguishing startNextInstance.** Add `RunIdIncrementer` to a demo job. Compare `restart(failedId)` vs. `startNextInstance("demoIncrementedJob")` regarding `JobInstance ID`, `run.id`, and reprocessed data.
 
-**Bài G — Scheduler multi-node.** Cho hai scheduler test cố start cùng `businessDate/snapshot` trong hai JVM, dùng chung JDBC JobRepository. Xác nhận không tạo hai JobInstances có cùng identifying params; ghi lại exception/response thực tế.
+**Lab G — Multi-node scheduler.** Have two test schedulers try starting the same `businessDate/snapshot` in two JVMs sharing a JDBC `JobRepository`. Verify two `JobInstance`s with identical identifying params are never created; log the actual exception/response.
 
-**Bài H — Overlap hai kỳ chạy.** Cho ngày N chạy lâu hơn lịch ngày N+1. Kiểm tra có bị chồng DB reads/writes không; áp dụng max-concurrent jobs hoặc distributed lock theo business rule.
+**Lab H — Overlapping periods.** Let day N run past day N+1's trigger time. Check for overlapping DB reads/writes; enforce max-concurrent jobs or a distributed lock per business rules.
 
-**Bài I — Crash và stale STARTED.** Kill worker process ngay khi step đang chạy ở test environment. Quan sát JobRepository có thể giữ STARTED; xây runbook chứng minh worker đã chết và đối soát effects. **Không dùng SQL sửa metadata trên production trong bài tập.**
+**Lab I — Crash and stale STARTED.** Kill a worker process mid-step in a test environment. Observe how `JobRepository` can retain `STARTED`; build a runbook proving worker death and reconciling side effects. **Never run direct metadata SQL edits on production during exercises.**
 
-**Bài J — Partitioning.** Tạo bốn partitions, dừng job giữa chừng. Ghi StepExecution status từng partition, restart và kiểm tra chỉ các phần cần chạy lại được xử lý theo đúng input snapshot.
+**Lab J — Partitioning.** Create four partitions and stop the job mid-way. Record each partition's `StepExecution` status, restart, and verify only incomplete partitions re-run against the exact input snapshot.
 
-**Bài K — Remote chunking.** Giả lập worker commit DB rồi chết trước reply/ACK; phát lại message theo broker policy. Kiểm tra writer idempotent và JobOperator không tự loại bỏ messages in-flight.
+**Lab K — Remote chunking.** Simulate a worker committing to the DB and crashing before reply/ACK; redeliver the message per broker policy. Verify writer idempotency and confirm `JobOperator` does not discard in-flight messages on its own.
 
-**Bài L — API control.** Tạo endpoint status và stop với Spring Security RBAC. Xác nhận user không có `BATCH_STOP` nhận 403; stop trả 202 Accepted, còn client phải poll status mới biết job dừng.
+**Lab L — API control.** Build status and stop endpoints with Spring Security RBAC. Verify users without `BATCH_STOP` receive `403`; stop returns `202 Accepted`, and clients must poll status to confirm the job stopped.
 
-**Bài M — JobRegistry chưa đăng ký.** Gỡ/đổi tên một Job bean nhưng giữ metadata test. Gọi `restart(id)` để quan sát lỗi không tìm thấy định nghĩa job; sửa bằng deployment/config tương thích.
+**Lab M — Unregistered JobRegistry entry.** Remove or rename a `Job` bean while retaining test metadata. Call `restart(id)` to observe the missing job definition error; resolve via compatible deployment/config.
 
-**Bài N — Async launcher.** Chạy job kéo dài 20 giây với launcher đồng bộ và bất đồng bộ, đo thời gian HTTP response, queue depth, status polling và hành vi khi executor từ chối task.
+**Lab N — Async launcher.** Run a 20-second job with synchronous vs. asynchronous launchers, measuring HTTP response latency, queue depth, status polling, and behavior when the executor rejects tasks.
 
-**Bài O — Quality gate.** Tạo job hoàn thành với skipCount tăng. Đối soát tổng source rows, output rows và quarantine; từ chối publish nếu sai SLA dù `BatchStatus.COMPLETED`.
+**Lab O — Quality gate.** Run a job completing with rising `skipCount`. Reconcile total source rows, output rows, and quarantine counts; block publishing on SLA failure even when `BatchStatus.COMPLETED`.
 
-### Checklist trước production
+### Pre-Production Checklist
 
-- [ ] Nắm rõ `JobInstance` vs `JobExecution` và identifying parameters.
-- [ ] JobOperator cùng DB/schema/JobRegistry với hệ worker dự định điều khiển.
-- [ ] Có scheduler ownership/leader hoặc idempotent triggering cho nhiều pod.
-- [ ] Business date, timezone, manifest và input snapshot được định nghĩa nhất quán.
-- [ ] Hiểu `start`, `restart`, `startNextInstance`, `stop`, `abandon` không thay thế nhau.
-- [ ] `stop()` chỉ gửi yêu cầu; hệ thống phải poll tới trạng thái terminal.
-- [ ] Không dùng `abandon` để kill process; có runbook và phê duyệt.
-- [ ] Có đường xử lý stale `STARTED` sau crash phù hợp Spring Batch **5.2**.
-- [ ] Worker/reader/writer bảo đảm thread safety, checkpoint và idempotency.
-- [ ] Remote worker, broker ACK/reply, partition ownership được xử lý riêng.
-- [ ] API điều hành có RBAC, audit, rate limiting và endpoint statuses rõ ràng.
-- [ ] Có cảnh báo stuck STARTING/STARTED/STOPPING và missed schedules.
-- [ ] Đã test duplicate scheduler, retry/restart, kill/recover và quality gate.
+- [ ] Clear understanding of `JobInstance` vs. `JobExecution` and identifying parameters.
+- [ ] `JobOperator` shares the exact same DB/schema/`JobRegistry` as the target workers.
+- [ ] Scheduler ownership/leader election or idempotent triggering in place for multi-pod deployments.
+- [ ] Business date, timezone, manifest, and input snapshot defined consistently.
+- [ ] Understand that `start`, `restart`, `startNextInstance`, `stop`, and `abandon` are not interchangeable.
+- [ ] `stop()` only requests a stop; callers poll until terminal state.
+- [ ] `abandon` is never used to kill processes; governed by runbook and approval.
+- [ ] Crash-stale `STARTED` recovery path aligns with Spring Batch **5.2**.
+- [ ] Workers/readers/writers guarantee thread safety, checkpoints, and idempotency.
+- [ ] Remote workers, broker ACKs/replies, and partition ownership handled explicitly.
+- [ ] Admin APIs enforce RBAC, auditing, rate limiting, and explicit status endpoints.
+- [ ] Alerts configured for stuck `STARTING`/`STARTED`/`STOPPING` and missed schedules.
+- [ ] Tested duplicate schedulers, retry/restart, kill/recover, and quality gates.
 
-## 25. Tài liệu tham khảo chính thức
+## 25. Official References
 
-- [Spring Batch 5.2 — Advanced Meta-Data Usage: JobExplorer và JobOperator](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html)
+- [Spring Batch 5.2 — Advanced Meta-Data Usage: JobExplorer and JobOperator](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html)
 - [Spring Batch 5.2.6 — JobOperator Javadoc](https://docs.spring.io/spring-batch/docs/5.2.6/api/org/springframework/batch/core/launch/JobOperator.html)
 - [Spring Batch 5.2.6 — SimpleJobOperator Javadoc](https://docs.spring.io/spring-batch/docs/5.2.6/api/org/springframework/batch/core/launch/support/SimpleJobOperator.html)
 - [Spring Batch 5.2 — Java Configuration](https://docs.spring.io/spring-batch/reference/5.2/job/java-config.html)
@@ -1037,10 +1037,10 @@ Không log access token, password, raw account number hoặc payload nhạy cả
 - [Spring Batch 5.2 — Spring Batch Integration](https://docs.spring.io/spring-batch/reference/5.2/spring-batch-integration.html)
 - [Spring Batch 5.2 — JobParametersBuilder Javadoc](https://docs.spring.io/spring-batch/docs/5.2.6/api/org/springframework/batch/core/JobParametersBuilder.html)
 - [Spring Framework — Annotation-based Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html)
-- [Spring Framework — TaskExecutor và ThreadPoolTaskExecutor](https://docs.spring.io/spring-framework/reference/integration/scheduling.html#scheduling-task-executor)
+- [Spring Framework — TaskExecutor and ThreadPoolTaskExecutor](https://docs.spring.io/spring-framework/reference/integration/scheduling.html#scheduling-task-executor)
 - [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)
-- [Spring Batch 6 — JobOperator API để đối chiếu khi nâng cấp](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/core/launch/JobOperator.html)
+- [Spring Batch 6 — JobOperator API for upgrade comparison](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/core/launch/JobOperator.html)
 
-> **Giới hạn phiên bản:** Bài dùng **Spring Batch 5.2.x** với `org.springframework.batch.core.launch.JobOperator`, `SimpleJobOperator` và các phương thức dựa trên `long executionId` / `Properties`. Spring Batch 6 có thay đổi quan trọng ở API/lifecycle và bổ sung các phương án recovery khác: **không copy API `recover(...)` hay chữ ký mới về một dự án 5.2**. Các ví dụ scheduler, REST và launcher là các mảnh cấu hình minh họa, cần tích hợp với Spring Boot, database, job registry, security và transaction manager đang dùng. Không giả định một lệnh JobOperator tương đương thao tác điều hành cụm worker của hệ thống orchestration ngoài Spring Batch.
+> **Version scope:** This lesson targets **Spring Batch 5.2.x** with `org.springframework.batch.core.launch.JobOperator`, `SimpleJobOperator`, and methods based on `long executionId` / `Properties`. Spring Batch 6 introduces significant API/lifecycle changes and additional recovery options: **do not copy `recover(...)` APIs or newer signatures into a 5.2 project**. The scheduler, REST, and launcher snippets are illustrative configuration fragments that must be integrated with your Spring Boot, database, job registry, security, and transaction manager setup. Do not assume a single `JobOperator` call equates to cluster-wide worker orchestration outside Spring Batch.
 
-**Ghi nhớ:** `JobOperator` cung cấp API **điều khiển runtime** của Spring Batch, nhưng tính đúng đắn phụ thuộc vào **JobInstance identity, JobExecution status, checkpoint, transaction, job registry và idempotency**. `stop()` là yêu cầu dừng **có tính hợp tác**, `restart()` tạo execution mới cho **cùng instance**, `startNextInstance()` tạo **instance mới**, còn `abandon()` là quyết định từ bỏ có hậu quả. Trong hệ nhiều scheduler/worker, hãy kết hợp điều phối truy cập, audit, quan sát, phục hồi có chứng cứ và đối soát dữ liệu sau từng thao tác.
+**Key Takeaway:** `JobOperator` provides the **runtime control** API for Spring Batch, but correctness depends on **JobInstance identity, JobExecution status, checkpoints, transactions, job registry, and idempotency**. `stop()` is a **cooperative** stop request, `restart()` creates a new execution for **the same instance**, `startNextInstance()` creates a **new instance**, and `abandon()` is a consequential abandonment decision. In multi-scheduler/multi-worker systems, combine access coordination, auditing, observability, evidence-based recovery, and post-action data reconciliation.

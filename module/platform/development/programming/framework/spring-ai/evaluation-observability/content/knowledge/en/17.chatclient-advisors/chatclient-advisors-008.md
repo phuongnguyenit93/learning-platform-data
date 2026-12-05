@@ -1,89 +1,89 @@
-# Tránh cộng trùng thời gian hoặc số lần gọi giữa các lớp
+# Avoiding Double Counting of Time or Call Counts Across Layers
 
-## 1. Vì sao dashboard AI thường hiển thị những con số tưởng như mâu thuẫn?
+## 1. Why do AI dashboards often display seemingly contradictory numbers?
 
-Một yêu cầu của người dùng đi qua nhiều lớp:
+A single user request passes through multiple layers:
 
-1. HTTP controller nhận request.
-2. Service gọi ChatClient.
-3. ChatClient chạy advisor chain.
-4. Advisor có thể gọi RAG, memory hoặc các advisor khác.
-5. ChatModel gửi request tới nhà cung cấp model.
-6. Model yêu cầu tools, ứng dụng thực thi tools rồi gọi model thêm lần nữa.
-7. Kết quả được trả về service và HTTP response.
+1. An HTTP controller receives the request.
+2. A service calls `ChatClient`.
+3. `ChatClient` executes the advisor chain.
+4. Advisors may invoke RAG, memory, or inner advisors.
+5. `ChatModel` sends a request to the model provider.
+6. The model requests tools, the app executes them, and then calls the model again.
+7. The result returns to the service and HTTP response.
 
-Mỗi lớp có thể tạo observation, span hoặc timer riêng. Một ChatClient call có thể mất 3 giây; một advisor span cũng có thể gần 3 giây; model spans cộng lại 1,8 giây; tool spans cộng lại 0,7 giây. Nếu cộng tất cả các con số này, dashboard sẽ báo hơn 8 giây cho một request vốn chỉ mất 3 giây.
+Each layer can emit its own observation, span, or timer. One `ChatClient` call may take 3 seconds; an advisor span may also be nearly 3 seconds; model spans may add up to 1.8 seconds; tool spans may add up to 0.7 seconds. Summing all of these figures causes the dashboard to report over 8 seconds for a request that actually took only 3 seconds.
 
-Đó không nhất thiết là lỗi instrumentation. Các lớp đang đo **những ranh giới khác nhau**, và nhiều phép đo bao gồm thời gian của lớp bên trong.
+This is not necessarily an instrumentation bug. The layers are measuring **different boundaries**, and many measurements include the durations of inner layers.
 
-Tương tự, một user turn có thể tạo một ChatClient invocation, ba model operations, hai tool executions và nhiều advisor invocations. Cộng các count đó thành “tổng số AI calls” sẽ trộn những đơn vị không cùng nghĩa.
+Similarly, one user turn can generate one `ChatClient` invocation, three model operations, two tool executions, and many advisor invocations. Summing those counts into "total AI calls" mixes incompatible units.
 
-Bài này thuộc chương **ChatClient và advisor** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module học cách đánh giá ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân regression qua các phiên bản prompt, model và pipeline.
+This lesson belongs to the **ChatClient and Advisors** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module teaches how to evaluate Spring AI applications using datasets, relevance, fact checking, and RAG/tool calling tests, while measuring metrics, traces, cost, and latency to pinpoint root causes of regressions across prompt, model, and pipeline versions.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao thời gian ChatClient, advisor, model và tool có thể lồng nhau.
-- Phân biệt inclusive duration, self time và wall-clock duration.
-- Đếm đúng ChatClient invocations, model operations, tool executions và advisor invocations.
-- Đọc các series seconds_sum và seconds_count mà không cộng trùng.
-- Tính mean, rate và percentile theo đúng tầng.
-- Tránh double count token usage và tránh gắn nhầm metric với span.
-- Thiết kế dashboard, trace review và evaluation budget theo cùng một đơn vị đo.
+- Explain why `ChatClient`, advisor, model, and tool durations can nest inside one another.
+- Distinguish inclusive duration, self time, and wall-clock duration.
+- Accurately count `ChatClient` invocations, model operations, tool executions, and advisor invocations.
+- Read `seconds_sum` and `seconds_count` series without double counting.
+- Compute means, rates, and percentiles at the right layer.
+- Avoid double counting token usage and misattributing metrics to spans.
+- Design dashboards, trace reviews, and evaluation budgets using consistent units of measurement.
 
-## 2. Bắt đầu bằng việc xác định đơn vị đo
+## 2. Start by defining the unit of measurement
 
-Trước khi viết PromQL hoặc tạo dashboard, hãy định nghĩa mỗi chỉ số đang đếm điều gì.
+Before writing PromQL or building dashboards, define what each metric counts.
 
-| Đơn vị | Một đơn vị được ghi nhận khi nào? | Câu hỏi nó trả lời |
+| Unit | When is one unit recorded? | Question it answers |
 |---|---|---|
-| HTTP request | Một request vào endpoint | Người dùng/API gọi ứng dụng bao nhiêu lần? |
-| User turn | Một lượt hội thoại logic | Có bao nhiêu lượt người dùng yêu cầu trợ lý? |
-| ChatClient invocation | Một lần gọi call() hoặc stream() | ChatClient xử lý bao nhiêu lần? |
-| Advisor invocation | Một lần advisor thực sự chạy | Advisor được thực thi bao nhiêu lần? |
-| Model operation | Một lần gọi ChatModel.call() hoặc stream() | Model được gọi bao nhiêu lần? |
-| Model round | Một iteration của tool/recursive loop | Vòng điều phối gọi model bao nhiêu lần? |
-| Tool execution | Một lần ứng dụng thực thi một tool | Công cụ thực sự chạy bao nhiêu lần? |
-| Vector operation | Một thao tác add/query/delete/upsert | Vector store được truy cập bao nhiêu lần? |
+| HTTP request | One request enters an endpoint | How many times did users/APIs call the app? |
+| User turn | One logical conversation turn | How many turns did users ask the assistant? |
+| `ChatClient` invocation | One `call()` or `stream()` invocation | How many times did `ChatClient` execute? |
+| Advisor invocation | One actual advisor execution | How many times did the advisor run? |
+| Model operation | One `ChatModel.call()` or `stream()` call | How many times was the model called? |
+| Model round | One iteration of a tool/recursive loop | How many model turns did orchestration run? |
+| Tool execution | One application execution of a tool | How many times did tools actually run? |
+| Vector operation | One add/query/delete/upsert call | How many times was the vector store accessed? |
 
-Các đơn vị có quan hệ một-nhiều. Ví dụ:
+These units have one-to-many relationships. For example:
 
 ~~~text
 1 HTTP request
   1 user turn
     1 ChatClient invocation
-      3 advisor invocations của cùng một advisor do recursive loop
+      3 advisor invocations of the same advisor due to a recursive loop
       3 ChatModel operations
       2 tool executions
       1 vector query
 ~~~
 
-Không có phép cộng hợp lệ kiểu:
+There is no valid addition such as:
 
 ~~~text
-1 ChatClient + 3 model + 2 tools + 3 advisors = 9 AI calls
+1 ChatClient + 3 models + 2 tools + 3 advisors = 9 AI calls
 ~~~
 
-Con số 9 không đại diện cho user turns, ChatClient invocations, model operations hay tool executions. Nếu cần một chỉ số “tổng operations”, phải định nghĩa rõ loại operation nào được tính và vì sao chúng có thể cộng được.
+The number 9 represents neither user turns, `ChatClient` invocations, model operations, nor tool executions. If you ever need a "total operations" metric, explicitly define which operation kinds are included and why summing them makes sense.
 
-## 3. Spring AI đo thời gian ở những ranh giới nào?
+## 3. At which boundaries does Spring AI measure time?
 
-Spring AI sử dụng Micrometer Observation cho các thành phần chính. Những observation thường gặp:
+Spring AI uses Micrometer Observation for its core components. Common observations:
 
-| Observation | Ranh giới đo | Ý nghĩa duration |
+| Observation | Measurement boundary | Meaning of duration |
 |---|---|---|
-| spring.ai.chat.client | ChatClient call() / stream() | Thời gian thực hiện toàn invocation |
-| spring.ai.advisor | Một lần thực thi advisor | Thời gian advisor, gồm cả advisor bên trong mà nó gọi |
-| gen_ai.client.operation | ChatModel call() / stream() | Thời gian model operation hoàn tất |
-| spring.ai.tool | Tool execution | Thời gian thực thi tool |
-| db.vector.client.operation | VectorStore operation | Thời gian thao tác vector store |
+| `spring.ai.chat.client` | `ChatClient` `call()` / `stream()` | Duration to complete the entire invocation |
+| `spring.ai.advisor` | One advisor execution | Advisor duration, including inner advisors it calls |
+| `gen_ai.client.operation` | `ChatModel` `call()` / `stream()` | Duration until the model operation completes |
+| `spring.ai.tool` | Tool execution | Duration of tool execution |
+| `db.vector.client.operation` | `VectorStore` operation | Duration of the vector store operation |
 
-Điểm quan trọng là observation của advisor được định nghĩa là đo thời gian trong advisor **bao gồm thời gian của các advisor bên trong**. ChatClient observation đo toàn invocation. Model và tool observations đo các operation chuyên biệt hơn.
+Crucially, an advisor observation is defined to measure advisor time **including the time of inner advisors**. The `ChatClient` observation measures the full invocation. Model and tool observations measure more specific operations.
 
-Vì vậy, các timer này không phải những đoạn thời gian độc lập để cộng lại. Tài liệu Spring AI xác nhận ChatClient đo toàn invocation, còn advisor đo cả thời gian của các advisor bên trong.
+Therefore, these timers are not independent segments to sum together. Spring AI documentation confirms `ChatClient` measures the full invocation, while advisors include the duration of inner advisors.
 
-## 4. Inclusive duration: thời gian lớp ngoài bao gồm lớp trong
+## 4. Inclusive duration: outer layer time includes inner layers
 
-Giả sử chuỗi xử lý có cấu trúc:
+Suppose a processing chain has this structure:
 
 ~~~mermaid
 flowchart TD
@@ -96,46 +96,46 @@ flowchart TD
     C --> H["ChatModel operation #3<br/>0.5 s"]
 ~~~
 
-Các duration trong sơ đồ là ví dụ minh họa. ChatClient span đo thời gian của cả invocation. Session advisor bao gồm thời gian của các advisor và model phía trong. ToolCallingAdvisor có thể bao gồm vòng model/tool mà nó điều phối.
+Durations in the diagram are illustrative examples. The `ChatClient` span measures the entire invocation. The session advisor includes inner advisors and models. `ToolCallingAdvisor` can encompass the model/tool loop it orchestrates.
 
-Đây là **inclusive duration**:
+This is **inclusive duration**:
 
-- Parent span đo từ lúc operation ngoài bắt đầu đến lúc nó hoàn tất.
-- Child spans đo các operation cụ thể xảy ra bên trong.
-- Một khoảng thời gian có thể xuất hiện trong duration của nhiều lớp.
+- The parent span measures from when the outer operation starts until it finishes.
+- Child spans measure specific operations occurring inside.
+- A single time interval can appear inside the duration of multiple layers.
 
-Nếu ChatClient mất 3,2 giây và một advisor mất 3,1 giây, không có nghĩa ứng dụng đã tiêu thụ 6,3 giây. Phần lớn 3,1 giây của advisor đã nằm trong 3,2 giây của ChatClient.
+If `ChatClient` takes 3.2 seconds and an advisor takes 3.1 seconds, the application did not spend 6.3 seconds. Most of the advisor's 3.1 seconds already sits inside the 3.2 seconds of `ChatClient`.
 
-### 4.1. Ví dụ một request
+### 4.1. Example of a single request
 
-Một trace giả định:
+A hypothetical trace:
 
-| Span | Bắt đầu | Kết thúc | Duration |
+| Span | Start | End | Duration |
 |---|---:|---:|---:|
-| ChatClient | 0 ms | 3.200 ms | 3.200 ms |
-| Session advisor | 10 ms | 3.150 ms | 3.140 ms |
-| ToolCallingAdvisor | 500 ms | 3.100 ms | 2.600 ms |
-| Model operation 1 | 520 ms | 1.220 ms | 700 ms |
-| Tool execution 1 | 1.230 ms | 1.530 ms | 300 ms |
-| Model operation 2 | 1.550 ms | 2.150 ms | 600 ms |
-| Tool execution 2 | 2.160 ms | 2.560 ms | 400 ms |
-| Model operation 3 | 2.580 ms | 3.080 ms | 500 ms |
+| ChatClient | 0 ms | 3,200 ms | 3,200 ms |
+| Session advisor | 10 ms | 3,150 ms | 3,140 ms |
+| ToolCallingAdvisor | 500 ms | 3,100 ms | 2,600 ms |
+| Model operation 1 | 520 ms | 1,220 ms | 700 ms |
+| Tool execution 1 | 1,230 ms | 1,530 ms | 300 ms |
+| Model operation 2 | 1,550 ms | 2,150 ms | 600 ms |
+| Tool execution 2 | 2,160 ms | 2,560 ms | 400 ms |
+| Model operation 3 | 2,580 ms | 3,080 ms | 500 ms |
 
-Tổng model time là 1.800 ms. Tổng tool time là 700 ms. Hai tổng này là các phép đo operation riêng, hữu ích để phân tích nơi sử dụng thời gian.
+Total model time is 1,800 ms. Total tool time is 700 ms. Those two totals are distinct operation-level aggregations useful for analyzing where time goes.
 
-Nhưng nếu cộng:
+However, if you sum:
 
 ~~~text
-3.200 + 3.140 + 2.600 + 1.800 + 700 = 11.440 ms
+3,200 + 3,140 + 2,600 + 1,800 + 700 = 11,440 ms
 ~~~
 
-thì kết quả không phải latency của request. Cùng một khoảng thời gian đã được đo nhiều lần ở các tầng bao nhau.
+the result is not request latency. The same time intervals have been counted multiple times across nested layers.
 
-## 5. Không phải mọi child span đều chạy nối tiếp
+## 5. Not all child spans run sequentially
 
-Ngay cả khi chỉ xét các span con, cộng duration cũng có thể sai vì chúng có thể chạy song song.
+Even when looking solely at child spans, summing durations can still be wrong because children may run in parallel.
 
-Ví dụ hai tool được thực thi đồng thời:
+Example of two tools executing concurrently:
 
 ~~~text
 ChatClient invocation: 0 ------------------------- 2.0 s
@@ -146,37 +146,37 @@ Tool getShipment:                    0.8 -------- 1.9 s
 Final model operation:                         1.9 -- 2.0 s
 ~~~
 
-Tool lookupOrder mất 0,7 giây; getShipment mất 1,1 giây. Tổng duration của hai tool là 1,8 giây, nhưng khoảng chờ của batch chỉ khoảng 1,1 giây vì hai tools chạy chồng lấn.
+Tool `lookupOrder` took 0.7 seconds; `getShipment` took 1.1 seconds. The sum of both tool durations is 1.8 seconds, yet the batch wait interval is only about 1.1 seconds because the two tools overlapped.
 
-Có ba khái niệm cần tách:
+Distinguish three concepts:
 
-- **Wall-clock duration:** khoảng thời gian từ lúc operation bắt đầu tới lúc kết thúc.
-- **Inclusive duration:** thời gian của span, có thể bao gồm thời gian các spans con.
-- **Summed operation duration:** tổng duration của các operation riêng lẻ; có thể vượt wall-clock duration khi chúng song song hoặc lồng nhau.
+- **Wall-clock duration:** elapsed time from when an operation starts until it finishes.
+- **Inclusive duration:** span duration, which can encompass child span durations.
+- **Summed operation duration:** sum of individual operation durations; can exceed wall-clock duration when operations run in parallel or nest.
 
-Không dùng summed operation duration thay cho wall-clock latency.
+Never substitute summed operation duration for wall-clock latency.
 
-## 6. Self time: phần thời gian riêng của một span
+## 6. Self time: the time belonging solely to a span
 
-Nếu muốn biết một lớp tự tiêu tốn bao nhiêu thời gian ngoài các operation con, cần tính **self time**.
+To see how much time a layer spends outside its child operations, compute **self time**.
 
-Một cách khái niệm:
+Conceptually:
 
 \[
 SelfTime(parent) =
 Duration(parent) - UnionDuration(directChildren)
 \]
 
-Trong đó UnionDuration là độ dài hợp của các khoảng thời gian child spans sau khi:
+where `UnionDuration` is the length of the union of child span intervals after:
 
-1. Cắt các child intervals theo biên của parent.
-2. Sắp xếp các intervals theo thời điểm bắt đầu.
-3. Gộp những intervals chồng lấn.
-4. Tính tổng độ dài của các khoảng đã gộp.
+1. Clipping child intervals to the parent's bounds.
+2. Sorting intervals by start time.
+3. Merging overlapping intervals.
+4. Summing the lengths of the merged intervals.
 
-Không trừ tổng duration của tất cả descendants. Nếu hai child chạy song song, cộng durations của chúng sẽ trừ cùng một thời gian hai lần.
+Never subtract the sum of durations of all descendants. If two children run in parallel, summing their durations subtracts the overlapping time twice.
 
-Ví dụ:
+Example:
 
 ~~~text
 Parent: 0 ---------------- 1000 ms
@@ -191,112 +191,112 @@ Union(A, B)     = 700 ms  (100 -> 800)
 Self time       = 1000 - 700 = 300 ms
 ~~~
 
-Nếu lấy 1000 - 400 - 400, kết quả là 200 ms và sai 100 ms do khoảng 400–500 ms đã bị trừ hai lần.
+Computing `1000 - 400 - 400` yields 200 ms, off by 100 ms because the `400–500 ms` interval was subtracted twice.
 
-Self time chỉ đáng tin khi trace có đủ child spans và parent-child relationships chính xác. Nếu sampling, async context propagation hoặc exporter làm thiếu spans, phần thời gian còn lại có thể bị hiểu nhầm là self time.
+Self time is only trustworthy when traces contain complete child spans and accurate parent–child links. If sampling, async context propagation, or exporters drop spans, missing time can be mistaken for parent self time.
 
-## 7. Đọc Timer: count và sum thuộc về một loại operation
+## 7. Reading Timers: count and sum belong to one operation type
 
-Micrometer Timer đo cả duration và tần suất của một event. Tối thiểu timer cung cấp:
+A Micrometer `Timer` measures both duration and frequency of an event. At minimum, a timer provides:
 
-- count: số operation đã được ghi nhận.
-- totalTime: tổng duration của các operation đã ghi nhận.
-- Tùy backend còn có max, percentiles và histogram buckets.
+- `count`: number of recorded operations.
+- `totalTime`: total duration of recorded operations.
+- Depending on backend, also max, percentiles, and histogram buckets.
 
-Với Prometheus, Spring AI metrics reference dùng các series dạng:
+With Prometheus, the Spring AI metrics reference uses series shaped like:
 
-| Series | Ý nghĩa |
+| Series | Meaning |
 |---|---|
-| *_seconds_count | Số operation hoàn tất |
-| *_seconds_sum | Tổng duration của các operation hoàn tất |
-| *_seconds_max | Duration lớn nhất trong time window |
-| *_active_count | Số operation đang chạy tại thời điểm scrape |
+| `*_seconds_count` | Number of completed operations |
+| `*_seconds_sum` | Total duration of completed operations |
+| `*_seconds_max` | Maximum duration in the time window |
+| `*_active_count` | Number of operations currently running at scrape time |
 
-active_count là gauge cho số operation đang chạy; nó khác count của các operation đã hoàn tất. Không cộng active_count với seconds_count như thể chúng cùng một tập event.
+`active_count` is a gauge of in-flight operations; it differs from the count of completed operations. Never add `active_count` to `seconds_count` as if they belonged to the same event set.
 
-### 7.1. Một sum lớn không có nghĩa một request chậm
+### 7.1. A large sum does not mean one request was slow
 
-Giả sử trong năm phút:
+Suppose over five minutes:
 
-- 1.000 ChatClient invocations.
-- Tổng ChatClient time là 3.200 giây.
-- Mean ChatClient duration là 3,2 giây.
+- 1,000 `ChatClient` invocations.
+- Total `ChatClient` time is 3,200 seconds.
+- Mean `ChatClient` duration is 3.2 seconds.
 
-gen_ai_chat_client_operation_seconds_sum là tổng thời gian của 1.000 invocations trong cửa sổ thống kê, không phải duration của một invocation cụ thể.
+`gen_ai_chat_client_operation_seconds_sum` is the cumulative time across all 1,000 invocations in the window, not the duration of any single invocation.
 
-Lưu ý tên meter: observation của ChatClient có tên spring.ai.chat.client, nhưng Spring AI 2.1.0 xuất timer ChatClient với base metric gen_ai.chat.client.operation. Khi dùng Prometheus, tên được chuẩn hóa thành gen_ai_chat_client_operation_seconds_sum/count. Không suy tên series bằng cách chỉ thay dấu chấm trong observation name.
+Meter naming note: the `ChatClient` observation is named `spring.ai.chat.client`, yet Spring AI 2.1.0 exports the `ChatClient` timer under base metric `gen_ai.chat.client.operation`. In Prometheus, this normalizes to `gen_ai_chat_client_operation_seconds_sum/count`. Do not guess series names simply by replacing dots in the observation name.
 
-Tương tự, gen_ai_client_operation_seconds_sum là tổng duration của tất cả model operations được ghi trong cùng chuỗi metric.
+Similarly, `gen_ai_client_operation_seconds_sum` is the total duration of all model operations recorded in that metric series.
 
-Muốn tính mean duration:
+To compute mean duration:
 
 \[
 MeanDuration = \frac{\Delta Sum}{\Delta Count}
 \]
 
-Trong Prometheus, thường dùng rate(sum) chia rate(count) trên cùng cửa sổ.
+In Prometheus, typically divide `rate(sum)` by `rate(count)` over the same window.
 
-## 8. Count giữa các lớp không thể cộng với nhau
+## 8. Counts across layers cannot be added together
 
-Spring AI metrics có các đơn vị khác nhau:
+Spring AI metrics count distinct units:
 
-| Metric prefix | Count đếm | Không được hiểu là |
+| Metric prefix | What count measures | What NOT to mistake it for |
 |---|---|---|
-| gen_ai_chat_client_operation_seconds_count | ChatClient calls/streams hoàn tất | Số model calls |
-| spring_ai_advisor_seconds_count | Advisor executions | Số user turns |
-| gen_ai_client_operation_seconds_count | Model operations | Số ChatClient calls |
-| spring_ai_tool_seconds_count | Tool executions | Số model rounds |
-| db_vector_client_operation_seconds_count | VectorStore operations | Số RAG requests cấp user |
+| `gen_ai_chat_client_operation_seconds_count` | Completed `ChatClient` calls/streams | Number of model calls |
+| `spring_ai_advisor_seconds_count` | Advisor executions | Number of user turns |
+| `gen_ai_client_operation_seconds_count` | Model operations | Number of `ChatClient` calls |
+| `spring_ai_tool_seconds_count` | Tool executions | Number of model rounds |
+| `db_vector_client_operation_seconds_count` | `VectorStore` operations | Number of user-level RAG requests |
 
-Spring AI 2.1.0 stable metrics reference liệt kê rõ các series ChatClient, ChatModel và VectorStore. Advisor và tool observations được mô tả ở trang Observability; khi DefaultMeterObservationHandler chuyển các observation hoàn tất thành Timer, base meter thường theo tên observation là spring.ai.advisor và spring.ai.tool. Vì series cuối còn phụ thuộc Spring Boot, registry và meter filters, hãy xác nhận chúng tại /actuator/metrics trước khi dùng các query ở phần sau.
+The Spring AI 2.1.0 stable metrics reference explicitly lists the `ChatClient`, `ChatModel`, and `VectorStore` series. Advisor and tool observations are documented on the Observability page; when `DefaultMeterObservationHandler` converts completed observations into `Timer` meters, base meter names typically follow observation names `spring.ai.advisor` and `spring.ai.tool`. Because final series names also depend on Spring Boot, registries, and meter filters, verify them at `/actuator/metrics` before using the queries below.
 
-Một ChatClient invocation có thể gọi ba model operations, hai tool executions và nhiều advisor invocations. Vì thế các count có thể khác nhau mà vẫn đúng.
+One `ChatClient` invocation can trigger three model operations, two tool executions, and many advisor invocations. Thus, differing counts across layers are completely valid.
 
-Ví dụ 1.000 ChatClient invocations có thể tạo:
+For example, 1,000 `ChatClient` invocations can generate:
 
 | Metric | Count |
 |---|---:|
-| ChatClient invocations | 1.000 |
-| Advisor invocations | 4.200 |
-| Model operations | 1.850 |
-| Tool executions | 1.120 |
+| ChatClient invocations | 1,000 |
+| Advisor invocations | 4,200 |
+| Model operations | 1,850 |
+| Tool executions | 1,120 |
 | VectorStore operations | 760 |
 
-Không cộng thành 8.930 rồi gọi là “số request AI”. Hãy giữ từng count theo đơn vị của nó.
+Do not sum them to 8,930 and call it "number of AI requests". Keep each count in its own unit.
 
-### 8.1. Một ChatClient invocation có thể gọi model nhiều lần
+### 8.1. One ChatClient invocation can call the model multiple times
 
-Với ToolCallingAdvisor, một ChatClient call có thể bao gồm nhiều model operations. Một model response cũng có thể chứa nhiều tool calls. Do đó:
+With `ToolCallingAdvisor`, one `ChatClient` call can contain multiple model operations. One model response can also request multiple tool calls. Therefore:
 
-- ChatClient count đo số invocation.
-- Model operation count đo số lần ChatModel được gọi.
-- Tool count đo số lần tool được thực thi.
-- Advisor count đo số lần advisor được chạy.
+- `ChatClient` count measures invocations.
+- Model operation count measures how many times `ChatModel` was called.
+- Tool count measures how many times tools ran.
+- Advisor count measures how many times advisors ran.
 
-Nếu ứng dụng tự điều phối loop bằng nhiều ChatClient calls, một user turn có thể tạo nhiều ChatClient invocations. Hãy xác định loop được quản lý bởi framework hay tầng service trước khi đặt dashboard.
+If the application orchestrates loops itself via multiple `ChatClient` calls, one user turn can generate multiple `ChatClient` invocations. Clarify whether the loop is managed by the framework or the service layer before designing dashboards.
 
-## 9. Chọn một nguồn canonical cho mỗi câu hỏi vận hành
+## 9. Pick one canonical source for each operational question
 
-Không cần bỏ các metric ở lớp khác. Hãy chọn metric phù hợp với câu hỏi:
+You do not need to discard metrics from other layers. Pick the metric matching the question:
 
-| Câu hỏi | Nguồn nên dùng |
+| Question | Recommended source |
 |---|---|
-| Người dùng chờ bao lâu cho một ChatClient call? | spring.ai.chat.client |
-| Model provider mất bao lâu cho một lần gọi? | gen_ai.client.operation |
-| Một tool cụ thể mất bao lâu? | spring.ai.tool |
-| Advisor nào chiếm nhiều thời gian inclusive? | spring.ai.advisor |
-| VectorStore query mất bao lâu? | db.vector.client.operation |
-| Endpoint HTTP hoàn tất trong bao lâu? | HTTP server observation |
-| Một user turn tạo bao nhiêu model operations? | Model operation count chia ChatClient count, khi cùng scope |
-| Một ChatClient tạo bao nhiêu tool executions? | Tool execution count chia ChatClient count, khi cùng scope |
+| How long did users wait for a `ChatClient` call? | `spring.ai.chat.client` |
+| How long did the model provider take per call? | `gen_ai.client.operation` |
+| How long did a specific tool take? | `spring.ai.tool` |
+| Which advisor took the most inclusive time? | `spring.ai.advisor` |
+| How long did a `VectorStore` query take? | `db.vector.client.operation` |
+| How long did the HTTP endpoint take to complete? | HTTP server observation |
+| How many model operations per user turn? | Model operation count divided by `ChatClient` count, under the same scope |
+| How many tool executions per `ChatClient`? | Tool execution count divided by `ChatClient` count, under the same scope |
 
-Ví dụ: nếu SLA là thời gian người dùng chờ câu trả lời từ ChatClient, chọn ChatClient duration làm nguồn canonical. Dùng model/tool/advisor durations để phân tích nguyên nhân khi SLA xấu đi.
+For example: if the SLA covers how long users wait for a `ChatClient` answer, use `ChatClient` duration as the canonical source. Use model/tool/advisor durations to diagnose root causes when the SLA degrades.
 
-Không thay SLA ChatClient bằng model duration. Model duration không bao gồm toàn bộ advisor, tools, memory, vector retrieval và overhead khác.
+Never replace a `ChatClient` SLA with model duration. Model duration excludes advisors, tools, memory, vector retrieval, and other overhead.
 
-## 10. Tính mean latency đúng theo từng tầng
+## 10. Computing mean latency properly at each layer
 
-Metrics reference của Spring AI cung cấp các series Prometheus. Mean duration của ChatModel calls có thể tính:
+Spring AI's metrics reference provides Prometheus series. Mean duration of `ChatModel` calls can be computed as:
 
 ~~~promql
 sum by (gen_ai_system) (
@@ -308,7 +308,7 @@ sum by (gen_ai_system) (
 )
 ~~~
 
-Mean ChatClient duration:
+Mean `ChatClient` duration:
 
 ~~~promql
 sum(rate(gen_ai_chat_client_operation_seconds_sum[5m]))
@@ -316,7 +316,7 @@ sum(rate(gen_ai_chat_client_operation_seconds_sum[5m]))
 sum(rate(gen_ai_chat_client_operation_seconds_count[5m]))
 ~~~
 
-Mean tool duration theo tool:
+Mean tool duration by tool:
 
 ~~~promql
 sum by (spring_ai_tool_definition_name) (
@@ -328,15 +328,15 @@ sum by (spring_ai_tool_definition_name) (
 )
 ~~~
 
-Các truy vấn này tính mean trên các operation của **chính metric đó**. Không cộng ChatClient sum với model sum hoặc tool sum rồi chia cho một count chung.
+These queries compute the mean over operations of **that specific metric**. Never add `ChatClient` sum, model sum, and tool sum together and divide by a shared count.
 
-Nếu metric backend hoặc phiên bản Spring Boot xuất tên series khác, hãy kiểm tra /actuator/prometheus hoặc registry thực tế trước khi dùng query.
+If your metrics backend or Spring Boot version exports different series names, check `/actuator/prometheus` or your actual registry before deploying queries.
 
-## 11. Tính tỷ lệ operations trên mỗi ChatClient invocation
+## 11. Computing operations-per-ChatClient-invocation ratios
 
-Các tỷ lệ sau hữu ích để phát hiện loop tăng bất thường:
+The following ratios help detect abnormal loop growth:
 
-### 11.1. Model operations trung bình trên một ChatClient invocation
+### 11.1. Mean model operations per ChatClient invocation
 
 ~~~promql
 sum(rate(gen_ai_client_operation_seconds_count{gen_ai_operation_name="chat"}[5m]))
@@ -344,7 +344,7 @@ sum(rate(gen_ai_client_operation_seconds_count{gen_ai_operation_name="chat"}[5m]
 sum(rate(gen_ai_chat_client_operation_seconds_count[5m]))
 ~~~
 
-### 11.2. Tool executions trung bình trên một ChatClient invocation
+### 11.2. Mean tool executions per ChatClient invocation
 
 ~~~promql
 sum(rate(spring_ai_tool_seconds_count[5m]))
@@ -352,7 +352,7 @@ sum(rate(spring_ai_tool_seconds_count[5m]))
 sum(rate(gen_ai_chat_client_operation_seconds_count[5m]))
 ~~~
 
-### 11.3. Advisor invocations trên một ChatClient invocation
+### 11.3. Advisor invocations per ChatClient invocation
 
 ~~~promql
 sum(rate(spring_ai_advisor_seconds_count[5m]))
@@ -360,26 +360,26 @@ sum(rate(spring_ai_advisor_seconds_count[5m]))
 sum(rate(gen_ai_chat_client_operation_seconds_count[5m]))
 ~~~
 
-Các tỷ lệ này chỉ có ý nghĩa nếu numerator và denominator cùng môi trường, cùng khoảng thời gian, cùng phạm vi traffic và cùng instrumentation. Nếu một số ChatModel được gọi trực tiếp ngoài ChatClient, model count sẽ không còn là tập con hoàn toàn của ChatClient count.
+These ratios are only meaningful when numerator and denominator share the exact same environment, time window, traffic scope, and instrumentation. If some `ChatModel` calls occur directly outside `ChatClient`, model counts are no longer a strict subset of `ChatClient` counts.
 
-Đây là **tỷ lệ trung bình**, không phải số operations của từng request. Để tìm request có 8 model calls trong khi phần lớn chỉ có 1–2, cần trace hoặc per-invocation event record.
+These are **average ratios**, not per-request operation counts. To spot the single request that made 8 model calls while most made 1–2, you need traces or per-invocation event records.
 
-## 12. P95 và histogram: không trừ percentile giữa các lớp
+## 12. P95 and histograms: never subtract percentiles across layers
 
-Giả sử:
+Suppose:
 
-- P95 ChatClient latency = 3,5 giây.
-- P95 ChatModel operation latency = 1,2 giây.
+- P95 `ChatClient` latency = 3.5 seconds.
+- P95 `ChatModel` operation latency = 1.2 seconds.
 
-Không được suy ra P95 advisor/tool overhead bằng:
+Never deduce P95 advisor/tool overhead via:
 
 ~~~text
 3.5 - 1.2 = 2.3 seconds
 ~~~
 
-P95 ChatClient và P95 model operation có thể đến từ các requests khác nhau. Một ChatClient có nhiều model operations, và P95 của tập operation không tương ứng P95 của model operation nằm trong request P95.
+`ChatClient` P95 and model-operation P95 can come from different requests. One `ChatClient` call can span multiple model operations, and the P95 across all model operations does not match the model time inside the P95 request.
 
-Muốn đo P95 cho model operations, bật histogram cho timer tương ứng:
+To measure P95 for model operations, enable histograms on the corresponding timer:
 
 ~~~yaml
 management:
@@ -390,7 +390,7 @@ management:
         gen_ai.chat.client.operation: true
 ~~~
 
-Ví dụ PromQL:
+PromQL example:
 
 ~~~promql
 histogram_quantile(
@@ -401,7 +401,7 @@ histogram_quantile(
 )
 ~~~
 
-Để đo P95 ChatClient, bật histogram cho meter ID gen_ai.chat.client.operation như trong cấu hình trên. Query tương ứng:
+To measure `ChatClient` P95, enable histograms on meter ID `gen_ai.chat.client.operation` as shown above. Corresponding query:
 
 ~~~promql
 histogram_quantile(
@@ -412,41 +412,41 @@ histogram_quantile(
 )
 ~~~
 
-Hai percentile phải được hiển thị thành hai biểu đồ riêng.
+Display the two percentiles as separate panels.
 
-Spring Boot không xuất histogram buckets mặc định cho mọi timer; cần bật cấu hình phù hợp và xác nhận series _bucket đã xuất hiện.
+Spring Boot does not emit histogram buckets by default for every timer; enable the appropriate config and verify `_bucket` series appear.
 
-## 13. Token usage cũng có thể bị cộng trùng
+## 13. Token usage can also be double counted
 
-Spring AI ghi token usage theo model call. Khi tool loop có nhiều model operations, mỗi lần model có thể tiêu thụ input/output tokens riêng.
+Spring AI records token usage per model call. When a tool loop runs multiple model operations, each model round consumes its own input/output tokens.
 
-Metric gen_ai.client.token.usage có token type:
+The `gen_ai.client.token.usage` metric has token types:
 
-- input: prompt tokens.
-- output: completion tokens.
-- total: tổng input và output.
+- `input`: prompt tokens.
+- `output`: completion tokens.
+- `total`: sum of input and output.
 
-Khi tổng hợp, hãy chọn **input + output** hoặc **total**. Không cộng cả ba loại vì total đã bao gồm hai loại còn lại.
+When aggregating, pick **`input + output`** or **`total`**. Never sum all three because `total` already includes the other two.
 
-Ví dụ:
+Example:
 
 | Token type | Count |
 |---|---:|
-| input | 12.000 |
-| output | 2.000 |
-| total | 14.000 |
+| input | 12,000 |
+| output | 2,000 |
+| total | 14,000 |
 
-Tổng usage là 14.000 tokens, không phải 28.000.
+Total usage is 14,000 tokens, not 28,000.
 
-Nếu ChatResponse cuối của tool loop đã tích lũy usage từ nhiều model rounds, không cộng giá trị cumulative đó lần nữa với từng operation-level usage. Chọn một nguồn dữ liệu nhất quán cho báo cáo chi phí.
+If the final `ChatResponse` of a tool loop already accumulated usage across multiple model rounds, never add that cumulative figure together with per-operation usage again. Pick one consistent data source for cost reporting.
 
-Một provider không báo token usage cho một operation có thể không tăng counter. Khi so sánh provider, ghi nhận missing usage thay vì coi missing là zero-cost.
+A provider that omits token usage on an operation may not increment the counter. When comparing providers, flag missing usage rather than treating missing data as zero cost.
 
-## 14. Tránh đo cùng một đoạn code hai lần bằng custom Timer
+## 14. Avoid measuring the same code twice with a custom Timer
 
-Spring AI đã instrument ChatClient, advisor, model và tool. Nếu ứng dụng tự bọc cùng một đoạn bằng Timer hoặc @Timed, nó tạo thêm một metric ở ranh giới khác.
+Spring AI already instruments `ChatClient`, advisors, models, and tools. Wrapping the exact same block in a custom `Timer` or `@Timed` creates another metric at a slightly different boundary.
 
-Ví dụ:
+Example:
 
 ~~~java
 Timer.Sample sample = Timer.start(meterRegistry);
@@ -465,31 +465,31 @@ finally {
 }
 ~~~
 
-Metric app.ai.chatclient.wrapper đo thời gian wrapper service bao quanh ChatClient. Nó có thể hữu ích nếu muốn đo thời gian service wrapper, nhưng gần như bao gồm toàn bộ ChatClient invocation.
+Metric `app.ai.chatclient.wrapper` measures the service wrapper around `ChatClient`. That can be useful for measuring wrapper overhead, yet it wraps almost the entire `ChatClient` invocation.
 
-Nếu dashboard cộng:
+If a dashboard sums:
 
-- app.ai.chatclient.wrapper
-- spring.ai.chat.client
-- spring.ai.advisor
-- gen_ai.client.operation
+- `app.ai.chatclient.wrapper`
+- `spring.ai.chat.client`
+- `spring.ai.advisor`
+- `gen_ai.client.operation`
 
-thì cùng một đoạn xử lý được tính nhiều lần.
+then the same execution is counted four times.
 
-### 14.1. Khi nào custom Timer vẫn có ích?
+### 14.1. When is a custom Timer still useful?
 
-Custom Timer hữu ích khi nó đo một boundary khác có ý nghĩa rõ ràng, ví dụ:
+A custom `Timer` adds value when measuring a distinct, meaningful boundary, such as:
 
-- Toàn bộ HTTP endpoint từ lúc nhận request đến lúc serialize response.
-- Pipeline orchestration gồm retrieval, ChatClient, post-processing và validation.
-- Một bước business operation trước/sau ChatClient.
-- Thời gian chờ human approval hoặc external queue.
+- The full HTTP endpoint from request receipt to response serialization.
+- Orchestration spanning retrieval, `ChatClient`, post-processing, and validation.
+- A business operation running before/after `ChatClient`.
+- Wait time for human approval or an external queue.
 
-Đặt tên phản ánh đúng boundary. Ghi rõ metric là inclusive nếu nó bao gồm các operation con. Không đặt tên model.duration cho một Timer đang bọc toàn service.
+Name metrics to reflect their exact boundary. Document the metric as inclusive if it wraps child operations. Never name a service-wrapping `Timer` `model.duration`.
 
-## 15. HTTP request, ChatClient và model operation là ba lớp khác nhau
+## 15. HTTP request, ChatClient, and model operation are three distinct layers
 
-Một HTTP request có thể làm nhiều việc trước và sau ChatClient:
+One HTTP request can perform substantial work before and after `ChatClient`:
 
 ~~~text
 HTTP server request
@@ -504,32 +504,32 @@ HTTP server request
 HTTP response
 ~~~
 
-Vì vậy:
+Therefore:
 
-- HTTP server duration thường bao gồm ChatClient và các bước ngoài ChatClient.
-- ChatClient duration bao gồm advisor chain và các operation bên trong invocation.
-- Model duration chỉ đo các ChatModel operations.
-- Tool duration chỉ đo tool executions.
+- HTTP server duration typically includes `ChatClient` plus non-`ChatClient` steps.
+- `ChatClient` duration includes the advisor chain and operations inside the invocation.
+- Model duration measures only `ChatModel` operations.
+- Tool duration measures only tool executions.
 
-Nếu HTTP P95 tăng nhưng ChatClient P95 ổn định, nguyên nhân có thể nằm ngoài ChatClient: authentication, queue, validation, serialization hoặc middleware.
+If HTTP P95 rises while `ChatClient` P95 stays flat, the cause likely sits outside `ChatClient`: authentication, queueing, validation, serialization, or middleware.
 
-Nếu ChatClient P95 tăng trong khi model P95 ổn định, hãy điều tra advisor, tools, retrieval, memory và application overhead.
+If `ChatClient` P95 rises while model P95 stays flat, investigate advisors, tools, retrieval, memory, and application overhead.
 
-Nếu model P95 tăng, hãy xem provider, model, token count, throttling, network và retry behavior.
+If model P95 rises, inspect the provider, model, token counts, throttling, network, and retry behavior.
 
-## 16. Trace spans: dùng khoảng thời gian và quan hệ cha-con
+## 16. Trace spans: use intervals and parent–child relationships
 
-Một trace biểu diễn đường đi của một logical operation qua các lớp. Mỗi span có:
+A trace represents the path of a logical operation across layers. Each span has:
 
-- TraceId: định danh trace.
-- SpanId: định danh span.
-- ParentSpanId: span cha trực tiếp.
-- Start timestamp và end timestamp.
-- Attributes, events và status.
+- `TraceId`: trace identifier.
+- `SpanId`: span identifier.
+- `ParentSpanId`: immediate parent span.
+- Start timestamp and end timestamp.
+- Attributes, events, and status.
 
-Các spans cùng trace có thể lồng nhau hoặc chồng lấn. Quan hệ parent-child biểu diễn quan hệ nhân quả, không có nghĩa duration của chúng là những đoạn thời gian tách rời.
+Spans in the same trace can nest or overlap. Parent–child relationships express causality, not disjoint time intervals.
 
-Ví dụ:
+Example:
 
 ~~~text
 Trace T1
@@ -544,35 +544,35 @@ Trace T1
    └─ Post-processing advisor (3150–3180 ms)
 ~~~
 
-Khi đọc trace:
+When reading a trace:
 
-1. Chọn root span hoặc ChatClient span làm mốc wall-clock cho đúng câu hỏi.
-2. Xem các child spans để xác định operation cụ thể.
-3. Dùng timeline để phát hiện overlap và khoảng chờ.
-4. Xem span cha nào bao gồm span con nào.
-5. Tìm gaps giữa các spans để phát hiện overhead chưa được instrument.
-6. Không cộng durations của mọi spans trong trace.
+1. Pick the root span or `ChatClient` span as the wall-clock anchor for your question.
+2. Inspect child spans to identify concrete operations.
+3. Use the timeline to spot overlaps and wait intervals.
+4. Check which parent spans encompass which child spans.
+5. Look for gaps between spans to uncover uninstrumented overhead.
+6. Never sum durations across all spans in a trace.
 
-Nếu thiếu child span do sampling, exporter hoặc context propagation, trace có thể không hoàn chỉnh. Không mặc định phần duration không có child span chính là CPU time của parent.
+If child spans are missing due to sampling, exporters, or context propagation, the trace may be incomplete. Never assume parent time with no child span is parent CPU time.
 
-## 17. Không cộng HTTP client spans vào ChatModel duration
+## 17. Do not add HTTP client spans onto ChatModel duration
 
-Một số provider có instrumentation ở cả ChatModel layer và HTTP client layer. Ví dụ một request có thể có:
+Some providers have instrumentation at both the `ChatModel` layer and the HTTP client layer. For instance, one request may show:
 
 ~~~text
 gen_ai.client.operation
 └─ okhttp.requests
 ~~~
 
-Trong trường hợp này, HTTP span đo transport request bên trong model operation. Nếu cộng okhttp.requests duration với gen_ai.client.operation duration, request gửi tới provider bị tính hai lần.
+Here, the HTTP span measures transport inside the model operation. Adding `okhttp.requests` duration onto `gen_ai.client.operation` duration counts the provider request twice.
 
-HTTP spans hữu ích để phân tích network/transport. ChatModel span hữu ích để đo model operation ở lớp Spring AI. Chọn metric theo câu hỏi và đọc nesting của provider cụ thể.
+HTTP spans help analyze network/transport. `ChatModel` spans measure the Spring AI model-layer operation. Pick the metric fitting your question and understand provider-specific nesting.
 
-Spring AI 2.1.0 cũng ghi chú một ngoại lệ ở OpenAI streaming: HTTP span được ghi nhưng có thể không được parent dưới ChatModel span do async SDK chuyển execution sang ForkJoinPool.commonPool() và mất observation context ở ranh giới đó. Vì vậy, thiếu nesting không nhất thiết có nghĩa HTTP request không thuộc model operation.
+Spring AI 2.1.0 also notes an exception for OpenAI streaming: the HTTP span is recorded, yet may not appear nested under the `ChatModel` span because the async SDK shifts execution to `ForkJoinPool.commonPool()`, losing observation context across that boundary. Hence, missing nesting does not necessarily mean the HTTP request did not belong to the model operation.
 
-## 18. Advisor metrics có thể cộng trùng ngay cả khi không có model/tool span
+## 18. Advisor metrics can double count even without model/tool spans
 
-Một advisor chain có thể lồng nhau:
+An advisor chain can nest deeply:
 
 ~~~text
 ChatClient
@@ -582,147 +582,147 @@ ChatClient
          └─ ChatModel
 ~~~
 
-Nếu A, B và C đều có spring.ai.advisor observations:
+If A, B, and C all emit `spring.ai.advisor` observations:
 
-- A đo thời gian A + B + C + ChatModel.
-- B đo thời gian B + C + ChatModel.
-- C đo thời gian C + ChatModel.
+- A measures `A + B + C + ChatModel`.
+- B measures `B + C + ChatModel`.
+- C measures `C + ChatModel`.
 
-Tổng duration của A + B + C lớn hơn nhiều so với wall-clock. Đây là hành vi inclusive được thiết kế để cho biết từng advisor bao phủ bao nhiêu công việc phía sau.
+The sum of `A + B + C` far exceeds wall-clock time. This inclusive behavior is intentional, showing how much downstream work each advisor covers.
 
-Nếu muốn so sánh advisor nào tốn thời gian nhất, hãy nhớ timer advisor là inclusive. Advisor ngoài cùng thường có duration lớn vì bao gồm nhiều bước hơn. Không xếp hạng advisor bằng cách cộng tất cả duration của chúng.
+When comparing which advisor takes the most time, remember advisor timers are inclusive. The outermost advisor naturally has a large duration because it covers more downstream steps. Never rank advisors by summing all of their durations.
 
-Để đo self time của một advisor, cần trace đủ child spans và tính phần thời gian không bị child intervals bao phủ, hoặc instrument riêng phần code nội bộ cần đo.
+To measure an advisor's self time, you need traces with complete child spans to subtract uncovered intervals, or explicit instrumentation around the internal logic of interest.
 
-## 19. Một bộ dashboard nên chia thành các tầng
+## 19. A dashboard should be organized into layers
 
-Gợi ý tổ chức dashboard:
+Suggested dashboard layout:
 
-| Dashboard section | Metrics chính | Mục đích |
+| Dashboard section | Key metrics | Purpose |
 |---|---|---|
-| User experience | HTTP request latency, ChatClient latency, error rate | Người dùng đang chờ bao lâu? |
-| Model provider | Model operation count, mean/P95, token usage, errors | Model có chậm, đắt hoặc lỗi không? |
-| Tool execution | Tool count, mean/P95, error rate theo tool | Tool nào gây chậm hoặc lỗi? |
-| Advisor | Advisor invocation count và inclusive duration | Advisor nào chạy nhiều hoặc bao phủ nhiều công việc? |
-| Retrieval | VectorStore operation count, mean/P95 | Retrieval có tạo bottleneck không? |
-| Efficiency | Model operations/ChatClient, tools/ChatClient, tokens/turn | Một lượt đang cần bao nhiêu công việc? |
-| Evaluation quality | Relevance, factuality, tool correctness, pass rate | Tối ưu có làm chất lượng giảm không? |
+| User experience | HTTP request latency, `ChatClient` latency, error rate | How long are users waiting? |
+| Model provider | Model operation count, mean/P95, token usage, errors | Is the model slow, expensive, or failing? |
+| Tool execution | Tool count, mean/P95, error rate per tool | Which tool is slow or failing? |
+| Advisor | Advisor invocation count and inclusive duration | Which advisor runs often or wraps heavy work? |
+| Retrieval | `VectorStore` operation count, mean/P95 | Is retrieval causing a bottleneck? |
+| Efficiency | Model ops/`ChatClient`, tools/`ChatClient`, tokens/turn | How much work does one turn require? |
+| Evaluation quality | Relevance, factuality, tool correctness, pass rate | Did optimizations hurt answer quality? |
 
-Đặt các panel theo thứ tự từ trải nghiệm người dùng tới nguyên nhân kỹ thuật. Tránh tạo một panel “Total AI duration” bằng cách cộng các timer ở mọi tầng.
+Arrange panels in order from user experience down to technical root causes. Avoid building a "Total AI duration" panel by summing timers across all layers.
 
-## 20. Đối chiếu hiệu năng với chất lượng evaluation
+## 20. Comparing performance against evaluation quality
 
-Giả sử một phiên bản prompt mới tạo ra kết quả:
+Suppose a new prompt version yields:
 
-| Chỉ số | Version A | Version B |
+| Metric | Version A | Version B |
 |---|---:|---:|
-| Mean ChatClient latency | 2,4 s | 3,1 s |
-| Mean model operations / ChatClient | 1,5 | 2,2 |
-| Mean tool executions / ChatClient | 0,8 | 1,3 |
-| Input tokens / case | 2.100 | 3.400 |
+| Mean ChatClient latency | 2.4 s | 3.1 s |
+| Mean model operations / ChatClient | 1.5 | 2.2 |
+| Mean tool executions / ChatClient | 0.8 | 1.3 |
+| Input tokens / case | 2,100 | 3,400 |
 | Factuality pass rate | 91% | 96% |
 | Tool correctness pass rate | 95% | 97% |
 
-Các số chỉ minh họa. Version B có chất lượng tốt hơn nhưng latency, model operations, tool executions và tokens đều tăng.
+Illustrative numbers. Version B achieves higher quality, yet latency, model operations, tool executions, and tokens all increased.
 
-Không thể kết luận Version B tốt hơn hoặc kém hơn chỉ bằng một metric. Cần xem:
+You cannot conclude Version B is better or worse from a single metric. Examine:
 
-- Chất lượng có cải thiện đủ lớn so với chi phí không?
-- Model rounds tăng do tool loop, retry hay validation?
-- Tool executions tăng vì model gọi thêm công cụ cần thiết hay gọi dư thừa?
-- ChatClient latency tăng trong khi model latency ổn định hay cả hai cùng tăng?
-- Có request nào bị tail latency cao bất thường?
-- Cùng dataset, judge model, rubric và index có được giữ cố định không?
+- Is the quality improvement worth the added cost?
+- Did model rounds increase due to tool loops, retries, or validation?
+- Did tool executions rise because the model called needed tools or redundant ones?
+- Did `ChatClient` latency rise while model latency stayed flat, or did both increase?
+- Are specific requests hitting extreme tail latency?
+- Were the dataset, judge model, rubric, and index held constant?
 
-Mục tiêu là tìm trade-off giữa chất lượng, latency và cost trên cùng một đơn vị evaluation case.
+The goal is finding the right trade-off among quality, latency, and cost on the same evaluation-case unit.
 
-## 21. Checklist chống double counting
+## 21. Anti-double-counting checklist
 
-Trước khi phát hành dashboard hoặc báo cáo hiệu năng:
+Before publishing a dashboard or performance report:
 
-- [ ] Mỗi metric có định nghĩa đơn vị rõ ràng?
-- [ ] Đã phân biệt HTTP requests, user turns và ChatClient invocations?
-- [ ] Đã phân biệt ChatClient, advisor, model, tool và vector operations?
-- [ ] Đã xác định metric nào là inclusive duration?
-- [ ] Không cộng ChatClient duration với advisor/model/tool durations?
-- [ ] Không cộng advisor durations lồng nhau?
-- [ ] Không cộng duration của các spans song song để suy ra wall-clock?
-- [ ] Không dùng seconds_sum như duration của một request?
-- [ ] Mean được tính bằng delta/rate của sum chia delta/rate của count?
-- [ ] Count của các observation khác nhau không bị cộng thành một tổng giả?
-- [ ] P95 được tính riêng cho từng timer/histogram?
-- [ ] Không trừ P95 của ChatClient và P95 của ChatModel?
-- [ ] Token usage chỉ cộng input + output hoặc total, không cộng cả ba?
-- [ ] Không cộng HTTP transport span vào ChatModel span khi chúng lồng nhau?
-- [ ] Custom Timer hoặc @Timed có boundary khác và tên rõ ràng?
-- [ ] Trace sampling/context propagation đã được tính đến?
-- [ ] Dashboard có model/tool/advisor ratios trên cùng scope traffic?
-- [ ] Hiệu năng được so cùng dataset và đối chiếu với factuality/relevance?
+- [ ] Does every metric have a clearly defined unit?
+- [ ] Are HTTP requests, user turns, and `ChatClient` invocations distinguished?
+- [ ] Are `ChatClient`, advisor, model, tool, and vector operations distinguished?
+- [ ] Have inclusive-duration metrics been explicitly identified?
+- [ ] Have you avoided adding `ChatClient` duration to advisor/model/tool durations?
+- [ ] Have you avoided summing nested advisor durations?
+- [ ] Have you avoided summing parallel span durations to estimate wall-clock time?
+- [ ] Have you avoided treating `seconds_sum` as a single request's duration?
+- [ ] Is mean calculated as delta/rate of sum divided by delta/rate of count?
+- [ ] Have counts from different observations been kept separate instead of summed into a fake total?
+- [ ] Is P95 computed independently per timer/histogram?
+- [ ] Have you avoided subtracting `ChatClient` P95 and `ChatModel` P95?
+- [ ] Does token usage sum `input + output` or use `total`, never all three?
+- [ ] Have you avoided adding nested HTTP transport spans onto `ChatModel` spans?
+- [ ] Do custom `Timer` or `@Timed` metrics have distinct boundaries and clear names?
+- [ ] Have trace sampling and context propagation limits been accounted for?
+- [ ] Does the dashboard show model/tool/advisor ratios over the same traffic scope?
+- [ ] Is performance compared on the same dataset alongside factuality and relevance?
 
-## 22. Bài tập tự kiểm tra
+## 22. Self-check exercises
 
-### Bài 1 — ChatClient và advisor
+### Exercise 1 — ChatClient and advisor
 
-Một ChatClient invocation mất 2,8 giây. Advisor A mất 2,7 giây. Có nên báo tổng thời gian là 5,5 giây?
+A `ChatClient` invocation takes 2.8 seconds. Advisor A takes 2.7 seconds. Should you report total time as 5.5 seconds?
 
-**Đáp án:** Không. Advisor A là span lồng bên trong ChatClient và có thể bao gồm phần lớn thời gian ChatClient.
+**Answer:** No. Advisor A is a nested span inside `ChatClient` and likely accounts for most of the `ChatClient` duration.
 
-### Bài 2 — Nhiều model calls
+### Exercise 2 — Multiple model calls
 
-Một ChatClient invocation tạo ba model operations. Count nào phản ánh số lần model được gọi?
+One `ChatClient` invocation triggers three model operations. Which count reflects how many times the model was called?
 
-**Đáp án:** gen_ai.client.operation count. ChatClient count vẫn là một invocation.
+**Answer:** `gen_ai.client.operation` count. The `ChatClient` count remains one invocation.
 
-### Bài 3 — Hai tools song song
+### Exercise 3 — Two parallel tools
 
-Hai tool spans cùng chạy trong 500 ms và 700 ms, bắt đầu gần như cùng lúc. Batch wall-clock gần 700 ms hay 1.200 ms?
+Two tool spans run for 500 ms and 700 ms, starting at nearly the same time. Is batch wall-clock closer to 700 ms or 1,200 ms?
 
-**Đáp án:** Gần 700 ms nếu chúng thực sự chạy song song và không có overhead khác. Tổng operation duration là 1.200 ms.
+**Answer:** Closer to 700 ms if they truly run in parallel without extra overhead. Total cumulative operation duration is 1,200 ms.
 
-### Bài 4 — Timer sum
+### Exercise 4 — Timer sum
 
-gen_ai_client_operation_seconds_sum tăng 120 giây trong một phút. Có nghĩa một request mất 120 giây không?
+`gen_ai_client_operation_seconds_sum` increases by 120 seconds in one minute. Does this mean one request took 120 seconds?
 
-**Đáp án:** Không. Đây là tổng duration của tất cả model operations hoàn tất trong khoảng đo. Cần chia cho count hoặc dùng trace để xem từng request.
+**Answer:** No. That is the total duration across all model operations completed in that interval. Divide by count or inspect traces to see individual requests.
 
-### Bài 5 — P95 subtraction
+### Exercise 5 — P95 subtraction
 
-P95 ChatClient là 4 giây, P95 ChatModel là 1 giây. Có thể kết luận P95 advisor/tool overhead là 3 giây không?
+`ChatClient` P95 is 4 seconds; `ChatModel` P95 is 1 second. Can you conclude P95 advisor/tool overhead is 3 seconds?
 
-**Đáp án:** Không. Hai percentile có thể đến từ các requests/operations khác nhau. Cần phân tích per-trace intervals và critical path.
+**Answer:** No. The two percentiles can come from different requests/operations. Inspect per-trace intervals and the critical path.
 
-### Bài 6 — Advisor count
+### Exercise 6 — Advisor count
 
-Một advisor nằm sau ToolCallingAdvisor và được gọi ba lần trong một tool loop. Count advisor tăng bao nhiêu?
+An advisor sits after `ToolCallingAdvisor` and is called three times in a tool loop. By how much does the advisor count increment?
 
-**Đáp án:** Ba advisor invocations. Nó không có nghĩa ChatClient count hoặc user turn count tăng ba.
+**Answer:** Three advisor invocations. It does not mean `ChatClient` count or user turn count increased by three.
 
-### Bài 7 — Token total
+### Exercise 7 — Token total
 
-Provider báo input 8.000, output 1.000 và total 9.000. Nên cộng bao nhiêu tokens?
+The provider reports input 8,000, output 1,000, and total 9,000. How many tokens should you count?
 
-**Đáp án:** 9.000. Hoặc cộng input + output = 9.000. Không cộng cả ba thành 18.000.
+**Answer:** 9,000. Or sum `input + output = 9,000`. Never sum all three to 18,000.
 
-### Bài 8 — HTTP span lồng trong model span
+### Exercise 8 — HTTP span nested in model span
 
-Một okhttp.requests span dài 900 ms nằm trong gen_ai.client.operation span dài 1.100 ms. Tổng model/HTTP time có phải 2.000 ms?
+An `okhttp.requests` span of 900 ms sits inside a `gen_ai.client.operation` span of 1,100 ms. Is total model/HTTP time 2,000 ms?
 
-**Đáp án:** Không. HTTP span là một phần của model operation trong ví dụ này. Dùng HTTP span để phân tích transport, model span để đo operation ở lớp ChatModel.
+**Answer:** No. The HTTP span is part of the model operation in this example. Use HTTP spans to analyze transport, and model spans to measure the `ChatModel`-layer operation.
 
-### Bài 9 — Self time với overlap
+### Exercise 9 — Self time with overlap
 
-Parent dài 1.000 ms. Child A chạy từ 100 đến 500 ms; child B từ 400 đến 800 ms. Self time là bao nhiêu?
+Parent is 1,000 ms. Child A runs from 100 to 500 ms; Child B runs from 400 to 800 ms. What is the self time?
 
-**Đáp án:** Hợp các child intervals dài 700 ms, nên self time là 300 ms. Không lấy 1.000 - 400 - 400 vì khoảng 400–500 bị trừ hai lần.
+**Answer:** The union of child intervals has length 700 ms, so self time is 300 ms. Never compute `1,000 - 400 - 400`, which subtracts the `400–500` interval twice.
 
-## 23. Tài liệu tham khảo
+## 23. References
 
-1. [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): ranh giới ChatClient, Advisor, ChatModel và Tool observations; đặc biệt duration của advisor bao gồm inner advisors.
-2. [Spring AI 2.1.0 — Observability, More Metrics Reference](https://docs.spring.io/spring-ai/reference/observability/index.html): tên Prometheus stable cho ChatClient, ChatModel, VectorStore và token usage.
-3. [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): Timer đo latency và event frequency; total time, count, max, percentiles và histogram.
-4. [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): cách Observation handlers tạo Timer, spans và logs.
-5. [OpenTelemetry — Traces Data Model](https://opentelemetry.io/docs/specs/otel/trace/data-model/): span timing, parent-child relationships, causal relationships và trace structure.
-6. [Spring AI — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): recursive tool loop và advisor composition.
-7. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Observation-to-meter handler, per-meter histogram properties và endpoint kiểm tra meter.
+1. [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): boundaries of `ChatClient`, `Advisor`, `ChatModel`, and `Tool` observations; specifically that advisor duration includes inner advisors.
+2. [Spring AI 2.1.0 — Observability, More Metrics Reference](https://docs.spring.io/spring-ai/reference/observability/index.html): stable Prometheus names for `ChatClient`, `ChatModel`, `VectorStore`, and token usage.
+3. [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): `Timer` latency and event frequency measurement; total time, count, max, percentiles, and histograms.
+4. [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): how `Observation` handlers create `Timer` meters, spans, and logs.
+5. [OpenTelemetry — Traces Data Model](https://opentelemetry.io/docs/specs/otel/trace/data-model/): span timing, parent–child relationships, causal links, and trace structure.
+6. [Spring AI — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): recursive tool loop and advisor composition.
+7. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): observation-to-meter handlers, per-meter histogram properties, and meter inspection endpoints.
 
-*Các metric names và PromQL trong bài dựa trên tài liệu Spring AI 2.1.0/metrics reference. Tên series cuối cùng còn phụ thuộc registry và phiên bản. Trước khi dùng trong production, kiểm tra metric exposition thực tế, sampling, histogram configuration và các provider-specific observations.*
+*Metric names and PromQL in this lesson follow Spring AI 2.1.0 / metrics reference documentation. Final series names depend on your registry and version. Before deploying to production, verify actual metric exposition, sampling, histogram configuration, and provider-specific observations.*

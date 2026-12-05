@@ -1,14 +1,14 @@
-# API key hoặc cơ chế tùy chỉnh qua filter thật của ứng dụng
+# API Keys or Custom Mechanisms Through the Application's Real Filter
 
-Trong nhiều hệ thống, ứng dụng không chỉ nhận HTTP Basic, JWT hoặc phiên đăng nhập OAuth2/OIDC mà còn cần một cơ chế riêng: **API key của đối tác**, chữ ký HMAC trên request, mã xác thực nội bộ hoặc header do một gateway đáng tin cậy gửi tới. Spring Security cho phép tích hợp cơ chế đó bằng filter và authentication provider/manager tùy biến. Nhưng một test dùng `@WithMockUser` hay `.with(authentication(...))` rồi nhận `200 OK` **không chứng minh filter tự tạo đã đọc credential hoặc xác thực nó đúng cách**.
+In many systems, an application does not only accept HTTP Basic, JWT, or OAuth2/OIDC login sessions, but also needs a custom mechanism: **partner API keys**, HMAC request signatures, internal authentication tokens, or headers injected by a trusted gateway. Spring Security lets you integrate such mechanisms via custom filters and authentication providers/managers. However, a test using `@WithMockUser` or `.with(authentication(...))` that receives `200 OK` **does not prove your custom filter read the credential or validated it properly**.
 
-Bài học này thuộc chương **Cơ chế chuyên biệt** của module **SPRING_SECURITY_TESTING**. Mục tiêu là kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên Servlet và Reactive. Chúng ta sẽ triển khai một ví dụ API key đủ rõ để quan sát **filter thật của ứng dụng**, dùng `MockMvc` kiểm tra đường được phép, bị từ chối, lỗi credential và quyền truy cập; sau đó so sánh với HTTP integration test và `WebTestClient` của WebFlux.
+This lesson belongs to the **Specialized Mechanisms** chapter of the **SPRING_SECURITY_TESTING** module. The goal is to verify real-world authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive stacks. We will implement a clear API key example so we can observe **the application's real filter**, use `MockMvc` to test allowed paths, denied paths, credential failures, and access permissions, and then compare with HTTP integration tests and WebFlux's `WebTestClient`.
 
-Kết luận cần đạt được: **để khẳng định API key authentication hoạt động, phải gửi API key trên request thật đi qua filter**, không chỉ đưa `Authentication` hoặc principal đã được test tạo sẵn vào `SecurityContext`.
+The takeaway to achieve: **to confirm API key authentication works, you must send the API key on a real request passing through the filter**, rather than simply placing a test-created `Authentication` or principal into `SecurityContext`.
 
-## 1. API key authentication nằm ở đâu trong Spring Security?
+## 1. Where Does API Key Authentication Sit in Spring Security?
 
-Giả sử một đối tác gọi API xử lý đơn hàng:
+Suppose a partner calls an order-processing API:
 
 ```http
 GET /api/partner/orders HTTP/1.1
@@ -16,49 +16,49 @@ Host: api.example.test
 X-API-Key: <secret-api-key>
 ```
 
-Ứng dụng cần:
+The application must:
 
-1. Đọc header `X-API-Key`.
-2. Kiểm tra key còn hiệu lực, chưa bị thu hồi, thuộc client/tenant nào, được cấp những quyền gì.
-3. Tạo `Authentication` đã xác thực nếu key hợp lệ.
-4. Đưa `Authentication` vào `SecurityContext` **của request hiện tại**.
-5. Để `AuthorizationFilter` kiểm tra authority, chẳng hạn `SCOPE_orders.read`.
-6. Trả kết quả hoặc một phản hồi từ chối phù hợp; tuyệt đối không log nguyên API key.
+1. Read the `X-API-Key` header.
+2. Verify the key is active and unrevoked, determine which client/tenant it belongs to, and resolve its granted permissions.
+3. Build an authenticated `Authentication` if the key is valid.
+4. Store that `Authentication` in the `SecurityContext` **of the current request**.
+5. Let `AuthorizationFilter` check authorities, such as `SCOPE_orders.read`.
+6. Return the result or an appropriate rejection response; never log the raw API key.
 
 ```mermaid
 flowchart TD
-    A["Request với X-API-Key"] --> B["Spring Security FilterChainProxy"]
+    A["Request with X-API-Key"] --> B["Spring Security FilterChainProxy"]
     B --> C["ApiKeyAuthenticationFilter"]
-    C --> D{"API key có mặt?"}
-    D -->|"Không"| E["Chưa được xác thực"]
-    D -->|"Có"| F["ApiKeyVerifier"]
-    F --> G{"Key hợp lệ?"}
-    G -->|"Không"| H["AuthenticationEntryPoint: 401"]
-    G -->|"Có"| I["Tạo Authentication trong SecurityContext"]
+    C --> D{"API key present?"}
+    D -->|"No"| E["Unauthenticated"]
+    D -->|"Yes"| F["ApiKeyVerifier"]
+    F --> G{"Key valid?"}
+    G -->|"No"| H["AuthenticationEntryPoint: 401"]
+    G -->|"Yes"| I["Create Authentication in SecurityContext"]
     E --> J["AuthorizationFilter"]
     I --> J
-    J --> K{"Đã xác thực và có SCOPE_orders.read?"}
-    K -->|"Có"| L["PartnerOrdersController: 200"]
-    K -->|"Thiếu quyền"| M["AccessDeniedHandler: 403"]
+    J --> K{"Authenticated and has SCOPE_orders.read?"}
+    K -->|"Yes"| L["PartnerOrdersController: 200"]
+    K -->|"Missing authority"| M["AccessDeniedHandler: 403"]
     K -->|"Anonymous"| N["AuthenticationEntryPoint: 401"]
 ```
 
-Ở đây `X-API-Key` chỉ là giao thức minh họa do ứng dụng quyết định. Một số hệ thống dùng `Authorization: ApiKey <key>` hoặc chữ ký HMAC. Đừng tự cho rằng Spring Security có filter API key mặc định giống như `BearerTokenAuthenticationFilter` của OAuth2 Resource Server; cơ chế tùy biến phải được **đăng ký, cấu hình và kiểm thử** rõ ràng.
+Here `X-API-Key` is simply an illustrative protocol chosen by the application. Some systems use `Authorization: ApiKey <key>` or HMAC signatures. Never assume Spring Security ships a built-in API key filter analogous to OAuth2 Resource Server's `BearerTokenAuthenticationFilter`; custom mechanisms must be **explicitly registered, configured, and tested**.
 
-### Ba ranh giới kiểm thử cần phân biệt
+### Three Testing Boundaries to Distinguish
 
-| Cách viết test | Điều thực sự được kiểm tra | Điều chưa được kiểm tra |
+| How the test is written | What is actually tested | What remains untested |
 | --- | --- | --- |
-| `@WithMockUser(authorities = "SCOPE_orders.read")` | Authorization dựa trên user giả | Filter đọc API key, kiểm tra key |
-| `MockMvc` với `X-API-Key`, nạp filter thật và mock `ApiKeyVerifier` | Thứ tự filter, trích xuất header, gọi verifier, đặt authentication, `401/403/200` | Kiểm tra key bằng kho dữ liệu production |
-| `MockMvc` với filter và verifier thật + test repository | Kiểm tra credential và quyền trong ứng dụng | TCP/HTTP server thực, proxy/gateway |
-| `@SpringBootTest(RANDOM_PORT)` + HTTP client gửi API key | Filter được chạy trên server HTTP thật | Chỉ kiểm chứng dependency ngoài nếu chúng cũng được nối vào test |
+| `@WithMockUser(authorities = "SCOPE_orders.read")` | Authorization based on a mocked user | API key reading filter, key verification |
+| `MockMvc` with `X-API-Key`, loading real filter and mocking `ApiKeyVerifier` | Filter ordering, header extraction, calling verifier, setting authentication, `401/403/200` | Key verification against production data store |
+| `MockMvc` with real filter and verifier + test repository | Credential verification and authorization inside the app | Real TCP/HTTP server, proxy/gateway |
+| `@SpringBootTest(RANDOM_PORT)` + HTTP client sending API key | Filter runs on a real HTTP server | Only verifies external dependencies if they are also wired into the test |
 
-Không phải cứ dùng `@SpringBootTest` là toàn bộ cơ chế thật: nếu `ApiKeyVerifier` vẫn là Mockito mock thì test không chứng minh key được tìm trong database, hash được xác minh hoặc trạng thái thu hồi được cập nhật. Hãy ghi rõ ranh giới đang mock.
+Using `@SpringBootTest` does not automatically mean every piece is real: if `ApiKeyVerifier` is still a Mockito mock, the test does not prove keys are looked up in the database, hashes are verified, or revocation state is honored. Always state clearly which boundary is mocked.
 
-## 2. Những dependency và thành phần tối thiểu
+## 2. Minimal Dependencies and Components
 
-Ví dụ chính dùng **Spring Boot 3.x, Java 17+, Spring MVC, Spring Security 6.x, JUnit 5, Mockito và Spring Security Test**. Các đoạn Java lược bỏ `package` và `import`; khi đưa vào dự án cần import các class Servlet/Spring tương ứng.
+The main example uses **Spring Boot 3.x, Java 17+, Spring MVC, Spring Security 6.x, JUnit 5, Mockito, and Spring Security Test**. Java snippets omit `package` and `import` declarations for brevity; import the corresponding Servlet/Spring classes when placing them into a project.
 
 ```groovy
 dependencies {
@@ -70,7 +70,7 @@ dependencies {
 }
 ```
 
-Ta thiết kế thành phần tra cứu key qua interface để test có thể giữ **filter và security configuration thật**, đồng thời thay thế **nguồn xác minh key**:
+We design the key-lookup component behind an interface so tests keep the **real filter and security configuration** while swapping the **key verification source**:
 
 ```java
 record ApiKeyIdentity(
@@ -84,21 +84,21 @@ interface ApiKeyVerifier {
 }
 ```
 
-`ApiKeyIdentity` là đối tượng principal cho đối tác. Ví dụ khi key hợp lệ, một identity có thể chứa `clientId=partner-app`, `tenantId=tenant-a` và authority `SCOPE_orders.read`.
+`ApiKeyIdentity` serves as the partner principal. For instance, when a key is valid, an identity might carry `clientId=partner-app`, `tenantId=tenant-a`, and authority `SCOPE_orders.read`.
 
-Một verifier dùng trong production cần truy vấn dữ liệu key, kiểm tra hash/secret, expiry, trạng thái thu hồi, tenant và quyền theo chính sách. **Không dùng chuỗi hard-code trong production** chỉ vì ví dụ dưới đây dùng credential fixture.
+A production verifier should query key records, verify hashes/secrets, expiration, revocation state, tenant, and permissions per policy. **Never hardcode key strings in production** just because the examples below use credential fixtures.
 
-### 2.1. Tách authentication khỏi authorization
+### 2.1. Separating Authentication from Authorization
 
-Một key hợp lệ nhưng chỉ có quyền `SCOPE_inventory.read` phải được **xác thực** thành principal đúng rồi bị **từ chối 403** khi gọi `/api/partner/orders`. Không nên coi việc thiếu scope là “key sai” và tự trả `401`.
+A valid key that only holds `SCOPE_inventory.read` must be **authenticated** as the right principal and then **denied with 403** when calling `/api/partner/orders`. Do not treat a missing scope as a "bad key" and return `401`.
 
-- **Authentication:** raw key có hợp lệ để nhận dạng client không?
-- **Authorization:** client đã xác thực có được đọc danh sách đơn hàng của tenant đó không?
-- **Resource scoping:** sau khi vượt qua authorization, service chỉ được truy cập dữ liệu thuộc tenant trong identity. Authority đúng **không** cho phép bỏ qua kiểm tra tenant.
+- **Authentication:** is the raw key valid to identify a client?
+- **Authorization:** is the authenticated client permitted to read orders for that tenant?
+- **Resource scoping:** after passing authorization, the service may access only data belonging to the identity's tenant. Holding the right authority **does not** allow skipping tenant checks.
 
-## 3. Viết OncePerRequestFilter thật để đọc X-API-Key
+## 3. Writing a Real `OncePerRequestFilter` to Read `X-API-Key`
 
-`OncePerRequestFilter` là base class của Servlet filter. Ta sử dụng nó để trích xuất credential, gọi `ApiKeyVerifier` và đặt authentication vào `SecurityContextHolder`.
+`OncePerRequestFilter` is the standard base class for Servlet filters. We use it to extract the credential, invoke `ApiKeyVerifier`, and populate `SecurityContextHolder`.
 
 ```java
 final class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
@@ -133,8 +133,8 @@ final class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
         String rawKey = request.getHeader(HEADER);
 
         if (rawKey == null || rawKey.isBlank()) {
-            // Chưa xác thực: để authorization đưa request
-            // vào AuthenticationEntryPoint nếu endpoint yêu cầu key.
+            // Unauthenticated: let authorization route the request
+            // to AuthenticationEntryPoint if the endpoint requires a key.
             chain.doFilter(request, response);
             return;
         }
@@ -142,8 +142,8 @@ final class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
         Optional<ApiKeyIdentity> resolved = verifier.resolve(rawKey);
 
         if (resolved.isEmpty()) {
-            // Filter xác thực này chạy trước ExceptionTranslationFilter:
-            // chủ động gọi entry point, không ném lỗi và trông đợi ETF bắt.
+            // This authentication filter runs before ExceptionTranslationFilter:
+            // invoke the entry point explicitly instead of throwing and expecting ETF to catch.
             SecurityContextHolder.clearContext();
             entryPoint.commence(
                 request,
@@ -176,28 +176,28 @@ final class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
 }
 ```
 
-Ở đây principal được đặt trực tiếp thành `ApiKeyIdentity`, giúp downstream/controller đọc đúng `clientId` và `tenantId`. Không đặt raw key làm principal, không lưu secret vào `Authentication.credentials` sau khi xác thực và không gửi raw key về response.
+Here the principal is set directly to `ApiKeyIdentity`, letting downstream code and controllers read `clientId` and `tenantId`. Never store the raw key as the principal, never keep secrets in `Authentication.credentials` after authentication, and never echo the raw key in responses.
 
-**Vì sao filter không ném `BadCredentialsException` trực tiếp?** Trong cấu hình tiếp theo, filter được đặt **trước `UsernamePasswordAuthenticationFilter`**, thông thường cũng trước `ExceptionTranslationFilter`. Một lỗi ném trước ETF không nằm trong phạm vi `try/catch` của ETF. Vì vậy chính filter phải chuyển lỗi xác thực sang `AuthenticationEntryPoint` hoặc dùng một authentication filter framework có sẵn failure handler. Nếu ném exception và trông chờ ETF luôn trả `401`, bài test có thể gặp exception/`500` thay vì response mong đợi.
+**Why doesn't the filter throw `BadCredentialsException` directly?** In the configuration below, the filter is placed **before `UsernamePasswordAuthenticationFilter`**, which usually also precedes `ExceptionTranslationFilter`. An exception thrown before ETF falls outside ETF's `try/catch` boundary. Therefore the filter itself must delegate authentication failures to `AuthenticationEntryPoint` or use a framework authentication filter with a built-in failure handler. Throwing an exception and expecting ETF to always return `401` can cause tests to receive an unhandled exception/`500` instead of the expected response.
 
-### 3.1. Đường đi khi thiếu header khác khi header sai
+### 3.1. Missing Header vs. Invalid Header Paths
 
-Hai trường hợp đều thường dẫn tới `401` ở endpoint bắt buộc xác thực, nhưng điểm xử lý khác nhau:
+Both cases usually result in `401` on endpoints requiring authentication, yet they are handled in different places:
 
-- **Không có `X-API-Key`:** filter không tạo authentication rồi gọi `chain.doFilter`. `AnonymousAuthenticationFilter` và `AuthorizationFilter` xử lý request anonymous; ETF có thể khởi động entry point.
-- **Có `X-API-Key` nhưng không hợp lệ:** filter gọi verifier, nhận `Optional.empty()`, trực tiếp gọi entry point và **dừng chain**.
+- **Missing `X-API-Key`:** the filter creates no authentication and calls `chain.doFilter`. `AnonymousAuthenticationFilter` and `AuthorizationFilter` process the anonymous request; ETF can then trigger the entry point.
+- **Invalid `X-API-Key` present:** the filter calls the verifier, receives `Optional.empty()`, invokes the entry point directly, and **stops the chain**.
 
-Nếu app cho phép một cơ chế đăng nhập khác, ví dụ session, chính sách thiếu API key có thể cho phép cơ chế khác tiếp tục xác thực. Trong ví dụ API máy–máy này, chain sẽ chỉ chấp nhận API key cho endpoint đối tác.
+If the app permits another login mechanism, such as sessions, the missing-API-key policy may let the other mechanism authenticate. In this machine-to-machine API example, the chain accepts only API keys for partner endpoints.
 
-### 3.2. Vì sao phải dọn SecurityContext?
+### 3.2. Why Must We Clear `SecurityContext`?
 
-`SecurityContextHolder` trong Servlet thường dùng storage dựa trên thread; luồng container có thể được tái sử dụng cho request khác. Spring Security có cơ chế quản lý và dọn context ở tầng filter, nhưng custom code tự đặt authentication cũng phải tuân thủ vòng đời request. `finally` ở ví dụ là một lớp bảo vệ bổ sung để không để authentication còn sót sau lời gọi downstream.
+`SecurityContextHolder` in Servlet typically uses thread-local storage; container threads can be reused across requests. Spring Security manages and clears context at the filter level, yet custom code setting authentication manually must also respect request lifecycle boundaries. The `finally` block in the example provides an extra safeguard against leaking authentication after downstream calls.
 
-Đừng giữ `ApiKeyIdentity` trong field `static` của filter hoặc service singleton. Tất cả dữ liệu authentication cần gắn với request hiện tại, không chia sẻ giữa Alice/Bob hay các đối tác khác.
+Never store `ApiKeyIdentity` in a `static` field on a filter or singleton service. All authentication state must belong strictly to the current request, never shared across Alice/Bob or different partners.
 
-## 4. Đăng ký filter trong SecurityFilterChain, không đăng ký hai lần
+## 4. Registering the Filter in `SecurityFilterChain`, Without Double Registration
 
-Cấu hình sử dụng một security chain Servlet thực. Ta định nghĩa entry point trả `401` và denied handler trả `403`. Trong ví dụ, header `X-Auth-Handled-By` chỉ phục vụ **quan sát nguồn xử lý trong test**, không phải quy định bắt buộc của API production.
+The configuration uses a real Servlet security chain. We define an entry point returning `401` and an access-denied handler returning `403`. In this example, the `X-Auth-Handled-By` header serves solely to **observe the handling component in tests**, not as a requirement for production APIs.
 
 ```java
 @Configuration
@@ -227,7 +227,7 @@ class PartnerApiSecurityConfig {
                 );
 
         return http
-            // Ví dụ là API máy–máy dùng header key, không dùng cookie.
+            // Example is a machine-to-machine API using a header key, no cookies.
             .csrf(AbstractHttpConfigurer::disable)
             .sessionManagement(session -> session
                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS)
@@ -272,38 +272,38 @@ class PartnerApiSecurityConfig {
 }
 ```
 
-Ở đây `.anyRequest().denyAll()` giúp đảm bảo những route ngoài phạm vi ví dụ không vô tình trở thành public vì thiếu rule. Trong ứng dụng nhiều `SecurityFilterChain`, hãy phân định `securityMatcher`, `@Order` và fallback chain cho những route còn lại. Không nên tạo một chain chỉ khớp `/api/partner/**` mà bỏ quên những endpoint không được chain nào bảo vệ.
+Here `.anyRequest().denyAll()` ensures routes outside the example's scope cannot accidentally become public due to a missing rule. In applications with multiple `SecurityFilterChain` beans, define `securityMatcher`, `@Order`, and a fallback chain for remaining routes. Never build a chain matching only `/api/partner/**` while leaving other endpoints unprotected by any chain.
 
-**Cấu hình CSRF:** việc tắt CSRF trong bài chỉ áp dụng cho API stateless máy–máy, nơi credential truyền qua header tùy biến và không tự đính kèm như cookie của trình duyệt. Nếu ứng dụng còn dùng cookie/session hoặc browser authentication, hãy giữ/chỉnh CSRF theo threat model. Không tắt CSRF chỉ để một bài test `POST` xanh.
+**CSRF configuration:** disabling CSRF here applies strictly to a stateless machine-to-machine API where credentials travel in custom headers rather than browser cookies. If the app still uses cookies/sessions or browser authentication, keep/tune CSRF according to your threat model. Never disable CSRF just to make a `POST` test green.
 
-### 4.1. Tránh filter bị Spring Boot auto-register ở Servlet container
+### 4.1. Preventing Spring Boot from Auto-Registering the Filter in the Servlet Container
 
-Ví dụ tạo `new ApiKeyAuthenticationFilter(...)` ngay trong cấu hình `HttpSecurity`. Nó **không** được khai báo thành một `@Component`/`@Bean Filter` toàn cục, nên tránh việc Spring Boot tự đăng ký thêm một bản của nó vào Servlet container.
+The example instantiates `new ApiKeyAuthenticationFilter(...)` directly inside the `HttpSecurity` configuration. It is **not** declared as a global `@Component`/`@Bean` `Filter`, avoiding Spring Boot auto-registering a second copy on the Servlet container.
 
-Nếu filter bắt buộc là Spring bean vì có nhiều dependency, dùng cấu hình kiểm soát `FilterRegistrationBean` để **vô hiệu hóa container registration** khi nó đã nằm trong Spring Security chain; hoặc cấu hình bean chỉ phục vụ việc tạo instance. Đăng ký hai lần có thể dẫn đến:
+If the filter must be a Spring bean due to multiple dependencies, configure a `FilterRegistrationBean` to **disable container registration** while it sits inside the Spring Security chain, or use a factory bean solely for instantiation. Double registration can cause:
 
-- Filter xử lý request ngoài thứ tự bảo mật mong muốn.
-- `ApiKeyVerifier` bị gọi hai lần, gây I/O thừa.
-- Exception xảy ra ở filter chạy bên ngoài `ExceptionTranslationFilter`.
-- Bài test `MockMvc` với filter set khác test HTTP thật và tạo kết quả không nhất quán.
+- The filter processing requests outside the intended security order.
+- `ApiKeyVerifier` being called twice, wasting I/O.
+- Exceptions occurring when the filter runs outside `ExceptionTranslationFilter`.
+- `MockMvc` tests with one filter set behaving inconsistently compared to real HTTP tests.
 
-### 4.2. AuthenticationException và AccessDeniedException không giống nhau
+### 4.2. `AuthenticationException` and `AccessDeniedException` Are Not the Same
 
-`ApiKeyAuthenticationFilter` ở trước ETF nên **tự gọi entry point** khi key sai. Với một key đã hợp lệ, `AuthorizationFilter` chạy sau ETF và có thể phát sinh `AccessDeniedException` nếu thiếu `SCOPE_orders.read`. Khi đó ETF gọi `AccessDeniedHandler`.
+`ApiKeyAuthenticationFilter` sits before ETF, so it **calls the entry point itself** when a key is invalid. For a valid key, `AuthorizationFilter` runs after ETF and can raise `AccessDeniedException` if `SCOPE_orders.read` is missing. ETF then invokes `AccessDeniedHandler`.
 
-| Tình trạng | Thành phần quyết định | Kết quả mẫu |
+| Condition | Deciding component | Sample outcome |
 | --- | --- | --- |
-| Header không có, request anonymous | AuthorizationFilter → ETF → entry point | `401` |
-| Header có nhưng key sai | Custom authentication filter → entry point | `401` |
-| Header hợp lệ nhưng scope sai | AuthorizationFilter → ETF → denied handler | `403` |
-| Header hợp lệ và đủ scope | Controller | `200` |
-| Verifier/database bị lỗi hạ tầng | Logic xử lý lỗi dịch vụ riêng | Không tự mặc định là `401` |
+| Missing header, anonymous request | AuthorizationFilter → ETF → entry point | `401` |
+| Header present with invalid key | Custom authentication filter → entry point | `401` |
+| Valid header with wrong scope | AuthorizationFilter → ETF → denied handler | `403` |
+| Valid header and sufficient scope | Controller | `200` |
+| Verifier/database infrastructure outage | Dedicated service error-handling logic | Do not blindly default to `401` |
 
-Lỗi timeout kết nối key store hoặc database không đồng nghĩa “key sai”. Không nên catch mọi exception rồi trả `401`, vì điều đó che giấu lỗi hạ tầng. Cần thiết kế chính sách fail-closed (không cho truy cập) nhưng HTTP mapping, retry, circuit breaker và observability phải phân biệt lỗi dịch vụ với lỗi credential.
+A key-store or database connection timeout does not mean "wrong key." Do not catch every exception and return `401`, because that hides infrastructure outages. Design fail-closed behavior (never grant access), while ensuring HTTP mapping, retries, circuit breakers, and observability distinguish service failures from bad credentials.
 
-## 5. Controller và service để nhìn thấy principal đã được filter xác thực
+## 5. Controller and Service to Observe the Filter-Authenticated Principal
 
-Tạo một service nhận **tenant ID** đã được xác thực, không nhận tenant tùy ý từ header của client.
+Create a service accepting the verified **tenant ID**, never an arbitrary tenant from a client header.
 
 ```java
 interface PartnerOrderService {
@@ -332,13 +332,13 @@ class PartnerOrdersController {
 }
 ```
 
-Test sẽ có thể kiểm tra rằng `clientId` và `tenantId` đến từ verifier, chứ không đến từ `X-Client-Id` hay query parameter không được tin cậy. Đồng thời Mockito `verifyNoInteractions(orders)` chứng minh request sai key hoặc thiếu quyền đã bị chặn **trước khi gọi service**.
+Tests can verify that `clientId` and `tenantId` come from the verifier rather than an untrusted `X-Client-Id` header or query parameter. At the same time, Mockito `verifyNoInteractions(orders)` proves requests with invalid keys or insufficient permissions are blocked **before reaching the service**.
 
-Trong production, `PartnerOrderService` phải thực sự áp dụng ràng buộc tenant ở tầng dữ liệu; đoạn controller mẫu giúp truyền đúng identity nhưng không tự thay thế kiểm thử tenant isolation với database thật.
+In production, `PartnerOrderService` must genuinely enforce tenant constraints at the data layer; the sample controller forwards the right identity, yet does not replace tenant isolation tests against a real database.
 
-## 6. MockMvc chạy filter thật: bài kiểm thử chính
+## 6. MockMvc Running the Real Filter: The Core Test Suite
 
-Dùng `@SpringBootTest` + `@AutoConfigureMockMvc` để nạp application context, `PartnerApiSecurityConfig` và Spring Security filters. Ta **mock `ApiKeyVerifier`** và `PartnerOrderService` để test tập trung vào bộ lọc, không phụ thuộc database.
+Use `@SpringBootTest` + `@AutoConfigureMockMvc` to load the application context, `PartnerApiSecurityConfig`, and Spring Security filters. We **mock `ApiKeyVerifier`** and `PartnerOrderService` so the tests focus on the filter without needing a database.
 
 ```java
 @SpringBootTest
@@ -450,13 +450,13 @@ class PartnerApiKeyFilterMvcTest {
 }
 ```
 
-`@MockitoBean` có trong Spring Framework 6.2+ (ví dụ Spring Boot 3.4+). Với phiên bản cũ hơn, dùng `@MockBean` tương thích. Các static import Mockito, MockMvc request builders/matchers được lược bỏ cho gọn.
+`@MockitoBean` is available in Spring Framework 6.2+ (e.g., Spring Boot 3.4+). On older versions, use `@MockBean` accordingly. Static imports for Mockito and MockMvc request builders/matchers are omitted for readability.
 
-**Test này thực sự chạy custom filter** vì request gửi header `X-API-Key`, không gắn `@WithMockUser` và không gọi `MockMvcRequestPostProcessors.authentication(...)`. Assertion `verify(verifier).resolve(...)` giúp chứng minh filter đã trích xuất đúng raw key, còn assertions status/body/header xác nhận đường xử lý HTTP.
+**This test genuinely executes the custom filter** because the request sends the `X-API-Key` header without `@WithMockUser` or `MockMvcRequestPostProcessors.authentication(...)`. Asserting `verify(verifier).resolve(...)` proves the filter extracted the exact raw key, while status/body/header assertions verify the HTTP handling path.
 
-### 6.1. Test riêng trường hợp không rò rỉ authentication sang request tiếp theo
+### 6.1. Dedicated Test Ensuring Authentication Does Not Leak to the Next Request
 
-Đôi khi code tự đặt `SecurityContextHolder` nhưng quên dọn trạng thái; một ca đơn lẻ không dễ phát hiện. Thêm test tuần tự:
+Occasionally, code populates `SecurityContextHolder` and forgets to clear state; a single isolated test may miss this. Add a sequential test:
 
 ```java
 @Test
@@ -487,11 +487,11 @@ void acceptedRequestDoesNotAuthenticateTheFollowingRequest()
 }
 ```
 
-Vì request thứ hai không mang key, nó phải anonymous. Đây là một **regression test thực tế** khi ứng dụng tạo `SecurityContext` thủ công. Nó không thay kiểm tra concurrency hoặc session persistence, nhưng giúp bắt lỗi lưu auth trong field static/ThreadLocal sai phạm vi.
+Since the second request carries no key, it must remain anonymous. This is a **practical regression test** when an app constructs `SecurityContext` manually. It does not replace concurrency or session-persistence testing, but it catches bugs where auth is stored in a static field or improperly scoped ThreadLocal.
 
-### 6.2. Thêm ca key bị thu hồi hoặc hết hạn
+### 6.2. Adding Cases for Revoked or Expired Keys
 
-Trong test filter, verifier quyết định key hợp lệ hay không. Có thể mô phỏng key bị thu hồi:
+In filter tests, the verifier decides whether a key is valid. You can simulate a revoked key:
 
 ```java
 @Test
@@ -508,11 +508,11 @@ void revokedKeyIsRejected() throws Exception {
 }
 ```
 
-Tuy nhiên, ca này **không chứng minh verifier thật đọc được trường `revoked` hoặc `expires_at`** từ kho key. Muốn kiểm tra chính sách thu hồi/hết hạn, phải unit/integration test implementation `ApiKeyVerifier` với clock và repository test, hoặc dùng test HTTP có verifier thật.
+However, this test **does not prove the real verifier reads `revoked` or `expires_at` fields** from the key store. To verify revocation/expiration policy, write unit/integration tests against the real `ApiKeyVerifier` implementation with a test clock and repository, or run HTTP tests backed by the real verifier.
 
-## 7. Vì sao @WithMockUser không chứng minh API key hoạt động?
+## 7. Why Does `@WithMockUser` Fail to Prove API Key Authentication Works?
 
-Ví dụ sau cho thấy `@WithMockUser` tạo sẵn authentication và authority trong **test method** mà không đi qua filter HTTP:
+The example below shows `@WithMockUser` pre-creating an authentication and authority inside the **test method** without traversing the HTTP filter:
 
 ```java
 @Test
@@ -530,11 +530,11 @@ void fakeAuthenticationDoesNotValidateAnApiKey() {
 }
 ```
 
-`@WithMockUser` đã đưa một `Authentication` giả có authority tương ứng vào security context. Nếu dùng helper này để gửi request không có API key, `ApiKeyAuthenticationFilter` sẽ thấy thiếu header rồi cho request đi tiếp; `AuthorizationFilter` **có thể chấp nhận user giả** khi rule chỉ dựa vào authority. Điều này **không phải lỗi của `spring-security-test`**: helper đã làm đúng chức năng kiểm tra authorization sau khi có authentication.
+`@WithMockUser` places a mocked `Authentication` with that authority into the security context. If you use this helper to send a request without an API key, `ApiKeyAuthenticationFilter` sees no header and passes the request through; `AuthorizationFilter` **may accept the mocked user** whenever the rule only checks authorities. That is **not a bug in `spring-security-test`**: the helper does exactly what it is meant to do—test authorization after authentication.
 
-Trong controller mẫu nhận `ApiKeyIdentity` bằng `@AuthenticationPrincipal`, `@WithMockUser` còn tạo **kiểu principal khác**, vì vậy endpoint có thể lỗi khi sử dụng identity. Do đó không được suy ra test `@WithMockUser` làm cho chính endpoint mẫu trả `200`: ví dụ trên chỉ xác minh ngữ cảnh giả của test, không thực hiện request HTTP.
+In the sample controller accepting `ApiKeyIdentity` via `@AuthenticationPrincipal`, `@WithMockUser` also produces a **different principal type**, so the endpoint may fail when dereferencing the identity. Therefore, never claim `@WithMockUser` causes the sample endpoint to return `200`: the snippet above only inspects the test's mocked context without issuing an HTTP request.
 
-Một ví dụ khác dễ gây kết luận sai:
+Another example that easily leads to false conclusions:
 
 ```java
 when(orders.ordersForTenant("tenant-a"))
@@ -555,38 +555,38 @@ mvc.perform(get("/api/partner/orders")
 verifyNoInteractions(verifier);
 ```
 
-Ở đây `authentication(...)` đã tạo sẵn một `Authentication` có principal đúng kiểu, nên controller trả thành công khi mock service có dữ liệu, dù filter chưa gọi verifier. Muốn test filter, **không dùng helper bơm `Authentication`**; thay bằng raw credential trên request và verify tương tác với verifier.
+Here `authentication(...)` pre-populates an `Authentication` with the right principal type, so the controller succeeds when the mock service returns data even though the filter never called the verifier. To test the filter, **do not use helpers that inject `Authentication`**; instead, send the raw credential on the request and verify interaction with the verifier.
 
-### 7.1. So sánh các helper JWT/OAuth2/OIDC
+### 7.1. Comparing JWT/OAuth2/OIDC Helpers
 
-| Helper | Điều được giả lập | Không chứng minh điều gì? |
+| Helper | What is mocked | What does it fail to prove? |
 | --- | --- | --- |
-| `@WithMockUser` / `user()` | User và authorities trong security context | API key parser/lookup |
-| `authentication(...)` | Đối tượng `Authentication` đã được tạo | Custom filter tự xác thực credential |
-| `jwt()` trên MockMvc | `JwtAuthenticationToken` giả | JWT signature, API key filter |
-| `opaqueToken()` | `BearerTokenAuthentication` giả | Opaque introspection, API key filter |
-| `oauth2Login()` / `oidcLogin()` | Login principal và context giả | OAuth2 redirect/token exchange, API key |
-| `mockJwt()` / `mockUser()` trên WebTestClient | Reactive authentication giả | Reactive authentication filter tùy biến |
-| HTTP request có `X-API-Key` và filter thật | Custom filter và giao thức header | Độ đúng của verifier thật nếu vẫn mock |
+| `@WithMockUser` / `user()` | User and authorities in security context | API key parser/lookup |
+| `authentication(...)` | Pre-built `Authentication` object | Custom filter validating credentials |
+| `jwt()` on MockMvc | Mocked `JwtAuthenticationToken` | JWT signature, API key filter |
+| `opaqueToken()` | Mocked `BearerTokenAuthentication` | Opaque introspection, API key filter |
+| `oauth2Login()` / `oidcLogin()` | Mocked login principal and context | OAuth2 redirect/token exchange, API key |
+| `mockJwt()` / `mockUser()` on WebTestClient | Mocked reactive authentication | Custom reactive authentication filter |
+| HTTP request with `X-API-Key` and real filter | Custom filter and header protocol | Correctness of real verifier if still mocked |
 
-Điều này cũng áp dụng cho HMAC signatures, mTLS gateway principal hoặc SSO header: nếu test đưa sẵn principal vào context, nó không chứng minh parser, signature verifier, trust boundary hoặc authentication manager đã chạy.
+The same applies to HMAC signatures, mTLS gateway principals, or SSO headers: if a test pre-populates the principal in context, it does not prove the parser, signature verifier, trust boundary, or authentication manager executed.
 
-## 8. Kiểm thử verifier thật và chính sách bảo mật của API key
+## 8. Testing the Real Verifier and API Key Security Policies
 
-`ApiKeyVerifier` không nên chỉ so sánh chuỗi raw key với một literal trong source code production. Một thiết kế thực tế có thể tách **key identifier** (để truy vấn record) khỏi **secret** (để xác minh). API key nên đủ ngẫu nhiên, khó đoán và chỉ hiển thị cho chủ sở hữu ở bước cấp phát.
+`ApiKeyVerifier` must never compare raw key strings against literals in production source code. A practical design separates the **key identifier** (to look up the record) from the **secret** (to verify). API keys should have high randomness, be unpredictable, and be displayed to the owner only upon issuance.
 
-Chính sách nên kiểm tra:
+Policies to test:
 
-1. **Định dạng/độ dài:** header không có, rỗng, quá dài, có ký tự không phù hợp hoặc nhiều giá trị trùng nhau.
-2. **Key lookup:** chỉ xác minh record thuộc tenant/client đã đăng ký, không tin tenant do caller tự gửi ở header phụ.
-3. **Secret verification:** hash/HMAC hoặc công cụ password hashing phù hợp với độ entropy của key; so sánh bí mật theo cơ chế an toàn, tránh timing leak khi có thể.
-4. **Trạng thái:** key đã kích hoạt, chưa hết hạn, chưa thu hồi, phạm vi môi trường phù hợp.
-5. **Quyền:** authorities/scopes sinh từ record đáng tin cậy, không lấy từ header `X-Scopes` do client tự viết.
-6. **Revocation/rotation:** key cũ bị từ chối sau khi thu hồi; key mới được chấp nhận; chú ý cache/TTL nếu verifier có cache.
-7. **Audit:** log client/tenant và mã lỗi ổn định, tuyệt đối không log raw key, hash nhạy cảm hoặc Authorization header nguyên văn.
-8. **Rate limiting:** giới hạn số lần thử key sai, chống dò quét, có telemetry theo IP/client trong phạm vi phù hợp.
+1. **Format/length:** missing header, blank, overly long, invalid characters, or duplicate values.
+2. **Key lookup:** verify only records belonging to registered tenants/clients; never trust a tenant sent in a secondary caller header.
+3. **Secret verification:** hash/HMAC or password hashing suitable for key entropy; compare secrets in a safe, constant-time manner to prevent timing leaks where feasible.
+4. **Status:** key is active, unexpired, unrevoked, and scoped to the right environment.
+5. **Permissions:** authorities/scopes come from a trusted record, never from a client-supplied `X-Scopes` header.
+6. **Revocation/rotation:** old keys are rejected after revocation; new keys are accepted; account for cache/TTL if the verifier caches keys.
+7. **Audit:** log client/tenant and stable error codes; never log raw keys, sensitive hashes, or verbatim Authorization headers.
+8. **Rate limiting:** limit invalid key attempts, mitigate brute-force scanning, and capture IP/client telemetry as appropriate.
 
-Một bộ test của `ApiKeyVerifier` thực có thể dùng repository test và `Clock.fixed(...)` cho expiry:
+A real `ApiKeyVerifier` test suite can use a test repository and `Clock.fixed(...)` for expiration:
 
 ```java
 @Test
@@ -594,7 +594,7 @@ void expiredStoredKeyIsNotAccepted() {
     Instant now = Instant.parse("2026-11-25T08:00:00Z");
 
     // Fixture: stored key has expiresAt = now.minusSeconds(60).
-    // Test implementation thực dùng Clock.fixed(now, UTC).
+    // Test the real implementation using Clock.fixed(now, UTC).
     Optional<ApiKeyIdentity> result =
         realVerifier.resolve("expired-fixture");
 
@@ -602,26 +602,26 @@ void expiredStoredKeyIsNotAccepted() {
 }
 ```
 
-Đây là **khung kiểm thử nghiệp vụ**: `realVerifier` là implementation do dự án cung cấp, không phải bean có sẵn của Spring Security. Một unit test như vậy cần tạo đúng repository/clock/test key record theo kiến trúc dự án; không khẳng định riêng `Optional.empty()` từ Mockito đã kiểm tra được expiry.
+This is a **business-logic test skeleton**: `realVerifier` is your project's implementation, not a built-in Spring Security bean. Such a unit test must construct the real repository, clock, and test key records according to your project's architecture; never claim Mockito's `Optional.empty()` tested expiration.
 
-### 8.1. Kiểm tra header trùng lặp
+### 8.1. Checking Duplicate Headers
 
-Trong filter mẫu, `request.getHeader("X-API-Key")` chỉ lấy một giá trị. Với production, cần xác định chính sách khi client gửi **nhiều header `X-API-Key`** hoặc proxy gộp chúng:
+In the sample filter, `request.getHeader("X-API-Key")` reads only one value. For production, define the policy when a client sends **multiple `X-API-Key` headers** or a proxy joins them:
 
 ```http
 X-API-Key: first-key
 X-API-Key: second-key
 ```
 
-Nên chủ động từ chối request mơ hồ, ví dụ kiểm tra `request.getHeaders("X-API-Key")` có đúng một giá trị, kiểm soát giới hạn độ dài, hoặc parse cấu trúc header theo contract. Khi dùng `MockMvc`, bổ sung test header lặp và xác minh filter **không chấp nhận ngầm giá trị đầu tiên**. Với test ở bài này, đoạn filter chỉ minh họa pipeline và cần tăng cứng trước khi dùng production.
+Explicitly reject ambiguous requests—for instance, verify `request.getHeaders("X-API-Key")` contains exactly one value, enforce length bounds, or parse the header strictly per contract. In `MockMvc`, add duplicate-header tests and confirm the filter **does not silently accept the first value**. The filter in this lesson illustrates the pipeline and should be hardened before production use.
 
-### 8.2. Phân biệt key sai với lỗi kho xác thực
+### 8.2. Distinguishing Invalid Keys from Authentication Store Failures
 
-Nếu verifier truy cập DB/Redis hoặc dịch vụ IAM và gặp timeout, ứng dụng phải **fail closed** (không được coi là key hợp lệ), nhưng cũng nên phân biệt với key invalid trong metrics, alert và response policy. Một số hệ thống trả lỗi `503` cho dependency outage; các hệ thống khác có contract riêng. Không gộp toàn bộ exception thành `BadCredentialsException`, vì có thể làm các sự cố xác thực không được phát hiện trong vận hành.
+If the verifier queries DB/Redis or an IAM service and hits a timeout, the app must **fail closed** (never treat it as a valid key), while also distinguishing it from an invalid key in metrics, alerts, and response policies. Some systems return `503` on dependency outages; others follow custom contracts. Never collapse every exception into `BadCredentialsException`, as doing so can hide operational incidents.
 
-## 9. Kiểm thử HTTP thật bằng RANDOM_PORT
+## 9. Real HTTP Testing with `RANDOM_PORT`
 
-`MockMvc` chạy filter thật ở tầng Servlet trong tiến trình test; nó không cần một cổng TCP. Để chứng minh request tới embedded HTTP server cũng kích hoạt filter, bổ sung test `@SpringBootTest(webEnvironment = RANDOM_PORT)` và gửi API key bằng `TestRestTemplate` hoặc một HTTP client thật.
+`MockMvc` runs the real filter at the Servlet layer inside the test process; it does not open a TCP port. To prove requests reaching the embedded HTTP server also invoke the filter, add a `@SpringBootTest(webEnvironment = RANDOM_PORT)` test and send the API key using `TestRestTemplate` or a real HTTP client.
 
 ```java
 @SpringBootTest(
@@ -659,23 +659,23 @@ class PartnerApiKeyHttpIT {
             String.class
         );
 
-        // Kỳ vọng 200 khi test profile cấu hình verifier thật
-        // hoặc fixture test nhận "test-reader-key" với đủ quyền.
+        // Expects 200 when the test profile configures a real verifier
+        // or a test fixture accepts "test-reader-key" with sufficient permissions.
         assertThat(response.getStatusCode())
             .isEqualTo(HttpStatus.OK);
     }
 }
 ```
 
-Test trên giả định **test profile** đã cung cấp `ApiKeyVerifier` nhận `test-reader-key`, cùng `PartnerOrderService` với dữ liệu fixture. Không dùng key production. Phần cấu hình này phải được nạp trước khi server khởi động; `@WithMockUser` ở test thread không thay cho header `X-API-Key` gửi qua HTTP.
+This test assumes the **test profile** provides an `ApiKeyVerifier` recognizing `test-reader-key` alongside a `PartnerOrderService` fixture. Never use production keys. That configuration must be active before the server starts; `@WithMockUser` on the test thread does not replace sending the `X-API-Key` header over HTTP.
 
-Để kiểm chứng key bị thu hồi trong môi trường HTTP thật, cần verifier thật và kho key fixture có thể điều khiển. Một HTTP `200` với verifier Mockito stub vẫn chưa chứng minh database/expiry/revocation.
+To verify revoked keys in a real HTTP environment, you need the real verifier and a controllable test key store. An HTTP `200` backed by a Mockito-stubbed verifier still does not prove database lookups, expiration, or revocation.
 
-### 9.1. Không nhầm request thực với TestRestTemplate mock authentication
+### 9.1. Do Not Confuse Real Requests with `TestRestTemplate` Mock Authentication
 
-`@WithMockUser`, `SecurityMockMvcRequestPostProcessors.user(...)` và `jwt()` không tự gắn API key vào HTTP request của `TestRestTemplate`. Security context do test thread tạo không được chuyển qua TCP sang servlet thread. Khi kiểm thử trên random port, hãy gửi credential HTTP **thật theo giao thức do filter đọc**.
+`@WithMockUser`, `SecurityMockMvcRequestPostProcessors.user(...)`, and `jwt()` do not attach an API key to `TestRestTemplate` HTTP requests. A security context on the test thread does not cross TCP into the servlet thread. When testing against a random port, send **real HTTP credentials matching the protocol your filter expects**.
 
-Nếu dùng `MockMvcBuilders.standaloneSetup(...)` nhưng không đưa Spring Security filter chain vào, test có thể cho request qua controller dù filter API key chưa hề được chạy. Với `MockMvc` dựng thủ công từ `WebApplicationContext`:
+If you use `MockMvcBuilders.standaloneSetup(...)` without applying the Spring Security filter chain, requests can reach the controller without ever running the API key filter. When building `MockMvc` manually from `WebApplicationContext`:
 
 ```java
 MockMvc mvc = MockMvcBuilders
@@ -684,13 +684,13 @@ MockMvc mvc = MockMvcBuilders
     .build();
 ```
 
-`@AutoConfigureMockMvc(addFilters = false)` không thích hợp cho bài test này, vì nó bỏ qua chính filter cần kiểm chứng.
+`@AutoConfigureMockMvc(addFilters = false)` is unsuitable for this test because it skips the exact filter under test.
 
-## 10. Reactive WebFlux: dùng AuthenticationWebFilter thay vì Servlet filter
+## 10. Reactive WebFlux: Use `AuthenticationWebFilter` Instead of a Servlet Filter
 
-Trong ứng dụng Reactive, các thành phần Servlet như `OncePerRequestFilter`, `HttpSecurity` và `SecurityContextHolder` dạng ThreadLocal **không phải cơ chế chính**. Spring Security WebFlux dùng `SecurityWebFilterChain`, `ServerHttpSecurity` và Reactor Context.
+In Reactive applications, Servlet primitives like `OncePerRequestFilter`, `HttpSecurity`, and ThreadLocal `SecurityContextHolder` **are not the primary mechanism**. Spring Security WebFlux uses `SecurityWebFilterChain`, `ServerHttpSecurity`, and Reactor Context.
 
-Một cách tích hợp API key phù hợp là dùng **`AuthenticationWebFilter`** với `ServerAuthenticationConverter` để đọc header và `ReactiveAuthenticationManager` để xác minh. Cơ chế này có đường failure handler riêng cho lỗi xác thực.
+A fitting way to integrate API keys is **`AuthenticationWebFilter`** with a `ServerAuthenticationConverter` to read the header and a `ReactiveAuthenticationManager` to verify it. This mechanism provides a dedicated failure handler path for authentication errors.
 
 ```java
 interface ReactiveApiKeyVerifier {
@@ -765,11 +765,11 @@ class ReactivePartnerSecurityConfig {
 }
 ```
 
-Trong biến thể WebFlux, một key hợp lệ đưa `Authentication` vào **Reactor Context** của request; không dùng `SecurityContextHolder.setContext(...)` theo thread để chia sẻ danh tính. `AuthenticationWebFilter` quản lý quá trình authentication và failure handler tương ứng. Ví dụ dùng status đơn giản; ứng dụng production có thể thêm JSON error body, audit và các kiểm tra key format.
+In the WebFlux variant, a valid key stores `Authentication` in the request's **Reactor Context**; never call thread-bound `SecurityContextHolder.setContext(...)` to propagate identity. `AuthenticationWebFilter` drives authentication and its failure handler. The example returns plain status codes; production applications can add JSON error bodies, auditing, and key-format checks.
 
-### 10.1. WebTestClient cần gửi header để kích hoạt authentication converter
+### 10.1. `WebTestClient` Must Send the Header to Trigger the Authentication Converter
 
-Controller WebFlux tối thiểu cho biến thể này đọc principal đã được filter đưa vào Reactor Context:
+A minimal WebFlux controller for this variant reads the principal placed into Reactor Context by the filter:
 
 ```java
 @RestController
@@ -787,7 +787,7 @@ class ReactivePartnerController {
 }
 ```
 
-Test Reactive giữ chain thật, chỉ mock verifier:
+Reactive test keeping the real chain and mocking only the verifier:
 
 ```java
 @WebFluxTest(controllers = ReactivePartnerController.class)
@@ -832,15 +832,15 @@ class ReactiveApiKeyFilterTest {
 }
 ```
 
-`ReactivePartnerController` ở đây là controller WebFlux test của ứng dụng, ví dụ dùng `@AuthenticationPrincipal ApiKeyIdentity` để trả danh sách đơn hàng. **Không** dùng `mockUser()` hay `mockJwt()` trong test xác minh API key filter; các mutator đó tạo authentication giả và có thể bỏ qua `AuthenticationWebFilter`.
+`ReactivePartnerController` here is the app's test WebFlux controller, for instance using `@AuthenticationPrincipal ApiKeyIdentity` to return orders. **Never** use `mockUser()` or `mockJwt()` in tests verifying the API key filter; those mutators inject mocked authentication and can bypass `AuthenticationWebFilter`.
 
-Nếu tự dựng `WebTestClient` in-process từ context, gọi `.apply(springSecurity())`; nếu dùng `bindToServer()` tới random port thật, gửi header qua HTTP như trên nhưng không sử dụng mutator của client in-process.
+If constructing an in-process `WebTestClient` manually from the context, call `.apply(springSecurity())`; if using `bindToServer()` against a real random port, send the header over HTTP as above without using in-process client mutators.
 
-### 10.2. Servlet và Reactive không thể dùng chung filter class
+### 10.2. Servlet and Reactive Cannot Share the Same Filter Class
 
 | Servlet | Reactive |
 | --- | --- |
-| `OncePerRequestFilter` | `AuthenticationWebFilter` hoặc custom `WebFilter` |
+| `OncePerRequestFilter` | `AuthenticationWebFilter` or custom `WebFilter` |
 | `HttpServletRequest.getHeader(...)` | `ServerWebExchange.getRequest().getHeaders()` |
 | `HttpSecurity` | `ServerHttpSecurity` |
 | `SecurityFilterChain` | `SecurityWebFilterChain` |
@@ -849,104 +849,104 @@ Nếu tự dựng `WebTestClient` in-process từ context, gọi `.apply(springS
 | `AccessDeniedHandler` | `ServerAccessDeniedHandler` |
 | `MockMvc` | `WebTestClient` |
 
-Không đăng ký `OncePerRequestFilter` rồi kỳ vọng nó xác thực request trên reactive Netty server. Và không dùng `@WithMockUser` để khẳng định converter `X-API-Key` đã chạy.
+Never register a `OncePerRequestFilter` expecting it to authenticate requests on a reactive Netty server. And never use `@WithMockUser` to claim the `X-API-Key` converter executed.
 
-## 11. Các ca âm tính nên có trong bộ test chuyên biệt
+## 11. Negative Cases That Belong in a Specialized Test Suite
 
-Một bộ test API key có chất lượng không nên chỉ có `200`. Ít nhất cần:
+A high-quality API key test suite must include more than `200`. At minimum, cover:
 
-| Ca | Input | Kỳ vọng và điểm xác minh |
+| Case | Input | Expected outcome and verification point |
 | --- | --- | --- |
-| Thiếu header | Không có `X-API-Key` | `401`, verifier không được gọi |
-| Header rỗng/blank | `X-API-Key:   ` | `401` theo chính sách, không truy cập service |
-| Header không hợp lệ | `X-API-Key: invalid` | `401`, verifier đã được gọi |
-| Key bị thu hồi | Key đã revoked trong fixture | `401`, verifier thật kiểm tra trạng thái |
-| Key hết hạn | `expiresAt` trước clock test | `401`, Clock/expiry policy có negative test |
-| Key hợp lệ nhưng scope sai | Identity có `SCOPE_inventory.read` | `403`, service không chạy |
-| Key hợp lệ, scope đúng | Identity có `SCOPE_orders.read` | `200`, tenant/client đúng |
-| Header quá dài | Input vượt giới hạn thiết kế | Từ chối an toàn, không log key |
-| Nhiều header key | Hai giá trị khác nhau | Từ chối input mơ hồ theo contract |
-| Sai tenant | Key của tenant B yêu cầu dữ liệu tenant A | Không đọc được dữ liệu A; test tầng service/database |
-| Verifier outage | DB/Redis/IAM timeout | Fail closed; không coi là authenticated |
-| Request tiếp theo thiếu key | Sau một request đã thành công | Vẫn `401`, không rò rỉ SecurityContext |
-| API ngoài phạm vi partner | Đường dẫn khác | Không vô tình cho phép do thiếu fallback security chain |
+| Missing header | No `X-API-Key` | `401`, verifier not called |
+| Empty/blank header | `X-API-Key:   ` | `401` per policy, service not accessed |
+| Invalid header | `X-API-Key: invalid` | `401`, verifier was called |
+| Revoked key | Key revoked in fixture | `401`, real verifier checks revocation state |
+| Expired key | `expiresAt` before test clock | `401`, Clock/expiry policy has a negative test |
+| Valid key, wrong scope | Identity holds `SCOPE_inventory.read` | `403`, service does not run |
+| Valid key, right scope | Identity holds `SCOPE_orders.read` | `200`, matching tenant/client |
+| Overly long header | Input exceeds design limit | Safely rejected, key never logged |
+| Multiple key headers | Two different values | Ambiguous input rejected per contract |
+| Wrong tenant | Tenant B key requests tenant A data | Cannot read A's data; test at service/database layer |
+| Verifier outage | DB/Redis/IAM timeout | Fail closed; never treated as authenticated |
+| Next request lacks key | After a previously accepted request | Still `401`, no SecurityContext leak |
+| API outside partner scope | Another path | Not accidentally allowed due to missing fallback security chain |
 
-**Phân biệt 401 và 403:** `401 Unauthorized` trong API là lỗi chưa có credential hợp lệ; `403 Forbidden` là đã xác thực nhưng thiếu quyền. Đây là kết quả điển hình với entry point/handler ví dụ. Nếu ứng dụng có custom response mapping khác, test cần dựa trên policy được phê duyệt.
+**Distinguishing 401 and 403:** `401 Unauthorized` in an API indicates missing or invalid credentials; `403 Forbidden` indicates an authenticated caller lacking permissions. These are typical results with the sample entry point and handler. If your app defines a different response mapping, align tests with the approved policy.
 
-### 11.1. Điều gì nên được verify thêm ngoài HTTP status?
+### 11.1. What Else Should Be Verified Beyond HTTP Status?
 
-- `verify(verifier).resolve("key-reader")`: filter thực sự trích xuất và chuyển đúng raw credential tới verifier.
-- `verifyNoInteractions(orders)`: request sai key/thiếu quyền không chạy business service.
-- Assert `tenantId` và `clientId` trả về từ principal: user-controlled header không thay đổi tenant đã xác thực.
-- Assert chính xác `X-Auth-Handled-By` trong test demo: phân biệt entry point với denied handler.
-- Assert key đã thu hồi/hết hạn thật sự bị từ chối khi chạy implementation verifier, không chỉ Mockito stub.
-- Không có API key trong response JSON, error message, HTTP access logs hoặc test report.
+- `verify(verifier).resolve("key-reader")`: the filter genuinely extracted and passed the raw credential to the verifier.
+- `verifyNoInteractions(orders)`: invalid-key and unauthorized requests never invoke business services.
+- Assert `tenantId` and `clientId` returned from the principal: user-controlled headers cannot alter the authenticated tenant.
+- Assert exact `X-Auth-Handled-By` in demo tests: distinguishes entry point from access-denied handler.
+- Assert revoked/expired keys are genuinely rejected when running the real verifier implementation, not merely a Mockito stub.
+- Confirm no API keys appear in JSON responses, error messages, HTTP access logs, or test reports.
 
-Lưu ý: việc assert rằng raw key có mặt trong Mockito call **không cấp quyền log hoặc in ra key production**. Chỉ dùng fixture vô hại trong test.
+Note: asserting that the raw key appears in a Mockito call **does not authorize logging or printing production keys**. Use harmless fixtures only in tests.
 
-## 12. Vài biến thể khác cần áp dụng cùng tư duy
+## 12. Other Variants Requiring the Same Mindset
 
-API key không phải cách xác thực tùy biến duy nhất:
+API keys are not the only custom authentication mechanism:
 
-- **HMAC request signature:** cần test timestamp, canonical request, body digest và signature bằng secret/key test. Một `@WithMockUser` không chứng minh verifier HMAC chạy. Bổ sung ca body bị sửa, timestamp quá hạn, nonce lặp, chữ ký sai.
-- **Trusted reverse-proxy identity header:** phải chứng minh header chỉ được tin khi request đến từ proxy tin cậy hoặc mTLS/transport xác thực. Không cho client Internet tự gửi `X-Authenticated-User` để trở thành user.
-- **mTLS client certificate:** `@WithMockUser` không chứng minh TLS handshake hoặc certificate validation. Dùng server/client SSL test fixture và certificate hợp lệ/sai.
-- **Pre-authentication:** filter có thể đọc principal được gateway xác minh trước; test cần xác nhận trust boundary và điều kiện cho phép, không chỉ principal hiện diện.
-- **Custom bearer format:** authentication filter/parser cần test chuỗi sai, thiếu, quá hạn, đổi khóa và token từ issuer khác; không để helper `jwt()` thay thế test parser tùy biến.
+- **HMAC request signatures:** test timestamps, canonical requests, body digests, and signatures using test keys/secrets. `@WithMockUser` does not prove the HMAC verifier ran. Add cases for tampered bodies, expired timestamps, replayed nonces, and invalid signatures.
+- **Trusted reverse-proxy identity headers:** prove headers are trusted only when arriving from a trusted proxy or over mTLS/authenticated transport. Never allow Internet clients to send `X-Authenticated-User` to impersonate a user.
+- **mTLS client certificates:** `@WithMockUser` does not prove TLS handshakes or certificate validation. Use SSL server/client test fixtures with valid and invalid certificates.
+- **Pre-authentication:** filters may read a principal pre-verified by a gateway; tests must confirm the trust boundary and admission conditions, not merely principal presence.
+- **Custom bearer formats:** authentication filters/parsers must be tested with malformed, missing, expired, rotated-key, and foreign-issuer tokens; never let `jwt()` replace tests for a custom parser.
 
-Chọn đúng tầng kiểm thử: test policy nhanh bằng principal giả, test cơ chế bằng filter/converter thật, và test transport/protocol bằng server/client thật khi cần.
+Pick the right testing layer: fast policy tests with mocked principals, mechanism tests with real filters/converters, and transport/protocol tests with real servers/clients when needed.
 
-## 13. Các lỗi thiết kế thường làm test “xanh” nhưng hệ thống chưa an toàn
+## 13. Design Mistakes That Make Tests "Green" While Leaving the System Unsafe
 
-### 13.1. Chỉ gọi controller trực tiếp
+### 13.1. Calling the Controller Directly
 
-`MockMvcBuilders.standaloneSetup(controller)` không tự động đăng ký filter của Spring Security production. Nếu không áp dụng filter chain, một `200` chỉ chứng minh controller được gọi. Với custom API key, hãy dùng `@SpringBootTest + @AutoConfigureMockMvc` hoặc setup web application context có `springSecurity()`.
+`MockMvcBuilders.standaloneSetup(controller)` does not automatically register production Spring Security filters. Without the filter chain applied, a `200` only proves the controller executed. For custom API keys, use `@SpringBootTest + @AutoConfigureMockMvc` or build from the web application context with `springSecurity()`.
 
-### 13.2. Mock chính filter cần kiểm thử
+### 13.2. Mocking the Filter Under Test
 
-Nếu test thay `ApiKeyAuthenticationFilter` bằng mock rồi đặt sẵn `SecurityContext`, filter không còn được kiểm tra. Hãy mock **backend dependency** như verifier/repository, không mock code trích xuất credential và tạo authentication.
+If a test replaces `ApiKeyAuthenticationFilter` with a mock and pre-populates `SecurityContext`, the filter is no longer tested. Mock **backend dependencies** such as the verifier or repository, never the code that extracts credentials and builds authentication.
 
-### 13.3. Gắn @WithMockUser vào toàn bộ test class
+### 13.3. Putting `@WithMockUser` on the Whole Test Class
 
-Một annotation `@WithMockUser` cấp class có thể vô tình làm các ca “thiếu key” vẫn có authentication. Hãy chỉ dùng helper này trong test authorization độc lập, không dùng trong các test chứng minh cơ chế header.
+A class-level `@WithMockUser` annotation can accidentally keep "missing key" tests authenticated. Restrict that helper to standalone authorization tests, never tests proving the header mechanism.
 
-### 13.4. Đăng ký filter trước/sau ETF mà không hiểu exception handling
+### 13.4. Registering a Filter Before/After ETF Without Understanding Exception Handling
 
-Nếu filter xác thực nằm trước `ExceptionTranslationFilter`, exception ném trực tiếp từ filter không nằm trong scope của ETF. Dùng failure handler/entry point trong filter, hoặc framework `AuthenticationFilter`/`AuthenticationWebFilter` được thiết kế cho authentication. Đừng dời filter bừa đến sau ETF chỉ để tránh lỗi `500`.
+If an authentication filter runs before `ExceptionTranslationFilter`, exceptions thrown directly from it fall outside ETF's scope. Invoke a failure handler/entry point inside the filter, or use framework `AuthenticationFilter`/`AuthenticationWebFilter` designed for authentication. Do not blindly move the filter after ETF just to avoid `500` errors.
 
-### 13.5. Trả 401 cho mọi exception, kể cả database lỗi
+### 13.5. Returning 401 for Every Exception, Including Database Failures
 
-Key sai, key bị thu hồi và kho key không truy cập được là ba trạng thái khác nhau. Chúng đều không được cho phép truy cập, nhưng observability và HTTP error policy nên phản ánh đúng tình huống. Trả `401` cho mọi outage có thể khiến đội vận hành tưởng người dùng gửi sai key.
+An invalid key, a revoked key, and an unreachable key store are three distinct states. All three must deny access, yet observability and HTTP error policy should accurately reflect what happened. Returning `401` on every outage can mislead operations into thinking users sent bad keys.
 
-### 13.6. Dựa vào caller-supplied tenant hoặc authority
+### 13.6. Trusting Caller-Supplied Tenant or Authorities
 
-Không nhận `X-Tenant-Id` hoặc `X-Scopes` do caller tự khai rồi dùng trực tiếp làm principal. Chỉ lấy tenant và quyền từ record đáng tin cậy của verifier; nếu cần request chỉ định tenant trong URL, kiểm tra nó trùng hoặc thuộc phạm vi được phép của identity.
+Never accept `X-Tenant-Id` or `X-Scopes` declared by the caller and use them directly as the principal. Derive tenant and permissions exclusively from the verifier's trusted record; if a request specifies a tenant in the URL, verify it matches or belongs within the identity's permitted scope.
 
-### 13.7. Không kiểm thử HTTP server thật khi có proxy/gateway
+### 13.7. Skipping Real HTTP Server Tests When a Proxy/Gateway Exists
 
-`MockMvc` không kiểm chứng proxy có bỏ/đổi header, chuyển tiếp qua TLS, giới hạn kích thước header hoặc rewrite path hay không. Nếu hệ thống có API gateway, reverse proxy, service mesh, nên bổ sung integration test đúng các thành phần đó và không khẳng định “end-to-end” từ một test in-process.
+`MockMvc` cannot verify whether a proxy strips or rewrites headers, forwards over TLS, enforces header size limits, or rewrites paths. When your system uses an API gateway, reverse proxy, or service mesh, add integration tests covering those components rather than claiming "end-to-end" coverage from an in-process test alone.
 
-## 14. Bài thực hành
+## 14. Practice Exercise
 
-1. Tạo `ApiKeyIdentity`, `ApiKeyVerifier`, `ApiKeyAuthenticationFilter` và `PartnerApiSecurityConfig` như mục 2–4.
-2. Viết `PartnerOrdersController` trả về clientId, tenantId và dữ liệu từ service; không nhận tenant trực tiếp từ header caller.
-3. Dùng `@SpringBootTest + @AutoConfigureMockMvc`, mock verifier/service, gửi `X-API-Key: key-reader`. Khẳng định `200`, principal đúng, verifier gọi đúng một lần và service đọc tenant phù hợp.
-4. Gửi request không có key và request với `invalid-key`. Khẳng định `401`, entry point được gọi, service không chạy.
-5. Dùng key hợp lệ nhưng thiếu `SCOPE_orders.read`. Khẳng định `403`, denied handler được gọi, service không chạy.
-6. Kiểm tra hai request liên tiếp: đầu tiên có key hợp lệ, tiếp theo không có key. Request thứ hai phải vẫn `401`.
-7. Tạo verifier test implementation có key store/expiry/revocation, bổ sung ca key bị thu hồi, quá hạn, nhiều header và tenant khác. Dùng `Clock.fixed` nếu verifier có logic thời hạn.
-8. Khởi động server bằng `@SpringBootTest(RANDOM_PORT)`, gửi key qua `TestRestTemplate`; bảo đảm test không dựa vào `@WithMockUser`.
-9. Nếu dự án là WebFlux, thay Servlet filter bằng `AuthenticationWebFilter`/`ReactiveAuthenticationManager`, dùng `WebTestClient` gửi header `X-API-Key` và verify `ReactiveApiKeyVerifier`. Không dùng `mockJwt()` hay `mockUser()` trong ca test authentication thật.
+1. Create `ApiKeyIdentity`, `ApiKeyVerifier`, `ApiKeyAuthenticationFilter`, and `PartnerApiSecurityConfig` as shown in sections 2–4.
+2. Write `PartnerOrdersController` returning `clientId`, `tenantId`, and data from the service; never read tenant directly from a caller header.
+3. Using `@SpringBootTest + @AutoConfigureMockMvc` and mocking the verifier/service, send `X-API-Key: key-reader`. Assert `200`, the expected principal, that the verifier was called once, and that the service queried the matching tenant.
+4. Send requests with a missing key and with `invalid-key`. Assert `401`, that the entry point ran, and that the service was never called.
+5. Send a valid key lacking `SCOPE_orders.read`. Assert `403`, that the denied handler ran, and that the service was never called.
+6. Execute two consecutive requests: the first with a valid key, the second with no key. The second request must still return `401`.
+7. Build a real verifier test implementation backed by a key store/expiry/revocation, adding cases for revoked keys, expired keys, duplicate headers, and cross-tenant requests. Use `Clock.fixed` if the verifier evaluates expiration logic.
+8. Start the server with `@SpringBootTest(RANDOM_PORT)` and send the key via `TestRestTemplate`; ensure tests do not rely on `@WithMockUser`.
+9. If your project uses WebFlux, replace the Servlet filter with `AuthenticationWebFilter`/`ReactiveAuthenticationManager`, use `WebTestClient` to send `X-API-Key`, and verify `ReactiveApiKeyVerifier`. Never use `mockJwt()` or `mockUser()` in tests checking real authentication.
 
-**Tiêu chí hoàn thành:** test phải chứng minh **filter do ứng dụng tự viết thực sự chạy**, đọc đúng credential, yêu cầu verifier xác thực, tạo principal đúng tenant/scope và phân biệt được `200/401/403`. Một test bơm sẵn `Authentication` không thể thay cho các bằng chứng đó, dù nó rất hữu ích cho kiểm tra authorization sau xác thực.
+**Completion criteria:** tests must prove that **the application's custom filter genuinely runs**, extracts the credential accurately, invokes the verifier, builds a principal with the right tenant/scopes, and distinguishes `200/401/403`. Pre-injecting `Authentication` cannot substitute for that evidence, even though it remains useful for post-authentication authorization tests.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security — Servlet Architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html): `FilterChainProxy`, `SecurityFilterChain`, thứ tự filter và integration với Servlet.
-- [Spring Security — Adding Custom Filters](https://docs.spring.io/spring-security/reference/servlet/architecture.html#servlet-adding-filters): `addFilterBefore`, `addFilterAfter` và lưu ý khi đăng ký filter.
-- [Spring Security — ExceptionTranslationFilter](https://docs.spring.io/spring-security/reference/servlet/architecture.html#servlet-exceptiontranslationfilter): `AuthenticationEntryPoint` và `AccessDeniedHandler`.
-- [Spring Security — MockMvc Security Tests](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): áp dụng filter với `MockMvc` và các helper security.
+- [Spring Security — Servlet Architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html): `FilterChainProxy`, `SecurityFilterChain`, filter ordering, and Servlet integration.
+- [Spring Security — Adding Custom Filters](https://docs.spring.io/spring-security/reference/servlet/architecture.html#servlet-adding-filters): `addFilterBefore`, `addFilterAfter`, and filter registration considerations.
+- [Spring Security — ExceptionTranslationFilter](https://docs.spring.io/spring-security/reference/servlet/architecture.html#servlet-exceptiontranslationfilter): `AuthenticationEntryPoint` and `AccessDeniedHandler`.
+- [Spring Security — MockMvc Security Tests](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): applying filters with `MockMvc` and security helpers.
 - [Spring Security — WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html): `ServerHttpSecurity`, `SecurityWebFilterChain`, `WebFilter`.
-- [Spring Security — Reactive Authentication](https://docs.spring.io/spring-security/reference/reactive/authentication/index.html): `AuthenticationWebFilter` và các cơ chế xác thực Reactive.
-- [Spring Security — Reactive WebTestClient Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): setup `WebTestClient` và `springSecurity()`.
-- [OWASP — REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): credential transmission, HTTPS, authorization và bảo vệ API.
+- [Spring Security — Reactive Authentication](https://docs.spring.io/spring-security/reference/reactive/authentication/index.html): `AuthenticationWebFilter` and Reactive authentication mechanisms.
+- [Spring Security — Reactive WebTestClient Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): configuring `WebTestClient` and `springSecurity()`.
+- [OWASP — REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): credential transmission, HTTPS, authorization, and API protection.

@@ -1,21 +1,21 @@
-# Xây dựng chức năng tìm kiếm danh bạ từ schema đến API
+# Building a Directory Search Feature from Schema to API
 
-Bài thực hành thuộc chương **Thực hành** của `SPRING_DATA_LDAP`. Bạn sẽ xây dựng một chức năng tìm kiếm danh bạ nhân viên hoàn chỉnh: thiết kế cây LDAP và schema, tạo dữ liệu bằng LDIF, ánh xạ entry sang Java với Spring Data LDAP, truy vấn bằng `LdapTemplate` và công bố REST API để ứng dụng khác gọi.
+This lab belongs to the **Practice** chapter of `SPRING_DATA_LDAP`. You will build a complete employee directory search feature: designing the LDAP tree and schema, creating data with LDIF, mapping entries to Java with Spring Data LDAP, querying with `LdapTemplate`, and exposing a REST API for other applications to call.
 
-Ví dụ dùng Java 17+, Spring Boot có Spring Data LDAP, một LDAP directory hỗ trợ schema `inetOrgPerson` và cơ chế TLS. Bạn có thể dùng OpenLDAP hoặc directory thử nghiệm tương đương. Tên miền `example.org`, mật khẩu và tên người đều là dữ liệu minh họa.
+The example uses Java 17+, Spring Boot with Spring Data LDAP, an LDAP directory supporting the `inetOrgPerson` schema, and TLS. You can use OpenLDAP or an equivalent test directory. The domain `example.org`, passwords, and person names are illustrative data.
 
-## 1. Bài toán, yêu cầu và tiêu chí hoàn thành
+## 1. Problem Statement, Requirements, and Completion Criteria
 
-Đội nội bộ muốn tra cứu danh bạ theo một phần tên người. Mỗi kết quả gồm mã người dùng, họ tên, email công việc và chức danh. Người gọi API không cần hiểu DN hay LDAP filter.
+An internal team wants to look up directory contacts by a partial person name. Each result includes the user ID, full name, work email, and job title. API callers do not need to understand DNs or LDAP filters.
 
-**Hợp đồng API mục tiêu:**
+**Target API contract:**
 
 ~~~http
 GET /api/v1/contacts?name=An&limit=10
 Accept: application/json
 ~~~
 
-Kết quả minh họa:
+Illustrative response:
 
 ~~~json
 [
@@ -28,35 +28,35 @@ Kết quả minh họa:
 ]
 ~~~
 
-Yêu cầu thực hành:
+Lab requirements:
 
-1. Mô hình hóa nhân viên bằng `inetOrgPerson`, bảo đảm có `cn` và `sn` theo schema.
-2. Chỉ tìm trong nhánh `ou=people,dc=example,dc=org`, không quét toàn directory.
-3. Tìm theo chuỗi con của `cn`, bỏ qua những trường hồ sơ không được phép trả ra ngoài.
-4. Có kiểm tra dữ liệu đầu vào và giới hạn tối đa 50 kết quả mỗi yêu cầu.
-5. Truy vấn LDAP có bộ lọc an toàn; không ghép filter từ đầu vào tự do.
-6. Dùng TLS và tài khoản dịch vụ chỉ đọc; thông tin bí mật được cung cấp từ môi trường.
-7. Kiểm tra đường đi từ LDIF đến JSON trả về, bao gồm cả ca lỗi.
+1. Model employees with `inetOrgPerson`, ensuring `cn` and `sn` are present as required by the schema.
+2. Search only within the `ou=people,dc=example,dc=org` branch without scanning the entire directory.
+3. Search by substring of `cn`, omitting profile fields that must not be exposed externally.
+4. Validate input data and cap results at a maximum of 50 per request.
+5. Execute LDAP queries with safe filters; never concatenate filters from free-form input.
+6. Use TLS and a read-only service account; supply secrets via environment variables.
+7. Verify the end-to-end flow from LDIF to the returned JSON, including error cases.
 
-Kết quả là một đường dẫn dữ liệu rõ ràng:
+The result is a clear data flow path:
 
 ~~~mermaid
 flowchart LR
     A["GET /api/v1/contacts?name=An"] --> B["ContactsController"]
     B --> C["ContactSearchService"]
-    C --> D["LdapTemplate + bộ lọc có tham số"]
+    C --> D["LdapTemplate + parameterized filter"]
     D --> E["LDAP directory: ou=people"]
     E --> D
-    D --> F["ContactView: dữ liệu công khai được chọn lọc"]
+    D --> F["ContactView: selected public data"]
     F --> B
     B --> G["HTTP 200 + JSON"]
 ~~~
 
-## 2. Thiết kế cây thư mục và schema trước khi viết Java
+## 2. Designing the Directory Tree and Schema Before Writing Java
 
-Thư mục LDAP là cây entry (DIT), không phải bảng quan hệ. Mỗi entry có một **DN** xác định vị trí và các `objectClass` mô tả cấu trúc/thuộc tính.
+An LDAP directory is a tree of entries (DIT), not a relational table. Each entry has a **DN** identifying its location and `objectClass` values describing its structure and attributes.
 
-Cây dữ liệu của bài lab:
+Directory tree for this lab:
 
 ~~~text
 dc=example,dc=org
@@ -67,17 +67,17 @@ dc=example,dc=org
     └── cn=svc-reader
 ~~~
 
-DN đầy đủ của nhân viên An là:
+The full DN of employee An is:
 
 ~~~text
 uid=an,ou=people,dc=example,dc=org
 ~~~
 
-Trong đó `uid=an` là **RDN** của entry, `uid` là một **thuộc tính**, còn toàn bộ chuỗi là **DN**. Đừng đồng nhất ba khái niệm: cùng giá trị `uid` có thể xuất hiện ở những entry khác DN nếu server không cấu hình ràng buộc duy nhất cho thuộc tính.
+Here, `uid=an` is the entry's **RDN**, `uid` is an **attribute**, and the entire string is the **DN**. Do not conflate these three concepts: the same `uid` value can appear in entries at different DNs unless the server is configured with a uniqueness constraint for that attribute.
 
-### Vì sao chọn inetOrgPerson?
+### Why choose inetOrgPerson?
 
-`inetOrgPerson` là structural object class kế thừa:
+`inetOrgPerson` is a structural object class with the following inheritance chain:
 
 ~~~text
 top
@@ -86,23 +86,23 @@ top
         └── inetOrgPerson
 ~~~
 
-Theo schema chuẩn, `person` bắt buộc `cn` và `sn`. `organizationalPerson` bổ sung khả năng lưu thông tin tổ chức; `inetOrgPerson` cho phép các thuộc tính dùng nhiều trong hệ thống nhân sự/danh bạ như `uid`, `mail` và `displayName`. `uid` và `mail` **không trở thành bắt buộc chỉ vì chọn inetOrgPerson**; bài lab yêu cầu `uid` theo quy ước nghiệp vụ riêng.
+According to the standard schema, `person` requires `cn` and `sn`. `organizationalPerson` adds support for storing organizational details; `inetOrgPerson` enables attributes commonly used in HR/directory systems such as `uid`, `mail`, and `displayName`. `uid` and `mail` **do not become mandatory simply by choosing inetOrgPerson**; this lab requires `uid` as its own business convention.
 
-| Thuộc tính | Vai trò | Ràng buộc áp dụng trong bài lab |
+| Attribute | Role | Constraint applied in this lab |
 | --- | --- | --- |
-| `objectClass` | Cho server biết schema entry. | Có chuỗi `top`, `person`, `organizationalPerson`, `inetOrgPerson`. |
-| `uid` | Mã người dùng và RDN của entry. | Bắt buộc theo nghiệp vụ, không trống, duy nhất trong phạm vi quản lý. |
-| `cn` | Họ tên dùng để tìm kiếm. | Bắt buộc theo `person`. |
-| `sn` | Họ của người dùng. | Bắt buộc theo `person`. |
-| `mail` | Email công việc. | Tùy chọn theo schema; API cho phép giá trị `null` khi không có. |
-| `title` | Chức danh. | Tùy chọn theo schema; API cho phép giá trị `null` khi không có. |
-| `userPassword` | Dữ liệu liên quan xác thực. | Không đưa vào DTO, log hoặc JSON danh bạ. |
+| `objectClass` | Tells the server the entry's schema. | Contains the chain `top`, `person`, `organizationalPerson`, `inetOrgPerson`. |
+| `uid` | User ID and entry RDN. | Required by business rules, non-empty, unique within the managed scope. |
+| `cn` | Full name used for searching. | Required by `person`. |
+| `sn` | User's surname. | Required by `person`. |
+| `mail` | Work email. | Optional by schema; API allows `null` when absent. |
+| `title` | Job title. | Optional by schema; API allows `null` when absent. |
+| `userPassword` | Authentication-related data. | Never included in DTOs, logs, or directory JSON responses. |
 
-**Ranh giới truy cập:** tài khoản `cn=svc-reader,ou=service,dc=example,dc=org` có quyền tìm các thuộc tính cần thiết dưới `ou=people`; nó không cần quyền sửa người dùng hay đọc mật khẩu. Việc cấp quyền cụ thể do ACL của directory quyết định.
+**Access boundary:** the account `cn=svc-reader,ou=service,dc=example,dc=org` has permission to search the required attributes under `ou=people`; it does not need permission to modify users or read passwords. Specific permissions are enforced by the directory's ACLs.
 
-## 3. Chuẩn bị dữ liệu mẫu bằng LDIF
+## 3. Preparing Sample Data with LDIF
 
-Giả định base entry `dc=example,dc=org` và tài khoản dịch vụ đã được quản trị viên tạo trước. Có thể nạp các entry sau vào directory kiểm thử sau khi bảo đảm schema hỗ trợ `inetOrgPerson`.
+Assume the base entry `dc=example,dc=org` and the service account have already been created by an administrator. You can load the following entries into a test directory after verifying that the schema supports `inetOrgPerson`.
 
 ~~~ldif
 dn: ou=people,dc=example,dc=org
@@ -135,9 +135,9 @@ mail: mai@example.org
 title: QA Engineer
 ~~~
 
-Hãy đặt đoạn trên trong file fixture của **môi trường lab** rồi nhập bằng công cụ LDAP của môi trường, chẳng hạn `ldapadd`. Chỉ dùng tài khoản có quyền thêm entry cho bước thiết lập; ứng dụng chạy API sẽ dùng tài khoản chỉ đọc.
+Place the snippet above in a fixture file for your **lab environment** and import it using your environment's LDAP tool, such as `ldapadd`. Use an account with entry-creation privileges only for this setup step; the application serving the API will use the read-only account.
 
-Đọc lại dữ liệu mẫu (lệnh có `-W` để nhập mật khẩu theo lời nhắc, tránh đưa mật khẩu vào lịch sử lệnh):
+Read back the sample data (the command uses `-W` to prompt for the password interactively, avoiding storing the password in command history):
 
 ~~~bash
 ldapsearch -x \
@@ -148,20 +148,20 @@ ldapsearch -x \
   dn objectClass uid cn sn mail title
 ~~~
 
-Kỳ vọng: có đúng một entry `uid=an`; thấy `cn: Nguyen Van An` và `sn: Nguyen`. Nếu công cụ báo lỗi chứng chỉ TLS hoặc quyền truy cập, cần sửa cấu hình/cấp quyền trước khi tiếp tục.
+Expected result: exactly one entry `uid=an`; showing `cn: Nguyen Van An` and `sn: Nguyen`. If the tool reports a TLS certificate error or permission error, fix the configuration or ACLs before proceeding.
 
-## 4. Khởi tạo ứng dụng Spring Boot
+## 4. Initializing the Spring Boot Application
 
-Với dự án Maven/Gradle đang quản lý phiên bản Spring Boot và dependency tương thích, thêm các starter:
+With a Maven/Gradle project managing compatible Spring Boot and dependency versions, add these starters:
 
-- `spring-boot-starter-data-ldap`: hỗ trợ Spring Data LDAP và Spring LDAP.
-- `spring-boot-starter-web`: xây dựng REST API.
-- `spring-boot-starter-validation`: phục vụ các ràng buộc đầu vào khi mở rộng API.
-- `spring-boot-starter-test`: tạo kiểm thử đơn vị và tích hợp.
+- `spring-boot-starter-data-ldap`: provides Spring Data LDAP and Spring LDAP support.
+- `spring-boot-starter-web`: builds the REST API.
+- `spring-boot-starter-validation`: supports input validation constraints when extending the API.
+- `spring-boot-starter-test`: provides unit and integration testing support.
 
-Đây là các **tên dependency**, không phải đoạn cấu hình build hoàn chỉnh. Khi dùng Spring Boot, hãy để BOM/plugin của dự án quản lý phiên bản tương thích thay vì tự ghép các phiên bản Spring LDAP khác nhau.
+These are **dependency names**, not a complete build configuration snippet. When using Spring Boot, let the project's BOM/plugin manage compatible versions instead of manually mixing different Spring LDAP versions.
 
-Cấu hình `application.yml`:
+`application.yml` configuration:
 
 ~~~yaml
 spring:
@@ -172,9 +172,9 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Biến môi trường `LDAP_BIND_PASSWORD` cung cấp mật khẩu service account. Cần cấu hình truststore/chứng chỉ để JVM xác minh **chứng chỉ và tên máy chủ LDAP**. Dùng `ldaps://` hoặc StartTLS đã thiết lập thành công **trước khi Bind**; không tắt xác minh TLS chỉ để làm cho lab chạy.
+The `LDAP_BIND_PASSWORD` environment variable supplies the service account password. Configure a truststore/certificate so the JVM verifies both the **LDAP server certificate and hostname**. Use `ldaps://` or StartTLS established **before Bind**; do not disable TLS verification just to make the lab run.
 
-Tùy môi trường, bạn có thể dùng các package:
+Depending on your environment, you can structure the packages as:
 
 ~~~text
 com.example.directory
@@ -187,11 +187,11 @@ com.example.directory
 └── web/DirectoryErrorHandler.java
 ~~~
 
-Các đoạn Java dưới đây là các file minh họa độc lập, cùng nằm trong một project Spring Boot. Thêm package/import như ví dụ và bật component scanning theo package gốc của ứng dụng.
+The Java snippets below are standalone illustrative files within the same Spring Boot project. Add package declarations/imports as shown and enable component scanning under the application's root package.
 
-## 5. Ánh xạ LDAP entry thành đối tượng Java
+## 5. Mapping LDAP Entries to Java Objects
 
-Spring Data LDAP dùng ODM mapping để chuyển entry thành Java object. `@Entry` mô tả base và object class; `@Id` lưu DN (kiểu `javax.naming.Name`); `@Attribute` ánh xạ giá trị LDAP sang trường Java.
+Spring Data LDAP uses ODM mapping to convert entries into Java objects. `@Entry` specifies the base and object classes; `@Id` stores the DN (type `javax.naming.Name`); `@Attribute` maps LDAP attribute values to Java fields.
 
 `model/DirectoryPerson.java`:
 
@@ -250,11 +250,11 @@ public class DirectoryPerson {
 }
 ~~~
 
-Ở ví dụ này, `@Entry(base = "ou=people")` chỉ nhánh tương đối với base `dc=example,dc=org` cấu hình trong `ContextSource`. Trường `dn` không phải mã tự tăng kiểu cơ sở dữ liệu quan hệ; đó là địa chỉ entry trong cây LDAP.
+In this example, `@Entry(base = "ou=people")` specifies a branch relative to the `dc=example,dc=org` base configured in `ContextSource`. The `dn` field is not an auto-increment ID like in a relational database; it is the entry's address in the LDAP tree.
 
-Ánh xạ `cn` và `mail` sang một `String` có nghĩa ứng dụng đang **giả định mỗi trường chỉ sử dụng một giá trị**. Một số thuộc tính LDAP cho phép nhiều giá trị; nếu dữ liệu của tổ chức dùng chúng, cần thiết kế collection và kiểm tra mapping thích hợp.
+Mapping `cn` and `mail` to a `String` means the application **assumes each field uses only a single value**. Some LDAP attributes allow multiple values; if your organization's data uses multi-valued attributes, design collections and test the mapping accordingly.
 
-Repository cung cấp cách truy vấn theo thuộc tính đã ánh xạ, thuận tiện cho thao tác chính xác theo `uid`:
+The repository provides queries by mapped attributes, convenient for exact lookups by `uid`:
 
 `repository/DirectoryPersonRepository.java`:
 
@@ -272,13 +272,13 @@ public interface DirectoryPersonRepository
 }
 ~~~
 
-`findByUid` giúp thực hiện một phép tìm theo thuộc tính `uid`. Phần chức năng tìm theo **chuỗi con của tên** ở các bước tiếp theo sẽ dùng `LdapTemplate` để kiểm soát base, phạm vi tìm kiếm, bộ lọc và giới hạn số kết quả.
+`findByUid` performs an exact lookup by the `uid` attribute. The **name substring search** feature in the next steps will use `LdapTemplate` to control the base, search scope, filter, and result limit.
 
-**Lưu ý tính duy nhất:** `Optional<DirectoryPerson>` chỉ thích hợp khi ứng dụng/directory bảo đảm duy nhất `uid` trong phạm vi tìm kiếm; schema của `inetOrgPerson` không tự ràng buộc mọi `uid` là duy nhất.
+**Uniqueness note:** `Optional<DirectoryPerson>` is appropriate only when the application or directory guarantees `uid` uniqueness within the search scope; the `inetOrgPerson` schema does not enforce `uid` uniqueness on its own.
 
-## 6. Chọn DTO cho dữ liệu trả về API
+## 6. Choosing a DTO for API Responses
 
-API không nên xuất trực tiếp đối tượng `DirectoryPerson`, vì sau này entity có thể chứa DN, thuộc tính nội bộ hoặc thông tin không nên công bố.
+The API should not expose `DirectoryPerson` objects directly, because entities may later contain DNs, internal attributes, or information that should not be published.
 
 `api/ContactView.java`:
 
@@ -293,17 +293,17 @@ public record ContactView(
 ) {}
 ~~~
 
-DTO là hợp đồng giữa ứng dụng và client. Bốn trường được chọn đủ cho chức năng danh bạ; không có DN, ACL, `objectClass` hoặc thuộc tính liên quan mật khẩu. Phân quyền xem danh bạ vẫn phải được thực hiện ở tầng API và LDAP.
+The DTO is the contract between the application and the client. The four selected fields are sufficient for the directory feature; there are no DNs, ACLs, `objectClass` values, or password-related attributes. Authorization to view the directory must still be enforced at both the API and LDAP layers.
 
-## 7. Viết lớp tìm kiếm bằng LdapTemplate
+## 7. Writing the Search Service with LdapTemplate
 
-Ví dụ hỗ trợ tìm một phần tên với các quy tắc:
+The example supports partial name search with the following rules:
 
-- `name` dài 2–60 ký tự, chỉ gồm chữ Unicode, dấu tiếng Việt, số, khoảng trắng và một vài dấu thường có trong tên.
-- Từ khóa chứa `*`, `(`, `)`, dấu gạch chéo ngược hoặc ký tự điều khiển sẽ bị từ chối; đây là quy tắc **đầu vào của bài lab**, có thể điều chỉnh theo tên thật của người dùng.
-- `limit` nằm trong khoảng 1–50.
-- Chỉ tìm **entry con trực tiếp** của `ou=people`, có `objectClass=inetOrgPerson`, `cn` chứa từ khóa.
-- Bộ lọc được tạo bằng API của Spring LDAP, không nối nguyên filter từ request.
+- `name` is 2–60 characters long, consisting only of Unicode letters, combining marks (such as Vietnamese diacritics), digits, spaces, and a few punctuation marks common in names.
+- Keywords containing `*`, `(`, `)`, backslashes, or control characters are rejected; this is a **lab input rule** that can be adjusted to accommodate real user names.
+- `limit` is between 1 and 50.
+- Search only **direct child entries** of `ou=people` with `objectClass=inetOrgPerson` where `cn` contains the keyword.
+- Build the filter using the Spring LDAP API rather than concatenating a raw filter from the request.
 
 `service/ContactSearchService.java`:
 
@@ -347,8 +347,8 @@ public class ContactSearchService {
                     "limit must be between 1 and 50");
         }
 
-        // Chỉ dấu * do ứng dụng thêm vào để tìm substring.
-        // term không chứa toán tử/filter control từ người dùng.
+        // Only the * added by the application is used for substring matching.
+        // term contains no filter operators or control characters from the user.
         String pattern = "*" + term + "*";
 
         LdapQuery query = LdapQueryBuilder.query()
@@ -375,28 +375,28 @@ public class ContactSearchService {
 }
 ~~~
 
-### Vì sao truy vấn này an toàn hơn ghép filter?
+### Why is this query safer than filter string concatenation?
 
-Đoạn code kiểm tra từ khóa **trước khi** xây dựng bộ lọc, loại những ký tự LDAP filter đặc biệt khỏi phần dữ liệu người dùng có thể kiểm soát. `LdapQueryBuilder` áp dụng các thao tác truy vấn có cấu trúc; dấu `*` được **ứng dụng tự đưa vào** để biểu thị tìm chuỗi con. Do đó không có đường cho người dùng chèn tùy ý một biểu thức filter hoàn chỉnh như `(|(cn=*)(uid=*))`.
+The code validates the keyword **before** building the filter, excluding special LDAP filter characters from user-controlled input. `LdapQueryBuilder` applies structured query operations; the `*` wildcards are **supplied by the application itself** to express substring matching. As a result, there is no way for a user to inject an arbitrary full filter expression such as `(|(cn=*)(uid=*))`.
 
-Trong ứng dụng thực tế, đôi khi tên hợp lệ có dấu ngoặc, dấu sao hoặc các ký tự khác. Khi đó cần thiết kế cơ chế **escape giá trị dữ liệu** theo RFC 4515, đồng thời cho phép wildcard do ứng dụng xác định; không nên chỉ mở rộng regex rồi nối giá trị chưa escape vào filter.
+In real-world applications, valid names sometimes contain parentheses, asterisks, or other special characters. In that case, you need to implement **filter value escaping** per RFC 4515 while keeping application-defined wildcards separate; do not simply relax the regex and concatenate unescaped values into a filter.
 
-Các cấu hình tìm kiếm có ý nghĩa:
+Key search settings:
 
-| Thiết lập | Tác dụng |
+| Setting | Effect |
 | --- | --- |
-| `.base("ou=people")` | Giới hạn nhánh tìm kiếm, tương đối với base của connection. |
-| `SearchScope.ONELEVEL` | Chỉ tìm entry con trực tiếp của `ou=people`; chuyển sang `SUBTREE` nếu người dùng được đặt ở nhiều nhánh con. |
-| `objectClass=inetOrgPerson` | Chỉ nhận entry thuộc lớp người dùng mong muốn. |
-| `cn` với `like("*An*")` | Tìm tên chứa `An` theo matching rule của directory. |
-| `countLimit(limit)` | Yêu cầu giới hạn số entry trả về trong phép tìm. |
-| `timeLimit(3_000)` | Giới hạn thời gian tìm ở phía truy vấn; vẫn cần cấu hình timeout kết nối/đọc phù hợp. |
+| `.base("ou=people")` | Restricts the search branch, relative to the connection's base DN. |
+| `SearchScope.ONELEVEL` | Searches only direct child entries of `ou=people`; switch to `SUBTREE` if users are organized across nested sub-OUs. |
+| `objectClass=inetOrgPerson` | Matches only entries of the expected person object class. |
+| `cn` with `like("*An*")` | Searches for names containing `An` according to the directory's matching rule. |
+| `countLimit(limit)` | Requests a cap on the number of entries returned by the search. |
+| `timeLimit(3_000)` | Limits search execution time at the query level; appropriate connect/read timeouts must still be configured. |
 
-LDAP server có thể có các giới hạn riêng về kết quả, thời gian và ACL. Kết quả theo `countLimit` **không tương đương phân trang ổn định**; nếu cần duyệt thư mục lớn, phải thiết kế giải pháp phân trang phù hợp với LDAP server (ví dụ simple paged results control) và thứ tự/độ ổn định kết quả.
+LDAP servers may enforce their own result limits, time limits, and ACLs. Results bounded by `countLimit` **are not equivalent to stable pagination**; if you need to browse a large directory, design a proper LDAP pagination solution supported by your server (such as the simple paged results control) along with result ordering and stability guarantees.
 
-Đặc biệt, thao tác **substring search với dấu `*` đầu chuỗi** có thể tốn tài nguyên khi dữ liệu lớn. Khi triển khai thật, cần xem xét chỉ mục LDAP, độ dài từ khóa tối thiểu, giới hạn tốc độ API và khả năng tìm tiền tố thay vì chuỗi con.
+In particular, a **substring search with a leading `*`** can be expensive on large datasets. In production, consider LDAP indexing, minimum keyword length, API rate limiting, and prefix search instead of full substring search.
 
-## 8. Tạo REST controller và xử lý lỗi có chủ đích
+## 8. Creating the REST Controller and Intentional Error Handling
 
 `web/ContactsController.java`:
 
@@ -433,9 +433,9 @@ public class ContactsController {
 }
 ~~~
 
-Spring MVC chuyển `List<ContactView>` thành JSON. Khi `name` thiếu, framework thường trả `400 Bad Request` do thiếu tham số bắt buộc. Khi `limit` không thể chuyển thành số nguyên, framework cũng xử lý thành lỗi đầu vào.
+Spring MVC serializes `List<ContactView>` to JSON. When `name` is missing, the framework typically returns `400 Bad Request` due to the missing required parameter. When `limit` cannot be parsed as an integer, the framework also handles it as an input error.
 
-Với lỗi do service tự phát hiện, nên trả mã rõ ràng thay vì để thông báo nội bộ lọt tới client. `web/DirectoryErrorHandler.java`:
+For errors detected by the service itself, return explicit error codes instead of leaking internal messages to the client. `web/DirectoryErrorHandler.java`:
 
 ~~~java
 package com.example.directory.web;
@@ -469,27 +469,27 @@ public class DirectoryErrorHandler {
 }
 ~~~
 
-Đây là **quy ước lỗi đơn giản cho lab**: hệ thống sản xuất cần phân biệt chi tiết lỗi quyền truy cập, timeout, quá giới hạn, truy vấn sai, lỗi cấu hình và lỗi hạ tầng trong log nội bộ; không lộ địa chỉ directory, DN, mật khẩu hay chi tiết stack trace cho người dùng API.
+This is a **simple error convention for the lab**: production systems must distinguish access errors, timeouts, size-limit exceeded errors, invalid queries, configuration errors, and infrastructure failures in internal logs; never expose directory hosts, DNs, passwords, or stack traces to API consumers.
 
-### Các HTTP response kỳ vọng
+### Expected HTTP responses
 
-| Yêu cầu | HTTP dự kiến | Phản hồi |
+| Request | Expected HTTP | Response |
 | --- | --- | --- |
-| `GET /api/v1/contacts?name=An&limit=10` | 200 | JSON array các nhân viên phù hợp, tối đa 10 phần tử. |
-| `GET /api/v1/contacts?name=ZZZZ` | 200 | `[]` nếu không khớp. |
-| `GET /api/v1/contacts?name=A` | 400 | Từ khóa ngắn hơn yêu cầu 2 ký tự. |
-| `GET /api/v1/contacts?name=An&limit=1000` | 400 | `limit` vượt quá 50. |
-| `GET /api/v1/contacts?name=*` | 400 | Không chấp nhận ký tự wildcard từ client. |
-| `GET /api/v1/contacts` | 400 | Thiếu tham số `name`. |
-| Directory không truy cập được và phát sinh `NamingException` | 503 | Thông báo lỗi chung, không lộ thông tin kết nối. |
+| `GET /api/v1/contacts?name=An&limit=10` | 200 | JSON array of matching employees, up to 10 items. |
+| `GET /api/v1/contacts?name=ZZZZ` | 200 | `[]` when there are no matches. |
+| `GET /api/v1/contacts?name=A` | 400 | Keyword shorter than the 2-character minimum. |
+| `GET /api/v1/contacts?name=An&limit=1000` | 400 | `limit` exceeds 50. |
+| `GET /api/v1/contacts?name=*` | 400 | Wildcard characters from the client are not accepted. |
+| `GET /api/v1/contacts` | 400 | Missing `name` parameter. |
+| Directory unreachable and throws `NamingException` | 503 | Generic error message without exposing connection details. |
 
-Nếu API công khai trong nội bộ doanh nghiệp, nên đặt cơ chế xác thực và phân quyền HTTP ở phía trước controller, ví dụ Spring Security cho nhóm có quyền xem danh bạ, kết hợp giới hạn tần suất và audit phù hợp. **Bind bằng tài khoản dịch vụ LDAP không tự xác thực người gọi HTTP.**
+If the API is exposed internally within an enterprise, place HTTP authentication and authorization in front of the controller—for example, Spring Security restricted to groups authorized to view the directory—combined with rate limiting and appropriate auditing. **Binding with an LDAP service account does not authenticate the HTTP caller.**
 
-## 9. Chạy thử từ directory đến API
+## 9. Testing End-to-End from Directory to API
 
-Trước hết xác minh directory có dữ liệu bằng `ldapsearch`. Sau đó chạy ứng dụng với biến môi trường cung cấp mật khẩu (không nhập mật khẩu vào command trực tiếp nếu môi trường ghi lịch sử command).
+First verify that the directory contains data using `ldapsearch`. Then start the application with the environment variable providing the password (do not pass passwords directly on the command line if the shell records command history).
 
-Khi Spring Boot đã khởi động trên máy phát triển và endpoint ở `localhost:8080`, gửi:
+Once Spring Boot is running on your development machine with the endpoint at `localhost:8080`, send:
 
 ~~~bash
 curl --get "http://localhost:8080/api/v1/contacts" \
@@ -497,7 +497,7 @@ curl --get "http://localhost:8080/api/v1/contacts" \
   --data-urlencode "limit=10"
 ~~~
 
-Kết quả dự kiến khi dữ liệu LDIF đã nạp:
+Expected result when the LDIF data is loaded:
 
 ~~~json
 [
@@ -510,82 +510,82 @@ Kết quả dự kiến khi dữ liệu LDIF đã nạp:
 ]
 ~~~
 
-Chạy thêm một truy vấn không có kết quả:
+Run another query with no matches:
 
 ~~~bash
 curl --get "http://localhost:8080/api/v1/contacts" \
   --data-urlencode "name=KhongTonTai"
 ~~~
 
-Kỳ vọng `[]`. Thử `name=*` hoặc `limit=1000` để thấy lỗi `400`. Nếu môi trường đã bật Spring Security, các ví dụ `curl` cần bổ sung cơ chế xác thực HTTP tương ứng.
+Expect `[]`. Try `name=*` or `limit=1000` to observe the `400` error. If Spring Security is enabled in your environment, include the corresponding HTTP authentication headers in the `curl` examples.
 
-**Lưu ý:** URL HTTP chỉ nhằm kiểm thử ứng dụng ở `localhost`. Khi triển khai cho người dùng thật, API nên được xuất qua HTTPS và có chính sách xác thực/phân quyền; kết nối **từ API đến LDAP** vẫn phải được mã hóa riêng.
+**Note:** HTTP URLs are only for testing the application on `localhost`. When deploying for real users, expose the API over HTTPS with authentication and authorization policies; the connection **from the API to LDAP** must still be encrypted separately.
 
-## 10. Ma trận kiểm thử và tiêu chí nghiệm thu
+## 10. Test Matrix and Acceptance Criteria
 
-Nên có một LDAP directory dành riêng cho kiểm thử tích hợp với fixture xác định, để các phép thử không phụ thuộc dữ liệu nhân sự thật.
+Use a dedicated LDAP directory with deterministic fixtures for integration testing so tests do not depend on real HR data.
 
-| Trường hợp | Cách kiểm tra | Kết quả mong đợi |
+| Case | How to test | Expected result |
 | --- | --- | --- |
-| Schema hợp lệ | Nạp LDIF với `cn`, `sn` và chuỗi object class. | Directory chấp nhận cả hai entry mẫu. |
-| Schema thiếu dữ liệu | Thử tạo `inetOrgPerson` không có `sn`. | Directory kiểm tra schema từ chối entry. |
-| Đúng nội dung tìm kiếm | `name=An` | Trả về nhân viên An từ `ou=people`. |
-| Không tìm thấy | `name=KhongTonTai` | HTTP 200, JSON `[]`. |
-| Dữ liệu tùy chọn trống | Bỏ `title` khỏi fixture. | Kết quả vẫn có người dùng, `jobTitle` là `null` (nếu không cấu hình serializer bỏ null). |
-| Kiểm soát nhánh | Thêm entry khớp tên ngoài `ou=people`. | Entry ngoài nhánh không xuất hiện. |
-| Giới hạn số kết quả | Nạp hơn 50 entry khớp rồi gửi `limit=50`. | Không trả quá 50 entry; tùy server có thể áp dụng giới hạn/chính sách khác. |
-| Đầu vào không an toàn | `name=*`, `name=(cn=*)`, `name=An) (|...` | Bị từ chối `400`; không biến thành filter khác. |
-| Từ khóa quá ngắn | `name=A` | HTTP 400. |
-| Directory bị ngắt kết nối | Tắt thử directory hoặc chặn kết nối test. | API phản hồi lỗi có kiểm soát; không hiển thị thông tin nhạy cảm. |
-| Service account không có quyền đọc `mail` | Áp ACL cho tài khoản test. | Thực tế thuộc tính bị ẩn hoặc truy vấn bị từ chối tùy ACL; không được tự nâng quyền. |
-| Kiểm tra TLS | Dùng chứng chỉ không tin cậy trong môi trường test. | Kết nối bị từ chối; ứng dụng không tự hạ cấp về plaintext. |
-| Thay đổi dữ liệu | Sửa `title` của An, truy vấn lại. | Nhận giá trị mới theo directory, trừ khi ứng dụng chủ động bật cache. |
+| Valid schema | Load LDIF with `cn`, `sn`, and the object class chain. | Directory accepts both sample entries. |
+| Missing schema attributes | Try creating `inetOrgPerson` without `sn`. | Directory schema validation rejects the entry. |
+| Matching search term | `name=An` | Returns employee An from `ou=people`. |
+| Not found | `name=KhongTonTai` | HTTP 200, JSON `[]`. |
+| Missing optional data | Remove `title` from the fixture. | User is still returned, with `jobTitle` as `null` (unless the serializer is configured to omit nulls). |
+| Branch isolation | Add a matching entry outside `ou=people`. | Entry outside the branch does not appear. |
+| Result limit | Load more than 50 matching entries and send `limit=50`. | Returns at most 50 entries; server-side limits or policies may also apply. |
+| Unsafe input | `name=*`, `name=(cn=*)`, `name=An) (|...` | Rejected with `400`; never becomes a different filter. |
+| Keyword too short | `name=A` | HTTP 400. |
+| Directory disconnected | Stop the test directory or block the test connection. | API returns a controlled error without exposing sensitive details. |
+| Service account lacks `mail` read permission | Apply an ACL to the test account. | Attribute is omitted or query is denied depending on the ACL; never escalates privileges. |
+| TLS verification | Use an untrusted certificate in the test environment. | Connection is rejected; application never downgrades to plaintext. |
+| Data changes | Update An's `title`, then query again. | Returns the new value from the directory, unless caching is explicitly enabled. |
 
-Kiểm thử đơn vị có thể mock lớp truy vấn để xác minh đầu vào hợp lệ/không hợp lệ và ánh xạ DTO. Kiểm thử tích hợp phải thực sự trao đổi với directory có schema, bởi mock không thể thay thế việc phát hiện `objectClassViolation`, ACL, giới hạn tìm kiếm hay khác biệt matching rule giữa server.
+Unit tests can mock the query layer to verify valid/invalid inputs and DTO mapping. Integration tests must communicate with a real schema-aware directory, because mocks cannot catch `objectClassViolation`, ACL issues, search limits, or matching-rule differences across servers.
 
-Để kiểm tra hoạt động của repository, có thể dùng một kiểm thử tích hợp gọi `findByUid("an")` và xác minh `getCommonName()` bằng `Nguyen Van An`. Nếu truy vấn repository thất bại trong khi `ldapsearch` thành công, hãy kiểm tra base DN, scope, annotation mapping và quyền của service account.
+To verify repository behavior, write an integration test that calls `findByUid("an")` and asserts `getCommonName()` equals `Nguyen Van An`. If the repository query fails while `ldapsearch` succeeds, check the base DN, scope, annotation mappings, and service account permissions.
 
-## 11. Phân tích và xử lý các lỗi thường gặp
+## 11. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| `objectClassViolation` khi thêm entry | Thiếu `cn`/`sn` hoặc thuộc tính không được object class cho phép. | Kiểm tra LDIF và schema `inetOrgPerson` trên server. |
-| `No Such Object` | `ou=people` chưa được tạo hoặc base DN sai. | Kiểm tra DIT và cặp `spring.ldap.base` / `@Entry(base)` / `LdapQuery.base`. |
-| `Invalid credentials` khi khởi động hoặc truy vấn | DN hoặc mật khẩu service account sai, hoặc bị chính sách xác thực từ chối. | Kiểm tra tài khoản và TLS; không in mật khẩu ra log. |
-| Tìm thấy với `ldapsearch` nhưng API ra `[]` | Sai scope, base, filter, case/matching rule hoặc quyền đọc. | So sánh filter, DN gốc, `ONELEVEL` và ACL; thử lại cùng danh tính Bind. |
-| Kết quả trả về lẫn dữ liệu ngoài nhánh | Base/scope quá rộng. | Giới hạn `ou=people` và kiểm tra môi trường cấu hình. |
-| Giá trị email hoặc chức danh rỗng | Thuộc tính không có, khác tên, đa giá trị hoặc bị ACL ẩn. | Đọc lại entry bằng chính service account. |
-| Timeout hoặc truy vấn chậm | Search substring tốn tài nguyên, thiếu index hoặc directory quá lớn. | Đánh giá index, search scope, thời gian chờ, rate limit, phân trang. |
-| Thông tin nhạy cảm lộ qua API | Trả thẳng entity hoặc serialize toàn bộ Attributes. | Dùng DTO chứa danh sách trường công khai cố định. |
+| `objectClassViolation` when adding an entry | Missing `cn`/`sn` or attribute disallowed by the object classes. | Check the LDIF and the `inetOrgPerson` schema on the server. |
+| `No Such Object` | `ou=people` has not been created or base DN is wrong. | Check the DIT and the `spring.ldap.base` / `@Entry(base)` / `LdapQuery.base` combination. |
+| `Invalid credentials` on startup or query | Wrong service account DN or password, or rejected by auth policy. | Verify the account and TLS; never print passwords to logs. |
+| Found with `ldapsearch` but API returns `[]` | Wrong scope, base, filter, case/matching rule, or read permissions. | Compare filter, base DN, `ONELEVEL`, and ACLs; retest with the exact same Bind identity. |
+| Results include entries from outside the branch | Base or scope is too broad. | Restrict to `ou=people` and check environment configuration. |
+| Empty email or job title | Attribute missing, differently named, multi-valued, or hidden by ACL. | Read the entry again using the same service account. |
+| Timeout or slow queries | Expensive substring search, missing indexes, or very large directory. | Review indexes, search scope, timeouts, rate limits, and pagination. |
+| Sensitive data leaked via API | Returning entities directly or serializing all `Attributes`. | Use a DTO with a fixed list of public fields. |
 
-## 12. Mở rộng bài thực hành sau khi đã chạy ổn định
+## 12. Extending the Lab Once Stable
 
-Sau khi endpoint cơ bản hoạt động, có thể mở rộng theo các hướng thực tế:
+After the basic endpoint works reliably, you can extend it in practical directions:
 
-1. **Tìm theo nhiều điều kiện:** hỗ trợ phòng ban `ou` hoặc mã `uid`; xác định rõ khi nào dùng AND/OR, validate từng tham số và giữ ranh giới truy cập.
-2. **Phân trang LDAP thật:** sử dụng cơ chế paged results của directory và xử lý cookie giữa các trang. Không giả lập phân trang LDAP bằng cách lấy toàn bộ rồi `skip/limit` trong Java.
-3. **Sắp xếp và hiệu năng:** nghiên cứu server-side sort nếu server hỗ trợ; kiểm thử chỉ mục đối với truy vấn tên và quy mô dữ liệu thật.
-4. **Phân quyền API:** chỉ người dùng hoặc nhóm đã đăng nhập mới được tra cứu; service account LDAP chỉ cấp quyền đọc tối thiểu.
-5. **Xử lý thay đổi DN:** nếu mở rộng API để tạo/cập nhật hồ sơ, dùng API DN/ODM thích hợp và thao tác Modify DN cho việc đổi RDN. Không ghép DN từ đầu vào người dùng hay cho phép API tìm kiếm tự tiện sửa dữ liệu.
-6. **Theo dõi vận hành:** đo độ trễ, tỷ lệ lỗi TLS/LDAP, số lượng kết quả và rate limit nhưng không log mật khẩu, giá trị lọc chứa dữ liệu nhạy cảm hoặc hồ sơ đầy đủ khi không cần thiết.
+1. **Multi-criteria search:** support department `ou` or user ID `uid`; clearly define when to use AND/OR, validate each parameter, and preserve access boundaries.
+2. **True LDAP pagination:** use the directory's paged results mechanism and handle the cookie across pages. Do not simulate LDAP pagination by fetching everything and applying `skip/limit` in Java.
+3. **Sorting and performance:** investigate server-side sorting if supported by the server; benchmark indexes on name queries at realistic data sizes.
+4. **API authorization:** allow lookups only for authenticated users or groups; grant the LDAP service account least-privilege read access.
+5. **Handling DN changes:** if extending the API to create/update profiles, use proper DN/ODM APIs and the Modify DN operation for RDN changes. Never construct DNs from raw user input or let a search API mutate directory data.
+6. **Operational observability:** measure latency, TLS/LDAP error rates, result counts, and rate limits without logging passwords, filter values containing sensitive data, or full profiles unnecessarily.
 
-## 13. Câu hỏi tự đánh giá
+## 13. Self-Assessment Questions
 
-1. Vì sao entry `inetOrgPerson` vẫn bắt buộc `cn` và `sn`?
-2. Nếu một nhân viên có `uid=an` thì DN của họ được tạo từ những thành phần nào? Vì sao `uid` không tự động duy nhất trong toàn directory?
-3. Tại sao API nên trả `ContactView` thay vì serialize `DirectoryPerson`?
-4. `SearchScope.ONELEVEL` và `SearchScope.SUBTREE` khác nhau thế nào khi đặt nhân viên trong các OU con?
-5. Vì sao bộ lọc tìm chuỗi con sử dụng ký tự `*` cần phân biệt wildcard do ứng dụng định nghĩa với ký tự do người dùng nhập?
-6. Vì sao `countLimit(50)` chưa đủ để triển khai phân trang chuẩn cho một danh bạ lớn?
-7. Có thể coi tài khoản service LDAP đã Bind là chứng cứ người gọi REST API đã được xác thực không?
-8. Nếu `ldapsearch` trả dữ liệu nhưng API lại không tìm thấy, những giả thuyết nào nên kiểm tra đầu tiên?
+1. Why does an `inetOrgPerson` entry still require `cn` and `sn`?
+2. If an employee has `uid=an`, what components make up their DN? Why is `uid` not automatically unique across the entire directory?
+3. Why should the API return `ContactView` instead of serializing `DirectoryPerson`?
+4. How do `SearchScope.ONELEVEL` and `SearchScope.SUBTREE` differ when employees are placed in nested sub-OUs?
+5. Why must a substring filter using `*` distinguish application-defined wildcards from characters entered by the user?
+6. Why is `countLimit(50)` insufficient for implementing proper pagination over a large directory?
+7. Can a bound LDAP service account be treated as proof that the REST API caller is authenticated?
+8. If `ldapsearch` returns data but the API returns nothing, which hypotheses should you check first?
 
-**Kết quả cần đạt:** Có một directory với schema và LDIF hợp lệ, một đối tượng Java ánh xạ được entry, một truy vấn `LdapTemplate` kiểm soát phạm vi và filter, và một REST API trả đúng danh bạ qua DTO. Khi chuyển từ lab sang môi trường thật, phải giữ các ràng buộc TLS, ACL, bảo mật HTTP, giới hạn tìm kiếm và kiểm thử tích hợp.
+**Expected outcome:** You have a directory with a valid schema and LDIF data, a Java object mapped to entries, an `LdapTemplate` query controlling scope and filters, and a REST API returning directory contacts via a DTO. When moving from lab to production, preserve TLS, ACLs, HTTP security, search limits, and integration tests.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): mô hình entry, DN, object class và schema.
-- [RFC 2798 — Definition of the inetOrgPerson LDAP Object Class](https://www.rfc-editor.org/rfc/rfc2798): object class `inetOrgPerson`.
-- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): cú pháp và escaping cho filter LDAP.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): ánh xạ ODM và repository.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, `LdapQueryBuilder` và cấu hình LDAP context.
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entry model, DN, object classes, and schema.
+- [RFC 2798 — Definition of the inetOrgPerson LDAP Object Class](https://www.rfc-editor.org/rfc/rfc2798): the `inetOrgPerson` object class.
+- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): syntax and escaping for LDAP filters.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): ODM mapping and repositories.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, `LdapQueryBuilder`, and LDAP context configuration.

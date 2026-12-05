@@ -1,129 +1,129 @@
-# Chọn test slice và Testcontainers phù hợp với store mẫu
+# Choosing the Right Test Slice and Testcontainers for Your Sample Store
 
-## 1. Hai lựa chọn giải quyết hai câu hỏi khác nhau
+## 1. Two Choices Solve Two Different Questions
 
-Trong chương **Kiểm thử** của module **SPRING_DATA_COMMONS**, một bài test repository cần làm rõ hai điều:
+In the **Testing** chapter of the **SPRING_DATA_COMMONS** module, a repository test needs to clarify two things:
 
-1. Spring context phải nạp những thành phần nào để kiểm tra hành vi đang quan tâm?
-2. Hành vi đó phải chạy trên loại backend nào để kết quả có giá trị?
+1. Which components must the Spring context load to test the behavior of interest?
+2. Which backend must that behavior run against for the results to be valid?
 
-**Test slice** giới hạn phần ứng dụng được khởi tạo, chẳng hạn entity, mapping và repository JPA. **Testcontainers** cung cấp backend chạy trong container, chẳng hạn PostgreSQL hoặc MongoDB, với vòng đời phù hợp cho kiểm thử.
+A **test slice** limits the portion of the application that is initialized, such as JPA entities, mappings, and repositories. **Testcontainers** provides a containerized backend, such as PostgreSQL or MongoDB, with a lifecycle suited for testing.
 
-Hai lựa chọn này có thể kết hợp:
+These two choices can be combined:
 
-| Phạm vi Spring | Backend | Ví dụ mục tiêu |
+| Spring scope | Backend | Example goal |
 | --- | --- | --- |
-| Slice dữ liệu | Database nhúng | Kiểm tra nhanh một phần mapping/query không phụ thuộc dialect đích |
-| Slice dữ liệu | Database trong container | Kiểm tra repository với engine và các đặc điểm dữ liệu cần dùng |
-| Toàn ứng dụng | Database trong container | Kiểm tra service, transaction manager, converter và wiring tổng thể |
-| Không nạp Spring | Không cần backend | Kiểm tra thuật toán thuần hoặc logic quyết định trong service với test double |
+| Data slice | Embedded database | Quickly test a subset of mapping/queries not dependent on the target dialect |
+| Data slice | Containerized database | Test the repository against the required engine and data characteristics |
+| Full application | Containerized database | Test services, transaction manager, converters, and overall wiring |
+| No Spring context | No backend | Test pure algorithms or service decision logic with test doubles |
 
-Một test dùng Testcontainers vẫn có thể chỉ nạp slice. Một test dùng `@SpringBootTest` vẫn có thể trỏ nhầm backend. Vì vậy, không dùng tên annotation hoặc việc Docker đang chạy làm bằng chứng duy nhất cho phạm vi kiểm thử.
+A test using Testcontainers can still load only a slice. A test using `@SpringBootTest` can still point to the wrong backend. Therefore, never use an annotation name or the fact that Docker is running as the sole proof of test scope.
 
-Spring Data Commons cung cấp các abstraction như Repository, Pageable, Sort, projection và Query by Example. Việc thực thi các abstraction đó thuộc từng module store. Không có một test slice chung mang tên `@DataCommonsTest` để bảo đảm mọi loại repository hoạt động như nhau.
+Spring Data Commons provides abstractions such as `Repository`, `Pageable`, `Sort`, projections, and Query by Example. Executing those abstractions belongs to each store module. There is no universal test slice named `@DataCommonsTest` that guarantees every type of repository works the same way.
 
-## 2. Chọn bằng chứng trước khi chọn annotation
+## 2. Choose the Evidence Before Choosing the Annotation
 
-Hãy bắt đầu từ một câu có thể kiểm chứng:
+Start with a verifiable statement:
 
-- “Repository khởi tạo được với tên derived query này.”
-- “Sau khi ghi và đọc lại, chuỗi tiếng Việt cùng các field bắt buộc được giữ đúng.”
-- “Truy vấn active trả đúng hai phần tử ở trang đầu và đúng tổng số bản ghi.”
-- “Projection cung cấp đúng SKU và label.”
-- “Ràng buộc unique của schema thật từ chối SKU trùng.”
-- “Hai thao tác repository cùng rollback khi service thất bại.”
-- “Custom converter và auditing configuration thực tế được sử dụng.”
+- “The repository initializes with this derived query name.”
+- “After writing and reading back, Unicode strings and required fields are preserved accurately.”
+- “The active query returns the right two elements on the first page and the right total record count.”
+- “The projection supplies the right SKU and label.”
+- “The real schema's unique constraint rejects duplicate SKUs.”
+- “Both repository operations roll back together when the service fails.”
+- “The custom converter and auditing configuration are actually used.”
 
-Các câu này cần mức kiểm thử khác nhau.
+These statements require different levels of testing.
 
-| Bằng chứng cần có | Lựa chọn xuất phát |
+| Required evidence | Starting choice |
 | --- | --- |
-| Service chọn đúng nhánh khi repository trả dữ liệu | Unit test với test double phù hợp |
-| Mapping, query derivation, sort, page, projection của một store | Slice của module store và backend phù hợp |
-| SQL, index, converter hoặc constraint phụ thuộc engine | Slice trên engine tương ứng qua container |
-| Nhiều repository, nhiều bean cấu hình và ranh giới service | Test tích hợp nạp đủ cấu hình liên quan |
-| Migration nâng cấp schema cũ | Backend tương ứng, migration thật và fixture của phiên bản cũ |
+| Service picks the right branch when the repository returns data | Unit test with appropriate test doubles |
+| Store mapping, query derivation, sort, page, and projection | Store module's slice and an appropriate backend |
+| Engine-dependent SQL, indexes, converters, or constraints | Slice on the corresponding engine via a container |
+| Multiple repositories, configuration beans, and service boundaries | Integration test loading all relevant configuration |
+| Schema upgrade migrations | Corresponding backend, real migrations, and old-version fixtures |
 
-Một mock trả sẵn `PageImpl` không chứng minh store đã sinh count query đúng. Một mock trả projection đã dựng sẵn không chứng minh mapping từ kết quả truy vấn hoạt động. Ngược lại, không cần khởi động database chỉ để kiểm tra phép tính thuần không liên quan persistence.
+A mock returning a pre-built `PageImpl` does not prove the store generated the count query properly. A mock returning a pre-built projection does not prove mapping from query results works. Conversely, there is no need to start a database just to test a pure calculation unrelated to persistence.
 
 ~~~mermaid
 flowchart TD
-    A["Muốn kiểm chứng điều gì?"] --> B{"Có cần thực thi repository hoặc mapping thật?"}
-    B -- "Không" --> C["Unit test, không cần store"]
-    B -- "Có" --> D{"Có cần service hoặc wiring ngoài tầng dữ liệu?"}
-    D -- "Không" --> E["Chọn slice đúng module store"]
-    D -- "Có" --> F["Nạp cấu hình tích hợp cần thiết"]
-    E --> G{"Hành vi phụ thuộc engine hoặc schema đích?"}
+    A["What needs to be verified?"] --> B{"Need to execute a real repository or mapping?"}
+    B -- "No" --> C["Unit test, no store needed"]
+    B -- "Yes" --> D{"Need services or wiring outside the data layer?"}
+    D -- "No" --> E["Choose the slice matching the store module"]
+    D -- "Yes" --> F["Load the required integration configuration"]
+    E --> G{"Does behavior depend on target engine or schema?"}
     F --> G
-    G -- "Có" --> H["Backend tương ứng qua Testcontainers"]
-    G -- "Chưa cần" --> I["Có thể dùng backend thay thế với phạm vi kết luận rõ"]
-    H --> J["Kiểm tra kết nối, fixture, isolation và assertion"]
+    G -- "Yes" --> H["Corresponding backend via Testcontainers"]
+    G -- "Not yet" --> I["Can use an alternate backend with clear conclusion bounds"]
+    H --> J["Verify connection, fixtures, isolation, and assertions"]
     I --> J
 ~~~
 
-## 3. Chọn slice theo module đang thực thi
+## 3. Choose the Slice by the Executing Module
 
-Bảng sau dùng tên annotation của **Spring Boot 3.5**:
+The following table uses annotation names from **Spring Boot 3.5**:
 
-| Đường truy cập dữ liệu | Slice điển hình | Điểm cần phân biệt |
+| Data access path | Typical slice | Key distinction |
 | --- | --- | --- |
-| JPA entity và repository | `@DataJpaTest` | Nạp tầng JPA, có hỗ trợ TestEntityManager |
-| Spring Data JDBC aggregate/repository | `@DataJdbcTest` | Kiểm tra repository JDBC và mapping tương ứng |
-| SQL trực tiếp bằng Spring JDBC | `@JdbcTest` | Không thay cho slice Spring Data JDBC repository |
-| Repository/template R2DBC | `@DataR2dbcTest` | Nạp hạ tầng R2DBC, không phải JDBC |
-| Document/repository MongoDB | `@DataMongoTest` | Nạp hạ tầng MongoDB |
+| JPA entities and repositories | `@DataJpaTest` | Loads the JPA layer; supports `TestEntityManager` |
+| Spring Data JDBC aggregates/repositories | `@DataJdbcTest` | Tests JDBC repositories and corresponding mappings |
+| Direct SQL with Spring JDBC | `@JdbcTest` | Does not replace the Spring Data JDBC repository slice |
+| R2DBC repositories/templates | `@DataR2dbcTest` | Loads R2DBC infrastructure, not JDBC |
+| MongoDB documents/repositories | `@DataMongoTest` | Loads MongoDB infrastructure |
 
-Các store khác có slice và auto-configuration tương ứng tùy phiên bản Spring Boot. Đối chiếu danh sách được hỗ trợ thay vì suy từ tên một interface Commons. [Danh sách test slices của Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/appendix/test-auto-configuration/slices.html).
+Other stores have corresponding slices and auto-configuration depending on the Spring Boot version. Check the supported list rather than inferring from a Commons interface name. [Spring Boot 3.5 test slices list](https://docs.spring.io/spring-boot/3.5/appendix/test-auto-configuration/slices.html).
 
-`@DataJpaTest` tập trung vào thành phần JPA, có transaction test và rollback mặc định. Nó không nạp toàn bộ service/controller của ứng dụng. [DataJpaTest API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/orm/jpa/DataJpaTest.html).
+`@DataJpaTest` focuses on JPA components, with test transactions and rollback enabled by default. It does not load all application services/controllers. [DataJpaTest API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/orm/jpa/DataJpaTest.html).
 
-`@DataJdbcTest` cũng có transaction test và rollback mặc định cho phạm vi JDBC, nhưng không biến entity JPA thành aggregate JDBC. [DataJdbcTest API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/data/jdbc/DataJdbcTest.html).
+`@DataJdbcTest` also provides test transactions and default rollback for the JDBC scope, but it does not turn a JPA entity into a JDBC aggregate. [DataJdbcTest API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/data/jdbc/DataJdbcTest.html).
 
-Không gắn đồng thời `@DataJpaTest` và `@SpringBootTest` lên cùng một class để “có đủ mọi thứ”. Chọn một cơ chế bootstrap chính; nếu slice thiếu một cấu hình cụ thể, cân nhắc import có chủ đích hoặc chuyển sang test tích hợp phù hợp.
+Do not place both `@DataJpaTest` and `@SpringBootTest` on the same class “to get everything.” Choose one primary bootstrap mechanism; if a slice lacks a specific configuration, consider an intentional import or switch to an appropriate integration test.
 
-## 4. Chọn container theo store và hành vi cần kiểm tra
+## 4. Choose the Container by Store and Behavior Under Test
 
-Tên store chưa mô tả hết môi trường cần có:
+A store name alone does not describe the entire required environment:
 
-| Mẫu ứng dụng | Backend test phù hợp với mục tiêu | Chi tiết cần cố định |
+| Application pattern | Goal-appropriate test backend | Details to pin |
 | --- | --- | --- |
-| JPA hoặc JDBC dùng PostgreSQL | PostgreSQL container | Version, extension, collation và schema cần dùng |
-| JPA hoặc JDBC dùng MySQL | MySQL container | SQL mode, charset và quy tắc so sánh cần dùng |
-| MongoDB cần multi-document transaction | MongoDB với topology hỗ trợ transaction | Replica set và transaction configuration |
-| R2DBC dùng PostgreSQL | PostgreSQL container cùng driver R2DBC | ConnectionFactory và URL/protocol đúng |
-| Repository search dùng index/analyzer riêng | Engine search tương ứng | Mapping, analyzer và thời điểm dữ liệu có thể tìm thấy |
+| JPA or JDBC using PostgreSQL | PostgreSQL container | Required version, extensions, collation, and schema |
+| JPA or JDBC using MySQL | MySQL container | Required SQL mode, charset, and comparison rules |
+| MongoDB needing multi-document transactions | MongoDB with a transaction-capable topology | Replica set and transaction configuration |
+| R2DBC using PostgreSQL | PostgreSQL container with R2DBC driver | Correct `ConnectionFactory` and URL/protocol |
+| Search repository using custom indexes/analyzers | Corresponding search engine | Mapping, analyzers, and when data becomes searchable |
 
-Ví dụ, H2 có thể phục vụ một số kiểm thử nhanh nhưng không chứng minh câu SQL có extension riêng của PostgreSQL chạy được trên PostgreSQL. Chế độ tương thích không thay thế toàn bộ hành vi engine đích.
+For example, H2 can serve some fast tests but does not prove that a SQL statement using PostgreSQL-specific extensions will run on PostgreSQL. Compatibility modes do not replace full target-engine behavior.
 
-Ngay cả cùng engine, một container đơn lẻ cũng chưa tái hiện mọi đặc tính production như replication, failover hoặc tải đồng thời. Phạm vi kết luận nên gắn với cấu hình đã kiểm chứng.
+Even with the same engine, a single container does not reproduce every production characteristic such as replication, failover, or concurrent load. Keep conclusions bounded to the verified configuration.
 
-Image cần được chọn theo môi trường mục tiêu. Các tag trong bài là minh họa; khi cần tái lập nghiêm ngặt, hãy cố định patch version hoặc digest được dự án chấp nhận. Tránh dùng `latest` rồi mặc định các lần chạy có cùng backend.
+Images should be chosen to match the target environment. Tags in this lesson are illustrative; when strict reproducibility is needed, pin a patch version or digest accepted by the project. Avoid using `latest` and assuming different runs use the same backend.
 
-## 5. Ví dụ chính: JPA slice trên PostgreSQL
+## 5. Primary Example: JPA Slice on PostgreSQL
 
-Phần code sau minh họa **Spring Boot 3.5, Java 17+, JUnit Jupiter, Jakarta Persistence và API Testcontainers 1.x** với dependency management tương thích. Đây là phạm vi của ví dụ, không phải khẳng định phiên bản đang dùng trong một repository cụ thể.
+The following code illustrates **Spring Boot 3.5, Java 17+, JUnit Jupiter, Jakarta Persistence, and Testcontainers 1.x APIs** with compatible dependency management. This is the scope of the example, not a claim about the versions in use in a specific repository.
 
-Nếu dùng Spring Boot hoặc Testcontainers major khác, cần đối chiếu package, artifact và API của major đó. Không trộn ngẫu nhiên import và dependency từ nhiều major.
+If using a different major version of Spring Boot or Testcontainers, check the packages, artifacts, and APIs for that major version. Do not mix imports and dependencies randomly across major versions.
 
-Các dependency cần có theo vai trò:
+Required dependencies by role:
 
-| Dependency | Vai trò |
+| Dependency | Role |
 | --- | --- |
-| Spring Boot starter Data JPA | Repository JPA, ORM và integration |
-| Spring Boot starter Test | JUnit Jupiter, Spring Test và assertion |
-| `spring-boot-testcontainers` | Service connection và tích hợp container với Spring Boot |
-| `org.testcontainers:postgresql` của dòng 1.x | PostgreSQLContainer dùng trong ví dụ |
-| PostgreSQL JDBC driver | Kết nối JDBC từ ứng dụng test tới PostgreSQL |
+| Spring Boot starter Data JPA | JPA repositories, ORM, and integration |
+| Spring Boot starter Test | JUnit Jupiter, Spring Test, and assertions |
+| `spring-boot-testcontainers` | Service connection and Spring Boot container integration |
+| `org.testcontainers:postgresql` (1.x line) | `PostgreSQLContainer` used in the example |
+| PostgreSQL JDBC driver | JDBC connection from the test application to PostgreSQL |
 
-Ví dụ chính để Spring Boot quản lý container như bean nên không cần JUnit extension chỉ để điều khiển vòng đời container. Nếu chọn phương án `@Testcontainers` ở phần sau, cần thêm module JUnit Jupiter của Testcontainers tương ứng.
+The primary example lets Spring Boot manage the container as a bean, so no JUnit extension is needed solely to control the container lifecycle. If you choose the `@Testcontainers` approach shown later, add the corresponding Testcontainers JUnit Jupiter module.
 
-Database server trong container không tự cung cấp JDBC driver cho JVM ứng dụng. [PostgreSQL module của Testcontainers](https://java.testcontainers.org/modules/databases/postgres/).
+A database server inside a container does not automatically supply a JDBC driver to the application JVM. [Testcontainers PostgreSQL module](https://java.testcontainers.org/modules/databases/postgres/).
 
-Các public type minh họa được hiểu là đặt trong các file Java riêng khi áp dụng. Ứng dụng test cần tìm được cấu hình Spring Boot gốc và quét đúng package entity/repository.
+The public types shown are assumed to reside in separate Java files when applied. The test application needs to locate the root Spring Boot configuration and scan the entity/repository packages properly.
 
-## 6. Entity, repository và projection mẫu
+## 6. Sample Entity, Repository, and Projection
 
-### 6.1. Entity CatalogItem
+### 6.1. CatalogItem Entity
 
 ~~~java
 import jakarta.persistence.Column;
@@ -177,7 +177,7 @@ public class CatalogItem {
 }
 ~~~
 
-### 6.2. Projection và query method
+### 6.2. Projection and Query Methods
 
 ~~~java
 public interface CatalogLabel {
@@ -208,11 +208,11 @@ public interface CatalogItemRepository
 }
 ~~~
 
-Các abstraction `Pageable`, `Sort` và projection là phần kiến thức dùng chung, nhưng các method này đang được kiểm tra bằng implementation JPA cụ thể.
+The `Pageable`, `Sort`, and projection abstractions are shared concepts, yet these methods are being verified with a concrete JPA implementation.
 
-Dữ liệu kiểm thử phải làm lộ việc lọc, thứ tự và số trang. Nếu chỉ có một bản ghi, một query sai predicate hoặc một sort không hoạt động vẫn có thể tạo kết quả trông hợp lệ.
+Test data must expose filtering, ordering, and page counts. With only a single record, a query with a broken predicate or non-functioning sort can still produce results that look valid.
 
-## 7. Cấu hình container do Spring Boot quản lý
+## 7. Container Configuration Managed by Spring Boot
 
 ~~~java
 import org.springframework.boot.test.context.TestConfiguration;
@@ -234,21 +234,21 @@ public class PostgresSliceConfiguration {
 }
 ~~~
 
-`@ServiceConnection` cung cấp connection details từ container được hỗ trợ cho auto-configuration phù hợp. Nó không tự viết schema hoặc tự sinh fixture nghiệp vụ. [ServiceConnection API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/testcontainers/service/connection/ServiceConnection.html).
+`@ServiceConnection` supplies connection details from a supported container to the appropriate auto-configuration. It does not write schemas or generate business fixtures on its own. [ServiceConnection API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/testcontainers/service/connection/ServiceConnection.html).
 
-Trong phương án bean, Spring Boot quản lý vòng đời container cùng application context. Không cần thêm `@Container`, tự gọi `start()` hay `stop()` cho cùng bean đó. Khi context được cache, vòng đời backend cần phù hợp thời gian context còn được sử dụng. [Tích hợp Testcontainers của Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/testing/testcontainers.html).
+In the bean approach, Spring Boot manages the container lifecycle alongside the application context. There is no need to add `@Container`, or manually call `start()` or `stop()` on that same bean. When contexts are cached, the backend lifecycle must align with how long the context remains in use. [Spring Boot Testcontainers integration](https://docs.spring.io/spring-boot/3.5/reference/testing/testcontainers.html).
 
-Dùng kiểu trả về `PostgreSQLContainer<?>` giúp thể hiện loại backend. Với generic container hoặc image tùy biến, cần kiểm tra cơ chế nhận diện service connection thay vì giả định framework luôn suy ra đúng loại dịch vụ.
+Using `PostgreSQLContainer<?>` as the return type makes the backend type explicit. For generic containers or custom images, verify the service connection detection mechanism instead of assuming the framework always infers the right service type.
 
-## 8. Test slice đầy đủ với assertion có ý nghĩa
+## 8. Complete Test Slice with Meaningful Assertions
 
-Ví dụ dưới đây dùng schema do Hibernate tạo cho **fixture học tập cô lập**:
+The example below uses a Hibernate-generated schema for an **isolated learning fixture**:
 
-- `create-drop` để dựng schema từ entity mẫu.
-- Tắt cơ chế SQL init và migration auto-configuration để không trộn nhiều nguồn tạo schema trong ví dụ.
-- Giữ đúng DataSource container bằng `Replace.NONE`.
+- `create-drop` to build the schema from sample entities.
+- Disabling SQL init and migration auto-configuration so multiple schema sources do not mix in the example.
+- Keeping the container `DataSource` via `Replace.NONE`.
 
-Đây là bài test mapping/query trên schema fixture, chưa phải bài test migration production.
+This is a mapping/query test on a fixture schema, not a production migration test.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -303,7 +303,7 @@ class CatalogItemRepositoryTest {
     @Test
     void writesAndReadsMappedValues() {
         CatalogItem saved = repository.saveAndFlush(
-            new CatalogItem("MAP-001", "Sổ tay học Java", true)
+            new CatalogItem("MAP-001", "Java Study Handbook", true)
         );
 
         Long id = saved.getId();
@@ -315,7 +315,7 @@ class CatalogItemRepositoryTest {
             .orElseThrow();
 
         assertThat(loaded.getId()).isEqualTo(id);
-        assertThat(loaded.getLabel()).isEqualTo("Sổ tay học Java");
+        assertThat(loaded.getLabel()).isEqualTo("Java Study Handbook");
         assertThat(loaded.isActive()).isTrue();
     }
 
@@ -357,26 +357,26 @@ class CatalogItemRepositoryTest {
             .containsExactly("A100", "B100");
         assertThat(labels)
             .extracting(CatalogLabel::getLabel)
-            .containsExactly("Java nâng cao", "Java cơ bản");
+            .containsExactly("Advanced Java", "Java Basics");
     }
 
     @Test
     void databaseRejectsDuplicateSku() {
         repository.saveAndFlush(
-            new CatalogItem("DUP-001", "Bản đầu", true)
+            new CatalogItem("DUP-001", "First entry", true)
         );
 
         assertThatThrownBy(() -> repository.saveAndFlush(
-            new CatalogItem("DUP-001", "Bản trùng", false)
+            new CatalogItem("DUP-001", "Duplicate entry", false)
         )).isInstanceOf(DataIntegrityViolationException.class);
     }
 
     private void seedCatalog() {
         repository.saveAll(List.of(
-            new CatalogItem("B100", "Java cơ bản", true),
-            new CatalogItem("D100", "Java lưu trữ", false),
-            new CatalogItem("C100", "Kotlin thực hành", true),
-            new CatalogItem("A100", "Java nâng cao", true)
+            new CatalogItem("B100", "Java Basics", true),
+            new CatalogItem("D100", "Java Persistence", false),
+            new CatalogItem("C100", "Kotlin in Practice", true),
+            new CatalogItem("A100", "Advanced Java", true)
         ));
         repository.flush();
         entityManager.clear();
@@ -384,28 +384,28 @@ class CatalogItemRepositoryTest {
 }
 ~~~
 
-`Replace.NONE` yêu cầu không thay DataSource ứng dụng bằng một database test khác. Các chính sách mặc định nhận diện database test có khác biệt giữa các phiên bản; khai báo tường minh ở đây làm rõ ý định dùng container. [AutoConfigureTestDatabase.Replace API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/jdbc/AutoConfigureTestDatabase.Replace.html).
+`Replace.NONE` requests not replacing the application's `DataSource` with a different test database. Default test database detection policies vary across versions; declaring this explicitly makes the intent to use the container clear. [AutoConfigureTestDatabase.Replace API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/jdbc/AutoConfigureTestDatabase.Replace.html).
 
-### 8.1. Vì sao các assertion này có giá trị?
+### 8.1. Why Are These Assertions Valuable?
 
-- Kiểm tra metadata giúp phát hiện cấu hình đang chạy H2 dù container PostgreSQL đã khởi động.
-- `flush` đẩy thay đổi tới database thay vì chỉ để lỗi ghi dữ liệu xuất hiện sau assertion.
-- `clear` loại bỏ các entity đang được giữ trong persistence context cấp một trước khi đọc lại.
-- Fixture được insert theo thứ tự khác sort để tránh phụ thuộc tình cờ vào thứ tự ghi.
-- Có bản ghi inactive nên predicate thiếu `active = true` sẽ làm sai kết quả.
-- Có hơn một trang nên nội dung trang và tổng số bản ghi đều được quan sát.
-- Projection kiểm tra cả thứ tự SKU lẫn field label.
-- Test unique buộc database thực thi thao tác ghi gây xung đột.
+- Checking metadata catches configurations running H2 even though a PostgreSQL container started.
+- `flush` pushes changes to the database rather than letting write errors surface only after assertions finish.
+- `clear` removes entities held in the first-level persistence context before reading back.
+- Fixtures are inserted out of sort order to avoid accidental reliance on insertion order.
+- An inactive record is present so a predicate missing `active = true` produces wrong results.
+- More than one page exists so both page content and total record counts are observed.
+- The projection test verifies both SKU order and the `label` field.
+- The unique test forces the database to execute the conflicting write operation.
 
-Sau exception constraint, test unique không tiếp tục chạy query trong cùng transaction đã lỗi; nó kết thúc để framework rollback. Test slice này cũng chưa chứng minh service có ranh giới transaction đúng hoặc mọi tùy chọn collation Unicode của production đều đã được kiểm tra.
+After a constraint exception, the unique test does not continue running queries inside the already-failed transaction; it finishes so the framework rolls back. Nor does this test slice prove that services have proper transaction boundaries or that every production Unicode collation option has been tested.
 
-Các đoạn code là tài liệu minh họa cho thiết kế test, không phải báo cáo đã thực thi thành công trong một dự án cụ thể.
+The code snippets are illustrative material for test design, not a report of executed passes in a specific project.
 
-## 9. Khi cần DynamicPropertySource thay service connection
+## 9. When DynamicPropertySource Is Needed Instead of Service Connection
 
-Một cách kết nối khác là đăng ký property động từ container. Phương án này hữu ích khi dự án cần tự kiểm soát các property hoặc chưa dùng service connection.
+Another connection option is registering dynamic properties from the container. This option is useful when a project needs manual control over properties or does not yet use service connections.
 
-Đoạn sau minh họa **phần khai báo của một test class thay thế**, không ghép thêm vào class dùng `PostgresSliceConfiguration` ở trên:
+The following snippet illustrates **the declaration of an alternative test class**, not something to merge into the class using `PostgresSliceConfiguration` above:
 
 ~~~java
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
@@ -442,30 +442,30 @@ class CatalogItemDynamicConnectionTest {
         registry.add("spring.datasource.password", postgres::getPassword);
     }
 
-    // Thêm các method kiểm thử repository theo mục tiêu ở phần trước.
+    // Add repository test methods matching the goals in the previous section.
 }
 ~~~
 
-`@DynamicPropertySource` dùng method static nhận `DynamicPropertyRegistry`; giá trị được cung cấp qua supplier khi property được giải quyết. [Dynamic property sources](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html).
+`@DynamicPropertySource` uses a static method receiving `DynamicPropertyRegistry`; values are supplied lazily via suppliers when properties are resolved. [Dynamic property sources](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html).
 
-Trong phương án JUnit extension, static `@Container` được dùng chung giữa các method của class; instance field có vòng đời khác. Module extension không mặc định bảo đảm chạy song song an toàn. [JUnit Jupiter integration của Testcontainers](https://java.testcontainers.org/test_framework_integration/junit_5/).
+In the JUnit extension approach, a static `@Container` is shared across methods of the class; an instance field has a different lifecycle. The extension module does not guarantee parallel execution safety by default. [Testcontainers JUnit Jupiter integration](https://java.testcontainers.org/test_framework_integration/junit_5/).
 
-Không điều khiển cùng một container bằng cả Spring bean lifecycle và JUnit extension. Hãy chọn rõ bên sở hữu start/stop.
+Do not control the same container with both Spring bean lifecycle and the JUnit extension. Clearly pick one owner for start/stop.
 
-Nếu nhiều class dùng lại Spring context, context có thể được cache theo cấu hình test. Một container đã dừng trong khi context vẫn giữ DataSource cũ sẽ gây lỗi kết nối ở class tiếp theo. Cần phối hợp vòng đời backend và context; không thêm `@DirtiesContext` vào mọi test theo thói quen. [Context caching của Spring TestContext](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html).
+If multiple classes reuse a Spring context, the context can be cached according to test configuration. A stopped container while a cached context still holds an old `DataSource` will cause connection errors in the next class. Coordinate backend and context lifecycles; do not add `@DirtiesContext` to every test out of habit. [Spring TestContext context caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html).
 
-## 10. Chọn cách tạo schema theo điều cần chứng minh
+## 10. Choose Schema Creation Based on What Needs to Be Proven
 
-Một container database mới chỉ là nơi chạy engine. Nó không tự biết ứng dụng cần những bảng, index, extension hoặc dữ liệu nền nào.
+A fresh database container is merely a place running an engine. It does not know on its own which tables, indexes, extensions, or baseline data the application needs.
 
-| Mục tiêu | Cách tạo cấu trúc phù hợp | Phạm vi kết luận |
+| Goal | Suitable structure-creation approach | Scope of conclusion |
 | --- | --- | --- |
-| Học mapping JPA đơn giản | Hibernate tạo schema fixture | Mapping/query chạy với schema sinh từ entity |
-| Kiểm tra repository trên schema ứng dụng | Chạy migration của ứng dụng | Query và mapping phù hợp schema được quản lý |
-| Kiểm tra nâng cấp schema | Bắt đầu từ schema/data cũ rồi chạy migration mới | Đường chuyển đổi đã chọn bảo toàn hợp đồng dữ liệu |
-| JDBC/R2DBC không dùng ORM schema generation | Migration hoặc SQL init có kiểm soát | Cấu trúc được khởi tạo đúng trước khi repository chạy |
+| Learning simple JPA mapping | Hibernate generates fixture schema | Mapping/queries run against entity-generated schema |
+| Testing repositories on application schema | Run application migrations | Queries and mapping match the managed schema |
+| Testing schema upgrades | Start from old schema/data then run new migrations | The chosen transition path preserves the data contract |
+| JDBC/R2DBC without ORM schema generation | Controlled migrations or SQL init | Structure is initialized properly before repositories run |
 
-Với một bài test migration thật, có thể chọn Flyway là cơ chế chính và để Hibernate validate:
+For a real migration test, you can choose Flyway as the primary mechanism and let Hibernate validate:
 
 ~~~text
 spring.jpa.hibernate.ddl-auto=validate
@@ -474,28 +474,28 @@ spring.liquibase.enabled=false
 spring.sql.init.mode=never
 ~~~
 
-Đây là một lựa chọn minh họa. Nếu ứng dụng dùng Liquibase, hãy dùng cơ chế tương ứng; không bật cả hai chỉ để tăng số lượng thành phần test.
+This is an illustrative choice. If the application uses Liquibase, use the corresponding mechanism; do not enable both just to increase the number of components under test.
 
-Spring Boot hỗ trợ nhiều cơ chế khởi tạo database và khuyến nghị chọn một cơ chế tạo schema chính. Khi chuyển từ database nhúng sang database khác, cần khai báo rõ cách schema được dựng thay vì dựa vào mặc định cũ. [Database initialization của Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/how-to/data-initialization.html).
+Spring Boot supports several database initialization mechanisms and recommends choosing one primary schema-creation mechanism. When moving from an embedded database to another database, explicitly declare how the schema is built instead of relying on old defaults. [Spring Boot 3.5 database initialization](https://docs.spring.io/spring-boot/3.5/how-to/data-initialization.html).
 
-Đối với ví dụ unique SKU, schema fixture được sinh từ annotation. Nếu production chỉ quản lý constraint bằng migration, hãy thêm bài test trên migration thật; annotation đúng không chứng minh migration đã tạo constraint đúng.
+For the unique SKU example, the fixture schema was generated from annotations. If production only manages constraints through migrations, add a test on the real migrations; valid annotations do not prove that migrations created the right constraint.
 
-Dữ liệu seed cũng cần có chủ đích. Không đưa hàng trăm bản ghi mẫu vào mọi test khi chỉ vài bản ghi có thể thể hiện rõ predicate, thứ tự và ranh giới trang.
+Seed data must also be intentional. Do not load hundreds of sample rows into every test when a handful of records can clearly expose predicates, ordering, and page boundaries.
 
-## 11. Điều chỉnh khi store mẫu là JDBC
+## 11. Adjustments When the Sample Store Is JDBC
 
-Với Spring Data JDBC, giữ container PostgreSQL nếu đó là engine cần kiểm chứng, nhưng chọn `@DataJdbcTest` và model relational phù hợp.
+With Spring Data JDBC, keep the PostgreSQL container if that is the engine to verify, but choose `@DataJdbcTest` and an appropriate relational model.
 
-Cần thay đổi:
+What needs to change:
 
-- Annotation mapping sang loại được Spring Data JDBC hỗ trợ.
-- Hạ tầng repository sang Spring Data JDBC.
-- Cơ chế tạo schema sang migration hoặc SQL init phù hợp.
-- Assertion theo semantics aggregate và thao tác ghi thực tế.
+- Mapping annotations to those supported by Spring Data JDBC.
+- Repository infrastructure to Spring Data JDBC.
+- Schema creation mechanism to appropriate migrations or SQL init.
+- Assertions to match aggregate semantics and actual write operations.
 
-Không giữ `@Entity`, `TestEntityManager` hoặc giả định dirty checking JPA trong bài test JDBC.
+Do not keep `@Entity`, `TestEntityManager`, or JPA dirty-checking assumptions in a JDBC test.
 
-Ví dụ model có thể là:
+An example model might look like:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -511,174 +511,174 @@ public record CatalogRow(
 }
 ~~~
 
-Class này chỉ minh họa mapping JDBC; để dùng cần schema, repository và cấu hình khởi tạo tương ứng. Khả năng query và projection phải được đánh giá theo module JDBC, không chép mọi method JPA rồi mặc định cùng cách thực thi.
+This class only illustrates JDBC mapping; using it requires the corresponding schema, repository, and initialization configuration. Query and projection capabilities must be evaluated under the JDBC module rather than copying every JPA method and assuming identical execution.
 
-Nếu mục tiêu chỉ là kiểm thử một DAO dùng `JdbcTemplate`, `@JdbcTest` có thể đúng phạm vi hơn. Nó tập trung vào thành phần JDBC và bỏ qua regular component scanning theo cấu hình slice; DAO tùy biến có thể cần được import tường minh. [JdbcTest API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/jdbc/JdbcTest.html).
+If the goal is solely to test a DAO using `JdbcTemplate`, `@JdbcTest` may be a better-scoped fit. It focuses on JDBC components and disables regular component scanning per slice configuration; custom DAOs may need to be imported explicitly. [JdbcTest API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/jdbc/JdbcTest.html).
 
-Sự phân biệt này giúp giải thích lỗi “không tìm thấy repository bean”: có thể annotation slice đang nạp sai tầng, không nhất thiết database hoặc container bị hỏng.
+This distinction helps explain a “repository bean not found” error: the slice annotation might be loading the wrong layer, not necessarily that the database or container is broken.
 
-## 12. Điều chỉnh khi store mẫu là R2DBC
+## 12. Adjustments When the Sample Store Is R2DBC
 
-`@DataR2dbcTest` tập trung vào repository, model và hạ tầng R2DBC. Không áp dụng cơ chế transaction test JDBC cho nó chỉ vì backend vẫn là PostgreSQL. [DataR2dbcTest API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/data/r2dbc/DataR2dbcTest.html).
+`@DataR2dbcTest` focuses on R2DBC repositories, models, and infrastructure. Do not apply JDBC test transaction assumptions to it just because the backend is still PostgreSQL. [DataR2dbcTest API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/data/r2dbc/DataR2dbcTest.html).
 
-Cần kiểm tra riêng:
+Verify separately:
 
-1. JVM có driver R2DBC tương ứng.
-2. Cấu hình tạo đúng ConnectionFactory tới container.
-3. URL và connection details thuộc giao thức R2DBC khi sử dụng API reactive.
-4. Schema đã được khởi tạo bằng cơ chế phù hợp.
-5. Test thực sự chờ completion/error của thao tác.
+1. The JVM has the corresponding R2DBC driver.
+2. Configuration creates the right `ConnectionFactory` pointing to the container.
+3. URLs and connection details follow the R2DBC protocol when using reactive APIs.
+4. The schema has been initialized via an appropriate mechanism.
+5. The test actually awaits completion/error of the operation.
 
-Luồng assertion nên biểu diễn công việc được thực thi:
+The assertion flow should express the executed work:
 
 ~~~text
-Tạo fixture
-    -> chờ thao tác ghi hoàn tất
-    -> thực thi query
-    -> thu thập kết quả
-    -> kiểm tra dữ liệu và completion/error
-    -> dọn fixture theo chiến lược đã chọn
+Create fixture
+    -> await write completion
+    -> execute query
+    -> collect results
+    -> verify data and completion/error
+    -> clean up fixture per chosen strategy
 ~~~
 
-Chỉ gọi `repository.save(...)` rồi bỏ publisher không chứng minh dữ liệu đã được ghi. Tránh `subscribe()` rời rạc khiến method test kết thúc trước assertion.
+Simply calling `repository.save(...)` and discarding the publisher does not prove data was written. Avoid fire-and-forget `subscribe()` calls that allow the test method to exit before assertions run.
 
-Có thể dùng công cụ như Reactor StepVerifier hoặc adapter coroutine đúng stack để quan sát kết quả. Lựa chọn đó cần giữ lỗi của pipeline thay vì chuyển mọi lỗi thành danh sách rỗng.
+You can use tools like Reactor `StepVerifier` or the appropriate stack's coroutine adapter to observe results. That choice should preserve pipeline errors rather than turning every error into an empty list.
 
-Nếu bài test cần transaction reactive, hãy thiết kế ranh giới transaction reactive tương ứng. Nếu không có, dùng cơ chế cleanup và database/schema test cô lập; đừng mặc định annotation slice sẽ tự rollback mọi thao tác.
+If the test requires reactive transactions, design the corresponding reactive transaction boundary. Otherwise, use cleanup mechanisms and an isolated test database/schema; do not assume the slice annotation rolls back every operation automatically.
 
-Cũng cần phân biệt PostgreSQL server container với JDBC client và R2DBC client. Cùng server không có nghĩa hai client tự chia sẻ cùng transaction.
+Also distinguish the PostgreSQL server container from a JDBC client and an R2DBC client. Sharing the same server does not mean two different clients automatically share the same transaction.
 
-## 13. Điều chỉnh khi store mẫu là MongoDB
+## 13. Adjustments When the Sample Store Is MongoDB
 
-`@DataMongoTest` là slice cho MongoDB mapping/repository; không mang giả định transaction test mặc định của `@DataJpaTest`. [DataMongoTest API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/data/mongo/DataMongoTest.html).
+`@DataMongoTest` is the slice for MongoDB mapping/repositories; do not carry over `@DataJpaTest`'s default test transaction assumptions. [DataMongoTest API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/data/mongo/DataMongoTest.html).
 
-Bài test cần xác định:
+The test needs to establish:
 
-- Database và collection thuộc phạm vi test nào.
-- Các index hoặc validator bắt buộc được tạo ở đâu.
-- ID, field nullable và field thiếu được biểu diễn thế nào.
-- Custom converter và auditing configuration nào cần được import.
-- Fixture được dọn bằng cách nào nếu không có rollback phù hợp.
+- Which database and collections fall within the test's scope.
+- Where required indexes or validators are created.
+- How IDs, nullable fields, and missing fields are represented.
+- Which custom converters and auditing configurations need to be imported.
+- How fixtures are cleaned up when rollback is not applicable.
 
-Nếu mục tiêu có multi-document transaction, một mongod chạy độc lập không đại diện đủ topology cần thiết. MongoDBContainer cung cấp hỗ trợ thiết lập replica set tùy API/version; cần dùng đúng cấu hình và đợi replica set sẵn sàng. Một replica set một node cũng không chứng minh hành vi failover nhiều node. [MongoDB module của Testcontainers](https://java.testcontainers.org/modules/databases/mongodb/).
+If the goal involves multi-document transactions, a standalone `mongod` does not sufficiently represent the required topology. `MongoDBContainer` provides support for setting up a replica set depending on API/version; use the proper configuration and wait for the replica set to become ready. A single-node replica set also does not prove multi-node failover behavior. [Testcontainers MongoDB module](https://java.testcontainers.org/modules/databases/mongodb/).
 
-Không suy rằng field đánh dấu unique trên model đã trở thành index trong backend. Nếu hợp đồng cần từ chối dữ liệu trùng, hãy bảo đảm index được tạo bằng cơ chế thực tế rồi kiểm tra hành vi từ chối đó.
+Do not assume a field marked unique on the model has automatically become an index in the backend. If the contract requires rejecting duplicate data, ensure the index is created through the real mechanism and then verify the rejection behavior.
 
-Với store có khả năng tìm kiếm hoặc index cập nhật bất đồng bộ, assertion sau ghi còn phải tuân theo quy tắc visibility của engine. Đặt một khoảng ngủ cố định không thay thế việc chờ điều kiện mà test thực sự cần.
+With search-capable stores or asynchronously updated indexes, post-write assertions must also respect the engine's visibility rules. Adding a fixed sleep does not replace awaiting the condition the test actually requires.
 
-## 14. Cô lập dữ liệu và transaction của test
+## 14. Isolating Test Data and Transactions
 
-Cần phân biệt bốn cấp vòng đời:
+Distinguish four lifecycle levels:
 
-| Cấp | Câu hỏi cần trả lời |
+| Level | Question to answer |
 | --- | --- |
-| Container | Backend được tạo/dừng theo method, class hay context? |
-| Database/schema | Các test có dùng chung cấu trúc và namespace dữ liệu không? |
-| Transaction | Thao tác nào thực sự được rollback sau mỗi test? |
-| Fixture | Những bản ghi, index hoặc dữ liệu seed nào còn lại? |
+| Container | Is the backend started/stopped per method, class, or context? |
+| Database/schema | Do tests share data structures and namespaces? |
+| Transaction | Which operations are actually rolled back after each test? |
+| Fixture | Which records, indexes, or seed data remain? |
 
-Dùng chung một container không nhất thiết là lỗi nếu dữ liệu được cô lập đúng. Tạo container mới cũng chưa đủ nếu ứng dụng vẫn trỏ tới database bên ngoài qua một cấu hình ghi đè.
+Sharing one container is not necessarily a bug if data is isolated properly. Starting a new container is also not enough if the application still points to an external database via an overriding property.
 
-Với JPA/JDBC slice có transaction test, rollback hỗ trợ cô lập các thay đổi nằm trong phạm vi được quản lý. Nó không tự hủy một giao dịch đã commit riêng bằng `REQUIRES_NEW`, tác vụ ở luồng khác hoặc tác dụng phụ ngoài database.
+With JPA/JDBC slices that have test transactions, rollback helps isolate changes within the managed scope. It does not automatically undo a transaction committed separately via `REQUIRES_NEW`, work on another thread, or side effects outside the database.
 
-Transaction của Spring TestContext và transaction ứng dụng là hai phạm vi cần phân biệt. Khi muốn kiểm chứng ranh giới service hoặc lỗi tại commit, thiết kế test tránh để transaction test bao ngoài làm thay đổi hành vi cần quan sát. [Transaction management trong Spring TestContext](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html).
+Spring TestContext transactions and application transactions are two scopes to distinguish. When you want to verify service boundaries or failures at commit time, design tests to avoid an outer test transaction altering the behavior under observation. [Spring TestContext transaction management](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html).
 
-Ví dụ, test repository sau `flush` giúp phát hiện lỗi statement. Một constraint được kiểm tra muộn ở commit hoặc một callback chỉ chạy sau commit có thể cần bài test khác với transaction kết thúc thật.
+For example, repository tests after `flush` help catch statement errors. A deferred constraint checked at commit or a callback that only runs after commit may require a separate test where the transaction actually ends.
 
-Nếu dọn dữ liệu bằng lệnh xóa, hãy xét thứ tự khóa ngoại và việc test chạy song song. Không để một method xóa cả bảng đang được method khác sử dụng. Có thể chọn schema/database riêng cho nhóm test hoặc namespace dữ liệu rõ ràng.
+If cleaning up data via delete statements, account for foreign key order and parallel test execution. Never let one method wipe an entire table currently in use by another method. You can choose separate schemas/databases per test group or clear data namespaces.
 
-Đừng dùng chính một query đang được kiểm thử để dọn fixture một cách mù quáng. Nếu query đó sai predicate, dữ liệu thừa có thể làm các test sau thất bại khó giải thích.
+Do not blindly use a query currently under test to clean up fixtures. If that query has a faulty predicate, leftover data can cause later tests to fail mysteriously.
 
-## 15. Bổ sung cấu hình có chủ đích khi slice chưa đủ
+## 15. Intentionally Supplement Configuration When a Slice Is Not Enough
 
-Slice chỉ có giá trị khi nó chứa đúng dependency của hành vi đang kiểm tra.
+A slice is only valuable when it includes the dependencies of the behavior being tested.
 
-| Thành phần thiếu | Hướng xử lý |
+| Missing component | Resolution direction |
 | --- | --- |
-| Converter riêng của ứng dụng | Import cấu hình hoặc bean converter cần thiết |
-| Auditor/time provider | Import cấu hình auditing và dùng nguồn actor/time xác định |
-| Repository fragment phụ thuộc bean khác | Nạp fragment và collaborator tối thiểu cần thiết |
-| Service điều phối nhiều repository | Chọn test tích hợp hoặc import phạm vi service có chủ đích |
-| Client bên ngoài không thuộc mục tiêu test | Dùng test double theo hợp đồng thay vì mở thêm hệ thống không cần thiết |
-| Nhiều store được phối hợp | Nạp và xác định rõ từng backend, manager và giới hạn phối hợp |
+| Application-specific converter | Import the required converter configuration or bean |
+| Auditor/time provider | Import auditing configuration and use deterministic actor/time sources |
+| Repository fragment depending on another bean | Load the fragment and the minimal required collaborators |
+| Service coordinating multiple repositories | Choose an integration test or intentionally import the service scope |
+| External client outside test scope | Use a contract-aligned test double instead of starting unnecessary systems |
+| Coordinated multiple stores | Load and explicitly define each backend, manager, and coordination boundary |
 
-Không đổi sang `@SpringBootTest` cho mọi lỗi thiếu bean trước khi hiểu bean đó có thuộc mục tiêu test hay không. Ngược lại, nếu mục tiêu là wiring toàn ứng dụng, một slice đã được sửa tới mức nạp gần như mọi bean có thể không còn là lựa chọn dễ hiểu.
+Do not switch to `@SpringBootTest` for every missing-bean error before understanding whether that bean belongs in the test target. Conversely, if the goal is full-application wiring, a slice patched to load nearly every bean may no longer be an understandable choice.
 
-Với auditing, hãy kiểm tra metadata được ghi/đọc theo hợp đồng, không chỉ kiểm tra bean auditor tồn tại. Với fragment, hãy quan sát dữ liệu được thay đổi bằng backend thật nếu mục tiêu là SQL/mapping của fragment.
+For auditing, verify metadata is written/read according to contract, not merely that an auditor bean exists. For fragments, observe the modified data through the real backend if the goal is the fragment's SQL/mapping.
 
-Khi test Query by Example, fixture và probe cũng cần thể hiện rõ property nào tham gia predicate; giá trị mặc định của một field primitive có thể vô tình tạo điều kiện lọc ngoài ý muốn. Chỉ kiểm thử các khả năng module store đã hỗ trợ và ứng dụng thực sự dùng.
+When testing Query by Example, fixtures and probes must also make clear which properties participate in the predicate; default values of primitive fields can inadvertently create unintended filter conditions. Test only the capabilities the store module supports and the application actually uses.
 
-## 16. Vận hành test ổn định ở máy phát triển và CI
+## 16. Running Tests Reliably Locally and in CI
 
-### 16.1. Địa chỉ và port phải lấy từ container
+### 16.1. Host and Port Must Come from the Container
 
-Không hard-code `localhost:5432` cho PostgreSQL Testcontainers. Port được publish ra host có thể được cấp động; host cũng có thể khác localhost trong một số runtime. Dùng JDBC URL được container cung cấp hoặc connection details phù hợp. [Networking của Testcontainers](https://java.testcontainers.org/features/networking/).
+Do not hard-code `localhost:5432` for Testcontainers PostgreSQL. The host-published port may be dynamically assigned; the host itself may also differ from `localhost` in some runtimes. Use the JDBC URL provided by the container or the appropriate connection details. [Testcontainers networking](https://java.testcontainers.org/features/networking/).
 
-Đối với generic container, phân biệt port bên trong container với mapped port phía host. Một URL đúng protocol nhưng dùng sai phía port vẫn tạo lỗi kết nối.
+For generic containers, distinguish the port inside the container from the mapped port on the host. A URL with the right protocol but the wrong side of the port mapping still causes connection failures.
 
-### 16.2. Chờ readiness theo tín hiệu phù hợp
+### 16.2. Wait for Readiness Using Appropriate Signals
 
-Một process đã chạy chưa chắc dịch vụ đã sẵn sàng nhận request hoặc hoàn tất khởi tạo. Dùng wait strategy của module/container và cơ chế sẵn sàng phù hợp; tránh thêm `Thread.sleep` để che lỗi khởi động. [Startup và wait strategies](https://java.testcontainers.org/features/startup_and_waits/).
+A running process does not guarantee the service is ready to accept requests or has finished initializing. Use the module/container wait strategy and appropriate readiness checks; avoid adding `Thread.sleep` to paper over startup races. [Startup and wait strategies](https://java.testcontainers.org/features/startup_and_waits/).
 
-Ngay cả khi database đã sẵn sàng, migration/schema init vẫn cần hoàn tất trước khi query sử dụng các bảng đó.
+Even after the database is ready, migrations/schema initialization must still finish before queries touch those tables.
 
-### 16.3. Phân biệt lỗi hạ tầng và lỗi hợp đồng dữ liệu
+### 16.3. Distinguish Infrastructure Errors from Data Contract Errors
 
-| Lỗi quan sát được | Điều cần kiểm tra trước |
+| Observed error | What to check first |
 | --- | --- |
-| Không tìm thấy Docker/runtime tương thích | Khả năng truy cập runtime của tiến trình test |
-| Không kéo được image | Kết nối registry, quyền truy cập hoặc image/tag |
-| Connection refused | Vòng đời container, host, mapped port và readiness |
-| Authentication failed | Connection details thực sự được ứng dụng dùng |
-| Table/collection chưa tồn tại như kỳ vọng | Migration, schema init, namespace và thứ tự khởi tạo |
-| Repository bean không có | Slice, package scan và cấu hình module |
-| Query sai dữ liệu | Fixture, mapping, predicate, sort và engine semantics |
-| Chạy riêng qua nhưng chạy cả suite lỗi | Dữ liệu dùng chung, context cache và vòng đời backend |
+| Docker/compatible runtime not found | Runtime accessibility from the test process |
+| Unable to pull image | Registry connectivity, permissions, or image/tag |
+| Connection refused | Container lifecycle, host, mapped port, and readiness |
+| Authentication failed | Connection details actually used by the application |
+| Table/collection missing as expected | Migrations, schema init, namespace, and initialization order |
+| Repository bean missing | Slice, package scanning, and module configuration |
+| Query returns wrong data | Fixtures, mapping, predicates, sorting, and engine semantics |
+| Passes alone but fails in full suite | Shared data, context cache, and backend lifecycle |
 
-Không biến việc backend không khởi động thành một bài test “đã qua”. Nếu một nhóm test được bỏ qua theo điều kiện môi trường, báo cáo CI phải phân biệt rõ passed, failed và skipped.
+Do not turn a backend startup failure into a “passed” test. If a group of tests is skipped due to environment conditions, CI reports must clearly distinguish passed, failed, and skipped.
 
-### 16.4. Tối ưu sau khi biết chi phí nằm ở đâu
+### 16.4. Optimize After Knowing Where the Cost Lies
 
-Có thể chia nhóm test theo store và cấu hình để tận dụng context/container đúng vòng đời. Trước khi thay đổi, hãy đo thời gian tải image, khởi động database, nạp context, chạy migration và thực thi query.
+You can group tests by store and configuration to leverage contexts/containers with matching lifecycles. Before changing anything, measure time spent pulling images, starting databases, loading contexts, running migrations, and executing queries.
 
-Một container mới cho từng test thường tăng chi phí khởi động; một container chia sẻ quá rộng lại làm khó cô lập dữ liệu. Quyết định cần dựa vào phạm vi lỗi và mức độ song song mong muốn.
+A brand-new container per test usually increases startup cost; an overly broad shared container makes data isolation harder. Base the decision on failure blast radius and desired concurrency.
 
-Tăng parallelism không tự giảm thời gian nếu database bị tranh chấp tài nguyên hoặc các test xóa fixture của nhau. Ưu tiên mô hình cô lập dễ hiểu rồi mới điều chỉnh mức chạy đồng thời.
+Increasing parallelism does not automatically cut runtime if the database faces resource contention or tests delete each other's fixtures. Prioritize an understandable isolation model before tuning concurrency.
 
-## 17. Ma trận lựa chọn cho một module mẫu
+## 17. Selection Matrix for a Sample Module
 
-Giả sử module minh họa có bốn nhóm kiểm chứng:
+Suppose the sample module has four verification groups:
 
-| Nhóm | Phạm vi test | Backend | Bằng chứng chính |
+| Group | Test scope | Backend | Primary evidence |
 | --- | --- | --- | --- |
-| Quy tắc tính toán trong service | Unit | Không có | Kết quả và nhánh xử lý nghiệp vụ |
-| Mapping, derived query, page và projection JPA | Data JPA slice | PostgreSQL container | Dữ liệu thực tế và query đúng hợp đồng |
-| Repository JDBC riêng của mẫu JDBC | Data JDBC slice | Engine mẫu tương ứng | Aggregate mapping và SQL đúng |
-| Nghiệp vụ phối hợp service/repository/fragment | Tích hợp ứng dụng | Backend cần dùng | Wiring và kết quả commit/rollback |
+| Calculation rules in services | Unit | None | Outcomes and business logic branches |
+| JPA mapping, derived queries, pages, and projections | Data JPA slice | PostgreSQL container | Real data and contract-compliant queries |
+| JDBC-specific repositories in the JDBC sample | Data JDBC slice | Corresponding sample engine | Aggregate mapping and accurate SQL |
+| Coordinated service/repository/fragment workflows | Application integration | Required backend | Wiring and commit/rollback outcomes |
 
-Nếu module có thêm MongoDB hoặc R2DBC, tạo nhóm theo store đó với driver, fixture và cleanup phù hợp. Không lấy một bộ test JPA đã qua làm bằng chứng cho toàn bộ abstraction Commons trên mọi module.
+If the module also includes MongoDB or R2DBC, create groups for those stores with suitable drivers, fixtures, and cleanup. Do not treat a passing JPA test suite as proof for all Commons abstractions across every module.
 
-Phạm vi tối thiểu hữu ích nên trả lời được:
+A minimal useful scope should be able to answer:
 
-1. Đang nạp đúng tầng Spring nào?
-2. Đang kết nối backend nào, bằng client/driver nào?
-3. Schema, index hoặc mapping được tạo từ nguồn nào?
-4. Fixture có thể làm lộ predicate/sort/count sai không?
-5. Assertion có quan sát dữ liệu và completion/error thật không?
-6. State có được cô lập khi chạy nhiều test không?
-7. Những khả năng nào của production chưa được môi trường này tái hiện?
+1. Which exact Spring layer is being loaded?
+2. Which backend is connected, via which client/driver?
+3. From which source are schemas, indexes, or mappings created?
+4. Can the fixtures expose faulty predicates/sorts/counts?
+5. Do assertions observe real data and completion/error signals?
+6. Is state isolated when running multiple tests?
+7. Which production capabilities are not yet reproduced by this environment?
 
-## 18. Tự kiểm tra kiến thức
+## 18. Knowledge Self-Check
 
-1. Vì sao test slice và Testcontainers không phải hai lựa chọn loại trừ nhau?
-2. Khi nào DataJdbcTest phù hợp hơn JdbcTest, và ngược lại?
-3. Việc PostgreSQLContainer đang chạy chưa chứng minh điều gì về DataSource của test?
-4. Vì sao cần nhiều bản ghi hơn kích thước một trang khi kiểm thử phân trang và count?
-5. Flush và clear trong ví dụ JPA loại bỏ những điểm mù nào?
-6. Một schema được Hibernate tạo từ entity bỏ sót bằng chứng nào về migration ứng dụng?
-7. Vì sao không được mặc định MongoDB hoặc R2DBC slice có rollback giống JPA slice?
-8. Cần phối hợp context cache với container lifecycle như thế nào?
-9. Khi nào cần rời khỏi slice để kiểm chứng service và transaction thực tế?
-10. Một container cùng engine nhưng khác topology, extension hoặc collation giới hạn kết luận ra sao?
+1. Why are test slices and Testcontainers not mutually exclusive choices?
+2. When is `DataJdbcTest` more appropriate than `JdbcTest`, and vice versa?
+3. What does a running `PostgreSQLContainer` still fail to prove about the test's `DataSource`?
+4. Why are more records than one page size needed when testing pagination and counts?
+5. Which blind spots do `flush` and `clear` eliminate in the JPA example?
+6. What evidence about application migrations does a Hibernate schema generated from entities miss?
+7. Why should you not assume a MongoDB or R2DBC slice has the same rollback behavior as a JPA slice?
+8. How should context caching be coordinated with container lifecycles?
+9. When is it necessary to leave a slice to verify real services and transactions?
+10. How does a container with the same engine but different topology, extensions, or collation limit conclusions?
 
-Chọn slice giúp tập trung đúng thành phần Spring; chọn backend giúp kiểm chứng đúng hành vi của store. Một bộ fixture có chủ đích, kết nối đã được xác nhận và assertion quan sát dữ liệu thật sẽ làm rõ khả năng của từng implementation Spring Data thay vì chỉ xác nhận application context khởi động được.
+Choosing a slice focuses on the right Spring components; choosing a backend verifies the right store behavior. Purposeful fixtures, confirmed connections, and assertions observing real data clarify the capabilities of each Spring Data implementation rather than merely confirming that an application context starts.

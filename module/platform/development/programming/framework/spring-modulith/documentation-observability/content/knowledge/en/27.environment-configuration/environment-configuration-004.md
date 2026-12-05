@@ -1,35 +1,35 @@
-# Profile production với sampling phù hợp
+# Production Profile with Appropriate Sampling
 
-> **Chương:** Cấu hình môi trường  
-> **Phạm vi module:** `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY` — sử dụng Spring Modulith để tài liệu hóa ranh giới application module và quan sát tương tác trong ứng dụng Spring Boot.  
-> **Mục tiêu:** Cấu hình môi trường **production** có khả năng theo dõi module graph, Actuator, event metrics, tracing và context propagation mà vẫn kiểm soát chi phí thu thập telemetry.
+> **Chapter:** Environment Configuration  
+> **Module scope:** `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY` — using Spring Modulith to document application module boundaries and observe interactions in a Spring Boot application.  
+> **Goal:** Configure a **production** environment capable of monitoring the module graph, Actuator, event metrics, tracing, and context propagation while keeping telemetry collection costs under control.
 
-## 1. Tình huống thực tế: vì sao production cần sampling?
+## 1. Real-World Scenario: Why Does Production Need Sampling?
 
-Giả sử hệ thống bán hàng viết bằng Spring Boot được chia thành các application module `order`, `inventory`, `payment` và `notification`. Spring Modulith mô tả ranh giới module, xác minh quan hệ phụ thuộc và hỗ trợ quan sát những tương tác giữa chúng. Khi ứng dụng chạy, kỹ sư vận hành muốn biết: yêu cầu xác nhận đơn hàng đi qua module nào, một event chuyển sang listener nào, phần nào bị chậm và lỗi xuất hiện ở đâu.
+Suppose a retail system built with Spring Boot is organized into the application modules `order`, `inventory`, `payment`, and `notification`. Spring Modulith describes module boundaries, verifies dependencies, and helps observe interactions between them. When the application runs, operations engineers want to know: which modules an order-confirmation request traverses, which listener receives an event, where latency occurs, and where errors originate.
 
-Trong môi trường phát triển, ghi gần như mọi trace rất hữu ích vì ít lưu lượng. Production có thể xử lý hàng nghìn yêu cầu mỗi giây; nếu xuất tất cả span, hệ thống phát sinh thêm CPU, network, lưu trữ và chi phí cho tracing backend. **Sampling** chọn một phần trace để xuất, giúp duy trì khả năng điều tra mà giới hạn tài nguyên.
+In development, recording nearly every trace is useful because traffic is low. Production may handle thousands of requests per second; exporting every span incurs extra CPU, network, storage, and tracing backend costs. **Sampling** selects a subset of traces to export, preserving diagnostic capability while bounding resource usage.
 
-Không nên đồng nhất ba nguồn dữ liệu quan sát:
+Do not conflate the three observability signals:
 
-| Nguồn dữ liệu | Câu hỏi trả lời | Có bị giảm trực tiếp bởi `management.tracing.sampling.probability`? |
+| Data Source | Question Answered | Directly Reduced by `management.tracing.sampling.probability`? |
 |---|---|---|
-| **Metrics** (Micrometer/Actuator, counter, timer, histogram) | Bao nhiêu event được phát, tỷ lệ lỗi, độ trễ p95/p99, backlog đang tăng? | **Không.** Trace sampling không tự thay đổi phép ghi metrics; vẫn cần cấu hình meter và backend đúng |
-| **Traces** (span của request và tương tác module) | Một lần xử lý cụ thể đi qua module nào, mất bao lâu ở mỗi bước? | **Có.** Tỷ lệ lấy mẫu ảnh hưởng những trace/span được ghi và xuất |
-| **Logs** (application logs có `traceId`, `eventId`) | Lỗi gì, ID nghiệp vụ nào, hành động đã diễn ra lúc nào? | **Không tự động.** Log level, masking và chính sách log riêng quyết định lượng log |
+| **Metrics** (Micrometer/Actuator, counters, timers, histograms) | How many events were published, error rate, p95/p99 latency, growing backlog? | **No.** Trace sampling does not alter metric recording; meters and backends still must be configured properly |
+| **Traces** (request and module-interaction spans) | Which modules did a specific execution traverse, and how long did each step take? | **Yes.** The sampling rate governs which traces/spans are recorded and exported |
+| **Logs** (application logs with `traceId`, `eventId`) | What error occurred, which business IDs were involved, when did the action happen? | **Not automatically.** Log levels, masking, and logging policies determine log volume |
 
-Một hệ thống có 5% trace vẫn có thể thu thập counters và histograms cho **toàn bộ** yêu cầu nếu instrumentation không chủ động lọc metric. Vì vậy SLO và cảnh báo production nên dựa chủ yếu vào metrics đầy đủ; traces được dùng để khảo sát những lần xử lý được chọn.
+A system sampling 5% of traces can still collect counters and histograms for **all** requests unless instrumentation explicitly filters metrics. Production SLOs and alerts should therefore rely primarily on full metrics; traces serve to inspect sampled executions.
 
-**Kết quả học tập:** sau bài này, bạn có thể thiết kế profile production riêng, chọn sampling theo lưu lượng và rủi ro, xuất traces qua OTLP, giới hạn Actuator an toàn, kiểm tra span của Spring Modulith, nhận biết chỗ trace mất liên kết khi chạy async, và đánh giá lại sampling bằng dữ liệu vận hành.
+**Learning outcomes:** after this lesson, you will be able to design a dedicated production profile, choose sampling based on traffic and risk, export traces over OTLP, secure Actuator endpoints, inspect Spring Modulith spans, recognize where traces lose correlation under async execution, and re-evaluate sampling using operational telemetry.
 
-## 2. Sampling là gì và không phải là gì?
+## 2. What Sampling Is and Is Not
 
-Trong tracing, mỗi request hoặc luồng nghiệp vụ có thể hình thành một **trace** gồm nhiều **span**: HTTP server span, DB span và span tương tác application module. Với sampling theo xác suất ở đầu luồng (*head-based sampling*), quyết định giữ hay loại một trace thường được đưa ra sớm, khi root span được tạo.
+In tracing, each request or business flow can form a **trace** composed of multiple **spans**: HTTP server spans, DB spans, and application module interaction spans. With probabilistic sampling at the start of a flow (*head-based sampling*), the decision to keep or drop a trace is typically made early, when the root span starts.
 
-Ví dụ:
+Example:
 
 ```text
-Người dùng -> HTTP /orders/42/confirm
+User -> HTTP /orders/42/confirm
                  |
                  v
        TraceId = 7cf...    Root span: HTTP server
@@ -41,33 +41,33 @@ Người dùng -> HTTP /orders/42/confirm
                   |
              notification
 
-  Sampling: giữ trace này?  YES => có thể xuất các span
-                               NO => không có đủ span để điều tra từ tracing backend
+  Sampling: keep this trace?  YES => spans can be exported
+                              NO  => insufficient spans to investigate in tracing backend
 ```
 
-Ví dụ một request có 12 span. Khi chọn giữ **10% trace**, mục tiêu thống kê là chọn khoảng một trên mười **root trace đủ điều kiện**, rồi các span con thường tuân theo quyết định của span cha. Tỷ lệ 10% **không** có nghĩa là mỗi span được chọn độc lập với xác suất 10% hoặc cứ đúng 10 request thì có một trace được ghi.
+Suppose a request produces 12 spans. Choosing to keep **10% of traces** aims statistically to select roughly one out of every ten **eligible root traces**, and child spans generally inherit their parent's decision. A 10% rate does **not** mean each span is independently sampled at 10% or that strictly every 10th request is recorded.
 
-Các khái niệm cần phân biệt:
+Distinguish these concepts:
 
-- **Head-based / probability sampling:** quyết định sớm, chi phí thấp và dễ quản lý; nhược điểm là lỗi hiếm hoặc request rất chậm có thể không được chọn.
-- **Parent-based sampling:** một service thường tôn trọng quyết định sampling trong trace context được truyền từ upstream, để tránh mất liên kết giữa các service. Sampling cấu hình tại service vì thế không nhất thiết cho tỷ lệ thực tế đúng bằng giá trị cài đặt khi có nhiều nguồn request.
-- **Tail-based sampling:** collector/backend quyết định sau khi thấy thông tin thực thi của trace, nhờ đó có thể ưu tiên lỗi hoặc request chậm. Cần bộ nhớ và cửa sổ giữ trace, và phải có **đủ span tới collector** trước khi ra quyết định.
-- **Filtering:** loại telemetry theo loại endpoint/span hoặc policy riêng; không phải cùng một hành vi với xác suất sampling.
+- **Head-based / probability sampling:** decides early with low overhead and simple management; the downside is that rare errors or very slow requests may not be selected.
+- **Parent-based sampling:** a service typically honors the sampling decision carried in the incoming upstream trace context to avoid broken distributed traces across services. A service's configured rate therefore may not match its observed effective rate when handling traffic from multiple sources.
+- **Tail-based sampling:** the collector/backend decides after seeing execution details of the trace, allowing prioritization of errors or slow requests. It requires memory and a buffering window, and **all spans must reach the collector** before a decision is made.
+- **Filtering:** drops telemetry by endpoint/span type or explicit policy; not the same mechanism as probabilistic sampling.
 
-Đặt `management.tracing.sampling.probability: 0.1` trong Spring Boot là một cách cấu hình xác suất lấy mẫu trace ở phía ứng dụng. Nếu ứng dụng đã **bỏ span tại nguồn**, collector phía sau không thể “khôi phục” span để lấy mẫu theo độ trễ; muốn làm tail sampling thực sự, phải điều chỉnh kiến trúc sampling từ nguồn đến collector.
+Setting `management.tracing.sampling.probability: 0.1` in Spring Boot configures head-based sampling probability at the application side. If the application has already **dropped spans at the source**, a downstream collector cannot "recover" spans to sample by latency; true tail sampling requires designing the sampling architecture end-to-end from source to collector.
 
-### Ví dụ ước tính chi phí theo lưu lượng
+### Traffic-Based Cost Estimation Example
 
-Giả định application xử lý **100 request/giây**, mỗi request tạo trung bình **12 span**, chạy liên tục 24 giờ và mỗi request tạo đúng một trace gốc độc lập.
+Assume the application handles **100 requests/second**, each request produces an average of **12 spans**, runs 24 hours a day, and each request initiates one independent root trace.
 
-| Sampling xác suất | Trace kỳ vọng mỗi ngày | Span kỳ vọng mỗi ngày |
+| Sampling Probability | Expected Traces per Day | Expected Spans per Day |
 |---|---:|---:|
-| 100% (`1.0`) | 8.640.000 | 103.680.000 |
-| 10% (`0.1`) | 864.000 | 10.368.000 |
-| 5% (`0.05`) | 432.000 | 5.184.000 |
-| 1% (`0.01`) | 86.400 | 1.036.800 |
+| 100% (`1.0`) | 8,640,000 | 103,680,000 |
+| 10% (`0.1`) | 864,000 | 10,368,000 |
+| 5% (`0.05`) | 432,000 | 5,184,000 |
+| 1% (`0.01`) | 86,400 | 1,036,800 |
 
-Công thức tính để **lập kế hoạch**:
+Planning formulas:
 
 \[
 \text{Traces/day} \approx \text{requests/sec} \times 86\,400 \times p
@@ -77,37 +77,37 @@ Công thức tính để **lập kế hoạch**:
 \text{Spans/day} \approx \text{traces/day} \times \text{spans/trace}
 \]
 
-Trong thực tế, async listener, scheduled jobs, incoming parent context, batch processing và traffic không đồng đều đều làm con số khác dự báo. Phải kiểm tra số span/traces đã **export thành công** và chi phí ghi nhận thực tế của backend. Sampling là điều khiển **mức độ chi tiết quan sát**, không thay thế load testing hoặc giới hạn tài nguyên ở ứng dụng.
+In practice, async listeners, scheduled jobs, incoming parent contexts, batch processing, and uneven traffic cause real numbers to diverge from estimates. Always measure **successfully exported** spans/traces and actual backend ingest costs. Sampling controls **observability granularity**, not load testing or application resource limits.
 
-## 3. Chọn sampling cho các profile
+## 3. Choosing Sampling Rates Across Profiles
 
-Dùng các profile `local`, `test`, `staging` và `production` để điều chỉnh telemetry theo mục đích môi trường:
+Use `local`, `test`, `staging`, and `production` profiles to tune telemetry for each environment's purpose:
 
-| Môi trường | Mức trace khởi điểm gợi ý | Mục đích | Điều kiện đi kèm |
+| Environment | Suggested Starting Trace Rate | Purpose | Accompanying Conditions |
 |---|---|---|---|
-| `local` | `1.0` | Xem đầy đủ luồng module, gỡ lỗi thuận tiện | Dữ liệu thử, ít traffic |
-| `test` | `1.0` hoặc tracing in-memory | Kiểm thử liên kết span, context propagation | Không phụ thuộc collector thực khi chạy unit test |
-| `staging` | `0.5`–`1.0` tùy tải | Kiểm thử tích hợp và kiểm tra deployment | Theo dõi tải thử và giới hạn lưu trữ |
-| `production` | Bắt đầu thử với `0.05` hoặc `0.1`, sau đó hiệu chỉnh | Cân bằng khả năng điều tra và chi phí | Dựa vào traffic, SLO, lỗi hiếm, dung lượng và ngân sách telemetry |
+| `local` | `1.0` | Inspect full module flows, convenient debugging | Test data, low traffic |
+| `test` | `1.0` or in-memory tracing | Verify span linkage and context propagation | No real collector dependency during unit tests |
+| `staging` | `0.5`–`1.0` depending on load | Integration and deployment verification | Monitor test load and storage limits |
+| `production` | Start around `0.05` or `0.1`, then tune | Balance investigation capability and cost | Based on traffic, SLOs, rare errors, capacity, and telemetry budget |
 
-Các tỷ lệ trên là **gợi ý ban đầu**, không phải mặc định bắt buộc của Spring Modulith hay tỷ lệ chuẩn cho mọi doanh nghiệp. Hệ thống ít sự kiện quan trọng có thể cần tỷ lệ cao hơn; hệ thống rất nhiều request có thể cần thấp hơn và tăng độ chọn lọc ở collector. Đặt **ngưỡng phê duyệt** và quy trình điều chỉnh riêng cho production.
+These rates are **starting suggestions**, not mandatory Spring Modulith defaults or universal industry standards. Systems with low volume and critical events may need higher rates; high-throughput systems may need lower rates combined with collector-side filtering. Establish **approval thresholds** and a dedicated tuning workflow for production.
 
-Chọn tỷ lệ nên dựa trên:
+Base rate selection on:
 
-1. **Lưu lượng thực:** requests/second, events/second, tổng span xuất mỗi ngày, giờ cao điểm.
-2. **Độ dài trace:** một request có thể tạo 5 hoặc 100 span tùy kiến trúc; chỉ dựa trên số request là thiếu.
-3. **Đặc điểm lỗi:** lỗi cực hiếm có thể không xuất hiện trong sample ngẫu nhiên thấp.
-4. **Mục tiêu điều tra:** cần trace một request cụ thể, phân tích module boundary hay quan sát độ trễ tổng thể?
-5. **Giới hạn tài nguyên:** CPU, network, exporter queue, collector, retention và chi phí backend.
-6. **Yêu cầu bảo mật:** span attribute có thể chứa dữ liệu nhạy cảm; giảm sampling **không thay thế** việc loại dữ liệu cần bảo vệ.
+1. **Actual traffic:** requests/second, events/second, total spans exported per day, peak hours.
+2. **Trace size:** a single request can produce 5 or 100 spans depending on architecture; request count alone is insufficient.
+3. **Failure characteristics:** ultra-rare errors may not show up under low random sampling.
+4. **Investigation goals:** do you need individual request traces, module boundary analysis, or overall latency trends?
+5. **Resource limits:** CPU, network, exporter queues, collectors, retention, and backend spend.
+6. **Security requirements:** span attributes can hold sensitive data; lowering sampling **does not replace** redacting protected data.
 
-Một cách làm hợp lý là khởi đầu với tỷ lệ có kiểm soát, đo dữ liệu thu được, rồi điều chỉnh theo **kết quả đo**. Không bật 100% trace production lâu dài chỉ vì đang thiếu một trace cần gỡ lỗi.
+A sound practice is starting with a controlled rate, measuring collected telemetry, and tuning based on **observed data**. Never leave 100% tracing enabled in production indefinitely simply because a single trace is missing during debugging.
 
-## 4. Thiết lập cấu hình Spring Boot theo profile
+## 4. Configuring Spring Boot by Profile
 
-Spring Boot cho phép đặt cấu hình chung trong `application.yml` và cấu hình môi trường trong `application-{profile}.yml`. Khi profile `production` được kích hoạt, cấu hình dành riêng cho production được áp dụng theo thứ tự ưu tiên property source của Spring Boot. Các biến môi trường hoặc đối số triển khai có thể ghi đè giá trị profile.
+Spring Boot lets you keep shared defaults in `application.yml` and environment settings in `application-{profile}.yml`. When the `production` profile is active, production settings apply according to Spring Boot's property source precedence. Environment variables or deployment arguments can override profile values.
 
-Ví dụ cấu trúc logic:
+Example logical layout:
 
 ```text
 src/main/resources/
@@ -117,7 +117,7 @@ src/main/resources/
   application-production.yml
 ```
 
-### 4.1. `application.yml`: cấu hình chung
+### 4.1. `application.yml`: Shared Configuration
 
 ```yaml
 spring:
@@ -139,9 +139,9 @@ management:
       application: ${spring.application.name}
 ```
 
-Ví dụ không bật công khai toàn bộ endpoint Actuator. Endpoint nào cần mở phụ thuộc hệ thống giám sát và phân quyền. `management.endpoint.health.show-details: never` tránh tiết lộ thông tin thành phần nội bộ qua health endpoint khi không có chính sách truy cập chi tiết.
+This example does not publicly expose all Actuator endpoints. Which endpoints to open depends on monitoring infrastructure and authorization. `management.endpoint.health.show-details: never` prevents leaking internal component details via the health endpoint when fine-grained access control is absent.
 
-### 4.2. `application-local.yml`: quan sát chi tiết khi phát triển
+### 4.2. `application-local.yml`: Detailed Local Observability
 
 ```yaml
 management:
@@ -154,11 +154,11 @@ management:
         include: "health,info,metrics,prometheus"
 ```
 
-Dùng profile local trong môi trường có dữ liệu thử. `probability: 1.0` yêu cầu sampling giữ mọi trace gốc đủ điều kiện tại service, nhưng exporter vẫn phải hoạt động và backend phải tiếp nhận thành công mới có thể xem các trace ấy.
+Use the `local` profile in environments with synthetic data. `probability: 1.0` instructs sampling to retain all eligible root traces in the service, though a working exporter and receptive backend are still required to view those traces.
 
-### 4.3. `application-production.yml`: sampling phù hợp production
+### 4.3. `application-production.yml`: Production-Appropriate Sampling
 
-Ví dụ minh họa cho **Spring Boot 3.x với Micrometer Tracing và OTLP exporter**. Đối chiếu tên property với phiên bản Spring Boot và Spring Modulith trong BOM của dự án trước khi dùng ở nhánh khác:
+Illustrative example for **Spring Boot 3.x with Micrometer Tracing and the OTLP exporter**. Verify property names against the Spring Boot and Spring Modulith versions in your project's BOM before applying to another branch:
 
 ```yaml
 management:
@@ -187,18 +187,18 @@ management:
       environment: production
 ```
 
-Ý nghĩa từng cấu hình:
+Meaning of each setting:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 |---|---|
-| `management.tracing.sampling.probability` | Xác suất giữ root trace, có giá trị từ `0.0` đến `1.0` |
-| `${TRACING_SAMPLE_RATE:0.10}` | Mặc định 10%, cho phép người vận hành cấu hình từ môi trường |
-| `management.otlp.tracing.endpoint` | Địa chỉ nhận OTLP HTTP traces của collector; ví dụ này dùng `/v1/traces` |
-| `management.endpoints.web.exposure.include` | Chỉ công bố các Actuator endpoint cần dùng |
-| `management.endpoint.health.probes.enabled` | Bật nhóm health probe phục vụ liveness/readiness khi tích hợp hạ tầng |
-| `management.metrics.tags.*` | Gắn tag ít thay đổi để phân biệt ứng dụng/môi trường trong metrics |
+| `management.tracing.sampling.probability` | Probability of keeping a root trace, valued between `0.0` and `1.0` |
+| `${TRACING_SAMPLE_RATE:0.10}` | Defaults to 10%, letting operators configure via environment |
+| `management.otlp.tracing.endpoint` | Collector OTLP HTTP trace ingest URL; this example uses `/v1/traces` |
+| `management.endpoints.web.exposure.include` | Exposes only the Actuator endpoints needed |
+| `management.endpoint.health.probes.enabled` | Enables health probe groups for liveness/readiness infrastructure integration |
+| `management.metrics.tags.*` | Attaches low-cardinality tags distinguishing application/environment in metrics |
 
-Dòng `environment: production` là giá trị nhãn của metric trong **file profile production**, không phải chỉ thị kích hoạt profile. Không ghi `spring.profiles.active: production` vào chính `application-production.yml`; cấu hình profile đang hoạt động phải được chỉ định từ bên ngoài (hoặc nguồn cấu hình chung thích hợp). Ví dụ khi triển khai:
+The `environment: production` line is a metric tag inside the **production profile file**, not a directive activating the profile. Never put `spring.profiles.active: production` inside `application-production.yml`; active profiles must be supplied externally (or from an appropriate shared source). Deployment example:
 
 ```bash
 SPRING_PROFILES_ACTIVE=production
@@ -206,25 +206,25 @@ TRACING_SAMPLE_RATE=0.10
 OTLP_TRACES_ENDPOINT=http://otel-collector:4318/v1/traces
 ```
 
-Đây là minh họa **các biến môi trường**, không phải script có thể chạy nguyên xi trong mọi shell. Trong Kubernetes, Docker Compose, systemd hoặc hệ thống CI/CD, cần khai báo chúng ở phần environment tương ứng. Để đổi sampling theo tình huống, có thể cung cấp `TRACING_SAMPLE_RATE=0.05` trong cấu hình deployment và thực hiện rolling restart; không giả định thay đổi biến môi trường sẽ tác động tức thì đến JVM đang chạy.
+This illustrates **environment variables**, not a script intended to run verbatim in every shell. In Kubernetes, Docker Compose, systemd, or CI/CD systems, declare them in the respective environment configuration. To adjust sampling per situation, set `TRACING_SAMPLE_RATE=0.05` in deployment config and perform a rolling restart; do not assume changing an environment variable immediately affects a running JVM.
 
-> Lưu ý tương thích: hệ sinh thái Spring Boot có thể thay đổi cách cấu hình exporter giữa các phiên bản. Tên `management.otlp.tracing.endpoint` áp dụng cho mô hình cấu hình Boot 3.x của ví dụ; nếu dùng nhánh khác, đối chiếu tài liệu chính thức tương ứng, không tự sao chép property rồi giả định exporter đã gửi trace.
+> Compatibility note: the Spring Boot ecosystem can change exporter property configurations across versions. The key `management.otlp.tracing.endpoint` applies to the Boot 3.x configuration model shown here; for another branch, consult the official documentation rather than copying properties and assuming the exporter sends traces.
 
-### 4.4. Quy tắc ưu tiên và rủi ro vận hành
+### 4.4. Precedence Rules and Operational Risks
 
-Ví dụ production đang đặt `0.10` trong YAML nhưng có biến môi trường `TRACING_SAMPLE_RATE=0.05`, kết quả sẽ là sampling `0.05` thông qua placeholder. Đây là cách điều chỉnh theo môi trường mà không sửa package ứng dụng.
+If production YAML sets `0.10` while the environment variable `TRACING_SAMPLE_RATE=0.05` is supplied, the effective sampling rate becomes `0.05` via the placeholder. This allows environment-level tuning without repackaging the application.
 
-Cần tránh các lỗi cấu hình sau:
+Avoid these configuration mistakes:
 
-- Vô tình kích hoạt `local` và `production` cùng lúc, khiến cấu hình lấy mẫu phụ thuộc thứ tự ưu tiên không mong muốn.
-- Ghi thẳng hostname collector, thông tin xác thực hoặc endpoint nhạy cảm trong tài liệu hoặc log. Địa chỉ trong ví dụ chỉ là hostname giả định của môi trường triển khai.
-- Dùng `0.0` rồi nghĩ rằng Actuator metrics sẽ tắt theo. Chỉ trace sampling bị tác động trực tiếp.
-- Đặt `1.0` để “bắt tất cả lỗi production” mà không dự báo chi phí và khả năng nhận tải của collector.
-- Mở `env`, `configprops`, `loggers`, `heapdump` hoặc Actuator wildcard `*` qua mạng công cộng mà không có kiểm soát truy cập thích hợp.
+- Accidentally activating `local` and `production` simultaneously, leaving sampling dependent on unintended property precedence.
+- Hardcoding sensitive collector hostnames, credentials, or internal endpoints in docs or logs. Addresses shown here are placeholder deployment hostnames.
+- Setting `0.0` thinking Actuator metrics will also turn off. Only trace sampling is directly affected.
+- Setting `1.0` to "catch every production error" without estimating cost and collector ingest capacity.
+- Exposing `env`, `configprops`, `loggers`, `heapdump`, or wildcard `*` Actuator endpoints over public networks without proper access controls.
 
-## 5. Các dependency cần thiết cho observability
+## 5. Required Observability Dependencies
 
-Ví dụ Gradle Kotlin DSL cho ứng dụng Spring Boot 3.x / Spring Modulith thuộc một BOM tương thích:
+Gradle Kotlin DSL example for a Spring Boot 3.x / Spring Modulith application using a compatible BOM:
 
 ```kotlin
 dependencies {
@@ -238,13 +238,13 @@ dependencies {
 }
 ```
 
-BOM của Spring Boot/Spring Modulith quản lý phiên bản; không tự phối trộn các artifact phát hành không tương thích. Tùy starter và phiên bản, một vài dependency có thể đã được kéo vào qua transitive dependency. Kiểm tra dependency graph trong dự án để tránh thêm exporter/bridge trùng nhau; đoạn trên cho thấy **những vai trò** cần có chứ không khẳng định mọi ứng dụng phải khai báo chính xác tất cả artifact.
+Spring Boot / Spring Modulith BOMs manage versions; do not mix incompatible artifact releases manually. Depending on starters and versions, some dependencies may already be pulled in transitively. Inspect your project's dependency graph to avoid duplicate exporters/bridges; the snippet above illustrates **necessary roles**, not a claim that every application must declare those exact artifacts.
 
-Luồng dữ liệu điển hình:
+Typical telemetry flow:
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng Spring Boot] --> B[Spring Modulith Observability]
+    A[Spring Boot Application] --> B[Spring Modulith Observability]
     B --> C[Micrometer Observation]
     C --> D[Micrometer Tracing bridge]
     D --> E[OTLP exporter]
@@ -256,15 +256,15 @@ flowchart LR
     J --> K[Grafana]
 ```
 
-**Điểm quan trọng:** trace sampling điều tiết phần được chuyển qua nhánh tracing, còn nhánh metrics tiếp tục ghi dữ liệu khi instrumentation và registry còn hoạt động. Phần module graph được sinh từ **cấu trúc mã nguồn**; sampling production không làm biến mất dependency tĩnh trong tài liệu module. Việc xác minh ranh giới bằng `ApplicationModules.verify()` hoặc kiểm thử module cũng không phụ thuộc tỷ lệ trace.
+**Key point:** trace sampling throttles the tracing branch, whereas the metrics branch continues recording data as long as instrumentation and the registry remain active. The module graph is derived from **source code structure**; production sampling does not erase static dependencies in module documentation. Boundary verification via `ApplicationModules.verify()` or module tests likewise does not depend on the trace sampling rate.
 
-Với hệ thống phức tạp, ngoài traces và metrics, vẫn cần log có định danh tương quan để truy ra các event không nằm trong sample.
+In complex systems, beyond traces and metrics, you still need logs containing correlation identifiers to track events omitted from the trace sample.
 
-## 6. Quan sát tương tác giữa các application module khi lấy mẫu
+## 6. Observing Application Module Interactions Under Sampling
 
-Spring Modulith nhận diện **application module** qua package structure và mô tả dependency của chúng. Với starter observability, những tương tác được instrument có thể sinh observation/span giúp xác định module phát sinh công việc, module nhận và thời gian xử lý. Nhiều phiên bản Spring Modulith cũng cung cấp **event publication metrics**, phục vụ theo dõi sự kiện được phát.
+Spring Modulith identifies **application modules** via package structure and describes their dependencies. With the observability starter, instrumented interactions can emit observations/spans identifying the originating module, target module, and execution duration. Many Spring Modulith versions also provide **event publication metrics** for monitoring published events.
 
-Ví dụ luồng nghiệp vụ:
+Example business flow:
 
 ```text
 HTTP request: POST /orders
@@ -289,39 +289,39 @@ HTTP request: POST /orders
   Reserve inventory
 ```
 
-Trong module graph, `inventory` được phép phụ thuộc vào API công khai của `order` để nhận sự kiện. Ở runtime:
+In the module graph, `inventory` is allowed to depend on the public API of `order` to receive events. At runtime:
 
-- **Module graph** cho biết **những quan hệ nào được thiết kế/cho phép**, không cho biết sự kiện đã thực sự xử lý trong production hay chưa.
-- **Published-event counter** cho biết **có bao nhiêu sự kiện được phát**, không chứng minh listener tương ứng đã hoàn tất.
-- **Span của module interaction** cho biết một trace được lấy mẫu đã đi qua vùng nào và thời gian tương ứng; nếu trace không được chọn thì backend không có toàn bộ chuỗi span ấy.
-- **Timer/counter nghiệp vụ do ứng dụng thêm** có thể phản ánh kết quả listener, lỗi, thời gian xếp hàng và backlog với phạm vi quan sát rộng hơn tracing.
+- **Module graph** shows **which relationships are designed/permitted**, not whether events actually processed in production.
+- **Published-event counter** shows **how many events were published**, not whether the corresponding listener completed.
+- **Module interaction spans** show which modules a sampled trace traversed and the timings involved; if a trace is not sampled, the backend will not hold that full span chain.
+- **Application-defined business timers/counters** can capture listener outcomes, errors, queueing delays, and backlogs with much broader coverage than tracing.
 
-Những tính năng sẵn có và tên meter có thể khác giữa các nhánh Spring Modulith. Khi viết dashboard, hãy mở `/actuator/metrics` trong môi trường được phép hoặc quan sát bản xuất Prometheus để **xác nhận tên metric thực tế** trước khi dùng; không dựa vào tên suy đoán từ tên package.
+Available capabilities and meter names can vary across Spring Modulith releases. When building dashboards, inspect `/actuator/metrics` in an authorized environment or check Prometheus output to **confirm actual meter names** before relying on them; never guess names from package names.
 
-### Sampling và độ tin cậy của quyết định kiến trúc
+### Sampling and Reliability of Architectural Decisions
 
-Giả sử production phát 10.000 `OrderConfirmed` trong một giờ. Hệ thống cấu hình 10% trace, nên tracing backend chỉ có thể cung cấp những trace được giữ lại. Không được lấy “900 trace thành công trên 1.000 trace đã thu” làm tỷ lệ xử lý thành công của **toàn bộ 10.000 event** nếu chưa biết cách chọn mẫu, số event có trace và quá trình xử lý không đồng đều.
+Suppose production publishes 10,000 `OrderConfirmed` events in an hour. With 10% trace sampling, the tracing backend only holds retained traces. You cannot treat "900 successful traces out of 1,000 collected" as the success rate of **all 10,000 events** without accounting for how samples were chosen, which events had traces, and non-uniform processing.
 
-Để theo dõi kết quả nghiệp vụ, nên có các chỉ số độc lập:
+To monitor business outcomes, maintain independent metrics:
 
-| Chỉ số | Nguồn hợp lý | Có bị ảnh hưởng khi trace sampling giảm? |
+| Signal | Reasonable Source | Affected When Trace Sampling Drops? |
 |---|---|---|
-| `events_published_total` | Counter publish, hoặc meter Spring Modulith tương đương | Không trực tiếp |
-| `events_handled_total{outcome=...}` | Counter tại listener / registry | Không trực tiếp |
-| `event_handle_duration` | Micrometer `Timer` trong handler | Không trực tiếp |
-| `event_publish_to_start` | Timer đo tuổi event lúc listener bắt đầu | Không trực tiếp |
-| `event_outstanding` | Gauge/truy vấn Event Publication Registry | Không trực tiếp |
-| Tracing spans module `order → inventory` | Micrometer Tracing + exporter | Có |
+| `events_published_total` | Publish counter, or equivalent Spring Modulith meter | Not directly |
+| `events_handled_total{outcome=...}` | Counter at listener / registry | Not directly |
+| `event_handle_duration` | Micrometer `Timer` in handler | Not directly |
+| `event_publish_to_start` | Timer measuring event age at listener start | Not directly |
+| `event_outstanding` | Gauge/query on Event Publication Registry | Not directly |
+| `order → inventory` module tracing spans | Micrometer Tracing + exporter | Yes |
 
-Các tên viết dạng `events_*` ở đây là **tên mô tả**, không phải cam kết Spring Modulith tự tạo tất cả meter đó. Khi tự tạo meter, dùng tên ổn định, thống nhất đơn vị và dashboard xuất thực tế; ví dụ `app.module.event.handle.duration` để Micrometer xuất `app_module_event_handle_duration_seconds_*` ở Prometheus (tên cụ thể phụ thuộc kiểu meter, exporter và cấu hình).
+The `events_*` names here are **descriptive placeholders**, not a guarantee that Spring Modulith creates all of them automatically. When defining custom meters, use stable names, consistent units, and verify actual Prometheus output; for instance, `app.module.event.handle.duration` typically exports as `app_module_event_handle_duration_seconds_*` in Prometheus (exact names depend on meter type, exporter, and configuration).
 
-### Ranh giới module vẫn cần kiểm chứng độc lập
+### Module Boundaries Still Need Independent Verification
 
-Sampling **không** thay thế việc tạo documentation và kiểm tra module structure. Có thể sử dụng `ApplicationModules.of(Application.class).verify()` hoặc cơ chế test của Spring Modulith để phát hiện dependency không hợp lệ khi CI chạy, rồi xuất module graph trong quy trình tài liệu hóa. Trong production, span có thể thiếu vì sampling; do đó không thể dùng “không thấy edge trong trace” để kết luận “hai module không phụ thuộc nhau”.
+Sampling **does not** replace documentation generation and structural verification. Run `ApplicationModules.of(Application.class).verify()` or Spring Modulith tests in CI to detect illegal dependencies, and emit the module graph as part of documentation. In production, spans can be absent due to sampling; thus "no edge seen in traces" cannot justify concluding "two modules have no dependency."
 
-## 7. Bất đồng bộ: sampling, event metrics và context propagation
+## 7. Asynchronous Execution: Sampling, Event Metrics, and Context Propagation
 
-Vấn đề nổi bật ở Spring Modulith là event thường được xử lý sau giao dịch nguồn, trên thread khác. `@ApplicationModuleListener` là cách khai báo listener tích hợp tiện dụng; bản chất của nó kết hợp transactional event listener và thực thi async trong một giao dịch riêng.
+A prominent characteristic of Spring Modulith is that events are often processed after the originating transaction, on a different thread. `@ApplicationModuleListener` is a convenient integrated listener declaration combining transactional event listening and async execution in a dedicated transaction.
 
 ```java
 package com.example.shop.inventory;
@@ -346,13 +346,13 @@ class InventoryEventListener {
 }
 ```
 
-`reserveOnce` là API nghiệp vụ minh họa, phải được triển khai **idempotent** theo `eventId`: listener có thể nhận lại sự kiện khi hệ thống khôi phục sau lỗi. Một publication đã được xử lý nhưng ứng dụng dừng trước lúc registry đánh dấu hoàn tất có thể bị phát lại; trace sampling không tác động đến yêu cầu idempotency này.
+`reserveOnce` is an illustrative business API that must be implemented **idempotently** keyed by `eventId`: a listener can receive the same event again during failure recovery. A publication that already executed before the app stopped prior to registry completion marking can be replayed; trace sampling does not alter this idempotency requirement.
 
-Nếu tracing context không đi qua executor, publisher và listener có thể có trace khác nhau hoặc listener thiếu trace ID. Điều này có thể **trông giống** “trace bị thiếu vì sampling” nhưng thực chất là **mất context khi đổi thread**.
+If tracing context does not cross the executor boundary, publisher and listener may get separate traces or the listener may lack a trace ID. This can **look like** "trace missing due to sampling" when it is actually **context loss across thread boundaries**.
 
-### Cấu hình executor có context propagation
+### Configuring a Context-Propagating Executor
 
-Ví dụ Spring Framework 6.1+ hỗ trợ `ContextPropagatingTaskDecorator`; dùng phiên bản tương thích với Spring Boot và Micrometer Context Propagation. Trong ứng dụng thực, cần chọn rõ executor nào chạy `@Async` và giám sát queue, số thread, rejection.
+Spring Framework 6.1+ supports `ContextPropagatingTaskDecorator`; use versions compatible with Spring Boot and Micrometer Context Propagation. In real applications, explicitly select which executor runs `@Async` tasks and monitor queue depth, thread counts, and rejections.
 
 ```java
 package com.example.shop.config;
@@ -388,22 +388,22 @@ public class AsyncModuleConfig implements AsyncConfigurer {
 }
 ```
 
-Ví dụ trên giả định đây là executor mặc định cho các `@Async` cần quan sát. Trong dự án đã có nhiều executor, phải tích hợp vào cấu hình thực tế và kiểm tra nó thực sự được Spring sử dụng. `ContextPropagatingTaskDecorator` hỗ trợ lan truyền context mà Micrometer/Spring đã đăng ký; nó **không tự động mang theo mọi `ThreadLocal`, không khôi phục span từ trace đã bị bỏ** và không kéo dài request context qua lần khởi động lại ứng dụng.
+The snippet assumes this is the default executor for `@Async` work to be observed. In projects with multiple executors, integrate with your actual configuration and verify Spring uses it. `ContextPropagatingTaskDecorator` propagates contexts registered with Micrometer/Spring; it **does not automatically carry arbitrary `ThreadLocal` values, resurrect spans from dropped traces**, or preserve request context across application restarts.
 
-### Quyết định lấy mẫu khi handler chạy async
+### Sampling Decisions When Handlers Run Async
 
-Với một trace đã được chọn ở publisher, context propagation giúp listener liên hệ với trace gốc, để backend nhìn thấy tương tác giữa các application module. Với trace bị loại ở publisher, việc giữ nguyên ngữ cảnh thường giữ nguyên quyết định không xuất span. Với event được retry sau restart, context trong bộ nhớ của request trước đã mất; cần **`eventId`/`correlationId` bền vững** trong payload hoặc metadata để nối log và dữ liệu nghiệp vụ, thay vì dựa hoàn toàn vào `traceId`.
+When a trace is sampled at the publisher, context propagation links the listener to the root trace so the backend shows cross-module interaction. When dropped at the publisher, preserving context typically keeps the decision not to export spans. For events retried after a restart, the previous request's in-memory context is gone; carry a durable **`eventId`/`correlationId`** in the payload or metadata to correlate logs and business state rather than relying solely on `traceId`.
 
-Nên tách các mốc nghiệp vụ:
+Separate business milestones clearly:
 
 ```text
-t_publish: order gọi publishEvent(...)
-t_commit: giao dịch nguồn commit
-t_handle_start: inventory listener bắt đầu
-t_handle_end: inventory listener kết thúc
+t_publish: order calls publishEvent(...)
+t_commit: source transaction commits
+t_handle_start: inventory listener starts
+t_handle_end: inventory listener finishes
 ```
 
-Tạo metric `publish_to_start` và `handle_duration` trực tiếp trong listener để đo độ trễ ngay cả khi trace không được giữ. Ví dụ helper:
+Emit `publish_to_start` and `handle_duration` metrics directly inside the listener to measure latency even when traces are unsampled. Example helper:
 
 ```java
 Duration age = Duration.between(event.publishedAt(), clock.instant());
@@ -422,74 +422,74 @@ if (!age.isNegative()) {
 }
 ```
 
-Ví dụ giả định kiểu `OrderConfirmed` có field `Instant publishedAt` do publisher ghi ngay trước `publishEvent`, và `Clock clock`, `MeterRegistry metrics` đã được inject. Khoảng tuổi này **bao gồm cả thời gian giao dịch nguồn**, không hoàn toàn là thời gian xếp hàng executor. `Timer` chỉ ghi khi handler **bắt đầu**; một event mắc kẹt chưa chạy sẽ không xuất hiện trong timer, nên cần đo thêm **số và tuổi các Event Publication Registry entry chưa hoàn tất**.
+The example assumes `OrderConfirmed` exposes an `Instant publishedAt` field populated right before `publishEvent`, and `Clock clock` and `MeterRegistry metrics` are injected. This age **includes the source transaction duration**, not purely executor queue time. The `Timer` records only when the handler **starts**; a stuck event that never runs will not show up in the timer, so also measure the **count and age of incomplete Event Publication Registry entries**.
 
-### Khi nào cần giám sát registry?
+### When Should You Monitor the Registry?
 
-Spring Modulith Event Publication Registry có thể giúp theo dõi những publication của transactional event listener chưa hoàn tất và phục hồi tùy cấu hình store/version. Đây là nguồn dữ liệu tốt để xác định event bị chậm hoặc bị lỗi, nhất là khi sampling thấp.
+Spring Modulith's Event Publication Registry tracks incomplete transactional event listener publications and supports recovery depending on store/version configuration. It is a strong signal for identifying slow or failing events, especially under low sampling.
 
-Với application cần phục hồi qua restart, lựa chọn persistence store (JDBC/JPA hoặc phương án được phiên bản hỗ trợ) là điều kiện cần. Không giả định chỉ cần `@ApplicationModuleListener` thì mọi event đã bền vững; phải kiểm thử cấu hình registry và hành vi retry thực tế.
+For applications requiring restart recovery, choosing a persistent store (JDBC/JPA or another version-supported option) is mandatory. Never assume `@ApplicationModuleListener` alone makes events durable; test registry configuration and real retry behavior.
 
-Gợi ý quan sát ở production:
+Production monitoring recommendations:
 
-- Publication còn outstanding và tuổi của bản ghi lâu nhất.
-- Số publication thất bại, đang xử lý, hoàn tất và số lần retry (theo API/trạng thái version).
-- Timer `publish_to_start`, `handle_duration`, gắn nhãn event/listener có tập giá trị hữu hạn.
-- Số tác vụ executor đang chạy, queue depth, rejected tasks và khả năng phục hồi sau crash.
+- Outstanding publications and age of the oldest entry.
+- Failed, in-progress, completed publication counts, and retry attempts (per your version's API/states).
+- `publish_to_start` and `handle_duration` timers tagged with bounded event/listener values.
+- Active executor tasks, queue depth, rejected tasks, and post-crash recovery behavior.
 
-**Nguyên tắc:** giảm tỷ lệ trace không được làm giảm năng lực nhận biết event thất bại hay bị kẹt. Những tình huống đó phải có metrics/log/registry đủ dùng để cảnh báo ngay cả khi trace của event không được chọn.
+**Rule of thumb:** reducing trace sampling must never reduce visibility into failed or stuck events. Those cases require enough metrics, logs, and registry signals to alert even when an event's trace is not sampled.
 
-## 8. Chọn mức lấy mẫu khi cần điều tra lỗi hiếm
+## 8. Choosing Sampling Rates When Investigating Rare Errors
 
-Nếu chỉ dùng head-based sampling 1% và lỗi xuất hiện ở 0,01% request, rất có thể nhiều khoảng thời gian không có **trace lỗi** dù metrics ghi nhận lỗi. Việc phát hiện lỗi không được phụ thuộc hoàn toàn vào trace sampling.
+With 1% head-based sampling and errors occurring in 0.01% of requests, long intervals may pass without any **error trace** even while metrics record failures. Error detection must never rely solely on trace sampling.
 
-Có ba chiến lược phổ biến:
+Three common strategies exist:
 
-| Chiến lược | Cách sử dụng | Đánh đổi |
+| Strategy | Usage | Trade-off |
 |---|---|---|
-| **Xác suất cố định trong ứng dụng** | `management.tracing.sampling.probability` cho production | Đơn giản, chi phí dự báo dễ; có thể bỏ lỡ lỗi hiếm |
-| **Ưu tiên theo loại luồng/endpoint trước khi quyết định** | Cấu hình sampler nâng cao phù hợp thư viện, tập trung những luồng quan trọng | Cần quản trị logic, đồng nhất parent context, tránh sampling bias |
-| **Tail sampling tại collector** | Collector giữ dữ liệu tạm rồi ưu tiên trace lỗi/chậm | Cần khả năng tiếp nhận đủ span ban đầu; tăng chi phí xử lý/lưu đệm |
+| **Fixed application probability** | `management.tracing.sampling.probability` in production | Simple, predictable cost; may miss rare errors |
+| **Route/flow prioritization before decision** | Advanced library-specific samplers prioritizing critical flows | Requires governance, parent-context consistency, avoiding sampling bias |
+| **Collector tail sampling** | Collector buffers briefly and keeps error/slow traces | Must ingest enough initial spans; increases collector memory/processing cost |
 
-Với tail sampling, không thể để 99% trace đã bị loại ở application rồi kỳ vọng collector “chọn lại” trace lỗi bị thiếu. Cần thiết kế luồng trace từ đầu, xét traffic và chính sách tải của collector. Khi phải truy một sự kiện cụ thể, log có `eventId` và dữ liệu registry vẫn là căn cứ để biết event xảy ra và kết quả ra sao.
+With tail sampling, you cannot drop 99% of traces at the application and expect the collector to "re-select" missing error traces. Design the trace pipeline end-to-end considering traffic and collector capacity. When tracing a specific event, logs with `eventId` and registry records remain the primary proof of occurrence and outcome.
 
-Một số gợi ý quyết định:
+Decision guidelines:
 
-- Tăng sampling tạm thời ở **một deployment nhỏ hoặc một tuyến điều tra giới hạn** khi có quy trình kiểm soát chi phí.
-- Ưu tiên metrics đầy đủ cho SLO, business errors và alerting; chỉ dùng sampled traces để tìm nguyên nhân.
-- Thiết kế `span.name` và các attribute phù hợp module/operation; không đưa mã đơn hàng hoặc thông tin cá nhân vào tên span.
-- Phối hợp sampling giữa entry service và downstream service để tránh trace bị đứt. Nếu có incoming W3C `traceparent`, phải hiểu tracer có tôn trọng sampled flag từ upstream hay không.
-- Theo dõi exporter dropped spans và collector rejected spans để phân biệt **do sampling** với **do telemetry pipeline bị lỗi**.
+- Temporarily raise sampling on a **small deployment slice or narrow diagnostic route** under a cost-control process.
+- Prioritize complete metrics for SLOs, business errors, and alerting; use sampled traces strictly for root-cause analysis.
+- Design `span.name` and attributes around modules/operations; never put order IDs or personal data into span names.
+- Align sampling across entry services and downstream services to prevent broken traces. With incoming W3C `traceparent`, understand whether the tracer honors the upstream sampled flag.
+- Monitor exporter dropped spans and collector rejected spans to distinguish **sampling** from **telemetry pipeline failure**.
 
-### Cảnh báo về cardinality
+### Cardinality Warning
 
-Một tag metric như `module=inventory`, `event=OrderConfirmed`, `listener=InventoryEventListener` có cardinality hữu hạn và dễ quản trị. `orderId=...`, `eventId=...`, `customerEmail=...`, `traceId=...` là các giá trị rất đa dạng, dễ làm hệ thống metrics phình lớn. Đặt chúng trong log hoặc trace attribute **sau khi áp dụng quy tắc bảo vệ dữ liệu**; không thêm vào metric label.
+Metric tags like `module=inventory`, `event=OrderConfirmed`, and `listener=InventoryEventListener` have bounded cardinality and remain manageable. Values such as `orderId=...`, `eventId=...`, `customerEmail=...`, and `traceId=...` vary widely and blow up metric time series. Keep them in logs or trace attributes **after applying data-protection rules**; never add them as metric labels.
 
-Sampling trace không làm giảm độ phình series của metrics nếu bạn đã gắn tag có cardinality cao. Do đó cấu hình sampling đúng phải đi cùng kiểm soát tag/attribute riêng.
+Trace sampling does not shrink metric series explosion if you attach high-cardinality tags. Proper sampling must always pair with strict tag/attribute discipline.
 
-## 9. Bảo vệ Actuator và telemetry ở production
+## 9. Securing Actuator and Telemetry in Production
 
-Chỉ cần bật tracing và Actuator là chưa đủ để triển khai an toàn. Production nên có các lớp bảo vệ sau:
+Merely enabling tracing and Actuator is not safe enough for production. Apply these protective layers:
 
-**Mạng và xác thực.** Giới hạn `/actuator/prometheus` cho Prometheus/agent trong mạng giám sát bằng network policy, ingress hoặc firewall; đừng xuất công khai toàn bộ management endpoints. Với Spring Security, dùng `SecurityFilterChain` bảo vệ chính xác các endpoint Actuator đã cho phép. Một management port riêng có thể giúp vận hành, nhưng vẫn cần kiểm soát truy cập thực tế của mạng. Không dựa vào “cổng khác” như một cơ chế xác thực.
+**Network and authentication.** Restrict `/actuator/prometheus` to Prometheus/agents inside the monitoring network via network policies, ingress rules, or firewalls; never expose all management endpoints publicly. With Spring Security, use a `SecurityFilterChain` protecting specifically permitted Actuator endpoints. A separate management port aids operations, yet still requires real network access controls—never treat "a different port" as authentication.
 
-**Vận chuyển và bí mật.** Khi collector/agent nằm ngoài trust boundary, dùng TLS/mTLS hoặc xác thực exporter theo hạ tầng. Đưa token/credential vào secret management; không hard-code trong `application-production.yml`, không in header xác thực vào log.
+**Transport and secrets.** When collectors/agents sit outside the trust boundary, use TLS/mTLS or infrastructure-level exporter auth. Store tokens/credentials in secret management; never hardcode them in `application-production.yml` or print auth headers in logs.
 
-**Nội dung telemetry.** Một span có thể mang URL, query params, SQL statement hoặc exception details. Áp dụng chính sách masking/redaction theo thư viện instrumentation đang sử dụng. Không đưa dữ liệu người dùng hoặc payload sự kiện vào module span attribute chỉ để tiện tra cứu.
+**Telemetry content.** Spans can capture URLs, query parameters, SQL statements, or exception details. Apply masking/redaction policies supported by your instrumentation libraries. Never attach user data or raw event payloads to module span attributes merely for search convenience.
 
-**Kiểm soát lưu lượng và lỗi exporter.** Export thường chạy bất đồng bộ và có queue/batch riêng. Khi collector chậm hoặc mất kết nối, cần có timeout, giới hạn queue/bộ nhớ và chính sách drop dữ liệu để không làm gián đoạn nghiệp vụ. Theo dõi số span được tạo, được xuất, bị drop hoặc bị backend từ chối (các meter và tên cụ thể phụ thuộc exporter).
+**Traffic control and exporter failures.** Exporting usually runs asynchronously with dedicated queues/batches. When the collector slows down or disconnects, enforce timeouts, queue/memory bounds, and drop policies so business traffic is never blocked. Track created, exported, dropped, and backend-rejected spans (exact meter names depend on the exporter).
 
-**Bảo vệ log.** Khi trace sampling thấp, kỹ sư có xu hướng tăng log level để điều tra. Cần kiểm soát `DEBUG`/`TRACE`, thời gian bật, retention và dữ liệu nhạy cảm; tránh bật logging toàn bộ HTTP body, SQL bind values hoặc nội dung event trong production.
+**Log protection.** When trace sampling is low, engineers often raise log levels to debug. Control `DEBUG`/`TRACE` scope, duration, retention, and sensitive data; avoid logging full HTTP bodies, SQL bind values, or raw event payloads in production.
 
-**Độ chính xác của dashboard.** Nếu collector mất dữ liệu, số trace giảm không có nghĩa là ít traffic hoặc lỗi đã biến mất. Luôn đối chiếu metrics nghiệp vụ, số trace exported và sức khỏe telemetry pipeline.
+**Dashboard accuracy.** If the collector drops spans, a dip in trace volume does not mean traffic dropped or errors disappeared. Always cross-check business metrics, exported trace counts, and telemetry pipeline health.
 
-## 10. Kiểm chứng profile trước khi triển khai
+## 10. Verifying the Profile Before Deployment
 
-Một profile production đúng phải thỏa đồng thời **cấu hình được áp dụng**, **telemetry thực sự được xuất** và **dữ liệu quan sát giúp điều tra**. Đọc một file YAML hoặc thấy ứng dụng khởi động thành công mới chỉ xác nhận được một phần.
+A valid production profile satisfies three conditions simultaneously: **configuration takes effect**, **telemetry is actually exported**, and **observed data aids diagnosis**. Reading a YAML file or seeing the app boot only verifies part of this.
 
-### 10.1. Kiểm thử property và precedence
+### 10.1. Testing Properties and Precedence
 
-Ví dụ kiểm tra ứng dụng có nhận biến môi trường override mức sampling của profile production (đoạn test dùng Spring Boot Test, JUnit 5 và AssertJ):
+Example verifying the application honors an environment override for the production sampling rate (using Spring Boot Test, JUnit 5, and AssertJ):
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -517,33 +517,33 @@ class ProductionObservabilityProfileTest {
 }
 ```
 
-Đây là một test kiểm tra **property resolution**, chưa xác nhận tracer/exporter thực sự dùng giá trị đó. Nếu ứng dụng có cấu hình `Sampler` tùy biến ghi đè sampling mặc định, phải kiểm tra bean sampler và kết quả trace ở mức tích hợp. Các test khác nên bảo đảm không có profile local đồng thời được kích hoạt, Actuator exposure đúng chính sách và backend telemetry có thể nhận dữ liệu.
+This tests **property resolution**, not whether the tracer/exporter actually consumes that value. If the application defines a custom `Sampler` bean overriding default sampling, verify the sampler bean and resulting traces in integration tests. Additional tests should confirm no local profile is active alongside production, Actuator exposure matches policy, and telemetry backends can ingest spans.
 
-### 10.2. Kiểm tra đường đi của trace
+### 10.2. Verifying the Trace Path
 
-Dùng một môi trường thử có luồng `order → inventory` và dữ liệu giả; từng bước:
+In a test environment with an `order → inventory` flow and synthetic data:
 
-1. Khởi động ứng dụng với profile `staging`, đặt tỷ lệ sampling cao trong khoảng kiểm thử có kiểm soát (ví dụ `1.0`).
-2. Gửi vài request tạo `OrderConfirmed`, kiểm tra HTTP span, span tương tác module và listener trên tracing backend nếu instrumentation tương ứng có mặt.
-3. Xác nhận span quan trọng có tên rõ ràng và không chứa thông tin nhạy cảm. Đối chiếu cùng `eventId` trong structured logs và state của Event Publication Registry.
-4. Lặp lại với `TRACING_SAMPLE_RATE=0.10`; gửi **nhiều** root request độc lập rồi đo tỷ lệ trace đã export/thu nhận. Kết quả sẽ dao động theo xác suất, và còn phụ thuộc quyết định upstream, lỗi exporter, retention và các loại trace phát sinh khác.
-5. Thử xử lý bất đồng bộ trên thread executor; xác minh quan hệ trace/context hoặc correlation ID mong đợi. Kiểm tra riêng trường hợp listener được phục hồi sau restart.
-6. Ngắt collector hoặc cấu hình endpoint giả trong môi trường thử; theo dõi lỗi exporter, queue/drop và kiểm tra đường nghiệp vụ tiếp tục hoạt động theo thiết kế.
+1. Start the app with the `staging` profile and a controlled high sampling rate during testing (for instance `1.0`).
+2. Send several requests generating `OrderConfirmed`, and inspect HTTP spans, module interaction spans, and listener spans in the tracing backend if corresponding instrumentation is active.
+3. Confirm key spans have clear names without sensitive data. Correlate the same `eventId` in structured logs and the Event Publication Registry state.
+4. Repeat with `TRACING_SAMPLE_RATE=0.10`; send **many** independent root requests and measure the exported/ingested trace ratio. Results will fluctuate probabilistically and also reflect upstream decisions, exporter drops, retention, and non-HTTP trace sources.
+5. Test async execution on the thread executor; verify expected trace/context linkage or correlation IDs. Separately test listener recovery after restart.
+6. Disconnect the collector or point to a mock failing endpoint in a test environment; observe exporter errors, queue/drops, and confirm business execution keeps working as designed.
 
-Nếu `p=0.10` và có 1.000 trace gốc độc lập, số được chọn kỳ vọng khoảng 100, **không bắt buộc đúng 100**. Không dùng vài request đơn lẻ để kết luận cấu hình sampling không hoạt động. Tách số “được sampler chọn”, số “export thành công” và số “backend nhận/hiển thị” khi hệ thống có khả năng instrument các mốc đó.
+If `p=0.10` across 1,000 independent root traces, the expected count is around 100—**not strictly 100**. Never conclude sampling is broken from a handful of requests. Separate "selected by sampler," "successfully exported," and "ingested/displayed by backend" when instrumented.
 
-### 10.3. Kiểm tra Actuator và Prometheus
+### 10.3. Verifying Actuator and Prometheus
 
-Trong môi trường được phép truy cập management endpoint, kiểm tra:
+In an environment authorized to reach management endpoints, check:
 
 ```http
 GET /actuator/health
 GET /actuator/prometheus
 ```
 
-`/actuator/prometheus` chỉ có khi registry Prometheus đã được cấu hình và endpoint được exposure phù hợp. Nếu trả `404`, có thể thiếu dependency, endpoint chưa được expose hoặc đường dẫn bị thay đổi; nếu trả `401/403`, cần xem chính sách xác thực/quyền truy cập. Không giải quyết bằng cách bật `include: "*"` trên production.
+`/actuator/prometheus` exists only when the Prometheus registry is configured and the endpoint is exposed. If it returns `404`, check dependencies, exposure settings, or custom paths; if `401/403`, check auth/access policies. Never solve this by setting `include: "*"` in production.
 
-Một `Timer` Micrometer tùy biến, ví dụ:
+Example custom Micrometer `Timer`:
 
 ```java
 Timer.builder("app.module.event.handle.duration")
@@ -554,7 +554,7 @@ Timer.builder("app.module.event.handle.duration")
     .record(Duration.ofMillis(120));
 ```
 
-Trong hệ thống thực, gọi `.record(...)` với thời lượng **thực đo tại handler**, không ghi cố định `120 ms` như ví dụ. Nếu histogram đã được bật, Prometheus thường xuất các series mang hậu tố `_bucket`, `_count` và `_sum`, có thể được truy vấn tương tự:
+In real code, pass the **measured handler duration** to `.record(...)`, not a hardcoded `120 ms` as shown here. With histograms enabled, Prometheus typically exposes `_bucket`, `_count`, and `_sum` series queryable like:
 
 ```promql
 histogram_quantile(
@@ -565,130 +565,130 @@ histogram_quantile(
 )
 ```
 
-Đoạn PromQL là minh họa cho meter tùy biến ở trên. Chỉ dùng khi dữ liệu exporter thực sự có histogram buckets với nhãn `module`; nếu tên hay nhãn khác, chỉnh truy vấn theo series xuất thực. **Không lấy p95 tính từ sampled spans để thay thế p95 của toàn bộ request** khi dùng làm SLO.
+This PromQL query illustrates the custom meter above. Use it only if your exporter actually emits histogram buckets with a `module` label; adjust names and labels to match real exported series. **Never use p95 computed from sampled spans as a substitute for full-traffic p95** in SLOs.
 
-### 10.4. Ma trận kiểm thử cấu hình
+### 10.4. Configuration Test Matrix
 
-| Tình huống | Chuẩn bị | Kỳ vọng |
+| Scenario | Setup | Expected |
 |---|---|---|
-| Production mặc định | Chỉ kích hoạt profile `production`, không override tỷ lệ | Property sampling là `0.10` |
-| Override từ deployment | `TRACING_SAMPLE_RATE=0.05` | Property hiệu lực là `0.05` |
-| Profile local | Chỉ kích hoạt `local` | Property sampling là `1.0` |
-| Tỷ lệ không hợp lệ | Cung cấp số âm, lớn hơn `1.0` hoặc chuỗi không phải số | Cấu hình bị từ chối/khởi động lỗi hoặc bị phát hiện bởi validation triển khai; không chấp nhận âm thầm |
-| Collector hoạt động | Exporter có đúng endpoint và credential | Backend nhận một số trace đúng trace context |
-| Collector unavailable | Chặn kết nối exporter trong môi trường thử | Quan sát được lỗi/drop; nghiệp vụ không phụ thuộc bắt buộc vào việc exporter thành công |
-| HTTP request → async listener | Có sự kiện, executor dùng task decorator | Correlation/trace context phù hợp, không làm mất event metrics |
-| Event recovery sau restart | Persistent registry và listener idempotent | Xử lý lại an toàn; truy được `eventId`, kể cả trace gốc không tồn tại |
-| Dashboard latency | Sampling thấp, meter Timer không bị tắt | Histogram/count tiếp tục phản ánh các lần xử lý được đo |
-| Actuator bên ngoài vùng giám sát | Thử truy cập từ mạng không được phép | Không truy cập được endpoint nội bộ |
-| Thu thập dữ liệu nhạy cảm | Phát request với dữ liệu giả có trường cần che | Span/log/metric không xuất trường cần che |
+| Production default | Activate only `production`, no rate override | Effective sampling property is `0.10` |
+| Deployment override | `TRACING_SAMPLE_RATE=0.05` | Effective property is `0.05` |
+| Local profile | Activate only `local` | Effective sampling property is `1.0` |
+| Invalid rate | Supply negative, `> 1.0`, or non-numeric string | Rejected / fails startup or caught by deployment validation; never silently accepted |
+| Collector healthy | Exporter has valid endpoint and credentials | Backend receives a subset of traces with valid trace context |
+| Collector unavailable | Block exporter connectivity in test environment | Errors/drops observed; business flow does not block on exporter success |
+| HTTP request → async listener | Event published, executor uses task decorator | Correlation/trace context preserved; event metrics remain intact |
+| Event recovery after restart | Persistent registry and idempotent listener | Safely reprocessed; traceable via `eventId` even if original trace is gone |
+| Latency dashboard | Low sampling, Timer meters active | Histograms/counts continue reflecting measured executions |
+| Actuator outside monitoring zone | Access attempted from unauthorized network | Internal endpoints unreachable |
+| Sensitive data handling | Send synthetic request with fields requiring masking | Spans/logs/metrics omit redacted fields |
 
-Các property về sampling có phạm vi `0.0..1.0`; cách Spring Boot/tracer phản ứng chính xác với giá trị ngoài phạm vi tùy phiên bản và API, nên nên dùng **validation ở pipeline triển khai** trước khi thay đổi production. Ví dụ quy tắc tổ chức có thể yêu cầu `0.01 ≤ p ≤ 0.20`, ngoài ra cho phép thay đổi tạm thời theo quy trình sự cố được phê duyệt.
+Sampling properties accept `0.0..1.0`; how Spring Boot/tracers react to out-of-range values depends on version and API, so enforce **deployment pipeline validation** before applying production changes. Organizational rules might require `0.01 ≤ p ≤ 0.20`, with temporary exceptions allowed under an approved incident process.
 
-## 11. Dashboard và cảnh báo cho production
+## 11. Production Dashboards and Alerting
 
-Một dashboard ứng dụng Spring Modulith nên ghép ba góc nhìn:
+A Spring Modulith application dashboard should combine three perspectives:
 
-| Nhóm | Panel minh họa | Câu hỏi |
+| Group | Example Panels | Question |
 |---|---|---|
-| Sức khỏe nghiệp vụ | Throughput, error rate, latency theo endpoint/module | Chức năng hiện có đang đáp ứng SLO không? |
-| Event flow | Events published, handled success/failure, outstanding, oldest publication age | Module nào phát nhanh hơn khả năng xử lý? Có event kẹt không? |
-| Tracing pipeline | Trace export rate, collector errors/drops, traces per request, sampling config đang dùng | Telemetry có còn đủ để điều tra không? |
+| Business health | Throughput, error rate, latency per endpoint/module | Are current features meeting SLOs? |
+| Event flow | Events published, handled success/failure, outstanding, oldest publication age | Which module publishes faster than it consumes? Are events stuck? |
+| Tracing pipeline | Trace export rate, collector errors/drops, traces per request, active sampling config | Is telemetry still sufficient for diagnosis? |
 
-Trước khi thiết kế dashboard, phải xác định meter sẵn có của phiên bản Spring Modulith đang chạy và meter nghiệp vụ tùy biến cần thêm. Ví dụ published-event metric **không đủ** cho biết event đã xử lý thành công; phải có timer/counter listener hoặc registry.
+Before designing dashboards, identify built-in meters provided by your Spring Modulith version alongside custom business meters. For instance, a published-event metric **is not enough** to confirm successful handling; add listener or registry timers/counters.
 
-### Khi nào cảnh báo?
+### When to Alert?
 
-Đặt ngưỡng từ nhu cầu nghiệp vụ và số liệu thật. Ví dụ:
+Set thresholds from business requirements and baseline measurements. Examples:
 
-- p95 thời gian `OrderConfirmed` từ publish đến handler start vượt **2 giây** trong cửa sổ 10 phút, đồng thời lưu lượng event đủ lớn.
-- Outstanding publications tăng liên tục và tuổi publication cũ nhất vượt **60 giây**.
-- Handle failures tăng trong 5 phút, hoặc retry nhiều lần cho cùng loại event.
-- Collector export failure hoặc rejected spans tăng bất thường so với baseline.
-- Số event được publish vẫn tăng nhưng lượng xử lý thành công giảm; cần điều tra executor/registry.
+- p95 `OrderConfirmed` delay from publish to handler start exceeds **2 seconds** over a 10-minute window with meaningful event volume.
+- Outstanding publications climb steadily and the oldest publication age exceeds **60 seconds**.
+- Handle failures spike over 5 minutes, or repeated retries occur for the same event type.
+- Collector export failures or rejected spans jump abnormally above baseline.
+- Published events keep rising while successful completions drop; investigate executor/registry health.
 
-Những con số trên là **ngưỡng thảo luận minh họa**, không phải mặc định Spring Modulith. Nên điều chỉnh theo SLA, giao dịch nghiệp vụ và độ đồng thời thực tế.
+These figures are **illustrative discussion thresholds**, not Spring Modulith defaults. Tune them to your SLAs, business transactions, and real concurrency.
 
-Đặc biệt, **không dùng số trace giảm như tín hiệu ứng dụng đang ít lỗi hơn**: có thể vừa thay sampling `0.10 → 0.01`, collector quá tải hoặc context propagation bị mất.
+In particular, **never treat a drop in trace count as a sign of fewer application errors**: sampling may have changed `0.10 → 0.01`, the collector may be overloaded, or context propagation may have broken.
 
-## 12. Quy trình đổi tỷ lệ sampling an toàn
+## 12. Safe Procedure for Changing Sampling Rates
 
-Một thay đổi sampling production nên có mục tiêu và tiêu chí quay lại rõ ràng:
+Every production sampling change should have a clear objective and rollback criteria:
 
-1. **Đo baseline:** throughput, số span trung bình/trace, số span được nhận mỗi giây, chi phí lưu trữ, exporter failure, CPU, GC và độ trễ ứng dụng.
-2. **Đặt mục tiêu:** ví dụ tăng khả năng điều tra một luồng giao dịch hiếm, hoặc giảm dung lượng traces đang vượt ngân sách. Xác định cần metrics, traces hay logs để giải quyết.
-3. **Ước tính:** dùng công thức phần 2 và cộng thêm headroom cho giờ cao điểm, batch jobs và biến động số span/trace.
-4. **Triển khai theo giai đoạn:** đổi biến môi trường `TRACING_SAMPLE_RATE` trên một phạm vi có kiểm soát rồi rolling restart nếu deployment cần. Kiểm tra giá trị cấu hình hiệu lực.
-5. **Đối chiếu:** so sánh số span exporter gửi, collector nhận, storage ingest và mức tiêu thụ tài nguyên; metrics nghiệp vụ không được biến mất vì giảm tracing.
-6. **Đánh giá chất lượng:** người vận hành còn đủ trace đại diện cho luồng trọng yếu không, sự cố hiếm có được phát hiện qua metrics/logs không, các trace async có giữ context không?
-7. **Ghi nhận và quay lại:** cập nhật runbook, ghi lại người quyết định và mục đích; nếu collector quá tải hoặc dấu vết điều tra kém đi, áp dụng lại tỷ lệ trước đó theo quy trình.
+1. **Measure baseline:** throughput, average spans/trace, spans ingested per second, storage cost, exporter failures, CPU, GC, and application latency.
+2. **Define the goal:** for example, improve visibility into a rare transaction flow or reduce over-budget trace volume. Decide whether metrics, traces, or logs solve the problem.
+3. **Estimate impact:** apply the formula from Section 2 and add headroom for peak traffic, batch jobs, and variance in spans/trace.
+4. **Roll out in stages:** update `TRACING_SAMPLE_RATE` on a controlled scope and perform a rolling restart if required by deployment. Verify the effective value.
+5. **Reconcile:** compare spans sent by exporters, received by collectors, ingested by storage, and resource usage; business metrics must not disappear due to reduced tracing.
+6. **Evaluate quality:** do operators still have enough representative traces for critical flows, are rare incidents caught by metrics/logs, and do async traces preserve context?
+7. **Document and revert if needed:** update the runbook, log who decided and why; if the collector saturates or diagnostic visibility degrades, roll back to the prior rate per procedure.
 
-Ví dụ bạn tăng tỷ lệ từ `0.05` lên `0.20`: lượng trace **kỳ vọng** tăng khoảng bốn lần nếu các điều kiện khác không đổi. Điều này có thể gây thay đổi lớn ở backend. Vì vậy cần kiểm tra capacity ngay cả khi tốc độ request của ứng dụng không tăng.
+For example, raising sampling from `0.05` to `0.20` **roughly quadruples** expected trace volume if other factors stay constant. This can heavily impact backends, so verify capacity even when application request rates remain flat.
 
-Không điều chỉnh sampling bằng cách cập nhật trực tiếp trong file JAR đã đóng gói hoặc mở endpoint thay đổi property không được kiểm soát. Với hệ thống phục vụ nhiều tenant hoặc service, hãy quy định rõ service nào làm sampling root, service nào tôn trọng upstream `traceparent` và exporter nào là nguồn dữ liệu chính.
+Never adjust sampling by editing packaged JARs directly or exposing unguarded endpoints to mutate properties. In multi-tenant or multi-service systems, specify clearly which service serves as the sampling root, which services honor upstream `traceparent`, and which exporter is authoritative.
 
-## 13. Sự cố thường gặp và cách xác định nguyên nhân
+## 13. Common Issues and Root-Cause Analysis
 
-| Triệu chứng | Khả năng cần kiểm tra | Cách xử lý |
+| Symptom | Likely Causes to Check | Remediation |
 |---|---|---|
-| Không thấy trace nào dù profile production đã bật | Thiếu tracing bridge/exporter, endpoint sai, network lỗi, `p=0.0`, parent context không sampled | Kiểm tra dependency và cấu hình, test với tỉ lệ cao có kiểm soát, kiểm tra exporter logs/collector |
-| Traces ít hơn tỷ lệ dự kiến | Statistical variance, upstream parent-based sampling, exporter drops, trace được tạo từ nguồn không phải HTTP | Đo nhiều request gốc độc lập; đối chiếu sampler/exporter/collector |
-| Metrics vẫn có nhưng traces trống | Sampling thấp, exporter lỗi hoặc không có tracing implementation | Phân biệt metric registry với tracing pipeline; kiểm tra đầu ra riêng |
-| Chỉ thấy span HTTP, thiếu span module | Spring Modulith observability chưa hoạt động, instrumentation không bao phủ interaction, context không được truyền | Kiểm tra starter, điểm instrument và các span được hỗ trợ theo version |
-| Listener có traceId khác publisher | Async executor không propagate context hoặc event retry sau restart | Kiểm tra decorator, trace context và correlation ID bền vững |
-| Một event không có sample `publish_to_start` | Event chưa được handler gọi, rollback hoặc listener không được kích hoạt | Kiểm tra transaction, outstanding publication và handler registration |
-| Traces hiển thị bình thường nhưng backend đầy nhanh | Sampling/traffic/span-per-trace cao, attribute quá nhiều, retention dài | Giảm chi tiết ở nguồn, điều chỉnh rate/retention, giới hạn attribute |
-| Actuator `/prometheus` trả 404 | Thiếu registry hoặc endpoint exposure | Thêm dependency, xác minh configuration và security |
-| Actuator `/prometheus` trả 403 | Chưa có quyền giám sát | Cấp quyền đúng mạng/tài khoản, không công khai endpoint |
-| SLO p95 thay đổi sau khi giảm sampling | Dùng p95 từ sampled spans hoặc thay đổi metric instrumentation | Chuyển SLO sang histogram/timer metrics đầy đủ và xác minh series |
+| Zero traces despite active `production` profile | Missing tracing bridge/exporter, wrong endpoint, network error, `p=0.0`, unsampled parent context | Check dependencies and config, test with a controlled higher rate, inspect exporter/collector logs |
+| Fewer traces than expected rate | Statistical variance, upstream parent-based sampling, exporter drops, non-HTTP trace origins | Measure across many independent root requests; audit sampler/exporter/collector |
+| Metrics exist but traces are empty | Low sampling, exporter failure, or missing tracing implementation | Separate metric registry from tracing pipeline; verify outputs independently |
+| HTTP spans appear, module spans missing | Spring Modulith observability inactive, interaction uninstrumented, context lost | Check starter, instrumentation points, and spans supported in your version |
+| Listener has different `traceId` than publisher | Async executor lacks context propagation or event retried after restart | Check decorator, trace context, and durable correlation IDs |
+| Event missing `publish_to_start` samples | Event never reached handler, rolled back, or listener disabled | Check transactions, outstanding publications, and handler registration |
+| Traces look normal but backend fills up fast | High sampling/traffic/spans-per-trace, excessive attributes, long retention | Trim detail at source, adjust rate/retention, restrict attributes |
+| Actuator `/prometheus` returns 404 | Missing registry or endpoint not exposed | Add dependency, verify configuration and security |
+| Actuator `/prometheus` returns 403 | Monitoring client lacks permissions | Grant proper network/account access without opening publicly |
+| SLO p95 shifts after lowering sampling | Computing p95 from sampled spans or changed metric instrumentation | Switch SLOs to full histogram/timer metrics and verify series |
 
-### Phân tích tình huống
+### Case Analysis
 
-**Tình huống A:** Production có 0,05 sampling, 500 event/giây. Counter `OrderConfirmed` tăng đều, nhưng metric backlog cũng tăng nhanh; tracing backend có quá ít span listener để chẩn đoán. Không nên lập tức đặt `p=1.0` cho toàn bộ traffic. Hãy xem trạng thái publication, queue executor, lỗi listener và timer nghiệp vụ trước; sau đó tăng sampling trong phạm vi giới hạn nếu cần quan sát trace chi tiết.
+**Scenario A:** Production runs at 0.05 sampling and 500 events/second. The `OrderConfirmed` counter rises steadily, yet the backlog metric climbs quickly; the tracing backend has too few listener spans to diagnose. Do not immediately switch all traffic to `p=1.0`. Inspect publication status, executor queues, listener errors, and business timers first; then raise sampling within a bounded scope if detailed traces are still needed.
 
-**Tình huống B:** Sau một release, tracing backend không nhận thêm span nhưng `/actuator/prometheus` vẫn có HTTP metrics và event counters; người dùng không báo lỗi. Khả năng cần kiểm tra là exporter URL, authentication, network tới collector hoặc sampling bị đổi về `0.0`. Đây là lỗi telemetry pipeline; không suy ra rằng application không còn request.
+**Scenario B:** After a release, the tracing backend stops receiving new spans while `/actuator/prometheus` still shows HTTP metrics and event counters; users report no errors. Check the exporter URL, authentication, connectivity to the collector, or whether sampling was reset to `0.0`. This is a telemetry pipeline failure; do not infer that the application stopped receiving traffic.
 
-**Tình huống C:** Một event được xử lý lại sau restart. Có log `eventId` trước và sau restart nhưng trace ID khác nhau. Đây có thể là hành vi bình thường: context trong bộ nhớ đã mất và lần xử lý lại có trace mới. Nếu registry báo event chưa hoàn tất, người vận hành có thể nối các lần thử bằng `eventId`; dữ liệu log và registry phải đủ để giải thích tiến trình nghiệp vụ.
+**Scenario C:** An event is reprocessed after a restart. Logs show `eventId` before and after the restart with different trace IDs. This can be normal: in-memory context was lost and the retry starts a new trace. If the registry reported the event incomplete, operators can link attempts via `eventId`; logs and registry data should suffice to explain the business timeline.
 
-## 14. Bài tập thực hành và tiêu chí hoàn thành
+## 14. Practice Exercises and Completion Criteria
 
-### Bài tập 1 — Cấu hình production
+### Exercise 1 — Production Configuration
 
-Trong một ứng dụng Spring Boot có module `order`, `inventory`, `payment`, hãy tạo profile `production` với trace sampling mặc định `0.10`, xuất OTLP qua collector và công bố đúng Actuator endpoints cần cho vận hành. Dùng biến môi trường để đổi sampling thành `0.05` mà không sửa mã nguồn. Kiểm chứng giá trị profile hiệu lực bằng test hoặc một phép kiểm tra cấu hình có quyền.
+In a Spring Boot application with `order`, `inventory`, and `payment` modules, create a `production` profile with default trace sampling `0.10`, OTLP export via a collector, and only the Actuator endpoints required for operations. Use an environment variable to change sampling to `0.05` without modifying source code. Verify the effective profile setting with a test or authorized configuration check.
 
-### Bài tập 2 — Quan sát một sự kiện bất đồng bộ
+### Exercise 2 — Observing an Asynchronous Event
 
-Tạo một event `OrderConfirmed(eventId, orderId, publishedAt)` và listener dùng `@ApplicationModuleListener`. Bổ sung timer `publish_to_start`, timer thời gian handle và metric outstanding từ Event Publication Registry nếu phiên bản hỗ trợ. Kiểm tra trace context khi listener chạy trên thread khác và khi event được retry sau restart.
+Create an `OrderConfirmed(eventId, orderId, publishedAt)` event and a listener annotated with `@ApplicationModuleListener`. Add a `publish_to_start` timer, a handling-duration timer, and an outstanding metric from the Event Publication Registry if supported by your version. Inspect trace context when the listener runs on another thread and when the event is retried after a restart.
 
-### Bài tập 3 — Lựa chọn tỷ lệ dựa trên budget
+### Exercise 3 — Choosing a Rate Based on Budget
 
-Hệ thống có trung bình 200 request/giây, mỗi trace 15 span và ngân sách nhận tối đa 15 triệu span/ngày. Giả định một root trace/request và tất cả trace có kích thước trung bình như nhau. Tính tỷ lệ tối đa gần đúng:
+The system averages 200 requests/second, 15 spans per trace, and has an ingest budget of at most 15 million spans/day. Assume one root trace per request and uniform average trace size. Compute the approximate maximum rate:
 
 \[
 p_{\max} \approx \frac{15\,000\,000}{200 \times 86\,400 \times 15} \approx 0.058
 \]
 
-Tỷ lệ 5% là điểm khởi đầu hợp lý **trong giả định bài toán**; cần để headroom cho giờ cao điểm và các loại span khác trước khi vận hành thật. Giải thích vì sao ngay cả khi ngân sách đủ 5%, hệ thống vẫn cần metrics lỗi và backlog độc lập với sampling.
+A 5% rate is a reasonable starting point **under these assumptions**; leave headroom for peak hours and other span sources before running in production. Explain why, even within a 5% budget, the system still needs error and backlog metrics independent of sampling.
 
-### Tiêu chí đạt
+### Acceptance Criteria
 
-Bài thực hành hoàn thành khi:
+The exercise is complete when:
 
-- Cấu hình Spring Boot kích hoạt profile production từ môi trường, có xác suất lấy mẫu **rõ ràng, có thể override**, và ứng dụng có tracing bridge/exporter/registry phù hợp.
-- Có thể xác nhận trace của những lần xử lý được lấy mẫu, và **phân biệt** trace không được lấy mẫu với dữ liệu bị mất do exporter/collector.
-- Metrics thiết yếu của application module, event, độ trễ và backlog vẫn được thu thập theo thiết kế dù production không giữ mọi trace.
-- Context propagation hoạt động ở luồng async được hỗ trợ; event retry sau restart vẫn được liên hệ qua identifier nghiệp vụ bền vững.
-- Management endpoint và dữ liệu telemetry được kiểm soát truy cập, bảo vệ dữ liệu nhạy cảm và giới hạn chi phí.
-- Có quy trình tăng/giảm sampling dựa trên số liệu, cùng cách quay lại tỷ lệ trước đó khi cần.
+- Spring Boot activates the production profile from the environment with an **explicit, overridable** sampling rate, and the application includes the appropriate tracing bridge, exporter, and registry.
+- You can verify traces for sampled executions and **distinguish** unsampled traces from data dropped by the exporter/collector.
+- Essential metrics for application modules, events, latency, and backlogs continue recording as designed even though production does not retain every trace.
+- Context propagation works across supported async flows; events retried after restarts remain traceable via durable business identifiers.
+- Management endpoints and telemetry data have enforced access controls, sensitive data redaction, and cost caps.
+- A data-driven process exists for adjusting sampling up/down along with rollback to the prior rate when needed.
 
-### Tài liệu tham khảo
+### References
 
-1. [Spring Boot Reference — Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html): cách kích hoạt profile và dùng file cấu hình theo môi trường.
-2. [Spring Boot Reference — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): `management.tracing.sampling.probability`, Micrometer Tracing và các exporter.
-3. [Spring Boot Reference — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer, Actuator và Prometheus.
-4. [Spring Modulith Reference — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): observability và thông tin interaction của các application module.
-5. [Spring Modulith Reference — Application Events](https://docs.spring.io/spring-modulith/reference/events.html): asynchronous listener và Event Publication Registry.
-6. [Spring Framework Reference — Observability](https://docs.spring.io/spring-framework/reference/integration/observability.html): Observation, tracing context và các lưu ý propagation.
-7. [OpenTelemetry — Sampling](https://opentelemetry.io/docs/concepts/sampling/): các chiến lược và ý nghĩa của xác suất lấy mẫu.
+1. [Spring Boot Reference — Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html): activating profiles and environment-specific configuration files.
+2. [Spring Boot Reference — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): `management.tracing.sampling.probability`, Micrometer Tracing, and exporters.
+3. [Spring Boot Reference — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer, Actuator, and Prometheus.
+4. [Spring Modulith Reference — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): observability and application module interaction signals.
+5. [Spring Modulith Reference — Application Events](https://docs.spring.io/spring-modulith/reference/events.html): asynchronous listeners and Event Publication Registry.
+6. [Spring Framework Reference — Observability](https://docs.spring.io/spring-framework/reference/integration/observability.html): Observation, tracing context, and propagation notes.
+7. [OpenTelemetry — Sampling](https://opentelemetry.io/docs/concepts/sampling/): sampling strategies and probability semantics.
 
-> **Lưu ý phiên bản:** các ví dụ property/exporter tập trung vào Spring Boot 3.x và nhóm thư viện Jakarta/Micrometer tương thích. Với Spring Boot hoặc Spring Modulith ở nhánh khác, cần đối chiếu tên property, starter, lifecycle registry và API hiện hành từ tài liệu chính thức; không suy diễn chỉ dựa vào cấu hình cũ.
+> **Version note:** property/exporter examples focus on Spring Boot 3.x and compatible Jakarta/Micrometer libraries. For other Spring Boot or Spring Modulith branches, cross-check property names, starters, registry lifecycles, and current APIs against official documentation rather than extrapolating from older setups.

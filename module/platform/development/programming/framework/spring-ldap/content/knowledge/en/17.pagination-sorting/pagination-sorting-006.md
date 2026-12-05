@@ -1,23 +1,23 @@
-# Matching rule khi sort attribute
+# Matching Rules When Sorting Attributes
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Phân trang và sorting** của **Spring LDAP**, sắp xếp danh sách entry không đơn thuần là yêu cầu server xếp theo một thuộc tính. LDAP còn cần biết **quy tắc so sánh** tương ứng với kiểu dữ liệu của thuộc tính. Quy tắc này được gọi là **matching rule**, đặc biệt là nhóm `ORDERING`.
+In the **Pagination and Sorting** chapter of **Spring LDAP**, sorting a list of entries is more than asking the server to sort by an attribute. LDAP also needs to know the **comparison rule** corresponding to the attribute's data type. That rule is called a **matching rule**, specifically the `ORDERING` category.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `EQUALITY`, `ORDERING` và `SUBSTR` trong schema LDAP.
-- Giải thích vì sao sắp xếp chuỗi, số nguyên, thời gian cần quy tắc phù hợp, và vì sao sắp xếp LDAP có thể khác thứ tự theo ngôn ngữ người dùng.
-- Hiểu trường `orderingRule` trong **server-side sort control** theo RFC 2891; biết khi nào dùng rule từ schema và khi nào chỉ định OID tường minh.
-- Dùng `LdapTemplate.search(...)` với `SortControlDirContextProcessor`, hoặc JNDI `SortKey` khi cần chọn matching rule cụ thể.
-- Kiểm tra phản hồi sort từ server, xử lý `inappropriateMatching`, dữ liệu thiếu khóa, nhiều giá trị và khóa bằng nhau.
-- Kết hợp sort với paged results mà không làm sai thứ tự trên toàn bộ tập dữ liệu.
+- Distinguish `EQUALITY`, `ORDERING`, and `SUBSTR` in an LDAP schema.
+- Explain why sorting strings, integers, and timestamps requires appropriate rules, and why LDAP sorting can differ from a user's language collation order.
+- Understand the `orderingRule` field in the **server-side sort control** per RFC 2891; know when to rely on the schema rule and when to specify an explicit OID.
+- Use `LdapTemplate.search(...)` with `SortControlDirContextProcessor`, or JNDI `SortKey` when selecting a specific matching rule.
+- Inspect the sort response from the server and handle `inappropriateMatching`, missing keys, multi-valued attributes, and equal keys.
+- Combine sorting with paged results without breaking ordering across the full dataset.
 
-Các ví dụ dùng **Spring LDAP** với `LdapTemplate` và `ContextSource`, nhưng nguyên lý so khớp cũng áp dụng khi truy vấn bằng JNDI, `LdapClient` hoặc ODM. Các API chỉ gửi yêu cầu; LDAP server và schema quyết định quy tắc nào thực sự hỗ trợ.
+The examples use **Spring LDAP** with `LdapTemplate` and `ContextSource`, though the matching principles apply equally when querying with JNDI, `LdapClient`, or ODM. The APIs merely send requests; the LDAP server and schema determine which rules are actually supported.
 
-## 1. Vì sao sort cần matching rule?
+## 1. Why Does Sorting Need a Matching Rule?
 
-Giả sử dưới `ou=people,dc=example,dc=org` có các entry:
+Suppose under `ou=people,dc=example,dc=org` there are these entries:
 
 ~~~ldif
 dn: uid=u01,ou=people,dc=example,dc=org
@@ -39,101 +39,101 @@ cn: Bình
 sn: Le
 ~~~
 
-Khi chọn `cn` làm khóa sắp xếp, server phải trả lời: `Anh` và `anh` có tương đương không? Dấu tiếng Việt được xử lý thế nào? Nếu hai giá trị bằng nhau theo rule, entry nào đứng trước? Những câu hỏi này được xác định bởi **quy tắc so sánh**, các khóa phụ và hành vi server, chứ không chỉ bởi tên attribute.
+When choosing `cn` as the sort key, the server must answer: are `Anh` and `anh` equivalent? How are Vietnamese diacritics handled? If two values are equal under the rule, which entry comes first? These questions are governed by the **matching rule**, secondary keys, and server behavior, not solely by the attribute name.
 
-Chẳng hạn `caseIgnoreOrderingMatch` so sánh chuỗi sau bước chuẩn bị phù hợp và xử lý khác biệt chữ hoa/thường; `caseExactOrderingMatch` vẫn phân biệt chữ hoa/thường. Cả hai đều **không phải mặc định là collation theo tiếng Việt**.
+For instance, `caseIgnoreOrderingMatch` compares strings after appropriate normalization and ignores case differences; `caseExactOrderingMatch` remains case-sensitive. Neither **defaults to Vietnamese locale collation**.
 
-> **Phân biệt:** LDAP server-side sort sắp xếp kết quả trên server trước khi gửi về. Lấy một trang rồi gọi `list.sort(...)` trong Java chỉ sắp xếp **trang đó**, không bảo đảm toàn bộ kết quả LDAP được sắp xếp đúng.
+> **Distinction:** LDAP server-side sorting sorts results on the server before returning them. Fetching one page and calling `list.sort(...)` in Java sorts only **that page**, and does not guarantee the entire LDAP result set is sorted properly.
 
-## 2. EQUALITY, ORDERING và SYNTAX trong schema
+## 2. EQUALITY, ORDERING, and SYNTAX in the Schema
 
-Một loại thuộc tính (attribute type) trong schema LDAP có thể mô tả:
+An attribute type in an LDAP schema may specify:
 
-| Thành phần | Vai trò | Liên quan đến sort |
+| Component | Role | Relevance to Sorting |
 | --- | --- | --- |
-| `SYNTAX` | Loại giá trị hợp lệ: Directory String, Integer, Generalized Time... | Quyết định rule nào có thể áp dụng |
-| `EQUALITY` | So sánh hai giá trị có bằng nhau không | Không tự định nghĩa quan hệ trước/sau |
-| `ORDERING` | So sánh thứ tự các giá trị | Rule dùng cho sort khi có và được server hỗ trợ |
-| `SUBSTR` | So khớp chuỗi con trong filter | Không thay thế ORDERING |
-| `SUP` | Attribute cha có thể cung cấp các định nghĩa được kế thừa | Cần xét định nghĩa thực tế sau kế thừa |
-| `SINGLE-VALUE` | Giới hạn thuộc tính chỉ có một giá trị | Tránh nhập nhằng với thuộc tính đa giá trị |
+| `SYNTAX` | Allowed value type: Directory String, Integer, Generalized Time, etc. | Determines which rules can apply |
+| `EQUALITY` | Compares whether two values are equal | Does not define a less-than/greater-than order on its own |
+| `ORDERING` | Compares the order of values | The rule used for sorting when defined and supported by the server |
+| `SUBSTR` | Substring matching in filters | Does not substitute for ORDERING |
+| `SUP` | Parent attribute that can supply inherited definitions | Must inspect the effective definition after inheritance |
+| `SINGLE-VALUE` | Restricts the attribute to a single value | Avoids ambiguity with multi-valued attributes |
 
-Ví dụ định nghĩa *minh họa*, không phải schema chuẩn có sẵn:
+An *illustrative* definition, not a built-in standard schema:
 
 ~~~text
 ( 1.3.6.1.4.1.99999.1.100
   NAME 'staffPriority'
-  DESC 'Muc uu tien trong thu nghiem'
+  DESC 'Priority level in testing'
   EQUALITY integerMatch
   ORDERING integerOrderingMatch
   SYNTAX 1.3.6.1.4.1.1466.115.121.1.27
   SINGLE-VALUE )
 ~~~
 
-OID `1.3.6.1.4.1.99999.1.100` chỉ để giải thích cấu trúc; khi triển khai thật phải dùng OID được tổ chức quản lý hợp lệ. Trong ví dụ, `staffPriority` có syntax Integer, `EQUALITY integerMatch` và `ORDERING integerOrderingMatch`. Do đó, **nếu server hỗ trợ**, các giá trị 2, 10 và 100 được so sánh theo số học.
+OID `1.3.6.1.4.1.99999.1.100` is solely for explaining structure; real deployments must use an OID registered under a valid organization namespace. In this example, `staffPriority` has Integer syntax, `EQUALITY integerMatch`, and `ORDERING integerOrderingMatch`. Thus, **if the server supports it**, values `2`, `10`, and `100` are compared numerically.
 
-Nếu schema chỉ có:
+If the schema defines only:
 
 ~~~text
 EQUALITY caseIgnoreMatch
 SUBSTR caseIgnoreSubstringsMatch
 ~~~
 
-thì không thể suy ra `ORDERING caseIgnoreOrderingMatch` tự động tồn tại. Một số attribute chuẩn có EQUALITY nhưng **không khai báo ORDERING mặc định**; server-side sort không chỉ dựa vào việc attribute có thể dùng trong filter equality.
+you cannot infer that `ORDERING caseIgnoreOrderingMatch` automatically exists. Some standard attributes declare EQUALITY without **declaring a default ORDERING rule**; server-side sortability cannot be assumed just because an attribute works in an equality filter.
 
-### Khi số lại bị sắp xếp như chuỗi
+### When Numbers Sort Like Strings
 
 ~~~text
-Dữ liệu:           2   10   100
-Thứ tự kiểu chuỗi: 10  100  2
-Thứ tự số nguyên:  2   10   100
+Data:              2   10   100
+String order:      10  100  2
+Integer order:     2   10   100
 ~~~
 
-Ví dụ này giúp phân biệt ngữ nghĩa; **không** được ép `integerOrderingMatch` lên một thuộc tính có syntax Directory String chỉ vì các giá trị trông giống số. Rule không tương thích syntax có thể dẫn đến lỗi `inappropriateMatching`.
+This example illustrates the semantic difference; **do not** force `integerOrderingMatch` onto an attribute with Directory String syntax merely because its values look like numbers. A rule incompatible with the attribute's syntax can trigger an `inappropriateMatching` error.
 
-## 3. Một số ORDERING rule trong RFC 4517
+## 3. Common ORDERING Rules in RFC 4517
 
-| Tên matching rule | OID | Ý nghĩa |
+| Matching Rule Name | OID | Meaning |
 | --- | --- | --- |
-| `caseIgnoreOrderingMatch` | `2.5.13.3` | Thứ tự chuỗi thuộc syntax tương thích sau bước chuẩn bị và xử lý chữ hoa/thường |
-| `caseExactOrderingMatch` | `2.5.13.6` | Thứ tự chuỗi thuộc syntax tương thích, vẫn phân biệt chữ hoa/thường |
-| `integerOrderingMatch` | `2.5.13.15` | Thứ tự số nguyên theo giá trị toán học |
-| `generalizedTimeOrderingMatch` | `2.5.13.28` | So sánh thời gian Generalized Time theo ngữ nghĩa được chuẩn hóa |
+| `caseIgnoreOrderingMatch` | `2.5.13.3` | Ordering for compatible string syntaxes after preparation and case folding |
+| `caseExactOrderingMatch` | `2.5.13.6` | Ordering for compatible string syntaxes, remaining case-sensitive |
+| `integerOrderingMatch` | `2.5.13.15` | Integer ordering by mathematical value |
+| `generalizedTimeOrderingMatch` | `2.5.13.28` | Chronological comparison of Generalized Time values per normalized semantics |
 
-Cả tên và OID đều có ý nghĩa trong schema. Khi gửi `SortKey` từ JNDI, sử dụng OID rõ ràng giúp tránh phụ thuộc cách đặt tên, nhưng vẫn phải xác minh rule được server chấp nhận và **phù hợp với thuộc tính**.
+Both names and OIDs are meaningful in schemas. When sending a `SortKey` from JNDI, specifying an explicit OID avoids naming-alias dependencies, though you must still verify the rule is accepted by the server and **compatible with the attribute**.
 
-### Không đồng nghĩa với sắp xếp theo locale
+### Not Equivalent to Locale Collation
 
-`caseIgnoreOrderingMatch` không tự tạo thứ tự bảng chữ cái tiếng Việt như ứng dụng văn bản. Nếu giao diện cần thứ tự `A, Ă, Â, B...`, cần kiểm tra khả năng collation của LDAP server hoặc sử dụng tầng tìm kiếm có collation phù hợp. Đổi từ `caseIgnoreOrderingMatch` sang `caseExactOrderingMatch` không phải giải pháp cho yêu cầu đó.
+`caseIgnoreOrderingMatch` does not automatically produce Vietnamese alphabetical ordering like a desktop word processor. If the UI requires `A, Ă, Â, B...` collation, check the LDAP server's collation capabilities or use a search layer with proper locale collation. Switching from `caseIgnoreOrderingMatch` to `caseExactOrderingMatch` will not solve that requirement.
 
-## 4. RFC 2891: điều khiển sort ở cấp giao thức LDAP
+## 4. RFC 2891: Controlling Sorting at the LDAP Protocol Level
 
-Server-Side Sorting Control có:
+The Server-Side Sorting Control has:
 
 - **Request OID:** `1.2.840.113556.1.4.473`.
 - **Response OID:** `1.2.840.113556.1.4.474`.
 
-Request chứa một hoặc nhiều sort key:
+The request carries one or more sort keys:
 
 ~~~text
 SortKeyList ::= SEQUENCE OF {
-    attributeType   // Thuộc tính cần sort
-    orderingRule    // MatchingRuleId, có thể bỏ qua
-    reverseOrder    // false là tăng dần
+    attributeType   // Attribute to sort by
+    orderingRule    // MatchingRuleId, optional
+    reverseOrder    // false means ascending
 }
 ~~~
 
-Các key được áp dụng theo thứ tự ưu tiên, từ khóa đầu đến khóa cuối.
+Keys are applied in priority order, from the first key to the last.
 
-**Quy tắc cốt lõi của `orderingRule`:**
+**Core rules for `orderingRule`:**
 
-1. **Bỏ trống orderingRule:** LDAP dùng ORDERING matching rule định nghĩa cho attribute trong schema. Nếu không có rule phù hợp, server có thể không sort được.
-2. **Có orderingRule:** server kiểm tra rule được chỉ định có phù hợp với attribute không. Nếu không phù hợp, sort response thường báo `inappropriateMatching`.
-3. **reverseOrder=true:** đổi chiều sort, không tự đổi matching rule.
-4. **Nhiều khóa:** khi khóa đầu bằng nhau theo rule, server dùng khóa kế tiếp nếu hỗ trợ, giúp thứ tự rõ ràng hơn.
-5. **Tránh lặp attributeType:** RFC 2891 yêu cầu mỗi attribute chỉ xuất hiện một lần trong danh sách sort key; lặp lại có thể khiến server trả lỗi.
+1. **Omit `orderingRule`:** LDAP uses the `ORDERING` matching rule defined for the attribute in the schema. If none exists, the server may be unable to sort.
+2. **Provide `orderingRule`:** the server validates whether the specified rule is valid for the attribute. If incompatible, the sort response typically reports `inappropriateMatching`.
+3. **`reverseOrder=true`:** reverses the sort direction without changing the matching rule.
+4. **Multiple keys:** when the primary key ties under the rule, the server uses the next key if supported, yielding a more deterministic order.
+5. **Avoid duplicate `attributeType`:** RFC 2891 requires each attribute type to appear at most once in the sort key list; duplicates can cause the server to return an error.
 
-Ví dụ request logic:
+Logical request example:
 
 ~~~text
 Key 1:
@@ -147,35 +147,35 @@ Key 2:
   reverseOrder  = false
 ~~~
 
-Dòng thứ hai chỉ hợp lệ nếu máy chủ cho phép `caseIgnoreOrderingMatch` áp dụng cho `uid`. Các key không cần có cùng rule; thực tế hãy chọn rule tương thích syntax của từng trường.
+The second entry is valid only if the server permits applying `caseIgnoreOrderingMatch` to `uid`. Keys do not all have to share the same rule; in practice, choose a rule compatible with each field's syntax.
 
-### 4.1. Tại sao phải đọc sort response?
+### 4.1. Why Must You Read the Sort Response?
 
-Response control chứa `sortResult` độc lập với mã kết quả Search. Trong các trường hợp server không hỗ trợ hoặc không xử lý được sort:
+The response control carries a `sortResult` independent of the Search result code. When the server does not support or cannot process the sort:
 
-- Nếu request control đặt **criticality=true**, server không hỗ trợ phải từ chối thay vì âm thầm trả dữ liệu không sắp xếp.
-- Nếu **criticality=false**, server có thể bỏ qua sort và trả các entry không có bảo đảm thứ tự.
-- Nếu sort response có mã khác 0, ứng dụng phải xử lý lỗi của sort, kể cả khi phần Search có kết quả.
-- Nếu **không có sort response**, theo RFC client nên coi sort đã bị bỏ qua. Khi tìm kiếm không trả entry hoặc thất bại, server cũng có thể không trả sort response.
+- If the request control has **criticality=true**, a non-supporting server must reject the search instead of silently returning unsorted data.
+- If **criticality=false**, the server may ignore the sort and return entries with no ordering guarantee.
+- If the sort response has a non-zero code, the application must handle the sort failure even when the Search itself returned results.
+- If **no sort response is present**, per the RFC the client should assume sorting was not performed. When a search returns zero entries or fails, the server may also omit the sort response.
 
-Một số mã kết quả trong sort response:
+Common sort response result codes:
 
-| Mã | Tên LDAP | Ý nghĩa điển hình |
+| Code | LDAP Name | Typical Meaning |
 | --- | --- | --- |
-| 0 | `success` | Server xác nhận kết quả được sắp xếp |
-| 16 | `noSuchAttribute` | Sort key chứa loại attribute không được nhận diện |
-| 18 | `inappropriateMatching` | Rule không được nhận diện hoặc không phù hợp |
-| 11 | `adminLimitExceeded` | Vượt giới hạn xử lý của server |
-| 50 | `insufficientAccessRights` | Thiếu quyền để server xử lý sort |
-| 53 | `unwillingToPerform` | Server từ chối yêu cầu |
+| 0 | `success` | Server confirms results were sorted |
+| 16 | `noSuchAttribute` | Sort key names an unrecognized attribute type |
+| 18 | `inappropriateMatching` | Rule is unrecognized or incompatible |
+| 11 | `adminLimitExceeded` | Server processing limit exceeded |
+| 50 | `insufficientAccessRights` | Insufficient permissions to sort |
+| 53 | `unwillingToPerform` | Server declines the request |
 
-**Chỉ được xem kết quả là đã sort khi có bằng chứng phù hợp từ server.** Bỏ qua lỗi matching rule có thể làm UI hiển thị thứ tự sai, nhất là khi dùng phân trang.
+**Only treat results as sorted when confirmed by the server.** Ignoring a matching-rule error can cause the UI to display wrong ordering, especially when combined with pagination.
 
-## 5. Sắp xếp với `LdapTemplate`
+## 5. Sorting with `LdapTemplate`
 
-Ở các phiên bản Spring LDAP có hỗ trợ, `org.springframework.ldap.control.SortControlDirContextProcessor` cung cấp cách yêu cầu server-side sort theo một attribute.
+In Spring LDAP versions that support it, `org.springframework.ldap.control.SortControlDirContextProcessor` provides a way to request server-side sorting by a single attribute.
 
-Ví dụ dưới đây giả định `ContextSource` có base DN `dc=example,dc=org`; `ou=people` đã tồn tại và LDAP server hỗ trợ sort theo `cn` với quy tắc phù hợp.
+The example below assumes `ContextSource` has base DN `dc=example,dc=org`, `ou=people` exists, and the LDAP server supports sorting by `cn` with an appropriate rule.
 
 ~~~java
 import java.util.List;
@@ -216,7 +216,7 @@ public class PersonSortService {
 
         if (!sort.isSorted()) {
             throw new IllegalStateException(
-                "LDAP không xác nhận sort: " + sort.getResultCode()
+                "LDAP did not confirm sorting: " + sort.getResultCode()
             );
         }
         return names;
@@ -224,19 +224,19 @@ public class PersonSortService {
 }
 ~~~
 
-**Những điểm cần chú ý:**
+**Important details:**
 
-- `SortControlDirContextProcessor("cn")` truyền **tên khóa sort**, không cung cấp constructor để chỉ định ORDERING rule tường minh.
-- Processor là đối tượng có trạng thái; tạo mới cho mỗi truy vấn.
-- Yêu cầu LDAP control cần context hỗ trợ `LdapContext` (thường dùng `LdapContextSource` với Spring LDAP), không chỉ một `DirContext` thiếu khả năng LDAPv3 control.
-- `cn` ở đây là ví dụ thực tế. **Không phải mọi schema/server đều có ORDERING mặc định cho `cn`.** Nếu không được hỗ trợ, cần kiểm tra định nghĩa attribute và dùng API có thể chỉ định matching rule phù hợp.
-- Nếu search hợp lệ nhưng không có entry, RFC cho phép server không trả sort response; code trên cố ý yêu cầu **xác nhận nghiêm ngặt**, nên ứng dụng thực tế có thể xử lý kết quả rỗng riêng theo yêu cầu nghiệp vụ.
+- `SortControlDirContextProcessor("cn")` passes the **sort key name** and does not offer a constructor to specify an explicit ORDERING rule.
+- The processor is stateful; instantiate a new one per query.
+- Sending LDAP controls requires a context supporting `LdapContext` (typically `LdapContextSource` in Spring LDAP), not just a `DirContext` lacking LDAPv3 control support.
+- `cn` here is a practical example. **Not every schema/server defines a default ORDERING rule for `cn`.** If unsupported, inspect the attribute definition and use an API capable of specifying an explicit matching rule.
+- If a valid search returns zero entries, the RFC allows the server to omit the sort response; the code above intentionally enforces **strict confirmation**, so real applications may handle empty results separately according to business rules.
 
-Ở một số phiên bản Spring LDAP mới, `SortControlDirContextProcessor` được đánh dấu deprecated và tài liệu hướng dẫn sử dụng `ControlExchangeDirContextProcessor`/`SortControlExchange`. Hãy đối chiếu API đúng với phiên bản dependency trong ứng dụng.
+In newer Spring LDAP versions, `SortControlDirContextProcessor` is marked deprecated and documentation recommends `ControlExchangeDirContextProcessor`/`SortControlExchange`. Always verify the API against your application's dependency version.
 
-## 6. Chỉ định rule tường minh với `javax.naming.ldap.SortKey`
+## 6. Specifying an Explicit Rule with `javax.naming.ldap.SortKey`
 
-Để nêu rõ `orderingRule`, JNDI hỗ trợ:
+To specify `orderingRule` explicitly, JNDI provides:
 
 ~~~java
 import javax.naming.ldap.SortKey;
@@ -250,13 +250,13 @@ SortKey byCn = new SortKey(
 SortKey byPriority = new SortKey(
     "staffPriority",
     true,
-    "2.5.13.15" // integerOrderingMatch, nếu syntax phù hợp
+    "2.5.13.15" // integerOrderingMatch, if syntax matches
 );
 ~~~
 
-Tham số thứ ba là **matching rule ID**; nếu đặt `null`, server sẽ dùng rule ORDERING của attribute theo schema, khi có.
+The third parameter is the **matching rule ID**; if `null`, the server uses the attribute's schema `ORDERING` rule when available.
 
-Dùng `SortControl` để mã hóa request:
+Use `SortControl` to encode the request:
 
 ~~~java
 import javax.naming.ldap.SortControl;
@@ -268,13 +268,13 @@ SortKey[] keys = {
 };
 
 SortControl requestControl = new SortControl(keys, true);
-// Tham số true: yêu cầu critical.
-// Constructor có thể ném java.io.IOException.
+// Parameter true: critical request.
+// Constructor may throw java.io.IOException.
 ~~~
 
-### 6.1. Tích hợp vào Spring LDAP bằng processor tùy chỉnh
+### 6.1. Integrating into Spring LDAP with a Custom Processor
 
-Khi cần chỉ định rule cụ thể, có thể triển khai một `DirContextProcessor`. Lớp `AbstractRequestControlDirContextProcessor` giúp gắn request control vào `LdapContext` và bảo toàn những request control có sẵn.
+When an explicit rule is needed, you can implement a `DirContextProcessor`. `AbstractRequestControlDirContextProcessor` attaches your request control to `LdapContext` while preserving existing request controls.
 
 ~~~java
 import java.io.IOException;
@@ -303,7 +303,7 @@ public final class RuleSortProcessor
             return new SortControl(keys, true);
         } catch (IOException ex) {
             throw new IllegalArgumentException(
-                "Không mã hóa được sort control", ex);
+                "Unable to encode sort control", ex);
         }
     }
 
@@ -328,7 +328,7 @@ public final class RuleSortProcessor
                         );
                     } catch (IOException ex) {
                         NamingException error =
-                            new NamingException("Không giải mã được sort response");
+                            new NamingException("Unable to decode sort response");
                         error.initCause(ex);
                         throw error;
                     }
@@ -340,19 +340,19 @@ public final class RuleSortProcessor
                         throw error;
                     }
                     throw new NamingException(
-                        "Sort thất bại: " + response.getResultCode()
+                        "Sort failed: " + response.getResultCode()
                     );
                 }
                 return;
             }
         }
 
-        throw new NamingException("Thiếu LDAP sort response control");
+        throw new NamingException("Missing LDAP sort response control");
     }
 }
 ~~~
 
-Gọi từ service (sử dụng `SearchControls sc` và `AttributesMapper<String> mapper` đã khai báo trong ví dụ trước):
+Calling from a service (reusing `SearchControls sc` and `AttributesMapper<String> mapper` declared in the previous example):
 
 ~~~java
 RuleSortProcessor sort = new RuleSortProcessor(
@@ -368,11 +368,11 @@ List<String> names = ldapTemplate.search(
 );
 ~~~
 
-Lớp trên là ví dụ **xác nhận sort nghiêm ngặt**. Nó ném lỗi khi server không trả response, kể cả với truy vấn rỗng mà RFC cho phép bỏ response; cần xử lý ca này theo hợp đồng nghiệp vụ nếu ứng dụng cho phép tập kết quả rỗng. Nếu dùng Spring LDAP phiên bản mới có API control exchange, ưu tiên API tương ứng thay vì duy trì mã tùy chỉnh khi không cần thiết.
+The class above illustrates **strict sort verification**. It throws an error when the server omits the response, even on empty queries where the RFC allows omitting the response; handle that case per your business contract if empty result sets are valid. On newer Spring LDAP versions with the control-exchange API, prefer the built-in API rather than maintaining custom code unnecessarily.
 
-**Quan trọng:** Đừng chỉ gửi request control rồi bỏ qua `SortResponseControl`. Một sort key không hợp lệ có thể làm sort thất bại mà quá trình tìm kiếm vẫn trả dữ liệu.
+**Important:** Never send the request control and ignore `SortResponseControl`. An invalid sort key can cause sorting to fail while the search still returns data.
 
-### 6.2. Tạo khóa phụ khi có dữ liệu trùng
+### 6.2. Adding a Secondary Key for Duplicate Values
 
 ~~~java
 RuleSortProcessor sort = new RuleSortProcessor(
@@ -381,131 +381,131 @@ RuleSortProcessor sort = new RuleSortProcessor(
 );
 ~~~
 
-Nếu được server chấp nhận, kết quả sẽ ưu tiên `sn` tăng dần; khi `sn` bằng nhau, dùng `uid` giảm dần. Mỗi khóa có thể dùng **rule khác nhau** tùy syntax của trường. Muốn thứ tự đủ ổn định để hiển thị phân trang, nên chọn một khóa phụ đủ phân biệt và kiểm tra quy tắc sort trên server.
+If accepted by the server, results are ordered primarily by ascending `sn`; when `sn` values tie, descending `uid` breaks the tie. Each key can specify a **different rule** matching that field's syntax. To keep paged display order stable, include a sufficiently discriminating secondary key and verify the server's sorting rules.
 
-## 7. Entry thiếu thuộc tính và attribute đa giá trị
+## 7. Missing Attributes and Multi-Valued Attributes
 
-### 7.1. Không có sort key
+### 7.1. Missing Sort Key
 
-RFC 2891 xem entry thiếu attribute được dùng làm sort key có giá trị **NULL**, và NULL được xếp sau mọi giá trị có thật khi tăng dần theo một khóa. Với thứ tự giảm dần, NULL nằm trước.
+RFC 2891 treats an entry lacking the sort-key attribute as having a **NULL** value, and NULL sorts after all concrete values in an ascending single-key sort. In descending order, NULL appears first.
 
 ~~~text
-ASC  : An, Binh, Cuong, [không có tên]
-DESC : [không có tên], Cuong, Binh, An
+ASC  : An, Binh, Cuong, [no name]
+DESC : [no name], Cuong, Binh, An
 ~~~
 
-Ví dụ minh họa vị trí NULL, không khẳng định thứ tự tiếng Việt cụ thể. Nếu nhiều entry đều thiếu khóa, thứ tự giữa chúng chưa được xác định hoàn toàn nếu không có khóa phụ.
+This illustrates NULL placement, not a claim about specific Vietnamese collation rules. If multiple entries lack the key, their relative order remains unspecified without a secondary key.
 
-### 7.2. Attribute nhiều giá trị
+### 7.2. Multi-Valued Attributes
 
-Giả sử entry có:
+Suppose an entry contains:
 
 ~~~ldif
 cn: An
 cn: Anh
 ~~~
 
-Theo RFC 2891, nếu không có control khác ảnh hưởng sort, máy chủ **SHOULD** dùng giá trị nhỏ nhất của attribute theo quy tắc ORDERING để quyết định vị trí của entry nhiều giá trị. Đây không phải khẳng định bắt buộc với mọi server/triển khai. Khi nghiệp vụ cần tên hiển thị duy nhất, nên thiết kế trường một giá trị phù hợp hơn.
+Per RFC 2891, if no other control affects sorting, the server **SHOULD** use the lowest attribute value under the ORDERING rule to determine the position of a multi-valued entry. This is not a mandatory guarantee across all servers/implementations. When business logic needs a single unambiguous display name, a single-valued field is a better design.
 
-### 7.3. Hai giá trị bằng nhau theo matching rule
+### 7.3. Two Values Equal Under the Matching Rule
 
-Với `caseIgnoreOrderingMatch`, `Anh` và `anh` có thể được coi như nhau trong so sánh. Khi chỉ sort theo `cn`, LDAP không tự xác định một khóa phá hòa. Có thể chọn `uid` hoặc định danh ổn định khác làm khóa phụ **nếu server hỗ trợ ORDERING rule phù hợp cho khóa đó**.
+Under `caseIgnoreOrderingMatch`, `Anh` and `anh` may compare as equal. When sorting solely by `cn`, LDAP does not automatically invent a tie-breaker. You can specify `uid` or another stable identifier as a secondary key **if the server supports an appropriate ORDERING rule for that key**.
 
-Thứ tự nhiều lần tìm vẫn có thể thay đổi khi dữ liệu được tạo, sửa, rename hoặc move trong lúc tìm kiếm; server-side sort không tự cung cấp snapshot giao dịch.
+Order across repeated searches can still change when entries are created, modified, renamed, or moved during queries; server-side sorting does not provide transactional snapshots.
 
-## 8. Matching rule khi kết hợp sort và paging
+## 8. Matching Rules When Combining Sorting and Paging
 
-Simple Paged Results Control (RFC 2696) dùng cookie để xin trang tiếp. Nếu kết hợp với sort control theo RFC 2891, server cần **sắp xếp toàn bộ tập kết quả logic trước khi phân trang**, thay vì chỉ sort riêng từng trang.
+The Simple Paged Results Control (RFC 2696) uses a cookie to request the next page. When combined with the RFC 2891 sort control, the server must **sort the entire logical result set before paginating**, rather than sorting each page individually.
 
 ~~~text
 Server:
   search(base, filter, scope)
             |
             v
-       Tập entry khớp
+      Matching entries
             |
             v
-      Sort theo matching rule
+   Sort by matching rule
             |
             v
-  Page 1 → cookie → Page 2 → cookie → Page cuối
+  Page 1 → cookie → Page 2 → cookie → Last page
 
-Cách sai:
-  lấy Page 1 → sort Page 1
-  lấy Page 2 → sort Page 2
-  => toàn bộ danh sách có thể không được sắp xếp đúng
+Wrong approach:
+  fetch Page 1 → sort Page 1
+  fetch Page 2 → sort Page 2
+  => overall list may not be properly sorted
 ~~~
 
-Khi đọc từng trang:
+When reading page by page:
 
-1. Giữ nguyên **sortKeyList** (attribute, `orderingRule`, chiều sort, thứ tự các khóa) trên tất cả request của cùng chuỗi phân trang.
-2. Giữ nguyên search base, filter và search scope; chỉ thay cookie theo phản hồi server.
-3. Kiểm tra sort response ở từng trang khi có; không dùng thứ tự nhận được để đoán server đã sort.
-4. Không coi cookie là số trang và không ghép cookie của một truy vấn sang truy vấn khác.
-5. Chấp nhận thực tế rằng thay đổi đồng thời có thể gây lặp/thiếu entry, kể cả khi đã sort thành công.
+1. Keep the exact same **sortKeyList** (attributes, `orderingRule`, sort direction, key order) across every request in the paging sequence.
+2. Keep search base, filter, and search scope unchanged; update only the cookie per server responses.
+3. Inspect the sort response on every page when present; never infer from received order that the server sorted results.
+4. Never treat the cookie as a page number or pass one query's cookie into a different query.
+5. Accept that concurrent directory changes can still cause duplicated or skipped entries, even when sorting succeeds.
 
-Spring LDAP có thể kết hợp các `DirContextProcessor` qua `AggregateDirContextProcessor` hoặc API control exchange của phiên bản đang dùng. Cần thử khả năng kết hợp sort và paged results trên server thật, cùng quyền, filter và index sẽ sử dụng ở môi trường triển khai.
+Spring LDAP can combine `DirContextProcessor` instances via `AggregateDirContextProcessor` or your version's control-exchange API. Test sorting + paged results together on a real server using the exact permissions, filters, and indexes planned for deployment.
 
-## 9. Xử lý lỗi, hiệu năng và bảo mật
+## 9. Error Handling, Performance, and Security
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `inappropriateMatching` | Rule không hợp với attribute/syntax hoặc không được server hỗ trợ | Kiểm tra schema và đổi rule hợp lệ |
-| `noSuchAttribute` | Tên attribute làm sort key không được nhận diện | Xem định nghĩa schema, tên và OID |
-| Thiếu sort response | Server bỏ control hoặc không trả response trong trường hợp cho phép | Không khẳng định dữ liệu đã sort khi thiếu bằng chứng |
-| `unavailableCriticalExtension` | Server không hỗ trợ request control critical | Dùng server/tính năng khác hoặc thay chiến lược |
-| Sort chậm hoặc bị từ chối | Nhiều kết quả, thiếu index, giới hạn máy chủ | Thu hẹp filter/scope, tối ưu index và giới hạn tài nguyên |
-| `10` đứng trước `2` | Sort theo dạng chuỗi | Xem lại SYNTAX/ORDERING |
-| Tên có dấu sắp xếp khác UI mong muốn | LDAP rule không phải collation locale | Xác định yêu cầu ngôn ngữ và khả năng server |
-| Trùng/thiếu khi paging | Dữ liệu thay đổi đồng thời hoặc controls không ổn định | Thiết kế đồng bộ idempotent và đối soát |
+| `inappropriateMatching` | Rule does not match attribute/syntax or is unsupported by server | Inspect schema and switch to a compatible rule |
+| `noSuchAttribute` | Sort-key attribute name is unrecognized | Check schema definition, name, and OID |
+| Missing sort response | Server ignored control or omitted response where permitted | Never claim data is sorted without confirmation |
+| `unavailableCriticalExtension` | Server does not support the critical request control | Use another server/feature or change strategy |
+| Slow or rejected sort | Large result set, missing index, server limits | Narrow filter/scope, tune indexes and resource limits |
+| `10` appears before `2` | Sorted as strings | Review SYNTAX/ORDERING |
+| Accented names sort differently from UI expectations | LDAP rule is not locale collation | Clarify language requirements and server capabilities |
+| Duplicates/skips during paging | Concurrent data mutations or inconsistent controls | Design idempotent sync and reconciliation |
 
-Có thể xem `supportedControl` tại **Root DSE** để kiểm tra server quảng bá request OID `1.2.840.113556.1.4.473`. Xem `subschemaSubentry`, `attributeTypes` và `matchingRules` để hiểu rule và syntax. Việc server quảng bá OID không bảo đảm mọi attribute và mọi orderingRule đều được chấp nhận.
+You can inspect `supportedControl` on the **Root DSE** to check whether the server advertises request OID `1.2.840.113556.1.4.473`. Check `subschemaSubentry`, `attributeTypes`, and `matchingRules` to inspect rules and syntaxes. Advertising the OID does not guarantee every attribute and `orderingRule` will be accepted.
 
-Trong ứng dụng thực tế, **không truyền nguyên xi tên attribute hoặc OID rule tùy ý từ HTTP request**. Hãy tạo whitelist trường được phép sort, mapping mỗi trường với rule phù hợp và đặt giới hạn page size/time/concurrency để tránh tạo truy vấn tiêu tốn tài nguyên. Sử dụng LDAPS hoặc StartTLS với chứng chỉ được kiểm tra, tài khoản bind có quyền tối thiểu và tránh log dữ liệu LDAP nhạy cảm.
+In real applications, **never pass arbitrary attribute names or rule OIDs straight from HTTP requests**. Maintain an allowlist of sortable fields, map each field to its validated rule, and enforce page size/time/concurrency limits to prevent expensive queries. Use LDAPS or StartTLS with certificate verification, a least-privilege bind account, and avoid logging sensitive LDAP data.
 
-## 10. Bài thực hành và kiểm thử
+## 10. Hands-On Practice and Testing
 
-Hãy dùng môi trường LDAP thử nghiệm có hỗ trợ RFC 2891, cấu hình schema rõ ràng, rồi thử các trường hợp:
+Use a test LDAP environment that supports RFC 2891 with an explicit schema configuration, and test these scenarios:
 
-| Ca kiểm thử | Thiết lập | Kết quả cần xác minh |
+| Test Case | Setup | What to Verify |
 | --- | --- | --- |
-| Rule mặc định | Attribute có ORDERING trong schema; bỏ orderingRule | Server sử dụng rule đã định nghĩa |
-| Rule explicit | Chọn `caseIgnoreOrderingMatch` cho chuỗi tương thích | Response xác nhận sort nếu được hỗ trợ |
-| Rule sai syntax | Chọn `integerOrderingMatch` cho attribute chuỗi | Sort lỗi thích hợp, thường `inappropriateMatching` |
-| Ascending/descending | Đổi cờ `ascending` trên cùng khóa | Thứ tự đảo đúng chiều |
-| Hai khóa | Hai entry có `sn` giống nhau, `uid` khác nhau | Khóa thứ hai phân định thứ tự |
-| Thiếu attribute | Có entry không có attribute làm sort key | Kiểm tra vị trí NULL |
-| Attribute đa giá trị | Một entry có nhiều giá trị cùng tên attribute | Xem server chọn giá trị so sánh nào |
-| Control bị bỏ qua | Server không hỗ trợ sort và criticality=false | Ứng dụng không nhận kết quả như đã sort |
-| Tập rỗng | Filter không khớp entry nào | Xử lý hợp lệ dù server có thể bỏ sort response |
-| Sort + paging | 13 entry, page size 5 | Toàn bộ tập có thứ tự thống nhất qua các trang |
-| Dữ liệu biến động | Đổi giá trị khóa giữa hai trang | Không mặc định có snapshot nhất quán |
+| Default rule | Attribute has ORDERING in schema; omit `orderingRule` | Server uses the schema-defined rule |
+| Explicit rule | Specify `caseIgnoreOrderingMatch` for a compatible string | Response confirms sort if supported |
+| Syntax-mismatched rule | Specify `integerOrderingMatch` for a string attribute | Appropriate sort error, typically `inappropriateMatching` |
+| Ascending/descending | Flip the `ascending` flag on the same key | Order reverses properly |
+| Two keys | Two entries share `sn` with different `uid` | Secondary key determines tie-break order |
+| Missing attribute | An entry lacks the sort-key attribute | Verify NULL placement |
+| Multi-valued attribute | An entry has multiple values for the same attribute | Observe which value the server compares |
+| Control ignored | Server lacks sort support and `criticality=false` | Application does not treat results as sorted |
+| Empty set | Filter matches zero entries | Handled cleanly even if server omits sort response |
+| Sort + paging | 13 entries, page size 5 | Entire dataset maintains consistent order across pages |
+| Mutating data | Update key value between two pages | Do not assume an immutable snapshot |
 
-Khi kiểm thử, so sánh **danh sách khóa và thứ tự kết quả thực tế** với quy tắc đã khai báo; kiểm tra cả mã sort response. Một test chỉ xác nhận API trả về đúng số entry không đủ chứng minh sorting đã thành công.
+When testing, compare the **key list and actual result ordering** against the declared rule, and check the sort response code. A test that only checks whether the API returned the right number of entries is not enough to prove sorting worked.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. `EQUALITY caseIgnoreMatch` có đồng nghĩa đã có `ORDERING caseIgnoreOrderingMatch` không?
-2. Nếu bỏ `orderingRule` trong `SortKey`, LDAP sẽ dùng quy tắc nào?
-3. Vì sao không nên dùng `integerOrderingMatch` với attribute có syntax Directory String?
-4. Hai entry có khóa `cn` tương đương theo rule được sắp xếp thế nào nếu không có khóa phụ?
-5. Vì sao kết quả Search thành công chưa đủ để kết luận sort thành công?
-6. Sort từng trang sau khi nhận có tương đương sort trên toàn bộ kết quả trước khi phân trang không?
-7. Muốn sắp xếp tên theo cách người Việt thường đọc, bạn cần xác minh điều gì với LDAP server?
+1. Does `EQUALITY caseIgnoreMatch` automatically mean `ORDERING caseIgnoreOrderingMatch` is available?
+2. If you omit `orderingRule` in `SortKey`, which rule will LDAP use?
+3. Why should you not use `integerOrderingMatch` on an attribute with Directory String syntax?
+4. How are two entries with equal `cn` values under the rule ordered if there is no secondary key?
+5. Why is a successful Search result alone insufficient to conclude sorting succeeded?
+6. Is sorting each page after receiving it equivalent to sorting the entire result set before paging?
+7. If you want names sorted according to Vietnamese reading conventions, what must you verify with your LDAP server?
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-**Matching rule quyết định ngữ nghĩa so sánh khi sort.** Cần phân biệt `EQUALITY` và `ORDERING`, xác định syntax của attribute, rồi dùng quy tắc được server cho phép. Trong RFC 2891, bỏ `orderingRule` nghĩa là sử dụng ORDERING rule mặc định của attribute; chỉ định rule tường minh có thể giúp xác định chính sách sort nhưng không vượt qua được giới hạn schema hoặc server.
+**The matching rule defines comparison semantics when sorting.** Distinguish `EQUALITY` from `ORDERING`, identify the attribute's syntax, and use a rule permitted by the server. In RFC 2891, omitting `orderingRule` uses the attribute's default ORDERING rule; specifying an explicit rule clarifies sort policy but cannot override schema or server limits.
 
-Với **Spring LDAP**, `SortControlDirContextProcessor` phù hợp cho sort đơn giản theo tên attribute; khi cần `orderingRule` tường minh có thể sử dụng JNDI `SortKey`/`SortControl` và processor phù hợp với phiên bản thư viện. Luôn kiểm tra **sort response**, lưu ý thuộc tính thiếu/đa giá trị và giữ nguyên các khóa sort khi phân trang. Sorting của LDAP không tự tạo collation theo ngôn ngữ, snapshot nhất quán hoặc khả năng nhảy đến trang tùy ý.
+In **Spring LDAP**, `SortControlDirContextProcessor` works for simple attribute-name sorting; when an explicit `orderingRule` is needed, use JNDI `SortKey`/`SortControl` with a processor suited to your library version. Always inspect the **sort response**, account for missing/multi-valued attributes, and keep sort keys identical across pages. LDAP sorting does not automatically provide locale collation, consistent snapshots, or random-access page jumping.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 2891 — LDAP Control Extension for Server Side Sorting](https://www.rfc-editor.org/rfc/rfc2891): `SortKeyList`, `orderingRule`, `sortResult` và kết hợp paged results.
-- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): schema, EQUALITY, ORDERING và SYNTAX.
-- [RFC 4517 — LDAP Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517): các matching rule chuẩn và OID.
-- [RFC 2696 — LDAP Simple Paged Results](https://www.rfc-editor.org/rfc/rfc2696): cookie và phân trang.
-- [Spring LDAP — Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html): cơ chế `DirContextProcessor` và controls.
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): các overload `search(...)`.
-- [Java — SortKey API](https://docs.oracle.com/en/java/javase/25/docs/api/java.naming/javax/naming/ldap/SortKey.html): chọn attribute, chiều sort, matching rule.
-- [Java — SortResponseControl API](https://docs.oracle.com/en/java/javase/25/docs/api/java.naming/javax/naming/ldap/SortResponseControl.html): xác nhận kết quả sort.
+- [RFC 2891 — LDAP Control Extension for Server Side Sorting](https://www.rfc-editor.org/rfc/rfc2891): `SortKeyList`, `orderingRule`, `sortResult`, and paged results combination.
+- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): schema, EQUALITY, ORDERING, and SYNTAX.
+- [RFC 4517 — LDAP Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517): standard matching rules and OIDs.
+- [RFC 2696 — LDAP Simple Paged Results](https://www.rfc-editor.org/rfc/rfc2696): cookies and pagination.
+- [Spring LDAP — Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html): `DirContextProcessor` mechanism and controls.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): `search(...)` overloads.
+- [Java — SortKey API](https://docs.oracle.com/en/java/javase/25/docs/api/java.naming/javax/naming/ldap/SortKey.html): selecting attribute, sort direction, and matching rule.
+- [Java — SortResponseControl API](https://docs.oracle.com/en/java/javase/25/docs/api/java.naming/javax/naming/ldap/SortResponseControl.html): verifying sort results.

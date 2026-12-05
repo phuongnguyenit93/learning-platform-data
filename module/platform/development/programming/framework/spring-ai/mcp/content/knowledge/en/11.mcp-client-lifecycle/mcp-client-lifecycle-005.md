@@ -1,34 +1,34 @@
-# Inject McpSyncClient hoặc McpAsyncClient theo cấu hình thống nhất
+# Injecting McpSyncClient or McpAsyncClient via unified configuration
 
-## Bối cảnh và mục tiêu
+## Context and objectives
 
-Trong **Spring AI MCP**, một ứng dụng AI có thể kết nối nhiều **MCP Server** để khám phá và gọi **tools**, đọc **resources** hoặc lấy **prompts** qua hợp đồng thống nhất. Phía client có hai API quan trọng của MCP Java SDK: **`McpSyncClient`** (lời gọi đồng bộ) và **`McpAsyncClient`** (lời gọi bất đồng bộ). Với Spring Boot, cách triển khai dễ vận hành nhất thường là **để MCP Client starter tạo và quản lý các client**, rồi inject chúng vào tầng ứng dụng thay vì mỗi service tự tạo transport, handshake và tiến trình con.
+In **Spring AI MCP**, an AI application can connect to multiple **MCP Servers** to discover and invoke **tools**, read **resources**, or retrieve **prompts** through a unified contract. On the client side, the MCP Java SDK provides two key APIs: **`McpSyncClient`** (synchronous calls) and **`McpAsyncClient`** (asynchronous calls). With Spring Boot, the most maintainable approach is usually to **let the MCP Client starter create and manage the clients**, then inject them into the application layer rather than having each service manually construct transports, handshakes, and child processes.
 
-Chương **Xây dựng MCP Client và quản lý vòng đời** giải thích kiến trúc client từ khởi tạo đến shutdown. Bài học này tập trung vào việc **inject `McpSyncClient` hoặc `McpAsyncClient` theo cấu hình thống nhất**, từ đó chuyển đổi mô hình thực thi mà không hard-code thông tin kết nối vào business logic.
+The chapter **Building an MCP Client and Managing Its Lifecycle** explains client architecture from initialization to shutdown. This lesson focuses on **injecting `McpSyncClient` or `McpAsyncClient` via unified configuration**, enabling you to switch execution models without hardcoding connection details into business logic.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **SYNC/ASYNC API** với **STDIO/Streamable HTTP transport**.
-2. Cấu hình kết nối trong `spring.ai.mcp.client.*` và lựa chọn `type` theo execution model.
-3. Inject một hoặc nhiều `McpSyncClient`/`McpAsyncClient`, xử lý khác biệt bean registration giữa các phiên bản.
-4. Gọi `tools/list`, `tools/call`, kiểm tra schema và phân loại lỗi.
-5. Thiết kế initialize, readiness, timeout, reconnect và shutdown với ownership rõ.
-6. Tích hợp MCP tool callbacks vào `ChatClient`, đồng thời giữ kiểm soát quyền trên server.
-7. Kiểm thử lỗi cấu hình, transport, lifecycle, concurrency và lỗi tool.
+1. Distinguish **SYNC/ASYNC APIs** from **STDIO/Streamable HTTP transports**.
+2. Configure connections under `spring.ai.mcp.client.*` and select `type` according to the execution model.
+3. Inject one or more `McpSyncClient`/`McpAsyncClient` beans, accounting for bean registration differences across versions.
+4. Invoke `tools/list`, `tools/call`, inspect schemas, and classify errors.
+5. Design initialization, readiness, timeouts, reconnection, and shutdown with clear ownership.
+6. Integrate MCP tool callbacks into `ChatClient` while enforcing server-side permissions.
+7. Test configuration, transport, lifecycle, concurrency, and tool error scenarios.
 
-> **Lưu ý phiên bản:** Spring AI, Spring Boot và MCP Java SDK phát triển độc lập. Artifact, property, constructor `CallToolRequest`, phương thức và **cách starter expose Spring beans** có thể khác giữa các phiên bản. Các ví dụ dưới đây minh họa họ cấu hình `spring.ai.mcp.client.*` và API thông dụng; trước khi áp dụng, khóa Spring AI BOM, chọn starter thích hợp và kiểm tra tài liệu/bean graph của **đúng phiên bản**. Trong một số bản, starter công bố các client riêng lẻ; bản khác có thể expose một bean `List<McpSyncClient>` hoặc `List<McpAsyncClient>`. Đừng giả định mọi kiểu injection đều hoạt động ở mọi release.
+> **Version note:** Spring AI, Spring Boot, and the MCP Java SDK evolve independently. Artifacts, properties, `CallToolRequest` constructors, methods, and **how the starter exposes Spring beans** can vary across releases. The examples below illustrate the common `spring.ai.mcp.client.*` configuration family and APIs; before applying them, lock your Spring AI BOM, choose the appropriate starter, and inspect the documentation and bean graph of **that exact version**. In some releases, the starter registers individual client beans; others may expose a single `List<McpSyncClient>` or `List<McpAsyncClient>` bean. Do not assume every injection pattern works identically across all releases.
 
-## 1. Ba quyết định độc lập: transport, API và web stack
+## 1. Three independent choices: transport, API, and web stack
 
-Một nhầm lẫn phổ biến là “ASYNC đồng nghĩa WebFlux” hoặc “Streamable HTTP chỉ dành cho `McpAsyncClient`”. Đây là ba trục lựa chọn khác nhau:
+A common misconception is that "ASYNC equals WebFlux" or "Streamable HTTP is only for `McpAsyncClient`." These are three separate axes of choice:
 
-| Trục | Các phương án | Quyết định điều gì? |
+| Axis | Options | What does it decide? |
 | --- | --- | --- |
-| **Transport MCP** | STDIO, Streamable HTTP; HTTP+SSE đời cũ khi cần tương thích | JSON-RPC đi qua pipes hay kết nối mạng? |
-| **MCP Client API** | `McpSyncClient`, `McpAsyncClient` | Java nhận kết quả đồng bộ hay qua mô hình async/reactive? |
-| **Ứng dụng Spring** | CLI/batch, WebMVC, WebFlux | Tầng ứng dụng tiếp nhận request và chờ I/O ra sao? |
+| **MCP Transport** | STDIO, Streamable HTTP; legacy HTTP+SSE for compatibility | Does JSON-RPC travel over pipes or network connections? |
+| **MCP Client API** | `McpSyncClient`, `McpAsyncClient` | Does Java receive results synchronously or via an async/reactive model? |
+| **Spring Application** | CLI/batch, WebMVC, WebFlux | How does the application layer receive requests and wait on I/O? |
 
-Một ứng dụng **WebMVC** có thể gọi server **Streamable HTTP** qua `McpSyncClient`. Một ứng dụng **WebFlux** có thể dùng cùng server đó qua `McpAsyncClient`. Một batch job không có HTTP server vẫn có thể dùng `McpSyncClient` qua **STDIO**.
+A **WebMVC** application can call a **Streamable HTTP** server via `McpSyncClient`. A **WebFlux** application can call that same server via `McpAsyncClient`. A batch job with no HTTP server can still use `McpSyncClient` over **STDIO**.
 
 ~~~mermaid
 flowchart LR
@@ -41,49 +41,49 @@ flowchart LR
     Transport -->|"Streamable HTTP"| Http["MCP Server HTTP"]
 ~~~
 
-**Quy tắc:** `spring.ai.mcp.client.type` quyết định dạng client trong các bản starter hỗ trợ property này; cấu hình `stdio` hoặc `streamable-http` xác định kênh kết nối. Đổi `type` không tự thay URL, command hoặc làm các SDK blocking trở thành non-blocking.
+**Rule:** `spring.ai.mcp.client.type` selects the client model in starter releases that support this property; `stdio` or `streamable-http` configuration defines the connection channel. Changing `type` does not change URLs or commands, nor does it turn blocking SDKs into non-blocking ones.
 
-## 2. Spring AI MCP Client starter làm gì?
+## 2. What does the Spring AI MCP Client starter do?
 
-Một MCP Client có vòng đời lâu hơn một lời gọi tool. Khi ứng dụng Spring Boot khởi động, auto-configuration thường:
+An MCP Client has a longer lifecycle than a single tool call. When a Spring Boot application starts, auto-configuration typically:
 
-1. Bind cấu hình `spring.ai.mcp.client.*` từ YAML, profile và environment.
-2. Đọc danh sách connections và tạo transport phù hợp cho từng connection.
-3. Tạo client với kiểu `SYNC` hoặc `ASYNC` đã chọn.
-4. Thực hiện hoặc điều phối **`initialize`**, thương lượng phiên bản và capabilities theo contract của starter.
-5. Công bố client instance/collection cho Spring Dependency Injection (DI).
-6. Quản lý việc đóng những transport/clients do starter sở hữu khi application context dừng.
+1. Binds `spring.ai.mcp.client.*` configuration from YAML, profiles, and environment variables.
+2. Reads the connection list and builds the matching transport for each connection.
+3. Creates clients of the selected `SYNC` or `ASYNC` type.
+4. Performs or orchestrates **`initialize`**, negotiating protocol version and capabilities per the starter's contract.
+5. Exposes client instances/collections for Spring Dependency Injection (DI).
+6. Manages closing starter-owned transports and clients when the application context stops.
 
 ~~~mermaid
 sequenceDiagram
     participant Boot as Spring Boot
     participant Auto as MCP Client auto-configuration
     participant Server as MCP Server
-    participant Service as Service đã inject client
-    Boot->>Auto: Đọc client type + connections
-    Auto->>Server: initialize (theo starter/version)
+    participant Service as Service receiving injected client
+    Boot->>Auto: Read client type + connections
+    Auto->>Server: initialize (per starter/version)
     Server-->>Auto: protocolVersion + capabilities
-    Auto-->>Boot: Spring beans cho MCP Client
+    Auto-->>Boot: Spring beans for MCP Client
     Boot->>Service: Dependency injection
     Service->>Server: tools/list, tools/call
-    Server-->>Service: Kết quả hoặc lỗi
-    Boot->>Auto: Shutdown context
-    Auto->>Server: Dọn kết nối/tiến trình thuộc quyền sở hữu
+    Server-->>Service: Result or error
+    Boot->>Auto: Context shutdown
+    Auto->>Server: Clean up owned connections/processes
 ~~~
 
-**Không tự gọi `initialize()` lần thứ hai theo thói quen** nếu Spring AI starter đã khởi tạo client. Ngược lại, một bean client có mặt trong context **không bảo đảm server còn sống mãi**; HTTP session có thể hết hạn, tiến trình STDIO có thể thoát và token có thể mất quyền.
+**Do not call `initialize()` a second time out of habit** if the Spring AI starter has already initialized the client. Conversely, a client bean present in the context **does not guarantee the server stays alive forever**; HTTP sessions can expire, STDIO processes can exit, and tokens can lose permissions.
 
-| Trạng thái | Điều đã xác minh | Điều chưa bảo đảm |
+| State | What is verified | What is NOT guaranteed |
 | --- | --- | --- |
-| Inject client thành công | Bean wiring đúng | Transport/server hoạt động |
-| `initialize` thành công | Đã thương lượng protocol/capabilities | Mọi tool luôn callable |
-| `tools/list` thành công | Catalog tại thời điểm lấy | Tác vụ nghiệp vụ sẽ thành công |
-| `tools/call` trả kết quả | Một lời gọi đã được xử lý | Lời gọi sau không lỗi |
-| Context shutdown | Ứng dụng đang dừng | Tác vụ có side effect đã rollback |
+| Client injected successfully | Bean wiring is correct | Transport/server is healthy |
+| `initialize` succeeded | Protocol/capabilities negotiated | Every tool is always callable |
+| `tools/list` succeeded | Catalog at fetch time | Business operations will succeed |
+| `tools/call` returns result | One call was processed | Subsequent calls will not fail |
+| Context shutdown | Application is stopping | Side effects were rolled back |
 
-## 3. Dependency và cấu hình chung
+## 3. Dependencies and shared configuration
 
-Trong họ Spring AI MCP Client, starter thông dụng là:
+In the Spring AI MCP Client family, the standard starter is:
 
 ~~~xml
 <dependency>
@@ -92,9 +92,9 @@ Trong họ Spring AI MCP Client, starter thông dụng là:
 </dependency>
 ~~~
 
-Đây là dependency trong Maven POM đã quản lý Spring AI BOM, **không phải POM hoàn chỉnh**. Một số nhánh Spring AI còn có `spring-ai-starter-mcp-client-webflux` để hỗ trợ transport/reactive stack; lựa chọn dựa trên phiên bản, transport và môi trường ứng dụng. Không thêm cả hai starter nếu chưa hiểu các auto-configurations sẽ được kích hoạt.
+This is a dependency snippet inside a Maven POM managed by the Spring AI BOM, **not a complete POM**. Some Spring AI branches also provide `spring-ai-starter-mcp-client-webflux` for reactive stack/transport support; choose based on version, transport, and application environment. Do not add both starters without understanding which auto-configurations will be activated.
 
-### 3.1. Một điểm cấu hình cho thông số chung
+### 3.1. A single configuration point for shared settings
 
 `application.yml`:
 
@@ -112,9 +112,9 @@ spring:
         request-timeout: 30s
 ~~~
 
-Đây là bộ property minh họa thường gặp; xác nhận chúng tồn tại và có semantics tương ứng trong bản Spring AI đang dùng. `name` và `version` là metadata của client, **không phải** `protocolVersion` của MCP.
+This is a common illustrative set of properties; confirm their presence and exact semantics in the Spring AI version you use. `name` and `version` are client metadata, **not** the MCP `protocolVersion`.
 
-Muốn dùng API bất đồng bộ ở một deployment khác, đặt:
+To use the asynchronous API in another deployment, set:
 
 ~~~yaml
 spring:
@@ -124,9 +124,9 @@ spring:
         type: ASYNC
 ~~~
 
-Nên khai `type` tường minh thay vì phụ thuộc default khó kiểm soát. Trong cấu hình starter thường gặp, `type` là **lựa chọn chung** cho các connections thuộc auto-configuration đó: không đặt `type: SYNC` rồi chờ có cả `McpAsyncClient`.
+Declare `type` explicitly rather than relying on an implicit default. In standard starter configurations, `type` is a **shared choice** across the connections managed by that auto-configuration: do not set `type: SYNC` and expect an `McpAsyncClient` as well.
 
-### 3.2. Connection qua STDIO
+### 3.2. Connection over STDIO
 
 ~~~yaml
 spring:
@@ -142,17 +142,17 @@ spring:
                 - /opt/mcp/calculator-mcp.jar
 ~~~
 
-`calculator` là **tên kết nối logic trong cấu hình**, không phải tên tool hoặc mặc nhiên là tên bean Java. Khi tạo kết nối, client có thể khởi chạy JAR như tiến trình con; path là minh họa và phải thay bằng JAR thực đã build.
+`calculator` is a **logical connection name in configuration**, not a tool name or necessarily a Java bean name. When establishing the connection, the client can launch the JAR as a child process; the path is illustrative and must be replaced with your built JAR.
 
-Với STDIO:
+With STDIO:
 
-- Chỉ dùng stdout của server cho thông điệp giao thức; đẩy log và banner ra stderr hoặc tắt banner.
-- Không tạo tiến trình mới cho mỗi tool call.
-- Không đặt secret vào command arguments nếu tránh được; dùng environment/secret management.
-- Quản lý working directory, runtime và quyền OS của child process.
-- Đảm bảo shutdown dọn pipes, threads và tiến trình con theo API/starter được hỗ trợ.
+- Reserve the server's stdout strictly for protocol messages; send logs and banners to stderr or disable the banner.
+- Do not spawn a new process for every tool call.
+- Avoid putting secrets in command arguments whenever possible; use environment variables or secret management.
+- Manage the child process's working directory, runtime, and OS permissions.
+- Ensure shutdown cleans up pipes, threads, and child processes per the supported API/starter.
 
-### 3.3. Connection qua Streamable HTTP
+### 3.3. Connection over Streamable HTTP
 
 ~~~yaml
 spring:
@@ -165,13 +165,13 @@ spring:
               url: ${MCP_CATALOG_URL}
 ~~~
 
-`MCP_CATALOG_URL` là biến môi trường cần cung cấp khi chạy (ví dụ HTTPS endpoint thực tế của server). Một số phiên bản starter nhận base URL, số khác cần full endpoint hoặc có cách cấu hình path riêng; phải đối chiếu tài liệu. **Không coi URL trang chủ Spring Boot là MCP endpoint**.
+`MCP_CATALOG_URL` is an environment variable supplied at runtime (such as the server's actual HTTPS endpoint). Some starter versions accept a base URL, while others expect a full endpoint or provide a separate path property; check the documentation. **Do not treat a Spring Boot homepage URL as an MCP endpoint**.
 
-Trong production, dùng TLS, auth headers qua cơ chế starter hỗ trợ, timeout, connection pool và kiểm soát phiên. Đừng nhúng bearer token vào URI. Nếu dùng SDK đời cũ hỗ trợ HTTP+SSE, không tự đổi tên cấu hình thành `streamable-http` nếu transport đó chưa có.
+In production, use TLS, auth headers via starter-supported mechanisms, timeouts, connection pools, and session controls. Never embed bearer tokens in URIs. If using an older SDK supporting HTTP+SSE, do not blindly rename the config key to `streamable-http` if that transport is not present.
 
-### 3.4. Tách lựa chọn client type khỏi cấu hình connection
+### 3.4. Separating client type selection from connection configuration
 
-Một cách tổ chức theo profile:
+One profile-based organization:
 
 ~~~text
 application.yml              -> name, version, timeout, connections
@@ -179,11 +179,11 @@ application-mcp-sync.yml     -> spring.ai.mcp.client.type: SYNC
 application-mcp-async.yml    -> spring.ai.mcp.client.type: ASYNC
 ~~~
 
-Đây là **cách phân tách cấu hình đề xuất**, không phải danh sách file cần tạo cho bài này. Chạy một profile phù hợp với stack, ví dụ `spring.profiles.active=mcp-sync`. Không kích hoạt cả hai profile có cùng property trái nhau rồi suy rằng Spring tự tạo hai loại clients song song.
+This is a **recommended configuration split**, not a list of files you must create for this lesson. Activate one profile matching your stack, such as `spring.profiles.active=mcp-sync`. Do not activate both profiles with conflicting values for the same property and assume Spring creates both client types side by side.
 
-## 4. Inject `McpSyncClient` bằng Dependency Injection
+## 4. Injecting `McpSyncClient` via Dependency Injection
 
-Khi cấu hình chọn `type: SYNC` và Spring AI starter đã expose các sync client beans, service có thể inject danh sách:
+When `type: SYNC` is selected and the Spring AI starter exposes sync client beans, a service can inject the list:
 
 ~~~java
 import io.modelcontextprotocol.client.McpSyncClient;
@@ -217,18 +217,18 @@ public class SyncMcpToolService {
     private McpSyncClient requireOneClient() {
         if (clients.size() != 1) {
             throw new IllegalStateException(
-                "Demo này yêu cầu đúng một MCP client");
+                "This demo requires exactly one MCP client");
         }
         return clients.get(0);
     }
 }
 ~~~
 
-Các import, chữ ký `listTools()`, `callTool()` và constructor `McpSchema.CallToolRequest` minh họa API MCP Java SDK thường gặp. **Bản SDK khác có thể dùng builder hoặc kiểu kết quả khác**; phải kiểm tra dependency thực. Ví dụ cũng giả định từng `McpSyncClient` được Spring expose theo type để tạo danh sách injection.
+The imports, `listTools()`, `callTool()` signatures, and `McpSchema.CallToolRequest` constructor illustrate common MCP Java SDK APIs. **Other SDK versions may use builders or different result types**; verify against your actual dependencies. The example also assumes individual `McpSyncClient` beans are exposed by type for list injection.
 
-**Lưu ý wiring:** Nếu Spring AI starter của bạn expose một **bean dạng `List<McpSyncClient>` duy nhất**, thay vì tạo từng bean `McpSyncClient`, cần dùng chính kiểu bean/hợp đồng injection được tài liệu release mô tả. Constructor `List<McpSyncClient>` trong Spring không bảo đảm hoạt động giống nhau với cả hai cách đăng ký. Nếu không có dependency phù hợp, Spring có thể fail ngay lúc startup trước khi `requireOneClient()` được gọi.
+**Wiring note:** If your Spring AI starter exposes a **single bean of type `List<McpSyncClient>`** rather than individual `McpSyncClient` beans, match the exact bean type/injection contract documented for your release. Spring constructor injection of `List<McpSyncClient>` is not guaranteed to behave identically across both registration styles. Without matching beans, Spring may fail at startup before `requireOneClient()` is ever reached.
 
-### 4.1. Một client riêng lẻ có thể inject trực tiếp không?
+### 4.1. Can a single client be injected directly?
 
 ~~~java
 public OrderGateway(McpSyncClient client) {
@@ -236,26 +236,26 @@ public OrderGateway(McpSyncClient client) {
 }
 ~~~
 
-Chỉ dùng kiểu này khi ApplicationContext có **đúng một bean `McpSyncClient`** hoặc một bean có `@Qualifier`/`@Primary` được đăng ký rõ. Nếu có nhiều client beans cùng type, Spring có thể báo `NoUniqueBeanDefinitionException`. Không suy rằng key `calculator` trong YAML chính là tên bean để viết `@Qualifier("calculator")` khi starter không bảo đảm điều đó.
+Only use this pattern when the ApplicationContext contains **exactly one `McpSyncClient` bean** or one clearly designated via `@Qualifier`/`@Primary`. If multiple client beans of the same type exist, Spring may throw `NoUniqueBeanDefinitionException`. Do not assume the YAML key `calculator` is automatically the bean name for `@Qualifier("calculator")` unless the starter guarantees it.
 
-### 4.2. Tại sao không tạo client cho mỗi HTTP request?
+### 4.2. Why should you not create a client per HTTP request?
 
-Một cách không nên làm:
+An anti-pattern:
 
 ~~~text
-Mỗi request:
+Per request:
     spawn MCP Server process
-    -> tạo transport
+    -> create transport
     -> initialize
     -> tools/call
     -> close
 ~~~
 
-Nó làm tăng số process/connections, chi phí handshake và nguy cơ leak. Với client auto-configured, hãy để Spring quản lý instance và lifecycle ở phạm vi ứng dụng; service chỉ nhận dependency và gọi trong giới hạn concurrency hợp lý.
+This multiplies processes/connections, handshake overhead, and leak risks. With auto-configured clients, let Spring manage instances and lifecycle at the application scope; services simply receive the dependency and invoke it within sensible concurrency bounds.
 
-## 5. Inject `McpAsyncClient` trong pipeline bất đồng bộ
+## 5. Injecting `McpAsyncClient` in an asynchronous pipeline
 
-Khi chọn `type: ASYNC`, service có thể inject `McpAsyncClient`. Những phiên bản SDK dùng Reactor thường trả `Mono` cho lời gọi một kết quả:
+When `type: ASYNC` is selected, services can inject `McpAsyncClient`. SDK versions built on Reactor typically return `Mono` for single-result calls:
 
 ~~~java
 import io.modelcontextprotocol.client.McpAsyncClient;
@@ -294,31 +294,31 @@ public class AsyncMcpToolService {
     private McpAsyncClient requireOneClient() {
         if (clients.size() != 1) {
             throw new IllegalStateException(
-                "Demo này yêu cầu đúng một MCP Async client");
+                "This demo requires exactly one MCP Async client");
         }
         return clients.get(0);
     }
 }
 ~~~
 
-**Giả định:** MCP Java SDK của dự án trả `Mono<McpSchema.ListToolsResult>` và `Mono<McpSchema.CallToolResult>`, và starter expose async clients cho injection. `timeout()` là một deadline ở tầng ứng dụng, bên cạnh `request-timeout`/timeout của transport. Cần thiết kế để các deadline không mâu thuẫn và thông báo trạng thái chính xác.
+**Assumptions:** your project's MCP Java SDK returns `Mono<McpSchema.ListToolsResult>` and `Mono<McpSchema.CallToolResult>`, and the starter exposes async clients for injection. `timeout()` is an application-layer deadline alongside `request-timeout`/transport timeouts. Design deadlines so they do not conflict and accurately surface status.
 
-### 5.1. Tránh `block()` trên WebFlux event loop
+### 5.1. Avoid `block()` on the WebFlux event loop
 
 ~~~java
-// Anti-pattern nếu đang chạy trên WebFlux event loop:
+// Anti-pattern if running on the WebFlux event loop:
 // McpSchema.CallToolResult result = asyncClient.callTool(request).block();
 ~~~
 
-`block()` biến một pipeline async thành chờ đồng bộ, có thể nghẽn event loop hoặc bị Reactor từ chối ở thread không hỗ trợ blocking. Nếu phần lớn code của bạn imperative và đang dùng JDBC/SDK blocking, **SYNC client** có thể đơn giản và dễ vận hành hơn. Nếu đã chọn WebFlux/reactive end-to-end, giữ publisher xuyên suốt và tránh subscriber tự quản lý không cần thiết.
+`block()` turns an async pipeline into a synchronous wait, which can stall the event loop or be rejected by Reactor on non-blocking threads. If most of your codebase is imperative and already uses blocking JDBC/SDKs, the **SYNC client** may be simpler and easier to operate. If you have chosen WebFlux/reactive end-to-end, keep publishers reactive throughout and avoid unnecessary manual subscriptions.
 
-### 5.2. Không nhầm concurrency với năng lực vô hạn
+### 5.2. Do not confuse concurrency with unlimited capacity
 
-`Mono` không làm tăng quota của server, pool database hay giới hạn của downstream. Khi nhiều MCP calls được thực thi đồng thời, cần bulkhead/concurrency limit, timeout, rate limiting và chiến lược retry dựa trên tính chất nghiệp vụ. `McpAsyncClient` không khiến tool CPU-bound nhanh hơn và cancellation không chứng minh side effect ở server đã rollback.
+`Mono` does not increase server quotas, database pools, or downstream limits. When multiple MCP calls execute concurrently, enforce bulkheads/concurrency limits, timeouts, rate limiting, and retry strategies tailored to business semantics. `McpAsyncClient` does not speed up CPU-bound tools, and cancellation does not prove server-side side effects were rolled back.
 
-## 6. Chọn bean theo `spring.ai.mcp.client.type`
+## 6. Selecting beans by `spring.ai.mcp.client.type`
 
-Trong một codebase chứa cả adapter SYNC và ASYNC, có thể dùng điều kiện của Spring Boot để chỉ tạo adapter phù hợp:
+In a codebase containing both SYNC and ASYNC adapters, you can use Spring Boot conditions to instantiate only the matching adapter:
 
 ~~~java
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -351,11 +351,11 @@ class McpAdapterConfiguration {
 }
 ~~~
 
-`SyncOrderAdapter` và `AsyncOrderAdapter` là các **class do dự án tự triển khai**; đoạn code minh họa bean selection chứ không phải ví dụ compile-ready với đầy đủ class definitions. Với cấu hình `type` rõ ràng, mỗi deployment chỉ cần adapter tương ứng; đừng để service bắt buộc inject sync adapter trong một app chỉ bật async profile.
+`SyncOrderAdapter` and `AsyncOrderAdapter` are **project-implemented classes**; the snippet illustrates conditional bean selection rather than a compile-ready example with complete class definitions. With an explicit `type` setting, each deployment only needs the matching adapter; do not require a service to inject a sync adapter in an app running only the async profile.
 
-### 6.1. Đặt một application boundary rõ ràng
+### 6.1. Define a clear application boundary
 
-Để không cho toàn bộ nghiệp vụ phụ thuộc trực tiếp MCP SDK:
+To keep the entire business layer from coupling directly to the MCP SDK:
 
 ~~~mermaid
 flowchart TD
@@ -369,21 +369,21 @@ flowchart TD
     Config --> AsyncClient
 ~~~
 
-Một interface đồng bộ và một interface async có thể cần **hai chữ ký trả kết quả khác nhau**; đừng dùng `Object` hay ép `Mono.block()` chỉ để giả vờ chúng giống nhau. Tầng điều phối nên chọn execution model chủ đạo hoặc định nghĩa adapter rõ tại boundary.
+A synchronous interface and an asynchronous interface may need **two different return signatures**; do not return `Object` or force `Mono.block()` just to pretend they are identical. The orchestration layer should choose the primary execution model or define explicit boundary adapters.
 
-### 6.2. Nếu cần cả SYNC và ASYNC cùng lúc
+### 6.2. If both SYNC and ASYNC are needed simultaneously
 
-`type` của auto-configuration có thể là lựa chọn chung. Nếu hệ thống thật sự cần hai kiểu, có các hướng:
+Auto-configuration's `type` may apply globally. If a system genuinely needs both models, options include:
 
-- Chọn một MCP execution model chính rồi chuyển đổi có kiểm soát ở boundary.
-- Dùng hai ứng dụng hoặc hai application contexts có config riêng.
-- Tạo client factories bằng SDK trực tiếp cho nhánh đặc biệt; lúc này ứng dụng **tự sở hữu** initialize, transport, close và phải tránh double registration với starter.
+- Choosing one primary MCP execution model and converting cleanly at the boundary.
+- Running two applications or two application contexts with separate configurations.
+- Instantiating client factories directly via the SDK for the specialized branch; in that case, the application **owns** initialize, transport, and close, and must avoid double registration with the starter.
 
-Không suy rằng đặt hai đoạn YAML khác `type` sẽ làm starter tạo đủ cả hai loại client trong một context.
+Do not assume writing two YAML blocks with different `type` values will make the starter create both client types in a single context.
 
-## 7. Nhiều connections: không route bằng thứ tự danh sách
+## 7. Multiple connections: never route by list index
 
-Khi cấu hình có `calculator` và `catalog`, `clients.get(0)` không phải một chính sách routing an toàn. Thứ tự beans không được xem là khóa định danh business.
+When configuration defines `calculator` and `catalog`, `clients.get(0)` is not a safe routing policy. Bean ordering must never be treated as a business identifier key.
 
 ~~~yaml
 spring:
@@ -401,23 +401,23 @@ spring:
               url: ${MCP_CATALOG_URL}
 ~~~
 
-**Connection key**, **serverInfo.name** và **Spring bean name** là ba giá trị có thể khác nhau. Server có thể tự công bố tên metadata; nó không bảo đảm trùng key YAML hoặc đủ làm bằng chứng định danh đáng tin.
+**Connection key**, **`serverInfo.name`**, and **Spring bean name** are three values that can differ. A server can self-report any metadata name; it is not guaranteed to match the YAML key or serve as trustworthy identity proof.
 
-Để route đúng:
+To route safely:
 
-1. Dùng connection registry/mapping có nguồn tin cậy của starter hoặc client factory theo phiên bản hỗ trợ.
-2. Gắn mapping với logical ID của ứng dụng và server identity/endpoint đã cấu hình.
-3. Kiểm capabilities và tên tool trước khi gọi; không tự chọn server khác nếu tool nhạy cảm không tồn tại.
-4. Với nhiều servers có tool trùng tên như `search`, dùng naming/namespacing hoặc lọc catalog theo use case.
-5. Cache tool metadata với khóa chứa **server identity + tool name**; tránh trộn kết quả các nguồn.
+1. Use the starter's or client factory's authoritative connection registry/mapping as supported by your version.
+2. Tie the mapping to the application's logical ID and configured server identity/endpoint.
+3. Verify capabilities and tool names before invoking; never fall back to a different server if a sensitive tool is missing.
+4. When multiple servers share tool names like `search`, use naming/namespacing or filter catalogs by use case.
+5. Key tool metadata caches by **server identity + tool name**; avoid mixing results across sources.
 
-Nếu SDK/starter chỉ expose danh sách clients mà không có cách xác định mapping connection ID ổn định, **không dùng index cho production**. Cần tạo registry tường minh hoặc điều chỉnh kiến trúc để danh tính kết nối được bảo đảm.
+If the SDK/starter only exposes a list of clients with no stable connection ID mapping, **do not use list indexing in production**. Build an explicit registry or adjust the architecture so connection identity is guaranteed.
 
-## 8. Lifecycle: initialize, readiness, reconnect và shutdown
+## 8. Lifecycle: initialize, readiness, reconnection, and shutdown
 
-### 8.1. Initialize là một bước của protocol
+### 8.1. Initialize is a protocol step
 
-Khi MCP Client kết nối, các bên thương lượng `protocolVersion` và `capabilities`. Request minh họa:
+When an MCP Client connects, both sides negotiate `protocolVersion` and `capabilities`. Illustrative request:
 
 ~~~json
 {
@@ -435,109 +435,109 @@ Khi MCP Client kết nối, các bên thương lượng `protocolVersion` và `c
 }
 ~~~
 
-Phiên bản `2025-06-18` là ví dụ, không phải giá trị bắt buộc của Spring AI. Client cần sử dụng phiên bản được thương lượng thực tế; một SDK đời cũ và một server đời mới có thể vẫn hoạt động nếu có tập tính năng chung. Sau response initialize, client gửi `notifications/initialized` theo lifecycle. Hãy để starter điều phối nếu starter là owner.
+`2025-06-18` is an example, not a mandatory value in Spring AI. The client must use the actually negotiated version; an older SDK and newer server can still interoperate if they share a common feature set. After the initialize response, the client sends `notifications/initialized` per lifecycle rules. Let the starter orchestrate this if the starter is the owner.
 
-### 8.2. Readiness và fail-fast
+### 8.2. Readiness and fail-fast
 
-Nếu MCP Server là dependency bắt buộc, readiness nên phản ánh khả năng kết nối và thực hiện method kiểm tra nhẹ với timeout. Nếu server chỉ cung cấp tính năng bổ sung, có thể phục vụ degraded mode với thông báo rõ. **Bean được inject không phải phép thử readiness**.
+If an MCP Server is a required dependency, readiness should reflect connectivity and a lightweight check with a timeout. If the server only provides supplemental features, you can serve in degraded mode with clear messaging. **An injected bean is not a readiness check**.
 
-Tránh gọi `tools/list()` có network I/O trong mọi constructor hoặc `@PostConstruct` thiếu timeout: server chậm có thể khiến toàn ứng dụng treo khi dựng bean graph. Có thể dùng health indicator hoặc kiểm tra sau khi context ready, nhưng phải biết starter đã initialize xong.
+Avoid calling `tools/list()` with network I/O inside every constructor or `@PostConstruct` without a timeout: a slow server could hang the entire application while building the bean graph. You can use a health indicator or post-startup check, ensuring the starter has already finished initializing.
 
-### 8.3. Reconnect và trạng thái cũ
+### 8.3. Reconnection and stale state
 
-Mất HTTP session hoặc STDIO child process chết không có nghĩa mọi client version tự reconnect hoàn toàn. Khi có phiên kết nối mới:
+A lost HTTP session or crashed STDIO child process does not mean every client version automatically reconnects seamlessly. When establishing a new session:
 
-- Thực hiện lại lifecycle theo SDK, không dùng session ID cũ.
-- Làm mới tool/resource/prompt catalog khi cần.
-- Phân biệt server đang offline với tool name không tồn tại.
-- Dùng backoff/jitter và giới hạn retry; không tạo bão reconnect.
-- Với tool ghi dữ liệu, xác minh outcome trước khi retry.
+- Re-run the lifecycle per the SDK; do not reuse an old session ID.
+- Refresh tool/resource/prompt catalogs as needed.
+- Distinguish an offline server from a non-existent tool name.
+- Use backoff/jitter and a retry cap; avoid reconnect storms.
+- For write tools, verify the outcome before retrying.
 
-### 8.4. Ai đóng client?
+### 8.4. Who closes the client?
 
-**Nguyên tắc ownership:** component tạo và sở hữu tài nguyên thì chịu trách nhiệm đóng.
+**Ownership principle:** the component that creates and owns a resource is responsible for closing it.
 
-| Cách tạo client | Owner vòng đời | Cách xử lý |
+| How the client is created | Lifecycle owner | How to handle |
 | --- | --- | --- |
-| MCP Client starter tạo | Spring container/starter | Inject và để starter cleanup theo contract |
-| App tự gọi MCP client factory | Factory/ứng dụng | Tự initialize, close/dispose theo API phiên bản |
-| Client chia sẻ giữa nhiều Spring services | Owner chung | Không đóng sau một tool call |
-| STDIO transport tạo child process | Owner transport/client | Đóng pipes/process khi shutdown |
+| Created by MCP Client starter | Spring container/starter | Inject and let the starter clean up per contract |
+| App invokes MCP client factory manually | Factory/application | Initialize and close/dispose explicitly via version API |
+| Client shared across Spring services | Shared owner | Do not close after a single tool call |
+| STDIO transport spawns child process | Transport/client owner | Close pipes/process on shutdown |
 
-**Không đóng client auto-configured trong `finally` của từng lời gọi nghiệp vụ.** Cũng không đoán SDK luôn có `closeGracefully()` hay cùng một tên shutdown method ở mọi version; đối chiếu API đã chọn.
+**Do not close an auto-configured client inside a `finally` block of each business call.** Nor should you assume the SDK always has `closeGracefully()` or the same shutdown method name across every version; verify against your chosen API.
 
-## 9. Timeout và retry trong lời gọi MCP
+## 9. Timeouts and retries in MCP calls
 
-| Loại lỗi | Ví dụ | Chiến lược |
+| Error category | Example | Strategy |
 | --- | --- | --- |
-| Transport startup | Lệnh `java` không tìm thấy; URL sai | Báo cấu hình/runtime, không retry vô hạn |
-| Handshake | Protocol/capabilities không tương thích | Kiểm version và SDK |
-| Tool input | `arguments` thiếu/sai kiểu | Validation, không retry cùng input |
-| JSON-RPC error | Method `tools/list` không được hỗ trợ | Phân loại protocol, không coi là tool business error |
-| Tool error | `tools/call` trả `isError: true` | Đọc result; không đánh đồng transport exception |
-| Permission | Scope/tenant không hợp lệ | Từ chối, không nâng quyền tự động |
-| Timeout/EOF | Server chậm hoặc mất kết nối | Đánh giá side effect trước khi retry |
-| Rate limit | 429, queue đầy, quota downstream | Backoff/bulkhead và giới hạn concurrency |
+| Transport startup | `java` command not found; bad URL | Report config/runtime error; do not retry forever |
+| Handshake | Incompatible protocol/capabilities | Check versions and SDK |
+| Tool input | Missing or mistyped `arguments` | Validate; do not retry with the same input |
+| JSON-RPC error | Method `tools/list` unsupported | Classify as protocol error, not a tool business error |
+| Tool error | `tools/call` returns `isError: true` | Read result; do not equate with transport exception |
+| Permission | Invalid scope/tenant | Reject; never escalate privileges automatically |
+| Timeout/EOF | Slow server or dropped connection | Evaluate side effects before retrying |
+| Rate limit | 429, full queue, downstream quota | Backoff/bulkhead and limit concurrency |
 
-### 9.1. Timeout nhiều tầng
+### 9.1. Layered timeouts
 
-Ví dụ deadline minh họa:
+Illustrative deadlines:
 
 ~~~text
-Deadline UI/API tổng thể:      40s
+Overall UI/API deadline:       40s
 Application MCP operation:     30s
 MCP transport/request timeout: 25s
 ~~~
 
-Không dùng các con số này như mặc định chung. Đặt deadline dựa trên SLO, p95/p99, khả năng hủy và trạng thái nghiệp vụ. Nếu client timeout, tool ghi ở server có thể đã hoàn tất nhưng response bị mất.
+Do not use these numbers as universal defaults. Set deadlines based on SLOs, p95/p99 latency, cancellation support, and business semantics. If the client times out, a write tool on the server may already have completed with its response lost in transit.
 
-### 9.2. Retry theo semantics của tool
+### 9.2. Retries by tool semantics
 
-**Read-only:** có thể retry có giới hạn sau lỗi tạm thời nếu hệ thống cho phép.
+**Read-only:** bounded retries after transient errors may be acceptable if allowed by policy.
 
-**Create/update:** chỉ retry an toàn khi có idempotency key bền vững, kiểm trạng thái và quy tắc conflict.
+**Create/update:** only safe to retry with a durable idempotency key, status checks, and conflict rules.
 
-**Refund/payment/email:** không retry mù khi kết quả không chắc chắn; cần reconciliation và audit.
+**Refund/payment/email:** never retry blindly when the outcome is uncertain; require reconciliation and audit.
 
-**Invalid argument/forbidden:** không nên retry với cùng input.
+**Invalid argument/forbidden:** do not retry with the same input.
 
-Với `McpAsyncClient`, `retryWhen` được thêm toàn cục cho tất cả tool calls là anti-pattern nếu có side effect. Cần policy theo từng operation, không theo việc API trả `Mono`.
+With `McpAsyncClient`, attaching a global `retryWhen` to all tool calls is an anti-pattern when side effects exist. Policies must be per operation, not driven by the fact that the API returns a `Mono`.
 
-### 9.3. Giới hạn concurrency
+### 9.3. Limiting concurrency
 
-Reactive stream không có nghĩa downstream vô hạn. Giới hạn in-flight calls, connection pool, queue length và token/model budget; theo dõi active requests, timeout, latency và saturation. Cancellation của một `Mono` không bảo đảm server rollback thao tác đã thực hiện.
+Reactive streams do not mean unlimited downstream capacity. Bound in-flight calls, connection pools, queue lengths, and token/model budgets; monitor active requests, timeouts, latency, and saturation. Cancelling a `Mono` does not guarantee the server rolls back work already performed.
 
-## 10. Bảo mật khi dùng shared MCP clients
+## 10. Security when using shared MCP clients
 
-DI cung cấp dependency, **không tự cấp quyền truy cập dữ liệu**. Một Spring service được inject `McpSyncClient` không có nghĩa mọi người dùng được gọi tất cả tools qua connection đó.
+DI provides a dependency, **not automatic authorization to access data**. A Spring service injected with `McpSyncClient` does not mean every user may invoke every tool over that connection.
 
-Hai ranh giới cần bảo vệ:
+Two boundaries to protect:
 
-1. **App → MCP Server:** kết nối mang service identity hoặc end-user token theo transport.
-2. **User → App:** người dùng cuối có scope, role, tenant và quyền trên từng tài nguyên.
+1. **App → MCP Server:** the connection carries a service identity or end-user token depending on the transport.
+2. **User → App:** the end user has specific scopes, roles, tenants, and per-resource permissions.
 
-Nếu một shared client kết nối bằng service account, app/server vẫn phải có cơ chế trusted identity và kiểm quyền đúng request. Không tin tham số `tenantId`/`actorId` mà model tự đưa vào `tools/call`.
+If a shared client connects using a service account, the app/server must still enforce trusted identity and per-request authorization. Never trust `tenantId`/`actorId` parameters injected into `tools/call` by the model.
 
-Với HTTP, cấu hình auth headers/TLS theo SDK và secret manager, không nhét bearer token vào URL. Với STDIO, xem xét quyền OS của child process, filesystem, working directory và môi trường. Với async/reactive, đảm bảo security context không bị thất lạc qua scheduler/dispatcher.
+For HTTP, configure auth headers/TLS via the SDK and a secret manager; never put bearer tokens in URLs. For STDIO, inspect the child process's OS permissions, filesystem access, working directory, and environment. For async/reactive pipelines, ensure security context is not lost across schedulers/dispatchers.
 
-**Không cache kết quả riêng tư chỉ bằng tool name hoặc resource URI.** Trong multi-tenant, cache phải phân tách server, actor/tenant và quyền tương ứng nếu nội dung nhạy cảm.
+**Never cache private results solely by tool name or resource URI.** In multi-tenant systems, caches must isolate by server, actor/tenant, and permissions whenever content is sensitive.
 
-## 11. MCP Client và ChatClient không phải một đối tượng
+## 11. MCP Client and ChatClient are not the same object
 
-Trong Spring AI, có hai cách sử dụng MCP Client:
+In Spring AI, there are two ways to use an MCP Client:
 
-- **Direct API:** business workflow chủ động gọi `listTools()`, `callTool()`, đọc resource hoặc lấy prompt theo mục tiêu xác định.
-- **Tool callback bridge:** MCP Client cung cấp tool definitions/callbacks cho `ChatClient`, để model có thể chọn tool và ứng dụng thực thi lời gọi theo điều kiện của framework.
+- **Direct API:** business workflows explicitly call `listTools()`, `callTool()`, read resources, or fetch prompts for a defined purpose.
+- **Tool callback bridge:** the MCP Client exposes tool definitions/callbacks to `ChatClient` so the model can select tools and the application executes calls under framework controls.
 
 ~~~mermaid
 sequenceDiagram
-    participant User as Người dùng
+    participant User as User
     participant Chat as ChatClient
     participant Model as LLM
     participant Bridge as MCP ToolCallbackProvider
     participant MCP as MCP Client
     participant Server as MCP Server
-    User->>Chat: "Tính số thùng cho 23 món"
+    User->>Chat: "Calculate boxes needed for 23 items"
     Chat->>Model: Prompt + tool definitions
     Model-->>Chat: call calculate_boxes
     Chat->>Bridge: Invoke callback
@@ -547,10 +547,10 @@ sequenceDiagram
     MCP-->>Bridge: Tool content
     Bridge-->>Chat: Tool response
     Chat->>Model: Tool result
-    Model-->>User: Câu trả lời
+    Model-->>User: Answer
 ~~~
 
-Một cấu hình Spring AI thường gặp khi MCP Client starter expose một `ToolCallbackProvider`:
+A common Spring AI configuration when the MCP Client starter exposes a `ToolCallbackProvider`:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -571,71 +571,71 @@ class ChatConfiguration {
 }
 ~~~
 
-Ví dụ giả định có **một callback provider thuộc MCP Client**. Nếu ApplicationContext chứa nhiều provider hoặc provider của server-side tools, dùng qualifier/aggregation hoặc adapter theo API thực. **`ToolCallbackProvider` không đồng nghĩa mọi resource/prompt MCP được tự đưa vào model.** Những nhóm dữ liệu đó có thể cần ứng dụng đọc và ánh xạ riêng.
+This example assumes **one callback provider belonging to the MCP Client**. If the ApplicationContext contains multiple providers or server-side tool providers, use qualifiers, aggregation, or adapters matching the actual API. **`ToolCallbackProvider` does not automatically feed every MCP resource or prompt into the model.** Those capability types may need to be read and mapped separately by the application.
 
-Với `McpAsyncClient`, kiểm callback bridge/version có hỗ trợ async execution không; đừng tự chèn `block()` trên WebFlux event loop để ép kiểu.
+With `McpAsyncClient`, verify whether the callback bridge/version supports async execution; do not insert `block()` on the WebFlux event loop to force compatibility.
 
-## 12. Quan sát và chẩn đoán lifecycle
+## 12. Observing and diagnosing lifecycle behavior
 
-Một hệ thống có nhiều MCP connections cần log/metric đủ phân biệt:
+A system with multiple MCP connections needs logs/metrics clear enough to distinguish:
 
-- Connection ID/endpoint đã xác minh, transport và `SYNC`/`ASYNC`.
-- `protocolVersion` và server capabilities khi initialize.
-- MCP method `tools/list`, `tools/call`, `resources/read` hoặc `prompts/get`.
-- Tên tool và outcome, nhưng không log raw payload có PII.
-- Correlation ID, thời gian gọi, p50/p95/p99, in-flight calls, queue và lỗi.
-- Số reconnect, lần timeout, session expired, client shutdown.
-- Lỗi cấp transport, JSON-RPC, binding, permission và nghiệp vụ tách biệt.
+- Verified connection ID/endpoint, transport, and `SYNC`/`ASYNC`.
+- `protocolVersion` and server capabilities during initialize.
+- MCP methods: `tools/list`, `tools/call`, `resources/read`, or `prompts/get`.
+- Tool name and outcome, without logging raw payloads containing PII.
+- Correlation ID, call duration, p50/p95/p99, in-flight calls, queues, and errors.
+- Reconnect counts, timeouts, expired sessions, and client shutdowns.
+- Separate classification of transport, JSON-RPC, binding, permission, and business errors.
 
-Một `tools/call` có thể trả **JSON-RPC success nhưng `isError: true` ở kết quả tool**. Do đó “HTTP 200” hay “lời gọi method không throw exception” không đồng nghĩa tác vụ thành công về nghiệp vụ.
+A `tools/call` can return **JSON-RPC success with `isError: true` in the tool result**. Therefore, "HTTP 200" or "method did not throw an exception" does not mean the business operation succeeded.
 
-### 12.1. Bảng lỗi injection thường gặp
+### 12.1. Common injection troubleshooting table
 
-| Triệu chứng | Giả thuyết đầu tiên | Hướng xử lý |
+| Symptom | First hypothesis | How to resolve |
 | --- | --- | --- |
-| Không có `McpSyncClient` bean | `type: ASYNC`/starter chưa tạo bean/kết nối thiếu | Kiểm type, auto-config, bean contract |
-| Không có `McpAsyncClient` bean | `type: SYNC` hoặc thiếu transport implementation | Chọn type và starter tương thích |
-| `NoUniqueBeanDefinitionException` | Inject một client khi có nhiều beans | Collection/qualifier/registry đúng |
-| `List<McpSyncClient>` trống | Không tạo connections hoặc expose bean kiểu khác | Kiểm binding và context |
-| `java`/JAR không tìm thấy | STDIO command hoặc working directory sai | Kiểm Java runtime/đường dẫn |
-| STDIO parse error | Server log/banner ra stdout | Chuyển log sang stderr |
-| Connection refused | HTTP endpoint sai/server chưa chạy | Kiểm URL MCP thực |
-| Initialize lỗi | Giao thức/transport không tương thích | Đối chiếu SDK và `protocolVersion` |
-| `tools/list` trống | Server chưa đăng ký tools hoặc bị lọc | Kiểm server/tool provider |
-| Tool gọi nhầm server | Dùng `clients.get(0)` không xác định | Routing theo server/connection ID |
-| WebFlux chậm | Blocking SDK call/event loop | Async pipeline hoặc tách blocking |
-| `Mono` không chạy | Không được subscribe/compose đúng | Trả publisher cho reactive boundary |
-| Tool bị thực thi lặp | Retry sau timeout | Idempotency và trạng thái nghiệp vụ |
-| ChatClient không thấy tools | Provider bridge thiếu/sai | Kiểm provider và model tool calling |
-| Leak child process | Client tạo thủ công không close hoặc ownership sai | Quản lý vòng đời theo owner |
+| Missing `McpSyncClient` bean | `type: ASYNC` / starter did not create bean / missing connections | Check `type`, auto-config, and bean contract |
+| Missing `McpAsyncClient` bean | `type: SYNC` or missing transport implementation | Select compatible `type` and starter |
+| `NoUniqueBeanDefinitionException` | Injecting single client when multiple beans exist | Use collection/qualifier/proper registry |
+| Empty `List<McpSyncClient>` | No connections configured or beans exposed differently | Inspect property binding and context |
+| `java`/JAR not found | Wrong STDIO command or working directory | Verify Java runtime and file path |
+| STDIO parse error | Server prints logs/banner to stdout | Redirect logs to stderr |
+| Connection refused | Wrong HTTP endpoint or server not running | Verify actual MCP URL |
+| Initialize error | Incompatible protocol or transport | Check SDK and `protocolVersion` |
+| Empty `tools/list` | Server registered no tools or filtered out | Inspect server/tool provider |
+| Tool routed to wrong server | Using `clients.get(0)` arbitrarily | Route by server/connection ID |
+| Slow WebFlux | Blocking SDK call on event loop | Use async pipeline or isolate blocking work |
+| `Mono` never executes | Not subscribed/composed properly | Return publisher to reactive boundary |
+| Tool executed twice | Retried after timeout | Implement idempotency and business-state checks |
+| ChatClient sees no tools | Missing/wrong provider bridge | Inspect provider and model tool calling |
+| Child process leak | Manually created client unclosed or wrong ownership | Manage lifecycle by owner |
 
-**Trình tự chẩn đoán:** property binding → Spring bean registration → transport → initialize → catalog → tool execution → model selection → shutdown.
+**Diagnostic order:** property binding → Spring bean registration → transport → initialize → catalog → tool execution → model selection → shutdown.
 
-## 13. Ma trận kiểm thử cần có
+## 13. Required test matrix
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected outcome |
 | --- | --- | --- |
-| C01 | `type: SYNC` và server sẵn sàng | Inject sync client được; `tools/list` trả danh sách |
-| C02 | `type: ASYNC` cùng server | Inject async client; nhận `Mono` kết quả |
-| C03 | `type: ASYNC` nhưng service chỉ inject sync client | Startup fail rõ hoặc adapter bị điều kiện loại bỏ |
-| C04 | Hai servers cùng tên tool | Không route bằng thứ tự, đúng server identity |
-| C05 | STDIO server log stdout | Phát hiện lỗi protocol, sửa bằng stderr |
-| C06 | HTTP endpoint sai | Lỗi kết nối rõ, không giả kết quả tool |
-| C07 | Phiên bản MCP không phù hợp | Phân loại lỗi handshake |
-| C08 | Gọi tool với arguments sai | Input/binding error, không chạy logic nguy hiểm |
-| C09 | Tool trả `isError: true` | Không đếm là nghiệp vụ thành công |
-| C10 | Server mất kết nối giữa lời gọi | Timeout/degraded/reconnect có giới hạn |
-| C11 | Dừng Spring context | Đóng client và child process đúng owner |
-| C12 | Nhiều async calls đồng thời | Có concurrency limit, không cạn downstream |
-| C13 | Actor A đọc dữ liệu tenant B | Server từ chối, không rò dữ liệu |
-| C14 | Token hết hạn sau initialize | Xử lý auth failure tại lời gọi tiếp |
-| C15 | ChatClient đã gắn MCP callbacks | Model gọi đúng tool, lỗi được báo trung thực |
-| C16 | Đổi `SYNC` sang `ASYNC` | Chỉ adapter đúng type được kích hoạt |
-| C17 | Nâng Spring AI/MCP SDK | Kiểm lại bean registration và RPC contract |
+| C01 | `type: SYNC` with ready server | Sync client injects; `tools/list` returns catalog |
+| C02 | `type: ASYNC` with same server | Async client injects; returns `Mono` results |
+| C03 | `type: ASYNC` while service injects only sync client | Clear startup failure or adapter excluded conditionally |
+| C04 | Two servers sharing same tool name | Never routed by index; uses exact server identity |
+| C05 | STDIO server logs to stdout | Protocol error detected; fixed via stderr |
+| C06 | Wrong HTTP endpoint | Clear connection error; never fakes tool results |
+| C07 | Mismatched MCP version | Handshake error classified |
+| C08 | Tool called with invalid arguments | Input/binding error; dangerous logic not executed |
+| C09 | Tool returns `isError: true` | Not counted as business success |
+| C10 | Server disconnects mid-call | Bounded timeout/degraded/reconnect behavior |
+| C11 | Spring context stops | Clients and child processes closed by owner |
+| C12 | Many concurrent async calls | Concurrency limit enforced; downstream not exhausted |
+| C13 | Actor A reads tenant B's data | Server denies request; no data leakage |
+| C14 | Token expires after initialize | Auth failure handled on subsequent call |
+| C15 | ChatClient wired with MCP callbacks | Model calls right tool; errors reported honestly |
+| C16 | Switching `SYNC` to `ASYNC` | Only the matching adapter type activates |
+| C17 | Upgrading Spring AI/MCP SDK | Re-verify bean registration and RPC contracts |
 
-### 13.1. Integration test cho bean wiring
+### 13.1. Integration test for bean wiring
 
-Một test có thể kiểm rằng app cấu hình SYNC thực sự có client theo contract mong đợi:
+A test can verify that an app configured for SYNC actually receives clients matching the expected contract:
 
 ~~~java
 import io.modelcontextprotocol.client.McpSyncClient;
@@ -653,23 +653,23 @@ class McpSyncClientWiringTest {
 
     @Test
     void syncClientsAreConfigured() {
-        assertNotNull(clients, "Không thấy MCP sync client dependency");
-        assertFalse(clients.isEmpty(), "Chưa có MCP connection nào");
+        assertNotNull(clients, "MCP sync client dependency not found");
+        assertFalse(clients.isEmpty(), "No MCP connections configured");
     }
 }
 ~~~
 
-Test này chỉ hợp lệ khi cấu hình test có **MCP Server giả lập/fixture thật** và starter đã expose clients theo cách trên. Nếu startup của starter initialize kết nối, server test phải khả dụng; **không chạy test với server production** hoặc tool có side effect. Nếu release expose bean `List<McpSyncClient>` theo cơ chế khác, điều chỉnh test cho đúng.
+This test is only valid when the test profile has a **real simulated/fixture MCP Server** and the starter exposes clients as shown. If starter startup initializes connections, the test server must be available; **never run tests against production servers** or tools with side effects. If your release exposes a `List<McpSyncClient>` bean differently, adapt the test accordingly.
 
-### 13.2. Sử dụng Inspector để khoanh vùng
+### 13.2. Using Inspector to isolate issues
 
-MCP Inspector có thể thử độc lập server (`initialize` → `tools/list` → `tools/call`). Nếu Inspector thành công còn Spring AI app lỗi, tập trung vào **cấu hình client, bean wiring, transport hoặc authentication**. Nếu cả hai đều thất bại, ưu tiên kiểm server/protocol. Inspector không thay thế kiểm thử Spring DI hoặc shutdown trong ứng dụng thật.
+MCP Inspector can test a server independently (`initialize` → `tools/list` → `tools/call`). If Inspector succeeds while the Spring AI app fails, focus on **client config, bean wiring, transport, or authentication**. If both fail, inspect the server/protocol first. Inspector does not replace testing Spring DI or shutdown inside the real application.
 
-## 14. Bài thực hành: một server, hai cách inject
+## 14. Hands-on exercise: one server, two injection styles
 
-**Bài toán:** MCP Server `calculator` có tool `calculate_boxes(itemCount, itemsPerBox)`. Ứng dụng `support-assistant` sẽ chạy hai biến thể SYNC và ASYNC qua cấu hình chung, sau đó tích hợp `ChatClient`.
+**Scenario:** An MCP Server `calculator` provides `calculate_boxes(itemCount, itemsPerBox)`. The `support-assistant` application will run both SYNC and ASYNC variants via shared configuration, then integrate with `ChatClient`.
 
-### Bước 1. Chuẩn bị connection chung
+### Step 1. Prepare the shared connection
 
 ~~~yaml
 spring:
@@ -687,56 +687,56 @@ spring:
               args: ["-jar", "/opt/mcp/calculator-mcp.jar"]
 ~~~
 
-Thay đường dẫn JAR bằng bản demo đã build. Với HTTP có thể thay phần `stdio.connections` bằng `streamable-http.connections` theo đúng starter mà không đổi nghiệp vụ của tool.
+Replace the JAR path with your built demo JAR. For HTTP, you can replace `stdio.connections` with `streamable-http.connections` per your starter without changing tool business logic.
 
-### Bước 2. Chạy SYNC
+### Step 2. Run SYNC
 
-Chọn `spring.ai.mcp.client.type: SYNC`. Inject clients theo cách starter expose, kiểm `initialize`, `tools/list` rồi gọi `calculate_boxes(23,10)`. Kết quả nghiệp vụ mong đợi **3 thùng**. Đo thời gian hoàn tất và xác minh không khởi chạy process mới cho mỗi lời gọi.
+Select `spring.ai.mcp.client.type: SYNC`. Inject clients as exposed by your starter, verify `initialize` and `tools/list`, and call `calculate_boxes(23,10)`. Expected business result is **3 boxes**. Measure completion time and verify no new process spawns per call.
 
-### Bước 3. Chạy ASYNC
+### Step 3. Run ASYNC
 
-Chọn `spring.ai.mcp.client.type: ASYNC`. Inject `McpAsyncClient`, compose `Mono<CallToolResult>` qua pipeline, kiểm kết quả cũng là **3 thùng**. Không dùng `block()` trên event loop; thử 10–50 calls đồng thời ở môi trường test rồi theo dõi concurrency/timeout.
+Select `spring.ai.mcp.client.type: ASYNC`. Inject `McpAsyncClient`, compose `Mono<CallToolResult>` in a pipeline, and verify the result is also **3 boxes**. Do not call `block()` on the event loop; test 10–50 concurrent calls in a test environment and monitor concurrency/timeouts.
 
-### Bước 4. Kiểm thử lỗi và lifecycle
+### Step 4. Test errors and lifecycle
 
-1. Cố tình inject sai client type khi đổi profile: app phải phát hiện dependency không phù hợp.
-2. Sửa command/path JAR sai: quan sát lỗi khởi chạy.
-3. Ngắt server khi đang gọi: quan sát timeout và trạng thái uncertain.
-4. Gửi arguments sai: phân biệt schema/binding với transport failure.
-5. Thử reconnect và shutdown: kiểm không rò child process/thread.
-6. Nếu có nhiều servers, bổ sung mapping connection ID tường minh, kiểm không gọi nhầm tool.
-7. Đối với tool ghi dữ liệu, kiểm idempotency trước khi cho phép retry sau timeout.
+1. Intentionally inject the wrong client type when switching profiles: the app should surface the dependency mismatch clearly.
+2. Misconfigure the JAR command/path: observe the startup failure.
+3. Stop the server mid-call: observe timeouts and uncertain state handling.
+4. Send invalid arguments: distinguish schema/binding errors from transport failures.
+5. Test reconnection and shutdown: verify no leaked child processes or threads.
+6. If multiple servers exist, add explicit connection ID mapping and verify tools are never routed to the wrong server.
+7. For write tools, verify idempotency before allowing retries after timeouts.
 
-### Bước 5. Kết nối ChatClient
+### Step 5. Connect ChatClient
 
-Gắn đúng MCP client tool callback provider vào `ChatClient`, gửi câu hỏi “23 món, mỗi thùng tối đa 10 món, cần bao nhiêu thùng?”. Kiểm model chọn `calculate_boxes`, gọi đúng server và trả 3 thùng. Khi server tắt, ứng dụng phải báo lỗi có kiểm soát, **không bịa rằng tool đã chạy thành công**.
+Attach the appropriate MCP client tool callback provider to `ChatClient`, and ask "For 23 items, max 10 items per box, how many boxes are needed?". Verify the model selects `calculate_boxes`, invokes the right server, and answers 3 boxes. When the server is down, the application must report a controlled error, **never fabricating that the tool succeeded**.
 
-### Bước 6. Báo cáo kết quả
+### Step 6. Report results
 
-| Tiêu chí | SYNC | ASYNC |
+| Criterion | SYNC | ASYNC |
 | --- | --- | --- |
-| Loại dependency | `McpSyncClient` | `McpAsyncClient` |
-| Model thực thi | Imperative | Reactive/async |
-| Connection/transport chung | Ghi kết quả | Ghi kết quả |
-| Handshake và capabilities | Ghi kết quả | Ghi kết quả |
-| `tools/list` | Ghi kết quả | Ghi kết quả |
-| `tools/call`(23,10) | 3 thùng | 3 thùng |
-| Timeout/error behavior | Đánh giá | Đánh giá |
-| Cleanup khi shutdown | Xác minh | Xác minh |
-| p95 latency dưới tải mục tiêu | Đo thực tế | Đo thực tế |
+| Dependency type | `McpSyncClient` | `McpAsyncClient` |
+| Execution model | Imperative | Reactive/async |
+| Shared connection/transport | Record result | Record result |
+| Handshake and capabilities | Record result | Record result |
+| `tools/list` | Record result | Record result |
+| `tools/call`(23,10) | 3 boxes | 3 boxes |
+| Timeout/error behavior | Evaluate | Evaluate |
+| Cleanup on shutdown | Verify | Verify |
+| p95 latency under target load | Measure actual | Measure actual |
 
-**Tiêu chí hoàn thành:** Client được inject từ Spring theo cấu hình `type` và connections thống nhất; cả SYNC/ASYNC gọi được server; không tạo client mỗi request; xử lý lỗi và shutdown đúng ownership; route đúng server; `ChatClient` sử dụng tool callbacks có kiểm soát.
+**Completion criteria:** Clients are injected by Spring via unified `type` and connections config; both SYNC and ASYNC invoke the server; no client is created per request; errors and shutdown follow clear ownership; routing targets the right server; `ChatClient` uses tool callbacks under proper controls.
 
-## 15. Ghi nhớ
+## 15. Key takeaways
 
-- **`McpSyncClient` và `McpAsyncClient` là hai client APIs**, không phải hai transport.
-- `spring.ai.mcp.client.type` chọn SYNC/ASYNC trong các bản Spring AI hỗ trợ; `stdio` và `streamable-http` mô tả kết nối tới server.
-- **Inject theo bean contract của starter thực tế**, không mặc định một `McpSyncClient` hay `List<McpSyncClient>` luôn có sẵn ở mọi version.
-- Không tự tạo, initialize, close client cho mỗi lời gọi; **ownership và lifecycle** thuộc starter hoặc factory đã tạo client.
-- **Đã inject bean không đồng nghĩa server sẵn sàng**: cần handshake, capabilities, catalog và kiểm soát lỗi.
-- Với nhiều connections, **không dùng `clients.get(0)` ở production**; route theo định danh đáng tin cậy.
-- Tránh `McpSyncClient`/`block()` trên WebFlux event loop; với async, luôn giới hạn concurrency, timeout và retry.
-- Callback bridge giúp `ChatClient` gọi tools, nhưng **không tự cấp quyền** hoặc tự nạp mọi resource/prompt.
-- Kiểm đầy đủ **config → bean wiring → initialize → list/call → ChatClient → shutdown** và tình huống lỗi.
+- **`McpSyncClient` and `McpAsyncClient` are two client APIs**, not two transports.
+- `spring.ai.mcp.client.type` selects SYNC/ASYNC in supporting Spring AI releases; `stdio` and `streamable-http` define server connections.
+- **Inject according to your actual starter's bean contract**, rather than assuming a single `McpSyncClient` or `List<McpSyncClient>` is always registered identically across versions.
+- Do not manually create, initialize, and close a client on every call; **ownership and lifecycle** belong to the starter or factory that created it.
+- **Having an injected bean does not mean the server is ready**: you still need handshake, capabilities, catalog checks, and error handling.
+- With multiple connections, **never use `clients.get(0)` in production**; route by trustworthy identifiers.
+- Avoid `McpSyncClient`/`block()` on the WebFlux event loop; with async, always bound concurrency, timeouts, and retries.
+- The callback bridge lets `ChatClient` call tools, but **does not grant permissions automatically** or inject all resources/prompts.
+- Test the entire chain: **config → bean wiring → initialize → list/call → ChatClient → shutdown**, including failure cases.
 
-**Tài liệu tham khảo theo phiên bản:** Spring AI MCP Client Boot Starter — https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html; Spring AI MCP — https://docs.spring.io/spring-ai/reference/api/mcp.html; MCP Java SDK — https://github.com/modelcontextprotocol/java-sdk; MCP Specification — https://modelcontextprotocol.io/specification. Hãy kiểm tra đúng phiên bản Spring AI, MCP Java SDK và starter trước khi sử dụng trực tiếp tên property hoặc API minh họa.
+**Version-specific references:** Spring AI MCP Client Boot Starter — https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html; Spring AI MCP — https://docs.spring.io/spring-ai/reference/api/mcp.html; MCP Java SDK — https://github.com/modelcontextprotocol/java-sdk; MCP Specification — https://modelcontextprotocol.io/specification. Check your exact Spring AI, MCP Java SDK, and starter versions before directly applying illustrative property names or APIs.

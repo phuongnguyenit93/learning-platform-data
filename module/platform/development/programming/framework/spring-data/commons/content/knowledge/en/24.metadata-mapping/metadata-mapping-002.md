@@ -1,86 +1,86 @@
-# PersistentEntity và metadata của một kiểu miền
+# PersistentEntity and Domain Type Metadata
 
-Một framework truy cập dữ liệu cần biết nhiều hơn tên lớp Java: thuộc tính nào được lưu, thuộc tính nào là định danh, thuộc tính nào chứa version và cách tạo hoặc truy cập một đối tượng domain. Spring Data Commons cung cấp `PersistentEntity` để biểu diễn metadata của một kiểu miền trong hệ thống ánh xạ.
+A data access framework needs to know more than just the Java class name: which properties are persisted, which property is the identifier, which property holds the version, and how to create or access a domain object. Spring Data Commons provides `PersistentEntity` to represent the metadata of a domain type in the mapping system.
 
-`PersistentEntity` mô tả **kiểu dữ liệu**, không phải một bản ghi cụ thể. Hai đối tượng Customer khác ID có thể được xử lý bằng cùng metadata Customer trong một mapping context. Cách tên thuộc tính được chuyển thành tên field, collection hoặc cấu trúc lưu trữ vẫn thuộc module cụ thể.
+`PersistentEntity` describes a **data type**, not a specific record. Two Customer objects with different IDs can be handled using the same Customer metadata within a mapping context. How property names are translated into field, collection, or storage structure names remains specific to each module.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt domain object, kiểu domain và metadata PersistentEntity.
-- Lấy metadata từ MappingContext phù hợp.
-- Tra cứu thuộc tính persistent, ID và version.
-- Hiểu vai trò của metadata tạo instance, identifier accessor và property accessor.
-- Giải thích vì sao metadata Commons không thay thế toàn bộ mô hình ánh xạ của mọi kho.
-- Tránh đồng nhất metadata trong bộ nhớ với schema hoặc trạng thái tồn tại trong cơ sở dữ liệu.
+- Distinguish between a domain object, a domain type, and PersistentEntity metadata.
+- Retrieve metadata from the appropriate MappingContext.
+- Look up persistent properties, ID, and version.
+- Understand the roles of instance creator metadata, identifier accessor, and property accessor.
+- Explain why Commons metadata does not replace the entire mapping model of every store.
+- Avoid equating in-memory metadata with database schemas or existence state.
 
-Các ví dụ đầu dùng abstraction Commons. Một phần minh họa MongoDB được tách riêng để cho thấy module có thể bổ sung metadata về tên lưu trữ.
+The initial examples use Commons abstractions. A dedicated MongoDB illustration section shows how a module can add storage-name metadata.
 
-Bài không giả định mọi ứng dụng Spring Data đều công bố cùng một bean MappingContext hoặc dùng chung một implementation PersistentEntity. Đặc biệt, không đồng nhất mô hình này với metamodel riêng của một provider JPA.
+This lesson does not assume every Spring Data application exposes the same MappingContext bean or shares one PersistentEntity implementation. In particular, do not equate this model with a JPA provider's own metamodel.
 
-## 2. Ba đối tượng dễ bị nhầm
+## 2. Three Commonly Confused Things
 
-| Thành phần | Ví dụ | Mô tả điều gì? |
+| Component | Example | What Does It Describe? |
 | --- | --- | --- |
-| Kiểu Java | Customer.class | Lớp domain |
-| Instance domain | Một Customer có ID C101 | Giá trị của một đối tượng cụ thể |
-| Metadata persistent | PersistentEntity của Customer | Quy tắc và cấu trúc ánh xạ cho kiểu đó |
+| Java type | Customer.class | Domain class |
+| Domain instance | A Customer with ID C101 | Values of a specific object |
+| Persistent metadata | Customer's PersistentEntity | Mapping rules and structure for that type |
 
-Từ metadata ID, framework biết thuộc tính nào là định danh. Muốn biết giá trị ID của một Customer cụ thể, framework vẫn phải đọc instance đó.
+From the ID metadata, the framework knows which property is the identifier. To know the ID value of a specific Customer, the framework still has to read that instance.
 
-Tương tự:
+Similarly:
 
-- Metadata version xác định thuộc tính version.
-- Giá trị version nằm trên từng instance.
-- Metadata constructor hoặc factory mô tả cách tạo instance.
-- Việc tạo một instance còn cần dữ liệu đầu vào và cơ chế instantiation phù hợp.
+- Version metadata identifies the version property.
+- The version value lives on each instance.
+- Constructor or factory metadata describes how to create an instance.
+- Creating an instance also requires input data and the appropriate instantiation mechanism.
 
-Tên PersistentEntity không có nghĩa mỗi bản ghi trong kho có một đối tượng metadata riêng.
+The name PersistentEntity does not mean each record in the store has a separate metadata object.
 
-## 3. MappingContext, PersistentEntity và PersistentProperty
+## 3. MappingContext, PersistentEntity, and PersistentProperty
 
-Quan hệ khái niệm:
+Conceptual relationship:
 
 ```text
-MappingContext của module
+Module's MappingContext
         |
         +--> PersistentEntity<Customer, ...>
                    |
-                   +--> metadata thuộc tính id
-                   +--> metadata thuộc tính displayName
-                   +--> metadata thuộc tính version
-                   +--> thông tin tạo và truy cập instance
+                   +--> id property metadata
+                   +--> displayName property metadata
+                   +--> version property metadata
+                   +--> instance creation and access information
 ```
 
-Ba vai trò chính:
+Three main roles:
 
-| Abstraction | Trách nhiệm |
+| Abstraction | Responsibility |
 | --- | --- |
-| MappingContext | Quản lý và cung cấp metadata của các kiểu trong một hệ ánh xạ |
-| PersistentEntity | Metadata ở cấp kiểu domain |
-| PersistentProperty | Metadata ở cấp thuộc tính |
+| MappingContext | Manages and provides metadata for types in a mapping system |
+| PersistentEntity | Domain-type-level metadata |
+| PersistentProperty | Property-level metadata |
 
-PersistentEntity có dạng generic:
+PersistentEntity has a generic signature:
 
 ```java
 public interface PersistentEntity<
         T,
         P extends PersistentProperty<P>
 > extends Iterable<P> {
-    // Các phương thức metadata.
+    // Metadata methods.
 }
 ```
 
-T là kiểu domain. P là loại metadata thuộc tính mà implementation đó sử dụng.
+T is the domain type. P is the property metadata type used by that implementation.
 
-Tham số P cho phép một module bổ sung thông tin riêng. Ví dụ, thuộc tính của kho tài liệu có thể cung cấp tên field được lưu; một module khác có mô hình tên cột hoặc quan hệ riêng.
+The P parameter allows a module to add its own information. For example, a document store's property can provide the stored field name; another module has its own column-name or relationship model.
 
-Đây là dạng khai báo rút gọn để minh họa ràng buộc kiểu; interface thực tế còn cung cấp các phương thức metadata.
+This is a simplified declaration to illustrate type constraints; the actual interface also provides metadata methods.
 
-## 4. Domain minh họa bằng annotation Commons
+## 4. Domain Illustration Using Commons Annotations
 
-Giả sử module đang dùng nhận diện các annotation ID, version và transient của Commons theo cấu hình tương ứng:
+Suppose the module being used recognizes Commons ID, version, and transient annotations according to its configuration:
 
 ```java
 package com.example.customer;
@@ -148,19 +148,19 @@ public class Customer {
 }
 ```
 
-Với quy tắc ánh xạ đã nêu, metadata mong đợi có:
+With the stated mapping rules, the expected metadata includes:
 
-- Kiểu domain là Customer.
-- Thuộc tính ID là id.
-- Thuộc tính version là version.
-- displayName là thuộc tính persistent thông thường.
-- displayLabel không thuộc tập thuộc tính được lưu vì được đánh dấu transient.
+- The domain type is Customer.
+- The ID property is id.
+- The version property is version.
+- displayName is a regular persistent property.
+- displayLabel is not part of the persisted property set because it is marked transient.
 
-Đây là cách diễn giải của hệ ánh xạ đang xét. Không thay annotation ID của JPA bằng annotation Commons một cách máy móc: module và provider có quy tắc nhận diện riêng.
+This is the interpretation of the mapping system under discussion. Do not mechanically replace JPA's ID annotation with the Commons annotation: modules and providers have their own recognition rules.
 
-## 5. Lấy metadata từ đúng MappingContext
+## 5. Obtaining Metadata from the Right MappingContext
 
-Một thành phần hạ tầng có thể nhận MappingContext từ cấu hình của module:
+An infrastructure component can receive MappingContext from the module's configuration:
 
 ```java
 import org.springframework.data.mapping.PersistentEntity;
@@ -184,58 +184,58 @@ public final class EntityMetadataLookup {
 }
 ```
 
-MappingContext<?, ?> phù hợp khi chỉ cần các khả năng chung và chưa cần API riêng của metadata thuộc tính.
+MappingContext<?, ?> is suitable when you only need general capabilities and do not yet need property-metadata-specific APIs.
 
-Lời gọi:
+Invocation:
 
 ```java
 PersistentEntity<?, ?> entity =
     metadataLookup.requiredEntity(Customer.class);
 ```
 
-Giả định metadataLookup đã được tạo với mapping context đúng. Một ứng dụng có nhiều module hoặc nhiều context cần lựa chọn dependency tường minh; chỉ autowire theo một kiểu chung chưa chắc xác định được context mong muốn.
+This assumes metadataLookup was constructed with the right mapping context. An application with multiple modules or multiple contexts needs explicit dependency selection; merely autowiring by a generic type may not pinpoint the desired context.
 
-### 5.1. Biến thể thường và biến thể required
+### 5.1. Regular Variant vs. Required Variant
 
-Hai nhóm API có hợp đồng khác nhau:
+The two API groups have different contracts:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| getPersistentEntity(...) | Tra cứu metadata, có thể không nhận được entity phù hợp |
-| getRequiredPersistentEntity(...) | Yêu cầu phải có metadata; báo lỗi khi không cung cấp được |
+| getPersistentEntity(...) | Looks up metadata; may not yield a matching entity |
+| getRequiredPersistentEntity(...) | Requires metadata to exist; fails when it cannot be provided |
 
-Một số context có thể tạo hoặc đăng ký metadata khi tra cứu. Không suy từ việc kiểu chưa xuất hiện trong tập metadata đã biết rằng nó chắc chắn không thể được ánh xạ.
+Some contexts can create or register metadata upon lookup. Do not conclude from a type not yet appearing in the known metadata set that it definitely cannot be mapped.
 
-Nếu thiếu metadata là tình huống hợp lệ, xử lý kết quả tra cứu thường theo hợp đồng của API. Nếu thành phần chỉ hoạt động với domain đã ánh xạ, biến thể required giúp thể hiện tiền điều kiện đó.
+If missing metadata is a valid situation, handle the regular lookup result according to the API contract. If the component only operates on mapped domains, the required variant helps express that precondition.
 
-### 5.2. Không tự dựng metadata rời để thay thế cấu hình thật
+### 5.2. Do Not Build Standalone Metadata to Replace Real Configuration
 
-Tự tạo một đối tượng metadata cơ sở từ Class chưa bảo đảm đã áp dụng naming strategy, converter, cấu hình loại đơn giản hay quy tắc annotation của module.
+Creating a basic metadata object directly from a Class does not guarantee that the module's naming strategy, converters, simple-type configuration, or annotation rules have been applied.
 
-Khi phân tích cách ứng dụng thực sự ánh xạ domain, hãy dùng mapping context gắn với hệ ánh xạ đang hoạt động. Metadata thuộc một context khác có thể mô tả cùng lớp Java theo quy tắc khác.
+When analyzing how the application actually maps a domain, use the mapping context tied to the active mapping system. Metadata from another context may describe the same Java class under different rules.
 
-## 6. Đọc thông tin ở cấp entity
+## 6. Reading Entity-Level Information
 
-Một số API thường dùng:
+Commonly used APIs:
 
-| API | Thông tin cung cấp |
+| API | Information Provided |
 | --- | --- |
-| getType() | Class của domain |
-| getName() | Tên entity theo metadata |
-| getTypeInformation() | Thông tin kiểu dùng trong hệ thống ánh xạ |
-| hasIdProperty() | Có thuộc tính được nhận diện là ID hay không |
-| getIdProperty() | Metadata ID hoặc null nếu không có |
-| getRequiredIdProperty() | Metadata ID, báo lỗi nếu không có |
-| hasVersionProperty() | Có thuộc tính version hay không |
-| getVersionProperty() | Metadata version hoặc null nếu không có |
-| getPersistentProperty(name) | Metadata một thuộc tính persistent theo tên domain |
-| getRequiredPersistentProperty(name) | Yêu cầu thuộc tính đó phải tồn tại |
+| getType() | The domain Class |
+| getName() | Entity name according to metadata |
+| getTypeInformation() | Type information used in the mapping system |
+| hasIdProperty() | Whether an ID-recognized property exists |
+| getIdProperty() | ID metadata, or null if absent |
+| getRequiredIdProperty() | ID metadata; fails if absent |
+| hasVersionProperty() | Whether a version property exists |
+| getVersionProperty() | Version metadata, or null if absent |
+| getPersistentProperty(name) | Metadata of a persistent property by domain name |
+| getRequiredPersistentProperty(name) | Requires that property to exist |
 
-getName không phải một hợp đồng chung trả về tên bảng hay collection. Tên lưu trữ thường được cung cấp bởi metadata chuyên biệt của module.
+getName is not a universal contract returning a table or collection name. Storage names are typically provided by module-specific metadata.
 
-### 6.1. Duyệt thuộc tính
+### 6.1. Iterating Over Properties
 
-PersistentEntity có thể được duyệt như tập metadata thuộc tính:
+PersistentEntity can be iterated as a collection of property metadata:
 
 ```java
 import org.springframework.data.mapping.PersistentEntity;
@@ -259,13 +259,13 @@ public final class EntityMetadataPrinter {
 
         System.out.println(
             "ID property: "
-                + (id == null ? "(không có)" : id.getName())
+                + (id == null ? "(none)" : id.getName())
         );
 
         System.out.println(
             "Version property: "
                 + (version == null
-                    ? "(không có)"
+                    ? "(none)"
                     : version.getName())
         );
 
@@ -280,11 +280,11 @@ public final class EntityMetadataPrinter {
 }
 ```
 
-Với domain minh họa và quy tắc ánh xạ đã nêu, có thể quan sát metadata id, displayName và version. Không dựa vào thứ tự vòng lặp để suy ra thứ tự cột, thứ tự constructor hoặc thứ tự thuộc tính trong JSON.
+With the illustrative domain and stated mapping rules, you can observe metadata for id, displayName, and version. Do not rely on iteration order to infer column order, constructor order, or JSON property order.
 
-Thuộc tính transient không thuộc tập thuộc tính persistent trong ví dụ. Những loại đặc biệt như association còn có API metadata riêng; không coi một vòng lặp đơn giản là toàn bộ mô hình quan hệ của mọi module.
+Transient properties do not belong to the persistent property set in the example. Special kinds such as associations also have their own metadata APIs; do not treat a simple loop as the complete relationship model of every module.
 
-### 6.2. Tra cứu theo tên thuộc tính domain
+### 6.2. Lookup by Domain Property Name
 
 ```java
 PersistentProperty<?> nameProperty =
@@ -293,15 +293,15 @@ PersistentProperty<?> nameProperty =
 System.out.println(nameProperty.getType());
 ```
 
-Chuỗi displayName là tên thuộc tính Java trong hệ ánh xạ. Nó không tự đổi thành display_name chỉ vì kho sử dụng naming strategy như vậy.
+The string displayName is the Java property name in the mapping system. It does not automatically change to display_name just because the store uses such a naming strategy.
 
-Tương tự, tên ID không bắt buộc là id. Nếu một thuộc tính khác được module nhận diện là định danh, getIdProperty trả metadata thuộc tính đó.
+Similarly, the ID's name does not have to be id. If another property is recognized by the module as the identifier, getIdProperty returns metadata for that property.
 
-Không tìm ID bằng cách quét cứng một field có tên id nếu mục tiêu là tuân theo mapping của ứng dụng.
+Do not search for an ID by hardcoding a scan for a field named id if the goal is to follow the application's mapping.
 
-## 7. Từ metadata ID đến giá trị ID của instance
+## 7. From ID Metadata to Instance ID Value
 
-Giả sử đã lấy metadata của Customer:
+Suppose you have already retrieved Customer's metadata:
 
 ```java
 Customer customer = new Customer(
@@ -317,7 +317,7 @@ PersistentEntity<?, ?> entity =
 
 if (!entity.hasIdProperty()) {
     throw new IllegalStateException(
-        "Kiểu domain chưa có metadata ID"
+        "Domain type does not have ID metadata"
     );
 }
 
@@ -329,86 +329,86 @@ Object idValue = entity
     .getIdentifier();
 ```
 
-Trong ví dụ:
+In the example:
 
 ```text
 idPropertyName = "id"
 idValue        = "C101"
 ```
 
-Hai giá trị có vai trò khác nhau:
+The two values have different roles:
 
-- idPropertyName mô tả thuộc tính.
-- idValue là giá trị trên đối tượng customer.
+- idPropertyName describes the property.
+- idValue is the value on the customer object.
 
-Nếu metadata có ID nhưng instance chưa được gán ID, identifier accessor có thể trả null. Có metadata định danh không bảo đảm mọi instance đều đã mang giá trị định danh.
+If the metadata has an ID but the instance has not been assigned an ID yet, the identifier accessor can return null. Having identifier metadata does not guarantee every instance already carries an identifier value.
 
-Đối tượng truyền cho accessor phải phù hợp với kiểu metadata. Không lấy metadata của một domain rồi dùng để đọc một DTO hoặc một domain khác chỉ vì chúng cùng có field tên id.
+The object passed to the accessor must match the metadata type. Do not take metadata of one domain and use it to read a DTO or a different domain just because both have a field named id.
 
-## 8. Metadata version và nhận diện trạng thái mới
+## 8. Version Metadata and New-State Detection
 
-### 8.1. Version là thông tin để hạ tầng diễn giải
+### 8.1. Version Is Information for Infrastructure Interpretation
 
-getVersionProperty cho biết thuộc tính nào được nhận diện là version. Nó không tự thực hiện:
+getVersionProperty indicates which property is recognized as the version. It does not by itself perform:
 
-- Đọc version từ kho.
-- So sánh version khi cập nhật.
-- Tăng version.
-- Khóa bản ghi.
+- Reading the version from the store.
+- Comparing versions during updates.
+- Incrementing the version.
+- Locking the record.
 
-Những hành vi này thuộc implementation của module và đường thao tác lưu tương ứng. Đánh dấu một field bằng annotation version không đủ để kết luận mọi loại kho đều có cùng cơ chế optimistic locking.
+Those behaviors belong to the module's implementation and the corresponding save execution path. Annotating a field with a version annotation is not enough to conclude every store type shares the same optimistic locking mechanism.
 
-### 8.2. isNew không phải truy vấn tồn tại
+### 8.2. isNew Is Not an Existence Query
 
-PersistentEntity có thể đánh giá trạng thái mới của một instance:
+PersistentEntity can evaluate the new state of an instance:
 
 ```java
 boolean newState = entity.isNew(customer);
 ```
 
-Đây là đánh giá theo chiến lược trạng thái của metadata, không phải lệnh kiểm tra có bản ghi tương ứng trong cơ sở dữ liệu hay chưa.
+This is an evaluation according to the metadata's state strategy, not a command checking whether a corresponding record exists in the database.
 
-Một chiến lược có thể dựa vào ID, version hoặc hợp đồng trạng thái do domain cung cấp. Trong những implementation sử dụng chiến lược Commons ưu tiên version, một version nullable chưa có giá trị có thể biểu thị đối tượng mới ngay cả khi ID đã được gán.
+A strategy can rely on ID, version, or a state contract provided by the domain. In implementations using Commons' version-preferring strategy, a nullable version that has no value yet can indicate a new object even when the ID has already been assigned.
 
-Vì thế:
+Therefore:
 
 ```text
-ID khác null
-    không tự chứng minh bản ghi tồn tại.
+Non-null ID
+    does not by itself prove the record exists.
 
-isNew trả false
-    không tự chứng minh kho đang có bản ghi.
+isNew returning false
+    does not by itself prove the store currently has the record.
 
-Có metadata version
-    không tự chứng minh instance đã được lưu.
+Having version metadata
+    does not by itself prove the instance has been saved.
 ```
 
-Repository hoặc module cũng có thể sử dụng abstraction entity information và chiến lược riêng cho quyết định lưu. Cần đối chiếu đường thực thi thực tế thay vì coi một quy tắc ID là hợp đồng chung của mọi repository.
+A repository or module may also use the entity information abstraction and its own strategy for save decisions. Cross-check the actual execution path rather than treating one ID rule as a universal contract across all repositories.
 
-## 9. Metadata tạo instance
+## 9. Instance Creation Metadata
 
-Hệ ánh xạ cần biết constructor hoặc factory nào có thể tạo domain object. Các phiên bản API cung cấp metadata creator, chẳng hạn qua getInstanceCreatorMetadata, để mô tả vai trò này.
+The mapping system needs to know which constructor or factory can create the domain object. API versions provide creator metadata, such as via getInstanceCreatorMetadata, to describe this role.
 
-Cần phân biệt:
+Distinguish between:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Metadata creator | Mô tả cách tạo và các tham số liên quan |
-| Giá trị đọc từ kho | Cung cấp dữ liệu để điền tham số |
-| Cơ chế instantiation | Thực hiện việc gọi constructor hoặc factory |
-| Property population | Điền các thuộc tính còn lại nếu mô hình yêu cầu |
+| Creator metadata | Describes how to create and the associated parameters |
+| Values read from store | Provide data to populate parameters |
+| Instantiation mechanism | Performs the constructor or factory call |
+| Property population | Populates remaining properties if required by the model |
 
-Metadata creator không phải một Customer đã được tạo sẵn và không chứa dữ liệu của một bản ghi bất kỳ.
+Creator metadata is not a pre-created Customer and contains no data from any record.
 
-Khi domain có nhiều constructor hoặc dùng factory, cần theo quy tắc của module và phiên bản. Annotation như PersistenceCreator có thể tham gia lựa chọn trong các hệ ánh xạ hỗ trợ nó.
+When a domain has multiple constructors or uses a factory, follow the rules of the module and version. Annotations like PersistenceCreator may participate in selection in mapping systems that support them.
 
-Không áp dụng máy móc quy tắc tạo instance của một module tài liệu cho entity do provider JPA quản lý. Đây là những cơ chế cần được phân biệt dù cùng nằm trong ứng dụng Spring.
+Do not mechanically apply a document module's instance creation rules to entities managed by a JPA provider. These mechanisms must be kept distinct even when they coexist in the same Spring application.
 
-## 10. Property accessor: dùng metadata để đọc hoặc ghi thuộc tính
+## 10. Property Accessor: Using Metadata to Read or Write Properties
 
-Ngoài việc mô tả thuộc tính, PersistentEntity có thể cung cấp PersistentPropertyAccessor cho một instance.
+In addition to describing properties, PersistentEntity can provide a PersistentPropertyAccessor for an instance.
 
-Ví dụ tiện ích generic:
+Generic utility example:
 
 ```java
 import org.springframework.data.mapping.PersistentEntity;
@@ -442,21 +442,21 @@ public final class MetadataPropertyAccess {
 }
 ```
 
-Ví dụ chỉ phù hợp với domain có thuộc tính displayName ghi được theo cơ chế accessor của implementation.
+The example is suitable only for a domain with a displayName property writable via the implementation's accessor mechanism.
 
-Có ba điểm quan trọng:
+There are three important points:
 
-1. Metadata thuộc tính phải thuộc cùng entity với accessor.
-2. Giá trị mới phải phù hợp với kiểu và cách ghi thuộc tính.
-3. Ghi qua accessor không đồng nghĩa đã gọi repository.save hoặc cập nhật kho dữ liệu.
+1. The property metadata must belong to the same entity as the accessor.
+2. The new value must match the property's type and write mechanism.
+3. Writing through an accessor does not mean repository.save has been called or the data store has been updated.
 
-Trả về accessor.getBean giúp thành phần gọi nhận instance hiện tại mà accessor quản lý. Với một số mô hình bất biến và cơ chế copy/with hỗ trợ, việc cập nhật có thể tạo một instance thay thế; không nên luôn giả định bean ban đầu bị sửa tại chỗ.
+Returning accessor.getBean helps the caller obtain the current instance managed by the accessor. With some immutable models and supporting copy/with mechanisms, updating may return a replacement instance; you should not always assume the original bean is mutated in place.
 
-Nếu một domain bất biến không có cơ chế ghi hoặc tái tạo phù hợp, không thể suy từ việc có metadata rằng mọi field đều sửa được. Accessor cũng không phải một đối tượng dùng chung để giữ trạng thái của nhiều instance qua nhiều request.
+If an immutable domain lacks a suitable write or reconstruction mechanism, you cannot infer from having metadata that every field is editable. An accessor is also not a shared object for holding the state of multiple instances across requests.
 
-## 11. Ví dụ metadata chuyên biệt của MongoDB
+## 11. MongoDB-Specific Metadata Example
 
-Phần này chỉ minh họa module MongoDB, không phải API bắt buộc của Commons.
+This section illustrates the MongoDB module only, not a mandatory Commons API.
 
 Domain:
 
@@ -478,9 +478,9 @@ public class CustomerDocument {
 }
 ```
 
-Trong ví dụ metadata này, các field được hệ ánh xạ MongoDB nhận diện; không cần thêm getter chỉ để đọc metadata của chúng.
+In this metadata example, the fields are recognized by MongoDB's mapping system; you do not need to add getters just to read their metadata.
 
-Đọc metadata từ MongoMappingContext mà ứng dụng đang sử dụng:
+Reading metadata from the MongoMappingContext the application is using:
 
 ```java
 import org.springframework.data.mongodb.core.mapping.MongoMappingContext;
@@ -517,7 +517,7 @@ public final class MongoMetadataPrinter {
 }
 ```
 
-Với cấu hình minh họa, các giá trị tương ứng là:
+With the illustrative configuration, the corresponding values are:
 
 ```text
 customer_profiles
@@ -527,126 +527,126 @@ customerCode
 _id
 ```
 
-Điều cần rút ra:
+Key takeaways:
 
-| Khái niệm | Giá trị trong ví dụ |
+| Concept | Value in Example |
 | --- | --- |
-| Tên collection | customer_profiles |
-| Tên thuộc tính Java | displayName |
-| Tên field lưu trữ của thuộc tính đó | display_name |
-| Tên thuộc tính ID trong Java | customerCode |
-| Tên field ID trong MongoDB | _id |
+| Collection name | customer_profiles |
+| Java property name | displayName |
+| Stored field name of that property | display_name |
+| ID property name in Java | customerCode |
+| ID field name in MongoDB | _id |
 
-Commons giúp tra cứu thuộc tính và vai trò ID. Metadata MongoDB bổ sung cách tên đó được biểu diễn trong kho.
+Commons helps look up properties and the ID role. MongoDB metadata adds how those names are represented in the store.
 
-Không ép kiểu metadata của module khác thành MongoPersistentEntity chỉ vì cùng mô tả một lớp Java. Muốn dùng API chuyên biệt, thành phần gọi phải biết mình đang làm việc với context và implementation phù hợp.
+Do not cast metadata from another module to MongoPersistentEntity just because both describe a Java class. To use specialized APIs, the caller must know it is working with the appropriate context and implementation.
 
-## 12. Metadata ánh xạ khác reflection thuần như thế nào?
+## 12. How Does Mapping Metadata Differ from Pure Reflection?
 
-Reflection trả lời các câu hỏi về cấu trúc Java. Metadata ánh xạ bổ sung cách hệ persistence diễn giải cấu trúc đó.
+Reflection answers questions about Java structure. Mapping metadata adds how the persistence system interprets that structure.
 
-| Câu hỏi | Reflection thuần | Metadata ánh xạ |
+| Question | Pure Reflection | Mapping Metadata |
 | --- | --- | --- |
-| Lớp có field nào? | Có thể liệt kê field theo API reflection | Liệt kê các thuộc tính được mapping nhận diện |
-| Thuộc tính nào là ID? | Cần tự viết quy tắc đọc annotation/convention | Dùng metadata ID đã được hệ ánh xạ xác định |
-| Field nào không được lưu? | Phải tự áp dụng quy tắc | Theo quyết định transient và quy tắc của module |
-| Tên field trong kho là gì? | Không tự biết naming strategy | Có thể lấy qua metadata chuyên biệt của module |
-| Tạo và điền instance thế nào? | Cần tự xử lý constructor, field và method | Có mô hình creator và accessor phục vụ hạ tầng |
+| Which fields does the class have? | Can list fields via reflection API | Lists properties recognized by mapping |
+| Which property is the ID? | Must write custom rules to read annotations/conventions | Uses ID metadata determined by the mapping system |
+| Which fields are not persisted? | Must apply rules manually | Follows transient decisions and module rules |
+| What is the field name in the store? | Does not inherently know naming strategy | Can be retrieved via module-specific metadata |
+| How to create and populate an instance? | Must handle constructors, fields, and methods manually | Has creator and accessor models serving the infrastructure |
 
-Không đồng nhất một persistent property với một field được lấy bằng getDeclaredFields. Hệ ánh xạ có thể xét accessor, kế thừa, annotation và các quy tắc khác.
+Do not equate a persistent property with a field retrieved via getDeclaredFields. The mapping system may consider accessors, inheritance, annotations, and other rules.
 
-Reflection vẫn là một công cụ mà implementation có thể sử dụng bên trong. Giá trị của metadata là tập trung hóa quyết định mapping thay vì để mỗi thành phần tự suy luận lại.
+Reflection remains a tool that implementations may use internally. The value of metadata lies in centralizing mapping decisions instead of letting each component re-infer them on its own.
 
-## 13. Metadata không phải schema và không phải dữ liệu trong kho
+## 13. Metadata Is Neither Schema Nor Data in the Store
 
-Có thể tạo hoặc tra cứu metadata của một domain trước khi có bất kỳ bản ghi nào.
+Metadata for a domain can be created or looked up before any records exist.
 
-Từ metadata, không thể tự kết luận:
+From metadata alone, you cannot conclude:
 
-- Bảng hoặc collection đã tồn tại.
-- Schema thực tế đã khớp với cấu hình.
-- Index đã được tạo.
-- Một ID cụ thể đã tồn tại.
-- Domain đang có bao nhiêu bản ghi.
-- Một thay đổi đối tượng đã được lưu thành công.
+- That the table or collection already exists.
+- That the actual schema matches the configuration.
+- That indexes have been created.
+- That a specific ID exists.
+- How many records the domain currently has.
+- That an object change has been saved successfully.
 
-Các thông tin đó cần cơ chế của kho, migration, quản lý schema hoặc truy vấn thực tế phù hợp.
+That information requires store mechanisms, migrations, schema management, or actual queries.
 
-Tương tự, thuộc tính được nhận diện là persistent không đồng nghĩa nó được phép hiển thị hay sửa qua mọi API. Nếu dùng metadata để xây form, bộ lọc hoặc công cụ quản trị, cần áp dụng hợp đồng thuộc tính mà ứng dụng chủ động công khai.
+Similarly, a property being recognized as persistent does not mean it is allowed to be displayed or modified via every API. If using metadata to build forms, filters, or admin tools, apply the property contract that the application intentionally exposes.
 
-## 14. Chọn đúng context và quản lý metadata
+## 14. Choosing the Right Context and Managing Metadata
 
-### 14.1. Cùng kiểu Java, khác hệ ánh xạ
+### 14.1. Same Java Type, Different Mapping Systems
 
-Một kiểu Java có thể được quan sát trong các context khác nhau. Naming strategy, quy tắc loại đơn giản, converter và annotation của module có thể làm metadata khác nhau.
+A Java type can be observed in different contexts. Naming strategies, simple-type rules, converters, and module annotations can make the metadata differ.
 
-Vì vậy, cache metadata chỉ theo Class ở một thành phần toàn cục có thể không đủ nếu ứng dụng dùng nhiều context. Nguồn context và cấu hình ánh xạ cũng là một phần ý nghĩa của metadata.
+Therefore, caching metadata solely by Class in a global component may be insufficient if the application uses multiple contexts. The context source and mapping configuration are also part of the metadata's meaning.
 
-Dùng metadata từ đúng context còn quan trọng hơn việc có một đối tượng PersistentEntity không null.
+Using metadata from the right context matters more than simply having a non-null PersistentEntity object.
 
-### 14.2. Tái sử dụng context thay vì dựng lại cho từng request
+### 14.2. Reuse Context Instead of Rebuilding per Request
 
-Mapping context thường quản lý và tái sử dụng metadata. Không cần tạo một hệ ánh xạ mới cho mỗi thao tác đọc tên ID.
+A mapping context typically manages and reuses metadata. There is no need to create a new mapping system for each ID-name lookup.
 
-Tuy nhiên, metadata dùng chung không phải nơi giữ bean domain hiện tại, kết quả truy vấn hoặc tham số request. Accessor gắn với một instance cũng cần vòng đời phù hợp với thao tác đang thực hiện.
+However, shared metadata is not a place to hold the current domain bean, query results, or request parameters. An accessor bound to an instance also needs a lifecycle suited to the operation being performed.
 
-Không ép kiểu sang implementation nội bộ rồi sửa cấu trúc metadata đã được khởi tạo chỉ để phục vụ một request. Quy tắc mapping nên được cấu hình theo vòng đời của hạ tầng.
+Do not cast to internal implementations and modify already-initialized metadata structures just to serve a single request. Mapping rules should be configured according to the infrastructure's lifecycle.
 
-### 14.3. Dùng domain type thực tế của repository
+### 14.3. Use the Repository's Actual Domain Type
 
-Kiểu runtime của một đối tượng có thể là proxy hoặc lớp phát sinh. Khi đã biết domain type từ repository hay cấu hình, ưu tiên dùng thông tin đó để lấy metadata phù hợp.
+The runtime type of an object may be a proxy or generated class. When the domain type is already known from the repository or configuration, prefer using that information to obtain the appropriate metadata.
 
-Không mặc định bean.getClass luôn là kiểu domain mà mapping context cần. Việc nhận diện user class hoặc xử lý proxy phải theo khả năng của hạ tầng đang dùng.
+Do not assume bean.getClass is always the domain type the mapping context needs. Identifying the user class or handling proxies must follow the capabilities of the infrastructure in use.
 
-### 14.4. Phân biệt thuộc tính trực tiếp và property path
+### 14.4. Distinguish Direct Properties from Property Paths
 
-getPersistentProperty với một tên thuộc tính trực tiếp không phải bộ phân giải mọi chuỗi đường dẫn lồng nhau.
+getPersistentProperty with a direct property name is not a resolver for every nested path string.
 
-Nếu cần xử lý một đường dẫn như address.city, hãy dùng API property path phù hợp của hệ ánh xạ. Không suy rằng thêm dấu chấm vào tên luôn được tra cứu như một thuộc tính trực tiếp.
+If you need to handle a path like address.city, use the mapping system's appropriate property path API. Do not assume that adding a dot to a name always looks up like a direct property.
 
-## 15. Chẩn đoán những nhầm lẫn thường gặp
+## 15. Diagnosing Common Confusions
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Không lấy được metadata domain | Đúng context chưa, kiểu có được context hỗ trợ không |
-| Không có ID metadata dù Java có field id | Quy tắc nhận diện ID và annotation của module |
-| Metadata có ID nhưng đọc giá trị nhận null | Giá trị ID trên instance đã được gán chưa |
-| Tra cứu display_name không thấy thuộc tính | Đang dùng tên lưu trữ thay vì tên domain hay không |
-| Một field không xuất hiện trong tập persistent properties | Transient, loại thuộc tính và quy tắc mapping |
-| isNew không khớp suy luận chỉ dựa trên ID | Chiến lược version, ID hoặc trạng thái domain |
-| Ép kiểu metadata thất bại | Có đang dùng implementation của một module khác không |
-| Sửa qua accessor nhưng kho không đổi | Accessor không phải thao tác save |
-| Đối tượng ban đầu không đổi sau cập nhật accessor | Cơ chế bất biến có thể trả instance thay thế; đọc getBean |
-| Lỗi khi dùng metadata với một bean | Kiểu bean có phù hợp domain metadata và proxy không |
+| Unable to obtain domain metadata | Is it the right context; is the type supported by the context |
+| No ID metadata despite Java having an id field | The module's ID recognition rules and annotations |
+| Metadata has ID but reading value returns null | Whether the ID value on the instance has been assigned |
+| Looking up display_name finds no property | Whether storage name is being used instead of domain name |
+| A field does not appear in persistent properties | Transient status, property type, and mapping rules |
+| isNew does not match inference based solely on ID | Version, ID, or domain state strategy |
+| Casting metadata fails | Whether an implementation from another module is being used |
+| Modifying via accessor leaves store unchanged | Accessor is not a save operation |
+| Original object unchanged after accessor update | Immutability mechanism may return a replacement instance; read getBean |
+| Error when using metadata with a bean | Whether the bean type matches domain metadata and proxies |
 
-Với mỗi tình huống, tách ba câu hỏi:
+For each situation, separate three questions:
 
-1. Đang dùng metadata của kiểu nào và context nào?
-2. Metadata đó nhận diện thuộc tính ra sao?
-3. Instance hiện tại chứa giá trị gì và có thao tác lưu nào thực sự được thực hiện?
+1. Which type's and which context's metadata is being used?
+2. How does that metadata recognize properties?
+3. What values does the current instance hold, and was any save operation actually executed?
 
-Ba câu hỏi này giúp tránh sửa sai tầng, chẳng hạn thay annotation khi thực tế chỉ chưa gán ID, hoặc gọi reflection thủ công khi vấn đề là chọn nhầm mapping context.
+These three questions help avoid fixing the wrong layer, such as changing annotations when the ID simply hasn't been assigned yet, or calling manual reflection when the issue is choosing the wrong mapping context.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-1. Một nghìn Customer có cần một nghìn PersistentEntity riêng trong cùng context không?
-2. getIdProperty trả giá trị C101 hay metadata của thuộc tính ID?
-3. Vì sao getName của PersistentEntity không nên được dùng như tên bảng một cách tổng quát?
-4. Có metadata version có nghĩa version đã được đọc từ cơ sở dữ liệu chưa?
-5. isNew trả false có chứng minh bản ghi đang tồn tại không?
-6. Trong ví dụ MongoDB, vì sao tra cứu thuộc tính bằng displayName nhưng tên lưu trữ là display_name?
-7. Sau khi gọi accessor.setProperty, có thể kết luận kho đã được cập nhật không?
-8. Vì sao cùng Class nhưng khác MappingContext có thể không dùng chung metadata một cách tùy ý?
+1. Do one thousand Customers need one thousand separate PersistentEntity instances in the same context?
+2. Does getIdProperty return the value C101 or the metadata of the ID property?
+3. Why shouldn't PersistentEntity's getName be used as a table name in general?
+4. Does having version metadata mean the version has already been read from the database?
+5. Does isNew returning false prove the record exists?
+6. In the MongoDB example, why is the property looked up using displayName while the stored name is display_name?
+7. After calling accessor.setProperty, can you conclude the store has been updated?
+8. Why might the same Class under different MappingContexts not share metadata arbitrarily?
 
-Gợi ý đáp án:
+Suggested answers:
 
-1. Không. Metadata mô tả kiểu, không phải từng bản ghi.
-2. Metadata thuộc tính. Muốn lấy C101 cần đọc instance.
-3. Tên lưu trữ thuộc quy tắc và API chuyên biệt của module.
-4. Không. Metadata và giá trị là hai lớp thông tin khác nhau.
-5. Không. Đó là đánh giá trạng thái theo chiến lược, không phải truy vấn tồn tại.
-6. Một tên là thuộc tính domain, tên còn lại do annotation mapping của module quyết định.
-7. Không. Cần thao tác persistence phù hợp để ghi dữ liệu.
-8. Vì cấu hình naming, converter, quy tắc thuộc tính và module có thể khác nhau.
+1. No. Metadata describes the type, not individual records.
+2. Property metadata. To get C101, you need to read the instance.
+3. Storage names belong to module-specific rules and APIs.
+4. No. Metadata and values are two different layers of information.
+5. No. That is a strategy-based state evaluation, not an existence query.
+6. One name is the domain property, while the other is determined by the module's mapping annotation.
+7. No. An appropriate persistence operation is needed to write data.
+8. Because naming configuration, converters, property rules, and modules can differ.
 
-Nguyên tắc áp dụng là dùng PersistentEntity để hiểu cấu trúc persistent của một domain trong đúng hệ ánh xạ, rồi dùng accessor hoặc cơ chế module để làm việc với instance. Luôn giữ riêng metadata, giá trị đối tượng và trạng thái thực tế của kho dữ liệu.
+The guiding principle is to use PersistentEntity to understand a domain's persistent structure within the right mapping system, and then use accessors or module mechanisms to work with instances. Always keep metadata, object values, and actual data store state separate.

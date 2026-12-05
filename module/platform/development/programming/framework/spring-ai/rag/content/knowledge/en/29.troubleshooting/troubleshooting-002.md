@@ -1,118 +1,118 @@
-# Sai mô hình embedding, số chiều hoặc cấu hình chỉ mục
+# Wrong Embedding Model, Dimension, or Index Configuration
 
-Khi hệ thống RAG bắt đầu trả về kết quả tìm kiếm kém, không có kết quả hoặc lỗi ngay lúc truy vấn, nguyên nhân có thể nằm ở embedding model và vector index. Một lỗi phổ biến là ứng dụng tạo vector truy vấn bằng model hoặc cấu hình khác với vector đã được lưu. Một lỗi khác là số chiều của vector không khớp với schema của vector store. Ngay cả khi số chiều bằng nhau, model, phiên bản, cách tiền xử lý hoặc metric tìm kiếm không tương thích vẫn có thể làm kết quả sai.
+When a RAG system begins returning poor search results, no results, or errors right at query time, the cause may lie in the embedding model and vector index. A common mistake is that the application generates query vectors using a different model or configuration than the stored vectors. Another mistake is that the vector's dimensions do not match the vector store schema. Even when dimensions are equal, an incompatible model, revision, preprocessing method, or search metric can still produce wrong results.
 
-Trong SPRING_AI_RAG, vector không chỉ là một mảng số. Nó được tạo ra theo một hợp đồng gồm model, revision, số chiều, tokenizer, cách chuẩn hóa, cách tạo input và phiên bản chunking. Vector index cũng có hợp đồng riêng: dimensions, distance metric, operator class, index algorithm, metadata schema và filter policy. Hai hợp đồng này phải tương thích trong cả ingestion lẫn retrieval.
+In SPRING_AI_RAG, a vector is not just an array of numbers. It is produced under a contract consisting of the model, revision, dimensions, tokenizer, normalization method, input formatting, and chunking version. The vector index also has its own contract: dimensions, distance metric, operator class, index algorithm, metadata schema, and filter policy. Both contracts must remain compatible across both ingestion and retrieval.
 
-Bài học này giúp nhận diện triệu chứng, thu thập bằng chứng, kiểm tra cấu hình runtime và schema, phân biệt lỗi dimension với lỗi semantic compatibility, sau đó khôi phục bằng cách re-embedding và migration có kiểm soát. Mục tiêu là sửa đúng nguồn sai lệch mà không làm trộn vector không tương thích trong cùng một index.
+This lesson helps identify symptoms, collect evidence, inspect runtime and schema configuration, distinguish dimension errors from semantic compatibility errors, and then recover through controlled re-embedding and migration. The goal is to fix the exact source of drift without mixing incompatible vectors in the same index.
 
-## 1. Nhận diện các nhóm lỗi
+## 1. Identifying the Error Categories
 
-Lỗi embedding/index thường rơi vào bốn nhóm:
+Embedding/index errors typically fall into four categories:
 
-1. **Lỗi số chiều:** vector do model tạo ra có dimensions khác với dimensions của cột hoặc collection.
-2. **Lỗi model/profile:** ingestion và query dùng model, revision, output dimension hoặc preprocessing không tương thích.
-3. **Lỗi metric/index:** distance metric, operator class hoặc index algorithm không khớp với cách truy vấn.
-4. **Lỗi dữ liệu/version:** index chứa vector từ nhiều profile, chunker hoặc nguồn dữ liệu khác nhau mà không được phân biệt.
+1. **Dimension errors:** the vectors produced by the model have dimensions different from those of the column or collection.
+2. **Model/profile errors:** ingestion and query use incompatible models, revisions, output dimensions, or preprocessing.
+3. **Metric/index errors:** the distance metric, operator class, or index algorithm does not match how queries are executed.
+4. **Data/version errors:** the index contains vectors from multiple profiles, chunkers, or data sources without distinguishing them.
 
-Cần xác định nhóm lỗi trước khi thay đổi cấu hình. Nếu dimension mismatch, request có thể thất bại ngay tại provider adapter hoặc database. Nếu dimensions khớp nhưng model không tương thích, request có thể chạy thành công nhưng retrieval quality giảm mà không có exception.
+Identify the category before changing configuration. If there is a dimension mismatch, requests may fail immediately at the provider adapter or database. If dimensions match but the model is incompatible, requests may succeed while retrieval quality degrades without throwing an exception.
 
-| Nhóm | Biểu hiện điển hình | Bằng chứng cần tìm |
+| Category | Typical Symptom | Evidence to Look For |
 |---|---|---|
-| Dimension mismatch | Lỗi insert/query, vector size invalid | Dimension thực tế và dimension schema |
-| Model mismatch | Query chạy nhưng recall giảm mạnh | Model/revision lúc ingest và lúc query |
-| Metric/index mismatch | Ranking bất thường hoặc index không được dùng | Metric, operator class và query plan |
-| Mixed profile | Một số tài liệu tìm được, số khác biến mất | Metadata profile/version theo chunk |
-| Preprocessing mismatch | Query gần nghĩa nhưng không tìm thấy | Prefix, normalization, tokenizer, chunking |
-| Stale configuration | Chỉ một instance lỗi | Effective config và deployment version |
+| Dimension mismatch | Insert/query failure, invalid vector size | Actual dimensions vs. schema dimensions |
+| Model mismatch | Query runs but recall drops sharply | Model/revision during ingestion vs. query |
+| Metric/index mismatch | Abnormal ranking or index is bypassed | Metric, operator class, and query plan |
+| Mixed profile | Some documents are found, others disappear | Profile/version metadata per chunk |
+| Preprocessing mismatch | Semantically close queries miss documents | Prefix, normalization, tokenizer, chunking |
+| Stale configuration | Only one instance fails | Effective config and deployment version |
 
-## 2. Hiểu hợp đồng embedding
+## 2. Understanding the Embedding Contract
 
-Mỗi vector phải được tạo theo một cấu hình có thể nhận diện và tái hiện. Không nên chỉ lưu tên model trong một biến cấu hình rồi cho rằng mọi vector từ model đó đều tương thích.
+Every vector must be generated under an identifiable and reproducible configuration. You should not store only a model name in a configuration variable and assume all vectors from that model are compatible.
 
-Một embedding profile nên mô tả ít nhất:
+An embedding profile should describe at least:
 
-| Thành phần | Ví dụ | Tại sao cần lưu |
+| Component | Example | Why It Must Be Recorded |
 |---|---|---|
-| Provider | OpenAI, Azure, local runtime | Xác định cách gọi và semantics |
-| Model ID | Tên model embedding | Chọn encoder |
-| Model revision | Version/deployment/release | Tránh alias thay đổi âm thầm |
-| Output dimensions | 768, 1024, 1536 | Phải khớp schema |
-| Tokenizer/encoding | Encoding tương ứng model | Kiểm soát input length |
-| Document input template | Prefix hoặc task instruction | Ảnh hưởng vector tài liệu |
-| Query input template | Prefix hoặc task instruction | Ảnh hưởng vector truy vấn |
-| Normalization | Raw hoặc L2 normalized | Phải tương thích metric |
-| Preprocessing version | Clean text, language handling | Đảm bảo input nhất quán |
-| Chunker version | Splitter và overlap | Thay đổi nội dung vector |
-| Index metric | Cosine, inner product, L2 | Xác định phép so sánh |
-| Profile version | ID cấu hình bất biến | Phân biệt các lần migration |
+| Provider | OpenAI, Azure, local runtime | Defines calling conventions and semantics |
+| Model ID | Embedding model name | Selects the encoder |
+| Model revision | Version/deployment/release | Prevents aliases from changing silently |
+| Output dimensions | 768, 1024, 1536 | Must match the schema |
+| Tokenizer/encoding | Encoding corresponding to the model | Controls input length |
+| Document input template | Prefix or task instruction | Affects document vectors |
+| Query input template | Prefix or task instruction | Affects query vectors |
+| Normalization | Raw or L2 normalized | Must be compatible with the metric |
+| Preprocessing version | Clean text, language handling | Ensures consistent input |
+| Chunker version | Splitter and overlap | Changes vector content |
+| Index metric | Cosine, inner product, L2 | Defines the comparison operation |
+| Profile version | Immutable configuration ID | Distinguishes migration generations |
 
-Model ID giống nhau chưa chắc profile giống nhau. Một provider có thể cho phép chọn output dimensions; model alias có thể được cập nhật; một ứng dụng có thể thêm prefix cho document nhưng quên prefix cho query.
+The same model ID does not guarantee the same profile. A provider may allow selecting output dimensions; a model alias may be updated; an application may add a prefix for documents while forgetting the prefix for queries.
 
-### Dimensions bằng nhau chưa chứng minh tương thích
+### Equal Dimensions Do Not Prove Compatibility
 
-Hai model có thể cùng tạo vector 1.536 chiều nhưng dùng không gian embedding khác nhau. Vector của model A và vector của model B không tự động có thể so sánh với nhau. Phép tính cosine vẫn trả ra một con số, nhưng con số đó không mang ý nghĩa relevance đáng tin cậy.
+Two models can both produce 1,536-dimensional vectors yet use completely different embedding spaces. Vectors from model A and vectors from model B are not automatically comparable. A cosine calculation will still return a number, but that number carries no reliable relevance meaning.
 
-Không trộn vector giữa hai model chỉ vì chúng có cùng số chiều. Phải xác nhận chúng thuộc cùng một embedding contract hoặc một cặp query/document encoder được nhà cung cấp thiết kế tương thích.
+Do not mix vectors from two models solely because they share the same dimension count. You must confirm they belong to the same embedding contract or a query/document encoder pair explicitly designed by the provider to be compatible.
 
-## 3. Phân biệt document encoder và query encoder
+## 3. Distinguishing Document Encoders and Query Encoders
 
-Một số hệ thống dùng cùng một encoder cho document và query. Một số embedding model hỗ trợ cách mã hóa bất đối xứng: document và query có task instruction hoặc prefix khác nhau nhưng được huấn luyện để tạo vector trong cùng không gian.
+Some systems use the same encoder for documents and queries. Some embedding models support asymmetric encoding: documents and queries have different task instructions or prefixes, yet are trained to produce vectors in the same space.
 
-Vì vậy, không bắt buộc chuỗi input của query và document phải giống nhau. Điều bắt buộc là cặp encoder và preprocessing phải tuân theo hướng dẫn của model.
+Therefore, query and document input strings do not have to be formatted identically. What is mandatory is that the encoder pair and preprocessing follow the model's specifications.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 Document input:
-passage: Chính sách hoàn tiền áp dụng trong vòng 14 ngày...
+passage: The refund policy applies within 14 days...
 
 Query input:
-query: Tôi có thể yêu cầu hoàn tiền sau bao lâu?
+query: How long do I have to request a refund?
 ~~~
 
-Nếu model được thiết kế cho hai task riêng, việc bỏ prefix query hoặc dùng prefix passage cho cả hai có thể làm giảm chất lượng. Ngược lại, không tự thêm prefix nếu model không yêu cầu.
+If a model is designed for two separate tasks, omitting the query prefix or using the passage prefix for both can degrade quality. Conversely, do not add prefixes if the model does not expect them.
 
-Lưu lại document input template và query input template riêng. Khi thay đổi một trong hai, coi đó là thay đổi embedding profile cần đánh giá lại và có thể phải re-embed.
+Record the document input template and query input template separately. Whenever either changes, treat it as an embedding profile change that requires re-evaluation and potentially re-embedding.
 
-## 4. Các triệu chứng cần phân biệt
+## 4. Symptoms to Distinguish
 
-### Lỗi rõ ràng khi ghi vector
+### Explicit Errors When Writing Vectors
 
-Provider trả vector nhưng VectorStore hoặc database từ chối vì số chiều không đúng. Ví dụ index khai báo vector(1536) nhưng model trả vector 768 chiều.
+The provider returns a vector, but the `VectorStore` or database rejects it because the dimension count is wrong. For example, the index declares `vector(1536)`, while the model returns a 768-dimensional vector.
 
-### Lỗi ngay khi truy vấn
+### Immediate Errors at Query Time
 
-Query embedding có dimensions khác với cột vector hoặc collection. Lỗi có thể xuất hiện khi similarity search thực thi.
+The query embedding has different dimensions from the vector column or collection. The error may surface when similarity search executes.
 
-### Truy vấn thành công nhưng kết quả kém
+### Query Succeeds but Results Are Poor
 
-Đây là trường hợp khó phát hiện hơn. Vector dimensions khớp nhưng query model khác document model, preprocessing thay đổi hoặc metric sai. Không có exception nhưng topK không còn liên quan.
+This is harder to detect. Vector dimensions match, yet the query model differs from the document model, preprocessing changed, or the metric is wrong. No exception occurs, but `topK` results are no longer relevant.
 
-### Chỉ tài liệu mới hoặc cũ tìm được
+### Only New or Only Old Documents Are Found
 
-Có thể index đang chứa vector của hai profile. Tài liệu mới được embed bằng model mới, còn tài liệu cũ giữ vector model cũ. Nếu query dùng một profile duy nhất, một nhóm tài liệu sẽ bị giảm chất lượng hoặc không thể tìm đúng.
+The index may contain vectors from two profiles. New documents are embedded with the new model, while old documents retain vectors from the old model. If queries use a single profile, one group of documents will suffer degraded quality or fail to match properly.
 
-### Một môi trường hoạt động, môi trường khác lỗi
+### One Environment Works, Another Fails
 
-Có thể staging và production dùng khác model alias, dimensions, database schema, extension version, environment variable hoặc secret/config map. So sánh cấu hình thực tế sau khi ứng dụng khởi động, không chỉ so sánh file cấu hình trong repository.
+Staging and production may use different model aliases, dimensions, database schemas, extension versions, environment variables, or secrets/config maps. Compare the effective configuration after application startup, not just config files in the repository.
 
-## 5. Đọc lỗi dimension mismatch
+## 5. Reading Dimension Mismatch Errors
 
-Thông báo lỗi thường chỉ ra hai giá trị:
+The error message usually reports two values:
 
-- Dimension thực tế của vector được gửi.
-- Dimension được khai báo trong schema hoặc index.
+- The actual dimension of the submitted vector.
+- The dimension declared in the schema or index.
 
-Ví dụ:
+Example:
 
 ~~~text
 expected 1536 dimensions, not 768
 ~~~
 
-Cách đọc: dữ liệu đầu vào có 768 phần tử nhưng cột/index yêu cầu 1.536. Đây là lỗi cấu trúc, không phải lỗi cosine threshold hay topK.
+How to read it: the input data has 768 elements, whereas the column/index requires 1,536. This is a structural error, not a cosine threshold or `topK` issue.
 
-Một số backend có thể báo lỗi dưới dạng:
+Some backends may report the error as:
 
 - Invalid vector size.
 - Dimension mismatch.
@@ -120,44 +120,44 @@ Một số backend có thể báo lỗi dưới dạng:
 - Embedding dimension is incompatible with collection.
 - Cannot insert vector with N dimensions into vector(M).
 
-Ghi lại tên operation, model profile ID, expected dimensions và actual dimensions. Không log raw text hoặc vector đầy đủ để chẩn đoán lỗi này.
+Log the operation name, model profile ID, expected dimensions, and actual dimensions. Do not log raw text or full vectors to diagnose this error.
 
-### Không sửa bằng cách thêm số 0
+### Do Not Fix by Zero-Padding
 
-Không pad vector 768 chiều thành 1.536 chiều bằng cách thêm số 0. Cũng không cắt 1.536 chiều xuống 768 tùy ý. Những thao tác này không biến hai embedding space thành tương thích.
+Do not pad a 768-dimensional vector to 1,536 dimensions by appending zeros. Nor should you arbitrarily truncate 1,536 dimensions down to 768. Such operations do not make two embedding spaces compatible.
 
-Chỉ dùng output dimension reduction nếu model/provider chính thức hỗ trợ tham số dimensions hoặc một quy trình projection được thiết kế, version hóa và đánh giá. Khi output dimensions thay đổi, schema/index và toàn bộ vector của profile tương ứng phải được xử lý nhất quán.
+Only use output dimension reduction if the model/provider officially supports a `dimensions` parameter or a projection pipeline that is intentionally designed, versioned, and evaluated. When output dimensions change, the schema/index and all vectors of the corresponding profile must be handled consistently.
 
-## 6. Kiểm tra model và dimensions tại runtime
+## 6. Inspecting Model and Dimensions at Runtime
 
-Đừng chỉ xem application.yml hoặc environment file. Hãy xác định cấu hình hiệu lực mà instance đang dùng.
+Do not look only at `application.yml` or environment files. Determine the effective configuration that the running instance is actually using.
 
-Thu thập các thông tin sau từ runtime:
+Collect the following information from runtime:
 
-- Provider và endpoint/region.
-- Model ID và revision/deployment.
-- Output dimensions đã cấu hình.
+- Provider and endpoint/region.
+- Model ID and revision/deployment.
+- Configured output dimensions.
 - Query/document input template version.
-- Preprocessing và normalization version.
-- Index/collection được truy vấn.
-- Index dimensions và distance metric.
+- Preprocessing and normalization version.
+- Index/collection being queried.
+- Index dimensions and distance metric.
 - Application build/config version.
-- Instance/pod đang xử lý request.
+- Instance/pod handling the request.
 
-Nếu dùng model alias, xác định alias đó có pin revision hay có thể trỏ sang model khác theo thời gian. Nếu provider không cung cấp revision cố định, ghi model alias, deployment, region và thời điểm xác nhận.
+If using a model alias, determine whether that alias pins a revision or can point to a different model over time. If the provider does not expose a fixed revision, record the model alias, deployment, region, and verification timestamp.
 
-### Kiểm tra vector thực tế
+### Checking an Actual Vector
 
-Tạo một input synthetic và gọi đúng EmbeddingModel đang chạy. Kiểm tra:
+Create a synthetic input and invoke the active `EmbeddingModel`. Verify:
 
-1. Vector không null.
-2. Vector không rỗng.
-3. Số phần tử bằng dimensions mong đợi.
-4. Mọi phần tử là số hữu hạn, không phải NaN hoặc Infinity.
-5. Norm có giá trị hợp lý và không bằng 0 nếu profile không cho phép zero vector.
-6. Output dimension không thay đổi giữa các request cùng profile.
+1. Vector is not null.
+2. Vector is not empty.
+3. Element count equals expected dimensions.
+4. Every element is a finite number, not `NaN` or `Infinity`.
+5. The norm has a reasonable value and is non-zero unless the profile permits zero vectors.
+6. Output dimensions do not change across requests using the same profile.
 
-Ví dụ validator do ứng dụng định nghĩa:
+Example application-defined validator:
 
 ~~~java
 public final class EmbeddingVectorValidator {
@@ -194,13 +194,13 @@ public final class EmbeddingVectorValidator {
 }
 ~~~
 
-Validator chỉ ghi expected/actual dimensions, không ghi vector hoặc nội dung input. Trong triển khai thực tế, exception được chuyển thành error code an toàn trước khi log.
+The validator logs only expected/actual dimensions, not the vector or input content. In production implementations, convert exceptions into safe error codes before logging.
 
-## 7. Kiểm tra profile ingestion và query có tương thích
+## 7. Verifying Compatibility Between Ingestion and Query Profiles
 
-So sánh profile dùng lúc nạp tài liệu với profile dùng lúc tạo query embedding. Đừng chỉ so sánh model name.
+Compare the profile used during document ingestion with the profile used when generating query embeddings. Do not compare only model names.
 
-Ví dụ manifest do ứng dụng quản lý:
+Example application-managed manifest:
 
 ~~~yaml
 embeddingProfile:
@@ -223,9 +223,9 @@ vectorIndex:
   embeddingProfileId: knowledge-embedding-v3
 ~~~
 
-Đây là schema minh họa do ứng dụng định nghĩa, không phải cấu hình YAML chuẩn của Spring AI. Mục đích là tạo một manifest có thể kiểm tra và lưu cùng index.
+This is an illustrative application-defined schema, not a standard Spring AI YAML configuration. The purpose is to create an inspectable manifest stored alongside the index.
 
-Một kiểm tra tương thích có thể so sánh các trường bắt buộc:
+A compatibility check can compare the required fields:
 
 ~~~java
 public record EmbeddingProfile(
@@ -265,11 +265,11 @@ public void assertCompatible(
 }
 ~~~
 
-Đoạn code là ví dụ đơn giản cho hệ thống dùng cùng encoder. Với model bất đối xứng, thay so sánh document/query template bằng một contract đã khai báo rõ cặp encoder hợp lệ. chunkerVersion có thể khác nếu index chứa nhiều document generation, nhưng phải được ghi nhận và đánh giá riêng; nó không tự động làm vector space không tương thích.
+This snippet is a simple example for systems using the same encoder. For asymmetric models, replace the document/query template equality check with a contract that explicitly declares valid encoder pairs. `chunkerVersion` may differ if the index holds multiple document generations, but must be tracked and evaluated separately; it does not automatically make the vector space incompatible.
 
-Metric và index target thuộc cấu hình vector index, không phải thuộc tính của encoder. Hãy kiểm tra riêng rằng vector index có dimensions đúng, profile ID đúng, metric/operator class tương thích và index algorithm phù hợp.
+Metrics and index targets belong to the vector index configuration, not encoder attributes. Separately verify that the vector index has the right dimensions, right profile ID, compatible metric/operator class, and appropriate index algorithm.
 
-Có thể biểu diễn phần kiểm tra index riêng:
+The index check can be expressed separately:
 
 ~~~java
 public record VectorIndexProfile(
@@ -294,25 +294,25 @@ public void assertIndexCompatible(
 }
 ~~~
 
-Kiểm tra operator class và algorithm cần adapter riêng theo backend. Với pgvector, đối chiếu metric với operator class tương ứng; không áp tên operator class của pgvector cho backend khác.
+Checking the operator class and algorithm requires backend-specific adapters. For pgvector, cross-check the metric against the corresponding operator class; do not apply pgvector operator class names to other backends.
 
-## 8. Kiểm tra cấu hình Spring AI
+## 8. Checking Spring AI Configuration
 
-Spring AI sử dụng EmbeddingModel để tạo vector và VectorStore để lưu/truy xuất Document. Tùy implementation, VectorStore có thể nhận EmbeddingModel trong cấu hình và tự tạo embedding khi add hoặc similarity search.
+Spring AI uses `EmbeddingModel` to generate vectors and `VectorStore` to store/retrieve `Document` instances. Depending on the implementation, `VectorStore` may receive an `EmbeddingModel` in its configuration and automatically generate embeddings during `add` or similarity search.
 
-Điểm cần xác minh:
+Points to verify:
 
-- EmbeddingModel được inject vào VectorStore là model nào?
-- Đường ingestion có gọi đúng model đó không?
-- Đường query có dùng cùng profile hoặc query encoder tương thích không?
-- Có service tùy chỉnh tự gọi EmbeddingModel ngoài VectorStore không?
-- Có nơi nào tạo embedding một lần rồi VectorStore lại embed lần nữa không?
-- VectorStore đang trỏ đến index/collection nào?
-- Dimensions và metric được cấu hình ở đâu?
+- Which `EmbeddingModel` is injected into `VectorStore`?
+- Does the ingestion path call that exact model?
+- Does the query path use the same profile or a compatible query encoder?
+- Is there any custom service calling `EmbeddingModel` outside `VectorStore`?
+- Is anything generating embeddings once and then having `VectorStore` embed them a second time?
+- Which index/collection is `VectorStore` pointing to?
+- Where are dimensions and metric configured?
 
-### Một đường đi thống nhất
+### A Unified Path
 
-Với cách dùng VectorStore quản lý embedding:
+When using `VectorStore` to manage embeddings:
 
 ~~~java
 vectorStore.add(documents);
@@ -321,19 +321,19 @@ List<Document> matches =
     vectorStore.similaritySearch(searchRequest);
 ~~~
 
-Trong cấu hình này, cần xác minh VectorStore được tạo với đúng EmbeddingModel và index. Không thay EmbeddingModel trong một bean nhưng giữ collection cũ với vector profile khác.
+In this setup, verify that `VectorStore` is constructed with the right `EmbeddingModel` and index. Do not swap `EmbeddingModel` in a bean while keeping an old collection containing a different vector profile.
 
-Nếu ứng dụng tự tạo query vector rồi gọi backend tìm kiếm trực tiếp, phải kiểm tra query encoder và document encoder cùng contract. Không giả định similaritySearch ở mọi adapter có cùng hành vi; kiểm tra implementation đang dùng.
+If the application generates query vectors itself and calls the search backend directly, verify that the query encoder and document encoder share the same contract. Do not assume `similaritySearch` behaves identically across all adapters; verify the implementation in use.
 
-### Đặt profile ở một nơi có kiểm soát
+### Keeping the Profile in One Controlled Place
 
-Tránh khai báo model name và dimensions rải rác trong nhiều service. Tạo một cấu hình profile duy nhất để ingestion, query, migration và diagnostics cùng sử dụng. Khi profile thay đổi, thay version hoặc ID rõ ràng.
+Avoid scattering model names and dimensions across multiple services. Create a single profile configuration shared by ingestion, query, migration, and diagnostics. When the profile changes, update the version or ID explicitly.
 
-## 9. Kiểm tra schema và dimensions của vector store
+## 9. Checking the Vector Store Schema and Dimensions
 
-Schema phải phản ánh dimensions của embedding profile đang dùng. Nếu model tạo vector 1.536 chiều, column hoặc collection phải hỗ trợ đúng dimensions đó.
+The schema must reflect the dimensions of the active embedding profile. If the model produces 1,536-dimensional vectors, the column or collection must support that exact dimension count.
 
-Với PostgreSQL và pgvector, có thể khai báo column:
+With PostgreSQL and pgvector, you can declare the column:
 
 ~~~sql
 CREATE TABLE knowledge_chunk_v3 (
@@ -346,9 +346,9 @@ CREATE TABLE knowledge_chunk_v3 (
 );
 ~~~
 
-Con số 1.536 chỉ là ví dụ. Phải lấy dimensions từ model profile đã được xác minh.
+The number 1,536 is only an example. Always take dimensions from the verified model profile.
 
-Có thể kiểm tra kiểu cột:
+You can inspect the column type:
 
 ~~~sql
 SELECT
@@ -371,9 +371,9 @@ WHERE c.table_name = 'knowledge_chunk_v3'
   AND c.column_name = 'embedding';
 ~~~
 
-Trong database có nhiều schema hoặc bảng trùng tên, bổ sung điều kiện schema và relation identity để truy vấn đúng cột. Có thể dùng psql để xem schema trực tiếp.
+In databases with multiple schemas or identically named tables, add schema and relation identity predicates to query the right column. You can use `psql` to inspect the schema directly.
 
-### Kiểm tra phiên bản extension
+### Checking the Extension Version
 
 ~~~sql
 SELECT extversion
@@ -381,29 +381,29 @@ FROM pg_extension
 WHERE extname = 'vector';
 ~~~
 
-Phiên bản pgvector có thể ảnh hưởng khả năng index, giới hạn dimensions và tính năng được hỗ trợ. Đối chiếu với phiên bản backend thực tế thay vì dựa vào môi trường local.
+The pgvector version can affect indexing capabilities, dimension limits, and supported features. Verify against the actual backend version rather than relying on your local environment.
 
-## 10. Kiểm tra distance metric và operator class
+## 10. Checking the Distance Metric and Operator Class
 
-Vector store cần dùng metric phù hợp với embedding profile và index operator class.
+The vector store must use a metric aligned with the embedding profile and index operator class.
 
-Với pgvector, các operator phổ biến:
+For pgvector, common operators are:
 
-| Operator | Phép đo | Ý nghĩa |
+| Operator | Measurement | Meaning |
 |---|---|---|
-| <=> | Cosine distance | Khoảng cách cosine |
-| <-> | L2 distance | Euclidean distance |
-| <#> | Negative inner product | Trả về âm của inner product để hỗ trợ sắp xếp tăng dần |
+| `<=>` | Cosine distance | Cosine distance |
+| `<->` | L2 distance | Euclidean distance |
+| `<#>` | Negative inner product | Returns negative inner product to support ascending sorting |
 
-Các operator class HNSW thường tương ứng:
+Corresponding HNSW operator classes are typically:
 
 | Metric | Operator class |
 |---|---|
-| Cosine | vector_cosine_ops |
-| L2 | vector_l2_ops |
-| Inner product | vector_ip_ops |
+| Cosine | `vector_cosine_ops` |
+| L2 | `vector_l2_ops` |
+| Inner product | `vector_ip_ops` |
 
-Ví dụ index cosine:
+Example cosine index:
 
 ~~~sql
 CREATE INDEX knowledge_chunk_v3_embedding_hnsw
@@ -411,11 +411,11 @@ ON knowledge_chunk_v3
 USING hnsw (embedding vector_cosine_ops);
 ~~~
 
-Nếu query dùng cosine nhưng index được tạo với operator class cho L2 hoặc inner product, query có thể không tận dụng index như mong đợi hoặc kế hoạch tìm kiếm không phù hợp. Cần kiểm tra SQL thực tế do adapter phát ra và query plan.
+If queries use cosine while the index was created with an operator class for L2 or inner product, queries may fail to utilize the index as expected or use an unsuitable search plan. Inspect the actual SQL emitted by the adapter and the query plan.
 
-Không chọn metric chỉ vì một metric phổ biến. Dùng metric theo model/provider recommendation và benchmark trên tập truy vấn có nhãn. Với vector đã L2-normalize, cosine similarity và inner product có quan hệ toán học đơn giản hơn; tuy vậy, phải xác nhận normalization thực sự được áp dụng nhất quán.
+Do not pick a metric just because it is popular. Use the metric recommended by the model/provider and benchmark on a labeled query set. For L2-normalized vectors, cosine similarity and inner product have a simpler mathematical relationship; however, you must verify that normalization is actually applied consistently.
 
-### Kiểm tra index hiện tại
+### Inspecting Current Indexes
 
 ~~~sql
 SELECT
@@ -427,78 +427,78 @@ FROM pg_indexes
 WHERE tablename = 'knowledge_chunk_v3';
 ~~~
 
-Xem operator class trong indexdef, đồng thời kiểm tra query plan bằng EXPLAIN (ANALYZE, BUFFERS) trên truy vấn thử nghiệm phù hợp. Không chạy truy vấn phân tích nặng trên production trong giờ cao điểm nếu chưa đánh giá tác động.
+Check the operator class in `indexdef`, and inspect the query plan using `EXPLAIN (ANALYZE, BUFFERS)` on a suitable test query. Do not run heavy analytical queries on production during peak hours without assessing impact.
 
-## 11. Kiểm tra normalization và phân bố vector
+## 11. Checking Normalization and Vector Distribution
 
-Một số embedding pipeline chuẩn hóa vector về unit length; một số giữ nguyên output gốc. Nếu ingestion và query có cách xử lý khác nhau, ranking có thể thay đổi.
+Some embedding pipelines normalize vectors to unit length; others keep raw outputs. If ingestion and query handle this differently, ranking can shift.
 
-Có thể tính norm:
+The norm can be computed as:
 
 \[
 \|v\|_2 = \sqrt{\sum_{i=1}^{d} v_i^2}
 \]
 
-Với vector L2-normalized, norm xấp xỉ 1. Sai số dấu phẩy động có thể làm giá trị hơi lệch.
+For L2-normalized vectors, the norm is approximately 1. Floating-point precision may cause values to differ slightly.
 
-Kiểm tra trên một tập mẫu:
+Check on a sample set:
 
-- Norm trung bình, nhỏ nhất và lớn nhất.
-- Tỷ lệ vector zero hoặc gần zero.
-- Giá trị NaN/Infinity.
-- Dimension thực tế.
-- Tỷ lệ vector theo profile ID.
-- Phân bố theo thời điểm ingestion.
+- Average, minimum, and maximum norm.
+- Rate of zero or near-zero vectors.
+- `NaN`/`Infinity` values.
+- Actual dimensions.
+- Vector ratio by profile ID.
+- Distribution by ingestion timestamp.
 
-Không cần ghi vector đầy đủ vào log. Chỉ ghi thống kê tổng hợp và profile reference.
+There is no need to log full vectors. Log only summary statistics and profile references.
 
-Nếu model đã trả vector normalized, không chuẩn hóa lần hai theo cách không được thiết kế. Nếu model không yêu cầu normalization, không tự thêm chỉ vì metric là cosine mà không xác nhận behavior của adapter.
+If the model already returns normalized vectors, do not normalize a second time in an unintended way. If the model does not require normalization, do not add it merely because the metric is cosine without verifying adapter behavior.
 
-## 12. Kiểm tra preprocessing và chunking
+## 12. Checking Preprocessing and Chunking
 
-Model đúng và dimensions đúng vẫn có thể cho kết quả kém nếu nội dung đưa vào embedding thay đổi.
+Even with the right model and right dimensions, results can still be poor if the text fed into embedding changes.
 
-Những khác biệt thường gặp:
+Common discrepancies:
 
-- Bỏ tiêu đề tài liệu ở ingestion nhưng thêm tiêu đề vào query path.
-- Thay đổi Unicode normalization hoặc xử lý dấu tiếng Việt.
-- Loại bỏ bảng, code hoặc ký tự đặc biệt.
-- Thêm prefix vào một bên nhưng không bên còn lại.
-- Đổi tokenizer hoặc cách đếm token.
-- Thay chunk size, overlap hoặc semantic splitter.
-- Đưa metadata vào text ở ingestion nhưng không làm tương tự trong pipeline mới.
+- Omitting document titles during ingestion but adding titles on the query path.
+- Changing Unicode normalization or Vietnamese diacritic handling.
+- Stripping tables, code, or special characters.
+- Adding a prefix on one side but not the other.
+- Switching tokenizers or token counting logic.
+- Changing chunk size, overlap, or semantic splitter.
+- Folding metadata into text during ingestion but not doing the same in the new pipeline.
 
-Không phải mọi thay đổi preprocessing đều buộc phải đổi model hoặc schema dimensions, nhưng chúng có thể làm vector phân bố khác và retrieval quality thay đổi. Ghi version và đánh giá trên benchmark trước khi rollout.
+Not every preprocessing change forces a model or schema dimension change, but it can shift vector distributions and alter retrieval quality. Version these settings and evaluate on benchmarks before rollout.
 
-### Ví dụ kiểm tra input đã chuẩn hóa
+### Example Verification of Normalized Input
 
-Tạo synthetic fixture với cùng nội dung và chạy qua document preprocessing và query preprocessing. So sánh các bước biến đổi, không log nội dung thật. Nếu model yêu cầu prefix khác nhau, test phải xác nhận đúng prefix cho từng task.
+Create a synthetic fixture with identical content and run it through both document preprocessing and query preprocessing. Compare the transformation steps without logging real content. If the model requires different prefixes, tests must assert the right prefix for each task.
 
-## 13. Kiểm tra model alias và cấu hình giữa các môi trường
+## 13. Checking Model Aliases and Configuration Across Environments
 
-Một số hệ thống dùng tên alias thay cho revision cố định. Alias có thể trỏ sang deployment hoặc model revision khác sau khi thay cấu hình.
+Some systems use alias names instead of fixed revisions. An alias may point to a different deployment or model revision after a configuration change.
 
-Kiểm tra:
+Check:
 
-- Environment variables và secrets tại runtime.
-- ConfigMap/Secret version của pod.
-- Provider endpoint và region.
+- Runtime environment variables and secrets.
+- Pod ConfigMap/Secret versions.
+- Provider endpoint and region.
 - Model deployment name.
 - Output dimension parameter.
-- Model version được provider trả về nếu có.
-- Spring profile đang active.
-- Bean nào thực sự được inject vào VectorStore.
-- Instance cũ còn chạy sau deployment hay không.
+- Model version returned by the provider if available.
+- Active Spring profile.
+- Which bean is actually injected into `VectorStore`.
+- Whether old instances are still running after deployment.
 
-Nếu chỉ một số pod lỗi, so sánh effective profile fingerprint của từng instance. Có thể rolling deployment khiến một phần pod dùng model mới trong khi index vẫn chứa vector cũ.
+If only some pods fail, compare the effective profile fingerprint across instances. A rolling deployment can leave some pods using a new model while the index still holds old vectors.
 
-Không in API key hoặc toàn bộ environment variables ra log khi điều tra. Chỉ hiển thị các trường profile đã allowlist và đã loại secret.
+Do not print API keys or full environment variables to logs during investigation. Display only allowlisted profile fields with secrets stripped.
 
-## 14. Tạo profile fingerprint và metadata index
+## 14. Creating a Profile Fingerprint and Index Metadata
 
-Để phát hiện index bị trộn profile, gắn profile ID/version vào metadata của từng chunk hoặc lưu trong index manifest.
+To detect mixed-profile indexes, attach the profile ID/version to each chunk's metadata or store it in the index manifest.
 
-Ví dụ metadata:
+Example metadata:
 
 ~~~json
 {
@@ -512,114 +512,114 @@ Ví dụ metadata:
 }
 ~~~
 
-Metadata này không thay thế schema validation. Nó giúp truy vết và phát hiện dữ liệu thuộc profile khác.
+This metadata does not replace schema validation. It aids tracing and detects data belonging to another profile.
 
-Một fingerprint có thể được tạo từ các trường profile canonicalized. Không dùng Object.hashCode() làm fingerprint bền vững vì kết quả không phải hợp đồng lưu trữ giữa runtime/version. Dùng canonical serialization và cryptographic hash do ứng dụng định nghĩa.
+A fingerprint can be derived from canonicalized profile fields. Do not use `Object.hashCode()` as a durable fingerprint because its output is not a storage contract across runtimes/versions. Use canonical serialization and an application-defined cryptographic hash.
 
-Mỗi index nên có manifest mô tả:
+Each index should have a manifest describing:
 
 - Index/collection ID.
-- Embedding profile ID và fingerprint.
+- Embedding profile ID and fingerprint.
 - Dimensions.
-- Distance metric và operator class.
+- Distance metric and operator class.
 - Vector index algorithm.
 - Metadata schema version.
-- Ngày tạo và trạng thái migration.
-- Corpus snapshot hoặc ingestion generation.
+- Creation date and migration status.
+- Corpus snapshot or ingestion generation.
 
-## 15. Cây chẩn đoán nhanh
+## 15. Quick Diagnostic Tree
 
 ~~~mermaid
 flowchart TD
-    A["RAG search lỗi hoặc kết quả kém"] --> B{"Có dimension error?"}
-    B -->|Có| C["So sánh actual vector dimensions với schema"]
-    C --> D{"Không khớp?"}
-    D -->|Có| E["Xác định profile sai và re-embed/migrate"]
-    D -->|Không| F["Kiểm tra adapter, payload và schema thực tế"]
-    B -->|Không| G{"Query chạy nhưng recall giảm?"}
-    G -->|Có| H["So sánh model/revision/preprocessing"]
-    H --> I["Kiểm tra metric, normalization, mixed profile"]
-    G -->|Không| J["Kiểm tra index target, filter, query plan"]
-    E --> K["Canary, verify và cutover"]
+    A["RAG search fails or returns poor results"] --> B{"Dimension error?"}
+    B -->|Yes| C["Compare actual vector dimensions with schema"]
+    C --> D{"Mismatch?"}
+    D -->|Yes| E["Identify wrong profile and re-embed/migrate"]
+    D -->|No| F["Check adapter, payload, and actual schema"]
+    B -->|No| G{"Query runs but recall dropped?"}
+    G -->|Yes| H["Compare model/revision/preprocessing"]
+    H --> I["Check metric, normalization, mixed profiles"]
+    G -->|No| J["Check target index, filters, query plan"]
+    E --> K["Canary, verify, and cutover"]
     I --> K
     J --> K
 ~~~
 
-Thứ tự kiểm tra giúp tránh thay nhiều biến cùng lúc. Bắt đầu từ bằng chứng lỗi cụ thể, sau đó mới kiểm tra semantic compatibility và quality.
+The inspection order avoids changing multiple variables simultaneously. Start from concrete error evidence, then verify semantic compatibility and quality.
 
-## 16. Runbook: xử lý dimension mismatch
+## 16. Runbook: Handling Dimension Mismatches
 
-Khi thấy lỗi dimensions:
+When you see a dimension error:
 
-1. Dừng hoặc pause job ingestion đang ghi vector sai profile.
-2. Ghi lại expected dimensions từ schema/index.
-3. Gọi đúng EmbeddingModel runtime và đo actual dimensions bằng input synthetic.
-4. Kiểm tra model, revision, output dimension parameter và provider endpoint.
-5. Kiểm tra pod/instance nào đang dùng cấu hình khác.
-6. Xác định vector sai đã được ghi vào index chưa.
-7. Nếu chưa ghi, sửa profile hoặc schema theo kế hoạch được duyệt.
-8. Nếu đã ghi một phần, cách ly generation đó và lập danh sách chunk/document bị ảnh hưởng.
-9. Re-embed từ source text bằng profile thống nhất.
-10. Upsert vào index generation tương thích.
-11. Chạy dimension check và retrieval canary.
-12. Chỉ resume ingestion khi preflight profile/schema pass.
+1. Stop or pause the ingestion job writing vectors with the wrong profile.
+2. Record the expected dimensions from the schema/index.
+3. Call the active runtime `EmbeddingModel` and measure actual dimensions using synthetic input.
+4. Check the model, revision, output dimension parameter, and provider endpoint.
+5. Check which pods/instances are using a different configuration.
+6. Determine whether wrong vectors have already been written to the index.
+7. If not yet written, fix the profile or schema per the approved plan.
+8. If partially written, isolate that generation and list affected chunks/documents.
+9. Re-embed from source text using a unified profile.
+10. Upsert into a compatible index generation.
+11. Run dimension checks and retrieval canaries.
+12. Resume ingestion only after preflight profile/schema checks pass.
 
-Không tự đổi column dimensions trên index đang phục vụ traffic mà không có migration plan. Thay schema có thể ảnh hưởng index, query plan, adapter và các instance đang chạy.
+Do not alter column dimensions directly on a live serving index without a migration plan. Schema changes can impact indexes, query plans, adapters, and running instances.
 
-## 17. Runbook: dimensions khớp nhưng retrieval quality giảm
+## 17. Runbook: Dimensions Match but Retrieval Quality Drops
 
-Nếu request thành công nhưng kết quả sai:
+If requests succeed but results are wrong:
 
-1. So sánh model provider/model ID/revision giữa ingestion và query.
-2. So sánh output dimension parameter.
-3. Kiểm tra document/query input template.
-4. Kiểm tra normalization và preprocessing.
-5. Kiểm tra index có vector từ nhiều profile hay không.
-6. Xác minh distance metric và operator class.
-7. Xác minh query threshold và score interpretation.
-8. Kiểm tra topK, metadata filter và tenant scope.
-9. Chạy benchmark query có gold evidence trên index snapshot.
-10. So sánh Recall@k, nDCG, empty retrieval và latency.
-11. Nếu profile không tương thích, tạo index mới và re-embed.
-12. Nếu profile đúng, tiếp tục điều tra chunking, filter và retrieval strategy.
+1. Compare model provider/model ID/revision between ingestion and query.
+2. Compare the output dimension parameter.
+3. Inspect document/query input templates.
+4. Inspect normalization and preprocessing.
+5. Check whether the index holds vectors from multiple profiles.
+6. Verify the distance metric and operator class.
+7. Verify the query threshold and score interpretation.
+8. Check `topK`, metadata filters, and tenant scope.
+9. Run benchmark queries with gold evidence on an index snapshot.
+10. Compare Recall@k, nDCG, empty retrieval rate, and latency.
+11. If profiles are incompatible, create a new index and re-embed.
+12. If profiles are valid, continue investigating chunking, filters, and retrieval strategy.
 
-Đừng vội tăng topK hoặc hạ threshold để che lỗi model mismatch. Điều đó có thể làm tăng noise và chi phí mà không sửa được không gian embedding sai.
+Do not rush to increase `topK` or lower thresholds to mask a model mismatch. Doing so can increase noise and cost without fixing an incompatible embedding space.
 
-## 18. Không sửa vector cũ bằng cách chuyển đổi tùy tiện
+## 18. Do Not Patch Old Vectors with Arbitrary Transformations
 
-Không thể tái tạo embedding mới từ vector cũ một cách đáng tin cậy nếu không có phép biến đổi được model/provider hỗ trợ. Vector cũ đã mất thông tin văn bản và được biểu diễn trong không gian khác.
+You cannot reliably reconstruct a new embedding from an old vector without an official transformation supported by the model/provider. Old vectors have already lost text information and live in a different space.
 
-Khi đổi model hoặc profile không tương thích:
+When switching to an incompatible model or profile:
 
-- Lấy lại source document/chunk text.
-- Chạy preprocessing và chunking theo profile mục tiêu.
-- Tạo vector mới.
-- Lưu vector vào index mới hoặc generation riêng.
-- Kiểm tra metadata, tenant và ACL.
-- Đánh giá retrieval trước cutover.
+- Retrieve the source document/chunk text.
+- Run preprocessing and chunking per the target profile.
+- Generate new vectors.
+- Store vectors in a new index or separate generation.
+- Verify metadata, tenant, and ACLs.
+- Evaluate retrieval before cutover.
 
-Nếu source text không còn, không giả vờ chuyển vector cũ bằng cách pad, truncate hoặc random projection. Đánh dấu tài liệu thiếu nguồn và xử lý theo quy trình phục hồi dữ liệu.
+If source text is no longer available, do not pretend to convert old vectors via padding, truncation, or random projection. Flag documents missing source text and handle them through a data recovery process.
 
-## 19. Migration an toàn sang embedding profile mới
+## 19. Safe Migration to a New Embedding Profile
 
-Không nên thay model trong runtime rồi tiếp tục ghi vào index cũ. Tạo một index generation mới giúp giữ được rollback và so sánh.
+You should not swap the model at runtime and continue writing into the old index. Creating a new index generation preserves rollback capability and comparison.
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. Chọn embedding profile mới và ghi manifest.
-2. Tạo collection/table/index mới đúng dimensions và metric.
-3. Kiểm tra adapter có thể insert và query vector synthetic.
-4. Chụp corpus/source snapshot hoặc xác định generation dữ liệu.
-5. Re-embed theo batch có checkpoint và idempotency.
-6. Ghi profile metadata cho từng chunk.
-7. Giữ nguyên tenant ID, ACL, document version và source reference.
-8. Xác minh số chunk, dimensions và profile distribution.
-9. Chạy benchmark offline trên index mới.
-10. Chạy shadow query hoặc canary traffic.
-11. So sánh quality, latency, cost và lỗi.
-12. Chuyển routing/alias sang index mới khi đạt tiêu chí.
-13. Giữ index cũ trong thời gian rollback được phê duyệt.
-14. Xóa index cũ sau khi hết thời gian giữ và đã xác minh cutover.
+1. Select the new embedding profile and record the manifest.
+2. Create a new collection/table/index with the right dimensions and metric.
+3. Verify the adapter can insert and query synthetic vectors.
+4. Capture a corpus/source snapshot or identify the data generation.
+5. Re-embed in batches with checkpointing and idempotency.
+6. Write profile metadata for every chunk.
+7. Preserve tenant ID, ACL, document version, and source references.
+8. Verify chunk count, dimensions, and profile distribution.
+9. Run offline benchmarks on the new index.
+10. Run shadow queries or canary traffic.
+11. Compare quality, latency, cost, and errors.
+12. Switch routing/alias to the new index once criteria are met.
+13. Retain the old index during the approved rollback window.
+14. Delete the old index after the retention period expires and cutover is verified.
 
 ~~~mermaid
 flowchart LR
@@ -634,105 +634,105 @@ flowchart LR
     I --> J["Retire v1 after approval"]
 ~~~
 
-Nếu cần dual-write trong thời gian migration, ghi rõ index generation nào nhận dữ liệu và bảo đảm retry idempotent. Không để một document update chỉ được ghi vào một index mà không có reconciliation.
+If dual-write is needed during migration, explicitly track which index generation receives data and ensure retries are idempotent. Never allow a document update to be written to only one index without reconciliation.
 
-## 20. Kiểm tra consistency sau re-embedding
+## 20. Consistency Checks After Re-Embedding
 
-Sau khi tạo index mới, so sánh:
+After building the new index, compare:
 
-| Kiểm tra | Điều kiện đạt |
+| Check | Passing Condition |
 |---|---|
-| Chunk count | Khớp snapshot và quy tắc loại trừ |
-| Dimension | Mọi vector cùng dimensions của profile |
-| Finite values | Không NaN/Infinity |
-| Profile metadata | Không có profile ngoài dự kiến |
-| Tenant/ACL metadata | Được giữ nguyên và đúng nguồn |
-| Document version | Không trộn phiên bản cũ/mới ngoài kế hoạch |
-| Duplicate IDs | Không có duplicate ngoài quy tắc |
-| Index readiness | Backend xác nhận index hoạt động |
-| Retrieval canary | Tìm được evidence mong đợi |
-| Query metric | Đúng metric/operator class |
+| Chunk count | Matches snapshot and exclusion rules |
+| Dimension | Every vector matches profile dimensions |
+| Finite values | No `NaN`/`Infinity` |
+| Profile metadata | No unexpected profiles present |
+| Tenant/ACL metadata | Preserved and matches authoritative source |
+| Document version | No unintended mixing of old/new versions |
+| Duplicate IDs | No duplicates outside policy |
+| Index readiness | Backend confirms index is active |
+| Retrieval canary | Expected evidence is retrieved |
+| Query metric | Correct metric/operator class |
 
-Đếm số row là chưa đủ. Có thể đủ row nhưng một số vector được tạo từ sai model hoặc metadata tenant bị gán sai.
+Counting rows alone is not enough. Row counts can match while some vectors were generated from the wrong model or tenant metadata was misassigned.
 
-## 21. Kiểm thử canary cho embedding profile
+## 21. Canary Testing for an Embedding Profile
 
-Tạo một tập nhỏ các cặp query và document có expected match rõ ràng, dùng dữ liệu synthetic hoặc đã được phép.
+Create a small set of query-document pairs with clear expected matches using synthetic or authorized data.
 
-Ví dụ:
+Example:
 
-| Query | Document kỳ vọng |
+| Query | Expected Document |
 |---|---|
-| Thời hạn hoàn tiền là bao lâu? | Chính sách quy định thời hạn hoàn tiền |
-| Làm sao đổi địa chỉ giao hàng? | Quy trình cập nhật địa chỉ |
-| Bảo hành áp dụng cho phụ kiện không? | Điều khoản bảo hành phụ kiện |
-| Mã hợp đồng AB-2048 | Tài liệu có mã AB-2048 |
+| How long is the refund period? | Policy specifying the refund period |
+| How do I change the shipping address? | Address update procedure |
+| Does the warranty cover accessories? | Accessory warranty terms |
+| Contract code AB-2048 | Document containing code AB-2048 |
 
-Kiểm tra:
+Verify:
 
-- Query và document encoder theo đúng profile.
-- Vector dimensions và norm.
-- TopK có chứa gold document.
-- Distance score nằm trong phân bố mong đợi.
-- Metadata filter và tenant scope đúng.
-- Kết quả ổn định giữa các instance.
+- Query and document encoders follow the right profile.
+- Vector dimensions and norm.
+- `topK` contains the gold document.
+- Distance scores fall within the expected distribution.
+- Metadata filters and tenant scope are accurate.
+- Results are consistent across instances.
 
-Không dùng một ngưỡng similarity cố định cho mọi model và metric. Recalibrate threshold trên benchmark của profile mới.
+Do not use one fixed similarity threshold across all models and metrics. Recalibrate thresholds on benchmarks for the new profile.
 
-## 22. Kiểm tra score và threshold sau khi đổi metric
+## 22. Checking Scores and Thresholds After Changing Metrics
 
-Score của cosine distance, L2 distance và inner product không cùng thang đo hoặc cùng chiều tốt/xấu. Một ứng dụng có thể đang dùng điều kiện score lớn hơn threshold, nhưng adapter trả distance mà giá trị nhỏ hơn mới là gần hơn.
+Scores from cosine distance, L2 distance, and inner product do not share the same scale or better/worse direction. An application may check `score > threshold`, while the adapter returns a distance where smaller values mean closer matches.
 
-Cần xác minh:
+Verify:
 
-- Adapter trả similarity hay distance.
-- Giá trị score có được biến đổi trước khi trả về không.
-- Higher-is-better hay lower-is-better.
-- Threshold áp dụng trước hay sau reranking.
-- Metric backend có đúng với cấu hình ứng dụng không.
+- Whether the adapter returns similarity or distance.
+- Whether score values are transformed before being returned.
+- Whether higher-is-better or lower-is-better applies.
+- Whether the threshold is applied before or after reranking.
+- Whether the backend metric matches the application configuration.
 
-Không copy threshold từ model/index cũ sang profile mới nếu chưa benchmark. Một threshold không phù hợp có thể làm retrieval trả rỗng dù vector và index vẫn hoạt động.
+Do not copy thresholds from an old model/index to a new profile without benchmarking. An unsuitable threshold can cause retrieval to return empty results even when vectors and indexes work properly.
 
-## 23. Kiểm tra index algorithm và query plan
+## 23. Checking the Index Algorithm and Query Plan
 
-Vector index như HNSW hoặc IVFFlat có tham số ảnh hưởng tốc độ và recall. Chúng không sửa được model mismatch nhưng có thể gây kết quả kém nếu cấu hình quá thấp hoặc query không dùng index như mong đợi.
+Vector indexes such as HNSW or IVFFlat have parameters affecting speed and recall. They cannot fix a model mismatch, but they can cause poor results if configured too low or if queries fail to use the index as expected.
 
-Với pgvector:
+For pgvector:
 
-- HNSW có tham số như m và ef_construction lúc build; hnsw.ef_search ảnh hưởng search.
-- IVFFlat có lists khi build và probes khi query.
-- Operator class phải khớp metric.
-- Query plan cần được kiểm tra để xác định index có được sử dụng.
+- HNSW has build-time parameters such as `m` and `ef_construction`; `hnsw.ef_search` affects search.
+- IVFFlat has `lists` at build time and `probes` at query time.
+- Operator class must match the metric.
+- The query plan should be inspected to confirm whether the index is used.
 
-Điều chỉnh index algorithm sau khi xác nhận embedding contract và metric. Nếu model/profile sai, tối ưu HNSW chỉ làm hệ thống tìm nhanh hơn trong không gian vector không tương thích.
+Tune index algorithm parameters only after confirming the embedding contract and metric. If the model/profile is wrong, optimizing HNSW only makes the system search faster in an incompatible vector space.
 
-## 24. Theo dõi lỗi embedding/index bằng observability
+## 24. Monitoring Embedding/Index Errors with Observability
 
-Các trường telemetry hữu ích mà không cần log nội dung:
+Useful telemetry fields without logging content:
 
-| Metric/event | Mục đích |
+| Metric/Event | Purpose |
 |---|---|
-| embedding_profile_id | Nhận biết profile đang chạy |
-| embedding_dimensions | Kiểm tra dimension thực tế |
-| index_profile_id | Kiểm tra profile index |
-| vector_store_name | Xác định backend/collection |
-| embedding_error_total | Đếm lỗi theo error code |
-| dimension_mismatch_total | Phát hiện sai chiều |
-| embedding_latency | Theo dõi provider |
-| vector_upsert_latency | Theo dõi lưu vector |
-| retrieval_latency | Theo dõi truy vấn |
-| retrieval_empty_rate | Phát hiện truy vấn không có kết quả |
-| retrieval_quality_score | Theo dõi benchmark/canary |
-| reembedding_progress | Theo dõi migration |
-| profile_mismatch_total | Phát hiện profile không tương thích |
+| `embedding_profile_id` | Identifies the active profile |
+| `embedding_dimensions` | Verifies actual dimensions |
+| `index_profile_id` | Verifies the index profile |
+| `vector_store_name` | Identifies the backend/collection |
+| `embedding_error_total` | Counts errors by error code |
+| `dimension_mismatch_total` | Detects dimension mismatches |
+| `embedding_latency` | Monitors provider latency |
+| `vector_upsert_latency` | Monitors vector storage latency |
+| `retrieval_latency` | Monitors query latency |
+| `retrieval_empty_rate` | Detects queries returning no results |
+| `retrieval_quality_score` | Tracks benchmark/canary quality |
+| `reembedding_progress` | Tracks migration progress |
+| `profile_mismatch_total` | Detects incompatible profiles |
 
-Không ghi raw question, document text hoặc vector values vào telemetry. Dùng request ID, batch ID và profile ID để nối log/trace. Không dùng tenant ID hoặc document ID làm metric label có cardinality cao nếu không có kiểm soát.
+Do not record raw questions, document text, or vector values in telemetry. Use request IDs, batch IDs, and profile IDs to correlate logs/traces. Do not use tenant IDs or document IDs as high-cardinality metric labels without controls.
 
-## 25. Cấu hình kiểm tra khi ứng dụng khởi động
+## 25. Configuring Startup Verification Checks
 
-Có thể fail fast nếu dimensions runtime không khớp với index manifest. Điều này tránh đợi đến request production đầu tiên mới phát hiện lỗi.
+You can fail fast if runtime dimensions do not match the index manifest. This avoids waiting until the first production request to discover the error.
 
-Ví dụ interface do ứng dụng định nghĩa:
+Example application-defined interfaces:
 
 ~~~java
 public interface EmbeddingProfileInspector {
@@ -783,81 +783,80 @@ public void verifyAtStartup(
 }
 ~~~
 
-Inspector là adapter nội bộ cần triển khai theo provider và VectorStore cụ thể. Probe nên dùng input synthetic, không dùng dữ liệu người dùng. Với môi trường có nhiều profile hoặc index generation, kiểm tra từng route/alias thay vì giả định chỉ có một index.
+These inspectors are internal adapters to be implemented per provider and `VectorStore`. Probing should use synthetic input, not user data. In environments with multiple profiles or index generations, verify each route/alias rather than assuming a single index.
 
-## 26. Bảng xử lý sự cố theo triệu chứng
+## 26. Symptom-Based Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Bước xác minh |
+| Symptom | Possible Cause | Verification Step |
 |---|---|---|
-| Insert báo expected N dimensions | Model output khác schema | Probe actual dimensions, inspect column |
-| Search báo dimension mismatch | Query encoder khác index | Kiểm tra query model/profile |
-| Search không lỗi nhưng recall giảm | Model/revision hoặc preprocessing khác | So sánh profile fingerprint và benchmark |
-| Chỉ tài liệu mới tìm được | Index trộn profile hoặc re-embed một phần | Group count theo profile ID |
-| Kết quả xếp hạng bất thường | Metric/operator class sai | Inspect indexdef và score semantics |
-| Index không được dùng | Operator class/query không khớp | EXPLAIN ANALYZE và SQL thực tế |
-| Một pod lỗi, pod khác bình thường | Config drift | So sánh runtime profile theo instance |
-| Sau deploy query trả rỗng | Index target/alias hoặc filter sai | Kiểm tra routing, metadata và canary |
-| Model mới dimension giống cũ nhưng quality giảm | Không gian embedding khác | So sánh model revision và chạy re-embed |
-| Migration xong thiếu tài liệu | Checkpoint hoặc source snapshot sai | Reconcile chunk IDs và source version |
+| Insert reports expected N dimensions | Model output differs from schema | Probe actual dimensions, inspect column |
+| Search reports dimension mismatch | Query encoder differs from index | Check query model/profile |
+| Search succeeds but recall drops | Different model/revision or preprocessing | Compare profile fingerprints and benchmarks |
+| Only new documents are found | Mixed profiles in index or partial re-embed | Group counts by profile ID |
+| Abnormal ranking order | Wrong metric/operator class | Inspect `indexdef` and score semantics |
+| Index is not used | Operator class/query mismatch | `EXPLAIN ANALYZE` and actual SQL |
+| One pod fails, others work | Config drift | Compare runtime profiles per instance |
+| Queries return empty after deploy | Wrong target index/alias or filter | Check routing, metadata, and canary |
+| New model has same dimension but worse quality | Different embedding space | Compare model revisions and re-embed |
+| Documents missing after migration | Wrong checkpoint or source snapshot | Reconcile chunk IDs and source versions |
 
-## 27. Bài thực hành: điều tra và khôi phục index không tương thích
+## 27. Lab Exercise: Investigating and Recovering an Incompatible Index
 
-Tạo môi trường thử nghiệm có vector store và hai embedding profile giả lập. Profile A dùng dimensions 768; profile B dùng dimensions 1.024. Có thể dùng model thật trong môi trường test hoặc mock embedding adapter, nhưng phải kiểm tra đúng contract.
+Set up a test environment with a vector store and two simulated embedding profiles. Profile A uses 768 dimensions; profile B uses 1,024 dimensions. You may use real models in a test environment or mock embedding adapters, provided they enforce the exact contract.
 
-1. Tạo index A với dimensions 768 và metric cosine.
-2. Nạp một tập tài liệu synthetic bằng profile A.
-3. Ghi manifest profile A và metadata trên chunk.
-4. Thay query embedding sang profile B nhưng giữ index A.
-5. Quan sát lỗi dimension mismatch hoặc kết quả không hợp lệ tùy backend.
-6. Khôi phục query profile A và xác nhận canary tìm được tài liệu.
-7. Tạo profile C có cùng dimensions 768 nhưng model ID khác.
-8. Chứng minh dimensions bằng nhau không chứng minh semantic compatibility bằng benchmark.
-9. Tạo index C riêng với manifest profile C.
-10. Re-embed source documents bằng profile C.
-11. Kiểm tra count, dimensions, finite values, tenant metadata và source version.
-12. Chạy Recall@k/nDCG trên cùng query set.
-13. Kiểm tra metric, operator class và query plan.
-14. Chạy shadow query hoặc canary.
-15. Chuyển routing sang index C sau khi đạt tiêu chí.
-16. Giữ index A trong rollback window.
-17. Mô phỏng rollback và xác nhận query profile/index routing quay lại đồng bộ.
+1. Create index A with 768 dimensions and cosine metric.
+2. Ingest a synthetic document set using profile A.
+3. Record the profile A manifest and metadata on chunks.
+4. Switch the query embedding to profile B while keeping index A.
+5. Observe the dimension mismatch error or invalid results depending on the backend.
+6. Restore query profile A and confirm the canary locates the documents.
+7. Create profile C with the same 768 dimensions but a different model ID.
+8. Demonstrate via benchmark that equal dimensions do not prove semantic compatibility.
+9. Create a separate index C with the profile C manifest.
+10. Re-embed source documents using profile C.
+11. Verify counts, dimensions, finite values, tenant metadata, and source versions.
+12. Run Recall@k/nDCG on the same query set.
+13. Verify metric, operator class, and query plan.
+14. Run shadow queries or a canary.
+15. Switch routing to index C once criteria are met.
+16. Keep index A during the rollback window.
+17. Simulate a rollback and confirm query profile/index routing revert in sync.
 
-Bài thực hành đạt khi người học có thể xác định lỗi nằm ở dimensions, model profile hay metric/index; giải thích vì sao vector cùng chiều vẫn có thể không tương thích; và thực hiện re-embedding/migration mà không trộn profile hoặc làm mất tenant metadata.
+The exercise succeeds when learners can pinpoint whether the fault lies in dimensions, model profile, or metric/index; explain why vectors of the same dimension can still be incompatible; and execute re-embedding/migration without mixing profiles or losing tenant metadata.
 
-## 28. Checklist trước khi phát hành
+## 28. Pre-Release Checklist
 
-- [ ] Có embedding profile được version hóa.
-- [ ] Đã ghi provider, model, revision và output dimensions.
-- [ ] Document encoder và query encoder là một cặp tương thích.
-- [ ] Prefix/task instruction được áp dụng đúng.
-- [ ] Preprocessing, tokenizer và chunker version được ghi nhận.
-- [ ] Normalization policy nhất quán.
-- [ ] Runtime vector dimensions được kiểm tra.
-- [ ] Vector không null, rỗng, NaN hoặc Infinity.
-- [ ] Index schema dimensions khớp profile.
-- [ ] Distance metric và operator class tương thích.
-- [ ] Score semantics và threshold được xác nhận.
-- [ ] Index manifest có profile ID/fingerprint.
-- [ ] Không trộn vector của model không tương thích.
-- [ ] Ingestion và query dùng đúng model/profile.
-- [ ] Spring AI VectorStore được cấu hình với đúng EmbeddingModel.
-- [ ] Không embedding trùng ngoài ý muốn trong pipeline.
-- [ ] Migration dùng index generation mới khi profile thay đổi.
-- [ ] Re-embedding lấy lại source text và có checkpoint.
-- [ ] Tenant, ACL, document version và metadata được bảo toàn.
-- [ ] Có canary query và benchmark retrieval.
-- [ ] Đã kiểm tra query plan/index usage.
-- [ ] Có shadow/canary, rollback và thời gian giữ index cũ.
-- [ ] Observability chỉ ghi profile, dimensions và error code; không ghi nội dung/vector.
-- [ ] Có startup compatibility check và regression test.
+- [ ] Embedding profile is versioned.
+- [ ] Provider, model, revision, and output dimensions are recorded.
+- [ ] Document encoder and query encoder form a compatible pair.
+- [ ] Prefixes/task instructions are applied properly.
+- [ ] Preprocessing, tokenizer, and chunker versions are recorded.
+- [ ] Normalization policy is consistent.
+- [ ] Runtime vector dimensions are verified.
+- [ ] Vectors are not null, empty, `NaN`, or `Infinity`.
+- [ ] Index schema dimensions match the profile.
+- [ ] Distance metric and operator class are compatible.
+- [ ] Score semantics and thresholds are confirmed.
+- [ ] Index manifest includes profile ID/fingerprint.
+- [ ] Vectors from incompatible models are never mixed.
+- [ ] Ingestion and query use the right model/profile.
+- [ ] Spring AI `VectorStore` is configured with the right `EmbeddingModel`.
+- [ ] No unintended duplicate embedding occurs in the pipeline.
+- [ ] Migration uses a new index generation whenever the profile changes.
+- [ ] Re-embedding reads back source text and uses checkpoints.
+- [ ] Tenant, ACL, document version, and metadata are preserved.
+- [ ] Canary queries and retrieval benchmarks are in place.
+- [ ] Query plans/index usage have been verified.
+- [ ] Shadow/canary, rollback, and old-index retention windows exist.
+- [ ] Observability records only profile, dimensions, and error codes; never content/vectors.
+- [ ] Startup compatibility checks and regression tests exist.
 
-Khi chẩn đoán lỗi embedding, hãy kiểm tra dimensions trước vì đây là lỗi cấu trúc dễ xác nhận. Nếu dimensions khớp nhưng chất lượng giảm, so sánh toàn bộ embedding profile, preprocessing, metric và index metadata. Trong SPRING_AI_RAG, chỉ dùng vector có cùng hợp đồng hoặc cặp encoder tương thích trong một index generation. Khi đổi model hoặc dimensions, tạo index mới, re-embed từ source và kiểm chứng bằng canary trước khi chuyển traffic.
+When diagnosing embedding errors, check dimensions first because it is a structural error that is easy to confirm. If dimensions match yet quality degrades, compare the full embedding profile, preprocessing, metric, and index metadata. In SPRING_AI_RAG, use only vectors sharing the same contract or compatible encoder pair within one index generation. When changing models or dimensions, create a new index, re-embed from source, and validate with a canary before switching traffic.
 
-## 29. Tài liệu tham khảo
+## 29. References
 
 - Spring AI Reference — Embeddings: https://docs.spring.io/spring-ai/reference/api/embeddings.html
 - Spring AI Reference — Vector Databases: https://docs.spring.io/spring-ai/reference/api/vectordbs.html
 - pgvector — Vector similarity search: https://github.com/pgvector/pgvector
 - PostgreSQL Documentation — Information Schema: https://www.postgresql.org/docs/current/information-schema.html
 - PostgreSQL Documentation — EXPLAIN: https://www.postgresql.org/docs/current/using-explain.html
-

@@ -1,95 +1,95 @@
-# Truyền QueryOptions cùng truy vấn khai báo
+# Passing QueryOptions with Declarative Queries
 
-## 1. Vấn đề: cùng một câu CQL nhưng mỗi lần gọi có yêu cầu thực thi khác nhau
+## 1. The Problem: One CQL Query, Different Execution Needs per Call
 
-Trong **Spring Data Cassandra**, repository thường định nghĩa các truy vấn CQL bằng annotation `@Query`. Ví dụ, một truy vấn lấy sự kiện theo tài khoản và ngày có thể được dùng bởi nhiều trường hợp:
+In **Spring Data Cassandra**, repositories often define CQL queries using `@Query`. For instance, a query retrieving activities by account and day may serve several callers:
 
-- Màn hình hoạt động gần đây cần kết quả nhanh với một **fetch page size** phù hợp.
-- Tác vụ nội bộ cần đặt **timeout** riêng để tránh giữ request quá lâu.
-- Một luồng đọc nhất định cần **consistency level (CL)** đã được đánh giá theo replication factor (RF) và yêu cầu nghiệp vụ.
-- Khi chẩn đoán sự cố, nhóm phát triển cần bật **tracing** một cách có chọn lọc mà không sửa CQL.
+- A recent-activity screen needs fast responses with an appropriate **fetch page size**.
+- An internal job needs its own **timeout** so it does not hold requests too long.
+- A particular read path needs a **consistency level (CL)** evaluated against the replication factor (RF) and business requirements.
+- While troubleshooting an incident, engineers want to turn on **tracing** selectively without editing CQL.
 
-Nếu viết một repository method mới cho mỗi tổ hợp timeout/page size/consistency, code sẽ lặp lại và khó bảo trì. Spring Data Cassandra cung cấp **`QueryOptions`** để truyền các tùy chọn thực thi tại **thời điểm gọi repository method**, kể cả method có `@Query` khai báo chuỗi CQL.
+Writing a new repository method for every combination of timeout, page size, and consistency leads to duplicated, hard-to-maintain code. Spring Data Cassandra provides **`QueryOptions`** to pass execution options at **repository invocation time**, including on methods annotated with explicit `@Query` CQL strings.
 
-Ý tưởng trung tâm:
+Core idea:
 
 ```text
 @Query("SELECT ... WHERE ... ?0 ... ?1")
-List<Entity> find...(giá_trị_1, giá_trị_2, QueryOptions options);
-                                             |
-                           không bind vào WHERE; áp dụng lên statement
+List<Entity> find...(value1, value2, QueryOptions options);
+                                           |
+                         not bound to WHERE; applied to the statement
 ```
 
-**`QueryOptions` thuộc tầng thực thi query, không thuộc dữ liệu truy vấn.** Nó không thay đổi schema, không thêm điều kiện `WHERE`, không đổi partition key, không tự tạo `LIMIT` và không biến một truy vấn CQL không hợp lệ thành hợp lệ.
+**`QueryOptions` belongs to the query execution layer, not the query data.** It does not change the schema, add `WHERE` filters, alter the partition key, add `LIMIT`, or turn an invalid CQL query into a valid one.
 
-Sau bài học, bạn sẽ biết:
+After this lesson, you will know how to:
 
-1. Khai báo đúng `QueryOptions` trong chữ ký phương thức repository có `@Query`.
-2. Dùng `QueryOptions.builder()` để lựa chọn consistency, page size, timeout, idempotency và tracing.
-3. Phân biệt tham số **bind vào CQL** với tham số **điều khiển thực thi**.
-4. Hiểu mối quan hệ giữa `LIMIT`, `pageSize`, repository trả `List` và phân trang có paging state.
-5. Phân tích ảnh hưởng RF/CL, timeout/retry và thiết kế bảng theo truy vấn.
-6. Kiểm thử rằng options thực sự được áp dụng, thay vì chỉ thấy Java code biên dịch thành công.
+1. Declare `QueryOptions` properly in a `@Query` repository method signature.
+2. Use `QueryOptions.builder()` to configure consistency, page size, timeout, idempotency, and tracing.
+3. Distinguish parameters **bound into CQL** from parameters **controlling execution**.
+4. Understand the relationship between `LIMIT`, `pageSize`, `List`-returning methods, and paging-state pagination.
+5. Analyze the impact of RF/CL, timeouts/retries, and query-driven table design.
+6. Test that options are actually applied, rather than just verifying that Java code compiles.
 
-Bài thuộc chương **Truy vấn `@Query`** của module `SPRING_DATA_CASSANDRA`, tập trung vào API repository kết hợp CQL, entity mapping và mô hình dữ liệu phân tán của Apache Cassandra.
+This lesson belongs to the **`@Query` Queries** chapter of the `SPRING_DATA_CASSANDRA` module, focusing on repository APIs combined with CQL, entity mapping, and Apache Cassandra's distributed data model.
 
-> Ví dụ sử dụng Spring Data Cassandra 4.x, Java Driver 4.x và cấu hình thường gặp của Spring Boot 3.x. Package, builder và hành vi của `QueryOptions` đã được đối chiếu với tài liệu Spring Data Cassandra; khi nâng cấp phiên bản cần xác minh lại API và chạy integration test.
+> Examples target Spring Data Cassandra 4.x, Java Driver 4.x, and typical Spring Boot 3.x configuration. Package names, builders, and `QueryOptions` behavior match Spring Data Cassandra documentation; when upgrading versions, re-verify APIs and run integration tests.
 
-## 2. QueryOptions là gì và được xử lý ở đâu?
+## 2. What Is QueryOptions and Where Is It Handled?
 
-`QueryOptions` là class trong package:
+`QueryOptions` lives in package:
 
 ```java
 import org.springframework.data.cassandra.core.cql.QueryOptions;
 ```
 
-Nó mô tả các tùy chọn cần áp dụng vào query khi thực thi. Spring Data Cassandra **nhận biết tham số kiểu `QueryOptions` trong repository method như tham số đặc biệt**, không xem đây là giá trị dùng để thay dấu `?0`, `?1` trong chuỗi `@Query`.
+It describes execution-time options applied to a query. Spring Data Cassandra **recognizes a `QueryOptions` parameter on a repository method as a special parameter**, rather than treating it as a value for `?0`, `?1` in the `@Query` string.
 
 ```mermaid
 flowchart TD
-    A["Service gọi repository<br/>accountId, day, from, to, options"] --> B["Repository proxy Spring Data"]
+    A["Service calls repository<br/>accountId, day, from, to, options"] --> B["Spring Data repository proxy"]
     B --> C["@Query CQL + bind values<br/>?0, ?1, ?2, ?3"]
     B --> D["QueryOptions<br/>CL / pageSize / timeout / idempotent"]
     C --> E["Statement / Java Driver"]
     D --> E
-    E --> F["Coordinator Cassandra"]
-    F --> G["Replica theo partition key, RF và CL"]
-    G --> H["ResultSet / mapping thành entity"]
+    E --> F["Cassandra coordinator"]
+    F --> G["Replicas by partition key, RF, and CL"]
+    G --> H["ResultSet / mapped to entities"]
 ```
 
-Điều quan trọng là **hai kênh thông tin riêng biệt**:
+The key concept is **two separate channels**:
 
-| Kênh | Đầu vào | Tác dụng |
+| Channel | Input | Effect |
 | --- | --- | --- |
-| **Query arguments** | `UUID accountId`, `LocalDate day`, `Instant from`, `Instant to` | Gắn giá trị vào các vị trí `?0`…`?3` của `@Query`; xác định **dữ liệu nào** cần đọc. |
-| **QueryOptions** | `consistencyLevel`, `pageSize`, `timeout`, `idempotent`, … | Điều chỉnh **cách statement được thực thi**; không tham gia biểu thức `WHERE`. |
+| **Query arguments** | `UUID accountId`, `LocalDate day`, `Instant from`, `Instant to` | Bound to positions `?0`…`?3` in `@Query`; determines **which data** is read. |
+| **QueryOptions** | `consistencyLevel`, `pageSize`, `timeout`, `idempotent`, … | Tunes **how the statement is executed**; never participates in `WHERE`. |
 
-Ví dụ một method có **năm tham số Java** nhưng câu CQL chỉ có **bốn bind markers**. Tham số thứ năm là `QueryOptions` và không được thêm marker `?4` cho nó.
+For example, a method has **five Java parameters**, yet the CQL string has only **four bind markers**. The fifth parameter is `QueryOptions` and must not have a `?4` marker.
 
-Các giá trị không được đặt trong `QueryOptions` sẽ lấy mặc định từ cấu hình/hạ tầng tương ứng theo cơ chế của phiên bản đang dùng. Chỉ các giá trị đã đặt mới được áp dụng lên statement. Không cần lặp lại mọi tham số mặc định trong mỗi lần gọi.
+Any field left unset in `QueryOptions` falls back to infrastructure/profile defaults according to your version's resolution rules. Only explicitly set options are applied to the statement, so there is no need to repeat every default on every call.
 
-### Đừng nhầm với các kiểu gần tên
+### Do Not Confuse with Similarly Named Types
 
-- `org.springframework.data.cassandra.core.cql.QueryOptions`: lớp tùy chọn của **Spring Data Cassandra** dùng ở repository method.
-- `org.springframework.data.cassandra.core.query.Query`: đối tượng để xây truy vấn khi dùng `CassandraTemplate`; không phải chính `QueryOptions`.
-- `com.datastax.oss.driver.api.core.cql.BoundStatement`: statement của **Java Driver** có API điều khiển các lựa chọn trực tiếp, như `setPageSize` hoặc `setConsistencyLevel`.
-- `org.springframework.data.domain.Pageable`: đối tượng của Spring Data mô tả việc phân trang, không đồng nghĩa với `QueryOptions.pageSize`.
-- `WriteOptions` hoặc `InsertOptions`/`UpdateOptions`: các tùy chọn khác trong API ghi của Spring Data, không phải lý do để tự đặt TTL hay điều kiện ghi vào `QueryOptions` của một `SELECT`.
+- `org.springframework.data.cassandra.core.cql.QueryOptions`: the **Spring Data Cassandra** options class used in repository methods.
+- `org.springframework.data.cassandra.core.query.Query`: the query-builder object used with `CassandraTemplate`; not `QueryOptions`.
+- `com.datastax.oss.driver.api.core.cql.BoundStatement`: the **Java Driver** statement offering direct controls such as `setPageSize` or `setConsistencyLevel`.
+- `org.springframework.data.domain.Pageable`: Spring Data's pagination abstraction, not synonymous with `QueryOptions.pageSize`.
+- `WriteOptions`, `InsertOptions`, or `UpdateOptions`: options in Spring Data's write APIs, not reasons to put TTLs or write conditions into `QueryOptions` for a `SELECT`.
 
-## 3. Chuẩn bị schema Cassandra theo truy vấn
+## 3. Designing the Cassandra Schema Around the Query
 
-### 3.1. Yêu cầu nghiệp vụ và partition key
+### 3.1. Business Requirement and Partition Key
 
-Giả sử có màn hình cần hiển thị **những hoạt động của một tài khoản trong một ngày**, có thể giới hạn thêm khoảng thời gian. Để query không phải quét toàn cluster, ta thiết kế bảng với:
+Suppose a screen displays **an account's activities on a single day**, optionally narrowed to a time range. To avoid cluster-wide scans, design the table with:
 
 - **Partition key**: `(account_id, activity_day)`.
-- **Clustering columns**: `(occurred_at, activity_id)`, trong đó thời điểm giảm dần.
-- Các thuộc tính như `activity_type` và `description` là cột dữ liệu thường.
+- **Clustering columns**: `(occurred_at, activity_id)`, with timestamps ordered descending.
+- Attributes like `activity_type` and `description` as regular columns.
 
-Để thực hành trên một node ở DC `dc1`, tạo keyspace và bảng:
+To practice on a single node in DC `dc1`, create the keyspace and table:
 
 ```sql
--- Lab một node, RF=1; không dùng nguyên cấu hình này cho production.
+-- Single-node lab, RF=1; do not use this configuration as-is in production.
 CREATE KEYSPACE IF NOT EXISTS learning
 WITH replication = {
   'class': 'NetworkTopologyStrategy',
@@ -110,11 +110,11 @@ CREATE TABLE IF NOT EXISTS learning.activity_by_account_day (
 );
 ```
 
-**Vì sao `activity_day` nằm trong partition key?** Truy vấn định vị theo tài khoản/ngày. Trong Cassandra, phân bucket theo ngày làm mỗi partition có phạm vi dữ liệu hữu hạn hơn so với một partition chứa toàn bộ lịch sử. Tuy nhiên, một tài khoản có hàng triệu hoạt động mỗi ngày vẫn có thể tạo **hot partition**; cần đo workload để chọn bucket phù hợp.
+**Why is `activity_day` in the partition key?** Queries target a specific account and day. Bucketing by day bounds each partition compared to storing an account's entire history in a single partition. Still, an account with millions of activities per day can create a **hot partition**; measure your workload to choose the right bucket granularity.
 
-**Vì sao `activity_id` là clustering column thứ hai?** Hai hoạt động có thể xảy ra trong cùng một mili giây; dùng `activity_id` giúp không biến chúng thành cùng một khóa hàng.
+**Why is `activity_id` the second clustering column?** Two activities can occur in the same millisecond; adding `activity_id` prevents them from colliding into the same row key.
 
-### 3.2. Dữ liệu mẫu có thể đọc lại
+### 3.2. Reproducible Sample Data
 
 ```sql
 INSERT INTO learning.activity_by_account_day (
@@ -126,7 +126,7 @@ INSERT INTO learning.activity_by_account_day (
     '2026-11-25T08:00:00Z',
     22222222-2222-2222-2222-222222222222,
     'LOGIN',
-    'Đăng nhập'
+    'Sign in'
 );
 
 INSERT INTO learning.activity_by_account_day (
@@ -138,7 +138,7 @@ INSERT INTO learning.activity_by_account_day (
     '2026-11-25T09:00:00Z',
     33333333-3333-3333-3333-333333333333,
     'VIEW',
-    'Xem chi tiết đơn hàng'
+    'View order details'
 );
 
 INSERT INTO learning.activity_by_account_day (
@@ -150,11 +150,11 @@ INSERT INTO learning.activity_by_account_day (
     '2026-11-25T10:00:00Z',
     44444444-4444-4444-4444-444444444444,
     'PURCHASE',
-    'Thanh toán'
+    'Checkout payment'
 );
 ```
 
-Câu query dưới đây là cơ sở của repository:
+The query below forms the basis of the repository method:
 
 ```sql
 SELECT account_id, activity_day, occurred_at,
@@ -167,13 +167,13 @@ WHERE account_id = 11111111-1111-1111-1111-111111111111
 LIMIT 100;
 ```
 
-Kết quả gồm ba hoạt động, theo thứ tự mặc định `10:00`, `09:00`, `08:00`. Khoảng `[08:00, 11:00)` là **nửa mở**: bao gồm mốc bắt đầu nhưng không lấy hàng ở mốc 11:00.
+The result contains three activities in default clustering order: `10:00`, `09:00`, `08:00`. The interval `[08:00, 11:00)` is **half-open**: it includes the start timestamp and excludes rows at `11:00`.
 
-Nếu chỉ thêm `QueryOptions` mà bỏ `account_id` hoặc `activity_day` khỏi `WHERE`, truy vấn không tự động trở thành hiệu quả. **QueryOptions không sửa thiếu partition key**.
+Adding `QueryOptions` while dropping `account_id` or `activity_day` from `WHERE` will not magically make the query efficient. **QueryOptions cannot fix a missing partition key.**
 
-## 4. Kết nối Spring Boot và chuẩn bị entity
+## 4. Connecting Spring Boot and Preparing the Entity
 
-Ứng dụng **Spring Boot 3.x** có thể thêm starter:
+A **Spring Boot 3.x** application can add the starter:
 
 ```groovy
 dependencies {
@@ -181,7 +181,7 @@ dependencies {
 }
 ```
 
-Cấu hình `application.yml`:
+Configuration in `application.yml`:
 
 ```yaml
 spring:
@@ -193,15 +193,15 @@ spring:
     schema-action: NONE
 ```
 
-- `contact-points` là endpoint ban đầu của Java Driver. `127.0.0.1` thích hợp khi Spring Boot chạy trên máy host và container Cassandra publish cổng `9042`.
-- Nếu app chạy **trong cùng Docker network** với service Cassandra, dùng hostname service tương ứng; `localhost` bên trong app container là chính app container.
-- `local-datacenter` phải đúng tên DC Cassandra công bố qua `system.local`.
-- `keyspace-name` phải tồn tại; `schema-action: NONE` phù hợp khi DDL được quản lý qua script/migration.
-- Với phiên bản Spring Boot khác, cần đối chiếu namespace cấu hình, vì các ví dụ cũ có thể dùng `spring.data.cassandra.*`.
+- `contact-points` sets the initial Java Driver endpoints. `127.0.0.1` works when Spring Boot runs on the host and the Cassandra container publishes port `9042`.
+- If the app runs **in the same Docker network** as the Cassandra service, use the service hostname instead; `localhost` inside an app container refers to the app container itself.
+- `local-datacenter` must match the DC name Cassandra advertises in `system.local`.
+- `keyspace-name` must already exist; `schema-action: NONE` is appropriate when DDL is managed by migration scripts.
+- On older Spring Boot versions, check the configuration namespace, as older examples used `spring.data.cassandra.*`.
 
-### Entity mapping cho composite primary key
+### Entity Mapping for a Composite Primary Key
 
-Để tập trung vào `@Query`, ví dụ dùng `@PrimaryKeyColumn` trực tiếp trên entity:
+To keep the focus on `@Query`, this example places `@PrimaryKeyColumn` directly on the entity:
 
 ```java
 package com.example.activity.domain;
@@ -250,16 +250,16 @@ public class ActivityRecord {
     public String getActivityType() { return activityType; }
     public String getDescription() { return description; }
 
-    // Bổ sung constructor/factory và mutator có kiểm soát
-    // nếu ứng dụng cần tạo/ghi ActivityRecord bằng repository.
+    // Add controlled constructor/factory and mutators
+    // if the application needs to create/write ActivityRecord via repository.
 }
 ```
 
-Đây là một entity **đủ để minh họa đọc/mapping**; trong dự án thực tế hãy hoàn thiện constructors và việc tạo đối tượng. Nếu chuyển sang `@PrimaryKeyClass`, cần mapping các thành phần khóa và chọn kiểu ID repository tương ứng. `QueryOptions` vẫn hoạt động độc lập với cách biểu diễn ID của entity.
+This entity is **sufficient to illustrate reading/mapping**; in a real project, complete the constructors and instantiation logic. If you switch to `@PrimaryKeyClass`, map the key components and adjust the repository ID type accordingly. `QueryOptions` works independently of how the entity's ID is modeled.
 
-## 5. Khai báo @Query có thêm tham số QueryOptions
+## 5. Declaring `@Query` with a `QueryOptions` Parameter
 
-Đây là phần cốt lõi. Repository khai báo một phương thức có bốn tham số bind CQL và một tham số `QueryOptions`:
+This is the core pattern. The repository declares a method with four CQL-bound parameters and one `QueryOptions` parameter:
 
 ```java
 package com.example.activity.repository;
@@ -296,31 +296,31 @@ public interface ActivityRepository
 }
 ```
 
-Đọc chữ ký bằng bảng sau:
+Signature breakdown:
 
-| Vị trí trong method | Giá trị Java | Vị trí ở câu `@Query` | Vai trò |
+| Parameter Position | Java Type & Name | Position in `@Query` | Role |
 | --- | --- | --- | --- |
-| 1 | `UUID accountId` | `?0` | Thành phần đầu partition key. |
-| 2 | `LocalDate activityDay` | `?1` | Thành phần thứ hai partition key. |
-| 3 | `Instant fromInclusive` | `?2` | Ranh giới bắt đầu, bao gồm. |
-| 4 | `Instant toExclusive` | `?3` | Ranh giới kết thúc, loại trừ. |
-| 5 | `QueryOptions options` | **Không có marker** | Cấu hình thực thi statement. |
+| 1 | `UUID accountId` | `?0` | First component of partition key. |
+| 2 | `LocalDate activityDay` | `?1` | Second component of partition key. |
+| 3 | `Instant fromInclusive` | `?2` | Start bound, inclusive. |
+| 4 | `Instant toExclusive` | `?3` | End bound, exclusive. |
+| 5 | `QueryOptions options` | **No marker** | Statement execution configuration. |
 
-**Điểm không được nhầm:** `QueryOptions` là **special parameter**. Không viết thêm `?4` chỉ vì method có tham số Java thứ năm. Nếu bạn muốn thêm một điều kiện dữ liệu khác trong CQL, phải khai báo một tham số query bình thường có kiểu và marker tương ứng.
+**Do not make this mistake:** `QueryOptions` is a **special parameter**. Never write `?4` just because the method has a fifth Java parameter. If you want another data filter in CQL, declare a normal query parameter with its own type and placeholder.
 
-### Điều gì xảy ra khi gọi method?
+### What Happens When the Method Is Called?
 
-1. Spring Data tìm câu CQL định nghĩa trong `@Query`.
-2. Các giá trị `accountId`, `activityDay`, `fromInclusive` và `toExclusive` được bind theo vị trí `?0`…`?3`.
-3. `QueryOptions` được nhận diện riêng và những option đã cấu hình được áp dụng vào statement.
-4. Java Driver gửi request tới Cassandra, định tuyến theo thông tin keyspace, contact points, local DC và partition key.
-5. Kết quả được Spring Data chuyển từ row sang `ActivityRecord`; vì trả `List` nên caller nhận toàn bộ hàng do câu query trả về, tối đa `100` theo `LIMIT` trong ví dụ.
+1. Spring Data reads the CQL defined in `@Query`.
+2. `accountId`, `activityDay`, `fromInclusive`, and `toExclusive` are bound to `?0`…`?3`.
+3. `QueryOptions` is recognized separately and its configured options are applied to the statement.
+4. The Java Driver sends the request to Cassandra, routing via keyspace, contact points, local DC, and partition key.
+5. Spring Data maps returned rows into `ActivityRecord` instances; because it returns `List`, the caller receives all returned rows, up to `100` per `LIMIT`.
 
-Không nhất thiết phải khai báo tham số `QueryOptions` ở cuối về mặt cú pháp API, nhưng **đặt cuối** làm chữ ký dễ đọc, giảm nhầm thứ tự bind khi bảo trì. Cần một bộ integration test để phát hiện đổi thứ tự `?0`/`?1` và mapping sai.
+Syntactically, `QueryOptions` does not strictly have to appear last, but **putting it last** makes the signature readable and reduces bind-index mistakes during maintenance. Keep an integration test suite to catch swapped `?0`/`?1` parameters or mapping errors.
 
-## 6. Tạo QueryOptions bằng builder và truyền từ service
+## 6. Building QueryOptions with the Builder and Passing It from a Service
 
-### 6.1. Ví dụ đầy đủ với các lựa chọn phổ biến
+### 6.1. Complete Example with Common Options
 
 ```java
 package com.example.activity.service;
@@ -354,12 +354,12 @@ public class ActivityService {
         if (accountId == null || day == null
                 || fromInclusive == null || toExclusive == null) {
             throw new IllegalArgumentException(
-                "Account, ngay va khoang thoi gian la bat buoc");
+                "Account, day, and time range are required");
         }
 
         if (fromInclusive.isAfter(toExclusive)) {
             throw new IllegalArgumentException(
-                "from phai nho hon hoac bang to");
+                "from must be less than or equal to to");
         }
 
         if (fromInclusive.equals(toExclusive)) {
@@ -379,19 +379,19 @@ public class ActivityService {
 }
 ```
 
-Diễn giải:
+Explanation:
 
-- `LOCAL_ONE`: mức nhất quán **ví dụ của lab RF=1**, không phải giá trị chuẩn áp dụng mọi cluster và nghiệp vụ.
-- `pageSize(25)`: Java Driver có mục tiêu fetch dữ liệu theo các trang khoảng 25 hàng; không giới hạn cả query xuống 25 hàng.
-- `timeout(Duration.ofSeconds(3))`: giới hạn thời gian chờ theo statement; không thay đổi cấu hình timeout server hoặc SLA của toàn hệ thống.
-- `idempotent(true)`: đánh dấu `SELECT` trong ví dụ là thao tác đọc không tạo mutation, giúp driver áp dụng chính sách phù hợp khi retry/speculative execution được cấu hình. Không dùng `true` cho mọi loại ghi.
-- Chỉ tạo `QueryOptions` cho lần gọi đó; không cần tái cấu hình toàn bộ `CqlSession`.
+- `LOCAL_ONE`: an **illustrative consistency level for a lab with RF=1**, not a universal standard for every cluster and business flow.
+- `pageSize(25)`: instructs the Java Driver to fetch results in chunks of roughly 25 rows; it does not cap the total query result at 25 rows.
+- `timeout(Duration.ofSeconds(3))`: sets a per-statement wait limit; it does not alter server-side timeout configs or system-wide SLAs.
+- `idempotent(true)`: marks this `SELECT` as a non-mutating read so the driver can apply configured retry/speculative-execution policies. Never blindly pass `true` for all writes.
+- Applies `QueryOptions` to this single call without reconfiguring the entire `CqlSession`.
 
-**Giới hạn:** Method này đọc **một partition** ứng với `accountId` và `day`. Nếu client truyền khoảng vượt nhiều ngày, code vẫn không tự đọc các partition ngày khác. API nên yêu cầu khoảng thuộc bucket đã chọn hoặc có lớp điều phối đọc nhiều bucket có giới hạn.
+**Limitation:** This method reads **one partition** corresponding to `accountId` and `day`. If a caller passes a range spanning multiple days, the code will not automatically read other daily partitions. Either require ranges within the chosen bucket or add a bounded multi-bucket orchestration layer.
 
-### 6.2. Tạo một cấu hình cơ sở có thể tái sử dụng
+### 6.2. Creating a Reusable Base Profile
 
-`QueryOptions` được xây bằng builder và mô tả các lựa chọn nhất quán; có thể tạo cấu hình cơ sở cho một nhóm truy vấn:
+`QueryOptions` is immutable and built via a builder, so you can define a shared baseline for a family of queries:
 
 ```java
 import java.time.Duration;
@@ -411,31 +411,31 @@ QueryOptions compactReadOptions = baseReadOptions
     .build();
 ```
 
-`mutate()` giúp tạo builder khởi tạo từ options đã có và tạo một options mới. Đây là cách thuận tiện để dùng một profile đọc mặc định nhưng thay đổi một lựa chọn theo use case.
+`mutate()` initializes a builder from an existing `QueryOptions` to derive a new instance. This is convenient for sharing a default read profile while overriding one setting for a specific use case.
 
-Khi các option đi vào code nghiệp vụ, nên gói chúng trong một **chính sách truy cập dữ liệu** (factory/service) thay vì để bất kỳ HTTP caller nào tự chọn CL, timeout hoặc bật tracing tùy ý. Cấu hình thực thi cần được kiểm soát, đo lường và review.
+In production code, encapsulate options inside a **data-access policy** (factory or service) rather than letting arbitrary HTTP callers pick CL, timeouts, or tracing flags. Execution settings must be controlled, measured, and reviewed.
 
-## 7. Các trường QueryOptions thường gặp
+## 7. Common QueryOptions Fields
 
-Những lựa chọn dưới đây thuộc API `QueryOptions.QueryOptionsBuilder` trong các nhánh Spring Data Cassandra hiện đại:
+The following options belong to `QueryOptions.QueryOptionsBuilder` in modern Spring Data Cassandra releases:
 
-| Lựa chọn | Ví dụ builder | Vai trò | Cần cảnh giác |
+| Option | Builder Example | Purpose | Watch Out For |
 | --- | --- | --- | --- |
-| **Consistency level** | `consistencyLevel(DefaultConsistencyLevel.LOCAL_ONE)` | Số phản hồi replica cần có theo topology/CL cho request. | Không sửa RF và không bảo đảm mọi ứng dụng đọc thấy cùng một ảnh chụp transaction. |
-| **Page size** | `pageSize(25)` | Mục tiêu số hàng được lấy theo mỗi fetch của result set. | **Không** phải tổng số hàng và không phải page number/offset. |
-| **Timeout** | `timeout(Duration.ofSeconds(3))` | Giới hạn thời gian chờ request trong driver. | Không tự tăng tốc query nặng; timeout không chứng minh ghi thất bại. |
-| **Idempotent** | `idempotent(true)` | Cho driver biết statement có thể thử lại theo chính sách phù hợp hay không. | Đánh dấu sai ở ghi có side effect gây lặp tác động. |
-| **Tracing** | `tracing(true)` | Yêu cầu tracing phía Cassandra cho câu lệnh khi cần chẩn đoán. | Tăng chi phí, có thể làm lộ metadata truy vấn; chỉ bật có chọn lọc. |
-| **Execution profile** | `executionProfile("read-profile")` | Chọn profile đã cấu hình trong Java Driver. | Profile phải tồn tại; kiểm tra cách option rõ ràng phối hợp với profile. |
-| **Keyspace** | `keyspace(CqlIdentifier.fromCql("learning"))` | Chỉ định keyspace gắn với statement khi use case yêu cầu. | Đổi keyspace không tự đổi entity schema, bảng hoặc quyền ứng dụng. |
-| **Routing keyspace/key** | `routingKeyspace(...)`, `routingKey(...)` | Tùy biến token-aware routing chuyên sâu. | Tự thiết lập sai có thể làm lệch routing; ưu tiên bind đúng partition key để driver tính. |
-| **Serial consistency** | `serialConsistencyLevel(DefaultConsistencyLevel.LOCAL_SERIAL)` | Tham gia protocol điều kiện/LWT trong ngữ cảnh hợp lệ. | Không có ý nghĩa cho một `SELECT` thông thường; không phải cách tăng độ mới dữ liệu đọc tùy ý. |
+| **Consistency level** | `consistencyLevel(DefaultConsistencyLevel.LOCAL_ONE)` | Required replica acknowledgments per topology/CL for the request. | Does not change RF or provide transactional snapshot isolation across apps. |
+| **Page size** | `pageSize(25)` | Target number of rows fetched per result-set chunk. | **Not** total row limit and not a page number/offset. |
+| **Timeout** | `timeout(Duration.ofSeconds(3))` | Request wait limit in the driver. | Does not speed up heavy queries; a timeout does not prove a write failed. |
+| **Idempotent** | `idempotent(true)` | Tells the driver whether retrying the statement is safe under policy. | Setting `true` on side-effecting writes risks duplicate effects. |
+| **Tracing** | `tracing(true)` | Enables server-side Cassandra tracing for diagnostics. | Adds overhead and can expose query metadata; enable selectively only. |
+| **Execution profile** | `executionProfile("read-profile")` | Selects a named profile configured in the Java Driver. | Profile must exist; verify precedence with explicit options. |
+| **Keyspace** | `keyspace(CqlIdentifier.fromCql("learning"))` | Sets the statement keyspace when needed. | Changing keyspace does not create entity schemas, tables, or permissions there. |
+| **Routing keyspace/key** | `routingKeyspace(...)`, `routingKey(...)` | Advanced token-aware routing overrides. | Wrong overrides misroute requests; prefer binding the full partition key. |
+| **Serial consistency** | `serialConsistencyLevel(DefaultConsistencyLevel.LOCAL_SERIAL)` | Applies to conditional/LWT phases in valid contexts. | Meaningless on ordinary `SELECT`s; does not increase read freshness arbitrarily. |
 
-Với các dự án dùng nhánh API cũ, chú ý nhiều overload `readTimeout(...)` đã **deprecated**; các phiên bản hiện đại khuyến nghị `timeout(Duration)`. Không copy trực tiếp một snippet cũ có phương thức deprecated mà không xem chữ ký hiện tại.
+If working on older API branches, note that several `readTimeout(...)` overloads are **deprecated**; modern versions recommend `timeout(Duration)`. Never copy an old snippet with deprecated methods without checking current signatures.
 
-### Thiết lập ít nhất những gì cần thiết
+### Set Only What You Need
 
-Không bắt buộc thiết lập mọi option. Ví dụ chỉ muốn thay page size:
+You do not have to populate every option. For example, to override only page size:
 
 ```java
 QueryOptions pageOnly = QueryOptions.builder()
@@ -443,17 +443,17 @@ QueryOptions pageOnly = QueryOptions.builder()
     .build();
 ```
 
-Trường khác chưa được đặt sẽ tuân theo cấu hình default/profile/annotation tương ứng của hạ tầng. Điều này thuận tiện hơn so với cố gắng đồng bộ mọi cấu hình của Java Driver trong từng service.
+Unset fields inherit defaults from infrastructure, driver profiles, or annotations. This is much cleaner than repeating every Java Driver setting in every service.
 
-### Có được đặt timeout cực dài để hết lỗi?
+### Can You Raise Timeout Extremely High to Make Errors Disappear?
 
-Thường là không nên. Nếu query chậm do partition rất lớn hoặc phải đọc nhiều tombstone, tăng timeout chỉ làm request chờ lâu hơn và có thể giữ tài nguyên lâu hơn. Cần đo latency, kích thước partition, CL và trạng thái cluster; sau đó mới điều chỉnh timeout dựa trên SLO thực tế.
+Usually, no. If a query is slow because of a huge partition or heavy tombstones, raising the timeout merely keeps requests waiting longer and ties up resources. Measure latency, partition size, CL, and cluster health first, then tune timeouts against real SLOs.
 
-## 8. QueryOptions là tham số đặc biệt: những lỗi binding thường gặp
+## 8. QueryOptions Is a Special Parameter: Common Binding Mistakes
 
-### 8.1. Sai: xem QueryOptions như một giá trị CQL
+### 8.1. Wrong: Treating QueryOptions as a CQL Bind Value
 
-Ví dụ **không đúng**:
+**Incorrect** example:
 
 ```java
 @Query(
@@ -468,11 +468,11 @@ List<ActivityRecord> incorrect(
 );
 ```
 
-`?4` đòi hỏi **một tham số dữ liệu thứ năm**, trong khi `options` được Spring Data nhận như special parameter, không phải giá trị để bind. Đồng thời, lọc `description` không phù hợp với bảng hiện tại nếu không có thiết kế truy vấn/index riêng.
+`?4` expects a **fifth data parameter**, whereas Spring Data treats `options` as a special parameter, not a bind value. Furthermore, filtering on `description` is invalid on this table without a dedicated query design or index.
 
-Một dạng sai khác là cố đưa `QueryOptions` vào chuỗi `@Query`, ví dụ “`USING CONSISTENCY ?`” giống một cột dữ liệu. Những lựa chọn driver-level không được biểu diễn như một điều kiện `WHERE`.
+Another mistake is trying to place `QueryOptions` inside the `@Query` string itself, such as "`USING CONSISTENCY ?`" like a data column. Driver-level options are never written as `WHERE` predicates.
 
-### 8.2. Đúng: tách hẳn tham số dữ liệu và tùy chọn
+### 8.2. Right: Separating Data Parameters from Execution Options
 
 ```java
 @Query(
@@ -486,29 +486,29 @@ List<ActivityRecord> correct(
 );
 ```
 
-**Nguyên tắc review:** Đếm **giá trị được bind**, không đếm tổng số tham số Java. `QueryOptions` là phần điều khiển của Spring Data, nên marker `?0`…`?3` chỉ gắn các tham số thực của câu query.
+**Review rule:** Count **bound data values**, not total Java parameters. `QueryOptions` is Spring Data's execution control, so `?0`…`?3` index only the actual query arguments.
 
-### 8.3. Thêm/sửa tham số phải cập nhật @Query nhất quán
+### 8.3. Keep `@Query` Synced When Adding or Editing Parameters
 
-Nếu sau này bổ sung lọc theo một clustering column hoặc kiểu điều kiện được Cassandra hỗ trợ, cần:
+If you later add a filter on a supported clustering column or condition:
 
-1. Xem lại schema/CQL trước để xác nhận restriction hợp lệ.
-2. Thêm tham số Java cho **giá trị dữ liệu** mới.
-3. Cập nhật marker `?N` đúng thứ tự; không dùng vị trí của `QueryOptions` làm marker.
-4. Kiểm thử integration với dữ liệu đủ đa dạng để phát hiện bind nhầm `UUID`, `LocalDate`, `Instant`.
-5. Kiểm tra đường tạo `QueryOptions` còn đúng chính sách hiệu năng/consistency.
+1. Check schema/CQL first to verify the restriction is valid.
+2. Add a Java parameter for the new **data value**.
+3. Update `?N` markers in order; never use `QueryOptions`'s position as a marker.
+4. Run integration tests with distinct values to catch swapped `UUID`, `LocalDate`, or `Instant` bindings.
+5. Confirm that the `QueryOptions` construction still matches performance and consistency policies.
 
-Không dựa vào compiler Java để phát hiện một marker CQL gõ sai: lỗi có thể chỉ lộ ra khi repository khởi tạo hoặc thực thi request.
+Do not rely on the Java compiler to catch a mistyped CQL marker: errors may only surface at repository initialization or runtime execution.
 
-## 9. @Consistency tĩnh, cấu hình mặc định và QueryOptions động
+## 9. Static `@Consistency`, Defaults, and Dynamic `QueryOptions`
 
-Có ba mức ý tưởng cần phân biệt:
+Distinguish three levels of configuration:
 
-1. **Driver / Spring Data defaults:** cấu hình mặc định của session, execution profile và template.
-2. **Annotation `@Consistency`** trên repository method: cách khai báo CL tĩnh cho method đó.
-3. **`QueryOptions` ở tham số method:** cấu hình tại thời điểm gọi, phù hợp khi cần thay đổi tùy chọn theo use case.
+1. **Driver / Spring Data defaults:** session, execution profile, and template defaults.
+2. **`@Consistency` annotation** on a repository method: declares a static CL for that method.
+3. **`QueryOptions` method parameter:** per-call configuration when options vary by use case.
 
-Ví dụ tĩnh:
+Static example:
 
 ```java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -524,11 +524,11 @@ List<ActivityRecord> findDayStatic(
 );
 ```
 
-> **Lưu ý phiên bản:** Annotation `@Consistency` thuộc repository của Spring Data Cassandra, nhưng kiểu argument/chữ ký có thể thay đổi giữa các nhánh; code minh họa cần được đối chiếu với API thực tế trước khi dùng. Với dự án ưu tiên runtime options, ví dụ `QueryOptions` ở các phần trước là đường rõ ràng hơn.
+> **Version note:** `@Consistency` belongs to Spring Data Cassandra repositories, though its argument type/signature can vary across branches; check your exact API before using the snippet. For projects preferring runtime options, the `QueryOptions` approach shown earlier is cleaner.
 
-Nếu method **đồng thời** khai báo `@Consistency` và nhận `QueryOptions` có CL riêng, hãy kiểm tra rõ **thứ tự áp dụng và precedence** của phiên bản đang chạy, thay vì dựa vào suy đoán. Cách dễ bảo trì là để một policy rõ ràng sở hữu CL của mỗi đường đọc.
+If a method combines **both** `@Consistency` and a `QueryOptions` carrying its own CL, verify the exact **application order and precedence** in your version rather than guessing. A more maintainable pattern is letting one clear policy own the CL of each read path.
 
-Ví dụ hai use case dùng chung CQL nhưng chọn option khác nhau:
+Example of two use cases sharing one CQL query with different options:
 
 ```java
 QueryOptions fastRead = QueryOptions.builder()
@@ -542,33 +542,33 @@ QueryOptions strongerRead = QueryOptions.builder()
     .build();
 ```
 
-Đây là **hai profile ý tưởng**, không phải khuyến nghị dùng `LOCAL_QUORUM` trong lab RF=1 để “tăng độ mạnh”. Nếu local DC có RF=3, `LOCAL_QUORUM` thường cần hai replica hợp lệ; với RF=1 thì quorum địa phương chỉ là một replica.
+These are **two conceptual profiles**, not a recommendation to use `LOCAL_QUORUM` in an RF=1 lab to "make reads stronger." With RF=3 in a local DC, `LOCAL_QUORUM` requires two valid replicas; with RF=1, local quorum is still just one replica.
 
-| Cách cấu hình | Thời điểm chọn | Ưu điểm | Rủi ro |
+| Approach | When Chosen | Advantage | Risk |
 | --- | --- | --- | --- |
-| Driver defaults | Khi tạo session/profile | Ít code lặp, thống nhất hệ thống | Một mặc định có thể không hợp mọi query. |
-| `@Consistency` | Khi khai báo method | Chính sách tĩnh dễ thấy | Khó dùng một method với nhiều CL khác nhau. |
-| `QueryOptions` | Mỗi lần gọi method | Linh hoạt về CL, timeout, page size | Nếu cho caller tự do chọn, dễ phá chính sách consistency/latency. |
+| Driver defaults | At session/profile setup | Less boilerplate, system-wide baseline | One default may not fit every query. |
+| `@Consistency` | At method declaration | Static policy is immediately visible | Hard to reuse one method with different CLs. |
+| `QueryOptions` | On every method call | Flexible CL, timeout, and page size | Letting callers choose freely can break consistency/latency SLAs. |
 
-## 10. PageSize không phải LIMIT hay phân trang API
+## 10. PageSize Is Neither LIMIT Nor API Pagination
 
-Một lỗi phổ biến là nghĩ:
+A common misconception is thinking:
 
 ```java
 QueryOptions.builder().pageSize(25).build();
 ```
 
-đồng nghĩa câu query chỉ trả **25 hàng**. Điều này **không đúng**.
+means the query returns only **25 rows**. That is **false**.
 
-### 10.1. Ba khái niệm riêng
+### 10.1. Three Distinct Concepts
 
-| Khái niệm | Ở đâu? | Tác dụng |
+| Concept | Where? | Effect |
 | --- | --- | --- |
-| **`LIMIT 100`** | CQL trong `@Query` | Giới hạn tối đa **100 hàng** của một lần thực thi query. |
-| **`pageSize(25)`** | `QueryOptions` / Java Driver | Cố gắng lấy kết quả thành những đợt fetch khoảng **25 hàng**. |
-| **API pagination/cursor** | Repository method, `Pageable`/`Slice`/`Window` hoặc paging state | Xác định cách client lấy từng đoạn dữ liệu qua nhiều request. |
+| **`LIMIT 100`** | CQL in `@Query` | Caps the maximum at **100 rows** for a single query execution. |
+| **`pageSize(25)`** | `QueryOptions` / Java Driver | Requests the result set in network fetch chunks of roughly **25 rows**. |
+| **API pagination/cursor** | Repository method, `Pageable`/`Slice`/`Window`, or paging state | Controls how clients retrieve slices of data across multiple requests. |
 
-Ví dụ `@Query` có `LIMIT 100`, options `pageSize(25)` và method trả `List<ActivityRecord>`. Nếu có 70 hàng hợp lệ, việc thực thi và duyệt kết quả **có thể fetch nhiều trang** để tạo list 70 hàng; nó không tự trả đúng 25 hàng chỉ vì page size bằng 25.
+Suppose `@Query` specifies `LIMIT 100`, options set `pageSize(25)`, and the method returns `List<ActivityRecord>`. If 70 matching rows exist, executing and iterating the result **fetches multiple driver pages** to assemble a 70-element list; it does not stop at 25 rows just because `pageSize` is 25.
 
 ```mermaid
 sequenceDiagram
@@ -576,82 +576,82 @@ sequenceDiagram
     participant Driver as Java Driver
     participant DB as Cassandra
     API->>Driver: @Query LIMIT 100, pageSize=25
-    Driver->>DB: Fetch trang 1
-    DB-->>Driver: Các hàng đầu tiên
-    Driver-->>API: Trang 1 / Row
-    API->>Driver: Duyệt thêm để tạo List
-    Driver->>DB: Fetch trang tiếp nếu còn
-    DB-->>Driver: Các hàng tiếp theo
-    Driver-->>API: Đầy đủ kết quả được duyệt
+    Driver->>DB: Fetch page 1
+    DB-->>Driver: First rows
+    Driver-->>API: Page 1 / Rows
+    API->>Driver: Continue iterating to build List
+    Driver->>DB: Fetch next page if more remain
+    DB-->>Driver: Remaining rows
+    Driver-->>API: Full iterated result
 ```
 
-### 10.2. Nếu API thực sự muốn mỗi trang 25 hàng?
+### 10.2. What If the API Really Wants 25 Rows per Page?
 
-Hãy thiết kế **phân trang ở mức API**: dùng các cơ chế repository trả `Slice`/`Window` hoặc Java Driver paging state theo phiên bản được hỗ trợ, hoặc một keyset cursor phù hợp clustering key.
+Design **API-level pagination**: use repository mechanisms returning `Slice`/`Window`, Java Driver paging state as supported by your version, or a keyset cursor aligned with the clustering key.
 
-- Với Cassandra, **paging state** là opaque token gắn với statement và tham số query; đừng biến nó thành offset SQL hay một ID bền vững vĩnh viễn.
-- Nếu dữ liệu đang được ghi đồng thời, kết quả giữa các trang có thể thay đổi; cần hợp đồng consistency/ordering rõ ràng.
-- `Pageable` không phải là `QueryOptions`; phối hợp hai special parameters phụ thuộc các quy tắc repository của phiên bản framework, cần integration test thay vì giả định mọi tổ hợp đều hợp lệ.
-- Nếu partition rất lớn, việc cố duyệt hết `List` ở service có thể tạo áp lực memory dù page size nhỏ.
+- In Cassandra, **paging state** is an opaque token bound to a specific statement and query parameters; never treat it as a SQL offset or a permanent durable ID.
+- If concurrent writes happen between page requests, results across pages can shift; define a clear consistency/ordering contract.
+- `Pageable` is not `QueryOptions`; combining multiple special parameters depends on framework repository rules in your version—always verify with integration tests instead of assuming every combination works.
+- On a very large partition, materializing an entire `List` in the service still creates heap pressure regardless of how small `pageSize` is.
 
-### 10.3. Cẩn trọng với câu query không có LIMIT
+### 10.3. Beware Queries Without LIMIT
 
-Một method `@Query("SELECT ... WHERE account_id = ?0 AND activity_day = ?1")` trả `List` có thể đọc rất nhiều hàng trong partition. Thêm `pageSize(25)` **không tự giới hạn tổng số hàng**. Hãy có chiến lược `LIMIT`, paging, giới hạn số request và phân bucket theo workload.
+A `@Query("SELECT ... WHERE account_id = ?0 AND activity_day = ?1")` returning `List` can read a vast number of rows in a large partition. Adding `pageSize(25)` **does not cap the total row count**. Always combine `LIMIT`, paging, request caps, and workload-appropriate bucketing.
 
-## 11. Consistency level phải đi cùng RF và topology
+## 11. Consistency Level Must Align with RF and Topology
 
-`QueryOptions.consistencyLevel(...)` giúp chọn **số phản hồi replica** yêu cầu cho thao tác; nó không thay đổi RF hay số node thật trong cluster.
+`QueryOptions.consistencyLevel(...)` chooses the **number of replica acknowledgments** required for an operation; it does not alter RF or the physical cluster topology.
 
-Ví dụ giả định **một DC** có RF=3:
+Assuming **a single DC** with RF=3:
 
-| CL | Phản hồi cần có từ replica | Hệ quả tổng quát |
+| CL | Required Replica Responses | General Effect |
 | --- | ---: | --- |
-| `LOCAL_ONE` | 1 replica ở local DC | Có thể ít chờ hơn nhưng có nguy cơ đọc từ bản sao chưa bắt kịp thay đổi. |
-| `LOCAL_QUORUM` | 2 replica ở local DC | Tăng điều kiện phản hồi; có thể tăng latency và giảm availability khi replica lỗi. |
-| `ALL` | 3 replica | Nhạy với replica chậm/không phản hồi. |
+| `LOCAL_ONE` | 1 replica in local DC | Often lower wait time, but risks reading from a replica that has not caught up. |
+| `LOCAL_QUORUM` | 2 replicas in local DC | Stronger acknowledgment check; can raise latency and lower availability during replica failures. |
+| `ALL` | 3 replicas | Sensitive to any slow or unavailable replica. |
 
-Với **lab một node, RF=1**, `LOCAL_QUORUM` cũng chỉ cần một replica tại DC đó. Không thể đánh giá khả năng chịu lỗi của cấu hình RF=3 từ lab này.
+In a **single-node lab with RF=1**, `LOCAL_QUORUM` still only needs one replica in that DC. You cannot evaluate RF=3 fault tolerance from a single-node lab.
 
-### QueryOptions có đảm bảo “đọc mới nhất” không?
+### Does QueryOptions Guarantee "Reading the Latest Write"?
 
-Không tự động. Kết quả đọc phụ thuộc **read CL + write CL + RF + số replica sẵn sàng + cơ chế timestamp và điều kiện ghi**. Chẳng hạn, yêu cầu đọc theo CL cao hơn không sửa được dữ liệu đã ghi sai partition key hay số tiền bị chuyển sai kiểu.
+Not automatically. Read visibility depends on **read CL + write CL + RF + available replicas + write timestamps and conditional semantics**. Raising read CL cannot fix writes sent with the wrong partition key or wrong monetary conversion.
 
-Nếu nghiệp vụ cần **linearizable compare-and-set**, phải thiết kế ghi có điều kiện/LWT và các yêu cầu serial consistency phù hợp; không dùng `LOCAL_QUORUM` của một `SELECT` thông thường làm thay thế.
+If your domain requires **linearizable compare-and-set**, design conditional/LWT writes and matching serial consistency settings; never use `LOCAL_QUORUM` on an ordinary `SELECT` as a substitute.
 
-### Chọn CL theo use case, không theo input của người dùng
+### Choose CL by Use Case, Never from User Input
 
-Đừng cho query parameter HTTP kiểu `?consistency=ALL` tự động biến thành `QueryOptions.consistencyLevel(ALL)` nếu không có kiểm soát. Một caller có thể làm query chậm hoặc không khả dụng. Hãy cấu hình một số **policy được phê duyệt** cho từng nhóm nghiệp vụ, giới hạn lựa chọn và quan sát latency/error.
+Never let an HTTP parameter like `?consistency=ALL` pass straight into `QueryOptions.consistencyLevel(ALL)` unchecked. A caller could degrade latency or availability. Define a small set of **approved policies** per business flow, constrain choices, and monitor latency and errors.
 
-## 12. Timeout, idempotency, retry và tracing
+## 12. Timeout, Idempotency, Retries, and Tracing
 
-### 12.1. Request timeout không sửa được query sai
+### 12.1. Request Timeouts Cannot Fix Bad Queries
 
-`timeout(Duration.ofSeconds(3))` quy định driver chờ trong giới hạn tương ứng cho thao tác. Một request có thể timeout vì nhiều lý do: replica chậm, tài nguyên cạn, partition lớn, nhiều tombstone, CL không đáp ứng hoặc network.
+`timeout(Duration.ofSeconds(3))` tells the driver how long to wait for the operation. Requests can time out for many reasons: slow replicas, resource saturation, huge partitions, excessive tombstones, unreachable CL, or network issues.
 
-Điều chỉnh hợp lý:
+Sensible tuning steps:
 
-1. Đo latency bình thường/p95/p99 theo query fingerprint.
-2. Kiểm tra `WHERE` có đủ partition key và clustering restriction phù hợp.
-3. Kiểm tra số hàng đọc, `LIMIT`, số trang, kích thước partition, tombstone và tải node.
-4. Đối chiếu CL và SLO.
-5. Sau đó mới chọn timeout theo ngân sách request của API; timeout quá dài có thể gây nghẽn tài nguyên phía ứng dụng.
+1. Measure baseline, p95, and p99 latency by query fingerprint.
+2. Verify `WHERE` supplies the full partition key and valid clustering restrictions.
+3. Check rows read, `LIMIT`, page count, partition size, tombstones, and node load.
+4. Cross-check CL against SLOs.
+5. Only then pick a timeout within the API's request budget; overly long timeouts can exhaust application threads and connections.
 
-**Đừng gán nghĩa sai cho timeout của ghi:** Cassandra có thể đã áp dụng một phần mutation trước khi client nhận timeout. Với những thao tác ghi, retry và idempotency cần được thiết kế theo nghiệp vụ.
+**Do not misinterpret write timeouts:** Cassandra may have partially or fully applied a mutation before the client receives a timeout. For writes, design retries and idempotency around business semantics.
 
-### 12.2. Idempotent: thông tin cho driver, không phải cơ chế nghiệp vụ
+### 12.2. Idempotent: Metadata for the Driver, Not a Business Mechanism
 
-`idempotent(true)` không biến một thao tác có side effect thành an toàn khi lặp lại. Nó **khai báo** rằng thực thi lại statement có thể chấp nhận theo semantics đã phân tích.
+`idempotent(true)` does not make a side-effecting operation safe to repeat. It **declares** that re-executing the statement is acceptable under your analyzed semantics.
 
-- `SELECT` bình thường không tạo mutation nên thường được coi là idempotent.
-- Một thao tác `UPDATE counter = counter + 1` không idempotent khi thực thi lại.
-- `INSERT` với TTL, timestamp được server tạo, hoặc logic phụ thuộc trạng thái trước đó có thể có khác biệt khi lặp lại; không đặt `idempotent(true)` máy móc.
-- LWT `IF NOT EXISTS`/`IF ...` cần xử lý kết quả `[applied]` và trạng thái timeout không chắc chắn theo hợp đồng nghiệp vụ.
+- Normal `SELECT` queries perform no mutations and are generally idempotent.
+- `UPDATE counter = counter + 1` is **not** idempotent when re-executed.
+- `INSERT` with TTLs, server-generated timestamps, or state-dependent logic may differ across retries; never set `idempotent(true)` mechanically.
+- LWT `IF NOT EXISTS`/`IF ...` must handle `[applied]` results and ambiguous timeout states according to business rules.
 
-Việc driver thực sự retry/speculative execute còn phụ thuộc **driver policy**, loại lỗi và cấu hình tương ứng. `idempotent(true)` không bảo đảm luôn có retry, cũng không bảo đảm đọc cùng một snapshot dữ liệu ở mọi lần thử.
+Whether the driver actually retries or runs speculative execution still depends on **driver policies**, error types, and configuration. `idempotent(true)` neither guarantees a retry will occur nor guarantees reading the exact same snapshot across attempts.
 
-### 12.3. Tracing khi cần kiểm tra vấn đề khó
+### 12.3. Tracing When Investigating Tough Issues
 
-Có thể tạo options tạm thời:
+You can build temporary diagnostic options:
 
 ```java
 QueryOptions debugRead = QueryOptions.builder()
@@ -661,11 +661,11 @@ QueryOptions debugRead = QueryOptions.builder()
     .build();
 ```
 
-**Tracing có chi phí** và có thể tạo metadata nhạy cảm về việc truy vấn. Chỉ bật có chọn lọc trong lab hoặc một phạm vi giám sát được cho phép, có quyền truy cập/retention phù hợp. Không đặt `tracing(true)` cho tất cả request production.
+**Tracing carries overhead** and generates detailed query metadata that can be sensitive. Enable it selectively in a lab or authorized diagnostic window with proper access and retention controls. Never enable `tracing(true)` for all production requests.
 
-### 12.4. Execution profile
+### 12.4. Execution Profiles
 
-Khi có driver execution profile đã được cấu hình bằng tài liệu/setting của driver, có thể chọn:
+When driver execution profiles are configured via driver settings/documentation, you can select one:
 
 ```java
 QueryOptions profileBased = QueryOptions.builder()
@@ -674,70 +674,68 @@ QueryOptions profileBased = QueryOptions.builder()
     .build();
 ```
 
-Tên `read-profile` là **ví dụ**, không phải một profile có sẵn mặc định. Nếu profile chưa được định nghĩa, request có thể lỗi khi thực thi. Khi dùng profile kết hợp các option cụ thể, phải kiểm tra thứ tự ưu tiên theo phiên bản đang chạy.
+`read-profile` is an **example name**, not a built-in default profile. If the named profile is undefined, requests fail at runtime. When combining a profile with explicit options, verify precedence in your running version.
 
-## 13. Những gì QueryOptions không thể làm
+## 13. What QueryOptions Cannot Do
 
-Một số tình huống dễ dẫn tới cấu hình sai:
+Common misconceptions that lead to misconfiguration:
 
-| Mong muốn | QueryOptions có giải quyết? | Cách xử lý đúng |
+| Goal | Does QueryOptions Solve It? | Proper Approach |
 | --- | --- | --- |
-| Tìm mọi sự kiện theo `description` trên toàn cluster | **Không** | Thiết kế bảng/chỉ mục theo query pattern; không dựa vào `ALLOW FILTERING` một cách mặc định. |
-| Tự thêm điều kiện ngày khi đã bind account | **Không** | Cập nhật `@Query` và truyền đúng `LocalDate activityDay`. |
-| Chuyển một `SELECT` thành “lấy đúng 25 kết quả” | `pageSize` **không** | Dùng `LIMIT`/phân trang ở mức API. |
-| Đổi thứ tự kết quả theo mọi cột tùy ý | **Không** | Cassandra chỉ hỗ trợ thứ tự phù hợp clustering key và restriction; thiết kế bảng tương ứng. |
-| Tạo keyspace hoặc tăng RF | **Không** | Quản lý schema/topology bằng CQL và quy trình vận hành. |
-| Tạo index tự động | **Không** | Chủ động lựa chọn index hoặc bảng theo truy vấn, đánh giá hiệu năng. |
-| Thiết lập username/password/TLS cho từng request | **Không** | Cấu hình `CqlSession`/driver và secret management phù hợp. |
-| Bảo đảm delete/insert chỉ xảy ra một lần | **Không** | Thiết kế LWT/idempotency và xử lý xung đột. |
-| Tự sửa lỗi đồng hồ/múi giờ | **Không** | Chuẩn hóa `Instant`/`LocalDate` theo business zone. |
-| Tự động hóa distributed transaction nhiều partition | **Không** | Thiết kế luồng nghiệp vụ, reconciliation và nhất quán phù hợp Cassandra. |
+| Find all events by `description` across the cluster | **No** | Design query-driven tables/indexes; do not rely on `ALLOW FILTERING` by default. |
+| Automatically add a date filter when account is bound | **No** | Update `@Query` and pass the exact `LocalDate activityDay`. |
+| Turn a `SELECT` into "return only 25 results" | `pageSize` **no** | Use `LIMIT` / API-level pagination. |
+| Sort results by any arbitrary column | **No** | Cassandra only orders by clustering keys within valid restrictions; model tables accordingly. |
+| Create a keyspace or raise RF | **No** | Manage schema/topology via CQL and operations procedures. |
+| Create indexes automatically | **No** | Deliberately choose indexes or read tables and benchmark performance. |
+| Set username/password/TLS per request | **No** | Configure `CqlSession`/driver and proper secret management. |
+| Guarantee a delete/insert runs only once | **No** | Design LWT/idempotency and conflict handling. |
+| Fix clock skew or time-zone bugs | **No** | Normalize `Instant`/`LocalDate` in the business time zone. |
+| Automate multi-partition distributed transactions | **No** | Design Cassandra-appropriate workflows, reconciliation, and consistency rules. |
 
-### Keyspace/routing chuyên sâu
+### Advanced Keyspace/Routing Options
 
-Builder có một số option về keyspace/routing. Đây **không phải** cách để đổi schema của entity chỉ bằng một chuỗi: nếu entity mapping và câu `@Query` đang trỏ bảng cố định, việc gắn keyspace khác lên statement không khiến bảng hoặc cột xuất hiện ở keyspace mới.
+The builder exposes keyspace and routing options. This is **not** a way to swap an entity's schema with a string: if entity mapping and `@Query` target a fixed table, setting another keyspace on the statement will not make that table or its columns exist there.
 
-Ở ứng dụng chỉ dùng một keyspace, thường nên để session và cấu hình Spring Data sở hữu keyspace. Không tự đặt routing key/raw token khi đã bind đầy đủ partition key và driver có thể tính định tuyến token-aware.
+In single-keyspace applications, let the session and Spring Data configuration own the keyspace. Avoid setting raw routing keys or tokens manually when the full partition key is bound and the driver already computes token-aware routing.
 
-### Serial consistency
+### Serial Consistency
 
-Tùy chọn `serialConsistencyLevel(...)` thuộc ngữ cảnh **conditional statements / LWT**. Không áp dụng nó như một cách “đọc mọi thứ mới nhất” cho câu `SELECT` thông thường; nếu phải làm việc với LWT, cần hiểu serial phase, normal consistency, timeout và rủi ro retry riêng.
+`serialConsistencyLevel(...)` applies to **conditional statements / LWTs**. Do not apply it to ordinary `SELECT` queries thinking it guarantees fresher reads; when working with LWTs, learn their serial phase, normal consistency, timeouts, and retry pitfalls separately.
 
-## 14. Lỗi thường gặp và cách khoanh vùng
+## 14. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Repository báo thiếu tham số bind hoặc query không hợp lệ | Tính cả `QueryOptions` là `?N` trong `@Query`, hoặc đổi thứ tự tham số. | Đếm chỉ **query arguments**, đối chiếu `?0`…`?3` và kiểm thử startup/query. |
-| `QueryOptions` import sai package | Dùng type không thuộc Spring Data Cassandra hoặc nhầm `Query` của core. | Import `org.springframework.data.cassandra.core.cql.QueryOptions`. |
-| Biên dịch lỗi `readTimeout(...)` hoặc warning deprecated | Dùng API từ phiên bản Spring Data cũ. | Ưu tiên `timeout(Duration)` trên nhánh hiện đại, kiểm tra Javadoc. |
-| `pageSize(25)` nhưng repository trả 70 hàng | Page size chỉ là chunk fetch; `List` có thể gom nhiều trang. | Đặt `LIMIT` và dùng API phân trang phù hợp khi muốn trang 25 hàng. |
-| Query quá chậm mặc dù giảm page size | Partition quá lớn, nhiều tombstone, kết quả quá rộng, RF/CL hoặc node chậm. | Đo query/cluster; thiết kế lại bucket, giới hạn dữ liệu và xử lý paging. |
-| `ReadTimeoutException` khi giảm timeout | Ngân sách timeout không phù hợp latency thực tế; query/nodes chậm. | Đối chiếu SLO, p95/p99, retry và áp lực cluster trước khi chỉnh. |
-| `UnavailableException` ở CL cao | Không đủ replica đáp ứng CL trong DC/topology. | Kiểm tra RF, số replica sẵn sàng, DC và CL; không chỉ tăng timeout. |
-| Truy vấn có QueryOptions nhưng vẫn bị `InvalidQueryException` | `WHERE` không phù hợp partition/clustering key hoặc CQL sai. | Sửa schema/query; QueryOptions không thay restriction. |
-| Đọc thiếu hàng gần nửa đêm | Writer/reader tính `activity_day` bằng zone khác. | Thống nhất quy tắc bucket và kiểm tra migration dữ liệu nếu đã sai. |
-| Kết quả từ `@Query` và derived query khác nhau | Query predicates, LIMIT, sort hoặc option của hai method khác. | So sánh CQL được sinh, bind values, CL và các tùy chọn áp dụng. |
-| Gọi `executionProfile("read-profile")` nhưng lỗi | Profile chưa được định nghĩa trong Java Driver. | Cấu hình profile hợp lệ, test startup và query; tránh giả định có sẵn. |
-| Latency tăng sau khi bật tracing | Tracing phát sinh thêm công việc/metadata. | Chỉ bật có chọn lọc và tắt sau khi chẩn đoán. |
-| LWT không áp dụng dù không có exception | Điều kiện `IF NOT EXISTS`/`IF` không thỏa. | Đọc trạng thái `[applied]` và xử lý conflict; không dựa vào options để kết luận thành công. |
+| Repository reports missing bind parameter or invalid query | Treating `QueryOptions` as `?N` in `@Query`, or reordering parameters. | Count only **query arguments**, verify `?0`…`?3`, and test startup/execution. |
+| `QueryOptions` imported from wrong package | Using an unrelated class or confusing with core `Query`. | Import `org.springframework.data.cassandra.core.cql.QueryOptions`. |
+| Compile error on `readTimeout(...)` or deprecation warning | Using API from an older Spring Data release. | Prefer `timeout(Duration)` on modern branches; check Javadoc. |
+| `pageSize(25)` set, yet repository returns 70 rows | Page size controls fetch chunks; `List` collects across pages. | Add `LIMIT` and use proper paging APIs when 25-row API pages are needed. |
+| Query remains slow despite smaller page size | Huge partition, many tombstones, wide scan, RF/CL, or slow node. | Profile query/cluster; redesign bucketing, bound data, and manage paging. |
+| `ReadTimeoutException` after lowering timeout | Timeout budget tighter than real latency; slow query or cluster. | Compare SLO, p95/p99, retries, and cluster load before tuning. |
+| `UnavailableException` at high CL | Too few replicas available to satisfy CL in DC/topology. | Check RF, live replicas, DC, and CL; do not just bump timeout. |
+| Query with `QueryOptions` still throws `InvalidQueryException` | `WHERE` violates partition/clustering rules or invalid CQL. | Fix schema/query; `QueryOptions` does not alter query restrictions. |
+| Missing rows around midnight | Writer and reader compute `activity_day` in different time zones. | Standardize bucketing rules and handle any mis-bucketed data migration. |
+| `@Query` and derived query return different results | Differing predicates, `LIMIT`, sort order, or execution options. | Compare generated CQL, bound values, CL, and applied options. |
+| Calling `executionProfile("read-profile")` fails | Profile is not defined in Java Driver config. | Define a valid profile and test startup/queries; never assume defaults exist. |
+| Latency rises after enabling tracing | Tracing adds execution and metadata overhead. | Enable selectively only and turn off after diagnosis. |
+| LWT does not apply even though no exception is thrown | `IF NOT EXISTS`/`IF` condition evaluated false. | Inspect `[applied]` and handle conflicts; options do not report conditional success. |
 
-### Trình tự chẩn đoán đề xuất
+### Recommended Diagnostic Order
 
-1. **CQL**: truy vấn gốc có chạy được với cùng partition key và giá trị trong `cqlsh`?
-2. **Binding**: `?0`, `?1`, `?2`, `?3` có đúng kiểu/đúng vị trí, và `QueryOptions` có bị đặt nhầm thành marker không?
-3. **Session**: ứng dụng kết nối đúng host, port, keyspace, local DC?
-4. **Options**: bạn thực sự đã đặt CL/pageSize/timeout nào? Có dùng execution profile hoặc annotation khác làm chồng chính sách?
-5. **Result**: `LIMIT` và kiểu trả `List`/`Slice` có phù hợp mục tiêu?
-6. **Cluster**: node/replica có khỏe, RF/CL tương thích, latency và tombstone thế nào?
-7. **Nghiệp vụ**: ranh giới thời gian, zone và cách phân bucket có nhất quán giữa writer/reader không?
+1. **CQL**: does the raw query run with the same partition key and literals in `cqlsh`?
+2. **Binding**: do `?0`, `?1`, `?2`, `?3` match types and positions, and is `QueryOptions` excluded from markers?
+3. **Session**: is the app connected to the intended host, port, keyspace, and local DC?
+4. **Options**: which CL, `pageSize`, and timeout are actually applied? Is an execution profile or annotation overriding them?
+5. **Results**: do `LIMIT` and `List`/`Slice` match the goal?
+6. **Cluster**: are nodes/replicas healthy, RF/CL compatible, and what do latency and tombstones look like?
+7. **Domain logic**: are time boundaries, time zones, and bucketing consistent between writers and readers?
 
-## 15. Bài thực hành: cùng @Query, nhiều QueryOptions
+## 15. Practice Exercises: Same `@Query`, Different `QueryOptions`
 
-### Bài 1 — Từ repository method tới CQL
+### Exercise 1 — From Repository Method to CQL
 
-Dùng bảng `learning.activity_by_account_day` và ba bản ghi mẫu.
-
-Gọi:
+Using `learning.activity_by_account_day` and the three sample rows, invoke:
 
 ```java
 UUID accountId = UUID.fromString(
@@ -756,35 +754,35 @@ List<ActivityRecord> rows =
     repository.findWindow(accountId, day, from, to, options);
 ```
 
-Kỳ vọng có **3 hàng**, theo clustering order mặc định `10:00`, `09:00`, `08:00`.
+Expect **3 rows**, in default clustering order `10:00`, `09:00`, `08:00`.
 
-Giải thích vì sao `options` không được bind thành `?4` và vì sao các dấu `?0`…`?3` phải giữ đúng thứ tự, kể cả khi bạn đổi cách xây `QueryOptions`.
+Explain why `options` is not bound as `?4` and why `?0`…`?3` must keep their order even if you change how `QueryOptions` is constructed.
 
-### Bài 2 — Kiểm chứng pageSize không phải LIMIT
+### Exercise 2 — Proving `pageSize` Is Not `LIMIT`
 
-Tạo ít nhất 60 hoạt động trong **cùng partition**, mỗi hàng có `activity_id` riêng. Gọi một query có `LIMIT 100` với:
+Insert at least 60 activities into the **same partition**, each with a distinct `activity_id`. Execute a query with `LIMIT 100` using:
 
 - `pageSize(10)`.
 - `pageSize(25)`.
 - `pageSize(50)`.
 
-Khi method trả `List` và toàn bộ kết quả được tiêu thụ, số hàng trả về phải tuân theo **tập dữ liệu và `LIMIT`**, không tự bằng 10/25/50. Quan sát latency và số lần fetch qua công cụ giám sát phù hợp; không dùng page size cực nhỏ trong production chỉ vì lab chạy được.
+When the method returns `List` and all results are consumed, the returned row count follows **the dataset and `LIMIT`**, not 10/25/50. Observe latency and fetch counts using appropriate monitoring tools; never ship tiny page sizes to production merely because a lab passed.
 
-### Bài 3 — Đổi timeout không đổi query pattern
+### Exercise 3 — Changing Timeout Without Changing the Query Pattern
 
-Dùng cùng câu `@Query`, gọi với `timeout(Duration.ofMillis(500))` và `timeout(Duration.ofSeconds(3))` trong môi trường lab được kiểm soát. Ghi nhận khả năng timeout và độ trễ, **không cố tình tăng tải lên cluster dùng chung**. Giải thích vì sao việc tăng timeout không khắc phục một partition quá lớn.
+Using the same `@Query`, call with `timeout(Duration.ofMillis(500))` and `timeout(Duration.ofSeconds(3))` in a controlled lab environment. Record timeout behavior and latency **without deliberately overloading a shared cluster**. Explain why increasing the timeout cannot fix an oversized partition.
 
-### Bài 4 — CL và RF
+### Exercise 4 — CL and RF
 
-Trên lab RF=1, gọi `LOCAL_ONE` và `LOCAL_QUORUM` theo khả năng cluster hỗ trợ; giải thích vì sao cả hai đều không mô phỏng **quorum 2/3**. Với cluster thử nghiệm nhiều node RF=3 nếu được cấp riêng, đánh giá số replica cần phản hồi và latency khi một replica không khả dụng.
+On an RF=1 lab, test `LOCAL_ONE` and `LOCAL_QUORUM` as supported by the cluster; explain why neither simulates a **2-of-3 quorum**. If given a dedicated multi-node RF=3 test cluster, evaluate required replica responses and latency when one replica becomes unavailable.
 
-### Bài 5 — Phát hiện lỗi bind
+### Exercise 5 — Catching a Bind Error
 
-Tạo một method lab cố ý dùng `?4` trong `@Query` khi chỉ có bốn tham số query và `QueryOptions`. Kiểm tra lỗi mà framework/driver báo rồi sửa về `?0`…`?3`. Không giữ method lỗi này trong branch triển khai.
+Create a temporary lab method that intentionally puts `?4` in `@Query` when there are only four query arguments plus `QueryOptions`. Inspect the error reported by the framework/driver, then fix it back to `?0`…`?3`. Do not leave the broken method in deployment branches.
 
-### Bài 6 — QueryOptions với derived query
+### Exercise 6 — `QueryOptions` with Derived Queries
 
-Ngoài `@Query`, có thể khai báo method dẫn xuất phù hợp partition key, ví dụ:
+Alongside `@Query`, you can declare a partition-aligned derived method such as:
 
 ```java
 List<ActivityRecord> findByAccountIdAndActivityDay(
@@ -792,34 +790,34 @@ List<ActivityRecord> findByAccountIdAndActivityDay(
 );
 ```
 
-So sánh cách dùng options ở method này với `findWindow` khai báo bằng `@Query`. Nhận xét rằng **cùng đối tượng `QueryOptions` không có nghĩa hai CQL có cùng predicates hay giới hạn kết quả**.
+Compare passing options here with `findWindow` declared via `@Query`. Note that **passing the same `QueryOptions` object does not mean the two CQL queries share the same predicates or result limits**.
 
-## 16. Checklist review
+## 16. Review Checklist
 
-- [ ] `@Query` là CQL phù hợp Cassandra, đã đối chiếu primary key và partition key.
-- [ ] `QueryOptions` import từ `org.springframework.data.cassandra.core.cql`.
-- [ ] `QueryOptions` được khai báo như special parameter, không chiếm marker `?N`.
-- [ ] Query arguments có kiểu Java phù hợp CQL (`UUID`, `LocalDate`, `Instant`…).
-- [ ] Đủ thành phần partition key, range tuân thủ clustering key; không dựa vào `ALLOW FILTERING` để che lỗi thiết kế.
-- [ ] `consistencyLevel` được chọn theo RF/DC, mục tiêu nghiệp vụ và chính sách read/write CL.
-- [ ] `pageSize` không bị hiểu thành `LIMIT`, offset hoặc API page number.
-- [ ] Method trả `List` có giới hạn dữ liệu hợp lý; nếu cần paging thật, đã có hợp đồng `Slice`/`Window`/paging state phù hợp.
-- [ ] `timeout` phù hợp SLO và latency thực, không chỉ tăng để né lỗi cluster.
-- [ ] `idempotent(true)` chỉ dùng khi statement thực sự an toàn khi lặp lại; retry policy đã được hiểu.
-- [ ] Tracing chỉ bật có chọn lọc, không vô ý làm tăng chi phí hoặc tiết lộ dữ liệu nhạy cảm.
-- [ ] Không trộn `@Consistency`, execution profile và QueryOptions động theo cách không xác định precedence.
-- [ ] Không dùng QueryOptions như cách thay đổi TTL, schema, auth/TLS hoặc LWT semantics.
-- [ ] Có integration test với nhiều mức page size, timeout, CL và các ca bind sai.
-- [ ] Đã theo dõi latency, request timeout, retry, partition size và tombstone.
-- [ ] Đã tách cấu hình của một query khỏi dữ liệu nghiệp vụ và bảo đảm lựa chọn runtime options được kiểm soát.
+- [ ] `@Query` contains Cassandra-valid CQL matching the primary key and partition key.
+- [ ] `QueryOptions` is imported from `org.springframework.data.cassandra.core.cql`.
+- [ ] `QueryOptions` is declared as a special parameter without consuming a `?N` marker.
+- [ ] Query arguments use CQL-compatible Java types (`UUID`, `LocalDate`, `Instant`…).
+- [ ] Full partition key is present, ranges follow clustering keys, and `ALLOW FILTERING` is not masking design flaws.
+- [ ] `consistencyLevel` aligns with RF/DC, business goals, and read/write CL policies.
+- [ ] `pageSize` is not confused with `LIMIT`, offset, or API page numbers.
+- [ ] `List`-returning methods have bounded results; true API pagination uses `Slice`/`Window`/paging state contracts.
+- [ ] `timeout` aligns with SLOs and measured latency rather than hiding cluster issues.
+- [ ] `idempotent(true)` is set only when re-execution is genuinely safe; retry policies are understood.
+- [ ] Tracing is enabled selectively without inflating overhead or leaking sensitive data.
+- [ ] `@Consistency`, execution profiles, and dynamic `QueryOptions` are not mixed with unclear precedence.
+- [ ] `QueryOptions` is not misused to alter TTLs, schemas, auth/TLS, or LWT semantics.
+- [ ] Integration tests cover multiple page sizes, timeouts, CLs, and invalid bind cases.
+- [ ] Latency, request timeouts, retries, partition sizes, and tombstones are monitored.
+- [ ] Query execution tuning is separated from business inputs, with runtime options strictly controlled.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [Spring Data Cassandra — Cassandra-specific Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): giải thích `QueryOptions` như special parameter dùng được với derived và `@Query` repository methods.
-- [Spring Data Cassandra 4.4 — QueryOptions API](https://docs.spring.io/spring-data/cassandra/docs/4.4.x/api/org/springframework/data/cassandra/core/cql/QueryOptions.html): class `QueryOptions` và `builder()`.
-- [Spring Data Cassandra — QueryOptionsBuilder API](https://docs.spring.io/spring-data/cassandra/docs/current/api/org/springframework/data/cassandra/core/cql/QueryOptions.QueryOptionsBuilder.html): các lựa chọn builder như consistency, page size và timeout.
-- [Spring Data Cassandra — Prepared Statements](https://docs.spring.io/spring-data/cassandra/reference/cassandra/prepared-statements.html): cơ chế chuẩn bị/bind giá trị để tránh ghép CQL từ input tùy ý.
+- [Spring Data Cassandra — Cassandra-specific Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): explains `QueryOptions` as a special parameter supported on both derived and `@Query` repository methods.
+- [Spring Data Cassandra 4.4 — QueryOptions API](https://docs.spring.io/spring-data/cassandra/docs/4.4.x/api/org/springframework/data/cassandra/core/cql/QueryOptions.html): `QueryOptions` class and `builder()`.
+- [Spring Data Cassandra — QueryOptionsBuilder API](https://docs.spring.io/spring-data/cassandra/docs/current/api/org/springframework/data/cassandra/core/cql/QueryOptions.QueryOptionsBuilder.html): builder options such as consistency, page size, and timeout.
+- [Spring Data Cassandra — Prepared Statements](https://docs.spring.io/spring-data/cassandra/reference/cassandra/prepared-statements.html): preparing/binding values to avoid concatenating arbitrary input into CQL.
 
-Khi tham khảo tài liệu, luôn chọn phiên bản tương ứng với **Spring Boot, Spring Data Cassandra và Java Driver** thực sự có trong ứng dụng.
+When consulting documentation, always match the exact **Spring Boot, Spring Data Cassandra, and Java Driver** versions used in your application.
 
-**Kết luận:** Truyền `QueryOptions` vào một repository method có `@Query` là cách **tách dữ liệu CQL khỏi chính sách thực thi**. Các tham số `?0`…`?N` quyết định hàng nào được truy vấn, còn `QueryOptions` quyết định những lựa chọn như consistency, page size và timeout cho lần gọi đó. Dù API linh hoạt, kết quả đúng và nhanh vẫn phụ thuộc vào **schema theo truy vấn, partition key, replication/CL, paging, idempotency và quan sát hiệu năng**.
+**Conclusion:** Passing `QueryOptions` to a `@Query` repository method cleanly **separates CQL data criteria from execution policy**. Parameters `?0`…`?N` decide which rows are queried, while `QueryOptions` sets consistency, page size, and timeout for that invocation. Regardless of API flexibility, correct and fast execution still depends on **query-driven schema design, partition keys, replication/CL, paging, idempotency, and performance observability**.

@@ -1,23 +1,23 @@
-# Kiểm thử truy vấn dẫn xuất, `@Query` và điều kiện không hợp lệ trong Spring Data Cassandra
+# Testing Derived Queries, `@Query`, and Invalid Conditions in Spring Data Cassandra
 
-## 1. Mục tiêu kiểm thử
+## 1. Testing Objectives
 
-**Spring Data Cassandra** giúp truy cập Apache Cassandra bằng entity mapping, repository, `CassandraTemplate` và CQL. Repository có thể sinh câu truy vấn từ tên phương thức (*derived query*) hoặc thực thi câu CQL được khai báo trong `@Query`. Tuy nhiên, một phương thức Java hợp lệ về cú pháp **không đảm bảo** truy vấn hợp lệ với mô hình phân tán của Cassandra.
+**Spring Data Cassandra** enables access to Apache Cassandra via entity mapping, repositories, `CassandraTemplate`, and CQL. A repository can generate queries from method names (*derived queries*) or execute CQL declared in `@Query`. However, a syntactically valid Java method **does not guarantee** that the query is valid under Cassandra's distributed model.
 
-Khác với cách thử repository chỉ bằng mock, kiểm thử truy vấn Cassandra cần trả lời những câu hỏi cụ thể:
+Unlike testing repositories solely with mocks, testing Cassandra queries must answer specific questions:
 
-1. Spring Data có phân giải đúng tên thuộc tính, kể cả thuộc tính trong composite primary key, và ánh xạ sang đúng tên cột CQL không?
-2. Điều kiện `WHERE` có cung cấp partition key và tuân theo quy tắc clustering key không?
-3. Truy vấn `@Query` có bind tham số đúng kiểu, đúng thứ tự, không ghép chuỗi giá trị người dùng vào CQL không?
-4. Truy vấn không hợp lệ có thật sự bị Cassandra từ chối; ứng dụng có nhận diện đúng lỗi đó không?
-5. Truy vấn hợp lệ có trả đúng partition, đúng mốc thời gian, đúng bản ghi và thứ tự mong đợi không?
-6. Phân trang, consistency và chi phí truy vấn có được kiểm tra đúng giới hạn của môi trường test không?
+1. Does Spring Data resolve property names correctly—including properties inside composite primary keys—and map them to the right CQL column names?
+2. Does the `WHERE` clause supply the partition key and obey clustering key rules?
+3. Does a `@Query` bind parameters with the right types and order, without concatenating user values into CQL strings?
+4. Are invalid queries actually rejected by Cassandra, and does the application recognize that error accurately?
+5. Do valid queries return the expected partition, time boundaries, records, and ordering?
+6. Are paging, consistency, and query cost tested within the proper boundaries of the test environment?
 
-Mục tiêu cuối cùng không chỉ là “test xanh”. Một bộ kiểm thử tốt phải phát hiện được **lỗi thiết kế truy vấn theo bảng** trước khi lỗi xuất hiện dưới tải production.
+The ultimate goal is not simply "green tests." A solid test suite must catch **query-table design mismatches** before they show up under production load.
 
-## 2. Fixture dữ liệu phải phản ánh thiết kế bảng theo truy vấn
+## 2. Test Fixtures Must Reflect Query-Driven Table Design
 
-Giả sử ứng dụng cung cấp chức năng “liệt kê đơn hàng của một khách hàng theo thời gian, từ mới đến cũ”. Ta tạo bảng dành riêng cho mẫu truy vấn này:
+Suppose an application offers a feature to "list a customer's orders over time, newest to oldest." We design a table dedicated to this query pattern:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS commerce_test
@@ -36,18 +36,18 @@ CREATE TABLE IF NOT EXISTS commerce_test.orders_by_customer (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Trong schema này:
+In this schema:
 
-- `customer_id` là **partition key**; truy vấn thường cần giới hạn theo khách hàng để đọc đúng partition.
-- `created_at` và `order_id` là **clustering columns**. Chúng hỗ trợ điều kiện trên các thành phần khóa theo thứ tự phù hợp.
-- `status` và `total` là cột thường. Không có secondary index hoặc cơ chế truy vấn khác cho `status` trong fixture.
-- `created_at DESC` là thứ tự clustering được lưu trong schema. Không nên giả định kết quả sẽ được sắp theo một cột bất kỳ chỉ vì repository trả về `List`.
+- `customer_id` is the **partition key**; queries typically scope by customer to read the target partition.
+- `created_at` and `order_id` are **clustering columns**. They support conditions on key components in the proper order.
+- `status` and `total` are regular columns. There is no secondary index or other lookup mechanism on `status` in this fixture.
+- `created_at DESC` is the clustering order stored by the schema. Never assume results are sorted by an arbitrary column simply because the repository returns a `List`.
 
-Chọn `uuid` cho `order_id` để fixture có thể dùng UUID cố định, tránh nhầm với quy tắc phiên bản UUID của kiểu CQL `timeuuid`. `decimal` được ánh xạ tự nhiên sang `BigDecimal`; `timestamp` sang `Instant`.
+Choosing `uuid` for `order_id` lets fixtures use fixed UUIDs, avoiding confusion with version rules of the CQL `timeuuid` type. `decimal` maps naturally to `BigDecimal`; `timestamp` maps to `Instant`.
 
-### 2.1. Ánh xạ entity và khóa ghép
+### 2.1. Entity and Composite Key Mapping
 
-Ví dụ dùng Spring Data Cassandra trong dự án Java, với các annotation thuộc gói `org.springframework.data.cassandra.core.mapping`:
+Example using Spring Data Cassandra in a Java project, with annotations from `org.springframework.data.cassandra.core.mapping`:
 
 ```java
 @PrimaryKeyClass
@@ -70,8 +70,8 @@ public class OrderKey implements Serializable {
     )
     private UUID orderId;
 
-    // Constructor rỗng, constructor có tham số, getters/setters,
-    // equals và hashCode theo ba thành phần khóa.
+    // No-arg constructor, parameterized constructor, getters/setters,
+    // equals and hashCode using all three key components.
 }
 
 @Table("orders_by_customer")
@@ -85,28 +85,28 @@ public class OrderByCustomer {
     @Column("total")
     private BigDecimal total;
 
-    // Constructor rỗng, constructor nhận (key, status, total),
-    // getters/setters phù hợp với cơ chế mapping được dùng.
+    // No-arg constructor, constructor taking (key, status, total),
+    // getters/setters matching the mapping mechanism in use.
 }
 ```
 
-Đây là phần khai báo trọng tâm; ví dụ được rút gọn import và boilerplate. Trong mã thật, kiểu khóa cần `equals`/`hashCode` nhất quán, các constructor/accessor phù hợp, và ứng dụng kết nối vào `commerce_test`. Đừng suy ra rằng chỉ đổi annotation `@PrimaryKeyColumn` sẽ thay được cấu trúc primary key của bảng đã tồn tại.
+This shows the core declarations; imports and boilerplate are omitted. In real code, the key type requires consistent `equals`/`hashCode`, appropriate constructors/accessors, and an application connected to `commerce_test`. Never assume that changing `@PrimaryKeyColumn` annotations alone alters the primary key structure of an already existing table.
 
-### 2.2. Repository có cả truy vấn hợp lệ và truy vấn cần kiểm chứng lỗi
+### 2.2. Repository Containing Both Valid Queries and Queries for Error Verification
 
 ```java
 public interface OrderRepository
         extends CassandraRepository<OrderByCustomer, OrderKey> {
 
-    // Điều kiện trên partition key qua property path key.customerId.
+    // Condition on partition key via property path key.customerId.
     List<OrderByCustomer> findByKeyCustomerId(String customerId);
 
-    // Điều kiện hợp lệ: partition key + khoảng của clustering key đầu tiên.
+    // Valid condition: partition key + range on the first clustering key.
     List<OrderByCustomer>
         findByKeyCustomerIdAndKeyCreatedAtGreaterThanEqual(
             String customerId, Instant from);
 
-    // CQL tường minh; ?0, ?1 là tham số được framework bind.
+    // Explicit CQL; ?0, ?1 are parameters bound by the framework.
     @Query("""
            SELECT * FROM orders_by_customer
            WHERE customer_id = ?0 AND created_at >= ?1
@@ -114,12 +114,12 @@ public interface OrderRepository
     List<OrderByCustomer> findRecentByQuery(
         String customerId, Instant from);
 
-    // Cố ý sai với schema fixture: status là cột không thuộc khóa,
-    // không có index và không bật ALLOW FILTERING.
+    // Intentionally invalid for the fixture schema: status is a non-key column,
+    // with no index and without ALLOW FILTERING enabled.
     List<OrderByCustomer> findByStatus(String status);
 
-    // Cố ý sai: đã có partition key nhưng vẫn lọc trực tiếp
-    // trên một cột thường không được lập index.
+    // Intentionally invalid: has partition key yet filters directly
+    // on an unindexed regular column.
     @Query("""
            SELECT * FROM orders_by_customer
            WHERE customer_id = ?0 AND status = ?1
@@ -129,46 +129,46 @@ public interface OrderRepository
 }
 ```
 
-`@Query` ở đây là `org.springframework.data.cassandra.repository.Query`, không phải annotation cùng tên của Spring Data JPA. Chuỗi query trên dùng Java text block (Java 15+); với Java cũ có thể dùng chuỗi Java thông thường.
+`@Query` here is `org.springframework.data.cassandra.repository.Query`, not the annotation of the same name from Spring Data JPA. The query strings above use Java text blocks (Java 15+); on older Java versions, use regular string literals.
 
-Tên `findByKeyCustomerId` đi theo đường thuộc tính `key.customerId`. Spring Data Commons có quy tắc phân giải tên thuộc tính lồng nhau; nếu mô hình có tên gây mơ hồ, cân nhắc dấu gạch dưới để chỉ ranh giới property path và **xác nhận bằng kiểm thử tích hợp**. Câu CQL do Spring Data sinh ra mới là bằng chứng rằng ánh xạ đã đúng.
+The name `findByKeyCustomerId` follows the property path `key.customerId`. Spring Data Commons has rules for resolving nested property paths; if the model contains ambiguous names, consider underscores to mark property-path boundaries and **verify via integration tests**. The CQL emitted by Spring Data is the actual proof that the mapping is right.
 
-Các phương thức “cố ý sai” chỉ dùng để làm bài kiểm thử âm. Trong code sản phẩm, nên tách chúng vào repository test chuyên dụng hoặc loại bỏ sau khi xác định hành vi lỗi.
+The "intentionally invalid" methods are solely for negative tests. In production code, isolate them in a dedicated test repository or remove them once failure behavior has been verified.
 
-## 3. Thiết kế ma trận kiểm thử trước khi viết assertion
+## 3. Designing a Test Matrix Before Writing Assertions
 
-Bảng sau phân biệt rõ **kỳ vọng dữ liệu** với **kỳ vọng Cassandra từ chối truy vấn**:
+The following table separates **expected data** from **expected Cassandra query rejections**:
 
-| Truy vấn cần thử | Điều kiện mẫu | Kỳ vọng | Điều được kiểm chứng |
+| Query Under Test | Sample Condition | Expectation | What Is Verified |
 | --- | --- | --- | --- |
-| Derived: `findByKeyCustomerId` | `customer_id = 'KH-01'` | Thành công, chỉ có hàng của KH-01 | Ánh xạ property path tới partition key |
-| Derived: `...CreatedAtGreaterThanEqual` | Partition key + `created_at >= t2` | Thành công, không chứa hàng cũ hơn `t2` | Toán tử `GreaterThanEqual` và giá trị biên |
-| `@Query` hợp lệ | `customer_id = ?0 AND created_at >= ?1` | Thành công, cùng tập dữ liệu dự kiến | CQL, bind và conversion |
-| Derived không hợp lệ | `status = 'PAID'` | Cassandra từ chối nếu không có index/filter | Không thể lọc cột thường tùy ý |
-| `@Query` không hợp lệ | Partition key + `status = ?1` | Cassandra từ chối với fixture hiện tại | Có partition key chưa đủ cho mọi `WHERE` |
-| Thiếu partition key | Chỉ `created_at >= t2` | Bị từ chối trong schema này | Quy tắc chọn partition/clustering |
-| `@Query` sai cột | `missing_column = ?0` | Bị từ chối vì cột không tồn tại | Tên CQL phải khớp schema |
-| Giá trị bind có dấu nháy | Chuỗi khách hàng chứa `'` | Được coi là dữ liệu, không thay đổi cấu trúc CQL | Bind tham số an toàn |
-| Khóa phân vùng không tồn tại | `customer_id = 'KH-X'` | Trả tập rỗng, không lỗi CQL | Phân biệt “không có dữ liệu” và “truy vấn sai” |
+| Derived: `findByKeyCustomerId` | `customer_id = 'KH-01'` | Succeeds, returns only KH-01 rows | Property path mapping to partition key |
+| Derived: `...CreatedAtGreaterThanEqual` | Partition key + `created_at >= t2` | Succeeds, excludes rows older than `t2` | `GreaterThanEqual` operator and boundary value |
+| Valid `@Query` | `customer_id = ?0 AND created_at >= ?1` | Succeeds, matches expected dataset | CQL, parameter binding, and conversion |
+| Invalid derived query | `status = 'PAID'` | Rejected by Cassandra without index/filtering | Cannot arbitrarily filter on regular columns |
+| Invalid `@Query` | Partition key + `status = ?1` | Rejected by Cassandra for current fixture | Supplying partition key is not enough for arbitrary `WHERE` |
+| Missing partition key | Only `created_at >= t2` | Rejected in this schema | Partition/clustering selection rules |
+| `@Query` with wrong column | `missing_column = ?0` | Rejected because column does not exist | CQL names must match schema |
+| Bound value with quotes | Customer string containing `'` | Treated as data, does not alter CQL structure | Safe parameter binding |
+| Nonexistent partition key | `customer_id = 'KH-X'` | Returns empty set, no CQL error | Distinguishing "no data" from "invalid query" |
 
-**Điều kiện của ma trận:** bảng fixture không có index trên `status`, không dùng `ALLOW FILTERING`, cùng keyspace và phiên bản schema. Nếu thêm index hoặc thay thiết kế bảng, cần cập nhật kết quả kỳ vọng. Không ghi cứng kỳ vọng “truy vấn theo status luôn sai” cho mọi mô hình Cassandra.
+**Matrix preconditions:** the fixture table has no index on `status`, does not use `ALLOW FILTERING`, and shares the same keyspace and schema version. If you add an index or change the table design, update expected outcomes accordingly. Do not hardcode an assumption that "querying by status is always invalid" across every Cassandra model.
 
-## 4. Thiết lập kiểm thử tích hợp với Cassandra thật
+## 4. Setting Up Integration Tests with Real Cassandra
 
-Một unit test chỉ viết:
+A unit test writing only:
 
 ```java
 when(orderRepository.findByKeyCustomerId("KH-01"))
     .thenReturn(List.of(order));
 ```
 
-chỉ kiểm tra hành vi của mock. Nó **không chạy CQL**, không kiểm tra parser của Cassandra, metadata primary key, driver codec hoặc quy tắc `WHERE`. Vì vậy phần kiểm thử này nên dùng Cassandra thật trong môi trường cô lập, chẳng hạn **Testcontainers**.
+tests only mock behavior. It **does not execute CQL**, nor test Cassandra's parser, primary key metadata, driver codecs, or `WHERE` restrictions. Therefore, this testing layer should run against real Cassandra in an isolated environment, such as **Testcontainers**.
 
-### 4.1. Chuẩn bị schema khi container khởi động
+### 4.1. Preparing Schema When the Container Starts
 
-Đặt câu CQL của mục 2 vào một resource test, ví dụ `src/test/resources/cassandra/schema-test.cql`, để container khởi tạo keyspace và bảng. Không phụ thuộc vào schema của máy lập trình viên hoặc một keyspace dùng chung.
+Place the CQL statements from Section 2 into a test resource, such as `src/test/resources/cassandra/schema-test.cql`, so the container initializes the keyspace and table. Do not rely on schemas on a developer's machine or a shared keyspace.
 
-Ví dụ cấu hình với Spring Boot 3.x, JUnit 5 và Testcontainers (điều chỉnh property nếu phiên bản Spring Boot khác):
+Example configuration with Spring Boot 3.x, JUnit 5, and Testcontainers (adjust properties if using another Spring Boot version):
 
 ```java
 @DataCassandraTest
@@ -197,34 +197,34 @@ class OrderRepositoryIT {
     @Autowired OrderRepository repository;
     @Autowired CqlSession session;
 
-    // Các phương thức kiểm thử ở những mục tiếp theo.
+    // Test methods in the following sections.
 }
 ```
 
-Các import chính:
+Key imports:
 
 - `org.springframework.boot.test.autoconfigure.data.cassandra.DataCassandraTest`;
-- `org.testcontainers.junit.jupiter.Testcontainers` và `Container`;
+- `org.testcontainers.junit.jupiter.Testcontainers` and `Container`;
 - `org.testcontainers.containers.CassandraContainer`;
 - `org.springframework.test.context.DynamicPropertySource`, `DynamicPropertyRegistry`;
 - `com.datastax.oss.driver.api.core.CqlSession`.
 
-Dự án cần dependencies tương thích cho Spring Data Cassandra, driver, Spring Boot Test, JUnit 5, AssertJ và Testcontainers Cassandra. Tùy phiên bản Spring Boot, việc tạo kết nối, khai báo keyspace và tự động đăng ký container có thể khác; ví dụ trên cho thấy **nguyên tắc cô lập** hơn là thay thế cấu hình thực tế của từng dự án.
+The project needs compatible dependencies for Spring Data Cassandra, the driver, Spring Boot Test, JUnit 5, AssertJ, and Testcontainers Cassandra. Depending on Spring Boot version, connection creation, keyspace declaration, and container auto-registration may vary; the example above illustrates the **isolation principle** rather than replacing project-specific configuration.
 
-Container một node, replication factor 1 đủ để phát hiện lỗi mapping, CQL và bind. Nó **không mô phỏng đầy đủ** quorum, network partition hay độ trễ giữa replica ở cluster nhiều node. Các đặc tính consistency và hiệu năng phân tán cần môi trường kiểm thử riêng.
+A single-node container with replication factor 1 is sufficient to catch mapping, CQL, and binding bugs. It **does not fully simulate** quorum, network partitions, or inter-replica latency in a multi-node cluster. Consistency and distributed performance properties require dedicated test environments.
 
-### 4.2. Cố định dữ liệu đầu vào cho mỗi lần test
+### 4.2. Fixing Input Data for Each Test Run
 
-Cần ít nhất hai partition và nhiều mốc thời gian trong cùng một partition, để test không thể “qua tình cờ” khi query đọc nhầm:
+You need at least two partitions and multiple timestamps within the same partition so tests cannot "pass by coincidence" when a query reads the wrong slice:
 
-| Khách hàng | Thời gian UTC | Trạng thái | Dùng để kiểm tra |
+| Customer | UTC Time | Status | Purpose |
 | --- | --- | --- | --- |
-| KH-01 | 2026-01-01 09:00 | NEW | Hàng trước mốc thời gian |
-| KH-01 | 2026-01-01 10:00 | PAID | Hàng ở đúng mốc thời gian |
-| KH-01 | 2026-01-01 11:00 | PAID | Hàng sau mốc thời gian |
-| KH-02 | 2026-01-01 10:30 | PAID | Phát hiện lẫn partition |
+| KH-01 | 2026-01-01 09:00 | NEW | Row before timestamp cutoff |
+| KH-01 | 2026-01-01 10:00 | PAID | Row right at timestamp cutoff |
+| KH-01 | 2026-01-01 11:00 | PAID | Row after timestamp cutoff |
+| KH-02 | 2026-01-01 10:30 | PAID | Detects partition bleed |
 
-Có thể đặt trong chính lớp `OrderRepositoryIT`:
+This can live directly in `OrderRepositoryIT`:
 
 ```java
 private static final Instant FROM =
@@ -232,7 +232,7 @@ private static final Instant FROM =
 
 @BeforeEach
 void seed() {
-    // Chỉ dùng TRUNCATE trên keyspace/bảng cô lập của test.
+    // Only use TRUNCATE on the test's isolated keyspace/table.
     session.execute("TRUNCATE commerce_test.orders_by_customer");
 
     save("KH-01", "2026-01-01T09:00:00Z",
@@ -258,11 +258,11 @@ private void save(String customerId, String timestamp,
 }
 ```
 
-Đoạn fixture dùng các constructor đã ghi chú ở phần entity. Mỗi test phải khởi đầu từ dữ liệu xác định. Nếu bộ kiểm thử chạy song song, các test dùng cùng một bảng và lệnh `TRUNCATE` có thể ảnh hưởng nhau: cấu hình không chạy song song nhóm test này, hoặc dùng keyspace/bảng tách biệt. Việc cố định UTC và UUID giúp tránh flakiness do múi giờ hoặc thứ tự tạo dữ liệu.
+The fixture snippet uses the constructors noted in the entity section. Each test must start from deterministic data. If the test suite runs in parallel, tests sharing the same table and executing `TRUNCATE` will interfere with one another: disable parallel execution for this group or use separate keyspaces/tables. Fixing UTC and UUIDs avoids flakiness from timezones or data generation order.
 
-## 5. Kiểm thử truy vấn dẫn xuất hợp lệ
+## 5. Testing Valid Derived Queries
 
-### 5.1. Phân vùng đúng và không trả dữ liệu của khách hàng khác
+### 5.1. Proper Partitioning and Excluding Other Customers' Data
 
 ```java
 @Test
@@ -280,9 +280,9 @@ void derivedQueryReadsOnlyOnePartition() {
 }
 ```
 
-Kết quả ba hàng kiểm tra số lượng; assertion `containsOnly("KH-01")` kiểm tra không lẫn partition. Trường hợp `KH-X` phân biệt repository trả rỗng một cách hợp lệ với exception do truy vấn sai.
+The three-row result checks count; `containsOnly("KH-01")` checks for partition bleed. The `KH-X` case distinguishes a valid empty return from an invalid-query exception.
 
-### 5.2. Kiểm thử `GreaterThanEqual` tại giá trị biên
+### 5.2. Testing `GreaterThanEqual` at Boundary Values
 
 ```java
 @Test
@@ -301,13 +301,13 @@ void derivedQueryIncludesLowerBoundAndExcludesOlderRows() {
 }
 ```
 
-Dùng `containsExactlyInAnyOrder` vì test này kiểm tra **tập kết quả và biên điều kiện**. Nếu cần kiểm tra thứ tự sắp xếp, viết một test riêng dựa trên `CLUSTERING ORDER BY` đã khai báo và điều kiện chọn một partition. Tránh vô tình buộc một phương thức chỉ yêu cầu lọc phải đáp ứng thứ tự không được công bố trong contract.
+Using `containsExactlyInAnyOrder` here reflects that the test verifies **result set and filter boundary**. If you need to verify sort order, write a separate test grounded in the declared `CLUSTERING ORDER BY` and single-partition selection. Avoid accidentally forcing a filter-only method to satisfy an ordering not promised by its contract.
 
-Một test bổ sung nên dùng `GreaterThan` (không có `Equal`) nếu ứng dụng có phương thức này: tại mốc 10:00, hàng đúng 10:00 phải bị loại. Đó là cách bắt lỗi đổi nhầm toán tử so sánh.
+An additional test should cover `GreaterThan` (without `Equal`) if the application defines that method: at 10:00, the row at exactly 10:00 must be excluded. That catches accidental comparison operator swaps.
 
-### 5.3. Đối chiếu kết quả với CQL độc lập
+### 5.3. Cross-Checking Results with Independent CQL
 
-Với lỗi khó phân biệt giữa query derivation và entity mapping, có thể kiểm tra một truy vấn chuẩn bằng `CqlSession`:
+For bugs where it is hard to tell query derivation apart from entity mapping, run a reference query with `CqlSession`:
 
 ```java
 PreparedStatement prepared = session.prepare("""
@@ -322,11 +322,11 @@ List<Row> rawRows = result.all();
 assertThat(rawRows).hasSize(3);
 ```
 
-Test này có giá trị chẩn đoán vì bỏ qua tầng xây dựng query repository. Nếu CQL độc lập chạy đúng mà derived query lỗi, kiểm tra tên method, property path và metadata mapping. Nếu CQL độc lập cũng lỗi, kiểm tra schema, keyspace, kiểu bind hoặc dữ liệu fixture trước.
+This test has diagnostic value because it bypasses the repository query-building layer. If independent CQL succeeds while the derived query fails, check method names, property paths, and mapping metadata. If independent CQL also fails, check schema, keyspace, bound types, or fixture data first.
 
-## 6. Kiểm thử `@Query` và binding
+## 6. Testing `@Query` and Parameter Binding
 
-### 6.1. Kiểm tra tập kết quả tương đương
+### 6.1. Verifying Equivalent Result Sets
 
 ```java
 @Test
@@ -343,14 +343,14 @@ void annotatedQueryFiltersByPartitionAndTime() {
 }
 ```
 
-Trong `@Query`:
+In `@Query`:
 
-- `?0` tương ứng tham số đầu tiên `customerId`, `?1` tương ứng `from`.
-- Tên trong CQL là tên **cột/bảng vật lý**, không phải tên property Java.
-- Tham số nên được bind bởi framework; không ghép chuỗi chứa dữ liệu người dùng vào nội dung câu CQL.
-- Kiểu `Instant` phải tương thích `timestamp`; kiểu không tương thích cần được phát hiện bằng test với schema thật.
+- `?0` corresponds to the first parameter `customerId`, `?1` corresponds to `from`.
+- Names in CQL are **physical column/table names**, not Java property names.
+- Parameters should be bound by the framework; never concatenate user data strings into CQL statements.
+- `Instant` must match `timestamp`; type incompatibilities must be caught via tests against real schema.
 
-Có thể đối chiếu hai truy vấn hợp lệ:
+You can cross-check two valid queries:
 
 ```java
 @Test
@@ -373,11 +373,11 @@ void derivedAndAnnotatedQueriesReturnSameKeys() {
 }
 ```
 
-Đây là phép đối chiếu hữu ích, nhưng vẫn cần kiểm tra kết quả dự kiến riêng như ở mục 5.2: nếu cả hai phương thức cùng mắc một lỗi ánh xạ và trả cùng kết quả sai, kiểm tra “hai bên bằng nhau” chưa đủ.
+This cross-check is useful, though you still need explicit expected-result checks like in Section 5.2: if both methods share the same mapping bug and return identical wrong results, comparing "both sides equal" is not enough.
 
-### 6.2. Đảm bảo giá trị bind được coi là dữ liệu
+### 6.2. Ensuring Bound Values Are Treated as Data
 
-Một chuỗi chứa dấu nháy không được làm thay đổi cấu trúc truy vấn:
+A string containing quotes must not alter the query structure:
 
 ```java
 @Test
@@ -390,11 +390,11 @@ void queryParameterIsNotConcatenatedIntoCql() {
 }
 ```
 
-Test này xác minh hành vi với dữ liệu đầu vào có ký tự đặc biệt; việc chống injection còn phụ thuộc toàn bộ đường tạo câu truy vấn. Không chỉ vì có một test xanh mà cho phép lập trình viên xây `@Query` bằng nối chuỗi user input ở chỗ khác. Với tên cột/bảng động, cần whitelist riêng vì bind marker chỉ thay thế **giá trị**, không thay thế identifier CQL.
+This test verifies behavior with inputs containing special characters; injection prevention also depends on the entire query-construction path. Do not take one green test as license to build `@Query` or dynamic CQL elsewhere by concatenating user input. For dynamic column/table names, maintain a strict allowlist because bind markers only substitute **values**, never CQL identifiers.
 
-### 6.3. Kiểm tra phép chiếu và kiểu trả về
+### 6.3. Testing Projections and Return Types
 
-Nếu `@Query` chỉ chọn một số cột, kiểu projection và những property thực sự được dùng phải được kiểm chứng. Ví dụ:
+If `@Query` selects only a subset of columns, the projection type and actually used properties must be verified. For example:
 
 ```java
 @Query("""
@@ -405,36 +405,36 @@ Nếu `@Query` chỉ chọn một số cột, kiểu projection và những prop
 List<OrderByCustomer> findPartial(String customerId);
 ```
 
-Câu trên không trả `total`. Việc ánh xạ vào entity đầy đủ có thể để `total` ở `null` tùy mapping; như vậy không phù hợp nếu service giả định số tiền luôn được tải đầy đủ. Cách tốt hơn khi cần dữ liệu rút gọn là dùng projection/DTO phù hợp với khả năng của phiên bản Spring Data đang dùng và kiểm thử cụ thể phần dữ liệu có mặt, thay vì dựa vào mặc định ngầm định.
+The query above does not return `total`. Mapping it into the full entity may leave `total` as `null` depending on mapping rules; that is unsafe if services assume amounts are always loaded. A better approach when partial data is needed is using a projection/DTO supported by your Spring Data version and explicitly testing the present fields rather than relying on implicit defaults.
 
-## 7. Kiểm thử điều kiện `WHERE` không hợp lệ
+## 7. Testing Invalid `WHERE` Conditions
 
-### 7.1. Vì sao “chạy được trên SQL” vẫn bị Cassandra từ chối?
+### 7.1. Why Do Queries That "Work in SQL" Get Rejected by Cassandra?
 
-Cassandra chọn dữ liệu theo partition. Truy vấn trên một cột thường không có index có thể đòi đọc rất nhiều partition hoặc nhiều hàng trong partition. Mặc định Cassandra hạn chế những truy vấn như vậy, trừ khi dùng cơ chế phù hợp và trong một số trường hợp có `ALLOW FILTERING`.
+Cassandra locates data by partition. Querying on an unindexed regular column may require reading across many partitions or scanning many rows within a partition. By default, Cassandra restricts such queries unless backed by an appropriate mechanism and, in certain cases, `ALLOW FILTERING`.
 
-Với schema đã định nghĩa:
+For the defined schema:
 
-| CQL rút gọn | Hợp lệ? | Nguyên nhân |
+| Condensed CQL | Valid? | Reason |
 | --- | --- | --- |
-| `WHERE customer_id = ?` | Có | Chỉ định partition key |
-| `WHERE customer_id = ? AND created_at >= ?` | Có | Giới hạn partition và clustering key đầu tiên |
-| `WHERE status = ?` | Không, với fixture này | Cột không thuộc khóa, không có index |
-| `WHERE customer_id = ? AND status = ?` | Không, với fixture này | Điều kiện cột thường chưa được hỗ trợ |
-| `WHERE created_at >= ?` | Không, với fixture này | Thiếu partition key |
-| `WHERE customer_id = ? AND order_id = ?` | Thường không hợp lệ | Bỏ qua clustering key đứng trước `order_id` |
-| `WHERE customer_id = ? ORDER BY status` | Không | `status` không phải clustering column để sắp xếp như vậy |
-| `WHERE missing_column = ?` | Không | Cột không tồn tại trong schema |
+| `WHERE customer_id = ?` | Yes | Specifies the partition key |
+| `WHERE customer_id = ? AND created_at >= ?` | Yes | Scopes partition and first clustering key |
+| `WHERE status = ?` | No, for this fixture | Non-key column with no index |
+| `WHERE customer_id = ? AND status = ?` | No, for this fixture | Regular column filter unsupported |
+| `WHERE created_at >= ?` | No, for this fixture | Missing partition key |
+| `WHERE customer_id = ? AND order_id = ?` | Usually invalid | Skips clustering key preceding `order_id` |
+| `WHERE customer_id = ? ORDER BY status` | No | `status` is not a clustering column for such sorting |
+| `WHERE missing_column = ?` | No | Column does not exist in schema |
 
-Cassandra có những khả năng bổ sung như index, `IN`, lọc và truy vấn theo tổ hợp khóa tùy phiên bản; chúng thay đổi tập câu lệnh khả dụng, nhưng cũng thay đổi đặc tính hiệu năng. Bảng trên là kết luận **trong phạm vi schema fixture cụ thể**, không phải luật phủ định tuyệt đối cho mọi cluster.
+Cassandra offers additional capabilities such as indexes, `IN`, filtering, and key-combination queries depending on version; these change which statements are allowed, while also changing performance traits. The table above applies **within the scope of this specific fixture schema**, not as an absolute prohibition for every cluster.
 
-Không dùng `ALLOW FILTERING` chỉ để “sửa” test thất bại: test này có nhiệm vụ phát hiện truy vấn không phù hợp với thiết kế bảng. Nếu cần truy vấn theo `status` thường xuyên, hãy cân nhắc bảng theo truy vấn hoặc index phù hợp sau khi đánh giá cardinality, dữ liệu, phiên bản Cassandra và tải dự kiến.
+Never add `ALLOW FILTERING` just to "fix" a failing test: the test exists to catch queries that mismatch the table design. If querying by `status` frequently is genuinely needed, consider a query-specific table or an appropriate index after evaluating cardinality, data volume, Cassandra version, and expected load.
 
-### 7.2. Assertion đối với truy vấn bị từ chối
+### 7.2. Assertions for Rejected Queries
 
-Một test âm nên khẳng định lỗi đến từ **Cassandra từ chối CQL**, thay vì chỉ `assertThrows(Exception.class)` vì điều đó cũng “đậu” khi ứng dụng lỗi kết nối hoặc converter không liên quan.
+A negative test should assert that the error comes from **Cassandra rejecting the CQL**, rather than just `assertThrows(Exception.class)`, which would also "pass" if the app failed due to a connection error or unrelated converter bug.
 
-Với Cassandra Java Driver 4, khi server trả lỗi truy vấn không hợp lệ thường có `com.datastax.oss.driver.api.core.servererrors.InvalidQueryException`. Spring Data có thể bọc hoặc chuyển dịch ngoại lệ theo phiên bản; có thể kiểm tra chuỗi `cause`:
+With Cassandra Java Driver 4, when the server rejects an invalid query, `com.datastax.oss.driver.api.core.servererrors.InvalidQueryException` is typically present. Spring Data may wrap or translate exceptions depending on version; you can inspect the `cause` chain:
 
 ```java
 private static boolean hasInvalidQueryCause(Throwable error) {
@@ -466,48 +466,48 @@ void annotatedFilterOnUnindexedColumnIsRejected() {
 }
 ```
 
-Điều kiện để hai test này ổn định: schema có đúng cột, không có index trên `status`, không có `ALLOW FILTERING`, session kết nối đúng keyspace. Nếu truy vấn bị kiểm tra **ngay khi khởi tạo repository** ở phiên bản framework đang dùng, test âm cần đặt trong context riêng và assert lỗi khởi tạo đó; đừng để nó làm hỏng toàn bộ các test dương.
+Preconditions for these two tests to be deterministic: schema has the right columns, no index exists on `status`, no `ALLOW FILTERING` is present, and the session connects to the right keyspace. If queries are validated **at repository startup** in the framework version you use, isolate negative query tests in a separate context and assert that startup failure rather than breaking all positive tests.
 
-Không gắn chặt assertion vào toàn bộ nguyên văn thông báo từ server: thông điệp có thể đổi theo phiên bản Cassandra. Khi driver phiên bản khác hoặc Spring xử lý exception khác, điều chỉnh kiểm tra dựa trên cause chain và xác nhận thật sự là lỗi CQL mong đợi.
+Do not couple assertions to the exact full server error message text: messages can change across Cassandra versions. When using another driver version or if Spring translates exceptions differently, adjust the cause-chain check and verify it truly corresponds to the expected CQL error.
 
-### 7.3. Negative test cho cột sai và thiếu partition key
+### 7.3. Negative Tests for Invalid Columns and Missing Partition Keys
 
-Các phép thử bổ sung giúp phân biệt lỗi metadata với lỗi quy tắc `WHERE`:
+Additional checks distinguish metadata errors from `WHERE`-clause rule errors:
 
 ```java
-// Thí dụ CQL cố ý sai, chạy trong một test tích hợp riêng:
+// Intentionally invalid CQL example, run in a separate integration test:
 session.execute(
     "SELECT * FROM commerce_test.orders_by_customer " +
     "WHERE missing_column = 'X'"
 );
 
-// Thí dụ khác: clustering key không có partition key:
+// Another example: clustering key without partition key:
 session.execute(
     "SELECT * FROM commerce_test.orders_by_customer " +
     "WHERE created_at >= '2026-01-01T10:00:00Z'"
 );
 ```
 
-Hai câu trên là **mẫu thao tác bị từ chối**, không phải mã nên gọi không bắt lỗi. Trong test thực, đặt mỗi câu vào `assertThatThrownBy(...)` và xác minh loại lỗi từ Cassandra. Nên ưu tiên câu đầu để kiểm tra chính xác phát hiện cột không tồn tại; câu thứ hai để minh họa query theo clustering key khi không xác định partition.
+These two statements are **examples of operations that get rejected**, not code to invoke unguarded. In real tests, wrap each in `assertThatThrownBy(...)` and verify the exception type from Cassandra. Use the first to verify nonexistent-column detection; use the second to demonstrate querying a clustering key without specifying a partition.
 
-Một negative test khác là gọi repository bằng `null` ở thành phần partition key. Tuy nhiên việc từ chối có thể xảy ra ở validation, tầng mapping, driver hoặc server. Phải xác định tầng muốn kiểm tra; không mặc định mọi `null` đều trả cùng một loại exception.
+Another negative test is invoking a repository method with `null` for a partition key component. However, rejection may occur at validation, the mapping layer, the driver, or the server. Identify which layer you intend to test; do not assume every `null` yields the exact same exception type.
 
-### 7.4. Phân biệt lỗi dự kiến với lỗi do môi trường
+### 7.4. Distinguishing Expected Failures from Environment Errors
 
-Khi test bị đỏ, đối chiếu theo thứ tự:
+When a test turns red, diagnose in order:
 
-1. **Container/connection:** Cassandra đã khởi động? Driver có vào được cluster và local datacenter đúng không?
-2. **Keyspace/schema:** Bảng đang có cùng partition key, clustering key, cột và index với fixture không?
-3. **Chuỗi truy vấn:** Tên bảng/cột CQL, thứ tự tham số `?0`/`?1` và toán tử có đúng không?
-4. **Conversion:** Giá trị Java có bind được sang kiểu CQL không (`Instant`/`timestamp`, `BigDecimal`/`decimal`)?
-5. **Quy tắc Cassandra:** `WHERE` có chọn được partition và chuỗi clustering key hợp lệ không?
-6. **Kết quả:** Nếu query chạy thành công, dữ liệu trả về có đúng ranh giới, partition và thứ tự không?
+1. **Container/connection:** Did Cassandra start? Can the driver reach the cluster with the right local datacenter?
+2. **Keyspace/schema:** Does the table have the same partition key, clustering keys, columns, and indexes as the fixture?
+3. **Query string:** Are CQL table/column names, `?0`/`?1` parameter positions, and operators right?
+4. **Conversion:** Do Java values bind cleanly to CQL types (`Instant`/`timestamp`, `BigDecimal`/`decimal`)?
+5. **Cassandra rules:** Does `WHERE` select a partition and valid clustering key prefix?
+6. **Results:** If the query succeeds, does returned data match boundaries, partition, and order?
 
-Đừng sửa test thành `catch (Exception ignored)` hoặc assert “bất kỳ exception nào” để che lỗi. Trong kiểm thử âm, ngoại lệ là kết quả kỳ vọng **chỉ khi** root cause đúng quy tắc đang kiểm tra.
+Never rewrite a test as `catch (Exception ignored)` or assert "any exception" to mask failures. In negative testing, an exception is an expected pass **only when** the root cause matches the rule under test.
 
-## 8. Dùng `CassandraTemplate` để tách lỗi query và lỗi repository
+## 8. Using `CassandraTemplate` to Separate Query Bugs from Repository Bugs
 
-`CassandraTemplate` dùng cùng hệ thống mapping nhưng cho phép biểu diễn truy vấn tường minh hơn:
+`CassandraTemplate` uses the same mapping subsystem while expressing queries more explicitly:
 
 ```java
 Query query = Query.query(
@@ -520,48 +520,48 @@ List<OrderByCustomer> rows =
 assertThat(rows).hasSize(3);
 ```
 
-Ví dụ trên dùng `org.springframework.data.cassandra.core.query.Query`, `Criteria` và `org.springframework.data.cassandra.core.CassandraTemplate`.
+The example above uses `org.springframework.data.cassandra.core.query.Query`, `Criteria`, and `org.springframework.data.cassandra.core.CassandraTemplate`.
 
-Khi `CqlSession` với prepared CQL chạy đúng nhưng derived repository sai, hãy kiểm tra phương thức sinh query và mapping property path. Nếu `CassandraTemplate` cũng sai, cần xem lại metadata của entity, conversion và schema. Nếu cả ba đường đều thất bại, ưu tiên kiểm tra kết nối, keyspace, schema và dữ liệu bind. Đây là cách **khoanh vùng lỗi**, không phải cơ sở để bỏ qua kiểm thử repository thực tế.
+When `CqlSession` with prepared CQL works while a derived repository fails, inspect query derivation method names and property-path mappings. If `CassandraTemplate` also fails, revisit entity metadata, conversions, and schema. If all three paths fail, check connection, keyspace, schema, and bound values first. This is a **fault-isolation technique**, not a reason to skip testing the real repository.
 
-## 9. Kiểm thử paging, thứ tự và đặc tính phân tán
+## 9. Testing Paging, Ordering, and Distributed Characteristics
 
-Với Cassandra, `LIMIT` trong CQL không đồng nghĩa đầy đủ với phân trang ổn định. Driver có cơ chế fetch size, paging state; ứng dụng không nên mặc định offset-based pagination kiểu SQL. Khi test API phân trang repository hoặc `CassandraTemplate`, cần chú ý:
+In Cassandra, CQL `LIMIT` is not equivalent to stable pagination. The driver provides fetch size and paging state; applications should not assume SQL-style offset-based pagination. When testing repository or `CassandraTemplate` pagination APIs:
 
-- Tạo nhiều hàng trong cùng partition hơn page size (ví dụ 7 hàng, kích thước trang 3) và duyệt qua các trang để xác minh đủ 7 hàng, không lặp hoặc bỏ sót.
-- Kiểm tra paging state/token tiếp tục truy vấn hợp lệ trong cùng ngữ cảnh truy vấn và tham số; không tự chế offset bằng cách bỏ qua hàng.
-- Nếu contract yêu cầu thứ tự, xác minh thứ tự dựa trên clustering order và `ORDER BY` hợp lệ. Không dùng thứ tự insertion làm oracle.
-- Không mặc định một phương thức `Page` luôn rẻ: tính tổng số hàng toàn bộ bảng/partition có thể tốn kém hoặc không được API hỗ trợ như SQL. Cân nhắc `Slice` hoặc driver paging state theo API thực tế.
-- Không chỉ kiểm tra số lượng hàng: hãy kiểm tra khóa duy nhất và ranh giới trang; nếu dữ liệu đang thay đổi đồng thời, cần quy định rõ khả năng xuất hiện trùng/thiếu theo cơ chế truy vấn.
+- Insert more rows in the same partition than the page size (e.g., 7 rows with page size 3) and iterate through all pages to verify all 7 rows are returned without duplicates or gaps.
+- Verify the paging state/token continues the query validly within the same query context and parameters; never fake offsets by skipping rows manually.
+- If the contract requires ordering, assert order based on clustering order and valid `ORDER BY`. Never use insertion order as an oracle.
+- Never assume a `Page` method is always cheap: counting total rows across a table/partition can be costly or unsupported like SQL. Consider `Slice` or driver paging state depending on the API.
+- Do not assert only row counts: verify unique keys and page boundaries; if data mutates concurrently, document clearly the possibility of duplicates/gaps per query semantics.
 
-Testcontainers một node xác nhận logic mapping/paging cơ bản, nhưng không thay thế test tải. Để đánh giá hiệu năng, đo latency và số lần truy cập dưới partition đủ lớn, kiểm tra query plan theo công cụ phù hợp, metrics và ảnh hưởng của consistency level. Những kiểm tra này phụ thuộc hạ tầng và cấu hình cluster; một unit test hoặc vài hàng dữ liệu không thể chứng minh truy vấn đủ nhanh trong production.
+Single-node Testcontainers verifies basic mapping/paging logic, but does not replace load testing. To evaluate performance, measure latency and access counts under realistically sized partitions, inspect query execution using appropriate tools, monitor metrics, and test consistency-level impact. These checks depend on infrastructure and cluster configuration; a unit test or a handful of rows cannot prove a query is fast enough in production.
 
-## 10. Lỗi thường gặp khi viết test repository Cassandra
+## 10. Common Pitfalls When Writing Cassandra Repository Tests
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | How to Fix |
 | --- | --- | --- |
-| Chỉ dùng mock repository | Không phát hiện CQL sai hay thiếu partition key | Dùng test tích hợp với Cassandra thật |
-| Chia sẻ keyspace với môi trường khác | Test phụ thuộc dữ liệu cũ, có thể xóa nhầm dữ liệu | Testcontainers/keyspace cô lập |
-| Không cố định schema/index | Negative test lúc đậu lúc không | Tạo schema từ resource test có phiên bản |
-| Chỉ có một partition | Không phát hiện query đọc lẫn khách hàng | Seed tối thiểu hai partition |
-| Không có giá trị đúng biên | Không phân biệt `>` và `>=` | Seed trước/tại/sau mốc thời gian |
-| Assert nguyên văn thông báo lỗi | Dễ gãy khi nâng phiên bản Cassandra | Xác minh loại lỗi và cause chain |
-| Tự thêm `ALLOW FILTERING` | Che thiết kế truy vấn không phù hợp | Đánh giá lại bảng theo query |
-| Ghép chuỗi để tạo `@Query` | Sai cú pháp, nguy cơ injection | Dùng bind parameter |
-| So sánh thứ tự `List` không có contract | Test đỏ do giả định sắp xếp sai | Assert tập kết quả, test thứ tự riêng |
-| Quên paging và kích thước partition | Test nhỏ xanh nhưng API chậm khi dữ liệu lớn | Test paging nhiều trang và tải thực tế |
+| Using only mocked repositories | Fails to catch invalid CQL or missing partition keys | Run integration tests with real Cassandra |
+| Sharing a keyspace with other environments | Tests depend on stale data or accidentally delete real data | Use isolated Testcontainers/keyspaces |
+| Not pinning schema/indexes | Negative tests pass/fail inconsistently | Build schema from versioned test resources |
+| Seeding only one partition | Misses queries bleeding across customers | Seed at least two partitions |
+| Omitting exact boundary values | Fails to distinguish `>` from `>=` | Seed before, on, and after the cutoff timestamp |
+| Asserting exact server error text | Brittle when upgrading Cassandra versions | Assert exception type and cause chain |
+| Adding `ALLOW FILTERING` blindly | Hides inappropriate query-table design | Re-evaluate table design around the query |
+| String-concatenating `@Query` | Syntax errors, injection risk | Use bind parameters |
+| Asserting `List` order without a contract | Flaky tests from wrong sort assumptions | Assert sets, and test ordering separately |
+| Ignoring paging and partition size | Small tests pass while API slows on large data | Test multi-page reads and realistic load |
 
-## 11. Checklist hoàn thành
+## 11. Completion Checklist
 
-- [ ] CQL fixture tạo đúng keyspace, bảng, partition key và clustering columns.
-- [ ] Test thực thi cùng phiên bản migration/schema mà ứng dụng dự kiến sử dụng.
-- [ ] Derived query đọc đúng partition và có test giá trị biên của toán tử so sánh.
-- [ ] `@Query` bind đúng tham số, đúng kiểu và truy vấn không rò sang partition khác.
-- [ ] Các negative test cố ý tạo điều kiện `WHERE` không hợp lệ, xác minh lỗi từ Cassandra.
-- [ ] Không có index hoặc `ALLOW FILTERING` ngoài dự tính khiến negative test đổi ý nghĩa.
-- [ ] Có dữ liệu rỗng, hai partition, nhiều mốc thời gian và ít nhất một trường hợp ký tự đặc biệt.
-- [ ] Các assertion không phụ thuộc dữ liệu từ test khác, thứ tự không công bố hay văn bản exception cứng.
-- [ ] Có kiểm tra paging và ranh giới trang nếu API trả dữ liệu nhiều trang.
-- [ ] Nếu yêu cầu bảo đảm consistency/hiệu năng, có kế hoạch kiểm chứng trên môi trường nhiều node và dữ liệu đủ lớn.
+- [ ] CQL fixtures create the right keyspace, tables, partition key, and clustering columns.
+- [ ] Tests execute the same migration/schema version the application expects to run.
+- [ ] Derived queries read the right partition and test comparison-operator boundary values.
+- [ ] `@Query` binds parameters with proper types and queries do not leak across partitions.
+- [ ] Negative tests intentionally construct invalid `WHERE` conditions and verify Cassandra rejects them.
+- [ ] No unexpected indexes or `ALLOW FILTERING` silently alter the meaning of negative tests.
+- [ ] Fixtures include empty data, two partitions, multiple timestamps, and at least one special-character case.
+- [ ] Assertions do not depend on data from other tests, undeclared ordering, or brittle exception message text.
+- [ ] Paging and page boundaries are tested if the API returns multi-page results.
+- [ ] If consistency/performance guarantees are required, a plan exists to verify them on a multi-node environment with realistic data volume.
 
-Kiểm thử truy vấn trong **Spring Data Cassandra** phải tôn trọng nguyên tắc thiết kế bảng theo truy vấn. Repository và `@Query` là hai cách xây lệnh CQL, nhưng **cluster và lược đồ thật** mới quyết định câu truy vấn có hợp lệ, hiệu quả và cho kết quả đúng hay không. Test tích hợp có fixture rõ ràng, các trường hợp âm có chủ đích và các assertion về partition, biên thời gian, paging sẽ giúp phát hiện sai lệch trước khi hệ thống chịu tải phân tán.
+Testing queries in **Spring Data Cassandra** must respect query-driven table design. Repositories and `@Query` are two ways to construct CQL commands, yet **the real cluster and schema** decide whether a query is valid, efficient, and returns accurate results. Integration tests with explicit fixtures, intentional negative cases, and assertions for partitions, time boundaries, and paging help catch mismatches before the system faces distributed load.

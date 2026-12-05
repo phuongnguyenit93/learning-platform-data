@@ -1,103 +1,103 @@
-# request.getSession(), getSession(false) và thời điểm tạo phiên
+# request.getSession(), getSession(false), and When Sessions Are Created
 
-Trong ứng dụng Servlet, `HttpServletRequest.getSession()` là cách phổ biến để lấy phiên làm việc của request hiện tại. Tuy nhiên, phương thức này có thể tạo một phiên mới nếu request chưa gắn với phiên hợp lệ. Nếu một endpoint chỉ cần đọc trạng thái tùy chọn, việc vô tình tạo phiên có thể làm tăng số phiên trong Redis hoặc JDBC, tạo cookie không cần thiết và khiến ứng dụng khó kiểm soát vòng đời phiên.
+In Servlet applications, `HttpServletRequest.getSession()` is the standard way to obtain the session for the current request. However, this method can create a new session if the request is not yet associated with a valid session. If an endpoint only needs to read optional state, accidentally creating a session can inflate the number of sessions in Redis or JDBC, issue unnecessary cookies, and make session lifecycles harder to control.
 
-Spring Session thay thế cơ chế lưu trữ phiên cục bộ của Servlet container bằng một repository dùng chung như Redis hoặc JDBC. Ứng dụng vẫn có thể dùng API `HttpSession` quen thuộc, nhưng cần hiểu rõ lúc nào request tìm phiên hiện có, lúc nào tạo phiên mới và khi nào phiên được lưu vào repository.
+Spring Session replaces the Servlet container's local session storage with a shared repository such as Redis or JDBC. Applications can continue using the familiar `HttpSession` API, but you need to understand clearly when a request looks up an existing session, when it creates a new one, and when the session is saved to the repository.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `getSession()`, `getSession(true)` và `getSession(false)`.
-- Chọn cách truy cập phù hợp khi đọc hoặc ghi trạng thái phiên.
-- Giải thích thời điểm một phiên được tạo, lưu vào repository và gửi session ID về trình duyệt.
-- Nhận biết các thành phần có thể tạo phiên gián tiếp.
-- Tránh tạo phiên ngoài ý muốn và kiểm thử hành vi này trong ứng dụng dùng Spring Session.
+- Distinguish between `getSession()`, `getSession(true)`, and `getSession(false)`.
+- Choose the appropriate access method when reading or writing session state.
+- Explain when a session is created, saved to the repository, and when the session ID is sent back to the browser.
+- Identify components that can trigger session creation indirectly.
+- Avoid unintended session creation and test this behavior in applications using Spring Session.
 
-## 1. Ba cách gọi và ý nghĩa
+## 1. Three Ways to Call It and What They Mean
 
-Servlet API cung cấp hai dạng phương thức:
+The Servlet API provides two method signatures:
 
 ~~~java
 HttpSession getSession();
 HttpSession getSession(boolean create);
 ~~~
 
-`getSession()` tương đương `getSession(true)`. Tham số `create` quyết định có tạo phiên mới nếu request chưa có phiên hợp lệ hay không.
+`getSession()` is equivalent to `getSession(true)`. The `create` parameter determines whether to create a new session if the request does not already have a valid one.
 
-| Cách gọi | Khi request đã có phiên hợp lệ | Khi request chưa có phiên hợp lệ |
+| Call | When request already has a valid session | When request has no valid session |
 |---|---|---|
-| `request.getSession()` | Trả về phiên hiện tại | Tạo và trả về phiên mới |
-| `request.getSession(true)` | Trả về phiên hiện tại | Tạo và trả về phiên mới |
-| `request.getSession(false)` | Trả về phiên hiện tại | Trả về `null`, không tạo phiên |
+| `request.getSession()` | Returns current session | Creates and returns a new session |
+| `request.getSession(true)` | Returns current session | Creates and returns a new session |
+| `request.getSession(false)` | Returns current session | Returns `null`, does not create a session |
 
-Ví dụ:
+Example:
 
 ~~~java
-HttpSession session = request.getSession();       // Có thể tạo phiên
-HttpSession same = request.getSession(true);      // Có thể tạo phiên
-HttpSession existing = request.getSession(false); // Không tạo phiên
+HttpSession session = request.getSession();       // May create a session
+HttpSession same = request.getSession(true);      // May create a session
+HttpSession existing = request.getSession(false); // Does not create a session
 ~~~
 
-Trong code ứng dụng, hãy xem `getSession()` là một thao tác có khả năng ghi trạng thái. Dù đoạn code chỉ định đọc một thuộc tính, nó vẫn có thể tạo phiên nếu chưa có phiên hiện tại. `getSession(false)` phù hợp khi phiên là tùy chọn và code chỉ muốn đọc nếu phiên đã tồn tại.
+In application code, treat `getSession()` as an operation capable of writing state. Even if the code only intends to read an attribute, it can still create a session when none exists yet. `getSession(false)` is appropriate when a session is optional and the code only wants to read if the session already exists.
 
-`getSession(false)` có thể trả về một phiên đã được request wrapper tìm thấy từ repository. Nó không có nghĩa là “không truy cập kho dữ liệu”; nếu request mang session ID hợp lệ, Spring Session có thể phải tìm phiên tương ứng. Điều được bảo đảm là lời gọi này không yêu cầu tạo phiên mới khi không tìm thấy phiên.
+`getSession(false)` can return a session already found from the repository by the request wrapper. It does not mean "never access the data store"; if the request carries a valid session ID, Spring Session may need to look up the corresponding session. What is guaranteed is that this call will not request creating a new session when none is found.
 
-## 2. Một request tìm và tạo phiên như thế nào?
+## 2. How Does a Request Look Up and Create a Session?
 
-Ở mức khái niệm, luồng xử lý trong ứng dụng Servlet dùng Spring Session diễn ra như sau:
+Conceptually, the processing flow in a Servlet application using Spring Session proceeds as follows:
 
 ~~~mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant F as SessionRepositoryFilter
-    participant A as Controller hoặc Filter
-    participant R as Redis hoặc JDBC
-    B->>F: HTTP request, có thể kèm session ID
-    F->>F: Bọc request/response
-    F->>A: Chuyển request đã được bọc
-    A->>F: getSession(false) hoặc getSession()
-    alt Có session ID hợp lệ
-        F->>R: Tìm phiên theo ID khi cần
-        R-->>F: Phiên hiện có
-        F-->>A: Trả về HttpSession
-    else Không có phiên và create=false
-        F-->>A: Trả về null
-    else Không có phiên và create=true
-        F->>F: Tạo session mới trong request
-        F-->>A: Trả về HttpSession mới
+    participant A as Controller or Filter
+    participant R as Redis or JDBC
+    B->>F: HTTP request, possibly with session ID
+    F->>F: Wrap request/response
+    F->>A: Forward wrapped request
+    A->>F: getSession(false) or getSession()
+    alt Valid session ID exists
+        F->>R: Look up session by ID when needed
+        R-->>F: Existing session
+        F-->>A: Return HttpSession
+    else No session and create=false
+        F-->>A: Return null
+    else No session and create=true
+        F->>F: Create new session in request
+        F-->>A: Return new HttpSession
     end
-    A->>F: Ghi thuộc tính hoặc tiếp tục xử lý
-    F->>R: Lưu session trước khi response được commit
-    F-->>B: Response, có thể kèm session ID cookie
+    A->>F: Write attributes or continue processing
+    F->>R: Save session before response commits
+    F-->>B: Response, possibly with session ID cookie
 ~~~
 
-Sơ đồ thể hiện luồng tổng quát. Chi tiết tải phiên, lưu phiên và phát session ID phụ thuộc repository, cấu hình và `HttpSessionIdResolver`.
+The diagram shows the overall flow. Specific details of loading, saving, and issuing the session ID depend on the repository, configuration, and `HttpSessionIdResolver`.
 
-Với Spring Session, `SessionRepositoryFilter` bọc request và response để ánh xạ API Servlet sang repository. Filter này cung cấp đối tượng `HttpSession` được Spring Session quản lý. Khi ứng dụng gọi `getSession(false)` hoặc `getSession()`, request wrapper kiểm tra phiên đã gắn với request và có thể tìm phiên theo ID mà resolver nhận được.
+With Spring Session, `SessionRepositoryFilter` wraps the request and response to map the Servlet API onto the repository. This filter provides the `HttpSession` object managed by Spring Session. When the application calls `getSession(false)` or `getSession()`, the request wrapper checks the session attached to the request and may look up the session by the ID obtained by the resolver.
 
-Nếu không tìm thấy phiên:
+If no session is found:
 
-- Với `getSession(false)`, kết quả là `null`.
-- Với `getSession()` hoặc `getSession(true)`, request wrapper tạo một phiên mới trong ngữ cảnh request.
+- With `getSession(false)`, the result is `null`.
+- With `getSession()` or `getSession(true)`, the request wrapper creates a new session within the request context.
 
-Phiên mới có thể tồn tại trong bộ nhớ của request wrapper trước khi được ghi vào Redis hoặc JDBC. Spring Session thường lưu thay đổi khi response được commit; response wrapper có thể thực hiện thao tác lưu trước khi response thực sự được gửi. Vì vậy, thời điểm gọi `getSession()` và thời điểm dữ liệu phiên được ghi bền vững vào repository là hai mốc khác nhau.
+A new session can exist in the request wrapper's memory before being written to Redis or JDBC. Spring Session typically saves changes when the response is committed; the response wrapper may perform the save operation right before the response is actually sent. Therefore, the moment `getSession()` is called and the moment session data is durably persisted to the repository are two distinct points in time.
 
-## 3. Thời điểm tạo phiên khác thời điểm lưu phiên
+## 3. Session Creation Time Differs from Session Save Time
 
-Có ba mốc nên phân biệt:
+There are three points in time to distinguish:
 
-1. **Tạo đối tượng phiên:** xảy ra khi ứng dụng hoặc framework yêu cầu tạo phiên, thường qua `getSession()` hoặc `getSession(true)` khi chưa có phiên hợp lệ.
-2. **Lưu phiên vào repository:** Spring Session lưu phiên theo cơ chế commit của request/response và chính sách lưu của repository. Việc lưu có thể được thực hiện trước khi response được commit.
-3. **Trình duyệt nhận session ID:** resolver ghi session ID vào response, thường dưới dạng cookie. Trình duyệt chỉ có thể gửi lại ID nếu response thực sự tới được client và cookie được chấp nhận.
+1. **Creating the session object:** occurs when the application or framework requests a session, usually via `getSession()` or `getSession(true)` when no valid session exists.
+2. **Saving the session to the repository:** Spring Session saves the session according to the request/response commit mechanism and the repository's save policy. Saving can happen just before the response is committed.
+3. **Browser receiving the session ID:** the resolver writes the session ID to the response, typically as a cookie. The browser can only send the ID back if the response actually reaches the client and the cookie is accepted.
 
-Vì vậy, gọi `getSession()` không đồng nghĩa ngay tại dòng lệnh đó đã có một bản ghi bền vững trong Redis hoặc JDBC, và cũng không bảo đảm trình duyệt đã nhận cookie. Nếu request thất bại trước khi response hoàn tất, hoặc response đã commit trước khi ứng dụng tạo phiên, việc lưu và gửi cookie có thể không diễn ra như dự kiến.
+Consequently, calling `getSession()` does not mean a durable record immediately exists in Redis or JDBC on that exact line, nor does it guarantee the browser has received the cookie. If the request fails before the response completes, or if the response already committed before the application created the session, saving and sending the cookie may not happen as expected.
 
-Không nên tạo phiên muộn sau khi đã ghi response body hoặc commit response. Hãy xác định nhu cầu phiên trước khi response được flush hoặc commit. Với Spring Session, response wrapper phối hợp lưu phiên trước khi response được commit trong luồng thông thường, nhưng ứng dụng vẫn cần tránh những luồng xử lý tùy chỉnh tạo phiên sau thời điểm response không còn có thể thay đổi header.
+Do not create a session late after writing the response body or committing the response. Determine session needs before the response is flushed or committed. With Spring Session, the response wrapper coordinates saving the session before the response commits in normal flows, but applications must still avoid custom flows that create sessions after response headers can no longer be modified.
 
-### 3.1. Thời điểm tạo phiên và creationTime
+### 3.1. Creation Time and creationTime
 
-Sau khi phiên được tạo, có thể đọc thời điểm tạo qua `session.getCreationTime()`. Giá trị trả về là thời gian Unix epoch tính bằng mili giây. Đây là thời điểm tạo phiên, không phải thời điểm phiên được lưu lần đầu vào kho dữ liệu hay thời điểm cookie đến trình duyệt.
+Once a session is created, its creation timestamp can be read via `session.getCreationTime()`. The returned value is Unix epoch time in milliseconds. This is the time the session was created, not when it was first saved to the data store or when the cookie reached the browser.
 
 ~~~java
 HttpSession session = request.getSession();
@@ -105,11 +105,11 @@ long createdAtMillis = session.getCreationTime();
 Instant createdAt = Instant.ofEpochMilli(createdAtMillis);
 ~~~
 
-Chỉ gọi đoạn code trên khi nghiệp vụ thực sự cần phiên. Nếu chỉ muốn hiển thị trang công khai và không cần trạng thái phiên, không nên tạo phiên chỉ để ghi nhận thời gian truy cập.
+Only call the code above when business logic truly needs a session. If you only want to render a public page and do not need session state, do not create a session just to record an access timestamp.
 
-## 4. Dùng getSession(false) khi chỉ đọc phiên tùy chọn
+## 4. Using getSession(false) When Reading Optional Session State
 
-Giả sử trang sản phẩm hiển thị số lượng mặt hàng trong giỏ nếu người dùng đã có giỏ hàng. Người truy cập mới vẫn có thể xem trang mà không cần tạo phiên.
+Suppose a product page displays the item count in a cart if the user already has a cart. New visitors should still be able to view the page without creating a session.
 
 ~~~java
 @GetMapping("/products/{id}")
@@ -131,9 +131,9 @@ public String product(
 }
 ~~~
 
-Đoạn code không tạo phiên chỉ vì khách truy cập trang chi tiết sản phẩm. Nếu request đã mang một session ID hợp lệ, code có thể đọc thuộc tính của phiên đó. Nếu không có phiên, giao diện vẫn hiển thị phần sản phẩm và bỏ qua phần thông tin giỏ hàng.
+This code does not create a session merely because a visitor views a product detail page. If the request already carries a valid session ID, the code can read attributes from that session. If there is no session, the UI still displays the product details and skips the cart information.
 
-Đối với logic dùng chung, có thể tách thao tác đọc tùy chọn:
+For shared logic, you can extract optional reads:
 
 ~~~java
 public Optional<Object> findSessionAttribute(
@@ -146,11 +146,11 @@ public Optional<Object> findSessionAttribute(
 }
 ~~~
 
-Không dùng `getSession()` trong helper chỉ để đọc thuộc tính. Nếu helper được gọi từ nhiều endpoint, một lời gọi tạo phiên ẩn có thể làm tăng số phiên mà không ai nhận ra ở nơi gọi.
+Do not use `getSession()` inside a helper meant solely for reading attributes. If the helper is called from multiple endpoints, a hidden session-creation call can inflate session counts without callers noticing.
 
-## 5. Dùng getSession() khi nghiệp vụ cần bắt đầu trạng thái phiên
+## 5. Using getSession() When Business Logic Needs to Start Session State
 
-Khi người dùng thực hiện hành động cần lưu trạng thái, chẳng hạn thêm sản phẩm vào giỏ hàng, ứng dụng có thể chủ động tạo phiên:
+When a user performs an action requiring persistent state, such as adding an item to a shopping cart, the application can proactively create a session:
 
 ~~~java
 @PostMapping("/cart/items")
@@ -170,13 +170,13 @@ public String addToCart(
 }
 ~~~
 
-Trong ví dụ, việc tạo phiên gắn với một hành động nghiệp vụ rõ ràng. Nếu session đã tồn tại, code lấy lại phiên đó; nếu chưa có, Spring Session tạo phiên mới và thuộc tính giỏ hàng được ghi vào phiên.
+In this example, session creation is tied to a clear business action. If a session already exists, the code retrieves it; if not, Spring Session creates a new session and the cart attribute is stored in it.
 
-Một điểm quan trọng là không nên tạo phiên chỉ để lưu một dữ liệu có thể xử lý trong request hiện tại. Ví dụ, dữ liệu tìm kiếm chỉ dùng để trả về kết quả trong cùng request thường nên nằm trong biến cục bộ hoặc model của request, không cần đưa vào HttpSession.
+An important point is not to create a session merely to store data that can be handled within the current request. For example, search parameters used only to return results in the same request usually belong in local variables or the request model, not in `HttpSession`.
 
-## 6. Kiểm tra phiên và session ID mà không tạo phiên mới
+## 6. Inspecting Sessions and Session IDs Without Creating a New Session
 
-Servlet API có các phương thức hỗ trợ kiểm tra session ID của request:
+The Servlet API provides helper methods to inspect a request's session ID:
 
 ~~~java
 String requestedId = request.getRequestedSessionId();
@@ -187,86 +187,86 @@ HttpSession session = request.getSession(false);
 boolean hasSession = session != null;
 ~~~
 
-Các phương thức này trả lời những câu hỏi khác nhau:
+These methods answer different questions:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `getRequestedSessionId()` | Lấy ID phiên mà request mang theo theo cơ chế nhận diện phiên đang cấu hình; có thể là `null` |
-| `isRequestedSessionIdFromCookie()` | Cho biết ID được request gửi qua cookie theo Servlet API |
-| `isRequestedSessionIdValid()` | Cho biết ID phiên được request gửi lên có hợp lệ theo container/repository tại thời điểm kiểm tra |
-| `getSession(false)` | Lấy phiên hiện có gắn với request; trả về `null` nếu không có, không tạo phiên mới |
+| `getRequestedSessionId()` | Gets the session ID carried by the request under the configured session-identification mechanism; may be `null` |
+| `isRequestedSessionIdFromCookie()` | Indicates whether the ID was sent by the request via a cookie per the Servlet API |
+| `isRequestedSessionIdValid()` | Indicates whether the requested session ID is valid according to the container/repository at the time of checking |
+| `getSession(false)` | Gets the existing session attached to the request; returns `null` if none exists, without creating a new session |
 
-`requestedId != null` không chứng minh phiên còn tồn tại. Cookie có thể chứa ID đã hết hạn, đã logout hoặc không còn trong repository. Trong trường hợp đó, `getSession(false)` có thể trả về `null` và `isRequestedSessionIdValid()` trả về `false`.
+`requestedId != null` does not prove the session still exists. A cookie may contain an expired ID, a logged-out ID, or one no longer in the repository. In that case, `getSession(false)` can return `null` and `isRequestedSessionIdValid()` returns `false`.
 
-Ứng dụng có thể dùng thông tin này để hỗ trợ chẩn đoán, nhưng không nên ghi toàn bộ session ID vào log. Nếu cần tương quan log, dùng một mã đã được băm hoặc xử lý an toàn, đồng thời tránh log token hay cookie nhạy cảm.
+Applications can use this information for diagnostics, but should not log full session IDs. If log correlation is needed, use a hashed or safely processed identifier, and avoid logging sensitive tokens or cookies.
 
-Không dùng việc có phiên làm bằng chứng người dùng đã đăng nhập. Một phiên có thể được tạo bởi giỏ hàng ẩn danh, CSRF token, flash attribute hoặc một tính năng khác. Trạng thái xác thực cần được kiểm tra qua Spring Security hoặc cơ chế xác thực mà ứng dụng sử dụng.
+Do not use the presence of a session as proof that the user is logged in. A session may have been created for an anonymous cart, a CSRF token, flash attributes, or another feature. Authentication state must be checked via Spring Security or the authentication mechanism used by the application.
 
-## 7. Những thành phần có thể tạo phiên gián tiếp
+## 7. Components That Can Create Sessions Indirectly
 
-Một ứng dụng có thể tạo phiên dù controller không gọi trực tiếp `getSession()`. Một số thành phần thường gặp:
+An application can create sessions even when controllers never call `getSession()` directly. Common culprits include:
 
-| Thành phần | Vì sao có thể tạo hoặc dùng phiên |
+| Component | Why it may create or use a session |
 |---|---|
-| Spring Security | Một số cấu hình lưu SecurityContext, lưu request cần tiếp tục sau đăng nhập hoặc lưu CSRF token trong HttpSession |
-| Spring MVC `@SessionAttributes` | Chuyển các thuộc tính model được chỉ định sang phiên để dùng qua nhiều request |
-| Flash attributes | Cơ chế lưu dữ liệu tạm giữa redirect và request kế tiếp thường dùng session-backed FlashMap |
-| JSP | JSP mặc định có thể tham chiếu session thông qua implicit object; trang không cần session có thể cấu hình `session="false"` |
-| Thư viện hoặc filter tùy chỉnh | Có thể gọi `request.getSession()` trong quá trình xử lý |
+| Spring Security | Some configurations store `SecurityContext`, saved requests to resume after login, or CSRF tokens in `HttpSession` |
+| Spring MVC `@SessionAttributes` | Promotes specified model attributes to the session for use across multiple requests |
+| Flash attributes | Temporary storage across a redirect and the subsequent request typically uses a session-backed `FlashMap` |
+| JSP | JSPs by default can reference the session via the implicit object; pages not needing sessions can configure `session="false"` |
+| Third-party libraries or custom filters | May call `request.getSession()` during request processing |
 
-Hành vi thực tế phụ thuộc phiên bản và cấu hình. Ví dụ, Spring Security có thể trì hoãn việc tạo session cho tới khi một tính năng cần lưu trạng thái được sử dụng. Một trang công khai vẫn có thể tạo phiên nếu filter, template hoặc thư viện truy cập session trong lúc render.
+Actual behavior depends on version and configuration. For instance, Spring Security can defer session creation until a feature needing state persistence is triggered. A public page can still create a session if a filter, template, or library accesses the session during rendering.
 
-Khi thấy cookie session xuất hiện trên endpoint vốn không cần phiên, hãy kiểm tra toàn bộ chuỗi filter, interceptor, controller, view và thư viện được gọi. Tìm các điểm gọi `getSession()`, `getSession(true)`, `setAttribute` hoặc các tính năng lưu trạng thái gián tiếp.
+When you observe session cookies appearing on endpoints that should not need sessions, inspect the entire chain of filters, interceptors, controllers, views, and invoked libraries. Look for calls to `getSession()`, `getSession(true)`, `setAttribute`, or features that store state indirectly.
 
-### 7.1. Kiểm tra JSP không cần session
+### 7.1. Checking JSPs That Do Not Need Sessions
 
-Nếu một JSP chỉ render nội dung công khai và không sử dụng session implicit object, có thể tắt session cho trang:
+If a JSP only renders public content and does not use the session implicit object, you can disable sessions for that page:
 
 ~~~jsp
 <%@ page session="false" %>
 ~~~
 
-Điều này giúp tránh việc JSP yêu cầu session chỉ vì cơ chế mặc định của trang. Chỉ đặt `session="false"` khi trang thực sự không cần dùng session; nếu code JSP hoặc tag library phụ thuộc vào session, cần điều chỉnh chúng trước.
+This prevents the JSP from requesting a session solely because of its default page directive. Only set `session="false"` when the page genuinely does not need a session; if JSP code or tag libraries depend on the session, adjust them first.
 
-## 8. Tác động đến Spring Session và repository dùng chung
+## 8. Impact on Spring Session and Shared Repositories
 
-Với Spring Session, số phiên được tạo có ảnh hưởng trực tiếp đến Redis hoặc JDBC. Một request công khai vô tình gọi `getSession()` có thể tạo phiên mới và khiến repository phải lưu dữ liệu, phát session ID, theo dõi TTL và dọn phiên hết hạn.
+With Spring Session, the number of sessions created directly impacts Redis or JDBC. A public request accidentally calling `getSession()` can create a new session and force the repository to persist data, issue a session ID, track TTL, and clean up expired sessions.
 
-Ví dụ, nếu trang chủ được tải bởi 100.000 khách truy cập không đăng nhập và mỗi lần render đều tạo một phiên, hệ thống có thể phát sinh lượng phiên lớn dù phần lớn người dùng không sử dụng chức năng cần trạng thái. Tác động gồm:
+For example, if the home page is loaded by 100,000 unauthenticated visitors and every render creates a session, the system can generate huge numbers of sessions even though most users never use stateful features. The impacts include:
 
-- Tăng số key hoặc bản ghi phiên trong Redis/JDBC.
-- Tăng số lần ghi, cập nhật và dọn dữ liệu.
-- Tăng lưu lượng cookie trong request và response.
-- Làm metric số phiên hoạt động không còn phản ánh gần đúng số người dùng thực sự cần trạng thái.
-- Tăng chi phí lưu trữ và làm khó điều tra session bất thường.
+- Increasing the number of session keys or records in Redis/JDBC.
+- Increasing write, update, and cleanup operations.
+- Increasing cookie traffic in requests and responses.
+- Making active-session metrics no longer approximate the number of users who actually need state.
+- Increasing storage costs and making anomalous session investigations harder.
 
-Nếu dùng Redis, mỗi phiên có thể tạo một nhóm key/field và metadata theo cấu trúc repository. Nếu dùng JDBC, phiên và thuộc tính có thể tạo các hàng tương ứng trong bảng Spring Session. Chi tiết phụ thuộc repository và cấu hình, nhưng nguyên tắc chung là giảm tạo phiên không cần thiết sẽ giảm công việc lưu trữ.
+With Redis, each session can create a set of keys/fields and metadata depending on repository structure. With JDBC, sessions and attributes can create corresponding rows in Spring Session tables. Specifics depend on the repository and configuration, but the general principle is that reducing unnecessary session creation reduces storage workload.
 
-Spring Session hỗ trợ nhiều instance chia sẻ repository, nhưng không có nghĩa mọi request đều cần một phiên. Hãy chỉ tạo phiên ở những luồng nghiệp vụ cần trạng thái qua nhiều request.
+Spring Session enables multiple instances to share a repository, but that does not mean every request needs a session. Create sessions only in business flows that require state across multiple requests.
 
-## 9. Filter order và thời điểm truy cập HttpSession
+## 9. Filter Order and When HttpSession Is Accessed
 
-`SessionRepositoryFilter` phải chạy trước các filter khác có nhu cầu sử dụng `HttpSession`. Khi filter này bọc request/response, những lời gọi session ở các filter phía sau mới được chuyển tới Spring Session repository.
+`SessionRepositoryFilter` must run before other filters that need to use `HttpSession`. Once this filter wraps the request/response, session calls in downstream filters are routed to the Spring Session repository.
 
-Với Spring Boot auto-configuration, thứ tự đăng ký filter thường được thiết lập tự động. Nếu tự đăng ký filter hoặc tự cấu hình Spring Session, hãy xác minh thứ tự thực tế. Một filter chạy trước `SessionRepositoryFilter` có thể truy cập session cục bộ của Servlet container, trong khi controller phía sau lại truy cập session do Spring Session quản lý. Điều này gây ra trạng thái không nhất quán hoặc session ID không như mong đợi.
+With Spring Boot auto-configuration, filter registration order is usually configured automatically. If you register filters manually or configure Spring Session manually, verify the actual order. A filter running before `SessionRepositoryFilter` may access the Servlet container's local session, while a downstream controller accesses the session managed by Spring Session. This leads to inconsistent state or unexpected session IDs.
 
-Trong một chain thông thường:
+In a typical chain:
 
-1. Request đi vào Servlet container.
-2. `SessionRepositoryFilter` bọc request và response.
-3. Các filter bảo mật, filter ứng dụng và DispatcherServlet xử lý request đã được bọc.
-4. Controller hoặc framework truy cập `HttpSession`.
-5. Response được commit; Spring Session hoàn tất việc lưu phiên và xử lý session ID theo resolver.
+1. The request enters the Servlet container.
+2. `SessionRepositoryFilter` wraps the request and response.
+3. Security filters, application filters, and `DispatcherServlet` process the wrapped request.
+4. Controllers or frameworks access `HttpSession`.
+5. The response commits; Spring Session finishes saving the session and handles the session ID via the resolver.
 
-Nếu một filter cần kiểm tra phiên hiện có mà không tạo mới, hãy dùng `request.getSession(false)`. Nếu filter cần tạo phiên cho một lý do cụ thể, hãy ghi rõ lý do đó trong thiết kế và kiểm thử hành vi trên tất cả instance.
+If a filter needs to inspect an existing session without creating a new one, use `request.getSession(false)`. If a filter needs to create a session for a specific reason, document that reason in the design and test its behavior across all instances.
 
-## 10. Kết hợp với đăng nhập, logout và session fixation
+## 10. Combining with Login, Logout, and Session Fixation
 
-Không dùng `getSession()` để quyết định người dùng đã đăng nhập. Việc có session chỉ chứng minh request có một phiên làm việc. Một phiên có thể được tạo trước khi đăng nhập hoặc dùng cho khách ẩn danh.
+Do not use `getSession()` to decide whether a user is logged in. Having a session only proves the request has a working session. A session could have been created before login or belong to an anonymous visitor.
 
-Trong ứng dụng Spring Security, nên dùng `SecurityContextHolder`, `Authentication` hoặc cơ chế authorization được cấu hình để xác định danh tính và quyền truy cập. Spring Security có thể lưu SecurityContext vào session tùy chính sách lưu trữ. Khi đăng nhập thành công, chiến lược session fixation protection có thể đổi session ID hoặc chuyển session; đây là một phần của luồng bảo mật và không nên tự thay thế bằng thao tác tạo phiên tùy tiện.
+In a Spring Security application, use `SecurityContextHolder`, `Authentication`, or configured authorization mechanisms to determine identity and access rights. Spring Security may store `SecurityContext` in the session depending on the persistence policy. Upon successful login, session fixation protection strategies may rotate the session ID or migrate the session; this is part of the security flow and should not be replaced by ad-hoc session creation.
 
-Khi logout, Spring Security thường xóa SecurityContext và vô hiệu hóa phiên theo cấu hình logout. Nếu code cần truy cập phiên trước khi logout, dùng `getSession(false)` để tránh tạo phiên mới chỉ để xóa nó:
+On logout, Spring Security typically clears `SecurityContext` and invalidates the session per logout configuration. If code needs to access the session before logout, use `getSession(false)` to avoid creating a new session just to delete it:
 
 ~~~java
 HttpSession session = request.getSession(false);
@@ -275,15 +275,15 @@ if (session != null) {
 }
 ~~~
 
-Trong ứng dụng đã tích hợp Spring Security, ưu tiên cấu hình logout của Spring Security để các handler, repository và cơ chế dọn trạng thái liên quan được gọi đúng thứ tự. Đoạn code trên chỉ minh họa cho Servlet app tự quản lý logout đơn giản.
+In an application integrated with Spring Security, prefer Spring Security's logout configuration so handlers, repositories, and related cleanup mechanisms run in the right order. The snippet above only illustrates a simple Servlet app managing logout manually.
 
-## 11. Kiểm thử thời điểm tạo phiên
+## 11. Testing When Sessions Are Created
 
-Nên có kiểm thử chứng minh endpoint công khai không tạo phiên, còn endpoint nghiệp vụ tạo phiên đúng lúc.
+There should be tests proving that public endpoints do not create sessions, while business endpoints create sessions at the right time.
 
-### 11.1. Unit test với MockHttpServletRequest
+### 11.1. Unit Testing with MockHttpServletRequest
 
-Mock Servlet request có thể kiểm tra ngữ nghĩa API:
+A mock Servlet request can verify API semantics:
 
 ~~~java
 @Test
@@ -306,54 +306,54 @@ void getSessionCreatesSessionWhenMissing() {
 }
 ~~~
 
-Unit test này xác nhận hành vi của mock request. Nó không chứng minh phiên đã được lưu vào Redis/JDBC hoặc cookie đã được gửi qua HTTP.
+This unit test verifies the behavior of the mock request. It does not prove that a session was saved to Redis/JDBC or that a cookie was sent over HTTP.
 
-### 11.2. Integration test với Spring Session
+### 11.2. Integration Testing with Spring Session
 
-Để xác minh repository, hãy chạy ứng dụng với đúng cấu hình Spring Session và kho thử nghiệm:
+To verify the repository, run the application with the proper Spring Session configuration and a test store:
 
-1. Gửi request tới endpoint công khai chưa có cookie; xác nhận response không tạo session cookie nếu endpoint và toàn bộ filter/view không cần phiên.
-2. Gửi request tới endpoint chỉ gọi `getSession(false)`; xác nhận kết quả không có phiên và repository không có session mới.
-3. Gửi request tới endpoint tạo phiên và ghi thuộc tính; xác nhận response phát session ID theo resolver đang dùng.
-4. Gửi request tiếp theo kèm session ID; xác nhận endpoint đọc được thuộc tính đã lưu.
-5. Gửi request với ID không hợp lệ hoặc phiên đã hết TTL; xác nhận ứng dụng xử lý như trường hợp chưa có phiên.
-6. Thử qua hai instance cùng dùng Redis/JDBC để xác nhận phiên mới có thể được đọc ở instance còn lại.
+1. Send a request without a cookie to a public endpoint; confirm the response does not issue a session cookie if the endpoint and all filters/views do not need a session.
+2. Send a request to an endpoint that only calls `getSession(false)`; confirm no session exists and no new session is created in the repository.
+3. Send a request to an endpoint that creates a session and writes an attribute; confirm the response issues a session ID per the active resolver.
+4. Send a follow-up request with the session ID; confirm the endpoint reads the saved attribute.
+5. Send a request with an invalid ID or an expired-TTL session; confirm the application treats it as having no session.
+6. Test across two instances sharing Redis/JDBC to confirm a new session can be read from the other instance.
 
-Khi kiểm tra cookie, đừng chỉ nhìn header `Set-Cookie` của một response. Cần theo dõi cả cookie jar của client và request kế tiếp để xác nhận client thực sự gửi lại session ID. Nếu ứng dụng dùng header resolver hoặc resolver tùy chỉnh, hãy kiểm tra đúng cơ chế thay vì giả định cookie.
+When checking cookies, do not look only at the `Set-Cookie` header of a single response. Track both the client cookie jar and the follow-up request to verify the client actually sends back the session ID. If the application uses a header resolver or custom resolver, check the corresponding mechanism instead of assuming cookies.
 
-### 11.3. Theo dõi trong môi trường phát triển
+### 11.3. Monitoring in Development Environments
 
-Trong môi trường test hoặc staging, có thể thêm log tạm thời để ghi nhận:
+In test or staging environments, you can add temporary logging to record:
 
-- Endpoint nào gọi tạo phiên.
-- Có session hiện tại trước khi xử lý hay không.
-- Session ID có được resolver nhận diện hay không, nhưng tránh ghi giá trị ID thô.
-- Response có phát session cookie hoặc session header hay không.
-- Repository ghi phiên mới ở thời điểm nào.
+- Which endpoint triggers session creation.
+- Whether an existing session was present before processing.
+- Whether the session ID was recognized by the resolver, while avoiding logging raw ID values.
+- Whether the response issued a session cookie or session header.
+- When the repository writes the new session.
 
-Không để log chi tiết session hoạt động lâu dài trong production nếu không cần thiết. Không ghi nội dung thuộc tính, token, thông tin xác thực hoặc cookie nguyên vẹn.
+Do not leave verbose session logging enabled long-term in production if unnecessary. Never log attribute contents, tokens, credentials, or complete cookies.
 
-## 12. Các lỗi thường gặp
+## 12. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Trang công khai luôn phát session cookie | Controller, JSP, filter hoặc framework gọi tạo phiên | Tìm điểm truy cập session gián tiếp; đổi sang `getSession(false)` nếu chỉ đọc tùy chọn |
-| Repository có nhiều phiên dù ít người đăng nhập | Session được tạo bởi request ẩn danh, CSRF, flash attribute hoặc request cache | Xác định tính năng cần session; chỉ tạo phiên ở luồng cần trạng thái |
-| `getSession(false)` trả về `null` dù trình duyệt gửi cookie | Session ID hết hạn, đã logout, sai namespace hoặc repository không tìm thấy phiên | Kiểm tra resolver, TTL, repository và cookie; xử lý như phiên không còn tồn tại |
-| Phiên được tạo nhưng request tiếp theo không dùng lại được | Response không gửi được session ID, cookie bị chặn hoặc cấu hình resolver khác nhau giữa các instance | Kiểm tra `Set-Cookie`, domain/path/SameSite/Secure và resolver ở mọi instance |
-| Một filter thấy session khác với controller | Filter chạy trước SessionRepositoryFilter hoặc có cấu hình session cục bộ song song | Sửa thứ tự filter và xác minh chỉ một cơ chế quản lý phiên đang được dùng |
-| Logout xong request tiếp theo lại có phiên mới | Một filter hoặc framework tạo session mới sau khi phiên cũ bị invalidate | Kiểm tra thứ tự logout và các thành phần truy cập session phía sau |
+| Public pages always issue a session cookie | Controller, JSP, filter, or framework triggers session creation | Locate indirect session access points; switch to `getSession(false)` if reading optionally |
+| Repository holds many sessions despite few logged-in users | Sessions created by anonymous requests, CSRF, flash attributes, or request caches | Identify features needing sessions; create sessions only in stateful flows |
+| `getSession(false)` returns `null` even though the browser sends a cookie | Session ID expired, logged out, wrong namespace, or repository cannot find session | Check resolver, TTL, repository, and cookie; handle as a non-existent session |
+| Session is created, but the next request cannot reuse it | Response failed to send session ID, cookie blocked, or resolver config differs across instances | Check `Set-Cookie`, domain/path/SameSite/Secure, and resolver on every instance |
+| A filter sees a different session from controllers | Filter runs before `SessionRepositoryFilter` or a parallel local session configuration exists | Fix filter order and verify only one session management mechanism is active |
+| After logout, the next request immediately gets a new session | A downstream filter or framework creates a new session after the old one is invalidated | Check logout ordering and downstream components accessing the session |
 
-## 13. Checklist khi dùng getSession trong code
+## 13. Checklist When Using getSession in Code
 
-- [ ] Dùng `getSession(false)` khi phiên là tùy chọn và chỉ cần đọc trạng thái hiện có.
-- [ ] Chỉ dùng `getSession()` hoặc `getSession(true)` khi nghiệp vụ thật sự cần tạo trạng thái phiên.
-- [ ] Không dùng sự tồn tại của session để kết luận người dùng đã đăng nhập.
-- [ ] Kiểm tra các filter, interceptor, JSP, flash attributes và framework có thể tạo session gián tiếp.
-- [ ] Đảm bảo `SessionRepositoryFilter` chạy trước các filter cần `HttpSession`.
-- [ ] Hiểu rằng tạo đối tượng session, lưu repository và gửi session ID là các thời điểm khác nhau.
-- [ ] Không tạo phiên sau khi response đã commit.
-- [ ] Kiểm thử request không có cookie, cookie hợp lệ, cookie hết hạn và request qua nhiều instance.
-- [ ] Không ghi session ID hoặc dữ liệu nhạy cảm vào log.
+- [ ] Use `getSession(false)` when a session is optional and you only need to read existing state.
+- [ ] Only use `getSession()` or `getSession(true)` when business logic genuinely needs to create session state.
+- [ ] Do not use the existence of a session to conclude that a user is logged in.
+- [ ] Inspect filters, interceptors, JSPs, flash attributes, and frameworks that can create sessions indirectly.
+- [ ] Ensure `SessionRepositoryFilter` runs before filters that need `HttpSession`.
+- [ ] Understand that creating the session object, saving to the repository, and sending the session ID happen at different times.
+- [ ] Do not create sessions after the response has committed.
+- [ ] Test requests without cookies, with valid cookies, with expired cookies, and across multiple instances.
+- [ ] Do not log session IDs or sensitive data.
 
-Trong ứng dụng Spring Session, lựa chọn giữa `getSession()` và `getSession(false)` quyết định request có được phép tạo trạng thái mới hay không. Dùng `getSession(false)` cho thao tác đọc tùy chọn, tạo phiên có chủ đích ở luồng nghiệp vụ cần lưu trạng thái và kiểm thử cả thời điểm lưu repository lẫn thời điểm gửi session ID sẽ giúp kiểm soát số phiên, cookie và hành vi của ứng dụng khi chạy nhiều instance.
+In a Spring Session application, choosing between `getSession()` and `getSession(false)` decides whether a request is allowed to create new state. Using `getSession(false)` for optional reads, creating sessions intentionally in stateful business flows, and testing both repository save timing and session ID delivery keeps session counts, cookies, and multi-instance application behavior under control.

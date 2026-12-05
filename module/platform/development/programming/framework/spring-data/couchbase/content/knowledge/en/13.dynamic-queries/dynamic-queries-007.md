@@ -1,62 +1,62 @@
-# Querydsl: sinh kiểu truy vấn và cấu hình annotation processor
+# Querydsl: Generating Query Types and Configuring the Annotation Processor
 
-## 1. Bài toán: làm sao viết truy vấn động có kiểm tra kiểu ngay khi biên dịch?
+## 1. The Problem: How to Write Compile-Time Type-Checked Dynamic Queries
 
-Một màn hình tra cứu đơn hàng cho phép lọc theo khách hàng, trạng thái, khoảng tiền và thời gian tạo. Khi số lượng điều kiện tùy chọn tăng, cách viết truy vấn bằng chuỗi SQL++ hoặc nối các tên trường có thể khiến lỗi chính tả chỉ lộ ra lúc chạy. Chẳng hạn đổi thuộc tính Java `createdAtMillis` thành `createdOnMillis` nhưng quên sửa một chuỗi `"createdAtMillis"` trong mã lọc sẽ không được Java compiler phát hiện.
+An order lookup screen allows filtering by customer, status, price range, and creation time. As optional conditions multiply, writing queries with raw SQL++ strings or string-concatenated field names can let typos slip through until runtime. For example, renaming the Java property `createdAtMillis` to `createdOnMillis` while forgetting to update a `"createdAtMillis"` string literal in filter logic will not be caught by the Java compiler.
 
-**Querydsl** cung cấp một mô hình biểu thức có kiểu tại thời điểm biên dịch. Công cụ **annotation processing** đọc metadata của lớp entity rồi sinh ra lớp truy vấn dạng `QOrderDocument`. Thay vì viết tên thuộc tính dưới dạng chuỗi, ta có thể dùng `QOrderDocument.orderDocument.status.eq("PAID")` hoặc `QOrderDocument.orderDocument.total.goe(minTotal)`. Nếu field bị đổi tên hoặc đổi kiểu, lỗi có thể xuất hiện ngay khi biên dịch.
+**Querydsl** provides a compile-time typed expression model. Its **annotation processing** tool reads entity class metadata and generates query types such as `QOrderDocument`. Instead of writing property names as strings, you can write `QOrderDocument.orderDocument.status.eq("PAID")` or `QOrderDocument.orderDocument.total.goe(minTotal)`. If a field is renamed or changes type, errors appear immediately at compile time.
 
-Trong chương **Truy vấn động** của **SPRING_DATA_COUCHBASE**, đây là một hướng triển khai bổ sung cho `Query`, `QueryCriteria`, repository, `CouchbaseTemplate` và SQL++. Module xây dựng tầng truy cập Couchbase với document mapping, bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch, lựa chọn blocking/reactive API, hiệu năng và tính nhất quán. Querydsl chủ yếu giúp **mô tả predicate và gắn với repository theo kiểu an toàn hơn**; nó không tự giải quyết các vấn đề index, scan consistency hoặc phân quyền.
+In the **Dynamic Queries** chapter of **SPRING_DATA_COUCHBASE**, this is a complementary implementation approach alongside `Query`, `QueryCriteria`, repositories, `CouchbaseTemplate`, and SQL++. The module builds a Couchbase access layer covering document mapping, bucket/scope/collection, indexes, TTL, CAS, transactions, blocking/reactive API choices, performance, and consistency. Querydsl primarily helps **express predicates and bind them to repositories in a more type-safe way**; it does not automatically solve indexing, scan consistency, or authorization concerns.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của **Querydsl Q-type**, annotation processor và `QuerydslPredicateExecutor`.
-2. Thiết lập processor riêng của **Spring Data Couchbase** trong Gradle hoặc Maven.
-3. Xác định thư mục generated sources và kiểm tra `QOrderDocument` được sinh từ `OrderDocument`.
-4. Tạo predicate động có điều kiện bắt buộc, `AND`, `OR`, tập trạng thái và phân trang.
-5. Phân biệt Querydsl dành cho Couchbase với `querydsl-jpa` và bộ xử lý annotation của JPA.
-6. Khoanh vùng những lỗi thường gặp khi sinh Q-type, đổi cấu trúc entity và triển khai ứng dụng.
+1. Explain the roles of **Querydsl Q-types**, the annotation processor, and `QuerydslPredicateExecutor`.
+2. Configure the **Spring Data Couchbase** processor in Gradle or Maven.
+3. Locate the generated sources directory and inspect `QOrderDocument` generated from `OrderDocument`.
+4. Build dynamic predicates with mandatory conditions, `AND`, `OR`, status sets, and pagination.
+5. Distinguish Couchbase Querydsl from `querydsl-jpa` and the JPA annotation processor.
+6. Troubleshoot common issues when generating Q-types, refactoring entities, and deploying applications.
 
-> **Lưu ý tương thích:** Ví dụ dùng Java 17+, Spring Data Couchbase dòng 5.x/6.x và Querydsl theo các tọa độ `com.querydsl`. Một số phiên bản Querydsl được cộng đồng duy trì dưới nhóm `io.github.openfeign.querydsl`; nếu chọn bản fork, phải kiểm tra tính tương thích của toàn bộ dependency và processor, thay vì trộn hai bộ artifact tùy ý. Các đoạn cấu hình là mẫu để tích hợp vào dự án đang có Spring Boot/Spring Data phù hợp, không phải một project build độc lập.
+> **Compatibility note:** Examples use Java 17+, Spring Data Couchbase 5.x/6.x, and Querydsl under `com.querydsl` coordinates. Community-maintained Querydsl releases also exist under `io.github.openfeign.querydsl`; if you choose a fork, verify compatibility across all dependencies and processors rather than mixing artifacts arbitrarily. Configuration snippets are meant to integrate into an existing compatible Spring Boot/Spring Data project, not as a standalone build file.
 
-## 2. Querydsl và luồng tạo mã
+## 2. Querydsl and the Code-Generation Pipeline
 
-Querydsl được cấu thành từ ba lớp trách nhiệm khác nhau:
+Querydsl is composed of three layers with distinct responsibilities:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **Entity Java** | Định nghĩa cấu trúc dữ liệu ứng dụng và mapping Couchbase | `OrderDocument` có `status`, `total` |
-| **APT (annotation processing tool)** | Chạy trong bước compile, đọc annotation/kiểu và sinh nguồn Java | `CouchbaseAnnotationProcessor` |
-| **Q-type được sinh** | Biểu diễn field bằng kiểu Querydsl, dùng để xây predicate | `QOrderDocument.orderDocument.status.eq(...)` |
-| **Repository executor** | Chuyển predicate sang truy vấn phù hợp với store và thực thi | `QuerydslPredicateExecutor<OrderDocument>` |
+| **Java Entity** | Defines application data structure and Couchbase mapping | `OrderDocument` with `status`, `total` |
+| **APT (annotation processing tool)** | Runs during compilation, inspects annotations/types, and generates Java source | `CouchbaseAnnotationProcessor` |
+| **Generated Q-type** | Represents fields as Querydsl types for building predicates | `QOrderDocument.orderDocument.status.eq(...)` |
+| **Repository executor** | Translates predicates into store-specific queries and executes them | `QuerydslPredicateExecutor<OrderDocument>` |
 
-Luồng hoạt động:
+Workflow:
 
 ```mermaid
 flowchart LR
     ENTITY["OrderDocument.java: @Document, @Field, @Id"]
     COMPILER["javac + CouchbaseAnnotationProcessor"]
-    QTYPE["QOrderDocument.java được sinh"]
-    PRED["Java service tạo Predicate"]
+    QTYPE["Generated QOrderDocument.java"]
+    PRED["Java service builds Predicate"]
     REPO["QuerydslPredicateExecutor"]
     SQLPP["Couchbase SQL++ Query Service"]
     ENTITY --> COMPILER --> QTYPE --> PRED --> REPO --> SQLPP
 ```
 
-**Thứ tự quan trọng:** Q-type phải có trong nguồn được biên dịch **trước khi** mã service tham chiếu tới nó. Cách bình thường là cho annotation processor chạy trong `compileJava`: compiler sinh nguồn và biên dịch nguồn vừa sinh trong cùng quy trình.
+**Order matters:** the Q-type must exist in compiled sources **before** service code referencing it compiles. Normally the annotation processor runs during `compileJava`: the compiler generates the sources and compiles those generated sources in the same pass.
 
-Đừng nhầm những tên sau:
+Do not confuse these names:
 
-- `QuerydslPredicateExecutor` nằm trong package **`org.springframework.data.querydsl`**. Nó là hợp đồng repository do Spring Data Commons cung cấp.
-- `CouchbaseAnnotationProcessor` nằm trong **`org.springframework.data.couchbase.repository.support`**. Đây là processor chuyên biệt cho mapping Couchbase.
-- `com.querydsl.core.types.Predicate`, `BooleanExpression`, `BooleanBuilder` và các `Q...` thuộc phần mô hình truy vấn Querydsl.
-- `QueryCriteria` và `Query` nằm trong **`org.springframework.data.couchbase.core.query`**; đây là một DSL khác, không cần Q-type.
+- `QuerydslPredicateExecutor` lives in **`org.springframework.data.querydsl`**. It is the repository contract provided by Spring Data Commons.
+- `CouchbaseAnnotationProcessor` lives in **`org.springframework.data.couchbase.repository.support`**. It is the processor specialized for Couchbase mapping.
+- `com.querydsl.core.types.Predicate`, `BooleanExpression`, `BooleanBuilder`, and `Q...` types belong to Querydsl's query model.
+- `QueryCriteria` and `Query` live in **`org.springframework.data.couchbase.core.query`**; they belong to a different DSL that does not require Q-types.
 
-Q-type là **mã Java sinh ở thời điểm build**, không phải một schema được Couchbase tạo trong bucket, scope hoặc collection.
+A Q-type is **build-time generated Java code**, not a schema created inside a Couchbase bucket, scope, or collection.
 
-## 3. Entity ví dụ và lớp Q được kỳ vọng
+## 3. Sample Entity and Expected Q-Class
 
-Giả sử đơn hàng được mapping bằng:
+Suppose orders are mapped as follows:
 
 ```java
 package com.example.orders.domain;
@@ -86,11 +86,11 @@ public class OrderDocument {
     @Field("order_number")
     private String orderNumber;
 
-    // Constructors, getters, setters được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Document JSON tương ứng có thể là:
+The corresponding JSON document might be:
 
 ```json
 {
@@ -103,12 +103,12 @@ Document JSON tương ứng có thể là:
 }
 ```
 
-Annotation `@Field("tenant_id")` cho Spring Data biết tên **trường JSON lưu trữ**. Q-type vẫn biểu diễn **property Java** là `tenantId`. Đừng tự viết `q.tenant_id` nếu entity có property `tenantId`.
+The `@Field("tenant_id")` annotation tells Spring Data the **stored JSON field** name. The Q-type still exposes the **Java property** `tenantId`. Do not write `q.tenant_id` when the entity property is named `tenantId`.
 
-Sau khi processor chạy, một lớp có tên `QOrderDocument` thường được sinh trong cùng package của entity. **Lược đồ minh họa** dưới đây giúp bạn hiểu kết quả; không tạo thủ công hoặc cố định nội dung lớp này:
+Once the processor runs, a class named `QOrderDocument` is typically generated in the same package as the entity. The **illustrative sketch** below helps you understand the output; never hand-write or freeze this class:
 
 ```java
-// Minh họa ý nghĩa, KHÔNG phải file generated đầy đủ.
+// Illustrates structure only, NOT a complete generated file.
 package com.example.orders.domain;
 
 public class QOrderDocument
@@ -126,36 +126,36 @@ public class QOrderDocument
 }
 ```
 
-Trong Q-type thực tế, processor còn thêm constructor, trường khác và metadata. Nó không cần trùng từng dòng với ví dụ trên.
+In a real Q-type, the processor also generates constructors, additional fields, and metadata. It does not need to match the sketch line-for-line.
 
-| Property Java | Kiểu của Q-path thường sinh | Phép so sánh ví dụ |
+| Java Property | Typical Generated Q-Path Type | Example Comparison |
 | --- | --- | --- |
 | `tenantId: String` | `StringPath` | `q.tenantId.eq("store-01")` |
 | `status: String` | `StringPath` | `q.status.in("PAID", "SHIPPED")` |
 | `total: BigDecimal` | `NumberPath<BigDecimal>` | `q.total.goe(new BigDecimal("100000"))` |
 | `createdAtMillis: Long` | `NumberPath<Long>` | `q.createdAtMillis.goe(1792992000000L)` |
-| `orderNumber: String` | `StringPath` | `q.orderNumber.asc()` hoặc `.desc()` |
+| `orderNumber: String` | `StringPath` | `q.orderNumber.asc()` or `.desc()` |
 
-Tên Q-type, package và các thành phần thực tế phụ thuộc entity, phiên bản processor và cấu hình Querydsl. Với entity lồng nhau, generic collection hoặc custom converter, hãy đọc mã được sinh và xác minh truy vấn thực tế thay vì suy đoán mọi đường dẫn đều được hỗ trợ tự động.
+Exact Q-type names, packages, and members depend on the entity, processor version, and Querydsl configuration. For nested entities, generic collections, or custom converters, inspect the generated source and verify actual queries rather than assuming every path is supported automatically.
 
-## 4. Cấu hình Gradle: annotation processor chuyên biệt cho Couchbase
+## 4. Gradle Configuration: Couchbase-Specific Annotation Processor
 
-Ví dụ dưới đây dành cho dự án **Gradle Groovy DSL (`build.gradle`)** đã có Spring Boot plugin, Java plugin và dependency `spring-boot-starter-data-couchbase`. Nếu dùng Kotlin DSL (`build.gradle.kts`), cần chuyển cú pháp tương ứng.
+The snippet below targets a **Gradle Groovy DSL (`build.gradle`)** project already configured with the Spring Boot plugin, Java plugin, and `spring-boot-starter-data-couchbase`. If you use Kotlin DSL (`build.gradle.kts`), adapt the syntax accordingly.
 
 ```groovy
-// Trích đoạn build.gradle; Java/Spring Boot plugin đã được cấu hình.
-def querydslVersion = '5.1.0' // Ví dụ; kiểm tra phiên bản phù hợp của dự án.
+// build.gradle excerpt; Java/Spring Boot plugins already configured.
+def querydslVersion = '5.1.0' // Example; verify the version matching your project.
 
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-data-couchbase'
 
-    // Kiểu Predicate, BooleanExpression, BooleanBuilder và Q-path.
+    // Predicate, BooleanExpression, BooleanBuilder, and Q-path types.
     implementation "com.querydsl:querydsl-core:${querydslVersion}"
 
-    // Theo hướng dẫn Couchbase, querydsl-apt cũng nằm trong dependency.
+    // Per Couchbase docs, querydsl-apt is also declared as a dependency.
     implementation "com.querydsl:querydsl-apt:${querydslVersion}"
 
-    // Compiler phải nhìn thấy Querydsl APT và Couchbase processor.
+    // Compiler needs Querydsl APT and the Couchbase processor on the processor path.
     annotationProcessor "com.querydsl:querydsl-apt:${querydslVersion}"
     annotationProcessor 'org.springframework.data:spring-data-couchbase'
 }
@@ -168,22 +168,22 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Điều cần hiểu:
+Key points to understand:
 
-1. `implementation` đưa thư viện mà **mã Java đang biên dịch và ứng dụng đang chạy** cần dùng lên classpath. Q-type tham chiếu `com.querydsl.core`.
-2. `annotationProcessor` đưa thư viện chạy lúc **biên dịch** lên processor path. Chỉ `implementation` mà thiếu processor path có thể dẫn đến không sinh `QOrderDocument`.
-3. Processor phải là **`CouchbaseAnnotationProcessor`**, không phải `com.querydsl.apt.jpa.JPAAnnotationProcessor`. Dự án này lưu dữ liệu document Couchbase, không dùng JPA entity mapping.
-4. Dependency `spring-data-couchbase` của processor nên nhận phiên bản tương thích từ Spring Boot/Spring Data BOM đang dùng. Nếu project không quản lý version theo BOM, phải khai báo version tương ứng một cách tường minh.
-5. Tài liệu Couchbase hiện đặt `querydsl-apt` trong dependencies, ngoài cấu hình processor. Nếu muốn tinh giản runtime classpath, phải kiểm tra yêu cầu của phiên bản Spring Data thực tế và chạy kiểm thử repository trước khi đổi scope.
+1. `implementation` places libraries needed by **compiling Java code and the running application** onto the classpath. Q-types reference `com.querydsl.core`.
+2. `annotationProcessor` places libraries run during **compilation** onto the processor path. Having only `implementation` without a processor path can result in no `QOrderDocument` being generated.
+3. The processor must be **`CouchbaseAnnotationProcessor`**, not `com.querydsl.apt.jpa.JPAAnnotationProcessor`. This project stores Couchbase documents rather than JPA entity mappings.
+4. The processor's `spring-data-couchbase` dependency should inherit a compatible version from your Spring Boot/Spring Data BOM. If the project does not manage versions via a BOM, declare the matching version explicitly.
+5. Current Couchbase documentation places `querydsl-apt` in dependencies alongside the processor configuration. If you wish to trim the runtime classpath, check your actual Spring Data version's requirements and run repository tests before changing scopes.
 
-**Rất dễ bỏ sót khi dùng Lombok hoặc MapStruct:** tùy chọn `-processor` **liệt kê rõ** processor cần chạy. Nếu dự án có nhiều annotation processor, thêm các processor cần thiết theo cấu hình tương thích hoặc điều chỉnh chiến lược khám phá processor. Đừng cấu hình chỉ Couchbase rồi vô tình làm dừng các processor khác.
+**Easy to miss when using Lombok or MapStruct:** the `-processor` option **explicitly lists** which processor runs. If your project uses multiple annotation processors, add all required processors in a compatible setup or adjust your processor discovery strategy. Never configure only Couchbase and inadvertently disable your other processors.
 
-### 4.1. Gradle dùng Kotlin DSL
+### 4.1. Gradle with Kotlin DSL
 
-Nếu dự án dùng `build.gradle.kts`, ý tưởng tương tự:
+If your project uses `build.gradle.kts`, the configuration mirrors Groovy DSL:
 
 ```kotlin
-// Đoạn cấu hình minh họa trong build.gradle.kts.
+// Illustrative configuration snippet for build.gradle.kts.
 val querydslVersion = "5.1.0"
 
 dependencies {
@@ -203,11 +203,11 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Kotlin DSL cần có Java plugin để có task `JavaCompile`; nếu build script chưa tự import, khai báo `import org.gradle.api.tasks.compile.JavaCompile` ở đầu `build.gradle.kts`. Cách cấu hình processor cho test source set phải bổ sung riêng `testAnnotationProcessor` nếu các entity chỉ nằm trong `src/test/java`.
+Kotlin DSL requires the Java plugin to provide `JavaCompile`; if your build script does not import it implicitly, add `import org.gradle.api.tasks.compile.JavaCompile` at the top of `build.gradle.kts`. If entities reside only in `src/test/java`, configure `testAnnotationProcessor` as well for the test source set.
 
-### 4.2. Thư mục generated sources trong Gradle
+### 4.2. Generated Sources Directory in Gradle
 
-Với Java plugin và annotation processing mặc định, đầu ra thường ở:
+With the Java plugin and default annotation processing, output typically appears at:
 
 ```text
 build/
@@ -219,21 +219,21 @@ build/
             com/example/orders/domain/QOrderDocument.java
 ```
 
-Chạy `./gradlew compileJava` (Windows PowerShell: `.\gradlew.bat compileJava`) trong dự án **khi thực hành**, rồi tìm `QOrderDocument.java`. Không di chuyển thủ công tệp Q-type sang `src/main/java`: Gradle quản lý nó như nguồn được sinh và cần tái sinh khi entity thay đổi. Nếu IDE không thấy lớp dù build CLI thành công, kiểm tra import Gradle và đánh dấu thư mục generated sources trong IDE.
+Run `./gradlew compileJava` (Windows PowerShell: `.\gradlew.bat compileJava`) in your project **during practice**, then locate `QOrderDocument.java`. Never manually copy Q-type files into `src/main/java`: Gradle manages them as generated sources and must regenerate them whenever entities change. If your IDE cannot find the class even though CLI builds succeed, re-import the Gradle project and check generated source root markings in the IDE.
 
-## 5. Cấu hình Maven: compiler plugin + processor path
+## 5. Maven Configuration: Compiler Plugin + Processor Path
 
-Trong **Maven**, `maven-compiler-plugin` cần biết processor và dependency để chạy nó. Bản mẫu sau giả định project đang quản lý Spring Data Couchbase qua Spring Boot BOM/parent. Thuộc tính `spring-data-couchbase.version` là **phiên bản thực tế được giải quyết trong dự án**; đặt nó bằng version của dependency đang dùng, không tạo hai phiên bản Spring Data khác nhau trong cùng classpath.
+In **Maven**, `maven-compiler-plugin` needs both the processor name and the dependencies required to execute it. The sample below assumes the project manages Spring Data Couchbase via a Spring Boot BOM/parent. The `spring-data-couchbase.version` property represents the **exact version resolved in your project**; set it to match your active dependency version instead of introducing two different Spring Data versions on the classpath.
 
 ```xml
 <properties>
     <querydsl.version>5.1.0</querydsl.version>
-    <!-- Cần xác định theo Spring Boot/Spring Data BOM đang dùng. -->
+    <!-- Must match the Spring Boot/Spring Data BOM in use. -->
     <spring-data-couchbase.version>REPLACE_WITH_MATCHING_VERSION</spring-data-couchbase.version>
 </properties>
 
 <dependencies>
-    <!-- Spring Boot starter-data-couchbase đã có trong ứng dụng. -->
+    <!-- Spring Boot starter-data-couchbase is already in the application. -->
     <dependency>
         <groupId>com.querydsl</groupId>
         <artifactId>querydsl-core</artifactId>
@@ -278,13 +278,13 @@ Trong **Maven**, `maven-compiler-plugin` cần biết processor và dependency �
 </build>
 ```
 
-Đây là **trích đoạn cấu hình**, không dán trùng các phần tử `<dependencies>`/`<build>` nếu `pom.xml` đã có chúng. Hãy hợp nhất vào cấu trúc Maven hiện tại. `REPLACE_WITH_MATCHING_VERSION` phải được thay bằng version hợp lệ trước khi chạy.
+This is a **configuration excerpt**—do not duplicate `<dependencies>`/`<build>` blocks if `pom.xml` already defines them. Merge it into your existing Maven structure. `REPLACE_WITH_MATCHING_VERSION` must be replaced with a valid version before running.
 
-Khác với một cấu hình chỉ để sinh nguồn bằng `<proc>only</proc>`, cấu hình ở trên để compiler **tiếp tục biên dịch** các nguồn của ứng dụng. Chỉ dùng `proc:only` nếu bạn có bước biên dịch tiếp theo đã được thiết kế rõ ràng, vì `proc:only` không hoàn thành việc compile Java thông thường.
+Unlike a source-generation-only configuration using `<proc>only</proc>`, the configuration above lets the compiler **continue compiling** application sources. Only use `proc:only` when you have an explicit subsequent compilation step, because `proc:only` skips regular Java compilation.
 
-### 5.1. Kiểm tra đầu ra Maven
+### 5.1. Verifying Maven Output
 
-Sau `mvn compile`, Q-type thông thường có đường dẫn:
+After running `mvn compile`, the generated Q-type usually sits at:
 
 ```text
 target/
@@ -293,17 +293,17 @@ target/
       com/example/orders/domain/QOrderDocument.java
 ```
 
-Maven compiler plugin hiện đại có thể bổ sung generated sources vào compile source path. Nếu IDE chưa nhận, hãy import lại Maven project và xem `target/generated-sources/annotations`. Không cần commit Q-type sinh ra vào repository trừ khi quy ước dự án yêu cầu rõ ràng; thông thường chỉ commit entity và cấu hình build.
+Modern `maven-compiler-plugin` versions automatically register generated sources on the compile source path. If your IDE has not picked them up, reload the Maven project and inspect `target/generated-sources/annotations`. Do not commit generated Q-types to source control unless project conventions explicitly demand it; normally only entities and build configuration are committed.
 
-### 5.2. Java 22+/23+ và annotation processor
+### 5.2. Java 22+/23+ and Annotation Processors
 
-Các JDK hiện đại tăng yêu cầu opt-in annotation processing. Vì vậy, **không dựa vào việc tự động phát hiện processor một cách ngẫu nhiên**: khai báo processor path và tên processor rõ ràng trong Maven/Gradle. Với nhiều processor như Lombok/MapStruct, cấu hình đầy đủ để chúng cùng chạy.
+Newer JDKs tighten opt-in requirements for annotation processing. Therefore, **do not rely on implicit processor auto-discovery**: declare both the processor path and processor class explicitly in Maven/Gradle. When multiple processors such as Lombok or MapStruct are present, configure all of them explicitly so they run together.
 
-Không tự chuyển sang `querydsl-jpa` hoặc classifier `jpa`/`jakarta` chỉ vì một tài liệu dành cho Spring Data JPA dùng những tọa độ đó. Ở đây processor của Spring Data Couchbase hiểu metadata Couchbase; vấn đề package `jakarta.persistence` của JPA là một ngữ cảnh khác.
+Never switch to `querydsl-jpa` or `jpa`/`jakarta` classifiers simply because a Spring Data JPA tutorial uses those coordinates. Here Spring Data Couchbase's processor understands Couchbase metadata; JPA's `jakarta.persistence` package conventions belong to a completely different context.
 
-## 6. Sử dụng Q-type với repository Couchbase
+## 6. Using Q-Types with Couchbase Repositories
 
-Khi đã có `QOrderDocument`, khai báo repository:
+Once `QOrderDocument` is generated, declare the repository:
 
 ```java
 package com.example.orders.repository;
@@ -318,20 +318,20 @@ public interface OrderRepository
 }
 ```
 
-Spring Data Couchbase cung cấp `QuerydslCouchbasePredicateExecutor` để thực thi `Predicate` trên repository. Các thao tác phổ biến:
+Spring Data Couchbase provides `QuerydslCouchbasePredicateExecutor` to execute `Predicate` queries on repositories. Common operations:
 
-| Gọi repository | Kết quả | Khi dùng |
+| Repository Call | Return Type | When to Use |
 | --- | --- | --- |
-| `findAll(predicate)` | Các entity thỏa predicate | Tra cứu đơn giản |
-| `findAll(predicate, pageable)` | `Page<OrderDocument>` | Lọc, sắp xếp và phân trang |
-| `findAll(predicate, sort)` | Danh sách đã sắp | Lọc và sort không cần trang |
-| `count(predicate)` | `long` | Đếm tổng phù hợp |
-| `exists(predicate)` | `boolean` | Kiểm tra sự tồn tại |
-| `findOne(predicate)` | `Optional<OrderDocument>` | Kỳ vọng tối đa một kết quả |
+| `findAll(predicate)` | Matching entities | Simple lookups |
+| `findAll(predicate, pageable)` | `Page<OrderDocument>` | Filtering, sorting, and pagination |
+| `findAll(predicate, sort)` | Sorted iterable/list | Filtering and sorting without paging |
+| `count(predicate)` | `long` | Counting total matching records |
+| `exists(predicate)` | `boolean` | Checking existence |
+| `findOne(predicate)` | `Optional<OrderDocument>` | Expecting at most one result |
 
-Khi dùng `findOne`, cần bảo đảm predicate đủ chọn lọc và chỉ có tối đa một entity hợp lệ; nếu nhiều entity khớp, API có thể báo lỗi vì không thể xác định một kết quả duy nhất.
+When using `findOne`, ensure the predicate is selective enough that at most one entity matches; if multiple entities match, the API may throw an error because a single result cannot be resolved.
 
-Ví dụ đầu tiên:
+First example:
 
 ```java
 import com.example.orders.domain.QOrderDocument;
@@ -346,11 +346,11 @@ Iterable<OrderDocument> paid =
         repository.findAll(paidInCurrentTenant);
 ```
 
-Trên Couchbase, trường query thường được chuyển thành SQL++; SQL++ cần **secondary index phù hợp** cho những điều kiện không đi qua truy cập KV theo document key. Câu SQL++ cuối cùng có thể có điều kiện nhận diện entity và tên field lưu trữ khác tên property Java. Với `@Field("tenant_id")`, cần kiểm tra query thực tế và mapping của `SpringDataCouchbaseSerializer` khi triển khai.
+On Couchbase, predicate queries are typically translated to SQL++; SQL++ requires **suitable secondary indexes** for conditions that do not go through KV access by document key. The final SQL++ statement may include entity-type discriminator predicates and stored field names differing from Java property names. With `@Field("tenant_id")`, inspect the actual generated query and `SpringDataCouchbaseSerializer` mapping during implementation.
 
-## 7. Xây predicate động có kiểm soát
+## 7. Building Controlled Dynamic Predicates
 
-### 7.1. DTO bộ lọc
+### 7.1. Filter DTO
 
 ```java
 package com.example.orders.service;
@@ -372,19 +372,19 @@ public record OrderFilter(
 }
 ```
 
-Quy ước đầu vào:
+Input conventions:
 
-- `null` ở một trường tùy chọn có nghĩa là **không lọc theo trường đó**.
-- `statuses == null` nghĩa là không lọc; `statuses.isEmpty()` bị từ chối để tránh ý nghĩa mơ hồ.
-- `minTotal = 0` là giá trị hợp lệ; chỉ `null` mới bỏ bộ lọc.
-- Khoảng thời gian dùng **[từ, trước)**: bao gồm cận dưới, loại trừ cận trên.
-- `tenantId` không nằm trong DTO vì phải lấy từ thông tin xác thực. Client không được tự nâng phạm vi dữ liệu bằng cách gửi một tenant khác.
+- `null` in an optional field means **do not filter by that field**.
+- `statuses == null` means unfiltered; `statuses.isEmpty()` is rejected to prevent ambiguous semantics.
+- `minTotal = 0` is a valid value; only `null` skips the filter.
+- Time range uses **[from, before)**: inclusive lower bound, exclusive upper bound.
+- `tenantId` is excluded from the DTO because it must originate from authentication metadata. Clients must never elevate their data scope by supplying a different tenant.
 
-`Set.copyOf` là **defensive copy**: tránh việc một `Set` được truyền vào bị sửa sau khi DTO được tạo. Phần tử `null` bị từ chối; hành vi này phù hợp với quy ước trạng thái hợp lệ trong ví dụ.
+`Set.copyOf` performs a **defensive copy**: it prevents a caller-supplied `Set` from being mutated after the DTO is constructed. `null` elements are rejected, aligning with the valid-status convention in this example.
 
-### 7.2. Service dùng BooleanExpression
+### 7.2. Service Using `BooleanExpression`
 
-Đoạn sau có thể đặt trong service được Spring quản lý:
+The following code fits in a Spring-managed service:
 
 ```java
 package com.example.orders.service;
@@ -419,7 +419,7 @@ public class OrderQuerydslService {
 
         if (page < 0 || size < 1 || size > 100
                 || (long) page * size > 10_000L) {
-            throw new IllegalArgumentException("page/size không hợp lệ");
+            throw new IllegalArgumentException("Invalid page/size");
         }
 
         BooleanExpression predicate =
@@ -440,10 +440,10 @@ public class OrderQuerydslService {
             String trustedTenantId, OrderFilter filter) {
 
         if (trustedTenantId == null || trustedTenantId.isBlank()) {
-            throw new IllegalArgumentException("Thiếu tenant đã xác thực");
+            throw new IllegalArgumentException("Missing authenticated tenant");
         }
         if (filter == null) {
-            throw new IllegalArgumentException("filter không được null");
+            throw new IllegalArgumentException("filter must not be null");
         }
         if (filter.minTotal() != null && filter.maxTotal() != null
                 && filter.minTotal().compareTo(filter.maxTotal()) > 0) {
@@ -451,13 +451,13 @@ public class OrderQuerydslService {
         }
         if (filter.minTotal() != null
                 && filter.minTotal().compareTo(BigDecimal.ZERO) < 0) {
-            throw new IllegalArgumentException("minTotal không được âm");
+            throw new IllegalArgumentException("minTotal must not be negative");
         }
         if (filter.createdFromInclusive() != null
                 && filter.createdBeforeExclusive() != null
                 && filter.createdFromInclusive()
                     >= filter.createdBeforeExclusive()) {
-            throw new IllegalArgumentException("Khoảng thời gian không hợp lệ");
+            throw new IllegalArgumentException("Invalid time range");
         }
 
         QOrderDocument q = QOrderDocument.orderDocument;
@@ -472,7 +472,7 @@ public class OrderQuerydslService {
         if (filter.statuses() != null) {
             if (filter.statuses().isEmpty()
                     || !ALLOWED_STATUSES.containsAll(filter.statuses())) {
-                throw new IllegalArgumentException("Danh sách status không hợp lệ");
+                throw new IllegalArgumentException("Invalid status list");
             }
             predicate = predicate.and(q.status.in(filter.statuses()));
         }
@@ -497,17 +497,17 @@ public class OrderQuerydslService {
 }
 ```
 
-Giải thích những lựa chọn quan trọng:
+Key design choices explained:
 
-1. `buildPredicate(...)` cấp phát một **biểu thức riêng** cho mỗi lần gọi. `BooleanExpression.and(...)` tạo phép kết hợp theo kiểu Querydsl; không cần nối tên field thành chuỗi SQL++.
-2. Tất cả kết quả đều phải khớp `q.tenantId.eq(trustedTenantId)`. Điều kiện truy cập này luôn nằm trong nhánh `AND` chung; không lấy tenant từ bộ lọc client.
-3. Mỗi trường tùy chọn chỉ được thêm khi có giá trị hợp lệ. `status` dùng `.in(Set<String>)` thay vì tự ghép hàng loạt biểu thức `OR`.
-4. `PageRequest` chứa sort và giới hạn. Ở đây giả định `orderNumber` **duy nhất, có mặt và bất biến trong một tenant** để làm khóa sắp xếp phụ; nếu không, cần chọn khóa khác hoặc cơ chế cursor phù hợp.
-5. `count(...)` dùng **cùng hàm tạo predicate**; không dựa vào một đối tượng `Pageable` đã áp dụng cho truy vấn trước. Dù điều kiện giống nhau, count và lấy trang vẫn là hai lần thực thi có thể quan sát dữ liệu khác nhau khi có mutation/TTL.
+1. `buildPredicate(...)` creates a **fresh expression** on every invocation. `BooleanExpression.and(...)` composes conditions via Querydsl's typed API without concatenating field names into SQL++ strings.
+2. Every result must satisfy `q.tenantId.eq(trustedTenantId)`. This access condition always sits on the outer `AND` branch and is never taken from client filters.
+3. Each optional field is added only when it carries a valid value. `status` uses `.in(Set<String>)` rather than manually chaining multiple `OR` expressions.
+4. `PageRequest` holds sorting and page limits. Here `orderNumber` is assumed **unique, present, and immutable within a tenant** to serve as a secondary sort key; otherwise, pick a different tie-breaker or an appropriate cursor scheme.
+5. `count(...)` calls **the exact same predicate builder**, without reusing a `Pageable` from a prior query. Even with identical predicates, counting and page fetching are two separate executions that may observe different data under concurrent mutations or TTL expirations.
 
-### 7.3. Nhóm `OR` mà vẫn giới hạn tenant
+### 7.3. Grouping `OR` While Staying Tenant-Scoped
 
-Yêu cầu: “Đơn PAID hoặc đơn NEW có tổng tiền ít nhất 500.000, nhưng luôn cùng tenant hiện tại”.
+Requirement: "PAID orders, or NEW orders with total at least 500,000, always within the current tenant."
 
 ```java
 QOrderDocument q = QOrderDocument.orderDocument;
@@ -520,7 +520,7 @@ BooleanExpression scoped = q.tenantId.eq(trustedTenantId)
         .and(eligible);
 ```
 
-Ý định SQL++:
+SQL++ intent:
 
 ```sql
 WHERE o.tenant_id = $tenantId
@@ -530,11 +530,11 @@ WHERE o.tenant_id = $tenantId
       )
 ```
 
-Đây là lợi ích của biểu thức có cấu trúc: nhóm `OR` được tạo trước, sau đó gắn vào điều kiện tenant ở ngoài. Tuy nhiên, trong môi trường thật vẫn phải **kiểm tra SQL++ được sinh** và cách nhóm ngoặc ở phiên bản Spring Data Couchbase đang dùng, đặc biệt trước khi dùng predicate cho dữ liệu có phân quyền.
+This illustrates the benefit of structured expressions: the `OR` group is constructed first and then attached to the outer tenant condition. Nevertheless, in real projects you must still **inspect the generated SQL++** and parenthesization produced by your Spring Data Couchbase version, especially before deploying authorization-sensitive predicates.
 
-### 7.4. BooleanBuilder dùng khi nào?
+### 7.4. When to Use `BooleanBuilder`?
 
-Querydsl có `BooleanBuilder` để thêm tiêu chí từng bước:
+Querydsl provides `BooleanBuilder` for incremental predicate assembly:
 
 ```java
 import com.querydsl.core.BooleanBuilder;
@@ -551,13 +551,13 @@ if (requestedStatus != null) {
 Predicate predicate = builder.getValue();
 ```
 
-`BooleanBuilder` là **đối tượng khả biến**. Tạo mới cho mỗi request, không giữ một builder chung trong field singleton, không dùng `static final` builder rồi nối thêm điều kiện theo người dùng. Với số lượng điều kiện vừa phải, `BooleanExpression` trong ví dụ chính dễ kiểm soát vòng đời và nhóm biểu thức hơn.
+`BooleanBuilder` is a **mutable object**. Instantiate a new one per request; never keep a shared builder in a singleton field or a `static final` builder that subsequent requests append to. For moderate condition counts, `BooleanExpression` as in the main example makes lifecycle and grouping easier to reason about.
 
-## 8. Kết nối với `@Field`, index và Couchbase SQL++
+## 8. Connection to `@Field`, Indexes, and Couchbase SQL++
 
-Querydsl làm việc trên **tên thuộc tính trong entity Java**. Mapping Spring Data Couchbase phải chuyển chúng sang **tên field thực tế trong document JSON**.
+Querydsl operates on **Java entity property names**. Spring Data Couchbase's mapping layer must translate them to **actual field names in JSON documents**.
 
-| Java / Querydsl | JSON | SQL++ tương ứng |
+| Java / Querydsl | JSON | Equivalent SQL++ |
 | --- | --- | --- |
 | `q.tenantId` | `tenant_id` | `o.tenant_id` |
 | `q.customerId` | `customer_id` | `o.customer_id` |
@@ -566,9 +566,9 @@ Querydsl làm việc trên **tên thuộc tính trong entity Java**. Mapping Spr
 | `q.status` | `status` | `o.status` |
 | `q.total` | `total` | `o.total` |
 
-Lưu ý: bảng này là **hợp đồng mapping được thiết kế**. Bằng chứng cuối cùng phải là document thực, query sinh ra và kết quả kiểm thử tích hợp. Nếu `@Field` bị đổi mà dữ liệu cũ chưa di trú, Q-type vẫn có thể biên dịch thành công dù query không khớp document lịch sử.
+Note: this table is the **intended mapping contract**. Definitive proof comes from inspecting actual documents, generated queries, and integration test results. If `@Field` is changed without migrating old data, Q-types can still compile cleanly while queries fail to match historical documents.
 
-Với dữ liệu ở bucket `shop`, scope `sales`, collection `orders`, một cặp index ban đầu có thể là:
+For data in bucket `shop`, scope `sales`, collection `orders`, an initial pair of indexes could be:
 
 ```sql
 CREATE INDEX ix_orders_tenant_status_created
@@ -582,84 +582,84 @@ ON `shop`.`sales`.`orders`(
 );
 ```
 
-Index đầu phục vụ mẫu truy vấn tenant + status + ngày; index thứ hai có thể phù hợp khi không lọc theo status. Các tổ hợp lọc theo `customer_id` hoặc `total` có thể cần index khác. Đừng tự tạo mọi biến thể; dùng `EXPLAIN` trên câu SQL++ **thực tế** cùng dữ liệu đại diện để quan sát index scan, sort, fetch và chi phí.
+The first index supports tenant + status + date queries; the second covers queries that omit status. Combinations filtering on `customer_id` or `total` may warrant different indexes. Never create every permutation blindly; run `EXPLAIN` on the **actual** SQL++ query with representative data to inspect index scan, sort, fetch, and cost.
 
-Querydsl không tạo index và cũng không biến một query thiếu index thành nhanh. Khi truy vấn theo **document key** đã biết, dùng `repository.findById(id)` hoặc Couchbase KV API thường hợp lý hơn chạy Query Service. Với các tình huống SQL++ nâng cao như JOIN, array index, `ANY ... SATISFIES`, `UNNEST`, transaction hoặc query hints đặc thù, xem xét `CouchbaseTemplate`/SQL++ tham số hóa khi mức biểu đạt của executor không đáp ứng rõ yêu cầu.
+Querydsl neither creates indexes nor turns an unindexed query into a fast one. When looking up by a known **document key**, `repository.findById(id)` or the Couchbase KV API is usually far more appropriate than running Query Service. For advanced SQL++ features such as JOINs, array indexes, `ANY ... SATISFIES`, `UNNEST`, transactions, or specialized query hints, consider `CouchbaseTemplate` or parameterized SQL++ when the predicate executor cannot express the requirement cleanly.
 
-### 8.1. Nhất quán, TTL và CAS không nằm trong Q-type
+### 8.1. Consistency, TTL, and CAS Are Outside Q-Types
 
-- **TTL:** Document có thể hết hạn giữa hai lần phân trang dù predicate không đổi.
-- **Scan consistency:** SQL++ sử dụng chỉ mục có thể chưa nhìn thấy ngay mutation vừa ghi ở mức nhất quán mặc định. Tùy yêu cầu có thể cấu hình consistency tương ứng ở tầng repository/query.
-- **CAS:** Dùng cho cập nhật có điều kiện để tránh ghi đè đồng thời, không thay thế cho predicate truy vấn.
-- **Giao dịch:** Các thao tác trong transaction có phạm vi và ngữ nghĩa riêng. Không dựa vào Q-type để giả định hai request HTTP liên tiếp nhìn cùng một snapshot.
-- **Reactive:** `QuerydslPredicateExecutor` minh họa ở đây là giao diện repository **đồng bộ**. Nếu ứng dụng là reactive, kiểm tra API thực sự được hỗ trợ ở phiên bản Spring Data Couchbase; có thể cần `ReactiveCouchbaseTemplate`, `QueryCriteria` hoặc SQL++ SDK reactive để tránh chặn luồng.
+- **TTL:** Documents can expire between paginated requests even when the predicate stays identical.
+- **Scan consistency:** Index-backed SQL++ queries may not immediately reflect just-written mutations under default scan consistency. Configure appropriate consistency at the repository/query layer when needed.
+- **CAS:** Used for conditional updates to avoid concurrent overwrites; it does not replace query predicates.
+- **Transactions:** Operations inside transactions have their own scope and semantics. Do not rely on Q-types to assume two consecutive HTTP requests see the same snapshot.
+- **Reactive:** The `QuerydslPredicateExecutor` shown here is a **synchronous** repository interface. In reactive applications, verify what APIs your Spring Data Couchbase version actually supports; you may need `ReactiveCouchbaseTemplate`, `QueryCriteria`, or the reactive SQL++ SDK to avoid blocking threads.
 
-## 9. Annotation processing là bước build, không phải bước runtime
+## 9. Annotation Processing Is a Build Step, Not a Runtime Step
 
-Khi chạy ứng dụng:
+At application runtime:
 
-1. `QOrderDocument.java` đã được sinh và biên dịch thành `QOrderDocument.class`.
-2. Service gọi các phương thức trên Q-type để tạo `Predicate`.
-3. Repository nhận `Predicate` và chuyển thành truy vấn Couchbase.
+1. `QOrderDocument.java` has already been generated and compiled into `QOrderDocument.class`.
+2. Services call methods on the Q-type to construct a `Predicate`.
+3. The repository receives the `Predicate` and translates it into a Couchbase query.
 
-Ứng dụng **không gọi lại `CouchbaseAnnotationProcessor` mỗi khi nhận request**. Nếu Q-type chưa được sinh, thất bại thường xuất hiện từ bước compile. Nếu Q-type cũ được đóng gói/IDE giữ cache sau khi entity thay đổi, lỗi có thể xuất hiện là không tìm thấy field mới hoặc kết quả truy vấn sai mapping.
+The application **does not invoke `CouchbaseAnnotationProcessor` on every request**. If Q-types were never generated, failures typically happen at compile time. If stale Q-types are cached by an IDE or build after entity edits, errors can surface as missing newly added fields or queries using outdated mappings.
 
-Khi dùng Gradle/Maven trong CI, hãy bảo đảm build sạch tái sinh Q-type từ entity trên repository. Không phụ thuộc vào một file Q tồn tại riêng trong IDE của người viết mã nhưng chưa được quản lý bởi build.
+In Gradle/Maven CI pipelines, ensure clean builds regenerate Q-types directly from repository entities. Never rely on a Q-file existing only inside a developer's local IDE without being produced by the build.
 
-### 9.1. Các lỗi thường gặp và cách khoanh vùng
+### 9.1. Common Errors and How to Isolate Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra và xử lý |
+| Symptom | Common Cause | Diagnosis and Fix |
 | --- | --- | --- |
-| `cannot find symbol: QOrderDocument` | Processor chưa chạy, sai processor path, entity chưa được compile | Xem `compileJava`/`mvn compile`, kiểm tra Q-file trong generated sources |
-| `CouchbaseAnnotationProcessor not found` | Thiếu `spring-data-couchbase` trên annotation processor path | Thêm artifact Spring Data Couchbase có version tương thích |
-| `NoClassDefFoundError: com/querydsl/...` khi compile | Thiếu Querydsl APT/core ở processor path | Kiểm tra dependencies và xung đột version, chạy build sạch |
-| Compiler báo processor không hỗ trợ annotation hoặc không sinh Q-type | Dùng `JPAAnnotationProcessor` hoặc processor khác | Chọn `org.springframework.data.couchbase.repository.support.CouchbaseAnnotationProcessor` |
-| Chỉ build CLI thành công, IDE đỏ lớp `Q...` | IDE chưa nhận thư mục generated sources | Import lại Gradle/Maven, kiểm tra source roots |
-| Q-type vẫn có field cũ sau khi sửa entity | Generated sources cũ hoặc incremental build lỗi | Clean build có kiểm soát, không sửa Q-file bằng tay |
-| Lỗi `javax.persistence`/`jakarta.persistence` | Copy cấu hình Querydsl JPA vào module Couchbase | Bỏ processor/classifier JPA khi chỉ xử lý `@Document` |
-| Lombok/MapStruct dừng sinh mã | Dùng `-processor` chỉ liệt kê Couchbase | Cấu hình đầy đủ các processor đang sử dụng |
-| Querydsl compile nhưng repository không tìm thấy dữ liệu | `@Field`/keyspace/secondary index không khớp thực tế | Kiểm tra JSON, SQL++, `EXPLAIN`, index và phân quyền |
-| `findAll(predicate, pageable)` quá chậm | Thiếu index phù hợp, page sâu hoặc sort tốn chi phí | Giới hạn page size, đo `EXPLAIN`, cân nhắc keyset |
-| `NoSuchMethodError` hoặc `LinkageError` về Querydsl | Version `querydsl-core`/`querydsl-apt` hoặc dependency Spring Data không tương thích | Kiểm tra dependency tree, thống nhất phiên bản, kiểm thử tích hợp |
+| `cannot find symbol: QOrderDocument` | Processor did not run, wrong processor path, or entity not compiled | Check `compileJava`/`mvn compile` and verify Q-file in generated sources |
+| `CouchbaseAnnotationProcessor not found` | Missing `spring-data-couchbase` on the annotation processor path | Add the Spring Data Couchbase artifact with a compatible version |
+| `NoClassDefFoundError: com/querydsl/...` during compile | Missing Querydsl APT/core on processor path | Check dependencies and version conflicts, run a clean build |
+| Compiler reports processor does not support annotations or produces no Q-type | Using `JPAAnnotationProcessor` or another processor | Select `org.springframework.data.couchbase.repository.support.CouchbaseAnnotationProcessor` |
+| CLI build succeeds, IDE marks `Q...` red | IDE has not picked up generated sources directory | Re-import Gradle/Maven project and verify source roots |
+| Q-type still shows old fields after editing entity | Stale generated sources or broken incremental build | Run a controlled clean build; never hand-edit Q-files |
+| `javax.persistence`/`jakarta.persistence` errors | Copied Querydsl JPA config into a Couchbase module | Remove JPA processor/classifier when handling only `@Document` |
+| Lombok/MapStruct stopped generating code | `-processor` only listed the Couchbase processor | Configure all active processors together |
+| Querydsl compiles but repository finds no data | `@Field`/keyspace/secondary index mismatch with actual data | Inspect JSON, SQL++, `EXPLAIN`, indexes, and permissions |
+| `findAll(predicate, pageable)` is too slow | Missing suitable index, deep page, or expensive sort | Cap page size, measure `EXPLAIN`, consider keyset pagination |
+| `NoSuchMethodError` or `LinkageError` for Querydsl | Incompatible `querydsl-core`/`querydsl-apt` or Spring Data versions | Inspect dependency tree, align versions, run integration tests |
 
-Nếu dùng Java 23+ hoặc compiler mới, việc annotation processing không được tự kích hoạt có thể gây `Q...` mất khỏi build dù entity vẫn hiện diện. Đặt processor rõ ràng, kiểm tra log build và source generated trước khi điều tra lỗi repository.
+On Java 23+ or newer compilers, disabled implicit annotation processing can cause `Q...` classes to disappear from builds even though entities exist. Configure processors explicitly and inspect build logs and generated sources before debugging repository behavior.
 
-### 9.2. Bản Querydsl fork của OpenFeign
+### 9.2. The OpenFeign Querydsl Fork
 
-Hệ sinh thái Querydsl có bản fork OpenFeign (`io.github.openfeign.querydsl`) do việc duy trì Querydsl gốc có giai đoạn chậm lại. Spring Data hỗ trợ bản fork trên cơ sở **best effort**. Tên package Java như `com.querydsl.core` có thể không đổi dù Maven/Gradle **groupId** thay đổi.
+The Querydsl ecosystem includes the OpenFeign fork (`io.github.openfeign.querydsl`) created when upstream Querydsl maintenance slowed down. Spring Data supports this fork on a **best-effort** basis. Java package names like `com.querydsl.core` may remain unchanged even though the Maven/Gradle **groupId** changes.
 
-Không chọn ngẫu nhiên `querydsl-core` từ nhóm cũ nhưng `querydsl-apt` từ nhóm mới. Nếu chuyển fork, kiểm tra artifact, phiên bản, processor API thực tế và classpath của **CouchbaseAnnotationProcessor**; chạy thử build sạch, truy vấn repository và mapping `@Field` trước khi nâng cấp toàn bộ.
+Never arbitrarily mix `querydsl-core` from the original group with `querydsl-apt` from the fork. If switching forks, verify every artifact, version, actual processor API, and the classpath of **`CouchbaseAnnotationProcessor`**; run a clean build, repository queries, and `@Field` mapping tests before rolling out the upgrade.
 
-## 10. Kiểm thử sau khi cấu hình
+## 10. Post-Configuration Verification
 
-### 10.1. Kiểm tra build
+### 10.1. Verifying the Build
 
-Thực hành theo chuỗi sau:
+Follow this sequence:
 
-1. Dùng đúng dependency/processor path cho build tool của dự án.
-2. Chạy build sạch bằng lệnh tương ứng (Gradle `clean compileJava` hoặc Maven `clean compile`) trên máy phát triển/CI.
-3. Kiểm tra `QOrderDocument.java` nằm trong **generated sources**, đúng package và có các path kiểu `StringPath`, `NumberPath` tương ứng.
-4. Đổi tạm tên property trong nhánh thử nghiệm và xác minh compile phát hiện chỗ mã sử dụng Q-field cũ; hoàn tác thay đổi này khi kết thúc thử nghiệm.
-5. Bảo đảm `QOrderDocument` được biên dịch cùng ứng dụng và hoạt động cả sau khi checkout mã trên một máy/CI sạch.
+1. Configure the right dependencies and processor path for your project's build tool.
+2. Run a clean build (`clean compileJava` in Gradle or `clean compile` in Maven) locally and in CI.
+3. Verify `QOrderDocument.java` exists in **generated sources**, in the right package, with matching `StringPath` and `NumberPath` fields.
+4. Temporarily rename a property on a test branch and verify compilation catches code referencing the old Q-field; revert the temporary edit afterward.
+5. Ensure `QOrderDocument` compiles cleanly with the app and works on a fresh checkout on a clean machine/CI runner.
 
-### 10.2. Kiểm thử tích hợp repository
+### 10.2. Repository Integration Tests
 
-Chuẩn bị dữ liệu ít nhất hai tenant; các đơn có `PAID`, `SHIPPED`, `NEW`, nhiều giá trị `total` và mốc thời gian ở hai đầu khoảng.
+Seed data for at least two tenants, orders with `PAID`, `SHIPPED`, `NEW`, varying `total` values, and timestamps on both ends of a range.
 
-| Đầu vào | Kết quả cần kiểm tra |
+| Input | Verification Check |
 | --- | --- |
-| Chỉ `tenantId = store-01` | Không có document của `store-02` |
-| Tenant + statuses `[PAID, SHIPPED]` | Chỉ nhận hai trạng thái được phép |
-| `minTotal = 0` | Không bị coi là “không lọc”; vẫn đúng điều kiện `>= 0` |
-| `minTotal > maxTotal` | Từ chối trước khi gửi truy vấn |
-| `createdFromInclusive = T` | Lấy bản ghi đúng mốc T |
-| `createdBeforeExclusive = T` | Loại bản ghi đúng mốc T |
-| Sort ngày giảm dần, cùng timestamp | Khóa phụ `orderNumber` xác định thứ tự |
-| `count(predicate)` | Tổng số bằng tập lọc, không chịu page size |
-| Q-type dùng `@Field("tenant_id")` | Kết quả đúng document JSON thực |
-| Thêm/sửa `@Field` trong entity | Q-type tái sinh; câu SQL++ vẫn dùng tên lưu trữ đúng |
+| `tenantId = store-01` only | No documents from `store-02` |
+| Tenant + statuses `[PAID, SHIPPED]` | Only those two allowed statuses returned |
+| `minTotal = 0` | Not treated as "unfiltered"; enforces `>= 0` |
+| `minTotal > maxTotal` | Rejected before issuing a query |
+| `createdFromInclusive = T` | Record at exact timestamp T is included |
+| `createdBeforeExclusive = T` | Record at exact timestamp T is excluded |
+| Descending date sort, tied timestamps | Secondary key `orderNumber` determines order |
+| `count(predicate)` | Total matches filtered set regardless of page size |
+| Q-type using `@Field("tenant_id")` | Matches actual JSON documents |
+| Adding/changing `@Field` on entity | Q-type regenerates; SQL++ still uses accurate stored names |
 
-Ví dụ kiểm thử tích hợp (giả định fixture đã seed và có repository):
+Example integration test (assuming fixtures are seeded and repository is injected):
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -681,23 +681,23 @@ void querydslPredicateMustRemainScopedToTenant() {
 }
 ```
 
-Test giả định entity có getter `getTenantId()` và dữ liệu `store-01` đã chứa ít nhất một đơn phù hợp. Cần bổ sung fixture của `store-02` có cùng trạng thái để bắt được lỗi tenant không được áp dụng. Test chạy trực tiếp với Couchbase thật hoặc môi trường tích hợp tương đương mới kiểm chứng được mapping, index và SQL++.
+This test assumes the entity exposes `getTenantId()` and `store-01` has at least one matching order. Always include fixtures for `store-02` with the same status so missing tenant filters are caught. Only tests running against a real Couchbase instance or equivalent integration environment truly verify mapping, indexes, and SQL++.
 
-### 10.3. Kiểm tra tính đúng, hiệu năng và giới hạn API
+### 10.3. Verifying Correctness, Performance, and API Limits
 
-- Không tự động bind mọi HTTP query parameter thành một Q-path bất kỳ. Dùng DTO và **danh sách trường/giá trị cho phép**, đặc biệt với tenant, thông tin phân quyền hoặc các field nhạy cảm.
-- Với Spring Data web `@QuerydslPredicate`, xem kỹ mặc định binding và dùng `QuerydslBinderCustomizer` khi muốn giới hạn các field cho phép. Predicate do người dùng gửi luôn phải được **kết hợp AND** với điều kiện quyền truy cập do server tạo.
-- Q-type không chứng minh index đã tối ưu: lấy SQL++ thực tế, chạy `EXPLAIN` và quan sát latency trên dữ liệu đại diện.
-- Nếu ứng dụng dùng CouchbaseTemplate cho các truy vấn SQL++ đặc thù, không ép toàn bộ nghiệp vụ vào Querydsl chỉ để duy trì một DSL duy nhất; chọn công cụ thể hiện rõ nhất câu query cần chạy.
-- Q-type là mã biên dịch; việc cập nhật schema document lịch sử, TTL, transaction hoặc CAS vẫn cần quy trình riêng.
+- Never automatically bind arbitrary HTTP query parameters to arbitrary Q-paths. Use DTOs and an **allowlist of fields/values**, especially for tenants, authorization fields, or sensitive attributes.
+- With Spring Data Web `@QuerydslPredicate`, inspect default bindings carefully and use `QuerydslBinderCustomizer` to restrict allowed fields. User-supplied predicates must always be **`AND`-combined** with server-enforced access conditions.
+- Q-types do not guarantee optimal indexing: inspect the actual SQL++, run `EXPLAIN`, and measure latency on representative data.
+- If your application uses `CouchbaseTemplate` for specialized SQL++ queries, do not force every query into Querydsl just to keep a single DSL; pick the tool that expresses each query most clearly.
+- Q-types are compile-time code; historical document schema migrations, TTL, transactions, and CAS still require dedicated operational handling.
 
-## 11. Bài tập tự luyện
+## 11. Practice Exercises
 
-**Bài 1 — Chọn đúng annotation processor.** Một dự án Couchbase có `@Document` và đã khai báo `querydsl-apt`, nhưng build dùng `com.querydsl.apt.jpa.JPAAnnotationProcessor`. Hãy chỉ ra lý do Q-type có thể không được sinh đúng và sửa tên processor.
+**Exercise 1 — Choosing the right annotation processor.** A Couchbase project defines `@Document` and declares `querydsl-apt`, yet the build uses `com.querydsl.apt.jpa.JPAAnnotationProcessor`. Explain why Q-types may fail to generate properly and fix the processor class name.
 
-**Đáp án:** dùng `org.springframework.data.couchbase.repository.support.CouchbaseAnnotationProcessor` và bảo đảm artifact Spring Data Couchbase nằm trên processor path.
+**Answer:** use `org.springframework.data.couchbase.repository.support.CouchbaseAnnotationProcessor` and ensure the Spring Data Couchbase artifact is on the annotation processor path.
 
-**Bài 2 — Đọc Q-type.** Cho entity:
+**Exercise 2 — Reading Q-types.** Given the entity:
 
 ```java
 @Document
@@ -709,9 +709,9 @@ public class ProductDocument {
 }
 ```
 
-Viết predicate tương đương: “SKU bằng `SKU-42`, giá ít nhất 100.000 và active là true”. Giả sử Q-type được sinh tên `QProductDocument`.
+Write the equivalent predicate for: "SKU equals `SKU-42`, price is at least 100,000, and active is true." Assume the generated Q-type is `QProductDocument`.
 
-**Đáp án gợi ý:**
+**Suggested answer:**
 
 ```java
 QProductDocument q = QProductDocument.productDocument;
@@ -720,22 +720,22 @@ var predicate = q.sku.eq("SKU-42")
         .and(q.active.isTrue());
 ```
 
-**Bài 3 — Đặt đúng phạm vi tenant.** Viết biểu thức “cùng tenant và (PAID hoặc (NEW và tổng tiền > 500.000))” theo Q-type. Chỉ rõ dấu ngoặc được thể hiện bằng các lần gọi `.and(...)` và `.or(...)`.
+**Exercise 3 — Proper tenant scoping.** Write the Q-type expression for "same tenant AND (PAID OR (NEW AND total > 500,000))". Highlight how parentheses are represented through `.and(...)` and `.or(...)` calls.
 
-**Bài 4 — Kiểm tra build.** Liệt kê ba nơi cần kiểm tra khi IDE báo không thấy `QOrderDocument`: compiler processor path, kết quả generated sources, classpath được IDE import. Nêu lý do không nên tạo một file Q thủ công trong `src/main/java`.
+**Exercise 4 — Checking the build.** List three places to inspect when an IDE reports `QOrderDocument` cannot be found: the compiler processor path, generated sources output, and the IDE's imported classpath. Explain why you should never manually create a Q-file under `src/main/java`.
 
-**Bài 5 — Chọn công cụ.** So sánh Querydsl predicate, `CouchbaseTemplate`/`QueryCriteria` và SQL++ tham số hóa cho ba tình huống: màn hình lọc scalar nhiều điều kiện; tìm phần tử mảng object bằng `ANY ... SATISFIES`; tra cứu chính xác document key. Giải thích vai trò của secondary index và KV.
+**Exercise 5 — Tool selection.** Compare Querydsl predicates, `CouchbaseTemplate`/`QueryCriteria`, and parameterized SQL++ across three scenarios: a multi-condition scalar filter screen; searching object array elements with `ANY ... SATISFIES`; and exact lookup by document key. Explain the roles of secondary indexes and KV access.
 
-## 12. Ghi nhớ và nguồn tra cứu
+## 12. Key Takeaways and References
 
-**Querydsl gồm một bước sinh mã ở thời điểm build và một bước thực thi predicate ở runtime.** Với Spring Data Couchbase, Q-type được sinh bằng `CouchbaseAnnotationProcessor`, rồi được dùng qua `QuerydslPredicateExecutor`. Cấu hình đúng processor path, kiểm tra file `Q...` được sinh, phân biệt tên property Java với field JSON và luôn áp dụng tenant đáng tin cậy là những yếu tố quyết định tính đúng. Annotation processing không tự tạo index hoặc bảo đảm query sẽ thấy ngay mọi mutation.
+**Querydsl consists of a build-time code-generation step and a runtime predicate-execution step.** In Spring Data Couchbase, Q-types are generated by `CouchbaseAnnotationProcessor` and executed via `QuerydslPredicateExecutor`. Configuring the processor path correctly, verifying generated `Q...` files, distinguishing Java property names from JSON fields, and always enforcing a trusted tenant scope are essential for correctness. Annotation processing neither creates indexes automatically nor guarantees queries immediately see every mutation.
 
-Tài liệu chính thức:
+Official documentation:
 
 - [Spring Data Couchbase — Couchbase repositories, QueryDSL Configuration](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html).
 - [Spring Data Couchbase — `CouchbaseAnnotationProcessor` API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/repository/support/CouchbaseAnnotationProcessor.html).
 - [Spring Data Couchbase — `QuerydslCouchbasePredicateExecutor` API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/repository/support/QuerydslCouchbasePredicateExecutor.html).
-- [Spring Data Commons — Querydsl extension và `QuerydslPredicateExecutor`](https://docs.spring.io/spring-data/couchbase/reference/repositories/core-extensions.html).
+- [Spring Data Commons — Querydsl extension and `QuerydslPredicateExecutor`](https://docs.spring.io/spring-data/couchbase/reference/repositories/core-extensions.html).
 - [Querydsl — Project repository](https://github.com/querydsl/querydsl).
 - [OpenFeign Querydsl — Project repository](https://github.com/OpenFeign/querydsl).
 - [Couchbase Server — Indexes](https://docs.couchbase.com/server/current/indexes/indexing-overview.html).

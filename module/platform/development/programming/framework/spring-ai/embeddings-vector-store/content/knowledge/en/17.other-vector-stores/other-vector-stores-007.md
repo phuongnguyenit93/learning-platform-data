@@ -1,46 +1,46 @@
-# Neo4j khi cần liên kết truy xuất vector với dữ liệu đồ thị
+# Neo4j When Linking Vector Retrieval with Graph Data
 
-Khi câu hỏi chỉ cần tìm một đoạn văn có ý nghĩa gần với nội dung người dùng nhập, một vector store thông thường có thể đáp ứng tốt. Nhưng nhiều câu hỏi cần thêm quan hệ giữa người, sản phẩm, tổ chức, sự kiện, tài liệu hoặc thành phần hệ thống. Ví dụ: “Những chính sách nào áp dụng cho sản phẩm đang được khách hàng này sử dụng?” cần tìm chính sách bằng ngữ nghĩa, sau đó lần theo quan hệ giữa khách hàng, hợp đồng, sản phẩm và tài liệu.
+When a question only requires finding a passage semantically close to user input, a conventional vector store works well. However, many questions also depend on relationships among people, products, organizations, events, documents, or system components. For example, “Which policies apply to the products currently used by this customer?” requires finding policies semantically and then traversing relationships among customer, contract, product, and document.
 
-Neo4j phù hợp với loại bài toán này vì nó kết hợp lưu trữ đồ thị với vector index trong cùng một cơ sở dữ liệu. Spring AI `Neo4jVectorStore` quản lý document, metadata và embedding để tìm kiếm ngữ nghĩa; các node và relationship trong Neo4j bổ sung cấu trúc để ứng dụng mở rộng kết quả qua các thực thể liên quan.
+Neo4j fits this class of problems because it combines graph storage with vector indexes in a single database. Spring AI's `Neo4jVectorStore` manages documents, metadata, and embeddings for semantic search; nodes and relationships in Neo4j add structure so the application can expand results across related entities.
 
-Trong module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, Neo4j là lựa chọn đáng cân nhắc khi ứng dụng cần vừa truy xuất theo ý nghĩa vừa đi theo quan hệ nhiều bước. Giá trị của nó không chỉ nằm ở việc lưu vector trong graph database, mà ở khả năng kết hợp vector retrieval với Cypher traversal để xây dựng context có quan hệ và có thể giải thích nguồn gốc.
+In the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, Neo4j is worth considering when an application needs both semantic retrieval and multi-hop relationship traversal. Its value lies not merely in storing vectors inside a graph database, but in combining vector retrieval with Cypher traversal to build context that captures relationships and explains provenance.
 
-## 1. Khi nào nên chọn Neo4j?
+## 1. When Should You Choose Neo4j?
 
-Neo4j lưu dữ liệu theo mô hình graph gồm node, relationship và property. Node biểu diễn thực thể; relationship biểu diễn cách các thực thể liên kết; property lưu thuộc tính của từng node hoặc relationship. Vector embedding có thể được lưu trên node hoặc relationship và được truy vấn qua vector index.
+Neo4j models data as a graph of nodes, relationships, and properties. Nodes represent entities; relationships represent how entities connect; properties store attributes on nodes or relationships. Vector embeddings can be stored on nodes or relationships and queried through vector indexes.
 
-Neo4j hữu ích khi câu hỏi cần phối hợp hai loại thông tin:
+Neo4j is helpful when questions combine two kinds of information:
 
-- **Ngữ nghĩa:** tìm tài liệu, đoạn văn hoặc thực thể có nội dung gần với câu hỏi.
-- **Cấu trúc:** đi theo quan hệ để tìm chủ thể, nguồn, thành phần, phụ thuộc, điều kiện hoặc thực thể liên quan.
+- **Semantic:** finding documents, passages, or entities whose content is close to the question.
+- **Structural:** following relationships to find subjects, sources, components, dependencies, conditions, or related entities.
 
-Ví dụ:
+Examples:
 
-| Bài toán | Vector retrieval tìm gì? | Graph traversal bổ sung gì? |
+| Problem | What Vector Retrieval Finds | What Graph Traversal Adds |
 |---|---|---|
-| Hỗ trợ khách hàng | Đoạn hướng dẫn giải quyết lỗi thanh toán | Khách hàng đang dùng gói nào, giao dịch thuộc đơn hàng nào, lỗi liên quan dịch vụ nào |
-| Tra cứu chính sách | Các đoạn chính sách gần với câu hỏi | Chính sách áp dụng cho sản phẩm, quốc gia, nhóm khách hàng hoặc hợp đồng nào |
-| Tài liệu kỹ thuật | Đoạn mô tả lỗi hoặc cấu hình | Dịch vụ nào phụ thuộc vào module lỗi, chủ sở hữu và hệ thống bị ảnh hưởng |
-| Nghiên cứu | Bài viết hoặc đoạn trích liên quan chủ đề | Tác giả, tổ chức, công trình được trích dẫn và quan hệ giữa các khái niệm |
-| Quản lý tri thức doanh nghiệp | Chunk tài liệu có nội dung phù hợp | Quan hệ giữa quy trình, vai trò, hệ thống, tài sản và quy định |
+| Customer support | Passage explaining how to resolve a payment error | Which plan the customer uses, which order owns the transaction, which service is tied to the error |
+| Policy lookup | Policy passages close to the question | Which products, countries, customer segments, or contracts the policy applies to |
+| Technical documentation | Passage describing an error or configuration | Which services depend on the failing module, owners, and impacted systems |
+| Research | Articles or excerpts related to a topic | Authors, organizations, cited works, and relationships between concepts |
+| Enterprise knowledge management | Document chunks with relevant content | Relationships across processes, roles, systems, assets, and regulations |
 
-Nếu ứng dụng chỉ cần lưu chunk và tìm kiếm tương đồng đơn giản, không cần mô hình hóa nhiều quan hệ, PGvector hoặc một vector store chuyên dụng khác có thể đơn giản hơn. Neo4j phát huy lợi thế khi graph traversal là một phần thực sự của logic truy xuất.
+If an application only needs to store chunks and run straightforward similarity search without modeling rich relationships, PGvector or another dedicated vector store may be simpler. Neo4j shows its advantage when graph traversal is a genuine part of the retrieval logic.
 
-## 2. Kiến trúc kết hợp Neo4jVectorStore và graph
+## 2. Architecture Combining Neo4jVectorStore and the Graph
 
-Spring AI cung cấp `Neo4jVectorStore` để lưu `Document` và thực hiện similarity search. Theo cấu hình mặc định, document được lưu thành node có label `Document`; embedding nằm trong property `embedding`, còn metadata được lưu cùng document. Vector index hỗ trợ tìm kiếm k-nearest-neighbors bằng HNSW.
+Spring AI provides `Neo4jVectorStore` to store `Document`s and execute similarity search. By default, documents are stored as nodes labeled `Document`; embeddings live in the `embedding` property, and metadata is stored alongside the document. Vector indexes support k-nearest-neighbors search via HNSW.
 
-Ứng dụng có thể mở rộng graph bằng các node nghiệp vụ và relationship do pipeline ingestion tạo ra:
+Applications can enrich the graph with business nodes and relationships created during the ingestion pipeline:
 
 ```mermaid
 flowchart TD
-    A[Tài liệu nguồn] --> B[DocumentReader và Chunking]
+    A[Source Documents] --> B[DocumentReader and Chunking]
     B --> C[Document chunks]
     C --> D[Neo4jVectorStore.add]
     D --> E[(Neo4j Document nodes + vector index)]
     B --> F[Entity / Relation extraction]
-    F --> G[(Entity nodes và relationships)]
+    F --> G[(Entity nodes and relationships)]
     E --> H[Vector similarity search]
     G --> I[Cypher graph traversal]
     H --> J[Document candidates]
@@ -49,7 +49,7 @@ flowchart TD
     K --> L[LLM / RAG response]
 ```
 
-Mô hình minh họa:
+Illustrative model:
 
 ```text
 (:Document {id, text, metadata, embedding})
@@ -62,13 +62,13 @@ Mô hình minh họa:
 (:Contract)-[:COVERS]->(:Product)
 ```
 
-`Neo4jVectorStore` quản lý các node document và vector index. Ứng dụng chịu trách nhiệm trích xuất entity, chuẩn hóa định danh, tạo relationship và duy trì graph nghiệp vụ. Vector store không tự suy ra quan hệ `MENTIONS`, `USES` hoặc `RELATED_TO` chỉ từ text của document.
+`Neo4jVectorStore` manages document nodes and the vector index. The application is responsible for entity extraction, identifier normalization, relationship creation, and maintaining the business graph. The vector store does not automatically infer `MENTIONS`, `USES`, or `RELATED_TO` relationships from document text alone.
 
-## 3. Tích hợp Neo4jVectorStore với Spring AI
+## 3. Integrating Neo4jVectorStore with Spring AI
 
-### 3.1. Thêm dependency
+### 3.1. Adding the Dependency
 
-Với Spring AI 2.1.x, starter dành cho Neo4j là:
+For Spring AI 2.1.x, the starter for Neo4j is:
 
 ```xml
 <dependency>
@@ -77,11 +77,11 @@ Với Spring AI 2.1.x, starter dành cho Neo4j là:
 </dependency>
 ```
 
-Quản lý phiên bản bằng Spring AI BOM của dự án. Tài liệu Spring AI 2.1.0 yêu cầu Neo4j 5.15 trở lên và một `EmbeddingModel` bean để tạo embedding khi thêm document hoặc tìm kiếm bằng query text.
+Manage versions using your project's Spring AI BOM. Spring AI 2.1.0 documentation requires Neo4j 5.15 or later and an `EmbeddingModel` bean to generate embeddings when adding documents or searching by query text.
 
-### 3.2. Cấu hình kết nối và vector index
+### 3.2. Configuring Connection and Vector Index
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -102,27 +102,27 @@ spring:
         embedding-property: embedding
 ```
 
-Các property quan trọng:
+Key properties:
 
-| Property | Mặc định Spring AI 2.1.0 | Ý nghĩa |
+| Property | Spring AI 2.1.0 Default | Meaning |
 |---|---|---|
-| `spring.neo4j.uri` | `neo4j://localhost:7687` | URI kết nối Neo4j |
-| `spring.neo4j.authentication.username` | `neo4j` | Tài khoản kết nối |
-| `spring.ai.vectorstore.neo4j.initialize-schema` | `false` | Có tạo schema và vector index cần thiết hay không |
-| `spring.ai.vectorstore.neo4j.database-name` | `neo4j` | Database được sử dụng |
-| `spring.ai.vectorstore.neo4j.index-name` | `spring-ai-document-index` | Tên vector index |
-| `spring.ai.vectorstore.neo4j.embedding-dimension` | Lấy từ index hoặc `EmbeddingModel` nếu không cấu hình | Số chiều vector |
-| `spring.ai.vectorstore.neo4j.distance-type` | `cosine` | Phép đo tương đồng; hỗ trợ `cosine` và `euclidean` |
-| `spring.ai.vectorstore.neo4j.label` | `Document` | Label của node tài liệu |
-| `spring.ai.vectorstore.neo4j.embedding-property` | `embedding` | Property lưu vector |
+| `spring.neo4j.uri` | `neo4j://localhost:7687` | Neo4j connection URI |
+| `spring.neo4j.authentication.username` | `neo4j` | Connection username |
+| `spring.ai.vectorstore.neo4j.initialize-schema` | `false` | Whether to create required schema and vector index |
+| `spring.ai.vectorstore.neo4j.database-name` | `neo4j` | Target database |
+| `spring.ai.vectorstore.neo4j.index-name` | `spring-ai-document-index` | Vector index name |
+| `spring.ai.vectorstore.neo4j.embedding-dimension` | Taken from index or `EmbeddingModel` if unset | Vector dimensions |
+| `spring.ai.vectorstore.neo4j.distance-type` | `cosine` | Similarity metric; supports `cosine` and `euclidean` |
+| `spring.ai.vectorstore.neo4j.label` | `Document` | Document node label |
+| `spring.ai.vectorstore.neo4j.embedding-property` | `embedding` | Property storing vectors |
 
-`initialize-schema` mặc định là `false` trong các dòng Spring AI mới. Nếu muốn Spring AI tạo schema/index, phải bật rõ ràng. Trong production, có thể quản lý schema bằng migration riêng; khi đó giữ `false` và triển khai constraint/index theo quy trình hạ tầng. Tránh để nhiều instance ứng dụng cùng tự thay đổi schema khi khởi động.
+`initialize-schema` defaults to `false` in recent Spring AI releases. To have Spring AI create the schema/index, enable it explicitly. In production, you can manage schemas through separate migrations; in that case keep `false` and deploy constraints/indexes via your infrastructure pipeline. Avoid letting multiple application instances concurrently modify the schema on startup.
 
-Dimensions phải khớp với embedding model và vector index. Nếu đổi model hoặc dimensions, cần đánh giá và tạo index/generation mới thay vì ghi vector không tương thích vào cùng một index.
+Dimensions must match both the embedding model and the vector index. If you change models or dimensions, evaluate and create a new index/generation instead of writing incompatible vectors into the same index.
 
-### 3.3. Thêm và tìm kiếm Document
+### 3.3. Adding and Searching Documents
 
-Sau khi Spring Boot cấu hình `EmbeddingModel` và `Neo4jVectorStore`, có thể dùng API chung của Spring AI:
+Once Spring Boot configures `EmbeddingModel` and `Neo4jVectorStore`, you can use Spring AI's common API:
 
 ```java
 import java.util.List;
@@ -145,7 +145,7 @@ public class KnowledgeVectorService {
     public void index() {
         Document document = Document.builder()
             .id("refund-policy:2026:chunk-001")
-            .text("Khách hàng có thể yêu cầu hoàn tiền trong vòng 30 ngày kể từ ngày thanh toán.")
+            .text("Customers may request a refund within 30 days from the payment date.")
             .metadata(Map.of(
                 "tenant_id", "tenant-a",
                 "source_id", "refund-policy-2026",
@@ -169,9 +169,9 @@ public class KnowledgeVectorService {
 }
 ```
 
-Đoạn `filterExpression` dạng chuỗi trên chỉ minh họa cách truyền filter; trong ứng dụng thực tế nên tạo biểu thức bằng `FilterExpressionBuilder` với tenant ID lấy từ security context đã xác thực. Không nối dữ liệu không tin cậy trực tiếp vào filter expression.
+The string `filterExpression` above only illustrates passing a filter; in real applications, build expressions using `FilterExpressionBuilder` with a tenant ID obtained from the authenticated security context. Never concatenate untrusted input directly into a filter expression.
 
-Ví dụ DSL:
+DSL example:
 
 ```java
 import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
@@ -191,25 +191,25 @@ List<Document> results = vectorStore.similaritySearch(
 );
 ```
 
-Neo4jVectorStore chuyển portable metadata filter của Spring AI thành điều kiện `WHERE` theo cấu trúc metadata của node. Metadata cần được gắn nhất quán vào mọi chunk trong bước ingestion để filter có thể áp dụng đầy đủ.
+`Neo4jVectorStore` converts Spring AI's portable metadata filters into `WHERE` conditions matching the node's metadata properties. Metadata must be attached consistently to every chunk during ingestion so filters apply uniformly.
 
-## 4. Mở rộng graph từ Document node
+## 4. Extending the Graph from Document Nodes
 
-Sau khi `vectorStore.add(...)` ghi document, ứng dụng có thể tạo các node thực thể và relationship liên quan. Nên dùng ID ổn định cho document và entity để thao tác có thể chạy lại mà không tạo trùng.
+After `vectorStore.add(...)` persists documents, the application can create related entity nodes and relationships. Use deterministic IDs for both documents and entities so operations are idempotent across retries without creating duplicates.
 
-Ví dụ một chunk đề cập đến sản phẩm và quy trình:
+For example, a chunk referencing a product and a process:
 
 ```text
 (:Document {id: "refund-policy:2026:chunk-001"})
-  -[:MENTIONS]->(:Entity {id: "product:wallet", name: "Ví điện tử"})
-  -[:MENTIONS]->(:Entity {id: "process:refund", name: "Hoàn tiền"})
+  -[:MENTIONS]->(:Entity {id: "product:wallet", name: "Digital Wallet"})
+  -[:MENTIONS]->(:Entity {id: "process:refund", name: "Refund"})
 
 (:Entity {id: "product:wallet"})
   -[:RELATED_TO {relation: "SUPPORTS"}]->
 (:Entity {id: "process:refund"})
 ```
 
-Có thể tạo relationship bằng Neo4j Java Driver. `Neo4jVectorStore` cung cấp native client là `Driver` thông qua `getNativeClient()`:
+Relationships can be created via the Neo4j Java Driver. `Neo4jVectorStore` exposes the underlying `Driver` via `getNativeClient()`:
 
 ```java
 import java.util.List;
@@ -238,7 +238,7 @@ public class DocumentGraphWriter {
     public DocumentGraphWriter(Neo4jVectorStore vectorStore) {
         this.driver = vectorStore.getNativeClient()
             .orElseThrow(() -> new IllegalStateException(
-                "Neo4jVectorStore không cung cấp native Driver"
+                "Neo4jVectorStore did not provide a native Driver"
             ));
     }
 
@@ -247,13 +247,13 @@ public class DocumentGraphWriter {
             Map.of(
                 "documentId", documentId,
                 "entityId", "product:wallet",
-                "name", "Ví điện tử",
+                "name", "Digital Wallet",
                 "kind", "PRODUCT"
             ),
             Map.of(
                 "documentId", documentId,
                 "entityId", "process:refund",
-                "name", "Hoàn tiền",
+                "name", "Refund",
                 "kind", "PROCESS"
             )
         );
@@ -270,24 +270,24 @@ public class DocumentGraphWriter {
 }
 ```
 
-Trong ví dụ, `Document` node đã được tạo bởi `Neo4jVectorStore.add(...)`; truy vấn chỉ tìm node theo ID rồi tạo entity/relationship. Nếu cấu hình `label` của vector store khác `Document`, phải đổi label trong Cypher cho khớp. `MERGE` giúp thao tác liên kết có thể chạy lại mà không tạo thêm relationship trùng cùng cặp node và loại quan hệ.
+In this example, the `Document` node was already created by `Neo4jVectorStore.add(...)`; the query simply matches the node by ID and merges entities/relationships. If the vector store's configured `label` differs from `Document`, update the label in Cypher to match. `MERGE` allows the linking step to be re-run without creating duplicate relationships between the same pair of nodes and relationship type.
 
-Khi viết Cypher trực tiếp, lưu ý adapter Neo4j biểu diễn metadata theo các property key có tiền tố `metadata.`. Ví dụ filter `tenant_id` được ánh xạ thành property `metadata.tenant_id`; vì tên property có dấu chấm, hãy truy cập bằng backtick như ``d.`metadata.tenant_id` `` trong Cypher, không dùng `d.metadata.tenant_id` như một map lồng nhau.
+When writing Cypher directly, note that the Neo4j adapter stores metadata as property keys prefixed with `metadata.`. For instance, a `tenant_id` filter maps to property `metadata.tenant_id`; because the property name contains a dot, reference it with backticks like ``d.`metadata.tenant_id` `` in Cypher, not `d.metadata.tenant_id` as a nested map.
 
-`Driver` là client dùng chung do Spring quản lý; không đóng driver sau mỗi truy vấn. Mỗi thao tác tạo một `Session` ngắn hạn và đóng session bằng try-with-resources. Dùng parameter cho dữ liệu truy vấn, không ghép ID hoặc text người dùng vào chuỗi Cypher.
+`Driver` is a shared Spring-managed client; do not close the driver after each query. Open a short-lived `Session` per operation and close the session with try-with-resources. Always use query parameters for data instead of concatenating user IDs or text into Cypher strings.
 
-### Lưu ý về ranh giới transaction
+### Notes on Transaction Boundaries
 
-`vectorStore.add(...)` và lệnh Cypher tạo relationship trong ví dụ là hai thao tác riêng. Nếu lần ghi vector thành công nhưng bước tạo graph relation thất bại, document vẫn tồn tại nhưng chưa có liên kết. Với ingestion production, cần ghi nhận trạng thái theo document, retry bước tạo graph relation theo ID ổn định hoặc dùng outbox/workflow có thể tiếp tục. Không giả định hai lời gọi ở hai tầng tự động nằm trong cùng một transaction Neo4j.
+`vectorStore.add(...)` and the Cypher statement creating relationships in this example are two separate operations. If writing the vector succeeds while creating graph relationships fails, the document exists without links. For production ingestion, track per-document state, retry graph link creation using deterministic IDs, or use a resumable outbox/workflow. Never assume two calls across separate layers automatically share a single Neo4j transaction.
 
-## 5. Truy xuất vector rồi mở rộng ngữ cảnh bằng graph
+## 5. Retrieving Vectors Then Expanding Context via the Graph
 
-Một cách triển khai dễ kiểm soát là thực hiện retrieval theo hai bước:
+A controllable pattern is executing retrieval in two steps:
 
-1. Dùng `Neo4jVectorStore.similaritySearch(...)` lấy một tập document candidates có metadata filter.
-2. Dùng ID của các document đó để truy vấn Cypher và lấy entity, relationship hoặc node liên quan.
+1. Use `Neo4jVectorStore.similaritySearch(...)` to retrieve candidate documents with metadata filtering.
+2. Pass those document IDs into a Cypher query to fetch related entities, relationships, or connected nodes.
 
-Ví dụ service trả về các entity được nhắc đến và entity liên quan:
+Example service returning mentioned entities and related entities:
 
 ```java
 import java.util.List;
@@ -324,7 +324,7 @@ public class GraphAwareRetrievalService {
         this.vectorStore = vectorStore;
         this.driver = vectorStore.getNativeClient()
             .orElseThrow(() -> new IllegalStateException(
-                "Không lấy được Neo4j Driver"
+                "Failed to obtain Neo4j Driver"
             ));
     }
 
@@ -378,13 +378,13 @@ public class GraphAwareRetrievalService {
 }
 ```
 
-Trong ví dụ, tenant được lọc ở cả `SearchRequest` và Cypher expansion. Lớp kiểm tra thứ hai giúp graph query chỉ trả dữ liệu đúng tenant ngay cả khi graph có node hoặc relationship bị gắn metadata sai. `tenantId` phải được lấy từ security context đã xác thực, không lấy từ input tùy ý của client.
+In this example, the tenant is filtered in both `SearchRequest` and the Cypher expansion. The second check ensures the graph query returns only data belonging to the authorized tenant even if a node or relationship carries incorrect metadata. `tenantId` must come from the authenticated security context, never from arbitrary client input.
 
-Kết quả graph nên được giới hạn theo số lượng node, loại relationship và độ sâu traversal. Nếu một entity có hàng nghìn neighbor, không đưa toàn bộ neighborhood vào context. Chọn các loại quan hệ có ý nghĩa với câu hỏi, loại trùng node và giới hạn số neighbor để tránh làm context quá lớn.
+Graph results should be bounded by node count, relationship types, and traversal depth. If an entity has thousands of neighbors, do not dump the entire neighborhood into context. Select relationship types meaningful to the question, deduplicate nodes, and cap neighbor counts to prevent context bloat.
 
-## 6. Truy vấn vector và graph trong một câu Cypher
+## 6. Vector and Graph Querying in a Single Cypher Statement
 
-Với Neo4j 2026.01 trở lên, Cypher 25 giới thiệu `SEARCH` để truy vấn vector index trực tiếp. Khi đã có query vector, có thể tìm document candidates rồi mở rộng graph ngay trong cùng câu truy vấn:
+Starting with Neo4j 2026.01, Cypher 25 introduces `SEARCH` to query vector indexes directly. Once you have a query vector, you can retrieve document candidates and expand the graph in the same query:
 
 ```cypher
 MATCH (d:Document)
@@ -406,13 +406,13 @@ RETURN d.id AS documentId,
 ORDER BY similarity DESC
 ```
 
-`$queryVector` phải được tạo bởi embedding model tương thích với vector đã lưu và có đúng số chiều của index. Câu Cypher trên minh họa việc kết hợp vector search và graph traversal; nó không tự tạo query embedding từ câu hỏi text.
+`$queryVector` must be produced by an embedding model compatible with the stored vectors and match the index dimensions. The Cypher query above demonstrates combining vector search and graph traversal; it does not compute a query embedding from plain text by itself.
 
-Nếu cần filter tenant ngay trong vector search, Neo4j 2026.01+ có `WHERE` subclause trong `SEARCH`, nhưng các thuộc tính filter phải được hỗ trợ bởi schema/index của phiên bản Neo4j đang chạy. Với Spring AI, có thể dùng `SearchRequest.filterExpression(...)` để sử dụng portable metadata filter. Không chỉ lọc tenant sau khi lấy topK nếu việc đó có thể làm kết quả thiếu hoặc đưa ứng viên ngoài phạm vi vào ứng dụng.
+To filter by tenant directly inside vector search, Neo4j 2026.01+ provides a `WHERE` subclause inside `SEARCH`, though filterable properties must be supported by the running Neo4j version's schema/index. In Spring AI, you can use `SearchRequest.filterExpression(...)` for portable metadata filtering. Never filter by tenant solely after retrieving `topK`, as that can return too few results or pull out-of-scope candidates into the application.
 
-### Neo4j phiên bản cũ hơn
+### Older Neo4j Versions
 
-Với các phiên bản chưa hỗ trợ `SEARCH`, thủ tục vector index truyền thống có thể được dùng:
+For versions that do not yet support `SEARCH`, the traditional vector index procedure can be used:
 
 ```cypher
 CALL db.index.vector.queryNodes(
@@ -429,36 +429,36 @@ RETURN d.id AS documentId,
 ORDER BY score DESC
 ```
 
-Neo4j giới thiệu `SEARCH` cho vector index từ 2026.01 và đánh dấu `db.index.vector.queryNodes()` deprecated từ 2026.04. Spring AI 2.1.0 tài liệu hóa mức tương thích Neo4j 5.15 trở lên; vì vậy cần phân biệt khả năng của adapter Spring AI với cú pháp Cypher native theo phiên bản Neo4j. Không giả định mọi phiên bản Neo4j đều hỗ trợ `SEARCH`.
+Neo4j introduced `SEARCH` for vector indexes in 2026.01 and deprecated `db.index.vector.queryNodes()` starting in 2026.04. Spring AI 2.1.0 documents compatibility with Neo4j 5.15 and later; distinguish Spring AI adapter capabilities from Neo4j-version-specific native Cypher syntax. Do not assume every Neo4j version supports `SEARCH`.
 
-Sau khi tạo index, kiểm tra trạng thái:
+After creating an index, inspect its status:
 
 ```cypher
 SHOW VECTOR INDEXES;
 ```
 
-Index phải ở trạng thái `ONLINE` trước khi truy vấn. Nếu còn `POPULATING`, vector search chưa thể sử dụng index đó.
+The index must be in the `ONLINE` state before querying. If it is still `POPULATING`, vector search cannot use it yet.
 
-## 7. Kết hợp vector, full-text và cấu trúc graph
+## 7. Combining Vectors, Full-Text, and Graph Structure
 
-Vector search tìm nội dung gần về ý nghĩa, nhưng có thể bỏ lỡ mã lỗi, tên sản phẩm, mã hợp đồng hoặc acronym chính xác. Full-text search tìm từ khóa chính xác; graph traversal tìm quan hệ và cấu trúc giữa các node. Neo4j có thể kết hợp nhiều nguồn retrieval:
+Vector search matches semantically similar content, yet can miss exact error codes, product names, contract numbers, or acronyms. Full-text search matches exact keywords; graph traversal discovers relationships and structure across nodes. Neo4j can combine multiple retrieval signals:
 
-| Tín hiệu | Mạnh ở điểm nào? | Ví dụ |
+| Signal | Where It Excels | Example |
 |---|---|---|
-| Vector search | Ngữ nghĩa, diễn đạt lại, khái niệm tương tự | “không thể đăng nhập” tìm đoạn “xác thực thất bại” |
-| Full-text search | Tên riêng, mã, từ khóa chính xác | `ERR-4021`, `Neo4jVectorStore`, `contract-009` |
-| Graph traversal | Quan hệ nhiều bước, phụ thuộc, membership | Tìm dịch vụ phụ thuộc vào module có lỗi |
-| Structural embedding | Tương đồng về topology hoặc neighborhood | Node có cấu trúc quan hệ giống một nhóm thực thể khác |
+| Vector search | Semantics, paraphrasing, related concepts | “unable to sign in” matches “authentication failed” |
+| Full-text search | Proper nouns, codes, exact keywords | `ERR-4021`, `Neo4jVectorStore`, `contract-009` |
+| Graph traversal | Multi-hop relationships, dependencies, membership | Finding services depending on a failing module |
+| Structural embedding | Topological or neighborhood similarity | Nodes sharing structural patterns with another entity group |
 
-Neo4j hỗ trợ hybrid retrieval giữa full-text và vector search; Neo4j Graph Data Science có thể tạo structural embedding như FastRP để biểu diễn topology. Khi hợp nhất kết quả từ nhiều nguồn, không nên so sánh trực tiếp raw score vì các nguồn có thang điểm khác nhau. Có thể xếp hạng riêng từng danh sách rồi dùng Reciprocal Rank Fusion (RRF) hoặc Weighted RRF để hợp nhất theo rank.
+Neo4j supports hybrid retrieval combining full-text and vector search; Neo4j Graph Data Science can compute structural embeddings such as FastRP to capture topology. When merging results from multiple signals, do not compare raw scores directly because different sources operate on different scales. Rank each list separately and combine via Reciprocal Rank Fusion (RRF) or Weighted RRF.
 
-Các ví dụ hybrid mới nhất của Neo4j dùng Cypher 25 và yêu cầu Neo4j 2026.09 trở lên để `SEARCH` truy vấn cả vector index lẫn full-text index. Nếu dùng phiên bản cũ hơn, cần dùng cú pháp/procedure tương ứng hoặc tách các bước truy vấn trong ứng dụng.
+The latest Neo4j hybrid examples use Cypher 25 and require Neo4j 2026.09 or later so `SEARCH` can query both vector indexes and full-text indexes. On older versions, use the corresponding procedures/syntax or orchestrate separate query steps in the application.
 
-## 8. Quản lý ID, upsert và vòng đời graph
+## 8. Managing IDs, Upserts, and Graph Lifecycle
 
-Document node cần có ID ổn định để vector store và graph relation cùng tham chiếu đúng một bản ghi. Một document nguồn thường được chia thành nhiều chunk, do đó mỗi chunk có ID riêng nhưng có thể cùng trỏ về một `Source` hoặc `Entity`.
+Document nodes need deterministic IDs so both the vector store and graph relationships point to the exact same record. A source document is usually split into multiple chunks, so each chunk has its own ID while still linking back to a shared `Source` or `Entity`.
 
-Ví dụ quy ước:
+Example convention:
 
 ```text
 source_id: refund-policy-2026
@@ -466,116 +466,116 @@ document_id: refund-policy-2026:v3:chunk-0001
 entity_id: product:wallet
 ```
 
-Neo4jVectorStore hỗ trợ `upsert` với `EmbeddedDocument`. Khi ghi lại cùng ID, text, embedding và metadata của document được thay thế; metadata key không gửi trong lần upsert mới sẽ bị loại bỏ. Các property khác, label khác và relationship trên node được giữ lại. Điều này hữu ích khi cập nhật nội dung chunk mà vẫn giữ graph link, nhưng ứng dụng phải quản lý việc thêm/xóa relationship nếu entity extraction thay đổi.
+`Neo4jVectorStore` supports `upsert` with `EmbeddedDocument`. Writing again with the same ID replaces the document's text, embedding, and metadata; metadata keys omitted from the new upsert are removed. Other properties, other labels, and relationships on the node are preserved. This is helpful when updating chunk content while keeping graph links intact, though the application must manage adding/removing relationships if entity extraction changes.
 
-Khi xóa document hoặc phiên bản, cần quyết định graph relationship được xử lý như thế nào:
+When deleting a document or version, decide how graph relationships should be handled:
 
-- Xóa relationship `MENTIONS` và `FROM_SOURCE` gắn với document chunk đã xóa.
-- Xóa node `Source` hoặc `Entity` chỉ khi không còn node khác tham chiếu và chính sách dữ liệu cho phép.
-- Nếu chỉ đánh dấu phiên bản cũ không còn hiệu lực, cập nhật trạng thái metadata và filter retrieval; không để bản cũ tiếp tục được mở rộng vào graph context ngoài ý muốn.
-- Dùng transaction hoặc workflow có thể retry để vector document và graph relationship không bị lệch trạng thái lâu dài.
+- Delete `MENTIONS` and `FROM_SOURCE` relationships attached to deleted document chunks.
+- Delete `Source` or `Entity` nodes only when no other nodes reference them and data policy permits.
+- If merely deprecating an old version, update metadata status and retrieval filters so stale versions are not inadvertently expanded into graph context.
+- Use transactions or retryable workflows so vector documents and graph relationships do not drift out of sync permanently.
 
-Không xóa entity chỉ vì một document bị xóa. Một entity có thể được nhiều tài liệu hoặc quan hệ khác tham chiếu.
+Never delete an entity solely because one document was deleted. That entity may still be referenced by other documents or relationships.
 
-## 9. Metadata filter và phân quyền khi graph expansion
+## 9. Metadata Filtering and Authorization During Graph Expansion
 
-Metadata filter của Neo4jVectorStore được chuyển thành điều kiện `WHERE` trong truy vấn Neo4j. Các trường như `tenant_id`, `document_version`, `language`, `status` và `source_id` cần được gắn vào từng chunk.
+`Neo4jVectorStore` metadata filters translate into `WHERE` conditions in Neo4j queries. Fields such as `tenant_id`, `document_version`, `language`, `status`, and `source_id` should be attached to every chunk.
 
-Khi mở rộng graph, cần áp dụng lại phạm vi truy cập phù hợp:
+During graph expansion, re-enforce the appropriate access scope:
 
-1. Lấy tenant/user/role từ security context đã xác thực.
-2. Lọc document candidates bằng `SearchRequest.filterExpression(...)`.
-3. Khi truy vấn graph, giới hạn document ID và tenant; với entity dùng chung nhiều tenant, kiểm tra quyền theo quan hệ hoặc thuộc tính sở hữu.
-4. Chỉ đưa node/relationship được phép vào context gửi cho LLM.
-5. Không coi việc một entity được liên kết với document đã truy xuất là bằng chứng người dùng có quyền đọc mọi tài liệu khác của entity đó.
+1. Extract tenant/user/roles from the authenticated security context.
+2. Filter candidate documents via `SearchRequest.filterExpression(...)`.
+3. In the graph query, constrain document IDs and tenant; for entities shared across tenants, enforce permissions on relationships or ownership properties.
+4. Pass only authorized nodes and relationships into the LLM context.
+5. Never treat an entity's link to a retrieved document as authorization to read every other document linked to that entity.
 
-Graph traversal có thể đi qua nhiều nguồn dữ liệu. Nếu không kiểm soát quyền ở từng bước, một chunk hợp lệ có thể dẫn đến thông tin liên quan thuộc tenant hoặc nhóm quyền khác. Với ACL phức tạp, cần áp dụng policy tại truy vấn graph hoặc kiểm tra lại quyền qua hệ thống nguồn chuẩn.
+Graph traversal can cross multiple data sources. Without access checks at every hop, an authorized chunk can lead to related information belonging to another tenant or permission group. For complex ACLs, enforce predicates inside the graph query or re-verify permissions against the authoritative source system.
 
-## 10. Giới hạn graph traversal để tránh context phình to
+## 10. Bounding Graph Traversal to Prevent Context Bloat
 
-Một node có thể có rất nhiều relationship. Nếu mở rộng nhiều tầng trên mọi loại quan hệ, một truy vấn top 10 document có thể tạo ra hàng nghìn node và làm context vượt giới hạn token.
+A node can have many relationships. Expanding multiple hops across all relationship types for top-10 documents can pull thousands of nodes and blow past LLM token limits.
 
-Các nguyên tắc thực tế:
+Practical guidelines:
 
-- Chỉ mở rộng những relationship có ý nghĩa với loại câu hỏi, ví dụ `MENTIONS`, `DEPENDS_ON`, `APPLIES_TO`.
-- Giới hạn độ sâu traversal, thường bắt đầu với một hoặc hai bước rồi đo chất lượng.
-- Giới hạn số neighbor mỗi entity và số entity mỗi document.
-- Loại trùng theo ID trước khi tạo context.
-- Giữ property cần thiết như tên, loại, quan hệ, confidence và source; không trả toàn bộ node property.
-- Ưu tiên đường đi có evidence/source rõ ràng; tránh dùng quan hệ suy luận chưa được xác minh như dữ kiện chắc chắn.
-- Ghi lại document ID và relationship path để có thể tạo citation hoặc giải thích vì sao context được thêm vào.
+- Traverse only relationship types relevant to the question class, such as `MENTIONS`, `DEPENDS_ON`, `APPLIES_TO`.
+- Cap traversal depth—usually start with one or two hops and measure quality.
+- Cap neighbors per entity and entities per document.
+- Deduplicate by ID before assembling context.
+- Project only needed properties such as name, kind, relation, confidence, and source rather than returning all node properties.
+- Prefer paths backed by clear evidence/sources; avoid treating unverified inferred edges as established facts.
+- Retain document IDs and relationship paths to support citations and explain why context was included.
 
-Không nên mở rộng toàn bộ graph chỉ vì vector retrieval tìm được một entity phổ biến. Graph context cần được chọn theo câu hỏi và giới hạn token của mô hình sinh.
+Do not expand the entire graph just because vector retrieval hits a popular entity. Graph context must be curated for the question and the generative model's token budget.
 
-## 11. Khi nào dùng Neo4jVectorStore, khi nào dùng native Cypher?
+## 11. When to Use Neo4jVectorStore vs. Native Cypher?
 
-| Nhu cầu | API nên dùng | Lý do |
+| Need | Recommended API | Reason |
 |---|---|---|
-| Thêm document và tạo embedding | `Neo4jVectorStore.add(...)` | Spring AI quản lý embedding, metadata và ghi document |
-| Tìm document tương tự | `Neo4jVectorStore.similaritySearch(...)` | Dùng `SearchRequest`, topK, threshold và portable metadata filter |
-| Xóa theo ID hoặc metadata filter | `Neo4jVectorStore.delete(...)` | Giữ logic xóa ở abstraction chung |
-| Tạo node entity và relationship | Neo4j `Driver` + Cypher | Đây là thao tác graph-specific |
-| Mở rộng neighbor/path sau retrieval | Neo4j `Driver` + Cypher | Cần traversal và projection theo mô hình graph |
-| Dùng vector SEARCH clause mới của Neo4j | Native Cypher qua `Driver` | Cho phép kết hợp vector index và graph pattern trong một query |
-| Quản trị index hoặc constraint | Migration/Cypher quản trị | Kiểm soát schema theo môi trường triển khai |
+| Adding documents and generating embeddings | `Neo4jVectorStore.add(...)` | Spring AI handles embedding, metadata, and document persistence |
+| Finding similar documents | `Neo4jVectorStore.similaritySearch(...)` | Uses `SearchRequest`, `topK`, threshold, and portable metadata filters |
+| Deleting by ID or metadata filter | `Neo4jVectorStore.delete(...)` | Keeps deletion logic on the common abstraction |
+| Creating entity nodes and relationships | Neo4j `Driver` + Cypher | Graph-specific operations |
+| Expanding neighbors/paths post-retrieval | Neo4j `Driver` + Cypher | Requires graph-model traversal and projection |
+| Using Neo4j's new vector `SEARCH` clause | Native Cypher via `Driver` | Combines vector index and graph patterns in one query |
+| Managing indexes or constraints | Migrations / admin Cypher | Controls schema per deployment environment |
 
-Nên giữ phần lưu và tìm document thông thường qua `VectorStore`. Dùng native client cho thao tác graph-specific mà abstraction không biểu diễn. Cách này giữ service nghiệp vụ ít phụ thuộc Cypher hơn và tập trung các truy vấn đặc thù vào adapter hạ tầng.
+Keep standard document persistence and search on `VectorStore`. Use the native client for graph-specific operations outside the abstraction. This keeps business services less coupled to Cypher and isolates specialized queries inside infrastructure adapters.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ lưu vector mà không tạo relationship | Vector search chạy được nhưng không có graph context | Bổ sung entity extraction, resolution và graph writer trong ingestion |
-| Dùng entity name làm ID | Trùng tên, khác ngôn ngữ hoặc đổi cách viết tạo node trùng | Dùng canonical ID ổn định từ hệ thống nguồn |
-| Chunk ID không ổn định | Relationship trỏ đến node cũ sau khi chunking lại | Đưa source/version/chunking version vào ID hoặc quản lý mapping |
-| Vector index khác dimensions | Document không được index hoặc query lỗi | Đồng bộ dimensions giữa `EmbeddingModel` và index |
-| Dùng `initialize-schema` tùy tiện ở production | Nhiều instance có thể cạnh tranh khởi tạo schema | Quản lý schema/index bằng migration hoặc quy trình triển khai rõ ràng |
-| Filter tenant ở vector search nhưng bỏ qua graph query | Có thể mở rộng sang entity/document ngoài quyền | Áp dụng tenant/access predicate trong graph traversal |
-| Traversal quá sâu hoặc không giới hạn | Context lớn, query chậm và nhiều thông tin nhiễu | Giới hạn loại quan hệ, depth, fanout và số node |
-| Nối chuỗi input vào Cypher | Nguy cơ Cypher injection | Dùng query parameters và allowlist tên label/relationship |
-| So sánh raw score giữa full-text và vector | Hợp nhất ranking sai do score khác thang | Dùng rank fusion như RRF/WRRF |
-| Xóa Document nhưng bỏ graph relationship | Graph có thể giữ liên kết mồ côi hoặc dữ liệu cũ | Quản lý lifecycle vector và graph trong workflow có retry |
+| Storing only vectors without creating relationships | Vector search works, but no graph context exists | Add entity extraction, resolution, and a graph writer to ingestion |
+| Using entity name as ID | Name collisions, multilingual variants, or spelling edits create duplicate nodes | Use deterministic canonical IDs from the source system |
+| Unstable chunk IDs | Relationships point to stale nodes after re-chunking | Include source/version/chunking version in IDs or track mappings |
+| Mismatched vector index dimensions | Documents fail to index or queries error out | Align dimensions across `EmbeddingModel` and index |
+| Enabling `initialize-schema` casually in production | Multiple instances race to initialize schemas | Manage schemas/indexes via migrations or explicit deployment pipelines |
+| Filtering tenant in vector search but omitting it in graph queries | Traversal leaks out-of-scope entities/documents | Enforce tenant/access predicates inside graph traversals |
+| Unbounded or overly deep traversals | Bloated context, slow queries, and noisy output | Restrict relationship types, depth, fanout, and node counts |
+| Concatenating user input into Cypher | Cypher injection vulnerability | Use query parameters and allowlist labels/relationship types |
+| Comparing raw full-text and vector scores | Broken ranking fusion due to mismatched scales | Use rank fusion such as RRF/WRRF |
+| Deleting `Document`s without cleaning up graph relationships | Graph retains orphan edges or stale links | Coordinate vector and graph lifecycles in a retryable workflow |
 
-## 13. Kiểm thử chất lượng truy xuất kết hợp graph
+## 13. Testing Graph-Enhanced Retrieval Quality
 
-Đánh giá hệ thống theo từng tầng để biết graph có thực sự cải thiện retrieval hay chỉ làm context dài hơn.
+Evaluate the system layer by layer to verify whether the graph actually improves retrieval or merely inflates context length.
 
-| Nhóm kiểm thử | Điều cần đo |
+| Test Area | What to Measure |
 |---|---|
-| Vector retrieval | Recall@K, Precision@K, MRR hoặc nDCG của document candidates |
-| Graph expansion | Tỷ lệ entity/relationship bổ sung đúng, độ chính xác đường đi và tỷ lệ node trùng |
-| Context quality | Số token context, tỷ lệ evidence liên quan và khả năng truy vết nguồn |
-| Answer quality | Citation correctness, groundedness và mức độ đầy đủ của câu trả lời |
-| Performance | P50/P95 latency của vector search, graph traversal và tổng pipeline |
-| Security | Tenant isolation, quyền trên entity dùng chung và không rò dữ liệu qua relationship |
-| Lifecycle | Upsert, xóa version, retry graph writer và khả năng phục hồi sau lỗi một bước |
+| Vector retrieval | Recall@K, Precision@K, MRR, or nDCG of document candidates |
+| Graph expansion | Rate of accurate entity/relationship additions, path accuracy, and duplicate node rate |
+| Context quality | Context token count, relevant evidence ratio, and source traceability |
+| Answer quality | Citation correctness, groundedness, and answer completeness |
+| Performance | P50/P95 latency of vector search, graph traversal, and full pipeline |
+| Security | Tenant isolation, permissions on shared entities, and zero leakage across relationships |
+| Lifecycle | Upsert, version deletion, graph writer retries, and recovery from partial failures |
 
-Tạo bộ câu hỏi có đáp án yêu cầu quan hệ nhiều bước và bộ câu hỏi chỉ cần tìm một đoạn văn. So sánh ba cấu hình: vector-only, vector + một bước graph expansion, và vector + graph expansion có giới hạn. Nếu graph không tăng chất lượng câu trả lời hoặc làm latency/context tăng quá mức, cần xem lại mô hình quan hệ và chiến lược mở rộng.
+Build one question set requiring multi-hop relationships and another requiring single-passage lookup. Compare three configurations: vector-only, vector + one-hop graph expansion, and vector + bounded graph expansion. If the graph does not improve answer quality or drives latency/context size too high, revisit your relationship model and expansion strategy.
 
-## 14. Checklist trước khi đưa Neo4j vào RAG
+## 14. Checklist Before Adopting Neo4j in RAG
 
-- [ ] Câu hỏi nghiệp vụ thực sự cần quan hệ giữa các thực thể hoặc traversal nhiều bước.
-- [ ] Đã chọn Neo4j version đáp ứng yêu cầu của Spring AI và cú pháp Cypher muốn sử dụng.
-- [ ] `EmbeddingModel`, dimensions và distance type khớp với vector index.
-- [ ] Đã cấu hình `Neo4jVectorStore` và quyết định rõ ai quản lý schema/index.
-- [ ] Document ID và entity ID ổn định, có uniqueness constraint phù hợp.
-- [ ] Mọi chunk có metadata tenant, source, version và language cần thiết.
-- [ ] Entity extraction/resolution tạo canonical ID và relationship type có kiểm soát.
-- [ ] Graph writer dùng `MERGE`, query parameters và có thể retry an toàn.
-- [ ] Vector retrieval và graph expansion áp dụng cùng phạm vi phân quyền.
-- [ ] Traversal có giới hạn depth, relationship type, fanout và số token context.
-- [ ] Có citation/provenance từ document ID và graph path về nguồn gốc.
-- [ ] Đã kiểm thử upsert, xóa phiên bản và đồng bộ relationship.
-- [ ] Đã benchmark vector-only so với graph-enriched retrieval về recall, latency và answer quality.
-- [ ] Nếu dùng native `SEARCH`, đã xác nhận Neo4j version/Cypher 25 và index state `ONLINE`.
+- [ ] Business questions genuinely require entity relationships or multi-hop traversal.
+- [ ] Selected Neo4j version satisfies Spring AI requirements and desired Cypher syntax.
+- [ ] `EmbeddingModel`, dimensions, and distance type match the vector index.
+- [ ] `Neo4jVectorStore` is configured and schema/index ownership is clearly assigned.
+- [ ] Document IDs and entity IDs are deterministic with proper uniqueness constraints.
+- [ ] Every chunk includes required tenant, source, version, and language metadata.
+- [ ] Entity extraction/resolution produces canonical IDs and controlled relationship types.
+- [ ] Graph writer uses `MERGE`, query parameters, and safe retry logic.
+- [ ] Vector retrieval and graph expansion enforce identical authorization scopes.
+- [ ] Traversals cap depth, relationship types, fanout, and context token budgets.
+- [ ] Citations/provenance trace document IDs and graph paths back to original sources.
+- [ ] Tested upserts, version deletions, and relationship synchronization.
+- [ ] Benchmarked vector-only vs. graph-enriched retrieval on recall, latency, and answer quality.
+- [ ] If using native `SEARCH`, verified Neo4j version/Cypher 25 support and `ONLINE` index state.
 
-Neo4j phù hợp khi ứng dụng cần kết hợp tìm kiếm ngữ nghĩa với các quan hệ có cấu trúc. Spring AI `Neo4jVectorStore` đảm nhiệm việc lưu document, embedding và metadata; Neo4j `Driver` cùng Cypher đảm nhiệm việc tạo và truy vấn graph. Khi thiết kế ID, metadata, relationship, phân quyền và giới hạn traversal nhất quán, ứng dụng có thể biến các đoạn văn được tìm thấy thành context có liên hệ với thực thể và nguồn dữ liệu xung quanh.
+Neo4j fits when an application must combine semantic search with structured relationships. Spring AI's `Neo4jVectorStore` handles storing documents, embeddings, and metadata; Neo4j's `Driver` and Cypher handle building and querying the graph. When IDs, metadata, relationships, authorization, and traversal bounds are designed consistently, applications turn retrieved passages into context connected to surrounding entities and source data.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Spring AI 2.1.0 — Neo4j Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/neo4j.html): starter, cấu hình `Neo4jVectorStore`, metadata filtering, upsert và native `Driver`.
-- [Spring AI — Neo4jVectorStore API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/neo4j/Neo4jVectorStore.html): builder, `getNativeClient()` và các thao tác vector store.
-- [Neo4j — Vector indexes](https://neo4j.com/docs/cypher-manual/current/indexes/search-indexes/vector-indexes/): tạo vector index, metric, HNSW và truy vấn index.
-- [Neo4j — Cypher SEARCH clause](https://neo4j.com/docs/cypher-manual/current/clauses/search/): truy vấn vector/full-text index bằng Cypher 25.
-- [Neo4j — Hybrid search](https://neo4j.com/developer/genai-ecosystem/hybrid-search/): kết hợp full-text, vector và structural search bằng RRF/WRRF.
-- [Neo4j — MATCH clause](https://neo4j.com/docs/cypher-manual/current/clauses/match/): mô hình pattern và truy vấn node/relationship bằng Cypher.
+- [Spring AI 2.1.0 — Neo4j Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/neo4j.html): starter, `Neo4jVectorStore` configuration, metadata filtering, upsert, and native `Driver`.
+- [Spring AI — Neo4jVectorStore API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/neo4j/Neo4jVectorStore.html): builder, `getNativeClient()`, and vector store operations.
+- [Neo4j — Vector indexes](https://neo4j.com/docs/cypher-manual/current/indexes/search-indexes/vector-indexes/): creating vector indexes, metrics, HNSW, and querying indexes.
+- [Neo4j — Cypher SEARCH clause](https://neo4j.com/docs/cypher-manual/current/clauses/search/): querying vector/full-text indexes with Cypher 25.
+- [Neo4j — Hybrid search](https://neo4j.com/developer/genai-ecosystem/hybrid-search/): combining full-text, vector, and structural search via RRF/WRRF.
+- [Neo4j — MATCH clause](https://neo4j.com/docs/cypher-manual/current/clauses/match/): pattern matching and querying nodes/relationships with Cypher.

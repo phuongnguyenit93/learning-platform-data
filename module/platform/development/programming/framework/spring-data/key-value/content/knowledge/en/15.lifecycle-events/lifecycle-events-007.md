@@ -1,52 +1,52 @@
-# Lựa chọn sự kiện được phát bằng setEventTypesToPublish
+# Selecting Published Events with setEventTypesToPublish
 
-## Bối cảnh
+## Context
 
-Spring Data KeyValue có thể phát các sự kiện vòng đời khi ứng dụng thao tác dữ liệu thông qua `KeyValueTemplate`. Các sự kiện cho biết một thao tác như đọc theo key, insert, update, delete hoặc xóa toàn bộ keyspace sắp diễn ra hay đã hoàn tất. Ứng dụng có thể lắng nghe chúng để ghi log, thu thập số liệu, làm mới cache hoặc kích hoạt xử lý nội bộ.
+Spring Data KeyValue can publish lifecycle events when an application manipulates data through `KeyValueTemplate`. Events indicate whether an operation such as reading by key, inserting, updating, deleting, or dropping an entire keyspace is about to occur or has completed. Applications can listen to them for logging, metrics collection, cache invalidation, or triggering internal processing.
 
-Không phải ứng dụng nào cũng cần mọi loại sự kiện. Phát nhiều event không cần thiết làm tăng số lần listener được gọi và tạo thêm công việc cho application event multicaster. `KeyValueTemplate.setEventTypesToPublish(...)` cho phép chọn chính xác các lớp `KeyValueEvent` mà template được phép phát.
+Not every application needs every event type. Publishing unnecessary events increases the number of listener invocations and adds extra work for the application event multicaster. `KeyValueTemplate.setEventTypesToPublish(...)` lets you select the exact `KeyValueEvent` classes the template is allowed to publish.
 
-Module `SPRING_DATA_KEY_VALUE` tập trung vào entity, keyspace, `KeyValueTemplate`, repository, Map adapter và vòng đời dữ liệu. Bài này trình bày cách chọn event types, cách vô hiệu hóa phát sự kiện, cách viết listener và cách kiểm thử cấu hình.
+The `SPRING_DATA_KEY_VALUE` module focuses on entities, keyspaces, `KeyValueTemplate`, repositories, the Map adapter, and data lifecycles. This article explains how to choose event types, how to disable event publishing, how to write listeners, and how to test the configuration.
 
-## 1. KeyValueEvent là gì?
+## 1. What Is KeyValueEvent?
 
-`KeyValueEvent<T>` là một Spring `ApplicationEvent` dành cho thao tác trên kho key–value. `KeyValueTemplate` tạo và phát các event thông qua `ApplicationEventPublisher` khi thực hiện những thao tác được hỗ trợ.
+`KeyValueEvent<T>` is a Spring `ApplicationEvent` for operations on a key–value store. `KeyValueTemplate` creates and publishes events via `ApplicationEventPublisher` when performing supported operations.
 
-Các event được chia thành hai nhóm theo thời điểm:
+Events are divided into two groups by timing:
 
-- **Before event:** được phát trước khi template gọi thao tác tương ứng trên adapter.
-- **After event:** được phát sau khi thao tác adapter hoàn tất thành công và template quay lại bước phát event sau.
+- **Before event:** published before the template invokes the corresponding operation on the adapter.
+- **After event:** published after the adapter operation completes successfully and the template proceeds to the post-event step.
 
-Các lớp event chính:
+Primary event classes:
 
-| Thao tác | Before event | After event | Ý nghĩa |
+| Operation | Before Event | After Event | Meaning |
 | --- | --- | --- | --- |
-| Đọc entity theo key | `BeforeGetEvent` | `AfterGetEvent` | Trước và sau khi đọc một entity theo ID |
-| Thêm entity | `BeforeInsertEvent` | `AfterInsertEvent` | Trước và sau khi insert một value |
-| Cập nhật entity | `BeforeUpdateEvent` | `AfterUpdateEvent` | Trước và sau khi ghi value cập nhật |
-| Xóa một entity | `BeforeDeleteEvent` | `AfterDeleteEvent` | Trước và sau khi xóa một key |
-| Xóa toàn bộ keyspace của kiểu entity | `BeforeDropKeySpaceEvent` | `AfterDropKeySpaceEvent` | Trước và sau khi xóa các value trong keyspace |
+| Read entity by key | `BeforeGetEvent` | `AfterGetEvent` | Before and after reading an entity by ID |
+| Insert entity | `BeforeInsertEvent` | `AfterInsertEvent` | Before and after inserting a value |
+| Update entity | `BeforeUpdateEvent` | `AfterUpdateEvent` | Before and after writing an updated value |
+| Delete one entity | `BeforeDeleteEvent` | `AfterDeleteEvent` | Before and after deleting a key |
+| Drop an entity type's entire keyspace | `BeforeDropKeySpaceEvent` | `AfterDropKeySpaceEvent` | Before and after deleting entries in the keyspace |
 
-Các event đều mang thông tin keyspace. Event theo key còn cung cấp thông tin liên quan tới key và kiểu entity; một số event mang theo value hoặc dữ liệu trước/sau thao tác. Ví dụ `AfterGetEvent` có thể mang value null nếu không tìm thấy bản ghi, còn `AfterUpdateEvent` cung cấp value mới và value trước cập nhật.
+All events carry keyspace information. Key-based events also provide information related to the key and entity type; some events carry a value or before/after operation data. For example, `AfterGetEvent` may carry a null value if no record is found, while `AfterUpdateEvent` provides the new value and the pre-update value.
 
-`KeyValueEvent` là event trong application context của Spring. Nó không phải message được ghi vào broker, không tự tạo outbox và không bảo đảm event tồn tại sau khi tiến trình dừng.
+`KeyValueEvent` is an event within Spring's application context. It is not a message written to a broker, does not create an outbox, and does not guarantee events survive after the process stops.
 
-## 2. setEventTypesToPublish dùng để làm gì?
+## 2. What Is setEventTypesToPublish For?
 
-`KeyValueTemplate` cung cấp phương thức:
+`KeyValueTemplate` provides the method:
 
 ```java
 void setEventTypesToPublish(Set<Class<? extends KeyValueEvent>> eventTypesToPublish)
 ```
 
-Tham số là tập hợp các lớp event mà template được phép phát thông qua `ApplicationEventPublisher`. Vì vậy, cấu hình có thể được hiểu như một allowlist:
+The parameter is the set of event classes that the template is permitted to publish through `ApplicationEventPublisher`. Therefore, the configuration works as an allowlist:
 
-- Đưa `AfterInsertEvent.class` vào tập hợp để cho phép phát event sau insert.
-- Đưa `BeforeDeleteEvent.class` vào tập hợp để cho phép phát event trước delete.
-- Bỏ một lớp khỏi tập hợp để template không phát event thuộc lớp đó.
-- Truyền `null` hoặc `Collections.emptySet()` để tắt phát KeyValue event.
+- Include `AfterInsertEvent.class` in the set to enable publishing after-insert events.
+- Include `BeforeDeleteEvent.class` in the set to enable publishing before-delete events.
+- Omit a class from the set so the template does not publish events of that class.
+- Pass `null` or `Collections.emptySet()` to disable KeyValue event publishing.
 
-Ví dụ, nếu ứng dụng chỉ cần theo dõi insert và delete thành công:
+For example, if the application only needs to track successful inserts and deletes:
 
 ```java
 template.setEventTypesToPublish(Set.of(
@@ -55,15 +55,15 @@ template.setEventTypesToPublish(Set.of(
 ));
 ```
 
-Khi đó, các event khác như `BeforeInsertEvent`, `AfterUpdateEvent` hoặc `AfterGetEvent` không nằm trong danh sách được chọn.
+In this case, other events such as `BeforeInsertEvent`, `AfterUpdateEvent`, or `AfterGetEvent` are not in the selected list.
 
-Lựa chọn event type được thực hiện ở phía `KeyValueTemplate`, trước khi event được gửi tới Spring application event publisher. Listener vẫn có thể lọc thêm theo keyspace hoặc kiểu entity sau khi nhận event.
+Event type selection happens on the `KeyValueTemplate` side before an event is sent to the Spring application event publisher. Listeners can still filter further by keyspace or entity type after receiving the event.
 
-## 3. Cấu hình trong Spring application context
+## 3. Configuration in the Spring Application Context
 
-`KeyValueTemplate` triển khai `ApplicationEventPublisherAware`. Khi template được đăng ký làm Spring bean, container có thể cung cấp `ApplicationEventPublisher` cho nó. Có thể khai báo template và event types ngay trong cấu hình:
+`KeyValueTemplate` implements `ApplicationEventPublisherAware`. When the template is registered as a Spring bean, the container can supply `ApplicationEventPublisher` to it. You can declare the template and event types directly in configuration:
 
-Entity được dùng trong các ví dụ:
+Entity used in the examples:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -121,13 +121,13 @@ class KeyValueConfiguration {
 }
 ```
 
-Trong ví dụ, template chỉ cho phép phát event sau khi thêm, cập nhật hoặc xóa một entity. Spring sẽ quản lý bean và gọi các callback aware phù hợp trong vòng đời bean, bao gồm việc cung cấp application event publisher.
+In this example, the template only allows publishing events after inserting, updating, or deleting an entity. Spring manages the bean and invokes the appropriate aware callbacks during the bean lifecycle, including supplying the application event publisher.
 
-Nếu repository cũng cần sử dụng template này, hãy bảo đảm cấu hình repository tham chiếu đúng bean `KeyValueOperations`/`KeyValueTemplate` theo thuộc tính cấu hình của `@EnableMapRepositories`. Không tạo một template thứ hai rồi giả định cả hai cùng dùng một adapter hoặc cùng event filter.
+If repositories also need to use this template, ensure repository configuration references the exact `KeyValueOperations`/`KeyValueTemplate` bean via `@EnableMapRepositories` configuration attributes. Do not create a second template and assume both share the same adapter or event filter.
 
-## 4. Chỉ phát một số event types
+## 4. Publishing Only Selected Event Types
 
-Chọn event theo nhu cầu thực tế giúp listener chỉ nhận các thông báo cần xử lý. Ví dụ, một service muốn ghi audit khi khách hàng được thêm hoặc xóa, nhưng không cần nhận event đọc dữ liệu:
+Selecting events based on actual requirements ensures listeners only receive notifications they need to process. For example, a service wants to record audits when customers are added or deleted, without receiving read events:
 
 ```java
 template.setEventTypesToPublish(Set.of(
@@ -136,21 +136,21 @@ template.setEventTypesToPublish(Set.of(
 ));
 ```
 
-Một số cấu hình thường gặp:
+Common configurations:
 
-| Nhu cầu | Event types có thể chọn |
+| Need | Event Types to Select |
 | --- | --- |
-| Ghi audit sau khi thay đổi dữ liệu | `AfterInsertEvent`, `AfterUpdateEvent`, `AfterDeleteEvent` |
-| Kiểm tra trước khi ghi | `BeforeInsertEvent`, `BeforeUpdateEvent` |
-| Theo dõi thao tác đọc theo ID | `BeforeGetEvent`, `AfterGetEvent` |
-| Theo dõi thao tác xóa toàn bộ keyspace | `BeforeDropKeySpaceEvent`, `AfterDropKeySpaceEvent` |
-| Không cần lifecycle event | Tập rỗng hoặc `null` |
+| Audit after data changes | `AfterInsertEvent`, `AfterUpdateEvent`, `AfterDeleteEvent` |
+| Validate before writing | `BeforeInsertEvent`, `BeforeUpdateEvent` |
+| Monitor read operations by ID | `BeforeGetEvent`, `AfterGetEvent` |
+| Monitor full keyspace drop operations | `BeforeDropKeySpaceEvent`, `AfterDropKeySpaceEvent` |
+| No lifecycle events needed | Empty set or `null` |
 
-Không cần đăng ký cả cặp before/after nếu ứng dụng chỉ cần một mốc. Ví dụ, audit kết quả ghi thường chỉ cần event `After...`; kiểm tra dữ liệu trước khi ghi có thể chỉ cần event `Before...`.
+You do not need to register both before/after pairs if the application only needs one milestone. For example, auditing write outcomes typically only needs `After...` events; checking data prior to writing may only need `Before...` events.
 
-## 5. Tắt phát event
+## 5. Disabling Event Publishing
 
-Nếu ứng dụng không sử dụng KeyValue lifecycle event, có thể tắt bằng tập rỗng:
+If the application does not use KeyValue lifecycle events, you can disable them with an empty set:
 
 ```java
 import java.util.Collections;
@@ -158,13 +158,13 @@ import java.util.Collections;
 template.setEventTypesToPublish(Collections.emptySet());
 ```
 
-API cũng chấp nhận `null` với ý nghĩa dừng phát event. Dùng `Collections.emptySet()` thường dễ đọc hơn vì thể hiện rõ đây là cấu hình không có event type nào được cho phép.
+The API also accepts `null` to stop event publishing. Using `Collections.emptySet()` is generally clearer to read because it explicitly indicates no event types are enabled.
 
-Khi đã tắt, các thao tác insert, update, get, delete và drop keyspace thông qua template vẫn thực hiện chức năng dữ liệu của chúng; template không gửi các `KeyValueEvent` tương ứng qua publisher. Cấu hình này không tắt những loại Spring application event khác do component khác trong ứng dụng phát.
+Once disabled, insert, update, get, delete, and drop keyspace operations through the template still perform their data functions; the template simply does not send the corresponding `KeyValueEvent` instances through the publisher. This configuration does not disable other Spring application events published by other components in the application.
 
-## 6. Viết listener cho event được chọn
+## 6. Writing Listeners for Selected Events
 
-Có thể dùng `@EventListener` để lắng nghe một lớp event cụ thể:
+You can use `@EventListener` to listen to a specific event class:
 
 ```java
 import org.springframework.context.event.EventListener;
@@ -188,11 +188,11 @@ class CustomerLifecycleListener {
 }
 ```
 
-Listener khai báo kiểu `AfterInsertEvent` nên chỉ quan tâm event sau insert. Kiểm tra `getKeyspace()` giúp giới hạn xử lý cho namespace `customers`, đặc biệt khi cùng một template phục vụ nhiều kiểu entity.
+The listener declares `AfterInsertEvent` so it only handles after-insert events. Checking `getKeyspace()` scopes processing to the `customers` namespace, especially when one template serves multiple entity types.
 
-Nếu listener chỉ cần log hoặc metric, không nên ghi toàn bộ entity hay thông tin nhạy cảm vào log. Event có thể chứa dữ liệu nghiệp vụ; chỉ đọc những trường thực sự cần thiết.
+If a listener only needs logging or metrics, avoid writing entire entities or sensitive data to logs. Events can contain business data; read only the fields actually needed.
 
-Có thể dùng listener tổng quát nếu muốn xử lý nhiều event types tại một điểm:
+You can use a general listener if you want to handle multiple event types in one place:
 
 ```java
 @EventListener
@@ -201,25 +201,25 @@ public void onKeyValueEvent(KeyValueEvent<?> event) {
 }
 ```
 
-Listener tổng quát cần tự phân biệt event cụ thể nếu logic khác nhau theo thao tác. Với xử lý nghiệp vụ, listener có kiểu cụ thể thường dễ đọc và dễ kiểm thử hơn.
+A general listener must distinguish specific events itself if logic differs by operation. For business logic, type-specific listeners are usually easier to read and test.
 
-## 7. Phân biệt event filter và listener filter
+## 7. Distinguishing Event Filters from Listener Filters
 
-Hai lớp lọc này có vai trò khác nhau:
+These two filtering layers serve different roles:
 
-| Cơ chế | Nơi hoạt động | Tác dụng |
+| Mechanism | Where It Operates | Effect |
 | --- | --- | --- |
-| `setEventTypesToPublish` | Trong `KeyValueTemplate` trước khi phát | Giới hạn lớp `KeyValueEvent` được gửi tới application event publisher |
-| Kiểu tham số `@EventListener` | Trong đăng ký listener của Spring | Chọn loại event mà một listener nhận |
-| Điều kiện trong listener | Sau khi listener được gọi | Lọc theo keyspace, entity type, key hoặc điều kiện nghiệp vụ |
+| `setEventTypesToPublish` | Inside `KeyValueTemplate` before publishing | Restricts which `KeyValueEvent` classes are sent to the application event publisher |
+| `@EventListener` parameter type | In Spring listener registration | Selects which event type a specific listener receives |
+| Conditions inside the listener | After the listener is invoked | Filters by keyspace, entity type, key, or business conditions |
 
-Ví dụ, template cho phép `AfterInsertEvent` và `AfterDeleteEvent`; một listener chỉ nhận `AfterInsertEvent`, còn listener khác có thể nhận `KeyValueEvent<?>` rồi kiểm tra keyspace. Event type không được template cho phép sẽ không đến các listener thông qua luồng phát event của template.
+For example, the template enables `AfterInsertEvent` and `AfterDeleteEvent`; one listener accepts only `AfterInsertEvent`, while another accepts `KeyValueEvent<?>` and checks the keyspace. An event type disallowed by the template will not reach listeners through the template's event-publishing flow.
 
-Không nên thay thế event filter bằng nhiều listener có điều kiện giống nhau nếu mục tiêu là giảm số event được phát. Ngược lại, không nên đưa mọi logic nghiệp vụ vào `setEventTypesToPublish`; setter chỉ nhận diện lớp event, không lọc theo ID hoặc thuộc tính entity.
+Do not replace the template event filter with multiple listeners duplicating the same condition if the goal is to reduce published events. Conversely, do not try to put business logic into `setEventTypesToPublish`; the setter only checks event classes, not IDs or entity properties.
 
-## 8. Chọn before hay after?
+## 8. Choosing Before or After?
 
-Before và after biểu thị hai mốc khác nhau trong luồng thao tác:
+Before and after represent two distinct milestones in the operation flow:
 
 ```mermaid
 sequenceDiagram
@@ -229,43 +229,43 @@ sequenceDiagram
     participant Adapter as KeyValueAdapter
 
     App->>Template: insert/update/delete
-    Template->>Listener: Before event (nếu được chọn)
-    Template->>Adapter: Thực hiện thao tác
-    Adapter-->>Template: Kết quả
-    Template->>Listener: After event (nếu được chọn)
-    Template-->>App: Trả kết quả
+    Template->>Listener: Before event (if selected)
+    Template->>Adapter: Execute operation
+    Adapter-->>Template: Result
+    Template->>Listener: After event (if selected)
+    Template-->>App: Return result
 ```
 
-**Before event** hữu ích khi cần quan sát hoặc kiểm tra dữ liệu trước khi adapter xử lý. Nếu listener thực hiện công việc nặng hoặc có thể phát sinh lỗi, nó có thể ảnh hưởng tới luồng gọi tùy cấu hình multicaster và cách exception được xử lý.
+**Before events** are useful when you need to observe or inspect data before the adapter processes it. If a listener performs heavy work or may raise errors, it can affect the calling flow depending on multicaster configuration and exception handling.
 
-**After event** hữu ích khi cần phản ánh kết quả của thao tác đã hoàn tất ở adapter, chẳng hạn cập nhật metric hoặc yêu cầu làm mới cache. Nếu thao tác adapter thất bại và template không đi tới bước phát after event, listener không nhận được thông báo after tương ứng.
+**After events** are useful when you need to reflect the result of an operation completed at the adapter, such as updating metrics or requesting cache invalidation. If the adapter operation fails and the template does not reach the after-event step, listeners do not receive the corresponding after notification.
 
-Không nên coi after event là bằng chứng rằng dữ liệu đã được commit trong một transaction bền vững. Map adapter chỉ lưu trong bộ nhớ; bản thân event không cung cấp transaction hoặc durability.
+Do not treat an after event as proof that data was committed in a durable transaction. The Map adapter stores data only in memory; events themselves do not provide transactions or durability.
 
-## 9. Event types có giới hạn theo API thao tác
+## 9. Event Types Are Scoped to Specific Operation APIs
 
-Các `KeyValueEvent` được định nghĩa cho những thao tác như get theo key, insert, update, delete một key và drop keyspace. Không nên suy luận rằng mọi phương thức của `KeyValueOperations` đều có một event riêng.
+`KeyValueEvent` subclasses are defined for operations such as get by key, insert, update, delete by key, and drop keyspace. Do not infer that every `KeyValueOperations` method has its own dedicated event.
 
-Ví dụ, event `BeforeGetEvent`/`AfterGetEvent` mô tả việc tải một đối tượng bằng key. API event hiện có không định nghĩa một cặp event riêng chỉ để biểu diễn mọi truy vấn `findAll`, `find(query)` hoặc `count`. Nếu cần đo thời gian cho truy vấn hoặc quan sát mọi lần gọi API, hãy bổ sung instrumentation ở service, decorator hoặc tầng adapter phù hợp.
+For example, `BeforeGetEvent`/`AfterGetEvent` describe loading an object by key. The existing event API does not define a separate event pair representing every `findAll`, `find(query)`, or `count` query. If you need to time queries or observe every API call, add instrumentation in the service, a decorator, or an appropriate adapter layer.
 
-Tương tự, `AfterDropKeySpaceEvent` mô tả xóa toàn bộ phần tử của một keyspace. Nó khác với một chuỗi `AfterDeleteEvent` cho từng key; listener không nên giả định sẽ nhận một delete event riêng cho từng entity khi xóa toàn keyspace.
+Similarly, `AfterDropKeySpaceEvent` describes removing all entries in a keyspace. It is different from a sequence of per-key `AfterDeleteEvent` events; listeners should not assume they will receive an individual delete event for each entity when dropping an entire keyspace.
 
-## 10. Event không thay thế EntityCallback
+## 10. Events Do Not Replace EntityCallback
 
-Spring Data còn có abstraction `EntityCallback` cho các hook trước/sau một số điểm trong quá trình xử lý entity. `EntityCallback` và `KeyValueEvent` có mục đích liên quan nhưng khác nhau:
+Spring Data also provides the `EntityCallback` abstraction for before/after hooks at certain points during entity processing. `EntityCallback` and `KeyValueEvent` have related but distinct purposes:
 
-| Tiêu chí | `KeyValueEvent` | `EntityCallback` |
+| Criterion | `KeyValueEvent` | `EntityCallback` |
 | --- | --- | --- |
-| Cơ chế | Spring `ApplicationEvent` được phát qua publisher | Callback được Spring Data gọi tại checkpoint xác định |
-| Cấu hình chọn loại | `setEventTypesToPublish` nhận tập lớp event | Đăng ký callback theo interface callback tương ứng |
-| Mục đích phù hợp | Thông báo cho listener về thao tác key–value | Điều chỉnh hoặc kiểm tra entity trong luồng xử lý được hỗ trợ |
-| Thứ tự xử lý | Phụ thuộc application event multicaster, có thể cấu hình async | Callback được thiết kế để chạy theo thứ tự tại checkpoint của API |
+| Mechanism | Spring `ApplicationEvent` published via publisher | Callback invoked by Spring Data at a defined checkpoint |
+| Type selection config | `setEventTypesToPublish` accepts a set of event classes | Register callbacks implementing the corresponding callback interface |
+| Suitable purpose | Notifying listeners about key–value operations | Adjusting or inspecting an entity within a supported processing flow |
+| Execution order | Depends on application event multicaster, configurable as async | Callbacks are designed to run in order at API checkpoints |
 
-Nếu cần biến đổi entity và trả lại instance đã thay đổi cho luồng lưu, hãy xem xét callback tương ứng thay vì giả định một application event listener sẽ thay thế callback. Nếu cần thông báo nội bộ cho các thành phần khác, event phù hợp hơn.
+If you need to transform an entity and return the modified instance to the save flow, consider the corresponding callback rather than assuming an application event listener replaces callbacks. If you need internal notifications to other components, events are more appropriate.
 
-## 11. Kiểm thử lựa chọn event types
+## 11. Testing Event Type Selection
 
-Có thể kiểm thử trực tiếp `KeyValueTemplate` bằng một `ApplicationEventPublisher` giả lập. Ví dụ sau xác nhận chỉ `AfterInsertEvent` được phát:
+You can test `KeyValueTemplate` directly with a mock `ApplicationEventPublisher`. The example below confirms that only `AfterInsertEvent` is published:
 
 ```java
 import static org.mockito.ArgumentMatchers.any;
@@ -305,52 +305,52 @@ class KeyValueEventPublishingTest {
 }
 ```
 
-Ví dụ giả định `Customer` có `@KeySpace("customers")`, thuộc tính `@Id` và constructor tương ứng. Test gắn publisher trực tiếp vào template để quan sát event; trong ứng dụng Spring, publisher thường được cung cấp thông qua cơ chế aware của container.
+The example assumes `Customer` has `@KeySpace("customers")`, an `@Id` field, and the corresponding constructor. The test attaches the publisher directly to the template to observe events; in a Spring application, the publisher is normally supplied through the container's aware mechanism.
 
-Có thể kiểm thử trường hợp tắt event bằng cách gọi `setEventTypesToPublish(Collections.emptySet())`, thực hiện thao tác insert rồi xác nhận publisher không nhận lời gọi nào. Cũng nên kiểm thử các trường hợp:
+You can test disabling events by calling `setEventTypesToPublish(Collections.emptySet())`, performing an insert, and verifying the publisher receives no calls. You should also test these cases:
 
-- Chỉ chọn before event thì after event không được phát.
-- Chỉ chọn after event thì before event không được phát.
-- Chọn nhiều lớp event thì mỗi thao tác chỉ phát loại phù hợp.
-- Event từ keyspace khác được listener bỏ qua nếu listener có điều kiện theo namespace.
-- Lỗi ở thao tác adapter không tạo ra after event thành công.
+- Selecting only before events ensures after events are not published.
+- Selecting only after events ensures before events are not published.
+- Selecting multiple event classes ensures each operation publishes only the matching types.
+- Events from another keyspace are ignored by listeners that filter by namespace.
+- Adapter operation errors do not produce a successful after event.
 
-## 12. Lưu ý về hiệu năng và độ tin cậy
+## 12. Performance and Reliability Notes
 
-Event listener chạy thêm công việc trong luồng xử lý. Một listener ghi log, gọi HTTP hoặc truy vấn dịch vụ khác có thể kéo dài thời gian thao tác của caller nếu event multicaster đang chạy đồng bộ.
+Event listeners add extra work to the execution flow. A listener that logs, makes HTTP calls, or queries other services can lengthen the caller's operation duration if the event multicaster runs synchronously.
 
-Hãy áp dụng các nguyên tắc sau:
+Apply the following principles:
 
-- Chỉ chọn event types mà ứng dụng thực sự cần.
-- Giữ listener ngắn và tránh gọi dịch vụ chậm trực tiếp trong listener đồng bộ.
-- Nếu cấu hình listener bất đồng bộ, xử lý khả năng event đến trễ và thứ tự xử lý thay đổi.
-- Không dùng application event trong bộ nhớ làm hàng đợi bền vững hoặc cơ chế giao tiếp giữa nhiều instance.
-- Nếu cần đảm bảo thông báo không bị mất khi tiến trình dừng, hãy thiết kế outbox hoặc một cơ chế message bền vững ở backend phù hợp.
-- Tránh ghi payload nhạy cảm vào log và metric label.
+- Select only the event types the application actually needs.
+- Keep listeners short and avoid calling slow services directly in synchronous listeners.
+- If configuring asynchronous listeners, handle delayed event arrival and altered processing order.
+- Do not use in-memory application events as a durable queue or cross-instance communication mechanism.
+- If you must guarantee notifications are not lost when the process stops, design an outbox or a durable messaging mechanism at an appropriate backend.
+- Avoid writing sensitive payloads into logs and metric labels.
 
-Với Map adapter, event chỉ phản ánh thao tác trong tiến trình đang chạy. Khi ứng dụng khởi động lại, Map store được tạo lại và event đã phát trước đó không được lưu để phát lại.
+With the Map adapter, events only reflect operations in the running process. When the application restarts, the Map store is recreated and previously published events are not persisted for replay.
 
-## 13. Quy trình chọn event types
+## 13. Workflow for Selecting Event Types
 
-Khi cấu hình `setEventTypesToPublish`, có thể thực hiện theo trình tự:
+When configuring `setEventTypesToPublish`, follow this sequence:
 
-1. Xác định thao tác cần quan sát: get, insert, update, delete hay drop keyspace.
-2. Chọn mốc cần xử lý: before, after hoặc cả hai.
-3. Khai báo tập hợp lớp event tương ứng bằng `Set.of(...)`.
-4. Đăng ký listener theo event class và lọc thêm theo keyspace/entity khi cần.
-5. Kiểm thử rằng event được chọn có phát và event không được chọn không phát.
-6. Đánh giá thời gian listener, exception handling và việc có cần xử lý bất đồng bộ hay không.
-7. Nếu cần đảm bảo delivery bền vững, chuyển sang cơ chế phù hợp thay vì dựa vào application event trong bộ nhớ.
+1. Identify the operations to observe: get, insert, update, delete, or drop keyspace.
+2. Choose the milestones to handle: before, after, or both.
+3. Declare the corresponding set of event classes using `Set.of(...)`.
+4. Register listeners by event class and filter further by keyspace/entity when needed.
+5. Test that selected events are published and unselected events are not.
+6. Evaluate listener duration, exception handling, and whether asynchronous processing is needed.
+7. If durable delivery guarantees are required, switch to an appropriate mechanism instead of relying on in-memory application events.
 
-## Kết luận
+## Conclusion
 
-`KeyValueTemplate.setEventTypesToPublish` cho phép giới hạn những lớp `KeyValueEvent` được phát qua `ApplicationEventPublisher`. Ứng dụng có thể chọn event trước/sau insert, update, get, delete hoặc drop keyspace theo nhu cầu; truyền `null` hoặc `Collections.emptySet()` để dừng phát KeyValue event.
+`KeyValueTemplate.setEventTypesToPublish` lets you restrict which `KeyValueEvent` classes are published via `ApplicationEventPublisher`. Applications can choose before/after events for insert, update, get, delete, or drop keyspace as needed; pass `null` or `Collections.emptySet()` to disable KeyValue event publishing.
 
-Hãy cấu hình allowlist rõ ràng, đăng ký listener theo event type và lọc theo keyspace khi cần. Before event diễn ra trước thao tác adapter; after event được phát sau khi thao tác hoàn tất. Các event này là thông báo nội bộ trong Spring application context, không thay thế `EntityCallback`, transaction, outbox hay message broker bền vững.
+Configure an explicit allowlist, register listeners by event type, and filter by keyspace when needed. Before events occur prior to the adapter operation; after events are published once the operation completes. These events are internal notifications within the Spring application context and do not replace `EntityCallback`, transactions, outboxes, or durable message brokers.
 
-## Tài liệu tham khảo
+## References
 
 - [KeyValueTemplate API — setEventTypesToPublish](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueTemplate.html)
-- [KeyValueEvent API — các lớp sự kiện vòng đời](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/event/KeyValueEvent.html)
+- [KeyValueEvent API — lifecycle event classes](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/event/KeyValueEvent.html)
 - [Spring Framework — ApplicationEventPublisher](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/ApplicationEventPublisher.html)
 - [Spring Data KeyValue — Entity Callbacks](https://docs.spring.io/spring-data/keyvalue/reference/data-commons/entity-callbacks.html)

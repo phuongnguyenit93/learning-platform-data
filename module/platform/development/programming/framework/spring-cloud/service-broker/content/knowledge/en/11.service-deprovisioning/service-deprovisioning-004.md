@@ -1,16 +1,16 @@
-# Xử lý binding còn tồn tại và thứ tự giải phóng tài nguyên
+# Handling Remaining Bindings and Resource Release Order
 
-## Vì sao phải xử lý binding trước khi thu hồi instance?
+## Why must bindings be handled before deprovisioning an instance?
 
-Trong Open Service Broker API (OSB API), một service instance có thể được nhiều ứng dụng hoặc thành phần sử dụng thông qua các service binding. Mỗi binding thường đại diện cho một lần cấp quyền truy cập, một bộ thông tin xác thực hoặc một cấu hình kết nối riêng. Khi nền tảng yêu cầu thu hồi service instance, broker cần bảo đảm những liên kết đang phụ thuộc vào instance đã được gỡ đúng cách trước khi xóa tài nguyên cha.
+In the Open Service Broker API (OSB API), a service instance can be used by multiple applications or components through service bindings. Each binding typically represents an access grant, a set of credentials, or a dedicated connection configuration. When the platform requests deprovisioning a service instance, the broker must ensure that dependencies relying on the instance have been properly removed before deleting the parent resource.
 
-Ví dụ, một service instance PostgreSQL có thể phục vụ ứng dụng web, worker xử lý nền và một tác vụ báo cáo. Mỗi consumer có một binding riêng, có thể tương ứng với một database role hoặc credential riêng. Nếu broker xóa database trước khi thu hồi các role và credential đó, các bước unbind sau có thể không còn đủ thông tin hoặc quyền để hoàn tất. Nếu broker xóa một role dùng chung trong lúc consumer khác vẫn hoạt động, các ứng dụng còn lại sẽ mất kết nối.
+For example, a PostgreSQL service instance may serve a web application, a background worker, and a reporting job. Each consumer has its own binding, which may correspond to a separate database role or credentials. If the broker drops the database before revoking those roles and credentials, subsequent unbind steps might lack the information or permissions to complete. If the broker deletes a shared role while other consumers are still active, the remaining applications will lose connectivity.
 
-Module `SPRING_CLOUD_SERVICE_BROKER` xây dựng broker theo OSB API bằng Spring Cloud Open Service Broker. Trong luồng thu hồi, cần phân biệt rõ **unbind** (gỡ quyền truy cập của một consumer) và **deprovision** (giải phóng service instance cùng tài nguyên cấp instance). Hai thao tác có quan hệ phụ thuộc và cần được thực hiện theo thứ tự phù hợp.
+The `SPRING_CLOUD_SERVICE_BROKER` module builds OSB API-compliant brokers using Spring Cloud Open Service Broker. In the reclamation flow, you must clearly distinguish between **unbind** (revoking one consumer's access) and **deprovision** (releasing the service instance and instance-level resources). These two operations have a dependency relationship and must be executed in the proper order.
 
-## Quan hệ giữa service instance và binding
+## Relationship between service instances and bindings
 
-Một service instance là tài nguyên dịch vụ được provision theo một service và plan. Binding là một liên kết con cho phép một consumer sử dụng instance đó. Quan hệ thường có dạng một-nhiều:
+A service instance is a service resource provisioned according to a service and plan. A binding is a child association allowing a consumer to use that instance. The relationship is typically one-to-many:
 
 ```mermaid
 flowchart TD
@@ -18,129 +18,129 @@ flowchart TD
     I --> B1["Binding: app-web"]
     I --> B2["Binding: worker"]
     I --> B3["Binding: reporting"]
-    B1 --> C1["Credential / role riêng"]
-    B2 --> C2["Credential / role riêng"]
-    B3 --> C3["Credential / role riêng"]
+    B1 --> C1["Dedicated credentials / role"]
+    B2 --> C2["Dedicated credentials / role"]
+    B3 --> C3["Dedicated credentials / role"]
 ```
 
-| Đối tượng | Phạm vi | Ví dụ tài nguyên | Khi giải phóng |
+| Object | Scope | Resource examples | When releasing |
 |---|---|---|---|
-| Service instance | Dùng chung cho các consumer của instance. | Database, cluster, bucket, queue hoặc volume. | Deprovision sau khi các binding phụ thuộc đã được gỡ. |
-| Binding | Gắn với một consumer trên một instance. | Database role, password, access key, policy hoặc route riêng. | Unbind consumer tương ứng; không xóa tài nguyên instance dùng chung. |
-| Tài nguyên dùng chung giữa nhiều instance | Có phạm vi rộng hơn một instance. | Network, subnet, shared cluster hoặc secret namespace. | Chỉ giải phóng khi không còn instance nào tham chiếu. |
+| Service instance | Shared among the instance's consumers. | Database, cluster, bucket, queue, or volume. | Deprovision after dependent bindings have been removed. |
+| Binding | Tied to a single consumer on one instance. | Database role, password, access key, policy, or dedicated route. | Unbind the corresponding consumer; do not delete shared instance resources. |
+| Resources shared across multiple instances | Scope broader than a single instance. | Network, subnet, shared cluster, or secret namespace. | Release only when no instances reference them anymore. |
 
-Không phải binding nào cũng tạo một database user riêng; một số broker có thể cấp chung endpoint nhưng tạo credential riêng, gắn policy hoặc chỉ trả thông tin kết nối. Thiết kế cần xác định chính xác những tài nguyên nào thuộc binding và những tài nguyên nào thuộc instance.
+Not every binding creates a separate database user; some brokers may hand out a shared endpoint while creating individual credentials, attaching policies, or simply returning connection info. The design must precisely identify which resources belong to a binding and which belong to the instance.
 
-## Hai thao tác trong OSB API
+## Two operations in the OSB API
 
-### Unbind một consumer
+### Unbinding a consumer
 
-Nền tảng yêu cầu gỡ binding bằng endpoint:
+The platform requests removing a binding using the endpoint:
 
 ```http
 DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}
 ```
 
-Request nhận diện cả service instance và binding. Broker tra cứu binding theo cặp ID, xác minh binding thuộc instance được chỉ định, rồi thu hồi quyền hoặc thông tin truy cập đã tạo trong lần bind. Ví dụ, broker có thể xóa database role `orders_reader`, thu hồi access key hoặc gỡ policy chỉ dành cho ứng dụng `reporting`.
+The request identifies both the service instance and the binding. The broker looks up the binding by the ID pair, verifies the binding belongs to the specified instance, and revokes permissions or access info created during binding. For example, the broker may drop the `orders_reader` database role, revoke an access key, or detach a policy dedicated to the `reporting` app.
 
-Unbind cần giữ service instance hoạt động nếu vẫn còn consumer khác sử dụng. Sau khi một binding được gỡ, các binding còn lại phải tiếp tục kết nối bình thường.
+Unbinding must keep the service instance operational if other consumers are still using it. After one binding is removed, remaining bindings must continue connecting normally.
 
-### Deprovision service instance
+### Deprovisioning a service instance
 
-Nền tảng yêu cầu giải phóng instance bằng endpoint:
+The platform requests releasing the instance using the endpoint:
 
 ```http
 DELETE /v2/service_instances/{instance_id}
 ```
 
-Request còn mang `service_id` và `plan_id` trong query string theo hợp đồng OSB API. Broker tra cứu instance, xác minh trạng thái và thực hiện giải phóng tài nguyên cấp instance như database, cluster, bucket hoặc queue.
+The request also carries `service_id` and `plan_id` in the query string per the OSB API contract. The broker looks up the instance, validates state, and releases instance-level resources such as databases, clusters, buckets, or queues.
 
-Theo vòng đời thông thường, nền tảng gỡ các binding của instance trước khi gửi deprovision. Broker vẫn nên kiểm tra trạng thái binding của chính mình để phát hiện binding còn hoạt động, bản ghi bị sót hoặc request đến sai thứ tự. Cách phản hồi khi còn binding phải tuân theo phiên bản OSB API và chính sách broker; không nên âm thầm xóa tài nguyên cha trong khi quyền truy cập con vẫn còn hiệu lực.
+In the normal lifecycle, the platform removes the instance's bindings before sending deprovision. The broker should still check its own binding state to detect active bindings, leftover records, or out-of-order requests. How to respond when bindings remain must follow the OSB API version and broker policy; never silently delete the parent resource while child access permissions remain valid.
 
-## Thứ tự giải phóng tài nguyên
+## Resource release order
 
-Nguyên tắc chung là gỡ các phụ thuộc ở cấp consumer trước, sau đó mới giải phóng tài nguyên cấp instance. Nếu có nhiều lớp phụ thuộc, nên giải phóng theo thứ tự ngược với thứ tự tạo (reverse dependency order).
+The general principle is to remove consumer-level dependencies first, and only then release instance-level resources. If there are multiple dependency layers, release them in reverse creation order (reverse dependency order).
 
-Ví dụ với một broker PostgreSQL:
+Example with a PostgreSQL broker:
 
-1. Ngừng nhận binding mới cho instance đang được thu hồi.
-2. Liệt kê binding đang hoạt động và xác nhận nền tảng đã gửi yêu cầu unbind tương ứng.
-3. Với từng binding, thu hồi credential, role, grant và policy riêng của consumer.
-4. Xóa hoặc vô hiệu hóa secret chứa thông tin kết nối của binding.
-5. Xác nhận không còn binding hoạt động hoặc quyền truy cập còn hiệu lực.
-6. Thu hồi tài nguyên cấp instance: database, storage, endpoint hoặc cluster riêng nếu thuộc instance.
-7. Giải phóng các tài nguyên dùng chung chỉ khi không còn instance nào tham chiếu.
-8. Ghi trạng thái cuối cùng và lưu dấu vết phục vụ kiểm toán.
+1. Stop accepting new bindings for the instance being deprovisioned.
+2. List active bindings and confirm the platform has sent corresponding unbind requests.
+3. For each binding, revoke the consumer's dedicated credentials, roles, grants, and policies.
+4. Delete or invalidate secrets containing the binding's connection details.
+5. Confirm there are no active bindings or valid access permissions remaining.
+6. Reclaim instance-level resources: database, storage, endpoints, or dedicated cluster if owned by the instance.
+7. Release shared resources only when no instances reference them.
+8. Record the final state and save an audit trail.
 
-Sơ đồ phụ thuộc:
+Dependency diagram:
 
 ```mermaid
 flowchart TD
-    APP["Consumer / ứng dụng"] --> BIND["Binding và credential"]
+    APP["Consumer / application"] --> BIND["Binding and credentials"]
     BIND --> ROLE["Role / grant / policy"]
-    ROLE --> DB["Database hoặc service instance"]
-    DB --> VOL["Volume / storage riêng"]
-    DB --> NET["Network / endpoint dùng chung"]
-    BIND -. "gỡ trước" .-> ROLE
-    ROLE -. "gỡ trước" .-> DB
-    DB -. "gỡ trước" .-> VOL
+    ROLE --> DB["Database or service instance"]
+    DB --> VOL["Dedicated volume / storage"]
+    DB --> NET["Shared network / endpoint"]
+    BIND -. "remove first" .-> ROLE
+    ROLE -. "remove first" .-> DB
+    DB -. "remove first" .-> VOL
 ```
 
-Sơ đồ chỉ minh họa một kiểu triển khai. Với một số nhà cung cấp, role cần được thu hồi trước secret; với hệ thống khác, secret có thể bị vô hiệu hóa trước rồi mới xóa role. Hãy xác định quan hệ phụ thuộc thực tế của provider và giải phóng theo thứ tự bảo đảm không để lại quyền truy cập ngoài ý muốn.
+This diagram illustrates only one deployment style. With some providers, roles must be revoked before secrets; in other systems, secrets may be invalidated first before deleting roles. Determine the provider's actual dependency graph and release in an order that guarantees no unintended access remains.
 
-## Xử lý khi deprovision nhưng vẫn còn binding
+## Handling deprovision when bindings still exist
 
-Có thể xảy ra trường hợp nền tảng gửi deprovision trong khi broker vẫn ghi nhận binding đang hoạt động. Nguyên nhân thường gặp gồm:
+Cases can arise where the platform sends deprovision while the broker still records active bindings. Common causes include:
 
-- Nền tảng chưa hoàn tất vòng lặp unbind cho mọi consumer.
-- Một request unbind thất bại hoặc đang chạy bất đồng bộ.
-- Broker đã thu hồi credential ở provider nhưng chưa cập nhật bản ghi binding.
-- Dữ liệu binding bị sót sau sự cố hoặc do thao tác thủ công ngoài broker.
-- Một request bind mới chạy đồng thời với deprovision.
+- The platform has not completed the unbind loop for every consumer.
+- An unbind request failed or is running asynchronously.
+- The broker revoked credentials at the provider but has not updated the binding record.
+- Stale binding records remained after an incident or manual out-of-band action outside the broker.
+- A new bind request ran concurrently with deprovision.
 
-Broker nên thực hiện các bước kiểm tra:
+The broker should perform these validation steps:
 
-1. Chuyển instance sang trạng thái chặn thao tác mới như `DEPROVISION_REQUESTED` hoặc `DEPROVISIONING`.
-2. Ngăn request bind mới được tạo cho instance đang thu hồi.
-3. Đọc danh sách binding và phân biệt binding đang hoạt động, đang unbind, đã thu hồi và bản ghi không còn tồn tại ở provider.
-4. Nếu còn binding hợp lệ, giữ instance lại và yêu cầu hoàn tất unbind theo quy tắc giao thức.
-5. Nếu bản ghi binding chỉ còn sót trong broker nhưng quyền đã bị thu hồi, đối soát với provider rồi đánh dấu hoàn tất cleanup.
-6. Chỉ tiếp tục giải phóng instance sau khi các phụ thuộc đã được xử lý an toàn.
+1. Transition the instance to a state blocking new operations such as `DEPROVISION_REQUESTED` or `DEPROVISIONING`.
+2. Prevent new bind requests from being created for the instance being deprovisioned.
+3. Read the binding list and distinguish active bindings, unbinding in progress, already revoked, and records no longer present at the provider.
+4. If valid bindings remain, keep the instance and require completing unbinds per protocol rules.
+5. If binding records are merely leftovers in the broker while permissions have already been revoked, reconcile with the provider and mark cleanup complete.
+6. Proceed with releasing the instance only after dependencies have been safely handled.
 
-Không nên tự động xóa tất cả binding trong một lệnh deprovision mà không có chính sách rõ ràng. Nền tảng thường quản lý vòng đời binding và gửi unbind riêng; nếu broker tự thu hồi binding ngoài luồng, nền tảng có thể vẫn tin rằng ứng dụng đang sở hữu credential hợp lệ. Nếu cần cơ chế dọn binding mồ côi, phải có quy trình reconciliation, ghi nhận kết quả và đồng bộ lại trạng thái với nền tảng.
+Do not automatically delete all bindings inside a single deprovision command without an explicit policy. Platforms typically manage binding lifecycles and send separate unbinds; if the broker unilaterally revokes bindings out-of-band, the platform may still believe applications hold valid credentials. If orphaned binding cleanup is required, there must be a reconciliation workflow, outcome recording, and state synchronization back with the platform.
 
-## Mô hình trạng thái cho binding và instance
+## State model for bindings and instances
 
-Broker nên quản lý trạng thái binding độc lập với trạng thái instance. Ví dụ:
+The broker should manage binding state independently of instance state. Example:
 
-| Binding state | Ý nghĩa |
+| Binding state | Meaning |
 |---|---|
-| `BOUND` | Credential và quyền truy cập đang có hiệu lực. |
-| `UNBINDING` | Broker đã nhận yêu cầu thu hồi và đang xử lý provider. |
-| `UNBOUND` | Quyền truy cập của binding đã được thu hồi. |
-| `UNBIND_FAILED` | Một phần cleanup thất bại hoặc chưa xác định được kết quả. |
+| `BOUND` | Credentials and access permissions are active. |
+| `UNBINDING` | Broker received the revocation request and is processing at the provider. |
+| `UNBOUND` | Binding access permissions have been revoked. |
+| `UNBIND_FAILED` | Partial cleanup failed or outcome is indeterminate. |
 
-| Instance state | Ý nghĩa |
+| Instance state | Meaning |
 |---|---|
-| `READY` | Instance sẵn sàng phục vụ consumer. |
-| `DEPROVISION_REQUESTED` | Broker đã nhận yêu cầu deprovision. |
-| `DEPROVISIONING` | Đang giải phóng tài nguyên cấp instance. |
-| `DEPROVISIONED` | Tài nguyên cấp instance đã được giải phóng. |
-| `DEPROVISION_FAILED` | Cleanup thất bại hoặc cần reconciliation. |
+| `READY` | Instance is ready to serve consumers. |
+| `DEPROVISION_REQUESTED` | Broker received the deprovision request. |
+| `DEPROVISIONING` | Releasing instance-level resources. |
+| `DEPROVISIONED` | Instance-level resources have been released. |
+| `DEPROVISION_FAILED` | Cleanup failed or requires reconciliation. |
 
-Luồng trạng thái tổng quát:
+Overall state flow:
 
 ```mermaid
 stateDiagram-v2
     state "Service instance" as I {
         [*] --> READY
         READY --> DEPROVISION_REQUESTED
-        DEPROVISION_REQUESTED --> DEPROVISIONING: Không còn binding hoạt động
+        DEPROVISION_REQUESTED --> DEPROVISIONING: No active bindings remain
         DEPROVISIONING --> DEPROVISIONED
         DEPROVISIONING --> DEPROVISION_FAILED
         DEPROVISION_FAILED --> DEPROVISIONING: Retry / reconciliation
     }
-    state "Mỗi binding" as B {
+    state "Each binding" as B {
         [*] --> BOUND
         BOUND --> UNBINDING
         UNBINDING --> UNBOUND
@@ -149,11 +149,11 @@ stateDiagram-v2
     }
 ```
 
-Các tên trạng thái trên là mô hình nội bộ. Khi trả response hoặc `last_operation`, broker phải ánh xạ sang các giá trị và quy tắc được OSB API phiên bản đang hỗ trợ quy định.
+These state names are an internal model. When returning responses or `last_operation`, the broker must map to values and rules mandated by the supported OSB API version.
 
-## Ví dụ dữ liệu lưu trữ
+## Stored data example
 
-Một mô hình dữ liệu có thể tách instance và binding thành hai nhóm bản ghi:
+A data model can split instances and bindings into two record groups:
 
 ```text
 service_instance
@@ -180,15 +180,15 @@ created_at
 updated_at
 ```
 
-Khóa của binding nên bao gồm `(instance_id, binding_id)` hoặc có ràng buộc duy nhất tương đương. Bản ghi binding cần liên kết tới ID credential trong secret store thay vì lưu password hoặc token dạng rõ trong bảng thông thường.
+The binding key should include `(instance_id, binding_id)` or have an equivalent unique constraint. Binding records should reference a credential ID in a secret store rather than storing plaintext passwords or tokens in a regular table.
 
-Khi bắt đầu deprovision, broker có thể truy vấn số binding còn hiệu lực. Tuy nhiên, chỉ kiểm tra số lượng một lần rồi xóa tài nguyên vẫn chưa đủ nếu request bind có thể chạy đồng thời. Cần khóa theo instance, optimistic locking hoặc một cờ trạng thái khiến handler bind từ chối yêu cầu mới khi instance đang `DEPROVISION_REQUESTED`.
+When starting deprovision, the broker can query the count of active bindings. However, checking the count once and deleting resources is insufficient if bind requests can run concurrently. You need an instance-level lock, optimistic locking, or a state flag causing the bind handler to reject new requests while the instance is `DEPROVISION_REQUESTED`.
 
-## Ngăn bind và deprovision chạy đua
+## Preventing bind and deprovision races
 
-Một race condition có thể xảy ra như sau: request deprovision đọc thấy không còn binding, nhưng ngay sau đó một request bind mới được xử lý trước khi tài nguyên instance bị xóa. Broker có thể thu hồi database trong khi vừa phát hành credential mới.
+A race condition can occur as follows: a deprovision request reads zero remaining bindings, but immediately afterward a new bind request is processed before the instance resource is deleted. The broker could drop the database right after issuing new credentials.
 
-Để ngăn tình huống này, việc chuyển trạng thái instance và kiểm tra quyền tạo binding phải được đồng bộ:
+To prevent this scenario, transitioning instance state and checking permission to create bindings must be synchronized:
 
 ```mermaid
 sequenceDiagram
@@ -197,47 +197,47 @@ sequenceDiagram
     participant DB as State store
     participant H as Provider
     P->>B: DELETE service instance
-    B->>DB: Đánh dấu DEPROVISION_REQUESTED
-    DB-->>B: Commit trạng thái
-    P->>B: PUT service binding (đến muộn)
-    B->>DB: Kiểm tra instance state
+    B->>DB: Mark DEPROVISION_REQUESTED
+    DB-->>B: Commit state
+    P->>B: PUT service binding (arriving late)
+    B->>DB: Check instance state
     DB-->>B: DEPROVISION_REQUESTED
-    B-->>P: Từ chối bind mới theo policy
-    B->>DB: Kiểm tra binding hiện có
-    B->>H: Thu hồi tài nguyên instance
-    H-->>B: Cleanup hoàn tất
-    B->>DB: Đánh dấu DEPROVISIONED
+    B-->>P: Reject new bind per policy
+    B->>DB: Check existing bindings
+    B->>H: Reclaim instance resources
+    H-->>B: Cleanup complete
+    B->>DB: Mark DEPROVISIONED
 ```
 
-Thực tế nền tảng có thể đã hoàn tất unbind trước khi gửi deprovision, nhưng broker vẫn cần bảo vệ trước request đến trễ, retry và nhiều replica cùng xử lý. Có thể dùng transaction để chuyển trạng thái và kiểm tra binding, khóa theo `instance_id`, hoặc compare-and-set trên revision. Không giữ transaction database mở trong lúc chờ một API provider kéo dài; hãy lưu trạng thái/operation trước, gọi provider bên ngoài transaction rồi cập nhật kết quả bằng một bước có kiểm soát.
+In practice, the platform may have already finished unbinding before sending deprovision, yet the broker still needs protection against late requests, retries, and concurrent replicas. You can use a transaction to transition state and check bindings, lock by `instance_id`, or compare-and-set on `revision`. Do not hold a database transaction open while waiting on a long-running provider API; persist state/operations first, call the provider outside the transaction, and update the result in a controlled step.
 
-## Unbind có thể cần nhiều bước
+## Unbinding may require multiple steps
 
-Một thao tác unbind không nhất thiết chỉ xóa một dòng dữ liệu. Ví dụ, binding PostgreSQL có thể bao gồm:
+An unbind operation does not necessarily mean deleting a single database row. For example, a PostgreSQL binding may include:
 
-1. Chặn cấp mới kết nối bằng credential hiện tại nếu provider hỗ trợ.
-2. Thu hồi session đang tồn tại theo chính sách của dịch vụ.
-3. Thu hồi role hoặc quyền truy cập được tạo riêng cho binding.
-4. Xóa secret chứa username/password hoặc đánh dấu secret hết hiệu lực.
-5. Xóa các rule mạng, policy hoặc mapping riêng của consumer nếu có.
-6. Đánh dấu binding là `UNBOUND` sau khi xác nhận cleanup.
+1. Blocking new connections using the current credentials if supported by the provider.
+2. Terminating existing sessions according to service policy.
+3. Revoking roles or privileges created specifically for the binding.
+4. Deleting the secret containing the username/password or marking the secret expired.
+5. Removing consumer-specific network rules, policies, or mappings if any.
+6. Marking the binding as `UNBOUND` after confirming cleanup.
 
-Nếu một bước thất bại, broker cần lưu tiến độ để lần retry biết phần nào đã xong. Không nên tạo credential mới hoặc xóa tài nguyên khác chỉ vì handler được gọi lại. Với provider hỗ trợ idempotency key, hãy dùng khóa ổn định dựa trên instance và binding. Nếu không, cần kiểm tra sự tồn tại của role/secret trước khi tạo hoặc xóa.
+If one step fails, the broker must persist progress so retries know which parts finished. Do not create new credentials or delete unrelated resources just because the handler is invoked again. For providers supporting idempotency keys, use a stable key derived from the instance and binding. Otherwise, check whether roles/secrets exist before creating or deleting them.
 
-## Deprovision đồng bộ và bất đồng bộ
+## Synchronous and asynchronous deprovision
 
-Nếu giải phóng tài nguyên hoàn tất nhanh, broker có thể xử lý đồng bộ và trả response thành công sau khi provider xác nhận. Với database lớn, cluster hoặc volume có thời gian xóa dài, broker có thể sử dụng cơ chế bất đồng bộ khi nền tảng gửi `accepts_incomplete=true` và phiên bản OSB API/khả năng broker cho phép.
+If resource release finishes quickly, the broker can process synchronously and return a success response after provider confirmation. For large databases, clusters, or volumes with long deletion times, the broker can use asynchronous processing when the platform sends `accepts_incomplete=true` and the OSB API version / broker capabilities allow it.
 
-Luồng bất đồng bộ khái quát:
+General asynchronous flow:
 
-1. Nhận `DELETE` và xác thực `instance_id`, `service_id`, `plan_id`.
-2. Đánh dấu instance đang thu hồi để ngăn bind mới.
-3. Xác minh không còn binding hoạt động; các binding chưa gỡ phải được xử lý theo hợp đồng.
-4. Ghi operation và job bền vững.
-5. Trả `202 Accepted` khi broker đã tiếp nhận công việc.
-6. Worker giải phóng tài nguyên theo thứ tự phụ thuộc.
-7. Cập nhật operation và instance state.
-8. Nền tảng polling `last_operation` cho tới khi thao tác kết thúc.
+1. Receive `DELETE` and validate `instance_id`, `service_id`, `plan_id`.
+2. Mark the instance as deprovisioning to block new binds.
+3. Verify no active bindings remain; unremoved bindings must be handled per contract.
+4. Durably persist the operation and job.
+5. Return `202 Accepted` once the broker has accepted the job.
+6. Worker releases resources in dependency order.
+7. Update operation and instance state.
+8. Platform polls `last_operation` until the operation finishes.
 
 ```http
 DELETE /v2/service_instances/inst-orders-001?service_id=svc-postgresql&plan_id=plan-ha&accepts_incomplete=true HTTP/1.1
@@ -254,51 +254,51 @@ Content-Type: application/json
 }
 ```
 
-Job và operation phải được lưu bền vững trước khi trả `202`. Nếu worker khởi động lại, nó phải có thể tiếp tục hoặc reconciliation với provider để xác định tài nguyên đã xóa hay chưa. Không đánh dấu `DEPROVISIONED` chỉ vì đã gửi lệnh xóa; cần xác nhận trạng thái cuối theo khả năng của provider.
+The job and operation must be durably persisted before returning `202`. If the worker restarts, it must be able to resume or reconcile with the provider to determine whether resources have been deleted. Do not mark `DEPROVISIONED` merely because a delete command was sent; confirm the final state according to provider capabilities.
 
-## Tài nguyên dùng chung và reference counting
+## Shared resources and reference counting
 
-Một service instance có thể sử dụng hạ tầng dùng chung với instance khác. Ví dụ nhiều database cùng nằm trong một PostgreSQL cluster, nhiều queue cùng nằm trong một Kafka cluster hoặc nhiều instance dùng chung một network.
+A service instance may share infrastructure with other instances. For example, multiple databases residing in one PostgreSQL cluster, multiple queues in one Kafka cluster, or multiple instances sharing a network.
 
-Trong trường hợp đó, deprovision một instance chỉ được xóa tài nguyên thuộc instance. Cluster hoặc network dùng chung chỉ được giải phóng khi không còn instance nào tham chiếu. Broker có thể dùng bảng tham chiếu, foreign key, reference count hoặc một service quản lý tài nguyên dùng chung.
+In such cases, deprovisioning one instance must delete only the resources belonging to that instance. The shared cluster or network may only be released when no instance references it anymore. The broker can use a reference table, foreign keys, reference counts, or a shared resource management service.
 
-Ví dụ:
+Example:
 
-| Tài nguyên | Instance tham chiếu | Hành động khi xóa một instance |
+| Resource | Referencing instances | Action when deleting one instance |
 |---|---|---|
-| Database `orders` | `inst-orders-001` | Xóa database nếu không còn consumer/binding và chính sách cho phép. |
-| PostgreSQL cluster `pg-prod-a` | Nhiều instance | Giữ cluster nếu instance khác còn sử dụng. |
-| Role `orders_reader` | Một binding | Thu hồi khi unbind binding tương ứng. |
-| Network `net-prod` | Nhiều instance | Chỉ giải phóng khi mọi tham chiếu đã được gỡ. |
+| Database `orders` | `inst-orders-001` | Drop database if no consumers/bindings remain and policy permits. |
+| PostgreSQL cluster `pg-prod-a` | Multiple instances | Keep cluster while other instances still use it. |
+| Role `orders_reader` | One binding | Revoke when unbinding the corresponding binding. |
+| Network `net-prod` | Multiple instances | Release only when all references have been removed. |
 
-Reference count cần cập nhật nguyên tử để tránh hai thao tác deprovision cùng lúc cùng kết luận tài nguyên dùng chung không còn ai sử dụng. Nếu có thể, ưu tiên ràng buộc quan hệ rõ ràng trong kho trạng thái và quy trình cleanup có thể retry.
+Reference counts must be updated atomically to prevent two concurrent deprovision operations from both concluding that a shared resource has no remaining users. Whenever possible, prefer explicit relationship constraints in the state store and retryable cleanup workflows.
 
-## Phục hồi lỗi và dọn tài nguyên mồ côi
+## Error recovery and cleaning up orphaned resources
 
-Không có transaction phân tán chung giữa database trạng thái broker và API provider trong phần lớn triển khai. Vì vậy, một số tình huống không thể tránh khỏi:
+There is no distributed two-phase transaction across the broker state database and provider APIs in most implementations. Consequently, certain situations are unavoidable:
 
-- Provider xóa tài nguyên thành công nhưng broker timeout trước khi ghi trạng thái.
-- Broker đánh dấu binding đã gỡ nhưng provider vẫn còn role hoặc credential.
-- Một phần tài nguyên instance đã bị xóa, phần còn lại thất bại.
-- Worker bị dừng giữa hai bước cleanup.
+- The provider successfully deletes the resource, but the broker times out before persisting state.
+- The broker marks the binding unbound, yet the provider still retains the role or credentials.
+- Part of the instance resources are deleted while the rest fail.
+- The worker stops between two cleanup steps.
 
-Broker nên dùng workflow có checkpoint hoặc operation log để biết bước cuối cùng đã hoàn thành. Khi retry, mỗi bước phải an toàn khi chạy lại. Một reconciliation job có thể định kỳ so sánh bản ghi broker với tài nguyên thực tế ở provider, phát hiện orphan và tạo công việc cleanup có kiểm soát.
+The broker should use a checkpointed workflow or operation log to know the last completed step. On retry, every step must be safe to re-run. A reconciliation job can periodically compare broker records against actual provider resources, detect orphans, and schedule controlled cleanup work.
 
-Không nên tự động xóa một tài nguyên chỉ vì không tìm thấy bản ghi broker tương ứng. Tài nguyên có thể được một broker khác hoặc hệ thống ngoài quản lý. Cần có ownership marker, tag hoặc mapping tin cậy để xác định tài nguyên thuộc phạm vi broker trước khi xóa.
+Do not automatically delete a resource simply because no matching broker record is found. The resource might be managed by another broker or an external system. Require ownership markers, tags, or trusted mappings to confirm the resource belongs to the broker's scope before deleting.
 
-## Tích hợp trong ứng dụng Spring Cloud Open Service Broker
+## Integration in a Spring Cloud Open Service Broker application
 
-Spring Cloud Open Service Broker cung cấp abstraction để triển khai thao tác deprovision và unbind. Tên interface, request model và khả năng bất đồng bộ phụ thuộc phiên bản thư viện. Có thể tổ chức domain logic thành các thành phần riêng:
+Spring Cloud Open Service Broker provides abstractions for implementing deprovision and unbind operations. Exact interface names, request models, and async capabilities depend on the library version. Domain logic can be organized into separate components:
 
-- `ServiceBindingService` hoặc handler tương ứng: nhận yêu cầu unbind.
-- `ServiceInstanceService` hoặc handler tương ứng: nhận yêu cầu deprovision.
-- `BindingCleanupService`: thu hồi credential, role, policy và secret theo binding.
-- `DeprovisionCoordinator`: kiểm tra binding, điều phối thứ tự giải phóng tài nguyên instance.
-- `InfrastructureAdapter`: gọi API database/cloud/Kubernetes để cleanup.
-- `OperationRepository`: lưu tiến độ và kết quả bất đồng bộ.
-- `ReconciliationService`: đối soát bản ghi broker với provider sau timeout hoặc lỗi.
+- `ServiceBindingService` or corresponding handler: receives unbind requests.
+- `ServiceInstanceService` or corresponding handler: receives deprovision requests.
+- `BindingCleanupService`: revokes binding-scoped credentials, roles, policies, and secrets.
+- `DeprovisionCoordinator`: checks bindings and orchestrates the release order of instance resources.
+- `InfrastructureAdapter`: calls database/cloud/Kubernetes APIs to perform cleanup.
+- `OperationRepository`: persists asynchronous progress and outcomes.
+- `ReconciliationService`: reconciles broker records with the provider after timeouts or errors.
 
-Pseudocode cho coordinator:
+Pseudocode for the coordinator:
 
 ```java
 public Mono<DeprovisionResult> deprovision(String instanceId) {
@@ -318,23 +318,23 @@ public Mono<DeprovisionResult> deprovision(String instanceId) {
 }
 ```
 
-Đây là pseudocode minh họa thứ tự xử lý, không phải đoạn mã production hoàn chỉnh. Trong thực tế, cần transaction/locking khi đổi trạng thái, lưu operation và ngăn bind mới; không giữ transaction mở trong lúc gọi provider. Với thao tác bất đồng bộ, cần enqueue job bền vững rồi trả accepted theo hợp đồng framework. Xử lý lỗi phải giữ trạng thái có thể phục hồi thay vì đánh dấu hoàn tất khi một bước cleanup chưa được xác nhận.
+This is pseudocode illustrating processing order, not complete production code. In practice, transactions/locking are required when changing state, saving operations, and blocking new binds; do not keep transactions open while calling the provider. For asynchronous operations, enqueue a durable job and return accepted per the framework contract. Error handling must preserve a recoverable state instead of marking complete when a cleanup step remains unconfirmed.
 
-## Checklist kiểm tra thứ tự cleanup
+## Cleanup order verification checklist
 
-1. Một instance có nhiều binding được nhận diện đầy đủ theo `(instance_id, binding_id)`.
-2. Unbind một binding chỉ thu hồi quyền của consumer đó, không xóa tài nguyên instance dùng chung.
-3. Deprovision kiểm tra binding còn hoạt động trước khi giải phóng instance.
-4. Instance đang thu hồi không nhận binding mới.
-5. Các dependency được giải phóng theo thứ tự ngược với quá trình tạo.
-6. Credential, role, grant, secret và policy riêng của binding được thu hồi.
-7. Tài nguyên dùng chung chỉ được xóa khi không còn instance tham chiếu.
-8. Request unbind/deprovision lặp không gây xóa nhầm hoặc tạo tác dụng phụ mới.
-9. Timeout và worker restart có thể phục hồi từ operation/checkpoint đã lưu.
-10. Trạng thái broker được đối chiếu với trạng thái provider trước khi kết luận cleanup thành công.
-11. Binding mồ côi và tài nguyên mồ côi được phát hiện bằng reconciliation có kiểm soát.
-12. Log và operation record không chứa credential hoặc secret dạng rõ.
+1. An instance with multiple bindings is uniquely identified by `(instance_id, binding_id)`.
+2. Unbinding a binding revokes only that consumer's permissions without deleting shared instance resources.
+3. Deprovision checks for active bindings before releasing the instance.
+4. An instance being deprovisioned rejects new bindings.
+5. Dependencies are released in reverse creation order.
+6. Binding-specific credentials, roles, grants, secrets, and policies are revoked.
+7. Shared resources are deleted only when no instance references them.
+8. Duplicate unbind/deprovision requests do not cause accidental deletions or new side effects.
+9. Timeouts and worker restarts can recover from saved operations/checkpoints.
+10. Broker state is reconciled with provider state before concluding cleanup succeeded.
+11. Orphaned bindings and orphaned resources are detected through controlled reconciliation.
+12. Logs and operation records do not contain plaintext credentials or secrets.
 
-## Kết luận
+## Conclusion
 
-Binding là phụ thuộc của service instance. Broker cần gỡ quyền và tài nguyên riêng của từng binding trước khi giải phóng database, cluster hoặc tài nguyên cấp instance. Bằng cách kiểm tra binding còn tồn tại, chặn bind mới trong lúc thu hồi, giải phóng theo thứ tự ngược dependency, lưu trạng thái và operation bền vững, broker có thể tránh xóa nhầm tài nguyên đang được sử dụng và phục hồi an toàn sau lỗi. Spring Cloud Open Service Broker cung cấp lớp tích hợp OSB API; trình tự cleanup cụ thể vẫn phải được thiết kế theo dependency và khả năng của provider.
+Bindings are dependencies of a service instance. The broker must revoke each binding's dedicated permissions and resources before releasing databases, clusters, or instance-level resources. By checking for remaining bindings, blocking new binds during reclamation, releasing in reverse dependency order, and durably persisting state and operations, the broker avoids accidentally deleting active resources and recovers safely from failures. Spring Cloud Open Service Broker provides the OSB API integration layer; the concrete cleanup sequence must still be designed around your provider's dependencies and capabilities.

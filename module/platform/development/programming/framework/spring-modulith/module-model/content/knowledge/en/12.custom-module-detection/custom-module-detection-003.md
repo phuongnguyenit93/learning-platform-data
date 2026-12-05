@@ -1,19 +1,19 @@
-# Chọn module theo quy ước tên package
+# Selecting Modules by Package Naming Convention
 
-Khi cấu trúc package của ứng dụng không khớp với chiến lược phát hiện mặc định, bạn có thể tự chọn application module theo một quy ước tên package thống nhất. Spring Modulith cung cấp `ApplicationModuleDetectionStrategy` để nhận package gốc của ứng dụng và trả về các package được xem là module. Một custom strategy có thể lọc package con trực tiếp theo tiền tố, hậu tố hoặc biểu thức tên đã thống nhất trong nhóm.
+When an application's package structure does not match the default detection strategy, you can select application modules yourself according to a consistent package naming convention. Spring Modulith provides `ApplicationModuleDetectionStrategy` to accept the application's root package and return the packages to be treated as modules. A custom strategy can filter direct subpackages by a prefix, suffix, or naming pattern agreed upon by the team.
 
-Ví dụ, nhóm quy ước mọi module nghiệp vụ có tên package bắt đầu bằng `module_`: `com.acme.shop.module_catalog`, `com.acme.shop.module_order`. Các package tiện ích như `configuration`, `bootstrap` hoặc `support` không khớp quy ước nên không được chọn làm module. Quy tắc được đặt trong một strategy và cấu hình bằng `spring.modulith.detection-strategy`.
+For example, the team establishes a convention that all business modules have package names starting with `module_`: `com.acme.shop.module_catalog`, `com.acme.shop.module_order`. Utility packages such as `configuration`, `bootstrap`, or `support` do not match the convention and are not selected as modules. The rule is encapsulated in a strategy and configured with `spring.modulith.detection-strategy`.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế quy ước tên package để phân biệt module nghiệp vụ với package hạ tầng.
-- Viết `ApplicationModuleDetectionStrategy` lọc package theo tiền tố, hậu tố hoặc mẫu tên.
-- Đăng ký custom strategy bằng tên lớp đầy đủ.
-- Kiểm tra danh sách module được phát hiện và xử lý package không khớp quy ước.
+- Design a package naming convention to distinguish business modules from infrastructure packages.
+- Write an `ApplicationModuleDetectionStrategy` that filters packages by prefix, suffix, or naming pattern.
+- Register a custom strategy using its fully qualified class name.
+- Inspect the detected list of modules and handle packages that do not match the convention.
 
-## 1. Xác định quy ước tên package trước khi viết strategy
+## 1. Defining the package naming convention before writing the strategy
 
-Custom detection chỉ hoạt động tốt khi quy ước tên package rõ ràng, nhất quán và có thể kiểm tra bằng mã. Ví dụ, ứng dụng có root package `com.acme.shop` và tổ chức như sau:
+Custom detection only works well when the package naming convention is clear, consistent, and programmatically verifiable. For example, an application has root package `com.acme.shop` organized as follows:
 
 ```text
 com.acme.shop
@@ -33,21 +33,21 @@ com.acme.shop
     └── StartupConfiguration.java
 ```
 
-Nhóm thống nhất các quy tắc:
+The team agrees on the following rules:
 
-1. Chỉ package con trực tiếp của `com.acme.shop` mới được xét làm module.
-2. Tên package module phải bắt đầu bằng `module_`.
-3. Phần sau tiền tố chỉ dùng chữ thường, chữ số và dấu gạch dưới; ký tự đầu tiên phải là chữ cái.
-4. Package không bắt đầu bằng `module_` là package hỗ trợ, cấu hình hoặc bootstrap và không được chọn làm module.
-5. Package con sâu hơn, chẳng hạn `module_catalog.internal`, thuộc module cha; không được quét đệ quy để tạo module mới.
+1. Only direct subpackages of `com.acme.shop` are considered as modules.
+2. Module package names must start with `module_`.
+3. The part after the prefix uses only lowercase letters, digits, and underscores; the first character must be a letter.
+4. Packages that do not start with `module_` are support, configuration, or bootstrap packages and are not selected as modules.
+5. Deeper subpackages, such as `module_catalog.internal`, belong to their parent module; they must not be scanned recursively to create new modules.
 
-Tên package được chọn cũng là cơ sở để Spring Modulith xác định logical name. Với ví dụ trên, module có tên `module_catalog`, `module_order` và `module_customer`. Khi khai báo phụ thuộc, phải dùng đúng logical name này.
+The selected package name is also the basis Spring Modulith uses to determine the logical name. In the example above, the modules are named `module_catalog`, `module_order`, and `module_customer`. When declaring dependencies, you must use these exact logical names.
 
-Một quy ước tốt cần tránh trường hợp tên package chỉ tình cờ khớp mẫu. Nếu nhóm đã dùng `module_` cho package tiện ích hoặc mã sinh tự động, hãy chọn tiền tố khác dành riêng cho module nghiệp vụ.
+A good convention should avoid cases where a package name matches the pattern by coincidence. If the team already uses `module_` for utility packages or generated code, pick a different prefix reserved exclusively for business modules.
 
-## 2. Viết strategy lọc theo tiền tố và mẫu tên
+## 2. Writing a strategy that filters by prefix and naming pattern
 
-Tạo lớp triển khai `ApplicationModuleDetectionStrategy`. Phương thức `getModuleBasePackages` nhận `JavaPackage` của root và trả về stream các package được chọn làm module.
+Create a class implementing `ApplicationModuleDetectionStrategy`. The `getModuleBasePackages` method receives the root `JavaPackage` and returns a stream of packages selected as modules.
 
 ```java
 package com.acme.shop;
@@ -68,38 +68,38 @@ public class ShopModuleDetectionStrategy implements ApplicationModuleDetectionSt
 }
 ```
 
-Điều kiện `matches` kiểm tra toàn bộ tên package con:
+The `matches` condition checks the entire subpackage name:
 
-- `module_catalog` khớp mẫu.
-- `module_order` khớp mẫu.
-- `module_customer_v2` khớp mẫu.
-- `configuration` không khớp vì thiếu tiền tố.
-- `module_Catalog` không khớp vì chứa chữ hoa.
-- `module_2catalog` không khớp vì ký tự đầu sau tiền tố là chữ số.
+- `module_catalog` matches the pattern.
+- `module_order` matches the pattern.
+- `module_customer_v2` matches the pattern.
+- `configuration` does not match because it lacks the prefix.
+- `module_Catalog` does not match because it contains an uppercase letter.
+- `module_2catalog` does not match because the first character after the prefix is a digit.
 
-`getDirectSubPackages()` giúp giới hạn việc lựa chọn ở một cấp ngay dưới root package. Điều này rất quan trọng: nếu quét mọi package con theo cách đệ quy, package `internal` hoặc `persistence` bên trong module có thể bị tách nhầm thành module độc lập.
+`getDirectSubPackages()` restricts selection to one level directly beneath the root package. This is crucial: if you scan all subpackages recursively, an `internal` or `persistence` package inside a module could mistakenly be split out into an independent module.
 
-Nếu quy ước chỉ cần kiểm tra tiền tố, có thể viết ngắn hơn:
+If the convention only requires checking a prefix, it can be written more concisely:
 
 ```java
 return rootPackage.getDirectSubPackages().stream()
         .filter(pkg -> pkg.getLocalName().startsWith("module_"));
 ```
 
-Phiên bản dùng biểu thức tên chặt hơn khi bạn muốn kiểm soát cả phần tên phía sau tiền tố. Chọn mức kiểm tra phù hợp với quy ước thực tế; tránh tạo pattern phức tạp hơn mức cần thiết.
+The regex-based version is stricter when you also want to constrain the part of the name after the prefix. Choose a level of validation that fits your actual convention; avoid creating patterns more complex than necessary.
 
-## 3. Lọc theo hậu tố hoặc danh sách tên cho phép
+## 3. Filtering by suffix or an allowlist of names
 
-Không nhất thiết phải dùng tiền tố `module_`. Nếu dự án đang có quy ước hậu tố `_module`, strategy có thể lọc như sau:
+You do not have to use the `module_` prefix. If the project already follows a `_module` suffix convention, the strategy can filter like this:
 
 ```java
 return rootPackage.getDirectSubPackages().stream()
         .filter(pkg -> pkg.getLocalName().matches("[a-z][a-z0-9_]*_module"));
 ```
 
-Khi đó, `catalog_module` và `order_module` được chọn. Logical name của module sẽ mang hậu tố này, vì vậy các khai báo phụ thuộc cũng phải dùng tên tương ứng.
+In that case, `catalog_module` and `order_module` are selected. The module's logical name will include this suffix, so dependency declarations must also use the corresponding name.
 
-Một số dự án có số lượng module nhỏ và danh sách được quản lý tập trung. Có thể dùng allowlist tên package:
+Some projects have a small number of modules whose list is managed centrally. You can use a package-name allowlist:
 
 ```java
 import java.util.Set;
@@ -117,21 +117,21 @@ public Stream<JavaPackage> getModuleBasePackages(JavaPackage rootPackage) {
 }
 ```
 
-Với cách này, package mới sẽ không tự trở thành module cho đến khi được thêm vào danh sách. Đây là lựa chọn phù hợp khi muốn review từng module mới, nhưng danh sách cần được cập nhật cùng lúc với thay đổi cấu trúc package.
+With this approach, a new package will not automatically become a module until it is added to the list. This is a good fit when you want to review every new module, though the list must be updated alongside package structure changes.
 
-Đừng kết hợp nhiều quy ước tên không liên quan trong cùng strategy nếu không có lý do rõ ràng. Một quy tắc đơn giản giúp người phát triển dự đoán kết quả và giảm nguy cơ package hạ tầng vô tình trở thành module.
+Do not combine multiple unrelated naming conventions in the same strategy without a clear reason. A single simple rule helps developers predict the outcome and reduces the risk of infrastructure packages accidentally becoming modules.
 
-## 4. Đăng ký custom strategy
+## 4. Registering the custom strategy
 
-Đặt lớp strategy trong source set phù hợp, sau đó cấu hình tên lớp đầy đủ. Nếu chiến lược được dùng khi chạy kiểm tra kiến trúc, có thể đặt lớp trong `src/test/java` và property trong `src/test/resources/application.properties`:
+Place the strategy class in the appropriate source set, then configure its fully qualified class name. If the strategy is only used when running architecture checks, you can put the class in `src/test/java` and the property in `src/test/resources/application.properties`:
 
 ```properties
 spring.modulith.detection-strategy=com.acme.shop.ShopModuleDetectionStrategy
 ```
 
-Nếu ứng dụng cần dùng chiến lược đó khi runtime, đặt lớp trong `src/main/java` và property trong `src/main/resources/application.properties`. Lớp strategy phải có mặt trên classpath ở nơi Spring Modulith tạo mô hình.
+If the application needs to use that strategy at runtime, place the class in `src/main/java` and the property in `src/main/resources/application.properties`. The strategy class must be present on the classpath wherever Spring Modulith builds the model.
 
-Với YAML, cấu hình tương đương:
+In YAML, the equivalent configuration is:
 
 ```yaml
 spring:
@@ -139,11 +139,11 @@ spring:
     detection-strategy: com.acme.shop.ShopModuleDetectionStrategy
 ```
 
-Property nhận tên lớp đầy đủ, gồm package và tên class, không phải tên bean hay tên ngắn của class. Implementation nên có constructor không tham số để framework có thể khởi tạo strategy theo cơ chế cấu hình.
+The property takes the fully qualified class name, including package and class name, not a bean name or short class name. The implementation should have a no-argument constructor so the framework can instantiate the strategy through the configuration mechanism.
 
-## 5. Kiểm tra kết quả phát hiện
+## 5. Verifying detection results
 
-Sau khi đăng ký strategy, hãy tạo mô hình từ lớp ứng dụng Spring Boot chính:
+After registering the strategy, build the model from the main Spring Boot application class:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -159,18 +159,18 @@ class ModuleDetectionInspection {
 }
 ```
 
-Đối chiếu kết quả với quy ước đã chọn:
+Compare the output against your chosen convention:
 
-| Package | Kết quả mong đợi | Lý do |
+| Package | Expected result | Reason |
 |---|---|---|
-| `com.acme.shop.module_catalog` | Được phát hiện | Package con trực tiếp, khớp tiền tố và mẫu tên |
-| `com.acme.shop.module_order` | Được phát hiện | Package con trực tiếp, khớp tiền tố và mẫu tên |
-| `com.acme.shop.configuration` | Bị bỏ qua | Không khớp tiền tố `module_` |
-| `com.acme.shop.module_catalog.internal` | Không phải module riêng | Đây là package con sâu hơn của module `module_catalog` |
+| `com.acme.shop.module_catalog` | Detected | Direct subpackage, matches prefix and naming pattern |
+| `com.acme.shop.module_order` | Detected | Direct subpackage, matches prefix and naming pattern |
+| `com.acme.shop.configuration` | Ignored | Does not match the `module_` prefix |
+| `com.acme.shop.module_catalog.internal` | Not a separate module | Deeper subpackage of the `module_catalog` module |
 
-`verify()` kiểm tra các quy tắc kiến trúc trên các module được phát hiện. Nó không tự chứng minh rằng mọi package nghiệp vụ mong muốn đã được chọn. Vì vậy, ngoài `verify()`, hãy quan sát danh sách module và đối chiếu với danh sách module kỳ vọng.
+`verify()` checks architectural rules across the detected modules. It does not prove on its own that every intended business package was selected. Therefore, in addition to `verify()`, inspect the list of modules and compare it against your expected module list.
 
-Một bài kiểm tra có thể gọi strategy thông qua mô hình `ApplicationModules`:
+A test can invoke the strategy through the `ApplicationModules` model:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -188,26 +188,26 @@ class ModularityTests {
 }
 ```
 
-Khi số lượng module đã ổn định, nên lưu danh sách module kỳ vọng trong test hoặc một kiểm tra riêng để phát hiện package module bị đổi tên hay vô tình bị loại khỏi pattern.
+Once the set of modules is stable, keep the expected module list in a test or dedicated check so you catch renamed module packages or packages accidentally excluded by the pattern.
 
-## 6. Những lỗi dễ gặp khi chọn theo tên package
+## 6. Common pitfalls when selecting by package name
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Module không xuất hiện | Tên package không khớp tiền tố, hậu tố hoặc regex | Kiểm tra `getLocalName()` và mẫu tên |
-| Package `internal` trở thành module | Strategy quét package con đệ quy | Chỉ xét `getDirectSubPackages()` của root |
-| Package cấu hình bị nhận diện thành module | Pattern quá rộng | Dùng tiền tố dành riêng hoặc allowlist |
-| Module mới bị bỏ sót | Danh sách tên cho phép chưa cập nhật | Cập nhật allowlist cùng thay đổi package và test |
-| Dependency khai báo không tìm thấy module | Dùng tên ngắn khác logical name phát sinh từ package | Dùng đúng tên module mà Spring Modulith hiển thị |
-| Test nhận diện đúng nhưng runtime nhận diện khác | Strategy hoặc property chỉ có trong test source set | Đặt implementation và cấu hình ở source set tương ứng với nơi sử dụng |
+| Module does not appear | Package name does not match prefix, suffix, or regex | Check `getLocalName()` and the naming pattern |
+| `internal` package becomes a module | Strategy scans subpackages recursively | Inspect only `getDirectSubPackages()` of the root |
+| Configuration package is recognized as a module | Pattern is too broad | Use a dedicated prefix or an allowlist |
+| New module is missed | Allowlist was not updated | Update the allowlist together with package and test changes |
+| Dependency declaration cannot find module | Using a short name different from the logical name derived from the package | Use the exact module name displayed by Spring Modulith |
+| Tests detect correctly but runtime detects differently | Strategy or property only exists in the test source set | Place the implementation and configuration in the source set matching where they are used |
 
-Đặc biệt, tên package là một phần của hợp đồng kiến trúc khi dùng convention-based detection. Đổi `module_catalog` thành `catalog` có thể khiến module biến mất khỏi mô hình, đồng thời làm các chuỗi `allowedDependencies` trỏ đến tên cũ không còn phù hợp. Hãy xem đổi tên package module là một thay đổi kiến trúc và cập nhật các phụ thuộc liên quan trong cùng thay đổi.
+In particular, the package name is part of the architectural contract when using convention-based detection. Renaming `module_catalog` to `catalog` can make the module disappear from the model, while also invalidating `allowedDependencies` strings pointing to the old name. Treat renaming a module package as an architectural change and update related dependencies in the same change.
 
-## 7. Ghi nhớ
+## 7. Key Takeaways
 
-Custom detection theo quy ước tên package giúp nhóm kiểm soát module bằng một quy tắc có thể tự động hóa. Strategy nhận root package và lọc các package con trực tiếp bằng tiền tố, hậu tố, regex hoặc danh sách cho phép. Hãy chọn một quy ước tên dành riêng cho module nghiệp vụ, tránh quét đệ quy package con và kiểm tra danh sách module thực tế sau khi cấu hình. Logical name phát sinh từ tên package được dùng tiếp trong `allowedDependencies`, vì vậy đổi tên package cũng là thay đổi hợp đồng kiến trúc cần được rà soát.
+Custom detection by package naming convention lets a team govern modules with an automatable rule. The strategy takes the root package and filters direct subpackages using a prefix, suffix, regex, or allowlist. Choose a naming convention dedicated to business modules, avoid recursive subpackage scanning, and verify the actual module list after configuration. Logical names derived from package names are reused in `allowedDependencies`, so renaming a package is also an architectural contract change that must be reviewed.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Fundamentals – Customizing Module Detection](https://docs.spring.io/spring-modulith/reference/fundamentals.html#modules.detection)
 - [ApplicationModuleDetectionStrategy API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDetectionStrategy.html)

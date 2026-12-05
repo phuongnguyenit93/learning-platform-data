@@ -1,44 +1,44 @@
-# Chọn module được bootstrap với `@ApplicationModuleTest`
+# Selecting the Module to Bootstrap with `@ApplicationModuleTest`
 
-## 1. Vì sao phải chọn đúng module?
+## 1. Why Must You Select the Right Module?
 
-Khi kiểm thử một ứng dụng Spring Modulith, mục tiêu thường là xác nhận một năng lực nghiệp vụ có thể hoạt động trong ranh giới module đã thiết kế. Chẳng hạn, nhóm phát triển muốn chạy bài test cho `order` mà không khởi tạo toàn bộ `payment`, `reporting` và các thành phần không liên quan. Nếu chọn sai module, bài test có thể chạy với những bean không mong muốn, bỏ sót các bean cần kiểm tra hoặc thất bại khi Spring không tìm được cấu hình phù hợp.
+When testing a Spring Modulith application, the goal is usually to verify that a business capability works within its designed module boundary. For instance, the team wants to run tests for `order` without initializing all of `payment`, `reporting`, and unrelated components. If the wrong module is selected, the test may run with unintended beans, omit required beans, or fail when Spring cannot find the appropriate configuration.
 
-**`@ApplicationModuleTest` chọn một application module làm mục tiêu bootstrap**, sau đó quyết định có nạp thêm những module phụ thuộc hay không. Việc chọn **module mục tiêu** và việc chọn **phạm vi module được nạp** là hai quyết định liên quan nhưng khác nhau:
+**`@ApplicationModuleTest` selects one application module as the bootstrap target**, and then decides whether to load additional dependent modules. Selecting the **target module** and choosing the **scope of loaded modules** are two related yet distinct decisions:
 
-- **Module mục tiêu**: module mà bài test được viết để kiểm tra, ví dụ `order`.
-- **Các module bổ sung**: module được đưa vào context do chế độ `BootstrapMode` hoặc thuộc tính `extraIncludes`.
-- **Context thực tế**: ngoài bean của những module được chọn, Spring Boot Test vẫn có thể tạo các bean hạ tầng và test configuration cần thiết.
+- **Target module**: the module the test is written to verify, such as `order`.
+- **Additional modules**: modules brought into the context by `BootstrapMode` or the `extraIncludes` attribute.
+- **Actual context**: beyond beans from the selected modules, Spring Boot Test can still create required infrastructure beans and test configuration.
 
-Trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**, chọn module đúng là bước đầu để kiểm chứng ranh giới kiến trúc cùng `ApplicationModules`, thử hành vi bằng `@ApplicationModuleTest`, kiểm thử event/cơ sở dữ liệu và đưa các bài test vào quality gate CI để phát hiện phụ thuộc sai, hồi quy.
+Within the **SPRING_MODULITH_VERIFICATION_TESTING** curriculum, selecting the right module is the first step toward verifying architectural boundaries with `ApplicationModules`, testing behavior with `@ApplicationModuleTest`, testing events/databases, and putting tests into CI quality gates to detect invalid dependencies and regressions.
 
-Sau bài này, bạn có thể đặt test vào đúng package, dùng `module` và `classes` khi test nằm ngoài module, dự đoán tập module được bootstrap qua `mode`/`extraIncludes`, và kiểm chứng lựa chọn bằng log hoặc bài test cụ thể.
+After this lesson, you will be able to place tests in the right package, use `module` and `classes` when tests live outside a module, predict the bootstrapped module set via `mode`/`extraIncludes`, and verify your selection through logs or targeted tests.
 
-## 2. Cách mặc định: tìm module dựa trên package của lớp test
+## 2. The Default Approach: Resolving the Module from the Test Class Package
 
-Trong mô hình module mặc định, mỗi package con trực tiếp dưới package ứng dụng là một application module. Xét ứng dụng:
+In the default module model, each direct sub-package under the application's root package is an application module. Consider this application:
 
 ```text
 src/
 ├── main/java/com/example/store/
 │   ├── StoreApplication.java           # @SpringBootApplication
-│   ├── order/                           # module order
+│   ├── order/                           # order module
 │   │   ├── OrderPricing.java
 │   │   └── internal/
 │   │       └── OrderValidator.java
-│   ├── inventory/                       # module inventory
-│   ├── catalog/                         # module catalog
-│   └── payment/                         # module payment
+│   ├── inventory/                       # inventory module
+│   ├── catalog/                         # catalog module
+│   └── payment/                         # payment module
 └── test/java/com/example/store/
     ├── order/
-    │   ├── OrderPricingTests.java      # module mục tiêu: order
+    │   ├── OrderPricingTests.java      # target module: order
     │   └── internal/
-    │       └── OrderRulesTests.java    # vẫn thuộc module order
+    │       └── OrderRulesTests.java    # still belongs to the order module
     └── payment/
-        └── PaymentModuleTests.java     # module mục tiêu: payment
+        └── PaymentModuleTests.java     # target module: payment
 ```
 
-Với lớp test:
+With the test class:
 
 ```java
 package com.example.store.order;
@@ -47,34 +47,34 @@ import org.springframework.modulith.test.ApplicationModuleTest;
 
 @ApplicationModuleTest
 class OrderPricingTests {
-    // Các phương thức @Test đặt ở đây.
+    // @Test methods go here.
 }
 ```
 
-Spring Modulith sử dụng mô hình `ApplicationModules` để xác định `com.example.store.order` nằm trong module `order`. Lớp test cũng có thể ở package con như `com.example.store.order.internal`; module mục tiêu vẫn là `order`, **không phải** module độc lập tên `internal`.
+Spring Modulith uses the `ApplicationModules` model to determine that `com.example.store.order` belongs to the `order` module. A test class can also live in a sub-package such as `com.example.store.order.internal`; the target module is still `order`, **not** a separate module named `internal`.
 
-Quá trình này có thể biểu diễn như sau:
+This process can be represented as follows:
 
 ```mermaid
 flowchart TD
-    A[JUnit chạy OrderPricingTests] --> B[Đọc package của lớp test]
-    B --> C[Đối chiếu mô hình ApplicationModules]
-    C --> D[Chọn module mục tiêu: order]
-    D --> E[Áp dụng BootstrapMode và extraIncludes]
-    E --> F[Khởi tạo application context phù hợp]
-    F --> G[Chạy assertion của các @Test]
+    A[JUnit runs OrderPricingTests] --> B[Read the test class package]
+    B --> C[Match against the ApplicationModules model]
+    C --> D[Select target module: order]
+    D --> E[Apply BootstrapMode and extraIncludes]
+    E --> F[Initialize matching application context]
+    F --> G[Run @Test assertions]
 ```
 
-Lưu ý về phạm vi:
+Notes on scope:
 
-- Spring Modulith dựa trên **mô hình module của ứng dụng**, không chỉ tìm chuỗi ký tự `order` trong tên class hay tên thư mục test.
-- Nếu ứng dụng dùng chiến lược nhận diện module khác mặc định, hãy dựa trên tên và package **được nhận diện thực tế**.
-- Cần có cấu hình Spring Boot thích hợp, thường là lớp `@SpringBootApplication` trong package gốc hoặc lớp cấu hình được chỉ định cho bài test.
-- Tên module logic thường trùng tên package module với cấu trúc mặc định; dự án có thể có khai báo tên khác.
+- Spring Modulith relies on the **application's module model**, rather than merely looking for the string `order` in the class name or test directory name.
+- If the application uses a non-default module detection strategy, rely on the **actually recognized** module names and packages.
+- Appropriate Spring Boot configuration is required—typically a `@SpringBootApplication` class in the root package or a configuration class specified for the test.
+- With the default structure, the logical module name usually matches the module package name; projects may configure custom names.
 
-## 3. Ví dụ chạy được: đặt test trong module `order`
+## 3. Runnable Example: Placing Tests Inside the `order` Module
 
-Giả sử lớp ứng dụng ở `com.example.store`:
+Suppose the application class is in `com.example.store`:
 
 ```java
 package com.example.store;
@@ -136,21 +136,21 @@ class OrderPricingTests {
 }
 ```
 
-Điều kiện dự án: có `spring-modulith-starter-test` với scope `test`, JUnit Jupiter và AssertJ, đồng thời các phiên bản Spring Boot/Spring Modulith được quản lý tương thích. `@ApplicationModuleTest` khởi tạo **bean thật** `OrderPricing` thuộc module `order`; assertion xác nhận hành vi tính tổng tiền. Ví dụ không khai báo bean của module khác và không yêu cầu datasource nên phù hợp để quan sát việc chọn module.
+Project prerequisites: `spring-modulith-starter-test` in `test` scope, JUnit Jupiter, and AssertJ, with compatible Spring Boot / Spring Modulith versions managed consistently. `@ApplicationModuleTest` initializes the **real bean** `OrderPricing` from the `order` module; the assertion confirms the total calculation behavior. This example declares no external module beans and requires no datasource, making it ideal for observing module selection.
 
-Khi thực thi, chỉ cần đặt test đúng package và dùng annotation mặc định; **không cần viết `module = "order"`**. Đây là cách nên ưu tiên khi cấu trúc thư mục test có thể đặt theo các module nghiệp vụ.
+In practice, simply place the test in the right package and use the default annotation; **there is no need to write `module = "order"`**. Prefer this approach when test directories can mirror business modules.
 
-## 4. Chọn module tường minh khi lớp test nằm ngoài package module
+## 4. Explicitly Selecting a Module When the Test Class Lies Outside Module Packages
 
-Đôi khi một nhóm test được tổ chức trong package chung như `com.example.integrationtests` thay vì nằm dưới `com.example.store.order`. Ở vị trí này, Spring Modulith không thể suy ra module mục tiêu chỉ bằng vị trí package. **Từ Spring Modulith 1.3**, `@ApplicationModuleTest` hỗ trợ thuộc tính `module` để cung cấp **tên logic** của module cần bootstrap.
+Sometimes a group of tests is organized in a shared package such as `com.example.integrationtests` rather than under `com.example.store.order`. From that location, Spring Modulith cannot infer the target module from the package alone. **Starting with Spring Modulith 1.3**, `@ApplicationModuleTest` supports the `module` attribute to supply the **logical name** of the module to bootstrap.
 
 ```text
 src/test/java/
 └── com/example/integrationtests/
-    └── OrderExternalTests.java         # Ngoài package module order
+    └── OrderExternalTests.java         # Outside the order module package
 ```
 
-Ví dụ khai báo rõ module và lớp cấu hình ứng dụng:
+Example explicitly specifying the module and application configuration class:
 
 ```java
 package com.example.integrationtests;
@@ -180,21 +180,21 @@ class OrderExternalTests {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. `module = "order"` chọn module logic `order`, dù package của lớp test là `com.example.integrationtests`.
-2. `classes = StoreApplication.class` chỉ rõ lớp cấu hình Spring Boot vì test nằm ngoài nhánh package mà Spring Boot thường dùng để dò cấu hình.
-3. Do không chọn `mode`, bootstrapper vẫn dùng chế độ mặc định `STANDALONE`.
+1. `module = "order"` selects the logical module `order`, even though the test class resides in `com.example.integrationtests`.
+2. `classes = StoreApplication.class` explicitly points to the Spring Boot configuration class because the test lies outside the package hierarchy Spring Boot normally scans for configuration.
+3. Since `mode` is omitted, the bootstrapper still uses the default `STANDALONE` mode.
 
-`module` và `classes` có **vai trò khác nhau**: `module` nói với Spring Modulith *chọn module nghiệp vụ nào*, còn `classes` nói với Spring Boot Test *dùng cấu hình ứng dụng nào*. `classes` không đồng nghĩa với việc cho toàn bộ bean của ứng dụng tham gia module test.
+`module` and `classes` serve **different roles**: `module` tells Spring Modulith *which business module to select*, whereas `classes` tells Spring Boot Test *which application configuration to use*. `classes` does not mean every bean in the application participates in the module test.
 
-Hai thuộc tính này có trong API Spring Modulith **từ phiên bản 1.3**. Nếu dự án dùng bản cũ chưa hỗ trợ, hãy đặt lớp test trong package module như ở phần trước hoặc nâng cấp theo kế hoạch tương thích của dự án.
+These two attributes are available in the Spring Modulith API **since version 1.3**. If your project uses an older version without support, place the test class inside the module package as shown earlier or upgrade according to your project's compatibility plan.
 
-> **Cảnh báo về tên:** Giá trị `module` phải là **tên logic của module trong mô hình `ApplicationModules`**. Không mặc định dùng `OrderService`, tên lớp `OrderExternalTests` hay toàn bộ package `com.example.store.order` làm giá trị nếu tên module thực tế là `order`.
+> **Naming warning:** The `module` value must be the **logical name of the module in the `ApplicationModules` model**. Do not default to `OrderService`, the test class name `OrderExternalTests`, or the full package `com.example.store.order` when the actual module name is `order`.
 
-## 5. Phân biệt chọn module mục tiêu và mở rộng phạm vi bootstrap
+## 5. Distinguishing Target Module Selection from Bootstrap Scope Expansion
 
-Sau khi xác định module mục tiêu là `order`, bootstrapper quyết định các module nào **được nạp kèm**. Giả sử quan hệ phụ thuộc được thiết kế như sau:
+Once the target module is resolved as `order`, the bootstrapper determines which additional modules **are loaded alongside it**. Suppose dependencies are designed as follows:
 
 ```mermaid
 flowchart LR
@@ -203,7 +203,7 @@ flowchart LR
     P[payment]
 ```
 
-| Cấu hình trên lớp test của `order` | Module mục tiêu | Application module dự kiến được nạp |
+| Configuration on an `order` test class | Target module | Expected loaded application modules |
 | --- | --- | --- |
 | `@ApplicationModuleTest` | `order` | `order` |
 | `mode = STANDALONE` | `order` | `order` |
@@ -211,9 +211,9 @@ flowchart LR
 | `mode = ALL_DEPENDENCIES` | `order` | `order`, `inventory`, `catalog` |
 | `mode = STANDALONE, extraIncludes = "payment"` | `order` | `order`, `payment` |
 
-Các giá trị trong bảng dựa trên đồ thị phụ thuộc **giả định**; danh sách thực tế phụ thuộc vào mô hình module và phụ thuộc được phân tích trong ứng dụng của bạn.
+The values in the table are based on a **hypothetical** dependency graph; the actual list depends on the module model and dependencies analyzed in your application.
 
-Để yêu cầu bootstrap cùng các module phụ thuộc trực tiếp:
+To request bootstrapping together with direct dependency modules:
 
 ```java
 package com.example.store.order;
@@ -223,11 +223,11 @@ import org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode;
 
 @ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)
 class OrderInventoryTests {
-    // Module mục tiêu vẫn là order, nhưng inventory được nạp thêm.
+    // Target module remains order, while inventory is also loaded.
 }
 ```
 
-Để nạp thêm một module được chỉ định, độc lập với `mode`:
+To load a specifically named additional module independently of `mode`:
 
 ```java
 package com.example.store.order;
@@ -240,27 +240,27 @@ import org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode;
     extraIncludes = "payment"
 )
 class OrderPaymentTests {
-    // payment được bao gồm có chủ đích cho kịch bản tích hợp này.
+    // payment is intentionally included for this integration scenario.
 }
 ```
 
-`extraIncludes` chứa **tên application module**, không phải tên package tùy ý hay tên class. Nó bổ sung module được nạp, **không thay thế module mục tiêu**. Đặc biệt, nạp thêm `payment` không tự làm cho một phụ thuộc trái quy tắc từ `order` sang `payment` trở thành hợp lệ về kiến trúc.
+`extraIncludes` takes **application module names**, not arbitrary package names or class names. It adds modules to bootstrap; **it does not replace the target module**. In particular, including `payment` does not automatically make an illegal dependency from `order` to `payment` architecturally valid.
 
-Khi tích hợp nhiều module, những bean của module bổ sung vẫn có thể cần các dependency hoặc hạ tầng khác. Ví dụ `DIRECT_DEPENDENCIES` đưa `inventory` vào context nhưng không tự động đưa toàn bộ các dependency bắc cầu của `inventory` vào; nếu bean của `inventory` cần một bean từ `catalog`, cần xem lại phạm vi và chiến lược cô lập cho kịch bản cụ thể.
+When integrating multiple modules, beans from additional modules may still require other dependencies or infrastructure. For instance, `DIRECT_DEPENDENCIES` brings `inventory` into the context without automatically bringing in all transitive dependencies of `inventory`; if an `inventory` bean requires a bean from `catalog`, review the scope and isolation strategy for that specific scenario.
 
-## 6. Quan sát để xác nhận đã chọn đúng module
+## 6. Observing Logs and Beans to Confirm the Right Module Was Selected
 
-Một bài test khởi tạo thành công không tự nói cho người đọc biết bootstrapper đã chọn module nào. Spring Modulith hỗ trợ log chi tiết trong quá trình chuẩn bị module test.
+A test that initializes successfully does not automatically tell the reader which module the bootstrapper selected. Spring Modulith provides detailed logging during module test preparation.
 
-Thêm vào cấu hình test (ví dụ `src/test/resources/application-test.properties` khi test kích hoạt profile `test`, hoặc file cấu hình test được Spring Boot nạp):
+Add to your test configuration (for example `src/test/resources/application-test.properties` when the test activates the `test` profile, or whichever test configuration file Spring Boot loads):
 
 ```properties
 logging.level.org.springframework.modulith=DEBUG
 ```
 
-Sau đó chạy `OrderPricingTests` và tìm trong log các thông tin liên quan đến **module mục tiêu**, **bootstrap mode** và **các module được bao gồm**. Log DEBUG có thể thể hiện cách giới hạn component scanning và entity scanning. Câu chữ chính xác của log phụ thuộc phiên bản Spring Modulith, nên hãy dựa vào tên module, package và danh sách được báo thay vì tìm một câu thông báo cố định.
+Then run `OrderPricingTests` and check the logs for details about the **target module**, **bootstrap mode**, and **included modules**. DEBUG logs may also show how component scanning and entity scanning are restricted. Exact log wording varies across Spring Modulith versions, so look for module names, packages, and reported module lists rather than matching a fixed message string.
 
-Một cách kiểm chứng khác là kiểm tra những bean thật sự được nạp. Ví dụ nếu `PaymentFacade` là một bean công khai thuộc module `payment` và ứng dụng không có cấu hình test bổ sung bean này:
+Another way to verify is inspecting which beans were actually loaded. For instance, if `PaymentFacade` is a public bean in the `payment` module and the application has no extra test configuration supplying it:
 
 ```java
 package com.example.store.order;
@@ -285,29 +285,29 @@ class OrderModuleBoundaryTests {
 }
 ```
 
-Đoạn kiểm tra bean này **giả định** dự án đã định nghĩa kiểu `PaymentFacade` ở module `payment`; nó không thuộc ví dụ tối giản `OrderPricing` trước đó. Nó chỉ kiểm tra rằng context hiện tại không có bean kiểu đó. Một test như vậy nên đi kèm assertion nghiệp vụ, thay vì chỉ assert bean vắng mặt.
+This bean check **assumes** the project defines `PaymentFacade` in the `payment` module; it is not part of the minimal `OrderPricing` example above. It simply verifies that the current context contains no bean of that type. Such checks should accompany business assertions rather than only asserting bean absence.
 
-Với module lớn, cách xác minh đáng tin cậy là **kết hợp log DEBUG, kết quả khởi tạo context và assertion về hành vi/bean**. Tránh suy luận rằng tất cả class được tải vào JVM đều là Spring bean đã được bootstrap: classpath và application context là hai khái niệm khác nhau.
+For large modules, the reliable verification strategy is **combining DEBUG logs, context startup results, and assertions on behavior/beans**. Avoid assuming every class on the JVM classpath is a bootstrapped Spring bean: classpath and application context are two distinct concepts.
 
-## 7. Khi chọn module sai, lỗi thường xuất hiện ở đâu?
+## 7. Where Do Errors Appear When Selecting the Wrong Module?
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to inspect | Resolution |
 | --- | --- | --- |
-| Spring Modulith không xác định được module của test | Lớp test nằm ngoài package module, hoặc chiến lược nhận diện module thay đổi | Chuyển test vào package module; nếu dùng bản hỗ trợ, khai báo `module` bằng tên logic đúng |
-| Spring Boot không tìm được cấu hình ứng dụng | Package test không nằm dưới cấu hình gốc, hoặc project không khai báo đúng cấu hình | Đặt test đúng package hoặc thêm `classes = StoreApplication.class` |
-| Chọn `module = "orders"` nhưng module thực tế là `order` | Nhầm tên hiển thị, tên package hoặc tên class với tên module logic | Kiểm tra tên trong `ApplicationModules`/log và sửa giá trị `module` |
-| Thiếu bean từ module khác (`UnsatisfiedDependencyException`) | `STANDALONE` không nạp dependency ngoài module hoặc thiếu test bean | Mock điểm giao tiếp, xem lại ranh giới, hoặc chủ đích mở rộng `mode` |
-| Test nạp quá nhiều module | Dùng `ALL_DEPENDENCIES`, `extraIncludes` rộng hoặc cấu hình test bổ sung | Thu hẹp phạm vi và xem lại nhu cầu tích hợp |
-| Lỗi khởi tạo datasource/schema | Hạ tầng persistence chưa được cấu hình, entity/repository không nằm đúng phạm vi | Chuẩn bị datasource, migration/schema và test data; kiểm tra entity scanning |
-| Lỗi xác minh kiến trúc khi bắt đầu test | Quy tắc phụ thuộc giữa module bị vi phạm | Sửa phụ thuộc, API công khai hoặc cấu hình kiến trúc; không giải quyết bằng cách đổi mode |
+| Spring Modulith cannot resolve the test's module | Test class is outside module packages, or module detection strategy changed | Move the test into the module package; on supported versions, set `module` to the correct logical name |
+| Spring Boot cannot find application configuration | Test package is not under the root configuration, or project configuration is misdeclared | Place the test in the right package or add `classes = StoreApplication.class` |
+| Set `module = "orders"` when the actual module is `order` | Confused display name, package name, or class name with logical module name | Check the name in `ApplicationModules`/logs and correct the `module` value |
+| Missing bean from another module (`UnsatisfiedDependencyException`) | `STANDALONE` does not load external dependencies or a test bean is missing | Mock the boundary, review boundaries, or intentionally widen `mode` |
+| Test loads too many modules | Using `ALL_DEPENDENCIES`, broad `extraIncludes`, or extra test configuration | Narrow the scope and review integration needs |
+| Datasource/schema initialization error | Persistence infrastructure is unconfigured, or entities/repositories fall outside scope | Prepare datasource, migrations/schema, and test data; check entity scanning |
+| Architecture verification fails at test startup | Cross-module dependency rules are violated | Fix the dependency, public API, or architectural configuration; do not work around it by changing `mode` |
 
-Nếu bài test thất bại, hãy đọc **root cause** trong exception chain trước khi đổi cấu hình. Lỗi thiếu bean có thể phản ánh phạm vi nạp hẹp, một constructor dependency không hợp lý, hoặc đơn giản là test thiếu hạ tầng. Việc chọn module đúng không đồng nghĩa mọi dependency đều sẵn sàng.
+If a test fails, read the **root cause** in the exception chain before changing configuration. A missing bean error can reflect a narrow bootstrap scope, an awkward constructor dependency, or simply missing test infrastructure. Selecting the right module does not mean every dependency is automatically available.
 
-## 8. Liên hệ với kiểm chứng kiến trúc và kiểm thử sự kiện
+## 8. Relation to Architecture Verification and Event Testing
 
-Chọn module chỉ giải quyết câu hỏi **"Bài test này đang khởi tạo module nào?"**. Một hệ thống Spring Modulith cần thêm các kiểm chứng khác:
+Selecting a module only answers **"Which modules is this test initializing?"** A Spring Modulith system requires additional verifications:
 
-**Kiểm tra cấu trúc và quan hệ phụ thuộc.** Có thể tạo một bài test JUnit độc lập:
+**Structural and dependency verification.** You can create a standalone JUnit test:
 
 ```java
 package com.example.store;
@@ -324,36 +324,36 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ApplicationModules.verify()` giúp phát hiện các vi phạm quy tắc phụ thuộc; `@ApplicationModuleTest` mặc định cũng có cơ chế tự xác minh cấu trúc thông qua `verifyAutomatically = true` ở các phiên bản hỗ trợ. Vẫn hữu ích khi có một test kiến trúc tường minh trong CI để việc báo lỗi ranh giới rõ ràng, kể cả khi lọc chỉ chạy một số module test.
+`ApplicationModules.verify()` catches dependency rule violations; `@ApplicationModuleTest` also performs structural verification automatically via `verifyAutomatically = true` in supported versions. Having an explicit architecture test in CI remains valuable for clear boundary error reporting, even when filters run only a subset of module tests.
 
-**Kiểm tra giao tiếp qua event.** Nếu `order` phát `OrderPlaced`, một test `STANDALONE` có thể xác nhận việc phát bằng `PublishedEvents` mà không cần nạp module nhận event. Để kiểm tra **listener thực sự chạy** và làm thay đổi dữ liệu ở module khác, cần chọn phạm vi module phù hợp rồi dùng `Scenario`, assertion trạng thái hoặc kiểm thử tích hợp cơ sở dữ liệu. Việc module nhận event không được nạp trong `STANDALONE` là hành vi có chủ đích.
+**Event-based communication testing.** If `order` emits `OrderPlaced`, a `STANDALONE` test can confirm publication with `PublishedEvents` without loading consuming modules. To verify that **listeners actually execute** and modify data in another module, select an appropriate module scope and use `Scenario`, state assertions, or database integration tests. The fact that consuming modules are not loaded in `STANDALONE` is intentional.
 
-**Kiểm tra persistence.** Nếu module mục tiêu có JPA repository, cần datasource/schema và chiến lược cô lập dữ liệu. `@ApplicationModuleTest` giới hạn package quét bean/entity theo module, nhưng không tự cung cấp database hoặc migration. Vì vậy, kiểm tra cả phạm vi module lẫn cấu hình persistence trước khi kết luận bài test đã bảo vệ tốt ranh giới.
+**Persistence testing.** If the target module has JPA repositories, you need a datasource/schema and a data isolation strategy. `@ApplicationModuleTest` restricts bean/entity package scanning to the module, but does not supply a database or migrations itself. Check both module scope and persistence setup before concluding a test protects boundaries well.
 
-**Quality gate CI.** Chạy bài test kiến trúc cùng các module test và integration test ở stage kiểm thử Maven/Gradle. Với dự án có nhiều module, phân nhóm kiểm thử theo thời gian chạy và độ phụ thuộc hạ tầng, nhưng bảo đảm một vi phạm phụ thuộc module luôn khiến build thất bại.
+**CI quality gate.** Run architecture verification tests together with module tests and integration tests in the Maven/Gradle test stage. In multi-module projects, group tests by execution time and infrastructure needs, while ensuring any module dependency violation fails the build.
 
-## 9. Checklist chọn module trước khi chạy bài test
+## 9. Checklist for Selecting a Module Before Running Tests
 
-1. **Xác định mục tiêu:** Test kiểm tra riêng `order` hay một luồng `order → inventory`?
-2. **Xác nhận mô hình:** Package và tên logic của module trong `ApplicationModules` có đúng như dự kiến?
-3. **Đặt lớp test:** Ưu tiên đặt trong package module; nếu ở ngoài, dùng `module` và khi cần `classes` (Spring Modulith 1.3+).
-4. **Chọn mode:** Bắt đầu với `STANDALONE`; chỉ chọn `DIRECT_DEPENDENCIES`, `ALL_DEPENDENCIES` hoặc `extraIncludes` khi có lý do tích hợp cụ thể.
-5. **Chuẩn bị dependency:** Bean ngoài module cần được mock hoặc nạp theo phạm vi đã chọn; database và message infrastructure phải được cấu hình nếu test cần.
-6. **Xác minh thực tế:** Đọc log DEBUG, kiểm tra các bean được nạp và viết assertion nghiệp vụ.
-7. **Bảo vệ kiến trúc:** Chạy `ApplicationModules.verify()` trong CI cùng các bài test hành vi.
+1. **Define the goal:** Is the test verifying `order` alone or an `order → inventory` flow?
+2. **Confirm the model:** Do the module's package and logical name in `ApplicationModules` match expectations?
+3. **Place the test class:** Prefer placing it in the module package; if outside, use `module` and `classes` when needed (Spring Modulith 1.3+).
+4. **Choose the mode:** Start with `STANDALONE`; only choose `DIRECT_DEPENDENCIES`, `ALL_DEPENDENCIES`, or `extraIncludes` for a concrete integration reason.
+5. **Prepare dependencies:** External module beans must be mocked or loaded via the selected scope; database and messaging infrastructure must be configured if needed.
+6. **Verify in practice:** Read DEBUG logs, inspect loaded beans, and write business assertions.
+7. **Protect the architecture:** Run `ApplicationModules.verify()` in CI alongside behavioral tests.
 
-## 10. Câu hỏi và bài tập thực hành
+## 10. Questions and Practice Exercises
 
-1. Với test ở `com.example.store.order.internal`, module mục tiêu là `order` hay `internal`? Giải thích bằng cách Spring Modulith nhận diện module.
-2. Khi chuyển `OrderPricingTests` sang `com.example.integrationtests`, cần thêm thuộc tính nào để chỉ rõ module mục tiêu? Vì sao có thể cần thêm `classes`?
-3. Trong đồ thị `order → inventory → catalog`, vì sao `DIRECT_DEPENDENCIES` và `ALL_DEPENDENCIES` nạp tập module khác nhau? Điều này có đổi module mục tiêu không?
-4. Viết một lớp test dùng `extraIncludes = "payment"` và so sánh log bootstrap với test `STANDALONE`.
-5. Tạo phụ thuộc không hợp lệ từ `order` sang package `internal` của `payment`. Kiểm tra xem `ApplicationModules.verify()` báo lỗi thế nào và vì sao việc bổ sung `payment` vào `extraIncludes` không phải giải pháp kiến trúc.
+1. For a test in `com.example.store.order.internal`, is the target module `order` or `internal`? Explain using how Spring Modulith detects modules.
+2. When moving `OrderPricingTests` to `com.example.integrationtests`, which attribute is needed to specify the target module? Why might `classes` also be required?
+3. In the `order → inventory → catalog` graph, why do `DIRECT_DEPENDENCIES` and `ALL_DEPENDENCIES` load different module sets? Does this change the target module?
+4. Write a test class using `extraIncludes = "payment"` and compare its bootstrap logs with a `STANDALONE` test.
+5. Introduce an illegal dependency from `order` to an `internal` package of `payment`. Inspect how `ApplicationModules.verify()` reports the error and explain why adding `payment` to `extraIncludes` is not an architectural fix.
 
-**Kết luận:** Trong Spring Modulith, chọn module bootstrap bắt đầu từ **vị trí package của lớp test**; với phiên bản 1.3+ có thể chọn tường minh bằng `module` khi test nằm ngoài module. Sau đó mới quyết định các module phụ thuộc cần nạp qua `BootstrapMode` và `extraIncludes`. Kết hợp lựa chọn rõ ràng với log, assertion và kiểm chứng `ApplicationModules` giúp bộ test bảo vệ được ranh giới kiến trúc và phát hiện hồi quy trong CI.
+**Conclusion:** In Spring Modulith, selecting the bootstrap module starts from the **test class package location**; from version 1.3+, you can explicitly select via `module` when tests sit outside module packages. Next, decide which dependent modules to load through `BootstrapMode` and `extraIncludes`. Combining deliberate selection with logs, assertions, and `ApplicationModules` verification ensures your test suite protects architectural boundaries and catches regressions in CI.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
-- [Spring Modulith API — `ApplicationModuleTest` (các thuộc tính `module`, `classes`, `mode`, `extraIncludes`)](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/ApplicationModuleTest.html)
+- [Spring Modulith API — `ApplicationModuleTest` (`module`, `classes`, `mode`, `extraIncludes` attributes)](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/ApplicationModuleTest.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

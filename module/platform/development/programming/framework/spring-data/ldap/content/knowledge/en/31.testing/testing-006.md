@@ -1,26 +1,26 @@
-# Kiểm thử DN có ký tự đặc biệt và Unicode
+# Testing DNs with Special Characters and Unicode
 
-Một API danh bạ nhận tên nhân viên `Nguyễn, An`. Nếu lập trình viên tạo DN bằng cách nối `"cn=" + name + ",ou=people"`, dấu phẩy trong tên có thể bị hiểu thành dấu phân tách hai thành phần DN. Với `An+Minh`, dấu cộng không escape có thể trở thành dấu phân tách các attribute trong **RDN đa trị**. Với `" Trần "`, khoảng trắng ở đầu/cuối cũng có ý nghĩa cú pháp. Và nếu tên chứa `Đặng Thị Mỹ` hoặc ký tự tổ hợp Unicode, việc chuyển đổi chuỗi một cách tùy tiện có thể dẫn đến tìm không thấy entry, đổi sai tên hoặc đồng bộ trùng người.
+A directory API receives employee name `Nguyễn, An`. If a developer builds the DN by concatenating `"cn=" + name + ",ou=people"`, the comma in the name can be interpreted as the separator between two DN components. With `An+Minh`, an unescaped plus sign can become a separator between attributes in a **multi-valued RDN**. With `" Trần "`, leading/trailing spaces carry syntactic meaning too. And if a name contains `Đặng Thị Mỹ` or Unicode combining characters, arbitrary string transformations can lead to missed lookups, corrupted renames, or duplicate user syncs.
 
-Trong module **SPRING_DATA_LDAP**, entry được xác định bằng **Distinguished Name (DN)**, truy cập qua `ContextSource`, `LdapTemplate` hoặc Spring Data LDAP repository và ánh xạ theo `@Entry`/`@Id`/`@DnAttribute`. Bài thuộc chương **Kiểm thử** này hướng dẫn xây bộ kiểm thử chuyên biệt cho **DN chứa ký tự đặc biệt và Unicode**: từ JNDI `LdapName`/`Rdn`, `LdapNameBuilder` của Spring LDAP, đến tạo/đọc/đổi tên entry trên directory thử nghiệm, kiểm tra filter an toàn, schema, ACL và Unicode normalization.
+In the **SPRING_DATA_LDAP** module, entries are identified by **Distinguished Name (DN)**, accessed via `ContextSource`, `LdapTemplate`, or Spring Data LDAP repositories, and mapped using `@Entry`/`@Id`/`@DnAttribute`. This lesson in the **Testing** chapter guides you through building a dedicated test suite for **DNs containing special characters and Unicode**: from JNDI `LdapName`/`Rdn` and Spring LDAP's `LdapNameBuilder`, to creating/reading/renaming entries in a test directory, safe filter checks, schema, ACLs, and Unicode normalization.
 
-**Nguyên tắc:** không tự nối một giá trị RDN chưa tin cậy vào chuỗi DN. Hãy dùng API DN có cấu trúc, kiểm thử round-trip và xác minh bằng LDAP server thực tế. Đây là bài kiểm thử **định danh LDAP**, không phải bài kiểm tra SQL hay URL encoding.
+**Rule:** never concatenate an untrusted RDN value directly into a DN string. Use structured DN APIs, test round-tripping, and verify against a real LDAP server. This is **LDAP identity** testing, not SQL or URL encoding testing.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **DN string theo RFC 4514**, **LDAP search filter theo RFC 4515** và **LDIF theo RFC 2849**.
-2. Viết bảng test cho dấu phẩy, cộng, bằng, gạch chéo ngược, dấu nháy, dấu chấm phẩy, dấu `#` đầu chuỗi, khoảng trắng đầu/cuối và các ký tự Unicode.
-3. Sử dụng `LdapNameBuilder.add("cn", value)`, `LdapName` và `Rdn` để tạo/đọc DN thay vì ghép chuỗi thủ công.
-4. Kiểm tra **round-trip giá trị RDN** và hiểu tại sao không nên so sánh chuỗi DN hiển thị theo từng ký tự.
-5. Phân biệt Unicode NFC/NFD, quy tắc matching của directory và chính sách chuẩn hóa của ứng dụng.
-6. Viết unit test JUnit 5 và integration test `LdapTemplate` đối với entry trong **OU riêng của môi trường test**.
-7. Kiểm chứng lookup, search, rename, giới hạn base/ACL và xử lý lỗi mà không gây LDAP injection hoặc sửa dữ liệu thật.
+1. Distinguish **DN strings per RFC 4514**, **LDAP search filters per RFC 4515**, and **LDIF per RFC 2849**.
+2. Build a test matrix covering commas, plus signs, equals signs, backslashes, quotes, semicolons, leading `#`, leading/trailing spaces, and Unicode characters.
+3. Use `LdapNameBuilder.add("cn", value)`, `LdapName`, and `Rdn` to create/read DNs instead of manual string concatenation.
+4. Verify **RDN value round-tripping** and understand why display DN strings should not be compared character-by-character.
+5. Distinguish Unicode NFC/NFD, directory matching rules, and application normalization policies.
+6. Write JUnit 5 unit tests and `LdapTemplate` integration tests against entries in an **isolated test-environment OU**.
+7. Verify lookup, search, rename, base/ACL boundaries, and error handling without causing LDAP injection or modifying real data.
 
-## 2. Nền tảng: DN, RDN và attribute
+## 2. Foundations: DN, RDN, and Attribute
 
-Giả sử directory có cây:
+Suppose the directory has the following tree:
 
 ~~~text
 dc=example,dc=org
@@ -34,82 +34,82 @@ dc=example,dc=org
     └── cn=lab-reader
 ~~~
 
-Trong biểu diễn DN:
+In a DN representation:
 
 ~~~text
 cn=Mai\, Nguyễn,ou=dn-test,dc=example,dc=org
-└──── RDN ──────┘ └──────────── phần còn lại ──────────┘
+└──── RDN ──────┘ └──────────── remainder ──────────┘
 ~~~
 
-- **DN** là tên đầy đủ của một entry trong cây, gồm các Relative Distinguished Name.
-- **RDN** là thành phần định danh tương đối với entry cha, ví dụ `cn=Mai\, Nguyễn`.
-- **Tên attribute trong RDN** là `cn`; **giá trị** thực tế là `Mai, Nguyễn` (dấu phẩy là dữ liệu, không phải phần phân tách).
-- **Context base** có thể là `dc=example,dc=org`; khi đó mã Spring LDAP thường làm việc với DN tương đối như `cn=Mai\, Nguyễn,ou=dn-test`.
-- **Schema/`objectClass`** quyết định entry có được dùng `cn`, `sn` và những thuộc tính liên quan hay không.
+- **DN** is an entry's full name in the tree, composed of Relative Distinguished Names.
+- **RDN** is the identifier component relative to the parent entry, e.g., `cn=Mai\, Nguyễn`.
+- **Attribute name in the RDN** is `cn`; the actual **value** is `Mai, Nguyễn` (the comma is data, not a separator).
+- **Context base** may be `dc=example,dc=org`; in that case Spring LDAP code usually works with relative DNs like `cn=Mai\, Nguyễn,ou=dn-test`.
+- **Schema/`objectClass`** determines whether an entry may use `cn`, `sn`, and related attributes.
 
-**Không nhầm dấu phân cách với dữ liệu thực:** `cn=An\+Minh` là một RDN có giá trị `An+Minh`, còn `cn=An+uid=Minh` có thể là **RDN đa trị**, chứa hai cặp attribute–value. Đây là hai DN khác nhau về cấu trúc và không thể hoán đổi.
+**Do not confuse delimiters with literal data:** `cn=An\+Minh` is a single RDN with value `An+Minh`, whereas `cn=An+uid=Minh` can be a **multi-valued RDN** holding two attribute–value pairs. These are structurally different DNs and cannot be interchanged.
 
-### 2.1. Ba chuẩn mã hóa khác nhau
+### 2.1. Three Distinct Encoding Standards
 
-| Ngữ cảnh | Chuẩn / API thích hợp | Ví dụ / mục đích |
+| Context | Standard / appropriate API | Example / purpose |
 | --- | --- | --- |
-| **DN string** | RFC 4514, JNDI `LdapName`/`Rdn`, Spring LDAP `LdapNameBuilder`. | Biểu diễn DN, escape dấu phẩy, cộng, khoảng trắng đặc biệt. |
-| **Search filter** | RFC 4515, `LdapQueryBuilder.where(...).is(value)`, `EqualsFilter`. | Escape `*`, `(`, `)`, `\` và byte NUL trong giá trị filter. |
-| **LDIF** | RFC 2849, biểu diễn dòng, Base64 khi cần. | Xuất/nhập entry; có thể dùng `dn::` nếu DN cần mã hóa Base64. |
-| **URL/HTTP** | URL percent encoding, framework đọc query/path parameter. | Chuyển dữ liệu qua HTTP; **không thay thế** DN/filter escaping. |
+| **DN string** | RFC 4514, JNDI `LdapName`/`Rdn`, Spring LDAP `LdapNameBuilder`. | Represent DNs; escape commas, plus signs, special spaces. |
+| **Search filter** | RFC 4515, `LdapQueryBuilder.where(...).is(value)`, `EqualsFilter`. | Escape `*`, `(`, `)`, `\`, and NUL bytes inside filter values. |
+| **LDIF** | RFC 2849, line representation, Base64 when needed. | Export/import entries; can use `dn::` when a DN needs Base64 encoding. |
+| **URL/HTTP** | URL percent encoding, framework query/path parameter binding. | Transport data over HTTP; **never replaces** DN/filter escaping. |
 
-Một giá trị như `An, Minh` phải được **DN-escape** khi trở thành RDN, và phải được **filter-escape** nếu được đưa vào `(cn=...)`. Đừng escape theo RFC 4514 rồi dùng chuỗi đã escape như một giá trị filter; hai ngữ cảnh khác nhau.
+A value like `An, Minh` must be **DN-escaped** when becoming an RDN, and **filter-escaped** when placed into `(cn=...)`. Never RFC 4514-escape a string and pass that escaped string as a filter value; the two contexts are distinct.
 
-## 3. Danh mục ký tự cần kiểm thử
+## 3. Catalog of Characters to Test
 
-RFC 4514 quy định cú pháp DN string và các trường hợp cần escape, bao gồm những ký tự dành riêng. Tùy JDK/LDAP provider, dạng chuỗi `toString()` có thể chọn cách escape tương đương nhau (ví dụ dạng hex hay gạch chéo ngược). Quan trọng nhất là **cấu trúc DN và giá trị RDN được bảo toàn**.
+RFC 4514 defines DN string syntax and required escape cases, including reserved characters. Depending on JDK/LDAP provider, `toString()` output may pick equivalent escape forms (such as hex encoding or backslash escaping). What matters most is that **DN structure and RDN values are preserved**.
 
-| Giá trị gốc của `cn` | Ký tự cần chú ý | Điều cần chứng minh |
+| Original `cn` value | Character to watch | What to prove |
 | --- | --- | --- |
-| `Mai, Nguyễn` | Dấu phẩy `,`. | Không tạo thêm một RDN. |
-| `An+Minh` | Dấu cộng `+`. | Vẫn là **một giá trị cn**, không bị tách thành RDN đa trị. |
-| `QA=Automation` | Dấu bằng `=`. | Dấu bằng nằm trong giá trị, không mở cặp attribute mới. |
-| `An\Bình` | Gạch chéo ngược `\`. | Ký tự `\` gốc không bị mất hay diễn giải thành escape mới. |
-| `"Mai"` | Nháy kép `"`. | Parse lại DN khôi phục dấu nháy. |
-| `An;Minh` | Dấu chấm phẩy `;`. | DN không bị tách sai ở những parser hỗ trợ cú pháp tương thích. |
-| `#Thủy` | `#` ở đầu giá trị. | Không bị hiểu là biểu diễn hex của giá trị RDN. |
-| ` Lan` | Khoảng trắng đầu chuỗi. | Không bị loại bỏ ngoài ý muốn. |
-| `Lan ` | Khoảng trắng cuối chuỗi. | Không bị mất trong round-trip. |
-| `<An>` | Dấu `<` và `>`. | Giá trị được bảo toàn khi tạo DN. |
-| `Đặng Thị Mỹ` | Unicode dựng sẵn. | Không mất dấu khi qua Java/JNDI. |
-| `Trần Văn Ánh` | Unicode có nhiều dấu thanh. | Chuyển mã UTF-8 và lookup đúng với môi trường thực. |
-| `李小龍` | Ký tự ngoài Latin. | Không giả định dữ liệu chỉ ASCII. |
-| `Nguyễn 👩‍💻` | Unicode ngoài BMP và chuỗi ký tự kết hợp. | Java không làm mất surrogate pair/ký tự khi round-trip. |
+| `Mai, Nguyễn` | Comma `,`. | Does not create an extra RDN. |
+| `An+Minh` | Plus sign `+`. | Remains **one `cn` value**, not split into a multi-valued RDN. |
+| `QA=Automation` | Equals sign `=`. | Equals sign stays in value without starting a new attribute pair. |
+| `An\Bình` | Backslash `\`. | Original `\` is neither lost nor re-interpreted as a new escape. |
+| `"Mai"` | Double quote `"`. | Re-parsing the DN restores the quotes. |
+| `An;Minh` | Semicolon `;`. | DN is not mis-split by parsers supporting compatible syntax. |
+| `#Thủy` | Leading `#`. | Not misinterpreted as a hex-encoded RDN value. |
+| ` Lan` | Leading space. | Not unintentionally stripped. |
+| `Lan ` | Trailing space. | Not lost during round-trip. |
+| `<An>` | `<` and `>` characters. | Value is preserved when building the DN. |
+| `Đặng Thị Mỹ` | Precomposed Unicode. | Diacritics are not lost across Java/JNDI. |
+| `Trần Văn Ánh` | Unicode with multiple tone marks. | UTF-8 encoding and lookup work in real environments. |
+| `李小龍` | Non-Latin characters. | Does not assume ASCII-only data. |
+| `Nguyễn 👩‍💻` | Non-BMP Unicode and grapheme sequences. | Java preserves surrogate pairs/characters across round-trips. |
 
-**Phạm vi test:** Unit test JNDI có thể xác minh nhiều giá trị hơn khả năng schema của từng LDAP server. Một directory nhất định có thể không cho phép emoji, ký tự điều khiển, tên quá dài hoặc attribute sai schema; **test DN syntax PASS không đồng nghĩa LDAP Add sẽ được server chấp nhận**.
+**Test scope:** JNDI unit tests can validate a wider range of values than any single LDAP server's schema allows. A given directory might reject emojis, control characters, overly long names, or schema-invalid attributes; **passing a DN syntax test does not guarantee the server will accept LDAP Add**.
 
-### 3.1. Một DN string hợp lệ có thể có nhiều biểu diễn
+### 3.1. A Valid DN String Can Have Multiple Representations
 
-Ví dụ, một số ký tự có thể được escape bằng ký tự `\` hoặc bằng các octet hex theo RFC 4514. Khi Java `Name.toString()` dựng biểu diễn lại, không nên cố định mọi dấu slash ở đúng vị trí mà không có yêu cầu định dạng cụ thể.
+For example, certain characters can be escaped either with `\` or as RFC 4514 hex octets. When Java's `Name.toString()` reconstructs a string, do not hardcode exact backslash positions unless a specific formatting requirement demands it.
 
-Đối với unit test, ưu tiên:
+In unit tests, prefer asserting:
 
-1. Số lượng RDN đúng.
-2. Loại RDN cuối đúng, ví dụ `cn`.
-3. `Rdn.getValue()` trả lại **giá trị gốc**.
-4. Phần base được giữ như đã khai báo.
-5. Parse lại từ `Name.toString()` vẫn thu được cùng cấu trúc.
+1. Exact number of RDNs.
+2. Correct type of the leaf RDN, e.g., `cn`.
+3. `Rdn.getValue()` returns the **original value**.
+4. The base portion remains as declared.
+5. Re-parsing `Name.toString()` yields the exact same structure.
 
-Việc so sánh chuỗi DN nguyên văn bằng `equals(String)` có thể sai vì chữ hoa/thường của tên attribute, các dạng escape hợp lệ hoặc cách server chuẩn hóa kết quả. Nếu dùng DN như khóa trong hệ thống ứng dụng, cần chính sách định danh, không chỉ lưu chuỗi DN hiển thị.
+Comparing raw DN strings with `equals(String)` can fail due to attribute-name casing, valid alternate escape encodings, or server canonicalization. If using DNs as keys in an application, establish an identity policy rather than merely storing display DN strings.
 
-## 4. Cách dựng DN an toàn với Spring LDAP
+## 4. Building DNs Safely with Spring LDAP
 
-### 4.1. Phản ví dụ: nối chuỗi
+### 4.1. Counter-Example: String Concatenation
 
 ~~~java
-// KHÔNG AN TOÀN:
+// UNSAFE:
 String userCn = inputFromClient;
 String relativeDn = "cn=" + userCn + ",ou=dn-test";
 ~~~
 
-Với `inputFromClient = "Mai, Nguyễn"`, chuỗi `cn=Mai, Nguyễn,ou=dn-test` **không biểu diễn** giá trị cn có dấu phẩy theo cách mong muốn. Với giá trị có dấu cộng, client có thể thay đổi cấu trúc RDN.
+With `inputFromClient = "Mai, Nguyễn"`, the string `cn=Mai, Nguyễn,ou=dn-test` **does not represent** a `cn` value containing a comma as intended. With a plus-containing value, a client can alter the RDN structure.
 
-### 4.2. Dùng `LdapNameBuilder.add(type, value)`
+### 4.2. Using `LdapNameBuilder.add(type, value)`
 
 ~~~java
 import javax.naming.Name;
@@ -127,21 +127,21 @@ public final class DnFactory {
 }
 ~~~
 
-Gọi:
+Usage:
 
 ~~~java
 Name relativeDn = DnFactory.personDn("Mai, Nguyễn");
 System.out.println(relativeDn);
-// Một biểu diễn tương đương: cn=Mai\, Nguyễn,ou=dn-test
+// An equivalent representation: cn=Mai\, Nguyễn,ou=dn-test
 ~~~
 
-`add("cn", commonName)` nhận **giá trị RDN**, không nhận một chuỗi DN đã ghép. API DN có cấu trúc xử lý escape đúng ngữ cảnh, để dấu phẩy trong dữ liệu không trở thành dấu phân cách.
+`add("cn", commonName)` accepts an **RDN value**, not a pre-concatenated DN string. The structured DN API performs context-appropriate escaping so commas in data never turn into delimiters.
 
-Đừng đưa nguyên chuỗi `"cn=Mai, Nguyễn"` vào đối số **giá trị** rồi kỳ vọng API tự hiểu đó là một cặp type/value; nếu dùng như vậy, toàn bộ chuỗi có thể trở thành **giá trị literal** của một RDN `cn`.
+Never pass `"cn=Mai, Nguyễn"` into the **value** argument expecting the API to split type and value; doing so turns the entire string into the **literal value** of a `cn` RDN.
 
-### 4.3. Tạo DN bằng JNDI thuần
+### 4.3. Building DNs with Plain JNDI
 
-Nếu không dùng Spring LDAP, Java cũng có:
+Even without Spring LDAP, Java provides:
 
 ~~~java
 import javax.naming.ldap.LdapName;
@@ -151,19 +151,19 @@ Rdn leaf = new Rdn("cn", "Mai, Nguyễn");
 LdapName full = new LdapName(
         "ou=dn-test,dc=example,dc=org");
 
-// Thêm RDN ở đầu tên DN theo cấu trúc JNDI.
+// Appends the leaf RDN according to JNDI's internal ordering.
 full.add(leaf);
 
 System.out.println(full);
 ~~~
 
-Đây là ví dụ dùng API RDN theo cấu trúc; thứ tự trong `LdapName.getRdns()` được JNDI biểu diễn từ **RDN ít đặc hiệu nhất tới đặc hiệu nhất**, khác thứ tự thường thấy khi đọc DN string từ trái sang phải. Do đó, test cần xác định đúng vị trí của RDN lá.
+This demonstrates the structured RDN API; `LdapName.getRdns()` stores RDNs from **least specific to most specific**, which is the reverse of reading a DN string left-to-right. Tests must index the leaf RDN accordingly.
 
-## 5. Unit test JUnit 5: round-trip những giá trị đặc biệt
+## 5. JUnit 5 Unit Tests: Round-Tripping Special Values
 
-Mục tiêu: tạo DN từ giá trị raw, chuyển thành chuỗi rồi parse lại, kiểm tra **số RDN và đúng giá trị**. Không phụ thuộc LDAP server, schema hoặc kết nối.
+Goal: build a DN from a raw value, serialize it to a string, parse it back, and verify **RDN count and exact value**. No dependency on an LDAP server, schema, or connection.
 
-### 5.1. Dependency
+### 5.1. Dependencies
 
 Gradle Kotlin DSL:
 
@@ -178,9 +178,9 @@ tasks.test {
 }
 ~~~
 
-Trong dự án Spring Boot, starter test thường đã cung cấp JUnit Jupiter. Kiểm tra version dependency do BOM quản lý khi triển khai thực tế.
+In a Spring Boot project, the test starter typically provides JUnit Jupiter. Verify BOM-managed dependency versions in real deployments.
 
-### 5.2. Test parameterized
+### 5.2. Parameterized Test
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -197,16 +197,16 @@ class DistinguishedNameRoundTripTest {
 
     static Stream<String> validCnValues() {
         return Stream.of(
-                "Mai, Nguyễn",       // dấu phẩy
-                "An+Minh",           // dấu cộng
-                "QA=Automation",     // dấu bằng
-                "An\\Bình",          // dấu backslash
-                "\"Mai\"",          // nháy kép
-                "An;Minh",           // dấu chấm phẩy
-                "#Thủy",             // dấu # ở đầu
-                " Lan",              // khoảng trắng đầu
-                "Lan ",              // khoảng trắng cuối
-                "<An>",              // dấu < và >
+                "Mai, Nguyễn",       // comma
+                "An+Minh",           // plus sign
+                "QA=Automation",     // equals sign
+                "An\\Bình",          // backslash
+                "\"Mai\"",          // double quotes
+                "An;Minh",           // semicolon
+                "#Thủy",             // leading #
+                " Lan",              // leading space
+                "Lan ",              // trailing space
+                "<An>",              // < and >
                 "Đặng Thị Mỹ",
                 "Trần Văn Ánh",
                 "李小龍",
@@ -225,28 +225,28 @@ class DistinguishedNameRoundTripTest {
         LdapName parsed = new LdapName(built.toString());
         assertEquals(4, parsed.size());
 
-        // RDN cuối trong getRdns() là leaf 'cn' (đặc hiệu nhất).
+        // Last RDN in getRdns() is the leaf 'cn' (most specific).
         Rdn leaf = parsed.getRdn(parsed.size() - 1);
         assertTrue("cn".equalsIgnoreCase(leaf.getType()));
         assertEquals(rawCn, leaf.getValue());
 
-        // Parser hai chiều bảo toàn cấu trúc DN.
+        // Bidirectional parsing preserves DN structure.
         assertEquals(built, parsed);
     }
 }
 ~~~
 
-**Điểm cần quan sát:** Khi input là `"Mai, Nguyễn"`, test không đếm một dấu phẩy trong chuỗi hiển thị mà kiểm tra `parsed.size() == 4` và `leaf.getValue()`. Nếu bạn dùng phép nối chuỗi sai, parser có thể báo lỗi DN hoặc thêm RDN ngoài ý muốn. Với `"An+Minh"`, test chứng minh đây vẫn là **một** RDN `cn` thay vì một RDN đa trị.
+**What to watch:** When input is `"Mai, Nguyễn"`, the test does not count commas in the display string; it asserts `parsed.size() == 4` and `leaf.getValue()`. If you used naive string concatenation, the parser would throw or add unintended RDNs. With `"An+Minh"`, the test proves it stays **one** `cn` RDN rather than a multi-valued RDN.
 
-### 5.3. Test chống thay đổi cấu trúc do input giống DN
+### 5.3. Testing Resistance to DN-Like Input Structure Manipulation
 
-Một giá trị không tin cậy có thể trông như đoạn DN:
+Untrusted input might resemble a DN fragment:
 
 ~~~text
 cn=Admin,ou=services
 ~~~
 
-Nếu bạn coi đó là **giá trị literal của cn**, nó không được phép thoát ra nhánh `ou=dn-test`:
+If treated as a **literal `cn` value**, it must never escape out of the `ou=dn-test` branch:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -275,23 +275,23 @@ class DnStructureSafetyTest {
 }
 ~~~
 
-Ở đây test xác nhận việc dùng `LdapNameBuilder.add(type, value)` giữ nguyên **phần base do server chọn**. Điều đó không có nghĩa một caller được phép tự chọn bất kỳ DN hoặc OU nào; authorization và ACL vẫn phải được thực thi riêng.
+Here the test confirms that using `LdapNameBuilder.add(type, value)` preserves the **server-selected base**. That does not mean a caller should be allowed to choose arbitrary DNs or OUs; authorization and ACLs still must be enforced separately.
 
-## 6. Unicode: NFC, NFD và sự khác nhau khó nhìn thấy
+## 6. Unicode: NFC, NFD, and Subtle Differences
 
-Hai chuỗi có thể **trông giống nhau với người đọc** nhưng chứa những code point khác nhau. Ví dụ một chữ có dấu có thể là ký tự Unicode dựng sẵn (precomposed) hoặc chữ nền theo sau dấu tổ hợp (combining mark).
+Two strings can **look identical to a human reader** yet contain different code points. For instance, an accented letter can be a precomposed Unicode character or a base letter followed by combining marks.
 
 ~~~text
-NFC:  ký tự đã tổ hợp nếu có dạng dựng sẵn
-NFD:  ký tự nền + các dấu kết hợp được phân tách
+NFC:  composed character when a precomposed form exists
+NFD:  base character + decomposed combining marks
 
-Hai chuỗi nhìn gần như giống nhau
-nhưng UTF-8 bytes và String.equals() có thể khác.
+Two strings look virtually identical
+yet UTF-8 bytes and String.equals() can differ.
 ~~~
 
-**Đây là vấn đề khác với DN escaping.** Escape xử lý ký tự có vai trò cú pháp; normalization xử lý cách biểu diễn Unicode của cùng nội dung theo quy tắc chuẩn hóa.
+**This is a separate concern from DN escaping.** Escaping handles characters with syntactic roles; normalization handles Unicode representation of the same text according to normalization forms.
 
-### 6.1. Test NFC/NFD trên JVM
+### 6.1. Testing NFC/NFD on the JVM
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -319,18 +319,18 @@ class UnicodeNormalizationTest {
 }
 ~~~
 
-Với Unicode normalization, **không mặc định LDAP server so khớp NFC và NFD theo cùng cách**. Một số matching rule có chuẩn hóa, một số directory/schema có hành vi đặc thù. Java `LdapName`, LDAP server và hệ thống đồng bộ ngoài LDAP **không nhất thiết có chung chính sách Unicode**.
+With Unicode normalization, **do not assume the LDAP server matches NFC and NFD identically**. Some matching rules normalize, and some directories/schemas have vendor-specific behavior. Java `LdapName`, the LDAP server, and external sync systems **do not necessarily share the same Unicode policy**.
 
-### 6.2. Chính sách normalization cho ứng dụng
+### 6.2. Application Normalization Policy
 
-Nếu ứng dụng cấp tên cho **entry mới**, bạn có thể cân nhắc chuẩn hóa **NFC trước khi tạo DN và trước khi ghi attribute**. Tuy nhiên:
+When the application assigns names for **new entries**, you can consider normalizing to **NFC before building the DN and writing attributes**. However:
 
-- Đây phải là **quy tắc thống nhất và được công bố** ở tầng ứng dụng, không phải thay đổi âm thầm trong mapper.
-- Khi **đọc hoặc lookup entry đã tồn tại**, không tự biến đổi tên/RDN rồi đoán DN mới; điều đó có thể làm sai định danh đối tượng hiện có.
-- Không áp đặt `String.toLowerCase()` hoặc bỏ dấu tiếng Việt để tạo DN. Những thao tác đó làm thay đổi tên và có thể gây trùng/collision.
-- Nếu hệ thống chuyển sang server khác, phải kiểm tra matching rule và migration của identifier trước khi áp chính sách mới.
+- This must be a **consistent, documented rule** at the application layer, not a silent mutation inside a mapper.
+- When **reading or looking up existing entries**, do not transform names/RDNs to guess a new DN; doing so can misidentify existing objects.
+- Never apply `String.toLowerCase()` or strip Vietnamese diacritics to form DNs. Those transformations alter names and risk collisions.
+- When migrating servers, verify matching rules and identifier migration before adopting a new policy.
 
-Thí dụ hàm chuẩn hóa **chỉ dành cho quy trình tạo mới đã chốt chính sách**:
+Example normalization helper **only for a new-entry creation flow with an agreed policy**:
 
 ~~~java
 import java.text.Normalizer;
@@ -341,30 +341,30 @@ public final class DisplayNamePolicy {
 
     public static String toNfcForNewEntry(String raw) {
         if (raw == null) {
-            throw new IllegalArgumentException("Ten khong duoc null");
+            throw new IllegalArgumentException("Name must not be null");
         }
         return Normalizer.normalize(raw, Normalizer.Form.NFC);
     }
 }
 ~~~
 
-**Không dùng** `Normalizer.normalize(...)` để “sửa” DN từ directory trước mỗi thao tác delete/rename khi chưa có bằng chứng matching rule và yêu cầu dữ liệu tương thích.
+**Do not use** `Normalizer.normalize(...)` to "fix" DNs coming from the directory before delete/rename operations without verifying matching rules and data compatibility requirements.
 
-## 7. Ký tự đặc biệt nào nên được giữ, ký tự nào cần từ chối?
+## 7. Which Special Characters Should Be Kept vs. Rejected?
 
-Escape đúng cú pháp **không thay thế validation**. Một tên có dấu phẩy, cộng, khoảng trắng đầu/cuối hoặc Unicode có thể là dữ liệu hợp lệ; nhưng ứng dụng có thể đặt giới hạn theo nghiệp vụ và schema.
+Syntactically valid escaping **does not replace validation**. A name with commas, plus signs, leading/trailing spaces, or Unicode may be valid data; still, the application may enforce business and schema limits.
 
-| Tình huống | Hành vi khuyến nghị |
+| Scenario | Recommended behavior |
 | --- | --- |
-| Tên chứa dấu phẩy, cộng, bằng, dấu gạch chéo ngược. | Cho phép nếu nghiệp vụ hợp lệ, dựng DN bằng API cấu trúc. |
-| Tên chứa chữ tiếng Việt, Hán tự hoặc ký tự ngoài BMP. | Kiểm tra khả năng server/schema; không mặc định cấm Unicode. |
-| Tên rỗng hoặc chỉ toàn khoảng trắng. | Thường từ chối ở validation cấp ứng dụng. |
-| Tên chứa NUL, CR, LF hoặc ký tự điều khiển. | Thường từ chối theo policy để tránh dữ liệu khó quản lý/log injection. |
-| Tên vượt giới hạn độ dài nghiệp vụ. | Từ chối rõ ràng; không tự cắt chuỗi làm thay đổi DN. |
-| Tên có khoảng trắng đầu/cuối. | Quyết định chính sách rõ: **giữ và escape**, hoặc từ chối. Không tự `trim` rồi âm thầm đổi tên. |
-| Tên có Unicode surrogate không hợp lệ. | Từ chối chuỗi không hợp lệ trước khi encode UTF-8. |
+| Name contains comma, plus, equals, or backslash. | Allow if valid for the domain; build DN via structured API. |
+| Name contains Vietnamese, CJK, or non-BMP characters. | Check server/schema support; do not reject Unicode by default. |
+| Empty or whitespace-only name. | Typically reject in application-level validation. |
+| Name contains NUL, CR, LF, or control characters. | Typically reject by policy to prevent unmanageable data/log injection. |
+| Name exceeds business length limit. | Reject explicitly; never silently truncate and alter the DN. |
+| Name has leading/trailing spaces. | Pick an explicit policy: **preserve and escape**, or reject. Never silently `trim` and rename. |
+| Name contains unpaired Unicode surrogates. | Reject invalid strings prior to UTF-8 encoding. |
 
-### 7.1. Hàm validation minh họa
+### 7.1. Illustrative Validation Function
 
 ~~~java
 public final class RdnValuePolicy {
@@ -373,35 +373,35 @@ public final class RdnValuePolicy {
 
     public static String requireValidCommonName(String value) {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("cn khong hop le");
+            throw new IllegalArgumentException("Invalid cn");
         }
 
-        // Đếm Unicode code point thay vì UTF-16 code unit.
+        // Count Unicode code points rather than UTF-16 code units.
         int count = value.codePointCount(0, value.length());
         if (count > 128) {
-            throw new IllegalArgumentException("cn qua dai");
+            throw new IllegalArgumentException("cn is too long");
         }
 
-        // Duyệt code point để phát hiện ký tự điều khiển và
-        // surrogate lẻ chưa tạo thành một Unicode scalar hợp lệ.
+        // Iterate code points to detect control characters and
+        // lone surrogates that do not form a valid Unicode scalar.
         for (int i = 0; i < value.length();) {
             int codePoint = value.codePointAt(i);
             if (Character.isISOControl(codePoint)
                     || (codePoint >= 0xD800 && codePoint <= 0xDFFF)) {
                 throw new IllegalArgumentException(
-                        "cn chua ky tu dieu khien/Unicode khong hop le");
+                        "cn contains control or invalid Unicode characters");
             }
             i += Character.charCount(codePoint);
         }
 
-        return value; // Giữ nguyên dữ liệu; không trim/lowercase.
+        return value; // Preserve data as-is; no trim/lowercase.
     }
 }
 ~~~
 
-Giới hạn `128 code point` là **ví dụ nghiệp vụ**, không phải giới hạn DN chung của LDAP. LDAP server/schema có thể có quy tắc khác về giá trị attribute, độ dài và ký tự. Ứng dụng nên kiểm thử những trường hợp lỗi thực tế, và dùng một quy tắc nhất quán cho tất cả đường **create/rename**.
+The `128 code point` limit is a **business example**, not a universal LDAP DN limit. Your LDAP server/schema may enforce different attribute value, length, and character rules. Applications should test real failure cases and apply one consistent rule across all **create/rename** paths.
 
-### 7.2. Test validation
+### 7.2. Validation Tests
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -435,35 +435,35 @@ class RdnValuePolicyTest {
 }
 ~~~
 
-Điểm cần nhớ: **tên chứa ký tự có ý nghĩa trong DN không tự động là tên độc hại**. Nếu ứng dụng cần hỗ trợ người dùng có dấu phẩy trong tên, cách đúng là escape bằng `LdapNameBuilder`, không phải xóa dấu phẩy khỏi tên.
+Remember: **a name containing DN-significant characters is not automatically malicious**. If the application must support users with commas in their names, the right solution is escaping via `LdapNameBuilder`, not stripping commas from names.
 
-## 8. Kiểm thử DN khác kiểm thử LDAP filter
+## 8. Testing DNs Differs from Testing LDAP Filters
 
-LDAP **DN** và LDAP **search filter** không dùng chung bộ ký tự escape. Đây là nguồn lỗi phổ biến nhất khi xử lý username và tên hiển thị chứa dấu ngoặc, dấu sao, gạch chéo ngược.
+LDAP **DNs** and LDAP **search filters** do not share the same escape rules. This is one of the most common bug sources when handling usernames and display names with parentheses, asterisks, and backslashes.
 
-Giả sử người dùng gửi:
+Suppose a user submits:
 
 ~~~text
 Mai*(Nguyễn)
 ~~~
 
-Hai thao tác khác nhau:
+Two distinct operations:
 
 ~~~java
-// Dùng giá trị làm cn trong DN:
+// Using the value as cn inside a DN:
 Name dn = LdapNameBuilder.newInstance("ou=dn-test")
         .add("cn", userInput)
         .build();
 
-// Dùng giá trị làm assertion value trong search filter:
+// Using the value as an assertion value in a search filter:
 LdapQuery query = LdapQueryBuilder.query()
         .base("ou=dn-test")
         .where("cn").is(userInput);
 ~~~
 
-Ở trường hợp DN, `Rdn`/`LdapNameBuilder` xử lý giá trị theo RFC 4514. Ở trường hợp filter, `.is(userInput)` của Spring LDAP escape giá trị theo RFC 4515 (ví dụ `*` và dấu ngoặc), không cho input tạo wildcard hoặc nhánh filter không được chỉ định.
+For the DN case, `Rdn`/`LdapNameBuilder` encodes the value per RFC 4514. For the filter case, Spring LDAP's `.is(userInput)` escapes the value per RFC 4515 (such as `*` and parentheses), preventing input from introducing wildcards or unintended filter branches.
 
-### 8.1. Unit test escape giá trị filter
+### 8.1. Unit Testing Filter Value Escaping
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -481,44 +481,44 @@ class LdapFilterEscapingTest {
                 .toLowerCase(Locale.ROOT);
 
         assertTrue(encoded.startsWith("(cn="));
-        assertTrue(encoded.contains("\\2a")); // * literal
+        assertTrue(encoded.contains("\\2a")); // literal *
         assertTrue(encoded.contains("\\28")); // (
         assertTrue(encoded.contains("\\29")); // )
     }
 }
 ~~~
 
-Không lấy `dn.toString()` từ trường hợp DN rồi đặt vào giá trị filter và cho rằng đã an toàn/đúng ý nghĩa. Nếu muốn tìm theo **DN**, hãy dùng API lookup theo `Name` khi đã xác định đúng entry, hoặc biểu thức filter phù hợp schema và giá trị cần tìm.
+Never take `dn.toString()` from the DN case, paste it into a filter value, and assume it is safe or semantically right. When looking up by **DN**, use the `Name`-based lookup API once you know the exact entry, or use a filter expression matching the schema and target value.
 
-### 8.2. Phân biệt lỗi logic và lỗi permission
+### 8.2. Distinguishing Logic Errors from Permission Errors
 
-Nếu lookup theo DN có Unicode trả “không thấy entry”, nguyên nhân có thể là:
+If a lookup for a Unicode DN returns "entry not found", causes may include:
 
-- Dữ liệu RDN thực khác chuỗi đầu vào (dấu/cách normalization).
-- DN tương đối sai base hoặc OU đã thay đổi.
-- Server áp ACL hoặc referral làm entry không khả dụng.
-- Entry bị rename nhưng client dùng DN cũ.
-- Schema/matching rule của attribute không giống giả định.
+- Actual RDN data differs from the input string (diacritics/normalization differences).
+- Relative DN has the wrong base or the OU moved.
+- Server ACLs or referrals make the entry inaccessible.
+- Entry was renamed while the client used a stale DN.
+- Attribute schema/matching rule differs from assumptions.
 
-**Không giải quyết lỗi này bằng cách bỏ escape và tự ghép DN thô.**
+**Never "solve" this by removing escaping and concatenating raw DNs.**
 
-## 9. Kiểm thử tích hợp: tạo, đọc, tìm và dọn entry
+## 9. Integration Testing: Create, Read, Search, and Clean Up Entries
 
-Unit test xác nhận cú pháp Java. Integration test mới kiểm tra được **schema của server, quy tắc matching, TLS, ACL và hành vi LDAP thật**.
+Unit tests verify Java syntax. Integration tests verify **server schema, matching rules, TLS, ACLs, and real LDAP behavior**.
 
-### 9.1. Chuẩn bị directory riêng
+### 9.1. Preparing an Isolated Directory
 
-Chỉ sử dụng một OU của **môi trường thử nghiệm**, ví dụ:
+Use only an OU in a **test environment**, for example:
 
 ~~~text
 dc=example,dc=org
 └── ou=dn-test
-    └── (các entry được tạo và xóa trong test)
+    └── (entries created and deleted during tests)
 ~~~
 
-Entry cha `ou=dn-test,dc=example,dc=org` phải được tạo từ trước. Tài khoản chạy integration test chỉ được cấp quyền add/read/search/delete trên OU test (và rename nếu có bài test rename), không dùng tài khoản quản trị production.
+The parent entry `ou=dn-test,dc=example,dc=org` must exist beforehand. The integration test account should only have add/read/search/delete permissions on the test OU (plus rename if rename tests exist), never a production admin account.
 
-`application-ldap-test.yml` được **người học cấu hình trong dự án của mình**:
+`application-ldap-test.yml` configured **by the learner in their own project**:
 
 ~~~yaml
 spring:
@@ -529,11 +529,11 @@ spring:
     password: ${LDAP_TEST_BIND_PASSWORD}
 ~~~
 
-Không hardcode mật khẩu trong Git. LDAPS/StartTLS phải được cấu hình chứng chỉ tin cậy trong JVM; không tắt certificate validation cho test rồi vô tình mang cấu hình đó sang production.
+Never hardcode passwords in Git. LDAPS/StartTLS must be configured with trusted certificates in the JVM; never disable certificate validation for tests and risk carrying that config into production.
 
-### 9.2. Integration test `LdapTemplate.bind` và `lookup`
+### 9.2. Integration Testing `LdapTemplate.bind` and `lookup`
 
-Ví dụ JUnit 5 + Spring Boot, chỉ chạy khi người học chủ động bật biến môi trường `LDAP_INTEGRATION_TEST=true` và đã cung cấp endpoint test:
+JUnit 5 + Spring Boot example, running only when the learner explicitly enables `LDAP_INTEGRATION_TEST=true` and provides a test endpoint:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -582,7 +582,7 @@ class UnicodeDnIntegrationTest {
 
         boolean created = false;
         try {
-            // Chỉ ADD trong OU test đã tồn tại.
+            // ADD only inside the pre-existing test OU.
             ldapTemplate.bind(dn, null, attrs);
             created = true;
 
@@ -594,7 +594,7 @@ class UnicodeDnIntegrationTest {
             assertEquals(cn, actualCn);
         } finally {
             if (created) {
-                // Xóa đúng DN do test vừa tạo.
+                // Delete the exact DN created by this test.
                 ldapTemplate.unbind(dn);
             }
         }
@@ -602,20 +602,20 @@ class UnicodeDnIntegrationTest {
 }
 ~~~
 
-**Giới hạn của ví dụ:** Nó cần project Spring Boot, Spring LDAP, kết nối và OU test đã cấu hình; không tự tạo directory. Phải kiểm tra `objectClass` và attribute bắt buộc theo schema server. Nếu bind được thực hiện thành công nhưng response bị mất trước khi biến `created` chuyển thành true, entry test có thể còn trên server; trong CI nên có cơ chế đối soát/dọn dữ liệu test theo nhãn, không xóa cả OU bừa bãi.
+**Limitations of this example:** It requires a configured Spring Boot project, Spring LDAP, connection, and test OU; it does not provision a directory itself. Verify `objectClass` and required attributes against the server schema. If `bind` succeeds on the server yet the response is lost before `created` becomes `true`, the test entry may linger on the server; in CI, maintain tagged test-data reconciliation/cleanup rather than wiping an entire OU indiscriminately.
 
-### 9.3. Test tìm bằng filter và so sánh với lookup
+### 9.3. Testing Filter Search and Comparing with Lookup
 
-Sau khi tạo entry, hãy kiểm tra hai đường đọc:
+After creating the entry, verify both read paths:
 
 ~~~java
-// LOOKUP: đã biết DN tương đối đúng.
+// LOOKUP: exact relative DN is known.
 String byDn = ldapTemplate.lookup(
         dn,
         (AttributesMapper<String>) attributes ->
                 attributes.get("cn").get().toString());
 
-// SEARCH: tìm theo attribute cn, dùng builder escape giá trị.
+// SEARCH: query by cn attribute, using builder to escape the value.
 LdapQuery q = LdapQueryBuilder.query()
         .base("ou=dn-test")
         .where("cn").is(cn);
@@ -626,19 +626,19 @@ List<String> matches = ldapTemplate.search(
                 attributes.get("cn").get().toString());
 ~~~
 
-Đây là đoạn minh họa **nằm trong cùng test hoặc service**, nơi `dn`, `cn` và `ldapTemplate` đã có giá trị; cần import `java.util.List`, `LdapQuery`, `LdapQueryBuilder` tương ứng.
+This snippet illustrates code **inside the same test or service** where `dn`, `cn`, and `ldapTemplate` are already available; include imports for `java.util.List`, `LdapQuery`, and `LdapQueryBuilder`.
 
-Hai đường kiểm tra **không giống nhau về ngữ nghĩa**:
+These two read paths **are not semantically identical**:
 
-- `lookup(Name)` đọc entry ở DN cụ thể, không phải tìm mọi entry có `cn` bằng giá trị đó.
-- `search(...)` đánh giá filter theo matching rule, base/scope và ACL, nên có thể trả 0, 1 hoặc nhiều entry.
-- Nếu server có normalize Unicode hoặc so khớp `cn` không phân biệt hoa/thường, việc query trả entry không chứng minh raw String và DN string giống từng byte.
+- `lookup(Name)` reads the entry at a specific DN, rather than finding every entry with that `cn` value.
+- `search(...)` evaluates the filter under matching rules, base/scope, and ACLs, so it may return 0, 1, or many entries.
+- If the server normalizes Unicode or compares `cn` case-insensitively, a search returning an entry does not prove the raw string and DN string match byte-for-byte.
 
-Không lấy một entry bất kỳ trong kết quả search làm kết luận danh tính khi có nhiều kết quả; nếu cần định danh ổn định, sử dụng thuộc tính như `entryUUID`/`objectGUID` phù hợp provider.
+Do not pick an arbitrary entry from search results as a definitive identity when multiple matches exist; if you need a stable identifier, use provider attributes such as `entryUUID`/`objectGUID`.
 
-### 9.4. Kiểm thử rename/Modify DN
+### 9.4. Testing Rename / Modify DN
 
-Đổi RDN là một phép **Modify DN**, khác với update thuộc tính `cn`:
+Changing an RDN is a **Modify DN** operation, distinct from updating the `cn` attribute:
 
 ~~~java
 Name oldDn = LdapNameBuilder.newInstance("ou=dn-test")
@@ -646,47 +646,47 @@ Name oldDn = LdapNameBuilder.newInstance("ou=dn-test")
 Name newDn = LdapNameBuilder.newInstance("ou=dn-test")
         .add("cn", "Mai+Nguyễn").build();
 
-// Chỉ gọi khi oldDn là entry TEST đang tồn tại,
-// newDn chưa tồn tại và ACL cho phép rename.
+// Call only when oldDn exists as a TEST entry,
+// newDn does not exist yet, and ACLs permit rename.
 ldapTemplate.rename(oldDn, newDn);
 ~~~
 
-Đoạn code là minh họa cho thao tác trong **directory test**; không chạy nguyên văn nếu chưa tạo entry nguồn. Trong integration test hoàn chỉnh, xác minh:
+This code illustrates the operation in a **test directory**; do not run it verbatim without first creating the source entry. In a complete integration test, verify:
 
-1. Trước rename, lookup oldDn thành công.
-2. Sau rename, lookup newDn thành công và trả entry phù hợp.
-3. Lookup oldDn không còn chỉ tới cùng entry như trước (tùy referral/alias policy).
-4. Các thuộc tính RDN và stable ID có hành vi đúng với server.
-5. Cleanup thực hiện ở **DN mới** sau khi rename thành công, kể cả khi test assertion thất bại.
+1. Before rename, `lookup(oldDn)` succeeds.
+2. After rename, `lookup(newDn)` succeeds and returns the expected entry.
+3. `lookup(oldDn)` no longer resolves to the same entry (subject to referral/alias policy).
+4. RDN attributes and stable IDs behave properly on the server.
+5. Cleanup targets the **new DN** after rename succeeds, even if test assertions fail.
 
-Directory có thể từ chối rename hoặc có quy tắc quản lý RDN riêng. Không tự kết luận Spring LDAP sẽ cập nhật mọi group membership hoặc các hệ ngoài LDAP tham chiếu DN cũ.
+Directories may disallow renames or enforce specific RDN rules. Never assume Spring LDAP automatically updates group memberships or external systems referencing the old DN.
 
-## 10. LDAP server và Unicode normalization: test theo nguồn có thẩm quyền
+## 10. LDAP Server and Unicode Normalization: Test Against the Authoritative Source
 
-### 10.1. Test trên máy chủ thật
+### 10.1. Testing on a Real Server
 
-Với hai giá trị `NFC` và `NFD` của cùng tên hiển thị:
+Given `NFC` and `NFD` forms of the same display name:
 
-1. Chỉ trong OU test, tạo entry với giá trị được chọn theo chính sách hiện có.
-2. Lookup bằng **DN thực** và đọc lại `cn`.
-3. Tìm bằng filter `(cn=...)` với NFC rồi NFD, dùng query builder.
-4. Ghi nhận server có trả cùng entry hay không, và attribute đọc lại có bị chuẩn hóa không.
-5. Lặp lại trên từng provider được hỗ trợ; không suy hành vi từ một LDAP server sang tất cả server.
+1. Inside the test OU only, create an entry with the form dictated by current policy.
+2. Look up by **real DN** and read back `cn`.
+3. Search with `(cn=...)` using NFC and then NFD via the query builder.
+4. Record whether the server returns the same entry and whether the read-back attribute was normalized.
+5. Repeat for every supported provider; never extrapolate one LDAP server's behavior to all servers.
 
-Không đồng thời tạo hai entry có DN khác nhau chỉ bởi normalization rồi cho rằng directory bắt buộc coi chúng là độc lập. Directory có thể phát hiện trùng dựa trên matching rule/canonicalization riêng. Kiểm thử phải quan sát hành vi thực tế và dọn sạch dữ liệu test.
+Do not create two entries whose DNs differ solely by normalization assuming the directory must treat them as distinct. Directories may detect collisions via their own matching rules/canonicalization. Tests must observe real behavior and clean up test data.
 
-### 10.2. DN không phải stable ID của người dùng
+### 10.2. DNs Are Not Stable User IDs
 
-Nếu `cn=Mai\, Nguyễn,ou=people` được rename thành `cn=Mai Nguyen,ou=people`, DN đổi nhưng thực thể có thể vẫn là cùng người. Vì vậy:
+If `cn=Mai\, Nguyễn,ou=people` is renamed to `cn=Mai Nguyen,ou=people`, the DN changes while the entity remains the same person. Therefore:
 
-- **Không dùng DN string đã escape** làm khóa liên kết bất biến giữa LDAP và database nếu còn yêu cầu rename/move.
-- Với directory hỗ trợ RFC 4530, cân nhắc `entryUUID`; với Active Directory, cân nhắc `objectGUID` nhưng phải chuyển đúng 16 byte nhị phân.
-- Khi dùng repository/ODM, `@Id Name dn` thể hiện **DN trong directory**, không phải một ID tự tăng hay stable business ID.
-- Khi so sánh dữ liệu giữa hai server, cần namespace nguồn và quy tắc đồng bộ/replication phù hợp.
+- **Never use an escaped DN string** as an immutable foreign key between LDAP and a database if rename/move operations exist.
+- For RFC 4530-compliant directories, consider `entryUUID`; for Active Directory, consider `objectGUID` while decoding its 16 binary bytes accurately.
+- When using repositories/ODM, `@Id Name dn` represents the **directory DN**, not an auto-increment or stable business ID.
+- When comparing data across servers, account for source namespaces and synchronization/replication rules.
 
-## 11. Kiểm thử kết hợp Spring Data LDAP ODM và Repository
+## 11. Combined Testing with Spring Data LDAP ODM and Repositories
 
-Trong Spring Data LDAP, entity thường có DN qua `@Id` và có thể dùng `@DnAttribute` để ánh xạ RDN:
+In Spring Data LDAP, entities typically carry the DN via `@Id` and may use `@DnAttribute` to map RDNs:
 
 ~~~java
 import javax.naming.Name;
@@ -714,30 +714,30 @@ public class TestPersonEntry {
 
     public TestPersonEntry() {}
 
-    // Getters, setters và constructor theo dự án.
+    // Getters, setters, and constructors per project conventions.
 }
 ~~~
 
-Đối với entity trên, **không gán DN từ chuỗi nối thủ công**. Khi cần tạo entity mới, kiểm tra cách ODM tính DN từ `@DnAttribute(index=0)`, trạng thái `@Id` và `@Entry.base` theo phiên bản Spring Data LDAP. Khi đọc một entry đã tồn tại, xác minh:
+For this entity, **never assign a DN from manually concatenated strings**. When creating new entities, verify how ODM computes the DN from `@DnAttribute(index=0)`, `@Id` state, and `@Entry.base` in your Spring Data LDAP version. When reading existing entries, verify:
 
-| Tình huống | Điều cần assert |
+| Scenario | What to assert |
 | --- | --- |
-| `cn` chứa dấu phẩy. | `commonName` trả đúng giá trị raw; `dn` vẫn có RDN hợp lệ. |
-| `cn` chứa dấu cộng. | Được ánh xạ thành một `cn` string, không bị hiểu là RDN đa trị. |
-| `cn` có Unicode. | ODM không làm mất dấu hoặc đổi encoding ngoài chính sách. |
-| Entry bị rename. | DN trên entity đọc lại phản ánh tên mới; không lấy cache cũ làm định danh. |
-| `@Id` bị gán DN sai trước `save`. | Không tạo/ghi sang OU khác; repository không được coi là cơ chế kiểm soát authorization. |
-| Field ngoài schema không được ghi. | Server/ACL từ chối đúng; test bảo toàn attribute khác. |
+| `cn` contains a comma. | `commonName` returns the exact raw value; `dn` still holds a valid RDN. |
+| `cn` contains a plus sign. | Mapped as a single `cn` string, not parsed as a multi-valued RDN. |
+| `cn` contains Unicode. | ODM preserves diacritics and encoding per policy. |
+| Entry was renamed. | DN on the re-read entity reflects the new name; stale cached DNs are not trusted as identity. |
+| `@Id` set to wrong DN before `save`. | Does not create/write into another OU; repositories are not treated as authorization controls. |
+| Field outside schema is not written. | Server/ACLs reject appropriately; test preserves other attributes. |
 
-**Đặc biệt:** `LdapRepository.save(entity)` không nên bị hiểu là một upsert tự động dựa trên sự tồn tại thực tế của entry. Trong nhiều cách triển khai, DN/`@Id` đã có khiến object được coi là existing; nếu muốn thử create trên entity mới phải thiết kế `@DnAttribute`/newness đúng. Các test DN có ký tự đặc biệt phải kết hợp với kiểm thử create/update của repository nếu ứng dụng thật sử dụng ODM để ghi dữ liệu.
+**Important:** `LdapRepository.save(entity)` should not be assumed to perform an automatic upsert based on actual server entry existence. In many implementations, a populated DN/`@Id` marks the object as existing; to test creation on new entities, configure `@DnAttribute`/newness detection properly. Special-character DN tests should cover repository create/update flows if the real app uses ODM for writes.
 
-## 12. Kiểm thử LDIF và công cụ dòng lệnh
+## 12. Testing LDIF and Command-Line Tools
 
-### 12.1. DN trong LDIF
+### 12.1. DNs in LDIF
 
-LDIF dùng một dạng biểu diễn khác với Java `LdapName.toString()`. Đặc biệt, giá trị DN có ký tự không thuộc ASCII có thể cần biểu diễn **Base64** trên dòng `dn::`.
+LDIF uses a different representation from Java `LdapName.toString()`. Specifically, DN values containing non-ASCII characters may require **Base64** encoding on a `dn::` line.
 
-Ví dụ ASCII có dấu phẩy trong **giá trị cn**, escape theo DN string:
+ASCII example with a comma in the **`cn` value**, escaped as a DN string:
 
 ~~~ldif
 dn: cn=Mai\, Nguyen,ou=dn-test,dc=example,dc=org
@@ -749,11 +749,11 @@ cn: Mai, Nguyen
 sn: Test
 ~~~
 
-Với tên `Nguyễn` có dấu, sử dụng công cụ xuất LDIF đáng tin cậy hoặc tạo Base64 đúng theo RFC 2849, **không** tự thay dấu tiếng Việt bằng dấu hỏi hoặc xóa dấu để ép file về ASCII. Dòng `dn::` chứa Base64 của **toàn bộ DN string đã biểu diễn đúng**, khác với việc escape RDN.
+With accented names like `Nguyễn`, use a reliable LDIF export tool or RFC 2849-compliant Base64 encoding; **never** replace Vietnamese diacritics with question marks or strip accents to force ASCII. A `dn::` line holds the Base64 encoding of the **entire properly formatted DN string**, distinct from RDN escaping.
 
-### 12.2. Kiểm tra `ldapsearch`
+### 12.2. Verifying with `ldapsearch`
 
-Trong directory test được cấp quyền:
+Against an authorized test directory:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -763,62 +763,62 @@ ldapsearch -LLL -x \
   "(objectClass=inetOrgPerson)" dn cn sn
 ~~~
 
-Quan sát DN server trả về và so sánh với kết quả `LdapTemplate.lookup(...)`. `-W` đọc mật khẩu tương tác; không đưa secret thẳng vào command line. Nếu công cụ CLI và Java khác kết quả, kiểm tra base/scope, account bind, ACL, TLS, projection và Unicode matching rule.
+Inspect the DN returned by the server and compare it with `LdapTemplate.lookup(...)` output. `-W` prompts interactively for the password; never put secrets directly on the command line. When CLI and Java results diverge, inspect base/scope, bind account, ACLs, TLS, attribute projection, and Unicode matching rules.
 
-Đối với lookup theo DN chính xác, phải đưa DN có cấu trúc/escape hợp lệ và **quote đúng trong shell**. Shell quoting chỉ bảo vệ trình thông dịch lệnh, **không thay** RFC 4514 hoặc RFC 4515.
+For exact-DN lookups, supply a properly structured/escaped DN and **quote it appropriately in the shell**. Shell quoting protects the command interpreter; it **does not replace** RFC 4514 or RFC 4515 escaping.
 
-## 13. Ma trận kiểm thử chấp nhận
+## 13. Acceptance Testing Matrix
 
-| Nhóm | Dữ liệu hoặc thao tác | Kỳ vọng |
+| Group | Data or operation | Expectation |
 | --- | --- | --- |
-| Dấu phẩy | `Mai, Nguyễn`. | RDN `cn` chứa đúng giá trị; base không đổi. |
-| Dấu cộng | `An+Minh`. | Một giá trị cn, không tự thành multi-valued RDN. |
-| Dấu bằng | `QA=Automation`. | Không tách thành cặp attribute mới. |
-| Gạch chéo ngược | `An\Bình`. | Parse lại giữ nguyên dấu gạch chéo ngược gốc. |
-| Nháy kép/chấm phẩy | `"Mai"`, `An;Minh`. | Round-trip thành công hoặc lý do server từ chối được ghi nhận rõ. |
-| `#` đầu giá trị | `#Thủy`. | Không thành dạng hex RDN ngoài ý muốn. |
-| Khoảng trắng | ` Lan`, `Lan `. | Bảo toàn hoặc từ chối theo policy; không tự trim. |
-| Unicode tiếng Việt | `Đặng Thị Mỹ`. | JNDI round-trip đúng và integration test đọc lại đúng. |
-| Unicode ngoài Latin | `李小龍`. | Unit test parser không giả định ASCII. |
-| Unicode ngoài BMP | `Nguyễn 👩‍💻`. | Không mất code point; server có thể áp policy riêng. |
-| NFC/NFD | Cùng tên hiển thị theo hai cách biểu diễn. | Ghi nhận rõ normalization policy và server matching. |
-| Chuỗi giống DN | `cn=Admin,ou=services` làm giá trị cn. | Không thay đổi số RDN/base nhờ builder. |
-| Filter injection | `Mai*(Nguyễn)`. | Dùng filter builder; dấu `*`/`(`/`)` là literal. |
-| Control characters | Null, CR, LF, surrogate lẻ. | Bị validation từ chối theo policy ứng dụng. |
-| Base sai | DN bị ghép lặp `dc=example,dc=org`. | Test phát hiện lookup sai; không tự sửa bằng cách bỏ escape. |
-| Rename DN | Đổi tên trong OU test. | DN mới tìm được; cleanup đúng DN; không bỏ sót entry. |
-| ACL thiếu | Account không được read/create. | Phân biệt thiếu quyền với dữ liệu không tồn tại. |
-| Schema sai | Thiếu `sn` cho `person`. | Server từ chối; không báo DN escape lỗi nếu thực tế là schema. |
+| Comma | `Mai, Nguyễn`. | `cn` RDN contains exact value; base unchanged. |
+| Plus sign | `An+Minh`. | Single `cn` value, does not become a multi-valued RDN. |
+| Equals sign | `QA=Automation`. | Does not split into a new attribute pair. |
+| Backslash | `An\Bình`. | Re-parsing preserves the original backslash. |
+| Quotes / semicolon | `"Mai"`, `An;Minh`. | Round-trip succeeds or server rejection reason is explicitly documented. |
+| Leading `#` | `#Thủy`. | Does not turn into an unintended hex RDN. |
+| Spaces | ` Lan`, `Lan `. | Preserved or rejected per policy; never silently trimmed. |
+| Vietnamese Unicode | `Đặng Thị Mỹ`. | JNDI round-trip and integration read-back succeed. |
+| Non-Latin Unicode | `李小龍`. | Unit parser tests do not assume ASCII. |
+| Non-BMP Unicode | `Nguyễn 👩‍💻`. | No code points lost; server may enforce its own policy. |
+| NFC/NFD | Same display name in two forms. | Normalization policy and server matching behavior explicitly recorded. |
+| DN-like string | `cn=Admin,ou=services` as `cn` value. | Builder keeps RDN count and base intact. |
+| Filter injection | `Mai*(Nguyễn)`. | Filter builder treats `*`/`(`/`)` as literals. |
+| Control characters | Null, CR, LF, lone surrogate. | Rejected by validation per application policy. |
+| Wrong base | Duplicated `dc=example,dc=org` in DN. | Test catches lookup error; never "fix" by removing escaping. |
+| Rename DN | Rename within test OU. | New DN resolves; cleanup deletes new DN; nothing left behind. |
+| Missing ACL | Account denied read/create. | Distinguishes missing permissions from missing data. |
+| Invalid schema | Missing `sn` for `person`. | Server rejects; do not misreport schema failures as DN escaping bugs. |
 
-### 13.1. Phân loại test để tiết kiệm công sức
+### 13.1. Organizing Tests to Save Effort
 
-- **Unit test:** kiểm tra cú pháp `LdapNameBuilder`, `Rdn`, escaping và Unicode normalization, chạy nhanh không cần server.
-- **Integration test:** kiểm tra `bind`, `lookup`, `search`, `rename`/`unbind`, schema/ACL, TLS và tính nhất quán dữ liệu trên directory test.
-- **Compatibility test:** lặp cùng bộ mẫu trên những LDAP server được hỗ trợ; không suy hành vi OpenLDAP cho Active Directory hoặc ngược lại.
-- **Security test:** kiểm tra caller HTTP không được tự chọn base DN/attribute/scope, không thực hiện thao tác ghi bằng account read-only, không lộ DN nhạy cảm hoặc PII qua log.
+- **Unit tests:** validate `LdapNameBuilder`, `Rdn`, escaping, and Unicode normalization fast without a server.
+- **Integration tests:** validate `bind`, `lookup`, `search`, `rename`/`unbind`, schema/ACLs, TLS, and data consistency against a test directory.
+- **Compatibility tests:** repeat the same sample set across every supported LDAP server; never extrapolate OpenLDAP behavior to Active Directory or vice versa.
+- **Security tests:** ensure HTTP callers cannot choose base DN/attribute/scope, read-only accounts cannot write, and sensitive DNs or PII never leak in logs.
 
-Đừng xem một unit test `Rdn.escapeValue` thành công là đủ để khẳng định Java, server, hệ thống quản lý user và database đã đồng ý về cùng một định danh.
+Never treat a passing `Rdn.escapeValue` unit test as sufficient proof that Java, the server, the user management system, and the database agree on the exact same identifier.
 
-## 14. Chẩn đoán lỗi thường gặp
+## 14. Troubleshooting Common Errors
 
-| Dấu hiệu | Nguyên nhân có thể | Cách kiểm tra / sửa |
+| Symptom | Possible cause | Check / fix |
 | --- | --- | --- |
-| `InvalidNameException` khi DN có dấu phẩy. | Nối string thô, thiếu escape đúng ngữ cảnh. | Dùng `LdapNameBuilder.add("cn", value)`; unit test số RDN. |
-| Tên có dấu cộng bị tách thành RDN đa trị. | Dùng `cn=An+Minh` không escape. | Dùng `Rdn`/builder; test `getValue()`. |
-| Tên bị mất khoảng trắng đầu/cuối. | Code gọi `trim`/`strip` ngoài chính sách. | Định nghĩa policy rõ, kiểm thử raw value. |
-| Unicode hiển thị giống nhưng lookup fail. | NFC/NFD, matching rule, DN cũ hoặc khác code point. | Log/so sánh code point có bảo vệ PII trong test, kiểm tra DN thực. |
-| Mojibake/dấu hỏi. | Sai charset khi tạo LDIF hoặc đọc dữ liệu ngoài Java. | UTF-8 cho nội dung text, Base64 LDIF khi quy tắc yêu cầu. |
-| Filter trả nhiều kết quả bất thường. | Ghép input vào filter hoặc dùng wildcard sai. | `LdapQueryBuilder.where(...).is(value)`. |
-| Lookup đọc sai OU. | DN tương đối và context base bị ghép sai. | Kiểm tra `spring.ldap.base` và DN thực. |
-| LDAP code **32** (`noSuchObject`). | DN không tồn tại, rename, base hoặc ACL đặc thù. | Xác minh bằng cùng account, không kết luận ngay Unicode lỗi. |
-| LDAP code **50** (`insufficientAccessRights`). | Account không được phép tìm/đọc/ghi. | Kiểm tra ACL server, không thử chuyển sang admin tùy tiện. |
-| LDAP code **65** (`objectClassViolation`). | Thiếu field bắt buộc hoặc schema không khớp. | Kiểm tra `objectClass`/`cn`/`sn`. |
-| Rename thành công nhưng cleanup fail. | Test vẫn dùng old DN. | Theo dõi DN đích và cleanup ở vị trí thật. |
-| Dữ liệu trùng sau migration. | Dùng DN string/username làm stable ID; normalization thay đổi. | Dùng stable ID theo provider và quy trình reconciliation. |
+| `InvalidNameException` when DN has a comma. | Raw string concatenation lacking context escaping. | Use `LdapNameBuilder.add("cn", value)`; unit test RDN count. |
+| Plus-containing name splits into multi-valued RDN. | Unescaped `cn=An+Minh`. | Use `Rdn`/builder; assert `getValue()`. |
+| Name loses leading/trailing spaces. | Code calls `trim`/`strip` outside policy. | Define explicit policy and test raw values. |
+| Unicode looks identical yet lookup fails. | NFC/NFD, matching rules, stale DN, or differing code points. | Inspect/compare code points with PII protection in tests; check real DN. |
+| Mojibake / question marks. | Wrong charset in LDIF generation or external reads. | Use UTF-8 for text and Base64 LDIF when required. |
+| Filter returns unexpectedly many results. | Input concatenated into filter or misapplied wildcard. | Use `LdapQueryBuilder.where(...).is(value)`. |
+| Lookup reads the wrong OU. | Relative DN and context base miscombined. | Check `spring.ldap.base` and real DN. |
+| LDAP code **32** (`noSuchObject`). | Missing DN, rename, wrong base, or specific ACL. | Verify with the same account before blaming Unicode. |
+| LDAP code **50** (`insufficientAccessRights`). | Account lacks search/read/write permission. | Inspect server ACLs rather than switching arbitrarily to admin. |
+| LDAP code **65** (`objectClassViolation`). | Missing required field or schema mismatch. | Check `objectClass`/`cn`/`sn`. |
+| Rename succeeds yet cleanup fails. | Test still references old DN. | Track target DN and clean up at the new location. |
+| Duplicate records after migration. | Used DN string/username as stable ID; normalization changed. | Use provider stable IDs and reconciliation procedures. |
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-Một directory thử nghiệm có `spring.ldap.base=dc=company,dc=internal` và OU `ou=dn-test`. Ứng dụng cần tạo các entry `inetOrgPerson` với `cn` là:
+A test directory uses `spring.ldap.base=dc=company,dc=internal` and OU `ou=dn-test`. The application needs to create `inetOrgPerson` entries with `cn` values:
 
 ~~~text
 1.  Mai, Nguyễn
@@ -827,42 +827,42 @@ Một directory thử nghiệm có `spring.ldap.base=dc=company,dc=internal` và
 4.  "Thúy"
 5.  #Hà
 6.   Lan
-7.  Lan␠                (ký hiệu ␠ là một khoảng trắng cuối)
+7.  Lan␠                (␠ denotes a trailing space)
 8.  Đặng Thị Mỹ
 9.  李小龍
 10. Nguyễn 👩‍💻
 ~~~
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Giải thích tại sao ghép `"cn=" + value + ",ou=dn-test"` là sai với một số giá trị trên.
-2. Viết hàm `personDn(value)` bằng `LdapNameBuilder.newInstance(...).add("cn", value).build()`.
-3. Viết `@ParameterizedTest` để khẳng định tổng số RDN đúng, giá trị `Rdn.getValue()` không đổi và parse lại thành công.
-4. Phân biệt `cn=An\+Minh` với `cn=An+uid=Minh`.
-5. Tạo hai chuỗi NFC/NFD của `Nguyễn` bằng `Normalizer` và xác minh chúng có thể khác bytes.
-6. Viết validation từ chối ký tự điều khiển mà **không tự xóa** dấu phẩy, dấu cộng hoặc dấu tiếng Việt.
-7. Viết test `LdapTemplate.bind`/`lookup` trên OU test, bảo đảm cleanup ngay cả khi assertion fail.
-8. Dùng `LdapQueryBuilder.where("cn").is(value)` tìm entry; vì sao kết quả search không nhất thiết tương đương lookup theo DN?
-9. Thiết kế test rename `cn=Mai\, Nguyễn` sang `cn=Mai\+Nguyễn` mà không để sót entry sau test.
-10. Nêu cách phân biệt lỗi DN syntax, lỗi schema, lỗi ACL và lỗi Unicode matching trên directory thực.
+1. Explain why concatenating `"cn=" + value + ",ou=dn-test"` fails for several values above.
+2. Write `personDn(value)` using `LdapNameBuilder.newInstance(...).add("cn", value).build()`.
+3. Write a `@ParameterizedTest` asserting the total RDN count is right, `Rdn.getValue()` is unchanged, and re-parsing succeeds.
+4. Contrast `cn=An\+Minh` with `cn=An+uid=Minh`.
+5. Produce NFC and NFD forms of `Nguyễn` with `Normalizer` and verify their UTF-8 bytes can differ.
+6. Write validation rejecting control characters without **stripping** commas, plus signs, or Vietnamese diacritics.
+7. Write an `LdapTemplate.bind`/`lookup` test against the test OU ensuring cleanup runs even when assertions fail.
+8. Search with `LdapQueryBuilder.where("cn").is(value)`; why aren't search results always equivalent to DN lookup?
+9. Design a test renaming `cn=Mai\, Nguyễn` to `cn=Mai\+Nguyễn` without leaving an entry behind afterward.
+10. Explain how to distinguish DN syntax errors, schema errors, ACL errors, and Unicode matching errors on a real directory.
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-- Các ký tự `,` và `+` không escape có thể thay đổi cấu trúc DN; phải đưa chúng vào builder như **giá trị RDN**, không như chuỗi DN thô.
-- Unit test kiểm tra `getRdn(size-1).getValue()` và số thành phần; đừng chỉ so sánh `toString()`.
-- `cn=An\+Minh` là một giá trị `cn=An+Minh`, còn `cn=An+uid=Minh` là RDN đa trị.
-- NFC/NFD khác cách biểu diễn code point/UTF-8; muốn normalize tên mới phải có policy và test matching rule server.
-- Kiểm thử integration dùng OU riêng, `bind` rồi `lookup`, và cleanup bằng DN thực; không chạy trên production.
-- Search theo `cn` đánh giá matching rule/filter và có thể trả nhiều entry; lookup theo `Name` đọc một vị trí DN cụ thể.
-- Đổi RDN là thao tác rename/Modify DN; xác nhận DN mới, quyền, schema và tham chiếu trước khi coi test đạt.
+- Unescaped `,` and `+` can alter DN structure; pass them to the builder as **RDN values**, not raw DN strings.
+- Unit tests should assert `getRdn(size-1).getValue()` and component count rather than comparing `toString()` alone.
+- `cn=An\+Minh` is one `cn=An+Minh` value, whereas `cn=An+uid=Minh` is a multi-valued RDN.
+- NFC/NFD differ in code-point/UTF-8 representation; normalizing new names requires an explicit policy and server matching-rule tests.
+- Integration tests use a dedicated OU, `bind` then `lookup`, and clean up by real DN; never run on production.
+- Searching by `cn` evaluates matching rules/filters and can return multiple entries; looking up by `Name` reads one specific DN location.
+- Changing an RDN is a rename/Modify DN operation; verify the new DN, permissions, schema, and references before considering the test complete.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**DN có ký tự đặc biệt và Unicode phải được kiểm thử ở cả hai tầng: Java/JNDI và directory thực.** Dùng `LdapNameBuilder` hoặc `Rdn` thay cho phép nối chuỗi; kiểm tra round-trip giá trị gốc, RDN count và base; dùng `LdapQueryBuilder` riêng cho **filter values**. Unicode NFC/NFD là một chính sách dữ liệu và matching rule, không đơn thuần là vấn đề escape.
+**DNs containing special characters and Unicode must be tested at both layers: Java/JNDI and a real directory.** Use `LdapNameBuilder` or `Rdn` instead of string concatenation; test round-tripping of original values, RDN count, and base; use `LdapQueryBuilder` separately for **filter values**. Unicode NFC/NFD is a data and matching-rule policy concern, not merely an escaping issue.
 
-Trong Spring Data LDAP, DN còn gắn với `@Id`/`@DnAttribute`, repository, rename và CRUD. Hãy xây ma trận unit test + integration test với OU riêng, schema/ACL đúng, TLS, test cleanup có kiểm soát và stable ID theo provider khi cần đồng bộ. Một DN string “trông đúng” không đủ: cần kiểm tra cấu trúc tên, giá trị thuộc tính và hành vi server.
+In Spring Data LDAP, DNs also tie into `@Id`/`@DnAttribute`, repositories, renames, and CRUD. Build a matrix of unit + integration tests with an isolated OU, accurate schema/ACLs, TLS, controlled test cleanup, and provider-specific stable IDs when syncing. A DN string that "looks right" is not enough: verify name structure, attribute values, and server behavior.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514)
 - [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515)

@@ -1,16 +1,16 @@
-# `allowedDependencies` trong annotation
+# `allowedDependencies` in the Annotation
 
-Spring Modulith cho phép mỗi application module khai báo rõ những module hoặc named interface mà nó được phép phụ thuộc. Thuộc tính `allowedDependencies` của `@ApplicationModule` tạo ra whitelist này. Khi một module đã khai báo whitelist, các tham chiếu trực tiếp trong mã nguồn phải nằm trong phạm vi được cho phép; `ApplicationModules.verify()` sẽ phát hiện dependency không phù hợp.
+Spring Modulith allows each application module to explicitly declare which modules or named interfaces it is allowed to depend on. The `allowedDependencies` attribute of `@ApplicationModule` creates this whitelist. Once a module declares a whitelist, direct references in source code must stay within the allowed scope; `ApplicationModules.verify()` will detect non-conforming dependencies.
 
-`allowedDependencies` được khai báo tại module tiêu thụ (consumer), thường trong `package-info.java` của package gốc. Giá trị có thể là identifier của module cung cấp, identifier kèm tên named interface theo cú pháp `module::interface`, hoặc wildcard để cho phép nhiều named interface. Cấu hình này kiểm soát dependency ở cấp kiến trúc; nó không tự đăng ký Spring bean và cũng không tự expose package nội bộ của module cung cấp.
+`allowedDependencies` is declared on the consuming module (consumer), usually in the `package-info.java` of its root package. Values can be a provider module's identifier, an identifier with a named interface name using the `module::interface` syntax, or a wildcard to allow multiple named interfaces. This configuration controls dependencies at the architectural level; it does not automatically register Spring beans and does not automatically expose internal packages of the provider module.
 
-Trong `SPRING_MODULITH_MODULE_MODEL`, thuộc tính này giúp thể hiện rõ module nào được phép sử dụng hợp đồng nào, giữ dependency có chủ đích và hỗ trợ kiểm chứng kiến trúc modular monolith.
+In `SPRING_MODULITH_MODULE_MODEL`, this attribute helps make clear which module is allowed to use which contract, keeps dependencies intentional, and supports modular monolith architecture verification.
 
-## 1. `allowedDependencies` giải quyết vấn đề gì?
+## 1. What Problem Does `allowedDependencies` Solve?
 
-Giả sử ứng dụng bán hàng có các module `order`, `inventory`, `payment`, `catalog` và `customer`. Nếu không có quy tắc rõ ràng, mã trong `order` có thể dần tham chiếu tới nhiều module khác nhau. Theo thời gian, module này có thể biết quá nhiều về cách lưu trữ, định giá, khách hàng và xử lý thanh toán.
+Suppose an e-commerce application has the modules `order`, `inventory`, `payment`, `catalog`, and `customer`. Without explicit rules, code in `order` can gradually reference many different modules. Over time, this module may end up knowing too much about storage, pricing, customers, and payment processing.
 
-Whitelist giúp ghi lại những quan hệ được chấp nhận. Ví dụ, module `order` chỉ cần dùng API của `inventory` và `payment`:
+A whitelist helps document accepted relationships. For example, the `order` module only needs to use the APIs of `inventory` and `payment`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -19,19 +19,19 @@ Whitelist giúp ghi lại những quan hệ được chấp nhận. Ví dụ, mo
 package com.example.shop.order;
 ```
 
-Khai báo trên có nghĩa là mã thuộc module `order` được phép tạo dependency trực tiếp tới module `inventory` và `payment`, theo các bề mặt API mà provider công bố. Nếu `order` tham chiếu trực tiếp `catalog` hoặc `customer`, dependency đó không nằm trong whitelist và sẽ bị kiểm tra kiến trúc báo vi phạm.
+The declaration above means code belonging to the `order` module is allowed to have direct dependencies on the `inventory` and `payment` modules, within the API surfaces published by those providers. If `order` directly references `catalog` or `customer`, that dependency is not in the whitelist and will be reported as a violation by architecture verification.
 
-Whitelist trả lời câu hỏi: **module hiện tại được phép phụ thuộc trực tiếp vào module hoặc nhóm API nào?** Nó không phải danh sách tất cả module có mặt trong ứng dụng và cũng không phải danh sách bean mà Spring sẽ inject.
+A whitelist answers the question: **which modules or API groups is the current module allowed to depend on directly?** It is not a list of all modules present in the application, nor is it a list of beans that Spring will inject.
 
-## 2. Đặt annotation tại module tiêu thụ
+## 2. Placing the Annotation on the Consuming Module
 
-`@ApplicationModule` thường được đặt trong `package-info.java` của package gốc module. Ví dụ, `order` là consumer nên whitelist được đặt tại:
+`@ApplicationModule` is usually placed in `package-info.java` of the module's root package. For example, `order` is the consumer, so its whitelist is placed at:
 
 ```text
 src/main/java/com/example/shop/order/package-info.java
 ```
 
-Nội dung:
+Contents:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -40,9 +40,9 @@ Nội dung:
 package com.example.shop.order;
 ```
 
-Module cung cấp `inventory` và `payment` không cần khai báo rằng `order` được phép sử dụng chúng. Quyền cho phép được khai báo ở phía consumer, nơi chịu trách nhiệm về các dependency mà nó tạo ra.
+The providing modules `inventory` and `payment` do not need to declare that `order` is allowed to use them. Permissions are declared on the consumer side, which is responsible for the dependencies it creates.
 
-Nếu module `payment` cũng cần khai báo whitelist riêng, nó có thể có `package-info.java` của chính nó:
+If the `payment` module also needs its own whitelist, it can have its own `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -51,13 +51,13 @@ Nếu module `payment` cũng cần khai báo whitelist riêng, nó có thể có
 package com.example.shop.payment;
 ```
 
-Mỗi module quản lý danh sách dependency của chính mình. Whitelist của `order` không tự áp dụng cho `payment` và ngược lại.
+Each module manages its own dependency list. The whitelist of `order` does not automatically apply to `payment` and vice versa.
 
-## 3. Giá trị dependency dùng module identifier
+## 3. Dependency Values Use Module Identifiers
 
-Các phần tử trong `allowedDependencies` tham chiếu logical identifier của application module, không phải tên lớp triển khai và không nhất thiết là tên package đầy đủ.
+Elements in `allowedDependencies` reference the logical identifier of an application module, not an implementation class name and not necessarily the full package name.
 
-Với cấu trúc:
+With the structure:
 
 ```text
 com.example.shop
@@ -66,7 +66,7 @@ com.example.shop
 └── payment
 ```
 
-Các identifier mặc định lần lượt là `inventory`, `order` và `payment`. Vì vậy, consumer có thể khai báo:
+The default identifiers are `inventory`, `order`, and `payment`, respectively. Therefore, the consumer can declare:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -75,7 +75,7 @@ Các identifier mặc định lần lượt là `inventory`, `order` và `paymen
 package com.example.shop.order;
 ```
 
-Nếu provider có identifier tường minh bằng `@ApplicationModule(id = "stock")`, consumer cần dùng identifier đó:
+If a provider has an explicit identifier via `@ApplicationModule(id = "stock")`, the consumer must use that identifier:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -84,13 +84,13 @@ Nếu provider có identifier tường minh bằng `@ApplicationModule(id = "sto
 package com.example.shop.order;
 ```
 
-Tên package đầy đủ `com.example.shop.inventory` không thay thế cho identifier `inventory` trong whitelist. Hãy kiểm tra identifier của module cung cấp khi cấu hình dependency, đặc biệt sau khi đổi package hoặc đặt `id` tường minh.
+The full package name `com.example.shop.inventory` does not substitute for the `inventory` identifier in the whitelist. Always check the providing module's identifier when configuring dependencies, especially after renaming packages or setting an explicit `id`.
 
-## 4. Cho phép phụ thuộc vào API package gốc
+## 4. Allowing Dependencies on the Root Package API
 
-Giá trị đơn giản như `inventory` cho phép consumer phụ thuộc vào API package gốc của module `inventory`.
+A simple value such as `inventory` allows the consumer to depend on the root package API of the `inventory` module.
 
-Ví dụ provider công bố interface tại package gốc:
+For example, the provider publishes an interface in its root package:
 
 ```java
 package com.example.shop.inventory;
@@ -101,7 +101,7 @@ public interface InventoryAvailability {
 }
 ```
 
-Consumer khai báo:
+The consumer declares:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -110,7 +110,7 @@ Consumer khai báo:
 package com.example.shop.order;
 ```
 
-Sau đó mã của `order` có thể tham chiếu hợp đồng `InventoryAvailability`:
+Then `order` code can reference the `InventoryAvailability` contract:
 
 ```java
 package com.example.shop.order.internal;
@@ -127,20 +127,20 @@ class PlaceOrderService {
 }
 ```
 
-`order` phụ thuộc vào API được công bố của `inventory`, không cần import implementation hoặc repository nội bộ của provider.
+`order` depends on the published API of `inventory`, without needing to import the provider's internal implementation or repository.
 
-## 5. Cho phép phụ thuộc vào Named Interface
+## 5. Allowing Dependencies on a Named Interface
 
-Một module có thể expose package con như một named interface bằng `@NamedInterface`. Khi consumer chỉ cần nhóm API đó, có thể giới hạn whitelist theo cú pháp `module::named-interface`.
+A module can expose a sub-package as a named interface using `@NamedInterface`. When a consumer only needs that API group, it can restrict its whitelist using the `module::named-interface` syntax.
 
-Ví dụ provider `inventory` có package `spi`:
+For example, the provider `inventory` has a `spi` package:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.example.shop.inventory.spi;
 ```
 
-Trong package đó có hợp đồng:
+Inside that package is the contract:
 
 ```java
 package com.example.shop.inventory.spi;
@@ -151,7 +151,7 @@ public interface StockReservation {
 }
 ```
 
-Consumer `order` khai báo:
+The consumer `order` declares:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -160,16 +160,16 @@ Consumer `order` khai báo:
 package com.example.shop.order;
 ```
 
-Giá trị `inventory::spi` gồm hai phần:
+The value `inventory::spi` consists of two parts:
 
-- `inventory`: identifier của module cung cấp.
-- `spi`: tên named interface được expose trong module đó.
+- `inventory`: identifier of the providing module.
+- `spi`: name of the named interface exposed in that module.
 
-Với whitelist này, `order` được phép tham chiếu các kiểu thuộc named interface `spi`. Package nội bộ khác của `inventory` vẫn không được tự động mở chỉ vì `order` đã khai báo dependency tới `inventory::spi`.
+With this whitelist, `order` is allowed to reference types belonging to the `spi` named interface. Other internal packages of `inventory` are still not automatically opened just because `order` declared a dependency on `inventory::spi`.
 
-## 6. Kết hợp API package gốc và Named Interface
+## 6. Combining the Root Package API and a Named Interface
 
-Nếu consumer cần cả API package gốc và một named interface, hãy khai báo cả hai:
+If the consumer needs both the root package API and a named interface, declare both:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -181,15 +181,15 @@ Nếu consumer cần cả API package gốc và một named interface, hãy khai
 package com.example.shop.order;
 ```
 
-Khi đó, `order` được phép tham chiếu API package gốc và named interface `spi` của `inventory`.
+In that case, `order` is allowed to reference the root package API and the `spi` named interface of `inventory`.
 
-Không nên cho rằng chỉ khai báo `inventory` là mặc nhiên mở mọi package con đã expose. Nếu consumer cần named interface cụ thể, hãy thể hiện đúng phạm vi đó trong whitelist. Cách khai báo tường minh giúp reviewer biết module thực sự sử dụng nhóm API nào.
+Do not assume that declaring `inventory` alone implicitly opens every exposed sub-package. If the consumer needs a specific named interface, express that exact scope in the whitelist. Explicit declarations help reviewers see which API groups a module actually uses.
 
-## 7. Wildcard `*` và `**`
+## 7. Wildcards `*` and `**`
 
-Khi consumer cần nhiều named interface của cùng một provider, Spring Modulith hỗ trợ wildcard trong phần sau dấu `::`.
+When a consumer needs multiple named interfaces from the same provider, Spring Modulith supports wildcards after the `::` delimiter.
 
-### `module::*` — tất cả Named Interface
+### `module::*` — All Named Interfaces
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -198,11 +198,11 @@ Khi consumer cần nhiều named interface của cùng một provider, Spring Mo
 package com.example.shop.order;
 ```
 
-`inventory::*` cho phép consumer phụ thuộc vào tất cả named interface được khai báo của module `inventory`. Wildcard này không bao gồm API package gốc.
+`inventory::*` allows the consumer to depend on all declared named interfaces of the `inventory` module. This wildcard does not include the root package API.
 
-Ví dụ, nếu `inventory` công bố `spi`, `reporting` và `events`, consumer có thể tham chiếu các nhóm API đó mà không cần liệt kê từng tên.
+For example, if `inventory` exposes `spi`, `reporting`, and `events`, the consumer can reference those API groups without listing each name individually.
 
-### `module::**` — API package gốc và mọi Named Interface
+### `module::**` — Root Package API and All Named Interfaces
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -211,23 +211,23 @@ Ví dụ, nếu `inventory` công bố `spi`, `reporting` và `events`, consumer
 package com.example.shop.order;
 ```
 
-`inventory::**` bao gồm API package gốc cùng tất cả named interface được công bố của module `inventory`.
+`inventory::**` includes the root package API along with all exposed named interfaces of the `inventory` module.
 
-### Bảng so sánh phạm vi
+### Scope Comparison Table
 
-| Giá trị | API package gốc | Named Interface |
+| Value | Root Package API | Named Interface |
 |---|---:|---:|
-| `"inventory"` | Có | Không |
-| `"inventory::spi"` | Không | Chỉ `spi` |
-| `"inventory::*"` | Không | Tất cả named interface |
-| `{ "inventory", "inventory::*" }` | Có | Tất cả named interface |
-| `"inventory::**"` | Có | Tất cả named interface |
+| `"inventory"` | Yes | No |
+| `"inventory::spi"` | No | Only `spi` |
+| `"inventory::*"` | No | All named interfaces |
+| `{ "inventory", "inventory::*" }` | Yes | All named interfaces |
+| `"inventory::**"` | Yes | All named interfaces |
 
-`*` và `**` không có nghĩa là cho phép mọi module trong ứng dụng. Chúng chỉ mở rộng phạm vi API của module có identifier đứng trước `::`.
+`*` and `**` do not mean allowing every module in the application. They only broaden the API scope of the module whose identifier precedes `::`.
 
-## 8. Khai báo nhiều dependency
+## 8. Declaring Multiple Dependencies
 
-`allowedDependencies` là một mảng chuỗi, vì vậy có thể liệt kê nhiều module và named interface với phạm vi khác nhau:
+`allowedDependencies` is a string array, so you can list multiple modules and named interfaces with different scopes:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -241,22 +241,22 @@ package com.example.shop.order;
 package com.example.shop.order;
 ```
 
-Trong ví dụ:
+In this example:
 
-- `order` được phép sử dụng API package gốc của `inventory`.
-- `order` chỉ được phép sử dụng named interface `processing` của `payment`.
-- `order` chỉ được phép sử dụng named interface `api` của `customer`.
-- `order` được phép sử dụng tất cả named interface của `catalog`, không bao gồm package gốc.
+- `order` is allowed to use the root package API of `inventory`.
+- `order` is only allowed to use the `processing` named interface of `payment`.
+- `order` is only allowed to use the `api` named interface of `customer`.
+- `order` is allowed to use all named interfaces of `catalog`, excluding the root package.
 
-Nếu cần cả package gốc và named interfaces của `catalog`, thay `catalog::*` bằng `catalog::**`.
+If both the root package and named interfaces of `catalog` are needed, replace `catalog::*` with `catalog::**`.
 
-Khi danh sách dài, hãy nhóm theo trách nhiệm và giữ tên interface có ý nghĩa. Một whitelist quá rộng làm giảm khả năng phát hiện coupling không cần thiết.
+When the list grows long, group entries by responsibility and keep interface names meaningful. An overly broad whitelist reduces the ability to detect unnecessary coupling.
 
-## 9. `allowedDependencies` chỉ áp dụng cho dependency trực tiếp
+## 9. `allowedDependencies` Applies Only to Direct Dependencies
 
-Whitelist mô tả các dependency trực tiếp mà module tiêu thụ được phép tạo. Nó không yêu cầu liệt kê toàn bộ module có thể đi tới qua các module trung gian.
+The whitelist describes the direct dependencies that the consuming module is allowed to establish. It does not require listing every module reachable through intermediate modules.
 
-Giả sử đồ thị:
+Suppose the graph is:
 
 ```mermaid
 flowchart LR
@@ -265,7 +265,7 @@ flowchart LR
     Catalog --> Pricing["pricing"]
 ```
 
-Nếu `order` chỉ tham chiếu API của `inventory`, whitelist của `order` có thể chỉ cần:
+If `order` only references the API of `inventory`, the whitelist of `order` may only need:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -274,32 +274,32 @@ Nếu `order` chỉ tham chiếu API của `inventory`, whitelist của `order` 
 package com.example.shop.order;
 ```
 
-`catalog` và `pricing` là dependency bắc cầu qua `inventory`; chúng không cần được thêm vào whitelist của `order` chỉ vì xuất hiện ở xa hơn trong đồ thị.
+`catalog` and `pricing` are transitive dependencies through `inventory`; they do not need to be added to `order`'s whitelist simply because they appear further downstream in the graph.
 
-Nếu mã của `order` bắt đầu import trực tiếp một kiểu từ `catalog`, lúc đó phát sinh cạnh trực tiếp `order → catalog`. Dependency mới phải được đánh giá theo ý định kiến trúc và whitelist của `order`.
+If `order` code starts directly importing a type from `catalog`, a direct edge `order → catalog` is introduced. That new dependency must be evaluated against architectural intent and `order`'s whitelist.
 
-Một dependency bắc cầu cũng không tự cấp quyền import trực tiếp. Nếu `order` cần dùng API của `catalog`, hãy khai báo dependency trực tiếp có chủ đích và sử dụng package API được công bố của `catalog`.
+A transitive dependency also does not implicitly grant permission for a direct import. If `order` needs to use `catalog`'s API, declare an intentional direct dependency and use `catalog`'s published API package.
 
-## 10. Không khai báo whitelist và danh sách rỗng
+## 10. Omitting the Whitelist and an Empty List
 
-`allowedDependencies` là thuộc tính tùy chọn. Khi không khai báo whitelist, Spring Modulith không áp dụng giới hạn dependency tường minh từ thuộc tính này; các quy tắc module khác như encapsulation và kiểm tra dependency cycle vẫn có hiệu lực.
+`allowedDependencies` is an optional attribute. When no whitelist is declared, Spring Modulith does not apply an explicit dependency restriction from this attribute; other module rules such as encapsulation and dependency cycle checks remain in effect.
 
-Để thuộc tính ở mặc định hoặc khai báo mảng rỗng `allowedDependencies = {}` đều không tạo ra whitelist cấm mọi dependency. Mảng rỗng là giá trị mặc định của annotation và có nghĩa là không đặt giới hạn dependency tường minh bằng thuộc tính này.
+Leaving the attribute at its default or declaring an empty array `allowedDependencies = {}` does not create a whitelist that forbids all dependencies. An empty array is the annotation's default value and means no explicit dependency restriction is set via this attribute.
 
-Điều này có nghĩa là:
+This means:
 
-- Không khai báo `allowedDependencies` không đồng nghĩa module không được phụ thuộc vào module nào.
-- Whitelist chỉ có tác dụng giới hạn khi nhóm chủ động khai báo các dependency được phép.
-- Việc bỏ trống whitelist không làm package nội bộ của module khác tự trở thành API.
-- `allowedDependencies` không thay thế các kiểm tra về dependency cycle hoặc module encapsulation.
+- Omitting `allowedDependencies` does not mean the module is forbidden from depending on any module.
+- A whitelist only enforces restrictions when the team actively declares the allowed dependencies.
+- Leaving the whitelist empty does not automatically turn another module's internal packages into an API.
+- `allowedDependencies` does not replace checks for dependency cycles or module encapsulation.
 
-Nếu mục tiêu là quản lý dependency chặt chẽ, hãy khai báo whitelist cụ thể và kiểm tra bằng `ApplicationModules.verify()`. Đừng dựa vào việc bỏ thuộc tính để thể hiện rằng module không có dependency.
+If the goal is strict dependency management, declare a specific whitelist and verify it with `ApplicationModules.verify()`. Do not rely on omitting the attribute to express that a module has no dependencies.
 
-## 11. Whitelist không thay thế API exposure
+## 11. A Whitelist Does Not Replace API Exposure
 
-Đây là điểm quan trọng nhất khi sử dụng `allowedDependencies`: **được phép phụ thuộc vào một module không đồng nghĩa được phép truy cập mọi package của module đó**.
+This is the most important point when using `allowedDependencies`: **being allowed to depend on a module does not mean being allowed to access every package of that module**.
 
-Giả sử module `inventory` có cấu trúc:
+Suppose the `inventory` module has the structure:
 
 ```text
 com.example.shop.inventory
@@ -311,7 +311,7 @@ com.example.shop.inventory
     └── InventoryRepository.java
 ```
 
-Module `order` khai báo:
+The `order` module declares:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -320,18 +320,18 @@ Module `order` khai báo:
 package com.example.shop.order;
 ```
 
-Khai báo này cho phép dependency tới API package gốc của `inventory`. Nó không tự expose `inventory.internal` và cũng không tự cấp quyền sử dụng named interface `spi` theo whitelist cụ thể này.
+This declaration allows dependencies on the root package API of `inventory`. It does not automatically expose `inventory.internal`, nor does it automatically grant permission to use the `spi` named interface under this specific whitelist.
 
-Muốn dùng `StockReservation`, consumer cần khai báo `inventory::spi` và provider phải expose package `spi` bằng `@NamedInterface`. Muốn truy cập toàn bộ package của một open module, cần hiểu riêng cấu hình `ApplicationModule.Type.OPEN`; không dùng whitelist như cách thay thế cho quyết định expose của provider.
+To use `StockReservation`, the consumer needs to declare `inventory::spi` and the provider must expose the `spi` package using `@NamedInterface`. To access all packages of an open module, the `ApplicationModule.Type.OPEN` configuration must be understood separately; do not treat a whitelist as a substitute for the provider's exposure decision.
 
-Hai lớp kiểm soát cần được xem cùng nhau:
+Both layers of control must be viewed together:
 
-1. **Provider quyết định package nào được công bố:** package gốc, named interface hoặc toàn bộ package trong open module.
-2. **Consumer quyết định dependency nào được cho phép:** `allowedDependencies` trên module tiêu thụ.
+1. **The provider decides which packages are exposed:** root package, named interface, or all packages in an open module.
+2. **The consumer decides which dependencies are allowed:** `allowedDependencies` on the consuming module.
 
-## 12. `allowedDependencies` không tạo Spring bean dependency
+## 12. `allowedDependencies` Does Not Create Spring Bean Dependencies
 
-Khai báo:
+The declaration:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -340,9 +340,9 @@ Khai báo:
 package com.example.shop.order;
 ```
 
-không làm Spring tự tìm hoặc inject một bean từ module `inventory`. Nó chỉ mô tả quy tắc kiến trúc cho module `order`.
+does not make Spring automatically find or inject a bean from the `inventory` module. It only describes an architectural rule for the `order` module.
 
-Để bean dependency hoạt động, provider vẫn phải đăng ký bean bằng stereotype hoặc `@Bean`, còn consumer phải khai báo constructor injection hoặc một injection point phù hợp:
+For bean dependencies to work, the provider still has to register the bean via a stereotype or `@Bean`, and the consumer must declare constructor injection or an appropriate injection point:
 
 ```java
 @Service
@@ -356,11 +356,11 @@ class PlaceOrderService {
 }
 ```
 
-Spring IoC container xử lý bean registration và dependency injection. Spring Modulith kiểm tra mã nguồn có tuân thủ ranh giới module hay không. Hai cơ chế bổ sung cho nhau nhưng không thay thế nhau.
+The Spring IoC container handles bean registration and dependency injection. Spring Modulith checks whether source code respects module boundaries. The two mechanisms complement each other but do not replace each other.
 
-## 13. Kiểm tra whitelist bằng `ApplicationModules.verify()`
+## 13. Verifying the Whitelist with `ApplicationModules.verify()`
 
-Đưa kiểm tra kiến trúc vào test suite:
+Include architectural verification in the test suite:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -375,66 +375,66 @@ class ModularityTests {
 }
 ```
 
-Ví dụ, nếu `order` chỉ cho phép `inventory` nhưng mã của nó import trực tiếp `com.example.shop.catalog.ProductCatalog`, `verify()` sẽ phát hiện dependency `order → catalog` không nằm trong whitelist.
+For example, if `order` only allows `inventory` but its code directly imports `com.example.shop.catalog.ProductCatalog`, `verify()` will detect that the `order → catalog` dependency is not in the whitelist.
 
-Nếu `order` import `inventory.internal.InventoryRepository`, kiểm tra có thể báo vi phạm encapsulation ngay cả khi `inventory` đã nằm trong `allowedDependencies`, vì package nội bộ chưa được provider expose.
+If `order` imports `inventory.internal.InventoryRepository`, verification can report an encapsulation violation even when `inventory` is already in `allowedDependencies`, because the internal package has not been exposed by the provider.
 
-Khi test thất bại, hãy đọc lỗi theo hai câu hỏi riêng:
+When a test fails, read the error with two separate questions:
 
-1. **Dependency có được cho phép không?** Kiểm tra identifier hoặc named interface trong `allowedDependencies`.
-2. **Kiểu được tham chiếu có thuộc API được expose không?** Kiểm tra package gốc, `@NamedInterface` hoặc kiểu module `OPEN`.
+1. **Is the dependency allowed?** Check the identifier or named interface in `allowedDependencies`.
+2. **Does the referenced type belong to an exposed API?** Check the root package, `@NamedInterface`, or `OPEN` module type.
 
-Không nên mở rộng whitelist hoặc chuyển module thành open chỉ để làm cho test xanh nếu dependency thực tế không thuộc ý định thiết kế.
+Do not broaden the whitelist or switch a module to open merely to make a test pass if the actual dependency is not part of the design intent.
 
-## 14. Quy trình thiết kế whitelist
+## 14. Whitelist Design Workflow
 
-Khi thêm hoặc chỉnh `allowedDependencies`, thực hiện theo trình tự:
+When adding or adjusting `allowedDependencies`, follow this sequence:
 
-1. **Xác định consumer.** Tìm module chứa mã nguồn tạo dependency.
-2. **Xác định provider.** Tìm module sở hữu kiểu hoặc hợp đồng được tham chiếu.
-3. **Chọn bề mặt API cần dùng.** API package gốc hay một named interface cụ thể?
-4. **Ghi identifier đúng.** Dùng logical identifier, không dùng tên lớp triển khai hoặc package đầy đủ.
-5. **Khai báo phạm vi nhỏ nhất.** Chọn module, `module::interface`, `module::*` hoặc `module::**` theo nhu cầu thực tế.
-6. **Kiểm tra dependency trực tiếp.** Không thêm module chỉ vì nó nằm trong đường phụ thuộc bắc cầu.
-7. **Chạy `ApplicationModules.verify()`.** Xác nhận dependency và encapsulation phù hợp.
-8. **Review khi API thay đổi.** Khi provider thêm named interface hoặc đổi identifier, đánh giá lại whitelist của consumer.
+1. **Identify the consumer.** Locate the module containing the source code creating the dependency.
+2. **Identify the provider.** Locate the module owning the referenced type or contract.
+3. **Choose the API surface to use.** Root package API or a specific named interface?
+4. **Write the exact identifier.** Use the logical identifier, not an implementation class name or full package name.
+5. **Declare the smallest scope.** Choose `module`, `module::interface`, `module::*`, or `module::**` according to actual need.
+6. **Check direct dependencies.** Do not add a module just because it lies on a transitive dependency path.
+7. **Run `ApplicationModules.verify()`.** Confirm that dependencies and encapsulation conform.
+8. **Review when APIs change.** When a provider adds a named interface or changes its identifier, re-evaluate the consumer's whitelist.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| `allowedDependencies` khai báo ở module cung cấp | Nó được khai báo ở module tiêu thụ, nơi tạo dependency. |
-| Giá trị là tên package đầy đủ | Giá trị tham chiếu module identifier, ví dụ `inventory`. |
-| `inventory` cho phép mọi package con | Nó cho phép dependency tới API package gốc; package con cần được expose riêng hoặc provider phải open. |
-| `inventory::spi` tạo named interface | Provider phải khai báo named interface bằng `@NamedInterface`; consumer chỉ tham chiếu tên đó. |
-| `inventory::*` bao gồm API package gốc | `*` chỉ bao gồm named interfaces; `**` bao gồm cả package gốc. |
-| Phải liệt kê dependency bắc cầu | Whitelist tập trung vào dependency trực tiếp của module. |
-| Không khai báo whitelist nghĩa là cấm mọi dependency | Không khai báo nghĩa là không áp dụng whitelist tường minh từ thuộc tính này. |
-| Whitelist tự đăng ký Spring bean | Bean vẫn cần được đăng ký và inject bằng Spring. |
-| Whitelist cho phép truy cập internal package | Provider vẫn phải expose package; whitelist không thay thế encapsulation. |
+| `allowedDependencies` is declared on the providing module | It is declared on the consuming module, where dependencies are created. |
+| Values are full package names | Values reference module identifiers, such as `inventory`. |
+| `inventory` allows all sub-packages | It allows dependencies on the root package API; sub-packages must be exposed separately or the provider must be open. |
+| `inventory::spi` creates a named interface | The provider must declare the named interface with `@NamedInterface`; the consumer only references that name. |
+| `inventory::*` includes the root package API | `*` only includes named interfaces; `**` includes the root package as well. |
+| Transitive dependencies must be listed | The whitelist focuses on direct dependencies of the module. |
+| Omitting the whitelist means forbidding all dependencies | Omitting it means no explicit whitelist is applied from this attribute. |
+| The whitelist automatically registers Spring beans | Beans still need to be registered and injected by Spring. |
+| The whitelist grants access to internal packages | The provider still has to expose packages; the whitelist does not replace encapsulation. |
 
-## 16. Checklist sử dụng `allowedDependencies`
+## 16. Checklist for Using `allowedDependencies`
 
-- [ ] Xác định module consumer cần khai báo whitelist.
-- [ ] Đặt `@ApplicationModule` trong `package-info.java` của package gốc consumer.
-- [ ] Dùng module identifier của provider.
-- [ ] Dùng `module` khi cần API package gốc.
-- [ ] Dùng `module::named-interface` khi chỉ cần một named interface.
-- [ ] Dùng `module::*` khi cần mọi named interface nhưng không cần package gốc.
-- [ ] Dùng `module::**` khi cần cả package gốc và mọi named interface.
-- [ ] Liệt kê nhiều dependency trong mảng khi cần nhiều phạm vi khác nhau.
-- [ ] Chỉ khai báo dependency trực tiếp mà consumer thực sự sử dụng.
-- [ ] Xác nhận provider đã expose package cần thiết.
-- [ ] Không nhầm whitelist với bean registration hoặc component scan.
-- [ ] Chạy `ApplicationModules.verify()` để kiểm tra dependency và encapsulation.
+- [ ] Identify the consumer module that needs a whitelist declared.
+- [ ] Place `@ApplicationModule` in `package-info.java` of the consumer's root package.
+- [ ] Use the provider's module identifier.
+- [ ] Use `module` when the root package API is needed.
+- [ ] Use `module::named-interface` when only a single named interface is needed.
+- [ ] Use `module::*` when all named interfaces are needed without the root package.
+- [ ] Use `module::**` when both the root package and all named interfaces are needed.
+- [ ] List multiple dependencies in the array when multiple distinct scopes are required.
+- [ ] Declare only direct dependencies that the consumer actually uses.
+- [ ] Confirm that the provider has exposed the required packages.
+- [ ] Do not confuse the whitelist with bean registration or component scanning.
+- [ ] Run `ApplicationModules.verify()` to verify dependencies and encapsulation.
 
-## 17. Kết luận
+## 17. Conclusion
 
-`allowedDependencies` của `@ApplicationModule` cho phép module tiêu thụ khai báo whitelist các module hoặc named interface mà nó được phép phụ thuộc trực tiếp. Giá trị có thể là module identifier, `module::named-interface`, wildcard `module::*` hoặc `module::**`. `*` bao phủ các named interface; `**` bao gồm cả API package gốc và mọi named interface.
+`allowedDependencies` on `@ApplicationModule` enables a consuming module to declare a whitelist of modules or named interfaces it is allowed to depend on directly. Values can be a module identifier, `module::named-interface`, or the wildcards `module::*` or `module::**`. `*` covers named interfaces; `**` includes both the root package API and all named interfaces.
 
-Whitelist cần được đặt ở package gốc của consumer và tham chiếu đúng identifier của provider. Nó không liệt kê dependency bắc cầu, không tự tạo dependency, không đăng ký bean và không mở package nội bộ. Provider vẫn quyết định API nào được expose; consumer quyết định dependency nào được phép. Kết hợp hai quyết định này với `ApplicationModules.verify()` giúp giữ đồ thị module rõ ràng và ngăn coupling ngoài ý muốn.
+The whitelist should be placed at the consumer's root package and reference the provider's exact identifier. It does not list transitive dependencies, does not create dependencies automatically, does not register beans, and does not open internal packages. The provider still decides which APIs are exposed; the consumer decides which dependencies are allowed. Combining these two decisions with `ApplicationModules.verify()` helps keep the module graph clear and prevents unintended coupling.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Explicit Application Module Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — `@ApplicationModule` API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.html)

@@ -1,45 +1,45 @@
-# Định tuyến theo module
+# Routing by module
 
-Trong một ứng dụng Spring Modulith, application event cho phép module phát thông tin nghiệp vụ mà không cần biết module tiêu thụ đang được cài đặt ở đâu hoặc có implementation nào. Module phát sự kiện công bố một kiểu event có ý nghĩa rõ ràng; các module quan tâm đăng ký listener cho kiểu đó. Spring xử lý việc phân phối tới các listener phù hợp trong application context, còn Spring Modulith giúp kiểm soát quan hệ phụ thuộc giữa các module.
+In a Spring Modulith application, application events allow modules to publish business information without knowing where consuming modules are located or how they are implemented. The publishing module announces a clearly meaningful event type; interested modules register listeners for that type. Spring handles dispatching to matching listeners inside the application context, while Spring Modulith helps enforce dependency boundaries between modules.
 
-Định tuyến theo module vì vậy bắt đầu từ hợp đồng event và vị trí listener. Một event được publish từ module đơn hàng có thể được module kho hàng và module thông báo cùng tiêu thụ. Module đơn hàng không cần import các listener đó hoặc gọi trực tiếp từng module. Nếu chỉ một module cần nhận một thông tin, hãy thiết kế hợp đồng và consumer tương ứng với ý định đó; đừng biến tên module thành một chuỗi định tuyến tùy tiện nằm trong payload.
+Routing by module therefore starts with the event contract and listener placement. An event published from the orders module can be consumed simultaneously by the inventory module and the notifications module. The orders module does not need to import those listeners or call each module directly. If only one module needs to receive a piece of information, design the contract and consumer to match that intent; do not turn module names into arbitrary routing strings embedded in payloads.
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After reading this guide, you will be able to:
 
-- Tổ chức event contract ở API của module phát sự kiện.
-- Đăng ký listener trong module tiêu thụ và để Spring phân phối theo kiểu event.
-- Kiểm soát dependency giữa producer và consumer bằng module API hoặc named interface.
-- Hiểu fan-out khi nhiều module lắng nghe cùng một event.
-- Chọn giữa event nghiệp vụ broadcast và lời gọi có đích rõ ràng.
-- Kết hợp định tuyến với transaction, Event Publication Registry, kiểm thử và quan sát.
+- Place event contracts in the publishing module's API.
+- Register listeners in consuming modules and let Spring dispatch by event type.
+- Control dependencies between producers and consumers using module APIs or named interfaces.
+- Understand fan-out when multiple modules listen to the same event.
+- Choose between broadcast business events and explicitly targeted calls.
+- Combine routing with transactions, the Event Publication Registry, testing, and observability.
 
-## 1. Định tuyến event diễn ra như thế nào?
+## 1. How does event routing work?
 
-Khi một bean gọi `ApplicationEventPublisher.publishEvent(event)`, event được phát trong Spring application context. Spring tìm các listener có khả năng nhận kiểu event đó và gọi chúng theo cơ chế listener đã cấu hình. Spring Modulith không yêu cầu producer chỉ định một tên module trong lời gọi `publishEvent`.
+When a bean calls `ApplicationEventPublisher.publishEvent(event)`, the event is emitted within the Spring application context. Spring locates listeners capable of accepting that event type and invokes them according to the configured listener mechanism. Spring Modulith does not require the producer to pass a module name into `publishEvent`.
 
-Điều này tạo ra một mô hình định tuyến dựa trên kiểu dữ liệu:
+This produces a type-based routing model:
 
-1. Module sở hữu nghiệp vụ định nghĩa event contract.
-2. Producer publish một instance của event contract.
-3. Các module tiêu thụ đăng ký listener cho kiểu event đó.
-4. Spring phân phối event đến các listener phù hợp.
-5. Event Publication Registry có thể theo dõi publication riêng cho từng listener được quản lý.
+1. The module owning the business capability defines the event contract.
+2. The producer publishes an instance of the event contract.
+3. Consuming modules register listeners for that event type.
+4. Spring dispatches the event to matching listeners.
+5. The Event Publication Registry can track publications individually per managed listener.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Producer module | Phát biểu một sự kiện nghiệp vụ đã xảy ra |
-| Event contract | Mô tả dữ liệu consumer cần để phản ứng |
-| Consumer module | Đăng ký listener và thực hiện hành vi thuộc trách nhiệm của module mình |
-| Spring application context | Phân phối event tới các listener khớp kiểu |
-| Spring Modulith | Kiểm soát module boundary và hỗ trợ theo dõi publication của listener |
+| Producer module | Expresses that a business event has occurred |
+| Event contract | Describes the data consumers need in order to react |
+| Consumer module | Registers listeners and performs actions within its own module responsibility |
+| Spring application context | Dispatches events to listeners matching the type |
+| Spring Modulith | Enforces module boundaries and supports tracking listener publications |
 
-Ví dụ, sau khi đơn hàng được xác nhận, module đơn hàng phát `OrderConfirmed`. Module kho hàng có thể giữ chỗ hàng, module thông báo có thể gửi email, còn module phân tích có thể cập nhật số liệu. Producer chỉ phát một sự kiện; nó không cần biết có bao nhiêu consumer đang đăng ký.
+For example, after an order is confirmed, the orders module emits `OrderConfirmed`. The inventory module can reserve stock, the notifications module can send an email, and the analytics module can update metrics. The producer simply publishes one event; it does not need to know how many consumers are subscribed.
 
-## 2. Đặt event contract tại ranh giới module
+## 2. Placing event contracts at the module boundary
 
-Hãy đặt event contract ở một package được module sở hữu và công khai có chủ đích. Cấu trúc ví dụ:
+Place event contracts in a package owned and intentionally exposed by the module. Example structure:
 
 ```text
 com.example.shop
@@ -54,16 +54,16 @@ com.example.shop
     └── OnOrderConfirmed.java
 ```
 
-Trong Spring Modulith, các package con trực tiếp của application base package có thể được nhận diện thành application module. Package `orders` là module sở hữu event. Package `orders.events` có thể được công bố như một named interface để module khác phụ thuộc vào đúng hợp đồng event thay vì toàn bộ implementation của module đơn hàng.
+In Spring Modulith, direct sub-packages of the application base package can be recognized as application modules. The `orders` package is the module owning the event. The `orders.events` package can be exposed as a named interface so other modules depend specifically on the event contract rather than the entire implementation of the orders module.
 
-Ví dụ `package-info.java`:
+Example `package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("events")
 package com.example.shop.orders.events;
 ```
 
-Event contract nên bất biến và chỉ chứa dữ liệu cần thiết cho consumer:
+Event contracts should be immutable and include only the data consumers need:
 
 ```java
 package com.example.shop.orders.events;
@@ -77,13 +77,13 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Event trên biểu diễn một sự kiện đã xảy ra: đơn hàng được xác nhận. Nó không chứa entity JPA, repository, service hoặc reference tới object nội bộ của module đơn hàng. Consumer chỉ phụ thuộc vào kiểu event công khai và các kiểu dữ liệu cơ bản trong hợp đồng.
+The event above represents a fact that occurred: the order was confirmed. It does not contain JPA entities, repositories, services, or references to internal objects of the orders module. Consumers depend only on the public event type and primitive/basic types in the contract.
 
-Named interface giúp thể hiện rõ phần API mà module cho phép module khác sử dụng. Nếu event contract được đặt trực tiếp trong package gốc của module, package đó thường đã là API công khai mặc định; named interface hữu ích khi muốn phân tách một nhóm API như `events`, `spi` hoặc `api` trong package con.
+A named interface makes explicit which slice of its API a module permits other modules to use. If an event contract is placed directly in the module's root package, that package is typically the default public API; a named interface is useful when separating an API group such as `events`, `spi`, or `api` inside a sub-package.
 
-## 3. Producer chỉ publish sự kiện của mình
+## 3. Producers only publish their own events
 
-Module đơn hàng phát event sau khi nghiệp vụ xác nhận đơn hàng thành công. Ví dụ dưới đây giả định phương thức chạy trong transaction:
+The orders module publishes the event after confirming the order succeeds. The example below assumes the method runs inside a transaction:
 
 ```java
 package com.example.shop.orders;
@@ -124,13 +124,13 @@ class OrderApplicationService {
 }
 ```
 
-Producer chỉ phụ thuộc vào `ApplicationEventPublisher` và event contract của module mình. Nó không import `OnOrderConfirmed` từ module kho hàng hoặc module thông báo. Khi một consumer mới được thêm, producer không phải sửa code chỉ để gọi thêm consumer.
+The producer depends only on `ApplicationEventPublisher` and its own module's event contract. It does not import `OnOrderConfirmed` from the inventory module or the notifications module. When a new consumer is added, the producer does not need code changes just to invoke that consumer.
 
-Đặt event sau khi trạng thái nghiệp vụ đã được thay đổi trong transaction. Với listener cần xử lý sau commit, dùng cơ chế listener theo transaction phù hợp để consumer không đọc thấy dữ liệu trước khi transaction của producer hoàn tất. Cách xử lý khi transaction rollback cần được xác định rõ: một event mô tả nghiệp vụ đã hoàn tất không nên làm consumer hành động nếu thay đổi tạo ra event chưa được commit.
+Publish the event after business state has been updated inside the transaction. For listeners that should run after commit, use an appropriate transactional listener mechanism so consumers do not observe data before the producer's transaction completes. Behavior on transaction rollback must be explicit: an event describing completed business work should not trigger consumer actions if the state change producing the event never committed.
 
-## 4. Consumer đăng ký listener trong module của mình
+## 4. Consumers register listeners in their own modules
 
-Module kho hàng có thể đăng ký listener cho `OrderConfirmed`:
+The inventory module can register a listener for `OrderConfirmed`:
 
 ```java
 package com.example.shop.inventory;
@@ -155,7 +155,7 @@ class OnOrderConfirmed {
 }
 ```
 
-Module thông báo có thể đăng ký listener khác cho cùng kiểu event:
+The notifications module can register another listener for the same event type:
 
 ```java
 package com.example.shop.notifications;
@@ -180,40 +180,40 @@ class OnOrderConfirmed {
 }
 ```
 
-Hai consumer có trách nhiệm riêng và không gọi lẫn nhau. Module kho hàng sở hữu việc giữ chỗ; module thông báo sở hữu việc gửi thông báo. Nếu một module cần thêm dữ liệu để thực hiện trách nhiệm của nó, nó có thể truy vấn API công khai của module sở hữu dữ liệu hoặc điều chỉnh event contract sau khi xem xét tác động tới tất cả consumer.
+Both consumers have distinct responsibilities and do not call each other. The inventory module owns reserving stock; the notifications module owns sending notifications. If one module needs additional data to fulfill its responsibility, it can query the public API of the data-owning module or revise the event contract after assessing the impact on all consumers.
 
-`@ApplicationModuleListener` thường được dùng cho xử lý event theo module với ngữ nghĩa bất đồng bộ và transaction riêng theo cấu hình Spring Modulith. Nếu cần xử lý đồng bộ ngay trong luồng publish, hãy chọn listener đồng bộ và chấp nhận rằng thời gian hoặc lỗi listener có thể ảnh hưởng trực tiếp tới producer. Hãy chọn cơ chế dựa trên yêu cầu nhất quán và thời gian phản hồi của nghiệp vụ.
+`@ApplicationModuleListener` is commonly used for module-scoped event handling with asynchronous semantics and a dedicated transaction as configured by Spring Modulith. When synchronous handling inside the publishing thread is required, choose a synchronous listener and accept that listener duration and errors can directly affect the producer. Choose the mechanism based on consistency and latency requirements of the business operation.
 
-## 5. Một event có thể được định tuyến tới nhiều module
+## 5. An event can be routed to multiple modules
 
-Khi nhiều listener cùng nhận một kiểu event, Spring phân phối event tới từng listener phù hợp. Đây là fan-out. Mỗi module tự quyết định hành động của mình và có thể có thời gian xử lý, transaction và kết quả khác nhau.
+When multiple listeners accept the same event type, Spring dispatches the event to each matching listener. This is fan-out. Each module decides its own action and may have different processing durations, transactions, and outcomes.
 
-| Event | Consumer module | Hành động |
+| Event | Consumer module | Action |
 |---|---|---|
-| `OrderConfirmed` | `inventory` | Giữ chỗ hàng hóa |
-| `OrderConfirmed` | `notifications` | Gửi thông báo xác nhận |
-| `OrderConfirmed` | `analytics` | Cập nhật số liệu đơn hàng |
+| `OrderConfirmed` | `inventory` | Reserve stock |
+| `OrderConfirmed` | `notifications` | Send confirmation notification |
+| `OrderConfirmed` | `analytics` | Update order metrics |
 
-Producer không cần đợi tất cả consumer hoàn tất nếu dùng listener bất đồng bộ. Điều này giảm phụ thuộc thời gian giữa các module, nhưng cũng có nghĩa trạng thái của từng consumer có thể hoàn tất ở những thời điểm khác nhau. Nếu nghiệp vụ yêu cầu chỉ hiển thị đơn hàng là hoàn tất sau khi kho hàng đã giữ chỗ thành công, cần mô hình hóa trạng thái hoặc quy trình điều phối phù hợp thay vì giả định mọi listener đã chạy xong ngay sau `publishEvent`.
+The producer does not need to wait for all consumers to finish when using asynchronous listeners. This reduces temporal coupling between modules, though it also means each consumer's state may complete at different times. If the business requires showing an order as complete only after inventory has successfully reserved stock, model an explicit state or orchestration workflow instead of assuming all listeners finished immediately after `publishEvent`.
 
-Đừng dùng một listener trung tâm để gọi trực tiếp tất cả module. Cách đó biến listener thành bộ điều phối biết quá nhiều về các module, khiến mỗi lần thêm consumer đều phải sửa một điểm chung. Hãy để từng module tự đăng ký với event contract mà nó quan tâm.
+Do not use a central listener to call every module directly. Doing so turns that listener into a coordinator coupled to the entire system, requiring edits in a shared choke point whenever a consumer is added. Let each module subscribe independently to the event contracts it cares about.
 
-## 6. Khi nào cần định tuyến tới một module duy nhất?
+## 6. When should you route to a single module?
 
-Application event phù hợp nhất để công bố một sự kiện hoặc thông tin mà một hay nhiều consumer có thể quan tâm. Cơ chế listener theo kiểu event có tính chất publish-subscribe; producer không truyền tham số `moduleName` để Spring chỉ gửi event tới một module cụ thể.
+Application events are best suited for announcing a fact or information that one or more consumers may care about. Type-based listener dispatch is publish-subscribe in nature; producers do not pass a `moduleName` argument to tell Spring to send an event only to one specific module.
 
-Nếu một yêu cầu có đích duy nhất, hãy phân biệt hai tình huống:
+If a request has a single target, distinguish two situations:
 
-- **Yêu cầu gọi một khả năng của module khác:** cân nhắc gọi module API công khai. Ví dụ, module checkout cần hỏi module pricing tính giá hiện tại. Đây là lời gọi có kết quả và phụ thuộc thời gian rõ ràng.
-- **Một sự kiện nghiệp vụ đã xảy ra và một module cụ thể cần phản ứng:** dùng event contract có ý nghĩa rõ ràng, với consumer sở hữu hành động đó. Có thể đặt tên và phạm vi contract cụ thể để chỉ module dự kiến đăng ký listener.
+- **Need to invoke another module's capability:** consider calling the module's public API. For example, the checkout module needs to ask the pricing module to compute the current price. This is a call with a clear return value and temporal dependency.
+- **A business fact occurred and a specific module needs to react:** use an event contract with clear meaning, with the consumer owning that reaction. You can name and scope the contract specifically so only the intended module subscribes.
 
-Không nên thêm trường `targetModule = "inventory"` vào mọi event rồi tự viết một router chung nếu ứng dụng không thực sự cần cơ chế định tuyến động. Router kiểu này tạo thêm một giao thức riêng, cần xử lý tên module sai, consumer không tồn tại, quyền truy cập và kiểm thử. Một kiểu event riêng hoặc lời gọi module API thường dễ hiểu hơn.
+Avoid adding a `targetModule = "inventory"` field to every event and writing a custom generic router unless the application genuinely needs dynamic routing. Such routers invent a custom protocol that must handle invalid module names, missing consumers, access control, and testing. A dedicated event type or a module API call is usually much clearer.
 
-Hãy phân biệt event và command. Event diễn tả điều đã xảy ra, chẳng hạn `OrderConfirmed`. Command diễn tả điều cần được thực hiện, chẳng hạn `ReserveStockForOrder`. Command thường có một chủ sở hữu xử lý và có thể cần kết quả hoặc trạng thái chấp nhận. Nếu dùng event để truyền một command, hãy đặt tên và quy định rõ semantics để consumer không hiểu nhầm đây là sự kiện đã hoàn tất.
+Distinguish between events and commands. An event describes what has happened, such as `OrderConfirmed`. A command expresses what should be done, such as `ReserveStockForOrder`. Commands usually have a single handling owner and may require an acknowledgement or result. If using an event to convey a command, name and document its semantics explicitly so consumers do not mistake it for an already completed fact.
 
-## 7. Giữ dependency đúng chiều
+## 7. Keeping dependencies pointing the right way
 
-Khi consumer import event contract của producer, dependency đi từ consumer tới API công khai của producer. Producer không phụ thuộc vào consumer. Đây là chiều phụ thuộc có thể kiểm soát trong modular monolith.
+When consumers import the producer's event contract, dependencies point from consumers toward the producer's public API. The producer does not depend on consumers. This is a controllable dependency direction inside a modular monolith.
 
 ```mermaid
 flowchart LR
@@ -223,9 +223,9 @@ flowchart LR
     E --> A[analytics module listener]
 ```
 
-Trong mã nguồn, module tiêu thụ chỉ nên import kiểu event đã được công bố. Không import repository, entity hoặc service implementation từ module phát. Nếu consumer cần truy cập một hành vi của producer, hãy yêu cầu producer công bố một API rõ ràng thay vì truy cập package nội bộ.
+In source code, consuming modules should only import the exposed event types. Never import repositories, entities, or service implementations from the publishing module. If a consumer needs access to a producer capability, ask the producer to expose an explicit API instead of reaching into internal packages.
 
-Spring Modulith có thể kiểm tra cấu trúc module và dependency bằng `ApplicationModules`. Một kiểm thử kiến trúc cơ bản:
+Spring Modulith can verify module structure and dependencies using `ApplicationModules`. A basic architectural test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -240,83 +240,83 @@ class ModularityTests {
 }
 ```
 
-Kiểm thử này giúp phát hiện dependency vi phạm quy tắc module, chẳng hạn consumer truy cập package nội bộ không được công bố. Nó không thay thế kiểm thử hành vi listener hoặc kiểm tra tính đúng đắn của quy trình nghiệp vụ.
+This test catches dependency violations against module rules, such as a consumer accessing an unexposed internal package. It does not replace testing listener behavior or verifying business workflow correctness.
 
-## 8. Kết hợp transaction và Event Publication Registry
+## 8. Combining transactions and the Event Publication Registry
 
-Định tuyến xác định listener nào nhận event; transaction xác định thời điểm listener được phép xử lý; Event Publication Registry theo dõi publication tới từng listener được quản lý. Đây là ba khía cạnh khác nhau của cùng một luồng.
+Routing determines which listeners receive an event; transactions determine when listeners are allowed to execute; the Event Publication Registry tracks publications per managed listener. These are three distinct facets of the same flow.
 
-Với listener xử lý sau commit, event được phát trong transaction producer và consumer chỉ nên chạy khi transaction đó commit thành công. Nếu transaction rollback, hành động của consumer không nên được xem là đã xảy ra. Với listener bất đồng bộ, mỗi consumer có thể hoàn tất độc lập.
+With after-commit listeners, the event is published inside the producer's transaction and consumers should only execute once that transaction commits successfully. If the transaction rolls back, consumer actions must not be treated as having occurred. With asynchronous listeners, each consumer can finish independently.
 
-Event Publication Registry theo dõi publication riêng cho listener. Nếu `inventory` hoàn tất nhưng `notifications` thất bại, trạng thái của hai publication không nên bị gộp thành một kết quả chung. Registry giúp nhận diện listener nào đã hoàn tất và publication nào còn chưa hoàn tất; khi được cấu hình với persistence phù hợp, thông tin đó hỗ trợ phục hồi sau khi ứng dụng khởi động lại.
+The Event Publication Registry tracks publications separately per listener. If `inventory` succeeds while `notifications` fails, the states of those two publications should not be collapsed into a single combined outcome. The registry identifies which listeners succeeded and which publications remain incomplete; when configured with persistent storage, this information supports recovery after application restarts.
 
-Không nên coi việc producer gọi `publishEvent` là bằng chứng rằng mọi consumer đã xử lý thành công. Nếu nghiệp vụ cần biết một consumer cụ thể đã hoàn tất, hãy dùng trạng thái publication hoặc một trạng thái nghiệp vụ được thiết kế rõ ràng. Đừng suy ra trạng thái đó từ việc event đã được phát.
+Do not treat the producer calling `publishEvent` as proof that every consumer processed the event successfully. If the business needs to know whether a specific consumer finished, check publication status or model an explicit business state. Do not infer that state merely from the event having been published.
 
-Khi listener gọi dịch vụ ngoài, transaction cơ sở dữ liệu không thể rollback tác động đã xảy ra ở hệ thống ngoài. Consumer cần idempotency key, đối soát hoặc cơ chế bù trừ phù hợp. Nếu retry một publication, cùng một event có thể được xử lý lại; vì vậy thao tác của listener phải an toàn khi nhận lặp.
+When a listener invokes an external service, a database transaction cannot roll back side effects already performed in the external system. Consumers need idempotency keys, reconciliation, or appropriate compensation mechanisms. If a publication is retried, the same event may be processed again; therefore, listener operations must be safe under repeated delivery.
 
-## 9. Kiểm thử định tuyến theo module
+## 9. Testing routing by module
 
-Nên kiểm thử cả cấu trúc dependency và hành vi phân phối event:
+Test both dependency structure and event dispatch behavior:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to confirm |
 |---|---|
-| Producer publish `OrderConfirmed` | Các listener đăng ký đúng kiểu event được gọi |
-| Thêm consumer mới | Producer không cần import hoặc sửa code để gọi consumer |
-| Consumer không đăng ký event | Module đó không thực hiện hành động liên quan |
-| Một event có nhiều consumer | Mỗi consumer thực hiện đúng trách nhiệm riêng |
-| Producer transaction rollback | Listener sau commit không thực hiện hành động nghiệp vụ |
-| Một listener thất bại | Publication của listener đó được ghi nhận chưa hoàn tất theo cấu hình registry |
-| Một listener hoàn tất, listener khác thất bại | Trạng thái publication được theo dõi riêng |
-| Consumer nhận lại cùng event | Xử lý idempotent, không tạo tác động trùng lặp |
-| Dependency truy cập package nội bộ | Kiểm thử `ApplicationModules.verify()` phát hiện vi phạm |
+| Producer publishes `OrderConfirmed` | Listeners registered for that exact event type are invoked |
+| Adding a new consumer | Producer needs no imports or code changes to invoke the consumer |
+| Consumer not subscribed to event | That module performs no related action |
+| One event with multiple consumers | Each consumer executes its own responsibility |
+| Producer transaction rolls back | After-commit listeners perform no business actions |
+| One listener fails | That listener's publication is recorded as incomplete per registry configuration |
+| One listener completes, another fails | Publication states are tracked independently |
+| Consumer receives the same event again | Processing is idempotent with no duplicate side effects |
+| Dependency accessing an internal package | `ApplicationModules.verify()` detects the violation |
 
-Trong unit test, có thể gọi trực tiếp listener với event mẫu để kiểm tra quy tắc nghiệp vụ. Trong integration test, khởi động application context hoặc module context, publish event qua `ApplicationEventPublisher` và xác minh hành vi consumer. Với listener bất đồng bộ, dùng cơ chế chờ có điều kiện hoặc Awaitility để đợi kết quả; không dựa vào `Thread.sleep` cố định.
+In unit tests, you can call the listener directly with sample events to verify business rules. In integration tests, boot the application context or module context, publish events through `ApplicationEventPublisher`, and assert consumer behavior. For asynchronous listeners, use conditional waits or Awaitility to await outcomes; do not rely on fixed `Thread.sleep` calls.
 
-Nếu cần kiểm tra thứ tự giữa các listener, hãy xác định rõ yêu cầu nghiệp vụ trước. Không nên dựa vào thứ tự đăng ký bean hoặc thứ tự tình cờ của listener để điều phối quy trình. Nếu bước B chỉ được chạy sau khi bước A hoàn tất, hãy biểu diễn sự phụ thuộc bằng một event tiếp theo hoặc workflow có trạng thái rõ ràng.
+If ordering across listeners must be verified, establish the business requirement first. Never rely on bean registration order or incidental listener order to orchestrate a workflow. If step B may only run after step A finishes, express that dependency with a follow-up event or an explicit stateful workflow.
 
-## 10. Quan sát và xử lý lỗi theo consumer
+## 10. Observing and handling errors per consumer
 
-Với định tuyến theo module, một event có thể đi tới nhiều consumer và mỗi consumer có vòng đời riêng. Log và metric cần cho phép nhận diện event nào được phát, module nào đang xử lý và publication nào thất bại.
+With module-based routing, one event can go to multiple consumers and each consumer has its own lifecycle. Logs and metrics must allow identifying which event was published, which module is processing it, and which publication failed.
 
-Nên ghi nhận:
+Record the following:
 
-- Event type và event ID hoặc correlation ID.
-- Module hoặc listener đích.
-- Thời điểm publish, thời điểm bắt đầu xử lý và thời điểm hoàn tất.
-- Kết quả xử lý, nhóm lỗi và số lần retry nếu có.
-- Tuổi của publication chưa hoàn tất và số publication tồn đọng theo listener.
+- Event type and event ID or correlation ID.
+- Target module or listener.
+- Publish timestamp, processing start timestamp, and completion timestamp.
+- Processing outcome, error category, and retry count if any.
+- Age of incomplete publications and backlog count per listener.
 
-Tránh dùng event ID hoặc order ID làm metric label vì cardinality có thể tăng không giới hạn. Dùng các nhãn có tập giá trị ổn định như module, listener, event type và outcome; định danh cụ thể để trong log hoặc trace. Với fan-out, dashboard nên tách tỷ lệ hoàn tất và lỗi theo consumer để biết module nào đang gặp vấn đề.
+Avoid using event ID or order ID as a metric label because cardinality can grow unboundedly. Use labels with bounded value sets such as module, listener, event type, and outcome; place specific identifiers in logs or traces. For fan-out, dashboards should break down completion and failure rates per consumer so you know which module is experiencing issues.
 
-Khi một consumer lỗi, trước tiên xác định lỗi thuộc dữ liệu event, quy tắc nghiệp vụ, phụ thuộc bên ngoài hay hạ tầng. Lỗi dữ liệu thường cần xử lý hoặc sửa dữ liệu; lỗi tạm thời có thể retry có giới hạn; lỗi không thể tự phục hồi có thể cần thao tác thủ công hoặc compensation. Đừng retry vô hạn mọi exception vì điều đó có thể làm một consumer chiếm tài nguyên và kéo dài publication chưa hoàn tất.
+When a consumer fails, first determine whether the fault lies in event data, business rules, external dependencies, or infrastructure. Data errors typically require fixing or cleaning data; transient failures can undergo bounded retries; unrecoverable errors may require manual intervention or compensation. Never retry every exception indefinitely, as doing so can tie up consumer resources and prolong incomplete publications.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Producer import listener của module khác | Producer biết chi tiết consumer và tạo dependency ngược | Chỉ publish event contract |
-| Event contract nằm trong package implementation | Consumer buộc phải phụ thuộc vào package nội bộ | Đưa contract vào API hoặc named interface |
-| Một listener trung tâm gọi tất cả module | Điểm điều phối trở thành nơi phụ thuộc vào toàn hệ thống | Mỗi module tự đăng ký listener |
-| Dùng event như command có phản hồi tức thời | Producer không biết command đã được chấp nhận hay chưa | Dùng module API hoặc mô hình command có kết quả rõ ràng |
-| Giả định mọi consumer hoàn tất cùng lúc | Trạng thái nghiệp vụ bị hiểu sai khi xử lý bất đồng bộ | Theo dõi publication và trạng thái theo consumer |
-| Dựa vào thứ tự listener ngẫu nhiên | Quy trình không ổn định giữa các lần chạy | Biểu diễn thứ tự bằng workflow hoặc event tiếp theo |
-| Consumer không idempotent | Retry hoặc giao lại tạo tác động trùng | Dùng event ID/idempotency key và lưu dấu đã xử lý |
-| Chỉ kiểm thử producer | Không phát hiện listener thiếu, sai hoặc lỗi | Kiểm thử cả module consumer và application context |
+| Producer imports another module's listener | Producer knows consumer internals and creates reverse dependency | Publish only the event contract |
+| Event contract sits in implementation package | Consumers are forced to depend on internal packages | Move contract to public API or named interface |
+| A central listener calls every module | Coordinator becomes coupled to the entire system | Let each module register its own listener |
+| Using events as synchronous-response commands | Producer does not know whether the command was accepted | Use a module API or a command model with an explicit result |
+| Assuming all consumers finish simultaneously | Business state is misread under async execution | Track publications and state per consumer |
+| Relying on incidental listener order | Workflows behave inconsistently across runs | Express ordering through a workflow or follow-up event |
+| Non-idempotent consumer | Retries or redelivery produce duplicate side effects | Use event IDs/idempotency keys and record processed markers |
+| Testing only the producer | Missing, misconfigured, or failing listeners go undetected | Test consumer modules and the application context too |
 
-## 12. Quy trình thiết kế route
+## 12. Route design workflow
 
 ```mermaid
 flowchart TD
-    A[Module sở hữu nghiệp vụ thay đổi trạng thái] --> B{Có module khác cần biết?}
-    B -->|Không| C[Không phát event liên module]
-    B -->|Có| D[Định nghĩa event contract công khai]
-    D --> E[Producer publish event]
-    E --> F[Spring tìm listener theo kiểu event]
-    F --> G[Consumer module xử lý trách nhiệm riêng]
-    G --> H[Registry theo dõi publication theo listener]
-    H --> I{Listener hoàn tất?}
-    I -->|Có| J[Đánh dấu publication hoàn tất]
-    I -->|Không| K[Quan sát, retry hoặc xử lý lỗi]
+    A[Module owning the capability changes state] --> B{Do other modules need to know?}
+    B -->|No| C[Do not publish cross-module event]
+    B -->|Yes| D[Define public event contract]
+    D --> E[Producer publishes event]
+    E --> F[Spring finds listeners by event type]
+    F --> G[Consumer module handles its own responsibility]
+    G --> H[Registry tracks publication per listener]
+    H --> I{Listener completed?}
+    I -->|Yes| J[Mark publication completed]
+    I -->|No| K[Observe, retry, or handle error]
 ```
 
-Khi thiết kế một route, hãy bắt đầu từ module sở hữu sự kiện và các module thực sự cần phản ứng. Công bố event contract qua API hoặc named interface, để mỗi consumer tự đăng ký listener và giữ dependency hướng về contract. Dùng fan-out khi nhiều module cần biết cùng một sự kiện; dùng module API hoặc command có đích rõ ràng khi cần yêu cầu một khả năng cụ thể và nhận kết quả. Kết hợp transaction, publication registry, idempotency và quan sát theo listener để luồng event có thể vận hành đáng tin cậy.
+When designing a route, start with the module that owns the event and the modules that genuinely need to react. Expose the event contract via the public API or a named interface, let each consumer register its own listener, and keep dependencies pointing toward the contract. Use fan-out when multiple modules need to know about the same event; use a module API or explicitly targeted command when requesting a specific capability and expecting a result. Combine transactions, the publication registry, idempotency, and per-listener observability so event flows operate reliably.

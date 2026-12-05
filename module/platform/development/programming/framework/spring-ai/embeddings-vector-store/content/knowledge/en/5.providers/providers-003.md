@@ -1,90 +1,90 @@
-# Dùng Ollama để tạo embeddings trong môi trường cục bộ
+# Using Ollama to Generate Embeddings Locally
 
-Khi phát triển ứng dụng tìm kiếm ngữ nghĩa, việc gửi mọi nội dung tới một embedding API bên ngoài có thể làm tăng chi phí, phụ thuộc kết nối mạng và đặt ra yêu cầu về nơi xử lý dữ liệu. Ollama cho phép tải và chạy các mô hình embedding trên máy phát triển hoặc máy chủ do đội ngũ quản lý. Spring AI tích hợp Ollama thông qua `EmbeddingModel`, vì vậy ứng dụng có thể tạo vector từ văn bản rồi đưa chúng vào `VectorStore` theo cùng cách làm với các nhà cung cấp khác.
+When building a semantic search application, sending all content to an external embedding API can increase costs, introduce network dependencies, and raise data residency requirements. Ollama lets you download and run embedding models on a developer machine or a team-managed server. Spring AI integrates with Ollama through `EmbeddingModel`, allowing your application to generate vectors from text and store them in `VectorStore` in the same way as with other providers.
 
-Trong module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, Ollama là một lựa chọn provider cho giai đoạn tạo embedding. Ứng dụng vẫn cần chuẩn bị tài liệu, chia chunk, quản lý metadata, lưu vector và đánh giá kết quả truy xuất. Chạy mô hình cục bộ giúp chủ động hơn về môi trường và dữ liệu, nhưng chất lượng, tốc độ và mức tiêu thụ tài nguyên phụ thuộc vào mô hình và phần cứng thực tế.
+In the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, Ollama is a provider option for the embedding generation stage. Your application still needs to prepare documents, split chunks, manage metadata, store vectors, and evaluate retrieval quality. Running models locally gives you greater control over your environment and data, though quality, speed, and resource consumption depend on the specific model and hardware.
 
-## 1. Ollama đảm nhiệm phần nào trong kiến trúc?
+## 1. Where Does Ollama Fit in the Architecture?
 
-Ollama là runtime phục vụ mô hình AI. Sau khi tải một mô hình embedding, Ollama chạy một HTTP service cục bộ để ứng dụng gửi văn bản và nhận vector. Spring AI cung cấp tích hợp Ollama để gọi service đó thông qua `EmbeddingModel`.
+Ollama is an AI model-serving runtime. Once you pull an embedding model, Ollama runs a local HTTP service where the application sends text and receives vectors. Spring AI provides an Ollama integration to call this service via `EmbeddingModel`.
 
-Một luồng xử lý điển hình gồm hai giai đoạn:
+A typical workflow consists of two stages:
 
-1. **Nạp dữ liệu:** ứng dụng đọc tài liệu, chuẩn hóa nội dung, chia thành các chunk, gắn metadata rồi gửi các chunk qua `EmbeddingModel`. Vector tạo ra được lưu cùng tài liệu trong `VectorStore`.
-2. **Truy vấn:** ứng dụng nhận câu hỏi, gửi câu hỏi tới cùng `EmbeddingModel` để tạo vector truy vấn. `VectorStore` so sánh vector này với các vector đã lưu và trả về những đoạn có mức tương đồng phù hợp.
+1. **Data ingestion:** the application reads documents, normalizes content, splits them into chunks, attaches metadata, and sends the chunks through `EmbeddingModel`. The generated vectors are stored alongside the documents in `VectorStore`.
+2. **Querying:** the application receives a question and sends it to the same `EmbeddingModel` to generate a query vector. `VectorStore` compares this vector against stored vectors and returns passages with suitable similarity scores.
 
 ```mermaid
 flowchart TD
-    A["Tài liệu nguồn"] --> B["Làm sạch và chia chunk"]
+    A["Source documents"] --> B["Clean and chunk"]
     B --> C["Spring AI EmbeddingModel"]
     C <--> D["Ollama local service"]
-    D <--> E["Embedding model đã tải"]
+    D <--> E["Pulled embedding model"]
     C --> F["VectorStore"]
     F --> G[("PGvector / vector database")]
-    H["Câu hỏi người dùng"] --> I["EmbeddingModel tạo vector truy vấn"]
+    H["User question"] --> I["EmbeddingModel creates query vector"]
     I <--> D
     I --> J["VectorStore similarity search"]
     G --> J
-    J --> K["Các chunk liên quan"]
+    J --> K["Relevant chunks"]
 ```
 
-Ollama chỉ đảm nhiệm việc chạy mô hình và tạo embedding. Nó không tự thay thế quy trình ingest tài liệu, thiết kế chunk, lưu trữ vector, lọc metadata hoặc đánh giá chất lượng retrieval. Các phần này vẫn thuộc kiến trúc ứng dụng Spring AI.
+Ollama only handles running the model and generating embeddings. It does not replace your document ingestion pipeline, chunk design, vector storage, metadata filtering, or retrieval quality evaluation. Those responsibilities remain part of your Spring AI application architecture.
 
-## 2. Chuẩn bị môi trường Ollama
+## 2. Preparing the Ollama Environment
 
-Cài Ollama theo hệ điều hành trên máy phát triển hoặc máy chủ chạy mô hình. Sau khi cài đặt, kiểm tra lệnh CLI:
+Install Ollama for your operating system on your development machine or model host. After installation, verify the CLI command:
 
 ```bash
 ollama --version
 ```
 
-Tải một mô hình chuyên tạo embedding. Ví dụ bắt đầu với `nomic-embed-text`:
+Pull a dedicated embedding model. For example, start with `nomic-embed-text`:
 
 ```bash
 ollama pull nomic-embed-text
 ```
 
-Kiểm tra mô hình đã có trong máy:
+Verify the model is available locally:
 
 ```bash
 ollama list
 ```
 
-Ollama thường cung cấp HTTP API tại `http://localhost:11434`. Trên máy cài Ollama Desktop, service có thể tự chạy nền. Nếu đã cài CLI nhưng service chưa chạy, có thể khởi động bằng:
+Ollama typically exposes its HTTP API at `http://localhost:11434`. On machines with Ollama Desktop installed, the service may run automatically in the background. If you installed the CLI and the service is not yet running, start it with:
 
 ```bash
 ollama serve
 ```
 
-Chỉ cần khởi chạy một service Ollama cho endpoint mà ứng dụng sử dụng. Nếu service đã hoạt động, không mở thêm một tiến trình trên cùng cổng. Với máy chủ dùng cho nhiều ứng dụng, có thể cấu hình Ollama lắng nghe trên địa chỉ mạng phù hợp và giới hạn truy cập bằng firewall hoặc lớp mạng nội bộ.
+Run only one Ollama service instance on the endpoint used by your application. If the service is already active, do not start another process on the same port. For a shared server hosting multiple applications, configure Ollama to listen on an appropriate network address and restrict access via a firewall or private network.
 
-Kiểm tra endpoint trước khi cấu hình Spring AI:
+Verify the endpoint before configuring Spring AI:
 
 ```bash
 curl http://localhost:11434/api/tags
 ```
 
-Endpoint này trả về danh sách mô hình Ollama hiện có. Nếu không kết nối được, hãy kiểm tra service, địa chỉ host, cổng và chính sách mạng trước khi kiểm tra mã Spring.
+This endpoint returns the list of currently available Ollama models. If it cannot connect, check the service status, host address, port, and network rules before troubleshooting Spring code.
 
-## 3. Chọn mô hình embedding phù hợp
+## 3. Choosing an Appropriate Embedding Model
 
-Ollama có nhiều mô hình có thể dùng để tạo embedding. Không nên chọn chỉ dựa trên tên hoặc số chiều vector; cần xem khả năng hỗ trợ ngôn ngữ, lĩnh vực, giới hạn đầu vào, chất lượng truy xuất và tài nguyên cần thiết.
+Ollama offers several models capable of generating embeddings. Do not choose based solely on the name or vector dimensions; consider language support, domain fit, input length limits, retrieval quality, and required hardware resources.
 
-| Mô hình | Đặc điểm tham khảo | Khi cân nhắc |
+| Model | Reference characteristics | When to consider |
 |---|---|---|
-| `nomic-embed-text` | Mô hình embedding phổ biến, vector thường có 768 chiều | Thử nghiệm tìm kiếm tài liệu tổng quát và xây dựng prototype |
-| `mxbai-embed-large` | Mô hình embedding lớn hơn, vector thường có 1.024 chiều | Khi muốn đánh giá chất lượng truy xuất với mô hình có quy mô lớn hơn |
-| `all-minilm` | Mô hình gọn, vector thường có 384 chiều | Môi trường hạn chế tài nguyên hoặc cần thử nghiệm nhanh |
+| `nomic-embed-text` | Popular embedding model, vectors typically 768 dimensions | Experimenting with general document search and building prototypes |
+| `mxbai-embed-large` | Larger embedding model, vectors typically 1,024 dimensions | When evaluating retrieval quality with a larger-scale model |
+| `all-minilm` | Lightweight model, vectors typically 384 dimensions | Resource-constrained environments or quick experimentation |
 
-Các thông số trên là thông tin tham khảo cho cấu hình phổ biến của từng model tag; phiên bản, biến thể hoặc cấu hình runtime có thể thay đổi. Hãy kiểm tra model card và thông tin thực tế của mô hình đã tải trước khi tạo schema vector. Số chiều trong `VectorStore` phải trùng với số chiều mà `EmbeddingModel` trả về.
+These specs are reference figures for common configurations of each model tag; exact versions, variants, or runtime configurations may differ. Check the model card and actual metadata of the pulled model before creating your vector schema. The dimension configured in `VectorStore` must match the dimension returned by `EmbeddingModel`.
 
-Với dữ liệu tiếng Việt, cần đánh giá riêng khả năng biểu diễn tiếng Việt và thuật ngữ chuyên ngành. Một mô hình hoạt động tốt với tiếng Anh chưa chắc cho kết quả tương đương với tài liệu tiếng Việt, tài liệu pha nhiều ngôn ngữ hoặc tên gọi nội bộ. Hãy chuẩn bị bộ truy vấn đại diện và so sánh các mô hình bằng cùng dữ liệu đánh giá.
+For Vietnamese data, evaluate Vietnamese representation and domain terminology separately. A model that works well for English does not necessarily deliver comparable results on Vietnamese documents, mixed-language content, or internal naming conventions. Prepare a representative query set and compare models using the same evaluation dataset.
 
-Một số mô hình có hướng dẫn sử dụng tiền tố theo tác vụ, ví dụ phân biệt văn bản tài liệu và câu truy vấn. Nếu model card yêu cầu tiền tố như vậy, cần áp dụng đúng quy tắc cho cả lúc ingest và query. Không thêm tiền tố tùy tiện vào một phía vì sẽ làm thay đổi cách biểu diễn giữa vector tài liệu và vector truy vấn.
+Some models specify task prefixes—for instance, distinguishing document passages from search queries. If the model card requires such prefixes, apply the rule consistently at both ingestion and query time. Never add a prefix arbitrarily to only one side, as doing so skews the representation between document vectors and query vectors.
 
-## 4. Thêm Spring AI Ollama vào dự án
+## 4. Adding Spring AI Ollama to Your Project
 
-Với Spring AI dòng 1.x, có thể dùng starter Ollama trong Maven:
+In the Spring AI 1.x line, you can add the Ollama starter in Maven:
 
 ```xml
 <dependency>
@@ -93,7 +93,7 @@ Với Spring AI dòng 1.x, có thể dùng starter Ollama trong Maven:
 </dependency>
 ```
 
-Nếu lưu vector trong PostgreSQL bằng PGvector, khai báo thêm starter tương ứng và PostgreSQL JDBC driver:
+If storing vectors in PostgreSQL with PGvector, declare the corresponding starter and PostgreSQL JDBC driver as well:
 
 ```xml
 <dependency>
@@ -108,9 +108,9 @@ Nếu lưu vector trong PostgreSQL bằng PGvector, khai báo thêm starter tư�
 </dependency>
 ```
 
-Đồng bộ phiên bản các dependency Spring AI bằng BOM của cùng một release. Không trộn starter từ các dòng phiên bản khác nhau vì package, tên artifact và cấu hình có thể thay đổi giữa các bản phát hành.
+Align Spring AI dependency versions using the BOM from a single release. Do not mix starters across different release lines, as package names, artifact IDs, and properties may change between releases.
 
-Với Gradle, dependency starter có thể khai báo tương tự:
+With Gradle, the starter dependencies can be declared similarly:
 
 ```kotlin
 dependencies {
@@ -120,11 +120,11 @@ dependencies {
 }
 ```
 
-Tên artifact ở ví dụ thuộc cách đặt tên Spring AI 1.x. Hãy dùng Spring AI BOM và tài liệu của đúng phiên bản mà dự án đang chọn.
+The artifact names in the example follow Spring AI 1.x naming conventions. Use the Spring AI BOM and documentation matching the exact version your project targets.
 
-## 5. Cấu hình kết nối và embedding model
+## 5. Configuring the Connection and Embedding Model
 
-Spring AI có thể tự cấu hình `OllamaApi` và `OllamaEmbeddingModel` khi starter được thêm vào classpath. Đặt địa chỉ service và tên model trong `application.yml`:
+Spring AI can auto-configure `OllamaApi` and `OllamaEmbeddingModel` when the starter is on the classpath. Set the service URL and model name in `application.yml`:
 
 ```yaml
 spring:
@@ -136,9 +136,9 @@ spring:
           model: nomic-embed-text
 ```
 
-`base-url` là địa chỉ HTTP của Ollama service. `embedding.options.model` chỉ định model đã tải bằng `ollama pull`. Nếu Ollama chạy trong Docker Compose hoặc trên máy khác, `localhost` có thể không trỏ tới service Ollama; hãy dùng hostname hoặc địa chỉ mà container/ứng dụng có thể truy cập.
+`base-url` is the HTTP address of the Ollama service. `embedding.options.model` specifies the model downloaded via `ollama pull`. If Ollama runs in Docker Compose or on another host, `localhost` may not resolve to the Ollama service; use a hostname or address reachable by the container or application.
 
-Ví dụ cấu hình khi ứng dụng Spring chạy trong Docker Compose cùng service Ollama:
+Example configuration when the Spring application runs in Docker Compose alongside the Ollama service:
 
 ```yaml
 spring:
@@ -150,9 +150,9 @@ spring:
           model: nomic-embed-text
 ```
 
-Ở đây `ollama` phải là tên service hoặc hostname có thể phân giải trong network của Compose. Nếu ứng dụng chạy trực tiếp trên máy host còn Ollama ở container đã publish cổng, địa chỉ có thể là `http://localhost:11434`.
+Here `ollama` must be a service name or hostname resolvable within the Compose network. If the application runs directly on the host machine while Ollama runs in a container with published ports, the address can be `http://localhost:11434`.
 
-Sau khi auto-configuration hoàn tất, có thể tiêm `EmbeddingModel` vào service:
+Once auto-configuration completes, inject `EmbeddingModel` into your service:
 
 ```java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -173,13 +173,13 @@ class LocalEmbeddingService {
 }
 ```
 
-Phương thức `embed` trả về vector dạng `float[]`. Ứng dụng thường không cần tự gọi HTTP endpoint của Ollama vì Spring AI đã đảm nhiệm việc chuyển request, xử lý response và ánh xạ sang abstraction `EmbeddingModel`.
+The `embed` method returns a `float[]` vector. Your application usually does not need to call Ollama's HTTP endpoints manually, since Spring AI handles request translation, response parsing, and mapping to the `EmbeddingModel` abstraction.
 
-Nếu trong ứng dụng có nhiều bean `EmbeddingModel`, hãy đặt tên bean và dùng `@Qualifier` tại điểm tiêm để tránh nhầm mô hình. Khi tự khai báo `OllamaEmbeddingModel`, cần tham khảo constructor và options đúng với phiên bản Spring AI đang dùng; với trường hợp một model Ollama mặc định, cấu hình bằng properties giúp tận dụng auto-configuration đơn giản hơn.
+If the application defines multiple `EmbeddingModel` beans, give them explicit bean names and use `@Qualifier` at injection points to avoid injecting the wrong model. When declaring `OllamaEmbeddingModel` manually, consult the constructor and options for your exact Spring AI version; for a single default Ollama model, property-based auto-configuration is simpler.
 
-## 6. Kiểm tra tạo embedding trước khi nối VectorStore
+## 6. Testing Embedding Generation Before Connecting VectorStore
 
-Trước khi đưa mô hình vào pipeline ingest, hãy kiểm tra kết nối và kích thước vector bằng một câu ngắn:
+Before wiring the model into your ingestion pipeline, verify connectivity and vector dimensions using a short sentence:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -199,7 +199,7 @@ class OllamaEmbeddingSmokeTest {
     @Test
     void shouldCreateEmbedding() {
         float[] vector = embeddingModel.embed(
-                "Hướng dẫn cấu hình kết nối PostgreSQL trong ứng dụng Spring.");
+                "Guide to configuring a PostgreSQL connection in a Spring application.");
 
         assertNotNull(vector);
         assertTrue(vector.length > 0);
@@ -207,26 +207,26 @@ class OllamaEmbeddingSmokeTest {
 }
 ```
 
-Đây là smoke test cần Ollama service đang chạy và model đã được tải. Test chỉ xác nhận ứng dụng có thể tạo vector; nó chưa đánh giá chất lượng semantic search. Khi chạy trong CI, có thể tách test này thành nhóm integration test và chỉ thực hiện trên runner có Ollama cùng model phù hợp.
+This is a smoke test that requires the Ollama service to be running with the model already pulled. The test only confirms the application can produce a vector; it does not evaluate semantic search quality. In CI, you can isolate this test into an integration test group and run it only on runners equipped with Ollama and the required model.
 
-Để kiểm tra nhanh ngoài Spring, Ollama cung cấp API embedding. Ví dụ:
+For a quick check outside Spring, Ollama exposes an embedding API directly. For example:
 
 ```bash
 curl http://localhost:11434/api/embed \
   -H "Content-Type: application/json" \
   -d '{
     "model": "nomic-embed-text",
-    "input": "Hướng dẫn cấu hình kết nối PostgreSQL trong ứng dụng Spring."
+    "input": "Guide to configuring a PostgreSQL connection in a Spring application."
   }'
 ```
 
-Response của endpoint embedding chứa vector cho đầu vào. Đây là cách kiểm tra runtime và model độc lập với Spring; trong ứng dụng thực tế, nên gọi qua `EmbeddingModel` để giữ code phụ thuộc abstraction của Spring AI.
+The response from the embedding endpoint contains the vector for the input text. This provides a Spring-independent check of the runtime and model; in actual application code, invoke via `EmbeddingModel` to stay decoupled through Spring AI's abstraction.
 
-## 7. Kết hợp Ollama EmbeddingModel với PGvector
+## 7. Combining Ollama EmbeddingModel with PGvector
 
-Ollama tạo embedding, còn PGvector đảm nhiệm lưu trữ và tìm kiếm vector. Hai thành phần có trách nhiệm riêng và được kết nối thông qua `VectorStore`.
+Ollama generates embeddings, while PGvector handles vector storage and search. The two components have distinct responsibilities and connect through `VectorStore`.
 
-Ví dụ cấu hình PGvector với embedding model đã được Spring AI auto-configure:
+Example configuring PGvector with an auto-configured Spring AI embedding model:
 
 ```java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -251,9 +251,9 @@ class LocalVectorStoreConfiguration {
 }
 ```
 
-Ví dụ giả định model `nomic-embed-text` đang được cấu hình với đầu ra 768 chiều và PGvector integration của phiên bản Spring AI đã được khai báo. Nếu chọn model có số chiều khác, cần thay `dimensions` cho khớp. Trong môi trường có migration quản lý schema, cấu hình thêm tên bảng, index và tùy chọn khởi tạo schema theo API của phiên bản đang dùng.
+This example assumes `nomic-embed-text` is configured with 768-dimensional output and that the PGvector integration for your Spring AI version is declared. If you pick a model with a different dimension count, adjust `dimensions` to match. In environments using schema migrations, also configure the table name, index settings, and schema initialization options according to your version's API.
 
-Ứng dụng cũng cần cấu hình kết nối PostgreSQL, ví dụ:
+The application also needs PostgreSQL connection properties, for example:
 
 ```yaml
 spring:
@@ -263,15 +263,15 @@ spring:
     password: ${POSTGRES_PASSWORD}
 ```
 
-Database phải có PGvector extension. Với tài khoản có quyền phù hợp, có thể tạo extension bằng migration:
+The database must have the PGvector extension enabled. With an appropriately privileged account, you can create the extension via a migration:
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
 ```
 
-Trong production, nên để migration quản lý extension và schema, đồng thời cấp quyền tối thiểu cần thiết cho tài khoản ứng dụng.
+In production, manage the extension and schema via migrations and grant only the minimum required privileges to the application database account.
 
-Service có thể thêm tài liệu và tìm kiếm thông qua `VectorStore`:
+A service can add documents and search via `VectorStore`:
 
 ```java
 import java.util.List;
@@ -291,10 +291,10 @@ class KnowledgeSearchService {
 
     void indexGuide() {
         Document document = new Document(
-                "Để cấu hình PostgreSQL, khai báo JDBC URL, username và password trong application.yml.",
+                "To configure PostgreSQL, declare the JDBC URL, username, and password in application.yml.",
                 java.util.Map.of(
                         "source", "database-guide",
-                        "language", "vi",
+                        "language", "en",
                         "category", "configuration"));
 
         vectorStore.add(List.of(document));
@@ -311,13 +311,13 @@ class KnowledgeSearchService {
 }
 ```
 
-Khi gọi `vectorStore.add`, vector store dùng embedding model đã gắn trong cấu hình để tạo vector tài liệu. Khi gọi `similaritySearch`, cùng model được dùng để tạo vector truy vấn. Điều này giúp giữ không gian embedding nhất quán giữa ingest và search.
+When `vectorStore.add` is called, the vector store uses its configured embedding model to generate document vectors. When `similaritySearch` is called, the same model generates the query vector. This keeps the embedding space consistent between ingestion and search.
 
-Trong ứng dụng thực tế, nên đưa tài liệu qua `DocumentReader`, text splitter hoặc pipeline ingest phù hợp trước khi thêm vào store. Ví dụ trên dùng một `Document` ngắn để minh họa luồng tích hợp, không thay thế quy trình chunking và metadata cho kho tài liệu lớn.
+In a real application, pass documents through a `DocumentReader`, text splitter, or appropriate ingestion pipeline before adding them to the store. The example above uses a short single `Document` to illustrate the integration flow rather than replacing chunking and metadata workflows for large repositories.
 
-## 8. Chạy Ollama cùng ứng dụng bằng Docker Compose
+## 8. Running Ollama Alongside the Application with Docker Compose
 
-Khi phát triển theo nhóm, Docker Compose giúp mô tả các service cần thiết và tạo hostname ổn định trong cùng network. Một cấu hình tối giản có thể như sau:
+In team development, Docker Compose helps declare required services and establish stable hostnames on a shared network. A minimal setup might look like this:
 
 ```yaml
 services:
@@ -344,71 +344,71 @@ volumes:
   postgres-data:
 ```
 
-Sau khi khởi động service Ollama, tải model vào volume của nó:
+After starting the Ollama service, pull the model into its volume:
 
 ```bash
 docker compose up -d ollama postgres
 docker compose exec ollama ollama pull nomic-embed-text
 ```
 
-Ứng dụng Spring chạy trong cùng Compose network dùng `http://ollama:11434` làm `base-url`. Nếu Spring Boot chạy trên máy host, dùng cổng đã publish, thường là `http://localhost:11434`.
+A Spring application running on the same Compose network uses `http://ollama:11434` as `base-url`. If Spring Boot runs directly on the host machine, use the published port, typically `http://localhost:11434`.
 
-Đây là cấu hình phát triển tối giản. Với môi trường dùng chung hoặc production, cần quản lý mật khẩu qua secret, giới hạn network, pin image tag thay vì dùng `latest`, cấp tài nguyên CPU/GPU và lưu volume bền vững. Image Ollama mặc định không tự tải tất cả model; phải pull model cần dùng trước khi ứng dụng gửi request.
+This is a minimal development configuration. For shared or production environments, manage passwords via secrets, restrict network exposure, pin image tags instead of using `latest`, allocate CPU/GPU resources, and configure persistent volumes. The default Ollama image does not pre-bundle models; you must pull the required model before the application sends requests.
 
-## 9. Tối ưu hiệu năng và tài nguyên
+## 9. Performance and Resource Optimization
 
-Chạy embedding cục bộ loại bỏ chi phí API theo request từ nhà cung cấp bên ngoài, nhưng không có nghĩa là xử lý miễn phí. Máy chủ phải dành RAM, CPU hoặc GPU cho model; model lớn có thể mất nhiều thời gian nạp vào bộ nhớ và tạo vector. Cần đo trên phần cứng dự kiến triển khai.
+Running embeddings locally eliminates per-request API fees from external providers, but processing is not free. The host must allocate RAM, CPU, or GPU resources for the model; larger models can take significant time to load into memory and compute vectors. Benchmark on your target deployment hardware.
 
-Một số cách tối ưu thực tế:
+Practical optimization techniques:
 
-- **Chọn model theo chất lượng cần đạt:** thử nhiều model trên cùng tập truy vấn và chọn model có chất lượng phù hợp với chi phí tài nguyên.
-- **Giới hạn độ dài đầu vào:** chia tài liệu thành chunk theo giới hạn context của model, tránh gửi văn bản quá dài và mất thông tin quan trọng.
-- **Batch ingest hợp lý:** gom nhiều đoạn trong một đợt xử lý nếu provider và cấu hình hỗ trợ, đồng thời giới hạn kích thước batch để tránh thiếu bộ nhớ.
-- **Tái sử dụng embedding:** lưu kết quả embedding theo phiên bản nội dung và model; chỉ tạo lại khi tài liệu hoặc cấu hình embedding thay đổi.
-- **Theo dõi thời gian tải model:** request đầu tiên có thể chậm do Ollama phải nạp model vào bộ nhớ. Đo riêng cold start và các request tiếp theo.
-- **Cấp tài nguyên phù hợp:** theo dõi RAM, VRAM, CPU, thời gian xử lý và số request đồng thời; giới hạn concurrency khi phần cứng không đáp ứng.
-- **Giữ model và schema đồng bộ:** khi đổi model hoặc số chiều, lập kế hoạch tái tạo vector và kiểm thử truy xuất trước khi chuyển traffic.
+- **Choose models for required quality:** test multiple candidates on the same query set and pick one whose quality justifies its resource footprint.
+- **Cap input lengths:** split documents into chunks within the model's context limit, avoiding oversized inputs that lose important detail.
+- **Batch ingestion sensibly:** group multiple passages in a single pass when supported by the provider and configuration, while capping batch sizes to avoid out-of-memory errors.
+- **Reuse embeddings:** cache or persist embeddings by content version and model; only regenerate when the document or embedding settings change.
+- **Account for model load times:** the first request can be slow while Ollama loads the model into memory. Measure cold starts separately from steady-state requests.
+- **Provision adequate resources:** monitor RAM, VRAM, CPU, processing time, and concurrent requests; cap concurrency when hardware cannot keep up.
+- **Keep model and schema synchronized:** when changing models or dimensions, plan to regenerate vectors and test retrieval before cutting over traffic.
 
-Không nên so sánh trực tiếp độ trễ của máy phát triển với môi trường production. Kết quả phụ thuộc CPU/GPU, bộ nhớ, kích thước model, batch size, độ dài văn bản và số request đồng thời.
+Do not extrapolate development machine latency directly to production. Results depend on CPU/GPU specs, memory, model size, batch size, text length, and request concurrency.
 
-## 10. Quyền riêng tư và giới hạn của môi trường cục bộ
+## 10. Privacy and Limitations of Local Environments
 
-Khi Ollama chạy trên cùng máy hoặc trong mạng do tổ chức quản lý, văn bản embedding có thể được xử lý nội bộ mà không cần gửi tới embedding API công cộng. Đây là lợi ích hữu ích với tài liệu nhạy cảm hoặc dữ liệu cần kiểm soát nơi xử lý. Tuy nhiên, cần kiểm tra đường đi dữ liệu thực tế: ứng dụng có thể chạy trong container khác, endpoint Ollama có thể được expose ra mạng, log có thể chứa nội dung truy vấn và volume có thể chứa dữ liệu lưu trữ.
+When Ollama runs on the same machine or inside an organization-managed network, text for embedding can be processed internally without calling public embedding APIs. This is beneficial for sensitive documents or data subject to processing-location controls. However, trace the actual data path: the application may run in a separate container, the Ollama endpoint might be network-exposed, logs may capture query contents, and volumes store persisted data.
 
-Một số điểm cần quản lý:
+Key areas to govern:
 
-- Chỉ cho phép các ứng dụng cần thiết truy cập endpoint Ollama.
-- Không expose cổng Ollama trực tiếp ra Internet.
-- Bảo vệ PostgreSQL, volume chứa model và volume chứa tài liệu/vector.
-- Không ghi nội dung nhạy cảm hoặc toàn bộ request vào log nếu không có nhu cầu rõ ràng.
-- Cập nhật Ollama và model theo quy trình kiểm soát phiên bản.
-- Đánh giá giấy phép và điều kiện sử dụng của từng model trước khi đưa vào môi trường tổ chức hoặc thương mại.
+- Allow only authorized applications to reach the Ollama endpoint.
+- Never expose the Ollama port directly to the public Internet.
+- Secure PostgreSQL, model volumes, and document/vector volumes.
+- Avoid logging sensitive content or full request payloads without a clear justification.
+- Update Ollama and models through a version-controlled process.
+- Review each model's license and usage terms before adopting it in organizational or commercial environments.
 
-Chạy cục bộ không tự động bảo đảm toàn bộ hệ thống đáp ứng yêu cầu bảo mật. Quyền truy cập, mã hóa, backup, retention và phân tách tenant vẫn phải được thiết kế ở tầng ứng dụng và hạ tầng.
+Running locally does not automatically guarantee full system security compliance. Access control, encryption, backups, retention, and tenant isolation must still be designed at the application and infrastructure layers.
 
-## 11. Xử lý các lỗi thường gặp
+## 11. Troubleshooting Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Troubleshooting steps |
 |---|---|---|
-| Kết nối tới `localhost:11434` thất bại | Ollama service chưa chạy hoặc ứng dụng ở container khác | Kiểm tra `ollama list`, endpoint `/api/tags` và hostname từ môi trường chạy Spring |
-| Model không tồn tại | Chưa pull model hoặc tên model trong cấu hình sai | Chạy `ollama pull` và đối chiếu `ollama list` với `embedding.options.model` |
-| Spring không tạo được `EmbeddingModel` | Starter thiếu, auto-configuration bị loại trừ hoặc cấu hình sai prefix | Kiểm tra dependency, phiên bản BOM và `spring.ai.ollama` properties |
-| Lỗi kích thước vector khi ghi PGvector | Số chiều schema khác số chiều model trả về | Kiểm tra model tag, cấu hình `dimensions` và schema hiện tại |
-| Kết quả tìm kiếm không liên quan | Model không phù hợp ngôn ngữ, chunk kém hoặc dữ liệu truy vấn không nhất quán | Kiểm tra chunk, tiền xử lý, metadata và tập đánh giá retrieval |
-| Request đầu tiên chậm | Model cần được nạp vào RAM/VRAM hoặc tải tài nguyên | Đo cold start, cấp thêm tài nguyên và kiểm tra chính sách giữ model trong bộ nhớ |
-| Máy thiếu RAM/VRAM | Model quá lớn hoặc concurrency quá cao | Chọn model nhỏ hơn, giảm concurrency hoặc chuyển sang phần cứng phù hợp |
+| Connection to `localhost:11434` fails | Ollama service not running or app runs inside a separate container | Check `ollama list`, the `/api/tags` endpoint, and the hostname from the Spring runtime |
+| Model not found | Model not pulled yet or wrong model name in config | Run `ollama pull` and compare `ollama list` against `embedding.options.model` |
+| Spring fails to create `EmbeddingModel` | Missing starter, excluded auto-configuration, or wrong property prefix | Verify dependencies, BOM version, and `spring.ai.ollama` properties |
+| Vector dimension mismatch writing to PGvector | Schema dimension differs from model output dimension | Check the model tag, `dimensions` setting, and current table schema |
+| Irrelevant search results | Model ill-suited for language, poor chunking, or inconsistent query preprocessing | Inspect chunks, preprocessing, metadata, and the retrieval evaluation set |
+| First request is slow | Model needs to be loaded into RAM/VRAM or resources are contended | Measure cold start, allocate more resources, and review model keep-alive settings |
+| Out of RAM/VRAM | Model too large or concurrency too high | Switch to a smaller model, reduce concurrency, or move to larger hardware |
 
-Khi thay model Ollama, không chỉ sửa tên model trong `application.yml`. Cần xác nhận số chiều mới, tạo lại embedding cho tài liệu đã lưu, kiểm tra index và đánh giá chất lượng truy xuất. Vector được tạo bởi hai model khác nhau không mặc nhiên có thể dùng chung một không gian tìm kiếm.
+When switching Ollama models, do not merely edit the model name in `application.yml`. Confirm the new dimensions, re-embed stored documents, inspect indexes, and re-evaluate retrieval quality. Vectors generated by two different models cannot automatically share the same search space.
 
-## 12. Quy trình triển khai đề xuất
+## 12. Recommended Implementation Workflow
 
-1. Cài Ollama và xác nhận HTTP service hoạt động tại endpoint mà ứng dụng có thể truy cập.
-2. Chọn và tải một model chuyên embedding bằng `ollama pull`.
-3. Thêm Spring AI Ollama starter và đồng bộ phiên bản qua BOM.
-4. Cấu hình `spring.ai.ollama.base-url` cùng `spring.ai.ollama.embedding.options.model`.
-5. Tiêm `EmbeddingModel` và chạy smoke test để xác nhận model trả vector.
-6. Ghép `EmbeddingModel` với `VectorStore`, cấu hình số chiều và schema phù hợp.
-7. Nạp tài liệu đã chunk, gắn metadata và thử truy vấn trên dữ liệu đại diện.
-8. Đo chất lượng retrieval, độ trễ, mức tiêu thụ tài nguyên và kiểm tra quyền truy cập trước khi đưa vào vận hành.
+1. Install Ollama and verify the HTTP service is reachable from the application environment.
+2. Choose and download a dedicated embedding model with `ollama pull`.
+3. Add the Spring AI Ollama starter and align versions via the BOM.
+4. Configure `spring.ai.ollama.base-url` and `spring.ai.ollama.embedding.options.model`.
+5. Inject `EmbeddingModel` and run a smoke test to confirm vector generation.
+6. Wire `EmbeddingModel` into `VectorStore` with matching dimensions and schema.
+7. Ingest chunked documents with metadata and test queries on representative data.
+8. Measure retrieval quality, latency, resource utilization, and verify access controls before production rollout.
 
-Ollama giúp Spring AI tạo embeddings trong môi trường cục bộ bằng một provider có thể quản lý cùng hạ tầng ứng dụng. Để khai thác hiệu quả, cần chọn đúng model, cấu hình endpoint và số chiều nhất quán, dùng cùng một `EmbeddingModel` cho ingest và query, rồi đánh giá chất lượng trên dữ liệu thực tế. Khi kết hợp Ollama với `VectorStore` như PGvector, ứng dụng có thể xây dựng luồng tìm kiếm ngữ nghĩa nội bộ mà vẫn giữ được khả năng thay đổi provider theo nhu cầu.
+Ollama lets Spring AI generate embeddings locally through a provider manageable alongside your application infrastructure. To use it effectively, choose the right model, keep endpoints and dimensions consistent, use the same `EmbeddingModel` for ingestion and querying, and evaluate quality on real data. Combining Ollama with a `VectorStore` like PGvector enables an internal semantic search pipeline while retaining the flexibility to switch providers as needed.

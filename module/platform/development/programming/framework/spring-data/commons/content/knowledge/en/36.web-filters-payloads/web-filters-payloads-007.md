@@ -1,80 +1,80 @@
-# JSONPath, XPath và dependency tùy chọn cho binding
+# JSONPath, XPath, and Optional Dependencies for Binding
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong chương **Bộ lọc và payload web** của module **Spring Data Commons**, payload projection cho phép mô tả dữ liệu cần đọc từ HTTP body bằng một interface. Các accessor có thể dùng JSONPath cho JSON hoặc XPath cho XML thay vì yêu cầu cấu trúc tài liệu trùng hoàn toàn với tên property Java.
+In the **Web Filters and Payloads** chapter of the **Spring Data Commons** module, payload projections let you describe data to read from an HTTP body using an interface. Accessors can use JSONPath for JSON or XPath for XML rather than requiring the document structure to match Java property names one-to-one.
 
-Sau bài học, bạn cần:
+After this lesson, you should be able to:
 
-- Phân biệt JSONPath, XPath và binding JSON thông thường.
-- Khai báo interface payload với annotation đúng.
-- Xác định dependency tùy chọn cần có cho từng định dạng.
-- Hiểu vai trò của HTTP message converter và Spring Data Web support.
-- Nhận diện lỗi do thiếu thư viện, sai đường dẫn, sai media type hoặc thiếu dữ liệu.
-- Chuyển dữ liệu đã đọc thành command được kiểm tra trước khi gọi nghiệp vụ.
+- Distinguish JSONPath, XPath, and ordinary JSON binding.
+- Declare payload interfaces with the correct annotations.
+- Identify the optional dependencies required for each format.
+- Understand the role of HTTP message converters and Spring Data Web support.
+- Recognize errors caused by missing libraries, wrong paths, wrong media types, or missing data.
+- Transfer extracted data into a validated command before invoking business logic.
 
-Bài dùng Spring MVC. Những ví dụ nhắc `ProjectingJackson2HttpMessageConverter` thuộc nhánh tích hợp **Jackson 2** có API tương ứng; cần chọn dependency theo phiên bản Spring Data và Spring Framework của dự án. Không trộn converter Jackson 2 với cấu hình Jackson của một nhánh API khác chỉ vì cùng xử lý JSON.
+This lesson uses Spring MVC. Examples mentioning `ProjectingJackson2HttpMessageConverter` belong to the **Jackson 2** integration branch with matching APIs; choose dependencies based on your project's Spring Data and Spring Framework versions. Do not mix a Jackson 2 converter with a Jackson configuration from another API branch simply because both handle JSON.
 
-Đây là khả năng tích hợp web của Commons. Nó không phụ thuộc riêng vào JPA và không tự cung cấp implementation truy vấn cho các loại store.
+This is a Commons web integration feature. It does not depend specifically on JPA and does not automatically provide query implementations for any store type.
 
-## 2. JSONPath và XPath giải quyết việc gì?
+## 2. What Do JSONPath and XPath Solve?
 
-Giả sử tài liệu JSON có cấu trúc:
+Suppose a JSON document has the structure:
 
 ~~~json
 {
   "customer": {
     "name": {
-      "first": "Phương"
+      "first": "Phuong"
     },
     "email": "phuong@example.test"
   }
 }
 ~~~
 
-Đường dẫn JSONPath:
+The JSONPath expressions:
 
 ~~~text
 $.customer.name.first
 $.customer.email
 ~~~
 
-chỉ đến hai giá trị ứng dụng cần đọc.
+point to the two values the application needs to read.
 
-Tài liệu XML tương ứng:
+A corresponding XML document:
 
 ~~~xml
 <customer>
     <name>
-        <first>Phương</first>
+        <first>Phuong</first>
     </name>
     <email>phuong@example.test</email>
 </customer>
 ~~~
 
-có thể dùng XPath:
+can use XPath:
 
 ~~~text
 /customer/name/first
 /customer/email
 ~~~
 
-Hai loại biểu thức cùng phục vụ việc chọn dữ liệu, nhưng cú pháp và mô hình tài liệu khác nhau:
+Both expression languages select data, but their syntax and document models differ:
 
-| Thành phần | JSONPath | XPath |
+| Aspect | JSONPath | XPath |
 | --- | --- | --- |
-| Tài liệu | JSON | XML |
-| Root trong ví dụ | `$` | `/customer` |
-| Chọn phần tử con | `$.customer.email` | `/customer/email` |
-| Chọn thuộc tính XML | Không dùng cú pháp XML này | Ví dụ `/customer/@code` |
-| Thư viện liên quan trong tích hợp của bài | Jayway JsonPath | XMLBeam |
-| Annotation accessor | `@JsonPath` | `@XBRead` |
+| Document | JSON | XML |
+| Root in the example | `$` | `/customer` |
+| Child element selection | `$.customer.email` | `/customer/email` |
+| XML attribute selection | Does not use this XML syntax | E.g., `/customer/@code` |
+| Related library in this lesson's integration | Jayway JsonPath | XMLBeam |
+| Accessor annotation | `@JsonPath` | `@XBRead` |
 
-Không dùng JSONPath như một predicate Querydsl hoặc một biểu thức SQL. Nó chọn dữ liệu trong tài liệu payload; nó không truy vấn repository.
+Do not use JSONPath like a Querydsl predicate or SQL expression. It selects data inside a payload document; it does not query a repository.
 
-Tương tự, XPath trong bài được đánh giá trên XML đầu vào, không phải một ngôn ngữ để đọc tùy ý nội dung của database.
+Similarly, XPath in this lesson is evaluated against the input XML, not as a language for reading arbitrary database contents.
 
-## 3. Các lớp và annotation cần nhận diện
+## 3. Classes and Annotations to Recognize
 
 ~~~java
 org.springframework.data.web.ProjectedPayload
@@ -82,39 +82,39 @@ org.springframework.data.web.JsonPath
 org.xmlbeam.annotation.XBRead
 ~~~
 
-Vai trò của từng annotation:
+Role of each annotation:
 
-| Annotation | Vai trò |
+| Annotation | Role |
 | --- | --- |
-| `@ProjectedPayload` | Đánh dấu interface dùng làm payload projection trong tích hợp web |
-| `@JsonPath` | Gắn biểu thức JSONPath với accessor |
-| `@XBRead` | Gắn biểu thức XPath của XMLBeam với accessor |
+| `@ProjectedPayload` | Marks an interface used as a payload projection in web integration |
+| `@JsonPath` | Binds a JSONPath expression to an accessor |
+| `@XBRead` | Binds an XMLBeam XPath expression to an accessor |
 
-`@JsonPath` ở đây là annotation của Spring Data Web. Nó không phải class API `com.jayway.jsonpath.JsonPath` dùng để thao tác trực tiếp với thư viện Jayway.
+`@JsonPath` here is the Spring Data Web annotation. It is not the `com.jayway.jsonpath.JsonPath` API class used to interact directly with the Jayway library.
 
-Hạ tầng converter tạo đối tượng triển khai interface ở thời điểm chạy, thường qua cơ chế projection/proxy. Không cần tự viết một class setter/getter chỉ để đáp ứng interface này.
+The converter infrastructure creates an object implementing the interface at runtime, typically via a projection/proxy mechanism. You do not need to write a setter/getter class yourself just to satisfy the interface.
 
-Tuy vậy, một interface có annotation không tự làm cho converter phù hợp xuất hiện trên classpath hoặc trong cấu hình MVC.
+However, an annotated interface alone does not put the right converter on the classpath or into the MVC configuration.
 
-## 4. Dependency tùy chọn: tùy theo tính năng được sử dụng
+## 4. Optional Dependencies: Based on Features Used
 
-Spring Data Commons không buộc mọi ứng dụng mang theo toàn bộ thư viện cho JSONPath và XMLBeam. Ứng dụng dùng khả năng tương ứng phải bảo đảm các thành phần cần thiết thực sự có mặt.
+Spring Data Commons does not force every application to pull in all libraries for JSONPath and XMLBeam. An application using a given capability must ensure the required components are actually present.
 
-| Tính năng | Artifact cần quan tâm |
+| Feature | Relevant artifact |
 | --- | --- |
-| API projection và tích hợp Spring Data Web | `org.springframework.data:spring-data-commons` |
-| Hạ tầng HTTP MVC | Các dependency Spring MVC của ứng dụng |
-| Projection JSONPath trong nhánh Jackson 2 | Jackson 2 cùng `com.jayway.jsonpath:json-path` |
-| Projection XPath qua XMLBeam | `org.xmlbeam:xmlprojector` |
-| Kiểm tra Bean Validation nếu ứng dụng chọn dùng | Validation API cùng implementation phù hợp |
+| Projection API and Spring Data Web integration | `org.springframework.data:spring-data-commons` |
+| MVC HTTP infrastructure | The application's Spring MVC dependencies |
+| JSONPath projection in the Jackson 2 branch | Jackson 2 alongside `com.jayway.jsonpath:json-path` |
+| XPath projection via XMLBeam | `org.xmlbeam:xmlprojector` |
+| Bean Validation checks if chosen by the application | Validation API with a compatible implementation |
 
-“Optional” ở đây không có nghĩa thiếu thư viện thì mọi khả năng vẫn chạy được. Nó có nghĩa ứng dụng không sử dụng tính năng đó không bắt buộc nhận dependency của tính năng như một phần mặc định của Commons.
+"Optional" here does not mean everything still works when libraries are missing. It means applications that do not use that feature are not forced to receive its dependencies by default from Commons.
 
-### 4.1. Ví dụ khai báo Maven
+### 4.1. Maven Declaration Examples
 
-Nếu dự án đã có Spring Data Commons và Spring MVC qua starter, không cần khai báo lại chỉ để lặp dependency.
+If the project already includes Spring Data Commons and Spring MVC via a starter, do not redeclare them merely to duplicate dependencies.
 
-Phần bổ sung cho JSONPath có hình dạng:
+The addition for JSONPath looks like:
 
 ~~~xml
 <dependency>
@@ -123,7 +123,7 @@ Phần bổ sung cho JSONPath có hình dạng:
 </dependency>
 ~~~
 
-Nếu dùng XMLBeam:
+If using XMLBeam:
 
 ~~~xml
 <dependency>
@@ -132,35 +132,35 @@ Nếu dùng XMLBeam:
 </dependency>
 ~~~
 
-Các snippet không ghi version vì giả định dependency management tương ứng đã cung cấp version phù hợp. Nếu BOM hoặc parent không quản lý một artifact, ứng dụng phải khai báo version rõ ràng theo bộ dependency tương thích.
+These snippets omit versions assuming compatible dependency management already supplies them. If the BOM or parent does not manage an artifact, the application must explicitly declare a compatible version.
 
-Không hiểu việc bỏ version trong ví dụ là Maven sẽ tự chọn một version bất kỳ.
+Do not interpret omitting versions in the examples as meaning Maven will pick an arbitrary version on its own.
 
-### 4.2. Biên dịch, chạy và kiểm tra là ba phạm vi khác nhau
+### 4.2. Compile, Runtime, and Test Are Three Distinct Scopes
 
-Nếu source import:
+If source code imports:
 
 ~~~java
 import org.xmlbeam.annotation.XBRead;
 ~~~
 
-XMLBeam cần khả dụng khi biên dịch source đó.
+XMLBeam must be available when compiling that source.
 
-Nếu production runtime phải thực hiện JSONPath projection, Jayway JsonPath cần có trong runtime artifact. Chỉ thêm thư viện ở test scope không giải quyết đường production.
+If production runtime must perform JSONPath projections, Jayway JsonPath must be present in the runtime artifact. Adding the library only in test scope does not solve the production path.
 
-Một bộ test của Spring MVC có thể mang JsonPath để hỗ trợ assertion `jsonPath(...)`. Việc test assertion chạy được chưa chứng minh thư viện đó được đóng gói cho ứng dụng thật.
+A Spring MVC test suite may pull in JsonPath to support `jsonPath(...)` assertions. Having test assertions pass does not prove the library is packaged in the real application.
 
-Phân biệt rõ:
+Distinguish clearly:
 
-| Phạm vi | Câu hỏi cần trả lời |
+| Scope | Question to answer |
 | --- | --- |
-| Compile | Annotation và các class tham chiếu trong source có được tìm thấy không |
-| Runtime | Converter và engine cần dùng có nằm trong ứng dụng đã đóng gói không |
-| Test | Test đang mượn dependency nào mà production không có |
+| Compile | Are the annotations and classes referenced in source found? |
+| Runtime | Are the required converters and engines included in the packaged app? |
+| Test | Which dependencies are tests borrowing that production lacks? |
 
-Đối với thư viện chia sẻ, dependency optional còn ảnh hưởng việc consumer có tự nhận dependency bắc cầu hay không. Consumer dùng tính năng nên khai báo yêu cầu của mình rõ ràng.
+For shared libraries, optional dependencies also affect whether consumers automatically receive transitive dependencies. Consumers using a feature should declare their requirements explicitly.
 
-## 5. Payload JSON bằng JSONPath
+## 5. JSON Payloads with JSONPath
 
 ~~~java
 import org.springframework.data.web.JsonPath;
@@ -177,20 +177,20 @@ public interface CustomerJsonPayload {
 }
 ~~~
 
-Với JSON ở phần đầu:
+With the JSON at the beginning:
 
 ~~~text
-getFirstName() -> "Phương"
+getFirstName() -> "Phuong"
 getEmail()     -> "phuong@example.test"
 ~~~
 
-Tên method `getFirstName` không yêu cầu tài liệu có property phẳng tên `firstName`, vì annotation đã chỉ rõ nơi đọc.
+The method name `getFirstName` does not require the document to have a flat property named `firstName`, because the annotation specifies where to read.
 
-Đây là khả năng trích xuất dữ liệu theo đường dẫn, không phải một phép biến đổi schema đầy đủ.
+This is a path-based data extraction capability, not a full schema transformation mechanism.
 
-### 5.1. Nhiều đường dẫn thay thế
+### 5.1. Multiple Fallback Paths
 
-Có thể khai báo các vị trí thay thế:
+Alternative locations can be declared:
 
 ~~~java
 @JsonPath({
@@ -200,34 +200,34 @@ Có thể khai báo các vị trí thay thế:
 String getEmail();
 ~~~
 
-Cách này hữu ích khi cần hỗ trợ có chủ đích hai hình dạng payload. Nó không tự hợp nhất hai email thành một giá trị nghiệp vụ.
+This is useful when intentionally supporting two payload shapes. It does not automatically merge two emails into a single business value.
 
-Cần xác định và kiểm tra trường hợp:
+Define and test these cases:
 
-- Chỉ đường dẫn thứ nhất tồn tại.
-- Chỉ đường dẫn thứ hai tồn tại.
-- Cả hai cùng có dữ liệu.
-- Một đường dẫn có null hoặc chuỗi rỗng.
-- Cả hai đều không có dữ liệu.
+- Only the first path exists.
+- Only the second path exists.
+- Both contain data.
+- One path has null or an empty string.
+- Neither contains data.
 
-Không dựa vào một phỏng đoán về fallback để giải quyết payload có hai giá trị mâu thuẫn. Nếu hợp đồng cần từ chối mâu thuẫn, phải có logic kiểm tra phù hợp.
+Do not rely on guesses about fallback ordering to resolve payloads with two conflicting values. If the contract must reject conflicts, implement explicit checking logic.
 
-### 5.2. Cardinality phải phù hợp với kiểu trả về
+### 5.2. Cardinality Must Match the Return Type
 
-Một đường dẫn tới đúng một giá trị khác với đường dẫn dùng wildcard chọn nhiều giá trị.
+A path targeting a single value differs from a wildcard path selecting multiple values.
 
 ~~~java
 @JsonPath("$.customer.aliases[*]")
 java.util.List<String> getAliases();
 ~~~
 
-Accessor tập hợp phù hợp hơn một accessor String nếu hợp đồng trả về danh sách alias.
+A collection accessor is more appropriate than a String accessor if the contract returns a list of aliases.
 
-Không dùng `$..email` chỉ để “tìm email ở bất kỳ đâu” nếu payload có thể chứa email của nhiều người. Recursive descent có thể chọn dữ liệu ngoài vị trí nghiệp vụ cần đọc.
+Do not use `$..email` just to "find email anywhere" when the payload might contain emails for multiple people. Recursive descent can pick data outside the business region intended for reading.
 
-Với field quan trọng, ưu tiên đường dẫn đủ cụ thể và kiểm tra dữ liệu được chọn.
+For critical fields, prefer sufficiently specific paths and validate the selected data.
 
-## 6. Payload XML bằng XPath và XMLBeam
+## 6. XML Payloads with XPath and XMLBeam
 
 ~~~java
 import org.springframework.data.web.ProjectedPayload;
@@ -244,17 +244,17 @@ public interface CustomerXmlPayload {
 }
 ~~~
 
-Ở đây annotation XPath đến từ XMLBeam. Chỉ thêm một Jackson XML mapper không đồng nghĩa XMLBeam projection tự hoạt động.
+Here the XPath annotation comes from XMLBeam. Merely adding a Jackson XML mapper does not make XMLBeam projections work automatically.
 
-Nếu tài liệu dùng XML namespace, đường dẫn không có namespace trong ví dụ không tự trở thành đúng cho mọi tài liệu. Cần cấu hình và kiểm tra XPath theo namespace của payload thực tế.
+If documents use XML namespaces, namespace-less paths in examples will not automatically work for all documents. Configure and test XPath expressions against the actual payload's namespaces.
 
-Tương tự, `//email` rộng hơn `/customer/email`; nó có thể khớp nhiều vị trí. Đừng dùng đường dẫn rộng để che một schema chưa được hiểu rõ.
+Similarly, `//email` is broader than `/customer/email`; it can match multiple locations. Do not use broad paths to mask an insufficiently understood schema.
 
-### 6.1. Có thể gắn cả hai loại annotation không?
+### 6.1. Can Both Annotation Types Be Placed Together?
 
-Một interface có thể mô tả accessor bằng cả JSONPath và XPath nếu ứng dụng chủ động hỗ trợ cả hai engine.
+An interface can describe accessors using both JSONPath and XPath if the application intentionally supports both engines.
 
-Ví dụ:
+Example:
 
 ~~~java
 @ProjectedPayload
@@ -266,23 +266,23 @@ public interface CustomerPayload {
 }
 ~~~
 
-Snippet cần các import tương ứng từ phần trước.
+The snippet requires the corresponding imports from earlier sections.
 
-Hệ quả dependency rất cụ thể: source interface này tham chiếu cả annotation Spring Data lẫn XMLBeam. Dự án biên dịch nó cần class của các annotation đó, dù một endpoint cụ thể chỉ nhận JSON.
+The dependency consequence is concrete: this interface source references both Spring Data and XMLBeam annotations. Any project compiling it needs those annotation classes, even if a specific endpoint only accepts JSON.
 
-Nếu chỉ có nhu cầu JSON, tách interface JSON như ví dụ trước giúp hợp đồng và yêu cầu dependency rõ ràng hơn. Không thêm XMLBeam chỉ vì một đoạn code mẫu đã ghép hai annotation.
+If you only need JSON, separating a JSON-only interface as in the previous example keeps the contract and dependency requirements clearer. Do not add XMLBeam simply because a code sample combined both annotations.
 
-## 7. HTTP message converter là thành phần thực sự đọc body
+## 7. The HTTP Message Converter Is What Actually Reads the Body
 
-Luồng xử lý khái niệm:
+Conceptual processing flow:
 
 ~~~text
 HTTP request
     |
-    +-- Content-Type xác định định dạng đầu vào
+    +-- Content-Type determines input format
     |
     v
-MVC chọn HttpMessageConverter có thể đọc kiểu tham số
+MVC selects HttpMessageConverter that can read the parameter type
     |
     +-- JSON: projection converter + Jackson + JsonPath
     |
@@ -292,42 +292,42 @@ MVC chọn HttpMessageConverter có thể đọc kiểu tham số
 Payload projection interface
     |
     v
-Đọc accessor -> kiểm tra -> command ứng dụng
+Read accessors -> validate -> application command
     |
     v
-Service nghiệp vụ -> repository/template nếu có
+Business service -> repository/template if applicable
 ~~~
 
-Trong nhánh API của ví dụ, hai converter cần nhận diện là:
+In this lesson's API branch, the two converters to recognize are:
 
 ~~~java
 org.springframework.data.web.ProjectingJackson2HttpMessageConverter
 org.springframework.data.web.XmlBeamHttpMessageConverter
 ~~~
 
-Spring Data Web support có cơ chế đăng ký các converter phù hợp khi tích hợp tương ứng được bật và dependency cần thiết có trên classpath.
+Spring Data Web support has a mechanism for registering the appropriate converters when the integration is enabled and required dependencies are on the classpath.
 
-Không chỉ kiểm tra sự hiện diện của annotation. Cần xác nhận converter thích hợp có trong cấu hình MVC thực tế, đặc biệt khi ứng dụng đã tùy chỉnh danh sách converter.
+Do not check only for the presence of annotations. Verify that the appropriate converter is registered in the actual MVC configuration, especially when the application customizes its converter list.
 
-### 7.1. Converter thông thường và converter projection
+### 7.1. Regular Converters vs. Projection Converters
 
-Một Jackson converter có thể đọc DTO hoặc record thông thường. Điều đó chưa chứng minh nó sẽ tạo payload projection interface với ý nghĩa JSONPath của Spring Data.
+A Jackson converter can read regular DTOs or records. That does not prove it will instantiate a payload projection interface with Spring Data's JSONPath semantics.
 
-Nếu converter khác nhận xử lý trước nhưng không hỗ trợ interface projection đúng cách, request có thể thất bại dù engine JsonPath đã nằm trong dependency tree.
+If another converter handles the type first without properly supporting interface projections, requests can fail even though the JsonPath engine is already in the dependency tree.
 
-Thứ tự converter và điều kiện `canRead` đều có ý nghĩa. Không giải quyết lỗi bằng cách thêm lặp nhiều instance mà chưa biết converter nào đang được chọn.
+Both converter order and `canRead` conditions matter. Do not troubleshoot errors by adding duplicate converter instances without checking which converter is actually selected.
 
-### 7.2. Cấu hình MVC thủ công cần giữ các converter khác
+### 7.2. Manual MVC Configuration Must Preserve Other Converters
 
-Nếu dự án tự cấu hình message converters, cần thêm các converter projection vào cơ chế mở rộng phù hợp và giữ converter phục vụ các kiểu request/response còn lại.
+If the project configures message converters manually, add projection converters through the appropriate extension hook while keeping converters for all other request/response types.
 
-Trong MVC, việc thay toàn bộ danh sách converter và việc mở rộng danh sách hiện có là hai hành động khác nhau. Chỉ phục vụ payload projection không có nghĩa response DTO của ứng dụng không còn cần một JSON converter thông thường.
+In MVC, replacing the entire converter list and extending the existing list are two different actions. Serving payload projections does not mean the application's response DTOs no longer need a regular JSON converter.
 
-Đối với Jackson, cũng cần bảo toàn những thiết lập của ObjectMapper như module ngày giờ, naming policy hoặc các cấu hình mà ứng dụng đã công bố. Một converter tạo với ObjectMapper mặc định riêng có thể không dùng cùng chính sách với converter hiện tại.
+For Jackson, also preserve ObjectMapper settings such as date/time modules, naming policies, or other configurations published by the application. A converter created with its own default ObjectMapper may not share the same policies as the existing converter.
 
-### 7.3. Client HTTP không tự kế thừa cấu hình MVC phía server
+### 7.3. HTTP Clients Do Not Automatically Inherit Server-Side MVC Configuration
 
-Nếu dùng RestTemplate theo nhánh API tương ứng, có thể cần đăng ký converter trên chính client:
+If using RestTemplate in the corresponding API branch, you may need to register converters on the client itself:
 
 ~~~java
 import org.springframework.data.web.ProjectingJackson2HttpMessageConverter;
@@ -343,17 +343,17 @@ client.getMessageConverters().add(
         0, new XmlBeamHttpMessageConverter());
 ~~~
 
-Snippet minh họa client chủ động hỗ trợ cả hai định dạng, giả định các dependency đều hiện diện. Nếu chỉ dùng JSON thì không khởi tạo converter XML.
+The snippet illustrates a client actively supporting both formats, assuming all dependencies are present. If only JSON is used, do not instantiate the XML converter.
 
-Việc thêm phía đầu danh sách giúp các converter projection có cơ hội được xét trước các converter tổng quát; vẫn cần kiểm tra kiểu dữ liệu và media type của lời gọi cụ thể.
+Inserting at the front of the list gives projection converters a chance to be evaluated ahead of general-purpose converters; still verify the data types and media types of concrete calls.
 
-Nếu ứng dụng có ObjectMapper đã tùy chỉnh, hãy cấu hình converter JSON của client nhất quán với yêu cầu đó thay vì mặc định snippet tối giản này đã phản ánh đầy đủ cấu hình.
+If the application has a customized ObjectMapper, configure the client's JSON converter consistently with those requirements rather than assuming this minimal snippet reflects full configuration.
 
-Không kết luận RestClient, WebClient hoặc một HTTP client khác dùng cùng cơ chế chỉ vì ví dụ RestTemplate chạy được. Mỗi client có điểm mở rộng riêng.
+Do not conclude RestClient, WebClient, or other HTTP clients use the exact same mechanism simply because the RestTemplate example works. Each client has its own extension points.
 
-## 8. Controller nhận JSON hoặc XML và chuyển thành command
+## 8. Controller Accepting JSON or XML and Converting to a Command
 
-Ví dụ chọn một endpoint xem trước dữ liệu, không thực hiện lưu:
+The example chooses a preview endpoint that does not persist data:
 
 ~~~java
 public record CustomerCommand(String firstName, String email) {
@@ -422,7 +422,7 @@ public class CustomerPreviewController {
         if (value == null || value.isBlank()) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "Thiếu giá trị bắt buộc: " + field);
+                    "Missing required value: " + field);
         }
 
         return value.strip();
@@ -430,15 +430,15 @@ public class CustomerPreviewController {
 }
 ~~~
 
-Mỗi kiểu public đặt trong file Java riêng khi triển khai. Các snippet không tạo một bộ source Java hoàn chỉnh trong một file duy nhất.
+Each public type goes in its own Java file when implemented. The snippets do not form a complete Java source set in a single file.
 
-Ví dụ chỉ kiểm tra giá trị bắt buộc và loại bỏ khoảng trắng đầu/cuối. Nó chưa kiểm tra đầy đủ cú pháp email, độ dài, tính duy nhất hay quy tắc nghiệp vụ.
+The example only checks required values and trims leading/trailing whitespace. It does not yet perform full email syntax, length, uniqueness, or business rule validation.
 
-Những kiểm tra bổ sung có thể được đặt trên command hoặc trong tầng ứng dụng. Nếu dùng Bean Validation, cần có API/provider và cần thực sự gọi validation theo đường phù hợp; không mặc định mọi getter trên projection sẽ được kiểm tra như một DTO đã được cấu hình validation.
+Additional checks can be placed on the command or in the application layer. If using Bean Validation, ensure the API/provider is present and validation is actually triggered along the right path; do not assume every getter on a projection is validated identically to a validation-configured DTO.
 
-### 8.1. Content-Type và Accept có vai trò khác nhau
+### 8.1. Content-Type and Accept Have Different Roles
 
-Request JSON:
+JSON request:
 
 ~~~http
 POST /customer-previews
@@ -446,7 +446,7 @@ Content-Type: application/json
 Accept: application/json
 ~~~
 
-Request XML:
+XML request:
 
 ~~~http
 POST /customer-previews
@@ -454,109 +454,109 @@ Content-Type: application/xml
 Accept: application/json
 ~~~
 
-Cả hai method đều trả JSON trong ví dụ. XML input không đòi response cũng phải là XML.
+Both methods return JSON in the example. XML input does not require the response to also be XML.
 
-- `Content-Type` mô tả body mà server cần đọc.
-- `Accept` mô tả định dạng phản hồi mà client chấp nhận.
+- `Content-Type` describes the body the server needs to read.
+- `Accept` describes the response format the client accepts.
 
-Chỉ đặt `Accept: application/xml` không làm một body JSON được đọc bằng XPath.
+Setting only `Accept: application/xml` does not cause a JSON body to be read using XPath.
 
-### 8.2. Đọc accessor trong phạm vi xử lý rõ ràng
+### 8.2. Read Accessors Within a Clear Processing Boundary
 
-Payload projection có thể đánh giá một số thông tin khi accessor được gọi. Vì vậy, request đã tạo được proxy chưa đủ chứng minh mọi đường dẫn đã đọc thành công.
+Payload projections may evaluate some information lazily when accessors are called. Therefore, having the request create a proxy does not prove all paths succeeded in reading.
 
-Ví dụ controller đọc các giá trị cần thiết rồi tạo command trước khi tiếp tục. Cách này làm ranh giới giữa projection và dữ liệu nghiệp vụ rõ ràng hơn.
+The example controller reads the needed values and creates a command before proceeding. This makes the boundary between the projection and business data clear.
 
-Không truyền một proxy payload đi qua nhiều tầng hoặc lưu nó để xử lý bất đồng bộ rồi giả định mọi lỗi binding đã xuất hiện tại thời điểm MVC đọc body.
+Never pass a payload proxy across multiple layers or store it for asynchronous processing while assuming all binding errors already surfaced when MVC read the body.
 
-### 8.3. Binding không phải persist
+### 8.3. Binding Is Not Persisting
 
-Controller không gọi repository và không sửa entity.
+The controller does not call a repository and does not modify entities.
 
-Nếu sau này endpoint cần tạo khách hàng, tầng ứng dụng sẽ nhận command đã kiểm tra rồi thực hiện quy tắc nghiệp vụ và lưu bằng mô-đun thích hợp.
+If the endpoint later needs to create a customer, the application layer receives the validated command, enforces business rules, and persists using the appropriate module.
 
-Không đưa payload projection trực tiếp vào lệnh lưu chỉ vì tên getter giống tên property entity. Những field như id, version, tenant hoặc thông tin auditing cần được xử lý theo chính sách của ứng dụng.
+Never feed a payload projection directly into a save operation merely because getter names match entity property names. Fields such as id, version, tenant, or auditing information must be governed by application policies.
 
-## 9. Missing, null, kiểu sai và payload thừa
+## 9. Missing, null, Wrong Types, and Extra Payload Fields
 
-Một annotation đường dẫn chỉ mô tả nơi đọc dữ liệu; nó không thay thế schema validation.
+A path annotation only describes where to read data; it does not replace schema validation.
 
-| Trường hợp | Quyết định ứng dụng cần có |
+| Case | Application decision needed |
 | --- | --- |
-| Không có đường dẫn | Cho phép thiếu hay trả lỗi bắt buộc |
-| Giá trị JSON null | Có đồng nghĩa không gửi hay không |
-| Chuỗi rỗng hoặc chỉ có khoảng trắng | Chuẩn hóa hay từ chối |
-| Path chọn nhiều giá trị | Dùng collection hay coi là vi phạm hợp đồng |
-| Giá trị không phù hợp kiểu accessor | Xử lý lỗi chuyển đổi thế nào |
-| Field ngoài projection | Bỏ qua hay từ chối theo schema |
-| Hai path thay thế có giá trị mâu thuẫn | Ưu tiên hoặc từ chối ra sao |
+| Path absent | Allow omission or return a required-field error |
+| JSON null value | Equivalent to omitted or not |
+| Empty or whitespace-only string | Normalize or reject |
+| Path selects multiple values | Use a collection or treat as a contract violation |
+| Value incompatible with accessor type | How conversion errors are handled |
+| Fields outside projection | Ignore or reject per schema |
+| Two fallback paths have conflicting values | How precedence or rejection works |
 
-Hành vi cụ thể khi path không tồn tại còn phụ thuộc engine, converter, cấu hình và loại accessor. Cần kiểm tra thay vì mặc định mọi trường hợp đều trả null hoặc mọi trường hợp đều ném cùng một exception.
+Exact behavior when a path does not exist also depends on the engine, converter, configuration, and accessor type. Verify it rather than assuming every case returns null or throws the same exception.
 
-Dùng kiểu primitive cho dữ liệu bắt buộc có thể che mờ câu hỏi “giá trị có được gửi không”. Nếu cần phân biệt thiếu với giá trị số 0 hoặc boolean false, hãy thiết kế kiểu và validation tương ứng.
+Using primitive types for required data can obscure the question "was the value sent?". When you need to distinguish missing values from numeric 0 or boolean false, design return types and validation accordingly.
 
-Field không được projection đọc không tự biến thành một lỗi “unknown property”. Một projection chỉ lấy hai field không đồng nghĩa payload đã bị giới hạn đúng hai field ở cấp schema.
+Fields not read by the projection do not automatically trigger an "unknown property" error. A projection reading only two fields does not mean the payload is restricted to exactly those two fields at the schema level.
 
-## 10. Chẩn đoán lỗi theo từng tầng
+## 10. Layer-by-Layer Error Diagnosis
 
-### 10.1. Thiếu thư viện hoặc không có converter
+### 10.1. Missing Library or Missing Converter
 
-Các triệu chứng có thể gồm:
+Possible symptoms include:
 
-- Không tìm thấy class của engine khi chạy.
-- Không có converter đọc được interface với media type đã gửi.
-- Một converter tổng quát cố deserialize interface và thất bại.
-- Test thành công nhưng runtime artifact thiếu dependency.
+- Engine class not found at runtime.
+- No converter can read the interface with the sent media type.
+- A general-purpose converter attempts to deserialize the interface and fails.
+- Tests pass, yet the runtime artifact lacks the dependency.
 
-Cách kiểm tra nên đi theo thứ tự:
+Check in order:
 
-1. Source có tham chiếu annotation hoặc class nào?
-2. Artifact chứa class đó có trong phạm vi compile/runtime cần thiết không?
-3. Runtime có engine cho đường JSONPath hoặc XPath đang dùng không?
-4. MVC có đăng ký converter phù hợp không?
-5. Converter nào thực sự được chọn cho request?
+1. Which annotations or classes does the source reference?
+2. Is the artifact containing those classes in the required compile/runtime scope?
+3. Does runtime include the engine for the JSONPath or XPath in use?
+4. Did MVC register the appropriate converter?
+5. Which converter was actually selected for the request?
 
-Mã HTTP không đủ để kết luận thiếu dependency nào. Tùy vị trí lỗi, ứng dụng có thể gặp lỗi khởi động, lỗi đọc body hoặc lỗi không hỗ trợ media type.
+The HTTP status code alone is insufficient to determine which dependency is missing. Depending on where failure occurs, the application may encounter startup errors, body read errors, or unsupported media type errors.
 
-### 10.2. Converter đúng nhưng đường dẫn sai
+### 10.2. Right Converter, Wrong Path
 
-Nếu body được đọc nhưng giá trị cần thiết không đúng, hãy kiểm tra:
+If the body is read but expected values are wrong, check:
 
-- Tên field và mức lồng của JSON.
-- Root element và namespace của XML.
-- Phân biệt chữ hoa/chữ thường trong tên.
-- Cardinality của path.
-- Kiểu trả về accessor.
-- Cách engine xử lý missing và null.
-- Dữ liệu thực sự đã được gửi, không chỉ một payload mẫu khác.
+- JSON field names and nesting depth.
+- XML root element and namespaces.
+- Case sensitivity in names.
+- Path cardinality.
+- Accessor return type.
+- How the engine handles missing and null values.
+- The actual payload sent, not just a different sample payload.
 
-Không thêm recursive descent hoặc XPath `//` chỉ để làm một test tạm thời xanh. Đường dẫn rộng có thể chọn nhầm một giá trị hợp lệ ở vị trí khác.
+Do not add recursive descent or XPath `//` just to make a test temporarily pass. Broad paths can accidentally pick up a valid value from an unintended location.
 
-### 10.3. Lỗi ứng dụng và lỗi input không nên bị gom chung
+### 10.3. Application Errors and Input Errors Should Not Be Lumped Together
 
-Một biểu thức sai nằm cố định trong annotation là lỗi cấu hình/source của server. Nó khác với một JSON body bị client viết sai cú pháp.
+A broken expression hardcoded in an annotation is a server configuration/source bug. It differs from a JSON body with syntax errors sent by a client.
 
-Không catch mọi lỗi projection rồi trả HTTP 400 một cách máy móc. Hãy ánh xạ lỗi input được nhận diện rõ, đồng thời giữ khả năng phát hiện lỗi triển khai.
+Do not mechanically catch every projection error and return HTTP 400. Map clearly recognized input errors while preserving visibility into implementation bugs.
 
-Tương tự, lỗi thiếu engine không phải một payload “không có khách hàng”.
+Likewise, a missing engine error is not a "no customer found" payload.
 
-## 11. Giới hạn tài nguyên và cấu hình parser
+## 11. Resource Limits and Parser Configuration
 
-Đường dẫn do ứng dụng khai báo trong annotation dễ kiểm soát hơn việc nhận nguyên một JSONPath/XPath tùy ý từ client.
+Application-declared paths in annotations are easier to control than accepting arbitrary JSONPath/XPath expressions from clients.
 
-Nếu sản phẩm thực sự cần cho client truyền biểu thức, đó là một hợp đồng khác, cần giới hạn cú pháp, phạm vi truy cập dữ liệu và chi phí đánh giá rõ ràng.
+If a product genuinely needs clients to pass expressions, that is a separate contract requiring explicit syntax restrictions, data access bounds, and evaluation cost limits.
 
-Đối với payload đầu vào, ứng dụng cũng cần giới hạn dung lượng và độ phức tạp phù hợp. JSONPath recursive hoặc XPath quá rộng không phải công cụ thay thế một schema cụ thể.
+For input payloads, the application also needs appropriate size and complexity limits. Recursive JSONPath or overly broad XPath is not a substitute for an explicit schema.
 
-Với XML từ bên ngoài, cấu hình parser phải phù hợp chính sách ứng dụng về DTD, external entities và truy cập tài nguyên ngoài. Việc thêm XMLBeam vào dependency không tự chứng minh những thiết lập đó đã đúng.
+For external XML, parser configuration must match application policies regarding DTDs, external entities, and external resource access. Adding XMLBeam to dependencies does not prove those settings are secure by default.
 
-Các quyết định này thuộc cấu hình hạ tầng và hợp đồng đầu vào, không thuộc khả năng lưu trữ của JPA, MongoDB hoặc một mô-đun Spring Data khác.
+These decisions belong to infrastructure configuration and input contracts, not the storage capabilities of JPA, MongoDB, or other Spring Data modules.
 
-## 12. Kiểm tra cấu hình và hợp đồng binding
+## 12. Verifying Configuration and Binding Contracts
 
-### 12.1. Kiểm tra JSON theo đường HTTP
+### 12.1. Testing JSON Over the HTTP Path
 
-Với MockMvc đã đăng ký converter tương ứng:
+With MockMvc configured with the corresponding converter:
 
 ~~~java
 mockMvc.perform(post("/customer-previews")
@@ -566,23 +566,23 @@ mockMvc.perform(post("/customer-previews")
             {
               "customer": {
                 "name": {
-                  "first": "Phương"
+                  "first": "Phuong"
                 },
                 "email": "phuong@example.test"
               }
             }
             """))
     .andExpect(status().isOk())
-    .andExpect(jsonPath("$.firstName").value("Phương"))
+    .andExpect(jsonPath("$.firstName").value("Phuong"))
     .andExpect(jsonPath("$.email")
             .value("phuong@example.test"));
 ~~~
 
-Snippet dùng Java text block, giả định MockMvc và các static import tương ứng đã có.
+The snippet uses a Java text block and assumes MockMvc and the corresponding static imports are configured.
 
-Assertion `jsonPath(...)` trong test đọc **response**. Annotation `@JsonPath` trong payload interface đọc **request body**. Hai hoạt động khác nhau dù đều có liên quan đến JSONPath.
+The `jsonPath(...)` assertion in the test reads the **response**. The `@JsonPath` annotation in the payload interface reads the **request body**. These are two separate operations even though both involve JSONPath.
 
-### 12.2. Kiểm tra XML độc lập
+### 12.2. Testing XML Independently
 
 ~~~java
 mockMvc.perform(post("/customer-previews")
@@ -591,77 +591,77 @@ mockMvc.perform(post("/customer-previews")
         .content("""
             <customer>
                 <name>
-                    <first>Phương</first>
+                    <first>Phuong</first>
                 </name>
                 <email>phuong@example.test</email>
             </customer>
             """))
     .andExpect(status().isOk())
-    .andExpect(jsonPath("$.firstName").value("Phương"));
+    .andExpect(jsonPath("$.firstName").value("Phuong"));
 ~~~
 
-Test JSON thành công không chứng minh XML converter và XMLBeam đã hoạt động.
+A passing JSON test does not prove the XML converter and XMLBeam are working.
 
-Nếu ứng dụng chỉ hỗ trợ JSON, không cần tạo thêm contract XML chỉ để “đủ hai ví dụ”. Khi đó cần kiểm tra XML bị xử lý theo chính sách định dạng không được hỗ trợ của endpoint.
+If the application only supports JSON, do not invent an XML contract just to "have both examples". Instead, verify XML is handled according to the endpoint's unsupported format policy.
 
-### 12.3. Ma trận kiểm tra tối thiểu
+### 12.3. Minimum Test Matrix
 
-| Nhóm | Tình huống |
+| Category | Scenario |
 | --- | --- |
-| JSON hợp lệ | Path đơn đọc đúng dữ liệu nested |
-| JSON path thay thế | Từng shape, cả hai shape và giá trị mâu thuẫn |
-| XML hợp lệ | Root/path đúng, trường hợp có namespace nếu được hỗ trợ |
-| Giá trị bắt buộc | Missing, null, blank |
-| Kiểu và cardinality | Scalar, collection, giá trị sai kiểu |
-| Cú pháp tài liệu | JSON/XML không hợp lệ |
-| Media type | Content-Type đúng, sai hoặc không được endpoint hỗ trợ |
-| Dependency | Engine có trong runtime, không chỉ test |
-| Cấu hình MVC | Test context thật có đăng ký converter |
-| Chuẩn hóa và validation | Command nhận đúng giá trị và quy tắc nghiệp vụ cần thiết |
+| Valid JSON | Single path accurately reads nested data |
+| JSON fallback paths | Each shape individually, both shapes, and conflicting values |
+| Valid XML | Proper root/paths, plus namespace cases if supported |
+| Required values | Missing, null, blank |
+| Type and cardinality | Scalars, collections, wrong-type values |
+| Document syntax | Malformed JSON/XML |
+| Media type | Valid, invalid, or unsupported Content-Type for the endpoint |
+| Dependencies | Engine present at runtime, not just test scope |
+| MVC configuration | Real context test has converter registered |
+| Normalization and validation | Command receives proper values and business checks |
 
-Một test tự tạo projection factory hoặc gọi thư viện Jayway trực tiếp chỉ chứng minh đường gọi đó. Nó chưa chứng minh Spring MVC chọn đúng HTTP message converter.
+A test that manually constructs a projection factory or invokes Jayway directly only proves that call path. It does not prove Spring MVC selects the right HTTP message converter.
 
-Nếu test standalone tự đăng ký converter còn ứng dụng thật không scan cấu hình cần thiết, kết quả test có thể che lỗi wiring. Cần một kiểm tra với context tương ứng của ứng dụng.
+If a standalone test manually registers the converter while the real application fails to scan the required configuration, test results can mask wiring bugs. A test against the application's actual context configuration is required.
 
-## 13. Khi nào nên dùng payload projection?
+## 13. When Should You Use Payload Projections?
 
-| Nhu cầu | Lựa chọn nên cân nhắc |
+| Need | Option to consider |
 | --- | --- |
-| Chỉ đọc vài giá trị từ tài liệu nested có cấu trúc đã biết | Payload projection với path cụ thể |
-| DTO/record ánh xạ trực tiếp schema đơn giản | Binding JSON thông thường |
-| Nhiều quy tắc validation và thông báo lỗi theo field | DTO/command có validation rõ ràng |
-| Một ít shape đầu vào thay thế đã được công bố | Path thay thế cùng kiểm tra xung đột |
-| Biến đổi schema lớn, chuẩn hóa phức tạp | Mapper hoặc quy trình xử lý tường minh |
-| Chỉ dùng JSON | Chỉ thêm engine JSONPath nếu thực sự cần tính năng đó |
-| Hỗ trợ XML/XPath | XMLBeam cùng converter và cấu hình XML phù hợp |
+| Reading a few values from a known nested document structure | Payload projection with specific paths |
+| DTO/record mapping directly to a simple schema | Standard JSON binding |
+| Many validation rules and per-field error messages | DTO/command with explicit validation |
+| A small number of published alternative input shapes | Fallback paths with conflict checking |
+| Major schema transformation, complex normalization | Explicit mapper or processing pipeline |
+| JSON only | Add the JSONPath engine only if that capability is truly needed |
+| XML/XPath support | XMLBeam with compatible converter and XML configuration |
 
-Payload projection hữu ích khi nó làm rõ dữ liệu cần đọc. Nếu accessor chứa quá nhiều path thay thế hoặc logic tương thích lịch sử, cần đánh giá lại hợp đồng thay vì tiếp tục mở rộng annotation không giới hạn.
+Payload projections are helpful when they clarify what data is read. If an accessor accumulates too many fallback paths or legacy compatibility logic, re-evaluate the contract rather than expanding annotations without limit.
 
-## 14. Lỗi thường gặp
+## 14. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Remediation |
 | --- | --- | --- |
-| @JsonPath biên dịch nhưng request không bind | Thiếu engine hoặc converter | Kiểm tra runtime dependency và MVC |
-| @XBRead không biên dịch | Source không có annotation XMLBeam | Thêm dependency cho tính năng XML hoặc bỏ tham chiếu không cần |
-| Chỉ test chạy được JSONPath | Thư viện chỉ nằm trong test scope | Kiểm tra runtime artifact |
-| Jackson thông thường không tạo được interface | Đường projection converter chưa được dùng | Xác nhận converter và thứ tự |
-| Đổi XML mapper nhưng XPath vẫn không chạy | Nhầm XML serialization với XMLBeam projection | Cấu hình đúng engine/converter |
-| Giá trị đọc nhầm từ một nhánh khác | Path quá rộng | Dùng path cụ thể |
-| Field thừa không bị từ chối | Projection không phải schema validator | Thêm validation/schema policy nếu hợp đồng yêu cầu |
-| Field bắt buộc vẫn thiếu | Chỉ khai báo path, chưa kiểm tra | Chuyển sang command và validate |
-| XML request bị hiểu là cần XML response | Nhầm Content-Type với Accept | Khai báo consumes và produces rõ ràng |
-| Service giữ proxy payload lâu dài | Ranh giới đọc dữ liệu không rõ | Trích xuất giá trị trong phạm vi xử lý và tạo command |
+| `@JsonPath` compiles yet requests fail to bind | Missing engine or converter | Check runtime dependencies and MVC configuration |
+| `@XBRead` fails to compile | Source lacks XMLBeam annotations | Add the XML feature dependency or remove unneeded references |
+| Only tests succeed with JSONPath | Library only in test scope | Check runtime artifact |
+| Standard Jackson fails to instantiate interface | Projection converter path not used | Verify converter registration and ordering |
+| Switching XML mappers does not enable XPath | Confusing XML serialization with XMLBeam projection | Configure the proper engine/converter |
+| Value mistakenly read from another branch | Path too broad | Use a specific path |
+| Extra fields are not rejected | Projections are not schema validators | Add validation/schema policy if contract requires |
+| Required fields still missing | Path declared without validation | Convert to command and validate |
+| XML request assumed to require XML response | Confusing Content-Type with Accept | Declare consumes and produces explicitly |
+| Service holds onto payload proxy long-term | Unclear data-reading boundary | Extract values at the boundary and create a command |
 
-## 15. Bài thực hành
+## 15. Hands-on Exercise
 
-1. Tạo một payload JSON nested và interface dùng hai đường dẫn JSONPath cụ thể.
-2. Xác định rõ dependency nào có sẵn qua starter, dependency nào phải bổ sung cho JsonPath.
-3. Kiểm tra thư viện cần thiết có trong runtime, không chỉ test scope.
-4. Nếu ứng dụng cần XML, tạo interface XPath riêng và đăng ký tích hợp XMLBeam phù hợp.
-5. Đọc dữ liệu thành command và kiểm tra các trường bắt buộc trước khi gọi nghiệp vụ.
-6. Kiểm tra missing, null, blank, sai kiểu và một đường dẫn chọn nhiều giá trị.
-7. Nếu dùng path thay thế, mô tả cách xử lý payload có hai giá trị mâu thuẫn.
-8. Kiểm tra request qua MVC với Content-Type và Accept rõ ràng.
-9. Giải thích vì sao binding thành công không đồng nghĩa validation hoặc persist thành công.
+1. Create a nested JSON payload and an interface using two specific JSONPath expressions.
+2. Identify clearly which dependencies come via starters and which must be added for JsonPath.
+3. Verify the required libraries are present in runtime, not just test scope.
+4. If the application needs XML, create a dedicated XPath interface and register compatible XMLBeam integration.
+5. Extract data into a command and validate required fields before invoking business logic.
+6. Test missing, null, blank, wrong-type values, and a path selecting multiple values.
+7. If using fallback paths, document how payloads with conflicting values are handled.
+8. Test requests through MVC with explicit Content-Type and Accept headers.
+9. Explain why successful binding does not guarantee validation or persistence will succeed.
 
-Bài thực hành đạt yêu cầu khi bạn chỉ ra được **engine nào đọc định dạng nào**, **dependency nằm ở phạm vi nào**, **converter nào tạo projection**, và **dữ liệu được kiểm tra ở đâu trước khi đi vào nghiệp vụ**.
+The exercise meets requirements when you can pinpoint **which engine reads which format**, **which scope each dependency lives in**, **which converter creates the projection**, and **where data is validated before entering business logic**.

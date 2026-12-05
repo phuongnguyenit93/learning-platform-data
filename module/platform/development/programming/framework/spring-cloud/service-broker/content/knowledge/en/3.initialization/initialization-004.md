@@ -1,31 +1,31 @@
-# Lựa chọn web starter Spring MVC hoặc Spring WebFlux
+# Choosing the Spring MVC or Spring WebFlux Web Starter
 
-Khi khởi tạo một ứng dụng **SPRING_CLOUD_SERVICE_BROKER**, bạn cần chọn web stack để tiếp nhận các HTTP request từ nền tảng cloud. Spring Boot cung cấp hai lựa chọn phổ biến: **Spring MVC** thông qua **spring-boot-starter-web** và **Spring WebFlux** thông qua **spring-boot-starter-webflux**.
+When initializing a **SPRING_CLOUD_SERVICE_BROKER** application, you must choose a web stack to receive HTTP requests from the cloud platform. Spring Boot offers two common options: **Spring MVC** via **spring-boot-starter-web** and **Spring WebFlux** via **spring-boot-starter-webflux**.
 
-Cả hai đều có thể được dùng để xây dựng ứng dụng HTTP, nhưng khác nhau về mô hình xử lý request, cách sử dụng thread và yêu cầu đối với các thư viện gọi hệ thống bên ngoài. Lựa chọn phù hợp phụ thuộc vào kiểu I/O của broker, khả năng của các SDK nhà cung cấp, kinh nghiệm của nhóm và yêu cầu vận hành.
+Both can be used to build HTTP applications, but they differ in request processing model, thread usage, and requirements for libraries that call external systems. The right choice depends on the broker's I/O characteristics, the capabilities of provider SDKs, the team's experience, and operational requirements.
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, ứng dụng broker triển khai Open Service Broker API (OSB API) để cung cấp catalog, service plan và các thao tác provision, update, bind, unbind, deprovision. Các request này thuộc control plane: chúng điều khiển vòng đời tài nguyên như database, cache hoặc message broker. Web starter đảm nhiệm lớp HTTP của ứng dụng; nghiệp vụ cấp phát và quản lý trạng thái vẫn do các service của broker thực hiện.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, the broker application implements the Open Service Broker API (OSB API) to provide a catalog, service plans, and provision, update, bind, unbind, and deprovision operations. These requests belong to the control plane: they manage the lifecycle of resources such as databases, caches, or message brokers. The web starter handles the application's HTTP layer; provisioning logic and state management remain the responsibility of the broker's services.
 
-## 1. Web starter quyết định điều gì?
+## 1. What Does the Web Starter Determine?
 
-Spring Boot starter là dependency tập hợp các thư viện và cấu hình mặc định để đưa một nhóm chức năng vào ứng dụng. Với web application, starter ảnh hưởng đến web runtime được Spring Boot tự động cấu hình.
+A Spring Boot starter is a dependency that aggregates libraries and default configurations to bring a set of capabilities into an application. For a web application, the starter affects the web runtime auto-configured by Spring Boot.
 
-Hai lựa chọn chính:
+The two primary options:
 
-- **Spring MVC** chạy trên Servlet API, thường dùng embedded Tomcat khi khởi tạo ứng dụng Spring Boot mặc định.
-- **Spring WebFlux** cung cấp mô hình reactive, non-blocking và thường dùng Reactor Netty làm server mặc định khi không có web stack khác chi phối.
+- **Spring MVC** runs on the Servlet API, typically using embedded Tomcat in a default Spring Boot setup.
+- **Spring WebFlux** provides a reactive, non-blocking model and typically uses Reactor Netty as the default server when no other web stack takes precedence.
 
-Cả hai đều có thể tiếp nhận HTTP request, ánh xạ endpoint, đọc JSON, kiểm tra dữ liệu, áp dụng bảo mật và trả HTTP response. Khác biệt nằm ở cách framework tổ chức việc xử lý request và cách ứng dụng tương tác với I/O.
+Both can accept HTTP requests, map endpoints, parse JSON, validate data, enforce security, and return HTTP responses. The difference lies in how the framework organizes request processing and how the application interacts with I/O.
 
-Web starter không tự tạo ra nghiệp vụ OSB. Bạn vẫn cần khai báo catalog, triển khai xử lý service instance và binding, tích hợp API của nhà cung cấp, lưu trạng thái operation và bảo vệ credentials.
+The web starter does not create OSB business logic on its own. You still need to declare the catalog, implement service instance and binding handling, integrate provider APIs, persist operation state, and protect credentials.
 
-## 2. Spring MVC với spring-boot-starter-web
+## 2. Spring MVC with spring-boot-starter-web
 
-Spring MVC là lựa chọn dựa trên Servlet API. Trong mô hình thông thường, request được tiếp nhận bởi server và xử lý trên một thread thuộc worker pool. Khi handler gọi một thư viện đồng bộ để truy vấn database hoặc gọi API nhà cung cấp, thread xử lý request thường chờ thao tác đó hoàn tất.
+Spring MVC is the Servlet API-based option. In the typical model, a request is accepted by the server and processed on a thread from a worker pool. When a handler calls a synchronous library to query a database or call a provider API, the request-processing thread generally waits for that operation to finish.
 
-Ví dụ, broker nhận yêu cầu provision PostgreSQL. Handler gọi SDK quản trị của nhà cung cấp, SDK gửi HTTP request đồng bộ và chờ kết quả. Với MVC, cách lập trình này tương đối tự nhiên vì nhiều thư viện Java truyền thống được thiết kế theo kiểu blocking.
+For example, the broker receives a PostgreSQL provision request. The handler invokes the provider's management SDK, which sends a synchronous HTTP request and waits for the response. With MVC, this programming style is straightforward because many traditional Java libraries are designed to be blocking.
 
-Dependency web cơ bản trong Maven:
+Basic web dependency in Maven:
 
 ~~~xml
 <dependency>
@@ -34,40 +34,40 @@ Dependency web cơ bản trong Maven:
 </dependency>
 ~~~
 
-### Khi nào MVC phù hợp?
+### When Is MVC Appropriate?
 
-MVC thường là lựa chọn phù hợp khi:
+MVC is usually a good fit when:
 
-- Broker sử dụng SDK của nhà cung cấp có API blocking.
-- Tầng persistence dùng JDBC hoặc thư viện đồng bộ.
-- Nghiệp vụ provision, update và binding chủ yếu được viết theo cách tuần tự.
-- Lưu lượng request ở mức mà Servlet worker pool có thể đáp ứng.
-- Nhóm phát triển quen với Spring MVC, Servlet Filter và mô hình Spring Security trên Servlet.
-- Ưu tiên cách triển khai dễ đọc, dễ gỡ lỗi và tương thích với hệ sinh thái Java hiện có.
+- The broker uses provider SDKs with blocking APIs.
+- The persistence layer uses JDBC or synchronous libraries.
+- Provision, update, and binding logic is primarily written sequentially.
+- Request traffic is within a range that the Servlet worker pool can handle.
+- The team is familiar with Spring MVC, Servlet Filters, and the Servlet-based Spring Security model.
+- Simplicity of reading, debugging, and compatibility with the existing Java ecosystem are prioritized.
 
-Một service broker thường thực hiện các thao tác quản trị có xác thực, kiểm tra tham số, ghi trạng thái và gọi API bên ngoài. Nếu các thành phần tích hợp đều blocking, MVC giúp tránh việc phải chuyển đổi toàn bộ chuỗi xử lý sang reactive chỉ để sử dụng một web runtime.
+A service broker typically performs management operations involving authentication, parameter validation, state persistence, and external API calls. If all integrated components are blocking, MVC avoids converting the entire processing chain to reactive just to use a reactive web runtime.
 
-### Điều cần quản lý với MVC
+### What Must Be Managed with MVC
 
-Mỗi request đang chờ I/O có thể chiếm một thread trong worker pool. Nếu nhà cung cấp phản hồi chậm hoặc có nhiều thao tác đồng thời, pool có thể bị cạn. Khi đó, request mới phải chờ, độ trễ tăng và broker có thể từ chối hoặc timeout request.
+Each request waiting on I/O can occupy a thread in the worker pool. If a provider responds slowly or many operations occur concurrently, the pool can be exhausted. When that happens, new requests must wait, latency increases, and the broker may reject or time out requests.
 
-Vì vậy, cần:
+Therefore, you need to:
 
-- Cấu hình giới hạn kết nối, timeout và thread pool theo tải thực tế.
-- Không để request HTTP chờ quá lâu cho một quy trình cấp phát kéo dài.
-- Dùng operation bất đồng bộ theo OSB API khi thao tác cần nhiều thời gian.
-- Theo dõi số request đang xử lý, thời gian chờ nhà cung cấp, timeout và tỷ lệ lỗi.
-- Đảm bảo thao tác blocking có giới hạn và có khả năng hủy hoặc kết thúc theo timeout.
+- Configure connection limits, timeouts, and thread pools according to actual load.
+- Avoid keeping an HTTP request waiting too long for a lengthy provisioning process.
+- Use OSB API asynchronous operations when an action takes a long time.
+- Monitor active requests, provider wait times, timeouts, and error rates.
+- Ensure blocking operations are bounded and can be canceled or terminated on timeout.
 
-MVC không có nghĩa là ứng dụng không thể dùng các API reactive. Spring MVC có thể hỗ trợ một số kiểu trả về reactive như Mono. Tuy nhiên, nếu phần xử lý bên dưới vẫn gọi JDBC hoặc SDK blocking, request vẫn phụ thuộc vào I/O blocking và không tự trở thành non-blocking chỉ vì handler trả về một kiểu reactive.
+MVC does not mean the application cannot use reactive types. Spring MVC can support certain reactive return types such as `Mono`. However, if the underlying processing still calls JDBC or blocking SDKs, the request still relies on blocking I/O and does not magically become non-blocking simply because the handler returns a reactive type.
 
-## 3. Spring WebFlux với spring-boot-starter-webflux
+## 3. Spring WebFlux with spring-boot-starter-webflux
 
-Spring WebFlux là web stack reactive của Spring. Nó sử dụng mô hình non-blocking I/O và Project Reactor, với hai kiểu dữ liệu thường gặp là **Mono** cho kết quả không hoặc một phần tử và **Flux** cho một chuỗi phần tử.
+Spring WebFlux is Spring's reactive web stack. It uses a non-blocking I/O model and Project Reactor, with two common data types: **Mono** for zero or one result, and **Flux** for a stream of elements.
 
-Trong mô hình WebFlux, server có thể xử lý nhiều kết nối đồng thời mà không cần giữ một thread riêng bị chặn cho từng thao tác I/O. Khi handler gọi một client reactive, luồng xử lý có thể tiếp tục khi chờ phản hồi; callback hoặc pipeline reactive tiếp tục khi dữ liệu sẵn sàng.
+In the WebFlux model, the server can handle many concurrent connections without dedicating a blocked thread to each I/O operation. When a handler invokes a reactive client, execution can yield while waiting for a response; callbacks or the reactive pipeline resume once data arrives.
 
-Dependency web cơ bản trong Maven:
+Basic web dependency in Maven:
 
 ~~~xml
 <dependency>
@@ -76,7 +76,7 @@ Dependency web cơ bản trong Maven:
 </dependency>
 ~~~
 
-Ví dụ minh họa một pipeline reactive gọi dịch vụ bên ngoài:
+Illustrative example of a reactive pipeline calling an external service:
 
 ~~~java
 public Mono<ProviderResult> provision(ProvisionCommand command) {
@@ -88,77 +88,77 @@ public Mono<ProviderResult> provision(ProvisionCommand command) {
 }
 ~~~
 
-Đây là ví dụ về cách một client reactive có thể trả kết quả mà không cần chặn thread trong lúc chờ I/O. Trong ứng dụng thực tế, cần bổ sung xử lý lỗi, timeout, xác thực, retry có điều kiện và ghi nhận trạng thái operation.
+This example shows how a reactive client can return a result without blocking a thread while waiting for I/O. In a real application, you must add error handling, timeouts, authentication, conditional retries, and operation state persistence.
 
-### Khi nào WebFlux phù hợp?
+### When Is WebFlux Appropriate?
 
-WebFlux có thể phù hợp khi:
+WebFlux can be a good fit when:
 
-- Broker thực hiện nhiều I/O đồng thời đến các API quản trị hoặc hệ thống lưu trữ.
-- Các client HTTP, driver database và thư viện tích hợp quan trọng đều có phiên bản non-blocking.
-- Nhóm đã có kinh nghiệm với Reactor, Mono, Flux và cách gỡ lỗi reactive pipeline.
-- Ứng dụng cần xử lý nhiều kết nối đồng thời với tài nguyên thread hạn chế.
-- Các tầng từ HTTP handler đến persistence và provider client có thể duy trì mô hình non-blocking.
+- The broker performs high-concurrency I/O against management APIs or storage systems.
+- Key HTTP clients, database drivers, and integration libraries have non-blocking versions.
+- The team has experience with Reactor, `Mono`, `Flux`, and debugging reactive pipelines.
+- The application needs to handle many concurrent connections with limited thread resources.
+- Layers from HTTP handlers down to persistence and provider clients can maintain a non-blocking model.
 
-Lợi ích của WebFlux rõ hơn khi toàn bộ chuỗi I/O có khả năng non-blocking. Nếu handler gọi một SDK blocking trực tiếp trên event-loop thread, thao tác đó có thể chặn thread đang phục vụ nhiều request khác. Khi phải dùng thư viện blocking, cần cô lập nó trên scheduler phù hợp, giới hạn mức đồng thời và quản lý timeout. Cách làm này có thể giảm lợi ích của WebFlux và làm hệ thống khó vận hành hơn.
+The benefits of WebFlux are clearer when the entire I/O chain is non-blocking. If a handler calls a blocking SDK directly on an event-loop thread, that call can block the thread serving many other requests. When a blocking library must be used, isolate it on a dedicated scheduler, cap concurrency, and manage timeouts. Doing so can reduce WebFlux's advantages and make the system harder to operate.
 
-### Điều cần quản lý với WebFlux
+### What Must Be Managed with WebFlux
 
-Reactive pipeline không tự bảo đảm rằng thao tác nghiệp vụ an toàn hoặc có thể retry. Broker vẫn phải xử lý các vấn đề như:
+A reactive pipeline does not automatically guarantee that a business operation is safe or retryable. The broker still must address issues such as:
 
-- Chỉ retry thao tác có tính idempotent hoặc đã có cơ chế chống tạo tài nguyên trùng.
-- Không retry mù quáng một lệnh provision khi không biết nhà cung cấp đã tạo tài nguyên hay chưa.
-- Đặt timeout cho từng lời gọi I/O và cho toàn bộ quy trình phù hợp.
-- Xử lý lỗi trong pipeline, chuyển lỗi thành trạng thái operation có ý nghĩa và ghi nhận correlation ID.
-- Tránh gọi API blocking trên event-loop thread.
-- Quản lý backpressure khi một pipeline có thể phát sinh hoặc nhận dữ liệu nhanh hơn tốc độ xử lý.
+- Retrying only idempotent operations or operations protected against duplicate resource creation.
+- Never blindly retrying a provision command without knowing whether the provider already created the resource.
+- Setting appropriate timeouts for each I/O call and for the overall workflow.
+- Handling errors inside the pipeline, translating them into meaningful operation states, and recording correlation IDs.
+- Avoiding blocking API calls on event-loop threads.
+- Managing backpressure when a pipeline produces or receives data faster than it can process it.
 
-WebFlux không thay thế cơ chế lưu trạng thái bền vững. Nếu broker cần phục hồi sau khi tiến trình bị dừng, operation và trạng thái tài nguyên vẫn phải được lưu vào nơi lưu trữ phù hợp.
+WebFlux does not replace durable state persistence. If the broker must recover after a process restart, operations and resource states must still be persisted in an appropriate store.
 
-## 4. So sánh Spring MVC và Spring WebFlux
+## 4. Comparing Spring MVC and Spring WebFlux
 
-| Tiêu chí | Spring MVC | Spring WebFlux |
+| Criterion | Spring MVC | Spring WebFlux |
 |---|---|---|
-| Dependency phổ biến | spring-boot-starter-web | spring-boot-starter-webflux |
-| Nền tảng web | Servlet API | Reactive web stack |
-| Mô hình I/O | Thường blocking | Non-blocking khi dùng đúng thư viện |
-| Xử lý đồng thời | Worker thread xử lý request; cần quản lý pool | Event loop và reactive pipeline |
-| Kiểu lập trình | Imperative, tuần tự | Reactive với Mono và Flux |
-| Thư viện tích hợp | Thuận tiện với JDBC và SDK blocking | Phù hợp với client và driver reactive |
-| Độ phức tạp | Thường dễ tiếp cận hơn với nhóm Spring truyền thống | Cần hiểu Reactor, scheduler, backpressure và cách xử lý lỗi |
-| Khi có I/O blocking | Mô hình tự nhiên, vẫn cần timeout và giới hạn pool | Phải cô lập blocking I/O, tránh chặn event loop |
-| Trường hợp phù hợp | Broker dùng nhiều thư viện đồng bộ | Broker có chuỗi I/O non-blocking và tải đồng thời cao |
+| Common dependency | `spring-boot-starter-web` | `spring-boot-starter-webflux` |
+| Web foundation | Servlet API | Reactive web stack |
+| I/O model | Typically blocking | Non-blocking when using suitable libraries |
+| Concurrency handling | Worker threads process requests; pool must be managed | Event loop and reactive pipelines |
+| Programming style | Imperative, sequential | Reactive with `Mono` and `Flux` |
+| Integration libraries | Convenient with JDBC and blocking SDKs | Suitable for reactive clients and drivers |
+| Complexity | Usually more approachable for traditional Spring teams | Requires understanding Reactor, schedulers, backpressure, and error handling |
+| When blocking I/O exists | Natural model; still needs timeouts and pool limits | Must isolate blocking I/O to avoid blocking the event loop |
+| Best-fit scenarios | Brokers using predominantly synchronous libraries | Brokers with end-to-end non-blocking I/O and high concurrency |
 
-Không nên chọn WebFlux chỉ vì nó mới hơn hoặc nghe có vẻ nhanh hơn. Cũng không nên mặc định MVC luôn đủ cho mọi tải. Cần đánh giá loại I/O, độ trễ của nhà cung cấp, số thao tác đồng thời, giới hạn tài nguyên và khả năng của thư viện đang sử dụng.
+Do not pick WebFlux just because it is newer or sounds faster. Neither should you assume MVC is always enough for every load. Evaluate I/O patterns, provider latency, concurrent operations, resource limits, and the capabilities of the libraries in use.
 
-## 5. Chọn web starter cho Spring Cloud Service Broker
+## 5. Choosing a Web Starter for Spring Cloud Service Broker
 
-Hãy kiểm tra các thành phần thực tế của broker trước khi thêm dependency. Một broker có thể tích hợp nhiều loại hệ thống:
+Inspect the actual components of your broker before adding dependencies. A broker may integrate with several kinds of systems:
 
-| Thành phần tích hợp | Đặc điểm cần kiểm tra |
+| Integration Component | Characteristics to Check |
 |---|---|
-| API quản trị cloud | SDK cung cấp client blocking hay reactive? Có hỗ trợ timeout và retry không? |
-| Database lưu instance và operation | Dùng JDBC/JPA hay reactive database driver? |
-| Kho bí mật | API truy cập đồng bộ hay non-blocking? |
-| Hệ thống queue/job | Có cần đưa provision dài hạn sang worker riêng không? |
-| Xác thực và bảo mật | Đang dùng Servlet security hay reactive security? |
-| Observability | Có thể truyền trace, correlation ID và metric xuyên suốt request, operation không? |
+| Cloud management API | Does the SDK provide a blocking or reactive client? Does it support timeouts and retries? |
+| Database storing instances and operations | Does it use JDBC/JPA or a reactive database driver? |
+| Secret store | Is the access API synchronous or non-blocking? |
+| Queue/job system | Does long-running provisioning need to be offloaded to a separate worker? |
+| Authentication and security | Is Servlet security or reactive security being used? |
+| Observability | Can traces, correlation IDs, and metrics propagate across requests and operations? |
 
-Một quy trình chọn có thể thực hiện như sau:
+A selection process can follow these steps:
 
-1. Liệt kê các thao tác OSB mà broker hỗ trợ: catalog, provision, update, bind, unbind, deprovision và tra cứu last operation.
-2. Xác định thư viện mà từng thao tác cần gọi, đặc biệt là SDK nhà cung cấp và driver persistence.
-3. Kiểm tra API blocking hoặc non-blocking của từng thư viện.
-4. Chọn web stack phù hợp với mô hình I/O chủ đạo và năng lực của nhóm.
-5. Kiểm tra dependency tree để biết starter nào được kéo vào trực tiếp hoặc gián tiếp.
-6. Chạy thử các endpoint OSB và đo độ trễ, mức sử dụng thread, kết nối, timeout và khả năng chịu tải.
-7. Ghi lại quyết định kiến trúc để các thành viên không thêm nhầm web starter khi mở rộng module.
+1. List the OSB operations the broker supports: catalog, provision, update, bind, unbind, deprovision, and last operation lookup.
+2. Identify the libraries each operation must call, especially provider SDKs and persistence drivers.
+3. Check whether each library's API is blocking or non-blocking.
+4. Select the web stack that matches the dominant I/O model and the team's capabilities.
+5. Inspect the dependency tree to see which starters are pulled in directly or transitively.
+6. Exercise the OSB endpoints and measure latency, thread usage, connections, timeouts, and load behavior.
+7. Document the architectural decision so team members do not accidentally add the wrong web starter when expanding modules.
 
-### Ví dụ chọn MVC
+### Example: Choosing MVC
 
-Giả sử broker quản lý PostgreSQL trên một cloud provider. Ứng dụng dùng SDK quản trị blocking để tạo database, JDBC để lưu service instance và binding, đồng thời dùng một worker nền để xử lý các thao tác provision kéo dài.
+Suppose a broker manages PostgreSQL on a cloud provider. The application uses a blocking management SDK to create databases, JDBC to store service instances and bindings, and a background worker to process long-running provision operations.
 
-Trong trường hợp này, MVC thường là lựa chọn đơn giản và phù hợp:
+In this case, MVC is usually the simpler and more appropriate choice:
 
 ~~~xml
 <dependencies>
@@ -174,13 +174,13 @@ Trong trường hợp này, MVC thường là lựa chọn đơn giản và phù
 </dependencies>
 ~~~
 
-Đoạn cấu hình minh họa cách khai báo web starter MVC cùng starter của Spring Cloud Open Service Broker. Phiên bản của Spring Boot và Spring Cloud cần được quản lý bằng bộ BOM hoặc release train tương thích với nhau. Cần kiểm tra tài liệu đúng phiên bản framework đang sử dụng để xác nhận web runtime và các dependency được framework yêu cầu.
+This snippet illustrates declaring the MVC web starter alongside the Spring Cloud Open Service Broker starter. Spring Boot and Spring Cloud versions must be managed using a compatible BOM or release train. Check the documentation for the exact framework version in use to confirm the web runtime and framework-required dependencies.
 
-### Ví dụ chọn WebFlux
+### Example: Choosing WebFlux
 
-Giả sử broker quản lý nhiều dịch vụ cloud, mỗi thao tác cần gọi nhiều API bên ngoài bằng WebClient, lưu trạng thái qua reactive database driver và xử lý nhiều request I/O đồng thời. Nhóm phát triển đã sử dụng Reactor trong các service khác và có khả năng vận hành reactive pipeline.
+Suppose a broker manages multiple cloud services, where each operation calls several external APIs via `WebClient`, persists state through a reactive database driver, and handles many concurrent I/O requests. The team already uses Reactor in other services and knows how to operate reactive pipelines.
 
-Khi đó, WebFlux có thể là lựa chọn hợp lý:
+In that case, WebFlux may be a sensible choice:
 
 ~~~xml
 <dependencies>
@@ -196,117 +196,116 @@ Khi đó, WebFlux có thể là lựa chọn hợp lý:
 </dependencies>
 ~~~
 
-Đây cũng là cấu hình minh họa. Cần xác nhận phiên bản Spring Cloud Open Service Broker đang dùng hỗ trợ web stack đã chọn và không có dependency khác khiến Spring Boot tự cấu hình sang web stack còn lại.
+This is also an illustrative configuration. Confirm that the Spring Cloud Open Service Broker version in use supports the selected web stack and that no other dependency causes Spring Boot to auto-configure the other web stack.
 
-## 6. Không nhầm reactive với xử lý bất đồng bộ của OSB API
+## 6. Do Not Confuse Reactive Programming with OSB API Asynchronous Processing
 
-Đây là điểm rất quan trọng khi xây dựng service broker.
+This is a critical distinction when building a service broker.
 
-**Reactive/non-blocking** mô tả cách ứng dụng sử dụng thread và chờ I/O. **Thao tác bất đồng bộ của OSB API** mô tả hợp đồng giữa nền tảng và broker khi một thao tác vòng đời không thể hoàn tất trong thời gian của request HTTP ban đầu.
+**Reactive/non-blocking** describes how the application uses threads and waits for I/O. **OSB API asynchronous operations** describe the contract between the platform and the broker when a lifecycle operation cannot finish within the duration of the initial HTTP request.
 
-Hai khái niệm này độc lập:
+These two concepts are independent:
 
-- Một broker dùng MVC vẫn có thể hỗ trợ provision bất đồng bộ theo OSB API.
-- Một broker dùng WebFlux vẫn phải triển khai trạng thái operation, lưu trữ bền vững và endpoint tra cứu tiến độ.
-- Trả về Mono không có nghĩa là tài nguyên cloud đã được tạo xong.
-- Dùng worker nền không bắt buộc phải dùng WebFlux.
+- A broker using MVC can still support asynchronous provisioning under the OSB API.
+- A broker using WebFlux must still implement operation states, durable storage, and a progress lookup endpoint.
+- Returning a `Mono` does not mean the cloud resource has finished provisioning.
+- Using a background worker does not require using WebFlux.
 
-Ví dụ, nền tảng gửi yêu cầu provision một database lớn. Broker xác thực request, kiểm tra service plan, ghi operation vào database rồi đưa công việc vào hàng đợi. Broker trả phản hồi cho biết thao tác đã được tiếp nhận và nền tảng có thể truy vấn trạng thái qua endpoint last operation. Worker thực hiện lời gọi đến nhà cung cấp, cập nhật tiến độ và lưu kết quả.
+For example, the platform sends a request to provision a large database. The broker validates the request, checks the service plan, records the operation in a database, and enqueues the job. The broker returns a response indicating the operation was accepted and that the platform can poll status via the last operation endpoint. The worker calls the provider, updates progress, and persists the result.
 
 ~~~mermaid
 sequenceDiagram
-    participant P as Nền tảng cloud
+    participant P as Cloud platform
     participant B as Service broker
-    participant DB as Kho trạng thái
+    participant DB as State store
     participant W as Worker
     participant C as Cloud provider
 
     P->>B: Provision request
-    B->>DB: Lưu instance và operation
-    B-->>P: Chấp nhận thao tác bất đồng bộ
-    B->>W: Đưa công việc vào hàng đợi
-    W->>C: Tạo tài nguyên
-    C-->>W: Kết quả cấp phát
-    W->>DB: Cập nhật operation
+    B->>DB: Save instance and operation
+    B-->>P: Accept asynchronous operation
+    B->>W: Enqueue job
+    W->>C: Create resource
+    C-->>W: Provisioning result
+    W->>DB: Update operation
     P->>B: Last operation
-    B->>DB: Đọc trạng thái
-    B-->>P: Trạng thái hiện tại
+    B->>DB: Read state
+    B-->>P: Current state
 ~~~
 
-Mô hình này có thể triển khai phía HTTP bằng MVC hoặc WebFlux. Việc xử lý công việc dài hạn nên được thiết kế sao cho có thể phục hồi sau lỗi, tránh tạo tài nguyên trùng và không phụ thuộc vào việc request HTTP ban đầu còn mở hay không.
+This pattern can be implemented on the HTTP layer using either MVC or WebFlux. Long-running work should be designed to recover from failures, prevent duplicate resource creation, and not depend on whether the initial HTTP request remains open.
 
-## 7. Lưu ý khi có cả hai web starter trong dependency
+## 7. Notes When Both Web Starters Are Present in Dependencies
 
-Một ứng dụng không nên thêm đồng thời hai web starter mà không có chủ đích. Spring Boot phải xác định loại web application để cấu hình server, dispatcher và các thành phần tự động.
+An application should not include both web starters unintentionally. Spring Boot must determine the web application type to configure the server, dispatcher, and auto-configured components.
 
-Trong cấu hình Spring Boot thông thường, nếu cả MVC và WebFlux cùng có mặt trên classpath, auto-configuration thường ưu tiên Spring MVC. Điều này có thể khiến ứng dụng khởi động bằng Servlet stack dù người phát triển dự định dùng WebFlux.
+In standard Spring Boot configuration, if both MVC and WebFlux are on the classpath, auto-configuration usually prioritizes Spring MVC. This can cause the application to boot with the Servlet stack even though the developer intended WebFlux.
 
-Một số dự án MVC vẫn cần WebClient để gọi API bên ngoài. Việc cần một HTTP client reactive không đồng nghĩa ứng dụng phải chuyển toàn bộ web server sang WebFlux. Hãy kiểm tra dependency và loại ứng dụng được Spring Boot nhận diện, đồng thời xác nhận cách cấu hình phù hợp với phiên bản đang dùng.
+Some MVC projects still need `WebClient` to call external APIs. Needing a reactive HTTP client does not mean the entire web server must switch to WebFlux. Inspect the dependencies and the application type detected by Spring Boot, and verify the configuration appropriate for your version.
 
-Có thể kiểm tra dependency bằng Maven:
+You can inspect dependencies with Maven:
 
 ~~~bash
 mvn dependency:tree
 ~~~
 
-Hoặc với Gradle:
+Or with Gradle:
 
 ~~~bash
 ./gradlew dependencies
 ~~~
 
-Khi phát hiện cả hai starter, hãy xác định dependency nào kéo chúng vào và quyết định web stack có chủ đích. Tránh loại trừ dependency một cách tùy tiện nếu framework broker đang cần nó.
+When both starters are detected, identify which dependency brings them in and choose the web stack intentionally. Avoid excluding dependencies arbitrarily if the broker framework requires them.
 
-## 8. Bảo mật, kiểm thử và vận hành theo web stack
+## 8. Security, Testing, and Operations by Web Stack
 
-Dù chọn MVC hay WebFlux, broker vẫn phải bảo vệ các endpoint OSB và tài nguyên được quản lý.
+Whether you choose MVC or WebFlux, the broker must still protect OSB endpoints and managed resources.
 
-**Xác thực và phân quyền**
+**Authentication and Authorization**
 
-- Chỉ cho phép nền tảng hoặc caller đã được xác thực truy cập API quản trị broker.
-- Áp dụng chính sách phân quyền cho các thao tác đọc catalog, provision, update, bind, unbind và deprovision.
-- Bảo vệ endpoint và dữ liệu credentials; không đưa secrets vào log hoặc thông báo lỗi.
-- Cấu hình TLS và quản lý vòng đời chứng thư phù hợp với môi trường triển khai.
+- Allow only the platform or authenticated callers to access broker management APIs.
+- Enforce authorization policies across catalog retrieval, provision, update, bind, unbind, and deprovision operations.
+- Protect endpoints and credential data; never place secrets in logs or error messages.
+- Configure TLS and manage certificate lifecycles appropriately for the deployment environment.
 
-**Kiểm soát request và lỗi**
+**Request and Error Control**
 
-- Kiểm tra service ID, plan ID, instance ID, binding ID và parameters.
-- Giới hạn kích thước request và thời gian xử lý.
-- Trả mã HTTP và cấu trúc lỗi theo hợp đồng OSB API.
-- Ghi correlation ID để nối request HTTP với operation nền và lời gọi provider.
-- Không tiết lộ thông tin nhạy cảm từ exception của nhà cung cấp.
+- Validate service ID, plan ID, instance ID, binding ID, and parameters.
+- Limit request size and processing time.
+- Return HTTP status codes and error structures conforming to the OSB API contract.
+- Record correlation IDs to link HTTP requests with background operations and provider calls.
+- Never expose sensitive details from provider exceptions.
 
-**Kiểm thử endpoint**
+**Endpoint Testing**
 
-Nên kiểm thử tối thiểu các nhóm tình huống sau:
+At a minimum, test the following categories of scenarios:
 
-| Nhóm kiểm thử | Nội dung xác minh |
+| Test Category | Verification Scope |
 |---|---|
-| Catalog | Danh sách service và plan có đúng cấu trúc, ID ổn định |
-| Provision | Request hợp lệ, request sai plan, retry cùng instance ID |
-| Update | Plan và parameters được kiểm tra theo khả năng hỗ trợ |
-| Bind và unbind | Credentials được tạo, trả về và thu hồi đúng |
-| Deprovision | Tài nguyên được thu hồi và retry không gây xóa nhầm |
-| Last operation | Trạng thái đang chạy, thành công và thất bại được phản ánh đúng |
-| Timeout và lỗi provider | Broker xử lý lỗi có kiểm soát và không báo thành công giả |
-| Bảo mật | Request chưa xác thực hoặc không đủ quyền bị từ chối |
-| Tải đồng thời | Không cạn thread, connection pool hoặc event loop khi tải tăng |
+| Catalog | Service and plan list has valid structure and stable IDs |
+| Provision | Valid request, invalid plan request, retry with same instance ID |
+| Update | Plan and parameters validated against supported capabilities |
+| Bind and unbind | Credentials created, returned, and revoked properly |
+| Deprovision | Resource reclaimed and retries do not delete unintended resources |
+| Last operation | In-progress, succeeded, and failed states reflected accurately |
+| Timeouts and provider errors | Broker handles errors safely and does not report false success |
+| Security | Unauthenticated or unauthorized requests rejected |
+| Concurrent load | No exhaustion of threads, connection pools, or event loops under load |
 
-Với MVC, quan sát worker thread pool, thời gian chờ và số request đang bị chặn. Với WebFlux, quan sát event-loop, scheduler, số tác vụ blocking bị offload, connection pool và độ trễ của reactive pipeline. Cả hai đều cần metric cho operation và provider API vì đó thường là nơi phát sinh độ trễ đáng kể của broker.
+With MVC, monitor the worker thread pool, wait times, and blocked request counts. With WebFlux, monitor the event loop, schedulers, offloaded blocking tasks, connection pools, and reactive pipeline latency. Both require metrics for operations and provider APIs because those are usually where significant broker latency originates.
 
-## 9. Quyết định lựa chọn cho dự án
+## 9. Finalizing the Decision for Your Project
 
-Có thể dùng các câu hỏi sau để chốt lựa chọn:
+You can use the following questions to finalize your choice:
 
-| Câu hỏi | Nếu câu trả lời là Có |
+| Question | If the Answer Is Yes |
 |---|---|
-| Hầu hết SDK provider và persistence đang dùng là blocking? | Ưu tiên đánh giá Spring MVC |
-| Nhóm đã vận hành tốt Reactor và các thư viện tích hợp đều non-blocking? | Đánh giá Spring WebFlux |
-| Broker chủ yếu thực hiện request quản trị với tải vừa phải và dùng thư viện Java đồng bộ? | MVC thường là điểm khởi đầu hợp lý |
-| Broker có nhiều I/O đồng thời và toàn bộ chuỗi gọi hỗ trợ reactive? | WebFlux có thể đem lại lợi ích |
-| Chỉ muốn xử lý provision lâu dài mà không giữ HTTP request? | Thiết kế operation bất đồng bộ và worker; không cần đổi web stack chỉ vì lý do này |
+| Are most provider SDKs and persistence libraries blocking? | Prioritize evaluating Spring MVC |
+| Does the team operate Reactor well and are all integration libraries non-blocking? | Evaluate Spring WebFlux |
+| Does the broker mainly serve management requests at moderate load with synchronous Java libraries? | MVC is usually a sensible starting point |
+| Does the broker handle high concurrent I/O and does the entire call chain support reactive? | WebFlux can deliver benefits |
+| Do you only want to handle long-running provisioning without holding HTTP requests open? | Design asynchronous operations and workers; no need to switch web stacks just for this |
 
-Không có lựa chọn đúng cho mọi service broker. Hãy chọn stack tương thích với thư viện và mô hình vận hành thực tế, sau đó xác nhận bằng kiểm thử tích hợp và tải. Nếu dự án bắt đầu với MVC, bạn vẫn có thể tổ chức service layer rõ ràng để thay đổi client hoặc persistence sau này. Nếu chọn WebFlux, hãy duy trì non-blocking từ đầu đến cuối và cô lập những thành phần blocking không thể thay thế.
+There is no single right choice for every service broker. Pick the stack compatible with your libraries and operational model, then validate it with integration and load tests. If the project starts with MVC, you can still structure the service layer cleanly to swap clients or persistence later. If you choose WebFlux, keep the pipeline non-blocking end to end and isolate unavoidable blocking components.
 
-Với Spring Cloud Open Service Broker, chất lượng của broker cuối cùng phụ thuộc vào việc tuân thủ OSB API, quản lý trạng thái bền vững, idempotency, xử lý lỗi provider và bảo vệ credentials. MVC hay WebFlux là quyết định ở lớp web runtime; nó cần hỗ trợ các yêu cầu đó một cách ổn định và dễ vận hành.
-
+With Spring Cloud Open Service Broker, the ultimate quality of the broker depends on OSB API compliance, durable state management, idempotency, provider error handling, and credential protection. MVC vs. WebFlux is a web-runtime decision; it needs to support those requirements reliably and operationally.

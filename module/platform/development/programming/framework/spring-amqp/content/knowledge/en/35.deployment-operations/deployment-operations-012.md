@@ -1,23 +1,23 @@
-# Runbook phục hồi và đối soát sau sự cố với RabbitMQ và Spring AMQP
+# Post-Incident Recovery and Reconciliation Runbook for RabbitMQ and Spring AMQP
 
-## 1. Mục tiêu của runbook
+## 1. Purpose of This Runbook
 
-Trong module **SPRING_AMQP**, ứng dụng phát message qua `RabbitTemplate`, exchange, routing key và binding; tiêu thụ qua `@RabbitListener`; đồng thời sử dụng publisher confirms, acknowledgements, retry, dead-letter queue (DLQ), transaction và hệ thống quan sát. Khi xảy ra sự cố, việc **kết nối lại RabbitMQ** mới chỉ là một phần của công việc. Người trực vận hành còn phải chứng minh:
+In the **SPRING_AMQP** module, applications emit messages via `RabbitTemplate`, exchanges, routing keys, and bindings; consume via `@RabbitListener`; and rely on publisher confirms, acknowledgments, retries, dead-letter queues (DLQs), transactions, and observability. During an incident, **reconnecting to RabbitMQ** is only part of the job. The on-call operator must also prove:
 
-- Những yêu cầu nghiệp vụ **đã được chấp nhận** không bị bỏ sót.
-- Message có thể đã publish nhưng mất confirm **không bị gửi lại một cách mù quáng** dẫn tới side effect lặp.
-- Message đã được consumer xử lý và commit DB nhưng chưa ack **không làm ghi nhận nghiệp vụ hai lần** sau redelivery.
-- Retry/DLQ không tạo vòng lặp vô hạn và không che giấu message lỗi.
-- Queue, exchange, binding, vhost, quyền truy cập và consumer sau khi khôi phục đều đúng cấu hình.
-- Sau khi mở lại lưu lượng, backlog giảm, độ trễ trở về SLO và các bản ghi đối soát có thể giải thích được.
+- **Accepted** business requests were not lost.
+- Messages that may have published while losing confirms **are not resent blindly** into duplicate side effects.
+- Messages processed and committed to the DB before consumer ack loss **do not record business effects twice** after redelivery.
+- Retries/DLQs neither spin in infinite loops nor hide failed messages.
+- Restored queues, exchanges, bindings, vhosts, permissions, and consumers match valid configuration.
+- Once traffic resumes, backlogs drain, latency returns within SLO, and reconciliation records explain every event.
 
-**Runbook** là quy trình có thể thực thi trong một sự cố, với người chịu trách nhiệm, tín hiệu quan sát, hành động an toàn, điều kiện dừng và bằng chứng. Khác với một tài liệu chỉ giải thích khái niệm, mỗi bước phải trả lời: *phát hiện gì, làm gì, xác minh bằng cách nào, khi nào không được tiếp tục?*
+A **runbook** is an executable incident procedure specifying owners, observable signals, safe actions, stop conditions, and evidence. Unlike conceptual documentation, every step answers: *what did we observe, what do we do, how do we verify, and when must we halt?*
 
-> **Nguyên tắc số một:** Không xóa queue, purge message, reset offset/trạng thái nghiệp vụ, đổi DLX hoặc replay toàn bộ DLQ chỉ để làm dashboard “xanh”. Mọi thao tác có khả năng làm mất hoặc nhân đôi công việc cần có phạm vi, chủ sở hữu, phương án rollback và bằng chứng đối soát.
+> **Rule number one:** Never delete queues, purge messages, reset offsets/business states, swap DLXs, or replay an entire DLQ just to turn a dashboard "green." Any action capable of dropping or duplicating work requires explicit scope, an owner, a rollback plan, and reconciliation evidence.
 
-### Tình huống xuyên suốt
+### End-to-End Scenario
 
-Giả sử nền tảng đơn hàng có:
+Assume an ordering platform has:
 
 ```mermaid
 flowchart LR
@@ -35,82 +35,82 @@ flowchart LR
     OP -.-> LED
 ```
 
-Mỗi business event có một `eventId` bền vững. Producer ghi **Transactional Outbox** khi tạo đơn; worker publish với **correlated publisher confirm**; consumer ghi marker `processed_events` và cập nhật projection trong **cùng DB transaction**, rồi container ack sau khi service thành công. Đây là kiến trúc mẫu để minh họa đối soát, không phải mọi hệ thống đều đã có đủ thành phần; nếu thiếu outbox hoặc marker idempotency, mức độ chắc chắn sau sự cố giảm đáng kể.
+Each business event carries a durable `eventId`. The producer writes a **Transactional Outbox** row when creating an order; a worker publishes with **correlated publisher confirms**; the consumer inserts a `processed_events` marker and updates projections in the **same DB transaction**, and the container ACKs once the service succeeds. This architecture illustrates reconciliation—not every system already has all pieces; without an outbox or idempotency markers, post-incident certainty drops substantially.
 
-## 2. Xác định mức độ nghiêm trọng, trách nhiệm và tiêu chí dừng
+## 2. Severity, Roles, and Stop Conditions
 
-### 2.1. Phân loại tình huống
+### 2.1. Severity Classification
 
-| Mức | Ví dụ | Ưu tiên |
-| --- | --- | --- |
-| **SEV-1 / nghi mất hoặc sai dữ liệu** | Đã xác nhận yêu cầu với khách nhưng không thể tìm event, xử lý trùng tạo giao dịch lặp, queue/DLX bị xóa, nghi message bị drop. | Kích hoạt chỉ huy sự cố, **ngừng replay và thay đổi topology không được duyệt**, giữ bằng chứng. |
-| **SEV-2 / dừng hoặc suy giảm mạnh** | Consumer không chạy, publisher bị blocked, backlog tăng nhanh, DB mất kết nối, retry storm. | Khoanh vùng, ngăn lan rộng, khôi phục đường xử lý có kiểm soát. |
-| **SEV-3 / chậm dưới ngưỡng sự cố lớn** | Backlog tăng ngắn hạn nhưng vẫn trong retention/SLO, DLQ có một số poison message đơn lẻ. | Điều tra và xử lý theo cửa sổ vận hành, theo dõi xu hướng. |
+| Level | Examples | Priority |
+|---|---|---|
+| **SEV-1 / suspected data loss or corruption** | Confirmed customer requests missing events, duplicate processing creating double charges, deleted queue/DLX, suspected dropped messages. | Activate incident command, **halt unapproved replays and topology edits**, preserve evidence. |
+| **SEV-2 / hard outage or severe degradation** | Consumers down, publishers blocked, rapidly growing backlog, DB disconnected, retry storm. | Contain blast radius, prevent spread, restore processing path controllably. |
+| **SEV-3 / slowdown below major-incident threshold** | Brief backlog spike still within retention/SLO, isolated poison messages in DLQ. | Investigate and remediate within normal ops windows; watch trends. |
 
-Ranh giới mức độ phải dựa vào SLO/RTO/RPO nội bộ. Bảng này là ví dụ vận hành, **không phải quy định bắt buộc** cho mọi tổ chức.
+Severity boundaries must align with internal SLO/RTO/RPO. This table is an operational example, **not a mandatory rule** for every organization.
 
-### 2.2. Vai trò
+### 2.2. Roles
 
-- **Incident commander (IC):** quyết định mức độ, phạm vi, thứ tự ưu tiên, quyền bắt đầu replay/mở lại lưu lượng và thời điểm kết thúc.
-- **RabbitMQ operator/SRE:** kiểm tra node, cluster, queue leader, memory/disk alarms, connections, permissions, topology và cơ chế khôi phục.
-- **Application owner:** kiểm tra `RabbitTemplate`, publisher confirms, `@RabbitListener`, retry, outbox, DLQ và phiên bản release.
-- **Database/business owner:** đối soát event ID, transaction và hiệu ứng nghiệp vụ thực tế; quyết định các bản ghi cần bù trừ.
-- **Communications owner:** thông báo tình trạng theo kênh và chu kỳ phù hợp, không tuyên bố “không mất dữ liệu” khi chưa đối soát.
+- **Incident commander (IC):** decides severity, scope, priorities, authorization for replays/traffic resumption, and incident closure.
+- **RabbitMQ operator / SRE:** checks nodes, cluster, queue leaders, memory/disk alarms, connections, permissions, topology, and recovery mechanics.
+- **Application owner:** checks `RabbitTemplate`, publisher confirms, `@RabbitListener`, retries, outbox, DLQ, and release versions.
+- **Database / business owner:** reconciles event IDs, transactions, and real business effects; decides which records need compensation.
+- **Communications owner:** posts status updates on agreed channels/cadence; never claims "zero data loss" before reconciliation finishes.
 
-Tối thiểu cần một người chịu trách nhiệm **phê duyệt thao tác thay đổi trạng thái** và một người ghi lại **timeline/bằng chứng**.
+At minimum, assign one person to **approve state-changing actions** and one to record the **timeline and evidence**.
 
-### 2.3. Điều kiện phải dừng thao tác
+### 2.3. Hard Stop Conditions
 
-Không tiếp tục replay, tăng consumer hoặc thay topology nếu:
+Do not proceed with replays, scaling consumers, or editing topology if:
 
-1. Chưa xác định đúng **broker/cluster/vhost/queue** hoặc đang dùng nhầm môi trường.
-2. Chưa biết event nào đã commit DB, event nào chưa, hoặc chưa có khóa idempotency.
-3. DLQ chứa payload/schema lỗi chưa được sửa.
-4. Publisher confirm/return chưa được quan sát, routing key/binding có thể sai.
-5. Broker đang chịu memory/disk alarm và hành động đề xuất chỉ làm tăng tải.
-6. Người trực định xóa hoặc purge tài nguyên mà chưa có bằng chứng/lệnh rollback và phê duyệt.
+1. The exact **broker/cluster/vhost/queue** is unverified or you risk targeting the wrong environment.
+2. You do not yet know which events committed to the DB vs. did not, or lack idempotency keys.
+3. The DLQ holds malformed payloads/schemas whose bug is not yet fixed.
+4. Publisher confirms/returns are unobserved and routing keys/bindings may be broken.
+5. The broker is under memory/disk alarms and the proposed action only adds load.
+6. An operator plans to delete or purge resources without evidence, a rollback plan, and approval.
 
-## 3. Quy trình tổng thể: phát hiện → khoanh vùng → phục hồi → đối soát
+## 3. Overall Flow: Detect → Contain → Recover → Reconcile
 
 ```mermaid
 flowchart TD
-    A["Alert/Sự cố được báo"] --> B["Xác nhận môi trường & phạm vi<br/>Ghi incident ID, mốc thời gian"]
-    B --> C["Bảo toàn bằng chứng<br/>Snapshot metrics/log/outbox/DLQ"]
-    C --> D{"Bị nghẽn ở đâu?"}
-    D -->|"Publish/confirm"| P["Publisher, flow/blocked,<br/>outbox, return"]
-    D -->|"Routing/topology"| R["Exchange, binding,<br/>queue, vhost, quyền"]
-    D -->|"Consume/ack"| U["Listener, unacked, DB,<br/>retry, redelivery"]
-    D -->|"DLQ/poison"| Q["Phân loại DLQ,<br/>x-death, root cause"]
-    P --> E["Sửa nguyên nhân gốc, khôi phục có giới hạn"]
+    A["Alert / Incident reported"] --> B["Confirm environment & scope<br/>Record incident ID & timestamps"]
+    B --> C["Preserve evidence<br/>Snapshot metrics/logs/outbox/DLQ"]
+    C --> D{"Where is the bottleneck?"}
+    D -->|"Publish/confirm"| P["Publishers, flow/blocked,<br/>outbox, returns"]
+    D -->|"Routing/topology"| R["Exchanges, bindings,<br/>queues, vhosts, permissions"]
+    D -->|"Consume/ack"| U["Listeners, unacked, DB,<br/>retries, redeliveries"]
+    D -->|"DLQ/poison"| Q["Triage DLQ,<br/>x-death, root cause"]
+    P --> E["Fix root cause, bounded recovery"]
     R --> E
     U --> E
     Q --> E
-    E --> F["Đối soát event ID và DB state"]
-    F --> G{"Còn gap/duplicate<br/>không giải thích được?"}
-    G -->|"Có"| H["Dừng mở tải/replay,<br/>điều tra và bù trừ có duyệt"]
+    E --> F["Reconcile event IDs & DB state"]
+    F --> G{"Unexplained gaps<br/>or duplicates remain?"}
+    G -->|"Yes"| H["Halt load/replay,<br/>investigate & compensate with approval"]
     H --> F
-    G -->|"Không"| I["Mở tải dần, đo drain/SLO"]
-    I --> J["Tổng kết, postmortem,<br/>ngăn tái diễn"]
+    G -->|"No"| I["Ramp traffic gradually, monitor drain/SLO"]
+    I --> J["Closeout, postmortem,<br/>prevent recurrence"]
 ```
 
-Đây là quy trình **lặp có checkpoint**. “RabbitMQ đã lên lại” không tự kết thúc incident nếu outbox vẫn ùn tắc, DLQ vẫn tăng hoặc business DB còn thiếu event.
+This is an **iterative, checkpointed workflow**. "RabbitMQ came back up" does not close an incident while the outbox stays backed up, DLQ keeps growing, or the business DB misses events.
 
-## 4. Mười phút đầu: giữ bằng chứng trước khi thay đổi
+## 4. First Ten Minutes: Preserve Evidence Before Mutating Anything
 
-Trình tự cho người trực:
+On-call sequence:
 
-1. Tạo **incident ID**, ghi `UTC timestamp` phát hiện, môi trường, cluster/vhost, service version, thay đổi/deploy gần nhất và triệu chứng người dùng.
-2. Kiểm tra dashboard cùng khung thời gian: ingress, publisher confirms/returns, queue ready/unacked, consumer count, ack, redelivery, retry, DLQ, DB/HTTP errors.
-3. Xác định có **rủi ro mất dữ liệu hoặc duplicate side effect** không; nếu có, đánh dấu SEV-1 và hạn chế thay đổi.
-4. Chụp trạng thái RabbitMQ và logs **trước khi restart**. Restart có thể xóa dấu vết lỗi connection, chuyển message unacked về ready và thay đổi consumer assignment.
-5. Xem outbox PENDING/UNKNOWN, độ tuổi bản ghi cũ nhất, danh sách event ID bị ảnh hưởng theo thời gian.
-6. Xác minh topology hiện tại bằng tên exchange/queue/binding và arguments (TTL, DLX, quorum policy, delivery limit).
-7. Khoanh vùng thao tác bằng một **time window đóng/mở rõ ràng** và các `eventId` đã ghi nhận, không lấy tất cả message của hệ thống làm phạm vi điều tra.
-8. Nếu phải hãm tải, dùng cơ chế admission control/rate limit/pausing publisher phù hợp; **không đóng ứng dụng một cách mù quáng** khi chưa biết pending messages/DB commit.
+1. Open an **incident ID**, recording detection `UTC timestamp`, environment, cluster/vhost, service versions, recent deployments/changes, and user symptoms.
+2. Inspect aligned dashboards across the same window: ingress, publisher confirms/returns, queue ready/unacked, consumer counts, ACKs, redeliveries, retries, DLQ, and DB/HTTP errors.
+3. Assess whether **data loss or duplicate side-effect risk** exists; if yes, declare SEV-1 and restrict mutations.
+4. Snapshot RabbitMQ state and logs **before restarting**. Restarts wipe connection error traces, flip unacked back to ready, and reshuffle consumer assignments.
+5. Inspect outbox `PENDING`/`UNKNOWN` counts, oldest record age, and affected event IDs across the window.
+6. Verify live topology names, exchanges/queues/bindings, and arguments (TTL, DLX, quorum policies, delivery limits).
+7. Bound operations to a **clear start/end time window** and recorded `eventId`s rather than treating the entire system's messages as your blast scope.
+8. If load shedding is required, use admission control, rate limits, or pausing publisher dispatch; **never shut down apps blindly** before checking pending messages and DB commits.
 
-### 4.1. Bộ lệnh kiểm tra RabbitMQ chỉ-đọc
+### 4.1. Read-Only RabbitMQ Inspection Commands
 
-Các lệnh giả định người vận hành có quyền shell/CLI trên broker, vhost `/orders` và queue mẫu `orders.work`. Chúng **không sửa queue**:
+Commands assume shell/CLI access on the broker for vhost `/orders` and sample queue `orders.work`. They **do not modify queues**:
 
 ```bash
 rabbitmq-diagnostics status
@@ -127,13 +127,13 @@ rabbitmqctl list_bindings -p /orders
 rabbitmqctl list_permissions -p /orders
 ```
 
-Nếu gặp lệnh/field không hỗ trợ ở phiên bản RabbitMQ đang chạy, kiểm tra `--help` hoặc tài liệu version đó; không tự suy rằng broker hỏng. Với môi trường cloud managed, có thể phải dùng Management API/console thay cho shell CLI.
+If a command or field is unsupported on your RabbitMQ version, check `--help` or version docs—do not assume the broker is corrupt. On managed cloud brokers, use the Management API/console instead of shell CLI.
 
-**Đừng trộn các vhost:** tên `orders.work` có thể tồn tại đồng thời trong nhiều vhost; đường kết nối của ứng dụng phải cùng target.
+**Never mix up vhosts:** `orders.work` can exist simultaneously in multiple vhosts; ensure application connections target the exact one.
 
 ### 4.2. HTTP Management API
 
-Khi Management plugin đã bật và truy cập được qua mạng quản trị:
+When the Management plugin is enabled and reachable over the admin network:
 
 ```text
 GET /api/overview
@@ -143,10 +143,10 @@ GET /api/connections
 GET /api/consumers/%2Forders
 ```
 
-`/orders` được URL-encode thành `%2Forders`. Ví dụ:
+`/orders` URL-encodes as `%2Forders`. Example:
 
 ```bash
-# Observer credential không được hard-code password vào command history.
+# Observer credentials must never hardcode passwords in command history.
 curl -sS -u observer \
   'https://rabbitmq-management.internal/api/queues/%2Forders/orders.work' |
   jq '{
@@ -158,214 +158,214 @@ curl -sS -u observer \
   }'
 ```
 
-Các field `message_stats` có thể không xuất hiện; khác biệt giữa **no data** và số `0` phải được giữ lại. Không sử dụng HTTP API “get messages” để xem payload mà không biết **ackmode**: đọc bằng Management UI/API có thể trở thành hành động consume làm thay đổi trạng thái message.
+`message_stats` fields may be absent; preserve the distinction between **no data** and `0`. Never use the HTTP "get messages" API to inspect payloads without knowing **`ackmode`**: reading via the Management UI/API can act as a destructive consume that alters message state.
 
-### 4.3. Bằng chứng ứng dụng và dữ liệu
+### 4.3. Application and Data Evidence
 
-Lưu các thông tin:
+Capture:
 
-| Nguồn | Bằng chứng |
-| --- | --- |
-| Producer | Số event đã được API chấp nhận bền vững, outbox trạng thái `PENDING/SENDING/CONFIRMED/UNKNOWN`, correlation ID, publisher confirm ACK/NACK/timeout, returns. |
-| Broker | Queue depth/ready/unacked, consumer count, alarms, connection `flow/blocked`, DLQ, bindings/TTL/DLX, queue leader/quorum health. |
-| Consumer | Listener instance/consumer tag, exception class, latency, retry count, redelivery, last processed event ID, service version. |
-| Database | Marker idempotency `processed_events`, business rows, transaction logs/audit, rollback/commit và số liệu đối soát. |
-| Release | Deployment time, config changes, secret rotation, queue policy migration, feature flags. |
+| Source | Evidence |
+|---|---|
+| Producer | Events durably accepted by API, outbox `PENDING`/`SENDING`/`CONFIRMED`/`UNKNOWN` counts, correlation IDs, publisher confirm ACK/NACK/timeouts, returns. |
+| Broker | Queue depth/ready/unacked, consumer counts, alarms, connection `flow`/`blocked`, DLQ, bindings/TTL/DLX, queue leader/quorum health. |
+| Consumer | Listener instances/consumer tags, exception classes, latency, retry counts, redeliveries, last processed event ID, service version. |
+| Database | `processed_events` idempotency markers, business rows, transaction/audit logs, rollbacks/commits, reconciliation counts. |
+| Release | Deployment timestamps, config edits, secret rotations, queue policy migrations, feature flags. |
 
-Không xuất payload nhạy cảm, mật khẩu hoặc token vào incident channel; đặt bằng chứng tại nơi được kiểm soát quyền truy cập và thời gian lưu giữ.
+Never paste sensitive payloads, passwords, or tokens into incident channels; store evidence in access-controlled locations with defined retention.
 
-## 5. Đọc đúng các tín hiệu trước khi khôi phục
+## 5. Read Signals Accurately Before Recovering
 
-### 5.1. Queue depth không phải số công việc đang chạy thành công
+### 5.1. Queue Depth Is Not Active Successful Work
 
-Đối với classic/quorum queue:
+For classic/quorum queues:
 
 \[
-\text{Depth}=\text{messages_ready}+\text{messages_unacknowledged}
+\text{Depth}=\text{messages\_ready}+\text{messages\_unacknowledged}
 \]
 
-| Tín hiệu | Có thể là | Hướng điều tra |
-| --- | --- | --- |
-| Ready tăng, consumers = 0 | Listener không đăng ký, sai queue/vhost, auth lỗi. | Connection, `@RabbitListener`, container startup, permissions. |
-| Ready tăng, unacked gần `concurrency × prefetch` | Handler/DB chậm, consumer đầy credit. | DB pool, latency, thread dump, ack rate. |
-| Ready ≈ 0, unacked cao, ack = 0 kéo dài | Listener treo hoặc quên manual ack. | Channel, timeout, transaction, delivery tag. |
-| Publish vào exchange tăng, queue không nhận | Routing key/binding sai, publish unroutable hoặc route queue khác. | Returns, mandatory, topology. |
-| Redelivery cao, ack thấp | Requeue hot loop, restart hoặc poison message. | Retry policy, `x-death`, exceptions, DLQ. |
-| DLQ tăng liên tục | Lỗi schema/business, retry budget hết, TTL/length/delivery limit. | Phân loại theo reason/event ID, không replay vô điều kiện. |
-| Publisher connection `blocked` | Resource alarm (memory/disk). | Xem alarms và tài nguyên; hãm producer. |
-| Publisher connection `flow` | Broker điều tiết tải tạm thời. | Queue/storage/replication throughput, confirm latency. |
+| Signal | Likely Meaning | Investigation Path |
+|---|---|---|
+| Ready rises, `consumers = 0` | Listeners unregistered, wrong queue/vhost, auth error. | Connections, `@RabbitListener`, container startup, permissions. |
+| Ready rises, unacked near `concurrency × prefetch` | Slow handler/DB; consumer credits full. | DB pool, latency, thread dumps, ack rate. |
+| Ready ≈ 0, high unacked, sustained `ack = 0` | Hung listener or missing manual ack. | Channels, timeouts, transactions, delivery tags. |
+| Exchange publish rises, queue stays empty | Wrong routing key/binding, unroutable publishes, or routed elsewhere. | Returns, mandatory, topology. |
+| High redeliveries, low acks | Hot requeue loop, restarts, or poison messages. | Retry policy, `x-death`, exceptions, DLQ. |
+| DLQ climbs steadily | Schema/business bugs, exhausted retry budget, TTL/length/delivery limits. | Group by reason/event ID; never replay unconditionally. |
+| Publisher connection `blocked` | Resource alarm (memory/disk). | Check alarms and resources; throttle producers. |
+| Publisher connection `flow` | Transient broker flow control. | Queue/storage/replication throughput, confirm latency. |
 
-`AcknowledgeMode.AUTO` của Spring AMQP nghĩa là **container gửi consumer ack sau khi listener thành công**, không phải RabbitMQ no-ack. Nếu listener dùng `AcknowledgeMode.MANUAL`, application phải gọi `basicAck`/`basicNack` đúng delivery tag và channel.
+Spring AMQP's `AcknowledgeMode.AUTO` means **the container sends consumer acks after the listener succeeds**, not RabbitMQ no-ack. With `AcknowledgeMode.MANUAL`, the app must call `basicAck`/`basicNack` with the exact delivery tag and channel.
 
-### 5.2. Phân biệt các loại “message biến mất”
+### 5.2. Distinguish Ways Messages "Disappear"
 
-- **Ack:** broker loại message khỏi queue sau consumer ack.
-- **Nack/reject requeue=true:** message trở lại trạng thái có thể giao; dễ tạo lặp.
-- **Nack/reject requeue=false:** message có thể bị dead-letter nếu DLX hợp lệ; nếu không, có thể bị discard.
-- **TTL/queue length limit/quorum delivery limit:** broker có thể dead-letter hoặc loại message theo cấu hình.
-- **Unroutable publish:** message có thể không vào bất kỳ queue nào nếu binding không khớp.
-- **DLX chuyển tiếp không an toàn:** dead-letter là một thao tác publish; một số cấu hình **không** đảm bảo không mất message trên đường tới DLQ.
+- **Ack:** broker removes message from queue after consumer ack.
+- **Nack/reject `requeue=true`:** message returns to deliverable state; risks hot loops.
+- **Nack/reject `requeue=false`:** message routes to DLX if configured; otherwise discarded.
+- **TTL / queue length limit / quorum delivery limit:** broker dead-letters or drops per configuration.
+- **Unroutable publish:** message enters no queue if bindings miss.
+- **Unsafe DLX forwarding:** dead-lettering is an internal publish; some setups do **not** guarantee zero message loss en route to a DLQ.
 
-Do đó **“queue work về 0” không chứng minh 100% business event đã được xử lý**. Đối soát phải dựa vào event ID/outbox/DB state, không chỉ số queue.
+Therefore **"work queue hit 0" never proves 100% of business events succeeded**. Reconcile using event IDs, outbox rows, and DB state—not queue counts alone.
 
-## 6. Kịch bản A — Broker mất kết nối hoặc node khởi động lại
+## 6. Scenario A — Broker Disconnects or Node Restarts
 
-### Triệu chứng
+### Symptoms
 
-- Producer thấy `AmqpConnectException`, timeout, channel/connection closed hoặc publisher confirms không về.
-- `@RabbitListener` không còn consumer, có log connection recovery.
-- Queue ready có thể tăng; unacked có thể chuyển về ready sau khi broker phát hiện connection cũ bị đóng.
+- Producers hit `AmqpConnectException`, timeouts, closed channels/connections, or missing publisher confirms.
+- `@RabbitListener` loses consumers and logs connection recovery.
+- Queue `ready` climbs; `unacked` flips back to `ready` once the broker detects closed client connections.
 
-### Hành động an toàn
+### Safe Actions
 
-1. **Xác định nguyên nhân gốc**: node down, DNS/TLS/auth, network partition, disk full, memory alarm hay deploy sai URI/vhost.
-2. Kiểm tra cluster/node và quorum health **trước khi restart hàng loạt**. Với quorum queue, ưu tiên khôi phục quorum/leader; restart nhiều node đồng thời có thể làm giảm khả năng phục vụ.
-3. Kiểm tra broker/vhost và topology còn nguyên; đừng tự động xóa queue khi app báo `PRECONDITION_FAILED`.
-4. Cho broker/cluster ổn định, sau đó kiểm tra các connection Spring AMQP tạo lại và listener container đăng ký consumer mới.
-5. Nếu topology quản lý qua `RabbitAdmin`, xác nhận các exchange/queue/binding được khai báo lại **khi phù hợp**; không mặc định mọi queue/arguments đều tự hồi sinh nếu chúng không được quản lý bởi bean/IaC.
-6. Kiểm tra lại `publisher confirms` và `mandatory returns` bằng message thử có event ID riêng; không phát lại toàn bộ outbox/DLQ ngay lập tức.
-7. Resume worker outbox với rate có giới hạn, giám sát backlog/unknown outcomes và redelivery; không coi “connected” là “reconciled”.
+1. **Identify root cause:** node down, DNS/TLS/auth, network partition, full disk, memory alarm, or misconfigured URI/vhost.
+2. Inspect cluster/node and quorum health **before mass-restarting**. For quorum queues, prioritize restoring quorum/leadership; restarting multiple nodes simultaneously degrades availability.
+3. Verify broker/vhost and topology remain intact; never delete queues just because an app logs `PRECONDITION_FAILED`.
+4. Once broker/cluster stabilizes, confirm Spring AMQP re-establishes connections and listener containers re-register consumers.
+5. If `RabbitAdmin` manages topology, confirm `Declarable` beans redeclare **where appropriate**; never assume unmanaged queues/arguments auto-regenerate.
+6. Re-verify `publisher confirms` and `mandatory returns` with a uniquely identified test message before broadly replaying outbox/DLQ.
+7. Resume outbox workers rate-limited, watching backlog, unknown outcomes, and redeliveries; never equate "connected" with "reconciled."
 
-**Spring AMQP vs RabbitMQ Java Client:** `CachingConnectionFactory` và listener container của Spring có cơ chế phục hồi kết nối/channel; `RabbitAdmin` có thể redeclare các `Declarable` bean sau reconnect. Spring **không dựa vào automatic recovery của raw RabbitMQ Java Client**; mặc định cơ chế auto-recovery phía Java Client được Spring vô hiệu hóa để tránh xung đột. Không bật hai cơ chế để “khôi phục nhanh gấp đôi”.
+**Spring AMQP vs. RabbitMQ Java Client:** Spring's `CachingConnectionFactory` and listener containers manage connection/channel recovery, and `RabbitAdmin` redeclares eligible `Declarable` beans after reconnects. Spring **does not rely on the raw RabbitMQ Java Client's automatic recovery**; by default Spring disables Java Client auto-recovery to avoid conflicts. Never enable both hoping to "recover twice as fast."
 
-### Tiêu chí kiểm chứng
+### Verification Criteria
 
-- Broker alarms/leader/quorum ở trạng thái hợp lệ; kết nối mới ổn định.
-- Số consumer thực tế đúng dự kiến, theo broker/vhost/queue.
-- Publish test vào đúng exchange được confirm và **route tới queue phù hợp**.
-- Ack/business completed rate trở lại >0, backlog có xu hướng giảm khi hãm ingress.
-- Outbox `UNKNOWN/PENDING` được xử lý theo quy tắc đối soát; DB không có duplicate side effect.
+- Broker alarms/leaders/quorum healthy; fresh connections stable.
+- Live consumer counts match expectations per broker/vhost/queue.
+- Test publish to target exchange confirms and **routes to the intended queue**.
+- Ack/business completion rates return above 0; backlog trends downward when ingress is throttled.
+- Outbox `UNKNOWN`/`PENDING` rows resolve per reconciliation rules; DB shows zero duplicate side effects.
 
-**Không làm:** restart cả cluster, xóa queue rồi để `RabbitAdmin` tạo lại, hoặc tự chuyển mọi message sang broker khác khi chưa có replication/migration plan.
+**Do not:** restart the entire cluster, delete queues for `RabbitAdmin` to recreate, or arbitrarily point traffic at another broker without a replication/migration plan.
 
-## 7. Kịch bản B — Publisher bị `blocked` do memory/disk alarm
+## 7. Scenario B — Publishers `blocked` by Memory/Disk Alarms
 
-RabbitMQ bảo vệ node khi memory vượt watermark hoặc disk free dưới ngưỡng bằng cách **chặn publishing connections**. Trong cluster, alarm của một node có thể tác động tới publishers ở các node khác. **Consumer-only connections** thường vẫn tiếp tục nhận/ack để giải phóng backlog.
+RabbitMQ protects nodes exceeding memory watermarks or falling below disk thresholds by **blocking publishing connections**. In a cluster, an alarm on one node can block publishers across other nodes. **Consumer-only connections** typically continue receiving and acking to drain backlogs.
 
-### Triệu chứng
+### Symptoms
 
 ```text
-Publisher: timeout / confirm chậm hoặc không về
-Broker: memory alarm hoặc disk alarm
+Publisher: timeouts / slow or missing confirms
+Broker: memory alarm or disk alarm
 Connections: "blocked" / "blocking"
-Queue: ready và disk/memory usage có thể tăng
-Consumer: vẫn có thể tiếp tục drain
+Queue: ready count and disk/memory usage may rise
+Consumer: can still keep draining
 ```
 
 ### Runbook
 
-1. Dùng `rabbitmq-diagnostics alarms`, node metrics, free disk, memory breakdown và queue stats để xác nhận **alarm thật**, không chỉ latency ứng dụng.
-2. **Hãm hoặc tạm ngừng ingress** vào publisher; bảo đảm yêu cầu được lưu bền vững trong outbox hoặc trả về trạng thái từ chối rõ ràng.
-3. Giữ consumer đang hoạt động nếu an toàn; tìm queue gây backlog, lỗi DB, retry storm hoặc storage/replication bottleneck.
-4. Giải phóng tài nguyên theo biện pháp được phê duyệt: khôi phục DB, tăng tài nguyên disk có kiểm soát, giảm traffic, sửa retry loop. **Không purge queue** để “giải phóng nhanh” khi chưa đối soát.
-5. Chờ alarm clear và connection publish hoạt động; giám sát confirms/returns và số outstanding.
-6. Khởi động lại outbox dispatcher từ từ; đo tốc độ drain và giữ deadline/outbox age trong SLO.
+1. Use `rabbitmq-diagnostics alarms`, node metrics, free disk, memory breakdowns, and queue stats to confirm a **genuine alarm** rather than app latency.
+2. **Throttle or pause ingress** to publishers; ensure requests persist durably in an outbox or return explicit rejections.
+3. Keep consumers running if safe; locate the queue driving backlog, DB faults, retry storms, or storage/replication bottlenecks.
+4. Free resources via approved steps: recover DB, expand disk controllably, shed traffic, fix retry loops. **Never purge queues** for "quick relief" without reconciliation.
+5. Wait for alarms to clear and publishing connections to unblock; watch confirms/returns and outstanding publishes.
+6. Restart outbox dispatchers gradually, measuring drain rates and keeping outbox age within SLO.
 
-**Lưu ý:** Khi broker chặn publisher, timeout không chứng minh message bị mất; có thể broker đã nhận một publish nhưng confirm bị mất/đến muộn. Outbox records chưa confirm là **UNKNOWN** cho đến khi có đủ bằng chứng. Retry phải giữ nguyên `eventId` và xử lý idempotent tại consumer.
+**Note:** When a broker blocks publishers, timeouts do not prove messages were lost; the broker may have received a publish whose confirm dropped or arrived late. Unconfirmed outbox records stay **`UNKNOWN`** until proven otherwise. Retries must preserve `eventId` and rely on consumer idempotency.
 
-## 8. Kịch bản C — Consumer dừng, treo hoặc DB không đáp ứng
+## 8. Scenario C — Consumers Stopped, Hung, or DB Unresponsive
 
-### Phân biệt ba trạng thái
+### Distinguish Three States
 
-| Trạng thái | Dấu hiệu | Can thiệp |
-| --- | --- | --- |
-| **Consumer vắng mặt** | `consumers=0`, ready tăng. | Kiểm tra app startup, listener bean, queue/vhost, credentials và container recovery. |
-| **Consumer đang giữ delivery nhưng không ack** | Unacked cao, ack≈0, thread/DB latency cao. | Kiểm tra thread dump, DB pool, transaction lock, timeout, manual ack. |
-| **Consumer xử lý lỗi liên tục** | Redeliver/reject/DLQ tăng, exception lặp. | Ngăn requeue hot loop, sửa root cause, phân loại retry và poison. |
+| State | Signal | Intervention |
+|---|---|---|
+| **Consumers absent** | `consumers=0`, ready rises. | Check app startup, listener beans, queue/vhost, credentials, container recovery. |
+| **Consumers holding deliveries without acking** | High unacked, `ack≈0`, high thread/DB latency. | Inspect thread dumps, DB pools, transaction locks, timeouts, manual acks. |
+| **Consumers failing continuously** | Redeliveries/rejects/DLQ climb; repeated exceptions. | Stop hot requeue loops, fix root cause, classify retries vs. poison messages. |
 
-### Runbook cho `@RabbitListener`
+### Runbook for `@RabbitListener`
 
-1. Xác nhận đúng queue và **containerFactory** của `@RabbitListener`, nhất là ứng dụng đa broker.
-2. Xác định ack mode: `AUTO`, `MANUAL` hoặc `NONE`. Với `MANUAL`, tìm delivery tag/channel và các đường code bỏ sót `basicAck`/`basicNack`.
-3. Kiểm tra downstream: database connection pool, slow queries, locks, HTTP timeout, CPU/GC/thread pool. **Đừng scale consumer mù quáng** nếu DB đã quá tải.
-4. Nếu poison message, dùng retry budget + DLQ theo policy; nếu lỗi tạm thời, dùng backoff/delayed retry, tránh vòng `requeue=true` tức thời.
-5. Khi cần rolling restart consumer, xác minh **unacked được broker requeue** sau khi channel/connection đóng và consumer mới nhận; lưu event ID để kiểm chứng idempotency.
-6. Chỉ nâng concurrency/prefetch sau khi hệ thống gốc khỏe; theo dõi DB load, unacked, redeliver, business throughput và ordering.
+1. Confirm the exact queue and **`containerFactory`** on `@RabbitListener`, especially in multi-broker apps.
+2. Check ack mode: `AUTO`, `MANUAL`, or `NONE`. For `MANUAL`, trace delivery tags/channels and code paths skipping `basicAck`/`basicNack`.
+3. Inspect downstream: DB connection pool, slow queries, locks, HTTP timeouts, CPU/GC/thread pools. **Never blindly scale consumers** while the DB is already saturated.
+4. For poison messages, apply retry budgets + DLQ per policy; for transient errors, use backoff/delayed retries instead of immediate `requeue=true` loops.
+5. When rolling-restarting consumers, verify **unacked deliveries requeue** on channel/connection close and surviving consumers pick them up; trace event IDs to verify idempotency.
+6. Raise concurrency/prefetch only after root health recovers; monitor DB load, unacked counts, redeliveries, business throughput, and ordering.
 
-**Điểm then chốt:** Consumer ack không đồng bộ atomically với DB transaction. Một message có thể **đã commit DB rồi mất ack**, do đó broker redeliver. Đây là kỳ vọng của at-least-once delivery; xử lý duplicate bằng unique `eventId`/idempotency, không bằng cách tắt ack hoặc purge message.
+**Key insight:** Consumer acks are not atomic with DB transactions. A message can **commit to the DB and lose its ack**, causing broker redelivery. This is expected under at-least-once delivery; block duplicate effects via unique `eventId`/idempotency—never by disabling acks or purging messages.
 
-### Rolling restart có kiểm soát
+### Controlled Rolling Restart
 
 ```text
-1. Chọn một instance/consumer để drain
-2. Ngừng nhận delivery mới theo cơ chế graceful shutdown
-3. Chờ in-flight xử lý/ack trong timeout hợp lý
-4. Ghi lại mọi message chưa ack khi timeout
-5. Cho broker phân phối lại delivery nếu connection đóng
-6. Đo redelivery, DB duplicate detection, queue ready/unacked
-7. Chuyển sang instance tiếp theo chỉ khi ổn định
+1. Select one instance/consumer to drain
+2. Stop accepting new deliveries via graceful shutdown
+3. Wait for in-flight work/acks within a realistic timeout
+4. Log any deliveries still unacked at timeout
+5. Let the broker redeliver upon channel closure
+6. Monitor redeliveries, DB duplicate suppression, ready/unacked
+7. Move to the next instance only once stable
 ```
 
-Không kill toàn bộ consumer cùng lúc trừ khi việc cô lập sự cố yêu cầu; sẽ tạo redelivery storm và tăng thời gian phục hồi.
+Never kill all consumers simultaneously unless containment requires it; doing so triggers a redelivery storm and slows recovery.
 
-## 9. Kịch bản D — Sai topology, permission, message không route
+## 9. Scenario D — Wrong Topology, Permissions, or Unrouted Messages
 
-Các triệu chứng dễ nhầm với broker down:
+Symptoms easily mistaken for a broker outage:
 
-- `ACCESS_REFUSED`: application user không có quyền tương ứng; producer cần **write trên exchange**, consumer cần **read trên queue**, `RabbitAdmin` cần configure/write/read tùy operation.
-- `NOT_FOUND` khi declare/consume/passive declare queue: queue không tồn tại hoặc sai vhost.
-- `PRECONDITION_FAILED - inequivalent arg`: queue đã tồn tại với type/DLX/TTL/durability không tương thích.
-- Publisher confirm ACK nhưng consumer không thấy message: exchange publish đã được broker xử lý, nhưng routing key/binding có thể không đưa vào queue mong muốn; cần xem publisher returns/mandatory.
+- `ACCESS_REFUSED`: app user lacks required permissions; producers need **write on exchanges**, consumers need **read on queues**, `RabbitAdmin` needs configure/write/read per operation.
+- `NOT_FOUND` on declare/consume/passive declare: missing queue or wrong vhost.
+- `PRECONDITION_FAILED - inequivalent arg`: queue already exists with incompatible type/DLX/TTL/durability.
+- Publisher confirm ACK yet consumers see nothing: broker processed the exchange publish, yet routing keys/bindings failed to reach the intended queue; inspect publisher returns/mandatory.
 
 ### Runbook
 
-1. So sánh **manifest topology đã phê duyệt** với exchange/queue/binding/arguments và user permissions trên broker.
-2. Kiểm tra release/config thay đổi gần nhất; không áp dụng queue arguments mới trực tiếp lên queue cũ mà không có migration plan.
-3. Nếu tài nguyên thiếu, sử dụng IaC/`RabbitAdmin` của **topology provisioner** có quyền phù hợp; không cấp `.*` cho ứng dụng chỉ để khắc phục.
-4. Khi có queue cùng tên ở nhiều vhost/broker, xác định target chính xác của `ConnectionFactory`; routing factory không đồng bộ topology giữa broker.
-5. Publish một **canary event** có ID riêng, quan sát confirm/return, queue ingress, consumer commit và ack.
-6. Đối soát các publish trong khoảng thời gian trước canary: những request đã được chấp nhận nhưng không route phải được khôi phục từ **nguồn bền vững**, không “tưởng tượng” message tồn tại trong broker.
+1. Compare **approved topology manifests** against live exchanges/queues/bindings/arguments and user permissions.
+2. Check recent release/config edits; never apply altered queue arguments directly onto an existing queue without a migration plan.
+3. If resources are missing, use IaC/`RabbitAdmin` with an authorized **topology provisioner**; never grant `.*` to runtime apps as a quick fix.
+4. When identically named queues exist across vhosts/brokers, verify `ConnectionFactory` targets; routing factories do not sync topology across brokers.
+5. Publish a uniquely identified **canary event**; trace confirm/return, queue ingress, consumer commit, and ack.
+6. Reconcile publishes from before the canary: accepted requests that never routed must be recovered from **durable sources**, never assumed to exist on the broker.
 
-**Không làm:** tự đổi type queue hoặc DLX của production bằng xóa/tạo lại; việc này có thể làm mất message và ảnh hưởng các consumer khác.
+**Do not:** swap production queue types or DLX by deleting and recreating queues; doing so loses messages and disrupts co-consumers.
 
-## 10. Kịch bản E — DLQ tăng, poison message và retry storm
+## 10. Scenario E — Growing DLQ, Poison Messages, and Retry Storms
 
-DLQ thường là **triệu chứng** của một lỗi khác: schema không tương thích, dữ liệu thiếu, DB constraint, quyền truy cập hoặc retry budget hết. Dead-lettering có thể xảy ra do reject/nack `requeue=false`, message TTL, queue length limit hoặc quorum delivery limit tùy queue.
+A DLQ is usually a **symptom** of another fault: incompatible schemas, missing fields, DB constraints, missing permissions, or exhausted retry budgets. Dead-lettering triggers via reject/nack `requeue=false`, message TTL, queue length limits, or quorum delivery limits depending on queue type.
 
-### 10.1. Quy trình triage DLQ
+### 10.1. DLQ Triage Procedure
 
-1. **Đo** số message DLQ, tốc độ tăng, tuổi message cũ nhất, các mã lỗi listener tương ứng.
-2. **Phân nhóm** theo `eventType`, `schemaVersion`, exception category, nguồn queue và `x-death.reason`; không lấy mẫu ngẫu nhiên rồi kết luận tất cả cùng nguyên nhân.
-3. **Kiểm tra nguồn**: listener version đang chạy, DLX/binding, retry policy, TTL, queue type (classic/quorum).
-4. **Xác định xử lý đã commit chưa** bằng `eventId` đối chiếu `processed_events`/business state; không replay message đã có side effect đúng.
-5. Sửa nguyên nhân gốc (code/config/data migration), kiểm thử trên staging với payload được khử dữ liệu nhạy cảm.
-6. Chỉ sau phê duyệt, **re-drive theo lô nhỏ**, đo confirm/return, ack, error/DLQ và duplicate.
-7. Dừng ngay nếu DLQ tăng trở lại hoặc một lớp message fail nhiều lần; quay về bước phân loại.
+1. **Measure** DLQ depth, growth rate, oldest message age, and matching listener error codes.
+2. **Group** by `eventType`, `schemaVersion`, exception category, source queue, and `x-death.reason`; never sample one message and assume all share the same cause.
+3. **Inspect source:** active listener versions, DLX/bindings, retry policies, TTLs, queue types (classic/quorum).
+4. **Check prior DB commits** by matching `eventId` against `processed_events`/business state; never replay events that already produced valid side effects.
+5. Fix root cause (code/config/data migration) and test in staging with scrubbed payloads.
+6. Only after approval, **re-drive in small batches**, watching confirms/returns, acks, errors/DLQ, and duplicates.
+7. Halt immediately if the DLQ grows again or a message class fails repeatedly; return to classification.
 
-### 10.2. Hiểu header `x-death` đúng cách
+### 10.2. Reading the `x-death` Header Correctly
 
-RabbitMQ ghi lịch sử dead-letter theo `queue` và `reason` vào header `x-death` (với AMQP 0-9-1); có thể có `rejected`, `expired`, `maxlen`, `delivery_limit`. Header này giúp điều tra nhưng:
+RabbitMQ records dead-letter history by `queue` and `reason` in the `x-death` header (AMQP 0-9-1), with reasons like `rejected`, `expired`, `maxlen`, or `delivery_limit`. Helpful for diagnostics, yet note:
 
-- Một message có thể đi qua **nhiều queue**, các lần dead-letter được nén theo cặp `{queue, reason}`.
-- `redelivered` không đếm được số lần retry theo business event.
-- `x-death` không phải nguồn quyết định duy nhất về **số lần được phép replay**; phải có retry budget/ledger của ứng dụng.
-- Message có thể đã đi qua một retry queue khác trước khi tới terminal DLQ.
+- A message can traverse **multiple queues**, with dead-letter entries aggregated per `{queue, reason}` pair.
+- `redelivered` does not count business-level retry attempts.
+- `x-death` is not the sole authority on **allowed replay count**; enforce an application-level retry budget/ledger.
+- Messages may have passed through an intermediate retry queue before landing in the terminal DLQ.
 
-### 10.3. DLX không phải bảo đảm tuyệt đối
+### 10.3. DLX Is Not an Absolute Guarantee
 
-Dead-letter là một dạng broker republish. Với cấu hình at-most-once dead-lettering truyền thống, message có thể không đến queue đích nếu target không sẵn sàng và không có confirm nội bộ. **Quorum queue** hỗ trợ chiến lược **at-least-once dead-lettering** khi đáp ứng điều kiện policy/topology, nhưng có các chi phí, giới hạn và khả năng duplicate ở target. **Không mặc định mọi DLQ đều lossless** chỉ vì queue durable.
+Dead-lettering is an internal broker republish. Under traditional at-most-once dead-lettering, messages can fail to reach the target if the target is unavailable without internal confirms. **Quorum queues** support **at-least-once dead-lettering** when policy/topology preconditions hold, introducing extra overhead, limits, and potential target duplicates. **Never assume every DLQ is lossless** merely because queues are durable.
 
-Nếu nguồn DLQ được tạo bằng policy và operator sắp đổi `dead-letter-strategy`, cần đánh giá hậu quả với message chưa được xác nhận trong quá trình chuyển; một số thay đổi policy có thể khiến message chưa hoàn tất bị loại. Giữ cấu hình nguyên trạng trong sự cố cho tới khi đánh giá.
+If the DLQ link comes from a policy and an operator plans to change `dead-letter-strategy`, assess impact on unsettled messages mid-transition; some policy edits can drop in-flight dead-lettered messages. Keep settings frozen during an incident until evaluated.
 
-### 10.4. Không dùng `purge` để “khắc phục” DLQ
+### 10.4. Never Use `purge` to "Fix" a DLQ
 
-`purge` xóa message ready trong queue và có thể làm mất bằng chứng về sự cố; nó không giải quyết poison payload. Một dashboard DLQ về 0 sau purge **không** chứng minh dữ liệu đã được xử lý.
+`purge` deletes ready messages in a queue and destroys incident evidence; it never fixes poison payloads. A DLQ dashboard dropping to 0 after a purge **does not** prove data was processed.
 
-## 11. Đối soát: xác định event nào thực sự cần phục hồi
+## 11. Reconciliation: Determining Which Events Actually Need Recovery
 
-### 11.1. Ba nguồn sự thật khác nhau
+### 11.1. Three Distinct Sources of Truth
 
-Không dựa vào duy nhất queue depth:
+Never rely on queue depth alone:
 
-1. **Nguồn chấp nhận nghiệp vụ:** đơn hàng hoặc outbox event đã commit (ứng dụng đã trả accepted/success theo hợp đồng).
-2. **Nguồn xử lý:** marker `processed_events` và business state đã commit tại consumer.
-3. **Nguồn vận chuyển:** publisher confirm/return, broker queues/DLQ, log retry và trạng thái outbox dispatcher.
+1. **Business acceptance source:** committed orders or outbox events (the app returned accepted/success per contract).
+2. **Processing source:** `processed_events` markers and committed consumer business state.
+3. **Transport source:** publisher confirms/returns, broker queues/DLQs, retry logs, and outbox dispatcher state.
 
-Hãy định nghĩa rõ **điểm bắt đầu cam kết**. Nếu API trả thành công trước khi ghi outbox bền vững, ngay cả outbox cũng không đủ để khôi phục mọi request; phải tra thêm HTTP gateway logs/upstream records hoặc yêu cầu client gửi lại theo idempotency key.
+Define the **commitment boundary** clearly. If an API returns success before writing a durable outbox row, even the outbox cannot recover every request; inspect HTTP gateway logs/upstream records or have clients retry via idempotency keys.
 
-### 11.2. Sổ cái event ID tối thiểu
+### 11.2. Minimal Event-ID Ledger
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE outbox_events (
@@ -390,17 +390,17 @@ CREATE TABLE processed_events (
 );
 ```
 
-`outbox_events` phải được tạo trong **cùng DB transaction** với yêu cầu kinh doanh mà nó đại diện. `processed_events` phải được ghi trong **cùng transaction** với cập nhật nghiệp vụ của consumer. Trạng thái `CONFIRMED` chỉ nói broker đã xác nhận lần publish theo hợp đồng; không thay thế `processed_events`. Tập `UNKNOWN` là trường hợp chưa biết chắc broker có nhận hay không.
+`outbox_events` must be inserted in the **same DB transaction** as the business request it represents. `processed_events` must be inserted in the **same transaction** as the consumer's business update. `CONFIRMED` only means the broker confirmed the publish per contract—it does not replace `processed_events`. `UNKNOWN` marks events whose broker receipt remains uncertain.
 
-Trong thực tế sẽ cần thêm `attempt_count`, `next_attempt_at`, `lease_owner`, `lease_until`, `broker_key` (nếu nhiều broker), `payload_hash`, `schema_version`, `trace_id` và audit trail. Chúng giúp chống dispatcher chạy trùng, điều phối lại và chứng minh dữ liệu đã được phục hồi.
+Production tables also need `attempt_count`, `next_attempt_at`, `lease_owner`, `lease_until`, `broker_key` (if multi-broker), `payload_hash`, `schema_version`, `trace_id`, and an audit trail. These prevent concurrent dispatchers from double-sending, support controlled retries, and prove recovery.
 
-### 11.3. Đối soát bằng SQL — từ tập outbox đã commit
+### 11.3. SQL Reconciliation — From Committed Outbox Rows
 
-Giả sử nhóm consumer có tên logic `orders-projection-v1`, sự cố xảy ra trong khoảng UTC rõ ràng:
+Suppose a logical consumer group is `orders-projection-v1` and the incident spans a clear UTC window:
 
 ```sql
--- Tham số ví dụ: đóng khoảng [start, end) để tránh đếm trùng biên.
--- Sửa mốc UTC theo incident thực tế, không copy nguyên xuống production.
+-- Example bounds: half-open [start, end) avoids double-counting boundaries.
+-- Replace UTC timestamps for your real incident; never copy blindly to production.
 WITH accepted AS (
     SELECT event_id, created_at, state
     FROM outbox_events
@@ -419,16 +419,16 @@ LEFT JOIN processed_events p
 ORDER BY a.created_at, a.event_id;
 ```
 
-Đọc kết quả với sự thận trọng:
+Interpret results carefully:
 
-- `CONFIRMED + PROCESSED`: có dấu vết publish được broker confirm và consumer đã commit, nhưng vẫn nên kiểm tra business state khi có nghi vấn.
-- `CONFIRMED + NOT_MARKED_PROCESSED`: **chưa** thể kết luận mất; message có thể đang ready, unacked, retry queue, DLQ hoặc consumer đang xử lý.
-- `PENDING/UNKNOWN + PROCESSED`: consumer có thể đã commit dù producer không thấy confirm; **đừng replay tạo side effect**.
-- `PENDING/UNKNOWN + NOT_MARKED_PROCESSED`: ứng viên cần điều tra và retry có kiểm soát, **không** mặc định bị mất.
+- `CONFIRMED + PROCESSED`: broker confirmed publish and consumer committed; still verify business state if anomalies are suspected.
+- `CONFIRMED + NOT_MARKED_PROCESSED`: **do not** jump to "lost"; the message may sit in ready, unacked, retry queue, DLQ, or mid-processing.
+- `PENDING/UNKNOWN + PROCESSED`: consumer already committed even though producer missed the confirm; **do not replay into duplicate side effects**.
+- `PENDING/UNKNOWN + NOT_MARKED_PROCESSED`: candidates to investigate and controllably retry—not automatically lost.
 
-Mốc thời gian `created_at` chọn theo **thời điểm accepted**, nhưng message có thể được publish/trễ sang giai đoạn sau, và consumer cũng có thể xử lý muộn. Khi kiểm kê incident, thêm **grace period** cho in-flight/retry và phân biệt `event_id` với thời điểm xử lý.
+`created_at` filters by **acceptance time**, yet messages may publish late or process later. Add a **grace period** for in-flight/retry work during incident audits and separate `event_id` identity from processing timestamps.
 
-### 11.4. Thống kê quy mô gap
+### 11.4. Quantifying Gap Scope
 
 ```sql
 WITH scoped AS (
@@ -449,24 +449,24 @@ GROUP BY s.state
 ORDER BY s.state;
 ```
 
-Đây là **tập candidates**, không phải số “lost messages”. Cần kết hợp nguồn broker/queues, retry/DLQ, trạng thái task và nghiệp vụ before/after để xác nhận lỗi. Nếu một event cần nhiều consumer group (billing, analytics, notification...), phải đối soát **riêng từng group**.
+This yields a **candidate set**, not a count of "lost messages." Combine broker/queue states, retries/DLQ, task states, and before/after business records to confirm real faults. When multiple consumer groups read one event (billing, analytics, notification...), reconcile **each group independently**.
 
-### 11.5. Đối soát business state thay vì chỉ marker
+### 11.5. Reconcile Business State, Not Just Markers
 
-Marker cho thấy consumer đã ghi nhận xử lý, nhưng có thể code cũ lỗi logic. Với event `OrderCreated`, so thêm:
+A marker proves the consumer recorded completion, yet older buggy code could have misapplied logic. For `OrderCreated`, also verify:
 
-- `orders` có bản ghi đúng `orderId`, status, amount, currency không?
-- Projection đích có dữ liệu đúng version không?
-- Side effect bên ngoài như thanh toán/email có idempotency key hoặc ledger của provider không?
-- Nếu event out-of-order, version/sequence đã xử lý đúng chưa?
+- Does `orders` hold the right `orderId`, status, amount, and currency?
+- Does the target projection hold the right version?
+- Do external side effects (payments/emails) show matching idempotency keys or provider ledger rows?
+- For out-of-order events, did version/sequence checks apply properly?
 
-**Exactly-once end-to-end** không được bảo đảm chỉ nhờ RabbitMQ ack, publisher confirms hoặc DB transaction riêng. Phục hồi dựa trên **at-least-once + idempotency + reconciliation**, và có thể cần bù trừ cho side effect đã phát sai.
+**End-to-end exactly-once** is not guaranteed by RabbitMQ acks, publisher confirms, or isolated DB transactions. Recovery rests on **at-least-once + idempotency + reconciliation**, plus compensating actions if side effects misfired.
 
-## 12. Trạng thái publisher và “unknown outcome”
+## 12. Publisher States and "Unknown Outcomes"
 
-### 12.1. Vì sao mất confirm không đồng nghĩa publish thất bại?
+### 12.1. Why a Lost Confirm Does Not Mean a Failed Publish
 
-Kịch bản:
+Scenario:
 
 ```mermaid
 sequenceDiagram
@@ -475,29 +475,29 @@ sequenceDiagram
     participant C as Consumer
     O->>B: basic.publish(eventId=E1)
     B->>C: deliver E1
-    B--xO: publisher confirm bị mất do network
-    C->>C: DB commit event E1
+    B--xO: publisher confirm lost to network
+    C->>C: DB commits event E1
     C->>B: basic.ack
-    Note over O,B: Outbox còn UNKNOWN dù consumer đã xử lý
-    O->>B: retry E1 (có thể cần)
-    B->>C: deliver E1 lần nữa
-    C->>C: Idempotent: không ghi side effect thứ hai
+    Note over O,B: Outbox remains UNKNOWN even though consumer processed it
+    O->>B: retry E1 (when needed)
+    B->>C: deliver E1 again
+    C->>C: Idempotent: skips second side effect
 ```
 
-Trong RabbitMQ, publisher confirms và consumer acknowledgements **độc lập**. Broker có thể đã nhận và route message nhưng producer không thấy confirm; khi reconnect/retry, duplicate delivery là bình thường.
+In RabbitMQ, publisher confirms and consumer acknowledgments are **independent**. The broker may receive and route a message while the producer misses its confirm; duplicate deliveries upon reconnect/retry are completely normal.
 
-### 12.2. Quy tắc xử lý state trong outbox
+### 12.2. Outbox State Handling Rules
 
-| State | Hành động an toàn | Điều không được suy diễn |
-| --- | --- | --- |
-| `PENDING` | Có thể gửi theo worker/lease/retry budget. | Không bảo đảm chưa từng publish nếu trạng thái được ghi chậm. |
-| `SENDING` | Khi hết lease, xác định kết quả cũ; chuyển thành `UNKNOWN` nếu không biết chắc. | Không cho hai dispatcher publish cùng event đồng thời vô kiểm soát. |
-| `CONFIRMED` | Không tự publish lại chỉ vì consumer chưa có marker; tìm queue/DLQ/retry trước. | Không đồng nghĩa đã xử lý business. |
-| `UNKNOWN` | Đối chiếu marker/queue/log; nếu cần retry, **giữ nguyên eventId** và idempotent downstream. | Không xem timeout là NACK chắc chắn. |
+| State | Safe Action | Do Not Infer |
+|---|---|---|
+| `PENDING` | Eligible to send under worker/lease/retry budgets. | Does not guarantee zero prior sends if state updates lagged. |
+| `SENDING` | On lease expiry, check prior outcome; transition to `UNKNOWN` if uncertain. | Never allow two dispatchers to publish concurrently unchecked. |
+| `CONFIRMED` | Never blindly republish just because consumer lacks a marker; check queues/DLQ/retries first. | Does not mean business logic ran. |
+| `UNKNOWN` | Check markers/queues/logs; if retrying, **keep `eventId` unchanged** with idempotent downstream. | Never treat a timeout as a definite NACK. |
 
-**Publisher return + mandatory:** Confirm ACK không chứng minh routing tới queue khi message không có binding phù hợp. Nếu hợp đồng yêu cầu được route, phải bật `mandatory` và xử lý `ReturnedMessage`; event bị return không được đánh dấu thành công chỉ vì confirm ACK.
+**Publisher return + mandatory:** a confirm ACK does not prove queue routing if no binding matched. When contracts require routing, enable `mandatory` and inspect `ReturnedMessage`; never mark a returned event successful just because confirm ACK arrived.
 
-### 12.3. Pseudocode dispatcher có giới hạn
+### 12.3. Bounded Dispatcher Pseudocode
 
 ```text
 foreach outbox candidate from database with durable lease:
@@ -518,37 +518,37 @@ foreach outbox candidate from database with durable lease:
     always bound in-flight and retry rate
 ```
 
-Không sử dụng message header do client tự đặt để cho phép chuyển broker/tenant. Nếu nhiều broker, lưu broker key đã xác thực trong outbox và retry về **đúng đích gốc**; chỉ đổi đích khi có migration/failover plan chính thức.
+Never let client-supplied message headers pick brokers or tenants. In multi-broker setups, store the verified broker key in the outbox and retry against **the original target**; change targets only via an approved migration/failover plan.
 
-## 13. Re-drive DLQ an toàn: không tạo vòng lặp lần thứ hai
+## 13. Safe DLQ Re-Drive: Never Create a Second Loop
 
-**Re-drive** là đọc message lỗi có kiểm soát rồi **publish lại** tới đường xử lý hợp lệ. Nó **không** đồng nghĩa xóa DLQ, và cũng không phải chỉ “copy queue sang queue”.
+**Re-driving** means controllably reading failed messages and **republishing** them down a valid path. It does **not** mean deleting the DLQ or blindly copying queue-to-queue.
 
-### 13.1. Điều kiện tiên quyết
+### 13.1. Prerequisites
 
-Trước khi replay:
+Before replaying:
 
-1. **Root cause đã được sửa** (schema migration, DB, permission, service bug), có test tương ứng.
-2. Có **danh sách eventId** thuộc phạm vi cần re-drive, không replay mọi message chỉ vì chúng cùng queue.
-3. Đã biết message nào **được xử lý thành công** để lọc duplicate; có idempotency/unique constraint.
-4. Exchange/routing key đích được kiểm tra bằng canary và publisher confirms/returns.
-5. DLQ message được bảo quản cho tới khi đích nhận có bằng chứng; không thao tác ack sớm.
-6. Có giới hạn **batch size, rate, retry budget**, cửa sổ thực hiện, owner và kill switch.
-7. Có dashboard quan sát `DLQ depth, work ready/unacked, error rate, business completed`.
+1. **Root cause is fixed** (schema migration, DB, permissions, service bug) with regression tests.
+2. You have an explicit **list of `eventId`s** in scope—never replay every message merely because they share a queue.
+3. Already-succeeded messages are identified to filter duplicates via idempotency/unique constraints.
+4. Target exchange/routing key is verified via canary and publisher confirms/returns.
+5. Source DLQ messages are preserved until destination acceptance is proven; never ack early.
+6. **Batch size, rate, retry budget**, execution window, owner, and kill switch are defined.
+7. Dashboards track `DLQ depth, work ready/unacked, error rate, business completed`.
 
-### 13.2. Thuật toán re-drive theo lô nhỏ
+### 13.2. Small-Batch Re-Drive Algorithm
 
 ```text
-Re-drive job mặc định DISABLED, chỉ start khi IC approve
+Re-drive job is DISABLED by default; starts only on IC approval
 
-For each selected DLQ message (manual acknowledgement):
+For each selected DLQ message (manual acknowledgment):
   extract trusted eventId; verify payload/schema and target tenant
   query processed_events + business state
   if already processed:
       record DUPLICATE_SKIPPED in audit
-      handle source DLQ message according to approved policy
+      handle source DLQ message per approved policy
   else:
-      build new publish with original immutable eventId
+      build fresh publish with original immutable eventId
       publish to approved exchange/routing key
       await publisher confirm AND verify no mandatory return
       if confirmed+routed:
@@ -556,33 +556,33 @@ For each selected DLQ message (manual acknowledgement):
           write reconciliation audit row
       else:
           keep source DLQ message for later investigation
-          STOP/PAUSE job; do not hot-requeue forever
+          STOP/PAUSE job; never hot-requeue forever
 
 After every batch:
-  verify new DLQ/retry rate, consumer business success, duplicate counts
-  only continue if all guardrails still pass
+  check new DLQ/retry rate, consumer business success, duplicate counts
+  continue only while all guardrails pass
 ```
 
-**Cửa sổ không nguyên tử:** Publish lại có thể thành công, nhưng process chết **trước khi ack source DLQ**. Sau restart, source message vẫn được giao lại. Do đó replay có **at-least-once semantics**, phải giữ nguyên event ID và idempotency. Không tuyên bố “exactly once” chỉ vì đã đợi publisher confirm.
+**Non-atomic window:** republishing can succeed while the process crashes **before acking the source DLQ**. On restart, the source message redelivers. Thus replays carry **at-least-once semantics** and must keep event IDs and idempotency intact. Never claim "exactly once" just because you waited for publisher confirms.
 
-### 13.3. Không tự tạo vòng retry khi sai schema
+### 13.3. Never Build an Auto-Retry Loop on Schema Errors
 
-Đừng để một listener trên DLQ tự động consume → publish về work queue ngay mỗi lần message xuất hiện. Một poison message có thể chạy vô hạn qua work → DLQ → work mà không có sửa chữa. Cách triển khai an toàn hơn:
+Never attach a DLQ listener that immediately consumes and republishes back to the work queue whenever a message arrives. A poison message will spin endlessly (`work → DLQ → work`) without fixing anything. Safer design:
 
-- Re-drive worker **tắt mặc định** và được bật theo incident/job ID.
-- Cho phép chọn **tập event ID**, không chọn “ALL”.
-- Giới hạn số lượt re-drive **trên event ID**, không chỉ đếm `redelivered`.
-- Có **parking/terminal queue** hoặc trạng thái `UNRECOVERABLE` sau khi vượt budget.
-- Không tự động xóa DLQ source khi xác minh destination còn không rõ.
+- Keep re-drive workers **disabled by default**, enabled only per incident/job ID.
+- Allow filtering by **specific `eventId` sets**, never "ALL."
+- Cap re-drive attempts **per `eventId`**, not merely counting `redelivered`.
+- Maintain a **parking/terminal queue** or `UNRECOVERABLE` status once budgets exhaust.
+- Never auto-delete source DLQ messages while destination confirmation is uncertain.
 
-**Phân biệt replay và bù trừ:** Nếu event đã gây side effect sai (thanh toán trùng, email gửi trùng), re-drive không đảo ngược side effect. Cần quy trình compensating action được business owner phê duyệt, có audit.
+**Distinguish replay from compensation:** if an event already triggered an erroneous side effect (double charge, duplicate email), re-driving cannot undo it. Execute an audited compensating action approved by the business owner.
 
-## 14. Spring AMQP: cấu hình phục hồi có thể quan sát
+## 14. Spring AMQP: Observable Recovery Configuration
 
-### 14.1. Producer: confirms và returns
+### 14.1. Producer: Confirms and Returns
 
 ```yaml
-# Ví dụ Spring Boot; giá trị môi trường phải quản lý bằng secret manager.
+# Spring Boot example; manage environment secrets via a secret manager.
 spring:
   rabbitmq:
     host: rabbitmq.internal
@@ -596,35 +596,35 @@ spring:
       mandatory: true
 ```
 
-`publisher-confirm-type=correlated` cho phép gắn correlation ID và quan sát future/callback theo message; `publisher-returns=true` + `mandatory=true` giúp phát hiện unroutable publishes. **Không ghi payload nhạy cảm vào log callback**.
+`publisher-confirm-type=correlated` attaches correlation IDs to track per-message futures/callbacks; `publisher-returns=true` + `mandatory=true` catches unroutable publishes. **Never log sensitive payloads inside return/confirm callbacks.**
 
-Ví dụ gắn `CorrelationData`:
+Example using `CorrelationData`:
 
 ```java
 import java.util.concurrent.TimeUnit;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 
-// template đã inject; eventId được lưu bền vững trong outbox.
+// template is injected; eventId is durably persisted in the outbox.
 CorrelationData correlation = new CorrelationData(eventId);
 template.convertAndSend(
         "orders.events", "orders.created", payload, correlation);
 
-// Đơn giản hóa cho ví dụ; production dùng dispatcher async, timeout,
-// durable state machine và không block request thread dài.
+// Simplified example; production uses async dispatchers, timeouts,
+// durable state machines, and avoids blocking request threads long-term.
 CorrelationData.Confirm confirm =
         correlation.getFuture().get(10, TimeUnit.SECONDS);
 
 if (!confirm.isAck() || correlation.getReturned() != null) {
-    // Đánh dấu thất bại hoặc kết quả cần điều tra; KHÔNG coi là processed.
+    // Mark failure or needs-investigation; NEVER mark processed.
 } else {
-    // Publish confirmed+routed theo cấu hình, KHÔNG đồng nghĩa DB consumer commit.
+    // Publish confirmed+routed per config; NOT equivalent to consumer DB commit.
 }
 ```
 
-Nếu `get(...)` timeout hoặc mất kết nối, xử lý là **UNKNOWN**, không phải `definitely not published`. Với queue chưa tồn tại, exchange sai hoặc policy bị thay, publisher confirm phải được đối chiếu với returns/routing. Khi dùng `RabbitTemplate` trong transaction/scope có tài nguyên channel bound, cần hiểu thời điểm confirm và lifecycle của transaction; tránh copy ví dụ blocking vào thread của một listener đang đợi ack.
+If `get(...)` times out or disconnects, treat as **`UNKNOWN`**, not `definitely not published`. When queues are missing, exchanges are wrong, or policies change, compare publisher confirms against returns/routing. When using `RabbitTemplate` inside channel-bound transactions, understand confirm timing and transaction lifecycles—and never copy blocking calls into a listener thread awaiting ack.
 
-### 14.2. Consumer: ack sau DB commit, idempotency
+### 14.2. Consumer: Ack After DB Commit, Idempotency
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -640,19 +640,19 @@ public class OrdersConsumer {
 
     @RabbitListener(queues = "orders.work")
     public void handle(OrderCreatedEvent event) {
-        service.applyIdempotently(event); // transaction đã commit khi trả về
-        // AUTO acknowledgement do listener container thực hiện sau khi thành công.
+        service.applyIdempotently(event); // transaction committed on return
+        // AUTO acknowledgment is sent by the listener container upon success.
     }
 }
 ```
 
-`OrderCreatedEvent` là payload type giả định, cần message converter và schema tương ứng. `OrderProjectionService` phải dùng `@Transactional` ở Spring bean/proxy được gọi từ listener, đồng thời ghi marker `processed_events` và business state **trong cùng DB transaction**.
+`OrderCreatedEvent` is an illustrative payload type requiring a matching message converter and schema. `OrderProjectionService` must run `@Transactional` via a Spring bean/proxy called from the listener, committing `processed_events` and business state **in the same DB transaction**.
 
-Không gọi API downstream fire-and-forget rồi trả về listener thành công; container có thể ack trước khi downstream hoàn tất. Với `MANUAL`, gọi `basicAck` trên **đúng channel và delivery tag** chỉ sau khi transaction/side effect cần bảo vệ hoàn tất.
+Never fire-and-forget downstream API calls and return from the listener; the container can ack before downstream work finishes. With `MANUAL` mode, call `basicAck` on the **exact channel and delivery tag** only after protected transactions/side effects complete.
 
-### 14.3. Listener container và queue recovery
+### 14.3. Listener Container and Queue Recovery
 
-Một cấu hình tham khảo:
+Reference configuration:
 
 ```java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -677,48 +677,48 @@ public class RecoveryListenerConfig {
 }
 ```
 
-Với `@RabbitListener(containerFactory="ordersListenerFactory")`, listener dùng cấu hình trên. `missingQueuesFatal=true` (mặc định ở nhiều cấu hình container) giúp fail rõ ràng khi queue bắt buộc thiếu, nhưng có thể làm startup/consumer container dừng khi queue không tồn tại. `false` cho phép recovery loop thử lại theo backoff khi queue tạm thời thiếu; **không nên dùng nó để giấu topology lỗi kéo dài**. Chọn policy theo điều kiện môi trường và alert; kiểm tra semantics cụ thể của loại listener container và version Spring AMQP.
+With `@RabbitListener(containerFactory="ordersListenerFactory")`, the listener uses this factory. `missingQueuesFatal=true` (default in many setups) fails loudly when mandatory queues vanish, though it can halt startup/containers if a queue is absent. `false` lets recovery loops retry with backoff when queues are temporarily absent; **never use it to mask prolonged broken topology**. Choose per environment and alerting, checking exact semantics for your container type and Spring AMQP version.
 
-Nếu topology do **IaC/provisioner** quản lý và ứng dụng runtime không có quyền configure, không kỳ vọng `RabbitAdmin` runtime tự tạo queue sau sự cố. Khi một queue thực sự bị mất, cần xử lý **mất dữ liệu và migration** trước khi tạo lại.
+When **IaC/provisioners** manage topology and runtime apps lack `configure` permissions, never expect runtime `RabbitAdmin` to recreate missing queues after a crash. When a queue is genuinely lost, handle **data loss and migration** before recreating it.
 
-## 15. Đánh giá recovery: đối soát theo tập hợp thay vì chỉ tổng số
+## 15. Evaluating Recovery: Set-Based Reconciliation Instead of Raw Totals
 
-### 15.1. Ma trận kết quả cho từng event
+### 15.1. Per-Event Outcome Matrix
 
-| Bằng chứng | Có thể kết luận | Cần hành động |
-| --- | --- | --- |
-| Outbox committed + consumer marker + business state đúng | Event đã xử lý nghiệp vụ. | Không replay; giữ audit và quan sát consistency. |
-| Outbox confirmed + chưa có marker + work ready | Event đang chờ; chưa phải mất. | Khôi phục consumer rồi chờ trong SLA. |
-| Outbox confirmed + chưa có marker + work unacked | Event có thể đang xử lý hoặc kẹt. | Đo latency/channel, không ack/purge thủ công. |
-| Outbox confirmed + chưa có marker + DLQ | Event chưa xử lý thành công, có lý do fail. | Phân loại DLQ, sửa root cause, re-drive có duyệt. |
-| Outbox UNKNOWN + đã có marker/business state | Lần publish cũ có thể đã tới và được xử lý. | Ghi nhận, không tạo side effect lần nữa. |
-| Outbox UNKNOWN + không có marker/broker evidence | Không đủ bằng chứng đã xử lý. | Retry idempotent theo target, theo dõi confirm. |
-| API đã báo accepted nhưng **không có outbox** | Có thể đã vi phạm hợp đồng nhận yêu cầu. | Điều tra upstream/audit, khôi phục bằng nguồn gốc hoặc bù trừ. |
-| Duplicate marker/business state xung đột | Có thể có bug idempotency hoặc processing race. | Dừng replay, điều tra transaction/unique constraint. |
+| Evidence | Conclusion | Required Action |
+|---|---|---|
+| Outbox committed + consumer marker + valid business state | Event processed cleanly. | Do not replay; preserve audit and monitor consistency. |
+| Outbox confirmed + no marker + work ready | Event waiting; not lost. | Restore consumers and wait within SLA. |
+| Outbox confirmed + no marker + work unacked | Likely processing or hung. | Measure latency/channels; never manually ack/purge. |
+| Outbox confirmed + no marker + in DLQ | Failed with recorded reason. | Triage DLQ, fix root cause, re-drive with approval. |
+| Outbox `UNKNOWN` + marker/business state exists | Old publish arrived and processed. | Record reconciled; do not repeat side effects. |
+| Outbox `UNKNOWN` + no marker/broker evidence | Insufficient proof of processing. | Idempotently retry to original target; watch confirms. |
+| API returned accepted yet **no outbox row** | Acceptance contract likely violated. | Audit upstream logs; restore from origin or compensate. |
+| Conflicting duplicate markers/business state | Likely idempotency bug or race condition. | Halt replays; inspect transactions and unique constraints. |
 
-**Lưu ý:** Một message đã được xử lý và ack sẽ **không còn ở queue**. Không thể lấy trạng thái queue hiện tại để chứng minh message đó chưa từng tồn tại. Cần logs, outbox, DB marker và audit.
+**Note:** A processed and acked message **no longer sits in the queue**. You cannot inspect current queue state to prove a message never existed. You need logs, outbox rows, DB markers, and audits.
 
-### 15.2. Công thức đối soát theo cohort
+### 15.2. Cohort Reconciliation Formula
 
-Với một logical consumer group và cửa sổ event đã được chấp nhận, định nghĩa các tập:
+For a logical consumer group and accepted-event window, define sets:
 
-- `A`: event ID **đã được chấp nhận bền vững**.
-- `P`: event ID đã commit side effect nghiệp vụ hợp lệ ở consumer.
-- `I`: event ID **đang hợp lệ trong pipeline** (ready/unacked/retry, có deadline/SLA tương ứng).
-- `F`: event ID thất bại có ghi nhận (DLQ/parking/UNRECOVERABLE) **và** có phương án xử lý.
-- `E`: event ID được xử lý bằng bù trừ hoặc loại trừ **có phê duyệt**, audit rõ.
+- `A`: **durably accepted** event IDs.
+- `P`: event IDs with valid committed consumer business side effects.
+- `I`: event IDs **validly in-flight** (ready/unacked/retry within SLA deadlines).
+- `F`: event IDs in recorded failure states (DLQ/parking/`UNRECOVERABLE`) **with** a remediation plan.
+- `E`: event IDs handled via **approved** compensation or exclusion with clear audit trails.
 
-Đối soát mong muốn:
+Target invariant:
 
 \[
 A \subseteq P \cup I \cup F \cup E
 \]
 
-Đây là cách mô hình hóa **accountability**, không phải phương trình broker cung cấp sẵn. Khi sự cố đã kết thúc và đã hết cửa sổ chờ cho mọi event trong cohort, mục tiêu là **mỗi event trong A có một trạng thái terminal được giải thích**: hoàn tất đúng, thất bại có quyết định xử lý/bồi hoàn, hoặc loại trừ có phê duyệt. Không để tồn tại nhóm `UNKNOWN` không có owner/next action.
+This models **accountability**, not a broker-provided equation. Once an incident ends and cohort waiting windows elapse, **every event in `A` must sit in an explained terminal state**: cleanly completed, failed with a remediation/compensation decision, or approved exclusion. Never leave `UNKNOWN` buckets without an owner and next action.
 
-**Không so chỉ các số tổng:** `1.000 accepted` và `1.000 processed` vẫn có thể chứa **một event bị mất + một event bị xử lý hai lần** nếu không dùng event IDs; cần phép đối soát theo khóa.
+**Never compare raw totals alone:** `1,000 accepted` and `1,000 processed` can still hide **one dropped event plus one double-processed event** unless you join by event ID.
 
-### 15.3. Thống kê trạng thái trước khi đóng incident
+### 15.3. Pre-Closure Status Queries
 
 ```sql
 SELECT state, COUNT(*) AS events,
@@ -735,109 +735,109 @@ GROUP BY consumer_name
 ORDER BY consumer_name;
 ```
 
-Các truy vấn này giúp theo dõi xu hướng, **không đủ** để khẳng định mọi event đã đối soát; vẫn cần truy vấn ghép theo `event_id` và xem cohort/broker/DLQ.
+These track trends, **not complete reconciliation**; still join by `event_id` and inspect cohorts, broker queues, and DLQs.
 
-## 16. Khôi phục lưu lượng theo từng pha
+## 16. Phased Traffic Recovery
 
-### Pha 0 — Freeze và bảo vệ dữ liệu
+### Phase 0 — Freeze and Protect Data
 
-- Hạn chế các thao tác thay đổi topology/policy và replay không có phê duyệt.
-- Bảo toàn snapshots/log/outbox state, xác định nguồn dữ liệu authoritative.
-- Nếu phải tạm dừng producer, chỉ tạm dừng **đẩy tới broker** khi request vẫn có thể được lưu bền vững; không để API trả thành công khi message chỉ nằm RAM.
+- Restrict unapproved topology/policy changes and replays.
+- Preserve snapshots, logs, and outbox state; identify authoritative sources.
+- If pausing producers, pause only **broker dispatch** while keeping request persistence durable; never return API success while messages sit only in RAM.
 
-### Pha 1 — Khôi phục hạ tầng
+### Phase 1 — Restore Infrastructure
 
-- Broker/cluster không còn alarm nghiêm trọng; quorum/leader và network/TLS/auth hoạt động.
-- Topology và permissions hợp lệ; không còn lỗi declare/consume.
-- Producer canary được confirm và route; listener canary commit DB và ack.
+- Broker/cluster free of critical alarms; quorum/leaders and network/TLS/auth healthy.
+- Topology and permissions valid; zero declare/consume errors.
+- Canary producer confirms and routes; canary listener commits DB and acks.
 
-### Pha 2 — Mở consumer và drain
+### Phase 2 — Open Consumers and Drain
 
-- Mở từng nhóm consumer theo mức concurrency dự kiến.
-- Đo `messages_ready`, `messages_unacknowledged`, ack rate, redelivery, DB pool, DLQ.
-- Hãm ingress nếu cần để queue có thể drain; giữ retry/DLQ budget ổn định.
+- Start consumer groups at planned concurrency.
+- Monitor `messages_ready`, `messages_unacknowledged`, ack rates, redeliveries, DB pools, and DLQ.
+- Throttle ingress if needed to let queues drain; keep retry/DLQ budgets steady.
 
-### Pha 3 — Mở producer/outbox từng mức
+### Phase 3 — Ramp Producers/Outbox Incrementally
 
-Ví dụ:
+Example:
 
 ```text
-10% traffic / 5 phút
-  -> health + confirms + consumer commit + backlog check
-25% traffic / 5 phút
-  -> health + DLQ + DB + duplicate check
-50% traffic / 5 phút
-  -> p95/p99 latency, alarm, outbox age
-100% traffic khi IC đồng ý và SLO ổn định
+10% traffic / 5 min
+  -> check health + confirms + consumer commits + backlog
+25% traffic / 5 min
+  -> check health + DLQ + DB + duplicates
+50% traffic / 5 min
+  -> check p95/p99 latency, alarms, outbox age
+100% traffic once IC approves and SLOs hold
 ```
 
-Các tỷ lệ/thời lượng chỉ là **ví dụ**, phải phù hợp công suất thực tế và blast radius. Nếu queue đang có backlog lớn, mở lại producer ngay 100% có thể kéo dài recovery nhiều giờ.
+Percentages and durations are **examples**—size to real capacity and blast radius. When a large backlog remains, jumping producers straight to 100% can drag recovery out for hours.
 
-### Pha 4 — Đối soát và đóng incident
+### Phase 4 — Reconcile and Close Incident
 
-Chỉ đóng khi:
+Close only when:
 
-1. Không còn alarm/connection instability gây ngưng dịch vụ.
-2. Không có nhóm event `UNKNOWN` hoặc missing business state **chưa được phân loại/đặt owner**.
-3. Outbox lag/queue backlog đã nằm trong ngưỡng recovery SLO hoặc có kế hoạch theo dõi được phê duyệt.
-4. DLQ/retry loop không tăng bất thường; poison messages được cách ly và có kế hoạch xử lý.
-5. Canaries và một mẫu sự kiện thật được đối soát end-to-end.
-6. Timeline, bằng chứng, thay đổi config và phê duyệt đã được lưu.
+1. Zero service-impacting alarms or connection instability remain.
+2. Zero **`UNKNOWN` or missing-business-state cohorts lack classification and an owner**.
+3. Outbox lag/queue backlog is within recovery SLOs or under an approved monitoring plan.
+4. DLQ/retry loops are calm; poison messages are isolated with remediation owners.
+5. Canaries and sampled live events reconcile end-to-end.
+6. Timeline, evidence, config changes, and approvals are archived.
 
-**Không đóng chỉ vì `queue depth=0`.** Nếu message bị route sai, TTL drop hoặc DLQ bị purge, depth vẫn có thể bằng 0.
+**Never close solely because `queue depth=0`.** Misrouted messages, TTL drops, or purged DLQs also yield depth 0.
 
-## 17. Checklist thao tác: điều nên và không nên làm
+## 17. Operational Do's and Don'ts Checklist
 
-| Tình huống | Nên làm | Tránh làm |
-| --- | --- | --- |
-| Broker down | Kiểm tra alarms, quorum, network và restore có thứ tự. | Restart hàng loạt mọi node mà không xác định quorum. |
-| Publisher timeout | Ghi `UNKNOWN`, giữ `eventId`, retry idempotent có giới hạn. | Đánh dấu “chắc chắn chưa gửi” rồi tạo event ID mới. |
-| Unacked cao | Kiểm tra thread/DB/ack, graceful drain. | `purge` vì tưởng tất cả đang chờ trong queue. |
-| Ready tăng | Tìm bottleneck; hãm ingress hoặc mở consumer có kiểm soát. | Tăng consumer khi DB đã saturated. |
-| DLQ nhiều | Phân nhóm nguyên nhân, sửa lỗi, re-drive theo lô nhỏ. | Replay toàn bộ DLQ không kiểm tra side effect. |
-| Binding sai | Provision qua IaC/admin có quyền đúng và chạy canary. | Cho producer toàn quyền configure/write/read để “sửa nhanh”. |
-| Confirm ACK nhưng queue không nhận | Xem mandatory returns, topology, vhost, routing key. | Tuyên bố “đã xử lý” dựa trên confirm. |
-| Dữ liệu DB thiếu sau incident | Đối soát `eventId` và nguồn accepted bền vững. | Dựa duy nhất vào tổng publish/ack counts. |
-| Event đã commit nhưng redeliver | Kiểm tra idempotency marker, không lặp side effect. | Xóa message không audit hoặc tắt ack. |
-| DLX target không available | Xác minh dead-letter strategy và target. | Mặc định DLX không thể mất message. |
+| Situation | Do | Avoid |
+|---|---|---|
+| Broker down | Check alarms, quorum, network, and restore in order. | Mass-restarting every node without checking quorum. |
+| Publisher timeout | Record `UNKNOWN`, keep `eventId`, retry idempotently within bounds. | Marking "definitely unsent" and minting a fresh event ID. |
+| High unacked | Inspect threads/DB/acks; drain gracefully. | Calling `purge` thinking all messages are sitting idle. |
+| Ready climbing | Find bottleneck; throttle ingress or scale consumers controllably. | Adding consumers onto an already saturated DB. |
+| Growing DLQ | Group by cause, fix root bug, re-drive in small batches. | Replaying the whole DLQ without checking side effects. |
+| Bad binding | Provision via IaC/authorized admin and run a canary. | Granting full configure/write/read to producers as a quick fix. |
+| Confirm ACK yet queue empty | Check mandatory returns, topology, vhost, routing keys. | Declaring "processed" based on publish confirms. |
+| Missing DB data post-incident | Reconcile `eventId`s against durable accepted sources. | Relying solely on raw publish/ack totals. |
+| Committed event redelivers | Verify idempotency marker; block repeat side effects. | Deleting messages unaudited or disabling acks. |
+| DLX target unavailable | Verify dead-letter strategy and target health. | Assuming DLX can never drop messages. |
 
-## 18. Diễn tập phục hồi trước khi production
+## 18. Pre-Production Recovery Drills
 
-Runbook phải được **kiểm chứng trên staging/test với broker thật**. Một bài diễn tập tối thiểu:
+Runbooks must be **validated in staging/test against a real broker**. Minimum drill suite:
 
-### 18.1. Mất kết nối khi publisher đang chờ confirm
+### 18.1. Disconnect While Publisher Awaits Confirm
 
-1. Gửi event từ outbox với `eventId` đã biết, ghi lại trạng thái.
-2. Gây đứt kết nối có kiểm soát tại khoảng publish/confirm.
-3. Quan sát một số event vào `UNKNOWN`.
-4. Khôi phục broker; retry với **cùng `eventId`**.
-5. Xác minh consumer idempotency: business side effect đúng một lần, kể cả có nhiều delivery.
+1. Emit an outbox event with a known `eventId` and record state.
+2. Sever the connection controllably mid-publish/confirm.
+3. Observe some events landing in `UNKNOWN`.
+4. Restore the broker and retry with the **same `eventId`**.
+5. Verify consumer idempotency: business side effect occurs once despite multiple deliveries.
 
-### 18.2. Consumer commit DB rồi mất ack
+### 18.2. Consumer Commits DB Then Loses Ack
 
-1. Cho listener commit DB trong transaction.
-2. Làm gián đoạn channel trước khi broker xác nhận consumer ack.
-3. Cho broker giao lại message.
-4. Xác minh marker `processed_events` chặn side effect lần hai.
+1. Let a listener commit its DB transaction.
+2. Drop the channel before the broker receives the consumer ack.
+3. Let the broker redeliver the message.
+4. Confirm `processed_events` blocks a second side effect.
 
-### 18.3. Poison message vào DLQ và re-drive
+### 18.3. Poison Message to DLQ and Re-Drive
 
-1. Gửi message sai schema để đi DLQ.
-2. Chụp `x-death`, nguyên nhân và event ID; sửa parser/schema ở staging.
-3. Re-drive 1–5 event thuộc scope có phê duyệt, giữ original event ID.
-4. Xác minh publish confirm+route, source DLQ ack đúng thời điểm và business state sau xử lý.
-5. Cố tình mất kết nối giữa “publish đã confirm” và “ack source DLQ”: kiểm tra duplicate vẫn an toàn.
+1. Send a malformed message so it lands in the DLQ.
+2. Capture `x-death`, failure cause, and event ID; deploy the parser/schema fix to staging.
+3. Re-drive 1–5 approved scoped events preserving original event IDs.
+4. Verify publish confirm+route, timely source DLQ ack, and target DB state.
+5. Deliberately drop the connection between "confirmed republish" and "source DLQ ack": confirm duplicate replays remain safe.
 
-### 18.4. Broker resource alarm/backlog
+### 18.4. Broker Resource Alarms / Backlog
 
-1. Chỉ trong staging cô lập, mô phỏng downstream chậm hoặc giới hạn tài nguyên có kế hoạch rollback.
-2. Quan sát connection `flow`/`blocked` và publisher in-flight/unknown.
-3. Hãm producer, cho consumer drain.
-4. Khôi phục và mở traffic theo từng pha, đo thời gian trở lại SLO.
+1. Strictly in isolated staging, simulate a slow downstream or resource limit with a rollback plan.
+2. Observe `flow`/`blocked` connections and publisher in-flight/unknown counts.
+3. Throttle producers while consumers drain.
+4. Recover and ramp traffic in phases, measuring time back to SLO.
 
-**Tiêu chí PASS cho diễn tập:** không có accepted event mất không giải thích được, không có duplicate side effect, canary end-to-end PASS, backlog/DLQ có owner và recovery đúng ngưỡng đã đặt. Đừng chỉ kiểm tra service process tự khởi động lại.
+**Drill PASS criteria:** zero unexplained lost accepted events, zero duplicate side effects, end-to-end canary PASS, backlog/DLQ assigned owners, and recovery within defined thresholds. Never test solely whether a service process restarts itself.
 
-## 19. Mẫu biên bản và hậu kiểm sự cố
+## 19. Incident Report and Postmortem Template
 
 ```text
 INCIDENT ID: INC-YYYYMMDD-NNN
@@ -849,14 +849,14 @@ MITIGATED (UTC): ...
 RECOVERED (UTC): ...
 
 USER IMPACT:
-  Số yêu cầu bị chậm/lỗi:
-  SLO/RTO/RPO bị ảnh hưởng:
+  Delayed/failed requests count:
+  Affected SLO/RTO/RPO:
 
 EVIDENCE:
   RabbitMQ alarms, queue ready/unacked, DLQ:
   Publisher confirm/return, outbox oldest age:
   Consumer ack/redelivery, DB errors:
-  Logs/metrics/traces đã lưu ở:
+  Logs/metrics/traces archived at:
 
 ROOT CAUSE / CONTRIBUTING FACTORS:
   ...
@@ -882,56 +882,56 @@ FOLLOW-UP:
   Fix owner / deadline / regression test / runbook update:
 ```
 
-### Hậu kiểm (postmortem) cần trả lời
+### Questions Every Postmortem Must Answer
 
-- Vì sao alert không phát hiện sớm hơn? Có đang chỉ nhìn queue depth mà bỏ outbox/DB không?
-- Tại sao publisher không phân biệt `CONFIRMED` và `UNKNOWN`? Có thiếu correlation data/returns không?
-- Consumer đã ack trước DB commit hay bị duplicate side effect vì thiếu idempotency?
-- Ai có quyền đổi topology, DLX policy và replay DLQ; có audit trail không?
-- Có thao tác thủ công nào làm mất bằng chứng hoặc gây downtime thêm không?
-- Cần bổ sung test gì: reconnect, missing queue, blocked publisher, poison DLQ, replay fail-after-confirm?
-- Có thể giảm **MTTD** (time to detect), **MTTR** (time to recover) và **time to reconcile** bằng alert/runbook/automation có kiểm soát không?
+- Why didn't alerts fire sooner? Were dashboards watching only queue depth while ignoring outbox/DB?
+- Why didn't publishers distinguish `CONFIRMED` from `UNKNOWN`? Were correlation data or returns missing?
+- Did consumers ack before DB commit or suffer duplicate side effects from missing idempotency?
+- Who holds authority over topology, DLX policies, and DLQ replays, and is there an audit trail?
+- Did any manual step destroy evidence or extend downtime?
+- What tests must be added: reconnects, missing queues, blocked publishers, poison DLQs, or fail-after-confirm replays?
+- How can we cut **MTTD** (time to detect), **MTTR** (time to recover), and **time to reconcile** via controlled alerts, runbooks, and automation?
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Tại sao RabbitMQ broker đã khởi động lại không đồng nghĩa sự cố đã được xử lý xong?
-2. Publisher confirm timeout có chứng minh message chắc chắn chưa tới broker không?
-3. Một consumer đã commit DB nhưng chưa ack bị mất kết nối. Message có thể được giao lại không và cách ngăn side effect lặp?
-4. Vì sao `messages_ready=0` không chứng minh tất cả event đã thành công?
-5. Cần quyền và bằng chứng gì trước khi replay DLQ?
-6. Với `CONFIRMED` nhưng không có marker `processed_events`, vì sao không nên publish lại ngay?
-7. Tại sao phép đối soát phải dựa vào tập `eventId`, không chỉ số tổng `accepted=processed`?
-8. Tại sao retry một event từ outbox phải giữ nguyên `eventId` và broker target?
-9. Nếu RabbitMQ memory/disk alarm chặn publisher, có nên tăng watermark hoặc purge queue ngay không?
-10. Sự khác biệt giữa `flow` tạm thời và publisher `blocked` do resource alarm?
-11. Để chuyển DLQ message về work queue an toàn, phải ack nguồn DLQ lúc nào?
-12. Sau incident, điều kiện nào xác nhận một cohort được đóng mà không còn event bị bỏ quên?
+1. Why doesn't a restarted RabbitMQ broker mean the incident is resolved?
+2. Does a publisher confirm timeout prove the message never reached the broker?
+3. A consumer committed to DB before losing its connection prior to ack. Can the message redeliver, and how do you prevent double side effects?
+4. Why doesn't `messages_ready=0` prove all events succeeded?
+5. What approvals and evidence are required before replaying a DLQ?
+6. For `CONFIRMED` events lacking a `processed_events` marker, why shouldn't you republish immediately?
+7. Why must reconciliation join by `eventId` sets rather than checking `accepted = processed` totals?
+8. Why must retrying an outbox event keep the exact same `eventId` and broker target?
+9. If a RabbitMQ memory/disk alarm blocks publishers, should you raise watermarks or purge queues immediately?
+10. How does transient `flow` differ from publisher `blocked` caused by a resource alarm?
+11. To safely move a DLQ message back to the work queue, when should you ack the source DLQ delivery?
+12. Post-incident, what criteria verify a cohort can be closed with zero forgotten events?
 
-**Gợi ý đáp án:** (1) còn outbox/ready/unacked/DLQ và business DB; (2) không, outcome có thể unknown; (3) có, dùng idempotent consumer và transaction; (4) message có thể unacked/DLQ/unroutable/TTL/drop; (5) root cause đã sửa, scope event ID, idempotency, confirm/return, approval và guardrails; (6) message có thể đang ready/unacked/retry/DLQ, cần đối soát; (7) tổng giống nhau vẫn có thể mất một event và xử lý trùng event khác; (8) bảo toàn danh tính, phân vùng/quyền và chống trùng; (9) không, điều tra nguyên nhân và hãm tải; (10) flow là điều tiết tạm thời, blocked là cơ chế bảo vệ khi vượt watermark; (11) sau publish lại có xác nhận và không bị return, vẫn cần idempotency nếu ack nguồn thất bại; (12) mọi accepted event có kết quả terminal hoặc trạng thái chờ/failure có owner, bằng chứng và quyết định rõ ràng.
+**Suggested Answers:** (1) outbox, ready/unacked queues, DLQ, and business DB still remain; (2) no, the outcome may be unknown; (3) yes, use an idempotent consumer and transaction; (4) messages may be unacked, in DLQ, unroutable, expired by TTL, or dropped; (5) fixed root cause, event ID scope, idempotency, confirms/returns, approvals, and guardrails; (6) message may still sit in ready/unacked/retry/DLQ—reconcile first; (7) identical totals can mask one lost event and one double-processed event; (8) preserves identity, partitioning/permissions, and deduplication; (9) no, diagnose the root cause and shed load; (10) `flow` is transient throttling while `blocked` protects against breached resource watermarks; (11) after confirmed, non-returned republish—still keep idempotency if source ack fails; (12) every accepted event holds a terminal outcome or an assigned, evidenced pending/failure decision.
 
-## 21. Tổng kết
+## 21. Summary
 
-**Runbook phục hồi và đối soát sau sự cố** trong Spring AMQP không dừng ở việc restart RabbitMQ hay ứng dụng. Quy trình đúng phải:
+A **post-incident recovery and reconciliation runbook** in Spring AMQP goes far beyond restarting RabbitMQ or applications. A rigorous workflow must:
 
-1. **Giữ bằng chứng và khoanh vùng** theo producer, broker, topology, consumer, retry/DLQ và database.
-2. **Khôi phục an toàn** connection, quorum, listener, producer, backpressure và routing, không làm mất queue hoặc tạo retry storm.
-3. **Đối soát theo event ID** giữa nguồn accepted bền vững, publisher confirm/return, queue/retry/DLQ và DB transaction.
-4. **Replay có kiểm soát** với event ID cố định, publisher confirms, idempotent consumer và audit trail.
-5. **Mở lại lưu lượng từng pha** dựa trên canary, backlog, latency, DLQ và sự chấp thuận vận hành.
-6. **Hậu kiểm** để cải thiện cảnh báo, fault-injection test và runbook trước sự cố tiếp theo.
+1. **Preserve evidence and contain scope** across producers, broker, topology, consumers, retries/DLQ, and databases.
+2. **Safely restore** connections, quorum, listeners, producers, backpressure, and routing without dropping queues or triggering retry storms.
+3. **Reconcile by event ID** across durable acceptance sources, publisher confirms/returns, queues/retries/DLQs, and DB transactions.
+4. **Replay controllably** using immutable event IDs, publisher confirms, idempotent consumers, and audit trails.
+5. **Reopen traffic in phases** gated on canaries, backlog, latency, DLQs, and operational sign-off.
+6. **Run postmortems** to sharpen alerts, fault-injection tests, and runbooks before the next incident.
 
-Trong hệ thống bất đồng bộ đáng tin cậy, “không còn lỗi kết nối” là **tín hiệu khôi phục kỹ thuật**, còn “mọi yêu cầu đã được chấp nhận đều có kết quả nghiệp vụ rõ ràng” mới là **mục tiêu phục hồi đầy đủ**.
+In reliable asynchronous systems, "zero connection errors" is only a **technical recovery signal**—"every accepted request has an accounted-for business outcome" is **full recovery**.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): cơ chế đảm bảo delivery, publisher confirms, retry sau connection failure và khả năng duplicate.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): `basic.ack`/`basic.nack`, consumer redelivery, publisher confirms và unknown outcomes.
-- [RabbitMQ — Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms): `blocked`/`blocking`, hoạt động consumer trong resource alarms và cách bảo vệ publisher.
-- [RabbitMQ — Flow Control](https://www.rabbitmq.com/docs/flow-control): transient flow control và ý nghĩa connection state `flow`.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): DLX, `x-death`, các nguyên nhân dead-letter, giới hạn an toàn khi republish.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): leader/quorum, delivery limit và at-least-once dead-lettering với các điều kiện.
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): queue ready/unacked, publish/deliver/ack rates, broker node/connection metrics.
-- [RabbitMQ — rabbitmqctl Manual](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `list_queues`, `list_connections`, `list_bindings` và quyền truy cập.
-- [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): `CachingConnectionFactory`, recovery và `RabbitAdmin` redeclaration.
-- [Spring AMQP — Listener Container Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `missingQueuesFatal`, recovery backoff, acknowledgements và consumer lifecycle.
-- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `RabbitTemplate`, `CorrelationData`, `mandatory` và returns.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): delivery guarantees, publisher confirms, retries after connection failures, and duplicate potential.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): `basic.ack`/`basic.nack`, consumer redelivery, publisher confirms, and unknown outcomes.
+- [RabbitMQ — Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms): `blocked`/`blocking`, consumer behavior under resource alarms, and publisher protection.
+- [RabbitMQ — Flow Control](https://www.rabbitmq.com/docs/flow-control): transient flow control and the meaning of connection state `flow`.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): DLX, `x-death`, dead-letter causes, and safety limits when republishing.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): leaders/quorum, delivery limits, and conditional at-least-once dead-lettering.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): ready/unacked queues, publish/deliver/ack rates, broker node/connection metrics.
+- [RabbitMQ — rabbitmqctl Manual](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `list_queues`, `list_connections`, `list_bindings`, and permissions.
+- [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): `CachingConnectionFactory`, recovery, and `RabbitAdmin` redeclaration.
+- [Spring AMQP — Listener Container Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `missingQueuesFatal`, recovery backoff, acknowledgments, and consumer lifecycle.
+- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `RabbitTemplate`, `CorrelationData`, `mandatory`, and returns.

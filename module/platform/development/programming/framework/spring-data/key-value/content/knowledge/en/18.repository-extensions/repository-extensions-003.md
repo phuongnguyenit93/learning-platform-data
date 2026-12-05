@@ -1,25 +1,25 @@
-# Kết hợp nhiều điều kiện động bằng KeyValueOperations
+# Combining Multiple Dynamic Conditions with KeyValueOperations
 
-Một repository thường bắt đầu với vài phương thức truy vấn cố định như `findByCategory` hoặc `findByActiveTrue`. Khi màn hình tìm kiếm có nhiều bộ lọc tùy chọn, số tổ hợp điều kiện tăng nhanh: người dùng có thể lọc theo danh mục, khoảng giá, trạng thái, từ khóa hoặc kết hợp nhiều nhóm điều kiện. Khai báo một phương thức repository cho từng tổ hợp sẽ làm interface phình to và khó duy trì.
+A repository often starts with a few fixed query methods such as `findByCategory` or `findByActiveTrue`. When a search screen has multiple optional filters, the number of condition combinations grows rapidly: users may filter by category, price range, status, keyword, or combine multiple condition groups. Declaring a separate repository method for every combination bloats the interface and makes it hard to maintain.
 
-Spring Data KeyValue cho phép mở rộng repository bằng một fragment tùy chỉnh. Fragment có thể nhận các bộ lọc nghiệp vụ, xây dựng `java.util.function.Predicate` theo những điều kiện thực sự được cung cấp, bọc predicate trong `KeyValueQuery` rồi gọi `KeyValueOperations`. Cách này giữ API tìm kiếm ở mức domain, đồng thời tận dụng được query engine hỗ trợ Predicate của adapter.
+Spring Data KeyValue lets you extend a repository with a custom fragment. The fragment can accept domain filters, construct a `java.util.function.Predicate` according to the conditions actually provided, wrap the predicate in a `KeyValueQuery`, and invoke `KeyValueOperations`. This keeps the search API at the domain level while leveraging the adapter's Predicate-capable query engine.
 
-## Khi nào nên dùng truy vấn động?
+## When Should You Use Dynamic Queries?
 
-Giả sử trang tìm kiếm sản phẩm có các bộ lọc:
+Suppose a product search page has the following filters:
 
-- Danh mục sản phẩm.
-- Từ khóa trong tên.
-- Giá tối thiểu và tối đa.
-- Trạng thái đang kinh doanh.
+- Product category.
+- Keyword in the name.
+- Minimum and maximum price.
+- Active status.
 
-Người dùng có thể chỉ nhập từ khóa, chỉ chọn danh mục, hoặc kết hợp cả bốn điều kiện. Với `n` bộ lọc độc lập, số tổ hợp bật/tắt có thể lên đến `2^n`. Không cần tạo một phương thức repository riêng cho từng tổ hợp; có thể biểu diễn các điều kiện đang có bằng một Predicate.
+Users might enter only a keyword, select only a category, or combine all four conditions. With `n` independent filters, the number of on/off combinations can reach `2^n`. You do not need to create a separate repository method for each combination; you can represent the active conditions with a single Predicate.
 
-Truy vấn động phù hợp khi điều kiện đến từ request hoặc cấu hình và chỉ một phần điều kiện được cung cấp. Nếu truy vấn rất đơn giản, cố định và được dùng thường xuyên, derived query vẫn dễ đọc. Nếu cần join, aggregation, index hoặc truy vấn backend phức tạp, hãy kiểm tra khả năng của adapter trước khi chọn Predicate chạy trên dữ liệu trong bộ nhớ.
+Dynamic queries fit when conditions come from a request or configuration and only a subset of conditions is provided. If a query is very simple, fixed, and frequently used, a derived query remains easy to read. If you need joins, aggregations, indexes, or complex backend queries, check the adapter's capabilities before choosing an in-memory Predicate.
 
-## Kiến trúc của một repository fragment
+## Architecture of a Repository Fragment
 
-Repository fragment là một phần mở rộng có interface và implementation riêng. Repository chính kết hợp fragment đó với `KeyValueRepository`:
+A repository fragment is an extension with its own interface and implementation. The main repository combines that fragment with `KeyValueRepository`:
 
 ~~~mermaid
 flowchart TD
@@ -32,23 +32,23 @@ flowchart TD
     G --> H["QueryEngine"]
 ~~~
 
-Các thành phần có trách nhiệm:
+Each component has a specific responsibility:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `ProductRepository` | API repository tổng hợp cho domain Product |
-| `KeyValueRepository` | Các thao tác CRUD chuẩn |
-| `ProductSearch` | Hợp đồng tìm kiếm mở rộng theo bộ lọc |
-| `ProductSearchImpl` | Xây dựng criteria và gọi operations |
-| `KeyValueOperations` | API truy vấn ở mức KeyValue |
-| `KeyValueTemplate` | Điều phối query xuống adapter |
-| `PredicateQueryEngine` | Đánh giá Java Predicate trên các value mà adapter cung cấp |
+| `ProductRepository` | Unified repository API for the Product domain |
+| `KeyValueRepository` | Standard CRUD operations |
+| `ProductSearch` | Extended filter-based search contract |
+| `ProductSearchImpl` | Builds criteria and invokes operations |
+| `KeyValueOperations` | KeyValue-level query API |
+| `KeyValueTemplate` | Dispatches queries down to the adapter |
+| `PredicateQueryEngine` | Evaluates Java Predicates against values provided by the adapter |
 
-Fragment implementation chỉ nên chứa logic truy vấn đặc thù của domain. Những thao tác CRUD phổ biến vẫn để repository nền xử lý.
+The fragment implementation should contain only domain-specific query logic. Common CRUD operations remain handled by the base repository.
 
-## Khai báo entity và bộ lọc
+## Declaring the Entity and Filter
 
-Ví dụ entity sản phẩm:
+Example product entity:
 
 ~~~java
 import java.math.BigDecimal;
@@ -87,11 +87,11 @@ public class Product {
         return active;
     }
 
-    // Constructor, setter và các accessor khác được lược bỏ.
+    // Constructor, setters, and other accessors omitted.
 }
 ~~~
 
-Tạo một đối tượng chứa các tiêu chí tùy chọn. Ví dụ dưới đây dùng Java record để ngắn gọn; nếu dự án dùng Java phiên bản cũ hơn, có thể thay bằng POJO có constructor và getter:
+Create an object holding the optional criteria. The example below uses a Java record for brevity; if the project uses an older Java version, you can replace it with a POJO having a constructor and getters:
 
 ~~~java
 import java.math.BigDecimal;
@@ -106,11 +106,11 @@ public record ProductFilter(
 }
 ~~~
 
-Các trường có thể null khi người dùng không cung cấp bộ lọc. Cần phân biệt null với giá trị hợp lệ như `false`: với thuộc tính `active`, `Boolean` cho phép biểu diễn cả ba trạng thái “không lọc”, “chỉ đang hoạt động” và “chỉ ngừng hoạt động”.
+Fields can be null when the user does not supply a filter. Distinguish null from a valid value such as `false`: for the `active` property, `Boolean` lets you represent all three states: "no filter", "active only", and "inactive only".
 
-## Khai báo fragment và repository chính
+## Declaring the Fragment and Main Repository
 
-Interface fragment chỉ khai báo hành vi tìm kiếm:
+The fragment interface declares only the search behavior:
 
 ~~~java
 import java.util.List;
@@ -125,7 +125,7 @@ public interface ProductSearch {
 }
 ~~~
 
-Repository chính kế thừa cả CRUD repository và fragment:
+The main repository extends both the CRUD repository and the fragment:
 
 ~~~java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -135,11 +135,11 @@ public interface ProductRepository
 }
 ~~~
 
-Spring Data kết hợp implementation của fragment vào repository proxy khi tìm thấy implementation theo quy ước tên và package scan. Với fragment tên `ProductSearch`, implementation theo quy ước là `ProductSearchImpl`. Hãy đặt implementation trong package được component/repository infrastructure quét hoặc đăng ký bean theo cấu hình dự án.
+Spring Data composes the fragment implementation into the repository proxy when it discovers the implementation via naming conventions and package scanning. For a fragment named `ProductSearch`, the conventional implementation is `ProductSearchImpl`. Place the implementation in a package scanned by the component/repository infrastructure or register the bean according to your project configuration.
 
-## Cấu hình query engine hỗ trợ Predicate
+## Configuring a Predicate-Capable Query Engine
 
-Điều kiện trong ví dụ là `java.util.function.Predicate<Product>`. Adapter phải sử dụng query engine hiểu loại criteria này. Với Map adapter, có thể cấu hình `PredicateQueryEngine`:
+The condition in the example is `java.util.function.Predicate<Product>`. The adapter must use a query engine that understands this criteria type. With the Map adapter, you can configure `PredicateQueryEngine`:
 
 ~~~java
 import java.util.concurrent.ConcurrentHashMap;
@@ -172,11 +172,11 @@ public class KeyValueConfiguration {
 }
 ~~~
 
-Nếu template được tạo thủ công, hãy bảo đảm repository và fragment dùng cùng adapter, mapping context và vùng dữ liệu. `SpELQueryEngine` xử lý criteria SpEL; nó không tự hiểu một Java Predicate được bọc trong `KeyValueQuery`. Chọn query engine tương thích với loại criteria mà fragment tạo ra.
+If the template is created manually, make sure the repository and fragment share the same adapter, mapping context, and data store. `SpELQueryEngine` evaluates SpEL criteria; it does not automatically understand a Java Predicate wrapped in `KeyValueQuery`. Choose a query engine compatible with the criteria type your fragment produces.
 
-## Xây dựng Predicate từ các bộ lọc tùy chọn
+## Building a Predicate from Optional Filters
 
-Ý tưởng là bắt đầu với một điều kiện luôn đúng, sau đó thêm từng điều kiện khi filter có giá trị:
+The idea is to start with an always-true condition, then append each condition when a filter has a value:
 
 ~~~java
 import java.math.BigDecimal;
@@ -245,13 +245,13 @@ public final class ProductPredicates {
 }
 ~~~
 
-Mỗi điều kiện được thêm bằng `and`, do đó tất cả bộ lọc được cung cấp phải cùng đúng. Việc chuẩn hóa chuỗi trước khi tạo lambda tránh lặp thao tác `trim` và `toLowerCase` cho từng entity. Dùng `Locale.ROOT` để phép chuyển chữ thường không phụ thuộc locale của máy chạy.
+Each condition is added with `and`, so all provided filters must hold simultaneously. Normalizing strings before building the lambda avoids repeating `trim` and `toLowerCase` for each entity. Use `Locale.ROOT` so lowercasing does not depend on the host machine's locale.
 
-Predicate cũng xử lý null ở các thuộc tính có thể thiếu. Ví dụ, sản phẩm không có giá sẽ không khớp bộ lọc giá tối thiểu hoặc tối đa. Nếu nghiệp vụ muốn xem giá null như 0 hoặc đưa chúng vào một nhóm riêng, hãy viết quy tắc đó tường minh.
+The predicate also handles null in attributes that may be missing. For example, a product without a price will not match a minimum or maximum price filter. If business rules treat a null price as 0 or place such items in a separate group, write that rule explicitly.
 
-## Kết hợp điều kiện AND và OR
+## Combining AND and OR Conditions
 
-Các bộ lọc độc lập thường được kết hợp bằng AND. Tuy nhiên, có thể cần nhóm OR, chẳng hạn sản phẩm thuộc danh mục `books` hoặc có tên chứa `guide`, đồng thời vẫn phải đang hoạt động:
+Independent filters are usually combined with AND. However, you may need an OR group—such as products in category `books` or whose name contains `guide`, while still being active:
 
 ~~~java
 Predicate<Product> inBooks =
@@ -268,9 +268,9 @@ Predicate<Product> criteria =
         inBooks.or(nameIsGuide).and(active);
 ~~~
 
-Trong Java, `and` và `or` của Predicate có short-circuit. Biểu thức trên tương đương `(inBooks OR nameIsGuide) AND active`. Khi nhóm điều kiện phức tạp hơn, hãy đặt các nhóm vào biến riêng hoặc tạo helper method để thứ tự ưu tiên không bị hiểu nhầm.
+In Java, Predicate's `and` and `or` short-circuit. The expression above is equivalent to `(inBooks OR nameIsGuide) AND active`. When condition groupings get more complex, assign groups to separate variables or create helper methods so precedence is never misunderstood.
 
-Một bộ lọc động có thể chứa danh sách giá trị được chọn. Ví dụ:
+A dynamic filter can also contain a list of selected values. For example:
 
 ~~~java
 import java.util.Set;
@@ -281,11 +281,11 @@ Predicate<Product> inSelectedCategories =
         product -> categories.contains(product.getCategory());
 ~~~
 
-Nếu danh sách rỗng, cần quyết định ý nghĩa nghiệp vụ. Có thể coi đó là không áp dụng bộ lọc, hoặc không có kết quả; không nên để ý nghĩa phụ thuộc ngẫu nhiên vào cách triển khai.
+If the collection is empty, you must decide the business meaning. It can mean either no filter applied or no matching results; do not leave the meaning dependent on accidental implementation details.
 
-## Đóng gói Predicate trong KeyValueQuery
+## Wrapping the Predicate in KeyValueQuery
 
-Fragment chuyển Predicate thành `KeyValueQuery` rồi gọi operations:
+The fragment turns the Predicate into a `KeyValueQuery` and calls operations:
 
 ~~~java
 import java.util.ArrayList;
@@ -334,13 +334,13 @@ public class ProductSearchImpl implements ProductSearch {
 }
 ~~~
 
-Phương thức `search` sắp xếp theo tên rồi dùng ID làm tiêu chí phụ để có thứ tự xác định khi tên trùng nhau. Cách sort cụ thể phụ thuộc sort accessor và query engine đã cấu hình. Nếu adapter không hỗ trợ property sort này, cần chọn accessor phù hợp hoặc sắp xếp ở tầng ứng dụng với tập dữ liệu có kích thước chấp nhận được.
+The `search` method sorts by name and then uses ID as a secondary criterion for deterministic ordering when names collide. Specific sorting behavior depends on the configured sort accessor and query engine. If the adapter does not support sorting on this property, choose an appropriate accessor or sort in the application layer for datasets of acceptable size.
 
-`countMatching` và `existsMatching` dùng lại cùng cách xây dựng criteria. Nếu chỉ cần biết có kết quả hay không, `exists` tránh phải lấy toàn bộ entity về ứng dụng. Nếu cần tổng số, `count` tránh phải tự đếm danh sách đã tải.
+`countMatching` and `existsMatching` reuse the same criteria builder. If you only need to know whether results exist, `exists` avoids fetching all entities into the application. If you need a total count, `count` avoids loading and counting the full list manually.
 
-## Thêm phân trang cho truy vấn động
+## Adding Pagination to Dynamic Queries
 
-Khi cần giới hạn số kết quả, có thể đặt offset và limit trên `KeyValueQuery`:
+When you need to limit the number of results, you can set offset and limit on `KeyValueQuery`:
 
 ~~~java
 public List<Product> searchPage(
@@ -369,22 +369,22 @@ public List<Product> searchPage(
 }
 ~~~
 
-Offset và limit chỉ có ý nghĩa đúng khi query engine và adapter hỗ trợ chúng. Cần xác minh API của phiên bản đang dùng và kiểm thử kết quả thực tế. Nếu dữ liệu thay đổi giữa hai lần lấy trang, offset pagination có thể bỏ sót hoặc lặp bản ghi; sort có tie-breaker giúp thứ tự xác định nhưng không tạo snapshot bất biến.
+Offset and limit are meaningful only when the query engine and adapter support them. Verify the API of your version and test actual results. If data changes between page fetches, offset pagination can skip or duplicate records; sorting with a tie-breaker yields deterministic ordering but does not create an immutable snapshot.
 
-Nếu API cần trả về cả tổng số và danh sách trang, hãy thực hiện truy vấn count riêng. Hai lời gọi có thể quan sát hai trạng thái dữ liệu khác nhau khi có cập nhật đồng thời, trừ khi backend cung cấp snapshot/transaction phù hợp.
+If the API needs to return both the total count and the page list, run a separate count query. Two separate calls may observe two different data states under concurrent updates, unless the backend provides an appropriate snapshot or transaction.
 
-## Kiểm tra và xác thực bộ lọc
+## Validating and Sanitizing Filters
 
-Predicate là mã Java chạy trong ứng dụng, vì vậy việc xác thực input trước khi tạo predicate rất quan trọng:
+Because a Predicate is Java code running in the application, validating input before building the predicate is important:
 
-- Từ chối khoảng giá mà `minPrice` lớn hơn `maxPrice`.
-- Giới hạn độ dài từ khóa để tránh phép so sánh chuỗi tốn kém.
-- Chuẩn hóa danh mục và các mã định danh theo quy tắc domain.
-- Xác định rõ null, chuỗi rỗng và danh sách rỗng có ý nghĩa gì.
-- Không cho client truyền tên property tùy ý rồi biến trực tiếp thành đường dẫn sort.
-- Kiểm soát quyền truy cập trước khi thực hiện tìm kiếm; Predicate không thay thế authorization.
+- Reject price ranges where `minPrice` is greater than `maxPrice`.
+- Cap keyword length to avoid expensive string comparisons.
+- Normalize categories and identifiers according to domain rules.
+- Define clearly what null, empty strings, and empty collections mean.
+- Do not let clients pass arbitrary property names and turn them directly into sort paths.
+- Enforce access control before performing the search; Predicates do not replace authorization.
 
-Ví dụ kiểm tra khoảng giá:
+Example of validating a price range:
 
 ~~~java
 if (filter.minPrice() != null
@@ -394,41 +394,41 @@ if (filter.minPrice() != null
 }
 ~~~
 
-Không đưa side effect vào Predicate như cập nhật entity, ghi file hoặc gọi dịch vụ ngoài. Query engine có thể đánh giá predicate trên nhiều phần tử và thứ tự đánh giá không phải hợp đồng nghiệp vụ.
+Do not introduce side effects inside a Predicate, such as updating entities, writing files, or calling external services. The query engine may evaluate the predicate across many elements, and evaluation order is not a business contract.
 
-## Những giới hạn cần hiểu trước khi mở rộng
+## Limitations to Understand Before Extending
 
-Predicate động linh hoạt nhưng không tự biến Map adapter thành hệ quản trị cơ sở dữ liệu có index:
+Dynamic Predicates are flexible, but they do not turn the Map adapter into an indexed database management system:
 
-| Vấn đề | Điều cần lưu ý |
+| Concern | What to keep in mind |
 |---|---|
-| Chi phí lọc | Adapter trong bộ nhớ có thể phải xét nhiều value trong keyspace |
-| Index | Không mặc định có index theo mọi thuộc tính hoặc đường dẫn lồng nhau |
-| Sort | Phụ thuộc sort accessor và query engine |
-| Pagination | Cần sort xác định; offset có thể dịch chuyển khi dữ liệu thay đổi |
-| Tính nhất quán | `find`, `count` và `exists` là các lời gọi riêng, không mặc định cùng snapshot |
-| Đồng thời | Predicate không khóa dữ liệu và không ngăn lost update |
-| Durability | Map adapter giữ dữ liệu trong bộ nhớ tiến trình, không tự bền vững qua restart |
+| Filtering cost | An in-memory adapter may have to evaluate many values in the keyspace |
+| Indexes | There are no default indexes on arbitrary properties or nested paths |
+| Sorting | Depends on the sort accessor and query engine |
+| Pagination | Requires deterministic sorting; offsets can shift when data changes |
+| Consistency | `find`, `count`, and `exists` are separate calls, not on a shared snapshot by default |
+| Concurrency | Predicates do not lock data and do not prevent lost updates |
+| Durability | The Map adapter keeps data in process memory, not persisted across restarts by default |
 
-Với tập dữ liệu lớn hoặc truy vấn phức tạp, hãy cân nhắc backend có hỗ trợ lọc, index, sort và pagination ở phía server. Fragment vẫn có thể giữ nguyên API domain trong khi implementation được thay bằng query mechanism phù hợp với backend.
+For large datasets or complex queries, consider a backend that supports server-side filtering, indexing, sorting, and pagination. The fragment can still preserve the domain API while its implementation is swapped to a query mechanism suited to that backend.
 
-## Kiểm thử repository fragment
+## Testing Repository Fragments
 
-Nên kiểm thử cả logic tạo predicate và tích hợp với query engine:
+Test both the predicate-building logic and integration with the query engine:
 
-1. Không có filter: xác nhận quy tắc mặc định, ví dụ trả tất cả sản phẩm trong phạm vi được phép.
-2. Chỉ lọc category: chỉ sản phẩm đúng danh mục được trả về.
-3. Chỉ lọc name: xử lý đúng chữ hoa/thường và tên null.
-4. Lọc khoảng giá: kiểm tra biên bằng, nhỏ hơn và lớn hơn.
-5. Lọc active với cả true và false; xác nhận null nghĩa là không lọc.
-6. Kết hợp AND và nhóm OR: kiểm tra đúng dấu ngoặc logic.
-7. `countMatching` bằng số phần tử `search` trả về khi dữ liệu không đổi.
-8. `existsMatching` đúng với cả trường hợp có và không có kết quả.
-9. Sort và pagination: kiểm tra tie-breaker, offset, limit và dữ liệu thay đổi giữa các lần gọi.
-10. Cấu hình sai query engine: xác nhận kiểm thử tích hợp phát hiện criteria không tương thích.
+1. No filters: verify the default rule, such as returning all products within the allowed scope.
+2. Category filter only: only products matching the category are returned.
+3. Name filter only: handles case sensitivity and null names properly.
+4. Price range filter: test equal, below, and above boundary values.
+5. Active filter with both true and false; verify null means no filter.
+6. Combined AND and OR groups: check logical grouping/precedence.
+7. `countMatching` equals the number of items returned by `search` when data is unchanged.
+8. `existsMatching` is accurate for both matching and non-matching cases.
+9. Sorting and pagination: verify tie-breaker, offset, limit, and data changing between calls.
+10. Misconfigured query engine: verify integration tests detect incompatible criteria.
 
-Unit test cho `ProductPredicates` giúp xác nhận từng điều kiện độc lập. Integration test cần khởi tạo repository fragment, `KeyValueOperations`, adapter và query engine thực tế để xác nhận toàn bộ đường truy vấn.
+Unit tests for `ProductPredicates` validate each condition independently. Integration tests should initialize the actual repository fragment, `KeyValueOperations`, adapter, and query engine to verify the entire query path.
 
-## Kết luận
+## Conclusion
 
-Custom repository fragment giúp gom truy vấn nghiệp vụ có nhiều bộ lọc tùy chọn vào một API rõ ràng. Implementation tạo Predicate từ các điều kiện hiện diện, kết hợp AND/OR theo quy tắc domain, bọc trong `KeyValueQuery` và gọi `find`, `count` hoặc `exists` qua `KeyValueOperations`. Cần cấu hình query engine hiểu đúng Predicate, xác thực filter, xác minh sort/paging và đánh giá chi phí trên adapter thực tế. Khi nhu cầu truy vấn vượt khả năng của Map adapter, có thể giữ fragment làm ranh giới domain và thay implementation bằng backend hỗ trợ tốt hơn.
+Custom repository fragments bundle domain queries with multiple optional filters into a clean API. The implementation constructs a Predicate from present conditions, combines AND/OR according to domain rules, wraps it in `KeyValueQuery`, and invokes `find`, `count`, or `exists` via `KeyValueOperations`. Configure a query engine that understands Predicates, validate filters, verify sorting/paging, and evaluate cost on the actual adapter. When querying needs outgrow the Map adapter, you can keep the fragment as the domain boundary and replace the implementation with a better-suited backend.

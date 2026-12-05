@@ -1,181 +1,181 @@
-# Ký tự đặc biệt, Unicode và quy tắc escape của DN
+# Special Characters, Unicode, and DN Escaping Rules
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **Distinguished Name (DN)** có cú pháp riêng, và vì sao một ký tự trong **giá trị RDN** có thể bị hiểu nhầm thành ký hiệu phân tách cấu trúc.
-2. Nhận diện các ký tự phải escape theo **RFC 4514**: dấu phẩy, dấu cộng, dấu gạch chéo ngược, các ký tự đặc biệt khác, dấu cách ở đầu/cuối, dấu `#` ở đầu và byte NUL.
-3. Phân biệt cách biểu diễn ký tự Unicode trực tiếp bằng **UTF-8** với cách escape theo từng octet `\HH`; hiểu lý do không nên escape ký tự Unicode theo mã code point một cách tùy ý.
-4. Sử dụng `javax.naming.ldap.LdapName`, `Rdn` và Spring LDAP `LdapNameBuilder` để xây DN từ dữ liệu người dùng thay vì nối chuỗi.
-5. Hiểu thứ tự component trong JNDI, RDN đơn trị/đa trị, DN đầy đủ/DN tương đối và những giới hạn của so sánh chuỗi thuần.
-6. Phân biệt **DN escaping** (RFC 4514), **LDAP filter escaping** (RFC 4515), **Java string escaping**, **YAML quoting** và **LDIF encoding** (RFC 2849).
-7. Viết kiểm thử JUnit cho username có dấu phẩy, dấu cộng, khoảng trắng, dấu gạch chéo ngược và Unicode; xác minh lookup trên directory thử nghiệm.
+1. Explain why a **Distinguished Name (DN)** has its own syntax, and why a character inside an **RDN value** can be misinterpreted as a structural delimiter.
+2. Identify characters that must be escaped under **RFC 4514**: commas, plus signs, backslashes, other special characters, leading/trailing spaces, leading `#`, and the NUL byte.
+3. Distinguish direct Unicode representation via **UTF-8** from octet-by-octet `\HH` escaping; understand why Unicode characters must not be arbitrarily escaped by code point.
+4. Use `javax.naming.ldap.LdapName`, `Rdn`, and Spring LDAP `LdapNameBuilder` to construct DNs from user data instead of string concatenation.
+5. Understand component ordering in JNDI, single-valued/multi-valued RDNs, full/relative DNs, and the limitations of plain string comparison.
+6. Distinguish **DN escaping** (RFC 4514), **LDAP filter escaping** (RFC 4515), **Java string escaping**, **YAML quoting**, and **LDIF encoding** (RFC 2849).
+7. Write JUnit tests for usernames containing commas, plus signs, spaces, backslashes, and Unicode; verify lookups against a test directory.
 
-Bài thuộc chương **DN và định danh** của module `SPRING_DATA_LDAP`. Khi Spring Data LDAP ánh xạ entry LDAP phân cấp thành Java object qua repository và `LdapTemplate`, việc xây DN đúng giúp tránh trỏ nhầm entry khi CRUD, rename/move hoặc bind; đồng thời phải tôn trọng `objectClass`, schema, bộ lọc truy vấn an toàn, TLS, quyền truy cập và kiểm thử với directory.
+This lesson belongs to the **Distinguished Names and Identities** chapter of the `SPRING_DATA_LDAP` module. When Spring Data LDAP maps hierarchical LDAP entries to Java objects via repositories and `LdapTemplate`, building DNs accurately prevents targeting the wrong entry during CRUD, rename/move, or bind operations; at the same time, you must respect `objectClass`, schemas, safe query filters, TLS, access permissions, and directory testing.
 
-## 1. DN là một cấu trúc, không phải một chuỗi tùy ý
+## 1. A DN Is a Structure, Not an Arbitrary String
 
-LDAP tổ chức entry theo cây **Directory Information Tree (DIT)**. Tên của mỗi entry là **DN**, gồm nhiều **Relative Distinguished Name (RDN)** nối bằng dấu phẩy trong cách biểu diễn văn bản thông dụng.
+LDAP organizes entries in a **Directory Information Tree (DIT)**. Each entry's name is a **DN**, consisting of multiple **Relative Distinguished Names (RDNs)** joined by commas in the standard text representation.
 
-Ví dụ:
+Example:
 
 ```text
 uid=an.nguyen,ou=people,dc=example,dc=org
 ```
 
-Phân tích:
+Breakdown:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `uid=an.nguyen` | RDN cụ thể nhất, đặt tên entry người dùng |
-| `ou=people` | RDN của nhánh cha |
-| `dc=example` | RDN của domain component |
-| `dc=org` | RDN ở gần gốc nhất trong ví dụ |
-| Toàn bộ chuỗi | DN xác định vị trí của entry tại thời điểm hiện tại |
+| `uid=an.nguyen` | Most specific RDN, naming the user entry |
+| `ou=people` | RDN of the parent branch |
+| `dc=example` | RDN of a domain component |
+| `dc=org` | RDN closest to the root in the example |
+| Entire string | DN identifying the entry's current location |
 
-Giữa các RDN, dấu phẩy `,` mang **nghĩa cấu trúc**. Trong một RDN, dấu bằng `=` phân tách **attribute type** và **attribute value**.
+Between RDNs, the comma `,` carries **structural meaning**. Within an RDN, the equals sign `=` separates the **attribute type** from the **attribute value**.
 
-Vì vậy, hai khái niệm khác nhau:
+Therefore, these are two different concepts:
 
 ```text
-DN gồm 4 RDN:
+DN with 4 RDNs:
 uid=an.nguyen,ou=people,dc=example,dc=org
 
-Giá trị RDN chứa dấu phẩy:
+RDN value containing a comma:
 cn=Nguyễn\, An,ou=people,dc=example,dc=org
           ^^
-          Dấu phẩy ở trong giá trị, không chia thành RDN khác
+          Comma inside the value, not splitting into another RDN
 ```
 
-Trong dòng thứ hai, dấu `\` trước `,` cho biết dấu phẩy là **dữ liệu của `cn`**, không phải ranh giới giữa hai RDN.
+In the second line, the `\` before `,` indicates that the comma is **data within `cn`**, not a boundary between two RDNs.
 
-> **Nguyên tắc:** Cần phân biệt **cú pháp biểu diễn DN** với **giá trị thuộc tính thật**. Khi đã parse DN thành cấu trúc, thư viện có thể trả về giá trị `Nguyễn, An` mà không kèm backslash escape.
+> **Rule:** Distinguish the **DN representation syntax** from the **actual attribute value**. Once a DN is parsed into structure, the library can return the value `Nguyễn, An` without backslash escapes.
 
-### 1.1. Một RDN có thể chứa nhiều cặp type/value
+### 1.1. An RDN Can Contain Multiple Type/Value Pairs
 
-RDN thông thường có một cặp:
+A typical RDN has one pair:
 
 ```text
 uid=an.nguyen
 ```
 
-Nhưng một RDN có thể đa trị (*multi-valued RDN*):
+However, an RDN can be multi-valued (*multi-valued RDN*):
 
 ```text
 cn=Nguyễn\, An+uid=an.nguyen
 ```
 
-Dấu `+` không escape trong ví dụ phân tách **hai attribute-value assertion của cùng một RDN**. Nó **không** tạo ra RDN mới.
+The unescaped `+` in the example separates **two attribute-value assertions of the same RDN**. It does **not** create a new RDN.
 
-Ngược lại, nếu dấu cộng là dữ liệu của `cn`:
+Conversely, if the plus sign is data inside `cn`:
 
 ```text
 cn=R\+D,ou=teams,dc=example,dc=org
 ```
 
-thì giá trị là `R+D`, không phải một RDN đa trị. Đây là lý do phải dùng parser/builder thay vì đếm hoặc tách chuỗi DN bằng dấu phẩy/dấu cộng một cách thủ công.
+then the value is `R+D`, not a multi-valued RDN. This is why you must use a parser/builder instead of manually counting or splitting DN strings on commas or plus signs.
 
-## 2. Quy tắc escaping của RFC 4514
+## 2. RFC 4514 Escaping Rules
 
-**RFC 4514 — LDAP: String Representation of Distinguished Names** mô tả cách chuyển giữa DN có cấu trúc và dạng chuỗi văn bản.
+**RFC 4514 — LDAP: String Representation of Distinguished Names** specifies how to convert between structured DNs and text string form.
 
-Với cú pháp DN kiểu RFC 4514, một số ký tự trong **giá trị RDN** phải escape để không bị hiểu là cú pháp phân tách hoặc có ý nghĩa đặc biệt.
+Under RFC 4514 DN syntax, certain characters inside an **RDN value** must be escaped so they are not interpreted as structural delimiters or special tokens.
 
-### 2.1. Những ký tự đặc biệt phải escape trong giá trị RDN
+### 2.1. Special Characters That Must Be Escaped in RDN Values
 
-| Ký tự trong giá trị | Cách biểu diễn minh họa | Vì sao cần escape? |
+| Character in Value | Illustrative Representation | Why Escaping Is Needed |
 | --- | --- | --- |
-| Dấu phẩy `,` | `cn=Nguyễn\, An` | `,` là dấu phân tách các RDN |
-| Dấu cộng `+` | `cn=R\+D` | `+` phân tách các assertion cùng RDN |
-| Dấu nháy kép `"` | `cn=An\"QA` | Có vai trò đặc biệt trong cú pháp DN |
-| Gạch chéo ngược `\` | `cn=C:\\Logs` | `\` mở đầu một escape sequence |
-| Dấu chấm phẩy `;` | `cn=Sales\;APAC` | Nằm trong nhóm ký tự phải escape |
-| Dấu nhỏ hơn `<` | `cn=A\<B` | Nằm trong nhóm ký tự phải escape |
-| Dấu lớn hơn `>` | `cn=A\>B` | Nằm trong nhóm ký tự phải escape |
-| Dấu bằng `=` trong value | `cn=key\=value` | `=` có vai trò phân chia type/value |
-| Dấu cách **đầu** value | `cn=\ An` | Phải biểu diễn là dữ liệu, không phải whitespace cú pháp |
-| Dấu cách **cuối** value | `cn=An\ ` | Phải được giữ là một phần của giá trị |
-| Dấu `#` ở **đầu** value | `cn=\#team` | `#` ở đầu có ý nghĩa đặc biệt |
-| Byte NUL | `cn=A\00B` | Octet `00` phải escape theo dạng hex |
+| Comma `,` | `cn=Nguyễn\, An` | `,` is the RDN separator |
+| Plus sign `+` | `cn=R\+D` | `+` separates assertions within the same RDN |
+| Double quote `"` | `cn=An\"QA` | Plays a special role in DN syntax |
+| Backslash `\` | `cn=C:\\Logs` | `\` introduces an escape sequence |
+| Semicolon `;` | `cn=Sales\;APAC` | In the set of characters requiring escaping |
+| Less-than `<` | `cn=A\<B` | In the set of characters requiring escaping |
+| Greater-than `>` | `cn=A\>B` | In the set of characters requiring escaping |
+| Equals `=` inside value | `cn=key\=value` | `=` separates type and value |
+| **Leading** space in value | `cn=\ An` | Must be represented as data, not syntactic whitespace |
+| **Trailing** space in value | `cn=An\ ` | Must be preserved as part of the value |
+| **Leading** `#` in value | `cn=\#team` | A leading `#` has special meaning |
+| NUL byte | `cn=A\00B` | Octet `00` must be hex-escaped |
 
-Bảng trên áp dụng cho **giá trị** của một RDN. Dấu `=` giữa type/value và dấu `,` giữa các RDN là **cú pháp hợp lệ**, không được escape nếu bạn thực sự muốn chúng đóng vai trò phân tách.
+The table above applies to the **value** of an RDN. The `=` between type and value and the `,` between RDNs are **valid syntax** and must not be escaped when you intend them to act as separators.
 
-### 2.2. Quy tắc phụ thuộc vị trí: khoảng trắng và dấu #
+### 2.2. Position-Dependent Rules: Spaces and `#`
 
-Không phải mọi khoảng trắng hoặc dấu `#` ở mọi nơi đều bắt buộc escape.
+Not every space or `#` in every position must be escaped.
 
 ```text
 cn=An Nguyen,ou=people,dc=example,dc=org
    ^^
-   Khoảng trắng ở giữa value: có thể viết trực tiếp
+   Space in the middle of the value: can be written directly
 
 cn=\ An,ou=people,dc=example,dc=org
    ^^
-   Khoảng trắng ở đầu value: phải escape
+   Leading space in the value: must be escaped
 
 cn=An\ ,ou=people,dc=example,dc=org
      ^^
-     Khoảng trắng ở cuối value: phải escape
+     Trailing space in the value: must be escaped
 
 cn=\#ops,ou=teams,dc=example,dc=org
    ^^
-   Dấu # đứng đầu value: phải escape
+   Leading # in the value: must be escaped
 
 cn=team#1,ou=teams,dc=example,dc=org
        ^
-       # không ở đầu value: không bắt buộc escape vì vị trí
+       # not at start of value: escaping not required for position
 ```
 
-Hãy đặc biệt thận trọng với dữ liệu nhập từ giao diện: **`" An"` và `"An"` là hai chuỗi đầu vào khác nhau**. Việc tự `trim()` có thể làm thay đổi dữ liệu trước khi tạo DN. Nếu nghiệp vụ muốn bỏ khoảng trắng đầu/cuối, hãy quy định và thực hiện bước chuẩn hóa **trước khi xây RDN**, không coi đó là tác dụng của escaping.
+Be especially careful with UI input: **`" An"` and `"An"` are two different input strings**. Calling `trim()` automatically can alter data before DN creation. If business rules require stripping leading/trailing whitespace, define and run that normalization step **before building the RDN**, rather than treating it as an effect of escaping.
 
-### 2.3. Hai cách escape được RFC 4514 hỗ trợ
+### 2.3. Two Escaping Forms Supported by RFC 4514
 
-Một ký tự thuộc nhóm đặc biệt có thể được escape bằng backslash ngay trước ký tự, ví dụ:
+A special character can be escaped with a backslash immediately preceding the character, for example:
 
 ```text
 cn=Nguyễn\, An
 ```
 
-Một cách khác là biểu diễn **octet UTF-8** qua backslash và **hai chữ số hex**:
+Alternatively, a **UTF-8 octet** can be represented using a backslash followed by **two hex digits**:
 
 ```text
 cn=An\2CQA
 ```
 
-Ở đây `2C` là byte hex của dấu phẩy `,` trong UTF-8/ASCII. Cả `cn=An\,QA` và `cn=An\2CQA` biểu diễn giá trị **`An,QA`** theo quy tắc DN.
+Here `2C` is the hex byte of comma `,` in UTF-8/ASCII. Both `cn=An\,QA` and `cn=An\2CQA` represent the value **`An,QA`** under DN rules.
 
-**Đừng hiểu `\2C` là một dấu phẩy phân tách RDN.** Nó là byte đã được escape nằm bên trong giá trị attribute.
+**Do not interpret `\2C` as an RDN-separating comma.** It is an escaped byte inside the attribute value.
 
-Các chữ số hex trong escape biểu diễn **octet**, không phải một số Unicode code point ở mọi trường hợp.
+The hex digits in an escape represent an **octet**, not a Unicode code point in general.
 
-### 2.4. Dấu backslash có thêm một lớp nghĩa khi viết code Java
+### 2.4. Backslashes Have an Extra Layer of Meaning in Java Source Code
 
-Cần phân biệt **DN text thực tế** với **chuỗi literal trong Java source**:
+Distinguish the **actual DN text** from a **string literal in Java source**:
 
 ```text
-DN text khi gửi tới LDAP parser:
+DN text sent to the LDAP parser:
 cn=Nguyễn\, An,ou=people,dc=example,dc=org
 ```
 
 ```java
-// Java source: dùng \\ để tạo một ký tự backslash thực.
+// Java source: use \\ to produce one actual backslash character.
 String dnText =
     "cn=Nguyễn\\, An,ou=people,dc=example,dc=org";
 ```
 
-Nếu viết `"\,"` trực tiếp trong Java source, chương trình sẽ gặp **illegal escape character**, vì Java không hỗ trợ `\,` như một escape của chính ngôn ngữ Java.
+If you write `"\,"` directly in Java source, the compiler throws an **illegal escape character** error because Java does not support `\,` as a Java language escape.
 
-Đây là **hai tầng encoding khác nhau**:
+These are **two separate encoding layers**:
 
-1. `\\` trong Java string literal tạo **một ký tự backslash** trong đối tượng `String`.
-2. `\,` trong DN text dùng **một ký tự backslash** đó để escape dấu phẩy theo RFC 4514.
+1. `\\` in a Java string literal creates **one backslash character** in the `String` object.
+2. `\,` in the DN text uses that **single backslash character** to escape the comma per RFC 4514.
 
-Số lượng backslash khi xem *source code*, *debugger*, *JSON response* và *LDIF* có thể khác nhau vì mỗi lớp có cú pháp escaping riêng.
+The number of backslashes you see in *source code*, *debuggers*, *JSON responses*, and *LDIF* may differ because each layer has its own escaping syntax.
 
-## 3. Unicode và DN: UTF-8, ký tự tiếng Việt và ký tự tổ hợp
+## 3. Unicode and DNs: UTF-8, Vietnamese Characters, and Combining Characters
 
-LDAP DN không bị giới hạn ở ASCII. Giá trị RDN có thể chứa chữ có dấu và nhiều ký tự Unicode khác, ví dụ:
+LDAP DNs are not restricted to ASCII. RDN values can contain accented letters and many other Unicode characters, for example:
 
 ```text
 cn=Nguyễn Ánh,ou=people,dc=example,dc=org
@@ -183,68 +183,68 @@ cn=Đặng Minh,ou=people,dc=example,dc=org
 cn=Chloé Martin,ou=people,dc=example,dc=org
 ```
 
-Trong cách biểu diễn DN dạng Unicode, ký tự hợp lệ không thuộc nhóm đặc biệt **không bắt buộc phải escape** chỉ vì nó khác ASCII. Khi truyền qua LDAP protocol, các ký tự được mã hóa theo **UTF-8** phù hợp cú pháp và quy tắc giao thức.
+In Unicode DN representation, valid characters outside the special set **do not have to be escaped** merely because they are non-ASCII. When transmitted over the LDAP protocol, characters are encoded in **UTF-8** according to protocol syntax and rules.
 
-**Hai việc khác nhau:**
+**Two different things:**
 
-- Viết chữ `é` trực tiếp trong DN text.
-- Viết các **byte UTF-8** tạo thành `é` dưới dạng hex escape.
+- Writing the character `é` directly in DN text.
+- Writing the **UTF-8 bytes** that make up `é` as hex escapes.
 
-### 3.1. Ví dụ Unicode dạng ký tự trực tiếp và hex octet
+### 3.1. Direct Unicode Character vs. Hex Octet Example
 
-Chữ `é` có Unicode code point `U+00E9` và mã hóa UTF-8 gồm **hai byte**:
+The letter `é` has Unicode code point `U+00E9` and a **two-byte** UTF-8 encoding:
 
 ```text
-Ký tự:      é
+Character:  é
 Code point: U+00E9
 UTF-8:      C3 A9 (hex)
 
-DN text Unicode:
+Unicode DN text:
 cn=José,ou=people,dc=example,dc=org
 
-DN text với UTF-8 octet escape:
+DN text with UTF-8 octet escapes:
 cn=Jos\C3\A9,ou=people,dc=example,dc=org
 ```
 
-Theo RFC 4514, các octet `\C3\A9` được giải mã thành chuỗi byte UTF-8 tương ứng với ký tự `é`. **Không được dùng `\E9` để biểu diễn trực tiếp code point U+00E9 theo suy đoán**, vì `E9` một mình **không phải một chuỗi UTF-8 hợp lệ cho ký tự này**.
+Under RFC 4514, the octets `\C3\A9` decode to the UTF-8 byte sequence for `é`. **Never use `\E9` by guessing directly from code point U+00E9**, because `E9` alone is **not a valid UTF-8 sequence for this character**.
 
-Với nhiều ký tự Unicode khác, mỗi ký tự có thể chiếm 2, 3 hoặc 4 byte UTF-8. Nếu phải escape ở mức octet, hãy escape **từng byte của UTF-8**, không tự chuyển code point thành `\HH` theo giá trị số của nó.
+For many other Unicode characters, each character can occupy 2, 3, or 4 UTF-8 bytes. When escaping at the octet level, escape **each byte of UTF-8**, rather than converting the numeric code point directly to `\HH`.
 
-### 3.2. Ví dụ người dùng tiếng Việt có dấu phẩy
+### 3.2. Example of a Vietnamese User with a Comma
 
-Giá trị của attribute `cn` là:
+Suppose the `cn` attribute value is:
 
 ```text
 Nguyễn, An
 ```
 
-DN text có thể viết:
+The DN text can be written:
 
 ```text
 cn=Nguyễn\, An,ou=people,dc=example,dc=org
 ```
 
-Ở đây:
+Here:
 
-- **`Nguyễn`** giữ nguyên Unicode.
-- Dấu phẩy **trong `cn`** được escape bằng `\,`.
-- Dấu phẩy **giữa các RDN** vẫn là ký hiệu phân tách như bình thường.
+- **`Nguyễn`** stays in Unicode.
+- The comma **inside `cn`** is escaped with `\,`.
+- The commas **between RDNs** remain normal delimiters.
 
-Không vì xuất hiện chữ có dấu mà tự escape cả dấu cách hoặc mọi byte Unicode. Chỉ cần biểu diễn đúng quy tắc, hoặc để API DN builder xử lý toàn bộ.
+Do not escape spaces or every Unicode byte just because accented characters appear. Simply follow the rules, or let a DN builder API handle everything.
 
-### 3.3. Unicode tổ hợp và normalization
+### 3.3. Combining Unicode Characters and Normalization
 
-Một ký tự hiển thị giống nhau có thể có nhiều cách biểu diễn Unicode. Ví dụ chữ `é`:
+Visually identical characters can have multiple Unicode representations. For example, the letter `é`:
 
 ```text
 NFC (composed):
 é = U+00E9
 
 Decomposed:
-e + dấu sắc tổ hợp = U+0065 U+0301
+e + combining acute accent = U+0065 U+0301
 ```
 
-Trong Java:
+In Java:
 
 ```java
 import java.text.Normalizer;
@@ -260,32 +260,32 @@ String nfc =
 System.out.println(composed.equals(nfc));         // true
 ```
 
-**Không đồng nhất Java `String.equals(...)` với LDAP DN equality.** Việc so khớp giá trị trong directory phụ thuộc LDAP attribute syntax, matching rule, normalization và implementation server. Một số tình huống Unicode có thể được xem là tương đương bởi matching rule, nhưng **không có quy tắc ứng dụng phổ quát** “mọi chuỗi nhìn giống nhau là cùng entry”.
+**Do not equate Java `String.equals(...)` with LDAP DN equality.** Value matching in a directory depends on LDAP attribute syntax, matching rules, normalization, and server implementation. Certain Unicode forms may be treated as equivalent by matching rules, yet there is **no universal application rule** saying "any visually similar strings refer to the same entry."
 
-Gợi ý thiết kế:
+Design guidelines:
 
-1. Với **DN do LDAP server trả về**, giữ và sử dụng giá trị thật của nó; không thay đổi Unicode theo phỏng đoán.
-2. Với **tên mới do ứng dụng tạo**, nếu có chính sách chuẩn hóa Unicode (ví dụ NFC), áp dụng nhất quán **trước** khi tạo RDN và trước khi kiểm tra uniqueness.
-3. Với **login ID**, không tự đổi NFC/NFKC, chữ hoa/thường hoặc bỏ dấu nếu chưa có quy tắc xác thực được directory và ứng dụng thống nhất.
-4. Tránh dùng phép so sánh chuỗi hiển thị để kết luận hai DN chỉ tới cùng entry; khi cần danh tính bền vững, xem xét ID do directory thực sự bảo đảm.
+1. For **DNs returned by the LDAP server**, preserve and use their exact values; do not alter Unicode by guesswork.
+2. For **new names created by the application**, if a Unicode normalization policy (such as NFC) exists, apply it consistently **before** constructing the RDN and before checking uniqueness.
+3. For **login IDs**, do not automatically apply NFC/NFKC, case folding, or diacritic stripping unless the directory and application agree on that authentication rule.
+4. Avoid relying on display-string comparisons to conclude two DNs refer to the same entry; when durable identity is needed, use an ID genuinely guaranteed by the directory.
 
-### 3.4. Unicode có thể hợp lệ về cú pháp nhưng không hợp lệ theo nghiệp vụ
+### 3.4. Unicode Can Be Syntactically Valid Yet Business-Invalid
 
-Một DN parse được có thể chứa:
+A parseable DN may contain:
 
-- Dấu cách đặc biệt hoặc **non-breaking space**.
-- Ký tự điều khiển hay ký tự vô hình.
-- Ký tự có hình dạng gần giống chữ Latin (*confusable characters*).
-- Dấu tổ hợp Unicode tạo chuỗi khó đọc.
-- Emoji hoặc ký tự không thuộc tập đặt tên được tổ chức cho phép.
+- Special spaces or **non-breaking spaces**.
+- Control characters or invisible characters.
+- Visually similar Latin-like characters (*confusable characters*).
+- Combining Unicode marks producing unreadable strings.
+- Emojis or characters outside the organization's permitted naming set.
 
-Đây **không tự động là LDAP injection**. Tuy nhiên, chúng có thể gây nhầm lẫn, giả mạo tên hiển thị, va chạm theo chính sách hoặc lỗi tích hợp. **Escaping chỉ bảo vệ cấu trúc DN**; còn quy tắc ký tự cho phép, độ dài, chuẩn hóa Unicode và quyền tạo entry là trách nhiệm riêng.
+These are **not automatically LDAP injection**. However, they can cause confusion, display-name spoofing, policy collisions, or integration failures. **Escaping only protects DN structure**; permitted character sets, length limits, Unicode normalization, and entry creation permissions are separate responsibilities.
 
-## 4. Parse DN bằng javax.naming.ldap.LdapName
+## 4. Parsing DNs with javax.naming.ldap.LdapName
 
-JDK có interface `javax.naming.Name`, implementation `javax.naming.ldap.LdapName` và class `javax.naming.ldap.Rdn`.
+The JDK provides the `javax.naming.Name` interface, the `javax.naming.ldap.LdapName` implementation, and the `javax.naming.ldap.Rdn` class.
 
-Ví dụ đọc một DN chứa dấu phẩy được escape:
+Example reading a DN containing an escaped comma:
 
 ```java
 import javax.naming.ldap.LdapName;
@@ -308,18 +308,18 @@ public final class LdapNameReader {
 }
 ```
 
-Parser diễn giải `\,` là **một dấu phẩy trong value**, vì thế RDN cụ thể nhất có giá trị `Nguyễn, An`.
+The parser interprets `\,` as **a comma inside the value**, so the most specific RDN has value `Nguyễn, An`.
 
-### 4.1. Thứ tự JNDI ngược chiều hiển thị văn bản
+### 4.1. JNDI Order Is Opposite to Text Display Order
 
-DN thường được viết từ **entry cụ thể nhất bên trái** tới phần gần gốc bên phải:
+DNs are normally written from the **most specific entry on the left** to the root side on the right:
 
 ```text
 cn=Nguyễn\, An,ou=people,dc=example,dc=org
 ^ leaf                                 ^ root-side
 ```
 
-Nhưng `LdapName.get(0)` trả **component gần gốc nhất**:
+However, `LdapName.get(0)` returns the **component closest to the root**:
 
 ```java
 LdapName dn = new LdapName(
@@ -330,38 +330,38 @@ System.out.println(dn.get(0)); // dc=org
 System.out.println(dn.get(1)); // dc=example
 System.out.println(dn.get(2)); // ou=people
 
-// Component cụ thể nhất nằm ở chỉ số n - 1.
+// Most specific component is at index n - 1.
 System.out.println(dn.get(3)); // cn=Nguyễn\, An
 ```
 
-**Không dùng `dn.get(0)` để lấy RDN của user.** Dùng `dn.getRdn(dn.size() - 1)` hoặc `dn.get(dn.size() - 1)` nếu cần RDN leaf.
+**Do not use `dn.get(0)` to retrieve the user's RDN.** Use `dn.getRdn(dn.size() - 1)` or `dn.get(dn.size() - 1)` when you need the leaf RDN.
 
-### 4.2. LdapName parse đúng cú pháp không chứng minh entry tồn tại
+### 4.2. Valid Syntax Parsing in LdapName Does Not Prove the Entry Exists
 
-`new LdapName(text)` chỉ xác minh tên có thể được diễn giải theo cú pháp LDAP DN của JNDI. Nó **không**:
+`new LdapName(text)` only verifies that the name can be interpreted according to JNDI's LDAP DN syntax. It does **not**:
 
-- Mở kết nối và tìm entry trên server.
-- Kiểm tra `objectClass` hay các attribute bắt buộc.
-- Xác minh giá trị `uid` có thuộc naming rule được directory cho phép.
-- Kiểm tra bind principal có quyền đọc/ghi.
-- Bảo đảm DN nằm trong nhánh được ứng dụng cấp quyền.
-- Bảo đảm không trùng với entry hiện tại.
+- Open a connection and locate the entry on the server.
+- Check `objectClass` or mandatory attributes.
+- Verify that the `uid` value obeys the directory's naming rules.
+- Check whether the bind principal has read/write permission.
+- Guarantee that the DN lies within an application-authorized branch.
+- Guarantee that it does not collide with an existing entry.
 
-Ví dụ một DN `uid=unknown,ou=people,dc=example,dc=org` vẫn parse được dù server chưa hề có entry nào như vậy.
+For example, `uid=unknown,ou=people,dc=example,dc=org` still parses cleanly even if the server has never held such an entry.
 
-## 5. Xây RDN an toàn bằng javax.naming.ldap.Rdn
+## 5. Building RDNs Safely with javax.naming.ldap.Rdn
 
-Để xây DN từ dữ liệu động, hãy sử dụng **cấu trúc type/value**, không coi input là một đoạn cú pháp DN.
+To build DNs from dynamic data, use **type/value structures** instead of treating input as a DN syntax fragment.
 
-### 5.1. Đừng nối chuỗi từ giá trị RDN
+### 5.1. Do Not Concatenate Strings from RDN Values
 
-Ví dụ input người dùng:
+Example user input:
 
 ```text
 qa,ou=admins
 ```
 
-Không nên làm:
+Do not do this:
 
 ```java
 String loginId = "qa,ou=admins";
@@ -370,15 +370,15 @@ String dnText =
     "uid=" + loginId + ",ou=people,dc=example,dc=org";
 ```
 
-Kết quả sẽ có dạng:
+The result looks like:
 
 ```text
 uid=qa,ou=admins,ou=people,dc=example,dc=org
 ```
 
-Ở đây ký tự `,` và `=` của input bị hiểu thành **RDN mới `ou=admins`**, khiến **cấu trúc DN khác ý định**. Đây là một biến thể của lỗi **DN construction/injection**.
+Here the `,` and `=` in the input are interpreted as a **new `ou=admins` RDN**, changing the **DN structure away from what was intended**. This is a variant of the **DN construction/injection** bug.
 
-Đúng hơn, hãy coi toàn bộ `qa,ou=admins` là **giá trị của attribute `uid`**:
+Instead, treat the entire `qa,ou=admins` as the **value of the `uid` attribute**:
 
 ```java
 import javax.naming.ldap.Rdn;
@@ -391,11 +391,11 @@ System.out.println(userRdn);
 // uid=qa\,ou\=admins
 ```
 
-Ký tự `,` và `=` giờ được biểu diễn như **dữ liệu trong giá trị**, không phải là ranh giới tên.
+The `,` and `=` characters are now represented as **data inside the value**, not name boundaries.
 
-**Lưu ý:** Việc một username chứa dấu phẩy/dấu bằng được **escape đúng cú pháp** không có nghĩa hệ thống nên cho phép username đó. Quy tắc đặt tên nghiệp vụ cần kiểm tra riêng.
+**Note:** Just because a username containing commas/equals signs is **syntactically escaped properly** does not mean the system should allow that username. Business naming rules must still be validated separately.
 
-### 5.2. Tạo DN đầy đủ từ danh sách Rdn
+### 5.2. Creating a Full DN from a List of Rdns
 
 ```java
 import java.util.List;
@@ -418,13 +418,13 @@ public final class FullDnFactory {
 }
 ```
 
-Khi `loginId = "qa,ou=admins"`, `Rdn` sẽ mã hóa ký tự đặc biệt trong **giá trị `uid`**, bảo toàn cấu trúc gồm 4 RDN.
+When `loginId = "qa,ou=admins"`, `Rdn` encodes special characters within the **`uid` value**, preserving the 4-RDN structure.
 
-**Cẩn thận thứ tự:** Constructor `new LdapName(List<Rdn>)` nhận danh sách theo thứ tự **gần gốc tới leaf**. Vì vậy `dc=org` đứng đầu danh sách và `uid=...` đứng cuối. Trong chuỗi DN được xuất ra, thứ tự đọc lại là `uid=...,ou=people,dc=example,dc=org`.
+**Watch the ordering:** The `new LdapName(List<Rdn>)` constructor takes the list ordered **from root-side to leaf**. Thus `dc=org` is first in the list and `uid=...` is last. In the output DN string, the reading order becomes `uid=...,ou=people,dc=example,dc=org`.
 
-### 5.3. Rdn.escapeValue và Rdn.unescapeValue
+### 5.3. Rdn.escapeValue and Rdn.unescapeValue
 
-Java còn cung cấp các helper:
+Java also provides helper methods:
 
 ```java
 import javax.naming.ldap.Rdn;
@@ -434,33 +434,33 @@ String encoded = Rdn.escapeValue(raw);
 Object decoded = Rdn.unescapeValue(encoded);
 
 System.out.println(encoded);
-// Có các escape cần thiết cho dấu phẩy và dấu cộng.
+// Contains the necessary escapes for comma and plus sign.
 
 System.out.println(decoded);
 // Nguyễn, An + QA
 ```
 
-Các helper này **dành cho giá trị RDN**, không phải để escape toàn bộ DN hoàn chỉnh hoặc LDAP filter.
+These helpers are **for RDN values**, not for escaping a complete DN or an LDAP filter.
 
-Một vài cảnh báo:
+A few caveats:
 
-- `escapeValue(...)` có thể xuất một cách biểu diễn hợp lệ mà **khác chính tả escape** bạn tự dự đoán. Không nên viết test chỉ so sánh chuỗi với một kiểu formatting quá cụ thể khi ngữ nghĩa mới là điều quan trọng.
-- `unescapeValue(...)` trả về `Object`. Trong trường hợp cú pháp thể hiện dữ liệu nhị phân, giá trị có thể là dạng khác `String`; đừng luôn ép kiểu.
-- Với DN hoàn chỉnh, dùng `LdapName`; với giá trị RDN riêng lẻ, dùng `Rdn`/helper tương ứng.
+- `escapeValue(...)` may produce a valid representation whose **escape spelling differs** from what you manually expected. Do not write tests asserting one overly specific escape formatting when semantic preservation is what matters.
+- `unescapeValue(...)` returns `Object`. When syntax represents binary data, the value may be something other than `String`; do not always cast blindly.
+- For complete DNs, use `LdapName`; for individual RDN values, use `Rdn`/its helpers.
 
-## 6. LdapNameBuilder trong Spring LDAP
+## 6. LdapNameBuilder in Spring LDAP
 
-Spring LDAP cung cấp `org.springframework.ldap.support.LdapNameBuilder` để tạo DN từ các thành phần an toàn hơn và ít nhầm thứ tự.
+Spring LDAP provides `org.springframework.ldap.support.LdapNameBuilder` to construct DNs from components more safely and with less risk of ordering mistakes.
 
-### 6.1. Tạo DN tương đối với một base DN
+### 6.1. Building a DN Relative to a Base DN
 
-Giả sử `ContextSource` có base:
+Suppose `ContextSource` has the base:
 
 ```text
 dc=example,dc=org
 ```
 
-Lúc này nhiều API `LdapTemplate` nhận DN **tương đối với base**.
+Then many `LdapTemplate` APIs accept a DN **relative to the base**.
 
 ```java
 import javax.naming.Name;
@@ -478,15 +478,15 @@ public final class RelativeDnFactory {
 }
 ```
 
-Nếu `loginId = "an,qa"`, DN tương đối biểu diễn:
+If `loginId = "an,qa"`, the relative DN represents:
 
 ```text
 uid=an\,qa,ou=people
 ```
 
-Dấu phẩy trong `loginId` không tạo thêm RDN. `LdapNameBuilder.add("uid", loginId)` nhận một **attribute type cố định** và **giá trị**; builder chịu trách nhiệm biểu diễn giá trị đúng cú pháp DN.
+The comma in `loginId` does not create an extra RDN. `LdapNameBuilder.add("uid", loginId)` takes a **fixed attribute type** and a **value**; the builder is responsible for representing the value according to DN syntax.
 
-### 6.2. Tạo DN đầy đủ có Unicode và dấu cộng
+### 6.2. Building a Full DN with Unicode and a Plus Sign
 
 ```java
 Name fullDn = LdapNameBuilder
@@ -499,34 +499,34 @@ System.out.println(fullDn);
 // cn=Nguyễn\, An \+ QA,ou=people,dc=example,dc=org
 ```
 
-Về ngữ nghĩa, `cn` chứa đúng giá trị `Nguyễn, An + QA`. Dù thư viện chọn cách escape bằng ký tự hoặc octet hex, việc parse lại DN phải giữ nguyên cấu trúc và giá trị.
+Semantically, `cn` holds the exact value `Nguyễn, An + QA`. Whether the library escapes using characters or hex octets, re-parsing the DN must preserve both structure and value.
 
-### 6.3. Tại sao builder không thay thế kiểm tra input?
+### 6.3. Why the Builder Does Not Replace Input Validation
 
-Builder bảo vệ **cấu trúc DN**. Ứng dụng vẫn phải kiểm tra:
+The builder protects **DN structure**. The application must still verify:
 
-- `loginId` có rỗng, quá dài hoặc chứa ký tự bị chính sách cấm không?
-- Attribute type có thuộc **allowlist** không (ví dụ `uid` hoặc `cn`)?
-- Entry dự định tạo có nằm đúng OU được caller phép quản lý không?
-- DN mới có trùng với entry khác không?
-- Server có cho phép RDN và `objectClass` đó không?
-- Người gọi có quyền create/rename/bind theo nghiệp vụ không?
+- Is `loginId` empty, overly long, or containing policy-prohibited characters?
+- Is the attribute type on an **allowlist** (e.g., `uid` or `cn`)?
+- Does the entry being created lie under an OU the caller is permitted to manage?
+- Does the new DN collide with another entry?
+- Does the server permit that RDN and `objectClass`?
+- Does the caller have create/rename/bind rights under business rules?
 
-Không nhận cả một chuỗi DN hoàn chỉnh do client gửi rồi giả định chỉ vì `new LdapName(...)` parse được thì giá trị đã “được escape an toàn”.
+Never accept an entire client-supplied DN string and assume that because `new LdapName(...)` parses it, its values were "safely escaped."
 
-## 7. RDN đa trị và ký tự dấu cộng
+## 7. Multi-Valued RDNs and the Plus Sign
 
-Một RDN đa trị chứa **nhiều attribute-value assertion** trong **một component**, phân tách bằng dấu cộng `+`.
+A multi-valued RDN contains **multiple attribute-value assertions** within **one component**, separated by a plus sign `+`.
 
-Ví dụ:
+Example:
 
 ```text
 cn=Nguyễn\, An+uid=an.nguyen,ou=people,dc=example,dc=org
 ```
 
-RDN đầu tiên có hai cặp type/value, nhưng DN vẫn có **4 RDN**.
+The first RDN has two type/value pairs, yet the DN still has **4 RDNs**.
 
-### 7.1. Tạo RDN đa trị có dữ liệu đặc biệt
+### 7.1. Building a Multi-Valued RDN with Special Data
 
 ```java
 import java.util.List;
@@ -556,9 +556,9 @@ public final class MultiValuedRdnExample {
 }
 ```
 
-`Rdn(attributes)` tạo **một RDN chứa hai cặp**; nó không biến dấu `+` nằm trong giá trị `an+qa` thành dấu phân tách, vì đã nhận giá trị qua cấu trúc JNDI.
+`Rdn(attributes)` builds **one RDN containing two pairs**; it does not turn the `+` inside `an+qa` into a delimiter, because it receives the value through JNDI's structured API.
 
-Đọc một RDN đa trị:
+Reading a multi-valued RDN:
 
 ```java
 LdapName dn = MultiValuedRdnExample.build();
@@ -566,46 +566,46 @@ LdapName dn = MultiValuedRdnExample.build();
 Rdn leaf = dn.getRdn(dn.size() - 1);
 
 System.out.println(leaf.size());        // 2
-System.out.println(leaf.toAttributes()); // cn và uid
+System.out.println(leaf.toAttributes()); // cn and uid
 ```
 
-**Không dựa vào thứ tự in ra của các assertion** trong RDN đa trị để xác định danh tính. Nếu cần kiểm tra từng type/value, dùng `leaf.toAttributes()` thay vì chỉ nhìn vào `leaf.getType()`/`getValue()` rồi giả định RDN chỉ có một cặp.
+**Do not rely on the printed order of assertions** inside a multi-valued RDN to determine identity. When checking individual types/values, use `leaf.toAttributes()` instead of looking only at `leaf.getType()`/`getValue()` and assuming the RDN has a single pair.
 
-### 7.2. Không nên dùng regex tách dấu +
+### 7.2. Do Not Use Regex to Split `+`
 
-Dòng:
+The line:
 
 ```text
 cn=R\+D+uid=an\+qa,ou=people,dc=example,dc=org
 ```
 
-có hai dấu cộng được escape (nằm trong value) và một dấu cộng không escape (phân tách assertion). Một phép `split("\\+")` bằng regex Java trên văn bản DN sẽ không đủ vì còn phụ thuộc số backslash, escaping hex và các cú pháp hợp lệ khác.
+contains two escaped plus signs (inside values) and one unescaped plus sign (separating assertions). A Java `split("\\+")` regex on DN text will fall short because it depends on backslash counts, hex escapes, and other valid syntax variations.
 
-**Dùng `LdapName` và `Rdn` để phân tích**, không tự xây parser bằng `split(",")`, `split("+")` hoặc regex đơn giản.
+**Use `LdapName` and `Rdn` to parse**, rather than building custom parsers with `split(",")`, `split("+")`, or naive regular expressions.
 
-## 8. DN escaping khác LDAP search filter escaping
+## 8. DN Escaping Differs from LDAP Search Filter Escaping
 
-Đây là một trong những nhầm lẫn bảo mật quan trọng nhất khi dùng Spring Data LDAP.
+This is one of the most important security distinctions when using Spring Data LDAP.
 
-**DN** chỉ định **tên/vị trí** của entry. **LDAP filter** là biểu thức **điều kiện truy vấn**. Hai chuỗi dùng hai quy tắc escaping khác nhau:
+A **DN** specifies an entry's **name/location**. An **LDAP filter** is a **query condition expression**. The two strings follow different escaping rules:
 
-| Mục đích | Chuẩn | Ví dụ API |
+| Purpose | Standard | API Example |
 | --- | --- | --- |
-| Xây DN/RDN | **RFC 4514** | `Rdn`, `LdapName`, `LdapNameBuilder` |
-| Xây LDAP search filter | **RFC 4515** | `LdapQueryBuilder.where("uid").is(value)` |
-| Đặt DN trong Java source | Java language escaping | `"cn=An\\, QA,..."` |
-| Ghi DN vào LDIF | **RFC 2849** cộng quy tắc DN | `dn:` hoặc `dn::` |
-| Ghi DN trong YAML | YAML quoting cộng quy tắc DN | Single quotes hoặc escape đúng double quotes |
+| Build DN/RDN | **RFC 4514** | `Rdn`, `LdapName`, `LdapNameBuilder` |
+| Build LDAP search filter | **RFC 4515** | `LdapQueryBuilder.where("uid").is(value)` |
+| Place DN in Java source | Java language escaping | `"cn=An\\, QA,..."` |
+| Write DN in LDIF | **RFC 2849** plus DN rules | `dn:` or `dn::` |
+| Write DN in YAML | YAML quoting plus DN rules | Single quotes or properly escaped double quotes |
 
-### 8.1. Cùng một input phải đi qua đúng API của ngữ cảnh
+### 8.1. The Same Input Must Go Through the Context's Own API
 
-Giả sử username nhập là:
+Suppose the entered username is:
 
 ```text
 an*(qa)
 ```
 
-Nếu xây DN theo naming convention `uid=<loginId>`, hãy dùng:
+When building a DN under the `uid=<loginId>` naming convention, use:
 
 ```java
 Name relativeDn = LdapNameBuilder
@@ -614,7 +614,7 @@ Name relativeDn = LdapNameBuilder
     .build();
 ```
 
-Nếu tìm người dùng theo attribute `uid`, hãy dùng:
+When searching for the user by the `uid` attribute, use:
 
 ```java
 import java.util.List;
@@ -644,28 +644,28 @@ public final class UserSearchExample {
 }
 ```
 
-`where("uid").is(loginId)` xử lý giá trị như **filter assertion value**. Đừng viết:
+`where("uid").is(loginId)` handles the value as a **filter assertion value**. Do not write:
 
 ```java
-// KHÔNG NÊN: có thể tạo filter khác ý định hoặc LDAP injection.
+// DO NOT DO THIS: can produce an unintended filter or LDAP injection.
 String filter = "(uid=" + loginId + ")";
 ```
 
-Ví dụ ký tự `*` trong filter biểu thị wildcard/trường hợp presence khi không được escape, trong khi nó không phải dấu phân tách RDN theo cách giống dấu phẩy. Vì vậy:
+For example, `*` in a filter indicates a wildcard/presence check when unescaped, whereas it is not an RDN delimiter the way a comma is. Therefore:
 
-- Đúng cú pháp DN **không đồng nghĩa** đúng cú pháp filter.
-- Escape bằng `Rdn.escapeValue(loginId)` rồi đưa vào filter **không phải cách an toàn được khuyến nghị**.
-- Escape bằng hàm filter rồi dùng nó làm giá trị RDN **cũng sai lớp cú pháp**.
+- Valid DN syntax **does not mean** valid filter syntax.
+- Escaping with `Rdn.escapeValue(loginId)` and inserting into a filter is **not a safe recommended practice**.
+- Escaping with a filter helper and using it as an RDN value **is also the wrong syntax layer**.
 
-### 8.2. Tìm group theo member là một bài toán hai tầng
+### 8.2. Finding Groups by Member Is a Two-Layer Problem
 
-Với `groupOfNames`, attribute `member` lưu **full DN** của user:
+With `groupOfNames`, the `member` attribute stores the user's **full DN**:
 
 ```text
 member: uid=an\,qa,ou=people,dc=example,dc=org
 ```
 
-Để tìm group trực tiếp chứa user đó:
+To find groups directly containing that user:
 
 ```java
 import javax.naming.Name;
@@ -684,20 +684,20 @@ public final class GroupFilterFactory {
 }
 ```
 
-Ở đây có **hai bước tách biệt**:
+There are **two distinct steps** here:
 
-1. `userFullDn` được xây hoặc lấy như một **LDAP DN hợp lệ** (RFC 4514).
-2. `where("member").is(...)` đặt DN vào **giá trị của filter**, được filter builder xử lý theo RFC 4515.
+1. `userFullDn` is built or obtained as a **valid LDAP DN** (RFC 4514).
+2. `where("member").is(...)` puts the DN into a **filter value**, processed by the filter builder per RFC 4515.
 
-Không nội suy `userFullDn` vào `"(member=" + dn + ")"`; DN có thể chứa dấu gạch chéo ngược và những ký tự khiến filter phải escape khác với DN.
+Do not interpolate `userFullDn` into `"(member=" + dn + ")"`; a DN can contain backslashes and characters that must be escaped differently in a filter than in a DN.
 
-## 9. DN có Unicode trong LDIF và application.yml
+## 9. Unicode DNs in LDIF and application.yml
 
-### 9.1. LDIF có một lớp encoding riêng
+### 9.1. LDIF Has Its Own Encoding Layer
 
-LDIF là định dạng văn bản biểu diễn entry và các thay đổi LDAP (RFC 2849). Cú pháp DN phải đúng **RFC 4514**, nhưng việc ghi dòng vào **LDIF** còn phải tuân thủ quy tắc biểu diễn giá trị.
+LDIF is a text format representing LDAP entries and changes (RFC 2849). DN syntax must follow **RFC 4514**, while writing lines into **LDIF** must also obey LDIF value representation rules.
 
-Ví dụ DN ASCII với dấu phẩy nằm trong giá trị RDN:
+Example ASCII DN with a comma inside the RDN value:
 
 ```ldif
 dn: cn=An\, QA,ou=people,dc=example,dc=org
@@ -708,18 +708,18 @@ cn: An, QA
 sn: QA
 ```
 
-Trong LDIF, hai dấu phẩy ở dòng DN có vai trò khác nhau:
+In LDIF, the two commas on the DN line play different roles:
 
-- `\,` là dấu phẩy trong **giá trị RDN**.
-- `,ou=people` và `,dc=...` phân tách các RDN.
+- `\,` is a comma inside the **RDN value**.
+- `,ou=people` and `,dc=...` separate RDNs.
 
-**Với Unicode non-ASCII**, theo yêu cầu biểu diễn LDIF chuẩn, giá trị chứa octet không an toàn cần được xuất **base64** bằng `::` thay vì luôn ghi ký tự Unicode thẳng sau `dn:`:
+**For non-ASCII Unicode**, per standard LDIF representation requirements, values containing unsafe octets must be exported as **base64** using `::` instead of always writing raw Unicode characters directly after `dn:`:
 
 ```text
-dn:: <base64 của UTF-8 DN text>
+dn:: <base64 of UTF-8 DN text>
 ```
 
-Dòng `dn::` phía trên chỉ là mô tả cú pháp, **không phải một entry LDIF có thể import ngay**. Để tạo giá trị base64 chính xác bằng Java:
+The `dn::` line above is only a syntax illustration, **not an immediately importable LDIF entry**. To generate the exact base64 value in Java:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -735,16 +735,16 @@ String encoded = Base64.getEncoder().encodeToString(
 System.out.println("dn:: " + encoded);
 ```
 
-**Cần phân biệt hai loại mã hóa:**
+**Distinguish the two encodings:**
 
-- `\` trong DN text bảo vệ **cấu trúc DN** (ví dụ dấu phẩy là một phần giá trị).
-- Base64 trong LDIF bảo vệ **biểu diễn dòng chứa octet không an toàn**.
+- `\` in DN text protects **DN structure** (for example, keeping a comma as part of a value).
+- Base64 in LDIF protects **line representation containing unsafe octets**.
 
-Base64 **không thay thế** DN escaping. Nếu DN text đã sai cấu trúc, đem nó đi base64 chỉ bảo toàn một **DN sai**.
+Base64 **does not replace** DN escaping. If the DN text is already structurally malformed, base64-encoding it simply preserves a **malformed DN**.
 
-### 9.2. YAML và dấu backslash
+### 9.2. YAML and the Backslash
 
-Khi đặt DN có backslash escape trong `application.yml`, cần nhớ **YAML double-quoted string có quy tắc escape riêng**. Ví dụ đơn giản, có thể dùng **single quotes** để giữ nguyên backslash DN:
+When placing a DN with backslash escapes in `application.yml`, remember that **YAML double-quoted strings have their own escape rules**. For simple cases, use **single quotes** to preserve DN backslashes verbatim:
 
 ```yaml
 app:
@@ -752,41 +752,41 @@ app:
     example-user-dn: 'cn=An\, QA,ou=people,dc=example,dc=org'
 ```
 
-Giá trị sau khi YAML parser đọc vẫn chứa ký tự `\` đứng trước dấu phẩy.
+After the YAML parser reads it, the value still contains the `\` character before the comma.
 
-Tránh viết `"cn=An\, QA,..."` trong YAML double quotes một cách tùy tiện, bởi `\,` **không phải YAML double-quoted escape hợp lệ** trong nhiều parser. Nếu bắt buộc dùng double quotes, phải encode backslash theo đúng quy tắc YAML.
+Avoid writing `"cn=An\, QA,..."` in YAML double quotes casually, because `\,` is **not a valid YAML double-quoted escape** in many parsers. If double quotes are required, escape backslashes according to YAML rules.
 
-**Đừng nhầm namespace cấu hình:** `app.ldap.example-user-dn` chỉ là property minh họa do ứng dụng tự định nghĩa; Spring Boot dùng nhóm property kết nối tiêu chuẩn `spring.ldap.*` cho URL, base DN, bind DN và password.
+**Do not confuse configuration namespaces:** `app.ldap.example-user-dn` is merely an illustrative application-defined property; Spring Boot uses the standard `spring.ldap.*` connection properties for URL, base DN, bind DN, and password.
 
-### 9.3. JSON, URL và shell còn có quy tắc riêng
+### 9.3. JSON, URLs, and Shells Also Have Their Own Rules
 
-Nếu DN xuất hiện trong JSON, URL hoặc lệnh shell:
+If a DN appears inside JSON, a URL, or a shell command:
 
-- JSON string escape backslash theo cú pháp JSON; DN escaping không tự xử lý lớp này.
-- URL có percent-encoding; đừng dùng percent-encoding thay cho escape RDN.
-- Shell có quoting/expansion; đừng ghép DN raw vào shell command từ input.
-- LDIF dòng `dn::` không phải ký pháp DNS hay phần của `javax.naming.Name`.
+- JSON strings escape backslashes using JSON syntax; DN escaping does not handle this layer.
+- URLs use percent-encoding; do not use percent-encoding as a substitute for RDN escaping.
+- Shells perform quoting/expansion; never concatenate raw DNs from user input into shell commands.
+- An LDIF `dn::` line is not DNS notation or part of `javax.naming.Name`.
 
-Một tên có thể trải qua nhiều lớp encoding, nhưng **mỗi lớp cần được xử lý tại đúng ranh giới**, chỉ một lần và bằng đúng bộ mã hóa của lớp đó.
+A name may pass through several encoding layers, but **each layer must be handled at the right boundary**, once, using that layer's encoder.
 
-## 10. DN đầy đủ, DN tương đối và kiểm tra nhánh bằng Name
+## 10. Full DN, Relative DN, and Branch Checks with Name
 
-Giả sử:
+Suppose:
 
 ```text
 ContextSource base:
 dc=example,dc=org
 
-DN đầy đủ:
+Full DN:
 cn=Nguyễn\, An,ou=people,dc=example,dc=org
 
-DN tương đối với base:
+DN relative to base:
 cn=Nguyễn\, An,ou=people
 ```
 
-Spring LDAP `LdapTemplate` thường nhận **relative DN** với cấu hình `ContextSource`. Ngược lại, attribute `groupOfNames.member` thường lưu **full DN** của user.
+Spring LDAP `LdapTemplate` typically expects a **relative DN** against the `ContextSource` configuration. Conversely, the `groupOfNames.member` attribute normally stores a user's **full DN**.
 
-### 10.1. Tách DN tương đối an toàn
+### 10.1. Extracting a Relative DN Safely
 
 ```java
 import javax.naming.Name;
@@ -817,11 +817,11 @@ public final class RelativeDnConverter {
 }
 ```
 
-`Name.startsWith(base)` kiểm tra **component gần gốc** theo thứ tự JNDI (root-first); nó không phải phép `String.startsWith(...)` trên chuỗi DN. Với tên có cấu trúc, `getSuffix(base.size())` trả phần còn lại cụ thể hơn.
+`Name.startsWith(base)` checks **components closest to the root** in JNDI order (root-first); it is not `String.startsWith(...)` on the DN string. For structured names, `getSuffix(base.size())` returns the remaining more specific portion.
 
-**Không dùng `String.endsWith("dc=example,dc=org")` để làm authorization check**: chuỗi có thể có escape/case/biểu diễn tương đương khác nhau và không phản ánh chính xác ranh giới component. Việc DN nằm dưới base là **một điều kiện cần**, không thay thế quyền của caller đối với entry đó.
+**Do not use `String.endsWith("dc=example,dc=org")` as an authorization check**: strings may differ in escaping, case, or equivalent representations and do not accurately reflect component boundaries. A DN lying under the base is **a necessary condition**, not a substitute for the caller's permissions on that entry.
 
-### 10.2. Lookup một entry có dấu phẩy trong RDN
+### 10.2. Looking Up an Entry with a Comma in Its RDN
 
 ```java
 import javax.naming.Name;
@@ -852,13 +852,13 @@ public final class LdapLookupExample {
 }
 ```
 
-Gọi `lookupName("Nguyễn, An")` sẽ tạo DN có **một RDN leaf `cn`**, với dấu phẩy được escape đúng.
+Calling `lookupName("Nguyễn, An")` constructs a DN with **one `cn` leaf RDN**, with the comma properly escaped.
 
-Tuy nhiên, **chỉ nên lookup bằng DN suy ra** khi naming convention được bảo đảm. Nếu thực thể có RDN `uid` nhưng attribute `cn` vẫn là `Nguyễn, An`, phải **search theo `cn` để tìm DN thật**, không dựng DN `cn=...` rồi giả định entry tồn tại.
+However, **only look up by an inferred DN** when the naming convention is guaranteed. If an entity has a `uid` RDN while its `cn` attribute is `Nguyễn, An`, you must **search by `cn` to find the actual DN** rather than building `cn=...` and assuming the entry exists.
 
-## 11. So sánh DN và định danh trong Spring Data LDAP
+## 11. Comparing DNs and Identities in Spring Data LDAP
 
-Một entity LDAP có thể ánh xạ:
+An LDAP entity can map:
 
 ```java
 import javax.naming.Name;
@@ -909,59 +909,59 @@ public interface PersonRepository
 }
 ```
 
-Phân biệt:
+Distinctions:
 
-- `@Id Name dn`: **DN của entry**, không phải một cột primary key số hay ID LDAP bất biến suốt vòng đời.
-- `@Attribute(name = "uid")`: ánh xạ attribute LDAP `uid` sang property Java `loginId`.
-- `@Entry(base = "ou=people")`: vùng entry so với base của `ContextSource`.
-- `findByLoginId(...)`: tìm theo property Java, sau đó ánh xạ thành LDAP filter theo `uid`; **không phải** parse chuỗi input thành DN.
+- `@Id Name dn`: **the entry's DN**, not a numeric primary key column or an LDAP ID immutable for the entry's entire lifetime.
+- `@Attribute(name = "uid")`: maps the LDAP attribute `uid` to the Java property `loginId`.
+- `@Entry(base = "ou=people")`: the entry region relative to `ContextSource`'s base.
+- `findByLoginId(...)`: searches by the Java property, then translates into an LDAP filter on `uid`; it does **not** parse the input string as a DN.
 
-Nếu user được rename/move, `dn` có thể đổi dù ID người dùng nghiệp vụ không đổi. Ngược lại, `uid` có thể đổi do rename account. Khi cần key ổn định, dùng ID do directory/ứng dụng bảo đảm thật sự (ví dụ `entryUUID` hoặc `objectGUID` theo server), không lấy DN text chỉ vì nó có vẻ duy nhất.
+If a user is renamed or moved, `dn` can change even though the business user identity has not. Conversely, `uid` can change due to an account rename. When you need a stable key, use an ID genuinely guaranteed by the directory or application (such as `entryUUID` or `objectGUID` depending on the server), rather than relying on DN text merely because it looks unique.
 
-### 11.1. Cú pháp được escape đúng không chứng minh schema cho phép
+### 11.1. Proper Syntax Escaping Does Not Prove Schema Permits It
 
-Một tên có dạng:
+A name like:
 
 ```text
 uid=an\,qa,ou=people,dc=example,dc=org
 ```
 
-có thể parse đúng, nhưng LDAP server vẫn có quyền từ chối:
+may parse cleanly, yet the LDAP server can still reject it:
 
-- Username không hợp quy tắc đặt tên của tổ chức.
-- `uid` không được schema của loại entry cho phép làm RDN trong ngữ cảnh đó.
-- Parent `ou=people` không tồn tại.
-- Entry đã tồn tại hoặc account thiếu quyền Add/ModifyDN.
-- `objectClass` yêu cầu những attribute khác (ví dụ `cn` và `sn` với `inetOrgPerson`).
-- ACL không cho đọc hoặc bind vào entry.
+- The username violates the organization's naming policy.
+- `uid` is not permitted by the entry type's schema as an RDN in that context.
+- Parent `ou=people` does not exist.
+- The entry already exists or the account lacks Add/ModifyDN permissions.
+- `objectClass` requires other attributes (such as `cn` and `sn` for `inetOrgPerson`).
+- ACLs deny reading or binding to the entry.
 
-**Escape đúng DN không đồng nghĩa CRUD thành công.** Cần kiểm thử trên directory thật với schema/ACL tương ứng.
+**Proper DN escaping does not guarantee CRUD success.** Always test against a real directory with the corresponding schema and ACLs.
 
-## 12. Những lỗi thường gặp khi escape DN và Unicode
+## 12. Common Errors When Escaping DNs and Unicode
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `InvalidNameException` khi tên có dấu phẩy | Nối raw input vào DN, dấu phẩy thành separator | Dùng `Rdn`/`LdapNameBuilder` với type/value |
-| DN có thêm OU ngoài dự kiến | Input `an,ou=admins` bị diễn giải là đoạn DN | Không nối chuỗi; dùng builder và kiểm tra nhánh |
-| Mất dấu `+` trong tên | Dấu cộng chưa escape thành phân tách RDN đa trị | Dùng `new Rdn("cn", value)` |
-| Tên có khoảng trắng đầu/cuối bị đổi | Ứng dụng `trim()` hoặc DN text không escape vị trí | Quy định chính sách chuẩn hóa; builder bảo toàn cấu trúc |
-| Giá trị bắt đầu bằng `#` parse sai | Không escape ký tự ở đầu value | Dùng `Rdn`; ví dụ `cn=\#team` |
-| Tên chứa backslash parse sai | Một lớp escape bị mất ở Java/YAML/JSON | Kiểm tra từng ranh giới; viết test round-trip |
-| Unicode bị lỗi dấu hoặc ký tự thay thế | Dùng encoding khác UTF-8 hoặc xử lý octet sai | Dùng UTF-8, không đoán `\HH` từ code point |
-| Hai tên nhìn giống nhau nhưng không khớp | Unicode normalization, case/matching rule khác | Kiểm tra dữ liệu gốc và matching rule của server |
-| Parse DN thành công nhưng lookup không thấy | Schema, base/OU, ACL hoặc entry không tồn tại | Đọc DN thực, kiểm tra server thay vì sửa escape tùy tiện |
-| `cn=...` lookup sai user | RDN thật dùng `uid` hoặc user đã move | Search theo attribute, lấy DN trả về |
-| DN trong filter gây LDAP injection | Dùng DN escaping cho filter hoặc nối raw filter | Dùng `LdapQueryBuilder.where(...).is(value)` |
-| YAML không load do `\,` | Dùng backslash DN trong YAML double quotes | Dùng single quotes hoặc escape theo YAML |
-| LDIF với DN Unicode bị từ chối | Không tuân thủ encoding/base64 trong LDIF | Dùng `dn::` đúng UTF-8 base64 theo RFC 2849 |
-| Group `member` không khớp sau rename | Full DN của user đã thay đổi | Đối soát DN-valued references và cache |
-| Dùng `split(",")` ra sai số RDN | Dấu phẩy escaped là dữ liệu | Dùng `LdapName` và `getRdns()` |
+| `InvalidNameException` when name contains a comma | Concatenating raw input into DN, turning comma into a separator | Use `Rdn`/`LdapNameBuilder` with type/value |
+| DN gains an unintended extra OU | Input `an,ou=admins` interpreted as DN fragment | Avoid string concatenation; use builder and validate branch |
+| `+` lost from name | Unescaped plus sign treated as multi-valued RDN delimiter | Use `new Rdn("cn", value)` |
+| Name with leading/trailing space changes | Application calls `trim()` or DN text lacks positional escaping | Define normalization policy; builder preserves structure |
+| Value starting with `#` parses incorrectly | Missing escape on leading character of value | Use `Rdn`; e.g., `cn=\#team` |
+| Name containing backslash parses incorrectly | One layer of escaping stripped in Java/YAML/JSON | Check each boundary; write round-trip tests |
+| Unicode has broken diacritics or replacement chars | Using non-UTF-8 encoding or wrong octet handling | Use UTF-8; do not guess `\HH` from code points |
+| Two visually identical names fail to match | Differences in Unicode normalization or case/matching rules | Inspect raw data and server matching rules |
+| DN parses successfully but lookup finds nothing | Schema, base/OU, ACL, or entry does not exist | Read actual DN and inspect server instead of tweaking escapes |
+| `cn=...` lookup targets wrong user | Actual RDN uses `uid` or user was moved | Search by attribute and use returned DN |
+| DN inside filter causes LDAP injection | Using DN escaping for filters or concatenating raw filter | Use `LdapQueryBuilder.where(...).is(value)` |
+| YAML fails to load due to `\,` | Using DN backslash inside YAML double quotes | Use single quotes or escape per YAML rules |
+| LDIF with Unicode DN is rejected | Non-compliant encoding/base64 in LDIF | Use `dn::` with valid UTF-8 base64 per RFC 2849 |
+| Group `member` fails to match after rename | User's full DN changed | Reconcile DN-valued references and caches |
+| `split(",")` gives wrong RDN count | Escaped comma is data | Use `LdapName` and `getRdns()` |
 
-## 13. Kiểm thử đơn vị cho ký tự đặc biệt và Unicode
+## 13. Unit Testing Special Characters and Unicode
 
-JDK DN parser/builder có thể được kiểm tra bằng **unit test** mà không cần kết nối LDAP.
+The JDK DN parser/builder can be verified with **unit tests** without an LDAP connection.
 
-### 13.1. Bộ kiểm thử JUnit 5
+### 13.1. JUnit 5 Test Suite
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1056,11 +1056,11 @@ class DistinguishedNameEscapingTest {
 }
 ```
 
-Vì test kiểm tra **giá trị parse lại**, nó không phụ thuộc cứng vào việc implementation in dấu phẩy theo `\,` hay một dạng hex escape tương đương.
+Because the tests check the **re-parsed values**, they do not rigidly depend on whether the implementation prints commas as `\,` or an equivalent hex escape.
 
-### 13.2. Test Java string escaping và ký tự literal
+### 13.2. Testing Java String Escaping and Literals
 
-Có thể bổ sung test phân biệt:
+You can add a test highlighting the distinction:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1085,34 +1085,34 @@ class DnLiteralTest {
 }
 ```
 
-Những test này xác minh **parser/builder trong JVM**. Chúng **không** kiểm tra permission, tính tồn tại entry, schema hay cách LDAP server xử lý Unicode matching. Các điều đó cần integration test.
+These tests verify the **parser/builder in the JVM**. They do **not** test permissions, entry existence, schemas, or how the LDAP server handles Unicode matching. Those require integration tests.
 
-## 14. Kiểm thử tích hợp trên directory
+## 14. Directory Integration Testing
 
-Dựng một LDAP server test có base `dc=example,dc=org` và OU `ou=people`. Seed bằng dữ liệu giả, TLS/ACL phù hợp, không thao tác trên production.
+Set up a test LDAP server with base `dc=example,dc=org` and OU `ou=people`. Seed with synthetic data, proper TLS/ACLs, and never operate on production.
 
-### 14.1. Kiểm thử những gì?
+### 14.1. What to Test?
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Result to Verify |
 | --- | --- |
-| Tạo entry với `cn` chứa dấu phẩy | DN leaf có **một RDN**, lookup theo DN tạo bởi builder thành công |
-| Dấu cộng trong `cn` | Không bị biến thành RDN đa trị ngoài ý định |
-| Giá trị có dấu `\` hoặc `"` | Round-trip đúng giá trị; không lỗi cú pháp |
-| Leading/trailing space | Giá trị bảo toàn hoặc bị chính sách nghiệp vụ từ chối **có chủ đích** |
-| `#` đầu value | Được escape; không bị diễn giải sai |
-| Chữ tiếng Việt có dấu | UTF-8 đọc/ghi đúng, không bị mojibake |
-| Unicode composed/decomposed | Ghi nhận matching behavior thực tế của server, không suy từ Java equals |
-| Username chứa dấu phẩy và dấu bằng | Builder không cho phép chèn OU/RDN ngoài ý định |
-| LDIF có Unicode | Export/import bằng `dn::` đúng theo RFC 2849 khi cần |
-| Filter tìm theo `cn` và `uid` | Dùng escaping của RFC 4515, tìm đúng entry |
-| `member` trỏ tới DN Unicode | Group lookup theo DN thực khớp |
-| Rename/move entry có ký tự đặc biệt | DN cũ/mới đúng; refs/group được đối soát |
-| Account thiếu quyền Add/Read | Server từ chối thích hợp; không coi là lỗi escaping |
-| Server có schema hạn chế ký tự | Phân biệt lỗi naming policy/schema với parser DN |
+| Create entry with `cn` containing a comma | Leaf DN has **one RDN**; lookup by builder-created DN succeeds |
+| Plus sign in `cn` | Not turned into an unintended multi-valued RDN |
+| Value containing `\` or `"` | Value round-trips cleanly; no syntax errors |
+| Leading/trailing space | Value is preserved or **intentionally** rejected by business policy |
+| Leading `#` in value | Escaped; not misinterpreted |
+| Accented Vietnamese letters | UTF-8 read/written accurately without mojibake |
+| Composed/decomposed Unicode | Observe actual server matching behavior; do not infer from Java `equals` |
+| Username containing comma and equals sign | Builder does not permit injecting unintended OUs/RDNs |
+| LDIF with Unicode | Export/import via `dn::` per RFC 2849 when required |
+| Filter search by `cn` and `uid` | Uses RFC 4515 escaping and locates the exact entry |
+| `member` pointing to Unicode DN | Group lookup by actual DN matches |
+| Rename/move entry with special characters | Old/new DNs are correct; refs/groups reconciled |
+| Account lacking Add/Read rights | Server rejects appropriately; do not treat as escaping bug |
+| Server with character-restricted schema | Distinguish naming policy/schema errors from DN parser errors |
 
-### 14.2. Ví dụ tạo một entry có dấu phẩy trong DN
+### 14.2. Example Creating an Entry with a Comma in Its DN
 
-Dùng `LdapTemplate` và builder để tạo DN tương đối. **Trước khi chạy phải có `ou=people`**, account được quyền Add và đúng object classes/attributes:
+Use `LdapTemplate` and the builder to create a relative DN. **Before running, `ou=people` must exist**, the account must have Add permission, and object classes/attributes must be valid:
 
 ```java
 import javax.naming.Name;
@@ -1154,13 +1154,13 @@ public final class SeedSpecialDnEntry {
 }
 ```
 
-Ví dụ cố ý dùng `BasicAttributes(true)` để tên attribute không phụ thuộc hoa/thường trong JNDI. Đây là một entry thử nghiệm minh họa; kiểm tra naming rules, objectClass chain và schema cụ thể trước khi seed.
+The example intentionally uses `BasicAttributes(true)` so attribute names are case-insensitive in JNDI. This is an illustrative test entry; verify naming rules, the `objectClass` chain, and the specific schema before seeding.
 
-**Phải đọc lại entry theo `relativeDn`**, xác minh giá trị `cn`, `sn` và không tạo nhầm OU. Không dùng dữ liệu người thật hay quyền admin production để thực hành.
+**Always read the entry back by `relativeDn`**, verify `cn` and `sn` values, and ensure no unintended OU was created. Never use real user data or production admin credentials for practice.
 
-### 14.3. Đối chiếu với client ldapsearch
+### 14.3. Cross-Checking with the `ldapsearch` Client
 
-Trong môi trường test, có thể tìm theo attribute `cn` bằng LDAP filter:
+In a test environment, you can search by the `cn` attribute using an LDAP filter:
 
 ```bash
 ldapsearch -LLL -x \
@@ -1170,76 +1170,76 @@ ldapsearch -LLL -x \
   "(cn=Nguyễn, An)" dn cn sn
 ```
 
-**Dấu phẩy trong filter value không phải dấu phân tách RDN**, vì filter có cú pháp riêng. Khi dùng filter trên các giá trị có `*`, `(`, `)` hoặc backslash, phải dùng filter escaping đúng; không tự suy từ cách viết DN.
+**A comma in a filter value is not an RDN delimiter**, because filters have their own syntax. When filtering on values containing `*`, `(`, `)`, or backslashes, use proper filter escaping; do not infer it from DN syntax.
 
-Chữ Unicode trong tham số shell yêu cầu terminal/locale và client hỗ trợ UTF-8 đúng. Nếu CLI và Java có kết quả khác, kiểm tra mã hóa đầu vào, bind principal, base, ACL và cú pháp filter ở từng client.
+Unicode characters in shell arguments require proper UTF-8 support from the terminal/locale and client. If CLI and Java yield different results, inspect input encoding, bind principal, base, ACLs, and filter syntax in each client.
 
-### 14.4. Đối chiếu kết quả trong Spring Data LDAP
+### 14.4. Cross-Checking Results in Spring Data LDAP
 
-Khi tích hợp repository/ODM:
+When integrating repositories/ODM:
 
-1. Dùng `LdapTemplate` hoặc repository tìm user theo attribute `cn` hoặc `uid`.
-2. Lấy `@Id Name dn` được mapper trả về.
-3. Parse `Name` (nếu cần) và kiểm tra `Rdn.getValue()` giữ đúng Unicode/dấu phẩy.
-4. Kiểm tra đường dẫn DN tương đối so với `ContextSource.base`.
-5. Thử lookup lại entry bằng **DN thực**, không tự ghép từ tên hiển thị.
-6. Với rename/move, xác minh entry mới có ở DN đích và tham chiếu DN trong các nhóm được cập nhật theo khả năng server.
+1. Use `LdapTemplate` or a repository to find the user by `cn` or `uid`.
+2. Retrieve `@Id Name dn` returned by the mapper.
+3. Parse `Name` (if needed) and verify `Rdn.getValue()` preserves Unicode and commas.
+4. Check the DN path relative to `ContextSource.base`.
+5. Look up the entry again using its **actual DN**, rather than assembling it from a display name.
+6. For rename/move, verify the new entry exists at the destination DN and group DN references are updated per server capabilities.
 
-Đối với username có dấu đặc biệt, kiểm thử **cả phía xây DN và phía xây filter**: pass ở một lớp không bảo đảm lớp còn lại đúng.
+For usernames containing special characters, test **both DN construction and filter construction**: passing in one layer does not guarantee the other layer is correct.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-Giả sử `ContextSource` có base DN `dc=example,dc=org`.
+Suppose `ContextSource` has base DN `dc=example,dc=org`.
 
-**Câu A.** Người dùng có `cn` là `"Nguyễn, An"`. Hãy viết DN đầy đủ theo cú pháp RFC 4514 khi entry ở `ou=people`.
+**Question A.** A user has `cn` `"Nguyễn, An"`. Write the full DN in RFC 4514 syntax when the entry resides under `ou=people`.
 
-**Câu B.** Giá trị `cn` là `"R+D"`. Nếu không escape `+` thì parser có thể hiểu sai điều gì?
+**Question B.** The `cn` value is `"R+D"`. If `+` is not escaped, how might the parser misinterpret it?
 
-**Câu C.** Chuỗi Java nào tạo DN text thực tế `cn=An\, QA,ou=people,dc=example,dc=org`?
+**Question C.** Which Java string produces the actual DN text `cn=An\, QA,ou=people,dc=example,dc=org`?
 
-**Câu D.** Chữ `é` là U+00E9, UTF-8 là `C3 A9`. Vì sao `\C3\A9` là đúng còn `\E9` không phải biểu diễn UTF-8 đầy đủ của chữ này?
+**Question D.** The letter `é` is U+00E9, with UTF-8 `C3 A9`. Why is `\C3\A9` valid whereas `\E9` is not a valid UTF-8 representation of this character?
 
-**Câu E.** Vì sao `"cn= An "` không nên được coi là tương đương chắc chắn với `"cn=An"`?
+**Question E.** Why should `"cn= An "` not be assumed to be definitively equivalent to `"cn=An"`?
 
-**Câu F.** Tên user được nhập là `"qa,ou=admins"`. Cách nào an toàn hơn: nối chuỗi vào `uid=...` hay dùng `new Rdn("uid", loginId)`?
+**Question F.** A user enters the username `"qa,ou=admins"`. Which approach is safer: concatenating into `uid=...` or using `new Rdn("uid", loginId)`?
 
-**Câu G.** Khi muốn search theo `uid`, có thể dùng `Rdn.escapeValue(loginId)` rồi nối vào `"(uid=" + ... + ")"` không?
+**Question G.** When searching by `uid`, can you use `Rdn.escapeValue(loginId)` and concatenate it into `"(uid=" + ... + ")"`?
 
-**Câu H.** Khi ghi DN chứa chữ tiếng Việt vào LDIF chuẩn, vì sao có thể cần `dn::` dù DN text đã escape dấu phẩy đúng?
+**Question H.** When writing a DN containing Vietnamese characters into standard LDIF, why might `dn::` be required even when the DN text already escapes commas properly?
 
-**Câu I.** Trong JNDI `LdapName`, `get(0)` của `cn=An\, QA,ou=people,dc=example,dc=org` là gì?
+**Question I.** In JNDI `LdapName`, what does `get(0)` return for `cn=An\, QA,ou=people,dc=example,dc=org`?
 
-### Gợi ý đáp án
+### Suggested Answers
 
 - **A:** `cn=Nguyễn\, An,ou=people,dc=example,dc=org`.
-- **B:** `+` không escape phân tách các assertion của **một RDN đa trị**, thay vì là dấu cộng trong `cn`. Dùng `cn=R\+D`.
-- **C:** Java literal `"cn=An\\, QA,ou=people,dc=example,dc=org"` có hai backslash ở source để tạo một backslash trong DN text.
-- **D:** `\HH` escape từng **octet UTF-8**. `é` cần hai octet `C3 A9`; một byte `E9` không đủ.
-- **E:** Khoảng trắng đầu/cuối có ý nghĩa dữ liệu; nếu muốn loại bỏ, đó là chính sách chuẩn hóa riêng. Không mặc định `trim()` là một bước escaping.
-- **F:** `new Rdn("uid", loginId)` hoặc `LdapNameBuilder.add("uid", loginId)`, vì toàn bộ input là **giá trị**, không thể tự tạo OU mới.
-- **G:** Không. DN escaping và filter escaping khác nhau; dùng `LdapQueryBuilder.where("uid").is(loginId)`.
-- **H:** `RFC 2849` yêu cầu mã hóa an toàn các octet không ASCII trong LDIF; base64 là lớp biểu diễn LDIF, còn dấu `\` là lớp DN.
-- **I:** `get(0)` là `dc=org` (component gần gốc), không phải leaf `cn`.
+- **B:** An unescaped `+` separates assertions of a **multi-valued RDN** instead of representing a plus sign inside `cn`. Use `cn=R\+D`.
+- **C:** The Java literal `"cn=An\\, QA,ou=people,dc=example,dc=org"` has two backslashes in source to produce one backslash in the DN text.
+- **D:** `\HH` escapes each **UTF-8 octet**. `é` requires two octets `C3 A9`; a single byte `E9` is incomplete.
+- **E:** Leading/trailing whitespace is significant data; if removal is desired, that is a separate normalization policy. Never assume `trim()` is part of escaping.
+- **F:** `new Rdn("uid", loginId)` or `LdapNameBuilder.add("uid", loginId)`, because the entire input is a **value** and cannot create a new OU.
+- **G:** No. DN escaping and filter escaping are different; use `LdapQueryBuilder.where("uid").is(loginId)`.
+- **H:** `RFC 2849` requires safe encoding of non-ASCII octets in LDIF; base64 is the LDIF representation layer, while `\` is the DN layer.
+- **I:** `get(0)` is `dc=org` (root-side component), not the `cn` leaf.
 
-## 16. Ghi nhớ cốt lõi
+## 16. Key Takeaways
 
-- **RFC 4514** quy định cách biểu diễn DN: dấu phẩy, dấu cộng, dấu backslash, ký tự đặc biệt khác và các trường hợp **leading/trailing space, leading #, NUL** cần escape phù hợp.
-- **Unicode hợp lệ có thể xuất hiện trực tiếp trong DN text**; khi escape theo hex, phải dùng **từng octet UTF-8** chứ không đoán từ code point.
-- **`javax.naming.ldap.Rdn`, `LdapName` và `LdapNameBuilder`** giúp thao tác DN có cấu trúc, tránh sai do nối chuỗi/split text.
-- **DN escaping ≠ LDAP filter escaping**. Với search, dùng `LdapQueryBuilder` hoặc cơ chế binding filter tương ứng.
-- **Java, YAML, JSON và LDIF** còn có lớp biểu diễn riêng; hãy encode/escape ở đúng ranh giới, tránh double-escaping hoặc thiếu escaping.
-- **Parse thành công chưa đủ**: LDAP server vẫn kiểm tra schema, ACL, naming rule, DN tồn tại và matching rule Unicode.
-- Với Spring Data LDAP, phân biệt **DN đầy đủ**, **DN tương đối**, **`@Id Name`** và **attribute Java được ánh xạ**; kiểm thử cả builder/parser lẫn thao tác directory thực.
+- **RFC 4514** defines DN representation: commas, plus signs, backslashes, other special characters, and **leading/trailing spaces, leading #, and NUL** require appropriate escaping.
+- **Valid Unicode can appear directly in DN text**; when hex-escaping, escape **each UTF-8 octet** rather than guessing from the code point.
+- **`javax.naming.ldap.Rdn`, `LdapName`, and `LdapNameBuilder`** enable structured DN manipulation, avoiding errors from string concatenation or splitting.
+- **DN escaping ≠ LDAP filter escaping**. For searches, use `LdapQueryBuilder` or the corresponding filter-binding mechanism.
+- **Java, YAML, JSON, and LDIF** each have their own representation layer; encode/escape at the proper boundary to avoid double-escaping or missing escapes.
+- **Successful parsing is not enough**: the LDAP server still checks schema, ACLs, naming rules, DN existence, and Unicode matching rules.
+- With Spring Data LDAP, distinguish **full DNs**, **relative DNs**, **`@Id Name`**, and **mapped Java attributes**; test both builders/parsers and real directory operations.
 
-## Tài liệu tham khảo
+## References
 
-1. [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html) — cú pháp DN, escaping ký tự và octet UTF-8.
-2. [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html) — DN/RDN, entry và mô hình thuộc tính.
-3. [RFC 4517 — LDAP: Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517.html) — matching rules và ngữ nghĩa so sánh.
-4. [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html) — escaping filter, khác DN escaping.
-5. [RFC 2849 — LDAP Data Interchange Format (LDIF)](https://www.rfc-editor.org/rfc/rfc2849.html) — encoding và `dn::` base64.
+1. [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html) — DN syntax, character escaping, and UTF-8 octets.
+2. [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html) — DN/RDN, entry, and attribute models.
+3. [RFC 4517 — LDAP: Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517.html) — matching rules and comparison semantics.
+4. [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html) — filter escaping, distinct from DN escaping.
+5. [RFC 2849 — LDAP Data Interchange Format (LDIF)](https://www.rfc-editor.org/rfc/rfc2849.html) — encoding and `dn::` base64.
 6. [Java SE — javax.naming.ldap.LdapName](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/ldap/LdapName.html).
 7. [Java SE — javax.naming.ldap.Rdn](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/ldap/Rdn.html).
 8. [Java SE — java.text.Normalizer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/Normalizer.html).
 9. [Spring LDAP — LdapNameBuilder API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapNameBuilder.html).
-10. [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) và [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/).
+10. [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) and [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/).

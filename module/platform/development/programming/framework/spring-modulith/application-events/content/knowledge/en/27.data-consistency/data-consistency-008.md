@@ -1,29 +1,29 @@
-# Thiết kế retry an toàn
+# Designing safe retries
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module giao tiếp qua hợp đồng sự kiện, giảm phụ thuộc trực tiếp và giữ ranh giới nghiệp vụ. Khi listener hoặc hệ thống bên ngoài gặp lỗi, retry cho phép ứng dụng thử lại công việc chưa hoàn tất. Tuy nhiên, retry chỉ an toàn khi ứng dụng kiểm soát được hiệu ứng lặp, thứ tự xử lý, thời gian chờ và trạng thái publication.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events help modules communicate through event contracts, reducing direct coupling and preserving business boundaries. When a listener or external system fails, retries allow the application to reattempt incomplete work. However, retries are safe only when the application controls duplicate effects, processing order, wait intervals, and publication state.
 
-Một chiến lược retry thiếu kiểm soát có thể tạo ra đơn hàng trùng, trừ tiền nhiều lần, gửi thông báo lặp hoặc làm quá tải dependency đang gặp sự cố. Vì vậy, retry phải được thiết kế cùng idempotency, transaction, backoff, giới hạn số lần thử và quy trình xử lý lỗi không thể phục hồi.
+An uncontrolled retry strategy can create duplicate orders, charge customers multiple times, send repeated notifications, or overload a struggling dependency. Therefore, retries must be designed alongside idempotency, transactions, backoff, attempt limits, and workflows for unrecoverable errors.
 
-## 1. Retry giải quyết vấn đề gì?
+## 1. What problem do retries solve?
 
-Trong một luồng event-driven, transaction nghiệp vụ có thể commit thành công nhưng listener xử lý event thất bại. Ví dụ, module Orders ghi nhận đơn hàng đã thanh toán rồi phát event OrderPaid. Listener cập nhật read model hoặc gửi thông tin sang module khác. Nếu listener gặp timeout hoặc database tạm thời không truy cập được, công việc chưa hoàn tất cần được thử lại.
+In an event-driven flow, a business transaction may commit successfully while an event listener fails. For instance, the Orders module records an order as paid and emits OrderPaid. A listener updates a read model or forwards information to another module. If the listener hits a timeout or the database is temporarily unreachable, the incomplete work needs to be retried.
 
-Các lỗi thường gặp gồm:
+Common failures include:
 
-- Timeout hoặc mất kết nối tạm thời tới database, broker hay API.
-- Dịch vụ phụ thuộc trả về lỗi quá tải hoặc throttling.
-- Deadlock hoặc transaction bị rollback do cạnh tranh.
-- Process dừng giữa chừng khi đang xử lý event.
-- Consumer nhận event nhưng không thể hoàn thành side effect.
-- Lỗi cấu hình, dữ liệu không hợp lệ hoặc lỗi lập trình khiến xử lý không thể thành công dù thử lại.
+- Temporary timeouts or connection drops to a database, broker, or API.
+- Dependent services returning overload or throttling errors.
+- Deadlocks or transaction rollbacks due to contention.
+- Process termination mid-way through event processing.
+- Consumer receiving an event but failing to complete a side effect.
+- Configuration errors, invalid data, or programming bugs that cannot succeed regardless of retries.
 
-Retry phù hợp với lỗi có khả năng tự phục hồi. Nó không tự sửa dữ liệu sai, credential hết hạn hoặc bug trong code. Trước khi thử lại, ứng dụng cần phân loại lỗi và quyết định lỗi nào có thể retry, lỗi nào cần dừng hoặc chuyển sang xử lý thủ công.
+Retries fit recoverable errors. They do not fix corrupt data, expired credentials, or code bugs. Before retrying, the application must classify errors and decide which ones can be retried and which should stop or route to manual handling.
 
-## 2. Xác định ranh giới transaction và publication
+## 2. Defining transaction and publication boundaries
 
-Với application event được phát trong một transaction nghiệp vụ, cần hiểu thời điểm listener chạy và trạng thái publication được theo dõi như thế nào. Listener đồng bộ có thể chạy trong luồng phát event; listener xử lý sau commit chỉ được thực hiện sau khi transaction phát event commit thành công.
+For an application event published within a business transaction, understand when listeners run and how publication state is tracked. Synchronous listeners can execute on the publishing flow; post-commit listeners execute only after the publishing transaction commits successfully.
 
-Ví dụ một event nghiệp vụ:
+Example business event:
 
 ~~~java
 public record OrderPaid(
@@ -34,7 +34,7 @@ public record OrderPaid(
 ) {}
 ~~~
 
-Một listener xử lý sau commit có thể cập nhật read model:
+A post-commit listener can update a read model:
 
 ~~~java
 @Component
@@ -57,28 +57,28 @@ class OrderPaidProjection {
 }
 ~~~
 
-Đây là ví dụ minh họa listener; transaction và persistence cần được cấu hình theo yêu cầu của ứng dụng. Nếu listener thất bại, application event không làm transaction nghiệp vụ ban đầu tự động rollback sau khi transaction đó đã commit. Ứng dụng cần một cơ chế theo dõi và phục hồi publication.
+This is an illustrative listener example; transactions and persistence must be configured according to application requirements. If the listener fails, the application event does not automatically roll back the original business transaction once that transaction has committed. The application needs a mechanism to track and recover publications.
 
-Spring Modulith Event Publication Registry theo dõi việc giao event tới listener. Với cấu hình persistence phù hợp, registry lưu trạng thái publication để nhận biết publication đã hoàn tất hoặc còn incomplete. Khi listener xử lý thành công, publication được đánh dấu hoàn tất; khi listener thất bại, publication có thể còn lại để phục hồi.
+The Spring Modulith Event Publication Registry tracks event delivery to listeners. With proper persistence configuration, the registry stores publication state to identify whether publications are complete or still incomplete. When the listener succeeds, the publication is marked complete; when the listener fails, the publication can remain available for recovery.
 
-Registry không tự quyết định toàn bộ chính sách retry cho mọi lỗi. Ứng dụng vẫn phải xác định khi nào resubmit, loại lỗi nào được thử lại, khoảng chờ và giới hạn retry. Cũng cần phân biệt registry với event store: registry theo dõi publication, không mặc định lưu toàn bộ lịch sử event nghiệp vụ.
+The registry does not automatically decide the full retry policy for all failures. The application still must define when to resubmit, which failure types are retried, wait intervals, and retry limits. Also distinguish the registry from an event store: the registry tracks publications and does not by default retain full business event history.
 
-## 3. Phân loại lỗi trước khi retry
+## 3. Classifying errors before retrying
 
-Không nên bắt mọi exception rồi retry giống nhau. Một cách phân loại đơn giản:
+Never catch every exception and retry identically. A straightforward classification:
 
-| Nhóm lỗi | Ví dụ | Chính sách phù hợp |
+| Error category | Examples | Suitable policy |
 |---|---|---|
-| Tạm thời | Timeout, connection reset, deadlock | Retry với backoff |
-| Quá tải/throttling | HTTP 429, HTTP 503, broker unavailable | Retry có giới hạn, tôn trọng Retry-After nếu có |
-| Dữ liệu không hợp lệ | Thiếu trường bắt buộc, giá trị sai miền | Dừng retry tự động, chuyển quarantine hoặc xử lý nghiệp vụ |
-| Quyền truy cập/cấu hình | Credential hết hạn, ACL thiếu quyền, endpoint sai | Cảnh báo và chờ sửa cấu hình; retry chỉ khi có cơ chế tự khôi phục |
-| Lỗi lập trình | Null không mong đợi, invariant bị vi phạm | Dừng hoặc giới hạn rất chặt; cần sửa code |
-| Xung đột nghiệp vụ | Đơn đã bị hủy, trạng thái không cho phép chuyển tiếp | Xử lý theo quy tắc nghiệp vụ, không retry vô hạn |
+| Transient | Timeout, connection reset, deadlock | Retry with backoff |
+| Overload/throttling | HTTP 429, HTTP 503, broker unavailable | Bounded retry, honoring Retry-After if present |
+| Invalid data | Missing required field, out-of-range value | Stop automatic retries, quarantine or handle via business workflow |
+| Permission/configuration | Expired credentials, missing ACL, wrong endpoint | Alert and wait for config fix; retry only if self-healing exists |
+| Programming error | Unexpected null, invariant violation | Stop or cap tightly; requires code fix |
+| Business conflict | Order already canceled, invalid state transition | Handle per business rules, do not retry endlessly |
 
-Một policy có thể sử dụng các exception cụ thể thay vì dựa trên message text. Message có thể thay đổi theo phiên bản thư viện hoặc ngôn ngữ, trong khi loại exception và mã lỗi thường ổn định hơn.
+A policy can inspect concrete exception types rather than relying on message text. Messages can change across library versions or locales, whereas exception classes and error codes are usually more stable.
 
-Ví dụ phân loại:
+Classification example:
 
 ~~~java
 enum FailureKind {
@@ -108,15 +108,15 @@ FailureKind classify(Throwable error) {
 }
 ~~~
 
-Các exception trong ví dụ đại diện cho loại lỗi của ứng dụng hoặc thư viện cụ thể. Cần bổ sung mapping cho database driver, HTTP client và Kafka client đang dùng. Với lỗi chưa phân loại, chính sách an toàn thường là ghi nhận và cảnh báo thay vì retry vô hạn.
+The exceptions in this example represent application- or library-specific failure types. Add mappings for your database driver, HTTP client, and Kafka client. For unclassified errors, a safe policy is usually to record and alert rather than retry indefinitely.
 
-## 4. Bảo đảm idempotency trước khi bật retry
+## 4. Ensuring idempotency before enabling retries
 
-Retry có thể khiến cùng một event được giao nhiều lần. Điều này có thể xảy ra khi listener đã thực hiện side effect nhưng process dừng trước khi publication được đánh dấu hoàn tất. Khi phục hồi, ứng dụng không luôn biết chắc side effect trước đó đã hoàn tất tới đâu.
+Retries can cause the same event to be delivered multiple times. This happens when a listener performs a side effect, and then the process crashes before the publication is marked complete. During recovery, the application cannot always tell how far the previous side effect progressed.
 
-Vì vậy, consumer hoặc listener cần idempotent: xử lý lại cùng một event không làm thay đổi kết quả nghiệp vụ thêm lần nữa.
+Therefore, consumers or listeners must be idempotent: processing the same event again does not alter the business outcome a second time.
 
-Một event nên có định danh ổn định:
+An event should have a stable identifier:
 
 ~~~java
 public record OrderPaid(
@@ -127,9 +127,9 @@ public record OrderPaid(
 ) {}
 ~~~
 
-Không tạo event ID mới mỗi lần retry. Các lần giao lại phải đại diện cho cùng một sự kiện nghiệp vụ.
+Never generate a new event ID on each retry. Redeliveries must represent the same business occurrence.
 
-Một bảng inbox có thể lưu event đã xử lý:
+An inbox table can record processed events:
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -140,7 +140,7 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Listener ghi nhận event ID cùng thay đổi projection trong một transaction:
+The listener records the event ID together with the projection update in a single transaction:
 
 ~~~java
 @Transactional
@@ -162,39 +162,39 @@ void apply(OrderPaid event) {
 }
 ~~~
 
-Phương thức insertIfAbsent là abstraction do ứng dụng định nghĩa; nó cần dựa vào unique constraint để xử lý cạnh tranh. Ghi inbox và cập nhật projection phải cùng transaction nếu cùng database. Nếu transaction rollback, cả hai thao tác rollback. Nếu event đã được xử lý và transaction commit, lần giao lại sẽ nhận biết event ID đã tồn tại.
+`insertIfAbsent` is an application-defined abstraction; it must rely on a unique constraint to handle concurrency. Writing the inbox and updating the projection must share a transaction if using the same database. If the transaction rolls back, both operations roll back. If the event was processed and committed, redeliveries detect that the event ID already exists.
 
-Idempotency ở listener không tự động bảo vệ side effect tới hệ thống ngoài. Khi gọi API thanh toán, email hoặc dịch vụ khác, hãy dùng idempotency key do dịch vụ đích hỗ trợ hoặc một quy trình đối soát riêng. Không giả định transaction database nội bộ có thể rollback một request HTTP đã được hệ thống ngoài thực hiện.
+Listener idempotency does not automatically protect external system side effects. When calling payment APIs, email providers, or other services, pass an idempotency key supported by the target service or maintain a separate reconciliation workflow. Never assume an internal database transaction can roll back an HTTP request already executed by an external system.
 
-## 5. Chọn backoff để tránh tạo thêm tải
+## 5. Choosing backoff to avoid amplifying load
 
-Backoff là khoảng chờ giữa các lần retry. Retry liên tục có thể làm dependency đang quá tải chịu thêm request, khiến sự cố kéo dài. Có ba chiến lược phổ biến:
+Backoff is the wait interval between retry attempts. Continuous immediate retries send extra requests to an already overloaded dependency, prolonging outages. Three strategies are common:
 
-| Chiến lược | Cách tính | Đặc điểm |
+| Strategy | Calculation | Characteristics |
 |---|---|---|
-| Fixed delay | Chờ cùng một khoảng thời gian | Đơn giản, phù hợp tác vụ ít tải |
-| Linear backoff | Khoảng chờ tăng đều theo số lần lỗi | Tăng tải chậm và dễ dự đoán |
-| Exponential backoff | Khoảng chờ tăng theo cấp số nhân | Giảm tần suất khi lỗi kéo dài |
+| Fixed delay | Wait the same interval every time | Simple, suitable for low-volume tasks |
+| Linear backoff | Delay grows linearly with failure count | Gradual load growth and predictable |
+| Exponential backoff | Delay grows exponentially | Reduces retry frequency during prolonged failures |
 
-Exponential backoff có thể được tính như sau:
+Exponential backoff can be calculated as:
 
 d(n) = min(d_max, d_0 × m^(n - 1))
 
-Trong đó n là số lần thất bại, d0 là khoảng chờ ban đầu, m là hệ số nhân lớn hơn 1 và dmax là giới hạn trên.
+Where n is the failure count, d0 is the initial delay, m is a multiplier greater than 1, and dmax is the upper bound.
 
-Ví dụ, bắt đầu 1 giây, nhân đôi mỗi lần và giới hạn 60 giây:
+For example, starting at 1 second, doubling each time, capped at 60 seconds:
 
-| Lần thất bại | Khoảng chờ |
+| Failure attempt | Delay |
 |---:|---:|
-| 1 | 1 giây |
-| 2 | 2 giây |
-| 3 | 4 giây |
-| 4 | 8 giây |
-| 5 | 16 giây |
-| 6 | 32 giây |
-| 7 trở đi | 60 giây |
+| 1 | 1 second |
+| 2 | 2 seconds |
+| 3 | 4 seconds |
+| 4 | 8 seconds |
+| 5 | 16 seconds |
+| 6 | 32 seconds |
+| 7 onward | 60 seconds |
 
-Khi nhiều instance cùng retry, chúng có thể đồng bộ và gửi lại cùng lúc. **Jitter** thêm độ ngẫu nhiên vào khoảng chờ để phân tán request. Ví dụ, với jitter 20%, chọn một thời gian trong khoảng 80% đến 120% của khoảng chờ cơ sở rồi giới hạn theo max delay.
+When multiple instances retry simultaneously, they can synchronize and resend in lockstep. **Jitter** adds randomness to delays to spread requests out. For instance, with 20% jitter, pick a value between 80% and 120% of the base delay and cap it at the max delay.
 
 ~~~java
 Duration exponentialDelay(
@@ -219,46 +219,46 @@ Duration exponentialDelay(
 }
 ~~~
 
-Đây là hàm tính khoảng chờ cơ sở, chưa bao gồm jitter. Trong production cần kiểm tra tham số đầu vào, xử lý overflow, giới hạn số lần thử và dùng clock được inject để tính thời điểm tiếp theo. Không dùng Thread.sleep trong listener để chờ backoff vì nó giữ thread và làm mất lịch retry khi process dừng.
+This helper computes the base delay without jitter. In production, validate inputs, guard against overflow, cap attempt counts, and use an injected clock to compute the next retry timestamp. Do not call `Thread.sleep` inside listeners to wait for backoff, because it ties up threads and loses retry schedules if the process stops.
 
-Nếu dịch vụ trả về Retry-After, nên tôn trọng thời điểm đó. Chính sách nội bộ có thể chọn thời điểm muộn hơn giữa thời điểm dịch vụ yêu cầu và thời điểm backoff tính được, theo giới hạn vận hành đã định.
+If a service returns `Retry-After`, respect that timestamp. An internal policy can choose the later of the service-requested time and the computed backoff time, subject to defined operational bounds.
 
-## 6. Giới hạn số lần thử và tổng thời gian retry
+## 6. Capping retry attempts and total retry duration
 
-Retry không nên kéo dài vô hạn. Cần có ngân sách retry được định nghĩa theo nghiệp vụ và SLA:
+Retries must not continue indefinitely. Establish a retry budget aligned with business needs and SLAs:
 
-- Số lần thử tối đa.
-- Khoảng chờ tối đa.
-- Tổng thời gian publication được phép chưa hoàn tất.
-- Những loại lỗi được retry tự động.
-- Thời gian tối đa để xử lý một lần thử.
-- Hành động khi hết ngân sách.
+- Maximum attempt count.
+- Maximum delay between attempts.
+- Maximum total duration a publication may stay incomplete.
+- Which failure categories are automatically retried.
+- Timeout per individual attempt.
+- Action when the budget is exhausted.
 
-Số lần thử và tổng thời gian retry là hai giới hạn khác nhau. Nếu khoảng chờ tăng theo cấp số nhân, một số lần retry có thể kéo dài nhiều phút hoặc nhiều giờ. Hãy tính tổng thời gian dự kiến để bảo đảm nó phù hợp với thời hạn nghiệp vụ.
+Attempt count and total retry duration are two distinct limits. With exponential backoff, even a handful of retries can span many minutes or hours. Calculate expected cumulative duration to verify it fits business deadlines.
 
-Ví dụ, event cập nhật trạng thái đơn hàng có thể được retry trong vài phút. Một event kích hoạt thanh toán hoặc cấp quyền có thể có SLA khác và cần cảnh báo sớm hơn. Không dùng cùng một policy cho mọi event nếu độ quan trọng và khả năng phục hồi khác nhau.
+For example, an order-status update event might retry for a few minutes. An event triggering payment or access provisioning may have a stricter SLA and require earlier alerting. Never reuse one policy across all events when criticality and recovery profiles differ.
 
-Khi hết ngân sách, chuyển publication sang trạng thái cần can thiệp, ghi nhận lỗi cuối cùng và phát cảnh báo. Không xóa publication incomplete chỉ để giảm số lượng backlog. Người vận hành cần có khả năng xem event ID, listener, số lần thử, loại lỗi và thời điểm thất bại.
+When the budget is exhausted, move the publication to a state requiring intervention, record the final error, and fire an alert. Never delete incomplete publications just to shrink backlog metrics. Operators must be able to inspect event ID, listener, attempt count, failure category, and failure timestamps.
 
-## 7. Lưu trạng thái retry bền vững
+## 7. Persisting retry state durably
 
-Nếu retry chỉ được lưu trong bộ nhớ, lịch retry sẽ mất khi process restart. Với tác vụ cần phục hồi qua restart, trạng thái retry cần được lưu bền vững.
+If retry schedules exist only in memory, they are lost when the process restarts. For work that must survive restarts, retry state must be persisted durably.
 
-Một bản ghi retry có thể gồm:
+A retry record can include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| publication_id | Định danh publication được theo dõi |
-| listener_id | Listener nhận event |
-| failed_attempts | Số lần thất bại đã ghi nhận |
-| next_attempt_at | Thời điểm sớm nhất được phép thử lại |
-| last_error_code | Mã lỗi gần nhất |
-| last_error_message | Thông tin lỗi đã rút gọn |
-| state | PENDING, EXHAUSTED hoặc MANUAL_REVIEW |
-| lease_until | Thời hạn worker đang giữ quyền xử lý |
-| updated_at | Thời điểm cập nhật trạng thái |
+| publication_id | Identifier of the tracked publication |
+| listener_id | Listener receiving the event |
+| failed_attempts | Recorded number of failed attempts |
+| next_attempt_at | Earliest timestamp allowed for next retry |
+| last_error_code | Most recent error code |
+| last_error_message | Summarized error details |
+| state | PENDING, EXHAUSTED, or MANUAL_REVIEW |
+| lease_until | Expiration of worker processing lease |
+| updated_at | Timestamp when state was updated |
 
-Một coordinator định kỳ có thể tìm các publication đến hạn, claim chúng bằng lease hoặc khóa, rồi thực hiện resubmit:
+A periodic coordinator can query due publications, claim them using a lease or lock, and resubmit them:
 
 ~~~text
 Retry scheduler
@@ -285,129 +285,128 @@ Listener processes event
       +---- failure -----------> Record attempt and next backoff
 ~~~
 
-Cần thiết kế claim để nhiều instance không cùng resubmit một publication. Lease phải có thời hạn để instance khác có thể tiếp quản khi worker bị dừng. Nếu listener chạy bất đồng bộ, lời gọi resubmit kết thúc không đồng nghĩa xử lý event đã thành công; cần chờ trạng thái publication thực tế.
+Design claiming so multiple instances cannot resubmit the same publication concurrently. Leases must have an expiration so another instance can take over if a worker dies. If the listener runs asynchronously, returning from resubmit does not mean event processing succeeded; track the actual publication state.
 
-Event Publication Registry cung cấp trạng thái publication theo cơ chế của Spring Modulith. Bảng retry riêng chỉ nên được bổ sung khi ứng dụng cần lưu policy hoặc metadata mà registry không cung cấp. Tránh tạo hai nguồn trạng thái mâu thuẫn; xác định registry là nguồn trạng thái giao event và coordinator dùng metadata retry để quyết định thời điểm resubmit.
+The Event Publication Registry provides publication state under Spring Modulith mechanics. Add a separate retry table only when the application needs to store policies or metadata the registry does not provide. Avoid creating two conflicting sources of truth; treat the registry as the event-delivery state source while the coordinator uses retry metadata to schedule resubmissions.
 
-## 8. Tránh retry đồng thời và retry storm
+## 8. Preventing concurrent retries and retry storms
 
-Trong môi trường nhiều instance, cùng một publication có thể được nhiều worker nhìn thấy là đến hạn. Nếu không có cơ chế claim, nhiều instance có thể gửi lại cùng event cùng lúc.
+In multi-instance deployments, multiple workers can see the same publication become due. Without a claim mechanism, multiple instances may re-emit the same event simultaneously.
 
-Các biện pháp thường dùng:
+Common safeguards:
 
-- Claim bản ghi bằng transaction ngắn với row lock hoặc atomic update.
-- Dùng lease có thời hạn và owner ID của worker.
-- Giới hạn concurrency toàn cục hoặc theo dependency.
-- Giới hạn số publication được xử lý trong mỗi batch.
-- Dùng jitter để phân tán thời điểm retry.
-- Có circuit breaker hoặc cơ chế pause khi dependency đang lỗi diện rộng.
-- Đảm bảo lease được giải phóng hoặc hết hạn khi worker crash.
+- Claim records inside a short transaction using row locks or atomic updates.
+- Use time-bounded leases with a worker owner ID.
+- Limit concurrency globally or per dependency.
+- Cap the number of publications processed per batch.
+- Apply jitter to spread retry timestamps.
+- Use circuit breakers or pause mechanisms when a dependency is experiencing widespread failure.
+- Ensure leases expire or are released when a worker crashes.
 
-Circuit breaker và retry có vai trò khác nhau. Retry thử lại một thao tác sau lỗi; circuit breaker tạm ngăn request mới tới dependency đang có tỷ lệ lỗi cao. Kết hợp cả hai có thể giảm tải khi sự cố kéo dài, nhưng phải có trạng thái half-open hoặc cơ chế kiểm tra phục hồi để hệ thống tự hoạt động lại.
+Circuit breakers and retries play complementary roles. Retries reattempt an operation after failure; circuit breakers temporarily block new requests to a dependency with high error rates. Combining both reduces load during prolonged outages, provided there is a half-open state or recovery probe so the system resumes automatically.
 
-Không retry tất cả publication trong một vòng lặp không giới hạn. Backlog lớn cần được drain theo tốc độ mà dependency và consumer có thể tiếp nhận. Nếu retry làm nghẽn luồng event mới, hãy tách worker hoặc giới hạn tài nguyên riêng cho recovery.
+Never retry all due publications in an unbounded loop. Drain large backlogs at a rate dependencies and consumers can absorb. If retries starve fresh events, isolate recovery into separate workers or dedicated resource budgets.
 
-## 9. Giữ thứ tự và xử lý event poison
+## 9. Preserving ordering and handling poison events
 
-Retry có thể làm thay đổi thứ tự xử lý. Giả sử aggregate phát các event với version 10, 11 và 12. Event 10 thất bại nhưng event 11 và 12 vẫn được áp dụng. Khi event 10 được retry sau đó, projection có thể bị lùi hoặc trạng thái không còn hợp lệ.
+Retries can alter processing order. Suppose an aggregate emits events with versions 10, 11, and 12. Event 10 fails while events 11 and 12 are applied. When event 10 is retried later, the projection could regress or enter an invalid state.
 
-Nếu thứ tự là bắt buộc, cần:
+When ordering is mandatory:
 
-- Dùng aggregate ID hoặc khóa nghiệp vụ để phân vùng công việc.
-- Theo dõi aggregate version hoặc sequence.
-- Không xử lý event sau khi còn event trước chưa hoàn tất nếu nghiệp vụ yêu cầu tuần tự.
-- Thiết kế handler phát hiện version bị thiếu hoặc event cũ.
-- Có chính sách xử lý poison event để không khóa vô hạn toàn bộ luồng.
+- Partition work by aggregate ID or business key.
+- Track aggregate version or sequence.
+- Hold later events while an earlier event remains incomplete if business rules require sequential processing.
+- Design handlers to detect missing versions or stale events.
+- Define a poison-event policy so one bad event does not block an entire stream forever.
 
-Poison event là event liên tục thất bại do payload không hợp lệ, schema không tương thích hoặc lỗi nghiệp vụ không thể phục hồi. Retry vô hạn một poison event sẽ chiếm tài nguyên và có thể chặn các event tiếp theo cùng aggregate.
+A poison event is an event that fails repeatedly due to invalid payloads, incompatible schemas, or unrecoverable business errors. Retrying a poison event endlessly wastes resources and can block subsequent events for the same aggregate.
 
-Sau số lần thử đã định, có thể chuyển event sang quarantine hoặc dead-letter queue/topic, lưu payload và metadata cần thiết, đồng thời cảnh báo owner. Chỉ tiếp tục event sau nếu nghiệp vụ cho phép. Với luồng cần thứ tự nghiêm ngặt, cần dừng aggregate hoặc partition liên quan cho đến khi event lỗi được xử lý; không âm thầm bỏ qua.
+After the configured attempt limit, move the event to quarantine or a dead-letter queue/topic, store its payload and metadata, and alert the owner. Continue processing subsequent events only if business rules allow it. For strict-ordering streams, pause the affected aggregate or partition until the failing event is resolved; never silently drop it.
 
-## 10. Retry ở producer và consumer
+## 10. Producer-side and consumer-side retries
 
-Cần phân biệt retry ở các ranh giới:
+Distinguish retries across boundaries:
 
-| Nơi retry | Lỗi được xử lý | Cơ chế theo dõi |
+| Where retry happens | Failure handled | Tracking mechanism |
 |---|---|---|
-| Application listener | Listener xử lý event thất bại | Event Publication Registry và recovery policy |
-| Externalization producer | Gửi event tới broker hoặc endpoint thất bại | Publication state, producer acknowledgment và retry |
-| Kafka producer client | Lỗi gửi tạm thời trong quá trình producer retry | Producer config, delivery timeout và send result |
-| Kafka consumer | Consumer xử lý record thất bại | Consumer retry policy, offset và DLT |
-| API downstream | Hệ thống ngoài không phản hồi hoặc trả lỗi | Retry client, idempotency key và timeout |
+| Application listener | Listener fails to process event | Event Publication Registry and recovery policy |
+| Externalization producer | Failed to send event to broker or endpoint | Publication state, producer acknowledgement, and retries |
+| Kafka producer client | Transient send failures during producer retries | Producer config, delivery timeout, and send result |
+| Kafka consumer | Consumer fails to process record | Consumer retry policy, offsets, and DLT |
+| Downstream API | External system unresponsive or returning errors | Client retries, idempotency key, and timeout |
 
-Không cộng dồn retry ở mọi tầng mà không tính tổng số lần. Ví dụ, listener retry 5 lần, Kafka producer retry 5 lần và HTTP client retry 5 lần có thể tạo ra nhiều request hơn dự kiến. Định nghĩa retry budget theo toàn bộ luồng hoặc ít nhất ghi rõ mỗi tầng có ngân sách riêng.
+Do not stack retries at every layer without calculating the combined multiplier. For example, 5 listener retries, 5 Kafka producer retries, and 5 HTTP client retries can amplify request volume far beyond expectations. Define an end-to-end retry budget or explicitly document each layer's budget.
 
-Kafka producer idempotence giúp hạn chế duplicate do retry nội bộ producer theo semantics Kafka. Nó không thay thế idempotency ở consumer và không bảo đảm một side effect ngoài Kafka chỉ xảy ra một lần. Tương tự, Event Publication Registry theo dõi publication của listener nhưng không thay thế consumer offset hoặc inbox ở hệ thống nhận.
+Kafka producer idempotence limits duplicates caused by internal producer retries under Kafka semantics. It does not replace consumer idempotency or guarantee that an external side effect happens only once. Likewise, the Event Publication Registry tracks listener publications but does not replace consumer offsets or an inbox in receiving systems.
 
-## 11. Kết hợp retry với compensation
+## 11. Combining retries with compensation
 
-Retry phù hợp khi thao tác chưa hoàn thành do lỗi tạm thời và có thể thực hiện lại an toàn. Compensation phù hợp khi một bước nghiệp vụ đã tạo ra hiệu ứng cần được hoàn tác hoặc bù bằng một hành động nghiệp vụ khác.
+Retries fit operations that failed due to transient errors and can be safely reattempted. Compensation fits when a completed business step produced an effect that must be undone or offset by another business action.
 
-Ví dụ, hệ thống giữ chỗ thành công nhưng dịch vụ thanh toán tạm thời không phản hồi. Trước hết có thể retry yêu cầu thanh toán bằng cùng idempotency key. Nếu hết thời hạn nghiệp vụ và quyết định hủy đơn, hệ thống có thể phát event giải phóng chỗ. Đây là compensation vì nó thay đổi trạng thái nghiệp vụ để bù cho bước trước.
+For example, the system successfully reserves stock, and then the payment service is temporarily unresponsive. First, retry the payment request using the same idempotency key. If the business deadline expires and the order must be canceled, emit an event releasing the reservation. That is compensation because it mutates business state to offset the earlier step.
 
-Không chạy compensation chỉ vì một lần timeout. Dịch vụ đích có thể đã hoàn tất thao tác nhưng phản hồi bị mất. Cần đối soát theo transaction ID hoặc idempotency key trước khi quyết định thử lại hay bù trừ.
+Never trigger compensation solely on a single timeout. The target service may have succeeded while the response was lost. Reconcile status by transaction ID or idempotency key before deciding whether to retry or compensate.
 
-Một quy trình có thể là:
+A workflow can follow:
 
-1. Thử lại lỗi tạm thời trong retry budget.
-2. Đối soát trạng thái dịch vụ ngoài khi kết quả không rõ.
-3. Nếu thao tác chưa hoàn thành và còn thời gian, tiếp tục retry.
-4. Nếu nghiệp vụ hết hạn hoặc không thể tiếp tục, khởi chạy compensation theo quy tắc đã định.
-5. Ghi audit cho cả retry lẫn compensation.
+1. Retry transient failures within the retry budget.
+2. Query external service status when the outcome is uncertain.
+3. If incomplete and time remains, continue retrying.
+4. If the business deadline expires or progress is impossible, execute compensation per defined rules.
+5. Audit both retries and compensations.
 
-## 12. Quan sát retry và hỗ trợ vận hành
+## 12. Observing retries and supporting operations
 
-Retry cần được quan sát như một luồng công việc riêng. Nên theo dõi:
+Retries should be monitored as a first-class operational flow. Track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Incomplete publication count | Số publication chưa hoàn tất |
-| Oldest incomplete age | Tuổi publication lâu nhất |
-| Retry attempts by listener | Listener nào thường xuyên thất bại |
-| Retry success rate | Tỷ lệ phục hồi sau retry |
-| Exhausted count | Publication đã hết ngân sách |
-| Retry delay distribution | Khoảng chờ thực tế |
-| Dependency error rate | Dependency nào đang gây lỗi |
-| Queue/backlog size | Công việc đang chờ xử lý |
-| Poison event count | Event cần quarantine hoặc can thiệp |
+| Incomplete publication count | Number of incomplete publications |
+| Oldest incomplete age | Age of the oldest pending publication |
+| Retry attempts by listener | Which listeners fail most frequently |
+| Retry success rate | Recovery rate after retries |
+| Exhausted count | Publications that exhausted their budget |
+| Retry delay distribution | Actual observed retry delays |
+| Dependency error rate | Which dependencies are causing failures |
+| Queue/backlog size | Work waiting to be processed |
+| Poison event count | Events needing quarantine or intervention |
 
-Log nên có event ID, publication ID, listener ID, aggregate ID/version, attempt hiện tại, next attempt time, failure kind và correlation ID. Ghi stack trace ở nơi phù hợp nhưng tránh lặp log đầy đủ ở mọi tầng. Không ghi credential, token hoặc payload nhạy cảm.
+Logs should include event ID, publication ID, listener ID, aggregate ID/version, current attempt, next attempt time, failure kind, and correlation ID. Log stack traces where appropriate, but avoid duplicating full stack traces at every layer. Never log credentials, tokens, or sensitive payloads.
 
-Cảnh báo nên dựa trên tuổi publication, tỷ lệ lỗi và backlog tăng liên tục, không chỉ một lần thất bại. Với event quan trọng, có thể cảnh báo khi publication chưa hoàn tất vượt SLA hoặc chuyển sang MANUAL_REVIEW.
+Base alerts on publication age, error rates, and steadily growing backlogs rather than single isolated failures. For critical events, alert when incomplete publications exceed SLA thresholds or transition to MANUAL_REVIEW.
 
-## 13. Kiểm thử retry an toàn
+## 13. Testing safe retries
 
-Một bộ kiểm thử cần chứng minh rằng retry phục hồi được lỗi mà không tạo side effect trùng:
+A test suite must prove retries recover from errors without duplicating side effects:
 
-1. Lỗi tạm thời ở lần đầu, lần sau thành công; publication cuối cùng được đánh dấu hoàn tất.
-2. Lỗi vĩnh viễn không bị retry vô hạn.
-3. Backoff tăng theo policy và không vượt max delay.
-4. Jitter nằm trong khoảng cấu hình.
-5. Hết retry budget thì publication được chuyển sang trạng thái cần can thiệp và phát cảnh báo.
-6. Giao cùng event nhiều lần không làm thay đổi kết quả nghiệp vụ nhiều lần.
-7. Process dừng sau side effect nhưng trước khi registry cập nhật; lần giao lại vẫn idempotent.
-8. Nhiều worker cùng nhìn thấy một publication đến hạn nhưng chỉ một worker claim được.
-9. Lease hết hạn sau worker crash và worker khác có thể tiếp quản.
-10. Event version sai thứ tự được phát hiện theo policy.
-11. Poison event được quarantine hoặc dừng đúng phạm vi.
-12. Restart không làm mất trạng thái retry nếu state được lưu bền vững.
+1. Transient failure on first attempt, success on retry; publication eventually marks complete.
+2. Permanent errors are not retried indefinitely.
+3. Backoff increases per policy and never exceeds max delay.
+4. Jitter stays within configured bounds.
+5. Exhausting retry budget transitions the publication to intervention status and triggers an alert.
+6. Delivering the same event multiple times does not repeat business mutations.
+7. Process stops after a side effect but before registry completion; redelivery remains idempotent.
+8. Multiple workers see a due publication, yet only one claims it.
+9. Lease expires after a worker crash and another worker takes over.
+10. Out-of-order event versions are detected according to policy.
+11. Poison events are quarantined or isolated to the intended scope.
+12. Restarts do not lose retry state when state is durably persisted.
 
-Dùng Clock giả để kiểm thử nextAttemptAt mà không cần chờ thời gian thật. Với jitter, inject nguồn ngẫu nhiên để test có thể lặp lại. Integration test cần kiểm tra transaction, Event Publication Registry, adapter và side effect thực tế ở mức phù hợp.
+Use a fake `Clock` to test `nextAttemptAt` without waiting real wall-clock time. For jitter, inject a randomness source so tests remain deterministic. Integration tests should verify transactions, Event Publication Registry, adapters, and real side effects at the appropriate level.
 
-## 14. Checklist trước khi bật retry trong production
+## 14. Pre-production checklist before enabling retries
 
-Trước khi bật retry cho listener hoặc externalization flow, hãy xác nhận:
+Before enabling retries for listeners or externalization flows, confirm:
 
-- Lỗi nào được xem là tạm thời, lỗi nào là vĩnh viễn.
-- Listener có idempotent không và event ID được giữ ổn định qua retry không.
-- Side effect nội bộ và bên ngoài được bảo vệ bằng transaction hoặc idempotency key như thế nào.
-- Retry budget, timeout, backoff, jitter và max delay có phù hợp SLA không.
-- Trạng thái publication và lịch retry có được lưu bền vững không.
-- Nhiều instance có thể claim cùng publication hay không.
-- Event ordering và aggregate version được xử lý thế nào.
-- Poison event được quarantine, cảnh báo và replay ra sao.
-- Retry có làm quá tải dependency hoặc chặn event mới không.
-- Metrics, logs, dashboard, owner và runbook đã sẵn sàng chưa.
+- Which failures are classified as transient vs. permanent.
+- Whether listeners are idempotent and event IDs remain stable across retries.
+- How internal and external side effects are guarded by transactions or idempotency keys.
+- Whether retry budget, timeout, backoff, jitter, and max delay match SLAs.
+- Whether publication state and retry schedules are persisted durably.
+- Whether multiple instances can contend to claim the same publication.
+- How event ordering and aggregate versions are handled.
+- How poison events are quarantined, alerted on, and replayed.
+- Whether retries could overload dependencies or starve new events.
+- Whether metrics, logs, dashboards, owners, and runbooks are ready.
 
-Thiết kế retry an toàn bắt đầu từ việc giả định event có thể được giao lại và side effect có thể đã xảy ra trước khi lỗi được ghi nhận. Khi phân loại lỗi, giữ event ID ổn định, bảo vệ listener bằng idempotency, dùng backoff có giới hạn, lưu trạng thái bền vững và có quy trình xử lý poison event, các module Spring Modulith có thể phục hồi sau lỗi mà vẫn bảo vệ tính nhất quán của dữ liệu nghiệp vụ.
-
+Designing safe retries starts from assuming events can be redelivered and side effects may already have occurred before a failure was recorded. By classifying failures, preserving stable event IDs, protecting listeners with idempotency, applying bounded backoff, persisting retry state durably, and handling poison events cleanly, Spring Modulith modules can recover from failures while protecting business data consistency.

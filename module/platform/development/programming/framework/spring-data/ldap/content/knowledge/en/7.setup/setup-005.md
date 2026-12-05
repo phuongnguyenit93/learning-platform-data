@@ -1,53 +1,53 @@
-# Cấu hình spring.ldap trong application.yml
+# Configuring spring.ldap in application.yml
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của nhóm thuộc tính `spring.ldap` trong ứng dụng **Spring Boot** sử dụng Spring LDAP và Spring Data LDAP.
-2. Cấu hình **server URL**, **base DN**, **bind DN**, mật khẩu và các tùy chọn JNDI cơ bản bằng `application.yml`.
-3. Hiểu cách Spring Boot tạo hoặc cấu hình `ContextSource` / `LdapTemplate`, phân biệt cấu hình kết nối với cấu hình repository và Object-Directory Mapping (ODM).
-4. Dùng **biến môi trường**, profile và secret manager để tách thông tin môi trường khỏi mã nguồn, đồng thời dùng LDAPS/StartTLS theo chính sách bảo mật.
-5. Nhận diện các lỗi thường gặp về DN tương đối, attribute, quyền tìm kiếm, TLS, timeout và nhiều bean LDAP.
-6. Kiểm tra một cấu hình LDAP thông qua test kết nối và truy vấn vào directory được kiểm soát.
+1. Explain the role of the `spring.ldap` property group in a **Spring Boot** application using Spring LDAP and Spring Data LDAP.
+2. Configure **server URLs**, **base DN**, **bind DN**, password, and basic JNDI options in `application.yml`.
+3. Understand how Spring Boot creates or configures `ContextSource` / `LdapTemplate`, distinguishing connection configuration from repository and Object-Directory Mapping (ODM) configuration.
+4. Use **environment variables**, profiles, and secret managers to separate environment details from source code, while applying LDAPS/StartTLS according to security policy.
+5. Recognize common mistakes involving relative DNs, attributes, search permissions, TLS, timeouts, and multiple LDAP beans.
+6. Verify an LDAP configuration through connection and query tests against a controlled directory.
 
-Bài thuộc chương **Khởi tạo** của module `SPRING_DATA_LDAP`: truy cập directory qua repository và ánh xạ LDAP entry phân cấp sang đối tượng Java. Bên cạnh cấu hình, module còn yêu cầu hiểu **DN, objectClass, schema, repository/LdapTemplate, CRUD, LDAP filter an toàn, bảo mật và kiểm thử với directory**.
+This lesson belongs to the **Setup** chapter of the `SPRING_DATA_LDAP` module: accessing directories via repositories and mapping hierarchical LDAP entries to Java objects. Beyond configuration, the module also covers **DNs, objectClasses, schemas, repositories/LdapTemplate, CRUD, safe LDAP filters, security, and directory testing**.
 
-## 1. `spring.ldap` giải quyết vấn đề nào?
+## 1. What Problem Does `spring.ldap` Solve?
 
-Spring Data LDAP cho phép ứng dụng Java truy cập entry LDAP thông qua repository và ODM. Tuy nhiên, trước khi thực hiện `findBy...` hoặc `LdapTemplate.search(...)`, ứng dụng cần có một **nguồn kết nối** biết:
+Spring Data LDAP enables Java applications to access LDAP entries via repositories and ODM. However, before running `findBy...` or `LdapTemplate.search(...)`, the application needs a **connection source** that knows:
 
-- Máy chủ LDAP ở đâu và hỗ trợ LDAP/LDAPS trên cổng nào?
-- Gốc cây thư mục (base DN) mà ứng dụng thao tác là gì?
-- Ứng dụng dùng danh tính (bind DN) và mật khẩu nào để tìm/đọc entry?
-- Java LDAP provider có timeout hoặc thuộc tính môi trường đặc biệt nào?
-- Kết nối có được mã hóa và **xác minh chứng chỉ** đúng không?
+- Where is the LDAP server located, and on which port does it serve LDAP/LDAPS?
+- What directory tree root (base DN) does the application operate under?
+- Which identity (bind DN) and password does the application use to search/read entries?
+- What timeouts or special environment properties apply to the Java LDAP provider?
+- Is the connection encrypted and **verifying certificates** properly?
 
-Spring Boot hỗ trợ khai báo phần lớn thông số kết nối bằng cấu hình ngoài mã nguồn trong `application.yml`. Những property này được bind vào lớp cấu hình của Boot, sau đó được dùng để thiết lập thành phần Spring LDAP khi các dependency và điều kiện auto-configuration phù hợp.
+Spring Boot supports declaring most connection parameters via externalized configuration in `application.yml`. These properties bind to Boot's configuration class, which then sets up Spring LDAP components when the appropriate dependencies and auto-configuration conditions are met.
 
 ```mermaid
 flowchart TD
-    A["application.yml / biến môi trường"] --> B["Spring Boot LDAP configuration"]
+    A["application.yml / environment variables"] --> B["Spring Boot LDAP configuration"]
     B --> C["ContextSource / LdapContextSource"]
     C --> D["JNDI DirContext"]
     D --> E["LDAP directory server"]
     F["LdapTemplate"] --> C
     G["Spring Data LDAP Repository"] --> H["Spring LDAP / ODM"]
     H --> C
-    I["Service ứng dụng"] --> F
+    I["Application Service"] --> F
     I --> G
 ```
 
-**Phân biệt hai vai trò:**
+**Distinguishing the two roles:**
 
-- **`spring.ldap.*`** cấu hình **cách kết nối và xác thực mặc định với directory**.
-- **Entity/repository/`LdapTemplate`** quyết định **tìm kiếm entry nào, ánh xạ attribute ra sao và xử lý dữ liệu thế nào**.
+- **`spring.ldap.*`** configures **how to connect and authenticate to the directory by default**.
+- **Entities/repositories/`LdapTemplate`** determine **which entries to search, how attributes map, and how data is processed**.
 
-Một file `application.yml` đúng cú pháp **không tự tạo** LDAP schema, OU, user hoặc group; những đối tượng đó phải tồn tại (hoặc được seed) trong directory.
+A syntactically valid `application.yml` file **does not create** LDAP schemas, OUs, users, or groups; those objects must already exist (or be seeded) in the directory.
 
-## 2. Cấu hình tối thiểu trong application.yml
+## 2. Minimal Configuration in application.yml
 
-Ví dụ ứng dụng muốn đọc người dùng tại `ou=people,dc=example,dc=org` qua LDAPS:
+Suppose an application wants to read users under `ou=people,dc=example,dc=org` over LDAPS:
 
 ```yaml
 spring:
@@ -59,26 +59,26 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ```
 
-Với cấu hình này:
+With this configuration:
 
-| Thuộc tính | Ví dụ | Ý nghĩa |
+| Property | Example | Meaning |
 | --- | --- | --- |
-| `spring.ldap.urls` | `ldaps://ldap.example.org:636` | Một hoặc nhiều URL của directory server |
-| `spring.ldap.base` | `dc=example,dc=org` | Base DN ứng dụng sử dụng làm gốc thao tác |
-| `spring.ldap.username` | `uid=ldap-reader,ou=service,dc=example,dc=org` | **Bind principal** của tài khoản dịch vụ |
-| `spring.ldap.password` | `${LDAP_BIND_PASSWORD}` | Mật khẩu bind lấy từ cấu hình bên ngoài |
+| `spring.ldap.urls` | `ldaps://ldap.example.org:636` | One or more directory server URLs |
+| `spring.ldap.base` | `dc=example,dc=org` | Base DN used by the application as its operational root |
+| `spring.ldap.username` | `uid=ldap-reader,ou=service,dc=example,dc=org` | **Bind principal** of the service account |
+| `spring.ldap.password` | `${LDAP_BIND_PASSWORD}` | Bind password supplied from external configuration |
 
-**Lưu ý quan trọng:**
+**Important notes:**
 
-1. `spring.ldap.urls` là danh sách; YAML list phù hợp khi có nhiều endpoint. Một URL duy nhất cũng có thể được biểu diễn bằng giá trị scalar. Nhiều URL **không có nghĩa** Spring tự triển khai cân bằng tải hoặc high availability theo cách bạn mong muốn; cơ chế failover thực tế còn phụ thuộc LDAP provider và thiết kế triển khai.
-2. `spring.ldap.base` là DN dạng cây thư mục, **không phải LDAP filter** và không phải đường dẫn tệp.
-3. `spring.ldap.username` ở đây là **tài khoản kỹ thuật dùng để bind**, thường là full DN; **không phải** tên field `username` trong entity và cũng không phải user hiện đang đăng nhập ứng dụng.
-4. `spring.ldap.password` phải đến từ nơi quản lý secret. Ví dụ không chứa mật khẩu thật và cố ý **không có giá trị mặc định** để tránh ứng dụng khởi động với credential không đúng.
-5. `ldaps://` mã hóa từ khi thiết lập kết nối, nhưng vẫn cần cấu hình truststore và xác minh hostname/chứng chỉ.
+1. `spring.ldap.urls` is a list; a YAML list fits when there are multiple endpoints. A single URL can also be written as a scalar value. Multiple URLs **do not mean** Spring automatically provides load balancing or high availability in the exact way you expect; actual failover behavior depends on the LDAP provider and deployment design.
+2. `spring.ldap.base` is a directory tree DN, **not an LDAP filter** and not a file path.
+3. `spring.ldap.username` here is the **technical account used for binding**, usually a full DN; it is **not** a `username` field on an entity and not the end user currently logging into the application.
+4. `spring.ldap.password` must come from a secret store. The example contains no real password and intentionally omits a **default value** so the application does not start with invalid credentials.
+5. `ldaps://` encrypts from connection setup onward, yet still requires configuring a truststore and verifying hostnames/certificates.
 
-### 2.1. Base DN và đường dẫn tìm kiếm
+### 2.1. Base DN and Search Paths
 
-Giả sử cây dữ liệu:
+Suppose the data tree is:
 
 ```text
 dc=example,dc=org                  <- spring.ldap.base
@@ -91,24 +91,24 @@ dc=example,dc=org                  <- spring.ldap.base
     └── uid=ldap-reader
 ```
 
-DN đầy đủ của một user:
+Full DN of a user:
 
 ```text
 uid=an.nguyen,ou=people,dc=example,dc=org
 ```
 
-Khi `ContextSource` đã có base `dc=example,dc=org`, nhiều API Spring LDAP sẽ dùng DN hoặc search base **tương đối với base**:
+When `ContextSource` already has base `dc=example,dc=org`, many Spring LDAP APIs take DNs or search bases **relative to that base**:
 
 ```text
 ou=people
 uid=an.nguyen,ou=people
 ```
 
-**Lỗi thường gặp:** Đưa nguyên full DN vào API đang ghép thêm base, khiến đường dẫn có thể bị lặp `dc=example,dc=org`. Khi làm việc với `@Entry(base=...)`, `LdapTemplate.lookup(...)` hoặc `LdapQueryBuilder.base(...)`, cần đọc hợp đồng về **relative DN** của API cụ thể.
+**Common mistake:** Passing a full DN into an API that appends the base, causing `dc=example,dc=org` to be duplicated in the path. When working with `@Entry(base=...)`, `LdapTemplate.lookup(...)`, or `LdapQueryBuilder.base(...)`, check each API's contract regarding **relative DNs**.
 
-Nếu directory có nhiều naming context như `dc=example,dc=org` và `dc=partners,dc=org`, đừng kỳ vọng một base DN cố định có thể bao phủ toàn bộ cả hai. Cần thiết kế nguồn/cấu hình và phạm vi tìm kiếm phù hợp.
+If a directory contains multiple naming contexts such as `dc=example,dc=org` and `dc=partners,dc=org`, do not expect a single fixed base DN to span both. Design your sources/configuration and search scopes accordingly.
 
-## 3. Những property cơ bản và những thứ không nằm trong spring.ldap
+## 3. Core Properties and What Lives Outside spring.ldap
 
 ```yaml
 spring:
@@ -119,33 +119,33 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ```
 
-Đây là các **property kết nối LDAP thông dụng** trong Spring Boot. Đặt chúng vào `application.yml` không bắt buộc phải tự viết một class `@Configuration` cho từng giá trị.
+These are the **standard LDAP connection properties** in Spring Boot. Placing them in `application.yml` avoids having to write a `@Configuration` class for each value manually.
 
-Tuy nhiên, một số yêu cầu thuộc **tầng khác**:
+However, several concerns belong to **other layers**:
 
-| Yêu cầu | Nơi cấu hình/chịu trách nhiệm |
+| Requirement | Where Configured / Responsible |
 | --- | --- |
-| URL, base DN, bind principal và password | `spring.ldap.*` |
-| JNDI connect/read timeout | `spring.ldap.base-environment` hoặc cấu hình provider tương đương |
-| Tập repository nào được quét và tạo bean | Spring Data LDAP repository configuration, tùy cách tích hợp |
-| Chuyển `uid`/`cn`/`sn` sang field Java | ODM `@Entry`, `@Attribute`, `@Id` |
-| Điều kiện truy vấn theo `uid` | Derived query, `@Query` hoặc `LdapQueryBuilder` |
-| Bảo đảm password bind được mã hóa | LDAPS hoặc StartTLS được cấu hình đúng + truststore |
-| Người dùng có quyền đọc/sửa/xóa entry | LDAP server ACL và bind identity |
-| LDAP schema và `objectClass` | Directory server/schema |
-| Giới hạn search và paging control | `LdapTemplate`, SearchControls, khả năng LDAP server |
-| Đăng nhập người dùng vào ứng dụng | Spring Security LDAP, không phải riêng `spring.ldap.username` |
+| URL, base DN, bind principal, and password | `spring.ldap.*` |
+| JNDI connect/read timeouts | `spring.ldap.base-environment` or equivalent provider configuration |
+| Which repositories are scanned and turned into beans | Spring Data LDAP repository configuration, depending on integration style |
+| Mapping `uid`/`cn`/`sn` to Java fields | ODM `@Entry`, `@Attribute`, `@Id` |
+| Query conditions on `uid` | Derived queries, `@Query`, or `LdapQueryBuilder` |
+| Ensuring the bind password is encrypted | Properly configured LDAPS or StartTLS + truststore |
+| Whether the user has read/edit/delete permissions on entries | LDAP server ACLs and bind identity |
+| LDAP schema and `objectClass` | Directory server/schema |
+| Search limits and paging controls | `LdapTemplate`, SearchControls, LDAP server capabilities |
+| User login to the application | Spring Security LDAP, not `spring.ldap.username` alone |
 
-Không nhầm property kết nối với một giải pháp bảo mật trọn vẹn. **Đăng nhập bằng Spring Security LDAP** có thể dùng tài khoản dịch vụ để tìm DN, sau đó bind bằng DN/mật khẩu người dùng; bước đó không tự xảy ra chỉ vì bạn đặt `spring.ldap.username`.
+Do not confuse connection properties with a complete security solution. **Logging in with Spring Security LDAP** may use a service account to look up a DN and then bind with the user's DN/password; that flow does not happen automatically just because `spring.ldap.username` is set.
 
-## 4. Khai báo connect timeout và read timeout qua base-environment
+## 4. Declaring Connect and Read Timeouts via base-environment
 
-Trong nhiều ứng dụng chạy trên JDK LDAP provider, có thể đưa các JNDI environment properties vào nguồn kết nối. Hai khóa thường gặp là:
+In many applications running on the JDK LDAP provider, you can pass JNDI environment properties to the connection source. Two common keys are:
 
-- `com.sun.jndi.ldap.connect.timeout`: giới hạn thời gian chờ kết nối.
-- `com.sun.jndi.ldap.read.timeout`: giới hạn thời gian chờ phản hồi LDAP ở tầng client.
+- `com.sun.jndi.ldap.connect.timeout`: limits connection establishment wait time.
+- `com.sun.jndi.ldap.read.timeout`: limits client-side wait time for an LDAP response.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -161,77 +161,77 @@ spring:
       "com.sun.jndi.ldap.read.timeout": "5000"
 ```
 
-Hai giá trị trên biểu diễn **millisecond** trong JNDI LDAP provider tương ứng: 3.000 ms và 5.000 ms. Cú pháp `base-environment` được Spring Boot dùng để cung cấp các khóa môi trường JNDI; kiểm tra cấu trúc binding thực tế theo phiên bản Boot và provider đang dùng.
+The two values above represent **milliseconds** in the corresponding JNDI LDAP provider: 3,000 ms and 5,000 ms. `base-environment` is used by Spring Boot to supply JNDI environment keys; verify actual binding behavior against your Boot version and provider.
 
-### 4.1. Đừng nhầm các loại timeout
+### 4.1. Do Not Confuse Different Timeout Types
 
-| Loại | Bắt đầu/kết thúc điển hình | Không bao gồm |
+| Type | Typical Start/End | What It Does Not Cover |
 | --- | --- | --- |
-| Connect timeout | Chờ thiết lập kết nối LDAP | Không thay thế read timeout |
-| Read timeout | Chờ dữ liệu phản hồi từ server | Không nhất thiết giới hạn toàn bộ nghiệp vụ |
-| LDAP search time limit | Giới hạn search qua request/server policy | Không phải cùng khái niệm với socket timeout |
-| HTTP request timeout | Giới hạn toàn bộ API | Có thể gồm nhiều lần truy vấn LDAP và logic khác |
-| Connection pool wait timeout | Chờ mượn connection/context từ pool | Khác với thời gian mở socket mới |
+| Connect timeout | Waiting to establish the LDAP connection | Does not replace read timeout |
+| Read timeout | Waiting for response data from the server | Does not necessarily bound the entire business operation |
+| LDAP search time limit | Limits search duration via request/server policy | Not the same concept as a socket timeout |
+| HTTP request timeout | Bounds the entire API call | May encompass multiple LDAP calls and other logic |
+| Connection pool wait timeout | Waiting to borrow a connection/context from a pool | Different from opening a new socket |
 
-Nếu search tốn 20 giây, có thể do kết nối/TLS/bind, filter kém chọn lọc, thiếu index, nhiều entry trả về hoặc mapper chậm. Chỉ tăng read timeout không giải quyết bản chất tất cả các trường hợp đó.
+If a search takes 20 seconds, it may be due to connection/TLS/bind overhead, an unselective filter, missing indexes, too many returned entries, or a slow mapper. Simply raising the read timeout does not address the root cause in any of those cases.
 
-**Kiểm tra giá trị bằng thử nghiệm có kiểm soát:** thuộc tính môi trường của JNDI được provider diễn giải. Các implementation không dùng JDK LDAP provider có thể có thuộc tính hoặc hành vi khác.
+**Verify values through controlled testing:** JNDI environment properties are interpreted by the provider. Implementations not backed by the JDK LDAP provider may use different properties or behavior.
 
-## 5. Cấu hình LDAPS và StartTLS cho đúng
+## 5. Configuring LDAPS and StartTLS Properly
 
-### 5.1. LDAP thường và LDAPS
+### 5.1. Plain LDAP vs. LDAPS
 
 ```yaml
-# Ví dụ LDAPS: dùng TLS ngay từ lúc mở kết nối.
+# LDAPS example: uses TLS immediately when opening the connection.
 spring:
   ldap:
     urls: "ldaps://ldap.example.org:636"
 ```
 
-So sánh:
+Comparison:
 
-| Hình thức | URL thường thấy | Mức bảo vệ |
+| Mode | Typical URL | Protection Level |
 | --- | --- | --- |
-| LDAP không nâng cấp TLS | `ldap://ldap.example.org:389` | Không có mã hóa truyền tải mặc định |
-| LDAPS | `ldaps://ldap.example.org:636` | Kênh TLS từ đầu; cần xác minh chứng chỉ |
-| StartTLS | Bắt đầu bằng `ldap://...` rồi thương lượng StartTLS | Phải thực hiện luồng StartTLS riêng; không tự bật nhờ URL |
+| Plain LDAP without TLS upgrade | `ldap://ldap.example.org:389` | No transport encryption by default |
+| LDAPS | `ldaps://ldap.example.org:636` | TLS channel from the start; requires certificate verification |
+| StartTLS | Starts with `ldap://...` then negotiates StartTLS | Requires an explicit StartTLS flow; not enabled by the URL alone |
 
-**Không nên gửi bind credentials qua LDAP không mã hóa** trên đường mạng không được bảo vệ. Với LDAPS, tin cậy chứng chỉ server và kiểm tra hostname là yêu cầu bắt buộc của cấu hình bảo mật đúng.
+**Never send bind credentials over unencrypted LDAP** across an untrusted network. With LDAPS, trusting the server certificate and verifying the hostname are mandatory parts of a secure configuration.
 
-### 5.2. Truststore thuộc JVM, không phải chỉ riêng spring.ldap
+### 5.2. The Truststore Belongs to the JVM, Not Just spring.ldap
 
-Trong nhiều triển khai Java, chứng chỉ CA của LDAP server được cấu hình qua **JVM truststore**. Ví dụ tùy chọn JVM ở mức khái niệm:
+In many Java deployments, the LDAP server's CA certificate is configured through the **JVM truststore**. Conceptual JVM options example:
 
 ```text
 -Djavax.net.ssl.trustStore=/etc/security/ldap-truststore.p12
 -Djavax.net.ssl.trustStoreType=PKCS12
 ```
 
-Nếu truststore được bảo vệ bằng mật khẩu, mật khẩu đó cũng phải đến từ secret management. Không ghi password vào source, command history, log hoặc hướng dẫn triển khai được chia sẻ công khai.
+If the truststore is password-protected, that password must also come from secret management. Never place passwords in source code, command history, logs, or publicly shared deployment guides.
 
-Đừng dùng custom trust manager chấp nhận mọi chứng chỉ hoặc tắt hostname verification để chữa lỗi kết nối trong production. Cần kiểm tra đúng CA, chuỗi chứng chỉ, SAN/hostname, thời hạn và các phiên bản TLS được hai phía hỗ trợ.
+Never use a custom trust manager that accepts all certificates or disable hostname verification to work around connection errors in production. Verify the proper CA, certificate chain, SAN/hostname, validity period, and TLS versions supported by both sides.
 
-### 5.3. StartTLS không tự bật bằng ldap://
+### 5.3. StartTLS Is Not Enabled Automatically by ldap://
 
-`spring.ldap.urls: ldap://...` **không có nghĩa** client đang sử dụng StartTLS. StartTLS yêu cầu gửi LDAP extended operation để thương lượng kênh TLS theo luồng và thư viện hỗ trợ; việc triển khai có thể cần cấu hình `ContextSource`/provider chuyên biệt.
+`spring.ldap.urls: ldap://...` **does not mean** the client is using StartTLS. StartTLS requires sending an LDAP extended operation to negotiate a TLS channel using a supported flow and library; deployment may require dedicated `ContextSource`/provider configuration.
 
-Nếu tổ chức bắt buộc StartTLS, hãy xác minh bằng integration test và log/telemetry của server. Không suy rằng chỉ một property URL có thể đáp ứng toàn bộ yêu cầu.
+If your organization mandates StartTLS, verify it with integration tests and server logs/telemetry. Do not assume a single URL property satisfies the entire requirement.
 
-## 6. Dùng biến môi trường, profile và secret an toàn
+## 6. Using Environment Variables, Profiles, and Secrets Safely
 
-### 6.1. Không để password thật trong repository
+### 6.1. Never Put Real Passwords in the Repository
 
-Không nên viết:
+Do not write:
 
 ```yaml
-# KHÔNG NÊN: chỉ là ví dụ phản diện.
+# DO NOT DO THIS: anti-pattern example only.
 spring:
   ldap:
     username: "uid=ldap-reader,ou=service,dc=example,dc=org"
     password: "my-real-password"
 ```
 
-Nên viết:
+Instead write:
 
 ```yaml
 spring:
@@ -242,13 +242,13 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ```
 
-Khi triển khai, cung cấp `LDAP_BIND_DN` và `LDAP_BIND_PASSWORD` qua hệ thống quản lý cấu hình/secret đã được phân quyền. Các giá trị mặc định ở ví dụ chỉ dành cho **endpoint và base DN giả định**, không tạo default password. Với production, nhiều đội nên yêu cầu URL/base DN được cung cấp rõ ràng để tránh kết nối nhầm môi trường.
+At deployment time, supply `LDAP_BIND_DN` and `LDAP_BIND_PASSWORD` through an access-controlled configuration/secret system. The default values in the example are solely **illustrative endpoints and base DNs**, with no default password. For production, many teams require explicit URLs and base DNs to prevent accidentally connecting to the wrong environment.
 
-Spring Boot còn hỗ trợ **externalized configuration**; ví dụ biến môi trường `SPRING_LDAP_URLS`, `SPRING_LDAP_BASE`, `SPRING_LDAP_USERNAME` và `SPRING_LDAP_PASSWORD` có thể override các property tương ứng theo quy tắc binding/ưu tiên nguồn của Boot. Đừng dựa vào cấu hình fallback mà không kiểm tra giá trị cuối cùng được áp dụng.
+Spring Boot also supports **externalized configuration**; for example, environment variables `SPRING_LDAP_URLS`, `SPRING_LDAP_BASE`, `SPRING_LDAP_USERNAME`, and `SPRING_LDAP_PASSWORD` can override the corresponding properties according to Boot's binding and property source precedence rules. Do not rely on fallback configurations without verifying the effective resolved values.
 
-### 6.2. Phân biệt môi trường phát triển và production
+### 6.2. Separating Development and Production Environments
 
-Giả sử `application.yml` chứa các thuộc tính chung, còn môi trường local sử dụng directory thử nghiệm:
+Suppose `application.yml` holds common settings while local development uses a test directory:
 
 ```yaml
 # application-dev.yml
@@ -260,24 +260,24 @@ spring:
     password: "${DEV_LDAP_BIND_PASSWORD}"
 ```
 
-**Đây chỉ là ví dụ môi trường local được cách ly**, không phải khuyến nghị dùng kết nối LDAP không mã hóa ở môi trường thật. Nếu local directory có TLS, ưu tiên dùng LDAPS hoặc StartTLS với chứng chỉ kiểm thử hợp lệ.
+**This is strictly an isolated local environment example**, not a recommendation to use unencrypted LDAP in real environments. If the local directory supports TLS, prefer LDAPS or StartTLS with a valid test certificate.
 
-Kích hoạt profile ở môi trường chạy, chẳng hạn `SPRING_PROFILES_ACTIVE=dev`, sẽ khiến Spring Boot áp dụng cấu hình profile theo cơ chế externalized configuration. Không bật profile `dev` cho production, không để ứng dụng trỏ tới directory thật bằng credentials của test.
+Activating a profile in the runtime environment, such as `SPRING_PROFILES_ACTIVE=dev`, causes Spring Boot to apply that profile's configuration according to externalized configuration rules. Never enable the `dev` profile in production, and never point an application at a real directory using test credentials.
 
-### 6.3. Không lộ bí mật khi kiểm tra cấu hình
+### 6.3. Do Not Expose Secrets When Inspecting Configuration
 
-Khi cần xem cấu hình thực tế:
+When inspecting effective configuration:
 
-- Chỉ ghi **host, scheme, base DN ở mức cho phép** và trạng thái kết nối; không log bind password.
-- Kiểm tra nguồn cấu hình đang được dùng: file, profile, environment variables hoặc secret store.
-- Nếu bật Actuator `env`/`configprops`, phải hạn chế truy cập và giữ chính sách che dữ liệu nhạy cảm. Không công khai endpoint cấu hình chỉ để debug.
-- Không đặt full DN cá nhân, email hay mật khẩu vào metric tags vì có thể gây lộ dữ liệu và tăng cardinality.
+- Log only the **host, scheme, allowed base DN**, and connection status; never log the bind password.
+- Check which configuration sources are active: files, profiles, environment variables, or secret store.
+- If enabling Actuator `env`/`configprops`, restrict access and keep sensitive value masking active. Never expose config endpoints publicly just to debug.
+- Do not put personal full DNs, emails, or passwords into metric tags, as this risks data exposure and high cardinality.
 
-## 7. Phần nào được Spring Boot auto-configure?
+## 7. What Does Spring Boot Auto-Configure?
 
-Khi ứng dụng có các dependency phù hợp, **Spring Boot LDAP auto-configuration** có thể tạo/cấu hình `LdapContextSource` (hoặc `ContextSource`) và `LdapTemplate` dựa trên `spring.ldap.*`.
+When the application has the appropriate dependencies, **Spring Boot LDAP auto-configuration** can create and configure `LdapContextSource` (or `ContextSource`) and `LdapTemplate` from `spring.ldap.*`.
 
-Ví dụ một service sử dụng `LdapTemplate` được inject:
+Example of a service using an injected `LdapTemplate`:
 
 ```java
 import java.util.List;
@@ -309,18 +309,18 @@ public class PersonSearchService {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `query().base("ou=people")` xác định nhánh tìm kiếm tương đối với `spring.ldap.base`.
-- `where("uid").is(loginId)` xây filter theo **attribute LDAP** và có cơ chế escaping giá trị; không nối raw input vào `"(uid=" + loginId + ")"`.
-- `AttributesMapper` đọc attribute `cn`. Ví dụ giả định entry có `cn` và bind account được phép đọc nó.
-- `LdapTemplate` quản lý vòng đời context khi thực hiện search; service không cần tự mở/đóng `DirContext`.
+- `query().base("ou=people")` specifies the search branch relative to `spring.ldap.base`.
+- `where("uid").is(loginId)` builds a filter on an **LDAP attribute** with built-in value escaping; do not concatenate raw input into `"(uid=" + loginId + ")"`.
+- `AttributesMapper` reads the `cn` attribute. The example assumes the entry has `cn` and the bind account is permitted to read it.
+- `LdapTemplate` manages context lifecycles during search execution; the service does not need to open or close `DirContext` manually.
 
-**Giới hạn:** Auto-configuration phụ thuộc phiên bản và những bean đã có trong Spring context. Nếu bạn tự định nghĩa `ContextSource` hoặc `LdapTemplate` khác, Boot có thể không tạo bean mặc định hoặc điều kiện wiring thay đổi. Khi debug, cần kiểm tra bean thực sự được inject thay vì mặc định cho rằng mọi lời gọi đều dùng `spring.ldap.urls` đã đọc.
+**Limitation:** Auto-configuration depends on the version and existing beans in the Spring context. If you define your own `ContextSource` or `LdapTemplate`, Boot may back off creating the default bean or wiring conditions may change. When debugging, inspect the actual injected bean rather than assuming every call uses the `spring.ldap.urls` you read.
 
-### 7.1. Spring Data LDAP repository cần thêm thiết lập về entity
+### 7.1. Spring Data LDAP Repositories Require Additional Entity Setup
 
-Khi dùng Spring Data LDAP, entity có thể được ánh xạ như sau:
+When using Spring Data LDAP, an entity can be mapped as follows:
 
 ```java
 import javax.naming.Name;
@@ -357,7 +357,7 @@ public class PersonEntry {
 }
 ```
 
-Một repository tối giản:
+A minimal repository:
 
 ```java
 import java.util.List;
@@ -370,9 +370,9 @@ public interface PersonRepository
 }
 ```
 
-Vì `@Attribute(name = "uid")` ánh xạ `loginId` sang `uid`, derived query mang tên **`findByLoginId`**, không phải `findByUid` (trừ khi entity có property Java tên `uid`).
+Because `@Attribute(name = "uid")` maps `loginId` to `uid`, the derived query is named **`findByLoginId`**, not `findByUid` (unless the entity has a Java property named `uid`).
 
-Để Spring Data tạo repository bean, cần có dependency Spring Data LDAP và cấu hình **repository scanning** phù hợp. Tùy Spring Boot/phiên bản và vị trí package, auto-configuration có thể xử lý quét repository; nếu phải bật rõ ràng, có thể sử dụng:
+For Spring Data to create repository beans, you need the Spring Data LDAP dependency and proper **repository scanning** configuration. Depending on the Spring Boot version and package placement, auto-configuration may handle repository scanning; if it must be enabled explicitly, you can use:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -384,20 +384,20 @@ public class LdapRepositoryConfig {
 }
 ```
 
-Chỉ thêm `@EnableLdapRepositories` **khi cần** và xác minh không tạo trùng repository bean do một cơ chế auto-configuration khác đã chạy. Bài này không tự giả định mọi phiên bản Boot đều bật Spring Data LDAP repositories chỉ bởi bốn property kết nối.
+Add `@EnableLdapRepositories` **only when needed** and verify that duplicate repository beans are not registered by another active auto-configuration mechanism. This lesson does not assume every Boot version enables Spring Data LDAP repositories solely from the four connection properties.
 
-### 7.2. Không nhầm @Id Name với spring.ldap.base
+### 7.2. Do Not Confuse @Id Name with spring.ldap.base
 
-- `spring.ldap.base`: gốc chung của client.
-- `@Entry(base = "ou=people")`: vùng entry cho mô hình `PersonEntry`.
-- `@Id Name dn`: tên DN của **một entry cụ thể**.
-- `@Attribute(name = "uid")`: tên attribute dữ liệu dùng cho tìm kiếm hoặc ánh xạ.
+- `spring.ldap.base`: overall client root.
+- `@Entry(base = "ou=people")`: entry branch for the `PersonEntry` model.
+- `@Id Name dn`: DN of **a specific entry**.
+- `@Attribute(name = "uid")`: data attribute name used for searching or mapping.
 
-Các khái niệm liên hệ với nhau nhưng không thay thế nhau. Đổi `spring.ldap.base` có thể khiến đường dẫn tương đối trỏ đến entry khác hoặc không tìm thấy gì, ngay cả khi code repository không thay đổi.
+These concepts are related but not interchangeable. Changing `spring.ldap.base` can cause relative paths to point to different entries or find nothing, even when repository code has not changed.
 
-### 7.3. Có nên tự tạo LdapContextSource?
+### 7.3. Should You Create LdapContextSource Manually?
 
-Nếu có nhu cầu riêng không được auto-configuration đáp ứng, có thể tự định nghĩa bean:
+If you have specialized needs not met by auto-configuration, you can define the beans manually:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -431,13 +431,13 @@ public class CustomLdapConfig {
 }
 ```
 
-**Đây là lựa chọn thay thế cấu hình tự động**, không phải phần phải copy vào mọi dự án. Ví dụ `@Value("${spring.ldap.urls}")` ở trên giả định **một URL dạng scalar**; nếu `urls` là danh sách, hãy bind `LdapProperties` hoặc dùng API phù hợp thay vì cưỡng ép list thành một chuỗi. Đồng thời, khi tự tạo context source, bạn chịu trách nhiệm bảo đảm toàn bộ thiết lập bổ sung (timeout, TLS tùy chọn, pooling, credentials) được áp dụng nhất quán.
+**This is an alternative to auto-configuration**, not something to copy into every project. The `@Value("${spring.ldap.urls}")` example above assumes **a single scalar URL**; if `urls` is a list, bind `LdapProperties` or use an appropriate API rather than forcing a list into one string. Furthermore, when creating a context source manually, you are responsible for ensuring all extra settings (timeouts, TLS options, pooling, credentials) are applied consistently.
 
-Nếu chỉ cần URL/base/credentials thông thường, hãy bắt đầu với `spring.ldap.*` và tránh thêm bean thủ công không cần thiết.
+If you only need standard URL/base/credentials, start with `spring.ldap.*` and avoid unnecessary manual beans.
 
-## 8. Cấu hình nhiều URL và các rủi ro khi failover
+## 8. Configuring Multiple URLs and Failover Risks
 
-Một ví dụ gồm hai endpoint:
+An example with two endpoints:
 
 ```yaml
 spring:
@@ -450,21 +450,21 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ```
 
-Trong thực tế, cần kiểm tra:
+In practice, verify:
 
-1. Hai server có cùng schema, naming context và tập dữ liệu người dùng cần thiết không?
-2. Bind account/password có sử dụng được ở cả hai endpoint không?
-3. TLS certificate của cả hai endpoint có được client xác minh đúng không?
-4. Replication có độ trễ hoặc khả năng đọc dữ liệu khác nhau không?
-5. Provider chọn server ra sao khi mất kết nối, timeout, hoặc đã có pool context cũ?
+1. Do both servers share the same schema, naming context, and required user dataset?
+2. Do the bind account and password work on both endpoints?
+3. Are the TLS certificates of both endpoints properly verified by the client?
+4. Does replication introduce lag or differing read visibility?
+5. How does the provider select servers on disconnect, timeout, or stale pooled contexts?
 
-Chỉ đưa hai URL vào danh sách không tự bảo đảm failover tức thời hoặc strong consistency. Những điều đó phụ thuộc JNDI LDAP provider, directory topology, DNS/load balancer và cách quản lý connection.
+Simply listing two URLs does not guarantee instant failover or strong consistency. Those depend on the JNDI LDAP provider, directory topology, DNS/load balancers, and connection management.
 
-## 9. Hướng dẫn xác minh cấu hình với directory kiểm thử
+## 9. Verifying Configuration Against a Test Directory
 
-Một cấu hình được Boot parse thành công chưa chứng minh được rằng kết nối, bind, filter và mapping thực sự hoạt động. Cần kiểm thử với LDAP server riêng (container/embedded/test instance) có dữ liệu giả, quyền rõ ràng và, nếu sử dụng LDAPS, chứng chỉ được xác minh.
+A configuration successfully parsed by Boot does not prove that connecting, binding, filtering, and mapping actually work. You must test against a dedicated LDAP server (container/embedded/test instance) with synthetic data, explicit permissions, and, if using LDAPS, verified certificates.
 
-### 9.1. Fixture LDIF minh họa
+### 9.1. Illustrative LDIF Fixture
 
 ```ldif
 dn: dc=example,dc=org
@@ -488,11 +488,11 @@ sn: Nguyen
 mail: an.nguyen@example.org
 ```
 
-Fixture chỉ mô tả cấu trúc entry; test server phải được seed thêm tài khoản bind, mật khẩu giả và ACL thích hợp. Không dùng directory production hoặc thông tin người dùng thật trong bộ test.
+The fixture only describes entry structure; the test server must also be seeded with the bind account, mock password, and appropriate ACLs. Never use a production directory or real user data in test suites.
 
-### 9.2. Kiểm tra bind và search bằng công cụ độc lập
+### 9.2. Verifying Bind and Search with Standalone Tools
 
-Ví dụ `ldapsearch` với LDAPS và mật khẩu được yêu cầu tương tác:
+Example `ldapsearch` with LDAPS and interactive password prompt:
 
 ```bash
 ldapsearch -LLL -x \
@@ -502,13 +502,13 @@ ldapsearch -LLL -x \
   "(uid=an.nguyen)" dn uid cn sn objectClass
 ```
 
-Nếu công cụ độc lập không kết nối được, ưu tiên kiểm tra endpoint, CA/hostname, firewall, bind account và LDAP server. Nếu `ldapsearch` trả đúng entry nhưng Spring không thấy, cần đối chiếu `spring.ldap.base`, bean `ContextSource` thực tế, `@Entry(base=...)`, search scope, filter và credentials.
+If the standalone tool fails to connect, check the endpoint, CA/hostname, firewall, bind account, and LDAP server first. If `ldapsearch` returns the expected entry while Spring does not, compare `spring.ldap.base`, the actual `ContextSource` bean, `@Entry(base=...)`, search scope, filter, and credentials.
 
-**Không log mật khẩu** và không đưa mật khẩu vào tham số lệnh hoặc history. `-W` giúp nhập password tương tác.
+**Never log passwords** and avoid passing passwords in command arguments or shell history. `-W` prompts for the password interactively.
 
-### 9.3. Kiểm thử tích hợp trong Spring Boot
+### 9.3. Integration Testing in Spring Boot
 
-Một integration test có thể xác minh service tìm được entry đã seed:
+An integration test can verify that the service finds the seeded entry:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -533,64 +533,64 @@ class PersonSearchIntegrationTest {
 }
 ```
 
-Test này chỉ ổn định khi application context chạy với **cấu hình riêng của test directory** và entry mẫu tồn tại. Không dùng `@SpringBootTest` trỏ vào production LDAP chỉ để kiểm tra kết nối. Có thể dùng profile `test`, server LDAP test được khởi động trong quy trình CI và dữ liệu LDIF được nạp có kiểm soát.
+This test is only reliable when the application context runs with **configuration dedicated to the test directory** and the sample entry exists. Never point `@SpringBootTest` at production LDAP just to test connectivity. You can use a `test` profile, an LDAP test server started in CI, and controlled LDIF loading.
 
-Kiểm tra thêm các tình huống:
+Also test these scenarios:
 
-- Mật khẩu bind sai → kết nối/xác thực thất bại được phân loại.
-- Base DN sai hoặc thiếu `ou=people` → kết quả hoặc lỗi đúng ngữ nghĩa, không đánh đồng lỗi với “không có user”.
-- Input filter có `*`, `(`, `)` và `\` → query builder escape đúng.
-- Server không cho đọc `cn` → mapping được xử lý theo chính sách ứng dụng.
-- Chứng chỉ LDAPS không được tin cậy → kết nối từ chối an toàn, không bypass TLS.
-- Tài khoản chỉ đọc → tìm được entry nhưng thao tác ghi bị LDAP server từ chối.
-- Timeout đã cấu hình → ứng dụng không chờ vô hạn khi server/network không phản hồi.
+- Wrong bind password → connection/authentication failure is classified properly.
+- Wrong base DN or missing `ou=people` → semantically accurate error or result, never conflating an error with "user not found."
+- Filter input containing `*`, `(`, `)`, and `\` → query builder escapes properly.
+- Server denies reading `cn` → mapping is handled according to application policy.
+- Untrusted LDAPS certificate → connection is securely rejected without bypassing TLS.
+- Read-only account → finds entries, yet write operations are rejected by the LDAP server.
+- Configured timeouts → application does not hang indefinitely when the server/network stops responding.
 
-### 9.4. Đo và giám sát đúng ranh giới
+### 9.4. Measuring and Monitoring at the Right Boundaries
 
-Khi ứng dụng chậm, đo riêng hoặc đối chiếu:
+When the application is slow, measure or compare separately:
 
-| Metric | Gợi ý giải thích |
+| Metric | Interpretation Hint |
 | --- | --- |
-| `context_acquire` | Lấy context; có thể gồm chờ pool, connect/TLS và bind |
-| `ldap_search_e2e` | Toàn bộ thao tác `LdapTemplate.search` từ phía client |
-| `ldap_authentication_e2e` | Luồng xác thực user, có thể gồm tìm DN rồi bind |
-| `ldap_errors` theo loại | Network, TLS, credentials, ACL, timeout hoặc mapping |
-| `request_count` và p95/p99 | Độ trễ ở phần đuôi phân phối khi tải thay đổi |
+| `context_acquire` | Acquiring a context; may include pool wait, connect/TLS, and bind |
+| `ldap_search_e2e` | End-to-end client-side `LdapTemplate.search` operation |
+| `ldap_authentication_e2e` | User authentication flow, potentially DN lookup followed by bind |
+| `ldap_errors` by category | Network, TLS, credentials, ACL, timeout, or mapping |
+| `request_count` and p95/p99 | Tail latency distribution under changing load |
 
-Không suy từ timer `getReadOnlyContext()` rằng nó luôn đo riêng TCP handshake, và không suy từ `LdapTemplate.search(...)` rằng toàn bộ thời gian nằm ở server. Pooling hoặc JNDI provider có thể khiến điểm thực hiện network I/O khác nhau.
+Do not infer from a `getReadOnlyContext()` timer that it always isolates the TCP handshake, and do not assume from `LdapTemplate.search(...)` that all elapsed time occurred on the server. Pooling or the JNDI provider can shift where network I/O actually happens.
 
-## 10. Bảng chẩn đoán lỗi cấu hình phổ biến
+## 10. Common Configuration Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Resolve |
 | --- | --- | --- |
-| Kết nối đến server không thành công | Sai `urls`, cổng, DNS, firewall hoặc endpoint | Kiểm tra địa chỉ, port, network, log server |
-| LDAPS handshake lỗi | Truststore, CA, chứng chỉ hết hạn, hostname/SAN không khớp | Kiểm tra chứng chỉ đúng, không tắt verification |
-| `AuthenticationException` khi bind | Sai DN/password, tài khoản bị hạn chế | Kiểm tra bind account, chính sách directory |
-| Search rỗng dù bind được | Sai `base`/`@Entry(base)`, filter, ACL hoặc dữ liệu | Đối chiếu DIT, search base, attribute, quyền |
-| `NameNotFoundException` | OU/base DN không tồn tại hoặc sai DN tương đối | Kiểm tra DN đầy đủ và cách ghép base |
-| Repository `findByUid` lỗi tạo bean | Entity chỉ có property Java `loginId` | Dùng `findByLoginId`, ánh xạ `@Attribute(name = "uid")` |
-| Bean `LdapTemplate` không được tạo | Thiếu dependency/auto-config không áp dụng, bean wiring khác | Kiểm tra classpath, điều kiện auto-config và `@Bean` |
-| Kết nối được nhưng ghi thất bại | Bind account không có ACL ghi hoặc vi phạm schema | Kiểm tra quyền và `objectClass` |
-| Request bị treo lâu | Chưa cấu hình timeout, server chậm hoặc pool quá tải | Thiết lập timeout, đo theo phase, xem chỉ mục và pool |
-| Cấu hình đúng file nhưng app dùng endpoint khác | Profile, environment override hoặc nhiều `ContextSource` | Xem effective configuration và bean thực tế |
-| Biến môi trường password trống | Secret chưa được mount/propagate đúng | Fail startup an toàn, kiểm tra secret deployment |
-| Hai server cho kết quả khác nhau | Replication lag, schema/ACL hoặc base DN khác | Kiểm tra dữ liệu và topology, không giả định consistency |
+| Failed to connect to server | Wrong `urls`, port, DNS, firewall, or endpoint | Check address, port, network, and server logs |
+| LDAPS handshake error | Truststore, CA, expired certificate, hostname/SAN mismatch | Verify proper certificate; never disable verification |
+| `AuthenticationException` on bind | Wrong DN/password, or restricted account | Check bind account and directory policies |
+| Search empty despite successful bind | Wrong `base`/`@Entry(base)`, filter, ACL, or data | Cross-check DIT, search base, attributes, and permissions |
+| `NameNotFoundException` | OU/base DN does not exist or wrong relative DN | Check full DN and base composition |
+| Repository `findByUid` fails bean creation | Entity only defines Java property `loginId` | Use `findByLoginId`, mapped via `@Attribute(name = "uid")` |
+| `LdapTemplate` bean not created | Missing dependency/auto-config not applied, or custom bean wiring | Check classpath, auto-config conditions, and `@Bean` definitions |
+| Connects fine, but write fails | Bind account lacks write ACL or violates schema | Check permissions and `objectClass` |
+| Requests hang for a long time | Missing timeouts, slow server, or exhausted pool | Set timeouts, measure by phase, check indexes and pool |
+| Config file looks right, but app hits different endpoint | Active profile, environment override, or multiple `ContextSource` beans | Inspect effective configuration and actual beans |
+| Password environment variable is empty | Secret not mounted/propagated properly | Fail startup safely and verify secret deployment |
+| Two servers return different results | Replication lag, different schemas/ACLs, or different base DNs | Verify data and topology; do not assume instant consistency |
 
-### 10.1. Checklist trước khi đưa vào production
+### 10.1. Pre-Production Checklist
 
-- [ ] URL, cổng và base DN đúng với môi trường, được kiểm soát qua config.
-- [ ] Bind account có quyền tối thiểu, password do secret manager cung cấp.
-- [ ] Kênh LDAP dùng LDAPS hoặc StartTLS đúng chính sách; chứng chỉ và hostname được xác minh.
-- [ ] Connect/read timeout và hành vi lỗi được kiểm thử với provider thực.
-- [ ] Bean `ContextSource`/`LdapTemplate` và repository đang trỏ đúng nguồn kết nối.
-- [ ] `@Entry`, `@Id`, `@Attribute` khớp schema/OU và DN tương đối.
-- [ ] Filter từ input có escaping an toàn; search base/scope có giới hạn.
-- [ ] Test trên directory giả cô lập, không kiểm thử ghi/xóa lên production.
-- [ ] Log/metric không làm lộ password, full DN nhạy cảm hoặc dữ liệu cá nhân.
+- [ ] URL, port, and base DN match the environment and are controlled via config.
+- [ ] Bind account has least-privilege permissions, with password supplied by a secret manager.
+- [ ] LDAP channel uses LDAPS or StartTLS per policy; certificates and hostnames are verified.
+- [ ] Connect/read timeouts and failure behavior are tested against the actual provider.
+- [ ] `ContextSource`/`LdapTemplate` beans and repositories point to the right connection source.
+- [ ] `@Entry`, `@Id`, and `@Attribute` match the schema/OU and relative DNs.
+- [ ] Filter inputs are safely escaped; search bases/scopes are bounded.
+- [ ] Tested on an isolated mock directory; never test writes/deletes against production.
+- [ ] Logs/metrics do not leak passwords, sensitive full DNs, or personal data.
 
-## 11. Bài thực hành
+## 11. Practice Exercises
 
-Giả sử application dùng:
+Suppose the application uses:
 
 ```yaml
 spring:
@@ -601,45 +601,45 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ```
 
-Một entry có DN:
+An entry has the DN:
 
 ```text
 uid=lan.tran,ou=people,dc=lab,dc=example,dc=org
 ```
 
-**Câu A.** Khi dùng `LdapTemplate.search(...)` với base đã cấu hình, giá trị `base("ou=people")` có ý nghĩa gì?
+**Question A.** When calling `LdapTemplate.search(...)` with the base configured above, what does `base("ou=people")` mean?
 
-**Câu B.** `spring.ldap.username` là tên người dùng đăng nhập ứng dụng hay tài khoản bind mặc định?
+**Question B.** Is `spring.ldap.username` the end user logging into the application or the default bind account?
 
-**Câu C.** Chỉ đổi `urls` từ `ldap://...:389` sang `ldaps://...:636` có bảo đảm client tin cậy chứng chỉ không?
+**Question C.** Does simply changing `urls` from `ldap://...:389` to `ldaps://...:636` guarantee that the client trusts the certificate?
 
-**Câu D.** Sau khi thêm `spring.ldap.base-environment` với read timeout, tại sao vẫn cần đánh giá search time limit và timeout nghiệp vụ?
+**Question D.** After adding `spring.ldap.base-environment` with a read timeout, why do you still need to evaluate search time limits and business timeouts?
 
-**Câu E.** Entity có `@Attribute(name = "uid") private String loginId;`. Repository nên dùng tên `findByUid` hay `findByLoginId`?
+**Question E.** An entity has `@Attribute(name = "uid") private String loginId;`. Should the repository method be named `findByUid` or `findByLoginId`?
 
-**Câu F.** Khi dùng Boot auto-configuration đã có bean `LdapTemplate`, có nên luôn tạo thêm `LdapContextSource`/`LdapTemplate` thủ công không?
+**Question F.** When Boot auto-configuration already provides an `LdapTemplate` bean, should you always create manual `LdapContextSource`/`LdapTemplate` beans anyway?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-- **A:** `ou=people` là search base **tương đối với `dc=lab,dc=example,dc=org`**, nên tìm dưới `ou=people,dc=lab,dc=example,dc=org`.
-- **B:** Đây là **bind principal mặc định** của ứng dụng. Xác thực mật khẩu của user cuối là nghiệp vụ khác, thường do Spring Security LDAP xử lý.
-- **C:** Không. Cần truststore/CA phù hợp và xác minh chứng chỉ/hostname, đồng thời server phải hỗ trợ LDAPS.
-- **D:** JNDI read timeout chỉ giới hạn một phần thời gian chờ mạng. Giới hạn search tại server và tổng thời gian request thuộc những tầng khác.
-- **E:** `findByLoginId`, vì derived query được suy ra từ **tên property Java**; annotation ánh xạ nó sang attribute LDAP `uid`.
-- **F:** Không. Chỉ tự khai báo bean khi cần override có chủ đích và phải kiểm tra điều kiện auto-configuration/wiring để tránh dùng nhầm nguồn.
+- **A:** `ou=people` is a search base **relative to `dc=lab,dc=example,dc=org`**, so it searches under `ou=people,dc=lab,dc=example,dc=org`.
+- **B:** It is the application's **default bind principal**. Authenticating an end user's password is a separate workflow, typically handled by Spring Security LDAP.
+- **C:** No. You need an appropriate truststore/CA and certificate/hostname verification, and the server must support LDAPS.
+- **D:** The JNDI read timeout only bounds part of the network wait time. Server-side search limits and total request duration belong to other layers.
+- **E:** `findByLoginId`, because derived queries are generated from the **Java property name**; the annotation maps it to the LDAP `uid` attribute.
+- **F:** No. Only declare manual beans when an intentional override is required, and check auto-configuration/wiring conditions to avoid targeting the wrong source.
 
-## 12. Ghi nhớ cốt lõi
+## 12. Key Takeaways
 
-**`spring.ldap` trong `application.yml`** là nơi khai báo thông số kết nối LDAP của ứng dụng Spring Boot: **URL, base DN, bind DN, password** và các property JNDI tùy chọn. Đây là nền tảng để `LdapContextSource`/`ContextSource` cung cấp context cho `LdapTemplate` và Spring Data LDAP repository.
+**`spring.ldap` in `application.yml`** is where a Spring Boot application declares its LDAP connection settings: **URLs, base DN, bind DN, password**, and optional JNDI properties. It serves as the foundation for `LdapContextSource`/`ContextSource` to supply contexts to `LdapTemplate` and Spring Data LDAP repositories.
 
-Cấu hình chỉ được coi là đúng khi cả ba lớp đều khớp: **ứng dụng nhận đúng property**, **client kết nối/bind an toàn**, và **repository truy vấn/ánh xạ đúng entry của directory**. Giữ bí mật trong secret manager, xác minh TLS, phân quyền tối thiểu, tránh lặp base DN và kiểm thử trên directory kiểm soát được trước khi triển khai.
+Configuration is only truly correct when all three layers align: **the application receives the right properties**, **the client connects and binds securely**, and **repositories query and map the directory's entries accurately**. Keep secrets in a secret manager, verify TLS, enforce least privilege, avoid duplicating base DNs, and test against a controlled directory before deploying.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Boot Reference — LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap) — cấu hình LDAP và tích hợp Spring Data LDAP.
-2. [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html) — `spring.ldap.urls`, `spring.ldap.base`, `spring.ldap.username`, `spring.ldap.password` và các thuộc tính liên quan.
-3. [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) — `application.yml`, profile, biến môi trường và property precedence.
-4. [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — `ContextSource`, `LdapTemplate`, bảo mật và truy vấn.
-5. [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — repository và ODM.
-6. [Oracle JNDI LDAP Service Provider — Connection and Read Timeouts](https://docs.oracle.com/javase/jndi/tutorial/ldap/connect/config.html) — các thuộc tính JNDI provider.
-7. [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html) và [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513.html).
+1. [Spring Boot Reference — LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap) — LDAP configuration and Spring Data LDAP integration.
+2. [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html) — `spring.ldap.urls`, `spring.ldap.base`, `spring.ldap.username`, `spring.ldap.password`, and related properties.
+3. [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) — `application.yml`, profiles, environment variables, and property precedence.
+4. [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — `ContextSource`, `LdapTemplate`, security, and queries.
+5. [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — repositories and ODM.
+6. [Oracle JNDI LDAP Service Provider — Connection and Read Timeouts](https://docs.oracle.com/javase/jndi/tutorial/ldap/connect/config.html) — JNDI provider properties.
+7. [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html) and [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513.html).

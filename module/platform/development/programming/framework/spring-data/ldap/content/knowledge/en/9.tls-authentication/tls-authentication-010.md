@@ -1,24 +1,24 @@
-# Tương tác giữa TLS, pool và vòng đời kết nối
+# Interactions Between TLS, Pooling, and Connection Lifecycle
 
-Trong chương **TLS và xác thực** của **SPRING_DATA_LDAP**, một kết nối LDAP phải đi qua nhiều lớp: thiết lập TCP, thương lượng TLS, xác thực Bind, thực hiện operation và giải phóng hoặc trả context về pool. Ba phần **TLS, connection pool và vòng đời kết nối** liên kết trực tiếp: TLS bảo vệ kênh truyền; Bind gắn danh tính lên connection; pool tái sử dụng connection đã thiết lập; lifecycle quyết định khi nào context được đóng, connection được giữ lại hoặc bị loại bỏ.
+In the **TLS and Authentication** chapter of **SPRING_DATA_LDAP**, an LDAP connection passes through multiple layers: TCP setup, TLS negotiation, Bind authentication, executing operations, and releasing or returning the context to a pool. The three parts—**TLS, connection pool, and connection lifecycle**—are directly coupled: TLS protects the transport channel; Bind attaches an identity to the connection; the pool reuses established connections; and the lifecycle determines when contexts are closed, connections are retained, or connections are discarded.
 
-Ví dụ, một ứng dụng Spring dùng service account để đọc hồ sơ nhân viên. Nếu mỗi lần Search đều mở TCP connection, thương lượng TLS, Bind rồi đóng ngay, chi phí handshake và Bind có thể đáng kể. Pool giúp tái sử dụng kết nối. Nhưng nếu ứng dụng dùng StartTLS, thay đổi trạng thái bảo mật sau khi connection được tạo, hoặc trả context đã Bind bằng user Lan cho request của user Nam, pooling thiếu kiểm soát có thể làm hỏng kết nối hoặc gây rò rỉ danh tính.
+For example, a Spring application uses a service account to read employee profiles. If every Search opens a TCP connection, negotiates TLS, Binds, and immediately closes, handshake and Bind overhead can be substantial. Pooling enables connection reuse. However, if the application uses StartTLS, alters security state after connection creation, or hands a context bound as user Lan to a request for user Nam, uncontrolled pooling can break connections or leak identities.
 
-**Mục tiêu:** phân biệt LDAPS và StartTLS; hiểu thứ tự TCP connect → TLS handshake → LDAP Bind → operation; dùng Spring LDAP TLS authentication strategy; phân biệt native JNDI pooling với Spring LDAP `PoolingContextSource`; quản lý context/connection đúng vòng đời; cấu hình validation, timeout, pool size và credential rotation; kiểm thử lỗi TLS, connection stale, pool exhaustion và identity isolation.
+**Objectives:** distinguish LDAPS and StartTLS; understand the order TCP connect → TLS handshake → LDAP Bind → operation; use Spring LDAP TLS authentication strategies; distinguish native JNDI pooling from Spring LDAP `PoolingContextSource`; manage context/connection lifecycles properly; configure validation, timeouts, pool sizes, and credential rotation; and test TLS failures, stale connections, pool exhaustion, and identity isolation.
 
-## 1. Ba lớp cần hiểu cùng nhau
+## 1. Three Layers to Understand Together
 
-| Lớp | Trách nhiệm | Ví dụ |
+| Layer | Responsibility | Example |
 | --- | --- | --- |
-| **Transport security** | Bảo vệ bytes trên đường truyền và xác minh endpoint server | TLS qua LDAPS hoặc StartTLS |
-| **LDAP authentication/state** | Xác định Bind identity gắn với connection | Simple Bind bằng service DN |
-| **Connection lifecycle** | Tạo, mượn, dùng, trả, validate, hủy connection/context | `LdapTemplate`, `ContextSource`, `PoolingContextSource` |
+| **Transport security** | Protects bytes in transit and verifies server endpoint | TLS via LDAPS or StartTLS |
+| **LDAP authentication/state** | Establishes the Bind identity attached to the connection | Simple Bind with service DN |
+| **Connection lifecycle** | Creates, borrows, uses, returns, validates, and destroys connections/contexts | `LdapTemplate`, `ContextSource`, `PoolingContextSource` |
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng Spring"] --> B["Connection manager / pool"]
+    A["Spring Application"] --> B["Connection manager / pool"]
     B --> C["TCP connection"]
-    C --> D["TLS handshake\nLDAPS hoặc StartTLS"]
+    C --> D["TLS handshake\nLDAPS or StartTLS"]
     D --> E["LDAP Bind\nservice identity"]
     E --> F["LDAP operations\nSearch / Lookup / Modify"]
     F --> G["Close context / return to pool"]
@@ -27,107 +27,107 @@ flowchart TD
     E -. "DN + credentials" .-> I["LDAP ACL / password policy"]
 ```
 
-Một context Java không nhất thiết tương ứng một socket vật lý. LDAP provider có thể quản lý/reuse connection phía dưới; Spring LDAP pool có thể bọc `DirContext` để trả object về pool khi gọi `close()`. Vì vậy, phân biệt **vòng đời object `DirContext`**, **vòng đời LDAP connection** và **vòng đời TLS session**.
+A single Java context does not necessarily correspond one-to-one with a physical socket. The LDAP provider may manage/reuse underlying connections; a Spring LDAP pool may wrap `DirContext` to return the object to the pool when `close()` is called. Therefore, distinguish **the `DirContext` object lifecycle**, **the LDAP connection lifecycle**, and **the TLS session lifecycle**.
 
-## 2. LDAPS và StartTLS
+## 2. LDAPS and StartTLS
 
-### 2.1. LDAPS: TLS ngay từ đầu
+### 2.1. LDAPS: TLS from the Start
 
-LDAPS sử dụng URL có scheme `ldaps://`, thường dùng port 636:
+LDAPS uses a URL with the `ldaps://` scheme, typically on port 636:
 
 ```text
 ldaps://directory.example.org:636
 ```
 
-Trình tự:
+Sequence:
 
-1. Client mở TCP connection tới endpoint LDAPS.
-2. TLS handshake diễn ra ngay trên connection.
-3. Client kiểm tra certificate chain, hostname, thời hạn và chính sách trust.
-4. Sau khi TLS thành công, client gửi LDAP Bind.
-5. Client thực hiện Search/Modify trong kênh TLS.
+1. Client opens a TCP connection to the LDAPS endpoint.
+2. TLS handshake runs immediately on the connection.
+3. Client verifies certificate chain, hostname, validity period, and trust policy.
+4. Once TLS succeeds, client sends LDAP Bind.
+5. Client performs Search/Modify inside the TLS channel.
 
-Không có LDAP operation plaintext trước handshake trong mô hình LDAPS. Nếu TLS handshake thất bại, ứng dụng không được chuyển sang LDAP plaintext để “thử lại”.
+No plaintext LDAP operation occurs before the handshake in LDAPS. If the TLS handshake fails, the application must never switch to plaintext LDAP to "retry."
 
-### 2.2. StartTLS: nâng cấp connection LDAP thành TLS
+### 2.2. StartTLS: Upgrading an LDAP Connection to TLS
 
-StartTLS thường bắt đầu với URL `ldap://`, thường dùng port 389:
+StartTLS usually starts with an `ldap://` URL, typically on port 389:
 
 ```text
 ldap://directory.example.org:389
 ```
 
-Client mở LDAP connection, gửi StartTLS Extended Request, rồi nâng cấp chính connection đó thành TLS. Thứ tự:
+The client opens an LDAP connection, sends a StartTLS Extended Request, and upgrades that exact connection to TLS. Sequence:
 
-1. TCP connect tới LDAP endpoint.
-2. Tạo context chưa Bind hoặc theo trạng thái server cho phép.
-3. Gửi StartTLS Extended Request.
-4. Server chấp nhận yêu cầu.
-5. Client và server thực hiện TLS handshake, kiểm tra certificate/hostname.
-6. **Chỉ sau khi TLS thành công** mới gửi simple Bind hoặc operation có credential.
-7. Search/Modify được thực hiện trên kênh đã mã hóa.
+1. TCP connect to the LDAP endpoint.
+2. Create an unbound context or per server-allowed state.
+3. Send StartTLS Extended Request.
+4. Server accepts the request.
+5. Client and server perform TLS handshake, verifying certificate/hostname.
+6. **Only after TLS succeeds** send simple Bind or operations carrying credentials.
+7. Search/Modify execute over the encrypted channel.
 
-Nếu server từ chối StartTLS hoặc handshake thất bại, dừng luồng. Không gửi password qua connection plaintext và không fallback sang Bind không TLS.
+If the server rejects StartTLS or the handshake fails, abort the flow. Never send passwords over a plaintext connection and never fall back to non-TLS Bind.
 
-### 2.3. So sánh
+### 2.3. Comparison
 
-| Tiêu chí | LDAPS | StartTLS |
+| Criterion | LDAPS | StartTLS |
 | --- | --- | --- |
-| URL | `ldaps://host:636` | `ldap://host:389` rồi StartTLS |
-| Thời điểm TLS | Ngay khi mở TCP connection | Sau LDAP StartTLS Extended Operation |
-| LDAP plaintext trước TLS | Không | Có thể có giai đoạn ban đầu; tuyệt đối không gửi credential/dữ liệu nhạy cảm trước upgrade |
-| Cấu hình client | SSL/TLS socket cho LDAP URL | TLS authentication strategy hoặc StartTLS API |
-| Tương thích server | Phải bật listener LDAPS | Server phải hỗ trợ StartTLS |
-| Pooling | Có thể pool nếu provider/pool hỗ trợ và cấu hình đúng | Không dùng native JNDI pooling cho context đã StartTLS |
-| Khi handshake lỗi | Connection không được dùng | Dừng luồng, đóng context/response |
+| URL | `ldaps://host:636` | `ldap://host:389` followed by StartTLS |
+| When TLS starts | Immediately when TCP connection opens | After the LDAP StartTLS Extended Operation |
+| Plaintext LDAP before TLS | No | Possible initial phase; strictly never send credentials/sensitive data before upgrade |
+| Client configuration | SSL/TLS socket for LDAP URL | TLS authentication strategy or StartTLS API |
+| Server compatibility | Must enable LDAPS listener | Server must support StartTLS |
+| Pooling | Poolable if provider/pool supports and is properly configured | Never use native JNDI pooling for StartTLS-upgraded contexts |
+| On handshake error | Connection is not used | Abort flow, close context/response |
 
-Port 636 và 389 là convention phổ biến, không phải ràng buộc bắt buộc của protocol. Dùng đúng endpoint/port mà directory administrator công bố.
+Ports 636 and 389 are common conventions, not mandatory protocol constraints. Use the exact endpoint/port published by your directory administrator.
 
-## 3. TLS handshake và certificate validation
+## 3. TLS Handshake and Certificate Validation
 
-TLS handshake thiết lập kênh mã hóa và xác thực endpoint:
+The TLS handshake establishes an encrypted channel and authenticates the endpoint:
 
-1. Client và server thương lượng phiên bản TLS/cipher suite.
-2. Server gửi certificate chain.
-3. Client kiểm tra chain đến CA tin cậy, thời hạn, mục đích sử dụng và hostname.
-4. Hai bên thiết lập key material.
-5. LDAP bytes sau đó được bảo vệ bởi TLS record layer.
+1. Client and server negotiate TLS version/cipher suite.
+2. Server sends its certificate chain.
+3. Client checks the chain up to a trusted CA, validity dates, intended usage, and hostname.
+4. Both peers establish key material.
+5. Subsequent LDAP bytes are protected by the TLS record layer.
 
-### 3.1. Certificate chain
+### 3.1. Certificate Chain
 
-Certificate server cần:
+The server certificate must:
 
-- Được ký bởi CA nằm trong trust configuration của client.
-- Còn hiệu lực theo thời gian.
-- Có mục đích sử dụng phù hợp với TLS server authentication.
-- Có SAN/hostname khớp tên host client kết nối.
-- Có chain/intermediate certificate mà client xác minh được.
+- Be signed by a CA in the client's trust configuration.
+- Be within its validity period.
+- Have usage constraints suited for TLS server authentication.
+- Contain a SAN/hostname matching the host the client connects to.
+- Present a chain/intermediate certificate verifiable by the client.
 
-Nếu ứng dụng kết nối `ldaps://ldap01.example.org:636`, certificate cần xác thực được hostname `ldap01.example.org`. Certificate hợp lệ cho host khác không tự động hợp lệ cho endpoint này.
+If the application connects to `ldaps://ldap01.example.org:636`, the certificate must validate hostname `ldap01.example.org`. A certificate valid for a different host is not automatically valid for this endpoint.
 
-### 3.2. Truststore và keystore
+### 3.2. Truststore and Keystore
 
-| Thành phần | Chứa gì? | Dùng khi nào? |
+| Component | What Does It Hold? | When Is It Used? |
 | --- | --- | --- |
-| **Truststore** | CA/server certificates được client tin cậy | Xác minh certificate LDAP server |
-| **Keystore** | Private key và certificate của client | Mutual TLS/client certificate authentication |
+| **Truststore** | CA/server certificates trusted by the client | Verifying the LDAP server certificate |
+| **Keystore** | Client's private key and certificate | Mutual TLS / client certificate authentication |
 
-Simple Bind qua TLS thường cần truststore để xác minh server. Nếu server yêu cầu mutual TLS, client còn cần keystore/certificate theo policy.
+Simple Bind over TLS normally needs a truststore to verify the server. If the server requires mutual TLS, the client also needs a keystore/certificate per policy.
 
-Không dùng trust-all `TrustManager`, tắt hostname verification hoặc chấp nhận mọi certificate để “làm cho kết nối chạy được”. Những cách đó phá vỡ mục đích xác thực server của TLS.
+Never use a trust-all `TrustManager`, disable hostname verification, or accept all certificates just to "make the connection work." Those practices defeat TLS server authentication.
 
-### 3.3. TLS session resumption khác connection pool
+### 3.3. TLS Session Resumption Differs from Connection Pooling
 
-- **TLS session resumption:** tối ưu handshake khi thiết lập một connection TLS mới bằng cách tái sử dụng thông tin phiên theo cơ chế TLS.
-- **LDAP connection pooling:** tái sử dụng connection LDAP/TLS đã mở thay vì tạo socket và handshake mới cho mỗi lần mượn.
+- **TLS session resumption:** optimizes the handshake when establishing a new TLS connection by reusing session state per TLS mechanisms.
+- **LDAP connection pooling:** reuses already-open LDAP/TLS connections instead of creating a new socket and handshake for every borrow.
 
-Pool có thể giữ connection TLS sống qua nhiều LDAP operation. Session resumption chỉ có tác dụng khi tạo connection TLS mới và server/client hỗ trợ. Hai cơ chế có thể cùng tồn tại nhưng không thay thế nhau.
+A pool can keep a TLS connection alive across many LDAP operations. Session resumption applies only when creating a new TLS connection and when supported by server/client. Both mechanisms can coexist without replacing one another.
 
-## 4. Thứ tự TLS và Bind
+## 4. Ordering of TLS and Bind
 
-Với simple Bind, password nằm trong LDAP Bind request. Nếu gửi trước khi StartTLS thành công, password có thể đi qua mạng dưới dạng không được TLS bảo vệ.
+With simple Bind, the password travels inside the LDAP Bind request. If sent before StartTLS succeeds, the password can cross the network without TLS protection.
 
-Thứ tự đúng:
+Correct order:
 
 ```text
 TCP connect
@@ -138,7 +138,7 @@ TCP connect
     -> LDAP operations
 ```
 
-Thứ tự sai:
+Wrong order:
 
 ```text
 TCP connect
@@ -146,11 +146,11 @@ TCP connect
     -> StartTLS
 ```
 
-StartTLS không thể bảo vệ ngược một password đã được gửi trước khi upgrade.
+StartTLS cannot retroactively protect a password already transmitted before the upgrade.
 
 ### 4.1. JNDI StartTLS
 
-JNDI có `StartTlsRequest` và `StartTlsResponse`. Ví dụ tạo context chưa xác thực, thương lượng TLS, rồi mới thêm thông tin simple Bind:
+JNDI provides `StartTlsRequest` and `StartTlsResponse`. Example creating an unauthenticated context, negotiating TLS, and only then adding simple Bind credentials:
 
 ```java
 import java.util.Hashtable;
@@ -186,7 +186,7 @@ public final class StartTlsUserBind {
                 HttpsURLConnection.getDefaultSSLSocketFactory()
             );
 
-            // Chỉ cấu hình simple Bind sau khi TLS đã thành công.
+            // Configure simple Bind only after TLS succeeds.
             context.addToEnvironment(
                 Context.SECURITY_AUTHENTICATION, "simple");
             context.addToEnvironment(
@@ -195,7 +195,7 @@ public final class StartTlsUserBind {
                 Context.SECURITY_CREDENTIALS, password);
             context.reconnect(null);
 
-            // Bind thành công. Thực hiện operation cần thiết tại đây.
+            // Bind succeeded. Execute required operations here.
         } finally {
             try {
                 if (tls != null) {
@@ -211,20 +211,20 @@ public final class StartTlsUserBind {
 }
 ```
 
-Đây là ví dụ JNDI để minh họa thứ tự protocol. Trong ứng dụng thực tế:
+This JNDI example illustrates protocol ordering. In real applications:
 
-- Cấu hình `SSLSocketFactory`/truststore theo PKI của tổ chức.
-- Xác minh hostname đúng với endpoint.
-- Xử lý `NamingException`, `IOException`, Bind rejection và lỗi transport riêng.
-- Không log password hoặc environment chứa credentials.
-- Nếu TLS negotiation thất bại, không gọi `reconnect` với simple Bind và không tiếp tục plaintext.
-- Đóng cả `StartTlsResponse` lẫn context theo đúng lifecycle.
+- Configure `SSLSocketFactory`/truststore per your organization's PKI.
+- Verify the hostname matching the endpoint.
+- Handle `NamingException`, `IOException`, Bind rejections, and transport errors distinctly.
+- Never log passwords or environment maps containing credentials.
+- If TLS negotiation fails, never call `reconnect` with simple Bind and never continue in plaintext.
+- Close both `StartTlsResponse` and the context cleanly per lifecycle.
 
-`StartTlsResponse.close()` có thể kết thúc TLS session nhưng để LDAP connection tiếp tục tồn tại ở trạng thái không TLS. Vì vậy, sau khi đóng TLS response, context cũng được đóng ngay; không tiếp tục operation nhạy cảm trên connection đã downgrade.
+`StartTlsResponse.close()` may terminate the TLS session while leaving the underlying LDAP connection alive in a non-TLS state. Therefore, right after closing the TLS response, close the context immediately; never continue sensitive operations on a downgraded connection.
 
-### 4.2. LDAPS với JNDI
+### 4.2. LDAPS with JNDI
 
-Với LDAPS, URL dùng scheme `ldaps://` và TLS được thiết lập khi provider mở connection:
+With LDAPS, the URL uses the `ldaps://` scheme and TLS is established when the provider opens the connection:
 
 ```java
 Hashtable<String, Object> env = new Hashtable<>();
@@ -240,29 +240,29 @@ env.put("com.sun.jndi.ldap.read.timeout", "5000");
 
 LdapContext context = new InitialLdapContext(env, null);
 try {
-    // TLS đã được provider thiết lập trước Bind.
-    // Thực hiện LDAP operations.
+    // TLS was established by the provider before Bind.
+    // Execute LDAP operations.
 } finally {
     context.close();
 }
 ```
 
-Truststore/hostname validation phải được cấu hình đúng trong JVM/provider. Đừng giả định chỉ đổi `ldap://` thành `ldaps://` là đủ nếu certificate chưa được tin cậy hoặc hostname không khớp.
+Truststore/hostname validation must be configured properly in the JVM/provider. Never assume changing `ldap://` to `ldaps://` alone suffices if the certificate is untrusted or the hostname does not match.
 
-## 5. Spring LDAP TLS authentication strategy
+## 5. Spring LDAP TLS Authentication Strategies
 
-Spring LDAP cung cấp strategy để thiết lập TLS trong quá trình tạo `DirContext`:
+Spring LDAP provides strategies to establish TLS during `DirContext` creation:
 
-| Strategy | Cơ chế | Trường hợp |
+| Strategy | Mechanism | Use Case |
 | --- | --- | --- |
-| `DefaultTlsDirContextAuthenticationStrategy` | Thương lượng StartTLS rồi áp dụng SIMPLE authentication trên TLS channel | Server yêu cầu StartTLS + simple Bind |
-| `ExternalTlsDirContextAuthenticationStrategy` | Thương lượng StartTLS rồi dùng SASL EXTERNAL với client certificate | Server cấu hình mutual TLS/EXTERNAL |
+| `DefaultTlsDirContextAuthenticationStrategy` | Negotiates StartTLS, then applies SIMPLE authentication on the TLS channel | Server requires StartTLS + simple Bind |
+| `ExternalTlsDirContextAuthenticationStrategy` | Negotiates StartTLS, then uses SASL EXTERNAL with client certificate | Server configured for mutual TLS/EXTERNAL |
 
-Các strategy này xử lý trình tự TLS và Bind trong quá trình tạo context. Chúng khác với việc chỉ đặt URL thành `ldaps://`.
+These strategies handle the TLS and Bind sequence during context creation. They differ from merely setting the URL to `ldaps://`.
 
-### 5.1. Cấu hình StartTLS bằng Spring LDAP
+### 5.1. Configuring StartTLS with Spring LDAP
 
-Ví dụ Java configuration:
+Example Java configuration:
 
 ```java
 import javax.net.ssl.HttpsURLConnection;
@@ -294,64 +294,64 @@ public class DirectoryTlsConfiguration {
         );
         source.setPassword(System.getenv("LDAP_SERVICE_BIND_PASSWORD"));
         source.setAuthenticationStrategy(tlsStrategy);
-        source.setPooled(false); // Tắt native JNDI pooling.
+        source.setPooled(false); // Disable native JNDI pooling.
         return source;
     }
 }
 ```
 
-Đây là cấu hình minh họa cho Spring LDAP có `DefaultTlsDirContextAuthenticationStrategy`. `setPooled(false)` tắt native JNDI pooling; nếu cần pool TLS connection, dùng Spring LDAP `PoolingContextSource`. Trong production, lấy secret từ secret manager/configuration binding phù hợp; không gọi `System.getenv` trực tiếp trong mọi lớp ứng dụng.
+This illustrates configuring Spring LDAP with `DefaultTlsDirContextAuthenticationStrategy`. `setPooled(false)` disables native JNDI pooling; to pool TLS connections, use Spring LDAP `PoolingContextSource`. In production, inject secrets via an appropriate secret manager/configuration binding rather than calling `System.getenv` directly across application layers.
 
-### 5.2. Hostname verifier, SSL socket factory và TLS shutdown
+### 5.2. Hostname Verifier, SSL Socket Factory, and TLS Shutdown
 
-`AbstractTlsDirContextAuthenticationStrategy` cung cấp các tùy chọn:
+`AbstractTlsDirContextAuthenticationStrategy` provides options:
 
-- `setHostnameVerifier(...)`: cấu hình xác minh hostname nếu cần.
-- `setSslSocketFactory(...)`: dùng SSL socket factory/trust material riêng.
-- `setShutdownTlsGracefully(...)`: chọn có đóng TLS session graceful trước khi đóng context hay không.
+- `setHostnameVerifier(...)`: configures hostname verification when needed.
+- `setSslSocketFactory(...)`: supplies a custom SSL socket factory/trust material.
+- `setShutdownTlsGracefully(...)`: chooses whether to close the TLS session gracefully before closing the context.
 
-Một số server phản ứng khác nhau khi client gửi TLS shutdown. Spring LDAP mặc định không thực hiện graceful shutdown trong strategy này; chỉ bật khi đã kiểm thử với directory đích và biết server hỗ trợ.
+Servers react differently when clients send a TLS shutdown. By default, Spring LDAP does not perform graceful shutdown in this strategy; enable it only after testing against the target directory and confirming server support.
 
-Không dùng hostname verifier luôn trả `true`. Nếu cần custom verifier, nó phải kiểm tra hostname theo certificate/SAN và policy thực tế.
+Never use a hostname verifier that always returns `true`. If a custom verifier is required, it must verify the hostname against the certificate/SAN and actual policy.
 
-### 5.3. Mutual TLS với SASL EXTERNAL
+### 5.3. Mutual TLS with SASL EXTERNAL
 
-Một số directory yêu cầu client certificate:
+Some directories require a client certificate:
 
-1. Client xác minh server certificate.
-2. Client chứng minh danh tính bằng certificate/private key.
-3. LDAP authentication dùng SASL EXTERNAL theo cấu hình server.
-4. Directory ánh xạ certificate identity sang authorization identity theo policy.
+1. Client verifies server certificate.
+2. Client proves identity using certificate/private key.
+3. LDAP authentication uses SASL EXTERNAL per server configuration.
+4. Directory maps the certificate identity to an authorization identity per policy.
 
-`ExternalTlsDirContextAuthenticationStrategy` hỗ trợ kiểu xác thực này trong Spring LDAP. Cần cấu hình key material, certificate mapping và ACL ở server. Có client certificate không tự cấp mọi quyền LDAP.
+`ExternalTlsDirContextAuthenticationStrategy` supports this authentication style in Spring LDAP. You must configure key material, certificate mapping, and server ACLs. Holding a client certificate does not automatically grant all LDAP permissions.
 
-## 6. Vòng đời của DirContext và LDAP connection
+## 6. Lifecycle of `DirContext` and LDAP Connections
 
-Một vòng đời điển hình:
+A typical lifecycle:
 
 ```text
-1. Application cần đọc directory
-2. ContextSource lấy hoặc tạo DirContext
-3. Provider mở TCP connection nếu cần
-4. TLS handshake nếu cấu hình LDAPS/StartTLS
+1. Application needs to read directory
+2. ContextSource acquires or creates DirContext
+3. Provider opens TCP connection if needed
+4. TLS handshake if configured for LDAPS/StartTLS
 5. LDAP Bind
-6. LdapTemplate thực hiện Search/Lookup
-7. LdapTemplate đóng DirContext
-8. Context được đóng thật hoặc trả về pool
+6. LdapTemplate executes Search/Lookup
+7. LdapTemplate closes DirContext
+8. Context is truly closed or returned to pool
 ```
 
-### 6.1. Context không đồng nghĩa với socket
+### 6.1. A Context Is Not Synonymous with a Socket
 
-JNDI `Context`/`DirContext` là abstraction. Provider có thể chia sẻ/reuse connection phía dưới; Spring LDAP có thể bọc context bằng proxy để intercept `close()` và trả về pool.
+JNDI `Context`/`DirContext` is an abstraction. The provider may share/reuse underlying connections; Spring LDAP may wrap contexts in proxies to intercept `close()` and return them to a pool.
 
-- `DirContext.close()` với context thường giải phóng tài nguyên/context và connection theo provider.
-- `DirContext.close()` với pooled context thường trả object về pool; socket có thể vẫn mở.
-- Khi pool destroy/evict object, connection vật lý mới được đóng.
-- `ContextSource`/pool là bean sống cùng application; không tạo và hủy pool cho từng request.
+- `DirContext.close()` on a non-pooled context typically releases context/connection resources per provider.
+- `DirContext.close()` on a pooled context typically returns the object to the pool; the socket may stay open.
+- Only when the pool destroys/evicts the object is the physical connection closed.
+- `ContextSource`/pools are application-scoped beans; never create and tear down a pool per request.
 
-### 6.2. LdapTemplate quản lý context cho operation
+### 6.2. `LdapTemplate` Manages Contexts per Operation
 
-Với `LdapTemplate`, ứng dụng thường không cần tự giữ `DirContext` toàn cục:
+With `LdapTemplate`, applications normally do not retain a global `DirContext` manually:
 
 ```java
 List<PersonSummary> people = ldapTemplate.search(
@@ -364,11 +364,11 @@ List<PersonSummary> people = ldapTemplate.search(
 );
 ```
 
-Template lấy context từ `ContextSource`, thực hiện operation và đóng context theo lifecycle. Nếu ContextSource là pooled source, đóng context có thể trả connection về pool.
+The template borrows a context from `ContextSource`, runs the operation, and closes the context per lifecycle. If `ContextSource` is a pooled source, closing the context returns the connection to the pool.
 
-Không lưu `DirContext` trong singleton service rồi dùng lại đồng thời từ nhiều thread. JNDI context không được đảm bảo thread-safe; hãy để template/context source quản lý việc mượn và trả context cho từng operation.
+Never store a `DirContext` in a singleton service and reuse it concurrently from multiple threads. JNDI contexts are not guaranteed thread-safe; let the template/context source manage borrowing and returning contexts per operation.
 
-### 6.3. Đóng resource trong code JNDI thủ công
+### 6.3. Closing Resources in Manual JNDI Code
 
 ```java
 DirContext context = null;
@@ -382,7 +382,7 @@ try {
 }
 ```
 
-Với `NamingEnumeration`, cũng phải đóng enumeration:
+With `NamingEnumeration`, also close the enumeration:
 
 ```java
 NamingEnumeration<SearchResult> results = null;
@@ -390,7 +390,7 @@ try {
     results = context.search(base, filter, controls);
     while (results.hasMore()) {
         SearchResult result = results.next();
-        // Map kết quả.
+        // Map result.
     }
 } finally {
     if (results != null) {
@@ -402,44 +402,44 @@ try {
 }
 ```
 
-Không đóng enumeration/context có thể giữ resource hoặc connection lâu hơn dự kiến, làm pool cạn dần.
+Failing to close enumerations/contexts can hold resources or connections longer than expected, gradually exhausting the pool.
 
-## 7. Connection pool giải quyết điều gì?
+## 7. What Does Connection Pooling Solve?
 
-Mỗi lần mở connection mới có thể tốn DNS resolution, TCP handshake, TLS handshake/certificate validation, LDAP Bind và chi phí tạo context/provider resources. Với nhiều Search nhỏ, tạo connection mới cho từng operation có thể làm tăng latency và tải server. Pool giữ một số context/connection sẵn sàng để tái sử dụng.
+Opening a fresh connection incurs DNS resolution, TCP handshake, TLS handshake/certificate validation, LDAP Bind, and context/provider resource allocation. For many small Searches, opening a new connection per operation increases latency and server load. A pool keeps ready-to-use contexts/connections for reuse.
 
 ```mermaid
 flowchart TD
-    subgraph N["Không dùng pool"]
+    subgraph N["Without pooling"]
         A1["Request 1"] --> B1["TCP + TLS + Bind"] --> C1["Search"] --> D1["Close"]
         A2["Request 2"] --> B2["TCP + TLS + Bind"] --> C2["Search"] --> D2["Close"]
     end
-    subgraph P["Dùng pool"]
+    subgraph P["With pooling"]
         E1["Request 1"] --> F1["Borrow context"] --> G1["Search"] --> H1["Return context"]
         E2["Request 2"] --> F2["Borrow context"] --> G2["Search"] --> H2["Return context"]
-        H1 --> I1["Pool giữ connection TLS"]
+        H1 --> I1["Pool retains TLS connection"]
         H2 --> I1
     end
 ```
 
-Pool có thể giảm số lần handshake và Bind cho connection được tái sử dụng. Đổi lại, ứng dụng phải quản lý số lượng connection, validation, stale connection, identity và invalidation.
+Pooling reduces handshakes and Binds for reused connections. In return, the application must manage connection counts, validation, stale connections, identity, and invalidation.
 
-### 7.1. Pool không phải cache dữ liệu LDAP
+### 7.1. A Pool Is Not an LDAP Data Cache
 
-| Connection pool | Data cache |
+| Connection Pool | Data Cache |
 | --- | --- |
-| Giữ/reuse connection/context | Giữ kết quả Search/DTO |
-| Giảm chi phí kết nối/TLS/Bind | Giảm số lần Search |
-| Không làm dữ liệu entry cũ đi | Có thể trả dữ liệu stale |
-| Cần lifecycle/validation/identity isolation | Cần TTL/invalidation/key |
+| Retains/reuses connections/contexts | Retains Search results/DTOs |
+| Reduces connect/TLS/Bind cost | Reduces Search frequency |
+| Does not make entry data stale | May serve stale data |
+| Requires lifecycle/validation/identity isolation | Requires TTL/invalidation/keys |
 
-Một ứng dụng có thể dùng cả pool và cache, nhưng phải theo dõi hai lớp riêng. Cache hit không cần LDAP connection; cache miss cần mượn connection từ pool.
+An application can use both a pool and a cache, but must monitor the two layers separately. Cache hits need no LDAP connection; cache misses borrow a connection from the pool.
 
-## 8. Native JNDI pooling và Spring LDAP pooling
+## 8. Native JNDI Pooling vs. Spring LDAP Pooling
 
-### 8.1. Native JNDI connection pooling
+### 8.1. Native JNDI Connection Pooling
 
-JNDI LDAP provider có cơ chế pooling tích hợp, điều khiển bằng các environment/system properties:
+The JNDI LDAP provider has built-in pooling controlled via environment/system properties:
 
 ```text
 com.sun.jndi.ldap.connect.pool
@@ -450,41 +450,41 @@ com.sun.jndi.ldap.connect.timeout
 com.sun.jndi.ldap.read.timeout
 ```
 
-Native pooling có giới hạn:
+Native pooling has limitations:
 
-- Cấu hình ở mức JVM/provider và ít linh hoạt hơn pool chuyên dụng.
-- Không có đầy đủ pool validation/maintenance như Spring LDAP pooling.
-- Connection identity được xác định theo các tham số tạo connection; chi tiết phụ thuộc JDK/provider.
-- Thay đổi state của connection sau khi tạo có thể khiến pool không theo dõi được.
-- Không pool context mà ứng dụng sẽ dùng StartTLS hoặc thay đổi security properties sau khi tạo.
+- Configured at the JVM/provider level and less flexible than a dedicated pool.
+- Lacks full pool validation/maintenance like Spring LDAP pooling.
+- Connection identity is keyed by connection creation parameters; details depend on JDK/provider.
+- Mutating connection state after creation can cause the pool to lose track.
+- Never pool contexts where the application performs StartTLS or alters security properties after creation.
 
-Oracle JNDI LDAP documentation cảnh báo không dùng pooling cho context thực hiện StartTLS hoặc thay đổi security properties sau khi context được tạo, vì provider không theo dõi các state change đó.
+Oracle JNDI LDAP documentation warns against pooling contexts that perform StartTLS or modify security properties after context creation, because the provider does not track those state changes.
 
-### 8.2. Không bật native pooling cùng TLS authentication strategy của Spring LDAP
+### 8.2. Never Enable Native Pooling with a Spring LDAP TLS Authentication Strategy
 
-Spring LDAP nêu rõ native LDAP pooling (`native-pooling`/`setPooled(true)`) không hoạt động khi dùng TLS `DirContextAuthenticationStrategy`. Với TLS strategy:
+Spring LDAP explicitly notes that native LDAP pooling (`native-pooling`/`setPooled(true)`) does not work with TLS `DirContextAuthenticationStrategy` implementations. With a TLS strategy:
 
-1. Tắt native JNDI pooling.
-2. Dùng Spring LDAP `PoolingContextSource`/Spring LDAP pooling support nếu cần tái sử dụng TLS context.
-3. Bật validation và cấu hình pool theo tải.
+1. Disable native JNDI pooling.
+2. Use Spring LDAP `PoolingContextSource`/Spring LDAP pooling support if TLS contexts must be reused.
+3. Enable validation and size the pool for your load.
 
-Không dùng `setPooled(true)` chỉ vì muốn giảm handshake. Với StartTLS, điều này có thể tái sử dụng connection mà provider không quản lý đúng TLS state.
+Do not set `setPooled(true)` merely to reduce handshakes. With StartTLS, that can reuse connections without the provider properly tracking TLS state.
 
-### 8.3. Spring LDAP PoolingContextSource
+### 8.3. Spring LDAP `PoolingContextSource`
 
-Spring LDAP cung cấp `PoolingContextSource`, dựa trên pool của Apache Commons Pool. Nó có thể quản lý context theo loại read-only/read-write và hỗ trợ:
+Spring LDAP provides `PoolingContextSource`, backed by Apache Commons Pool. It manages contexts separated by read-only/read-write type and supports:
 
-- Giới hạn active/idle context.
-- Validation khi borrow/return/idle.
-- Loại bỏ context lỗi.
-- Cấu hình wait khi pool cạn.
-- Dùng cùng TLS authentication strategy khi native pooling đã tắt.
+- Active/idle context limits.
+- Validation on borrow/return/idle.
+- Evicting broken contexts.
+- Configurable wait behavior when the pool is exhausted.
+- Working alongside TLS authentication strategies when native pooling is disabled.
 
-Với TLS, đây là hướng pooling được Spring LDAP khuyến nghị thay cho native JNDI pooling.
+With TLS, this is the pooling approach recommended by Spring LDAP instead of native JNDI pooling.
 
-## 9. Cấu hình Spring LDAP pooling với StartTLS
+## 9. Configuring Spring LDAP Pooling with StartTLS
 
-Ví dụ XML minh họa:
+Illustrative XML example:
 
 ```xml
 <ldap:context-source
@@ -509,17 +509,17 @@ Ví dụ XML minh họa:
 </bean>
 ```
 
-Đây là ví dụ theo Spring LDAP XML namespace; schema/version thực tế có thể dùng `pooling` hoặc `pooling2` với thuộc tính tương ứng. Kiểm tra đúng phiên bản Spring LDAP đang dùng. Điểm cốt lõi:
+This illustrates the Spring LDAP XML namespace; actual schemas/versions may use `pooling` or `pooling2` with corresponding attributes. Check the exact Spring LDAP version you are using. Key points:
 
-- URL là `ldap://` vì client sẽ nâng cấp bằng StartTLS.
-- `authentication-strategy-ref` chọn TLS strategy.
-- `native-pooling="false"` tắt JNDI native pooling.
-- Pool của Spring LDAP quản lý context đã được TLS strategy thiết lập.
-- Hostname verifier và trust material phải được cấu hình đúng.
+- The URL is `ldap://` because the client upgrades via StartTLS.
+- `authentication-strategy-ref` selects the TLS strategy.
+- `native-pooling="false"` disables JNDI native pooling.
+- Spring LDAP's pool manages contexts initialized by the TLS strategy.
+- Hostname verifier and trust material must be configured properly.
 
-### 9.1. Cấu hình LDAPS
+### 9.1. Configuring LDAPS
 
-Với LDAPS, URL dùng `ldaps://`:
+With LDAPS, the URL uses `ldaps://`:
 
 ```yaml
 spring:
@@ -530,132 +530,132 @@ spring:
     password: ${LDAP_SERVICE_BIND_PASSWORD}
 ```
 
-SSL trust configuration phụ thuộc Spring Boot/JDK và phiên bản đang dùng. Có thể dùng platform truststore hoặc SSL bundle/truststore riêng nếu phiên bản hỗ trợ. Nếu tự tạo `LdapContextSource`, phải cấu hình SSL trên context source đó; đừng giả định mọi property auto-configuration tự áp dụng vào bean tự tạo.
+SSL trust configuration depends on Spring Boot/JDK and the exact version used. You can use the platform truststore or a dedicated SSL bundle/truststore if supported by your version. If instantiating `LdapContextSource` manually, configure SSL on that context source directly; do not assume all auto-configuration properties apply automatically to custom beans.
 
-Nếu cần pool LDAPS connection, dùng Spring LDAP pooling và validation theo cùng nguyên tắc. Không bật native pooling mặc định mà chưa xem xét provider, SSL và khả năng validation.
+If pooling LDAPS connections, apply Spring LDAP pooling and validation using the same principles. Never enable default native pooling without evaluating provider, SSL, and validation capabilities.
 
-## 10. Pool key và danh tính Bind
+## 10. Pool Keys and Bind Identity
 
-LDAP connection sau Bind mang identity. Một connection service-bound:
+An LDAP connection after Bind carries an identity. A service-bound connection:
 
 ```text
 Bind identity:
     uid=app-reader,ou=services,dc=example,dc=org
 Purpose:
-    Search/read hồ sơ và group theo ACL service account
+    Search/read profiles and groups per service account ACLs
 ```
 
-không thể tùy tiện được dùng như connection user-bound:
+cannot be arbitrarily reused as a user-bound connection:
 
 ```text
 Bind identity:
     uid=lan,ou=people,dc=example,dc=org
 Purpose:
-    Xác minh password của Lan
+    Verify Lan's password
 ```
 
-### 10.1. Không trộn context của các user
+### 10.1. Never Mix Contexts Across Users
 
-Nếu context đã Bind bằng Lan được trả vào pool chung rồi cấp cho request Nam, request Nam có thể thực hiện operation dưới identity Lan. Đây là lỗi phân quyền nghiêm trọng.
+If a context bound as Lan is returned to a shared pool and handed to Nam's request, Nam's request can execute operations under Lan's identity. That is a severe authorization flaw.
 
-Nguyên tắc:
+Rules:
 
-- Pool service account có identity ổn định và quyền tối thiểu.
-- User Bind theo từng principal phải được quản lý riêng.
-- Không chia sẻ `DirContext` user-bound giữa thread/request.
-- Không rebind context đang nằm trong pool dùng chung.
-- Không giả định pool key tách principal/credentials nếu chưa xác minh provider và wrapper.
-- Nếu pool hỗ trợ nhiều authentication identities, phải kiểm thử identity isolation và credential rotation.
+- Pool a service account with a stable identity and least privilege.
+- Per-principal user Binds must be managed separately.
+- Never share user-bound `DirContext` instances across threads/requests.
+- Never rebind a context currently belonging to a shared pool.
+- Never assume pool keys isolate principals/credentials without verifying provider and wrapper behavior.
+- If a pool supports multiple authentication identities, test identity isolation and credential rotation thoroughly.
 
-### 10.2. Spring LDAP PoolingContextSource và AuthenticationSource động
+### 10.2. Spring LDAP `PoolingContextSource` and Dynamic `AuthenticationSource`
 
-Spring LDAP documentation cảnh báo `PoolingContextSource` giả định các context lấy từ `getReadOnlyContext()` có cùng environment, và tương tự với `getReadWriteContext()`. Vì vậy, bọc một `LdapContextSource` có `AuthenticationSource` trả credential khác nhau theo thread/user có thể không hoạt động như mong đợi: pool có thể được tạo bằng credential của user đầu tiên rồi tái sử dụng cho request khác.
+Spring LDAP documentation warns that `PoolingContextSource` assumes contexts obtained from `getReadOnlyContext()` share the same environment, and similarly for `getReadWriteContext()`. Wrapping an `LdapContextSource` whose `AuthenticationSource` returns different credentials per thread/user may therefore misbehave: the pool may be populated using the first user's credentials and reused for subsequent requests.
 
-Đừng dùng một pool service chung để pool credential người dùng động. Dùng một service identity ổn định cho read/write context pool; user Bind cần đường xử lý riêng được framework/provider hỗ trợ và được kiểm thử.
+Never use one shared service pool to pool dynamic user credentials. Use a stable service identity for read/write context pools; user Binds need a separate framework/provider-supported path verified by tests.
 
-### 10.3. getContext(principal, credentials)
+### 10.3. `getContext(principal, credentials)`
 
-`ContextSource.getContext(principal, credentials)` được dùng khi cần tạo context với principal/credential cụ thể, thường trong authentication. API Spring LDAP hiện hành ghi rõ phương thức này không dùng native Java LDAP pooling, nhằm để password change trong directory có hiệu lực sớm hơn.
+`ContextSource.getContext(principal, credentials)` is used when creating a context with a specific principal/credential, typically during authentication. Current Spring LDAP API docs state this method bypasses native Java LDAP pooling so directory password changes take effect sooner.
 
-Tuy vậy, vẫn cần đọc tài liệu đúng phiên bản và xác minh wrapper/context source đang sử dụng. Đừng kết luận một user Bind đã được pool riêng chỉ vì ứng dụng gọi overload nhận principal/password.
+Even so, consult the exact version's docs and verify the wrapper/context source in use. Never assume a user Bind was isolated or pooled in a particular way solely because you called the principal/password overload.
 
-## 11. Pool validation và connection stale
+## 11. Pool Validation and Stale Connections
 
-Một connection có thể bị server đóng khi nằm idle trong pool:
+A connection can be closed by the server while sitting idle in the pool:
 
-- Server có idle timeout.
-- Firewall/NAT/load balancer cắt TCP session.
+- Server idle timeout.
+- Firewall/NAT/load balancer drops the TCP session.
 - Directory failover/restart.
-- TLS peer đóng connection.
-- Network path thay đổi.
+- TLS peer closes the connection.
+- Network path changes.
 
-Pool có thể vẫn giữ một context tưởng như hợp lệ. Lần mượn tiếp theo có thể gặp `CommunicationException`, `SocketException`, timeout hoặc lỗi provider tương tự.
+The pool may still hold a context that appears valid. The next borrow can hit `CommunicationException`, `SocketException`, timeouts, or similar provider errors.
 
-### 11.1. Validation khi borrow
+### 11.1. Validation on Borrow
 
-`test-on-borrow` kiểm tra context khi lấy từ pool trước khi giao cho caller. Nó giảm khả năng trả connection stale, nhưng mỗi lần borrow có thêm operation/latency.
+`test-on-borrow` checks a context retrieved from the pool before handing it to the caller. It reduces the chance of returning stale connections, at the cost of an extra operation/latency per borrow.
 
-### 11.2. Validation khi idle
+### 11.2. Validation While Idle
 
-`test-while-idle` cho phép pool kiểm tra các connection đang chờ theo chu kỳ. Nó giúp loại connection hỏng trước khi request cần đến, nhưng cần cấu hình eviction/maintenance run phù hợp.
+`test-while-idle` lets the pool periodically validate waiting connections. It helps evict broken connections before a request needs them, requiring appropriate eviction/maintenance run settings.
 
-### 11.3. Validation khi return
+### 11.3. Validation on Return
 
-`test-on-return` kiểm tra context trước khi đưa lại vào pool. Có thể hữu ích với workload đặc biệt, nhưng tăng chi phí và không thay thế validation khi borrow.
+`test-on-return` checks the context before returning it to the pool. Useful for specialized workloads, though it adds cost and does not replace validation on borrow.
 
-### 11.4. DefaultDirContextValidator
+### 11.4. `DefaultDirContextValidator`
 
-Spring LDAP `DefaultDirContextValidator` thực hiện một Search nhỏ (base rỗng, filter `objectclass=*`, giới hạn một kết quả và timeout ngắn) để kiểm tra context còn hoạt động. Cấu hình mặc định phù hợp với nhiều server, nhưng nếu ACL/Root DSE không cho phép thao tác validation, cần custom validator phù hợp.
+Spring LDAP's `DefaultDirContextValidator` executes a lightweight Search (empty base, filter `objectclass=*`, single-result limit, and short timeout) to check whether the context is still alive. Its defaults fit many servers, but if ACLs/Root DSE forbid the validation query, configure an appropriate custom validator.
 
-Validation thành công chỉ chứng minh connection phản hồi một operation kiểm tra. Nó không chứng minh mọi Search base/attribute được phép, account còn active, mọi replica đã đồng bộ, certificate chưa bị thu hồi sau handshake hoặc một write cụ thể đã thành công.
+Passing validation only proves the connection answered a probe operation. It does not prove every Search base/attribute is permitted, the account remains active, every replica is in sync, certificates haven't been revoked post-handshake, or a particular write will succeed.
 
-## 12. Pool sizing và timeout
+## 12. Pool Sizing and Timeouts
 
-Pool quá nhỏ làm request chờ; pool quá lớn làm tăng số connection, Bind và tài nguyên server.
+Too small a pool makes requests wait; too large a pool inflates connections, Binds, and server resource usage.
 
-| Tham số | Ý nghĩa | Cách cân nhắc |
+| Parameter | Meaning | Sizing Consideration |
 | --- | --- | --- |
-| `max-active`/`max-total-per-key` | Số context tối đa đang được mượn/giữ theo pool key | Dựa vào concurrency và giới hạn LDAP server |
-| `max-idle` | Số context idle tối đa | Tránh giữ quá nhiều socket nhàn rỗi |
-| `min-idle` | Số context idle tối thiểu | Cân bằng warm pool với tài nguyên |
-| `max-wait` | Thời gian chờ khi pool cạn | Có giới hạn; không chờ vô hạn |
-| `test-on-borrow` | Validate trước khi giao context | Tăng độ tin cậy, có thêm latency |
-| `test-while-idle` | Validate context đang idle | Hạn chế stale connection |
-| Eviction interval | Chu kỳ kiểm tra/loại idle object | Phù hợp idle timeout server |
+| `max-active`/`max-total-per-key` | Maximum borrowed/held contexts per pool key | Based on concurrency and LDAP server limits |
+| `max-idle` | Maximum idle contexts | Avoid holding too many idle sockets |
+| `min-idle` | Minimum idle contexts | Balance warm pool vs. resource usage |
+| `max-wait` | Wait duration when pool is exhausted | Bounded; never wait indefinitely |
+| `test-on-borrow` | Validate before handing out context | Increases reliability, adds latency |
+| `test-while-idle` | Validate idle contexts | Reduces stale connections |
+| Eviction interval | Periodic check/eviction of idle objects | Aligned with server idle timeout |
 
-Các tên property cụ thể khác nhau giữa `pooling` và `pooling2` cũng như version Commons Pool. Không sao chép cấu hình từ version khác mà không kiểm tra schema/API.
+Exact property names differ between `pooling` and `pooling2` as well as Commons Pool versions. Never copy config across versions without verifying schema/API.
 
-### 12.1. Đừng dùng pool không giới hạn
+### 12.1. Never Use an Unbounded Pool
 
-Đặt giới hạn dựa trên:
+Set limits based on:
 
-- Số request đồng thời cần LDAP.
-- Số operation trung bình trên mỗi request.
-- Thời gian giữ context trong operation.
-- Số application replicas.
-- Giới hạn connection và năng lực LDAP server.
-- Số pool keys (read-only/read-write, directory/tenant/identity).
+- Concurrent requests needing LDAP.
+- Average operations per request.
+- How long contexts are held during operations.
+- Number of application replicas.
+- LDAP server connection limits and capacity.
+- Number of pool keys (read-only/read-write, directory/tenant/identity).
 
-Tổng số connection có thể xấp xỉ tổng giới hạn của các pool trên tất cả application instances, không chỉ giá trị cấu hình của một pod.
+Total connection load approximates the sum of pool limits across all application instances, not just one pod's setting.
 
-### 12.2. Phân biệt các loại timeout
+### 12.2. Distinguishing Timeout Types
 
-| Timeout | Giới hạn điều gì? | Ví dụ |
+| Timeout | What Does It Bound? | Example |
 | --- | --- | --- |
-| Connect timeout | Thời gian thiết lập TCP connection | `com.sun.jndi.ldap.connect.timeout` |
-| Read timeout | Thời gian chờ response LDAP từ server | `com.sun.jndi.ldap.read.timeout` |
-| Pool borrow wait | Thời gian chờ lấy context khi pool cạn | Pool config `max-wait`/tương đương |
-| TLS handshake timeout | Thời gian hoàn tất handshake | Phụ thuộc socket/provider |
-| LDAP Search time limit | Thời gian server thực hiện Search | `SearchControls.setTimeLimit(...)` |
-| Application deadline | Tổng thời gian request được phép chạy | HTTP/service timeout |
+| Connect timeout | Time to establish TCP connection | `com.sun.jndi.ldap.connect.timeout` |
+| Read timeout | Time waiting for an LDAP response from server | `com.sun.jndi.ldap.read.timeout` |
+| Pool borrow wait | Time waiting for a context when pool is exhausted | Pool config `max-wait` or equivalent |
+| TLS handshake timeout | Time to complete handshake | Socket/provider dependent |
+| LDAP Search time limit | Server-side Search execution time | `SearchControls.setTimeLimit(...)` |
+| Application deadline | Total allowed request duration | HTTP/service timeout |
 
-Một request có thể chờ pool 2 giây, connect 3 giây, TLS handshake, Bind và Search. Không đặt từng timeout lớn rồi để tổng thời gian vượt deadline HTTP. Timeout ở pool borrow khác timeout khi server không trả Search response.
+A single request might wait 2 seconds on the pool, 3 seconds on connect, plus TLS handshake, Bind, and Search. Never set each individual timeout large enough that their sum exceeds the HTTP deadline. A pool borrow timeout differs from a server failing to return a Search response.
 
-## 13. Idle timeout, keepalive và connection lifetime
+## 13. Idle Timeouts, Keepalives, and Connection Lifetime
 
-LDAP server, proxy hoặc firewall có thể đóng connection idle. Pool cần được cấu hình phù hợp với idle timeout thực tế.
+LDAP servers, proxies, or firewalls may close idle connections. Configure the pool to match real-world idle timeouts.
 
-Ví dụ:
+Example:
 
 ```text
 LDAP server idle timeout: 10 minutes
@@ -663,102 +663,102 @@ Pool eviction interval:    2 minutes
 Validation on borrow:      enabled
 ```
 
-Đây chỉ là ví dụ. Cần biết timeout của từng hop: client, load balancer, firewall, proxy và LDAP server.
+This is only an example. Know the timeout of every hop: client, load balancer, firewall, proxy, and LDAP server.
 
-### 13.1. TCP keepalive không thay validation LDAP
+### 13.1. TCP Keepalive Does Not Replace LDAP Validation
 
-TCP keepalive có thể phát hiện một số kết nối chết theo hệ điều hành, nhưng không chứng minh LDAP operation sẽ thành công, thời gian phụ thuộc OS/network và không thay `DirContextValidator`. Validation bằng LDAP operation kiểm tra trạng thái protocol ở mức ứng dụng. Cả hai cơ chế có thể hữu ích nhưng khác mục tiêu.
+TCP keepalive can detect some dead connections at the OS level, but it does not prove LDAP operations will succeed, depends on OS/network timers, and does not replace `DirContextValidator`. Validation via an LDAP operation checks protocol liveness at the application layer. Both can help for different goals.
 
-### 13.2. Maximum connection lifetime
+### 13.2. Maximum Connection Lifetime
 
-Pool có thể giữ connection lâu để tiết kiệm handshake, nhưng connection sống quá lâu có thể không nhận thay đổi cấu hình TLS/credential hoặc gặp server maintenance. Nếu pool/provider hỗ trợ lifetime limit, có thể đặt giới hạn để connection được tạo mới theo chu kỳ.
+Pools may retain connections long-term to save handshakes, yet overly long-lived connections can miss TLS/credential changes or hit server maintenance. When supported by the pool/provider, set a maximum lifetime so connections refresh periodically.
 
-Không đặt lifetime quá ngắn đến mức liên tục TLS handshake/Bind; cũng không giữ vô hạn nếu server/proxy có giới hạn. Đo handshake latency và connection failure trước khi chọn.
+Do not set lifetime so short that constant TLS handshakes/Binds occur; nor keep connections indefinitely if servers/proxies enforce limits. Measure handshake latency and connection failure rates before tuning.
 
-## 14. Credential rotation và TLS certificate rotation
+## 14. Credential Rotation and TLS Certificate Rotation
 
-### 14.1. Service account password thay đổi
+### 14.1. Service Account Password Changes
 
-1. Ứng dụng cập nhật secret/configuration.
-2. Connection đang nằm trong pool có thể vẫn Bind bằng credential cũ.
-3. Nếu server chưa đóng connection, operation trên connection cũ có thể tiếp tục hoạt động.
-4. Connection mới được tạo sẽ cần credential mới.
-5. Nếu pool vẫn trả connection cũ, ứng dụng có thể thấy lỗi không đồng nhất hoặc vẫn dùng phiên xác thực cũ.
+1. Application updates secret/configuration.
+2. Existing connections in the pool may still be bound with the old credential.
+3. If the server has not closed those connections, operations on old connections may continue working.
+4. Newly opened connections will require the new credential.
+5. If the pool still hands out old connections, the app may see inconsistent errors or keep using the old authenticated session.
 
-Sau rotation, cần quy trình **drain/evict pool và tạo connection mới** theo khả năng framework. Không giả định thay environment property tự động rebind tất cả connection đã mở.
+After rotation, run a procedure to **drain/evict the pool and open new connections** per framework capabilities. Never assume updating an environment property automatically rebinds all open connections.
 
-### 14.2. TLS certificate hoặc truststore thay đổi
+### 14.2. TLS Certificate or Truststore Changes
 
-- Connection TLS đã mở không thực hiện lại handshake ở mỗi Search.
-- Connection cũ có thể tiếp tục sử dụng TLS session/keys hiện có.
-- Truststore mới thường ảnh hưởng các handshake mới.
-- Pool có thể giữ socket cũ cho đến khi bị evict/đóng.
+- Already-open TLS connections do not re-handshake on every Search.
+- Old connections may keep using existing TLS sessions/keys.
+- A new truststore typically affects only new handshakes.
+- The pool may retain old sockets until evicted/closed.
 
-Nếu cần áp dụng certificate/trust change ngay, cần drain/recreate pool hoặc restart/reload context source theo quy trình vận hành. Kiểm thử rollover certificate, intermediate CA và thời điểm overlap giữa certificate cũ/mới.
+When certificate/trust changes must take effect immediately, drain/recreate the pool or restart/reload the context source per operational runbook. Test certificate rollovers, intermediate CAs, and overlap windows between old/new certificates.
 
-### 14.3. TLS session resumption không tự cập nhật trust
+### 14.3. TLS Session Resumption Does Not Automatically Refresh Trust
 
-Session resumption là tối ưu handshake, không phải cơ chế buộc client kiểm tra lại mọi policy certificate ở mỗi LDAP operation. Khi thay trust anchor hoặc certificate, phải xác định hành vi session/cache của provider và đóng connection cũ khi policy yêu cầu.
+Session resumption is a handshake optimization, not a mechanism forcing clients to re-check every certificate policy on every LDAP operation. When rotating trust anchors or certificates, verify the provider's session/cache behavior and close old connections when policy requires.
 
-## 15. Retry và lỗi khi connection bị ngắt
+## 15. Retries and Errors on Disconnected Connections
 
-Connection có thể bị đứt trước khi operation được gửi, sau khi server nhận operation nhưng trước response, trong lúc Search trả kết quả hoặc sau khi server đã áp dụng Modify nhưng client chưa nhận success response.
+Connections can drop before sending an operation, after the server receives it but before responding, mid-Search stream, or after the server commits a Modify before the client sees the success response.
 
-| Operation/tình huống | Retry? | Lưu ý |
+| Operation / Scenario | Retry? | Note |
 | --- | --- | --- |
-| Search idempotent, lỗi transport rõ ràng | Có thể retry hữu hạn | Mở connection hợp lệ, giữ deadline |
-| User Bind sai credential | Không retry tự động | Có thể tăng lockout counter |
-| Service Bind credential sai | Không retry liên tục | Xử lý secret/configuration |
-| Search partial/size limit | Không retry y nguyên vô hạn | Điều chỉnh paging/scope/limit |
-| LDAP Modify timeout sau khi gửi | Outcome có thể không rõ | Read-back/đối soát trước khi lặp write |
-| Add timeout | Có thể entry đã được tạo | Lookup theo DN/operation ID trước retry |
-| Delete timeout | Có thể entry đã bị xóa | Xác minh state trước retry |
-| TLS handshake failure | Không downgrade | Sửa certificate/trust/protocol |
+| Idempotent Search, clear transport error | Bounded retry possible | Open a valid connection; respect deadline |
+| User Bind wrong credentials | Never auto-retry | May increment lockout counter |
+| Service Bind wrong credentials | Never retry continuously | Fix secret/configuration |
+| Partial / size-limited Search | Do not retry identically forever | Adjust paging/scope/limit |
+| LDAP Modify timeout after send | Outcome may be unknown | Read-back/reconcile before repeating write |
+| Add timeout | Entry may already be created | Lookup by DN/operation ID before retrying |
+| Delete timeout | Entry may already be deleted | Verify state before retrying |
+| TLS handshake failure | Never downgrade | Fix certificate/trust/protocol |
 
-Khi connection hỏng, pool phải loại bỏ object theo validator/non-transient exception policy. Không trả connection đã biết là hỏng về idle pool.
+When a connection breaks, the pool must discard the object per validator/non-transient exception policy. Never return a known-broken connection to the idle pool.
 
-## 16. Lỗi thường gặp khi kết hợp TLS và pool
+## 16. Common Failures When Combining TLS and Pooling
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `SSLHandshakeException` | CA không tin cậy, certificate hết hạn, hostname sai, protocol/cipher không tương thích | Kiểm tra chain, SAN, truststore, TLS policy |
-| `CommunicationException` sau idle | Server/firewall đã đóng connection | Bật validation, eviction, giới hạn idle/lifetime |
-| StartTLS request thành công nhưng Bind thất bại | Credential sai, policy, SASL/simple config hoặc Bind sai thời điểm | Kiểm tra response; chỉ Bind sau TLS |
-| Password xuất hiện trên network plaintext | Bind trước StartTLS hoặc fallback | Fail closed; sửa thứ tự và kiểm tra packet ở môi trường test |
-| TLS hoạt động khi không pool nhưng lỗi khi native pool | Native pooling không quản lý StartTLS state | Tắt native pooling; dùng Spring LDAP PoolingContextSource |
-| Node A đọc được, node B không | Pool config/credential/truststore khác nhau | So sánh endpoint, secret, trust và pool metrics |
-| User Nam thao tác dưới identity Lan | User-bound context bị chia sẻ/reuse sai | Tách pool/service identity, không chia sẻ context user |
-| Pool cạn | Context leak, operation lâu, max active thấp hoặc LDAP chậm | Đóng enumeration/context, xem borrow wait và active count |
-| Validation thất bại liên tục | Validator bị ACL chặn hoặc timeout quá thấp | Kiểm tra validator operation, base và quyền |
-| Sau rotation vẫn dùng credential/cert cũ | Pool giữ connection cũ | Drain/recreate pool |
-| Search timeout nhưng connection vẫn được trả pool | Exception không được coi là non-transient hoặc validation thiếu | Cấu hình exception classification và validation |
-| TLS shutdown gây server error | Server phản ứng khác nhau với close_notify | Kiểm tra `shutdownTlsGracefully` và server behavior |
+| `SSLHandshakeException` | Untrusted CA, expired cert, wrong hostname, incompatible protocol/cipher | Check chain, SAN, truststore, TLS policy |
+| `CommunicationException` after idle | Server/firewall closed connection | Enable validation, eviction, idle/lifetime limits |
+| StartTLS request succeeds, Bind fails | Wrong credentials, policy, SASL/simple config, or wrong Bind timing | Inspect response; Bind only after TLS |
+| Password appears in plaintext on network | Bind before StartTLS or fallback | Fail closed; fix ordering and verify packets in test env |
+| TLS works unpooled, fails with native pool | Native pooling does not track StartTLS state | Disable native pooling; use Spring LDAP `PoolingContextSource` |
+| Node A reads cleanly, Node B fails | Divergent pool config/credentials/truststores | Compare endpoints, secrets, trust, and pool metrics |
+| User Nam acts under Lan's identity | User-bound context shared/reused wrongly | Separate pools/service identity; never share user contexts |
+| Pool exhausted | Context leak, slow operations, low max-active, or slow LDAP | Close enumerations/contexts; check borrow wait and active count |
+| Validation fails continuously | Validator blocked by ACL or timeout too low | Check validator operation, base, and permissions |
+| Old credentials/certs still used after rotation | Pool retains old connections | Drain/recreate pool |
+| Search times out, yet connection returns to pool | Exception not treated as non-transient or missing validation | Configure exception classification and validation |
+| TLS shutdown causes server error | Servers react differently to `close_notify` | Check `shutdownTlsGracefully` and server behavior |
 
-## 17. Observability cho TLS và connection pool
+## 17. Observability for TLS and Connection Pools
 
-Theo dõi cả pool và TLS, không chỉ LDAP Search duration.
+Monitor both pooling and TLS, not just LDAP Search duration.
 
-| Metric/log | Ý nghĩa |
+| Metric / Log | Meaning |
 | --- | --- |
-| `ldap_pool_active` | Số context đang được mượn |
-| `ldap_pool_idle` | Số context đang chờ |
-| `ldap_pool_wait_seconds` | Thời gian chờ borrow |
-| `ldap_pool_exhausted_total` | Số lần pool hết context |
-| `ldap_pool_validation_failed_total` | Số context bị loại do validation |
-| `ldap_connection_created_total` | Số connection mới |
-| `ldap_connection_destroyed_total` | Số connection bị đóng/evict |
-| `ldap_tls_handshake_duration` | Thời gian TLS handshake |
-| `ldap_tls_handshake_failure_total` | Lỗi TLS theo nhóm nguyên nhân |
-| `ldap_bind_failure_total` | Bind failure theo loại identity, không log secret |
-| `ldap_operation_duration` | Thời gian Search/Modify |
-| `ldap_connection_age_seconds` | Tuổi connection trong pool nếu provider expose |
-| `ldap_context_leak_suspected` | Active context tăng không giảm theo thời gian |
+| `ldap_pool_active` | Number of currently borrowed contexts |
+| `ldap_pool_idle` | Number of waiting idle contexts |
+| `ldap_pool_wait_seconds` | Borrow wait latency |
+| `ldap_pool_exhausted_total` | Count of pool exhaustion events |
+| `ldap_pool_validation_failed_total` | Count of contexts evicted due to validation failure |
+| `ldap_connection_created_total` | New connections created |
+| `ldap_connection_destroyed_total` | Connections closed/evicted |
+| `ldap_tls_handshake_duration` | TLS handshake latency |
+| `ldap_tls_handshake_failure_total` | TLS failures grouped by cause |
+| `ldap_bind_failure_total` | Bind failures by identity type, never logging secrets |
+| `ldap_operation_duration` | Search/Modify latency |
+| `ldap_connection_age_seconds` | Age of pooled connections if exposed by provider |
+| `ldap_context_leak_suspected` | Active context count rising without dropping over time |
 
-Không gắn password, full DN, username/email hoặc raw LDAP filter vào metric labels. Dùng directory alias, operation name, pool type và error family có cardinality thấp.
+Never attach passwords, full DNs, usernames/emails, or raw LDAP filters as metric labels. Use low-cardinality directory aliases, operation names, pool types, and error families.
 
-### 17.1. Phân biệt TLS failure với Bind failure
+### 17.1. Separating TLS Failures from Bind Failures
 
-Log nội bộ nên phân loại:
+Internal logs should categorize cleanly:
 
 ```text
 TLS_HANDSHAKE_FAILED
@@ -771,156 +771,156 @@ POOL_EXHAUSTED
 CONNECTION_VALIDATION_FAILED
 ```
 
-Đây là mã phân loại do ứng dụng định nghĩa. TLS failure có thể xảy ra trước LDAP Bind nên không có LDAP result code. `invalidCredentials (49)` là LDAP response cho Bind, không phải mã thay thế cho mọi lỗi kết nối.
+These are application-defined classification codes. TLS failures can happen before LDAP Bind and thus carry no LDAP result code. `invalidCredentials (49)` is an LDAP Bind response, not a catch-all code for every connection failure.
 
-## 18. Kiểm thử TLS, pool và lifecycle
+## 18. Testing TLS, Pooling, and Lifecycle
 
-Kiểm thử cần chứng minh protocol sequence lẫn hành vi khi connection được reuse.
+Tests must verify both protocol ordering and behavior under connection reuse.
 
-### 18.1. Ma trận kiểm thử
+### 18.1. Test Matrix
 
-| ID | Điều kiện | Kết quả cần xác minh |
+| ID | Condition | Outcome to Verify |
 | --- | --- | --- |
-| TLS01 | LDAPS với certificate hợp lệ | TLS handshake thành công trước Bind |
-| TLS02 | StartTLS được server chấp nhận | Upgrade TLS trước Bind |
-| TLS03 | StartTLS bị từ chối | Dừng; không gửi simple Bind plaintext |
-| TLS04 | TLS handshake thất bại | Context đóng; không fallback plaintext |
-| TLS05 | CA không nằm trong truststore | Client từ chối certificate |
-| TLS06 | Certificate hết hạn | Client từ chối handshake |
-| TLS07 | Hostname không khớp SAN | Client từ chối handshake |
-| TLS08 | Intermediate CA thiếu | Xác minh chain thất bại hoặc xử lý theo trust policy |
-| TLS09 | TLS version/cipher không tương thích | Lỗi handshake được phân loại |
-| TLS10 | Mutual TLS thiếu client certificate | Server từ chối theo policy |
-| TLS11 | Mutual TLS certificate hợp lệ | SASL EXTERNAL/identity mapping đúng |
-| TLS12 | StartTLS thành công rồi Bind đúng | Bind success trong TLS channel |
-| TLS13 | Bind sai sau TLS | LDAP authentication failure, không phải TLS failure |
-| POOL01 | Borrow context lần đầu | Connection/TLS/Bind được tạo đúng |
-| POOL02 | Return rồi borrow lại | Context/connection được reuse nếu còn hợp lệ |
-| POOL03 | Test on borrow | Connection stale bị loại trước khi giao |
-| POOL04 | Test while idle | Connection hỏng khi idle được phát hiện |
-| POOL05 | Server đóng connection idle | Borrow tiếp theo tạo connection mới hoặc lỗi được xử lý |
-| POOL06 | Pool đạt max active | Request chờ có giới hạn hoặc fail theo policy |
-| POOL07 | Context luôn được close | Active count trở về mức dự kiến |
-| POOL08 | NamingEnumeration không đóng | Test phát hiện pool/resource không được giải phóng |
-| POOL09 | Native pooling + StartTLS | Cấu hình bị tắt/không dùng; không reuse sai TLS state |
-| POOL10 | Spring LDAP PoolingContextSource + TLS | TLS context được pool và validation hoạt động |
-| POOL11 | Service Bind pool | Mọi context dùng đúng service identity |
-| POOL12 | User Bind Lan rồi Nam | Không tái sử dụng context Lan cho Nam |
-| POOL13 | Dynamic AuthenticationSource | Không trộn credentials giữa các thread/user |
-| POOL14 | Credential rotation | Pool cũ được drain, connection mới dùng secret mới |
-| POOL15 | Certificate/truststore rotation | Connection mới dùng trust/certificate mới |
-| POOL16 | Pool shutdown | Context/connection được đóng theo lifecycle ứng dụng |
-| LIFE01 | Concurrent requests | Không chia sẻ `DirContext` không thread-safe |
-| LIFE02 | Search timeout | Connection lỗi được xử lý/evict đúng |
-| LIFE03 | Modify timeout sau commit | Không retry write mù; read-back xác minh |
-| LIFE04 | LDAP server restart | Pool hồi phục, không trả connection chết liên tục |
-| LIFE05 | Failover sang endpoint khác | TLS hostname/trust hợp lệ cho endpoint mới |
-| LIFE06 | Application shutdown | Pool destroy và không còn socket/resource rò rỉ |
+| TLS01 | LDAPS with valid certificate | TLS handshake succeeds before Bind |
+| TLS02 | Server accepts StartTLS | TLS upgrade occurs before Bind |
+| TLS03 | StartTLS rejected | Abort; never send plaintext simple Bind |
+| TLS04 | TLS handshake fails | Context closed; no plaintext fallback |
+| TLS05 | CA missing from truststore | Client rejects certificate |
+| TLS06 | Expired certificate | Client rejects handshake |
+| TLS07 | Hostname mismatches SAN | Client rejects handshake |
+| TLS08 | Missing intermediate CA | Chain verification fails or handled per trust policy |
+| TLS09 | Incompatible TLS version/cipher | Handshake error classified |
+| TLS10 | Mutual TLS missing client cert | Server rejects per policy |
+| TLS11 | Mutual TLS valid client cert | SASL EXTERNAL / identity mapping accurate |
+| TLS12 | StartTLS succeeds then valid Bind | Bind succeeds inside TLS channel |
+| TLS13 | Wrong Bind after TLS | LDAP auth failure, not TLS failure |
+| POOL01 | First context borrow | Connection/TLS/Bind created cleanly |
+| POOL02 | Return and re-borrow | Context/connection reused while valid |
+| POOL03 | Test on borrow | Stale connection evicted before handout |
+| POOL04 | Test while idle | Broken idle connection detected |
+| POOL05 | Server closes idle connection | Next borrow opens fresh connection or handles error |
+| POOL06 | Pool reaches max-active | Wait bounded or fails per policy |
+| POOL07 | Context always closed | Active count returns to expected baseline |
+| POOL08 | `NamingEnumeration` left unclosed | Test detects leaked pool/resource |
+| POOL09 | Native pooling + StartTLS | Disabled/unused; never reuses broken TLS state |
+| POOL10 | Spring LDAP `PoolingContextSource` + TLS | TLS contexts pooled and validation works |
+| POOL11 | Service Bind pool | Every context uses exact service identity |
+| POOL12 | User Bind Lan then Nam | Lan's context never reused for Nam |
+| POOL13 | Dynamic `AuthenticationSource` | Credentials never mixed across threads/users |
+| POOL14 | Credential rotation | Old pool drained; new connections use new secret |
+| POOL15 | Certificate/truststore rotation | New connections use updated trust/certificate |
+| POOL16 | Pool shutdown | Contexts/connections closed per app lifecycle |
+| LIFE01 | Concurrent requests | Non-thread-safe `DirContext` never shared |
+| LIFE02 | Search timeout | Broken connection handled/evicted properly |
+| LIFE03 | Modify timeout after commit | No blind write retry; read-back verifies |
+| LIFE04 | LDAP server restart | Pool recovers without endlessly returning dead connections |
+| LIFE05 | Failover to another endpoint | TLS hostname/trust valid for new endpoint |
+| LIFE06 | Application shutdown | Pool destroyed with zero socket/resource leaks |
 
-### 18.2. Kiểm thử StartTLS không gửi credential trước handshake
+### 18.2. Testing That StartTLS Does Not Send Credentials Before Handshake
 
-Trong môi trường test:
+In a test environment:
 
-1. Dùng LDAP server có StartTLS.
-2. Bắt packet hoặc dùng server-side protocol trace chỉ trong môi trường kiểm thử.
-3. Gửi request user Bind.
-4. Xác minh StartTLS Extended Request/response và TLS handshake xảy ra trước Bind request.
-5. Tắt StartTLS trên server hoặc làm certificate không hợp lệ.
-6. Xác minh ứng dụng không gửi Bind plaintext khi upgrade thất bại.
+1. Use an LDAP server with StartTLS enabled.
+2. Capture packets or enable server-side protocol traces solely in the test environment.
+3. Submit a user Bind request.
+4. Verify the StartTLS Extended Request/response and TLS handshake occur before the Bind request.
+5. Disable StartTLS on the server or present an invalid certificate.
+6. Verify the application never sends a plaintext Bind when the upgrade fails.
 
-Không ghi packet chứa password thật; dùng account/password test và bảo vệ artifact capture.
+Never capture packets containing real passwords; use test accounts/passwords and protect capture artifacts.
 
-### 18.3. Kiểm thử pool identity isolation
+### 18.3. Testing Pool Identity Isolation
 
-1. Tạo service account chỉ đọc được nhánh people.
-2. Tạo hai user test Lan và Nam với quyền khác nhau.
-3. Mượn context user Lan, thực hiện operation được phép.
-4. Đóng context.
-5. Mượn context cho user Nam.
-6. Xác minh operation chạy dưới identity Nam, không phải Lan.
-7. Lặp nhiều vòng và concurrent để phát hiện reuse sai.
+1. Create a service account with read access only to the `people` branch.
+2. Create two test users, Lan and Nam, with distinct permissions.
+3. Borrow a context for user Lan and run an authorized operation.
+4. Close the context.
+5. Borrow a context for user Nam.
+6. Verify the operation runs under Nam's identity, not Lan's.
+7. Repeat across many iterations and concurrent threads to catch improper reuse.
 
-Nếu ứng dụng không có nhu cầu pool user-bound context, không đưa user Bind vào service account pool.
+If the application has no need to pool user-bound contexts, never place user Binds in a service account pool.
 
-### 18.4. Kiểm thử credential rotation
+### 18.4. Testing Credential Rotation
 
-1. Tạo service account với secret A.
-2. Khởi động app và tạo vài pooled connections.
-3. Rotate secret phía directory và cấu hình ứng dụng sang secret B theo quy trình test.
-4. Drain/evict pool.
-5. Xác minh connection mới Bind bằng secret B.
-6. Xác minh không còn connection cũ được mượn.
-7. Kiểm tra lỗi/metrics trong giai đoạn chuyển đổi.
+1. Create a service account with secret A.
+2. Start the app and warm several pooled connections.
+3. Rotate the directory secret and reconfigure the app to secret B per test runbook.
+4. Drain/evict the pool.
+5. Verify new connections Bind using secret B.
+6. Verify no old connections remain borrowable.
+7. Inspect errors/metrics during the transition window.
 
-Test này cần xác định rõ thứ tự rotation để tránh khóa service account hoặc làm gián đoạn tất cả instance.
+This test must define rotation ordering clearly to avoid locking out the service account or disrupting all instances.
 
-## 19. Quy trình xử lý sự cố
+## 19. Incident Troubleshooting Procedure
 
-Khi LDAP operation thất bại trong production:
+When LDAP operations fail in production:
 
-1. **Xác định tầng lỗi:** DNS/TCP, TLS handshake, Bind, pool borrow, validation hay LDAP operation.
-2. **Xác định endpoint:** host/port và protocol `ldap://`/`ldaps://`; không log secret.
-3. **Kiểm tra certificate:** chain, expiry, SAN/hostname, truststore, intermediate CA.
-4. **Kiểm tra thứ tự StartTLS:** không có Bind trước khi TLS thành công.
-5. **Kiểm tra identity:** service Bind hay user Bind; principal có đúng không.
-6. **Kiểm tra pool:** active/idle/wait, validation failure, stale connection và exhaustion.
-7. **Kiểm tra server/network idle timeout:** firewall, proxy, load balancer, LDAP server.
-8. **Kiểm tra lifecycle:** context/enumeration có được đóng không.
-9. **Kiểm tra rotation:** secret/certificate đã đổi nhưng pool còn connection cũ không.
-10. **Evict/drain có kiểm soát:** chỉ sau khi hiểu ảnh hưởng và có khả năng tạo connection mới.
-11. **Xác minh phục hồi:** handshake, Bind và operation mẫu thành công trên connection mới.
+1. **Identify the failing layer:** DNS/TCP, TLS handshake, Bind, pool borrow, validation, or LDAP operation.
+2. **Identify the endpoint:** host/port and `ldap://`/`ldaps://` protocol; never log secrets.
+3. **Inspect certificates:** chain, expiry, SAN/hostname, truststore, intermediate CAs.
+4. **Check StartTLS ordering:** no Bind before TLS succeeds.
+5. **Check identity:** service Bind vs. user Bind; verify the principal.
+6. **Check pool health:** active/idle/wait counts, validation failures, stale connections, and exhaustion.
+7. **Check server/network idle timeouts:** firewall, proxy, load balancer, LDAP server.
+8. **Check lifecycle hygiene:** are contexts and enumerations properly closed?
+9. **Check rotations:** did secrets/certificates change while the pool held old connections?
+10. **Controlled drain/evict:** only after understanding blast radius and verifying new connections can succeed.
+11. **Verify recovery:** handshake, Bind, and sample operations succeed on fresh connections.
 
-Không khắc phục lỗi certificate bằng cách tắt xác minh hostname hoặc bật plaintext fallback. Không khắc phục pool exhaustion bằng cách tăng max vô hạn trước khi tìm context leak hoặc operation bị treo.
+Never resolve certificate errors by disabling hostname verification or enabling plaintext fallback. Never fix pool exhaustion by raising max size unboundedly before ruling out context leaks or hung operations.
 
-## 20. Checklist triển khai
+## 20. Implementation Checklist
 
-1. **Chọn protocol rõ ràng:** LDAPS hoặc StartTLS theo khả năng server.
-2. **Xác minh certificate:** CA chain, SAN/hostname, expiry và TLS policy.
-3. **Bind sau TLS:** không gửi simple Bind trước khi StartTLS hoàn tất.
-4. **Fail closed:** TLS failure không được fallback plaintext.
-5. **Dùng đúng strategy:** `DefaultTlsDirContextAuthenticationStrategy` cho StartTLS + SIMPLE; `ExternalTlsDirContextAuthenticationStrategy` cho EXTERNAL khi server yêu cầu.
-6. **Tắt native pooling khi dùng Spring TLS strategy:** dùng Spring LDAP `PoolingContextSource` nếu cần pool.
-7. **Giữ identity ổn định trong pool:** service account pool riêng; không trộn user Bind.
-8. **Đóng context và enumeration:** không giữ context trong singleton/thread dùng chung.
-9. **Bật validation hợp lý:** test-on-borrow/idle theo ACL và latency.
-10. **Đặt giới hạn pool:** active/idle/max wait dựa trên tổng số app instances và giới hạn server.
-11. **Cấu hình timeout riêng:** connect, read, borrow, TLS và LDAP operation.
-12. **Quản lý stale connection:** idle timeout, eviction, lifetime và validation.
-13. **Có quy trình rotation:** drain pool khi đổi credential/trust/certificate.
-14. **Retry có điều kiện:** không retry Bind sai; write timeout cần read-back.
-15. **Theo dõi metrics:** pool active/idle/wait, TLS handshake, validation failure và Bind errors.
-16. **Kiểm thử đúng topology:** StartTLS/LDAPS, ACL, pool, failover, credential và certificate rotation.
+1. **Choose protocol explicitly:** LDAPS or StartTLS per server capability.
+2. **Verify certificates:** CA chain, SAN/hostname, expiry, and TLS policy.
+3. **Bind after TLS:** never send simple Bind before StartTLS completes.
+4. **Fail closed:** TLS failures must never fall back to plaintext.
+5. **Use the right strategy:** `DefaultTlsDirContextAuthenticationStrategy` for StartTLS + SIMPLE; `ExternalTlsDirContextAuthenticationStrategy` for EXTERNAL when required by the server.
+6. **Disable native pooling with Spring TLS strategies:** use Spring LDAP `PoolingContextSource` if pooling is needed.
+7. **Keep pool identities stable:** dedicated service account pool; never mix user Binds.
+8. **Close contexts and enumerations:** never hold contexts in singletons or shared threads.
+9. **Enable appropriate validation:** test-on-borrow/idle tuned for ACLs and latency.
+10. **Bound pool sizes:** active/idle/max-wait sized for total app instances and server limits.
+11. **Configure distinct timeouts:** connect, read, borrow, TLS, and LDAP operation.
+12. **Manage stale connections:** idle timeout, eviction, lifetime, and validation.
+13. **Define rotation runbooks:** drain pool when credentials/trust/certificates change.
+14. **Conditional retries:** never retry wrong Binds; write timeouts require read-back.
+15. **Track metrics:** pool active/idle/wait, TLS handshake, validation failures, and Bind errors.
+16. **Test against real topology:** StartTLS/LDAPS, ACLs, pooling, failover, credential rotation, and certificate rotation.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. **LDAPS và StartTLS khác nhau ở thời điểm nào?** LDAPS dùng TLS ngay từ khi kết nối; StartTLS nâng cấp LDAP connection sau Extended Operation.
-2. **Có được simple Bind trước StartTLS không?** Không; password có thể đi qua plaintext transport.
-3. **Nếu StartTLS handshake thất bại thì làm gì?** Đóng context và fail; không fallback plaintext.
-4. **TLS session resumption có giống connection pool không?** Không. Resumption tối ưu handshake cho connection mới; pool tái sử dụng connection đang mở.
-5. **Truststore và keystore khác nhau thế nào?** Truststore xác minh server; keystore giữ client key/certificate cho mutual TLS.
-6. **`DefaultTlsDirContextAuthenticationStrategy` làm gì?** Thương lượng StartTLS rồi áp dụng SIMPLE authentication trên TLS channel.
-7. **`ExternalTlsDirContextAuthenticationStrategy` dùng khi nào?** Khi cần SASL EXTERNAL với client certificate.
-8. **Vì sao không bật native JNDI pooling với StartTLS?** Provider không theo dõi state thay đổi của connection sau StartTLS; reuse có thể sai/bất an toàn.
-9. **Spring LDAP khuyến nghị pool nào khi dùng TLS?** Spring LDAP `PoolingContextSource`, với native pooling tắt.
-10. **`DirContext.close()` có luôn đóng socket vật lý không?** Không; với pooled context nó thường trả context về pool.
-11. **Vì sao không chia sẻ một DirContext giữa threads?** Context không được đảm bảo thread-safe và mang state Bind identity.
-12. **Pool validation chứng minh điều gì?** Connection phản hồi operation kiểm tra; không chứng minh mọi ACL hay dữ liệu nghiệp vụ đúng.
-13. **Vì sao phải kiểm tra pool identity?** Tránh context user-bound bị tái sử dụng dưới danh tính user khác.
-14. **`AuthenticationSource` động có thể gặp vấn đề gì với PoolingContextSource?** Pool giả định environment ổn định theo read-only/read-write context; credential của user đầu tiên có thể bị tái sử dụng.
-15. **Sau khi rotate service password, connection cũ có tự Bind lại không?** Không mặc định; cần drain/evict và tạo connection mới.
-16. **Đổi truststore có làm connection TLS đã mở handshake lại không?** Không; connection cũ tiếp tục dùng TLS session hiện có cho tới khi đóng.
-17. **Connect timeout và pool borrow timeout khác gì?** Một cái giới hạn mở network connection; cái kia giới hạn chờ context rảnh trong pool.
-18. **Nếu Modify timeout sau khi gửi request, có nên retry ngay?** Không; server có thể đã áp dụng write, cần read-back/đối soát.
-19. **TCP keepalive có thay LDAP validation không?** Không; keepalive kiểm tra ở tầng TCP, validator kiểm tra LDAP operation.
-20. **Pool exhaustion nên xử lý thế nào?** Backpressure/fail theo giới hạn, kiểm tra leak/latency và sizing; không tăng pool vô hạn.
+1. **Where do LDAPS and StartTLS differ in timing?** LDAPS starts TLS immediately on connect; StartTLS upgrades an LDAP connection after an Extended Operation.
+2. **Can you send a simple Bind before StartTLS?** No; the password would cross plaintext transport.
+3. **What should happen if the StartTLS handshake fails?** Close the context and fail; never fall back to plaintext.
+4. **Is TLS session resumption the same as connection pooling?** No. Resumption optimizes handshakes for new connections; pooling reuses open connections.
+5. **How do truststore and keystore differ?** Truststore verifies the server; keystore holds client keys/certificates for mutual TLS.
+6. **What does `DefaultTlsDirContextAuthenticationStrategy` do?** Negotiates StartTLS and then applies SIMPLE authentication over the TLS channel.
+7. **When is `ExternalTlsDirContextAuthenticationStrategy` used?** When SASL EXTERNAL with a client certificate is needed.
+8. **Why shouldn't native JNDI pooling be enabled with StartTLS?** The provider does not track connection state changes after StartTLS; reuse can be broken or unsafe.
+9. **Which pool does Spring LDAP recommend with TLS?** Spring LDAP `PoolingContextSource`, with native pooling disabled.
+10. **Does `DirContext.close()` always close the physical socket?** No; with pooled contexts it normally returns the context to the pool.
+11. **Why must a single `DirContext` not be shared across threads?** Contexts are not guaranteed thread-safe and carry Bind identity state.
+12. **What does pool validation prove?** That the connection answered a probe operation; it does not prove all ACLs or business data are valid.
+13. **Why must pool identity be verified?** To prevent user-bound contexts from being reused under another user's identity.
+14. **What problem can a dynamic `AuthenticationSource` hit with `PoolingContextSource`?** The pool assumes a uniform environment per read-only/read-write context; the first user's credentials could be reused.
+15. **After rotating a service password, do existing connections automatically re-Bind?** Not by default; you need to drain/evict and create new connections.
+16. **Does changing a truststore force already-open TLS connections to re-handshake?** No; existing connections continue using their current TLS session until closed.
+17. **How do connect timeout and pool borrow timeout differ?** One bounds opening the network connection; the other bounds waiting for an available context in the pool.
+18. **If a Modify times out after sending the request, should you retry immediately?** No; the server may have applied the write, so read-back/reconcile first.
+19. **Does TCP keepalive replace LDAP validation?** No; keepalive checks at the TCP layer, whereas the validator checks an LDAP operation.
+20. **How should pool exhaustion be handled?** Apply backpressure/fail within limits, investigate leaks/latency and sizing—never raise pool limits infinitely.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring LDAP — Configuration và TLS authentication strategies](https://docs.spring.io/spring-ldap/reference/configuration.html)
+- [Spring LDAP — Configuration and TLS authentication strategies](https://docs.spring.io/spring-ldap/reference/configuration.html)
 - [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html)
 - [Spring LDAP — AbstractTlsDirContextAuthenticationStrategy API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/AbstractTlsDirContextAuthenticationStrategy.html)
 - [Spring LDAP — AbstractContextSource API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/AbstractContextSource.html)
 - [Oracle JNDI LDAP — Connection pooling configuration](https://docs.oracle.com/javase/tutorial/jndi/ldap/config.html)
 - [Oracle JNDI LDAP — Pooling and when not to use pooling](https://docs.oracle.com/javase/tutorial/jndi/ldap/pool.html)
 
-**Ghi nhớ:** TLS bảo vệ connection; Bind xác định identity trên connection; pool giữ và tái sử dụng context/connection; lifecycle quyết định khi nào context được trả hoặc connection bị đóng. Với Spring LDAP, dùng LDAPS hoặc StartTLS đúng thứ tự, xác minh certificate/hostname, không gửi credential trước TLS và không downgrade khi handshake lỗi. Khi dùng TLS authentication strategy, tắt native JNDI pooling và chọn Spring LDAP `PoolingContextSource` nếu cần pool; giữ service identity ổn định, không trộn context user-bound, validate connection và drain pool khi credential/certificate thay đổi. Đóng context đúng cách, đặt timeout/giới hạn pool, theo dõi stale connection và kiểm thử identity isolation trên đúng directory server để TLS, pool và lifecycle hoạt động an toàn cùng nhau.
+**Remember:** TLS protects the connection; Bind establishes the identity on the connection; the pool holds and reuses contexts/connections; and the lifecycle determines when contexts are returned or connections closed. With Spring LDAP, use LDAPS or StartTLS in the right order, verify certificates/hostnames, never send credentials before TLS, and never downgrade on handshake failures. When using a TLS authentication strategy, disable native JNDI pooling and choose Spring LDAP `PoolingContextSource` if pooling is needed; keep the service identity stable, never mix user-bound contexts, validate connections, and drain the pool when credentials/certificates rotate. Close contexts cleanly, configure timeouts/pool bounds, monitor stale connections, and test identity isolation against a real directory server so TLS, pooling, and lifecycle operate safely together.

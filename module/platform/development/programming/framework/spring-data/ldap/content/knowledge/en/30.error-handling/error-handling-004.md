@@ -1,22 +1,22 @@
-# Entry đã tồn tại, thiếu thuộc tính và vi phạm schema
+# Entry Already Exists, Missing Attributes, and Schema Violations
 
-> **Chương:** Xử lý lỗi  
-> **Module:** SPRING_DATA_LDAP — quản lý entry LDAP theo DN, objectClass và schema bằng Spring Data LDAP repository, ODM mapping và Spring LDAP `LdapTemplate`.
+> **Chapter:** Error Handling  
+> **Module:** SPRING_DATA_LDAP — managing LDAP entries by DN, objectClass, and schema with Spring Data LDAP repositories, ODM mapping, and Spring LDAP `LdapTemplate`.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **`entryAlreadyExists (68)`**, **`attributeOrValueExists (20)`** và lỗi thiếu đối tượng/thuộc tính như **`noSuchObject (32)`**, **`noSuchAttribute (16)`**.
-2. Giải thích vì sao thiếu `cn` hoặc `sn` khi tạo `inetOrgPerson` thường gây **`objectClassViolation (65)`**, và cách phân biệt với `undefinedAttributeType (17)`, `constraintViolation (19)`, `invalidAttributeSyntax (21)`.
-3. Nhận diện exception đã được Spring LDAP dịch từ JNDI, đặc biệt `NameAlreadyBoundException`, `SchemaViolationException`, `NameNotFoundException` và `NoPermissionException`.
-4. Viết thao tác tạo entry bằng `LdapTemplate.bind(...)`, xử lý trùng DN và dữ liệu sai schema một cách có kiểm soát.
-5. Hiểu khi nào có thể thử lại, khi nào cần đọc lại trạng thái, và vì sao không dùng `rebind` để che lỗi duplicate.
-6. Chuẩn bị bộ ca kiểm thử tạo/sửa entry trong directory test, đồng thời không lộ dữ liệu người dùng hay thông tin xác thực.
+1. Distinguish **`entryAlreadyExists (68)`**, **`attributeOrValueExists (20)`**, and missing object/attribute errors such as **`noSuchObject (32)`** and **`noSuchAttribute (16)`**.
+2. Explain why omitting `cn` or `sn` when creating an `inetOrgPerson` usually causes **`objectClassViolation (65)`**, and distinguish it from `undefinedAttributeType (17)`, `constraintViolation (19)`, and `invalidAttributeSyntax (21)`.
+3. Recognize exceptions translated by Spring LDAP from JNDI, especially `NameAlreadyBoundException`, `SchemaViolationException`, `NameNotFoundException`, and `NoPermissionException`.
+4. Implement entry creation using `LdapTemplate.bind(...)`, handling duplicate DNs and schema-invalid data in a controlled manner.
+5. Understand when you may retry, when you need to re-read state, and why you must not use `rebind` to mask duplicate errors.
+6. Prepare a test suite for creating/modifying entries in a test directory without exposing user data or authentication credentials.
 
-## 1. Bối cảnh: tạo tài khoản LDAP không giống thêm một hàng SQL
+## 1. Context: Creating an LDAP Account Is Not Like Inserting a SQL Row
 
-Trong một directory dùng base `dc=example,dc=org`, người dùng có thể được đặt dưới `ou=people`:
+In a directory using base `dc=example,dc=org`, users may be placed under `ou=people`:
 
 ```text
 dc=example,dc=org
@@ -25,7 +25,7 @@ dc=example,dc=org
     └── uid=mai
 ```
 
-Một entry `inetOrgPerson` mẫu:
+A sample `inetOrgPerson` entry:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -39,95 +39,95 @@ sn: Nguyen
 mail: linh@example.org
 ```
 
-Ở đây:
+Here:
 
-- **DN** (`uid=linh,ou=people,dc=example,dc=org`) là tên phân biệt và vị trí của entry. Hai entry không thể cùng tồn tại ở **cùng một DN**.
-- **RDN** (`uid=linh`) là thành phần tên so với parent; giá trị RDN phải phù hợp quy tắc đặt tên của directory.
-- **`objectClass`** là thuộc tính đa trị xác định loại entry và những ràng buộc schema áp dụng.
-- **`cn` và `sn`** là các thuộc tính `MUST` của `person`, được `inetOrgPerson` kế thừa.
-- **`uid` và `mail`** là `MAY` theo định nghĩa chuẩn `inetOrgPerson`; trong ví dụ, `uid` cũng cần vì được chọn làm RDN.
-- **Parent DN** `ou=people,dc=example,dc=org` phải tồn tại, và bind identity phải có quyền thêm child entry.
+- **DN** (`uid=linh,ou=people,dc=example,dc=org`) is the entry's distinguished name and location. Two entries cannot coexist at the **same DN**.
+- **RDN** (`uid=linh`) is the name component relative to the parent; the RDN value must conform to the directory's naming rules.
+- **`objectClass`** is a multi-valued attribute defining the entry type and the schema constraints that apply.
+- **`cn` and `sn`** are `MUST` attributes of `person`, inherited by `inetOrgPerson`.
+- **`uid` and `mail`** are `MAY` per the standard `inetOrgPerson` definition; in this example, `uid` is also needed because it is chosen as the RDN.
+- **Parent DN** `ou=people,dc=example,dc=org` must exist, and the bind identity must have permission to add child entries.
 
-LDAP server kiểm tra nhiều tầng, không chỉ “có field Java hay chưa”. Một yêu cầu có thể thất bại vì DN đã được sử dụng, parent chưa có, chuỗi `objectClass` sai, thiếu thuộc tính bắt buộc, thuộc tính không được schema cho phép, syntax giá trị sai hoặc quyền ACL không đủ.
+The LDAP server validates multiple layers, not merely "whether Java fields are populated." A request can fail because the DN is already in use, the parent does not exist, the `objectClass` chain is invalid, a required attribute is missing, an attribute is disallowed by the schema, the value syntax is wrong, or ACL permissions are insufficient.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng gửi LDAP Add/Modify"] --> B{"DN/parent hợp lệ?"}
-    B -->|"Không"| C["32 noSuchObject / 34 invalidDNSyntax / 64 namingViolation"]
-    B -->|"Có"| D{"DN đích đã tồn tại khi Add?"}
-    D -->|"Có"| E["68 entryAlreadyExists"]
-    D -->|"Không"| F{"Schema + objectClass + MUST/MAY hợp lệ?"}
-    F -->|"Không"| G["65 objectClassViolation / 17 / 19 / 21"]
-    F -->|"Có"| H{"Bind identity được phép?"}
-    H -->|"Không"| I["50 insufficientAccessRights"]
-    H -->|"Có"| J["Thực thi, trả LDAPResult"]
+    A["Application sends LDAP Add/Modify"] --> B{"Valid DN/parent?"}
+    B -->|"No"| C["32 noSuchObject / 34 invalidDNSyntax / 64 namingViolation"]
+    B -->|"Yes"| D{"Does target DN already exist on Add?"}
+    D -->|"Yes"| E["68 entryAlreadyExists"]
+    D -->|"No"| F{"Valid schema + objectClass + MUST/MAY?"}
+    F -->|"No"| G["65 objectClassViolation / 17 / 19 / 21"]
+    F -->|"Yes"| H{"Is bind identity permitted?"}
+    H -->|"No"| I["50 insufficientAccessRights"]
+    H -->|"Yes"| J["Execute, return LDAPResult"]
 ```
 
-**Sơ đồ là mô hình chẩn đoán, không phải thứ tự xử lý bắt buộc của mọi LDAP server.** Directory có thể kiểm tra quyền trước khi công bố sự tồn tại của entry, có thể trả các mã khác nhau cho cùng dữ liệu sai, và đôi khi cố ý không tiết lộ DN/attribute mà tài khoản không được xem.
+**This diagram is a diagnostic model, not a mandatory processing order for every LDAP server.** A directory may check permissions before disclosing an entry's existence, may return different codes for the same invalid data, and may intentionally withhold DNs/attributes that the account is not allowed to view.
 
-## 2. Mã LDAP result: tên giống nhau nhưng ý nghĩa khác nhau
+## 2. LDAP Result Codes: Similar Names, Different Meanings
 
-LDAP server trả `LDAPResult.resultCode` theo [RFC 4511](https://www.rfc-editor.org/rfc/rfc4511.html). Bảng sau là nền tảng để phân loại lỗi:
+An LDAP server returns `LDAPResult.resultCode` per [RFC 4511](https://www.rfc-editor.org/rfc/rfc4511.html). The table below is the baseline for classifying errors:
 
-| Mã | Tên LDAP | Tình huống thường gặp | Hành động ưu tiên |
+| Code | LDAP Name | Common Scenario | First Action |
 | --- | --- | --- | --- |
-| **0** | `success` | Thao tác được chấp nhận | Xác minh kết quả khi nghiệp vụ yêu cầu |
-| **16** | `noSuchAttribute` | Cố xóa/sửa một attribute hoặc value không tồn tại theo operation | Đọc attribute thực tế, rà kiểu modification |
-| **17** | `undefinedAttributeType` | Ghi attribute tên chưa được directory schema định nghĩa | Kiểm tra tên, `@Attribute`, schema extension |
-| **19** | `constraintViolation` | Vi phạm ràng buộc, ví dụ ghi nhiều giá trị vào attribute `SINGLE-VALUE` | Tra `attributeTypes`/policy, sửa dữ liệu |
-| **20** | `attributeOrValueExists` | Thêm value đã có vào attribute đa trị (ví dụ nhóm có `member` đó) | Kiểm tra giá trị hiện có, không retry `ADD` mù |
-| **21** | `invalidAttributeSyntax` | Giá trị không phù hợp cú pháp attribute | Sửa kiểu/chuỗi/DN theo schema |
-| **32** | `noSuchObject` | Target hoặc parent DN không tìm được | Soát base DN, đường dẫn, ACL và parent |
-| **34** | `invalidDNSyntax` | DN/RDN sai cú pháp | Dùng `LdapNameBuilder` hoặc `LdapName` |
-| **49** | `invalidCredentials` | Bind DN/password không hợp lệ | Kiểm tra thông tin xác thực và policy |
-| **50** | `insufficientAccessRights` | Thiếu quyền đọc/ghi entry hoặc attribute | Kiểm tra ACL/tài khoản bind |
-| **64** | `namingViolation` | Tên entry vi phạm quy tắc đặt tên | Soát RDN và naming rule |
-| **65** | `objectClassViolation` | Thiếu `MUST`, attribute không được phép, chuỗi class không hợp lệ | Soát `objectClass`/`SUP`/`MUST`/`MAY` |
-| **67** | `notAllowedOnRDN` | Cố loại giá trị đang được dùng làm RDN | Dùng ModifyDN/rename đúng cách |
-| **68** | `entryAlreadyExists` | `Add` hoặc `ModifyDN` đụng DN đã có | Xem đây là **xung đột tên**, không ghi đè tự động |
-| **69** | `objectClassModsProhibited` | Cố thay đổi structural class bị cấm | Xem lại mô hình schema/di trú |
-| **51/52** | `busy` / `unavailable` | Server bận hoặc không sẵn sàng | Kiểm tra server; cân nhắc retry có giới hạn |
+| **0** | `success` | Operation accepted | Verify the result when required by business logic |
+| **16** | `noSuchAttribute` | Attempted to delete/modify an attribute or value that does not exist for the operation | Read current attributes, review modification type |
+| **17** | `undefinedAttributeType` | Writing an attribute name not defined in the directory schema | Check attribute name, `@Attribute`, schema extensions |
+| **19** | `constraintViolation` | Violates a constraint, e.g., writing multiple values to a `SINGLE-VALUE` attribute | Check `attributeTypes`/policy, fix the data |
+| **20** | `attributeOrValueExists` | Adding a value that already exists in a multi-valued attribute (e.g., group already has that `member`) | Check existing values; do not blindly retry `ADD` |
+| **21** | `invalidAttributeSyntax` | Value does not match attribute syntax | Fix type/string/DN per schema |
+| **32** | `noSuchObject` | Target or parent DN cannot be found | Check base DN, path, ACLs, and parent |
+| **34** | `invalidDNSyntax` | Malformed DN/RDN syntax | Use `LdapNameBuilder` or `LdapName` |
+| **49** | `invalidCredentials` | Invalid bind DN/password | Check credentials and policy |
+| **50** | `insufficientAccessRights` | Insufficient permission to read/write entry or attribute | Check ACLs/bind account |
+| **64** | `namingViolation` | Entry name violates naming rules | Check RDN and naming rules |
+| **65** | `objectClassViolation` | Missing `MUST`, disallowed attribute, invalid class chain | Review `objectClass`/`SUP`/`MUST`/`MAY` |
+| **67** | `notAllowedOnRDN` | Attempted to remove a value currently used as the RDN | Use ModifyDN/rename properly |
+| **68** | `entryAlreadyExists` | `Add` or `ModifyDN` collides with an existing DN | Treat as a **name conflict**; do not auto-overwrite |
+| **69** | `objectClassModsProhibited` | Attempted a prohibited structural class modification | Review schema/migration model |
+| **51/52** | `busy` / `unavailable` | Server busy or unavailable | Check server; consider bounded retry |
 
-Các mã trên không nhất thiết ánh xạ 1–1 sang class exception Java cụ thể. **Ghi lại mã LDAP/diagnostic message an toàn** khi có thể, nhưng tránh log thông tin nhạy cảm hoặc giả định mọi LDAP server trả cùng thông điệp. Xem [OpenLDAP — LDAP Result Codes](https://openldap.org/doc/admin25/appendix-ldap-result-codes.html).
+These codes do not necessarily map 1-to-1 to specific Java exception classes. **Log the LDAP code and a safe diagnostic message** when possible, while avoiding logging sensitive data or assuming every LDAP server returns identical messages. See [OpenLDAP — LDAP Result Codes](https://openldap.org/doc/admin25/appendix-ldap-result-codes.html).
 
-### Hai lỗi “đã tồn tại” khác nhau
+### Two Different "Already Exists" Errors
 
-- **`entryAlreadyExists (68)`:** đích **DN của entry** đã tồn tại. Ví dụ gọi `Add` hai lần với `dn: uid=linh,ou=people,...`; hoặc cố rename `uid=mai` sang DN của `uid=linh`.
-- **`attributeOrValueExists (20)`:** **giá trị của một attribute** đã có trong entry. Ví dụ entry `cn=developers,...` đã chứa `member: uid=linh,...`, nhưng client lại gửi `Modify ADD member: uid=linh,...`.
+- **`entryAlreadyExists (68)`:** the target **entry DN** already exists. For example, calling `Add` twice with `dn: uid=linh,ou=people,...`; or trying to rename `uid=mai` to `uid=linh`'s DN.
+- **`attributeOrValueExists (20)`:** **the value of an attribute** is already present in the entry. For example, entry `cn=developers,...` already contains `member: uid=linh,...`, yet the client sends `Modify ADD member: uid=linh,...`.
 
-Chúng cần cách xử lý khác nhau. Lỗi 68 liên quan identity/DN; lỗi 20 liên quan một thuộc tính hoặc value trong **entry đã tồn tại**. Không gom cả hai thành “người dùng đã tồn tại” rồi trả cùng quyết định ghi đè.
+They require different handling. Code 68 concerns the identity/DN; code 20 concerns an attribute or value inside an **existing entry**. Do not lump both into "user already exists" and make the same overwrite decision.
 
-## 3. Duplicate DN: vì sao không được gọi `rebind` để chữa lỗi?
+## 3. Duplicate DN: Why You Must Not Call `rebind` to Fix It
 
-Giả sử một service tạo người dùng:
+Suppose a user-creation service runs:
 
 ```text
 Add uid=linh,ou=people,dc=example,dc=org
 → LDAP result 68: entryAlreadyExists
 ```
 
-Có hai lý do chính:
+There are two main reasons:
 
-1. **Tạo lại cùng đối tượng:** request cũ đã thành công, client gửi lại; hoặc người dùng bấm nút hai lần.
-2. **Xung đột thật:** người khác đã dùng DN đó cho một entry khác; ứng dụng chọn định danh trùng.
+1. **Re-creating the same object:** an earlier request succeeded and the client retried; or the user clicked a button twice.
+2. **Genuine conflict:** someone else already used that DN for another entry; the application picked a colliding identifier.
 
-Không thể phân biệt hai trường hợp chỉ từ mã 68. Cần có chính sách định danh rõ ràng: `uid` có duy nhất trong OU không, tài khoản đã tồn tại có đúng chủ thể hay không, và API create có hỗ trợ **idempotency key** không.
+You cannot distinguish these two cases from code 68 alone. You need a clear identity policy: whether `uid` is unique within the OU, whether the existing account belongs to the same subject, and whether the create API supports an **idempotency key**.
 
-### `bind`, `rebind` và `save`
+### `bind`, `rebind`, and `save`
 
-| API Spring | Ý nghĩa thường dùng | Khi có DN đã tồn tại |
+| Spring API | Typical Meaning | When the DN Already Exists |
 | --- | --- | --- |
-| `LdapTemplate.bind(ctx)` | **Tạo entry mới** tại DN được chỉ định | Trả lỗi trùng tên nếu entry đã có |
-| `LdapTemplate.create(entity)` | **Tạo entry mới** từ entity ODM | Cũng không mặc định là upsert |
-| `LdapTemplate.rebind(ctx)` | Thay thế một entry hiện có | **Không** phải cách an toàn để bỏ qua duplicate; có thể làm mất các attribute cũ |
-| `LdapTemplate.modifyAttributes(...)` | Sửa một hoặc nhiều attribute của entry hiện có | Không phải lệnh tạo entry mới |
-| `LdapRepository.save(entity)` | Repository chọn tạo/cập nhật theo trạng thái entity | Cần hiểu nhận diện `isNew`/DN; không giả định là atomic upsert |
+| `LdapTemplate.bind(ctx)` | **Create a new entry** at the specified DN | Fails with name-already-bound error if entry exists |
+| `LdapTemplate.create(entity)` | **Create a new entry** from an ODM entity | Also not an upsert by default |
+| `LdapTemplate.rebind(ctx)` | Replace an existing entry | **Not** a safe way to ignore duplicates; can lose existing attributes |
+| `LdapTemplate.modifyAttributes(...)` | Modify one or more attributes of an existing entry | Not a command to create a new entry |
+| `LdapRepository.save(entity)` | Repository chooses create/update based on entity state | Must understand `isNew`/DN detection; do not assume atomic upsert |
 
-**Không nên viết** logic kiểu “nếu bind báo `NameAlreadyBoundException` thì gọi `rebind`”. Bạn có thể vô tình ghi đè tài khoản của người khác hoặc mất attribute `objectClass`, group-related dữ liệu, ACL metadata và những giá trị không được map trong Java.
+**Do not write** logic such as "if `bind` throws `NameAlreadyBoundException`, call `rebind`". You could accidentally overwrite someone else's account or lose `objectClass` values, group-related data, ACL metadata, and attributes not mapped in Java.
 
-Nếu nghiệp vụ thật sự muốn cập nhật một entry đã tồn tại, trước tiên **xác thực entry hiện có thuộc đúng đối tượng**, xác định các attribute được phép thay, rồi dùng `modifyAttributes`/ODM update có kiểm soát. Nếu muốn create-only, trả kết quả **conflict**.
+If the business requirement genuinely calls for updating an existing entry, first **verify that the existing entry belongs to the right subject**, determine which attributes are allowed to change, and then use `modifyAttributes` or a controlled ODM update. If create-only semantics are desired, return a **conflict** result.
 
-### Race condition khi kiểm tra tồn tại trước
+### Race Condition When Checking Existence First
 
 ```text
 Client A: lookup(uid=linh) → not found
@@ -136,11 +136,11 @@ Client A: Add uid=linh → success
 Client B: Add uid=linh → entryAlreadyExists (68)
 ```
 
-Bởi vậy, `if (!exists) create()` **không loại bỏ race condition**. Thao tác Add tại server là nơi kiểm tra xung đột cuối cùng. API phải xử lý duplicate **ngay tại lời gọi ghi**, ngay cả khi đã kiểm tra trước để cải thiện UX.
+Therefore, `if (!exists) create()` **does not eliminate race conditions**. The Add operation on the server is the final conflict check. The API must handle duplicates **at the write call itself**, even if it performs a pre-check to improve UX.
 
-## 4. Thiếu `cn`/`sn` và vi phạm schema `inetOrgPerson`
+## 4. Missing `cn`/`sn` and `inetOrgPerson` Schema Violations
 
-LDAP schema định nghĩa các **object classes** theo kiểu `ABSTRACT`, `STRUCTURAL` hoặc `AUXILIARY`. Chúng có `SUP` (lớp cha), `MUST` và `MAY`. Với người dùng `inetOrgPerson` chuẩn:
+LDAP schemas define **object classes** of kind `ABSTRACT`, `STRUCTURAL`, or `AUXILIARY`. They specify `SUP` (superclass), `MUST`, and `MAY`. For a standard `inetOrgPerson` user:
 
 ```mermaid
 flowchart TD
@@ -149,9 +149,9 @@ flowchart TD
     C --> D["inetOrgPerson — STRUCTURAL; MAY uid, mail..."]
 ```
 
-`inetOrgPerson` kế thừa `cn` và `sn` từ `person`. Một entry **có đủ `objectClass` nhưng thiếu `sn`** vẫn không hợp lệ.
+`inetOrgPerson` inherits `cn` and `sn` from `person`. An entry **that has all the `objectClass` values but is missing `sn`** is still invalid.
 
-### LDIF đúng
+### Valid LDIF
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -165,7 +165,7 @@ sn: Nguyen
 mail: linh@example.org
 ```
 
-### LDIF sai: thiếu thuộc tính `MUST`
+### Invalid LDIF: Missing `MUST` Attribute
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -176,14 +176,14 @@ objectClass: inetOrgPerson
 uid: linh
 cn: Linh Nguyen
 mail: linh@example.org
-# Thiếu sn:
+# Missing sn:
 ```
 
-Ví dụ trên chỉ dùng để mô tả lỗi; khi nhập LDIF test, bỏ dòng comment hoặc để comment theo cú pháp LDIF. Directory tuân thủ schema có thể trả `objectClassViolation (65)` vì thiếu `sn`. Sửa bằng cách **cung cấp `sn` có giá trị hợp lệ**, không loại `person` khỏi `objectClass` vì `inetOrgPerson` kế thừa từ nó.
+The example above is for illustrating the error only; when importing test LDIF, remove comment lines or follow LDIF comment syntax. A schema-enforcing directory can return `objectClassViolation (65)` due to the missing `sn`. Fix this by **supplying a valid `sn` value**, not by removing `person` from `objectClass`, since `inetOrgPerson` inherits from it.
 
-### Những lỗi schema khác nhau cần nhận biết
+### Different Schema Errors to Recognize
 
-**Thuộc tính không được phép trong object class**:
+**Attribute not permitted in object class**:
 
 ```ldif
 dn: cn=basic-person,ou=people,dc=example,dc=org
@@ -194,9 +194,9 @@ sn: Person
 mail: basic@example.org
 ```
 
-Theo schema `person` chuẩn, `mail` không nằm trong `MUST` hoặc `MAY`. Nếu không có auxiliary class/DIT content rule mở rộng cho phép nó, directory có thể trả `objectClassViolation (65)`. Sửa bằng cách chọn **structural class phù hợp** (ví dụ `inetOrgPerson` cùng chuỗi cha đầy đủ) hoặc dùng schema extension có chủ đích; đừng chỉ thêm attribute tùy tiện.
+Under the standard `person` schema, `mail` is neither `MUST` nor `MAY`. Without an auxiliary class or DIT content rule extending it, the directory may return `objectClassViolation (65)`. Fix this by choosing the **appropriate structural class** (for example `inetOrgPerson` with its full parent chain) or using a deliberate schema extension; do not just add attributes arbitrarily.
 
-**Thuộc tính hoàn toàn chưa được định nghĩa**:
+**Attribute completely undefined**:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -210,21 +210,21 @@ sn: Nguyen
 internalUnknownAttribute: A123
 ```
 
-Nếu `internalUnknownAttribute` không có trong `attributeTypes` của server, có thể nhận `undefinedAttributeType (17)`. Nếu server có định nghĩa nhưng lớp entry không cho phép, có thể nhận `objectClassViolation (65)`. **Hai tình huống này không sửa bằng cùng một cách**.
+If `internalUnknownAttribute` is not in the server's `attributeTypes`, you may receive `undefinedAttributeType (17)`. If the server defines it but the entry's classes do not permit it, you may receive `objectClassViolation (65)`. **These two situations are not fixed the same way**.
 
-**Giá trị vi phạm ràng buộc**:
+**Constraint-violating values**:
 
-- Một attribute `SINGLE-VALUE` bị ghi hai giá trị: thường `constraintViolation (19)`.
-- Một attribute có cú pháp số hoặc DN nhưng nhận giá trị sai định dạng: có thể `invalidAttributeSyntax (21)`.
-- Một LDAP server có policy riêng có thể trả `unwillingToPerform (53)` hoặc mã khác; cần đọc diagnostic message và tài liệu directory đó.
+- A `SINGLE-VALUE` attribute written with two values: typically `constraintViolation (19)`.
+- An attribute with numeric or DN syntax receiving a malformed value: possibly `invalidAttributeSyntax (21)`.
+- An LDAP server with custom policies may return `unwillingToPerform (53)` or another code; inspect the diagnostic message and that directory's documentation.
 
-Ngoài `objectClass`, cần phân biệt **schema bắt buộc** với yêu cầu **định danh RDN** và **nghiệp vụ**. `uid` và `mail` không phải `MUST` của `inetOrgPerson` theo RFC 2798, nhưng `uid` cần hiện diện/phù hợp nếu chọn `uid=...` làm RDN; ứng dụng có thể tự buộc `mail` vì quy định đăng ký.
+Beyond `objectClass`, distinguish **schema-required attributes** from **RDN naming** and **business** requirements. `uid` and `mail` are not `MUST` in `inetOrgPerson` per RFC 2798, yet `uid` must be present/valid if `uid=...` is chosen as the RDN; the application itself may require `mail` due to registration rules.
 
-Nguồn chuẩn: [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html), [RFC 4519 — Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html), [RFC 2798 — inetOrgPerson](https://www.rfc-editor.org/rfc/rfc2798.html).
+Authoritative sources: [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html), [RFC 4519 — Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html), [RFC 2798 — inetOrgPerson](https://www.rfc-editor.org/rfc/rfc2798.html).
 
-## 5. Mapping Spring Data LDAP: class Java đúng chưa chắc entry hợp lệ
+## 5. Spring Data LDAP Mapping: A Valid Java Class Does Not Guarantee a Valid Entry
 
-Spring Data LDAP ánh xạ LDAP entry sang Java entity nhờ Spring LDAP ODM:
+Spring Data LDAP maps LDAP entries to Java entities via Spring LDAP ODM:
 
 ```java
 import javax.naming.Name;
@@ -283,15 +283,15 @@ public class DirectoryPerson {
 }
 ```
 
-Những điều quan trọng:
+Important points:
 
-- `@Entry` và `@Id` **phải** lấy từ `org.springframework.ldap.odm.annotations`. `@Id` dùng kiểu `javax.naming.Name`, không phải khóa `Long` của JPA.
-- `@Entry.objectClasses` cần khai báo đúng các lớp mà entity quản lý; khi ODM tạo entry, danh sách lớp từ annotation được dùng để ghi. Nó không tự tạo mọi thuộc tính `MUST`.
-- `@Attribute(name="sn")` phải map đúng attribute `sn`; nếu để field Java tên `surname` được map mặc định thành `surname`, server có thể báo `undefinedAttributeType` hoặc thuộc tính không được phép.
-- `@DnAttribute(index=0)` phối hợp `@Entry.base` để tạo RDN. Nếu `spring.ldap.base=dc=example,dc=org` thì không lặp lại hậu tố này trong `@Entry.base`.
-- `@Transient` ngăn field chỉ phục vụ UI được ghi như một LDAP attribute không tồn tại trong schema.
+- `@Entry` and `@Id` **must** come from `org.springframework.ldap.odm.annotations`. `@Id` uses `javax.naming.Name`, not a JPA `Long` key.
+- `@Entry.objectClasses` should declare the exact classes managed by the entity; when ODM creates an entry, the annotation's class list is written. It does not automatically populate every `MUST` attribute.
+- `@Attribute(name="sn")` must map to the `sn` attribute; if a Java field named `surname` is mapped by default as `surname`, the server may report `undefinedAttributeType` or a disallowed attribute.
+- `@DnAttribute(index=0)` works with `@Entry.base` to build the RDN. If `spring.ldap.base=dc=example,dc=org`, do not repeat this suffix in `@Entry.base`.
+- `@Transient` prevents a UI-only field from being written as an LDAP attribute that does not exist in the schema.
 
-Ví dụ repository:
+Repository example:
 
 ```java
 import org.springframework.data.ldap.repository.LdapRepository;
@@ -302,13 +302,13 @@ public interface DirectoryPersonRepository
 }
 ```
 
-Một method `repository.save(entity)` có thể đi theo đường tạo hoặc cập nhật tùy trạng thái entity. Nếu muốn giải thích rõ việc **Add tạo mới**, có thể dùng `LdapTemplate.create(entity)` hoặc `LdapTemplate.bind(ctx)`; đừng suy rằng `save` luôn là create.
+Calling `repository.save(entity)` may take the create or update path depending on entity state. To make **Add (new creation)** explicit, you can use `LdapTemplate.create(entity)` or `LdapTemplate.bind(ctx)`; do not assume `save` always means create.
 
-Tài liệu: [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html), [`LdapTemplate` API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html).
+Documentation: [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html), [`LdapTemplate` API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html).
 
-## 6. Java: tạo entry có xử lý trùng DN và lỗi schema
+## 6. Java: Creating Entries with Duplicate DN and Schema Error Handling
 
-Giả sử Spring Boot đã cấu hình `LdapTemplate` và LDAP base:
+Suppose Spring Boot configures `LdapTemplate` and the LDAP base:
 
 ```yaml
 spring:
@@ -319,9 +319,9 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ```
 
-Tên máy chủ chỉ minh họa. Môi trường thực cần hostname, chứng chỉ/trust chain, account bind có quyền thêm entry dưới `ou=people`. Không commit mật khẩu vào source hoặc in bí mật vào log.
+The hostname is illustrative only. A real environment needs the actual hostname, certificate/trust chain, and a bind account permitted to add entries under `ou=people`. Never commit passwords to source control or print secrets to logs.
 
-Đoạn sau dùng API cấp thấp để thấy rõ **DN**, **objectClasses** và các attribute `MUST`:
+The following snippet uses the lower-level API so **DN**, **objectClasses**, and `MUST` attributes are explicit:
 
 ```java
 import javax.naming.Name;
@@ -351,7 +351,7 @@ public final class PersonDirectoryWriter {
 
         validateRequired(uid, commonName, surname);
 
-        // DN tương đối với spring.ldap.base = dc=example,dc=org.
+        // DN relative to spring.ldap.base = dc=example,dc=org.
         Name dn = LdapNameBuilder.newInstance("ou=people")
                 .add("uid", uid)
                 .build();
@@ -368,20 +368,20 @@ public final class PersonDirectoryWriter {
         }
 
         try {
-            ldapTemplate.bind(ctx);   // LDAP Add cho một DN.
+            ldapTemplate.bind(ctx);   // LDAP Add for a DN.
             return CreateOutcome.CREATED;
         } catch (NameAlreadyBoundException ex) {
-            // Chỉ báo xung đột; KHÔNG rebind hoặc update mù quáng.
+            // Report conflict only; DO NOT rebind or blindly update.
             return CreateOutcome.DN_ALREADY_EXISTS;
         } catch (SchemaViolationException ex) {
             throw new DirectoryEntryRejectedException(
-                    "Directory từ chối vì quy tắc objectClass/schema", ex);
+                    "Directory rejected due to objectClass/schema rules", ex);
         } catch (NameNotFoundException ex) {
             throw new DirectoryEntryRejectedException(
-                    "Parent DN hoặc base DN không tồn tại/không truy cập được", ex);
+                    "Parent DN or base DN does not exist or is unreachable", ex);
         } catch (NoPermissionException ex) {
             throw new DirectoryEntryRejectedException(
-                    "Tài khoản bind không có quyền tạo entry", ex);
+                    "Bind account does not have permission to create entry", ex);
         }
     }
 
@@ -391,7 +391,7 @@ public final class PersonDirectoryWriter {
                 || cn == null || cn.isBlank()
                 || sn == null || sn.isBlank()) {
             throw new IllegalArgumentException(
-                    "uid, cn và sn phải có giá trị");
+                    "uid, cn, and sn must have values");
         }
     }
 
@@ -405,7 +405,7 @@ public final class PersonDirectoryWriter {
 }
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 PersonDirectoryWriter writer = new PersonDirectoryWriter(ldapTemplate);
@@ -414,24 +414,24 @@ var outcome = writer.create(
         "linh", "Linh Nguyen", "Nguyen", "linh@example.org");
 
 if (outcome == PersonDirectoryWriter.CreateOutcome.DN_ALREADY_EXISTS) {
-    // API create-only: trả xung đột hoặc xử lý idempotency có xác minh.
+    // Create-only API: return conflict or handle verified idempotency.
 }
 ```
 
-**Tại sao code bắt exception theo lớp?**
+**Why does the code catch exceptions by class?**
 
-- `org.springframework.ldap.NameAlreadyBoundException` phản ánh lỗi **tên entry đã được bind**. Trong trường hợp Add, thường liên quan LDAP code 68.
-- `org.springframework.ldap.SchemaViolationException` tương ứng lỗi schema; có thể gặp với `objectClassViolation (65)`.
-- `org.springframework.ldap.NameNotFoundException` thường cho biết target/parent DN không tồn tại hoặc không thể tìm trong phạm vi/quyền hiện tại.
-- `org.springframework.ldap.NoPermissionException` chỉ khả năng quyền không đủ.
+- `org.springframework.ldap.NameAlreadyBoundException` reflects a **name already bound** error. In an Add operation, this usually corresponds to LDAP code 68.
+- `org.springframework.ldap.SchemaViolationException` corresponds to schema errors; it can appear on `objectClassViolation (65)`.
+- `org.springframework.ldap.NameNotFoundException` typically indicates the target/parent DN does not exist or cannot be found within current scope/permissions.
+- `org.springframework.ldap.NoPermissionException` points to insufficient permissions.
 
-Spring LDAP dịch các JNDI `NamingException` thành **runtime exceptions** của package `org.springframework.ldap`. **Không có cam kết mọi server result code đều rơi đúng một class exception tương ứng**: một số vi phạm trả mã khác, bị bao ngoài bởi exception khác, hoặc có thông tin vendor-specific. Vì vậy đọc `Caused by` và kết quả server để chẩn đoán chính xác.
+Spring LDAP translates JNDI `NamingException` instances into **runtime exceptions** in the `org.springframework.ldap` package. **There is no guarantee that every server result code maps to one fixed exception class**: some violations return different codes, get wrapped in another exception, or include vendor-specific details. Therefore, inspect `Caused by` and the server result for accurate diagnostics.
 
-Nếu dữ liệu đầu vào sai trước khi ghi, service có thể trả validation error. Nếu directory từ chối theo schema, cần ghi nhận dưới dạng lỗi quy tắc dữ liệu/LDAP; không nên trả raw exception message của server ra HTTP response vì có thể để lộ DN, OU, account hoặc cấu trúc directory.
+If input data is invalid before writing, the service can return a validation error. If the directory rejects it due to schema rules, log it as a data/LDAP rule error; avoid returning the server's raw exception message in HTTP responses, as it can leak DNs, OUs, accounts, or directory structure.
 
-### Xử lý mã 20 khi thêm thành viên nhóm
+### Handling Code 20 When Adding a Group Member
 
-Giả sử nhóm `cn=developers,ou=groups,dc=example,dc=org` đã có:
+Suppose the group `cn=developers,ou=groups,dc=example,dc=org` already has:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -441,23 +441,23 @@ cn: developers
 member: uid=linh,ou=people,dc=example,dc=org
 ```
 
-Gửi thêm **cùng một `member`** bằng `Modify ADD_ATTRIBUTE` có thể trả LDAP code 20 — `attributeOrValueExists`. Trong Spring LDAP, tùy JNDI mapping, lỗi có thể được dịch thành `AttributeInUseException`. Đây **không phải** duplicate DN của nhóm hay người dùng; group entry đã tồn tại là điều được mong đợi.
+Sending **the same `member`** via `Modify ADD_ATTRIBUTE` can return LDAP code 20 — `attributeOrValueExists`. In Spring LDAP, depending on the JNDI mapping, this error may be translated into `AttributeInUseException`. This is **not** a duplicate DN for the group or user; the group entry already existing is expected.
 
-Với thao tác idempotent “đảm bảo user thuộc nhóm”, nên đọc membership, xử lý giá trị đã tồn tại như “mục tiêu đã đạt” **chỉ khi đã xác minh** đúng DN và quyền. Dù đã đọc trước, vẫn phải xử lý race condition nếu client khác sửa nhóm đồng thời. Không thay toàn bộ tập `member` bằng một danh sách suy ra từ dữ liệu đọc cũ nếu có thể gây lost update.
+For an idempotent "ensure user belongs to group" operation, read membership and treat an already-present value as "goal already satisfied" **only after verifying** the exact DN and permissions. Even after pre-reading, you still must handle race conditions if another client modifies the group concurrently. Do not replace the entire `member` set with a list derived from stale reads if doing so could cause lost updates.
 
-## 7. Khi thiếu thuộc tính: phân biệt create, modify và mapping
+## 7. When Attributes Are Missing: Distinguishing Create, Modify, and Mapping
 
-Cụm “thiếu thuộc tính” có thể chỉ **ba lỗi khác nhau**:
+The phrase "missing attribute" can refer to **three different errors**:
 
-### 7.1. Tạo entry thiếu thuộc tính `MUST`
+### 7.1. Creating an Entry Missing a `MUST` Attribute
 
-Ví dụ tạo `inetOrgPerson` mà bỏ `sn`. Directory từ chối theo schema, thường `objectClassViolation (65)`. **Sửa:** bổ sung `sn` vào request Add ban đầu, đồng thời kiểm tra `cn` và các yêu cầu phát sinh từ schema mở rộng.
+For example, creating an `inetOrgPerson` while omitting `sn`. The directory rejects it under schema rules, usually `objectClassViolation (65)`. **Fix:** include `sn` in the initial Add request, and also check `cn` and any requirements introduced by schema extensions.
 
-### 7.2. Xóa thuộc tính `MUST` ở entry hiện hữu
+### 7.2. Deleting a `MUST` Attribute from an Existing Entry
 
-Một `ModifyRequest` xóa `sn` khỏi entry `inetOrgPerson` cũng có thể bị từ chối mã 65. Nếu request này chứa nhiều modification thì theo RFC 4511, **toàn bộ danh sách modification của request được xử lý nguyên tử**: server trả kết quả lỗi thì không áp dụng phần nào của request.
+A `ModifyRequest` removing `sn` from an `inetOrgPerson` entry can also be rejected with code 65. If this request contains multiple modifications, per RFC 4511, **the entire list of modifications in the request is processed atomically**: if the server returns an error, no part of the request is applied.
 
-Ví dụ LDIF mô tả một request cố ý lỗi:
+LDIF example illustrating an intentionally failing request:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -468,36 +468,36 @@ description: Changed
 delete: sn
 ```
 
-Khi `sn` là `MUST` và server từ chối xóa, `description` trong **cùng ModifyRequest** cũng không được áp dụng. Nhưng nếu Java đã thực hiện một ModifyRequest đổi `description` trước đó rồi mới gửi request xóa `sn`, lỗi ở request sau **không rollback** request trước. Không đồng nhất Java method hoặc `@Transactional` bất kỳ với LDAP transaction đa request.
+Since `sn` is `MUST` and the server rejects deleting it, `description` in **the same ModifyRequest** is also not applied. However, if Java executed a separate ModifyRequest updating `description` first and then sent a second request deleting `sn`, an error in the second request **does not roll back** the first request. Do not equate a Java method or an arbitrary `@Transactional` annotation with a multi-request LDAP transaction.
 
-### 7.3. Tìm/xóa một attribute vốn không tồn tại
+### 7.3. Finding/Deleting an Attribute That Does Not Exist
 
-Khi gửi `Modify DELETE mail=...` nhưng entry không có `mail` hoặc không có giá trị muốn xóa, server có thể trả `noSuchAttribute (16)`. Đây **khác với thiếu thuộc tính `MUST`**.
+When sending `Modify DELETE mail=...` on an entry that has no `mail` or lacks the value to delete, the server may return `noSuchAttribute (16)`. This is **different from a missing `MUST` attribute**.
 
-- Thiếu `MUST` là vi phạm ràng buộc cấu trúc entry.
-- `noSuchAttribute (16)` liên quan một operation trên attribute/value không hiện diện.
-- Đọc `mail` trả `null` không nhất thiết là lỗi: `mail` là `MAY` theo schema `inetOrgPerson` và có thể bị ẩn do ACL.
+- A missing `MUST` attribute violates entry structural constraints.
+- `noSuchAttribute (16)` involves an operation targeting a non-existent attribute or value.
+- Reading `mail` and getting `null` is not necessarily an error: `mail` is `MAY` in the `inetOrgPerson` schema and may also be hidden by ACLs.
 
-### 7.4. Java field có dữ liệu nhưng LDAP không ghi đúng
+### 7.4. Java Field Has Data, but LDAP Does Not Write It Correctly
 
-Với ODM, field `surname` cần `@Attribute(name="sn")`. Không gắn annotation khi tên Java khác tên LDAP có thể khiến mapper thử ghi `surname`, tạo lỗi `undefinedAttributeType`/`objectClassViolation`; đồng thời `sn` bắt buộc vẫn thiếu.
+With ODM, a `surname` field needs `@Attribute(name="sn")`. Omitting the annotation when the Java name differs from the LDAP name can cause the mapper to attempt writing `surname`, triggering `undefinedAttributeType`/`objectClassViolation`, while the required `sn` remains missing.
 
-Tương tự, một field `displayLabel` chỉ dùng trên giao diện cần `@Transient` để không bị map thành attribute LDAP lạ. Cấu hình `@Entry.objectClasses` phải bao gồm các class cần thiết cho những thuộc tính mà entity quản lý. Kiểm tra **mapping thực sự phát sinh** và danh sách attribute server nhận được, thay vì chỉ nhìn DTO hoặc JSON request.
+Similarly, a UI-only field `displayLabel` needs `@Transient` so it is not mapped as an unknown LDAP attribute. `@Entry.objectClasses` must include the classes required for all attributes managed by the entity. Inspect the **actual mapping emitted** and the attributes received by the server rather than looking only at DTOs or JSON requests.
 
-## 8. Phân tích theo nhánh nguyên nhân, không theo tên exception ngoài cùng
+## 8. Analyze by Root-Cause Branch, Not Just the Outermost Exception Name
 
 ```mermaid
 flowchart TD
-    A["Ghi LDAP bị lỗi"] --> B{"Có LDAP result code không?"}
-    B -->|"Không: lỗi mạng/timeout"| C["Outcome có thể chưa rõ; đọc lại trạng thái"]
-    B -->|"Có"| D{"Mã nào?"}
-    D -->|"68"| E["DN trùng: kiểm tra identity/idempotency; không rebind"]
+    A["LDAP write failed"] --> B{"Is there an LDAP result code?"}
+    B -->|"No: network/timeout error"| C["Outcome may be uncertain; re-read state"]
+    B -->|"Yes"| D{"Which code?"}
+    D -->|"68"| E["Duplicate DN: check identity/idempotency; do not rebind"]
     D -->|"65"| F["objectClasses, MUST/MAY, structural chain, schema"]
-    D -->|"17/19/21"| G["Tên attribute, SINGLE-VALUE, syntax và policy"]
-    D -->|"16/20"| H["Attribute/value đã thiếu hoặc tồn tại"]
-    D -->|"32/34/64"| I["Base DN, parent, RDN và DN syntax"]
-    D -->|"49/50"| J["Credentials, ACL và bind identity"]
-    E --> K["Sửa đúng nguyên nhân và kiểm chứng"]
+    D -->|"17/19/21"| G["Attribute name, SINGLE-VALUE, syntax, and policy"]
+    D -->|"16/20"| H["Attribute/value already missing or already exists"]
+    D -->|"32/34/64"| I["Base DN, parent, RDN, and DN syntax"]
+    D -->|"49/50"| J["Credentials, ACLs, and bind identity"]
+    E --> K["Fix the root cause and verify"]
     F --> K
     G --> K
     H --> K
@@ -505,7 +505,7 @@ flowchart TD
     J --> K
 ```
 
-Khi exception ở `PersonService` có dạng:
+When an exception in `PersonService` looks like:
 
 ```text
 org.springframework.ldap.SchemaViolationException: ...
@@ -513,13 +513,13 @@ Caused by: javax.naming.directory.SchemaViolationException:
   [LDAP: error code 65 - ...]
 ```
 
-hãy kiểm tra **operation gây lỗi** (Add hay Modify), DN, các attributes dự định ghi, `objectClass` và thông báo chẩn đoán của server. Với `repository.save(...)`, cần biết nó đang tạo entry mới hay cập nhật. Một “lỗi repository” có thể thực chất là lỗi schema ở server, không phải vấn đề tạo Spring bean.
+inspect the **failing operation** (Add or Modify), DN, attributes intended to be written, `objectClass`, and server diagnostic message. With `repository.save(...)`, check whether it is creating a new entry or updating an existing one. A "repository error" can actually be a server-side schema error, not a Spring bean creation issue.
 
-Không bật logging mức trace cho thông tin xác thực trong production chỉ để thấy LDAP request. Nếu cần log kỹ thuật, dùng correlation ID, operation type, mã lỗi, thời gian và DN **đã được ẩn/mask** theo chính sách bảo vệ dữ liệu.
+Do not turn on trace-level logging for credentials in production just to inspect LDAP requests. When technical logs are needed, include correlation ID, operation type, error code, timestamp, and **masked** DNs according to your data protection policy.
 
-## 9. Quan sát trực tiếp bằng `ldapsearch` và `ldapadd`
+## 9. Direct Observation with `ldapsearch` and `ldapadd`
 
-Dùng một LDAP server **test** có cây và schema đã chuẩn bị, không thử cố ý ghi sai lên directory sản xuất. Với OpenLDAP client, kiểm tra parent:
+Use a **test** LDAP server with a prepared tree and schema; never intentionally send malformed writes to a production directory. With the OpenLDAP client, check the parent:
 
 ```bash
 ldapsearch -x -H ldaps://ldap.example.org:636 \
@@ -528,7 +528,7 @@ ldapsearch -x -H ldaps://ldap.example.org:636 \
   "(objectClass=*)" dn objectClass ou
 ```
 
-Để thêm entry, tạo file `person-valid.ldif` chứa một entry duy nhất:
+To add an entry, create `person-valid.ldif` containing a single entry:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -542,7 +542,7 @@ sn: Nguyen
 mail: linh@example.org
 ```
 
-Rồi gửi:
+Then submit:
 
 ```bash
 ldapadd -x -H ldaps://ldap.example.org:636 \
@@ -550,16 +550,16 @@ ldapadd -x -H ldaps://ldap.example.org:636 \
   -W -f person-valid.ldif
 ```
 
-- Lần đầu có thể thành công nếu parent và quyền hợp lệ.
-- Lần thứ hai cùng DN có thể trả **`Already exists (68)`**.
-- Nếu bỏ dòng `sn: Nguyen` khỏi file và đổi sang một DN chưa tồn tại, directory chuẩn có thể trả **`Object class violation (65)`**.
-- Nếu thay bằng tên attribute chưa được server định nghĩa, có thể nhận **`Undefined attribute type (17)`**.
+- The first run succeeds if the parent and permissions are valid.
+- The second run with the same DN returns **`Already exists (68)`**.
+- If you remove `sn: Nguyen` from the file and use a DN that does not yet exist, a standard-compliant directory returns **`Object class violation (65)`**.
+- If you substitute an attribute name not defined by the server, you may receive **`Undefined attribute type (17)`**.
 
-Dùng `-W` để nhập password tương tác. Với đường `ldaps://`, phải cấu hình trust material phù hợp để xác thực server certificate. Nếu thử lệnh qua `ldap://` trong môi trường test, không gửi mật khẩu trên kênh không bảo vệ; dùng StartTLS nếu server hỗ trợ. Tên máy chủ và DN trong ví dụ cần được thay bằng server/dữ liệu test thực tế.
+Use `-W` to prompt interactively for the password. With `ldaps://`, configure appropriate trust material to verify the server certificate. If testing commands over `ldap://` in a test environment, do not send passwords over an unencrypted channel; use StartTLS if supported by the server. Replace hostnames and DNs in these examples with your actual test server/data.
 
-### Xem schema đang có trên LDAP server
+### Inspecting the Active Schema on the LDAP Server
 
-Không đoán `MUST/MAY` từ Java class. Nhiều server LDAP công bố subschema ở thuộc tính `subschemaSubentry`:
+Do not guess `MUST/MAY` from Java classes. Many LDAP servers publish subschema information in the `subschemaSubentry` attribute:
 
 ```bash
 ldapsearch -x -H ldaps://ldap.example.org:636 \
@@ -567,107 +567,107 @@ ldapsearch -x -H ldaps://ldap.example.org:636 \
   -s base -b "" subschemaSubentry
 ```
 
-Lấy DN subschema **thực tế** rồi đọc `objectClasses` và `attributeTypes` nếu tài khoản có quyền. Một server có thể sử dụng tên như `cn=Subschema`, nhưng không được giả định tất cả directory đều dùng DN này. Tra `SUP` để cộng các thuộc tính `MUST` của lớp cha; xem syntax, `SINGLE-VALUE` và auxiliary/DIT content rules. Đây là cách phân biệt `objectClassViolation` với lỗi thuộc tính tùy biến.
+Take the **actual** subschema DN and read `objectClasses` and `attributeTypes` if the account has permission. A server may use a name like `cn=Subschema`, but do not assume every directory uses that DN. Follow `SUP` to accumulate `MUST` attributes from superclasses; check syntax, `SINGLE-VALUE`, and auxiliary/DIT content rules. This is how you tell `objectClassViolation` apart from custom attribute errors.
 
-## 10. Retry, idempotency và lỗi khi không nhận response
+## 10. Retries, Idempotency, and Errors Without a Response
 
-### Khi nhận lỗi có mã từ server
+### When Receiving an Error Code from the Server
 
-| Trạng thái | Hành vi mặc định hợp lý |
+| State | Reasonable Default Behavior |
 | --- | --- |
-| `entryAlreadyExists (68)` | **Không tự retry Add** hoặc gọi `rebind`; kiểm tra xung đột/idempotency |
-| `objectClassViolation (65)` | Sửa class và thuộc tính `MUST/MAY`; retry với **dữ liệu đã sửa** |
-| `undefinedAttributeType (17)` | Sửa tên attribute hoặc schema; retry không đổi payload vô ích |
-| `constraintViolation (19)` / `invalidAttributeSyntax (21)` | Sửa giá trị sai; không coi là lỗi mạng tạm thời |
-| `attributeOrValueExists (20)` | Đọc value hiện có, chỉ coi là hoàn tất nếu đúng yêu cầu và chính sách |
-| `noSuchObject (32)` | Kiểm tra parent DN, base DN, quyền và entry thực |
-| `insufficientAccessRights (50)` | Xin quyền phù hợp; không retry nhiều lần bằng account không đủ quyền |
-| `busy (51)` / `unavailable (52)` | Cân nhắc retry hữu hạn với backoff và giới hạn tải; kiểm tra trạng thái request |
+| `entryAlreadyExists (68)` | **Do not auto-retry Add** or call `rebind`; check conflict/idempotency |
+| `objectClassViolation (65)` | Fix classes and `MUST/MAY` attributes; retry with **corrected data** |
+| `undefinedAttributeType (17)` | Fix attribute name or schema; retrying with the same payload is useless |
+| `constraintViolation (19)` / `invalidAttributeSyntax (21)` | Fix invalid value; do not treat as a transient network error |
+| `attributeOrValueExists (20)` | Read current value; treat as complete only if it satisfies requirements and policy |
+| `noSuchObject (32)` | Check parent DN, base DN, permissions, and actual entry |
+| `insufficientAccessRights (50)` | Request proper permissions; do not retry repeatedly with an under-privileged account |
+| `busy (51)` / `unavailable (52)` | Consider bounded retry with backoff and load limits; check request state |
 
-### Khi mất kết nối hoặc timeout trước khi nhận response
+### When Connection Drops or Times Out Before Receiving a Response
 
-Giả sử ứng dụng gửi LDAP Add rồi đường mạng mất trước khi nhận phản hồi. Server **có thể đã tạo entry thành công**. Client không thể suy rằng “có exception = chưa ghi”.
+Suppose the application sends LDAP Add and the network drops before receiving a response. The server **may have created the entry successfully**. The client cannot infer that "exception = not written."
 
-Quy trình an toàn:
+Safe workflow:
 
-1. Gắn **operation/correlation ID** ở tầng ứng dụng để theo dõi nghiệp vụ; không đưa mật khẩu/PII vào log.
-2. Xác định có nhận được **LDAPResult** hay chỉ nhận **transport exception**.
-3. Nếu response chưa rõ, **lookup DN đích** bằng tài khoản có quyền đọc. Kiểm tra entry có đúng `uid`, `cn`, `sn` và định danh nghiệp vụ không.
-4. Nếu trạng thái đã đúng, đánh dấu bước hoàn tất; nếu DN tồn tại nhưng thuộc người khác, trả conflict và không ghi đè.
-5. Nếu không thấy DN, cân nhắc retry theo policy và thời gian chờ, nhưng vẫn phải bắt mã 68 do một client khác có thể tạo cùng lúc.
-6. Nếu nghiệp vụ nhiều bước (Add user, thêm group, ghi audit DB), lưu checkpoint mỗi bước và xử lý bù trừ/idempotency; LDAP chuẩn không cung cấp transaction đa entry giống JDBC.
+1. Attach an **operation/correlation ID** at the application layer to track business execution; never log passwords or PII.
+2. Determine whether an **LDAPResult** was received or only a **transport exception**.
+3. If the response is uncertain, **look up the target DN** using an account with read access. Check whether the entry has the expected `uid`, `cn`, `sn`, and business identifier.
+4. If the state is already correct, mark the step complete; if the DN exists but belongs to someone else, return a conflict and do not overwrite.
+5. If the DN is not found, consider retrying per policy and timeout budget, while still catching code 68 because another client might create it concurrently.
+6. For multi-step workflows (add user, add to group, write DB audit), record checkpoints per step and handle compensation/idempotency; standard LDAP does not provide multi-entry transactions like JDBC.
 
-**Đọc lại cũng có giới hạn:** ACL có thể ẩn entry, replication có độ trễ, hoặc entry có thể bị thay đổi bởi người khác. Với hệ thống quản lý danh tính quan trọng, kiểm tra nguồn authoritative và có thiết kế đồng bộ phù hợp, không chỉ dùng một lần search rồi kết luận tuyệt đối.
+**Re-reading also has limits:** ACLs may hide entries, replication may lag, or another client may modify the entry. For critical identity management systems, verify against the authoritative source and design synchronization appropriately rather than relying unconditionally on a single search.
 
-## 11. HTTP/API ứng dụng nên trả lỗi gì?
+## 11. What HTTP/API Errors Should the Application Return?
 
-Ánh xạ lỗi LDAP sang API REST là **quyết định nghiệp vụ**, không phải bảng chuyển đổi cứng của giao thức:
+Mapping LDAP errors to a REST API is a **business decision**, not a rigid protocol lookup table:
 
-| Trường hợp nghiệp vụ | HTTP thường phù hợp | Lưu ý |
+| Business Scenario | Commonly Appropriate HTTP Status | Notes |
 | --- | --- | --- |
-| Create-only gặp DN đã tồn tại, người gọi có quyền biết | **409 Conflict** | Không tiết lộ sự tồn tại của tài khoản cho người không được phép |
-| Thiếu `cn`/`sn` do input client | **400 Bad Request** hoặc **422 Unprocessable Content** | Validate sớm; giải thích field nào bắt buộc |
-| Schema directory khác kỳ vọng ứng dụng | **500** hoặc lỗi cấu hình được xử lý riêng | Không đổ lỗi cho client khi mapping/server schema sai |
-| Caller thiếu quyền thao tác | **403 Forbidden** | Phân biệt quyền caller với service bind identity |
-| Tài khoản dịch vụ bind sai hoặc LDAPS lỗi | **503** hoặc lỗi hệ thống theo chính sách | Đây không nhất thiết là lỗi 401 của HTTP caller |
-| Directory tạm thời không sẵn sàng | **503 Service Unavailable** | Retry-After khi có căn cứ; không tự gửi raw LDAP message |
-| LDAP Add mất response, trạng thái chưa rõ | Tùy workflow | Có thể cần 202/đối soát; không khẳng định đã rollback |
+| Create-only hits existing DN, caller is authorized to know | **409 Conflict** | Do not disclose account existence to unauthorized callers |
+| Missing `cn`/`sn` due to client input | **400 Bad Request** or **422 Unprocessable Content** | Validate early; explain which fields are required |
+| Directory schema differs from app expectations | **500** or dedicated configuration error | Do not blame the client when mapping or server schema is wrong |
+| Caller lacks operation permissions | **403 Forbidden** | Distinguish caller permissions from service bind identity |
+| Service account bind failed or LDAPS broken | **503** or system error per policy | This is not necessarily an HTTP caller 401 |
+| Directory temporarily unavailable | **503 Service Unavailable** | Include Retry-After when justified; do not send raw LDAP messages |
+| LDAP Add lost response, state unknown | Depends on workflow | May need 202/reconciliation; do not claim it rolled back |
 
-Nếu LDAP bind của **service account** thất bại, trả `401 Unauthorized` cho người dùng cuối thường gây hiểu nhầm: người dùng có thể đã xác thực đúng nhưng backend sai cấu hình. Ngược lại, khi endpoint là dịch vụ xác thực thật, cần chính sách phản hồi và chống dò tài khoản riêng.
+If the **service account** LDAP bind fails, returning `401 Unauthorized` to end users is usually misleading: the user may be validly authenticated while the backend is misconfigured. Conversely, when the endpoint is an actual authentication service, apply dedicated response policies and account-enumeration defenses.
 
-Ví dụ lỗi trả cho người dùng đã được cấp quyền:
+Example error returned to an authorized user:
 
 ```json
 {
   "code": "DIRECTORY_ENTRY_CONFLICT",
-  "message": "Định danh người dùng đã được sử dụng.",
+  "message": "The user identifier is already in use.",
   "correlationId": "req-42e2"
 }
 ```
 
-Không trả nguyên `Caused by`, DN nội bộ, tên tài khoản bind, lỗi chứng chỉ chi tiết hoặc LDAP filter chứa dữ liệu nhạy cảm ra response công khai.
+Never return raw `Caused by` chains, internal DNs, bind account names, detailed certificate errors, or LDAP filters containing sensitive data in public responses.
 
-## 12. Bảng chẩn đoán lỗi thực hành
+## 12. Practical Troubleshooting Table
 
-| Biểu hiện | Kiểm tra trước | Không nên làm |
+| Symptom | Check First | Avoid Doing |
 | --- | --- | --- |
-| Add lần thứ hai trả 68 | DN đích có thực sự là cùng chủ thể? | `rebind` ghi đè để “upsert” |
-| `inetOrgPerson` thiếu `sn` | `MUST` từ `person` và giá trị mapper sinh ra | Bỏ `person` khỏi `objectClass` |
-| `@Entry` khai báo `top/person` nhưng ghi `mail` | `mail` cần lớp phù hợp như `inetOrgPerson` | Thêm attribute lạ mà không đổi schema |
-| Code có field `surname` nhưng LDAP thiếu `sn` | `@Attribute(name="sn")` | Giả định mapper tự đoán từ tên field Java |
-| LDAP trả 17 | Tên attribute có định nghĩa trong subschema? | Tự tạo tên attribute tùy ý |
-| LDAP trả 19 | `SINGLE-VALUE`, constraint/policy của server | Cứ tăng số lần retry |
-| LDAP trả 20 khi thêm `member` | Giá trị đã tồn tại trong group chưa? | Coi đó là duplicate DN |
-| LDAP trả 21 | Syntax thực của attribute | Ném mọi giá trị về String bất kể schema |
-| LDAP trả 32 | Parent OU, base DN, ACL | Chỉ đổi `objectClass` |
-| LDAP trả 50 | Account bind và ACL | Hạ quyền kiểm soát server hoặc dùng admin lâu dài |
-| Lỗi sau khi đổi DN | RDN/naming rule, target DN trùng hay entry không có | Sửa DN bằng nối chuỗi thô |
-| Timeout sau `bind` | Request đã thành công chưa? | Tự động Add vô hạn hoặc tạo bản ghi “thất bại” chắc chắn |
+| Second Add returns 68 | Does the target DN actually belong to the same subject? | Calling `rebind` to overwrite as an "upsert" |
+| `inetOrgPerson` missing `sn` | `MUST` from `person` and values produced by mapper | Removing `person` from `objectClass` |
+| `@Entry` declares `top/person` yet writes `mail` | `mail` requires a suitable class like `inetOrgPerson` | Adding unfamiliar attributes without updating schema |
+| Code has `surname` field but LDAP lacks `sn` | `@Attribute(name="sn")` | Assuming the mapper guesses from Java field names |
+| LDAP returns 17 | Is the attribute name defined in subschema? | Inventing arbitrary attribute names |
+| LDAP returns 19 | `SINGLE-VALUE`, server constraints/policies | Simply increasing retry counts |
+| LDAP returns 20 when adding `member` | Does the value already exist in the group? | Treating it as a duplicate DN |
+| LDAP returns 21 | Actual syntax of the attribute | Casting every value to String regardless of schema |
+| LDAP returns 32 | Parent OU, base DN, ACLs | Changing only `objectClass` |
+| LDAP returns 50 | Bind account and ACLs | Weakening server controls or using admin long-term |
+| Error after renaming DN | RDN/naming rules, target DN collision, or missing entry | Building DNs by raw string concatenation |
+| Timeout after `bind` | Did the request actually succeed? | Auto-retrying Add infinitely or recording a guaranteed "failure" |
 
-## 13. Kiểm thử tích hợp với directory test
+## 13. Integration Testing Against a Test Directory
 
-Dùng directory test hoặc LDAP embedded có schema `inetOrgPerson`; không cố tạo dữ liệu vi phạm schema trên production. Fixture cần có parent `dc=example,dc=org` và `ou=people`. Với các ca thao tác ghi, dùng account có quyền tạo/sửa đúng phạm vi.
+Use a test directory or embedded LDAP configured with the `inetOrgPerson` schema; never deliberately create schema-violating data in production. Fixtures should include parent `dc=example,dc=org` and `ou=people`. For write test cases, use an account with create/modify permissions limited to the test scope.
 
-### Bộ test đề xuất
+### Recommended Test Suite
 
-1. **Happy path:** tạo `uid=test-a` với `top`, `person`, `organizationalPerson`, `inetOrgPerson`, `cn`, `sn` và `uid`; đọc lại đúng DN/attributes.
-2. **Duplicate DN:** tạo `uid=test-a` lần hai; xác nhận lỗi conflict/68 (hoặc `NameAlreadyBoundException` đã được service xử lý) và entry cũ không đổi.
-3. **Missing `sn`:** tạo `uid=test-b` nhưng không có `sn`; xác nhận directory từ chối, không có entry tạo dở.
-4. **Missing `cn`:** tạo `uid=test-c` không có `cn`; xác nhận schema validation.
-5. **Optional mail:** tạo `uid=test-d` không có `mail` vẫn thành công theo schema `inetOrgPerson` chuẩn.
-6. **Undefined attribute:** thêm một tên attribute không có trong schema; phân biệt lỗi 17 với 65 nếu server có quy tắc khác.
-7. **Wrong structural chain:** thử `inetOrgPerson` cùng `organizationalUnit`; server tuân thủ schema chuẩn phải từ chối.
-8. **Parent không tồn tại:** tạo dưới `ou=missing`; phân biệt `noSuchObject (32)` với lỗi thiếu `MUST`.
-9. **Duplicate group member:** gửi `ADD_ATTRIBUTE member=<DN>` hai lần; kiểm tra mã 20 và chính sách idempotency.
-10. **ACL:** dùng account chỉ đọc rồi thử Add, kiểm tra lỗi thiếu quyền.
-11. **Timeout khi Add:** mô phỏng mạng lỗi ở directory test; không suy thao tác rollback; đọc lại DN/identity trước quyết định retry.
-12. **Concurrency:** hai client cùng Add một DN; kỳ vọng tối đa một lần thành công, lần còn lại nhận conflict.
+1. **Happy path:** create `uid=test-a` with `top`, `person`, `organizationalPerson`, `inetOrgPerson`, `cn`, `sn`, and `uid`; read back the expected DN/attributes.
+2. **Duplicate DN:** create `uid=test-a` a second time; verify conflict/68 (or service-handled `NameAlreadyBoundException`) and confirm the existing entry is unchanged.
+3. **Missing `sn`:** create `uid=test-b` without `sn`; verify the directory rejects it with no partial entry created.
+4. **Missing `cn`:** create `uid=test-c` without `cn`; verify schema validation.
+5. **Optional mail:** creating `uid=test-d` without `mail` still succeeds under the standard `inetOrgPerson` schema.
+6. **Undefined attribute:** add an attribute name not in the schema; distinguish error 17 from 65 if the server differentiates them.
+7. **Wrong structural chain:** try `inetOrgPerson` together with `organizationalUnit`; a standard-compliant server must reject it.
+8. **Non-existent parent:** create under `ou=missing`; distinguish `noSuchObject (32)` from missing `MUST` attributes.
+9. **Duplicate group member:** send `ADD_ATTRIBUTE member=<DN>` twice; verify code 20 and idempotency policy.
+10. **ACLs:** use a read-only account and attempt Add; verify insufficient-permission error.
+11. **Timeout during Add:** simulate a network error against the test directory; do not assume rollback; re-read DN/identity before deciding to retry.
+12. **Concurrency:** two clients Add the same DN simultaneously; expect at most one success and one conflict.
 
-Không phải mọi LDAP server trả **đúng cùng Java exception class** cho từng kịch bản, vì implementation và cách Spring/JNDI dịch exception có thể khác. Test nên kiểm tra **ngữ nghĩa LDAP và trạng thái cuối**; chỉ kiểm tra exception class cụ thể khi dự án đã khóa phiên bản và server test tương ứng.
+Not every LDAP server throws **the exact same Java exception class** for each scenario, because implementations and Spring/JNDI exception translation can vary. Tests should assert **LDAP semantics and final state**; only assert specific exception classes when the project has pinned its library and test server versions.
 
-### Một integration test Java tối giản
+### A Minimal Java Integration Test
 
-Đây là ví dụ cấu trúc kiểm thử khi đã có bean `LdapTemplate` và `PersonDirectoryWriter` cấu hình với **directory test**. Dùng DN duy nhất cho mỗi lần chạy hoặc dọn fixture sau test:
+This example shows test structure when an `LdapTemplate` bean and `PersonDirectoryWriter` are already configured against a **test directory**. Use a unique DN per run or clean up fixtures after the test:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -694,14 +694,14 @@ class DirectoryWriterIntegrationTest {
         assertEquals(
             PersonDirectoryWriter.CreateOutcome.DN_ALREADY_EXISTS, second);
 
-        // Nên bổ sung lookup DN để xác nhận cn vẫn là "First Name".
+        // Also add a DN lookup to confirm cn is still "First Name".
     }
 }
 ```
 
-**Chú ý:** đoạn test trên minh họa ý tưởng, không tự inject qua constructor JUnit 5 khi chưa bật Spring test integration. Trong một dự án Spring Boot dùng `@SpringBootTest` hoặc `@SpringJUnitConfig`, cấu hình extension/bean injection phù hợp và chuẩn bị fixture độc lập để chạy lại. Tránh chạy test hai lần với cùng DN mà không dọn data.
+**Note:** the snippet above illustrates the idea and will not auto-inject via a JUnit 5 constructor without Spring test integration enabled. In a Spring Boot project using `@SpringBootTest` or `@SpringJUnitConfig`, configure the appropriate extension/bean injection and prepare independent fixtures for repeatability. Avoid running the test twice with the same DN without cleaning up data.
 
-### Kiểm tra entry sau thao tác
+### Inspecting the Entry After Operations
 
 ```bash
 ldapsearch -x -H ldaps://ldap.example.org:636 \
@@ -710,45 +710,45 @@ ldapsearch -x -H ldaps://ldap.example.org:636 \
   -s base "(objectClass=*)" dn objectClass uid cn sn mail
 ```
 
-Kết quả được phép đọc sẽ giúp xác minh thành công, tính toàn vẹn của attributes và việc không ghi đè entry khi xảy ra xung đột.
+Readable output confirms success, attribute integrity, and that the entry was not overwritten during a conflict.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-**Câu 1.** Hai người cùng tạo entry tại `uid=mai,ou=people,dc=example,dc=org`. Client thứ hai nhận mã 68. Lỗi này nói gì?  
-**Đáp án:** DN đích đã tồn tại; cần kiểm tra xung đột/idempotency. Không kết luận đây là cùng một người và không tự `rebind`.
+**Question 1.** Two callers simultaneously create an entry at `uid=mai,ou=people,dc=example,dc=org`. The second client receives code 68. What does this error mean?  
+**Answer:** The target DN already exists; check conflict/idempotency. Do not assume it is the same person and do not automatically `rebind`.
 
-**Câu 2.** Entry `inetOrgPerson` có `uid`, `cn`, `mail` nhưng không có `sn`. Mã lỗi nào thường liên quan?  
-**Đáp án:** `objectClassViolation (65)`, vì `person` là lớp cha và yêu cầu `cn`/`sn`.
+**Question 2.** An `inetOrgPerson` entry has `uid`, `cn`, and `mail`, but no `sn`. Which error code is typically involved?  
+**Answer:** `objectClassViolation (65)`, because `person` is a superclass and requires `cn`/`sn`.
 
-**Câu 3.** `uid` và `mail` có phải `MUST` của `inetOrgPerson` theo RFC 2798 không?  
-**Đáp án:** Không, chúng là `MAY`. `uid` vẫn cần trong ví dụ đặt DN theo `uid=...`; `mail` có thể bắt buộc theo nghiệp vụ.
+**Question 3.** Are `uid` and `mail` `MUST` attributes of `inetOrgPerson` according to RFC 2798?  
+**Answer:** No, they are `MAY`. `uid` is still needed in examples whose DN uses `uid=...`; `mail` may be required by business rules.
 
-**Câu 4.** `entryAlreadyExists (68)` có giống `attributeOrValueExists (20)`?  
-**Đáp án:** Không. Mã 68 là trùng DN khi Add/rename; mã 20 là giá trị attribute đã có khi Modify ADD.
+**Question 4.** Is `entryAlreadyExists (68)` the same as `attributeOrValueExists (20)`?  
+**Answer:** No. Code 68 is a duplicate DN during Add/rename; code 20 is an existing attribute value during Modify ADD.
 
-**Câu 5.** Một method Java gửi hai request sửa LDAP, request thứ hai thiếu `MUST` nên lỗi. Request đầu có tự rollback không?  
-**Đáp án:** Không. LDAP bảo đảm tính nguyên tử bên trong một `ModifyRequest`, không mặc nhiên bảo đảm cho chuỗi nhiều requests.
+**Question 5.** A Java method sends two LDAP modify requests, and the second request omits a `MUST` attribute and fails. Does the first request roll back automatically?  
+**Answer:** No. LDAP guarantees atomicity within a single `ModifyRequest`, not across a sequence of multiple requests.
 
-**Câu 6.** Sau khi gửi Add, Java gặp timeout mà không có LDAPResult. Có thể khẳng định entry chưa tồn tại không?  
-**Đáp án:** Không. Outcome chưa rõ; cần kiểm tra trạng thái bằng DN/identity và xử lý retry/idempotency an toàn.
+**Question 6.** After sending Add, Java hits a timeout with no LDAPResult. Can you conclude the entry does not exist?  
+**Answer:** No. The outcome is uncertain; check state by DN/identity and handle retries/idempotency safely.
 
-## 15. Checklist trước khi đóng sự cố
+## 15. Pre-Closure Incident Checklist
 
-- [ ] Đã xác định **operation** gây lỗi: Add, Modify, ModifyDN hay repository save/create/update.
-- [ ] Đã phân biệt **trùng DN (68)** với **trùng attribute/value (20)**.
-- [ ] Đã kiểm tra parent/base DN, quy tắc RDN và việc ghép DN tương đối.
-- [ ] Đã xác định đầy đủ `objectClass` và `MUST` theo chuỗi `SUP`; đã cung cấp `cn`/`sn` cho `inetOrgPerson`.
-- [ ] Đã phân biệt thuộc tính không được phép (65), không định nghĩa (17), sai ràng buộc (19) và sai syntax (21).
-- [ ] Đã kiểm tra `@Entry`, `@Attribute`, `@Id` kiểu `javax.naming.Name`, `@Transient` và đường create/update của repository.
-- [ ] Không gọi `rebind` hoặc ghi đè entry khi chưa xác minh chủ thể và quyền.
-- [ ] Đã đọc `Caused by`, result code và diagnostic message đã che dữ liệu nhạy cảm.
-- [ ] Đã xác nhận tài khoản bind có quyền tối thiểu, kết nối dùng LDAPS/StartTLS khi phù hợp.
-- [ ] Với timeout, chưa khẳng định rollback; đã kiểm tra trạng thái và thiết kế retry/idempotency.
-- [ ] Đã chạy các ca duplicate/missing MUST/schema/ACL/concurrency trên **directory test** và đọc lại kết quả.
+- [ ] Identified the failing **operation**: Add, Modify, ModifyDN, or repository save/create/update.
+- [ ] Distinguished **duplicate DN (68)** from **duplicate attribute/value (20)**.
+- [ ] Checked parent/base DN, RDN rules, and relative DN concatenation.
+- [ ] Verified all `objectClass` and `MUST` attributes along the `SUP` chain; provided `cn`/`sn` for `inetOrgPerson`.
+- [ ] Distinguished disallowed attribute (65), undefined attribute (17), constraint violation (19), and syntax error (21).
+- [ ] Checked `@Entry`, `@Attribute`, `@Id` typed as `javax.naming.Name`, `@Transient`, and repository create/update paths.
+- [ ] Did not call `rebind` or overwrite an entry without verifying subject identity and permissions.
+- [ ] Read `Caused by`, result code, and diagnostic message with sensitive data masked.
+- [ ] Confirmed the bind account has least-privilege permissions and connections use LDAPS/StartTLS where appropriate.
+- [ ] For timeouts, did not assume rollback; verified state and designed retry/idempotency.
+- [ ] Ran duplicate/missing MUST/schema/ACL/concurrency cases against a **test directory** and read back the results.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 4511 — LDAPv3 Protocol: result codes và ModifyRequest](https://www.rfc-editor.org/rfc/rfc4511.html)
+- [RFC 4511 — LDAPv3 Protocol: result codes and ModifyRequest](https://www.rfc-editor.org/rfc/rfc4511.html)
 - [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html)
 - [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html)
 - [RFC 2798 — inetOrgPerson Object Class](https://www.rfc-editor.org/rfc/rfc2798.html)
@@ -757,4 +757,3 @@ Kết quả được phép đọc sẽ giúp xác minh thành công, tính toàn
 - [Spring LDAP — LdapTemplate API: bind, create, rebind, modifyAttributes](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html)
 - [Spring LDAP — Exception hierarchy (NameAlreadyBound, SchemaViolation, NoPermission)](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/package-summary.html)
 - [Spring Data LDAP — Repository Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html)
-

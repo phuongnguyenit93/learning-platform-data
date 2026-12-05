@@ -1,27 +1,27 @@
-# Kiểm tra hỗ trợ Servlet, WebFlux, chỉ mục và sự kiện của từng kho
+# Verifying Servlet, WebFlux, indexing, and event support per store
 
-Spring Session cung cấp nhiều repository để lưu trạng thái phiên vào Redis, JDBC hoặc bộ nhớ trong tiến trình. Các repository không có cùng khả năng. Một implementation có thể tích hợp với Servlet API qua `HttpSession`, implementation khác có thể cung cấp API reactive cho WebFlux; một repository hỗ trợ tìm session theo principal, trong khi repository khác chỉ đọc theo session ID; cơ chế phát sự kiện hết hạn cũng phụ thuộc vào cách datastore thông báo và cách repository dọn dữ liệu.
+Spring Session provides multiple repositories to store session state in Redis, JDBC, or in-process memory. Repositories do not all share the same capabilities. One implementation may integrate with the Servlet API via `HttpSession`, while another provides a reactive API for WebFlux; one repository supports finding sessions by principal, while another only reads by session ID; lifecycle expiration event publishing also depends on how the data store notifies the repository and how the repository cleans up data.
 
-Khi chọn kho cho `SPRING_SESSION`, cần kiểm tra bốn năng lực riêng: **Servlet**, **WebFlux**, **index**, và **lifecycle events**. Việc một repository lưu được session không có nghĩa nó tự hỗ trợ cả hai ngăn xếp web, truy vấn principal hoặc phát đầy đủ sự kiện. Bài học này trình bày cách phân biệt các hợp đồng, cách đọc capability của từng loại repository và cách kiểm thử trước khi vận hành nhiều instance.
+When selecting a store for `SPRING_SESSION`, four distinct capabilities must be verified: **Servlet**, **WebFlux**, **index**, and **lifecycle events**. The fact that a repository can store sessions does not mean it automatically supports both web stacks, principal queries, or full event publishing. This lesson explains how to distinguish these contracts, how to inspect each repository's capabilities, and how to test them before operating across multiple instances.
 
-## 1. Bốn năng lực cần kiểm tra
+## 1. Four capabilities to verify
 
-| Năng lực | Câu hỏi cần trả lời | API hoặc cơ chế liên quan |
+| Capability | Question to answer | Related API or mechanism |
 |---|---|---|
-| Servlet | Ứng dụng có tiếp tục dùng `HttpSession` trong Servlet filter chain được không? | `SessionRepository<S>`, `SessionRepositoryFilter` |
-| WebFlux | Ứng dụng có dùng `WebSession` với thao tác lưu bất đồng bộ, không chặn event loop không? | `ReactiveSessionRepository<S>`, `WebSessionManager` |
-| Index | Có thể tìm session theo principal hoặc thuộc tính index thay vì chỉ theo session ID không? | `FindByIndexNameSessionRepository<S>`, `IndexResolver<S>` |
-| Events | Repository có phát sự kiện tạo, xóa, hết hạn; sự kiện được kích hoạt và chuyển tới ứng dụng bằng cách nào? | `SessionCreatedEvent`, `SessionDeletedEvent`, `SessionExpiredEvent`, datastore notifications hoặc cleanup job |
+| Servlet | Can the application continue using `HttpSession` inside the Servlet filter chain? | `SessionRepository<S>`, `SessionRepositoryFilter` |
+| WebFlux | Can the application use `WebSession` with asynchronous, non-blocking storage operations that do not block the event loop? | `ReactiveSessionRepository<S>`, `WebSessionManager` |
+| Index | Can sessions be looked up by principal or indexed attributes rather than only by session ID? | `FindByIndexNameSessionRepository<S>`, `IndexResolver<S>` |
+| Events | Does the repository publish created, deleted, and expired events; how are they triggered and delivered to the application? | `SessionCreatedEvent`, `SessionDeletedEvent`, `SessionExpiredEvent`, datastore notifications, or cleanup jobs |
 
-Các năng lực này độc lập. Ví dụ, repository JDBC có thể phù hợp cho ứng dụng Servlet và hỗ trợ principal index nhưng không cung cấp API reactive native. Một Redis repository reactive có thể phù hợp với WebFlux nhưng không nên mặc định có cùng tính năng principal index như repository Redis đồng bộ. Một kho có TTL cũng không nhất thiết phát được sự kiện hết hạn tới ứng dụng.
+These capabilities are independent. For example, a JDBC repository may fit Servlet applications and support principal indexing without offering a native reactive API. A reactive Redis repository may fit WebFlux without necessarily having the same principal index features as the synchronous Redis repository. A store with TTL does not necessarily publish expiration events to the application either.
 
-## 2. Phân biệt Servlet và WebFlux ở cấp hợp đồng
+## 2. Distinguishing Servlet and WebFlux at the contract level
 
-### 2.1. Servlet: SessionRepository và HttpSession
+### 2.1. Servlet: SessionRepository and HttpSession
 
-Trong ứng dụng Spring MVC chạy trên Servlet container, Spring Session đặt `SessionRepositoryFilter` vào Servlet filter chain. Filter đọc session ID từ cookie/header resolver, tìm session trong repository, bọc request để các thành phần ứng dụng tiếp tục dùng `HttpSession`, rồi lưu thay đổi theo vòng đời request.
+In a Spring MVC application running on a Servlet container, Spring Session places `SessionRepositoryFilter` into the Servlet filter chain. The filter reads the session ID from a cookie/header resolver, looks up the session in the repository, wraps the request so application components continue using `HttpSession`, and saves changes according to the request lifecycle.
 
-Hợp đồng đồng bộ cốt lõi là:
+The core synchronous contract is:
 
 ```java
 public interface SessionRepository<S extends Session> {
@@ -32,9 +32,9 @@ public interface SessionRepository<S extends Session> {
 }
 ```
 
-Các phương thức trả kết quả trực tiếp hoặc `void`. Servlet repository có thể gọi JDBC hoặc Redis client đồng bộ theo implementation. Ứng dụng Servlet không cần biết session được lưu ở máy chủ nào; nó tiếp tục dùng `request.getSession()`.
+These methods return results directly or `void`. A Servlet repository can invoke synchronous JDBC or Redis clients depending on the implementation. The Servlet application does not need to know which server stores the session; it continues calling `request.getSession()`.
 
-Ví dụ bật session JDBC trong ứng dụng Servlet:
+Example enabling JDBC sessions in a Servlet application:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -46,13 +46,13 @@ public class JdbcHttpSessionConfiguration {
 }
 ```
 
-Ứng dụng cần `DataSource`, schema Spring Session JDBC đúng phiên bản và cấu hình Servlet filter được Spring Session/Spring Boot đăng ký. Annotation này không tạo một repository reactive cho WebFlux.
+The application needs a `DataSource`, the Spring Session JDBC schema matching its version, and the Servlet filter configuration registered by Spring Session/Spring Boot. This annotation does not create a reactive repository for WebFlux.
 
-### 2.2. WebFlux: ReactiveSessionRepository và WebSession
+### 2.2. WebFlux: ReactiveSessionRepository and WebSession
 
-Ứng dụng WebFlux dùng `WebSession` và `WebSessionManager`. Repository reactive biểu diễn thao tác bằng Reactor `Mono`, cho phép framework phối hợp I/O bất đồng bộ mà không phải chặn event loop để chờ kho dữ liệu.
+WebFlux applications use `WebSession` and `WebSessionManager`. Reactive repositories represent operations using Reactor `Mono`, enabling the framework to coordinate asynchronous I/O without blocking the event loop while waiting on the data store.
 
-Hợp đồng tổng quát:
+General contract:
 
 ```java
 public interface ReactiveSessionRepository<S extends Session> {
@@ -63,7 +63,7 @@ public interface ReactiveSessionRepository<S extends Session> {
 }
 ```
 
-Ví dụ bật Redis WebSession trong ứng dụng WebFlux:
+Example enabling Redis WebSession in a WebFlux application:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -75,46 +75,46 @@ public class RedisWebSessionConfiguration {
 }
 ```
 
-Ứng dụng cần client Redis reactive và `ReactiveRedisConnectionFactory` tương thích. `@EnableRedisWebSession` tích hợp Redis với WebFlux; nó không đăng ký `SessionRepositoryFilter` cho Servlet và controller WebFlux nên thao tác qua `WebSession`.
+The application needs a reactive Redis client and a compatible `ReactiveRedisConnectionFactory`. `@EnableRedisWebSession` integrates Redis with WebFlux; it does not register `SessionRepositoryFilter` for Servlet, and WebFlux controllers should interact via `WebSession`.
 
-### 2.3. Không biến I/O blocking thành reactive chỉ bằng Mono
+### 2.3. Wrapping blocking I/O in Mono does not make it reactive
 
-JDBC là API blocking. Bọc một lời gọi JDBC trong `Mono.fromCallable(...)` không làm driver trở thành non-blocking. Nếu publisher chạy trên event loop, thao tác JDBC vẫn có thể chặn thread phục vụ nhiều request. Có thể cô lập lời gọi blocking trên scheduler dành cho tác vụ blocking, nhưng đó vẫn là một ranh giới blocking có giới hạn tài nguyên và cần timeout/pool phù hợp.
+JDBC is a blocking API. Wrapping a JDBC call in `Mono.fromCallable(...)` does not make the driver non-blocking. If the publisher executes on the event loop, the JDBC operation can still block threads serving multiple requests. Blocking calls can be isolated onto a scheduler dedicated to blocking tasks, but that remains a blocking boundary with finite resources requiring appropriate timeouts and pools.
 
-Nếu ứng dụng WebFlux cần session repository reactive end-to-end, chọn implementation có `ReactiveSessionRepository` và driver reactive tương ứng. Không suy ra rằng vì Redis có cả client đồng bộ và reactive nên mọi repository Redis đều dùng được cho cả Servlet lẫn WebFlux; cần xác định chính xác class repository và hợp đồng mà nó triển khai.
+If a WebFlux application needs an end-to-end reactive session repository, choose an implementation providing `ReactiveSessionRepository` and a matching reactive driver. Do not assume that because Redis has both synchronous and reactive clients, every Redis repository works for both Servlet and WebFlux; verify the exact repository class and the contracts it implements.
 
-## 3. Index là gì và khi nào cần?
+## 3. What is an index and when is it needed?
 
-Repository cơ bản thường tìm session theo ID. Khi ứng dụng cần tìm tất cả phiên của một người dùng, cần một index phụ ánh xạ principal name sang các session ID.
+Basic repositories look up sessions by ID. When an application needs to find all sessions belonging to a user, a secondary index mapping the principal name to session IDs is required.
 
-Spring Session định nghĩa `FindByIndexNameSessionRepository<S>` với thao tác `findByPrincipalName(String)`. `PRINCIPAL_NAME_INDEX_NAME` là tên index tiêu chuẩn cho principal. `IndexResolver<S>` xác định các giá trị index từ session.
+Spring Session defines `FindByIndexNameSessionRepository<S>` with the `findByPrincipalName(String)` operation. `PRINCIPAL_NAME_INDEX_NAME` is the standard index name for principals. `IndexResolver<S>` extracts index values from a session.
 
-Ví dụ truy vấn principal:
+Example principal query:
 
 ```java
 Map<String, ?> sessions =
         sessionRepository.findByPrincipalName(principalName);
 ```
 
-Kết quả là map có session ID làm key và session làm value. Một người dùng có thể có nhiều session từ nhiều trình duyệt hoặc thiết bị. Ứng dụng có thể dùng index để hiển thị phiên đăng nhập, giới hạn số phiên hoặc logout các phiên khác.
+The result is a map with session IDs as keys and sessions as values. A user can have multiple sessions across different browsers or devices. Applications can use the index to display active logins, enforce concurrent session limits, or log out other sessions.
 
-Index không phải cơ chế xác thực hoặc phân quyền. Endpoint truy vấn phải lấy principal của caller từ `Authentication` đã xác minh hoặc kiểm tra quyền quản trị trước khi tra cứu người khác. Không nhận principal tùy ý từ request rồi trả danh sách session.
+An index is not an authentication or authorization mechanism. Query endpoints must obtain the caller's principal from a verified `Authentication` or enforce administrative permissions before looking up another user. Never accept an arbitrary principal from a request and return session lists.
 
-### 3.1. Principal index cần nguồn dữ liệu đáng tin cậy
+### 3.1. Principal indexing requires a trustworthy data source
 
-Với tích hợp Spring Security, `PrincipalNameIndexResolver` có thể lấy tên từ `SecurityContext` được lưu trong session. Nếu ứng dụng dùng custom authentication hoặc không lưu SecurityContext vào session, cần thiết lập principal index attribute tường minh hoặc cung cấp `IndexResolver` riêng.
+With Spring Security integration, `PrincipalNameIndexResolver` can extract the name from the `SecurityContext` stored in the session. If the application uses custom authentication or does not store `SecurityContext` in the session, explicitly set the principal index attribute or provide a custom `IndexResolver`.
 
-Principal name phải thống nhất giữa lúc ghi và lúc truy vấn. Nếu một instance ghi theo email còn instance khác truy vấn theo internal user ID, index sẽ không khớp dù cùng dùng Redis. Khi hỗ trợ nhiều tenant hoặc nhiều OIDC issuer, cần dùng định danh duy nhất trong đúng phạm vi, thường là internal user ID bất biến hoặc giá trị có namespace tenant/issuer.
+Principal names must be consistent between writes and queries. If one instance writes by email while another queries by internal user ID, the index will not match even on the same Redis instance. When supporting multiple tenants or multiple OIDC issuers, use an identifier unique within the right scope, typically an immutable internal user ID or a tenant/issuer-namespaced value.
 
-## 4. Lifecycle events có ý nghĩa gì?
+## 4. What do lifecycle events mean?
 
-Spring Session có các sự kiện vòng đời phổ biến:
+Spring Session has common lifecycle events:
 
-- `SessionCreatedEvent`: session mới được tạo/lưu theo cơ chế repository.
-- `SessionDeletedEvent`: session bị xóa một cách tường minh.
-- `SessionExpiredEvent`: session hết hạn theo thời hạn lưu trữ/logic.
+- `SessionCreatedEvent`: a new session is created/saved per the repository mechanism.
+- `SessionDeletedEvent`: a session is explicitly deleted.
+- `SessionExpiredEvent`: a session expires according to storage/logical lifetime.
 
-Ứng dụng có thể lắng nghe bằng `@EventListener`:
+Applications can listen using `@EventListener`:
 
 ```java
 import org.springframework.context.event.EventListener;
@@ -128,49 +128,49 @@ public class SessionLifecycleListener {
 
     @EventListener
     public void onCreated(SessionCreatedEvent event) {
-        // Ghi metric hoặc audit event không nhạy cảm.
+        // Record metrics or non-sensitive audit events.
     }
 
     @EventListener
     public void onDeleted(SessionDeletedEvent event) {
-        // Xử lý hậu kỳ khi session bị xóa tường minh.
+        // Post-process when the session is explicitly deleted.
     }
 
     @EventListener
     public void onExpired(SessionExpiredEvent event) {
-        // Ghi nhận phiên hết hạn hoặc dọn dữ liệu phụ có thể retry.
+        // Record session expiration or clean up auxiliary data with retry capability.
     }
 }
 ```
 
-Các sự kiện này là application events trong Spring. Việc class sự kiện tồn tại không có nghĩa mọi repository đều phát đủ cả ba loại trong mọi trường hợp. Cần kiểm tra implementation, phiên bản, cách kích hoạt và khả năng nhận sự kiện khi ứng dụng restart hoặc listener tạm ngừng.
+These events are Spring application events. The existence of the event classes does not mean every repository publishes all three types in every situation. Check the implementation, version, triggering mechanism, and delivery behavior when applications restart or listeners pause.
 
-Không dùng listener hết hạn làm cơ chế duy nhất để thu hồi quyền hoặc hoàn tất nghiệp vụ quan trọng. Sự kiện có thể đến trễ, không được phát do thiếu cấu hình, hoặc bị bỏ lỡ nếu nguồn là Pub/Sub không bền vững. Quyền truy cập phải được kiểm tra trên mỗi request dựa vào session hợp lệ và nguồn dữ liệu chính.
+Do not rely on expiration listeners as the sole mechanism to revoke permissions or complete critical business workflows. Events can arrive late, fail to publish due to missing configuration, or be missed if sourced from non-durable Pub/Sub. Authorization must be checked on every request against a valid session and primary data sources.
 
-## 5. Ma trận năng lực theo repository
+## 5. Capability matrix by repository
 
-Bảng dưới đây là hướng dẫn chọn loại implementation thường gặp. Tên class, annotation và chi tiết event có thể thay đổi theo phiên bản Spring Session; trước khi cấu hình, hãy kiểm tra đúng dependency đang dùng và class repository thực tế được Spring tạo.
+The table below provides guidance for common implementation types. Class names, annotations, and event details can change by Spring Session version; before configuring, verify your exact dependency and the actual repository class instantiated by Spring.
 
 | Repository / datastore | Servlet | WebFlux | Principal index | Lifecycle events |
 |---|---|---|---|---|
-| Redis indexed repository cho Servlet | Có, qua `SessionRepository` và `SessionRepositoryFilter` | Không dùng trực tiếp cho `WebSession` | Có, qua `FindByIndexNameSessionRepository` và `IndexResolver` | Có thể hỗ trợ create/delete/expire; expiration/deletion từ Redis phụ thuộc keyspace notifications và listener |
-| Redis reactive repository | Không phải `HttpSession` Servlet repository | Có, qua `ReactiveSessionRepository` và `WebSessionManager` | Không giả định có cùng principal index như indexed Servlet repository; kiểm tra interface/API của phiên bản | Khả năng và cơ chế event phụ thuộc reactive implementation; kiểm thử riêng, không suy từ Servlet repository |
-| JDBC indexed repository | Có, qua `SessionRepository` và Servlet filter | Không có JDBC reactive native trong repository chuẩn | Có, `JdbcIndexedSessionRepository` hỗ trợ truy vấn principal index | Create/delete và cleanup expiration có hành vi riêng; không giả định có notification theo từng khóa như Redis |
-| Map/in-memory repository | Có với repository đồng bộ tương ứng | Chỉ khi chọn implementation reactive riêng nếu phiên bản cung cấp | Tùy class; không suy từ việc dùng Map | Thường chỉ có sự kiện trong phạm vi tiến trình nếu implementation phát; không có sự kiện phân tán giữa các instance |
-| Custom repository | Theo interface được triển khai | Theo interface được triển khai | Chỉ có nếu implement index contract và duy trì index | Chỉ có nếu publisher và lifecycle/cleanup được triển khai đúng |
+| Redis indexed repository for Servlet | Yes, via `SessionRepository` and `SessionRepositoryFilter` | Not used directly for `WebSession` | Yes, via `FindByIndexNameSessionRepository` and `IndexResolver` | Can support create/delete/expire; Redis expiration/deletion depends on keyspace notifications and listeners |
+| Redis reactive repository | Not a Servlet `HttpSession` repository | Yes, via `ReactiveSessionRepository` and `WebSessionManager` | Do not assume the same principal index as the indexed Servlet repository; check version interface/API | Event capabilities and mechanisms depend on the reactive implementation; test separately rather than inferring from Servlet |
+| JDBC indexed repository | Yes, via `SessionRepository` and Servlet filter | No native reactive JDBC in standard repositories | Yes, `JdbcIndexedSessionRepository` supports principal index queries | Create/delete and expiration cleanup have distinct behaviors; do not assume per-key notifications like Redis |
+| Map/in-memory repository | Yes with corresponding synchronous repository | Only when choosing a dedicated reactive implementation if provided by the version | Depends on class; do not infer from using Map | Usually only process-local events if emitted by the implementation; no cross-instance distributed events |
+| Custom repository | According to implemented interfaces | According to implemented interfaces | Only if implementing the index contract and maintaining the index | Only if publisher and lifecycle/cleanup are properly implemented |
 
-Điểm quan trọng nhất là kiểm tra **interface thực tế**:
+The most important step is checking the **actual interfaces**:
 
-- `SessionRepository` cho luồng Servlet đồng bộ.
-- `ReactiveSessionRepository` cho luồng WebFlux reactive.
-- `FindByIndexNameSessionRepository` cho truy vấn theo index principal.
-- Event support phải được xác minh riêng qua tài liệu, cấu hình và integration test.
+- `SessionRepository` for synchronous Servlet flows.
+- `ReactiveSessionRepository` for reactive WebFlux flows.
+- `FindByIndexNameSessionRepository` for principal index queries.
+- Event support must be verified separately through documentation, configuration, and integration tests.
 
-Một class có thể triển khai nhiều interface, nhưng không nên suy đoán từ tên datastore. Hai repository cùng dùng Redis vẫn có thể có API và feature khác nhau.
+A single class can implement multiple interfaces, but do not guess from the datastore name. Two repositories both backed by Redis can still have different APIs and features.
 
-## 6. Redis cho Servlet: indexed repository và notifications
+## 6. Redis for Servlet: indexed repository and notifications
 
-Với ứng dụng Servlet, Spring Session Redis cung cấp repository đồng bộ. Khi cần truy vấn session theo principal, chọn indexed repository và cấu hình tương ứng, thường thông qua annotation hỗ trợ Redis HTTP session có index theo phiên bản Spring Session.
+For Servlet applications, Spring Session Redis provides synchronous repositories. When principal session queries are needed, select the indexed repository and configure it accordingly, typically via the annotation supporting indexed Redis HTTP sessions for your Spring Session version.
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -182,11 +182,11 @@ public class RedisIndexedHttpSessionConfiguration {
 }
 ```
 
-Ứng dụng cần `RedisConnectionFactory`, cấu hình cookie/session filter và serializer tương thích giữa các instance. Principal index được duy trì bởi repository; resolver phải có thể lấy principal từ session hoặc từ thuộc tính đã được ứng dụng ghi.
+The application needs a `RedisConnectionFactory`, cookie/session filter configuration, and compatible serializers across instances. Principal indexes are maintained by the repository; the resolver must be able to extract the principal from the session or from attributes written by the application.
 
-Redis dùng TTL để hết hạn khóa. Để Spring Session nhận được thông báo về expiration/deletion từ Redis, keyspace notifications cần được cấu hình đúng. Cờ `notify-keyspace-events` thường cần bao gồm các nhóm expiration và keyevent mà implementation sử dụng; tài liệu Spring Session Redis của phiên bản đang chạy sẽ chỉ rõ giá trị cần thiết, thường gặp là `Egx`.
+Redis uses TTL to expire keys. For Spring Session to receive expiration/deletion notifications from Redis, keyspace notifications must be configured properly. The `notify-keyspace-events` flag typically needs the expiration and keyevent groups used by the implementation; the Spring Session Redis documentation for your running version specifies the required value, commonly `Egx`.
 
-Một số Redis managed service không cho ứng dụng chạy `CONFIG SET`. Khi đó có thể dùng `ConfigureRedisAction.NO_OP` để Spring Session không cố thay cấu hình, nhưng quản trị viên phải bật keyspace notifications ở phía dịch vụ. `NO_OP` không tự bật notification.
+Some managed Redis services forbid applications from running `CONFIG SET`. In that case, use `ConfigureRedisAction.NO_OP` so Spring Session does not attempt to modify configuration, while administrators enable keyspace notifications on the service side. `NO_OP` does not enable notifications on its own.
 
 ```java
 @Bean
@@ -195,11 +195,11 @@ ConfigureRedisAction configureRedisAction() {
 }
 ```
 
-Nếu notifications không hoạt động, session vẫn có thể hết hạn theo TTL và không còn được đọc như phiên hợp lệ, nhưng listener có thể không nhận được sự kiện hết hạn cần thiết. Kiểm thử cả việc request không thể dùng session đã hết hạn và việc application listener có nhận event hay không.
+If notifications are inactive, sessions still expire by TTL and cease to be read as valid sessions, but listeners may not receive the expected expiration events. Test both that requests cannot use expired sessions and that application listeners receive the events.
 
-## 7. Redis cho WebFlux: reactive repository
+## 7. Redis for WebFlux: reactive repository
 
-Với WebFlux, Spring Session Redis có repository reactive và cấu hình tích hợp `WebSession`. Ứng dụng cần `ReactiveRedisConnectionFactory` và client reactive tương ứng. Controller làm việc với `WebSession`, còn framework quản lý việc load/save thông qua `WebSessionManager`.
+For WebFlux, Spring Session Redis provides a reactive repository and `WebSession` integration configuration. The application needs a `ReactiveRedisConnectionFactory` and corresponding reactive client. Controllers work with `WebSession`, while the framework manages loading/saving via `WebSessionManager`.
 
 ```java
 @RestController
@@ -215,13 +215,13 @@ public class WebFluxPreferenceController {
 }
 ```
 
-Không gọi `block()` trên event loop và không tự `subscribe()` trong controller/service để lưu session fire-and-forget. Hãy trả publisher cho framework để lỗi và completion được gắn với vòng đời response.
+Never call `block()` on the event loop and do not manually call `subscribe()` inside controllers/services for fire-and-forget session saves. Return the publisher to the framework so errors and completion are bound to the response lifecycle.
 
-Không giả định mọi khả năng của Redis Servlet repository đều có ở reactive repository. Đặc biệt, cần kiểm tra xem implementation reactive đang dùng có hỗ trợ principal index, event publication và expiration notification ở mức nào. Nếu ứng dụng cần truy vấn session theo principal hoặc audit mọi lần expire, hãy chứng minh khả năng bằng API cụ thể và integration test; nếu thiếu, cân nhắc thiết kế index/event riêng có độ bền phù hợp.
+Do not assume every capability of the Redis Servlet repository exists in the reactive repository. Specifically, verify to what extent your reactive implementation supports principal indexing, event publication, and expiration notifications. If the application must query sessions by principal or audit every expiration, prove that capability via concrete APIs and integration tests; if missing, consider designing a custom index/event mechanism with appropriate durability.
 
-## 8. JDBC: Servlet, principal index và cleanup
+## 8. JDBC: Servlet, principal index, and cleanup
 
-Spring Session JDBC chuẩn cung cấp `JdbcIndexedSessionRepository`, một repository đồng bộ cho Servlet. Nó lưu session và thuộc tính trong các bảng JDBC, đồng thời có khả năng tìm session theo principal name.
+Standard Spring Session JDBC provides `JdbcIndexedSessionRepository`, a synchronous repository for Servlet. It stores sessions and attributes in JDBC tables while supporting lookup by principal name.
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -233,145 +233,145 @@ public class JdbcSessionConfiguration {
 }
 ```
 
-Ứng dụng cần `DataSource`, schema tương ứng với database dialect và `SessionRepositoryFilter` được đăng ký. JDBC repository chuẩn không phải một `ReactiveSessionRepository`; việc bọc JDBC call trong `Mono` không làm I/O trở thành non-blocking.
+The application needs a `DataSource`, a schema matching the database dialect, and the registered `SessionRepositoryFilter`. The standard JDBC repository is not a `ReactiveSessionRepository`; wrapping JDBC calls in `Mono` does not make I/O non-blocking.
 
-Principal index được lưu trong cấu trúc dữ liệu JDBC mà `JdbcIndexedSessionRepository` quản lý. Ứng dụng có thể dùng `FindByIndexNameSessionRepository` để tìm phiên theo principal, với điều kiện principal được resolver xác định đúng và dữ liệu index được lưu.
+Principal indexes are stored in the JDBC structures managed by `JdbcIndexedSessionRepository`. Applications can use `FindByIndexNameSessionRepository` to find sessions by principal, provided the principal is correctly determined by the resolver and index data is persisted.
 
-JDBC cleanup thường dựa vào thao tác truy vấn/xóa các session đã hết hạn theo lịch hoặc cơ chế cleanup của repository. Đây khác với Redis keyspace notification theo từng khóa. Không nên giả định mỗi hàng bị cleanup tự động tạo ra một sự kiện `SessionExpiredEvent` mà không kiểm tra phiên bản và implementation. Nếu nghiệp vụ cần sự kiện cho từng session hết hạn, hãy xác minh event contract hoặc xây dựng cơ chế audit/outbox riêng có thể phục hồi sau restart.
+JDBC cleanup typically relies on periodic scheduled queries deleting expired sessions or the repository's cleanup task. This differs from Redis per-key keyspace notifications. Do not assume every cleaned-up row automatically triggers a `SessionExpiredEvent` without checking the repository version and implementation. If business logic requires per-session expiration events, verify the event contract or build an audit/outbox mechanism resilient to restarts.
 
-## 9. In-memory repository: hữu ích cho test, không chia sẻ giữa instance
+## 9. In-memory repository: useful for tests, not shared across instances
 
-Repository lưu trong bộ nhớ có thể hữu ích cho demo hoặc kiểm thử logic, nhưng mỗi instance có vùng nhớ riêng. Nếu request đầu đến instance A và request sau đến instance B, B không đọc được session được lưu trong bộ nhớ của A.
+In-memory repositories can be useful for demos or testing logic, but each instance has isolated memory. If the first request hits instance A and the next hits instance B, B cannot read sessions stored in A's memory.
 
-Đặc điểm cần lưu ý:
+Key characteristics to note:
 
-- Dữ liệu mất khi tiến trình dừng hoặc khởi động lại.
-- Không chia sẻ session giữa các instance.
-- Không có TTL hoặc cleanup phân tán trừ khi implementation cụ thể cung cấp.
-- Principal index và event support phụ thuộc class repository; không suy ra từ API map.
-- Không dùng in-memory repository làm giải pháp session cho production nhiều instance.
+- Data is lost when the process stops or restarts.
+- Sessions are not shared across instances.
+- No distributed TTL or cleanup unless a specific implementation provides it.
+- Principal index and event support depend on the repository class; do not infer them from the map API.
+- Never use an in-memory repository as the session solution for multi-instance production.
 
-Nếu dùng repository map trong test, cần ghi rõ test đang kiểm tra logic ứng dụng chứ không chứng minh khả năng chia sẻ session, TTL hoặc event của Redis/JDBC.
+If using a map repository in tests, explicitly note that the test validates application logic rather than proving Redis/JDBC session sharing, TTL, or event behavior.
 
-## 10. Kiểm tra capability từ class và bean thực tế
+## 10. Verifying capabilities from actual classes and beans
 
-Trước khi chọn repository, kiểm tra implementation được Spring inject. Có thể dùng IDE, debugger hoặc log cấu hình để xác định class bean. Trong một test cấu hình, có thể kiểm tra kiểu:
+Before choosing a repository, inspect the implementation injected by Spring. You can use an IDE, debugger, or configuration logs to identify the bean class. In a configuration test, you can assert its type:
 
 ```java
 assertThat(sessionRepository)
         .isInstanceOf(FindByIndexNameSessionRepository.class);
 ```
 
-Đối với reactive, kiểm tra bean được cấu hình có implement `ReactiveSessionRepository` và ứng dụng WebFlux đang sử dụng nó qua `WebSessionManager`. Không chỉ kiểm tra có bean tên `sessionRepository`; một bean cùng tên có thể là implementation khác hoặc thuộc một context khác.
+For reactive apps, verify that the configured bean implements `ReactiveSessionRepository` and that WebFlux uses it through `WebSessionManager`. Do not merely check for a bean named `sessionRepository`; a bean with that name could be a different implementation or belong to another context.
 
-Checklist kiểm tra:
+Verification checklist:
 
-1. Xác định ứng dụng chạy Servlet hay WebFlux.
-2. Xác định class repository thực tế và interface nó triển khai.
-3. Kiểm tra factory/driver: `RedisConnectionFactory`, `ReactiveRedisConnectionFactory` hoặc `DataSource`.
-4. Kiểm tra annotation/configuration đã tạo đúng repository, filter hoặc WebSessionManager.
-5. Kiểm tra index contract và resolver nếu cần tìm theo principal.
-6. Kiểm tra event publisher/listener, Redis notifications hoặc JDBC cleanup.
-7. Kiểm tra phiên bản Spring Session, Spring Data và datastore client để tránh dùng API không có trong dependency.
+1. Determine whether the application runs Servlet or WebFlux.
+2. Identify the actual repository class and the interfaces it implements.
+3. Verify the factory/driver: `RedisConnectionFactory`, `ReactiveRedisConnectionFactory`, or `DataSource`.
+4. Verify annotations/configurations created the expected repository, filter, or WebSessionManager.
+5. Verify index contracts and resolvers if principal lookup is needed.
+6. Verify event publishers/listeners, Redis notifications, or JDBC cleanup.
+7. Verify Spring Session, Spring Data, and datastore client versions to avoid using APIs absent from your dependencies.
 
-## 11. Kiểm thử Servlet và WebFlux riêng biệt
+## 11. Testing Servlet and WebFlux separately
 
-Không nên dùng một bài test chung để kết luận cả Servlet và WebFlux được hỗ trợ. Hai ngăn xếp có vòng đời request, API session và cơ chế I/O khác nhau.
+Do not use a single shared test to conclude both Servlet and WebFlux are supported. The two stacks have different request lifecycles, session APIs, and I/O models.
 
-| Loại test | Servlet | WebFlux |
+| Test area | Servlet | WebFlux |
 |---|---|---|
-| API session | `HttpSession` | `WebSession` |
+| Session API | `HttpSession` | `WebSession` |
 | Integration point | `SessionRepositoryFilter` | `WebSessionManager` |
 | Repository contract | `SessionRepository` | `ReactiveSessionRepository` |
-| Kiểm thử controller | MockMvc hoặc embedded Servlet container | WebTestClient |
-| Kiểm tra async | Kiểm tra Servlet async nếu dùng | Kiểm tra publisher và không block event loop |
-| Chia sẻ nhiều instance | Cùng repository và cookie/session ID | Cùng reactive repository và cookie/session ID |
+| Controller testing | MockMvc or embedded Servlet container | WebTestClient |
+| Async checks | Test Servlet async if used | Test publisher chain and ensure event loop is never blocked |
+| Multi-instance sharing | Shared repository and cookie/session ID | Shared reactive repository and cookie/session ID |
 
-Với Redis, test cần xác minh factory, serialization, TTL và kết nối thật. Với JDBC, test cần dùng đúng database engine/driver vì schema, SQL dialect, isolation và cleanup có thể khác nhau.
+With Redis, tests must verify the factory, serialization, TTL, and live connections. With JDBC, tests must run against the actual database engine/driver because schemas, SQL dialects, isolation levels, and cleanup behavior can differ.
 
-## 12. Kiểm thử principal index
+## 12. Testing the principal index
 
-Nếu ứng dụng cần quản lý phiên theo người dùng, hãy kiểm tra toàn bộ chuỗi từ xác thực đến index:
+If the application manages sessions per user, test the entire chain from authentication to indexing:
 
-1. Tạo request đã xác thực bằng principal tin cậy.
-2. Xác nhận SecurityContext hoặc principal index attribute được lưu trong session.
-3. Chờ repository commit session.
-4. Gọi `findByPrincipalName` bằng đúng canonical principal name.
-5. Xác minh session ID xuất hiện trong kết quả.
-6. Đăng xuất hoặc xóa session qua repository.
-7. Truy vấn lại và xác minh session không còn được trả về như phiên hoạt động.
-8. Thử nhiều session cùng principal, nhiều tenant và nhiều instance.
+1. Create an authenticated request with a trusted principal.
+2. Confirm `SecurityContext` or the principal index attribute is saved in the session.
+3. Wait for the repository to commit the session.
+4. Call `findByPrincipalName` with the exact canonical principal name.
+5. Verify the session ID appears in the results.
+6. Log out or delete the session via the repository.
+7. Query again and verify the session is no longer returned as active.
+8. Test multiple sessions for the same principal, multiple tenants, and multiple instances.
 
-Kiểm thử cả trường hợp principal không có, anonymous, username thay đổi, principal sai chữ hoa/thường và resolver không thể đọc SecurityContext. Không dùng display name hoặc dữ liệu request tự khai làm principal index.
+Also test missing principals, anonymous users, username changes, principal case mismatches, and cases where the resolver cannot read `SecurityContext`. Never use display names or self-reported request fields as the principal index.
 
-## 13. Kiểm thử lifecycle events
+## 13. Testing lifecycle events
 
-Một bài test event cần phân biệt việc session đã hết hạn trong repository với việc listener đã nhận được notification. Có thể kiểm tra:
+An event test must distinguish between a session expiring in the repository and a listener receiving the notification. You can test:
 
-| Sự kiện/tình huống | Cách mô phỏng | Điều cần xác minh |
+| Event/scenario | How to simulate | What to verify |
 |---|---|---|
-| Tạo session | Gọi request tạo session và lưu thuộc tính | Event tạo được phát theo implementation |
-| Xóa tường minh | Gọi `invalidate()` hoặc `deleteById` | Event xóa được phát nếu repository hỗ trợ |
-| Expiration | Tạo session timeout ngắn rồi chờ/điều khiển thời gian | Session không còn hợp lệ; event hết hạn được phát nếu cơ chế hỗ trợ |
-| Redis notifications tắt | Tắt keyspace notifications trong Redis test | Phân biệt TTL với event listener không nhận notification |
-| Redis listener restart | Dừng subscriber trong lúc expire | Không giả định Pub/Sub sẽ phát lại thông báo đã mất |
-| JDBC cleanup | Để session quá hạn rồi chạy cleanup | Xác minh hàng được dọn và kiểm tra event behavior của đúng phiên bản |
-| Listener lỗi | Ném exception trong listener test | Không làm sai trạng thái session đã được repository lưu/xóa |
-| Nhiều instance | Listener chạy ở một hoặc nhiều node | Xác định node nào nhận event, có thể nhận trùng hay bỏ lỡ không |
+| Session creation | Send a request creating a session and writing attributes | Creation event is published per implementation |
+| Explicit deletion | Call `invalidate()` or `deleteById` | Deletion event is published if supported by the repository |
+| Expiration | Create a short-timeout session and wait/advance time | Session is no longer valid; expiration event is published if supported |
+| Redis notifications disabled | Disable keyspace notifications in Redis tests | Distinguish TTL expiration from listeners missing notifications |
+| Redis listener restart | Stop subscriber during expiration | Do not assume Pub/Sub replays missed notifications |
+| JDBC cleanup | Let sessions expire and run cleanup | Verify rows are removed and check exact-version event behavior |
+| Listener exception | Throw an exception inside a test listener | Does not corrupt session state already saved/deleted by the repository |
+| Multiple instances | Listeners running on one or multiple nodes | Determine which nodes receive events and whether duplicates or drops occur |
 
-Không dùng listener để thực hiện side effect không idempotent mà không có cơ chế chống trùng. Nếu event đến nhiều lần, việc gửi email hoặc thu hồi tài nguyên phải có khóa idempotency. Nếu event bị mất mà nghiệp vụ cần bảo đảm xử lý, dùng outbox hoặc queue bền vững thay vì dựa vào datastore notification đơn thuần.
+Never use listeners to perform non-idempotent side effects without deduplication. If an event arrives multiple times, sending emails or revoking resources must use an idempotency key. If missed events cannot be tolerated by business rules, use an outbox or durable queue instead of relying solely on datastore notifications.
 
-## 14. Hỗ trợ sự kiện khác nhau giữa Redis và JDBC
+## 14. Event differences between Redis and JDBC
 
-Redis và JDBC có cơ chế phát hiện hết hạn khác nhau:
+Redis and JDBC detect expiration through different mechanisms:
 
-**Redis:** khóa có TTL. Khi hết hạn, Redis phát keyspace notification nếu đã bật đúng cấu hình. Spring Session listener nhận notification và có thể phát `SessionExpiredEvent`. Thông báo Pub/Sub không phải hàng đợi bền vững; subscriber ngừng hoạt động có thể bỏ lỡ sự kiện. Việc notification đến cũng không phải một deadline chính xác tới từng mili giây.
+**Redis:** keys have a TTL. Upon expiration, Redis emits a keyspace notification if configured properly. The Spring Session listener receives the notification and can publish `SessionExpiredEvent`. Pub/Sub notifications are not durable queues; an offline subscriber can miss events. Notification arrival is also not a millisecond-exact deadline.
 
-**JDBC:** session có thời điểm hết hạn được lưu trong bảng. Repository có thể chạy truy vấn cleanup định kỳ để xóa hàng quá hạn. Đây là cơ chế quét dữ liệu, không giống một notification do datastore phát ra ngay khi từng hàng hết hạn. Việc có phát sự kiện cho từng session bị cleanup hay không cần kiểm tra theo phiên bản repository. Nếu yêu cầu audit bắt buộc, không nên phụ thuộc một giả định về event.
+**JDBC:** sessions store expiration timestamps in a table. The repository can run periodic cleanup queries to delete expired rows. This is a polling/scanning mechanism rather than a per-row push notification emitted by the datastore immediately upon expiration. Whether events are published for each cleaned-up session must be verified per repository version. If auditing is mandatory, do not depend on an assumption about event delivery.
 
-**In-memory:** hết hạn thường được phát hiện khi repository kiểm tra session hoặc dọn dữ liệu trong tiến trình. Khi tiến trình dừng, mọi trạng thái và listener đều mất. Nó không cung cấp cơ chế phân tán bền vững.
+**In-memory:** expiration is typically detected when the repository inspects sessions or cleans up in-process data. When the process stops, all state and listeners are lost. It does not provide a durable distributed mechanism.
 
-Trong mọi trường hợp, sự kiện chỉ là tín hiệu vòng đời. Request vẫn phải kiểm tra session còn hợp lệ; ứng dụng không được cấp quyền dựa trên việc listener đã chạy hay chưa.
+In all cases, events are merely lifecycle signals. Requests must still verify whether a session is valid; the application must never grant access based on whether a listener has executed.
 
-## 15. Chọn repository theo yêu cầu ứng dụng
+## 15. Choosing a repository based on application requirements
 
-| Yêu cầu | Lựa chọn cần xem xét | Điều phải xác minh |
+| Requirement | Option to consider | What must be verified |
 |---|---|---|
-| Spring MVC/Servlet, dùng Redis chia sẻ | Redis Servlet repository | `SessionRepository`, filter, serializer, TTL và notifications |
-| Spring MVC/Servlet, dùng relational database | JDBC indexed repository | `SessionRepository`, schema, principal index, cleanup job và SQL dialect |
-| WebFlux cần I/O reactive | Reactive Redis repository hoặc repository reactive khác | `ReactiveSessionRepository`, reactive connection factory và WebSession integration |
-| Tìm mọi session theo user | Repository implement `FindByIndexNameSessionRepository` | Principal resolver, index consistency, cleanup và authorization |
-| Cần audit session hết hạn | Repository có event support đã kiểm chứng hoặc event pipeline riêng | Độ bền, delivery, retry, duplicate và khả năng phục hồi sau restart |
-| Kiểm thử controller đơn giản | Mock hoặc in-memory repository | Không suy rộng kết quả thành khả năng phân tán production |
-| Chạy nhiều instance | Redis/JDBC/shared store phù hợp | Mọi instance dùng cùng datastore, serializer, schema, principal naming và policy |
+| Spring MVC/Servlet with shared Redis | Redis Servlet repository | `SessionRepository`, filter, serializer, TTL, and notifications |
+| Spring MVC/Servlet with relational database | JDBC indexed repository | `SessionRepository`, schema, principal index, cleanup job, and SQL dialect |
+| WebFlux needing reactive I/O | Reactive Redis repository or another reactive repository | `ReactiveSessionRepository`, reactive connection factory, and WebSession integration |
+| Find all sessions per user | Repository implementing `FindByIndexNameSessionRepository` | Principal resolver, index consistency, cleanup, and authorization |
+| Audit expired sessions | Repository with proven event support or dedicated event pipeline | Durability, delivery, retries, duplicates, and restart recovery |
+| Simple controller tests | Mock or in-memory repository | Do not extrapolate results to distributed production behavior |
+| Multi-instance execution | Appropriate Redis/JDBC/shared store | Every instance uses the same datastore, serializer, schema, principal naming, and policies |
 
-Không chọn Redis chỉ vì cần WebFlux nếu implementation đang dùng là đồng bộ. Không chọn JDBC cho WebFlux rồi kỳ vọng JDBC blocking tự trở thành non-blocking. Không chọn repository không index rồi kỳ vọng có thể tìm session theo principal. Không chọn TTL rồi kỳ vọng tự động nhận đầy đủ lifecycle events.
+Do not pick Redis for WebFlux if the implementation in use is synchronous. Do not pick JDBC for WebFlux expecting blocking JDBC to become non-blocking on its own. Do not pick a non-indexed repository expecting principal session lookups. Do not rely on TTL expecting full lifecycle events automatically.
 
-## 16. Lỗi thường gặp và cách khắc phục
+## 16. Common issues and troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| WebFlux chặn event loop khi truy cập session | Dùng JDBC hoặc Redis client đồng bộ trong chuỗi reactive | Kiểm tra `ReactiveSessionRepository`, driver và scheduler |
-| `HttpSession` không được Spring Session quản lý | Filter chưa đăng ký hoặc đang chạy WebFlux | Kiểm tra Servlet stack và `SessionRepositoryFilter` |
-| WebFlux không thấy session đã tạo | Đang dùng Servlet repository hoặc không cấu hình `WebSessionManager` | Dùng reactive repository và cấu hình WebFlux phù hợp |
-| `findByPrincipalName` trả rỗng | Repository không hỗ trợ index hoặc principal resolver không có giá trị | Kiểm tra interface, resolver và SecurityContext persistence |
-| Redis hết hạn nhưng không nhận event | Keyspace notifications tắt hoặc listener không chạy | Kiểm tra `notify-keyspace-events`, listener container và quyền cấu hình |
-| JDBC dọn session nhưng không có event mong đợi | Cleanup query không phát event từng session hoặc version không hỗ trợ | Kiểm tra implementation; dùng audit/outbox nếu cần bảo đảm |
-| Event được xử lý nhiều lần | Notification trùng hoặc nhiều listener/instance cùng nhận | Thiết kế handler idempotent và xác định phạm vi listener |
-| Session index còn ID cũ | Cleanup index chậm hoặc session bị xóa ngoài repository | Đọc lại session, kiểm tra cleanup và tránh thao tác Redis trực tiếp |
-| Test in-memory pass nhưng production không chia sẻ session | In-memory repository chỉ tồn tại trong một process | Integration test với datastore dùng chung và hai instance |
+| WebFlux blocks the event loop when accessing sessions | Using JDBC or synchronous Redis client inside reactive chains | Check `ReactiveSessionRepository`, drivers, and schedulers |
+| `HttpSession` is not managed by Spring Session | Filter is unregistered or running WebFlux | Check Servlet stack and `SessionRepositoryFilter` |
+| WebFlux cannot see created sessions | Using Servlet repository or `WebSessionManager` is misconfigured | Use reactive repository and proper WebFlux configuration |
+| `findByPrincipalName` returns empty | Repository lacks index support or principal resolver yields no value | Check interfaces, resolver, and `SecurityContext` persistence |
+| Redis expires keys without emitting events | Keyspace notifications disabled or listener not running | Check `notify-keyspace-events`, listener container, and permissions |
+| JDBC cleans up sessions without expected events | Cleanup query does not emit per-session events or version lacks support | Check implementation; use audit/outbox if guarantees are needed |
+| Events processed multiple times | Duplicate notifications or multiple listeners/instances receiving them | Design idempotent handlers and define listener scope |
+| Session index retains stale IDs | Slow index cleanup or sessions deleted outside the repository | Re-read session, inspect cleanup, and avoid direct Redis manipulation |
+| In-memory tests pass but production fails to share sessions | In-memory repository exists only inside one process | Run integration tests with a shared datastore and two instances |
 
-## 17. Quy trình xác minh trước khi đưa vào production
+## 17. Pre-production verification workflow
 
-1. Xác định ứng dụng là Servlet hay WebFlux; không trộn `HttpSession` và `WebSession` tùy tiện.
-2. Xác định repository class thực tế và interface mà nó triển khai.
-3. Kiểm tra driver/factory đồng bộ hay reactive, cùng timeout và connection pool.
-4. Nếu cần principal index, xác nhận repository implement `FindByIndexNameSessionRepository` và resolver lấy đúng danh tính.
-5. Nếu cần events, kiểm tra sự kiện tạo/xóa/hết hạn riêng biệt và cách datastore kích hoạt chúng.
-6. Với Redis, xác minh TTL, keyspace notifications và listener; với JDBC, xác minh cleanup schedule và event contract.
-7. Kiểm thử session create/read/update/delete trên datastore thật.
-8. Kiểm thử principal index với nhiều session và nhiều instance.
-9. Kiểm thử event khi listener restart, datastore lỗi và cleanup chạy.
-10. Ghi rõ giới hạn của implementation để các thành phần nghiệp vụ không dựa vào một capability chưa được bảo đảm.
+1. Identify whether the application is Servlet or WebFlux; never mix `HttpSession` and `WebSession` arbitrarily.
+2. Identify the actual repository class and the interfaces it implements.
+3. Check whether the driver/factory is synchronous or reactive, along with timeouts and connection pools.
+4. If principal indexing is required, verify the repository implements `FindByIndexNameSessionRepository` and the resolver extracts the right identity.
+5. If events are required, verify creation/deletion/expiration events separately and how the datastore triggers them.
+6. With Redis, verify TTL, keyspace notifications, and listeners; with JDBC, verify cleanup schedules and event contracts.
+7. Test session create/read/update/delete against a real datastore.
+8. Test principal indexing with multiple sessions and multiple instances.
+9. Test events across listener restarts, datastore failures, and cleanup runs.
+10. Document implementation limitations so business components do not rely on unguaranteed capabilities.
 
-Một repository chỉ phù hợp khi nó triển khai đúng hợp đồng của ngăn xếp web, cung cấp index nếu use case cần truy vấn theo principal và có cơ chế event đáp ứng mức độ bảo đảm mà nghiệp vụ yêu cầu. Kiểm tra interface và hành vi thực tế theo đúng phiên bản Spring Session giúp tránh nhầm lẫn giữa khả năng lưu session, khả năng tìm session và khả năng thông báo vòng đời khi ứng dụng chạy trên nhiều instance.
+A repository is only suitable when it implements the right contract for your web stack, provides indexing if use cases require principal lookup, and offers an event mechanism meeting business reliability guarantees. Checking actual interfaces and behavior for your exact Spring Session version prevents confusing session storage, session lookup, and lifecycle notification capabilities in multi-instance deployments.

@@ -1,12 +1,12 @@
-# Kết hợp And, Or và xử lý đường dẫn thuộc tính mơ hồ
+# Combining And, Or, and Handling Ambiguous Property Paths
 
-Spring Data Neo4j cho phép tạo nhiều truy vấn từ tên phương thức repository. Thay vì viết Cypher cho mọi điều kiện đơn giản, ta có thể đặt tên phương thức theo thuộc tính và toán tử như `findByStatusAndAgeGreaterThanEqual`. Khi điều kiện kết hợp nhiều nhánh `And` và `Or`, hoặc khi entity có những đường dẫn thuộc tính lồng nhau dễ gây nhầm lẫn, cần hiểu cách Spring Data phân tích tên phương thức.
+Spring Data Neo4j lets you create many queries from repository method names. Instead of writing Cypher for every simple condition, you can name methods after properties and operators such as `findByStatusAndAgeGreaterThanEqual`. When conditions combine multiple `And` and `Or` branches, or when an entity has nested property paths that can cause confusion, you need to understand how Spring Data parses method names.
 
-Bài học này giải thích cách nhóm điều kiện, cách thứ tự `And`/`Or` ảnh hưởng đến kết quả và cách dùng dấu gạch dưới để chỉ rõ đường dẫn property. Các ví dụ dùng entity `Person` và `Address`, trong đó `Person` có cả một property tên `addressZipCode` lẫn một relationship `address` dẫn đến `Address.zipCode`.
+This lesson explains how conditions are grouped, how `And`/`Or` order affects results, and how to use underscores to specify property paths explicitly. The examples use `Person` and `Address` entities, where `Person` has both a direct property named `addressZipCode` and an `address` relationship leading to `Address.zipCode`.
 
-## 1. Truy vấn suy diễn từ tên phương thức
+## 1. Derived queries from method names
 
-Trong Spring Data Neo4j, repository có thể khai báo phương thức truy vấn theo tên:
+In Spring Data Neo4j, a repository can declare query methods by name:
 
 ```java
 public interface PersonRepository extends Neo4jRepository<Person, String> {
@@ -14,11 +14,11 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Spring Data phân tích phần tên sau tiền tố truy vấn (`findBy`) để xác định property và điều kiện. Từ ví dụ trên, framework tạo truy vấn tìm các node `Person` có property `status` bằng giá trị tham số.
+Spring Data parses the part of the name after the query prefix (`findBy`) to determine the property and condition. From the example above, the framework generates a query that finds `Person` nodes whose `status` property equals the parameter value.
 
-Một số tiền tố thường gặp trong repository của Spring Data gồm `find…By`, `read…By`, `get…By`, `query…By`, `count…By` và `exists…By`. Khả năng cụ thể còn phụ thuộc loại repository và phiên bản Spring Data Neo4j đang dùng. Phần sau tập trung vào predicate sau `By`.
+Common prefixes in Spring Data repositories include `find…By`, `read…By`, `get…By`, `query…By`, `count…By`, and `exists…By`. Exact capabilities depend on the repository type and Spring Data Neo4j version in use. The following sections focus on the predicate after `By`.
 
-Ví dụ entity tối giản:
+Minimal entity example:
 
 ```java
 @Node("Person")
@@ -33,7 +33,7 @@ public class Person {
 }
 ```
 
-Các phương thức có thể biểu diễn điều kiện trên những property này:
+Methods can express conditions on these properties:
 
 ```java
 List<Person> findByStatus(String status);
@@ -41,11 +41,11 @@ List<Person> findByAgeGreaterThan(Integer age);
 List<Person> findByVipTrue();
 ```
 
-Tên phương thức phải khớp với Java property của entity. Nó không dựa trên tên cột quan hệ hoặc cách đặt label trong Cypher.
+Method names must match the entity's Java properties. They are not based on relational column names or Cypher label naming conventions.
 
-## 2. Kết hợp điều kiện bằng And
+## 2. Combining conditions with And
 
-`And` kết hợp các predicate sao cho tất cả điều kiện trong nhóm phải đúng. Ví dụ, tìm người có trạng thái `ACTIVE` và tuổi từ 18 trở lên:
+`And` combines predicates so that all conditions in the group must be true. For example, finding people with status `ACTIVE` and age 18 or older:
 
 ```java
 List<Person> findByStatusAndAgeGreaterThanEqual(
@@ -54,7 +54,7 @@ List<Person> findByStatusAndAgeGreaterThanEqual(
 );
 ```
 
-Về logic, truy vấn tương đương:
+Logically, the query is equivalent to:
 
 ```cypher
 MATCH (p:Person)
@@ -63,9 +63,9 @@ WHERE p.status = $status
 RETURN p
 ```
 
-Với phương thức trên, tham số được liên kết theo thứ tự xuất hiện của predicate: `status` rồi `minAge`. Tên biến tham số có thể đặt tùy ý, nhưng kiểu và thứ tự phải phù hợp với điều kiện trong tên phương thức.
+With the method above, parameters are bound in the order the predicates appear: `status` then `minAge`. Parameter variable names can be chosen freely, but their types and order must match the conditions in the method name.
 
-Có thể kết hợp nhiều `And`:
+Multiple `And` operators can be chained:
 
 ```java
 List<Person> findByStatusAndAgeGreaterThanEqualAndVip(
@@ -75,11 +75,11 @@ List<Person> findByStatusAndAgeGreaterThanEqualAndVip(
 );
 ```
 
-Phương thức này chỉ trả về người đồng thời thỏa cả ba điều kiện: trạng thái bằng giá trị truyền vào, tuổi lớn hơn hoặc bằng ngưỡng và cờ VIP bằng giá trị truyền vào.
+This method only returns people who satisfy all three conditions simultaneously: status equals the passed value, age is greater than or equal to the threshold, and the VIP flag equals the passed value.
 
-## 3. Kết hợp điều kiện bằng Or
+## 3. Combining conditions with Or
 
-`Or` tạo các nhánh điều kiện thay thế nhau. Chỉ cần một nhánh đúng thì bản ghi có thể được trả về.
+`Or` creates alternative condition branches. Only one branch needs to be true for a record to be returned.
 
 ```java
 List<Person> findByStatusOrVip(
@@ -88,7 +88,7 @@ List<Person> findByStatusOrVip(
 );
 ```
 
-Ý nghĩa logic:
+Logical meaning:
 
 ```cypher
 MATCH (p:Person)
@@ -97,21 +97,21 @@ WHERE p.status = $status
 RETURN p
 ```
 
-Nếu gọi `findByStatusOrVip("ACTIVE", true)`, kết quả gồm người có `status = "ACTIVE"` hoặc có `vip = true`.
+Calling `findByStatusOrVip("ACTIVE", true)` returns people with `status = "ACTIVE"` or `vip = true`.
 
-Khi property boolean cần tìm giá trị `true` cố định, có thể dùng keyword `True`:
+When a boolean property needs to match a fixed `true` value, you can use the `True` keyword:
 
 ```java
 List<Person> findByStatusOrVipTrue(String status);
 ```
 
-Phương thức này tương ứng với điều kiện `status = ? OR vip = true`, chỉ có một tham số cho property `status`.
+This method corresponds to the condition `status = ? OR vip = true`, with only one parameter for the `status` property.
 
-## 4. Kết hợp And và Or trong cùng một tên phương thức
+## 4. Combining And and Or in the same method name
 
-Spring Data phân tích tên truy vấn thành các nhóm `Or`. Bên trong mỗi nhóm `Or`, những predicate nối bằng `And` được kết hợp với nhau. Vì vậy, `And` có độ ưu tiên cao hơn `Or` trong cách phân nhóm của derived query.
+Spring Data parses a query name into `Or` groups. Within each `Or` group, predicates joined by `And` are combined together. Thus, `And` has higher precedence than `Or` in derived query grouping.
 
-Ví dụ:
+Example:
 
 ```java
 List<Person> findByStatusAndAgeGreaterThanEqualOrVip(
@@ -121,15 +121,15 @@ List<Person> findByStatusAndAgeGreaterThanEqualOrVip(
 );
 ```
 
-Logic được hiểu là:
+The logic is interpreted as:
 
 \[
 (status = ? \; AND \; age \geq ?) \; OR \; (vip = ?)
 \]
 
-Tức là một người được chọn nếu người đó vừa có trạng thái phù hợp vừa đủ tuổi, hoặc nếu cờ VIP bằng giá trị truyền vào.
+That is, a person is selected if they both have the matching status and meet the age requirement, or if their VIP flag equals the passed value.
 
-Một ví dụ cụ thể:
+A concrete example:
 
 ```java
 personRepository.findByStatusAndAgeGreaterThanEqualOrVip(
@@ -139,16 +139,16 @@ personRepository.findByStatusAndAgeGreaterThanEqualOrVip(
 );
 ```
 
-Kết quả gồm:
+The results include:
 
-- Người `ACTIVE` và có tuổi từ 18 trở lên; hoặc
-- Người có `vip = true`, bất kể trạng thái và tuổi.
+- People who are `ACTIVE` and aged 18 or older; or
+- People with `vip = true`, regardless of status and age.
 
-Đây là điểm dễ hiểu nhầm. Nếu đọc tên phương thức theo kiểu từ trái sang phải mà không nhóm điều kiện, có thể diễn giải sai thành `status AND (age OR vip)`. Hãy luôn tách tên phương thức thành từng nhánh `Or`, rồi đọc các điều kiện `And` trong từng nhánh.
+This is an easy point to misunderstand. If you read the method name strictly from left to right without grouping conditions, you might misinterpret it as `status AND (age OR vip)`. Always split the method name into `Or` branches first, then read the `And` conditions inside each branch.
 
-### Bảng diễn giải nhanh
+### Quick interpretation table
 
-| Tên phương thức | Cách nhóm logic |
+| Method name | Logical grouping |
 |---|---|
 | `findByAAndB` | `A AND B` |
 | `findByAOrB` | `A OR B` |
@@ -156,11 +156,11 @@ Kết quả gồm:
 | `findByAOrBAndC` | `A OR (B AND C)` |
 | `findByAAndBOrCAndD` | `(A AND B) OR (C AND D)` |
 
-Tên `A`, `B`, `C`, `D` trong bảng chỉ đại diện cho các predicate trên property hợp lệ, không phải cú pháp literal của repository.
+`A`, `B`, `C`, and `D` in the table simply represent valid property predicates, not literal repository syntax.
 
-## 5. Khi cần biểu thức logic phức tạp hơn
+## 5. When more complex logical expressions are needed
 
-Tên phương thức phù hợp với điều kiện rõ ràng và tương đối ngắn. Khi logic có nhiều nhóm lồng nhau, việc đặt tên có thể dài và khó đọc. Ví dụ nghiệp vụ cần biểu diễn:
+Method names work well for clear and relatively short conditions. When logic has multiple nested groups, naming can become long and hard to read. Suppose business rules require expressing:
 
 \[
 (status = ACTIVE \; AND \; age \geq 18)
@@ -168,7 +168,7 @@ Tên phương thức phù hợp với điều kiện rõ ràng và tương đố
 (status = PENDING \; AND \; vip = true)
 \]
 
-Có thể viết derived query:
+You could write a derived query:
 
 ```java
 List<Person> findByStatusAndAgeGreaterThanEqualOrStatusAndVipTrue(
@@ -178,9 +178,9 @@ List<Person> findByStatusAndAgeGreaterThanEqualOrStatusAndVipTrue(
 );
 ```
 
-Các tham số đi theo thứ tự predicate có tham số: `activeStatus`, `minAge`, rồi `pendingStatus`. `VipTrue` là điều kiện cố định nên không cần tham số.
+The parameters follow the order of parameterized predicates: `activeStatus`, `minAge`, then `pendingStatus`. `VipTrue` is a fixed condition so it takes no parameter.
 
-Tuy nhiên, khi tên phương thức trở nên khó đọc hoặc có nhiều nhóm điều kiện, nên chuyển sang `@Query` để thể hiện Cypher tường minh:
+However, when a method name becomes hard to read or has many condition groups, switch to `@Query` to write explicit Cypher:
 
 ```java
 @Query("""
@@ -196,13 +196,13 @@ List<Person> findEligiblePeople(
 );
 ```
 
-`@Query` giúp viết dấu ngoặc trực tiếp và làm rõ nhóm logic cho người đọc. Với truy vấn phức tạp, tên phương thức ngắn gọn có thể mô tả mục đích nghiệp vụ, còn Cypher đảm nhiệm chi tiết điều kiện.
+`@Query` lets you write parentheses directly and makes logical grouping clear to readers. For complex queries, a concise method name can describe the business intent while Cypher handles the condition details.
 
-## 6. Đường dẫn thuộc tính lồng nhau
+## 6. Nested property paths
 
-Derived query không chỉ truy vấn property trực tiếp trên entity gốc. Nó còn có thể đi theo property path qua các entity được liên kết.
+Derived queries do not only query direct properties on the root entity. They can also follow property paths across linked entities.
 
-Giả sử `Person` có quan hệ đến một node `Address`:
+Suppose `Person` has a relationship to an `Address` node:
 
 ```java
 @Node("Person")
@@ -228,36 +228,36 @@ public class Address {
 }
 ```
 
-Mô hình có hai đường dữ liệu khác nhau:
+The model has two distinct data paths:
 
-- `Person.addressZipCode`: property trực tiếp trên node `Person`.
-- `Person.address.zipCode`: property `zipCode` của node `Address` nối với `Person` qua relationship `LIVES_AT`.
+- `Person.addressZipCode`: a direct property on the `Person` node.
+- `Person.address.zipCode`: the `zipCode` property of the `Address` node connected to `Person` via the `LIVES_AT` relationship.
 
-Nếu khai báo:
+If you declare:
 
 ```java
 List<Person> findByAddressZipCode(String zipCode);
 ```
 
-Spring Data trước tiên tìm cách khớp toàn bộ phần `AddressZipCode` với property của entity gốc. Vì `Person` có property trực tiếp `addressZipCode`, property này được chọn. Phương thức không tự động có nghĩa là đi qua `address` rồi đến `zipCode`.
+Spring Data first tries to match the entire `AddressZipCode` segment to a property on the root entity. Because `Person` has a direct `addressZipCode` property, that property is selected. The method does not automatically mean traversing `address` and then `zipCode`.
 
-Đây là tình huống mơ hồ của property path: cùng một chuỗi tên có thể được hiểu là một property trực tiếp hoặc nhiều property lồng nhau.
+This is a property path ambiguity: the same concatenated name can be interpreted as either a single direct property or multiple nested properties.
 
-## 7. Dùng dấu gạch dưới để phân định property path
+## 7. Using underscores to delimit property paths
 
-Để buộc Spring Data đi qua relationship `address` rồi đến property `zipCode`, dùng dấu gạch dưới `_` làm dấu phân cách:
+To force Spring Data to traverse the `address` relationship and then the `zipCode` property, use an underscore `_` as a separator:
 
 ```java
 List<Person> findByAddress_ZipCode(String zipCode);
 ```
 
-Tên phương thức này thể hiện rõ đường dẫn:
+This method name explicitly represents the path:
 
 ```text
 Person.address.zipCode
 ```
 
-Về ý nghĩa truy vấn, nó tương đương pattern:
+In query terms, it corresponds to the pattern:
 
 ```cypher
 MATCH (p:Person)-[:LIVES_AT]->(a:Address)
@@ -265,53 +265,53 @@ WHERE a.zipCode = $zipCode
 RETURN p
 ```
 
-Trong khi đó, truy vấn property trực tiếp có thể viết rõ bằng:
+Meanwhile, querying the direct property can be written explicitly as:
 
 ```java
 List<Person> findByAddressZipCode(String zipCode);
 ```
 
-Hai phương thức khác nhau dù phần tên gần giống nhau:
+The two methods differ even though their names look almost identical:
 
-| Phương thức | Property path được nhắm tới |
+| Method | Target property path |
 |---|---|
 | `findByAddressZipCode` | `Person.addressZipCode` |
 | `findByAddress_ZipCode` | `Person.address.zipCode` |
 
-Khi entity có nhiều property với tiền tố giống nhau hoặc nhiều tầng quan hệ, nên dùng `_` để làm ranh giới rõ ràng. Cách này cũng giúp người bảo trì hiểu ngay truy vấn đang đi qua relationship nào.
+When an entity has multiple properties with similar prefixes or multiple levels of relationships, use `_` to make boundaries explicit. This also helps maintainers immediately see which relationships the query traverses.
 
-## 8. Cách Spring Data phân giải tên property
+## 8. How Spring Data resolves property names
 
-Khi phân tích một property path không có dấu phân cách tường minh, Spring Data thường thực hiện theo hướng:
+When parsing a property path without explicit delimiters, Spring Data generally proceeds as follows:
 
-1. Thử khớp toàn bộ tên phần property với một property trên entity hiện tại.
-2. Nếu không có, thử tách tên theo ranh giới chữ hoa trong camel case từ bên phải.
-3. Tìm property đầu tiên trên entity gốc, sau đó tiếp tục phân giải phần còn lại trên kiểu của property đó.
-4. Nếu nhiều cách phân giải có thể xảy ra, cách khớp trực tiếp hoặc cách tách khác có thể khiến đường dẫn không như người viết dự định.
+1. Try matching the entire property name segment against a property on the current entity.
+2. If none matches, try splitting the name at camel-case uppercase boundaries starting from the right.
+3. Look up the first property on the root entity, then continue resolving the remainder against that property's type.
+4. If multiple resolutions are possible, a direct match or a different split may produce a path different from what the author intended.
 
-Dấu gạch dưới `_` đánh dấu ranh giới tường minh giữa các phần của property path và giúp loại bỏ sự mơ hồ.
+The underscore `_` marks an explicit boundary between parts of a property path and eliminates ambiguity.
 
-Ví dụ khác, giả sử entity `Order` có property trực tiếp `customerName` và relationship `customer` đến node `Customer` có property `name`:
+As another example, suppose an `Order` entity has a direct property `customerName` and a `customer` relationship to a `Customer` node with a `name` property:
 
 ```java
 List<Order> findByCustomerName(String name);
 List<Order> findByCustomer_Name(String name);
 ```
 
-Nếu tồn tại property trực tiếp `customerName`, phương thức đầu có thể nhắm tới property đó. Phương thức thứ hai chỉ rõ đường dẫn `customer.name` qua relationship.
+If the direct property `customerName` exists, the first method may target that property. The second method explicitly specifies the `customer.name` path across the relationship.
 
-Quy ước nên áp dụng trong dự án:
+Conventions to follow in a project:
 
-- Dùng tên property Java chính xác, đúng chữ hoa/chữ thường theo camel case.
-- Dùng `_` tại ranh giới mỗi khi truy vấn đi qua property lồng nhau và có khả năng mơ hồ.
-- Tránh đặt tên property trực tiếp trùng với cách ghép tên của một đường dẫn lồng nhau nếu không cần thiết.
-- Khi method name khó đọc, dùng `@Query` và đặt tên phương thức theo mục đích nghiệp vụ.
+- Use exact Java property names with proper camel case.
+- Use `_` at boundaries whenever a query traverses nested properties and ambiguity is possible.
+- Avoid naming direct properties the same as the concatenation of a nested path unless necessary.
+- When a method name becomes hard to read, use `@Query` and name the method after its business purpose.
 
-## 9. Kết hợp And/Or với property path
+## 9. Combining And/Or with property paths
 
-Các predicate trên property lồng nhau có thể kết hợp với `And` và `Or` như property trực tiếp.
+Predicates on nested properties can be combined with `And` and `Or` just like direct properties.
 
-Ví dụ tìm người ở một mã bưu chính cụ thể và đang hoạt động, hoặc là VIP:
+For example, finding people in a specific postal code who are active, or who are VIP:
 
 ```java
 List<Person> findByAddress_ZipCodeAndStatusOrVipTrue(
@@ -320,21 +320,21 @@ List<Person> findByAddress_ZipCodeAndStatusOrVipTrue(
 );
 ```
 
-Logic được phân nhóm:
+The logic is grouped as:
 
 \[
 (address.zipCode = ? \; AND \; status = ?) \; OR \; (vip = true)
 \]
 
-Trong đó `address.zipCode` là property path được chỉ rõ bằng `_`. `And` nối mã bưu chính và trạng thái trong nhánh đầu; `Or` mở nhánh thay thế kiểm tra VIP.
+Here `address.zipCode` is a property path disambiguated with `_`. `And` joins the postal code and status in the first branch; `Or` opens the alternative branch checking VIP status.
 
-Nếu ý định nghiệp vụ là chỉ tìm người VIP trong cùng mã bưu chính, tức:
+If the business intent is to find only VIP or active people within the same postal code, namely:
 
 \[
 address.zipCode = ? \; AND \; (status = ? \; OR \; vip = true)
 \]
 
-thì tên phương thức suy diễn không thể biểu đạt trực tiếp dấu ngoặc theo cách đọc tự nhiên như trên. Có thể biến đổi đại số Boolean thành hai nhánh `And` nối bằng `Or` nếu biểu thức tương đương và dễ hiểu, hoặc dùng `@Query` để giữ nguyên dấu ngoặc:
+then a derived method name cannot directly express parentheses in the natural reading order above. You can transform it via Boolean algebra into two `And` branches joined by `Or` if equivalent and clear, or use `@Query` to keep the parentheses intact:
 
 ```java
 @Query("""
@@ -349,53 +349,53 @@ List<Person> findPeopleForZipCode(
 );
 ```
 
-Không cố tạo method name thật dài để thay thế một biểu thức Cypher cần dấu ngoặc phức tạp. Độ rõ ràng và khả năng kiểm tra logic quan trọng hơn việc tránh viết `@Query`.
+Do not try to craft an extremely long method name to replace a Cypher expression that needs complex parentheses. Clarity and verifiability of logic matter more than avoiding `@Query`.
 
-## 10. Một số keyword thường dùng trong predicate
+## 10. Common keywords in predicates
 
-Các keyword phổ biến của Spring Data repository query derivation gồm:
+Common Spring Data repository query derivation keywords include:
 
-| Keyword | Ví dụ | Ý nghĩa |
+| Keyword | Example | Meaning |
 |---|---|---|
-| `Is`, `Equals` | `findByStatusIs` | Bằng giá trị tham số |
-| `GreaterThan` | `findByAgeGreaterThan` | Lớn hơn |
-| `GreaterThanEqual` | `findByAgeGreaterThanEqual` | Lớn hơn hoặc bằng |
-| `LessThan` | `findByAgeLessThan` | Nhỏ hơn |
-| `Between` | `findByAgeBetween` | Nằm trong khoảng |
-| `In` | `findByStatusIn` | Thuộc một tập giá trị |
-| `NotIn` | `findByStatusNotIn` | Không thuộc tập giá trị |
-| `Containing` | `findByNameContaining` | Chuỗi có chứa giá trị |
-| `StartingWith` | `findByNameStartingWith` | Chuỗi bắt đầu bằng giá trị |
-| `EndingWith` | `findByNameEndingWith` | Chuỗi kết thúc bằng giá trị |
-| `IsNull` | `findByAddressZipCodeIsNull` | Property không có giá trị |
-| `IsNotNull` | `findByAddressZipCodeIsNotNull` | Property có giá trị |
-| `True`, `False` | `findByVipTrue` | Boolean bằng true hoặc false |
+| `Is`, `Equals` | `findByStatusIs` | Equals parameter value |
+| `GreaterThan` | `findByAgeGreaterThan` | Greater than |
+| `GreaterThanEqual` | `findByAgeGreaterThanEqual` | Greater than or equal to |
+| `LessThan` | `findByAgeLessThan` | Less than |
+| `Between` | `findByAgeBetween` | Within a range |
+| `In` | `findByStatusIn` | In a set of values |
+| `NotIn` | `findByStatusNotIn` | Not in a set of values |
+| `Containing` | `findByNameContaining` | String contains value |
+| `StartingWith` | `findByNameStartingWith` | String starts with value |
+| `EndingWith` | `findByNameEndingWith` | String ends with value |
+| `IsNull` | `findByAddressZipCodeIsNull` | Property has no value |
+| `IsNotNull` | `findByAddressZipCodeIsNotNull` | Property has a value |
+| `True`, `False` | `findByVipTrue` | Boolean equals true or false |
 
-Danh sách keyword được hỗ trợ và cách chuyển đổi cụ thể phụ thuộc phiên bản Spring Data Neo4j. Khi dùng keyword ít phổ biến, hãy kiểm tra tài liệu phiên bản đang sử dụng và kiểm thử câu truy vấn được tạo ra.
+The exact list of supported keywords and their specific translation depend on the Spring Data Neo4j version. When using less common keywords, check the documentation for your version and test the generated query.
 
-## 11. Lỗi thường gặp và cách khắc phục
+## 11. Common errors and fixes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to handle |
 |---|---|---|
-| Kết quả có vẻ áp dụng sai điều kiện | Hiểu nhầm cách nhóm `And` và `Or` | Tách tên thành các nhóm `Or`; các `And` nằm trong từng nhóm. |
-| Truy vấn đọc property trực tiếp thay vì property lồng nhau | Tên ghép khớp một property trên entity gốc | Dùng `_` để chỉ rõ ranh giới, ví dụ `Address_ZipCode`. |
-| Method name quá dài và khó bảo trì | Nhiều nhóm logic và property path | Chuyển sang `@Query` với Cypher có dấu ngoặc rõ ràng. |
-| Sai số lượng tham số hoặc thứ tự tham số | Tham số Java không khớp các predicate có tham số | Đối chiếu thứ tự property trong tên phương thức và kiểu dữ liệu. |
-| Không tìm thấy property path | Sai tên property hoặc kiểu trung gian không có property tiếp theo | Kiểm tra entity gốc, relationship và entity đích. |
-| Query method không hỗ trợ biểu thức mong muốn | Keyword hoặc cấu trúc không được hỗ trợ trong phiên bản hiện tại | Dùng `@Query` hoặc `Neo4jClient` cho Cypher tùy chỉnh. |
+| Query seems to apply the wrong conditions | Misunderstanding how `And` and `Or` are grouped | Split the name into `Or` groups; `And` binds within each group. |
+| Query reads a direct property instead of a nested property | Concatenated name matches a property on the root entity | Use `_` to mark the boundary explicitly, e.g. `Address_ZipCode`. |
+| Method name is too long and hard to maintain | Too many logical groups and property paths | Switch to `@Query` with Cypher using explicit parentheses. |
+| Wrong parameter count or parameter order | Java parameters do not match parameterized predicates | Check the order of properties in the method name and their data types. |
+| Property path not found | Wrong property name or intermediate type lacks the next property | Inspect the root entity, relationship, and target entity. |
+| Query method does not support desired expression | Keyword or structure unsupported in current version | Use `@Query` or `Neo4jClient` for custom Cypher. |
 
-## 12. Quy trình thiết kế derived query dễ đọc
+## 12. Process for designing readable derived queries
 
-1. Xác định điều kiện nghiệp vụ dưới dạng biểu thức logic trước khi đặt tên method.
-2. Chia biểu thức thành các nhóm `Or`; xác định những predicate cần nối bằng `And` trong mỗi nhóm.
-3. Liệt kê các property được truy vấn và xác định property nào là trực tiếp, property nào đi qua relationship.
-4. Dùng `_` cho property path lồng nhau khi có khả năng phân giải mơ hồ.
-5. Sắp xếp tham số Java theo thứ tự predicate có tham số trong tên method và chọn kiểu phù hợp.
-6. Kiểm thử trường hợp thỏa từng nhánh riêng, trường hợp thỏa nhiều nhánh và trường hợp không thỏa nhánh nào.
-7. Chuyển sang `@Query` nếu tên phương thức không còn thể hiện rõ biểu thức nghiệp vụ.
+1. Define the business conditions as a logical expression before naming the method.
+2. Split the expression into `Or` groups; identify which predicates must be joined with `And` in each group.
+3. List the queried properties and identify which are direct and which traverse relationships.
+4. Use `_` for nested property paths whenever resolution could be ambiguous.
+5. Order Java parameters to match the parameterized predicates in the method name and pick appropriate types.
+6. Test cases matching each branch individually, multiple branches, and no branches.
+7. Switch to `@Query` if the method name no longer clearly expresses the business logic.
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-`And` kết hợp các điều kiện trong cùng một nhóm; `Or` tách thành các nhánh thay thế. Trong derived query, các predicate `And` được nhóm bên trong từng nhánh `Or`, nên cần đọc method name theo cấu trúc logic thay vì chỉ đọc lần lượt các từ.
+`And` combines conditions within the same group; `Or` splits into alternative branches. In derived queries, `And` predicates are grouped inside each `Or` branch, so you must read method names by logical structure rather than just word by word.
 
-Với property path, Spring Data cố gắng khớp tên property trực tiếp trước khi tách thành các phần lồng nhau. Khi một tên ghép có thể trỏ đến property trực tiếp hoặc đường dẫn qua relationship, dùng dấu gạch dưới để chỉ rõ ranh giới, ví dụ `findByAddress_ZipCode`. Nếu logic có nhiều nhóm lồng nhau hoặc method name trở nên khó hiểu, `@Query` với Cypher tường minh là lựa chọn dễ kiểm tra và bảo trì hơn.
+For property paths, Spring Data tries to match direct property names before splitting into nested segments. When a concatenated name could point to either a direct property or a path across a relationship, use an underscore to mark the boundary explicitly, such as `findByAddress_ZipCode`. If logic has multiple nested groups or the method name becomes hard to follow, `@Query` with explicit Cypher is easier to verify and maintain.

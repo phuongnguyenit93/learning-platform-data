@@ -1,140 +1,140 @@
-# Giới hạn của lưu trữ trong bộ nhớ và lựa chọn kho dữ liệu bền vững
+# Limitations of In-Memory Storage and Choosing a Durable Data Store
 
-Một service broker phải nhớ service instance nào đã được cấp phát, binding nào đang tồn tại, operation nào còn chạy và tài nguyên provider nào tương ứng với từng yêu cầu. Những dữ liệu này quyết định broker sẽ trả lời thế nào khi nền tảng retry request, khi một node khởi động lại hoặc khi nhiều node cùng nhận yêu cầu cho một instance.
+A service broker must remember which service instances have been provisioned, which bindings exist, which operations are still running, and which provider resources correspond to each request. This data determines how the broker responds when the platform retries a request, when a node restarts, or when multiple nodes simultaneously receive requests for an instance.
 
-Lưu trữ trong bộ nhớ (in-memory storage) rất tiện khi làm prototype hoặc kiểm thử, nhưng dữ liệu chỉ tồn tại trong vòng đời của tiến trình và thường chỉ được nhìn thấy bởi một node. Với broker chạy trên cloud, điều đó gây rủi ro mất trạng thái, tạo tài nguyên trùng lặp và trả lời không nhất quán. Trong module **SPRING_CLOUD_SERVICE_BROKER**, cần lựa chọn kho dữ liệu bền vững phù hợp với vòng đời của service instance, binding và operation; đồng thời tách dữ liệu nhạy cảm như credentials sang cơ chế quản lý secret phù hợp.
+In-memory storage is convenient for prototyping or testing, but data only exists for the lifetime of a process and is usually visible to only a single node. For a broker running in the cloud, that creates risks of losing state, creating duplicate resources, and returning inconsistent responses. In the **SPRING_CLOUD_SERVICE_BROKER** module, you must choose a durable data store suited to the lifecycle of service instances, bindings, and operations, while separating sensitive data such as credentials into an appropriate secret management mechanism.
 
-Bài học này phân tích giới hạn của bộ nhớ tiến trình, các lựa chọn lưu trữ, cách thiết kế dữ liệu và transaction, cùng ví dụ tích hợp persistence theo hướng Spring reactive. Mục tiêu là giúp broker phục hồi được sau sự cố, hỗ trợ nhiều replica và duy trì trạng thái nhất quán với nền tảng lẫn nhà cung cấp.
+This lesson analyzes the limitations of process memory, storage options, data and transaction design, and examples of reactive persistence integration in Spring. The goal is to enable the broker to recover after failures, support multiple replicas, and maintain consistent state with both the platform and the provider.
 
-## 1. Broker cần lưu những trạng thái nào?
+## 1. What states does a broker need to store?
 
-Service broker không chỉ là một HTTP endpoint chuyển tiếp request. Nó điều phối vòng đời tài nguyên ở hệ thống bên ngoài. Để làm việc đó an toàn, broker cần lưu dữ liệu đủ để trả lời những câu hỏi sau:
+A service broker is not just an HTTP endpoint forwarding requests. It orchestrates the lifecycle of resources in external systems. To do that safely, the broker needs to store enough data to answer the following questions:
 
-- Service instance nào đã được tạo, thuộc service và plan nào?
-- Instance đó được cấp phát cho organization, space hoặc tenant nào?
-- Tài nguyên tương ứng ở provider có ID gì và đang ở trạng thái nào?
-- Binding nào đã cấp cho consumer nào, provider principal nào được tạo?
-- Operation provision, update hoặc deprovision nào đang chạy?
-- Request hiện tại là lần đầu hay là retry của một request đã xử lý?
-- Nếu broker dừng giữa một bước, cần tiếp tục từ checkpoint nào?
-- Khi provider trả kết quả không rõ ràng, cần đối soát bằng định danh nào?
+- Which service instances have been created, and under which service and plan?
+- Which organization, space, or tenant was that instance provisioned for?
+- What is the ID of the corresponding resource on the provider and what is its current state?
+- Which bindings have been issued to which consumers, and which provider principals were created?
+- Which provision, update, or deprovision operations are currently running?
+- Is the current request the first attempt or a retry of an already processed request?
+- If the broker stops mid-step, from which checkpoint should it resume?
+- When the provider returns an ambiguous result, which identifier should be used for reconciliation?
 
-Các nhóm dữ liệu phổ biến:
+Common data groups:
 
-| Nhóm dữ liệu | Ví dụ | Vì sao cần lưu bền vững |
+| Data group | Example | Why durable storage is needed |
 |---|---|---|
-| Service instance | instance ID, service ID, plan ID, tenant, state | Xử lý các thao tác vòng đời và truy vấn lại sau restart |
-| Binding | binding ID, instance ID, consumer, provider binding ID | Retry bind, unbind đúng principal và thu hồi quyền |
-| Operation | operation ID, loại thao tác, state, provider operation ID | Theo dõi tác vụ bất đồng bộ và phục hồi worker |
-| Idempotency | request fingerprint, idempotency key, kết quả đã xử lý | Ngăn tạo tài nguyên hoặc credentials trùng lặp |
-| Provider reference | resource ID, region, account, endpoint tham chiếu | Đối chiếu broker với tài nguyên thực tế |
-| Audit metadata | correlation ID, thời điểm, actor, mã kết quả | Truy vết thay đổi và hỗ trợ vận hành |
-| Policy snapshot | phiên bản plan, retention hoặc lifecycle policy | Giữ đúng chính sách đã áp dụng cho instance hiện hữu |
+| Service instance | instance ID, service ID, plan ID, tenant, state | Handle lifecycle actions and query again after restart |
+| Binding | binding ID, instance ID, consumer, provider binding ID | Retry bind, unbind the right principal, and revoke access |
+| Operation | operation ID, action type, state, provider operation ID | Track asynchronous tasks and recover workers |
+| Idempotency | request fingerprint, idempotency key, processed outcome | Prevent duplicate resource or credential creation |
+| Provider reference | resource ID, region, account, reference endpoint | Reconcile broker with actual resources |
+| Audit metadata | correlation ID, timestamp, actor, outcome code | Trace changes and support operations |
+| Policy snapshot | plan version, retention or lifecycle policy | Keep the exact policy applied to existing instances |
 
-Không phải mọi dữ liệu đều cần nằm trong cùng một database. Metadata vòng đời có thể nằm trong cơ sở dữ liệu quan hệ; operation event có thể được chuyển qua message broker; credentials có thể nằm trong secret manager. Điều quan trọng là mỗi loại dữ liệu có chủ sở hữu, vòng đời, quyền truy cập và cơ chế phục hồi rõ ràng.
+Not all data needs to live in the same database. Lifecycle metadata can live in a relational database; operation events can flow through a message broker; credentials can reside in a secret manager. What matters is that each type of data has a clear owner, lifecycle, access controls, and recovery mechanism.
 
-## 2. Vì sao in-memory storage không đủ cho production?
+## 2. Why is in-memory storage insufficient for production?
 
-In-memory storage thường là các cấu trúc như HashMap, ConcurrentHashMap hoặc một object repository giữ dữ liệu trong heap của JVM. Chúng đọc và ghi nhanh, dễ dựng và thuận tiện cho unit test. Tuy nhiên, bộ nhớ tiến trình không tự cung cấp độ bền, chia sẻ trạng thái giữa node hoặc khả năng khôi phục sau sự cố.
+In-memory storage typically consists of structures like `HashMap`, `ConcurrentHashMap`, or an object repository holding data in the JVM heap. They are fast to read and write, easy to set up, and convenient for unit tests. However, process memory does not inherently provide durability, state sharing across nodes, or crash recovery.
 
-### Mất dữ liệu khi tiến trình dừng
+### Data loss when the process stops
 
-Khi JVM restart, container bị thay thế, pod bị reschedule hoặc node gặp sự cố, dữ liệu trong heap biến mất. Nếu broker chỉ lưu instance trong HashMap, sau restart broker có thể không biết instance ID nào đã được provision.
+When the JVM restarts, a container is replaced, a pod is rescheduled, or a node fails, data in the heap disappears. If the broker only stores instances in a `HashMap`, after a restart the broker may have no idea which instance IDs were provisioned.
 
-Hệ quả nghiêm trọng hơn việc mất một bản ghi nội bộ: provider có thể vẫn đang chạy database hoặc queue đã tạo trước đó. Khi nền tảng retry provision, broker tưởng rằng instance chưa tồn tại và tạo thêm tài nguyên. Khi nền tảng gửi deprovision, broker lại không có provider resource ID để xóa đúng tài nguyên.
+The consequence is worse than losing an internal record: the provider may still be running the database or queue created earlier. When the platform retries provision, the broker thinks the instance does not exist and creates another resource. When the platform sends deprovision, the broker lacks the provider resource ID to delete the right resource.
 
-### Không chia sẻ dữ liệu giữa nhiều replica
+### No data sharing across multiple replicas
 
-Giả sử broker chạy ba pod sau một load balancer. Request provision đến pod A và lưu instance trong HashMap của A. Request bind tiếp theo có thể đến pod B. Pod B không nhìn thấy dữ liệu của A và kết luận instance không tồn tại.
+Suppose the broker runs three pods behind a load balancer. A provision request arrives at pod A and saves the instance in A's `HashMap`. The subsequent bind request may hit pod B. Pod B cannot see A's data and concludes the instance does not exist.
 
-Ngay cả khi sticky session giữ request ở cùng pod, cách đó không bảo đảm khi pod bị thay thế hoặc failover. Sticky session cũng không giải quyết việc worker chạy ở node khác cần đọc operation.
+Even if sticky sessions keep requests on the same pod, that provides no guarantee when a pod is replaced or fails over. Sticky sessions also do not solve the case where a worker running on another node needs to read the operation.
 
-### Không giải quyết được request đồng thời
+### Cannot resolve concurrent requests
 
-Hai request có thể cùng kiểm tra một instance hoặc binding chưa tồn tại, sau đó cùng tạo tài nguyên ở provider. ConcurrentHashMap bảo vệ một số thao tác trên map, nhưng không tự tạo ra transaction xuyên suốt giữa nhiều bước kiểm tra, ghi trạng thái và gọi provider.
+Two requests can simultaneously check that an instance or binding does not yet exist, and then both create resources on the provider. `ConcurrentHashMap` protects certain map operations, but it does not automatically create a transaction spanning multiple steps of checking, recording state, and calling the provider.
 
-Ví dụ, thao tác containsKey() rồi put() là hai bước riêng. Hai thread có thể cùng thấy key chưa tồn tại. Một cấu trúc thread-safe không đồng nghĩa toàn bộ nghiệp vụ đã atomic.
+For example, `containsKey()` followed by `put()` are two separate steps. Two threads can both observe that the key does not exist. A thread-safe data structure does not mean the entire business operation is atomic.
 
-### Không có lịch sử và khả năng đối soát
+### No history and reconciliation capability
 
-Bộ nhớ tiến trình thường không lưu được lịch sử operation, provider request ID, lỗi cuối cùng hoặc checkpoint. Khi một thao tác timeout, đội vận hành khó xác định provider đã thực hiện hay chưa. Khi đó broker không thể phân biệt an toàn giữa retry và yêu cầu mới.
+Process memory usually cannot preserve operation history, provider request IDs, last errors, or checkpoints. When an action times out, operations teams struggle to determine whether the provider executed it. In that case, the broker cannot safely distinguish between a retry and a new request.
 
-### TTL và eviction có thể xóa nhầm trạng thái quan trọng
+### TTL and eviction can accidentally delete critical state
 
-Một cache có TTL hoặc eviction policy có thể loại bỏ dữ liệu khi bộ nhớ chịu áp lực. Điều đó chấp nhận được với dữ liệu có thể tính lại, nhưng rất nguy hiểm với instance, binding và operation đang cần phục hồi.
+A cache with a TTL or eviction policy can evict data under memory pressure. That is acceptable for recomputable data, but very dangerous for instances, bindings, and operations that require recovery.
 
-Không nên đặt service instance vào cache có TTL ngắn rồi coi cache là nguồn dữ liệu chính. Nếu cache bị mất, broker phải vẫn có thể tái tạo trạng thái từ kho dữ liệu bền vững.
+Do not place service instances into a cache with a short TTL and treat the cache as the primary data source. If the cache is lost, the broker must still be able to reconstruct state from a durable data store.
 
-### Sơ đồ rủi ro khi chỉ dùng bộ nhớ tiến trình
+### Diagram of risks when using only process memory
 
 ~~~mermaid
 flowchart TD
     Platform["Cloud platform"] --> LB["Load balancer"]
     LB --> A["Broker pod A"]
     LB --> B["Broker pod B"]
-    A --> MA["HashMap của A"]
-    B --> MB["HashMap của B"]
+    A --> MA["A's HashMap"]
+    B --> MB["B's HashMap"]
     A --> Provider["Provider API"]
     B --> Provider
-    Restart["A restart"] -. "heap bị xóa" .-> MA
-    MA -. "không còn instance metadata" .-> Lost["Broker mất trạng thái"]
+    Restart["A restarts"] -. "heap wiped" .-> MA
+    MA -. "no instance metadata left" .-> Lost["Broker loses state"]
 ~~~
 
-Mỗi pod có một vùng nhớ riêng. Provider vẫn giữ tài nguyên bên ngoài, trong khi broker có thể mất dữ liệu cần thiết để quản lý chúng. Đây là lý do trạng thái vòng đời phải được lưu ở một nơi bền vững và chia sẻ giữa các replica.
+Each pod has its own isolated memory. The provider still retains external resources, while the broker may lose the data needed to manage them. This is why lifecycle state must be stored in a durable place shared across replicas.
 
-## 3. Khi nào in-memory storage vẫn phù hợp?
+## 3. When is in-memory storage still appropriate?
 
-In-memory storage không phải lúc nào cũng sai. Nó phù hợp khi dữ liệu chỉ có giá trị trong phạm vi một tiến trình hoặc có thể tạo lại mà không gây side effect.
+In-memory storage is not always wrong. It is appropriate when data is only valid within a single process scope or can be regenerated without side effects.
 
-Các trường hợp thường phù hợp:
+Commonly suitable cases:
 
-- Unit test cho service hoặc policy.
-- Integration test dùng repository giả lập.
-- Demo chạy một tiến trình, không quản lý tài nguyên thật.
-- Cache metadata catalog có thể tải lại từ cấu hình hoặc database.
-- Cache tạm cho dữ liệu provider có thể truy vấn lại.
-- Buffer không phải nguồn dữ liệu duy nhất và có cơ chế phục hồi.
+- Unit tests for services or policies.
+- Integration tests using mocked repositories.
+- Single-process demos that do not manage real resources.
+- Caching catalog metadata that can be reloaded from configuration or a database.
+- Temporary caches for provider data that can be re-queried.
+- Buffers that are not the sole data source and have recovery mechanisms.
 
-Ví dụ, một map ánh xạ ServiceId sang CatalogEntry có thể dùng làm cache vì catalog có thể được nạp lại từ cấu hình versioned. Ngược lại, map ánh xạ InstanceId sang ServiceInstance không nên là nguồn dữ liệu chính trong broker production.
+For example, a map from `ServiceId` to `CatalogEntry` can serve as a cache because the catalog can be reloaded from versioned configuration. Conversely, a map from `InstanceId` to `ServiceInstance` should not be the primary data source in a production broker.
 
-Một quy tắc hữu ích: nếu mất dữ liệu đó có thể khiến broker tạo trùng tài nguyên, không thể thu hồi tài nguyên, cấp credentials sai hoặc không thể trả lời retry một cách nhất quán, dữ liệu đó cần được lưu bền vững.
+A useful rule of thumb: if losing that data could cause the broker to create duplicate resources, fail to revoke resources, issue wrong credentials, or fail to answer retries consistently, that data must be stored durably.
 
-## 4. Các lựa chọn kho dữ liệu bền vững
+## 4. Durable data store options
 
-Không có một database duy nhất phù hợp với mọi broker. Lựa chọn phụ thuộc vào cấu trúc dữ liệu, transaction, quy mô, yêu cầu latency, vận hành và kỹ năng của đội ngũ.
+There is no single database suited for every broker. The choice depends on data structure, transactions, scale, latency requirements, operations, and team skills.
 
-| Lựa chọn | Điểm mạnh | Hạn chế/cần cân nhắc | Phù hợp với |
+| Option | Strengths | Limitations / considerations | Best suited for |
 |---|---|---|---|
-| Relational database (PostgreSQL, MySQL) | ACID transaction, unique constraint, quan hệ rõ, truy vấn và đối soát tốt | Cần quản lý schema, connection pool, migration và HA | Instance, binding, operation, quota và idempotency |
-| Document database | Schema linh hoạt, lưu metadata lồng nhau thuận tiện | Transaction và consistency phụ thuộc sản phẩm/cấu hình; quan hệ cần thiết kế cẩn thận | Metadata thay đổi nhiều, document theo service |
-| Key-value store | Tra cứu theo ID nhanh, thao tác đơn giản | Query và quan hệ phức tạp hạn chế; transaction tùy sản phẩm | Lookup, idempotency record hoặc trạng thái có key rõ |
-| Distributed cache có persistence | Truy cập nhanh, chia sẻ giữa node, có thể hỗ trợ atomic operation | Persistence/replication có giới hạn và phải cấu hình; eviction vẫn là rủi ro | Cache, lock/lease có kiểm soát, dữ liệu phụ có thể phục hồi |
-| Event log/message broker | Lưu chuỗi sự kiện, tách producer và worker, hỗ trợ replay tùy nền tảng | Không tự thay thế database truy vấn trạng thái; cần quản lý consumer offset và schema | Outbox event, tác vụ async, audit stream |
-| File hoặc local disk | Đơn giản cho dữ liệu cục bộ | Không phù hợp nhiều replica, failover và volume ephemeral | Local development hoặc dữ liệu phụ không quan trọng |
+| Relational database (PostgreSQL, MySQL) | ACID transactions, unique constraints, clear relationships, strong querying and reconciliation | Requires schema management, connection pooling, migrations, and HA | Instances, bindings, operations, quotas, and idempotency |
+| Document database | Flexible schema, convenient nested metadata storage | Transactions and consistency depend on product/config; relationships need careful design | Highly variable metadata, per-service documents |
+| Key-value store | Fast lookup by ID, simple operations | Complex queries and relationships are limited; transactions vary by product | Lookups, idempotency records, or well-keyed state |
+| Distributed cache with persistence | Fast access, shared across nodes, can support atomic operations | Persistence/replication have limits and require configuration; eviction remains a risk | Caches, controlled locks/leases, recoverable auxiliary data |
+| Event log / message broker | Stores event sequences, decouples producers and workers, supports replay depending on platform | Does not replace a state-queryable database on its own; requires consumer offset and schema management | Outbox events, async tasks, audit streams |
+| File or local disk | Simple for local data | Unsuitable for multiple replicas, failover, and ephemeral volumes | Local development or non-critical auxiliary data |
 
-### Relational database là lựa chọn mặc định hợp lý
+### Relational databases as a sensible default
 
-Với phần lớn service broker, database quan hệ là điểm bắt đầu phù hợp cho metadata vòng đời. Các bảng instance, binding và operation có quan hệ rõ; unique constraint giúp bảo vệ định danh; transaction giúp reserve tài nguyên nội bộ trước khi gọi provider.
+For most service brokers, a relational database is a suitable starting point for lifecycle metadata. Instance, binding, and operation tables have clear relationships; unique constraints protect identifiers; transactions reserve internal resources before calling the provider.
 
-PostgreSQL hoặc MySQL có thể đáp ứng mô hình này. Chọn hệ thống mà đội ngũ có thể vận hành, backup, giám sát, nâng cấp và phục hồi đáng tin cậy.
+PostgreSQL or MySQL can fulfill this model. Choose a system that the team can reliably operate, back up, monitor, upgrade, and recover.
 
-### Document database khi metadata thực sự linh hoạt
+### Document databases when metadata is genuinely flexible
 
-Một số broker cung cấp nhiều loại service với parameters và metadata khác nhau. Document database có thể lưu cấu hình theo document linh hoạt. Tuy nhiên, các trường định danh như instance ID, binding ID, state và operation ID vẫn cần index và ràng buộc phù hợp.
+Some brokers offer many service types with varying parameters and metadata. A document database can store configurations as flexible documents. However, identifier fields such as instance ID, binding ID, state, and operation ID still require appropriate indexes and constraints.
 
-Đừng chọn document database chỉ vì request OSB có JSON. Phần dữ liệu cần transaction và uniqueness vẫn phải được giải quyết rõ ràng.
+Do not choose a document database merely because OSB requests use JSON. The parts of data requiring transactions and uniqueness must still be clearly addressed.
 
-### Distributed cache không mặc nhiên là database
+### Distributed caches are not databases by default
 
-Redis hoặc một hệ thống cache phân tán có thể chia sẻ dữ liệu giữa node, hỗ trợ TTL và atomic command. Nhưng nếu cấu hình eviction, persistence, replication hoặc failover không đáp ứng yêu cầu, dữ liệu vẫn có thể mất.
+Redis or a distributed caching system can share data across nodes, supporting TTLs and atomic commands. However, if eviction, persistence, replication, or failover configurations do not meet requirements, data can still be lost.
 
-Dùng cache để tăng tốc truy vấn, không để cache là bản duy nhất của service instance hoặc binding. Nếu quyết định dùng một hệ thống key-value làm primary store, cần xác minh rõ độ bền, durability acknowledgement, backup, restore, replication và atomicity của đúng cấu hình triển khai.
+Use caches to speed up queries, not as the sole copy of service instances or bindings. If you decide to use a key-value system as the primary store, explicitly verify durability, durability acknowledgments, backup, restore, replication, and atomicity for your exact deployment configuration.
 
-## 5. Thiết kế schema cho instance, binding và operation
+## 5. Schema design for instance, binding, and operation
 
-Một schema quan hệ đơn giản có thể bắt đầu từ ba bảng chính.
+A simple relational schema can start with three main tables.
 
-### Bảng service_instance
+### The service_instance table
 
 ~~~sql
 CREATE TABLE service_instance (
@@ -154,9 +154,9 @@ CREATE TABLE service_instance (
 );
 ~~~
 
-Bảng này lưu định danh instance, service/plan, phạm vi sở hữu, tham chiếu provider và trạng thái. provider_resource_id có thể chưa có khi provision đang chạy. version hỗ trợ optimistic locking. request_fingerprint giúp phát hiện retry có nội dung khác.
+This table stores the instance identifier, service/plan, ownership scope, provider reference, and state. `provider_resource_id` may not exist yet while provisioning is in progress. `version` supports optimistic locking. `request_fingerprint` helps detect retries with differing content.
 
-### Bảng service_binding
+### The service_binding table
 
 ~~~sql
 CREATE TABLE service_binding (
@@ -176,9 +176,9 @@ CREATE TABLE service_binding (
 );
 ~~~
 
-Bảng binding lưu metadata và tham chiếu secret. Không nên đặt password plaintext vào các cột thông thường. Nếu broker hỗ trợ nhiều loại binding, có thể bổ sung loại binding, provider scope hoặc metadata JSON đã được lọc.
+The binding table stores metadata and secret references. Never place plaintext passwords into regular columns. If the broker supports multiple binding types, you can add binding type, provider scope, or filtered metadata JSON.
 
-### Bảng broker_operation
+### The broker_operation table
 
 ~~~sql
 CREATE TABLE broker_operation (
@@ -195,36 +195,36 @@ CREATE TABLE broker_operation (
 );
 ~~~
 
-Operation lưu tiến độ các thao tác dài như provision, update và deprovision. Có thể thêm binding_id hoặc step_name nếu operation gắn với binding hoặc có nhiều checkpoint.
+Operations store the progress of long-running actions like provision, update, and deprovision. You can add `binding_id` or `step_name` if operations attach to bindings or have multiple checkpoints.
 
-Schema trên là ví dụ khởi đầu, không phải schema bắt buộc của OSB API. Tên cột, kiểu dữ liệu và index cần điều chỉnh theo database, độ dài định danh và quy mô thực tế.
+The schema above is a starting example, not a mandatory schema of the OSB API. Column names, data types, and indexes should be adjusted according to your database, identifier lengths, and actual scale.
 
-### Các index và ràng buộc cần có
+### Required indexes and constraints
 
-- Primary key hoặc unique constraint trên instance_id.
-- Primary key tổng hợp (instance_id, binding_id) hoặc quy tắc duy nhất tương đương.
-- Index trên (state, updated_at) để tìm operation bị treo.
-- Index trên provider_resource_id nếu cần reconciliation theo provider.
-- Index trên operation_type, state và started_at cho worker.
-- Foreign key nếu mô hình dữ liệu và yêu cầu xóa cho phép.
-- Unique constraint cho idempotency key trong phạm vi phù hợp.
+- Primary key or unique constraint on `instance_id`.
+- Composite primary key `(instance_id, binding_id)` or equivalent uniqueness rule.
+- Index on `(state, updated_at)` to find stuck operations.
+- Index on `provider_resource_id` if reconciliation by provider is needed.
+- Index on `operation_type`, `state`, and `started_at` for workers.
+- Foreign keys where the data model and deletion requirements allow.
+- Unique constraint for idempotency keys within the appropriate scope.
 
-Không chỉ dựa vào kiểm tra ở Java. Ràng buộc ở database là lớp bảo vệ cuối cùng khi nhiều replica cùng xử lý request.
+Do not rely solely on checks in Java. Database constraints are the final line of defense when multiple replicas process requests concurrently.
 
-## 6. Transaction và ranh giới với provider API
+## 6. Transactions and boundaries with provider APIs
 
-Một lỗi thiết kế phổ biến là mở transaction database, sau đó gọi API provider trong lúc transaction vẫn giữ lock. Provider có thể chậm vài giây hoặc vài phút; transaction dài làm tăng lock contention, connection usage và nguy cơ timeout.
+A common design mistake is opening a database transaction and then calling the provider API while the transaction still holds locks. The provider can take several seconds or minutes; long transactions increase lock contention, connection usage, and timeout risks.
 
-Một transaction database cũng không thể tự rollback side effect đã xảy ra ở hệ thống provider độc lập. Nếu provider tạo database xong nhưng transaction broker rollback, tài nguyên provider vẫn tồn tại.
+A database transaction also cannot automatically roll back side effects that occurred in an independent provider system. If the provider finishes creating a database but the broker transaction rolls back, the provider resource still exists.
 
-Cách tiếp cận tốt hơn:
+A better approach:
 
-1. Trong transaction ngắn, reserve instance hoặc binding ID.
-2. Ghi operation và outbox event nếu cần chạy async.
+1. In a short transaction, reserve the instance or binding ID.
+2. Write the operation and outbox event if async execution is needed.
 3. Commit.
-4. Gọi provider bên ngoài transaction.
-5. Trong transaction mới, lưu provider result và cập nhật state.
-6. Nếu kết quả không rõ, đánh dấu UNKNOWN/RECONCILIATION_REQUIRED và tra cứu provider trước khi retry.
+4. Call the provider outside the transaction.
+5. In a new transaction, save the provider result and update the state.
+6. If the outcome is uncertain, mark UNKNOWN/RECONCILIATION_REQUIRED and query the provider before retrying.
 
 ~~~mermaid
 sequenceDiagram
@@ -243,13 +243,13 @@ sequenceDiagram
     DB-->>Worker: Commit
 ~~~
 
-Với thao tác đồng bộ, handler vẫn có thể chờ provider và trả response sau khi hoàn tất. Nhưng reservation và state transition nên được ghi trong các transaction ngắn trước/sau lời gọi provider. Không giữ transaction mở chỉ để chờ network.
+For synchronous operations, the handler can still wait for the provider and return a response upon completion. However, the reservation and state transitions should be recorded in short transactions before and after the provider call. Never keep a transaction open just to wait on network I/O.
 
-## 7. Outbox để phối hợp database và worker
+## 7. Outbox to coordinate the database and workers
 
-Nếu broker dùng queue hoặc worker cho operation dài, cần tránh tình huống database đã ghi operation nhưng message không được gửi, hoặc message đã gửi nhưng transaction database rollback.
+If the broker uses a queue or workers for long operations, avoid situations where the database records the operation but the message is not sent, or the message is sent but the database transaction rolls back.
 
-Transactional outbox giải quyết khoảng trống này bằng cách ghi event cùng transaction với dữ liệu nghiệp vụ:
+The transactional outbox closes this gap by writing the event in the same transaction as business data:
 
 ~~~sql
 CREATE TABLE broker_outbox (
@@ -262,36 +262,36 @@ CREATE TABLE broker_outbox (
 );
 ~~~
 
-Luồng:
+Flow:
 
-1. Transaction tạo instance ở trạng thái PROVISIONING.
-2. Cùng transaction ghi operation và outbox event.
+1. The transaction creates the instance in the PROVISIONING state.
+2. The same transaction writes the operation and outbox event.
 3. Commit.
-4. Publisher đọc event chưa publish và gửi đến queue.
-5. Sau khi xác nhận gửi, cập nhật published_at.
-6. Worker nhận event và xử lý idempotent.
-7. Worker cập nhật operation và instance.
+4. The publisher reads unpublished events and sends them to the queue.
+5. After delivery confirmation, update `published_at`.
+6. The worker receives the event and processes it idempotently.
+7. The worker updates the operation and instance.
 
-Publisher có thể gửi lại event nếu mất xác nhận. Vì vậy worker phải nhận diện event đã xử lý hoặc dùng operation ID ổn định. Outbox cung cấp khả năng giao event ít nhất một lần trong mô hình thông dụng; không nên giả định message chỉ được xử lý đúng một lần.
+The publisher may resend an event if confirmation is lost. Therefore, the worker must recognize already-processed events or use a stable operation ID. An outbox provides at-least-once delivery in typical patterns; never assume a message is processed exactly once.
 
-Không nhất thiết mọi broker đều cần message queue ngay từ đầu. Với tác vụ ít và ngắn, một worker có thể poll bảng operation. Nhưng trạng thái operation vẫn cần lưu bền vững để broker phục hồi sau restart.
+Not every broker needs a message queue from the start. With low volume and short tasks, a worker can poll the operation table. However, operation state still needs durable storage so the broker can recover after a restart.
 
-## 8. Chọn mô hình đồng bộ hay reactive cho persistence
+## 8. Choosing a synchronous or reactive model for persistence
 
-Spring Cloud Open Service Broker thường tích hợp với ứng dụng Spring WebFlux và các service handler trả về Reactor Mono hoặc Flux. Persistence cần phù hợp với cách xử lý này.
+Spring Cloud Open Service Broker typically integrates with Spring WebFlux applications where service handlers return Reactor `Mono` or `Flux`. Persistence needs to align with this processing model.
 
-Có hai hướng thường gặp:
+There are two common approaches:
 
-| Hướng | Công nghệ ví dụ | Lưu ý |
+| Approach | Example technology | Notes |
 |---|---|---|
-| Reactive persistence | Spring Data R2DBC, reactive driver của database | Có thể giữ luồng non-blocking từ HTTP đến database |
-| Blocking persistence | Spring Data JPA/JDBC | Cần quản lý blocking I/O đúng cách khi ứng dụng chạy WebFlux |
+| Reactive persistence | Spring Data R2DBC, reactive database drivers | Can keep the flow non-blocking from HTTP to database |
+| Blocking persistence | Spring Data JPA/JDBC | Must manage blocking I/O properly when the app runs on WebFlux |
 
-R2DBC phù hợp khi muốn duy trì reactive pipeline xuyên suốt. JPA/JDBC vẫn có thể dùng nếu tổ chức đã có nền tảng đó, nhưng không nên gọi blocking repository trực tiếp trên event-loop thread. Có thể cô lập tác vụ blocking trên scheduler phù hợp, song cần kiểm soát connection pool và backpressure.
+R2DBC fits well when you want to maintain a non-blocking reactive pipeline end-to-end. JPA/JDBC can still be used if the organization already has that foundation, but blocking repositories must not be called directly on event-loop threads. Blocking work can be isolated on an appropriate scheduler, while controlling connection pools and backpressure.
 
-Không chọn R2DBC chỉ vì handler trả Mono. Cần xem xét transaction support, driver maturity, query cần dùng, migration tool, observability và năng lực vận hành. Một hệ thống dùng JDBC được tổ chức tốt vẫn có thể phù hợp hơn một reactive stack chưa được đội ngũ vận hành thành thạo.
+Do not pick R2DBC solely because handlers return `Mono`. Evaluate transaction support, driver maturity, required queries, migration tools, observability, and operational readiness. A well-structured JDBC system may still be a better fit than a reactive stack the operations team has not yet mastered.
 
-### Ví dụ repository reactive
+### Example reactive repository
 
 ~~~java
 public interface ServiceInstanceRepository
@@ -306,13 +306,13 @@ public interface ServiceInstanceRepository
 }
 ~~~
 
-Đây là interface minh họa với Spring Data R2DBC. Cần có entity mapping, schema migration và cấu hình connection phù hợp. Tên query method phải khớp property của entity.
+This is an illustrative interface with Spring Data R2DBC. Appropriate entity mapping, schema migrations, and connection configuration are required. Query method names must match entity properties.
 
-### Transaction reactive
+### Reactive transactions
 
-Khi dùng R2DBC, transaction reactive cần được quản lý qua TransactionalOperator hoặc cơ chế transaction tương ứng của Spring. Không dùng transaction imperative rồi giả định nó tự truyền qua mọi thread trong Reactor.
+When using R2DBC, reactive transactions must be managed via `TransactionalOperator` or Spring's corresponding reactive transaction mechanism. Do not use imperative transactions and assume they propagate automatically across threads in Reactor.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 public Mono<Reservation> reserve(
@@ -329,13 +329,13 @@ public Mono<Reservation> reserve(
 }
 ~~~
 
-Transaction ở đây chỉ bao gồm các thao tác database ngắn. Lời gọi provider phải nằm sau khi transaction đã hoàn tất.
+The transaction here covers only short database operations. The provider call must take place after the transaction completes.
 
-## 9. Optimistic locking và kiểm soát cập nhật đồng thời
+## 9. Optimistic locking and controlling concurrent updates
 
-Nhiều request có thể cùng tác động đến một instance: update, bind, unbind hoặc deprovision. Broker cần bảo vệ state transition để không cho hai operation xung đột.
+Multiple requests may target the same instance simultaneously: update, bind, unbind, or deprovision. The broker must protect state transitions so two conflicting operations cannot proceed together.
 
-Một cách là optimistic locking. Bản ghi instance có cột version. Khi cập nhật, câu lệnh chỉ thành công nếu version vẫn là giá trị mà worker đã đọc:
+One approach is optimistic locking. The instance record has a `version` column. When updating, the statement only succeeds if `version` still matches the value the worker read:
 
 ~~~sql
 UPDATE service_instance
@@ -347,13 +347,13 @@ WHERE instance_id = :instanceId
   AND state = 'SUCCEEDED';
 ~~~
 
-Nếu số dòng được cập nhật bằng 0, trạng thái đã thay đổi hoặc một operation khác đã thắng. Broker cần đọc lại và quyết định retry, trả conflict hoặc chờ theo policy.
+If the number of updated rows is 0, the state has changed or another operation won. The broker must re-read and decide whether to retry, return a conflict, or wait according to policy.
 
-Với thao tác cần khóa lâu, không nên giữ row lock trong suốt network call. Có thể reserve operation bằng state và lease có thời hạn; worker heartbeat để gia hạn lease. Khi worker chết, worker khác tiếp quản sau khi xác nhận lease hết hạn và trạng thái provider.
+For operations requiring longer locks, do not hold a row lock across a network call. You can reserve the operation using state and a time-bounded lease; the worker sends heartbeats to extend the lease. When a worker dies, another worker takes over after confirming lease expiration and provider state.
 
-### State machine là nguồn quy tắc
+### State machine as the source of rules
 
-Một state machine nội bộ giúp xác định chuyển trạng thái hợp lệ:
+An internal state machine helps define valid state transitions:
 
 ~~~mermaid
 stateDiagram-v2
@@ -368,13 +368,13 @@ stateDiagram-v2
     DEPROVISIONING --> DEPROVISION_FAILED
 ~~~
 
-Các tên trạng thái trên là ví dụ nội bộ. OSB API quy định hành vi và response mà broker phải cung cấp; ứng dụng có thể dùng state machine chi tiết hơn để điều phối. Mỗi transition cần có điều kiện, actor và audit event.
+The state names above are internal examples. The OSB API specifies the behavior and responses the broker must provide; the application can use a more detailed state machine for orchestration. Each transition should have preconditions, an actor, and an audit event.
 
-## 10. Lưu idempotency để retry an toàn
+## 10. Storing idempotency for safe retries
 
-Nền tảng có thể retry provision, bind hoặc deprovision khi timeout. Broker cần lưu dấu vết request đã xử lý để xác định retry.
+The platform may retry provision, bind, or deprovision on timeouts. The broker needs to store traces of processed requests to detect retries.
 
-Một bảng idempotency có thể gồm:
+An idempotency table may include:
 
 ~~~sql
 CREATE TABLE broker_idempotency (
@@ -388,114 +388,114 @@ CREATE TABLE broker_idempotency (
 );
 ~~~
 
-scope_key có thể là tổ hợp operation type, instance ID và binding ID tùy thao tác. request_fingerprint được tạo từ payload đã chuẩn hóa. Không dùng request timestamp hoặc correlation ID làm thành phần quyết định nội dung.
+`scope_key` can be a combination of operation type, instance ID, and binding ID depending on the action. `request_fingerprint` is computed from the normalized payload. Do not use request timestamps or correlation IDs as components that determine payload equivalence.
 
-Khi nhận request:
+When receiving a request:
 
-1. Tạo fingerprint.
-2. Thử insert idempotency record.
-3. Nếu insert thành công, request được quyền bắt đầu.
-4. Nếu key đã tồn tại, đọc record hiện tại.
-5. Fingerprint giống nhau: trả kết quả/operation hiện có hoặc chờ trạng thái hiện tại.
-6. Fingerprint khác nhau: trả lỗi xung đột theo hợp đồng.
-7. Khi hoàn tất, cập nhật response reference và state.
+1. Compute the fingerprint.
+2. Attempt to insert the idempotency record.
+3. If the insert succeeds, the request is permitted to start.
+4. If the key already exists, read the existing record.
+5. Matching fingerprint: return the existing result/operation or wait on the current state.
+6. Different fingerprint: return a conflict error per the contract.
+7. Upon completion, update the response reference and state.
 
-Không nhất thiết lưu toàn bộ response có credentials vào bảng idempotency. Lưu tham chiếu đến binding/secret record và dựng response từ nguồn được bảo vệ.
+You do not need to store the entire response containing credentials in the idempotency table. Store a reference to the binding/secret record and reconstruct the response from the protected source.
 
-Thời hạn giữ idempotency record phải đủ dài để bao phủ retry của nền tảng, thời gian operation và cửa sổ đối soát. Không xóa record chỉ vì operation vừa thành công nếu request cũ vẫn có thể được gửi lại.
+The retention duration of idempotency records must be long enough to cover platform retries, operation execution time, and the reconciliation window. Do not delete the record merely because the operation just succeeded if an old request could still be resent.
 
-## 11. Tách credentials khỏi database nghiệp vụ
+## 11. Separating credentials from the business database
 
-Service broker có thể xử lý username, password, access token, private key hoặc certificate. Những dữ liệu này cần mức bảo vệ cao hơn metadata thông thường.
+A service broker may handle usernames, passwords, access tokens, private keys, or certificates. Such data requires higher protection than ordinary metadata.
 
-Không nên lưu secret plaintext trong bảng service_binding, operation payload, outbox hoặc log. Một số lựa chọn:
+Do not store plaintext secrets in `service_binding`, operation payloads, outbox, or logs. Some options:
 
-- Secret manager như Vault hoặc dịch vụ quản lý secrets của cloud.
-- KMS và envelope encryption nếu cần lưu ciphertext trong database.
-- Mã hóa theo tenant hoặc theo instance để giới hạn phạm vi ảnh hưởng.
-- Lưu credential_secret_ref trong binding record thay vì giá trị secret.
-- Audit thao tác đọc, cập nhật, rotate và revoke secret.
+- Secret managers such as Vault or cloud secret management services.
+- KMS and envelope encryption if ciphertext must be stored in the database.
+- Per-tenant or per-instance encryption to limit blast radius.
+- Store `credential_secret_ref` in the binding record instead of the secret value.
+- Audit secret read, update, rotation, and revocation operations.
 
-Outbox event cũng cần được lọc. Chỉ gửi ID, operation type, resource reference và dữ liệu không nhạy cảm. Không đưa credentials vào message payload chỉ vì worker cần sử dụng chúng; hãy dùng secret reference và cấp quyền truy xuất theo identity của worker.
+Outbox events also need filtering. Send only IDs, operation types, resource references, and non-sensitive data. Never place credentials in message payloads just because a worker needs them; use a secret reference and grant access based on the worker's identity.
 
-### Secret rotation và backup
+### Secret rotation and backups
 
-Nếu database chứa ciphertext, backup database vẫn là dữ liệu nhạy cảm. Cần bảo vệ backup, khóa KMS và quyền restore. Khi xóa instance hoặc binding, broker phải xử lý cả secret reference và secret thực tế theo retention policy.
+If the database contains ciphertext, database backups are still sensitive data. You must protect backups, KMS keys, and restore permissions. When deleting an instance or binding, the broker must handle both the secret reference and the actual secret according to retention policies.
 
-Nếu secret manager chỉ trả secret một lần, broker phải lưu an toàn trước khi trả response đầu tiên cho nền tảng. Nếu cần phát lại response khi retry, secret phải có thể được truy xuất theo binding ownership. Hash một chiều không đủ để dựng lại password ban đầu.
+If the secret manager only returns a secret once, the broker must store it securely before returning the first response to the platform. If responses need to be replayed on retries, the secret must be retrievable by binding ownership. A one-way hash is not sufficient to reconstruct the original password.
 
-## 12. Catalog và cache khác với dữ liệu vòng đời
+## 12. Catalog and cache differ from lifecycle data
 
-Catalog có thể được tạo từ cấu hình tĩnh, database quản trị hoặc một registry nội bộ. Cache catalog trong bộ nhớ có thể phù hợp vì dữ liệu có thể tải lại. Nhưng cache phải có cơ chế invalidation khi plan hoặc capability thay đổi.
+The catalog can be built from static configuration, an administrative database, or an internal registry. Caching the catalog in memory can be appropriate because the data can be reloaded. However, the cache must have an invalidation mechanism when plans or capabilities change.
 
-Service instance, binding và operation có vòng đời khác. Chúng là trạng thái giao dịch mà broker phải khôi phục được sau restart.
+Service instances, bindings, and operations have a different lifecycle. They are transactional states that the broker must be able to recover after a restart.
 
-| Dữ liệu | Có thể cache? | Nguồn dữ liệu chính nên là |
+| Data | Can be cached? | Primary data source should be |
 |---|---|---|
-| Catalog definitions | Có, nếu có version/invalidation | Cấu hình versioned hoặc registry bền vững |
-| Service instance | Có thể cache đọc | Database bền vững |
-| Binding metadata | Có thể cache đọc | Database bền vững |
-| Operation state | Cache chỉ hỗ trợ truy vấn | Database bền vững hoặc event store có projection đáng tin cậy |
-| Provider resource status | Cache có TTL | Provider API kết hợp trạng thái broker |
-| Credentials | Không cache tùy tiện | Secret manager hoặc encrypted secret store |
-| Quota usage | Có thể cache ngắn hạn | Quota source có thẩm quyền và reservation store |
+| Catalog definitions | Yes, if versioned/invalidated | Versioned configuration or durable registry |
+| Service instance | Read-through cache possible | Durable database |
+| Binding metadata | Read-through cache possible | Durable database |
+| Operation state | Cache only to assist queries | Durable database or event store with reliable projection |
+| Provider resource status | Cache with TTL | Provider API combined with broker state |
+| Credentials | Do not cache arbitrarily | Secret manager or encrypted secret store |
+| Quota usage | Short-term cache possible | Authoritative quota source and reservation store |
 
-Nếu dùng cache, phải xác định cache miss, stale data và invalidation hoạt động thế nào. Một cache stale không được phép làm broker cấp lại credentials đã bị revoke hoặc cho phép update trên instance đang deprovision.
+If caching is used, define how cache misses, stale data, and invalidation behave. A stale cache must never cause the broker to reissue revoked credentials or allow updates on a deprovisioning instance.
 
-## 13. Backup, restore và disaster recovery
+## 13. Backup, restore, and disaster recovery
 
-Lưu bền vững không chỉ là ghi database. Broker phải có kế hoạch phục hồi khi database bị lỗi, vùng cloud mất khả năng hoạt động hoặc dữ liệu bị xóa nhầm.
+Durable storage is not just writing to a database. The broker must have a recovery plan when the database fails, a cloud region goes down, or data is accidentally deleted.
 
-Các khía cạnh cần xác định:
+Aspects to define:
 
-- **RPO (Recovery Point Objective)**: mức dữ liệu tối đa có thể mất theo thời gian.
-- **RTO (Recovery Time Objective)**: thời gian mục tiêu để khôi phục dịch vụ.
-- Tần suất backup và thời gian giữ backup.
-- Cơ chế point-in-time recovery nếu database hỗ trợ.
-- Replication và failover.
-- Mã hóa backup và quản lý khóa.
-- Quy trình restore vào môi trường sạch.
-- Đối soát provider resources sau restore.
+- **RPO (Recovery Point Objective)**: maximum acceptable data loss measured in time.
+- **RTO (Recovery Time Objective)**: target time to restore service.
+- Backup frequency and backup retention period.
+- Point-in-time recovery mechanisms if the database supports them.
+- Replication and failover.
+- Backup encryption and key management.
+- Procedures to restore into a clean environment.
+- Reconciling provider resources after restore.
 
-### Vì sao restore database cần reconciliation?
+### Why does database restore require reconciliation?
 
-Giả sử database broker được khôi phục từ backup cũ hơn trạng thái provider. Provider đã tạo thêm một database hoặc đã xóa một tài nguyên sau thời điểm backup. Broker có thể không có record tương ứng hoặc vẫn nghĩ tài nguyên còn tồn tại.
+Suppose the broker database is restored from a backup older than the provider state. The provider may have created an additional database or deleted a resource after the backup timestamp. The broker may lack the corresponding record or still think a resource exists.
 
-Sau restore, không nên lập tức xử lý mọi request như trạng thái đã chính xác. Cần:
+After restoring, do not immediately process all requests as if state were accurate. You need to:
 
-1. Khởi động broker ở chế độ hạn chế nếu cần.
-2. Đọc các instance và operation đang dở dang.
-3. Tra cứu provider theo external reference hoặc tag ổn định.
-4. Đối chiếu tài nguyên thực tế với record broker.
-5. Phục hồi operation bị thiếu hoặc đánh dấu orphan resource.
-6. Kiểm tra binding và credentials còn hiệu lực.
-7. Chỉ mở lại luồng provisioning đầy đủ sau khi reconciliation đạt điều kiện.
+1. Start the broker in restricted mode if necessary.
+2. Read in-progress instances and operations.
+3. Query the provider using external references or stable tags.
+4. Reconcile actual resources with broker records.
+5. Recover missing operations or flag orphan resources.
+6. Verify whether bindings and credentials are still valid.
+7. Reopen full provisioning traffic only after reconciliation satisfies criteria.
 
-Provider resource nên có tag hoặc external reference chứa broker instance ID, nhưng không đưa secret hoặc dữ liệu cá nhân vào tag. Định danh này giúp tìm tài nguyên khi broker mất một phần metadata.
+Provider resources should have tags or external references containing the broker instance ID, without placing secrets or personal data in tags. This identifier helps locate resources when the broker loses part of its metadata.
 
-## 14. Migration schema và tương thích dữ liệu
+## 14. Schema migration and data compatibility
 
-Schema broker sẽ thay đổi khi thêm capability, binding rotation, retention policy hoặc provider metadata. Cần quản lý migration có kiểm soát.
+The broker schema will evolve when adding capabilities, binding rotation, retention policies, or provider metadata. Migrations must be managed in a controlled manner.
 
-Nguyên tắc thường dùng:
+Common principles:
 
-- Dùng migration versioned như Flyway hoặc Liquibase.
-- Thay đổi theo hướng tương thích ngược khi có thể.
-- Thêm cột nullable hoặc có default trước khi code mới yêu cầu.
-- Backfill dữ liệu theo batch có thể retry.
-- Chỉ xóa cột cũ sau khi code và dữ liệu không còn phụ thuộc.
-- Không đổi ý nghĩa của state cũ mà không có migration.
-- Kiểm thử upgrade từ schema hiện tại và restore từ backup.
+- Use versioned migrations such as Flyway or Liquibase.
+- Make backward-compatible changes whenever possible.
+- Add nullable columns or columns with defaults before new code requires them.
+- Backfill data in retryable batches.
+- Drop old columns only after code and data no longer depend on them.
+- Do not change the meaning of old states without a migration.
+- Test upgrades from the current schema and restores from backups.
 
-Với broker chạy nhiều replica trong rolling deployment, có thể tồn tại hai phiên bản ứng dụng cùng truy cập database. Migration cần tương thích trong giai đoạn chuyển tiếp; không triển khai thay đổi schema phá vỡ node cũ trước khi chúng được thay thế.
+With a broker running multiple replicas during a rolling deployment, two application versions may access the database simultaneously. Migrations must remain compatible during the transition period; do not deploy schema changes that break old nodes before they are replaced.
 
-Dữ liệu instance cũ cũng có thể cần policy snapshot. Nếu plan thay đổi hoặc bị ngừng cung cấp, broker vẫn phải biết plan và policy nào áp dụng khi instance được tạo để xử lý update, bind và deprovision.
+Old instance data may also require policy snapshots. If a plan changes or is retired, the broker still needs to know which plan and policy applied when the instance was created to handle update, bind, and deprovision.
 
-## 15. Ví dụ PersistenceService trong Spring
+## 15. PersistenceService example in Spring
 
-Một service có thể đóng vai trò điều phối việc reserve instance và tạo operation trước khi gọi provider.
+A service can orchestrate reserving the instance and creating the operation before calling the provider.
 
-Ví dụ abstraction:
+Abstraction example:
 
 ~~~java
 public interface InstanceStateStore {
@@ -514,7 +514,7 @@ public interface InstanceStateStore {
 }
 ~~~
 
-Một implementation khái niệm:
+A conceptual implementation:
 
 ~~~java
 @Service
@@ -555,57 +555,56 @@ public class ProvisioningStateService {
 }
 ~~~
 
-Đây là skeleton minh họa, không phải class có sẵn trong Spring Cloud Open Service Broker. Repository, Reservation, ProviderAdapter và các model thuộc ứng dụng. Trong production, cần phân biệt lỗi provider chắc chắn thất bại với timeout có kết quả chưa rõ; không đánh dấu FAILED và tạo lại tài nguyên nếu provider có thể đã provision thành công.
+This is an illustrative skeleton, not a built-in class in Spring Cloud Open Service Broker. `Repository`, `Reservation`, `ProviderAdapter`, and the models belong to the application. In production, you must distinguish definitive provider failures from timeouts with unknown outcomes; do not mark FAILED and recreate resources if the provider may have already provisioned successfully.
 
-Với operation dài, thay lời gọi provider trực tiếp bằng outbox/worker. Handler OSB gọi service này và ánh xạ kết quả sang response theo hợp đồng. Persistence layer không nên phụ thuộc trực tiếp vào HTTP request object của framework; dùng command và entity nội bộ để dễ kiểm thử và thay đổi provider.
+For long operations, replace the direct provider call with an outbox/worker. The OSB handler invokes this service and maps the result to a response per the contract. The persistence layer should not depend directly on the framework's HTTP request objects; use internal commands and entities for easier testing and provider replacement.
 
-## 16. Kiểm thử persistence và khả năng phục hồi
+## 16. Testing persistence and recovery
 
-Kiểm thử cần xác nhận dữ liệu còn tồn tại sau restart, nhiều node nhìn thấy cùng trạng thái và request đồng thời không tạo side effect trùng.
+Tests must verify that data survives restarts, multiple nodes observe the same state, and concurrent requests do not produce duplicate side effects.
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Outcome to verify |
 |---|---|
-| Broker restart sau provision | Instance vẫn được tìm thấy |
-| Request tiếp theo đến node khác | Node đó đọc được cùng instance state |
-| Hai request provision cùng instance ID | Unique constraint chỉ cho một reservation |
-| Hai bind cùng binding ID | Chỉ một provider binding được tạo |
-| Broker dừng sau provider success, trước DB update | Reconciliation tìm lại provider resource |
-| Worker restart giữa operation | Operation được tiếp tục từ checkpoint |
-| Outbox event gửi lặp | Worker xử lý idempotent |
-| Cache bị xóa | Broker tải lại từ nguồn bền vững |
-| Database failover | Broker kết nối lại và không làm mất trạng thái đã commit theo durability contract |
-| Restore từ backup | Reconciliation phát hiện khác biệt với provider |
-| Migration schema | Dữ liệu cũ được giữ và node tương thích trong rolling deploy |
-| Secret manager unavailable | Không trả credentials giả hoặc tạo binding không thể phục hồi |
-| Operation stale | Monitoring phát hiện và reconciliation xử lý |
+| Broker restarts after provision | Instance is still found |
+| Subsequent request hits another node | That node reads the same instance state |
+| Two provision requests for same instance ID | Unique constraint permits only one reservation |
+| Two binds for same binding ID | Only one provider binding is created |
+| Broker stops after provider success, before DB update | Reconciliation locates the provider resource |
+| Worker restarts mid-operation | Operation resumes from checkpoint |
+| Outbox event delivered twice | Worker processes idempotently |
+| Cache cleared | Broker reloads from durable source |
+| Database failover | Broker reconnects without losing committed state per durability contract |
+| Restore from backup | Reconciliation detects discrepancies with provider |
+| Schema migration | Legacy data preserved and nodes remain compatible during rolling deploy |
+| Secret manager unavailable | Does not return fake credentials or create unrecoverable bindings |
+| Stale operation | Monitoring detects it and reconciliation handles it |
 
-Dùng Testcontainers hoặc database test phù hợp để kiểm tra repository và constraint trên loại database thật. Unit test với mock repository không thể chứng minh unique constraint, isolation level hoặc hành vi transaction của database.
+Use Testcontainers or an appropriate test database to test repositories and constraints on the real database engine. Unit tests with mocked repositories cannot prove unique constraints, isolation levels, or database transaction behavior.
 
-## 17. Những lỗi thường gặp
+## 17. Common mistakes
 
-**Dùng HashMap làm nguồn dữ liệu production.** Restart hoặc request đến node khác sẽ làm mất trạng thái. Chuyển instance, binding và operation sang kho bền vững.
+**Using HashMap as a production data source.** Restarts or requests routed to another node lose state. Move instances, bindings, and operations to a durable store.
 
-**Cho rằng ConcurrentHashMap bảo đảm idempotency.** Nó không bảo vệ transaction nghiệp vụ giữa nhiều node hoặc giữa database và provider. Dùng unique constraint, reservation và provider idempotency key.
+**Assuming ConcurrentHashMap guarantees idempotency.** It does not protect business transactions across multiple nodes or between the database and provider. Use unique constraints, reservations, and provider idempotency keys.
 
-**Dùng cache làm nguồn dữ liệu chính.** TTL hoặc eviction có thể xóa trạng thái quan trọng. Cache chỉ nên tăng tốc dữ liệu có thể tải lại.
+**Using a cache as the primary data source.** TTL or eviction can erase critical state. Caches should only accelerate reloadable data.
 
-**Mở transaction database trong lúc gọi provider.** Network call dài làm giữ lock và connection. Dùng transaction ngắn trước/sau side effect.
+**Holding a database transaction open while calling the provider.** Long network calls hold locks and connections. Use short transactions before and after side effects.
 
-**Lưu credentials plaintext cùng metadata.** Điều này mở rộng phạm vi rò rỉ. Tách secret sang secret manager hoặc encrypted store.
+**Storing plaintext credentials alongside metadata.** This expands the blast radius of leaks. Separate secrets into a secret manager or encrypted store.
 
-**Chỉ backup database mà không kiểm tra restore.** Backup có thể thiếu khóa giải mã hoặc không khớp trạng thái provider. Phải diễn tập restore và reconciliation.
+**Backing up the database without testing restores.** Backups may miss decryption keys or diverge from provider state. Rehearse restores and reconciliation.
 
-**Không dùng unique constraint.** Kiểm tra tồn tại ở Java không ngăn được race condition. Để database bảo vệ định danh ở lớp cuối.
+**Not using unique constraints.** Existence checks in Java do not prevent race conditions. Let the database enforce identifier uniqueness as the final barrier.
 
-**Xóa operation ngay khi hoàn tất.** Mất lịch sử cần cho retry, audit và đối soát. Dùng retention cho operation metadata thay vì xóa tùy tiện.
+**Deleting operations immediately upon completion.** Loses history needed for retries, audits, and reconciliation. Apply retention policies to operation metadata instead of deleting arbitrarily.
 
-**Cho rằng reactive nghĩa là không cần transaction.** Reactive thay đổi cách thực thi I/O, không loại bỏ yêu cầu atomicity và consistency. Cần dùng transaction manager phù hợp với driver.
+**Assuming reactive means no transactions are needed.** Reactive changes how I/O executes, not the requirements for atomicity and consistency. Use the transaction manager matching your driver.
 
-## 18. Nguyên tắc lựa chọn cho Spring Cloud Service Broker
+## 18. Selection principles for Spring Cloud Service Broker
 
-Với broker chạy một hoặc nhiều replica, hãy dùng một kho dữ liệu bền vững làm nguồn sự thật cho service instance, binding, operation và idempotency. Database quan hệ thường là lựa chọn phù hợp vì có transaction, unique constraint và truy vấn đối soát rõ ràng. Có thể bổ sung message queue cho công việc dài, cache để tăng tốc và secret manager để bảo vệ credentials.
+For a broker running one or more replicas, use a durable data store as the source of truth for service instances, bindings, operations, and idempotency. A relational database is typically a strong fit because it provides transactions, unique constraints, and clear reconciliation queries. You can supplement it with a message queue for long jobs, a cache for speed, and a secret manager to protect credentials.
 
-Giữ ranh giới rõ giữa metadata vòng đời và secret. Ghi trạng thái trước khi gọi provider, không giữ transaction mở qua network call, dùng outbox khi cần phối hợp database với worker và dùng idempotency key ổn định để xử lý retry. Khi provider trả kết quả không rõ hoặc broker phục hồi từ backup, reconciliation phải đối chiếu record nội bộ với tài nguyên thực tế.
+Maintain a clear boundary between lifecycle metadata and secrets. Record state before calling the provider, never hold transactions open across network calls, use an outbox when coordinating database and workers, and use stable idempotency keys to handle retries. When the provider returns an uncertain result or the broker recovers from backup, reconciliation must align internal records with actual resources.
 
-In-memory storage vẫn hữu ích cho test, demo và cache có thể tái tạo. Nhưng dữ liệu quyết định việc tạo, cấp quyền, cập nhật và thu hồi tài nguyên phải tồn tại ngoài vòng đời của một JVM. Lựa chọn kho dữ liệu đúng giúp broker phục hồi sau restart, hoạt động nhất quán trên nhiều node và duy trì được hợp đồng với nền tảng cũng như nhà cung cấp.
-
+In-memory storage remains useful for tests, demos, and regenerable caches. However, data that governs creating, authorizing, updating, and revoking resources must outlive a single JVM. Choosing the right data store enables the broker to recover from restarts, operate consistently across multiple nodes, and uphold its contracts with both the platform and providers.

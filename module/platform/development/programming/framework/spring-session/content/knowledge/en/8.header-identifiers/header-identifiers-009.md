@@ -1,62 +1,62 @@
-# Tránh đưa định danh vào URL, nhật ký hoặc dữ liệu có thể bị chia sẻ
+# Avoiding Placing Identifiers in URLs, Logs, or Shareable Data
 
-Session ID là định danh bí mật cho phép server tìm lại trạng thái của một phiên. Trong nhiều hệ thống, ai có được session ID hợp lệ có thể sử dụng nó để tiếp tục phiên của người dùng cho đến khi phiên hết hạn hoặc bị thu hồi. Vì vậy, session ID cần được xử lý như một bearer credential: người giữ được giá trị có thể có quyền sử dụng phiên.
+A session ID is a secret identifier that allows the server to look up a session's state. In many systems, anyone obtaining a valid session ID can use it to continue a user's session until the session expires or is revoked. Therefore, a session ID must be handled like a bearer credential: whoever holds the value may gain the ability to use the session.
 
-Một lỗi phổ biến là đưa session ID vào query string, path, log request hoặc dữ liệu chẩn đoán. Những nơi này thường được lưu lại, sao chép, đồng bộ hoặc chuyển qua nhiều hệ thống. Một URL chứa session ID có thể xuất hiện trong lịch sử trình duyệt, access log, hệ thống analytics, header `Referer`, ảnh chụp màn hình hoặc ticket hỗ trợ. Bài học này giải thích các đường rò rỉ thường gặp, cách truyền định danh an toàn bằng cookie hoặc header, cách che dữ liệu trong log và tracing, cũng như cách kiểm thử để bảo đảm session ID không lọt vào dữ liệu có thể chia sẻ.
+A common mistake is placing the session ID in query strings, paths, request logs, or diagnostic data. These places are frequently stored, copied, synchronized, or forwarded across multiple systems. A URL containing a session ID can appear in browser history, access logs, analytics platforms, `Referer` headers, screenshots, or support tickets. This lesson explains common leak paths, how to transmit identifiers safely using cookies or headers, how to redact data in logs and tracing, and how to test to ensure session IDs never enter shareable data.
 
-## 1. Phân biệt session ID với các loại định danh khác
+## 1. Distinguishing Session IDs from Other Identifier Types
 
-Không phải mọi ID trong ứng dụng đều có cùng mức độ nhạy cảm. Cần phân biệt rõ mục đích và quyền mà một giá trị đại diện:
+Not every ID in an application has the same level of sensitivity. Clearly distinguish the purpose and privileges a value represents:
 
-| Loại định danh | Ví dụ | Có thể dùng để tiếp tục phiên? | Cách xử lý |
+| Identifier Type | Example | Can It Be Used to Continue a Session? | How to Handle |
 | --- | --- | --- | --- |
-| Session ID | Giá trị cookie `SESSION` hoặc header `X-Auth-Token` do Spring Session phát hành | Có, thường hoạt động như bearer credential | Bí mật; không đưa vào URL, log hoặc nội dung chia sẻ |
-| Access token | Bearer token trong `Authorization` | Thường có quyền truy cập API theo scope/thời hạn | Bí mật; bảo vệ như credential và che trong log |
-| Correlation ID / Request ID | `X-Request-Id: req-8f...` | Không; chỉ liên kết các log/request | Có thể ghi log nếu không chứa dữ liệu bí mật và không được dùng làm credential |
-| User ID | `user-204` | Thường không tự xác thực người dùng | Vẫn có thể là dữ liệu cá nhân hoặc dữ liệu nội bộ; chỉ chia sẻ khi cần |
-| Session label nội bộ | `checkout-flow` | Không; chỉ mô tả loại luồng | Có thể ghi log nếu không chứa thông tin nhạy cảm |
+| Session ID | Value of `SESSION` cookie or `X-Auth-Token` header issued by Spring Session | Yes, typically acts as a bearer credential | Secret; never put in URLs, logs, or shareable content |
+| Access token | Bearer token in `Authorization` | Typically grants API access per scope/lifetime | Secret; protect as a credential and redact in logs |
+| Correlation ID / Request ID | `X-Request-Id: req-8f...` | No; only correlates logs/requests | Safe to log if it contains no secret data and is not used as a credential |
+| User ID | `user-204` | Usually does not authenticate a user on its own | May still be personal or internal data; share only when needed |
+| Internal session label | `checkout-flow` | No; merely describes a flow type | Safe to log if it contains no sensitive data |
 
-Session ID thường là chuỗi ngẫu nhiên khó đoán, nhưng tính khó đoán không làm nó trở nên công khai. Nếu server chấp nhận session ID như bằng chứng sở hữu phiên, người khác lấy được ID có thể chiếm quyền phiên. Không dùng session ID làm khóa tra cứu công khai hoặc mã tham chiếu để người dùng gửi cho bộ phận hỗ trợ.
+Session IDs are usually unpredictable random strings, yet unpredictability does not make them public. If the server accepts a session ID as proof of session ownership, anyone who obtains that ID can hijack the session. Never use a session ID as a public lookup key or a reference code for users to send to support.
 
-Correlation ID được tạo riêng cho từng request có thể giúp ghép log giữa gateway, ứng dụng và service. Nó không được dùng thay session ID, access token hoặc thông tin xác thực. Khi hỗ trợ điều tra, hãy cung cấp correlation ID đã được tạo ngẫu nhiên thay vì yêu cầu người dùng gửi cookie hoặc session ID.
+A per-request correlation ID helps tie together logs across gateways, applications, and services. It must never replace a session ID, access token, or authentication credentials. During troubleshooting, ask users for a randomly generated correlation ID rather than asking them to send cookies or session IDs.
 
-## 2. Vì sao không đặt session ID trong URL?
+## 2. Why Not Put Session IDs in URLs?
 
-Không truyền session ID trong query string hoặc path, ví dụ:
+Never transmit session IDs in query strings or URL paths, for example:
 
 ```text
 https://app.example.com/account?sessionId=abc123...
 https://app.example.com/session/abc123.../account
 ```
 
-URL có nhiều cơ hội bị lưu lại và chia sẻ ngoài ý muốn:
+URLs have many opportunities to be saved and shared unintentionally:
 
-- **Lịch sử và bookmark:** trình duyệt lưu URL đã truy cập; người dùng có thể bookmark hoặc đồng bộ lịch sử qua nhiều thiết bị.
-- **Access log và proxy:** web server, reverse proxy, load balancer, CDN và WAF thường ghi request line, trong đó có path và query string.
-- **Analytics và giám sát:** công cụ đo lường, error reporting, session replay hoặc APM có thể thu thập URL đầy đủ.
-- **Header `Referer`:** khi trang có URL chứa session ID tải tài nguyên hoặc điều hướng sang trang khác, URL nguồn có thể được gửi trong `Referer`, tùy `Referrer-Policy` và quy tắc trình duyệt.
-- **Liên kết được chia sẻ:** URL có thể được sao chép vào chat, email, ticket, tài liệu hoặc ảnh chụp màn hình.
-- **Hệ thống tìm kiếm và link preview:** một số công cụ có thể thu thập hoặc hiển thị URL được gửi đến chúng.
+- **History and bookmarks:** Browsers record visited URLs; users may bookmark or sync history across devices.
+- **Access logs and proxies:** Web servers, reverse proxies, load balancers, CDNs, and WAFs routinely log the request line, which includes path and query string.
+- **Analytics and monitoring:** Measurement tools, error reporting, session replay, or APMs may capture full URLs.
+- **`Referer` header:** When a page whose URL contains a session ID loads resources or navigates elsewhere, the source URL may be sent in `Referer`, depending on `Referrer-Policy` and browser rules.
+- **Shared links:** URLs can be pasted into chat, email, tickets, documents, or screenshots.
+- **Search engines and link previews:** Certain tools may crawl or preview URLs submitted to them.
 
-Ngay cả khi website dùng HTTPS, URL vẫn có thể xuất hiện trong log và lịch sử ở các điểm cuối TLS hoặc hệ thống quan sát. HTTPS bảo vệ dữ liệu trên đường truyền giữa các điểm kết nối, nhưng không ngăn server, proxy hay trình duyệt lưu URL.
+Even when a website uses HTTPS, URLs can still appear in logs and history at TLS termination points or observability tools. HTTPS protects data in transit between endpoints, but does not prevent servers, proxies, or browsers from storing URLs.
 
-### 2.1. Tránh cả URL rewriting
+### 2.1. Also Avoid URL Rewriting
 
-Một số Servlet container hỗ trợ URL rewriting bằng cách thêm `;jsessionid=...` vào path khi không dùng cookie. Ví dụ:
+Some Servlet containers support URL rewriting by appending `;jsessionid=...` to the path when cookies are unavailable. For example:
 
 ```text
 https://app.example.com/catalog;jsessionid=abc123...
 ```
 
-Đây vẫn là đưa định danh phiên vào URL và tạo ra các rủi ro tương tự query string. Với ứng dụng dùng session cookie, ưu tiên phương thức tracking bằng cookie. Nếu dùng Spring Session với resolver qua header, hãy để resolver nhận ID từ header thay vì tự xây dựng URL chứa ID. Không gọi `response.encodeURL(...)` với mục đích phát tán session ID trong liên kết.
+This still places the session identifier in the URL and introduces the same risks as query strings. For applications using session cookies, prefer cookie-based tracking. When using Spring Session with a header resolver, let the resolver read the ID from the header instead of constructing URLs containing IDs. Do not call `response.encodeURL(...)` to propagate session IDs inside links.
 
-Đường dẫn và query string cũng có thể bị lưu trong browser history, proxy log hoặc `Referer`; chuyển session ID từ query sang path không giải quyết được vấn đề.
+Paths and query strings can also end up in browser history, proxy logs, or `Referer`; moving a session ID from the query string into the path does not solve the problem.
 
-## 3. Truyền session ID bằng cookie cho trình duyệt
+## 3. Transmitting Session IDs via Cookies for Browsers
 
-Với ứng dụng web tương tác qua trình duyệt, cookie thường là cách phù hợp nhất để mang session ID. Trình duyệt tự gửi cookie theo domain, path, thời hạn, `Secure` và `SameSite`. JavaScript phía client không cần đọc session ID nếu cookie được đặt `HttpOnly`.
+For interactive browser web applications, cookies are usually the most suitable way to carry the session ID. The browser automatically sends cookies according to domain, path, expiration, `Secure`, and `SameSite`. Client-side JavaScript does not need to read the session ID if the cookie is marked `HttpOnly`.
 
-Spring Session dùng `CookieSerializer` để kiểm soát cookie. Ví dụ:
+Spring Session uses `CookieSerializer` to control cookies. Example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -80,26 +80,26 @@ public class SessionCookieConfiguration {
 }
 ```
 
-Cookie có thể được phát hành dưới dạng:
+The cookie can be issued as:
 
 ```http
 Set-Cookie: SESSION=...; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Các thuộc tính quan trọng:
+Key attributes:
 
-- `HttpOnly`: ngăn JavaScript đọc cookie qua `document.cookie`; giảm khả năng mã script lấy trực tiếp session ID khi xảy ra XSS. XSS vẫn có thể thực hiện request dưới quyền người dùng trong trang bị chiếm quyền.
-- `Secure`: chỉ gửi cookie qua HTTPS. Trong production nên bật và cấu hình proxy/TLS sao cho ứng dụng nhận biết request HTTPS đúng.
-- `SameSite`: giới hạn cookie trong ngữ cảnh cross-site theo nhu cầu ứng dụng; chọn `Lax`, `Strict` hoặc `None` sau khi kiểm tra luồng đăng nhập và tích hợp.
-- `Path` và `Domain`: giới hạn phạm vi cookie. Không đặt domain rộng hơn mức cần thiết.
+- `HttpOnly`: prevents JavaScript from reading the cookie via `document.cookie`; reduces the ability of scripts to directly steal the session ID during an XSS attack. XSS can still issue requests under the user's authority inside the compromised page.
+- `Secure`: sends the cookie only over HTTPS. Enable it in production and configure proxies/TLS so the application accurately recognizes HTTPS requests.
+- `SameSite`: restricts the cookie in cross-site contexts according to application needs; choose `Lax`, `Strict`, or `None` after testing login and integration flows.
+- `Path` and `Domain`: restrict cookie scope. Do not set a broader domain than necessary.
 
-Không đưa cookie vào URL hoặc response body để JavaScript tự lưu. Không bật URL rewriting chỉ để hỗ trợ trình duyệt tắt cookie; nếu cần hỗ trợ client đặc biệt, thiết kế resolver riêng với kênh truyền an toàn và threat model rõ ràng.
+Never put cookies into URLs or response bodies for JavaScript to store manually. Do not enable URL rewriting just to support browsers with cookies disabled; if special clients must be supported, design a dedicated resolver with a secure transport channel and a clear threat model.
 
-## 4. Dùng header cho client phù hợp
+## 4. Using Headers for Suitable Clients
 
-Một số client không phải trình duyệt, ứng dụng native hoặc tích hợp service-to-service có thể cần gửi session ID qua HTTP header. Spring Session cung cấp `HttpSessionIdResolver` và `HeaderHttpSessionIdResolver` cho kiểu tích hợp này.
+Some non-browser clients, native apps, or service-to-service integrations may need to send session IDs via HTTP headers. Spring Session provides `HttpSessionIdResolver` and `HeaderHttpSessionIdResolver` for this integration style.
 
-Ví dụ dùng header `X-Auth-Token`:
+Example using the `X-Auth-Token` header:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -117,7 +117,7 @@ public class SessionIdResolverConfiguration {
 }
 ```
 
-Với resolver này, client gửi session ID trong request header:
+With this resolver, the client sends the session ID in a request header:
 
 ```http
 GET /api/profile HTTP/1.1
@@ -125,27 +125,27 @@ Host: api.example.com
 X-Auth-Token: <session-id>
 ```
 
-Spring Session đọc ID từ header đã cấu hình và dùng repository để tìm session. Khi tạo session, resolver cũng có thể phát định danh qua response header tương ứng. Client cần lưu giá trị này trong bộ nhớ an toàn và gửi lại trong các request tiếp theo.
+Spring Session reads the ID from the configured header and uses the repository to look up the session. When creating a session, the resolver can also emit the identifier via the corresponding response header. The client must store this value in secure memory/storage and send it back in subsequent requests.
 
-Header không tự động trở thành vùng an toàn. Reverse proxy, API gateway, WAF, APM agent hoặc middleware ghi request headers có thể ghi lại `X-Auth-Token`. Cần cấu hình redaction ở mọi lớp có thể thu thập header đó. Luôn dùng HTTPS và không ghi giá trị header vào log ứng dụng.
+A header does not automatically become a safe zone. Reverse proxies, API gateways, WAFs, APM agents, or middleware logging request headers can record `X-Auth-Token`. Configure redaction at every layer capable of collecting that header. Always use HTTPS and never write the header value to application logs.
 
-`X-Auth-Token` trong ví dụ là session ID, không phải một access token độc lập được cấp theo OAuth. Nếu hệ thống đã dùng `Authorization: Bearer` cho Spring Security OAuth2 Resource Server, không dùng chung header đó cho session ID vì dễ nhầm lẫn cơ chế xác thực và chính sách thu hồi. Chọn một header riêng, đặt tên rõ và giới hạn nơi chấp nhận.
+`X-Auth-Token` in this example is a session ID, not a standalone OAuth access token. If the system already uses `Authorization: Bearer` for Spring Security OAuth2 Resource Server, do not reuse that header for session IDs, as doing so invites confusion over authentication mechanisms and revocation policies. Choose a dedicated header, name it clearly, and restrict where it is accepted.
 
-### 4.1. Cookie hay header: chọn theo loại client
+### 4.1. Cookies vs. Headers: Choosing by Client Type
 
-| Client | Kênh thường phù hợp | Lưu ý |
+| Client | Typically Suitable Channel | Notes |
 | --- | --- | --- |
-| Website truyền thống | Cookie `HttpOnly; Secure; SameSite=...` | Trình duyệt tự quản lý; cần CSRF protection phù hợp |
-| SPA cùng site với backend | Cookie `HttpOnly` thường là lựa chọn tốt | JavaScript không cần đọc session ID; cấu hình CSRF token cho request unsafe |
-| Native mobile app hoặc desktop client | Header qua HTTPS có thể phù hợp | Bảo vệ token trong secure storage; không ghi header vào log |
-| Service-to-service | Credential riêng hoặc cơ chế xác thực service phù hợp; header nếu dùng session cần được quản lý như secret | Xem xét OAuth2 client credentials/mTLS thay vì chia sẻ session người dùng |
-| CLI hoặc integration client | Header qua HTTPS | Không đặt ID trong command-line URL; tránh lưu token trong shell history |
+| Traditional website | `HttpOnly; Secure; SameSite=...` cookie | Browser manages it automatically; requires appropriate CSRF protection |
+| SPA same-site with backend | `HttpOnly` cookie is usually a good choice | JavaScript does not need to read the session ID; configure CSRF tokens for unsafe requests |
+| Native mobile app or desktop client | Header over HTTPS may be suitable | Protect the token in secure storage; never log the header |
+| Service-to-service | Dedicated credentials or appropriate service auth; if using session headers, manage as secrets | Consider OAuth2 client credentials/mTLS instead of sharing user sessions |
+| CLI or integration client | Header over HTTPS | Never put IDs in command-line URLs; avoid storing tokens in shell history |
 
-Không chuyển tất cả ứng dụng sang header chỉ vì dễ debug. Với browser, cookie `HttpOnly` thường giảm nhu cầu để JavaScript cầm session ID. Header-based session ID phù hợp khi client có khả năng quản lý secret và request header được kiểm soát.
+Do not switch every application to headers merely for easier debugging. For browsers, `HttpOnly` cookies generally eliminate the need for JavaScript to hold the session ID. Header-based session IDs suit clients capable of managing secrets where request headers are controlled.
 
-### 4.2. Header tùy chỉnh và CORS
+### 4.2. Custom Headers and CORS
 
-Nếu browser gửi header tùy chỉnh đến API cross-origin, trình duyệt có thể thực hiện CORS preflight. Server cần cho phép đúng origin và header cần thiết, ví dụ:
+If a browser sends a custom header to a cross-origin API, the browser may perform a CORS preflight. The server must permit the exact origin and required headers, for example:
 
 ```http
 Access-Control-Allow-Origin: https://client.example.com
@@ -154,35 +154,35 @@ Access-Control-Allow-Headers: Content-Type, X-Auth-Token
 Vary: Origin
 ```
 
-Chỉ cho phép origin tin cậy và header thực sự cần. Không dùng wildcard một cách tùy tiện. Nếu client dùng cookie cross-origin thì còn phải xử lý `credentials`, `Access-Control-Allow-Credentials` và SameSite; đó là luồng khác với custom header. Dù header không tự động được gửi như cookie, XSS trong origin được phép vẫn có thể đọc token từ nơi lưu phía client và gửi nó đi.
+Allow only trusted origins and genuinely required headers. Never use wildcards indiscriminately. If the client uses cross-origin cookies, you also must handle `credentials`, `Access-Control-Allow-Credentials`, and `SameSite`; that is a separate flow from custom headers. Even though headers are not attached automatically like cookies, XSS on an allowed origin can still read a token from client-side storage and send it out.
 
-## 5. Nhật ký không được chứa session ID
+## 5. Logs Must Never Contain Session IDs
 
-Log thường được tập trung vào hệ thống bên ngoài, lưu nhiều ngày hoặc chia sẻ với nhiều nhóm vận hành. Nếu session ID lọt vào log, người có quyền đọc log có thể có được credential còn hiệu lực. Không ghi toàn bộ request/response headers khi chưa lọc các trường nhạy cảm.
+Logs are commonly centralized into external systems, retained for days, or shared across multiple operations teams. If a session ID enters logs, anyone with log read access can obtain an active credential. Never log full request/response headers without filtering sensitive fields.
 
-Các trường cần được che hoặc loại bỏ:
+Fields that must be masked or stripped:
 
-| Nguồn | Trường cần bảo vệ |
+| Source | Fields to Protect |
 | --- | --- |
-| Request headers | `Cookie`, `X-Auth-Token`, `Authorization`, và mọi header chứa session/access token |
-| Response headers | `Set-Cookie`, header trả session ID hoặc token |
-| URL | Query parameters và path segments có tên như `session`, `sid`, `token`, `auth`, `access_token` |
-| Request/response body | Trường token, session ID, credential hoặc dữ liệu nhạy cảm được gửi nhầm trong payload |
-| Exception/debug dump | Object request/session, header map, cookie collection hoặc context chứa credential |
-| Trace/span/baggage | Tag hoặc baggage có chứa session ID, token hoặc định danh người dùng nhạy cảm |
+| Request headers | `Cookie`, `X-Auth-Token`, `Authorization`, and any header carrying session/access tokens |
+| Response headers | `Set-Cookie`, headers returning session IDs or tokens |
+| URL | Query parameters and path segments named like `session`, `sid`, `token`, `auth`, `access_token` |
+| Request/response body | Token, session ID, credential, or sensitive fields mistakenly sent in payloads |
+| Exception/debug dump | Request/session objects, header maps, cookie collections, or contexts containing credentials |
+| Trace/span/baggage | Tags or baggage containing session IDs, tokens, or sensitive user identifiers |
 
-Ví dụ cấu hình access log cần tránh ghi header cookie và token. Với reverse proxy hoặc gateway, dùng danh sách trường được phép ghi (allowlist) thay vì ghi toàn bộ header. Nếu công cụ hỗ trợ redaction, cấu hình che giá trị trước khi log được gửi đến hệ thống tập trung. Redaction cần áp dụng cả ở môi trường production lẫn môi trường staging có dữ liệu gần giống production.
+Access log configurations must avoid recording cookie and token headers. On reverse proxies or gateways, use an explicit allowlist of loggable fields instead of logging all headers. If tools support redaction, configure value masking before logs ship to central storage. Apply redaction in both production and staging environments that handle production-like data.
 
-Trong code ứng dụng, ghi log metadata cần thiết thay vì dump request:
+In application code, log only necessary metadata rather than dumping the request:
 
 ```java
 log.info("Session request handled: method={}, path={}, requestId={}",
         request.getMethod(), request.getRequestURI(), requestId);
 ```
 
-Ví dụ này vẫn cần bảo đảm `requestURI` không có session ID trong path và không ghi query string nhạy cảm. Nếu path có thể chứa mã bí mật hoặc dữ liệu cá nhân, chỉ ghi route template như `/accounts/{accountId}` thay vì URL thực tế.
+This example still requires ensuring `requestURI` does not contain a session ID in the path and does not log sensitive query strings. If paths may include secret codes or personal data, log only the route template such as `/accounts/{accountId}` instead of the raw URL.
 
-Không nên viết:
+Do not write:
 
 ```java
 log.debug("Request headers: {}", Collections.list(request.getHeaderNames()));
@@ -190,34 +190,34 @@ log.debug("Cookie: {}", request.getHeader("Cookie"));
 log.debug("Session id: {}", request.getSession().getId());
 ```
 
-Header names tự thân thường không chứa giá trị secret, nhưng dump toàn bộ headers hoặc request object rất dễ làm lộ credential. Nếu cần chẩn đoán cookie, ghi trạng thái có/không hoặc tên cookie đã allowlist, tuyệt đối không ghi value.
+Header names by themselves typically do not contain secret values, yet dumping entire headers or request objects easily exposes credentials. If cookie diagnostics are needed, log presence/absence or allowlisted cookie names, never values.
 
-## 6. Ngăn định danh lọt vào tracing, analytics và dữ liệu chia sẻ
+## 6. Preventing Identifiers from Leaking into Tracing, Analytics, and Shared Data
 
-Ngoài log ứng dụng, session ID có thể bị thu thập bởi:
+Beyond application logs, session IDs can be collected by:
 
-- **Distributed tracing:** instrumentation tự động thu thập HTTP attributes hoặc header. Cấu hình loại trừ `Cookie`, `Set-Cookie`, `X-Auth-Token`, `Authorization` và các header tùy chỉnh chứa secret.
-- **APM và error reporting:** công cụ có thể chụp request headers, URL, breadcrumb, exception context hoặc biến môi trường. Bật chế độ scrub/redact và kiểm tra dữ liệu thực tế đã gửi.
-- **Analytics và session replay:** không gửi session ID, cookie hoặc token thành event property, URL parameter hay custom dimension.
-- **Ticket hỗ trợ và chat:** yêu cầu người dùng gửi correlation ID hoặc timestamp, không yêu cầu họ dán cookie, header xác thực hoặc URL chứa token.
-- **Ảnh chụp màn hình và video:** che tab URL, DevTools request headers, cookie storage và mọi vùng có thể hiện credential trước khi chia sẻ.
-- **Shell history và script:** không đặt token thật trực tiếp trong command line, URL hoặc biến được echo ra terminal. Dùng secret store hoặc input bảo mật phù hợp với công cụ.
+- **Distributed tracing:** Auto-instrumentation collects HTTP attributes or headers. Configure exclusions for `Cookie`, `Set-Cookie`, `X-Auth-Token`, `Authorization`, and custom headers containing secrets.
+- **APM and error reporting:** Tools may capture request headers, URLs, breadcrumbs, exception contexts, or environment variables. Enable scrubbing/redaction and inspect actual transmitted payloads.
+- **Analytics and session replay:** Never send session IDs, cookies, or tokens as event properties, URL parameters, or custom dimensions.
+- **Support tickets and chat:** Ask users for a correlation ID or timestamp; never ask them to paste cookies, authentication headers, or URLs containing tokens.
+- **Screenshots and videos:** Mask URL bars, DevTools request headers, cookie storage, and any region that may display credentials before sharing.
+- **Shell history and scripts:** Never place real tokens directly on command lines, in URLs, or in variables echoed to terminals. Use a secret store or secure input suited to the tool.
 
-Với tracing, nên dùng request ID ngẫu nhiên để nối các span. Không đưa session ID vào `traceId`, `spanId`, baggage hoặc metric label. Các giá trị dùng làm nhãn metric có thể bị nhân bản theo từng phiên, làm tăng cardinality và tạo thêm một bản sao của secret trong hệ thống giám sát.
+For tracing, use a random request ID to link spans. Never put a session ID into `traceId`, `spanId`, baggage, or metric labels. Values used as metric labels multiply per session, inflating cardinality and creating yet another copy of the secret inside monitoring systems.
 
-`Referer` cần được hiểu đúng: trình duyệt không tự gửi request headers của trang trước trong `Referer`, nhưng có thể gửi URL nguồn. Vì vậy, session ID trong URL có thể rò rỉ qua `Referer`, còn session ID trong cookie/header có thể rò rỉ qua hệ thống ghi request headers. Cần bảo vệ cả hai nhóm đường đi.
+Understand `Referer` accurately: browsers do not automatically forward the previous page's request headers inside `Referer`, but they can forward the source URL. Thus, a session ID in a URL can leak via `Referer`, while a session ID in a cookie/header can leak via systems logging request headers. Protect both sets of leak paths.
 
-## 7. Kiểm soát URL, cache và chia sẻ response
+## 7. Controlling URLs, Caching, and Response Sharing
 
-Không đặt session ID trong URL là bước đầu. Cũng cần kiểm soát dữ liệu trang được cache hoặc chia sẻ:
+Keeping session IDs out of URLs is the first step. You must also control how page data is cached or shared:
 
-- Với response chứa dữ liệu riêng theo session, dùng chính sách cache phù hợp, thường là `Cache-Control: no-store` cho nội dung nhạy cảm cần tránh lưu ở browser/proxy cache.
-- Cấu hình CDN/reverse proxy không cache response đã xác thực hoặc response có `Set-Cookie` trừ khi có chính sách cache riêng được kiểm thử.
-- Không nhúng session ID vào link tải xuống, link reset, URL callback hoặc tham số analytics. Với link một lần, tạo token riêng có scope, thời hạn ngắn và cơ chế thu hồi, không tái sử dụng session ID.
-- Chọn `Referrer-Policy` phù hợp để hạn chế URL nguồn bị gửi ra ngoài. Đây là lớp giảm rò rỉ URL, không phải lý do để đặt secret vào URL.
-- Khi chia sẻ response lỗi hoặc trang debug, loại bỏ header `Set-Cookie`, cookie và thông tin session trước khi đính kèm.
+- For responses containing session-specific data, apply appropriate cache policies—typically `Cache-Control: no-store` for sensitive content that must not be stored in browser or proxy caches.
+- Configure CDNs/reverse proxies never to cache authenticated responses or responses with `Set-Cookie` unless a dedicated caching policy has been thoroughly tested.
+- Never embed session IDs into download links, reset links, callback URLs, or analytics parameters. For one-time links, generate a separate scoped, short-lived, revocable token rather than reusing the session ID.
+- Choose an appropriate `Referrer-Policy` to limit source URL exposure on outbound navigation. This is an extra URL-leak mitigation layer, not an excuse to put secrets into URLs.
+- When sharing error responses or debug pages, strip `Set-Cookie` headers, cookies, and session details before attaching.
 
-Ví dụ response cho trang chứa thông tin tài khoản:
+Example response headers for a page containing account details:
 
 ```http
 Cache-Control: no-store
@@ -225,87 +225,87 @@ Pragma: no-cache
 Referrer-Policy: strict-origin-when-cross-origin
 ```
 
-`no-store` hướng dẫn cache không lưu response; `Referrer-Policy` giới hạn thông tin URL nguồn trong điều hướng cross-origin. Các header này không thay thế việc giữ session ID khỏi URL và log.
+`no-store` instructs caches not to persist the response; `Referrer-Policy` limits source URL information during cross-origin navigation. These headers do not replace keeping session IDs out of URLs and logs.
 
-## 8. Vòng đời bảo vệ session ID
+## 8. Protecting the Session ID Across Its Lifecycle
 
-Session ID cần được bảo vệ trong toàn bộ vòng đời, không chỉ ở thời điểm phát hành:
+A session ID must be protected throughout its entire lifecycle, not only at issuance:
 
-1. **Tạo phiên:** dùng ID ngẫu nhiên đủ mạnh do Spring Session/repository sinh. Không tự tạo ID từ user ID, email, timestamp hoặc số tăng dần.
-2. **Sau xác thực:** bảo đảm session ID được thay đổi theo cơ chế chống session fixation của Spring Security hoặc chính sách tương ứng. Không tiếp tục tin ID được cấp trước khi người dùng đăng nhập.
-3. **Truyền ID:** dùng cookie bảo mật cho browser hoặc header qua HTTPS cho client phù hợp. Không dùng query string, path hoặc URL rewriting.
-4. **Ghi nhận hoạt động:** log correlation ID, loại request và kết quả xử lý; không log session ID hay credential.
-5. **Đăng xuất:** invalidate session ở server và xóa cookie đúng tên/domain/path; với header-based client, xóa token khỏi secure storage phía client.
-6. **Thu hồi khi có sự cố:** nếu nghi ngờ session ID bị lộ, xóa phiên tương ứng hoặc thu hồi tất cả phiên bị ảnh hưởng, đồng thời kiểm tra log/APM/ticket để xác định nơi dữ liệu đã xuất hiện.
+1. **Session creation:** Use a sufficiently strong random ID generated by Spring Session/the repository. Never construct IDs from user IDs, emails, timestamps, or sequential numbers.
+2. **After authentication:** Ensure the session ID rotates via Spring Security's session fixation protection or equivalent policy. Stop trusting any ID issued before the user logged in.
+3. **ID transport:** Use secure cookies for browsers or headers over HTTPS for appropriate clients. Never use query strings, paths, or URL rewriting.
+4. **Activity logging:** Log correlation IDs, request types, and processing outcomes; never log session IDs or credentials.
+5. **Logout:** Invalidate the session on the server and clear the cookie with matching name/domain/path; for header-based clients, wipe the token from client secure storage.
+6. **Incident revocation:** If session ID exposure is suspected, delete the affected session or revoke all impacted sessions while auditing logs/APM/tickets to identify where the data appeared.
 
-Session ID là bearer secret; chỉ xóa cookie phía browser không thu hồi session ở repository. Ngược lại, invalidate session trên server nhưng không xóa cookie sẽ khiến client tiếp tục gửi ID cũ, dù server phải từ chối phiên đó. Hai bước cần được phối hợp.
+A session ID is a bearer secret; clearing the cookie in the browser alone does not revoke the session in the repository. Conversely, invalidating the session on the server without clearing the cookie causes the client to keep sending the old ID, even though the server must reject it. Both steps must work together.
 
-## 9. Kiểm thử để phát hiện rò rỉ định danh
+## 9. Testing to Detect Identifier Leaks
 
-Nên dùng một session ID giả có dấu nhận diện duy nhất trong test, ví dụ `TEST-SESSION-DO-NOT-USE-7f3a`, và xác nhận chuỗi này không xuất hiện trong các đầu ra có thể lưu hoặc chia sẻ.
+Use a fake session ID with a unique recognizable marker in tests, such as `TEST-SESSION-DO-NOT-USE-7f3a`, and verify that this string never appears in persisted or shareable outputs.
 
-Các kịch bản kiểm thử:
+Test scenarios:
 
-1. Gửi request với cookie session giả lập và xác nhận access log không chứa giá trị cookie.
-2. Gửi request với header `X-Auth-Token` giả lập và xác nhận log ứng dụng, gateway, WAF và APM không ghi giá trị header.
-3. Kiểm tra response tạo session: session ID chỉ xuất hiện ở cookie hoặc header resolver đã chọn, không nằm trong body, URL redirect hoặc query string.
-4. Kiểm tra redirect, liên kết trong trang, email và callback không chứa session ID.
-5. Kiểm tra `Referer` khi tải tài nguyên cùng site và điều hướng cross-site; URL không chứa secret nên không thể rò rỉ ID qua nguồn tham chiếu.
-6. Kiểm tra trace/span attributes, baggage, metric labels, analytics events và error reports không có session ID hoặc token.
-7. Kiểm tra quy trình hỗ trợ: correlation ID được cung cấp thay cho cookie hoặc session ID.
-8. Thử logout và xác minh session bị invalidate, cookie bị xóa hoặc header token phía client bị loại bỏ.
+1. Send a request with a simulated session cookie and verify access logs do not contain the cookie value.
+2. Send a request with a simulated `X-Auth-Token` header and verify application, gateway, WAF, and APM logs do not record the header value.
+3. Inspect session-creation responses: the session ID appears only in the chosen cookie or resolver header, never in the body, redirect URL, or query string.
+4. Verify redirects, in-page links, emails, and callbacks contain no session ID.
+5. Inspect `Referer` during same-site resource loads and cross-site navigation; URLs carry no secrets, so no ID can leak via referrer.
+6. Verify trace/span attributes, baggage, metric labels, analytics events, and error reports contain no session IDs or tokens.
+7. Verify support workflows: correlation IDs are provided instead of cookies or session IDs.
+8. Test logout and verify the session is invalidated, the cookie is cleared, or the client-side header token is removed.
 
-Ví dụ kiểm tra log trong integration test có thể dùng một appender test để thu các dòng log, sau đó khẳng định marker không xuất hiện:
+For log verification in an integration test, you can attach a test appender to capture log lines and assert that the marker is absent:
 
 ```java
 String fakeSessionId = "TEST-SESSION-DO-NOT-USE-7f3a";
 
-// Gửi request test với fakeSessionId qua cookie hoặc header.
-// Thu log từ appender test và kiểm tra:
+// Send a test request with fakeSessionId via cookie or header.
+// Collect logs from the test appender and verify:
 assertThat(capturedLogs).doesNotContain(fakeSessionId);
 ```
 
-Đây là minh họa cho cách kiểm tra; cần kết nối appender và HTTP test client theo framework test của dự án. Không dùng session ID thật trong test fixture, vì log test có thể được lưu trong CI artifact hoặc chia sẻ với đội phát triển.
+This illustrates the testing approach; wire up the appender and HTTP test client according to your project's test framework. Never use real session IDs in test fixtures, as test logs may be saved as CI artifacts or shared among developers.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-- **Đặt session ID trong query string để debug:** URL bị lưu trong history, access log, analytics và có thể xuất hiện trong `Referer`.
-- **Chuyển ID từ query sang path:** vẫn là URL và vẫn có các đường rò rỉ tương tự.
-- **Cho rằng HTTPS bảo vệ URL khỏi log:** HTTPS bảo vệ đường truyền, không ngăn browser, proxy hoặc server ghi URL.
-- **Che ID trong log ứng dụng nhưng quên gateway/APM:** mọi lớp thu thập request đều cần chính sách redaction.
-- **Dùng header rồi cho rằng không thể rò rỉ:** header có thể bị ghi lại bởi middleware, tracing hoặc proxy.
-- **Ghi toàn bộ request/response để tiện debug:** có thể làm lộ `Cookie`, `Set-Cookie`, `Authorization` và custom token headers.
-- **Dùng session ID làm correlation ID:** người đọc log có thể có được credential; correlation ID phải độc lập và không có quyền xác thực.
-- **Yêu cầu người dùng gửi cookie trong ticket:** biến kênh hỗ trợ thành nơi lưu secret có thể bị chia sẻ rộng.
-- **Chỉ xóa cookie khi logout:** session phía server có thể vẫn còn hiệu lực cho đến khi hết hạn.
+- **Putting the session ID in a query string for debugging:** The URL gets saved in history, access logs, analytics, and can appear in `Referer`.
+- **Moving the ID from query string to path:** Still a URL, carrying the same leak paths.
+- **Assuming HTTPS protects URLs from logs:** HTTPS protects transit, not browsers, proxies, or servers from logging URLs.
+- **Masking IDs in application logs while forgetting gateways/APM:** Every request-collecting layer needs a redaction policy.
+- **Using headers and assuming they cannot leak:** Headers can still be recorded by middleware, tracing, or proxies.
+- **Logging full requests/responses for convenience:** Exposes `Cookie`, `Set-Cookie`, `Authorization`, and custom token headers.
+- **Using the session ID as a correlation ID:** Log readers gain a credential; correlation IDs must be independent and grant no authentication.
+- **Asking users to paste cookies into support tickets:** Turns support channels into broadly accessible stores of secrets.
+- **Only clearing cookies on logout:** The server-side session may stay active until expiration.
 
-## 11. Checklist triển khai
+## 11. Implementation Checklist
 
-Trước khi phát hành, xác nhận:
+Before release, verify:
 
-- [ ] Session ID được coi là bearer credential và được sinh bằng cơ chế ngẫu nhiên an toàn.
-- [ ] Browser dùng cookie `HttpOnly`, `Secure` và `SameSite` phù hợp.
-- [ ] Client đặc biệt dùng header resolver qua HTTPS, có chính sách lưu trữ và thu hồi rõ ràng.
-- [ ] Không có session ID trong query string, path, URL rewriting, redirect hoặc link chia sẻ.
-- [ ] Access log, application log, proxy, gateway, WAF, APM và tracing đã che các header/cookie nhạy cảm.
-- [ ] Response chứa dữ liệu riêng được cache theo chính sách phù hợp; không phát tán `Set-Cookie` trong báo cáo.
-- [ ] Correlation ID độc lập với session ID và được dùng để hỗ trợ điều tra.
-- [ ] CSRF protection được duy trì với xác thực dựa trên cookie.
-- [ ] Session ID được thay đổi sau xác thực theo cơ chế chống session fixation.
-- [ ] Logout invalidate session và xóa cookie/token phía client.
-- [ ] Có test marker giả để phát hiện session ID trong log, trace, analytics và artifact CI.
+- [ ] Session IDs are treated as bearer credentials and generated with a cryptographically secure random mechanism.
+- [ ] Browsers use cookies with appropriate `HttpOnly`, `Secure`, and `SameSite` flags.
+- [ ] Special clients use a header resolver over HTTPS with clear storage and revocation policies.
+- [ ] No session IDs appear in query strings, paths, URL rewriting, redirects, or shared links.
+- [ ] Access logs, application logs, proxies, gateways, WAFs, APMs, and tracing redact sensitive headers/cookies.
+- [ ] Responses with private data are cached under appropriate policies; `Set-Cookie` is never exposed in reports.
+- [ ] Correlation IDs are independent of session IDs and used for troubleshooting.
+- [ ] CSRF protection is maintained for cookie-based authentication.
+- [ ] Session IDs are rotated after authentication per session fixation protection.
+- [ ] Logout invalidates the session and deletes client-side cookies/tokens.
+- [ ] Fake marker tests exist to catch session IDs in logs, traces, analytics, and CI artifacts.
 
-## 12. Tự kiểm tra kiến thức
+## 12. Knowledge Self-Check
 
-Bạn đã nắm được nội dung nếu có thể giải thích:
+You have mastered this topic if you can explain:
 
-- Vì sao session ID cần được bảo vệ như bearer credential?
-- Những nơi nào có thể lưu URL chứa session ID và vì sao `Referer` làm tăng rủi ro?
-- Vì sao cookie `HttpOnly; Secure` thường phù hợp cho browser?
-- Khi nào `HeaderHttpSessionIdResolver` phù hợp và vì sao header vẫn cần redaction?
-- Correlation ID khác session ID như thế nào?
-- Cần che những header và trường nào trong access log, APM và tracing?
-- Vì sao HTTPS, CORS hoặc việc xóa cookie đơn lẻ không đủ để giải quyết toàn bộ rủi ro?
-- Làm thế nào kiểm thử để phát hiện session ID bị ghi vào dữ liệu có thể chia sẻ?
+- Why must a session ID be protected like a bearer credential?
+- Where can URLs containing session IDs be stored, and why does `Referer` increase risk?
+- Why are `HttpOnly; Secure` cookies usually suitable for browsers?
+- When is `HeaderHttpSessionIdResolver` appropriate, and why do headers still require redaction?
+- How does a correlation ID differ from a session ID?
+- Which headers and fields must be redacted in access logs, APM, and tracing?
+- Why are HTTPS, CORS, or clearing a cookie alone insufficient to eliminate all risks?
+- How can you test to catch session IDs being written into shareable data?
 
-Định danh phiên chỉ nên xuất hiện trong kênh truyền được kiểm soát và ở nơi thật sự cần để server nhận ra phiên. Với trình duyệt, cookie bảo mật thường là lựa chọn phù hợp; với client đặc biệt, header resolver có thể đáp ứng yêu cầu nếu được bảo vệ như secret. URL, log, tracing, analytics và ticket hỗ trợ nên dùng correlation ID hoặc metadata không có quyền xác thực, không dùng session ID.
+Session identifiers should appear only in controlled transport channels and only where strictly needed for the server to recognize a session. For browsers, secure cookies are generally the right choice; for special clients, a header resolver can meet requirements when protected like a secret. URLs, logs, tracing, analytics, and support tickets should use correlation IDs or non-authenticating metadata, never session IDs.

@@ -1,31 +1,31 @@
-# Affordance là gì
+# What Is an Affordance
 
-## Mục tiêu
+## Objectives
 
-Một REST resource không chỉ cung cấp dữ liệu và các URI. Resource còn có thể mô tả những thao tác client có thể thực hiện trên nó, ví dụ xem chi tiết, cập nhật, hủy hoặc tìm kiếm. Trong hypermedia, mô tả về một thao tác khả dụng như vậy được gọi là affordance.
+A REST resource does more than provide data and URIs. A resource can also describe the operations a client can perform on it, such as viewing details, updating, canceling, or searching. In hypermedia, a description of such an available operation is called an affordance.
 
-Spring HATEOAS gắn affordance với một Link. Link cho biết đích và quan hệ của đích với representation hiện tại; affordance bổ sung thông tin về cách tương tác với đích, chẳng hạn HTTP method, kiểu dữ liệu đầu vào, kiểu dữ liệu đầu ra và query parameters. Các media type hypermedia có thể chuyển metadata này thành cấu trúc phù hợp cho client.
+Spring HATEOAS attaches an affordance to a Link. A Link indicates the target and the target's relation to the current representation; an affordance adds information about how to interact with the target, such as the HTTP method, input data type, output data type, and query parameters. Hypermedia media types can translate this metadata into a suitable structure for the client.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích affordance và phân biệt affordance với Link thông thường.
-- Hiểu các thông tin mà affordance mô tả cho một thao tác.
-- Tạo affordance từ controller method bằng afford(methodOn(...)).
-- Gắn nhiều affordance vào cùng một link.
-- Dựng affordance thủ công bằng Affordances.
-- Nhận biết cách HAL-FORMS biểu diễn affordance và kiểm thử metadata.
-- Hiểu giới hạn của affordance về bảo mật và tính hợp lệ của request.
+- Explain what an affordance is and distinguish an affordance from a regular Link.
+- Understand the information an affordance describes for an operation.
+- Create an affordance from a controller method using afford(methodOn(...)).
+- Attach multiple affordances to the same link.
+- Build an affordance manually using Affordances.
+- Recognize how HAL-FORMS represents affordances and test the metadata.
+- Understand the limitations of affordances regarding security and request validity.
 
-## Affordance là gì?
+## What Is an Affordance?
 
-Affordance mô tả một khả năng tương tác mà server công bố cho client. Ví dụ, một đơn hàng có thể cho phép:
+An affordance describes an interaction capability that the server advertises to the client. For example, an order might allow:
 
-- Đọc thông tin đơn hàng bằng GET.
-- Thay thế toàn bộ thông tin được phép cập nhật bằng PUT.
-- Cập nhật một phần thuộc tính bằng PATCH.
-- Hủy đơn hàng bằng POST tới một endpoint hành động.
+- Reading order information with GET.
+- Replacing all updatable information with PUT.
+- Partially updating properties with PATCH.
+- Canceling the order with POST to an action endpoint.
 
-Một link thông thường có thể công bố:
+A regular link might advertise:
 
 ~~~json
 {
@@ -37,47 +37,47 @@ Một link thông thường có thể công bố:
 }
 ~~~
 
-Client biết URI của đơn hàng. Tuy nhiên, chỉ từ href và relation self, client chưa biết hợp đồng cập nhật: có hỗ trợ PUT hay PATCH không, cần gửi payload nào, payload có trường gì và media type nào được chấp nhận.
+The client knows the order's URI. However, from href and the self relation alone, the client does not yet know the update contract: whether PUT or PATCH is supported, what payload needs to be sent, what fields the payload has, and which media types are accepted.
 
-Khi link có thêm affordances, server có thể mô tả các thao tác gắn với chính URI đó. Ví dụ, cùng URI /api/orders/42 có thể hỗ trợ GET để đọc, PUT để thay thế và PATCH để cập nhật một phần. Affordance cho client biết cách sử dụng URI theo hợp đồng mà server công bố.
+When a link includes affordances, the server can describe the operations associated with that exact URI. For example, the same URI /api/orders/42 can support GET to read, PUT to replace, and PATCH to partially update. Affordances tell the client how to use the URI according to the contract advertised by the server.
 
-Affordance không nhất thiết tạo ra một URI mới. Nhiều thao tác có thể cùng trỏ tới một URI nhưng dùng HTTP method hoặc payload khác nhau. Đây là lý do Spring HATEOAS cho phép gắn nhiều affordances vào một Link.
+An affordance does not necessarily create a new URI. Multiple operations can point to the same URI while using different HTTP methods or payloads. This is why Spring HATEOAS allows attaching multiple affordances to a single Link.
 
-## Link và affordance bổ sung cho nhau
+## Links and Affordances Complement Each Other
 
-| Thành phần | Câu hỏi được trả lời | Ví dụ |
+| Component | Question Answered | Example |
 |---|---|---|
-| href | Gửi request tới đâu? | /api/orders/42 |
-| rel | URI này có quan hệ gì với resource hiện tại? | self, orders, cancel |
-| HTTP method trong affordance | Client có thể dùng thao tác HTTP nào? | GET, PUT, PATCH |
-| Input model | Client cần gửi dữ liệu đầu vào nào? | ReplaceOrderRequest |
-| Output model | Thao tác dự kiến trả về kiểu representation nào? | OrderRepresentation |
-| Query parameters | Có tham số truy vấn nào được hỗ trợ? | status, page, size |
-| Tên affordance | Client hoặc giao diện có thể nhận diện thao tác ra sao? | replaceOrder, searchOrders |
+| href | Where should the request be sent? | /api/orders/42 |
+| rel | How does this URI relate to the current resource? | self, orders, cancel |
+| HTTP method in affordance | Which HTTP operation can the client use? | GET, PUT, PATCH |
+| Input model | What input data does the client need to send? | ReplaceOrderRequest |
+| Output model | What representation type is the operation expected to return? | OrderRepresentation |
+| Query parameters | Which query parameters are supported? | status, page, size |
+| Affordance name | How can the client or UI identify the operation? | replaceOrder, searchOrders |
 
-Relation và affordance không thay thế nhau. Relation mô tả ngữ nghĩa của link; affordance mô tả thao tác gắn với link. Ví dụ, relation self nói link trỏ tới chính resource, còn affordance trên link đó có thể mô tả PUT và PATCH.
+Relations and affordances do not replace each other. A relation describes the semantics of the link; an affordance describes the operation attached to the link. For example, the self relation states that the link points to the resource itself, while affordances on that link can describe PUT and PATCH.
 
-Affordance cũng không phải một biểu mẫu HTML. Nó là metadata có cấu trúc về thao tác và payload. Một hypermedia media type như HAL-FORMS có thể chuyển metadata đó thành template để client hoặc công cụ như HAL Explorer hiển thị biểu mẫu tương tác.
+An affordance is also not an HTML form. It is structured metadata about an operation and its payload. A hypermedia media type such as HAL-FORMS can turn that metadata into a template so a client or a tool like HAL Explorer can render an interactive form.
 
-## Các thông tin một affordance có thể mô tả
+## Information an Affordance Can Describe
 
-Spring HATEOAS xây dựng affordance tổng quát từ các thông tin như:
+Spring HATEOAS builds a generic affordance from information such as:
 
-- **Target link:** link mà thao tác hướng tới.
-- **HTTP method:** GET, POST, PUT, PATCH, DELETE hoặc method khác.
-- **Input payload:** kiểu dữ liệu client gửi trong request body.
-- **Output payload:** kiểu dữ liệu mà thao tác dự kiến trả về.
-- **Query parameters:** tham số truy vấn được endpoint hỗ trợ.
-- **Input media type:** media type mà server chấp nhận cho payload.
-- **Name:** tên nhận diện affordance, có thể được chỉ định hoặc suy ra.
+- **Target link:** the link that the operation targets.
+- **HTTP method:** GET, POST, PUT, PATCH, DELETE, or another method.
+- **Input payload:** the data type the client sends in the request body.
+- **Output payload:** the data type the operation is expected to return.
+- **Query parameters:** query parameters supported by the endpoint.
+- **Input media type:** the media type the server accepts for the payload.
+- **Name:** the identifying name of the affordance, which can be specified or inferred.
 
-Không phải media type nào cũng biểu diễn được toàn bộ metadata này. Spring HATEOAS giữ mô tả affordance ở dạng tổng quát, sau đó media type cụ thể quyết định cách serialize. HAL-FORMS có thể biểu diễn HTTP method và các thuộc tính của form; một định dạng chỉ biểu diễn link có thể không hiển thị toàn bộ mô tả đầu vào.
+Not every media type can represent all of this metadata. Spring HATEOAS keeps the affordance description in a generic form, and each specific media type decides how to serialize it. HAL-FORMS can represent the HTTP method and form properties; a format that only represents links might not display the full input description.
 
-## Tạo affordance từ controller method
+## Creating Affordances from Controller Methods
 
-Đây là cách phổ biến khi ứng dụng dùng Spring MVC. Spring HATEOAS có thể phân tích mapping và chữ ký method để suy ra thông tin thao tác. Dùng methodOn(...) để tham chiếu method, afford(...) để tạo affordance từ method đó, rồi gắn nó vào Link bằng andAffordance(...).
+This is the common approach when an application uses Spring MVC. Spring HATEOAS can inspect the mapping and method signature to infer operation information. Use methodOn(...) to reference the method, afford(...) to create an affordance from that method, and attach it to a Link with andAffordance(...).
 
-Giả sử controller cung cấp endpoint đọc, thay thế và cập nhật một phần đơn hàng:
+Suppose a controller provides endpoints to read, replace, and partially update an order:
 
 ~~~java
 import java.util.UUID;
@@ -97,7 +97,7 @@ class OrderController {
 
     @GetMapping("/{id}")
     OrderRepresentation findOne(@PathVariable UUID id) {
-        // Đọc đơn hàng.
+        // Read the order.
         return null;
     }
 
@@ -105,7 +105,7 @@ class OrderController {
     OrderRepresentation replaceOrder(
             @PathVariable UUID id,
             @RequestBody ReplaceOrderRequest request) {
-        // Thay thế các trường được phép cập nhật.
+        // Replace the updatable fields.
         return null;
     }
 
@@ -113,13 +113,13 @@ class OrderController {
     OrderRepresentation patchOrder(
             @PathVariable UUID id,
             @RequestBody PatchOrderRequest request) {
-        // Cập nhật một phần đơn hàng.
+        // Partially update the order.
         return null;
     }
 }
 ~~~
 
-Request representation có thể khai báo các ràng buộc mà HAL-FORMS dùng để mô tả input properties:
+Request representations can declare constraints that HAL-FORMS uses to describe input properties:
 
 ~~~java
 import jakarta.validation.constraints.NotNull;
@@ -133,7 +133,7 @@ record PatchOrderRequest(String note) {
 }
 ~~~
 
-Khi tạo representation cho một đơn hàng, gắn affordances của hai method cập nhật vào link self:
+When creating the representation for an order, attach the affordances of the two update methods to the self link:
 
 ~~~java
 import java.util.UUID;
@@ -160,36 +160,36 @@ EntityModel<OrderRepresentation> toModel(Order order) {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-1. linkTo(methodOn(...).findOne(id)) tạo link self từ mapping GET.
-2. afford(methodOn(...).replaceOrder(id, null)) mô tả thao tác PUT.
-3. afford(methodOn(...).patchOrder(id, null)) mô tả thao tác PATCH.
-4. andAffordance(...) gắn từng thao tác vào cùng link self.
+1. linkTo(methodOn(...).findOne(id)) creates the self link from the GET mapping.
+2. afford(methodOn(...).replaceOrder(id, null)) describes the PUT operation.
+3. afford(methodOn(...).patchOrder(id, null)) describes the PATCH operation.
+4. andAffordance(...) attaches each operation to the same self link.
 
-methodOn(...) tạo proxy để ghi nhận method và tham số; nó không thực thi controller, không gọi service và không gửi request. null ở vị trí request body chỉ là giá trị placeholder khi tham chiếu method. Spring HATEOAS phân tích chữ ký và annotation như @PutMapping, @PatchMapping, @RequestBody để suy ra metadata cho affordance.
+methodOn(...) creates a proxy to record the method and its parameters; it does not execute the controller, call services, or send a request. null in the request body position is only a placeholder value when referencing the method. Spring HATEOAS inspects the signature and annotations such as @PutMapping, @PatchMapping, and @RequestBody to infer metadata for the affordance.
 
-Kiểu trả về của method được tham chiếu qua methodOn cần hỗ trợ proxy theo cơ chế của Spring HATEOAS. Nếu method trả về kiểu không thể proxy, hãy dùng cách tạo link hoặc affordance khác được API hỗ trợ thay vì giả định mọi chữ ký đều dùng được với methodOn.
+The return type of a method referenced via methodOn must support proxying under Spring HATEOAS's mechanism. If a method returns a type that cannot be proxied, use another API-supported way to create the link or affordance instead of assuming every signature works with methodOn.
 
-Đối với path variable, giá trị ID được dùng để tạo URI đích. Các tham số khác không nhất thiết được đưa vào href; query parameters và payload được mô tả theo mapping cùng metadata của method. Không truyền dữ liệu nghiệp vụ thật vào vị trí body chỉ để tạo affordance.
+For path variables, the ID value is used to build the target URI. Other parameters are not necessarily included in href; query parameters and payloads are described from the mapping along with the method's metadata. Do not pass real business data into the body position just to create an affordance.
 
-## Một link có thể có nhiều affordances
+## One Link Can Have Multiple Affordances
 
-Một resource detail thường có link self duy nhất, nhưng có thể hỗ trợ nhiều thao tác trên cùng URI:
+A detail resource usually has a single self link, yet can support multiple operations on the same URI:
 
-| Link | Affordance | Input | Ý nghĩa |
+| Link | Affordance | Input | Meaning |
 |---|---|---|---|
-| self | GET | Không có body | Đọc resource. |
-| self | PUT | ReplaceOrderRequest | Thay thế dữ liệu được phép cập nhật. |
-| self | PATCH | PatchOrderRequest | Cập nhật một phần dữ liệu. |
+| self | GET | No body | Read the resource. |
+| self | PUT | ReplaceOrderRequest | Replace updatable data. |
+| self | PATCH | PatchOrderRequest | Partially update data. |
 
-Điều này khác với việc tạo ba link có cùng href nhưng relation tùy ý. Affordances cho phép gắn các cách tương tác khác nhau vào link có ý nghĩa ngữ nghĩa đã được công bố.
+This differs from creating three links with the same href but arbitrary relations. Affordances let you attach different ways of interacting to a link that already has an established semantic meaning.
 
-Nếu hành động có URI riêng, ví dụ /api/orders/42/cancellation, hãy tạo link relation cancel tới endpoint đó và có thể gắn affordance POST tương ứng. Chọn cách biểu diễn dựa trên thiết kế resource và hợp đồng HTTP của API.
+If an action has its own URI, such as /api/orders/42/cancellation, create a link with the cancel relation pointing to that endpoint and optionally attach the corresponding POST affordance. Choose the representation based on your resource design and the API's HTTP contract.
 
-## Dựng affordance thủ công bằng Affordances
+## Building Affordances Manually with Affordances
 
-Không phải lúc nào thao tác cũng tương ứng trực tiếp với một controller method. Có thể cần mô tả affordance từ HTTP method, kiểu payload và query parameters. Spring HATEOAS cung cấp API Affordances cho trường hợp này:
+An operation does not always correspond directly to a controller method. You may need to describe an affordance from an HTTP method, payload types, and query parameters. Spring HATEOAS provides the Affordances API for this case:
 
 ~~~java
 import org.springframework.hateoas.Link;
@@ -212,20 +212,20 @@ Link collectionWithActions = Affordances.of(employeeCollection)
         .toLink();
 ~~~
 
-Đoạn code mô tả hai affordances trên cùng link collection:
+This code describes two affordances on the same collection link:
 
-- POST nhận và trả về model Employee, được đặt tên createEmployee.
-- GET trả về Employee, đồng thời công bố hai query parameters tùy chọn name và role, được đặt tên searchEmployees.
+- POST accepts and returns the Employee model, named createEmployee.
+- GET returns Employee while advertising two optional query parameters name and role, named searchEmployees.
 
-Affordances.of(link) tạo ngữ cảnh từ link hiện có. afford(HttpMethod) bắt đầu mô tả thao tác. Các phương thức withInput(...), withOutput(...) hoặc withInputAndOutput(...) khai báo kiểu payload. addParameters(...) bổ sung query parameters. andAfford(...) kết thúc affordance hiện tại và bắt đầu mô tả thao tác tiếp theo. toLink() trả về link đã gắn metadata affordance.
+Affordances.of(link) creates a context from an existing link. afford(HttpMethod) starts describing an operation. Methods like withInput(...), withOutput(...), or withInputAndOutput(...) declare payload types. addParameters(...) adds query parameters. andAfford(...) finishes the current affordance and begins describing the next operation. toLink() returns the link with affordance metadata attached.
 
-Sử dụng cách dựng thủ công khi metadata không thể suy ra từ controller method hoặc khi cần mô tả một giao diện truy vấn đặc biệt. Nếu thao tác đã được khai báo rõ trong Spring MVC, cách tham chiếu method thường giúp tránh lặp lại HTTP method, payload type và query parameter.
+Use manual construction when metadata cannot be inferred from a controller method or when you need to describe a custom query interface. If the operation is already clearly declared in Spring MVC, referencing the method usually avoids repeating the HTTP method, payload type, and query parameters.
 
-## HAL-FORMS biểu diễn affordance như thế nào?
+## How Does HAL-FORMS Represent Affordances?
 
-HAL cơ bản tập trung vào links và embedded resources. HAL-FORMS mở rộng HAL để mô tả các thao tác tương tác bằng _templates. Mỗi template có thể khai báo HTTP method, target, content type, title và danh sách properties mà client gửi.
+Basic HAL focuses on links and embedded resources. HAL-FORMS extends HAL to describe interactive operations using _templates. Each template can declare an HTTP method, target, content type, title, and a list of properties that the client sends.
 
-Để bật HAL-FORMS trong cấu hình Spring HATEOAS:
+To enable HAL-FORMS in Spring HATEOAS configuration:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -238,14 +238,14 @@ class HypermediaConfiguration {
 }
 ~~~
 
-Client yêu cầu media type application/prs.hal-forms+json qua header Accept. Khi response có affordances, serializer HAL-FORMS có thể chuyển chúng thành các template:
+The client requests the application/prs.hal-forms+json media type via the Accept header. When the response contains affordances, the HAL-FORMS serializer can convert them into templates:
 
 ~~~http
 GET /api/orders/42
 Accept: application/prs.hal-forms+json
 ~~~
 
-Ví dụ response rút gọn:
+Abbreviated example response:
 
 ~~~json
 {
@@ -283,52 +283,52 @@ Ví dụ response rút gọn:
 }
 ~~~
 
-Tên template thường được suy ra từ tên controller method mà affordance tham chiếu, trừ khi tên được cấu hình tường minh. Nếu chỉ có một template, HAL-FORMS dùng tên default; khi có nhiều template, chúng có thể được nhận diện bằng tên affordance. Ví dụ trên minh họa cách client có thể khám phá hai thao tác cập nhật; hình dạng và thuộc tính thực tế phụ thuộc input model, annotation, cấu hình và phiên bản thư viện.
+The template name is usually inferred from the name of the controller method that the affordance references, unless a name is explicitly configured. If there is only one template, HAL-FORMS uses the name default; when there are multiple templates, they can be identified by the affordance name. The example above illustrates how a client can discover two update operations; the actual shape and properties depend on the input model, annotations, configuration, and library version.
 
-HAL-FORMS có thể suy ra một phần metadata thuộc tính từ kiểu input và các annotation validation. Ví dụ:
+HAL-FORMS can infer part of the property metadata from the input type and validation annotations. For example:
 
-- @NotNull có thể làm property được mô tả là bắt buộc.
-- @Pattern có thể cung cấp biểu thức kiểm tra định dạng.
-- @Size, @Min, @Max có thể cung cấp giới hạn độ dài hoặc giá trị.
-- @Email có thể giúp suy ra kiểu input phù hợp.
+- @NotNull can cause a property to be described as required.
+- @Pattern can provide a format validation expression.
+- @Size, @Min, and @Max can provide length or value bounds.
+- @Email can help infer an appropriate input type.
 
-Trong ví dụ controller, consumes = application/json cho phép HAL-FORMS công bố contentType của template. Thuộc tính required mặc định là false nên serializer hiện hành có thể lược bỏ required=false; @NotNull làm trường shippingAddress được mô tả là bắt buộc.
+In the controller example, consumes = application/json allows HAL-FORMS to advertise the template's contentType. The required attribute defaults to false so the current serializer may omit required=false; @NotNull causes the shippingAddress field to be described as required.
 
-Vì vậy, nên dùng request representation riêng làm input model. Kiểu này mô tả chính xác dữ liệu client được phép gửi, các trường bắt buộc và ràng buộc đầu vào. Không dùng entity persistence trực tiếp làm form payload nếu nó chứa trường nội bộ hoặc trường client không được quyền sửa.
+Therefore, you should use a dedicated request representation as the input model. This type accurately describes the data the client is allowed to send, the required fields, and the input constraints. Do not use a persistence entity directly as a form payload if it contains internal fields or fields the client is not authorized to modify.
 
-HAL-FORMS là một media type riêng, không đồng nghĩa với HAL JSON. Client cần thương lượng đúng media type và xử lý _templates theo đặc tả HAL-FORMS. Một client chỉ hiểu HAL cơ bản có thể bỏ qua metadata affordance đặc thù của HAL-FORMS.
+HAL-FORMS is a separate media type, not synonymous with HAL JSON. The client must negotiate the right media type and process _templates according to the HAL-FORMS specification. A client that only understands basic HAL may ignore HAL-FORMS-specific affordance metadata.
 
-## Affordance giúp client khám phá hành động
+## Affordances Help Clients Discover Actions
 
-Khi response công bố affordance, client có thể:
+When a response advertises affordances, a client can:
 
-1. Đọc link để biết target URI.
-2. Đọc affordance để biết HTTP method và payload cần chuẩn bị.
-3. Dựa vào input metadata để tạo form hoặc request body.
-4. Gửi request tới target với method và media type phù hợp.
-5. Đọc response tiếp theo để khám phá các links và affordances mới.
+1. Read the link to know the target URI.
+2. Read the affordance to know the HTTP method and payload to prepare.
+3. Rely on input metadata to build a form or request body.
+4. Send a request to the target with the appropriate method and media type.
+5. Read the next response to discover new links and affordances.
 
-Client không cần mã hóa cứng mọi URL và thao tác theo từng trạng thái của resource. Server có thể công bố thao tác phù hợp với resource hiện tại; khi trạng thái thay đổi, representation mới có thể công bố tập affordances khác.
+The client does not need to hardcode every URL and operation for each state of a resource. The server can advertise operations appropriate for the current resource; when the state changes, the new representation can advertise a different set of affordances.
 
-Ví dụ, đơn hàng PENDING có thể công bố affordance cancel, còn đơn hàng SHIPPED không công bố affordance đó. Đây là cách server diễn đạt khả năng tương tác dựa trên trạng thái hiện tại. Client vẫn cần xử lý lỗi nếu trạng thái thay đổi giữa lúc đọc representation và lúc gửi request.
+For example, a PENDING order may advertise a cancel affordance, whereas a SHIPPED order does not advertise that affordance. This is how the server expresses interaction capabilities based on the current state. The client still needs to handle errors if the state changes between reading the representation and sending the request.
 
-## Affordance không thay thế bảo mật hoặc validation
+## Affordances Do Not Replace Security or Validation
 
-Affordance là metadata mô tả thao tác, không phải cơ chế cấp quyền. Việc response chứa affordance cancel không chứng minh client chắc chắn được phép hủy tại thời điểm request đến. Endpoint vẫn phải:
+An affordance is metadata describing an operation, not an authorization mechanism. Having a cancel affordance in the response does not prove that the client is definitely permitted to cancel at the time the request arrives. The endpoint must still:
 
-- Xác thực danh tính request.
-- Kiểm tra quyền truy cập và quyền thực hiện thao tác.
-- Kiểm tra trạng thái resource mới nhất.
-- Validate payload theo quy tắc nghiệp vụ.
-- Trả status HTTP thích hợp nếu thao tác không còn hợp lệ.
+- Authenticate the request identity.
+- Check access permissions and permission to perform the operation.
+- Check the latest resource state.
+- Validate the payload against business rules.
+- Return an appropriate HTTP status if the operation is no longer valid.
 
-Tương tự, việc HAL-FORMS mô tả property là required hoặc cung cấp regex không thay thế validation phía server. Client có thể bỏ qua metadata hoặc gửi payload sai; server luôn là nơi thực thi quy tắc.
+Similarly, HAL-FORMS describing a property as required or providing a regex does not replace server-side validation. A client can ignore metadata or send an invalid payload; the server is always the place that enforces rules.
 
-Chỉ công bố các thao tác mà client trong ngữ cảnh hiện tại nên khám phá. Nếu khả năng thao tác phụ thuộc người dùng, tenant hoặc trạng thái nghiệp vụ, hãy tạo representation dựa trên ngữ cảnh phù hợp và vẫn kiểm tra quyền ở endpoint.
+Only advertise operations that a client in the current context should discover. If operation availability depends on the user, tenant, or business state, build the representation based on the appropriate context and still enforce permission checks at the endpoint.
 
-## Kiểm thử affordance
+## Testing Affordances
 
-Kiểm thử nên xác minh cả link đích lẫn metadata thao tác. Với HAL-FORMS, MockMvc có thể kiểm tra template và method:
+Tests should verify both the target link and the operation metadata. With HAL-FORMS, MockMvc can verify templates and methods:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -350,38 +350,38 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
                 .value("patch"));
 ~~~
 
-Tên template trong assertion phải khớp tên affordance thực tế mà ứng dụng phát ra. Nếu dùng tên mặc định từ controller method, kiểm tra đúng tên method; nếu đặt tên tường minh qua API dựng thủ công, kiểm tra tên đã cấu hình.
+The template name in the assertion must match the actual affordance name emitted by the application. If using the default name from a controller method, check the exact method name; if explicitly named through the manual builder API, check the configured name.
 
-Nên kiểm tra thêm:
+You should also verify:
 
-- Input properties, required, type và contentType đúng với request model.
-- Link target của affordance trỏ tới endpoint mong đợi.
-- Resource ở trạng thái không cho phép thao tác thì không công bố affordance tương ứng.
-- Client gửi request hợp lệ tới endpoint và nhận response đúng.
-- Request thiếu quyền, sai payload hoặc trạng thái không hợp lệ vẫn bị server từ chối.
+- Input properties, required, type, and contentType match the request model.
+- The affordance's target link points to the expected endpoint.
+- A resource in a state that disallows an operation does not advertise the corresponding affordance.
+- A client sending a valid request to the endpoint receives the expected response.
+- Requests lacking permissions, with invalid payloads, or in an invalid state are still rejected by the server.
 
-Nếu ứng dụng hỗ trợ cả HAL và HAL-FORMS, kiểm thử từng media type riêng. Không suy luận rằng metadata được hiển thị giống nhau ở mọi hypermedia format.
+If the application supports both HAL and HAL-FORMS, test each media type separately. Do not assume that metadata is rendered identically across all hypermedia formats.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-- **Nhầm affordance với link:** link cung cấp đích và relation; affordance mô tả cách tương tác với đích.
-- **Cho rằng relation edit đã mô tả đủ thao tác:** relation không tự cho biết PUT hay PATCH, payload hoặc media type.
-- **Tạo một URI cho mỗi HTTP method dù không cần:** nhiều thao tác có thể cùng gắn vào một link khi target URI giống nhau.
-- **Nghĩ methodOn(...) thực thi controller:** methodOn chỉ ghi nhận method invocation để phân tích mapping và metadata.
-- **Truyền payload thật khi tạo affordance:** dùng null làm placeholder ở vị trí @RequestBody; không gửi request body trong lúc xây link.
-- **Mặc định mọi media type đều hiển thị affordance:** metadata được chuyển đổi theo khả năng của từng media type. HAL-FORMS cung cấp _templates.
-- **Dùng entity persistence làm input model:** request representation riêng giúp kiểm soát trường và validation mà client được phép gửi.
-- **Coi affordance là quyền truy cập:** server vẫn phải xác thực, phân quyền và kiểm tra trạng thái khi request đến.
-- **Không kiểm thử hợp đồng template:** đổi tên method hoặc input model có thể làm tên template và properties thay đổi, ảnh hưởng client.
+- **Confusing affordances with links:** a link provides the target and relation; an affordance describes how to interact with the target.
+- **Assuming the edit relation describes the entire operation:** a relation does not by itself indicate PUT or PATCH, the payload, or the media type.
+- **Creating a separate URI for each HTTP method unnecessarily:** multiple operations can be attached to the same link when the target URI is the same.
+- **Thinking methodOn(...) executes the controller:** methodOn only records a method invocation to inspect mapping and metadata.
+- **Passing a real payload when creating an affordance:** use null as a placeholder in the @RequestBody position; do not send a request body while building links.
+- **Assuming every media type renders affordances:** metadata is transformed according to each media type's capabilities. HAL-FORMS provides _templates.
+- **Using a persistence entity as the input model:** a dedicated request representation helps control the fields and validation that clients are allowed to send.
+- **Treating affordances as access permissions:** the server must still authenticate, authorize, and check state when the request arrives.
+- **Not testing the template contract:** renaming a method or changing the input model can alter template names and properties, affecting clients.
 
-## Quy trình thiết kế affordance
+## Affordance Design Workflow
 
-1. Xác định resource và link mà client cần điều hướng tới.
-2. Liệt kê các thao tác hợp lệ trên target, cùng HTTP method của từng thao tác.
-3. Khai báo controller method với input/output model và mapping phù hợp.
-4. Dùng afford(methodOn(...)) để suy ra metadata từ method, hoặc dùng Affordances khi cần mô tả thủ công.
-5. Gắn một hoặc nhiều affordances vào Link bằng andAffordance(...).
-6. Chọn media type có khả năng biểu diễn metadata cần công bố, ví dụ HAL-FORMS cho form templates.
-7. Kiểm thử link, method, payload properties, template name và hành vi endpoint thực tế.
+1. Identify the resource and the link the client needs to navigate to.
+2. List the valid operations on the target, along with the HTTP method for each operation.
+3. Declare controller methods with appropriate input/output models and mappings.
+4. Use afford(methodOn(...)) to infer metadata from a method, or use Affordances when manual description is needed.
+5. Attach one or more affordances to a Link using andAffordance(...).
+6. Choose a media type capable of representing the metadata to advertise, such as HAL-FORMS for form templates.
+7. Test the link, method, payload properties, template name, and actual endpoint behavior.
 
-Affordance giúp REST API công bố không chỉ nơi client có thể đi tới mà còn cách client có thể tương tác với resource. Khi Spring HATEOAS gắn affordance vào Link và media type chuyển metadata thành định dạng phù hợp, client có thể khám phá thao tác, chuẩn bị payload và tiếp tục điều hướng theo hợp đồng hypermedia do server cung cấp.
+Affordances help a REST API advertise not only where a client can go, but also how a client can interact with a resource. When Spring HATEOAS attaches affordances to a Link and the media type converts metadata into an appropriate format, clients can discover operations, prepare payloads, and continue navigating according to the hypermedia contract provided by the server.

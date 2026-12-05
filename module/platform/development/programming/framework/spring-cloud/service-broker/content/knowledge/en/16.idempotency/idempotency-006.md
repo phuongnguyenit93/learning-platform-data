@@ -1,106 +1,106 @@
-# Kiểm soát hai yêu cầu cạnh tranh trên cùng instance hoặc binding
+# Controlling Two Competing Requests on the Same Instance or Binding
 
-Service broker thường nhận nhiều request gần như cùng lúc. Nền tảng có thể gửi lại một request sau timeout trong khi request đầu vẫn đang chạy; hai người dùng có thể cùng cập nhật một service instance; một ứng dụng có thể bind trong lúc nền tảng đang deprovision instance; hoặc hai worker có thể tiếp tục cùng một operation sau khi lease cũ hết hạn. Nếu mỗi request chỉ đọc trạng thái rồi tự thực hiện, broker có thể tạo tài nguyên trùng, ghi đè cấu hình mới bằng dữ liệu cũ, cấp credentials cho instance đang bị xóa hoặc giải phóng quota nhiều lần.
+A service broker often receives multiple requests almost simultaneously. The platform may resend a request after a timeout while the first request is still running; two users may update the same service instance at the same time; an application may bind while the platform is deprovisioning the instance; or two workers may resume the same operation after an old lease expires. If each request simply reads state and acts independently, the broker can create duplicate resources, overwrite a newer configuration with stale data, issue credentials for an instance being deleted, or release quota multiple times.
 
-Trong module SPRING_CLOUD_SERVICE_BROKER, cần phân biệt hai vấn đề thường bị gộp chung:
+In the `SPRING_CLOUD_SERVICE_BROKER` module, two problems that are frequently conflated must be distinguished:
 
-- **Request trùng:** cùng một ý định nghiệp vụ được gửi lại, thường do timeout hoặc retry. Broker cần idempotency để không thực hiện hiệu ứng lần thứ hai.
-- **Request cạnh tranh:** hai ý định khác nhau cùng tác động lên một instance hoặc binding. Broker cần serialization, locking hoặc optimistic concurrency để quyết định thứ tự và ngăn trạng thái không hợp lệ.
+- **Duplicate requests:** the same business intent sent again, usually due to timeouts or retries. The broker needs idempotency so it does not execute the side effect a second time.
+- **Competing requests:** two different intents acting on the same instance or binding concurrently. The broker needs serialization, locking, or optimistic concurrency to determine order and prevent invalid states.
 
-Idempotency key không tự giải quyết mọi race condition. Hai request có key khác nhau vẫn có thể cùng sửa một instance. Ngược lại, khóa database không đủ để nhận diện một request retry sau khi response đầu đã bị mất. Một thiết kế đáng tin cậy cần kết hợp định danh request, ràng buộc dữ liệu, state transition nguyên tử và cơ chế phục hồi cho công việc bất đồng bộ.
+An idempotency key does not solve every race condition on its own. Two requests with different keys can still modify the same instance at the same time. Conversely, database locking alone cannot recognize a retry request after the first response was lost. A reliable design must combine request identification, data constraints, atomic state transitions, and recovery mechanisms for asynchronous work.
 
-## 1. Những bất biến cần bảo vệ
+## 1. Invariants to Protect
 
-Trước khi chọn cơ chế khóa, hãy xác định các điều kiện luôn phải đúng trong vòng đời service instance và binding.
+Before selecting a locking mechanism, identify the conditions that must always hold throughout the service instance and binding lifecycle.
 
-| Bất biến | Ý nghĩa |
+| Invariant | Meaning |
 |---|---|
-| Mỗi instance chỉ có một operation thay đổi vòng đời đang hoạt động | Không chạy provision, update hoặc deprovision cạnh tranh trên cùng instance nếu các thao tác không tương thích |
-| Instance đang deprovision không nhận binding mới | Không cấp credentials cho consumer trong lúc tài nguyên nền tảng đang bị thu hồi |
-| Deprovision chỉ bắt đầu khi không còn binding blocking | Không xóa instance khi binding còn CREATING, BOUND hoặc UNBINDING |
-| Một binding ID chỉ đại diện một binding trong phạm vi instance | Không tạo hai principal/secret khác nhau cho cùng một định danh binding |
-| Một binding không được bind và unbind đồng thời | Không trả credentials khi quyền truy cập đang bị thu hồi |
-| Plan hiện tại chỉ đổi sau khi backend xác nhận | Không công bố cấu hình đích khi tài nguyên thực tế chưa chuyển đổi thành công |
-| Quota allocation chỉ được reserve/release có hiệu lực một lần | Request lặp không làm vượt quota hoặc giảm usage nhiều lần |
-| Worker cũ không được ghi đè kết quả của worker mới | Lease hết hạn không cho phép worker cũ tiếp tục cập nhật state |
+| Each instance has at most one active lifecycle-changing operation | Do not run competing provision, update, or deprovision operations on the same instance when they are incompatible |
+| An instance undergoing deprovision accepts no new bindings | Do not issue credentials to consumers while the underlying resource is being torn down |
+| Deprovision starts only when no blocking bindings remain | Do not delete an instance while bindings are still `CREATING`, `BOUND`, or `UNBINDING` |
+| One binding ID represents only one binding within an instance's scope | Do not create two distinct principals/secrets for the same binding identifier |
+| A binding cannot be bound and unbound concurrently | Do not return credentials while access is being revoked |
+| Current plan changes only after backend confirmation | Do not advertise the target configuration when the actual resource has not transitioned successfully |
+| Quota allocation is reserved/released effectively once | Repeated requests must not exceed quota or decrement usage multiple times |
+| An old worker cannot overwrite a newer worker's result | An expired lease must not allow the stale worker to continue updating state |
 
-Các bất biến này cần được bảo vệ ở nơi có tính nhất quán dùng chung, thường là database hoặc một dịch vụ state coordinator. Kiểm tra trong bộ nhớ của một JVM không đủ khi broker chạy nhiều replica.
+These invariants must be enforced in a shared source of consistency, typically a database or a state coordinator service. Checking within the memory of a single JVM is insufficient when the broker runs multiple replicas.
 
-## 2. Phân loại các tình huống cạnh tranh
+## 2. Classifying Competing Scenarios
 
-Không phải mọi cặp request đều cần cùng một chính sách:
+Not every pair of requests requires the same policy:
 
-| Request A | Request B | Rủi ro | Chính sách thường dùng |
+| Request A | Request B | Risk | Typical Policy |
 |---|---|---|---|
-| Provision instance X | Provision lại instance X với cùng request key | Tạo tài nguyên hai lần | Idempotency record và request fingerprint |
-| Update instance X | Update instance X với payload khác | Ghi đè cấu hình hoặc plan | Serialize theo instance hoặc từ chối khi có operation active |
-| Bind instance X / binding Y | Bind lại binding Y | Tạo principal và secret trùng | Unique constraint và idempotent replay |
-| Bind instance X | Deprovision instance X | Credentials được cấp trong lúc xóa tài nguyên | Khóa instance và state transition nguyên tử |
-| Unbind binding Y | Unbind lại binding Y | Revoke lặp hoặc lỗi giả | Idempotent unbind theo binding state |
-| Bind binding Y | Unbind binding Y | Binding có thể vừa tạo vừa bị thu hồi | Khóa binding và transition state có điều kiện |
-| Deprovision instance X | Deprovision lại instance X | Nhiều worker xóa cùng resource | Một active operation và tombstone |
-| Worker A | Worker B xử lý lại cùng operation | Worker cũ ghi kết quả trễ | Lease, fencing token và version check |
+| Provision instance X | Provision instance X again with same request key | Creating the resource twice | Idempotency record and request fingerprint |
+| Update instance X | Update instance X with different payload | Overwriting configuration or plan | Serialize by instance or reject while an operation is active |
+| Bind instance X / binding Y | Bind binding Y again | Creating duplicate principals and secrets | Unique constraint and idempotent replay |
+| Bind instance X | Deprovision instance X | Credentials issued during resource deletion | Instance lock and atomic state transition |
+| Unbind binding Y | Unbind binding Y again | Repeated revocation or spurious errors | Idempotent unbind based on binding state |
+| Bind binding Y | Unbind binding Y | Binding may be created and revoked out of order | Binding lock and conditional state transition |
+| Deprovision instance X | Deprovision instance X again | Multiple workers deleting the same resource | Single active operation and tombstone |
+| Worker A | Worker B reprocessing the same operation | Stale worker writes late result | Lease, fencing token, and version check |
 
-Điều đầu tiên là xác định aggregate cần đồng bộ. Với bind/deprovision, aggregate thường là service instance vì cả hai thao tác đều tác động đến trạng thái instance. Với việc xoay credentials hoặc unbind, cần thêm khóa ở cấp binding. Không nên khóa toàn bộ broker hoặc toàn bộ tenant khi chỉ một instance cần được bảo vệ.
+The first step is identifying the aggregate that needs synchronization. For bind/deprovision, the aggregate is usually the service instance because both operations affect instance state. For credential rotation or unbind, an additional lock at the binding level is needed. Do not lock the entire broker or an entire tenant when only a single instance needs protection.
 
-## 3. Idempotency key và request fingerprint
+## 3. Idempotency Keys and Request Fingerprints
 
-Idempotency key nhận diện một ý định request qua nhiều lần gửi. Nếu client hoặc nền tảng retry cùng request, broker có thể trả lại kết quả đã ghi nhận thay vì chạy lại tác dụng phụ.
+An idempotency key identifies a request intent across multiple transmissions. If the client or platform retries the same request, the broker can return the recorded result instead of re-executing side effects.
 
-Một bản ghi idempotency có thể gồm:
+An idempotency record may contain:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| scope | Phạm vi duy nhất, ví dụ tenant + broker + loại operation |
-| idempotency_key | Khóa do caller gửi hoặc broker tạo theo hợp đồng tích hợp |
-| request_fingerprint | Hash chuẩn hóa của payload có ý nghĩa nghiệp vụ |
-| resource_id | Instance hoặc binding bị tác động |
-| operation_id | Operation đã được tạo cho request |
-| status | RECEIVED, IN_PROGRESS, COMPLETED hoặc FAILED |
-| response_reference | Tham chiếu kết quả có thể replay |
-| created_at, expires_at | Thời gian lưu dấu vết request |
+| `scope` | Unique scope, e.g., tenant + broker + operation type |
+| `idempotency_key` | Key sent by caller or generated by broker per integration contract |
+| `request_fingerprint` | Normalized hash of business-meaningful payload |
+| `resource_id` | Affected instance or binding |
+| `operation_id` | Operation created for the request |
+| `status` | `RECEIVED`, `IN_PROGRESS`, `COMPLETED`, or `FAILED` |
+| `response_reference` | Reference to a replayable result |
+| `created_at`, `expires_at` | Retention lifetime of the request trace |
 
-Fingerprint giúp phát hiện trường hợp nguy hiểm: cùng một idempotency key nhưng payload khác. Ví dụ lần đầu key req-123 yêu cầu plan Basic, lần sau key đó lại yêu cầu High Availability. Không được coi đây là retry tương đương. Broker cần từ chối xung đột theo error mapping đã định nghĩa và ghi log có correlation ID.
+Fingerprints detect a dangerous case: the same idempotency key with a different payload. For example, the first time key `req-123` requested the Basic plan, and the next time that key requested High Availability. This must not be treated as an equivalent retry. The broker must reject the conflict per the defined error mapping and log it with a correlation ID.
 
-Fingerprint nên được tính trên biểu diễn chuẩn hóa của các trường có ý nghĩa nghiệp vụ, không hash raw JSON bytes vì thứ tự key hoặc khoảng trắng có thể khác. Cần xác định rõ các trường đưa vào fingerprint, ví dụ operation type, instance ID, binding ID, service ID, plan ID và parameters sau chuẩn hóa. Không đưa secret thô vào log hoặc lưu fingerprint có thể làm lộ giá trị nhạy cảm; dùng HMAC hoặc hash có salt/secret phù hợp nếu fingerprint chứa dữ liệu nhạy cảm.
+Fingerprints should be computed over a canonical representation of business-meaningful fields, not by hashing raw JSON bytes where key order or whitespace can vary. Clearly define which fields enter the fingerprint—such as operation type, instance ID, binding ID, service ID, plan ID, and normalized parameters. Do not log raw secrets or store fingerprints that could expose sensitive values; use HMAC or an appropriately keyed hash if the fingerprint includes sensitive data.
 
-Không phải mọi nền tảng OSB đều gửi một header idempotency key tiêu chuẩn cho mọi thao tác. Nếu giao thức không cung cấp key, broker có thể dựa vào resource ID, operation type, trạng thái hiện tại và unique constraints để nhận diện request lặp. Không tự giả định một header riêng được mọi platform hỗ trợ; nếu bổ sung header, cần tài liệu hóa contract tích hợp riêng.
+Not every OSB platform sends a standard idempotency key header for every operation. If the protocol does not supply a key, the broker can rely on resource IDs, operation types, current state, and unique constraints to recognize repeated requests. Do not assume a custom header is supported by every platform; if adding a header, document the separate integration contract.
 
-## 4. Khác biệt giữa request trùng và request xung đột
+## 4. Difference Between Duplicate Requests and Conflicting Requests
 
-Hai request chỉ nên được coi là cùng một request khi chúng có cùng định danh idempotency trong cùng scope và fingerprint tương đương.
+Two requests should only be treated as the same request when they share the same idempotency identifier within the same scope and have equivalent fingerprints.
 
-| Trường hợp | Ví dụ | Hành vi |
+| Case | Example | Behavior |
 |---|---|---|
-| Cùng key, cùng fingerprint | Retry update plan Standard sang HA | Trả lại operation/kết quả đã tạo, không gọi backend lần nữa |
-| Cùng key, fingerprint khác | Cùng key nhưng plan đích khác | Từ chối idempotency conflict |
-| Khác key, cùng resource và cùng ý định | Hai lần deprovision độc lập cùng instance | Phát hiện operation deprovision đang active và dùng chung kết quả nghiệp vụ |
-| Khác key, hai ý định không tương thích | Update plan và deprovision cùng instance | Serialize hoặc từ chối request thứ hai theo state |
-| Khác resource | Bind hai binding ID khác nhau trên cùng instance | Có thể chạy song song nếu backend và policy cho phép, nhưng vẫn cần kiểm tra instance state |
+| Same key, same fingerprint | Retry updating Standard plan to HA | Return the already-created operation/result; do not call backend again |
+| Same key, different fingerprint | Same key but different target plan | Reject with idempotency conflict |
+| Different key, same resource and same intent | Two independent deprovisions of the same instance | Detect the active deprovision operation and share the business outcome |
+| Different key, two incompatible intents | Plan update and deprovision on the same instance | Serialize or reject the second request based on state |
+| Different resource | Bind two different binding IDs on the same instance | May run in parallel if backend and policy allow, while still checking instance state |
 
-Không dùng fingerprint để thay thế authorization. Một request giống hệt request trước vẫn phải được xác thực và kiểm tra caller có quyền xem kết quả replay hay không. Idempotency record cũng không phải bearer token.
+Do not use fingerprints as a replacement for authorization. A request identical to a previous one must still be authenticated and checked to verify the caller has permission to view the replayed result. Nor is an idempotency record a bearer token.
 
-## 5. Khóa theo instance và binding
+## 5. Locking by Instance and Binding
 
-Một cách trực tiếp để tuần tự hóa thao tác là dùng khóa theo aggregate:
+A direct way to serialize operations is locking by aggregate:
 
-- Khóa instance khi thay đổi lifecycle hoặc khi quyết định có cho phép bind/deprovision hay không.
-- Khóa binding khi thay đổi trạng thái hoặc credential của binding đó.
-- Dùng khóa operation khi worker cập nhật checkpoint hoặc terminal result.
+- Lock the instance when changing lifecycle state or deciding whether to allow bind/deprovision.
+- Lock the binding when changing that binding's state or credentials.
+- Use an operation lock when a worker updates checkpoints or terminal results.
 
-Quy ước thứ tự khóa cần nhất quán. Một ví dụ:
+Lock ordering conventions must be consistent. One example:
 
-1. Khóa instance.
-2. Khóa binding theo binding ID nếu thao tác cần binding.
-3. Khóa operation hoặc quota allocation theo thứ tự được quy định.
+1. Lock the instance.
+2. Lock the binding by binding ID if the operation involves a binding.
+3. Lock the operation or quota allocation in a prescribed order.
 
-Nếu hai luồng khóa cùng các tài nguyên nhưng theo thứ tự ngược nhau, database có thể phát hiện deadlock. Một thứ tự toàn cục giúp giảm nguy cơ này.
+If two threads lock the same resources in opposite orders, the database may detect a deadlock. A global ordering reduces this risk.
 
-Không giữ row lock trong khi gọi API database bên ngoài, Kubernetes API, secret manager hoặc cloud provider. Transaction nên ngắn: kiểm tra state, ghi reservation/operation, chuyển trạng thái và commit. Công việc remote chạy sau commit qua worker/outbox.
+Do not hold row locks while calling external database APIs, the Kubernetes API, a secret manager, or cloud providers. Transactions should stay short: check state, write reservation/operation, transition state, and commit. Remote work runs after commit via workers/outbox.
 
-## 6. Pessimistic locking với database transaction
+## 6. Pessimistic Locking with Database Transactions
 
-Pessimistic locking khóa bản ghi instance trong lúc transaction kiểm tra và thay đổi state. Ví dụ với JPA:
+Pessimistic locking locks the instance record while the transaction checks and updates state. Example with JPA:
 
 ~~~java
 public interface ServiceInstanceRepository
@@ -113,7 +113,7 @@ public interface ServiceInstanceRepository
 }
 ~~~
 
-Một application service có thể reserve bind như sau:
+An application service can reserve a binding as follows:
 
 ~~~java
 @Transactional
@@ -137,7 +137,7 @@ public BindingReservation reserveBinding(
 }
 ~~~
 
-Deprovision dùng cùng khóa instance:
+Deprovision uses the same instance lock:
 
 ~~~java
 @Transactional
@@ -169,13 +169,13 @@ public DeprovisionReservation reserveDeprovision(String instanceId) {
 }
 ~~~
 
-Các entity, enum và repository method trong ví dụ là mô hình ứng dụng. Hai transaction cùng khóa một instance sẽ được tuần tự hóa. Nếu bind commit trước, deprovision nhìn thấy binding CREATING/BOUND và từ chối. Nếu deprovision commit trước, bind nhìn thấy trạng thái DEPROVISIONING và bị từ chối.
+The entities, enums, and repository methods in the example are application models. Two transactions locking the same instance will be serialized. If bind commits first, deprovision sees the `CREATING`/`BOUND` binding and rejects. If deprovision commits first, bind sees the `DEPROVISIONING` state and is rejected.
 
-Pessimistic lock phù hợp khi xung đột thường xuyên và transaction ngắn. Đổi lại, request có thể phải chờ khóa; cần timeout, theo dõi lock wait và tránh transaction kéo dài. Hành vi cụ thể của lock còn phụ thuộc database, isolation level và cách query.
+Pessimistic locks work well when contention is frequent and transactions are brief. In exchange, requests may have to wait for locks; timeouts, lock-wait monitoring, and avoiding long-running transactions are essential. Exact lock behavior also depends on the database, isolation level, and query structure.
 
-## 7. Optimistic locking và compare-and-set
+## 7. Optimistic Locking and Compare-and-Set
 
-Optimistic locking phù hợp khi xung đột ít hơn và không muốn giữ khóa trong lúc đọc. Bản ghi có cột version:
+Optimistic locking fits when contention is lower and holding locks during reads is undesirable. The record carries a version column:
 
 ~~~java
 @Entity
@@ -194,9 +194,9 @@ public class ServiceInstanceEntity {
 }
 ~~~
 
-Khi hai transaction cùng đọc version 7, chỉ một transaction có thể ghi version mới. Transaction còn lại gặp optimistic locking conflict và phải đọc lại state trước khi quyết định.
+When two transactions both read version 7, only one transaction can write the new version. The other transaction encounters an optimistic locking conflict and must re-read state before deciding what to do.
 
-Với SQL compare-and-set, có thể cập nhật có điều kiện:
+With SQL compare-and-set, updates can be conditional:
 
 ~~~sql
 UPDATE service_instance
@@ -207,15 +207,15 @@ WHERE id = :instance_id
   AND version = :expected_version;
 ~~~
 
-Nếu số hàng cập nhật bằng 1, transaction đã giành quyền chuyển state. Nếu bằng 0, state hoặc version đã đổi; không được tiếp tục cleanup như thể update thành công. Cần đọc lại instance và xử lý request theo trạng thái mới.
+If the updated row count is 1, the transaction won the state transition. If 0, the state or version changed; do not proceed with cleanup as if the update succeeded. Re-read the instance and handle the request according to the new state.
 
-Optimistic locking không tự bảo vệ điều kiện phụ thuộc nằm ở bảng binding. Nếu deprovision kiểm tra không có binding rồi cập nhật instance mà không khóa chung aggregate hoặc dùng một cơ chế serialization tương đương, một transaction bind vẫn có thể thêm binding giữa hai bước. Có thể dùng parent-row lock, constraint/trigger phù hợp, transaction isolation đủ mạnh hoặc một command coordinator để bảo vệ cả invariant nhiều bảng.
+Optimistic locking does not automatically protect a dependent condition living in the binding table. If deprovision checks for no bindings and then updates the instance without locking the shared aggregate or using an equivalent serialization mechanism, a bind transaction can still insert a binding between the two steps. You can use a parent-row lock, appropriate constraints/triggers, sufficiently strong transaction isolation, or a command coordinator to protect multi-table invariants.
 
-## 8. Unique constraint là lớp bảo vệ cuối
+## 8. Unique Constraints as the Final Line of Defense
 
-Kiểm tra bằng code trước khi insert có thể bị vượt qua khi hai request chạy đồng thời. Database constraint giúp bảo đảm tính duy nhất ngay cả khi có nhiều replica.
+Checking in code before inserting can be bypassed when two requests execute concurrently. Database constraints enforce uniqueness even across multiple replicas.
 
-Ví dụ các ràng buộc:
+Example constraints:
 
 ~~~sql
 ALTER TABLE service_binding
@@ -228,74 +228,74 @@ WHERE status IN ('PENDING', 'IN_PROGRESS')
   AND operation_type IN ('PROVISION', 'UPDATE', 'DEPROVISION');
 ~~~
 
-Đây là ví dụ cú pháp có partial index; khả năng hỗ trợ phụ thuộc database. Với hệ quản trị khác, có thể dùng generated column, bảng active-operation riêng hoặc constraint tương đương. Cần định nghĩa chính xác thao tác nào không được chạy song song; không nhất thiết cấm mọi loại operation nếu có thao tác độc lập được phép chạy cùng lúc.
+This is an example using partial index syntax; support depends on the database engine. On other RDBMSs, you can use generated columns, a separate active-operation table, or an equivalent constraint. Precisely define which operations must not run in parallel; it is not always necessary to forbid every operation type if independent operations are allowed concurrently.
 
-Khi constraint vi phạm, application service phải nhận diện loại xung đột:
+When a constraint is violated, the application service must identify the conflict type:
 
-- Binding cùng instance/ID đã tồn tại: đọc record hiện có, kiểm tra consumer và fingerprint, sau đó replay hoặc báo conflict.
-- Active operation đã tồn tại: tìm operation hiện hành và trả kết quả phù hợp.
-- Xung đột dữ liệu khác: không biến mọi lỗi unique thành retry thành công.
+- Binding with the same instance/ID already exists: read the existing record, verify consumer and fingerprint, then replay or report a conflict.
+- Active operation already exists: locate the running operation and return the appropriate result.
+- Other data conflicts: do not turn every unique error into a successful retry.
 
-Unique constraint không thay thế kiểm tra quyền hoặc validation nghiệp vụ. Nó bảo vệ invariant cấu trúc, còn application service quyết định ý nghĩa của xung đột.
+Unique constraints do not replace authorization checks or business validation. They protect structural invariants, while the application service determines the semantic meaning of a conflict.
 
-## 9. Xử lý bind cạnh tranh với deprovision
+## 9. Handling Bind Competing with Deprovision
 
-Bind và deprovision cùng tác động đến instance nên phải đồng bộ trên khóa instance.
+Bind and deprovision both affect the instance and must synchronize on the instance lock.
 
-| Transaction thắng trước | Kết quả |
+| Winning Transaction | Outcome |
 |---|---|
-| Bind tạo binding reservation trước | Deprovision thấy binding chưa terminal và từ chối theo semantics OSB, thường là 422 |
-| Deprovision chuyển instance sang DEPROVISIONING trước | Bind không được tạo reservation hoặc credentials mới |
-| Cả hai cùng đọc ACTIVE nhưng không có khóa/constraint | Có thể tạo binding sau khi cleanup đã bắt đầu; đây là race không được chấp nhận |
+| Bind creates binding reservation first | Deprovision sees a non-terminal binding and rejects per OSB semantics, typically `422` |
+| Deprovision transitions instance to `DEPROVISIONING` first | Bind must not create a new reservation or credentials |
+| Both read `ACTIVE` without locking/constraints | A binding can be created after cleanup has started; this race is unacceptable |
 
-Luồng bind:
+Bind flow:
 
-1. Khóa instance.
-2. Kiểm tra ACTIVE, tenant, service capability và quyền bind.
-3. Insert binding ở trạng thái CREATING với unique key.
-4. Ghi operation/outbox nếu cần xử lý background.
+1. Lock the instance.
+2. Check `ACTIVE` state, tenant, service capability, and bind permissions.
+3. Insert binding in `CREATING` state with unique key.
+4. Write operation/outbox if background processing is needed.
 5. Commit transaction.
-6. Tạo principal/secret ở backend.
-7. Cập nhật binding thành BOUND và lưu credential reference.
+6. Create principal/secret on the backend.
+7. Update binding to `BOUND` and persist credential reference.
 
-Luồng deprovision:
+Deprovision flow:
 
-1. Khóa cùng instance.
-2. Kiểm tra không có binding blocking, bao gồm CREATING và UNBINDING.
-3. Chuyển instance sang DEPROVISIONING.
-4. Tạo operation và outbox trong transaction.
-5. Commit rồi mới gọi backend cleanup.
+1. Lock the same instance.
+2. Check there are no blocking bindings, including `CREATING` and `UNBINDING`.
+3. Transition instance to `DEPROVISIONING`.
+4. Create operation and outbox within the transaction.
+5. Commit before invoking backend cleanup.
 
-Nếu bind đã tạo reservation CREATING nhưng worker chưa tạo xong user, deprovision vẫn phải xem reservation đó là binding đang tồn tại. Nếu bind thất bại, cleanup bù phải xác nhận không còn principal/secret rồi mới chuyển binding sang trạng thái terminal không blocking.
+If bind created a `CREATING` reservation before the worker finished creating the user, deprovision must still treat that reservation as an existing binding. If bind fails, compensating cleanup must confirm no principal/secret remains before transitioning the binding to a non-blocking terminal state.
 
-## 10. Xử lý hai request update trên cùng instance
+## 10. Handling Two Update Requests on the Same Instance
 
-Hai request update khác nhau có thể cùng đọc plan hiện tại là Basic. Request A chuyển Basic sang Standard; request B chuyển Basic sang High Availability. Nếu cả hai cùng gửi backend command, kết quả có thể phụ thuộc thứ tự hoàn tất và broker có thể ghi sai plan cuối.
+Two different update requests can both read the current plan as Basic. Request A transitions Basic to Standard; request B transitions Basic to High Availability. If both send backend commands, the outcome can depend on completion order and the broker may record the wrong final plan.
 
-Có hai chiến lược phổ biến:
+Two common strategies exist:
 
-- **Serialize:** chỉ một update được active trên instance; request thứ hai chờ hoặc bị từ chối xung đột.
-- **Optimistic compare:** request mang expected version/plan hiện tại; chỉ chấp nhận nếu state chưa đổi. Request đến sau phải đọc lại và tính lại transition.
+- **Serialize:** only one update may be active on an instance; the second request waits or is rejected with a conflict.
+- **Optimistic compare:** the request carries the expected current version/plan; accepted only if state has not changed. Later requests must re-read and recompute the transition.
 
-Với OSB, không giả định nền tảng luôn gửi version của instance. Broker có thể dùng version nội bộ trong state store để kiểm soát concurrency. Nếu update thứ hai đến khi update đầu đang IN_PROGRESS, thường nên từ chối theo lỗi state conflict hoặc yêu cầu caller thử lại sau, thay vì tự xếp hàng hai thay đổi plan không có quy tắc.
+With OSB, do not assume the platform always sends an instance version. The broker can use an internal version in its state store to control concurrency. If a second update arrives while the first update is `IN_PROGRESS`, it is usually best to reject with a state conflict error or ask the caller to retry later, rather than arbitrarily queuing two plan changes.
 
-Khi update thành công, cập nhật currentPlanId và current parameters trong cùng transaction ghi terminal operation. Trong thời gian update, lưu targetPlanId riêng. Không để worker A ghi đè kết quả của worker B nếu lease hoặc operation ownership đã thay đổi.
+When an update succeeds, update `currentPlanId` and current parameters in the same transaction that writes the terminal operation. During the update, store `targetPlanId` separately. Never let worker A overwrite worker B's result if lease or operation ownership has changed.
 
-## 11. Bind trùng và hai binding khác nhau
+## 11. Duplicate Bind vs. Two Different Bindings
 
-Hai request bind cùng binding_id phải được coi là cùng logical binding nếu instance, consumer và cấu hình tương thích. Broker có thể trả lại cùng binding response theo cách secret được lưu trữ cho phép. Nếu binding ID thuộc consumer hoặc instance khác, từ chối xung đột.
+Two bind requests with the same `binding_id` must be treated as the same logical binding if the instance, consumer, and configuration are compatible. The broker can return the same binding response as permitted by how secrets are stored. If the binding ID belongs to a different consumer or instance, reject with a conflict.
 
-Hai request bind với hai binding ID khác nhau trên cùng instance có thể được phép song song nếu:
+Two bind requests with two different binding IDs on the same instance can be allowed concurrently if:
 
-- Instance vẫn ACTIVE.
-- Plan cho phép bind.
-- Tenant còn quota hoặc giới hạn số binding.
-- Backend hỗ trợ tạo nhiều principal đồng thời.
-- Không có operation update/deprovision làm thay đổi điều kiện truy cập.
+- The instance is still `ACTIVE`.
+- The plan permits binding.
+- The tenant still has quota or binding-count headroom.
+- The backend supports creating multiple principals concurrently.
+- No update/deprovision operation is changing access conditions.
 
-Ngay cả khi cho phép song song, cần kiểm soát quota và số binding bằng atomic reservation hoặc constraint. Không dựa vào một lần đếm binding trước khi insert nếu hai transaction có thể cùng vượt qua ngưỡng.
+Even when parallelism is allowed, control quotas and binding counts with atomic reservations or constraints. Do not rely on counting bindings before inserting if two transactions can cross the threshold together.
 
-Ví dụ giới hạn tối đa 20 binding:
+Example enforcing a maximum limit of 20 bindings:
 
 ~~~sql
 UPDATE service_instance
@@ -306,137 +306,137 @@ WHERE id = :instance_id
   AND binding_count < 20;
 ~~~
 
-Nếu update không tác động hàng nào, instance không còn ACTIVE hoặc đã chạm giới hạn. Việc insert binding phải nằm trong cùng transaction; nếu insert thất bại, rollback counter. Nếu dùng counter denormalized, cần reconcile định kỳ với binding records để phát hiện sai lệch.
+If the update affects zero rows, the instance is no longer `ACTIVE` or has hit the limit. Inserting the binding must occur in the same transaction; if the insert fails, roll back the counter. If using a denormalized counter, periodically reconcile against binding records to detect drift.
 
-## 12. Unbind cạnh tranh với bind hoặc deprovision
+## 12. Unbind Competing with Bind or Deprovision
 
-Unbind và bind cùng binding ID cần khóa binding record. Nếu unbind chuyển trạng thái sang UNBINDING trước, request bind lặp không được cấp lại credentials khi quyền cũ đang bị thu hồi. Nếu bind reservation đang CREATING, unbind cần xử lý theo policy cho binding chưa hoàn tất và bảo đảm principal tạo dở được cleanup.
+Unbind and bind on the same binding ID need to lock the binding record. If unbind transitions the state to `UNBINDING` first, a repeated bind request must not reissue credentials while old permissions are being revoked. If a bind reservation is `CREATING`, unbind must follow the policy for incomplete bindings and ensure any partially created principal is cleaned up.
 
-Deprovision phải xem UNBINDING là binding blocking. Chỉ khi backend xác nhận principal/token đã bị revoke, binding mới chuyển sang UNBOUND và không còn chặn deprovision.
+Deprovision must treat `UNBINDING` as a blocking binding. Only when the backend confirms the principal/token has been revoked does the binding transition to `UNBOUND` and stop blocking deprovision.
 
-Một quy tắc transition:
+A transition rule table:
 
-| Trạng thái hiện tại | Request | Trạng thái/đáp ứng |
+| Current State | Request | Next State / Response |
 |---|---|---|
-| Không có binding | Bind | Tạo CREATING reservation |
-| CREATING | Bind cùng fingerprint | Trả operation đang tạo hoặc tiếp tục cùng workflow |
-| BOUND | Bind cùng fingerprint | Replay binding response theo chính sách |
-| BOUND | Unbind | Chuyển UNBINDING và revoke |
-| UNBINDING | Unbind lặp | Theo dõi cùng operation; không revoke song song |
-| UNBOUND | Unbind lặp | Trả kết quả đã thu hồi theo semantics đã định nghĩa |
-| UNBINDING | Bind | Từ chối cho đến khi unbind hoàn tất |
+| No binding | Bind | Create `CREATING` reservation |
+| `CREATING` | Bind with same fingerprint | Return in-progress operation or continue same workflow |
+| `BOUND` | Bind with same fingerprint | Replay binding response per policy |
+| `BOUND` | Unbind | Transition to `UNBINDING` and revoke |
+| `UNBINDING` | Repeated unbind | Track the same operation; do not revoke in parallel |
+| `UNBOUND` | Repeated unbind | Return revoked result per defined semantics |
+| `UNBINDING` | Bind | Reject until unbind finishes |
 
-## 13. Transactional outbox và worker coordination
+## 13. Transactional Outbox and Worker Coordination
 
-Database transaction không thể bao trùm một API cloud bên ngoài. Nếu broker commit state nhưng không gửi được message, worker không biết cần xử lý; nếu gửi message trước commit rồi transaction rollback, worker có thể xử lý một operation chưa tồn tại.
+A database transaction cannot encompass an external cloud API. If the broker commits state but fails to send the message, the worker never knows it needs to run; if it sends the message before commit and the transaction rolls back, the worker may process a non-existent operation.
 
-Transactional outbox giải quyết khoảng hở này:
+The transactional outbox closes this gap:
 
-1. Trong cùng transaction, ghi state transition, operation record và outbox event.
+1. Within the same transaction, write the state transition, operation record, and outbox event.
 2. Commit.
-3. Publisher đọc outbox và gửi event ít nhất một lần.
-4. Consumer ghi inbox/dedup record theo event ID hoặc operation ID.
-5. Worker thực hiện bước idempotent và lưu checkpoint.
+3. The publisher reads the outbox and delivers the event at least once.
+4. The consumer writes an inbox/dedup record keyed by event ID or operation ID.
+5. The worker executes idempotent steps and persists checkpoints.
 
-Outbox event cần mang operation ID, aggregate ID, event type và version. Consumer phải bỏ qua event đã xử lý hoặc phát hiện version cũ. Vì message broker thường có delivery at-least-once, worker cần idempotency ở cấp operation và adapter.
+The outbox event should carry the operation ID, aggregate ID, event type, and version. Consumers must skip already-processed events or detect stale versions. Because message brokers typically deliver at-least-once, workers need idempotency at both the operation and adapter levels.
 
-## 14. Lease, fencing token và worker cũ
+## 14. Leases, Fencing Tokens, and Stale Workers
 
-Lease giúp worker khác tiếp quản operation khi worker hiện tại chết hoặc ngừng gia hạn. Nhưng lease expiry không dừng được tiến trình cũ ngay lập tức. Worker A có thể bị pause, lease hết hạn, worker B nhận operation và bắt đầu xử lý; sau đó A hoạt động lại. Nếu A vẫn ghi state, hai worker cùng điều khiển một operation.
+Leases allow another worker to take over an operation when the current worker dies or stops renewing. However, lease expiration does not immediately halt the old process. Worker A can be paused, its lease expires, worker B claims the operation and starts processing; then A wakes up. If A still writes state, two workers control one operation simultaneously.
 
-Fencing token giải quyết vấn đề này. Mỗi lần claim operation, coordinator cấp một token tăng đơn điệu. Mọi cập nhật state phải kèm token hiện tại; token cũ bị từ chối.
+Fencing tokens solve this problem. Each time an operation is claimed, the coordinator issues a monotonically increasing token. Every state update must include the current token; stale tokens are rejected.
 
 ~~~text
-Worker A claim operation -> fencing token 41
-Worker A bị pause, lease hết hạn
-Worker B claim operation -> fencing token 42
-Worker B cập nhật checkpoint với token 42 -> chấp nhận
-Worker A hoạt động lại, ghi với token 41 -> từ chối
+Worker A claims operation -> fencing token 41
+Worker A is paused, lease expires
+Worker B claims operation -> fencing token 42
+Worker B updates checkpoint with token 42 -> accepted
+Worker A resumes, writes with token 41 -> rejected
 ~~~
 
-Token cần được kiểm tra ở nơi ghi state có thẩm quyền. Chỉ lưu token trong worker memory không có tác dụng. Nếu backend hỗ trợ version/etag hoặc idempotency key, truyền operation ID/fencing token đến backend để ngăn lệnh cũ ghi đè tài nguyên mới. Nếu backend không hỗ trợ fencing, worker mới phải reconcile trạng thái thực tế trước khi tiếp tục.
+Tokens must be checked at the authoritative state store. Keeping the token only in worker memory has no effect. If the backend supports versions/etags or idempotency keys, pass the operation ID/fencing token to the backend to prevent stale commands from overwriting newer resources. If the backend does not support fencing, the new worker must reconcile actual state before proceeding.
 
-## 15. Retry, conflict và backoff
+## 15. Retries, Conflicts, and Backoff
 
-Không phải mọi lỗi cạnh tranh đều nên retry ngay:
+Not every concurrency error should be retried immediately:
 
-| Lỗi | Hành vi |
+| Error | Behavior |
 |---|---|
-| Duplicate request cùng key/fingerprint | Replay operation hoặc kết quả hiện có |
-| Cùng key, fingerprint khác | Từ chối conflict; không retry tự động |
-| Optimistic locking conflict | Đọc lại state; đánh giá lại điều kiện nghiệp vụ |
-| Unique constraint active operation | Tìm operation đang tồn tại và áp dụng policy |
-| Lock timeout | Có thể retry có giới hạn với backoff và jitter |
-| Instance đang UPDATING/DEPROVISIONING | Từ chối hoặc yêu cầu thử lại sau; không spin retry |
-| Backend timeout sau tác dụng phụ | Reconcile trước khi gửi lệnh lại |
-| Authorization/validation failure | Không retry tự động nếu input hoặc quyền chưa thay đổi |
+| Duplicate request with same key/fingerprint | Replay existing operation or result |
+| Same key, different fingerprint | Reject conflict; do not auto-retry |
+| Optimistic locking conflict | Re-read state; re-evaluate business conditions |
+| Active operation unique constraint | Locate existing operation and apply policy |
+| Lock timeout | May retry boundedly with backoff and jitter |
+| Instance is `UPDATING`/`DEPROVISIONING` | Reject or ask to retry later; do not spin-retry |
+| Backend timeout after side effect | Reconcile before re-sending command |
+| Authorization/validation failure | Do not auto-retry unless input or permissions change |
 
-Backoff nên có giới hạn và jitter để nhiều retry không dồn vào cùng thời điểm. Cần phân loại lỗi tạm thời và lỗi vĩnh viễn. Không giữ lock database trong suốt thời gian backoff; transaction kết thúc trước khi chờ retry.
+Backoff should be bounded with jitter so multiple retries do not spike at the same instant. Classify errors into transient vs. permanent. Never hold database locks during backoff; transactions finish before waiting for a retry.
 
-## 16. Tích hợp với Spring và mô hình reactive
+## 16. Integrating with Spring and the Reactive Model
 
-Với Spring, có thể dùng @Transactional và JPA pessimistic/optimistic locking nếu state store là relational database. Với R2DBC, cần dùng reactive transaction manager và kiểm tra khả năng lock/version của database driver; không gọi blocking repository trong reactive event loop.
+With Spring, you can use `@Transactional` and JPA pessimistic/optimistic locking if the state store is a relational database. With R2DBC, use a reactive transaction manager and check the locking/versioning capabilities of the database driver; never call blocking repositories on a reactive event loop.
 
-Một số nguyên tắc triển khai:
+Key implementation principles:
 
-- Application service là nơi điều phối state transition và transaction boundary.
-- Repository cung cấp atomic update, lock hoặc version check.
-- OSB handler chuyển request model thành command và ánh xạ lỗi nghiệp vụ.
-- Outbox publisher và worker chạy ngoài HTTP request.
-- Infrastructure adapter dùng operation ID và resource ownership metadata để thực hiện idempotent calls.
-- Response mapper không tự quyết định concurrency; nó chỉ phản ánh kết quả application service.
+- The application service coordinates state transitions and transaction boundaries.
+- Repositories provide atomic updates, locks, or version checks.
+- OSB handlers translate request models into commands and map business errors.
+- Outbox publishers and workers run outside HTTP requests.
+- Infrastructure adapters use operation IDs and resource ownership metadata to perform idempotent calls.
+- Response mappers do not decide concurrency; they merely reflect application service outcomes.
 
-Không dùng synchronized hoặc ReentrantLock làm cơ chế duy nhất cho broker nhiều replica. Những khóa này chỉ có hiệu lực trong một process và mất khi restart. Có thể dùng chúng để giảm contention cục bộ, nhưng database constraint/transaction hoặc coordinator dùng chung vẫn phải bảo vệ invariant.
+Do not use `synchronized` or `ReentrantLock` as the sole mechanism for a multi-replica broker. Those locks are effective only within a single process and vanish on restart. You may use them to reduce local contention, but shared database constraints/transactions or a shared coordinator must still protect invariants.
 
-## 17. Kiểm thử hai yêu cầu cạnh tranh
+## 17. Testing Two Competing Requests
 
-Kiểm thử tuần tự không chứng minh được tính an toàn khi concurrency. Cần tạo các request thực sự chạy đồng thời bằng barrier/latch hoặc test harness có thể điều khiển điểm đồng bộ.
+Sequential tests cannot prove concurrency safety. You need to execute truly concurrent requests using barriers/latches or a test harness that controls synchronization points.
 
-| Ca kiểm thử | Invariant cần xác nhận |
+| Test Case | Invariant to Verify |
 |---|---|
-| Hai request provision cùng idempotency key | Chỉ một logical resource và một operation được tạo |
-| Cùng key nhưng payload khác | Một request thành công; request khác bị conflict rõ ràng |
-| Hai update khác nhau cùng instance | Không có hai operation lifecycle không tương thích cùng active |
-| Bind và deprovision cùng instance | Không có binding BOUND/CREATING khi instance đã DEPROVISIONING |
-| Hai bind cùng binding ID | Chỉ một binding record và một principal |
-| Hai bind ID khác nhau cùng instance | Không vượt quota hoặc max binding |
-| Bind và unbind cùng binding | Không trả credentials sau khi revoke đã thắng |
-| Hai unbind cùng binding | Principal được revoke idempotently, state chỉ terminal một lần |
-| Worker A lease hết hạn, worker B tiếp quản | Worker A không thể ghi state bằng fencing token cũ |
-| Outbox event gửi lặp | Worker không lặp tác dụng phụ không an toàn |
-| Lock timeout | Transaction rollback đúng, không để state trung gian sai |
-| Backend timeout sau khi đã tạo resource | Retry reconcile được resource hiện hữu thay vì tạo bản sao |
+| Two provision requests with same idempotency key | Only one logical resource and one operation created |
+| Same key but different payload | One request succeeds; the other gets an explicit conflict |
+| Two different updates on the same instance | No two incompatible lifecycle operations active together |
+| Bind and deprovision on the same instance | No `BOUND`/`CREATING` binding once instance is `DEPROVISIONING` |
+| Two binds with same binding ID | Only one binding record and one principal |
+| Two different binding IDs on the same instance | Does not exceed quota or max bindings |
+| Bind and unbind on the same binding | No credentials returned once revocation wins |
+| Two unbinds on the same binding | Principal revoked idempotently; state transitions to terminal once |
+| Worker A lease expires, worker B takes over | Worker A cannot write state with stale fencing token |
+| Duplicate outbox event delivery | Worker does not repeat unsafe side effects |
+| Lock timeout | Transaction rolls back cleanly without corrupt intermediate state |
+| Backend timeout after resource creation | Retry reconciles existing resource instead of creating a duplicate |
 
-Test nên kiểm tra cả response và database/backend state. Ví dụ, hai request bind có thể cùng nhận response 200 nhưng vẫn tạo hai database user; chỉ kiểm tra HTTP status sẽ bỏ sót lỗi. Dùng integration test với database có transaction/locking thực tế để kiểm chứng unique constraints và isolation level.
+Tests should verify both the response and database/backend state. For example, two bind requests could both receive HTTP 200 while still creating two database users; checking only HTTP status misses the bug. Use integration tests against a database with real transactions/locking to validate unique constraints and isolation levels.
 
-## 18. Quan sát và vận hành concurrency
+## 18. Concurrency Observability and Operations
 
-Các metric hữu ích:
+Useful metrics:
 
-- Số request bị deduplicate và số idempotency conflict.
-- Số optimistic lock conflict, unique constraint conflict và lock timeout.
-- Thời gian chờ khóa theo instance/binding.
-- Số operation lifecycle đang active trên mỗi instance.
-- Số binding ở CREATING, UNBINDING hoặc trạng thái retryable quá lâu.
-- Số worker lease hết hạn và số lần fencing token cũ bị từ chối.
-- Số outbox event pending, tuổi event lâu nhất và số lần delivery.
-- Số lần backend retry/reconcile sau timeout.
+- Number of deduplicated requests and idempotency conflicts.
+- Number of optimistic lock conflicts, unique constraint conflicts, and lock timeouts.
+- Lock wait time per instance/binding.
+- Number of active lifecycle operations per instance.
+- Number of bindings stuck in `CREATING`, `UNBINDING`, or retryable states for too long.
+- Number of worker lease expirations and stale fencing token rejections.
+- Number of pending outbox events, oldest event age, and delivery attempts.
+- Number of backend retries/reconciliations after timeouts.
 
-Log nên có correlation ID, operation ID, instance ID, binding ID và version/fencing token khi cần điều tra. Không ghi credentials hoặc raw parameters. Cảnh báo khi một instance có nhiều operation active bất thường, binding bị kẹt ở trạng thái trung gian hoặc outbox tồn đọng lâu.
+Logs should include correlation ID, operation ID, instance ID, binding ID, and version/fencing token when investigating issues. Never log credentials or raw parameters. Alert when an instance has an abnormal count of active operations, a binding is stuck in an intermediate state, or the outbox backs up for too long.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-- Chỉ dùng idempotency key mà không khóa hoặc kiểm soát state của resource.
-- Chỉ dùng row lock mà không nhận diện request retry sau timeout.
-- Dùng khóa trong JVM cho hệ thống có nhiều replica.
-- Kiểm tra không có binding rồi chuyển instance sang DEPROVISIONING trong hai transaction tách rời.
-- Giữ database transaction mở khi gọi cloud API.
-- Xử lý mọi unique constraint violation như request trùng hợp lệ.
-- Retry ngay mọi optimistic lock conflict mà không đọc lại state.
-- Dùng lease mà không có fencing/version để chặn worker cũ.
-- Cho rằng message queue chỉ gửi một lần và không cần deduplicate.
-- Chỉ kiểm tra HTTP response mà không kiểm tra tài nguyên và state store.
+- Using an idempotency key without locking or controlling resource state.
+- Using row locks without recognizing retry requests after a timeout.
+- Using in-JVM locks for a multi-replica deployment.
+- Checking for no bindings and then transitioning the instance to `DEPROVISIONING` in two separate transactions.
+- Holding a database transaction open while calling a cloud API.
+- Treating every unique constraint violation as a valid duplicate request.
+- Immediately retrying every optimistic lock conflict without re-reading state.
+- Using leases without fencing/versioning to block stale workers.
+- Assuming a message queue delivers only once and skipping deduplication.
+- Checking only HTTP responses without inspecting actual resources and the state store.
 
-## Kết luận
+## Conclusion
 
-Kiểm soát hai yêu cầu cạnh tranh cần bảo vệ trạng thái của service instance và binding ở một nguồn nhất quán dùng chung. Idempotency key cùng request fingerprint xử lý request retry; row lock hoặc optimistic version tuần tự hóa các thay đổi xung đột; unique constraint bảo vệ định danh và operation active; state transition cùng outbox giúp worker tiếp tục an toàn sau lỗi. Với thao tác bất đồng bộ, lease cần đi cùng fencing token hoặc version check để worker cũ không ghi đè worker mới. Khi các invariant được kiểm thử bằng request song song và trạng thái backend thực tế, service broker Spring Cloud có thể xử lý retry, nhiều replica và thao tác bind/update/deprovision cạnh tranh mà không tạo tài nguyên trùng hoặc làm sai vòng đời dịch vụ.
+Controlling two competing requests requires protecting the state of service instances and bindings in a shared, consistent source of truth. Idempotency keys paired with request fingerprints handle retries; row locks or optimistic versioning serialize conflicting mutations; unique constraints protect identifiers and active operations; state transitions with an outbox let workers resume safely after failures. For asynchronous operations, leases must be paired with fencing tokens or version checks so stale workers cannot overwrite newer workers. When invariants are tested with parallel requests and real backend state, a Spring Cloud service broker can handle retries, multiple replicas, and competing bind/update/deprovision operations without creating duplicate resources or corrupting the service lifecycle.

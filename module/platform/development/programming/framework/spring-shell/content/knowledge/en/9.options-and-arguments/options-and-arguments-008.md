@@ -1,24 +1,24 @@
-# @Arguments, tập giá trị còn lại và giới hạn arity trong 4.x
+# @Arguments, Remaining Values, and Arity Limits in 4.x
 
-Spring Shell 4 cung cấp annotation **@Arguments** để gom nhiều positional argument vào cùng một tham số Java. Tham số được đánh dấu phải có kiểu mảng hoặc collection, chẳng hạn **String[]** hoặc **List<String>**. Khi không giới hạn số lượng, annotation thu thập các positional argument còn lại của command. Khi cần chia đầu vào thành nhiều nhóm, thuộc tính **arity** giới hạn số giá trị mà từng tham số **@Arguments** nhận.
+Spring Shell 4 provides the **@Arguments** annotation to collect multiple positional arguments into a single Java parameter. The annotated parameter must have an array or collection type, such as **String[]** or **List<String>**. When the count is unbounded, the annotation collects all remaining positional arguments of the command. When you need to split input into multiple groups, the **arity** attribute limits how many values each **@Arguments** parameter receives.
 
-Tính năng này hữu ích với những command nhận danh sách file, tên module, người dùng, môi trường hoặc các giá trị đầu vào có số lượng thay đổi. Ví dụ, command **delete file1 file2 file3** tự nhiên hơn khi danh sách file là positional arguments thay vì buộc người dùng truyền một option chứa cả danh sách.
+This feature is useful for commands that take a list of files, module names, users, environments, or a variable number of inputs. For example, a command like **delete file1 file2 file3** feels more natural when the file list consists of positional arguments instead of forcing the user to pass a single option containing the whole list.
 
-Bài này tập trung vào mô hình annotation của Spring Shell 4.x, sử dụng package **org.springframework.shell.core.command.annotation**. Trong 4.x, **@Arguments.arity** là giới hạn tối đa số positional argument được gom vào tham số. Nó không đặt số lượng tối thiểu. Nếu nghiệp vụ yêu cầu chính xác một số lượng giá trị, command cần kiểm tra kích thước mảng hoặc collection sau khi nhận dữ liệu.
+This article focuses on the Spring Shell 4.x annotation model, using the **org.springframework.shell.core.command.annotation** package. In 4.x, **@Arguments.arity** is a maximum limit on the number of positional arguments collected into the parameter. It does not enforce a minimum count. If business rules require an exact number of values, the command must check the array or collection size after receiving the data.
 
-## 1. Phân biệt @Option, @Argument và @Arguments
+## 1. Distinguishing @Option, @Argument, and @Arguments
 
-Ba annotation phục vụ ba kiểu đầu vào khác nhau:
+The three annotations serve three different input styles:
 
-| Annotation | Kiểu dữ liệu | Cách xác định giá trị | Ví dụ |
+| Annotation | Data type | How values are identified | Example |
 |---|---|---|---|
-| **@Option** | Một giá trị có tên | Theo short name hoặc long name | **--environment=staging** |
-| **@Argument** | Một giá trị vị trí | Theo index bắt đầu từ 0 | **deploy staging** |
-| **@Arguments** | Nhiều giá trị vị trí | Gom các positional argument còn lại theo arity | **delete file1 file2 file3** |
+| **@Option** | Single named value | By short name or long name | **--environment=staging** |
+| **@Argument** | Single positional value | By index starting from 0 | **deploy staging** |
+| **@Arguments** | Multiple positional values | Collects remaining positional arguments according to arity | **delete file1 file2 file3** |
 
-Option phù hợp với dữ liệu có ý nghĩa rõ ràng và có thể xuất hiện ở nhiều vị trí trong dòng lệnh. Argument phù hợp với một giá trị đơn có vị trí cố định. **@Arguments** phù hợp khi command nhận một danh sách các giá trị cùng vai trò.
+Options fit data with explicit meaning that can appear at multiple positions on the command line. `@Argument` fits a single value at a fixed position. **@Arguments** fits when a command accepts a list of values sharing the same role.
 
-Ví dụ, lệnh xóa nhiều file có thể nhận option **--force** và danh sách file:
+For example, a command to delete multiple files can take a **--force** option and a list of files:
 
 ~~~java
 import org.springframework.shell.core.command.annotation.Arguments;
@@ -29,21 +29,21 @@ import org.springframework.stereotype.Component;
 @Component
 class DeleteCommands {
 
-    @Command(name = "delete", description = "Xóa một hoặc nhiều file.")
+    @Command(name = "delete", description = "Delete one or more files.")
     public String delete(
             @Option(longName = "force", defaultValue = "false") boolean force,
-            @Arguments(description = "Các đường dẫn file cần xóa") String[] paths) {
+            @Arguments(description = "File paths to delete") String[] paths) {
 
         if (paths.length == 0) {
-            return "Bạn chưa cung cấp file cần xóa.";
+            return "No files to delete were provided.";
         }
 
-        return "Sẽ xóa " + paths.length + " file, force=" + force;
+        return "Will delete " + paths.length + " file(s), force=" + force;
     }
 }
 ~~~
 
-Có thể gọi:
+Can be invoked as:
 
 ~~~text
 delete report.csv metrics.csv archive.zip
@@ -51,11 +51,11 @@ delete --force report.csv metrics.csv archive.zip
 delete report.csv --force metrics.csv archive.zip
 ~~~
 
-Option được nhận diện theo tên; các tên file là positional arguments và được gom vào mảng **paths**. Vị trí của option không làm nó trở thành phần tử trong mảng.
+Options are recognized by name; the filenames are positional arguments and are collected into the **paths** array. The position of an option does not make it an element in the array.
 
-## 2. @Arguments phải dùng với mảng hoặc collection
+## 2. @Arguments Must Be Used with an Array or Collection
 
-**@Arguments** đánh dấu một method parameter nhận nhiều positional arguments. Kiểu tham số phải là array hoặc collection. Một số kiểu thường dùng:
+**@Arguments** marks a method parameter that receives multiple positional arguments. The parameter type must be an array or collection. Common types:
 
 ~~~java
 @Arguments String[] names
@@ -63,11 +63,11 @@ Option được nhận diện theo tên; các tên file là positional arguments
 @Arguments Set<String> names
 ~~~
 
-Mảng là lựa chọn đơn giản khi command cần duyệt danh sách theo thứ tự. **List** cũng phù hợp khi cần các thao tác collection. **Set** có ngữ nghĩa tập hợp: phần tử trùng nhau không được giữ như các phần tử riêng biệt; nếu thứ tự là một phần của hợp đồng CLI, nên chọn array hoặc List.
+An array is a simple choice when the command iterates through the list in order. **List** is also suitable when collection operations are needed. **Set** has set semantics: duplicate elements are not preserved as distinct entries; if order is part of the CLI contract, choose an array or List.
 
-Về tương thích phiên bản, **@Arguments** có từ Spring Shell 4.0.0; thuộc tính **arity** có từ 4.0.2; thuộc tính **description** có từ 4.0.4. Các ví dụ dùng **description** trong bài nhắm đến Spring Shell 4.0.4. Nếu ứng dụng đang ở 4.0.2 hoặc 4.0.3, bỏ thuộc tính **description** và vẫn có thể dùng **arity**.
+Regarding version compatibility, **@Arguments** has existed since Spring Shell 4.0.0; the **arity** attribute since 4.0.2; and the **description** attribute since 4.0.4. Examples using **description** in this article target Spring Shell 4.0.4. If your application is on 4.0.2 or 4.0.3, omit **description** and you can still use **arity**.
 
-Ví dụ command chào nhiều người:
+Example command greeting multiple people:
 
 ~~~java
 import java.util.List;
@@ -79,21 +79,21 @@ import org.springframework.stereotype.Component;
 @Component
 class GreetingCommands {
 
-    @Command(name = "greet-many", description = "Chào nhiều người.")
+    @Command(name = "greet-many", description = "Greet multiple people.")
     public String greetMany(
             @Option(longName = "suffix", defaultValue = "!") String suffix,
-            @Arguments(description = "Tên của những người cần chào") List<String> names) {
+            @Arguments(description = "Names of people to greet") List<String> names) {
 
         if (names.isEmpty()) {
-            return "Chưa có tên nào được cung cấp.";
+            return "No names were provided.";
         }
 
-        return "Xin chào " + String.join(", ", names) + suffix;
+        return "Hello " + String.join(", ", names) + suffix;
     }
 }
 ~~~
 
-Lệnh:
+Commands:
 
 ~~~text
 greet-many An Binh Chi
@@ -101,34 +101,34 @@ greet-many --suffix=. An Binh Chi
 greet-many "Nguyen Van An" "Tran Thi Binh"
 ~~~
 
-Ở lệnh thứ ba, mỗi giá trị được đặt trong dấu nháy để giữ tên đầy đủ thành một positional argument. Mảng hoặc collection nhận hai phần tử: **Nguyen Van An** và **Tran Thi Binh**, không phải sáu từ riêng biệt.
+In the third command, each value is wrapped in quotes to keep the full name as a single positional argument. The array or collection receives two elements: **Nguyen Van An** and **Tran Thi Binh**, rather than six separate words.
 
-## 3. Mặc định: gom các positional argument còn lại
+## 3. Default: Collects Remaining Positional Arguments
 
-Nếu không chỉ định **arity**, Spring Shell gom tất cả positional argument còn lại vào tham số **@Arguments**. Giá trị mặc định của thuộc tính **arity** là **Integer.MAX_VALUE**, tức không đặt giới hạn thực tế cho số lượng phần tử được gom.
+If **arity** is not specified, Spring Shell collects all remaining positional arguments into the **@Arguments** parameter. The default value of the **arity** attribute is **Integer.MAX_VALUE**, meaning there is effectively no limit on the number of elements collected.
 
 ~~~java
 @Command(name = "tag")
-public String tag(@Arguments(description = "Các tag cần gắn") String[] tags) {
+public String tag(@Arguments(description = "Tags to attach") String[] tags) {
     return "Tags: " + String.join(", ", tags);
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 tag backend spring java cli
 ~~~
 
-Method nhận mảng **tags** gồm bốn phần tử: **backend**, **spring**, **java** và **cli**. Các option có tên vẫn được parser nhận diện riêng, dù chúng xuất hiện trước, giữa hoặc sau các positional argument.
+The method receives the **tags** array with four elements: **backend**, **spring**, **java**, and **cli**. Named options are still recognized separately by the parser, whether they appear before, between, or after positional arguments.
 
-Đây là cách khai báo phù hợp khi command chỉ có một danh sách positional argument ở cuối. Nếu command có nhiều nhóm positional argument, cần đặt giới hạn cho các nhóm đứng trước để phần giá trị còn lại có thể được phân cho tham số tiếp theo.
+This declaration style works well when a command has a single positional argument list at the end. If a command has multiple positional argument groups, you must place limits on earlier groups so remaining values can be assigned to subsequent parameters.
 
-## 4. Giới hạn arity cho một nhóm giá trị
+## 4. Limiting Arity for a Group of Values
 
-Thuộc tính **arity** xác định số positional argument tối đa được thu thập vào một tham số **@Arguments**. Thuộc tính này được bổ sung trong Spring Shell 4.0.2.
+The **arity** attribute specifies the maximum number of positional arguments collected into an **@Arguments** parameter. This attribute was added in Spring Shell 4.0.2.
 
-Ví dụ command triển khai module có hai nhóm đầu vào: tối đa hai module chính và các bước kiểm tra bổ sung:
+Example module deployment command with two input groups: up to two primary modules and additional verification steps:
 
 ~~~java
 import org.springframework.shell.core.command.annotation.Arguments;
@@ -139,141 +139,141 @@ import org.springframework.stereotype.Component;
 @Component
 class DeploymentCommands {
 
-    @Command(name = "deploy-batch", description = "Triển khai module theo nhóm.")
+    @Command(name = "deploy-batch", description = "Deploy modules in a batch.")
     public String deployBatch(
             @Option(longName = "environment", required = true) String environment,
-            @Arguments(arity = 2, description = "Hai module chính") String[] modules,
-            @Arguments(description = "Các bước kiểm tra sau triển khai") String[] checks) {
+            @Arguments(arity = 2, description = "Two primary modules") String[] modules,
+            @Arguments(description = "Post-deployment check steps") String[] checks) {
 
         if (modules.length != 2) {
-            throw new IllegalArgumentException("Cần cung cấp đúng hai module chính.");
+            throw new IllegalArgumentException("Exactly two primary modules must be provided.");
         }
 
-        return "Môi trường: " + environment
-                + "; module: " + String.join(", ", modules)
-                + "; kiểm tra: " + String.join(", ", checks);
+        return "Environment: " + environment
+                + "; modules: " + String.join(", ", modules)
+                + "; checks: " + String.join(", ", checks);
     }
 }
 ~~~
 
-Gọi command:
+Invoke the command:
 
 ~~~text
 deploy-batch --environment=staging billing catalog smoke health regression
 ~~~
 
-Các giá trị được phân bổ theo thứ tự tham số:
+Values are allocated in parameter order:
 
-| Tham số | Arity | Giá trị nhận được |
+| Parameter | Arity | Received values |
 |---|---:|---|
-| **environment** | Một option có tên | **staging** |
-| **modules** | Tối đa 2 | **billing**, **catalog** |
-| **checks** | Không giới hạn | **smoke**, **health**, **regression** |
+| **environment** | Single named option | **staging** |
+| **modules** | Max 2 | **billing**, **catalog** |
+| **checks** | Unlimited | **smoke**, **health**, **regression** |
 
-Tham số **modules** lấy hai positional argument đầu tiên. Tham số **checks** nhận các positional argument tiếp theo. Option **--environment** được parse riêng và không chiếm một vị trí trong hai nhóm này.
+The **modules** parameter takes the first two positional arguments. The **checks** parameter receives the subsequent positional arguments. The **--environment** option is parsed separately and does not occupy a slot in either group.
 
-Các nhóm được chia theo vị trí, không theo ý nghĩa của từ. Nếu người dùng bỏ sót một module chính nhưng vẫn nhập một bước kiểm tra, từ đó có thể bị gom vào nhóm **modules**. Khi các nhóm có thể bị nhầm lẫn như vậy, hãy mô tả thứ tự thật rõ trong help hoặc dùng option có tên cho nhóm cần phân biệt.
+Groups are split by position, not by the meaning of the words. If a user omits a primary module while still entering a check step, that word can end up collected into the **modules** group. When groups can be confused like this, document the order very clearly in help or use a named option for the group that needs distinction.
 
-## 5. Nhiều tham số @Arguments được phân bổ tuần tự
+## 5. Multiple @Arguments Parameters Are Allocated Sequentially
 
-Khi một method có nhiều tham số **@Arguments**, Spring Shell phân bổ positional argument theo thứ tự khai báo của các tham số trong method. Mỗi tham số nhận các giá trị tiếp theo, bắt đầu sau số positional argument đã được xử lý. **arity** giới hạn số giá trị mà nhóm hiện tại tiêu thụ.
+When a method has multiple **@Arguments** parameters, Spring Shell allocates positional arguments in the order the parameters are declared in the method. Each parameter receives subsequent values, starting after the positional arguments already consumed. **arity** limits how many values the current group consumes.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Command(name = "release")
 public String release(
-        @Arguments(arity = 2, description = "Hai module chính") String[] primaryModules,
-        @Arguments(description = "Các module bổ sung") String[] additionalModules) {
+        @Arguments(arity = 2, description = "Two primary modules") String[] primaryModules,
+        @Arguments(description = "Additional modules") String[] additionalModules) {
 
-    return "Module chính: " + String.join(", ", primaryModules)
-            + "; module bổ sung: " + String.join(", ", additionalModules);
+    return "Primary modules: " + String.join(", ", primaryModules)
+            + "; additional modules: " + String.join(", ", additionalModules);
 }
 ~~~
 
-Với đầu vào:
+Given input:
 
 ~~~text
 release billing catalog analytics reporting
 ~~~
 
-Kết quả phân bổ:
+Allocation result:
 
 ~~~text
 primaryModules    = ["billing", "catalog"]
 additionalModules = ["analytics", "reporting"]
 ~~~
 
-Tham số **primaryModules** giới hạn tối đa hai phần tử. Tham số **additionalModules** không khai báo arity nên nhận tất cả giá trị positional còn lại.
+The **primaryModules** parameter is capped at two elements. The **additionalModules** parameter declares no arity, so it receives all remaining positional values.
 
-Nếu tham số **@Arguments** đầu tiên không đặt arity, nó mặc định thu thập toàn bộ positional argument còn lại. Các tham số **@Arguments** đứng sau vì thế không còn giá trị để nhận. Khi chia một dòng lệnh thành nhiều nhóm, hãy đặt arity rõ ràng cho từng nhóm có giới hạn; thường để nhóm cuối cùng nhận phần còn lại.
+If the first **@Arguments** parameter does not set an arity, it collects all remaining positional arguments by default. Subsequent **@Arguments** parameters then have no values left to receive. When splitting a command line into multiple groups, explicitly set arity on each bounded group; usually let the last group capture the remainder.
 
-### 5.1. Kết hợp @Argument với @Arguments
+### 5.1. Combining @Argument with @Arguments
 
-Một command có thể nhận một positional argument đơn rồi gom phần còn lại vào collection:
+A command can accept a single positional argument and then collect the remainder into a collection:
 
 ~~~java
-@Command(name = "copy-to", description = "Sao chép file đến nhiều đích.")
+@Command(name = "copy-to", description = "Copy a file to multiple destinations.")
 public String copyTo(
-        @Argument(index = 0, description = "File nguồn") String source,
-        @Arguments(description = "Các thư mục đích") String[] destinations) {
+        @Argument(index = 0, description = "Source file") String source,
+        @Arguments(description = "Destination directories") String[] destinations) {
 
     if (destinations.length == 0) {
-        throw new IllegalArgumentException("Cần cung cấp ít nhất một thư mục đích.");
+        throw new IllegalArgumentException("At least one destination directory must be provided.");
     }
 
-    return "Sao chép " + source + " đến " + String.join(", ", destinations);
+    return "Copy " + source + " to " + String.join(", ", destinations);
 }
 ~~~
 
-Gọi:
+Invoke:
 
 ~~~text
 copy-to report.csv archive/ backup/ shared/
 ~~~
 
-**source** nhận positional argument ở index 0. **destinations** nhận các positional argument tiếp theo. Index của **@Argument** bắt đầu từ 0 và chỉ đếm positional arguments, không đếm các option có tên.
+**source** receives the positional argument at index 0. **destinations** receives the subsequent positional arguments. Indices of **@Argument** start from 0 and count only positional arguments, not named options.
 
-## 6. Arity là giới hạn tối đa, không phải số lượng bắt buộc
+## 6. Arity Is a Maximum Limit, Not a Required Count
 
-Đây là điểm cần nhớ khi thiết kế command. API mô tả **arity** là số lượng positional argument tối đa được thu thập. Ví dụ **@Arguments(arity = 3)** cho phép tham số nhận tối đa ba giá trị; nếu chỉ có một hoặc hai giá trị còn lại, tham số có thể nhận số lượng tương ứng.
+This is an important point to remember when designing commands. The API defines **arity** as the maximum number of positional arguments collected. For example, **@Arguments(arity = 3)** allows the parameter to receive up to three values; if only one or two values remain, the parameter receives that corresponding count.
 
-Annotation **@Arguments** không có thuộc tính **arityMin**. Vì vậy, không nên hiểu:
+The **@Arguments** annotation has no **arityMin** attribute. Therefore, do not interpret:
 
 ~~~java
 @Arguments(arity = 3) String[] values
 ~~~
 
-là yêu cầu người dùng bắt buộc phải nhập chính xác ba giá trị. Nếu nghiệp vụ cần chính xác ba giá trị, hãy kiểm tra độ dài sau khi nhận tham số:
+as requiring the user to enter exactly three values. If business rules require exactly three values, check the length after receiving the parameter:
 
 ~~~java
 @Command(name = "set-coordinates")
 public String setCoordinates(@Arguments(arity = 3) double[] coordinates) {
     if (coordinates.length != 3) {
-        throw new IllegalArgumentException("Cần đúng ba tọa độ: x, y và z.");
+        throw new IllegalArgumentException("Exactly three coordinates are required: x, y, and z.");
     }
 
-    return "Đã nhận tọa độ " + coordinates[0]
+    return "Received coordinates " + coordinates[0]
             + ", " + coordinates[1]
             + ", " + coordinates[2];
 }
 ~~~
 
-Nếu có các tham số **@Arguments** tiếp theo, những positional argument vượt quá giới hạn của nhóm trước sẽ được phân cho nhóm sau. Nếu không có tham số nào nhận các giá trị dư, parser có thể từ chối dòng lệnh vì còn positional argument chưa được ánh xạ.
+If subsequent **@Arguments** parameters exist, positional arguments exceeding the limit of an earlier group are assigned to the next group. If no parameter accepts the excess values, the parser may reject the command line because unmapped positional arguments remain.
 
-Các điều kiện cần phân biệt:
+Conditions to distinguish:
 
-| Yêu cầu | Cách thực hiện |
+| Requirement | How to implement |
 |---|---|
-| Nhận tất cả giá trị còn lại | **@Arguments** không khai báo arity |
-| Nhận tối đa N giá trị | **@Arguments(arity = N)** |
-| Nhận một nhóm tối đa N, rồi nhóm tiếp theo nhận phần dư | Nhiều **@Arguments**, nhóm đầu đặt arity |
-| Bắt buộc ít nhất N giá trị | Kiểm tra **length** hoặc **size()** trong command/service |
-| Bắt buộc chính xác N giá trị | Kiểm tra kích thước bằng N trong command/service |
+| Receive all remaining values | **@Arguments** with no arity declared |
+| Receive at most N values | **@Arguments(arity = N)** |
+| Receive one group of up to N, then next group gets remainder | Multiple **@Arguments**, earlier group sets arity |
+| Require at least N values | Check **length** or **size()** in command/service |
+| Require exactly N values | Check size equals N in command/service |
 
-## 7. Options có thể xuất hiện xen giữa positional arguments
+## 7. Options Can Appear Interleaved Between Positional Arguments
 
-Spring Shell parse option theo tên và positional argument theo vị trí. Vì vậy, option có thể xuất hiện trước, giữa hoặc sau các giá trị được gom:
+Spring Shell parses options by name and positional arguments by position. Therefore, options can appear before, between, or after collected values:
 
 ~~~text
 deploy-batch --environment=staging billing catalog smoke
@@ -281,109 +281,109 @@ deploy-batch billing --environment=staging catalog smoke
 deploy-batch billing catalog smoke --environment=staging
 ~~~
 
-Trong cả ba trường hợp, **--environment** được ánh xạ vào option tương ứng, còn các giá trị **billing**, **catalog**, **smoke** được xử lý như positional arguments. Không tính option vào arity của **@Arguments**.
+In all three cases, **--environment** is mapped to its corresponding option, while **billing**, **catalog**, and **smoke** are processed as positional arguments. Options do not count toward the arity of **@Arguments**.
 
-Đối với option kiểu boolean, Spring Shell 4 hỗ trợ cờ không có giá trị như **--verbose** để đặt thành **true**. Các option khác cần giá trị theo cú pháp option. Không nên dùng **@Arguments** để gom option có tên; annotation này dành cho positional argument.
+For boolean options, Spring Shell 4 supports valueless flags like **--verbose** to set them to **true**. Other options require values according to option syntax. Do not use **@Arguments** to collect named options; this annotation is intended for positional arguments.
 
-## 8. Giá trị chứa khoảng trắng và dấu nháy
+## 8. Values Containing Spaces and Quotes
 
-Parser tách đầu vào theo khoảng trắng. Nếu một positional argument chứa khoảng trắng, đặt toàn bộ giá trị trong dấu nháy. Mỗi cặp dấu nháy tạo ra một argument duy nhất:
+The parser splits input on whitespace. If a positional argument contains spaces, wrap the entire value in quotes. Each pair of quotes produces a single argument:
 
 ~~~text
 greet-many "Nguyen Van An" "Tran Thi Binh"
 ~~~
 
-Mảng **names** nhận hai phần tử, mỗi phần tử là một tên đầy đủ. Nếu bỏ dấu nháy:
+The **names** array receives two elements, each being a full name. Without quotes:
 
 ~~~text
 greet-many Nguyen Van An Tran Thi Binh
 ~~~
 
-parser nhìn thấy sáu positional argument riêng. Khi command cần tên người, đường dẫn hoặc chuỗi có khoảng trắng, hãy trích dẫn từng giá trị riêng biệt.
+the parser sees six separate positional arguments. When a command expects person names, paths, or strings containing spaces, quote each value individually.
 
-Spring Shell hỗ trợ nháy đơn và nháy kép. Loại dấu nháy còn lại có thể nằm bên trong giá trị được trích dẫn; nếu cần chứa chính loại dấu nháy bao ngoài, escape nó bằng dấu gạch chéo ngược. Một dấu gạch chéo ngược thực sự bên trong giá trị đã trích dẫn được viết thành hai dấu gạch chéo ngược.
+Spring Shell supports single and double quotes. The opposite quote type can appear inside a quoted value; if you need to include the same quote character as the outer quote, escape it with a backslash. A literal backslash inside a quoted value is written as two backslashes.
 
-## 9. Mô tả @Arguments trong help
+## 9. Describing @Arguments in Help
 
-Trong Spring Shell 4.0.4, **@Arguments** có thuộc tính **description** để mô tả danh sách positional argument. Mô tả này được đưa vào help của command:
+In Spring Shell 4.0.4, **@Arguments** has a **description** attribute to describe the positional argument list. This description is included in command help:
 
-- Trong phần **SYNOPSIS**, Spring Shell thể hiện phần tử theo kiểu dữ liệu của array hoặc collection, thay vì tên kiểu array/collection.
-- Trong phần **ARGUMENTS**, framework hiển thị một mục riêng cho nhóm giá trị.
+- In the **SYNOPSIS** section, Spring Shell displays the element according to the component type of the array or collection, rather than the array/collection type name itself.
+- In the **ARGUMENTS** section, the framework displays a dedicated entry for the group of values.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Command(
         name = "delete",
-        description = "Xóa nhiều file.",
-        help = "Xóa các file được cung cấp trên dòng lệnh."
+        description = "Delete multiple files.",
+        help = "Delete the files provided on the command line."
 )
 public String delete(
-        @Arguments(description = "Danh sách đường dẫn file cần xóa") String[] paths) {
-    // Xử lý danh sách paths
-    return "Số file nhận được: " + paths.length;
+        @Arguments(description = "List of file paths to delete") String[] paths) {
+    // Process paths list
+    return "Number of files received: " + paths.length;
 }
 ~~~
 
-Hãy viết description theo vai trò của các giá trị. Ví dụ **Các đường dẫn file cần xóa**, **Tên module cần triển khai** hoặc **Các địa chỉ nhận thông báo** giúp người dùng hiểu thứ tự và ý nghĩa của từng phần tử.
+Write descriptions according to the role of the values. For example, **File paths to delete**, **Module names to deploy**, or **Notification recipient addresses** help users understand the order and meaning of each element.
 
-## 10. Khác biệt với arity của option trong Spring Shell 3.x
+## 10. Differences from Option Arity in Spring Shell 3.x
 
-Spring Shell 3.x hỗ trợ đầu vào nhiều giá trị chủ yếu qua arity của option. Khi chuyển sang 4.x, mô hình này thay đổi:
+Spring Shell 3.x supported multi-value inputs primarily through option arity. When moving to 4.x, this model changed:
 
 | Spring Shell 3.x | Spring Shell 4.x |
 |---|---|
-| Multi-value input thường được mô tả bằng option có arity | Multi-value positional input được mô tả bằng **@Arguments** |
-| **@ShellOption** hoặc **@Option** của mô hình 3.x có thể dùng arity | **@Option** 4.x là option có tên nhận một giá trị |
-| Chưa có annotation plural cho positional arguments | Có **@Arguments** cho array hoặc collection |
-| Logic arity gắn với option | **@Arguments.arity** giới hạn số positional argument được gom |
+| Multi-value input usually described via an option with arity | Multi-value positional input described via **@Arguments** |
+| **@ShellOption** or **@Option** in 3.x model can use arity | 4.x **@Option** is a named option accepting a single value |
+| No plural annotation for positional arguments | **@Arguments** available for arrays or collections |
+| Arity logic tied to options | **@Arguments.arity** limits collected positional arguments |
 
-Ví dụ, một lệnh xóa nhiều file thường phù hợp với:
+For instance, a command deleting multiple files typically fits:
 
 ~~~text
 delete file1.txt file2.txt file3.txt
 ~~~
 
-Trong Spring Shell 4, khai báo:
+In Spring Shell 4, declare:
 
 ~~~java
 @Command(name = "delete")
 public String delete(@Arguments String[] files) {
-    return "Số file: " + files.length;
+    return "File count: " + files.length;
 }
 ~~~
 
-Không chuyển máy móc một option nhiều giá trị từ 3.x thành **@Option** trong 4.x. Hãy xem dữ liệu đó có thực chất là một danh sách positional argument không. Nếu đúng, chuyển sang **@Arguments** và xác định arity phù hợp. Nếu giá trị cần có tên, giữ nó là option đơn và thiết kế giao diện command rõ ràng cho từng giá trị.
+Do not mechanically convert a multi-value option from 3.x into **@Option** in 4.x. Check whether that data is actually a list of positional arguments. If so, switch to **@Arguments** and define an appropriate arity. If values need explicit names, keep them as single options and design a clear command interface for each value.
 
-## 11. Lỗi thường gặp
+## 11. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 |---|---|---|
-| Không bind được danh sách vào tham số | Dùng **@Arguments** với kiểu scalar như **String** hoặc **int** | Dùng array hoặc collection |
-| Tham số danh sách sau luôn rỗng | Nhóm **@Arguments** trước không giới hạn arity nên đã gom hết giá trị | Đặt arity cho nhóm trước |
-| Thiếu phần tử nhưng command vẫn chạy | **arity** chỉ đặt giới hạn tối đa, không đặt số lượng tối thiểu | Kiểm tra **length** hoặc **size()** |
-| Dư positional argument | Không có tham số nào tiếp nhận phần giá trị còn lại | Thêm nhóm **@Arguments** tiếp theo hoặc điều chỉnh cú pháp |
-| Tên có khoảng trắng bị tách thành nhiều phần tử | Không đặt tên trong dấu nháy | Trích dẫn từng positional argument |
-| Option bị đưa nhầm vào danh sách | Nhập giá trị option như positional argument hoặc khai báo sai tên option | Dùng short/long name đã khai báo trong **@Option** |
-| Chuyển code 3.x nhưng option không còn nhận nhiều giá trị | Đang dùng arity của option theo mô hình cũ | Chuyển danh sách sang **@Arguments** trong 4.x |
-| Help không mô tả nhóm danh sách | Thiếu description hoặc đang dùng phiên bản chưa có thuộc tính này | Dùng **@Arguments(description = "...")** trên Spring Shell 4.0.4 trở lên |
+| Unable to bind list to parameter | Using **@Arguments** with a scalar type like **String** or **int** | Use an array or collection |
+| Subsequent list parameter is always empty | Preceding **@Arguments** group has no arity limit and consumed all values | Set arity on the preceding group |
+| Missing elements yet command still runs | **arity** only sets a maximum limit, not a minimum count | Check **length** or **size()** |
+| Excess positional arguments | No parameter accepts the remaining values | Add a following **@Arguments** group or adjust syntax |
+| Name with spaces gets split into multiple elements | Name was not placed inside quotes | Quote each positional argument |
+| Option mistakenly placed into the list | Option value entered as a positional argument or wrong option name declared | Use the short/long name declared in **@Option** |
+| Migrated 3.x code but option no longer accepts multiple values | Using option arity from the old model | Move the list to **@Arguments** in 4.x |
+| Help does not describe list group | Missing description or using a version without this attribute | Use **@Arguments(description = "...")** on Spring Shell 4.0.4 or later |
 
-## 12. Kiểm thử command có @Arguments
+## 12. Testing Commands with @Arguments
 
-Kiểm thử nên bao phủ cả việc gom dữ liệu lẫn giới hạn số lượng:
+Tests should cover both data collection and count limits:
 
-1. **Không có positional argument:** xác định command xử lý mảng/collection rỗng như thế nào.
-2. **Một phần tử:** kiểm tra giá trị được chuyển đổi đúng kiểu.
-3. **Nhiều phần tử:** kiểm tra tất cả phần tử được nhận đúng thứ tự.
-4. **Giá trị có khoảng trắng:** kiểm tra dấu nháy giữ mỗi giá trị thành một phần tử.
-5. **Option xen giữa positional argument:** xác minh option được bind riêng và không chiếm arity.
-6. **Arity giới hạn:** xác minh nhóm đầu chỉ nhận số giá trị tối đa đã khai báo.
-7. **Nhiều nhóm @Arguments:** xác minh mỗi nhóm nhận đúng phần positional argument kế tiếp.
-8. **Thiếu số lượng bắt buộc:** xác minh command báo lỗi dễ hiểu từ phần kiểm tra kích thước.
-9. **Dư positional argument:** xác minh giá trị dư được nhóm tiếp theo nhận hoặc parser báo lỗi nếu không có tham số tương ứng.
-10. **Help output:** xác minh synopsis và mô tả nhóm argument có ý nghĩa.
+1. **No positional arguments:** verify how the command handles an empty array/collection.
+2. **One element:** verify the value is converted to the right type.
+3. **Multiple elements:** verify all elements are received in the right order.
+4. **Values with spaces:** verify quotes keep each value as a single element.
+5. **Options interleaved with positional arguments:** verify options are bound separately and do not consume arity.
+6. **Limited arity:** verify the first group receives at most the declared maximum number of values.
+7. **Multiple @Arguments groups:** verify each group receives the next corresponding slice of positional arguments.
+8. **Missing required count:** verify the command reports a clear error from the size check.
+9. **Excess positional arguments:** verify extra values are captured by the next group or rejected by the parser if no matching parameter exists.
+10. **Help output:** verify synopsis and argument group descriptions are meaningful.
 
-Ví dụ kiểm thử đơn vị cho command chia nhóm:
+Unit test example for a grouped command:
 
 ~~~java
 @Test
@@ -399,23 +399,23 @@ void shouldReceivePrimaryAndAdditionalModules() {
 }
 ~~~
 
-Đây là kiểm thử logic của method sau khi dữ liệu đã được bind. Để xác minh parser và arity hoạt động đúng từ dòng lệnh, cần thêm kiểm thử tích hợp qua **ShellTestClient**: gửi chuỗi command thực tế, kiểm tra output và lỗi khi thiếu hoặc thừa positional argument.
+This tests method logic after data has been bound. To verify that the parser and arity work properly from the command line, add integration tests via **ShellTestClient**: send real command strings and assert output and errors when positional arguments are missing or excessive.
 
-## 13. Chọn cách khai báo
+## 13. Choosing the Declaration Style
 
-- Dùng **@Option** cho một giá trị có tên, chẳng hạn môi trường hoặc chế độ chạy.
-- Dùng **@Argument(index = ...)** cho một positional argument đơn, có vị trí cố định.
-- Dùng **@Arguments** cho danh sách positional argument còn lại.
-- Dùng **@Arguments(arity = N)** khi cần giới hạn một nhóm và dành phần positional argument tiếp theo cho tham số sau.
-- Dùng nhiều **@Arguments** khi command có các nhóm giá trị khác vai trò; đặt arity cho các nhóm đứng trước.
-- Kiểm tra **length** hoặc **size()** khi nghiệp vụ yêu cầu số lượng tối thiểu hoặc chính xác.
+- Use **@Option** for a single named value, such as environment or execution mode.
+- Use **@Argument(index = ...)** for a single positional argument with a fixed position.
+- Use **@Arguments** for a list of remaining positional arguments.
+- Use **@Arguments(arity = N)** when limiting a group and reserving subsequent positional arguments for a later parameter.
+- Use multiple **@Arguments** when a command has groups of values with different roles; set arity on the preceding groups.
+- Check **length** or **size()** when business logic requires a minimum or exact count.
 
-Một command dễ sử dụng khi mỗi nhóm argument có vai trò rõ ràng và help mô tả được thứ tự đầu vào. Nếu người dùng khó phân biệt hai nhóm positional argument, hãy cân nhắc chuyển một nhóm thành option có tên.
+A command is easy to use when each argument group has a clear role and help describes the input order. If users struggle to distinguish two positional argument groups, consider converting one group into a named option.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4.0.4 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html) — cách khai báo **@Arguments**, collection nhiều giá trị, arity, option và positional argument.
-- [Spring Shell 4.0.4 API — Arguments](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Arguments.html) — kiểu tham số hợp lệ, thuộc tính **arity** và **description**.
-- [Spring Shell v4 Migration Guide — Command option arity changes](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide#command-option-arity-changes) — thay đổi từ option arity trong 3.x sang multi-valued positional arguments trong 4.x.
-- [Spring Shell 4.0.2 — Add ability to specify argument arity](https://github.com/spring-projects/spring-shell/commit/a72c76e5e4b0cc388e6a95f0c500f2d3c7b6fb03) — bổ sung **@Arguments.arity** và ví dụ kiểm thử phân chia các nhóm positional argument.
-- [Spring Shell 4.0.2 release notes](https://github.com/spring-projects/spring-shell/releases/tag/v4.0.2) — phiên bản bổ sung hỗ trợ arity cho multi-valued arguments.
+- [Spring Shell 4.0.4 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html) — declaring **@Arguments**, multi-value collections, arity, options, and positional arguments.
+- [Spring Shell 4.0.4 API — Arguments](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Arguments.html) — valid parameter types, **arity**, and **description** attributes.
+- [Spring Shell v4 Migration Guide — Command option arity changes](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide#command-option-arity-changes) — changes from option arity in 3.x to multi-valued positional arguments in 4.x.
+- [Spring Shell 4.0.2 — Add ability to specify argument arity](https://github.com/spring-projects/spring-shell/commit/a72c76e5e4b0cc388e6a95f0c500f2d3c7b6fb03) — adding **@Arguments.arity** and test examples splitting positional argument groups.
+- [Spring Shell 4.0.2 release notes](https://github.com/spring-projects/spring-shell/releases/tag/v4.0.2) — release adding arity support for multi-valued arguments.

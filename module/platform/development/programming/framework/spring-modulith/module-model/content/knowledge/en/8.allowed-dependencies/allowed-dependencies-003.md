@@ -1,12 +1,12 @@
-# Dependency tới named interface bằng module :: interface
+# Dependencies on a Named Interface Using module :: interface
 
-Bài này thuộc chương **Allowed dependencies** của module **SPRING_MODULITH_MODULE_MODEL**. Spring Modulith giúp mô hình hóa ranh giới nghiệp vụ, API công khai và phụ thuộc giữa các package trong một ứng dụng Spring Boot. Khi một module chỉ cần sử dụng một phần API được công khai của module khác, cú pháp `module::interface` cho phép khai báo phụ thuộc đến đúng named interface đó.
+This lesson belongs to the **Allowed dependencies** chapter of the **SPRING_MODULITH_MODULE_MODEL** module. Spring Modulith helps model business boundaries, public APIs, and dependencies between packages in a Spring Boot application. When a module only needs to use part of the public API exposed by another module, the `module::interface` syntax lets you declare a dependency on that exact named interface.
 
-Cú pháp này làm rõ hai điều: module nào cung cấp hợp đồng và module sử dụng được phép phụ thuộc vào phần API nào. Nhờ vậy, nhóm có thể giữ các package nội bộ được đóng kín và giới hạn bề mặt phụ thuộc theo capability.
+This syntax clarifies two things: which module provides the contract and which part of the API the consuming module is allowed to depend on. As a result, teams can keep internal packages closed and limit the dependency surface by capability.
 
-## 1. Ý nghĩa của cú pháp module :: interface
+## 1. Meaning of the module :: interface Syntax
 
-Một khai báo như:
+A declaration like:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -15,20 +15,20 @@ Một khai báo như:
 package com.acme.shop.order;
 ~~~
 
-có thể đọc là: module **order** được phép phụ thuộc vào named interface **availability** do module **inventory** công khai.
+can be read as: the **order** module is allowed to depend on the **availability** named interface exposed by the **inventory** module.
 
-Hai phần của chuỗi có ý nghĩa riêng:
+The two parts of the string have distinct meanings:
 
-- **module** là tên application module cung cấp API, thường được suy ra từ package module.
-- **interface** là tên named interface được khai báo bằng `@NamedInterface` trong package cung cấp.
+- **module** is the name of the application module providing the API, usually derived from the module package.
+- **interface** is the name of the named interface declared with `@NamedInterface` in the providing package.
 
-Dấu phân cách `::` nối tên module với tên named interface. Trong mã cấu hình, viết liền không có khoảng trắng: `inventory::availability`.
+The `::` separator joins the module name with the named interface name. In configuration code, write it without spaces: `inventory::availability`.
 
-Đây là tên tham chiếu ở cấp mô hình kiến trúc, không phải tên lớp Java và cũng không phải tên đầy đủ của package. Ví dụ, `inventory::availability` không phải `com.acme.shop.inventory.availability`; nó là định danh module cộng với định danh named interface.
+This is an architectural-model reference name, not a Java class name and not a fully qualified package name. For example, `inventory::availability` is not `com.acme.shop.inventory.availability`; it is the module identifier plus the named interface identifier.
 
-## 2. Module cung cấp phải công khai named interface
+## 2. The Providing Module Must Expose the Named Interface
 
-Giả sử ứng dụng có package gốc `com.acme.shop` và module inventory:
+Suppose the application has root package `com.acme.shop` and an `inventory` module:
 
 ~~~text
 com.acme.shop
@@ -44,14 +44,14 @@ com.acme.shop
         └── application
 ~~~
 
-Trong package `com.acme.shop.inventory.availability`, khai báo named interface bằng `package-info.java`:
+In the `com.acme.shop.inventory.availability` package, declare the named interface using `package-info.java`:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("availability")
 package com.acme.shop.inventory.availability;
 ~~~
 
-Sau đó đặt các kiểu thuộc hợp đồng availability trong package đó:
+Then place the types belonging to the availability contract in that package:
 
 ~~~java
 package com.acme.shop.inventory.availability;
@@ -62,17 +62,17 @@ public interface StockAvailability {
 }
 ~~~
 
-Annotation `@NamedInterface("availability")` đặt tên cho package được công khai. Giá trị `availability` chính là phần sau dấu `::` trong khai báo phụ thuộc.
+The `@NamedInterface("availability")` annotation names the exposed package. The value `availability` is the part after `::` in the dependency declaration.
 
-Các kiểu triển khai nội bộ có thể nằm ở package khác, chẳng hạn `com.acme.shop.inventory.internal`. Module order chỉ cần sử dụng hợp đồng `StockAvailability`; nó không cần import repository, entity hay adapter nội bộ của inventory.
+Internal implementation types can live in another package, such as `com.acme.shop.inventory.internal`. The `order` module only needs to use the `StockAvailability` contract; it does not need to import inventory's internal repositories, entities, or adapters.
 
-Nếu package chưa được đánh dấu bằng named interface, không nên giả định rằng chỉ cần viết chuỗi `inventory::availability` trong cấu hình là package đó tự động trở thành API. Phía cung cấp phải khai báo tên và phía sử dụng phải tham chiếu đúng tên đã công khai.
+If the package has not been marked with a named interface, do not assume that simply writing the string `inventory::availability` in configuration automatically turns that package into an API. The provider side must declare the name and the consumer side must reference the exact exposed name.
 
-## 3. Module sử dụng khai báo dependency được phép
+## 3. The Consuming Module Declares Allowed Dependencies
 
-Phía module sử dụng đặt `@ApplicationModule` trong `package-info.java` của package gốc module đó.
+On the consuming module side, place `@ApplicationModule` in `package-info.java` of that module's root package.
 
-Ví dụ, module order được phép sử dụng availability của inventory:
+For example, the `order` module is allowed to use `inventory`'s availability:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -81,7 +81,7 @@ Ví dụ, module order được phép sử dụng availability của inventory:
 package com.acme.shop.order;
 ~~~
 
-Trong phần triển khai use case, order import hợp đồng công khai:
+In its use-case implementation, `order` imports the public contract:
 
 ~~~java
 package com.acme.shop.order.internal.application;
@@ -102,32 +102,32 @@ class PlaceOrderHandler {
 }
 ~~~
 
-Hãy chú ý vị trí của hai khai báo:
+Pay attention to the placement of the two declarations:
 
-- `@NamedInterface("availability")` nằm ở package của module cung cấp: `com.acme.shop.inventory.availability`.
-- `@ApplicationModule(allowedDependencies = ...)` nằm ở package gốc của module sử dụng: `com.acme.shop.order`.
+- `@NamedInterface("availability")` is located in the providing module's package: `com.acme.shop.inventory.availability`.
+- `@ApplicationModule(allowedDependencies = ...)` is located in the consuming module's root package: `com.acme.shop.order`.
 
-Đặt annotation đúng vị trí giúp mô hình có đủ thông tin để xác định API được công khai và phụ thuộc được phép. Chuỗi `inventory::availability` phải khớp với tên module và tên named interface thực tế.
+Placing annotations in the right locations gives the model enough information to determine exposed APIs and allowed dependencies. The string `inventory::availability` must match the actual module name and named interface name.
 
-## 4. Phân biệt dependency tới module và dependency tới named interface
+## 4. Distinguishing Module Dependencies from Named Interface Dependencies
 
-Một module có thể cung cấp API mặc định ở package gốc và một hoặc nhiều named interface ở package con. Cách khai báo cần thể hiện đúng phạm vi API mà module sử dụng cần.
+A module can provide a default API in its root package and one or more named interfaces in sub-packages. The declaration should reflect the exact API scope that the consuming module needs.
 
-| Cách khai báo | Ý nghĩa |
+| Declaration | Meaning |
 |---|---|
-| `inventory` | Khai báo phụ thuộc đến module inventory theo tên module. |
-| `inventory::availability` | Khai báo phụ thuộc đến named interface availability của inventory. |
-| `inventory::reservation` | Khai báo phụ thuộc đến named interface reservation của inventory. |
+| `inventory` | Declares a dependency on the `inventory` module by module name. |
+| `inventory::availability` | Declares a dependency on the `availability` named interface of `inventory`. |
+| `inventory::reservation` | Declares a dependency on the `reservation` named interface of `inventory`. |
 
-Khi dùng cú pháp `module::interface`, nhóm có thể chỉ rõ capability được sử dụng. Ví dụ, order cần kiểm tra tồn kho thì phụ thuộc `inventory::availability`; nếu use case cần giữ hàng thì có thể cần thêm `inventory::reservation`.
+By using the `module::interface` syntax, teams can specify the exact capability being used. For example, if `order` needs to check stock, it depends on `inventory::availability`; if a use case needs to hold stock, it may also need `inventory::reservation`.
 
-Đừng nhầm tên named interface với tên lớp. Nếu package availability chứa nhiều hợp đồng như `StockAvailability` và `AvailableQuantity`, chúng vẫn thuộc named interface availability. Tên interface xác định một nhóm API được công khai, không phải từng kiểu riêng lẻ.
+Do not confuse the named interface name with a class name. If the `availability` package contains multiple contracts such as `StockAvailability` and `AvailableQuantity`, they still belong to the `availability` named interface. The interface name identifies an exposed API group, not individual types.
 
-## 5. Khai báo nhiều named interface được phép
+## 5. Declaring Multiple Allowed Named Interfaces
 
-Một module có thể cần nhiều capability từ cùng một module cung cấp hoặc từ nhiều module khác nhau. Khi đó, dùng mảng trong thuộc tính `allowedDependencies`.
+A module may need multiple capabilities from the same providing module or from different modules. In that case, use an array in the `allowedDependencies` attribute.
 
-Ví dụ order cần kiểm tra và giữ hàng từ inventory, đồng thời cần thông tin khách hàng:
+For example, `order` needs to check and reserve stock from `inventory`, while also needing customer information:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -140,19 +140,19 @@ Ví dụ order cần kiểm tra và giữ hàng từ inventory, đồng thời c
 package com.acme.shop.order;
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `inventory::availability` cho phép order phụ thuộc vào named interface availability.
-- `inventory::reservation` cho phép order phụ thuộc vào named interface reservation.
-- `customer` khai báo phụ thuộc đến module customer theo tên module.
+- `inventory::availability` allows `order` to depend on the `availability` named interface.
+- `inventory::reservation` allows `order` to depend on the `reservation` named interface.
+- `customer` declares a dependency on the `customer` module by module name.
 
-Chỉ liệt kê những phụ thuộc mà module thực sự cần. Danh sách ngắn và có chủ đích giúp người review hiểu hướng phối hợp giữa các capability, đồng thời hạn chế việc module sử dụng thêm những API không liên quan.
+Only list the dependencies that the module actually needs. A short and intentional list helps reviewers understand how capabilities collaborate while preventing the module from pulling in unrelated APIs.
 
-Khi chỉ cần một dependency, Java cho phép viết trực tiếp một chuỗi như `allowedDependencies = "inventory::availability"`. Khi cần nhiều dependency, dùng cú pháp mảng như ví dụ trên.
+When only one dependency is needed, Java allows writing a single string directly, such as `allowedDependencies = "inventory::availability"`. When multiple dependencies are needed, use the array syntax shown above.
 
-## 6. Ví dụ hai named interface trong cùng một module
+## 6. Example of Two Named Interfaces in the Same Module
 
-Module inventory có thể công khai hai capability khác nhau:
+The `inventory` module can expose two different capabilities:
 
 ~~~text
 com.acme.shop.inventory
@@ -167,21 +167,21 @@ com.acme.shop.inventory
     └── policy
 ~~~
 
-Package availability:
+The `availability` package:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("availability")
 package com.acme.shop.inventory.availability;
 ~~~
 
-Package reservation:
+The `reservation` package:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("reservation")
 package com.acme.shop.inventory.reservation;
 ~~~
 
-Hợp đồng reservation:
+The `reservation` contract:
 
 ~~~java
 package com.acme.shop.inventory.reservation;
@@ -194,7 +194,7 @@ public interface StockReservation {
 }
 ~~~
 
-Module order có thể khai báo chỉ phụ thuộc availability nếu chỉ cần kiểm tra khả năng cung ứng:
+The `order` module can declare a dependency only on `availability` if it only needs to check supply availability:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -203,7 +203,7 @@ Module order có thể khai báo chỉ phụ thuộc availability nếu chỉ c�
 package com.acme.shop.order;
 ~~~
 
-Nếu sau đó use case đặt hàng cần giữ hàng, nhóm phải đánh giá nhu cầu nghiệp vụ và cập nhật danh sách phụ thuộc:
+If later the order-placement use case needs to reserve stock, the team must evaluate the business requirement and update the dependency list:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -215,27 +215,27 @@ Nếu sau đó use case đặt hàng cần giữ hàng, nhóm phải đánh giá
 package com.acme.shop.order;
 ~~~
 
-Việc thêm dependency là một thay đổi kiến trúc có chủ đích. Hãy xem module order thực sự cần hành vi nào và liệu reservation có phải capability phù hợp để công khai hay không.
+Adding a dependency is an intentional architectural change. Examine what behavior the `order` module truly needs and whether `reservation` is the appropriate capability to expose.
 
-## 7. Điều gì xảy ra khi khai báo sai?
+## 7. What Happens When Declared Incorrectly?
 
-Một số lỗi thường gặp:
+Some common errors:
 
-| Lỗi | Nguyên nhân có thể | Cách kiểm tra |
+| Error | Possible Cause | How to Check |
 |---|---|---|
-| Không tìm thấy module trong dependency | Tên module không khớp với module được khám phá. | Đối chiếu tên module với package module thực tế. |
-| Không tìm thấy named interface | Giá trị trong chuỗi không khớp với tên trong `@NamedInterface`. | Kiểm tra annotation ở `package-info.java`. |
-| Phụ thuộc vẫn bị báo vi phạm | Module đang import một package nội bộ hoặc API khác ngoài phạm vi được khai báo. | Kiểm tra package của kiểu được import và danh sách allowedDependencies. |
-| Dùng tên package thay cho tên interface | Nhầm định danh package Java với định danh named interface. | Dùng dạng `module::interface`, trong đó interface là giá trị annotation. |
-| Khai báo ở sai package | Annotation `@ApplicationModule` không nằm ở package gốc module sử dụng. | Đặt `package-info.java` tại package gốc của module consumer. |
+| Module not found in dependency | The module name does not match a discovered module. | Compare the module name against actual module packages. |
+| Named interface not found | The value in the string does not match the name in `@NamedInterface`. | Check the annotation in `package-info.java`. |
+| Dependency still reported as a violation | The module is importing an internal package or another API outside the declared scope. | Check the package of the imported type and the `allowedDependencies` list. |
+| Package name used instead of interface name | Confusing the Java package identifier with the named interface identifier. | Use `module::interface` form, where `interface` is the annotation value. |
+| Declared in the wrong package | The `@ApplicationModule` annotation is not in the consuming module's root package. | Place `package-info.java` at the root package of the consumer module. |
 
-Ví dụ, nếu inventory đánh dấu `availability` nhưng order khai báo `inventory::stock`, hai tên không khớp. Hãy sửa một phía để chúng thống nhất theo tên capability đã chọn.
+For example, if `inventory` marks `availability` while `order` declares `inventory::stock`, the two names do not match. Fix one side so they agree on the chosen capability name.
 
-Nếu order khai báo `inventory::availability` nhưng lại import `com.acme.shop.inventory.internal.persistence.StockRepository`, dependency thực tế đang vượt khỏi API được công khai. Hãy chuyển nhu cầu sang hợp đồng availability hoặc một capability phù hợp khác.
+If `order` declares `inventory::availability` but imports `com.acme.shop.inventory.internal.persistence.StockRepository`, the actual dependency goes beyond the exposed API. Move the requirement to the `availability` contract or another suitable capability.
 
-## 8. Kiểm chứng bằng ApplicationModules.verify()
+## 8. Verifying with ApplicationModules.verify()
 
-Sau khi khai báo named interface và allowed dependencies, có thể kiểm tra mô hình ứng dụng trong một bài test:
+After declaring named interfaces and allowed dependencies, you can verify the application model in a test:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -250,35 +250,35 @@ class ModularityTests {
 }
 ~~~
 
-Đặt kiểm tra này trong bộ test chạy thường xuyên và CI. Khi có một import mới làm module order phụ thuộc vào package nội bộ của inventory hoặc vào named interface không được cho phép, kiểm tra kiến trúc có thể phát hiện sai lệch.
+Include this check in the regular test suite and CI. When a new import causes the `order` module to depend on an internal package of `inventory` or on an unpermitted named interface, architecture verification can catch the deviation.
 
-Khi `verify()` thất bại, hãy xem thông báo để xác định module consumer, module provider và kiểu/package gây ra phụ thuộc. Sau đó kiểm tra:
+When `verify()` fails, read the message to identify the consumer module, provider module, and the offending type/package. Then check:
 
-1. Module provider có khai báo named interface đúng chưa?
-2. Tên interface trong annotation có trùng với phần sau `::` không?
-3. Tên module trong dependency có chính xác không?
-4. Module consumer có khai báo dependency ở package gốc của nó không?
-5. Kiểu đang được sử dụng có nằm trong package được công khai không?
+1. Has the provider module declared the named interface properly?
+2. Does the interface name in the annotation match the part after `::`?
+3. Is the module name in the dependency accurate?
+4. Has the consumer module declared the dependency in its root package?
+5. Is the type being used located in an exposed package?
 
-`verify()` kiểm tra các quy tắc kiến trúc mà mô hình biểu diễn. Nó không tự quyết định capability nào nên được công khai hoặc một dependency có hợp lý về nghiệp vụ hay không. Nhóm vẫn cần review ý nghĩa và phạm vi của từng hợp đồng.
+`verify()` checks the architectural rules represented by the model. It does not decide by itself which capability should be exposed or whether a dependency makes business sense. Teams still need to review the meaning and scope of each contract.
 
-## 9. Quy trình khai báo dependency tới named interface
+## 9. Workflow for Declaring a Dependency on a Named Interface
 
-Có thể áp dụng trình tự sau khi một module cần sử dụng capability từ module khác:
+You can follow this sequence when a module needs to use a capability from another module:
 
-1. **Xác định module cung cấp.** Tìm module sở hữu hành vi hoặc dữ liệu nghiệp vụ cần dùng.
-2. **Chọn capability cần công khai.** Xác định nhóm hợp đồng có ý nghĩa ổn định và phục vụ đúng nhu cầu bên sử dụng.
-3. **Đặt package cho hợp đồng.** Gom các kiểu liên quan vào package con của module cung cấp.
-4. **Đặt tên named interface.** Chọn tên theo capability, ví dụ availability hoặc reservation.
-5. **Khai báo `@NamedInterface`.** Đặt annotation trong `package-info.java` của package cung cấp.
-6. **Khai báo `allowedDependencies`.** Ở package gốc module sử dụng, tham chiếu theo dạng `module::interface`.
-7. **Sử dụng đúng API.** Import các kiểu từ package được công khai, tránh tham chiếu package nội bộ.
-8. **Chạy kiểm tra kiến trúc.** Dùng `ApplicationModules.verify()` để phát hiện phụ thuộc sai quy tắc.
+1. **Identify the providing module.** Find the module that owns the needed behavior or business data.
+2. **Choose the capability to expose.** Identify a group of contracts with stable meaning that fits the consumer's exact need.
+3. **Create a package for the contract.** Group related types into a sub-package of the providing module.
+4. **Name the named interface.** Choose a capability-based name, such as `availability` or `reservation`.
+5. **Declare `@NamedInterface`.** Place the annotation in `package-info.java` of the providing package.
+6. **Declare `allowedDependencies`.** In the consuming module's root package, reference it in the form `module::interface`.
+7. **Use the right API.** Import types from the exposed package and avoid referencing internal packages.
+8. **Run architecture verification.** Use `ApplicationModules.verify()` to detect rule-violating dependencies.
 
-Khi capability thay đổi tên hoặc package, hãy cập nhật annotation và các dependency liên quan như một thay đổi có kiểm soát. Tên named interface là một phần của hợp đồng kiến trúc, vì vậy nên thống nhất trước khi nhiều module phụ thuộc vào nó.
+When a capability changes its name or package, update the annotation and related dependencies as a controlled change. The named interface name is part of the architectural contract, so agree on it before multiple modules depend on it.
 
-## Ghi nhớ
+## Takeaways
 
-Cú pháp `module::interface` xác định một dependency từ module sử dụng tới named interface có tên của module cung cấp. Phần trước `::` là tên application module; phần sau là giá trị tên trong `@NamedInterface`. Provider công khai package bằng annotation, còn consumer khai báo phụ thuộc trong `@ApplicationModule(allowedDependencies = ...)` ở package gốc của mình.
+The `module::interface` syntax specifies a dependency from a consuming module to a named interface of a providing module. The part before `::` is the application module name; the part after is the name value in `@NamedInterface`. The provider exposes the package with the annotation, while the consumer declares the dependency in `@ApplicationModule(allowedDependencies = ...)` in its own root package.
 
-Hãy chọn tên interface theo capability nghiệp vụ, tham chiếu đúng tên và chỉ cho phép những dependency cần thiết. Kết hợp khai báo này với `ApplicationModules.verify()` giúp giữ ranh giới API rõ ràng và kiểm soát phụ thuộc giữa các module trong ứng dụng Spring Boot.
+Choose interface names based on business capabilities, reference the exact name, and only allow the dependencies that are truly needed. Combining this declaration with `ApplicationModules.verify()` keeps API boundaries clear and dependencies under control across modules in a Spring Boot application.

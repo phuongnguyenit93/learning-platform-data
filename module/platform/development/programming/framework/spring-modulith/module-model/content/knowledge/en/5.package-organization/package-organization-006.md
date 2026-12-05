@@ -1,12 +1,12 @@
-# internal, spi và các package có ý nghĩa khác nhau
+# internal, spi, and Packages with Different Meanings
 
-Tên package là một phần của thiết kế kiến trúc. Khi đọc một module Spring Modulith, tên như **internal**, **spi**, **events**, **persistence** hay **web** giúp người đọc hiểu vai trò của các class và hướng phụ thuộc dự kiến. Tuy nhiên, tên package chỉ là quy ước tổ chức mã nguồn. Spring Modulith xác định API công khai dựa trên cấu trúc module và khai báo Named Interface, không tự động biến một package thành API chỉ vì tên của nó.
+Package names are part of architectural design. When reading a Spring Modulith module, names like **internal**, **spi**, **events**, **persistence**, or **web** help readers understand the role of the classes and the intended dependency direction. However, package names are only source-code organization conventions. Spring Modulith determines the public API based on module structure and Named Interface declarations, and does not automatically turn a package into an API merely because of its name.
 
-Bài học này trình bày cách tổ chức package bên trong Application Module, ý nghĩa thường dùng của các tên package, cách công bố có chủ đích bằng **@NamedInterface** và cách kiểm chứng ranh giới bằng **ApplicationModules.verify()**.
+This lesson presents how packages are organized inside an Application Module, the common meanings of package names, how to intentionally expose packages with **@NamedInterface**, and how to verify boundaries with **ApplicationModules.verify()**.
 
-## 1. Bắt đầu từ ranh giới module
+## 1. Starting from module boundaries
 
-Giả sử ứng dụng có package gốc **com.acme.shop**. Các package con trực tiếp của package gốc biểu diễn những Application Module theo quy ước mặc định:
+Suppose an application has the root package **com.acme.shop**. Direct sub-packages of the root package represent Application Modules under the default convention:
 
 ~~~text
 com.acme.shop
@@ -16,7 +16,7 @@ com.acme.shop
 └── customers
 ~~~
 
-Trong đó **orders**, **inventory** và **customers** là các vùng nghiệp vụ độc lập. Bên trong mỗi module, ta tiếp tục tổ chức các package theo trách nhiệm:
+Here **orders**, **inventory**, and **customers** are independent business areas. Inside each module, we continue organizing packages by responsibility:
 
 ~~~text
 com.acme.shop
@@ -45,26 +45,26 @@ com.acme.shop
         └── CustomerRepository.java
 ~~~
 
-Các điểm cần nhớ:
+Points to remember:
 
-- **orders**, **inventory** và **customers** là các module nghiệp vụ.
-- **orders.internal**, **orders.spi**, **orders.events** và **orders.web** là các package bên trong module **orders**.
-- Theo mặc định, package gốc của module là API package không tên (unnamed interface); các subpackage là nội bộ cho đến khi được công bố rõ ràng.
-- Việc đặt tên **internal** hay **spi** không tự thay đổi quyền truy cập kiến trúc.
+- **orders**, **inventory**, and **customers** are business modules.
+- **orders.internal**, **orders.spi**, **orders.events**, and **orders.web** are packages inside the **orders** module.
+- By default, the module's root package is the unnamed API package (unnamed interface); subpackages are internal until explicitly exposed.
+- Naming a package **internal** or **spi** does not by itself alter architectural access permissions.
 
-Vì Spring Modulith nhận diện các package con trực tiếp của package ứng dụng làm module, không nên tạo các package tầng dùng chung ở ngay cấp đó như **com.acme.shop.controllers**, **com.acme.shop.services** và **com.acme.shop.repositories**. Cách tổ chức này dễ khiến các tầng kỹ thuật bị nhận diện như các module riêng. Hãy đặt package theo năng lực nghiệp vụ ở cấp module, rồi tổ chức vai trò kỹ thuật bên trong từng module.
+Because Spring Modulith recognizes direct sub-packages of the application package as modules, you should not create shared layer packages right at that level such as **com.acme.shop.controllers**, **com.acme.shop.services**, and **com.acme.shop.repositories**. That organization easily causes technical layers to be identified as separate modules. Place packages by business capability at the module level, then organize technical roles inside each module.
 
-## 2. Package internal: nơi giữ chi tiết triển khai
+## 2. The internal package: where implementation details live
 
-**internal** là tên quy ước phổ biến để gom các type chỉ phục vụ triển khai của module. Các thành phần thường đặt ở đây gồm:
+**internal** is a common convention for grouping types that serve only the module's implementation. Components commonly placed here include:
 
-- Service triển khai hợp đồng công khai.
-- Repository, DAO và adapter truy cập cơ sở dữ liệu.
-- Aggregate, entity và quy tắc nghiệp vụ chỉ dùng bên trong module.
-- Mapper, helper và class điều phối nội bộ.
-- Cấu hình kỹ thuật chỉ phục vụ module.
+- Services implementing public contracts.
+- Repositories, DAOs, and database access adapters.
+- Aggregates, entities, and business rules used only within the module.
+- Mappers, helpers, and internal orchestration classes.
+- Technical configuration serving only the module.
 
-Ví dụ, module **orders** công bố một hợp đồng ở package gốc:
+For example, the **orders** module exposes a contract in its root package:
 
 ~~~java
 package com.acme.shop.orders;
@@ -75,7 +75,7 @@ public interface OrderManagement {
 }
 ~~~
 
-Lớp triển khai nằm trong package **internal**:
+The implementation class resides in the **internal** package:
 
 ~~~java
 package com.acme.shop.orders.internal;
@@ -88,26 +88,26 @@ class DefaultOrderManagement implements OrderManagement {
 
     @Override
     public void placeOrder(String customerId) {
-        // Kiểm tra đơn hàng, lưu dữ liệu và thực hiện nghiệp vụ.
+        // Validate the order, persist data, and execute business logic.
     }
 }
 ~~~
 
-Module khác chỉ phụ thuộc vào **OrderManagement**. Nó không cần import **DefaultOrderManagement**, repository hoặc entity nội bộ. Nhờ constructor injection, Spring vẫn có thể tạo bean triển khai và cung cấp nó cho nơi tiêu thụ hợp đồng.
+Other modules depend only on **OrderManagement**. They do not need to import **DefaultOrderManagement**, repositories, or internal entities. Through constructor injection, Spring can still instantiate the implementation bean and provide it to consumers of the contract.
 
-### internal có tự động được bảo vệ không?
+### Is internal protected automatically?
 
-Không. Tên **internal** tự nó không phải annotation và cũng không phải từ khóa của Java. Spring Modulith coi subpackage là nội bộ theo quy tắc mặc định của module đóng. Nếu một class trong package này được khai báo **public**, Java vẫn có thể cho phép mã nguồn khác import nó và biên dịch.
+No. The name **internal** itself is neither an annotation nor a Java keyword. Spring Modulith treats subpackages as internal under the default closed-module rule. If a class in this package is declared **public**, Java may still allow other source code to import it and compile.
 
-Ranh giới kiến trúc được kiểm tra bởi Spring Modulith. Nếu module khác tham chiếu type nội bộ, bài kiểm tra kiến trúc có thể phát hiện vi phạm khi chạy **ApplicationModules.verify()**. Vì vậy, hãy dùng tên **internal** nhất quán để truyền đạt ý định cho người đọc, đồng thời dùng kiểm chứng kiến trúc để bảo vệ ý định đó.
+Architectural boundaries are checked by Spring Modulith. If another module references an internal type, the architecture test can detect the violation when running **ApplicationModules.verify()**. Therefore, use the **internal** name consistently to communicate intent to readers, while using architecture verification to protect that intent.
 
-Không nên công bố package **internal** bằng Named Interface chỉ để giải quyết một import đang bị chặn. Nếu module khác cần một chức năng, hãy thiết kế một hợp đồng nghiệp vụ ổn định ở API package hoặc một Named Interface có mục đích rõ ràng.
+Do not expose an **internal** package via a Named Interface just to work around a blocked import. If another module needs functionality, design a stable business contract in the API package or a Named Interface with a clear purpose.
 
-## 3. Package spi: hợp đồng cho điểm mở rộng
+## 3. The spi package: contracts for extension points
 
-**SPI** thường là viết tắt của *Service Provider Interface*. Tên này thường dùng cho các interface mà module cung cấp để một thành phần khác có thể triển khai, thay thế hoặc mở rộng hành vi.
+**SPI** typically stands for *Service Provider Interface*. This name is commonly used for interfaces that a module provides so another component can implement, replace, or extend behavior.
 
-Ví dụ, module **orders** cho phép một module khác cung cấp chính sách tính giá:
+For example, the **orders** module allows another module to supply a pricing policy:
 
 ~~~java
 package com.acme.shop.orders.spi;
@@ -121,14 +121,14 @@ public interface OrderPricingPolicy {
 }
 ~~~
 
-Để package **spi** trở thành Named Interface có tên **spi**, khai báo trong file **package-info.java**:
+To make the **spi** package a Named Interface named **spi**, declare it in **package-info.java**:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.orders.spi;
 ~~~
 
-Sau khai báo, module khác có thể tham chiếu các type được công bố trong Named Interface này nếu quy tắc phụ thuộc cho phép. Ví dụ, module **promotions** khai báo quyền phụ thuộc ở package gốc của nó:
+After the declaration, other modules can reference types exposed in this Named Interface if dependency rules allow it. For example, the **promotions** module declares dependency permission in its root package:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -137,7 +137,7 @@ Sau khai báo, module khác có thể tham chiếu các type được công bố
 package com.acme.shop.promotions;
 ~~~
 
-Sau đó, một bean trong **promotions** có thể triển khai hợp đồng:
+Then, a bean in **promotions** can implement the contract:
 
 ~~~java
 package com.acme.shop.promotions;
@@ -151,33 +151,33 @@ class PromotionalPricingPolicy implements OrderPricingPolicy {
 
     @Override
     public BigDecimal calculate(String orderId, BigDecimal subtotal) {
-        // Áp dụng chính sách giá của chương trình khuyến mại.
+        // Apply the promotional campaign pricing policy.
         return subtotal.multiply(new BigDecimal("0.90"));
     }
 }
 ~~~
 
-Ví dụ này thể hiện hướng phụ thuộc có chủ đích: **orders** định nghĩa hợp đồng mở rộng; **promotions** cung cấp một triển khai. Module **orders** có thể nhận các bean triển khai bằng Spring injection và áp dụng chúng trong quy trình tính giá. Module sở hữu hợp đồng không cần phụ thuộc vào module triển khai.
+This example demonstrates an intentional dependency direction: **orders** defines the extension contract; **promotions** provides an implementation. The **orders** module can receive implementation beans via Spring injection and apply them during pricing. The module owning the contract does not need to depend on the implementing module.
 
-### SPI không đồng nghĩa với cơ chế tự nạp plugin
+### SPI does not mean an automatic plugin-loading mechanism
 
-Trong Spring Modulith, **@NamedInterface("spi")** công bố package dưới tên giao diện **spi**. Annotation này không tự động tìm implementation, không đăng ký bean và cũng không kích hoạt cơ chế Java **ServiceLoader**. Việc tạo bean, chọn implementation và điều phối vòng đời vẫn do Spring hoặc cơ chế plugin mà ứng dụng thiết kế đảm nhiệm.
+In Spring Modulith, **@NamedInterface("spi")** exposes the package under the interface name **spi**. This annotation does not automatically discover implementations, register beans, or activate Java's **ServiceLoader** mechanism. Bean creation, implementation selection, and lifecycle coordination remain the responsibility of Spring or the plugin mechanism designed by the application.
 
-Chỉ nên dùng tên **spi** khi package thực sự chứa các hợp đồng dành cho điểm mở rộng hoặc nhà cung cấp triển khai. Nếu package chỉ chứa các API nghiệp vụ thông thường để module khác gọi, API package mặc định hoặc một Named Interface mang tên phù hợp hơn có thể rõ nghĩa hơn.
+Use the name **spi** only when the package actually contains contracts for extension points or implementation providers. If the package only contains regular business APIs for other modules to call, the default API package or a Named Interface with a more fitting name may be clearer.
 
-## 4. Package api, events và integration
+## 4. The api, events, and integration packages
 
-Các package này thường diễn đạt những loại hợp đồng khác nhau. Chúng không tự động được Spring Modulith expose; muốn công bố subpackage, hãy khai báo Named Interface.
+These packages typically express different kinds of contracts. They are not automatically exposed by Spring Modulith; to expose a subpackage, declare a Named Interface.
 
-| Tên package | Vai trò thường dùng | Khi nào nên công bố? |
+| Package name | Common role | When should it be exposed? |
 |---|---|---|
-| **api** | Hợp đồng công khai được nhóm riêng | Khi muốn tách API khỏi package gốc và cần một Named Interface rõ tên |
-| **events** | Các sự kiện nghiệp vụ được module phát ra | Khi module khác cần lắng nghe các event này |
-| **integration** | Hợp đồng phục vụ tích hợp với module hoặc hệ thống khác | Khi bên ngoài module cần dùng các kiểu tích hợp ổn định |
-| **spi** | Điểm mở rộng hoặc hợp đồng do thành phần khác triển khai | Khi module thực sự cho phép thay thế hoặc bổ sung hành vi |
-| **internal** | Chi tiết triển khai | Thông thường không công bố |
+| **api** | Separately grouped public contracts | When separating APIs from the root package and needing a clearly named Named Interface |
+| **events** | Business events published by the module | When other modules need to listen to these events |
+| **integration** | Contracts for integrating with other modules or systems | When external modules need stable integration types |
+| **spi** | Extension points or contracts implemented by other components | When the module genuinely allows replacing or adding behavior |
+| **internal** | Implementation details | Typically not exposed |
 
-Ví dụ công bố event:
+Example of exposing an event:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("events")
@@ -192,23 +192,23 @@ import java.time.Instant;
 public record OrderPlaced(String orderId, Instant occurredAt) {}
 ~~~
 
-Module **orders** có thể phát sự kiện **OrderPlaced** sau khi đơn hàng được tạo. Module khác đăng ký listener theo type event đã công bố. Bên nhận chỉ phụ thuộc vào hợp đồng sự kiện; nó không cần truy cập aggregate hoặc repository của **orders**.
+The **orders** module can publish an **OrderPlaced** event after an order is created. Other modules register listeners for the published event type. The receiver depends only on the event contract; it does not need access to aggregates or repositories of **orders**.
 
-Không phải mọi event nội bộ đều cần công bố. Nếu event chỉ dùng để phối hợp các thành phần bên trong cùng module, hãy giữ nó trong package nội bộ. Khi công bố event liên module, cần coi tên, trường dữ liệu và ý nghĩa nghiệp vụ của event là một phần hợp đồng mà module phát sự kiện phải duy trì.
+Not every internal event needs to be exposed. If an event is used only to coordinate components inside the same module, keep it in an internal package. When exposing cross-module events, treat the event's name, fields, and business semantics as part of the contract that the publishing module must maintain.
 
-Tương tự, **integration** nên chứa DTO, interface hoặc event cần thiết cho tích hợp. Tránh đưa entity persistence hoặc class triển khai cụ thể vào đây vì điều đó khiến hợp đồng tích hợp phụ thuộc vào cấu trúc nội bộ.
+Similarly, **integration** should contain DTOs, interfaces, or events needed for integration. Avoid putting persistence entities or concrete implementation classes here, as doing so makes the integration contract depend on internal structure.
 
-## 5. Package domain, application và persistence
+## 5. The domain, application, and persistence packages
 
-Các tên này thường mô tả trách nhiệm kỹ thuật hoặc lớp trong mô hình nghiệp vụ. Chúng hữu ích để tổ chức mã nguồn, nhưng không nhất thiết là API liên module.
+These names usually describe technical responsibilities or layers in the domain model. They are useful for organizing source code, though they are not necessarily inter-module APIs.
 
-**domain** có thể chứa aggregate, entity, value object và domain service. Nếu những type này chỉ phục vụ nghiệp vụ của một module, hãy giữ chúng nội bộ. Chia sẻ entity giữa nhiều module thường tạo liên kết chặt vào vòng đời, quy tắc bất biến và cách lưu trữ của module sở hữu. Thường nên công bố một hợp đồng hoặc dữ liệu đọc phù hợp với nhu cầu của consumer.
+**domain** may contain aggregates, entities, value objects, and domain services. If these types serve only one module's business logic, keep them internal. Sharing entities across modules often creates tight coupling to the owning module's lifecycle, invariants, and storage layout. It is usually better to expose a contract or read model tailored to the consumer's needs.
 
-**application** có thể chứa use case, command handler và application service điều phối nghiệp vụ. Những class này thường là chi tiết triển khai của module. Module khác nên gọi facade hoặc interface công khai mà module chủ động thiết kế thay vì import trực tiếp mọi application service.
+**application** may contain use cases, command handlers, and application services orchestrating business flows. These classes are usually implementation details of the module. Other modules should call a facade or public interface intentionally designed by the module rather than importing every application service directly.
 
-**persistence** thường chứa Spring Data repository, mapping JPA, cấu hình truy cập dữ liệu và truy vấn riêng của module. Repository không nên trở thành API dùng chung chỉ vì có phương thức public. Hãy để module sở hữu dữ liệu quyết định cách đọc và ghi.
+**persistence** typically contains Spring Data repositories, JPA mappings, data access configuration, and module-specific queries. A repository should not become a shared API merely because it has public methods. Let the module owning the data decide how reads and writes occur.
 
-Ví dụ một cách chia package nội bộ:
+Example of an internal package division:
 
 ~~~text
 orders
@@ -224,21 +224,21 @@ orders
 │       └── JpaOrderRepository.java
 ~~~
 
-Cách chia trên giữ các tầng kỹ thuật bên trong module. Nếu số lượng class còn ít, có thể đặt chúng trực tiếp trong **internal** thay vì tạo nhiều package con rỗng. Hãy thêm tầng khi nó giúp nhóm trách nhiệm rõ hơn, không chỉ để tạo cấu trúc sâu.
+This division keeps technical layers inside the module. When the number of classes is still small, you can place them directly in **internal** instead of creating many empty subpackages. Add layers when they help group responsibilities more clearly, not merely to create deep nesting.
 
-## 6. Package web, messaging, config và adapter
+## 6. The web, messaging, config, and adapter packages
 
-Các package sau thường là adapter hoặc cấu hình phục vụ một cách giao tiếp cụ thể:
+The following packages are usually adapters or configurations serving a specific communication channel:
 
-- **web** hoặc **rest**: controller, request/response DTO và xử lý HTTP.
-- **messaging**: listener, message mapper và publisher cho broker.
-- **config**: cấu hình Spring bean, client và tích hợp kỹ thuật.
-- **adapter**: thành phần chuyển đổi giữa mô hình nội bộ và hệ thống bên ngoài.
-- **client**: HTTP client hoặc SDK wrapper để gọi dịch vụ khác.
+- **web** or **rest**: controllers, request/response DTOs, and HTTP handling.
+- **messaging**: listeners, message mappers, and publishers for a broker.
+- **config**: Spring bean configurations, clients, and technical integrations.
+- **adapter**: components translating between the internal model and external systems.
+- **client**: HTTP clients or SDK wrappers for calling other services.
 
-Những package này thường thuộc phần triển khai của module. Một REST controller không tự động trở thành API Java cho module khác; HTTP API và API package của Spring Modulith là hai ranh giới khác nhau. Tương tự, message listener là chi tiết nhận thông điệp; event hoặc message contract chỉ nên được công bố khi có consumer bên ngoài module cần tham chiếu type đó.
+These packages typically belong to the module's implementation. A REST controller does not automatically become a Java API for another module; the HTTP API and Spring Modulith's API package are two distinct boundaries. Likewise, a message listener is an implementation detail for receiving messages; an event or message contract should be exposed only when consumers outside the module need to reference that type.
 
-Ví dụ:
+Example:
 
 ~~~text
 inventory
@@ -254,26 +254,26 @@ inventory
         └── InventoryClientConfiguration.java
 ~~~
 
-Đặt adapter dưới **internal** nhấn mạnh rằng đây là phương tiện thực hiện nghiệp vụ của module. Nếu ứng dụng cần công bố một HTTP contract hoặc message contract cho module khác, hãy tạo type hợp đồng riêng và công bố nó một cách tường minh.
+Placing adapters under **internal** emphasizes that they are mechanisms for carrying out the module's business logic. If the application needs to expose an HTTP contract or message contract to other modules, create a dedicated contract type and expose it explicitly.
 
-## 7. Đặt tên package không thay thế quy tắc expose
+## 7. Naming packages does not replace exposure rules
 
-Các quy ước tên giúp đội ngũ hiểu kiến trúc nhanh hơn, nhưng cần phân biệt ba lớp:
+Naming conventions help teams understand architecture faster, yet three layers must be distinguished:
 
-1. **Tên package** truyền đạt ý nghĩa và trách nhiệm cho người đọc.
-2. **Cấu trúc Application Module** xác định package nào thuộc module nào.
-3. **API package và Named Interface** xác định type nào được module công bố; **allowedDependencies** giới hạn module tiêu thụ được phép dùng giao diện nào.
+1. **Package name** conveys meaning and responsibility to readers.
+2. **Application Module structure** determines which package belongs to which module.
+3. **API package and Named Interface** determine which types are exposed by the module; **allowedDependencies** restricts which interfaces a consuming module may use.
 
-Ví dụ, chỉ đổi tên **orders.private** thành **orders.spi** không làm package trở thành API. Tương tự, tạo package **orders.api** mà không khai báo Named Interface thì package đó vẫn là subpackage nội bộ theo mặc định.
+For example, merely renaming **orders.private** to **orders.spi** does not turn the package into an API. Similarly, creating an **orders.api** package without declaring a Named Interface leaves that package as an internal subpackage by default.
 
-Để công bố **orders.api**, thêm:
+To expose **orders.api**, add:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.orders.api;
 ~~~
 
-Consumer có thể cho phép đúng giao diện:
+The consumer can allow that exact interface:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -282,7 +282,7 @@ Consumer có thể cho phép đúng giao diện:
 package com.acme.shop.inventory;
 ~~~
 
-Nếu consumer cần cả API package mặc định và Named Interface **api**, hãy khai báo cả hai trong **allowedDependencies**:
+If the consumer needs both the default API package and the Named Interface **api**, declare both in **allowedDependencies**:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -291,25 +291,25 @@ Nếu consumer cần cả API package mặc định và Named Interface **api**,
 package com.acme.shop.inventory;
 ~~~
 
-Việc công bố một package là cam kết kiến trúc. Trước khi thêm Named Interface, hãy xác định ai sẽ sử dụng nó, hợp đồng nào cần ổn định và module sở hữu có sẵn sàng duy trì hợp đồng đó hay không.
+Exposing a package is an architectural commitment. Before adding a Named Interface, identify who will use it, which contracts must remain stable, and whether the owning module is prepared to maintain that contract.
 
-## 8. Những cách tổ chức nên tránh
+## 8. Organizational practices to avoid
 
-**Đưa tất cả class vào một package dùng chung toàn ứng dụng.** Ví dụ, **com.acme.shop.services** chứa service của orders, inventory và customers làm mờ quyền sở hữu nghiệp vụ. Đặt class trong module tương ứng để phụ thuộc đi qua hợp đồng có chủ sở hữu rõ ràng.
+**Putting all classes into an application-wide shared package.** For instance, **com.acme.shop.services** containing services for orders, inventory, and customers blurs business ownership. Place classes inside their respective modules so dependencies go through contracts with clear owners.
 
-**Dùng internal như một API ngầm.** Nếu nhiều module import trực tiếp **orders.internal**, kiến trúc đang phụ thuộc vào chi tiết triển khai. Hãy tìm hợp đồng nghiệp vụ phù hợp và công bố nó có chủ đích.
+**Using internal as an implicit API.** If multiple modules directly import **orders.internal**, the architecture depends on implementation details. Find an appropriate business contract and expose it intentionally.
 
-**Đặt mọi thứ vào spi.** Package **spi** chỉ nên chứa điểm mở rộng hoặc hợp đồng provider. Controller, repository, DTO nội bộ và helper không phải SPI chỉ vì chúng cần được dùng từ một package khác.
+**Putting everything into spi.** The **spi** package should contain only extension points or provider contracts. Controllers, repositories, internal DTOs, and helpers are not SPIs simply because they need to be used from another package.
 
-**Công bố toàn bộ domain model.** Expose entity và aggregate làm consumer phụ thuộc vào cấu trúc dữ liệu, quan hệ và vòng đời nội bộ. Hãy chọn API, read model hoặc event thể hiện đúng nhu cầu giao tiếp.
+**Exposing the entire domain model.** Exposing entities and aggregates makes consumers depend on internal data structures, relationships, and lifecycles. Choose APIs, read models, or events that accurately represent communication needs.
 
-**Tạo quá nhiều Named Interface.** Mỗi giao diện công khai làm tăng số hợp đồng cần quản lý. Chỉ tách **api**, **spi**, **events** hoặc **integration** khi các nhóm đó có người tiêu thụ và mục đích khác nhau.
+**Creating too many Named Interfaces.** Each exposed interface increases the number of contracts to manage. Split out **api**, **spi**, **events**, or **integration** only when those groups have distinct consumers and purposes.
 
-**Nhầm HTTP API với API package.** Controller có thể là đầu vào công khai của ứng dụng qua HTTP, nhưng type controller không vì thế trở thành hợp đồng Java giữa các Application Module.
+**Confusing the HTTP API with the API package.** A controller may be the public HTTP entry point of the application, but the controller type does not thereby become a Java contract between Application Modules.
 
-## 9. Kiểm chứng cấu trúc package
+## 9. Verifying the package structure
 
-Spring Modulith có thể kiểm tra các phụ thuộc thực tế giữa module. Tạo bài test kiến trúc:
+Spring Modulith can verify actual dependencies between modules. Create an architecture test:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -324,25 +324,25 @@ class ModularityTests {
 }
 ~~~
 
-Test này giúp phát hiện các phụ thuộc đi vào package nội bộ của module khác, các chu trình phụ thuộc và những vi phạm liên quan đến **allowedDependencies**. Chạy test trong CI để thay đổi package hoặc import không âm thầm làm suy yếu ranh giới.
+This test detects dependencies reaching into another module's internal packages, dependency cycles, and violations related to **allowedDependencies**. Run the test in CI so package or import changes do not silently weaken boundaries.
 
-Khi test thất bại, hãy xem type bị tham chiếu nằm ở package nào. Nếu đó là **internal**, kiểm tra consumer có thực sự cần hợp đồng này hay không. Nếu đó là **spi**, **events** hoặc **api**, xác nhận package đã khai báo Named Interface và consumer được phép phụ thuộc vào đúng interface. Không sửa lỗi bằng cách công bố toàn bộ module nếu chỉ một hợp đồng nhỏ cần được chia sẻ.
+When the test fails, check which package the referenced type resides in. If it is **internal**, check whether the consumer truly needs this contract. If it is **spi**, **events**, or **api**, confirm that the package declares a Named Interface and the consumer is permitted to depend on that exact interface. Do not fix failures by exposing the whole module when only a small contract needs to be shared.
 
-## 10. Quy trình chọn tên và vị trí package
+## 10. Process for choosing package names and locations
 
-Khi thêm một type mới, hãy tự hỏi:
+When adding a new type, ask yourself:
 
-1. Type này thuộc năng lực nghiệp vụ nào? Đặt nó bên trong Application Module sở hữu nghiệp vụ đó.
-2. Type có phải hợp đồng cho module khác không? Nếu không, giữ nó trong phần nội bộ.
-3. Nếu là hợp đồng, nó thuộc API nghiệp vụ chính, điểm mở rộng SPI, event hay hợp đồng tích hợp? Chọn tên thể hiện đúng vai trò.
-4. Nếu hợp đồng nằm trong subpackage, khai báo Named Interface tương ứng.
-5. Cập nhật **allowedDependencies** ở module tiêu thụ nếu dự án giới hạn phụ thuộc.
-6. Chạy **ApplicationModules.verify()** để kiểm tra toàn bộ ranh giới.
+1. Which business capability does this type belong to? Place it inside the Application Module that owns that capability.
+2. Is the type a contract for other modules? If not, keep it in the internal section.
+3. If it is a contract, does it belong to the main business API, an SPI extension point, an event, or an integration contract? Pick a name that accurately reflects its role.
+4. If the contract resides in a subpackage, declare the corresponding Named Interface.
+5. Update **allowedDependencies** on the consuming module if the project restricts dependencies.
+6. Run **ApplicationModules.verify()** to check all boundaries.
 
-Tên package tốt giúp người đọc nhận ra ai sở hữu nghiệp vụ, class phục vụ mục đích gì và hợp đồng nào được phép sử dụng từ bên ngoài. Khi quy ước tên được kết hợp với API package, Named Interface và kiểm chứng kiến trúc, cấu trúc package trở thành một phần thực thi của thiết kế modular monolith.
+Good package names help readers tell who owns a business capability, what purpose a class serves, and which contracts are permitted for external use. When naming conventions are combined with API packages, Named Interfaces, and architecture verification, the package structure becomes an enforceable part of modular monolith design.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): Application Module, API package, Named Interface và Open Application Module.
-- [Spring Modulith Reference — Application Module Structure Verification](https://docs.spring.io/spring-modulith/reference/verification.html): kiểm tra phụ thuộc module và cấu trúc kiến trúc.
-- [Spring Modulith Javadoc — NamedInterface](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/NamedInterface.html): khai báo giao diện được công bố của một module.
+- [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): Application Modules, API packages, Named Interfaces, and Open Application Modules.
+- [Spring Modulith Reference — Application Module Structure Verification](https://docs.spring.io/spring-modulith/reference/verification.html): verifying module dependencies and architectural structure.
+- [Spring Modulith Javadoc — NamedInterface](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/NamedInterface.html): declaring a module's exposed interface.

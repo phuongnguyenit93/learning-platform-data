@@ -1,89 +1,89 @@
-# Ẩn chi tiết triển khai khi thiết kế internal event và integration event
+# Hiding Implementation Details When Designing Internal Events and Integration Events
 
-## 1. Vì sao cần ẩn chi tiết triển khai?
+## 1. Why Hide Implementation Details?
 
-Trong ứng dụng Spring Boot được tổ chức theo **Spring Modulith**, các module như `orders`, `inventory` và `billing` cùng chạy trong một tiến trình nhưng có trách nhiệm nghiệp vụ riêng. Application events giúp các module phản ứng với sự kiện của nhau mà không cần gọi trực tiếp service hoặc repository nội bộ.
+In a Spring Boot application structured with **Spring Modulith**, modules like `orders`, `inventory`, and `billing` run in the same process yet hold distinct business responsibilities. Application events allow modules to react to one another's events without directly calling internal services or repositories.
 
-Giả sử `orders` công bố `OrderPlaced` để module kho giữ hàng. Module kho chỉ cần biết **đơn nào vừa được đặt** và **dòng hàng nào cần giữ**. Nó không cần biết `OrderEntity` có những cột nào, `OrderJpaRepository` lưu dữ liệu ra sao, trạng thái đơn được biểu diễn bằng enum hay service thực thi quy trình đặt hàng theo những bước nào.
+Suppose `orders` publishes `OrderPlaced` so the inventory module reserves stock. Inventory only needs to know **which order was just placed** and **which line items need reserving**. It does not need to know which columns `OrderEntity` has, how `OrderJpaRepository` persists data, which enum represents order state, or the step-by-step implementation inside the ordering service.
 
-**Ẩn chi tiết triển khai** nghĩa là bên phát công bố một hợp đồng mô tả **sự thật nghiệp vụ ổn định**, còn các lựa chọn về lưu trữ, thuật toán, cấu trúc nội bộ và hạ tầng được giữ phía sau ranh giới module. Tương tự, khi gửi sự kiện ra hệ thống khác, hợp đồng tích hợp không nên trở thành bản sao của Java entity hoặc internal application event.
+**Hiding implementation details** means the publisher exposes a contract describing a **stable business fact**, while storage choices, algorithms, internal structures, and infrastructure remain behind the module boundary. Similarly, when sending events to another system, the integration contract should not become a mirror of Java entities or internal application events.
 
-Đây là một mục tiêu quan trọng của module học `SPRING_MODULITH_APPLICATION_EVENTS`: giảm phụ thuộc, bảo vệ ranh giới nghiệp vụ, đồng thời tạo điều kiện cho publisher, listener, xử lý sau commit, Event Publication Registry, retry, kiểm thử và quan sát hoạt động có thể kiểm soát.
+This is a key goal of the `SPRING_MODULITH_APPLICATION_EVENTS` learning module: reducing coupling, protecting business boundaries, and enabling controlled operation of publishers, listeners, post-commit execution, Event Publication Registry, retries, testing, and observability.
 
-Một hợp đồng sự kiện tốt giúp:
+A well-designed event contract enables:
 
-- **Thay đổi triển khai độc lập:** đổi bảng dữ liệu, ORM hoặc cách tính toán trong `orders` ít gây ảnh hưởng đến các bên nhận.
-- **Ngăn phụ thuộc ngược:** `inventory` không phải import `orders.internal.OrderEntity` hoặc gọi repository của `orders`.
-- **Bảo vệ dữ liệu:** không vô tình để lộ thuộc tính nhạy cảm qua event, log, publication registry hoặc message broker.
-- **Ổn định khi triển khai độc lập:** hệ thống bên ngoài không bị khóa vào phiên bản class Java hoặc cấu trúc package của monolith.
-- **Dễ kiểm thử và khôi phục:** payload chứa giá trị bất biến, mang đủ thông tin để xác minh hành vi khi listener chạy muộn hoặc retry.
+- **Independent implementation changes:** altering database tables, ORMs, or calculations in `orders` minimally impacts recipients.
+- **Preventing inverted dependencies:** `inventory` does not import `orders.internal.OrderEntity` or call `orders`' repository.
+- **Protecting data:** avoiding accidentally leaking sensitive attributes through events, logs, the publication registry, or message brokers.
+- **Stability across independent deployments:** external systems are not locked to the monolith's Java class versions or package layouts.
+- **Easier testing and recovery:** payloads carry immutable values containing enough information to verify behavior during delayed listener execution or retries.
 
-> **Ranh giới quan trọng:** event là hợp đồng về *điều đã xảy ra*, không phải giao diện cho bên ngoài điều khiển hoặc nhìn thấy mọi chi tiết cách publisher thực hiện nghiệp vụ.
+> **Crucial boundary:** an event is a contract about *what happened*, not an interface for outsiders to control or inspect every detail of how the publisher executes business logic.
 
-## 2. Internal event và integration event khác nhau ở đâu?
+## 2. How Do Internal Events and Integration Events Differ?
 
-Trong bài này, **internal event** là sự kiện ứng dụng được phát và tiêu thụ **bên trong cùng ứng dụng Spring Boot**, có thể giữa hai application module. **Integration event** là hợp đồng sự kiện được công bố qua ranh giới **ứng dụng/hệ thống** để dịch vụ ngoài tiếp nhận, thường thông qua broker hoặc một kênh tích hợp.
+In this lesson, an **internal event** is an application event emitted and consumed **inside the same Spring Boot application**, potentially across two application modules. An **integration event** is an event contract published across an **application/system** boundary for external services to receive, typically via a broker or integration channel.
 
-| Khía cạnh | Internal event | Integration event |
+| Aspect | Internal event | Integration event |
 | --- | --- | --- |
-| Người nhận | Listener ở các module trong cùng ứng dụng | Dịch vụ/ứng dụng bên ngoài |
-| Cơ chế tiêu biểu | `ApplicationEventPublisher`, `@ApplicationModuleListener` | Message broker, event bus, integration adapter |
-| Ranh giới | Ranh giới module bên trong monolith | Ranh giới triển khai, tiến trình hoặc tổ chức |
-| Kiểu dữ liệu | Có thể dùng Java record được công bố trong API module | Payload theo định dạng và schema đã thỏa thuận, ví dụ JSON/Avro |
-| Mức độ ổn định kỳ vọng | Phù hợp vòng đời thay đổi và build của ứng dụng | Thường cần tương thích qua nhiều phiên bản triển khai độc lập |
-| Chi tiết nên lộ | Dữ kiện nghiệp vụ tối thiểu cho các module nhận | Dữ kiện công khai tối thiểu cho các hệ thống đã được phép tiêu thụ |
-| Kiểm soát phụ thuộc | `@NamedInterface`, `allowedDependencies`, `ApplicationModules.verify()` | Version schema, kiểm tra hợp đồng, chính sách truy cập và tương thích |
-| Độ tin cậy | Transactional listener và publication registry khi cấu hình | Cần thêm thiết kế giao qua broker/outbox, retry, idempotency và quan sát |
+| Recipients | Listeners in modules within the same application | External services/applications |
+| Typical mechanism | `ApplicationEventPublisher`, `@ApplicationModuleListener` | Message broker, event bus, integration adapter |
+| Boundary | Module boundary inside the monolith | Deployment, process, or organizational boundary |
+| Data type | Can use Java records exposed in the module API | Payload in an agreed format and schema, e.g., JSON/Avro |
+| Expected stability | Fits the application's build and change lifecycle | Typically requires compatibility across independently deployed versions |
+| Exposed details | Minimal business facts for receiving modules | Minimal public facts for authorized consuming systems |
+| Dependency control | `@NamedInterface`, `allowedDependencies`, `ApplicationModules.verify()` | Schema versioning, contract tests, access and compatibility policies |
+| Reliability | Transactional listeners and publication registry when configured | Also requires broker/outbox delivery design, retries, idempotency, and monitoring |
 
-Tên gọi “internal” **không nhất thiết có nghĩa là private trong một module**. Một internal application event có thể được công bố cho các module khác bằng API hoặc named interface, nhưng vẫn chưa phải hợp đồng tích hợp với hệ thống bên ngoài.
+The label "internal" **does not necessarily mean private within one module**. An internal application event can be exposed to other modules via an API or named interface while still not being an integration contract for external systems.
 
-Một module cũng có thể phát event chỉ dùng trong nội bộ chính nó; loại này không cần được công bố ra API liên module. Mức độ hiển thị nên căn cứ vào **ai thực sự phải tiêu thụ**.
+A module may also emit events used solely inside itself; those need not be exposed on the inter-module API. Visibility should reflect **who actually needs to consume the event**.
 
 ```mermaid
 flowchart LR
-    subgraph Shop["Ứng dụng Spring Boot / Spring Modulith"]
-        O["orders.internal<br/>Nghiệp vụ & JPA"] -->|phát| E["orders::events<br/>OrderPlaced"]
+    subgraph Shop["Spring Boot / Spring Modulith Application"]
+        O["orders.internal<br/>Business logic & JPA"] -->|publish| E["orders::events<br/>OrderPlaced"]
         E -->|listener| I["inventory"]
         E -->|listener| B["billing"]
         E -->|listener| A["integration adapter"]
     end
-    A -->|map sang OrderCreatedV1| X["Message broker"]
-    X --> C["Ứng dụng bên ngoài"]
+    A -->|map to OrderCreatedV1| X["Message broker"]
+    X --> C["External application"]
 ```
 
-Sơ đồ thể hiện **hai ranh giới hợp đồng**: ranh giới giữa module nội bộ và ranh giới ra hệ thống ngoài. Đặt một adapter ở ranh giới thứ hai cho phép thay đổi schema tích hợp mà không buộc mọi module nội bộ phải đổi cùng lúc.
+The diagram shows **two contract boundaries**: the boundary between internal modules and the boundary to external systems. Placing an adapter at the second boundary lets integration schemas evolve without forcing every internal module to change simultaneously.
 
-## 3. Những chi tiết nên giữ bên trong module
+## 3. Details That Should Stay Inside the Module
 
-Không có một quy tắc máy móc rằng tất cả trường của entity đều bí mật. Cần xác định **thông tin nào có giá trị nghiệp vụ với người nhận** và **thông tin nào chỉ phục vụ cách triển khai hiện tại**.
+There is no mechanical rule that every entity field is secret. Determine **which information holds business value for recipients** and **which serves only the current implementation**.
 
-| Chi tiết ở module phát | Vì sao không nên đưa trực tiếp vào event | Hợp đồng thay thế |
+| Detail in the publishing module | Why it should not go directly into an event | Alternative contract |
 | --- | --- | --- |
-| `OrderEntity`, Hibernate proxy, lazy collection | Ràng buộc người nhận vào ORM, quan hệ dữ liệu và trạng thái persistence context | DTO/record bất biến với các giá trị cần thiết |
-| `OrderJpaRepository` hoặc phương thức repository | Lộ cơ chế lưu trữ và phá quyền sở hữu dữ liệu | API module cho truy vấn hợp lệ hoặc event nghiệp vụ |
-| Enum `OrderInternalState` mô tả bước xử lý kỹ thuật | Người nhận phải biết state machine nội bộ, dễ vỡ khi refactor | Sự kiện nghiệp vụ như `OrderPlaced` hoặc trạng thái đã chuẩn hóa |
-| `@Entity` ID tự tăng thuộc bảng cài đặt | Có thể không ổn định giữa môi trường/hệ thống và lộ cấu trúc dữ liệu | Business ID ổn định, chẳng hạn `orderId` |
-| Object có setter, mutable list/map | Listener có thể thấy payload đổi sau khi publish hoặc sửa dữ liệu của listener khác | Immutable record, defensive copy và kiểu giá trị |
-| Stack trace, exception class, JDBC URL | Đó là thông tin vận hành và triển khai, không phải sự thật nghiệp vụ | Log, tracing, metric và cảnh báo phù hợp |
-| Token, mật khẩu, thông tin cá nhân không cần thiết | Tăng phạm vi lộ dữ liệu qua log, registry và broker | Chỉ trường đủ quyền và cần thiết, mã định danh hoặc dữ liệu đã tối thiểu hóa |
-| Tên package `com.example.shop.orders.internal.*` | Bên nhận không nên phụ thuộc vào cấu trúc thư mục của publisher | API ổn định trong package công khai hoặc schema tích hợp độc lập |
+| `OrderEntity`, Hibernate proxies, lazy collections | Couples recipients to ORM, data relations, and persistence context state | Immutable DTO/record with required values |
+| `OrderJpaRepository` or repository methods | Exposes persistence mechanisms and breaks data ownership | Module API for valid queries or business events |
+| `OrderInternalState` enum describing technical steps | Recipients must understand internal state machines; brittle on refactoring | Business events like `OrderPlaced` or standardized statuses |
+| Auto-increment `@Entity` ID tied to internal tables | May vary across environments/systems and leaks table structure | Stable business ID, such as `orderId` |
+| Objects with setters, mutable lists/maps | Listeners may see payloads mutate after publish or alter data for other listeners | Immutable records, defensive copies, value types |
+| Stack traces, exception classes, JDBC URLs | Operational/implementation details, not business facts | Appropriate logs, tracing, metrics, and alerts |
+| Tokens, passwords, unnecessary personal data | Broadens data exposure across logs, registry, and brokers | Only authorized, necessary fields, identifiers, or minimized data |
+| Package names `com.example.shop.orders.internal.*` | Recipients should not depend on the publisher's directory structure | Stable API in public package or independent integration schema |
 
-Một tình huống điển hình là module thanh toán muốn biết tổng tiền của đơn đã chốt. Trường `totalPayable` kèm `currencyCode` có thể là **dữ kiện nghiệp vụ hợp lệ** trong event. Nhưng đưa cả `OrderEntity` vào để bên thanh toán gọi `getTotal()` lại làm lộ đối tượng mutable và cách triển khai.
+A classic scenario is the billing module wanting the finalized order total. A `totalPayable` field with `currencyCode` can be a **valid business fact** in the event. Passing the entire `OrderEntity` so billing can call `getTotal()`, however, leaks a mutable object and implementation details.
 
-## 4. Anti-pattern: công bố thẳng entity hoặc object nội bộ
+## 4. Anti-Pattern: Publishing Entities or Internal Objects Directly
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ```java
 package com.example.shop.orders.events;
 
 import com.example.shop.orders.internal.OrderEntity;
 
-// Anti-pattern: hợp đồng event lộ entity triển khai của orders.
+// Anti-pattern: event contract exposes orders' implementation entity.
 public record OrderPlaced(OrderEntity order) {}
 ```
 
-Khi module kho muốn dùng event:
+When inventory uses the event:
 
 ```java
 package com.example.shop.inventory.internal;
@@ -94,20 +94,20 @@ import com.example.shop.orders.internal.OrderEntity;
 class StockHandler {
     void on(OrderPlaced event) {
         OrderEntity order = event.order();
-        // Đọc entity hoặc gọi method mutable/lazy-loaded...
+        // Reads entity or invokes mutable/lazy-loaded methods...
     }
 }
 ```
 
-Thiết kế này có nhiều vấn đề:
+This design suffers from several issues:
 
-1. **Rò rỉ kiểu nội bộ:** `inventory` phải biết `orders.internal.OrderEntity`; điều đó có thể vi phạm kiểm chứng ranh giới Spring Modulith.
-2. **Rủi ro mutable:** record chỉ giữ tham chiếu final; thay đổi trạng thái entity ở một nơi khác vẫn có thể làm thay đổi giá trị mà listener đọc.
-3. **Rủi ro transaction:** listener chạy sau commit có thể đụng vào entity detached hoặc thuộc tính lazy chưa khởi tạo.
-4. **Rủi ro lưu trữ/truyền tải:** JPA proxy và quan hệ vòng khiến việc serialize event để lưu publication hay đẩy lên broker trở nên khó kiểm soát.
-5. **Lệ thuộc vào refactor:** đổi tên trường hoặc tách entity có thể làm hỏng consumer dù sự thật nghiệp vụ “đơn đã được đặt” không đổi.
+1. **Internal type leakage:** `inventory` must know `orders.internal.OrderEntity`, violating Spring Modulith boundary verification.
+2. **Mutability risk:** a record only holds a `final` reference; mutating the entity elsewhere still alters what listeners read.
+3. **Transaction risk:** post-commit listeners can hit detached entities or uninitialized lazy attributes.
+4. **Persistence/transport risk:** JPA proxies and cyclic relations make serializing events for publication storage or brokers hard to control.
+5. **Refactoring fragility:** renaming fields or splitting entities can break consumers even when the "order was placed" business fact has not changed.
 
-Một anti-pattern khác là **đặt tên trường theo cột cơ sở dữ liệu**:
+Another anti-pattern is **naming fields after database columns**:
 
 ```json
 {
@@ -117,11 +117,11 @@ Một anti-pattern khác là **đặt tên trường theo cột cơ sở dữ li
 }
 ```
 
-Payload trên yêu cầu consumer hiểu database schema và biết `state_code = 4` có nghĩa gì. Một hợp đồng tích hợp thích hợp cần dùng định danh và tên trường có ngữ nghĩa, chẳng hạn `orderId` và `occurredAt`, với định nghĩa rõ ràng.
+This payload forces consumers to understand database schemas and know what `state_code = 4` means. A proper integration contract uses semantic identifiers and field names, such as `orderId` and `occurredAt`, with clear definitions.
 
-## 5. Thiết kế internal event bằng giá trị nghiệp vụ bất biến
+## 5. Designing Internal Events Using Immutable Business Values
 
-Module `orders` có thể công bố một record nhỏ chứa những dữ kiện module khác thật sự cần. Ví dụ Java 17+:
+The `orders` module can expose a small record containing only the facts other modules genuinely need. Java 17+ example:
 
 ```java
 // orders/events/OrderPlaced.java
@@ -162,18 +162,18 @@ public record OrderPlaced(
 }
 ```
 
-Ý nghĩa hợp đồng:
+Contract semantics:
 
-- `eventId` là ID của **một lần xảy ra sự kiện**. Khi xử lý lại chính event này, ID phải được giữ nguyên.
-- `orderId` là ID nghiệp vụ của **đơn hàng**. Một đơn có thể xuất hiện trong nhiều loại sự kiện khác nhau.
-- `occurredAt` là thời điểm publisher xác định sự kiện xảy ra, **không mặc nhiên là thời điểm commit hoặc listener nhận**.
-- `lines` là snapshot các dòng hàng đã được đặt. `sku` và `quantity` phải được định nghĩa ổn định theo nghiệp vụ.
+- `eventId` is the ID of **one event occurrence**. When reprocessing this same event, the ID must stay unchanged.
+- `orderId` is the business ID of the **order**. One order may appear across multiple event types.
+- `occurredAt` is when the publisher determined the event occurred, **not automatically the commit or listener receipt time**.
+- `lines` is a snapshot of the ordered line items. `sku` and `quantity` must have stable business definitions.
 
-Không có trường `OrderEntity`, `OrderRepository`, `databaseId` hoặc tên service triển khai. `List.copyOf` bảo vệ cấu trúc list khỏi việc caller sửa list nguồn; mỗi `Line` cũng là record chỉ gồm kiểu dữ liệu bất biến. Nếu phần tử là object mutable thì `List.copyOf` một mình **không đủ** để tạo bất biến sâu.
+There are no `OrderEntity`, `OrderRepository`, `databaseId`, or internal service class names. `List.copyOf` protects the list structure from caller mutations; each `Line` is also a record composed solely of immutable types. If elements were mutable objects, `List.copyOf` alone would **not suffice** for deep immutability.
 
-### 5.1. Công bố event qua named interface
+### 5.1. Exposing Events via Named Interfaces
 
-Package `orders.events` là subpackage của module `orders`. Nếu module khác cần import `OrderPlaced`, có thể công bố nhóm hợp đồng này:
+`orders.events` is a subpackage of `orders`. If other modules need to import `OrderPlaced`, expose this group of contracts:
 
 ```java
 // orders/events/package-info.java
@@ -181,7 +181,7 @@ Package `orders.events` là subpackage của module `orders`. Nếu module khác
 package com.example.shop.orders.events;
 ```
 
-Trong module `inventory`, giới hạn phụ thuộc đến riêng nhóm sự kiện:
+In `inventory`, restrict dependencies strictly to the event group:
 
 ```java
 // inventory/package-info.java
@@ -191,14 +191,14 @@ Trong module `inventory`, giới hạn phụ thuộc đến riêng nhóm sự ki
 package com.example.shop.inventory;
 ```
 
-Như vậy `inventory` được phép dùng `orders::events` nhưng không được import `orders.internal.OrderRepository`. `@NamedInterface` công bố phạm vi API; nó **không** biến sự kiện thành message cho hệ thống ngoài và không tự kích hoạt retry.
+Thus `inventory` may use `orders::events` while being forbidden from importing `orders.internal.OrderRepository`. `@NamedInterface` defines API scope; it **does not** turn events into messages for external systems or automatically enable retries.
 
-### 5.2. Publisher tạo snapshot ở ranh giới module
+### 5.2. Publisher Creates Snapshots at the Module Boundary
 
-Thay vì đưa entity ra ngoài, publisher đọc dữ liệu cần thiết và tạo giá trị mới:
+Instead of passing entities out, the publisher reads the required data and constructs new values:
 
 ```java
-// Trích đoạn trong orders.internal.OrderService.
+// Excerpt inside orders.internal.OrderService.
 @Transactional
 public UUID placeOrder(PlaceOrderCommand command) {
     OrderEntity order = repository.create(command);
@@ -221,13 +221,13 @@ public UUID placeOrder(PlaceOrderCommand command) {
 }
 ```
 
-`OrderEntity`, `repository`, `clock` và `events` là thành phần giả định thuộc implementation của ứng dụng; đoạn mã tập trung vào việc **chuyển entity thành snapshot**. Trong mã thực tế cần lưu đơn hàng và đảm bảo `OrderPlaced` mang đúng ngữ nghĩa “đơn đã được đặt” của quy trình.
+`OrderEntity`, `repository`, `clock`, and `events` are assumed application implementation components; the snippet focuses on **translating an entity into a snapshot**. Production code must also save the order and ensure `OrderPlaced` accurately reflects the workflow's "order placed" semantics.
 
-Những đổi thay nội bộ sau này như chuyển từ JPA sang JDBC hoặc đổi cấu trúc bảng không buộc các listener phải sửa, miễn hợp đồng `OrderPlaced` vẫn giữ nguyên ngữ nghĩa.
+Future internal changes like switching from JPA to JDBC or altering table layouts will not force listeners to change, as long as the `OrderPlaced` contract preserves its semantics.
 
-## 6. Listener liên module chỉ đọc hợp đồng được công bố
+## 6. Inter-Module Listeners Read Only the Published Contract
 
-Module kho có thể nhận sự kiện bằng `@ApplicationModuleListener`:
+The inventory module can receive the event via `@ApplicationModuleListener`:
 
 ```java
 package com.example.shop.inventory.internal;
@@ -253,17 +253,17 @@ class InventoryOnOrderPlaced {
 }
 ```
 
-`StockReservationService.reserveOnce(...)` là ví dụ API **nội bộ của inventory**. Việc giữ hàng phải được triển khai với quy tắc idempotency và transaction phù hợp, không dựa trên giả định event chỉ được giao đúng một lần.
+`StockReservationService.reserveOnce(...)` is an example **internal inventory API**. Stock reservation must be implemented with proper idempotency and transaction rules, never assuming an event is delivered only once.
 
-Từ phía source code, chỉ có phụ thuộc **`inventory → orders::events`**. Module `orders` không phải import listener của `inventory` hoặc biết lớp `StockReservationService`. Đây là khác biệt giữa *công bố sự kiện nghiệp vụ* và *ra lệnh trực tiếp cho bên nhận thực thi phương thức cụ thể*.
+In source code, only the **`inventory → orders::events`** dependency exists. The `orders` module never imports `inventory` listeners or knows `StockReservationService`. This is the difference between *publishing a business event* and *directly instructing a recipient to run a specific method*.
 
-Spring Modulith cung cấp `@ApplicationModuleListener` để hỗ trợ listener chạy **sau commit, bất đồng bộ và trong transaction riêng** khi môi trường transaction được cấu hình phù hợp. `ApplicationEventPublisher.publishEvent(...)` tự nó không làm mọi listener chuyển sang sau commit; listener `@EventListener` thông thường mặc định chạy đồng bộ. Quyết định xử lý sự kiện lúc nào cần tách khỏi quyết định **ẩn chi tiết triển khai**.
+Spring Modulith provides `@ApplicationModuleListener` to support listeners running **post-commit, asynchronously, and in a separate transaction** when the transaction environment is configured properly. `ApplicationEventPublisher.publishEvent(...)` by itself does not turn every listener post-commit; a plain `@EventListener` runs synchronously by default. Keep the decision of *when* to handle an event separate from *hiding implementation details*.
 
-## 7. Integration event nên có schema tách biệt
+## 7. Integration Events Should Have a Separate Schema
 
-Một ứng dụng khác có thể cần biết “đơn hàng đã được tạo” để cập nhật hệ thống phân tích. Nếu đưa nguyên Java `OrderPlaced` hoặc tên class có package `com.example.shop.orders.events.OrderPlaced` ra broker như hợp đồng bắt buộc, bên nhận sẽ bị ràng buộc vào mô hình trong monolith.
+Another application may need to know "an order was created" to update an analytics system. Putting raw Java `OrderPlaced` or package-qualified class names like `com.example.shop.orders.events.OrderPlaced` onto a broker as a mandatory contract binds recipients to the monolith's internal model.
 
-Thay vào đó có thể định nghĩa **integration event** độc lập, ví dụ một payload có tên hợp đồng `orders.created.v1`:
+Instead, define an independent **integration event**, such as a payload carrying contract name `orders.created.v1`:
 
 ```json
 {
@@ -279,35 +279,35 @@ Thay vào đó có thể định nghĩa **integration event** độc lập, ví 
 }
 ```
 
-JSON trên là **hợp đồng minh họa**, không phải cấu trúc chuẩn do Spring Modulith bắt buộc. Các tên `eventType`, `schemaVersion` và tên topic cũng do hệ thống tích hợp quyết định.
+The JSON above is an **illustrative contract**, not a mandatory standard imposed by Spring Modulith. Names like `eventType`, `schemaVersion`, and topic names are likewise decided by the integration architecture.
 
-Điểm khác biệt quan trọng: bên ngoài chỉ biết **giá trị và ý nghĩa đã thỏa thuận**. Bên nhận không cần biết `OrderPlaced` là record Java, module `orders` có package nội bộ nào, database dùng PostgreSQL hay MySQL, hoặc listener nội bộ của kho hoạt động ra sao.
+Crucial difference: outsiders know only **the agreed values and semantics**. Recipients do not need to know whether `OrderPlaced` is a Java record, which internal packages `orders` has, whether the DB is PostgreSQL or MySQL, or how inventory's internal listeners operate.
 
-| Internal event | Integration event | Quy tắc ánh xạ |
+| Internal event | Integration event | Mapping rule |
 | --- | --- | --- |
-| `OrderPlaced.eventId` kiểu `UUID` | `eventId` dạng chuỗi UUID | Giữ ID ổn định khi retry chính event |
-| `OrderPlaced.orderId` kiểu `UUID` | `orderId` dạng chuỗi UUID | Giữ nguyên danh tính nghiệp vụ |
-| `OrderPlaced.occurredAt` kiểu `Instant` | `occurredAt` dạng ISO-8601 UTC | Giữ thời điểm nghiệp vụ gốc |
-| `OrderPlaced.lines` | `items` có `sku` và `quantity` | Chỉ xuất các trường hợp đồng cần |
-| Không có `schemaVersion` trong record nội bộ | `schemaVersion = 1` | Phiên bản schema tích hợp có vòng đời riêng |
-| Repository/entity nội bộ | Không có | Không cho lộ cấu trúc lưu trữ |
+| `OrderPlaced.eventId` of type `UUID` | `eventId` as UUID string | Keep ID stable across retries of the same event |
+| `OrderPlaced.orderId` of type `UUID` | `orderId` as UUID string | Preserve business identity |
+| `OrderPlaced.occurredAt` of type `Instant` | `occurredAt` in ISO-8601 UTC | Preserve original business timestamp |
+| `OrderPlaced.lines` | `items` with `sku` and `quantity` | Export only fields required by contract |
+| No `schemaVersion` in internal record | `schemaVersion = 1` | Integration schema version has an independent lifecycle |
+| Internal repositories/entities | Omitted | Never expose storage structure |
 
-Một hệ thống ngoài có thể cần thêm hoặc bớt trường so với nội bộ. Điều đó là bình thường: **hai hợp đồng phục vụ hai nhóm người nhận khác nhau**.
+An external system may need more or fewer fields than internal consumers. That is normal: **two contracts serve two different consumer audiences**.
 
-## 8. Adapter chuyển internal event thành integration event
+## 8. Adapter Translating Internal Events into Integration Events
 
-Một cách tổ chức là tạo module `integration` phụ trách chuyển đổi hợp đồng và giao tiếp broker. Module này lắng nghe `orders::events`, map sang DTO của hệ thống ngoài rồi gọi cổng gửi message.
+One way to organize this is an `integration` module responsible for contract translation and broker communication. It listens to `orders::events`, maps to the external DTO, and calls an outbound messaging port.
 
 ```mermaid
 flowchart LR
-    O["Orders internal publisher"] --> I["OrderPlaced<br/>hợp đồng nội bộ"]
+    O["Orders internal publisher"] --> I["OrderPlaced<br/>internal contract"]
     I --> A["Integration adapter<br/>mapping + validation"]
-    A --> X["OrderCreatedV1<br/>hợp đồng bên ngoài"]
+    A --> X["OrderCreatedV1<br/>external contract"]
     X --> M["Message broker"]
     M --> C["External consumer"]
 ```
 
-Ví dụ DTO tích hợp (tên, vị trí class và schema là lựa chọn của ứng dụng):
+Example integration DTO (class name, location, and schema are application choices):
 
 ```java
 // integration/internal/OrderCreatedV1.java
@@ -331,7 +331,7 @@ record OrderCreatedV1(
 }
 ```
 
-Adapter lắng nghe internal event:
+Adapter listening to the internal event:
 
 ```java
 // integration/internal/OrderIntegrationRelay.java
@@ -375,7 +375,7 @@ class OrderIntegrationRelay {
 }
 ```
 
-Ví dụ cổng hạ tầng mà adapter phụ thuộc:
+Example infrastructure port the adapter depends on:
 
 ```java
 // integration/internal/OrderEventTransport.java
@@ -389,9 +389,9 @@ interface OrderEventTransport {
 }
 ```
 
-Ứng dụng sẽ hiện thực `OrderEventTransport` bằng broker producer hoặc cơ chế phát sự kiện phù hợp. Cần xác định rõ khi nào `publish(...)` được coi là **thành công**: producer nhận lời gọi chưa chắc đồng nghĩa broker đã xác nhận lưu message. Nếu consumer phải giao dịch theo tính nhất quán mạnh, cần thiết kế cơ chế xác nhận và retry tương ứng.
+The application implements `OrderEventTransport` using a broker producer or appropriate event publisher. Define clearly when `publish(...)` counts as **succeeded**: the producer accepting a call does not necessarily mean the broker confirmed persisting the message. If consumers require strong consistency guarantees, design matching confirmation and retry mechanisms.
 
-Để module `integration` chỉ phụ thuộc hợp đồng nội bộ đã công bố, có thể khai báo:
+To restrict `integration` to depend only on the published internal contract, declare:
 
 ```java
 // integration/package-info.java
@@ -401,62 +401,62 @@ interface OrderEventTransport {
 package com.example.shop.integration;
 ```
 
-Về mặt kiến trúc, integration adapter được phép import `OrderPlaced`, nhưng vẫn không được gọi `orders.internal.OrderRepository`. Về mặt tích hợp, schema `OrderCreatedV1` và địa chỉ broker do adapter quản lý, không làm rò rỉ vào module `orders`.
+Architecturally, the integration adapter is allowed to import `OrderPlaced`, yet remains barred from calling `orders.internal.OrderRepository`. From an integration standpoint, the `OrderCreatedV1` schema and broker destination live inside the adapter without leaking into `orders`.
 
-Spring Modulith cũng có cơ chế **event externalization** khi tích hợp các thành phần và hạ tầng phù hợp. Dù sử dụng khả năng externalization được cấu hình hay một adapter tự viết, đội ngũ vẫn phải quyết định schema, routing, điều kiện phát, tương thích phiên bản và yêu cầu giao tin cậy. Không nên mặc định rằng mọi `ApplicationEventPublisher` tự động phát ra broker.
+Spring Modulith also provides **event externalization** capabilities when paired with compatible components and infrastructure. Whether using configured externalization or a custom adapter, the team must still decide schemas, routing, emission conditions, version compatibility, and reliable delivery requirements. Never assume every `ApplicationEventPublisher` automatically publishes to a broker.
 
-## 9. Tách vòng đời thay đổi của hợp đồng nội bộ và hợp đồng tích hợp
+## 9. Separating Change Lifecycles of Internal and Integration Contracts
 
-Giả sử `orders` thay entity từ:
+Suppose `orders` refactors its entities from:
 
 ```text
 OrderEntity -> List<OrderLineEntity>
 ```
 
-sang:
+to:
 
 ```text
 OrderHeaderEntity + OrderItemEntity + PriceSnapshotEntity
 ```
 
-Nếu internal event đã chứa giá trị nghiệp vụ ổn định, thay đổi lưu trữ có thể chỉ ảnh hưởng hàm tạo snapshot trong module `orders`. Integration adapter và bên nhận bên ngoài vẫn sử dụng cùng schema.
+Because the internal event already carries stable business values, this storage change may touch only the snapshot builder inside `orders`. The integration adapter and external recipients continue using the exact same schema.
 
-Tình huống khác: module nội bộ quyết định đổi `OrderPlaced.lines` từ SKU sang `productId`. Adapter có thể cần ánh xạ để giữ `items[].sku` của hợp đồng ngoài, nếu nguồn dữ liệu ánh xạ hợp lệ và yêu cầu nghiệp vụ cho phép. **Không âm thầm đổi ý nghĩa `sku`** hoặc tái sử dụng cùng `schemaVersion` cho một thay đổi phá vỡ hợp đồng.
+Another scenario: the internal module decides to change `OrderPlaced.lines` from SKU to `productId`. The adapter may need to map back to preserve `items[].sku` on the external contract, provided valid lookup data exists and business requirements permit. **Never silently change the meaning of `sku`** or reuse the same `schemaVersion` for a breaking change.
 
-| Thay đổi | Có bắt buộc đổi integration event? | Cách đánh giá |
+| Change | Must the integration event change? | How to evaluate |
 | --- | --- | --- |
-| Đổi tên repository hoặc tên bảng | Thường không | Không làm thay đổi ý nghĩa event |
-| Chuyển Hibernate sang JDBC | Thường không | Adapter không phụ thuộc ORM |
-| Đổi tên internal service | Thường không | Bên ngoài không nhìn thấy service |
-| Thêm trường nội bộ chỉ phục vụ kế toán | Không nhất thiết | Chỉ xuất trường khi consumer được phép và cần |
-| Đổi ý nghĩa `OrderPlaced` hoặc `quantity` | Có thể có | Đánh giá tác động nghiệp vụ và tính tương thích |
-| Xóa trường bắt buộc `orderId` khỏi payload ngoài | Thường là breaking change | Cần phiên bản mới hoặc lộ trình chuyển đổi |
-| Đổi định dạng thời gian từ ISO-8601 sang số tùy ý | Có thể là breaking change | Kiểm tra contract và các consumer hiện tại |
+| Renaming a repository or table | Usually no | Does not alter event meaning |
+| Switching from Hibernate to JDBC | Usually no | Adapter has no ORM dependency |
+| Renaming an internal service | Usually no | Outsiders cannot see internal services |
+| Adding an internal accounting-only field | Not necessarily | Export only when consumers are authorized and need it |
+| Changing meaning of `OrderPlaced` or `quantity` | Possibly yes | Assess business impact and compatibility |
+| Removing required `orderId` from external payload | Usually breaking | Requires a new version or migration path |
+| Changing timestamp format from ISO-8601 to arbitrary number | Likely breaking | Check contracts and current consumers |
 
-Một nguyên tắc hữu ích là **integration event thuộc sở hữu của hợp đồng tích hợp**, dù dữ liệu nguồn đến từ module nghiệp vụ. Thay đổi mã nội bộ không tự động là lý do đổi schema ngoài.
+A helpful rule is that **integration events belong to the integration contract**, even though source data originates from a business module. Internal code changes are not automatically a reason to change external schemas.
 
-### 9.1. Khi cần phiên bản mới
+### 9.1. When a New Version Is Needed
 
-Ví dụ hệ thống đang công bố:
+Suppose the system currently publishes:
 
 ```json
 {"eventType": "orders.created", "schemaVersion": 1, "orderId": "abc"}
 ```
 
-Một yêu cầu mới buộc bên nhận phải hiểu thêm `currencyCode` và `totalPayable` với ngữ nghĩa khác trước. Đội ngũ cần xác định đây là bổ sung tương thích hay thay đổi phá vỡ. Nếu phá vỡ hợp đồng, cân nhắc `v2`, adapter chuyển đổi, khoảng thời gian chạy song song hoặc chính sách nâng cấp consumer.
+A new requirement forces recipients to understand `currencyCode` and `totalPayable` with updated semantics. The team must determine whether this is a compatible addition or a breaking change. If breaking, consider `v2`, translation adapters, a parallel transition period, or a consumer upgrade policy.
 
-Không nhất thiết phải gắn version lên mọi internal event; điều cần quản lý là **cách các bên nhận bị ảnh hưởng bởi thay đổi**, đặc biệt khi hệ thống ngoài triển khai theo lịch riêng hoặc có message cũ còn tồn đọng.
+You do not need to version every internal event; what must be managed is **how recipients are affected by changes**, especially when external systems deploy on separate schedules or older messages sit in backlogs.
 
-## 10. Ẩn chi tiết không đồng nghĩa bỏ qua độ tin cậy
+## 10. Hiding Details Does Not Mean Ignoring Reliability
 
-Giả sử module `orders` đã commit giao dịch tạo đơn nhưng adapter ra broker bị lỗi mạng. Nếu thiết kế chỉ có một callback sau commit không được lưu vết, công việc đồng bộ ra ngoài có thể bị bỏ dở mà không biết.
+Suppose `orders` committed the order-creation transaction, yet the broker adapter hits a network error. If the design has only an untracked post-commit callback, outbound synchronization can be silently dropped.
 
-Spring Modulith cung cấp **Event Publication Registry** để theo dõi publication cho transactional event listener khi được tích hợp hạ tầng lưu trữ phù hợp. Registry có thể giúp nhận diện publication còn chưa hoàn tất, là cơ sở để tái xử lý theo cấu hình. Tuy nhiên:
+Spring Modulith provides the **Event Publication Registry** to track publications for transactional event listeners when configured with appropriate persistent storage. The registry can help identify incomplete publications for reprocessing per policy. However:
 
-- Cơ chế lưu publication và phục hồi cần được thiết lập đúng với phiên bản Spring Modulith và hạ tầng sử dụng.
-- Việc ghi nhận listener đã hoàn tất chỉ có ý nghĩa nếu adapter xác định **thành công của hành động phát ra ngoài** theo bảo đảm transport cần thiết.
-- Gửi lại event hoặc message có thể dẫn đến **nhận trùng** ở broker/consumer; không được mặc nhiên giả định exactly-once end-to-end.
-- Với yêu cầu bền vững qua lỗi hạ tầng, cần đánh giá cơ chế **transactional outbox** hoặc khả năng externalization/registry phù hợp, đồng thời kiểm tra cửa sổ lỗi giữa commit, gửi message và ghi nhận hoàn thành.
+- Publication persistence and recovery must be configured properly for your Spring Modulith version and infrastructure.
+- Marking a listener complete only holds meaning if the adapter defines **outbound send success** according to required transport guarantees.
+- Resending events or messages can cause **duplicate delivery** at the broker/consumer; never assume end-to-end exactly-once.
+- For durability across infrastructure outages, evaluate a **transactional outbox** or suitable externalization/registry setup, inspecting failure windows between commit, message send, and completion recording.
 
 ```mermaid
 sequenceDiagram
@@ -464,33 +464,33 @@ sequenceDiagram
     participant R as Publication Registry
     participant A as Integration Adapter
     participant M as Broker
-    O->>O: Lưu đơn, phát OrderPlaced
-    O->>R: Ghi nhận publication (khi cấu hình)
-    O-->>O: Commit thành công
-    R-->>A: Chuyển event sau commit
-    A->>M: Gửi OrderCreatedV1
-    alt Gửi thành công theo bảo đảm đã chọn
-        A-->>R: Hoàn tất publication
-    else Lỗi / không nhận được xác nhận
-        Note over R,A: Cần kiểm tra và xử lý lại publication
+    O->>O: Save order, publish OrderPlaced
+    O->>R: Record publication (when configured)
+    O-->>O: Commit succeeded
+    R-->>A: Dispatch event post-commit
+    A->>M: Send OrderCreatedV1
+    alt Send succeeds per chosen guarantee
+        A-->>R: Complete publication
+    else Error / confirmation missing
+        Note over R,A: Must inspect and reprocess publication
     end
 ```
 
-Sơ đồ chỉ biểu diễn **một luồng logic khi registry đã được cấu hình**; nó không cam kết rằng mỗi lần phát event sẽ luôn được gửi lại tự động. Dù thông điệp ngoài được retry, **`eventId` của cùng sự kiện phải ổn định**, để consumer có thể chống xử lý trùng.
+The diagram depicts only **a logical flow when the registry is configured**; it does not guarantee every emitted event will automatically resend. Even when outbound messages retry, **`eventId` for the same occurrence must remain stable** so consumers can deduplicate.
 
-### 10.1. Idempotency ở hai phía
+### 10.1. Idempotency on Both Sides
 
-Hợp đồng tích hợp có `eventId` là dữ liệu hữu ích, nhưng bản thân ID không ngăn tác dụng phụ trùng lặp. Ví dụ consumer gửi email mỗi khi nhận `orders.created`; nếu broker phát lại cùng message, cần kiểm tra `eventId` (và danh tính consumer) trước khi tạo tác dụng phụ.
+An integration contract carrying `eventId` is helpful, yet the ID itself does not prevent duplicate side effects. For example, a consumer sends an email whenever it receives `orders.created`; if the broker redelivers the message, check `eventId` (and consumer identity) before triggering the side effect.
 
-Tại integration adapter, có thể cần chống gửi lặp hoặc chấp nhận gửi lại có chủ đích. Tại consumer ngoài, có thể lưu khóa `(consumerName, eventId)` cùng transaction thay đổi dữ liệu khi phù hợp. Nếu nghiệp vụ yêu cầu một đơn chỉ tạo đúng một bản ghi phân tích, `orderId` hoặc khóa miền tương ứng có thể là lớp kiểm soát bổ sung.
+At the integration adapter, you may need to guard against duplicate sends or intentionally tolerate resends. At the external consumer, persist `(consumerName, eventId)` within the same state-changing transaction when possible. If business rules dictate one order produces at most one analytics record, `orderId` or a domain key adds another defense layer.
 
-Idempotency được định nghĩa **theo tác dụng phụ**, không phải chỉ theo sự tồn tại của một field.
+Idempotency is defined **by side effects**, not merely by the presence of a field.
 
-## 11. Kiểm thử để chứng minh không làm lộ implementation
+## 11. Testing to Prove Implementations Are Not Leaked
 
-Mục tiêu ẩn chi tiết triển khai nên có bằng chứng thông qua kiểm thử ranh giới và hợp đồng, không chỉ là nhận xét trong review code.
+The goal of hiding implementation details should be backed by boundary and contract tests, not just code-review comments.
 
-### 11.1. Kiểm tra ranh giới Spring Modulith
+### 11.1. Spring Modulith Boundary Verification
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -505,11 +505,11 @@ class ModuleArchitectureTests {
 }
 ```
 
-Kiểm tra này có thể phát hiện việc adapter hoặc module kho import lớp trong `orders.internal`, sử dụng API ngoài `allowedDependencies`, hoặc tạo vòng phụ thuộc module. Nó không tự xác minh JSON external contract, broker đã nhận message hay dữ liệu nhạy cảm đã được loại bỏ.
+This check catches the adapter or inventory module importing classes from `orders.internal`, using APIs outside `allowedDependencies`, or introducing module cycles. It does not itself verify external JSON contracts, broker delivery, or removal of sensitive data.
 
-### 11.2. Kiểm tra hợp đồng nội bộ và DTO tích hợp
+### 11.2. Testing Internal Contracts and Integration DTOs
 
-Ví dụ Java 17+ kiểm tra mapping giữ nguyên ID và snapshot:
+Java 17+ example verifying the mapping preserves IDs and snapshots:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -544,51 +544,51 @@ class EventMappingTest {
 }
 ```
 
-Đây là bài kiểm thử đơn vị cho **payload nội bộ**; kiểm thử mapping thực tế nên gọi mapper/adapter đã triển khai và so khớp đúng JSON/schema `OrderCreatedV1`. Chẳng hạn `eventId` và `orderId` không được đổi, `occurredAt` giữ dạng thời gian có thể diễn giải thống nhất, các trường nội bộ hoặc nhạy cảm không xuất hiện trong JSON.
+This is a unit test for the **internal payload**; real mapping tests should invoke the implemented mapper/adapter and assert exact `OrderCreatedV1` JSON/schema output—verifying `eventId` and `orderId` remain unchanged, `occurredAt` uses a consistent timestamp format, and no internal or sensitive fields appear in the JSON.
 
-| Nhóm kiểm thử | Điều cần chứng minh |
+| Test category | What to prove |
 | --- | --- |
-| Architecture test | `inventory` và `integration` chỉ phụ thuộc API `orders::events`, không import `orders.internal` |
-| Publisher test | Event được tạo từ snapshot nghiệp vụ đúng, không mang entity/proxy |
-| Listener test | `inventory` đọc event để xử lý nghiệp vụ riêng, không chỉnh payload |
-| Contract/serialization test | Payload ngoài khớp schema version, không lộ thông tin nội bộ |
-| Compatibility test | Consumer còn hỗ trợ event schema cũ theo kế hoạch nâng cấp |
-| After-commit test | Rollback của publisher không làm phát sinh tác dụng phụ đã cấu hình chỉ chạy sau commit |
-| Failure/retry test | Lỗi broker/adapter được phát hiện, publication theo dõi được và gửi lại không tạo tác dụng phụ trùng |
-| Security test | Dữ liệu nhạy cảm/không được cấp quyền không xuất hiện trong event, log hoặc message ngoài |
+| Architecture test | `inventory` and `integration` depend only on `orders::events`, never importing `orders.internal` |
+| Publisher test | Event is constructed from valid business snapshots, carrying no entities/proxies |
+| Listener test | `inventory` reads the event for its own logic without mutating the payload |
+| Contract/serialization test | Outbound payload matches schema version and leaks no internal details |
+| Compatibility test | Consumers still support old event schemas per upgrade plan |
+| After-commit test | Publisher rollback produces no side effects configured to run only post-commit |
+| Failure/retry test | Broker/adapter errors are detected, publications are tracked, and resends produce no duplicate effects |
+| Security test | Sensitive/unauthorized data never appears in events, logs, or external messages |
 
-Khi kiểm thử broker, cần đặc biệt mô phỏng tình huống **broker đã nhận message nhưng adapter không nhận được xác nhận**. Đây là một trường hợp có thể dẫn tới phát lặp, kể cả khi nội dung event hoàn toàn bất biến.
+When testing brokers, specifically simulate **the broker receiving the message while the adapter misses the confirmation**. That scenario can produce redeliveries even when event contents are completely immutable.
 
-## 12. Các tình huống lựa chọn và checklist thiết kế
+## 12. Selection Scenarios and Design Checklist
 
-| Nhu cầu | Cách xử lý thường phù hợp |
+| Need | Typically suitable approach |
 | --- | --- |
-| Một phương thức nội bộ của `orders` cần thông báo cho thành phần cùng module | Internal event trong phạm vi module hoặc lời gọi nội bộ, tùy độ phức tạp |
-| Kho cần phản ứng với đơn đã được chấp nhận | Internal event `OrderPlaced` được công bố qua API module |
-| Hệ thống phân tích độc lập cần nhận thông tin đơn mới | Adapter chuyển `OrderPlaced` thành integration event `orders.created.v1` |
-| Consumer ngoài cần dữ liệu tại lúc đặt hàng | Payload tích hợp chứa snapshot nghiệp vụ phù hợp |
-| Consumer ngoài yêu cầu truy cập trực tiếp `OrderEntity` | Xác định API/hợp đồng dữ liệu cần thiết, không xuất entity nội bộ |
-| Hệ thống cần biết kết quả giữ hàng ngay để xác nhận đơn | API đồng bộ hoặc quy trình nhiều bước với trạng thái rõ ràng |
+| An internal `orders` method must notify a component in the same module | Module-scoped internal event or direct internal call, depending on complexity |
+| Inventory must react to accepted orders | Internal event `OrderPlaced` exposed via module API |
+| Standalone analytics system needs new order notifications | Adapter converts `OrderPlaced` to integration event `orders.created.v1` |
+| External consumer needs data as of order placement | Integration payload containing an appropriate business snapshot |
+| External consumer asks for direct access to `OrderEntity` | Define the necessary API/data contract; never export internal entities |
+| System needs stock-reservation result immediately to confirm order | Synchronous API or multi-step workflow with explicit states |
 
-Trước khi công bố một event, hãy kiểm tra lần lượt:
+Before publishing an event, walk through each check:
 
-1. **Ai là consumer?** Thành phần cùng module, module khác trong monolith hay ứng dụng ngoài?
-2. **Sự thật nghiệp vụ là gì?** Tên event diễn đạt điều đã xảy ra, thay vì tên lớp service hoặc câu lệnh triển khai.
-3. **Thông tin nào thực sự cần?** Chọn business ID, snapshot, đơn vị và timestamp với ý nghĩa cụ thể.
-4. **Có rò rỉ implementation không?** Loại entity, repository, Hibernate proxy, internal enum, schema DB và dữ liệu không liên quan.
-5. **Ranh giới mã nguồn có đúng không?** Dùng package API/`@NamedInterface` và kiểm tra `allowedDependencies`.
-6. **Hợp đồng ngoài có đời sống riêng không?** Tách DTO, tên event, schema và version của bên ngoài khỏi Java internal event khi cần.
-7. **Khi commit, lỗi và retry thì sao?** Chọn listener sau commit, registry/outbox/externalization phù hợp, bảo đảm transport và idempotency.
-8. **Đã có kiểm thử chứng minh chưa?** Kiểm thử architecture, serialization, compatibility, lỗi mạng và xử lý trùng.
+1. **Who is the consumer?** Same-module component, another module in the monolith, or external application?
+2. **What is the business fact?** The event name expresses what happened rather than service class names or implementation commands.
+3. **What information is truly needed?** Select business IDs, snapshots, units, and timestamps with clear meanings.
+4. **Is implementation leaking?** Strip entities, repositories, Hibernate proxies, internal enums, DB schemas, and unrelated data.
+5. **Are source boundaries accurate?** Use API packages/`@NamedInterface` and verify `allowedDependencies`.
+6. **Does the external contract have its own lifecycle?** Separate external DTOs, event names, schemas, and versions from Java internal events when needed.
+7. **What happens on commit, failure, and retry?** Choose post-commit listeners, appropriate registry/outbox/externalization, reliable transport, and idempotency.
+8. **Do tests prove it?** Test architecture, serialization, compatibility, network failures, and duplicate handling.
 
-### Bài tập tình huống
+### Scenario Exercise
 
-Một nhóm phát `OrderEntity` trực tiếp lên Kafka mỗi khi đặt hàng. Nhóm khác đề xuất sửa entity để thêm trường `databaseShard` và `internalFraudFlag`. Hãy trả lời:
+One team publishes `OrderEntity` directly to Kafka on every order placement. Another team proposes modifying the entity to add `databaseShard` and `internalFraudFlag`. Answer:
 
-1. Vì sao người tiêu thụ Kafka không nên phải nhận các trường mới đó?
-2. Thiết kế lại `OrderPlaced` nội bộ và `orders.created.v1` bên ngoài với dữ liệu tối thiểu nào?
-3. Adapter cần chuyển đổi các trường nào, và trường nào tuyệt đối không được xuất?
-4. Nếu hệ thống phân tích không nhận được message sau khi đơn đã commit, cần quan sát, retry và idempotency ở đâu?
-5. Nếu entity đổi tên hoặc đổi ORM, thành phần nào được phép thay đổi mà không phá hợp đồng tích hợp?
+1. Why should Kafka consumers not have to receive those new fields?
+2. Redesign internal `OrderPlaced` and external `orders.created.v1` with what minimal data?
+3. Which fields must the adapter transform, and which fields must never be exported?
+4. If the analytics system fails to receive the message after the order commits, where are observability, retries, and idempotency needed?
+5. If the entity is renamed or the ORM changes, which components are allowed to change without breaking the integration contract?
 
-**Ghi nhớ:** Ẩn chi tiết triển khai là giữ cho event mang **sự thật nghiệp vụ được công bố có chủ đích** thay vì vô tình mang theo cấu trúc code và cơ sở dữ liệu. Spring Modulith giúp kiểm chứng ranh giới giữa các module qua API công khai và allowed dependency; integration adapter tiếp tục bảo vệ ranh giới ra hệ thống ngoài. Muốn luồng sự kiện vận hành tin cậy, cần kết hợp các hợp đồng này với transaction sau commit, Event Publication Registry hoặc outbox phù hợp, retry, idempotency, kiểm thử và quan sát.
+**Takeaway:** Hiding implementation details means keeping events focused on **deliberately published business facts** rather than accidentally carrying code and database structures. Spring Modulith verifies boundaries between modules via public APIs and allowed dependencies; integration adapters further protect boundaries to external systems. For reliable event flows, pair these contracts with post-commit transactions, an appropriate Event Publication Registry or outbox, retries, idempotency, testing, and observability.

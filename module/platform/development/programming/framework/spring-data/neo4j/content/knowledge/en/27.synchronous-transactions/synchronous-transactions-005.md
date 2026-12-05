@@ -1,79 +1,79 @@
-# Neo4jTransactionManager và tài nguyên gắn với luồng thực thi
+# Neo4jTransactionManager and Thread-Bound Resources
 
-Bài học này thuộc chương **Giao dịch đồng bộ** của module **SPRING_DATA_NEO4J**. Trong ứng dụng Spring Data Neo4j chạy theo kiểu imperative (đồng bộ), một service có thể gọi nhiều repository, `Neo4jTemplate` hoặc `Neo4jClient` trong cùng một nghiệp vụ. Để các lời gọi này cùng đọc và ghi trên một giao dịch Neo4j, Spring cần quản lý và chia sẻ đúng session cùng transaction đang hoạt động.
+This lesson belongs to the **Synchronous Transactions** chapter of the **SPRING_DATA_NEO4J** module. In an imperative (synchronous) Spring Data Neo4j application, a service can call multiple repositories, `Neo4jTemplate`, or `Neo4jClient` within the same business operation. For these calls to read and write within the same Neo4j transaction, Spring must manage and share the active session and transaction properly.
 
-`Neo4jTransactionManager` là implementation của Spring `PlatformTransactionManager` dành cho native transaction của Neo4j. Nó đồng bộ một cặp session/transaction của Neo4j Java Driver với transaction Spring. Với mô hình imperative, Spring giữ tài nguyên giao dịch trong ngữ cảnh gắn với luồng thực thi hiện tại. Các thành phần SDN sử dụng cùng `Driver` có thể tìm thấy và tham gia transaction đó.
+`Neo4jTransactionManager` is Spring's `PlatformTransactionManager` implementation for native Neo4j transactions. It synchronizes a Neo4j Java Driver session/transaction pair with a Spring transaction. In the imperative model, Spring holds transaction resources in a context bound to the current execution thread. SDN components using the same `Driver` can find and join that transaction.
 
-Điểm cần nhớ là **Driver có thể được chia sẻ giữa nhiều luồng, còn Session và Transaction thuộc về một giao dịch cụ thể**. Không lưu session vào singleton service, không chuyển session sang luồng khác và không giả định một lời gọi trực tiếp Java Driver tự động tham gia transaction do Spring quản lý.
+The key point to remember is that **the Driver can be shared across threads, whereas a Session and Transaction belong to a specific transaction**. Do not store a session in a singleton service, pass a session to another thread, or assume that a direct Java Driver call automatically participates in a Spring-managed transaction.
 
-## 1. Vai trò của Neo4jTransactionManager
+## 1. Role of Neo4jTransactionManager
 
-`Neo4jTransactionManager` triển khai `PlatformTransactionManager` và quản lý native transaction thông qua Neo4j Java Driver. Khi Spring bắt đầu một transaction, manager tạo hoặc lấy session phù hợp, bắt đầu transaction native và đồng bộ vòng đời của chúng với transaction Spring.
+`Neo4jTransactionManager` implements `PlatformTransactionManager` and manages native transactions through the Neo4j Java Driver. When Spring starts a transaction, the manager creates or retrieves an appropriate session, starts a native transaction, and synchronizes their lifecycle with the Spring transaction.
 
-Trong một transaction imperative, có thể hình dung các tài nguyên chính như sau:
+In an imperative transaction, the main resources can be visualized as follows:
 
-| Tài nguyên | Vai trò | Vòng đời |
+| Resource | Role | Lifecycle |
 |---|---|---|
-| `Driver` | Kết nối tới Neo4j, quản lý connection pool và tạo session | Thường là bean dùng chung trong application context |
-| `Session` | Kênh làm việc với database và quản lý transaction native | Gắn với một transaction; được đóng khi hoàn tất |
-| Native `Transaction` | Nhóm các câu Cypher phải commit hoặc rollback cùng nhau | Được bắt đầu, commit hoặc rollback bởi transaction manager |
-| Spring transaction context | Lưu trạng thái và tài nguyên giao dịch cho luồng hiện tại | Tồn tại trong ranh giới Spring transaction |
+| `Driver` | Connects to Neo4j, manages the connection pool, and creates sessions | Typically a shared bean in the application context |
+| `Session` | Channel for working with the database and managing native transactions | Bound to a transaction; closed upon completion |
+| Native `Transaction` | Groups Cypher statements that must commit or roll back together | Started, committed, or rolled back by the transaction manager |
+| Spring transaction context | Stores transaction state and resources for the current thread | Exists within the Spring transaction boundary |
 
-Class `Neo4jTransactionManager` đồng bộ một cặp native session/transaction với transaction Spring. Khi có transaction hiện hành, `Neo4jClient` có thể lấy native transaction tương ứng từ hạ tầng SDN. Nếu không có transaction Spring đang chạy, không có native transaction được quản lý để tái sử dụng theo cơ chế này.
+The `Neo4jTransactionManager` class synchronizes a native session/transaction pair with a Spring transaction. When an active transaction exists, `Neo4jClient` can obtain the corresponding native transaction from the SDN infrastructure. If no Spring transaction is running, there is no managed native transaction to reuse through this mechanism.
 
-## 2. Tài nguyên gắn với luồng thực thi là gì?
+## 2. What Is a Thread-Bound Resource?
 
-Trong mô hình transaction imperative của Spring, tài nguyên giao dịch được lưu trong `TransactionSynchronizationManager` theo ngữ cảnh của thread hiện tại. Cơ chế này thường được gọi là **thread-bound resource**.
+In Spring's imperative transaction model, transaction resources are stored in `TransactionSynchronizationManager` keyed to the current thread's context. This mechanism is commonly called a **thread-bound resource**.
 
-Với SDN, `Driver` là đối tượng đồng bộ quan trọng để xác định tài nguyên Neo4j tương ứng. Khi `Neo4jTransactionManager` mở transaction, nó đăng ký tài nguyên liên quan với Spring. Các lời gọi SDN sử dụng đúng `Driver` trong cùng thread và cùng transaction context có thể tham gia transaction hiện hành.
+With SDN, `Driver` is the key synchronization object used to locate the corresponding Neo4j resources. When `Neo4jTransactionManager` opens a transaction, it registers the associated resources with Spring. SDN calls using the same `Driver` within the same thread and transaction context can join the active transaction.
 
-Có thể hình dung luồng xử lý như sau:
+The execution flow can be visualized as follows:
 
 ```text
 Thread T1
   |
-  +-- Spring @Transactional bắt đầu
+  +-- Spring @Transactional begins
   |      |
-  |      +-- Neo4jTransactionManager mở Session S1
-  |      +-- Bắt đầu native Transaction TX1
-  |      +-- Gắn tài nguyên Neo4j vào transaction context của T1
+  |      +-- Neo4jTransactionManager opens Session S1
+  |      +-- Starts native Transaction TX1
+  |      +-- Binds Neo4j resources to T1's transaction context
   |
   +-- PersonRepository.save(...)
-  |      +-- Sử dụng TX1
+  |      +-- Uses TX1
   |
   +-- Neo4jTemplate.findAll(...)
-  |      +-- Sử dụng TX1
+  |      +-- Uses TX1
   |
   +-- Neo4jClient.query(...)
-  |      +-- Sử dụng TX1
+  |      +-- Uses TX1
   |
-  +-- Spring commit hoặc rollback
-         +-- Kết thúc TX1
-         +-- Đóng Session S1 và giải phóng tài nguyên
+  +-- Spring commits or rolls back
+         +-- Ends TX1
+         +-- Closes Session S1 and releases resources
 ```
 
-Đây là mô hình khái niệm về việc chia sẻ transaction. Ứng dụng không cần tự lấy `Session` hoặc `Transaction` từ thread context. Repository, template và client được cấu hình cùng hạ tầng SDN sẽ xử lý việc tham gia transaction.
+This is the conceptual model of transaction sharing. The application does not need to manually fetch `Session` or `Transaction` from the thread context. Repositories, templates, and clients configured with the same SDN infrastructure handle joining the transaction.
 
-## 3. Vì sao cùng thread và cùng Driver lại quan trọng?
+## 3. Why Do the Same Thread and Same Driver Matter?
 
-Việc tái sử dụng transaction dựa trên ngữ cảnh hiện hành. Các yếu tố quan trọng gồm:
+Transaction reuse relies on the active context. Key factors include:
 
-- Lời gọi đang chạy trong cùng thread imperative có transaction Spring.
-- Các thành phần SDN dùng cùng instance `Driver` mà transaction manager quản lý.
-- Database selection và user selection của client phù hợp với transaction đã mở.
-- Lời gọi đi qua hạ tầng Spring/SDN tích hợp transaction.
+- The call executes on the same imperative thread that holds the Spring transaction.
+- SDN components use the same `Driver` instance managed by the transaction manager.
+- The client's database selection and user selection match the opened transaction.
+- Calls go through Spring/SDN transaction-integrated infrastructure.
 
-Nếu service gọi repository rồi gọi `Neo4jClient` được cấu hình với cùng Driver và database, hai thao tác có thể tham gia cùng native transaction. Nếu tạo một `Driver` khác hoặc tự mở session bằng Driver độc lập, thao tác đó không tự động dùng transaction đang được Spring quản lý.
+If a service calls a repository and then calls a `Neo4jClient` configured with the same Driver and database, both operations can participate in the same native transaction. If you create a different `Driver` or manually open a session with a standalone Driver, that operation will not automatically use the Spring-managed transaction.
 
-Với cấu hình nhiều database hoặc impersonation, `DatabaseSelectionProvider` và `UserSelectionProvider` cần được chia sẻ nhất quán giữa `Neo4jClient` và `Neo4jTransactionManager`. Một transaction đã bắt đầu cho database/user cụ thể không thể được xem như transaction dùng chung cho mọi database hoặc mọi user.
+With multi-database configurations or impersonation, `DatabaseSelectionProvider` and `UserSelectionProvider` must be shared consistently between `Neo4jClient` and `Neo4jTransactionManager`. A transaction started for a specific database/user cannot be treated as a shared transaction for all databases or all users.
 
-## 4. Cấu hình transaction manager
+## 4. Configuring the Transaction Manager
 
-### Với Spring Boot
+### With Spring Boot
 
-Khi dùng `spring-boot-starter-data-neo4j`, Spring Boot tự cấu hình `Driver`, `Neo4jClient`, `Neo4jTemplate` và transaction manager theo cấu hình kết nối. Trong trường hợp thông thường, không cần tự tạo một `Neo4jTransactionManager` thứ hai.
+When using `spring-boot-starter-data-neo4j`, Spring Boot auto-configures `Driver`, `Neo4jClient`, `Neo4jTemplate`, and the transaction manager based on connection settings. In standard cases, there is no need to create a second `Neo4jTransactionManager`.
 
-Ví dụ cấu hình kết nối:
+Example connection configuration:
 
 ```yaml
 spring:
@@ -87,11 +87,11 @@ spring:
       database: graphdb
 ```
 
-Ứng dụng có thể dùng `@Transactional` ở service để mở ranh giới giao dịch. Spring Boot quản lý transaction infrastructure và sử dụng driver đã cấu hình.
+The application can use `@Transactional` on the service to open transaction boundaries. Spring Boot manages the transaction infrastructure and uses the configured driver.
 
-### Cấu hình tường minh khi không dùng Boot auto-configuration
+### Explicit Configuration Without Boot Auto-Configuration
 
-Với cấu hình thủ công, khai báo transaction manager dựa trên đúng `Driver` và `DatabaseSelectionProvider` được dùng cho client:
+For manual configuration, declare the transaction manager using the exact `Driver` and `DatabaseSelectionProvider` used for the client:
 
 ```java
 import org.neo4j.driver.Driver;
@@ -115,11 +115,11 @@ public class Neo4jTransactionConfiguration {
 }
 ```
 
-Ví dụ này giả định `Driver` và `DatabaseSelectionProvider` đã được khai báo trong application context. Nếu kế thừa `AbstractNeo4jConfig`, lớp cấu hình nền đã cung cấp các bean SDN cần thiết; không khai báo trùng bean transaction manager trừ khi đang chủ động thay thế cấu hình.
+This example assumes `Driver` and `DatabaseSelectionProvider` are already declared in the application context. If extending `AbstractNeo4jConfig`, the base configuration class already provides the required SDN beans; do not declare a duplicate transaction manager bean unless actively replacing the configuration.
 
-## 5. Repository, Template và Client cùng tham gia một transaction
+## 5. Repositories, Template, and Client Participating in One Transaction
 
-Một service có thể phối hợp nhiều abstraction SDN trong một phương thức:
+A service can coordinate multiple SDN abstractions in a single method:
 
 ```java
 import com.example.graph.domain.Order;
@@ -161,13 +161,13 @@ public class OrderService {
 }
 ```
 
-Vì cả ba abstraction dùng cùng hạ tầng SDN trong một lời gọi service có `@Transactional`, các thao tác có thể tham gia cùng transaction Neo4j. Nếu câu lệnh cuối thất bại và exception làm transaction rollback, các thay đổi trước đó trong transaction cũng được rollback.
+Because all three abstractions use the same SDN infrastructure within a `@Transactional` service call, the operations can participate in the same Neo4j transaction. If the last statement fails and an exception rolls back the transaction, the earlier changes in the transaction are rolled back as well.
 
-`Neo4jClient` là điểm tích hợp giữa SDN và transaction Spring. Nó cho phép chạy Cypher tùy biến mà vẫn tham gia transaction hiện hành. Không cần tự gọi `Neo4jTransactionManager.retrieveTransaction(...)`; phương thức này là cơ chế nội bộ mà SDN dùng để cung cấp native transaction cho client.
+`Neo4jClient` is the integration point between SDN and Spring transactions. It allows running custom Cypher while still joining the active transaction. You do not need to call `Neo4jTransactionManager.retrieveTransaction(...)` directly; that method is an internal mechanism SDN uses to provide the native transaction to the client.
 
-## 6. TransactionTemplate cho thao tác đồng bộ lập trình thủ công
+## 6. TransactionTemplate for Programmatic Synchronous Operations
 
-Khi không muốn dùng annotation, hoặc cần mở transaction bên trong một private method, có thể sử dụng `TransactionTemplate`:
+When you do not want to use annotations, or need to open a transaction inside a private method, you can use `TransactionTemplate`:
 
 ```java
 import com.example.graph.repository.InventoryRepository;
@@ -208,30 +208,30 @@ public class InventoryService {
 }
 ```
 
-`TransactionTemplate` sử dụng cùng `PlatformTransactionManager` như `@Transactional`. Các thao tác repository và client bên trong callback tham gia transaction được mở bởi template. Nếu callback ném exception, transaction được rollback theo quy tắc của Spring.
+`TransactionTemplate` uses the same `PlatformTransactionManager` as `@Transactional`. Repository and client operations inside the callback join the transaction opened by the template. If the callback throws an exception, the transaction is rolled back according to Spring's rules.
 
-Nếu ứng dụng có nhiều transaction manager, hãy inject đúng manager bằng `@Qualifier` khi tạo `TransactionTemplate`; nếu không, Spring có thể chọn manager mặc định không quản lý Neo4j.
+If the application has multiple transaction managers, inject the right manager with `@Qualifier` when creating `TransactionTemplate`; otherwise, Spring may pick a default manager that does not manage Neo4j.
 
-## 7. Vòng đời của tài nguyên transaction
+## 7. Lifecycle of Transaction Resources
 
-Một transaction imperative thường đi qua các giai đoạn:
+An imperative transaction typically goes through these stages:
 
-1. **Bắt đầu:** Spring gọi `Neo4jTransactionManager` khi phương thức transactional được gọi.
-2. **Mở tài nguyên:** manager tạo session và native transaction phù hợp với Driver, database và user selection.
-3. **Gắn tài nguyên:** tài nguyên được đăng ký trong transaction context của thread hiện tại để các thao tác SDN có thể tái sử dụng.
-4. **Thực thi:** repository, template và client sử dụng native transaction hiện hành.
-5. **Hoàn tất:** Spring yêu cầu commit hoặc rollback native transaction.
-6. **Dọn dẹp:** session được đóng và tài nguyên được giải phóng khỏi transaction context.
+1. **Begin:** Spring invokes `Neo4jTransactionManager` when a transactional method is called.
+2. **Open resources:** The manager creates a session and native transaction matching the Driver, database, and user selection.
+3. **Bind resources:** Resources are registered in the current thread's transaction context so SDN operations can reuse them.
+4. **Execute:** Repositories, templates, and clients use the active native transaction.
+5. **Complete:** Spring requests commit or rollback on the native transaction.
+6. **Cleanup:** The session is closed and resources are released from the transaction context.
 
-Ứng dụng không tự đóng session do `Neo4jTransactionManager` quản lý. Nếu tự mở session, ứng dụng chịu trách nhiệm đóng session bằng try-with-resources và quản lý transaction độc lập.
+The application does not manually close sessions managed by `Neo4jTransactionManager`. If you open a session manually, the application is responsible for closing the session with try-with-resources and managing the transaction independently.
 
-## 8. Tài nguyên thread-bound không truyền sang thread khác
+## 8. Thread-Bound Resources Do Not Propagate to Other Threads
 
-Transaction imperative được gắn với thread hiện tại. Nếu code chuyển sang thread khác, thread mới không tự nhận transaction resource của thread ban đầu.
+Imperative transactions are bound to the current thread. If code switches to another thread, the new thread does not automatically inherit the original thread's transaction resources.
 
-Ví dụ không chia sẻ transaction như mong đợi:
+Example where the transaction is not shared as expected:
 
-Giả sử service đã inject hai repository và có các biến `person`, `movie` cần lưu:
+Suppose a service has injected both repositories and has `person` and `movie` variables to save:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -252,19 +252,19 @@ public void updateGraph() {
 }
 ```
 
-Lời gọi trong `CompletableFuture` chạy trên một thread khác. Nó không tự tham gia transaction đang mở ở thread gọi `updateGraph()`. Việc method ngoài commit hoặc rollback không điều khiển transaction độc lập được tạo ra trong thread mới.
+The call inside `CompletableFuture` runs on a different thread. It does not automatically join the transaction open on the thread calling `updateGraph()`. Committing or rolling back the outer method does not control the independent transaction created on the new thread.
 
-Các tình huống tương tự gồm:
+Similar scenarios include:
 
-- `@Async` hoặc executor service.
-- `CompletableFuture` và callback chạy trên thread pool.
-- `parallelStream()` hoặc xử lý song song.
-- Tự tạo `Thread`.
-- Gửi công việc sang scheduler hoặc worker khác.
+- `@Async` or an executor service.
+- `CompletableFuture` and callbacks running on a thread pool.
+- `parallelStream()` or parallel processing.
+- Manually spawning a `Thread`.
+- Dispatching work to a scheduler or another worker.
 
-Nếu công việc ở thread khác cần transaction, hãy gọi một service method công khai có `@Transactional` qua Spring proxy trong worker đó. Transaction mới được mở trên thread worker. Nếu cần một đơn vị nghiệp vụ nguyên tử duy nhất, không tách các thao tác database thành các thread độc lập; hãy thực hiện tuần tự trong cùng transaction hoặc thiết kế cơ chế điều phối phù hợp.
+If work on another thread needs a transaction, call a public service method annotated with `@Transactional` through a Spring proxy inside that worker. A new transaction is opened on the worker thread. If a single atomic business unit is required, do not split database operations across independent threads; run them sequentially in the same transaction or design an appropriate coordination mechanism.
 
-Ví dụ worker mở transaction riêng:
+Example of a worker opening its own transaction:
 
 ```java
 import com.example.graph.domain.Movie;
@@ -288,25 +288,25 @@ public class MovieWorker {
 }
 ```
 
-Worker phải được gọi thông qua bean Spring được proxy. `@Transactional` dựa trên proxy; gọi một method transactional khác bằng `this.saveMovie(...)` trong cùng object không tạo transaction mới hoặc áp dụng propagation riêng cho method đó.
+The worker must be invoked through the proxied Spring bean. `@Transactional` relies on proxies; calling another transactional method via `this.saveMovie(...)` within the same object does not create a new transaction or apply that method's own propagation.
 
-### Phân biệt với transaction reactive
+### Difference from Reactive Transactions
 
-Thread-bound resource là mô hình của transaction imperative. Với `ReactiveNeo4jTransactionManager`, Spring quản lý transaction trong Reactor Context của publisher thay vì gắn nó vào một thread cố định. Một reactive chain có thể chuyển thread mà transaction context vẫn được truyền theo reactive subscription. Vì vậy, không áp dụng quy tắc `ThreadLocal` của imperative cho reactive flow và không trộn imperative repository với reactive client nếu kỳ vọng chúng cùng tham gia một transaction.
+Thread-bound resources are the model for imperative transactions. With `ReactiveNeo4jTransactionManager`, Spring manages transactions in the publisher's Reactor Context rather than binding them to a fixed thread. A reactive chain can switch threads while the transaction context still propagates with the reactive subscription. Therefore, do not apply imperative `ThreadLocal` rules to reactive flows, and do not mix imperative repositories with reactive clients expecting them to join the same transaction.
 
-## 9. Driver có thể chia sẻ, Session không thể chia sẻ tùy ý
+## 9. Drivers Can Be Shared, Sessions Cannot Be Shared Arbitrarily
 
-Neo4j Java Driver được thiết kế để dùng chung giữa các thread. `Session` không thread-safe; mỗi thread cần session riêng. `Transaction` cũng gắn với session và không nên được truyền qua các thread để dùng đồng thời.
+The Neo4j Java Driver is designed to be shared across threads. `Session` is not thread-safe; each thread needs its own session. `Transaction` is also tied to a session and should not be passed across threads for concurrent use.
 
-Trong ứng dụng SDN:
+In an SDN application:
 
-- Inject và dùng chung bean `Driver` do Spring quản lý.
-- Để `Neo4jTransactionManager` quản lý session/transaction của Spring transaction.
-- Không lưu `Session` hoặc `Transaction` vào field của singleton service.
-- Không truyền native transaction đang được Spring quản lý sang executor hoặc callback chạy thread khác.
-- Nếu dùng Driver trực tiếp ngoài Spring transaction, mở session trong phạm vi method và đóng bằng try-with-resources.
+- Inject and share the Spring-managed `Driver` bean.
+- Let `Neo4jTransactionManager` manage the session/transaction of Spring transactions.
+- Do not store a `Session` or `Transaction` in a singleton service field.
+- Do not pass a Spring-managed native transaction to an executor or callback running on another thread.
+- If using the Driver directly outside a Spring transaction, open the session within method scope and close it with try-with-resources.
 
-Ví dụ sử dụng Driver độc lập:
+Example of standalone Driver usage:
 
 ```java
 import java.util.Map;
@@ -322,11 +322,11 @@ try (Session session = driver.session()) {
 }
 ```
 
-Đoạn mã này tự mở session và transaction do Driver quản lý. Nó không tự tham gia transaction Spring đang hoạt động trong cùng method. Nếu cần cùng một transaction Spring, hãy dùng `Neo4jClient`, repository hoặc template; các abstraction này đã tích hợp transaction management.
+This snippet opens its own Driver-managed session and transaction. It does not automatically join an active Spring transaction in the same method. If the same Spring transaction is needed, use `Neo4jClient`, repositories, or templates; these abstractions already integrate transaction management.
 
-## 10. Propagation và việc tham gia transaction hiện hành
+## 10. Propagation and Joining the Active Transaction
 
-`@Transactional` mặc định dùng `Propagation.REQUIRED`. Nếu thread hiện tại đã có transaction được quản lý bởi cùng transaction manager, lời gọi tiếp theo tham gia transaction đó. Nếu chưa có, Spring mở transaction mới.
+`@Transactional` defaults to `Propagation.REQUIRED`. If the current thread already has a transaction managed by the same transaction manager, the next call joins that transaction. If none exists, Spring opens a new transaction.
 
 ```java
 import com.example.graph.domain.Customer;
@@ -342,11 +342,11 @@ public void createCustomerAndOrder(Customer customer, Order order) {
 }
 ```
 
-Hai repository call cùng nằm trong transaction do service mở. Nếu `createOrder()` ở service khác cũng dùng `REQUIRED` và được gọi qua Spring proxy, method đó tham gia transaction hiện hành.
+Both repository calls share the transaction opened by the service. If `createOrder()` on another service also uses `REQUIRED` and is invoked through a Spring proxy, that method joins the active transaction.
 
-`REQUIRES_NEW` yêu cầu một transaction độc lập. Spring tạm ngưng transaction hiện hành, mở transaction mới, rồi khôi phục transaction ngoài sau khi transaction trong hoàn tất:
+`REQUIRES_NEW` requests an independent transaction. Spring suspends the current transaction, opens a new transaction, and restores the outer transaction after the inner transaction completes:
 
-Method này nên nằm trên một Spring bean riêng và được gọi qua proxy để propagation `REQUIRES_NEW` có hiệu lực:
+This method should reside on a separate Spring bean and be invoked through its proxy for `REQUIRES_NEW` propagation to take effect:
 
 ```java
 import com.example.graph.domain.AuditEvent;
@@ -360,17 +360,17 @@ public void writeAuditEvent(AuditEvent event) {
 }
 ```
 
-Nếu transaction ngoài rollback sau khi transaction audit đã commit, bản ghi audit trong transaction độc lập vẫn có thể được giữ lại. Chỉ dùng propagation này khi đó là hành vi nghiệp vụ mong muốn.
+If the outer transaction rolls back after the audit transaction has committed, the audit record in the independent transaction can still be retained. Only use this propagation when that is the desired business behavior.
 
-`NESTED` không có nghĩa Neo4j tạo một native transaction lồng nhau hoặc savepoint trong cùng transaction. Hãy kiểm tra khả năng hỗ trợ của transaction manager và không dùng `NESTED` như một cách rollback riêng một phần graph nếu không có cơ chế được hỗ trợ rõ ràng.
+`NESTED` does not mean Neo4j creates a nested native transaction or a savepoint inside the same transaction. Check transaction manager support and do not use `NESTED` as a way to partially roll back part of the graph without an explicitly supported mechanism.
 
-## 11. Chọn đúng transaction manager khi có nhiều nguồn dữ liệu
+## 11. Selecting the Right Transaction Manager with Multiple Data Sources
 
-Một ứng dụng có thể đồng thời dùng Neo4j và một database quan hệ. Mỗi tài nguyên cần transaction manager tương ứng, ví dụ `neo4jTransactionManager` và `transactionManager` cho database quan hệ.
+An application may use both Neo4j and a relational database simultaneously. Each resource needs its own transaction manager, such as `neo4jTransactionManager` and `transactionManager` for the relational database.
 
-Khi có nhiều transaction manager, chỉ rõ manager cho method:
+When multiple transaction managers exist, explicitly specify the manager for the method:
 
-Ví dụ giả định bean `PersonRepository` được inject vào service và transaction manager Neo4j được đăng ký với tên chỉ định:
+This example assumes the `PersonRepository` bean is injected into the service and the Neo4j transaction manager is registered under the specified name:
 
 ```java
 import com.example.graph.domain.Person;
@@ -383,15 +383,15 @@ public void updateGraph() {
 }
 ```
 
-Bean `PlatformTransactionManager` của Neo4j phải được đăng ký với tên `neo4jTransactionManager` để qualifier trong annotation khớp. Nếu cấu hình dùng tên bean khác, hãy chỉ đúng tên thực tế.
+The Neo4j `PlatformTransactionManager` bean must be registered under the name `neo4jTransactionManager` for the qualifier in the annotation to match. If the configuration uses a different bean name, specify the actual name.
 
-Một method dùng `@Transactional` với một transaction manager không tự động tạo distributed transaction bao trùm mọi database khác. Nếu method gọi cả repository Neo4j lẫn repository quan hệ, mỗi manager có thể quản lý transaction riêng. Rollback của một manager không tự rollback tài nguyên do manager khác điều khiển.
+A method using `@Transactional` with one transaction manager does not automatically create a distributed transaction across all other databases. If a method calls both a Neo4j repository and a relational repository, each manager may manage its own transaction. Rolling back one manager does not automatically roll back resources controlled by another manager.
 
-Nếu cần phối hợp nhiều hệ thống, hãy lựa chọn giải pháp phù hợp với khả năng resource và hạ tầng, hoặc dùng outbox/saga với retry và hành động bù. Không giả định một thread-bound resource của Neo4j bao trùm các tài nguyên ngoài Neo4j.
+If multiple systems must be coordinated, choose a solution suited to your resource and infrastructure capabilities, or use outbox/saga with retries and compensating actions. Do not assume a Neo4j thread-bound resource covers resources outside Neo4j.
 
-## 12. Read-only transaction và bookmark
+## 12. Read-Only Transactions and Bookmarks
 
-`@Transactional(readOnly = true)` mô tả một transaction chỉ đọc. Trong Neo4j cluster, đánh dấu read-only giúp hạ tầng SDN và Driver định tuyến truy vấn đọc phù hợp với kiến trúc primary/secondary. Đây là metadata về mục đích giao dịch, không phải cơ chế phân quyền bảo mật; custom query có thao tác ghi vẫn phải được khai báo và kiểm soát đúng.
+`@Transactional(readOnly = true)` describes a read-only transaction. In a Neo4j cluster, marking read-only helps SDN and Driver infrastructure route read queries appropriately for primary/secondary architecture. This is metadata about transaction intent, not a security authorization mechanism; custom queries with write operations must still be declared and controlled properly.
 
 ```java
 import java.util.List;
@@ -406,15 +406,15 @@ public List<Person> findPeople() {
 }
 ```
 
-Bookmark là một cơ chế khác với thread-bound resource. Transaction manager/SDN sử dụng bookmark để duy trì causal consistency giữa các transaction, đặc biệt trong cluster. Transaction tiếp theo có thể dùng bookmark từ transaction đã commit để quan sát các thay đổi trước đó. Bookmark không phải session và không giữ transaction đang mở.
+Bookmarks are a separate mechanism from thread-bound resources. The transaction manager/SDN uses bookmarks to maintain causal consistency across transactions, especially in a cluster. A subsequent transaction can use a bookmark from a committed transaction to observe earlier changes. A bookmark is not a session and does not keep a transaction open.
 
-Trong các thao tác cùng thread, SDN quản lý transaction và bookmark để các lời gọi tiếp theo đọc được dữ liệu đã ghi theo kỳ vọng. Khi chuyển sang một thread hoặc transaction mới, transaction cũ không được truyền sang; causal consistency giữa các transaction được xử lý qua bookmark manager.
+In operations on the same thread, SDN manages transactions and bookmarks so subsequent calls read written data as expected. When switching to a new thread or transaction, the old transaction is not carried over; causal consistency across transactions is handled via the bookmark manager.
 
-## 13. Sử dụng trực tiếp Driver bên trong Spring transaction
+## 13. Using the Driver Directly Inside a Spring Transaction
 
-Đây là lỗi dễ gây dữ liệu lệch nhất. Ví dụ:
+This is the mistake most likely to cause data divergence. Example:
 
-Giả sử service đã inject `Driver` và `PersonRepository`:
+Suppose the service has injected `Driver` and `PersonRepository`:
 
 ```java
 import java.util.Map;
@@ -440,55 +440,55 @@ public void updatePerson(Person person) {
 }
 ```
 
-Repository save tham gia transaction Spring. Nhưng session/transaction được mở trực tiếp bằng Driver là transaction độc lập. Khi method ném exception, Spring rollback phần repository; thao tác tạo `Log` đã commit bởi Driver có thể vẫn tồn tại.
+The repository save joins the Spring transaction. However, the session/transaction opened directly via the Driver is an independent transaction. When the method throws an exception, Spring rolls back the repository part; the `Log` creation already committed by the Driver may still remain.
 
-Nếu mục tiêu là rollback cả hai thao tác, hãy chuyển truy vấn `CREATE (:Log ...)` sang `Neo4jClient` trong cùng service transaction. Chỉ dùng Driver trực tiếp khi chủ động muốn tự quản lý một transaction riêng và hiểu rõ ranh giới commit.
+If the goal is to roll back both operations, move the `CREATE (:Log ...)` query to `Neo4jClient` within the same service transaction. Only use the Driver directly when you intentionally want to manage a separate transaction and understand its commit boundary.
 
-## 14. Kiểm thử transaction và tài nguyên thread-bound
+## 14. Testing Transactions and Thread-Bound Resources
 
-Nên kiểm tra cả kết quả dữ liệu và cách các abstraction tham gia transaction. Các tình huống quan trọng:
+You should verify both data outcomes and how abstractions participate in transactions. Key scenarios:
 
-1. Gọi repository, template và client trong cùng service method `@Transactional`; sau khi commit, xác nhận tất cả thay đổi đều tồn tại.
-2. Tạo exception sau nhiều thao tác; xác nhận mọi thay đổi thuộc cùng transaction đều rollback.
-3. Dùng `TransactionTemplate` để xác nhận các thao tác trong callback tham gia transaction được mở bởi template.
-4. Gọi method `REQUIRES_NEW`; xác nhận transaction trong có thể commit độc lập với transaction ngoài.
-5. Thực thi công việc trong executor; xác nhận thread worker không kế thừa transaction imperative của thread gọi.
-6. So sánh truy vấn qua `Neo4jClient` với truy vấn qua Driver session độc lập để nhận biết hai transaction boundary.
-7. Kiểm tra cấu hình nhiều database hoặc nhiều Driver để bảo đảm client và transaction manager dùng cùng provider/Driver tương ứng.
-8. Với cluster, xác nhận bookmark/causal consistency giữa các transaction kế tiếp nếu use case phụ thuộc read-your-writes.
+1. Call a repository, template, and client in the same `@Transactional` service method; after commit, verify all changes exist.
+2. Trigger an exception after multiple operations; verify all changes belonging to the same transaction roll back.
+3. Use `TransactionTemplate` to verify operations in the callback join the transaction opened by the template.
+4. Call a `REQUIRES_NEW` method; verify the inner transaction can commit independently of the outer transaction.
+5. Run work in an executor; verify the worker thread does not inherit the caller thread's imperative transaction.
+6. Compare queries via `Neo4jClient` with queries via a standalone Driver session to observe two distinct transaction boundaries.
+7. Test multi-database or multi-Driver configurations to ensure the client and transaction manager use the matching provider/Driver.
+8. With a cluster, verify bookmark/causal consistency across consecutive transactions if the use case depends on read-your-writes.
 
-Trong integration test, có thể kiểm tra dữ liệu sau khi transaction kết thúc bằng một transaction đọc mới. Không nên kiểm tra bằng một session độc lập vẫn đang mở hoặc giả định rằng một truy vấn chạy trên thread khác sẽ nhìn thấy transaction chưa commit.
+In integration tests, inspect data after the transaction ends using a new read transaction. Do not inspect using an independent session that is still open or assume that a query running on another thread will see an uncommitted transaction.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Repository và `Neo4jClient` không rollback cùng nhau | Client dùng Driver hoặc transaction manager khác | Dùng cùng Driver/provider và abstraction SDN tích hợp transaction |
-| Truy vấn trong async worker không tham gia transaction ngoài | Transaction imperative gắn với thread hiện tại | Mở transaction mới trong worker hoặc giữ thao tác tuần tự |
-| Dữ liệu Driver trực tiếp vẫn tồn tại sau rollback Spring | Driver mở transaction độc lập | Dùng `Neo4jClient` nếu cần cùng transaction |
-| Session bị lỗi khi chia sẻ giữa thread | Session không thread-safe | Mỗi thread dùng session riêng; để SDN quản lý session |
-| Gọi `REQUIRES_NEW` nhưng kết quả vẫn rollback theo outer | Lời gọi không đi qua proxy hoặc propagation không được áp dụng | Gọi qua bean proxy và kiểm tra transaction manager |
-| Client và transaction manager chọn database khác nhau | Provider/database selection không đồng nhất | Dùng cùng `DatabaseSelectionProvider` |
-| Transaction của Neo4j không rollback database quan hệ | Hai local transaction manager độc lập | Dùng cơ chế phối hợp nhiều tài nguyên hoặc saga/outbox |
-| Dữ liệu mới chưa đọc được ngay trong cluster | Causal bookmark không được truyền/giữ đúng | Dùng bookmark manager tích hợp SDN; không vô hiệu hóa bookmark tùy tiện |
+| Repository and `Neo4jClient` do not roll back together | Client uses a different Driver or transaction manager | Use the same Driver/provider and transaction-integrated SDN abstractions |
+| Query in async worker does not join outer transaction | Imperative transactions are bound to the current thread | Open a new transaction in the worker or keep operations sequential |
+| Direct Driver data remains after Spring rollback | Driver opens an independent transaction | Use `Neo4jClient` if the same transaction is needed |
+| Session errors when shared across threads | Session is not thread-safe | Each thread uses its own session; let SDN manage sessions |
+| Calling `REQUIRES_NEW` but result still rolls back with outer | Call bypasses proxy or propagation is not applied | Call through bean proxy and check the transaction manager |
+| Client and transaction manager select different databases | Inconsistent provider/database selection | Use the same `DatabaseSelectionProvider` |
+| Neo4j transaction does not roll back relational database | Two independent local transaction managers | Use multi-resource coordination or saga/outbox |
+| Newly written data not immediately readable in cluster | Causal bookmark not passed/preserved properly | Use SDN's built-in bookmark manager; do not disable bookmarks arbitrarily |
 
-## 16. Nguyên tắc cần nhớ
+## 16. Rules to Remember
 
-- `Neo4jTransactionManager` là `PlatformTransactionManager` cho native Neo4j transaction.
-- Manager đồng bộ session/transaction của Driver với transaction Spring.
-- Trong ứng dụng imperative, tài nguyên giao dịch gắn với thread hiện tại và được chia sẻ qua hạ tầng Spring.
-- Repository, `Neo4jTemplate` và `Neo4jClient` dùng cùng hạ tầng có thể tham gia một transaction.
-- Dùng cùng instance Driver, database selection và user selection tương ứng.
-- Driver dùng chung được giữa thread; Session không thread-safe và không được truyền qua thread tùy ý.
-- Thread-bound transaction không tự truyền qua `@Async`, executor, `CompletableFuture` hoặc parallel stream.
-- Gọi Driver trực tiếp tạo transaction riêng; nó không tự tham gia transaction Spring.
-- Dùng `TransactionTemplate` khi cần mở transaction imperative bằng code.
-- Bookmark duy trì causal consistency giữa transaction; nó không phải tài nguyên session/transaction đang mở.
-- Với nhiều transaction manager, chỉ rõ manager và không giả định có distributed transaction tự động.
+- `Neo4jTransactionManager` is the `PlatformTransactionManager` for native Neo4j transactions.
+- The manager synchronizes a Driver session/transaction with a Spring transaction.
+- In imperative applications, transaction resources are bound to the current thread and shared via Spring infrastructure.
+- Repositories, `Neo4jTemplate`, and `Neo4jClient` using the same infrastructure can participate in one transaction.
+- Use the same Driver instance, database selection, and corresponding user selection.
+- Drivers can be shared across threads; Sessions are not thread-safe and must not be passed across threads arbitrarily.
+- Thread-bound transactions do not propagate automatically across `@Async`, executors, `CompletableFuture`, or parallel streams.
+- Calling the Driver directly creates its own transaction; it does not automatically join a Spring transaction.
+- Use `TransactionTemplate` when opening an imperative transaction programmatically.
+- Bookmarks maintain causal consistency across transactions; they are not open session/transaction resources.
+- With multiple transaction managers, specify the manager explicitly and do not assume automatic distributed transactions.
 
-Trong Spring Data Neo4j đồng bộ, thread-bound resource là cơ chế giúp nhiều thao tác SDN trên cùng luồng thực thi chia sẻ đúng native transaction. Khi giữ nhất quán Driver, transaction manager và ranh giới thread, repository, template và client có thể phối hợp như một đơn vị công việc ACID. Khi chuyển thread hoặc gọi Driver trực tiếp, cần xác định lại transaction boundary để tránh thao tác ngoài transaction dự kiến.
+In synchronous Spring Data Neo4j, thread-bound resources are the mechanism that lets multiple SDN operations on the same execution thread share the right native transaction. When keeping the Driver, transaction manager, and thread boundaries consistent, repositories, templates, and clients can work together as a single ACID unit of work. When switching threads or calling the Driver directly, re-establish the transaction boundary to avoid operations executing outside the intended transaction.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.1.2 – Neo4jTransactionManager API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/transaction/Neo4jTransactionManager.html)
 - [Spring Data Neo4j 8.1.2 – Building blocks](https://docs.spring.io/spring-data/neo4j/reference/introduction-and-preface/building-blocks.html)

@@ -1,56 +1,56 @@
-# Quyền sở hữu khóa cấu hình và quy trình review bằng pull request
+# Configuration Key Ownership and Pull Request Review Process
 
-Trong hệ thống dùng Spring Cloud Config, một thay đổi nhỏ trong file cấu hình có thể ảnh hưởng đến nhiều ứng dụng, nhiều replica hoặc cả một môi trường production. Ví dụ, sửa `application.yml` có thể tác động đến mọi client kế thừa cấu hình dùng chung; sửa `orders-service-prod.yml` chỉ tác động đến một phạm vi hẹp hơn. Vì vậy, cấu hình cần có **chủ sở hữu rõ ràng** và được review qua một quy trình có thể truy vết.
+In a system using Spring Cloud Config, a small change in a configuration file can affect multiple applications, multiple replicas, or an entire production environment. For example, editing `application.yml` can impact every client that inherits shared configuration; editing `orders-service-prod.yml` affects a narrower scope. Therefore, configuration needs **clear owners** and must be reviewed through a traceable process.
 
-Quyền sở hữu khóa cấu hình xác định nhóm chịu trách nhiệm về ý nghĩa, phạm vi ảnh hưởng và vòng đời của một thuộc tính. Pull request (PR) cung cấp nơi đề xuất, thảo luận, kiểm tra và phê duyệt thay đổi trước khi merge vào branch mà Config Server sử dụng. Kết hợp ownership với PR review giúp tránh thay đổi không rõ trách nhiệm, ghi đè ngoài dự kiến và phát hành cấu hình thiếu kiểm chứng.
+Configuration key ownership defines the team responsible for the meaning, impact scope, and lifecycle of a property. A pull request (PR) provides a place to propose, discuss, validate, and approve changes before merging into the branch that Config Server uses. Combining ownership with PR review helps prevent unaccountable changes, unintended overrides, and unverified configuration releases.
 
-## 1. Vì sao cần quyền sở hữu cấu hình?
+## 1. Why is configuration ownership needed?
 
-Trong một repository cấu hình tập trung thường có nhiều loại thuộc tính:
+In a centralized configuration repository, there are typically several types of properties:
 
-- Thuộc tính nền tảng dùng chung như timeout mặc định, logging, tracing và endpoint nội bộ.
-- Thuộc tính riêng cho từng ứng dụng như payment endpoint, retry policy hoặc giới hạn nghiệp vụ.
-- Thuộc tính theo môi trường như database host, broker cluster, feature flag và mức tài nguyên.
-- Thuộc tính bảo mật như tên secret reference, truststore path hoặc authentication mode.
+- Shared platform properties such as default timeouts, logging, tracing, and internal endpoints.
+- Application-specific properties such as payment endpoints, retry policies, or business limits.
+- Environment-specific properties such as database hosts, broker clusters, feature flags, and resource limits.
+- Security properties such as secret reference names, truststore paths, or authentication modes.
 
-Nếu không xác định owner, một nhóm có thể thay đổi khóa mà không hiểu consumer khác đang dùng nó. Một thay đổi tưởng như chỉ dành cho một service có thể ghi đè cấu hình chung, phá vỡ thứ tự ưu tiên hoặc khiến một môi trường không thể khởi động.
+Without a defined owner, one team might change a key without understanding how other consumers use it. A change intended for a single service can override shared configuration, break precedence order, or prevent an environment from starting up.
 
-Ownership tạo ra ba trách nhiệm cụ thể:
+Ownership establishes three concrete responsibilities:
 
-1. **Giải thích ý nghĩa:** owner biết property điều khiển hành vi nào, đơn vị và giá trị hợp lệ ra sao.
-2. **Đánh giá tác động:** owner biết application, profile, môi trường và tài nguyên nào phụ thuộc vào property.
-3. **Chịu trách nhiệm thay đổi:** owner review đề xuất, xác nhận kế hoạch rollout và hỗ trợ rollback khi cần.
+1. **Explain meaning:** the owner knows what behavior the property controls, along with its units and valid values.
+2. **Assess impact:** the owner knows which applications, profiles, environments, and resources depend on the property.
+3. **Take responsibility for changes:** the owner reviews proposals, confirms the rollout plan, and supports rollback when needed.
 
-Owner không nhất thiết là người duy nhất được sửa file. Đây là nhóm chịu trách nhiệm chuyên môn và phê duyệt trong phạm vi được giao.
+The owner is not necessarily the only person allowed to edit the file. It is the team responsible for domain expertise and approval within the assigned scope.
 
-## 2. Xác định phạm vi ownership
+## 2. Defining ownership scope
 
-Nên phân quyền theo phạm vi có ý nghĩa vận hành thay vì chỉ giao toàn bộ repository cho một nhóm. Một ma trận tham khảo:
+Permissions should be assigned by operationally meaningful scopes rather than handing the entire repository to a single team. A reference matrix:
 
-| Phạm vi cấu hình | Owner chính | Reviewer phối hợp |
+| Configuration scope | Primary owner | Collaborating reviewers |
 |---|---|---|
-| Cấu hình nền tảng trong `application.yml` | Platform team | Security và các nhóm ứng dụng bị ảnh hưởng |
-| `orders-service*.yml` | Orders team | Platform khi thay đổi hạ tầng hoặc chuẩn chung |
-| `payments-service*.yml` | Payments team | Security và Finance/Compliance nếu liên quan thanh toán |
-| Database, broker, service discovery | Infrastructure/SRE | Owner của ứng dụng sử dụng tài nguyên |
-| TLS, truststore, secret reference và authentication | Security team | Platform và application owner |
-| Profile production | Application owner và production operator | Security/SRE theo mức rủi ro |
+| Platform configuration in `application.yml` | Platform team | Security and affected application teams |
+| `orders-service*.yml` | Orders team | Platform when changing infrastructure or shared standards |
+| `payments-service*.yml` | Payments team | Security and Finance/Compliance if payment-related |
+| Database, broker, service discovery | Infrastructure/SRE | Owners of applications using the resource |
+| TLS, truststore, secret references, and authentication | Security team | Platform and application owners |
+| Production profile | Application owner and production operator | Security/SRE based on risk level |
 
-Có thể phân biệt các vai trò:
+Roles can be distinguished as follows:
 
-- **Property owner:** chịu trách nhiệm về một khóa hoặc nhóm khóa, bao gồm mô tả, giá trị hợp lệ và consumer.
-- **File/context owner:** chịu trách nhiệm với tài liệu cấu hình cho một application/profile.
-- **Platform owner:** quản lý quy ước chung, thứ tự ưu tiên, backend và khả năng tương thích.
-- **Security owner:** review thay đổi liên quan secret, identity, TLS và quyền truy cập.
-- **Release operator:** thực hiện phát hành, refresh/restart và xác nhận kết quả ở môi trường đích.
+- **Property owner:** responsible for a key or group of keys, including description, valid values, and consumers.
+- **File/context owner:** responsible for configuration documents for an application/profile.
+- **Platform owner:** manages shared conventions, precedence order, backends, and compatibility.
+- **Security owner:** reviews changes related to secrets, identity, TLS, and access permissions.
+- **Release operator:** executes the release, refresh/restart, and verifies results in the target environment.
 
-Một người có thể giữ nhiều vai trò ở nhóm nhỏ, nhưng quyết định production có rủi ro cao nên có reviewer độc lập để giảm lỗi do tự kiểm tra thay đổi của chính mình.
+One person may hold multiple roles in a small team, but high-risk production decisions should have an independent reviewer to reduce errors from self-reviewing one's own changes.
 
-## 3. Thiết kế repository để ownership dễ áp dụng
+## 3. Designing the repository for easy ownership enforcement
 
-Git thường gán ownership theo đường dẫn file, không theo từng YAML key. Vì vậy, cách tổ chức repository ảnh hưởng trực tiếp đến khả năng yêu cầu đúng nhóm review.
+Git typically assigns ownership by file path, not by individual YAML keys. Therefore, how the repository is organized directly affects the ability to request the right review group.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 config-repo/
@@ -68,39 +68,39 @@ config-repo/
     └── identity.yml
 ```
 
-Với layout này, platform team có thể sở hữu file dùng chung, từng application team sở hữu file riêng, infrastructure team sở hữu nhóm hạ tầng và security team sở hữu các tài liệu bảo mật.
+With this layout, the platform team can own shared files, each application team can own its own files, the infrastructure team can own the infrastructure group, and the security team can own security documents.
 
-Nếu nhiều nhóm cùng chỉnh các khóa khác nhau trong một file lớn, CODEOWNERS chỉ có thể gán reviewer theo file/path; nó không tự hiểu một YAML key thuộc nhóm nào. Khi cần ownership độc lập, hãy cân nhắc tách file hoặc tách context để ranh giới trách nhiệm trùng với ranh giới review.
+If multiple teams edit different keys within one large file, CODEOWNERS can only assign reviewers by file/path; it does not understand which team a YAML key belongs to. When independent ownership is needed, consider splitting files or splitting contexts so that responsibility boundaries align with review boundaries.
 
-Không tách file quá nhỏ nếu làm cấu hình khó tìm, khó hiểu precedence hoặc tạo nhiều context không cần thiết. Cần cân bằng giữa ownership rõ ràng, khả năng đọc và quy tắc nạp cấu hình của Config Server.
+Do not split files too finely if doing so makes configuration hard to find, obscures precedence, or creates unnecessary contexts. You need to balance clear ownership, readability, and Config Server's configuration loading rules.
 
-## 4. Dùng CODEOWNERS để yêu cầu đúng reviewer
+## 4. Using CODEOWNERS to require the right reviewers
 
-Nhiều nền tảng Git hỗ trợ file `CODEOWNERS` để gán người hoặc team review theo đường dẫn. Ví dụ trên GitHub, file có thể đặt ở `.github/CODEOWNERS`:
+Many Git platforms support a `CODEOWNERS` file to assign reviewers or teams by path. For example, on GitHub, the file can be placed at `.github/CODEOWNERS`:
 
 ```text
-# Cấu hình dùng chung do Platform quản lý
+# Shared configuration managed by Platform
 /application.yml                 @my-org/platform-config
 /application-prod.yml            @my-org/platform-config
 
-# Cấu hình riêng của từng ứng dụng
+# Application-specific configuration
 /orders-service*.yml             @my-org/orders-team
 /payments-service*.yml            @my-org/payments-team
 
-# Hạ tầng và bảo mật
+# Infrastructure and security
 /infrastructure/                  @my-org/platform-sre
 /security/                        @my-org/security-team
 ```
 
-Tên tổ chức và team ở ví dụ cần thay bằng team thực tế trong Git hosting. Cú pháp và vị trí CODEOWNERS có thể khác giữa GitHub, GitLab, Bitbucket và các nền tảng tự quản lý.
+Organization and team names in the example should be replaced with actual teams in your Git hosting platform. CODEOWNERS syntax and file location may differ across GitHub, GitLab, Bitbucket, and self-managed platforms.
 
-CODEOWNERS giúp tự động đề xuất hoặc yêu cầu review từ owner theo path, nhưng cần kết hợp với branch protection/ruleset để bắt buộc code owner approval trước khi merge. Chỉ tạo file CODEOWNERS mà không bật chính sách bảo vệ branch thì có thể chưa đủ để ngăn merge thiếu phê duyệt.
+CODEOWNERS automatically suggests or requests reviews from owners by path, but it must be combined with branch protection/rulesets to require code owner approval before merging. Creating a CODEOWNERS file without enabling branch protection policies may not be enough to prevent merges without approval.
 
-Với cấu hình dùng chung, platform owner cần review cả tác động đến application team. Với file riêng của service, application owner chịu trách nhiệm chính; thay đổi liên quan TLS, secret hoặc endpoint hạ tầng vẫn cần reviewer chuyên môn bổ sung.
+For shared configuration, the platform owner needs to review impact on application teams as well. For service-specific files, the application owner holds primary responsibility; changes involving TLS, secrets, or infrastructure endpoints still require additional specialist reviewers.
 
-## 5. Ownership ở cấp key khi một file có nhiều trách nhiệm
+## 5. Key-level ownership when a file has multiple responsibilities
 
-CODEOWNERS không gán reviewer theo từng key bên trong YAML. Nếu file chứa nhiều nhóm thuộc tính:
+CODEOWNERS does not assign reviewers by individual key inside YAML. If a file contains multiple property groups:
 
 ```yaml
 app:
@@ -116,38 +116,38 @@ security:
   token-audience: orders-api
 ```
 
-thì owner của file thường nhận review toàn bộ thay đổi, dù PR chỉ sửa `app.payment.timeout`. Để ownership cấp key rõ hơn, có thể:
+then the file owner typically receives a review request for the entire change, even if the PR only modifies `app.payment.timeout`. To make key-level ownership clearer, you can:
 
-- Tách nhóm thuộc tính theo file nếu Config Server vẫn có thể nạp và kết hợp đúng.
-- Tách application-specific và shared configuration vào các context khác nhau.
-- Duy trì catalog tài liệu về key owner, consumer, kiểu dữ liệu, giá trị hợp lệ và mức độ nhạy cảm.
-- Dùng CI kiểm tra thay đổi ở các đường dẫn/keys nhạy cảm và yêu cầu reviewer bổ sung theo policy.
+- Split property groups into separate files if Config Server can still load and combine them properly.
+- Separate application-specific and shared configuration into different contexts.
+- Maintain a documentation catalog of key owners, consumers, data types, valid values, and sensitivity levels.
+- Use CI to inspect changes in sensitive paths/keys and require additional reviewers according to policy.
 
-Ví dụ catalog ownership dạng bảng trong tài liệu vận hành:
+Example tabular ownership catalog in operational documentation:
 
-| Key | Owner | Consumer | Phân loại | Quy tắc thay đổi |
+| Key | Owner | Consumer | Classification | Change rule |
 |---|---|---|---|---|
-| `app.payment.timeout` | Payments team | Payment client | Runtime tuning | Kiểm tra đơn vị và latency |
-| `spring.datasource.url` | Orders + DBA | DataSource lúc startup | Hạ tầng | Cần rollout/restart |
-| `server.port` | Platform/SRE | Embedded server | Startup-only | Kiểm tra port và readiness |
-| `security.oauth2.resourceserver.jwt.issuer-uri` | Security | JWT decoder | Bảo mật | Security review bắt buộc |
+| `app.payment.timeout` | Payments team | Payment client | Runtime tuning | Verify units and latency |
+| `spring.datasource.url` | Orders + DBA | DataSource at startup | Infrastructure | Requires rollout/restart |
+| `server.port` | Platform/SRE | Embedded server | Startup-only | Check port and readiness |
+| `security.oauth2.resourceserver.jwt.issuer-uri` | Security | JWT decoder | Security | Mandatory security review |
 
-Catalog giúp reviewer biết ai cần tham gia và những kiểm tra nào phải chạy. Nếu catalog được lưu cùng repository, hãy gán owner và review nó như một phần của thay đổi cấu hình.
+A catalog helps reviewers know who needs to be involved and which checks must run. If the catalog is stored in the same repository, assign an owner and review it as part of configuration changes.
 
-## 6. Quy trình pull request chuẩn
+## 6. Standard pull request workflow
 
-Một PR cấu hình có thể đi qua các bước:
+A configuration PR can go through the following steps:
 
-1. **Tạo branch:** người thay đổi tạo branch từ baseline được phê duyệt.
-2. **Chỉnh sửa:** chỉ thay các file/keys cần thiết, giữ diff nhỏ và có mục đích rõ.
-3. **Mô tả tác động:** ghi application, profile, label, môi trường, consumer và lý do thay đổi.
-4. **Kiểm tra tự động:** chạy YAML/properties validation, schema hoặc policy checks, secret scanning và kiểm tra quy ước tên.
-5. **Review chuyên môn:** CODEOWNERS hoặc reviewer được chỉ định kiểm tra semantics, precedence, bảo mật và rollback.
-6. **Phê duyệt:** đủ số lượng approval và các required checks theo branch protection.
-7. **Merge:** merge vào branch/tag mà Config Server sử dụng theo chiến lược release.
-8. **Phát hành:** refresh hoặc restart client phù hợp với loại property.
-9. **Xác minh:** kiểm tra Config Server trả đúng version/property source và client thực sự áp dụng giá trị mới.
-10. **Ghi nhận:** lưu PR, commit, người phê duyệt, thời điểm phát hành và kết quả.
+1. **Create a branch:** the author creates a branch from an approved baseline.
+2. **Make edits:** modify only the necessary files/keys, keeping the diff small and clearly scoped.
+3. **Describe impact:** state the affected application, profile, label, environment, consumers, and reason for the change.
+4. **Automated checks:** run YAML/properties validation, schema or policy checks, secret scanning, and naming convention checks.
+5. **Expert review:** CODEOWNERS or designated reviewers verify semantics, precedence, security, and rollback.
+6. **Approval:** obtain the required number of approvals and required checks under branch protection.
+7. **Merge:** merge into the branch/tag used by Config Server according to the release strategy.
+8. **Release:** refresh or restart clients as appropriate for the property type.
+9. **Verify:** check that Config Server returns the expected version/property source and that clients actually apply the new value.
+10. **Record:** log the PR, commit, approvers, release timestamp, and outcome.
 
 ```mermaid
 flowchart TD
@@ -163,72 +163,72 @@ flowchart TD
     H --> I[Verify runtime and record release]
 ```
 
-## 7. Nội dung cần có trong PR
+## 7. Required content in a PR
 
-PR cấu hình cần giúp reviewer trả lời được: thay đổi gì, vì sao cần, ai bị ảnh hưởng, làm sao kiểm tra và làm sao quay lại.
+A configuration PR should help reviewers answer: what is changing, why it is needed, who is affected, how to verify it, and how to roll back.
 
-Thông tin nên có:
+Recommended information:
 
-- **Mục tiêu:** vấn đề vận hành hoặc yêu cầu sản phẩm dẫn đến thay đổi.
-- **Phạm vi:** application, profile, label/branch và môi trường bị ảnh hưởng.
-- **Khóa thay đổi:** danh sách property được thêm, sửa hoặc xóa.
-- **Owner:** nhóm chịu trách nhiệm cho property/file và reviewer bắt buộc.
-- **Tác động:** consumer, dependency, precedence và thay đổi cần refresh hay restart.
-- **Kiểm tra:** validation đã chạy, kết quả test và bằng chứng phù hợp.
-- **Bảo mật:** có thay đổi secret reference, identity, TLS hoặc quyền truy cập không; xác nhận không đưa plaintext vào diff.
-- **Rollout:** cách phát hành, thời điểm và tiêu chí xác nhận thành công.
-- **Rollback:** commit/revision có thể quay lại và điều kiện kích hoạt rollback.
+- **Goal:** the operational issue or product requirement driving the change.
+- **Scope:** affected applications, profiles, label/branch, and environments.
+- **Changed keys:** list of properties added, modified, or removed.
+- **Owner:** the team responsible for the property/file and required reviewers.
+- **Impact:** consumers, dependencies, precedence, and whether the change requires refresh or restart.
+- **Checks:** validations executed, test results, and relevant evidence.
+- **Security:** whether secret references, identity, TLS, or access permissions change; confirmation that no plaintext is included in the diff.
+- **Rollout:** release method, timing, and success verification criteria.
+- **Rollback:** the commit/revision to revert to and rollback trigger conditions.
 
-Ví dụ mô tả PR:
+Example PR description:
 
 ```markdown
-## Mục tiêu
-Giảm timeout gọi payment API từ 5s xuống 3s sau khi đo latency.
+## Goal
+Reduce payment API call timeout from 5s to 3s based on latency measurements.
 
-## Phạm vi
+## Scope
 - Application: payments-service
 - Profile: staging, prod
 - Files: payments-service-staging.yml, payments-service-prod.yml
 
-## Tác động
-- Chỉ thay đổi app.payment.timeout.
-- Không đổi endpoint hoặc credential.
-- Có thể refresh nếu consumer đọc property động; xác minh bean thực tế.
+## Impact
+- Only changes app.payment.timeout.
+- Does not change endpoint or credentials.
+- Refreshable if the consumer reads the property dynamically; verify the actual bean.
 
-## Kiểm tra
+## Checks
 - YAML validation: PASS
 - Config contract check: PASS
 - Staging smoke test: pending after merge
 
 ## Rollback
-Revert commit này nếu timeout error rate hoặc payment failure tăng.
+Revert this commit if timeout error rate or payment failures increase.
 ```
 
-Không đưa secret thật, token, password hoặc plaintext đã giải mã vào phần mô tả PR, screenshot, comment hay CI artifact.
+Do not include real secrets, tokens, passwords, or decrypted plaintext in PR descriptions, screenshots, comments, or CI artifacts.
 
-## 8. Các lớp kiểm tra tự động trước review
+## 8. Automated validation layers before review
 
-CI giúp phát hiện lỗi cú pháp và quy ước trước khi reviewer phải kiểm tra thủ công. Một pipeline cấu hình có thể gồm:
+CI helps catch syntax and convention errors before reviewers have to inspect them manually. A configuration pipeline may include:
 
-| Kiểm tra | Mục đích |
+| Check | Purpose |
 |---|---|
-| YAML/properties syntax | Phát hiện lỗi indentation, quote, duplicate key hoặc cú pháp sai. |
-| Schema/contract validation | Kiểm tra kiểu dữ liệu, required key, enum và giới hạn giá trị. |
-| Naming/context validation | Kiểm tra application/profile/file naming và đường dẫn được Config Server sử dụng. |
-| Secret scanning | Phát hiện token, password, private key hoặc credential bị commit nhầm. |
-| Policy checks | Chặn thay đổi nguy hiểm như wildcard rộng, debug bật ở production hoặc endpoint không được phép. |
-| Diff/impact report | Liệt kê application/profile có thể bị ảnh hưởng bởi file chung và khóa thay đổi. |
-| Config integration test | Khởi chạy hoặc gọi Config Server test để xác nhận Environment response. |
+| YAML/properties syntax | Detect indentation errors, quoting issues, duplicate keys, or invalid syntax. |
+| Schema/contract validation | Verify data types, required keys, enums, and value bounds. |
+| Naming/context validation | Check application/profile/file naming and paths used by Config Server. |
+| Secret scanning | Detect accidentally committed tokens, passwords, private keys, or credentials. |
+| Policy checks | Block risky changes such as broad wildcards, debug enabled in production, or disallowed endpoints. |
+| Diff/impact report | List applications/profiles potentially affected by shared files and changed keys. |
+| Config integration test | Start or query a test Config Server to verify the Environment response. |
 
-Ví dụ pipeline có thể chạy YAML lint, secret scanner và custom validation script. CI không nên tự in giá trị secret hoặc dump toàn bộ Environment ra log. Khi cần kiểm tra cấu hình mã hóa, xác minh marker/format và quyền truy cập mà không xuất plaintext.
+For example, a pipeline can run YAML lint, a secret scanner, and custom validation scripts. CI should never print secret values or dump the entire Environment to logs. When encrypted configuration needs verification, validate markers/format and access permissions without outputting plaintext.
 
-Kiểm tra tự động không thay thế review chuyên môn. Schema có thể xác nhận `server.port` là số nguyên, nhưng reviewer vẫn cần nhận ra đổi cổng production đòi hỏi rollout và cập nhật routing/probe.
+Automated checks do not replace expert review. A schema can confirm that `server.port` is an integer, but a reviewer still needs to recognize that changing a production port requires a rollout and routing/probe updates.
 
-## 9. Review thứ tự ưu tiên và phạm vi ảnh hưởng
+## 9. Reviewing precedence order and impact scope
 
-Config Server có thể kết hợp cấu hình chung, application-specific và profile-specific. Một PR cần kiểm tra nơi khóa được khai báo và property source nào thắng.
+Config Server can combine shared, application-specific, and profile-specific configuration. A PR must verify where the key is declared and which property source wins.
 
-Ví dụ:
+Example:
 
 ```text
 application.yml
@@ -237,114 +237,114 @@ orders-service.yml
 orders-service-prod.yml
 ```
 
-Nếu PR thay `app.payment.timeout` trong `application-prod.yml`, mọi ứng dụng có sử dụng khóa đó ở profile `prod` có thể bị ảnh hưởng. Nếu thay trong `orders-service-prod.yml`, phạm vi hẹp hơn. Tuy nhiên, file riêng có thể bị ghi đè bởi nguồn khác hoặc property source ưu tiên cao hơn; cần xác minh Environment response.
+If a PR changes `app.payment.timeout` in `application-prod.yml`, every application that uses that key in the `prod` profile may be affected. If it is changed in `orders-service-prod.yml`, the scope is narrower. However, a service-specific file can still be overridden by another source or a higher-priority property source; verify the Environment response.
 
-Reviewer nên hỏi:
+Reviewers should ask:
 
-1. Khóa này nằm ở context chung hay context riêng?
-2. Những application/profile nào kế thừa giá trị?
-3. Có key cùng tên trong context khác hoặc local environment không?
-4. Thay đổi có làm đảo precedence hoặc tạo duplicate key không?
-5. Label/branch đang triển khai có chứa commit này không?
-6. Client nào cần refresh, client nào phải restart?
+1. Is this key in a shared context or a service-specific context?
+2. Which applications/profiles inherit the value?
+3. Does a key with the same name exist in another context or in the local environment?
+4. Does the change alter precedence or introduce duplicate keys?
+5. Does the deployed label/branch include this commit?
+6. Which clients need a refresh, and which clients must restart?
 
-Với thay đổi `application.yml`, cần liệt kê nhóm ứng dụng bị ảnh hưởng và có thể phát hành theo đợt. Không chỉ dựa vào tên file để kết luận phạm vi nếu repository có search path hoặc composite backend.
+For changes to `application.yml`, list the affected application groups and consider rolling out in batches. Do not rely solely on filenames to determine scope if the repository uses search paths or a composite backend.
 
-## 10. Review thay đổi nhạy cảm và secret
+## 10. Reviewing sensitive changes and secrets
 
-PR cấu hình cần có review bổ sung khi thay đổi liên quan:
+A configuration PR needs additional review when changes involve:
 
-- Database URL, username, credential reference hoặc quyền truy cập.
-- OAuth issuer, audience, client identity và authorization scope.
-- TLS certificate, truststore, hostname hoặc cipher policy.
-- Secret path, Vault role, Consul ACL hoặc ZooKeeper ACL.
-- Endpoint nội bộ, network route, broker và service discovery.
-- CORS, authentication, authorization hoặc feature flag có tác động bảo mật.
+- Database URLs, usernames, credential references, or access permissions.
+- OAuth issuers, audiences, client identities, and authorization scopes.
+- TLS certificates, truststores, hostnames, or cipher policies.
+- Secret paths, Vault roles, Consul ACLs, or ZooKeeper ACLs.
+- Internal endpoints, network routes, brokers, and service discovery.
+- CORS, authentication, authorization, or security-impacting feature flags.
 
-Không commit plaintext secret. Nếu dùng `{cipher}` trong Spring Cloud Config, review cần xác minh ciphertext được tạo bằng key/keystore đúng và Config Server có thể giải mã; không yêu cầu người review paste plaintext vào PR. Nếu dùng Vault/secret manager, chỉ thay reference/path và policy cần thiết, không đưa token hoặc secret value vào Git.
+Never commit plaintext secrets. If using `{cipher}` in Spring Cloud Config, the review should verify that the ciphertext was created with the right key/keystore and that Config Server can decrypt it; do not ask reviewers to paste plaintext into the PR. If using Vault/a secret manager, only update the necessary reference/path and policy—do not put tokens or secret values into Git.
 
-Secret scanning nên chạy trên diff và toàn bộ repository theo chính sách. Nếu secret đã bị commit, xóa khỏi file ở commit sau không làm credential cũ an toàn trở lại; cần revoke/rotate secret và xử lý lịch sử Git theo quy trình incident.
+Secret scanning should run on both diffs and the full repository per policy. If a secret has already been committed, removing it in a later commit does not make the old credential safe again; you must revoke/rotate the secret and handle Git history according to the incident response process.
 
-## 11. Branch protection và điều kiện merge
+## 11. Branch protection and merge requirements
 
-Branch chứa cấu hình production nên được bảo vệ. Các điều kiện thường dùng:
+Branches containing production configuration should be protected. Common conditions include:
 
-- Chặn direct push và force push trên branch được Config Server theo dõi.
-- Yêu cầu PR/MR để mọi thay đổi có diff và lịch sử review.
-- Bắt buộc CODEOWNER approval cho các path được bảo vệ.
-- Yêu cầu ít nhất một reviewer độc lập; tăng số lượng với thay đổi có rủi ro cao.
-- Bắt buộc CI checks thành công trước merge.
-- Dismiss approval cũ khi commit mới được push nếu nền tảng hỗ trợ.
-- Giới hạn ai có quyền bypass rule và audit mọi lần bypass.
-- Dùng signed commit/tag hoặc release approval nếu chính sách tổ chức yêu cầu.
+- Block direct pushes and force pushes on branches tracked by Config Server.
+- Require PRs/MRs so every change has a diff and review history.
+- Require CODEOWNER approval for protected paths.
+- Require at least one independent reviewer; increase the count for high-risk changes.
+- Require CI checks to pass before merging.
+- Dismiss stale approvals when new commits are pushed, if supported by the platform.
+- Restrict who can bypass rules and audit every bypass.
+- Use signed commits/tags or release approvals if organizational policy requires it.
 
-Với GitHub, các quy tắc này thường được cấu hình qua branch protection rules hoặc repository rulesets. GitLab và các nền tảng khác có cơ chế tương đương nhưng tên tùy chọn có thể khác. Cần kiểm tra rằng branch thực sự được Config Server đọc cũng là branch được bảo vệ.
+On GitHub, these rules are typically configured via branch protection rules or repository rulesets. GitLab and other platforms have equivalent mechanisms, though option names may differ. Verify that the branch actually read by Config Server is also the branch being protected.
 
-## 12. Phân biệt merge với phát hành cấu hình
+## 12. Distinguishing merge from configuration release
 
-Merge PR làm thay đổi nội dung trên branch, nhưng client có thể chưa nhận cấu hình mới. Cần xác định riêng:
+Merging a PR updates the content on the branch, but clients may not have received the new configuration yet. Determine separately:
 
-- Config Server đang đọc branch, tag hay commit nào.
-- Git backend đã fetch commit mới chưa.
-- Client cần refresh, nhận Bus event hay restart.
-- Có rollout theo nhóm để tránh tất cả instance thay đổi cùng lúc không.
-- Làm sao xác nhận mọi client cần thiết đã dùng revision mới.
+- Which branch, tag, or commit Config Server is reading.
+- Whether the Git backend has fetched the new commit.
+- Whether clients need a refresh, a Bus event, or a restart.
+- Whether to roll out in batches to avoid all instances changing at once.
+- How to confirm that all required clients are using the new revision.
 
-Với production, có thể dùng tag/release label bất biến hoặc một branch phát hành được kiểm soát. Ghi lại commit SHA cùng label giúp truy vết chính xác hơn chỉ ghi “đã merge PR”. Nếu Config Server dùng branch di động như `main`, cần ghi lại commit thực tế mà server trả về tại thời điểm phát hành.
+For production, you can use immutable tags/release labels or a controlled release branch. Recording the commit SHA alongside the label provides more accurate traceability than simply noting "PR merged". If Config Server tracks a moving branch like `main`, record the actual commit returned by the server at release time.
 
-Thay đổi runtime có thể dùng refresh hoặc Spring Cloud Bus nếu bean hỗ trợ. Thay đổi startup-only như `server.port`, điều kiện tạo bean hoặc lựa chọn connection pool thường cần restart/rolling deployment. PR phải chỉ rõ hành động sau merge.
+Runtime changes can use refresh or Spring Cloud Bus if the beans support it. Startup-only changes such as `server.port`, bean creation conditions, or connection pool selection usually require a restart/rolling deployment. The PR must explicitly state the post-merge action.
 
-## 13. Rollback và xử lý thay đổi khẩn cấp
+## 13. Rollback and handling emergency changes
 
-Rollback cấu hình cần được chuẩn bị trước khi merge. Một số cách:
+Configuration rollback must be prepared before merging. Common approaches:
 
-- Revert PR để tạo commit đảo ngược, giữ lịch sử review.
-- Khôi phục revision/tag cấu hình đã biết là tốt.
-- Chuyển Config Server về label/commit trước nếu quy trình cho phép.
-- Phát refresh hoặc restart để client thực sự nạp lại cấu hình rollback.
+- Revert the PR to create a reverse commit, preserving review history.
+- Restore a known-good configuration revision/tag.
+- Switch Config Server back to the previous label/commit if the process allows it.
+- Trigger a refresh or restart so clients actually reload the rolled-back configuration.
 
-Không chỉ revert Git rồi giả định client tự quay lại giá trị cũ. Cần xác minh Config Server đã đọc revision rollback và client đã fetch/áp dụng.
+Do not simply revert Git and assume clients automatically return to the old value. Verify that Config Server reads the rollback revision and that clients have fetched/applied it.
 
-Với emergency change, có thể rút ngắn thời gian review nhưng vẫn cần ghi nhận người phê duyệt, lý do, phạm vi, kiểm tra tối thiểu và post-incident review. Nếu phải bypass branch protection, cần có audit và kế hoạch bổ sung PR/review sau khi khôi phục dịch vụ.
+For emergency changes, review time may be shortened, but you must still record the approver, reason, scope, minimum checks, and post-incident review. If branch protection must be bypassed, audit the bypass and plan a follow-up PR/review after service recovery.
 
-## 14. Audit và vòng đời ownership
+## 14. Audit and ownership lifecycle
 
-Ownership cần được cập nhật khi nhóm, dịch vụ hoặc kiến trúc thay đổi. Một quy trình định kỳ nên:
+Ownership must be updated as teams, services, or architectures evolve. A periodic process should:
 
-1. Kiểm tra file/property owner còn hoạt động và có người thay thế.
-2. Xác nhận CODEOWNERS khớp với team hiện tại.
-3. Rà soát service account và quyền merge/bypass.
-4. Kiểm tra các PR bị merge mà thiếu approval hoặc CI checks.
-5. Xem lại catalog property, consumer và mức độ nhạy cảm.
-6. Xóa quyền của người/workload không còn trách nhiệm.
-7. Ghi lại release commit, label, người phê duyệt và kết quả rollout.
+1. Verify that file/property owners are still active and have backups.
+2. Confirm that CODEOWNERS matches current teams.
+3. Review service accounts and merge/bypass permissions.
+4. Check for PRs merged without approvals or CI checks.
+5. Review the property catalog, consumers, and sensitivity levels.
+6. Remove permissions for individuals/workloads no longer responsible.
+7. Record release commits, labels, approvers, and rollout results.
 
-Audit nên ghi metadata cần thiết nhưng không lưu plaintext secret. Với thay đổi có tác động lớn, lưu liên kết PR, commit SHA, thời gian refresh/restart, application/profile bị ảnh hưởng và kết quả health check.
+Audits should capture necessary metadata without storing plaintext secrets. For high-impact changes, store the PR link, commit SHA, refresh/restart timestamp, affected applications/profiles, and health check results.
 
-## 15. Checklist cho reviewer
+## 15. Reviewer checklist
 
-Trước khi approve một PR cấu hình, reviewer có thể kiểm tra:
+Before approving a configuration PR, reviewers can check:
 
-- [ ] Mục tiêu và phạm vi application/profile/label được nêu rõ.
-- [ ] Owner của file/property đã review.
-- [ ] Reviewer bảo mật/hạ tầng đã tham gia nếu thay đổi thuộc phạm vi của họ.
-- [ ] Diff chỉ chứa các khóa cần thiết; không có thay đổi ngoài ý muốn.
-- [ ] YAML/properties hợp lệ và schema/contract checks đã pass.
-- [ ] Không có plaintext secret, token, password hoặc private key.
-- [ ] Giá trị mới có kiểu, đơn vị và giới hạn hợp lệ.
-- [ ] Precedence và các consumer dùng cấu hình chung đã được đánh giá.
-- [ ] Tác động refresh/restart được ghi rõ.
-- [ ] CI, secret scanning và policy checks đã pass.
-- [ ] Rollout, tiêu chí xác nhận và rollback đã được chuẩn bị.
-- [ ] Branch protection và approval policy đã được đáp ứng.
+- [ ] Goal and application/profile/label scope are clearly stated.
+- [ ] File/property owners have reviewed the change.
+- [ ] Security/infrastructure reviewers are included if the change falls within their scope.
+- [ ] Diff contains only necessary keys; no unintended changes.
+- [ ] YAML/properties are valid and schema/contract checks passed.
+- [ ] No plaintext secrets, tokens, passwords, or private keys are present.
+- [ ] New values have valid types, units, and bounds.
+- [ ] Precedence and consumers using shared configuration have been evaluated.
+- [ ] Refresh/restart impact is clearly documented.
+- [ ] CI, secret scanning, and policy checks passed.
+- [ ] Rollout, verification criteria, and rollback plan are prepared.
+- [ ] Branch protection and approval policies are satisfied.
 
-## 16. Tổng kết
+## 16. Summary
 
-- Ownership xác định nhóm chịu trách nhiệm về ý nghĩa, tác động và vòng đời của property/file cấu hình.
-- Git ownership thường gắn với path; muốn ownership theo key cần tách file/context hoặc duy trì catalog và policy kiểm tra riêng.
-- CODEOWNERS giúp gán reviewer theo đường dẫn; cần branch protection để bắt buộc approval trước merge.
-- PR cần mô tả mục tiêu, application/profile/label, consumer, precedence, bảo mật, kiểm tra, rollout và rollback.
-- CI nên kiểm tra cú pháp, schema, naming, secret scanning, policy và Config Server response mà không làm lộ secret.
-- Review phải đánh giá cả file dùng chung, profile production, label và các nguồn có thể ghi đè giá trị.
-- Merge không đồng nghĩa client đã áp dụng cấu hình; cần refresh/Bus hoặc restart tùy loại property.
-- Branch protection, audit và rà soát ownership định kỳ giúp thay đổi cấu hình có trách nhiệm và truy vết được.
+- Ownership defines the team responsible for the meaning, impact, and lifecycle of a configuration property/file.
+- Git ownership is usually tied to paths; for key-level ownership, split files/contexts or maintain a dedicated catalog and policy checks.
+- CODEOWNERS assigns reviewers by path; branch protection is needed to enforce approval before merging.
+- PRs should describe the goal, application/profile/label, consumers, precedence, security, checks, rollout, and rollback.
+- CI should validate syntax, schema, naming, secret scanning, policies, and Config Server responses without exposing secrets.
+- Reviews must evaluate shared files, production profiles, labels, and sources that might override values.
+- Merging does not mean clients have applied the configuration; refresh/Bus or restart is required depending on the property type.
+- Branch protection, auditing, and periodic ownership reviews keep configuration changes accountable and traceable.

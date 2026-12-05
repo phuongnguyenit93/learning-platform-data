@@ -1,22 +1,22 @@
-# Không lộ stack trace
+# Do Not Expose Stack Traces
 
-Stack trace rất hữu ích khi lập trình viên tìm nguyên nhân một lỗi, nhưng không phải dữ liệu dành cho client của REST API. Một stack trace có thể để lộ tên package, class, method, phiên bản thư viện, đường dẫn source code, cấu trúc database, địa chỉ service nội bộ hoặc một phần dữ liệu nhạy cảm nằm trong exception message. Nếu trả nguyên stack trace trong HTTP response production, API biến một lỗi vận hành thành nguồn thông tin cho người dò tìm điểm yếu của hệ thống.
+Stack traces are invaluable when developers investigate the root cause of a failure, but they do not belong in REST API client responses. A stack trace can reveal package names, class names, method names, library versions, source code paths, database structure, internal service addresses, or fragments of sensitive data embedded in exception messages. Returning raw stack traces in production HTTP responses turns an operational error into an information source for attackers probing the system for weaknesses.
 
-Trong Spring HATEOAS, error response vẫn là một representation của API và cần có hợp đồng rõ ràng. Client cần biết status, loại lỗi, mã lỗi ổn định và cách xử lý tiếp theo. Client không cần biết dòng code nào đã ném exception hoặc server đang chạy ở thư mục nào. Hãy gửi thông tin an toàn qua HTTP, đồng thời ghi chi tiết kỹ thuật ở phía server với một mã tương quan để đội vận hành tra cứu.
+In Spring HATEOAS, an error response is still an API representation and needs a clear contract. Clients need to know the status, error category, stable error code, and how to proceed next. Clients do not need to know which line of code threw an exception or which directory the server runs from. Send safe information over HTTP while logging technical details on the server alongside a correlation identifier for operations teams to look up.
 
-## Vì sao stack trace không được xuất hiện trong response?
+## Why Must Stack Traces Never Appear in Responses?
 
-Một exception có thể chứa nhiều thông tin hơn dự kiến:
+An exception can carry far more information than expected:
 
-- Tên class và package tiết lộ framework, module hoặc thư viện đang được dùng.
-- Stack frame để lộ cấu trúc source code, tên method và đường dẫn triển khai.
-- SQL exception có thể tiết lộ tên bảng, cột, schema hoặc câu truy vấn.
-- File exception có thể lộ đường dẫn nội bộ, tên mount hoặc cấu trúc thư mục.
-- HTTP client exception có thể chứa hostname, URL nội bộ, port hoặc header.
-- Message do thư viện tạo có thể chứa dữ liệu đầu vào, token, email hoặc thông tin cá nhân.
-- Dependency version và thông tin runtime có thể giúp kẻ tấn công chọn khai thác đã biết.
+- Class and package names reveal frameworks, modules, or libraries in use.
+- Stack frames expose source code layout, method names, and deployment paths.
+- SQL exceptions can expose table names, column names, schemas, or query statements.
+- File exceptions can expose internal paths, mount points, or directory trees.
+- HTTP client exceptions can contain internal hostnames, URLs, ports, or headers.
+- Library-generated messages can include user input, tokens, emails, or personal data.
+- Dependency versions and runtime details can help attackers pick known exploits.
 
-Ví dụ response không an toàn:
+Example of an unsafe response:
 
 ~~~json
 {
@@ -34,18 +34,18 @@ Ví dụ response không an toàn:
 }
 ~~~
 
-Client không cần SQL, tên class hay stack frame để xử lý lỗi 500. Những chi tiết đó nên được ghi vào log server có kiểm soát truy cập. Response công khai chỉ nên nói rằng server chưa thể xử lý request và cung cấp mã tham chiếu để hỗ trợ.
+Clients do not need SQL, class names, or stack frames to handle a `500` error. Those details should be written to access-controlled server logs. The public response should only state that the server could not process the request and provide a reference identifier for support.
 
-## Tách thông tin công khai và thông tin nội bộ
+## Separating Public Information from Internal Information
 
-Thiết kế hai đầu ra riêng biệt:
+Design two separate outputs:
 
-| Nơi nhận | Thông tin phù hợp |
+| Destination | Appropriate Information |
 | --- | --- |
-| HTTP response | HTTP status, problem type, title, detail an toàn, mã lỗi ổn định, request/incident ID và tài liệu công khai nếu có. |
-| Server log / observability | Exception đầy đủ, stack trace, nguyên nhân gốc, trace ID, request ID, route và ngữ cảnh kỹ thuật đã được lọc nhạy cảm. |
+| HTTP response | HTTP status, problem type, title, safe detail, stable error code, request/incident ID, and public documentation if available. |
+| Server log / observability | Full exception, stack trace, root cause, trace ID, request ID, route, and technical context with sensitive fields scrubbed. |
 
-Ví dụ response an toàn:
+Example of a safe response:
 
 ~~~http
 HTTP/1.1 500 Internal Server Error
@@ -54,35 +54,35 @@ X-Request-Id: req-7f4b2a
 
 {
   "type": "https://api.example.com/problems/internal-error",
-  "title": "Lỗi máy chủ",
+  "title": "Server error",
   "status": 500,
-  "detail": "Máy chủ chưa thể xử lý yêu cầu. Vui lòng thử lại sau.",
+  "detail": "The server could not process the request. Please try again later.",
   "instance": "urn:uuid:7b7a83a0-2bde-4f62-90aa-8e36dd6c74b4",
   "code": "INTERNAL_ERROR",
   "requestId": "req-7f4b2a"
 }
 ~~~
 
-Response vẫn đủ để client nhận biết lỗi, hỗ trợ ghi nhận sự cố và liên hệ đội vận hành. Nó không cho biết exception cụ thể, câu SQL hoặc tên method gây lỗi.
+The response still gives clients enough information to recognize the error, log the incident, and contact operations. It does not reveal the specific exception, SQL query, or failing method name.
 
-Mã lỗi như INTERNAL_ERROR là một phần của hợp đồng API. Hãy giữ mã ổn định qua các lần refactor nội bộ. Không dùng tên Java exception làm mã lỗi công khai vì tên class có thể thay đổi và không phải khái niệm nghiệp vụ.
+Error codes like `INTERNAL_ERROR` are part of the API contract. Keep codes stable across internal refactorings. Do not use Java exception class names as public error codes, because class names can change and are not domain concepts.
 
-## Dùng Problem Details của Spring Framework
+## Using Spring Framework's Problem Details
 
-Spring Framework 6 trở lên hỗ trợ kiểu **ProblemDetail** theo RFC 9457. Đây là mô hình chuẩn hóa lỗi HTTP với các thành phần chính:
+Spring Framework 6 and later supports the **ProblemDetail** type per RFC 9457. This is a standardized HTTP error model with the following core components:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| type | URI định danh loại problem; nên trỏ đến tài liệu mô tả lỗi. |
-| title | Tên ngắn, ổn định của loại lỗi. |
-| status | HTTP status tương ứng. |
-| detail | Giải thích an toàn cho lần xảy ra lỗi cụ thể. |
-| instance | URI định danh lần xảy ra lỗi cụ thể. |
-| extension members | Thuộc tính bổ sung theo hợp đồng, ví dụ code hoặc requestId. |
+| `type` | URI identifying the problem category; should point to documentation describing the error. |
+| `title` | Short, stable name of the error category. |
+| `status` | Corresponding HTTP status. |
+| `detail` | Safe explanation for the specific error occurrence. |
+| `instance` | URI identifying the specific error occurrence. |
+| extension members | Additional contract-defined properties, such as `code` or `requestId`. |
 
-Không đưa stack trace vào detail hoặc extension member. Đặc biệt, không thêm trường trace, exception, cause, sql hay debug chỉ để tiện cho client.
+Do not place stack traces in `detail` or extension members. In particular, do not add fields such as `trace`, `exception`, `cause`, `sql`, or `debug` merely for client convenience.
 
-Ví dụ tạo problem đơn giản:
+Example creating a simple problem:
 
 ~~~java
 import java.net.URI;
@@ -92,21 +92,21 @@ import org.springframework.http.ProblemDetail;
 
 ProblemDetail problem = ProblemDetail.forStatusAndDetail(
         HttpStatus.NOT_FOUND,
-        "Không tìm thấy đơn hàng được yêu cầu.");
+        "The requested order was not found.");
 
 problem.setType(URI.create(
         "https://api.example.com/problems/order-not-found"));
-problem.setTitle("Không tìm thấy tài nguyên");
+problem.setTitle("Resource not found");
 problem.setProperty("code", "ORDER_NOT_FOUND");
 ~~~
 
-Spring MVC có thể serialize ProblemDetail thành response Problem Details. Các thuộc tính bổ sung được đặt qua setProperty(...) được Jackson của Spring xử lý như extension members ở cấp JSON. Hãy thống nhất tên field và ý nghĩa của chúng trong hợp đồng API.
+Spring MVC can serialize `ProblemDetail` into a Problem Details response. Additional properties set via `setProperty(...)` are handled by Spring's Jackson configuration as top-level JSON extension members. Standardize field names and meanings in the API contract.
 
-## Xử lý exception tập trung bằng @RestControllerAdvice
+## Centralizing Exception Handling with @RestControllerAdvice
 
-Không nên để mỗi controller tự tạo error JSON theo một cách. Một lớp advice tập trung giúp status, content type, mã lỗi và chính sách che giấu thông tin nhất quán.
+Do not let each controller craft error JSON in its own way. A centralized advice class keeps status codes, content types, error codes, and redaction policies consistent.
 
-Ví dụ dưới đây xử lý lỗi nghiệp vụ đã biết, lỗi validation và lỗi không dự kiến. Lỗi không dự kiến được ghi chi tiết ở server nhưng response chỉ có thông tin chung:
+The example below handles known business errors, validation errors, and unexpected failures. Unexpected failures are logged in detail on the server, while the response contains only generic information:
 
 ~~~java
 import java.net.URI;
@@ -144,10 +144,10 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.NOT_FOUND,
-                "Không tìm thấy đơn hàng được yêu cầu.");
+                "The requested order was not found.");
         problem.setType(URI.create(
                 "https://api.example.com/problems/order-not-found"));
-        problem.setTitle("Không tìm thấy tài nguyên");
+        problem.setTitle("Resource not found");
         problem.setProperty("code", "ORDER_NOT_FOUND");
 
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
@@ -164,10 +164,10 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 status,
-                "Một hoặc nhiều trường dữ liệu không hợp lệ.");
+                "One or more fields are invalid.");
         problem.setType(URI.create(
                 "https://api.example.com/problems/validation-failed"));
-        problem.setTitle("Dữ liệu không hợp lệ");
+        problem.setTitle("Invalid data");
         problem.setProperty("code", "VALIDATION_FAILED");
 
         return handleExceptionInternal(
@@ -182,10 +182,10 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.INTERNAL_SERVER_ERROR,
-                "Máy chủ chưa thể xử lý yêu cầu. Vui lòng thử lại sau.");
+                "The server could not process the request. Please try again later.");
         problem.setType(URI.create(
                 "https://api.example.com/problems/internal-error"));
-        problem.setTitle("Lỗi máy chủ");
+        problem.setTitle("Server error");
         problem.setInstance(URI.create("urn:uuid:" + UUID.randomUUID()));
         problem.setProperty("code", "INTERNAL_ERROR");
         problem.setProperty("requestId", requestId);
@@ -198,15 +198,15 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 }
 ~~~
 
-Trong ví dụ, OrderNotFoundException và RequestIdProvider là kiểu do ứng dụng định nghĩa. RequestIdProvider trả về một mã tương quan đã được xác thực định dạng hoặc tự sinh mới. Không đưa exception.getMessage() vào detail, vì message của exception có thể chứa dữ liệu nội bộ.
+In this example, `OrderNotFoundException` and `RequestIdProvider` are application-defined types. `RequestIdProvider` returns a validated correlation ID or generates a new one. Do not pass `exception.getMessage()` into `detail`, as an exception message may contain internal data.
 
-ResponseEntityExceptionHandler giúp tùy chỉnh các lỗi chuẩn do Spring MVC phát sinh, chẳng hạn lỗi binding và validation, mà vẫn giữ đúng HTTP status. Khi bổ sung handler cho các exception khác, hãy ánh xạ từng nhóm lỗi đã biết sang status phù hợp; handler Exception chỉ là nhánh dự phòng cho lỗi không dự kiến.
+`ResponseEntityExceptionHandler` allows customizing standard errors raised by Spring MVC, such as binding and validation errors, while preserving proper HTTP statuses. When adding handlers for other exceptions, map each known error category to an appropriate status; the `Exception` handler should remain a fallback branch for unexpected errors.
 
-Không bắt Throwable để biến mọi tình huống runtime thành một response bình thường. Các lỗi JVM nghiêm trọng như OutOfMemoryError không nên bị xử lý như lỗi nghiệp vụ HTTP thông thường.
+Do not catch `Throwable` to turn every runtime condition into an ordinary response. Severe JVM errors like `OutOfMemoryError` should not be handled like regular HTTP business errors.
 
-## Không trả exception message một cách tự động
+## Do Not Return Exception Messages Automatically
 
-Đoạn code sau nguy hiểm:
+The following code is dangerous:
 
 ~~~java
 @ExceptionHandler(Exception.class)
@@ -218,13 +218,13 @@ ResponseEntity<ProblemDetail> unsafe(Exception exception) {
 }
 ~~~
 
-Exception message thường được viết cho lập trình viên hoặc do thư viện bên dưới tạo ra. Nó có thể chứa SQL, tên bảng, path, URL nội bộ, tham số đầu vào hoặc thông tin xác thực. Ngay cả khi message hiện tại có vẻ vô hại, dependency update có thể làm nội dung thay đổi.
+Exception messages are usually written for developers or generated by underlying libraries. They may include SQL, table names, paths, internal URLs, input arguments, or credentials. Even if a message seems harmless today, a dependency update can change its content.
 
-Hãy dùng message công khai cố định hoặc message được chọn từ catalog theo mã lỗi. Nếu cần giải thích chi tiết cho một lỗi validation, chỉ trả tên field API và thông báo đã được kiểm soát; không serialize toàn bộ BindingResult, rejected value hoặc object request.
+Use fixed public messages or messages selected from a catalog by error code. If detailed guidance is needed for a validation failure, return only the API field name and a controlled message; never serialize the entire `BindingResult`, rejected value, or request object.
 
-## Cấu hình Spring Boot để không đưa stack trace vào error attributes
+## Configuring Spring Boot to Omit Stack Traces from Error Attributes
 
-Với Spring Boot, cấu hình error attributes mặc định theo hướng không tiết lộ thông tin:
+In Spring Boot, configure default error attributes not to disclose internal information:
 
 ~~~properties
 server.error.include-stacktrace=never
@@ -234,39 +234,39 @@ server.error.include-exception=false
 spring.mvc.problemdetails.enabled=true
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **include-stacktrace=never**: không thêm stack trace vào error response do cơ chế error attributes của Boot tạo ra.
-- **include-message=never**: không đưa exception message vào error attributes.
-- **include-binding-errors=never**: không xuất binding errors chi tiết mặc định.
-- **include-exception=false**: không xuất tên exception.
-- **problemdetails.enabled=true**: bật hỗ trợ Problem Details tự động cho các exception Spring MVC được hỗ trợ trong các phiên bản Spring Boot tương ứng.
+- **include-stacktrace=never**: do not include stack traces in error responses produced by Boot's error attributes mechanism.
+- **include-message=never**: do not include exception messages in error attributes.
+- **include-binding-errors=never**: do not expose default detailed binding errors.
+- **include-exception=false**: do not expose the exception class name.
+- **problemdetails.enabled=true**: enable automatic Problem Details support for supported Spring MVC exceptions in the corresponding Spring Boot versions.
 
-Các thuộc tính này bảo vệ đường xử lý error attributes mặc định của Spring Boot. Chúng không thể ngăn một controller hoặc custom exception handler tự thêm stack trace vào JSON. Vì vậy, vẫn phải rà soát mọi nơi serialize exception và kiểm thử response thực tế.
+These properties protect Spring Boot's default error attributes path. They cannot stop a controller or custom exception handler from manually adding stack traces to JSON. Therefore, still review every place that serializes exceptions and test the actual responses.
 
-Không bật include-stacktrace=always hoặc include-message=always trong production. Cấu hình on_param cũng cần tránh trên môi trường công khai: nếu client có thể yêu cầu stack trace qua query parameter, người ngoài có thể chủ động kích hoạt việc rò rỉ.
+Never enable `include-stacktrace=always` or `include-message=always` in production. Avoid `on_param` in public environments as well: if clients can request stack traces via a query parameter, external callers can deliberately trigger disclosure.
 
-Nếu bật Problem Details tự động và đồng thời dùng @RestControllerAdvice riêng, hãy xác định rõ lớp nào xử lý từng nhóm exception. Tránh để built-in handler và custom handler tạo hai cấu trúc lỗi khác nhau cho cùng một loại lỗi.
+If you enable automatic Problem Details while also defining a custom `@RestControllerAdvice`, clearly determine which class handles each exception group. Avoid letting the built-in handler and a custom handler produce two different error structures for the same error category.
 
-## Giữ stack trace trong log server-side
+## Keeping Stack Traces in Server-Side Logs
 
-Không trả stack trace cho client không có nghĩa là bỏ qua nguyên nhân lỗi. Với lỗi không dự kiến, log đầy đủ exception ở server và gắn request ID hoặc trace ID:
+Not returning stack traces to clients does not mean ignoring root causes. For unexpected errors, log the full exception on the server along with a request ID or trace ID:
 
 ~~~java
 log.error("Unhandled API error requestId={}", requestId, exception);
 ~~~
 
-Logger nhận exception ở đối số cuối nên có thể ghi stack trace vào log backend. Chỉ người có quyền vận hành mới được truy cập log; áp dụng retention, phân quyền và quy trình bảo vệ log phù hợp.
+Passing the exception as the final argument lets the logger record the stack trace in the backend logs. Only authorized operations personnel should have log access; enforce appropriate retention, access controls, and log-protection policies.
 
-Không ghi mù quáng mọi request header, cookie, Authorization header hoặc body. Stack trace an toàn hơn cho client nhưng log vẫn có thể chứa secret hoặc dữ liệu cá nhân nếu exception message được tạo từ dữ liệu đầu vào. Hãy lọc hoặc che các trường nhạy cảm và tránh log token.
+Do not blindly log every request header, cookie, `Authorization` header, or body. While omitting stack traces protects client responses, logs can still capture secrets or personal data if exception messages incorporate user input. Filter or mask sensitive fields and avoid logging tokens.
 
-Không log cùng một exception nhiều lần ở mọi tầng. Chọn một ranh giới xử lý lỗi không dự kiến để ghi stack trace đầy đủ; các tầng khác có thể truyền exception hoặc ghi event ngắn gọn với cùng request ID.
+Do not log the same exception repeatedly at every layer. Pick one unexpected-error boundary to log the full stack trace; other layers can propagate the exception or log concise events with the same request ID.
 
-## Dùng request ID và trace ID để tra cứu
+## Using Request IDs and Trace IDs for Lookup
 
-Client cần một mã tham chiếu có thể gửi cho đội hỗ trợ. Request ID nên được tạo ở gateway hoặc filter đầu vào, đưa vào logging context và trả về qua response header. Nếu request không có mã hợp lệ, server tự sinh mã mới. Không sao chép nguyên giá trị header do client cung cấp mà không kiểm tra độ dài và ký tự hợp lệ.
+Clients need a reference identifier they can give to support teams. The request ID should be generated at the gateway or ingress filter, placed in the logging context, and returned in a response header. If a request lacks a valid ID, the server generates a new one. Never echo a client-supplied header value verbatim without validating its length and allowed characters.
 
-Một filter đơn giản minh họa việc gắn request ID vào MDC:
+A simple filter illustrating how to attach a request ID to MDC:
 
 ~~~java
 import java.io.IOException;
@@ -309,23 +309,23 @@ class RequestIdFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Ví dụ tạo request ID mới cho mỗi request để tránh tin cậy dữ liệu do client tự gửi. Trong hệ thống có gateway hoặc tracing infrastructure, có thể dùng trace context đã được xác thực và chuẩn hóa thay cho việc tạo ID độc lập. Phải xóa MDC trong finally để thread của servlet pool không mang ID của request trước sang request sau.
+This example generates a fresh request ID for every request to avoid trusting client-supplied data. In systems with a gateway or tracing infrastructure, you can use a validated, standardized trace context instead of generating an independent ID. Always clear the MDC inside `finally` so pooled servlet threads do not carry a previous request's ID into subsequent requests.
 
-RequestIdProvider trong ví dụ advice nên đọc cùng giá trị MDC_KEY mà filter đã đặt; nếu không có request context, provider có thể tạo ID mới. Đặt filter trước Spring Security filter chain (ví dụ với order phù hợp như trong snippet) nếu muốn cả lỗi authentication/authorization cũng có request ID trong header và log.
+`RequestIdProvider` in the advice example should read the same `MDC_KEY` set by the filter; if no request context exists, the provider can generate a new ID. Register the filter before the Spring Security filter chain (for instance, using the precedence shown in the snippet) if authentication/authorization errors should also carry the request ID in headers and logs.
 
-Request ID và trace ID có vai trò khác nhau: request ID định danh một request trong hợp đồng hỗ trợ; trace ID nối các span qua nhiều service. Có thể đưa một hoặc cả hai vào log, nhưng không đưa toàn bộ trace/span metadata hoặc thông tin nội bộ vào error body.
+Request IDs and trace IDs play distinct roles: a request ID identifies a single request in the support contract; a trace ID links spans across multiple services. You can include either or both in logs, but never expose full trace/span metadata or internal details in the error body.
 
-## Những lỗi xảy ra trước controller
+## Errors Occurring Before Controllers
 
-@RestControllerAdvice chỉ xử lý exception trong phạm vi cơ chế xử lý của Spring MVC. Một số lỗi xảy ra trước khi request đến controller:
+`@RestControllerAdvice` only handles exceptions within Spring MVC's processing scope. Several errors happen before a request reaches a controller:
 
-- Authentication filter từ chối credential.
-- Authorization filter chặn request.
-- CSRF filter từ chối request.
-- Gateway hoặc reverse proxy trả lỗi.
-- Servlet container hoặc network layer phát sinh lỗi.
+- Authentication filters rejecting credentials.
+- Authorization filters blocking requests.
+- CSRF filters rejecting requests.
+- Gateways or reverse proxies returning errors.
+- Servlet containers or network layers raising errors.
 
-Các trường hợp này không nhất thiết đi qua controller advice. Hãy cấu hình AuthenticationEntryPoint và AccessDeniedHandler của Spring Security để dùng cùng Problem Details factory hoặc cùng chính sách response:
+These cases do not necessarily pass through controller advice. Configure Spring Security's `AuthenticationEntryPoint` and `AccessDeniedHandler` to use the same Problem Details factory or response policy:
 
 ~~~java
 http.exceptionHandling(errors -> errors
@@ -333,49 +333,49 @@ http.exceptionHandling(errors -> errors
         .accessDeniedHandler(problemAccessDeniedHandler));
 ~~~
 
-AuthenticationEntryPoint thường trả 401 cho request chưa xác thực; AccessDeniedHandler trả 403 cho người đã xác thực nhưng không đủ quyền. Hai handler cần tránh trả exception message hoặc stack trace. Nếu gateway sở hữu lỗi upstream, gateway cũng phải áp dụng chính sách tương tự.
+`AuthenticationEntryPoint` typically returns `401` for unauthenticated requests; `AccessDeniedHandler` returns `403` for authenticated callers lacking permission. Both handlers must avoid returning exception messages or stack traces. If a gateway handles upstream errors, the gateway must enforce the same policy.
 
-## Error representation và Spring HATEOAS
+## Error Representations and Spring HATEOAS
 
-Error response vẫn có thể cung cấp thông tin điều hướng hữu ích, nhưng chỉ nên công bố link an toàn và có ý nghĩa với client. Ví dụ problem type có URI tài liệu công khai, hoặc một error contract riêng có relation help trỏ đến hướng dẫn xử lý.
+Error responses can still provide helpful navigation, but should publish only safe, client-meaningful links. For example, a problem type can have a public documentation URI, or a custom error contract can include a `help` relation pointing to troubleshooting instructions.
 
-Với ProblemDetail theo RFC 9457:
+With RFC 9457 `ProblemDetail`:
 
-- Dùng type URI để định danh loại lỗi và trỏ đến tài liệu công khai.
-- Dùng code extension để client nhận diện lỗi ổn định.
-- Dùng requestId để người dùng gửi mã tra cứu cho bộ phận hỗ trợ.
-- Chỉ thêm extension như retryAfter hoặc fieldErrors khi có hợp đồng rõ ràng và dữ liệu an toàn.
-- Không thêm stackTrace, exceptionClass, internalUrl hoặc debugContext.
+- Use the `type` URI to identify the error category and point to public documentation.
+- Use the `code` extension for stable client-side error recognition.
+- Use `requestId` so users can share a lookup code with support.
+- Only add extensions such as `retryAfter` or `fieldErrors` when there is a clear contract and safe data.
+- Never add `stackTrace`, `exceptionClass`, `internalUrl`, or `debugContext`.
 
-ProblemDetail không tự biến extension property thành HAL _links. Nếu API muốn trả error representation dạng HAL có _links, hãy định nghĩa một representation riêng kế thừa RepresentationModel và tài liệu hóa media type/hợp đồng đó. Không trộn tùy tiện hai định dạng application/problem+json và application/hal+json trong cùng response.
+`ProblemDetail` does not automatically turn extension properties into HAL `_links`. If an API wants to return a HAL error representation with `_links`, define a separate representation extending `RepresentationModel` and document that media type/contract. Never arbitrarily mix `application/problem+json` and `application/hal+json` in the same response.
 
-Một link help có thể dẫn đến trang tài liệu giải thích lỗi. Không đặt token, session ID hoặc URL quản trị nội bộ trong link. Link hướng dẫn cũng không nên tiết lộ resource mà người gọi không có quyền xem.
+A `help` link can lead to a documentation page explaining the error. Never place tokens, session IDs, or internal admin URLs in links. Guidance links must also never disclose resources the caller is not permitted to view.
 
-## Content negotiation cho lỗi
+## Content Negotiation for Errors
 
-Nếu API dùng Problem Details, hãy thống nhất media type application/problem+json cho error response. Client có thể gửi Accept: application/hal+json cho response thành công; khi xảy ra lỗi, server vẫn cần một error contract được tài liệu hóa và nhất quán.
+If the API uses Problem Details, standardize on `application/problem+json` for error responses. Clients may send `Accept: application/hal+json` for success responses; when an error occurs, the server still needs a documented, consistent error contract.
 
-Không trả HTML error page hoặc trang whitelabel trong khi client mong đợi JSON. Kiểm thử cả request có Accept application/problem+json và request API thông thường để chắc chắn lỗi không làm lộ trang debug của container.
+Never return an HTML error page or whitelabel page when clients expect JSON. Test both requests with `Accept: application/problem+json` and regular API requests to ensure errors do not expose container debug pages.
 
-HTTP status phải phản ánh bản chất lỗi:
+The HTTP status must reflect the nature of the error:
 
-| Tình huống | Status thường dùng | Thông tin công khai |
+| Situation | Common Status | Public Information |
 | --- | --- | --- |
-| Request không hợp lệ | 400 | Mã lỗi và mô tả validation an toàn. |
-| Chưa xác thực | 401 | Thông tin challenge phù hợp, không có stack trace. |
-| Không đủ quyền | 403 | Thông báo truy cập bị từ chối. |
-| Không tìm thấy resource | 404 | Mã lỗi tài nguyên không tồn tại. |
-| Xung đột trạng thái | 409 | Trạng thái hiện tại không cho phép thao tác. |
-| Lỗi không dự kiến | 500 | Thông báo chung và request ID. |
-| Dịch vụ phụ thuộc tạm thời không khả dụng | 503 | Thông báo thử lại sau; Retry-After nếu phù hợp. |
+| Invalid request | `400` | Error code and safe validation description. |
+| Unauthenticated | `401` | Appropriate challenge info, no stack trace. |
+| Insufficient permissions | `403` | Access denied message. |
+| Resource not found | `404` | Resource-not-found error code. |
+| State conflict | `409` | Current state does not allow the operation. |
+| Unexpected error | `500` | Generic message and request ID. |
+| Dependent service temporarily unavailable | `503` | Retry-later message; `Retry-After` if appropriate. |
 
-Không trả status 200 chỉ vì đã serialize được một object lỗi. Client, proxy và monitoring dựa vào status code để xử lý retry, circuit breaker và phân loại lỗi.
+Never return status `200` simply because an error object was serialized. Clients, proxies, and monitoring rely on the status code for retries, circuit breakers, and error classification.
 
-## Kiểm thử để bảo đảm stack trace không lọt ra ngoài
+## Testing to Ensure Stack Traces Never Leak
 
-Kiểm thử không chỉ xác nhận status 500. Hãy kiểm tra body không chứa các trường hoặc chuỗi nội bộ, content type đúng và request ID có mặt.
+Tests should verify more than just status `500`. Assert that the body contains no internal fields or strings, the content type is right, and the request ID is present.
 
-Ví dụ MockMvc:
+MockMvc example:
 
 ~~~java
 import static org.hamcrest.Matchers.containsString;
@@ -419,56 +419,56 @@ class ErrorDisclosureTest {
 }
 ~~~
 
-Endpoint /api/test/fail là endpoint chỉ dành cho test, chủ động ném exception có message chứa chuỗi nhạy cảm. Không tạo endpoint chẩn đoán tương tự trong production. Có thể dùng controller test riêng hoặc mock service để kích hoạt lỗi mà không thêm route vào ứng dụng triển khai.
+The `/api/test/fail` endpoint is a test-only endpoint that intentionally throws an exception containing a sensitive string in its message. Never add a similar diagnostic endpoint in production. Use a test-only controller or mock service to trigger the failure without adding routes to the deployed application.
 
-Nên có thêm các kiểm thử:
+Also include tests verifying that:
 
-- Lỗi nghiệp vụ đã biết trả đúng status và mã lỗi, không lộ message nội bộ.
-- Validation error không serialize rejected value hoặc toàn bộ object request.
-- Lỗi 401/403 từ Spring Security cũng dùng error format an toàn.
-- Response không chứa trace, exception, cause, stackTrace, SQL hoặc file path.
-- Request ID giống nhau trong header và body, đồng thời xuất hiện trong log.
-- Cấu hình production không bật include-stacktrace, include-message hoặc include-exception.
-- Accept không phù hợp không làm response rơi về HTML debug page.
+- Known business errors return the right status and error code without leaking internal messages.
+- Validation errors do not serialize rejected values or the full request object.
+- `401`/`403` errors from Spring Security also use the safe error format.
+- Responses contain no `trace`, `exception`, `cause`, `stackTrace`, SQL, or file paths.
+- The request ID matches across headers and body and appears in logs.
+- Production configuration does not enable `include-stacktrace`, `include-message`, or `include-exception`.
+- Unmatched `Accept` headers do not fall back to an HTML debug page.
 
-Trong test, dùng một exception có message cố ý chứa marker như SECRET_MARKER hoặc INTERNAL_SQL để chứng minh marker không xuất hiện trong response. Có thể dùng LogCaptor hoặc appender test để xác nhận stack trace được ghi server-side với request ID, nhưng không cần đưa log nội bộ vào assertion body.
+In tests, use an exception whose message deliberately contains a marker such as `SECRET_MARKER` or `INTERNAL_SQL` to prove the marker does not appear in the response. You can use `LogCaptor` or a test appender to verify the stack trace is logged server-side with the request ID without putting internal log data in body assertions.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-| Cách làm sai | Rủi ro | Cách xử lý |
+| Bad Practice | Risk | Fix |
 | --- | --- | --- |
-| Trả exception.getMessage() trong detail | Message có thể chứa SQL, path hoặc dữ liệu đầu vào. | Dùng thông điệp công khai được kiểm soát. |
-| Thêm stack trace vào extension field | Lộ class, method, dependency và source path. | Chỉ ghi stack trace trong log server. |
-| Bật include-stacktrace=always | Error endpoint tiết lộ internals. | Đặt never trong production và kiểm thử cấu hình. |
-| Chỉ dùng @RestControllerAdvice cho mọi lỗi | Lỗi filter/gateway có thể đi theo đường khác. | Cấu hình Security handlers và gateway error policy. |
-| Trả tên Java exception làm error code | Hợp đồng phụ thuộc implementation và dễ thay đổi. | Dùng mã lỗi công khai ổn định. |
-| Log toàn bộ request header/body | Có thể lưu token, cookie hoặc dữ liệu cá nhân. | Log có chọn lọc và che dữ liệu nhạy cảm. |
-| Không có request ID | Khó tra cứu sự cố khi response chỉ có thông báo chung. | Sinh mã tương quan và đưa vào log/response. |
-| Trộn Problem Details với HAL không có hợp đồng | Client không biết cách parse error links. | Chọn media type và schema lỗi rõ ràng. |
+| Returning `exception.getMessage()` in `detail` | Message may contain SQL, paths, or user input. | Use controlled public messages. |
+| Adding stack traces to extension fields | Exposes classes, methods, dependencies, and source paths. | Log stack traces only on the server. |
+| Enabling `include-stacktrace=always` | Error endpoint discloses internals. | Set `never` in production and test the config. |
+| Relying only on `@RestControllerAdvice` for all errors | Filter/gateway errors can take another path. | Configure Security handlers and gateway error policies. |
+| Returning Java exception names as error codes | Contract couples to implementation and breaks easily. | Use stable public error codes. |
+| Logging all request headers/bodies | May store tokens, cookies, or personal data. | Log selectively and mask sensitive data. |
+| Omitting request IDs | Hard to troubleshoot incidents when responses show only generic messages. | Generate correlation IDs and include them in logs/responses. |
+| Mixing Problem Details and HAL without a contract | Clients do not know how to parse error links. | Pick a clear media type and error schema. |
 
-## Quy trình xử lý lỗi an toàn
+## Safe Error Handling Workflow
 
-Khi một exception xảy ra, luồng xử lý nên như sau:
+When an exception occurs, the handling flow should be:
 
-1. Xác định nhóm lỗi và HTTP status phù hợp.
-2. Với lỗi đã biết, tạo ProblemDetail theo mã lỗi công khai.
-3. Với lỗi không dự kiến, sinh hoặc lấy request ID đã chuẩn hóa.
-4. Ghi exception và stack trace vào log server-side có kiểm soát.
-5. Tạo body chỉ gồm type, title, status, detail an toàn, instance và extension được cho phép.
-6. Trả application/problem+json cùng request ID nếu hợp đồng quy định.
-7. Kiểm thử body không chứa stack trace, exception message hoặc dữ liệu nội bộ.
+1. Identify the error category and appropriate HTTP status.
+2. For known errors, build a `ProblemDetail` using a public error code.
+3. For unexpected errors, generate or retrieve a normalized request ID.
+4. Log the exception and stack trace to controlled server-side logs.
+5. Build a body containing only `type`, `title`, `status`, safe `detail`, `instance`, and permitted extensions.
+6. Return `application/problem+json` along with the request ID if specified by the contract.
+7. Test that the body contains no stack traces, exception messages, or internal data.
 
-## Nguyên tắc thiết kế
+## Design Principles
 
-- Không bao giờ serialize exception, cause hoặc stack trace trực tiếp vào response production.
-- Không dùng exception message làm detail nếu chưa được kiểm tra và chuyển đổi thành thông tin công khai.
-- Dùng ProblemDetail/RFC 9457 để chuẩn hóa lỗi và giữ mã lỗi ổn định.
-- Ghi stack trace server-side, có request ID/trace ID và kiểm soát quyền truy cập log.
-- Đặt Spring Boot error inclusion settings ở chế độ không tiết lộ.
-- Tùy chỉnh lỗi framework qua ResponseEntityExceptionHandler và lỗi nghiệp vụ qua @RestControllerAdvice.
-- Cấu hình AuthenticationEntryPoint và AccessDeniedHandler cho lỗi phát sinh trong security filter chain.
-- Chỉ công bố link tài liệu hoặc recovery link an toàn; không đưa credential hay internal URL vào error representation.
-- Giữ error media type và HTTP status nhất quán.
-- Kiểm thử cả response body, headers, security errors và log correlation.
+- Never serialize exceptions, causes, or stack traces directly into production responses.
+- Never use exception messages as `detail` unless validated and translated into safe public text.
+- Use `ProblemDetail`/RFC 9457 to standardize errors and keep error codes stable.
+- Log stack traces server-side with a request ID/trace ID and enforce log access controls.
+- Set Spring Boot error inclusion settings to non-disclosing modes.
+- Customize framework errors via `ResponseEntityExceptionHandler` and business errors via `@RestControllerAdvice`.
+- Configure `AuthenticationEntryPoint` and `AccessDeniedHandler` for errors originating in the security filter chain.
+- Only publish safe documentation or recovery links; never put credentials or internal URLs in error representations.
+- Keep the error media type and HTTP status consistent.
+- Test response bodies, headers, security errors, and log correlation.
 
-Không lộ stack trace là một phần của thiết kế hợp đồng lỗi, không chỉ là một cấu hình tắt debug. Spring ProblemDetail giúp API trả thông tin có cấu trúc; @RestControllerAdvice tập trung hóa việc ánh xạ exception; Spring Boot error settings ngăn error attributes mặc định tiết lộ internals; logging và request ID vẫn giúp đội vận hành tìm nguyên nhân. Khi giữ ranh giới rõ giữa response công khai và log nội bộ, API vừa hữu ích cho client vừa hạn chế rò rỉ thông tin hệ thống.
+Avoiding stack trace exposure is part of error contract design, not just disabling a debug setting. Spring `ProblemDetail` helps the API return structured information; `@RestControllerAdvice` centralizes exception mapping; Spring Boot error settings prevent default error attributes from leaking internals; and logging with request IDs still lets operations trace root causes. Keeping a strict boundary between public responses and internal logs makes the API helpful to clients while minimizing system information leakage.

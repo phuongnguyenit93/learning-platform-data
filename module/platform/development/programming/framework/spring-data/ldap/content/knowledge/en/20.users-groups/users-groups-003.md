@@ -1,21 +1,21 @@
-# Phân biệt thành viên dạng DN với thành viên dạng tên đăng nhập
+# Distinguishing DN-Based Members from Username-Based Members
 
-Trong **SPRING_DATA_LDAP**, ứng dụng Java dùng Spring Data LDAP repository hoặc `LdapTemplate` để đọc và thao tác với directory LDAP. Một entry người dùng có DN (*Distinguished Name*), các thuộc tính như `uid`, `cn`, `objectClass` và có thể thuộc nhiều nhóm. Tuy nhiên, **thành viên của một nhóm không nhất thiết được lưu cùng một kiểu định danh**. Một số schema lưu **DN của entry thành viên**; schema khác chỉ lưu **tên đăng nhập**.
+In **SPRING_DATA_LDAP**, a Java application uses a Spring Data LDAP repository or `LdapTemplate` to read from and interact with an LDAP directory. A user entry has a DN (*Distinguished Name*), attributes such as `uid`, `cn`, and `objectClass`, and may belong to multiple groups. However, **group members are not necessarily stored using the same identifier format**. Some schemas store the **DN of the member entry**; other schemas store only the **username**.
 
-Ví dụ, cả hai giá trị sau có thể nhắc đến người dùng Lan, nhưng chúng có ý nghĩa khác nhau:
+For example, both values below can refer to user Lan, yet they carry different meanings:
 
 ```text
 member:    uid=lan,ou=people,dc=example,dc=org
 memberUid: lan
 ```
 
-`member` tham chiếu đến **vị trí entry trong cây LDAP**. `memberUid` chỉ ghi **chuỗi tên đăng nhập** theo quy ước của một hệ thống POSIX/LDAP. Vì vậy, chương trình không thể dùng nguyên một giá trị làm đối số của cả hai kiểu thành viên, cũng không thể giả định hai mô hình có cùng quy tắc cập nhật khi người dùng đổi tên hoặc chuyển nhánh.
+`member` references **the entry's location in the LDAP tree**. `memberUid` only records the **login name string** according to a POSIX/LDAP convention. Therefore, a program cannot pass the same value as an argument for both membership styles, nor assume both models share the same update rules when a user is renamed or moved to another branch.
 
-Bài học giúp bạn đọc đúng schema nhóm, xây truy vấn an toàn bằng Spring LDAP, phân biệt liên kết trực tiếp với nhóm lồng nhau, xử lý tình huống đổi DN/đổi tên đăng nhập và kiểm thử logic membership trên directory thật.
+This lesson helps you read group schemas accurately, build safe queries with Spring LDAP, distinguish direct membership from nested groups, handle DN/username changes, and test membership logic against a real directory.
 
-## 1. Người dùng và nhóm được lưu ở đâu?
+## 1. Where Are Users and Groups Stored?
 
-Xét một cây LDAP đơn giản:
+Consider a simple LDAP tree:
 
 ```text
 dc=example,dc=org
@@ -27,7 +27,7 @@ dc=example,dc=org
     └── cn=unix-engineering
 ```
 
-Entry người dùng Lan, ví dụ thuộc lớp `inetOrgPerson`:
+User Lan's entry, for example using the `inetOrgPerson` class:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -41,20 +41,20 @@ sn: Nguyen
 mail: lan@example.org
 ```
 
-Thông tin cần phân biệt:
+Details to distinguish:
 
-- **DN**: `uid=lan,ou=people,dc=example,dc=org`, tên đầy đủ xác định vị trí entry Lan trong namespace LDAP này.
-- **RDN**: `uid=lan`, thành phần tên tương đối với entry cha `ou=people`.
-- **Tên đăng nhập**: giá trị thuộc tính `uid` là `lan` trong ví dụ; sản phẩm khác có thể dùng thuộc tính như `sAMAccountName` hoặc định danh đăng nhập khác.
-- **Nhóm**: một LDAP entry khác, chứa các thuộc tính định nghĩa thành viên và chịu ràng buộc bởi `objectClass`/schema riêng của nhóm.
+- **DN**: `uid=lan,ou=people,dc=example,dc=org`, the full name identifying the location of Lan's entry in this LDAP namespace.
+- **RDN**: `uid=lan`, the name component relative to the parent entry `ou=people`.
+- **Username**: the `uid` attribute value, which is `lan` in this example; other products might use an attribute like `sAMAccountName` or another login identifier.
+- **Group**: another LDAP entry containing attributes that define members and constrained by the group's own `objectClass`/schema.
 
-Tên thuộc tính `uid` có thể vừa xuất hiện trong RDN vừa là tên đăng nhập, nhưng đây chỉ là **một cách tổ chức DIT**. Người dùng hoàn toàn có thể có DN bắt đầu bằng `cn=Lan Nguyen` hoặc nằm ở container khác. Không suy ra DN đầy đủ chỉ từ tên đăng nhập nếu chưa biết chắc quy tắc đặt tên và vị trí thực tế.
+The `uid` attribute name can appear both in the RDN and as the username, but this is only **one way to organize the DIT**. A user could easily have a DN starting with `cn=Lan Nguyen` or reside in a different container. Do not deduce a full DN solely from a username without confirming the naming conventions and actual location.
 
-## 2. Hai schema nhóm tiêu biểu
+## 2. Two Typical Group Schemas
 
-### 2.1. `groupOfNames`: thành viên là DN
+### 2.1. `groupOfNames`: Members as DNs
 
-Với schema thông dụng theo RFC 4519, lớp `groupOfNames` lưu danh sách thành viên qua thuộc tính đa trị `member`. Mỗi giá trị là **DN** của một entry.
+In the common schema under RFC 4519, the `groupOfNames` class stores its member list via the multi-valued `member` attribute. Each value is the **DN** of an entry.
 
 ```ldif
 dn: cn=app-admins,ou=groups,dc=example,dc=org
@@ -65,26 +65,26 @@ member: uid=lan,ou=people,dc=example,dc=org
 member: uid=binh,ou=people,dc=example,dc=org
 ```
 
-`groupOfNames` yêu cầu `cn` và ít nhất một giá trị `member` theo schema chuẩn. Trong một nhóm như vậy:
+`groupOfNames` requires `cn` and at least one `member` value under the standard schema. In such a group:
 
-- `member` là thuộc tính **đa trị**; mỗi giá trị mô tả một thành viên.
-- Giá trị phải được diễn giải theo **cú pháp LDAP DN**, không phải chuỗi tên đăng nhập.
-- Có thể có các RDN dạng `uid=...` hoặc `cn=...` trong cùng danh sách, miễn là tham chiếu tới entry phù hợp.
-- Khi tìm nhóm chứa người dùng, nên so khớp `member` theo **matching rule DN của LDAP server**, không tách chuỗi rồi tự so khớp bằng `equalsIgnoreCase`.
+- `member` is a **multi-valued** attribute; each value describes one member.
+- Values must be interpreted according to **LDAP DN syntax**, not as plain username strings.
+- RDNs of form `uid=...` or `cn=...` can coexist in the same list, provided they reference valid entries.
+- When searching for groups containing a user, match `member` using **the LDAP server's DN matching rule** rather than splitting strings and comparing with `equalsIgnoreCase`.
 
-Ví dụ giá trị sau cũng là một DN hợp lệ về mặt cú pháp, nếu entry tương ứng tồn tại:
+For example, the following value is also a syntactically valid DN if the corresponding entry exists:
 
 ```text
 member: cn=Lan Nguyen,ou=people,dc=example,dc=org
 ```
 
-Không thay nó bằng `member: lan`: chuỗi `lan` không phải DN hợp lệ trong mô hình này.
+Do not replace it with `member: lan`: the string `lan` is not a valid DN in this model.
 
-**Biến thể liên quan:** `groupOfUniqueNames` dùng `uniqueMember`. Thuộc tính này có cú pháp **Name and Optional UID**: thường chứa DN, nhưng có thể kèm thành phần UID đặc biệt theo chuẩn, khác với `memberUid` của POSIX. Đừng nhầm `uniqueMember` và `memberUid` chỉ vì cả hai cùng chứa từ “uid”.
+**Related variant:** `groupOfUniqueNames` uses `uniqueMember`. This attribute uses the **Name and Optional UID** syntax: it typically holds a DN, though it may include a special UID component per the standard, which differs from POSIX `memberUid`. Do not confuse `uniqueMember` and `memberUid` just because both contain the word "uid".
 
-### 2.2. `posixGroup`: thành viên là tên đăng nhập
+### 2.2. `posixGroup`: Members as Usernames
 
-Theo RFC 2307, `posixGroup` biểu diễn nhóm POSIX. Thuộc tính `memberUid` chứa các **login name** ở dạng chuỗi; nhóm cũng có `cn` và `gidNumber`.
+Under RFC 2307, `posixGroup` represents a POSIX group. The `memberUid` attribute holds **login names** as strings; the group also has `cn` and `gidNumber`.
 
 ```ldif
 dn: cn=unix-engineering,ou=groups,dc=example,dc=org
@@ -96,42 +96,42 @@ memberUid: lan
 memberUid: binh
 ```
 
-Đây là dữ liệu thuộc **một mô hình schema khác**:
+This data belongs to **a different schema model**:
 
-- `memberUid: lan` lưu chuỗi `lan`, **không chứa** `ou=people` hay `dc=example,dc=org`.
-- `memberUid` có thể đa trị và là thuộc tính **tùy chọn** trong RFC 2307; `posixGroup` có thể không có giá trị `memberUid`.
-- RFC 2307 định nghĩa `memberUid` bằng `IA5String` với phép so khớp `caseExactIA5Match`. Đừng tự chuyển thành chữ thường hoặc giả định tên đăng nhập không phân biệt hoa/thường khi server đang áp dụng quy tắc khác.
-- `gidNumber` xác định **group ID POSIX**, không phải DN của nhóm và cũng không phải định danh thành viên.
+- `memberUid: lan` stores the string `lan`, **without** `ou=people` or `dc=example,dc=org`.
+- `memberUid` can be multi-valued and is an **optional** attribute in RFC 2307; a `posixGroup` may have no `memberUid` values.
+- RFC 2307 defines `memberUid` as `IA5String` with the `caseExactIA5Match` matching rule. Do not automatically lowercase it or assume case-insensitive usernames if the server enforces another rule.
+- `gidNumber` identifies the **POSIX group ID**, not the group's DN and not a member's identifier.
 
-Với tài khoản POSIX, `posixAccount.gidNumber` thường biểu diễn **nhóm chính (primary group)**. Thành viên của nhóm chính có thể **không xuất hiện** trong danh sách `memberUid`; danh sách `memberUid` thường phục vụ thành viên bổ sung. Nếu nghiệp vụ là “mọi nhóm POSIX của người dùng”, cần xét cả `gidNumber` của user và danh sách `memberUid` theo quy ước hệ thống, không chỉ tìm `(memberUid=lan)`.
+For POSIX accounts, `posixAccount.gidNumber` typically represents the **primary group**. Members of the primary group may **not appear** in the `memberUid` list; `memberUid` generally serves supplementary members. If the business requirement is "all POSIX groups of a user", consider both the user's `gidNumber` and the `memberUid` list according to system conventions, rather than only querying `(memberUid=lan)`.
 
-Lưu ý một số hệ thống sử dụng schema mở rộng thường gọi là *RFC 2307bis* hoặc dạng lai, trong đó nhóm POSIX cũng có thể dùng tham chiếu DN. **Hãy đọc `objectClass` và schema thực tế trên server**, không kết luận kiểu thành viên chỉ dựa trên tên sản phẩm LDAP.
+Note that some systems use an extended schema commonly called *RFC 2307bis* or a hybrid variant, where POSIX groups can also use DN references. **Inspect the actual `objectClass` and schema on the server** rather than assuming the membership format solely from the LDAP product name.
 
-### 2.3. Bảng so sánh quan trọng
+### 2.3. Key Comparison Table
 
-| Tiêu chí | Thành viên dạng DN | Thành viên dạng tên đăng nhập |
+| Criterion | DN-based members | Username-based members |
 |---|---|---|
-| Schema ví dụ | `groupOfNames.member`, `groupOfUniqueNames.uniqueMember` | `posixGroup.memberUid` |
-| Giá trị ví dụ | `uid=lan,ou=people,dc=example,dc=org` | `lan` |
-| Thông tin được lưu | Vị trí/tên entry trong LDAP namespace | Login name theo quy ước của directory/POSIX |
-| Điều kiện tìm nhóm | So khớp thuộc tính có cú pháp DN | So khớp thuộc tính chuỗi login name |
-| Đổi tên đăng nhập | Có thể **không** đổi DN nếu RDN không chứa login name | Cần xem xét cập nhật `memberUid` |
-| Rename/move entry | DN thay đổi; liên kết cũ có thể cần cập nhật | Chuỗi `memberUid` có thể giữ nguyên nếu login name không đổi |
-| Khả năng trùng định danh | DN xác định một vị trí trong namespace | Login name có thể trùng giữa nhiều vùng/tenant |
-| Nested group | Có thể tham chiếu DN của group khác tùy schema/chính sách | `memberUid` không tự biểu diễn liên kết nhóm lồng nhau |
-| Rủi ro tồn tại tham chiếu | DN cũ sau rename/move, DN của entry đã xóa | Login name đổi, trùng hoặc không còn tồn tại |
+| Example schema | `groupOfNames.member`, `groupOfUniqueNames.uniqueMember` | `posixGroup.memberUid` |
+| Example value | `uid=lan,ou=people,dc=example,dc=org` | `lan` |
+| Information stored | Entry location/name in the LDAP namespace | Login name per directory/POSIX conventions |
+| Group search condition | Match attribute with DN syntax | Match login name string attribute |
+| Username change | May **not** change DN if the RDN does not include login name | Needs review to update `memberUid` |
+| Entry rename/move | DN changes; old links may need updating | `memberUid` string can remain unchanged if login name stays the same |
+| Identifier collision risk | DN uniquely identifies a location in the namespace | Login name may collide across regions/tenants |
+| Nested groups | Can reference another group's DN depending on schema/policy | `memberUid` does not inherently express nested group links |
+| Reference persistence risks | Stale DN after rename/move, or DN of a deleted entry | Changed, duplicated, or non-existent login name |
 
-Hai mô hình **không tự chuyển đổi tương đương**. Để đổi từ `memberUid` sang DN, cần tra cứu người dùng theo quy tắc định danh rõ ràng và phạm vi duy nhất; để đổi từ DN sang login name, cần đọc thuộc tính đăng nhập của entry đích.
+The two models **do not automatically convert symmetrically**. Converting from `memberUid` to DN requires looking up the user under clear identifier rules and uniqueness scope; converting from DN to login name requires reading the login attribute from the target entry.
 
-## 3. Nhận diện nhanh loại thành viên trong dữ liệu
+## 3. Quickly Identifying Member Types in Data
 
-Trước khi viết code, hãy kiểm tra ba điều:
+Before writing code, check three things:
 
-1. **`objectClass` của nhóm**: `groupOfNames`, `groupOfUniqueNames`, `posixGroup`, hay loại riêng của vendor?
-2. **Tên và cú pháp thuộc tính thành viên**: `member`, `uniqueMember`, `memberUid` hoặc thuộc tính do tổ chức tự định nghĩa?
-3. **Quy tắc nghiệp vụ**: kiểm tra thành viên trực tiếp, nhóm lồng nhau hay toàn bộ quyền effective/primary group?
+1. **The group's `objectClass`**: `groupOfNames`, `groupOfUniqueNames`, `posixGroup`, or a vendor-specific class?
+2. **Membership attribute name and syntax**: `member`, `uniqueMember`, `memberUid`, or an organization-defined attribute?
+3. **Business rules**: check direct members, nested groups, or full effective/primary group permissions?
 
-Ví dụ, kết quả tìm kiếm một nhóm:
+For example, a group search result:
 
 ```text
 dn: cn=app-admins,ou=groups,dc=example,dc=org
@@ -139,19 +139,19 @@ objectClass: groupOfNames
 member: uid=lan,ou=people,dc=example,dc=org
 ```
 
-Ứng dụng phải xử lý `member` như một **DN**. Nếu chỉ lấy phần `uid=lan` bằng `split(",")[0]`, chương trình có thể sai khi gặp:
+The application must treat `member` as a **DN**. If you extract `uid=lan` using `split(",")[0]`, the code can break when encountering:
 
 ```text
 member: cn=Lan\, Platform,ou=people,dc=example,dc=org
 ```
 
-Dấu phẩy bên trong giá trị `cn` đã được escape, nên `split(",")` sẽ cắt hỏng DN. Hãy dùng `javax.naming.ldap.LdapName` khi cần parse DN; khi **tìm membership**, tốt hơn là dùng filter theo thuộc tính trên LDAP server và để server thực hiện matching rule.
+The comma inside the `cn` value is escaped, so `split(",")` corrupts the DN. Use `javax.naming.ldap.LdapName` when you need to parse a DN; when **querying membership**, it is better to filter by the attribute on the LDAP server and let the server apply its matching rules.
 
-Ngược lại, `memberUid: lan` là **một chuỗi đăng nhập**; không được truyền trực tiếp cho `LdapTemplate.lookup("lan")` rồi cho rằng đó là DN của user.
+Conversely, `memberUid: lan` is **a login string**; never pass it directly to `LdapTemplate.lookup("lan")` assuming it is a user DN.
 
-## 4. Truy vấn nhóm chứa thành viên bằng LdapTemplate
+## 4. Querying Groups Containing a Member with LdapTemplate
 
-Giả sử `LdapContextSource` được cấu hình:
+Suppose `LdapContextSource` is configured as:
 
 ```text
 LDAP endpoint: ldaps://ldap.example.org:636
@@ -160,9 +160,9 @@ User branch:   ou=people
 Group branch:  ou=groups
 ```
 
-Với base của context là `dc=example,dc=org`, `query().base("ou=groups")` sẽ tìm dưới `ou=groups,dc=example,dc=org`. Tuy nhiên, **giá trị `member` trong group LDIF là DN đầy đủ của entry user**, không chỉ phần tương đối `uid=lan,ou=people`.
+With the context base set to `dc=example,dc=org`, `query().base("ou=groups")` searches under `ou=groups,dc=example,dc=org`. However, **the `member` value in group LDIF is the user entry's full DN**, not just the relative `uid=lan,ou=people`.
 
-Ví dụ một reader có hai truy vấn rõ ràng:
+Example of a reader with two explicit queries:
 
 **`GroupMembershipReader.java`**
 
@@ -191,10 +191,10 @@ public class GroupMembershipReader {
         this.ldapTemplate = ldapTemplate;
     }
 
-    // Tìm các groupOfNames có member là DN đầy đủ của user.
+    // Find groupOfNames entries whose member is the user's full DN.
     public List<String> groupsByMemberDn(Name userFullDn) {
         if (userFullDn == null || userFullDn.isEmpty()) {
-            throw new IllegalArgumentException("userFullDn không được rỗng");
+            throw new IllegalArgumentException("userFullDn must not be empty");
         }
 
         LdapQuery ldapQuery = query()
@@ -208,10 +208,10 @@ public class GroupMembershipReader {
                 attrs -> requiredCn(attrs));
     }
 
-    // Tìm các posixGroup có memberUid là login name.
+    // Find posixGroup entries whose memberUid is the login name.
     public List<String> posixGroupsByLogin(String login) {
         if (login == null || login.isBlank()) {
-            throw new IllegalArgumentException("login không được rỗng");
+            throw new IllegalArgumentException("login must not be blank");
         }
 
         LdapQuery ldapQuery = query()
@@ -230,23 +230,23 @@ public class GroupMembershipReader {
         Attribute cn = attrs.get("cn");
         if (cn == null || cn.size() == 0) {
             throw new InvalidAttributeValueException(
-                    "Group LDAP thiếu thuộc tính cn");
+                    "LDAP group is missing the cn attribute");
         }
         return (String) cn.get();
     }
 }
 ```
 
-Điểm cần hiểu trong code:
+Key details in the code:
 
-- `.where("member").is(userFullDn.toString())` so khớp giá trị **DN** theo schema của LDAP server.
-- `.where("memberUid").is(login)` so khớp **chuỗi tên đăng nhập**.
-- `LdapQueryBuilder` mã hóa dữ liệu đầu vào ở **lớp LDAP filter**, giảm nguy cơ LDAP filter injection. Đừng nối chuỗi thành `"(member=" + input + ")"` hoặc `"(memberUid=" + input + ")"`.
-- `base` và `searchScope` xác định **vùng nhóm** được tìm; bản thân thuộc tính `member` không đặt lại search base.
-- `attributes("cn")` chỉ yêu cầu tên nhóm để trả về. Nếu cần cả DN của **nhóm** trong DTO, có thể dùng `ContextMapper` để lấy thông tin DN, vì `AttributesMapper` chỉ nhận tập thuộc tính của entry.
-- Hai hàm chỉ kiểm tra **thành viên trực tiếp**. Chúng không tự mở rộng nhóm lồng nhau và không kiểm tra primary group POSIX qua `gidNumber`.
+- `.where("member").is(userFullDn.toString())` matches the **DN** value according to the LDAP server's schema.
+- `.where("memberUid").is(login)` matches the **login name string**.
+- `LdapQueryBuilder` encodes inputs at the **LDAP filter layer**, reducing the risk of LDAP filter injection. Never concatenate strings such as `"(member=" + input + ")"` or `"(memberUid=" + input + ")"`.
+- `base` and `searchScope` define the **group search area**; the `member` attribute itself does not override the search base.
+- `attributes("cn")` requests only the group name to be returned. If you also need the **group's DN** in a DTO, use a `ContextMapper` to obtain DN information, since `AttributesMapper` only receives the entry's attributes.
+- Both methods check only **direct membership**. They do not expand nested groups and do not check the POSIX primary group via `gidNumber`.
 
-Nếu biết user DN được xây theo một cấu trúc cố định, có thể dùng `LdapNameBuilder`:
+If you know user DNs follow a fixed structure, you can use `LdapNameBuilder`:
 
 ```java
 import javax.naming.Name;
@@ -263,53 +263,53 @@ List<String> dnGroups = reader.groupsByMemberDn(fullUserDn);
 List<String> posixGroups = reader.posixGroupsByLogin("lan");
 ```
 
-**Giới hạn của cách dựng DN:** nếu user có thể ở `ou=contractors`, dùng RDN `cn`, hoặc đã đổi DN, hãy **tra cứu DN thực tế** từ LDAP/nguồn định danh đáng tin trước khi truy vấn `member`. Không tự coi `uid=lan,ou=people` là địa chỉ đúng cho mọi người dùng. `LdapNameBuilder` giúp escape ký tự DN; nó không thể tự tìm vị trí entry.
+**Limitation of constructing DNs:** if a user might be in `ou=contractors`, use a `cn` RDN, or have had their DN changed, **look up the actual DN** from LDAP or a trusted identity source before querying `member`. Never assume `uid=lan,ou=people` is the right address for every user. `LdapNameBuilder` handles DN character escaping; it cannot locate an entry on its own.
 
-## 5. Tại sao không thể chỉ chuyển đổi chuỗi member qua lại?
+## 5. Why Can't You Just Convert Member Strings Back and Forth?
 
-### 5.1. Từ tên đăng nhập sang DN
+### 5.1. From Username to DN
 
-Quy trình đúng khi cần chuyển `memberUid: lan` thành DN:
+The proper workflow when converting `memberUid: lan` to a DN:
 
 ```text
 memberUid: lan
      |
      v
-Chọn directory/tenant và vùng user được phép tìm
+Select directory/tenant and permitted user search scope
      |
      v
-Tìm entry theo thuộc tính login tương ứng (ví dụ uid=lan)
+Search entry by corresponding login attribute (e.g., uid=lan)
      |
-     +-- 0 entry -> lỗi tham chiếu / không tồn tại
-     +-- >1 entry -> không duy nhất, cần xử lý
+     +-- 0 entries -> reference error / does not exist
+     +-- >1 entries -> non-unique, requires handling
      |
      v
-Lấy DN thực tế của entry khớp
+Retrieve actual DN of the matched entry
      |
      v
 DN: uid=lan,ou=people,dc=example,dc=org
 ```
 
-Nếu chưa biết user nằm dưới `ou=people` hay `ou=contractors`, đừng ghép `"uid=" + login + ",ou=people,..."`. Ngoài sai vị trí, cách ghép chuỗi này còn bỏ qua quy tắc DN escaping đối với dấu phẩy, dấu cộng và ký tự đặc biệt.
+If you do not know whether a user resides under `ou=people` or `ou=contractors`, never concatenate `"uid=" + login + ",ou=people,..."`. Besides pointing to the wrong branch, string concatenation bypasses DN escaping rules for commas, plus signs, and special characters.
 
-Ví dụ một người dùng có `uid=lan` xuất hiện ở **hai naming context**. Giá trị `memberUid: lan` không đủ để xác định user nào nếu không có thêm phạm vi hoặc quy ước. Cần định nghĩa cặp `(directoryId, login)`, hoặc khóa ổn định từ directory và cách tra ngược về DN.
+Suppose a user with `uid=lan` appears in **two naming contexts**. The value `memberUid: lan` alone is insufficient to identify which user without additional scope or conventions. You must define a `(directoryId, login)` pair, or a stable directory key with a reverse lookup to the DN.
 
-### 5.2. Từ DN sang tên đăng nhập
+### 5.2. From DN to Username
 
-Khi đọc `member: cn=Lan Nguyen,ou=people,dc=example,dc=org`, đừng lấy tên từ **RDN đầu tiên** (`cn=Lan Nguyen`) rồi gọi đó là `uid`. Tên đăng nhập có thể được lưu trong thuộc tính `uid`/`sAMAccountName` của entry và có thể **khác hoàn toàn** `cn`.
+When reading `member: cn=Lan Nguyen,ou=people,dc=example,dc=org`, never take the name from the **first RDN** (`cn=Lan Nguyen`) and call it `uid`. The username may be stored in the entry's `uid`/`sAMAccountName` attribute and can be **completely different** from `cn`.
 
-Quy trình cần làm:
+Required workflow:
 
-1. Parse DN bằng `LdapName` hoặc sử dụng kết quả DN đã có từ directory.
-2. Dùng quyền đọc được cấp để tìm entry theo DN đó, tại context/naming context thích hợp.
-3. Đọc thuộc tính đăng nhập theo schema của backend.
-4. Kiểm tra dữ liệu thiếu, trùng, người dùng đã xóa/di chuyển và quyền đọc thuộc tính.
+1. Parse the DN with `LdapName` or use the DN result already returned by the directory.
+2. With granted read permissions, look up the entry by that DN in the appropriate context/naming context.
+3. Read the login attribute according to the backend schema.
+4. Handle missing data, duplicates, deleted/moved users, and attribute read permissions.
 
-Nếu `member` chứa DN của **một nhóm khác**, chuyển thành login name người dùng còn có thể là sai ngay ở mức loại đối tượng. Kiểm tra `objectClass` của entry đích khi cần.
+If `member` holds the DN of **another group**, converting it to a user login name is wrong even at the object-type level. Check the target entry's `objectClass` when needed.
 
-## 6. Cập nhật membership: hai kiểu ghi khác nhau
+## 6. Updating Membership: Two Different Write Patterns
 
-`member` và `memberUid` thường là thuộc tính đa trị. Với `LdapTemplate`, có thể sửa một giá trị bằng LDAP Modify thay vì ghi đè cả danh sách thành viên:
+`member` and `memberUid` are typically multi-valued attributes. With `LdapTemplate`, you can modify a single value using LDAP Modify instead of overwriting the entire member list:
 
 **`GroupMembershipWriter.java`**
 
@@ -339,7 +339,7 @@ public class GroupMembershipWriter {
 
     public void addLoginMember(Name groupRelativeDn, String login) {
         if (login == null || login.isBlank()) {
-            throw new IllegalArgumentException("login không được rỗng");
+            throw new IllegalArgumentException("login must not be blank");
         }
         ModificationItem change = new ModificationItem(
                 DirContext.ADD_ATTRIBUTE,
@@ -350,22 +350,22 @@ public class GroupMembershipWriter {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `groupRelativeDn` là DN **tương đối với `ContextSource.base`**, ví dụ `cn=app-admins,ou=groups`.
-- `userFullDn` là DN **đầy đủ của thành viên**, ví dụ `uid=lan,ou=people,dc=example,dc=org`, dùng làm giá trị `member`.
-- `login` chỉ là chuỗi đăng nhập `lan`, dùng làm giá trị `memberUid`.
-- `DirContext.ADD_ATTRIBUTE` thêm **một giá trị** vào thuộc tính đa trị; để xóa giá trị đã chọn, LDAP Modify có thể dùng `DirContext.REMOVE_ATTRIBUTE` với `BasicAttribute` chứa đúng giá trị cần xóa.
+- `groupRelativeDn` is a DN **relative to `ContextSource.base`**, such as `cn=app-admins,ou=groups`.
+- `userFullDn` is the **member's full DN**, such as `uid=lan,ou=people,dc=example,dc=org`, used as the `member` value.
+- `login` is simply the login string `lan`, used as the `memberUid` value.
+- `DirContext.ADD_ATTRIBUTE` adds **one value** to the multi-valued attribute; to remove a specific value, LDAP Modify can use `DirContext.REMOVE_ATTRIBUTE` with a `BasicAttribute` containing the exact value to remove.
 
-**Không gọi các thao tác ghi khi chưa kiểm tra** `objectClass`/schema nhóm, quyền chỉnh sửa, danh tính người dùng, giá trị hiện có và chính sách phân quyền. Với `groupOfNames`, xóa thành viên **cuối cùng** có thể vi phạm schema vì lớp này yêu cầu `member`. `posixGroup` thì `memberUid` có thể vắng mặt. Thêm một DN không tự tạo entry đích; tham chiếu DN cũng không được tự động duy trì sau rename/move ở mọi LDAP server.
+**Do not invoke write operations without checking** the group's `objectClass`/schema, modification permissions, user identity, existing values, and authorization policies. For `groupOfNames`, removing the **last** member can violate the schema because the class requires `member`. In `posixGroup`, `memberUid` may be absent. Adding a DN does not create the target entry; nor are DN references automatically maintained after rename/move on every LDAP server.
 
-Khi một ứng dụng dùng Spring Data LDAP repository cho entity nhóm, các trường tập hợp cần được ánh xạ phù hợp với thuộc tính `member` hoặc `memberUid`; vẫn phải chọn đúng kiểu giá trị. Nếu cần cập nhật đúng một thành viên với kiểm soát schema, `LdapTemplate.modifyAttributes` giúp diễn đạt ý định rõ ràng.
+When an application uses a Spring Data LDAP repository for group entities, collection fields must be mapped appropriately to `member` or `memberUid`; you must still choose the right value format. When you need to update exactly one member with schema control, `LdapTemplate.modifyAttributes` expresses intent clearly.
 
-## 7. Nhóm lồng nhau, thuộc tính memberOf và primary group
+## 7. Nested Groups, the memberOf Attribute, and Primary Groups
 
-### 7.1. Thành viên trực tiếp và thành viên kế thừa
+### 7.1. Direct Members and Inherited Members
 
-Một `groupOfNames` có thể chứa DN của **nhóm khác** trong các triển khai cho phép:
+A `groupOfNames` can contain the DN of **another group** in implementations that permit it:
 
 ```ldif
 dn: cn=platform,ou=groups,dc=example,dc=org
@@ -375,52 +375,52 @@ cn: platform
 member: cn=app-admins,ou=groups,dc=example,dc=org
 ```
 
-Khi đó, Lan là thành viên trực tiếp của `app-admins` nhưng **không nhất thiết** là giá trị `member` trực tiếp của `platform`. Truy vấn `(member=uid=lan,ou=people,...)` trên `platform` có thể không khớp. Muốn xác định “Lan thuộc nhóm platform hay không” theo quan hệ lồng nhau, cần cơ chế đệ quy/chaining group membership riêng, giới hạn vòng lặp, độ sâu và quyền truy cập. Một số directory có matching rule chuyên biệt, nhưng không phải tính năng LDAP chung của mọi server.
+In this case, Lan is a direct member of `app-admins` but **not necessarily** a direct `member` value of `platform`. Querying `(member=uid=lan,ou=people,...)` on `platform` may not match. Determining whether "Lan belongs to the platform group" through nested relationships requires a separate recursive/chaining group membership mechanism with loop protection, depth limits, and access checks. Some directories offer specialized matching rules, but this is not a universal LDAP feature across all servers.
 
-### 7.2. `memberOf` không thay thế mọi truy vấn member
+### 7.2. `memberOf` Does Not Replace All Member Queries
 
-Một số directory (chẳng hạn Active Directory hoặc LDAP server có overlay tương ứng) cung cấp `memberOf` trên entry người dùng để truy vết nhóm chứa user. Tuy nhiên:
+Some directories (such as Active Directory or LDAP servers with an appropriate overlay) expose `memberOf` on user entries to trace groups containing the user. However:
 
-- `memberOf` không phải thuộc tính bắt buộc của `inetOrgPerson` trên mọi directory.
-- Cơ chế duy trì, hiển thị, phạm vi và tính đệ quy của `memberOf` là **đặc thù server/cấu hình**.
-- Với Active Directory, nhóm chính dùng `primaryGroupID` có thể không được liệt kê theo cách giống các group membership thông thường trong `memberOf`.
-- `memberOf` được dùng với mô hình DN-based; nó không tự biến `memberUid` của POSIX thành quan hệ group DN.
+- `memberOf` is not a mandatory attribute of `inetOrgPerson` on every directory.
+- How `memberOf` is maintained, exposed, scoped, and recursed is **server- and configuration-specific**.
+- In Active Directory, the primary group using `primaryGroupID` may not be listed in `memberOf` the same way ordinary group memberships are.
+- `memberOf` applies to the DN-based model; it does not automatically turn POSIX `memberUid` into a DN-based group relationship.
 
-Đối với POSIX, còn có chiều membership qua `posixAccount.gidNumber` tương ứng với `posixGroup.gidNumber`. Vì vậy một hàm chỉ tìm `posixGroup.memberUid=lan` có thể **bỏ sót nhóm chính**.
+For POSIX, there is also membership via `posixAccount.gidNumber` matching `posixGroup.gidNumber`. Thus, a function that only searches `posixGroup.memberUid=lan` can **miss the primary group**.
 
-### 7.3. Rename/move và tính ổn định của tham chiếu
+### 7.3. Rename/Move and Reference Stability
 
-Ví dụ Lan được chuyển:
+Suppose Lan is moved:
 
 ```text
-Trước: uid=lan,ou=people,dc=example,dc=org
-Sau:   uid=lan,ou=contractors,dc=example,dc=org
+Before: uid=lan,ou=people,dc=example,dc=org
+After:  uid=lan,ou=contractors,dc=example,dc=org
 ```
 
-Giá trị `member` dạng DN trước đó có thể cần thay đổi để trỏ đến DN mới. Một vài directory tự duy trì referential integrity nhờ cơ chế chuyên dụng; **không giả định server nào cũng tự cập nhật**. Nếu `uid` vẫn là `lan`, `memberUid: lan` có thể không đổi, nhưng quy ước ánh xạ tên đăng nhập sang tài khoản nay phải bao phủ vùng mới.
+The previous DN-based `member` value may need updating to point to the new DN. A few directories maintain referential integrity automatically via dedicated mechanisms; **do not assume every server auto-updates references**. If `uid` remains `lan`, `memberUid: lan` may stay unchanged, yet the mapping convention from login name to account must now cover the new branch.
 
-Nếu đổi tên đăng nhập từ `lan` sang `lan2` mà DN vẫn dựa trên `cn`, giá trị `memberUid` phải được đánh giá và cập nhật theo nghiệp vụ dù DN không đổi. Đối với định danh ổn định hơn trong nội bộ hệ thống, cân nhắc thuộc tính như `entryUUID`/`objectGUID` tùy backend, chứ không thay thế tự động mọi `member` của schema bằng những giá trị đó.
+If the login name changes from `lan` to `lan2` while the DN remains based on `cn`, `memberUid` values must be evaluated and updated according to business logic even though the DN did not change. For more stable internal identifiers, consider attributes like `entryUUID`/`objectGUID` depending on the backend, rather than trying to replace all schema `member` attributes with those values automatically.
 
-## 8. Bảo mật và tính toàn vẹn khi đọc/ghi nhóm
+## 8. Security and Integrity When Reading/Writing Groups
 
-Group membership thường ảnh hưởng trực tiếp đến **ủy quyền**. Một lỗi hiểu nhầm `member` và `memberUid` có thể cấp hoặc thu hồi quyền sai.
+Group membership often directly affects **authorization**. Misunderstanding `member` versus `memberUid` can grant or revoke permissions incorrectly.
 
-Các nguyên tắc:
+Principles:
 
-1. **Dựa vào schema thực tế:** kiểm tra `objectClass`, thuộc tính member và syntax/matching rule trên directory trước khi diễn giải hoặc ghi dữ liệu.
-2. **Giữ ranh giới identity:** không sử dụng login name làm khóa toàn cục khi có nhiều tenant/domain; không đoán DN từ login name nếu chưa xác minh entry.
-3. **Escape đúng loại:** tạo DN bằng `LdapNameBuilder`; tạo filter bằng `LdapQueryBuilder`, không tự nối chuỗi từ input.
-4. **Giới hạn quyền:** tài khoản đọc nhóm chỉ cần ACL đọc; tài khoản ghi chỉ được thay đổi nhóm đã cho phép. Không trao quyền sửa nhóm quản trị rộng chỉ để kiểm thử.
-5. **Đọc kết quả đầy đủ:** có thể tồn tại giới hạn số kết quả, referral, ACL, nhóm lồng nhau và nhóm chính. Không kết luận user “không thuộc nhóm nào” chỉ từ một truy vấn thiếu phạm vi.
-6. **Ghi và kiểm toán:** kiểm tra sự tồn tại của user/group, hành vi khi thêm trùng hoặc xóa thành viên cuối; lưu log audit không chứa credential hay thông tin nhạy cảm không cần thiết.
+1. **Rely on the actual schema:** verify `objectClass`, membership attributes, and syntax/matching rules on the directory before interpreting or writing data.
+2. **Maintain identity boundaries:** do not use login names as global keys across multiple tenants/domains; do not guess DNs from login names without verifying the entry.
+3. **Escape for the right context:** build DNs with `LdapNameBuilder`; build filters with `LdapQueryBuilder`, never by concatenating raw input strings.
+4. **Enforce least privilege:** accounts reading groups only need read ACLs; write accounts should only modify authorized groups. Do not grant broad administrative group modification rights just for testing.
+5. **Read complete results:** result-count limits, referrals, ACLs, nested groups, and primary groups may apply. Never conclude a user "belongs to no groups" from a single scoped query.
+6. **Validate writes and audit:** check user/group existence, duplicate-addition behavior, and last-member deletion behavior; write audit logs without credentials or unnecessary sensitive information.
 
-Các thao tác cập nhật một entry thông qua LDAP Modify có thể được xử lý nguyên tử ở mức thao tác đó theo server; chúng không tạo ra giao dịch ACID nhiều entry khi phải đồng thời thay đổi user và nhiều group.
+Updates to a single entry via LDAP Modify may be handled atomically at that single-operation level depending on the server; they do not provide multi-entry ACID transactions when you must update a user and multiple groups simultaneously.
 
-## 9. Kiểm thử để tránh nhầm lẫn
+## 9. Testing to Prevent Confusion
 
-### 9.1. Kiểm thử DN escaping độc lập với server
+### 9.1. Server-Independent DN Escaping Tests
 
-JUnit 5 có thể xác minh mã tạo DN không tách nhầm dấu phẩy trong giá trị:
+JUnit 5 can verify that DN construction code does not mis-split commas inside values:
 
 **`MembershipDnTest.java`**
 
@@ -450,59 +450,59 @@ class MembershipDnTest {
 }
 ```
 
-Test này bảo vệ **cách biểu diễn DN**; nó chưa chứng minh `member` thật sự trỏ tới một entry đang tồn tại. Membership thực sự phải được kiểm tra ở LDAP directory vì matching rule và schema do server thực thi.
+This test protects **DN representation**; it does not prove that `member` actually points to an existing entry. True membership must be tested against an LDAP directory because matching rules and schemas are enforced by the server.
 
-### 9.2. Ma trận kiểm thử tích hợp với LDAP test directory
+### 9.2. Integration Test Matrix with an LDAP Test Directory
 
-Chuẩn bị directory thử nghiệm có `ou=people` và `ou=groups`, nạp hai user cùng các nhóm `groupOfNames` và `posixGroup` ở phần đầu bài. Bảo đảm directory có schema RFC 2307 nếu sử dụng `posixGroup`.
+Set up a test directory with `ou=people` and `ou=groups`, load the two users along with the `groupOfNames` and `posixGroup` entries from the beginning of the lesson. Ensure the directory enables the RFC 2307 schema if testing `posixGroup`.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Tìm `member=uid=lan,ou=people,...` trong `groupOfNames` | Trả nhóm `app-admins` |
-| Tìm `memberUid=lan` trong `posixGroup` | Trả nhóm `unix-engineering` |
-| Dùng `member=lan` cho `groupOfNames` | Không tương đương với DN member; có thể không hợp lệ cú pháp hoặc không khớp |
-| Dùng `memberUid=uid=lan,ou=people,...` cho `posixGroup` | Không khớp `memberUid: lan` |
-| User đổi DN nhưng giữ login | Kiểm tra cập nhật/chính sách referential integrity của `member`; `memberUid` có thể vẫn giữ |
-| User đổi login nhưng giữ DN | Kiểm tra cập nhật `memberUid`, không mặc định member DN đổi |
-| Một login xuất hiện ở hai nhánh | Không đoán DN; báo dữ liệu không duy nhất nếu phạm vi không rõ |
-| Nhóm lồng nhau | Truy vấn trực tiếp và truy vấn có mở rộng nhóm cho kết quả khác nhau |
-| POSIX primary group | `gidNumber` có thể biểu diễn membership không có trong `memberUid` |
-| Giá trị có `*`, `(`, dấu phẩy hoặc dấu `\` | Query builder/Name builder không đổi ý nghĩa dữ liệu đầu vào |
-| Không đủ ACL đọc/ghi nhóm | Lỗi quyền rõ ràng, không coi là người dùng không có nhóm |
+| Query `member=uid=lan,ou=people,...` in `groupOfNames` | Returns group `app-admins` |
+| Query `memberUid=lan` in `posixGroup` | Returns group `unix-engineering` |
+| Pass `member=lan` for `groupOfNames` | Not equivalent to a DN member; may be syntactically invalid or fail to match |
+| Pass `memberUid=uid=lan,ou=people,...` for `posixGroup` | Does not match `memberUid: lan` |
+| User changes DN while keeping login | Check `member` update/referential integrity policy; `memberUid` may remain valid |
+| User changes login while keeping DN | Check `memberUid` update; do not assume member DN changed |
+| Same login appears in two branches | Do not guess DN; report ambiguity if scope is unclear |
+| Nested groups | Direct query and expanded-group query yield different results |
+| POSIX primary group | `gidNumber` can represent membership absent from `memberUid` |
+| Values containing `*`, `(`, comma, or `\` | Query builder/Name builder preserves input semantics without altering logic |
+| Insufficient ACLs to read/write groups | Explicit permission error, not treated as the user having no groups |
 
-Nên kiểm thử cả việc thêm/xóa **một giá trị** member trên group thử nghiệm, xử lý thành viên trùng lặp, nhóm không tồn tại, và trường hợp xóa giá trị cuối của `groupOfNames`. Không chạy kiểm thử ghi trên directory thật khi chưa có vùng dữ liệu và quyền kiểm thử riêng.
+Also test adding/removing **a single** member value on a test group, handling duplicate members, non-existent groups, and removing the last value of `groupOfNames`. Never run write tests against a production directory without dedicated test data isolation and test permissions.
 
-### 9.3. Những lỗi thường gặp
+### 9.3. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Truy vấn group DN không thấy dù user có `uid=lan` | Truyền `lan` vào `member` thay vì full DN | Lấy đúng DN thực tế của user |
-| Truy vấn POSIX group không thấy | Truyền full DN vào `memberUid` thay vì login | Dùng thuộc tính login mà RFC 2307/server đang dùng |
-| Sai người dùng khi nhiều DN có `uid` giống nhau | Login name không duy nhất toàn namespace | Thêm phạm vi directory/tenant, kiểm tra số kết quả |
-| Group bị “mất” member sau rename/move | Tham chiếu `member` còn DN cũ | Kiểm tra plugin referential integrity hoặc cập nhật tham chiếu |
-| User có POSIX primary group nhưng `memberUid` trống | Primary group biểu diễn qua `gidNumber` | Đối chiếu `posixAccount.gidNumber` với `posixGroup.gidNumber` |
-| Tìm `memberOf` trên OpenLDAP nhưng không có | Overlay/tính năng không được bật hoặc quyền đọc khác | Kiểm tra server; có thể truy vấn trực tiếp group |
-| Không xác định được nested membership | Chỉ truy vấn member trực tiếp | Thiết kế mở rộng nhóm theo khả năng directory |
-| LDAP filter sai khi username có dấu `*` | Nối filter từ input | Dùng `LdapQueryBuilder.where(...).is(...)` |
-| Xóa member cuối báo schema violation | `groupOfNames` yêu cầu `member` | Quy định cách giải thể nhóm và xử lý schema hợp lệ |
+| DN group query misses user even though user has `uid=lan` | Passed `lan` to `member` instead of full DN | Retrieve the user's actual full DN |
+| POSIX group query misses user | Passed full DN to `memberUid` instead of login | Use the login attribute used by RFC 2307/the server |
+| Wrong user matched when multiple DNs share `uid` | Login name is not unique across the namespace | Add directory/tenant scope and check result count |
+| Group "loses" member after rename/move | `member` reference still holds the old DN | Check referential integrity plugin or update references |
+| User has POSIX primary group but `memberUid` is empty | Primary group is represented via `gidNumber` | Match `posixAccount.gidNumber` against `posixGroup.gidNumber` |
+| Looking for `memberOf` on OpenLDAP returns nothing | Overlay/feature not enabled or read permissions differ | Inspect server config; query groups directly if needed |
+| Nested membership cannot be determined | Only querying direct `member` | Design group expansion per directory capabilities |
+| LDAP filter breaks when username has `*` | Concatenating filter strings from input | Use `LdapQueryBuilder.where(...).is(...)` |
+| Removing last member throws schema violation | `groupOfNames` requires `member` | Define group-dissolution workflow and valid schema handling |
 
-## 10. Câu hỏi tự đánh giá
+## 10. Self-Assessment Questions
 
-1. `groupOfNames.member` và `posixGroup.memberUid` lưu loại giá trị nào? Vì sao không thể thay thế trực tiếp cho nhau?
-2. Với `member: uid=lan,ou=people,dc=example,dc=org`, vì sao lấy `"lan"` từ RDN đầu tiên có thể sai?
-3. Khi `ContextSource.base` là `dc=example,dc=org`, DN của group truyền cho `modifyAttributes` và giá trị `member` khác nhau thế nào?
-4. Viết ý tưởng tìm các nhóm `groupOfNames` chứa một DN user xác định bằng `LdapQueryBuilder`. Vì sao nên dùng `.is(fullDn.toString())`?
-5. Một `posixAccount` có `gidNumber=2100` nhưng không xuất hiện trong `memberUid` của group `2100`. Điều đó có thể có ý nghĩa gì?
-6. Khi user bị chuyển sang `ou=contractors` nhưng không đổi login, bạn sẽ kiểm tra những loại membership nào?
-7. `memberOf` và nested group có luôn được Spring LDAP tự động tính toán không?
-8. Nếu hai directory cùng có login name `lan`, điều gì cần biết trước khi chuyển `memberUid` thành DN?
+1. What kind of values do `groupOfNames.member` and `posixGroup.memberUid` store? Why are they not directly interchangeable?
+2. Given `member: uid=lan,ou=people,dc=example,dc=org`, why can extracting `"lan"` from the first RDN be wrong?
+3. When `ContextSource.base` is `dc=example,dc=org`, how does the group DN passed to `modifyAttributes` differ from the `member` value?
+4. Sketch how to find `groupOfNames` groups containing a specific user DN using `LdapQueryBuilder`. Why should you use `.is(fullDn.toString())`?
+5. A `posixAccount` has `gidNumber=2100` but does not appear in `memberUid` of group `2100`. What could that mean?
+6. When a user is moved to `ou=contractors` without changing their login, which types of membership should you inspect?
+7. Are `memberOf` and nested groups always computed automatically by Spring LDAP?
+8. If two directories both have the login name `lan`, what must be known before converting `memberUid` into a DN?
 
-**Ghi nhớ:** `member` (theo `groupOfNames`) chứa **DN đầy đủ của entry**; `memberUid` (theo `posixGroup` trong RFC 2307) chứa **tên đăng nhập**. Hãy đọc schema trước khi diễn giải, truy vấn bằng đúng thuộc tính và kiểu giá trị, kiểm tra các trường hợp primary/nested group, dùng filter và DN builder an toàn, và xác minh trên directory thử nghiệm.
+**Key takeaway:** `member` (in `groupOfNames`) stores the **full DN of the entry**; `memberUid` (in `posixGroup` per RFC 2307) stores the **username**. Always check the schema before interpreting values, query with the right attribute and value format, account for primary/nested group cases, use safe filter and DN builders, and verify against a test directory.
 
-### Tài liệu tham khảo
+### References
 
-- IETF [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): thuộc tính `member`, `uniqueMember` và lớp `groupOfNames`/`groupOfUniqueNames`.
+- IETF [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): `member`, `uniqueMember` attributes and `groupOfNames`/`groupOfUniqueNames` classes.
 - IETF [RFC 2307 — Using LDAP as a Network Information Service](https://www.rfc-editor.org/rfc/rfc2307): `posixGroup`, `memberUid`, `gidNumber`, `posixAccount`.
-- IETF [RFC 4514 — String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): cú pháp DN và escape giá trị RDN.
-- IETF [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): cú pháp và escape LDAP filter.
+- IETF [RFC 4514 — String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): DN syntax and RDN value escaping.
+- IETF [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): LDAP filter syntax and escaping.
 - Spring LDAP: [`LdapQueryBuilder`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/query/LdapQueryBuilder.html), [`LdapTemplate`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html), [`LdapNameBuilder`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/support/LdapNameBuilder.html).

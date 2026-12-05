@@ -1,59 +1,59 @@
-# Giới hạn exposure, quyền truy cập và CSRF cho từng endpoint quản trị
+# Restricting Exposure, Access Permissions, and CSRF per Administrative Endpoint
 
-Spring Cloud Config Server và các Config Client có nhiều endpoint phục vụ vận hành: đọc cấu hình, mã hóa/giải mã secret, refresh Environment, phát tán sự kiện qua Bus và nhận webhook từ Git. Các endpoint này có mức độ nhạy cảm khác nhau. Nếu chỉ bật toàn bộ endpoint rồi yêu cầu mọi người dùng chung một tài khoản quản trị, một lỗi cấu hình hoặc một credential bị lộ có thể cho phép người gọi đọc secret, giải mã dữ liệu hoặc refresh toàn bộ hệ thống.
+Spring Cloud Config Server and Config Clients expose several operational endpoints: reading configuration, encrypting/decrypting secrets, refreshing the `Environment`, broadcasting events over the Bus, and receiving webhooks from Git. These endpoints carry different levels of sensitivity. Enabling all endpoints and letting everyone share a single admin account means one misconfiguration or leaked credential could allow callers to read secrets, decrypt data, or refresh the entire system.
 
-Bảo vệ đúng cần tách ba lớp. **Exposure** xác định endpoint nào được publish qua HTTP. **Authentication và authorization** xác định ai được gọi endpoint nào, bằng method nào và trong phạm vi nào. **CSRF** bảo vệ các request thay đổi trạng thái khi trình duyệt tự động gửi thông tin xác thực như session cookie. Ba lớp này bổ sung cho nhau; bật exposure không đồng nghĩa endpoint được phép truy cập, còn xác thực thành công không tự động chứng minh request POST an toàn trước CSRF.
+Proper protection separates three layers. **Exposure** determines which endpoints are published over HTTP. **Authentication and authorization** determine who can call which endpoint, with which HTTP method, and within what scope. **CSRF** protects state-changing requests when browsers automatically attach credentials such as session cookies. These layers complement one another; enabling exposure does not grant access, and successful authentication does not automatically make a POST request safe against CSRF.
 
-Bài học này hướng dẫn thiết kế allowlist endpoint, phân quyền theo đường dẫn và HTTP method, tách SecurityFilterChain cho API quản trị, áp dụng CSRF phù hợp với loại credential, bảo vệ webhook và kiểm thử ma trận truy cập.
+This lesson teaches how to design an endpoint allowlist, authorize by path and HTTP method, isolate a `SecurityFilterChain` for administrative APIs, apply CSRF according to credential type, protect webhooks, and test an access matrix.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt endpoint exposure với authentication và authorization.
-- Chỉ expose endpoint quản trị thật sự cần thiết.
-- Tạo quyền riêng cho đọc cấu hình, mã hóa, giải mã, refresh và webhook.
-- Giới hạn quyền theo HTTP method và destination path.
-- Tổ chức SecurityFilterChain riêng cho API quản trị và giao diện trình duyệt.
-- Hiểu khi nào cần giữ CSRF và khi nào có thể miễn CSRF cho API dùng bearer token.
-- Bảo vệ endpoint trên management port, mạng nội bộ và broker.
-- Kiểm thử các trường hợp 401, 403, CSRF failure và truy cập vượt quyền.
+- Distinguish endpoint exposure from authentication and authorization.
+- Expose only strictly necessary administrative endpoints.
+- Create separate permissions for reading configuration, encrypting, decrypting, refreshing, and webhooks.
+- Restrict permissions by HTTP method and destination path.
+- Organize separate `SecurityFilterChain` instances for administrative APIs and browser UIs.
+- Understand when CSRF must be kept and when it can be waived for bearer-token APIs.
+- Protect endpoints on a management port, internal network, and broker.
+- Test 401, 403, CSRF failures, and out-of-scope access cases.
 
-## 1. Ba lớp bảo vệ endpoint
+## 1. Three Endpoint Protection Layers
 
-Một endpoint chỉ nên được truy cập khi cả chính sách publish và chính sách bảo vệ đều cho phép.
+An endpoint should only be reachable when both the publishing policy and the security policy allow it.
 
-| Lớp | Câu hỏi | Cơ chế điển hình |
+| Layer | Question | Typical Mechanism |
 |---|---|---|
-| Exposure | Endpoint có được publish qua HTTP không? | Actuator web exposure, route và network binding |
-| Authentication | Người gọi là ai? | OAuth2/JWT, session login, mTLS hoặc service identity |
-| Authorization | Danh tính đó được phép làm gì? | Role, authority, scope, method/path matcher |
-| CSRF | Request có thể bị trình duyệt gửi ngoài ý muốn không? | CSRF token, cookie policy, API credential design |
+| Exposure | Is the endpoint published over HTTP? | Actuator web exposure, routes, and network binding |
+| Authentication | Who is the caller? | OAuth2/JWT, session login, mTLS, or service identity |
+| Authorization | What is that identity allowed to do? | Roles, authorities, scopes, method/path matchers |
+| CSRF | Could the request be sent unintentionally by a browser? | CSRF tokens, cookie policies, API credential design |
 
-Ví dụ, việc expose <code>refresh</code> trong Actuator chỉ khiến route có thể được phục vụ qua HTTP. Nó không có nghĩa mọi người đều được phép gọi <code>POST /actuator/refresh</code>. Tương tự, một tài khoản đã đăng nhập vẫn có thể bị từ chối nếu không có quyền refresh.
+For example, exposing <code>refresh</code> in Actuator only allows the route to be served over HTTP. It does not mean everyone is allowed to call <code>POST /actuator/refresh</code>. Similarly, a logged-in account can still be rejected if it lacks refresh permissions.
 
-CSRF là một vấn đề khác: trình duyệt có thể tự gửi cookie phiên đăng nhập kèm request do một trang web độc hại kích hoạt. Kẻ tấn công không nhất thiết biết cookie hoặc đọc được response để khiến trình duyệt gửi request. Vì vậy, một endpoint POST có xác thực cookie cần kiểm tra CSRF token.
+CSRF addresses a different problem: a browser may automatically include a session cookie with a request triggered by a malicious site. The attacker does not need to know the cookie or read the response to make the browser submit the request. Therefore, a cookie-authenticated POST endpoint must verify a CSRF token.
 
-## 2. Phân loại endpoint trước khi mở quyền
+## 2. Classifying Endpoints Before Granting Access
 
-Không phải mọi endpoint của Config Server đều có cùng mức độ rủi ro.
+Not every Config Server endpoint carries the same level of risk.
 
-| Endpoint hoặc nhóm | Mục đích | Rủi ro chính | Chính sách khởi điểm |
+| Endpoint or Group | Purpose | Primary Risk | Baseline Policy |
 |---|---|---|---|
-| <code>GET /{application}/{profile}</code> và biến thể label | Trả Environment cho client | Lộ cấu hình hoặc secret đã giải mã | Chỉ danh tính client được đọc đúng phạm vi |
-| <code>POST /encrypt</code> | Mã hóa plaintext | Bị lạm dụng tài nguyên hoặc mã hóa dữ liệu tùy ý | Chỉ quyền cấu hình/secret operator |
-| <code>POST /decrypt</code> | Trả plaintext từ ciphertext | Lộ trực tiếp secret | Quyền rất hạn chế, audit riêng |
-| <code>POST /actuator/refresh</code> | Refresh một client | Thay đổi runtime ngoài kế hoạch | Chỉ quyền refresh instance được phép |
-| <code>POST /actuator/busrefresh</code> | Phát refresh qua Bus | Tác động nhiều instance | Quyền vận hành Bus, kiểm soát phạm vi |
-| <code>POST /actuator/busenv</code> | Phát thay đổi Environment | Thay đổi cấu hình runtime | Quyền cao, audit và giới hạn destination |
-| <code>POST /monitor</code> | Nhận webhook repository | Kích hoạt refresh từ nguồn bên ngoài | Xác minh chữ ký và chống replay |
-| <code>GET /actuator/env</code> | Xem Environment | Lộ property source và giá trị nhạy cảm | Không expose công khai; giới hạn quyền |
-| <code>GET /actuator/configprops</code> | Xem cấu hình đã bind | Lộ cấu trúc và giá trị ứng dụng | Không expose công khai; giới hạn quyền |
-| <code>GET /actuator/health</code> | Kiểm tra sức khỏe | Lộ chi tiết dependency nếu cấu hình quá rộng | Có thể công khai trạng thái tổng quát, ẩn details |
+| <code>GET /{application}/{profile}</code> and label variants | Return `Environment` to clients | Exposes configuration or decrypted secrets | Only client identities reading their authorized scope |
+| <code>POST /encrypt</code> | Encrypt plaintext | Resource abuse or arbitrary data encryption | Configuration/secret operators only |
+| <code>POST /decrypt</code> | Return plaintext from ciphertext | Direct secret exposure | Highly restricted permissions, separately audited |
+| <code>POST /actuator/refresh</code> | Refresh a single client | Unplanned runtime changes | Only permitted instance refresh identity |
+| <code>POST /actuator/busrefresh</code> | Broadcast refresh over Bus | Impacts multiple instances | Bus operational role, scoped control |
+| <code>POST /actuator/busenv</code> | Broadcast `Environment` changes | Alters runtime configuration | High privilege, audited, and destination-restricted |
+| <code>POST /monitor</code> | Receive repository webhooks | Triggers refresh from external source | Signature verification and replay protection |
+| <code>GET /actuator/env</code> | Inspect `Environment` | Exposes property sources and sensitive values | Do not expose publicly; restrict access |
+| <code>GET /actuator/configprops</code> | Inspect bound configuration | Exposes application structure and values | Do not expose publicly; restrict access |
+| <code>GET /actuator/health</code> | Health check | Exposes dependency details if overly broad | Can expose overall status publicly, hide details |
 
-Bảng này là chính sách khởi điểm. Endpoint thực tế phụ thuộc dependency và phiên bản. Hãy kiểm tra route được đăng ký trong ứng dụng thay vì giả định mọi ứng dụng đều có đủ endpoint.
+This table represents a baseline policy. Actual endpoints depend on dependencies and versions. Inspect the routes registered in your application instead of assuming every application exposes the same endpoints.
 
-## 3. Exposure của Actuator: chỉ công khai endpoint cần dùng
+## 3. Actuator Exposure: Publish Only Needed Endpoints
 
-Spring Boot Actuator có cơ chế quản lý endpoint riêng. Có thể dùng allowlist trong <code>application.yml</code>:
+Spring Boot Actuator manages endpoint exposure independently. You can configure an allowlist in <code>application.yml</code>:
 
 ~~~yaml
 management:
@@ -63,7 +63,7 @@ management:
         include: health,info
 ~~~
 
-Đây là cấu hình tối thiểu thường phù hợp với ứng dụng cần health check và thông tin cơ bản. Nếu một Config Client cần refresh qua HTTP, chỉ thêm endpoint đó khi quy trình vận hành thực sự sử dụng:
+This minimal configuration typically suits applications needing health checks and basic info. If a Config Client requires HTTP refresh, add that endpoint only when operations actually use it:
 
 ~~~yaml
 management:
@@ -73,7 +73,7 @@ management:
         include: health,info,refresh
 ~~~
 
-Với ứng dụng tham gia Spring Cloud Bus, có thể thêm <code>busrefresh</code> hoặc <code>busenv</code> theo nhu cầu đã xác định:
+For applications participating in Spring Cloud Bus, add <code>busrefresh</code> or <code>busenv</code> according to explicit requirements:
 
 ~~~yaml
 management:
@@ -83,11 +83,11 @@ management:
         include: health,info,busrefresh
 ~~~
 
-Không cần expose <code>env</code>, <code>configprops</code>, <code>beans</code>, <code>conditions</code>, <code>mappings</code> hoặc <code>threaddump</code> chỉ vì chúng có sẵn. Các endpoint chẩn đoán có thể tiết lộ cấu trúc nội bộ, tên tài nguyên, thông tin kết nối hoặc giá trị cấu hình.
+Do not expose <code>env</code>, <code>configprops</code>, <code>beans</code>, <code>conditions</code>, <code>mappings</code>, or <code>threaddump</code> simply because they exist. Diagnostic endpoints can reveal internal structure, resource names, connection details, or configuration values.
 
-### Tránh wildcard exposure
+### Avoiding Wildcard Exposure
 
-Không nên dùng cấu hình rộng như:
+Avoid overly broad configurations such as:
 
 ~~~yaml
 management:
@@ -97,13 +97,13 @@ management:
         include: "*"
 ~~~
 
-Wildcard làm mọi endpoint web có thể expose theo cấu hình và dependency hiện tại. Khi thêm starter hoặc nâng cấp dependency, phạm vi endpoint công khai có thể mở rộng mà người vận hành không nhận ra.
+A wildcard exposes every web endpoint enabled by current configuration and dependencies. When adding a starter or upgrading dependencies, the set of published endpoints can silently expand without operators noticing.
 
-Nếu buộc phải dùng wildcard trong môi trường chẩn đoán tạm thời, cần có authorization chặt, giới hạn mạng, thời gian bật cụ thể và bước xác nhận tắt lại. Production nên ưu tiên allowlist.
+If forced to use a wildcard temporarily for diagnostics, enforce strict authorization, network restrictions, a fixed time window, and verification that it is turned back off. Production should always prefer an explicit allowlist.
 
-### Exclude khi cần chặn rõ ràng
+### Using Exclude for Explicit Blocking
 
-Actuator hỗ trợ khai báo endpoint bị loại khỏi web exposure:
+Actuator supports declaring endpoints excluded from web exposure:
 
 ~~~yaml
 management:
@@ -114,27 +114,27 @@ management:
         exclude: env,configprops
 ~~~
 
-Chỉ định tên endpoint ID, không phải URL đầy đủ. Quy tắc include/exclude và endpoint access có thể thay đổi theo phiên bản Spring Boot; kiểm tra tài liệu của phiên bản đang chạy.
+Specify endpoint IDs rather than full URLs. Include/exclude rules and endpoint access controls can vary by Spring Boot version; check the documentation for the version you run.
 
-## 4. Endpoint không thuộc Actuator cần được bảo vệ riêng
+## 4. Non-Actuator Endpoints Must Be Protected Separately
 
-Một nhầm lẫn thường gặp là nghĩ rằng <code>management.endpoints.web.exposure</code> kiểm soát mọi route quản trị của Config Server.
+A common misconception is thinking <code>management.endpoints.web.exposure</code> controls every Config Server administrative route.
 
-Các route <code>/encrypt</code>, <code>/decrypt</code> và <code>/monitor</code> không phải Actuator endpoint thông thường. Việc include hoặc exclude endpoint Actuator không tự bảo vệ các route này.
+The <code>/encrypt</code>, <code>/decrypt</code>, and <code>/monitor</code> routes are not standard Actuator endpoints. Including or excluding Actuator endpoints does not automatically protect them.
 
-Ví dụ:
+For example:
 
-- <code>/encrypt</code> và <code>/decrypt</code> thuộc nhóm endpoint mã hóa của Spring Cloud Config.
-- <code>/monitor</code> thuộc nhóm nhận notification từ repository monitor.
-- <code>/actuator/refresh</code> và <code>/actuator/busrefresh</code> là endpoint quản trị được expose qua Actuator.
+- <code>/encrypt</code> and <code>/decrypt</code> belong to Spring Cloud Config's encryption endpoints.
+- <code>/monitor</code> belongs to the repository monitor notification receiver.
+- <code>/actuator/refresh</code> and <code>/actuator/busrefresh</code> are administrative endpoints exposed via Actuator.
 
-Hãy lập danh sách route thực tế của ứng dụng, sau đó viết rule bảo mật cho từng nhóm. Không dùng một rule permit-all cho toàn bộ <code>/</code> hoặc <code>/actuator/**</code>.
+Inventory the application's actual routes, then write security rules for each group. Never use a blanket permit-all rule for <code>/</code> or <code>/actuator/**</code>.
 
-## 5. Tách SecurityFilterChain cho API quản trị
+## 5. Isolating a SecurityFilterChain for Administrative APIs
 
-Spring Security cho phép tạo nhiều <code>SecurityFilterChain</code> với thứ tự và matcher riêng. Cách này giúp API quản trị có chính sách rõ ràng, độc lập với giao diện web hoặc endpoint đọc cấu hình.
+Spring Security allows defining multiple <code>SecurityFilterChain</code> beans with explicit ordering and matchers. This gives administrative APIs clear policies independent of browser UIs or configuration read endpoints.
 
-Ví dụ dưới đây minh họa một API quản trị chỉ nhận OAuth2 bearer JWT. Các authority được ánh xạ thành scope như <code>SCOPE_config.encrypt</code> hoặc <code>SCOPE_config.refresh</code> theo cấu hình resource server:
+The example below illustrates an administrative API accepting only OAuth2 bearer JWTs. Authorities map to scopes such as <code>SCOPE_config.encrypt</code> or <code>SCOPE_config.refresh</code> per the resource server setup:
 
 ~~~java
 @Configuration
@@ -179,8 +179,8 @@ public class SecurityConfiguration {
             .sessionManagement(session -> session
                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS)
             )
-            // Chỉ an toàn khi chain này nhận bearer token tường minh,
-            // không dùng session cookie, HTTP Basic hay browser credential.
+            // Only safe when this chain accepts explicit bearer tokens,
+            // without session cookies, HTTP Basic, or browser credentials.
             .csrf(csrf -> csrf.disable());
 
         return http.build();
@@ -188,22 +188,22 @@ public class SecurityConfiguration {
 }
 ~~~
 
-Đây là ví dụ cho các route dùng chung management base path mặc định. Nếu thay <code>management.endpoints.web.base-path</code>, thêm context path hoặc chạy Actuator trên cổng riêng, matcher phải được điều chỉnh cho đúng route thực tế. Có thể dùng <code>EndpointRequest</code> của Spring Boot để match Actuator endpoint theo ID thay vì hardcode path.
+This example assumes routes share the default management base path. If you change <code>management.endpoints.web.base-path</code>, add a context path, or run Actuator on a separate port, adjust matchers to the actual routes. You can use Spring Boot's <code>EndpointRequest</code> to match Actuator endpoints by ID instead of hardcoding paths.
 
-Các điểm cần giữ:
+Key points to preserve:
 
-- <code>@Order(1)</code> đặt chain chuyên biệt trước chain tổng quát.
-- <code>securityMatcher</code> giới hạn toàn bộ chain vào các route quản trị được liệt kê.
-- <code>requestMatchers</code> phân quyền theo HTTP method và path.
-- <code>anyRequest().denyAll()</code> chặn route ngoài ma trận đã khai báo trong chain này.
-- Các scope tách riêng mã hóa, giải mã, refresh và thay đổi Environment.
-- CSRF chỉ được tắt vì ví dụ này dành riêng cho API stateless nhận bearer token, không chấp nhận credential tự động gửi từ trình duyệt.
+- <code>@Order(1)</code> places the specialized chain ahead of general chains.
+- <code>securityMatcher</code> confines this chain strictly to the listed administrative routes.
+- <code>requestMatchers</code> authorizes by HTTP method and path.
+- <code>anyRequest().denyAll()</code> blocks any route outside the declared matrix in this chain.
+- Scopes separate encryption, decryption, refresh, and `Environment` mutation.
+- CSRF is disabled solely because this example is a dedicated stateless API accepting bearer tokens and rejecting browser-sent ambient credentials.
 
-Tên authority thực tế phụ thuộc claim trong JWT và converter của resource server. Nếu hệ thống dùng role thay vì scope, hãy ánh xạ rõ ràng và không cấp chung một quyền admin cho mọi endpoint.
+Actual authority names depend on JWT claims and the resource server converter. If your system uses roles instead of scopes, map them explicitly and never grant one broad admin permission across all endpoints.
 
-## 6. Quy tắc deny-by-default và thứ tự matcher
+## 6. Deny-by-Default Rules and Matcher Ordering
 
-Trong authorization, rule cụ thể cần được đánh giá trước rule tổng quát. Ví dụ:
+In authorization, specific rules must be evaluated before general ones. For example:
 
 ~~~java
 .authorizeHttpRequests(auth -> auth
@@ -215,16 +215,16 @@ Trong authorization, rule cụ thể cần được đánh giá trước rule t�
 )
 ~~~
 
-Không đặt <code>anyRequest().permitAll()</code> trước các rule cụ thể. Rule tổng quát ở cuối giúp route mới được thêm vào ứng dụng không vô tình trở thành endpoint công khai.
+Never place <code>anyRequest().permitAll()</code> ahead of specific rules. A catch-all rule at the end ensures newly added application routes do not accidentally become public endpoints.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- <code>securityMatcher(...)</code>: chọn những request thuộc SecurityFilterChain nào.
-- <code>requestMatchers(...)</code>: áp dụng authorization rule cho request bên trong chain đã chọn.
+- <code>securityMatcher(...)</code>: selects which requests belong to a given `SecurityFilterChain`.
+- <code>requestMatchers(...)</code>: applies authorization rules to requests inside the selected chain.
 
-Nếu không có chain nào match, request có thể rơi vào chain khác hoặc cấu hình bảo mật mặc định. Vì vậy, cần có fallback chain bảo vệ các route còn lại.
+If no chain matches, requests may fall through to another chain or default security settings. Always maintain a fallback chain protecting remaining routes.
 
-Ví dụ một fallback chain cho ứng dụng có giao diện trình duyệt:
+Example fallback chain for an application with a browser UI:
 
 ~~~java
 @Bean
@@ -244,117 +244,117 @@ SecurityFilterChain browserAndConfigRead(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Chain fallback này chỉ là minh họa. Ứng dụng Config Server cần bổ sung quyền đọc cấu hình theo danh tính client và phạm vi application/profile. Không dùng <code>authenticated()</code> như chính sách cuối cùng nếu tất cả client đã đăng nhập đều không nên đọc mọi application.
+This fallback chain is purely illustrative. A Config Server application must add configuration read authorization based on client identity and application/profile scope. Do not leave <code>authenticated()</code> as the final rule if authenticated clients should not read every application.
 
-## 7. Phân quyền theo từng endpoint và HTTP method
+## 7. Authorizing by Endpoint and HTTP Method
 
-Một danh tính có quyền đọc cấu hình không nhất thiết có quyền giải mã secret hoặc refresh toàn hệ thống.
+An identity authorized to read configuration does not necessarily have permission to decrypt secrets or refresh the entire system.
 
-Một ma trận quyền mẫu:
+A sample permission matrix:
 
-| Danh tính | Đọc Environment | Encrypt | Decrypt | Refresh client | Bus refresh | Webhook |
+| Identity | Read Environment | Encrypt | Decrypt | Client Refresh | Bus Refresh | Webhook |
 |---|---:|---:|---:|---:|---:|---:|
-| Config Client | Có, đúng app/profile | Không | Không | Không | Không | Không |
-| Config Operator | Theo phạm vi vận hành | Có | Theo phê duyệt | Có | Theo phê duyệt | Không |
-| Secret Custodian | Không mặc định | Có | Có, rất hạn chế | Không | Không | Không |
-| Release Automation | Theo ứng dụng triển khai | Không | Không | Có theo kế hoạch | Có theo allowlist | Không |
-| Git Provider | Không | Không | Không | Không | Không | Chỉ gửi webhook hợp lệ |
-| Read-only Auditor | Có thể xem metadata đã mask | Không | Không | Không | Không | Không |
+| Config Client | Yes, matching app/profile | No | No | No | No | No |
+| Config Operator | Per operational scope | Yes | Upon approval | Yes | Upon approval | No |
+| Secret Custodian | Not by default | Yes | Yes, highly restricted | No | No | No |
+| Release Automation | Per deployed apps | No | No | Yes, per plan | Yes, per allowlist | No |
+| Git Provider | No | No | No | No | No | Valid webhooks only |
+| Read-only Auditor | May view masked metadata | No | No | No | No | No |
 
-### Tách encrypt và decrypt
+### Separating Encrypt and Decrypt
 
-<code>/decrypt</code> trả plaintext nên có rủi ro cao hơn <code>/encrypt</code>. Nếu mọi người có quyền encrypt cũng được quyền decrypt, một credential dùng cho pipeline có thể trở thành credential đọc secret. Hãy cấp quyền decrypt cho nhóm nhỏ, yêu cầu audit và có thể yêu cầu phê duyệt bổ sung.
+<code>/decrypt</code> returns plaintext and therefore carries higher risk than <code>/encrypt</code>. If everyone allowed to encrypt can also decrypt, a pipeline credential effectively becomes a secret-reading credential. Restrict decrypt permissions to a small group, require auditing, and consider requiring additional approval.
 
-### Tách refresh cục bộ và refresh qua Bus
+### Separating Local Refresh and Bus Refresh
 
-<code>/actuator/refresh</code> tác động lên instance nhận request. <code>/actuator/busrefresh</code> phát sự kiện có thể tác động nhiều instance. Không cấp quyền Bus chỉ vì một service account cần refresh một canary.
+<code>/actuator/refresh</code> affects only the instance receiving the request. <code>/actuator/busrefresh</code> emits an event capable of affecting many instances. Never grant Bus permissions just because a service account needs to refresh a single canary.
 
-Nếu endpoint hỗ trợ destination path, hãy giới hạn destination trong automation và ghi lại pattern được sử dụng. Quyền gọi Bus broadcast toàn hệ thống cần được kiểm soát chặt hơn quyền target một instance.
+If the endpoint supports destination paths, restrict destinations in automation and log the patterns used. Permission to broadcast across the entire Bus requires stricter control than targeting a single instance.
 
-### Bảo vệ cả endpoint đọc cấu hình
+### Protecting Configuration Read Endpoints Too
 
-Config Server trả Environment có thể chứa secret đã giải mã. Cần xác thực Config Client và giới hạn application/profile/label mà client được phép đọc. Không cho mọi client đọc mọi đường dẫn chỉ vì chúng đều nằm trong mạng nội bộ.
+Config Server returns an `Environment` that can include decrypted secrets. Authenticate Config Clients and restrict which application/profile/label each client may read. Never let all clients read all paths merely because they live on an internal network.
 
-## 8. CSRF bảo vệ điều gì?
+## 8. What Does CSRF Protect?
 
-CSRF (Cross-Site Request Forgery) xảy ra khi trình duyệt của người dùng đã có thông tin xác thực tự động gửi kèm request tới một ứng dụng, trong khi request được kích hoạt từ một origin khác.
+CSRF (Cross-Site Request Forgery) occurs when a user's browser, already holding credentials, automatically attaches them to a request triggered from another origin.
 
-Ví dụ:
+Example:
 
-1. Người vận hành đăng nhập vào trang quản trị Config Server và có session cookie.
-2. Người đó mở một trang web bên ngoài do kẻ tấn công kiểm soát.
-3. Trang đó cố gửi POST tới endpoint refresh của Config Server.
-4. Trình duyệt có thể tự đính kèm cookie phiên nếu cookie và chính sách trình duyệt cho phép.
-5. Nếu server chỉ kiểm tra session mà không yêu cầu CSRF token, request có thể được thực hiện dưới quyền của người vận hành.
+1. An operator logs into Config Server's admin UI and holds a session cookie.
+2. The operator opens an external webpage controlled by an attacker.
+3. That page attempts to submit a POST to Config Server's refresh endpoint.
+4. The browser may automatically attach the session cookie if cookie attributes and browser policies allow.
+5. If the server checks only the session without requiring a CSRF token, the request executes with the operator's privileges.
 
-Kẻ tấn công không cần đọc response. Mục tiêu của CSRF là khiến trình duyệt thực hiện hành động ngoài ý muốn.
+The attacker does not need to read the response. The goal of CSRF is forcing the browser to execute an unintended action.
 
-Các endpoint thay đổi trạng thái như <code>POST /encrypt</code>, <code>POST /decrypt</code>, <code>POST /actuator/refresh</code>, <code>POST /actuator/busrefresh</code> và <code>POST /actuator/busenv</code> cần được đánh giá theo cách credential được trình duyệt gửi.
+State-changing endpoints such as <code>POST /encrypt</code>, <code>POST /decrypt</code>, <code>POST /actuator/refresh</code>, <code>POST /actuator/busrefresh</code>, and <code>POST /actuator/busenv</code> must be evaluated based on how browsers send credentials.
 
-## 9. Khi nào giữ CSRF và khi nào có thể miễn CSRF?
+## 9. When to Keep CSRF vs. When It Can Be Waived
 
-Chính sách CSRF phải dựa trên cách xác thực thực tế, không dựa vào việc endpoint được gọi là API.
+CSRF policy must depend on actual authentication mechanics, not merely whether an endpoint is called an API.
 
-| Kiểu truy cập | Credential có thể tự được trình duyệt gửi? | Chính sách |
+| Access Pattern | Can Browser Auto-Send Credential? | Policy |
 |---|---|---|
-| Form login + session cookie | Có | Giữ CSRF và yêu cầu token cho request thay đổi trạng thái |
-| Cookie-based API session | Có | Giữ CSRF |
-| HTTP Basic | Trình duyệt có thể tự gửi credential đã lưu | Không mặc định tắt CSRF; đánh giá như credential ambient |
-| OAuth2 bearer token gửi rõ trong Authorization header | Thông thường không tự gắn nếu token chỉ được ứng dụng client giữ và thêm vào header | Có thể miễn CSRF trong chain stateless chỉ nhận bearer token |
-| mTLS từ browser | Trình duyệt có thể dùng client certificate theo cấu hình | Không tự xem là miễn CSRF; đánh giá khả năng browser tự xác thực |
-| Webhook chữ ký HMAC từ Git provider | Không dùng session cookie của người vận hành | Có thể miễn CSRF riêng route webhook nếu bắt buộc xác minh chữ ký và chống replay |
+| Form login + session cookie | Yes | Keep CSRF and require token on state-changing requests |
+| Cookie-based API session | Yes | Keep CSRF |
+| HTTP Basic | Browser can auto-send cached credentials | Do not disable CSRF by default; treat as ambient credential |
+| OAuth2 bearer token sent explicitly in `Authorization` header | Typically not auto-attached if token is held by client app and added to header | Can waive CSRF in a stateless chain accepting only bearer tokens |
+| mTLS from browser | Browser may automatically present configured client certificate | Do not assume CSRF-exempt; assess browser auto-authentication risk |
+| HMAC-signed webhook from Git provider | Does not use operator session cookies | Can waive CSRF solely on webhook route if signature and anti-replay are enforced |
 
-### API dùng bearer token
+### Bearer-Token APIs
 
-Một API chỉ chấp nhận bearer token được client gắn tường minh vào header thường không dùng credential tự động của trình duyệt. Trong chain stateless dành riêng cho API đó, có thể tắt CSRF nếu:
+An API that accepts only bearer tokens explicitly placed in headers by clients generally does not use browser ambient credentials. Inside a stateless chain dedicated to that API, CSRF can be disabled if:
 
-- Không chấp nhận session cookie hoặc form login.
-- Không dùng HTTP Basic như cơ chế thay thế.
-- Token không được lưu trong cookie tự động gửi.
-- CORS chỉ cho phép origin cần thiết nếu browser client được hỗ trợ.
-- Authorization vẫn được kiểm tra cho từng endpoint.
-- Không có route browser-based dùng chung chain.
+- Session cookies and form login are not accepted.
+- HTTP Basic is not accepted as a fallback.
+- Tokens are not stored in auto-sent cookies.
+- CORS allows only required origins if browser clients are supported.
+- Authorization is still enforced on every endpoint.
+- No browser-based routes share the chain.
 
-Không tắt CSRF trên toàn ứng dụng chỉ vì một số endpoint dùng bearer token.
+Never disable CSRF application-wide just because some endpoints use bearer tokens.
 
-### Giao diện quản trị dùng session cookie
+### Session-Cookie Admin Interfaces
 
-Nếu operator truy cập trang web bằng form login hoặc session cookie, hãy giữ CSRF. Với Spring Security, CSRF protection được bật mặc định cho các request không an toàn như POST, PUT, PATCH và DELETE. Form hoặc JavaScript client phải gửi token theo cơ chế repository/handler đã cấu hình.
+If operators access a web UI via form login or session cookies, keep CSRF enabled. In Spring Security, CSRF protection is enabled by default for unsafe methods such as POST, PUT, PATCH, and DELETE. Forms or JavaScript clients must submit the token according to the configured token repository/handler.
 
-Không thêm một rule miễn CSRF toàn cục cho các route quản trị chỉ để làm lệnh curl chạy thuận tiện. Lệnh curl có thể dùng bearer token trong API chain riêng hoặc gửi CSRF token và cookie hợp lệ khi kiểm thử session flow.
+Never add a global CSRF exemption for administrative routes just to make `curl` commands convenient. `curl` can use bearer tokens against a separate API chain or supply a valid CSRF token and cookie when testing session flows.
 
-## 10. Không nhầm CSRF với CORS
+## 10. Do Not Confuse CSRF with CORS
 
-CORS kiểm soát việc JavaScript từ origin khác có được đọc response hoặc thực hiện một số loại request hay không. CORS không thay thế CSRF protection.
+CORS controls whether JavaScript from another origin may read responses or perform certain cross-origin requests. CORS does not replace CSRF protection.
 
-Một request đơn giản có thể được trình duyệt gửi mà không cần preflight. Kể cả khi JavaScript không đọc được response do CORS, hành động phía server vẫn có thể đã xảy ra nếu cookie xác thực được gửi kèm.
+A simple request can be sent by a browser without a preflight check. Even when CORS prevents JavaScript from reading the response, the server-side action may already have executed if an authentication cookie was sent along.
 
-Do đó:
+Therefore:
 
-- CORS allowlist giới hạn origin được phép tương tác theo chính sách cross-origin.
-- CSRF token chứng minh request thay đổi trạng thái được tạo từ luồng ứng dụng có quyền.
-- Authorization quyết định danh tính có được phép thực hiện hành động không.
-- SameSite cookie là một lớp giảm rủi ro, không nên dùng thay cho toàn bộ CSRF policy nếu ứng dụng vẫn dựa vào cookie.
+- A CORS allowlist restricts which origins may interact under cross-origin rules.
+- A CSRF token proves a state-changing request originated from an authorized application flow.
+- Authorization determines whether the identity is permitted to perform the action.
+- `SameSite` cookies add a defense-in-depth layer, not a complete replacement for CSRF policy if cookies are still relied upon.
 
-Không dùng <code>Access-Control-Allow-Origin: *</code> cùng credential. Chỉ cho phép origin cụ thể cần thiết và không phản chiếu origin tùy ý.
+Never combine <code>Access-Control-Allow-Origin: *</code> with credentials. Allow only specific required origins and never reflect arbitrary origins.
 
-## 11. Bảo vệ webhook /monitor bằng chữ ký riêng
+## 11. Protecting the /monitor Webhook with Its Own Signature
 
-Git provider có thể gọi <code>POST /monitor</code> để thông báo repository đã thay đổi. Đây là request từ hệ thống bên ngoài, không phải thao tác trình duyệt của operator.
+A Git provider can call <code>POST /monitor</code> to notify Config Server of repository changes. This is a machine-to-machine call from an external system, not an operator's browser action.
 
-Một webhook chain riêng có thể miễn CSRF cho route này, nhưng phải xác thực chữ ký HMAC hoặc cơ chế signature tương ứng của provider:
+A dedicated webhook chain can waive CSRF for this route, provided it validates the HMAC signature or the provider's corresponding signature mechanism:
 
-- Xác minh chữ ký trên raw request body trước khi tin payload.
-- Dùng secret webhook được lưu ngoài repository.
-- So sánh chữ ký theo cách constant-time.
-- Kiểm tra timestamp hoặc delivery ID để hạn chế replay.
-- Từ chối payload sai định dạng hoặc repository không nằm trong allowlist.
-- Audit delivery ID, repository, kết quả xác minh và thời điểm.
-- Không log secret chữ ký hoặc toàn bộ payload nếu có thông tin nhạy cảm.
+- Verify the signature against the raw request body before trusting the payload.
+- Store the webhook secret outside the repository.
+- Compare signatures in constant time.
+- Check timestamps or delivery IDs to mitigate replay attacks.
+- Reject malformed payloads or repositories outside an allowlist.
+- Audit delivery ID, repository, verification outcome, and timestamp.
+- Never log the signing secret or full payloads containing sensitive data.
 
-Miễn CSRF không có nghĩa webhook được phép anonymous. Chữ ký webhook là cơ chế xác thực riêng cho nguồn gửi. Nếu bỏ kiểm tra chữ ký và chỉ mở <code>/monitor</code> ra Internet, bất kỳ ai có thể giả mạo thông báo và kích hoạt công việc refresh.
+Waiving CSRF does not make the webhook anonymous. The webhook signature is the sender-authentication mechanism. Disabling signature checks and exposing <code>/monitor</code> to the Internet lets anyone forge notifications and trigger refresh work.
 
-Nếu route webhook dùng chung một chain với session-based admin, chỉ miễn CSRF cho đúng request POST của webhook sau khi filter xác minh chữ ký là bắt buộc. Ví dụ về matcher giới hạn theo method và path:
+If the webhook route shares a chain with session-based admin routes, waive CSRF strictly for webhook POST requests only when a mandatory signature-verification filter runs. Example matcher scoped by method and path:
 
 ~~~java
 RequestMatcher monitorPost = request ->
@@ -364,13 +364,13 @@ RequestMatcher monitorPost = request ->
 http.csrf(csrf -> csrf.ignoringRequestMatchers(monitorPost));
 ~~~
 
-Đoạn trên chỉ loại request webhook khỏi kiểm tra CSRF. Nó **không** xác thực webhook. Filter xác minh HMAC, timestamp/delivery ID và repository allowlist vẫn phải chạy trước khi controller xử lý payload. Nếu chưa có lớp xác minh chữ ký bắt buộc, không miễn CSRF cho route này.
+The snippet above only excludes the webhook request from CSRF checks. It does **not** authenticate the webhook. A filter verifying HMAC, timestamp/delivery ID, and the repository allowlist must still run before the controller processes the payload. Without mandatory signature verification, do not waive CSRF on this route.
 
-Nếu webhook dùng bearer token thay vì HMAC, kiểm tra token và audience/issuer theo chính sách identity provider. Không dùng cùng credential với tài khoản operator.
+If the webhook uses a bearer token instead of HMAC, validate the token and audience/issuer per identity provider policy. Never reuse operator account credentials.
 
-## 12. Giới hạn endpoint bằng management port và mạng nội bộ
+## 12. Restricting Endpoints via Management Port and Internal Networks
 
-Có thể tách Actuator sang cổng quản trị:
+Actuator can be isolated onto a management port:
 
 ~~~yaml
 management:
@@ -384,27 +384,27 @@ management:
         include: health,info,refresh
 ~~~
 
-Trong container hoặc môi trường orchestrator, địa chỉ bind cần phù hợp với cách health probe và gateway nội bộ truy cập. Không bind loopback nếu probe chạy từ một container hoặc host khác mà cần truy cập qua network interface.
+In containers or orchestrators, the bind address must match how health probes and internal gateways reach the service. Do not bind to loopback if probes run from another container or host and connect over the network interface.
 
-Tách cổng không thay thế authentication và authorization. Nếu cổng 9001 vẫn được publish ra Internet hoặc mọi pod đều truy cập không hạn chế, endpoint vẫn có thể bị lạm dụng.
+Port separation does not replace authentication and authorization. If port 9001 is still exposed to the Internet or reachable unrestricted from every pod, endpoints can still be abused.
 
-Các lớp mạng nên kết hợp:
+Combine network layers:
 
-- Chỉ publish management port trong private network.
-- Firewall hoặc network policy giới hạn nguồn truy cập.
-- Gateway nội bộ yêu cầu identity và TLS.
-- SecurityFilterChain vẫn xác thực và phân quyền.
-- Audit mọi thao tác thay đổi trạng thái.
+- Publish the management port only on a private network.
+- Restrict source access via firewalls or network policies.
+- Require identity and TLS at internal gateways.
+- Enforce authentication and authorization in `SecurityFilterChain`.
+- Audit all state-changing operations.
 
-Với Config Server, có thể cân nhắc management port riêng và route quản trị chỉ truy cập qua mạng vận hành. Endpoint đọc cấu hình cho Config Client vẫn được bảo vệ theo cơ chế riêng.
+For Config Server, consider a separate management port and administrative routes reachable only from the operations network. Configuration read endpoints for Config Clients remain protected under their own policy.
 
-## 13. Kiểm soát thông tin mà endpoint chẩn đoán trả về
+## 13. Controlling Information Returned by Diagnostic Endpoints
 
-Một endpoint GET không thay đổi trạng thái vẫn có thể tiết lộ dữ liệu nhạy cảm.
+A non-state-changing GET endpoint can still leak sensitive data.
 
-<code>/actuator/env</code> có thể cho biết property source, origin và giá trị cấu hình. <code>/actuator/configprops</code> có thể tiết lộ tên bean, prefix và các giá trị đã bind. Cần kiểm soát cả exposure lẫn cách hiển thị giá trị.
+<code>/actuator/env</code> can reveal property sources, origins, and configuration values. <code>/actuator/configprops</code> can reveal bean names, prefixes, and bound values. Control both exposure and value display.
 
-Ví dụ cấu hình hiển thị giá trị theo quyền xác thực, nếu phiên bản Spring Boot hỗ trợ:
+Example configuration restricting value display to authorized callers, if supported by your Spring Boot version:
 
 ~~~yaml
 management:
@@ -415,9 +415,9 @@ management:
       show-values: when-authorized
 ~~~
 
-Trong môi trường không cần xem giá trị, ưu tiên <code>never</code>. Nếu cho phép hiển thị khi đã xác thực, role cần được giới hạn cho nhóm vận hành thích hợp. Tên thuộc tính và origin cũng có thể nhạy cảm, vì vậy vẫn cần authorization ngay cả khi value đã được mask.
+Where viewing values is unnecessary, prefer <code>never</code>. If shown when authorized, restrict the role to the appropriate operations group. Property names and origins can also be sensitive, so authorization remains mandatory even when values are masked.
 
-Đối với health endpoint:
+For the health endpoint:
 
 ~~~yaml
 management:
@@ -426,36 +426,36 @@ management:
       show-details: when-authorized
 ~~~
 
-Chỉ công khai trạng thái tổng quát nếu cần health probe bên ngoài. Không hiển thị thông tin kết nối database, broker hoặc downstream cho mọi người gọi.
+Expose only aggregate status publicly when external health probes need it. Never display database, broker, or downstream connection details to arbitrary callers.
 
-Tên thuộc tính và tùy chọn hiển thị có thể khác theo phiên bản Spring Boot. Kiểm tra metadata và tài liệu phiên bản trước khi áp dụng.
+Property names and display options can differ across Spring Boot versions. Check your version's metadata and documentation before applying.
 
-## 14. Kiểm thử ma trận quyền truy cập
+## 14. Testing the Access Matrix
 
-Sau khi cấu hình exposure và SecurityFilterChain, hãy kiểm tra bằng danh tính đại diện cho từng vai trò.
+After configuring exposure and `SecurityFilterChain`, test using representative identities for each role.
 
-| Request | Danh tính | Kết quả mong đợi |
+| Request | Identity | Expected Result |
 |---|---|---|
-| GET health tổng quát | Anonymous | 200 nếu chính sách cho phép |
-| GET health details | Anonymous | Details bị ẩn hoặc bị từ chối |
-| GET Environment | Config Client đúng application | 200 trong phạm vi được cấp |
-| GET Environment của application khác | Config Client không có quyền | 403 hoặc bị từ chối theo policy |
-| POST encrypt | Secret operator có scope encrypt | Thành công |
-| POST decrypt | Chỉ encrypt scope | 403 |
-| POST decrypt | Secret custodian có scope decrypt | Thành công và được audit |
-| POST refresh | Release automation có scope refresh | Thành công |
-| POST busrefresh broadcast | Tài khoản chỉ có scope refresh cục bộ | 403 |
-| POST busrefresh destination hẹp | Bus operator được phép | Thành công theo policy |
-| POST refresh bằng session cookie, thiếu CSRF token | Operator đã đăng nhập | 403 |
-| POST refresh bằng session cookie, có CSRF token và quyền | Operator được cấp quyền | Thành công |
-| POST webhook sai chữ ký | Git provider giả mạo | 401/403 hoặc từ chối |
-| POST webhook chữ ký hợp lệ nhưng delivery bị replay | Webhook đã xử lý | Bị từ chối hoặc deduplicate |
+| GET aggregate health | Anonymous | 200 if policy permits |
+| GET health details | Anonymous | Details hidden or denied |
+| GET Environment | Config Client for matching app | 200 within granted scope |
+| GET another application's Environment | Unauthorized Config Client | 403 or denied per policy |
+| POST encrypt | Secret operator with encrypt scope | Succeeds |
+| POST decrypt | Encrypt scope only | 403 |
+| POST decrypt | Secret custodian with decrypt scope | Succeeds and is audited |
+| POST refresh | Release automation with refresh scope | Succeeds |
+| POST busrefresh broadcast | Account with local refresh scope only | 403 |
+| POST busrefresh narrow destination | Authorized Bus operator | Succeeds per policy |
+| POST refresh via session cookie, missing CSRF token | Logged-in operator | 403 |
+| POST refresh via session cookie, valid CSRF token and permission | Authorized operator | Succeeds |
+| POST webhook invalid signature | Spoofed Git provider | 401/403 or rejected |
+| POST webhook valid signature, replayed delivery | Already processed webhook | Rejected or deduplicated |
 
-Mã trạng thái chính xác có thể phụ thuộc authentication entry point, exception handler và gateway. Điều quan trọng là hành vi: anonymous không thực hiện được, authenticated nhưng thiếu quyền bị từ chối, request thiếu CSRF token không thay đổi trạng thái, và danh tính đúng chỉ thao tác được trong phạm vi đã cấp.
+Exact status codes may depend on authentication entry points, exception handlers, and gateways. What matters is behavior: anonymous callers cannot act, authenticated callers lacking permission are denied, requests missing a CSRF token cannot mutate state, and authorized identities operate only within their granted scope.
 
-### Kiểm thử bằng curl
+### Testing with curl
 
-Ví dụ gọi API bearer token với giá trị token giả:
+Example calling a bearer-token API with a placeholder token variable:
 
 ~~~bash
 curl --request POST \
@@ -465,7 +465,7 @@ curl --request POST \
   https://config-admin.internal/encrypt
 ~~~
 
-Không dùng token thật trong tài liệu, shell history dùng chung hoặc log CI. Khi kiểm thử, xác nhận cả trường hợp token thiếu scope:
+Never put real tokens into documentation, shared shell history, or CI logs. When testing, also verify a token lacking the required scope:
 
 ~~~bash
 curl --request POST \
@@ -475,28 +475,27 @@ curl --request POST \
   https://config-admin.internal/encrypt
 ~~~
 
-Request thứ hai phải bị từ chối vì danh tính chỉ có quyền đọc.
+The second request must be denied because the identity only has read permissions.
 
-## 15. Checklist trước khi mở endpoint quản trị
+## 15. Checklist Before Opening Administrative Endpoints
 
-- [ ] Đã lập danh sách route thực tế theo dependency và phiên bản.
-- [ ] Actuator dùng allowlist exposure, không expose wildcard.
-- [ ] <code>/encrypt</code>, <code>/decrypt</code> và <code>/monitor</code> có rule riêng; không nhầm chúng với Actuator exposure.
-- [ ] Endpoint đọc Environment chỉ cho Config Client đúng application/profile.
-- [ ] <code>/decrypt</code> có quyền riêng và audit chặt hơn <code>/encrypt</code>.
-- [ ] Refresh cục bộ và Bus refresh có authority riêng.
-- [ ] Authorization kiểm tra cả HTTP method và path/destination.
-- [ ] Có fallback deny-by-default cho route quản trị không được khai báo.
-- [ ] SecurityFilterChain có thứ tự và matcher không chồng lấn ngoài dự kiến.
-- [ ] Session/cookie-based admin giữ CSRF token cho POST/PUT/PATCH/DELETE.
-- [ ] CSRF chỉ được miễn trong API chain stateless không nhận credential tự động gửi từ browser.
-- [ ] HTTP Basic và mTLS không bị coi mặc định là miễn CSRF.
-- [ ] Webhook /monitor xác minh chữ ký, timestamp hoặc delivery ID và chống replay.
-- [ ] CORS allowlist không được dùng thay cho CSRF.
-- [ ] Management port nằm trong mạng phù hợp và vẫn có authentication/authorization.
-- [ ] Env/configprops/health details được mask hoặc giới hạn theo quyền.
-- [ ] Đã kiểm thử anonymous, sai scope, thiếu CSRF, đúng quyền và truy cập sai phạm vi.
-- [ ] Log và audit không chứa password, token, plaintext hoặc key.
+- [ ] Inventoried actual routes based on dependencies and version.
+- [ ] Actuator uses an exposure allowlist, no wildcard exposure.
+- [ ] <code>/encrypt</code>, <code>/decrypt</code>, and <code>/monitor</code> have dedicated rules; not confused with Actuator exposure.
+- [ ] Environment read endpoints restrict Config Clients to their matching application/profile.
+- [ ] <code>/decrypt</code> has separate permissions and stricter auditing than <code>/encrypt</code>.
+- [ ] Local refresh and Bus refresh have separate authorities.
+- [ ] Authorization checks both HTTP method and path/destination.
+- [ ] Deny-by-default fallback covers undeclared administrative routes.
+- [ ] `SecurityFilterChain` order and matchers do not overlap unexpectedly.
+- [ ] Session/cookie-based admin keeps CSRF tokens for POST/PUT/PATCH/DELETE.
+- [ ] CSRF is waived only in stateless API chains rejecting browser ambient credentials.
+- [ ] HTTP Basic and mTLS are not assumed CSRF-exempt by default.
+- [ ] Webhook `/monitor` verifies signatures, timestamps or delivery IDs, and prevents replay.
+- [ ] CORS allowlist is not used as a substitute for CSRF.
+- [ ] Management port is on the proper network and still enforces authentication/authorization.
+- [ ] `env`/`configprops`/health details are masked or restricted by permissions.
+- [ ] Tested anonymous, wrong scope, missing CSRF, authorized access, and out-of-scope access.
+- [ ] Logs and audits contain no passwords, tokens, plaintext secrets, or keys.
 
-Exposure, authorization và CSRF giải quyết ba lớp rủi ro khác nhau. Hãy bắt đầu bằng allowlist endpoint nhỏ nhất, gắn quyền cụ thể theo method và path, giữ CSRF cho luồng xác thực dựa trên cookie, và chỉ miễn CSRF trong một API chain stateless có credential tường minh. Với Config Server, đặc biệt bảo vệ <code>/decrypt</code>, các endpoint refresh, webhook <code>/monitor</code> và endpoint đọc Environment; kiểm thử ma trận truy cập sau mỗi thay đổi để chắc chắn không có route quản trị nào được mở rộng quyền ngoài dự kiến.
-
+Exposure, authorization, and CSRF address three distinct layers of risk. Start with the smallest endpoint allowlist, bind specific permissions by method and path, retain CSRF for cookie-authenticated flows, and waive CSRF only in a stateless API chain using explicit credentials. On Config Server, pay special attention to protecting <code>/decrypt</code>, refresh endpoints, the <code>/monitor</code> webhook, and Environment read endpoints; test your access matrix after every change to ensure no administrative route unintentionally widens permissions.

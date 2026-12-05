@@ -1,43 +1,43 @@
-# Alias, referral và khác biệt giữa dữ liệu cục bộ với dữ liệu được trỏ tới
+# Aliases, Referrals, and the Difference Between Local Data and Referenced Data
 
-Khi tìm kiếm một nhân viên trong thư mục LDAP, ứng dụng có thể gặp ba tình huống: **entry thật nằm ngay trong vùng dữ liệu đang tra cứu**, **một alias trỏ tới entry khác**, hoặc **máy chủ trả về referral chỉ nơi tiếp tục truy cập**. Cả ba đều có thể trông giống “tìm thêm ở chỗ khác”, nhưng ý nghĩa, kết quả trả về và trách nhiệm của client hoàn toàn khác nhau.
+When searching for an employee in an LDAP directory, an application can encounter three situations: **a real entry located directly inside the data region being queried**, **an alias pointing to another entry**, or **the server returning a referral indicating where to continue the request**. All three might seem like "looking elsewhere", yet their meanings, returned results, and client responsibilities are completely different.
 
-Trong Spring LDAP, nhầm lẫn những tình huống này có thể khiến `LdapTemplate` trả về dữ liệu khác dự kiến, bỏ sót kết quả, truy cập nhầm máy chủ, hoặc phát sinh lỗi referral khó chẩn đoán. Bài học thuộc phần **LDAP nền tảng**, giúp người học nhận diện alias/referral, phân biệt dữ liệu trực tiếp với dữ liệu được tham chiếu, và thiết kế truy vấn an toàn trước khi tiến tới cấu hình `ContextSource`, xác thực, TLS, pooling và kiểm thử.
+In Spring LDAP, confusing these situations can cause `LdapTemplate` to return unexpected data, miss results, contact the wrong server, or trigger hard-to-diagnose referral errors. This lesson belongs to the **LDAP Foundations** section, helping you identify aliases and referrals, distinguish direct data from referenced data, and design safe queries before moving on to configuring `ContextSource`, authentication, TLS, pooling, and testing.
 
-## 1. Bắt đầu từ entry và naming context
+## 1. Starting from Entries and Naming Contexts
 
-Mỗi entry LDAP có một **Distinguished Name (DN)** xác định vị trí trong **Directory Information Tree (DIT)**. Chẳng hạn:
+Each LDAP entry has a **Distinguished Name (DN)** identifying its location in the **Directory Information Tree (DIT)**. For example:
 
 ~~~text
 dc=example,dc=org
 ├── ou=people
-│   └── uid=linh                  (entry người dùng thật)
+│   └── uid=linh                  (real user entry)
 ├── ou=shortcuts
-│   └── cn=contact-linh          (alias tới uid=linh)
-└── ou=partners                  (điểm tham chiếu sang vùng dữ liệu khác)
+│   └── cn=contact-linh          (alias to uid=linh)
+└── ou=partners                  (reference point to another data region)
 ~~~
 
-Trong tình huống minh họa:
+In this illustrative scenario:
 
-- `uid=linh,ou=people,dc=example,dc=org` chứa trực tiếp các thuộc tính như `uid`, `cn`, `mail`; đó là **entry dữ liệu thật**.
-- `cn=contact-linh,ou=shortcuts,dc=example,dc=org` có DN riêng nhưng chứa thông tin **trỏ tới một DN khác**; nó là **alias entry**.
-- `ou=partners,dc=example,dc=org` có thể được quản trị máy chủ LDAP cấu hình để hướng truy vấn sang một naming context khác qua **referral**.
+- `uid=linh,ou=people,dc=example,dc=org` directly holds attributes such as `uid`, `cn`, and `mail`; it is a **real data entry**.
+- `cn=contact-linh,ou=shortcuts,dc=example,dc=org` has its own DN but carries information **pointing to another DN**; it is an **alias entry**.
+- `ou=partners,dc=example,dc=org` may be configured by the LDAP server administrator to direct queries to another naming context via a **referral**.
 
-Một **naming context** (còn gọi là naming partition/suffix tùy hệ triển khai) là phần cây thư mục mà máy chủ phục vụ như một vùng tên có thẩm quyền. Hai suffix có thể nằm trên cùng máy chủ hoặc các máy chủ khác nhau. Do đó, **“cục bộ” là nơi máy chủ đang xử lý truy vấn quản lý dữ liệu**, không nhất thiết là một cơ sở dữ liệu vật lý duy nhất.
+A **naming context** (also called a naming partition or suffix depending on the implementation) is a portion of the directory tree served by a server as an authoritative namespace. Two suffixes may reside on the same server or on different servers. Therefore, **"local" means data managed by the server currently handling the query**, not necessarily a single physical database.
 
-| Tình huống | Bản chất | Dữ liệu hiển thị cho client |
+| Situation | Nature | Data Visible to Client |
 | --- | --- | --- |
-| Entry thật | Thuộc tính của đối tượng được lưu và phục vụ trong thư mục | Entry và các thuộc tính được cấp quyền đọc |
-| Alias | Một entry có DN riêng, chứa `aliasedObjectName` là DN đích | Alias hoặc entry đích, **phụ thuộc chính sách dereference** |
-| Referral | Thông tin tham chiếu đến vị trí LDAP khác có thể xử lý yêu cầu | Referral/LDAP URL, hoặc kết quả tiếp theo nếu client chủ động theo referral |
+| Real entry | Object attributes stored and served in the directory | The entry and attributes permitted for reading |
+| Alias | An entry with its own DN containing `aliasedObjectName` as the target DN | The alias or the target entry, **depending on dereference policy** |
+| Referral | Reference information pointing to another LDAP location that can handle the request | Referral/LDAP URL, or subsequent results if the client actively follows the referral |
 
-**Phân biệt then chốt:** Alias biểu thị một **tên thay thế** cho một đối tượng trong hệ thống tên LDAP; referral biểu thị **nơi tiếp tục xử lý yêu cầu**. Cả hai đều không đồng nghĩa sao chép nội dung entry đích vào vị trí trỏ.
+**Key distinction:** An alias represents an **alternative name** for an object in the LDAP naming system; a referral indicates **where to continue processing the request**. Neither means copying the target entry's contents into the pointing location.
 
-## 2. Alias: tên thay thế cho entry
+## 2. Alias: An Alternative Name for an Entry
 
-### 2.1. Cấu trúc alias entry
+### 2.1. Structure of an Alias Entry
 
-LDAP có object class `alias` cùng thuộc tính bắt buộc `aliasedObjectName` để lưu DN của đối tượng được tham chiếu. Ví dụ LDIF minh họa:
+LDAP provides the `alias` object class together with the required `aliasedObjectName` attribute to store the DN of the referenced object. Illustrative LDIF example:
 
 ~~~ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -58,33 +58,33 @@ cn: contact-linh
 aliasedObjectName: uid=linh,ou=people,dc=example,dc=org
 ~~~
 
-Ở đây:
+Here:
 
-- DN `cn=contact-linh,ou=shortcuts,dc=example,dc=org` định danh **chính alias**.
-- Thuộc tính `aliasedObjectName` chứa **DN đích**, `uid=linh,ou=people,dc=example,dc=org`.
-- Tên `contact-linh` chỉ là một điểm truy cập thuận tiện; cập nhật `mail` ở entry đích không đòi hỏi “đồng bộ” một bản sao `mail` trên alias.
+- The DN `cn=contact-linh,ou=shortcuts,dc=example,dc=org` identifies **the alias itself**.
+- The `aliasedObjectName` attribute holds the **target DN**, `uid=linh,ou=people,dc=example,dc=org`.
+- The name `contact-linh` is simply a convenient access point; updating `mail` on the target entry does not require "synchronizing" a copy of `mail` onto the alias.
 
-Ví dụ giả định các entry cha `dc=example,dc=org`, `ou=people` và `ou=shortcuts` đã tồn tại. `extensibleObject` được dùng để minh họa khả năng gắn `cn` với alias; máy chủ thực tế có thể có quy tắc schema hoặc hạn chế riêng đối với alias. Không phải sản phẩm LDAP nào cũng hỗ trợ cùng mức độ các alias entry.
+The example assumes parent entries `dc=example,dc=org`, `ou=people`, and `ou=shortcuts` already exist. `extensibleObject` is used to illustrate attaching `cn` to the alias; real servers may enforce specific schema rules or restrictions on aliases. Not every LDAP product supports alias entries to the same extent.
 
-**Alias không phải một bản ghi người dùng khác.** Không nên đếm một alias như một tài khoản độc lập, áp chính sách tài khoản riêng cho alias, hoặc giả định các thuộc tính của đích nằm sẵn trên alias khi không dereference.
+**An alias is not another user record.** Do not count an alias as a separate account, apply separate account policies to an alias, or assume the target's attributes are already present on the alias when not dereferencing.
 
-### 2.2. Dereference alias thay đổi kết quả search như thế nào?
+### 2.2. How Does Alias Dereferencing Change Search Results?
 
-Khi thực hiện LDAP `SearchRequest`, client có thể truyền chính sách **derefAliases**. Bốn giá trị chuẩn:
+When issuing an LDAP `SearchRequest`, a client can pass a **derefAliases** policy. The four standard values are:
 
-| Tùy chọn LDAP | Giá trị | Ý nghĩa |
+| LDAP Option | Value | Meaning |
 | --- | --- | --- |
-| `neverDerefAliases` | `0` | Không tự giải alias khi tìm kiếm |
-| `derefInSearching` | `1` | Giải alias gặp phải trong quá trình duyệt tập kết quả |
-| `derefFindingBaseObj` | `2` | Giải alias nếu **base DN** của search là alias |
-| `derefAlways` | `3` | Giải alias cả ở base và khi duyệt tìm kiếm |
+| `neverDerefAliases` | `0` | Do not automatically resolve aliases while searching |
+| `derefInSearching` | `1` | Resolve aliases encountered while traversing the result set |
+| `derefFindingBaseObj` | `2` | Resolve an alias if the search's **base DN** itself is an alias |
+| `derefAlways` | `3` | Resolve aliases both at the base and while traversing search results |
 
-Hai khía cạnh cần tách riêng:
+Two aspects must be separated:
 
-1. **Base object**: client bắt đầu search tại DN nào? Nếu base chính là alias, tùy chọn `derefFindingBaseObj` ảnh hưởng việc tìm base đích.
-2. **Các entry gặp trên đường duyệt**: khi search dưới một nhánh chứa alias, `derefInSearching` ảnh hưởng việc máy chủ tìm theo đích thay vì xem alias là entry thông thường.
+1. **Base object**: at which DN does the client start the search? If the base itself is an alias, `derefFindingBaseObj` affects resolving the target base.
+2. **Entries encountered during traversal**: when searching under a branch containing aliases, `derefInSearching` affects whether the server follows through to the target instead of treating the alias as a regular entry.
 
-Ví dụ truy vấn minh họa:
+Illustrative search query:
 
 ~~~text
 Search base: ou=shortcuts,dc=example,dc=org
@@ -93,44 +93,44 @@ Filter:      (objectClass=*)
 derefAliases: neverDerefAliases
 ~~~
 
-Với cấu hình không dereference, kết quả phù hợp có thể là **entry alias** `cn=contact-linh,...`, chứa `aliasedObjectName` chứ không tự xuất hiện `mail` của nhân viên. Nếu bật dereference trong tìm kiếm, máy chủ có thể duyệt tới entry `uid=linh,ou=people,...` và trả về DN/thuộc tính của **đích** theo quy tắc tìm kiếm, quyền truy cập và cách triển khai.
+With dereferencing disabled, a matching result may be the **alias entry** `cn=contact-linh,...`, containing `aliasedObjectName` without automatically surfacing the employee's `mail`. If dereferencing during search is enabled, the server may follow through to `uid=linh,ou=people,...` and return the **target's** DN and attributes subject to search rules, access permissions, and server implementation.
 
-Kết quả cụ thể còn phụ thuộc việc server hỗ trợ dereference, search scope, ACL và alias có hợp lệ hay không. Alias không đảm bảo client luôn nhận đúng một kết quả hoặc luôn có thể vượt qua giới hạn vùng tên.
+Exact results also depend on whether the server supports dereferencing, the search scope, ACLs, and whether the alias is valid. An alias does not guarantee the client will always receive exactly one result or bypass namespace boundaries.
 
-### 2.3. Những tình huống cần chú ý
+### 2.3. Situations Requiring Caution
 
-- **Đích không tồn tại hoặc không thể truy cập:** dereference có thể thất bại; đừng mặc định alias luôn còn hiệu lực sau khi entry đích bị xóa hoặc chuyển DN.
-- **Vòng tham chiếu:** alias trỏ vòng hoặc những cấu trúc không hợp lệ có thể gây lỗi; máy chủ có trách nhiệm thực thi các ràng buộc và giới hạn liên quan.
-- **Quyền truy cập:** đọc được alias chưa có nghĩa được đọc thông tin nhạy cảm của entry đích. ACL vẫn có hiệu lực.
-- **Đổi DN đích:** nếu quy trình quản trị không duy trì tham chiếu, `aliasedObjectName` có thể trở nên lỗi thời.
-- **Khác biệt sản phẩm:** một số server không triển khai alias theo cách giống OpenLDAP; không đưa ra giả định chỉ từ tên sản phẩm hay object class.
+- **Target missing or inaccessible:** dereferencing can fail; do not assume an alias remains valid after the target entry is deleted or moved to a new DN.
+- **Reference loops:** circular aliases or invalid structures can cause errors; the server is responsible for enforcing related constraints and limits.
+- **Access permissions:** permission to read an alias does not mean permission to read sensitive attributes on the target entry. ACLs still apply.
+- **Target DN changes:** if administrative processes do not maintain references, `aliasedObjectName` can become stale.
+- **Product differences:** some servers do not implement aliases the same way OpenLDAP does; do not make assumptions solely from product names or object classes.
 
-Trong giao thức LDAP có các mã lỗi như `aliasProblem (33)` và `aliasDereferencingProblem (36)`. Ý nghĩa chính xác của lỗi và kiểu ngoại lệ ứng dụng nhận được phụ thuộc vào thao tác, server và lớp thư viện Java đang sử dụng.
+The LDAP protocol defines error codes such as `aliasProblem (33)` and `aliasDereferencingProblem (36)`. The exact meaning of an error and the exception type received by the application depend on the operation, server, and Java library layer in use.
 
-## 3. Referral: thông tin chỉ nơi tiếp tục truy cập
+## 3. Referral: Information Pointing Where to Continue Access
 
-### 3.1. Referral không phải alias
+### 3.1. A Referral Is Not an Alias
 
-Giả sử LDAP server `directory.example.org` phục vụ `dc=example,dc=org`, còn dữ liệu của đối tác được quản trị trong `dc=partner,dc=example` tại `directory.partner.example`. Máy chủ thứ nhất có thể trả về **referral** khi client truy vấn tới vùng dữ liệu không thuộc trách nhiệm của nó.
+Suppose LDAP server `directory.example.org` serves `dc=example,dc=org`, while partner data is managed under `dc=partner,dc=example` at `directory.partner.example`. The first server may return a **referral** when a client queries a data region outside its responsibility.
 
-Một referral có thể chứa LDAP URL, ví dụ:
+A referral can contain an LDAP URL, for example:
 
 ~~~text
 ldap://directory.partner.example/ou=people,dc=partner,dc=example
 ~~~
 
-URL chỉ **điểm LDAP và DN tham chiếu**. LDAP URL có thể còn biểu diễn danh sách thuộc tính, scope, filter hoặc extension tùy trường hợp. Ví dụ dùng `ldap://` chỉ để làm rõ cú pháp; **không được tự động chuyển mật khẩu hoặc dữ liệu nhạy cảm qua kết nối không mã hóa** khi triển khai thật.
+The URL specifies the **referenced LDAP endpoint and DN**. An LDAP URL may also express attribute lists, scope, filter, or extensions depending on the case. The example uses `ldap://` only to clarify syntax; **never automatically transmit passwords or sensitive data over unencrypted connections** in real deployments.
 
-Referral có thể xuất hiện dưới hai dạng phổ biến ở cấp giao thức:
+Referrals can appear in two common forms at the protocol level:
 
-1. **`referral` result code (10):** LDAP server báo yêu cầu cần được xử lý ở nơi khác và cung cấp các URL tham chiếu.
-2. **`SearchResultReference`:** trong một phép search, server có thể trả các tham chiếu để client tiếp tục tìm ở vùng khác, bên cạnh những entry tìm được cục bộ.
+1. **`referral` result code (10):** the LDAP server indicates the request must be handled elsewhere and provides referral URLs.
+2. **`SearchResultReference`:** during a search operation, the server may return references for the client to continue searching in another region alongside locally found entries.
 
-Đây là các phần của **kết quả giao thức**, không phải cùng kiểu dữ liệu với `SearchResultEntry` thông thường. Một truy vấn có thể tìm được vài entry cục bộ **và** gặp referral cho nhánh khác; không nên diễn giải referral thành “không có dữ liệu”.
+These are parts of the **protocol response**, not the same data type as a regular `SearchResultEntry`. A query may return several local entries **and** encounter a referral for another branch; do not interpret a referral as "no data".
 
-### 3.2. Referral entry trong thư mục
+### 3.2. Referral Entries in the Directory
 
-Một số dịch vụ thư mục cho phép lưu **referral entry** để đại diện cho vị trí tham chiếu. Ví dụ mang tính minh họa, phụ thuộc server/schema:
+Some directory services allow storing a **referral entry** to represent a referenced location. Illustrative example, subject to server/schema support:
 
 ~~~ldif
 dn: ou=partners,dc=example,dc=org
@@ -141,77 +141,77 @@ ou: partners
 ref: ldap://directory.partner.example/ou=people,dc=partner,dc=example
 ~~~
 
-Thuộc tính `ref` chứa URL của điểm được giới thiệu. Với server hỗ trợ referral entry, khi client truy cập vùng đó, server có thể phát referral thay vì trả entry có `objectClass=referral` như dữ liệu bình thường. Nếu cần quản trị và đọc chính referral entry, có thể cần cơ chế **ManageDsaIT control** (nếu server hỗ trợ), thay vì tìm kiếm thông thường.
+The `ref` attribute holds the URL of the referred target. On servers supporting referral entries, when a client accesses that area, the server may issue a referral instead of returning the `objectClass=referral` entry as ordinary data. To administer and read the referral entry itself, a mechanism like the **ManageDsaIT control** (if supported by the server) may be needed instead of a regular search.
 
-**Không được đồng nhất referral entry với mọi `SearchResultReference`**: tham chiếu ở cấp giao thức có thể sinh ra do cấu hình naming context hoặc chính sách của server, kể cả khi client không nhìn thấy entry referral theo kiểu LDIF minh họa.
+**Do not equate referral entries with all `SearchResultReference` responses**: protocol-level referrals can be generated from naming-context configuration or server policy, even when the client does not see an LDIF referral entry like the illustration.
 
-### 3.3. Theo referral (referral chasing) có nghĩa gì?
+### 3.3. What Does Referral Chasing Mean?
 
-Client nhận referral có thể lựa chọn:
+A client receiving a referral can choose to:
 
-- **Không theo:** báo kết quả có referral, giữ URL làm thông tin định tuyến/khắc phục sự cố và trả về một trạng thái rõ ràng.
-- **Theo có kiểm soát:** kiểm tra URL và chính sách tin cậy, kết nối đến điểm được chỉ, thực hiện lại thao tác cần thiết, rồi tổng hợp kết quả phù hợp.
-- **Theo tự động thông qua LDAP provider:** nhờ thư viện thực hiện một phần quy trình, nhưng vẫn phải biết chính sách xác thực, TLS, vòng lặp và cách xử lý lỗi.
+- **Not follow:** report that the result contains a referral, retain the URL for routing/troubleshooting, and return an explicit status.
+- **Follow with controls:** validate the URL and trust policy, connect to the referred endpoint, re-execute the necessary operation, and aggregate results appropriately.
+- **Follow automatically via the LDAP provider:** let the library handle part of the workflow, while still accounting for authentication, TLS, loops, and error handling policies.
 
-Việc theo referral phát sinh **yêu cầu mạng mới**. Máy chủ được trỏ tới có thể có chứng chỉ, tài khoản dịch vụ, ACL, schema, giới hạn truy vấn và chính sách bảo mật khác. **Không mặc nhiên tái sử dụng credential của máy chủ gốc với máy chủ bất kỳ có trong referral**. Cần allowlist đích tin cậy, xác minh TLS, giới hạn độ sâu/số lần chuyển hướng, timeout và phương án xử lý vòng lặp.
+Chasing a referral triggers **new network requests**. The target server may have different certificates, service accounts, ACLs, schemas, query limits, and security policies. **Never blindly reuse the origin server's credentials against any arbitrary server listed in a referral.** You need a trusted destination allowlist, TLS verification, hop/depth limits, timeouts, and loop-handling safeguards.
 
-Một referral không bắt buộc phải hướng sang máy chủ vật lý khác; nó có thể chỉ một naming context khác trên cùng hạ tầng. Điểm quan trọng là **máy chủ đang trả lời không trực tiếp trả dữ liệu đó như một entry cục bộ của yêu cầu hiện tại**.
+A referral does not have to point to a different physical server; it can point to another naming context within the same infrastructure. The crucial point is that **the responding server does not directly return that data as a local entry for the current request**.
 
-## 4. So sánh ba kiểu kết quả bằng ví dụ
+## 4. Comparing the Three Result Types with an Example
 
-Giả sử có hai nhánh nội bộ và một nhánh đối tác:
+Suppose there are two internal branches and one partner branch:
 
 ~~~mermaid
 flowchart LR
-    C["Ứng dụng Spring LDAP"] -->|"Search ou=people"| S["LDAP server A"]
+    C["Spring LDAP Application"] -->|"Search ou=people"| S["LDAP server A"]
     S -->|"SearchResultEntry: uid=linh"| C
     C -->|"Search ou=shortcuts"| S
-    A["Alias: cn=contact-linh"] -.->|"aliasedObjectName"| P["Entry thật: uid=linh"]
+    A["Alias: cn=contact-linh"] -.->|"aliasedObjectName"| P["Real entry: uid=linh"]
     S --> A
     S --> P
     C -->|"Search ou=partners"| S
     S -.->|"Referral: LDAP URL"| C
-    C -.->|"Chỉ khi chính sách cho phép"| B["LDAP server / naming context B"]
+    C -.->|"Only if policy permits"| B["LDAP server / naming context B"]
 ~~~
 
-| Câu hỏi | Dữ liệu cục bộ | Alias | Referral |
+| Question | Local Data | Alias | Referral |
 | --- | --- | --- | --- |
-| Đang đọc gì? | Thuộc tính của entry được trả trực tiếp | Alias entry hoặc entry đích tùy dereference | URL/chỉ dẫn tiếp tục truy vấn, hoặc dữ liệu từ điểm được theo |
-| Có DN tại nhánh đang tìm? | Có DN của entry thật | Có DN riêng của alias | Có thể có referral entry, nhưng client thường thấy tham chiếu giao thức |
-| Có tự tạo bản sao đối tượng không? | Không áp dụng | Không | Không |
-| Có cần kết nối server khác? | Không vì chính entry đang được server phục vụ | Không phải chức năng của alias | Có thể cần, phụ thuộc URL và nơi lưu naming context |
-| Có bị chi phối bởi ACL? | Có | Có trên alias/đích theo quy tắc server | Có ở cả điểm bắt đầu và đích khi client tiếp tục |
-| Client cần quyết định gì? | Chọn filter/attribute/scope | Có dereference, đọc alias hay đích? | Có theo referral, tới đâu, bằng thông tin đăng nhập nào? |
+| What is being read? | Attributes of the entry returned directly | Alias entry or target entry depending on dereferencing | URL/instruction to continue querying, or data from the followed endpoint |
+| Is there a DN at the searched branch? | Yes, the real entry's DN | Yes, the alias's own DN | There may be a referral entry, though clients typically see protocol references |
+| Does it create a duplicate copy of the object? | Not applicable | No | No |
+| Does it require connecting to another server? | No, because the entry itself is served by the server | Not a function of an alias | Possibly, depending on the URL and where the naming context lives |
+| Is it governed by ACLs? | Yes | Yes, on the alias and/or target per server rules | Yes, at both the origin and target when the client continues |
+| What must the client decide? | Filter, attributes, and scope | Whether to dereference, and whether to read alias or target | Whether to chase the referral, where to go, and with which credentials |
 
-**Ví dụ “thấy DN” không đồng nghĩa “có dữ liệu”:** Nếu một kết quả search chỉ cung cấp `aliasedObjectName`, bạn chưa chắc đã đọc được `mail` ở DN đích. Nếu kết quả là referral URL, bạn chưa nhận được entry đích nào cả. Chỉ khi server trả `SearchResultEntry` chứa thuộc tính được phép đọc, ứng dụng mới có chính dữ liệu cần thiết.
+**Example: "seeing a DN" does not mean "having the data":** If a search result only provides `aliasedObjectName`, you are not guaranteed to have read `mail` from the target DN. If the result is a referral URL, you have not received any target entry at all. Only when the server returns a `SearchResultEntry` containing readable attributes does the application actually have the needed data.
 
-## 5. Search scope, filter và DN kết hợp với alias/referral
+## 5. Search Scope, Filters, and DNs Combined with Aliases/Referrals
 
-Một search LDAP được xác định tối thiểu bởi **base DN**, **scope**, **filter**, **thuộc tính yêu cầu**, cùng những thiết lập bổ sung như **derefAliases**, thời gian chờ và giới hạn kết quả.
+An LDAP search is minimally defined by **base DN**, **scope**, **filter**, and **requested attributes**, along with additional settings such as **derefAliases**, timeouts, and result limits.
 
 ~~~text
 Base DN:       dc=example,dc=org
 Scope:         SUBTREE
 Filter:        (&(objectClass=inetOrgPerson)(uid=linh))
 Attributes:    uid, cn, mail
-Deref aliases: neverDerefAliases (minh họa)
+Deref aliases: neverDerefAliases (illustrative)
 ~~~
 
-Với dereference tắt, filter chỉ nhận các entry khớp điều kiện; alias dùng `objectClass=alias` sẽ không tự biến thành một `inetOrgPerson`. Bật dereference có thể làm search xét tới đối tượng đích. Nếu có referral tới nhánh khác, client còn phải quyết định có truy vấn bên đó hay không; chỉ đổi `derefAliases` **không** đồng nghĩa đã bật referral chasing.
+With dereferencing disabled, the filter only matches entries satisfying the condition; an alias using `objectClass=alias` does not automatically turn into an `inetOrgPerson`. Enabling dereferencing can cause the search to evaluate the target object. If there is a referral to another branch, the client still has to decide whether to query there; merely changing `derefAliases` **does not** enable referral chasing.
 
-Một số nguyên tắc thiết kế:
+Several design principles:
 
-1. **Giới hạn base DN và scope** theo nhu cầu; không tra cứu cả cây khi chỉ cần `ou=people`.
-2. **Dùng filter builder** để tạo điều kiện từ input người dùng, tránh LDAP injection; escaping cho filter khác escaping cho DN.
-3. **Không đồng nhất DN của alias với DN của người dùng thật** khi tạo khóa tham chiếu hoặc phân quyền.
-4. **Chỉ tổng hợp kết quả từ nhiều máy chủ** khi đã xác định được danh tính, tính duy nhất, quyền đọc và thứ tự ưu tiên của các nguồn dữ liệu.
-5. **Phân biệt dữ liệu thiếu với dữ liệu chưa thể lấy** do referral, ACL, timeout hoặc lỗi mạng.
+1. **Limit the base DN and scope** to what is needed; do not search the entire tree when only `ou=people` is required.
+2. **Use a filter builder** to construct conditions from user input, preventing LDAP injection; filter escaping differs from DN escaping.
+3. **Do not equate an alias DN with a real user's DN** when building reference keys or authorization checks.
+4. **Aggregate results across multiple servers** only after establishing identity, uniqueness, read permissions, and source precedence.
+5. **Distinguish missing data from data that could not be fetched** due to referrals, ACLs, timeouts, or network errors.
 
-## 6. Trong Spring LDAP, xử lý như thế nào?
+## 6. How Should This Be Handled in Spring LDAP?
 
-### 6.1. `LdapTemplate` truy vấn entry, nhưng không quyết định chính sách referral thay bạn
+### 6.1. `LdapTemplate` Queries Entries, but Does Not Decide Referral Policy for You
 
-Ví dụ Java sau tìm tài khoản từ nhánh người dùng, dùng `LdapQueryBuilder` tạo filter thay vì ghép chuỗi:
+The following Java example searches for an account under the people branch, using `LdapQueryBuilder` to build the filter instead of string concatenation:
 
 ~~~java
 import java.util.List;
@@ -246,81 +246,81 @@ public class EmployeeDirectoryReader {
 }
 ~~~
 
-Ví dụ giả định `ContextSource` đã đặt base DN `dc=example,dc=org`, nên `ou=people` trong query là DN **tương đối**. `AttributesMapper` chỉ ánh xạ thuộc tính được trả về và được phép đọc. Trong thực tế cần xử lý attribute vắng mặt, nhiều kết quả trùng định danh, quy tắc về DN và ngoại lệ từ server.
+The example assumes `ContextSource` already sets base DN `dc=example,dc=org`, so `ou=people` in the query is a **relative** DN. `AttributesMapper` only maps attributes that are returned and permitted for reading. In production code, handle missing attributes, multiple matching results, DN rules, and server exceptions.
 
-Đoạn code **không tự đặt chế độ dereference alias**, **không tự bảo đảm referral được theo an toàn** và không thực hiện xác thực người dùng. Chính sách truy cập phụ thuộc vào `ContextSource`, LDAP provider, `SearchControls`/request tương ứng và cấu hình của server.
+This code **does not automatically set the alias dereference mode**, **does not automatically ensure referrals are followed safely**, and does not perform user authentication. Access behavior depends on `ContextSource`, the LDAP provider, the corresponding `SearchControls`/request, and server configuration.
 
-### 6.2. Hai nhóm cấu hình phải suy nghĩ riêng
+### 6.2. Two Configuration Groups to Reason About Separately
 
-| Nhóm | Ý nghĩa | Ví dụ trong LDAP/JNDI |
+| Group | Meaning | Example in LDAP/JNDI |
 | --- | --- | --- |
-| **Alias dereference** | Alias có được giải khi tìm base và/hoặc khi duyệt search không? | LDAP search `derefAliases`; với JNDI LDAP provider có thể có thiết lập `java.naming.ldap.derefAliases` với các giá trị như `never`, `searching`, `finding`, `always` |
-| **Referral handling** | Client bỏ qua, tự theo hoặc yêu cầu đưa referral ra để ứng dụng xử lý? | JNDI `Context.REFERRAL` (`java.naming.referral`) thường nhận `ignore`, `follow`, `throw` |
+| **Alias dereference** | Are aliases resolved when locating the base and/or while traversing the search? | LDAP search `derefAliases`; with the JNDI LDAP provider, this can be configured via `java.naming.ldap.derefAliases` with values such as `never`, `searching`, `finding`, `always` |
+| **Referral handling** | Should the client ignore referrals, follow them automatically, or surface them for the application to handle? | JNDI `Context.REFERRAL` (`java.naming.referral`) commonly takes `ignore`, `follow`, `throw` |
 
-Đây là **hai chính sách khác nhau**. Mặc định và hỗ trợ cụ thể tùy JDK/LDAP provider, phiên bản Spring LDAP và máy chủ. Khi cấu hình `LdapContextSource`, cần đọc tài liệu của đúng phiên bản được dùng và kiểm chứng bằng test tích hợp; không sao chép một giá trị property từ JNDI sang Spring mà chưa xác định đường truyền cấu hình.
+These are **two separate policies**. Defaults and exact support vary by JDK/LDAP provider, Spring LDAP version, and server. When configuring `LdapContextSource`, consult the documentation for the exact version in use and verify with integration tests; never copy a property value from JNDI into Spring without confirming how configuration properties are passed.
 
-Với JNDI, `throw` cho referral có thể khiến provider báo ngoại lệ cần được xử lý có chủ đích. `follow` có thể thực hiện truy vấn tới máy chủ khác. `ignore` không nên được hiểu là “mọi dữ liệu đã được lấy đầy đủ”; một số tình huống còn gây **partial result**. Spring LDAP thường chuyển đổi ngoại lệ JNDI thành hệ ngoại lệ truy cập LDAP của Spring, vì thế không được giả định `javax.naming.ReferralException` luôn đi thẳng tới service.
+With JNDI, `throw` on referrals can cause the provider to raise an exception that must be handled intentionally. `follow` can issue queries to other servers. `ignore` should not be interpreted as "all data was retrieved completely"; some situations still produce a **partial result**. Spring LDAP normally translates JNDI exceptions into Spring's LDAP data-access exception hierarchy, so do not assume `javax.naming.ReferralException` always propagates raw to the service layer.
 
-**Không nên bật `LdapTemplate#setIgnorePartialResultException(true)` chỉ để che lỗi.** Tùy hệ thống, lựa chọn này có thể làm mất dấu kết quả chưa hoàn chỉnh. Chỉ dùng khi đã hiểu rõ trường hợp server cụ thể và chấp nhận bỏ qua phần dữ liệu không truy xuất được.
+**Do not enable `LdapTemplate#setIgnorePartialResultException(true)` merely to silence errors.** Depending on the system, that setting can hide incomplete results. Use it only when you understand the exact server behavior and accept skipping unreachable portions of data.
 
-### 6.3. Chọn chính sách thực tế
+### 6.3. Choosing a Practical Policy
 
-Đối với ứng dụng chỉ cần người dùng nội bộ từ một suffix đáng tin cậy, cách tiếp cận thường dễ kiểm soát là:
+For applications that only need internal users from a trusted suffix, a straightforward and controllable approach is usually:
 
-- Cấu hình `LdapContextSource` trỏ tới máy chủ đáng tin cậy bằng **LDAPS hoặc StartTLS**; xác minh hostname và chứng chỉ TLS.
-- Dùng tài khoản bind tối thiểu quyền, lấy secret từ kho cấu hình bảo mật, không đưa credential vào source code và log.
-- Chọn base DN giới hạn trong vùng dữ liệu thực sự quản lý; quyết định rõ có sử dụng alias hay không.
-- Khi gặp referral, chỉ theo nếu ứng dụng cần dữ liệu từ suffix khác **và** có chính sách kiểm tra đích, TLS, credentials, timeout và giới hạn hop.
-- Trả trạng thái riêng cho “không có entry”, “bị từ chối quyền”, “đang có referral chưa xử lý” và “lỗi kết nối”, tránh coi tất cả là danh sách rỗng.
+- Configure `LdapContextSource` pointing to a trusted server over **LDAPS or StartTLS**; verify the hostname and TLS certificate.
+- Use a least-privilege bind account, retrieve secrets from a secure configuration store, and never place credentials in source code or logs.
+- Choose a base DN bounded to the data region you actually manage; decide explicitly whether aliases are used.
+- When encountering a referral, follow it only if the application requires data from another suffix **and** enforces destination allowlisting, TLS checks, credentials policy, timeouts, and hop limits.
+- Return distinct states for "entry not found", "access denied", "unhandled referral present", and "connection error", avoiding collapsing all of them into an empty list.
 
-Các tiện ích Spring LDAP như `LdapClient` hoặc LDAP ODM giúp cách viết thao tác và ánh xạ dữ liệu rõ ràng hơn, nhưng **không loại bỏ** các quyết định cấp giao thức về alias, referral, ACL và TLS.
+Spring LDAP utilities such as `LdapClient` or LDAP ODM make writing operations and mapping data cleaner, yet **do not eliminate** protocol-level decisions around aliases, referrals, ACLs, and TLS.
 
-## 7. Chẩn đoán sự cố khi truy vấn tham chiếu
+## 7. Diagnosing Issues When Querying References
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Search dưới `ou=shortcuts` trả alias nhưng không có `mail` | Không dereference alias | Kiểm tra `derefAliases`, filter, schema và DN đích |
-| Search trả DN khác với DN bắt đầu | Alias được dereference | Ghi rõ DN thực tế trả về và đối chiếu `aliasedObjectName` |
-| Có kết quả cục bộ nhưng thiếu nhân viên nhánh khác | Referral/search reference chưa được xử lý | Kiểm tra response result code/reference, naming context và chính sách referral |
-| Client gặp lỗi referral/partial result | Provider đang báo tham chiếu chưa theo hoặc chỉ trả một phần | Kiểm tra `Context.REFERRAL`, log đã ẩn dữ liệu nhạy cảm và server trace |
-| Đọc alias được nhưng không đọc entry đích | ACL trên entry đích, DN sai hoặc đích không tồn tại | Kiểm tra với tài khoản bind của ứng dụng và quyền theo từng entry |
-| Referral dẫn tới lỗi TLS hoặc timeout | Endpoint khác chứng chỉ, kết nối, firewall hoặc DNS | Xác minh host, CA, timeout và danh sách máy chủ được phép |
-| Truy vấn lặp qua nhiều referral | Cấu hình hướng tham chiếu vòng hoặc thiếu giới hạn | Giới hạn số hop/thời gian và kiểm tra cấu hình suffix |
+| Search under `ou=shortcuts` returns the alias without `mail` | Alias was not dereferenced | Check `derefAliases`, filter, schema, and target DN |
+| Search returns a different DN than the starting branch | Alias was dereferenced | Log the actual returned DN and compare with `aliasedObjectName` |
+| Local results are returned, but staff from another branch are missing | Referral / search reference was not processed | Check response result codes/references, naming contexts, and referral policy |
+| Client hits a referral / partial result error | Provider reports an unfollowed reference or partial result | Check `Context.REFERRAL`, sanitized logs, and server traces |
+| Can read the alias, but cannot read the target entry | ACL on target entry, wrong DN, or missing target | Check using the application's bind account and per-entry permissions |
+| Referral leads to TLS or timeout errors | Target endpoint differs in certificates, connectivity, firewall, or DNS | Verify host, CA, timeout, and allowlisted servers |
+| Query loops across multiple referrals | Circular referral configuration or missing hop limit | Enforce hop/time limits and inspect suffix configuration |
 
-Không lấy toàn bộ referral URL hoặc DN nhạy cảm đưa vào log công khai nếu chúng tiết lộ cấu trúc tổ chức. Mã lỗi LDAP hữu ích cho chẩn đoán, nhưng cần tránh lộ chi tiết hệ thống cho người dùng cuối.
+Do not write full referral URLs or sensitive DNs into public logs if they expose internal organizational structure. LDAP error codes are helpful for diagnosis, but avoid leaking system details to end users.
 
-## 8. Thực hành và kiểm thử
+## 8. Practice and Testing
 
-**Bối cảnh:** Bạn có một LDAP server thử nghiệm hỗ trợ alias và referral. Thiết lập `ou=people`, `ou=shortcuts`, một entry người dùng thật `uid=linh` và một alias `cn=contact-linh`. Nếu server hỗ trợ referral entry, cấu hình thêm `ou=partners` trỏ đến một dịch vụ LDAP kiểm thử thứ hai.
+**Scenario:** You have a test LDAP server supporting aliases and referrals. Set up `ou=people`, `ou=shortcuts`, a real user entry `uid=linh`, and an alias `cn=contact-linh`. If the server supports referral entries, also configure `ou=partners` pointing to a second test LDAP service.
 
-Thực hiện các lượt kiểm tra có mục đích:
+Perform targeted checks:
 
-1. **Đọc entry thật:** search `uid=linh` dưới `ou=people`, yêu cầu `uid`, `cn`, `mail`; ghi lại DN trả về.
-2. **Đọc alias khi không dereference:** search nhánh `ou=shortcuts`, quan sát alias và `aliasedObjectName`; không mặc định alias chứa email.
-3. **Bật dereference trong search:** lặp lại truy vấn với chính sách phù hợp, so sánh DN và thuộc tính kết quả, ghi lại khác biệt của server đang dùng.
-4. **Thử đổi hoặc xóa entry đích trên môi trường thử nghiệm:** quan sát ảnh hưởng tới alias và mã lỗi khi dereference; khôi phục dữ liệu sau test.
-5. **Kiểm thử referral:** truy vấn `ou=partners` với chính sách không tự theo, rồi thử theo có kiểm soát tới endpoint test đã tin cậy; so sánh kết quả và lỗi.
-6. **Kiểm tra bảo mật:** từ chối referral sang host ngoài allowlist; từ chối kênh TLS không hợp lệ; xác nhận không làm lộ credential.
-7. **Kiểm tra quyền và lỗi:** dùng tài khoản thiếu quyền đọc entry đích, gây timeout có kiểm soát và bảo đảm ứng dụng không trả “không tìm thấy” cho mọi trường hợp.
+1. **Read the real entry:** search `uid=linh` under `ou=people`, requesting `uid`, `cn`, and `mail`; record the returned DN.
+2. **Read the alias without dereferencing:** search the `ou=shortcuts` branch, observe the alias and `aliasedObjectName`; do not assume the alias contains email addresses.
+3. **Enable dereferencing in the search:** repeat the query with the appropriate policy, compare the resulting DN and attributes, and note your server's specific behavior.
+4. **Modify or delete the target entry in the test environment:** observe the impact on the alias and error codes when dereferencing; restore the test data afterward.
+5. **Test referrals:** query `ou=partners` with a non-following policy, then test controlled following to a trusted test endpoint; compare results and errors.
+6. **Verify security controls:** reject referrals to hosts outside the allowlist; reject invalid TLS channels; confirm credentials are not leaked.
+7. **Verify permissions and errors:** use an account lacking read permission on the target entry, trigger a controlled timeout, and ensure the application does not return "not found" for every failure.
 
-Không phải LDAP server nhúng dùng để test nào cũng hỗ trợ referral entry hoặc dereference alias đầy đủ. Khi cần xác minh hành vi của server sản xuất, nên kiểm thử tích hợp với **đúng loại server và schema** trong môi trường cô lập, không rút kết luận chỉ từ mock `LdapTemplate`.
+Not every embedded LDAP server used in tests supports referral entries or full alias dereferencing. When verifying production server behavior, run integration tests against **the exact server product and schema** in an isolated environment rather than drawing conclusions solely from a mocked `LdapTemplate`.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-**Câu 1:** Alias `cn=contact-linh` trỏ tới `uid=linh`. Khi đọc alias với dereference tắt, có chắc nhận được `mail` của Linh không?
+**Question 1:** Alias `cn=contact-linh` points to `uid=linh`. When reading the alias with dereferencing disabled, are you guaranteed to receive Linh's `mail`?
 
-**Đáp án:** Không. Client có thể nhận chính alias và `aliasedObjectName`; chỉ khi truy cập được entry đích theo chính sách thích hợp mới lấy được `mail`.
+**Answer:** No. The client may receive the alias itself and `aliasedObjectName`; `mail` is only obtained when accessing the target entry under an appropriate policy.
 
-**Câu 2:** Server trả LDAP referral URL tới một server khác. Đây có phải bằng chứng người dùng đã được xác thực không?
+**Question 2:** The server returns an LDAP referral URL pointing to another server. Is this proof that the user has already been authenticated?
 
-**Đáp án:** Không. Referral chỉ cung cấp địa chỉ tham chiếu cho truy vấn. Xác thực bằng LDAP bind hoặc cơ chế IdP là vấn đề riêng; không gửi lại mật khẩu tới đích referral chưa được tin cậy.
+**Answer:** No. A referral only supplies a reference address for the query. Authentication via LDAP bind or an IdP mechanism is a separate concern; never forward passwords to an untrusted referral target.
 
-**Câu 3:** Bật `derefAlways` có tự động theo referral không?
+**Question 3:** Does enabling `derefAlways` automatically follow referrals?
 
-**Đáp án:** Không. `derefAliases` chi phối xử lý alias, trong khi chính sách referral chi phối cách client xử lý tham chiếu tới nơi khác.
+**Answer:** No. `derefAliases` governs alias resolution, whereas referral policy governs how the client handles references to other locations.
 
-**Câu 4:** Vì sao nên phân biệt “không có kết quả” và “partial result”?
+**Question 4:** Why should you distinguish "no results" from "partial result"?
 
-**Đáp án:** Vì partial result có thể nghĩa là **vẫn còn vùng dữ liệu chưa truy cập được** do referral, ACL hoặc lỗi truy cập; trả danh sách rỗng như kết quả đầy đủ sẽ khiến ứng dụng đưa ra quyết định dựa trên thông tin thiếu.
+**Answer:** Because a partial result may mean **there are still unreached data regions** due to referrals, ACLs, or access errors; returning an empty list as if it were a complete result can cause the application to make decisions based on incomplete information.
 
-Khi thiết kế ứng dụng Spring LDAP, hãy bắt đầu bằng câu hỏi: **“Tôi đang đọc entry tại DN này, giải một alias để đọc DN khác, hay nhận referral để quyết định tiếp tục truy vấn ở nơi khác?”** Câu trả lời quyết định cấu hình search, cách diễn giải kết quả và ranh giới tin cậy của kết nối.
+When designing a Spring LDAP application, start by asking: **"Am I reading the entry at this DN, dereferencing an alias to read another DN, or receiving a referral to decide whether to continue querying elsewhere?"** That answer determines your search configuration, how results are interpreted, and your connection trust boundaries.

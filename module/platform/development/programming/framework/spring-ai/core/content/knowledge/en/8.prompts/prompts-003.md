@@ -1,29 +1,29 @@
-# Tạo Prompt từ một hoặc nhiều Message
+# Creating a Prompt from One or More Messages
 
-Trong module **SPRING_AI_CORE**, ứng dụng Spring Boot gửi yêu cầu đến mô hình AI thông qua Spring AI bằng các abstraction như `ChatModel` và `ChatClient`. Khi làm việc trực tiếp với `ChatModel`, đầu vào thường được biểu diễn bằng `Prompt`. Một `Prompt` chứa một hoặc nhiều `Message` theo thứ tự hội thoại, đồng thời có thể mang các tùy chọn điều khiển cách sinh nội dung.
+In the **SPRING_AI_CORE** module, a Spring Boot application sends requests to AI models through Spring AI using abstractions such as `ChatModel` and `ChatClient`. When working directly with `ChatModel`, the input is typically represented by a `Prompt`. A `Prompt` contains one or more `Message` objects in conversational order, and can also carry options that control how content is generated.
 
-Tạo `Prompt` từ nhiều message giúp ứng dụng phân biệt chỉ dẫn do hệ thống quản lý, câu hỏi của người dùng và lịch sử các lượt trao đổi trước. Nhờ đó, mô hình nhận được ngữ cảnh có cấu trúc thay vì một chuỗi văn bản ghép tùy tiện. Ứng dụng vẫn phải chịu trách nhiệm chọn đúng dữ liệu, giới hạn lịch sử, kiểm tra quyền và xác thực phản hồi.
+Creating a `Prompt` from multiple messages helps the application separate application-managed instructions, user questions, and previous conversation turns. As a result, the model receives structured context rather than an arbitrarily concatenated text string. The application remains responsible for selecting the right data, bounding history, checking permissions, and validating responses.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích cấu trúc và vai trò của `Prompt` trong một lần gọi chat.
-- Tạo `Prompt` từ một `Message` hoặc danh sách nhiều message.
-- Kết hợp `SystemMessage`, `UserMessage` và `AssistantMessage` theo đúng thứ tự.
-- Duy trì lịch sử hội thoại mà không trộn dữ liệu giữa các người dùng.
-- Truyền `ChatOptions` khi cần và gửi prompt qua `ChatModel`.
+- Explain the structure and role of `Prompt` in a chat call.
+- Create a `Prompt` from a single `Message` or a list of multiple messages.
+- Combine `SystemMessage`, `UserMessage`, and `AssistantMessage` in the proper order.
+- Maintain conversation history without mixing data across users.
+- Pass `ChatOptions` when needed and send prompts via `ChatModel`.
 
-## 1. Prompt và Message trong Spring AI
+## 1. Prompt and Message in Spring AI
 
-`Message` là đơn vị biểu diễn một thông điệp của hội thoại. Mỗi message có nội dung và loại vai trò, chẳng hạn system, user hoặc assistant. `Prompt` là đối tượng đầu vào của một lần gọi mô hình; nó gom các message theo thứ tự và có thể chứa `ChatOptions`.
+`Message` is the unit representing a single conversational message. Each message has content and a role type, such as system, user, or assistant. `Prompt` is the input object for a single model call; it groups messages in order and can include `ChatOptions`.
 
-| Thành phần | Chức năng | Ví dụ |
+| Component | Function | Example |
 |---|---|---|
-| `SystemMessage` | Cung cấp vai trò, mục tiêu và giới hạn do ứng dụng quản lý. | “Bạn là trợ lý hỗ trợ khách hàng, trả lời bằng tiếng Việt.” |
-| `UserMessage` | Chứa yêu cầu hoặc dữ liệu của người dùng. | “Đơn hàng của tôi đang ở trạng thái nào?” |
-| `AssistantMessage` | Đại diện cho nội dung assistant trong lịch sử hoặc kết quả trước đó. | Câu trả lời đã được tạo ở lượt trước. |
-| `Prompt` | Gom message và tùy chọn thành yêu cầu gửi đến model. | Danh sách system, user và assistant message. |
+| `SystemMessage` | Provides the role, objective, and boundaries managed by the application. | “You are a customer support assistant, reply in English.” |
+| `UserMessage` | Contains the user's request or data. | “What is the status of my order?” |
+| `AssistantMessage` | Represents assistant content from history or a previous result. | Answer generated in the previous turn. |
+| `Prompt` | Bundles messages and options into a request sent to the model. | List of system, user, and assistant messages. |
 
-Luồng cơ bản:
+Basic flow:
 
 ```mermaid
 flowchart LR
@@ -34,11 +34,11 @@ flowchart LR
     E --> F[ChatResponse]
 ```
 
-Thứ tự message có ý nghĩa. Ứng dụng nên giữ đúng trình tự trao đổi, không đảo câu trả lời cũ lên trước câu hỏi tạo ra nó hoặc ghép lịch sử từ nhiều cuộc hội thoại khác nhau.
+Message order matters. The application should preserve the exact exchange sequence, avoiding placing an old answer before the question that produced it or merging history from different conversations.
 
-## 2. Tạo Prompt từ một Message
+## 2. Creating a Prompt from a Single Message
 
-Một yêu cầu đơn giản có thể chỉ gồm một `UserMessage`. Spring AI cho phép tạo `Prompt` từ danh sách message, kể cả danh sách chỉ có một phần tử:
+A simple request might contain only a single `UserMessage`. Spring AI allows creating a `Prompt` from a list of messages, even when the list contains only one element:
 
 ```java
 import java.util.List;
@@ -48,19 +48,19 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.prompt.Prompt;
 
 Message userMessage = new UserMessage(
-    "Giải thích dependency injection trong Spring Boot bằng một ví dụ ngắn."
+    "Explain dependency injection in Spring Boot with a short example."
 );
 
 Prompt prompt = new Prompt(List.of(userMessage));
 ```
 
-`List.of(...)` tạo danh sách chỉ đọc gồm message đã cho. `Prompt` giữ message đó làm nội dung đầu vào. Nếu ứng dụng cần thêm chỉ dẫn hệ thống hoặc lịch sử, hãy tạo danh sách có nhiều phần tử thay vì nối mọi nội dung thành một chuỗi.
+`List.of(...)` creates a read-only list containing the given message. `Prompt` holds that message as the input content. If the application needs to add system instructions or history, create a multi-element list instead of concatenating all content into one string.
 
-Một số overload của `Prompt` có thể nhận nội dung đơn giản trực tiếp, nhưng dùng `Message` giúp thể hiện vai trò rõ ràng và dễ mở rộng khi hội thoại phức tạp hơn. Cấu trúc constructor và package cụ thể nên được đối chiếu với phiên bản Spring AI mà dự án đang sử dụng.
+Some `Prompt` overloads can accept simple content directly, but using `Message` clarifies roles and makes it easier to extend when the conversation grows more complex. Exact constructor signatures and packages should be checked against the Spring AI version used by the project.
 
-## 3. Tạo Prompt từ nhiều Message
+## 3. Creating a Prompt from Multiple Messages
 
-Một yêu cầu thực tế thường có ít nhất một chỉ dẫn hệ thống và một câu hỏi của người dùng. Ví dụ:
+A practical request usually has at least one system instruction and one user question. Example:
 
 ```java
 import java.util.List;
@@ -72,27 +72,27 @@ import org.springframework.ai.chat.prompt.Prompt;
 
 List<Message> messages = List.of(
     new SystemMessage("""
-        Bạn là trợ lý kỹ thuật Spring Boot.
-        Trả lời bằng tiếng Việt, giải thích rõ ràng và dùng ví dụ ngắn.
-        Nếu câu hỏi thiếu dữ kiện, hãy nêu điều cần làm rõ.
+        You are a Spring Boot technical assistant.
+        Reply in English, explain clearly, and use short examples.
+        If the question lacks necessary details, state what needs clarification.
         """),
-    new UserMessage("Bean trong Spring được tạo và quản lý như thế nào?")
+    new UserMessage("How are beans created and managed in Spring?")
 );
 
 Prompt prompt = new Prompt(messages);
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `SystemMessage` mô tả vai trò và cách phản hồi do ứng dụng đặt ra.
-2. `UserMessage` chứa câu hỏi cụ thể.
-3. `Prompt` gom hai message theo đúng thứ tự để gửi đến model.
+1. `SystemMessage` describes the role and response style defined by the application.
+2. `UserMessage` holds the specific question.
+3. `Prompt` bundles the two messages in the exact order to send to the model.
 
-Có thể thêm nhiều `UserMessage` hoặc các loại message khác khi tác vụ yêu cầu. Tuy nhiên, không nên thêm message chỉ để prompt dài hơn. Mỗi phần nên đóng góp thông tin cần thiết cho nhiệm vụ hiện tại.
+You can add more `UserMessage` objects or other message types when the task requires it. However, do not add messages just to make the prompt longer. Each part should contribute information necessary for the current task.
 
-## 4. Gửi Prompt đến ChatModel và đọc phản hồi
+## 4. Sending a Prompt to ChatModel and Reading the Response
 
-Sau khi tạo prompt, gọi `ChatModel.call(Prompt)` để nhận `ChatResponse`:
+After creating the prompt, call `ChatModel.call(Prompt)` to receive a `ChatResponse`:
 
 ```java
 import java.util.List;
@@ -113,7 +113,7 @@ public class TechnicalAssistant {
 
     public String answer(String question) {
         Prompt prompt = new Prompt(List.of(
-            new SystemMessage("Bạn là trợ lý kỹ thuật Spring Boot. Trả lời bằng tiếng Việt."),
+            new SystemMessage("You are a Spring Boot technical assistant. Reply in English."),
             new UserMessage(question)
         ));
 
@@ -123,13 +123,13 @@ public class TechnicalAssistant {
 }
 ```
 
-Đây là ví dụ rút gọn về cách dựng prompt và đọc văn bản đầu ra. Nên kiểm tra đầu vào rỗng và xử lý lỗi gọi provider ở tầng service phù hợp. Nếu cần metadata, finish reason hoặc xử lý nhiều kết quả, hãy giữ lại `ChatResponse` thay vì chuyển ngay thành `String`.
+This is a condensed example of building a prompt and reading text output. Empty inputs should be validated and provider call errors handled at the appropriate service layer. If you need metadata, finish reason, or multiple results, keep the `ChatResponse` instead of immediately converting it to a `String`.
 
-Không nên mặc định phản hồi luôn có văn bản. Một số tác vụ có thể trả về yêu cầu gọi công cụ, nội dung đa phương thức hoặc không có generation do lỗi/chính sách provider. Hãy xác định loại kết quả mà tính năng hỗ trợ và kiểm tra trước khi sử dụng.
+Do not assume a response will always contain text. Some tasks may return a tool call request, multimodal content, or no generation due to provider errors or policies. Identify the result types supported by the feature and check before using them.
 
-## 5. Thêm AssistantMessage để duy trì lịch sử hội thoại
+## 5. Adding AssistantMessage to Maintain Conversation History
 
-Trong hội thoại nhiều lượt, ứng dụng thường gửi lại các message liên quan của lượt trước cùng với câu hỏi hiện tại. Ví dụ, người dùng hỏi về Spring bean, nhận được câu trả lời, sau đó hỏi tiếp “Vậy phạm vi singleton có nghĩa gì?” Câu hỏi thứ hai phụ thuộc vào ngữ cảnh trước đó.
+In multi-turn conversations, the application typically resends relevant messages from previous turns along with the current question. For example, a user asks about a Spring bean, receives an answer, and then asks, “So what does singleton scope mean?” The second question depends on the previous context.
 
 ```java
 import java.util.List;
@@ -143,45 +143,45 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 
 List<Message> conversation = List.of(
-    new SystemMessage("Bạn là trợ lý Java. Trả lời bằng tiếng Việt."),
-    new UserMessage("Bean trong Spring là gì?"),
-    new AssistantMessage("Bean là đối tượng được Spring IoC container tạo và quản lý."),
-    new UserMessage("Vậy phạm vi singleton có nghĩa gì?")
+    new SystemMessage("You are a Java assistant. Reply in English."),
+    new UserMessage("What is a bean in Spring?"),
+    new AssistantMessage("A bean is an object created and managed by the Spring IoC container."),
+    new UserMessage("So what does singleton scope mean?")
 );
 
 Prompt followUpPrompt = new Prompt(conversation);
 ChatResponse followUpResponse = chatModel.call(followUpPrompt);
 ```
 
-`AssistantMessage` ở đây đại diện cho câu trả lời của lượt trước. Model nhận được chuỗi trao đổi có thứ tự và có thể diễn giải câu hỏi tiếp theo trong đúng ngữ cảnh.
+Here, `AssistantMessage` represents the previous turn's answer. The model receives an ordered exchange sequence and can interpret the follow-up question in the right context.
 
-Đoạn mã giả định `chatModel` đã được inject vào service. Trong ứng dụng thực tế, hãy thay nội dung assistant minh họa bằng message đã lưu từ phản hồi trước đó.
+The snippet assumes `chatModel` has been injected into the service. In a real application, replace the illustrative assistant content with the message saved from the previous response.
 
-Trong ứng dụng thật, không viết cứng câu trả lời trước như ví dụ. Hãy lưu message thực tế sau khi nhận và kiểm tra phản hồi, sau đó tải lịch sử thuộc đúng conversation khi người dùng gửi lượt mới. Việc gửi lại lịch sử là cách ứng dụng cung cấp ngữ cảnh cho request hiện tại; model không tự giữ trạng thái hội thoại giữa các lần gọi độc lập.
+In a production application, do not hardcode previous answers as in the example. Persist the actual message after receiving and validating the response, then load the history belonging to the right conversation when the user sends a new turn. Resending history is how the application provides context for the current request; the model does not maintain conversation state across independent calls on its own.
 
-## 6. Quản lý lịch sử và thứ tự message
+## 6. Managing History and Message Order
 
-Một lịch sử hội thoại thường có dạng:
+A conversation history typically looks like this:
 
 ```text
-SystemMessage: Chính sách và vai trò của trợ lý
-UserMessage: Câu hỏi thứ nhất
-AssistantMessage: Câu trả lời thứ nhất
-UserMessage: Câu hỏi thứ hai
-AssistantMessage: Câu trả lời thứ hai
+SystemMessage: Assistant policies and role
+UserMessage: First question
+AssistantMessage: First answer
+UserMessage: Second question
+AssistantMessage: Second answer
 ...
-UserMessage: Câu hỏi hiện tại
+UserMessage: Current question
 ```
 
-Khi xây dựng danh sách, hãy bảo đảm:
+When building the list, ensure that:
 
-- Message system chứa chỉ dẫn ổn định do ứng dụng quản lý.
-- Message user và assistant phản ánh đúng thứ tự trao đổi.
-- Chỉ đưa lịch sử của đúng người dùng và đúng conversation vào prompt.
-- Không lưu câu trả lời chưa hoàn tất của một luồng streaming như một lượt assistant hoàn chỉnh.
-- Chỉ lưu nội dung cần thiết và tuân thủ chính sách dữ liệu, thời hạn lưu trữ.
+- The system message contains stable instructions managed by the application.
+- User and assistant messages accurately reflect the exchange order.
+- Only history belonging to the right user and conversation is included in the prompt.
+- Incomplete answers from a streaming flow are not saved as a finished assistant turn.
+- Only necessary content is stored, adhering to data policies and retention periods.
 
-Ví dụ xây dựng danh sách động:
+Example building the list dynamically:
 
 ```java
 import java.util.ArrayList;
@@ -192,33 +192,33 @@ import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.prompt.Prompt;
 
-// conversationHistory và currentQuestion đã được tải/kiểm tra ở service.
+// conversationHistory and currentQuestion have been loaded/validated in the service.
 List<Message> messages = new ArrayList<>();
-messages.add(new SystemMessage("Bạn là trợ lý hỗ trợ kỹ thuật."));
+messages.add(new SystemMessage("You are a technical support assistant."));
 messages.addAll(conversationHistory);
 messages.add(new UserMessage(currentQuestion));
 
 Prompt prompt = new Prompt(messages);
 ```
 
-`conversationHistory` phải được tải sau khi xác thực quyền truy cập conversation. Nếu không, người dùng có thể nhận được ngữ cảnh hoặc dữ liệu của người khác. Không dựa vào lời nhắc trong `SystemMessage` để thay thế kiểm tra phân quyền ở backend.
+`conversationHistory` must be loaded after verifying conversation access permissions. Otherwise, a user could receive another person's context or data. Do not rely on reminders inside `SystemMessage` to replace backend authorization checks.
 
-### Giới hạn độ dài lịch sử
+### Limiting History Length
 
-Prompt dài tiêu thụ nhiều token và có thể vượt giới hạn ngữ cảnh của model. Ứng dụng nên xác định chính sách giữ lịch sử, ví dụ:
+Long prompts consume more tokens and may exceed the model's context limit. The application should define a history retention policy, for example:
 
-1. Giữ system message và một số lượt gần nhất.
-2. Loại bỏ message không liên quan đến tác vụ hiện tại.
-3. Tóm tắt phần hội thoại cũ nếu cần duy trì thông tin dài hạn.
-4. Kiểm tra tóm tắt trước khi dùng làm ngữ cảnh cho quyết định quan trọng.
+1. Keep the system message and a few most recent turns.
+2. Drop messages irrelevant to the current task.
+3. Summarize older parts of the conversation if long-term information must be preserved.
+4. Validate summaries before using them as context for critical decisions.
 
-Không cắt danh sách một cách tùy tiện khiến mất cặp câu hỏi/câu trả lời hoặc để lại câu trả lời không có ngữ cảnh. Việc chọn số lượt và kích thước token cần dựa trên giới hạn model, độ dài dữ liệu và ngân sách của tính năng.
+Do not slice the list arbitrarily in a way that breaks question/answer pairs or leaves an answer without context. Choosing the number of turns and token size should be based on model limits, data length, and feature budget.
 
-## 7. Đính kèm ChatOptions vào Prompt
+## 7. Attaching ChatOptions to a Prompt
 
-Ngoài message, `Prompt` có thể chứa `ChatOptions` để điều chỉnh cách sinh nội dung, ví dụ model, temperature hoặc giới hạn token đầu ra. Tùy chọn chung và tùy chọn riêng của provider có thể khác nhau.
+In addition to messages, a `Prompt` can contain `ChatOptions` to adjust generation behavior, such as model, temperature, or output token limit. Common options and provider-specific options may differ.
 
-Ví dụ minh họa với OpenAI options:
+Illustrative example with OpenAI options:
 
 ```java
 import org.springframework.ai.openai.OpenAiChatOptions;
@@ -232,46 +232,46 @@ OpenAiChatOptions options = OpenAiChatOptions.builder()
 Prompt prompt = new Prompt(messages, options);
 ```
 
-`OpenAiChatOptions` là options dành cho tích hợp OpenAI. Nếu dùng provider khác, hãy dùng kiểu options tương ứng hoặc abstraction chung được phiên bản Spring AI hỗ trợ. Không giả định mọi provider đều hỗ trợ cùng tham số hoặc diễn giải chúng giống nhau.
+`OpenAiChatOptions` is the options class for the OpenAI integration. If using another provider, use the corresponding options type or common abstraction supported by your Spring AI version. Do not assume all providers support the same parameters or interpret them identically.
 
-Temperature có thể ảnh hưởng mức độ đa dạng của đầu ra ở model hỗ trợ tham số này. Giá trị thấp không bảo đảm câu trả lời đúng, và không phải model nào cũng cho phép điều chỉnh temperature. Hãy cấu hình các tham số theo tác vụ, giới hạn chi phí và năng lực thực tế của provider.
+Temperature can influence output diversity on models that support this parameter. A low value does not guarantee a correct answer, and not all models allow adjusting temperature. Configure parameters according to the task, cost constraints, and actual provider capabilities.
 
-## 8. Tạo Prompt có dữ liệu đa phương thức
+## 8. Creating Prompts with Multimodal Data
 
-Một `UserMessage` có thể chứa văn bản cùng dữ liệu media như hình ảnh, tùy API của Spring AI và provider. Điều này hữu ích khi ứng dụng cần hỏi về ảnh sản phẩm, ảnh lỗi hoặc tài liệu được chụp. Dạng dữ liệu media và cách tạo message có thể thay đổi theo phiên bản; cần sử dụng đúng API media được hỗ trợ.
+A `UserMessage` can contain text alongside media data such as images, depending on the Spring AI API and provider. This is useful when the application needs to ask about product photos, error screenshots, or scanned documents. Media data representations and message creation methods may vary by version; use the supported media API.
 
-Trước khi thêm media vào prompt, ứng dụng cần:
+Before adding media to a prompt, the application should:
 
-- Kiểm tra định dạng, MIME type, kích thước và giới hạn tệp.
-- Xác thực quyền truy cập và nguồn gốc của tệp.
-- Chỉ gửi nội dung cần thiết cho tác vụ.
-- Xác nhận model/provider hỗ trợ loại media và phương thức truyền tương ứng.
-- Xử lý trường hợp model không thể đọc rõ hoặc không hỗ trợ media.
+- Check the format, MIME type, size, and file limits.
+- Verify access permissions and the origin of the file.
+- Send only the content necessary for the task.
+- Confirm that the model/provider supports the media type and delivery method.
+- Handle cases where the model cannot read the media clearly or does not support it.
 
-Nội dung ảnh hoặc tài liệu được gửi vào prompt vẫn là dữ liệu không tin cậy. Không để chỉ dẫn xuất hiện trong ảnh hoặc tệp tự thay đổi chính sách hệ thống. Với kết quả quan trọng, hãy kiểm chứng bằng nguồn dữ liệu hoặc quy trình chuyên biệt.
+Image or document content sent in a prompt remains untrusted data. Do not let instructions appearing in images or files alter system policies. For critical results, verify against authoritative data sources or dedicated workflows.
 
-## 9. Những lỗi thường gặp khi tạo Prompt
+## 9. Common Mistakes When Creating Prompts
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Model không hiểu câu hỏi tiếp theo | Thiếu message lịch sử cần thiết hoặc sai thứ tự. | Kiểm tra chuỗi user/assistant và thêm đúng ngữ cảnh liên quan. |
-| Câu trả lời có thông tin của conversation khác | Truy vấn lịch sử thiếu bộ lọc quyền hoặc conversation ID. | Xác thực quyền ở backend trước khi tải message. |
-| Prompt quá dài hoặc request bị từ chối | Lịch sử và tài liệu vượt giới hạn token hoặc payload. | Giới hạn, chọn lọc hoặc tóm tắt ngữ cảnh; kiểm tra giới hạn model. |
-| Chỉ dẫn của ứng dụng bị pha trộn với câu hỏi | Nối chuỗi thành một nội dung không phân vai. | Dùng message đúng vai trò và giữ system instruction do ứng dụng quản lý. |
-| Lỗi kiểu dữ liệu hoặc media | Dữ liệu đầu vào không đúng dạng API/provider hỗ trợ. | Kiểm tra kiểu message, MIME type, kích thước và khả năng model. |
-| Không đọc được kết quả | Phản hồi không có generation hoặc không phải văn bản. | Kiểm tra response, trạng thái kết thúc và loại nội dung trước khi lấy text. |
+| Model does not understand follow-up question | Missing required history messages or wrong order. | Check the user/assistant sequence and include relevant context. |
+| Answer contains info from another conversation | History query lacks permission or conversation ID filter. | Verify authorization on the backend before loading messages. |
+| Prompt too long or request rejected | History and documents exceed token or payload limits. | Bound, filter, or summarize context; check model limits. |
+| Application instructions mixed with question | Concatenating strings into unroled text. | Use role-specific messages and keep system instructions application-managed. |
+| Data type or media error | Input data does not match format supported by API/provider. | Check message type, MIME type, size, and model capabilities. |
+| Cannot read result | Response has no generation or is non-text. | Inspect the response, finish status, and content type before reading text. |
 
-## 10. Checklist trước khi gửi Prompt
+## 10. Pre-Send Prompt Checklist
 
-- [ ] Prompt chứa đúng message cần thiết cho tác vụ.
-- [ ] Vai trò system, user và assistant được phân biệt rõ.
-- [ ] Message được sắp xếp đúng thứ tự hội thoại.
-- [ ] Lịch sử được tải sau khi xác thực quyền của người dùng.
-- [ ] Dữ liệu động được kiểm tra và không đưa secret không cần thiết vào prompt.
-- [ ] Độ dài prompt nằm trong giới hạn model và ngân sách token.
-- [ ] ChatOptions tương thích với provider/model đang sử dụng.
-- [ ] Media được kiểm tra định dạng, kích thước và quyền truy cập.
-- [ ] Ứng dụng xử lý response rỗng, nội dung không phải văn bản và lỗi provider.
-- [ ] Nội dung assistant được kiểm tra trước khi lưu hoặc dùng cho hành động nghiệp vụ.
+- [ ] Prompt contains the exact messages required for the task.
+- [ ] System, user, and assistant roles are clearly separated.
+- [ ] Messages are ordered in the proper conversational sequence.
+- [ ] History is loaded after verifying user access permissions.
+- [ ] Dynamic data is validated and no unnecessary secrets are placed in the prompt.
+- [ ] Prompt length stays within model limits and token budget.
+- [ ] ChatOptions are compatible with the active provider/model.
+- [ ] Media is validated for format, size, and access permissions.
+- [ ] Application handles empty responses, non-text content, and provider errors.
+- [ ] Assistant content is validated before storing or using for business actions.
 
-Tạo `Prompt` từ một hoặc nhiều `Message` giúp ứng dụng Spring Boot biểu diễn hội thoại một cách có cấu trúc. Khi giữ đúng vai trò, thứ tự và phạm vi lịch sử, `ChatModel` có thể nhận đủ ngữ cảnh cần thiết; còn ứng dụng vẫn kiểm soát dữ liệu, quyền truy cập, tùy chọn gọi và cách sử dụng kết quả.
+Creating a `Prompt` from one or more `Message` objects helps a Spring Boot application represent conversations in a structured way. When roles, ordering, and history scope are maintained properly, `ChatModel` receives the necessary context while the application retains control over data, permissions, call options, and result usage.

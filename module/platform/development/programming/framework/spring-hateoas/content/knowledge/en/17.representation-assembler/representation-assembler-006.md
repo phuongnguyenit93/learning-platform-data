@@ -1,68 +1,68 @@
-# Assembler có Pageable
+# Assembler with Pageable
 
-## Mục tiêu
+## Objectives
 
-API trả về danh sách lớn thường cần chia kết quả thành nhiều trang. Trong Spring MVC, Pageable mô tả trang client yêu cầu; Spring Data dùng Pageable để truy vấn và trả về Page<T>; Spring HATEOAS biểu diễn kết quả dưới dạng PagedModel<D> với metadata và các liên kết điều hướng. PagedResourcesAssembler là cầu nối giữa Page và PagedModel, đồng thời dùng RepresentationModelAssembler để chuyển từng phần tử thành representation có links.
+APIs returning large lists often need to split results into multiple pages. In Spring MVC, `Pageable` describes the page requested by the client; Spring Data uses `Pageable` to query and return `Page<T>`; Spring HATEOAS represents the result as `PagedModel<D>` with metadata and navigation links. `PagedResourcesAssembler` is the bridge between `Page` and `PagedModel`, while using `RepresentationModelAssembler` to convert each element into a representation with links.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Pageable, Page<T>, RepresentationModelAssembler và PagedResourcesAssembler.
-- Nhận Pageable từ query parameters của request.
-- Chuyển Page<T> thành PagedModel<D> bằng PagedResourcesAssembler.
-- Gắn links cho từng item bằng RepresentationModelAssembler.
-- Hiểu metadata trang, links first/prev/self/next/last và ảnh hưởng của sort/filter.
-- Kiểm thử response phân trang bằng MockMvc.
+- Distinguish `Pageable`, `Page<T>`, `RepresentationModelAssembler`, and `PagedResourcesAssembler`.
+- Receive `Pageable` from request query parameters.
+- Convert `Page<T>` into `PagedModel<D>` using `PagedResourcesAssembler`.
+- Attach links to each item using `RepresentationModelAssembler`.
+- Understand page metadata, `first`/`prev`/`self`/`next`/`last` links, and the impact of sorting and filtering.
+- Test paginated responses using MockMvc.
 
-## Vai trò của từng thành phần
+## Role of Each Component
 
-Phân trang hypermedia có nhiều thành phần phối hợp. Mỗi thành phần giải quyết một phần riêng:
+Hypermedia pagination involves several collaborating components. Each component solves a distinct part:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Pageable | Mô tả trang được yêu cầu: số trang, kích thước và thứ tự sắp xếp. |
-| Page<T> | Kết quả truy vấn của Spring Data, gồm content và metadata tổng số phần tử/trang. |
-| RepresentationModelAssembler<T, D> | Chuyển một đối tượng T thành representation D, thường gắn links cho từng item. |
-| PagedResourcesAssembler<T> | Chuyển Page<T> thành PagedModel<D>, tạo page metadata và links điều hướng. |
-| PagedModel<D> | Representation hypermedia chứa các item đã chuyển đổi, metadata phân trang và links cấp collection. |
+| `Pageable` | Describes the requested page: page number, size, and sort order. |
+| `Page<T>` | Spring Data query result, containing content and total elements/pages metadata. |
+| `RepresentationModelAssembler<T, D>` | Converts a single object `T` into representation `D`, typically attaching links for each item. |
+| `PagedResourcesAssembler<T>` | Converts `Page<T>` into `PagedModel<D>`, creating page metadata and navigation links. |
+| `PagedModel<D>` | Hypermedia representation containing converted items, pagination metadata, and collection-level links. |
 
-Điểm cần nhớ: Pageable thường được nhận ở controller và chuyển xuống service/repository. RepresentationModelAssembler xử lý từng phần tử, không cần nhận Pageable để tạo link self của item. PagedResourcesAssembler nhận Page cùng item assembler và tạo lớp representation phân trang bên ngoài.
+Key point to remember: `Pageable` is typically received in the controller and passed down to the service/repository. `RepresentationModelAssembler` processes individual elements and does not need `Pageable` to create an item's `self` link. `PagedResourcesAssembler` receives the `Page` along with the item assembler and builds the outer paginated representation layer.
 
-Luồng xử lý:
+Processing flow:
 
 ~~~mermaid
 flowchart TD
     A[HTTP request: page, size, sort] --> B[Spring MVC Pageable resolver]
-    B --> C[Controller nhận Pageable]
+    B --> C[Controller receives Pageable]
     C --> D[Service / Repository]
     D --> E[Page<Order>]
     E --> F[PagedResourcesAssembler]
     F --> G[RepresentationModelAssembler]
-    G --> H[EntityModel<OrderResponse> cho từng item]
-    H --> I[PagedModel với metadata và page links]
+    G --> H[EntityModel<OrderResponse> for each item]
+    H --> I[PagedModel with metadata and page links]
     I --> J[HAL JSON response]
 ~~~
 
-## Pageable được tạo từ request như thế nào?
+## How Is Pageable Built from a Request?
 
-Spring Data Web hỗ trợ phân giải query parameters thành Pageable. Với cấu hình mặc định, client có thể gửi:
+Spring Data Web supports resolving query parameters into `Pageable`. With the default configuration, clients can send:
 
 ~~~http
 GET /api/orders?page=0&size=20&sort=createdAt,desc
 ~~~
 
-Các tham số thường dùng:
+Commonly used parameters:
 
-- page: số thứ tự trang, mặc định bắt đầu từ 0.
-- size: số phần tử tối đa trên một trang.
-- sort: thuộc tính sắp xếp và hướng sắp xếp; có thể lặp lại để khai báo nhiều tiêu chí.
+- `page`: page index, starting at 0 by default.
+- `size`: maximum number of elements per page.
+- `sort`: sort property and sort direction; can be repeated to specify multiple criteria.
 
-Ví dụ request có nhiều tiêu chí sort:
+Example request with multiple sort criteria:
 
 ~~~http
 GET /api/orders?page=0&size=20&sort=status,asc&sort=createdAt,desc
 ~~~
 
-Controller có thể đặt giá trị mặc định bằng @PageableDefault:
+The controller can set default values using `@PageableDefault`:
 
 ~~~java
 import org.springframework.data.domain.Pageable;
@@ -81,9 +81,9 @@ PagedModel<EntityModel<OrderResponse>> findAll(
 }
 ~~~
 
-@PageableDefault chỉ định mặc định khi client không gửi giá trị tương ứng. Client vẫn có thể gửi page, size hoặc sort theo chính sách endpoint. Hãy giới hạn kích thước trang tối đa và kiểm soát các thuộc tính được phép sort để tránh truy vấn quá lớn hoặc sắp xếp trên trường không phù hợp.
+`@PageableDefault` specifies defaults when the client omits the corresponding values. Clients can still send `page`, `size`, or `sort` according to endpoint policy. Limit the maximum page size and control allowed sort properties to prevent oversized queries or sorting on inappropriate fields.
 
-Pageable không phải request body. Spring MVC lấy các giá trị từ query string rồi tạo đối tượng Pageable cho controller. Khi ứng dụng không dùng Spring Boot, bật hỗ trợ Spring Data Web bằng @EnableSpringDataWebSupport:
+`Pageable` is not a request body. Spring MVC extracts values from the query string and constructs a `Pageable` object for the controller. When an application does not use Spring Boot, enable Spring Data Web support with `@EnableSpringDataWebSupport`:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -95,23 +95,23 @@ class SpringDataWebConfiguration {
 }
 ~~~
 
-Với Spring Boot, cấu hình Spring Data Web thường được auto-configure khi dependency phù hợp có mặt.
+With Spring Boot, Spring Data Web configuration is typically auto-configured when the appropriate dependencies are present.
 
-## Từ Page<T> tới PagedModel<D>
+## From Page<T> to PagedModel<D>
 
-Repository hoặc service nhận Pageable và trả Page<T>. Page chứa:
+The repository or service accepts `Pageable` and returns `Page<T>`. `Page` contains:
 
-- Content: các phần tử thuộc trang hiện tại.
-- Number: số trang hiện tại, bắt đầu từ 0.
-- Size: kích thước trang.
-- Total elements: tổng số phần tử sau khi áp dụng bộ lọc.
-- Total pages: tổng số trang theo kích thước trang.
+- Content: the elements belonging to the current page.
+- Number: current page number, starting from 0.
+- Size: page size.
+- Total elements: total number of elements after applying filters.
+- Total pages: total number of pages based on page size.
 
-PagedResourcesAssembler chuyển Page thành PagedModel. Trong API Spring Data hiện nay, tên class vẫn là PagedResourcesAssembler, trong khi kiểu hypermedia kết quả được gọi là PagedModel.
+`PagedResourcesAssembler` converts `Page` into `PagedModel`. In the current Spring Data API, the class name remains `PagedResourcesAssembler`, while the resulting hypermedia type is called `PagedModel`.
 
-Page cung cấp tổng số phần tử và tổng số trang, nên truy vấn thường cần thêm phép đếm (count query). Với collection rất lớn hoặc truy vấn có count đắt đỏ, cân nhắc Slice hoặc cursor-based pagination nếu client không cần totalElements/totalPages. Các cách đó có hợp đồng metadata và điều hướng khác; ví dụ PagedResourcesAssembler trong bài này dành cho kết quả Page.
+Because `Page` provides total elements and total pages, the query usually requires an additional count query. For very large collections or expensive count queries, consider `Slice` or cursor-based pagination if clients do not need `totalElements`/`totalPages`. Those approaches have different metadata and navigation contracts; the `PagedResourcesAssembler` examples in this lesson are intended for `Page` results.
 
-Ví dụ controller:
+Controller example:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -150,13 +150,13 @@ class OrderController {
 }
 ~~~
 
-Spring MVC phân giải Pageable từ request. PagedResourcesAssembler được cung cấp bởi Spring Data Web support. Phương thức toModel nhận Page<Order> và RepresentationModelAssembler<Order, EntityModel<OrderResponse>>; nó chuyển từng Order thành EntityModel<OrderResponse>, rồi tạo PagedModel chứa các item, metadata và page links.
+Spring MVC resolves `Pageable` from the request. `PagedResourcesAssembler` is provided by Spring Data Web support. The `toModel` method accepts `Page<Order>` and `RepresentationModelAssembler<Order, EntityModel<OrderResponse>>`; it converts each `Order` into an `EntityModel<OrderResponse>`, then creates a `PagedModel` containing the items, metadata, and page links.
 
-Controller không cần tự tính totalPages, tự tạo query parameter page hoặc tự ghép links next/prev. Những thông tin đó được suy ra từ Page và request hiện tại.
+The controller does not need to calculate `totalPages`, manually construct `page` query parameters, or stitch `next`/`prev` links together. That information is derived from the `Page` and the current request.
 
-## RepresentationModelAssembler chuyển từng item
+## RepresentationModelAssembler Converts Each Item
 
-Item assembler chịu trách nhiệm chuyển domain object thành representation và tạo links của chính item đó:
+The item assembler is responsible for converting a domain object into a representation and creating links for that item itself:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -188,26 +188,26 @@ class OrderModelAssembler
 }
 ~~~
 
-PagedResourcesAssembler gọi toModel cho từng phần tử trong Page. Vì vậy, mỗi item giữ link self và các action links phù hợp với trạng thái của nó. Ví dụ một trang có đơn hàng PENDING và SHIPPED sẽ có thể chứa link cancel ở item PENDING nhưng không có ở item SHIPPED.
+`PagedResourcesAssembler` calls `toModel` for each element in the `Page`. Therefore, each item keeps its `self` link and action links appropriate for its state. For example, a page containing `PENDING` and `SHIPPED` orders can include a `cancel` link on the `PENDING` item while omitting it from the `SHIPPED` item.
 
-Không đưa page number vào link self của item. Link self của item trỏ tới tài nguyên cụ thể; links phân trang thuộc PagedModel bên ngoài. Hai cấp link này có mục đích khác nhau:
+Do not include the page number in an item's `self` link. An item's `self` link points to the specific resource; pagination links belong to the outer `PagedModel`. These two link levels serve different purposes:
 
-- Item links: self, cancel, detail hoặc action của từng tài nguyên.
-- Page links: first, prev, self, next, last của trang collection hiện tại.
+- Item links: `self`, `cancel`, `detail`, or actions for each individual resource.
+- Page links: `first`, `prev`, `self`, `next`, `last` for the current collection page.
 
-## Metadata và page links
+## Metadata and Page Links
 
-PagedModel thường serialize metadata phân trang dưới thuộc tính page. Metadata gồm size, totalElements, totalPages và number. Các links điều hướng được tạo theo trang hiện tại và tổng số trang:
+`PagedModel` typically serializes pagination metadata under the `page` property. Metadata includes `size`, `totalElements`, `totalPages`, and `number`. Navigation links are generated based on the current page and total pages:
 
-| Link relation | Ý nghĩa |
+| Link relation | Meaning |
 |---|---|
-| first | Trang đầu tiên. |
-| prev | Trang ngay trước trang hiện tại, nếu tồn tại. |
-| self | Trang hiện tại với các tham số đang áp dụng. |
-| next | Trang kế tiếp, nếu tồn tại. |
-| last | Trang cuối cùng. |
+| `first` | The first page. |
+| `prev` | The page immediately before the current page, if it exists. |
+| `self` | The current page with the active parameters. |
+| `next` | The next page, if it exists. |
+| `last` | The last page. |
 
-Ví dụ response HAL rút gọn:
+Abbreviated HAL response example:
 
 ~~~json
 {
@@ -253,27 +253,27 @@ Ví dụ response HAL rút gọn:
 }
 ~~~
 
-Tên relation trong _embedded phụ thuộc relation resolver hoặc @Relation của kiểu representation thực tế. Ví dụ trên dùng orderResponseList để minh họa; ứng dụng nên định nghĩa và kiểm thử tên relation ổn định mà client sử dụng.
+The relation name inside `_embedded` depends on the relation resolver or `@Relation` of the actual representation type. The example above uses `orderResponseList` for illustration; applications should define and test a stable relation name used by clients.
 
-Ở trang đầu, prev thường không xuất hiện; ở trang cuối, next thường không xuất hiện. Khi chỉ có một trang hoặc collection rỗng, tập links có thể khác với ví dụ. Client nên kiểm tra sự tồn tại của relation trước khi điều hướng, không tự suy ra rằng mọi response đều có đủ năm link.
+On the first page, `prev` usually does not appear; on the last page, `next` usually does not appear. When there is only one page or an empty collection, the set of links may differ from the example. Clients should check whether a relation exists before navigating, rather than assuming every response has all five links.
 
-## Giữ filter và sort khi điều hướng
+## Preserving Filters and Sorting During Navigation
 
-Một request phân trang thường kết hợp nhiều tham số:
+A paginated request often combines multiple parameters:
 
 ~~~http
 GET /api/orders?status=PENDING&page=1&size=10&sort=createdAt,desc
 ~~~
 
-Khi chuyển sang trang tiếp theo, client cần tiếp tục áp dụng filter và sort hiện tại. PagedResourcesAssembler xây page links dựa trên request hiện tại và Pageable resolver. Hãy xác minh các tham số lọc tùy chỉnh được giữ trong links theo cấu hình ứng dụng; nếu endpoint có filter, test nên kiểm tra href next/self chứa các filter cần thiết.
+When moving to the next page, the client needs to keep applying the current filter and sort. `PagedResourcesAssembler` builds page links based on the current request and the `Pageable` resolver. Verify that custom filter parameters are preserved in the links according to your application configuration; if an endpoint has filters, tests should check that `next`/`self` hrefs contain the required filters.
 
-Nếu API sử dụng tên tham số Pageable tùy chỉnh hoặc cách đánh số trang khác mặc định, hãy cấu hình Spring Data Web resolver nhất quán. Ví dụ có thể thay đổi tên page/size hoặc bật cách đánh số một-based qua cấu hình phù hợp. Không nên để controller nhận một quy ước nhưng links lại phát ra một quy ước khác.
+If the API uses custom `Pageable` parameter names or a non-default page numbering scheme, configure the Spring Data Web resolver consistently. For example, you can change the `page`/`size` names or enable one-based numbering through the appropriate configuration. Do not let the controller accept one convention while links emit a different convention.
 
-Sort cần dùng tên thuộc tính mà Spring Data hiểu trong mô hình persistence/query. Không nên cho phép client sort tùy ý trên mọi thuộc tính; hãy định nghĩa danh sách trường được hỗ trợ và kiểm thử trường hợp sort không hợp lệ.
+Sort should use property names that Spring Data understands in the persistence/query model. Do not allow clients to sort arbitrarily on any property; define a list of supported fields and test invalid sort cases.
 
-## Khi nào cần thêm link collection riêng?
+## When Do You Need to Add Custom Collection Links?
 
-PagedResourcesAssembler tự tạo page links. Nếu API cần link tìm kiếm, link tạo mới hoặc link điều hướng nghiệp vụ ở cấp collection, có thể thêm sau khi nhận PagedModel:
+`PagedResourcesAssembler` generates page links automatically. If the API needs a search link, creation link, or business navigation link at the collection level, you can add it after receiving the `PagedModel`:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -288,21 +288,21 @@ model.add(linkTo(methodOn(OrderController.class)
 return model;
 ~~~
 
-Ví dụ minh họa link tới endpoint tạo đơn hàng; methodOn chỉ tham chiếu mapping và không thực hiện tạo đơn. Nếu endpoint tạo yêu cầu body, null được dùng ở vị trí body khi build link. Nếu client cần biết HTTP method hoặc schema đầu vào, hãy gắn affordance và chọn định dạng hypermedia hỗ trợ affordance.
+The example illustrates a link to the order creation endpoint; `methodOn` only references the mapping and does not actually create an order. If the creation endpoint requires a request body, `null` is used in the body position when building the link. If the client needs to know the HTTP method or input schema, attach an affordance and choose a hypermedia format that supports affordances.
 
-Không thêm lại link self của page một cách thủ công nếu PagedResourcesAssembler đã tạo link đó. Hãy kiểm tra relation hiện có để tránh duplicate link hoặc ghi đè URI phân trang đúng.
+Do not manually re-add the page's `self` link if `PagedResourcesAssembler` already generated it. Check existing relations to avoid duplicate links or overwriting the proper pagination URI.
 
-## Collection rỗng và trang vượt phạm vi
+## Empty Collections and Out-of-Range Pages
 
-PagedResourcesAssembler vẫn có thể tạo PagedModel khi Page không có content. Khi toàn bộ kết quả rỗng, totalElements và totalPages bằng 0; size vẫn phản ánh kích thước trang và number phản ánh trang đang được xử lý.
+`PagedResourcesAssembler` can still create a `PagedModel` when `Page` has no content. When the entire result set is empty, `totalElements` and `totalPages` equal `0`; `size` still reflects the page size and `number` reflects the page being processed.
 
-Trang vượt phạm vi cũng có content rỗng nhưng metadata có thể cho biết collection vẫn có dữ liệu. Ví dụ tổng cộng 45 phần tử, size 20, client yêu cầu page=5: totalElements vẫn là 45 và totalPages là 3. Không thay metadata thành 0 chỉ vì content của trang hiện tại rỗng.
+An out-of-range page also has empty content, yet metadata can indicate that the collection still has data. For example, with 45 total elements, size 20, and the client requesting `page=5`: `totalElements` is still `45` and `totalPages` is `3`. Do not set metadata to `0` just because the current page's content is empty.
 
-Nếu dùng custom representation và cần relation HAL ổn định khi page rỗng, hãy kiểm thử cách relation được xác định cho kiểu phần tử rỗng. Với trường hợp tự tạo PagedModel rỗng, có thể cần cung cấp fallback type; còn khi chuyển từ Page bằng PagedResourcesAssembler, hãy kiểm tra serializer và relation resolver trong phiên bản Spring HATEOAS đang dùng.
+If using a custom representation and needing a stable HAL relation when the page is empty, test how the relation is resolved for an empty element type. When manually constructing an empty `PagedModel`, you may need to provide a fallback type; when converting from a `Page` with `PagedResourcesAssembler`, check the serializer and relation resolver behavior in the Spring HATEOAS version you are using.
 
-## Kiểm thử assembler có Pageable
+## Testing an Assembler with Pageable
 
-MockMvc có thể xác minh cả page metadata, links điều hướng và representation của từng item. Ví dụ fixture có ba đơn hàng phù hợp với filter và page size bằng hai:
+MockMvc can verify page metadata, navigation links, and each item's representation. Example fixture with three matching orders and page size 2:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -329,37 +329,37 @@ mockMvc.perform(get("/api/orders")
         .andExpect(jsonPath("$._embedded").exists());
 ~~~
 
-Tiếp tục kiểm tra page=1 để xác nhận link prev xuất hiện và link next không xuất hiện nếu đây là trang cuối. Với item assembler, kiểm tra một item PENDING có link cancel và item SHIPPED không có link đó. Nếu filter status phải được giữ khi điều hướng, kiểm tra href next có status=PENDING.
+Continue by testing `page=1` to confirm that the `prev` link appears and the `next` link does not appear if it is the last page. For the item assembler, verify that a `PENDING` item has the `cancel` link and a `SHIPPED` item does not. If the `status` filter must be preserved during navigation, verify that the `next` href contains `status=PENDING`.
 
-Các tình huống quan trọng:
+Important scenarios:
 
-- Request không truyền page/size dùng đúng default.
-- Request có size lớn hơn giới hạn được áp dụng chính sách max page size.
-- Page đầu, page giữa và page cuối có links phù hợp.
-- Collection rỗng giữ metadata và response status đúng hợp đồng.
-- Filter và sort được giữ trong page links.
-- Item links vẫn đúng khi item nằm trong bất kỳ trang nào.
+- Requests omitting `page`/`size` use the correct defaults.
+- Requests with a `size` exceeding the limit apply the max page size policy.
+- First page, middle page, and last page have appropriate links.
+- Empty collections preserve metadata and response status according to the contract.
+- Filters and sorting are preserved in page links.
+- Item links remain correct regardless of which page the item appears on.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-- **Nhầm Pageable với PagedResourcesAssembler:** Pageable mô tả trang yêu cầu; PagedResourcesAssembler chuyển Page thành hypermedia representation.
-- **Trả Page trực tiếp như hợp đồng HTTP:** Page là abstraction của Spring Data. Dùng PagedModel để công bố metadata và links hypermedia.
-- **Tự tính totalPages trong controller:** lấy metadata từ Page để tránh sai lệch với truy vấn.
-- **Dùng item assembler để tạo page links:** item assembler chỉ chuyển từng phần tử. PagedResourcesAssembler tạo links cấp trang.
-- **Quên truyền item assembler:** nếu chỉ chuyển Page mà không dùng RepresentationModelAssembler, các item có thể thiếu links cần thiết.
-- **Làm mất filter hoặc sort:** next/prev links phải tiếp tục truy vấn cùng tập kết quả theo hợp đồng.
-- **Không giới hạn page size:** request có size quá lớn có thể làm tăng tải truy vấn và bộ nhớ.
-- **Giả định trang rỗng đồng nghĩa collection rỗng:** trang ngoài phạm vi có thể rỗng trong khi tổng collection vẫn có dữ liệu.
-- **Tạo duplicate self link:** kiểm tra page links do PagedResourcesAssembler tạo trước khi bổ sung link thủ công.
+- **Confusing `Pageable` with `PagedResourcesAssembler`:** `Pageable` describes the requested page; `PagedResourcesAssembler` converts `Page` into a hypermedia representation.
+- **Returning `Page` directly as the HTTP contract:** `Page` is a Spring Data abstraction. Use `PagedModel` to expose metadata and hypermedia links.
+- **Calculating `totalPages` manually in the controller:** read metadata from `Page` to avoid mismatches with the query.
+- **Using the item assembler to build page links:** the item assembler only converts individual items. `PagedResourcesAssembler` builds page-level links.
+- **Forgetting to pass the item assembler:** converting a `Page` without a `RepresentationModelAssembler` can leave items without their required links.
+- **Losing filters or sorting:** `next`/`prev` links must continue querying the same result set per contract.
+- **Not capping page size:** requests with huge sizes can spike query and memory load.
+- **Assuming an empty page means an empty collection:** an out-of-range page can be empty while the overall collection still contains data.
+- **Creating duplicate `self` links:** inspect the page links generated by `PagedResourcesAssembler` before adding links manually.
 
-## Quy trình triển khai
+## Implementation Workflow
 
-1. Nhận Pageable ở controller và truyền xuống service/repository.
-2. Lấy Page<T> với content và metadata tổng số phần tử.
-3. Tạo RepresentationModelAssembler<T, D> để chuyển từng item và gắn links phù hợp.
-4. Gọi PagedResourcesAssembler<T>.toModel(page, itemAssembler) để nhận PagedModel<D>.
-5. Bổ sung links cấp collection nếu API cần action hoặc chức năng riêng.
-6. Kiểm tra metadata, page links, filter, sort, page rỗng và giới hạn kích thước.
-7. Dùng MockMvc xác minh response HAL và hành vi điều hướng giữa các trang.
+1. Receive `Pageable` in the controller and pass it down to the service/repository.
+2. Retrieve `Page<T>` with content and total-element metadata.
+3. Create a `RepresentationModelAssembler<T, D>` to convert each item and attach appropriate links.
+4. Call `PagedResourcesAssembler<T>.toModel(page, itemAssembler)` to obtain `PagedModel<D>`.
+5. Add collection-level links if the API needs specific actions or capabilities.
+6. Verify metadata, page links, filters, sorting, empty pages, and size limits.
+7. Use MockMvc to verify the HAL response and navigation behavior across pages.
 
-Khi phối hợp Pageable, Page, RepresentationModelAssembler và PagedResourcesAssembler đúng vai trò, controller có thể trả một PagedModel vừa chứa dữ liệu từng item, vừa công bố metadata cùng các link điều hướng. Client nhờ đó duyệt collection theo các liên kết server cung cấp mà không phải tự xây dựng quy tắc phân trang.
+When `Pageable`, `Page`, `RepresentationModelAssembler`, and `PagedResourcesAssembler` collaborate in their proper roles, the controller can return a `PagedModel` that holds item data while exposing metadata and navigation links. Clients can thereby traverse the collection using server-provided links without having to implement pagination rules themselves.

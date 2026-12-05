@@ -1,23 +1,23 @@
-# Thuộc tính bắt buộc MUST và tùy chọn MAY trong schema LDAP
+# Required MUST and Optional MAY Attributes in LDAP Schema
 
-Trong LDAP, mỗi entry nằm tại một **Distinguished Name (DN)** và chứa các thuộc tính (*attributes*). Tuy nhiên, không phải entry nào cũng có thể lưu tùy ý mọi thuộc tính: **schema** của directory quy định entry thuộc loại đối tượng nào, thuộc tính nào phải có và thuộc tính nào được phép xuất hiện. Hai từ khóa quan trọng trong định nghĩa `objectClass` là **`MUST`** và **`MAY`**.
+In LDAP, every entry resides at a **Distinguished Name (DN)** and contains attributes. However, an entry cannot store arbitrary attributes: the directory's **schema** specifies what type of object the entry belongs to, which attributes must be present, and which attributes are allowed to appear. Two important keywords in an `objectClass` definition are **`MUST`** and **`MAY`**.
 
-Khi dùng **Spring Data LDAP**, ứng dụng ánh xạ entry sang đối tượng Java thông qua `@Entry`, `@Id` và `@Attribute`, đồng thời dùng repository hoặc `LdapTemplate` để thực hiện CRUD. Hiểu `MUST`/`MAY` giúp dự đoán vì sao tạo entry bị từ chối khi thiếu một trường, vì sao trường Java có thể để trống nhưng directory không cho ghi, và vì sao thuộc tính không khai báo trong schema có thể gây lỗi dù Java chấp nhận.
+When using **Spring Data LDAP**, the application maps entries to Java objects via `@Entry`, `@Id`, and `@Attribute`, and uses repositories or `LdapTemplate` to perform CRUD operations. Understanding `MUST`/`MAY` helps predict why entry creation is rejected when a field is missing, why a Java field may be nullable while the directory rejects writes, and why an attribute not declared in the schema can cause an error even when Java accepts it.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa của `MUST` và `MAY` trong một định nghĩa LDAP `objectClass`.
-- Phân biệt **bắt buộc theo schema**, **cho phép theo schema** và **bắt buộc theo nghiệp vụ**.
-- Xác định tập thuộc tính hợp lệ khi entry có nhiều `objectClass`, kể cả các lớp được kế thừa.
-- Phân tích ví dụ `person`, `organizationalPerson` và `inetOrgPerson` để hiểu vai trò của `cn`, `sn`, `uid` và `mail`.
-- Tạo entry bằng `LdapTemplate.bind(...)` với tập thuộc tính phù hợp, ánh xạ qua Spring Data LDAP ODM và nhận diện lỗi khi thiếu `MUST`.
-- Kiểm tra dữ liệu và schema trên directory thử nghiệm thay vì suy luận tính hợp lệ chỉ từ class Java.
+- Explain the meaning of `MUST` and `MAY` in an LDAP `objectClass` definition.
+- Distinguish **required by schema**, **allowed by schema**, and **required by business rules**.
+- Determine the valid set of attributes when an entry has multiple `objectClass` values, including inherited classes.
+- Analyze examples with `person`, `organizationalPerson`, and `inetOrgPerson` to understand the roles of `cn`, `sn`, `uid`, and `mail`.
+- Create entries using `LdapTemplate.bind(...)` with the proper attributes, map them via Spring Data LDAP ODM, and diagnose errors when a `MUST` attribute is missing.
+- Verify data and schemas on a test directory rather than inferring validity solely from Java classes.
 
-## 2. Schema quyết định điều gì?
+## 2. What Does the Schema Govern?
 
-Một entry LDAP thường gồm DN, một hay nhiều giá trị `objectClass` và các thuộc tính khác. Ví dụ:
+An LDAP entry typically consists of a DN, one or more `objectClass` values, and other attributes. For example:
 
 ```ldif
 dn: uid=alice,ou=people,dc=example,dc=com
@@ -31,18 +31,18 @@ sn: Nguyen
 mail: alice@example.com
 ```
 
-Ở đây:
+Here:
 
-- **DN** định vị entry trong cây, với RDN `uid=alice` và entry cha `ou=people,dc=example,dc=com`.
-- **`objectClass`** mô tả tập lớp đối tượng mà entry tuân theo; mỗi lớp mang theo các quy tắc schema.
-- **Attribute type**, chẳng hạn `cn` hay `mail`, có định nghĩa riêng về cú pháp, matching rule, số lượng giá trị và các đặc tính khác.
-- **Attribute value** là dữ liệu cụ thể được lưu trong entry, ví dụ `Nguyen`.
+- **DN** locates the entry in the tree, with RDN `uid=alice` and parent entry `ou=people,dc=example,dc=com`.
+- **`objectClass`** describes the set of object classes the entry conforms to; each class brings schema rules.
+- **Attribute types**, such as `cn` or `mail`, have their own definitions for syntax, matching rules, value cardinality, and other properties.
+- **Attribute values** are the concrete data stored in the entry, such as `Nguyen`.
 
-Schema có thể quy định **cấu trúc entry**, **thuộc tính được phép**, **thuộc tính bắt buộc**, **cú pháp giá trị** và **quy tắc so khớp**. Trong thực tế directory còn có ACL, giới hạn vận hành và chính sách bổ sung; vì vậy chỉ đúng `MUST`/`MAY` chưa đủ để bảo đảm mọi thao tác ghi sẽ thành công.
+The schema can govern **entry structure**, **allowed attributes**, **required attributes**, **value syntax**, and **matching rules**. In real directories, ACLs, operational limits, and additional policies also apply; therefore, satisfying `MUST`/`MAY` alone is not enough to guarantee that every write operation will succeed.
 
-## 3. `MUST` và `MAY` trong định nghĩa objectClass
+## 3. `MUST` and `MAY` in an objectClass Definition
 
-Xem định nghĩa giản lược gần với object class chuẩn `person`:
+Consider a simplified definition close to the standard `person` object class:
 
 ```text
 ( 2.5.6.6 NAME 'person'
@@ -52,44 +52,44 @@ Xem định nghĩa giản lược gần với object class chuẩn `person`:
   MAY ( userPassword $ telephoneNumber $ seeAlso $ description ) )
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Thành phần | Diễn giải |
+| Component | Interpretation |
 | --- | --- |
-| `NAME 'person'` | Tên của object class. |
-| `SUP top` | `person` kế thừa từ `top`. |
-| `STRUCTURAL` | Đây là một object class cấu trúc. |
-| `MUST ( sn $ cn )` | Entry thuộc `person` bắt buộc có `sn` và `cn`, trừ trường hợp directory áp dụng quy tắc schema đặc thù ngoài ví dụ. |
-| `MAY (...)` | Những thuộc tính trong danh sách được phép xuất hiện nhưng không bị yêu cầu chỉ vì lớp `person`. |
-| `$` | Dấu phân cách **tên thuộc tính** trong danh sách schema, không phải dấu phân cách RDN của DN. |
+| `NAME 'person'` | Name of the object class. |
+| `SUP top` | `person` inherits from `top`. |
+| `STRUCTURAL` | This is a structural object class. |
+| `MUST ( sn $ cn )` | A `person` entry must have `sn` and `cn`, unless the directory applies custom schema rules outside this example. |
+| `MAY (...)` | Attributes in this list are allowed to appear, though not required solely by the `person` class. |
+| `$` | Separator for **attribute names** in a schema list, not the RDN separator in a DN. |
 
-**`MUST` nghĩa là bắt buộc có thuộc tính theo schema.** Nếu thiếu `cn` hoặc `sn` khi tạo một entry `person`, máy chủ tuân thủ schema có thể từ chối thao tác với lỗi *object class violation*.
+**`MUST` means the attribute is required by the schema.** If `cn` or `sn` is missing when creating a `person` entry, a schema-enforcing server may reject the operation with an *object class violation* error.
 
-**`MAY` nghĩa là thuộc tính được phép có mặt**, không có nghĩa entry bắt buộc phải chứa nó, và cũng không có nghĩa client luôn được quyền đọc hoặc ghi nó. Chẳng hạn `telephoneNumber` nằm trong `MAY` của `person` không đồng nghĩa mỗi người dùng phải có số điện thoại.
+**`MAY` means the attribute is permitted to be present**—not that the entry must contain it, and not that the client always has permission to read or write it. For instance, `telephoneNumber` being in `person`'s `MAY` list does not mean every user must have a phone number.
 
-Danh sách `MUST`/`MAY` áp dụng cho **attribute type**, không áp đặt giá trị chuỗi cụ thể. Việc `cn` không rỗng, đúng định dạng tên hay dài bao nhiêu còn phụ thuộc cú pháp LDAP, ràng buộc server và validation nghiệp vụ.
+The `MUST`/`MAY` lists apply to **attribute types**, without prescribing specific string values. Whether `cn` is non-empty, follows a naming format, or has length limits depends on LDAP syntax, server constraints, and business validation.
 
-### 3.1. `MAY` không phải “mọi thuộc tính còn lại”
+### 3.1. `MAY` Does Not Mean “Any Other Attribute”
 
-Giả sử entry chỉ sử dụng các lớp trong ví dụ. Nếu ứng dụng cố thêm một thuộc tính không được `MUST` hay `MAY` của **bất kỳ object class hiệu lực nào** cho phép, server có thể trả lỗi schema. Vì thế quy tắc không phải “trường không bắt buộc thì có thể gửi tùy ý”.
+Suppose an entry only uses the classes in the example. If the application attempts to add an attribute not permitted in `MUST` or `MAY` of **any active object class**, the server may return a schema error. So the rule is not “optional fields can be sent arbitrarily.”
 
-Một số directory có object class mở rộng hoặc chính sách schema riêng; chỉ nên dùng chúng khi hiểu phạm vi cho phép. Không thêm lớp mở rộng như `extensibleObject` chỉ để bỏ qua lỗi schema trong ứng dụng thông thường: việc làm đó có thể khiến mô hình dữ liệu lỏng lẻo và khó kiểm soát.
+Some directories have extended object classes or custom schema policies; use them only when you understand their allowed scope. Do not add an open-ended class like `extensibleObject` just to bypass schema errors in regular applications: doing so makes the data model loose and hard to govern.
 
-### 3.2. `MUST` khác “mỗi thuộc tính chỉ có một giá trị”
+### 3.2. `MUST` Is Different from “Each Attribute Has Only One Value”
 
-`MUST` chỉ yêu cầu thuộc tính hiện diện theo schema. Thuộc tính có được **một** hay **nhiều** giá trị do định nghĩa **attribute type** quyết định, ví dụ cờ `SINGLE-VALUE` nếu có. `MAY` cũng không quyết định số lượng giá trị.
+`MUST` only requires the attribute to be present per schema. Whether an attribute may have **one** or **multiple** values is determined by the **attribute type** definition, such as the `SINGLE-VALUE` flag if present. `MAY` does not determine cardinality either.
 
-| Khái niệm | Ví dụ câu hỏi |
+| Concept | Example Question |
 | --- | --- |
-| `MUST` | Entry có buộc phải có thuộc tính `sn` không? |
-| `MAY` | Entry có được phép lưu `telephoneNumber` không? |
-| `SINGLE-VALUE` | Thuộc tính đó có thể có hơn một giá trị không? |
-| Cú pháp/matching rule | Giá trị có hợp lệ và được so sánh thế nào? |
-| ACL | Tài khoản ứng dụng được đọc hoặc cập nhật thuộc tính đó không? |
+| `MUST` | Must the entry contain the `sn` attribute? |
+| `MAY` | Is the entry allowed to store `telephoneNumber`? |
+| `SINGLE-VALUE` | Can that attribute hold more than one value? |
+| Syntax/matching rule | Is the value valid and how is it compared? |
+| ACL | Is the application account allowed to read or update that attribute? |
 
-## 4. Kế thừa objectClass: MUST và MAY được cộng dồn
+## 4. objectClass Inheritance: MUST and MAY Accumulate
 
-LDAP có hệ phân cấp object class. Một chuỗi quen thuộc khi quản lý người dùng là:
+LDAP has an object class hierarchy. A familiar chain when managing users is:
 
 ```mermaid
 flowchart TB
@@ -100,44 +100,44 @@ flowchart TB
   T --> P --> O --> I
 ```
 
-Entry thuộc `inetOrgPerson` kế thừa các ràng buộc của `organizationalPerson`, `person` và `top`. Đặc biệt, `person` yêu cầu `cn` và `sn`; các yêu cầu này **không biến mất** chỉ vì entry có thêm lớp con `inetOrgPerson`.
+An `inetOrgPerson` entry inherits the constraints of `organizationalPerson`, `person`, and `top`. In particular, `person` requires `cn` and `sn`; those requirements **do not disappear** just because the entry includes the `inetOrgPerson` subclass.
 
-| Object class | Ý nghĩa tiêu biểu | Một số thuộc tính liên quan |
+| Object class | Typical role | Some related attributes |
 | --- | --- | --- |
-| `top` | Lớp trừu tượng gốc trong hệ object class. | Định nghĩa thuộc tính `objectClass` bắt buộc. |
-| `person` | Người ở mức schema cơ bản. | `MUST`: `cn`, `sn`; có thể cho phép `telephoneNumber`, `description`, ... |
-| `organizationalPerson` | Mở rộng dữ liệu người dùng trong tổ chức. | Có thể cho phép thêm `title`, `ou`, `postalAddress`, ... |
-| `inetOrgPerson` | Mở rộng cho danh bạ/người dùng Internet. | Có thể cho phép `uid`, `mail`, `givenName`, `displayName`, ... |
+| `top` | Root abstract class in the object class hierarchy. | Defines the required `objectClass` attribute. |
+| `person` | Basic person schema. | `MUST`: `cn`, `sn`; may permit `telephoneNumber`, `description`, ... |
+| `organizationalPerson` | Extends user data within an organization. | May additionally permit `title`, `ou`, `postalAddress`, ... |
+| `inetOrgPerson` | Extends for directory/Internet users. | May permit `uid`, `mail`, `givenName`, `displayName`, ... |
 
-Các cột `MAY` trong bảng chỉ nêu **ví dụ**, không phải danh sách đầy đủ của RFC hay cấu hình từng directory. Hãy đối chiếu schema đang hoạt động khi cần xác nhận một thuộc tính cụ thể.
+The `MAY` entries in the table list **examples only**, not a complete RFC list or specific directory configuration. Always cross-check the active schema when confirming a particular attribute.
 
-**Quy tắc cộng dồn:** nếu một thuộc tính là `MUST` ở lớp cha hoặc ở một lớp khác có hiệu lực, entry vẫn phải có thuộc tính đó dù lớp con không nhắc lại. Tập thuộc tính được phép là sự kết hợp các định nghĩa đang có hiệu lực, chịu thêm quy tắc của schema directory.
+**Accumulation rule:** if an attribute is `MUST` in a parent class or another active class, the entry must still have that attribute even if the subclass does not repeat it. The effective set of allowed attributes is the union of active definitions, subject to the directory's schema rules.
 
-### 4.1. Ví dụ: vì sao `uid` có thể tùy chọn nhưng `sn` không?
+### 4.1. Example: Why Can `uid` Be Optional While `sn` Is Not?
 
-Với schema `inetOrgPerson` thường gặp:
+In a typical `inetOrgPerson` schema:
 
-- `cn` và `sn` được yêu cầu bởi lớp `person` kế thừa.
-- `uid` và `mail` thường là thuộc tính được cho phép (`MAY`) trong hệ lớp tương ứng.
-- Ứng dụng có thể **yêu cầu `uid` theo nghiệp vụ** vì dùng `uid` làm mã tài khoản hoặc RDN, dù schema của `inetOrgPerson` không đòi mọi entry phải có `uid`.
+- `cn` and `sn` are required by the inherited `person` class.
+- `uid` and `mail` are usually allowed (`MAY`) attributes in the corresponding class hierarchy.
+- The application may **require `uid` by business rules** because it uses `uid` as the account ID or RDN, even though `inetOrgPerson`'s schema does not require every entry to have `uid`.
 
-Do đó, đừng kết luận “`uid` không cần kiểm tra” chỉ vì nó nằm trong `MAY`. Nếu endpoint tạo entry tại DN `uid=alice,ou=people,...`, quy tắc đặt tên của entry và chính sách tài khoản khiến `uid` trở thành dữ liệu phải có.
+Therefore, do not conclude “`uid` needs no validation” just because it is in `MAY`. If an endpoint creates an entry at DN `uid=alice,ou=people,...`, the entry naming rules and account policies make `uid` mandatory data.
 
-### 4.2. Nhiều objectClass trong cùng entry
+### 4.2. Multiple objectClasses in the Same Entry
 
-Một entry thường khai báo cả các lớp tổ tiên như `top`, `person`, `organizationalPerson`, `inetOrgPerson`. Schema server có thể kiểm tra tập object class, phân biệt **structural** và **auxiliary**:
+An entry typically declares ancestor classes such as `top`, `person`, `organizationalPerson`, and `inetOrgPerson`. The schema server checks the set of object classes, distinguishing **structural** from **auxiliary**:
 
-- **Structural object class** xác định loại cấu trúc chính của entry; không thể tùy ý kết hợp các lớp structural không cùng phân cấp nếu schema cấm.
-- **Auxiliary object class** có thể bổ sung các thuộc tính `MUST`/`MAY` khi được phép áp dụng cho entry.
-- Một thuộc tính được đánh dấu `MUST` trong auxiliary class được áp dụng vẫn phải thỏa mãn; không thể chỉ xem `MUST` từ lớp structural chính.
+- **Structural object class** defines the entry's primary structural type; structural classes outside the same hierarchy cannot be arbitrarily combined if prohibited by the schema.
+- **Auxiliary object class** can add `MUST`/`MAY` attributes when permitted to be applied to the entry.
+- An attribute marked `MUST` in an applied auxiliary class must still be satisfied; you cannot check `MUST` only from the primary structural class.
 
-Ví dụ, nếu một auxiliary class tùy chỉnh yêu cầu `employeeNumber`, entry mang lớp đó có thể bị từ chối khi thiếu `employeeNumber`, ngay cả khi `inetOrgPerson` không yêu cầu thuộc tính này.
+For example, if a custom auxiliary class requires `employeeNumber`, an entry carrying that class can be rejected if `employeeNumber` is missing, even though `inetOrgPerson` does not require it.
 
-## 5. Ba entry: hợp lệ, thiếu MUST và thiếu MAY
+## 5. Three Entries: Valid, Missing MUST, and Missing MAY
 
-Giả sử directory cho phép cấu trúc người dùng như ví dụ và entry cha đã tồn tại.
+Assume the directory permits the user structure in the example and the parent entry already exists.
 
-**Trường hợp A — có đủ MUST và một số MAY:**
+**Case A — all MUST attributes and some MAY attributes present:**
 
 ```ldif
 dn: uid=alice,ou=people,dc=example,dc=com
@@ -151,9 +151,9 @@ sn: Nguyen
 mail: alice@example.com
 ```
 
-Với schema thông thường và quyền ghi phù hợp, entry trên thỏa các thuộc tính `cn` và `sn` bắt buộc theo `person`; `uid` và `mail` có mặt theo nhu cầu ứng dụng.
+With a standard schema and appropriate write permissions, this entry satisfies `cn` and `sn` required by `person`; `uid` and `mail` are present as needed by the application.
 
-**Trường hợp B — thiếu `sn` là MUST:**
+**Case B — missing `sn`, which is a MUST:**
 
 ```ldif
 dn: uid=bob,ou=people,dc=example,dc=com
@@ -165,9 +165,9 @@ uid: bob
 cn: Bob Tran
 ```
 
-Máy chủ áp dụng schema chuẩn cho phân cấp này sẽ từ chối việc thêm entry vì thiếu `sn`, thường trả LDAP result code **65** (`objectClassViolation`). Lỗi có thể xuất hiện qua exception do Spring LDAP chuyển từ JNDI.
+A server enforcing the standard schema for this hierarchy will reject creating the entry because `sn` is missing, typically returning LDAP result code **65** (`objectClassViolation`). The error may surface via an exception translated by Spring LDAP from JNDI.
 
-**Trường hợp C — không khai báo thuộc tính `mail` là MAY:**
+**Case C — omitting `mail`, which is a MAY attribute:**
 
 ```ldif
 dn: uid=carol,ou=people,dc=example,dc=com
@@ -180,11 +180,11 @@ cn: Carol Le
 sn: Le
 ```
 
-Việc không có `mail` **không tự nó** vi phạm schema `inetOrgPerson` thông thường. Dù vậy, nếu hệ thống yêu cầu email cho quy trình thông báo hoặc đăng nhập, API của **ứng dụng** phải kiểm tra điều kiện đó trước khi tạo entry.
+Omitting `mail` **does not by itself** violate a typical `inetOrgPerson` schema. Even so, if the system requires an email for notifications or login workflows, the **application** API must validate that condition before creating the entry.
 
-## 6. Đối chiếu MUST/MAY với metadata ODM của Spring Data LDAP
+## 6. Comparing MUST/MAY Against Spring Data LDAP ODM Metadata
 
-Trong Spring Data LDAP, một entity có thể khai báo:
+In Spring Data LDAP, an entity can be declared as:
 
 ```java
 package com.example.directory;
@@ -217,40 +217,40 @@ public class DirectoryPerson {
     private String email;
 
     protected DirectoryPerson() {
-        // Phục vụ cơ chế ánh xạ ODM.
+        // For ODM mapping.
     }
 
-    // Getter/setter theo cách tổ chức entity của ứng dụng.
+    // Getters/setters according to how the application organizes entities.
 }
 ```
 
-**Điều cần hiểu khi nhìn vào Java:**
+**What to understand when looking at the Java code:**
 
-- `@Entry(objectClasses=...)` khai báo các lớp LDAP kỳ vọng; các định nghĩa `MUST`/`MAY` thực tế vẫn do schema phía server quyết định.
-- `@Id` ánh xạ DN của entry, không phải một field dữ liệu “tùy chọn” chỉ vì `uid` có thể nằm trong `MAY`.
-- `@Attribute(name="cn")` ánh xạ `commonName` sang `cn`. `commonName` là tên property Java; `cn` là attribute type LDAP.
-- Việc field `surname` trong Java có thể bằng `null` **không thay đổi** việc LDAP `person` yêu cầu `sn`.
-- Việc field `email` không có giá trị có thể phù hợp schema nhưng vẫn không phù hợp **quy tắc sản phẩm** nếu ứng dụng yêu cầu email.
+- `@Entry(objectClasses=...)` declares the expected LDAP classes; actual `MUST`/`MAY` definitions remain governed by the server-side schema.
+- `@Id` maps the entry's DN, not an “optional” data field just because `uid` may be in `MAY`.
+- `@Attribute(name="cn")` maps `commonName` to `cn`. `commonName` is the Java property name; `cn` is the LDAP attribute type.
+- The fact that the Java field `surname` can be `null` **does not change** the fact that LDAP `person` requires `sn`.
+- An empty `email` field may satisfy the schema yet still violate **product rules** if the application requires an email.
 
-**MUST trong LDAP không đồng nghĩa với `@NotNull` của Bean Validation.** Annotation Java giúp phát hiện vấn đề trước khi gửi LDAP, còn schema server là nơi từ chối entry nếu thiếu hoặc sai thuộc tính. Nếu chỉ dựa vào trường Java, dữ liệu tạo từ job, batch hoặc tool khác vẫn có thể vượt qua lớp validation của một controller.
+**LDAP MUST is not equivalent to Bean Validation `@NotNull`.** Java annotations help catch issues before sending to LDAP, while the server schema rejects entries if attributes are missing or invalid. Relying solely on Java fields leaves data created by jobs, batches, or other tools able to bypass a controller's validation layer.
 
-### Khi đọc một entry thiếu MAY
+### When Reading an Entry Missing a MAY Attribute
 
-Không phải mọi entry có `inetOrgPerson` đều sẽ có `mail`. Mã ánh xạ và UI phải chấp nhận giá trị vắng mặt của một thuộc tính tùy chọn, hoặc chủ động đánh dấu dữ liệu không đủ cho use case:
+Not every `inetOrgPerson` entry will have `mail`. Mapping code and UIs must accept the absence of an optional attribute, or explicitly flag insufficient data for a use case:
 
 ```java
 String email = person.getEmail();
 if (email == null || email.isBlank()) {
-    // Ví dụ: cho phép hồ sơ không có email, hoặc yêu cầu bổ sung
-    // trước khi dùng tính năng gửi thông báo.
+    // Example: allow profiles without email, or require adding one
+    // before using notification features.
 }
 ```
 
-Đừng tự chèn chuỗi rỗng cho mọi thuộc tính `MAY`; một số directory áp dụng ràng buộc cú pháp và có thể không chấp nhận giá trị như vậy. “Không cung cấp thuộc tính” khác với “gửi một thuộc tính có giá trị rỗng”.
+Do not automatically insert empty strings for all `MAY` attributes; some directories enforce syntax constraints and may reject such values. “Omitting an attribute” is different from “sending an attribute with an empty value.”
 
-## 7. Tạo entry bằng LdapTemplate: bắt buộc gửi đúng thuộc tính
+## 7. Creating Entries with LdapTemplate: Sending the Right Attributes
 
-Khi muốn kiểm soát trực tiếp tập thuộc tính, `LdapTemplate.bind(...)` là một cách tạo entry:
+When you want direct control over the attribute set, `LdapTemplate.bind(...)` is one way to create an entry:
 
 ```java
 package com.example.directory;
@@ -276,11 +276,11 @@ public class PersonDirectoryWriter {
                 || cn == null || cn.isBlank()
                 || sn == null || sn.isBlank()) {
             throw new IllegalArgumentException(
-                    "uid, cn và sn không được thiếu");
+                    "uid, cn, and sn must not be missing");
         }
 
-        // Giả sử spring.ldap.base = dc=example,dc=com.
-        // DN truyền cho LdapTemplate tương đối với context base.
+        // Assume spring.ldap.base = dc=example,dc=com.
+        // DN passed to LdapTemplate is relative to the context base.
         Name relativeDn = LdapNameBuilder.newInstance()
                 .add("ou", "people")
                 .add("uid", uid)
@@ -294,12 +294,12 @@ public class PersonDirectoryWriter {
         objectClasses.add("inetOrgPerson");
         attributes.put(objectClasses);
 
-        // Các giá trị uid, cn, sn đều được kiểm tra theo nghiệp vụ.
+        // The uid, cn, and sn values are validated according to business rules.
         attributes.put("uid", uid);
-        attributes.put("cn", cn);  // MUST từ person.
-        attributes.put("sn", sn);  // MUST từ person.
+        attributes.put("cn", cn);  // MUST from person.
+        attributes.put("sn", sn);  // MUST from person.
 
-        // mail được phép nhưng không bắt buộc theo schema minh họa.
+        // mail is allowed but not required in the example schema.
         if (mail != null && !mail.isBlank()) {
             attributes.put("mail", mail);
         }
@@ -310,130 +310,130 @@ public class PersonDirectoryWriter {
 }
 ```
 
-Ví dụ gọi:
+Example invocation:
 
 ```java
 Name dn = personDirectoryWriter.create(
         "alice", "Alice Nguyen", "Nguyen", null);
-// Entry vẫn có cn, sn và uid; mail được bỏ qua.
+// Entry still has cn, sn, and uid; mail is omitted.
 ```
 
-Lời gọi `bind` trong `LdapTemplate` là **thêm mới entry tại DN**, không phải phép LDAP Bind dùng để xác thực kết nối. Tài khoản kết nối phải có quyền tạo entry; parent `ou=people,dc=example,dc=com` phải tồn tại. Nếu DN đã tồn tại, server thường từ chối tạo trùng; không xem `bind` là thao tác cập nhật.
+Calling `bind` on `LdapTemplate` **adds a new entry at the DN**, rather than performing an LDAP Bind to authenticate a connection. The connecting account must have permission to create entries; the parent `ou=people,dc=example,dc=com` must exist. If the DN already exists, the server typically rejects duplicate creation; do not treat `bind` as an update operation.
 
-**Lưu ý về validation:** ví dụ chỉ kiểm tra `null`/chuỗi trắng để tập trung vào `MUST`. Ứng dụng thực tế phải kiểm tra định dạng, độ dài, tên thuộc tính/nhánh được phép và dữ liệu nhạy cảm. `LdapNameBuilder` giúp escape DN, không thay thế schema hoặc kiểm tra quyền ghi. Với truy vấn filter động, dùng `LdapQueryBuilder` để escape giá trị đúng ngữ cảnh.
+**Note on validation:** this example only checks `null`/blank strings to focus on `MUST`. Real applications must validate format, length, allowed attribute/branch names, and sensitive data. `LdapNameBuilder` escapes DNs; it does not replace schema or write-permission checks. For dynamic filter queries, use `LdapQueryBuilder` to escape values in the proper context.
 
-### 7.1. Chẩn đoán khi thiếu MUST
+### 7.1. Diagnosing a Missing MUST
 
-Nếu xóa dòng:
+If you remove the line:
 
 ```java
 attributes.put("sn", sn);
 ```
 
-entry `inetOrgPerson` có thể bị từ chối do thiếu `sn`. Để xác minh nguyên nhân, hãy kiểm tra:
+the `inetOrgPerson` entry can be rejected due to missing `sn`. To verify the cause, inspect:
 
-1. `objectClass` của entry và chuỗi lớp cha mà schema áp dụng.
-2. `MUST` được kế thừa từ từng lớp và auxiliary class được dùng.
-3. Tên thuộc tính thực tế gửi đi, ví dụ `sn` chứ không phải tên property Java `surname`.
-4. Thuộc tính có được đưa vào payload cuối trước khi `bind` không.
-5. Exception/result code LDAP và phản hồi máy chủ; các hạn chế quyền/cha chưa tồn tại cũng có thể làm việc tạo thất bại theo nguyên nhân khác.
+1. The entry's `objectClass` and the parent class chain enforced by the schema.
+2. `MUST` attributes inherited from each class and any auxiliary classes used.
+3. The actual attribute name sent, e.g., `sn` rather than the Java property name `surname`.
+4. Whether the attribute was included in the final payload before calling `bind`.
+5. The LDAP exception/result code and server response; permission restrictions or a missing parent can also cause creation to fail for different reasons.
 
-Không khắc phục bằng cách bỏ `objectClass` yêu cầu `sn` nếu mục tiêu là lưu một `inetOrgPerson` đúng schema.
+Do not work around it by removing the `objectClass` that requires `sn` if the goal is to store a schema-valid `inetOrgPerson`.
 
-## 8. Khi cập nhật entry: MUST vẫn phải được giữ
+## 8. When Updating an Entry: MUST Must Still Be Preserved
 
-`MUST` được kiểm tra cả ở những thao tác **làm thay đổi entry**, không chỉ khi tạo mới. Nếu entry hiện tại cần `cn`, việc xóa giá trị `cn` cuối cùng có thể khiến directory từ chối lệnh thay đổi.
+`MUST` is also checked on operations that **modify an entry**, not just on creation. If an existing entry requires `cn`, deleting the last value of `cn` can cause the directory to reject the modification command.
 
-Ví dụ tình huống cần xử lý:
+Example scenario to handle:
 
 ```text
-Trước: objectClass=inetOrgPerson, cn=Alice Nguyen, sn=Nguyen
-Yêu cầu xóa toàn bộ sn
-Sau yêu cầu: objectClass=inetOrgPerson, cn=Alice Nguyen, không còn sn
-Kết quả kỳ vọng: directory từ chối vì thiếu thuộc tính bắt buộc.
+Before: objectClass=inetOrgPerson, cn=Alice Nguyen, sn=Nguyen
+Request to remove all sn values
+After request: objectClass=inetOrgPerson, cn=Alice Nguyen, no sn remaining
+Expected result: directory rejects because a required attribute is missing.
 ```
 
-Ngược lại, nếu `mail` là thuộc tính chỉ nằm trong `MAY` và không có chính sách bổ sung, việc xóa `mail` khỏi entry thường không vi phạm ràng buộc `MUST`. Nhưng thao tác ghi có thể vẫn bị ACL hay quy tắc khác từ chối.
+Conversely, if `mail` is an attribute only in `MAY` with no additional policies, deleting `mail` from an entry usually does not violate `MUST` constraints. However, the write operation could still be rejected by ACLs or other rules.
 
-### 8.1. Đổi objectClass có thể đổi tập MUST/MAY
+### 8.1. Changing objectClass Can Change the MUST/MAY Set
 
-Nếu ứng dụng thêm một auxiliary class có `MUST` mới hoặc thay đổi cấu hình các lớp theo cách server cho phép, tập thuộc tính bắt buộc của entry có thể thay đổi. Phải kiểm tra **schema áp dụng sau thay đổi**, tránh gửi lệnh cập nhật mà chỉ xem schema cũ.
+If the application adds an auxiliary class with a new `MUST` or modifies the class configuration in a server-permitted way, the entry's required attribute set can change. You must inspect **the schema applicable after the change**, avoiding sending update commands while looking only at the old schema.
 
-Đổi tên DN qua thao tác `Modify DN` cũng liên quan tới RDN. Giá trị thuộc tính định danh trong RDN thường phải có trong entry phù hợp với quy tắc đặt tên; thay đổi RDN có thể làm thay đổi các giá trị liên quan tùy lựa chọn giữ/xóa giá trị RDN cũ. Không giả định một thao tác thay `uid` trong object Java tự động đổi DN của entry.
+Renaming a DN via `Modify DN` also involves the RDN. The naming attribute value in the RDN must typically exist in the entry per naming rules; changing the RDN can alter related values depending on whether the old RDN value is kept or deleted. Do not assume changing `uid` in a Java object automatically renames the entry's DN.
 
-## 9. MUST/MAY và quy tắc nghiệp vụ
+## 9. MUST/MAY and Business Rules
 
-Schema directory là ràng buộc chung cho các ứng dụng cùng dùng directory. Một ứng dụng riêng có thể muốn ràng buộc chặt hơn:
+The directory schema is a shared contract across applications using the same directory. An individual application may want stricter constraints:
 
-| Thuộc tính | Theo schema `inetOrgPerson` thông thường | Theo nghiệp vụ ví dụ | Kết luận |
+| Attribute | Per typical `inetOrgPerson` schema | Per example business rules | Conclusion |
 | --- | --- | --- | --- |
-| `cn` | `MUST` (qua `person`). | Bắt buộc để hiển thị danh bạ. | Bắt buộc ở cả hai tầng. |
-| `sn` | `MUST` (qua `person`). | Bắt buộc khi tạo người dùng. | Bắt buộc ở cả hai tầng. |
-| `uid` | Thường thuộc `MAY`. | Bắt buộc, duy nhất trong nhánh tài khoản. | Ứng dụng kiểm tra; directory kiểm soát DN và quy tắc duy nhất đã cấu hình. |
-| `mail` | Thường thuộc `MAY`. | Có thể bắt buộc trước khi dùng tính năng gửi email. | Không phải mọi entry đều cần mail, nhưng quy trình cụ thể có thể yêu cầu. |
-| `telephoneNumber` | Có thể được phép qua lớp cha. | Không yêu cầu. | Bỏ qua khi không có dữ liệu. |
+| `cn` | `MUST` (via `person`). | Required for directory display. | Required at both layers. |
+| `sn` | `MUST` (via `person`). | Required when creating a user. | Required at both layers. |
+| `uid` | Typically `MAY`. | Required, unique within the account branch. | Application validates; directory enforces DN and configured uniqueness rules. |
+| `mail` | Typically `MAY`. | May be required before using email features. | Not every entry needs mail, though specific workflows may require it. |
+| `telephoneNumber` | May be allowed via parent class. | Not required. | Omit when no data is provided. |
 
-**Phân biệt “được phép” và “được quyền”:** `MAY` chỉ nói về schema; một tài khoản không có quyền sửa `mail` vẫn bị từ chối khi cập nhật `mail` dù thuộc tính đó hợp lệ.
+**Distinguish “allowed” from “authorized”:** `MAY` only speaks to the schema; an account lacking permission to modify `mail` will still be rejected when updating `mail`, even though the attribute is schema-valid.
 
-**Phân biệt “MUST có thuộc tính” và “giá trị đáp ứng nghiệp vụ”:** một entry có `cn` theo schema chưa chắc có tên hiển thị phù hợp quy định ứng dụng. Ngược lại, một giá trị đáp ứng validation ở Java vẫn có thể bị server từ chối nếu không hợp cú pháp LDAP hoặc chính sách directory.
+**Distinguish “MUST have an attribute” from “value satisfies business rules”:** an entry having `cn` per schema does not guarantee its display name meets application standards. Conversely, a value passing Java validation can still be rejected by the server if it violates LDAP syntax or directory policies.
 
-## 10. Đọc và kiểm tra schema thực tế
+## 10. Reading and Checking the Actual Schema
 
-Các ví dụ trong bài dùng schema phổ biến của LDAP. Directory thực tế có thể bật **schema mở rộng**, có object class riêng hoặc có quy tắc vận hành khác. Khi cần chắc chắn một thuộc tính đang là `MUST` hay `MAY`, hãy kiểm tra schema đang được server sử dụng, không chỉ dựa vào tên Java field hoặc bản tài liệu chung.
+The examples in this lesson use common LDAP schemas. Production directories may enable **extended schemas**, define custom object classes, or apply different operational rules. Whenever you need certainty about whether an attribute is `MUST` or `MAY`, inspect the schema active on the server rather than relying solely on Java field names or general documentation.
 
-Cách tiếp cận có hệ thống:
+A systematic approach:
 
-1. Xác định `objectClass` thực sự có trong entry hoặc payload tạo mới.
-2. Truy các định nghĩa object class và quan hệ `SUP` tới lớp cha.
-3. Tập hợp các thuộc tính `MUST` và `MAY` có hiệu lực, kể cả auxiliary classes.
-4. Kiểm tra thêm định nghĩa **attribute type**: cú pháp, `SINGLE-VALUE`, matching rule và các giới hạn tương ứng.
-5. Kiểm tra quy tắc DIT/naming, ACL và chính sách riêng của directory.
-6. Tạo/sửa entry trong **directory thử nghiệm** để xác minh hành vi thật và thông điệp lỗi.
+1. Identify the actual `objectClass` values in the entry or creation payload.
+2. Look up the object class definitions and `SUP` relationships up to parent classes.
+3. Gather the effective `MUST` and `MAY` attributes, including auxiliary classes.
+4. Also check **attribute type** definitions: syntax, `SINGLE-VALUE`, matching rules, and corresponding limits.
+5. Check DIT/naming rules, ACLs, and directory-specific policies.
+6. Create/modify entries in a **test directory** to verify actual behavior and error messages.
 
-### 10.1. Schema thường được công bố qua subschema entry
+### 10.1. Schema Is Often Published via the subschema Entry
 
-LDAP có cơ chế công bố schema: thuộc tính vận hành `subschemaSubentry` có thể chỉ ra DN của entry chứa các định nghĩa schema hiệu lực. Ở subschema entry, các thuộc tính như `objectClasses` và `attributeTypes` cung cấp mô tả cấu trúc schema. Quyền đọc và khả năng hỗ trợ phụ thuộc vào directory; không phải ứng dụng nào cũng được phép truy vấn schema.
+LDAP provides a schema publication mechanism: the `subschemaSubentry` operational attribute can point to the DN of the entry containing effective schema definitions. In the subschema entry, attributes like `objectClasses` and `attributeTypes` describe the schema structure. Read permissions and support depend on the directory; not every application is allowed to query the schema.
 
-Ví dụ ý tưởng truy vấn bằng công cụ dòng lệnh (DN, URL và tài khoản cần điều chỉnh):
+Conceptual CLI query example (DN, URL, and account must be adjusted):
 
 ```bash
-# Xác định subschema entry theo thông tin server công bố.
+# Identify the subschema entry as published by the server.
 ldapsearch -LLL -x -H ldaps://ldap.example.com:636 \
   -D "cn=readonly,dc=example,dc=com" -W \
   -b "dc=example,dc=com" -s base "(objectClass=*)" subschemaSubentry
 ```
 
-Sau khi đã lấy được DN của subschema entry, có thể truy vấn đúng DN đó và yêu cầu `objectClasses`/`attributeTypes` để đọc định nghĩa. Không tự giả định subschema luôn là `cn=schema` hoặc toàn bộ máy chủ dùng cùng một subschema.
+Once you obtain the subschema entry's DN, you can query that exact DN requesting `objectClasses`/`attributeTypes` to read the definitions. Do not assume the subschema is always `cn=schema` or that the entire server uses a single subschema.
 
-Đây là thao tác **đọc** để chẩn đoán; không chỉnh sửa schema trên directory thực tế nếu không có quy trình quản trị phù hợp.
+This is a **read-only** diagnostic operation; do not modify schemas on a live directory without an appropriate administrative process.
 
-## 11. Lỗi thường gặp và cách phân biệt
+## 11. Common Errors and How to Distinguish Them
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Thêm `inetOrgPerson` chỉ có `uid` và `cn` bị từ chối. | Thiếu `sn` từ `MUST` của `person`. | Gửi `sn` hợp lệ; rà soát đầy đủ lớp cha. |
-| Không có `mail` nhưng ứng dụng báo lỗi từ trước. | `mail` bắt buộc theo nghiệp vụ, không nhất thiết do LDAP schema. | Tách lỗi validation nghiệp vụ khỏi lỗi server. |
-| Thêm một thuộc tính tùy ý bị từ chối. | Thuộc tính không nằm trong `MUST`/`MAY` hợp lệ của các object class. | Kiểm tra schema; chỉ dùng thuộc tính cho phép. |
-| Xóa `cn` khỏi entry cũ thất bại. | Tạo trạng thái thiếu thuộc tính `MUST`. | Không xóa giá trị cuối cùng của `cn` nếu lớp vẫn yêu cầu. |
-| Thêm `objectClass` tùy chỉnh khiến bắt buộc thêm trường mới. | Auxiliary/structural class mới thêm `MUST`. | Xem định nghĩa lớp mới và kiểm tra payload. |
-| Trường Java có giá trị nhưng server báo schema. | `@Attribute` sai tên, cú pháp/số giá trị sai, hoặc object class không cho phép thuộc tính. | Đối chiếu payload LDAP thực tế và `attributeTypes` của schema. |
-| Thêm entry thất bại dù `MUST` đã đủ. | Parent không tồn tại, DN/RDN sai, quyền ghi thiếu hoặc chính sách khác. | Kiểm tra result code, DN, ACL và trạng thái directory. |
-| Dùng `null`/chuỗi rỗng như nhau cho thuộc tính tùy chọn. | Payload có thể khác giữa thiếu thuộc tính và giá trị rỗng. | Bỏ qua thuộc tính không có dữ liệu; validation theo cú pháp thực tế. |
+| Adding `inetOrgPerson` with only `uid` and `cn` is rejected. | Missing `sn` from `person`'s `MUST`. | Supply a valid `sn`; review all parent classes. |
+| Missing `mail` causes an application error upfront. | `mail` is required by business rules, not necessarily by LDAP schema. | Separate business validation errors from server errors. |
+| Adding an arbitrary attribute is rejected. | Attribute is not in valid `MUST`/`MAY` of the object classes. | Check schema; only use permitted attributes. |
+| Removing `cn` from an existing entry fails. | Leaves the entry missing a `MUST` attribute. | Do not delete the last `cn` value if the class still requires it. |
+| Adding a custom `objectClass` suddenly requires new fields. | The new auxiliary/structural class adds `MUST` attributes. | Check the new class definition and inspect the payload. |
+| Java field has a value but server reports a schema error. | Wrong `@Attribute` name, invalid syntax/cardinality, or object class disallows the attribute. | Cross-check the actual LDAP payload and schema `attributeTypes`. |
+| Adding entry fails even though all `MUST` attributes are present. | Missing parent, invalid DN/RDN, missing write permission, or other policy. | Check result code, DN, ACLs, and directory state. |
+| Treating `null` and empty string identically for optional attributes. | Payloads can differ between omitting an attribute and sending an empty value. | Omit attributes without data; validate against actual syntax. |
 
-LDAP result code **65** thường chỉ **objectClassViolation**. Nhưng một lỗi ghi không phải lúc nào cũng có mã 65: các lỗi `noSuchObject` (32), `invalidDNSyntax` (34), `insufficientAccessRights` (50) hoặc các ràng buộc khác cũng cần được xét theo tình huống. Spring LDAP thường chuyển exception từ JNDI sang hệ ngoại lệ của Spring, nên thông tin chẩn đoán nên ghi ở log kỹ thuật phù hợp, không trả nguyên văn thông tin nội bộ cho client.
+LDAP result code **65** usually indicates **objectClassViolation**. However, a write error does not always carry code 65: `noSuchObject` (32), `invalidDNSyntax` (34), `insufficientAccessRights` (50), or other constraints must also be considered depending on the situation. Spring LDAP typically translates JNDI exceptions into Spring's exception hierarchy, so diagnostic details should be recorded in appropriate technical logs rather than returned verbatim to clients.
 
-## 12. Kiểm thử schema bằng directory riêng
+## 12. Testing Schema Against a Dedicated Directory
 
-Một unit test chỉ kiểm tra lớp Java có `cn`/`sn` không chứng minh server chấp nhận entry. Cách tốt hơn là integration test với một LDAP directory thử nghiệm có schema giống môi trường mục tiêu:
+A unit test checking only that a Java class has `cn`/`sn` does not prove the server accepts the entry. A better approach is integration testing against a test LDAP directory whose schema matches the target environment:
 
-- **Thành công:** tạo `inetOrgPerson` có `cn`, `sn` và `uid`; xác nhận entry tồn tại và có các thuộc tính mong muốn.
-- **Thiếu MUST:** thử tạo với `cn` nhưng thiếu `sn`; dự kiến máy chủ từ chối theo schema.
-- **Thiếu MAY:** tạo không có `mail`; xác nhận schema cho phép trong cấu hình đang thử.
-- **Cập nhật vi phạm MUST:** thử xóa `sn` cuối cùng của một entry; dự kiến không được phép khi object class vẫn yêu cầu.
-- **Thuộc tính lạ:** thử thêm thuộc tính không được schema cho phép; xác định lỗi thực tế và cách xử lý.
-- **Kế thừa và auxiliary:** với schema tùy chỉnh, kiểm tra các `MUST` mới khi thêm lớp.
+- **Success:** create an `inetOrgPerson` with `cn`, `sn`, and `uid`; verify the entry exists and has the expected attributes.
+- **Missing MUST:** attempt creation with `cn` but without `sn`; expect the server to reject per schema.
+- **Missing MAY:** create without `mail`; confirm the schema permits this in the tested configuration.
+- **Update violating MUST:** try removing the last `sn` of an entry; expect rejection while the object class still requires it.
+- **Unknown attribute:** try adding an attribute not allowed by the schema; observe the actual error and handling.
+- **Inheritance and auxiliary:** with custom schemas, test the new `MUST` attributes when adding classes.
 
-Ví dụ khung kiểm thử JUnit 5 khi ứng dụng có `PersonDirectoryWriter` ở mục trên và directory test đã có `ou=people`:
+Example JUnit 5 test skeleton when the application has `PersonDirectoryWriter` from above and the test directory already contains `ou=people`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -468,41 +468,41 @@ class PersonSchemaIT {
 }
 ```
 
-Đoạn test dùng UID cố định để dễ đọc; khi chạy lặp hoặc song song trên directory dùng chung cho test, nên cấp phát UID riêng, giới hạn quyền/xóa đúng entry do test tạo và dọn dữ liệu test có chủ đích. Không chạy test tạo/xóa trên directory production.
+This test uses a fixed UID for readability; when running repeatedly or concurrently on a shared test directory, allocate unique UIDs, restrict permissions/deletion strictly to entries created by the test, and clean up test data intentionally. Never run create/delete tests on a production directory.
 
-Để kiểm tra **thiếu MUST**, không dùng phương thức `writer.create(...)` đã chủ động kiểm tra `sn`, vì validation Java sẽ chặn trước khi đến server. Hãy tạo payload test riêng cố ý thiếu `sn`, gửi tới directory thử nghiệm, rồi kiểm tra lỗi LDAP thực tế. Điều đó chứng minh server thực thi ràng buộc, khác với việc chỉ chứng minh validator của ứng dụng hoạt động.
+To test a **missing MUST**, do not use `writer.create(...)` which already validates `sn` eagerly, because Java validation will block it before reaching the server. Construct a separate test payload intentionally omitting `sn`, send it to the test directory, and inspect the actual LDAP error. That proves the server enforces the constraint, unlike merely proving the application's validator works.
 
-## 13. Bài thực hành
+## 13. Practice Exercises
 
-**Bài 1.** `inetOrgPerson` kế thừa `person`. Lớp `person` có `MUST (sn $ cn)`. Entry có `uid` và `cn` nhưng không có `sn` có hợp lệ không?
+**Exercise 1.** `inetOrgPerson` inherits from `person`. The `person` class has `MUST (sn $ cn)`. Is an entry with `uid` and `cn` but without `sn` valid?
 
-**Đáp án:** Không, nếu directory áp dụng phân cấp schema chuẩn. `sn` vẫn là bắt buộc do được kế thừa từ `person`.
+**Answer:** No, if the directory enforces the standard schema hierarchy. `sn` remains required because it is inherited from `person`.
 
-**Bài 2.** `mail` là thuộc tính `MAY`. Người dùng không có `mail`; có nhất thiết phải thêm `mail: ""` để entry hợp lệ không?
+**Exercise 2.** `mail` is a `MAY` attribute. A user has no `mail`; is it necessary to add `mail: ""` for the entry to be valid?
 
-**Đáp án:** Không. Thuộc tính tùy chọn có thể **vắng mặt**. Gửi giá trị rỗng không tương đương với bỏ qua thuộc tính và có thể không hợp lệ theo cú pháp/policy.
+**Answer:** No. An optional attribute can be **absent**. Sending an empty value is not equivalent to omitting the attribute and may be invalid under syntax/policy rules.
 
-**Bài 3.** Vì sao có thể cần kiểm tra `uid` trong API dù `uid` không phải `MUST` của `inetOrgPerson`?
+**Exercise 3.** Why might an API need to validate `uid` even though `uid` is not a `MUST` of `inetOrgPerson`?
 
-**Đáp án:** API dùng `uid` làm định danh và RDN `uid=...`, nên đó là dữ liệu bắt buộc theo nghiệp vụ và cách đặt tên. `MAY` không loại bỏ yêu cầu riêng của ứng dụng.
+**Answer:** The API uses `uid` as an identifier and in the RDN `uid=...`, making it required data by business rules and naming conventions. `MAY` does not eliminate application-specific requirements.
 
-**Bài 4.** Một entry có đủ `cn`, `sn`, nhưng vẫn bị từ chối khi thêm thuộc tính `favoriteColor` tự nghĩ ra. Vì sao?
+**Exercise 4.** An entry has both `cn` and `sn`, yet is rejected when adding a custom-invented `favoriteColor` attribute. Why?
 
-**Đáp án:** Schema có thể không cho phép thuộc tính `favoriteColor` trong các object class hiệu lực, hoặc chưa định nghĩa attribute type này. Phải kiểm tra schema, không thể xem `MAY` là “cho phép mọi thuộc tính khác”.
+**Answer:** The schema may not permit `favoriteColor` in the active object classes, or this attribute type may not be defined yet. You must check the schema; `MAY` cannot be treated as “allowing any arbitrary attribute.”
 
-**Bài 5.** Một auxiliary class mới có `MUST employeeNumber`. Entry `inetOrgPerson` trước đó hợp lệ nhưng sau khi thêm lớp mới bị từ chối. Giải thích.
+**Exercise 5.** A new auxiliary class has `MUST employeeNumber`. An `inetOrgPerson` entry that was previously valid is rejected after adding the new class. Explain.
 
-**Đáp án:** Khi auxiliary class được áp dụng, `MUST` của nó bổ sung vào các yêu cầu đã có. Entry cần `employeeNumber` hợp lệ theo định nghĩa và quyền/policy tương ứng.
+**Answer:** When the auxiliary class is applied, its `MUST` attributes are added to the existing requirements. The entry needs a valid `employeeNumber` per its definition and corresponding permissions/policies.
 
-**Bài 6.** Một form có `@NotNull` cho `surname`. Vì sao vẫn nên kiểm tra trực tiếp thao tác ghi trên directory test?
+**Exercise 6.** A form has `@NotNull` on `surname`. Why should you still test write operations directly against a test directory?
 
-**Đáp án:** Bean Validation chỉ kiểm tra dữ liệu đi qua đường code sử dụng nó. Directory có schema, ACL, syntax, naming rules riêng và các ứng dụng khác có thể ghi dữ liệu; integration test xác nhận ràng buộc server thực sự áp dụng.
+**Answer:** Bean Validation only checks data passing through the code path that uses it. The directory has its own schema, ACLs, syntaxes, and naming rules, and other applications may write data; integration tests confirm that server constraints are genuinely enforced.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-- `MUST` là **thuộc tính bắt buộc** theo `objectClass`; `MAY` là **thuộc tính được phép nhưng không bắt buộc chỉ vì lớp đó**.
-- Quy tắc `MUST`/`MAY` được **kế thừa** qua `SUP` và có thể được bổ sung bởi object class khác có hiệu lực, kể cả auxiliary class.
-- Với `inetOrgPerson` thông thường, `cn` và `sn` bắt buộc qua `person`; `uid` và `mail` có thể tùy chọn theo schema nhưng trở thành bắt buộc ở **nghiệp vụ**.
-- `MUST`/`MAY` khác với `SINGLE-VALUE`, cú pháp thuộc tính, matching rule và quyền ACL; tất cả vẫn ảnh hưởng đến việc ghi.
-- `@Entry`, `@Attribute` và các trường Java chỉ mô tả **ánh xạ ODM**. Directory là nơi thực thi schema; ứng dụng nên kiểm tra sớm để đưa ra lỗi dễ hiểu.
-- Tạo, cập nhật và xóa giá trị thuộc tính đều phải giữ entry phù hợp schema. Khi cần chắc chắn, hãy kiểm tra định nghĩa schema và thử nghiệm trên directory riêng.
+- `MUST` is a **required attribute** per `objectClass`; `MAY` is an **attribute allowed but not required solely by that class**.
+- `MUST`/`MAY` rules are **inherited** via `SUP` and can be supplemented by other active object classes, including auxiliary classes.
+- For a typical `inetOrgPerson`, `cn` and `sn` are required via `person`; `uid` and `mail` may be schema-optional yet become **business-required**.
+- `MUST`/`MAY` differ from `SINGLE-VALUE`, attribute syntax, matching rules, and ACL permissions; all of them still affect write operations.
+- `@Entry`, `@Attribute`, and Java fields only describe **ODM mapping**. The directory enforces the schema; the application should validate early to surface clear errors.
+- Creating, updating, and deleting attribute values must all keep the entry schema-compliant. When in doubt, inspect schema definitions and test against a dedicated directory.

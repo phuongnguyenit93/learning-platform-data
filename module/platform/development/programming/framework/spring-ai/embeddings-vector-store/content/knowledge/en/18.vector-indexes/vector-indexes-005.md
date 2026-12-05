@@ -1,57 +1,57 @@
-# Tách tham số tạo chỉ mục khỏi tham số điều chỉnh lúc truy vấn
+# Separating index build parameters from query-time tuning parameters
 
-Trong pgvector, chỉ mục vector giúp PostgreSQL tìm các láng giềng gần nhất nhanh hơn bằng cách đánh đổi một phần độ chính xác lấy tốc độ. Khi dùng HNSW hoặc IVFFlat, có hai nhóm tham số cần được quản lý riêng: tham số quyết định cấu trúc index khi tạo và tham số quyết định mức tìm kiếm trong từng truy vấn.
+In pgvector, a vector index helps PostgreSQL find nearest neighbors faster by trading off some accuracy for speed. When using HNSW or IVFFlat, two parameter groups must be managed separately: parameters that determine the index structure at build time and parameters that control search effort per query.
 
-Phân biệt hai nhóm này giúp tránh một lỗi cấu hình phổ biến: thay `ef_search` hoặc `probes` rồi kỳ vọng cấu trúc index thay đổi, hoặc tạo lại index chỉ để tăng recall cho một nhóm request cần độ chính xác cao. Trong Spring AI, `PgVectorStore` cung cấp abstraction tìm kiếm chung, còn các tham số chuyên biệt của pgvector được điều khiển ở tầng PostgreSQL.
+Distinguishing these two groups prevents a common configuration mistake: changing `ef_search` or `probes` and expecting the index structure to change, or rebuilding an index just to boost recall for a specific subset of requests requiring high precision. In Spring AI, `PgVectorStore` provides a common search abstraction, while pgvector-specific parameters are controlled at the PostgreSQL layer.
 
-## 1. Exact search và approximate search
+## 1. Exact search and approximate search
 
-Nếu không có ANN index, pgvector thực hiện exact nearest-neighbor search: PostgreSQL tính khoảng cách trên toàn bộ tập vector phù hợp rồi trả về kết quả gần nhất. Cách này có recall đầy đủ đối với phép đo và dữ liệu đang truy vấn, nhưng chi phí tăng theo số vector.
+Without an ANN index, pgvector performs exact nearest-neighbor search: PostgreSQL computes distances over the entire matching vector set and returns the closest results. This delivers full recall with respect to the chosen metric and queried data, though cost increases with vector count.
 
-Khi tạo HNSW hoặc IVFFlat, truy vấn chuyển sang approximate nearest-neighbor (ANN). Index tìm một tập ứng viên gần query vector thay vì so sánh chính xác với toàn bộ vector. ANN thường giảm latency khi dữ liệu lớn, nhưng có thể bỏ sót một số láng giềng thật sự gần nhất.
+Once HNSW or IVFFlat is created, queries switch to approximate nearest-neighbor (ANN) search. The index finds a candidate subset near the query vector instead of running an exact comparison against every vector. ANN typically reduces latency on large datasets, at the risk of missing some true nearest neighbors.
 
-| Cách tìm kiếm | Cơ chế | Ưu điểm | Đánh đổi |
+| Search method | Mechanism | Advantages | Trade-offs |
 |---|---|---|---|
-| Exact (`NONE`, không dùng ANN index) | So sánh toàn bộ vector đủ điều kiện | Recall chính xác; hữu ích làm ground truth | Tốn thời gian khi số vector lớn |
-| HNSW | Duyệt đồ thị nhiều tầng | Recall/latency thường tốt; không cần bước huấn luyện index | Tốn RAM và thời gian build hơn |
-| IVFFlat | Chia vector thành các list/cluster, chỉ quét một số list gần query | Build nhanh, ít bộ nhớ hơn HNSW | Cần dữ liệu để huấn luyện phân cụm; recall phụ thuộc `probes` |
+| Exact (`NONE`, no ANN index) | Compares all eligible vectors | Exact recall; useful as ground truth | Slow when vector count is large |
+| HNSW | Traverses a multi-layer graph | Typically good recall/latency; no index training step required | Higher RAM usage and build time |
+| IVFFlat | Partitions vectors into lists/clusters, scans only a few lists near the query | Fast build, less memory than HNSW | Needs data to train clustering; recall depends on `probes` |
 
-pgvector hiện hỗ trợ HNSW và IVFFlat cho ANN. `PgVectorStore` của Spring AI cho phép chọn `NONE`, `HNSW` hoặc `IVFFlat` qua cấu hình `index-type`. <https://github.com/pgvector/pgvector> <https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html>
+pgvector currently supports HNSW and IVFFlat for ANN. Spring AI's `PgVectorStore` lets you choose `NONE`, `HNSW`, or `IVFFlat` via `index-type`. <https://github.com/pgvector/pgvector> <https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html>
 
-## 2. Nhóm tham số tạo index và nhóm tham số truy vấn
+## 2. Build-time parameter group vs. query-time parameter group
 
-Các tham số chính của hai loại index:
+Key parameters for both index types:
 
-| Index | Tham số tạo index | Ý nghĩa | Tham số truy vấn | Ý nghĩa |
+| Index | Build-time parameter | Meaning | Query-time parameter | Meaning |
 |---|---|---|---|---|
-| HNSW | `m` | Số kết nối tối đa của mỗi node ở mỗi tầng đồ thị | `hnsw.ef_search` | Kích thước danh sách ứng viên động khi tìm kiếm |
-| HNSW | `ef_construction` | Kích thước danh sách ứng viên khi xây dựng đồ thị | `hnsw.iterative_scan`, `hnsw.max_scan_tuples`, `hnsw.scan_mem_multiplier` | Điều khiển quét lặp và giới hạn tài nguyên khi truy vấn, trên phiên bản pgvector hỗ trợ |
-| IVFFlat | `lists` | Số cụm/list dùng để phân vùng vector | `ivfflat.probes` | Số list được quét cho một truy vấn |
-| IVFFlat | `lists` | Cấu trúc phân cụm được tạo trong index | `ivfflat.iterative_scan`, `ivfflat.max_probes` | Điều khiển quét lặp và số list tối đa khi truy vấn, trên phiên bản hỗ trợ |
+| HNSW | `m` | Maximum connections per node per graph layer | `hnsw.ef_search` | Dynamic candidate list size during search |
+| HNSW | `ef_construction` | Candidate list size during graph construction | `hnsw.iterative_scan`, `hnsw.max_scan_tuples`, `hnsw.scan_mem_multiplier` | Controls iterative scanning and resource limits during queries on supported pgvector versions |
+| IVFFlat | `lists` | Number of clusters/lists used to partition vectors | `ivfflat.probes` | Number of lists scanned for a query |
+| IVFFlat | `lists` | Clustering structure persisted in the index | `ivfflat.iterative_scan`, `ivfflat.max_probes` | Controls iterative scanning and maximum lists at query time on supported versions |
 
-Tham số tạo index được lưu trong cấu trúc index. Muốn thay đổi `m`, `ef_construction` hoặc `lists`, cần tạo lại index với tùy chọn mới. Tham số truy vấn là PostgreSQL runtime setting (GUC); có thể thay đổi theo session hoặc transaction mà không cần build lại index.
+Build-time parameters are baked into the index structure. Changing `m`, `ef_construction`, or `lists` requires recreating the index with the new options. Query-time parameters are PostgreSQL runtime settings (GUCs); they can vary per session or transaction without rebuilding the index.
 
-## 3. HNSW: m và ef_construction khi tạo index
+## 3. HNSW: m and ef_construction at index build time
 
-HNSW xây dựng đồ thị nhiều tầng. Mỗi vector là một node và các cạnh kết nối node với những láng giềng được chọn trong quá trình xây dựng.
+HNSW builds a multi-layer graph. Each vector is a node, and edges link nodes to neighbors chosen during construction.
 
 ### `m`
 
-`m` xác định số kết nối tối đa của mỗi node ở mỗi tầng. Giá trị mặc định của pgvector là 16.
+`m` defines the maximum number of connections per node per layer. The pgvector default is 16.
 
-- Tăng `m` có thể làm đồ thị kết nối dày hơn, hỗ trợ tìm kiếm và recall tốt hơn trong một số workload.
-- Đổi lại, index lớn hơn, tốn RAM hơn và có thể mất nhiều thời gian hơn để xây dựng/cập nhật.
-- Giảm `m` giúp tiết kiệm bộ nhớ, nhưng có thể làm giảm khả năng tìm được các láng giềng phù hợp.
+- Increasing `m` produces a denser graph, supporting better search and recall for certain workloads.
+- In return, the index becomes larger, uses more RAM, and can take longer to build and update.
+- Decreasing `m` saves memory, but may reduce the ability to locate suitable neighbors.
 
 ### `ef_construction`
 
-`ef_construction` là kích thước danh sách ứng viên động trong quá trình xây dựng đồ thị. Giá trị mặc định là 64.
+`ef_construction` is the dynamic candidate list size during graph construction. The default is 64.
 
-- Tăng giá trị này giúp quá trình build xem xét nhiều ứng viên hơn, thường cải thiện chất lượng đồ thị và recall.
-- Build index và insert point có thể chậm hơn.
-- Giảm giá trị này giúp index được tạo nhanh hơn, nhưng có thể làm chất lượng đồ thị kém hơn.
+- Raising this value lets the build evaluate more candidates, usually improving graph quality and recall.
+- Index builds and point insertions may become slower.
+- Lowering this value speeds up index creation, potentially lowering graph quality.
 
-Ví dụ tạo HNSW index cho cosine distance:
+Example creating an HNSW index for cosine distance:
 
 ```sql
 CREATE INDEX CONCURRENTLY vector_store_embedding_hnsw_idx
@@ -60,19 +60,19 @@ CREATE INDEX CONCURRENTLY vector_store_embedding_hnsw_idx
     WITH (m = 24, ef_construction = 128);
 ```
 
-`vector_cosine_ops` phải khớp phép toán cosine distance mà truy vấn sử dụng. Với L2 distance dùng `vector_l2_ops`; với inner product dùng `vector_ip_ops`. Nếu đổi `m` hoặc `ef_construction`, cần tạo index mới hoặc drop/recreate index hiện có. Hai giá trị ví dụ trên chỉ là điểm bắt đầu để benchmark, không phải cấu hình tối ưu chung.
+`vector_cosine_ops` must match the cosine distance operator used by queries. Use `vector_l2_ops` for L2 distance and `vector_ip_ops` for inner product. Changing `m` or `ef_construction` requires creating a new index or dropping and recreating the existing one. The two example values above are starting points for benchmarking, not universal optimal defaults.
 
-HNSW có thể được tạo khi bảng chưa có dữ liệu vì không cần huấn luyện phân cụm. Tuy nhiên, với bảng lớn, thời gian build và lượng RAM cần thiết có thể đáng kể. Theo dõi tiến độ bằng `pg_stat_progress_create_index` và không tăng `maintenance_work_mem` đến mức làm cạn bộ nhớ máy chủ.
+HNSW can be created on an empty table because it does not require cluster training. However, on large tables, build time and required RAM can be substantial. Track progress with `pg_stat_progress_create_index` and avoid raising `maintenance_work_mem` high enough to exhaust server memory.
 
-## 4. HNSW: ef_search khi truy vấn
+## 4. HNSW: ef_search at query time
 
-`hnsw.ef_search` điều khiển kích thước danh sách ứng viên động được xem xét khi tìm kiếm. Giá trị mặc định của pgvector là 40.
+`hnsw.ef_search` controls the size of the dynamic candidate list inspected during search. The pgvector default is 40.
 
-- Tăng `ef_search` thường cải thiện recall vì thuật toán xem xét nhiều ứng viên hơn.
-- Đổi lại, truy vấn phải xử lý nhiều ứng viên hơn nên latency và CPU có thể tăng.
-- Giảm `ef_search` thường làm truy vấn nhanh hơn nhưng có nguy cơ bỏ sót láng giềng gần nhất.
+- Increasing `ef_search` generally improves recall because the algorithm considers more candidates.
+- In return, queries process more candidates, increasing latency and CPU usage.
+- Decreasing `ef_search` typically speeds up queries at a higher risk of missing nearest neighbors.
 
-Ví dụ đặt cho session:
+Example setting it for a session:
 
 ```sql
 SET hnsw.ef_search = 100;
@@ -83,21 +83,21 @@ ORDER BY embedding <=> '[...]'::vector
 LIMIT 10;
 ```
 
-`ef_search` không thay đổi đồ thị HNSW và không yêu cầu build lại index. Nó chỉ thay đổi lượng ứng viên mà truy vấn xem xét. Nếu một request cần recall cao còn request khác ưu tiên latency, có thể dùng các giá trị khác nhau theo transaction.
+`ef_search` does not alter the HNSW graph and does not require rebuilding the index. It only changes how many candidates a query examines. If one request needs high recall while another prioritizes latency, different values can be applied per transaction.
 
-## 5. IVFFlat: lists khi tạo index
+## 5. IVFFlat: lists at index build time
 
-IVFFlat phân chia không gian vector thành nhiều list (cluster). Khi truy vấn, hệ thống xác định các list gần query vector rồi chỉ quét một phần trong số đó.
+IVFFlat partitions vector space into multiple lists (clusters). At query time, the system identifies lists near the query vector and scans only a subset of them.
 
-`lists` là số cluster được tạo trong index. Đây là tham số build-time, không phải số list sẽ quét ở mỗi query.
+`lists` is the number of clusters created in the index. It is a build-time parameter, not the number of lists scanned per query.
 
-- Tăng `lists` tạo nhiều cluster nhỏ hơn. Điều này có thể giảm lượng vector cần quét nếu query chỉ chọn một số list, nhưng làm quá trình phân cụm phức tạp hơn.
-- Giảm `lists` tạo ít cluster lớn hơn. Mỗi list có nhiều vector hơn và truy vấn có thể phải quét nhiều vector hơn.
-- Chọn quá nhiều list so với lượng dữ liệu có thể làm chất lượng phân cụm kém hoặc khiến nhiều list rỗng.
+- Increasing `lists` creates more, smaller clusters. This can reduce the number of vectors scanned if queries pick only a few lists, while making clustering more complex.
+- Decreasing `lists` creates fewer, larger clusters. Each list holds more vectors, and queries may need to scan more vectors.
+- Choosing too many lists relative to data size can yield poor clustering quality or leave many lists empty.
 
-pgvector đưa ra heuristic khởi đầu: với tối đa khoảng 1 triệu row, có thể bắt đầu ở `rows / 1000`; với dữ liệu lớn hơn, có thể thử `sqrt(rows)`. Đây là điểm bắt đầu để benchmark, không phải công thức tối ưu cho mọi phân phối vector.
+pgvector gives a starting heuristic: up to roughly 1 million rows, start around `rows / 1000`; for larger datasets, try `sqrt(rows)`. This is a starting point for benchmarking, not an optimal formula for all vector distributions.
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE INDEX CONCURRENTLY vector_store_embedding_ivfflat_idx
@@ -106,17 +106,17 @@ CREATE INDEX CONCURRENTLY vector_store_embedding_ivfflat_idx
     WITH (lists = 200);
 ```
 
-Khác với HNSW, IVFFlat cần dữ liệu để huấn luyện phân cụm. Nên nạp một lượng dữ liệu đại diện trước khi tạo index. Nếu thay đổi `lists`, phải tạo lại index để phân cụm lại vector theo số list mới.
+Unlike HNSW, IVFFlat requires data to train clusters. Load a representative dataset before creating the index. Changing `lists` requires recreating the index to re-cluster vectors into the new list count.
 
-## 6. IVFFlat: probes khi truy vấn
+## 6. IVFFlat: probes at query time
 
-`ivfflat.probes` điều khiển số list được quét trong một truy vấn. Giá trị mặc định là 1.
+`ivfflat.probes` controls how many lists are scanned during a query. The default is 1.
 
-- Tăng `probes` giúp truy vấn xem xét nhiều cluster hơn, thường cải thiện recall.
-- Đổi lại, nhiều vector phải được đánh giá hơn nên latency và CPU tăng.
-- Khi `probes` bằng số `lists`, có thể quét tất cả cluster để đạt exact nearest-neighbor search; ở trường hợp này planner sẽ không sử dụng IVFFlat index.
+- Increasing `probes` allows queries to examine more clusters, typically improving recall.
+- In return, more vectors must be evaluated, increasing latency and CPU usage.
+- When `probes` equals `lists`, all clusters may be scanned for exact nearest-neighbor behavior; in that case, the planner skips the IVFFlat index.
 
-Ví dụ:
+Example:
 
 ```sql
 SET ivfflat.probes = 10;
@@ -127,25 +127,25 @@ ORDER BY embedding <=> '[...]'::vector
 LIMIT 10;
 ```
 
-`probes` không thay đổi cách phân cụm đã lưu trong index. Có thể tăng hoặc giảm theo truy vấn mà không cần build lại IVFFlat index.
+`probes` does not change the cluster assignments stored in the index. It can be raised or lowered per query without rebuilding the IVFFlat index.
 
-## 7. Bảng so sánh build-time và query-time
+## 7. Comparison table: build-time vs. query-time
 
-| Tham số | Loại | Mặc định pgvector | Khi tăng | Cần tạo lại index? |
+| Parameter | Category | pgvector default | When increased | Requires index rebuild? |
 |---|---|---:|---|---|
-| HNSW `m` | Build-time | 16 | Đồ thị dày hơn, có thể tăng recall; tốn RAM và build time | Có |
-| HNSW `ef_construction` | Build-time | 64 | Build xem xét nhiều ứng viên hơn; tốn thời gian build/insert | Có |
-| HNSW `ef_search` | Query-time | 40 | Thường tăng recall; tăng latency | Không |
-| IVFFlat `lists` | Build-time | Không có một mặc định phù hợp mọi workload; cần chọn khi tạo | Tăng số cluster; ảnh hưởng chất lượng phân cụm và lượng dữ liệu mỗi list | Có |
-| IVFFlat `probes` | Query-time | 1 | Quét nhiều cluster hơn, thường tăng recall và latency | Không |
+| HNSW `m` | Build-time | 16 | Denser graph, potential recall gain; higher RAM and build time | Yes |
+| HNSW `ef_construction` | Build-time | 64 | Build evaluates more candidates; slower build/insert | Yes |
+| HNSW `ef_search` | Query-time | 40 | Usually increases recall; increases latency | No |
+| IVFFlat `lists` | Build-time | No single universal default; chosen at creation | Increases cluster count; affects clustering quality and list size | Yes |
+| IVFFlat `probes` | Query-time | 1 | Scans more clusters, usually raising recall and latency | No |
 
-Không so sánh trực tiếp giá trị `ef_search = 100` với `probes = 100`: hai tham số đếm hai loại ứng viên khác nhau. Chúng chỉ có thể được so sánh thông qua kết quả đo recall, latency và tài nguyên trên cùng tập truy vấn.
+Do not compare `ef_search = 100` directly against `probes = 100`: the two parameters count completely different candidate units. They can only be compared through measured recall, latency, and resource usage on the same query set.
 
-## 8. Đặt tham số query-time theo transaction
+## 8. Setting query-time parameters per transaction
 
-Với hệ thống dùng connection pool, tránh đặt `SET hnsw.ef_search = ...` hoặc `SET ivfflat.probes = ...` ở cấp session rồi để connection được trả lại pool. Cấu hình session có thể còn tồn tại khi connection được cấp cho request tiếp theo.
+In systems using a connection pool, avoid setting `SET hnsw.ef_search = ...` or `SET ivfflat.probes = ...` at the session level before returning the connection to the pool. Session state can linger when the connection is handed to the next request.
 
-Ưu tiên `SET LOCAL` bên trong transaction. PostgreSQL tự khôi phục giá trị trước đó khi transaction kết thúc:
+Prefer `SET LOCAL` inside a transaction. PostgreSQL automatically restores the previous value when the transaction ends:
 
 ```sql
 BEGIN;
@@ -159,7 +159,7 @@ LIMIT 10;
 COMMIT;
 ```
 
-Đối với IVFFlat, thay bằng:
+For IVFFlat, substitute:
 
 ```sql
 BEGIN;
@@ -173,13 +173,13 @@ LIMIT 10;
 COMMIT;
 ```
 
-`SET LOCAL` chỉ có hiệu lực trong transaction hiện tại. Nếu chạy ngoài transaction tường minh, giá trị sẽ không tồn tại cho một truy vấn độc lập tiếp theo. Điều này đặc biệt quan trọng khi dùng Spring `JdbcTemplate` và connection pool.
+`SET LOCAL` is valid only within the current transaction. If executed outside an explicit transaction, the value will not persist for a subsequent standalone query. This is especially important when using Spring `JdbcTemplate` and a connection pool.
 
-## 9. Áp dụng query-time setting trong Spring AI
+## 9. Applying query-time settings in Spring AI
 
-`SearchRequest` của Spring AI cung cấp query text, `topK`, similarity threshold và metadata filter. Nó không có thuộc tính portable để đặt `hnsw.ef_search` hoặc `ivfflat.probes`. Đây là PostgreSQL GUC nên cần cấu hình ở tầng JDBC/transaction.
+Spring AI's `SearchRequest` provides query text, `topK`, similarity threshold, and metadata filters. It has no portable attribute to set `hnsw.ef_search` or `ivfflat.probes`. These are PostgreSQL GUCs and must be configured at the JDBC/transaction layer.
 
-Ví dụ dùng `TransactionTemplate` và `JdbcTemplate` để tăng `hnsw.ef_search` cho một truy vấn:
+Example using `TransactionTemplate` and `JdbcTemplate` to raise `hnsw.ef_search` for a single query:
 
 ```java
 import java.util.List;
@@ -231,9 +231,9 @@ public class TunedVectorSearchService {
 }
 ```
 
-Tham số thứ ba của `set_config` là `true`, tương đương thiết lập cục bộ trong transaction. `TransactionTemplate` phải dùng cùng transaction manager và `DataSource` với `JdbcTemplate` mà `PgVectorStore` sử dụng; khi đó các thao tác JDBC trong transaction tham gia cùng connection đã được Spring quản lý. Nếu store dùng một `DataSource` khác hoặc truy vấn chạy ở thread/connection khác, setting sẽ không áp dụng cho câu SQL tìm kiếm.
+The third argument of `set_config` is `true`, making the setting local to the transaction. `TransactionTemplate` must share the same transaction manager and `DataSource` as the `JdbcTemplate` used by `PgVectorStore` so JDBC operations inside the transaction participate on the same Spring-managed connection. If the store uses a different `DataSource` or the query runs on another thread/connection, the setting will not apply to the search SQL.
 
-Với IVFFlat, thay tên setting thành `ivfflat.probes`:
+For IVFFlat, change the setting name to `ivfflat.probes`:
 
 ```java
 jdbcTemplate.queryForObject(
@@ -243,11 +243,11 @@ jdbcTemplate.queryForObject(
 );
 ```
 
-Chỉ cho phép các giá trị nằm trong miền cấu hình ứng dụng đã kiểm soát. Không nhận tên GUC tùy ý từ client. Nếu dùng `@Transactional`, lệnh `set_config(..., true)` và `vectorStore.similaritySearch(...)` phải chạy trong cùng transaction và cùng transaction manager.
+Allow only values within a validated application configuration range. Never accept arbitrary GUC names from clients. If using `@Transactional`, `set_config(..., true)` and `vectorStore.similaritySearch(...)` must run in the same transaction and under the same transaction manager.
 
-## 10. Cấu hình index type trong Spring AI
+## 10. Configuring index type in Spring AI
 
-Spring Boot auto-configuration cho PGvector có các thuộc tính:
+Spring Boot auto-configuration for PGvector includes these properties:
 
 ```yaml
 spring:
@@ -260,13 +260,13 @@ spring:
         initialize-schema: false
 ```
 
-`index-type` chọn `NONE`, `IVFFlat` hoặc `HNSW` cho cấu hình vector store. `distance-type` xác định phép đo, ví dụ cosine distance. Các property này không tương đương với tham số chi tiết `m`, `ef_construction`, `ef_search`, `lists` hoặc `probes`.
+`index-type` selects `NONE`, `IVFFlat`, or `HNSW` for vector store configuration. `distance-type` defines the distance metric, such as cosine distance. These properties do not correspond to detailed parameters like `m`, `ef_construction`, `ef_search`, `lists`, or `probes`.
 
-Trong danh sách property chuẩn của Spring AI PGvector, không có property Spring Boot portable như `spring.ai.vectorstore.pgvector.hnsw.ef-search` hoặc `...ivfflat.probes`. Không nên tự thêm các key này rồi kỳ vọng auto-configuration sẽ áp dụng chúng.
+In the standard Spring AI PGvector property set, there are no portable Spring Boot properties such as `spring.ai.vectorstore.pgvector.hnsw.ef-search` or `...ivfflat.probes`. Do not invent those keys and expect auto-configuration to apply them.
 
-Khi cần kiểm soát build-time parameters, hãy quản lý DDL bằng migration SQL và để `initialize-schema: false`, tránh để auto-initialization tạo một index mặc định trước khi migration tạo index đã tune. Khi cần điều chỉnh query-time parameters, dùng transaction-local PostgreSQL setting như ví dụ JDBC ở trên.
+When you need control over build-time parameters, manage DDL via SQL migrations with `initialize-schema: false` to prevent auto-initialization from creating a default index before your migration creates the tuned index. When tuning query-time parameters, use transaction-local PostgreSQL settings as shown in the JDBC example above.
 
-Ví dụ migration tạo HNSW index tùy chỉnh:
+Example migration creating a custom HNSW index:
 
 ```sql
 CREATE INDEX CONCURRENTLY vector_store_embedding_hnsw_idx
@@ -275,13 +275,13 @@ CREATE INDEX CONCURRENTLY vector_store_embedding_hnsw_idx
     WITH (m = 24, ef_construction = 128);
 ```
 
-`CREATE INDEX CONCURRENTLY` không chạy được bên trong transaction block thông thường. Nếu dùng Flyway, cần cấu hình migration này chạy ngoài transaction theo khả năng của phiên bản Flyway; nếu không, dùng maintenance window và lệnh `CREATE INDEX` phù hợp.
+`CREATE INDEX CONCURRENTLY` cannot run inside a regular transaction block. If using Flyway, configure this migration to run outside a transaction as supported by your Flyway version; otherwise, schedule a maintenance window and run an appropriate `CREATE INDEX` statement.
 
-## 11. Iterative scan khi metadata filter làm thiếu kết quả
+## 11. Iterative scans when metadata filters yield too few results
 
-Một truy vấn ANN có thể tìm được ít hơn `topK` document sau khi metadata filter loại các ứng viên không phù hợp. Trên pgvector từ phiên bản 0.8.0, iterative index scan có thể tiếp tục quét thêm ứng viên cho đến khi đủ kết quả hoặc chạm giới hạn.
+An ANN query may find fewer than `topK` documents after a metadata filter discards non-matching candidates. On pgvector 0.8.0 and later, iterative index scans can continue scanning additional candidates until enough results are gathered or a limit is reached.
 
-Ví dụ với HNSW:
+Example with HNSW:
 
 ```sql
 BEGIN;
@@ -289,59 +289,59 @@ SET LOCAL hnsw.ef_search = 100;
 SET LOCAL hnsw.iterative_scan = strict_order;
 SET LOCAL hnsw.max_scan_tuples = 20000;
 SET LOCAL hnsw.scan_mem_multiplier = 2;
--- Chạy truy vấn vector có metadata filter tại đây.
+-- Run the vector query with metadata filter here.
 COMMIT;
 ```
 
-Với IVFFlat:
+With IVFFlat:
 
 ```sql
 BEGIN;
 SET LOCAL ivfflat.probes = 10;
 SET LOCAL ivfflat.iterative_scan = relaxed_order;
 SET LOCAL ivfflat.max_probes = 100;
--- Chạy truy vấn vector có metadata filter tại đây.
+-- Run the vector query with metadata filter here.
 COMMIT;
 ```
 
-`strict_order` giữ thứ tự khoảng cách nghiêm ngặt. `relaxed_order` có thể cải thiện recall nhưng cho phép kết quả hơi lệch thứ tự; nếu cần thứ tự cuối cùng nghiêm ngặt, cần sắp xếp lại theo distance ở bước ngoài. Các setting iterative scan và giới hạn liên quan chỉ có trên phiên bản pgvector hỗ trợ; hãy kiểm tra extension version trước khi dùng.
+`strict_order` preserves strict distance ordering. `relaxed_order` can improve recall while allowing results slightly out of order; if strict final ordering is required, re-sort by distance in an outer step. Iterative scan settings and associated limits exist only on supported pgvector versions; verify your extension version before using them.
 
-## 12. Đánh giá tham số bằng recall và latency
+## 12. Evaluating parameters with recall and latency
 
-Không nên chọn tham số chỉ dựa trên một truy vấn thử. Hãy tạo tập query đại diện cho workload thực tế, giữ cố định embedding model, dữ liệu, filter, distance metric và `topK`, rồi thay đổi từng nhóm tham số.
+Do not select parameters from a single test query. Build a representative query set matching your production workload, hold the embedding model, data, filters, distance metric, and `topK` constant, and vary one parameter group at a time.
 
-Quy trình đánh giá:
+Evaluation workflow:
 
-1. Tạo tập ground truth bằng exact search trên dữ liệu thử nghiệm hoặc bảng không có ANN index.
-2. Tạo HNSW/IVFFlat index với một cấu hình build-time cụ thể.
-3. Chạy cùng tập truy vấn với nhiều giá trị `ef_search` hoặc `probes`.
-4. Đo Recall@k so với ground truth, latency p50/p95, CPU, số buffer đọc và số kết quả thực tế.
-5. Thay build-time parameters trong một index mới và lặp lại benchmark.
-6. So sánh thời gian tạo index, kích thước index, tốc độ ingest và chất lượng truy vấn.
+1. Generate ground truth via exact search on test data or a table without an ANN index.
+2. Build an HNSW/IVFFlat index with a specific build-time configuration.
+3. Run the same query set across several `ef_search` or `probes` values.
+4. Measure Recall@k against ground truth, p50/p95 latency, CPU, buffer reads, and actual returned counts.
+5. Change build-time parameters in a new index and repeat the benchmark.
+6. Compare index build time, index size, ingestion speed, and query quality.
 
-Các chỉ số nên theo dõi:
+Metrics to track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Recall@k | Tỷ lệ láng giềng đúng trong top-k ANN so với exact top-k |
-| Latency p50/p95 | Thời gian truy vấn điển hình và ở nhóm request chậm |
-| Index build time | Thời gian tạo/rebuild index |
-| Index size | Dung lượng index trên disk và ảnh hưởng RAM/cache |
-| Insert throughput | Tốc độ ingest khi index đã tồn tại |
-| CPU/buffers | Tài nguyên PostgreSQL dùng trong truy vấn |
+| Recall@k | Fraction of exact top-k neighbors appearing in ANN top-k |
+| Latency p50/p95 | Typical query time and tail latency for slower requests |
+| Index build time | Time to create/rebuild the index |
+| Index size | Index disk footprint and RAM/cache impact |
+| Insert throughput | Ingestion rate while the index exists |
+| CPU/buffers | PostgreSQL resources consumed during queries |
 
-Ví dụ ma trận thử nghiệm cho HNSW:
+Example experiment matrix for HNSW:
 
-| Thử nghiệm | m | ef_construction | ef_search |
+| Run | m | ef_construction | ef_search |
 |---|---:|---:|---:|
 | A | 16 | 64 | 40 |
 | B | 16 | 128 | 80 |
 | C | 24 | 128 | 80 |
 | D | 24 | 200 | 120 |
 
-Với IVFFlat, có thể giữ `lists` cố định cho một nhóm benchmark rồi thay `probes`; sau đó tạo index mới với `lists` khác để đo ảnh hưởng của cấu trúc phân cụm. Không đổi nhiều biến cùng lúc nếu muốn biết tham số nào tạo ra khác biệt.
+With IVFFlat, you can hold `lists` constant across a benchmark group while varying `probes`, then create a new index with a different `lists` value to measure clustering impact. Avoid changing multiple variables at once if you want to know which parameter caused the difference.
 
-Để xác nhận PostgreSQL thực sự dùng ANN index, kiểm tra execution plan:
+To verify PostgreSQL actually uses the ANN index, inspect the execution plan:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -351,34 +351,34 @@ ORDER BY embedding <=> '[...]'::vector
 LIMIT 10;
 ```
 
-Planner có thể chọn sequential scan với bảng nhỏ, thống kê chưa cập nhật hoặc truy vấn không khớp operator class. Hãy kiểm tra index, operator, filter và `ANALYZE` trước khi kết luận rằng tham số ANN không có tác dụng.
+The planner may choose a sequential scan for small tables, stale statistics, or queries that do not match the operator class. Check the index, operator, filters, and `ANALYZE` before concluding that ANN parameters have no effect.
 
-## 13. Lỗi cấu hình thường gặp
+## 13. Common configuration mistakes
 
-| Hiện tượng | Nguyên nhân có thể gặp | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 |---|---|---|
-| Tăng `ef_search` nhưng recall không đổi | Planner không dùng HNSW hoặc setting không ở cùng transaction với truy vấn | Kiểm tra `EXPLAIN`, connection và transaction boundary |
-| Đổi `m` nhưng index vẫn hoạt động như cũ | `m` là build-time, index hiện tại chưa được tạo lại | Tạo index mới với tham số mới và xác minh index được sử dụng |
-| IVFFlat recall thấp dù tăng `probes` | Index được tạo với `lists` không phù hợp hoặc dữ liệu huấn luyện không đại diện | Đánh giá lại `lists`, tạo lại index sau khi có dữ liệu đại diện |
-| Truy vấn sau request trước giữ `ef_search` cao | Dùng `SET` cấp session trên connection pool | Dùng `SET LOCAL` trong transaction |
-| Spring AI không nhận property `hnsw.ef_search` | `SearchRequest` không expose GUC pgvector | Dùng `JdbcTemplate`/transaction để gọi `set_config` |
-| Index không được planner sử dụng | Operator class không khớp distance operator hoặc planner thấy seq scan rẻ hơn | Kiểm tra DDL, operator và `EXPLAIN (ANALYZE, BUFFERS)` |
-| Query có filter trả ít hơn topK | ANN chỉ quét một tập ứng viên trước khi filter loại kết quả | Điều chỉnh search effort hoặc dùng iterative scan trên pgvector hỗ trợ |
+| Raising `ef_search` does not change recall | Planner is not using HNSW or setting is not in the same transaction as the query | Check `EXPLAIN`, connection, and transaction boundaries |
+| Changing `m` leaves index behaving identically | `m` is build-time; existing index was not rebuilt | Create a new index with new parameters and verify it is used |
+| IVFFlat recall stays low despite higher `probes` | Index built with unsuitable `lists` or non-representative training data | Re-evaluate `lists`, rebuild index after loading representative data |
+| Subsequent requests inherit high `ef_search` | Session-level `SET` used on a pooled connection | Use `SET LOCAL` inside a transaction |
+| Spring AI ignores `hnsw.ef_search` property | `SearchRequest` does not expose pgvector GUCs | Use `JdbcTemplate`/transaction to call `set_config` |
+| Index is ignored by the planner | Operator class mismatches distance operator or planner prefers seq scan | Check DDL, operator, and `EXPLAIN (ANALYZE, BUFFERS)` |
+| Filtered query returns fewer than topK | ANN scans a limited candidate set before filter discards rows | Adjust search effort or use iterative scan on supported pgvector |
 
-## 14. Quy trình chọn và vận hành tham số
+## 14. Parameter selection and operations workflow
 
-1. Chọn distance metric và operator class thống nhất giữa embedding model, DDL và truy vấn.
-2. Bắt đầu với exact search để có baseline recall trên tập dữ liệu kiểm thử.
-3. Chọn HNSW khi ưu tiên chất lượng/độ trễ truy vấn và chấp nhận chi phí bộ nhớ/build; chọn IVFFlat khi cần build nhanh, footprint thấp và có thể quản lý quá trình phân cụm.
-4. Chọn `m`, `ef_construction` hoặc `lists` khi tạo index dựa trên quy mô dữ liệu; ghi chúng vào migration có version.
-5. Điều chỉnh `ef_search` hoặc `probes` theo workload, ưu tiên `SET LOCAL` cho request cần cấu hình riêng.
-6. Đo Recall@k, p50/p95 latency, build time, index size và insert throughput trên tập query cố định.
-7. Dùng `EXPLAIN (ANALYZE, BUFFERS)` để xác nhận query plan và theo dõi sau khi dữ liệu tăng.
-8. Khi đổi build-time parameters, tạo index mới và chuyển đổi có kiểm soát; không coi việc đổi GUC query-time là thay đổi cấu trúc index.
+1. Choose a consistent distance metric and operator class across the embedding model, DDL, and queries.
+2. Start with exact search to establish a recall baseline on your test dataset.
+3. Choose HNSW when prioritizing query quality/latency and accepting higher memory/build cost; choose IVFFlat when needing faster builds, a smaller footprint, and manageable clustering.
+4. Pick `m`, `ef_construction`, or `lists` at build time based on data scale; record them in versioned migrations.
+5. Tune `ef_search` or `probes` per workload, preferring `SET LOCAL` for requests needing custom settings.
+6. Measure Recall@k, p50/p95 latency, build time, index size, and insert throughput on a fixed query set.
+7. Use `EXPLAIN (ANALYZE, BUFFERS)` to confirm query plans and keep monitoring as data grows.
+8. When changing build-time parameters, create a new index and switch traffic safely; never assume changing a query-time GUC modifies the index structure.
 
-Tách rõ tham số tạo index khỏi tham số truy vấn giúp nhóm vận hành điều chỉnh recall và latency mà không phải rebuild index cho mọi thay đổi nhỏ. Trong Spring AI, hãy để migration quản lý cấu trúc HNSW/IVFFlat và dùng transaction-local PostgreSQL settings để điều chỉnh mức tìm kiếm theo từng request khi thực sự cần.
+Separating build-time parameters from query-time parameters enables operations teams to tune recall and latency without rebuilding indexes for every minor adjustment. In Spring AI, let migrations manage the HNSW/IVFFlat structure and use transaction-local PostgreSQL settings to adjust search effort per request when truly needed.
 
-## Tài liệu tham khảo
+## References
 
 - [pgvector – HNSW index options and query options](https://github.com/pgvector/pgvector#hnsw)
 - [pgvector – IVFFlat index options and query options](https://github.com/pgvector/pgvector#ivfflat)

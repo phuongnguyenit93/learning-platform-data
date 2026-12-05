@@ -1,95 +1,95 @@
-# Khả năng lưu và khôi phục từng loại thông điệp theo kho lưu trữ
+# Storage and Recovery Capabilities for Each Message Type by Repository
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong một ứng dụng Spring AI, việc gọi `ChatClient` thành công chưa đủ để tạo ra một cuộc hội thoại nhiều lượt. Ứng dụng còn phải **lưu đúng thông điệp**, **khôi phục đúng loại và thứ tự thông điệp** rồi đưa chúng trở lại prompt phù hợp. Nếu một kho lưu trữ chỉ giữ được văn bản cuối cùng nhưng mất yêu cầu gọi công cụ, dữ liệu media hoặc metadata, câu trả lời tiếp theo có thể thiếu ngữ cảnh dù truy vấn kho vẫn trả về kết quả.
+In a Spring AI application, calling `ChatClient` successfully is not enough to build a multi-turn conversation. The application must also **save the right messages**, **restore the exact types and order of messages**, and inject them back into the appropriate prompt. If a repository only keeps final text while losing tool-call requests, media data, or metadata, subsequent responses may lack context even though repository queries still return results.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-- Phân biệt `SystemMessage`, `UserMessage`, `AssistantMessage` và `ToolResponseMessage` cùng dữ liệu đặc thù đi kèm.
-- Hiểu đường đi của message qua `ChatMemory`, `MessageWindowChatMemory` và `ChatMemoryRepository`.
-- Thực hành lưu/đọc lại thông điệp, xác định phần dữ liệu bị cắt bởi cửa sổ và phần bị kho lưu trữ loại bỏ.
-- So sánh khả năng lưu tool messages của InMemory, JDBC, Cassandra, MongoDB, Redis và Neo4j.
-- Thiết kế phép kiểm chứng *round-trip* khi đổi backend và tránh lộ dữ liệu giữa các `conversationId`.
+- Distinguish `SystemMessage`, `UserMessage`, `AssistantMessage`, and `ToolResponseMessage` along with their specific accompanying data.
+- Understand the path of a message through `ChatMemory`, `MessageWindowChatMemory`, and `ChatMemoryRepository`.
+- Practice saving and reading messages back, identifying what data is trimmed by the window and what is dropped by the repository.
+- Compare tool-message storage capabilities across InMemory, JDBC, Cassandra, MongoDB, Redis, and Neo4j.
+- Design *round-trip* verification tests when switching backends and avoid data leakage across `conversationId`s.
 
-**Lưu ý phiên bản:** Ví dụ dưới đây minh họa mô hình `ChatMemory` trong Spring AI 1.1.x/2.0.x và vẫn có thể dùng để đọc hiểu API cũ ở 2.1.0. Từ **Spring AI 2.1.0**, `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` bị đánh dấu *deprecated* để nhường chỗ cho **Session Memory**, dự kiến loại bỏ ở 3.0.0. Những tuyên bố về hỗ trợ từng backend được đối chiếu với tài liệu Spring AI 2.1.0; phiên bản dependency cụ thể của ứng dụng cần được xác nhận riêng.
+**Version note:** The examples below illustrate the `ChatMemory` model in Spring AI 1.1.x/2.0.x and can still be used to understand the legacy API in 2.1.0. Starting in **Spring AI 2.1.0**, `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` are marked *deprecated* in favor of **Session Memory**, slated for removal in 3.0.0. Statements regarding backend support are cross-checked against Spring AI 2.1.0 documentation; your application's specific dependency version must be confirmed separately.
 
-## 2. “Thông điệp” gồm những gì?
+## 2. What Does a "Message" Consist Of?
 
-Trong Spring AI, `Message` cung cấp `getMessageType()`, `getText()` và `getMetadata()`. Nội dung được phân biệt bằng **vai trò** (`MessageType`), còn thông điệp đa phương thức hoặc gọi công cụ có thể chứa các phần dữ liệu ngoài chuỗi văn bản.
+In Spring AI, `Message` provides `getMessageType()`, `getText()`, and `getMetadata()`. Content is differentiated by **role** (`MessageType`), while multimodal or tool-calling messages may contain data components beyond a text string.
 
-| Loại message | Nguồn / nhiệm vụ | Điều cần giữ khi khôi phục |
+| Message Type | Origin / Responsibility | What Must Be Preserved on Recovery |
 | --- | --- | --- |
-| `SystemMessage` (`SYSTEM`) | Quy tắc và ngữ cảnh chỉ đạo do ứng dụng tạo | Đúng vai trò, chỉ dẫn hiện hành; không trộn vào nội dung người dùng. |
-| `UserMessage` (`USER`) | Câu hỏi hoặc yêu cầu từ người dùng | Text, metadata và tham chiếu/khối media nếu có. |
-| `AssistantMessage` (`ASSISTANT`) | Phản hồi của mô hình | Text, metadata và danh sách tool calls nếu mô hình yêu cầu gọi công cụ. Một message vẫn mang vai trò `ASSISTANT` dù có tool calls. |
-| `ToolResponseMessage` (`TOOL`) | Kết quả trả về sau khi ứng dụng thực thi công cụ | Liên hệ giữa tool call và tool response, tên công cụ, nội dung kết quả, thứ tự trong lượt. |
+| `SystemMessage` (`SYSTEM`) | Rules and guiding context created by the application | Exact role, active instructions; never mix into user content. |
+| `UserMessage` (`USER`) | Questions or requests from the user | Text, metadata, and media references/payloads if present. |
+| `AssistantMessage` (`ASSISTANT`) | Model's response | Text, metadata, and tool-call list if the model requested tools. A message still carries role `ASSISTANT` even when containing tool calls. |
+| `ToolResponseMessage` (`TOOL`) | Results returned after the application executes tools | Link between tool call and tool response, tool name, result content, order within the turn. |
 
-Ví dụ một lượt dùng công cụ:
+Example of a tool-using turn:
 
 ```text
-SYSTEM     Bạn hỗ trợ tra cứu đơn hàng.
-USER       Đơn #A102 đang ở đâu?
+SYSTEM     You help look up order statuses.
+USER       Where is order #A102?
 ASSISTANT  [tool call: getOrderStatus("A102"), id=call-01]
-TOOL       [call-01 -> "Đang giao, dự kiến ngày mai"]
-ASSISTANT  Đơn #A102 đang được giao ...
+TOOL       [call-01 -> "In transit, expected tomorrow"]
+ASSISTANT  Order #A102 is currently in transit ...
 ```
 
-Nếu khôi phục thiếu `TOOL` hoặc mất `call-01`, mô hình sẽ không còn đầy đủ chuỗi tác vụ. Ngược lại, nếu ứng dụng chỉ muốn lưu câu hỏi và câu trả lời cuối cùng để tiếp tục hội thoại thông thường, transcript công cụ có thể không cần thiết. Đây là quyết định thiết kế, không thể suy ra chỉ từ việc “đã bật memory”.
+If recovery omits `TOOL` or loses `call-01`, the model no longer has the complete action sequence. Conversely, if the application only wants to store questions and final answers to continue general chat, tool transcripts might not be needed. This is a design decision, and cannot be inferred merely from having "memory enabled."
 
-### Không đồng nhất text với toàn bộ message
+### Do Not Equate Text with the Entire Message
 
-- **Metadata:** Có thể chứa thời điểm, nhãn nghiệp vụ hoặc thông tin của nhà cung cấp. Không phải repository nào cũng bảo toàn mọi key/value khi tuần tự hóa.
-- **Media:** `UserMessage` có thể kèm ảnh, âm thanh hoặc tài liệu. Việc lấy lại `getText()` thành công không chứng tỏ media đã được lưu, cũng không chứng tỏ liên kết media còn truy cập được.
-- **Tool calls và các message parts:** Với API mới hơn, một thông điệp còn có danh sách `MessagePart` như `TextPart`, `ToolCallPart`, `ToolResultPart`, `MediaPart`. Khi kiểm thử, phải xác minh dữ liệu cấu trúc, thứ tự phần và mối liên hệ giữa các lời gọi.
-- **Role:** Không nên chuyển mọi thông điệp thành `new UserMessage(message.getText())` khi khôi phục: thao tác này làm mất khác biệt giữa chỉ dẫn hệ thống, kết quả công cụ và lời nói của trợ lý.
+- **Metadata:** May contain timestamps, business tags, or provider information. Not every repository preserves all keys/values across serialization.
+- **Media:** A `UserMessage` can attach images, audio, or documents. Successfully reading back `getText()` does not prove media was persisted, nor that media links remain accessible.
+- **Tool calls and message parts:** In newer APIs, a message also has a list of `MessagePart`s such as `TextPart`, `ToolCallPart`, `ToolResultPart`, and `MediaPart`. When testing, verify structured data, part order, and call relationships.
+- **Role:** Never convert every message into `new UserMessage(message.getText())` during recovery: doing so erases the distinction between system instructions, tool results, and assistant utterances.
 
-## 3. Luồng lưu và khôi phục của `ChatMemory`
+## 3. Save and Recovery Flow of `ChatMemory`
 
 ```mermaid
 flowchart TD
-  A["Message mới + conversationId"] --> B["ChatMemory.add(id, messages)"]
+  A["New Message + conversationId"] --> B["ChatMemory.add(id, messages)"]
   B --> C["ChatMemoryRepository.findByConversationId(id)"]
-  C --> D["MessageWindowChatMemory xử lý cửa sổ"]
-  D --> E["ChatMemoryRepository.saveAll(id, danh sách mới)"]
-  E --> F["Kho: RAM / SQL / NoSQL / Redis / Neo4j"]
+  C --> D["MessageWindowChatMemory applies windowing"]
+  D --> E["ChatMemoryRepository.saveAll(id, updated list)"]
+  E --> F["Store: RAM / SQL / NoSQL / Redis / Neo4j"]
   F --> G["ChatMemory.get(id)"]
-  G --> H["Danh sách Message đã khôi phục"]
+  G --> H["Restored list of Messages"]
   H --> I["MessageChatMemoryAdvisor -> ChatClient / ChatModel"]
 ```
 
-Chức năng khác nhau ở hai tầng:
+Responsibilities differ across layers:
 
-1. **`ChatMemory` là chính sách ngữ cảnh.** `MessageWindowChatMemory` quyết định giữ bao nhiêu message và loại nào bị loại khỏi cửa sổ.
-2. **`ChatMemoryRepository` là tầng lưu trữ.** Backend quyết định cách tuần tự hóa, tính bền vững, thứ tự truy xuất và loại message nào thật sự lưu được.
-3. **Advisor quyết định thông điệp nào được gửi tới memory.** Một repository hỗ trợ tool messages vẫn không lưu được chúng nếu advisor chưa từng nhìn thấy chúng.
+1. **`ChatMemory` is the context policy.** `MessageWindowChatMemory` decides how many messages to keep and which types are evicted from the window.
+2. **`ChatMemoryRepository` is the storage layer.** The backend decides serialization, durability, retrieval order, and which message types can actually be persisted.
+3. **Advisors decide which messages are sent to memory.** A repository supporting tool messages still will not persist them if the advisor never sees them.
 
-Các thao tác cốt lõi:
+Core operations:
 
 ```java
-chatMemory.add(conversationId, message);           // một message
-chatMemory.add(conversationId, listOfMessages);    // nhiều message
+chatMemory.add(conversationId, message);           // single message
+chatMemory.add(conversationId, listOfMessages);    // multiple messages
 List<Message> context = chatMemory.get(conversationId);
 chatMemory.clear(conversationId);
 
 List<Message> raw = repository.findByConversationId(conversationId);
-repository.saveAll(conversationId, raw);           // ghi lại toàn bộ snapshot
+repository.saveAll(conversationId, raw);           // overwrites the entire snapshot
 repository.deleteByConversationId(conversationId);
 ```
 
-**Chú ý:** `ChatMemoryRepository.saveAll(id, messages)` có ngữ nghĩa lưu/thay thế toàn bộ danh sách hiện hành của conversation, không phải lệnh `INSERT` để thêm một message mới. Khi dùng `MessageWindowChatMemory.add`, Spring AI thường đọc danh sách hiện tại, tính cửa sổ, rồi gọi `saveAll` với kết quả đã xử lý. Gọi `repository.saveAll` trực tiếp để bổ sung message mà chỉ truyền message mới sẽ làm mất những message trước đó.
+**Note:** `ChatMemoryRepository.saveAll(id, messages)` has save/replace semantics for the entire active list of a conversation, not an `INSERT` command appending one new message. When calling `MessageWindowChatMemory.add`, Spring AI typically reads the current list, computes the window, and invokes `saveAll` with the processed result. Calling `repository.saveAll` directly to append a message by passing only the new message will wipe out earlier messages.
 
-### `MessageWindowChatMemory` và ngoại lệ của system message
+### `MessageWindowChatMemory` and the System Message Exception
 
-Với `maxMessages(6)`, giả sử lưu một system message và ba lượt gồm mỗi lượt một user/assistant, tổng cộng có 7 message. Khi cắt cửa sổ, Spring AI giữ `SystemMessage` và ưu tiên loại bỏ **nguyên lượt cũ**, để phần lịch sử còn lại bắt đầu tại một `UserMessage`. Vì vậy kết quả có thể ít hơn giới hạn 6 message; không nên hiểu 6 message là 6 lượt hoặc 6 cặp hỏi–đáp.
+With `maxMessages(6)`, suppose one system message and three turns (each with one user and one assistant message) are saved—7 messages total. When trimming the window, Spring AI preserves `SystemMessage` and prioritizes evicting **entire old turns** so the remaining history starts at a `UserMessage`. As a result, fewer than 6 messages may remain; do not interpret 6 messages as 6 turns or 6 Q&A pairs.
 
-Nếu thêm một `SystemMessage` mới khác với bản cũ, `MessageWindowChatMemory` loại bỏ những system message trước đó để dùng chỉ dẫn mới. Các system message được bảo vệ trước cơ chế cắt cửa sổ thông thường; chúng không trở thành bản ghi lịch sử system prompt vĩnh viễn.
+If a new `SystemMessage` differing from the previous one is added, `MessageWindowChatMemory` evicts earlier system messages to adopt the new instruction. System messages are protected from regular window eviction; they do not become permanent historical system-prompt records.
 
-Trong ứng dụng dùng `ChatClient.defaultSystem(...)`, hướng dẫn hệ thống thường được dựng thành prompt ở tầng client. Không mặc định kết luận mọi system prompt sẽ được advisor ghi lại trong `ChatMemory`; nếu muốn kiểm tra điều này, hãy quan sát trực tiếp `chatMemory.get(id)`.
+In applications using `ChatClient.defaultSystem(...)`, system instructions are normally constructed into the prompt at the client layer. Do not automatically conclude every system prompt is written into `ChatMemory` by the advisor; to verify this, inspect `chatMemory.get(id)` directly.
 
-## 4. Thực hành lưu và đọc lại theo đúng vai trò
+## 4. Hands-On: Saving and Reading Back with Exact Roles
 
-Ví dụ Java thuần sau dùng `InMemoryChatMemoryRepository`, không cần API key hay lệnh gọi mô hình. Hãy sử dụng dependency Spring AI thuộc nhánh cung cấp các lớp `ChatMemory` nêu trong bài.
+The plain Java example below uses `InMemoryChatMemoryRepository` and requires no API keys or model calls. Use the Spring AI dependency branch providing the `ChatMemory` classes shown in this lesson.
 
 ```java
 import java.util.List;
@@ -116,33 +116,33 @@ public class MessageRestoreDemo {
         String anotherConversation = "user-02:course-07";
 
         memory.add(conversationId, List.of(
-                new SystemMessage("Giải thích Java bằng tiếng Việt."),
-                new UserMessage("Tôi đang học Spring AI."),
-                new AssistantMessage("Mình sẽ dùng ví dụ Spring AI.")
+                new SystemMessage("Explain Java in English."),
+                new UserMessage("I am learning Spring AI."),
+                new AssistantMessage("I will use Spring AI examples.")
         ));
 
-        // Khôi phục theo đúng thứ tự và đúng vai trò.
-        printMemory("Lần đầu", memory.get(conversationId));
+        // Restore preserving exact order and exact roles.
+        printMemory("First run", memory.get(conversationId));
 
         memory.add(conversationId, List.of(
-                new UserMessage("ChatMemory dùng để làm gì?"),
-                new AssistantMessage("Nó quản lý ngữ cảnh hội thoại.")
+                new UserMessage("What is ChatMemory used for?"),
+                new AssistantMessage("It manages conversational context.")
         ));
 
-        // Thêm lượt thứ ba để vượt giới hạn 6 message.
+        // Add a third turn to exceed the 6-message limit.
         memory.add(conversationId, List.of(
-                new UserMessage("Còn repository?"),
-                new AssistantMessage("Repository lưu và đọc message.")
+                new UserMessage("What about the repository?"),
+                new AssistantMessage("The repository stores and reads messages.")
         ));
-        printMemory("Sau khi cắt cửa sổ", memory.get(conversationId));
+        printMemory("After window trimming", memory.get(conversationId));
 
-        System.out.println("Số message trong kho: "
+        System.out.println("Messages in repository: "
                 + repository.findByConversationId(conversationId).size());
-        System.out.println("Cuộc hội thoại khác ban đầu rỗng: "
+        System.out.println("Other conversation initially empty: "
                 + memory.get(anotherConversation).isEmpty());
 
         memory.clear(conversationId);
-        System.out.println("Sau clear: " + memory.get(conversationId).size());
+        System.out.println("After clear: " + memory.get(conversationId).size());
     }
 
     private static void printMemory(String label, List<Message> messages) {
@@ -155,82 +155,82 @@ public class MessageRestoreDemo {
 }
 ```
 
-Các quan sát cần có:
+Observations to check:
 
-1. Sau lần lưu đầu, danh sách đọc lại có thứ tự `SYSTEM -> USER -> ASSISTANT`, với nội dung và vai trò tương ứng.
-2. Sau lượt thứ ba, system message và các lượt gần đây còn lại; cặp `USER/ASSISTANT` cũ nhất được loại bỏ cùng nhau.
-3. `repository.findByConversationId(id)` phản ánh snapshot cửa sổ đang được lưu, không mặc nhiên trả về mọi câu người dùng từng nói.
-4. `anotherConversation` chưa được ghi sẽ rỗng. Sau `clear(id)`, conversation đó cũng rỗng.
-5. Khi tạo lại `InMemoryChatMemoryRepository` hoặc khởi động lại tiến trình, dữ liệu cũ không còn.
+1. After the first save, the restored list follows `SYSTEM -> USER -> ASSISTANT` order, with matching content and roles.
+2. After the third turn, the system message and recent turns remain; the oldest `USER/ASSISTANT` pair is evicted together.
+3. `repository.findByConversationId(id)` reflects the currently stored window snapshot, not necessarily every sentence the user ever spoke.
+4. The unwritten `anotherConversation` is empty. After `clear(id)`, that conversation becomes empty as well.
+5. When recreating `InMemoryChatMemoryRepository` or restarting the process, old data is gone.
 
-Thử trực tiếp ngữ nghĩa **thay thế snapshot** trên một ID dành riêng, tách khỏi các ID mà `ChatMemory` đang quản lý:
+Test the **snapshot replacement** semantics directly on a dedicated ID separate from IDs managed by `ChatMemory`:
 
 ```java
 String demoId = "replace-only";
 repository.saveAll(demoId, List.of(
-        new UserMessage("Thông điệp A"),
-        new AssistantMessage("Phản hồi A")
+        new UserMessage("Message A"),
+        new AssistantMessage("Response A")
 ));
 
 repository.saveAll(demoId, List.of(
-        new UserMessage("Thông điệp B")
+        new UserMessage("Message B")
 ));
 
-// Chỉ còn một message USER: "Thông điệp B".
+// Only one USER message remains: "Message B".
 List<Message> now = repository.findByConversationId(demoId);
 ```
 
-**Không dùng `saveAll` để tự xây dựng bộ nhớ theo từng message** nếu chưa xử lý đầy đủ lịch sử hiện tại, thứ tự, ranh giới lượt và cạnh tranh ghi đồng thời. Luồng đọc–sửa–ghi cũng cần kiểm soát khi nhiều request cập nhật cùng một `conversationId`.
+**Do not use `saveAll` to manually build per-message memory** unless you fully handle existing history, ordering, turn boundaries, and concurrent write races. Read–modify–write flows also require coordination when multiple requests update the same `conversationId`.
 
-## 5. Bảng đối chiếu theo kho lưu trữ
+## 5. Comparison Matrix by Repository
 
-Khả năng **lưu và đọc lại** phải được đánh giá theo *loại message*, không chỉ theo tên database. Bảng sau mô tả hỗ trợ được công bố trong Spring AI 2.0/2.1 đối với `ChatMemoryRepository` tích hợp sẵn:
+**Save and readback** capability must be evaluated per *message type*, not just by database name. The table below describes documented support in Spring AI 2.0/2.1 for built-in `ChatMemoryRepository` implementations:
 
-| Repository | `SYSTEM`, `USER`, `ASSISTANT` văn bản | Tool-call trong `ASSISTANT` và `TOOL` | Lưu ý khôi phục |
+| Repository | Text `SYSTEM`, `USER`, `ASSISTANT` | Tool calls in `ASSISTANT` and `TOOL` | Recovery Notes |
 | --- | --- | --- | --- |
-| `InMemoryChatMemoryRepository` | Có | **Có** | Giữ các đối tượng trong RAM, mất khi restart; phù hợp làm mốc so sánh. |
-| `JdbcChatMemoryRepository` | Có | **Không** | Message assistant chứa tool calls và `ToolResponseMessage` bị **lọc âm thầm khi ghi**. Có thứ tự qua `sequence_id`, thời điểm tạo qua metadata `CONVERSATION_TS`. |
-| `CassandraChatMemoryRepository` | Có | **Không** | Tool messages bị lọc âm thầm; dữ liệu truy xuất theo thời gian, có cấu hình TTL. |
-| `MongoChatMemoryRepository` | Có | **Không** | Tool messages bị lọc âm thầm; dữ liệu sắp theo thời gian, có thể đặt TTL. |
-| `RedisChatMemoryRepository` | Có | **Có** | Dùng Redis Stack với RedisJSON và Query Engine; hỗ trợ TTL, tra cứu mở rộng theo loại/nội dung/metadata. |
-| `Neo4jChatMemoryRepository` | Có | **Có** | Lưu bằng node/relationship; mô hình có node cho tool calls, tool responses, metadata và media. |
+| `InMemoryChatMemoryRepository` | Yes | **Yes** | Keeps objects in RAM, lost on restart; useful as a baseline. |
+| `JdbcChatMemoryRepository` | Yes | **No** | Assistant messages containing tool calls and `ToolResponseMessage` are **silently filtered on write**. Ordered via `sequence_id`, creation timestamp via `CONVERSATION_TS` metadata. |
+| `CassandraChatMemoryRepository` | Yes | **No** | Tool messages are silently filtered; time-ordered retrieval, configurable TTL. |
+| `MongoChatMemoryRepository` | Yes | **No** | Tool messages are silently filtered; time-ordered data, supports TTL. |
+| `RedisChatMemoryRepository` | Yes | **Yes** | Uses Redis Stack with RedisJSON and Query Engine; supports TTL and extended lookups by type/content/metadata. |
+| `Neo4jChatMemoryRepository` | Yes | **Yes** | Stored as nodes/relationships; data model includes nodes for tool calls, tool responses, metadata, and media. |
 
-**Diễn giải bảng:** “Có” đối với tool messages phản ánh khả năng mô hình hóa và lưu lớp thông điệp đó theo tài liệu, **không đảm bảo** mọi trường phụ, mọi dạng media hay dữ liệu riêng của nhà cung cấp sẽ round-trip nguyên vẹn. Với bất kỳ backend nào, cần chạy phép thử riêng cho payload thực tế của ứng dụng. “Không” nghĩa là phải xem việc mất dữ liệu là **có thể xảy ra mà không có exception**, đặc biệt nguy hiểm nếu chỉ kiểm tra số lượng request thành công.
+**Interpreting the table:** "Yes" for tool messages reflects documented ability to model and store those message classes—it **does not guarantee** that every auxiliary field, media form, or provider-specific datum round-trips intact. For any backend, run dedicated tests with your application's real payloads. "No" means data loss must be treated as **possible without an exception**, which is especially dangerous if you only verify request success counts.
 
-Các điểm cần lưu ý:
+Notes to keep in mind:
 
-- **JDBC:** Nếu muốn dựng giao diện lịch sử theo thời gian, `JdbcChatMemoryRepository.CONVERSATION_TS` là metadata có kiểu `Instant`. Cột `sequence_id` bảo đảm thứ tự message theo conversation. Khi nâng cấp schema từ phiên bản cũ phải kiểm tra migration.
-- **Cassandra:** Có đặc thù lưu theo chuỗi thời gian và TTL, nhưng không tự động biến `ChatMemory.get()` thành truy vấn lịch sử đầy đủ. Cần thiết kế riêng cho yêu cầu audit hoặc tìm kiếm toàn văn.
-- **MongoDB:** Tài liệu có cấu hình TTL theo giây; cần cân nhắc việc một số message bị hết hạn và các conversation dài bị khôi phục không đầy đủ.
-- **Redis:** Kho Redis cần cơ chế persistence phù hợp và cấu hình thời gian sống nếu muốn sống qua restart. Hỗ trợ `findByType` hay `findByMetadata` là API mở rộng của Redis, không phải phương thức chuẩn của `ChatMemoryRepository`.
-- **Neo4j:** Có khả năng biểu diễn quan hệ giữa các message và các thành phần tool/media; đổi cấu trúc serializer hoặc label phải kiểm chứng khả năng đọc dữ liệu đã ghi trước đó.
-- **Dữ liệu đa phương thức:** Không đánh đồng “backend hỗ trợ `UserMessage`” với việc đảm bảo mọi ảnh/audio đều được phục hồi nguyên byte. Nên lưu đối tượng lớn ở nơi lưu media chuyên dụng, quản lý quyền truy cập và giữ tham chiếu an toàn khi nghiệp vụ cho phép.
+- **JDBC:** If building a chronological history UI, `JdbcChatMemoryRepository.CONVERSATION_TS` is metadata of type `Instant`. The `sequence_id` column preserves message ordering per conversation. When upgrading schemas from older versions, verify migrations.
+- **Cassandra:** Features time-series storage and TTL, but does not automatically turn `ChatMemory.get()` into a full history query. Design separately for auditing or full-text search requirements.
+- **MongoDB:** Documents support TTL configuration in seconds; consider the possibility of individual messages expiring and long conversations restoring partially.
+- **Redis:** Requires proper persistence configuration and TTL settings to survive restarts. `findByType` or `findByMetadata` are Redis-specific extended APIs, not standard `ChatMemoryRepository` methods.
+- **Neo4j:** Capable of modeling relationships among messages and tool/media parts; changing serializers or labels requires verifying backward compatibility with previously written data.
+- **Multimodal data:** Do not equate "backend supports `UserMessage`" with guaranteeing every image/audio file recovers byte-for-byte. Store large objects in dedicated media storage, enforce access control, and keep safe references where business rules allow.
 
-### Repository khác gì `VectorStoreChatMemoryAdvisor`?
+### How Does a Repository Differ from `VectorStoreChatMemoryAdvisor`?
 
-`VectorStoreChatMemoryAdvisor` dùng vector store để truy tìm những đoạn hội thoại liên quan về **ngữ nghĩa**. Nó không phải một triển khai `ChatMemoryRepository` thay thế có bảo đảm khôi phục đúng mọi loại message và thứ tự. Hãy dùng memory/repository hoặc Session Memory để giữ cấu trúc cuộc trò chuyện; vector store bổ sung việc tìm lại chi tiết xa hơn cửa sổ hiện tại.
+`VectorStoreChatMemoryAdvisor` uses a vector store to search for conversation segments relevant by **semantics**. It is not a drop-in replacement for `ChatMemoryRepository` guaranteed to restore every message type and exact order. Use memory/repositories or Session Memory to preserve conversation structure; a vector store supplements recall for details beyond the active window.
 
-Ví dụ: khi người dùng hỏi “Lần trước tôi thích kiểu trả lời nào?”, vector store có thể tìm lại lời nhắn liên quan từ nhiều tháng trước. Tuy nhiên, một kết quả vector search không thể mặc nhiên tái tạo chuỗi `ASSISTANT(tool call) -> TOOL -> ASSISTANT` cần thiết để replay một lượt gọi công cụ.
+For example, when a user asks "Which response style did I prefer last time?", a vector store can locate relevant utterances from months earlier. However, a vector search result cannot automatically reconstruct the `ASSISTANT(tool call) -> TOOL -> ASSISTANT` sequence needed to replay a tool-calling turn.
 
-## 6. Vì sao kho hỗ trợ tool messages vẫn có thể không lưu tool messages?
+## 6. Why Can a Repository Supporting Tool Messages Still Fail to Save Them?
 
-`MessageChatMemoryAdvisor` nằm trong chuỗi advisor của `ChatClient`. Trong Spring AI 2.0/2.1, thứ tự mặc định của memory advisor nằm **ngoài** vòng lặp công cụ (`ToolCallingAdvisor`): nó chỉ quan sát câu hỏi user đầu vào và câu trả lời assistant cuối cùng sau toàn bộ vòng gọi tool. Do đó memory lưu cặp hỏi–đáp cuối mà không thấy các `ToolResponseMessage` trung gian, kể cả khi backend là Redis hoặc Neo4j.
+`MessageChatMemoryAdvisor` sits in `ChatClient`'s advisor chain. In Spring AI 2.0/2.1, the memory advisor's default order sits **outside** the tool loop (`ToolCallingAdvisor`): it only observes the initial user question and the final assistant answer after the entire tool loop finishes. Consequently, memory saves the final Q&A pair without seeing intermediate `ToolResponseMessage`s—even when the backend is Redis or Neo4j.
 
 ```mermaid
 flowchart LR
-  A["USER: hỏi tình trạng đơn"] --> B["Memory advisor (mặc định)"]
+  A["USER: ask order status"] --> B["Memory advisor (default)"]
   B --> C["Tool loop"]
-  C --> D["ASSISTANT gọi tool"]
-  D --> E["TOOL trả dữ liệu"]
-  E --> F["ASSISTANT trả lời cuối"]
+  C --> D["ASSISTANT calls tool"]
+  D --> E["TOOL returns data"]
+  E --> F["ASSISTANT final answer"]
   F --> B
-  B --> G["Chỉ lưu USER + ASSISTANT cuối"]
+  B --> G["Only USER + final ASSISTANT saved"]
 ```
 
-Nếu ứng dụng trên nhánh 2.0.x cần lưu cả transcript công cụ vào `ChatMemoryRepository`, có thể cấu hình memory advisor **bên trong** vòng lặp, với order lớn hơn `ToolCallingAdvisor.DEFAULT_ORDER` và backend thật sự hỗ trợ tool messages. Ví dụ minh họa vị trí:
+If an application on the 2.0.x branch needs to save the full tool transcript to `ChatMemoryRepository`, the memory advisor can be configured **inside** the loop, with an order greater than `ToolCallingAdvisor.DEFAULT_ORDER` and a backend that truly supports tool messages. Illustrative placement example:
 
 ```java
-// Ví dụ cho nhánh Spring AI 2.0.x với backend hỗ trợ tool messages.
+// Example for the Spring AI 2.0.x branch with a backend supporting tool messages.
 var memoryAdvisor = MessageChatMemoryAdvisor.builder(chatMemory)
         .order(BaseAdvisor.HIGHEST_PRECEDENCE + 400)
         .build();
@@ -240,60 +240,60 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 
 String result = client.prompt()
-        .user("Đơn A102 đang ở đâu?")
+        .user("Where is order A102?")
         .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
         .call()
         .content();
 ```
 
-Với `ToolCallingAdvisor` tự đăng ký của `ChatClient`, Spring AI 2.0 có cơ chế tránh ghi trùng lịch sử nội bộ khi memory advisor đặt trong vòng lặp. Nếu tự dựng `ToolCallingAdvisor`, cần xem cấu hình `disableInternalConversationHistory()` theo tài liệu. Không áp dụng ví dụ này trực tiếp cho nhánh 1.x vì cơ chế tool loop khác.
+With `ChatClient`'s auto-registered `ToolCallingAdvisor`, Spring AI 2.0 includes mechanisms to avoid duplicating internal history when a memory advisor sits inside the loop. If constructing `ToolCallingAdvisor` manually, review `disableInternalConversationHistory()` in the documentation. Do not apply this example directly to the 1.x branch because its tool-loop mechanism differs.
 
-Với dự án mới dùng Spring AI 2.1.0+, nên ưu tiên **Session Memory**: nó quản lý log sự kiện theo phiên, có thể lưu đầy đủ tool transcript bằng JDBC session repository và tạo cửa sổ ngữ cảnh riêng trên dữ liệu đó. Đây là lựa chọn phù hợp hơn nếu yêu cầu phục hồi toàn bộ quy trình công cụ.
+For new projects on Spring AI 2.1.0+, prefer **Session Memory**: it manages per-session event logs, can persist complete tool transcripts via a JDBC session repository, and builds dedicated context windows over that data. This is the better choice when full tool-workflow recovery is required.
 
-## 7. Quy trình kiểm tra round-trip khi đổi repository
+## 7. Round-Trip Verification Procedure When Switching Repositories
 
-Để trả lời câu hỏi “lưu được loại thông điệp nào?” một cách có bằng chứng, hãy thực hiện cùng một bộ dữ liệu thử nghiệm trên từng backend được cân nhắc:
+To answer "which message types can be saved?" with evidence, run the same test dataset on every backend under consideration:
 
-| Trường hợp kiểm tra | Dữ liệu ghi | Kỳ vọng sau khi đọc |
+| Test Case | Written Data | Expectation After Readback |
 | --- | --- | --- |
-| Role | Một `SystemMessage`, một `UserMessage`, một `AssistantMessage` | Giữ đúng role, text, thứ tự; kiểm tra system policy nếu đi qua window. |
-| Tool transcript | Assistant có tool call, `ToolResponseMessage` tương ứng, assistant final | Tool call ID, tên công cụ, arguments/result và thứ tự vẫn nhất quán; với JDBC/Cassandra/Mongo cũ phải ghi nhận việc lọc. |
-| Metadata | Message có metadata nghiệp vụ và kiểu dữ liệu khác nhau | Kiểm tra key, value, kiểu dữ liệu có được tái tạo. |
-| Media | User message chứa tham chiếu hoặc dữ liệu ảnh/audio | Nội dung và tham chiếu hợp lệ sau lần đọc; không giả định chỉ text là đủ. |
-| Window | Vượt `maxMessages`, có nhiều lượt và system message | Giữ system message, không bắt đầu tại assistant/tool lẻ sau khi cắt lượt. |
-| Cách ly và xóa | Hai conversation ID độc lập, xóa một ID | Không lẫn dữ liệu giữa IDs; chỉ ID được xóa biến mất. |
-| Bền vững | Ghi dữ liệu, tắt rồi khởi động lại ứng dụng/kho | Chỉ backend được cấu hình persistence mới phải giữ dữ liệu; xác nhận thời gian sống theo TTL. |
+| Roles | One `SystemMessage`, one `UserMessage`, one `AssistantMessage` | Exact roles, text, and order preserved; check system policy when passing through windowing. |
+| Tool transcript | Assistant with tool call, matching `ToolResponseMessage`, final assistant | Tool call ID, tool name, arguments/results, and order stay consistent; on legacy JDBC/Cassandra/Mongo, document silent filtering. |
+| Metadata | Messages with business metadata and varied data types | Verify keys, values, and data types are reconstructed. |
+| Media | User message containing image/audio references or payloads | Content and references remain valid after readback; never assume text alone suffices. |
+| Window | Exceeding `maxMessages`, multiple turns and system message | Keeps system message; does not start on an orphaned assistant/tool after turn trimming. |
+| Isolation & deletion | Two independent conversation IDs, delete one ID | No cross-contamination between IDs; only deleted ID disappears. |
+| Durability | Write data, shut down and restart app/store | Only persistence-configured backends retain data; verify lifetime per TTL. |
 
-Phép thử cần thực hiện ở **hai vị trí**:
+Tests must run at **two points**:
 
-1. Gọi trực tiếp `repository.saveAll(id, messages)` rồi `findByConversationId(id)` để thấy giới hạn tuần tự hóa của backend, không phụ thuộc advisor.
-2. Gửi request qua `ChatClient` với `MessageChatMemoryAdvisor` rồi kiểm tra `chatMemory.get(id)` để thấy thực tế advisor và window có lưu gì.
+1. Call `repository.saveAll(id, messages)` directly followed by `findByConversationId(id)` to observe the backend's serialization limits independently of advisors.
+2. Send requests via `ChatClient` with `MessageChatMemoryAdvisor` and inspect `chatMemory.get(id)` to observe what the advisor and window actually persist.
 
-Nếu bước 1 lưu được một `ToolResponseMessage` nhưng bước 2 không có message đó, nguyên nhân có thể là **thứ tự advisor**. Nếu bước 1 cũng không khôi phục được, lỗi có thể nằm ở **khả năng repository** hoặc quy tắc serialization. Nếu một message từng tồn tại nhưng bị loại sau lượt mới, cần kiểm tra **window/TTL**, không vội kết luận kho mất dữ liệu.
+If step 1 saves a `ToolResponseMessage` but step 2 lacks it, the cause is likely **advisor ordering**. If step 1 fails to restore it too, the limitation lies in **repository capability** or serialization rules. If a message previously existed but disappeared after a new turn, inspect **window/TTL** before concluding the store lost data.
 
-Khi kiểm tra thông điệp phức tạp, so sánh các thuộc tính có ý nghĩa (`messageType`, text, metadata, tool calls, media, thứ tự) thay vì chỉ so sánh chuỗi JSON hay `toString()`. Các metadata sinh tự động như timestamp có thể thay đổi theo backend; xác định trước trường nào cần giữ nguyên và trường nào có thể chuẩn hóa.
+When checking complex messages, compare meaningful attributes (`messageType`, text, metadata, tool calls, media, order) rather than raw JSON strings or `toString()`. Auto-generated metadata like timestamps can vary by backend; decide up front which fields must remain identical and which can be normalized.
 
-## 8. Lựa chọn triển khai: quyền riêng tư, chi phí và tính nhất quán
+## 8. Implementation Choices: Privacy, Cost, and Consistency
 
-**Phân quyền theo conversation:** `conversationId` là khóa truy vấn, không phải chứng nhận quyền truy cập. Sinh hoặc kiểm tra ID theo người dùng/tenant ở phía server. Khi xóa, đọc hoặc liệt kê hội thoại, chỉ thao tác trên conversation mà người gọi được phép sử dụng.
+**Per-conversation authorization:** `conversationId` is a query key, not an access credential. Generate or verify IDs against the user/tenant on the server side. When deleting, reading, or listing conversations, operate only on conversations the caller is authorized to access.
 
-**Dữ liệu nhạy cảm:** Metadata, media và tool results có thể chứa token, PII hoặc thông tin doanh nghiệp. Cần lọc dữ liệu trước khi ghi, hạn chế quyền đọc, mã hóa theo yêu cầu, áp dụng retention/TTL và quy trình xóa cả dữ liệu sao lưu khi chính sách yêu cầu. Không log nguyên transcript trong production theo mặc định.
+**Sensitive data:** Metadata, media, and tool results can contain tokens, PII, or business secrets. Filter data before writing, restrict read permissions, encrypt as required, enforce retention/TTL, and implement deletion workflows covering backups when policy demands. Do not log full transcripts in production by default.
 
-**Chi phí:** Kho bền vững tăng chi phí I/O và lưu trữ; gửi lại quá nhiều message vào mô hình cũng tăng token/độ trễ. `maxMessages` là số message, không phải ngân sách token. Tool calls, media và metadata có thể khiến chi phí thực tế khác xa số message.
+**Cost:** Durable stores increase I/O and storage costs; resending too many messages to the model also raises tokens/latency. `maxMessages` counts messages, not token budgets. Tool calls, media, and metadata can make actual costs diverge widely from message count.
 
-**Tính nhất quán:** `ChatMemory.add` theo mẫu đọc–sửa–ghi có nguy cơ mất lượt khi hai request cùng cập nhật một conversation. Với hệ thống có request song song, cần tuần tự hóa theo conversation, khóa giao dịch hoặc cơ chế lưu có kiểm soát xung đột phù hợp với backend. Kiểm thử cả retry, timeout và ghi trùng.
+**Consistency:** `ChatMemory.add`'s read–modify–write pattern risks losing turns when two requests update one conversation concurrently. For systems with parallel requests, serialize per conversation, use transactional locks, or apply conflict-controlled writes suited to your backend. Test retries, timeouts, and duplicate writes as well.
 
-**Memory khác lịch sử đầy đủ:** `MessageWindowChatMemory` có thể cố ý cắt các lượt cũ; `ChatMemoryRepository` phục vụ ngữ cảnh hiện hành. Nếu ứng dụng cần lịch sử đầy đủ cho khôi phục nghiệp vụ, điều tra sự cố hay kiểm toán, thiết kế một kho event/chat history riêng hoặc dùng cơ chế Session Memory phù hợp. Tránh dùng `ChatMemory.get(id)` như bằng chứng rằng bạn đã lưu mọi sự kiện của cuộc trò chuyện.
+**Memory differs from full history:** `MessageWindowChatMemory` intentionally evicts older turns; `ChatMemoryRepository` serves active context. If the application needs complete history for business recovery, incident investigation, or auditing, design a dedicated event/chat history store or use an appropriate Session Memory mechanism. Avoid using `ChatMemory.get(id)` as proof that every conversation event was retained.
 
-## 9. Kết quả thực hành cần đạt
+## 9. Hands-On Criteria to Meet
 
-Một triển khai đạt yêu cầu khi bạn có thể chỉ ra bằng dữ liệu đã đọc lại: (1) từng message giữ đúng role; (2) thứ tự theo conversation không đổi; (3) hệ thống phân biệt dữ liệu bị window loại với dữ liệu repository không hỗ trợ; (4) tool messages chỉ được kỳ vọng ở backend và vị trí advisor phù hợp; (5) conversation khác không nhìn thấy dữ liệu của nhau; và (6) restart, TTL, clear và cạnh tranh ghi có hành vi được kiểm soát.
+An implementation meets requirements when you can demonstrate with readback data that: (1) every message retains its exact role; (2) per-conversation ordering never changes; (3) the system distinguishes data evicted by windowing from data unsupported by the repository; (4) tool messages are only expected with compatible backends and advisor placement; (5) distinct conversations never see each other's data; and (6) restarts, TTLs, `clear`, and concurrent writes behave predictably.
 
-**Bài tập mở rộng:** Dùng cùng một bộ dữ liệu của mục 7 để so sánh InMemory và một backend bền vững, lập bảng kết quả *ghi được / đọc lại được / mất trường nào / mất khi restart hay không*. Sau đó bổ sung lượt có tool call và giải thích vì sao kết quả có thể thay đổi khi đổi thứ tự advisor.
+**Extension exercise:** Run the same dataset from Section 7 to compare InMemory and a durable backend, creating a result table of *writable / readable / lost fields / lost on restart*. Then add a tool-calling turn and explain why results can change when changing advisor order.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): memory window, conversation ID, các repository và giới hạn tool messages.
-- [Spring AI — Chat Model API](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): `Message`, `MessageType`, metadata, media và message parts.
-- [Spring AI — Tool Calling: Memory and the Tool Loop](https://docs.spring.io/spring-ai/reference/api/tools.html#_memory_and_the_tool_loop): advisor bên trong/bên ngoài vòng lặp, tương thích repository.
-- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): kiến trúc phiên và hướng thay thế `ChatMemory` từ Spring AI 2.1.0.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): memory window, conversation ID, repositories, and tool-message limitations.
+- [Spring AI — Chat Model API](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): `Message`, `MessageType`, metadata, media, and message parts.
+- [Spring AI — Tool Calling: Memory and the Tool Loop](https://docs.spring.io/spring-ai/reference/api/tools.html#_memory_and_the_tool_loop): advisors inside/outside the loop, repository compatibility.
+- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): session architecture and the path replacing `ChatMemory` from Spring AI 2.1.0.

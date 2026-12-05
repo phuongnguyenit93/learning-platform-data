@@ -1,134 +1,134 @@
-# CassandraScrollPosition và điều kiện phiên bản hỗ trợ scrolling
+# CassandraScrollPosition and Version Requirements for Scrolling Support
 
-Khi một ứng dụng Spring Data Cassandra phải đọc nhiều bản ghi, có ba yêu cầu dễ bị nhầm lẫn: **chọn đúng những cột cần trả về (projection)**, **chia kết quả thành các phần nhỏ để xử lý (pagination)** và **tiếp tục đọc sau một vị trí đã biết (scrolling)**. Spring Data cung cấp khái niệm `Window<T>` và `ScrollPosition` cho scrolling; riêng Apache Cassandra có `CassandraScrollPosition`, là cách Spring Data bọc **paging state** của Cassandra. Cơ chế này khác cơ bản với `OFFSET` hoặc keyset scrolling thường thấy trong cơ sở dữ liệu quan hệ.
+When a Spring Data Cassandra application must read many records, three requirements are easily confused: **selecting only the columns to return (projection)**, **splitting results into manageable chunks (pagination)**, and **resuming reads after a known position (scrolling)**. Spring Data provides `Window<T>` and `ScrollPosition` abstractions for scrolling; specifically for Apache Cassandra, it offers `CassandraScrollPosition`, which wraps Cassandra's **paging state**. This mechanism differs fundamentally from `OFFSET` or keyset scrolling commonly seen in relational databases.
 
-Bài thuộc chương **Chiếu và phân trang**, module **`SPRING_DATA_CASSANDRA`**. Trong module, chúng ta truy cập Cassandra bằng entity mapping, repository, `CassandraTemplate` và CQL; việc thiết kế bảng theo truy vấn, partition key, consistency level, paging và hiệu năng vẫn quyết định tính đúng của API. **CassandraScrollPosition không biến một truy vấn thiếu partition key thành truy vấn hợp lệ, và cũng không cung cấp snapshot giao dịch của toàn bộ dữ liệu đang thay đổi.**
+This lesson belongs to the **Projections and Pagination** chapter, **`SPRING_DATA_CASSANDRA`** module. Within this module, we access Cassandra using entity mapping, repositories, `CassandraTemplate`, and CQL; query-driven table design, partition keys, consistency levels, paging, and performance still govern API correctness. **`CassandraScrollPosition` does not turn a query missing a partition key into a valid query, nor does it provide a transactional snapshot across mutating data.**
 
-**Sau bài này, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Hiểu `CassandraScrollPosition` lưu gì, khác `ScrollPosition.offset()` và keyset scrolling ở đâu.
-2. Xác định **ngưỡng phiên bản** hỗ trợ: Spring Data Cassandra **4.2 trở lên** có lớp `CassandraScrollPosition`; module cũ không được giả định có API đó.
-3. Khai báo repository trả `Window<T>` với `CassandraScrollPosition` và `Limit`, dùng `initial()` rồi lấy vị trí tiếp theo từ `Window`.
-4. Phân biệt scrolling bằng `Window` với `Slice`/`CassandraPageRequest` và Java Driver paging.
-5. Áp dụng giới hạn window, projection và kiểm soát consistency/timeout; xây cursor an toàn cho HTTP API.
-6. Nhận biết những thay đổi query/schema, bucket dữ liệu hoặc môi trường khiến paging state không thể sử dụng lại một cách tùy tiện.
+1. Understand what `CassandraScrollPosition` stores and how it differs from `ScrollPosition.offset()` and keyset scrolling.
+2. Identify the **version threshold** for support: Spring Data Cassandra **4.2 and higher** includes `CassandraScrollPosition`; older modules must not assume that API exists.
+3. Declare repository methods returning `Window<T>` with `CassandraScrollPosition` and `Limit`, starting with `initial()` and extracting the next position from `Window`.
+4. Distinguish `Window`-based scrolling from `Slice`/`CassandraPageRequest` and Java Driver paging.
+5. Apply window bounds, projections, and consistency/timeout controls, and build secure HTTP API cursors.
+6. Recognize query/schema changes, data buckets, or environment shifts that prevent reusing paging state arbitrarily.
 
-## 1. Scrolling là gì trong Spring Data?
+## 1. What is scrolling in Spring Data?
 
-Scrolling cho phép ứng dụng **đọc tuần tự qua những phần nhỏ của một tập kết quả lớn**. Thay vì lấy tất cả vào `List`, code nhận `Window<T>` chứa một nhóm phần tử và biết có thể tiếp tục hay không. Lần gọi kế tiếp mang theo `ScrollPosition` để đọc phần tiếp theo.
+Scrolling allows an application to **read sequentially through small chunks of a large result set**. Rather than loading everything into a `List`, code receives a `Window<T>` holding a batch of elements plus whether reading can continue. The next call passes a `ScrollPosition` to fetch the subsequent portion.
 
 ```mermaid
 flowchart LR
-    A["Request đầu tiên"] --> B["CassandraScrollPosition.initial()"]
+    A["First request"] --> B["CassandraScrollPosition.initial()"]
     B --> C["Repository: Window<Event>"]
-    C --> D["Đọc/đẩy kết quả window 1"]
-    D --> E{"Còn dữ liệu?"}
-    E -->|"Có"| F["Lấy vị trí từ Window"]
-    F --> G["Gọi tiếp với CassandraScrollPosition"]
-    G --> H["Window tiếp theo"]
+    C --> D["Read/emit window 1 results"]
+    D --> E{"More data?"}
+    E -->|"Yes"| F["Get position from Window"]
+    F --> G["Call again with CassandraScrollPosition"]
+    G --> H["Next Window"]
     H --> D
-    E -->|"Không"| I["Kết thúc"]
+    E -->|"No"| I["End"]
 ```
 
-### Những thành phần cần biết
+### Key components to know
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `Window<T>` | Một nhóm phần tử đọc được trong một bước scrolling |
-| `ScrollPosition` | Contract trừu tượng của Spring Data Commons về vị trí tiếp tục |
-| `CassandraScrollPosition` | Implementation Cassandra-specific, **dùng paging state** |
-| `Limit` | Mô tả giới hạn số phần tử truy vấn ở mức repository khi API hỗ trợ |
-| `CassandraPageRequest` | `Pageable` riêng của Cassandra, cũng liên quan paging state nhưng dùng với `Slice` |
-| `PagingState` của Java Driver | Trạng thái tiếp tục ở tầng CQL/driver, không phải số thứ tự trang |
+| `Window<T>` | A batch of elements read in one scrolling step |
+| `ScrollPosition` | Spring Data Commons' abstract contract for a continuation position |
+| `CassandraScrollPosition` | Cassandra-specific implementation **backed by paging state** |
+| `Limit` | Describes the query's per-step item cap at the repository level when supported by the API |
+| `CassandraPageRequest` | Cassandra-specific `Pageable`, also tied to paging state yet used with `Slice` |
+| Java Driver `PagingState` | CQL/driver-layer continuation state, not a page index |
 
-**Không nên đồng nhất `Window` với `List` hoặc `Page`.** `List` chỉ chứa các phần tử, `Page` có contract hướng tới tổng số trang/phần tử, còn `Window` được thiết kế cho **duyệt tiến** từ vị trí hiện tại.
+**Do not equate `Window` with `List` or `Page`.** `List` simply holds elements, `Page` targets total page/element counts, while `Window` is designed for **forward traversal** from the current position.
 
-## 2. CassandraScrollPosition thực chất là gì?
+## 2. What is CassandraScrollPosition really?
 
-Theo JavaDoc Spring Data Cassandra, lớp:
+Per the Spring Data Cassandra JavaDoc, the class:
 
 ```java
 org.springframework.data.cassandra.core.query.CassandraScrollPosition
 ```
 
-là implementation của `org.springframework.data.domain.ScrollPosition`, lưu **vị trí liên quan đến Cassandra `PagingState`**. Nó không mã hóa `OFFSET 1000` và cũng không phải một map các giá trị keyset như `{occurredAt, eventId}`.
+implements `org.springframework.data.domain.ScrollPosition`, storing **position data tied to Cassandra `PagingState`**. It neither encodes `OFFSET 1000` nor stores a map of keyset values like `{occurredAt, eventId}`.
 
-Những API cốt lõi trên nhánh **4.2+**:
+Core APIs on the **4.2+** line:
 
 ```java
 import java.nio.ByteBuffer;
 import org.springframework.data.cassandra.core.query.CassandraScrollPosition;
 
-// Vị trí bắt đầu đọc:
+// Starting read position:
 CassandraScrollPosition start = CassandraScrollPosition.initial();
 
-// Giả sử continuationBytes đã được khôi phục từ một cursor tin cậy:
+// Assuming continuationBytes has been decoded and verified from a trusted cursor:
 CassandraScrollPosition continuation =
         CassandraScrollPosition.of(ByteBuffer.wrap(continuationBytes));
 
-// Chỉ đọc khi đây KHÔNG phải vị trí initial():
+// Only read when this is NOT the initial() position:
 if (!continuation.isInitial()) {
     ByteBuffer buffer = continuation.getPagingState();
 }
 ```
 
-Đoạn ví dụ giả định biến `continuationBytes` đã được giải mã và xác thực bởi tầng ứng dụng. `getPagingState()` trả **`ByteBuffer` chỉ đọc**; gọi hàm trên `initial()` sẽ gây `IllegalStateException` vì chưa có paging state tiếp tục.
+This example assumes `continuationBytes` was decoded and authenticated by the application layer. `getPagingState()` returns a **read-only `ByteBuffer`**; calling it on `initial()` throws `IllegalStateException` because no continuation paging state exists yet.
 
-**Lưu ý phiên bản quan trọng:**
+**Important version notes:**
 
-- `CassandraScrollPosition.initial()` và `of(ByteBuffer)` có trong API từ **4.2**.
-- Một overload nhận trực tiếp đối tượng driver `PagingState` là **`CassandraScrollPosition.of(PagingState)`** được JavaDoc nhánh **5.0** đánh dấu thêm sau này. Không copy overload đó vào project **4.2–4.5** rồi kỳ vọng biên dịch.
-- `getPagingState()` chỉ phù hợp cho continuation; không có bytes tiếp tục ở vị trí đầu tiên.
+- `CassandraScrollPosition.initial()` and `of(ByteBuffer)` have existed in the API since **4.2**.
+- An overload accepting a driver `PagingState` object directly—**`CassandraScrollPosition.of(PagingState)`**—was added later in the **5.0** JavaDoc line. Do not copy that overload into a **4.2-4.5** project expecting it to compile.
+- `getPagingState()` is only valid for continuations; the initial position holds no continuation bytes.
 
-## 3. Điều kiện phiên bản: khi nào scrolling được hỗ trợ?
+## 3. Version requirements: when is scrolling supported?
 
-Không phải mọi ứng dụng Spring Boot dùng Spring Data đều có khả năng Cassandra scrolling theo kiểu `Window<T>`. **Spring Data Commons** có abstraction `ScrollPosition`/`Window`, nhưng module **Spring Data Cassandra** phải hỗ trợ đúng parameter type, mapping và cách chuyển Cassandra paging state.
+Not every Spring Boot application using Spring Data supports Cassandra `Window<T>` scrolling. **Spring Data Commons** defines `ScrollPosition`/`Window`, yet the **Spring Data Cassandra** module itself must support the parameter types, mapping, and Cassandra paging state translation.
 
-| Phiên bản thành phần | Điều bạn có thể kỳ vọng | Cách xử lý |
+| Component version | What to expect | How to handle |
 | --- | --- | --- |
-| **Spring Data Cassandra trước 4.2** | Không có `CassandraScrollPosition` theo JavaDoc (class có mốc **Since: 4.2**) | Dùng `CassandraPageRequest`/`Slice` hoặc Java Driver; không chép ví dụ scrolling 4.2+ |
-| **Spring Data Cassandra 4.2.x** | Có `CassandraScrollPosition` và đường repository scrolling Cassandra-specific | Kiểm tra `Window`, `Limit`, `initial()`, `of(ByteBuffer)` trong dependency thực |
-| **Spring Data Cassandra 4.3–4.5** | Có lớp scrolling và paging-state API trên cùng hướng thiết kế | Dùng JavaDoc tương ứng chính xác phiên bản, kiểm thử repository trên Cassandra thật |
-| **Spring Data Cassandra 5.x** | Tiếp tục hỗ trợ scrolling; API có thể được bổ sung, chẳng hạn overload `of(PagingState)` từ 5.0 | Không trộn API 5.x với dependency 4.x khi chép mã |
-| **Spring Data Commons** | Cung cấp `Window`, `ScrollPosition`, `Limit` | Chưa đủ để kết luận Cassandra module có scrolling |
-| **Apache Cassandra Java Driver 4.x** | Hỗ trợ paging state ở tầng driver | Có thể dùng làm fallback nếu Spring Data module đang quá cũ |
+| **Spring Data Cassandra before 4.2** | Lacks `CassandraScrollPosition` per JavaDoc (class is marked **Since: 4.2**) | Use `CassandraPageRequest`/`Slice` or Java Driver; do not copy 4.2+ scrolling examples |
+| **Spring Data Cassandra 4.2.x** | Includes `CassandraScrollPosition` and Cassandra-specific repository scrolling | Verify `Window`, `Limit`, `initial()`, and `of(ByteBuffer)` in resolved dependencies |
+| **Spring Data Cassandra 4.3-4.5** | Continues scrolling and paging-state APIs along the same design | Follow exact version JavaDocs and integration-test repositories against real Cassandra |
+| **Spring Data Cassandra 5.x** | Continues scrolling support; adds APIs such as `of(PagingState)` in 5.0 | Do not mix 5.x APIs into 4.x dependencies when copying snippets |
+| **Spring Data Commons** | Provides `Window`, `ScrollPosition`, and `Limit` | Insufficient by itself to conclude the Cassandra module supports scrolling |
+| **Apache Cassandra Java Driver 4.x** | Supports paging state at the driver layer | Available as a fallback if the Spring Data module is too old |
 
-### Đừng chỉ nhìn version Spring Boot trên README
+### Do not look only at the Spring Boot version in a README
 
-Khi dự án sử dụng Spring Boot dependency management/BOM, phiên bản `spring-data-cassandra` và `spring-data-commons` thường được quản lý theo một release train. Nếu có **override dependency**, hai version có thể khác kỳ vọng. Vì vậy:
+When a project uses Spring Boot dependency management/BOM, `spring-data-cassandra` and `spring-data-commons` versions are normally aligned by a release train. If **dependency overrides** exist, resolved versions can differ from expectations. Therefore:
 
-1. Xác định phiên bản **thực sự được resolve** của `spring-data-cassandra`.
-2. Xác định phiên bản `spring-data-commons` và Java Driver tương ứng.
-3. Kiểm tra IDE/Javadoc của chính dependency có class `CassandraScrollPosition` và chữ ký `Window<...>`.
-4. Viết **integration test** chạy hai window liên tiếp; không lấy “code biên dịch được” làm bằng chứng runtime paging đúng.
+1. Check the **actually resolved** version of `spring-data-cassandra`.
+2. Check the resolved `spring-data-commons` and Java Driver versions.
+3. Inspect IDE/JavaDoc for your resolved dependency to confirm `CassandraScrollPosition` and `Window<...>` signatures.
+4. Write an **integration test** running two consecutive windows; never take "it compiles" as proof that runtime paging works properly.
 
-Ví dụ một dự án Spring Boot 3.2 dùng BOM phù hợp thường đi cùng thế hệ Spring Data Cassandra 4.2, nhưng **không suy ngược từ số Boot nếu có override hoặc cấu hình tùy biến**. Cũng không nâng lẻ mỗi dependency Cassandra lên nhánh mới trong khi Commons/Framework vẫn cũ nếu chưa kiểm tra ma trận tương thích.
+For example, a Spring Boot 3.2 project with an aligned BOM typically pairs with Spring Data Cassandra 4.2, yet **never infer backward from the Boot version if overrides or custom configs exist**. Nor should you bump only the Cassandra dependency to a newer branch while leaving Commons/Framework old without verifying the compatibility matrix.
 
-## 4. Phân biệt ba họ ScrollPosition
+## 4. Distinguishing three ScrollPosition families
 
-Spring Data Commons mô tả **offset scrolling** và **keyset scrolling** cho những kho dữ liệu có khả năng tương ứng. Cassandra cần được hiểu theo **paging state**.
+Spring Data Commons defines **offset scrolling** and **keyset scrolling** for datastores that support them. Cassandra must be understood in terms of **paging state**.
 
-| Kiểu | Cách xác định vị trí | Có phù hợp để truyền cho repository Cassandra scrolling? |
+| Type | How position is identified | Suitable for Cassandra scrolling repositories? |
 | --- | --- | --- |
-| `OffsetScrollPosition` | Số lượng hàng đã bỏ qua/offset | **Không sử dụng như thay thế** cho Cassandra paging state |
-| `KeysetScrollPosition` | Bộ giá trị của các cột sort/key từ hàng cuối | **Không tự động tương đương** Cassandra scroll của repository |
-| `CassandraScrollPosition` | Paging state opaque của truy vấn Cassandra | **Đúng loại** cho Cassandra repository scrolling 4.2+ |
+| `OffsetScrollPosition` | Number of skipped rows / offset | **Do not use as a substitute** for Cassandra paging state |
+| `KeysetScrollPosition` | Map of sort/key values from the last row | **Not automatically equivalent** to repository Cassandra scrolling |
+| `CassandraScrollPosition` | Opaque paging state of a Cassandra query | **The right type** for 4.2+ Cassandra repository scrolling |
 
-Ví dụ **không nên**:
+What **not** to do:
 
 ```java
-// Không giả định API Cassandra có OFFSET như SQL:
+// Do not assume Cassandra APIs support SQL-style OFFSET:
 // repository.findByTenantId(tenantId, ScrollPosition.offset(1000));
 
-// Cũng không giả định một keyset position của Commons
-// tự chuyển thành CQL paging state cho Cassandra.
+// Nor assume a Commons keyset position
+// automatically translates into CQL paging state for Cassandra.
 ```
 
-Nếu muốn **keyset pagination tự thiết kế** trên Cassandra, có thể dùng điều kiện trên clustering columns (`occurred_at < lastSeen`, tie-break theo `event_id`) theo schema phù hợp. Đó là **một thiết kế cursor khác**, không phải cách tạo `CassandraScrollPosition`.
+If you want **custom-designed keyset pagination** on Cassandra, write predicates on clustering columns (`occurred_at < lastSeen`, tie-breaking on `event_id`) aligned with your schema. That is a **different cursor design**, not how `CassandraScrollPosition` is constructed.
 
-## 5. Mô hình bảng xuyên suốt bài học
+## 5. End-to-end table model for this lesson
 
-Giả sử API cần duyệt timeline sự kiện của một tenant trong một ngày theo thời gian giảm dần. Thiết kế bảng:
+Suppose an API needs to browse a tenant's event timeline for a single day in descending chronological order. Table design:
 
 ```sql
 CREATE TABLE IF NOT EXISTS tenant_events_by_day (
@@ -143,14 +143,14 @@ CREATE TABLE IF NOT EXISTS tenant_events_by_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-**Tại sao thiết kế như vậy?**
+**Why design it this way?**
 
-- `(tenant_id, event_day)` là **partition key đầy đủ**; một lần đọc timeline được giới hạn trong một partition.
-- `occurred_at` và `event_id` là **clustering columns**; Cassandra có thứ tự kết quả tự nhiên trong partition.
-- `event_id` phân biệt những sự kiện có timestamp trùng nhau.
-- `summary` là dữ liệu ngắn cho danh sách; `payload` có thể lớn, chỉ cần trong trang chi tiết.
+- `(tenant_id, event_day)` is the **complete partition key**; one timeline read stays scoped to a single partition.
+- `occurred_at` and `event_id` are **clustering columns**; Cassandra maintains natural ordering within the partition.
+- `event_id` disambiguates events sharing the exact same timestamp.
+- `summary` is short text for list views; `payload` may be large and is needed only on detail views.
 
-Truy vấn CQL phù hợp:
+Matching CQL query:
 
 ```sql
 SELECT tenant_id, event_day, occurred_at,
@@ -160,11 +160,11 @@ WHERE tenant_id = 5e039fd0-19a2-4be5-a60c-d104b6fae7c1
   AND event_day = '2026-11-25';
 ```
 
-Về ý nghĩa, scrolling chia **kết quả truy vấn này** thành nhiều window. Nó không tự hỗ trợ `WHERE event_type = 'PAID'` nếu cột đó chưa có đường truy vấn/index phù hợp, cũng không tự gom tất cả các ngày của tenant thành một kết quả toàn cục.
+Conceptually, scrolling splits **this query's results** into multiple windows. It does not magically enable `WHERE event_type = 'PAID'` without a suitable access path/index, nor does it merge all days for a tenant into a global stream.
 
-## 6. Ánh xạ primary key tổng hợp bằng Spring Data Cassandra
+## 6. Mapping the composite primary key in Spring Data Cassandra
 
-Khóa Java:
+Java key class:
 
 ```java
 package example.timeline.data;
@@ -202,7 +202,7 @@ public class EventKey implements Serializable {
     public EventKey() {
     }
 
-    // Bổ sung constructor/getter/setter/equals/hashCode.
+    // Add constructors/getters/setters/equals/hashCode.
 }
 ```
 
@@ -233,19 +233,19 @@ public class TenantEvent {
     public TenantEvent() {
     }
 
-    // Bổ sung constructor/getter/setter cho các field.
+    // Add constructors/getters/setters for the fields.
 }
 ```
 
-Các đoạn là **ví dụ mapping tập trung vào annotation**, chưa phải hai compilation unit hoàn chỉnh. Trước khi chạy, cần bổ sung các thành viên Java, đặc biệt `equals`/`hashCode` cho khóa tổng hợp; cấu hình Spring scanning và schema phải khớp.
+These snippets are **annotation-focused mapping examples**, not two complete compilation units. Before running, add the remaining Java members—especially `equals`/`hashCode` for the composite key—and ensure Spring component scanning and schema match.
 
-Thứ tự `ordinal` phải tương ứng thứ tự khóa trong `PRIMARY KEY`. Nếu mapping sai, sự cố có thể xảy ra **trước cả khi đến bước scroll**: repository tạo query không hợp lệ hoặc lấy dữ liệu sai.
+`ordinal` values must match key ordering in `PRIMARY KEY`. If mapping is wrong, failures happen **before scrolling even begins**: the repository builds invalid queries or reads wrong data.
 
-## 7. Repository trả Window với CassandraScrollPosition
+## 7. Repository returning Window with CassandraScrollPosition
 
-Đường repository scrolling được tài liệu **Spring Data Cassandra 4.2+** mô tả bằng chữ ký gồm **`Window<T>`**, **`CassandraScrollPosition`** và **`Limit`**.
+**Spring Data Cassandra 4.2+** documentation describes repository scrolling via signatures combining **`Window<T>`**, **`CassandraScrollPosition`**, and **`Limit`**.
 
-Ví dụ theo kiểu khai báo truy vấn dẫn xuất:
+Derived query method example:
 
 ```java
 package example.timeline.data;
@@ -268,20 +268,20 @@ public interface TenantEventRepository
 }
 ```
 
-**Ý nghĩa chữ ký:**
+**Signature breakdown:**
 
-1. `tenantId` và `eventDay` cung cấp **đầy đủ partition key** cho truy vấn.
-2. `CassandraScrollPosition` là **special parameter**, không được hiểu là một cột Java để đưa vào `WHERE`.
-3. `Limit` đặt số lượng mong muốn mỗi bước trong quá trình đọc; **giới hạn đầu vào ở tầng API** vẫn cần áp dụng.
-4. `Window<TenantEvent>` chứa nhóm hàng được converter ánh xạ thành entity.
+1. `tenantId` and `eventDay` supply the **complete partition key** for the query.
+2. `CassandraScrollPosition` is a **special parameter**, not a Java property mapped into `WHERE`.
+3. `Limit` sets the target batch size for each scrolling step; **API-level input bounds** still must be enforced.
+4. `Window<TenantEvent>` holds the rows mapped into entities by the converter.
 
-Tên method `Key_TenantId` và `Key_EventDay` chỉ rõ cách đi từ entity property `key` đến các property của khóa tổng hợp. Dùng dấu gạch dưới để tách ranh giới property path là convention của Spring Data; **cần integration test query được tạo** trên phiên bản Cassandra module đang dùng.
+`Key_TenantId` and `Key_EventDay` traverse from the entity's `key` property into the composite key's properties. Using underscores to separate property-path boundaries is a Spring Data convention; **integration-test the generated query** on your exact Cassandra module version.
 
-Đối với dự án có schema hoặc derived query phức tạp, dùng một query method `@Query` tường minh (nếu cơ chế scrolling tương ứng được module hỗ trợ cho dạng đó), hoặc một custom gateway. **Đừng dùng `@AllowFiltering` chỉ để ép tên method chạy** khi thiếu partition key.
+For projects with complex schemas or derived queries, use an explicit `@Query` method (when scrolling is supported by the module for that form) or a custom gateway. **Never use `@AllowFiltering` merely to force a method name to run** without a partition key.
 
-## 8. Đọc window đầu tiên
+## 8. Reading the first window
 
-Khi chưa có cursor:
+When no cursor exists yet:
 
 ```java
 import java.time.LocalDate;
@@ -301,17 +301,17 @@ Window<TenantEvent> first = repository
                 Limit.of(20));
 
 for (TenantEvent event : first) {
-    // Đưa event vào DTO/phản hồi hoặc xử lý theo mục tiêu API.
+    // Map event to DTO/response or process per API goal.
 }
 ```
 
-Ở đây `CassandraScrollPosition.initial()` là **điểm bắt đầu**, không phải offset bằng 0 do client tự thiết lập. `Limit.of(20)` thể hiện kích thước mục tiêu của bước đọc; con số 20 là ngưỡng **minh họa**, phải kiểm chứng với payload thực tế.
+Here `CassandraScrollPosition.initial()` marks the **starting point**, not a client-chosen offset of 0. `Limit.of(20)` specifies the target size for this read step; 20 is an **illustrative** threshold that should be validated against real payloads.
 
-Trong luồng HTTP, bạn nên trả **DTO chứa các field cần thiết**, không nhất thiết expose mọi thuộc tính của entity hoặc một cấu trúc `Window` đầy đủ cho client. Nếu window rỗng, thường kết thúc mà **không cần tạo continuation token**.
+In HTTP flows, return a **DTO containing only needed fields**, rather than exposing all entity properties or a full `Window` structure directly to clients. If the window is empty, finish without generating a continuation token.
 
-## 9. Lấy window tiếp theo từ vị trí cuối cùng
+## 9. Fetching the next window from the last position
 
-`Window` cung cấp `positionAt(index)` để lấy `ScrollPosition` do kết quả trả về. Với Cassandra repository 4.2+, vị trí liên quan đến paging state cần được xử lý như **`CassandraScrollPosition`**.
+`Window` provides `positionAt(index)` to obtain the `ScrollPosition` returned by the query. With 4.2+ Cassandra repositories, the paging-state-backed position should be handled as **`CassandraScrollPosition`**.
 
 ```java
 Window<TenantEvent> window = repository
@@ -328,16 +328,16 @@ if (!window.isEmpty() && !window.isLast()) {
             .findByKey_TenantIdAndKey_EventDay(
                     tenantId, day, next, Limit.of(20));
 
-    // Xử lý second; tiếp tục tương tự nếu còn kết quả.
+    // Process second; continue similarly if more results remain.
 }
 ```
 
-**Điểm cần kiểm chứng bằng integration test:** đoạn code sử dụng `Window.positionAt(lastIndex)` theo contract scrolling của Spring Data. Hãy xác nhận repository tạo đúng `CassandraScrollPosition` và paging state được bảo toàn trong phiên bản của bạn. Không tự xây continuation bằng `ScrollPosition.offset(...)` hoặc dựa trên `window.size()` như “số hàng đã bỏ qua”.
+**Verify with an integration test:** this snippet calls `Window.positionAt(lastIndex)` per Spring Data's scrolling contract. Confirm that your repository emits a `CassandraScrollPosition` and preserves paging state properly in your version. Never construct continuations via `ScrollPosition.offset(...)` or treat `window.size()` as "rows skipped".
 
-### Vòng lặp xử lý với giới hạn an toàn
+### Processing loop with a safety cap
 
 ```java
-int maxWindows = 10; // Giới hạn do nghiệp vụ/worker quyết định.
+int maxWindows = 10; // Cap decided by business/worker policy.
 int count = 0;
 CassandraScrollPosition position = CassandraScrollPosition.initial();
 
@@ -351,7 +351,7 @@ while (count < maxWindows) {
     }
 
     for (TenantEvent item : window) {
-        // Ghi nhận/xử lý phần tử, tránh gom vô hạn trong heap.
+        // Record/process item, avoiding unbounded heap accumulation.
     }
     count++;
 
@@ -363,45 +363,45 @@ while (count < maxWindows) {
 }
 ```
 
-Vòng lặp này chỉ minh họa hướng **scroll forward**; ở production cần thêm timeout, cancellation, metrics, giới hạn tổng hàng/byte và xử lý lỗi theo nghiệp vụ. `WindowIterator` của Spring Data Commons có thể giúp bỏ boilerplate khi version/module tương thích, nhưng **không nên dùng nó mà quên chặn số window, backpressure và giới hạn công việc**.
+This loop only illustrates **forward scrolling**; production code needs timeouts, cancellation, metrics, total row/byte limits, and domain error handling. Spring Data Commons' `WindowIterator` can trim boilerplate when supported by your version/module, yet **never use it while forgetting to bound window count, backpressure, and total work**.
 
-## 10. Tại sao không tự tạo cursor bằng OFFSET?
+## 10. Why shouldn't you build cursors with OFFSET?
 
-Trong database quan hệ, có thể thấy:
+In relational databases, you might see:
 
 ```sql
--- Minh họa SQL quan hệ, KHÔNG phải mẫu paging Cassandra:
+-- Illustrative relational SQL, NOT a Cassandra paging pattern:
 SELECT ... ORDER BY occurred_at DESC
 OFFSET 1000 ROWS FETCH NEXT 20 ROWS ONLY;
 ```
 
-Cassandra không hỗ trợ truy cập trang theo offset tùy ý với semantics/chi phí tương đương. Cách phổ biến là dùng paging state của query, hoặc tự thiết kế keyset theo clustering columns.
+Cassandra does not support arbitrary offset pagination with equivalent semantics or cost. Standard approaches are using the query's paging state or designing keyset pagination over clustering columns.
 
-| Câu hỏi | Offset (SQL) | Cassandra paging state |
+| Question | Offset (SQL) | Cassandra paging state |
 | --- | --- | --- |
-| Trang sau ở đâu? | Số lượng dòng đã bỏ qua | Vị trí tiếp tục opaque do Cassandra/driver cung cấp |
-| Nhảy thẳng trang 1000? | Có cú pháp, nhưng có thể rất tốn | **Không** có phép nhảy trực tiếp theo số trang |
-| Có thể cộng `+20` vào cursor? | Thường có thể cộng offset | **Không**: paging state không phải số |
-| Thay `WHERE`/`ORDER BY` rồi dùng lại cursor? | Truy vấn mới có offset riêng | **Không an toàn/không hợp lệ** với cursor cũ |
-| Bảo đảm snapshot bất biến? | Không mặc nhiên | **Không** |
+| Where is the next page? | Count of skipped rows | Opaque continuation position supplied by Cassandra/driver |
+| Jump straight to page 1000? | Syntax exists, though often expensive | **No** direct page-number jump |
+| Can you add `+20` to the cursor? | Usually you can add to the offset | **No**: paging state is not a number |
+| Change `WHERE`/`ORDER BY` and reuse cursor? | New query gets its own offset | **Unsafe/invalid** with an old cursor |
+| Guarantees an immutable snapshot? | Not by default | **No** |
 
-Do đó `CassandraScrollPosition` chỉ đại diện cho **vị trí tiếp tục của một query cụ thể**, không phải mã thứ tự của hàng trong một timeline vĩnh viễn.
+Therefore `CassandraScrollPosition` represents only **the continuation position of a specific query**, not a row ordinal in a permanent timeline.
 
-## 11. So sánh Window và Slice/CassandraPageRequest
+## 11. Comparing Window with Slice/CassandraPageRequest
 
-Ngay cả khi không có `CassandraScrollPosition`, Spring Data Cassandra đã có hỗ trợ **`Slice` và `CassandraPageRequest`** để duyệt kết quả.
+Even before `CassandraScrollPosition`, Spring Data Cassandra already supported **`Slice` and `CassandraPageRequest`** for iterating results.
 
-| Mục tiêu | `Window<T>` + `CassandraScrollPosition` | `Slice<T>` + `CassandraPageRequest` |
+| Aspect | `Window<T>` + `CassandraScrollPosition` | `Slice<T>` + `CassandraPageRequest` |
 | --- | --- | --- |
 | Abstraction | Spring Data scrolling | Spring Data pagination |
-| Trạng thái tiếp tục | Cassandra paging state trong scroll position | Cassandra paging state trong `Pageable` chuyên biệt |
-| Bắt đầu | `CassandraScrollPosition.initial()` | `CassandraPageRequest.first(n)` |
-| Tiếp tục | `Window.positionAt(lastIndex)` | `Slice.nextPageable()` |
-| Sản phẩm trả về | `Window<T>` | `Slice<T>` |
-| Điều kiện phiên bản | **Từ Cassandra 4.2** đối với lớp scroll | Có ở những phiên bản cũ hơn; kiểm tra API cụ thể |
-| Truy cập trang ngẫu nhiên | Không | Không |
+| Continuation state | Cassandra paging state inside scroll position | Cassandra paging state inside specialized `Pageable` |
+| Starting | `CassandraScrollPosition.initial()` | `CassandraPageRequest.first(n)` |
+| Continuing | `Window.positionAt(lastIndex)` | `Slice.nextPageable()` |
+| Return container | `Window<T>` | `Slice<T>` |
+| Version requirement | **From 4.2** for the Cassandra scroll class | Present in earlier versions; verify exact APIs |
+| Random page access | No | No |
 
-Ví dụ `Slice`:
+`Slice` example:
 
 ```java
 import org.springframework.data.cassandra.core.query.CassandraPageRequest;
@@ -416,7 +416,7 @@ public interface TenantEventSliceRepository
 }
 ```
 
-Đọc các trang:
+Reading pages:
 
 ```java
 Slice<TenantEvent> slice = sliceRepository
@@ -424,7 +424,7 @@ Slice<TenantEvent> slice = sliceRepository
                 tenantId, day, CassandraPageRequest.first(20));
 
 while (true) {
-    // Xử lý slice.getContent(); không gom mọi slice vào bộ nhớ.
+    // Process slice.getContent(); avoid accumulating all slices in memory.
     if (!slice.hasNext()) {
         break;
     }
@@ -433,35 +433,35 @@ while (true) {
 }
 ```
 
-Code `Slice` trên chỉ để thấy **đường thay thế**, chưa thêm chính sách số trang tối đa. Nếu dùng trong job thực, phải có giới hạn kết quả, timeout và yêu cầu hủy tương tự như Window.
+The `Slice` snippet only illustrates the **alternative path**, without a max-page cap. In real jobs, enforce result bounds, timeouts, and cancellation just as with `Window`.
 
-**Đặc điểm riêng:** ở những API hỗ trợ, `CassandraPageRequest.getScrollPosition()` cũng đã được thêm **từ 4.2**, giúp truy cập vị trí Cassandra-specific, nhưng không có nghĩa mọi `PageRequest` chung đều chứa paging state hợp lệ.
+**Specific detail:** in supporting APIs, `CassandraPageRequest.getScrollPosition()` was also added **in 4.2**, providing access to the Cassandra-specific position, though generic `PageRequest` objects still do not carry valid paging state.
 
-## 12. Window và Page: có cần tổng số bản ghi?
+## 12. Window vs. Page: do you need total record counts?
 
-Với Cassandra, truy vấn `COUNT(*)` trên dữ liệu lớn có thể rất tốn chi phí, nhất là nếu phải scan nhiều partition. Màn hình chỉ có nút **“Xem thêm”** thường không cần tổng số trang.
+In Cassandra, running `COUNT(*)` over large datasets can be very expensive, especially if scanning across partitions. Screens with only a **"Load more"** button rarely need total page counts.
 
-- `Window` phù hợp khi muốn **duyệt tiếp từ một vị trí** và biết có phần tiếp theo hay không.
-- `Slice` phù hợp khi muốn **trang tiếp theo** mà không nhất thiết tính tổng số hàng.
-- `Page` có contract tổng số phần tử/trang; trong Cassandra, tính tổng trên bảng lớn có thể không thực tế nếu không có bảng tổng hợp hoặc cách lưu số liệu riêng.
+- `Window` fits when you want to **scroll forward from a position** and know whether more items exist.
+- `Slice` fits when you want the **next page** without computing total rows.
+- `Page` carries a total element/page count contract; in Cassandra, counting over large tables is often impractical without a dedicated summary table or separate counter mechanism.
 
-Không phải mọi repository Cassandra đều hỗ trợ cùng mọi kiểu return như JPA. Phải kiểm tra **module/version** thay vì chỉ thấy `Page`, `Window` trong API chung của Spring Data Commons.
+Not every Cassandra repository supports every JPA return type identically. Check **module and version support** rather than relying solely on seeing `Page` or `Window` in Spring Data Commons.
 
-### Giới hạn window không thay thế giới hạn request
+### Window limits do not replace request limits
 
-Một `Limit.of(20)` là giới hạn một bước đọc. Nếu controller tiếp tục vòng lặp 50.000 lần trong cùng HTTP request, nó vẫn có thể đọc rất nhiều dữ liệu. Hãy áp dụng **cả**:
+`Limit.of(20)` bounds a single read step. If a controller loops 50,000 times inside one HTTP request, it will still read enormous data. Enforce **all** of these:
 
-1. Max rows/window.
-2. Max windows/request hoặc max total rows.
+1. Max rows per window.
+2. Max windows per request or max total rows.
 3. Max response bytes.
-4. Timeout/cancellation và concurrency cap.
-5. Chính sách rate limit theo tenant/endpoint.
+4. Timeouts, cancellation, and concurrency caps.
+5. Per-tenant and per-endpoint rate limits.
 
-## 13. Projection giúp giảm payload khi scrolling
+## 13. Projections shrink payloads during scrolling
 
-Một bảng có thể chứa cột `payload` lớn hoặc UDT/tuple phức tạp. Nếu màn hình timeline chỉ cần timestamp, event type và summary, việc đọc cả payload làm tăng I/O, network và CPU mapping trong mỗi window.
+A table may hold a large `payload` column or complex UDTs/tuples. When a timeline screen needs only timestamp, event type, and summary, reading `payload` inflates I/O, network traffic, and mapping CPU on every window.
 
-**CQL chọn cột cần thiết:**
+**CQL selecting required columns:**
 
 ```sql
 SELECT tenant_id, event_day, occurred_at, event_id,
@@ -470,7 +470,7 @@ FROM tenant_events_by_day
 WHERE tenant_id = ? AND event_day = ?;
 ```
 
-**Interface projection** trong Spring Data có thể có dạng:
+An **interface projection** in Spring Data might look like:
 
 ```java
 package example.timeline.data;
@@ -479,67 +479,67 @@ import java.time.Instant;
 import java.util.UUID;
 
 public interface EventSummaryView {
-    // Cách lấy thuộc tính khóa lồng nhau cần phù hợp mapping cụ thể.
+    // How nested key properties are retrieved must match your specific mapping.
     EventKey getKey();
     String getEventType();
     String getSummary();
 }
 ```
 
-Với những cấu hình/projection được module hỗ trợ, repository có thể trả về `Window<EventSummaryView>` thay vì full entity. Nhưng **không mặc định** interface projection sẽ làm Cassandra SELECT ít cột hơn trong tất cả tình huống: closed projection, open projection, nested property và cách dựng truy vấn của Spring Data version có thể ảnh hưởng cột thực sự được chọn.
+Where supported by the module and projection config, the repository can return `Window<EventSummaryView>` instead of the full entity. However, **never assume** an interface projection automatically makes Cassandra `SELECT` fewer columns in all cases: closed vs. open projections, nested properties, and Spring Data version query generation all affect which columns are actually selected.
 
-Nếu mục tiêu giảm byte là quan trọng, hãy:
+When reducing transferred bytes matters, be sure to:
 
-1. Kiểm tra **CQL phát sinh** và những column được SELECT.
-2. So sánh `Row`, payload bytes và độ trễ, không chỉ kích thước DTO JSON.
-3. Dùng `@Query`/`CqlOperations` để chọn column tường minh khi cần.
-4. Giữ các thành phần khóa/tie-breaker cần thiết nếu mapper hoặc cursor logic dựa vào chúng.
+1. Inspect the **generated CQL** and which columns are `SELECT`ed.
+2. Compare actual `Row`s, payload bytes, and latency—not merely JSON DTO size.
+3. Use `@Query`/`CqlOperations` for explicit column selection when needed.
+4. Retain required key/tie-breaker columns if mappers or cursor logic depend on them.
 
-**Projection và scrolling giải quyết hai vấn đề khác nhau:** projection giảm **bề rộng mỗi hàng**, scrolling giới hạn **số hàng xử lý trong một lần**. Kết hợp đúng có thể cải thiện cả latency, heap và throughput.
+**Projections and scrolling solve two different dimensions:** projections narrow **the width of each row**, while scrolling bounds **the number of rows processed per step**. Combined cleanly, they improve latency, heap, and throughput.
 
-## 14. Paging state phải gắn với chính truy vấn tạo ra nó
+## 14. Paging state must stay bound to the query that produced it
 
-Hãy tưởng tượng request đầu tiên:
+Imagine the first request:
 
 ```text
 tenantId = A
 eventDay = 2026-11-25
 limit = 20
 projection = eventId + occurredAt + eventType
-sort = clustering order của bảng
+sort = table clustering order
 ```
 
-Ứng dụng nhận một continuation position. Nếu request thứ hai thay thành:
+The app receives a continuation position. If the second request changes to:
 
 ```text
 tenantId = B
 eventDay = 2026-11-24
 limit = 100
-sort = một thứ tự khác
+sort = a different ordering
 ```
 
-thì **không được tùy tiện dùng lại position cũ**. Paging state được tạo cho một câu CQL/statement và các tham số cụ thể. Cố gắn nó vào truy vấn khác có thể bị driver/Cassandra từ chối hoặc tạo kết quả không đúng.
+you **must never reuse the old position arbitrarily**. Paging state belongs to a specific CQL statement and parameters. Attaching it to a different query risks driver/Cassandra rejection or corrupted results.
 
-### Những giá trị phải được gắn vào cursor context
+### Values that must bind to the cursor context
 
-| Trường dữ liệu | Vì sao cần ràng buộc |
+| Data field | Why binding is needed |
 | --- | --- |
-| Tenant/principal | Chặn dùng cursor đọc dữ liệu của tenant khác |
-| Query identity/phiên bản API | Bảo đảm tiếp tục đúng loại truy vấn |
-| Partition key (tenant + ngày) | Không chuyển cursor giữa hai partition không liên quan |
-| Bộ lọc hợp lệ | Tránh lấy paging state của điều kiện này gắn sang điều kiện khác |
-| Sort/clustering direction | Đổi thứ tự có thể làm sai continuation |
-| Projection/schema version | Đổi câu SELECT hoặc mapping có thể không còn tương thích |
-| Window size/limits | Ràng buộc chính sách giới hạn cho request kế tiếp |
-| Issued-at/expiry | Không duy trì cursor vô thời hạn |
+| Tenant / principal | Prevents using a cursor to read another tenant's data |
+| Query identity / API version | Ensures resuming the exact same query type |
+| Partition key (tenant + day) | Prevents jumping a cursor across unrelated partitions |
+| Active filters | Prevents applying one filter's paging state to another filter |
+| Sort / clustering direction | Changing ordering invalidates continuation |
+| Projection / schema version | Altered `SELECT` or mapping may be incompatible |
+| Window size / limits | Enforces consistent bounds on the next request |
+| Issued-at / expiry | Prevents cursors from living indefinitely |
 
-**Một cursor nên được coi là dữ liệu opaque, không đáng tin cậy nếu được gửi từ client.** Không sử dụng trực tiếp bytes chưa xác minh để thực thi truy vấn hoặc cho rằng việc có paging state đã chứng minh caller có quyền đọc.
+**Treat any client-supplied cursor as untrusted, opaque data.** Never execute queries with unverified bytes or assume possessing a paging state proves authorization.
 
-## 15. Serialize CassandraScrollPosition cho HTTP API
+## 15. Serializing CassandraScrollPosition for an HTTP API
 
-`CassandraScrollPosition.getPagingState()` trả về `ByteBuffer` dạng **read-only** khi có continuation. Nếu muốn cung cấp token cho HTTP client, ứng dụng thường cần chuyển bytes sang một chuỗi opaque (ví dụ Base64 URL-safe) rồi **bảo vệ tính toàn vẹn và phạm vi truy cập**.
+`CassandraScrollPosition.getPagingState()` returns a **read-only `ByteBuffer`** when continuation state exists. To issue a token to HTTP clients, applications normally encode those bytes as an opaque string (e.g., URL-safe Base64) and then **protect its integrity and scope**.
 
-### Chuyển ByteBuffer thành bytes
+### Copying ByteBuffer to bytes
 
 ```java
 import java.nio.ByteBuffer;
@@ -557,7 +557,7 @@ static byte[] copyPagingState(CassandraScrollPosition position) {
 }
 ```
 
-Hàm trên chỉ **sao chép bytes** và chưa làm thành một token HTTP an toàn. Có thể encode/decode bằng Base64 URL-safe:
+This helper only **copies bytes**; it does not produce a secure HTTP token by itself. URL-safe Base64 encoding/decoding looks like:
 
 ```java
 import java.nio.ByteBuffer;
@@ -572,9 +572,9 @@ CassandraScrollPosition next =
         CassandraScrollPosition.of(ByteBuffer.wrap(decoded));
 ```
 
-**Cực kỳ quan trọng:** ví dụ Base64 chỉ trình bày kỹ thuật chuyển đổi bytes, **không phải thiết kế token production**. Base64 không mã hóa bí mật và không ngăn client sửa token. Khi triển khai thực tế cần HMAC/chữ ký hoặc mã hóa có xác thực, ràng buộc token với tenant/query shape, áp hạn và giới hạn chiều dài bytes trước khi parse/allocate.
+**Critically important:** this Base64 snippet shows only byte conversion, **not a production token design**. Base64 neither encrypts secrets nor stops clients from altering tokens. In production, add HMAC signing or authenticated encryption, bind tokens to tenant/query shape, enforce expirations, and cap byte length before parsing/allocating.
 
-### Hình dạng token logic nên có
+### Recommended logical token shape
 
 ```text
 tokenVersion
@@ -584,65 +584,65 @@ partitionKeyContext / filter fingerprint
 windowLimit
 issuedAt / expiresAt
 pagingStateBytes
-integrityTag (HMAC hoặc AEAD tag)
+integrityTag (HMAC or AEAD tag)
 ```
 
-**Không nên gửi raw driver paging state rồi xem nó là credential độc lập**. Authorization phải được xác minh ở **mỗi request**. Nếu một cursor cần không thể bị đọc bởi client, chọn giải pháp mã hóa xác thực (AEAD) hoặc lưu server-side và chỉ phát ID tham chiếu ngắn.
+**Never send raw driver paging state and treat it as a standalone credential.** Verify authorization on **every request**. If clients must not inspect cursor contents, use authenticated encryption (AEAD) or store state server-side and emit only a short opaque reference ID.
 
-## 16. Cursor có bền vững như khóa chính không?
+## 16. Are cursors as durable as primary keys?
 
-Không. Cassandra paging state là **trạng thái tiếp tục của một query**, không phải một khóa định danh hàng vĩnh viễn. Không nên xem nó như:
+No. Cassandra paging state is **continuation state for a query**, not a permanent row identifier. Do not treat it as:
 
-- Mã page số 500 có thể tính toán trực tiếp.
-- Bookmark vĩnh viễn sống qua mọi migration và nâng cấp driver/server.
-- Bằng chứng dữ liệu không bị thay đổi giữa hai request.
-- Token có thể đổi sang query/partition/cluster khác mà vẫn đúng.
+- A computable "page 500" index.
+- A permanent bookmark surviving every migration and driver/server upgrade.
+- Proof that data stayed untouched between requests.
+- A portable token you can switch across queries, partitions, or clusters.
 
-Các thay đổi có thể làm continuation không còn phù hợp:
+Changes that can invalidate continuation:
 
-1. `CREATE/ALTER TABLE` thay đổi schema hoặc cách đọc cột.
-2. Thay đổi projection hoặc phiên bản API/CQL.
-3. Thay đổi partition key, số bucket, clustering order.
-4. Chuyển sang keyspace/cluster khác hoặc nâng cấp môi trường có khác biệt giao thức.
-5. Dữ liệu bị chèn/xóa/TTL, làm nội dung kết quả ở các trang khác thời điểm không còn ổn định.
+1. `CREATE/ALTER TABLE` changing schema or column reads.
+2. Changing projections or API/CQL versions.
+3. Changing partition keys, bucketing, or clustering order.
+4. Moving to a different keyspace/cluster or upgrading protocols.
+5. Inserts, deletes, or TTL expirations making cross-time page contents shift.
 
-**Chính sách ứng dụng nên có mã lỗi “cursor expired/invalid” rõ ràng**, cho phép client bắt đầu lại từ đầu hoặc theo một cursor nghiệp vụ được thiết kế khác. Không cố ép bytes cũ qua mọi release bằng cách tắt kiểm tra.
+**Application policy should emit a clear "cursor expired/invalid" error**, allowing clients to restart from the beginning or fall back to a dedicated business cursor. Never try forcing old bytes across releases by disabling checks.
 
-## 17. Scrolling không bảo đảm snapshot nhất quán dài hạn
+## 17. Scrolling does not guarantee a long-lived consistent snapshot
 
-Giả sử trang đầu tiên đọc được 20 event gần nhất. Trước khi client lấy trang thứ hai:
+Suppose window 1 reads the 20 newest events. Before the client fetches window 2:
 
-- Một event mới được thêm vào cùng partition.
-- Một số event cũ được xóa/TTL hết hạn.
-- Một backfill thêm dữ liệu với timestamp quá khứ.
-- Replica phản hồi khác nhau tùy consistency level và trạng thái đồng bộ.
+- A new event is added to the same partition.
+- Older events are deleted or expire via TTL.
+- A backfill inserts rows with historical timestamps.
+- Replicas respond differently depending on consistency level and sync state.
 
-Vì vậy các trang của một quy trình scrolling **không mặc nhiên tạo thành snapshot cố định** của toàn bộ bảng. Với những dữ liệu thay đổi liên tục, có thể có tình huống trang bị lệch so với kỳ vọng theo thời gian.
+Thus, windows across a scrolling session **do not automatically form an immutable snapshot** of the table. On continuously mutating datasets, pages can shift over time.
 
-### Nếu cần export/đối soát chính xác
+### When exact exports or reconciliation are needed
 
-Với một job cần không bỏ sót/không xử lý trùng:
+For jobs requiring zero omissions and zero duplicate side effects:
 
-1. Quy định **khoảng dữ liệu đóng** (ví dụ các event trước một watermark ingestion).
-2. Chọn khóa và thứ tự duyệt ổn định, có tie-breaker.
-3. Chấp nhận hoặc giải quyết at-least-once khi có retry, checkpoint và idempotency theo event ID.
-4. Không giả định cursor native đồng nghĩa transaction snapshot.
-5. Kiểm tra consistency level, retention/TTL và khả năng compaction xóa dữ liệu trước khi job hoàn thành.
+1. Define a **closed data window** (e.g., events prior to an ingestion watermark).
+2. Choose deterministic keys and ordering with a tie-breaker.
+3. Account for at-least-once semantics via retries, checkpoints, and event-ID idempotency.
+4. Never assume native cursors give transactional snapshots.
+5. Check consistency levels, retention/TTL, and whether compaction could purge data before the job completes.
 
-Trong những trường hợp yêu cầu **resume rất lâu sau khi job dừng** hoặc có migration liên tục, một **cursor nghiệp vụ theo clustering keys** hay bảng job checkpoint có thể dễ quản lý hơn một paging state được giữ vô thời hạn.
+When workflows require **resuming long after a job stops** or spanning rolling migrations, a **business keyset cursor** or checkpoint table is often easier to manage than holding driver paging state indefinitely.
 
-## 18. Thay thế bằng keyset theo clustering columns khi cần
+## 18. Falling back to clustering-column keysets when needed
 
-Đây là kỹ thuật **khác `CassandraScrollPosition`**, nhưng hữu ích để hiểu giới hạn của scrolling native. Với bảng:
+This technique **differs from `CassandraScrollPosition`**, yet clarifies the limits of native scrolling. Given:
 
 ```sql
 PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)
 WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC)
 ```
 
-Nếu cursor logic lưu `lastOccurredAt` và `lastEventId`, bạn có thể thiết kế truy vấn theo **thứ tự clustering hợp lệ**. Với nhiều clustering columns có hướng sort kết hợp, câu CQL range phải tuân thủ quy tắc thứ tự/tuple restrictions của Cassandra; **không tự copy SQL “(time, id) < (...)” từ RDBMS** mà chưa kiểm tra CQL/schema.
+If a logical cursor stores `lastOccurredAt` and `lastEventId`, you can construct queries following **valid clustering order**. With multiple clustering columns of mixed sort directions, CQL range predicates must follow Cassandra's ordering and tuple restrictions; **never blindly copy relational SQL `"(time, id) < (...)"`** without verifying CQL and schema.
 
-Một ví dụ đơn giản hơn với bảng có clustering column đơn:
+A simpler example uses a single clustering column:
 
 ```sql
 CREATE TABLE IF NOT EXISTS simple_events_by_day (
@@ -654,7 +654,7 @@ CREATE TABLE IF NOT EXISTS simple_events_by_day (
 ) WITH CLUSTERING ORDER BY (event_id DESC);
 ```
 
-Đường đọc sau một marker có thể là:
+Reading after a marker becomes:
 
 ```sql
 SELECT event_id, summary
@@ -665,129 +665,129 @@ WHERE tenant_id = ?
 LIMIT 20;
 ```
 
-Ví dụ dựa vào `timeuuid` có khả năng sắp xếp theo thời điểm được nhúng trong ID, nhưng hệ thống vẫn phải định nghĩa cách tạo ID và tie-breaking đúng. Đây là **keyset cursor do ứng dụng tự quản lý**, không phải `CassandraScrollPosition`; đổi lại bạn có thể giữ marker nghiệp vụ bền hơn trong một số tình huống, với chi phí tự thiết kế semantics.
+This relies on `timeuuid` embedding timestamps inside the ID, though your system must still ensure proper ID generation and tie-breaking. This is an **application-managed keyset cursor**, not `CassandraScrollPosition`; in return you gain a potentially longer-lived business marker at the cost of designing semantics yourself.
 
-### Bảng so sánh hai loại cursor
+### Comparing the two cursor styles
 
-| Vấn đề | CassandraScrollPosition | Keyset tự thiết kế |
+| Aspect | CassandraScrollPosition | Custom keyset cursor |
 | --- | --- | --- |
-| Vị trí | Opaque paging state | Giá trị khóa/clustering cuối |
-| Integration Spring Data 4.2+ | `Window` thuận tiện | Thường tự viết query/DAO |
-| Bám vào cùng query | Rất chặt | Phải giữ cùng thứ tự và điều kiện hợp lệ |
-| Khả năng resume sau migration | Không nên kỳ vọng vô thời hạn | Có thể phù hợp hơn nếu key/schema ổn định |
-| Rủi ro bỏ sót/trùng khi dữ liệu đổi | Vẫn tồn tại | Vẫn tồn tại, cần watermark/idempotency |
-| Độ phức tạp ứng dụng | Thấp hơn với luồng scrolling chuẩn | Cao hơn vì tự xây cursor/query |
+| Position data | Opaque paging state | Last clustering/key values |
+| Spring Data 4.2+ integration | Convenient `Window` support | Typically custom query/DAO |
+| Coupling to exact query | Very tight | Must keep matching order and valid predicates |
+| Resume across migrations | Should not rely on indefinitely | Can survive better if keys/schema stay stable |
+| Duplicate/skip risk on mutating data | Still exists | Still exists; needs watermarks/idempotency |
+| App complexity | Lower for standard scrolling flows | Higher due to manual cursor/query logic |
 
-## 19. Scrolling qua nhiều partition/bucket
+## 19. Scrolling across multiple partitions or buckets
 
-Trong ví dụ, dữ liệu bucket theo ngày. Muốn “100 event mới nhất của tenant trong **7 ngày**”, bạn không thể chỉ thay `eventDay` bằng null rồi dùng lại một `CassandraScrollPosition`.
+In our example, data is bucketed by day. To return "the 100 newest events for a tenant across **7 days**", you cannot simply set `eventDay` to null and reuse one `CassandraScrollPosition`.
 
-Giải pháp có thể là:
+A workable design:
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu timeline nhiều ngày"] --> B["Chọn các partition ngày cần đọc"]
-    B --> C["Mỗi partition: query riêng + paging state riêng"]
-    C --> D["Merge các ứng viên theo event time / tie-breaker"]
-    D --> E["Trả window tổng có giới hạn"]
-    E --> F["Cursor ứng dụng gồm vị trí từng partition"]
+    A["Multi-day timeline request"] --> B["Select day partitions to read"]
+    B --> C["Per partition: separate query + separate paging state"]
+    C --> D["Merge candidates by event time / tie-breaker"]
+    D --> E["Return bounded combined window"]
+    E --> F["App cursor tracks per-partition positions"]
 ```
 
-Ứng dụng cần:
+The application must:
 
-- Cap số ngày/bucket và số truy vấn đồng thời.
-- Theo dõi paging state **riêng cho mỗi truy vấn partition**.
-- Merge với thứ tự toàn cục có tie-breaker đủ rõ.
-- Không dùng paging state partition A để tiếp tục partition B.
-- Ràng buộc cursor với tập ngày được yêu cầu và quyền truy cập tenant.
+- Cap the number of days/buckets and concurrent queries.
+- Track paging state **separately for each partition query**.
+- Merge using a global order with an unambiguous tie-breaker.
+- Never pass partition A's paging state to resume partition B.
+- Bind the cursor to the requested date set and tenant permissions.
 
-Nếu đây là API quan trọng, cân nhắc **bảng theo truy vấn timeline nhiều ngày** với bucket phù hợp hơn, thay vì fan-out nhiều partition mỗi lần kéo xuống. Việc chọn bảng là quyết định data modeling, không phải lựa chọn `Window` hay `Slice`.
+If this is a critical API, consider a **multi-day timeline read table** with a more suitable bucket size instead of fanning out across many partitions on every scroll. Choosing tables is a data-modeling decision, not a choice between `Window` and `Slice`.
 
-## 20. LIMIT, page size và Window size không hoàn toàn giống nhau
+## 20. LIMIT, page size, and Window size are not identical
 
-Ba khái niệm thường bị trộn:
+Three settings are often conflated:
 
-| Cơ chế | Phạm vi | Điều cần nhớ |
+| Mechanism | Scope | What to remember |
 | --- | --- | --- |
-| CQL `LIMIT 100` | Số hàng tối đa của **một câu SELECT** | Không phải số page; vẫn có thể đọc tombstone trước khi trả hàng sống |
-| Driver `setPageSize(20)` | Số hàng mục tiêu mỗi **fetch page** | Một truy vấn có thể còn trang tiếp |
-| Repository `Limit.of(20)` trong phương thức scrolling | Giới hạn số kết quả của bước truy vấn theo API Spring Data | Cách tạo CQL và paging state phụ thuộc module/version |
-| `Window<T>` | Nhóm phần tử và khả năng tiếp tục | Không đồng nghĩa một lần network round-trip trong mọi cấu hình |
+| CQL `LIMIT 100` | Max rows for **one SELECT statement** | Not a page count; may still scan tombstones before returning live rows |
+| Driver `setPageSize(20)` | Target rows per **fetch page** | One query can still have subsequent pages |
+| Repository `Limit.of(20)` in scrolling methods | Caps step results per Spring Data API | Exact CQL and paging-state generation depend on module/version |
+| `Window<T>` | Batch of elements plus continuation info | Does not imply exactly one network round trip in every config |
 
-Khi implementation scrolling sử dụng paging state, việc tiếp tục phải dùng **position do framework trả về**, không tự tính page bằng cách nhân `limit * pageIndex`.
+When scrolling relies on paging state, resume using **the position returned by the framework**, never by multiplying `limit * pageIndex`.
 
-### Có thể tăng Limit ở trang sau không?
+### Can you raise Limit on the next page?
 
-Không nên tự do đổi kích thước window giữa các request khi bạn đang tái sử dụng cursor đã ký theo một query shape/giới hạn cũ. Tính hợp lệ của paging state gắn với truy vấn/các tùy chọn thực thi; hãy **cố định window size trong cursor contract** hoặc chứng minh sự thay đổi an toàn theo driver/phiên bản bằng integration test.
+Do not arbitrarily vary window size between requests when reusing a cursor signed under an older query shape/limit. Paging state validity ties to query/execution options; **freeze window size in the cursor contract** or prove safe changes via integration tests on your driver/version.
 
-**Một cursor đã tạo cho query có `LIMIT` cụ thể không phải giấy phép đổi `LIMIT` và tiếp tục như chưa có gì xảy ra.**
+**A cursor created for a query with a specific `LIMIT` is not a license to swap `LIMIT` mid-stream.**
 
-## 21. Hiệu năng và giới hạn an toàn
+## 21. Performance and safety bounds
 
-Một ứng dụng kéo liên tục 20 hàng mỗi lần có thể làm nhiều request hơn khi tổng dữ liệu rất lớn. Mặt khác, một window chứa 10.000 hàng có thể làm tăng heap, network và độ trễ response.
+An app fetching 20 rows at a time issues more round trips when datasets are huge. Conversely, a 10,000-row window spikes heap, network, and response latency.
 
-Các yếu tố cần đo:
+Factors to measure:
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 | --- | --- |
-| Latency p50/p95/p99 | Mỗi window trả về trong bao lâu? |
-| Số hàng/bytes window | Một row có cột payload/UDT/tuple lớn không? |
-| QPS theo tenant/partition | Có hot tenant/day gây tải trên cùng replica không? |
-| Tombstones scanned | `LIMIT 20` có phải quét nhiều xóa/TTL trước khi tìm đủ hàng? |
-| Timeout/retry | Request tiếp tục bị retry gây tải trùng không? |
-| In-flight requests | Job có điều phối quá nhiều window song song không? |
-| CPU/GC ứng dụng | Converter/projection có xử lý các object lớn không? |
-| Compaction/I/O node | Tập dữ liệu có quá nhiều mutation/xóa không? |
+| Latency p50/p95/p99 | How long does each window take to return? |
+| Rows / bytes per window | Do rows carry large payload, UDT, or tuple columns? |
+| QPS per tenant/partition | Is a hot tenant/day overloading the same replicas? |
+| Tombstones scanned | Does `LIMIT 20` scan many deletes/TTLs before finding 20 live rows? |
+| Timeouts / retries | Are continuation retries amplifying load? |
+| In-flight requests | Is a job coordinating too many parallel windows? |
+| App CPU / GC | Are converters/projections allocating huge objects? |
+| Node compaction / I/O | Does the dataset have excessive mutations/deletes? |
 
-**Đặc biệt:** `Window` không tự giải quyết hot partition. Nếu một tenant/ngày có quá nhiều event, hãy xem lại bucket theo giờ/loại workload; scrolling chỉ giúp **giới hạn số kết quả xử lý ở client**.
+**Specifically:** `Window` does not solve hot partitions. If one tenant/day receives too many events, revisit hourly buckets or workload partitioning; scrolling only **bounds how many results the client processes per step**.
 
-### Giới hạn ví dụ cho HTTP API
+### Example limits for an HTTP API
 
-- Tối đa **50 hàng** mỗi lần kéo.
-- Không cho query sang hơn **7 bucket ngày** trong một lần gọi.
-- Cursor hết hạn sau một khoảng thời gian ngắn được hệ thống quy định.
-- Rate limit theo tenant và giới hạn số request đang xử lý.
-- Chỉ chọn projection cần thiết, giảm payload.
+- Max **50 rows** per scroll fetch.
+- Do not query across more than **7 day buckets** in a single call.
+- Expire cursors after a short, system-defined interval.
+- Rate-limit per tenant and bound concurrent in-flight requests.
+- Select only required projection fields to shrink payloads.
 
-Các ngưỡng trên **không phải giá trị chuẩn của Cassandra**; phải benchmark với dữ liệu đại diện, kích thước partition và mục tiêu SLA của dự án.
+These thresholds are **not universal Cassandra defaults**; benchmark against representative data, partition sizes, and your project's SLAs.
 
-## 22. Kiểm tra phiên bản hỗ trợ: checklist triển khai
+## 22. Checking version support: deployment checklist
 
-Trước khi dùng code scrolling trong repository, kiểm tra:
+Before adopting repository scrolling code, verify:
 
-1. **Spring Data Cassandra** có phải nhánh **4.2+** không?
-2. **Spring Data Commons** có `Window`, `ScrollPosition` và `Limit` tương thích không?
-3. IDE/JavaDoc có `org.springframework.data.cassandra.core.query.CassandraScrollPosition` không?
-4. Trong class có `initial()`, `of(ByteBuffer)`, `isInitial()`, `getPagingState()` không?
-5. Nếu sử dụng `of(PagingState)`, phiên bản có phải **5.0+** không?
-6. Repository có chấp nhận method `Window<T> findBy...(CassandraScrollPosition, Limit)` không?
-7. Query đã cung cấp **đầy đủ partition key** và clustering order phù hợp chưa?
-8. Có kiểm thử window 1 → positionAt(last) → window 2 không trùng/mất ở dữ liệu tĩnh không?
-9. Có xử lý **empty window**, window cuối cùng, invalid cursor và client retry không?
-10. Có integration test với **schema, driver và cluster Cassandra** mà ứng dụng thực sự dùng không?
-11. Đã kiểm tra **Spring Boot BOM** có bị override dependency không?
-12. Nếu module cũ chưa hỗ trợ scrolling, đã chọn `Slice`/`CassandraPageRequest` hoặc driver fallback chưa?
+1. Is **Spring Data Cassandra** on branch **4.2+**?
+2. Does **Spring Data Commons** provide compatible `Window`, `ScrollPosition`, and `Limit`?
+3. Does IDE/JavaDoc contain `org.springframework.data.cassandra.core.query.CassandraScrollPosition`?
+4. Does the class expose `initial()`, `of(ByteBuffer)`, `isInitial()`, and `getPagingState()`?
+5. If using `of(PagingState)`, is the version **5.0+**?
+6. Does the repository accept `Window<T> findBy...(CassandraScrollPosition, Limit)`?
+7. Does the query supply the **complete partition key** and matching clustering order?
+8. Did you test window 1 -> `positionAt(last)` -> window 2 with zero duplicates or gaps on static data?
+9. Do you handle **empty windows**, the final window, invalid cursors, and client retries?
+10. Do integration tests run against the **actual schema, driver, and Cassandra cluster** used by the app?
+11. Did you verify whether **Spring Boot's BOM** has dependency overrides?
+12. If an older module lacks scrolling, did you choose `Slice`/`CassandraPageRequest` or a driver fallback?
 
-### Bảng quyết định nâng cấp
+### Upgrade decision table
 
-| Tình huống | Lựa chọn |
+| Scenario | Choice |
 | --- | --- |
-| Project đang ở Spring Data Cassandra 4.1 hoặc thấp hơn | Chưa có `CassandraScrollPosition`; dùng `Slice`/`CassandraPageRequest` hoặc driver |
-| Project ở Cassandra 4.2+ và cần scroll forward qua một partition | Dùng `Window` + `CassandraScrollPosition` nếu integration test PASS |
-| Project đang dùng `Slice` ổn định, không cần đổi API | Tiếp tục `Slice`; không nâng cấp chỉ vì tên mới |
-| Cần đọc async với backpressure/chuyên biệt của driver | Đánh giá API async/reactive hoặc `CqlSession` |
-| Muốn nhảy tới trang 5000 bằng offset | Xem lại yêu cầu API; native Cassandra paging không hỗ trợ random jump như vậy |
-| Cursor phải sống lâu qua nhiều migration | Cân nhắc keyset/checkpoint nghiệp vụ thay vì giữ raw paging state lâu |
+| Project is on Spring Data Cassandra 4.1 or earlier | Lacks `CassandraScrollPosition`; use `Slice`/`CassandraPageRequest` or driver |
+| Project is on Cassandra 4.2+ and needs forward scroll in one partition | Use `Window` + `CassandraScrollPosition` once integration tests pass |
+| Project uses `Slice` stably with no need to change APIs | Keep `Slice`; do not upgrade solely for a new name |
+| Need driver-level async reads with custom backpressure | Evaluate async/reactive APIs or `CqlSession` |
+| Want to jump to page 5000 by offset | Revisit API requirements; native Cassandra paging does not support random jumps |
+| Cursors must outlive multiple migrations | Consider business keysets/checkpoints rather than holding raw paging state long-term |
 
-## 23. Fallback khi không có CassandraScrollPosition
+## 23. Fallback when CassandraScrollPosition is unavailable
 
-Nếu dependency **chưa có class `CassandraScrollPosition`**, bạn **không thể chỉ thêm một import từ Spring Data Commons** để có scrolling Cassandra-specific. Các lựa chọn:
+If your resolved dependency **lacks `CassandraScrollPosition`**, you **cannot merely import something from Spring Data Commons** to gain Cassandra-specific scrolling. Options:
 
-**Lựa chọn A — Repository `Slice` + `CassandraPageRequest`:** phù hợp với những dự án Spring Data Cassandra cũ có khả năng pagination đã dùng được.
+**Option A — Repository `Slice` + `CassandraPageRequest`:** suits older Spring Data Cassandra projects whose pagination API is already available.
 
-**Lựa chọn B — Java Driver 4.x:** dùng một `CqlSession` được Spring quản lý, prepared statement với đầy đủ partition key, và nhận/tiếp tục paging state theo API driver.
+**Option B — Java Driver 4.x:** use a Spring-managed `CqlSession`, a prepared statement with the full partition key, and extract/resume paging state via driver APIs.
 
-Ví dụ driver **đọc trang bất đồng bộ**:
+Driver example **reading pages asynchronously**:
 
 ```java
 import java.util.concurrent.CompletionStage;
@@ -803,7 +803,7 @@ CompletionStage<AsyncResultSet> stage =
 
 stage.thenCompose(page -> {
     for (Row row : page.currentPage()) {
-        // Chuyển row sang DTO, giới hạn memory/bytes.
+        // Map row to DTO, bounding memory/bytes.
     }
     if (page.hasMorePages()) {
         return page.fetchNextPage();
@@ -812,38 +812,38 @@ stage.thenCompose(page -> {
 });
 ```
 
-Ví dụ chỉ minh họa **cách gọi page đầu và một page kế**; để đi qua toàn bộ kết quả cần điều phối bất đồng bộ có giới hạn và xử lý lỗi/cancellation. Không viết vòng lặp recursion async vô hạn cho endpoint HTTP. Driver vẫn dùng **paging state**, không có OFFSET tùy ý.
+This snippet illustrates only **fetching the first page and one follow-up page**; traversing a full result set requires bounded async orchestration plus error and cancellation handling. Never write unbounded async recursion in an HTTP endpoint. The driver still relies on **paging state**, not arbitrary offsets.
 
-**Lựa chọn C — Keyset cursor:** khi schema/clustering phù hợp và cần bookmark nghiệp vụ bền hơn, tạo query range theo clustering key, bao gồm tie-breaker và giới hạn.
+**Option C — Keyset cursor:** when schema/clustering fits and durable business bookmarks are needed, write clustering-key range queries with tie-breakers and bounds.
 
-**Không nên:** downgrade/upgrade ngẫu nhiên `spring-data-cassandra` mà không kiểm tra compatibility; không ép `OffsetScrollPosition` vào Cassandra; không dùng `ALLOW FILTERING` làm đường dự phòng cho truy vấn thiếu khóa.
+**Avoid:** blindly downgrading/upgrading `spring-data-cassandra` without checking compatibility; forcing `OffsetScrollPosition` onto Cassandra; or using `ALLOW FILTERING` as a fallback for unkeyed queries.
 
-## 24. Những lỗi thường gặp
+## 24. Common pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | How to fix |
 | --- | --- | --- |
-| IDE không tìm thấy `CassandraScrollPosition` | Spring Data Cassandra **trước 4.2** hoặc dependency sai | Kiểm tra resolved version/BOM, dùng fallback |
-| Có `ScrollPosition` nhưng repository Cassandra không chấp nhận | Commons có API chung nhưng module không hỗ trợ chữ ký | Dùng đúng `CassandraScrollPosition`/version |
-| `getPagingState()` ném exception ngay lần đầu | Gọi trên `initial()` | Chỉ đọc bytes từ continuation |
-| Cursor từ tenant A được dùng cho tenant B | Không ràng buộc token với quyền/partition | Ký token, kiểm tra tenant và query context |
-| Cursor trang 2 bị từ chối | Query/filter/sort/schema/driver context thay đổi | Bắt đầu lại, kiểm tra contract cursor |
-| Đọc bị trùng/thiếu khi dữ liệu đổi | Mong đợi snapshot mà Cassandra không cung cấp | Watermark/idempotency/keyset/checkpoint nếu cần |
-| `Window` trả rỗng | Partition không có hàng hoặc đã duyệt hết | Kết thúc, không truy cập `positionAt(-1)` |
-| `positionAt(...)` sai vị trí | Tự suy index/cast sai, dùng không phải window hiện tại | Lấy vị trí của **phần tử cuối window được trả về**, test |
-| Query scrolling thiếu `event_day` | Composite partition key chưa đầy đủ | Bổ sung partition key, không dùng filtering |
-| Trang quá lớn làm OOM | Window size và payload không giới hạn | Cap hàng/bytes, projection nhỏ |
-| Scroll theo cột `event_type` chậm | Cột thường không có đường truy vấn phù hợp | Thiết kế bảng theo query/index |
-| App muốn trang số 1000 ngay | Nhầm paging state với OFFSET | Thiết kế cursor forward hoặc API khác |
-| Mất cursor qua deploy | Không có version/expiry/rollback strategy | Cursor versioned, chấp nhận restart an toàn |
-| Lỗi khi dùng `of(PagingState)` trên 4.5 | Overload này được thêm từ 5.0 | Dùng `of(ByteBuffer)` với version 4.x |
+| IDE cannot find `CassandraScrollPosition` | Spring Data Cassandra **before 4.2** or wrong dependency | Check resolved version/BOM; use fallback |
+| `ScrollPosition` exists, yet Cassandra repository rejects it | Commons provides generic API, but module lacks signature support | Use matching `CassandraScrollPosition`/version |
+| `getPagingState()` throws immediately on first call | Called on `initial()` | Read bytes only from continuation positions |
+| Tenant A's cursor accepted for Tenant B | Token not bound to permissions/partition | Sign tokens; verify tenant and query context |
+| Page 2 cursor rejected | Query, filter, sort, schema, or driver context changed | Restart cleanly; enforce cursor contract |
+| Duplicates/gaps when data mutates | Expecting snapshot semantics Cassandra does not provide | Use watermarks, idempotency, keysets, or checkpoints if needed |
+| `Window` returns empty | Partition has no rows or traversal finished | Stop cleanly without calling `positionAt(-1)` |
+| `positionAt(...)` gives wrong position | Wrong index/cast or used on a different window | Use the position of **the last element in the returned window** and test |
+| Scrolling query omits `event_day` | Incomplete composite partition key | Supply full partition key; avoid filtering workarounds |
+| Oversized page causes OOM | Unbounded window size and heavy payload | Cap rows/bytes; use narrow projections |
+| Scrolling by `event_type` is slow | Regular column lacks a valid access path | Design query-driven table or suitable index |
+| App asks directly for page 1000 | Confused paging state with `OFFSET` | Redesign for forward cursors or different UX |
+| Cursors break across deploys | Missing version/expiry/rollback strategy | Version cursors and allow clean restarts |
+| Error calling `of(PagingState)` on 4.5 | Overload was added in 5.0 | Use `of(ByteBuffer)` on 4.x versions |
 
-## 25. Bài thực hành: đọc nhiều window an toàn
+## 25. Practice exercise: reading multiple windows safely
 
-**Bước 1 — Tạo bảng** `tenant_events_by_day` như ở mục 5, trong keyspace thực hành và bảo đảm kết nối/replication phù hợp.
+**Step 1 — Create the table** `tenant_events_by_day` as in Section 5 inside a practice keyspace with appropriate replication.
 
-**Bước 2 — Ghi ít nhất 55 event** cho một `tenant_id`/`event_day`. Tạo giá trị `occurred_at` khác nhau để dễ kiểm tra thứ tự; dùng `event_id` UUID hợp lệ cho từng hàng.
+**Step 2 — Insert at least 55 events** for one `tenant_id`/`event_day`. Use distinct `occurred_at` timestamps for easy order verification and valid `event_id` UUIDs per row.
 
-**Bước 3 — Kiểm tra CQL theo khóa:**
+**Step 3 — Verify key-based CQL:**
 
 ```sql
 SELECT tenant_id, event_day, occurred_at, event_id, event_type
@@ -852,119 +852,119 @@ WHERE tenant_id = 5e039fd0-19a2-4be5-a60c-d104b6fae7c1
   AND event_day = '2026-11-25';
 ```
 
-**Bước 4 — Xác nhận phiên bản** `spring-data-cassandra` có `CassandraScrollPosition` (4.2+). Nếu không có, thực hành `Slice` trước, không cố import class không tồn tại.
+**Step 4 — Confirm version** of `spring-data-cassandra` includes `CassandraScrollPosition` (4.2+). If absent, practice `Slice` first rather than importing a non-existent class.
 
-**Bước 5 — Gọi window đầu** với `CassandraScrollPosition.initial()` và `Limit.of(20)`; ghi lại số hàng, ID đầu/cuối và cờ `isLast()`.
+**Step 5 — Fetch the first window** with `CassandraScrollPosition.initial()` and `Limit.of(20)`; record row count, first/last IDs, and `isLast()`.
 
-**Bước 6 — Lấy window tiếp** từ `window.positionAt(window.size() - 1)`, ép kiểu Cassandra-specific theo API và truyền lại **cùng tenant, day, limit, sort**. Lặp lại cho đến khi hết dữ liệu (tối đa số window do bài tập đặt).
+**Step 6 — Fetch the next window** from `window.positionAt(window.size() - 1)`, cast to the Cassandra-specific position per API, and pass **the exact same tenant, day, limit, and sort**. Repeat until exhausted (up to the exercise's window cap).
 
-**Bước 7 — Kiểm tra kết quả:** trên dữ liệu tĩnh, nối các ID đã đọc rồi so sánh với tập dữ liệu nguồn: không ID trùng, không thiếu ID, thứ tự đúng clustering order, và xử lý trường hợp window cuối có ít hơn 20 hàng.
+**Step 7 — Verify results:** on static data, concatenate the read IDs and compare against the seeded dataset: zero duplicates, zero omissions, exact clustering order, and proper handling when the final window holds fewer than 20 rows.
 
-**Bước 8 — Kiểm tra vị trí đầu:** xác nhận `CassandraScrollPosition.initial().isInitial()` là true, không gọi `getPagingState()` trước khi có continuation.
+**Step 8 — Check the initial position:** confirm `CassandraScrollPosition.initial().isInitial()` is true, and never call `getPagingState()` before a continuation exists.
 
-**Bước 9 — Thử cursor sai:** giữ cursor của tenant/ngày A rồi đổi sang tenant/ngày B trong môi trường test. Ứng dụng production phải chặn ở tầng **cursor validation** trước khi truy cập database; không cần chờ driver báo lỗi.
+**Step 9 — Test invalid cursors:** keep a cursor for tenant/day A and pass it with tenant/day B in a test environment. Production applications must reject this at the **cursor validation** layer before hitting the database, without waiting for driver errors.
 
-**Bước 10 — Thử dữ liệu thay đổi:** thêm một event mới giữa window 1 và 2; ghi nhận việc native scrolling không hứa snapshot bất biến và thảo luận chiến lược watermark/idempotency.
+**Step 10 — Test mutating data:** insert a new event between window 1 and window 2; observe that native scrolling does not promise an immutable snapshot, and discuss watermark/idempotency strategies.
 
-**Bước 11 — So sánh projection:** đọc full entity có `payload` và một query chỉ chọn cột summary; đo bytes/latency với cùng window size và cùng dữ liệu.
+**Step 11 — Compare projections:** read the full entity with `payload` vs. a query selecting only summary columns; measure bytes and latency with identical window size and data.
 
-**Bước 12 — Fallback:** lặp lại một phần bằng `Slice`/`CassandraPageRequest` hoặc Java Driver, đối chiếu semantics không có OFFSET và khả năng tiếp tục.
+**Step 12 — Fallback:** repeat part of the exercise with `Slice`/`CassandraPageRequest` or the Java Driver, verifying offset-free continuation semantics.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-check questions
 
-**Câu 1.** `CassandraScrollPosition` xuất hiện từ nhánh Spring Data Cassandra nào?
-
-<details>
-<summary>Gợi ý trả lời</summary>
-
-Theo JavaDoc, **Since: 4.2**. Nếu project dùng 4.1 hoặc thấp hơn, không thể giả định import và repository scrolling API này có sẵn.
-</details>
-
-**Câu 2.** `ScrollPosition.offset(1000)` có thay thế được `CassandraScrollPosition` khi muốn trang thứ 1000 không?
+**Question 1.** Starting from which Spring Data Cassandra branch does `CassandraScrollPosition` appear?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Không. Cassandra scrolling dựa trên paging state. Muốn đọc tới vị trí xa phải đi qua các phần dữ liệu tương ứng hoặc thiết kế query/cursor khác; không có bước nhảy offset hiệu quả như đang đếm hàng ở client.
+Per the JavaDoc, **Since: 4.2**. If a project uses 4.1 or earlier, you cannot assume this class or repository scrolling API exists.
 </details>
 
-**Câu 3.** `getPagingState()` có thể gọi trên `initial()` không?
+**Question 2.** Can `ScrollPosition.offset(1000)` replace `CassandraScrollPosition` to fetch page 1000?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Không. Vị trí ban đầu chưa có paging state; `getPagingState()` trên initial ném `IllegalStateException`. Chỉ lấy bytes từ continuation.
+No. Cassandra scrolling relies on paging state. Reaching deep positions requires stepping through preceding chunks or designing a different query/cursor; there is no efficient offset jump as if counting rows client-side.
 </details>
 
-**Câu 4.** Một `Window<T>` trả 20 hàng; muốn đọc tiếp, bạn nên dùng `ScrollPosition.offset(20)` hay vị trí từ `Window`?
+**Question 3.** Can `getPagingState()` be called on `initial()`?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Dùng `window.positionAt(window.size() - 1)` theo contract Spring Data scrolling, rồi truyền vị trí Cassandra-specific vào lời gọi tiếp theo. Không tự cộng số hàng để tạo paging state.
+No. The initial position holds no paging state; calling `getPagingState()` on `initial()` throws `IllegalStateException`. Only extract bytes from continuation positions.
 </details>
 
-**Câu 5.** Có thể dùng lại cursor của tenant A để truy cập tenant B không?
+**Question 4.** A `Window<T>` returns 20 rows; to read further, should you use `ScrollPosition.offset(20)` or a position from `Window`?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Không. Phải ràng buộc cursor với quyền tenant, partition key, query shape và phiên bản; xác thực ở mỗi request. Raw paging state không phải chứng cứ quyền truy cập.
+Use `window.positionAt(window.size() - 1)` per Spring Data's scrolling contract, and pass that Cassandra-specific position into the next call. Never add row counts manually to synthesize paging state.
 </details>
 
-**Câu 6.** Vì sao scrolling và projection nên đi cùng nhau?
+**Question 5.** Can Tenant A's cursor be reused to read Tenant B?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Scrolling giới hạn số hàng xử lý từng lần; projection giảm số cột/byte phải truyền và giải mã. Hai cơ chế tối ưu hai chiều khác nhau của payload.
+No. Bind cursors to tenant permissions, partition key, query shape, and version, and authorize every request. Raw paging state is not proof of access rights.
 </details>
 
-**Câu 7.** Spring Data Commons có `Window` thì có đủ để Spring Data Cassandra 4.1 hỗ trợ `CassandraScrollPosition` không?
+**Question 6.** Why should scrolling and projections be used together?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Không. Commons có abstraction chung; Cassandra-specific implementation/method binding phải được module Cassandra hỗ trợ. `CassandraScrollPosition` được thêm từ 4.2.
+Scrolling bounds how many rows are processed per step; projections shrink the columns and bytes transferred and decoded. The two mechanisms optimize orthogonal dimensions of payload size.
 </details>
 
-**Câu 8.** `CassandraScrollPosition.of(PagingState)` và `of(ByteBuffer)` có cùng điều kiện phiên bản không?
+**Question 7.** If Spring Data Commons has `Window`, is that enough for Spring Data Cassandra 4.1 to support `CassandraScrollPosition`?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Không. `of(ByteBuffer)` có ở nhánh 4.2+, còn overload `of(PagingState)` được JavaDoc ghi **Since: 5.0**. Hãy dùng API đúng phiên bản.
+No. Commons provides generic abstractions; Cassandra-specific implementations and method binding must be supported by the Cassandra module itself. `CassandraScrollPosition` was added in 4.2.
 </details>
 
-**Câu 9.** Có thể xem tất cả window nhận được là snapshot nhất quán duy nhất dù có thêm/xóa dữ liệu giữa các lần gọi không?
+**Question 8.** Do `CassandraScrollPosition.of(PagingState)` and `of(ByteBuffer)` share the same version requirement?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Không. Paging state không cung cấp snapshot transaction dài hạn. Cần watermark, khóa thứ tự, checkpoint/idempotency hoặc cơ chế riêng khi yêu cầu dữ liệu ổn định.
+No. `of(ByteBuffer)` is available in 4.2+, whereas the `of(PagingState)` overload is documented as **Since: 5.0**. Match your code to the exact version in use.
 </details>
 
-**Câu 10.** Muốn timeline mới nhất trên 7 ngày, chỉ dùng một `CassandraScrollPosition` cho từng ngày nối tiếp có được không?
+**Question 9.** Can all received windows be treated as a single consistent snapshot even if rows are inserted or deleted between calls?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Không nên. Mỗi partition/ngày là một truy vấn khác, có paging state riêng. Muốn kết quả chung phải fan-out có giới hạn và merge/cursor phù hợp, hoặc tạo bảng theo query timeline nhiều ngày.
+No. Paging state does not provide a long-lived snapshot transaction. When stable datasets are required, use watermarks, deterministic sort keys, checkpoints/idempotency, or a dedicated mechanism.
 </details>
 
-## 27. Ghi nhớ
+**Question 10.** To build a 7-day timeline of newest events, can a single `CassandraScrollPosition` simply continue sequentially across each day?
 
-- **`CassandraScrollPosition` là vị trí scrolling riêng của Cassandra, dựa trên paging state**, không phải OFFSET hoặc keyset của Spring Data Commons.
-- **Điều kiện phiên bản:** JavaDoc ghi **Since: Spring Data Cassandra 4.2**; `initial()` và `of(ByteBuffer)` phù hợp nhánh này. `of(PagingState)` là bổ sung từ **5.0**.
-- Với repository hỗ trợ scrolling, mẫu chính là **`Window<T> findBy...(CassandraScrollPosition position, Limit limit)`**.
-- **Bắt đầu bằng `CassandraScrollPosition.initial()`**; khi còn dữ liệu, tiếp tục bằng vị trí lấy từ **`Window.positionAt(lastIndex)`**, không tự tính offset.
-- **`Window` khác `Slice`/`CassandraPageRequest`**, nhưng cả hai đều dùng cơ chế paging của Cassandra và chỉ phù hợp để **duyệt tiến**.
-- **`getPagingState()` trên vị trí initial là không hợp lệ**. Paging state là bytes opaque phải gắn với query/tenant/version và được bảo vệ nếu đưa vào HTTP cursor.
-- **Projection giảm độ rộng hàng; scrolling giảm số hàng mỗi lần xử lý**. Kết hợp hai cơ chế với partition key, limit và cap concurrency hợp lý.
-- **Không có snapshot tự động và không có global cursor miễn phí xuyên nhiều partition**. Đòi hỏi lâu dài hoặc chính xác cao cần thiết kế watermark, checkpoint, keyset hoặc bảng khác.
-- **Trước khi dùng trên production:** xác định dependency thực tế, kiểm thử hai window liên tiếp, empty/last window, tính tương thích cursor và hiệu năng trên dữ liệu đại diện.
+<details>
+<summary>Suggested answer</summary>
 
-### Tài liệu tham khảo
+Not directly. Each day/partition is a distinct query with its own paging state. Returning a combined timeline requires bounded fan-out with proper merging/composite cursors, or a table designed for multi-day timeline queries.
+</details>
+
+## 27. Key takeaways
+
+- **`CassandraScrollPosition` is Cassandra's paging-state-backed scroll position**, not `OFFSET` or Spring Data Commons keyset scrolling.
+- **Version requirements:** JavaDoc states **Since: Spring Data Cassandra 4.2**; `initial()` and `of(ByteBuffer)` apply from that branch onward. `of(PagingState)` was added in **5.0**.
+- For repositories supporting scrolling, the primary signature pattern is **`Window<T> findBy...(CassandraScrollPosition position, Limit limit)`**.
+- **Start with `CassandraScrollPosition.initial()`**; while more data remains, resume using the position from **`Window.positionAt(lastIndex)`**, never computing offsets manually.
+- **`Window` differs from `Slice`/`CassandraPageRequest`**, though both use Cassandra's paging mechanics and support only **forward traversal**.
+- **`getPagingState()` on the initial position is invalid**. Paging state consists of opaque bytes that must stay bound to query/tenant/version and be protected inside HTTP cursors.
+- **Projections shrink row width; scrolling bounds rows per step.** Pair both with valid partition keys, limits, and concurrency caps.
+- **No automatic snapshots and no free global cursors across partitions.** Long-lived or strict accuracy requirements call for watermarks, checkpoints, keysets, or separate tables.
+- **Before deploying to production:** verify resolved dependencies, test two consecutive windows, empty/final windows, cursor compatibility, and performance on representative data.
+
+### References
 
 - [Spring Data Cassandra – Cassandra-specific Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html)
 - [Spring Data Cassandra 4.5 – CassandraScrollPosition JavaDoc (Since 4.2)](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/query/CassandraScrollPosition.html)

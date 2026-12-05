@@ -1,106 +1,106 @@
-# Vị trí của truy xuất vector trong RAG và ranh giới với bước sinh câu trả lời
+# Role of Vector Retrieval in RAG and Its Boundary with Answer Generation
 
-Trong một ứng dụng RAG (Retrieval-Augmented Generation), truy xuất vector có nhiệm vụ tìm những đoạn tài liệu liên quan đến câu hỏi hiện tại. Kết quả truy xuất được đưa vào ngữ cảnh của mô hình ngôn ngữ lớn (LLM), sau đó LLM mới tạo câu trả lời. Hai bước này phối hợp với nhau nhưng giải quyết hai bài toán khác nhau: **retrieval tìm bằng chứng**, còn **generation diễn giải bằng chứng để trả lời**.
+In a RAG (Retrieval-Augmented Generation) application, vector retrieval is responsible for finding document passages relevant to the current question. The retrieval output is placed into the context of a large language model (LLM), which then generates the answer. These two steps work together but solve two distinct problems: **retrieval finds evidence**, while **generation interprets evidence to answer**.
 
-Trong Spring AI, `EmbeddingModel` và `VectorStore` hỗ trợ phần biểu diễn và tìm kiếm dữ liệu theo ngữ nghĩa. Chúng không tự quyết định câu trả lời cuối cùng. Việc hiểu rõ ranh giới này giúp thiết kế pipeline RAG dễ kiểm thử, quan sát và tối ưu hơn.
+In Spring AI, `EmbeddingModel` and `VectorStore` support representing and searching data semantically. They do not decide the final answer on their own. Understanding this boundary clearly makes a RAG pipeline easier to test, observe, and optimize.
 
-## 1. Vì sao RAG cần một bước truy xuất?
+## 1. Why Does RAG Need a Retrieval Step?
 
-LLM có kiến thức được học trong quá trình huấn luyện, nhưng kiến thức đó có thể không chứa dữ liệu nội bộ của doanh nghiệp, tài liệu vừa cập nhật hoặc trạng thái nghiệp vụ tại thời điểm người dùng đặt câu hỏi. Nếu chỉ gửi câu hỏi trực tiếp đến LLM, ứng dụng đang yêu cầu mô hình trả lời dựa trên kiến thức sẵn có của nó.
+An LLM possesses knowledge learned during training, yet that knowledge may lack an enterprise's internal data, recently updated documents, or business state at the moment the user asks a question. Simply sending the question directly to the LLM asks the model to answer from its pre-existing knowledge.
 
-RAG bổ sung dữ liệu bên ngoài vào thời điểm truy vấn. Ứng dụng tìm các đoạn tài liệu có khả năng liên quan, ghép chúng vào prompt và yêu cầu LLM sử dụng phần ngữ cảnh đó để trả lời. Nhờ vậy, câu trả lời có thể dựa trên tài liệu mà ứng dụng quản lý, thay vì chỉ dựa vào tri thức tham số của mô hình.
+RAG injects external data at query time. The application finds potentially relevant document passages, assembles them into the prompt, and instructs the LLM to use that context to answer. Thus, answers can be grounded in documents managed by the application rather than relying solely on the model's parametric knowledge.
 
-Một pipeline RAG thường có hai luồng riêng:
+A RAG pipeline typically has two separate flows:
 
-- **Luồng chuẩn bị dữ liệu (ingestion):** lấy tài liệu, trích xuất nội dung, chia thành các chunk, tạo embedding và lưu vector cùng metadata vào kho vector.
-- **Luồng xử lý câu hỏi (query-time):** nhận câu hỏi, tìm các chunk phù hợp, xây dựng context, gọi LLM và trả câu trả lời.
+- **Data preparation flow (ingestion):** obtain documents, extract content, split into chunks, generate embeddings, and store vectors along with metadata in a vector store.
+- **Question handling flow (query-time):** receive the question, search for relevant chunks, build context, invoke the LLM, and return the answer.
 
 ```mermaid
 flowchart TB
-    subgraph INGEST[Chuẩn bị dữ liệu]
-        A[Tài liệu nguồn] --> B[Trích xuất và làm sạch]
-        B --> C[Chia thành chunk]
-        C --> D[EmbeddingModel tạo vector]
-        D --> E[(VectorStore lưu vector, nội dung và metadata)]
+    subgraph INGEST[Data preparation]
+        A[Source documents] --> B[Extract and clean]
+        B --> C[Split into chunks]
+        C --> D[EmbeddingModel generates vectors]
+        D --> E[(VectorStore persists vectors, content, and metadata)]
     end
 
-    subgraph QUERY[Truy vấn và sinh câu trả lời]
-        Q[Câu hỏi người dùng] --> QE[Embedding câu hỏi]
-        QE --> S[VectorStore tìm kiếm tương đồng]
-        E -. Dữ liệu đã lập chỉ mục .-> S
-        S --> R[Danh sách chunk liên quan]
-        R --> P[Ghép context vào prompt]
+    subgraph QUERY[Querying and answer generation]
+        Q[User question] --> QE[Embed question]
+        QE --> S[VectorStore performs similarity search]
+        E -. Indexed data .-> S
+        S --> R[List of relevant chunks]
+        R --> P[Combine context into prompt]
         Q --> P
-        P --> L[LLM sinh câu trả lời]
-        L --> O[Câu trả lời]
+        P --> L[LLM generates answer]
+        L --> O[Answer]
     end
 ```
 
-Sơ đồ cho thấy vector retrieval nằm giữa câu hỏi và bước chuẩn bị prompt. Nó cung cấp dữ liệu đầu vào cho generation; nó không phải chính bước generation.
+The diagram shows that vector retrieval sits between the question and the prompt-preparation step. It supplies input data to generation; it is not the generation step itself.
 
-## 2. Truy xuất vector nằm ở đâu trong vòng đời RAG?
+## 2. Where Does Vector Retrieval Sit in the RAG Lifecycle?
 
-### 2.1. Khi lập chỉ mục tài liệu
+### 2.1. During Document Indexing
 
-Ứng dụng thường không lưu cả một tài liệu dài thành một vector duy nhất. Nội dung được chia thành các đoạn nhỏ (chunk) để mỗi vector đại diện cho một phần nội dung có chủ đề tương đối tập trung. Mỗi chunk có thể đi kèm metadata như:
+Applications usually do not store an entire long document as a single vector. Content is split into smaller passages (chunks) so each vector represents a portion of content with a relatively focused topic. Each chunk may be accompanied by metadata such as:
 
-- Đường dẫn hoặc mã tài liệu nguồn.
-- Trang, tiêu đề hoặc vị trí của đoạn trong tài liệu.
-- Loại tài liệu, bộ phận sở hữu hoặc thời điểm cập nhật.
-- Mã tenant, phạm vi dữ liệu hoặc thuộc tính dùng để lọc quyền truy cập.
+- Source document path or identifier.
+- Page, heading, or position of the passage within the document.
+- Document type, owning department, or update timestamp.
+- Tenant ID, data scope, or attributes used for access-control filtering.
 
-`EmbeddingModel` biến nội dung văn bản của từng chunk thành một vector số. `VectorStore` lưu vector cùng nội dung và metadata cần thiết để có thể tìm lại chunk. Khi nội dung nguồn thay đổi, ứng dụng cần có chiến lược cập nhật hoặc xóa các vector cũ để kết quả tìm kiếm không trộn lẫn dữ liệu lỗi thời.
+`EmbeddingModel` converts the text content of each chunk into a numerical vector. `VectorStore` stores the vector along with the content and metadata needed to retrieve the chunk again. When source content changes, the application needs a strategy to update or delete old vectors so search results do not mix in outdated data.
 
-### 2.2. Khi người dùng đặt câu hỏi
+### 2.2. When a User Asks a Question
 
-Ứng dụng chuyển câu hỏi thành vector trong cùng không gian embedding với các chunk đã lập chỉ mục. VectorStore so sánh vector truy vấn với các vector được lưu, rồi trả về một số chunk có độ tương đồng phù hợp.
+The application converts the question into a vector in the same embedding space as the indexed chunks. VectorStore compares the query vector against stored vectors and returns a number of chunks with matching similarity.
 
-Ví dụ, người dùng hỏi: “Nhân viên có thể yêu cầu hoàn tiền trong trường hợp nào?”. Truy vấn vector có thể tìm được các đoạn trong chính sách hoàn tiền dù tài liệu dùng cách diễn đạt “điều kiện được trả lại khoản thanh toán”. Tìm kiếm theo ngữ nghĩa có thể nhận ra sự gần nhau về ý nghĩa ngay cả khi từ ngữ không trùng khớp hoàn toàn.
+For example, a user asks: "Under what circumstances can employees request a refund?". A vector query can locate passages in the refund policy even if the document uses phrasing like "eligibility for reimbursement". Semantic search can recognize closeness in meaning even when words do not match exactly.
 
-Kết quả ở giai đoạn này là các **ứng viên tài liệu**. Ứng dụng vẫn cần kiểm tra metadata, loại bỏ kết quả không được phép truy cập, có thể xếp hạng lại hoặc kết hợp với tìm kiếm từ khóa, rồi mới quyết định nội dung nào được đưa vào prompt.
+The output at this stage is **candidate documents**. The application still needs to inspect metadata, filter out unauthorized results, potentially rerank or combine with keyword search, and only then decide which content goes into the prompt.
 
-### 2.3. Khi sinh câu trả lời
+### 2.3. During Answer Generation
 
-Sau khi có các chunk phù hợp, ứng dụng tạo context từ nội dung và thông tin nguồn. Context cùng câu hỏi được gửi đến LLM. LLM sử dụng đầu vào đó để tổng hợp, giải thích hoặc trình bày câu trả lời theo chỉ dẫn của prompt.
+Once relevant chunks are obtained, the application constructs context from the content and source information. The context along with the question is sent to the LLM. The LLM uses that input to synthesize, explain, or present an answer according to the prompt instructions.
 
-LLM không tự động biết rằng một đoạn tài liệu đã bị bỏ sót trong kết quả tìm kiếm. Nếu retrieval trả về tài liệu sai, thiếu hoặc lỗi thời, generation có thể tạo ra câu trả lời kém chất lượng dù mô hình ngôn ngữ hoạt động bình thường. Ngược lại, retrieval tốt cũng không bảo đảm câu trả lời đúng nếu prompt mơ hồ hoặc LLM diễn giải sai bằng chứng.
+The LLM does not automatically know if a document passage was missed by search results. If retrieval returns wrong, incomplete, or outdated documents, generation may produce poor answers even though the language model itself works properly. Conversely, good retrieval does not guarantee a correct answer if the prompt is ambiguous or the LLM misinterprets the evidence.
 
-## 3. Ranh giới trách nhiệm giữa các thành phần Spring AI
+## 3. Responsibility Boundaries Across Spring AI Components
 
-| Thành phần | Trách nhiệm chính | Đầu ra hoặc vai trò | Không chịu trách nhiệm thay cho |
+| Component | Primary Responsibility | Output or Role | Not Responsible For |
 |---|---|---|---|
-| `EmbeddingModel` | Chuyển văn bản thành vector embedding | Vector biểu diễn câu hỏi hoặc chunk | Lưu trữ, tìm kiếm, kiểm chứng sự thật hoặc sinh câu trả lời |
-| `VectorStore` | Lưu và truy xuất các vector cùng dữ liệu liên quan | Danh sách `Document` phù hợp với truy vấn | Diễn giải tài liệu hoặc tạo câu trả lời tự nhiên |
-| `Document` | Đóng gói nội dung và metadata của một đơn vị dữ liệu | Nội dung có thể đưa vào context và thông tin nguồn | Xếp hạng chất lượng tri thức hay xác thực quyền truy cập |
-| `ChatClient` / LLM | Nhận prompt và sinh nội dung phản hồi | Câu trả lời theo chỉ dẫn và context được cung cấp | Tự bảo đảm rằng context đã đầy đủ hoặc được truy xuất chính xác |
+| `EmbeddingModel` | Convert text into embedding vectors | Vector representing a question or chunk | Storage, search, fact verification, or answer generation |
+| `VectorStore` | Store and retrieve vectors with related data | List of `Document`s matching the query | Interpreting documents or generating natural-language answers |
+| `Document` | Encapsulate content and metadata of a data unit | Content eligible for context and source details | Ranking knowledge quality or authenticating access permissions |
+| `ChatClient` / LLM | Accept prompt and generate response content | Answer following instructions and provided context | Guaranteeing on its own that context is complete or accurately retrieved |
 
-Các vai trò này có thể được kết nối qua những abstraction của Spring AI, nhưng vẫn nên được quan sát và đánh giá riêng.
+These roles can be wired together through Spring AI abstractions, yet should still be observed and evaluated separately.
 
-### `EmbeddingModel`: biểu diễn ý nghĩa thành vector
+### `EmbeddingModel`: Representing Meaning as Vectors
 
-Embedding là một dãy số mô tả đặc trưng ngữ nghĩa của văn bản trong một không gian vector. Những văn bản có ý nghĩa gần nhau thường có vector gần nhau theo metric mà hệ thống sử dụng. Embedding không phải bản tóm tắt, câu trả lời hay nhãn phân loại có thể đọc trực tiếp.
+An embedding is a sequence of numbers describing semantic features of text in a vector space. Texts with similar meanings generally have nearby vectors under the metric used by the system. An embedding is not a directly readable summary, answer, or classification label.
 
-Spring AI cung cấp abstraction `EmbeddingModel` để ứng dụng làm việc với mô hình embedding mà không phải gắn toàn bộ logic vào một nhà cung cấp cụ thể. Trong một luồng tùy biến, ứng dụng có thể gọi `embed` để tạo vector trực tiếp. Trong luồng dùng `VectorStore`, việc tạo embedding cho tài liệu và câu hỏi thường được adapter của kho vector thực hiện dựa trên `EmbeddingModel` đã cấu hình.
+Spring AI provides the `EmbeddingModel` abstraction so applications can work with embedding models without tying all logic to a specific provider. In a custom workflow, an application can call `embed` to generate vectors directly. In workflows using `VectorStore`, embedding generation for documents and questions is typically performed by the vector store adapter using the configured `EmbeddingModel`.
 
-Vector của chunk và vector của câu hỏi phải tương thích về không gian biểu diễn. Vì vậy, cần dùng mô hình embedding phù hợp và nhất quán khi lập chỉ mục và truy vấn. Thay đổi mô hình embedding thường kéo theo việc đánh giá và lập chỉ mục lại dữ liệu; không nên trộn các vector sinh từ những mô hình không tương thích trong cùng một index.
+Chunk vectors and question vectors must be compatible in representation space. Therefore, use an appropriate and consistent embedding model during both indexing and querying. Changing the embedding model usually entails re-evaluating and re-indexing data; never mix vectors generated from incompatible models within the same index.
 
-### `VectorStore`: lưu trữ và tìm kiếm
+### `VectorStore`: Storage and Search
 
-`VectorStore` cung cấp abstraction để thêm tài liệu, xóa tài liệu và tìm kiếm tương đồng. Ứng dụng có thể chuyển sang backend lưu trữ vector khác mà vẫn giữ phần lớn logic nghiệp vụ ở mức abstraction.
+`VectorStore` provides an abstraction to add documents, delete documents, and perform similarity search. An application can switch to another vector storage backend while keeping most business logic at the abstraction level.
 
-Một kết quả tìm kiếm thường được biểu diễn bằng các `Document`. Tùy backend và cách tích hợp, hệ thống có thể cung cấp thêm điểm tương đồng hoặc thông tin khoảng cách. Điểm số này phản ánh mức phù hợp theo cách tính của index; nó không phải xác suất rằng tài liệu đúng, cũng không phải độ tin cậy của câu trả lời cuối cùng.
+A search result is typically represented by `Document` objects. Depending on the backend and integration, the system may also attach a similarity score or distance information. This score reflects closeness according to the index's calculation; it is neither the probability that the document is correct nor the confidence of the final answer.
 
-### `ChatClient` và LLM: tạo câu trả lời từ context
+### `ChatClient` and LLM: Generating Answers from Context
 
-`ChatClient` là API phía ứng dụng để gửi prompt đến mô hình chat. Ở bước RAG, ứng dụng truyền câu hỏi cùng các đoạn tài liệu đã truy xuất vào prompt, kèm hướng dẫn về cách sử dụng nguồn, cách xử lý khi thiếu bằng chứng và định dạng phản hồi.
+`ChatClient` is the application-side API for sending prompts to a chat model. At the RAG step, the application passes the question along with retrieved document passages into the prompt, accompanied by instructions on how to use sources, how to handle missing evidence, and response formatting.
 
-LLM có thể tổng hợp nhiều đoạn, giải thích thuật ngữ hoặc diễn đạt câu trả lời thân thiện. Tuy nhiên, LLM chỉ nhìn thấy dữ liệu mà ứng dụng gửi vào context và các thông tin khác trong prompt. Nó không thể bù đắp chắc chắn cho một bước truy xuất sai hoặc một tài liệu nguồn chưa được lập chỉ mục.
+An LLM can synthesize multiple passages, explain terminology, or phrase a user-friendly response. However, the LLM only sees the data the application places into the context and other prompt instructions. It cannot reliably compensate for a flawed retrieval step or an unindexed source document.
 
-## 4. Minh họa luồng làm việc với Spring AI
+## 4. Illustrating the Workflow with Spring AI
 
-Ví dụ sau minh họa cách thêm chunk vào kho vector và truy xuất tài liệu khi có câu hỏi. `VectorStore` trong ví dụ đã được cấu hình với backend phù hợp và `EmbeddingModel` tương ứng.
+The following example illustrates how to add chunks to a vector store and retrieve documents when a question arrives. The `VectorStore` in the example is assumed to be configured with a suitable backend and corresponding `EmbeddingModel`.
 
-### 4.1. Thêm chunk và metadata vào VectorStore
+### 4.1. Adding Chunks and Metadata to VectorStore
 
 ```java
 import java.util.List;
@@ -119,11 +119,11 @@ public class KnowledgeIndexer {
 
     public void indexRefundPolicy() {
         Document chunk = new Document(
-            "Khách hàng có thể yêu cầu hoàn tiền trong vòng 30 ngày "
-                + "kể từ ngày thanh toán nếu đáp ứng các điều kiện của chính sách.",
+            "Customers can request a refund within 30 days "
+                + "from the payment date if policy conditions are met.",
             Map.of(
                 "source", "policies/refund-policy.md",
-                "section", "Điều kiện hoàn tiền",
+                "section", "Refund Eligibility",
                 "tenantId", "acme"
             )
         );
@@ -133,11 +133,11 @@ public class KnowledgeIndexer {
 }
 ```
 
-Ở đây, `Document` giữ nội dung chunk và metadata. Khi gọi `add`, tích hợp VectorStore sử dụng cấu hình embedding của nó để biến nội dung thành vector và lưu vào backend. Chi tiết triển khai có thể khác giữa các adapter, nhưng mục tiêu của bước này là tạo index có thể truy xuất về sau.
+Here, `Document` holds the chunk content and metadata. When calling `add`, the VectorStore integration uses its embedding configuration to turn content into vectors and persist them in the backend. Implementation details can vary across adapters, but the goal of this step is to build an index that can be retrieved later.
 
-Trong ứng dụng thực tế, chunk thường được tạo từ parser và splitter trước khi gọi `add`. Metadata nên giữ đủ thông tin để truy vết nguồn và áp dụng bộ lọc. Không nên xem metadata do client gửi lên là căn cứ duy nhất để cấp quyền truy cập.
+In real applications, chunks are usually produced by parsers and splitters before calling `add`. Metadata should retain enough information to trace sources and apply filters. Client-supplied metadata should never be treated as the sole basis for granting access permissions.
 
-### 4.2. Tìm các chunk liên quan đến câu hỏi
+### 4.2. Finding Chunks Relevant to a Question
 
 ```java
 import java.util.List;
@@ -166,11 +166,11 @@ public class KnowledgeRetriever {
 }
 ```
 
-`topK(5)` giới hạn số kết quả tối đa mà ứng dụng yêu cầu. Bộ lọc metadata trong ví dụ giới hạn tìm kiếm ở tenant `acme`. Cú pháp filter và các toán tử được hỗ trợ phụ thuộc vào abstraction và backend đang sử dụng. Trong hệ thống nhiều tenant, ứng dụng cần tạo filter từ tenant lấy ở ngữ cảnh đã xác thực, dùng cách biểu diễn/escape được backend hỗ trợ và không ghép trực tiếp dữ liệu tùy ý từ người dùng vào biểu thức filter.
+`topK(5)` bounds the maximum number of results requested by the application. The metadata filter in the example restricts the search to tenant `acme`. Filter syntax and supported operators depend on the abstraction and backend in use. In multi-tenant systems, the application must construct filters from the tenant obtained from the authenticated context, use representation/escaping supported by the backend, and never concatenate arbitrary user input directly into filter expressions.
 
-Có thể thêm `similarityThreshold(...)` để loại kết quả dưới một ngưỡng. Ngưỡng phù hợp phải được xác định bằng dữ liệu đánh giá của ứng dụng. Không có một giá trị cố định áp dụng tốt cho mọi embedding model, metric, backend và loại câu hỏi.
+You can add `similarityThreshold(...)` to discard results below a threshold. An appropriate threshold must be determined using your application's evaluation data. There is no single fixed value that works well across all embedding models, metrics, backends, and question types.
 
-### 4.3. Đưa kết quả truy xuất vào bước sinh câu trả lời
+### 4.3. Passing Retrieval Results into Answer Generation
 
 ```java
 import java.util.List;
@@ -196,7 +196,7 @@ public class RagAnswerService {
         List<Document> documents = retriever.retrieve(question);
 
         if (documents.isEmpty()) {
-            return "Tôi chưa tìm thấy tài liệu phù hợp để trả lời câu hỏi này.";
+            return "I have not found any relevant documents to answer this question.";
         }
 
         String context = documents.stream()
@@ -204,14 +204,14 @@ public class RagAnswerService {
             .collect(Collectors.joining("\n\n---\n\n"));
 
         String prompt = """
-            Hãy trả lời câu hỏi dựa trên các tài liệu được cung cấp.
-            Nếu tài liệu không đủ bằng chứng, hãy nói rõ điều còn thiếu.
-            Không tự tạo ra chính sách, con số hoặc sự kiện không có trong tài liệu.
+            Please answer the question based on the provided documents.
+            If the documents do not contain sufficient evidence, clearly state what is missing.
+            Do not invent policies, figures, or facts not present in the documents.
 
-            Tài liệu tham khảo:
+            Reference documents:
             %s
 
-            Câu hỏi:
+            Question:
             %s
             """.formatted(context, question);
 
@@ -223,60 +223,60 @@ public class RagAnswerService {
 }
 ```
 
-Đoạn mã thể hiện rõ điểm chuyển giao giữa hai giai đoạn: `retriever.retrieve(...)` trả về các tài liệu, còn `chatClient` nhận context đã ghép để tạo câu trả lời. Ví dụ đã xử lý trường hợp không có kết quả; hệ thống thật có thể trả trạng thái “không đủ bằng chứng”, yêu cầu làm rõ câu hỏi hoặc chuyển sang một chiến lược tìm kiếm khác.
+The code clearly shows the handoff point between the two stages: `retriever.retrieve(...)` returns the documents, while `chatClient` receives the assembled context to generate the answer. The example handles the no-results case; a production system might return an "insufficient evidence" status, ask for clarification, or fall back to another search strategy.
 
-Các package và chi tiết cấu hình có thể thay đổi theo phiên bản Spring AI và adapter được chọn. Khi tích hợp vào dự án, cần đối chiếu API với phiên bản dependency đang sử dụng.
+Packages and configuration details may vary by Spring AI version and chosen adapter. When integrating into a project, cross-check the API with the version of the dependency in use.
 
-## 5. Đọc đúng ý nghĩa của kết quả truy xuất
+## 5. Interpreting Retrieval Results Correctly
 
-Vector retrieval trả lời câu hỏi: “Những đoạn nào có vẻ liên quan đến câu hỏi này theo biểu diễn embedding và cấu hình tìm kiếm hiện tại?”. Nó không trực tiếp trả lời các câu hỏi sau:
+Vector retrieval answers the question: "Which passages appear related to this question given the current embedding representation and search settings?". It does not directly answer the following questions:
 
-- Đoạn tài liệu có còn hiệu lực hay đã bị thay thế?
-- Nội dung có đúng với thực tế nghiệp vụ hay không?
-- Người dùng hiện tại có quyền xem tài liệu đó hay không?
-- Các đoạn tìm được đã bao phủ đủ mọi điều kiện cần để trả lời chưa?
-- Câu trả lời được LLM tạo ra có suy luận chính xác từ các đoạn đó hay không?
+- Is the document passage still in effect or has it been superseded?
+- Is the content accurate with respect to actual business operations?
+- Is the current user authorized to view that document?
+- Do the retrieved passages cover all conditions needed to answer?
+- Does the LLM's generated answer reason accurately from those passages?
 
-Những câu hỏi này cần được giải quyết bằng quản lý vòng đời tài liệu, kiểm tra quyền, metadata filter, quy tắc nghiệp vụ, reranking, prompt và đánh giá đầu ra. Không nên diễn giải điểm tương đồng thành “độ chắc chắn” của câu trả lời. Một đoạn có điểm cao vẫn có thể sai ngữ cảnh, lỗi thời hoặc không đủ điều kiện để kết luận.
+These questions must be addressed through document lifecycle management, authorization checks, metadata filters, business rules, reranking, prompts, and output evaluation. Never interpret similarity scores as "certainty" of an answer. A high-scoring passage can still be out of context, outdated, or insufficient to draw a conclusion.
 
-Ví dụ, một câu hỏi về “chính sách hoàn tiền hiện hành” có thể truy xuất một chunk rất giống về ngữ nghĩa từ phiên bản chính sách cũ. Nếu index không lưu hoặc không lọc trạng thái hiệu lực, LLM có thể dùng nhầm nội dung cũ để trả lời. Vấn đề gốc nằm ở dữ liệu và retrieval policy; chỉ yêu cầu LLM “trả lời chính xác hơn” không sửa được index sai.
+For example, a question about the "current refund policy" might retrieve a semantically very similar chunk from an old policy version. If the index does not store or filter by effective status, the LLM may mistakenly use the outdated content to answer. The root cause lies in data and retrieval policy; merely instructing the LLM to "answer more accurately" cannot fix a flawed index.
 
-## 6. Các tham số retrieval ảnh hưởng đến generation như thế nào?
+## 6. How Do Retrieval Parameters Affect Generation?
 
-| Quyết định ở retrieval | Tác động đến context | Hệ quả có thể thấy ở generation |
+| Retrieval Decision | Impact on Context | Possible Effect on Generation |
 |---|---|---|
-| Kích thước chunk | Chunk quá lớn mang theo nhiều nội dung phụ; chunk quá nhỏ có thể mất ngữ cảnh | LLM nhận context nhiễu hoặc thiếu thông tin cần nối kết |
-| `topK` | Số lượng chunk được đưa qua bước xử lý tiếp theo | Quá thấp có thể bỏ sót bằng chứng; quá cao có thể làm prompt dài và nhiều nhiễu |
-| Similarity threshold | Loại các kết quả có điểm dưới ngưỡng | Quá cao có thể tạo context rỗng; quá thấp có thể đưa thêm tài liệu ít liên quan |
-| Metadata filter | Giới hạn tài liệu theo tenant, loại, trạng thái hoặc phạm vi | Lọc sai có thể làm mất bằng chứng; lọc thiếu có thể đưa dữ liệu ngoài phạm vi vào prompt |
-| Reranking hoặc hybrid search | Thay đổi thứ tự và tập kết quả cuối | Đặt bằng chứng quan trọng ở vị trí phù hợp hơn, nhưng vẫn cần đánh giá chất lượng |
+| Chunk size | Overly large chunks carry extraneous content; overly small chunks can lose context | LLM receives noisy context or misses details needed to connect ideas |
+| `topK` | Number of chunks forwarded to downstream processing | Too low may miss evidence; too high can lengthen the prompt and add noise |
+| Similarity threshold | Filters out results scoring below the threshold | Too high may produce empty context; too low may include weakly relevant documents |
+| Metadata filter | Restricts documents by tenant, type, status, or scope | Incorrect filtering can drop evidence; missing filters can leak out-of-scope data into prompts |
+| Reranking or hybrid search | Changes ordering and final result set | Places key evidence in better positions, though quality still needs evaluation |
 
-Các lựa chọn này cần được điều chỉnh cùng dữ liệu thật. Tăng `topK` không phải lúc nào cũng cải thiện câu trả lời: thêm nhiều chunk không liên quan có thể làm LLM khó tập trung vào bằng chứng chính. Tương tự, đặt threshold cao không tự động làm hệ thống đáng tin cậy hơn nếu ngưỡng đó khiến nhiều câu hỏi hợp lệ không còn kết quả.
+These choices must be tuned against real data. Increasing `topK` does not always improve answers: adding many irrelevant chunks can make it harder for the LLM to focus on the primary evidence. Likewise, setting a high threshold does not automatically make the system more trustworthy if that threshold leaves many valid questions with zero results.
 
-## 7. Đánh giá retrieval và generation riêng biệt
+## 7. Evaluating Retrieval and Generation Separately
 
-Vì retrieval và generation có đầu vào, đầu ra và mục tiêu khác nhau, nên cần bộ kiểm tra riêng cho từng bước.
+Because retrieval and generation have different inputs, outputs, and goals, each step requires its own evaluation suite.
 
-**Với retrieval**, có thể tạo tập câu hỏi tham chiếu cùng các chunk hoặc tài liệu được xem là bằng chứng đúng. Các chỉ số thường dùng gồm:
+**For retrieval**, you can create a reference question set paired with chunks or documents considered valid evidence. Commonly used metrics include:
 
-- **Recall@K:** trong K kết quả đầu, hệ thống tìm được bao nhiêu bằng chứng liên quan đã biết.
-- **Precision@K:** tỷ lệ kết quả trong K vị trí đầu thực sự liên quan.
-- **MRR hoặc nDCG:** đánh giá thứ hạng của các kết quả phù hợp.
-- **Empty-result rate:** tỷ lệ truy vấn không trả về tài liệu.
-- **Latency và filter correctness:** thời gian tìm kiếm và khả năng giới hạn đúng phạm vi dữ liệu.
+- **Recall@K:** out of the top K results, how much of the known relevant evidence the system finds.
+- **Precision@K:** the proportion of results in the top K positions that are actually relevant.
+- **MRR or nDCG:** evaluates the ranking order of relevant results.
+- **Empty-result rate:** proportion of queries returning no documents.
+- **Latency and filter correctness:** search latency and accuracy in restricting data scope.
 
-**Với generation**, cần đánh giá câu trả lời có đúng câu hỏi, bám sát tài liệu, trích dẫn đúng nguồn và biết từ chối kết luận khi bằng chứng không đủ hay không. Có thể kiểm tra thủ công theo rubric, dùng bộ dữ liệu đánh giá hoặc kết hợp evaluator tự động với kiểm tra của con người.
+**For generation**, evaluate whether answers accurately address the question, adhere to the documents, cite sources properly, and decline to conclude when evidence is insufficient. You can inspect manually against a rubric, use an evaluation dataset, or combine automated evaluators with human review.
 
-**Với toàn bộ ứng dụng RAG**, theo dõi thêm tỷ lệ giải quyết thành công, độ trễ từ đầu đến cuối, số token context và chi phí mỗi truy vấn. Khi câu trả lời sai, cần lưu đủ dấu vết để biết lỗi đến từ chunking, embedding, filter, thứ hạng retrieval, ghép prompt hay generation. Nếu chỉ đo chất lượng câu trả lời cuối cùng, nhóm phát triển sẽ khó xác định thành phần cần sửa.
+**For the overall RAG application**, also monitor end-to-end resolution rate, end-to-end latency, context token count, and per-query cost. When an answer is wrong, retain enough traces to determine whether the error came from chunking, embedding, filtering, retrieval ranking, prompt assembly, or generation. If you only measure final answer quality, the development team will struggle to identify which component needs fixing.
 
-## 8. Những lỗi thiết kế thường gặp
+## 8. Common Design Mistakes
 
-1. **Dùng embedding model khác nhau giữa lúc lập chỉ mục và truy vấn.** Hai phía có thể tạo vector không tương thích, khiến kết quả tìm kiếm suy giảm hoặc không dùng được. Cần quản lý phiên bản embedding model và kế hoạch re-index khi thay đổi.
-2. **Xem một tài liệu dài là một đơn vị truy xuất duy nhất.** Vector của toàn bộ tài liệu có thể làm mờ các chủ đề nhỏ. Cần chọn chiến lược chunking phù hợp và giữ metadata để truy về tài liệu gốc.
-3. **Đưa mọi kết quả tìm kiếm thẳng vào prompt.** Kết quả có thể trùng lặp, lỗi thời hoặc ngoài phạm vi. Nên lọc, loại trùng, giới hạn context và cân nhắc reranking trước generation.
-4. **Dùng similarity score như một xác suất đúng.** Điểm số phụ thuộc model, metric và backend. Cần hiệu chỉnh bằng tập đánh giá thay vì diễn giải trực tiếp thành độ tin cậy.
-5. **Bỏ qua quyền truy cập ở tầng retrieval.** Nếu tìm kiếm trước rồi mới lọc sơ sài ở tầng giao diện, context có thể chứa dữ liệu người dùng không được phép xem. Phạm vi tenant và quyền cần được áp dụng ở phía server trong quá trình truy xuất.
-6. **Không đồng bộ index với nguồn dữ liệu.** Tài liệu bị sửa hoặc thu hồi nhưng vector cũ vẫn tồn tại có thể khiến câu trả lời dựa trên thông tin không còn hiệu lực. Cần xác định cách cập nhật, xóa và kiểm tra tính nhất quán của index.
-7. **Chỉ kiểm tra câu trả lời mẫu mà không kiểm tra retrieval.** Một số câu hỏi có thể tình cờ được LLM trả lời đúng dù tài liệu truy xuất sai. Bộ đánh giá cần xác nhận cả bằng chứng được lấy ra lẫn câu trả lời được sinh.
+1. **Using different embedding models between indexing and querying.** The two sides can produce incompatible vectors, degrading search results or making them unusable. Manage embedding model versions and plan re-indexing when changing models.
+2. **Treating a long document as a single retrieval unit.** A vector for the entire document can blur smaller topics. Choose a suitable chunking strategy and retain metadata to trace back to the source document.
+3. **Feeding all search results straight into the prompt.** Results may be duplicated, outdated, or out of scope. Filter, deduplicate, bound context, and consider reranking before generation.
+4. **Using similarity scores as correctness probabilities.** Scores depend on model, metric, and backend. Calibrate with an evaluation set instead of interpreting them directly as confidence.
+5. **Skipping access control at the retrieval layer.** Searching first and applying loose filtering only at the UI layer can put data into the context that the user is not allowed to see. Tenant scope and permissions must be enforced server-side during retrieval.
+6. **Not synchronizing the index with source data.** Modified or revoked documents whose old vectors persist can lead to answers based on invalid information. Define how updates, deletions, and index consistency checks are handled.
+7. **Testing only sample answers without testing retrieval.** Some questions may happen to be answered correctly by the LLM even when retrieved documents are wrong. Evaluation suites must verify both the retrieved evidence and the generated answer.
 
-Khi thiết kế một ứng dụng Spring AI, hãy xem `EmbeddingModel` là lớp biểu diễn văn bản, `VectorStore` là lớp lưu trữ và truy xuất bằng chứng, còn `ChatClient`/LLM là lớp tạo phản hồi dựa trên context. Ranh giới rõ ràng giúp nhóm phát triển thay đổi backend vector, cải thiện chiến lược tìm kiếm hoặc thay mô hình chat mà vẫn có thể xác định chính xác tác động của từng thay đổi.
+When designing a Spring AI application, treat `EmbeddingModel` as the text representation layer, `VectorStore` as the evidence storage and retrieval layer, and `ChatClient`/LLM as the context-based response generation layer. Clear boundaries allow the development team to swap vector backends, improve search strategies, or change chat models while accurately isolating the impact of each change.

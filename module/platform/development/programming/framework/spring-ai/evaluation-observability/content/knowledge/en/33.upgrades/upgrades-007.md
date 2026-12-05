@@ -1,31 +1,31 @@
-# Kiểm thử dashboard, cảnh báo và truy vấn metric sau nâng cấp
+# Testing Dashboards, Alerts, and Metric Queries After Upgrading
 
-Một lần nâng cấp Spring AI, Spring Boot, Micrometer, OpenTelemetry hoặc Prometheus có thể làm thay đổi cách metric được đăng ký, đặt tên, export, scrape và truy vấn. Ứng dụng vẫn chạy, endpoint health vẫn xanh, nhưng dashboard có thể mất series, percentile đổi cách tính hoặc alert không còn kích hoạt. Với hệ thống AI, một thay đổi như vậy có thể che giấu evaluator timeout, retrieval regression, tool failure hoặc chi phí tăng.
+An upgrade to Spring AI, Spring Boot, Micrometer, OpenTelemetry, or Prometheus can alter how metrics are registered, named, exported, scraped, and queried. The application keeps running and the health endpoint stays green, yet dashboards may lose series, percentiles may compute differently, or alerts may stop firing. For AI systems, such shifts can mask evaluator timeouts, retrieval regressions, tool failures, or rising costs.
 
-Vì vậy, kiểm thử sau nâng cấp phải bao phủ toàn bộ đường đi của telemetry: từ meter trong ứng dụng đến scrape exposition, PromQL, dashboard panel và alert notification. Cần có baseline trước nâng cấp, fixture có kết quả kỳ vọng, kiểm tra compatibility và bằng chứng sau khi rollout.
+Therefore, post-upgrade testing must cover the entire telemetry path: from meters inside the application to scrape exposition, PromQL, dashboard panels, and alert notifications. You need a pre-upgrade baseline, fixtures with expected results, compatibility checks, and post-rollout evidence.
 
-Bài học thuộc chương **Nâng cấp** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá chất lượng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời theo dõi metrics, traces, cost và latency qua các phiên bản prompt, model và pipeline.
+This lesson belongs to the **Upgrades** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI quality using datasets, relevancy, fact checking, and testing RAG/tool calling; while monitoring metrics, traces, cost, and latency across prompt, model, and pipeline versions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Lập inventory các thành phần ảnh hưởng đến telemetry trước khi nâng cấp.
-2. Lưu baseline metric exposition, PromQL results, dashboard và alert states.
-3. Phát hiện metric rename, unit change, label change, missing series và cardinality growth.
-4. Kiểm tra histogram buckets, Timer/DistributionSummary và percentile sau khi đổi Micrometer registry.
-5. Xác minh Prometheus scrape, target health, recording rules và alert rules.
-6. Kiểm thử Grafana panel, variables, No Data và Error behavior.
-7. Viết test cho query và alert bằng promtool cùng fixture metrics.
-8. So sánh baseline/candidate bằng cùng dataset và traffic profile.
-9. Thiết lập canary, release gate và rollback criteria.
-10. Lưu evidence đủ để audit và tái lập sau nâng cấp.
+1. Inventory components affecting telemetry before upgrading.
+2. Snapshot baseline metric expositions, PromQL results, dashboards, and alert states.
+3. Detect metric renames, unit changes, label changes, missing series, and cardinality growth.
+4. Verify histogram buckets, `Timer`/`DistributionSummary`, and percentiles after changing the Micrometer registry.
+5. Verify Prometheus scrapes, target health, recording rules, and alert rules.
+6. Test Grafana panels, variables, No Data, and Error behaviors.
+7. Write tests for queries and alerts using `promtool` and metric fixtures.
+8. Compare baseline and candidate using identical datasets and traffic profiles.
+9. Define canaries, release gates, and rollback criteria.
+10. Archive sufficient evidence for post-upgrade audits and reproducibility.
 
-## 2. Phạm vi kiểm thử sau nâng cấp
+## 2. Post-Upgrade Testing Scope
 
-Một thay đổi dependency có thể ảnh hưởng nhiều lớp:
+A dependency change can affect multiple layers:
 
-| Lớp | Ví dụ thay đổi | Rủi ro observability |
+| Layer | Example Change | Observability Risk |
 | --- | --- | --- |
 | Java/runtime | JDK, JVM flags | Runtime metrics, memory/GC semantics |
 | Spring Boot | Actuator, auto-configuration | Endpoint exposure, meter registration |
@@ -33,47 +33,47 @@ Một thay đổi dependency có thể ảnh hưởng nhiều lớp:
 | Micrometer | Core, registry, observation | Meter naming, filters, histogram export |
 | OpenTelemetry | Bridge, SDK, exporter | Trace context, span attributes, export |
 | Prometheus | Server, scrape config, rules | Staleness, query behavior, rule evaluation |
-| Grafana | Dashboard/alerting version | Panel queries, No Data/Error states, notification |
-| Model/provider | Model ID, usage response | Token/cost fields, latency and error classification |
-| Application | Prompt, evaluator, pipeline | Quality verdicts, metric contract |
+| Grafana | Dashboard/alerting version | Panel queries, No Data/Error states, notifications |
+| Model/provider | Model ID, usage response | Token/cost fields, latency, and error classification |
+| Application | Prompt, evaluator, pipeline | Quality verdicts, metric contracts |
 
-Không phải nâng cấp nào cũng làm thay đổi tất cả các lớp. Hãy ghi rõ thành phần nào thay đổi và thành phần nào được giữ nguyên.
+Not every upgrade modifies every layer. Explicitly record which components changed and which remained unchanged.
 
-### 2.1. Phân biệt hai loại regression
+### 2.1. Distinguishing Two Kinds of Regression
 
-- **Instrumentation regression:** ứng dụng không ghi hoặc export telemetry đúng như trước, ví dụ metric biến mất hoặc label đổi tên.
-- **Product/AI regression:** telemetry vẫn hoạt động nhưng chất lượng, latency hoặc cost thực sự thay đổi.
+- **Instrumentation regression:** the application fails to record or export telemetry as before, e.g., a metric disappears or a label is renamed.
+- **Product/AI regression:** telemetry still works properly, yet actual quality, latency, or cost changed.
 
-Hai loại có thể xảy ra cùng lúc. Không kết luận chất lượng model giảm khi evaluator coverage hoặc scrape completeness bị suy giảm.
+Both can occur together. Never conclude model quality dropped when evaluator coverage or scrape completeness degraded.
 
-### 2.2. Phạm vi của bài
+### 2.2. Scope of This Lesson
 
-Ví dụ sử dụng Spring Boot Actuator, Micrometer Prometheus registry, Prometheus và Grafana. Các metric `app.ai.*` là custom metrics do ứng dụng định nghĩa; tên thực tế trên Prometheus phải lấy từ scrape exposition của registry đang dùng.
+Examples use Spring Boot Actuator, the Micrometer Prometheus registry, Prometheus, and Grafana. Metrics named `app.ai.*` are custom application-defined metrics; actual Prometheus names must be taken from the scrape exposition of the registry in use.
 
-## 3. Lập version inventory và compatibility matrix
+## 3. Building a Version Inventory and Compatibility Matrix
 
-Trước khi đổi dependency, ghi lại phiên bản đang chạy và phiên bản dự kiến. Không nâng đồng thời nhiều dependency nếu không cần thiết.
+Before changing dependencies, record current and planned versions. Avoid upgrading multiple dependencies simultaneously when unnecessary.
 
-### 3.1. Inventory tối thiểu
+### 3.1. Minimum Inventory
 
-Ghi các mục sau vào upgrade manifest:
+Record the following items in the upgrade manifest:
 
-- JDK và JVM vendor.
+- JDK and JVM vendor.
 - Spring Boot.
-- Spring AI BOM/starter và provider integrations.
+- Spring AI BOM/starters and provider integrations.
 - Micrometer core.
 - Micrometer registry (Prometheus/OTLP).
 - Micrometer Observation/Tracing bridge.
-- OpenTelemetry API/SDK/exporter nếu có.
-- Prometheus server và scrape configuration.
-- Grafana và provisioning/dashboard schema.
-- Model provider, model ID và usage metadata contract.
-- Custom meter names, labels, histogram/SLO boundaries.
-- Recording rules, alert rules và notification routes.
+- OpenTelemetry API/SDK/exporter if present.
+- Prometheus server and scrape configuration.
+- Grafana and provisioning/dashboard schema.
+- Model provider, model ID, and usage metadata contract.
+- Custom meter names, labels, and histogram/SLO boundaries.
+- Recording rules, alert rules, and notification routes.
 
-### 3.2. Compatibility matrix
+### 3.2. Compatibility Matrix
 
-| Component | Current | Candidate | Compatibility check | Evidence |
+| Component | Current | Candidate | Compatibility Check | Evidence |
 | --- | --- | --- | --- | --- |
 | JDK | pinned | target | Supported runtime | Build/runtime report |
 | Spring Boot | current | target | BOM/dependency alignment | Dependency tree |
@@ -83,115 +83,115 @@ Ghi các mục sau vào upgrade manifest:
 | Prometheus | current | target | Scrape/rules/query | promtool + targets |
 | Grafana | current | target | Dashboard/alert behavior | Dashboard test |
 
-Không tự suy ra compatibility chỉ từ việc ứng dụng compile. Đọc release notes/migration guide chính thức của đúng major/minor version và kiểm tra dependency convergence.
+Do not infer compatibility merely because the application compiles. Read official release notes/migration guides for the exact major/minor versions and verify dependency convergence.
 
-### 3.3. Phân biệt dependency được quản lý bởi BOM
+### 3.3. Respecting BOM-Managed Dependencies
 
-Với Spring Boot/Spring AI, dùng BOM và dependency management được khuyến nghị cho tổ hợp phiên bản tương thích. Tránh override riêng Micrometer hoặc OpenTelemetry artifact khi BOM đã quản lý, trừ khi migration guide yêu cầu.
+With Spring Boot/Spring AI, use the recommended BOM and dependency management for compatible version combinations. Avoid overriding individual Micrometer or OpenTelemetry artifacts when managed by the BOM unless explicitly instructed by a migration guide.
 
-Lưu dependency tree trước và sau để phát hiện:
+Save dependency trees before and after to detect:
 
-- Hai phiên bản Micrometer cùng tồn tại.
-- Bridge OTel/Micrometer không tương thích.
-- Provider starter kéo một phiên bản khác.
-- Registry bị loại khỏi runtime classpath.
-- Auto-configuration bị thay đổi do dependency exclusion.
+- Two Micrometer versions coexisting.
+- Incompatible OTel/Micrometer bridges.
+- A provider starter pulling a different version.
+- The registry getting dropped from the runtime classpath.
+- Auto-configuration shifting due to dependency exclusions.
 
-Ví dụ Maven:
+Maven example:
 
 ~~~bash
 ./mvnw -q dependency:tree -Dincludes=io.micrometer,io.opentelemetry,org.springframework.ai,org.springframework.boot
 ~~~
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Chọn một build tool theo project. Không chạy lệnh của cả hai nếu project không dùng cả hai.
+Pick the build tool matching your project. Do not run commands for both if the project uses only one.
 
-## 4. Chụp baseline trước nâng cấp
+## 4. Capturing a Pre-Upgrade Baseline
 
-Baseline là bằng chứng để phân biệt thay đổi telemetry với thay đổi behavior.
+A baseline is the evidence separating telemetry changes from behavioral changes.
 
-### 4.1. Lưu scrape exposition
+### 4.1. Saving the Scrape Exposition
 
-Lấy raw output từ endpoint Prometheus của ứng dụng trước nâng cấp, ví dụ `/actuator/prometheus`. Lưu:
+Fetch raw output from the application's Prometheus endpoint prior to upgrading, e.g., `/actuator/prometheus`. Save:
 
 - Metric names.
 - HELP/TYPE metadata.
-- Label names và các giá trị đại diện.
+- Label names and representative values.
 - Counter values.
 - Histogram buckets, `_count`, `_sum`.
 - Gauge values.
 
-Không chỉ lưu screenshot dashboard. Raw exposition giúp phát hiện meter bị rename, filter hoặc không còn được đăng ký.
+Do not rely solely on dashboard screenshots. Raw expositions catch meters that were renamed, filtered out, or no longer registered.
 
-### 4.2. Lưu target health
+### 4.2. Saving Target Health
 
-Ghi trạng thái:
+Record status:
 
 ~~~promql
 up{job="spring-ai"}
 ~~~
 
-Ghi lại số target expected, target discovered và target scrape thành công. `up=0` khác với không có series `up`.
+Record expected target counts, discovered targets, and successfully scraped targets. `up=0` differs from an absent `up` series.
 
-### 4.3. Lưu query results
+### 4.3. Saving Query Results
 
-Với mỗi dashboard panel quan trọng, lưu:
+For every critical dashboard panel, store:
 
 - Query text.
-- Time range và timezone.
+- Time range and timezone.
 - Step/resolution.
 - Raw result.
-- Legend/label mapping.
-- No Data/Error state nếu có.
+- Legend/label mappings.
+- No Data/Error states if present.
 
-So sánh query cùng time range và cùng workload profile. Không so một baseline giờ cao điểm với candidate giờ ít traffic.
+Compare queries over equivalent time ranges and workload profiles. Never compare a peak-hour baseline against a low-traffic candidate window.
 
-### 4.4. Lưu dashboard và alert definitions
+### 4.4. Saving Dashboard and Alert Definitions
 
-Export dashboard JSON, alert rules, recording rules và notification policy. Ghi version/UID và datasource reference. Trước khi nâng Grafana, lưu provisioning source hoặc backup cấu hình cần thiết theo quy trình vận hành.
+Export dashboard JSON, alert rules, recording rules, and notification policies. Record versions/UIDs and datasource references. Before upgrading Grafana, back up provisioning sources or configurations per operational procedures.
 
-### 4.5. Lưu baseline quality run
+### 4.5. Saving a Baseline Quality Run
 
-Chạy một evaluation dataset cố định và ghi:
+Run a fixed evaluation dataset and record:
 
 - Expected/selected/completed cases.
-- PASS/FAIL/INCONCLUSIVE/SKIPPED.
-- Evaluator timeout/error.
+- PASS/FAIL/INCONCLUSIVE/SKIPPED counts.
+- Evaluator timeouts/errors.
 - Score distributions.
 - Retrieval metrics.
 - Tool selection/execution outcomes.
 - Token usage/cost.
-- Model/retrieval/tool/evaluator latency.
+- Model/retrieval/tool/evaluator latencies.
 
-Baseline cần ghi dataset, rubric, prompt, model, embedding/index và evaluator versions. Nếu một trong các biến này thay đổi, kết quả không còn là so sánh thuần instrumentation.
+The baseline must record dataset, rubric, prompt, model, embedding/index, and evaluator versions. If any of these variables change, the run is no longer a pure instrumentation comparison.
 
-## 5. Xây metric contract trước và sau nâng cấp
+## 5. Defining Metric Contracts Before and After Upgrading
 
-Metric contract mô tả semantics mà dashboard và alert phụ thuộc. Không chỉ ghi tên metric.
+A metric contract describes the semantics that dashboards and alerts depend on. Do not record only metric names.
 
-### 5.1. Metric contract table
+### 5.1. Metric Contract Table
 
-| Field | Cần xác định |
+| Field | What to Specify |
 | --- | --- |
-| Logical name | Tên ổn định trong code/catalog |
-| Exported name | Tên thực tế trong scrape exposition |
+| Logical name | Stable name in code/catalog |
+| Exported name | Actual name in scrape exposition |
 | Type | Counter, Gauge, Timer, DistributionSummary |
 | Unit | seconds, tokens, bytes, score, currency |
-| Labels | Tên, taxonomy, cardinality budget |
-| Lifecycle | Khi nào meter/series được tạo và cập nhật |
-| Missing behavior | Khi nào series có thể không tồn tại |
+| Labels | Names, taxonomy, cardinality budget |
+| Lifecycle | When the meter/series is created and updated |
+| Missing behavior | When the series may legitimately not exist |
 | Histogram | Buckets/SLO boundaries/percentiles |
-| Owner | Team chịu trách nhiệm |
-| Consumers | Dashboard, alert, recording rule, SLO |
+| Owner | Responsible team |
+| Consumers | Dashboards, alerts, recording rules, SLOs |
 
-### 5.2. Ví dụ metric contract
+### 5.2. Example Metric Contracts
 
-| Logical metric | Type | Unit | Label dimensions |
+| Logical Metric | Type | Unit | Label Dimensions |
 | --- | --- | --- | --- |
 | `app.ai.eval.criterion.completed` | Counter | events | `task_type`, `criterion`, `verdict` |
 | `app.ai.eval.score` | DistributionSummary | score 0..1 | `task_type`, `criterion` |
@@ -199,27 +199,27 @@ Metric contract mô tả semantics mà dashboard và alert phụ thuộc. Không
 | `app.ai.tool.execution` | Counter | events | `tool_family`, `outcome` |
 | `app.ai.task.outcome` | Counter | events | `task_type`, `outcome` |
 
-Đây là logical names. Micrometer registry có thể chuẩn hóa dấu chấm thành dấu gạch dưới, thêm suffix theo meter type và áp dụng convention riêng. Dùng exported name thực tế khi viết PromQL.
+These are logical names. Micrometer registries normalize dots to underscores, append type suffixes, and apply naming conventions. Always use the actual exported name when writing PromQL.
 
-### 5.3. Kiểm tra metric rename
+### 5.3. Checking Metric Renames
 
-Nếu logical metric không đổi nhưng exported name thay đổi:
+If a logical metric stays unchanged while its exported name changes:
 
-1. Xác định thay đổi đến từ registry convention, meter type hay custom naming.
-2. Xác minh old và new series có cùng semantics/unit.
-3. Cập nhật recording rules/dashboard/alerts có kế hoạch.
-4. Nếu cần migration không gián đoạn, chạy dual-publish trong một khoảng thời gian ngắn.
-5. Đặt ngày kết thúc dual-publish và xóa old path sau khi consumers đã chuyển.
+1. Identify whether the change came from registry conventions, meter type, or custom naming.
+2. Verify old and new series share identical semantics and units.
+3. Plan updates to recording rules, dashboards, and alerts.
+4. For zero-downtime migration, dual-publish briefly.
+5. Set an end date for dual-publishing and remove the old path after consumers migrate.
 
-Không tạo alias metric bằng cách đổi tên trong dashboard nếu unit hoặc semantics đã thay đổi.
+Never alias a metric by merely swapping its name on a dashboard if its unit or semantics changed.
 
-## 6. Kiểm tra naming convention và unit
+## 6. Verifying Naming Conventions and Units
 
-Một trong những lỗi phổ biến sau nâng cấp là query vẫn chạy nhưng đang đọc sai metric.
+A common post-upgrade bug is a query that keeps executing yet reads the wrong metric.
 
-### 6.1. Không đoán tên Prometheus từ tên Java
+### 6.1. Do Not Guess Prometheus Names from Java Names
 
-Ví dụ logical meter:
+Example logical meter:
 
 ~~~java
 Counter.builder("app.ai.tool.execution")
@@ -229,33 +229,33 @@ Counter.builder("app.ai.tool.execution")
         .increment();
 ~~~
 
-Registry Prometheus thường export Counter với suffix `_total`, nhưng convention cụ thể phụ thuộc Micrometer registry/version và meter naming. Timer có thể export `_seconds_count`, `_seconds_sum`, `_seconds_max` và histogram `_bucket`. DistributionSummary có `_count`, `_sum` và bucket nếu histogram được bật.
+The Prometheus registry normally exports Counters with a `_total` suffix, though exact conventions depend on the Micrometer registry/version and meter naming. Timers can export `_seconds_count`, `_seconds_sum`, `_seconds_max`, and histogram `_bucket` series. DistributionSummaries export `_count`, `_sum`, and buckets when histograms are enabled.
 
-Hãy mở raw exposition và ghi chính xác tên. Không sao chép tên ví dụ vào production query khi chưa xác minh.
+Open the raw exposition and record exact names. Never copy example names into production queries without verifying.
 
-### 6.2. Kiểm tra unit
+### 6.2. Checking Units
 
-Đơn vị thời gian thường là nguyên nhân gây sai dashboard:
+Time units are a frequent cause of broken dashboards:
 
-- `Timer` có thể được export theo base unit seconds.
-- Metric custom có thể mang suffix `_milliseconds` nếu app tự đặt tên sai.
-- Một dashboard cũ có thể nhân/chia 1000 lần.
+- `Timer` may be exported with a base unit of seconds.
+- Custom metrics might carry a `_milliseconds` suffix if misnamed by the app.
+- Legacy dashboards might multiply or divide by 1000.
 
-Đặt tên và unit theo convention của registry; không mã hóa đơn vị hai lần trong metric name và base unit.
+Align naming and units with registry conventions; never encode units twice in both metric names and base units.
 
-### 6.3. So sánh HELP/TYPE
+### 6.3. Comparing HELP/TYPE
 
-Một exported name giữ nguyên nhưng TYPE đổi từ counter sang gauge là breaking change đối với query. Tương tự, cùng metric name nhưng unit đổi từ milliseconds sang seconds làm mọi threshold và alert sai.
+Keeping an exported name identical while changing TYPE from counter to gauge is a breaking change for queries. Likewise, keeping the same name while changing units from milliseconds to seconds invalidates every threshold and alert.
 
-Kiểm tra HELP/TYPE cùng sample values, không chỉ tìm tên metric.
+Compare HELP/TYPE alongside sample values rather than checking metric names alone.
 
-## 7. Kiểm tra labels và cardinality
+## 7. Verifying Labels and Cardinality
 
-Dashboard có thể trống sau nâng cấp vì label key đổi, label value thay taxonomy hoặc meter filter loại bỏ tag.
+Dashboards can go blank after an upgrade when label keys change, label values shift taxonomy, or meter filters strip tags.
 
-### 7.1. Label contract
+### 7.1. Label Contracts
 
-Ví dụ label values hữu hạn:
+Example finite label values:
 
 - `task_type`: `rag`, `tool`, `policy`, `other`.
 - `criterion`: `relevance`, `groundedness`, `fact_check`, `tool_selection`.
@@ -263,77 +263,77 @@ Ví dụ label values hữu hạn:
 - `outcome`: `success`, `error`, `timeout`, `cancelled`.
 - `evaluator`: `rule_based`, `model_judge`, `human`.
 
-Không dùng run ID, case ID, user ID, conversation ID, prompt text, exception message hoặc trace ID làm Prometheus labels.
+Never put run IDs, case IDs, user IDs, conversation IDs, prompt text, exception messages, or trace IDs into Prometheus labels.
 
-### 7.2. Kiểm tra label rename
+### 7.2. Checking Label Renames
 
-Nếu `tool_family` đổi thành `tool`, query selector cũ sẽ trả empty vector. Kiểm tra label names từ exposition:
+If `tool_family` changes to `tool`, legacy selectors return an empty vector. Inspect label names from exposition:
 
 ~~~promql
 count by (__name__) ({__name__=~"app_ai_.*"})
 ~~~
 
-PromQL không cung cấp một truy vấn tổng quát để liệt kê mọi label key/value như API metadata; dùng `/api/v1/series`, `/api/v1/labels` hoặc raw scrape exposition để điều tra.
+PromQL does not provide a single generic query listing all label keys/values like a metadata API; use `/api/v1/series`, `/api/v1/labels`, or raw scrape expositions to inspect them.
 
-### 7.3. Kiểm tra cardinality
+### 7.3. Checking Cardinality
 
-So sánh số series theo metric family trước và sau. Nếu series tăng đột biến, kiểm tra:
+Compare series counts per metric family before and after. If series spike unexpectedly, check for:
 
-- Label value mới được sinh từ input tự do.
-- Thêm dimension model/prompt version không giới hạn.
-- Tag có chứa path/URL/exception class động.
-- Histogram bật thêm nhiều buckets.
-- Meter registration lặp với nhiều tag combinations.
+- New label values derived from free-form inputs.
+- Unbounded model/prompt version dimensions.
+- Tags containing dynamic paths/URLs/exception classes.
+- Histograms enabling many additional buckets.
+- Repeated meter registrations across varying tag combinations.
 
-Đặt budget theo metric family và theo dõi số active series. Không chỉ nhìn tổng Prometheus series vì một metric có thể tăng cardinality trong khi tổng hệ thống vẫn ổn.
+Set cardinality budgets per metric family and monitor active series counts. Never watch only global Prometheus series totals, as one metric can blow up in cardinality while global totals appear stable.
 
-## 8. Kiểm tra MeterRegistry và Observation lifecycle
+## 8. Checking MeterRegistry and Observation Lifecycles
 
-Sau nâng cấp Spring Boot/Spring AI/Micrometer, xác minh meter được đăng ký và cập nhật tại đúng thời điểm.
+After upgrading Spring Boot/Spring AI/Micrometer, confirm meters register and update at the expected moments.
 
-### 8.1. Kiểm tra registry thực tế
+### 8.1. Checking the Live Registry
 
-Trong integration test hoặc diagnostic endpoint nội bộ, kiểm tra:
+In integration tests or internal diagnostic endpoints, verify:
 
-- Prometheus registry có trong application context.
-- MeterFilter không deny metric cần thiết.
-- Custom `MeterBinder` được gọi.
-- Meter names/tags đúng contract.
-- Counter/Gauge không bị đăng ký trùng.
-- Gauge giữ object reference còn sống.
+- The Prometheus registry exists in the application context.
+- No `MeterFilter` denies required metrics.
+- Custom `MeterBinder` beans are invoked.
+- Meter names/tags match contracts.
+- Counters/Gauges are not registered twice.
+- Gauges retain live object references.
 
-### 8.2. Kiểm tra Spring AI observations
+### 8.2. Checking Spring AI Observations
 
-Các observation cho ChatClient, model và tool phụ thuộc phiên bản Spring AI và cấu hình. Khi nâng cấp:
+Observations for ChatClient, models, and tools depend on the Spring AI version and configuration. When upgrading:
 
-1. Ghi danh sách observation/span names hiện tại.
-2. Chạy một request chat-only, một RAG request và một tool call.
-3. Kiểm tra trace có đủ parent/child spans.
-4. Xác minh low-cardinality key values vẫn ổn định.
-5. Xác minh high-cardinality attributes không bị chuyển thành metric labels.
-6. Kiểm tra exception/status propagation.
+1. Record the current list of observation/span names.
+2. Execute one chat-only request, one RAG request, and one tool call.
+3. Verify traces contain complete parent/child spans.
+4. Confirm low-cardinality key values remain stable.
+5. Confirm high-cardinality attributes are not turned into metric labels.
+6. Verify exception/status propagation.
 
-Không giả định observation name hoặc attribute key giữ nguyên qua mọi major version. Dùng migration guide và trace thực tế của phiên bản đang chạy.
+Do not assume observation names or attribute keys stay unchanged across major versions. Check migration guides and live traces for the running version.
 
-### 8.3. Kiểm tra context propagation
+### 8.3. Checking Context Propagation
 
-Một trace có thể bị tách thành nhiều trace nếu context không truyền qua executor, Reactor, async callbacks hoặc message queue. Kiểm thử:
+A trace can split into disconnected traces if context fails to cross executors, Reactor, async callbacks, or message queues. Test:
 
-- Synchronous request.
-- Async evaluator.
-- Reactive pipeline.
-- Tool dispatch.
-- Queue worker nếu có.
+- Synchronous requests.
+- Async evaluators.
+- Reactive pipelines.
+- Tool dispatches.
+- Queue workers if present.
 
-Xác minh trace ID được liên kết xuyên suốt và không ghi trace ID thành metric tag.
+Confirm trace IDs stay linked end-to-end and never leak into metric tags.
 
-## 9. Kiểm tra histogram và percentile
+## 9. Verifying Histograms and Percentiles
 
-Histogram config có thể thay đổi số bucket hoặc cách export khi registry/version đổi. Dashboard p95 vẫn trả số nhưng có thể dùng bucket khác hoặc mất histogram.
+Histogram configs can alter bucket counts or export formats across registry versions. A p95 dashboard may still display numbers while reading different buckets or missing histograms.
 
-### 9.1. Xác minh bucket series
+### 9.1. Verifying Bucket Series
 
-Với Timer:
+For a `Timer`:
 
 ~~~promql
 count by (le) (
@@ -341,9 +341,9 @@ count by (le) (
 )
 ~~~
 
-Truy vấn giúp xem các bucket label đang có. Kiểm tra raw exposition để xác minh boundaries và `_count`/`_sum`.
+This query reveals active bucket labels. Inspect raw expositions to confirm boundaries and `_count`/`_sum`.
 
-### 9.2. p95 với classic histogram
+### 9.2. p95 with Classic Histograms
 
 ~~~promql
 histogram_quantile(
@@ -354,81 +354,81 @@ histogram_quantile(
 )
 ~~~
 
-Chỉ dùng query này nếu metric thực sự là classic histogram với bucket `le`. Nếu registry/exporter chuyển sang native histogram hoặc tên/format khác, cần cập nhật query theo dạng dữ liệu mới.
+Use this query only when the metric is a classic histogram with `le` buckets. If the registry/exporter switches to native histograms or a different format, update queries to match the new data shape.
 
-### 9.3. So sánh p95 không đủ
+### 9.3. Comparing p95 Alone Is Insufficient
 
-So sánh:
+Compare:
 
 - Histogram bucket boundaries.
-- Sample count.
-- Sum/mean.
+- Sample counts.
+- Sums/means.
 - p50/p95/p99.
-- Tỷ lệ timeout/error.
+- Timeout/error rates.
 - SLO bucket counts.
 
-Nếu p95 thay đổi mạnh nhưng sample count giảm hoặc histogram không còn export, điều tra instrumentation trước khi kết luận latency thay đổi.
+If p95 shifts sharply while sample counts drop or histograms stop exporting, investigate instrumentation before claiming latency changed.
 
-### 9.4. DistributionSummary cho score
+### 9.4. DistributionSummary for Scores
 
-Score 0..1 có thể được export dưới `_count`, `_sum` và `_bucket` khi histogram bật. Kiểm tra các SLO boundaries vẫn bao gồm threshold rubric. Nếu ngưỡng PASS là 0.8 mà bucket 0.8 bị loại, query tỷ lệ đạt ngưỡng có thể sai.
+Scores from 0..1 may export `_count`, `_sum`, and `_bucket` when histograms are enabled. Verify SLO boundaries still include rubric thresholds. If the PASS threshold is 0.8 and the 0.8 bucket is dropped, threshold-pass rate queries become inaccurate.
 
-## 10. Kiểm tra Prometheus scrape và target health
+## 10. Verifying Prometheus Scrapes and Target Health
 
-### 10.1. Target health
+### 10.1. Target Health
 
 ~~~promql
 up{job="spring-ai"}
 ~~~
 
-- `1`: scrape thành công.
-- `0`: target được scrape nhưng scrape thất bại.
-- Empty result: không có series khớp selector, target chưa được discovery hoặc series đã stale/mất.
+- `1`: scrape succeeded.
+- `0`: target was scraped and failed.
+- Empty result: no series matches the selector, target was not discovered, or the series became stale/disappeared.
 
-Không gộp ba trạng thái thành zero traffic.
+Never lump these three states together as zero traffic.
 
-### 10.2. Phát hiện target biến mất
+### 10.2. Detecting Missing Targets
 
 ~~~promql
 absent_over_time(up{job="spring-ai"}[5m])
 ~~~
 
-Biểu thức trả series nếu không có sample matching trong cửa sổ. Nó không biết số target kỳ vọng; cần inventory/service discovery hoặc expected target count để phát hiện thiếu một phần target.
+This expression emits a series when no matching samples appear in the window. It does not know the expected target count; pair it with inventory/service discovery or expected instance counts to catch partial target loss.
 
-### 10.3. Scrape freshness
+### 10.3. Scrape Freshness
 
-Nếu có metric heartbeat do ứng dụng cập nhật:
+If the application updates a heartbeat metric:
 
 ~~~promql
 time() - app_ai_telemetry_last_successful_observation_timestamp_seconds
 ~~~
 
-Giá trị lớn cho biết lần observation gần nhất đã cũ. Nếu metric biến mất, query cũng empty; kết hợp target health và absent checks.
+Large values indicate the latest observation is stale. If the metric disappears, the query returns empty; combine with target health and `absent` checks.
 
-### 10.4. Scrape interval và rate window
+### 10.4. Scrape Interval and Rate Windows
 
-Sau nâng cấp, scrape interval hoặc evaluation interval có thể thay đổi. `rate()`/`increase()` cần đủ samples trong range. Chọn window đủ lớn so với scrape interval và traffic. Một query rỗng với series mới chỉ có một sample không đồng nghĩa rate bằng zero.
+After upgrades, scrape intervals or evaluation intervals may shift. `rate()`/`increase()` require enough samples inside the range. Choose windows comfortably larger than the scrape interval and traffic cadence. An empty result on a brand-new series with only one sample does not mean rate equals zero.
 
-## 11. Kiểm thử PromQL sau nâng cấp
+## 11. Testing PromQL After Upgrading
 
-Mỗi query quan trọng cần có input fixture và kết quả kỳ vọng. Đừng chỉ kiểm tra query syntax.
+Every critical query needs input fixtures and expected outputs. Do not check syntax alone.
 
-### 11.1. Golden query cases
+### 11.1. Golden Query Cases
 
-Chuẩn bị fixture cho:
+Prepare fixtures for:
 
-1. Có PASS và FAIL.
-2. Chỉ có PASS.
-3. Chỉ có INCONCLUSIVE.
-4. Không có evaluation data.
-5. Target up=0.
-6. Target series biến mất.
-7. Counter reset sau restart.
-8. Histogram có sample ở các bucket.
-9. Một label value mới xuất hiện.
-10. Metric series bị thiếu do MeterFilter.
+1. Both PASS and FAIL.
+2. PASS only.
+3. INCONCLUSIVE only.
+4. No evaluation data.
+5. Target `up=0`.
+6. Target series absent.
+7. Counter reset after restart.
+8. Histogram with samples across buckets.
+9. A new label value appearing.
+10. Metric series missing due to `MeterFilter`.
 
-### 11.2. PASS rate
+### 11.2. PASS Rate
 
 ~~~promql
 sum by (task_type, criterion) (
@@ -440,98 +440,98 @@ sum by (task_type, criterion) (
 )
 ~~~
 
-Kỳ vọng:
+Expected outcomes:
 
-- PASS=8, FAIL=2: ratio 80% nếu hai nhóm có cùng cửa sổ và sample profile.
-- Chỉ có PASS: 100% chỉ hợp lệ khi coverage/telemetry completeness chứng minh không có FAIL; nếu FAIL series đáng lẽ phải tồn tại nhưng biến mất, đây là instrumentation regression.
-- Chỉ có INCONCLUSIVE: mẫu số không có decided cases; kết quả N/A/No Data.
-- Không có series: No Data, không tự điền 100%.
+- PASS=8, FAIL=2: ratio 80% when both series share the window and sample profile.
+- PASS only: 100% is valid only when coverage/telemetry completeness proves there were no FAILs; if the FAIL series should exist yet vanished, that is an instrumentation regression.
+- INCONCLUSIVE only: denominator has no decided cases; result is N/A/No Data.
+- No series: No Data, never silently filled as 100%.
 
-### 11.3. Không che missing bằng vector(0)
+### 11.3. Do Not Mask Missing Data with `vector(0)`
 
-`or vector(0)` tạo fallback không nhãn và không biết dimensions mong đợi. Nó có thể gây một series zero không nhãn bên cạnh series có labels hoặc làm dashboard hiểu sai. Nếu cần zero theo `task_type`/`criterion`, dùng info metric/pre-initialization cho tập dimensions hữu hạn và giám sát health riêng.
+`or vector(0)` creates an unlabeled fallback unaware of expected dimensions. It can inject an unlabeled zero series alongside labeled series or mislead dashboards. If you need zeros per `task_type`/`criterion`, use info metrics or pre-initialization over a finite dimension set and monitor health separately.
 
-### 11.4. Counter reset
+### 11.4. Counter Resets
 
-Sau restart, Counter có thể reset về 0. Dùng `rate()`/`increase()` trên Counter raw; không lấy delta thủ công giữa hai instant values. Kiểm thử restart/redeploy để xác minh rate không tạo spike giả.
+After restarts, Counters reset to 0. Use `rate()`/`increase()` over raw Counters; never compute manual deltas between two instant values. Test restarts/redeploys to confirm rates do not produce spurious spikes.
 
-### 11.5. Recording rules
+### 11.5. Recording Rules
 
-Nếu dashboard dùng recording rules, test cả source query và recorded series. Rule có thể không còn match sau metric rename hoặc label change dù panel query nhìn có vẻ đúng.
+If dashboards depend on recording rules, test both source queries and recorded series. A rule can stop matching after a metric rename or label change even when panel queries look syntactically valid.
 
-## 12. Kiểm tra Grafana dashboard
+## 12. Verifying Grafana Dashboards
 
-Dashboard test cần xác minh cả dữ liệu và cách thể hiện.
+Dashboard testing must validate both underlying data and visual presentation.
 
-### 12.1. Panel inventory
+### 12.1. Panel Inventory
 
-| Panel | Query contract | Visual expectation |
+| Panel | Query Contract | Visual Expectation |
 | --- | --- | --- |
-| Request rate | Counter rate | Có đơn vị requests/s |
-| Model latency | Timer histogram | p50/p95/p99 có unit seconds |
-| Tool error rate | Error / total attempts | No Data khi không có attempts |
-| Evaluation PASS rate | PASS / (PASS + FAIL) | Hiển thị denominator/coverage |
-| Score distribution | Summary histogram | Threshold rubric hiển thị |
-| Evaluator availability | timeout/error / attempts | Tách evaluator failure khỏi quality FAIL |
-| Task outcome | verified_success/terminal | Pending không bị tính thành failed |
-| Token/cost | Usage và currency | Không trộn currency |
-| Scrape health | `up`/absent | Phân biệt down và missing |
+| Request rate | Counter rate | Unit in requests/s |
+| Model latency | Timer histogram | p50/p95/p99 in seconds |
+| Tool error rate | Errors / total attempts | No Data when zero attempts |
+| Evaluation PASS rate | PASS / (PASS + FAIL) | Displays denominator/coverage |
+| Score distribution | Summary histogram | Rubric thresholds shown |
+| Evaluator availability | timeouts+errors / attempts | Separates evaluator failures from quality FAILs |
+| Task outcome | verified_success/terminal | Pending never counted as failed |
+| Token/cost | Usage and currency | Never mixes currencies |
+| Scrape health | `up`/absent | Distinguishes down from missing |
 
-### 12.2. Dashboard variables
+### 12.2. Dashboard Variables
 
-Kiểm tra variables:
+Verify variables:
 
 - `job`.
-- `instance` hoặc service group.
+- `instance` or service group.
 - `task_type`.
 - `criterion`.
 - `environment`.
-- `release_channel` nếu cardinality hữu hạn.
+- `release_channel` if cardinality is bounded.
 
-Sau nâng cấp, label key đổi có thể làm variable query trả empty. Kiểm tra variable options với datasource mới và xác minh multi-select/All behavior.
+After an upgrade, renamed label keys can leave variable queries empty. Test variable options against the new datasource and verify multi-select/All behavior.
 
-### 12.3. Unit và legend
+### 12.3. Units and Legends
 
-Kiểm tra:
+Check:
 
-- seconds vs milliseconds.
-- requests/s vs total requests.
-- ratio 0..1 vs percentage 0..100.
-- currency và cost unit.
-- tokens vs token/s.
-- histogram quantile legend có đúng evaluator/task labels.
+- seconds vs. milliseconds.
+- requests/s vs. total requests.
+- ratio 0..1 vs. percentage 0..100.
+- currency and cost units.
+- tokens vs. tokens/s.
+- histogram quantile legends displaying proper evaluator/task labels.
 
-Một panel có số liệu vẫn có thể sai nếu unit hoặc legend sai.
+A panel showing numbers can still mislead if units or legends are wrong.
 
-### 12.4. No Data và Error
+### 12.4. No Data and Error States
 
-Test ba trường hợp riêng:
+Test three distinct cases:
 
-- No Data: query không có series/sample.
-- Error: datasource/query execution thất bại.
-- Zero: series có giá trị quan sát bằng 0.
+- No Data: query returns zero series/samples.
+- Error: datasource or query execution fails.
+- Zero: series exists with an observed value of 0.
 
-Grafana alerting có cấu hình riêng cho No Data và Error; hành vi có thể thay đổi theo phiên bản và rule type. Kiểm tra trạng thái thực tế và notification policy, không giả định No Data tự động tương đương alert firing.
+Grafana alerting configures No Data and Error handling separately; behavior can vary by version and rule type. Inspect live states and notification policies rather than assuming No Data automatically maps to firing.
 
-### 12.5. Dashboard provisioning
+### 12.5. Dashboard Provisioning
 
-Nếu dashboard được quản lý bằng provisioning:
+If dashboards are managed via provisioning:
 
-1. Export JSON trước nâng cấp.
-2. Validate JSON sau nâng cấp.
-3. Import vào folder test riêng.
-4. Kiểm tra datasource UID và dashboard UID.
-5. Mở các panel quan trọng bằng cùng time range.
-6. Kiểm tra biến và annotation.
-7. So sánh JSON diff, bỏ qua field runtime không ổn định nếu cần.
+1. Export JSON before upgrading.
+2. Validate JSON after upgrading.
+3. Import into a dedicated test folder.
+4. Check datasource UIDs and dashboard UIDs.
+5. Open critical panels across identical time ranges.
+6. Check variables and annotations.
+7. Compare JSON diffs, ignoring unstable runtime fields if needed.
 
-Không sửa trực tiếp dashboard production để thử nghiệm.
+Never edit production dashboards directly to experiment.
 
-## 13. Kiểm thử alert rules và notification
+## 13. Testing Alert Rules and Notifications
 
-Một alert đúng syntax vẫn có thể không gửi notification hoặc gửi quá nhiều.
+A syntactically valid alert can still fail to notify or fire noisily.
 
-### 13.1. Alert scrape target down
+### 13.1. Scrape Target Down Alert
 
 ~~~yaml
 groups:
@@ -547,11 +547,11 @@ groups:
           description: "Prometheus cannot scrape {{ $labels.instance }}."
 ~~~
 
-Alert này chỉ bắt target tồn tại nhưng scrape thất bại. Cần rule riêng cho target series biến mất hoặc expected target count bị thiếu.
+This alert catches targets that exist yet fail scrapes. Add separate rules for vanished target series or missing expected instance counts.
 
-### 13.2. Alert evaluator error rate
+### 13.2. Evaluator Error Rate Alert
 
-Đây là rule thứ hai trong cùng danh sách `rules` của group ở ví dụ trước. Khi lưu thành file độc lập, đặt rule này trong một group có `rules` list riêng.
+This is a second rule inside the same `rules` list of the group in the previous example. When saving as a standalone file, place this rule inside a group with its own `rules` list.
 
 ~~~yaml
       - alert: SpringAiEvaluatorErrorRateHigh
@@ -573,49 +573,49 @@ Alert này chỉ bắt target tồn tại nhưng scrape thất bại. Cần rule
           description: "More than 5% of evaluator attempts failed."
 ~~~
 
-Ngưỡng 5% chỉ là ví dụ. Nếu denominator không có attempts, biểu thức không kích hoạt; tạo alert riêng cho evaluator inactivity/coverage thấp nếu đó là điều cần phát hiện.
+The 5% threshold is illustrative. When the denominator has zero attempts, the expression does not fire; add a separate alert for evaluator inactivity/low coverage if you need to detect stalls.
 
-### 13.3. Alert quality regression
+### 13.3. Quality Regression Alerts
 
-Quality regression alert nên dựa trên:
+Quality regression alerts should depend on:
 
-- Cùng rubric/evaluator version.
-- Đủ sample size.
-- Coverage đạt ngưỡng.
-- Cùng task_type/criterion hoặc cohort tương đương.
-- Baseline đã được xác nhận.
+- Consistent rubric/evaluator versions.
+- Sufficient sample size.
+- Coverage meeting thresholds.
+- Matching `task_type`/`criterion` or equivalent cohort.
+- A confirmed baseline.
 
-Với offline batch, thường phù hợp hơn khi quality gate chạy trong evaluation pipeline và publish run summary. Không dùng rate trong 5 phút cho batch chạy một lần mỗi đêm.
+For offline batches, running quality gates inside the evaluation pipeline and publishing run summaries is usually better suited. Do not use a 5-minute rate over a batch job that runs once nightly.
 
-### 13.4. Test alert lifecycle
+### 13.4. Testing Alert Lifecycles
 
-Kiểm tra:
+Verify:
 
-1. Inactive khi dữ liệu bình thường.
-2. Pending khi condition đúng nhưng chưa đủ `for`.
-3. Firing sau khi vượt thời gian.
-4. Resolved khi condition hồi phục.
-5. No Data khi series biến mất.
-6. Error khi datasource/rule evaluation lỗi.
-7. Notification routing, grouping, silence và inhibition.
+1. Inactive under normal data.
+2. Pending when the condition holds for less than `for`.
+3. Firing after exceeding the duration.
+4. Resolved once the condition recovers.
+5. No Data when series vanish.
+6. Error when datasource/rule evaluation fails.
+7. Notification routing, grouping, silences, and inhibitions.
 
-### 13.5. Không gửi test notification đến người thật
+### 13.5. Do Not Send Test Notifications to Real Responders
 
-Trong staging, dùng receiver/sink riêng hoặc notification endpoint giả lập. Xác minh payload, labels, annotations và grouping trước khi bật routing production.
+In staging, route to a dedicated test receiver/sink or mock notification endpoint. Verify payloads, labels, annotations, and grouping before enabling production routing.
 
-## 14. Tự động kiểm tra Prometheus rules
+## 14. Automating Prometheus Rule Checks
 
-Prometheus cung cấp `promtool` để kiểm tra syntax và mô phỏng rule evaluation.
+Prometheus ships `promtool` to validate syntax and simulate rule evaluation.
 
-### 14.1. Validate rule files
+### 14.1. Validating Rule Files
 
 ~~~bash
 promtool check rules rules/spring-ai-alerts.yml
 ~~~
 
-### 14.2. Test rule với fixture
+### 14.2. Testing Rules with Fixtures
 
-Ví dụ file `tests/spring-ai-alerts.test.yml`:
+Example `tests/spring-ai-alerts.test.yml`:
 
 ~~~yaml
 rule_files:
@@ -636,304 +636,304 @@ tests:
               severity: page
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 promtool test rules tests/spring-ai-alerts.test.yml
 ~~~
 
-Đảm bảo đường dẫn `rule_files` được resolve đúng theo working directory/cách gọi `promtool` của phiên bản đang dùng. Có thể chạy lệnh từ project root hoặc thống nhất đường dẫn tương đối trong CI. Thêm fixture cho evaluator error và missing target; test rule `absent_over_time` riêng với expected behavior.
+Ensure `rule_files` paths resolve properly relative to the working directory and your `promtool` version's invocation rules. You can run from the project root or standardize relative paths in CI. Add fixtures for evaluator errors and missing targets; test `absent_over_time` rules separately for expected behavior.
 
-### 14.3. Test recording rules
+### 14.3. Testing Recording Rules
 
-Nếu dashboard dùng recording rules, thêm test expression và expected sample values. Không chỉ test alert rules mà bỏ qua các series trung gian mà dashboard phụ thuộc.
+If dashboards use recording rules, add tests for both the expressions and expected sample values. Do not test alert rules alone while ignoring intermediate recorded series that dashboards rely on.
 
-## 15. Kiểm thử ứng dụng và scrape exposition
+## 15. Application and Scrape Exposition Testing
 
-PromQL test không thể phát hiện một meter chưa từng được export nếu fixture không chạy qua ứng dụng.
+PromQL tests cannot detect a meter that was never exported unless fixtures actually run through the application.
 
-### 15.1. Unit test với SimpleMeterRegistry
+### 15.1. Unit Testing with `SimpleMeterRegistry`
 
-Unit test kiểm tra:
+Unit tests verify:
 
-- Counter tăng đúng số lần.
-- Score được ghi vào DistributionSummary.
-- Timer có count và duration đúng.
-- Tag values nằm trong taxonomy.
-- Invalid score không ghi metric.
-- Missing/inconclusive không bị đổi thành zero score.
+- Counters increment the right number of times.
+- Scores record into `DistributionSummary`.
+- Timers record accurate counts and durations.
+- Tag values stay within taxonomy.
+- Invalid scores do not emit metrics.
+- Missing/inconclusive results are never coerced into zero scores.
 
-SimpleMeterRegistry không xác minh Prometheus naming convention.
+`SimpleMeterRegistry` does not verify Prometheus naming conventions.
 
-### 15.2. Integration test với Prometheus registry
+### 15.2. Integration Testing with the Prometheus Registry
 
-Dùng registry/exporter thực tế của ứng dụng để:
+Use the application's actual registry/exporter to:
 
-1. Khởi tạo Spring context test.
-2. Chạy một request chat-only.
-3. Chạy một RAG request.
-4. Chạy một tool call thành công và một tool error fixture.
-5. Chạy evaluator PASS/FAIL/INCONCLUSIVE và timeout fixture.
-6. Lấy scrape exposition.
-7. Kiểm tra metric names, TYPE, labels, units và bucket boundaries.
-8. Xác nhận không có ID hoặc nội dung tự do trong labels.
+1. Boot the test Spring context.
+2. Execute a chat-only request.
+3. Execute a RAG request.
+4. Execute a succeeding tool call and a failing tool fixture.
+5. Execute PASS/FAIL/INCONCLUSIVE and timeout evaluator fixtures.
+6. Fetch the scrape exposition.
+7. Verify metric names, TYPE, labels, units, and bucket boundaries.
+8. Confirm no IDs or free-form text appear in labels.
 
-### 15.3. Kiểm tra metric registration sau restart
+### 15.3. Checking Metric Registration After Restart
 
-Khởi động lại ứng dụng và kiểm tra:
+Restart the application and verify:
 
-- Meter được đăng ký lại.
-- Counter reset được xử lý đúng bởi PromQL.
-- Gauge không giữ object cũ.
-- Không có meter trùng do lifecycle callback chạy nhiều lần.
-- Scrape endpoint tiếp tục hoạt động.
+- Meters re-register cleanly.
+- Counter resets are handled properly by PromQL.
+- Gauges do not hold stale object references.
+- No duplicate meters arise from repeated lifecycle callbacks.
+- The scrape endpoint keeps functioning.
 
-## 16. So sánh baseline và candidate
+## 16. Comparing Baseline and Candidate
 
-So sánh cần giữ workload và evaluation input ổn định.
+Comparisons must hold workloads and evaluation inputs steady.
 
-### 16.1. Test matrix
+### 16.1. Test Matrix
 
 | Test | Baseline | Candidate | Expected |
 | --- | --- | --- | --- |
-| Scrape target | UP | UP | Cùng job/target contract |
-| Metric family | Snapshot | Snapshot | Không mất metric quan trọng |
-| Labels | Snapshot | Snapshot | Không rename ngoài kế hoạch |
-| Histogram | Snapshot | Snapshot | Unit/buckets đúng |
-| PromQL | Golden queries | Golden queries | Cùng semantics |
-| Dashboard | Export | Import/test | Panel/variable đúng |
-| Alerts | Rule tests | Rule tests | Lifecycle/route đúng |
-| Traces | Sample traces | Sample traces | Context/attributes đúng |
-| Evaluation | Same dataset | Same dataset | Coverage/verdict comparable |
-| Cost/latency | Same workload | Same workload | Unit/cohort comparable |
+| Scrape target | UP | UP | Same job/target contract |
+| Metric family | Snapshot | Snapshot | No critical metrics lost |
+| Labels | Snapshot | Snapshot | No unplanned renames |
+| Histogram | Snapshot | Snapshot | Units/buckets accurate |
+| PromQL | Golden queries | Golden queries | Identical semantics |
+| Dashboard | Export | Import/test | Panels/variables accurate |
+| Alerts | Rule tests | Rule tests | Lifecycle/routes accurate |
+| Traces | Sample traces | Sample traces | Context/attributes accurate |
+| Evaluation | Same dataset | Same dataset | Coverage/verdicts comparable |
+| Cost/latency | Same workload | Same workload | Units/cohorts comparable |
 
-### 16.2. Diff metric catalog
+### 16.2. Diffing Metric Catalogs
 
-Tạo diff gồm:
+Generate a diff covering:
 
 - Added metric families.
 - Removed metric families.
 - Renamed metrics.
-- Changed TYPE/unit.
+- Changed TYPE/units.
 - Added/removed labels.
 - Changed label values.
 - Changed histogram buckets.
-- Changed sample count/cardinality.
+- Changed sample counts/cardinality.
 
-Mỗi diff phải có lý do và consumer impact. Removed metric mà dashboard/alert vẫn tham chiếu là breaking change.
+Every diff item requires a reason and consumer impact assessment. Removing a metric still referenced by dashboards/alerts is a breaking change.
 
-### 16.3. So sánh kết quả quality
+### 16.3. Comparing Quality Results
 
-Chỉ so sánh khi:
+Compare only when:
 
-- Dataset và ground truth giống nhau.
-- Rubric/evaluator version tương thích.
-- Expected cases và coverage được công bố.
-- Model/prompt/pipeline variables được ghi rõ.
-- Telemetry completeness đạt ngưỡng.
+- Dataset and ground truth match.
+- Rubric/evaluator versions are compatible.
+- Expected case counts and coverage are reported.
+- Model/prompt/pipeline variables are explicitly recorded.
+- Telemetry completeness meets thresholds.
 
-Nếu mục tiêu nâng cấp là dependency observability, giữ model/prompt/dataset cố định. Nếu nâng cấp cả model hoặc prompt, tách thí nghiệm để không gán nhầm thay đổi.
+If the upgrade targets observability dependencies, keep model/prompt/dataset fixed. If also upgrading models or prompts, separate the experiments so changes are not misattributed.
 
-## 17. Canary và rollout
+## 17. Canary and Rollout
 
-Không thay toàn bộ production observability stack cùng lúc nếu có thể triển khai theo giai đoạn.
+Avoid swapping the entire production observability stack at once when staged rollout is possible.
 
 ### 17.1. Staging
 
-- Nâng dependency và registry.
-- Chạy golden tests.
-- Kiểm tra scrape/query/dashboard/alerts.
-- Chạy evaluation dataset.
-- Kiểm tra evidence và cleanup.
+- Upgrade dependencies and registries.
+- Run golden tests.
+- Check scrapes/queries/dashboards/alerts.
+- Run evaluation datasets.
+- Archive evidence and clean up.
 
 ### 17.2. Canary
 
-Triển khai candidate lên một phần instance:
+Deploy the candidate to a subset of instances:
 
-- Theo dõi target health và scrape completeness.
-- So metric names/labels giữa baseline và candidate.
-- So latency, error, token usage và quality coverage.
-- Theo dõi cardinality và Prometheus ingestion.
-- Kiểm tra alert noise và notification route.
+- Monitor target health and scrape completeness.
+- Compare metric names/labels between baseline and candidate.
+- Compare latency, errors, token usage, and quality coverage.
+- Monitor cardinality and Prometheus ingestion.
+- Verify alert noise and notification routes.
 
-Không dùng label `instance` làm dimension để tổng hợp product quality nếu mục tiêu là so release; dùng release cohort hữu hạn và label cardinality thấp.
+Do not use the `instance` label as a dimension for aggregating product quality when comparing releases; use finite release cohorts and low-cardinality labels.
 
-### 17.3. Rollout gates
+### 17.3. Rollout Gates
 
-Ví dụ:
+Examples:
 
-| Gate | Điều kiện |
+| Gate | Condition |
 | --- | --- |
-| Instrumentation | Metric catalog contract đạt |
+| Instrumentation | Metric catalog contract passes |
 | Scrape | Expected targets healthy |
 | Queries | Golden PromQL tests PASS |
-| Dashboard | Không panel quan trọng nào No Data ngoài dự kiến |
-| Alerts | Rule tests và notification sink PASS |
-| Traces | Context propagation đạt |
-| Quality | Evaluation coverage đủ, không có critical regression |
-| Cost | Ingestion/cardinality không vượt budget |
+| Dashboard | No critical panels unexpectedly show No Data |
+| Alerts | Rule tests and notification sinks PASS |
+| Traces | Context propagation works |
+| Quality | Evaluation coverage sufficient, zero critical regressions |
+| Cost | Ingestion/cardinality within budget |
 
-### 17.4. Rollback trigger
+### 17.4. Rollback Triggers
 
-Rollback hoặc pause rollout nếu:
+Roll back or pause rollout if:
 
-- Metric family quan trọng biến mất.
-- Alert/recording rule không còn đúng.
-- Dashboard quality hiển thị false green do missing data.
-- Scrape failures hoặc cardinality tăng vượt budget.
-- Trace context bị mất ở critical path.
-- Critical quality/business guardrail vi phạm.
+- A critical metric family disappears.
+- Alert/recording rules stop working accurately.
+- Quality dashboards display false greens due to missing data.
+- Scrape failures or cardinality exceed budgets.
+- Trace context drops on critical paths.
+- Critical quality/business guardrails fail.
 
-Không rollback chỉ vì một panel thẩm mỹ thay đổi nếu semantics và alerting đã được xác minh; ghi nhận và lên kế hoạch sửa dashboard.
+Do not roll back solely over a minor visual panel change if semantics and alerting are verified; log it and schedule a dashboard fix.
 
-## 18. Rollback và tương thích ngược
+## 18. Rollback and Backward Compatibility
 
-Rollback cần được chuẩn bị trước khi rollout.
+Prepare rollback paths before starting rollout.
 
-### 18.1. Giữ compatibility window
+### 18.1. Keeping a Compatibility Window
 
-Nếu đổi metric names hoặc labels, có thể dual-publish old/new metrics tạm thời:
+When renaming metrics or labels, temporarily dual-publish old and new metrics:
 
-1. Export cả hai trong một release.
-2. Chuyển dashboard/alerts sang new series.
-3. Xác minh consumers đã chuyển.
-4. Theo dõi một compatibility window.
-5. Xóa old series ở release sau.
+1. Export both in one release.
+2. Migrate dashboards/alerts to the new series.
+3. Verify all consumers migrated.
+4. Monitor through a compatibility window.
+5. Remove old series in a follow-up release.
 
-Không dual-publish lâu dài nếu làm tăng cardinality hoặc ingestion cost đáng kể.
+Do not dual-publish long-term if it significantly raises cardinality or ingestion cost.
 
-### 18.2. Dashboard rollback
+### 18.2. Dashboard Rollback
 
-Giữ dashboard JSON trước nâng cấp. Nếu candidate panel sai, restore dashboard version đã export; không cần rollback application nếu telemetry contract vẫn đúng và vấn đề chỉ ở visualization.
+Retain pre-upgrade dashboard JSON. If a candidate panel breaks, restore the exported dashboard version; there is no need to roll back the application if the telemetry contract holds and the issue is purely visualization.
 
-### 18.3. Alert rollback
+### 18.3. Alert Rollback
 
-Giữ rule files và notification policy cũ. Khi rollback, xác minh rule evaluation và notification route sau khi restore. Không tắt alert toàn bộ chỉ để loại bỏ noise; sửa selector/threshold hoặc silence có thời hạn và owner.
+Retain prior rule files and notification policies. When rolling back, verify rule evaluation and notification routing after restoring. Never disable an alert completely just to silence noise; fix selectors/thresholds or apply a time-bound, owned silence.
 
-### 18.4. Schema và data compatibility
+### 18.4. Schema and Data Compatibility
 
-Nếu evaluation result schema thay đổi, version hóa record và hỗ trợ reader cũ trong giai đoạn migration nếu cần. Không xóa raw results cũ trước khi report/evidence đã được export và kiểm tra.
+If evaluation result schemas change, version records and support legacy readers during migration if needed. Never delete raw legacy results before reports and evidence are exported and verified.
 
-## 19. Troubleshooting sau nâng cấp
+## 19. Post-Upgrade Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| Dashboard trống | Metric rename, scrape fail, label selector cũ | Raw exposition, `up`, selector |
-| p95 bằng N/A | Histogram mất hoặc thiếu samples | `_bucket`, `_count`, registry config |
-| p95 tăng 1000 lần | Unit seconds/milliseconds bị đổi | HELP/TYPE, base unit, panel unit |
-| PASS rate thành 100% | FAIL series missing hoặc denominator selector sai | PASS/FAIL counts, coverage |
-| Alert không fire | Rule inactive, query empty, `for` chưa đủ | Prometheus rules/alert state |
-| Alert fire liên tục | Label churn, threshold, No Data mapping | Rule output, Grafana state |
-| Trace bị tách | Context propagation/bridge mismatch | Span parent IDs, async boundary |
-| Cardinality tăng | Tag value động hoặc bucket tăng | Series count theo metric family |
-| Metric trùng | Binder/bean lifecycle đăng ký lặp | Registry meter list |
-| Quality metric không khớp report | Retry/double emission hoặc commit ordering | Result store/outbox và counters |
+| Blank dashboard | Metric rename, failed scrape, stale label selector | Raw exposition, `up`, selectors |
+| p95 is N/A | Missing histogram or insufficient samples | `_bucket`, `_count`, registry config |
+| p95 jumps 1000x | Seconds/milliseconds unit mismatch | HELP/TYPE, base unit, panel unit |
+| PASS rate jumps to 100% | Missing FAIL series or wrong denominator selector | PASS/FAIL counts, coverage |
+| Alert never fires | Inactive rule, empty query, `for` duration unmet | Prometheus rules/alert state |
+| Alert fires continuously | Label churn, threshold, No Data mapping | Rule output, Grafana state |
+| Split traces | Context propagation/bridge mismatch | Span parent IDs, async boundaries |
+| Cardinality spike | Dynamic tag values or added buckets | Series counts per metric family |
+| Duplicate metrics | Binder/bean lifecycle registering twice | Registry meter list |
+| Quality metrics mismatch reports | Retries/double emission or commit ordering | Result store/outbox and counters |
 
-### 19.1. Dashboard trống nhưng target UP
+### 19.1. Blank Dashboard While Target Is UP
 
-`up=1` chỉ chứng minh scrape endpoint trả lời. Nó không chứng minh metric family cụ thể đã được đăng ký. Kiểm tra:
+`up=1` proves only that the scrape endpoint responds. It does not prove a specific metric family is registered. Check:
 
-1. Raw exposition có metric family không?
-2. MeterFilter có loại metric không?
-3. Lazy meter đã từng được tạo chưa?
-4. Metric name hoặc label key có đổi không?
-5. Query range có đủ samples không?
+1. Does the raw exposition include the metric family?
+2. Is a `MeterFilter` dropping the metric?
+3. Was a lazy meter ever instantiated?
+4. Did a metric name or label key change?
+5. Does the query range hold enough samples?
 
-### 19.2. PASS rate tăng sau nâng cấp
+### 19.2. PASS Rate Increases After Upgrading
 
-Không vội kết luận quality cải thiện. Kiểm tra FAIL series, evaluator coverage, skipped/inconclusive, dataset mix, rubric version và evaluator error. Missing FAIL series có thể làm query denominator nhỏ đi hoặc rỗng.
+Do not jump to concluding quality improved. Inspect FAIL series, evaluator coverage, skipped/inconclusive counts, dataset mix, rubric version, and evaluator errors. Missing FAIL series can shrink or empty the query denominator.
 
-### 19.3. Alert No Data sau rollout
+### 19.3. Alert Shows No Data After Rollout
 
-Kiểm tra alert rule datasource, query output, No Data/Error state mapping, target discovery và scrape interval. Ghi lại notification receiver thử nghiệm để xác minh alert lifecycle end-to-end.
+Check the alert rule datasource, query output, No Data/Error state mapping, target discovery, and scrape interval. Record a test notification receiver check to verify the alert lifecycle end-to-end.
 
-## 20. Bài thực hành tổng hợp
+## 20. Comprehensive Practice Exercise
 
-**Bối cảnh:** ứng dụng Spring AI được nâng Spring Boot và Micrometer. Sau deploy:
+**Scenario:** A Spring AI application upgrades Spring Boot and Micrometer. After deployment:
 
-- Endpoint Actuator vẫn trả HTTP 200.
-- Dashboard model latency p95 chuyển sang No Data.
-- Evaluation PASS rate tăng từ 91% lên 100%.
-- Alert evaluator timeout không còn kích hoạt.
-- Prometheus active series tăng 35%.
-- Trace của tool call đôi lúc không có parent span.
+- The Actuator endpoint still returns HTTP 200.
+- The model latency p95 dashboard turns to No Data.
+- Evaluation PASS rate jumps from 91% to 100%.
+- The evaluator timeout alert stops firing.
+- Prometheus active series rise by 35%.
+- Tool call traces occasionally lack parent spans.
 
-### Phần A — Chẩn đoán
+### Part A — Diagnosis
 
-1. Xác định các giả thuyết instrumentation regression.
-2. Chọn raw exposition, target health và trace evidence cần lấy.
-3. Kiểm tra metric names, TYPE, units, labels và histogram buckets.
-4. Xác định liệu PASS rate tăng có thể do FAIL series missing hay evaluator coverage giảm.
-5. Tìm nguyên nhân cardinality tăng.
+1. List hypotheses for instrumentation regressions.
+2. Select raw exposition, target health, and trace evidence to collect.
+3. Inspect metric names, TYPE, units, labels, and histogram buckets.
+4. Determine whether the higher PASS rate could stem from missing FAIL series or reduced evaluator coverage.
+5. Find the root cause of the cardinality increase.
 
-### Phần B — Viết test
+### Part B — Writing Tests
 
-1. Tạo fixture Counter PASS/FAIL và test PASS rate.
-2. Tạo fixture evaluator timeout/error và test alert.
-3. Tạo histogram fixture và test p95 query.
-4. Test target up=0 và target series absent.
-5. Test dashboard variables với label key mới.
-6. Test trace parent-child qua async tool execution.
+1. Create PASS/FAIL Counter fixtures and test the PASS rate query.
+2. Create evaluator timeout/error fixtures and test the alert.
+3. Create histogram fixtures and test the p95 query.
+4. Test both target `up=0` and absent target series.
+5. Test dashboard variables with the new label keys.
+6. Test trace parent-child linkage across async tool execution.
 
-### Phần C — Release decision
+### Part C — Release Decision
 
-1. Quyết định có tiếp tục rollout không.
-2. Định nghĩa gate để mở lại rollout.
-3. Xác định dashboard/alert cần sửa và metric contract nào phải giữ tương thích.
-4. Lập kế hoạch rollback nếu candidate không đạt.
+1. Decide whether to continue the rollout.
+2. Define gates required to resume rollout.
+3. Identify which dashboards/alerts must be fixed and which metric contracts need backward compatibility.
+4. Plan rollback if the candidate fails gates.
 
-### Phần D — Evidence
+### Part D — Evidence
 
-1. Lưu dependency inventory và compatibility matrix.
-2. Lưu baseline/candidate scrape exposition.
-3. Lưu PromQL golden test results và promtool output.
+1. Archive dependency inventory and compatibility matrix.
+2. Archive baseline/candidate scrape expositions.
+3. Archive PromQL golden test results and `promtool` outputs.
 4. Export dashboard/alert definitions.
-5. Lưu trace references đã scrub.
-6. Viết comparison report và quyết định rollout.
+5. Archive scrubbed trace references.
+6. Write the comparison report and rollout decision.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Vì sao HTTP 200 của Actuator không chứng minh metric family tồn tại?
-- `up=0` khác absent `up` thế nào?
-- Vì sao metric name giữ nguyên nhưng TYPE/unit đổi vẫn là breaking change?
-- Timer histogram mất bucket ảnh hưởng p95 ra sao?
-- Vì sao `or vector(0)` có thể tạo false green?
-- Khi nào cần dual-publish metric cũ và mới?
-- Làm sao kiểm tra Grafana No Data khác Error?
-- Vì sao alert rule cần test notification sink?
-- Tại sao SimpleMeterRegistry không đủ để xác minh Prometheus exposition?
-- Làm sao phát hiện trace context bị mất qua async boundary?
-- Vì sao quality regression không thể kết luận khi evaluator coverage thấp?
-- Rollback dashboard có nhất thiết phải rollback application không?
+- Why does HTTP 200 from Actuator not prove a metric family exists?
+- How does `up=0` differ from absent `up`?
+- Why is keeping the same metric name while changing TYPE/unit still a breaking change?
+- How do lost Timer histogram buckets affect p95?
+- Why can `or vector(0)` create a false green?
+- When should you dual-publish old and new metrics?
+- How do you test Grafana No Data separately from Error?
+- Why must alert rules test notification sinks?
+- Why is `SimpleMeterRegistry` insufficient to verify Prometheus expositions?
+- How do you detect trace context lost across an async boundary?
+- Why can quality regressions not be judged when evaluator coverage is low?
+- Does rolling back a dashboard always require rolling back the application?
 
-## 21. Những điều cần ghi nhớ
+## 21. Key Takeaways
 
-1. **Chụp baseline trước khi nâng cấp.** Giữ dependency inventory, scrape exposition, query results, dashboard, alert rules và evaluation summary.
-2. **Metric contract bao gồm semantics, type, unit, labels và lifecycle.** Tên metric giống nhau không bảo đảm dữ liệu tương đương.
-3. **Không đoán exported names.** Kiểm tra raw exposition của registry đang chạy.
-4. **Kiểm tra labels và cardinality.** Label rename làm query rỗng; label động làm tăng series.
-5. **Histogram cần được kiểm tra riêng.** Bucket boundaries, count, sum và unit ảnh hưởng percentile/SLO.
-6. **`up=1` không chứng minh mọi meter đều tồn tại.** Target health và metric completeness là hai kiểm tra khác nhau.
-7. **No Data, Error và Zero là ba trạng thái khác nhau.** Không tự động chuyển missing thành zero.
-8. **Test PromQL bằng fixture và promtool.** Kiểm tra syntax, expected values, alert lifecycle và recording rules.
-9. **Kiểm tra Grafana variables, units và alert state.** Panel có số liệu vẫn có thể sai semantics.
-10. **Tách instrumentation regression khỏi AI quality regression.** Coverage thấp hoặc evaluator lỗi làm kết luận quality không đáng tin.
-11. **Canary trước rollout rộng.** Theo dõi scrape, query, dashboard, alert, trace, quality và cardinality.
-12. **Chuẩn bị rollback và compatibility window.** Dual-publish chỉ tạm thời và có kế hoạch kết thúc.
+1. **Snapshot a baseline before upgrading.** Keep dependency inventories, scrape expositions, query results, dashboards, alert rules, and evaluation summaries.
+2. **A metric contract covers semantics, type, unit, labels, and lifecycle.** Identical metric names do not guarantee identical data.
+3. **Never guess exported names.** Inspect raw expositions from the running registry.
+4. **Verify labels and cardinality.** Label renames break queries; dynamic labels inflate series counts.
+5. **Verify histograms separately.** Bucket boundaries, counts, sums, and units govern percentiles/SLOs.
+6. **`up=1` does not prove every meter exists.** Target health and metric completeness are separate checks.
+7. **No Data, Error, and Zero are three distinct states.** Never auto-convert missing data into zero.
+8. **Test PromQL with fixtures and `promtool`.** Verify syntax, expected values, alert lifecycles, and recording rules.
+9. **Check Grafana variables, units, and alert states.** Panels showing numbers can still carry wrong semantics.
+10. **Separate instrumentation regressions from AI quality regressions.** Low coverage or evaluator failures render quality conclusions unreliable.
+11. **Canary before broad rollout.** Monitor scrapes, queries, dashboards, alerts, traces, quality, and cardinality.
+12. **Prepare rollbacks and compatibility windows.** Dual-publishing is temporary and must have a retirement plan.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot Reference — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): registry, meter filters và export.
+- [Spring Boot Reference — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): registries, meter filters, and exports.
 - [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): ChatClient/model/tool observations.
-- [Micrometer Reference — Prometheus](https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html): Prometheus registry và exposition.
-- [Micrometer Reference — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): histogram, SLO buckets và quantiles.
-- [Micrometer Reference — Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): meter naming/filtering và cardinality.
-- [Prometheus — Jobs and Instances](https://prometheus.io/docs/concepts/jobs_instances/): target scrape health và `up`.
-- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): rate, increase, absent và histogram_quantile.
-- [Prometheus — Recording Rules](https://prometheus.io/docs/prometheus/latest/configuration/recording_rules/): rule configuration và evaluation.
-- [Prometheus — Unit Testing Rules](https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/): promtool rule tests.
-- [Grafana — Alert rule evaluation](https://grafana.com/docs/grafana/latest/alerting/fundamentals/alert-rule-evaluation/): Pending, Firing, No Data và Error.
-- [Grafana — Dashboard JSON model](https://grafana.com/docs/grafana/latest/dashboards/build-dashboards/view-dashboard-json-model/): export và kiểm tra dashboard.
-- [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): trace context qua service/process boundaries.
+- [Micrometer Reference — Prometheus](https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html): Prometheus registry and exposition.
+- [Micrometer Reference — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): histograms, SLO buckets, and quantiles.
+- [Micrometer Reference — Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): meter naming/filtering and cardinality.
+- [Prometheus — Jobs and Instances](https://prometheus.io/docs/concepts/jobs_instances/): target scrape health and `up`.
+- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate`, `increase`, `absent`, and `histogram_quantile`.
+- [Prometheus — Recording Rules](https://prometheus.io/docs/prometheus/latest/configuration/recording_rules/): rule configuration and evaluation.
+- [Prometheus — Unit Testing Rules](https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/): `promtool` rule tests.
+- [Grafana — Alert rule evaluation](https://grafana.com/docs/grafana/latest/alerting/fundamentals/alert-rule-evaluation/): Pending, Firing, No Data, and Error.
+- [Grafana — Dashboard JSON model](https://grafana.com/docs/grafana/latest/dashboards/build-dashboards/view-dashboard-json-model/): exporting and inspecting dashboards.
+- [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): trace context across service/process boundaries.
 
-**Lưu ý phiên bản:** Spring AI observation names, Spring Boot Actuator behavior, Micrometer Prometheus naming, histogram export và Grafana alert state phụ thuộc phiên bản/cấu hình. Các metric `app.ai.*` và alert rules trong bài là ví dụ custom. Trước khi rollout, đối chiếu migration guide của đúng phiên bản và xác minh raw exposition, PromQL results, dashboard panels, notification delivery và trace context trong môi trường staging.
+**Version note:** Spring AI observation names, Spring Boot Actuator behavior, Micrometer Prometheus naming, histogram exports, and Grafana alert states depend on versions and configurations. The `app.ai.*` metrics and alert rules in this lesson are custom examples. Prior to rollout, consult migration guides for your exact versions and verify raw expositions, PromQL results, dashboard panels, notification delivery, and trace context in staging.

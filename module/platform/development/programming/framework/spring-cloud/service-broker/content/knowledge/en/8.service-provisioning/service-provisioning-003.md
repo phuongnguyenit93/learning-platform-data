@@ -1,24 +1,24 @@
-# Cài đặt createServiceInstance() trong ServiceInstanceService
+# Implementing createServiceInstance() in ServiceInstanceService
 
-Trong Open Service Broker API (OSB API), thao tác provision bắt đầu khi nền tảng yêu cầu broker tạo một service instance theo service và plan đã chọn. Với Spring Cloud Open Service Broker, phần xử lý yêu cầu này được triển khai qua phương thức createServiceInstance() trong ServiceInstanceService. Đây là điểm nối giữa hợp đồng HTTP của OSB API và nghiệp vụ cấp phát tài nguyên thực tế.
+In the Open Service Broker API (OSB API), the provision operation begins when the platform asks the broker to create a service instance according to the selected service and plan. With Spring Cloud Open Service Broker, this request handling is implemented via the createServiceInstance() method in ServiceInstanceService. This is the bridge between the OSB API HTTP contract and actual resource provisioning logic.
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, phương thức này cần phối hợp nhiều việc: xác thực service và plan, kiểm tra parameters, bảo đảm idempotency, ghi nhận trạng thái, gọi API nhà cung cấp, xử lý đồng bộ hoặc bất đồng bộ và tạo response đúng hợp đồng. Một handler chỉ gọi API tạo database rồi trả thành công sẽ chưa đủ an toàn cho môi trường cloud, vì request có thể được gửi lại, provider có thể timeout và tiến trình broker có thể dừng giữa chừng.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, this method needs to coordinate several responsibilities: validating the service and plan, checking parameters, ensuring idempotency, recording state, calling the provider API, handling synchronous or asynchronous execution, and returning a contract-compliant response. A handler that simply calls a database creation API and returns success is not safe enough for cloud environments, because requests can be resent, providers can time out, and broker processes can stop mid-flight.
 
-Bài học này đi từ hợp đồng của request đến cấu trúc triển khai, ví dụ Java với Reactor, quản lý trạng thái và operation, xử lý lỗi, kiểm thử và các tình huống vận hành thường gặp.
+This lesson walks from the request contract to the implementation structure, Java examples with Reactor, state and operation management, error handling, testing, and common operational scenarios.
 
-## 1. Vị trí của createServiceInstance() trong luồng provision
+## 1. Position of createServiceInstance() in the Provision Flow
 
-Một luồng provision cơ bản diễn ra như sau:
+A basic provision flow proceeds as follows:
 
-1. Người dùng chọn một service và plan trên nền tảng.
-2. Nền tảng gửi request đến endpoint tạo service instance của broker.
-3. Spring Cloud Open Service Broker nhận request HTTP, chuyển dữ liệu thành CreateServiceInstanceRequest và gọi ServiceInstanceService.
-4. Handler kiểm tra yêu cầu, tạo bản ghi instance hoặc tìm bản ghi đã tồn tại.
-5. Broker gọi provider adapter để tạo tài nguyên.
-6. Broker lưu kết quả, trạng thái và thông tin operation nếu có.
-7. Handler trả CreateServiceInstanceResponse để framework ánh xạ thành response OSB API.
+1. A user selects a service and plan on the platform.
+2. The platform sends a request to the broker's service instance creation endpoint.
+3. Spring Cloud Open Service Broker receives the HTTP request, converts the payload into CreateServiceInstanceRequest, and invokes ServiceInstanceService.
+4. The handler validates the request and creates an instance record or looks up an existing one.
+5. The broker calls the provider adapter to create the resource.
+6. The broker stores the result, state, and operation details if applicable.
+7. The handler returns CreateServiceInstanceResponse so the framework maps it to an OSB API response.
 
-Endpoint OSB API v2 có dạng:
+The OSB API v2 endpoint has the form:
 
 ~~~http
 PUT /v2/service_instances/{instance_id}
@@ -26,7 +26,7 @@ Content-Type: application/json
 Accept: application/json
 ~~~
 
-Ví dụ request:
+Example request:
 
 ~~~json
 {
@@ -46,131 +46,131 @@ Ví dụ request:
 }
 ~~~
 
-Các trường quan trọng:
+Key fields:
 
-| Trường | Ý nghĩa | Cách handler sử dụng |
+| Field | Meaning | How the handler uses it |
 |---|---|---|
-| instance_id | Định danh service instance do nền tảng cung cấp trong URL | Khóa idempotency và khóa tra cứu instance |
-| service_id | ID service trong catalog | Xác định loại tài nguyên cần cấp phát |
-| plan_id | ID plan thuộc service | Chọn cấu hình và giới hạn tài nguyên |
-| organization_guid | Định danh tổ chức trên nền tảng | Lưu quan hệ sở hữu và áp dụng chính sách |
-| space_guid | Định danh space hoặc phạm vi triển khai | Phân vùng tài nguyên theo nền tảng |
-| parameters | Tham số riêng của yêu cầu provision | Xác thực schema và chuyển cho provider adapter |
-| context | Metadata do nền tảng gửi theo hợp đồng | Điều chỉnh tích hợp theo nền tảng khi cần |
+| instance_id | Platform-provided service instance identifier in the URL | Idempotency key and instance lookup key |
+| service_id | Service ID in the catalog | Identifies the resource type to provision |
+| plan_id | Plan ID belonging to the service | Selects configuration and resource limits |
+| organization_guid | Organization identifier on the platform | Stores ownership relationship and applies policies |
+| space_guid | Space or deployment scope identifier | Partitions resources by platform scope |
+| parameters | Parameters specific to the provision request | Schema validation and forwarding to the provider adapter |
+| context | Metadata sent by the platform per contract | Adjusts integration behavior per platform when needed |
 
-Request còn có thể mang các header hoặc query parameter theo phiên bản OSB API, bao gồm thông tin cho biết client có chấp nhận thao tác bất đồng bộ hay không. Spring Cloud Open Service Broker chuyển ngữ cảnh đó vào request object. Hãy kiểm tra API của đúng phiên bản thư viện đang dùng để xác nhận tên accessor và cách framework ánh xạ dữ liệu.
+The request may also carry headers or query parameters depending on the OSB API version, including information indicating whether the client accepts asynchronous operations. Spring Cloud Open Service Broker transfers that context into the request object. Check the API of the exact library version in use to confirm accessor names and how the framework maps data.
 
-## 2. ServiceInstanceService và trách nhiệm của handler
+## 2. ServiceInstanceService and Handler Responsibilities
 
-ServiceInstanceService là abstraction ở tầng service của Spring Cloud Open Service Broker. Ứng dụng cung cấp implementation để xử lý vòng đời service instance. Tùy phiên bản thư viện, interface có thể yêu cầu thêm các phương thức lấy instance, update, delete hoặc truy vấn last operation.
+ServiceInstanceService is the service-layer abstraction in Spring Cloud Open Service Broker. The application provides an implementation to handle the service instance lifecycle. Depending on the library version, the interface may also require methods to retrieve, update, delete an instance, or query last operation.
 
-Về mặt trách nhiệm, createServiceInstance() nên điều phối nghiệp vụ cấp phát thay vì chứa toàn bộ chi tiết HTTP hoặc logic của nhà cung cấp.
+In terms of responsibility, createServiceInstance() should orchestrate provisioning business logic rather than holding all HTTP details or provider-specific logic.
 
-Một cách chia lớp thường dùng:
+A common layering approach:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| ServiceInstanceService implementation | Điều phối quy trình provision và tạo response OSB |
-| Catalog/Plan registry | Tra cứu service, plan, capability và schema đã công bố |
-| Provisioning policy | Kiểm tra quyền, giới hạn và quy tắc cấp phát |
-| ServiceInstanceRepository | Lưu và đọc trạng thái instance |
-| OperationRepository | Lưu operation bất đồng bộ và trạng thái xử lý |
-| Provider adapter | Gọi API quản trị của database, cache hoặc dịch vụ cloud |
-| Idempotency component | Nhận diện request lặp và xử lý xung đột |
-| Worker hoặc message consumer | Tiếp tục thao tác dài sau khi request được chấp nhận |
+| ServiceInstanceService implementation | Orchestrates the provisioning workflow and builds the OSB response |
+| Catalog/Plan registry | Looks up published services, plans, capabilities, and schemas |
+| Provisioning policy | Checks permissions, limits, and provisioning rules |
+| ServiceInstanceRepository | Stores and reads instance state |
+| OperationRepository | Stores asynchronous operations and processing state |
+| Provider adapter | Calls the management API of a database, cache, or cloud service |
+| Idempotency component | Detects duplicate requests and handles conflicts |
+| Worker or message consumer | Continues long-running operations after the request is accepted |
 
-Một handler gọn giúp dễ kiểm thử và giúp thay đổi nhà cung cấp mà không phải viết lại hợp đồng OSB API.
+A clean handler makes testing easier and lets you swap providers without rewriting the OSB API contract.
 
-## 3. Thiết kế dữ liệu trước khi viết phương thức
+## 3. Designing Data Before Writing the Method
 
-Trước khi gọi provider, broker cần có nơi lưu trạng thái của instance. Không nên chỉ dựa vào biến trong bộ nhớ của tiến trình, vì broker có thể khởi động lại hoặc chạy nhiều replica.
+Before calling the provider, the broker needs a place to store instance state. Do not rely solely on in-process memory variables, because the broker can restart or run multiple replicas.
 
-Một bản ghi service instance có thể chứa:
+A service instance record may contain:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 |---|---|
-| instanceId | ID do nền tảng gửi |
-| serviceId | Service đã chọn |
-| planId | Plan được cấp phát |
-| organizationGuid, spaceGuid | Phạm vi sở hữu |
-| parameters | Tham số đã chuẩn hóa, đã loại dữ liệu nhạy cảm nếu không cần lưu |
-| requestFingerprint | Dấu vân tay của request để phát hiện retry xung đột |
-| state | Trạng thái vòng đời |
-| providerResourceId | ID tài nguyên do provider trả về |
-| operationId | Operation đang theo dõi nếu có |
-| createdAt, updatedAt | Thời điểm tạo và cập nhật |
-| lastErrorCode | Mã lỗi an toàn để đối soát |
+| instanceId | Platform-sent ID |
+| serviceId | Selected service |
+| planId | Provisioned plan |
+| organizationGuid, spaceGuid | Ownership scope |
+| parameters | Normalized parameters, stripped of sensitive data if not needed for storage |
+| requestFingerprint | Fingerprint of the request to detect conflicting retries |
+| state | Lifecycle state |
+| providerResourceId | Resource ID returned by the provider |
+| operationId | Tracked operation if applicable |
+| createdAt, updatedAt | Creation and update timestamps |
+| lastErrorCode | Safe error code for reconciliation |
 
-Bảng operation có thể lưu operationId, instanceId, operationType, state, providerOperationId, startedAt, updatedAt và thông tin lỗi đã được làm sạch.
+The operation table can store operationId, instanceId, operationType, state, providerOperationId, startedAt, updatedAt, and sanitized error details.
 
-Một state machine rút gọn:
+A simplified state machine:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> PROVISIONING: yêu cầu mới được ghi nhận
-    PROVISIONING --> SUCCEEDED: provider xác nhận tạo xong
-    PROVISIONING --> FAILED: lỗi cuối cùng
-    PROVISIONING --> PROVISIONING: đang chờ hoặc retry an toàn
-    SUCCEEDED --> DEPROVISIONING: yêu cầu thu hồi
-    FAILED --> PROVISIONING: retry có kiểm soát
-    DEPROVISIONING --> DEPROVISIONED: thu hồi hoàn tất
+    [*] --> PROVISIONING: new request recorded
+    PROVISIONING --> SUCCEEDED: provider confirms creation complete
+    PROVISIONING --> FAILED: terminal error
+    PROVISIONING --> PROVISIONING: waiting or safe retry
+    SUCCEEDED --> DEPROVISIONING: deprovision request
+    FAILED --> PROVISIONING: controlled retry
+    DEPROVISIONING --> DEPROVISIONED: deprovision complete
 ~~~
 
-Không phải mọi trạng thái trong sơ đồ đều là trạng thái OSB API bắt buộc. Đây là mô hình nội bộ để broker điều phối và phục hồi công việc. Response gửi ra nền tảng phải ánh xạ trạng thái nội bộ theo hợp đồng giao thức.
+Not every state in the diagram is a mandatory OSB API state. This is an internal model for the broker to coordinate and recover work. Responses sent to the platform must map internal states according to the protocol contract.
 
-## 4. Các bước xử lý createServiceInstance()
+## 4. Processing Steps in createServiceInstance()
 
-Một implementation đáng tin cậy có thể chia quy trình thành các bước sau.
+A reliable implementation can split the workflow into the following steps.
 
-### Bước 1: Xác thực service và plan
+### Step 1: Validate the Service and Plan
 
-Tra cứu serviceId và planId trong catalog nội bộ. Kiểm tra plan thuộc đúng service, đang cho phép tạo instance mới và có provider profile hợp lệ.
+Look up serviceId and planId in the internal catalog. Verify that the plan belongs to the right service, is currently open for creating new instances, and has a valid provider profile.
 
-Không tin rằng request hợp lệ chỉ vì nền tảng đã lấy catalog trước đó. Catalog có thể đã thay đổi hoặc client có thể gửi request trực tiếp.
+Do not assume a request is valid merely because the platform fetched the catalog earlier. The catalog may have changed, or a client may send a request directly.
 
-Các điều kiện cần kiểm tra:
+Conditions to verify:
 
-- Service tồn tại và đang được cung cấp.
-- Plan tồn tại và thuộc service đó.
-- Plan được bật cho provision mới.
-- Capability provision được triển khai.
-- Provider adapter và cấu hình cần thiết đã sẵn sàng.
+- The service exists and is actively offered.
+- The plan exists and belongs to that service.
+- The plan is enabled for new provisioning.
+- The provision capability is implemented.
+- The provider adapter and required configuration are ready.
 
-### Bước 2: Xác thực parameters và context
+### Step 2: Validate Parameters and Context
 
-Kiểm tra kiểu dữ liệu, trường bắt buộc, giới hạn, enum, độ dài và quan hệ giữa các tham số. Ví dụ storage_gb phải nằm trong khoảng của plan; database_name phải thỏa quy tắc đặt tên.
+Check data types, required fields, limits, enums, lengths, and cross-parameter relationships. For example, storage_gb must fall within the plan's range; database_name must satisfy naming rules.
 
-Context có thể giúp broker nhận biết nền tảng hoặc thông tin tổ chức, nhưng không nên xem context là bằng chứng xác thực danh tính. Xác thực và phân quyền phải được thực hiện ở lớp bảo mật của broker dựa trên cơ chế tin cậy.
+Context can help the broker identify platform or organization information, but context should not be treated as proof of identity authentication. Authentication and authorization must be performed at the broker's security layer based on trusted mechanisms.
 
-Chỉ chuyển các trường được cho phép đến provider adapter. Không chuyển nguyên object request sang provider một cách thiếu kiểm soát.
+Forward only permitted fields to the provider adapter. Do not pass the raw request object straight to the provider without control.
 
-### Bước 3: Tạo fingerprint và kiểm tra idempotency
+### Step 3: Compute Fingerprint and Check Idempotency
 
-OSB API dùng instance_id do nền tảng cấp để định danh yêu cầu provision. Nền tảng có thể retry cùng request nếu timeout hoặc mất kết nối. Broker phải tránh tạo hai database chỉ vì cùng một request được gửi lại.
+The OSB API uses the platform-assigned instance_id to identify a provision request. The platform may retry the same request on timeout or connection loss. The broker must prevent creating two databases just because the same request was resent.
 
-Fingerprint nên được tạo từ dữ liệu có ý nghĩa đối với cấp phát, chẳng hạn serviceId, planId, organizationGuid, spaceGuid và parameters đã chuẩn hóa. Cần chuẩn hóa thứ tự key, kiểu dữ liệu và giá trị mặc định trước khi băm.
+The fingerprint should be computed from data meaningful to provisioning, such as serviceId, planId, organizationGuid, spaceGuid, and normalized parameters. Key ordering, data types, and default values must be normalized before hashing.
 
-Quy tắc xử lý:
+Handling rules:
 
-- Chưa có instanceId: bắt đầu quy trình tạo mới.
-- Đã có instanceId với fingerprint giống nhau và đang PROVISIONING: trả lại cùng operation hoặc kết quả đang xử lý.
-- Đã có instanceId với fingerprint giống nhau và đã SUCCEEDED: trả kết quả hiện hữu theo quy tắc idempotent.
-- Đã có instanceId nhưng fingerprint khác: từ chối xung đột, không thay đổi tài nguyên hiện tại.
-- Bản ghi ở trạng thái FAILED: áp dụng chính sách retry hoặc reconciliation có kiểm soát; không tự tạo tài nguyên mới nếu chưa xác định kết quả lần trước.
+- No instanceId yet: start the new creation flow.
+- Existing instanceId with identical fingerprint and state PROVISIONING: return the same operation or in-progress result.
+- Existing instanceId with identical fingerprint and state SUCCEEDED: return the existing result per idempotency rules.
+- Existing instanceId with a different fingerprint: reject with a conflict; do not alter the existing resource.
+- Record in FAILED state: apply controlled retry or reconciliation policy; do not blindly create a new resource without determining the previous attempt's outcome.
 
-Cơ sở dữ liệu cần unique constraint trên instanceId. Việc chỉ kiểm tra tồn tại rồi mới insert trong hai câu lệnh riêng có thể tạo race condition khi hai request đồng thời cùng đi vào.
+The database needs a unique constraint on instanceId. Simply checking existence and then inserting in two separate statements can cause a race condition when two requests enter concurrently.
 
-### Bước 4: Ghi nhận yêu cầu trước khi gọi provider
+### Step 4: Record the Request Before Calling the Provider
 
-Sau khi xác thực, broker tạo bản ghi instance với trạng thái PROVISIONING và operation tương ứng nếu cần. Việc ghi nhận phải có tính nguyên tử trong database.
+After validation, the broker creates an instance record in the PROVISIONING state and a corresponding operation if needed. Recording must be atomic in the database.
 
-Không giữ transaction database mở trong khi chờ một API cloud chạy lâu. Một transaction ngắn để reserve instance và ghi outbox event thường an toàn hơn. Worker đọc outbox, gọi provider và cập nhật trạng thái sau đó.
+Do not hold a database transaction open while waiting on a long-running cloud API. A short transaction to reserve the instance and write an outbox event is usually safer. A worker reads the outbox, calls the provider, and updates the state afterward.
 
-Nếu provider hỗ trợ idempotency key, dùng một khóa ổn định gắn với instanceId hoặc operationId. Nhờ vậy, khi broker timeout sau khi provider đã tạo tài nguyên, lần retry có thể truy vấn hoặc tiếp tục cùng yêu cầu thay vì tạo thêm tài nguyên.
+If the provider supports an idempotency key, use a stable key tied to instanceId or operationId. That way, if the broker times out after the provider already created the resource, a retry can query or resume the same request instead of creating another resource.
 
-### Bước 5: Gọi provider adapter
+### Step 5: Call the Provider Adapter
 
-Provider adapter nhận một command nội bộ đã xác thực, ví dụ:
+The provider adapter receives a validated internal command, for example:
 
 ~~~java
 public record ProvisionCommand(
@@ -184,21 +184,21 @@ public record ProvisionCommand(
 ) {}
 ~~~
 
-Adapter chịu trách nhiệm chuyển command thành request API cụ thể của nhà cung cấp. Nó không nên phụ thuộc vào CreateServiceInstanceRequest của OSB ở mọi lớp, vì như vậy logic provider sẽ bị gắn chặt với framework.
+The adapter is responsible for translating the command into the provider's specific API request. It should not depend on OSB's CreateServiceInstanceRequest across every layer, as doing so tightly couples provider logic to the framework.
 
-Kết quả adapter nên đủ để broker lưu providerResourceId, endpoint tham chiếu và trạng thái cấp phát. Secrets cần được lưu ở kho bí mật hoặc mã hóa theo chính sách, không đưa vào log hoặc response ngoài ý muốn.
+The adapter's result should give the broker enough to store providerResourceId, reference endpoints, and provisioning status. Secrets must be stored in a secret store or encrypted per policy, never written to logs or unintended responses.
 
-### Bước 6: Trả response phù hợp với trạng thái
+### Step 6: Return a Response Matching the State
 
-Nếu provider tạo tài nguyên xong trong thời gian xử lý request, broker lưu trạng thái SUCCEEDED và trả response thành công đồng bộ.
+If the provider finishes creating the resource within the request window, the broker saves the SUCCEEDED state and returns a synchronous success response.
 
-Nếu cần xử lý bất đồng bộ và client đã chấp nhận, broker trả response cho biết thao tác đang được xử lý, kèm operation ID ổn định để nền tảng gọi last operation.
+If asynchronous processing is required and the client accepted it, the broker returns a response indicating the operation is in progress, accompanied by a stable operation ID for the platform to call last operation.
 
-Nếu client không chấp nhận bất đồng bộ mà broker không thể hoàn thành đồng bộ, broker phải trả lỗi theo hợp đồng OSB API cho trường hợp cần xử lý bất đồng bộ. Không được trả thành công trước khi tài nguyên thực sự được tạo.
+If the client does not accept asynchronous processing and the broker cannot finish synchronously, the broker must return an error per the OSB API contract for cases requiring async processing. Never return success before the resource is actually created.
 
-## 5. Ví dụ implementation với Spring Cloud Open Service Broker
+## 5. Implementation Example with Spring Cloud Open Service Broker
 
-Đoạn mã sau minh họa cấu trúc triển khai theo API reactive thường dùng của Spring Cloud Open Service Broker. Tên accessor, constructor, builder và kiểu trả về cụ thể cần đối chiếu với phiên bản dependency của dự án; các interface repository và provider trong ví dụ là abstraction do ứng dụng định nghĩa.
+The following snippet illustrates an implementation structure using Spring Cloud Open Service Broker's common reactive API. Exact accessors, constructors, builders, and return types must be verified against your project's dependency version; the repository and provider interfaces in the example are application-defined abstractions.
 
 ~~~java
 @Service
@@ -273,13 +273,13 @@ public class DatabaseServiceInstanceService
 }
 ~~~
 
-Đây là skeleton để minh họa ranh giới và luồng xử lý, không phải một lớp có thể biên dịch độc lập khi chưa định nghĩa các abstraction của ứng dụng. Đặc biệt, hãy xác minh chữ ký ServiceInstanceService, accessor asyncAccepted và các builder method theo đúng phiên bản Spring Cloud Open Service Broker đang sử dụng.
+This is a skeleton to illustrate boundaries and processing flow, not a standalone compilable class without defining the application abstractions. In particular, verify the ServiceInstanceService signature, the asyncAccepted accessor, and builder methods against the exact Spring Cloud Open Service Broker version you are using.
 
-Handler không tự gọi subscribe() để chạy nền. Nó trả về Mono cho framework quản lý subscription. Công việc bất đồng bộ cần được ghi bền vững và chuyển cho worker hoặc message consumer. Nếu gọi subscribe() tùy tiện bên trong handler, lỗi có thể bị tách khỏi response, request có thể mất theo tiến trình và khó kiểm soát backpressure.
+The handler does not call subscribe() itself to run in the background. It returns a Mono for the framework to manage subscription. Asynchronous work must be durably persisted and handed off to a worker or message consumer. Calling subscribe() arbitrarily inside a handler can detach errors from the response, lose requests if the process exits, and make backpressure hard to control.
 
-### Coordinator điều phối tạo instance
+### Coordinator Orchestrating Instance Creation
 
-Coordinator có thể trả về một kết quả nội bộ:
+The coordinator can return an internal result:
 
 ~~~java
 public record ProvisioningResult(
@@ -289,7 +289,7 @@ public record ProvisioningResult(
 ) {}
 ~~~
 
-Một triển khai khái niệm:
+A conceptual implementation:
 
 ~~~java
 public Mono<ProvisioningResult> create(
@@ -337,47 +337,47 @@ public Mono<ProvisioningResult> create(
 }
 ~~~
 
-Đoạn code này cũng là pseudocode: kiểu repository, reservation và exception thuộc ứng dụng. Trong hệ thống thật, cần bảo đảm reservation được commit trước khi worker xử lý; outbox event và bản ghi operation nên được ghi trong cùng transaction. Đường đồng bộ cần có timeout và cơ chế reconciliation nếu provider đã tạo tài nguyên nhưng phản hồi bị mất.
+This snippet is also pseudocode: repository, reservation, and exception types belong to the application. In a real system, ensure the reservation is committed before the worker processes it; the outbox event and operation record should be written in the same transaction. The synchronous path needs timeouts and reconciliation if the provider created the resource but the response was lost.
 
-## 6. Đồng bộ và bất đồng bộ: chọn theo thời gian cấp phát
+## 6. Synchronous vs. Asynchronous: Choosing by Provisioning Duration
 
-Không phải mọi thao tác provision đều cần bất đồng bộ. Nếu provider có thể tạo tài nguyên nhanh và broker có thể hoàn thành trong thời gian request hợp lý, xử lý đồng bộ giúp luồng đơn giản hơn.
+Not every provision operation needs to be asynchronous. If the provider can create the resource quickly and the broker can finish within a reasonable request window, synchronous processing keeps the flow simpler.
 
-Nên dùng bất đồng bộ khi:
+Use asynchronous processing when:
 
-- Provider cần nhiều bước hoặc thời gian tạo tài nguyên dài.
-- Quá trình phải chờ scheduler, network hoặc hệ thống phê duyệt.
-- API nhà cung cấp trả operation ID và yêu cầu polling.
-- Thời gian xử lý có thể vượt timeout của gateway hoặc nền tảng.
+- The provider requires multiple steps or a long resource creation time.
+- The process must wait on a scheduler, network, or approval system.
+- The provider API returns an operation ID and requires polling.
+- Processing time may exceed gateway or platform timeouts.
 
-Với thao tác bất đồng bộ, quy trình nên là:
+For asynchronous operations, the workflow should be:
 
-1. Ghi service instance ở trạng thái PROVISIONING.
-2. Tạo operation ID và lưu trạng thái operation.
-3. Ghi outbox event trong cùng transaction.
-4. Trả response async cho nền tảng nếu request cho phép.
-5. Worker lấy event và gọi provider.
-6. Worker cập nhật providerResourceId và trạng thái cuối.
-7. Nền tảng gọi last operation để nhận trạng thái theo hợp đồng.
+1. Persist the service instance in PROVISIONING state.
+2. Generate an operation ID and persist the operation state.
+3. Write an outbox event in the same transaction.
+4. Return an async response to the platform if the request permits it.
+5. A worker picks up the event and calls the provider.
+6. The worker updates providerResourceId and the terminal state.
+7. The platform calls last operation to receive status per contract.
 
-Một response async thường cần thể hiện cờ async và operation identifier. Framework sẽ ánh xạ response object sang HTTP response theo OSB API. Không tự đặt HTTP status hoặc cấu trúc JSON riêng nếu framework đã quản lý phần giao thức.
+An async response typically needs to set the async flag and the operation identifier. The framework maps the response object to an HTTP response per the OSB API. Do not manually set custom HTTP statuses or JSON structures when the framework manages the protocol layer.
 
-Nếu nền tảng không chấp nhận bất đồng bộ, broker cần hoàn thành đồng bộ hoặc trả lỗi thích hợp theo OSB API. Không được đưa công việc vào hàng đợi rồi trả response đồng bộ thành công khi chưa có tài nguyên.
+If the platform does not accept asynchronous execution, the broker must either complete synchronously or return an appropriate error per the OSB API. Never enqueue work and return a synchronous success response before the resource exists.
 
-## 7. Idempotency và xử lý request đồng thời
+## 7. Idempotency and Handling Concurrent Requests
 
-Idempotency là yêu cầu cốt lõi của createServiceInstance(). Nền tảng có thể gửi lại request do timeout, retry tự động hoặc mất response. Broker phải bảo đảm một instance ID không tạo ra nhiều tài nguyên ngoài ý muốn.
+Idempotency is a core requirement of createServiceInstance(). The platform may resend requests due to timeouts, automatic retries, or lost responses. The broker must ensure one instance ID does not create multiple unintended resources.
 
-Một chiến lược có thể gồm:
+A strategy can include:
 
-- Unique constraint trên instanceId.
-- Fingerprint của nội dung request đã chuẩn hóa.
-- Transaction reserve trước khi gọi provider.
-- Idempotency key ổn định gửi đến provider nếu API hỗ trợ.
-- Operation record có unique constraint cho operation logic tương ứng.
-- Cơ chế kiểm tra trạng thái provider khi kết quả lần trước không rõ ràng.
+- A unique constraint on instanceId.
+- A fingerprint of the normalized request payload.
+- A reservation transaction before calling the provider.
+- A stable idempotency key sent to the provider if the API supports it.
+- An operation record with a unique constraint for the corresponding logical operation.
+- A mechanism to check provider status when the previous attempt's outcome is unknown.
 
-Tình huống hai request đồng thời:
+Concurrent two-request scenario:
 
 ~~~mermaid
 sequenceDiagram
@@ -402,120 +402,119 @@ sequenceDiagram
     B2-->>P: Existing operation/result
 ~~~
 
-Node B không được coi unique constraint conflict là lỗi cấp phát ngay lập tức. Nó cần đọc lại bản ghi đã tồn tại và so sánh fingerprint. Nếu cùng request, trả trạng thái hiện có. Nếu request khác nội dung, trả lỗi xung đột theo quy tắc broker.
+Node B must not treat a unique constraint conflict as an immediate provisioning failure. It must re-read the existing record and compare fingerprints. If it is the same request, return the existing state. If the request content differs, return a conflict error per broker rules.
 
-Nếu provider không hỗ trợ idempotency key, broker cần chiến lược reconciliation: tra cứu tài nguyên theo external reference hoặc tag ổn định trước khi gửi lệnh tạo lại. Không có cách nào bảo đảm exactly-once tuyệt đối giữa hai hệ thống độc lập chỉ bằng một transaction database; thiết kế cần chịu được retry và phát hiện trạng thái không chắc chắn.
+If the provider does not support idempotency keys, the broker needs a reconciliation strategy: look up the resource by external reference or stable tag before issuing a create command again. There is no way to guarantee absolute exactly-once semantics across two independent systems using only a database transaction; the design must tolerate retries and detect uncertain states.
 
-## 8. Quản lý lỗi và ánh xạ sang OSB API
+## 8. Error Management and Mapping to the OSB API
 
-Lỗi trong createServiceInstance() cần được phân loại để nền tảng nhận được phản hồi phù hợp và vận hành có thể khắc phục.
+Errors in createServiceInstance() must be categorized so the platform receives an appropriate response and operations can remediate issues.
 
-| Loại lỗi | Ví dụ | Cách xử lý |
+| Error type | Example | Handling approach |
 |---|---|---|
-| Request không hợp lệ | Parameters sai schema | Từ chối với lỗi client có ý nghĩa |
-| Service/plan không hợp lệ | ID không tồn tại hoặc plan không thuộc service | Từ chối, không gọi provider |
-| Không đủ quyền | Tenant không được dùng plan | Từ chối và ghi nhận mã lỗi an toàn |
-| Xung đột idempotency | Cùng instance ID nhưng request khác | Trả lỗi xung đột, giữ nguyên instance cũ |
-| Provider từ chối | Quota hoặc cấu hình không hợp lệ | Ánh xạ thành lỗi nghiệp vụ phù hợp |
-| Provider tạm thời không khả dụng | Timeout, 429 hoặc 5xx | Retry có giới hạn hoặc giữ operation ở trạng thái chờ |
-| Kết quả không xác định | Timeout sau khi provider có thể đã tạo tài nguyên | Reconcile trước khi tạo lại |
-| Lỗi nội bộ | Database hoặc serializer lỗi | Trả lỗi server, log correlation ID |
+| Invalid request | Parameters fail schema | Reject with a meaningful client error |
+| Invalid service/plan | Nonexistent ID or plan does not belong to service | Reject without calling the provider |
+| Insufficient permissions | Tenant is not allowed to use the plan | Reject and record a safe error code |
+| Idempotency conflict | Same instance ID with different request | Return conflict error; keep the existing instance intact |
+| Provider rejection | Invalid quota or configuration | Map to an appropriate business error |
+| Provider temporarily unavailable | Timeout, 429, or 5xx | Bounded retry or keep operation in waiting state |
+| Indeterminate outcome | Timeout after provider may have created resource | Reconcile before recreating |
+| Internal error | Database or serializer failure | Return server error; log correlation ID |
 
-Không trả stack trace, access token, password hoặc nội dung bí mật từ provider cho nền tảng. Log nên chứa instanceId, operationId, provider request ID và mã lỗi đã làm sạch, không chứa credential.
+Do not return stack traces, access tokens, passwords, or secret provider content to the platform. Logs should contain instanceId, operationId, provider request ID, and sanitized error codes, without credentials.
 
-Cần phân biệt lỗi có thể retry và lỗi cuối cùng. Retry phải có backoff, jitter, giới hạn số lần và cơ chế dead-letter hoặc cảnh báo. Khi provider trả rate limit, tôn trọng thời gian chờ nếu API có cung cấp.
+Distinguish retryable errors from terminal errors. Retries must use backoff, jitter, a retry limit, and a dead-letter or alerting mechanism. When the provider returns a rate limit, honor the retry delay if provided by the API.
 
-## 9. Giao dịch, outbox và phục hồi sau sự cố
+## 9. Transactions, Outbox, and Crash Recovery
 
-Một transaction database không thể bao trùm an toàn cả thao tác ghi dữ liệu nội bộ và một lời gọi HTTP đến provider. Nếu broker giữ transaction trong lúc gọi provider, lock có thể kéo dài và gây nghẽn. Nếu gọi provider trước rồi mới ghi database, tiến trình có thể dừng sau khi provider tạo tài nguyên nhưng trước khi broker lưu kết quả.
+A single database transaction cannot safely span both internal data writes and an HTTP call to a provider. If the broker holds a transaction open while calling the provider, locks can linger and cause contention. If it calls the provider first and writes to the database afterward, the process might crash after the provider creates the resource but before the broker saves the result.
 
-Mẫu outbox giúp thu hẹp khoảng trống này:
+The outbox pattern helps close this gap:
 
-1. Trong một transaction ngắn, insert service instance, operation và outbox event.
-2. Commit transaction.
-3. Worker đọc outbox event chưa xử lý.
-4. Worker gọi provider với idempotency key ổn định.
-5. Worker lưu kết quả và đánh dấu event đã xử lý.
-6. Nếu worker dừng, event chưa hoàn tất có thể được xử lý lại.
+1. In a short transaction, insert the service instance, operation, and outbox event.
+2. Commit the transaction.
+3. A worker reads unprocessed outbox events.
+4. The worker calls the provider with a stable idempotency key.
+5. The worker saves the result and marks the event processed.
+6. If the worker stops, incomplete events can be reprocessed.
 
-Outbox thường cho bảo đảm giao nhận ít nhất một lần. Do đó worker và provider adapter vẫn phải idempotent. Một worker có thể xử lý lại event sau khi provider đã thành công nhưng broker chưa kịp ghi kết quả.
+Outbox typically provides at-least-once delivery semantics. Therefore, workers and provider adapters must still be idempotent. A worker may reprocess an event after the provider succeeded but before the broker persisted the result.
 
-Định kỳ cần có tác vụ reconciliation để tìm:
+Periodically run a reconciliation job to find:
 
-- Instance ở PROVISIONING quá lâu.
-- Operation không được cập nhật trong thời gian quy định.
-- Tài nguyên provider tồn tại nhưng thiếu bản ghi broker.
-- Bản ghi broker báo thành công nhưng tài nguyên provider không còn.
-- Event outbox bị lỗi hoặc retry vượt ngưỡng.
+- Instances stuck in PROVISIONING for too long.
+- Operations not updated within the expected window.
+- Provider resources that exist without a broker record.
+- Broker records reporting success while the provider resource no longer exists.
+- Outbox events that failed or exceeded retry thresholds.
 
-Quy trình phục hồi phải có audit trail để người vận hành biết ai yêu cầu, request nào, provider nào và hành động khắc phục đã diễn ra.
+Recovery procedures must maintain an audit trail so operators know who requested it, which request, which provider, and what remediation took place.
 
-## 10. Bảo mật trong quá trình provision
+## 10. Security During Provisioning
 
-Provision có thể tạo tài nguyên tính phí và quyền truy cập mới, vì vậy handler cần bảo vệ cả request lẫn thông tin gửi đến provider.
+Provisioning can create billable resources and new access privileges, so the handler must protect both incoming requests and data sent to the provider.
 
-- Xác thực nền tảng gọi broker bằng cơ chế bảo mật được triển khai, chẳng hạn TLS và xác thực phù hợp.
-- Phân quyền theo tenant, organization, space và chính sách sử dụng service.
-- Kiểm tra parameters theo allowlist; không chuyển các trường tùy ý đến provider.
-- Dùng service account có quyền tối thiểu cần thiết.
-- Mã hóa dữ liệu nhạy cảm khi lưu; dùng secret manager cho credentials.
-- Không ghi password, token hoặc secret vào log, trace hay error message.
-- Giới hạn kích thước request và kiểm tra dữ liệu đầu vào để giảm rủi ro lạm dụng.
-- Gắn correlation ID và audit event để truy vết mà không làm lộ dữ liệu bí mật.
+- Authenticate platforms calling the broker using the deployed security mechanism, such as TLS and appropriate authentication.
+- Authorize by tenant, organization, space, and service usage policies.
+- Validate parameters against an allowlist; do not pass arbitrary fields to the provider.
+- Use a service account with least-privilege permissions.
+- Encrypt sensitive data at rest; use a secret manager for credentials.
+- Never write passwords, tokens, or secrets into logs, traces, or error messages.
+- Bound request sizes and validate input data to reduce abuse risk.
+- Attach correlation IDs and audit events for traceability without exposing secrets.
 
-Không nên tin organizationGuid hoặc spaceGuid trong payload như một bằng chứng quyền hạn độc lập. Broker cần đối chiếu với danh tính đã xác thực hoặc ngữ cảnh tin cậy mà nền tảng cung cấp theo mô hình tích hợp.
+Do not trust organizationGuid or spaceGuid in the payload as standalone proof of authorization. The broker must cross-check them against the authenticated identity or trusted context provided by the platform under the integration model.
 
-## 11. Kiểm thử createServiceInstance()
+## 11. Testing createServiceInstance()
 
-Kiểm thử cần xác nhận hành vi nghiệp vụ và hợp đồng OSB API. Một số nhóm trường hợp quan trọng:
+Tests need to verify both business behavior and the OSB API contract. Key test groups:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| Service và plan hợp lệ | Tạo instance đúng plan |
-| Service không tồn tại | Từ chối, không gọi provider |
-| Plan không thuộc service | Từ chối, không tạo bản ghi cấp phát |
-| Parameters ngoài schema | Từ chối với lỗi có ý nghĩa |
-| Request mới | Tạo một reservation và một lần cấp phát |
-| Retry cùng request | Trả cùng instance hoặc operation, không tạo tài nguyên thứ hai |
-| Cùng ID nhưng parameters khác | Trả xung đột |
-| Hai request đồng thời | Chỉ một reservation thắng; request còn lại đọc kết quả hiện có |
-| Provider timeout trước khi tạo | Retry theo chính sách |
-| Provider timeout sau khi có thể đã tạo | Reconcile trước khi gửi lệnh tạo lại |
-| Client chấp nhận async | Trả operation và worker tiếp tục xử lý |
-| Client không chấp nhận async | Hoàn tất đồng bộ hoặc trả lỗi async-required phù hợp |
-| Broker restart giữa tiến trình | Khôi phục từ bản ghi và outbox |
+| Valid service and plan | Creates instance with the right plan |
+| Nonexistent service | Rejects without calling the provider |
+| Plan does not belong to service | Rejects without creating a provisioning record |
+| Parameters outside schema | Rejects with a meaningful error |
+| New request | Creates one reservation and one provisioning attempt |
+| Retry of same request | Returns the same instance or operation; does not create a second resource |
+| Same ID with different parameters | Returns conflict |
+| Two concurrent requests | Only one reservation wins; the other reads the existing result |
+| Provider timeout before creation | Retries per policy |
+| Provider timeout after possible creation | Reconciles before sending create again |
+| Client accepts async | Returns operation and worker continues processing |
+| Client does not accept async | Completes synchronously or returns appropriate async-required error |
+| Broker restart mid-process | Recovers from persisted records and outbox |
 
-Nên dùng provider giả lập để kiểm soát response, timeout và lỗi. Kiểm thử tích hợp có thể dùng môi trường provider sandbox hoặc test container phù hợp. Ngoài kết quả response, cần kiểm tra số lần provider được gọi, số bản ghi instance, trạng thái operation và việc không rò rỉ secrets trong log.
+Use a mock/stub provider to control responses, timeouts, and errors. Integration tests can use a provider sandbox or suitable test containers. Beyond response output, verify how many times the provider was called, instance record count, operation status, and that no secrets leak into logs.
 
-Với Reactor, tránh dùng block() trong đường xử lý reactive. Nếu SDK provider chỉ có API blocking, cô lập nó bằng adapter và chạy trên scheduler phù hợp cho tác vụ blocking. Không để một lời gọi blocking chiếm event-loop thread.
+With Reactor, avoid calling block() on the reactive processing path. If the provider SDK only offers blocking APIs, isolate it behind an adapter and run it on a scheduler suitable for blocking work. Never let a blocking call occupy an event-loop thread.
 
-## 12. Những lỗi triển khai thường gặp
+## 12. Common Implementation Pitfalls
 
-**Gọi provider trước khi lưu instance.** Broker có thể mất kết quả nếu tiến trình dừng sau khi provider tạo tài nguyên. Hãy reserve instance và operation trước, sau đó gọi provider bằng cơ chế có thể retry.
+**Calling the provider before saving the instance.** The broker can lose the result if the process stops after the provider creates the resource. Reserve the instance and operation first, then call the provider using a retryable mechanism.
 
-**Chỉ dùng câu lệnh kiểm tra tồn tại để chống trùng.** Hai request đồng thời có thể cùng thấy chưa tồn tại. Dùng unique constraint và xử lý xung đột bằng cách đọc lại bản ghi.
+**Using only an existence check to prevent duplicates.** Two concurrent requests can both observe non-existence. Use a unique constraint and handle conflicts by re-reading the record.
 
-**Trả thành công khi mới đưa việc vào queue.** Chấp nhận bất đồng bộ phải được thể hiện bằng response async và operation ID theo hợp đồng. Không báo provision hoàn tất trước khi provider xác nhận.
+**Returning success upon merely enqueuing work.** Accepting asynchronous execution must be represented by an async response and operation ID per the contract. Do not report provisioning complete before the provider confirms.
 
-**Tạo operation ID mới cho mỗi lần retry.** Retry cùng một yêu cầu đang chạy cần nhận diện operation hiện có. Tạo nhiều operation cho một instance sẽ khiến nền tảng khó theo dõi và có thể kích hoạt nhiều lần tạo tài nguyên.
+**Generating a new operation ID on every retry.** Retrying the same in-flight request must recognize the existing operation. Creating multiple operations for one instance makes tracking hard for the platform and can trigger multiple resource creations.
 
-**Nuốt lỗi trong reactive chain.** Không dùng onErrorResume để biến mọi lỗi thành response thành công hoặc Mono.empty(). Hãy ánh xạ lỗi có chủ đích và giữ correlation ID.
+**Swallowing errors in the reactive chain.** Do not use onErrorResume to turn every error into a success response or Mono.empty(). Map errors deliberately and preserve correlation IDs.
 
-**Dùng parameters làm dữ liệu tin cậy.** Request có thể chứa giá trị vượt giới hạn hoặc trường không được hỗ trợ. Luôn validate ở broker và chỉ gửi allowlist đến provider.
+**Treating parameters as trusted data.** Requests can contain out-of-bounds values or unsupported fields. Always validate in the broker and pass only an allowlist to the provider.
 
-**Không xử lý kết quả provider không xác định.** Timeout không chứng minh thao tác tạo đã thất bại. Cần tra cứu theo external reference hoặc idempotency key trước khi retry.
+**Ignoring indeterminate provider outcomes.** A timeout does not prove creation failed. Query by external reference or idempotency key before retrying.
 
-## 13. Kết nối với các thao tác vòng đời khác
+## 13. Connecting to Other Lifecycle Operations
 
-createServiceInstance() tạo nền tảng trạng thái mà các thao tác sau sẽ sử dụng. Bind cần kiểm tra instance đã provision thành công. Update cần đọc plan hiện tại, operation và khả năng chuyển đổi. Deprovision cần biết providerResourceId và binding còn tồn tại hay không. Last operation cần truy vấn operation record được tạo trong quá trình provision.
+createServiceInstance() establishes the state foundation that subsequent operations use. Bind must verify the instance provisioned successfully. Update needs to read the current plan, operation, and transition capabilities. Deprovision needs to know providerResourceId and whether bindings still exist. Last operation must query the operation record created during provisioning.
 
-Vì vậy, nên dùng chung mô hình ServiceInstance, Operation và ProviderResource cho các handler trong ServiceInstanceService. Mỗi handler cập nhật state machine theo quy tắc rõ ràng và không tự tạo một nguồn trạng thái riêng.
+Therefore, share common ServiceInstance, Operation, and ProviderResource models across handlers in ServiceInstanceService. Each handler updates the state machine under explicit rules rather than inventing its own separate source of state.
 
-Khi tài nguyên được cấp phát thành công, broker cần lưu các dữ liệu đủ để thao tác khác tiếp tục: provider resource ID, service/plan đã chọn, thông tin sở hữu, trạng thái, metadata không nhạy cảm và tham chiếu đến secret được quản lý riêng.
+When a resource is provisioned successfully, the broker must store enough data for other operations to continue: provider resource ID, selected service/plan, ownership info, state, non-sensitive metadata, and references to separately managed secrets.
 
-## 14. Tổng kết triển khai
+## 14. Implementation Summary
 
-Một createServiceInstance() tốt thực hiện đúng hợp đồng OSB API và tạo ra một quy trình cấp phát có thể phục hồi. Handler xác thực service, plan, parameters và context; dùng instanceId để bảo đảm idempotency; ghi trạng thái và operation trước khi gọi provider; gọi adapter với khóa ổn định; rồi trả response đồng bộ hoặc bất đồng bộ phù hợp với khả năng của client.
+A solid createServiceInstance() fulfills the OSB API contract and produces a recoverable provisioning workflow. The handler validates the service, plan, parameters, and context; uses instanceId to guarantee idempotency; persists state and operation before calling the provider; invokes the adapter with a stable key; and returns a synchronous or asynchronous response matching client capabilities.
 
-Trong Spring Cloud Open Service Broker, hãy giữ handler tập trung vào điều phối, đưa logic provider vào adapter, lưu trạng thái bền vững và dùng outbox/worker cho thao tác dài. Kiểm thử cả request lặp, request đồng thời, provider timeout, broker restart và lỗi bảo mật. Cách triển khai này giúp nền tảng có thể yêu cầu cấp phát service instance một cách nhất quán, kể cả khi mạng hoặc hệ thống nhà cung cấp gặp sự cố.
-
+In Spring Cloud Open Service Broker, keep the handler focused on orchestration, move provider logic into an adapter, persist state durably, and use an outbox/worker for long-running tasks. Test duplicate requests, concurrent requests, provider timeouts, broker restarts, and security failures. This implementation style enables the platform to request service instance provisioning consistently, even when network or provider systems fail.

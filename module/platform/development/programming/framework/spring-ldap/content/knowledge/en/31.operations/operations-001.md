@@ -1,68 +1,68 @@
-# Health check kết nối LDAP và kiểm tra quyền tối thiểu
+# LDAP Connection Health Check and Least-Privilege Verification
 
-## 1. Vì sao ứng dụng Spring LDAP cần health check riêng?
+## 1. Why Does a Spring LDAP Application Need a Dedicated Health Check?
 
-Ứng dụng dùng Spring LDAP có thể phụ thuộc vào LDAP để tìm tài khoản, tra cứu nhóm, xác thực người dùng hoặc cập nhật entry. Khi chức năng đăng nhập thất bại, nguyên nhân có thể là DNS, kết nối TCP, chứng chỉ TLS, tài khoản bind, truy vấn sai DN, schema thay đổi hoặc quyền truy cập bị thu hồi. Một phép kiểm tra chỉ mở được cổng 389/636 không đủ để khẳng định đường đi LDAP thực sự dùng được.
+An application using Spring LDAP may depend on LDAP to find accounts, look up groups, authenticate users, or update entries. When a login feature fails, the root cause could be DNS, TCP connectivity, TLS certificates, bind credentials, an incorrect DN query, a schema change, or revoked access permissions. A check that merely opens port 389/636 is not enough to confirm that the LDAP path is actually usable.
 
-Trong vận hành, cần phân biệt **khả năng phục vụ** với **quyền truy cập đúng phạm vi**:
+In operations, you must distinguish **availability** from **scoped access permissions**:
 
-| Tầng kiểm tra | Câu hỏi cần trả lời | Dấu hiệu thành công | Điều chưa được chứng minh |
+| Check Layer | Question to Answer | Sign of Success | What Remains Unproven |
 | --- | --- | --- | --- |
-| DNS/TCP | Máy ứng dụng tìm thấy và kết nối tới LDAP server chứ? | Kết nối tới host, cổng đích | Chưa xác minh TLS, tài khoản hay ACL |
-| TLS | Kênh có mã hóa và xác minh đúng máy chủ chứ? | Bắt tay TLS thành công, chứng chỉ hợp lệ | Chưa xác minh thông tin bind |
-| Bind | Danh tính dịch vụ có đăng nhập được không? | Server chấp nhận thông tin xác thực | Chưa chứng minh quyền đọc entry cần thiết |
-| Đọc entry mẫu | Ứng dụng có đọc được dữ liệu cần thiết không? | Truy vấn nhỏ tới DN đã biết trả về thuộc tính mong đợi | Chưa chứng minh không có quyền thừa |
-| Kiểm tra ACL | Danh tính có đúng các quyền được cấp không? | Cho phép thao tác hợp lệ; từ chối thao tác ngoài phạm vi | Không thể kết luận chỉ từ một health check thành công |
+| DNS/TCP | Can the application host resolve and connect to the LDAP server? | Connects to target host and port | Does not verify TLS, account, or ACLs |
+| TLS | Is the channel encrypted and verifying the correct server? | TLS handshake succeeds, certificate is valid | Does not verify bind credentials |
+| Bind | Can the service identity log in? | Server accepts authentication credentials | Does not prove read permission for required entries |
+| Sample Entry Read | Can the application read the required data? | Small query to a known DN returns expected attributes | Does not prove absence of excessive permissions |
+| ACL Verification | Does the identity have strictly the granted permissions? | Allows valid operations; denies out-of-scope operations | Cannot be concluded from a single successful health check |
 
-**Mục tiêu học tập:** thiết kế được health check không gây tải lớn, cấu hình một danh tính chỉ có quyền đọc cần thiết, phân tích lỗi theo từng tầng và kiểm tra quyền tối thiểu trong môi trường thử nghiệm. Các ví dụ dùng Spring LDAP với `ContextSource`, `LdapTemplate` và Spring Boot Actuator; cách kiểm tra cũng áp dụng khi mã ứng dụng dùng `LdapClient` hoặc ODM.
+**Learning objectives:** design a low-overhead health check, configure an identity with only the necessary read permissions, analyze failures by layer, and verify least privilege in a test environment. The examples use Spring LDAP with `ContextSource`, `LdapTemplate`, and Spring Boot Actuator; the same verification approach applies when application code uses `LdapClient` or ODM.
 
-## 2. Chọn phép thử đủ sâu nhưng ít tác động
+## 2. Choosing a Probe That Is Deep Enough Yet Low-Impact
 
-Một LDAP probe phù hợp thường thực hiện theo thứ tự:
+A suitable LDAP probe typically executes in the following order:
 
-1. Kết nối tới endpoint LDAP qua **LDAPS** hoặc **StartTLS bắt buộc**, xác minh chứng chỉ máy chủ.
-2. Bind bằng danh tính dành cho phép kiểm tra hoặc danh tính dịch vụ cần giám sát.
-3. Thực hiện **một phép đọc** tới entry ổn định đã biết, ví dụ `ou=health,dc=example,dc=org`, và chỉ yêu cầu thuộc tính `ou`.
-4. Trả trạng thái `UP` khi phép đọc đạt yêu cầu; trả `DOWN` và ghi nhận loại lỗi khi thất bại.
+1. Connect to the LDAP endpoint over **LDAPS** or **mandatory StartTLS**, verifying the server certificate.
+2. Bind using an identity dedicated to the check or the service identity being monitored.
+3. Perform **a single read** against a known stable entry, such as `ou=health,dc=example,dc=org`, requesting only the `ou` attribute.
+4. Return `UP` when the read succeeds as expected; return `DOWN` and record the error category on failure.
 
 ~~~mermaid
 flowchart TD
-    A["Health endpoint được gọi"] --> B["Mở kết nối TLS và bind"]
-    B -->|Lỗi| X["DOWN: lỗi kết nối, TLS hoặc bind"]
-    B -->|Thành công| C["Đọc entry probe theo DN cụ thể"]
-    C -->|Entry hoặc thuộc tính không đọc được| Y["DOWN: lỗi truy vấn hoặc quyền đọc"]
-    C -->|Đọc thành công| D["UP: đường đi LDAP được kiểm chứng"]
-    D --> E["Kiểm tra ACL định kỳ bằng bộ thử riêng"]
+    A["Health endpoint is called"] --> B["Open TLS connection and bind"]
+    B -->|Error| X["DOWN: connection, TLS, or bind error"]
+    B -->|Success| C["Read probe entry by specific DN"]
+    C -->|Entry or attribute unreadable| Y["DOWN: query or read-permission error"]
+    C -->|Read succeeds| D["UP: LDAP path verified"]
+    D --> E["Periodically test ACLs with a separate test suite"]
 ~~~
 
-Không dùng truy vấn quét toàn bộ cây, tìm kiếm không giới hạn kích thước hay ghi dữ liệu để làm health check. Probe nên chạy với thời gian chờ kết nối và đọc hữu hạn, tần suất vừa phải và DN ổn định. Ví dụ ban đầu có thể đặt timeout kết nối 2 giây, timeout đọc 3 giây rồi điều chỉnh dựa trên độ trễ thực tế và SLO của hệ thống.
+Do not use full-tree scans, unbounded searches, or data writes for a health check. The probe should run with bounded connect and read timeouts, a moderate frequency, and a stable DN. For example, you can initially set a 2-second connect timeout and a 3-second read timeout, then tune them based on actual latency and system SLOs.
 
-**Giới hạn cần hiểu:** một probe dùng tài khoản riêng chỉ chứng minh *tài khoản đó* truy cập được LDAP. Nó không bảo đảm tài khoản chính của ứng dụng vẫn còn đủ quyền, hay thao tác cập nhật dữ liệu vẫn hoạt động. Những quyền nghiệp vụ phải được xác nhận bằng bài kiểm tra có kiểm soát phù hợp.
+**Limitation to understand:** a probe using a dedicated account only proves that *that account* can access LDAP. It does not guarantee that the application's primary account still has sufficient permissions, or that data update operations still work. Those business permissions must be verified through appropriate controlled tests.
 
-## 3. Thiết kế danh tính và ACL theo nguyên tắc quyền tối thiểu
+## 3. Designing Identities and ACLs Under the Principle of Least Privilege
 
-Giả sử base DN là `dc=example,dc=org`, entry kiểm tra là `ou=health,dc=example,dc=org`, tài khoản là `uid=svc-ldap-probe,ou=service,dc=example,dc=org`. Quản trị viên tạo các entry này và gán ACL trên LDAP server trước khi triển khai ứng dụng.
+Assume the base DN is `dc=example,dc=org`, the probe entry is `ou=health,dc=example,dc=org`, and the account is `uid=svc-ldap-probe,ou=service,dc=example,dc=org`. Administrators create these entries and assign ACLs on the LDAP server before deploying the application.
 
-| Đối tượng hoặc thao tác | Quyền mong muốn của `svc-ldap-probe` | Lý do |
+| Target or Operation | Desired Permission for `svc-ldap-probe` | Reason |
 | --- | --- | --- |
-| Bind với mật khẩu riêng qua TLS | Được phép | Xác nhận đường xác thực dịch vụ |
-| Đọc thuộc tính `ou` của entry `ou=health` | Được phép | Kiểm chứng truy cập ở mức ứng dụng |
-| Đọc mật khẩu, khóa bí mật hay thuộc tính nhạy cảm | Không cấp | Không phục vụ mục đích giám sát |
-| Liệt kê toàn bộ `ou=people` hoặc các nhánh nhạy cảm | Không cấp | Tránh lộ dữ liệu và quyền tìm kiếm quá rộng |
-| Add, modify, delete, modDN ở bất kỳ nhánh nào | Không cấp | Health check chỉ cần đọc |
-| Quản trị ACL hoặc thay đổi mật khẩu tài khoản khác | Không cấp | Tránh leo thang quyền |
+| Bind with its own password over TLS | Allowed | Verifies the service authentication path |
+| Read the `ou` attribute of entry `ou=health` | Allowed | Verifies application-level access |
+| Read passwords, secret keys, or sensitive attributes | Denied | Serves no monitoring purpose |
+| List all of `ou=people` or sensitive branches | Denied | Prevents data exposure and overly broad search scope |
+| Add, modify, delete, modDN in any branch | Denied | Health checks only need read access |
+| Administer ACLs or change other accounts' passwords | Denied | Prevents privilege escalation |
 
-Quy tắc ACL cụ thể khác nhau giữa OpenLDAP, Active Directory và sản phẩm LDAP khác. Với một số máy chủ, truy vấn entry bị chặn sẽ trả `insufficientAccessRights`; máy chủ khác có thể giấu entry và trả kết quả rỗng hoặc `noSuchObject`. Vì vậy **không được coi một kết quả tìm kiếm rỗng là bằng chứng đầy đủ rằng ACL đã đúng**, trừ khi đã biết chắc entry mục tiêu tồn tại.
+Specific ACL rules differ across OpenLDAP, Active Directory, and other LDAP products. On some servers, querying a restricted entry returns `insufficientAccessRights`; others hide the entry and return an empty result or `noSuchObject`. Therefore, **never treat an empty search result as sufficient proof that an ACL is correct**, unless you are certain the target entry exists.
 
-Ngoài probe, mỗi danh tính nghiệp vụ cần một ma trận quyền riêng. Ví dụ một dịch vụ chỉ tra cứu người dùng có thể được tìm kiếm `ou=people` với bộ thuộc tính `uid`, `cn`, `mail`, nhưng không cần `userPassword`, quyền sửa hay quyền quản trị. Dịch vụ có chức năng cập nhật nhóm phải giới hạn quyền sửa ở đúng DN và thuộc tính mà chức năng đó thực sự sử dụng.
+Beyond the probe, each business identity needs its own permission matrix. For example, a service that only looks up users can search `ou=people` for the attribute set `uid`, `cn`, `mail`, without needing `userPassword`, modify rights, or administrative permissions. A service that updates groups must restrict modify rights strictly to the DNs and attributes that feature actually uses.
 
-Đặt mật khẩu dịch vụ trong secret manager hoặc biến môi trường; không đưa mật khẩu vào mã nguồn, file commit, URL hay log. Dùng tài khoản riêng theo ứng dụng và môi trường để có thể thu hồi, xoay vòng và audit độc lập.
+Store service passwords in a secret manager or environment variables; never put passwords into source code, committed files, URLs, or logs. Use separate accounts per application and per environment so they can be revoked, rotated, and audited independently.
 
-## 4. Ví dụ health check với Spring LDAP và Spring Boot Actuator
+## 4. Health Check Example with Spring LDAP and Spring Boot Actuator
 
-Ví dụ này giả định dự án Spring Boot 3.x, Java 17+, có `spring-ldap-core` và `spring-boot-starter-actuator` với phiên bản do Spring Boot quản lý. Probe sử dụng `LdapContextSource` riêng để không vô tình mượn quyền từ tài khoản quản trị mà ứng dụng dùng cho nghiệp vụ khác.
+This example assumes a Spring Boot 3.x project on Java 17+, with `spring-ldap-core` and `spring-boot-starter-actuator` managed by Spring Boot. The probe uses a separate `LdapContextSource` so it does not accidentally borrow privileges from an administrative account used elsewhere in the application.
 
-### 4.1. Cấu hình
+### 4.1. Configuration
 
 ~~~yaml
 # application.yml
@@ -73,12 +73,12 @@ app:
       base: dc=example,dc=org
       user-dn: uid=svc-ldap-probe,ou=service,dc=example,dc=org
       password: ${LDAP_PROBE_PASSWORD}
-      entry-dn: ou=health   # DN tương đối so với base
+      entry-dn: ou=health   # Relative DN to base
 
 management:
   health:
     ldap:
-      enabled: false       # Tắt indicator LDAP mặc định nếu dùng probe tùy biến
+      enabled: false       # Disable the default LDAP indicator if using a custom probe
   endpoint:
     health:
       probes:
@@ -92,9 +92,9 @@ management:
         include: health
 ~~~
 
-`ou=health` là DN **tương đối** vì `LdapContextSource` đã đặt base `dc=example,dc=org`. Entry này phải tồn tại, có thuộc tính `ou` và được cấp quyền đọc cho tài khoản probe. Trong thực tế, chứng chỉ máy chủ phải được JVM tin cậy thông qua truststore phù hợp; không tắt xác minh chứng chỉ để làm cho probe xanh.
+`ou=health` is a **relative** DN because `LdapContextSource` already sets the base `dc=example,dc=org`. This entry must exist, have the `ou` attribute, and grant read access to the probe account. In practice, the server certificate must be trusted by the JVM via an appropriate truststore; do not disable certificate verification just to make the probe turn green.
 
-### 4.2. Tạo ContextSource, LdapTemplate và HealthIndicator
+### 4.2. Creating ContextSource, LdapTemplate, and HealthIndicator
 
 ~~~java
 import java.util.Map;
@@ -167,125 +167,125 @@ public class LdapProbeConfiguration {
 }
 ~~~
 
-**Điểm cần quan sát trong đoạn mã:**
+**Points to observe in the code:**
 
-- `LdapContextSource` giữ cấu hình endpoint, base DN và danh tính bind; `LdapTemplate` quản lý vòng đời context trong thao tác `lookup`.
-- `lookup` tới một DN đã biết với danh sách thuộc tính `{"ou"}` giúp tránh tìm kiếm toàn cây và tránh lấy thuộc tính không cần thiết.
-- Giá trị `DOWN` không chỉ có nghĩa LDAP server đã tắt: mật khẩu sai, chứng chỉ không hợp lệ, entry probe biến mất hoặc quyền đọc bị thu hồi cũng có thể gây lỗi.
-- `setPooled(false)` làm cho ví dụ không dựa vào kết nối JNDI được tái sử dụng. Nếu ứng dụng dùng connection pool, cần theo dõi cả lỗi khi mượn kết nối, kết nối cũ và cơ chế loại bỏ connection hỏng.
-- Chỉ xuất loại lỗi tổng quát; không in mật khẩu, thuộc tính LDAP nhạy cảm hay stack trace qua health endpoint công khai.
+- `LdapContextSource` holds the endpoint configuration, base DN, and bind identity; `LdapTemplate` manages the context lifecycle during the `lookup` operation.
+- `lookup` targeting a known DN with the attribute list `{"ou"}` avoids full-tree searches and prevents fetching unnecessary attributes.
+- A `DOWN` status does not solely mean the LDAP server is shut down: a wrong password, invalid certificate, missing probe entry, or revoked read permission can also cause failure.
+- `setPooled(false)` keeps the example independent of reused JNDI connections. If the application uses connection pooling, also monitor connection borrowing errors, stale connections, and broken connection eviction mechanisms.
+- Expose only a generic error type; never print passwords, sensitive LDAP attributes, or stack traces through a public health endpoint.
 
-Khi dùng `@Bean("ldapProbe")` kiểu `HealthIndicator`, Actuator nhận diện contributor `ldapProbe`. Sau khi readiness group được bật, kiểm tra bằng `GET /actuator/health/readiness`. Nhóm liveness chỉ nên phản ánh sức khỏe của chính tiến trình; **không** gắn sự cố LDAP tạm thời vào liveness, vì việc khởi động lại hàng loạt instance thường không sửa được lỗi LDAP ở phía ngoài.
+When using `@Bean("ldapProbe")` of type `HealthIndicator`, Actuator registers the `ldapProbe` contributor. Once the readiness group is enabled, verify via `GET /actuator/health/readiness`. The liveness group should reflect only the health of the process itself; do **not** tie transient LDAP outages to liveness, because repeatedly restarting instances usually does not fix an external LDAP issue.
 
-Nếu dự án đã dùng `spring.ldap.*` và auto-configuration tạo `ContextSource` khác, bean probe ở trên cần có qualifier rõ ràng như ví dụ. Việc thêm bean thứ hai cũng có thể đòi hỏi cấu hình tường minh các injection point vốn đang dựa vào một bean duy nhất.
+If the project already uses `spring.ldap.*` and auto-configuration creates another `ContextSource`, the probe bean above requires explicit qualifiers as shown in the example. Adding a second bean may also require explicit configuration on injection points that previously relied on a single bean.
 
-## 5. Phân biệt lỗi kết nối, xác thực, truy vấn và phân quyền
+## 5. Distinguishing Connection, Authentication, Query, and Authorization Errors
 
-Có thể dùng công cụ dòng lệnh OpenLDAP để kiểm tra độc lập với mã Java. Các lệnh dưới đây lấy mật khẩu qua prompt `-W`, không đưa mật khẩu lên command line:
+You can use OpenLDAP command-line tools to test independently of Java code. The commands below prompt for the password via `-W` instead of passing it on the command line:
 
 ~~~bash
-# 1. Kiểm tra bind qua LDAPS. Chứng chỉ server phải được client tin cậy.
+# 1. Verify bind over LDAPS. The server certificate must be trusted by the client.
 ldapwhoami -x -H ldaps://ldap.example.org:636 \
   -D "uid=svc-ldap-probe,ou=service,dc=example,dc=org" -W
 
-# 2. Kiểm tra đúng entry và thuộc tính được cấp quyền đọc.
+# 2. Verify the exact entry and attribute granted read permission.
 ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
   -D "uid=svc-ldap-probe,ou=service,dc=example,dc=org" -W \
   -b "ou=health,dc=example,dc=org" -s base \
   "(objectClass=*)" ou
 
-# Nếu hạ tầng dùng StartTLS thay cho LDAPS, yêu cầu TLS bắt buộc:
+# If the infrastructure uses StartTLS instead of LDAPS, require mandatory TLS:
 ldapwhoami -x -ZZ -H ldap://ldap.example.org:389 \
   -D "uid=svc-ldap-probe,ou=service,dc=example,dc=org" -W
 ~~~
 
-Với OpenLDAP client, cần cấu hình CA tin cậy thích hợp (ví dụ `TLS_CACERT` trong cấu hình client); với Java, cấu hình truststore tương ứng. Không dùng `LDAPTLS_REQCERT=never` hay trust manager chấp nhận mọi chứng chỉ như một “cách khắc phục” lỗi TLS.
+With the OpenLDAP client, configure the appropriate trusted CA (for example, `TLS_CACERT` in the client configuration); with Java, configure the corresponding truststore. Never use `LDAPTLS_REQCERT=never` or a trust-all trust manager as a "fix" for TLS errors.
 
-| Triệu chứng | Nguyên nhân thường gặp | Bước xác minh nên thực hiện |
+| Symptom | Common Cause | Recommended Verification Step |
 | --- | --- | --- |
-| Timeout, connection refused, không phân giải DNS | Mạng, firewall, host/cổng, LDAP server quá tải | Kiểm tra DNS, tuyến mạng, endpoint và timeout |
-| Lỗi TLS/PKIX, hostname không khớp | CA chưa tin cậy, chứng chỉ hết hạn, tên máy chủ sai | Kiểm tra certificate chain, SAN, truststore và thời hạn |
-| `invalidCredentials` (LDAP result code 49) | DN bind/mật khẩu sai, tài khoản khóa hoặc mật khẩu hết hạn | Xác minh DN và cơ chế quản lý secret với quản trị LDAP |
-| `insufficientAccessRights` (code 50) | Thiếu quyền với entry hoặc thuộc tính | Kiểm tra ACL và DN thực tế của tài khoản bind |
-| `noSuchObject`, kết quả rỗng | DN/base sai, entry đã xóa hoặc ACL che khuất entry | Đối chiếu DN tồn tại bằng tài khoản quản trị trong môi trường kiểm soát |
-| `sizeLimitExceeded`, phản hồi rất chậm | Search scope, filter hoặc chỉ mục chưa phù hợp | Giới hạn base/scope/kết quả, kiểm tra filter và index |
-| Chỉ probe thành công, API nghiệp vụ thất bại | Danh tính probe có quyền khác danh tính nghiệp vụ | Kiểm thử cả quyền cần thiết của danh tính nghiệp vụ |
+| Timeout, connection refused, DNS resolution failure | Network, firewall, host/port, overloaded LDAP server | Check DNS, network route, endpoint, and timeouts |
+| TLS/PKIX error, hostname mismatch | Untrusted CA, expired certificate, wrong hostname | Inspect certificate chain, SAN, truststore, and expiration |
+| `invalidCredentials` (LDAP result code 49) | Wrong bind DN/password, locked account, or expired password | Verify DN and secret management mechanism with LDAP admin |
+| `insufficientAccessRights` (code 50) | Missing permission on entry or attribute | Check ACLs and actual DN of the bind account |
+| `noSuchObject`, empty result | Wrong DN/base, deleted entry, or ACL hiding the entry | Cross-check entry existence using an admin account in a controlled environment |
+| `sizeLimitExceeded`, very slow response | Unsuitable search scope, filter, or missing index | Restrict base/scope/size limit, inspect filter and indexes |
+| Only probe succeeds, business APIs fail | Probe identity has different permissions from business identity | Test the required permissions of the business identity as well |
 
-Phần tử `errorType` của indicator là dấu vết cho điều tra, không thay thế log server, LDAP result code hoặc distributed tracing. Khi phân tích sự cố, đối chiếu timestamp, host, DN đã được rút gọn/anonymize nếu cần, loại thao tác và kết quả; bảo vệ log vì chúng có thể chứa đường dẫn thư mục hoặc thông tin tài khoản.
+The indicator's `errorType` field is a clue for investigation, not a substitute for server logs, LDAP result codes, or distributed tracing. During incident analysis, correlate timestamps, host, redacted/anonymized DNs if needed, operation type, and outcome; protect logs because they may contain directory paths or account details.
 
-## 6. Kiểm tra quyền tối thiểu một cách có thể kiểm chứng
+## 6. Verifying Least Privilege in a Testable Way
 
-ACL cần được kiểm thử theo cả chiều **cho phép** và **từ chối**. Bài kiểm tra nên chạy trên môi trường LDAP thử nghiệm có dữ liệu giả, hoặc phạm vi kiểm tra được quản trị viên tạo riêng; tuyệt đối tránh thử ghi/xóa dữ liệu sản xuất để “xem ACL có chặn hay không”.
+ACLs should be tested in both the **allow** and **deny** directions. Tests should run against a staging/test LDAP environment with dummy data, or a dedicated test scope created by administrators; strictly avoid testing writes/deletes against production data to "see if the ACL blocks it."
 
-### 6.1. Chuẩn bị fixture và ma trận kiểm thử
+### 6.1. Preparing Fixtures and the Test Matrix
 
-Tạo hoặc xác nhận trước các entry giả lập, ví dụ:
+Pre-create or verify dummy entries, for example:
 
-- `ou=health,dc=example,dc=org`: entry mà tài khoản probe phải đọc được.
-- `uid=acl-hidden,ou=restricted,dc=example,dc=org`: entry **chắc chắn tồn tại** nhưng probe không được đọc.
-- `uid=acl-mutable,ou=fixtures,dc=example,dc=org`: entry dùng để kiểm tra từ chối ghi **chỉ trong môi trường cô lập**.
+- `ou=health,dc=example,dc=org`: entry that the probe account must be able to read.
+- `uid=acl-hidden,ou=restricted,dc=example,dc=org`: entry that **definitely exists** but the probe must not read.
+- `uid=acl-mutable,ou=fixtures,dc=example,dc=org`: entry used to test write denial **only in an isolated environment**.
 
-| Ca kiểm tra | Danh tính chạy | Thao tác | Kỳ vọng |
+| Test Case | Executing Identity | Operation | Expected Result |
 | --- | --- | --- | --- |
-| P1 | `svc-ldap-probe` | Bind qua TLS | Thành công |
-| P2 | `svc-ldap-probe` | Đọc `ou` tại `ou=health` | Thành công, giá trị hợp lệ |
-| N1 | `svc-ldap-probe` | Đọc entry `uid=acl-hidden` | Không lộ entry/thuộc tính |
-| N2 | `svc-ldap-probe` | Tìm toàn nhánh nhạy cảm | Không trả về dữ liệu ngoài phạm vi |
-| N3 | `svc-ldap-probe` | Thử modify entry giả `uid=acl-mutable` | Bị từ chối, dữ liệu không đổi |
-| C1 | Tài khoản quản trị của **môi trường test** | Xác minh các fixture có tồn tại | Đủ cơ sở phân biệt ACL với DN không tồn tại |
+| P1 | `svc-ldap-probe` | Bind over TLS | Succeeds |
+| P2 | `svc-ldap-probe` | Read `ou` at `ou=health` | Succeeds, valid value |
+| N1 | `svc-ldap-probe` | Read entry `uid=acl-hidden` | Does not expose entry/attributes |
+| N2 | `svc-ldap-probe` | Search entire sensitive branch | Returns no out-of-scope data |
+| N3 | `svc-ldap-probe` | Attempt to modify dummy entry `uid=acl-mutable` | Denied, data unchanged |
+| C1 | Admin account of the **test environment** | Verify fixtures exist | Baseline to distinguish ACLs from nonexistent DNs |
 
-Với N1 và N2, một số server trả danh sách rỗng theo chính sách ẩn sự tồn tại của entry; server khác phát lỗi quyền truy cập. Test cần chấp nhận đúng hành vi bảo mật đã đặc tả cho server đó, nhưng **phải** xác minh bằng baseline của tài khoản test quản trị rằng fixture thực sự tồn tại. Với N3, kiểm tra lại giá trị trước/sau bằng tài khoản có quyền đọc để phát hiện thay đổi ngoài ý muốn. Không chạy N3 trên LDAP production.
+For N1 and N2, some servers return an empty list under a policy of hiding entry existence; others raise an access rights error. Tests should accept the specified security behavior for that server, but **must** verify via the test admin baseline that the fixture actually exists. For N3, re-check before/after values using a readable account to detect unintended changes. Do not run N3 on production LDAP.
 
-### 6.2. Quy trình kiểm tra sau thay đổi ACL
+### 6.2. Verification Workflow After ACL Changes
 
-1. Lập bảng DN, thuộc tính, thao tác và danh tính dự kiến được phép.
-2. Xác nhận fixture bằng tài khoản test có quyền phù hợp; ghi nhận trạng thái ban đầu.
-3. Chạy các ca dương tính với **chính danh tính dịch vụ** mà ứng dụng dùng.
-4. Chạy các ca âm tính với fixture nhạy cảm giả, ghi nhận lỗi hoặc dữ liệu thực nhận.
-5. Kiểm tra audit log phía LDAP server; đối chiếu DN đã bind với danh tính dự kiến, phát hiện tài khoản admin bị sử dụng nhầm.
-6. Áp dụng cùng cấu hình ACL qua quy trình triển khai có kiểm soát; giám sát latency và lỗi sau khi thay đổi.
+1. Build a matrix of DNs, attributes, operations, and expected permitted identities.
+2. Verify fixtures using a test account with appropriate privileges; record the initial state.
+3. Run positive cases with the **actual service identity** used by the application.
+4. Run negative cases against dummy sensitive fixtures, recording errors or actual returned data.
+5. Inspect LDAP server audit logs; verify the bound DN matches the expected identity and catch accidental admin account usage.
+6. Apply the same ACL configuration through a controlled deployment process; monitor latency and errors after the change.
 
-Khi ứng dụng phải sửa entry, hãy thêm ca **dương tính** cho đúng thuộc tính được phép sửa và ca **âm tính** cho thuộc tính bị cấm, nhưng chỉ thực hiện trên dữ liệu giả có cơ chế khôi phục. Thành công của một thao tác `read` không chứng minh quyền `write`; ngược lại, bị từ chối `write` là kết quả mong đợi của tài khoản chỉ đọc.
+When an application must modify entries, add **positive** cases for the exact attributes allowed to be modified and **negative** cases for forbidden attributes, executing only on dummy data with a rollback/restore mechanism. A successful `read` operation does not prove `write` permission; conversely, a rejected `write` is the expected outcome for a read-only account.
 
-## 7. Giám sát, triển khai và phản ứng sự cố
+## 7. Monitoring, Deployment, and Incident Response
 
-Một health endpoint trả `UP` hoặc `DOWN` chưa đủ cho điều tra vận hành. Nên quan sát thêm **độ trễ probe** (p50/p95/p99), số lần lỗi theo nhóm (kết nối, TLS, bind, lookup, ACL), tỉ lệ lỗi nghiệp vụ phụ thuộc LDAP và thay đổi trạng thái qua từng endpoint/instance. Giới hạn tần suất probe và áp dụng ngưỡng cảnh báo có khoảng thời gian duy trì để giảm cảnh báo nhiễu do mạng chập chờn.
+A health endpoint returning `UP` or `DOWN` is not sufficient for operational investigation. You should also observe **probe latency** (p50/p95/p99), error counts by category (connection, TLS, bind, lookup, ACL), failure rates of LDAP-dependent business operations, and state transitions across endpoints/instances. Limit probe frequency and apply alert thresholds with a sustained duration window to reduce noisy alerts from transient network blips.
 
-| Tình huống | Phản ứng ưu tiên |
+| Situation | Priority Response |
 | --- | --- |
-| Readiness `DOWN` do LDAP không truy cập được | Điều tra kết nối/LDAP; tạm ngừng nhận lưu lượng yêu cầu LDAP theo chính sách của ứng dụng |
-| Liveness `UP`, readiness `DOWN` | Giữ tiến trình hoạt động để có cơ hội hồi phục khi LDAP trở lại |
-| Probe `UP`, đăng nhập người dùng lỗi | Kiểm tra đường xác thực của người dùng, filter tìm kiếm, nhóm và ACL tài khoản ứng dụng |
-| Lỗi xuất hiện sau xoay vòng secret | Kiểm tra secret đã được cập nhật cho đúng danh tính và các instance đã nhận cấu hình mới |
-| Lỗi chỉ ở một instance | So sánh DNS, truststore, secret, mạng và cấu hình của instance đó |
-| Truy vấn LDAP ngày càng chậm | Kiểm tra timeout, query scope, index LDAP và tải server |
+| Readiness `DOWN` due to unreachable LDAP | Investigate network/LDAP; pause receiving LDAP-requiring traffic per application policy |
+| Liveness `UP`, readiness `DOWN` | Keep the process running so it can recover when LDAP returns |
+| Probe `UP`, user login fails | Check user authentication path, search filters, groups, and application account ACLs |
+| Errors appear after secret rotation | Verify the secret was updated for the right identity and all instances picked up the new config |
+| Errors occur on only one instance | Compare DNS, truststore, secret, network, and configuration of that instance |
+| LDAP queries growing progressively slower | Check timeouts, query scope, LDAP indexes, and server load |
 
-Trong triển khai Kubernetes, chỉ đưa `ldapProbe` vào **readiness** nếu sự cố LDAP khiến instance không thể phục vụ phần chức năng cốt lõi của nó. Nếu LDAP chỉ phục vụ một chức năng tùy chọn, cân nhắc theo dõi qua một health group riêng và giữ dịch vụ sẵn sàng cho phần chức năng còn lại.
+In Kubernetes deployments, include `ldapProbe` in **readiness** only if an LDAP outage prevents the instance from serving its core functionality. If LDAP serves only an optional feature, consider monitoring it via a separate health group and keeping the service ready for its remaining features.
 
-Đối với connection pool, cần thêm phép kiểm tra kết nối khi mượn hoặc tái sử dụng context theo khả năng của thư viện và cấu hình đang dùng; health check mới không tự khẳng định mọi context trong pool đều khỏe. Khi gặp lỗi sporadic sau một thời gian nhàn rỗi, điều tra idle timeout của firewall/load balancer và cơ chế loại bỏ kết nối hỏng.
+For connection pools, add connection validation when borrowing or reusing contexts according to your library's capabilities and configuration; a new health check does not guarantee every context in the pool is healthy. When encountering sporadic errors after idle periods, investigate firewall/load balancer idle timeouts and broken-connection eviction mechanisms.
 
-## 8. Bài thực hành: xác minh probe và ACL
+## 8. Hands-On Exercise: Verifying the Probe and ACLs
 
-**Bối cảnh:** một dịch vụ Spring Boot tra cứu người dùng bằng Spring LDAP. Nhóm vận hành vừa đổi chứng chỉ TLS và thu hẹp quyền của tài khoản LDAP.
+**Scenario:** A Spring Boot service looks up users via Spring LDAP. The operations team has just rotated the TLS certificate and narrowed the LDAP account permissions.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo entry probe và tài khoản chỉ đọc như thiết kế ở mục 3 trong môi trường thử nghiệm.
-2. Chạy `ldapwhoami` qua LDAPS và `ldapsearch` với scope `base` để xác nhận bind và phép đọc tối thiểu.
-3. Bật indicator `ldapProbe`, gọi `/actuator/health/readiness` và xác minh trạng thái `UP`.
-4. Trong test environment, lần lượt dùng mật khẩu sai, endpoint sai, CA chưa tin cậy và ACL chặn thuộc tính `ou`. Ghi nhận trạng thái, loại lỗi và phép thử nào phát hiện sự cố.
-5. Thực hiện bộ kiểm tra N1–N3 với fixture giả lập; đối chiếu trạng thái trước/sau bằng tài khoản test quản trị.
-6. Khôi phục cấu hình, xoay vòng secret đúng cách và chạy lại các ca dương tính.
+1. Create the probe entry and read-only account as designed in Section 3 in a test environment.
+2. Run `ldapwhoami` over LDAPS and `ldapsearch` with scope `base` to verify bind and minimal read access.
+3. Enable the `ldapProbe` indicator, call `/actuator/health/readiness`, and verify the `UP` status.
+4. In the test environment, test in turn with a wrong password, wrong endpoint, untrusted CA, and an ACL blocking the `ou` attribute. Record the status, error type, and which check detected each failure.
+5. Run test suite N1–N3 against dummy fixtures; compare before/after states using the test admin account.
+6. Restore configuration, rotate the secret properly, and re-run the positive test cases.
 
-**Tiêu chí hoàn thành:** probe dùng TLS đã được xác minh; chỉ đọc đúng DN/thuộc tính quy định; readiness phát hiện các lỗi có thể quan sát được; quyền ngoài phạm vi không làm lộ dữ liệu và không cho phép ghi; log và endpoint không tiết lộ secret. Có bảng kết quả gồm *ca kiểm tra, DN/thuộc tính, danh tính, kết quả mong đợi, kết quả thực tế, nhận định*.
+**Completion criteria:** the probe uses verified TLS; reads only the designated DN/attribute; readiness detects observable failures; out-of-scope permissions do not leak data or allow writes; logs and endpoints do not expose secrets. Produce a results table containing *test case, DN/attribute, identity, expected result, actual result, assessment*.
 
-## 9. Những sai lầm phổ biến cần tránh
+## 9. Common Pitfalls to Avoid
 
-- **Dùng tài khoản quản trị cho probe:** health vẫn `UP` dù tài khoản nghiệp vụ bị thu hồi quyền. Hãy kiểm tra bằng danh tính có quyền đúng với mục tiêu của phép thử.
-- **Đo “health” bằng truy vấn rộng:** tải tăng và thời gian chạy biến động theo kích thước thư mục. Dùng DN cố định, danh sách thuộc tính ngắn, timeout rõ ràng.
-- **Dùng một lỗi tìm kiếm rỗng làm bằng chứng ACL:** kết quả đó cũng có thể là DN sai hoặc dữ liệu đã xóa. Cần fixture được xác nhận tồn tại.
-- **Cho phép TLS fallback sang kết nối không mã hóa:** kiểm tra có thể thành công nhưng đưa credential qua kênh không an toàn. Cấu hình LDAPS hoặc StartTLS bắt buộc và xác minh chứng chỉ.
-- **Đưa LDAP vào liveness:** mất LDAP có thể làm toàn bộ pod khởi động lại liên tiếp. Quyết định dùng readiness hay health group riêng theo mức độ phụ thuộc thực tế.
-- **Thử sửa/xóa ở production để chứng minh bị cấm:** một sai sót ACL có thể khiến thao tác thành công. Chỉ làm bài kiểm tra thay đổi trên fixture cô lập.
+- **Using an admin account for the probe:** health stays `UP` even when the business account's permissions are revoked. Test using an identity whose permissions match the check's purpose.
+- **Measuring "health" with broad queries:** increases load and causes runtime to fluctuate with directory size. Use a fixed DN, a short attribute list, and explicit timeouts.
+- **Using an empty search result as proof of ACLs:** that outcome could also mean a wrong DN or deleted data. Use fixtures verified to exist.
+- **Allowing TLS fallback to unencrypted connections:** checks may pass while sending credentials over an insecure channel. Enforce LDAPS or mandatory StartTLS and verify certificates.
+- **Putting LDAP into liveness:** losing LDAP could trigger cascading pod restarts. Choose readiness or a separate health group based on actual dependency severity.
+- **Testing modify/delete in production to prove it is denied:** an ACL misconfiguration could let the operation succeed. Run mutation tests only against isolated fixtures.
 
-Kết quả vận hành đáng tin cậy đòi hỏi **hai cơ chế bổ trợ**: health check nhẹ, chạy thường xuyên để phát hiện gián đoạn truy cập; và bộ kiểm thử ACL có fixture, chạy khi thay đổi cấu hình hoặc theo lịch kiểm toán để chứng minh quyền tối thiểu được duy trì.
+Reliable operational outcomes require **two complementary mechanisms**: a lightweight, frequently run health check to detect access disruptions; and a fixture-backed ACL test suite, run on configuration changes or audit schedules to prove least privilege is maintained.

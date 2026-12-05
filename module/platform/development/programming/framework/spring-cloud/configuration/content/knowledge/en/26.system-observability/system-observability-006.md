@@ -1,10 +1,10 @@
-# Đối chiếu Environment, configprops và giá trị bean đang sử dụng
+# Cross-Checking Environment, configprops, and Active Bean Values
 
-Khi một thuộc tính cấu hình có giá trị không như mong đợi, chỉ nhìn file YAML hoặc response từ Config Server là chưa đủ. Ứng dụng Spring Boot xử lý cấu hình qua nhiều lớp: `Environment` hợp nhất các `PropertySource`, Binder đưa giá trị vào bean `@ConfigurationProperties`, rồi code nghiệp vụ có thể đọc trực tiếp, sao chép, cache hoặc biến đổi giá trị đó. Ba lớp này có thể lệch nhau sau khi refresh hoặc khi ứng dụng có nhiều nguồn cấu hình.
+When a configuration property has an unexpected value, looking only at the YAML file or the Config Server response is not enough. A Spring Boot application processes configuration across multiple layers: `Environment` merges `PropertySource` entries, the Binder binds values into `@ConfigurationProperties` beans, and business code may read directly, copy, cache, or transform that value. These three layers can diverge after a refresh or when an application has multiple configuration sources.
 
-Spring Boot Actuator cung cấp hai endpoint quan trọng để điều tra: `/actuator/env` cho biết giá trị trong `Environment` và nguồn cung cấp; `/actuator/configprops` cho biết các bean `@ConfigurationProperties` cùng giá trị đã bind và thông tin đầu vào. Giá trị mà bean nghiệp vụ đang sử dụng phải được kiểm tra tại chính bean hoặc qua một phép đo an toàn do ứng dụng cung cấp. Bài này xây dựng quy trình đối chiếu ba lớp đó để tìm ra điểm mà giá trị bị thay đổi hoặc bị giữ cũ.
+Spring Boot Actuator provides two essential endpoints for investigation: `/actuator/env` shows values in `Environment` and their supplying sources; `/actuator/configprops` shows `@ConfigurationProperties` beans along with their bound values and inputs. The value actually used by a business bean must be inspected on that bean itself or through a safe diagnostic probe exposed by the application. This lesson establishes a workflow for cross-checking all three layers to pinpoint where a value was overridden or left stale.
 
-## 1. Ba lớp cấu hình cần phân biệt
+## 1. Three Configuration Layers to Distinguish
 
 ```text
 Config Server / file / environment / system property / command line
@@ -21,31 +21,31 @@ Config Server / file / environment / system property / command line
              constructor / cache / copy
                          |
                          v
-             Bean nghiệp vụ đang chạy
+             Running business bean
 ```
 
-| Lớp | Câu hỏi cần trả lời | Công cụ kiểm tra |
+| Layer | Question to Answer | Inspection Tool |
 |---|---|---|
-| `Environment` | Spring phân giải khóa thành giá trị nào và nguồn nào thắng? | `Environment.getProperty(...)`, Actuator `/env` |
-| `@ConfigurationProperties` | Giá trị nào đã được bind vào bean cấu hình, với prefix và origin nào? | Actuator `/configprops`, getter của bean cấu hình |
-| Bean runtime | Thành phần nghiệp vụ thực sự đang dùng giá trị nào ở thời điểm này? | Getter/phương thức chẩn đoán an toàn, log/metric có kiểm soát, debugger hoặc test |
+| `Environment` | What value does Spring resolve the key to, and which source wins? | `Environment.getProperty(...)`, Actuator `/env` |
+| `@ConfigurationProperties` | What value was bound into the configuration bean, with which prefix and origin? | Actuator `/configprops`, configuration bean getters |
+| Runtime bean | What value is the business component actually using right now? | Safe getters/diagnostic methods, controlled logs/metrics, debugger, or tests |
 
-Ví dụ: Config Server trả `orders.timeout=5s`, nhưng biến môi trường `ORDERS_TIMEOUT=2s` có độ ưu tiên cao hơn. Khi đó `Environment` phân giải `2s`, bean cấu hình được bind thành `Duration.ofSeconds(2)`, và bean nghiệp vụ có thể tiếp tục dùng `5s` nếu nó đã sao chép giá trị trước refresh. Ba con số này trả lời ba câu hỏi khác nhau.
+For example: Config Server returns `orders.timeout=5s`, while the environment variable `ORDERS_TIMEOUT=2s` has higher precedence. Then `Environment` resolves `2s`, the configuration bean binds to `Duration.ofSeconds(2)`, and the business bean may keep using `5s` if it copied the value prior to refresh. These three numbers answer three different questions.
 
-## 2. `Environment` là nơi Spring phân giải thuộc tính
+## 2. `Environment` Is Where Spring Resolves Properties
 
-Spring `Environment` chứa danh sách `PropertySource`. Mỗi nguồn có thể cung cấp cùng một khóa, ví dụ:
+Spring `Environment` holds an ordered list of `PropertySource` instances. Each source can supply the same key, for example:
 
-- Config Data từ `application.yml` và profile-specific file.
-- Property source từ Spring Cloud Config Server.
-- Biến môi trường của tiến trình.
+- Config Data from `application.yml` and profile-specific files.
+- Property sources from Spring Cloud Config Server.
+- Process environment variables.
 - Java system properties.
-- Tham số dòng lệnh.
-- Nguồn cấu hình tùy chỉnh do ứng dụng hoặc thư viện thêm vào.
+- Command-line arguments.
+- Custom configuration sources added by the application or libraries.
 
-Khi gọi `environment.getProperty("orders.timeout")`, Spring tìm giá trị theo thứ tự ưu tiên của các property source. Nguồn có ưu tiên cao hơn quyết định giá trị được trả về. `/actuator/env` cho phép xem danh sách nguồn theo thứ tự ưu tiên và nguồn nào cung cấp khóa được truy vấn.
+When calling `environment.getProperty("orders.timeout")`, Spring searches in property source precedence order. The higher-priority source determines the returned value. `/actuator/env` lets you inspect the precedence-ordered list of sources and see which source supplies the queried key.
 
-Ví dụ đọc trong Java:
+Example read in Java:
 
 ```java
 import java.time.Duration;
@@ -69,11 +69,11 @@ public class EnvironmentProbe {
 }
 ```
 
-`Environment.getProperty` có thể chuyển đổi giá trị sang kiểu yêu cầu qua conversion service. Nếu không tìm thấy khóa, overload có default trả về giá trị dự phòng; overload không có default có thể trả `null`. Vì vậy, khi so sánh với `configprops`, hãy xác định cả kiểu dữ liệu và default đang được áp dụng.
+`Environment.getProperty` can convert values to the requested target type via the conversion service. If the key is missing, the overload with a default returns the fallback value; the overload without a default may return `null`. When comparing against `configprops`, identify both the target data type and any active defaults.
 
-### Thứ tự `PropertySource` và nguồn thắng
+### `PropertySource` Order and the Winning Source
 
-Một response `/actuator/env` có dạng khái quát:
+An `/actuator/env` response conceptually looks like:
 
 ```json
 {
@@ -102,79 +102,79 @@ Một response `/actuator/env` có dạng khái quát:
 }
 ```
 
-Đây là ví dụ rút gọn để minh họa cấu trúc, không phải response cố định của mọi phiên bản. Tên property source và cách hiển thị biến môi trường có thể khác. Hãy đọc thứ tự thực tế trong response của đúng instance.
+This is a condensed structural example, not a fixed response across every version. Property source names and environment variable formatting may vary. Inspect the actual order in the response from the target instance.
 
-Với danh sách được sắp từ ưu tiên cao xuống thấp, phần tử đầu tiên có khóa tương ứng là nguồn thắng. Các nguồn phía sau vẫn có thể xuất hiện và chứa giá trị khác; sự hiện diện của chúng không có nghĩa chúng đang được dùng.
+With the list ordered from highest to lowest precedence, the first entry containing the matching key is the winning source. Lower entries may still appear with different values; their presence does not mean they are in effect.
 
-### Lưu ý khi dùng Spring Cloud Config Data và legacy bootstrap
+### Notes on Spring Cloud Config Data and Legacy Bootstrap
 
-Không áp dụng một thứ tự rút gọn cho mọi kiểu Config Client. Với `spring.config.import=configserver:...`, cấu hình từ xa được nạp như Config Data và các nguồn Spring Boot có ưu tiên cao hơn như biến môi trường, system properties và command-line options có thể ghi đè theo thứ tự hiện hành. Với legacy Config First Bootstrap, remote property source mặc định có ưu tiên cao hơn local property sources và không cho phép local override. Muốn cho phép ghi đè, remote source phải cấp `spring.cloud.config.allow-override=true`; `override-system-properties` và `override-none` tiếp tục quyết định phạm vi override. Vì vậy, hãy dựa vào thứ tự thực tế trong `/actuator/env` thay vì giả định biến môi trường luôn thắng cấu hình từ xa.
+Do not assume a single simplified order for every Config Client mode. With `spring.config.import=configserver:...`, remote configuration loads as Config Data, and higher-precedence Spring Boot sources such as environment variables, system properties, and command-line options can override it under standard precedence rules. With legacy Config First Bootstrap, remote property sources default to higher precedence than local property sources and disallow local overrides. To allow overrides there, the remote source must set `spring.cloud.config.allow-override=true`; `override-system-properties` and `override-none` further govern override scope. Therefore, inspect the actual order in `/actuator/env` rather than assuming environment variables always beat remote configuration.
 
-## 3. Dùng Actuator `/env` để tìm giá trị và origin
+## 3. Using Actuator `/env` to Find Values and Origins
 
-`env` endpoint hiển thị các property source của `ConfigurableEnvironment`. Có thể đọc toàn bộ môi trường:
+The `env` endpoint displays property sources of `ConfigurableEnvironment`. You can inspect the full environment:
 
 ```bash
 curl -sS http://localhost:8080/actuator/env
 ```
 
-Trong sự cố, nên truy vấn một khóa cụ thể để giảm lượng dữ liệu và tránh vô tình thu thập thông tin không liên quan:
+During an incident, query a specific key to reduce payload size and avoid accidentally collecting unrelated data:
 
 ```bash
 curl -sS \
   http://localhost:8080/actuator/env/orders.timeout
 ```
 
-Response của một thuộc tính thường có các phần:
+A single-property response typically includes:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `activeProfiles` | Các profile đang active trên instance |
-| `defaultProfiles` | Các profile mặc định |
-| `property.source` | Tên property source đang cung cấp giá trị hiệu lực |
-| `property.value` | Giá trị đã phân giải, nếu được phép hiển thị |
-| `propertySources` | Các nguồn theo thứ tự ưu tiên có khai báo khóa |
-| `propertySources[].name` | Tên của từng nguồn |
-| `propertySources[].property.origin` | Vị trí nguồn gốc nếu nguồn cung cấp metadata, ví dụ file và dòng/cột |
+| `activeProfiles` | Profiles currently active on the instance |
+| `defaultProfiles` | Default profiles |
+| `property.source` | Name of the property source providing the effective value |
+| `property.value` | Resolved value, if permitted for display |
+| `propertySources` | Sources in precedence order that declare the key |
+| `propertySources[].name` | Name of each source |
+| `propertySources[].property.origin` | Origin location if the source provides metadata, such as file and line/column |
 
-`origin` rất hữu ích khi cần tìm file hoặc vị trí khai báo. Với Config Data từ xa, tên nguồn có thể chứa thông tin repository/file; với biến môi trường, origin có thể chỉ tên biến. Property source tùy chỉnh có thể không cung cấp origin. Khi không có origin, vẫn có thể xác định tên nguồn thắng nhưng không nên tự suy đoán file hoặc dòng.
+`origin` is very helpful when locating the defining file or position. For remote Config Data, source names may carry repository/file details; for environment variables, origin may show the variable name. Custom property sources might not provide origin metadata. When origin is absent, you can still identify the winning source name, though you should not guess the file or line number.
 
-### Phân biệt response Config Server và Environment của client
+### Distinguishing Config Server Response from Client `Environment`
 
-Config Server có endpoint Environment dạng:
+Config Server exposes an Environment endpoint of the form:
 
 ```text
 GET /{application}/{profile}/{label}
 ```
 
-Ví dụ:
+For example:
 
 ```bash
 curl -sS https://config.example.com/order-service/prod/main
 ```
 
-Response này cho biết cấu hình từ xa mà server tổng hợp. Trong khi đó, `/actuator/env/orders.timeout` trên Config Client cho biết giá trị sau khi tất cả nguồn cấu hình phía client cùng tham gia. Nếu Config Server trả `5s` nhưng client phân giải `2s`, hãy tìm property source phía client có độ ưu tiên cao hơn hoặc kiểm tra quy tắc override của cơ chế Config Data/legacy bootstrap mà ứng dụng đang dùng.
+This response shows the remote configuration assembled by the server. Meanwhile, `/actuator/env/orders.timeout` on the Config Client shows the resolved value after all client-side configuration sources participate. If Config Server returns `5s` while the client resolves `2s`, look for a higher-precedence client-side property source or check the override rules of the Config Data/legacy bootstrap mode in use.
 
-Không dùng response Config Server để kết luận trực tiếp giá trị runtime trên client. Hãy truy vấn đúng instance client đang gặp sự cố, đúng profile và đúng thời điểm.
+Never use the Config Server response to infer client runtime values directly. Query the exact client instance having the issue, with the right profile and at the right time.
 
-## 4. `configprops` cho biết bean cấu hình đã bind
+## 4. `configprops` Shows Bound Configuration Beans
 
-`/actuator/configprops` cung cấp thông tin về các bean được đăng ký bằng `@ConfigurationProperties`. Nó không phải danh sách tất cả bean Spring và không thay thế `/env`.
+`/actuator/configprops` reports beans registered via `@ConfigurationProperties`. It is not a list of all Spring beans and does not replace `/env`.
 
-Truy vấn tất cả bean cấu hình:
+Query all configuration beans:
 
 ```bash
 curl -sS http://localhost:8080/actuator/configprops
 ```
 
-Có thể lọc theo prefix:
+You can filter by prefix:
 
 ```bash
 curl -sS \
   http://localhost:8080/actuator/configprops/orders
 ```
 
-Response có cấu trúc khái quát:
+The response has a general structure like:
 
 ```json
 {
@@ -204,30 +204,30 @@ Response có cấu trúc khái quát:
 }
 ```
 
-Tên bean, cách biểu diễn kiểu và origin trong ví dụ chỉ mang tính minh họa. Các trường quan trọng:
+Bean names, type representations, and origins in the example are illustrative. Key fields:
 
-- `prefix`: prefix của bean cấu hình.
-- `properties`: giá trị hiện có trên bean sau khi bind, đã chuyển sang kiểu Java tương ứng.
-- `inputs`: nguồn và giá trị đầu vào đã dùng để bind từng thuộc tính, gồm origin nếu có.
-- `contexts`: các application context mà bean được đăng ký.
+- `prefix`: prefix of the configuration bean.
+- `properties`: current values on the bean after binding, already converted to the corresponding Java types.
+- `inputs`: source inputs used to bind each property, including origin if available.
+- `contexts`: application contexts where the bean is registered.
 
-`inputs` và `properties` có mục đích khác nhau. `inputs` giúp truy ra nguồn cấu hình; `properties` cho biết bean cấu hình đang giữ giá trị nào. Nếu property không có trong `Environment` mà bean dùng default trong code, `inputs` có thể không có origin tương ứng trong khi `properties` vẫn hiển thị giá trị default.
+`inputs` and `properties` serve different purposes. `inputs` traces back to the configuration source; `properties` shows what value the configuration bean currently holds. If a property is absent from `Environment` and the bean uses a code default, `inputs` may lack an origin while `properties` still shows the default value.
 
-### Vì sao một bean không xuất hiện trong `configprops`?
+### Why Might a Bean Be Missing from `configprops`?
 
-Kiểm tra các khả năng:
+Check these possibilities:
 
-- Lớp không có `@ConfigurationProperties`.
-- Lớp có annotation nhưng không được đăng ký qua `@ConfigurationPropertiesScan`, `@EnableConfigurationProperties` hoặc cơ chế tương đương.
-- Prefix đang tìm không khớp.
-- Bean thuộc application context khác trong context hierarchy.
-- Ứng dụng chưa có Actuator hoặc endpoint chưa được expose.
+- The class lacks `@ConfigurationProperties`.
+- The class is annotated but not registered via `@ConfigurationPropertiesScan`, `@EnableConfigurationProperties`, or equivalent.
+- The queried prefix does not match.
+- The bean belongs to another application context in a context hierarchy.
+- The application lacks Actuator or the endpoint is not exposed.
 
-Các field được inject bằng `@Value` vào một `@Component` thông thường không tự xuất hiện như một bean `@ConfigurationProperties`. Muốn quan sát chúng, cần kiểm tra bean trực tiếp hoặc chuyển cấu hình có cấu trúc sang `@ConfigurationProperties` khi phù hợp.
+Fields injected with `@Value` into an ordinary `@Component` do not automatically appear as a `@ConfigurationProperties` bean. To observe them, inspect the bean directly or migrate structured settings to `@ConfigurationProperties` where appropriate.
 
-## 5. Ví dụ `@ConfigurationProperties` và bean nghiệp vụ
+## 5. Example `@ConfigurationProperties` and Business Bean
 
-Giả sử ứng dụng quản lý timeout và số lần retry của đơn hàng. Tạo lớp cấu hình:
+Suppose an application manages order timeout and retry count. Create the configuration class:
 
 ```java
 package com.example.orders;
@@ -260,7 +260,7 @@ public class OrderProperties {
 }
 ```
 
-Đăng ký bằng scanning:
+Register via scanning:
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -276,7 +276,7 @@ public class OrderServiceApplication {
 }
 ```
 
-Hoặc đăng ký cụ thể:
+Or register explicitly:
 
 ```java
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -288,7 +288,7 @@ public class OrderConfiguration {
 }
 ```
 
-Giả sử cấu hình có các nguồn:
+Suppose configuration sources include:
 
 ```yaml
 # application-prod.yml
@@ -301,11 +301,11 @@ orders:
 ORDERS_TIMEOUT=2s
 ```
 
-Nếu biến môi trường có ưu tiên cao hơn Config Data trong cấu hình hiện tại, `Environment` trả timeout `2s`; Binder chuyển nó thành `Duration` và bean `OrderProperties` giữ `Duration.ofSeconds(2)`. `maxAttempts` vẫn lấy `4` từ file nếu không có nguồn cao hơn khai báo khóa đó.
+If environment variables take precedence over Config Data in the active setup, `Environment` returns timeout `2s`; Binder converts it to `Duration` and the `OrderProperties` bean holds `Duration.ofSeconds(2)`. `maxAttempts` still takes `4` from the file if no higher-precedence source declares that key.
 
-## 6. Giá trị bean nghiệp vụ có thể khác bean cấu hình
+## 6. Business Bean Values Can Differ from Configuration Beans
 
-Một lỗi phổ biến xảy ra khi bean nghiệp vụ sao chép cấu hình trong constructor:
+A common bug occurs when a business bean copies configuration in its constructor:
 
 ```java
 import java.time.Duration;
@@ -333,24 +333,24 @@ public class OrderExecutor {
 }
 ```
 
-`OrderExecutor` là singleton thông thường. `timeoutAtCreation` chỉ được gán một lần khi constructor chạy. Nếu Spring Cloud rebind `OrderProperties` sau một `EnvironmentChangeEvent`, getter `properties.getTimeout()` có thể trả giá trị mới, nhưng `timeoutAtCreation` vẫn là snapshot cũ.
+`OrderExecutor` is a standard singleton. `timeoutAtCreation` is assigned once when the constructor runs. If Spring Cloud rebinds `OrderProperties` after an `EnvironmentChangeEvent`, `properties.getTimeout()` may return the new value, whereas `timeoutAtCreation` remains the old snapshot.
 
-Đây là lý do `/configprops` có thể hiển thị giá trị mới trong khi request nghiệp vụ vẫn dùng timeout cũ. Cần xác định bean nào đang giữ giá trị thực tế, có copy cấu hình vào field, cache, client hoặc pool nào không.
+This is why `/configprops` can show the new value while live business requests still use the old timeout. Identify which bean holds the actual runtime value, and check whether configuration was copied into fields, caches, clients, or pools.
 
-Các kiểu giữ giá trị cũ thường gặp:
+Common patterns that retain stale values:
 
-- Gán giá trị từ `Environment` hoặc `@Value` vào `final` field trong constructor.
-- Copy các field từ `@ConfigurationProperties` sang một object khác khi khởi tạo.
-- Tạo HTTP client, executor, connection pool hoặc SDK client từ cấu hình ban đầu.
-- Cache kết quả cấu hình trong singleton, static field hoặc cache bên ngoài.
-- Tạo object con không được Spring quản lý rồi giữ tham chiếu lâu dài.
-- Consumer giữ trực tiếp target của refresh-scoped bean thay vì giữ proxy.
+- Assigning values from `Environment` or `@Value` into `final` fields in a constructor.
+- Copying fields from `@ConfigurationProperties` into another object during initialization.
+- Constructing an HTTP client, executor, connection pool, or SDK client from initial configuration.
+- Caching configuration results in a singleton, static field, or external cache.
+- Instantiating non-Spring-managed child objects and retaining long-lived references.
+- Consumers holding a direct reference to a refresh-scoped bean's target rather than its proxy.
 
-## 7. Đọc giá trị runtime một cách có chủ đích
+## 7. Reading Runtime Values Deliberately
 
-Actuator `/configprops` chỉ báo cáo các bean `@ConfigurationProperties`. Nó không thể tự suy ra một bean nghiệp vụ đang sử dụng biến local, snapshot hoặc trạng thái nội bộ nào. Để chẩn đoán, hãy cung cấp phép quan sát nhỏ và có kiểm soát trong chính ứng dụng.
+Actuator `/configprops` only reports `@ConfigurationProperties` beans. It cannot deduce which local variables, snapshots, or internal state a business bean is using. For diagnosis, provide small, controlled observability inside the application itself.
 
-Ví dụ một phương thức chẩn đoán chỉ trả về các giá trị không nhạy cảm:
+Example diagnostic method returning only non-sensitive values:
 
 ```java
 import java.time.Duration;
@@ -387,15 +387,15 @@ public class OrderDiagnostics {
 }
 ```
 
-Chỉ expose snapshot qua một kênh nội bộ có xác thực và phân quyền, hoặc ghi log có cấu trúc trong lúc điều tra. Không trả password, token, private key, URL có credential hoặc toàn bộ object cấu hình ra endpoint công khai. Nếu không muốn thêm endpoint tùy chỉnh, có thể đặt breakpoint, ghi metric/log tạm thời hoặc kiểm thử bean bằng integration test.
+Expose snapshots only over an authenticated and authorized internal channel, or emit structured logs during investigation. Never return passwords, tokens, private keys, URLs with credentials, or entire configuration objects on a public endpoint. If you prefer not to add a custom endpoint, use breakpoints, temporary metrics/logs, or integration tests on the bean.
 
-### Không dùng `System.getenv()` để đại diện giá trị Spring đang dùng
+### Do Not Use `System.getenv()` to Represent Spring's Active Value
 
-`System.getenv("ORDERS_TIMEOUT")` chỉ đọc biến môi trường của tiến trình. Nó không hợp nhất Config Server, file cấu hình, system properties, command line và default. Tương tự, `System.getProperty("orders.timeout")` chỉ đọc Java system property. Để biết giá trị Spring đã phân giải, dùng `Environment`; để biết bean đã bind, dùng getter của `@ConfigurationProperties`; để biết giá trị nghiệp vụ thực dùng, kiểm tra bean nghiệp vụ.
+`System.getenv("ORDERS_TIMEOUT")` reads only the process environment variable. It does not merge Config Server, config files, system properties, command-line arguments, and defaults. Similarly, `System.getProperty("orders.timeout")` reads only Java system properties. To see what Spring resolved, check `Environment`; to see what the bean bound, call getters on `@ConfigurationProperties`; to see what business logic actually executes with, inspect the business bean.
 
-## 8. Đối chiếu ba lớp trong một tình huống thực tế
+## 8. Cross-Checking the Three Layers in a Real Scenario
 
-Giả sử Config Server trả:
+Suppose Config Server returns:
 
 ```yaml
 orders:
@@ -403,70 +403,70 @@ orders:
   max-attempts: 4
 ```
 
-Container được khởi chạy với:
+The container starts with:
 
 ```text
 ORDERS_TIMEOUT=2s
 ```
 
-Kết quả quan sát có thể là:
+Observed results might be:
 
-| Nơi kiểm tra | `orders.timeout` | Ý nghĩa |
+| Check Location | `orders.timeout` | Meaning |
 |---|---:|---|
-| Config Server Environment API | `5s` | Giá trị từ xa server trả về |
-| Client `/actuator/env/orders.timeout` | `2s` | Biến môi trường thắng trong Environment của client |
-| Client `/actuator/configprops` | `PT2S` | `OrderProperties.timeout` đã bind thành Duration |
-| `OrderExecutor.timeoutFromPropertiesBean()` | `PT2S` | Đọc trực tiếp bean cấu hình hiện tại |
-| `OrderExecutor.timeoutActuallyUsed()` | `PT5S` | Snapshot được sao chép khi constructor chạy trước đó |
+| Config Server Environment API | `5s` | Remote value returned by server |
+| Client `/actuator/env/orders.timeout` | `2s` | Environment variable wins in client's Environment |
+| Client `/actuator/configprops` | `PT2S` | `OrderProperties.timeout` bound as Duration |
+| `OrderExecutor.timeoutFromPropertiesBean()` | `PT2S` | Reads current configuration bean directly |
+| `OrderExecutor.timeoutActuallyUsed()` | `PT5S` | Snapshot copied earlier when constructor ran |
 
-Đừng so sánh chuỗi `5s` với `PT5S` rồi kết luận sai khác. Một giá trị là dạng biểu diễn cấu hình; dạng kia là biểu diễn chuẩn ISO-8601 của `Duration`. Hãy so sánh theo kiểu dữ liệu và ý nghĩa tương đương.
+Do not compare the string `5s` with `PT5S` and mistakenly conclude they differ. One is configuration input syntax; the other is standard ISO-8601 `Duration` formatting. Compare by data type and equivalent meaning.
 
-## 9. Đối chiếu sau khi refresh
+## 9. Cross-Checking After a Refresh
 
-Spring Cloud không mặc định polling Config Server liên tục để phát hiện thay đổi. Ứng dụng cần một cơ chế tạo thay đổi trong `Environment`, ví dụ thao tác refresh được bảo vệ, webhook/Bus hoặc quy trình triển khai.
+Spring Cloud does not continuously poll Config Server by default to detect changes. Applications require a mechanism to trigger updates in `Environment`, such as a secured refresh operation, webhook/Bus, or deployment workflow.
 
-Khi `EnvironmentChangeEvent` được phát, Spring Cloud xử lý một số thay đổi phổ biến:
+When `EnvironmentChangeEvent` is published, Spring Cloud handles several common updates:
 
-- Rebind các bean `@ConfigurationProperties` đủ điều kiện.
-- Cập nhật logger level khi các khóa `logging.level.*` thay đổi.
-- Các listener tùy chỉnh có thể phản ứng với danh sách khóa thay đổi.
+- Rebinding eligible `@ConfigurationProperties` beans.
+- Updating logger levels when `logging.level.*` keys change.
+- Letting custom listeners react to the set of changed keys.
 
-Quy trình đối chiếu sau refresh:
+Post-refresh cross-check workflow:
 
-1. Xác nhận nguồn cấu hình mới đã được Config Server nhận và đúng application/profile/label.
-2. Kích hoạt refresh theo cơ chế của hệ thống.
-3. Truy vấn `/actuator/env/{property}` trên đúng client instance để xác nhận Environment đã đổi.
-4. Truy vấn `/actuator/configprops/{prefix}` để xác nhận bean cấu hình đã bind lại.
-5. Kiểm tra getter hoặc snapshot của bean nghiệp vụ để xác nhận code đang dùng giá trị mới.
-6. Nếu các instance chạy nhiều replica, lặp lại kiểm tra trên từng instance hoặc dùng metric tổng hợp theo instance.
+1. Confirm the new configuration source was picked up by Config Server with the right application/profile/label.
+2. Trigger refresh via the system's mechanism.
+3. Query `/actuator/env/{property}` on the target client instance to confirm `Environment` changed.
+4. Query `/actuator/configprops/{prefix}` to confirm the configuration bean rebound.
+5. Check the business bean's getter or snapshot to confirm code is using the new value.
+6. With multiple replicas, repeat checks per instance or use instance-tagged aggregate metrics.
 
-`/actuator/refresh` và Spring Cloud Bus có thể tham gia quy trình này tùy cách ứng dụng nạp cấu hình và phiên bản đang dùng. Một HTTP response thành công từ endpoint refresh không tự chứng minh mọi object trong context đã thay đổi. Cần xác minh từng lớp.
+`/actuator/refresh` and Spring Cloud Bus may participate in this flow depending on how the application loads configuration and its version. An HTTP 200 response from a refresh endpoint does not prove every object in the context changed. Verify each layer.
 
-### Mutable `@ConfigurationProperties` và `@RefreshScope`
+### Mutable `@ConfigurationProperties` and `@RefreshScope`
 
-Mutable JavaBean có getter/setter có thể được rebinder cập nhật tại chỗ. Bean nghiệp vụ đọc getter mỗi lần sử dụng có thể thấy giá trị mới; bean đã sao chép giá trị sang field riêng vẫn có thể giữ snapshot cũ.
+Mutable JavaBeans with getters/setters can be updated in place by the rebinder. Business beans that call the getter on every use will see the new value; beans that copied the value into private fields can still hold the old snapshot.
 
-Với bean cần tạo lại từ cấu hình mới, `@RefreshScope` đặt bean sau scoped proxy. Khi scope được làm mới, target cũ bị loại khỏi cache và target mới được tạo khi proxy được gọi lần tiếp theo. Consumer cần giữ proxy do Spring inject, không giữ target hoặc snapshot cũ.
+For beans that must be recreated from new configuration, `@RefreshScope` places the bean behind a scoped proxy. When the scope refreshes, the old target is evicted from cache and a new target is created on the next proxy call. Consumers must hold the Spring-injected proxy, never the raw target or an old snapshot.
 
-Constructor-bound `@ConfigurationProperties` và Java record không được rebinder cập nhật trực tiếp theo cơ chế thông thường. Nếu dùng cấu hình bất biến, có thể tạo lại value object qua provider có vòng đời refresh được kiểm soát hoặc dùng restart khi cần. Với thành phần giữ tài nguyên như connection pool, hãy kiểm tra khả năng tái tạo và đóng tài nguyên trước khi chọn refresh.
+Constructor-bound `@ConfigurationProperties` and Java records are not updated in place by the standard rebinder. When using immutable configuration, recreate value objects through a provider with a controlled refresh lifecycle or restart when needed. For stateful resources such as connection pools, verify safe recreation and resource closure before choosing live refresh.
 
-## 10. Ma trận chẩn đoán khi ba lớp không khớp
+## 10. Diagnostic Matrix When the Three Layers Disagree
 
-| Quan sát | Nguyên nhân có thể | Bước kiểm tra tiếp theo |
+| Observation | Possible Cause | Next Step |
 |---|---|---|
-| Config Server cũ, client Environment cũ | Commit chưa được fetch, sai label/profile, webhook/refresh chưa chạy | Kiểm tra server response, Git revision và refresh trigger |
-| Config Server mới, client Environment cũ | Client chưa refresh, đang gọi nhầm Config Server/label, local import không cập nhật | Kiểm tra log client, request Config Server và property source của client |
-| Environment mới, configprops cũ | Bean không được rebind, constructor-bound object, bean chưa đăng ký đúng hoặc refresh event không đến | Kiểm tra bean registration, kiểu binding và log `EnvironmentChangeEvent` |
-| Environment mới, configprops mới, bean nghiệp vụ cũ | Bean sao chép giá trị, cache, tạo client/resource lúc startup hoặc giữ target cũ | Kiểm tra constructor, field, cache, dependency lifecycle và proxy |
-| configprops không có bean mong muốn | Thiếu `@ConfigurationProperties`, không scan/enable hoặc sai context/prefix | Kiểm tra annotation và registration |
-| `inputs` không có origin | Giá trị default trong code, nguồn tùy chỉnh không cung cấp metadata hoặc không có input | Kiểm tra default và implementation của PropertySource |
-| Giá trị bị `******` | Actuator sanitization đang hoạt động | Xác minh source/metadata; không tắt sanitization chỉ để xem secret |
-| Mỗi replica trả giá trị khác nhau | Config Server replica khác revision, env var khác nhau hoặc Bus chưa tới mọi instance | So sánh instance ID, source, revision và refresh timestamp |
-| Environment và bean đúng nhưng hành vi vẫn sai | Code biến đổi giá trị, đơn vị khác nhau, cache hoặc dependency bên ngoài chưa cập nhật | Kiểm tra giá trị sau conversion và thành phần thực thi cuối cùng |
+| Config Server stale, client Environment stale | Commit not fetched, wrong label/profile, webhook/refresh did not run | Check server response, Git revision, and refresh trigger |
+| Config Server fresh, client Environment stale | Client did not refresh, calling wrong Config Server/label, local import not updated | Check client logs, Config Server requests, and client property sources |
+| Environment fresh, configprops stale | Bean not rebound, constructor-bound object, bean improperly registered, or refresh event did not arrive | Check bean registration, binding style, and `EnvironmentChangeEvent` logs |
+| Environment fresh, configprops fresh, business bean stale | Bean copied value, cached it, built client/resource at startup, or holds raw target | Inspect constructor, fields, caches, dependency lifecycles, and proxies |
+| Expected bean missing from configprops | Missing `@ConfigurationProperties`, not scanned/enabled, or wrong context/prefix | Check annotations and registration |
+| `inputs` missing origin | Code default value, custom source lacks metadata, or no input provided | Check defaults and `PropertySource` implementation |
+| Value displays as `******` | Actuator sanitization is active | Verify source/metadata; never disable sanitization just to view secrets |
+| Different replicas return different values | Config Server replicas on different revisions, differing env vars, or Bus missed instances | Compare instance IDs, sources, revisions, and refresh timestamps |
+| Environment and bean match yet behavior is still wrong | Code transforms value, unit mismatch, cache, or external dependency not updated | Check post-conversion value and final execution component |
 
-## 11. Cấu hình Actuator để chẩn đoán có kiểm soát
+## 11. Configuring Actuator for Controlled Diagnostics
 
-Thêm `spring-boot-starter-actuator` vào ứng dụng nếu chưa có, sau đó chỉ expose các endpoint cần thiết. Ví dụ cho một môi trường chẩn đoán nội bộ:
+Add `spring-boot-starter-actuator` to the application if missing, then expose only required endpoints. Example for an internal diagnostic environment:
 
 ```xml
 <dependency>
@@ -488,11 +488,11 @@ management:
       show-values: never
 ```
 
-Theo mặc định, Actuator chỉ expose `health` qua HTTP. `env` và `configprops` phải được expose tường minh. Các giá trị nhạy cảm trong hai endpoint được sanitization mặc định thành `******`.
+By default, Actuator exposes only `health` over HTTP. `env` and `configprops` must be exposed explicitly. Sensitive values in both endpoints are sanitized to `******` by default.
 
-Nếu Spring Security có trên classpath và ứng dụng chưa khai báo `SecurityFilterChain` riêng, Spring Boot tự bảo vệ các actuator endpoint khác `health`. Khi tự khai báo `SecurityFilterChain`, cấu hình tự động này có thể back off; hãy thêm rule riêng cho `/actuator/env/**` và `/actuator/configprops/**`, đồng thời bảo vệ các route Actuator còn lại. Không mở toàn bộ Actuator chỉ để điều tra một thuộc tính.
+If Spring Security is on the classpath and the application defines no custom `SecurityFilterChain`, Spring Boot automatically secures Actuator endpoints other than `health`. When defining a custom `SecurityFilterChain`, this auto-configuration may back off; add explicit rules for `/actuator/env/**` and `/actuator/configprops/**`, and protect all remaining Actuator routes. Never open all of Actuator just to inspect one property.
 
-Nếu có nhu cầu xem giá trị không nhạy cảm cho nhóm vận hành được ủy quyền, có thể dùng `when-authorized` và đặt role rõ ràng:
+If authorized operations teams need to view non-sensitive values, use `when-authorized` with an explicit role:
 
 ```yaml
 management:
@@ -505,116 +505,116 @@ management:
       roles: CONFIG_DIAGNOSTICS
 ```
 
-Đối với HTTP endpoint, người dùng được coi là authorized khi đã xác thực và có role được khai báo. Nếu không khai báo roles, mặc định bất kỳ người dùng đã xác thực nào cũng có thể được coi là authorized cho chế độ `when-authorized`. Vì vậy, hãy cấu hình role cụ thể và Spring Security policy tương ứng. Custom `SanitizingFunction` vẫn có thể tiếp tục che giá trị.
+For HTTP endpoints, a user is considered authorized when authenticated and holding a declared role. If no roles are specified, any authenticated user may be treated as authorized under `when-authorized`. Therefore, configure specific roles and matching Spring Security policies. A custom `SanitizingFunction` can still mask sensitive values.
 
-Các nguyên tắc bảo vệ:
+Protection principles:
 
-- Chỉ mở endpoint trên management network hoặc cổng quản trị riêng.
-- Dùng xác thực, phân quyền và audit log; không dựa vào URL khó đoán.
-- Giữ `show-values: never` cho production nếu không có nhu cầu rõ ràng.
-- Không đặt `show-values: always` cho `env` hoặc `configprops` trong môi trường dùng secret.
-- Không ghi response đầy đủ vào ticket, chat hoặc log công khai.
-- Không log Authorization header, password, token, private key hoặc giá trị bí mật.
-- Chỉ expose prefix/endpoint cần điều tra nếu phiên bản và cấu hình cho phép giới hạn phạm vi.
-- Nếu định nghĩa custom `SecurityFilterChain`, tự bảo vệ toàn bộ endpoint cần thiết vì cấu hình bảo mật Actuator tự động có thể back off.
+- Open endpoints only on a management network or dedicated management port.
+- Use authentication, authorization, and audit logs; never rely on obscure URLs.
+- Keep `show-values: never` in production unless there is a clear requirement.
+- Never set `show-values: always` for `env` or `configprops` in environments using secrets.
+- Never paste full responses into tickets, chat, or public logs.
+- Never log Authorization headers, passwords, tokens, private keys, or secret values.
+- Restrict exposed prefixes/endpoints to investigation needs when supported by your version and configuration.
+- When defining a custom `SecurityFilterChain`, explicitly secure all required endpoints since Actuator's auto-configured security may back off.
 
-## 12. Quy trình điều tra chuẩn cho một property
+## 12. Standard Investigation Workflow for a Single Property
 
-Khi nhận báo cáo “ứng dụng đang dùng cấu hình sai”, thực hiện theo thứ tự:
+When receiving a report that "the application is using the wrong configuration," follow these steps in order:
 
-### Bước 1: Chốt đúng instance và đúng khóa
+### Step 1: Lock Down the Exact Instance and Key
 
-Ghi lại service name, instance ID/pod, profile, label, thời điểm xảy ra, property key và hành vi thực tế. Đừng so sánh hai replica hoặc hai môi trường khác nhau.
+Record service name, instance ID/pod, profile, label, incident timestamp, property key, and observed behavior. Do not compare two different replicas or two different environments.
 
-### Bước 2: Xác minh Config Server
+### Step 2: Verify Config Server
 
-Gọi `/{application}/{profile}/{label}` để kiểm tra server có trả đúng property source và revision không. Nếu server đã sai, điều tra repository, profile, label hoặc composite precedence trước.
+Call `/{application}/{profile}/{label}` to check whether the server returns the expected property sources and revision. If the server is already wrong, investigate the repository, profile, label, or composite precedence first.
 
-### Bước 3: Xác minh Environment của client
+### Step 3: Verify Client `Environment`
 
-Gọi `/actuator/env/{property}`. Ghi lại source thắng, origin nếu có, active profile và các nguồn khác cùng khai báo khóa. So sánh với giá trị server trả về để phát hiện local override.
+Call `/actuator/env/{property}`. Record the winning source, origin if present, active profiles, and other sources declaring the key. Compare with the server's value to spot local overrides.
 
-### Bước 4: Xác minh bean cấu hình
+### Step 4: Verify the Configuration Bean
 
-Gọi `/actuator/configprops/{prefix}`. Tìm bean đúng tên/prefix, so sánh `properties` với `inputs`, kiểm tra kiểu dữ liệu, default và validation. Nếu bean không xuất hiện, kiểm tra registration.
+Call `/actuator/configprops/{prefix}`. Locate the bean by name/prefix, compare `properties` against `inputs`, and check data types, defaults, and validation. If the bean is absent, check registration.
 
-### Bước 5: Xác minh giá trị nghiệp vụ đang dùng
+### Step 5: Verify the Runtime Business Value
 
-Kiểm tra getter hoặc snapshot của bean tiêu thụ. Tìm field `final`, constructor copy, `@Value`, cache, static state, SDK client, connection pool và các object không do Spring quản lý.
+Check the consuming bean's getter or snapshot. Look for `final` fields, constructor copies, `@Value`, caches, static state, SDK clients, connection pools, and non-Spring-managed objects.
 
-### Bước 6: Xác minh refresh và hội tụ
+### Step 6: Verify Refresh and Convergence
 
-Kiểm tra event/refresh log, thời điểm refresh và từng replica. Sau khi giá trị đã đúng, xác nhận hành vi nghiệp vụ bằng request thử hoặc metric an toàn. Nếu dependency không thể refresh, lập kế hoạch restart/rolling deployment.
+Inspect event/refresh logs, refresh timestamps, and every replica. Once values are right, confirm business behavior via a test request or safe metric. If dependencies cannot refresh, plan a restart/rolling deployment.
 
-### Bước 7: Ghi lại kết quả
+### Step 7: Document the Findings
 
-Một bản ghi điều tra ngắn có thể gồm:
+A concise investigation record might include:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | Instance | `order-service-7d8c9f6b9-x2k4p` |
 | Property | `orders.timeout` |
 | Config Server | `5s`, label `main`, commit `abc123` |
 | Environment | `2s`, source `systemEnvironment`, origin `ORDERS_TIMEOUT` |
-| configprops | `PT2S` trong bean `OrderProperties` |
-| Runtime bean | `PT5S` trong `OrderExecutor.timeoutAtCreation` |
-| Root cause | Bean nghiệp vụ copy timeout trong constructor trước lần refresh |
-| Corrective action | Đọc getter hiện tại hoặc refresh/recreate bean tiêu thụ |
+| configprops | `PT2S` in bean `OrderProperties` |
+| Runtime bean | `PT5S` in `OrderExecutor.timeoutAtCreation` |
+| Root cause | Business bean copied timeout in constructor before refresh |
+| Corrective action | Read current getter or refresh/recreate consuming bean |
 
-Không đưa giá trị bí mật vào bản ghi. Tên source, origin, hash/ID phiên bản và kết luận đủ để tái lập phần lớn sự cố.
+Do not include secret values in the record. Source names, origins, version hashes/IDs, and conclusions suffice to reproduce most incidents.
 
-## 13. Các lỗi dễ nhầm khi đọc Actuator
+## 13. Common Misconceptions When Reading Actuator
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| `/env` cho biết giá trị bean đang dùng | `/env` chỉ cho biết giá trị trong Environment và nguồn của nó |
-| `/configprops` liệt kê mọi bean Spring | Endpoint chỉ báo cáo bean `@ConfigurationProperties` |
-| `inputs` và `properties` là cùng một thứ | `inputs` mô tả nguồn/giá trị dùng để bind; `properties` là giá trị trên bean |
-| Config Server trả đúng thì client chắc chắn đúng | Client còn có property source và override riêng |
-| `configprops` đúng thì mọi bean nghiệp vụ đều đúng | Bean nghiệp vụ có thể đã copy/cache giá trị khác |
-| Refresh trả HTTP 200 nghĩa là toàn bộ ứng dụng đã đổi | Cần xác minh Environment, bean cấu hình, target refresh scope và consumer |
-| `******` nghĩa là property không có giá trị | Có thể giá trị tồn tại nhưng đã được sanitization |
-| Không có origin nghĩa là không có nguồn | PropertySource tùy chỉnh hoặc default có thể không cung cấp origin metadata |
-| Đổi `Environment` tự thay `@Value` field | `@Value` đã inject vào singleton không tự được re-inject; cần cơ chế tạo lại phù hợp |
-| Mọi replica đều nhận cùng refresh event | Phải kiểm tra Bus delivery và giá trị trên từng instance |
+| `/env` shows the value the bean is using | `/env` shows only the value in `Environment` and its source |
+| `/configprops` lists every Spring bean | Endpoint reports only `@ConfigurationProperties` beans |
+| `inputs` and `properties` are the same thing | `inputs` describes input sources/values used for binding; `properties` holds bound values on the bean |
+| If Config Server returns the right value, the client must have it | The client also has its own property sources and overrides |
+| If `configprops` is right, every business bean is right | A business bean may have copied/cached a different value |
+| Refresh returning HTTP 200 means the whole app updated | Verify `Environment`, configuration beans, refresh-scoped targets, and consumers |
+| `******` means the property has no value | The value may exist and be masked by sanitization |
+| Missing origin means there is no source | Custom `PropertySource`s or defaults may omit origin metadata |
+| Updating `Environment` automatically updates `@Value` fields | `@Value` injected into singletons is not automatically re-injected; a recreation mechanism is required |
+| All replicas receive the same refresh event | Verify Bus delivery and values on every instance |
 
-## 14. Checklist vận hành
+## 14. Operational Checklist
 
-| Kiểm tra | Điều kiện đạt |
+| Check | Passing Condition |
 |---|---|
-| Instance identity | Đã xác định đúng pod/instance và profile |
-| Config Server | Application/profile/label và revision đúng |
-| Environment | Khóa có giá trị hiệu lực đúng; biết property source thắng và origin nếu có |
-| Local override | Biến môi trường, system property, command line và Config Data đã được đối chiếu |
-| configprops | Bean đúng prefix xuất hiện; giá trị typed đã bind đúng |
-| Binding defaults | Default, conversion và validation được hiểu rõ |
-| Runtime bean | Consumer không giữ snapshot/cached value cũ ngoài ý muốn |
-| Refresh mechanism | Event/endpoint thực sự cập nhật Environment trên instance |
-| Refresh scope | Consumer giữ proxy và target được tạo lại khi cần |
-| Multi-instance | Các replica có cùng revision và refresh timestamp phù hợp |
-| Actuator security | Endpoint chỉ expose trong mạng quản trị và có authorization |
-| Sanitization | Secret tiếp tục bị che; không bật hiển thị toàn bộ giá trị |
-| Evidence | Ghi source/origin/version và root cause mà không ghi secret |
+| Instance identity | Exact pod/instance and profile identified |
+| Config Server | Application/profile/label and revision match expectations |
+| Environment | Key resolves to expected effective value; winning source and origin (if available) known |
+| Local override | Environment variables, system properties, command line, and Config Data reconciled |
+| configprops | Expected bean prefix appears; typed values bound properly |
+| Binding defaults | Defaults, conversions, and validations clearly understood |
+| Runtime bean | Consumers do not unintentionally retain stale snapshots/cached values |
+| Refresh mechanism | Events/endpoints actually update `Environment` on the instance |
+| Refresh scope | Consumers hold proxies and targets recreate when needed |
+| Multi-instance | Replicas share the same revision and consistent refresh timestamps |
+| Actuator security | Endpoints exposed only on management network with authorization |
+| Sanitization | Secrets remain masked; full value display is not enabled |
+| Evidence | Recorded source/origin/version and root cause without recording secrets |
 
-## 15. Nguyên tắc cần ghi nhớ
+## 15. Key Principles to Remember
 
-- `/actuator/env` trả lời Spring đang phân giải khóa thành giá trị nào và property source nào thắng.
-- `/actuator/configprops` trả lời bean `@ConfigurationProperties` đang giữ giá trị nào và input/origin nào đã được dùng để bind.
-- Giá trị bean nghiệp vụ phải được kiểm tra tại chính thành phần sử dụng; Actuator không tự phát hiện mọi snapshot, cache hoặc giá trị được copy.
-- Config Server Environment API và client `/actuator/env` là hai góc nhìn khác nhau; local property source có thể ghi đè cấu hình từ xa.
-- So sánh theo kiểu dữ liệu và ý nghĩa, không chỉ theo chuỗi biểu diễn như `5s` và `PT5S`.
-- `EnvironmentChangeEvent` có thể rebind `@ConfigurationProperties` và cập nhật logging level; bean giữ snapshot riêng vẫn có thể cũ.
-- `@RefreshScope` dùng proxy và tạo lại target khi cần; consumer phải đi qua proxy.
-- Actuator chỉ expose `health` qua HTTP theo mặc định; `env` và `configprops` cần được expose rõ ràng.
-- Giá trị trong `env` và `configprops` được sanitization mặc định; giữ role, network boundary và audit cho endpoint chẩn đoán.
-- Sau refresh, xác minh từng instance và giá trị nghiệp vụ thực tế trước khi kết luận hệ thống đã hội tụ.
+- `/actuator/env` answers what value Spring resolves a key to and which property source wins.
+- `/actuator/configprops` answers what value a `@ConfigurationProperties` bean holds and which input/origin bound it.
+- Business bean runtime values must be inspected at the consuming component itself; Actuator does not automatically surface every snapshot, cache, or copied value.
+- Config Server's Environment API and the client's `/actuator/env` are two different views; local property sources can override remote configuration.
+- Compare by data type and meaning, not merely string representations like `5s` vs. `PT5S`.
+- `EnvironmentChangeEvent` can rebind `@ConfigurationProperties` and update logging levels; beans holding private snapshots may still stay stale.
+- `@RefreshScope` uses proxies and recreates targets when needed; consumers must go through the proxy.
+- Actuator exposes only `health` over HTTP by default; `env` and `configprops` must be exposed explicitly.
+- Values in `env` and `configprops` are sanitized by default; keep roles, network boundaries, and auditing around diagnostic endpoints.
+- After a refresh, verify individual instances and real business values before concluding the system has converged.
 
-Đối chiếu Environment, configprops và giá trị bean đang sử dụng là cách lần theo một thuộc tính từ nguồn cấu hình đến hành vi cuối cùng. `Environment` chỉ ra giá trị thắng, `configprops` cho thấy kết quả binding, còn bean nghiệp vụ cho biết ứng dụng thực sự làm gì với giá trị đó. Khi kiểm tra lần lượt ba lớp trên đúng instance và bảo vệ endpoint Actuator, nhóm có thể tìm ra chính xác nơi cấu hình bị ghi đè, không được bind hoặc bị giữ trong snapshot cũ.
+Cross-checking `Environment`, `configprops`, and active bean values traces a property from its configuration source to final runtime behavior. `Environment` reveals the winning value, `configprops` reveals the binding outcome, and the business bean reveals what the application actually executes with. Inspecting these three layers sequentially on the right instance—while securing Actuator endpoints—lets teams pinpoint exactly where configuration was overridden, unbound, or trapped in an old snapshot.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot Actuator — Endpoints và sanitization](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
+- [Spring Boot Actuator — Endpoints and Sanitization](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
 - [Spring Boot Actuator API — Environment (`env`)](https://docs.spring.io/spring-boot/api/rest/actuator/env.html)
 - [Spring Boot Actuator API — Configuration Properties (`configprops`)](https://docs.spring.io/spring-boot/api/rest/actuator/configprops.html)
-- [Spring Cloud Commons — Environment Changes và refresh](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html)
+- [Spring Cloud Commons — Environment Changes and Refresh](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html)
 - [Spring Cloud Config — Config Client](https://docs.spring.io/spring-cloud-config/reference/client.html)

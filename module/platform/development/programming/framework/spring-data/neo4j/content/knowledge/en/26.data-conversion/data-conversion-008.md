@@ -1,75 +1,75 @@
-# Kiểm thử đọc–ghi đối xứng, null và dữ liệu không hợp lệ
+# Testing Symmetric Read-Write Conversion, Nulls, and Invalid Data
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích tính đối xứng giữa chuyển đổi khi ghi và chuyển đổi khi đọc.
-- Thiết kế custom converter có quy tắc chuẩn hóa, kiểm tra đầu vào và xử lý null rõ ràng.
-- Kiểm thử converter độc lập trước khi tích hợp với Spring Data Neo4j (SDN).
-- Viết integration test xác nhận dữ liệu thực tế trong Neo4j có thể đọc lại đúng kiểu Java.
-- Kiểm tra trường hợp property null, property không tồn tại và dữ liệu lưu sai định dạng.
-- Chọn đúng phạm vi converter: toàn ứng dụng hoặc một property cụ thể.
-- Phát hiện lỗi tương thích dữ liệu trước khi đưa thay đổi converter vào production.
+- Explain the symmetry between write conversion and read conversion.
+- Design custom converters with explicit normalization rules, input validation, and null handling.
+- Test converters in isolation before integrating with Spring Data Neo4j (SDN).
+- Write integration tests confirming that actual data in Neo4j can be read back into the proper Java type.
+- Test null properties, non-existent properties, and malformed stored data.
+- Choose the appropriate converter scope: application-wide or per-property.
+- Catch data compatibility errors before deploying converter changes to production.
 
-## 1. Vì sao phải kiểm thử cả chiều ghi và chiều đọc?
+## 1. Why Must You Test Both Write and Read Directions?
 
-SDN chuyển đổi dữ liệu theo hai chiều:
+SDN converts data in two directions:
 
-- **Ghi (write):** giá trị Java được chuyển thành kiểu Value của Neo4j Java Driver rồi lưu thành property của node hoặc relationship.
-- **Đọc (read):** property Neo4j được driver trả về dưới dạng Value, sau đó SDN chuyển đổi thành kiểu Java trong domain entity.
+- **Write:** a Java value is converted into a Neo4j Java Driver Value and saved as a node or relationship property.
+- **Read:** a Neo4j property is returned by the driver as a Value, which SDN then converts into the Java type in the domain entity.
 
-Một converter chỉ chạy đúng chiều ghi chưa chắc đọc lại được dữ liệu. Ví dụ, ứng dụng ghi một đối tượng thành chuỗi ABC-12345, nhưng converter đọc lại lại mong chờ một số hoặc cấu trúc JSON khác. Khi đó thao tác lưu thành công nhưng repository không thể hydrate entity.
+A converter that only works properly on write does not guarantee the data can be read back. For example, the application writes an object as the string ABC-12345, yet the read converter expects a number or a different JSON structure. In that case, the save operation succeeds, but the repository cannot hydrate the entity.
 
-Một converter đáng tin cậy cần đáp ứng ba nhóm kiểm tra:
+A reliable converter must satisfy three test groups:
 
-1. **Đối xứng:** giá trị ghi ra có thể được đọc lại thành giá trị domain tương đương.
-2. **Null:** giá trị null và property không tồn tại được xử lý theo quy tắc rõ ràng.
-3. **Dữ liệu không hợp lệ:** dữ liệu sai kiểu hoặc sai định dạng phải tạo lỗi có thể chẩn đoán, không âm thầm biến thành giá trị mặc định.
+1. **Symmetry:** a written value can be read back as an equivalent domain value.
+2. **Nulls:** null values and non-existent properties are handled according to explicit rules.
+3. **Invalid data:** wrong types or malformed data must produce diagnosable errors rather than silently turning into default values.
 
-Với một giá trị domain x, quy tắc cơ bản là:
+For a domain value x, the fundamental rule is:
 
 \[
 read(write(x)) \equiv canonical(x)
 \]
 
-Dấu tương đương có nghĩa giá trị đọc lại bằng giá trị đã chuẩn hóa theo quy tắc domain. Nếu converter không chuẩn hóa, có thể kiểm tra bằng equals. Nếu converter làm tròn số, chuẩn hóa chữ hoa/thường hoặc chuẩn hóa múi giờ, hãy kiểm tra theo quy tắc tương đương đã công bố.
+The equivalence sign means the read-back value equals the normalized value according to domain rules. If the converter performs no normalization, you can assert using equals. If the converter rounds numbers, normalizes case, or normalizes timezones, test according to the published equivalence rules.
 
-## 2. Chọn đúng converter để kiểm thử
+## 2. Choosing the Right Converter to Test
 
-SDN hỗ trợ các kiểu chuyển đổi mặc định và custom converter.
+SDN supports default conversions and custom converters.
 
-| Phạm vi | Cách cấu hình | Phù hợp khi |
+| Scope | Configuration | Best Fit |
 |---|---|---|
-| Toàn ứng dụng cho một kiểu dữ liệu | GenericConverter đăng ký qua Neo4jConversions | Một kiểu Java cần cùng cách chuyển đổi ở nhiều entity hoặc tham số truy vấn |
-| Một thuộc tính cụ thể | @ConvertWith và Neo4jPersistentPropertyConverter | Chỉ một field của node hoặc relationship cần cách lưu riêng |
-| Chuyển đổi kiểu Java thông thường | Converter của Spring được SDN nhận diện | Kiểu dữ liệu có quy tắc chuyển đổi phù hợp với mapping |
+| Application-wide for a data type | GenericConverter registered via Neo4jConversions | A Java type needing the same conversion across multiple entities or query parameters |
+| A specific property | @ConvertWith and Neo4jPersistentPropertyConverter | Only one field on a node or relationship needs custom storage |
+| Standard Java type conversion | Spring converter recognized by SDN | Data type with conversion rules suitable for mapping |
 
-Với converter áp dụng cho property entity, cần kiểm thử cả hai hướng từ kiểu Java sang Value và từ Value về kiểu Java. Converter chỉ dùng để chuyển tham số cho một số custom repository query có thể chỉ cần chiều ghi sang Value.
+For converters applied to entity properties, test both directions from the Java type to Value and from Value back to the Java type. A converter used solely to convert parameters for certain custom repository queries may only require the write direction to Value.
 
-@ConvertWith có thể đặt trên thuộc tính của @Node hoặc @RelationshipProperties. Annotation này nhận một lớp Neo4jPersistentPropertyConverter qua converter, hoặc tham chiếu bean Spring qua converterRef. Nếu cần áp dụng converter cho nhiều field, có thể đăng ký GenericConverter trong bean Neo4jConversions.
+@ConvertWith can be placed on attributes of @Node or @RelationshipProperties. This annotation accepts a Neo4jPersistentPropertyConverter class via converter, or a Spring bean reference via converterRef. If a converter needs to apply across multiple fields, register a GenericConverter in a Neo4jConversions bean.
 
-## 3. Xác định hợp đồng chuyển đổi trước khi viết converter
+## 3. Defining the Conversion Contract Before Writing the Converter
 
-Trước khi cài đặt, hãy viết rõ cách dữ liệu được lưu và cách đọc lại.
+Before implementing, explicitly document how data is stored and read back.
 
-Ví dụ một hệ thống có mã sản phẩm dạng ABC-12345:
+Example of a system with product codes formatted as ABC-12345:
 
-| Thành phần | Quy tắc |
+| Component | Rule |
 |---|---|
-| Kiểu Java | ProductCode |
-| Dạng lưu trong Neo4j | Chuỗi |
-| Chuẩn hóa | Xóa khoảng trắng hai đầu và chuyển thành chữ hoa |
-| Định dạng hợp lệ | Ba chữ cái, dấu gạch ngang, năm chữ số |
-| Null | Ghi thành Values.NULL; property Neo4j không tồn tại |
-| Chuỗi sai định dạng | Ném lỗi khi tạo value object hoặc khi đọc dữ liệu cũ |
-| Giá trị đọc lại | ProductCode đã chuẩn hóa |
+| Java type | ProductCode |
+| Storage format in Neo4j | String |
+| Normalization | Trim leading/trailing whitespace and convert to uppercase |
+| Valid format | Three letters, hyphen, five digits |
+| Null | Write as Values.NULL; Neo4j property does not exist |
+| Malformed string | Throw error when constructing the value object or reading legacy data |
+| Read-back value | Normalized ProductCode |
 
-Hợp đồng này làm cho test có tiêu chí rõ ràng. Nếu sau này muốn đổi định dạng lưu thành JSON hoặc tách mã thành nhiều property, thay đổi đó phải đi kèm migration và test tương thích dữ liệu cũ.
+This contract gives tests clear criteria. If later you want to change the storage format to JSON or split the code into multiple properties, that change must be accompanied by a migration and legacy data compatibility tests.
 
-## 4. Tạo value object có kiểm tra đầu vào
+## 4. Creating a Value Object with Input Validation
 
-Dùng một kiểu domain bất biến thay vì để chuỗi tự do xuất hiện ở mọi nơi:
+Use an immutable domain type instead of letting raw strings scatter everywhere:
 
 ~~~java
 import java.util.Locale;
@@ -90,12 +90,12 @@ public record ProductCode(String value) {
 }
 ~~~
 
-Constructor thực hiện hai việc:
+The constructor performs two tasks:
 
-- Chuẩn hóa dữ liệu hợp lệ về một dạng duy nhất.
-- Từ chối dữ liệu sai định dạng ngay tại biên domain.
+- Normalizes valid data into a single canonical form.
+- Rejects malformed data right at the domain boundary.
 
-Ví dụ:
+Example:
 
 ~~~java
 ProductCode code = new ProductCode(" abc-12345 ");
@@ -103,11 +103,11 @@ ProductCode code = new ProductCode(" abc-12345 ");
 System.out.println(code.value()); // ABC-12345
 ~~~
 
-Nếu đầu vào là AB-123 hoặc ABC-12X45, constructor ném IllegalArgumentException. Nhờ đó, converter chỉ nhận một giá trị domain đã hợp lệ khi ghi.
+If the input is AB-123 or ABC-12X45, the constructor throws IllegalArgumentException. As a result, the converter only receives an already valid domain value when writing.
 
-## 5. Cài đặt Neo4jPersistentPropertyConverter
+## 5. Implementing Neo4jPersistentPropertyConverter
 
-Converter sẽ lưu ProductCode thành chuỗi Neo4j và tạo lại value object khi đọc:
+The converter stores ProductCode as a Neo4j string and reconstructs the value object on read:
 
 ~~~java
 import org.neo4j.driver.Value;
@@ -140,21 +140,21 @@ public final class ProductCodeConverter
 }
 ~~~
 
-Các điểm cần chú ý:
+Key points to note:
 
-- write phải trả về một đối tượng Value, không trả về Java null.
-- Khi giá trị Java là null, dùng Values.NULL để biểu diễn null của Neo4j.
-- read nhận Value chứa property thực tế và chuyển thành kiểu domain.
-- Nếu driver không thể đọc giá trị thành chuỗi hoặc chuỗi không hợp lệ, converter ném lỗi có nguyên nhân gốc.
-- Không thay dữ liệu sai định dạng bằng chuỗi rỗng hoặc mã mặc định vì việc đó che giấu dữ liệu hỏng.
+- write must return a Value object, never Java null.
+- When the Java value is null, use Values.NULL to represent Neo4j null.
+- read receives a Value containing the actual property and converts it to the domain type.
+- If the driver cannot read the value as a string or the string is invalid, the converter throws an error preserving the root cause.
+- Never replace malformed data with an empty string or default code because doing so hides corrupted data.
 
-Theo hợp đồng của Neo4jPersistentPropertyConverter, SDN có thể truyền null vào write; converter nên trả Values.NULL. Với chiều đọc, property không tồn tại hoặc giá trị null được SDN xử lý ở tầng mapping; phương thức read được dùng cho giá trị thực tế cần chuyển đổi.
+According to the Neo4jPersistentPropertyConverter contract, SDN may pass null into write; the converter should return Values.NULL. For the read direction, non-existent properties or null values are handled by SDN at the mapping layer; the read method is invoked for actual values requiring conversion.
 
-Nếu cần dùng converter như một Spring bean, có thể tham chiếu bằng @ConvertWith(converterRef = "..."). Với converter có constructor mặc định như ví dụ, chỉ định lớp qua converter là đủ.
+If the converter needs to be a Spring bean, reference it via @ConvertWith(converterRef = "..."). For a converter with a default constructor as shown above, specifying the class via converter is sufficient.
 
-## 6. Gắn converter vào entity
+## 6. Attaching the Converter to an Entity
 
-Ví dụ entity Product:
+Example Product entity:
 
 ~~~java
 import org.springframework.data.neo4j.core.convert.ConvertWith;
@@ -209,11 +209,11 @@ public interface ProductRepository
 }
 ~~~
 
-Khi gọi save, SDN dùng converter của field externalCode. Khi gọi findById, SDN dùng chiều read của cùng converter để khôi phục ProductCode.
+When calling save, SDN uses the converter on the externalCode field. When calling findById, SDN uses the read direction of the same converter to restore ProductCode.
 
-## 7. Kiểm thử converter độc lập
+## 7. Testing the Converter in Isolation
 
-Unit test không cần khởi động Spring context hoặc Neo4j server. Mục tiêu là kiểm tra hợp đồng của converter ở mức nhỏ nhất.
+Unit tests do not need to start a Spring context or Neo4j server. The goal is to verify the converter's contract at the smallest level.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -265,9 +265,9 @@ class ProductCodeConverterTest {
 }
 ~~~
 
-Test đầu tiên kiểm tra cả biểu diễn lưu và giá trị khôi phục. Test null xác nhận converter dùng Values.NULL. Hai test còn lại kiểm tra chuỗi sai định dạng và kiểu Neo4j không phải chuỗi.
+The first test verifies both the stored representation and the restored value. The null test confirms the converter uses Values.NULL. The remaining two tests verify malformed strings and non-string Neo4j types.
 
-Có thể bổ sung test biên cho value object:
+You can add boundary tests for the value object:
 
 ~~~java
 @Test
@@ -283,11 +283,11 @@ void rejectsInvalidDomainInput() {
 }
 ~~~
 
-Các unit test này chạy nhanh và xác định lỗi nằm trong logic converter hoặc value object. Tuy nhiên, chúng chưa chứng minh SDN đã áp dụng converter đúng cho repository.
+These unit tests run fast and pinpoint bugs inside converter or value object logic. However, they do not prove SDN applies the converter properly for the repository.
 
-## 8. Kiểm thử round-trip qua repository và Neo4j thật
+## 8. Round-Trip Testing via Repository and Real Neo4j
 
-Integration test xác nhận toàn bộ đường đi:
+Integration tests verify the entire path:
 
 ~~~text
 ProductCode
@@ -311,9 +311,9 @@ ProductCodeConverter.read()
 ProductCode
 ~~~
 
-Dùng @DataNeo4jTest để nạp repository, Neo4jClient, Neo4jTemplate và transaction infrastructure. Test slice này không tự cung cấp database; cần cấu hình Neo4j Testcontainers hoặc Neo4j Test Harness.
+Use @DataNeo4jTest to load repositories, Neo4jClient, Neo4jTemplate, and transaction infrastructure. This test slice does not provide a database on its own; you must configure Neo4j Testcontainers or Neo4j Test Harness.
 
-Ví dụ cấu hình Testcontainers:
+Testcontainers configuration example:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -344,13 +344,13 @@ class ProductConversionIntegrationTest {
         );
     }
 
-    // Các test được khai báo ở những phần tiếp theo.
+    // Tests are declared in the following sections.
 }
 ~~~
 
-Dependency test cần có Spring Boot Starter Test, Testcontainers Neo4j module và Testcontainers JUnit integration tương ứng với phiên bản dự án. Dùng image Neo4j tương thích với phiên bản SDN và driver mà ứng dụng đang chạy.
+Test dependencies require Spring Boot Starter Test, the Testcontainers Neo4j module, and Testcontainers JUnit integration matching the project version. Use a Neo4j image compatible with the SDN and driver versions the application runs.
 
-### Kiểm tra giá trị lưu thực tế và đọc lại
+### Verifying the Actual Stored Value and Reading It Back
 
 ~~~java
 import org.springframework.beans.factory.annotation.Autowired;
@@ -389,26 +389,26 @@ void savesCanonicalValueAndReadsItBack() {
 }
 ~~~
 
-Test này có hai assertion quan trọng:
+This test has two key assertions:
 
-- Cypher đọc trực tiếp xác nhận Neo4j lưu chuỗi canonical ABC-12345.
-- Repository đọc lại xác nhận SDN gọi chiều read và khôi phục đúng kiểu ProductCode.
+- Direct Cypher reading confirms Neo4j stores the canonical string ABC-12345.
+- Repository reading confirms SDN invokes the read direction and restores the proper ProductCode type.
 
-Nếu chỉ kiểm tra products.save(...) không ném lỗi, ta mới biết thao tác ghi đã hoàn tất; chưa biết chiều đọc có đối xứng hay không.
+If you only verify that products.save(...) does not throw an error, you only know the write operation completed; you do not yet know whether the read direction is symmetric.
 
-## 9. Kiểm thử null và property không tồn tại
+## 9. Testing Nulls and Non-Existent Properties
 
-Neo4j không lưu property có giá trị null. Trong node hoặc relationship, biểu thức SET p.externalCode = null có tác dụng loại bỏ property. Vì vậy, khi đọc một property không tồn tại, SDN ánh xạ nó thành null trong field Java tương ứng.
+Neo4j does not store properties with null values. On a node or relationship, the expression SET p.externalCode = null removes the property. Therefore, when reading a non-existent property, SDN maps it to null in the corresponding Java field.
 
-Hãy phân biệt:
+Distinguish between:
 
-- Java null: đối tượng không có giá trị cho field.
-- Values.NULL: giá trị null ở cấp Neo4j Driver.
-- Property không tồn tại: trạng thái lưu trữ thực tế trong node hoặc relationship.
+- Java null: the object has no value for the field.
+- Values.NULL: null value at the Neo4j Driver level.
+- Non-existent property: the actual storage state on the node or relationship.
 
-Đối với property node/relationship, Neo4j xem giá trị null và property không tồn tại là tương đương. Nếu nghiệp vụ cần phân biệt “chưa từng khai báo” với “đã chủ động xóa”, cần lưu thêm trạng thái hoặc event riêng; không thể biểu diễn hai trạng thái đó bằng một property null.
+For node/relationship properties, Neo4j treats null values and non-existent properties as equivalent. If business logic needs to distinguish "never declared" from "explicitly deleted", store a separate status or event; you cannot represent both states with a single null property.
 
-### Lưu entity với field null
+### Saving an Entity with a Null Field
 
 ~~~java
 @Test
@@ -437,9 +437,9 @@ void nullPropertyIsAbsentAndReadsAsNull() {
 }
 ~~~
 
-Test này xác nhận field null không tạo ra property Neo4j có giá trị null và khi đọc entity, field vẫn là null.
+This test confirms that a null field does not create a Neo4j property with a null value, and when reading the entity, the field remains null.
 
-### Xóa một property đã có giá trị
+### Clearing an Existing Property Value
 
 ~~~java
 @Test
@@ -468,15 +468,15 @@ void settingFieldToNullRemovesStoredProperty() {
 }
 ~~~
 
-Đây là kiểm thử quan trọng khi ứng dụng cập nhật entity: field Java được đặt thành null phải tạo ra trạng thái lưu trữ đúng với chính sách xóa property của Neo4j.
+This is an important test when the application updates entities: setting a Java field to null must produce a storage state consistent with Neo4j's property removal policy.
 
-Với field có thể null, ưu tiên kiểu tham chiếu như Integer, Long, Boolean hoặc value object. Kiểu primitive như int và boolean không thể mang null, nên không thể biểu diễn trực tiếp trạng thái thiếu property.
+For nullable fields, prefer reference types such as Integer, Long, Boolean, or value objects. Primitive types like int and boolean cannot hold null, so they cannot directly represent the absence of a property.
 
-## 10. Kiểm thử dữ liệu đã lưu sai định dạng
+## 10. Testing Malformed Stored Data
 
-Dữ liệu trong database có thể được tạo bởi phiên bản ứng dụng cũ, import từ CSV, truy vấn Cypher thủ công hoặc một dịch vụ khác. Vì vậy, converter phải kiểm tra dữ liệu đọc từ Neo4j chứ không chỉ kiểm tra dữ liệu mới do Java tạo ra.
+Data in the database may have been created by an older application version, imported from CSV, inserted via manual Cypher queries, or written by another service. Therefore, converters must validate data read from Neo4j, not just new data produced by Java.
 
-Có thể chèn dữ liệu sai định dạng bằng Neo4jClient để mô phỏng dữ liệu cũ:
+You can insert malformed data using Neo4jClient to simulate legacy data:
 
 ~~~java
 @Test
@@ -498,13 +498,13 @@ void failsWhenStoredValueHasInvalidFormat() {
 }
 ~~~
 
-Khi repository đọc node, converter nhận chuỗi AB-123, value object từ chối định dạng và lỗi được truyền lên tầng persistence.
+When the repository reads the node, the converter receives the string AB-123, the value object rejects the format, and the error propagates up to the persistence layer.
 
-Tùy đường đi mapping, exception bên ngoài có thể được bọc bởi exception của Spring Data. Test nên xác nhận nguyên nhân gốc hoặc nhóm lỗi chuyển đổi thay vì phụ thuộc vào một message dễ thay đổi giữa các phiên bản.
+Depending on the mapping path, the outer exception may be wrapped by a Spring Data exception. Tests should assert on the root cause or conversion error category rather than relying on a message string that can change across versions.
 
-### Dữ liệu sai kiểu
+### Wrong Data Type
 
-Ngoài định dạng sai, property có thể chứa kiểu Cypher khác với converter mong đợi:
+Beyond malformed formats, a property might hold a different Cypher type than the converter expects:
 
 ~~~cypher
 CREATE (:Product {
@@ -514,12 +514,12 @@ CREATE (:Product {
 })
 ~~~
 
-Converter gọi Value.asString() sẽ không thể đọc một số nguyên thành chuỗi theo hợp đồng của nó. Đây là lỗi dữ liệu cần được phát hiện và xử lý bằng migration hoặc quy tắc tương thích rõ ràng.
+A converter calling Value.asString() cannot read an integer as a string under its contract. This is a data error that must be detected and addressed through migration or explicit compatibility rules.
 
-Không nên tự động đổi mọi lỗi thành null:
+Do not automatically turn every error into null:
 
 ~~~java
-// Không nên: che giấu dữ liệu hỏng.
+// Avoid: hiding corrupted data.
 try {
     return new ProductCode(source.asString());
 } catch (RuntimeException ex) {
@@ -527,13 +527,13 @@ try {
 }
 ~~~
 
-Cách làm này biến dữ liệu sai thành dữ liệu thiếu, khiến hệ thống khó phân biệt lỗi nhập liệu, lỗi migration và trường hợp người dùng chủ động xóa property.
+This practice turns invalid data into missing data, making it hard for the system to distinguish input errors, migration bugs, and cases where a user intentionally cleared a property.
 
-## 11. Kiểm thử chuyển đổi toàn ứng dụng bằng Neo4jConversions
+## 11. Testing Application-Wide Conversion with Neo4jConversions
 
-Nếu một kiểu dữ liệu xuất hiện ở nhiều entity, có thể đăng ký converter ở phạm vi ứng dụng bằng GenericConverter và Neo4jConversions.
+If a data type appears across multiple entities, you can register a converter at the application scope using GenericConverter and Neo4jConversions.
 
-Ví dụ GenericConverter cho hai chiều:
+Example bidirectional GenericConverter:
 
 ~~~java
 import java.util.Set;
@@ -577,9 +577,9 @@ public final class ProductCodeGenericConverter implements GenericConverter {
 }
 ~~~
 
-Trong ví dụ, cặp ProductCode → Value dùng để ghi và cặp Value → ProductCode dùng để đọc. Spring có thể xử lý null ở tầng conversion/mapping; converter vẫn cần kiểm tra null nếu được gọi trực tiếp hoặc nếu quy tắc chuyển đổi của ứng dụng yêu cầu.
+In the example, the ProductCode → Value pair is used for writing and the Value → ProductCode pair is used for reading. Spring may handle nulls at the conversion/mapping layer; the converter should still check for null if invoked directly or if application conversion rules require it.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~java
 import java.util.List;
@@ -600,82 +600,82 @@ public class Neo4jConversionConfiguration {
 }
 ~~~
 
-Một GenericConverter cho property entity cần khai báo hai cặp chuyển đổi:
+A GenericConverter for an entity property needs to declare two conversion pairs:
 
-- ProductCode sang Neo4j Driver Value.
-- Value sang ProductCode.
+- ProductCode to Neo4j Driver Value.
+- Value to ProductCode.
 
-Unit test cho converter toàn cục vẫn cần kiểm tra hai chiều như phần trước. Integration test cần khởi tạo Spring context có bean Neo4jConversions, lưu entity qua repository, đọc lại entity và xác nhận dữ liệu raw trong Neo4j.
+Unit tests for a global converter still need to test both directions as shown earlier. Integration tests need to initialize a Spring context containing the Neo4jConversions bean, save entities through the repository, reload entities, and verify raw data in Neo4j.
 
-Nếu converter chỉ phục vụ tham số của custom repository query, tài liệu SDN cho phép chỉ đăng ký chiều chuyển đổi sang Value. Nhưng converter cho property entity cần cả hai chiều để đọc–ghi đối xứng.
+If the converter only serves parameters for custom repository queries, SDN documentation allows registering only the conversion direction to Value. However, a converter for an entity property needs both directions for symmetric read-write behavior.
 
-Đối với converter chỉ áp dụng cho một field, @ConvertWith giúp phạm vi rõ ràng hơn và tránh ảnh hưởng đến các property cùng kiểu ở những entity khác.
+For a converter applying to a single field, @ConvertWith makes the scope clearer and avoids affecting properties of the same type on other entities.
 
-Lưu ý: custom conversion trên property có thể tham gia mapping của derived query và Query by Example. Không mặc định rằng @ConvertWith sẽ tự áp dụng cho tham số trong chuỗi @Query viết bằng Cypher; với string-based query, hãy kiểm tra cơ chế bind và converter được đăng ký cho query đó.
+Note: custom conversion on a property can participate in mapping for derived queries and Query by Example. Do not assume @ConvertWith will automatically apply to parameters in a Cypher @Query string; for string-based queries, check the binding mechanism and converters registered for that query.
 
-## 12. Kiểm thử kiểu dữ liệu mặc định và độ chính xác
+## 12. Testing Default Data Types and Precision
 
-Không phải kiểu Java nào cũng được lưu thành cùng kiểu Cypher. Một số chuyển đổi mặc định có quy tắc biểu diễn riêng:
+Not every Java type is stored as the same Cypher type. Some default conversions have specific representation rules:
 
-| Kiểu Java | Biểu diễn thường dùng trong Neo4j | Điểm cần kiểm tra |
+| Java Type | Common Representation in Neo4j | What to Verify |
 |---|---|---|
-| BigDecimal, BigInteger | String | Parse lại chính xác, giữ scale nếu nghiệp vụ cần |
-| java.util.Date | Chuỗi ISO-8601 theo UTC | Quy tắc múi giờ và độ chính xác thời gian |
-| Float, float[] | String | Quy tắc định dạng và parse |
-| Instant, OffsetDateTime | DateTime | Offset, timezone và precision |
-| Enum | String tên hằng | Tương thích khi đổi tên enum |
-| UUID | String | Chuẩn hóa định dạng |
+| BigDecimal, BigInteger | String | Accurate re-parsing, preserving scale if required by domain |
+| java.util.Date | ISO-8601 string in UTC | Timezone rules and time precision |
+| Float, float[] | String | Formatting and parsing rules |
+| Instant, OffsetDateTime | DateTime | Offset, timezone, and precision |
+| Enum | Constant name String | Compatibility when renaming enum constants |
+| UUID | String | Format normalization |
 
-Khi kiểm thử các kiểu số thực, không nên luôn dùng so sánh bằng tuyệt đối. Phép biểu diễn và lưu trữ số thực có thể làm giá trị đọc lại khác rất nhỏ do độ chính xác nhị phân. Hãy chọn tolerance phù hợp với nghiệp vụ.
+When testing floating-point types, do not always use exact equality comparisons. Floating-point representation and storage can cause read-back values to differ slightly due to binary precision. Choose a tolerance appropriate for the domain.
 
-Với thời gian, hãy quyết định rõ ứng dụng cần bảo toàn instant hay cả timezone/offset ban đầu. Nếu chỉ cần một instant, so sánh thời điểm tương đương; nếu cần timezone gốc, hãy lưu thêm thông tin vùng giờ thay vì mong đợi mọi kiểu thời gian tự giữ nguyên toàn bộ ngữ cảnh.
+For temporal types, clearly decide whether the application needs to preserve the instant or also the original timezone/offset. If only an instant is needed, compare equivalent points in time; if the original timezone is required, store the timezone region information separately rather than expecting every temporal type to preserve full context automatically.
 
-Với enum, việc đổi tên hằng có thể khiến dữ liệu cũ không đọc được. Nếu tên enum là hợp đồng lưu trữ lâu dài, hãy dùng mã lưu trữ ổn định hoặc converter ánh xạ tên Java sang mã domain độc lập.
+For enums, renaming a constant can make old data unreadable. If enum names are part of a long-lived storage contract, use stable storage codes or a converter mapping Java names to independent domain codes.
 
-## 13. Bộ kiểm thử tối thiểu cho một converter
+## 13. Minimum Test Suite for a Converter
 
-Có thể dùng checklist sau khi thêm hoặc thay đổi converter:
+You can use the following checklist when adding or modifying a converter:
 
-| Nhóm | Ca kiểm thử | Kết quả mong đợi |
+| Category | Test Case | Expected Result |
 |---|---|---|
-| Ghi | Giá trị domain hợp lệ | Trả về Value đúng kiểu và biểu diễn |
-| Đọc | Value hợp lệ | Tạo đúng kiểu domain |
-| Đối xứng | read(write(x)) | Bằng giá trị canonical của x |
-| Chuẩn hóa | Chữ hoa/thường, khoảng trắng, định dạng | Kết quả theo hợp đồng domain |
-| Null ghi | Java null | Trả Values.NULL |
-| Null lưu trữ | Property không tồn tại | Entity nhận null theo mapping |
-| Null cập nhật | Đặt field từ có giá trị sang null | Property bị loại bỏ |
-| Sai định dạng | Chuỗi không hợp lệ | Phát sinh lỗi chuyển đổi |
-| Sai kiểu | Number thay vì String | Phát sinh lỗi chuyển đổi |
-| Tích hợp | Save rồi findById | Đọc lại đúng value object |
-| Tương thích | Dữ liệu do phiên bản cũ tạo | Đọc được hoặc lỗi migration có chủ đích |
+| Write | Valid domain value | Returns Value of the expected type and representation |
+| Read | Valid Value | Constructs the expected domain type |
+| Symmetry | read(write(x)) | Equals the canonical value of x |
+| Normalization | Case, whitespace, formatting | Result matches domain contract |
+| Write null | Java null | Returns Values.NULL |
+| Stored null | Non-existent property | Entity receives null per mapping |
+| Update null | Changing field from non-null to null | Property is removed |
+| Malformed format | Invalid string | Raises conversion error |
+| Wrong type | Number instead of String | Raises conversion error |
+| Integration | Save then findById | Restores the exact value object |
+| Compatibility | Data created by previous version | Readable or produces intended migration error |
 
-Ngoài các ca này, hãy thêm kiểm thử cho giá trị biên, chuỗi rỗng, ký tự Unicode, giá trị quá dài và dữ liệu cũ nếu domain có yêu cầu.
+Beyond these cases, add tests for boundary values, empty strings, Unicode characters, overly long values, and legacy data if the domain requires them.
 
-## 14. Quy trình kiểm thử trước khi triển khai converter mới
+## 14. Testing Workflow Before Deploying a New Converter
 
-Một quy trình an toàn có thể thực hiện theo thứ tự:
+A safe workflow can be executed in this order:
 
-1. Viết hợp đồng lưu trữ: kiểu Cypher, format, null, quy tắc chuẩn hóa và xử lý lỗi.
-2. Viết unit test cho value object và converter.
-3. Chạy integration test với Neo4j thật bằng Testcontainers hoặc Test Harness.
-4. Kiểm tra giá trị raw trong database bằng Cypher, không chỉ kiểm tra object Java.
-5. Đọc lại qua repository để xác nhận chiều read.
-6. Seed dữ liệu cũ và dữ liệu sai định dạng để kiểm tra tương thích.
-7. Nếu format lưu thay đổi, viết migration và kiểm thử trước/sau migration.
-8. Triển khai converter cùng thay đổi dữ liệu theo một thứ tự tương thích.
+1. Write the storage contract: Cypher type, format, nulls, normalization rules, and error handling.
+2. Write unit tests for the value object and converter.
+3. Run integration tests against real Neo4j using Testcontainers or Test Harness.
+4. Inspect raw values in the database using Cypher, not just Java objects.
+5. Reload through the repository to verify the read direction.
+6. Seed legacy data and malformed data to test compatibility.
+7. If the storage format changes, write a migration and test before/after migration.
+8. Deploy the converter alongside data changes in a compatible sequence.
 
-Không nên triển khai converter đọc format mới trước khi dữ liệu hiện có đã được chuyển đổi hoặc converter có hỗ trợ đọc cả format cũ và mới.
+Do not deploy a converter that only reads the new format before existing data has been migrated or the converter supports reading both old and new formats.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử converter phải bao phủ cả chiều ghi và chiều đọc. Hãy xác định dạng lưu trữ, chuẩn hóa giá trị, xử lý null và chính sách lỗi trước khi cài đặt converter. Unit test xác nhận logic chuyển đổi; integration test với Neo4j xác nhận repository thực sự ghi và đọc đúng property.
+Testing converters must cover both write and read directions. Define the storage format, value normalization, null handling, and error policy before implementing the converter. Unit tests verify conversion logic; integration tests with Neo4j verify the repository actually writes and reads the property properly.
 
-Trong Neo4j, property null được xem như không tồn tại. Vì vậy, cần kiểm tra cả trường hợp tạo mới với null và trường hợp cập nhật một property từ có giá trị thành null. Dữ liệu sai định dạng hoặc sai kiểu phải tạo lỗi có thể chẩn đoán để ứng dụng xử lý bằng validation hoặc migration, thay vì âm thầm thay bằng giá trị mặc định.
+In Neo4j, a null property is treated as non-existent. Therefore, test both creating a new entity with null and updating a property from a non-null value to null. Malformed or wrong-typed data must produce diagnosable errors so the application can handle them via validation or migration, rather than silently substituting default values.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Neo4j 8.1: Conversions và custom converters](https://docs.spring.io/spring-data/neo4j/reference/8.1/appendix/conversions.html)
+- [Spring Data Neo4j 8.1: Conversions and custom converters](https://docs.spring.io/spring-data/neo4j/reference/8.1/appendix/conversions.html)
 - [Spring Data Neo4j API: Neo4jPersistentPropertyConverter](https://docs.spring.io/spring-data/neo4j/docs/8.1.x/api/org/springframework/data/neo4j/core/convert/Neo4jPersistentPropertyConverter.html)
 - [Spring Data Neo4j API: Neo4jConversionService](https://docs.spring.io/spring-data/neo4j/docs/8.1.x/api/org/springframework/data/neo4j/core/convert/Neo4jConversionService.html)
 - [Spring Data Neo4j: Testing with @DataNeo4jTest](https://docs.spring.io/spring-data/neo4j/reference/testing/testing-with-spring-boot.html)

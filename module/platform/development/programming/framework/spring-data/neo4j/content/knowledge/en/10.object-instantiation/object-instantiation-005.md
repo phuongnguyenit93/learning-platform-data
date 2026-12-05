@@ -1,34 +1,34 @@
-# Ánh xạ Java record và đối tượng có thuộc tính sinh tự động
+# Mapping Java Records and Objects with Generated Properties
 
-Spring Data Neo4j (SDN) có thể ánh xạ node thành Java class thông thường hoặc Java record. Record phù hợp với mô hình dữ liệu bất biến vì các component được khai báo cùng constructor canonical và không có setter. Khi một entity có ID được sinh trong lúc lưu, SDN cần một cách đưa ID đó vào đối tượng bất biến. Với record, cách phổ biến là cung cấp phương thức *wither* như `withId`, trả về một record mới chứa ID vừa được cấp.
+Spring Data Neo4j (SDN) can map nodes to regular Java classes or Java records. Records fit immutable data models well because their components are declared alongside a canonical constructor and have no setters. When an entity has an ID generated during save, SDN needs a way to inject that ID into the immutable object. For records, the standard approach is providing a *wither* method such as `withId`, which returns a new record containing the newly assigned ID.
 
-Điểm cần nhớ khi làm việc với `save` là giữ lại đối tượng được trả về. Đối tượng đầu vào có thể vẫn giữ `id == null`, trong khi đối tượng trả về đã có ID. Quy tắc này áp dụng cho record và các entity bất biến nói chung.
+The key point to remember when working with `save` is keeping the returned object. The input object may still retain `id == null`, whereas the returned object already has the ID. This rule applies to records and immutable entities in general.
 
-## 1. SDN khởi tạo entity như thế nào?
+## 1. How Does SDN Instantiate Entities?
 
-Khi đọc dữ liệu, SDN dựa trên metadata của entity để chuyển node, property và relationship thành object Java. Quá trình thường gồm các bước:
+When reading data, SDN relies on entity metadata to turn nodes, properties, and relationships into Java objects. The process typically involves these steps:
 
-1. Xác định label và metadata mapping từ lớp được đánh dấu `@Node`.
-2. Đọc các property và relationship có trong kết quả truy vấn.
-3. Chọn persistence constructor và truyền các giá trị tương ứng vào constructor.
-4. Gán những property chưa được constructor xử lý thông qua cơ chế property access phù hợp, chẳng hạn setter, field access hoặc wither.
-5. Trả về entity đã được khởi tạo.
+1. Identify labels and mapping metadata from the class annotated with `@Node`.
+2. Read the properties and relationships present in the query result.
+3. Select a persistence constructor and pass the corresponding values into the constructor.
+4. Populate properties not handled by the constructor through an appropriate property access mechanism, such as setters, field access, or withers.
+5. Return the instantiated entity.
 
 ```mermaid
 flowchart TD
-    A["Neo4j trả về node và relationship"] --> B["SDN đọc metadata mapping"]
-    B --> C["Đọc property và quan hệ"]
-    C --> D["Chọn persistence constructor"]
-    D --> E["Tạo object Java"]
-    E --> F["Gán property còn lại qua accessor / wither"]
-    F --> G["Entity hoàn chỉnh"]
+    A["Neo4j returns node and relationships"] --> B["SDN reads mapping metadata"]
+    B --> C["Read properties and relations"]
+    C --> D["Select persistence constructor"]
+    D --> E["Create Java object"]
+    E --> F["Populate remaining properties via accessor / wither"]
+    F --> G["Complete entity"]
 ```
 
-Với Java record, constructor canonical là điểm khởi tạo tự nhiên: mỗi record component tương ứng với một tham số constructor. Tên component được Java lưu trong metadata của record, giúp Spring Data ánh xạ theo tên. Với class có nhiều constructor, nên đánh dấu constructor dùng để đọc dữ liệu bằng `@PersistenceCreator` để lựa chọn rõ ràng.
+For Java records, the canonical constructor is the natural instantiation point: each record component corresponds to a constructor parameter. Component names are stored by Java in the record's metadata, enabling Spring Data to map by name. For classes with multiple constructors, mark the constructor used for reading data with `@PersistenceCreator` to make the selection explicit.
 
-## 2. Ánh xạ một Java record thành node entity
+## 2. Mapping a Java Record as a Node Entity
 
-Giả sử ứng dụng quản lý phim với tiêu đề và năm phát hành. Có thể khai báo một record như sau:
+Suppose the application manages movies with a title and release year. You can declare a record as follows:
 
 ```java
 @Node("Movie")
@@ -39,27 +39,27 @@ public record Movie(
 }
 ```
 
-Các annotation có ý nghĩa:
+The annotations mean:
 
-- `@Node("Movie")` khai báo label chính của node được ánh xạ.
-- `@Id` đánh dấu component định danh của entity.
-- `@GeneratedValue` yêu cầu SDN sinh ID theo generator được cấu hình.
-- `title` và `releaseYear` là các property thông thường của node.
+- `@Node("Movie")` declares the primary label of the mapped node.
+- `@Id` marks the entity's identifier component.
+- `@GeneratedValue` instructs SDN to generate the ID using the configured generator.
+- `title` and `releaseYear` are regular node properties.
 
-Record tự cung cấp constructor canonical, accessor `id()`, `title()`, `releaseYear()`, cùng các phương thức `equals`, `hashCode` và `toString`. Khác với class Java thông thường, accessor của record có tên component, không có tiền tố `get`.
+The record automatically provides the canonical constructor, accessors `id()`, `title()`, `releaseYear()`, as well as `equals`, `hashCode`, and `toString` methods. Unlike regular Java classes, record accessors are named after the component without a `get` prefix.
 
-Repository khai báo kiểu ID tương ứng:
+The repository declares the corresponding ID type:
 
 ```java
 public interface MovieRepository extends Neo4jRepository<Movie, Long> {
 }
 ```
 
-Khi đọc node `Movie`, SDN tạo record thông qua constructor canonical. Ví dụ, nếu node có `id`, `title` và `releaseYear`, các giá trị tương ứng được truyền vào constructor để tạo `Movie`.
+When reading a `Movie` node, SDN creates the record through the canonical constructor. For example, if the node has `id`, `title`, and `releaseYear`, the corresponding values are passed into the constructor to create `Movie`.
 
-## 3. Record có ID được sinh: dùng wither để nhận ID
+## 3. Records with Generated IDs: Using a Wither to Receive the ID
 
-Một record là bất biến: sau khi tạo, component không thể được gán lại. Khi lưu một record mới có `id == null`, SDN ghi node và nhận ID được sinh. Để đưa ID đó vào record, khai báo một phương thức wither:
+A record is immutable: once created, its components cannot be reassigned. When saving a new record with `id == null`, SDN writes the node and receives the generated ID. To place that ID into the record, declare a wither method:
 
 ```java
 @Node("Movie")
@@ -74,9 +74,9 @@ public record Movie(
 }
 ```
 
-`withId` không thay đổi record hiện tại. Nó tạo record mới, giữ nguyên `title` và `releaseYear`, đồng thời đặt `id` được truyền vào. SDN có thể dùng wither này khi cần điền giá trị được sinh sau thao tác ghi.
+`withId` does not mutate the current record. It creates a new record, preserving `title` and `releaseYear` while setting the passed-in `id`. SDN can use this wither whenever it needs to populate a generated value after a write operation.
 
-Lưu entity và nhận ID:
+Saving the entity and receiving the ID:
 
 ```java
 Movie input = new Movie(null, "The Graph Journey", 2026);
@@ -87,13 +87,13 @@ Long generatedId = saved.id();
 System.out.println("Generated ID: " + generatedId);
 ```
 
-`generatedId` được đọc từ `saved`, là record mà repository trả về. `input` vẫn có thể giữ `id == null`, vì vậy không nên gọi `input.id()` với kỳ vọng nó tự thay đổi sau `save`.
+`generatedId` is read from `saved`, which is the record returned by the repository. `input` can still have `id == null`, so do not call `input.id()` expecting it to mutate after `save`.
 
-Với record, phương thức wither phải trả về một instance cùng kiểu và giữ nguyên các component khác. Nếu record có thêm component mới, hãy cập nhật wither để truyền đầy đủ component đó khi tạo record mới. Bỏ sót một component có thể làm mất dữ liệu trong object trả về.
+For records, a wither method must return an instance of the same type and preserve all other components. If a new component is added to the record, update the wither to pass that component along when creating the new record. Omitting a component can lose data in the returned object.
 
-## 4. Ánh xạ relationship trong record
+## 4. Mapping Relationships in a Record
 
-Record component có thể được đánh dấu bằng `@Relationship` để ánh xạ liên kết tới entity khác. Ví dụ, một diễn viên có danh sách phim đã tham gia:
+Record components can be annotated with `@Relationship` to map links to other entities. For example, an actor with a list of movies they acted in:
 
 ```java
 @Node("Actor")
@@ -109,9 +109,9 @@ public record Actor(
 }
 ```
 
-`movies` là relationship collection đi từ node `Actor` tới node `Movie` qua relationship type `ACTED_IN`. Vì relationship này không có property riêng trong ví dụ, mỗi phần tử có thể ánh xạ trực tiếp thành `Movie`. Nếu mối liên hệ cần dữ liệu như tên nhân vật hoặc thứ tự credit, dùng một lớp `@RelationshipProperties` và `@TargetNode` để biểu diễn property của relationship.
+`movies` is a relationship collection going from the `Actor` node to `Movie` nodes via the `ACTED_IN` relationship type. Since this relationship has no properties of its own in the example, each element maps directly to `Movie`. If the relation needs data such as character name or billing order, use a `@RelationshipProperties` class with `@TargetNode` to represent relationship properties.
 
-Khi record chứa collection, nên quyết định rõ cách xử lý collection `null` và bảo đảm code tạo object tuân theo quy ước nhất quán. Ví dụ có thể dùng compact constructor để chuẩn hóa collection:
+When a record holds a collection, decide clearly how `null` collections should be handled and ensure creation code follows a consistent convention. For example, you can use a compact constructor to normalize the collection:
 
 ```java
 @Node("Actor")
@@ -130,11 +130,11 @@ public record Actor(
 }
 ```
 
-Compact constructor giúp chuẩn hóa dữ liệu ngay khi record được tạo, kể cả khi object được SDN khởi tạo từ dữ liệu đọc trong database. `List.copyOf` tạo collection không thể sửa đổi; chỉ dùng nếu ứng dụng muốn giữ đúng tính bất biến này.
+A compact constructor normalizes data as soon as the record is created, including when the object is instantiated by SDN from database data. `List.copyOf` produces an unmodifiable collection; use it only if the application intends to enforce this immutability.
 
-## 5. Lựa chọn ID được sinh
+## 5. Choosing Generated IDs
 
-`@GeneratedValue` dùng cho component định danh. Với ID nội bộ Neo4j, có thể dùng `Long`:
+`@GeneratedValue` is used on the identifier component. For Neo4j internal IDs, you can use `Long`:
 
 ```java
 @Node("Movie")
@@ -148,7 +148,7 @@ public record Movie(
 }
 ```
 
-Nếu ID cần ổn định hơn khi được công khai qua API hoặc dùng giữa nhiều hệ thống, có thể chọn UUID string generator:
+If the ID needs to be more stable when exposed over APIs or shared across multiple systems, you can choose the UUID string generator:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue.UUIDStringGenerator;
@@ -164,21 +164,21 @@ public record Movie(
 }
 ```
 
-Với lựa chọn UUID, repository dùng `String` làm kiểu ID:
+With the UUID option, the repository uses `String` as the ID type:
 
 ```java
 public interface MovieRepository extends Neo4jRepository<Movie, String> {
 }
 ```
 
-Trong cả hai trường hợp, cách lấy ID sau khi lưu không thay đổi:
+In both cases, retrieving the ID after saving stays the same:
 
 ```java
 Movie saved = movieRepository.save(new Movie(null, "The Graph Journey"));
 String publicId = saved.id();
 ```
 
-Đoạn cuối minh họa trường hợp UUID `String`; với ID `Long`, dùng `Long generatedId = saved.id()`. UUID được lưu như property định danh của node, nên nên có unique constraint tương ứng:
+The snippet above illustrates the `String` UUID case; with a `Long` ID, use `Long generatedId = saved.id()`. UUIDs are stored as a node identifier property, so a corresponding unique constraint should exist:
 
 ```cypher
 CREATE CONSTRAINT movie_id IF NOT EXISTS
@@ -186,13 +186,13 @@ FOR (m:Movie)
 REQUIRE m.id IS UNIQUE;
 ```
 
-ID nội bộ Neo4j và element ID là định danh kỹ thuật của database, không phải mã nghiệp vụ ổn định để các hệ thống bên ngoài lưu giữ lâu dài. Nếu cần mã bền vững qua các lần di chuyển hoặc khôi phục dữ liệu, ưu tiên UUID hoặc business key do ứng dụng quản lý.
+Neo4j internal IDs and element IDs are technical database identifiers, not stable business codes for external systems to hold onto long-term. If you need identifiers durable across data migrations or restores, prefer UUIDs or application-managed business keys.
 
-## 6. Record và thuộc tính sinh tự động khác ID
+## 6. Records and Generated Properties Other Than IDs
 
-Trong SDN, `@GeneratedValue` được dùng cho thuộc tính định danh. Không gắn annotation này lên mọi component chỉ vì muốn giá trị được tạo tự động. Ví dụ `createdAt`, `slug` hoặc `displayCode` là các property nghiệp vụ khác; cần xác định rõ thành phần chịu trách nhiệm sinh chúng.
+In SDN, `@GeneratedValue` is intended for the identifier property. Do not place this annotation on every component simply because you want a value auto-generated. For example, `createdAt`, `slug`, or `displayCode` are separate domain properties; clearly define which component is responsible for generating them.
 
-Với giá trị do ứng dụng tạo trước khi lưu, có thể dùng factory hoặc service:
+For values generated by the application before saving, you can use a factory or service:
 
 ```java
 public record Movie(
@@ -210,15 +210,15 @@ public record Movie(
 }
 ```
 
-Factory nhận `Clock` để có thể kiểm thử thời gian một cách xác định. Giá trị `createdAt` đã có trước khi `save`; wither chỉ bổ sung ID được SDN sinh.
+The factory accepts `Clock` so time can be tested deterministically. The `createdAt` value already exists before `save`; the wither only adds the SDN-generated ID.
 
-Nếu giá trị do database hoặc một câu Cypher sinh ra, truy vấn cần trả về giá trị đó và ánh xạ nó vào kết quả phù hợp. Không nên giả định SDN tự động đọc lại mọi default hoặc trigger của database sau khi `save`.
+If a value is generated by the database or a Cypher statement, the query must return that value and map it to the appropriate result. Do not assume SDN automatically reloads all database defaults or triggers after `save`.
 
-Với logic cần áp dụng nhất quán trước khi ghi nhiều entity, có thể cân nhắc callback của Spring Data Neo4j như `BeforeBindCallback`. Callback phù hợp để bổ sung hoặc chuẩn hóa dữ liệu trước khi entity được bind thành câu lệnh ghi. Với record bất biến, callback cần trả về instance mới có giá trị đã cập nhật; không sửa component trực tiếp.
+For logic that must apply consistently before writing multiple entities, consider Spring Data Neo4j callbacks such as `BeforeBindCallback`. Callbacks are suitable for populating or normalizing data before an entity is bound into a write statement. For immutable records, the callback must return a new instance with the updated value; do not mutate components directly.
 
-## 7. Class bất biến có constructor mapping
+## 7. Immutable Classes with Constructor Mapping
 
-Java record không phải lựa chọn duy nhất. Một class thông thường cũng có thể bất biến nếu field là `final`, constructor nhận toàn bộ dữ liệu và có wither cho property được sinh:
+Java records are not the only option. A regular class can also be immutable if fields are `final`, the constructor receives all data, and a wither exists for generated properties:
 
 ```java
 @Node("Movie")
@@ -254,13 +254,13 @@ public class Movie {
 }
 ```
 
-`@PersistenceCreator` chỉ rõ constructor SDN dùng để tạo entity khi đọc dữ liệu. Khi class có nhiều constructor, annotation này giúp tránh lựa chọn constructor không như mong muốn. Constructor được chọn cần nhận đủ các giá trị mà ứng dụng muốn khởi tạo; tham số phải ánh xạ được với tên property tương ứng.
+`@PersistenceCreator` indicates which constructor SDN should use to instantiate the entity when reading data. When a class has multiple constructors, this annotation prevents unintended constructor selection. The selected constructor must accept all values the application expects to initialize; parameters must map to corresponding property names.
 
-So với class thông thường, record giúp giảm mã lặp và thể hiện rõ mô hình dữ liệu bất biến. Class vẫn hữu ích khi cần kế thừa, kiểm soát API constructor phức tạp hoặc tích hợp với thư viện yêu cầu cấu trúc class cụ thể.
+Compared to a regular class, records reduce boilerplate and express an immutable data model clearly. Classes remain useful when inheritance is needed, complex constructor APIs must be controlled, or libraries require a specific class structure.
 
-## 8. Quy tắc ánh xạ tên và kiểu dữ liệu
+## 8. Name and Data Type Mapping Rules
 
-Mặc định, tên record component được ánh xạ với property cùng tên. Dùng `@Property` khi tên trong Java khác tên được lưu trong Neo4j:
+By default, a record component name maps to a property with the same name. Use `@Property` when the name in Java differs from the name stored in Neo4j:
 
 ```java
 @Node("Movie")
@@ -275,25 +275,25 @@ public record Movie(
 }
 ```
 
-Component `title` trong Java được ánh xạ với property `display_title` trong node. Tên component vẫn được dùng trong constructor và accessor của record.
+The `title` component in Java maps to the `display_title` property on the node. The component name is still used in the record's constructor and accessor.
 
-Kiểu Java cần tương thích với kiểu property Neo4j hoặc có converter thích hợp. Các kiểu số, chuỗi, boolean, ngày giờ và collection của kiểu được hỗ trợ thường có thể ánh xạ trực tiếp. Với kiểu miền riêng, cần khai báo conversion phù hợp và kiểm tra cả chiều đọc lẫn chiều ghi. Không giả định một object Java tùy ý sẽ tự động được lưu thành property Neo4j.
+Java types must be compatible with Neo4j property types or have an appropriate converter. Numbers, strings, booleans, date/time types, and collections of supported types usually map directly. For custom domain types, declare appropriate conversions and test both reading and writing. Do not assume an arbitrary Java object will automatically persist as a Neo4j property.
 
-## 9. Các lỗi thường gặp
+## 9. Common Errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| Record được lưu nhưng component ID của object đầu vào vẫn `null` | Record bất biến và SDN trả về instance mới sau khi sinh ID | Dùng kết quả trả về từ `save` |
-| Không có ID sau khi lưu record | Thiếu `@GeneratedValue` hoặc không có wither phù hợp cho ID sinh | Khai báo generator và `withId` trả về record mới |
-| Wither làm mất dữ liệu | Tạo record mới nhưng bỏ sót component khác | Sao chép tất cả component, chỉ thay giá trị cần cập nhật |
-| SDN chọn constructor không mong muốn | Class có nhiều constructor mà không chỉ rõ persistence constructor | Dùng `@PersistenceCreator` trên constructor phù hợp |
-| Tên property không khớp với dữ liệu hiện có | Tên component Java khác tên property Neo4j | Dùng `@Property` để ánh xạ rõ ràng |
-| Dùng `@GeneratedValue` cho `createdAt` hoặc property nghiệp vụ khác | Nhầm generator định danh với cơ chế sinh dữ liệu nghiệp vụ | Sinh giá trị ở factory/service, callback hoặc truy vấn có trả kết quả |
-| Gọi getter kiểu JavaBean trên record | Record dùng accessor theo tên component | Dùng `movie.id()` và `movie.title()` |
+| Record is saved, yet the input object's ID component stays `null` | Records are immutable and SDN returns a new instance after generating the ID | Use the result returned from `save` |
+| No ID after saving a record | Missing `@GeneratedValue` or missing a suitable wither for the generated ID | Declare the generator and `withId` returning a new record |
+| Wither loses data | Creating a new record while omitting other components | Copy all components, replacing only the value being updated |
+| SDN picks an unintended constructor | Class has multiple constructors without specifying the persistence constructor | Put `@PersistenceCreator` on the intended constructor |
+| Property name mismatches existing data | Java component name differs from Neo4j property name | Use `@Property` for explicit mapping |
+| Using `@GeneratedValue` for `createdAt` or other business properties | Confusing identifier generators with domain data generation | Generate values in a factory/service, callback, or query returning the result |
+| Calling JavaBean-style getters on a record | Records use accessors named after the component | Use `movie.id()` and `movie.title()` |
 
-## 10. Kiểm tra mapping record
+## 10. Testing Record Mapping
 
-Nên có integration test với Neo4j thật hoặc Testcontainers để xác nhận cả việc ghi và đọc record. Ví dụ:
+Have integration tests with a real Neo4j instance or Testcontainers to verify both writing and reading records. Example:
 
 ```java
 @Test
@@ -311,17 +311,17 @@ void savesAndReadsMovieRecordWithGeneratedId() {
 }
 ```
 
-Test này xác nhận hai điểm: ID có trên record trả về, và record đầu vào vẫn giữ nguyên vì bất biến. Nó cũng kiểm tra chiều đọc bằng constructor mapping. Nếu dùng UUID, thay kiểu ID và kiểm tra chuỗi ID không rỗng. Nếu record có relationship, thêm kiểm tra node đích và relationship được đọc đúng theo mapping.
+This test verifies two things: the ID is present on the returned record, and the input record stays unchanged because of immutability. It also verifies reading via constructor mapping. If using UUIDs, adjust the ID type and assert the ID string is non-empty. If the record has relationships, add assertions that target nodes and relationships are read accurately according to the mapping.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. Vì sao Java record phù hợp với constructor-based mapping của Spring Data?
-2. `@Id` và `@GeneratedValue` có vai trò gì trên record component?
-3. Vì sao record cần wither như `withId` khi ID được sinh sau khi ghi?
-4. Vì sao phải giữ kết quả trả về từ `repository.save()`?
-5. Khi class có nhiều constructor, `@PersistenceCreator` giải quyết vấn đề gì?
-6. `@GeneratedValue` có nên được dùng cho property `createdAt` không? Hãy nêu cách tạo giá trị đó phù hợp hơn.
-7. Khi đổi tên component Java so với property Neo4j, annotation nào hỗ trợ mapping?
-8. Integration test cần xác minh những điều gì để chứng minh record được ghi và đọc đúng?
+1. Why do Java records fit Spring Data's constructor-based mapping well?
+2. What roles do `@Id` and `@GeneratedValue` play on a record component?
+3. Why does a record need a wither such as `withId` when the ID is generated upon writing?
+4. Why must you keep the result returned from `repository.save()`?
+5. When a class has multiple constructors, what problem does `@PersistenceCreator` solve?
+6. Should `@GeneratedValue` be used for a `createdAt` property? Suggest a better way to generate that value.
+7. When a Java component name differs from the Neo4j property name, which annotation supports the mapping?
+8. What should an integration test verify to prove a record is written and read properly?
 
-Khi nắm được constructor mapping, record component, wither và chiến lược sinh ID, người học có thể xây dựng entity bất biến gọn gàng, đọc đúng dữ liệu từ Neo4j và nhận được định danh được sinh tự động qua đối tượng trả về của Spring Data Neo4j.
+Once you grasp constructor mapping, record components, withers, and ID generation strategies, you can build clean immutable entities, read data accurately from Neo4j, and retrieve auto-generated identifiers from the object returned by Spring Data Neo4j.

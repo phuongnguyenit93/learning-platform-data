@@ -1,35 +1,35 @@
-# Tìm một hoặc nhiều kết quả, đếm và kiểm tra tồn tại
+# Finding One or Many Results, Counting, and Checking Existence
 
-Khi tích hợp Querydsl với Spring Data, một `Predicate` diễn đạt điều kiện tìm kiếm, còn phương thức của repository quyết định cách nhận kết quả. Cùng một điều kiện có thể dùng để tìm tối đa một đối tượng, lấy nhiều đối tượng, đếm số lượng hoặc chỉ kiểm tra có dữ liệu hay không.
+When integrating Querydsl with Spring Data, a `Predicate` expresses the search condition, while the repository method decides how results are received. The same condition can be used to find at most one object, fetch multiple objects, count matches, or simply check whether data exists.
 
-Trong Spring Data Commons, `QuerydslPredicateExecutor<T>` cung cấp các hợp đồng phổ biến cho những nhu cầu này. Chọn đúng phương thức giúp ứng dụng phát hiện dữ liệu không duy nhất, xử lý trường hợp rỗng rõ ràng và tránh lấy nhiều dữ liệu hơn nghiệp vụ cần.
+In Spring Data Commons, `QuerydslPredicateExecutor<T>` provides common contracts for these needs. Choosing the right method helps the application detect non-unique data, handle empty cases explicitly, and avoid fetching more data than the business logic requires.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Tạo predicate bằng Q-type và truyền vào repository.
-- Phân biệt `findOne`, `findAll`, `count` và `exists`.
-- Dự đoán kiểu trả về và hành vi khi có 0, 1 hoặc nhiều kết quả.
-- Sắp xếp, phân trang tập kết quả khi module hỗ trợ.
-- Giữ được tiêu chí `false` khi tạo predicate từ bộ lọc tùy chọn.
-- Nhận biết giới hạn của kiểm tra tồn tại và yêu cầu duy nhất.
+- Build predicates using Q-types and pass them to a repository.
+- Distinguish `findOne`, `findAll`, `count`, and `exists`.
+- Predict return types and behavior when there are 0, 1, or multiple results.
+- Sort and paginate result sets when supported by the module.
+- Preserve a `false` criterion when building predicates from optional filters.
+- Recognize the limitations of existence checks and uniqueness requirements.
 
-Bài tập trung vào API đồng bộ `QuerydslPredicateExecutor` thuộc Commons. Module lưu trữ cụ thể phải hỗ trợ tích hợp Querydsl tương ứng. Không phải cứ thêm interface này vào bất kỳ repository nào cũng có một implementation thực thi được.
+This lesson focuses on the synchronous `QuerydslPredicateExecutor` API in Commons. The specific store module must support the corresponding Querydsl integration. Simply adding this interface to any repository does not guarantee an executable implementation exists.
 
-Các ví dụ giả định Q-type đã được tạo đúng và dependency đã được cấu hình trong dự án. Bài không hướng dẫn chạy bộ sinh mã hay cấu hình build. Những biểu thức logic được mô tả không khẳng định mọi module đều sinh SQL giống nhau.
+Examples assume Q-types have already been generated properly and dependencies are configured in the project. This lesson does not cover running the code generator or build configuration. The logical expressions described do not assert that every module generates identical SQL.
 
-## 2. Predicate quyết định điều kiện, executor quyết định hình dạng kết quả
+## 2. Predicate Decides the Condition, Executor Decides the Result Shape
 
-Ví dụ:
+Example:
 
 ```java
 Predicate inVietnam = customer.country.eq("VN");
 ```
 
-Biểu thức trên mô tả điều kiện quốc gia bằng VN. Nó chưa chọn việc trả một khách hàng, danh sách khách hàng, số lượng hay boolean.
+The expression above describes the condition that country equals VN. It has not yet chosen whether to return one customer, a list of customers, a count, or a boolean.
 
-Các lời gọi sau có cùng điều kiện nhưng hợp đồng khác nhau:
+The following calls share the same condition but have different contracts:
 
 ```java
 customerRepository.findOne(inVietnam);
@@ -38,37 +38,37 @@ customerRepository.count(inVietnam);
 customerRepository.exists(inVietnam);
 ```
 
-Một predicate không tự thực thi truy vấn khi được tạo. Việc gọi repository mới yêu cầu implementation thực hiện thao tác tương ứng.
+A predicate does not execute a query when created. Calling the repository is what requests the implementation to perform the corresponding operation.
 
-Cần dùng đúng loại `Predicate`:
+Be sure to use the right `Predicate` type:
 
 ```java
 import com.querydsl.core.types.Predicate;
 ```
 
-Đây không phải `java.util.function.Predicate<T>`. Predicate của Java dùng để kiểm tra một đối tượng trong mã Java, còn Predicate của Querydsl là một cấu trúc biểu thức để adapter chuyển thành truy vấn phù hợp.
+This is not `java.util.function.Predicate<T>`. Java's predicate tests an object in Java code, whereas Querydsl's Predicate is an expression structure that an adapter translates into a suitable query.
 
-## 3. Chuẩn bị domain, Q-type và repository
+## 3. Preparing the Domain, Q-type, and Repository
 
-### 3.1. Domain sử dụng trong ví dụ
+### 3.1. Domain Used in the Examples
 
-Giả sử `Customer` có các thuộc tính được mapping đúng với kho dữ liệu:
+Suppose `Customer` has properties properly mapped to the data store:
 
-| Thuộc tính | Kiểu Java | Ý nghĩa |
+| Property | Java Type | Meaning |
 | --- | --- | --- |
-| `id` | `Long` | Định danh duy nhất |
-| `displayName` | `String` | Tên hiển thị |
-| `email` | `String` | Email tra cứu |
-| `country` | `String` | Mã quốc gia |
-| `active` | `boolean` | Trạng thái kích hoạt |
+| `id` | `Long` | Unique identifier |
+| `displayName` | `String` | Display name |
+| `email` | `String` | Lookup email |
+| `country` | `String` | Country code |
+| `active` | `boolean` | Activation status |
 
-Domain có getter và các thành phần cần thiết cho module. Q-type tương ứng được giả định là `QCustomer`, với biến mặc định `QCustomer.customer`.
+The domain class has getters and the components required by the module. The corresponding Q-type is assumed to be `QCustomer`, with default variable `QCustomer.customer`.
 
 ```java
 QCustomer customer = QCustomer.customer;
 ```
 
-Các đường dẫn như `customer.country` và `customer.active` đại diện thuộc tính domain. Nếu đổi tên thuộc tính và tạo lại Q-type, nhiều lỗi tham chiếu có thể được phát hiện khi biên dịch. Điều đó không thay thế việc xác minh mapping hoặc khả năng thực thi của kho dữ liệu.
+Paths like `customer.country` and `customer.active` represent domain properties. If a property is renamed and the Q-type is regenerated, many stale reference errors can be caught at compile time. That does not replace verifying mapping or store execution capabilities.
 
 ### 3.2. Repository
 
@@ -82,11 +82,11 @@ public interface CustomerRepository
 }
 ```
 
-`Repository` là marker interface. Ví dụ chỉ khai báo khả năng truy vấn Querydsl, không mặc nhiên thêm toàn bộ các phương thức CRUD.
+`Repository` is a marker interface. The example only declares Querydsl querying capability and does not implicitly add all CRUD methods.
 
-Các đoạn mã tiếp theo giả định có `customerRepository` do ứng dụng cung cấp, cùng biến `customer` và các import Querydsl phù hợp.
+Subsequent code snippets assume an application-provided `customerRepository`, along with the `customer` variable and appropriate Querydsl imports.
 
-### 3.3. Dữ liệu minh họa
+### 3.3. Sample Dataset
 
 | id | displayName | email | country | active |
 | --- | --- | --- | --- | --- |
@@ -96,24 +96,24 @@ Các đoạn mã tiếp theo giả định có `customerRepository` do ứng d�
 | 104 | Chi | chi@example.test | VN | true |
 | 105 | Dung | dung@example.test | VN | false |
 
-Quốc gia VN có bốn khách hàng, TH có một khách hàng và JP không có khách hàng. Hai bản ghi cùng email được giữ có chủ đích để minh họa lỗi nhiều kết quả.
+Country VN has four customers, TH has one customer, and JP has zero customers. Two records share the same email intentionally to illustrate multiple-result errors.
 
-## 4. Hợp đồng của bốn phương thức chính
+## 4. Contract of the Four Primary Methods
 
-| Phương thức | Kiểu trả về ở interface Commons | Không có kết quả | Một kết quả | Nhiều kết quả |
+| Method | Return Type on Commons Interface | No Results | One Result | Multiple Results |
 | --- | --- | --- | --- | --- |
-| `findOne(predicate)` | `Optional<T>` | Optional rỗng | Optional chứa đối tượng | Ném `IncorrectResultSizeDataAccessException` |
-| `findAll(predicate)` | `Iterable<T>` | Iterable không có phần tử | Một phần tử | Các phần tử phù hợp |
-| `count(predicate)` | `long` | `0L` | `1L` | Số lượng phù hợp |
+| `findOne(predicate)` | `Optional<T>` | Empty Optional | Optional containing the object | Throws `IncorrectResultSizeDataAccessException` |
+| `findAll(predicate)` | `Iterable<T>` | Iterable with no elements | One element | Matching elements |
+| `count(predicate)` | `long` | `0L` | `1L` | Matching count |
 | `exists(predicate)` | `boolean` | `false` | `true` | `true` |
 
-Các phương thức nhận predicate yêu cầu đối số không null. Không dùng null làm quy ước “không lọc” nếu hợp đồng không cho phép.
+Methods accepting a predicate require a non-null argument. Do not use null as a "no filter" convention when the contract does not allow it.
 
-Đặc biệt, `findOne` không có nghĩa “lấy phần tử đầu tiên”. Nó có nghĩa truy vấn cho phép tối đa một kết quả.
+In particular, `findOne` does not mean "get the first element." It means the query allows at most one result.
 
-## 5. findOne: tra cứu với hợp đồng tối đa một kết quả
+## 5. findOne: Lookup with an At-Most-One-Result Contract
 
-### 5.1. Có đúng một kết quả
+### 5.1. Exactly One Result
 
 ```java
 import java.util.Optional;
@@ -124,11 +124,11 @@ Optional<Customer> result =
     customerRepository.findOne(inThailand);
 ```
 
-Với dữ liệu minh họa, Optional chứa khách hàng 103.
+With the sample data, the Optional contains customer 103.
 
-Một trường hợp nghiệp vụ thường gặp là tra cứu theo mã mà ứng dụng kỳ vọng duy nhất. Kỳ vọng đó cần phù hợp với điều kiện thực tế và cơ chế bảo đảm dữ liệu của kho.
+A common business case is looking up by a code that the application expects to be unique. That expectation must align with actual conditions and the store's data-integrity guarantees.
 
-### 5.2. Không có kết quả
+### 5.2. No Results
 
 ```java
 Predicate inJapan = customer.country.eq("JP");
@@ -137,20 +137,20 @@ Optional<Customer> result =
     customerRepository.findOne(inJapan);
 ```
 
-Kết quả là `Optional.empty()`, không phải một Customer có các field null.
+The result is `Optional.empty()`, not a Customer with null fields.
 
-Nếu nghiệp vụ yêu cầu phải tồn tại, xử lý Optional rõ ràng:
+If business logic requires existence, handle the Optional explicitly:
 
 ```java
 Customer required = customerRepository.findOne(inJapan)
     .orElseThrow(() -> new IllegalStateException(
-        "Không tìm thấy khách hàng"
+        "Customer not found"
     ));
 ```
 
-Exception trên chỉ minh họa lỗi ứng dụng. Dự án có thể dùng loại lỗi nghiệp vụ phù hợp và ánh xạ sang phản hồi API ở tầng tương ứng.
+The exception above only illustrates an application error. A project can use an appropriate business exception type and map it to an API response at the corresponding layer.
 
-### 5.3. Có nhiều kết quả
+### 5.3. Multiple Results
 
 ```java
 Predicate inVietnam = customer.country.eq("VN");
@@ -159,9 +159,9 @@ Optional<Customer> result =
     customerRepository.findOne(inVietnam);
 ```
 
-Có bốn khách hàng phù hợp nên lời gọi ném `org.springframework.dao.IncorrectResultSizeDataAccessException`. Nó không trả khách hàng 101 một cách tùy ý.
+Because four customers match, the call throws `org.springframework.dao.IncorrectResultSizeDataAccessException`. It does not arbitrarily return customer 101.
 
-Tương tự:
+Similarly:
 
 ```java
 Predicate sharedEmail = customer.email.eq(
@@ -171,15 +171,15 @@ Predicate sharedEmail = customer.email.eq(
 customerRepository.findOne(sharedEmail);
 ```
 
-Hai khách hàng cùng email làm hợp đồng tối đa một kết quả bị vi phạm.
+Two customers with the same email violate the at-most-one-result contract.
 
-Không nên bắt lỗi nhiều kết quả rồi trả Optional rỗng. Cách đó biến dữ liệu trùng thành thông báo không tìm thấy dữ liệu, làm mất thông tin cần xử lý.
+Do not catch the multiple-results error and turn it into an empty Optional. That turns duplicate data into a "not found" signal, losing information that needs attention.
 
-Nếu nghiệp vụ thực sự cho phép nhiều kết quả và chỉ muốn chọn một bản ghi theo thứ tự, hãy dùng cơ chế chọn phần tử đầu hoặc phân trang phù hợp với module. Đừng dùng `findOne` để che giấu phần còn lại của tập kết quả.
+If business rules genuinely allow multiple results and you only want to pick one record according to an order, use a module-appropriate "first element" or pagination mechanism. Do not use `findOne` to hide the rest of the result set.
 
-## 6. findAll: lấy nhiều kết quả
+## 6. findAll: Fetching Multiple Results
 
-### 6.1. Nhận đúng kiểu Iterable
+### 6.1. Receive the Proper Iterable Type
 
 ```java
 Predicate inVietnam = customer.country.eq("VN");
@@ -192,13 +192,13 @@ for (Customer result : customers) {
 }
 ```
 
-Ở cấp interface Commons, kiểu trả về là `Iterable<Customer>`. Không gán trực tiếp kết quả vào `List<Customer>` chỉ vì đã thấy một implementation cụ thể trả về List.
+At the Commons interface level, the return type is `Iterable<Customer>`. Do not cast or assign the result directly to `List<Customer>` merely because you observed a specific implementation returning a List.
 
-Iterable rỗng biểu diễn không có kết quả. Nó không cần được thay bằng null.
+An empty Iterable represents no results. It does not need to be replaced with null.
 
-Không gọi `findAll` chỉ để chuyển kết quả thành collection rồi đếm hoặc kiểm tra rỗng, nếu nhu cầu thực sự là `count` hoặc `exists`. Chiến lược lấy và giữ dữ liệu phụ thuộc implementation, nhưng phương thức yêu cầu các đối tượng vẫn diễn đạt nhiều thông tin hơn một số đếm hoặc boolean.
+Do not call `findAll` just to convert the result into a collection and count it or check emptiness, if the actual need is `count` or `exists`. Fetching and retention strategies depend on the implementation, but a method requesting objects still expresses more than a count or a boolean.
 
-### 6.2. Yêu cầu thứ tự bằng Sort
+### 6.2. Requesting Order with Sort
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -212,13 +212,13 @@ Iterable<Customer> customers =
     customerRepository.findAll(inVietnam, sort);
 ```
 
-Tên trong Sort là tên thuộc tính domain. Trong ví dụ, hai khách hàng tên An được phân định bằng ID tăng dần.
+Names in Sort are domain property names. In the example, the two customers named An are ordered by ascending ID.
 
-Không có thứ tự rõ ràng thì không nên dựa vào thứ tự chèn, thứ tự ID hoặc kết quả quan sát được trong một lần chạy.
+Without an explicit order, you should not rely on insertion order, ID order, or the order observed in a single run.
 
-### 6.3. Yêu cầu thứ tự bằng biểu thức Querydsl
+### 6.3. Requesting Order with Querydsl Expressions
 
-Khi module hỗ trợ biến thể nhận các `OrderSpecifier`, có thể viết:
+When the module supports the overload taking `OrderSpecifier`, you can write:
 
 ```java
 Iterable<Customer> customers = customerRepository.findAll(
@@ -228,13 +228,13 @@ Iterable<Customer> customers = customerRepository.findAll(
 );
 ```
 
-Ưu điểm là tham chiếu đường dẫn qua Q-type thay vì chuỗi tên thuộc tính. Nhưng type safety không bảo đảm mọi phép sắp xếp, cấu trúc lồng nhau hay biểu thức đều được module thực thi.
+The advantage is referencing paths via the Q-type instead of property name strings. However, type safety does not guarantee that every sort, nested structure, or expression can be executed by the module.
 
-Các ví dụ trên giả định kho sắp xếp các tên theo thứ tự minh họa. Collation, thứ tự null và hỗ trợ đường dẫn lồng nhau cần được đối chiếu với kho cụ thể.
+The examples above assume the store sorts names in the illustrated order. Collation, null ordering, and nested-path support must be checked against the specific store.
 
-## 7. Phân trang tập kết quả
+## 7. Paginating Result Sets
 
-Nếu tập dữ liệu có thể lớn, dùng biến thể nhận `Pageable` khi module hỗ trợ:
+If the dataset can be large, use the overload accepting `Pageable` when supported by the module:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -247,24 +247,24 @@ Page<Customer> page =
     customerRepository.findAll(inVietnam, pageable);
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Chỉ số trang bắt đầu từ 0.
-- Kích thước trang là 2.
-- Thứ tự được đặt trong Pageable.
-- Nội dung là các khách hàng phù hợp với predicate.
+- Page index is 0-based.
+- Page size is 2.
+- Ordering is specified in Pageable.
+- Content consists of customers matching the predicate.
 
-Với dữ liệu minh họa:
+With the sample data:
 
-| Chỉ số trang | ID trong trang | Tổng số khách hàng phù hợp |
+| Page Index | IDs in Page | Total Matching Customers |
 | --- | --- | --- |
 | 0 | 101, 102 | 4 |
 | 1 | 104, 105 | 4 |
-| 2 | Không có | 4 |
+| 2 | None | 4 |
 
-Bảng giả định dữ liệu không thay đổi giữa các lần đọc.
+The table assumes data does not change between reads.
 
-Các giá trị sau có ý nghĩa khác nhau:
+The following values have distinct meanings:
 
 ```java
 int returnedSize = page.getNumberOfElements();
@@ -272,23 +272,23 @@ int requestedSize = page.getSize();
 long totalElements = page.getTotalElements();
 ```
 
-Một trang không có nội dung có thể chỉ là trang vượt phạm vi. Nó không nhất thiết chứng minh toàn bộ predicate không phù hợp với bản ghi nào.
+A page with no content may simply be a page beyond the range. It does not necessarily prove the entire predicate matched zero records.
 
-Để cung cấp tổng số phần tử, implementation có thể cần thêm truy vấn đếm hoặc suy ra tổng từ tình huống hiện tại. Không khẳng định mọi lần gọi luôn có đúng hai truy vấn.
+To provide the total element count, the implementation may need an additional count query or derive the total from the current situation. Do not assert that every call always executes exactly two queries.
 
-Thêm khóa duy nhất như ID làm tiêu chí cuối giúp phân định thứ tự cho một tập dữ liệu. Nó không tạo snapshot giữa các lần lấy trang; thay đổi dữ liệu vẫn có thể làm các trang theo offset bị dịch chuyển.
+Adding a unique key such as ID as the final sort criterion helps stabilize ordering for a dataset. It does not create a snapshot across page fetches; data changes can still cause offset-based pages to shift.
 
-Nếu chỉ cần phần tử đầu tiên, một trang kích thước 1 là một phương án dựa trên API có sẵn, nhưng metadata Page có thể kéo theo công việc đếm. Chọn API phù hợp khác của module khi cần tránh chi phí đó.
+If you only need the first element, a page of size 1 is an option using available APIs, but Page metadata may incur counting work. Choose another appropriate module API when you need to avoid that cost.
 
-## 8. count: đếm số kết quả phù hợp
+## 8. count: Counting Matching Results
 
 ```java
 long total = customerRepository.count(inVietnam);
 ```
 
-Với dữ liệu minh họa, kết quả là `4L`. Nếu dùng điều kiện quốc gia JP thì kết quả là `0L`.
+With the sample data, the result is `4L`. With country condition JP, the result is `0L`.
 
-Đếm một điều kiện kết hợp:
+Counting a combined condition:
 
 ```java
 Predicate activeInVietnam = customer.country.eq("VN")
@@ -298,25 +298,25 @@ long totalActive =
     customerRepository.count(activeInVietnam);
 ```
 
-Kết quả minh họa là `2L`, ứng với các khách hàng 101 và 104.
+The sample result is `2L`, corresponding to customers 101 and 104.
 
-Kiểu trả về là `long`. Nếu tầng khác chỉ nhận int, cần kiểm tra giới hạn trước khi chuyển kiểu.
+The return type is `long`. If another layer only accepts int, check bounds before converting.
 
-`count` diễn đạt đúng yêu cầu số lượng và cho implementation cơ hội thực hiện phép đếm tại kho. Nó không yêu cầu ứng dụng nhận từng Customer để đếm kích thước một collection.
+`count` expresses the quantity requirement directly and gives the implementation the opportunity to perform counting at the store. It does not require the application to receive every Customer just to measure collection size.
 
-Không nên suy ra mọi module đều sinh SQL COUNT. Ngay cả phép đếm chuyên biệt cũng có thể tốn kém khi điều kiện rộng, index không phù hợp hoặc kho phải duyệt nhiều dữ liệu.
+Do not assume every module generates SQL COUNT. Even a dedicated count operation can be expensive when the condition is broad, indexes are unsuitable, or the store must scan a lot of data.
 
-Trong các ví dụ truy vấn trực tiếp Customer, số đếm là số khách hàng phù hợp. Không tự diễn giải nó thành số email khác nhau hoặc số nhóm. Những nhu cầu như đếm distinct, tổng hợp và group by cần API cùng truy vấn chuyên biệt phù hợp.
+In examples querying Customer directly, the count is the number of matching customers. Do not interpret it as the number of distinct emails or groups. Needs like distinct counts, aggregations, and group by require dedicated APIs and queries.
 
-## 9. exists: chỉ kiểm tra có dữ liệu hay không
+## 9. exists: Checking Only Whether Data Exists
 
 ```java
 boolean found = customerRepository.exists(inVietnam);
 ```
 
-Với điều kiện VN, kết quả là true; với JP, kết quả là false.
+With condition VN, the result is true; with JP, the result is false.
 
-Nếu nghiệp vụ hỏi “Có khách hàng nào đang kích hoạt ở VN không?”, hãy viết trực tiếp:
+If business logic asks "Is there any active customer in VN?", write it directly:
 
 ```java
 Predicate activeInVietnam = customer.country.eq("VN")
@@ -326,17 +326,17 @@ boolean found =
     customerRepository.exists(activeInVietnam);
 ```
 
-So với `count(predicate) > 0`, exists chỉ yêu cầu câu trả lời có hoặc không. Module có thể chọn cách kiểm tra phù hợp mà không phải cung cấp tổng số chính xác.
+Compared to `count(predicate) > 0`, exists only asks for a yes-or-no answer. The module can choose an appropriate check without having to compute an exact total.
 
-Tuy nhiên, không hứa rằng mọi implementation đều dùng cùng một lệnh, luôn đọc đúng một bản ghi hay luôn nhanh hơn trong mọi tình huống. Cần quan sát truy vấn và đặc tính kho nếu hiệu năng là yêu cầu chính.
+However, do not promise that every implementation uses the same command, always reads exactly one record, or is always faster in every scenario. Observe actual queries and store characteristics when performance is a primary requirement.
 
-`exists` cũng không thể phân biệt một với nhiều kết quả: cả hai đều trả true. Nếu ứng dụng cần phát hiện trùng dữ liệu, phải dùng hợp đồng phù hợp như `findOne` hoặc một phép kiểm tra số lượng có chủ đích.
+`exists` also cannot distinguish one result from many results: both return true. If the application needs to detect duplicates, it must use an appropriate contract such as `findOne` or a deliberate count check.
 
-## 10. Tạo predicate từ bộ lọc tùy chọn
+## 10. Building Predicates from Optional Filters
 
-Querydsl chỉ thêm các điều kiện mà mã xây dựng biểu thức. Khác với QBE đọc giá trị trên probe, việc domain có `boolean active` không tự thêm điều kiện `active = false` vào một predicate chỉ chứa country.
+Querydsl only adds conditions that your code explicitly constructs. Unlike QBE which reads values on a probe, having `boolean active` on the domain does not automatically add `active = false` to a predicate containing only country.
 
-Tuy nhiên, đầu vào tìm kiếm vẫn cần biểu diễn việc người dùng có chọn bộ lọc hay không:
+However, search input still needs to represent whether the user selected a filter or not:
 
 ```java
 public record CustomerFilter(
@@ -345,14 +345,14 @@ public record CustomerFilter(
 ) {}
 ```
 
-Quy ước ví dụ:
+Example conventions:
 
-- Country null hoặc chỉ chứa khoảng trắng: không lọc quốc gia.
-- Active null: không lọc trạng thái.
-- Active false: lọc khách hàng chưa kích hoạt.
-- Nếu không còn tiêu chí nào: từ chối truy vấn trong thao tác này.
+- Country null or whitespace-only: do not filter by country.
+- Active null: do not filter by status.
+- Active false: filter for inactive customers.
+- If no criteria remain: reject the query in this operation.
 
-Bộ chuyển đổi dùng `BooleanBuilder`:
+Converter using `BooleanBuilder`:
 
 ```java
 import java.util.Objects;
@@ -385,7 +385,7 @@ public final class CustomerPredicates {
 
         if (!builder.hasValue()) {
             throw new IllegalArgumentException(
-                "Cần ít nhất một tiêu chí tìm kiếm"
+                "At least one search criterion is required"
             );
         }
 
@@ -394,7 +394,7 @@ public final class CustomerPredicates {
 }
 ```
 
-Ví dụ dùng cú pháp record của Java 17 trở lên. Có thể thay bằng DTO class thông thường.
+The example uses Java 17+ record syntax. It can be replaced with a regular DTO class.
 
 ```java
 Predicate inactiveInVietnam = CustomerPredicates.from(
@@ -411,21 +411,21 @@ boolean found =
     customerRepository.exists(inactiveInVietnam);
 ```
 
-Trên dữ liệu minh họa, tập kết quả có ID 102 và 105, số đếm là 2, kiểm tra tồn tại trả true.
+On the sample dataset, the result set has IDs 102 and 105, the count is 2, and the existence check returns true.
 
-Điều kiện `filter.active() != null` giữ được cả true và false. Nếu chỉ thêm điều kiện khi `Boolean.TRUE.equals(filter.active())`, yêu cầu tìm false sẽ bị mất.
+The condition `filter.active() != null` preserves both true and false. If you only added the condition when `Boolean.TRUE.equals(filter.active())`, requests searching for false would be lost.
 
-Builder được tạo mới trong mỗi lần chuyển đổi. Không dùng chung một BooleanBuilder có thể thay đổi giữa nhiều request.
+A fresh builder is created on each conversion call. Do not share a single mutable BooleanBuilder across multiple requests.
 
-## 11. Ba ý nghĩa khác nhau liên quan đến null
+## 11. Three Different Meanings Related to Null
 
-| Trường hợp | Ý nghĩa | Cách xử lý |
+| Case | Meaning | How to Handle |
 | --- | --- | --- |
-| Đối số predicate của repository là null | Không đáp ứng hợp đồng yêu cầu predicate | Tạo điều kiện hợp lệ hoặc chọn API phù hợp |
-| Giá trị trong DTO tìm kiếm là null | Có thể là người dùng không chọn tiêu chí | Bộ chuyển đổi quyết định không thêm điều kiện |
-| Muốn tìm bản ghi có email null | Một điều kiện nghiệp vụ thực sự | Dùng biểu thức `customer.email.isNull()` nếu mapping hỗ trợ |
+| Repository predicate argument is null | Does not satisfy the contract requiring a predicate | Build a valid condition or choose an appropriate API |
+| Value inside search DTO is null | Likely means the user did not choose that criterion | The converter decides not to add the condition |
+| Wanting to find records with null email | An actual business condition | Use `customer.email.isNull()` if mapping supports it |
 
-Ví dụ điều kiện tìm email null:
+Example condition for finding null email:
 
 ```java
 Predicate missingEmail = customer.email.isNull();
@@ -434,37 +434,37 @@ Iterable<Customer> customers =
     customerRepository.findAll(missingEmail);
 ```
 
-Không dùng `customer.email.eq(null)` thay cho `isNull()`; API Querydsl yêu cầu biểu diễn phép kiểm tra null bằng toán tử phù hợp.
+Do not use `customer.email.eq(null)` instead of `isNull()`; the Querydsl API requires expressing null checks with the proper operator.
 
-Một BooleanBuilder chưa có điều kiện cũng khác với một biến Predicate có giá trị null. Bộ chuyển đổi ở phần trước chủ động từ chối builder rỗng theo quy tắc của thao tác tìm kiếm ví dụ. Đó không phải quy tắc bắt buộc cho mọi màn hình hay mọi API của Commons.
+An empty BooleanBuilder with no conditions is also different from a null Predicate variable. The converter in the previous section deliberately rejects an empty builder per the example search operation's rule. That is not a mandatory rule for every screen or every Commons API.
 
-Nếu ứng dụng cho phép tìm kiếm không có tiêu chí, cần thiết kế rõ cách truy vấn, phân trang và phạm vi dữ liệu. Không dựa vào một quy ước null không được phương thức hỗ trợ.
+If an application allows searches with no criteria, explicitly design the query, pagination, and data scope. Do not rely on a null convention unsupported by the method.
 
-## 12. Tính duy nhất cần được bảo đảm ở cơ chế lưu trữ
+## 12. Uniqueness Must Be Enforced by the Storage Mechanism
 
-Giả sử ứng dụng kiểm tra email trước khi tạo khách hàng:
+Suppose the application checks email before creating a customer:
 
 ```text
-1. exists(email) trả false
-2. Ghi khách hàng mới với email đó
+1. exists(email) returns false
+2. Write a new customer with that email
 ```
 
-Hai request có thể đồng thời quan sát false trước khi bất kỳ request nào hoàn tất bước ghi. Cả hai sau đó cùng cố tạo khách hàng với một email.
+Two requests can concurrently observe false before either request completes the write step. Both then attempt to create a customer with the same email.
 
-Do đó:
+Therefore:
 
-- Exists hữu ích để phản hồi sớm hoặc cung cấp thông tin cho giao diện.
-- Nó không tự tạo khóa và không bảo đảm dữ liệu giữ nguyên sau lần kiểm tra.
-- Nếu email phải duy nhất, kho dữ liệu cần cơ chế tương ứng, chẳng hạn unique constraint hoặc unique index với đúng phạm vi và quy tắc so sánh.
-- Luồng ghi vẫn phải xử lý trường hợp cơ chế duy nhất từ chối thao tác.
+- Exists is useful for early feedback or informing the UI.
+- It does not acquire a lock and does not guarantee data remains unchanged after the check.
+- If email must be unique, the data store needs an appropriate mechanism, such as a unique constraint or unique index with the right scope and comparison rules.
+- The write flow must still handle cases where the uniqueness mechanism rejects the operation.
 
-`findOne` cũng chỉ kiểm tra cardinality của kết quả đọc. Nó không ngăn một request khác tạo bản ghi trùng ở thời điểm sau.
+`findOne` also only checks the cardinality of a read result. It does not prevent another request from creating a duplicate record at a later moment.
 
-Quy tắc so khớp phải nhất quán với quy tắc duy nhất. Nếu nghiệp vụ coi email không phân biệt hoa thường, cần thiết kế chuẩn hóa, truy vấn và ràng buộc lưu trữ tương ứng; chỉ thay một biểu thức tìm kiếm không tự thay đổi cách kho bảo đảm duy nhất.
+Matching rules must be consistent with uniqueness rules. If business rules treat emails case-insensitively, normalization, queries, and storage constraints must be designed accordingly; changing a search expression alone does not change how the store enforces uniqueness.
 
-## 13. Các lần đọc riêng không mặc nhiên có cùng snapshot
+## 13. Separate Reads Do Not Automatically Share the Same Snapshot
 
-Cùng một predicate không có nghĩa cùng thời điểm quan sát:
+The same predicate does not imply the same observation point in time:
 
 ```java
 boolean found =
@@ -477,80 +477,80 @@ Iterable<Customer> customers =
     customerRepository.findAll(inVietnam);
 ```
 
-Nếu dữ liệu thay đổi giữa các lời gọi, kết quả có thể khác điều suy ra từ lần đọc trước. Ví dụ, exists có thể trả true rồi count trả 0 nếu các bản ghi bị xóa ở khoảng giữa.
+If data changes between calls, results can differ from what was inferred in an earlier read. For instance, exists might return true and then count return 0 if records were deleted in between.
 
-Tương tự, không nên đếm trước để quyết định có được gọi findOne hay không. Bước đếm thêm một lần đọc, còn dữ liệu vẫn có thể thay đổi trước bước lấy kết quả. FindOne đã có hợp đồng xử lý 0, 1 và nhiều kết quả.
+Similarly, do not count beforehand to decide whether it is safe to call findOne. Counting adds an extra read, and data can still change before the fetch step. FindOne already defines the contract for handling 0, 1, and multiple results.
 
-Nếu nghiệp vụ cần quan sát nhất quán, cần xem xét transaction, mức cô lập và khả năng của kho. Cùng nằm trong một phương thức Java hoặc cùng tái sử dụng một predicate không tự tạo snapshot. Ngay cả khi có transaction, mức cô lập và implementation vẫn quyết định các bảo đảm thực tế.
+If business logic needs consistent observation, evaluate transactions, isolation levels, and store capabilities. Being inside the same Java method or reusing the same predicate does not create a snapshot on its own. Even within a transaction, isolation level and implementation still determine actual guarantees.
 
-## 14. Ranh giới giữa Commons, Querydsl và module lưu trữ
+## 14. Boundary Between Commons, Querydsl, and the Store Module
 
-Ba lớp có vai trò khác nhau:
+The three layers have distinct roles:
 
-| Lớp | Cung cấp điều gì? | Không tự bảo đảm điều gì? |
+| Layer | What Does It Provide? | What Does It Not Guarantee by Itself? |
 | --- | --- | --- |
-| Querydsl | Kiểu biểu thức, Q-type, phép kết hợp điều kiện | Mọi biểu thức đều chạy được trên mọi kho |
-| Spring Data Commons | Hợp đồng executor, Optional, Iterable, Sort, Pageable | Một implementation Querydsl cho mọi module |
-| Module và kho dữ liệu | Mapping, dịch truy vấn, đếm, kiểm tra tồn tại, phân trang | Cùng câu lệnh và cùng chi phí với kho khác |
+| Querydsl | Expression types, Q-types, condition combinators | That every expression runs on every store |
+| Spring Data Commons | Executor contract, Optional, Iterable, Sort, Pageable | A Querydsl implementation for every module |
+| Store module and data store | Mapping, query translation, counting, existence checks, pagination | Same statements and same cost as another store |
 
-Q-type không phải đối tượng domain đã tải từ kho. Nó là mô hình đường dẫn và biểu thức phục vụ xây truy vấn.
+A Q-type is not a domain object loaded from the store. It is a model of paths and expressions for constructing queries.
 
-`QuerydslPredicateExecutor` cũng không phải toàn bộ query API của Querydsl. Những nhu cầu như chọn biểu thức tổng hợp, trả tuple, group by, join tùy chỉnh hoặc điều khiển truy vấn chuyên sâu có thể cần repository fragment hay API truy vấn riêng của module.
+`QuerydslPredicateExecutor` is also not the entirety of Querydsl's query API. Needs such as selecting aggregate expressions, returning tuples, group by, custom joins, or fine-grained query control may require a repository fragment or the module's dedicated query API.
 
-Với quan hệ, join hoặc cách mapping phức tạp, phải xác minh đơn vị kết quả, cách xử lý trùng và phép đếm của truy vấn thực tế. Không suy ra số bản ghi lưu trữ ở mức thấp luôn bằng số đối tượng domain quan sát được chỉ từ tên phương thức.
+With relationships, joins, or complex mappings, you must verify result granularity, duplicate handling, and counting behavior of the actual query. Do not assume low-level stored record counts always equal observed domain object counts solely from a method name.
 
-Khi hiệu năng quan trọng, hãy đánh giá điều kiện thực tế, index và truy vấn do module thực thi. Các kết luận như “exists luôn chỉ đọc một dòng”, “count luôn rẻ” hoặc “mọi findAll đều có cùng chiến lược tải” vượt quá hợp đồng dùng chung.
+When performance matters, evaluate actual conditions, indexes, and queries executed by the module. Claims like "exists always reads only one row," "count is always cheap," or "every findAll has the same loading strategy" go beyond the shared contract.
 
-## 15. Chọn phương thức theo nhu cầu
+## 15. Choosing a Method by Business Need
 
-| Nhu cầu nghiệp vụ | Lựa chọn |
+| Business Need | Choice |
 | --- | --- |
-| Tra cứu một đối tượng, dữ liệu không được phép có nhiều kết quả | `findOne(predicate)` |
-| Tra cứu đúng một đối tượng và phải báo lỗi khi vắng | `findOne(predicate)` cùng xử lý Optional rỗng |
-| Lấy các đối tượng phù hợp trong tập nhỏ | `findAll(predicate)` |
-| Hiển thị kết quả có thứ tự | `findAll(predicate, sort)` hoặc OrderSpecifier được hỗ trợ |
-| Hiển thị từng trang với metadata | `findAll(predicate, pageable)` |
-| Chỉ cần số lượng | `count(predicate)` |
-| Chỉ cần biết có dữ liệu | `exists(predicate)` |
-| Chọn một phần tử đầu dù có thể có nhiều phần tử | API chọn đầu hoặc giới hạn phù hợp; không coi findOne là phép chọn đầu |
+| Look up one object; data must not have multiple matches | `findOne(predicate)` |
+| Look up one object and fail when absent | `findOne(predicate)` with empty Optional handling |
+| Fetch matching objects in a small set | `findAll(predicate)` |
+| Display ordered results | `findAll(predicate, sort)` or supported OrderSpecifier |
+| Display page by page with metadata | `findAll(predicate, pageable)` |
+| Need only the count | `count(predicate)` |
+| Need only to know whether data exists | `exists(predicate)` |
+| Pick a first element even when many may exist | Appropriate first/limit API; do not treat findOne as pick-first |
 
-Trước khi viết lời gọi repository, hãy diễn đạt câu hỏi thành một trong các nhu cầu trên. Kích thước vùng hiển thị trên màn hình không quyết định tính duy nhất của dữ liệu.
+Before writing a repository call, phrase the question as one of the needs above. The size of a display area on screen does not determine data uniqueness.
 
-## 16. Những lỗi thường gặp
+## 16. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Resolution |
 | --- | --- | --- |
-| Dùng `java.util.function.Predicate` | Không tương thích với executor Querydsl | Import Predicate từ Querydsl |
-| Dùng findOne để lấy bất kỳ một bản ghi | Lỗi khi có nhiều kết quả | Chọn cơ chế lấy đầu hoặc giới hạn phù hợp |
-| Gọi Optional.get mà không xử lý vắng dữ liệu | Có thể lỗi khi không tìm thấy | Dùng map, orElse hoặc orElseThrow theo nghiệp vụ |
-| Chuyển lỗi nhiều kết quả thành Optional rỗng | Che giấu dữ liệu trùng | Giữ hoặc ánh xạ lỗi cardinality rõ ràng |
-| Gán findAll trực tiếp vào List | Không khớp kiểu trả về ở interface | Dùng Iterable hoặc chuyển đổi có chủ đích |
-| Lấy toàn bộ đối tượng chỉ để đếm | Tải dữ liệu không cần thiết | Dùng count |
-| Đếm mọi kết quả chỉ để hỏi có dữ liệu | Yêu cầu thông tin dư so với nhu cầu | Dùng exists |
-| Chỉ thêm active khi giá trị là true | Mất tiêu chí false | Kiểm tra có giá trị bằng điều kiện khác null |
-| Truyền null với ý nghĩa không lọc | Vi phạm hợp đồng đối số | Thiết kế trường hợp không có tiêu chí rõ ràng |
-| Cho rằng kiểm tra tồn tại bảo đảm không trùng khi ghi | Có thể xảy ra tranh chấp đồng thời | Bảo đảm duy nhất bằng cơ chế lưu trữ phù hợp |
+| Using `java.util.function.Predicate` | Incompatible with Querydsl executor | Import Predicate from Querydsl |
+| Using findOne to grab any one record | Error when multiple results exist | Choose an appropriate first or limit mechanism |
+| Calling Optional.get without handling absence | Can fail when not found | Use map, orElse, or orElseThrow per business rules |
+| Turning multiple-results error into empty Optional | Hides duplicate data | Preserve or map cardinality errors explicitly |
+| Assigning findAll directly to List | Mismatches interface return type | Use Iterable or convert intentionally |
+| Fetching all objects just to count | Unnecessary data loading | Use count |
+| Counting all matches just to ask if data exists | Requests excessive information | Use exists |
+| Adding active only when value is true | Loses false criterion | Check presence with a non-null condition |
+| Passing null to mean no filter | Violates argument contract | Design the no-criteria case explicitly |
+| Assuming existence check prevents write duplicates | Concurrency race conditions | Enforce uniqueness via an appropriate storage mechanism |
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercise
 
-Dùng bộ dữ liệu minh họa:
+Use the sample dataset:
 
-1. Predicate quốc gia VN tạo kết quả gì với findOne, count và exists?
-2. Với quốc gia JP, findOne trả null hay Optional rỗng?
-3. Khi lấy khách hàng tên An, có thể dùng findOne để tùy ý chọn một người không?
-4. Với `CustomerFilter("VN", false)`, những ID nào phù hợp?
-5. Vì sao kiểu trả về của findAll cần được đọc từ interface thay vì suy từ implementation?
-6. Khi exists trả false, có thể khẳng định request khác chưa tạo dữ liệu trước lần ghi tiếp theo không?
-7. Muốn tìm email null thì bỏ qua bộ lọc email hay dùng isNull?
+1. What results does the VN country predicate produce with findOne, count, and exists?
+2. For country JP, does findOne return null or an empty Optional?
+3. When fetching customers named An, can findOne be used to arbitrarily pick one person?
+4. With `CustomerFilter("VN", false)`, which IDs match?
+5. Why should the return type of findAll be read from the interface rather than inferred from an implementation?
+6. When exists returns false, can you assert that another request has not created the data before the next write?
+7. To find null emails, do you skip the email filter or use isNull?
 
-Gợi ý đáp án:
+Suggested answers:
 
-1. FindOne báo lỗi nhiều kết quả; count trả 4L; exists trả true.
-2. Optional rỗng.
-3. Không. Hai bản ghi cùng tên làm vi phạm hợp đồng tối đa một kết quả.
-4. ID 102 và 105.
-5. Vì hợp đồng Commons là Iterable; một loại trả về cụ thể hơn không phải giả định chung cho mọi repository.
-6. Không. Có khoảng thời gian dữ liệu có thể thay đổi giữa kiểm tra và ghi.
-7. Dùng isNull để diễn đạt điều kiện tìm null. Bỏ qua bộ lọc là không yêu cầu điều kiện đó.
+1. FindOne throws a multiple-results error; count returns 4L; exists returns true.
+2. An empty Optional.
+3. No. Two records with the same name violate the at-most-one-result contract.
+4. IDs 102 and 105.
+5. Because the Commons contract is Iterable; a more specific return type is not a general assumption for every repository.
+6. No. There is a time window during which data can change between the check and the write.
+7. Use isNull to express the condition searching for null. Skipping the filter means not requiring that condition.
 
-Nguyên tắc áp dụng là tách điều kiện Querydsl khỏi cách nhận kết quả, chọn phương thức theo thông tin thật sự cần và giữ rõ ba trường hợp không có, có một, có nhiều kết quả. Những bảo đảm về mapping, hiệu năng và tính nhất quán phải được đối chiếu với module lưu trữ đang sử dụng.
+The guiding principle is to separate the Querydsl condition from how results are received, choose the method matching the information actually needed, and keep the three cases—zero, one, and many results—distinct. Guarantees regarding mapping, performance, and consistency must be verified against the store module in use.

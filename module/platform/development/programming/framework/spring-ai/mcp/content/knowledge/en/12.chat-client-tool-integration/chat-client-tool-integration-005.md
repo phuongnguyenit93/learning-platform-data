@@ -1,76 +1,76 @@
-# Kết hợp công cụ cục bộ và MCP tools mà không trùng tên
+# Combining Local Tools and MCP Tools Without Name Collisions
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Tích hợp công cụ MCP với Spring AI ChatClient** của module **SPRING_AI_MCP**, chúng ta giải quyết một tình huống rất thường gặp: một ứng dụng Spring Boot có **công cụ cục bộ** viết bằng `@Tool`, đồng thời kết nối một hoặc nhiều **MCP Server** để lấy công cụ từ xa. Nếu hai công cụ cùng được công bố bằng một tên, mô hình AI và hệ thống dispatch có thể chọn hoặc thực thi sai công cụ.
+In the **Integrating MCP Tools with Spring AI ChatClient** chapter of the **SPRING_AI_MCP** module, we address a very common scenario: a Spring Boot application has **local tools** written with `@Tool` while also connecting to one or more **MCP Servers** for remote tools. If two tools are published under the same name, the AI model and dispatch layer can select or invoke the wrong tool.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **tool cục bộ**, **MCP tool** và **ToolCallback** được cung cấp cho Spring AI `ChatClient`.
-- Mô tả cách MCP Client khám phá `tools/list` rồi chuyển các công cụ được phép thành callback cho ứng dụng host.
-- Nhận biết **va chạm tên** giữa local và remote, giữa nhiều MCP Servers, hoặc giữa các lần đăng ký callback.
-- Thiết kế **quy ước đặt tên**, cơ chế kiểm tra trùng, danh sách công cụ được duyệt và chính sách xử lý xung đột rõ ràng.
-- Kết hợp các callbacks với `ChatClient` **một lần, theo danh sách đã được kiểm tra**, tránh mặc định tên bean hoặc tên MCP Server sẽ tự tạo namespace.
-- Giải thích cách dùng **alias có ánh xạ ngược** khi không sửa được tên tool ở server, mà không làm hỏng JSON Schema hoặc địa chỉ định tuyến lời gọi.
-- Kiểm thử các tình huống chọn tool, sai schema, đổi danh mục, mất kết nối, phân quyền và tác động lặp của tool ghi dữ liệu.
+- Distinguish **local tools**, **MCP tools**, and **`ToolCallback`** instances provided to Spring AI `ChatClient`.
+- Describe how an MCP Client discovers `tools/list` and converts permitted tools into callbacks for the Host application.
+- Identify **name collisions** between local and remote tools, across multiple MCP Servers, or across duplicate callback registrations.
+- Design **naming conventions**, duplicate checks, approved tool allowlists, and explicit conflict-resolution policies.
+- Wire callbacks into `ChatClient` **once, from a verified list**, without assuming Spring bean names or MCP Server names automatically create namespaces.
+- Explain how to use **reverse-mapped aliases** when server tool names cannot be changed, without breaking JSON Schema or call routing.
+- Test tool selection, schema mismatches, catalog changes, disconnects, authorization, and repeated side effects of write tools.
 
-**Bối cảnh:** Spring AI cung cấp khả năng dùng **MCP Server và MCP Client** để truy cập tools, resources và prompts qua hợp đồng Model Context Protocol. `ChatClient` là lớp host giao tiếp với mô hình; MCP Client kết nối tới server qua STDIO, Streamable HTTP hoặc một transport tương thích. Trong bài này, ta tập trung **danh mục tools được đưa tới mô hình và việc định tuyến chúng**, không thay thế các bài riêng về định nghĩa resource, prompt hay quản lý transport.
+**Context:** Spring AI supports using **MCP Servers and MCP Clients** to access tools, resources, and prompts under the Model Context Protocol contract. `ChatClient` is the Host layer communicating with the model; the MCP Client connects to servers over STDIO, Streamable HTTP, or another compatible transport. In this lesson, we focus on **the tool catalog passed to the model and how those tools are routed**, rather than repeating separate lessons on resources, prompts, or transport management.
 
-> **Lưu ý tương thích:** các ví dụ Spring AI dùng những khái niệm phổ biến như `@Tool`, `@ToolParam`, `ToolCallback`, `ToolCallbackProvider`, `MethodToolCallbackProvider` và `ChatClient.Builder`. Tên starter, bean, provider MCP, overload của `defaultToolCallbacks`/`toolCallbacks` và API đổi tên callback có thể thay đổi giữa các release. Cần xác nhận theo phiên bản Spring AI/MCP SDK đang dùng. Những đoạn mã tự viết về phát hiện tên trùng chỉ dùng các interface minh họa trong bài, còn đoạn tích hợp provider từ MCP có ghi rõ phần cần nối với môi trường thực tế.
+> **Compatibility note:** Spring AI examples use common concepts such as `@Tool`, `@ToolParam`, `ToolCallback`, `ToolCallbackProvider`, `MethodToolCallbackProvider`, and `ChatClient.Builder`. Starter names, bean names, MCP providers, `defaultToolCallbacks`/`toolCallbacks` overloads, and callback-renaming APIs can change across releases. Verify against the exact Spring AI/MCP SDK version you use. Custom collision-detection code uses illustrative interfaces in this lesson, while MCP provider integration snippets mark where to connect to your real environment.
 
-## 1. Vì sao hai công cụ khác nguồn vẫn có thể trùng tên?
+## 1. Why Can Two Tools from Different Sources Share the Same Name?
 
-Giả sử một ứng dụng hỗ trợ bán hàng có:
+Suppose a sales support application has:
 
-- **Local tool:** `get_order_status`, lấy trạng thái đơn hàng từ bộ nhớ đệm nội bộ để hỗ trợ nhân viên.
-- **MCP tool từ server `orders-mcp`:** `get_order_status`, đọc trạng thái đơn hàng chính thức từ hệ thống xử lý đơn.
-- **MCP tool từ server `shipping-mcp`:** `get_order_status`, đọc trạng thái phát hàng theo mã đơn.
+- **Local tool:** `get_order_status`, reading order status from an internal cache for staff assistance.
+- **MCP tool from server `orders-mcp`:** `get_order_status`, reading authoritative order status from the order-processing system.
+- **MCP tool from server `shipping-mcp`:** `get_order_status`, reading shipment delivery status by order ID.
 
-Ba công cụ có thể cùng trả kết quả dạng text và có input schema tương tự, nhưng **nguồn dữ liệu, độ mới, quyền truy cập và ý nghĩa trạng thái khác nhau**. Khi cả ba được chuyển cho một lần gọi `ChatClient` mà vẫn dùng tên `get_order_status`, nhiều vấn đề có thể xảy ra:
+All three may return text results and share a similar input schema, yet **their data sources, freshness, access rights, and status meanings differ**. When all three are passed to a single `ChatClient` call still named `get_order_status`, several problems arise:
 
-1. **Mô hình không phân biệt:** công cụ nào là cache, công cụ nào là hệ thống chính thức, công cụ nào là vận chuyển?
-2. **API tool-calling của mô hình:** một số provider yêu cầu tên function/tool duy nhất trong một request; công cụ trùng tên có thể bị từ chối ngay.
-3. **Registry/dispatcher:** nếu một implementation lưu callback theo khóa tên, callback có thể bị ghi đè, từ chối hoặc chọn không nhất quán.
-4. **Quyền:** cùng tên nhưng một nguồn có dữ liệu rộng hơn, làm nguy cơ gọi nhầm công cụ có quyền cao.
-5. **Quan sát lỗi:** log chỉ ghi `get_order_status` không đủ để xác định lỗi đến từ công cụ nào.
+1. **The model cannot tell them apart:** which tool is cache, which is the authoritative order system, and which is shipping?
+2. **Model tool-calling API:** some providers require unique tool/function names per request; duplicate names may be rejected outright.
+3. **Registry/dispatcher:** if an implementation keys callbacks by name, one callback may overwrite another, fail registration, or get picked inconsistently.
+4. **Authorization:** same name, broader data scope on one source, risking unintended calls to a higher-privilege tool.
+5. **Error observability:** logs showing only `get_order_status` cannot tell which tool failed.
 
-**Không dựa vào hành vi ngầm của framework** như “công cụ đăng ký sau sẽ thắng”. Nếu framework đang dùng có kiểm tra tên trùng sẵn, hãy tận dụng kiểm tra đó; ứng dụng vẫn nên **tự xác nhận tính duy nhất trước khi gửi danh mục cho mô hình**.
+**Do not rely on implicit framework behavior** such as “the last registered tool wins.” If your framework already checks for duplicates, leverage that check; the application should still **verify uniqueness itself before sending the catalog to the model**.
 
-### Kiến trúc tổng quan
+### High-Level Architecture
 
 ```mermaid
 flowchart LR
     L["Local @Tool<br/>Java method"] --> LP["MethodToolCallbackProvider"]
     M1["MCP Server orders"] --> C1["MCP Client / callbacks"]
     M2["MCP Server shipping"] --> C2["MCP Client / callbacks"]
-    LP --> G["Tool composition:<br/>kiểm tên + nguồn + quyền"]
+    LP --> G["Tool composition:<br/>check name + origin + permissions"]
     C1 --> G
     C2 --> G
-    G --> A["Danh sách callbacks duy nhất<br/>theo từng phiên/người dùng"]
+    G --> A["Unique callback list<br/>per session/user"]
     A --> CC["Spring AI ChatClient"]
-    CC <--> LLM["Mô hình AI"]
-    CC --> E["Tool execution<br/>callback đã liên kết đúng"]
+    CC <--> LLM["AI Model"]
+    CC --> E["Tool execution<br/>bound to the right callback"]
 ```
 
-Điểm cốt lõi: **tên tool mà mô hình thấy là một định danh trong tập callbacks được cung cấp cho request**. Tên MCP Server hay tên kết nối chỉ là metadata của nguồn; chúng **không tự bảo đảm** tên tool được prefix.
+Key point: **the tool name seen by the model is an identifier within the callback set supplied to that request**. An MCP Server name or connection name is only source metadata; it **does not automatically guarantee** prefixed tool names.
 
-## 2. Phân biệt bốn loại tên trong tích hợp Spring AI
+## 2. Four Kinds of Names to Distinguish in Spring AI Integration
 
-Việc trùng tên thường xuất phát từ nhầm các cấp định danh khác nhau.
+Name collisions often happen when different identifier levels are confused.
 
-| Loại tên | Ví dụ | Dùng ở đâu? | Có tự chống trùng tool? |
+| Name level | Example | Where is it used? | Does it prevent tool collisions automatically? |
 | --- | --- | --- | --- |
-| **Tên bean Spring** | `ordersToolProvider` | Dependency injection trong Spring context. | Không; bean khác tên vẫn có thể công bố tool cùng tên. |
-| **Tên kết nối MCP** | `orders-prod` | Cấu hình MCP Client để chọn server. | Không; client có thể nhận cùng tên tool từ nhiều server. |
-| **Tên tool trong MCP** | `get_order_status` | `tools/list` và `tools/call` của một MCP Server. | Duy nhất theo danh mục server cần được kiểm tra; không tạo namespace toàn cục cho host. |
-| **Tên callback gửi tới mô hình** | `orders_get_order_status` | Schema tool-calling được cung cấp cho `ChatClient`. | Phải duy nhất trong danh mục **đang hoạt động** của request. |
+| **Spring bean name** | `ordersToolProvider` | Dependency injection in the Spring context. | No; differently named beans can still expose tools with identical names. |
+| **MCP connection name** | `orders-prod` | MCP Client configuration to select a server. | No; clients can receive identical tool names from multiple servers. |
+| **MCP tool name** | `get_order_status` | `tools/list` and `tools/call` on one MCP Server. | Should be unique within that server's catalog; does not create a global Host namespace. |
+| **Callback name sent to model** | `orders_get_order_status` | Tool-calling schema provided to `ChatClient`. | Must be unique within the **active** catalog of the request. |
 
-Ví dụ hai MCP Servers đều công bố:
+For example, two MCP Servers both publish:
 
 ```json
 {
   "name": "get_order_status",
-  "description": "Tra cứu trạng thái đơn hàng",
+  "description": "Look up order status",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -81,22 +81,22 @@ Ví dụ hai MCP Servers đều công bố:
 }
 ```
 
-Dù hai server dùng host, port và credentials khác nhau, tên trong `name` vẫn là cùng một chuỗi. Nếu host chuyển cả hai thành callback cho một request, phải có chiến lược tránh trùng.
+Even though the two servers use different hosts, ports, and credentials, `name` is the exact same string. If the Host turns both into callbacks for a single request, it needs a collision-avoidance strategy.
 
-**Một invariant thiết kế hữu ích:**
+**A useful design invariant:**
 
 ```text
-Với mỗi request ChatClient:
+For every ChatClient request:
   count(activeToolCallbacks) == count(unique(advertisedToolNames))
 ```
 
-Nên kiểm tra invariant trước khi dựng model request, thay vì để tới lúc tool được gọi mới phát hiện xung đột.
+Check this invariant before building the model request, rather than discovering collisions only when a tool is invoked.
 
-## 3. Luồng từ local tool và MCP tool tới ChatClient
+## 3. Flow from Local Tools and MCP Tools to ChatClient
 
-### 3.1. Tool cục bộ
+### 3.1. Local Tool
 
-Trong Spring AI, một phương thức Java được đánh dấu `@Tool` có thể được công bố dưới dạng callback. Ví dụ một công cụ chỉ định dạng mã đơn hàng:
+In Spring AI, a Java method annotated with `@Tool` can be exposed as a callback. Example of a tool that only formats an order reference:
 
 ```java
 package com.example.assistant.tools;
@@ -110,25 +110,25 @@ public class LocalOrderTools {
 
     @Tool(
         name = "local_format_order_ref",
-        description = "Chuẩn hóa cách hiển thị mã đơn hàng, không đọc trạng thái"
+        description = "Normalize how an order ID is displayed; does not read status"
     )
     public String formatOrderRef(
-            @ToolParam(description = "Mã đơn, ví dụ ORD-1001")
+            @ToolParam(description = "Order code, for example ORD-1001")
             String orderId) {
 
         if (orderId == null
                 || !orderId.matches("ORD-[0-9]{1,12}")) {
-            throw new IllegalArgumentException("Mã đơn hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid order ID");
         }
 
-        return "Đơn hàng " + orderId;
+        return "Order " + orderId;
     }
 }
 ```
 
-Công cụ này không đọc dữ liệu nhạy cảm và có tên **`local_format_order_ref`**. Prefix `local_` giúp người đọc biết nguồn và phân biệt với chức năng đọc đơn hàng từ MCP Server. Tuy nhiên, **prefix chỉ là quy ước tên**, không tạo bảo mật hoặc xác thực.
+This tool reads no sensitive data and is named **`local_format_order_ref`**. The `local_` prefix tells readers its origin and distinguishes it from reading order status on an MCP Server. However, **a prefix is only a naming convention**, not security or authentication.
 
-Đăng ký local callback bằng `MethodToolCallbackProvider`:
+Registering the local callback with `MethodToolCallbackProvider`:
 
 ```java
 import org.springframework.ai.tool.ToolCallbackProvider;
@@ -140,22 +140,22 @@ ToolCallbackProvider localProvider =
                 .build();
 ```
 
-Biến `localOrderTools` là đối tượng `LocalOrderTools` được Spring inject hoặc ứng dụng tạo. `getToolCallbacks()` của provider cho ra callbacks có metadata như tên, mô tả và input schema tương ứng với công cụ được đánh dấu.
+`localOrderTools` is the `LocalOrderTools` bean injected by Spring or constructed by the application. Calling `getToolCallbacks()` on the provider yields callbacks carrying metadata such as name, description, and input schema for the annotated tools.
 
-### 3.2. Tool từ MCP Server
+### 3.2. Tool from an MCP Server
 
-MCP Client kết nối tới một server đã được phép truy cập và hoàn tất `initialize`, sau đó lấy danh mục bằng `tools/list`. Phía server có thể công bố:
+The MCP Client connects to an authorized server, completes `initialize`, and fetches the catalog via `tools/list`. The server may publish:
 
 ```json
 {
   "name": "orders_get_order_status",
-  "description": "Đọc trạng thái đơn hàng chính thức theo mã đơn",
+  "description": "Read authoritative order status by order ID",
   "inputSchema": {
     "type": "object",
     "properties": {
       "orderId": {
         "type": "string",
-        "description": "Mã đơn dạng ORD-1001"
+        "description": "Order ID formatted as ORD-1001"
       }
     },
     "required": ["orderId"]
@@ -163,9 +163,9 @@ MCP Client kết nối tới một server đã được phép truy cập và ho�
 }
 ```
 
-Ở host, tích hợp Spring AI MCP Client có thể cung cấp các **`ToolCallback`** tương ứng qua một provider/adapter. Khi `ChatClient` gọi callback này, adapter gửi `tools/call` tới đúng MCP Server.
+On the Host, Spring AI MCP Client integration can expose corresponding **`ToolCallback`** instances through a provider/adapter. When `ChatClient` invokes this callback, the adapter sends `tools/call` to the matching MCP Server.
 
-Mẫu request thực tế giữa MCP Client và server:
+Example wire request between MCP Client and server:
 
 ```json
 {
@@ -179,11 +179,11 @@ Mẫu request thực tế giữa MCP Client và server:
 }
 ```
 
-Đây là **giao thức từ host tới MCP Server**. Mô hình AI không trực tiếp gửi JSON-RPC đến server; nó đề xuất lời gọi theo danh sách tools mà `ChatClient` cung cấp, rồi host/tool callback thực hiện truyền tiếp.
+This is the **protocol between Host and MCP Server**. The AI model does not send JSON-RPC directly to the server; it proposes calls based on the tool list supplied by `ChatClient`, and the Host/tool callback forwards them.
 
-### 3.3. Tập callbacks cuối cùng
+### 3.3. Final Callback Set
 
-Hệ thống cần tạo một tập như:
+The system should assemble a set such as:
 
 ```text
 local_format_order_ref       -> Java LocalOrderTools.formatOrderRef
@@ -191,16 +191,16 @@ orders_get_order_status      -> MCP server orders-prod
 shipping_get_delivery_state  -> MCP server shipping-prod
 ```
 
-Tên được chọn sao cho duy nhất và có ý nghĩa. Khi cần đổi tên tool do server bên ngoài công bố, phải có **adapter/alias hỗ trợ đổi tên một cách nhất quán**, không chỉ sửa chuỗi hiển thị trước khi gửi tới LLM.
+Names are chosen to be unique and meaningful. When you need to rename a tool published by an external server, use an **adapter/alias that renames consistently**, not just a string edit before sending metadata to the LLM.
 
-## 4. Chính sách đặt tên tránh trùng từ thiết kế
+## 4. Naming Policy to Prevent Collisions by Design
 
-**Lựa chọn tốt nhất là tránh trùng ngay tại nguồn** nếu bạn kiểm soát code của local tool và MCP Server.
+**The best option is avoiding collisions at the source** whenever you control both the local tool and MCP Server code.
 
-Quy ước gợi ý:
+Recommended convention:
 
 ```text
-<nguon>_<dong_nghiep_vu>_<hanh_dong>
+<source>_<business_domain>_<action>
 
 local_order_format_ref
 orders_order_lookup_status
@@ -209,32 +209,32 @@ inventory_stock_lookup_quantity
 billing_invoice_read_summary
 ```
 
-Đây là **quy ước của ứng dụng**, không phải cú pháp tên bắt buộc trong giao thức MCP. Khi tích hợp với một model provider cụ thể, cần kiểm tra giới hạn về ký tự, độ dài tên và cấu trúc khai báo tool mà provider chấp nhận.
+This is an **application convention**, not a mandatory naming rule in the MCP protocol. When integrating with a specific model provider, check character, length, and declaration constraints accepted by that provider.
 
-Nên ưu tiên:
+Prefer:
 
-- Tên **ổn định**: không chèn session ID, tenant ID, hostname động hay version server build vào tên mỗi lần gọi.
-- Phân biệt nghiệp vụ: `orders_order_lookup_status` và `shipping_delivery_lookup_state` thể hiện hai ý nghĩa khác nhau.
-- Chỉ dùng ký tự bảo thủ như chữ thường ASCII, chữ số và dấu gạch dưới để dễ tương thích nhiều provider.
-- Không có tên chung chung như `search`, `read`, `get` nếu nhiều server cung cấp cùng thao tác.
-- Tên `@Tool(name=...)`, định nghĩa MCP tool và alias phải được kiểm thử qua chính **metadata hiển thị cho mô hình**.
-- Mô tả tool nói rõ **nguồn dữ liệu, mục đích, độ mới và giới hạn quyền**, không chỉ lặp lại tên.
+- **Stable** names: never embed session IDs, tenant IDs, dynamic hostnames, or server build versions per call.
+- Domain clarity: `orders_order_lookup_status` and `shipping_delivery_lookup_state` communicate two distinct meanings.
+- Conservative characters such as lowercase ASCII letters, digits, and underscores for broad provider compatibility.
+- Avoiding generic names like `search`, `read`, or `get` when multiple servers provide similar operations.
+- Testing `@Tool(name=...)`, MCP tool definitions, and aliases via the exact **metadata exposed to the model**.
+- Descriptions that state **data source, purpose, freshness, and permission limits**, rather than merely repeating the name.
 
-### Ví dụ va chạm và phương án xử lý
+### Collision Scenarios and Mitigations
 
-| Tình huống | Không nên làm | Nên làm |
+| Scenario | Do not do | Do instead |
 | --- | --- | --- |
-| Local và remote đều có `get_order_status`. | Đưa cả hai vào `ChatClient`, trông chờ tool đăng ký sau ghi đè. | Đổi local thành `local_cached_order_status` và remote thành `orders_order_lookup_status` nếu kiểm soát được server. |
-| Hai MCP Servers đều có `search`. | Đổi tên bean/provider rồi cho rằng mô hình thấy hai tên khác nhau. | Đặt tên tool theo miền như `catalog_search_products` và `policy_search_documents`. |
-| MCP Server bên ngoài không cho đổi tên tool. | Sửa metadata cho mô hình nhưng gửi alias không tồn tại qua `tools/call`. | Dùng adapter alias giữ đường ánh xạ về đúng callback/remote tool gốc, hoặc chỉ bật một nguồn trong request. |
-| Server mới thêm tool trùng với local tool. | Cho phép triển khai thay đổi danh mục âm thầm. | Chạy collision check sau refresh; chặn catalog hoặc áp chính sách chọn nguồn tường minh. |
-| Local tool chỉ dùng trong một màn hình. | Đặt vào `defaultToolCallbacks` toàn ứng dụng. | Chỉ đưa vào request/flow được phép; tránh mở rộng bề mặt công cụ. |
+| Local and remote both define `get_order_status`. | Pass both into `ChatClient` expecting the later one to overwrite. | Rename local to `local_cached_order_status` and remote to `orders_order_lookup_status` if you control the server. |
+| Two MCP Servers both define `search`. | Rename beans/providers and assume the model sees different names. | Use domain-specific tool names like `catalog_search_products` and `policy_search_documents`. |
+| External MCP Server will not rename its tool. | Change metadata shown to the model while sending a non-existent alias in `tools/call`. | Use an alias adapter that maps back to the original callback/remote tool, or enable only one source per request. |
+| Server adds a new tool colliding with a local tool. | Let deployments alter catalogs silently. | Run collision checks after refresh; block the catalog or apply an explicit source-selection policy. |
+| A local tool belongs to only one screen. | Put it into app-wide `defaultToolCallbacks`. | Attach it only to permitted requests/flows; avoid widening the tool surface. |
 
-Đừng coi prefix là một cơ chế cấp quyền. Một tên `admin_delete_customer` vẫn có thể chỉ là chuỗi do nguồn không tin cậy gửi lên. Quyền phải gắn vào **nguồn đã xác minh, policy của host và validation ở server**.
+Never treat a prefix as an authorization mechanism. A name like `admin_delete_customer` can still just be a string advertised by an untrusted source. Permissions must be tied to **verified origins, Host policies, and Server-side validation**.
 
-## 5. Kiểm tra trùng tên trước khi đưa callback vào ChatClient
+## 5. Checking for Duplicate Names Before Passing Callbacks to ChatClient
 
-Thay vì nối hai mảng callbacks bằng cách ghép đơn giản, nên có một **composition layer** kiểm tra tất cả tên công bố. Mẫu Java dưới đây minh họa chính sách **fail closed**: nếu trùng tên hoặc tên không theo quy ước của ứng dụng, **từ chối xây danh mục**.
+Instead of concatenating two callback arrays blindly, use a **composition layer** that inspects every advertised name. The Java sample below demonstrates a **fail-closed** policy: if a name collides or violates the app's convention, **refuse to build the catalog**.
 
 ```java
 package com.example.assistant.tools;
@@ -273,33 +273,33 @@ public final class ToolCatalogGuard {
 
         if (callbacks == null) {
             throw new IllegalArgumentException(
-                    "Thiếu callback collection từ " + source);
+                    "Missing callback collection from " + source);
         }
 
         for (ToolCallback callback : callbacks) {
             if (callback == null || callback.getToolDefinition() == null) {
                 throw new IllegalStateException(
-                        "Callback không có tool definition từ " + source);
+                        "Callback missing tool definition from " + source);
             }
 
             String name = callback.getToolDefinition().name();
 
-            // Quy ước riêng của ứng dụng, không phải luật chung của MCP.
+            // Application-specific convention, not a universal MCP rule.
             if (name == null || !name.matches("[a-z][a-z0-9_]{2,63}")) {
                 throw new IllegalStateException(
-                        "Tên tool ngoài quy ước: " + name);
+                        "Tool name violates naming convention: " + name);
             }
 
-            // Thêm kiểm tra bảo thủ cho khác biệt hoa/thường.
+            // Conservative check for case-only differences.
             String canonicalName = name.toLowerCase(Locale.ROOT);
             String previousOwner = owners.putIfAbsent(
                     canonicalName, source);
 
             if (previousOwner != null) {
                 throw new IllegalStateException(
-                        "Tên tool trùng: " + name
-                        + " giữa " + previousOwner
-                        + " và " + source);
+                        "Duplicate tool name: " + name
+                        + " between " + previousOwner
+                        + " and " + source);
             }
 
             output.add(callback);
@@ -308,29 +308,29 @@ public final class ToolCatalogGuard {
 }
 ```
 
-### Những điểm đúng của bộ kiểm tra
+### Strengths of This Guard
 
-1. **Đọc tên công bố thực tế** từ `callback.getToolDefinition().name()`, không từ tên class, tên method hoặc tên bean.
-2. **Kiểm trong từng nguồn và xuyên nguồn**: hai callback ở chính tập remote cũng có thể trùng, kể cả khi local không có gì.
-3. Dùng `Map.putIfAbsent` để biết nguồn nào đã đăng ký tên trước đó.
-4. Áp thêm lowercase canonicalization theo chính sách bảo thủ, tránh hai tên chỉ khác chữ hoa/thường làm mô hình/provider khó phân biệt.
-5. **Không âm thầm ghi đè** callback hoặc tự chọn công cụ “đầu tiên”.
-6. Trả một `ToolCallback[]` duy nhất để truyền cho `ChatClient`.
+1. **Reads the actual advertised name** from `callback.getToolDefinition().name()`, not class, method, or bean names.
+2. **Checks within each source and across sources**: two callbacks in the remote set alone can also collide even when local has none.
+3. Uses `Map.putIfAbsent` to identify which source registered the name first.
+4. Applies conservative lowercase canonicalization to avoid case-only variants that confuse models or providers.
+5. **Never silently overwrites** a callback or picks the “first” tool arbitrarily.
+6. Returns a single `ToolCallback[]` to pass into `ChatClient`.
 
-Đoạn code trên cố tình dùng `source="mcp"` chung để ngắn gọn. Trong môi trường có nhiều MCP Server, nên ghi nguồn chi tiết như `mcp:orders-prod` và `mcp:shipping-prod`, tránh thông báo lỗi chỉ ghi “giữa mcp và mcp”. Tương tự, danh sách nguồn và tên tool chỉ nên xuất hiện trong log vận hành đã kiểm soát, không cần lộ cho người dùng cuối nếu có dữ liệu nội bộ.
+The snippet above uses a single `"mcp"` label for brevity. When running multiple MCP Servers, record granular origins like `mcp:orders-prod` and `mcp:shipping-prod` so error messages do not just say “between mcp and mcp.” Likewise, keep source lists and tool names in controlled operational logs rather than exposing internal details to end users.
 
-### Một chính sách tên quá chặt cũng có thể gây lỗi
+### Overly Strict Naming Rules Can Also Break Valid Tools
 
-Regex `[a-z][a-z0-9_]{2,63}` là chính sách của **ứng dụng minh họa**, không phải quy định MCP. Nó có thể từ chối những tên hợp lệ khác do server bên ngoài công bố (ví dụ dùng dấu `-` hoặc tên ngắn). Hãy quyết định **chuẩn tên nội bộ và chiến lược alias** thay vì tự sửa tên một cách im lặng.
+The regex `[a-z][a-z0-9_]{2,63}` is an **illustrative application policy**, not an MCP specification rule. It may reject valid names published by external servers (such as names with `-` or short names). Decide on your **internal naming standard and alias strategy** rather than silently mutating names.
 
-Nếu bạn không kiểm soát tên MCP tool gốc, có thể chọn:
-- giới hạn danh sách tool được bật;
-- cấp alias đúng cách qua adapter;
-- cho phép các ký tự hợp lệ theo model provider nhưng vẫn kiểm trùng tuyệt đối và các dạng canonicalization đã quy ước.
+When you do not control original MCP tool names, you can:
+- restrict which tools are enabled via an allowlist;
+- assign proper aliases through an adapter;
+- allow characters accepted by your model provider while still enforcing strict collision and canonicalization checks.
 
-### Không giải quyết va chạm bằng cách xóa callback ngầm
+### Never Resolve Collisions by Silently Overwriting Callbacks
 
-Đoạn sau dễ che giấu một xung đột:
+The snippet below easily hides a conflict:
 
 ```java
 Map<String, ToolCallback> callbacks = new LinkedHashMap<>();
@@ -340,13 +340,13 @@ for (ToolCallback cb : allCallbacks) {
 }
 ```
 
-Nếu hai callback cùng tên, `put` sẽ **ghi đè** callback trước mà không báo lỗi. Kết quả có thể thay đổi theo thứ tự quét bean hoặc thứ tự server hoàn tất khởi tạo. Đối với danh mục công cụ có quyền truy cập khác nhau, hành vi này không phù hợp để vận hành đáng tin cậy.
+If two callbacks share a name, `put` **overwrites** the earlier callback without raising an error. The winner can change depending on bean-scan order or server initialization order. For tool catalogs with differing access levels, that behavior is unsuitable for reliable operation.
 
-## 6. Kết hợp local callbacks và MCP callbacks trong Spring AI
+## 6. Combining Local and MCP Callbacks in Spring AI
 
-Một cách tổ chức dễ kiểm soát là **chuyển cả hai nguồn thành cùng kiểu `ToolCallback`, kiểm tra/cho phép rồi chỉ đăng ký danh mục cuối cùng vào `ChatClient`**.
+A clean, controllable approach is to **convert both sources to `ToolCallback`, validate/authorize them, and register only the final catalog on `ChatClient`**.
 
-### Minh họa ghép callbacks
+### Composition Example
 
 ```java
 import java.util.Arrays;
@@ -357,9 +357,9 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 
-// localOrderTools là Spring bean đã tạo.
-// remoteProvider là adapter/provider các MCP tools ĐÃ ĐƯỢC XÁC MINH
-// và được lấy qua Spring AI MCP Client phù hợp phiên bản.
+// localOrderTools is an existing Spring bean.
+// remoteProvider is a VERIFIED adapter/provider of MCP tools
+// obtained via the version-appropriate Spring AI MCP Client.
 ToolCallbackProvider localProvider =
         MethodToolCallbackProvider.builder()
                 .toolObjects(localOrderTools)
@@ -379,25 +379,25 @@ ChatClient chatClient = chatClientBuilder
         .build();
 ```
 
-Đây là **đoạn lắp ghép trong host**, không phải file Java có `main` đầy đủ. Các biến `localOrderTools`, `remoteProvider` và `chatClientBuilder` phải được cung cấp qua dependency injection hoặc cấu hình của ứng dụng.
+This is a **Host wiring snippet**, not a complete Java file with `main`. `localOrderTools`, `remoteProvider`, and `chatClientBuilder` must come from dependency injection or application configuration.
 
-**Quan trọng về nguồn MCP:** `remoteProvider` cần là provider của **những MCP connections được phê duyệt**, không phải một provider vô tình chứa lại local callbacks hay mọi MCP Server trong tổ chức. Tên bean/provider thực tế và cách Spring AI MCP Client expose callbacks khác nhau theo starter/release; phải kiểm tra bean được inject và danh sách `getToolCallbacks()` trong môi trường thật.
+**Important note on MCP sources:** `remoteProvider` must represent **approved MCP connections**, not a provider that accidentally re-includes local callbacks or every MCP Server in the organization. Actual bean/provider names and how the Spring AI MCP Client exposes callbacks vary by starter/release; verify the injected bean and `getToolCallbacks()` output in your real runtime.
 
-**Vì sao dùng một lần `defaultToolCallbacks`?** Các overload kết hợp `defaultTools`, `defaultToolCallbacks` hoặc cấu hình request có thể khác nhau theo phiên bản, và việc thêm local tool một lần qua `defaultTools` rồi thêm lần nữa qua provider dễ tạo bản sao. Chuyển tất cả sang `ToolCallback[]` rồi gọi một lần giúp **làm rõ tập tools cuối cùng**.
+**Why call `defaultToolCallbacks` once?** Overloads mixing `defaultTools`, `defaultToolCallbacks`, or request-level settings vary across versions, and adding local tools once via `defaultTools` and again via a provider easily creates duplicates. Converting everything into a single `ToolCallback[]` and passing it once makes **the final tool set explicit**.
 
-### Dùng mặc định toàn client hay chỉ theo request?
+### Client-Wide Defaults vs. Per-Request Callbacks?
 
-Có hai chiến lược tùy phạm vi quyền:
+Two strategies fit different permission scopes:
 
-**Client có danh mục cố định và cùng quyền:** có thể dùng `ChatClient.Builder.defaultToolCallbacks(approvedCallbacks)` khi mọi request sử dụng ChatClient đó đều được quyền gọi đúng danh sách.
+**Client with a fixed catalog and uniform permissions:** `ChatClient.Builder.defaultToolCallbacks(approvedCallbacks)` works well when every request using that `ChatClient` is authorized for the exact same list.
 
-**Ứng dụng nhiều vai trò hoặc nhiều tenant:** tránh đăng ký toàn bộ remote callbacks làm mặc định cho mọi cuộc hội thoại. Nên tạo danh sách được phép **cho từng request/phiên** sau khi xác thực danh tính, áp policy nguồn và hành động, rồi sử dụng API tool callbacks ở mức request của bản Spring AI đang dùng.
+**Multi-role or multi-tenant applications:** avoid registering all remote callbacks as global defaults across every conversation. Build an allowed list **per request/session** after authenticating identity and applying source/action policies, then use the per-request tool-callback API supported by your Spring AI version.
 
-Ý tưởng:
+Concept:
 
 ```java
-// MẪU ĐIỂM TÍCH HỢP mức request.
-// Cách gọi toolCallbacks(...) xác nhận theo phiên bản Spring AI.
+// REQUEST-LEVEL INTEGRATION PATTERN.
+// Verify the exact toolCallbacks(...) signature in your Spring AI version.
 ToolCallback[] allowedForCaller =
         toolPolicy.selectForCaller(caller, availableCallbacks);
 
@@ -408,39 +408,39 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-`toolPolicy`, `caller`, `availableCallbacks` và `userQuestion` là đối tượng thuộc ứng dụng host, không phải biến được Spring AI tự khởi tạo. Chính sách phải **kiểm nguồn, tài nguyên, hành động và quyền**, không đơn thuần kiểm tên callback.
+`toolPolicy`, `caller`, `availableCallbacks`, and `userQuestion` belong to your Host application, not variables auto-created by Spring AI. Policy must **check source, resource, action, and permissions**, not merely callback names.
 
-Nếu builder đã có default callbacks mà request lại bổ sung callbacks khác, phải xác nhận hành vi cộng dồn hay ghi đè ở phiên bản dùng. Thiết kế dễ kiểm soát nhất cho ứng dụng nhiều quyền là **không đăng ký các tool nhạy cảm làm mặc định**, mà dùng danh mục đã lọc cho từng request và kiểm tra không trùng trên toàn bộ tập hoạt động.
+If the builder already defines default callbacks and a request adds more callbacks, verify whether your version appends or overrides. The easiest-to-audit design for multi-privilege apps is **not registering sensitive tools as defaults**, instead passing filtered lists per request and checking uniqueness across the entire active set.
 
-## 7. Đổi tên/alias MCP tool thế nào để không gửi sai lời gọi?
+## 7. How to Rename/Alias an MCP Tool Without Misrouting Calls
 
-Có trường hợp bạn **không sửa được MCP Server** vì là dịch vụ đối tác hoặc server dùng chung. Nó công bố `lookup_status`, trong khi local tool cũng có tên này.
+Sometimes you **cannot modify the MCP Server** because it is a partner service or shared server. It publishes `lookup_status`, while a local tool uses the same name.
 
-Có ba lựa chọn, theo thứ tự ưu tiên:
+Three options in order of preference:
 
-1. **Chỉ bật một trong hai** cho request cụ thể nếu hai công cụ thay thế nhau; đơn giản và dễ kiểm tra.
-2. **Đổi tên local tool** mà bạn kiểm soát, ví dụ `local_lookup_cached_status`, để tránh trùng với remote.
-3. **Tạo adapter alias có ánh xạ ngược** khi thật sự cần sử dụng cả hai trong cùng request.
+1. **Enable only one of them** for a given request if the two tools are alternatives; simple and easy to test.
+2. **Rename the local tool** that you control—for example, `local_lookup_cached_status`—to avoid colliding with remote.
+3. **Create a reverse-mapped alias adapter** when both are genuinely needed in the same request.
 
-### Alias không phải là sửa chuỗi trong một danh sách JSON
+### Aliasing Is Not Just Editing a String in a JSON List
 
-Giả sử remote server công bố `lookup_status` nhưng host muốn mô hình thấy `orders_lookup_status`. Phải bảo đảm hai chiều:
+Suppose the remote server publishes `lookup_status`, and the Host wants the model to see `orders_lookup_status`. Both directions must stay aligned:
 
 ```text
-Mô hình thấy:
+Model sees:
   orders_lookup_status
 
-Host callback alias:
-  orders_lookup_status → nguồn orders-prod / callback thật
+Host alias callback:
+  orders_lookup_status → source orders-prod / real callback
 
-MCP Client gửi đến orders-prod:
+MCP Client sends to orders-prod:
   tools/call, params.name = lookup_status
 
-MCP Server thực thi:
+MCP Server executes:
   handler lookup_status
 ```
 
-Nếu host chỉ sửa `name` trong metadata mà callback vẫn được dispatch theo tên đã sửa trực tiếp tới server, `tools/call(name="orders_lookup_status")` có thể bị từ chối vì **server không hề công bố tên đó**.
+If the Host only rewrites `name` in metadata while dispatching under the edited name directly to the server, `tools/call(name="orders_lookup_status")` can fail because **the server never published that name**.
 
 ```mermaid
 sequenceDiagram
@@ -451,25 +451,25 @@ sequenceDiagram
     participant S as MCP Server orders-prod
     L->>H: Tool call orders_lookup_status
     H->>A: Callback orders_lookup_status
-    A->>A: Xác định binding cố định → orders-prod:lookup_status
-    A->>C: Gọi callback/handler gốc với arguments
+    A->>A: Resolve fixed binding → orders-prod:lookup_status
+    A->>C: Invoke original callback/handler with arguments
     C->>S: tools/call name=lookup_status
     S-->>C: CallToolResult
-    C-->>A: Kết quả tool gốc
-    A-->>H: Kết quả tương ứng alias
+    C-->>A: Original tool result
+    A-->>H: Result under alias
     H-->>L: Tool response
 ```
 
-Một adapter alias cần giữ nhất quán:
+An alias adapter must preserve consistently:
 
-- **Tên alias** công bố trong `ToolDefinition` cho mô hình.
-- **Mô tả** và **input schema** tương thích với tool gốc; không nới lỏng quyền hay lược bỏ required fields.
-- **Callback delegate** trỏ tới đúng nguồn và remote tool gốc.
-- **Metadata** về kết quả, timeout, khả năng tác động/điểm xác nhận nếu framework hỗ trợ.
-- **Mapping ổn định** giữa alias và đích trong suốt vòng đời request.
-- **Quan sát** bao gồm alias, server/source và tên gốc (không log thông tin nhạy cảm).
+- **Alias name** exposed in `ToolDefinition` to the model.
+- **Description** and **input schema** compatible with the original tool; never relax constraints or drop required fields.
+- **Delegate callback** pointing to the exact origin and original remote tool.
+- **Metadata** for results, timeouts, side-effect hints, or confirmation gates if supported by the framework.
+- **Stable mapping** between alias and target throughout the request lifecycle.
+- **Observability** recording alias, server/source, and original name (without logging sensitive values).
 
-Mã ý tưởng:
+Conceptual logic:
 
 ```text
 alias = "orders_lookup_status"
@@ -483,80 +483,80 @@ on call(alias, arguments, trustedContext):
     return original result without claiming a different outcome
 ```
 
-Đây là **pseudocode**, không phải Java API sẵn có. Nếu phiên bản Spring AI có cơ chế prefix/alias chính thức cho MCP callbacks, có thể dùng cơ chế đó sau khi xác nhận nó giữ đúng binding. Nếu không, một wrapper `ToolCallback` tùy biến phải triển khai theo interface thực tế của release và **delegate tới callback gốc** — không chỉ viết lại JSON-RPC name một cách tùy ý.
+This is **pseudocode**, not a built-in Java API. If your Spring AI version offers an official prefix/alias mechanism for MCP callbacks, use it after verifying it preserves the right binding. Otherwise, implement a custom `ToolCallback` wrapper against your release's actual interface that **delegates to the original callback**—never arbitrarily rewrite JSON-RPC names on the wire.
 
-### Không dùng prefix không ổn định
+### Avoid Unstable Prefixes
 
-Không đặt alias như `orders_20261128_lookup_status` cho mỗi lần deploy hoặc `tenant123_lookup_status` cho từng user nếu không có lý do nghiệp vụ. Việc thay tên liên tục gây khó cache danh mục, kiểm thử, theo dõi hành vi và tăng nguy cơ lỗi khi client cũ gọi tên trước đó.
+Do not generate aliases like `orders_20261128_lookup_status` per deployment or `tenant123_lookup_status` per user without a clear business reason. Constantly shifting names breaks catalog caching, tests, and behavioral monitoring, and increases errors when older clients call prior names.
 
-Một alias nên được coi là **hợp đồng public của host**, không chỉ là mẹo xử lý collision.
+Treat an alias as a **public Host contract**, not a quick collision hack.
 
-## 8. Trùng tên có thể xuất hiện khi nào trong vòng đời ứng dụng?
+## 8. When Can Name Collisions Occur in the Application Lifecycle?
 
-Không chỉ tại startup. MCP Server có thể thay đổi danh mục tool, client có thể reconnect, hoặc ứng dụng mở thêm một kết nối.
+Not only at startup. An MCP Server may update its tool catalog, a client may reconnect, or the application may add a connection.
 
-| Thời điểm | Rủi ro | Cách xử lý |
+| Lifecycle point | Risk | Mitigation |
 | --- | --- | --- |
-| Lúc startup | Local + remote trùng tên. | Fail closed, log nguồn/alias, chỉ build ChatClient khi catalog hợp lệ. |
-| Sau khi MCP Client initialize | Server công bố tool chưa thấy lúc cấu hình bean. | Kiểm tra trên **callbacks thực tế sau kết nối**, không chỉ trên YAML. |
-| Khi có thêm MCP Server | Một tool mới trùng tên tool đang hoạt động. | Chạy lại collision check và policy nguồn. |
-| Server phát danh mục thay đổi | Tool được thêm/xóa/đổi schema. | Làm mới callbacks theo cơ chế thông báo phiên bản hỗ trợ, kiểm tra lại toàn bộ tập. |
-| Reconnect sau mất HTTP/STDIO | Danh mục và trạng thái session mới khác trước. | Xem callbacks cũ là có thể stale, tái khởi tạo/dò quyền trước khi cấp cho host. |
-| Bản MCP Server mới triển khai | Tên giữ nguyên nhưng mô tả/schema khác. | Contract diff, test schema và ngữ nghĩa; không chỉ kiểm duplicate. |
-| Request theo tenant khác | Một tool cùng tên nhưng route sang nguồn khác. | Giữ binding của request, áp policy theo principal, tránh chia sẻ callback có quyền sai. |
-| Dùng `defaultTools` cùng `defaultToolCallbacks` | Local được đăng ký hai lần. | Hợp nhất vào danh sách callbacks rõ ràng và kiểm kết quả cuối. |
+| At startup | Local + remote share a name. | Fail closed, log source/alias, build `ChatClient` only when catalog is valid. |
+| After MCP Client initializes | Server exposes a tool not visible during bean config. | Check **actual callbacks after connection**, not only YAML config. |
+| Adding another MCP Server | A new tool matches an active tool name. | Re-run collision guard and origin policy. |
+| Server emits catalog change | Tools added, removed, or schema changed. | Refresh callbacks via version-supported notification flow and re-verify the full set. |
+| Reconnect after HTTP/STDIO loss | New catalog and session state differ from before. | Treat old callbacks as potentially stale; re-initialize and re-check permissions before exposing. |
+| New MCP Server version deployed | Name unchanged, description/schema changed. | Run contract diff, schema, and semantic tests; do not check duplicates alone. |
+| Different tenant per request | Same-named tool routes to a different source. | Preserve per-request binding, enforce policy by principal, avoid sharing wrong-scoped callbacks. |
+| Using `defaultTools` alongside `defaultToolCallbacks` | Local tool registered twice. | Consolidate into one explicit callback list and inspect the final result. |
 
-### Danh mục động cần snapshot nhất quán
+### Dynamic Catalogs Require Consistent Snapshots
 
-Một mô hình được cung cấp danh mục ở **bước đầu** và gọi tool sau đó. Nếu backend thay đổi alias hoặc schema giữa hai bước, host có thể dispatch sai.
+The model receives a tool catalog at the **start** of a turn and invokes tools afterward. If the backend swaps aliases or schemas in between, the Host may misroute the call.
 
-Chiến lược phù hợp:
+Sound strategy:
 
-1. Tạo **snapshot tool catalog** tại lúc dựng request.
-2. Bảo đảm tên alias, source, schema và handler delegate ổn định trong thời gian thực thi lời gọi.
-3. Khi remote server đổi catalog, tạo **snapshot mới** cho request tiếp theo, thay vì thay mapping ngay giữa một tool call.
-4. Nếu tool đang gọi không còn tồn tại hoặc quyền bị thu hồi, trả lỗi có kiểm soát; không tự chuyển sang tool khác cùng tên.
-5. Gắn version/fingerprint catalog vào log giám sát nếu cần để phân tích lỗi.
+1. Take a **tool catalog snapshot** when constructing the request.
+2. Keep alias names, sources, schemas, and handler delegates immutable for the duration of that invocation.
+3. When a remote server updates its catalog, create a **new snapshot** for subsequent requests rather than mutating mappings mid-call.
+4. If the called tool no longer exists or permission was revoked, return a controlled error; never fall back automatically to another tool with the same name.
+5. Tag observability logs with catalog version/fingerprint for debugging.
 
-Không giả định mọi bản MCP Java SDK hoặc Spring AI tự cung cấp snapshot và transaction cho danh mục động. Đây là trách nhiệm của lớp điều phối host khi tích hợp nhiều nguồn.
+Do not assume every MCP Java SDK or Spring AI release provides snapshots and transactions for dynamic catalogs automatically. That belongs to the Host orchestration layer when integrating multiple sources.
 
-## 9. Tên duy nhất chưa đủ: định tuyến theo nguồn và quyền
+## 9. Unique Names Are Not Enough: Route by Origin and Permissions
 
-Một lỗi bảo mật tinh vi xảy ra khi danh mục có **tên duy nhất** nhưng host lại tin rằng đổi alias giúp kiểm soát quyền.
+A subtle security flaw happens when a catalog has **unique names**, yet the Host assumes renaming/aliasing provides access control.
 
-Ví dụ:
+Example:
 
-- `local_format_order_ref` không đọc database.
-- `orders_order_lookup_status` đọc dữ liệu khách hàng chính thức.
-- `billing_refund_order` có thể tạo giao dịch hoàn tiền.
+- `local_format_order_ref` does not access a database.
+- `orders_order_lookup_status` reads authoritative customer order data.
+- `billing_refund_order` can trigger a refund transaction.
 
-Ba tên khác nhau. Nhưng nếu host cấp toàn bộ ba callbacks cho mọi người dùng, vấn đề vẫn còn: **người dùng không đủ quyền có thể đề nghị mô hình gọi tool hoàn tiền**.
+All three names are unique. Yet if the Host supplies all three callbacks to every user, the flaw remains: **an unauthorized user can ask the model to invoke the refund tool**.
 
-### Phân quyền ở hai lớp
+### Two-Layer Authorization
 
-**Lớp host:** quyết định công cụ nào xuất hiện trong model request và có thể được dispatch từ phiên của người dùng. Policy nên xét ít nhất nguồn server, tên gốc, alias, tính chất đọc/ghi, role/tenant và ngữ cảnh hành động.
+**Host layer:** decides which tools appear in the model request and may be dispatched from the user's session. Policy should evaluate at least server origin, original name, alias, read/write effect, role/tenant, and action context.
 
-**Lớp server/tool:** kiểm tra danh tính thực tế và quyền trên từng tài nguyên hoặc thao tác tại thời điểm thực thi. Server không được coi tên tool do client gọi hay dòng chữ trong prompt là bằng chứng ủy quyền.
+**Server/tool layer:** verifies real caller identity and permissions on each resource or operation at execution time. The Server must never treat the called tool name or prompt text as proof of authorization.
 
 ```mermaid
 flowchart TD
-    USER["Caller đã xác thực"] --> HOST["Host policy<br/>chọn approved callbacks"]
-    HOST --> CHECK{"Tên duy nhất<br/>và binding hợp lệ?"}
-    CHECK -->|Không| REJECT["Chặn catalog/request"]
-    CHECK -->|Có| MODEL["ChatClient cung cấp tools cho LLM"]
-    MODEL --> PICK["Model đề xuất tool call"]
-    PICK --> ACCESS{"Host còn cho phép call này?"}
-    ACCESS -->|Không| REJECT
-    ACCESS -->|Có| CALLBACK["Callback đúng nguồn"]
+    USER["Authenticated caller"] --> HOST["Host policy<br/>selects approved callbacks"]
+    HOST --> CHECK{"Unique names<br/>and valid bindings?"}
+    CHECK -->|No| REJECT["Block catalog/request"]
+    CHECK -->|Yes| MODEL["ChatClient exposes tools to LLM"]
+    MODEL --> PICK["Model proposes tool call"]
+    PICK --> ACCESS{"Does Host still permit this call?"}
+    ACCESS -->|No| REJECT
+    ACCESS -->|Yes| CALLBACK["Origin-bound callback"]
     CALLBACK --> SERVER["MCP Server / local service"]
-    SERVER --> AUTH{"Kiểm quyền và input<br/>tại service"}
-    AUTH -->|Không| DENY["Từ chối có kiểm soát"]
-    AUTH -->|Có| RESULT["Thực thi, trả kết quả"]
+    SERVER --> AUTH{"Check permissions and inputs<br/>at service"}
+    AUTH -->|No| DENY["Controlled denial"]
+    AUTH -->|Yes| RESULT["Execute, return result"]
 ```
 
-### Chính sách theo danh tính nguồn
+### Policy Keyed by Origin Identity
 
-Nên định nghĩa quyền bằng bộ định danh như:
+Define permissions using structured descriptors such as:
 
 ```text
 sourceId = orders-prod
@@ -566,108 +566,108 @@ operation = read
 requiredPermission = order:read
 ```
 
-**Không dùng riêng `publicAlias` làm nguồn tin cậy**, bởi alias có thể được đổi hoặc một server khác cố công bố cùng tên. Phân quyền và audit cần dựa vào **nguồn đã xác thực** và tool binding mà host tự quản lý.
+**Never trust `publicAlias` alone**, because aliases can change or another server might publish the same string. Authorization and auditing must rely on **verified origins** and Host-managed tool bindings.
 
-MCP Server dùng HTTP nên có xác thực/TLS theo phạm vi triển khai; với STDIO, phải xét quyền process/credential được cấp. **Model Context Protocol không tự biến một lời gọi tool thành lời gọi được phép**.
+HTTP MCP Servers should enforce authentication and TLS appropriate to the deployment; for STDIO, evaluate process privileges and credentials. **The Model Context Protocol does not automatically make a tool call authorized.**
 
-## 10. Lỗi thường gặp và cách tìm nguyên nhân
+## 10. Common Errors and Root-Cause Diagnosis
 
-| Triệu chứng | Nguyên nhân thường gặp | Chẩn đoán và xử lý |
+| Symptom | Common cause | Diagnosis and fix |
 | --- | --- | --- |
-| Lỗi “duplicate tool/function name” khi gọi mô hình. | Hai callbacks có cùng `ToolDefinition.name()`. | In catalog tên + nguồn trước model request, chạy collision guard. |
-| Một tool chạy nhưng kết quả đến từ nguồn sai. | Callback bị ghi đè trong map hoặc alias trỏ sai delegate. | Kiểm binding alias → source/remote tool và bỏ `Map.put` ghi đè. |
-| Đổi tên Spring bean nhưng vẫn bị trùng. | Bean name không phải advertised tool name. | Đọc `getToolDefinition().name()` và `tools/list`. |
-| Alias được mô hình gọi nhưng MCP Server báo “unknown tool”. | Host forward alias như remote tool name. | Delegate tới callback gốc hoặc map tên ngược đúng cách. |
-| Hai tool có tên khác nhưng mô hình vẫn chọn sai. | Tên/mô tả quá gần nhau hoặc thiếu ngữ cảnh. | Đặt tên theo ý nghĩa nghiệp vụ, mô tả nguồn và khi nào dùng. |
-| Local tool không xuất hiện. | Chưa tạo `MethodToolCallbackProvider` hoặc bị mất khi cấu hình builder. | Kiểm callbacks cuối cùng, không chỉ annotation. |
-| Remote tool không xuất hiện. | MCP Client chưa initialize, chưa công bố tools hoặc provider không được inject. | Kiểm `initialize`, `tools/list`, provider callbacks, kết nối/ủy quyền. |
-| Remote tool gọi được trực tiếp nhưng `ChatClient` không dùng. | Host chưa đưa callback vào danh sách hoặc mô hình chọn trả lời trực tiếp. | Tách test MCP Client khỏi test mô hình; kiểm tool-calling setup. |
-| Công cụ cũ được gọi sau reconnect. | Callback/danh mục stale. | Làm mới catalog, tái kiểm tra alias/quyền trước khi dùng. |
-| Gọi tool không được phép dù tên hợp lệ. | Host cấp callback quá rộng hoặc service thiếu phân quyền. | Lọc theo request và kiểm quyền tại nơi thực thi. |
-| Tool ghi bị gọi hai lần. | Retry sau timeout hoặc loop của mô hình gọi lại. | Dùng idempotency, xác nhận, giới hạn vòng tool call và theo dõi trạng thái. |
-| JSON Schema không khớp tham số. | Alias wrapper đổi metadata không nhất quán hoặc remote đổi version. | So schema từ `tools/list` với callback được cung cấp và test thực thi. |
-| Mô hình báo tool error nhưng HTTP trả 200/202. | HTTP transport đã nhận request, nghiệp vụ/JSON-RPC lỗi. | Kiểm `CallToolResult`, `isError` và correlation ID. |
+| “Duplicate tool/function name” error when calling the model. | Two callbacks share the same `ToolDefinition.name()`. | Print name + origin catalog before the model call and run the collision guard. |
+| A tool runs, but output comes from the wrong source. | Callback overwritten in a map or alias points to wrong delegate. | Check `alias → source/remote tool` binding and remove overwriting `Map.put` calls. |
+| Renamed a Spring bean, yet collision persists. | Bean name is not the advertised tool name. | Inspect `getToolDefinition().name()` and `tools/list`. |
+| Model calls an alias, but MCP Server reports “unknown tool.” | Host forwarded the alias as the remote tool name. | Delegate to the original callback or reverse-map the name properly. |
+| Two tools have distinct names, yet the model keeps picking the wrong one. | Names/descriptions are too similar or lack context. | Name by business meaning; clarify source and when to use in descriptions. |
+| Local tool does not appear. | Missing `MethodToolCallbackProvider` or dropped by builder config. | Inspect final callbacks, not just annotations. |
+| Remote tool does not appear. | MCP Client not initialized, server exposes no tools, or provider not injected. | Check `initialize`, `tools/list`, provider callbacks, connection/auth. |
+| Remote tool works directly, but `ChatClient` ignores it. | Host excluded callback or model chose to answer directly. | Test MCP Client separately from model; inspect tool-calling setup. |
+| Old tool called after reconnect. | Stale callback/catalog. | Refresh catalog and re-check aliases/permissions before use. |
+| Unauthorized tool executes despite valid name. | Host over-exposed callbacks or service lacks authorization. | Filter per request and enforce permissions at execution time. |
+| Write tool runs twice. | Retry after timeout or model looping. | Enforce idempotency, confirmation, tool-loop limits, and state checks. |
+| JSON Schema mismatches arguments. | Alias wrapper mutated metadata inconsistently or remote updated version. | Compare `tools/list` schema with exposed callback and test execution. |
+| Model reports tool error even though HTTP returned 200/202. | HTTP transport accepted request, business/JSON-RPC failed. | Inspect `CallToolResult`, `isError`, and correlation IDs. |
 
-**Thứ tự kiểm tra hiệu quả:** trước hết xem `MCP tools/list` và callbacks thực tế có gì; tiếp theo kiểm danh sách cuối cho `ChatClient`; sau đó xác minh tool được mô hình đề xuất đã được dispatch tới **đúng nguồn**; cuối cùng kiểm schema, quyền, dữ liệu và hành vi nghiệp vụ.
+**Effective troubleshooting order:** first inspect `MCP tools/list` and actual callbacks; next inspect the final list passed to `ChatClient`; then verify the model-proposed tool dispatches to **the right origin**; finally check schemas, permissions, data, and business behavior.
 
-Không giải quyết lỗi dispatch bằng cách đổi prompt sang “hãy chọn tool thứ nhất”. Thứ tự callback không phải hợp đồng định danh an toàn.
+Never fix misrouting by writing “pick the first tool” in the prompt. Callback ordering is not a safe routing contract.
 
-## 11. Chiến lược kiểm thử local + remote tools
+## 11. Testing Strategy for Local + Remote Tools
 
-Cần ít nhất ba cấp kiểm thử: **logic Java cục bộ**, **đường MCP thực tế** và **composition/ChatClient**. Nếu chỉ chạy unit test `@Tool`, bạn chưa chứng minh callback từ MCP Server được lấy và gọi đúng. Nếu chỉ gọi MCP Server trực tiếp, bạn chưa chứng minh danh mục ChatClient không trùng.
+You need at least three test levels: **local Java logic**, **actual MCP paths**, and **composition/`ChatClient`**. Unit testing `@Tool` alone does not prove MCP callbacks are fetched and invoked properly. Calling the MCP Server directly alone does not prove the `ChatClient` catalog is collision-free.
 
-### 11.1. Unit test cho công cụ cục bộ
+### 11.1. Unit Tests for Local Tools
 
-Ví dụ những trường hợp của `LocalOrderTools.formatOrderRef`:
+Examples for `LocalOrderTools.formatOrderRef`:
 
-- `ORD-1001` → `Đơn hàng ORD-1001`.
-- Chuỗi rỗng → lỗi validation.
-- Mã không bắt đầu bằng `ORD-` → bị từ chối.
-- Chuỗi rất dài → không được phép gây xử lý quá mức.
+- `ORD-1001` → `Order ORD-1001`.
+- Empty string → validation error.
+- Code not starting with `ORD-` → rejected.
+- Extremely long string → prevented from causing excessive processing.
 
-### 11.2. Contract test cho MCP tools
+### 11.2. Contract Tests for MCP Tools
 
-Với server `orders-prod`:
+For server `orders-prod`:
 
-1. Kết nối và hoàn tất `initialize`.
-2. Gọi `tools/list`; kiểm `name`, `description` và `inputSchema`.
-3. Gọi `tools/call` với tham số hợp lệ và không hợp lệ.
-4. Kiểm danh tính/quyền, timeout và lỗi nghiệp vụ.
-5. Thử server thêm hoặc đổi tool để xem danh mục client refresh thế nào.
+1. Connect and complete `initialize`.
+2. Call `tools/list`; verify `name`, `description`, and `inputSchema`.
+3. Call `tools/call` with valid and invalid arguments.
+4. Test identity/permissions, timeouts, and business errors.
+5. Simulate the server adding or changing a tool to verify how the client catalog refreshes.
 
-### 11.3. Test composition của ChatClient
+### 11.3. `ChatClient` Composition Tests
 
-| Ca | Bộ công cụ đưa vào | Kết quả mong đợi |
+| Case | Input tool set | Expected result |
 | --- | --- | --- |
-| Hai tên khác nhau | `local_format_order_ref` + `orders_order_lookup_status` | Chấp nhận; cả hai callback hiện diện trong tập cuối. |
-| Trùng local–remote | Hai callback cùng `get_order_status` | **Từ chối** catalog trước model request. |
-| Trùng giữa hai remote servers | Hai `search` từ orders và shipping | **Từ chối** hoặc chỉ cho một nguồn theo policy tường minh. |
-| Trùng trong chính local provider | Hai methods công bố cùng `@Tool(name=...)` | Phát hiện, không ghi đè ngầm. |
-| Khác chữ hoa/thường | `Get_Order_Status` và `get_order_status` | Theo chính sách canonicalization, từ chối để tránh mơ hồ. |
-| Tên ngoài quy ước | `read-all` khi guard chỉ cho `[a-z0-9_]` | Từ chối hoặc xử lý bằng alias có binding đúng, không sửa im lặng. |
-| Đổi bean name | `ordersProvider` → `erpProvider` nhưng tool giữ tên | Không được coi đã giải quyết collision. |
-| Alias đúng | `orders_lookup_status` → remote `lookup_status` | Mô hình gọi alias, callback delegate tới tên MCP gốc. |
-| Alias sai | Mô hình gọi alias nhưng POST `tools/call` dùng alias không có ở server | Test phải thất bại, phát hiện sai mapping. |
-| Provider load hai lần | Cùng callback đăng ký ở cả `defaultTools` và provider | Phát hiện bản sao trong danh mục cuối. |
-| Tenant không được phép | Tool nhạy cảm có tên duy nhất | Không cấp callback hoặc server từ chối theo quyền. |
-| Tool bị xóa sau reconnect | Catalog cũ vẫn có callback | Không dispatch bừa; refresh hoặc trả lỗi rõ ràng. |
-| Model đề xuất tên không tồn tại | Tool không nằm trong snapshot request | Không map sang tool “gần giống”; trả lỗi an toàn. |
-| Tool có tác động ghi | Kết quả timeout rồi retry | Xác minh idempotency/chính sách xác nhận, không thực thi lặp tùy tiện. |
+| Distinct names | `local_format_order_ref` + `orders_order_lookup_status` | Accepted; both callbacks present in final set. |
+| Local–remote collision | Two callbacks both named `get_order_status` | Catalog **rejected** before model request. |
+| Collision across two remote servers | Two `search` tools from orders and shipping | **Rejected**, or only one source allowed by explicit policy. |
+| Collision within local provider | Two methods declaring same `@Tool(name=...)` | Detected, never silently overwritten. |
+| Case difference | `Get_Order_Status` and `get_order_status` | Rejected under canonicalization policy to avoid ambiguity. |
+| Non-conforming name | `read-all` when guard allows only `[a-z0-9_]` | Rejected or handled via properly bound alias, never silently mutated. |
+| Bean renamed | `ordersProvider` → `erpProvider` while tool keeps same name | Must not be considered collision-free. |
+| Valid alias | `orders_lookup_status` → remote `lookup_status` | Model calls alias; callback delegates to original MCP name. |
+| Broken alias | Model calls alias, but `tools/call` sends alias unknown to server | Test must fail, catching broken mapping. |
+| Provider loaded twice | Same callback registered via both `defaultTools` and provider | Duplicate detected in final catalog. |
+| Unauthorized tenant | Uniquely named sensitive tool | Callback withheld, or server denies per permissions. |
+| Tool removed after reconnect | Old catalog still holds callback | No blind dispatch; refresh or return clear error. |
+| Model proposes non-existent name | Tool absent from request snapshot | Never map to a “similar” tool; return safe error. |
+| Write tool | Timeout followed by retry | Verify idempotency/confirmation policy; prevent arbitrary duplicate execution. |
 
-### Pseudotest tích hợp
+### Integration Pseudotest
 
 ```text
-Given: local provider công bố local_format_order_ref
-And:   MCP Client kết nối orders-prod, nhận orders_order_lookup_status
-And:   host phê duyệt hai tool cho một request
+Given: local provider exposes local_format_order_ref
+And:   MCP Client connects to orders-prod, receives orders_order_lookup_status
+And:   Host approves both tools for a request
 
-When:  host tạo tool catalog
-Then:  tên công bố là duy nhất
-And:   mỗi callback giữ binding tới đúng nguồn
+When:  Host builds tool catalog
+Then:  advertised names are unique
+And:   each callback keeps binding to the right origin
 
-When:  người dùng yêu cầu "Chuẩn hóa mã ORD-1001"
-Then:  host có thể cấp local_format_order_ref
-And:   không cần cấp callback đọc trạng thái đơn nếu không liên quan
+When:  user requests "Format code ORD-1001"
+Then:  Host can supply local_format_order_ref
+And:   need not expose order-status read callbacks if irrelevant
 
-When:  người dùng có quyền hỏi "Trạng thái ORD-1001?"
-Then:  mô hình có thể đề xuất orders_order_lookup_status
-And:   callback chuyển tới MCP Server orders-prod
-And:   server kiểm quyền đọc đơn
+When:  authorized user asks "Status of ORD-1001?"
+Then:  model can propose orders_order_lookup_status
+And:   callback routes to MCP Server orders-prod
+And:   server checks order read permissions
 
-When:  server shipping-prod cũng công bố orders_order_lookup_status
-Then:  catalog composition báo trùng trước model request
+When:  server shipping-prod also publishes orders_order_lookup_status
+Then:  catalog composition reports collision before model request
 
-When:  remote tool bị đổi tên/xóa sau reconnect
-Then:  host không dùng mapping cũ âm thầm
+When:  remote tool is renamed/removed after reconnect
+Then:  Host does not silently reuse stale mappings
 ```
 
-**Lưu ý khi test LLM:** mô hình có thể không chọn gọi tool trong mọi lần chạy. Vì vậy, test deterministic cho collision và routing nên **gọi callback/adapter có kiểm soát**, còn test prompt-to-tool dùng mô hình để đánh giá chất lượng chọn công cụ. Không dùng tỷ lệ mô hình tự gọi tool làm bằng chứng duy nhất về tính đúng của registry.
+**Note on testing LLMs:** a model may not choose a tool on every run. Therefore, deterministic tests for collisions and routing should **invoke callbacks/adapters in a controlled harness**, while prompt-to-tool tests evaluate tool-selection quality with a model. Never use model tool-call rate alone as proof that the registry is correct.
 
-## 12. Quan sát, audit và vận hành nhiều nguồn MCP
+## 12. Observability, Auditing, and Multi-Source Operations
 
-Khi có nhiều nguồn, log cần đủ chi tiết để phân tích mà không lộ secrets.
+With multiple origins, logs need enough detail for root-cause analysis without exposing secrets.
 
-Một bản ghi hành vi công cụ có thể gồm:
+A tool execution record might include:
 
 ```json
 {
@@ -681,57 +681,57 @@ Một bản ghi hành vi công cụ có thể gồm:
 }
 ```
 
-Dữ liệu trên là **minh họa**, không phải JSON được MCP bắt buộc gửi. Không log raw `arguments` chứa dữ liệu nhạy cảm, token, session key hoặc toàn bộ kết quả tool. Thay bằng mã tương quan, loại nghiệp vụ, mức lỗi và các trường đã được che.
+This payload is **illustrative**, not JSON mandated by MCP. Never log raw `arguments` containing sensitive data, tokens, session keys, or full tool results. Use correlation IDs, business categories, error classes, and redacted fields instead.
 
-Nên có các kiểm tra vận hành:
+Include operational checks for:
 
-- **Collision count:** số lần tên trùng được phát hiện tại startup/refresh.
-- **Catalog freshness:** thời điểm danh mục MCP cuối cùng được xác minh.
-- **Unavailable source:** nguồn nào chưa kết nối, lỗi initialize hay timeout.
-- **Alias mapping failure:** số lần mô hình gọi alias nhưng callback không có binding.
-- **Tool call rate và latency** phân theo alias/nguồn, không gộp các tools cùng tên gốc từ server khác nhau.
-- **Permission denials:** số lần host/server từ chối theo chính sách.
-- **Duplicate side effects:** các trường hợp retry/tool loop có nguy cơ thao tác trùng.
+- **Collision count:** collisions caught at startup or refresh.
+- **Catalog freshness:** timestamp when MCP catalogs were last verified.
+- **Unavailable source:** which origin failed to connect, initialize, or timed out.
+- **Alias mapping failure:** times the model called an alias with no bound callback.
+- **Tool call rate and latency** broken down by alias/origin, never lumped together across different servers sharing an original name.
+- **Permission denials:** rejections enforced by Host/Server policy.
+- **Duplicate side effects:** retries/tool loops risking repeated writes.
 
-Nếu MCP Server quan trọng không kết nối được, quyết định rõ **fail closed hay degrade có kiểm soát**. Đừng âm thầm dùng local tool cùng tên như một bản thay thế nếu local đọc cache hoặc có ngữ nghĩa khác: người dùng có thể nhận câu trả lời thiếu tin cậy mà không được thông báo.
+If a critical MCP Server is unreachable, decide explicitly whether to **fail closed or degrade gracefully**. Never silently fall back to a same-named local tool if the local tool reads stale cache or carries different semantics: users would receive untrustworthy answers without warning.
 
-## 13. Tương thích ngược khi đổi tên công cụ
+## 13. Backward Compatibility When Renaming Tools
 
-Đổi tên tool không chỉ là chuyện tránh xung đột. Một client cũ, một test fixture hoặc một prompt workflow đang sử dụng tên công cụ cũ có thể hỏng.
+Renaming a tool is not only about avoiding collisions. Older clients, test fixtures, or prompt workflows referencing the old tool name can break.
 
-| Thay đổi | Rủi ro | Lộ trình an toàn |
+| Change | Risk | Safe migration path |
 | --- | --- | --- |
-| Đổi local `get_order_status` thành `local_cached_order_status`. | Prompt/test cũ có thể gọi tên trước đó. | Cập nhật danh mục và test; cân nhắc adapter tương thích trong thời gian chuyển. |
-| Đổi tên công cụ trên MCP Server. | MCP Clients cũ gọi tên không tồn tại. | Duy trì alias server-side nếu hỗ trợ hoặc phát hành tool mới có lộ trình bỏ cũ. |
-| Prefix tất cả remote tools tại host. | Host khác vẫn dùng tên MCP gốc; hành vi hiển thị khác nhau. | Ghi rõ mapping và giữ client/server binding ổn định. |
-| Xóa một tool trùng tên khỏi danh mục request. | Tác vụ từng phụ thuộc nguồn đó có thể không còn chức năng. | Áp policy theo tác vụ, thông báo thiếu khả năng khi cần. |
-| Giữ tên nhưng đổi input schema. | Mô hình/host gửi đối số kiểu cũ. | Contract diff và test `tools/call` với request cũ. |
-| Giữ tên nhưng chuyển nguồn dữ liệu. | Cùng JSON nhưng ý nghĩa/độ mới khác. | Đổi tên hoặc description, đánh giá quyền và dữ liệu. |
+| Rename local `get_order_status` to `local_cached_order_status`. | Old prompts/tests may invoke the prior name. | Update catalog and tests; consider a compatibility adapter during transition. |
+| Rename tool on the MCP Server. | Older MCP Clients call a non-existent name. | Keep a server-side alias if supported, or publish the new tool with a deprecation schedule. |
+| Prefix all remote tools on the Host. | Other Hosts still use raw MCP names; display behavior diverges. | Document mappings explicitly and keep client/server bindings stable. |
+| Remove a colliding tool from the request catalog. | Tasks relying on that source may lose functionality. | Apply task-specific policies and communicate missing capability clearly. |
+| Keep name but alter input schema. | Model/Host sends legacy argument shapes. | Diff contracts and test `tools/call` against legacy payloads. |
+| Keep name but switch data source. | Same JSON shape, different semantics or freshness. | Rename or update description; re-evaluate permissions and data. |
 
-Một công cụ có **tên và JSON Schema giống nhau** vẫn có thể có ý nghĩa nghiệp vụ khác nhau. Vì vậy, hệ thống phải kiểm soát **định danh nguồn, quyền và ngữ nghĩa**, không coi kiểm tên trùng là toàn bộ tính tương thích.
+A tool with **an identical name and JSON Schema** can still carry different business semantics. Therefore, govern **origin identity, permissions, and semantics**, rather than treating duplicate-name checks as full compatibility.
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercise
 
-Xây một host Spring AI `ChatClient` dùng ba nguồn:
+Build a Spring AI `ChatClient` Host integrating three sources:
 
-- Local tool `search_documents`: tìm tài liệu hướng dẫn đã cache trong ứng dụng.
-- MCP Server `knowledge-prod` công bố tool `search_documents`: tìm tài liệu chính sách chính thức.
-- MCP Server `catalog-prod` công bố `lookup_product`: tìm thông tin sản phẩm.
+- Local tool `search_documents`: searches cached guide documents inside the application.
+- MCP Server `knowledge-prod` publishing `search_documents`: searches official policy documents.
+- MCP Server `catalog-prod` publishing `lookup_product`: looks up product details.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Chỉ ra tên đang trùng và giải thích ba kiểu lỗi có thể xảy ra khi đưa cả ba callback vào một ChatClient request.
-2. Đề xuất tên rõ nguồn/ngữ nghĩa: ví dụ `local_search_cached_documents`, `knowledge_search_policy_documents` và `catalog_lookup_product`. Nêu loại quyền cần kiểm tra ở từng nguồn.
-3. Tạo local tool Java bằng `@Tool`, chuyển thành callback qua `MethodToolCallbackProvider`.
-4. Lấy callbacks đã được duyệt từ MCP Client, gọi `ToolCatalogGuard.combine(...)` và chứng minh tập cuối có tên duy nhất.
-5. Nếu không sửa được tên `search_documents` tại MCP Server, thiết kế alias wrapper để mô hình thấy `knowledge_search_policy_documents` nhưng MCP Client vẫn gửi `tools/call(name="search_documents")` tới `knowledge-prod`.
-6. Viết ca kiểm thử phát hiện trùng tên trước model request và một ca kiểm tra alias được định tuyến đúng nguồn.
-7. Giả sử nhân viên không có quyền đọc tài liệu chính sách nội bộ: giải thích cách lọc callbacks tại host và cách MCP Server tiếp tục kiểm quyền lúc thực thi.
-8. Mô phỏng MCP Server mới thêm một tool trùng tên sau reconnect; đề xuất cách refresh catalog và xử lý request đang chạy.
-9. Mô tả vì sao lỗi tool tìm tài liệu không được khiến host âm thầm chuyển sang cache cũ nhưng vẫn trả lời như thể dữ liệu chính thức.
+1. Identify the colliding name and explain three failure modes when passing all three callbacks into one `ChatClient` request.
+2. Propose origin/semantic-clear names: e.g., `local_search_cached_documents`, `knowledge_search_policy_documents`, and `catalog_lookup_product`. State which permissions each source must check.
+3. Implement the local Java tool with `@Tool` and convert it into callbacks via `MethodToolCallbackProvider`.
+4. Fetch approved callbacks from MCP Clients, invoke `ToolCatalogGuard.combine(...)`, and prove the final set has unique names.
+5. Assuming `search_documents` cannot be renamed on the MCP Server, design an alias wrapper so the model sees `knowledge_search_policy_documents` while the MCP Client still sends `tools/call(name="search_documents")` to `knowledge-prod`.
+6. Write one test catching duplicate names before the model request and one test verifying the alias routes to the right origin.
+7. Suppose a staff member lacks permission to read internal policy documents: explain how to filter callbacks on the Host and how the MCP Server continues enforcing permissions at execution.
+8. Simulate the MCP Server adding a colliding tool after reconnect; propose how to refresh the catalog and handle in-flight requests.
+9. Explain why a failure in the policy-search tool must never cause the Host to silently fall back to local cache while answering as though data were authoritative.
 
-**Tiêu chí đạt:** tool cục bộ và MCP tools được đưa vào `ChatClient` theo danh mục **không trùng tên**, mọi alias giữ đúng binding tới nguồn/remote name, kiểm tra quyền không phụ thuộc tên và test chứng minh được đường định tuyến từ mô hình/host tới handler phù hợp.
+**Passing criteria:** local tools and MCP tools enter `ChatClient` in a **collision-free** catalog, every alias preserves accurate binding to its origin and remote name, authorization never relies on tool names alone, and tests prove routing from model/Host to the proper handler.
 
-## Ghi nhớ
+## Takeaway
 
-**Spring AI `ChatClient` có thể dùng đồng thời tool cục bộ từ `@Tool` và MCP tools từ một hoặc nhiều MCP Servers, nhưng tên callback phải duy nhất trong tập công cụ được cung cấp cho từng request.** Tên Spring bean và tên kết nối MCP **không tự tạo namespace**. Hãy lấy tên từ **`ToolCallback.getToolDefinition().name()`**, áp quy ước nguồn/miền nghiệp vụ, kiểm trùng và fail closed trước khi truyền callbacks vào ChatClient. Khi phải dùng alias, giữ **ánh xạ ngược tới đúng callback/remote tool gốc** và schema phù hợp. Cuối cùng, **tên duy nhất không thay thế phân quyền**: host quyết định công cụ nào được cấp cho phiên, còn tool/server kiểm tra quyền và validation lúc thực thi.
+**Spring AI `ChatClient` can combine local `@Tool` methods with MCP tools from one or more MCP Servers, provided callback names are unique across the tools supplied to each request.** Spring bean names and MCP connection names **do not create namespaces automatically**. Read names from **`ToolCallback.getToolDefinition().name()`**, enforce origin/domain naming conventions, check for duplicates and fail closed before handing callbacks to `ChatClient`. When aliases are required, maintain **reverse mappings to the exact original callback/remote tool** and preserve schemas. Finally, **unique names do not replace authorization**: the Host decides which tools a session receives, while tools/servers enforce permissions and validation at execution time.

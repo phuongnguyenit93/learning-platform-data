@@ -1,22 +1,22 @@
-# Named interface
+# Named Interfaces
 
-Trong Spring Modulith, một **module ứng dụng** không chỉ là nhóm package cùng tên. Nó là một ranh giới sở hữu nghiệp vụ: module khác chỉ nên dùng những kiểu dữ liệu và hành vi được công bố có chủ ý. Nhưng điều gì xảy ra khi một module `orders` muốn đặt hợp đồng sự kiện `OrderPaid` trong package con `orders.events` để các module `loyalty` và `notifications` lắng nghe?
+In Spring Modulith, an **application module** is not merely a group of similarly named packages. It is a business ownership boundary: other modules should only use data types and behaviors that are intentionally exposed. But what happens when an `orders` module wants to place the `OrderPaid` event contract in the `orders.events` sub-package so that the `loyalty` and `notifications` modules can listen to it?
 
-Theo quy ước module mặc định của Spring Modulith, các kiểu ở **package gốc của module** thuộc API công khai mặc định, còn các kiểu trong package con được xem là nội bộ, trừ khi được công bố theo cơ chế thích hợp. Đặt một Java `public record` vào `orders.events` **chưa đủ** để biến nó thành API được phép sử dụng xuyên module theo kiểm tra kiến trúc Spring Modulith.
+Under Spring Modulith's default module conventions, types in **the module's root package** belong to the default public API, whereas types in sub-packages are considered internal unless exposed through an appropriate mechanism. Putting a Java `public record` into `orders.events` **is not enough** to make it an API allowed across module boundaries under Spring Modulith architectural verification.
 
-**Named interface** giải quyết chính bài toán này: đặt tên cho một **phần API công khai** của module, cho phép công bố chính xác các kiểu cần dùng ở package con mà vẫn giữ phần triển khai khác ở phía sau ranh giới. Trong mô-đun học **SPRING_MODULITH_APPLICATION_EVENTS**, đây là công cụ quan trọng để công bố *event contract* cho publisher và listener mà không kéo theo phụ thuộc vào repository, entity hay service nội bộ.
+A **named interface** solves this exact problem: naming a **portion of a module's public API**, letting you expose precisely the types needed in a sub-package while keeping the remaining implementation behind the boundary. In the **SPRING_MODULITH_APPLICATION_EVENTS** learning module, this is an important tool for exposing *event contracts* to publishers and listeners without pulling in dependencies on internal repositories, entities, or services.
 
-Sau bài này, bạn cần thực hiện được bốn việc: xác định package nào là API mặc định; định nghĩa một named interface qua `@NamedInterface`; ràng buộc module consumer bằng `@ApplicationModule(allowedDependencies = ...)`; và kiểm chứng ranh giới bằng `ApplicationModules.verify()`.
+After this lesson, you should be able to do four things: identify which package is the default API; define a named interface using `@NamedInterface`; constrain consumer modules with `@ApplicationModule(allowedDependencies = ...)`; and verify boundaries using `ApplicationModules.verify()`.
 
-## 1. Vấn đề: một event được public trong Java vẫn có thể là nội bộ module
+## 1. The problem: a Java-public event can still be module-internal
 
-Xét ứng dụng modular monolith với các module:
+Consider a modular monolith application with these modules:
 
-- **orders** ghi nhận đơn hàng và phát `OrderPaid` khi trạng thái thanh toán được xác nhận;
-- **loyalty** nhận `OrderPaid` để cộng điểm cho khách;
-- **notifications** nhận `OrderPaid` để tạo yêu cầu gửi thông báo.
+- **orders** records orders and publishes `OrderPaid` when payment status is confirmed;
+- **loyalty** receives `OrderPaid` to award points to the customer;
+- **notifications** receives `OrderPaid` to enqueue notification delivery requests.
 
-Thiết kế ban đầu có thể như sau:
+An initial design might look like this:
 
 ~~~text
 com.example.shop
@@ -34,58 +34,58 @@ com.example.shop
     └── NotifyOnOrderPaid.java
 ~~~
 
-Cả `OrderPaid` và `OrderEntity` có thể được khai báo `public` theo cú pháp Java. Tuy nhiên, quyền truy cập của Java và **quy tắc API module** là hai tầng khác nhau.
+Both `OrderPaid` and `OrderEntity` may be declared `public` in Java syntax. However, Java visibility and **module API rules** are two distinct layers.
 
-| Góc nhìn | Điều nó kiểm tra | Giới hạn |
+| Perspective | What it checks | Limitation |
 | --- | --- | --- |
-| **Java `public`** | Có thể tham chiếu kiểu giữa những package nhìn thấy nhau trên classpath | Không tự phân biệt loại phụ thuộc nào phù hợp kiến trúc |
-| **API của application module** | Module nào được phép sử dụng kiểu nào của module khác | Cần công bố bề mặt API và chạy kiểm tra kiến trúc |
-| **Named interface** | Một tập kiểu công khai có tên nằm trong module | Không tự tạo mạng, message broker hoặc transaction |
-| **`allowedDependencies`** | Những module hoặc named interface mà module hiện tại được phép phụ thuộc | Không thay thế cho kiểm thử transaction và nghiệp vụ |
+| **Java `public`** | Whether a type can be referenced across packages visible on the classpath | Does not distinguish which dependencies are architecturally appropriate |
+| **Application module API** | Which module is allowed to use which types of another module | Requires exposing an API surface and running architectural verification |
+| **Named interface** | A named set of public types inside a module | Does not create networking, a message broker, or transactions on its own |
+| **`allowedDependencies`** | Which modules or named interfaces the current module is allowed to depend on | Does not replace transaction and business testing |
 
-Theo cách phát hiện module thông thường, `orders` là package gốc module. Các kiểu `public` trong package `com.example.shop.orders` nằm trên **unnamed/default interface** của module. Các subpackage như `orders.events` và `orders.internal` không mặc nhiên là bề mặt API cho module khác.
+Under standard module detection, `orders` is the module root package. `public` types in the `com.example.shop.orders` package reside on the module's **unnamed/default interface**. Sub-packages such as `orders.events` and `orders.internal` are not automatically API surfaces for other modules.
 
-Nếu `loyalty` import `com.example.shop.orders.events.OrderPaid` khi package này chưa được công bố, Java có thể biên dịch được nhưng phép kiểm tra cấu trúc Spring Modulith có thể báo rằng module đang truy cập vào một package nội bộ. Đổi event về package gốc là một cách, nhưng sẽ kém thuận tiện nếu module muốn tổ chức nhiều hợp đồng sự kiện trong `events`, `api`, `spi`... Named interface cho phép giữ cấu trúc rõ ràng hơn.
+If `loyalty` imports `com.example.shop.orders.events.OrderPaid` before this package is exposed, Java may compile, yet Spring Modulith's structural verification can report that the module is accessing an internal package. Moving the event to the root package is one option, though it becomes inconvenient if a module wants to organize multiple contracts across `events`, `api`, `spi`, etc. Named interfaces let you keep a cleaner structure.
 
-## 2. Named interface là gì?
+## 2. What is a named interface?
 
-**Named interface** là một *bề mặt công khai có tên* thuộc một application module. Nó mô tả một tập kiểu mà module khác được phép sử dụng. Tên của interface giúp phụ thuộc trở nên cụ thể hơn: `loyalty` không cần quyền sử dụng mọi API của `orders`, mà chỉ cần tập hợp hợp đồng sự kiện `orders::events`.
+A **named interface** is a *named public surface* belonging to an application module. It describes a set of types that other modules are permitted to use. Naming the interface makes dependencies more specific: `loyalty` does not need access to every API in `orders`, only the `orders::events` group of event contracts.
 
-Cú pháp tham chiếu thường dùng là:
+The standard reference syntax is:
 
 ~~~text
 <module-name>::<interface-name>
 ~~~
 
-Với tên module mặc định `orders`, `events` là named interface có định danh `orders::events`. Hai phần mang ý nghĩa khác nhau:
+With default module name `orders`, `events` is the named interface identified as `orders::events`. The two parts carry different meanings:
 
-- **Module name = `orders`**: module sở hữu các hợp đồng;
-- **Interface name = `events`**: phần API cụ thể được công bố.
+- **Module name = `orders`**: the module owning the contracts;
+- **Interface name = `events`**: the specific exposed API slice.
 
-Một module có thể có nhiều named interface tùy ranh giới: `orders::events`, `orders::queries` hoặc `orders::spi`. Việc chia bề mặt API theo nhu cầu của consumer giúp tránh tình trạng một package `api` quá lớn cho phép mọi module dùng mọi thứ.
+A module can have multiple named interfaces depending on its boundaries: `orders::events`, `orders::queries`, or `orders::spi`. Splitting API surfaces by consumer needs helps avoid a bloated `api` package that lets every module use everything.
 
 ~~~mermaid
 flowchart LR
     subgraph Orders["orders — application module"]
         Events["Named interface: events<br/>OrderPaid"]
-        Default["Default interface<br/>Các kiểu public tại package gốc"]
+        Default["Default interface<br/>Public types in root package"]
         Internal["internal<br/>Entity, Repository, Implementation"]
     end
     Loyalty["loyalty"] -->|"orders::events"| Events
     Notify["notifications"] -->|"orders::events"| Events
-    Loyalty -. "không truy cập" .-> Internal
-    Notify -. "không truy cập" .-> Internal
+    Loyalty -. "no access" .-> Internal
+    Notify -. "no access" .-> Internal
 ~~~
 
-Trong sơ đồ, module `orders` vẫn sở hữu `OrderPaid`; việc consumer import record chỉ tạo phụ thuộc **vào hợp đồng**. `orders` không phải import `LoyaltyService` hay `NotificationService`, nên producer có thể công bố event mà không biết những consumer cụ thể sẽ phản ứng.
+In the diagram, the `orders` module still owns `OrderPaid`; having consumers import the record only creates a dependency **on the contract**. `orders` does not have to import `LoyaltyService` or `NotificationService`, so the producer can publish events without knowing the specific consumers that will react.
 
-> **Phân biệt:** “interface” trong *named interface* là khái niệm bề mặt API của module, **không bắt buộc là một Java `interface`**. Nó có thể công bố `record`, `class`, `enum` và những kiểu Java phù hợp khác, tùy cách bạn tổ chức API.
+> **Distinction:** "interface" in *named interface* refers to a module API surface concept—**it does not have to be a Java `interface`**. It can expose `record`, `class`, `enum`, and other suitable Java types, depending on how you organize the API.
 
-## 3. Định nghĩa `@NamedInterface` bằng `package-info.java`
+## 3. Defining `@NamedInterface` via `package-info.java`
 
-Cách thông dụng để công bố một package con là đặt annotation `@NamedInterface` lên package thông qua `package-info.java`.
+The standard way to expose a sub-package is placing the `@NamedInterface` annotation on the package via `package-info.java`.
 
-Giả sử hợp đồng sự kiện nằm trong:
+Suppose the event contract lives in:
 
 ~~~text
 src/main/java/com/example/shop/orders/events/
@@ -93,14 +93,14 @@ src/main/java/com/example/shop/orders/events/
 └── OrderPaid.java
 ~~~
 
-Tệp `orders/events/package-info.java`:
+File `orders/events/package-info.java`:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("events")
 package com.example.shop.orders.events;
 ~~~
 
-Tệp `orders/events/OrderPaid.java`:
+File `orders/events/OrderPaid.java`:
 
 ~~~java
 package com.example.shop.orders.events;
@@ -109,7 +109,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Đơn hàng đã được xác nhận thanh toán theo quy tắc của module orders.
+ * Order has been confirmed as paid according to the rules of the orders module.
  */
 public record OrderPaid(
         UUID eventId,
@@ -120,37 +120,37 @@ public record OrderPaid(
 ) {}
 ~~~
 
-Ở đây:
+Here:
 
-1. `package-info.java` gắn **một tên interface** với package `orders.events`.
-2. `OrderPaid` là kiểu `public` thuộc phần API đã công bố.
-3. Consumer có thể import `com.example.shop.orders.events.OrderPaid` theo ranh giới này.
-4. Các package con khác như `orders.internal` **không được công khai chỉ vì `orders.events` có annotation**.
+1. `package-info.java` binds **an interface name** to the `orders.events` package.
+2. `OrderPaid` is a `public` type belonging to the exposed API slice.
+3. Consumers may import `com.example.shop.orders.events.OrderPaid` across this boundary.
+4. Other sub-packages such as `orders.internal` **do not become exposed merely because `orders.events` carries the annotation**.
 
-Annotation nằm ở **đúng package cần công bố**. Đặt `@NamedInterface` trong `orders/package-info.java` rồi cho rằng nó tự áp dụng cho mọi subpackage là sai mục tiêu. Tương tự, tạo Java class tên `NamedInterface` hoặc đặt tên folder là `events` không khiến Spring Modulith tự công bố API.
+The annotation belongs on the **exact package to expose**. Placing `@NamedInterface` inside `orders/package-info.java` and assuming it automatically applies to every sub-package misses the mark. Likewise, creating a Java class named `NamedInterface` or naming a folder `events` does not cause Spring Modulith to expose an API automatically.
 
-### Vì sao dùng `package-info.java`?
+### Why use `package-info.java`?
 
-Trong Java, `package-info.java` chứa khai báo package và metadata áp dụng cho package. Cách này giúp quyền công bố API được duy trì cùng source code và không bị phân tán vào lớp service hay controller. Người review chỉ cần mở file để biết `orders.events` là một bề mặt module được công bố có chủ đích.
+In Java, `package-info.java` holds package declarations and package-level metadata. This keeps API exposure declarations alongside source code rather than scattered across service or controller classes. A reviewer only needs to open the file to see that `orders.events` is an intentionally exposed module surface.
 
-Giả sử sau này `orders.events` có thêm `OrderCancelled` và `OrderShipped`, các kiểu công khai thích hợp đặt trong cùng package sẽ thuộc bề mặt `orders::events`. Vì vậy **mọi kiểu `public` được thêm vào package này cần được review như một thay đổi API**. Không nên vô tình đặt `OrderRepository`, DTO chứa dữ liệu nhạy cảm hoặc helper implementation vào package `events`.
+If `orders.events` later adds `OrderCancelled` and `OrderShipped`, appropriate public types placed in the same package become part of the `orders::events` surface. Therefore, **every `public` type added to this package must be reviewed as an API change**. Do not accidentally place `OrderRepository`, DTOs containing sensitive data, or implementation helpers inside the `events` package.
 
-### Cách đặt tên named interface
+### Naming named interfaces
 
-| Tên | Dùng khi nào | Lưu ý |
+| Name | When to use | Notes |
 | --- | --- | --- |
-| `events` | Consumer chỉ cần các hợp đồng application event | Phù hợp cho bài học giao tiếp qua event |
-| `api` | Có các DTO/service API công khai, không riêng event | Dễ mở rộng quá mức nếu đưa đủ loại thực thể vào |
-| `queries` | Module khác chỉ cần truy vấn đọc theo contract được cung cấp | Không xuất thẳng internal repository nếu không kiểm soát được nghiệp vụ |
-| `spi` | Module cho phép bên ngoài triển khai một điểm mở rộng có chủ ý | Cần tài liệu về trách nhiệm và vòng đời của implementer |
+| `events` | Consumers only need application event contracts | Well suited for event-based communication lessons |
+| `api` | Contains public DTOs/service APIs, not limited to events | Easy to over-expand if arbitrary entities are dumped in |
+| `queries` | Other modules only need read queries via an offered contract | Do not directly expose internal repositories if business rules cannot be controlled |
+| `spi` | The module lets external parties implement an intentional extension point | Requires documentation on implementer responsibilities and lifecycle |
 
-Tên `events` là tên do nhóm dự án lựa chọn, không phải một tên cứng bắt buộc của Spring Modulith. Điều quan trọng là tên đó **biểu thị quyền sử dụng** và được dùng nhất quán trong cấu hình phụ thuộc.
+The name `events` is chosen by the project team, not a hardcoded name mandated by Spring Modulith. What matters is that the name **signals intended usage** and is used consistently in dependency configurations.
 
-## 4. Producer ở module sở hữu event
+## 4. Producer in the event-owning module
 
-Sau khi công bố `orders::events`, code producer vẫn thuộc `orders`. Nó có quyền sử dụng contract do chính module mình sở hữu và chỉ cần biết `ApplicationEventPublisher`.
+After exposing `orders::events`, the producer code still belongs to `orders`. It has the right to use the contract owned by its own module and only needs `ApplicationEventPublisher`.
 
-Ví dụ tối giản:
+Minimal example:
 
 ~~~java
 package com.example.shop.orders.internal;
@@ -183,7 +183,7 @@ public class OrderPaymentService {
     public void recordVerifiedPayment(UUID orderId, UUID paymentId) {
         Order order = repository.findById(orderId).orElseThrow();
 
-        // API miền minh họa: chỉ true khi thật sự có transition mới.
+        // Illustrative domain API: returns true only when an actual new transition occurs.
         boolean newlyPaid = order.markPaidIfNew(paymentId);
         if (!newlyPaid) {
             return;
@@ -200,19 +200,19 @@ public class OrderPaymentService {
 }
 ~~~
 
-`Order`, `OrderRepository` và `markPaidIfNew` là các thành phần giả định cần tự triển khai trong module `orders`; đoạn mã không xác thực thanh toán bên ngoài, mà nhận một kết quả **đã được xác minh**. Khi dùng JPA, ví dụ giả định `Order` là entity được quản lý trong transaction để cập nhật được ghi khi commit.
+`Order`, `OrderRepository`, and `markPaidIfNew` are hypothetical components to be implemented inside the `orders` module; the snippet does not verify external payments, but instead receives an **already-verified** result. With JPA, the example assumes `Order` is a managed entity within the transaction so updates are flushed on commit.
 
-Những nguyên tắc cần giữ:
+Principles to uphold:
 
-- Producer sở hữu **ý nghĩa** của `OrderPaid`: sự kiện được tạo khi thanh toán hợp lệ làm đơn chuyển trạng thái nghiệp vụ.
-- Event có **eventId** để consumer nhận diện một lần xảy ra; `paymentId` giúp nhận diện giao dịch thanh toán và bảo vệ producer khỏi lặp callback.
-- Producer không import `loyalty` hay `notifications`.
-- `publishEvent` **không đồng nghĩa transaction đã commit**; cách chạy listener phụ thuộc loại listener và cấu hình transaction.
-- Named interface chỉ quy định **phụ thuộc mã nguồn hợp lệ**; nó không tự thay đổi thời điểm phát, lưu event bền vững hoặc kích hoạt retry.
+- The producer owns the **meaning** of `OrderPaid`: the event is created when a valid payment causes the order to transition its business state.
+- The event has an **`eventId`** so consumers can identify a single occurrence; `paymentId` identifies the payment transaction and protects the producer against duplicate callbacks.
+- The producer does not import `loyalty` or `notifications`.
+- `publishEvent` **does not mean the transaction has committed**; how listeners run depends on the listener type and transaction configuration.
+- A named interface only specifies **valid source code dependencies**; it does not alter dispatch timing, persist events durably, or trigger retries.
 
-## 5. Consumer chỉ import hợp đồng đã công bố
+## 5. Consumers import only the exposed contract
 
-Trong `loyalty`, listener nhận `OrderPaid` từ **`orders::events`** và chịu trách nhiệm riêng về việc ghi điểm.
+In `loyalty`, the listener receives `OrderPaid` from **`orders::events`** and takes sole responsibility for recording points.
 
 ~~~java
 package com.example.shop.loyalty.internal;
@@ -241,9 +241,9 @@ class AwardPointsOnOrderPaid {
 }
 ~~~
 
-`LoyaltyLedger.awardOnce(...)` là API minh họa thuộc **loyalty**, không phải API sẵn có của Spring Modulith. Khi triển khai, ledger nên ghi nhận `eventId` với một ràng buộc duy nhất trong transaction để việc giao lại cùng event không cộng điểm hai lần.
+`LoyaltyLedger.awardOnce(...)` is an illustrative API belonging to **loyalty**, not a built-in Spring Modulith API. When implemented, the ledger should record `eventId` with a unique constraint inside the transaction so redelivering the same event does not award points twice.
 
-Với `notifications`, code listener có thể chỉ phụ thuộc cùng contract:
+For `notifications`, the listener code can depend on the exact same contract:
 
 ~~~java
 package com.example.shop.notifications.internal;
@@ -272,15 +272,15 @@ class NotifyOnOrderPaid {
 }
 ~~~
 
-Như vậy có **một producer, nhiều consumer** phản ứng với cùng event. `orders` không cần thêm một lời gọi mới khi có consumer mới; `loyalty` và `notifications` không cần tham chiếu `OrderRepository` để biết cách tạo phản ứng. Mỗi consumer quản lý tình huống nhận trùng, lỗi và trạng thái hoàn tất trong module mình.
+Thus there is **one producer, multiple consumers** reacting to the same event. `orders` does not need to add a new call when a new consumer joins; `loyalty` and `notifications` do not need to reference `OrderRepository` to build their reactions. Each consumer manages duplicate deliveries, failures, and completion status within its own module.
 
-**`@ApplicationModuleListener`** hỗ trợ xử lý event sau commit, bất đồng bộ và trong transaction riêng. Nó thuận tiện cho sự kiện giữa module, nhưng **không phải một phần bắt buộc của named interface**. Consumer có thể dùng listener khác tùy nghiệp vụ; ranh giới vẫn được quyết định bởi việc import những kiểu nào của `orders`.
+**`@ApplicationModuleListener`** supports handling events post-commit, asynchronously, and in a dedicated transaction. It is convenient for inter-module events, yet **not a mandatory part of a named interface**. Consumers can choose other listeners depending on business needs; boundaries are still governed by which types of `orders` are imported.
 
-## 6. Giới hạn quyền phụ thuộc bằng `allowedDependencies`
+## 6. Restricting dependency permissions with `allowedDependencies`
 
-Công bố `orders::events` trả lời câu hỏi **“orders cho phép module khác nhìn thấy API nào?”**. Một bước chặt chẽ hơn là để `loyalty` tuyên bố **“tôi chỉ muốn phụ thuộc phần nào của module khác?”**.
+Exposing `orders::events` answers the question **"which APIs does orders allow other modules to see?"**. A stricter step is letting `loyalty` declare **"which parts of other modules do I intend to depend on?"**.
 
-Trong `loyalty/package-info.java`:
+In `loyalty/package-info.java`:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -289,9 +289,9 @@ Trong `loyalty/package-info.java`:
 package com.example.shop.loyalty;
 ~~~
 
-Với tên module mặc định `orders`, cấu hình trên cho phép module `loyalty` phụ thuộc vào named interface `orders::events`. Phụ thuộc khác từ `loyalty` sang các phần không được liệt kê của `orders` sẽ bị kiểm tra kiến trúc phát hiện khi chạy verify.
+With default module name `orders`, this configuration permits the `loyalty` module to depend on the `orders::events` named interface. Any other dependency from `loyalty` to unlisted parts of `orders` will be flagged by architectural verification when `verify` runs.
 
-`notifications` cũng có thể đặt một ràng buộc riêng:
+`notifications` can also declare its own constraint:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -300,45 +300,45 @@ Với tên module mặc định `orders`, cấu hình trên cho phép module `lo
 package com.example.shop.notifications;
 ~~~
 
-Phần `allowedDependencies` là **tùy chọn**, nhưng đặc biệt hữu ích trong ứng dụng lớn vì nó tạo một danh sách phụ thuộc được cho phép có thể review và kiểm tra. Nếu `loyalty` còn phải gọi một API công khai khác của `orders`, cần chủ động quyết định và khai báo quyền phụ thuộc phù hợp. Không nên mở rộng toàn bộ `orders` chỉ để vượt qua một lỗi verify.
+`allowedDependencies` is **optional**, yet especially valuable in large applications because it establishes a reviewable and verifiable allowlist of permitted dependencies. If `loyalty` also needs to call another public API of `orders`, make a deliberate decision and declare the appropriate dependency permission. Do not open up all of `orders` just to get past a `verify` failure.
 
-### Công bố và cho phép là hai chiều kiểm soát
+### Exposing and permitting are two sides of control
 
-| Khai báo | Đặt ở đâu? | Câu hỏi được trả lời |
+| Declaration | Where it goes | Question answered |
 | --- | --- | --- |
-| `@NamedInterface("events")` | `orders.events/package-info.java` | “Kiểu nào thuộc API có tên `events` mà orders công bố?” |
-| `@ApplicationModule(allowedDependencies = "orders::events")` | `loyalty/package-info.java` | “Loyalty được phép phụ thuộc vào phần API nào của orders?” |
-| `ApplicationModules.verify()` | Kiểm thử kiến trúc | “Code đang import có tuân thủ ranh giới đã công bố và các quy tắc module hay không?” |
+| `@NamedInterface("events")` | `orders.events/package-info.java` | "Which types belong to the `events` API exposed by orders?" |
+| `@ApplicationModule(allowedDependencies = "orders::events")` | `loyalty/package-info.java` | "Which part of orders's API is loyalty permitted to depend on?" |
+| `ApplicationModules.verify()` | Architecture test | "Do code imports obey exposed boundaries and module rules?" |
 
-Nếu định danh module đã được tùy biến thay vì tên mặc định từ package, hãy dùng **tên module được Spring Modulith nhận diện thực tế** trong `allowedDependencies`. Không suy đoán chuỗi `orders::events` sẽ đúng cho mọi sơ đồ module ở mọi dự án.
+If a module identifier has been customized instead of using the default package-derived name, use **the actual module name recognized by Spring Modulith** in `allowedDependencies`. Do not assume the literal string `orders::events` works for every module layout in every project.
 
-### Phụ thuộc nào nên bị chặn?
+### Which dependencies should be blocked?
 
-Ví dụ **không nên dùng** trong `loyalty`:
+Example **to avoid** inside `loyalty`:
 
 ~~~java
 package com.example.shop.loyalty.internal;
 
-// Không phải API công khai của orders:
+// Not part of orders's public API:
 import com.example.shop.orders.internal.OrderRepository;
 import com.example.shop.orders.internal.OrderEntity;
 ~~~
 
-Ngay cả khi kiểu Java được khai báo `public` và code biên dịch, việc import vào `orders.internal` vẫn phá vỡ module boundary. Với cấu hình ranh giới nêu trên, kiểm tra cấu trúc Spring Modulith sẽ phát hiện phụ thuộc này.
+Even if the Java types are declared `public` and the code compiles, importing from `orders.internal` still breaks the module boundary. With the boundary configuration above, Spring Modulith's structural check will detect this dependency.
 
-Nếu consumer cần dữ liệu mà event chưa mang theo, có các hướng hợp lý:
+If a consumer needs data that the event does not yet carry, there are sound options:
 
-1. **Thêm field snapshot cần thiết vào contract** nếu đó là thông tin đúng ngữ nghĩa tại thời điểm event xảy ra.
-2. **Công bố một API truy vấn riêng có chủ đích**, chẳng hạn `orders::queries`, nếu consumer thực sự cần dữ liệu hiện tại.
-3. **Duy trì projection thuộc consumer** nếu nhu cầu đọc là dài hạn và có thể chấp nhận nhất quán cuối cùng.
+1. **Add the needed snapshot field to the contract** if that information is semantically accurate at the moment the event occurred.
+2. **Intentionally expose a separate query API**, such as `orders::queries`, if the consumer genuinely needs live data.
+3. **Maintain a consumer-owned projection** if the read need is long-term and can accept eventual consistency.
 
-Chọn phương án dựa trên trách nhiệm dữ liệu; đừng công khai internal repository vì tiện.
+Choose an option based on data ownership; do not expose an internal repository out of convenience.
 
-## 7. Kiểm chứng ranh giới bằng Spring Modulith
+## 7. Verifying boundaries with Spring Modulith
 
-Cấu trúc Java có `public` không tự ngăn một lập trình viên mới import nhầm package nội bộ. Vì vậy, **lời cam kết kiến trúc phải được kiểm tra tự động**.
+Java's `public` visibility does not automatically prevent a new developer from importing an internal package by mistake. Therefore, **architectural commitments must be verified automatically**.
 
-Một bài kiểm thử điển hình:
+A typical test:
 
 ~~~java
 package com.example.shop;
@@ -355,85 +355,85 @@ class ModuleStructureTests {
 }
 ~~~
 
-Ví dụ giả định `ShopApplication` là lớp khởi động tại `com.example.shop`, các module là package con trực tiếp `orders`, `loyalty`, `notifications`, và project có các dependency Spring Modulith/JUnit thích hợp.
+The example assumes `ShopApplication` is the bootstrap class in `com.example.shop`, modules are the direct sub-packages `orders`, `loyalty`, and `notifications`, and the project has appropriate Spring Modulith/JUnit dependencies.
 
-Phép verify giúp phát hiện những vấn đề như phụ thuộc đến package nội bộ không được công bố, phụ thuộc vượt danh sách `allowedDependencies` hoặc vòng phụ thuộc trái quy tắc module. Nó là **kiểm tra cấu trúc**, không chứng minh listener đã nhận event, transaction đã commit hay registry đã lưu publication.
+Verification catches issues such as dependencies on unexposed internal packages, dependencies exceeding `allowedDependencies`, or cyclic dependencies violating module rules. It is a **structural check**—it does not prove that listeners received events, transactions committed, or the registry saved publications.
 
-### Bài tập kiểm tra lỗi có chủ đích
+### Deliberate failure-testing exercise
 
-Thực hiện một kịch bản tích cực và một kịch bản tiêu cực:
+Run one positive scenario and one negative scenario:
 
-| Bước | Thay đổi | Kỳ vọng |
+| Step | Change | Expectation |
 | --- | --- | --- |
-| 1 | `loyalty` import `orders.events.OrderPaid`, `orders.events` có `@NamedInterface("events")` | Verify PASS nếu các phụ thuộc khác đều hợp lệ |
-| 2 | Bỏ annotation `@NamedInterface` khỏi package `orders.events` | Verify phát hiện consumer đang tham chiếu package không được công bố |
-| 3 | Khôi phục annotation, thêm import từ `orders.internal` trong `loyalty` | Verify FAIL vì phụ thuộc vào nội bộ |
-| 4 | Xóa phụ thuộc sai, giữ `allowedDependencies = "orders::events"` | Verify trở lại PASS |
-| 5 | Cố tình phụ thuộc vào một named interface khác chưa được cho phép | Verify FAIL cho đến khi thiết kế hoặc danh sách quyền được sửa có chủ đích |
+| 1 | `loyalty` imports `orders.events.OrderPaid`, `orders.events` has `@NamedInterface("events")` | Verify PASSES if all other dependencies are valid |
+| 2 | Remove `@NamedInterface` from the `orders.events` package | Verify detects that the consumer references an unexposed package |
+| 3 | Restore the annotation, add an import from `orders.internal` inside `loyalty` | Verify FAILS due to internal dependency |
+| 4 | Remove the invalid import, keep `allowedDependencies = "orders::events"` | Verify returns to PASS |
+| 5 | Intentionally depend on another named interface not yet permitted | Verify FAILS until the design or allowlist is intentionally updated |
 
-Đây là bài tập **cố ý làm hỏng code trong một nhánh/sandbox rồi khôi phục**, không phải lời khuyên để giữ những import sai trong code chính thức.
+This is an exercise in **deliberately breaking code in a branch/sandbox and then reverting it**, not advice to keep invalid imports in main code.
 
-### Cần kiểm tra điều gì ngoài `verify()`?
+### What else needs testing beyond `verify()`?
 
-- Producer chỉ phát `OrderPaid` khi một chuyển trạng thái hợp lệ xảy ra.
-- Consumer thật sự nhận event sau commit nếu dùng `@ApplicationModuleListener`.
-- Transaction rollback không tạo side effect hậu commit.
-- Consumer xử lý lặp cùng eventId mà không nhân đôi kết quả nghiệp vụ.
-- Khi có Event Publication Registry, lỗi consumer sau commit để lại publication chưa hoàn tất và có cơ chế khôi phục.
+- The producer only publishes `OrderPaid` when a valid state transition occurs.
+- Consumers actually receive the event after commit when using `@ApplicationModuleListener`.
+- Transaction rollback produces no post-commit side effects.
+- Consumers handle duplicate deliveries of the same `eventId` without duplicating business effects.
+- When using the Event Publication Registry, a post-commit consumer failure leaves an incomplete publication and has a recovery mechanism.
 
-Có thể dùng `@ApplicationModuleTest` và các công cụ hỗ trợ như `PublishedEvents` hoặc `Scenario` để kiểm tra hành vi sự kiện. **`ApplicationModules.verify()` và kiểm thử giao sự kiện phục vụ hai mục tiêu khác nhau; cả hai đều cần thiết** khi đánh giá chất lượng module.
+You can use `@ApplicationModuleTest` and utilities like `PublishedEvents` or `Scenario` to test event behavior. **`ApplicationModules.verify()` and event delivery tests serve two different purposes; both are necessary** when evaluating module quality.
 
-## 8. Named interface và độ tin cậy của application events
+## 8. Named interfaces and application event reliability
 
-Named interface **giải quyết ranh giới mã nguồn**, còn tính đáng tin cậy của event phụ thuộc vào transaction và hạ tầng giao nhận. Không nên nhầm hai nhóm này.
+Named interfaces **solve source code boundaries**, whereas event reliability depends on transactions and delivery infrastructure. Do not confuse these two groups.
 
 ~~~mermaid
 flowchart TD
-    Contract["orders::events<br/>API event được công bố"] --> Dependency["Dependency verification<br/>allowedDependencies"]
-    Contract --> Publish["Producer publish OrderPaid"]
-    Publish --> Commit["Transaction nguồn commit"]
-    Commit --> Registry["Publication Registry<br/>nếu đã cấu hình storage bền vững"]
-    Registry --> Listener["Consumer xử lý sau commit"]
-    Listener --> Outcome{"Thành công?"}
-    Outcome -->|"Có"| Done["Hoàn tất publication"]
-    Outcome -->|"Chưa"| Recovery["Publication tồn đọng<br/>retry/resubmit có kiểm soát"]
+    Contract["orders::events<br/>Exposed event API"] --> Dependency["Dependency verification<br/>allowedDependencies"]
+    Contract --> Publish["Producer publishes OrderPaid"]
+    Publish --> Commit["Source transaction commits"]
+    Commit --> Registry["Publication Registry<br/>if durable storage is configured"]
+    Registry --> Listener["Consumer processes after commit"]
+    Listener --> Outcome{"Succeeded?"}
+    Outcome -->|"Yes"| Done["Complete publication"]
+    Outcome -->|"Not yet"| Recovery["Pending publication<br/>controlled retry/resubmit"]
     Recovery --> Listener
 ~~~
 
-**Trục kiến trúc:** `@NamedInterface` và `allowedDependencies` quy định consumer được dùng kiểu `OrderPaid` ở đâu. Chúng không làm event tự động bất đồng bộ, tự tạo transaction mới, ghi message bền vững hay bảo đảm giao đúng một lần.
+**Architectural axis:** `@NamedInterface` and `allowedDependencies` govern where consumers may use the `OrderPaid` type. They do not make events automatically asynchronous, create new transactions, persist messages durably, or guarantee exactly-once delivery.
 
-**Trục vận hành:** sau khi producer phát event trong transaction, listener hậu commit có thể gặp lỗi dù dữ liệu nguồn đã commit. Khi dùng registry phù hợp và storage bền vững, ứng dụng có thể theo dõi publication chưa hoàn tất rồi tổ chức resubmit. Consumer phải idempotent vì một event có thể được giao lại sau crash hoặc retry.
+**Operational axis:** after a producer publishes an event inside a transaction, a post-commit listener may fail even though source data already committed. When using an appropriate registry and durable storage, the application can track incomplete publications and organize resubmissions. Consumers must be idempotent because an event may be redelivered after a crash or retry.
 
-| Câu hỏi | Cơ chế cần xét |
+| Question | Mechanism to evaluate |
 | --- | --- |
-| Consumer có được import `OrderPaid`? | Named interface, allowed dependencies và verify |
-| Listener chạy trước hay sau commit? | `@EventListener`, `@TransactionalEventListener`, `@ApplicationModuleListener` |
-| Sau commit JVM dừng thì công việc còn dấu vết không? | Event Publication Registry với persistence và cấu hình phù hợp |
-| Giao lại event có cộng điểm hai lần không? | Idempotency, khóa duy nhất và transaction consumer |
-| Event tồn đọng có bị bỏ quên không? | Log, metric, cảnh báo, quy trình retry/resubmit |
+| May the consumer import `OrderPaid`? | Named interface, allowed dependencies, and `verify` |
+| Does the listener run before or after commit? | `@EventListener`, `@TransactionalEventListener`, `@ApplicationModuleListener` |
+| If the JVM stops after commit, does a record of the work remain? | Event Publication Registry with appropriate persistence and configuration |
+| Does redelivering the event award points twice? | Idempotency, unique constraints, and consumer transaction |
+| Can pending events be forgotten? | Logs, metrics, alerts, retry/resubmit procedures |
 
-Bởi vậy `orders::events` là một **hợp đồng** chứ không phải một **kênh vận chuyển message**. Cùng contract có thể được consumer đồng bộ hoặc hậu commit sử dụng theo nhu cầu, nhưng nên có quy ước thống nhất để tránh side effect chạy trước khi trạng thái nguồn được commit.
+Thus `orders::events` is a **contract**, not a **message transport channel**. The same contract can be used by synchronous or post-commit consumers as needed, though consistent conventions help avoid side effects running before source state commits.
 
-## 9. Quản trị thay đổi named interface
+## 9. Governing changes to named interfaces
 
-Khi nhiều consumer cùng dựa vào `orders::events`, mọi thay đổi contract có thể lan đến các module còn lại. Named interface giúp nhìn rõ nơi tạo phụ thuộc, nhưng không làm mọi thay đổi đều tương thích.
+When multiple consumers rely on `orders::events`, any contract change can ripple across the remaining modules. Named interfaces make dependency sites visible, yet do not make every change compatible.
 
-### Các kiểu thay đổi thường gặp
+### Common types of changes
 
-| Thay đổi | Rủi ro | Cách xử lý |
+| Change | Risk | How to handle |
 | --- | --- | --- |
-| Thêm `OrderRefunded` vào `orders.events` | Mở rộng public API và cần mô tả rõ ngữ nghĩa | Review schema, event semantics và test contract |
-| Thêm thành phần vào Java `record OrderPaid` | Constructor/accessor hoặc code biên dịch của consumer có thể cần cập nhật | Sửa producer và các consumer tương ứng; đánh giá tương thích |
-| Đổi ý nghĩa `OrderPaid` thành “đã gửi yêu cầu thanh toán” | Consumer có thể cộng điểm dù chưa thanh toán thành công | Không thay đổi ngữ nghĩa im lặng; định nghĩa event khác đúng mốc |
-| Di chuyển `OrderPaid` sang `orders.internal` | Các consumer đang dùng contract mất quyền phụ thuộc | Giữ API hợp lệ hoặc lập kế hoạch migration |
-| Công bố cả `orders.internal` để tắt lỗi verify | Làm lộ toàn bộ chi tiết triển khai | Chỉ công bố đúng kiểu có mục đích |
-| Xóa `orders::events` | Phá mọi module đang được phép phụ thuộc named interface này | Đánh giá consumer, thay thế/migrate trước khi xóa |
+| Adding `OrderRefunded` to `orders.events` | Expands public API and needs clear semantics | Review schema, event semantics, and contract tests |
+| Adding a component to Java `record OrderPaid` | Consumer constructors/accessors or compiled code may need updates | Update producer and affected consumers; assess compatibility |
+| Changing the meaning of `OrderPaid` to "payment request sent" | Consumers may award points before payment actually succeeds | Do not silently change semantics; define another event for that milestone |
+| Moving `OrderPaid` to `orders.internal` | Consumers using the contract lose dependency permission | Keep valid API or plan a migration |
+| Exposing all of `orders.internal` to silence a verify error | Leaks all implementation details | Expose only purposeful types |
+| Deleting `orders::events` | Breaks every module permitted to depend on this named interface | Assess consumers and replace/migrate before deletion |
 
-Đối với modular monolith biên dịch chung, lỗi contract thường xuất hiện khi build; nhưng thay đổi ý nghĩa nghiệp vụ có thể không có lỗi biên dịch. Vì vậy ngoài test cấu trúc, cần những test diễn đạt **khi nào OrderPaid hợp lệ** và **consumer phản ứng ra sao**.
+For a jointly compiled modular monolith, contract breaks usually surface at build time; however, changes in business meaning can pass compilation without errors. Therefore, alongside structural tests, you need tests expressing **when `OrderPaid` is valid** and **how consumers react**.
 
-### Đừng thiết kế named interface quá rộng
+### Do not make named interfaces too broad
 
-Nếu bạn tạo:
+If you create:
 
 ~~~text
 orders.api
@@ -444,101 +444,101 @@ orders.api
 └── PaymentGatewayClient.java
 ~~~
 
-rồi công bố toàn bộ `orders::api`, module nhận có thể phụ thuộc vào quá nhiều chi tiết của `orders`. Thiết kế này hợp lệ về mặt công bố nhưng làm yếu khả năng thay đổi độc lập. **Không nên lấy “được verify” làm thước đo duy nhất của thiết kế tốt**: cần xem việc công bố đó có thực sự cần cho consumer không.
+and expose the entire `orders::api`, receiving modules may end up depending on too many details of `orders`. This design is valid in terms of exposure yet weakens independent evolvability. **Do not treat "passing verify" as the sole measure of good design**: ask whether exposing that type is truly needed by consumers.
 
-Có thể tách rõ `events` cho fact đã xảy ra, `queries` cho API đọc, và `spi` cho điểm mở rộng. Mỗi nhóm có vòng đời thay đổi và tập consumer riêng. Tuy nhiên cũng không nên tạo hàng chục interface chỉ vì có thể; bắt đầu với một ranh giới rõ nhu cầu thực tế rồi tách khi có lý do nghiệp vụ.
+You can cleanly separate `events` for facts that occurred, `queries` for read APIs, and `spi` for extension points. Each group has its own change lifecycle and set of consumers. However, do not create dozens of interfaces just because you can; start with a boundary matching real needs and split further when business reasons arise.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common misconceptions
 
-**Nhầm lẫn 1: `public record` đồng nghĩa public API của module.** `public` là mức truy cập Java. Một kiểu trong package con chưa được công bố có thể vẫn là nội bộ theo Spring Modulith. Muốn dùng qua module boundary, công bố package hoặc kiểu bằng cơ chế được framework hỗ trợ và kiểm tra lại.
+**Misconception 1: `public record` automatically means a module public API.** `public` is a Java visibility level. A type in an unexposed sub-package can still be internal to Spring Modulith. To use it across module boundaries, expose the package or type with a framework-supported mechanism and verify it.
 
-**Nhầm lẫn 2: Đặt tên package `events` là Spring Modulith tự nhận.** Tên folder chỉ tổ chức code; annotation và cấu trúc API mới giúp công bố ý định. Với ví dụ đang học, dùng `orders.events/package-info.java` chứa `@NamedInterface("events")`.
+**Misconception 2: Naming a package `events` makes Spring Modulith recognize it automatically.** Folder names only organize code; annotations and API structure declare intent. For the example being studied, use `orders.events/package-info.java` containing `@NamedInterface("events")`.
 
-**Nhầm lẫn 3: Named interface là Java `interface` phải có implementation.** Không. Đây là bề mặt API gồm các kiểu Java, có thể là record sự kiện hoặc DTO.
+**Misconception 3: A named interface is a Java `interface` requiring an implementation.** No. It is an API surface composed of Java types, which can be event records or DTOs.
 
-**Nhầm lẫn 4: Có `@NamedInterface` thì tự hạn chế mọi consumer.** Không. Named interface công bố API ở phía module sở hữu; muốn quy định consumer chỉ được phụ thuộc `orders::events`, dùng `allowedDependencies` và kiểm thử kiến trúc.
+**Misconception 4: Having `@NamedInterface` automatically restricts all consumers.** No. A named interface exposes an API on the owning module's side; to restrict a consumer so it can only depend on `orders::events`, use `allowedDependencies` and architectural tests.
 
-**Nhầm lẫn 5: Kiểm tra verify thay thế cho test business.** Không. Verify cho biết quan hệ phụ thuộc có phù hợp; nó không biết listener đã cộng điểm đúng, transaction rollback hay event bị giao hai lần.
+**Misconception 5: Running verify replaces business tests.** No. Verify checks whether dependency relationships are compliant; it does not know whether a listener awarded points properly, rolled back a transaction, or received an event twice.
 
-**Nhầm lẫn 6: Named interface là một broker/topic.** Không. Một package named interface không có hàng đợi, offset hay cơ chế phát lại. Khi cần giao event sau commit đáng tin cậy, học riêng transaction listener, publication registry, retry và idempotency.
+**Misconception 6: A named interface is a broker/topic.** No. A named interface package has no queue, offset, or replay mechanism. When reliable post-commit event delivery is required, study transactional listeners, the publication registry, retries, and idempotency separately.
 
-**Nhầm lẫn 7: Chỉ cần import contract là không còn coupling.** Vẫn có coupling với tên, field và ý nghĩa `OrderPaid`. Mục tiêu là làm **phụ thuộc có chủ đích, nhỏ và ổn định**, không phải loại bỏ mọi phụ thuộc.
+**Misconception 7: Importing only contracts eliminates all coupling.** Coupling to the name, fields, and semantics of `OrderPaid` still exists. The goal is making **dependencies intentional, small, and stable**, not removing every dependency.
 
-**Nhầm lẫn 8: Cứ bật quyền phụ thuộc rộng để test xanh.** Khi verify thất bại, phải xác định import nào sai và chọn sửa code hoặc công bố API phù hợp. Mở toàn bộ module chỉ che giấu vấn đề kiến trúc.
+**Misconception 8: Opening broad dependency permissions just to make tests pass.** When verify fails, identify which import is wrong and choose between fixing the code or exposing an appropriate API. Opening an entire module merely hides architectural problems.
 
-## 11. Bài thực hành có hướng dẫn
+## 11. Guided hands-on exercise
 
-### Đề bài
+### Problem statement
 
-Một ứng dụng bán vé có module `payments`, `tickets` và `notifications`. Sau khi ghi nhận thanh toán thành công, `payments` phát `PaymentCompleted`. `tickets` cần phát hành vé, còn `notifications` tạo yêu cầu gửi email. Không module nào được import repository nội bộ của `payments`.
+A ticketing application has `payments`, `tickets`, and `notifications` modules. After recording a successful payment, `payments` publishes `PaymentCompleted`. `tickets` needs to issue tickets, while `notifications` creates an email-sending request. Neither module may import internal repositories of `payments`.
 
-**Mục tiêu:** thiết lập named interface **`payments::events`** và chỉ cho phép hai consumer phụ thuộc vào hợp đồng đó.
+**Goal:** establish the named interface **`payments::events`** and allow the two consumers to depend only on that contract.
 
-### Các bước triển khai
+### Implementation steps
 
-1. **Thiết kế module:** tạo các package gốc `com.example.ticketing.payments`, `com.example.ticketing.tickets`, `com.example.ticketing.notifications`.
-2. **Công bố sự kiện:** tạo `payments.events.PaymentCompleted` với `eventId`, `reservationId`, `paymentId`, `occurredAt`.
-3. **Khai báo named interface:** thêm `@NamedInterface("events")` trong `payments.events/package-info.java`.
-4. **Ràng buộc consumer:** thêm `@ApplicationModule(allowedDependencies = "payments::events")` vào `tickets/package-info.java` và `notifications/package-info.java`.
-5. **Viết publisher:** khi thanh toán thật sự chuyển trạng thái mới, phát `PaymentCompleted` bằng `ApplicationEventPublisher` trong transaction thích hợp.
-6. **Viết listener:** hai consumer dùng `@ApplicationModuleListener` để tạo phản ứng độc lập, không import `payments.internal`.
-7. **Kiểm tra cấu trúc:** chạy `ApplicationModules.of(TicketingApplication.class).verify()`; sửa những phụ thuộc vượt ranh giới.
-8. **Thử lỗi:** cố ý import một repository nội bộ từ consumer và quan sát lỗi verify; xóa import sai rồi kiểm tra PASS.
-9. **Kiểm tra hành vi:** tạo test sau commit, rollback và nhận trùng; dùng storage/registry phù hợp nếu bài thực hành triển khai khôi phục publication.
-10. **Quan sát:** ghi log với `eventId`, tên consumer và trạng thái xử lý; phân biệt lỗi phụ thuộc cấu trúc với lỗi runtime listener.
+1. **Design modules:** create root packages `com.example.ticketing.payments`, `com.example.ticketing.tickets`, and `com.example.ticketing.notifications`.
+2. **Expose event:** create `payments.events.PaymentCompleted` with `eventId`, `reservationId`, `paymentId`, and `occurredAt`.
+3. **Declare named interface:** add `@NamedInterface("events")` in `payments.events/package-info.java`.
+4. **Constrain consumers:** add `@ApplicationModule(allowedDependencies = "payments::events")` to `tickets/package-info.java` and `notifications/package-info.java`.
+5. **Write producer:** when a payment genuinely transitions to its new state, publish `PaymentCompleted` with `ApplicationEventPublisher` inside an appropriate transaction.
+6. **Write listeners:** both consumers use `@ApplicationModuleListener` to react independently, without importing `payments.internal`.
+7. **Verify structure:** run `ApplicationModules.of(TicketingApplication.class).verify()`; fix any dependencies crossing boundaries.
+8. **Test failure:** intentionally import an internal repository from a consumer and observe the verify error; remove the invalid import and verify PASS.
+9. **Test behavior:** write tests for post-commit, rollback, and duplicate delivery; use appropriate storage/registry if the exercise implements publication recovery.
+10. **Observe:** log `eventId`, consumer name, and processing status; distinguish structural dependency errors from runtime listener errors.
 
-### Tiêu chí chấm bài
+### Grading criteria
 
-| Tiêu chí | Đạt khi |
+| Criterion | Passing condition |
 | --- | --- |
-| **Ranh giới module** | `payments` không import tickets/notifications; consumer không import internal của payments |
-| **Named interface** | `payments::events` công bố được contract và chỉ contract cần thiết |
-| **Allowed dependencies** | Consumer chỉ kê đúng interface cần phụ thuộc |
-| **Verify** | Cấu trúc hợp lệ PASS; cố ý tạo phụ thuộc sai có thể tái hiện lỗi |
-| **Event semantics** | `PaymentCompleted` phản ánh thanh toán đã được ghi nhận, không phải yêu cầu thanh toán |
-| **Transaction** | Listener hậu commit không tạo tác dụng phụ khi transaction nguồn rollback |
-| **Idempotency** | Nhận lại cùng một event không phát hành trùng vé |
-| **Quan sát** | Có thể tìm transaction/eventId bị lỗi và biết consumer nào chưa hoàn tất |
+| **Module boundaries** | `payments` does not import `tickets`/`notifications`; consumers do not import `payments`'s internals |
+| **Named interface** | `payments::events` exposes the contract and only the necessary contract |
+| **Allowed dependencies** | Consumers list only the exact interfaces they need to depend on |
+| **Verify** | Valid structure PASSES; intentionally introducing an invalid dependency reproduces the error |
+| **Event semantics** | `PaymentCompleted` reflects a recorded payment, not a payment request |
+| **Transaction** | Post-commit listeners produce no side effects when the source transaction rolls back |
+| **Idempotency** | Receiving the same event again does not issue duplicate tickets |
+| **Observability** | Failed transactions/`eventId`s can be located and incomplete consumers identified |
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-**Câu 1. Vì sao `OrderPaid` là `public record` mà `loyalty` vẫn có thể vi phạm module boundary khi import?**
+**Question 1. Why can `loyalty` still violate module boundaries when importing `OrderPaid` even though it is a `public record`?**
 
-Vì Java `public` và API module là hai quy tắc khác nhau. Nếu record nằm trong subpackage nội bộ chưa công bố, nó chưa nằm trong interface mà Spring Modulith cho phép consumer sử dụng.
+Because Java `public` and module API rules are two different things. If the record resides in an unexposed internal sub-package, it is not yet part of the interface Spring Modulith allows consumers to use.
 
-**Câu 2. Khi nào nên dùng named interface thay vì đặt record vào package gốc module?**
+**Question 2. When should you use a named interface instead of placing a record in the module's root package?**
 
-Khi muốn phân nhóm một phần API riêng, như các event ở `orders.events`, và chỉ công bố nhóm đó với tên rõ ràng. Với module rất nhỏ và một ít kiểu API, đặt trong package gốc có thể đủ; named interface hữu ích khi API mở rộng và cần quyền phụ thuộc chi tiết.
+When you want to group a dedicated portion of the API, such as events in `orders.events`, and expose only that group under a clear name. For a very small module with just a few API types, placing them in the root package may suffice; named interfaces become helpful as the API grows and finer dependency permissions are needed.
 
-**Câu 3. `orders::events` có thể đảm bảo mọi listener chạy sau commit không?**
+**Question 3. Can `orders::events` guarantee every listener runs after commit?**
 
-Không. Nó là định danh bề mặt API, không quyết định thời điểm listener. Sau commit phải được chọn bằng listener giao dịch như `@TransactionalEventListener` hoặc cơ chế của `@ApplicationModuleListener`.
+No. It is an API surface identifier, not a listener timing setting. Post-commit execution must be chosen via a transactional listener such as `@TransactionalEventListener` or the semantics of `@ApplicationModuleListener`.
 
-**Câu 4. Vì sao vẫn cần `allowedDependencies` khi đã khai báo `@NamedInterface`?**
+**Question 4. Why is `allowedDependencies` still needed once `@NamedInterface` is declared?**
 
-Vì một bên định nghĩa **phần API có thể được sử dụng**, còn bên kia định nghĩa **phần API module consumer thực sự được phép phụ thuộc**. Kết hợp hai phía sẽ làm rõ và kiểm tra được ý định kiến trúc.
+Because one side defines **which API slice can be used**, whereas the other defines **which API slice a consuming module is actually permitted to depend on**. Combining both sides makes architectural intent explicit and verifiable.
 
-**Câu 5. Có thể bỏ thử nghiệm nhận trùng chỉ vì application module verify PASS không?**
+**Question 5. Can duplicate-delivery testing be skipped just because application module verification PASSES?**
 
-Không. Verify kiểm tra phụ thuộc tĩnh. Consumer vẫn có thể gặp lỗi sau commit, nhận lại event và nhân đôi tác dụng nếu không có idempotency.
+No. Verify checks static dependencies. A consumer can still fail after commit, receive the event again, and duplicate effects if idempotency is missing.
 
-## 12. Checklist áp dụng vào dự án thật
+## 12. Production application checklist
 
-- [ ] Xác định module nào **sở hữu sự kiện** và thời điểm nghiệp vụ làm event hợp lệ.
-- [ ] Phân biệt package gốc public API với subpackage internal theo quy ước ứng dụng.
-- [ ] Tạo package chuyên biệt cho event contract cần công bố.
-- [ ] Thêm đúng `package-info.java` với `@NamedInterface("events")`.
-- [ ] Chỉ đặt kiểu `public` cần thiết trong named interface.
-- [ ] Consumer import event contract, không import JPA entity/repository nội bộ của producer.
-- [ ] Cân nhắc `@ApplicationModule(allowedDependencies = "orders::events")` để hạn chế phụ thuộc.
-- [ ] Chạy `ApplicationModules.verify()` trong bộ test kiến trúc.
-- [ ] Kiểm tra ít nhất một trường hợp vi phạm boundary phải FAIL.
-- [ ] Kiểm thử riêng transaction, after commit, retry/idempotency và publication registry khi nghiệp vụ yêu cầu.
-- [ ] Review thay đổi field/ý nghĩa của event như thay đổi hợp đồng API giữa các module.
-- [ ] Có log, metric và cách truy vết `eventId` cho những consumer xử lý sau commit.
+- [ ] Identify which module **owns the event** and the business point at which the event becomes valid.
+- [ ] Distinguish the root public API package from internal sub-packages per application conventions.
+- [ ] Create a dedicated package for event contracts to expose.
+- [ ] Add `package-info.java` properly with `@NamedInterface("events")`.
+- [ ] Place only necessary `public` types inside the named interface.
+- [ ] Consumers import event contracts, not internal JPA entities/repositories of the producer.
+- [ ] Consider `@ApplicationModule(allowedDependencies = "orders::events")` to constrain dependencies.
+- [ ] Run `ApplicationModules.verify()` in the architectural test suite.
+- [ ] Verify that at least one boundary violation case FAILS.
+- [ ] Separately test transactions, post-commit timing, retries/idempotency, and the publication registry when required by the business.
+- [ ] Review changes to event fields/semantics as inter-module API contract changes.
+- [ ] Maintain logs, metrics, and `eventId` tracing for post-commit consumers.
 
-## Ghi nhớ
+## Takeaways
 
-**Named interface** trong Spring Modulith là cách công bố một phần **API của application module** bằng tên rõ ràng. Với `@NamedInterface("events")` trong `orders.events/package-info.java`, module `orders` có thể cho phép `loyalty` và `notifications` sử dụng `OrderPaid` mà vẫn giữ `orders.internal` ở phía sau ranh giới. Dùng `@ApplicationModule(allowedDependencies = "orders::events")` ở module nhận và `ApplicationModules.verify()` để ràng buộc, kiểm chứng thiết kế.
+A **named interface** in Spring Modulith is a way to expose a portion of an **application module's API** with an explicit name. With `@NamedInterface("events")` in `orders.events/package-info.java`, the `orders` module can let `loyalty` and `notifications` use `OrderPaid` while keeping `orders.internal` behind the boundary. Use `@ApplicationModule(allowedDependencies = "orders::events")` on receiving modules and `ApplicationModules.verify()` to constrain and verify the design.
 
-Named interface bảo vệ **quan hệ phụ thuộc giữa các module**; việc xử lý sự kiện đáng tin cậy vẫn cần chọn listener đúng thời điểm, quản lý transaction, event publication registry, retry, idempotency, kiểm thử và khả năng quan sát. Đây là hai phần bổ trợ để một hệ thống modular monolith vừa mở rộng chức năng mà ít phụ thuộc, vừa giải quyết tốt các lỗi sau commit.
+Named interfaces protect **dependency relationships between modules**; reliable event processing still requires choosing listeners with the right timing, managing transactions, the event publication registry, retries, idempotency, testing, and observability. These are two complementary halves so a modular monolith can both expand features with low coupling and handle post-commit failures cleanly.

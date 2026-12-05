@@ -1,130 +1,130 @@
-# Tạo Advisor kiểm soát ngân sách hoặc chọn bộ nhớ theo yêu cầu
+# Creating an Advisor to Control Budget or Select Memory per Request
 
-Trong ứng dụng Spring AI, cùng một ChatClient có thể phục vụ nhiều lượt hội thoại với mục đích rất khác nhau. Một câu “Xin chào” không cần nạp hàng chục Message và tài liệu RAG; câu “Hãy đối chiếu quyết định thiết kế tuần trước” có thể cần lịch sử và ký ức ngữ nghĩa rộng hơn. Nếu ứng dụng dùng **một cấu hình ngữ cảnh cố định** cho mọi yêu cầu, chi phí token dễ tăng, câu trả lời bị nhiễu hoặc dữ liệu từ nguồn không cần thiết được chuyển tới mô hình.
+In a Spring AI application, the same ChatClient can serve many conversation turns with very different purposes. A simple “Hello” does not need dozens of Messages and RAG documents loaded; a question like “Compare last week's design decision” may need broader history and semantic memory. If the application uses **a single fixed context configuration** for every request, token costs rise easily, answers get noisy, or data from unnecessary sources is sent to the model.
 
-**Advisor tùy biến** cho phép can thiệp vào chuỗi xử lý của **ChatClient** để áp dụng một chính sách thống nhất: từ chối request vượt ngân sách, chọn phạm vi đọc bộ nhớ, giới hạn retrieval, đưa ra metric và quyết định khi nào nên hỏi người dùng thay vì mở rộng ngữ cảnh. Nhưng Advisor **không tự sinh ra token budget thực** hay **tự phân quyền dữ liệu**. Muốn an toàn, ta phải phân biệt mức giới hạn ước lượng với số token chính xác, phạm vi lưu trữ với phạm vi được phép đọc, và chính sách có thể thay đổi theo request với trạng thái dùng chung.
+A **custom Advisor** lets you intervene in the **ChatClient** processing chain to enforce a unified policy: reject over-budget requests, choose memory read scope, limit retrieval, emit metrics, and decide when to ask the user instead of expanding context. However, an Advisor **neither enforces an exact token budget by itself** nor **performs data authorization on its own**. To stay safe, you must distinguish estimated bounds from exact token counts, storage scope from authorized read scope, and per-request varying policy from shared state.
 
-Bài học thuộc chương **Tùy biến Advisor** của module **SPRING_AI_MEMORY_ADVISORS**. Chúng ta sẽ xây một **CallAdvisor + StreamAdvisor kiểm tra kích thước Prompt**, tích hợp MessageChatMemoryAdvisor, phân tích cách chọn bộ nhớ theo request, đưa ra hướng cập nhật với Session Memory 2.1 và kết nối Vector Store/RAG. Các ví dụ đi cùng thử nghiệm cho quyền riêng tư, chi phí, tính nhất quán, streaming và nhiều người dùng đồng thời.
+This lesson belongs to the **Advisor Customization** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. We will build a **CallAdvisor + StreamAdvisor checking Prompt size**, integrate MessageChatMemoryAdvisor, analyze per-request memory selection, outline updates for Session Memory 2.1, and connect Vector Store/RAG. Examples include tests for privacy, cost, consistency, streaming, and concurrent users.
 
-> **Phạm vi phiên bản:** Mẫu CallAdvisor, StreamAdvisor, ChatClientRequest và ChatClientResponse ở đây áp dụng cho dòng API Spring AI 1.0+ có các giao diện đó. Từ Spring AI **2.1.0**, ChatMemory, ChatMemoryRepository và MessageChatMemoryAdvisor được đánh dấu deprecated để chuyển sang **Session Memory**; VectorStoreChatMemoryAdvisor vẫn được hỗ trợ. Vì vậy cần chốt phiên bản dependency và chạy integration test trước khi dùng mã trong production.
+> **Version scope:** The CallAdvisor, StreamAdvisor, ChatClientRequest, and ChatClientResponse examples here apply to Spring AI 1.0+ API lines offering these interfaces. Starting in Spring AI **2.1.0**, ChatMemory, ChatMemoryRepository, and MessageChatMemoryAdvisor are marked deprecated in favor of **Session Memory**; VectorStoreChatMemoryAdvisor remains supported. Pin your dependency version and run integration tests before using this code in production.
 
-## 1. Khi nào nên viết Advisor tùy biến?
+## 1. When Should You Write a Custom Advisor?
 
-Spring AI đã có nhiều Advisor thông dụng: MessageChatMemoryAdvisor, VectorStoreChatMemoryAdvisor, QuestionAnswerAdvisor, RetrievalAugmentationAdvisor và các Advisor phục vụ session. Không nên viết lại chúng nếu chỉ cần cấu hình mặc định.
+Spring AI already provides common Advisors: MessageChatMemoryAdvisor, VectorStoreChatMemoryAdvisor, QuestionAnswerAdvisor, RetrievalAugmentationAdvisor, and session Advisors. Do not rewrite them if default configuration suffices.
 
-Một Advisor tùy biến phù hợp khi cần quy tắc **cắt ngang nhiều lời gọi**, ví dụ:
+A custom Advisor fits when a rule **cuts across many calls**, for example:
 
-| Nhu cầu | Có nên dùng Advisor tùy biến? | Giới hạn phải hiểu |
+| Need | Should you use a custom Advisor? | Limits to understand |
 | --- | --- | --- |
-| Từ chối Prompt quá lớn trước khi gửi tới ChatModel | Có; dễ áp dụng chung cho call/stream | Cần đếm đúng token thực nếu muốn cam kết theo token |
-| Áp dụng hạn mức mặc định theo nhóm user/tenant | Có thể | Phải lấy quyền từ server, không tin cấu hình do client tự khai |
-| Theo dõi token/chi phí và loại request | Có thể kết hợp Advisor và telemetry | Usage thực tế chỉ biết sau lời gọi, có thể thiếu ở một số stream |
-| Chọn cửa sổ lịch sử ngắn hoặc dài | Có, hoặc cấu hình Session Memory theo request | Phải xét API bộ nhớ hỗ trợ policy runtime |
-| Chọn kho memory in-memory/JDBC cho từng request | Nên cân nhắc service/router có kiểm soát | Không được làm thay đổi trạng thái mutable của một Advisor singleton |
-| Chọn topK theo loại câu hỏi RAG | Có thể điều phối bằng Advisor/param được hỗ trợ | topK không bằng ngân sách token hay kiểm tra quyền |
-| Giới hạn số lượt gọi tool | Nên dùng cơ chế tool-call limits chuyên dụng trước | Memory Advisor không thay thế giới hạn thực thi tool |
-| Phân quyền conversation ID hoặc Document | Thực thi tại tầng nghiệp vụ/repository; Advisor có thể kiểm tra thêm | Không được xem Prompt là ranh giới bảo mật |
+| Reject an oversized Prompt before sending to ChatModel | Yes; easy to apply consistently to call/stream | Must count real tokens accurately if guaranteeing by tokens |
+| Apply default limits per user/tenant group | Possible | Must derive permissions server-side, never trust client-supplied config |
+| Track tokens/cost and request type | Can combine Advisor and telemetry | Actual usage is only known after the call and may be missing on some streams |
+| Choose a short or long history window | Yes, or configure Session Memory per request | Must consider memory APIs that support runtime policy |
+| Choose in-memory/JDBC store per request | Consider a controlled service/router | Must never mutate shared state on a singleton Advisor |
+| Choose topK by RAG question type | Can coordinate via supported Advisors/params | topK is neither a token budget nor a permission check |
+| Limit tool call rounds | Prefer dedicated tool-call limit mechanisms first | A Memory Advisor does not replace tool execution limits |
+| Authorize conversation ID or Document | Enforce at business/repository layer; Advisor can double-check | Never treat the Prompt as a security boundary |
 
-**Quy tắc ưu tiên:** dùng tính năng chuẩn trước; viết Advisor khi có **chính sách xử lý request** cần tái sử dụng, cần audit/metric hoặc cần điều phối các thành phần khác.
+**Priority rule:** use standard features first; write an Advisor when there is a **request-handling policy** that needs reuse, auditing/metrics, or coordination across other components.
 
-## 2. Nhìn đúng vị trí của Advisor trong ChatClient
+## 2. Seeing the Advisor's Proper Place in ChatClient
 
-Advisor là thành phần bao quanh lời gọi ChatModel. API Spring AI có các giao diện chính:
+An Advisor wraps the ChatModel invocation. The Spring AI API provides these core interfaces:
 
-- **CallAdvisor** và **CallAdvisorChain** cho lời gọi đồng bộ.
-- **StreamAdvisor** và **StreamAdvisorChain** cho streaming.
-- **ChatClientRequest** mang Prompt và context của lần gọi.
-- **ChatClientResponse** mang kết quả và context của chuỗi xử lý.
-- **getOrder()** quyết định thứ tự Advisor; số **nhỏ hơn** chạy trước ở chiều request.
-- **getName()** giúp định danh Advisor trong quan sát và kiểm thử.
+- **CallAdvisor** and **CallAdvisorChain** for synchronous calls.
+- **StreamAdvisor** and **StreamAdvisorChain** for streaming.
+- **ChatClientRequest** carrying the Prompt and call context.
+- **ChatClientResponse** carrying the result and chain context.
+- **getOrder()** determining Advisor ordering; **smaller** values run earlier on the request path.
+- **getName()** identifying the Advisor in observability and tests.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant A as Service đã xác thực
+    actor U as User
+    participant A as Authenticated Service
     participant C as ChatClient
     participant M as Memory Advisor
-    participant B as Budget Advisor tùy biến
+    participant B as Custom Budget Advisor
     participant L as ChatModel
 
-    U->>A: Hỏi trong thread T
-    A->>A: Kiểm tra tenant/user và chính sách
+    U->>A: Asks in thread T
+    A->>A: Verify tenant/user and policy
     A->>C: UserMessage + conversationId + profile
-    C->>M: Đọc lịch sử theo thread T
-    M->>B: Prompt đã tăng ngữ cảnh
-    B->>B: Kiểm tra giới hạn đã định
-    alt Trong giới hạn
-        B->>L: Cho phép request
+    C->>M: Read history for thread T
+    M->>B: Context-enriched Prompt
+    B->>B: Check configured limit
+    alt Within limit
+        B->>L: Allow request
         L-->>B: ChatResponse
         B-->>M: ChatClientResponse
-        M-->>C: Cập nhật memory theo hợp đồng
-        C-->>A: Câu trả lời
-    else Vượt giới hạn
-        B-->>M: Exception, không gọi ChatModel
-        M-->>C: Xử lý lỗi theo contract
-        C-->>A: Báo vượt giới hạn
+        M-->>C: Update memory per contract
+        C-->>A: Answer
+    else Over limit
+        B-->>M: Exception, skip ChatModel
+        M-->>C: Handle error per contract
+        C-->>A: Report limit exceeded
     end
 ~~~
 
-Đây là **sơ đồ khái niệm** với Memory Advisor nằm trước Budget Advisor. Không phải mọi Advisor đều xây Prompt theo cách giống nhau; cần kiểm tra getOrder thực tế và những phần dữ liệu xuất hiện ở thời điểm kiểm tra.
+This is a **conceptual diagram** with Memory Advisor positioned before Budget Advisor. Not all Advisors build the Prompt the same way; verify actual `getOrder` values and which data is present at check time.
 
-### Vì sao thứ tự quan trọng?
+### Why Does Order Matter?
 
-Giả sử Budget Advisor kiểm tra câu hỏi “Xin chào” chỉ có 9 ký tự **trước** khi Memory Advisor tải 200 Message dài vào Prompt. Quyết định ngân sách của nó chỉ dựa vào câu hỏi thô, không đại diện cho ngữ cảnh mô hình thực sự nhận.
+Suppose Budget Advisor checks the question “Hello” at just 5 characters **before** Memory Advisor loads 200 long Messages into the Prompt. Its budget decision relies solely on the raw question, failing to reflect the context the model actually receives.
 
-Ngược lại, nếu đặt Budget Advisor **sau** Memory Advisor và Retrieval Advisor, nó có thể thấy những nội dung đã được bổ sung trước đó. Tuy nhiên, việc đọc ChatMemory hoặc tìm Vector Store có thể **đã tốn tài nguyên** trước khi budget chặn lời gọi mô hình.
+Conversely, placing Budget Advisor **after** Memory Advisor and Retrieval Advisor lets it see content added upstream. However, reading ChatMemory or querying Vector Store may **already have consumed resources** before the budget blocks the model call.
 
-Vì vậy có thể cần hai điểm kiểm tra:
+Thus two checkpoints may be needed:
 
-1. **Early gate:** kiểm tra quyền, quota, số request/phút và mức input cực lớn **trước** khi truy xuất memory/RAG.
-2. **Late gate:** kiểm tra Prompt sau khi các thành phần liên quan đã bổ sung ngữ cảnh, nhưng **trước** khi gửi tới ChatModel.
+1. **Early gate:** check permissions, quota, requests/minute, and egregiously huge inputs **before** retrieving memory/RAG.
+2. **Late gate:** inspect the Prompt after relevant components have added context, yet **before** sending to ChatModel.
 
-Một custom Advisor duy nhất không tự bao phủ được mọi chi phí nếu dữ liệu tiếp tục phát sinh ở những Advisor phía sau hoặc trong vòng lặp gọi tool.
+A single custom Advisor cannot automatically cover all costs if data keeps getting added by downstream Advisors or inside a tool-calling loop.
 
-## 3. Bốn loại ngân sách dễ bị nhầm
+## 3. Four Easily Confused Budget Types
 
-| Ngân sách | Đơn vị | Đặt ở đâu? | Giới hạn |
+| Budget | Unit | Where placed? | Limitation |
 | --- | --- | --- | --- |
-| **Kích thước input** | Ký tự/byte | API hoặc Advisor | Không đo chính xác token |
-| **Token Prompt** | Token theo tokenizer của model | Estimator hoặc tầng xây Prompt | Phải tính Message, tool schema, media, retrieval |
-| **Token output** | Token sinh tối đa | Model-specific ChatOptions | Không phải param tùy ý của Advisor |
-| **Ngân sách tiền/chi phí** | Đơn vị tiền, quota đã cấp | Quota service + usage meter | Giá theo model, vùng, cache, embedding/tool |
-| **Ngân sách retrieval** | topK, số đoạn, byte hoặc token | Retrieval Advisor/Vector Store | topK giới hạn Document, không giới hạn token |
-| **Ngân sách thời gian** | Deadline/timeout | HTTP, ChatModel, tool, Reactor | Timeout không hủy chắc chắn mọi side effect |
+| **Input size** | Characters/bytes | API or Advisor | Does not accurately measure tokens |
+| **Prompt tokens** | Tokens per model tokenizer | Estimator or Prompt builder layer | Must include Messages, tool schemas, media, retrieval |
+| **Output tokens** | Max generated tokens | Model-specific ChatOptions | Not an arbitrary Advisor param |
+| **Monetary/cost budget** | Currency, allocated quota | Quota service + usage meter | Pricing varies by model, region, caching, embeddings/tools |
+| **Retrieval budget** | topK, chunk count, bytes, or tokens | Retrieval Advisor/Vector Store | topK caps Documents, not tokens |
+| **Time budget** | Deadline/timeout | HTTP, ChatModel, tools, Reactor | Timeouts do not reliably cancel every side effect |
 
-Ở mức tối thiểu, một **Prompt hợp lệ** phải dành chỗ cho:
+At a minimum, a **valid Prompt** must leave room for:
 
 ~~~text
-Ngân sách cửa sổ ngữ cảnh của model
+Model context window budget
   = SystemMessage
-  + các Message từ ChatMemory/Session Memory
-  + UserMessage mới
-  + Document/đoạn RAG được chèn
-  + mô tả công cụ hoặc tool results
-  + overhead định dạng/role theo provider
-  + token dự phòng cho phản hồi
+  + Messages from ChatMemory/Session Memory
+  + New UserMessage
+  + Injected RAG Documents/chunks
+  + Tool descriptions or tool results
+  + Provider formatting/role overhead
+  + Reserved tokens for the response
 ~~~
 
-Nếu model có context window C, thiết kế có thể yêu cầu:
+If a model has context window C, a design might require:
 
 ~~~text
 estimatedInputTokens + reservedOutputTokens <= C - safetyMargin
 ~~~
 
-Đây là **bất đẳng thức thiết kế**. Nó chỉ có ý nghĩa khi estimate đủ thành phần, phù hợp model và tính đến overhead. Lấy độ dài String chia cho bốn không thể trở thành cam kết token chính xác cho mọi ngôn ngữ, model hoặc đầu vào đa phương thức.
+This is a **design inequality**. It is meaningful only when estimates cover all components, match the model, and include overhead. Dividing `String` length by four cannot become an exact token guarantee across all languages, models, or multimodal inputs.
 
-### Budget “trước request” và “sau request”
+### “Pre-Request” vs. “Post-Request” Budget
 
-**Trước lời gọi:** có thể ước lượng token/input, kiểm tra quota còn lại hoặc chặn yêu cầu vượt giới hạn.
+**Before the call:** estimate tokens/input, check remaining quota, or block over-limit requests.
 
-**Sau lời gọi:** ChatResponse có thể cung cấp usage thực tế và chi phí có thể được tính/đối soát. Usage sau lời gọi **không thể tự ngăn** request vừa hoàn tất tiêu tiền. Với quota tài chính chặt, cần **reserve quota trước**, finalize/rollback theo usage thực tế sau, cùng chính sách cho lỗi, streaming và retry.
+**After the call:** ChatResponse may supply actual usage and costs can be billed/reconciled. Post-call usage **cannot retroactively prevent** the just-completed request from spending money. For strict financial quotas, **reserve quota upfront** and finalize/roll back against actual usage afterward, with clear policies for errors, streaming, and retries.
 
-## 4. Thiết kế một custom Advisor kiểm tra ngân sách kích thước Prompt
+## 4. Designing a Custom Advisor Checking Prompt Size Budget
 
-Ta bắt đầu với giới hạn **ký tự của các Message dạng văn bản**. Đây là bước dễ hiểu, có tác dụng bảo vệ tối thiểu, nhưng **không được gọi nó là token budget chính xác**.
+We start with a **character limit across text Messages**. This is straightforward and gives baseline protection, yet **must never be called an exact token budget**.
 
-Chính sách minh họa:
+Illustrative policy:
 
 ~~~text
 Profile STRICT:
@@ -133,21 +133,21 @@ Profile STRICT:
 Profile STANDARD:
   maxPromptTextChars = 12_000
 
-Nếu thiếu profile:
-  Dùng STRICT (không tự nâng hạn mức)
+If profile missing:
+  Use STRICT (never auto-upgrade limit)
 
-Nếu profile lạ:
-  Từ chối (fail closed)
+If unknown profile:
+  Reject (fail closed)
 
-Nếu vượt giới hạn:
-  Không gọi nextCall / nextStream
+If limit exceeded:
+  Do not call nextCall / nextStream
 ~~~
 
-Giá trị profile phải được chọn bởi **server sau khi xác thực và phân quyền**. Nếu client được tự gửi profile STANDARD, một người có thể tự nâng ngân sách nếu không có bước kiểm tra quyền.
+The profile value must be selected by the **server after authentication and authorization**. If the client could submit `STANDARD` itself, a caller could raise their own budget unless an authorization step prevents it.
 
-### Cấu trúc Advisor
+### Advisor Structure
 
-Một custom Advisor triển khai **CallAdvisor và StreamAdvisor** để cùng chính sách hoạt động trên hai đường xử lý:
+A custom Advisor implements **CallAdvisor and StreamAdvisor** so the same policy applies to both execution paths:
 
 ~~~java
 import java.util.Objects;
@@ -179,8 +179,8 @@ public final class PromptCharacterBudgetAdvisor
 
     @Override
     public int getOrder() {
-        // Ví dụ: sau MessageChatMemoryAdvisor mặc định (+200)
-        // nhưng trước ToolCallingAdvisor mặc định (+300).
+        // Example: after default MessageChatMemoryAdvisor (+200)
+        // but before default ToolCallingAdvisor (+300).
         return Ordered.HIGHEST_PRECEDENCE + 250;
     }
 
@@ -218,7 +218,7 @@ public final class PromptCharacterBudgetAdvisor
         }
         else {
             throw new IllegalArgumentException(
-                    "Budget profile không hợp lệ");
+                    "Invalid budget profile");
         }
 
         long limit = switch (profile) {
@@ -235,9 +235,9 @@ public final class PromptCharacterBudgetAdvisor
                 .sum();
 
         if (chars > limit) {
-            // Không log nội dung Message hoặc token nhạy cảm.
+            // Never log Message contents or sensitive tokens.
             throw new PromptSizeExceededException(
-                    "Kích thước Prompt vượt chính sách");
+                    "Prompt size exceeds policy");
         }
     }
 
@@ -251,32 +251,32 @@ public final class PromptCharacterBudgetAdvisor
 }
 ~~~
 
-**Những giới hạn phải ghi rõ khi dùng mẫu này:**
+**Limitations to document explicitly when using this pattern:**
 
-- Chỉ cộng **ký tự trong Message.getText()**, không tính toàn bộ media, tool schema, overhead định dạng provider hay chi phí embedding.
-- Chỉ nhìn thấy **Prompt tại đúng vị trí order +250**. Nếu RAG chạy sau Advisor này hoặc tool output được thêm ở vòng lặp sau, phần đó chưa nằm trong phép đếm.
-- Không cắt bớt Message hay tạo Prompt mới; Advisor **chặn request** khi quá ngưỡng. Đây là chính sách minh họa, không phải bộ nén/compactor.
-- Một số Message có nội dung phi văn bản; kiểm tra riêng kích thước media, số tool definitions và payload khác.
-- Không sử dụng exception chung này làm thông báo HTTP lộ kích thước hoặc nội dung Prompt. Ánh xạ lỗi sang trạng thái API rõ ràng, ví dụ request too large, nhưng không đưa dữ liệu riêng tư ra log.
-- Với streaming, **Flux.defer** thực hiện kiểm tra lúc subscribe, tránh gọi nextStream khi đã bị chặn; nó không tự xử lý quota, retry hay idempotency.
+- Sums only **characters in `Message.getText()`**, excluding media, tool schemas, provider formatting overhead, and embedding costs.
+- Sees only the **Prompt at exact order `+250`**. If RAG runs after this Advisor or tool output is added in a subsequent round, that content is not yet included in the count.
+- Does not truncate Messages or build a new Prompt; the Advisor **blocks the request** when over threshold. This is an illustrative gate policy, not a compactor.
+- Some Messages contain non-text payloads; validate media sizes, tool definition counts, and other payloads separately.
+- Never turn this generic exception into an HTTP message exposing Prompt size or content. Map errors to clear API statuses like request too large without logging private data.
+- For streaming, **Flux.defer** performs the check at subscription time, avoiding `nextStream` when blocked; it does not handle quota, retries, or idempotency on its own.
 
-### Vì sao getOrder +250?
+### Why getOrder +250?
 
-Theo cấu hình mặc định trong tài liệu Spring AI 2.x, **MessageChatMemoryAdvisor** thường ở **HIGHEST_PRECEDENCE + 200**, còn **ToolCallingAdvisor** ở **+300**. Budget Advisor +250 được đặt **sau** bộ nhớ Message nhưng **trước** vòng tool, giúp kiểm tra phần lịch sử đã bổ sung ở lần gọi ban đầu.
+Per Spring AI 2.x default documentation, **MessageChatMemoryAdvisor** typically sits at **HIGHEST_PRECEDENCE + 200**, and **ToolCallingAdvisor** at **+300**. Budget Advisor `+250` sits **after** Message memory yet **before** the tool loop, inspecting the history added on the initial call.
 
-Tuy nhiên, nếu một Retrieval Advisor ở order **lớn hơn +250**, nó sẽ chạy sau budget gate và có thể bổ sung hàng nghìn ký tự tài liệu mà gate chưa thấy. Nếu dùng Session Memory 2.1, **SessionMemoryAdvisor** mặc định ở **+1000 bên trong vòng tool**, nên +250 cũng không nhìn thấy view lịch sử của session. **Không dùng getOrder +250 làm một bảo đảm token cap toàn diện** cho mọi cấu hình.
+However, if a Retrieval Advisor has an order **greater than +250**, it runs after the budget gate and can inject thousands of document characters unseen by the gate. With Session Memory 2.1, **SessionMemoryAdvisor** defaults to **+1000 inside the tool loop**, so `+250` also will not see the session history view. **Never treat `getOrder +250` as a comprehensive token cap guarantee** across all configurations.
 
-Nếu muốn budget gate có khả năng nhìn thấy Prompt cuối:
+To make a budget gate see the final Prompt:
 
-1. Quy định thứ tự tất cả Advisor liên quan trong dự án.
-2. Kiểm tra giá trị getOrder thực tế, không phụ thuộc thứ tự khai báo trong danh sách.
-3. Thử nghiệm với Memory/RAG/tool đều bật, chụp Prompt mà ChatModel stub nhận.
-4. Đặt gate hoặc cơ chế kiểm tra bổ sung ngay tại ranh giới trước ChatModel trong trường hợp cần.
-5. Không để một Advisor phía sau gate thêm dữ liệu vượt giới hạn mà không được kiểm tra lại.
+1. Specify the order of every relevant Advisor in the project.
+2. Check actual `getOrder` values rather than relying on list declaration order.
+3. Test with Memory/RAG/tools enabled and capture the Prompt received by a ChatModel stub.
+4. Place a gate or additional check right at the boundary before ChatModel when needed.
+5. Never allow an Advisor downstream of the gate to add unbounded data without re-checking.
 
-## 5. Tích hợp Budget Advisor với ChatMemory và ChatClient
+## 5. Integrating Budget Advisor with ChatMemory and ChatClient
 
-Một cấu hình demo với Spring AI ChatMemory API:
+A demo configuration using the Spring AI ChatMemory API:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -312,15 +312,15 @@ public class BudgetChatConfiguration {
 }
 ~~~
 
-Hệ thống production có thể dùng ChatMemoryRepository JDBC để lưu bền vững. Cần tính đến chi phí đọc/ghi và khả năng nhiều instance cùng xử lý một conversation.
+Production systems can use a JDBC `ChatMemoryRepository` for durable persistence. Account for read/write costs and the possibility of multiple instances handling the same conversation.
 
-Một lời gọi có **conversation ID** và **budget profile** riêng:
+A call with its own **conversation ID** and **budget profile**:
 
 ~~~java
 import org.springframework.ai.chat.memory.ChatMemory;
 
 String answer = chatClient.prompt()
-        .user("Hãy giải thích cách MessageChatMemoryAdvisor hoạt động.")
+        .user("Explain how MessageChatMemoryAdvisor works.")
         .advisors(spec -> spec
                 .param(
                         ChatMemory.CONVERSATION_ID,
@@ -332,39 +332,39 @@ String answer = chatClient.prompt()
         .content();
 ~~~
 
-**authorizedConversationId** phải là giá trị do tầng nghiệp vụ ánh xạ sau khi kiểm tra quyền tenant/user/thread. **STRICT** trong ví dụ là lựa chọn của server, không phải một trường mà người dùng tùy ý chỉnh để vượt quota.
+**authorizedConversationId** must be mapped by the business layer after checking tenant/user/thread permissions. **STRICT** in this example is a server choice, not a field users can freely alter to bypass quota.
 
-Cần nhớ: tham số trong **advisors(spec -> spec.param(...))** dùng cho Advisor, **khác** với biến template trong **user(spec -> spec.param(...))** hoặc tùy chọn model như max output tokens.
+Remember: parameters in **advisors(spec -> spec.param(...))** target Advisors, **unlike** template variables in **user(spec -> spec.param(...))** or model options like max output tokens.
 
-### Khi một ChatClient được dùng chung
+### When One ChatClient Is Shared
 
-Một ChatClient bean có thể phục vụ nhiều request đồng thời, nhưng Advisor không được đặt trường mutable kiểu:
+A single ChatClient bean can serve concurrent requests, so an Advisor must never hold mutable fields like:
 
 ~~~java
 private String currentConversationId;
 private long remainingTokens;
 ~~~
 
-rồi cập nhật trên mỗi lời gọi. Khi hai user gửi request song song, trường này có thể bị ghi đè và làm áp dụng sai quota hoặc memory.
+and update them per call. When two users send parallel requests, these fields get overwritten, applying the wrong quota or memory.
 
-Hãy giữ **policy theo request** trong context bất biến và giữ hạn mức/usage dùng chung trong một **quota service có transaction/atomic update**. Nếu nhiều instance cùng phục vụ một tenant, một biến AtomicLong trong một JVM cũng không đủ làm nguồn kiểm soát quota toàn hệ thống.
+Keep **per-request policy** in immutable context and keep shared limits/usage in a **quota service with transactional/atomic updates**. When multiple instances serve a tenant, even an `AtomicLong` inside one JVM cannot act as a system-wide quota source.
 
-## 6. Nâng từ kiểm tra ký tự sang kiểm soát token và tiền
+## 6. Upgrading from Character Checks to Token and Cost Controls
 
-Đối với giới hạn token thật, nên tách **quyết định chính sách** khỏi **cách ước lượng Prompt**. Có thể định nghĩa giao diện của ứng dụng:
+For real token limits, separate **policy decisions** from **Prompt estimation**. You can define an application interface:
 
 ~~~java
 import org.springframework.ai.chat.prompt.Prompt;
 
 public interface PromptTokenEstimator {
 
-    // Ước lượng theo provider/model đang dùng,
-    // tính cả Message, tool schema, media và retrieval cần thiết.
+    // Estimates per active provider/model,
+    // counting Messages, tool schemas, media, and required retrieval.
     long estimateInputTokens(Prompt prompt);
 }
 ~~~
 
-Một budget gate nâng cao có thể sử dụng:
+An enhanced budget gate can use:
 
 ~~~java
 long estimatedInput = estimator.estimateInputTokens(
@@ -379,109 +379,109 @@ long total = Math.addExact(
 
 if (total > policy.contextWindowTokens()) {
     throw new PromptBudgetExceededException(
-            "Không còn đủ ngân sách ngữ cảnh");
+            "Insufficient context budget");
 }
 ~~~
 
-Đây là **đoạn minh họa thuật toán**, không phải API token counting có sẵn tự động hoạt động với mọi ChatModel. Các biến estimator và policy cần do ứng dụng định nghĩa, gắn với model/provider và có test. Nếu model/adapter cung cấp API token count chính xác, ưu tiên dùng nó; nếu chỉ có estimator, giữ safety margin và hiệu chỉnh từ usage thực tế.
+This is an **algorithmic illustration**, not a built-in token-counting API that works automatically for every ChatModel. `estimator` and `policy` must be defined by the application, matched to the model/provider, and tested. If the model/adapter offers an exact token-count API, prefer it; if using an estimator, keep a safety margin and calibrate against real usage.
 
-### Ngân sách tổng hợp của một request
+### Composite Budget of a Request
 
 ~~~mermaid
 flowchart TD
-    API["API: actor đã xác thực"] --> EARLY["Early quota/rate gate"]
-    EARLY --> MEMORY["Memory Advisor nạp lịch sử"]
-    MEMORY --> RAG["Retrieval Advisor lấy Document được phép"]
-    RAG --> FINAL["Ước lượng Prompt đã tăng ngữ cảnh"]
-    FINAL --> CHECK{"Trong token/tiền budget?"}
-    CHECK -- "Không" --> POLICY["Rút gọn có kiểm soát hoặc từ chối"]
-    CHECK -- "Có" --> MODEL["ChatModel call/stream"]
-    MODEL --> USAGE["Đọc usage nếu có"]
-    USAGE --> SETTLE["Đối soát quota, metric, cost"]
+    API["API: authenticated actor"] --> EARLY["Early quota/rate gate"]
+    EARLY --> MEMORY["Memory Advisor loads history"]
+    MEMORY --> RAG["Retrieval Advisor fetches authorized Documents"]
+    RAG --> FINAL["Estimate context-enriched Prompt"]
+    FINAL --> CHECK{"Within token/cost budget?"}
+    CHECK -- "No" --> POLICY["Controlled compaction or reject"]
+    CHECK -- "Yes" --> MODEL["ChatModel call/stream"]
+    MODEL --> USAGE["Read usage if available"]
+    USAGE --> SETTLE["Reconcile quota, metrics, cost"]
 ~~~
 
-Nếu budget bị vượt, có thể **từ chối ngay**, **giảm số Document retrieval**, **chọn cửa sổ history ngắn hơn**, **tóm tắt có nguồn** hoặc **yêu cầu người dùng thu hẹp câu hỏi**. Không nên cắt bỏ nửa của một cặp ToolResponseMessage hay xóa SystemMessage quan trọng để đủ chỗ.
+When the budget is exceeded, you can **reject immediately**, **reduce retrieval Document count**, **pick a shorter history window**, **summarize with provenance**, or **ask the user to narrow the question**. Never slice half of a `ToolResponseMessage` pair or delete an essential `SystemMessage` just to make room.
 
-**Quota tiền khác budget Prompt:** token model, embedding, truy vấn Vector Store, tool bên ngoài, retry và cache có cách tính chi phí khác nhau. Một Advisor chặn Prompt quá lớn chưa tự thực hiện toàn bộ billing.
+**Monetary quota differs from Prompt budget:** model tokens, embeddings, Vector Store queries, external tools, retries, and caching each carry different pricing. An Advisor blocking oversized Prompts does not implement full billing on its own.
 
-## 7. Các lựa chọn khi vượt ngân sách
+## 7. Options When Budget Is Exceeded
 
-Một giải pháp có trách nhiệm không nên xử lý mọi trường hợp bằng việc cắt String thô.
+A responsible solution should not handle every overflow by crudely slicing Strings.
 
-| Chiến lược | Lợi ích | Rủi ro và điều kiện |
+| Strategy | Benefit | Risks and conditions |
 | --- | --- | --- |
-| Từ chối sớm | Không gọi model với Prompt vượt cap | UX cần giải thích rõ vì sao không xử lý |
-| Giảm topK RAG | Ít Document hơn | Có thể bỏ sót bằng chứng quan trọng |
-| Giảm độ dài chunk | Cắt bớt phần ít liên quan | Cắt mất phủ định/định nghĩa có thể đảo nghĩa |
-| Lọc nội dung trùng | Giảm token không cần thiết | Cần giữ thông tin nguồn và ngữ cảnh |
-| Chọn Message gần nhất | Phù hợp câu hỏi tiếp diễn ngắn | Mất dữ kiện cũ |
-| Tóm tắt history/compaction | Có thể giữ ý chính trong ít token | Tóm tắt có thể sai và có chi phí riêng |
-| Truy xuất ký ức ngữ nghĩa | Chỉ lấy dữ kiện gần nghĩa | Phải kiểm tra nguồn, quyền và tính hiện hành |
-| Chuyển sang model có context lớn | Giữ nhiều ngữ cảnh hơn | Có thể tăng chi phí và khác chính sách dữ liệu |
+| Reject early | Never calls model with over-cap Prompt | UX must clearly explain why it was not processed |
+| Reduce RAG topK | Fewer Documents | May miss crucial evidence |
+| Shorten chunk size | Trims less relevant text | Cutting negations/definitions can invert meaning |
+| Deduplicate content | Eliminates redundant tokens | Must preserve provenance and context |
+| Pick most recent Messages | Fits short follow-up questions | Loses older facts |
+| History summarization/compaction | Keeps key points in fewer tokens | Summaries can err and carry their own cost |
+| Semantic memory retrieval | Fetches only semantically close facts | Must verify provenance, permissions, and recency |
+| Switch to larger-context model | Holds more context | Can raise costs and alter data policies |
 
-Với **MessageWindowChatMemory**, giới hạn maxMessages là **số Message được giữ** và có thể có điều kiện giữ nguyên SystemMessage hoặc ranh giới lượt. Nó không đồng nghĩa giới hạn token. Không nên đổi maxMessages của một bean singleton ngay giữa request A và B để thay policy runtime.
+With **MessageWindowChatMemory**, `maxMessages` caps **the number of Messages retained** and may include rules preserving `SystemMessage` or turn boundaries. It does not equate to a token limit. Never mutate `maxMessages` on a shared singleton bean between request A and request B to fake a runtime policy.
 
-Trong Spring AI 2.1, Session Memory tách event log bền vững khỏi active view, nên dễ áp dụng **EventFilter/compaction** để chọn lượng lịch sử hiện ra ở từng lời gọi mà không bắt buộc xóa lịch sử gốc.
+In Spring AI 2.1, Session Memory separates the durable event log from the active view, making it easy to apply **EventFilter/compaction** to choose how much history enters each call without deleting underlying history.
 
-## 8. “Chọn bộ nhớ theo yêu cầu” thực chất gồm ba quyết định
+## 8. “Selecting Memory per Request” Actually Involves Three Decisions
 
-Cụm “chọn bộ nhớ” có thể chỉ ba vấn đề hoàn toàn khác nhau:
+The phrase “select memory” can refer to three completely distinct problems:
 
-| Quyết định | Câu hỏi | Ví dụ |
+| Decision | Question | Example |
 | --- | --- | --- |
-| **Chọn kho lưu** | Lưu/đọc ở đâu? | RAM, JDBC, Redis hoặc SessionRepository |
-| **Chọn phạm vi** | Dữ liệu của conversation/tenant nào được dùng? | Thread A được cấp quyền của user X |
-| **Chọn phần lịch sử đưa vào Prompt** | Đọc bao nhiêu Message, sự kiện hoặc tài liệu? | 5 lượt gần nhất, 10 lượt hoặc ký ức ngữ nghĩa liên quan |
+| **Select storage** | Where to read/store? | RAM, JDBC, Redis, or SessionRepository |
+| **Select scope** | Which conversation/tenant's data may be used? | Thread A authorized for user X |
+| **Select history slice for Prompt** | How many Messages, events, or docs to read? | Last 5 turns, 10 turns, or relevant semantic memory |
 
-Một chính sách “ngắn” có thể chỉ nghĩa là **đọc ít history**, không phải chuyển sang một database in-memory khác. Nếu cùng conversation chuyển từ JDBC sang RAM mà không có kế hoạch di chuyển, chatbot sẽ như “quên” dữ kiện, mặc dù dữ liệu JDBC vẫn tồn tại.
+A “short” policy may simply mean **reading less history**, not switching to a separate in-memory database. If the same conversation jumps from JDBC to RAM without a migration plan, the chatbot appears to “forget” facts even though the JDBC rows still exist.
 
-Vì thế, trước khi viết **MemoryRoutingAdvisor**, hãy xác định rõ đầu ra mong muốn:
+Therefore, before writing a **MemoryRoutingAdvisor**, clarify the desired output:
 
-- **View policy:** điều chỉnh số Message/event được đưa vào Prompt nhưng **không đổi nguồn dữ liệu**.
-- **Storage policy:** chủ động chọn repository và thời hạn lưu, có yêu cầu migration khi đổi loại.
-- **Retrieval policy:** có dùng Vector Store hay không, topK bao nhiêu và lọc nguồn nào.
-- **Access policy:** điều gì người dùng được phép đọc, không phải lựa chọn dựa vào mức tương đồng.
+- **View policy:** adjusts how many Messages/events enter the Prompt **without changing the data source**.
+- **Storage policy:** explicitly picks repository and retention, requiring migration when changing types.
+- **Retrieval policy:** decides whether to use Vector Store, what `topK` to use, and which sources to filter.
+- **Access policy:** defines what the user is permitted to read, never chosen by similarity score.
 
-### Hai loại policy theo nghiệp vụ
+### Two Business Policy Profiles
 
 ~~~text
 SHORT:
-  Đọc ít Message/event.
-  Không cần lấy ký ức dài hạn nếu câu hỏi không phụ thuộc quá khứ.
-  Dành ít token hơn cho lịch sử.
+  Read fewer Messages/events.
+  Skip long-term memory retrieval when the question does not depend on past turns.
+  Allocate fewer tokens to history.
 
 DEEP:
-  Đọc nhiều Message/event hơn trong phạm vi được phép.
-  Có thể truy xuất ký ức ngữ nghĩa và tài liệu có nguồn.
-  Vẫn chịu token/cost budget và quyền truy cập.
+  Read more Messages/events within authorized bounds.
+  May retrieve semantic memory and sourced documents.
+  Still subject to token/cost budget and access rights.
 ~~~
 
-Cả SHORT và DEEP có thể dùng **cùng repository bền vững**, chỉ khác **view** và retrieval policy. Đây thường là thiết kế hợp lý nếu người dùng muốn cùng một hội thoại khi chuyển chế độ.
+Both SHORT and DEEP can share **the same durable repository**, differing only in **view** and retrieval policy. This is usually the right design when users want continuity in the same conversation across mode switches.
 
-**Không nên đồng nhất DEEP với “đọc toàn bộ dữ liệu”.** Chế độ này vẫn cần lọc theo conversation, tenant, quyền, tính hiện hành và ngân sách token.
+**Never equate DEEP with “read all data”.** This mode still requires filtering by conversation, tenant, permissions, recency, and token budget.
 
-## 9. Cách đơn giản, rõ trách nhiệm: service chọn ChatClient đã cấu hình sẵn
+## 9. Simple, Clear-Responsibility Pattern: Service Selects a Pre-Configured ChatClient
 
-Trong kiến trúc Spring AI 1.x có ChatMemory API, một cách dễ hiểu là cấu hình **hai ChatClient bất biến** với chính sách memory riêng, sau đó để service chọn dựa trên cấu hình đã được xác thực.
+In Spring AI 1.x architectures using the ChatMemory API, a clean pattern is configuring **two immutable ChatClients** with distinct memory policies, then letting the service pick based on verified configuration.
 
 ~~~mermaid
 flowchart TD
-    REQ["HTTP request: actor + thread + câu hỏi"] --> AUTH["Kiểm tra tenant/user/thread"]
-    AUTH --> POLICY["Memory policy của thread hoặc actor"]
+    REQ["HTTP request: actor + thread + question"] --> AUTH["Verify tenant/user/thread"]
+    AUTH --> POLICY["Thread or actor memory policy"]
     POLICY --> CHOOSE{"Profile?"}
     CHOOSE -- "SHORT" --> CLIENT1["ChatClient short"]
     CHOOSE -- "DURABLE" --> CLIENT2["ChatClient durable"]
-    CLIENT1 --> MEM1["MessageWindowChatMemory nhỏ"]
-    CLIENT2 --> MEM2["MessageWindowChatMemory bền vững"]
+    CLIENT1 --> MEM1["Small MessageWindowChatMemory"]
+    CLIENT2 --> MEM2["Durable MessageWindowChatMemory"]
     MEM1 --> REPO1[("Repository A")]
     MEM2 --> REPO2[("Repository B")]
     CLIENT1 --> MODEL["ChatModel"]
     CLIENT2 --> MODEL
 ~~~
 
-**Quan trọng:** sơ đồ cho thấy hai kho khác nhau, nên lịch sử **không được mặc định dùng chung**. Đây là lựa chọn **storage policy**, không phải cách tối ưu để đổi cửa sổ ngữ cảnh của một thread đang hoạt động ở mỗi lượt.
+**Important:** the diagram shows two separate stores, so history **is not shared by default**. This is a **storage policy** choice, not the optimal way to vary the context window of an active thread from turn to turn.
 
-### Cấu hình minh họa hai profile lưu trữ
+### Illustrative Configuration of Two Storage Profiles
 
 ~~~java
 import java.util.Map;
@@ -541,11 +541,11 @@ public final class MemoryProfileClients {
 }
 ~~~
 
-Ở đây **durableRepository** được cấp từ cấu hình ứng dụng (ví dụ JDBC), không được tạo bằng cách dùng cùng một in-memory repository rồi gọi là durable. Ví dụ tạo hai Memory khác nhau có tính chất **lưu trữ khác nhau** và hai cửa sổ khác nhau.
+Here **durableRepository** is supplied by application configuration (such as JDBC), not created by reusing the same in-memory repository and calling it durable. The example creates two distinct Memory instances with **different persistence characteristics** and different window sizes.
 
-**Hạn chế:** mỗi profile có một vùng dữ liệu. Nếu cùng thread chuyển EPHEMERAL sang DURABLE, lịch sử không tự chuyển. Cần tạo thread mới có thông báo rõ, hoặc triển khai migration có transaction, kiểm tra quyền và kiểm tra tính toàn vẹn. Dùng profile nhằm thay đổi số Message được đọc trong **cùng một hội thoại** thì nên chọn cách khác.
+**Limitation:** each profile owns its own data store. If the same thread switches from EPHEMERAL to DURABLE, history does not migrate automatically. Either start a new thread with a clear notice, or implement transactional migration with permission and integrity checks. If your goal is merely changing how many Messages are read within **the same conversation**, pick a different approach.
 
-### Service kiểm tra quyền và chọn theo trạng thái server
+### Service Checking Permissions and Selecting by Server State
 
 ~~~java
 import java.util.Map;
@@ -564,7 +564,7 @@ public final class ProfiledChatService {
 
     public interface ThreadPolicyDirectory {
 
-        // Kiểm tra quyền rồi trả memoryKey + profile đáng tin cậy.
+        // Check permissions and return trusted memoryKey + profile.
         AuthorizedThread requireWritableThread(
                 Actor actor, UUID threadId);
     }
@@ -590,7 +590,7 @@ public final class ProfiledChatService {
 
         if (client == null) {
             throw new IllegalStateException(
-                    "Profile bộ nhớ không được hỗ trợ");
+                    "Unsupported memory profile");
         }
 
         return client.prompt()
@@ -608,48 +608,48 @@ public final class ProfiledChatService {
 }
 ~~~
 
-**Actor** phải lấy từ phiên xác thực của server. ThreadPolicyDirectory là hợp đồng nghiệp vụ do ứng dụng tự triển khai; nó cần kiểm tra tenant, thành viên thread, quyền ghi và profile của chính thread. Đoạn service trên không được nhận memoryKey hoặc storageProfile chưa kiểm tra trực tiếp từ client rồi mặc định tin chúng.
+**Actor** must come from the server's authenticated session. `ThreadPolicyDirectory` is an application-implemented business contract; it must check tenant, thread membership, write access, and the thread's assigned profile. The service above must never accept an unverified `memoryKey` or `storageProfile` straight from the client and trust it.
 
-Bản thân việc **chọn giữa hai ChatClient** diễn ra ở service, không phải một Advisor tự thay đổi repository trong lúc chạy. Đây là chủ đích: các Memory Advisor vẫn chịu trách nhiệm đọc/ghi đúng repository; service không gọi thêm ChatMemory.add và không sinh trạng thái mutable dùng chung.
+**Selecting between two ChatClients** happens in the service itself, not inside an Advisor swapping repositories at runtime. That is deliberate: each Memory Advisor continues reading/writing its proper repository; the service never calls `ChatMemory.add` redundantly and introduces no shared mutable state.
 
-### Vì sao không tạo ChatClient hoặc ChatMemory mới cho từng request?
+### Why Not Create a New ChatClient or ChatMemory per Request?
 
-Tạo một repository in-memory mới ở mỗi request sẽ làm mất ngữ cảnh. Tạo ChatClient và Memory Advisor có cấu hình lưu trữ động liên tục cũng làm khó quản lý kết nối, cache, observability và dependency. Hãy tạo những cấu hình bất biến ở startup hoặc trong factory có vòng đời rõ ràng, sau đó chọn bằng định danh thread đã được xác thực.
+Creating a fresh in-memory repository per request loses prior context. Dynamically creating ChatClients and Memory Advisors with new storage configs on every turn also complicates connection pools, caches, observability, and dependencies. Build immutable configurations at startup or in lifecycle-managed factories, then select using verified thread identifiers.
 
-## 10. Cách ưu tiên cho cùng một hội thoại: đổi view, không đổi kho
+## 10. Preferred Pattern for the Same Conversation: Change View, Not Store
 
-Nếu mục tiêu thực sự là **đọc ít hoặc nhiều lịch sử của cùng thread**, tốt hơn nên giữ **một nguồn memory** và chọn **view** của nó theo request.
+If the real goal is **reading more or less history from the same thread**, it is better to keep **one memory source** and select its **view** per request.
 
-### Vì sao không sửa maxMessages trên một bean đang dùng chung?
+### Why Not Mutate maxMessages on a Shared Bean?
 
-Với **MessageWindowChatMemory** trong ChatMemory API, maxMessages là một phần của chính sách memory đã xây. Việc tạo hai MessageWindowChatMemory với maxMessages khác nhau nhưng cùng **một ChatMemoryRepository** cũng không mặc nhiên tạo hai read-only view:
+With **MessageWindowChatMemory** in the ChatMemory API, `maxMessages` is part of the built memory policy. Creating two `MessageWindowChatMemory` instances with different `maxMessages` backed by **the same ChatMemoryRepository** does not automatically yield two read-only views:
 
-- Một memory có cửa sổ ngắn có thể **thực sự loại Message cũ khỏi repository**.
-- Memory thứ hai với cửa sổ dài sẽ không đọc lại dữ liệu đã bị loại.
-- Hai policy đồng thời ghi vào cùng conversation ID có thể dẫn tới kết quả khó dự đoán.
-- Đây không phải cách tương đương “đọc 5 Message thay vì đọc 20” trên một transcript bền vững đầy đủ.
+- A short-window memory may **actually evict older Messages from the repository**.
+- The second, longer-window memory will not be able to read back evicted data.
+- Two policies writing concurrently to the same conversation ID can produce unpredictable outcomes.
+- This is not equivalent to “read 5 Messages instead of 20” over an intact durable transcript.
 
-Vì vậy, nếu dùng ChatMemory 1.x mà muốn **điều chỉnh số Message theo request** nhưng vẫn giữ dữ liệu đầy đủ, cần một kho transcript riêng và một **view builder/read policy** thiết kế độc lập, hoặc chuyển sang Session Memory có cơ chế event log/view.
+Hence, if using ChatMemory 1.x and needing **per-request Message counts** while retaining full history, you need a separate transcript store with an independently designed **view builder/read policy**, or migrate to Session Memory with its event log/view separation.
 
-### Spring AI 2.1: EventFilter theo request
+### Spring AI 2.1: Per-Request EventFilter
 
-Trong Spring AI **2.1**, Session Memory phân biệt:
+In Spring AI **2.1**, Session Memory separates:
 
-- **SessionRepository/event log:** dữ liệu của session đã được ghi.
-- **Active view:** các event hiện đang được đưa vào Prompt.
-- **EventFilter:** lựa chọn sự kiện sẽ được nạp vào view cho từng lần gọi.
-- **MessageFilter:** lựa chọn loại Message sẽ được lưu trong log; **không phải** giới hạn đọc.
+- **SessionRepository/event log:** persisted session data.
+- **Active view:** events currently injected into the Prompt.
+- **EventFilter:** selects which events load into the view for a single call.
+- **MessageFilter:** selects which Message types are stored in the log; **not** a read limit.
 
-Ví dụ dùng **SessionMemoryAdvisor.EVENT_FILTER_CONTEXT_KEY** để thay cửa sổ đọc ở từng request:
+Example using **SessionMemoryAdvisor.EVENT_FILTER_CONTEXT_KEY** to vary the read window per request:
 
 ~~~java
-// Spring AI 2.1; các import cần lấy từ version project.
-// chatClient đã được gắn SessionAdvisors cho cùng SessionService.
+// Spring AI 2.1; adjust imports to your project version.
+// chatClient already has SessionAdvisors configured for the same SessionService.
 
-int historyLimit = 5; // Do policy server quyết định, không tin client.
+int historyLimit = 5; // Decided by server policy, never trust the client.
 
 String answer = chatClient.prompt()
-        .user("Tóm tắt quyết định gần nhất.")
+        .user("Summarize the latest decision.")
         .advisors(a -> a
                 .param(
                         SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY,
@@ -661,105 +661,105 @@ String answer = chatClient.prompt()
         .content();
 ~~~
 
-Đây là API được tài liệu Spring AI 2.1 mô tả, **không phải phương thức có sẵn của MessageWindowChatMemory 1.x**. Cần có SessionService/SessionAdvisors đúng phiên bản. Một window theo event log có thể được mở rộng tới **ranh giới turn hợp lệ**, để không trả ToolResponseMessage mồ côi hoặc nửa lượt đã bị cắt.
+This API is documented in Spring AI 2.1, **not a built-in method on MessageWindowChatMemory 1.x**. It requires version-matching `SessionService`/`SessionAdvisors`. An event-log window may expand to **valid turn boundaries** so it does not emit an orphaned `ToolResponseMessage` or half of a cut turn.
 
-**EventFilter điều khiển việc đọc, không tự xóa những event đã lưu**. Nếu application muốn giảm thời gian lưu bền vững, cần chính sách retention/delete riêng.
+**EventFilter controls reads; it does not delete stored events.** If the application wants shorter durable retention, configure a separate retention/deletion policy.
 
-### Có cần custom Advisor để chọn view không?
+### Do You Need a Custom Advisor Just to Select a View?
 
-Nếu chỉ cần chọn **EventFilter.lastN(5)** hay **lastN(20)** theo request, tốt hơn dùng tham số runtime của built-in SessionMemoryAdvisor. Custom Advisor vẫn hữu ích để **quyết định và xác minh** giá trị historyLimit, nhưng không nên sao chép lại toàn bộ logic Session Memory.
+If you only need to pick **EventFilter.lastN(5)** vs. **lastN(20)** per request, prefer the runtime parameter of the built-in `SessionMemoryAdvisor`. A custom Advisor can still help **decide and validate** `historyLimit`, yet it should not duplicate Session Memory internals.
 
-Một thiết kế có thể gồm:
+A clean pipeline can look like:
 
 ~~~text
 Authenticated request
-  -> PolicyService xác định historyLimit theo actor/thread/intent
+  -> PolicyService resolves historyLimit per actor/thread/intent
   -> Advisor param(EventFilter.lastN(historyLimit))
-  -> SessionMemoryAdvisor áp dụng view theo request
-  -> Budget Advisor quan sát/giới hạn thêm
+  -> SessionMemoryAdvisor applies per-request view
+  -> Budget Advisor observes/constrains further
   -> ChatModel
 ~~~
 
-Nếu cần tạo Advisor riêng để đọc một kho memory tùy chỉnh, phải đảm nhận cả việc ghép role, thứ tự, ghi Message, xử lý lỗi, streaming, tool-call integrity và clear. Không được coi **đặt một khóa tùy chỉnh trong request.context** là đủ để các Memory Advisor mặc định tự chuyển kho.
+If you must build a custom Advisor reading a custom memory store, you take ownership of role assembly, ordering, Message persistence, error handling, streaming, tool-call integrity, and clearing. Never assume **putting a custom key in `request.context`** makes built-in Memory Advisors switch stores automatically.
 
-## 11. Chọn bộ nhớ ngữ nghĩa với Vector Store theo loại câu hỏi
+## 11. Selecting Semantic Memory with Vector Store by Question Type
 
-Không phải câu hỏi nào cũng cần Vector Store. Ví dụ:
+Not every question needs a Vector Store lookup. For example:
 
 ~~~text
-User: "Tính 2 + 2"
-  -> Không cần đọc ký ức cá nhân hay tài liệu dự án.
+User: "Compute 2 + 2"
+  -> No need to read personal memory or project documents.
 
-User: "Hãy tiếp tục ví dụ Java tôi vừa yêu cầu."
-  -> Lịch sử ngắn hạn cùng conversation có thể đủ.
+User: "Continue the Java example I just asked for."
+  -> Short-term history from the same conversation may suffice.
 
-User: "Chúng ta quyết định chính sách lưu dữ liệu tháng trước thế nào?"
-  -> Có thể cần truy xuất quyết định cũ từ transcript/Vector Store.
+User: "What data retention policy did we decide on last month?"
+  -> Likely needs retrieving past decisions from transcript/Vector Store.
 
-User: "Trạng thái đơn hàng hiện tại là gì?"
-  -> Cần hệ thống nghiệp vụ có thẩm quyền hơn là memory cũ.
+User: "What is the current order status?"
+  -> Needs an authoritative business system rather than stale memory.
 ~~~
 
-Một **RetrievalPolicy** có thể chọn:
+A **RetrievalPolicy** can choose:
 
-| Loại câu hỏi | Nguồn ưu tiên | Policy |
+| Question type | Preferred source | Policy |
 | --- | --- | --- |
-| Kiến thức chung | Prompt hiện tại và hệ thống | RAG tắt nếu không cần |
-| Theo mạch gần đây | ChatMemory hoặc Session view của cùng thread | Cửa sổ nhỏ, ưu tiên lượt mới |
-| Hồi tưởng dài hạn | Vector Store hoặc kho transcript đã được phép | topK nhỏ vừa đủ, nguồn và thời điểm |
-| So sánh nhiều quyết định | Transcript có thứ tự và RAG theo nguồn | Có thể lấy nhiều ứng viên, rerank |
-| Dữ liệu thay đổi nhanh | API/system of record | Không tin memory cũ làm nguồn cuối |
-| Yêu cầu nhạy cảm | Nguồn có quyền và xác nhận | Không fallback sang tenant/user khác |
+| General knowledge | Current Prompt and system prompt | Disable RAG if unnecessary |
+| Following recent context | ChatMemory or Session view of same thread | Small window favoring recent turns |
+| Long-term recall | Authorized Vector Store or transcript store | Modest topK, provenance, and timestamps |
+| Comparing multiple decisions | Ordered transcript plus sourced RAG | May fetch more candidates and rerank |
+| Rapidly changing data | API/system of record | Never trust stale memory as final authority |
+| Sensitive requests | Authorized source with verification | Never fall back to another tenant/user |
 
-Một Advisor chính sách có thể quyết định **có gọi retrieval hay không**, hoặc cung cấp tham số cho Retrieval Advisor phù hợp. Nhưng phải phân biệt:
+A policy Advisor can decide **whether to invoke retrieval** or pass parameters to the appropriate Retrieval Advisor. Keep clear distinctions:
 
-- **Câu hỏi ngắn/mơ hồ** có thể cần viết lại dựa trên lịch sử trước khi retrieval.
-- **topK** là số Document ứng viên, không phải số token.
-- **Similarity threshold** không phải xác suất chính xác.
-- **Filter metadata** phải thực sự được Vector Store/backend áp dụng.
-- **Quyền truy cập** được xác minh ở tầng nghiệp vụ và truy vấn; mô hình không được tự quyết định dữ liệu nào hợp lệ.
+- **Short/ambiguous questions** may need rewriting using history before retrieval.
+- **topK** is candidate Document count, not token count.
+- **Similarity threshold** is not a precision probability.
+- **Metadata filters** must actually be enforced by the Vector Store/backend.
+- **Access rights** are verified in business and query layers; the model must never decide which data is authorized.
 
-### Không cho policy tự tăng quyền khi “không có hit”
+### Never Escalate Permissions When There Are “No Hits”
 
-Nếu User A tìm không thấy tài liệu trong tenant A, **không được tự động tìm trong tenant B** để “đủ ngữ cảnh”. Một request bị thiếu dữ kiện phải được phép trả lời thiếu bằng chứng hoặc hỏi làm rõ.
+If User A finds no documents in tenant A, **never automatically search tenant B** “for more context”. A request lacking evidence must be allowed to state there is insufficient evidence or ask clarifying questions.
 
-Bộ nhớ ngữ nghĩa giúp tìm dữ kiện xa hơn, **không tạo ngoại lệ cho ACL**.
+Semantic memory helps retrieve distant facts; **it creates no exceptions to ACLs**.
 
-## 12. Thiết kế Advisor chính sách có thể kiểm thử
+## 12. Designing a Testable Policy Advisor
 
-Một custom Advisor tốt nên có ít trách nhiệm rõ ràng:
+A well-designed custom Advisor keeps few, clear responsibilities:
 
 ~~~mermaid
 flowchart TD
-    IN["ChatClientRequest + context"] --> READ["Đọc profile do server đặt"]
-    READ --> VALID{"Profile hợp lệ?"}
-    VALID -- "Không" --> FAIL["Reject, không gọi next"]
-    VALID -- "Có" --> CHECK["Tính ngân sách trên dữ liệu thấy được"]
-    CHECK --> ENOUGH{"Trong giới hạn?"}
-    ENOUGH -- "Không" --> LIMIT["Reject hoặc yêu cầu giảm ngữ cảnh"]
-    ENOUGH -- "Có" --> NEXT["chain.nextCall hoặc nextStream"]
-    NEXT --> OBS["Ghi metric an toàn / theo dõi usage"]
+    IN["ChatClientRequest + context"] --> READ["Read server-set profile"]
+    READ --> VALID{"Valid profile?"}
+    VALID -- "No" --> FAIL["Reject, skip next"]
+    VALID -- "Yes" --> CHECK["Compute budget over visible data"]
+    CHECK --> ENOUGH{"Within limit?"}
+    ENOUGH -- "No" --> LIMIT["Reject or request context reduction"]
+    ENOUGH -- "Yes" --> NEXT["chain.nextCall or nextStream"]
+    NEXT --> OBS["Emit safe metrics / track usage"]
 ~~~
 
-Các nguyên tắc thiết kế:
+Design principles:
 
-1. **Một trách nhiệm:** Budget Advisor làm budget; AccessPolicyService làm quyền; Memory Advisor làm memory. Nếu phải phối hợp, dùng policy service có hợp đồng rõ.
-2. **Tham số theo request:** dùng context hoặc các tham số Advisor, không lưu state user hiện tại trên singleton.
-3. **Không tin param từ client:** service phải kiểm tra trước khi đặt budget/profile.
-4. **Fail closed:** khi profile không hợp lệ hoặc không xác minh được quyền, từ chối thay vì bật mode không giới hạn.
-5. **Không che giấu lỗi backend thành không có memory:** phân biệt permission denied, no-match và retrieval failure.
-6. **Có cả call và stream:** nếu chỉ làm CallAdvisor thì đường stream có thể **không thực thi cùng chính sách**.
-7. **Lập ngân sách đủ nguồn:** tránh cam kết số token khi chỉ đếm ký tự.
-8. **Có metric nhưng tránh log nội dung:** số lượng Message, token ước lượng, lý do chặn, độ trễ và usage phù hợp.
+1. **Single responsibility:** Budget Advisor handles budget; AccessPolicyService handles permissions; Memory Advisor handles memory. When coordination is required, use a policy service with an explicit contract.
+2. **Per-request parameters:** use context or Advisor parameters, never store current user state on a singleton.
+3. **Never trust client params:** the service must validate before setting budget/profile.
+4. **Fail closed:** when profile is invalid or permissions cannot be verified, reject instead of enabling unlimited mode.
+5. **Never mask backend errors as empty memory:** distinguish permission denied, no-match, and retrieval failure.
+6. **Support both call and stream:** implementing only `CallAdvisor` lets `.stream()` **bypass the policy**.
+7. **Budget across all sources:** never promise a token limit when counting only characters.
+8. **Emit metrics without logging content:** Message count, estimated tokens, block reason, latency, and appropriate usage.
 
-### Tại sao không tự thay đổi context trực tiếp?
+### Why Not Mutate Context Directly?
 
-Trong Spring AI, context của ChatClientRequest là dữ liệu truyền giữa Advisor. Tùy version, context có thể được tạo bất biến. Nếu muốn thay đổi Prompt hoặc context, nên dùng **request.mutate()** và các API builder tương ứng, thay vì ép kiểu để sửa một Map chia sẻ.
+In Spring AI, `ChatClientRequest`'s context carries data across Advisors. Depending on version, context may be immutable. To modify the Prompt or context, use **request.mutate()** and matching builder APIs instead of casting to mutate a shared Map.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
-// Khi phiên bản dùng ChatClientRequest.Builder:
+// On versions providing ChatClientRequest.Builder:
 ChatClientRequest changed = request.mutate()
         .context("app.policy.checked", Boolean.TRUE)
         .build();
@@ -767,44 +767,44 @@ ChatClientRequest changed = request.mutate()
 return chain.nextCall(changed);
 ~~~
 
-Đoạn này **chỉ gắn cờ ngữ cảnh nội bộ**. Cờ không có giá trị bảo mật nếu một Advisor khác hoặc client có thể giả mạo nó; nơi đọc cờ phải tin đúng tầng tạo giá trị và không bỏ qua kiểm tra quyền thực.
+This snippet **only sets an internal context flag**. That flag carries no security value if another Advisor or client could spoof it; consumers of the flag must trust only the layer that sets it and never skip real permission checks.
 
-**Không nên tạo prompt từ raw text rồi tự nhúng lịch sử toàn bộ khi một Memory Advisor khác đã thêm lịch sử**, vì có thể tạo Message trùng và tăng token.
+**Do not rebuild a prompt from raw text and manually inject full history when another Memory Advisor already adds history**, as that duplicates Messages and inflates tokens.
 
-## 13. StreamAdvisor không phải chỉ là CallAdvisor được gọi nhiều lần
+## 13. StreamAdvisor Is Not Just CallAdvisor Called Multiple Times
 
-Trong đường streaming, ChatModel có thể phát nhiều ChatClientResponse theo thời gian. **StreamAdvisor** nhận một Flux và phải duy trì đúng hợp đồng reactive.
+On the streaming path, ChatModel can emit multiple `ChatClientResponse` chunks over time. **StreamAdvisor** receives a `Flux` and must uphold the reactive contract.
 
-Mã mẫu ở phần 4 đặt **check(request)** bên trong **Flux.defer**, nghĩa là:
+The sample in section 4 places **check(request)** inside **Flux.defer**, meaning:
 
 ~~~text
 subscribe
   -> validate profile
   -> measure visible prompt
   -> if pass: subscribe chain.nextStream
-  -> if fail: emit onError, không gọi model
+  -> if fail: emit onError, skip model
 ~~~
 
-Một số lỗi dễ mắc:
+Common pitfalls:
 
-- Gọi **subscribe()** trong Advisor để tự xử lý luồng, rồi trả cùng Flux ra ngoài. Có thể tạo hai request mô hình.
-- Dùng **block()** trên event loop hoặc thực hiện JDBC đồng bộ trong callback không có scheduler phù hợp.
-- Lưu một StringBuilder chung trên singleton Advisor khiến delta của các request khác nhau bị trộn.
-- Gọi **nextStream** trước khi kiểm tra rồi mới ném lỗi, khiến lời gọi mô hình có thể đã bắt đầu tiêu tiền.
-- Coi **onComplete** là bảo đảm đã commit memory; điều đó phụ thuộc vị trí Advisor và repository.
-- Bắt lỗi rồi trả phản hồi giả “thành công”, khiến quota và trạng thái memory không nhất quán.
+- Calling **subscribe()** inside the Advisor to handle the stream and returning the same `Flux`. That can trigger two model requests.
+- Calling **block()** on the event loop or running synchronous JDBC inside a callback without an appropriate scheduler.
+- Sharing a `StringBuilder` on a singleton Advisor, mixing deltas from different requests.
+- Calling **nextStream** before checking and only throwing afterward, letting the model call start spending money.
+- Treating **onComplete** as proof that memory committed; that depends on Advisor placement and repository behavior.
+- Catching errors and returning a fake “success” reply, leaving quota and memory state inconsistent.
 
-Nếu chính sách chỉ **kiểm tra trước request**, không cần tổng hợp mọi chunk. Nếu muốn đo token/chi phí sau stream, cần API usage phù hợp và thiết kế lúc nào usage được gửi, nhất là khi cancel hoặc timeout.
+If policy only **checks before the request**, there is no need to aggregate every chunk. If measuring post-stream tokens/cost, use proper usage APIs and define when usage is reported, especially on cancel or timeout.
 
-### Budget cancellation và retry
+### Budget Cancellation and Retries
 
-Một request streaming có thể bị hủy sau khi tiêu thụ một phần token. Quota service phải xác định có giữ lại ước lượng, đối soát usage khi có, hay áp dụng chính sách chi phí thất bại. Không mặc định lỗi hoặc hủy đồng nghĩa **không mất chi phí**.
+A streaming request may be cancelled after consuming part of its tokens. The quota service must define whether to keep the estimate, reconcile available usage, or apply a failed-request cost policy. Never assume errors or cancellations are automatically **free of cost**.
 
-Khi ứng dụng retry sau timeout, cùng một lượt có thể tạo thêm token và đôi khi ghi Message lần thứ hai. Cần requestId/turnId và chính sách idempotency độc lập với việc chặn Prompt.
+When the application retries after a timeout, the same turn can spend extra tokens and sometimes write Messages a second time. You need a `requestId`/`turnId` and an idempotency policy independent of Prompt blocking.
 
-## 14. Quota tenant và người dùng trong môi trường nhiều instance
+## 14. Tenant and User Quotas in Multi-Instance Environments
 
-Giới hạn kích thước Prompt là một phần nhỏ của **ngân sách vận hành**. Với nhiều tenant, thường cần quota:
+Prompt size limits are only a small piece of **operational budgeting**. With multiple tenants, quotas typically include:
 
 ~~~text
 Tenant Alpha:
@@ -820,11 +820,11 @@ Thread T:
   retrievalTopK = 3
 ~~~
 
-Các con số ở đây là **ví dụ nghiệp vụ**, không phải mặc định Spring AI.
+These numbers are **business examples**, not Spring AI defaults.
 
-Nếu mỗi instance dùng một AtomicLong để ghi usage, hai instance có thể cùng cho phép vượt hạn mức. Hệ thống sản xuất cần một quota service có lưu trữ **atomic**, transaction hoặc hệ thống rate limit phân tán.
+If each instance uses an `AtomicLong` to track usage, two instances can together exceed the cap. Production needs a quota service with **atomic** storage, transactions, or a distributed rate-limiting system.
 
-### Chu trình reserve/settle
+### Reserve/Settle Lifecycle
 
 ~~~mermaid
 sequenceDiagram
@@ -834,125 +834,125 @@ sequenceDiagram
     participant MEM as Memory/Retrieval
     participant LLM as ChatModel
 
-    API->>QUOTA: Reserve theo actor/model/requestId
-    alt Quota không đủ
+    API->>QUOTA: Reserve by actor/model/requestId
+    alt Insufficient quota
         QUOTA-->>API: Reject
-    else Quota còn
+    else Quota available
         QUOTA-->>API: ReservationId
-        API->>MEM: Nạp ngữ cảnh được phép
-        MEM-->>API: Prompt đã chọn
+        API->>MEM: Load authorized context
+        MEM-->>API: Selected Prompt
         API->>LLM: call/stream
-        LLM-->>API: Kết quả và usage nếu có
-        API->>QUOTA: Settle theo usage thực tế
+        LLM-->>API: Result and usage if available
+        API->>QUOTA: Settle against actual usage
     end
 ~~~
 
-Reservation phải có **requestId ổn định** để retry hoặc concurrent request không đặt chỗ hai lần ngoài ý muốn. Với quá trình sinh thất bại, phải có chính sách settle/expire thích hợp; không giải phóng toàn bộ quota nếu đã có chi phí thực tế.
+Reservations must use a **stable requestId** so retries or concurrent requests do not reserve twice unintentionally. For failed generations, apply an explicit settle/expire policy; never release the entire quota if real cost was already incurred.
 
-**Advisor không tự thay thế billing ledger.** Có thể dùng Advisor để đo và yêu cầu reserve, nhưng nguyên tắc đồng bộ và độ bền nằm ở QuotaService/DB.
+**An Advisor does not replace a billing ledger.** An Advisor can measure and request reservations, while synchronization and durability belong in `QuotaService`/DB.
 
-## 15. Cửa sổ ChatMemory và bộ nhớ ngữ nghĩa có giới hạn khác nhau
+## 15. ChatMemory Windows and Semantic Memory Have Different Limits
 
-Để kết hợp policy memory với budget, cần hiểu rõ từng tầng:
+To combine memory policies with budgets, understand each layer clearly:
 
-| Thành phần | Giới hạn tự nhiên | Không tự giải quyết |
+| Component | Natural boundary | Does not solve by itself |
 | --- | --- | --- |
-| MessageWindowChatMemory | Số Message được giữ trong cửa sổ | Ngân sách token chính xác và lưu đầy đủ transcript |
-| ChatMemoryRepository | Nơi đọc/ghi Message theo conversation ID | Phân quyền tenant và quota |
-| SessionMemoryAdvisor | EventFilter trên active view | Giới hạn chi phí từ tool/RAG nằm ngoài view |
-| VectorStoreChatMemoryAdvisor | Tìm ký ức tương đồng qua Vector Store | Chất lượng, freshness và quyền tài liệu nếu chưa thiết kế |
-| QuestionAnswerAdvisor/RAG | Thêm tài liệu liên quan vào Prompt | Chi phí của memory, tool schema và output |
-| Custom Budget Advisor | Chặn/điều phối theo policy nhìn thấy được | Nguồn dữ liệu thêm sau gate và token thực nếu không có estimator |
+| MessageWindowChatMemory | Number of Messages kept in window | Exact token budget and full transcript storage |
+| ChatMemoryRepository | Reads/writes Messages by conversation ID | Tenant authorization and quotas |
+| SessionMemoryAdvisor | EventFilter on active view | Costs from tools/RAG outside the view |
+| VectorStoreChatMemoryAdvisor | Finds similar memories via Vector Store | Document quality, freshness, and ACLs unless designed |
+| QuestionAnswerAdvisor/RAG | Adds relevant docs to Prompt | Cost of memory, tool schemas, and output |
+| Custom Budget Advisor | Blocks/steers based on visible policy | Downstream data added after gate and real tokens without an estimator |
 
-Ví dụ muốn giảm Prompt khi hỏi tiếp về ChatMemory, ta có thể giữ **5 Message gần nhất**; nhưng nếu hệ thống dùng RAG với topK = 10 và mỗi Document dài, tổng Prompt vẫn có thể quá lớn.
+For example, to slim down a Prompt on follow-up questions about ChatMemory, you might keep the **last 5 Messages**; yet if RAG runs with `topK = 10` and long Documents, the total Prompt can still blow past limits.
 
-Ngược lại, một memory window có maxMessages = 20 nhưng 20 Message chỉ vài từ có thể rẻ hơn 3 Message chứa tài liệu dài. Do đó **maxMessages và topK không phải đơn vị tiền hoặc token**.
+Conversely, a memory window with `maxMessages = 20` of short few-word Messages can be cheaper than 3 Messages containing long documents. Hence **maxMessages and topK are neither currency nor token units**.
 
-### Không trộn dữ kiện đã lỗi thời vào Prompt chỉ để đủ ngữ cảnh
+### Do Not Mix Outdated Facts into the Prompt Just to Fill Context
 
-Một ký ức từ Vector Store có thể nói người dùng thích Java, nhưng Message mới trong thread xác nhận họ chuyển sang Kotlin. Nếu Advisor chọn thêm cả hai nguồn mà không xử lý thứ tự/thời điểm, model có thể trả lời sai.
+A Vector Store memory may say a user prefers Java, while a recent Message in the thread confirms they switched to Kotlin. If an Advisor merges both sources without handling ordering/timestamps, the model may answer incorrectly.
 
-Cần lưu **source, updatedAt, phiên bản, trạng thái xác nhận** cho ký ức ngữ nghĩa, và ưu tiên dữ kiện hiện hành, đáng tin, đúng phạm vi.
+Store **source, updatedAt, version, confirmation status** for semantic memories, and prioritize current, trusted, in-scope facts.
 
-## 16. Trách nhiệm với tool call và Message có cấu trúc
+## 16. Responsibility Around Tool Calls and Structured Messages
 
-Một số lượt ChatClient có tool call hoặc ToolResponseMessage. **Không được cắt Message tùy tiện** để giảm token mà làm vỡ chuỗi:
+Some ChatClient turns include tool calls or `ToolResponseMessage` items. **Never delete Messages arbitrarily** to save tokens in ways that break the sequence:
 
 ~~~text
-UserMessage("Đơn hàng 42?")
+UserMessage("Order 42?")
 AssistantMessage(toolCall id=call-7)
 ToolResponseMessage(id=call-7, status=IN_TRANSIT)
-AssistantMessage("Đơn hàng đang vận chuyển")
+AssistantMessage("Order is in transit")
 ~~~
 
-Nếu bỏ AssistantMessage có tool call nhưng giữ ToolResponseMessage, một số provider không chấp nhận Prompt vì tool result không có lời gọi tương ứng. Nếu giữ tool call mà bỏ response, Prompt cũng có thể thiếu dữ liệu cần thiết.
+If you drop the `AssistantMessage` containing the tool call while keeping the `ToolResponseMessage`, several providers reject the Prompt because a tool result has no matching call. Keeping the tool call while dropping its response likewise leaves the Prompt missing required data.
 
-Vì vậy custom Advisor **không nên xóa Message theo thứ tự từ đầu danh sách một cách mù quáng**. Khi muốn giảm lịch sử, ưu tiên:
+Therefore a custom Advisor **must not blindly prune Messages from the front of the list**. When trimming history, prefer:
 
-- Giới hạn ở **ranh giới turn** (một UserMessage và những Message tiếp theo thuộc lượt đó).
-- Không tách các cặp tool call–response.
-- Tóm tắt hoặc compact toàn lượt theo cơ chế phù hợp.
-- Dùng **Session Memory** trong phiên bản 2.1 để tách log và view, đồng thời giữ tính toàn vẹn của các Message có cấu trúc.
+- Trimming at **turn boundaries** (a `UserMessage` and subsequent Messages belonging to that turn).
+- Never splitting tool-call/tool-response pairs.
+- Summarizing or compacting entire turns via an appropriate mechanism.
+- Using **Session Memory** in 2.1 to separate log and view while preserving structured Message integrity.
 
-Trong Spring AI 2.x, **ToolCallingAdvisor** có thể xử lý nhiều vòng gọi tool trong một ChatClient call. Budget gate trước tool loop chỉ thấy ngữ cảnh **trước những tool result tương lai**; cần giới hạn **số vòng gọi, kích thước tool output và token** ở từng vòng phù hợp.
+In Spring AI 2.x, **ToolCallingAdvisor** can run multiple tool-calling rounds inside one ChatClient call. A budget gate before the tool loop sees only context **prior to future tool results**; cap **round count, tool output size, and tokens** at each round as needed.
 
-## 17. Quyền riêng tư và phân quyền khi chọn memory
+## 17. Privacy and Authorization When Selecting Memory
 
-Một memory profile tùy biến không được trở thành lối tắt vượt quyền.
+A custom memory profile must never become a shortcut bypassing permissions.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~text
-Request của user-A:
+Request from user-A:
   conversationId = "tenant-B:thread-secret"
   memoryProfile = "DEEP"
   retrievalTopK = 50
 ~~~
 
-Nếu Advisor chỉ tin các tham số này rồi đọc dữ liệu, có thể rò rỉ hội thoại của tenant B. Cần xác định dữ liệu được phép từ **actor đã xác thực** và **bảng quyền thread**, không phải từ tên profile hoặc request body chưa được kiểm chứng.
+If an Advisor blindly trusts these parameters and reads data, it can leak tenant B's conversation. Derive allowed data from the **authenticated actor** and **thread permission table**, never from unverified profile names or request body fields.
 
-Quy tắc:
+Rules:
 
-1. Xác thực tenant và user.
-2. Kiểm tra user có quyền với thread/memoryKey.
-3. Lấy policy/profile từ một bản ghi đáng tin cậy hoặc kiểm tra từng yêu cầu thay đổi.
-4. Lọc Vector Store theo tenant, scope, user/thread và ACL dữ liệu nguồn.
-5. Không đưa bí mật hoặc dữ liệu không được phép vào Prompt, log, trace.
-6. Không tự mở rộng tìm kiếm sang tenant khác khi không có hit.
-7. Kiểm tra lại quyền hoặc phiên bản khi stream dài, nhất là nếu user bị thu hồi quyền giữa lúc xử lý.
+1. Authenticate tenant and user.
+2. Verify user permission on the thread/memoryKey.
+3. Load policy/profile from a trusted record or validate every requested change.
+4. Filter Vector Store by tenant, scope, user/thread, and source-data ACLs.
+5. Keep secrets and unauthorized data out of Prompts, logs, and traces.
+6. Never broaden searches into another tenant when no hits are found.
+7. Re-check permissions or versions on long streams, especially if user access is revoked mid-flight.
 
-**Context param chỉ chuyển dữ liệu runtime tới Advisor; nó không tạo ACL.**
+**Context params only carry runtime values to Advisors; they do not establish ACLs.**
 
-### Khi cần xóa bộ nhớ
+### When Memory Must Be Deleted
 
-ChatMemory.clear(conversationId) quản lý dữ liệu trong ChatMemory tương ứng, không tự xóa transcript, Session Memory, Vector Store hoặc backup. Tương tự, chuyển từ memory profile DURABLE sang EPHEMERAL **không tự xóa lịch sử đã lưu lâu dài**.
+`ChatMemory.clear(conversationId)` manages data in the corresponding `ChatMemory`, without automatically deleting transcripts, Session Memory, Vector Store, or backups. Likewise, switching from `DURABLE` to `EPHEMERAL` **does not delete previously persisted history**.
 
-Nếu sản phẩm có chức năng “Quên dữ liệu”, cần định nghĩa phạm vi xóa và xử lý **request cũ đang chạy** có thể ghi lại lịch sử sau thao tác clear. Có thể dùng epoch/version và transaction/điều phối theo conversation.
+If the product offers a “Forget data” feature, define the erasure scope and handle **in-flight older requests** that might write history back after a clear. Use epoch/version checks and per-conversation transactions/coordination.
 
-## 18. Chẩn đoán các lỗi thường gặp
+## 18. Diagnosing Common Errors
 
-| Hiện tượng | Nguyên nhân | Hướng kiểm tra |
+| Symptom | Cause | How to inspect |
 | --- | --- | --- |
-| Budget Advisor báo pass nhưng model trả context length exceeded | Gate chỉ đếm ký tự hoặc chạy trước RAG/tool | Kiểm tra Prompt cuối, tokenizer/model và thứ tự Advisor |
-| Một request dùng policy của user khác | Advisor/service giữ profile trong field mutable | Dùng context theo request, service stateless |
-| Trợ lý quên khi đổi memory profile | Hai ChatClient trỏ vào hai repository khác nhau | Xác định storage policy và migration |
-| maxMessages thay đổi nhưng không đọc được dữ liệu cũ | Cửa sổ đã loại Message khỏi repository | Không coi cửa sổ lưu trữ là view read-only |
-| Request stream vượt budget dù call bị chặn | Chỉ viết CallAdvisor mà không có StreamAdvisor | Implement và test cả hai |
-| Tài liệu RAG vẫn quá dài | RAG chạy sau budget check hoặc topK quá lớn | Điều chỉnh chain và giới hạn retrieval |
-| Người dùng tự chọn profile rất lớn | Tin input client | Validate/quyết định bằng policy server |
-| Quota vượt khi chạy nhiều instance | Counter trên bộ nhớ tiến trình | QuotaService atomic và reserve/settle |
-| Rate limit pass nhưng tốn tiền quá nhiều | Chỉ giới hạn số request | Tính cả output, tool, embedding, retry |
-| ChatMemory bị trộn tenant | Trùng conversation ID hoặc thiếu ACL | Kiểm tra mapping và quyền trước get/add/clear |
-| Khối tool response bị cắt | Tối ưu Prompt theo Message rời rạc | Compact theo turn, bảo toàn tool-call pair |
-| Vector Store lấy dữ kiện cũ | Thiếu version/freshness | Lọc nguồn và cập nhật dữ kiện |
-| Gọi memory.add hai lần | Advisor và service cùng lưu | Định rõ một nơi sở hữu việc ghi |
-| Lỗi quota bị trả về thành response mô hình | Bắt exception và tự tạo câu trả lời không phù hợp | Xử lý trạng thái lỗi riêng, không ghi memory sai |
+| Budget Advisor passes yet model returns context length exceeded | Gate counted only chars or ran before RAG/tools | Inspect final Prompt, tokenizer/model, and Advisor order |
+| Request uses another user's policy | Advisor/service stores profile in mutable field | Use per-request context and stateless services |
+| Assistant forgets when switching memory profile | Two ChatClients point to two different repositories | Define storage policy and migration |
+| `maxMessages` changed yet old data is unreadable | Window already evicted Messages from repository | Do not treat storage window as a read-only view |
+| Streaming request exceeds budget despite call being blocked | Implemented `CallAdvisor` without `StreamAdvisor` | Implement and test both |
+| RAG documents still too long | RAG runs after budget check or topK too high | Adjust chain and constrain retrieval |
+| User picks huge profile themselves | Trusted client input | Validate/decide via server policy |
+| Quota exceeded across multiple instances | In-process counter | Atomic `QuotaService` and reserve/settle |
+| Rate limit passes yet costs spike | Limited only request count | Account for output, tools, embeddings, retries |
+| ChatMemory leaks across tenants | Colliding conversation ID or missing ACL | Verify mapping and permissions before get/add/clear |
+| Tool response block severed | Prompt trimmed by isolated Messages | Compact by turn, keep tool-call pairs |
+| Vector Store retrieves stale facts | Missing version/freshness | Filter sources and refresh facts |
+| `memory.add` called twice | Advisor and service both save | Define a single write owner |
+| Quota errors returned as model responses | Caught exception and faked an inappropriate reply | Handle error state separately without writing bogus memory |
 
-## 19. Kiểm thử Custom Advisor độc lập bằng JUnit và Mockito
+## 19. Unit-Testing the Custom Advisor with JUnit and Mockito
 
-Để xác nhận Budget Advisor **thực sự chặn** trước khi gọi ChatModel, cần test trực tiếp **CallAdvisorChain.nextCall** và **StreamAdvisorChain.nextStream**, không chỉ hỏi LLM “Có nhớ không?” hoặc xem ngoại lệ ở frontend.
+To confirm the Budget Advisor **truly blocks** before calling `ChatModel`, test **CallAdvisorChain.nextCall** and **StreamAdvisorChain.nextStream** directly, rather than merely asking the LLM “Do you remember?” or checking frontend exceptions.
 
-### 19.1. Test request hợp lệ được đi tiếp
+### 19.1. Test Valid Requests Proceed
 
 ~~~java
 import java.util.List;
@@ -989,7 +989,7 @@ class PromptCharacterBudgetAdvisorTest {
     @Test
     void passesWithinBudgetToNextAdvisor() {
         ChatClientRequest req = request(
-                "Xin chào",
+                "Hello",
                 PromptCharacterBudgetAdvisor.Profile.STRICT
         );
 
@@ -1024,11 +1024,11 @@ class PromptCharacterBudgetAdvisorTest {
 }
 ~~~
 
-Test thứ nhất chứng minh một request **đạt điều kiện** được chuyển nguyên vẹn cho Advisor kế tiếp đúng một lần. Test thứ hai chứng minh request vượt ngưỡng ký tự **không gọi nextCall**.
+The first test proves an **eligible** request passes untouched to the next Advisor exactly once. The second proves a request exceeding the character threshold **never calls `nextCall`**.
 
-**Lưu ý:** test trên xây một Prompt chỉ có UserMessage và dùng số ký tự, chưa chứng minh tính chính xác của tokenizer, vị trí trong chuỗi Memory/RAG Advisor hay khả năng trả lỗi HTTP. Các bước này cần kiểm thử tích hợp.
+**Note:** the tests above construct a Prompt with only a `UserMessage` and count characters; they do not prove tokenizer accuracy, position in a Memory/RAG Advisor chain, or HTTP error mapping. Those require integration tests.
 
-### 19.2. Test streaming bị chặn trước khi bắt đầu upstream
+### 19.2. Test Streaming Is Blocked Before Upstream Starts
 
 ~~~java
 import java.util.List;
@@ -1074,98 +1074,98 @@ class StreamBudgetAdvisorTest {
 }
 ~~~
 
-Khi Flux được subscribe, **check(request)** ném lỗi; vì chưa gọi nextStream nên không có request mô hình nào được khởi động qua chain này.
+When the `Flux` is subscribed to, **check(request)** throws an error; since `nextStream` is never called, no model request starts through this chain.
 
-Một test bổ sung nên dùng một StreamAdvisorChain stub trả vài ChatClientResponse và xác minh **không có buffer dùng chung**, response được phát đúng thứ tự, đồng thời không có subscribe phụ gây nhân đôi lời gọi.
+An additional test should use a stub `StreamAdvisorChain` returning several `ChatClientResponse` chunks and verify **no shared buffer**, responses emitted in order, and no extra subscription duplicating calls.
 
-### 19.3. Test profile hợp lệ, thiếu hoặc sai kiểu
+### 19.3. Test Valid, Missing, and Wrong-Type Profiles
 
-| Đầu vào context | Kết quả theo Advisor minh họa |
+| Context input | Outcome per illustrative Advisor |
 | --- | --- |
-| Không có PROFILE_KEY | Chọn STRICT |
-| PROFILE_KEY = STRICT | Giới hạn 4.000 ký tự |
-| PROFILE_KEY = STANDARD | Giới hạn 12.000 ký tự |
-| PROFILE_KEY = "STANDARD" dạng String | Từ chối vì code yêu cầu enum, không tự ép kiểu |
-| PROFILE_KEY = số nguyên hoặc Map | Từ chối |
-| User thiếu quyền nâng cấp | Tầng service phải chọn STRICT hoặc từ chối trước khi gọi ChatClient |
+| Missing `PROFILE_KEY` | Selects STRICT |
+| `PROFILE_KEY = STRICT` | 4,000-character limit |
+| `PROFILE_KEY = STANDARD` | 12,000-character limit |
+| `PROFILE_KEY = "STANDARD"` as String | Rejects because code requires enum, no auto-coercion |
+| `PROFILE_KEY = integer or Map` | Rejects |
+| User lacks upgrade permission | Service layer must select STRICT or reject before calling ChatClient |
 
-Không nên cho phép profile được chọn qua tên String bất kỳ mà không có cơ chế chuyển đổi, validate và phân quyền phù hợp.
+Never allow profiles to be chosen via arbitrary String names without proper conversion, validation, and authorization.
 
-## 20. Kiểm thử tích hợp với Memory Advisor và ChatModel stub
+## 20. Integration Testing with Memory Advisor and a ChatModel Stub
 
-Unit test custom Advisor **không chứng minh Prompt cuối đã được đo đúng**. Cần tạo một ChatModel stub có thể thu danh sách Message thực sự được gửi, rồi thiết lập các tình huống:
+Unit tests of a custom Advisor **do not prove the final Prompt was measured accurately**. Build a `ChatModel` stub that captures the actual list of Messages sent, then set up these scenarios:
 
-1. Đăng ký **MessageChatMemoryAdvisor** và **PromptCharacterBudgetAdvisor** với order xác định.
-2. Tạo hai conversation ID được cấp quyền khác nhau A và B.
-3. Lưu lịch sử ngắn vào A, lịch sử dài vào B.
-4. Gửi một câu hỏi rất ngắn ở cả hai thread.
-5. Với A, xác nhận model được gọi khi Prompt còn trong ngưỡng.
-6. Với B, xác nhận gate chặn **nếu lịch sử đã được thêm trước gate và vượt ngưỡng**.
-7. Đổi order của Budget Advisor trong test để chứng minh kiểm tra quá sớm có thể bỏ sót lịch sử.
-8. Bật Retrieval Advisor và kiểm tra liệu tài liệu RAG có được tính trong giới hạn hay không.
-9. Xác minh không có Message từ A lọt vào Prompt của B.
-10. Khi gọi stream(), xác minh đường chặn và đường pass tương đương về policy.
+1. Register **MessageChatMemoryAdvisor** and **PromptCharacterBudgetAdvisor** with explicit orders.
+2. Create two differently authorized conversation IDs, A and B.
+3. Store short history in A and long history in B.
+4. Send a very short question in both threads.
+5. For A, verify the model is called when the Prompt stays within budget.
+6. For B, verify the gate blocks **if history was added before the gate and exceeds the limit**.
+7. Change the Budget Advisor's order in tests to prove checking too early misses history.
+8. Enable Retrieval Advisor and verify whether RAG docs are counted against the limit.
+9. Verify no Message from A leaks into B's Prompt.
+10. When calling `stream()`, verify blocking and passing paths match policy.
 
-**Quan trọng:** không giả lập kết quả RAG bằng cách đưa dữ liệu tenant B vào Prompt rồi sau đó mới kiểm tra quyền. Dữ liệu **không được phép** không được truy xuất hoặc cung cấp cho mô hình ngay từ đầu.
+**Important:** never simulate RAG filtering by putting tenant B's data into the Prompt and checking permissions afterward. **Unauthorized** data must never be retrieved or exposed to the model in the first place.
 
-### Ma trận kiểm thử hệ thống
+### System Test Matrix
 
-| Tình huống | Kết quả yêu cầu |
+| Scenario | Required outcome |
 | --- | --- |
-| Prompt chỉ có UserMessage | Có thể pass khi đủ ngân sách |
-| Lịch sử ChatMemory làm Prompt lớn | Budget sau memory nhận diện được nội dung đã thêm |
-| RAG chạy sau Budget Advisor | Test phát hiện gate không còn là giới hạn toàn diện |
-| Tool result lớn | Cần giới hạn kích thước output tại tool và từng vòng |
-| Stream bị chặn | nextStream/ChatModel không được gọi |
-| Stream bị hủy | Quota/usage có chính sách riêng; không mặc định miễn phí |
-| Hai request song song | Không trộn profile hoặc conversation ID |
-| Hai instance cùng tenant | Quota không vượt vì cập nhật không atomic |
-| Chuyển EPHEMERAL → DURABLE | Không giả định history tự được di chuyển |
-| Session Memory EventFilter.lastN | View thay đổi, event log vẫn được giữ theo chính sách |
-| Clear khi request cũ còn chạy | Request thế hệ cũ không ghi dữ liệu trái mong đợi |
-| User chọn profile trái quyền | Bị từ chối hoặc giới hạn về profile được phép |
-| Document RAG sai tenant | Bị chặn bởi ACL/filter, không đi vào Prompt |
-| Token estimator thiếu tool schema | Integration test phát hiện usage cao hơn dự báo |
-| Model trả content-filter/truncated | Không ghi nhận hoàn tất hoặc chi phí như một reply bình thường nếu chính sách khác |
+| Prompt with `UserMessage` only | Passes when within budget |
+| `ChatMemory` history makes Prompt large | Budget after memory detects added content |
+| RAG runs after Budget Advisor | Test catches that gate is no longer a complete cap |
+| Large tool result | Need output size caps at tools and per round |
+| Blocked stream | `nextStream`/ChatModel is not invoked |
+| Cancelled stream | Quota/usage follows explicit policy; never assume free |
+| Two parallel requests | Never mix profiles or conversation IDs |
+| Two instances sharing a tenant | Quota is not exceeded via non-atomic updates |
+| Switching EPHEMERAL → DURABLE | Never assume history auto-migrates |
+| Session Memory `EventFilter.lastN` | View changes while event log persists per policy |
+| Clear while older request still runs | Older-generation request does not write stale data unexpectedly |
+| User requests unauthorized profile | Rejected or capped to permitted profile |
+| Wrong-tenant RAG Document | Blocked by ACL/filter, never enters Prompt |
+| Token estimator omits tool schemas | Integration test catches higher actual usage than estimated |
+| Model returns content-filtered/truncated | Do not record completion or billing as a normal reply if policy differs |
 
-### Dữ liệu test nên có những gì?
+### What Should Test Data Look Like?
 
-Hãy dùng các Message giả không chứa thông tin cá nhân:
+Use synthetic Messages containing no personal data:
 
 ~~~text
 Tenant Alpha / Thread A:
-  User: "Tôi thích Java."
-  Assistant: "Đã rõ."
+  User: "I like Java."
+  Assistant: "Understood."
 
 Tenant Alpha / Thread B:
-  User: "Tôi thích Kotlin."
-  Assistant: "Đã rõ."
+  User: "I like Kotlin."
+  Assistant: "Understood."
 
 Tenant Beta / Thread C:
-  User: "Tôi cần hướng dẫn Spring AI."
-  Assistant: "Đã rõ."
+  User: "I need a Spring AI guide."
+  Assistant: "Understood."
 ~~~
 
-Một lượt của A có thể cần history của A, nhưng **không được** nhìn thấy history của B hoặc C chỉ vì budget profile là DEEP. Độ sâu memory và quyền truy cập là hai chính sách độc lập.
+A turn in A may need A's history, yet **must never** see B's or C's history just because the budget profile is `DEEP`. Memory depth and access control are two independent policies.
 
-## 21. Trường hợp cần một Advisor “chọn bộ nhớ” thực sự
+## 21. When a True “Memory-Selecting” Advisor Is Required
 
-Đôi khi hệ thống bắt buộc phải có **một CallAdvisor tùy chỉnh** trực tiếp lựa chọn nguồn và đưa dữ liệu vào Prompt, ví dụ một agent dùng nhiều kho memory nghiệp vụ. Nếu vậy, công việc không dừng ở lựa chọn Map chứa tên kho.
+Sometimes a system requires a **custom CallAdvisor** that directly selects sources and injects data into the Prompt, such as an agent reading multiple business memory stores. If so, the work goes far beyond picking from a Map of store names.
 
-Một MemoryRoutingAdvisor hoàn chỉnh phải xác định:
+A complete `MemoryRoutingAdvisor` must define:
 
-1. Conversation ID và tenant/user của request đã được xác thực.
-2. Kho nào được phép truy xuất trong profile này.
-3. Trình tự và role của các Message được đọc từ kho.
-4. SystemMessage nào cần giữ độc lập với dữ liệu lịch sử.
-5. Cách ghép Message để không đưa lịch sử của request hiện tại vào hai lần.
-6. Có hay không một Memory Advisor khác đang tự nạp hoặc ghi những Message ấy.
-7. Khi call thành công, Message nào được ghi lại; khi lỗi/hủy thì trạng thái ra sao.
-8. Với streaming, lúc nào có AssistantMessage hoàn chỉnh và bao giờ commit.
-9. Khi tool call, cách giữ cặp tool-call/tool-response hợp lệ.
-10. Khi user clear hoặc bị thu hồi quyền, cơ chế chặn request cũ ghi lại dữ liệu.
+1. Authenticated conversation ID and tenant/user for the request.
+2. Which stores are authorized under this profile.
+3. Ordering and roles of Messages read from the store.
+4. Which `SystemMessage` must stay separate from historical data.
+5. How Messages are merged without injecting the current request's Messages twice.
+6. Whether another Memory Advisor is also loading or writing those same Messages.
+7. On call success, which Messages are persisted; on error/cancel, what state remains.
+8. On streaming, when a complete `AssistantMessage` exists and when commits happen.
+9. On tool calls, how valid tool-call/tool-response pairs stay intact.
+10. When the user clears history or loses access, how stale in-flight requests are blocked from writing back.
 
-### Pseudocode kiến trúc cho một MemoryRoutingAdvisor
+### Architectural Pseudocode for a MemoryRoutingAdvisor
 
 ~~~text
 adviseCall(request, chain):
@@ -1193,13 +1193,13 @@ adviseCall(request, chain):
   return response
 ~~~
 
-**Đây là pseudocode, không phải API Java của Spring AI.** Những hàm được đặt tên để thể hiện trách nhiệm bắt buộc, không có sẵn trong framework. Đặc biệt, **mergePreservingRoles** và **commitConversationTurnExactlyOnce** cần triển khai và test riêng; không được dùng một ví dụ pseudocode này làm bằng chứng có thể phát lại tool transcript hoặc có transaction exactly-once.
+**This is pseudocode, not a Spring AI Java API.** Function names illustrate required responsibilities and do not exist built-in in the framework. In particular, `mergePreservingRoles` and `commitConversationTurnExactlyOnce` must be implemented and tested separately; never treat this pseudocode as proof of tool-transcript replay or exactly-once transactions.
 
-Nếu có thể đạt mục tiêu bằng cách **chọn ChatClient bất biến ở service** hoặc **đặt EventFilter cho SessionMemoryAdvisor theo request**, hãy ưu tiên hai cách đó vì ít phải viết lại cơ chế memory phức tạp.
+Whenever you can achieve the goal by **choosing an immutable ChatClient in the service** or **passing `EventFilter` to `SessionMemoryAdvisor` per request**, prefer those two options to avoid re-implementing complex memory mechanics.
 
-### Kịch bản “hybrid memory”
+### “Hybrid Memory” Scenario
 
-Một trường hợp hợp lý để có Advisor điều phối là:
+A valid case for an orchestrating Advisor is:
 
 ~~~text
 Conversation context:
@@ -1215,86 +1215,86 @@ Current status:
   Live API call to source of record
 ~~~
 
-Advisor có thể quyết định **có sử dụng từng nguồn hay không**, nhưng không được tự nhập tất cả các kết quả thành một chuỗi “history” làm mất vai trò và nguồn. Mỗi nhóm dữ liệu có độ tin cậy khác nhau.
+The Advisor may decide **whether to include each source**, yet must never flatten all results into one “history” string that erases roles and provenance. Each data group carries a different trust level.
 
-Nếu kết quả retrieval rỗng, không suy ra người dùng chưa từng nói dữ kiện đó. Nếu lỗi backend, không được coi như danh sách rỗng rồi tự đoán. Nếu không có quyền, phải từ chối thay vì nới filter.
+If retrieval returns empty, never infer the user never mentioned that fact. If the backend fails, never treat it as an empty list and guess. If unauthorized, reject rather than relaxing filters.
 
-## 22. Bài thực hành tổng hợp
+## 22. Comprehensive Lab Exercise
 
-Hãy xây một chatbot nhiều thread với ChatClient, Memory Advisor, Budget Advisor và tùy chọn Vector Store.
+Build a multi-thread chatbot with `ChatClient`, a Memory Advisor, a Budget Advisor, and optional Vector Store.
 
-**Giai đoạn A — Budget Advisor**
+**Phase A — Budget Advisor**
 
-1. Sao chép PromptCharacterBudgetAdvisor vào dự án dùng API Spring AI tương ứng.
-2. Đăng ký Advisor với ChatClient có MessageChatMemoryAdvisor.
-3. Gọi cùng câu hỏi ở profile STRICT và STANDARD.
-4. Tạo Prompt đủ lớn để STRICT chặn nhưng STANDARD pass.
-5. Kiểm tra CallAdvisorChain.nextCall được gọi **không quá một lần**.
-6. Viết StepVerifier chứng minh StreamAdvisor chặn **trước** nextStream.
-7. Thay giới hạn ký tự bằng một PromptTokenEstimator đã được hiệu chỉnh cho model thật, giữ safety margin.
+1. Copy `PromptCharacterBudgetAdvisor` into a project using the matching Spring AI API.
+2. Register the Advisor with a `ChatClient` that has `MessageChatMemoryAdvisor`.
+3. Call the same question under `STRICT` and `STANDARD` profiles.
+4. Build a Prompt large enough that `STRICT` blocks it while `STANDARD` passes.
+5. Verify `CallAdvisorChain.nextCall` is invoked **at most once**.
+6. Write a `StepVerifier` test proving `StreamAdvisor` blocks **before** `nextStream`.
+7. Replace the character cap with a `PromptTokenEstimator` calibrated for a real model, preserving a safety margin.
 
-**Giai đoạn B — Chọn bộ nhớ theo policy**
+**Phase B — Selecting Memory by Policy**
 
-1. Tạo một ThreadPolicyDirectory ánh xạ actor/thread đến memoryKey và policy được phép.
-2. Tạo hai ChatClient với kho memory riêng: EPHEMERAL và DURABLE.
-3. Gửi hai lượt cùng thread với policy không đổi, kiểm tra history được tiếp tục.
-4. Cố ý đổi profile của thread để thấy dữ liệu không tự migrate giữa hai kho.
-5. Thiết kế chính sách migration rõ ràng, hoặc chuyển sang một SessionService bền vững có active view theo request.
-6. Trong Spring AI 2.1, dùng EventFilter.lastN(5) và lastN(20) để so sánh lượng lịch sử được nạp mà không đổi kho.
+1. Build a `ThreadPolicyDirectory` mapping actor/thread to an authorized `memoryKey` and policy.
+2. Create two `ChatClient` instances with separate memory stores: `EPHEMERAL` and `DURABLE`.
+3. Send two turns on the same thread with unchanged policy; verify history continues.
+4. Intentionally change the thread's profile to observe data does not auto-migrate between stores.
+5. Design an explicit migration policy, or switch to a durable `SessionService` with per-request active views.
+6. In Spring AI 2.1, test `EventFilter.lastN(5)` vs. `lastN(20)` to compare loaded history without switching stores.
 
-**Giai đoạn C — RAG và ngân sách tổng**
+**Phase C — RAG and Total Budget**
 
-1. Thêm Vector Store với Document có metadata tenant, owner, sourceId và updatedAt.
-2. Tạo các câu hỏi chỉ cần ngữ cảnh ngắn hạn và các câu cần ký ức dài hạn.
-3. Đo topK và kích thước Document đã thêm vào Prompt.
-4. Thử đặt Budget Advisor trước và sau Retrieval Advisor; xác minh sự khác biệt.
-5. Lọc tài liệu theo ACL thực sự, không dựa vào câu lệnh trong Prompt.
-6. Đặt giới hạn tool output và số vòng tool riêng với giới hạn memory.
+1. Add a Vector Store with Documents carrying `tenant`, `owner`, `sourceId`, and `updatedAt` metadata.
+2. Craft questions needing only short-term context and questions needing long-term memory.
+3. Measure `topK` and Document sizes added to the Prompt.
+4. Try placing Budget Advisor before vs. after Retrieval Advisor; verify the difference.
+5. Filter documents by real ACLs rather than Prompt instructions.
+6. Set tool output and tool-round limits separately from memory limits.
 
-**Giai đoạn D — Khả năng vận hành**
+**Phase D — Operability**
 
-1. Tạo hai user cùng tenant và một user tenant khác; chạy request song song.
-2. Kiểm tra context profile/conversation ID không bị ghi đè.
-3. Dùng một QuotaService giả có reservation; thử retry cùng requestId.
-4. Kiểm tra lỗi billing/quota, cancel và timeout không tạo trạng thái “đã lưu/đã tính tiền” sai.
-5. Mô phỏng clear khi model còn chạy để xem cần epoch/version hay không.
-6. Đo prompt tokens, output tokens, retrieval latency, quota rejection và memory read size.
+1. Create two users in the same tenant and one user in another tenant; run concurrent requests.
+2. Verify profile/conversation ID context is never overwritten.
+3. Use a fake `QuotaService` with reservations; test retrying the same `requestId`.
+4. Verify billing/quota failures, cancellations, and timeouts never leave bogus “saved/billed” states.
+5. Simulate `clear` while the model is still running to check whether epoch/versioning is needed.
+6. Measure prompt tokens, output tokens, retrieval latency, quota rejections, and memory read sizes.
 
-### Bảng tiêu chí chấp nhận
+### Acceptance Criteria Table
 
-| Tiêu chí | Cách xác nhận |
+| Criterion | How to verify |
 | --- | --- |
-| Tất cả call/stream đi qua gate | Test CallAdvisor và StreamAdvisor |
-| Budget theo user/tenant đã xác thực | Test actor không được tự nâng quyền |
-| Memory tách biệt theo thread | Test ChatMemory.get/session view cho từng ID |
-| Không mất history khi chỉ muốn giảm view | Dùng Session EventFilter hoặc read-only view phù hợp |
-| Không gọi ChatModel khi gate chặn | Mockito verifyNoInteractions hoặc stub counter |
-| Không hứa token cap khi chỉ đếm chars | Doc và test phân biệt estimator/usage |
-| Tool/RAG không phá ngân sách | Test integration với Prompt cuối và tool output |
-| Không lộ dữ liệu qua log | Review metric và test payload nhạy cảm |
-| Quota trên nhiều instance nhất quán | Test race trên QuotaService atomic |
-| Clear và retry không ghi trùng | Test requestId/epoch |
+| All calls/streams pass through gate | Test `CallAdvisor` and `StreamAdvisor` |
+| Budget matches authenticated user/tenant | Test that actors cannot self-escalate permissions |
+| Memory isolated per thread | Test `ChatMemory.get`/session view per ID |
+| History preserved when shrinking view | Use Session `EventFilter` or proper read-only view |
+| `ChatModel` not called when gate blocks | Mockito `verifyNoInteractions` or stub counter |
+| No token cap promised when counting chars | Docs and tests distinguish estimator vs. usage |
+| Tools/RAG do not blow budget | Integration test on final Prompt and tool output |
+| No data leaked in logs | Review metrics and test sensitive payloads |
+| Quota consistent across instances | Concurrency test on atomic `QuotaService` |
+| Clear and retries do not duplicate writes | Test `requestId`/epoch handling |
 
-## 23. Câu hỏi tự đánh giá
+## 23. Self-Assessment Questions
 
-1. Vì sao cần kiểm tra budget cả **trước** và **sau** khi Memory/Retrieval Advisor bổ sung ngữ cảnh?
-2. **CallAdvisor** khác **StreamAdvisor** ở đầu vào, đầu ra và thời điểm thực thi như thế nào?
-3. getOrder ảnh hưởng tới chiều request và response trong chuỗi Advisor ra sao?
-4. Vì sao một gate cộng độ dài Message.getText() **không phải** bộ đếm token chính xác?
-5. Vì sao maxMessages = 10 hoặc topK = 5 không cam kết Prompt luôn nằm trong giới hạn token?
-6. Khi dùng Memory Advisor, chuyện gì xảy ra nếu service tự gọi memory.add thêm một lần?
-7. Vì sao **Profile.STANDARD** không được tự động cấp chỉ vì client gửi trường standard?
-8. Dùng hai repository riêng cho một thread có thể gây quên dữ kiện khi chuyển profile thế nào?
-9. Trong Spring AI 2.1, EventFilter và MessageFilter khác nhau ra sao?
-10. Tại sao EventFilter.lastN không đồng nghĩa xóa dữ liệu đã lưu trong session log?
-11. Khi RAG không tìm được hit, có được mở truy vấn sang tenant khác không?
-12. Vì sao một custom Advisor singleton không nên giữ currentConversationId trong field mutable?
-13. Một request stream đã bị cancel có chắc chắn miễn phí và không tạo dữ liệu không?
-14. Quota reserve/settle khác một lệnh kiểm tra Prompt quá dài thế nào?
-15. Nếu tool call phải phát lại, tại sao không nên cắt lẻ ToolResponseMessage?
-16. Khi cần làm một Advisor chọn nguồn memory trực tiếp, những trách nhiệm tối thiểu ngoài chọn repository là gì?
+1. Why check budgets both **before** and **after** Memory/Retrieval Advisors enrich context?
+2. How does **CallAdvisor** differ from **StreamAdvisor** in inputs, outputs, and execution timing?
+3. How does `getOrder` affect request vs. response traversal in the Advisor chain?
+4. Why is a gate summing `Message.getText()` lengths **not** an accurate token counter?
+5. Why do `maxMessages = 10` or `topK = 5` not guarantee the Prompt stays within token limits?
+6. When using a Memory Advisor, what happens if the service calls `memory.add` one more time itself?
+7. Why should **Profile.STANDARD** not be granted automatically just because the client sends a `standard` field?
+8. How can using two separate repositories for one thread cause forgotten facts when switching profiles?
+9. In Spring AI 2.1, how do `EventFilter` and `MessageFilter` differ?
+10. Why does `EventFilter.lastN` not equate to deleting data stored in the session log?
+11. When RAG finds no hits, is it acceptable to broaden the query to another tenant?
+12. Why should a singleton custom Advisor never keep `currentConversationId` in a mutable field?
+13. Is a cancelled streaming request guaranteed to be free and produce no data?
+14. How does quota reserve/settle differ from checking whether a Prompt is too long?
+15. If a tool call must be replayed, why should `ToolResponseMessage` never be sliced off alone?
+16. When you must build an Advisor that selects memory sources directly, what minimum responsibilities exist beyond choosing the repository?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - Spring AI — Advisors API: https://docs.spring.io/spring-ai/reference/api/advisors.html
 - Spring AI — ChatClient API: https://docs.spring.io/spring-ai/reference/api/chatclient.html
@@ -1303,8 +1303,8 @@ Hãy xây một chatbot nhiều thread với ChatClient, Memory Advisor, Budget 
 - Spring AI — ChatClient Integration with Session Memory: https://docs.spring.io/spring-ai/reference/api/session/chat-client.html
 - Spring AI — Tool Calling: https://docs.spring.io/spring-ai/reference/api/tools.html
 
-Các ví dụ có nhiều thành phần **do ứng dụng tự định nghĩa** như PromptTokenEstimator, ThreadPolicyDirectory, QuotaService và memoryRouter. Chúng cần được triển khai và kiểm thử trong ngữ cảnh dự án; không mặc nhiên là API có sẵn của Spring AI. Các lớp Memory Advisor của dòng ChatMemory cần được xem xét lộ trình chuyển sang Session Memory từ Spring AI 2.1.
+The examples include several **application-defined** components such as `PromptTokenEstimator`, `ThreadPolicyDirectory`, `QuotaService`, and `memoryRouter`. They must be implemented and tested in your project context; do not assume they are built-in Spring AI APIs. Memory Advisor classes in the `ChatMemory` line should be evaluated against the migration path to Session Memory starting in Spring AI 2.1.
 
-## Tổng kết
+## Summary
 
-**Custom Advisor hữu ích khi biến chính sách xử lý ngữ cảnh thành một thành phần có thể tái sử dụng và kiểm thử**, nhưng hiệu lực của nó luôn phụ thuộc vào **thứ tự Advisor, dữ liệu mà nó thực sự nhìn thấy và quyền do backend cấp**. Hãy dùng CallAdvisor/StreamAdvisor để chặn Prompt vượt ngưỡng, tách kiểm tra ký tự khỏi ước lượng token, xác nhận usage thực tế và kiểm soát quota bằng kho trạng thái phù hợp. Khi “chọn bộ nhớ theo yêu cầu”, hãy phân biệt **đổi repository** với **đổi lượng lịch sử trong Prompt**: chọn ChatClient bất biến nếu thực sự đổi kho; dùng **Session Memory EventFilter** nếu chỉ đổi view của cùng hội thoại. Cuối cùng, bảo vệ conversation ID và Vector Store bằng ACL, tránh lưu trùng khi có Memory Advisor, tôn trọng cấu trúc tool call, và đo token/chi phí khi chạy streaming hoặc nhiều request đồng thời. Đó là cách tùy biến Advisor để chatbot vừa nhớ đúng ngữ cảnh, vừa vận hành có ngân sách, riêng tư và nhất quán.
+**Custom Advisors are valuable when turning context-handling policies into reusable, testable components**, yet their effectiveness always depends on **Advisor ordering, the data they actually see, and backend-granted permissions**. Use `CallAdvisor`/`StreamAdvisor` to block Prompts exceeding thresholds, separate character checks from token estimation, reconcile actual usage, and enforce quotas with a proper state store. When “selecting memory per request”, distinguish **switching repositories** from **changing how much history enters the Prompt**: choose immutable `ChatClient` instances when genuinely switching stores, and use **Session Memory `EventFilter`** when only changing the view of the same conversation. Finally, protect conversation IDs and Vector Stores with ACLs, prevent duplicate writes alongside Memory Advisors, respect tool-call structure, and measure tokens/costs under streaming and concurrent requests. That is how Advisor customization keeps a chatbot both context-aware and operating within budget, privacy, and consistency.

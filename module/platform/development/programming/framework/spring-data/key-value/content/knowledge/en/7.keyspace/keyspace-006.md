@@ -1,12 +1,12 @@
-# Giới hạn an toàn khi nhiều kiểu dữ liệu dùng chung keyspace
+# Safety Boundaries When Multiple Data Types Share a Keyspace
 
-Keyspace là không gian tên mà Spring Data KeyValue dùng để nhóm các value. Một entity thường được ánh xạ vào keyspace thông qua metadata, chẳng hạn `@KeySpace`, hoặc thông qua cơ chế phân giải keyspace đang được cấu hình. Mỗi value trong keyspace được định vị bằng một key, thường lấy từ thuộc tính `@Id`. Vì vậy, địa chỉ lưu trữ cần được xem là cặp `(keyspace, key)`.
+A keyspace is the namespace that Spring Data KeyValue uses to group values. An entity is typically mapped to a keyspace via metadata, such as `@KeySpace`, or through the configured keyspace resolution mechanism. Each value within a keyspace is located by a key, usually taken from the `@Id` property. Therefore, the storage address should be viewed as a `(keyspace, key)` pair.
 
-Nhiều kiểu entity có thể được cấu hình cùng một keyspace, nhưng cách tổ chức này tạo ra một ranh giới chia sẻ. Nếu hai kiểu dữ liệu dùng cùng keyspace và cùng key, chúng cùng nhắm đến một vị trí lưu trữ. Nếu key khác nhau, chúng vẫn nằm trong cùng namespace và có thể chịu chung phạm vi truy vấn, dọn dẹp, quản lý vòng đời hoặc giới hạn của adapter. Cần hiểu rõ các hệ quả đó trước khi quyết định chia sẻ keyspace.
+Multiple entity types can be configured with the same keyspace, but this organization creates a shared boundary. If two data types use the same keyspace and the same key, they target the same storage location. Even when keys differ, they still reside in the same namespace and can share query scope, cleanup jobs, lifecycle management, or adapter constraints. These consequences must be understood clearly before deciding to share a keyspace.
 
-## Keyspace không tự phân tách theo kiểu Java
+## Keyspaces Do Not Automatically Partition by Java Type
 
-Giả sử ứng dụng có hai entity:
+Suppose an application has two entities:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -20,7 +20,7 @@ public class Product {
 
     private String name;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructor, getters, and setters omitted.
 }
 
 @KeySpace("records")
@@ -31,30 +31,30 @@ public class Customer {
 
     private String email;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructor, getters, and setters omitted.
 }
 ```
 
-Hai lớp cùng khai báo keyspace `records`. Tên lớp khác nhau không tự tạo thêm một thành phần trong địa chỉ key-value. Nếu cả hai entity có ID `100`, địa chỉ logic của chúng đều là `(records, 100)`. Với adapter sử dụng cặp keyspace/key làm vị trí lưu trữ, hai thao tác ghi sẽ nhắm đến cùng một vị trí; thao tác ghi sau có thể thay thế value trước theo ngữ nghĩa của adapter.
+Both classes declare the `records` keyspace. Different class names do not automatically add an extra component to the key-value address. If both entities have ID `100`, their logical addresses are both `(records, 100)`. With an adapter using the keyspace/key pair as the storage location, two writes will target the same slot; the later write may replace the earlier value depending on adapter semantics.
 
-Điều quan trọng là phân biệt định danh kiểu Java với định danh lưu trữ. Tên lớp `Product` và `Customer` chỉ phân biệt kiểu trong mã nguồn. Nếu adapter không dùng kiểu entity như một phần của key, sự khác biệt đó không bảo vệ hai bản ghi khỏi va chạm key.
+It is important to distinguish Java type identity from storage identity. The class names `Product` and `Customer` only distinguish types in source code. If the adapter does not use the entity type as part of the key, that distinction does not protect two records from a key collision.
 
-## Các rủi ro khi chia sẻ keyspace
+## Risks of Sharing a Keyspace
 
-| Rủi ro | Tình huống | Hệ quả có thể xảy ra |
+| Risk | Scenario | Possible Consequence |
 |---|---|---|
-| Va chạm key | Hai kiểu entity tạo cùng ID | Một value ghi đè value khác hoặc thao tác nhắm cùng vị trí |
-| Đọc sai kiểu | Mã đọc một key nhưng giả định value thuộc kiểu khác | Lỗi chuyển đổi, ép kiểu hoặc dữ liệu nghiệp vụ sai |
-| Xóa nhầm | Hai kiểu dùng chung key và một luồng xóa theo key | Value của kiểu còn lại có thể bị xóa |
-| Truy vấn lẫn dữ liệu | Query engine làm việc trên namespace chứa nhiều loại value | Kết quả có thể không đúng kỳ vọng về kiểu hoặc điều kiện |
-| Dọn dẹp quá rộng | Công việc xóa theo keyspace | Dữ liệu của nhiều kiểu entity cùng bị ảnh hưởng |
-| Khó di trú | Một keyspace chứa dữ liệu có cấu trúc và vòng đời khác nhau | Khó thay đổi schema, quy tắc ID hoặc chính sách lưu trữ riêng |
+| Key collision | Two entity types generate the same ID | One value overwrites another or operations target the same slot |
+| Wrong type read | Code reads a key assuming the value belongs to a different type | Conversion errors, cast failures, or corrupted business data |
+| Accidental deletion | Two types share a key and a flow deletes by key | The value of the other type may be deleted |
+| Mixed query results | Query engine operates on a namespace containing multiple value types | Results may not match expected types or conditions |
+| Overly broad cleanup | Job deletes by keyspace | Data across multiple entity types is affected together |
+| Difficult migration | One keyspace contains data with differing schemas and lifecycles | Harder to change schemas, ID rules, or separate storage policies |
 
-Mức độ cụ thể của từng rủi ro phụ thuộc adapter và query engine. Ví dụ, cách một thao tác xóa theo entity được ánh xạ xuống adapter, hoặc việc query engine lọc theo kiểu entity như thế nào, cần được xác minh trên phiên bản đang dùng. Không nên suy ra rằng mọi adapter đều tự thêm discriminator kiểu dữ liệu hoặc tự cô lập kết quả theo lớp Java.
+The exact severity of each risk depends on the adapter and query engine. For example, how an entity-based delete maps to the adapter, or how the query engine filters by entity type, must be verified on the version in use. Do not infer that every adapter automatically adds a type discriminator or isolates results by Java class.
 
-## Phương án an toàn: tách keyspace theo kiểu entity
+## Safe Approach: Separate Keyspaces per Entity Type
 
-Khi các kiểu dữ liệu có vòng đời, quy tắc ID hoặc nhu cầu truy vấn khác nhau, tách keyspace thường là lựa chọn dễ hiểu và ít rủi ro nhất:
+When data types have different lifecycles, ID rules, or query needs, separating keyspaces is usually the clearest and lowest-risk choice:
 
 ```java
 @KeySpace("products")
@@ -72,101 +72,101 @@ public class Customer {
 }
 ```
 
-Khi đó, `Product` có ID `100` được lưu tại `(products, 100)`, còn `Customer` có ID `100` được lưu tại `(customers, 100)`. Cùng giá trị ID không còn va chạm vì hai entity thuộc hai namespace khác nhau.
+Then, a `Product` with ID `100` is stored at `(products, 100)`, while a `Customer` with ID `100` is stored at `(customers, 100)`. Identical ID values no longer collide because the two entities belong to two separate namespaces.
 
-Tách keyspace cũng giúp giới hạn phạm vi của các thao tác quản trị. Có thể thiết kế việc dọn dữ liệu, đo số lượng bản ghi, di trú hoặc thay đổi quy tắc ID riêng cho từng nhóm. Nếu hai kiểu dữ liệu cần chính sách lưu trữ khác nhau, việc tách namespace giúp thể hiện ranh giới đó rõ hơn.
+Separating keyspaces also limits the blast radius of administrative operations. Data cleanup, record counts, migrations, or ID rule changes can be designed independently for each group. When two data types require different storage policies, separating namespaces makes that boundary explicit.
 
-Tên keyspace nên ổn định, có ý nghĩa và được quản lý tập trung. Tránh đặt tên theo môi trường hoặc phiên bản một cách tùy tiện trong metadata của entity, vì thay đổi tên có thể làm ứng dụng tìm dữ liệu ở namespace mới trong khi dữ liệu cũ vẫn còn ở namespace trước đó.
+Keyspace names should be stable, meaningful, and centrally managed. Avoid arbitrarily encoding environment or version names in entity metadata, as renaming can cause the application to look in the new namespace while old data remains in the previous one.
 
-## Khi thực sự cần dùng chung keyspace
+## When Sharing a Keyspace Is Actually Necessary
 
-Có những trường hợp nhiều kiểu dữ liệu cùng chia sẻ một namespace là chủ ý thiết kế, ví dụ một kho record tổng hợp cần quản lý bằng một adapter và một quy tắc truy cập chung. Khi đó, phải bảo đảm key duy nhất trên toàn bộ namespace, không chỉ duy nhất trong từng kiểu entity.
+There are cases where multiple data types sharing a single namespace is an intentional design choice, such as an aggregated record store managed by a single adapter and shared access rules. In that case, keys must be unique across the entire namespace, not only within each entity type.
 
-Một cách đơn giản là thêm tiền tố kiểu vào chính ID:
+A simple approach is adding a type prefix directly to the ID:
 
 ```java
 String productId = "product:p-100";
 String customerId = "customer:c-100";
 ```
 
-Nếu `Product` và `Customer` cùng ở keyspace `records`, hai key sẽ là `product:p-100` và `customer:c-100`. Nên lưu chính giá trị định danh này vào thuộc tính `@Id` để key dùng khi ghi khớp với ID của entity. Tránh chỉ truyền một key có tiền tố qua overload template trong khi thuộc tính ID bên trong entity vẫn chứa giá trị khác, vì các thao tác đọc/cập nhật/xóa dựa trên metadata có thể định vị bằng ID khác.
+If `Product` and `Customer` are both in the `records` keyspace, the two keys will be `product:p-100` and `customer:c-100`. Store this exact identifier value in the `@Id` property so the key used when writing matches the entity's ID. Avoid passing a prefixed key only through a template overload while the ID property inside the entity holds a different value, as metadata-based read/update/delete operations may resolve a different ID.
 
-Một lựa chọn khác là dùng ID ghép có cấu trúc rõ ràng, ví dụ một record key được tạo từ loại dữ liệu và ID nghiệp vụ. Quy tắc mã hóa phải tránh nhập nhằng giữa các thành phần; nối chuỗi bằng dấu phân cách không an toàn nếu chính các thành phần cũng được phép chứa dấu đó mà không có escaping.
+Another option is using a clearly structured composite ID, such as a record key built from the data type and business ID. Encoding rules must avoid ambiguity between components; joining strings with a delimiter is unsafe if the components themselves are allowed to contain that delimiter without escaping.
 
-Ngay cả khi ID đã có tiền tố, việc chia sẻ keyspace vẫn có nghĩa các kiểu dữ liệu cùng phạm vi namespace. Cần xác định rõ:
+Even when IDs are prefixed, sharing a keyspace still means data types share a namespace scope. Clearly define:
 
-- Kiểu dữ liệu nào được phép ghi vào keyspace.
-- Ai chịu trách nhiệm tạo ID toàn cục duy nhất trong namespace.
-- Truy vấn nào có thể đọc hoặc quét toàn bộ namespace.
-- Công việc dọn dẹp có lọc đúng tiền tố và kiểu dữ liệu không.
-- Cách xử lý khi đổi tên kiểu, đổi tiền tố hoặc thay đổi định dạng ID.
+- Which data types are permitted to write to the keyspace.
+- Who is responsible for generating namespace-wide unique IDs.
+- Which queries can read or scan the entire namespace.
+- Whether cleanup jobs filter properly by prefix and data type.
+- How to handle type renames, prefix changes, or ID format changes.
 
-## Kiểm soát ID và thao tác đồng thời
+## ID Control and Concurrent Operations
 
-Không nên dùng quy trình “kiểm tra key chưa tồn tại rồi mới ghi” như cơ chế duy nhất để bảo vệ keyspace dùng chung nếu có nhiều luồng hoặc instance cùng ghi. Hai luồng có thể cùng kiểm tra thấy key chưa tồn tại rồi cùng ghi. Đây là tình huống race condition.
+Do not rely on a "check key does not exist, then write" sequence as the sole safeguard for a shared keyspace when multiple threads or instances write concurrently. Two threads can both observe that the key does not exist and then both write. This is a race condition.
 
-Nếu nghiệp vụ yêu cầu không được ghi đè khi key đã tồn tại, cần kiểm tra adapter/backend có thao tác nguyên tử tương đương `put-if-absent`, insert có bảo đảm duy nhất hoặc compare-and-set hay không. Nếu không có, cần một cơ chế điều phối phù hợp với phạm vi chạy của ứng dụng. Một khóa trong bộ nhớ của một instance không bảo vệ được nhiều instance độc lập.
+If business logic requires preventing overwrites when a key already exists, check whether the adapter/backend provides an atomic operation equivalent to `put-if-absent`, uniqueness-enforcing insert, or compare-and-set. If not, use a coordination mechanism suited to the application's deployment scope. An in-memory lock in one instance does not protect multiple independent instances.
 
-Với keyspace dùng chung, bộ tạo ID cần tính đến tất cả kiểu entity. Nếu mỗi loại có bộ đếm riêng bắt đầu từ 1, các ID có thể trùng ngay cả khi từng bộ đếm hoạt động đúng. Tiền tố kiểu, UUID hoặc một bộ cấp phát chung có thể giải quyết vấn đề, nhưng phải chọn dựa trên yêu cầu về độ dài, thứ tự và khả năng phối hợp.
+With a shared keyspace, ID generators must account for all entity types. If each type has its own counter starting at 1, IDs can collide even when each counter functions properly. Type prefixes, UUIDs, or a shared allocator can solve this, chosen based on length, ordering, and coordination requirements.
 
-## Quy tắc truy vấn và chuyển đổi kiểu
+## Querying and Type Conversion Rules
 
-Repository thường được khai báo cho một kiểu entity và dùng metadata của kiểu đó để xác định keyspace cùng thuộc tính ID. Khi nhiều kiểu dùng chung keyspace, không nên mặc định mọi truy vấn đều tự động lọc theo kiểu Java hoặc mọi value trong namespace đều có thể chuyển đổi thành kiểu repository mong đợi.
+A repository is normally declared for a single entity type and uses that type's metadata to determine the keyspace and ID property. When multiple types share a keyspace, do not assume every query automatically filters by Java type or that every value in the namespace can be converted to the repository's expected type.
 
-Trước khi dùng chung namespace, hãy xác minh:
+Before sharing a namespace, verify:
 
-1. Query engine có giới hạn kết quả theo entity type hay chỉ áp dụng điều kiện lên các value trong keyspace?
-2. Nếu value có kiểu khác, thao tác chuyển đổi hoặc mapping phản ứng ra sao?
-3. Truy vấn theo thuộc tính có tồn tại trên tất cả kiểu entity trong namespace không?
-4. Có thao tác nào quét toàn bộ keyspace và trả về value không đồng nhất kiểu không?
-5. Repository có dùng đúng keyspace và query mechanism dự kiến không?
+1. Does the query engine restrict results by entity type or merely evaluate criteria against values in the keyspace?
+2. If a value has a different type, how does conversion or mapping react?
+3. Do queried properties exist on all entity types in the namespace?
+4. Does any operation scan the entire keyspace and return values of heterogeneous types?
+5. Is the repository using the expected keyspace and query mechanism?
 
-Nếu backend có discriminator hoặc metadata kiểu dữ liệu riêng, hãy xác minh cơ chế đó được adapter sử dụng và bảo toàn qua các thao tác ghi, đọc, cập nhật và di trú. Đừng tự thêm một trường `type` vào value rồi giả định query engine sẽ tự hiểu và lọc trường đó; điều này cần được triển khai rõ trong truy vấn hoặc lớp truy cập dữ liệu.
+If the backend has its own type discriminator or metadata, verify that the adapter uses and preserves it across write, read, update, and migration operations. Do not add a `type` field to values and assume the query engine will automatically understand and filter by it; that filtering must be explicitly implemented in queries or the data access layer.
 
-## Vòng đời và dọn dẹp keyspace
+## Keyspace Lifecycle and Cleanup
 
-Keyspace thường là ranh giới thuận tiện để quản lý nhóm dữ liệu. Khi nhiều kiểu entity dùng chung một keyspace, thao tác dọn toàn bộ namespace có thể ảnh hưởng đến tất cả kiểu đó. Một tác vụ chỉ được thiết kế với mục tiêu xóa record cũ của `Product` có thể vô tình xóa cả record của `Customer` nếu nó xóa theo keyspace mà không lọc key.
+A keyspace is often a convenient boundary for managing a data group. When multiple entity types share a keyspace, clearing the entire namespace can affect all of those types. A job intended only to purge old `Product` records can accidentally delete `Customer` records as well if it deletes by keyspace without filtering keys.
 
-Trước khi triển khai công việc dọn dẹp, hãy xác định phạm vi xóa:
+Before implementing cleanup jobs, define the deletion scope:
 
-- Xóa một entity theo cặp keyspace và ID.
-- Xóa các key có tiền tố của một loại dữ liệu.
-- Xóa toàn bộ keyspace.
+- Deleting a single entity by keyspace and ID pair.
+- Deleting keys matching a specific data type's prefix.
+- Deleting the entire keyspace.
 
-Ba phạm vi này có mức ảnh hưởng khác nhau. Nếu dùng tiền tố ID để phân biệt loại dữ liệu, tác vụ dọn dẹp phải xử lý đúng quy tắc tiền tố và không được giả định mọi key đều có cùng định dạng nếu dữ liệu cũ đã tồn tại.
+These three scopes carry different blast radii. When using ID prefixes to distinguish data types, cleanup jobs must handle prefix rules accurately and never assume all keys share the same format if legacy data exists.
 
-Khi thay đổi keyspace, cần có kế hoạch di trú dữ liệu. Có thể phải đọc từ namespace cũ, ghi sang namespace mới, xác minh số lượng và nội dung, rồi mới ngừng truy cập namespace cũ. Với dữ liệu trong Map adapter, việc khởi động lại tiến trình có thể làm mất toàn bộ dữ liệu trong map, do đó không thể dùng nó làm nơi duy nhất cho một quy trình di trú cần bảo toàn dữ liệu qua lần khởi động lại.
+When changing a keyspace, have a data migration plan. You may need to read from the old namespace, write to the new namespace, verify counts and contents, and only then stop accessing the old namespace. For data in the Map adapter, restarting the process can lose everything in the map, so it cannot serve as the sole store for a migration process that must preserve data across restarts.
 
-## Kiểm thử an toàn trước khi chia sẻ keyspace
+## Safety Testing Before Sharing a Keyspace
 
-Một bộ kiểm thử nên mô phỏng ít nhất hai kiểu entity có ID giống nhau và khác nhau:
+A test suite should simulate at least two entity types with both identical and distinct IDs:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Product và Customer cùng ID, cùng keyspace | Có xảy ra ghi đè hoặc xung đột không? |
-| Product và Customer cùng ID, khác keyspace | Hai value có tồn tại độc lập không? |
-| Hai kiểu cùng keyspace nhưng ID có tiền tố riêng | Đọc, cập nhật và xóa có định vị đúng value không? |
-| Hai luồng cùng tạo một ID | Adapter có bảo vệ thao tác nguyên tử theo yêu cầu không? |
-| Truy vấn repository trên keyspace dùng chung | Kết quả có chứa đúng kiểu và đúng điều kiện không? |
-| Dọn một loại record | Có làm ảnh hưởng loại record còn lại không? |
-| Đổi tên keyspace hoặc tiền tố ID | Có thể đọc dữ liệu cũ và hoàn tất di trú không? |
+| Product and Customer with same ID, same keyspace | Does overwriting or conflict occur? |
+| Product and Customer with same ID, different keyspaces | Do both values coexist independently? |
+| Two types in same keyspace with separate ID prefixes | Do read, update, and delete target the right value? |
+| Two threads concurrently creating the same ID | Does the adapter enforce atomic protection as required? |
+| Repository query on shared keyspace | Do results contain only the right type and matching records? |
+| Cleaning up one record type | Does it affect the remaining record type? |
+| Renaming keyspace or ID prefix | Can old data be read and migration completed? |
 
-Nên chạy các kiểm thử này với adapter/backend thực tế và cấu hình gần với triển khai. Kiểm thử trên một Map trong một tiến trình có thể phát hiện va chạm key cơ bản, nhưng không chứng minh được tính duy nhất phân tán, khả năng phục hồi hay ngữ nghĩa truy vấn của backend khác.
+Run these tests against the real adapter/backend with a configuration close to deployment. Testing on an in-process Map can catch basic key collisions, but does not prove distributed uniqueness, durability, or query semantics of another backend.
 
-## Checklist thiết kế
+## Design Checklist
 
-Trước khi cho nhiều kiểu entity dùng chung keyspace, hãy trả lời:
+Before allowing multiple entity types to share a keyspace, answer:
 
-1. Việc chia sẻ namespace có lợi ích cụ thể nào về truy cập hoặc vận hành?
-2. ID có duy nhất trên toàn bộ keyspace hay chỉ trong từng kiểu entity?
-3. Adapter có đưa kiểu dữ liệu vào storage key hoặc discriminator không? Bằng chứng ở đâu?
-4. Repository và query engine xử lý value thuộc kiểu khác như thế nào?
-5. Thao tác xóa và dọn dẹp có thể giới hạn đúng kiểu dữ liệu không?
-6. Có cơ chế ngăn ghi đè khi nhiều luồng tạo cùng key không?
-7. Quy trình di trú đã tính đến dữ liệu cũ, keyspace cũ và khả năng rollback chưa?
+1. What concrete access or operational benefit does sharing the namespace provide?
+2. Are IDs unique across the entire keyspace or only within each entity type?
+3. Does the adapter include the data type in the storage key or a discriminator? Where is the evidence?
+4. How do repositories and the query engine handle values of a different type?
+5. Can delete and cleanup operations be scoped accurately to the right data type?
+6. Is there a mechanism to prevent overwrites when multiple threads create the same key?
+7. Does the migration process account for legacy data, the old keyspace, and rollback capability?
 
-Nếu không có nhu cầu chia sẻ rõ ràng hoặc không thể chứng minh các điều kiện trên, tách keyspace theo kiểu entity thường là thiết kế dễ kiểm soát hơn. Nếu bắt buộc dùng chung, hãy coi tính duy nhất của key, lọc kiểu, truy vấn và dọn dẹp là các hợp đồng phải được thực hiện và kiểm thử rõ ràng.
+Without a clear need to share or without proving the conditions above, separating keyspaces per entity type is usually the more controllable design. When sharing is unavoidable, treat key uniqueness, type filtering, querying, and cleanup as contracts that must be explicitly implemented and tested.
 
-## Kết luận
+## Conclusion
 
-Keyspace là một phần của địa chỉ lưu trữ cùng với key. Tên lớp Java không tự cô lập các value nếu nhiều kiểu entity cùng dùng một keyspace. Va chạm ID có thể làm ghi đè hoặc khiến thao tác đọc/xóa nhắm nhầm dữ liệu; ngay cả khi key khác nhau, việc chia sẻ namespace vẫn ảnh hưởng đến truy vấn và dọn dẹp. Tách keyspace theo kiểu dữ liệu là lựa chọn an toàn mặc định. Khi cần chia sẻ, phải thiết kế ID duy nhất trên toàn namespace, kiểm soát truy vấn theo kiểu và kiểm thử các thao tác đồng thời cùng vòng đời dữ liệu.
+A keyspace is part of the storage address together with the key. Java class names do not isolate values if multiple entity types share one keyspace. ID collisions can cause overwrites or cause read/delete operations to target the wrong data; even when keys differ, sharing a namespace still affects querying and cleanup. Separating keyspaces by data type is the safe default. When sharing is required, design namespace-wide unique IDs, control queries by type, and test concurrent operations alongside the data lifecycle.

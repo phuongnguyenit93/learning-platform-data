@@ -1,56 +1,56 @@
-# Theo dõi lời gọi EmbeddingModel và các thao tác thêm, xóa, truy vấn
+# Monitoring EmbeddingModel Calls and Add, Delete, and Query Operations
 
-Trong một ứng dụng RAG dùng Spring AI, việc biết API đã trả về thành công chưa đủ để vận hành hệ thống. Nhóm phát triển cần biết lời gọi embedding mất bao lâu, batch có bao nhiêu văn bản, thao tác ghi hoặc xóa đã xử lý bao nhiêu đoạn, truy vấn vector trả về bao nhiêu kết quả, lỗi đến từ provider hay database và một yêu cầu của người dùng đã đi qua những thành phần nào.
+In a RAG application built with Spring AI, simply knowing that an API returned success is not enough to operate the system. The engineering team needs to know how long an embedding call took, how many texts were in a batch, how many chunks a write or delete operation processed, how many results a vector query returned, whether errors originated from the provider or the database, and which components a user request passed through.
 
-Spring AI cung cấp các abstraction như `EmbeddingModel` và `VectorStore`; Spring Boot cùng Micrometer cung cấp nền tảng để ghi nhận metrics, traces và logs. Khi kết hợp đúng cách, nhóm có thể theo dõi toàn bộ đường đi từ lúc nạp tài liệu đến lúc tìm kiếm, phát hiện điểm nghẽn, điều tra lỗi và đặt cảnh báo dựa trên hành vi thực tế.
+Spring AI provides abstractions such as `EmbeddingModel` and `VectorStore`; Spring Boot together with Micrometer provides the foundation for recording metrics, traces, and logs. When combined properly, the team can observe the entire path from document ingestion to search, detect bottlenecks, investigate failures, and set alerts based on real behavior.
 
-Bài học thuộc chương **Quan sát hệ thống** của module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`. Module này tập trung vào việc tạo embedding, lưu vector, tìm kiếm theo mức tương đồng ngữ nghĩa bằng `EmbeddingModel` và `VectorStore`, xử lý tài liệu, chunking, metadata/filter, tích hợp PGvector, đánh giá chất lượng truy xuất và tối ưu chi phí tìm kiếm. Các ví dụ dưới đây minh họa cách tổ chức observability cho những luồng đó. Tên observation, metric và cấu hình tự động có thể thay đổi theo phiên bản Spring AI, Spring Boot và backend; hãy đối chiếu phiên bản đang dùng trong dự án.
+This lesson belongs to the **Observability** chapter of the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module. This module focuses on generating embeddings, storing vectors, semantic similarity search using `EmbeddingModel` and `VectorStore`, document processing, chunking, metadata/filters, PGvector integration, retrieval quality evaluation, and search cost optimization. The examples below illustrate how to structure observability for those flows. Observation names, metric names, and auto-configuration may vary depending on the Spring AI, Spring Boot, and backend versions; verify against the exact versions used in your project.
 
-## 1. Quan sát những gì trong pipeline RAG?
+## 1. What Should Be Observed in a RAG Pipeline?
 
-Một luồng ingest thường đọc tài liệu, chia thành đoạn, tạo embedding và ghi các đoạn vào `VectorStore`. Luồng truy vấn thường tạo embedding cho câu hỏi, tìm kiếm các vector gần nhất, áp dụng filter và trả các đoạn liên quan cho bước tạo câu trả lời.
+An ingestion pipeline typically reads documents, splits them into chunks, generates embeddings, and writes those chunks to a `VectorStore`. A query pipeline typically generates an embedding for the question, searches for the nearest vectors, applies filters, and returns relevant chunks to the answer-generation step.
 
 ```mermaid
 flowchart TD
-    A["Tài liệu nguồn"] --> B["Parse và chunk"]
+    A["Source document"] --> B["Parse and chunk"]
     B --> C["EmbeddingModel.embed"]
     C --> D["VectorStore.add"]
     D --> E[("Vector database")]
-    U["Câu hỏi người dùng"] --> Q["Embedding câu hỏi"]
+    U["User question"] --> Q["Query embedding"]
     Q --> S["VectorStore.similaritySearch"]
     E --> S
-    S --> R["Các đoạn được truy xuất"]
+    S --> R["Retrieved chunks"]
     R --> G["RAG / LLM"]
 ```
 
-Ở một số backend, `VectorStore.add` tự gọi `EmbeddingModel` để chuyển nội dung tài liệu thành vector. Tương tự, `similaritySearch` có thể tự embedding câu hỏi trước khi truy vấn database. Vì vậy, một thao tác nghiệp vụ có thể tạo ra nhiều span hoặc metrics ở các lớp bên trong. Cần hiểu cấu trúc triển khai đang dùng để đọc trace chính xác và tránh đếm một lần gọi hai lần.
+In some backends, `VectorStore.add` internally invokes `EmbeddingModel` to convert document content into vectors. Similarly, `similaritySearch` may embed the query internally before querying the database. Consequently, a single business operation can generate multiple nested spans or metrics at lower layers. You need to understand the underlying implementation in use to read traces accurately and avoid double-counting a single call.
 
-Nên theo dõi ít nhất bốn nhóm tín hiệu:
+At least four groups of signals should be tracked:
 
-| Nhóm | Câu hỏi cần trả lời | Ví dụ tín hiệu |
+| Group | Questions to Answer | Example Signals |
 |---|---|---|
-| Embedding | Provider/model có chậm, lỗi hoặc bị giới hạn tốc độ không? | Số lần gọi, latency, lỗi, retry, số input trong batch, token hoặc ký tự đầu vào |
-| VectorStore | Ghi, xóa và truy vấn có ổn định không? | Số thao tác, latency, số document, lỗi database, kích thước kết quả |
-| Pipeline | Một tài liệu hoặc truy vấn đi qua những bước nào? | Trace ID, thời gian từng bước, trạng thái ingest, thời gian chờ hàng đợi |
-| Chất lượng truy xuất | Dữ liệu có được tìm thấy đúng và đủ không? | Tỷ lệ kết quả rỗng, Recall@k, Precision@k, MRR và tỷ lệ metadata hợp lệ |
+| Embedding | Is the provider/model slow, failing, or rate-limited? | Call count, latency, errors, retries, batch input count, input tokens or characters |
+| VectorStore | Are writes, deletes, and queries stable? | Operation count, latency, document count, database errors, result size |
+| Pipeline | Which steps did a document or query pass through? | Trace ID, per-step duration, ingestion status, queue wait time |
+| Retrieval quality | Is the right data being found completely and accurately? | Empty result rate, Recall@k, Precision@k, MRR, and valid metadata rate |
 
-Metrics cho biết xu hướng tổng thể; traces giúp lần theo một yêu cầu cụ thể; logs cung cấp ngữ cảnh nghiệp vụ để giải thích sự kiện. Ba loại tín hiệu này bổ sung cho nhau.
+Metrics show overall trends; traces follow a specific request; logs provide business context to explain events. These three signal types complement one another.
 
-## 2. Phân biệt metrics, traces và logs
+## 2. Distinguishing Metrics, Traces, and Logs
 
-**Metrics** là các phép đo được tổng hợp theo thời gian. Ví dụ: p95 latency của embedding, tỷ lệ lỗi `VectorStore.add`, số document được nạp mỗi phút hoặc tỷ lệ truy vấn không có kết quả. Metrics phù hợp với dashboard, so sánh xu hướng và cảnh báo.
+**Metrics** are measurements aggregated over time. Examples: p95 embedding latency, `VectorStore.add` error rate, documents ingested per minute, or percentage of queries returning zero results. Metrics are ideal for dashboards, trend comparisons, and alerting.
 
-**Traces** mô tả đường đi của một thao tác qua nhiều thành phần. Một trace ingest có thể chứa các span parse, chunk, embedding và ghi vector. Một trace truy vấn có thể chứa embedding câu hỏi, `similaritySearch`, lọc kết quả và gọi mô hình sinh. Trace cho biết thời gian bị tiêu tốn ở bước nào và lỗi bắt đầu ở đâu.
+**Traces** describe the path of an operation across multiple components. An ingestion trace can contain spans for parsing, chunking, embedding, and vector writing. A query trace can contain query embedding, `similaritySearch`, result filtering, and calling the generative model. Traces show which step consumed time and where an error originated.
 
-**Logs** ghi lại sự kiện có ngữ cảnh, chẳng hạn batch ingest hoàn tất, một nguồn bị từ chối do định dạng không hỗ trợ hoặc thao tác xóa kết thúc với số bản ghi dự kiến. Log nên có các trường có cấu trúc để có thể lọc theo operation, backend, trạng thái và trace ID.
+**Logs** record contextual events, such as an ingestion batch completing, a source being rejected due to an unsupported format, or a delete operation finishing with the expected record count. Logs should include structured fields so they can be filtered by operation, backend, status, and trace ID.
 
-Ví dụ, nếu p95 của `VectorStore.similaritySearch` tăng, metrics cho thấy vấn đề đang xảy ra trên diện rộng. Trace của một truy vấn chậm có thể chỉ ra thời gian nằm ở embedding câu hỏi hay ở truy vấn database. Log tương ứng có thể cho biết backend, topK, loại filter và kết quả thao tác mà không cần ghi nội dung câu hỏi.
+For example, if the p95 of `VectorStore.similaritySearch` increases, metrics indicate a widespread issue. The trace of a slow query can reveal whether time was spent in query embedding or in the database query. The corresponding log can report the backend, topK, filter type, and operation outcome without logging the question text.
 
-## 3. Thiết lập nền tảng Micrometer trong Spring Boot
+## 3. Setting Up the Micrometer Foundation in Spring Boot
 
-Spring Boot Actuator cung cấp các endpoint vận hành; Micrometer là lớp API thống nhất để tạo metrics và observations. Với ứng dụng Spring Boot, dependency thường dùng là Actuator. Nếu muốn Prometheus scrape metrics, bổ sung registry Prometheus tương thích với phiên bản Spring Boot đang dùng.
+Spring Boot Actuator provides operational endpoints; Micrometer is the unified API layer for creating metrics and observations. For a Spring Boot application, Actuator is the standard dependency. If you want Prometheus to scrape metrics, add a Prometheus registry compatible with your Spring Boot version.
 
-Ví dụ cấu hình Gradle:
+Gradle configuration example:
 
 ```groovy
 dependencies {
@@ -59,9 +59,9 @@ dependencies {
 }
 ```
 
-Phiên bản thư viện nên được quản lý bằng Spring Boot dependency management hoặc BOM tương ứng. Không ghim một phiên bản Micrometer tùy ý nếu dự án đã dùng BOM.
+Library versions should be managed via Spring Boot dependency management or the corresponding BOM. Do not pin an arbitrary Micrometer version if the project already uses a BOM.
 
-Ví dụ cấu hình endpoint trong `application.yml`:
+Endpoint configuration example in `application.yml`:
 
 ```yaml
 management:
@@ -74,35 +74,35 @@ management:
       show-details: when-authorized
 ```
 
-Endpoint `prometheus` chỉ khả dụng khi registry Prometheus đã được thêm. Trong môi trường thật, cần giới hạn truy cập Actuator bằng mạng nội bộ, authentication hoặc chính sách bảo vệ endpoint của hệ thống. Không công khai các endpoint metrics và thông tin vận hành ra Internet nếu chưa có kiểm soát phù hợp.
+The `prometheus` endpoint is only available when the Prometheus registry is present. In production environments, restrict Actuator access via internal networks, authentication, or your system's endpoint security policy. Do not expose metrics and operational endpoints to the public Internet without proper access controls.
 
-Spring Boot tự cấu hình `MeterRegistry` và `ObservationRegistry` khi các dependency tương ứng có mặt. Có thể inject các registry này vào service cần bổ sung tín hiệu ứng dụng. Với tracing phân tán, chọn Micrometer Tracing bridge và exporter phù hợp với hệ thống quan sát đang dùng, ví dụ OpenTelemetry/OTLP. Cấu hình lấy mẫu trace cần cân bằng giữa khả năng điều tra, chi phí lưu trữ và tải hệ thống.
+Spring Boot automatically configures `MeterRegistry` and `ObservationRegistry` when the corresponding dependencies are on the classpath. You can inject these registries into services that need additional application signals. For distributed tracing, choose a Micrometer Tracing bridge and exporter matching your observability stack, such as OpenTelemetry/OTLP. Trace sampling configuration should balance diagnostic visibility, storage cost, and system load.
 
-## 4. Theo dõi lời gọi EmbeddingModel
+## 4. Monitoring EmbeddingModel Calls
 
-`EmbeddingModel` chuyển văn bản thành vector. Khi vận hành, cần trả lời được các câu hỏi: provider nào đang được gọi, model nào được cấu hình, batch có bao nhiêu input, thời gian xử lý là bao lâu, có timeout hoặc rate limit không và số lần retry có tăng bất thường không.
+`EmbeddingModel` converts text into vectors. In production, you need to answer: which provider is being called, which model is configured, how many inputs are in a batch, how long processing takes, whether timeouts or rate limits are occurring, and whether retry counts are spiking abnormally.
 
-Các tín hiệu cơ bản gồm:
+Essential signals include:
 
-- Số lần gọi embedding và số input được xử lý.
-- Thời gian gọi, nên xem cả p50, p95 và p99.
-- Số lần lỗi theo nhóm nguyên nhân như timeout, rate limit, lỗi xác thực hoặc lỗi provider.
-- Số lần retry và tỷ lệ retry thành công.
-- Kích thước batch, số ký tự hoặc số token đầu vào nếu provider cung cấp được số liệu đáng tin cậy.
-- Model/provider đang hoạt động và phiên bản cấu hình.
-- Chi phí ước tính theo model và lượng sử dụng, nếu có bảng giá và dữ liệu usage phù hợp.
+- Number of embedding calls and number of inputs processed.
+- Call duration, inspecting p50, p95, and p99.
+- Error counts grouped by cause such as timeout, rate limit, authentication error, or provider error.
+- Retry counts and retry success rate.
+- Batch size, character count, or input token count if the provider returns reliable usage metrics.
+- Active model/provider and configuration version.
+- Estimated cost by model and usage volume, if pricing tables and usage data are available.
 
-Không phải provider nào cũng trả usage giống nhau. Nếu không có số token thực tế, có thể ghi nhận số input hoặc số ký tự như một chỉ số xấp xỉ, nhưng phải đặt tên metric đúng bản chất; không gọi số ký tự là token.
+Not all providers return usage metrics in the same way. If actual token counts are unavailable, you can record input counts or character counts as an approximation, but name the metric accurately; do not label character counts as tokens.
 
-### 4.1. Tận dụng instrumentation có sẵn
+### 4.1. Leveraging Built-in Instrumentation
 
-Các phiên bản Spring AI có thể tích hợp Micrometer Observation cho những thao tác của `EmbeddingModel`. Khi sử dụng implementation và cấu hình được hỗ trợ, quan sát có thể tạo timer/metric và span cho lời gọi embedding. Hãy kiểm tra tài liệu đúng phiên bản, các dependency được nạp và metrics thực tế trên Actuator trước khi viết instrumentation riêng.
+Spring AI versions can integrate Micrometer Observation for `EmbeddingModel` operations. When using a supported implementation and configuration, observations can produce timers/metrics and spans for embedding calls. Check the documentation for your exact version, loaded dependencies, and actual metrics exposed via Actuator before writing custom instrumentation.
 
-Nếu `VectorStore` gọi embedding model nội bộ, instrumentation của `EmbeddingModel` có thể ghi nhận lời gọi đó. Nhờ vậy trace cho thao tác vector store có thể chứa span embedding con. Khi đọc dashboard, phân biệt số lần gọi embedding với số lần gọi API nghiệp vụ `VectorStore.add` hoặc `similaritySearch`.
+If `VectorStore` calls the embedding model internally, `EmbeddingModel` instrumentation can capture that call. As a result, a trace for a vector store operation may contain a child embedding span. When reading dashboards, distinguish embedding call counts from business-level `VectorStore.add` or `similaritySearch` calls.
 
-### 4.2. Bổ sung observation ở ranh giới nghiệp vụ
+### 4.2. Adding Observations at Business Boundaries
 
-Khi cần đo một bước riêng của ứng dụng hoặc implementation chưa cung cấp observation phù hợp, có thể bọc lời gọi bằng Micrometer `Observation`. Ví dụ:
+When you need to measure an application-specific step or when an implementation does not provide suitable observations, you can wrap the call with a Micrometer `Observation`. Example:
 
 ```java
 @Service
@@ -128,25 +128,25 @@ public class ObservedEmbeddingService {
 }
 ```
 
-Observation trên ghi nhận ranh giới nghiệp vụ do ứng dụng đặt tên. Tùy cấu hình Micrometer, observation có thể được chuyển thành metrics và/hoặc span. Nếu Spring AI đã tự tạo observation cho cùng lời gọi, hãy đặt tên và mục đích khác nhau cho observation cấp ứng dụng để tránh hiểu nhầm hoặc đếm trùng. Chẳng hạn, observation cấp ứng dụng đo toàn bộ bước xử lý batch, còn instrumentation của provider đo thời gian gọi API thực tế.
+The Observation above records an application-named business boundary. Depending on Micrometer configuration, the observation can be converted into metrics and/or a span. If Spring AI already creates an observation for the same call, give the application-level observation a distinct name and purpose to avoid confusion or double-counting. For instance, the application-level observation measures the entire batch processing step, while provider instrumentation measures the actual remote API call duration.
 
-Khi dùng API này, import `io.micrometer.observation.Observation` và `io.micrometer.observation.ObservationRegistry`. Chữ ký cụ thể của `EmbeddingModel` và kiểu vector cần đối chiếu phiên bản Spring AI đang sử dụng.
+When using this API, import `io.micrometer.observation.Observation` and `io.micrometer.observation.ObservationRegistry`. Check the exact `EmbeddingModel` signature and vector type against the Spring AI version you are using.
 
-## 5. Theo dõi VectorStore.add
+## 5. Monitoring VectorStore.add
 
-`VectorStore.add` thường là bước quan trọng trong ingest. Chỉ số thời gian của thao tác cần được đặt cạnh số document, kích thước batch và trạng thái embedding để xác định bottleneck nằm ở tạo vector, truyền dữ liệu hay database.
+`VectorStore.add` is usually a critical step in ingestion. Operation duration metrics should be viewed alongside document count, batch size, and embedding status to determine whether the bottleneck is vector generation, data transfer, or the database.
 
-Nên ghi nhận:
+You should record:
 
-- Số lần gọi `add` và số document được gửi trong mỗi batch.
-- Thời gian hoàn tất và tỷ lệ lỗi.
-- Số lần retry, timeout và lỗi kết nối database.
-- Kích thước batch, số đoạn được tạo từ một nguồn và thời gian từ lúc bắt đầu ingest đến khi ghi xong.
-- Kết quả xác minh sau ghi nếu pipeline có bước đọc lại hoặc kiểm tra số bản ghi.
+- Number of `add` calls and number of documents sent per batch.
+- Completion duration and error rate.
+- Retry counts, timeouts, and database connection errors.
+- Batch size, chunks generated per source, and elapsed time from ingestion start to write completion.
+- Post-write verification results if the pipeline performs read-back or record-count checks.
 
-Một lần gọi `add` thành công không nhất thiết có nghĩa toàn bộ tài liệu nguồn đã được xử lý đúng. Hãy theo dõi cả số đoạn dự kiến và số đoạn thực tế được ghi hoặc xác minh, cùng trạng thái nghiệp vụ của tài liệu. Nếu backend hỗ trợ ghi theo batch, cần xác định rõ ngữ nghĩa khi một phần batch thất bại.
+A successful `add` call does not necessarily mean the entire source document was processed properly. Track both expected chunk counts and actually written or verified chunk counts, along with the document's business status. If the backend supports batch writes, clarify the semantics when part of a batch fails.
 
-Ví dụ đặt observation ở tầng repository hoặc service:
+Example of placing an observation at the repository or service layer:
 
 ```java
 public void addDocuments(List<Document> documents) {
@@ -159,23 +159,23 @@ public void addDocuments(List<Document> documents) {
 }
 ```
 
-Tên `pgvector` ở đây là giá trị cấu hình có số lượng hữu hạn. Nếu ứng dụng hỗ trợ nhiều backend, lấy tên backend từ cấu hình đã chuẩn hóa, không lấy một giá trị tùy ý do người dùng gửi lên.
+Here, `pgvector` is a configuration value from a bounded set. If the application supports multiple backends, obtain the backend name from normalized configuration rather than an arbitrary user-supplied value.
 
-## 6. Theo dõi VectorStore.delete
+## 6. Monitoring VectorStore.delete
 
-Xóa vector thường xảy ra khi người dùng xóa tài liệu, thay thế phiên bản nguồn hoặc chạy quy trình dọn dữ liệu cũ. Một thao tác xóa thành công cần được liên kết với lý do nghiệp vụ và phạm vi nguồn dữ liệu.
+Vector deletion typically occurs when users delete documents, replace source versions, or run stale-data cleanup jobs. A successful delete operation should be tied to a business reason and a source data scope.
 
-Các tín hiệu nên có:
+Signals to include:
 
-- Số thao tác xóa và số ID được yêu cầu xóa.
-- Thời gian thực hiện, tỷ lệ lỗi và số lần retry.
-- Loại thao tác: xóa theo ID, theo nguồn hoặc theo phiên bản, nếu ứng dụng có các quy trình riêng.
-- Kết quả xác minh sau xóa khi có thể kiểm tra số bản ghi còn lại.
-- Thời gian từ lúc nhận yêu cầu xóa đến lúc dữ liệu không còn được truy xuất.
+- Number of delete operations and number of IDs requested for deletion.
+- Execution duration, error rate, and retry count.
+- Operation type: delete by ID, by source, or by version, if the application has distinct flows.
+- Post-delete verification results when remaining record counts can be checked.
+- Time from receiving the delete request until the data is no longer retrievable.
 
-Đặc biệt, theo dõi việc dọn đoạn cũ khi tài liệu được cập nhật. Nếu phiên bản mới có ít đoạn hơn phiên bản cũ, những đoạn dư phải được xóa hoặc bị loại khỏi phạm vi truy vấn. Chỉ đo số lần gọi delete mà không đo kết quả dọn dữ liệu sẽ bỏ sót lỗi dữ liệu cũ.
+In particular, monitor cleanup of old chunks when a document is updated. If the new version has fewer chunks than the old version, leftover chunks must be deleted or excluded from query scope. Tracking only delete call counts without verifying cleanup results can miss stale-data bugs.
 
-Ví dụ:
+Example:
 
 ```java
 public void deleteChunks(List<String> chunkIds) {
@@ -188,23 +188,23 @@ public void deleteChunks(List<String> chunkIds) {
 }
 ```
 
-API xóa có thể hỗ trợ các overload hoặc filter expression khác nhau tùy phiên bản. Với thao tác xóa theo filter, cần kiểm thử và quan sát số lượng bản ghi bị ảnh hưởng, tránh xóa rộng hơn phạm vi `tenant_id` hoặc `source_id` dự kiến.
+The delete API may support different overloads or filter expressions depending on the version. For filter-based deletes, test and monitor the number of affected records to avoid deleting more broadly than the intended `tenant_id` or `source_id` scope.
 
-## 7. Theo dõi VectorStore.similaritySearch
+## 7. Monitoring VectorStore.similaritySearch
 
-`similaritySearch` là đường đi trực tiếp ảnh hưởng đến độ trễ truy vấn RAG và mức độ liên quan của ngữ cảnh được trả về. Cần quan sát cả thời gian, số kết quả, filter và hành vi truy xuất rỗng.
+`similaritySearch` is on the critical path affecting RAG query latency and the relevance of returned context. Monitor duration, result count, filters, and empty-retrieval behavior.
 
-Các tín hiệu hữu ích:
+Useful signals:
 
-- Số truy vấn và thời gian thực hiện, bao gồm p50, p95 và p99.
-- `topK` được yêu cầu và số document thực tế trả về.
-- Tỷ lệ truy vấn trả về danh sách rỗng.
-- Loại filter đã áp dụng, ví dụ lọc theo tenant hoặc loại tài liệu.
-- Lỗi truy vấn, timeout, lỗi kết nối và retry.
-- Phân bố điểm tương đồng nếu backend trả score và ý nghĩa của score đã được hiểu rõ.
-- Kết quả đánh giá chất lượng trên tập truy vấn có nhãn.
+- Query count and execution duration, including p50, p95, and p99.
+- Requested `topK` and actual number of documents returned.
+- Rate of queries returning an empty list.
+- Applied filter category, such as filtering by tenant or document type.
+- Query errors, timeouts, connection failures, and retries.
+- Similarity score distribution if the backend returns scores and score semantics are well understood.
+- Quality evaluation metrics on a labeled query dataset.
 
-Ví dụ:
+Example:
 
 ```java
 public List<Document> search(SearchRequest request) {
@@ -217,30 +217,30 @@ public List<Document> search(SearchRequest request) {
 }
 ```
 
-Sau khi nhận kết quả, ứng dụng có thể ghi nhận số lượng document trả về bằng một metric riêng. Không nên đưa nguyên văn câu hỏi, biểu thức filter hoặc danh sách ID tài liệu vào metric tags. Những dữ liệu này có thể nhạy cảm và tạo cardinality rất lớn.
+After receiving results, the application can record the returned document count using a dedicated metric. Do not place the raw query text, filter expression, or list of document IDs into metric tags. Such data can be sensitive and creates very high cardinality.
 
-Điểm similarity không phải lúc nào cũng so sánh được giữa các embedding model, loại distance hoặc cấu hình vector store khác nhau. Khi thay model hoặc distance metric, hãy ghi nhận phiên bản cấu hình và chạy lại tập đánh giá retrieval. Đừng đặt cảnh báo chất lượng chỉ dựa vào một ngưỡng score chung cho mọi cấu hình.
+Similarity scores are not always comparable across different embedding models, distance metrics, or vector store configurations. Whenever you change the model or distance metric, record the configuration version and re-run the retrieval evaluation suite. Do not set quality alerts based on a single fixed score threshold across all configurations.
 
-## 8. Xây dựng metrics có ích
+## 8. Building Useful Metrics
 
-Micrometer hỗ trợ các loại metric thường dùng như `Counter`, `Timer`, `Gauge` và `DistributionSummary`. Nên chọn metric theo câu hỏi vận hành cụ thể và dùng tên thể hiện đơn vị hoặc ý nghĩa.
+Micrometer supports common meter types such as `Counter`, `Timer`, `Gauge`, and `DistributionSummary`. Choose metrics based on concrete operational questions and use names that convey units or meaning.
 
-| Metric gợi ý | Loại | Mục đích |
+| Suggested Metric | Type | Purpose |
 |---|---|---|
-| `rag.embedding.calls` | Counter | Đếm số lần gọi embedding |
-| `rag.embedding.inputs` | DistributionSummary | Phân bố số input trong mỗi batch |
-| `rag.embedding.duration` | Timer | Đo thời gian gọi embedding |
-| `rag.embedding.errors` | Counter | Đếm lỗi theo nhóm nguyên nhân |
-| `rag.vectorstore.operations` | Counter | Đếm add, delete và search |
-| `rag.vectorstore.duration` | Timer | Đo thời gian từng thao tác vector store |
-| `rag.vectorstore.documents` | DistributionSummary | Đo số document trong batch add hoặc delete |
-| `rag.retrieval.results` | DistributionSummary | Đo số kết quả trả về mỗi truy vấn |
-| `rag.ingestion.duration` | Timer | Đo thời gian xử lý một tài liệu hoặc batch ingest |
-| `rag.ingestion.failures` | Counter | Đếm ingest thất bại theo nhóm lỗi |
+| `rag.embedding.calls` | Counter | Count embedding calls |
+| `rag.embedding.inputs` | DistributionSummary | Distribution of input counts per batch |
+| `rag.embedding.duration` | Timer | Measure embedding call duration |
+| `rag.embedding.errors` | Counter | Count errors by cause category |
+| `rag.vectorstore.operations` | Counter | Count add, delete, and search operations |
+| `rag.vectorstore.duration` | Timer | Measure duration of each vector store operation |
+| `rag.vectorstore.documents` | DistributionSummary | Measure document counts in add or delete batches |
+| `rag.retrieval.results` | DistributionSummary | Measure number of results returned per query |
+| `rag.ingestion.duration` | Timer | Measure processing time per document or ingestion batch |
+| `rag.ingestion.failures` | Counter | Count ingestion failures by error category |
 
-Tên metric ở bảng là quy ước do ứng dụng đề xuất, không phải cam kết rằng Spring AI tự tạo tất cả các metric đó. Nếu Spring AI hoặc backend đã cung cấp metric tương đương, ưu tiên dùng metric có sẵn và bổ sung phần ứng dụng còn thiếu.
+The metric names in this table are application-level conventions, not a guarantee that Spring AI creates all of them automatically. If Spring AI or the backend already provides equivalent metrics, prefer the built-in ones and fill in only what is missing at the application layer.
 
-Ví dụ đo thời gian embedding bằng Micrometer `Timer`:
+Example of measuring embedding duration with a Micrometer `Timer`:
 
 ```java
 Timer.Sample sample = Timer.start(meterRegistry);
@@ -261,36 +261,36 @@ try {
 }
 ```
 
-Đây là ví dụ cho lớp tự quản lý metrics. Nếu instrumentation tự động đã ghi timer cùng phạm vi, không nên thêm timer thứ hai chỉ để lặp lại cùng số liệu. Có thể dùng timer cấp ứng dụng cho toàn bộ batch và timer cấp provider cho thời gian gọi từ xa, với tên metric khác nhau.
+This is an example for a class managing metrics manually. If automatic instrumentation already records a timer for the same scope, do not add a second timer simply to duplicate the same measurement. You can use an application-level timer for the entire batch and a provider-level timer for the remote call duration, using distinct metric names.
 
-## 9. Thiết kế tag và kiểm soát cardinality
+## 9. Tag Design and Cardinality Control
 
-Tag giúp phân tách metric theo một số thuộc tính. Tuy nhiên, mỗi tổ hợp tag tạo ra một chuỗi time series riêng. Nếu đưa giá trị thay đổi liên tục vào tag, số lượng time series có thể tăng rất nhanh, làm tốn bộ nhớ, tăng chi phí lưu trữ và khiến hệ thống metrics quá tải.
+Tags allow slicing metrics by specific attributes. However, each tag combination creates a separate time series. Putting continuously varying values into tags can cause the number of time series to grow rapidly, consuming memory, increasing storage cost, and overloading the metrics backend.
 
-Các tag thường phù hợp vì có tập giá trị hữu hạn:
+Tags that are typically safe because they have a bounded value set:
 
 - `operation`: `embed`, `add`, `delete`, `search`.
-- `provider`: tên một số provider được cấu hình.
-- `model`: tên model trong danh sách cấu hình có kiểm soát.
-- `backend`: `pgvector` hoặc một backend được hỗ trợ.
+- `provider`: names of a few configured providers.
+- `model`: model names from a controlled configuration list.
+- `backend`: `pgvector` or another supported backend.
 - `outcome`: `success`, `error`, `timeout`.
-- `error_type`: nhóm lỗi đã chuẩn hóa như `rate_limit`, `connection`, `validation`.
-- `content_type`: nhóm định dạng như `pdf`, `html`, `text`, nếu danh sách này hữu hạn.
+- `error_type`: standardized error categories such as `rate_limit`, `connection`, `validation`.
+- `content_type`: format groups such as `pdf`, `html`, `text`, provided the list is bounded.
 
-Không dùng các giá trị sau làm metric tag:
+Never use the following values as metric tags:
 
 - `tenant_id`, `user_id`, `document_id`, `chunk_id`.
-- URL đầy đủ, tên file, đường dẫn tài liệu.
-- Nội dung câu hỏi, prompt, văn bản nguồn hoặc filter expression tùy ý.
-- Trace ID, request ID hoặc timestamp chính xác.
+- Full URLs, filenames, document paths.
+- Question text, prompts, source text, or arbitrary filter expressions.
+- Trace IDs, request IDs, or exact timestamps.
 
-Các giá trị có cardinality cao có thể được cân nhắc trong log hoặc span attribute khi thật sự cần điều tra, nhưng vẫn phải xem xét quyền truy cập, thời hạn lưu và nguy cơ lộ dữ liệu. Trace attribute không phải nơi mặc định để ghi nội dung tài liệu hoặc thông tin nhận diện cá nhân.
+High-cardinality values may be considered in logs or span attributes when genuinely needed for investigation, while still reviewing access controls, retention limits, and data exposure risks. Span attributes are not the default place to store document content or personally identifiable information.
 
-Nếu cần phân tích theo tenant, có thể dùng log analytics hoặc hệ thống báo cáo có kiểm soát quyền truy cập thay vì tạo một time series cho từng tenant. Chỉ dùng metric phân tách theo tenant khi số tenant nhỏ, ổn định và đã đánh giá tác động cardinality.
+If per-tenant analysis is required, use log analytics or access-controlled reporting systems instead of creating a time series per tenant. Only split metrics by tenant when the number of tenants is small, stable, and the cardinality impact has been evaluated.
 
-## 10. Kết hợp tracing qua các bước
+## 10. Combining Tracing Across Steps
 
-Trace nên phản ánh cấu trúc nghiệp vụ. Ví dụ một trace ingest:
+Traces should reflect business structure. Example of an ingestion trace:
 
 ```text
 ingestion.process
@@ -301,7 +301,7 @@ ingestion.process
        └─ database.write
 ```
 
-Trace truy vấn có thể có cấu trúc:
+A query trace might look like:
 
 ```text
 rag.query
@@ -312,22 +312,22 @@ rag.query
   └─ llm.generate
 ```
 
-Tên span nên mô tả hành động, không chứa nội dung người dùng. Dùng trace context để liên kết các span qua những service hoặc worker khác nhau. Nếu pipeline chạy bất đồng bộ qua message broker, cần truyền trace context cùng message theo cơ chế được framework hỗ trợ để trace không bị đứt tại ranh giới queue.
+Span names should describe the action and must not contain user content. Use trace context to link spans across different services or workers. If the pipeline runs asynchronously through a message broker, propagate trace context with the message using a framework-supported mechanism so the trace does not break at the queue boundary.
 
-Khi phân tích trace, chú ý:
+When analyzing traces, pay attention to:
 
-- Span con nào chiếm phần lớn thời gian?
-- Có nhiều lần gọi embedding cho một batch ngoài dự kiến không?
-- Retry có làm tăng tổng thời gian hoặc tạo nhiều thao tác ghi không?
-- Database query có chậm khi filter hoặc topK tăng không?
-- Trace có bị đứt khi xử lý chuyển sang worker bất đồng bộ không?
-- Một lần `similaritySearch` có gọi embedding nội bộ hay không?
+- Which child span accounts for most of the time?
+- Are there unexpectedly many embedding calls for a single batch?
+- Do retries inflate total latency or produce duplicate write operations?
+- Does the database query slow down as filters or topK increase?
+- Does the trace break when processing shifts to an asynchronous worker?
+- Does a `similaritySearch` call invoke embedding internally?
 
-Không bật sampling 100% trong mọi môi trường chỉ để giữ tất cả trace. Với lưu lượng lớn, có thể lấy mẫu theo tỷ lệ, ưu tiên trace lỗi hoặc dùng tail sampling ở hệ thống thu thập nếu kiến trúc hỗ trợ. Cần kiểm tra cách lấy mẫu không loại bỏ toàn bộ trace của một loại lỗi hiếm nhưng nghiêm trọng.
+Do not enable 100% sampling in every environment just to keep all traces. Under high traffic, use proportional sampling, prioritize error traces, or apply tail sampling in the collector if your architecture supports it. Verify that sampling does not discard every trace of a rare but critical error.
 
-## 11. Ghi log có cấu trúc
+## 11. Structured Logging
 
-Logs nên ghi lại sự kiện có ích cho vận hành. Một log hoàn tất ingest có thể chứa operation, backend, số đoạn, thời gian và kết quả:
+Logs should capture operationally useful events. An ingestion completion log can include operation, backend, chunk count, duration, and outcome:
 
 ```text
 event=vectorstore.add.completed
@@ -339,7 +339,7 @@ outcome=success
 trace_id=...
 ```
 
-Một log lỗi nên chứa nhóm lỗi, trạng thái retry và trace ID để nhóm vận hành tìm được trace tương ứng. Ví dụ:
+An error log should include error category, retry state, and trace ID so operators can locate the corresponding trace. Example:
 
 ```text
 event=embedding.call.failed
@@ -351,62 +351,62 @@ outcome=error
 trace_id=...
 ```
 
-Trong ứng dụng Java, có thể dùng SLF4J với các field riêng hoặc structured logging do Spring Boot hỗ trợ ở phiên bản đang sử dụng. Hãy giữ tên field nhất quán giữa các service để hệ thống log có thể lọc và tổng hợp.
+In a Java application, you can use SLF4J with structured fields or structured logging supported by your Spring Boot version. Keep field names consistent across services so log systems can filter and aggregate reliably.
 
-Không ghi raw document, câu hỏi, embedding vector, API key, access token hoặc chuỗi kết nối database vào log. Nếu cần liên kết log với tài liệu, dùng mã tham chiếu đã được kiểm soát hoặc giá trị giả danh hóa theo chính sách dữ liệu. Log lỗi nên giữ thông tin đủ để phân loại vấn đề nhưng tránh in toàn bộ request của provider nếu request có chứa nội dung nhạy cảm.
+Do not log raw documents, questions, embedding vectors, API keys, access tokens, or database connection strings. If you need to correlate logs with documents, use controlled reference IDs or pseudonymized values according to your data policy. Error logs should retain enough detail to classify the issue while avoiding printing full provider requests if they contain sensitive content.
 
-## 12. Dashboard và cảnh báo
+## 12. Dashboards and Alerting
 
-Một dashboard cho pipeline embedding/vector store có thể chia thành các khu vực:
+A dashboard for an embedding/vector store pipeline can be organized into sections:
 
-| Khu vực | Biểu đồ nên có | Mục đích |
+| Section | Recommended Charts | Purpose |
 |---|---|---|
-| Embedding | Calls/min, error rate, p95 latency, batch size, retry rate | Phát hiện provider chậm, giới hạn tốc độ hoặc batch bất thường |
-| VectorStore | Add/delete/search rate, p95 latency, lỗi database, document count | Theo dõi khả năng ghi và truy vấn |
-| Ingestion | Số nguồn đang chờ, thời gian ingest, số nguồn lỗi, độ trễ hàng đợi | Phát hiện pipeline bị tắc hoặc dữ liệu không được cập nhật |
-| Retrieval | Tỷ lệ kết quả rỗng, số kết quả trung bình, latency, Recall@k | Phát hiện suy giảm khả năng tìm kiếm |
-| Cost | Input/token usage, số lần gọi theo model, chi phí ước tính | Kiểm soát ngân sách và phát hiện tăng trưởng bất thường |
+| Embedding | Calls/min, error rate, p95 latency, batch size, retry rate | Detect slow providers, rate limits, or abnormal batches |
+| VectorStore | Add/delete/search rate, p95 latency, database errors, document count | Monitor write and query capacity |
+| Ingestion | Pending sources, ingestion duration, failed sources, queue lag | Detect stalled pipelines or un-updated data |
+| Retrieval | Empty result rate, average result count, latency, Recall@k | Detect degradation in search effectiveness |
+| Cost | Input/token usage, calls by model, estimated cost | Control budgets and detect abnormal usage growth |
 
-Nên đặt cảnh báo dựa trên SLO hoặc baseline của hệ thống, chẳng hạn p95 latency vượt ngưỡng trong một khoảng thời gian đủ dài, tỷ lệ lỗi tăng liên tục, hàng đợi ingest tăng mà không giảm hoặc số nguồn lỗi vượt mức cho phép. Một lỗi đơn lẻ hoặc một đợt tăng ngắn không nhất thiết cần page đội trực.
+Alerts should be based on SLOs or system baselines—for example, p95 latency exceeding a threshold for a sustained period, error rates rising continuously, ingestion queues growing without draining, or failed source counts exceeding acceptable limits. A single error or a brief spike does not necessarily warrant paging the on-call team.
 
-Một số tình huống cảnh báo có ý nghĩa:
+Meaningful alert conditions include:
 
-- Tỷ lệ timeout/rate limit của embedding vượt ngưỡng.
-- p95 của `similaritySearch` tăng liên tục trong khi lưu lượng ổn định.
-- Số lần retry tăng mạnh, dù tỷ lệ thao tác thành công cuối cùng vẫn cao.
-- Hàng đợi ingest tồn đọng hoặc thời gian từ cập nhật nguồn đến khi truy xuất được vượt SLO.
-- Tỷ lệ truy vấn rỗng tăng bất thường so với baseline của cùng loại truy vấn.
-- Chi phí embedding theo ngày tăng nhanh hơn tốc độ tăng số tài liệu hoặc lưu lượng.
+- Embedding timeout/rate-limit rate exceeds threshold.
+- `similaritySearch` p95 climbs steadily while traffic remains flat.
+- Retry counts spike sharply even if the final operation success rate remains high.
+- Ingestion queue backs up or time from source update to retrievability exceeds SLO.
+- Empty query rate rises abnormally compared to the baseline for the same query category.
+- Daily embedding cost grows faster than document volume or query traffic.
 
-Không đặt cảnh báo chất lượng retrieval chỉ dựa trên số kết quả rỗng. Một số câu hỏi vốn không có dữ liệu phù hợp. Hãy so sánh với tập truy vấn đánh giá có nhãn hoặc phân nhóm truy vấn để phân biệt hành vi mong đợi và sự cố.
+Do not base retrieval quality alerts solely on empty result counts. Some questions genuinely have no matching data. Compare against a labeled evaluation query set or segment queries to distinguish expected behavior from incidents.
 
-## 13. Đọc tín hiệu để tìm nguyên nhân
+## 13. Reading Signals to Diagnose Root Causes
 
-Khi p95 embedding tăng, kiểm tra provider latency, batch size, số retry, rate limit và thời gian chờ kết nối. Nếu thời gian provider bình thường nhưng bước embedding cấp ứng dụng chậm, có thể thời gian bị tiêu tốn ở chuẩn hóa, gom batch, hàng đợi hoặc serialize dữ liệu.
+When embedding p95 rises, check provider latency, batch size, retry count, rate limits, and connection wait times. If provider response times are normal while the application-level embedding step is slow, time may be spent in normalization, batching, queuing, or serialization.
 
-Khi `VectorStore.add` chậm, đối chiếu số document trong batch, kích thước vector, thời gian embedding, tốc độ ghi database và tình trạng connection pool. Nếu span embedding chiếm phần lớn thời gian, tối ưu batch hoặc provider có thể hiệu quả hơn thay đổi chỉ mục database.
+When `VectorStore.add` is slow, compare batch document count, vector dimensions, embedding duration, database write throughput, and connection pool status. If the embedding span dominates total duration, tuning batching or the provider may be more effective than altering database indexes.
 
-Khi `similaritySearch` chậm, kiểm tra riêng embedding câu hỏi và truy vấn database. Sau đó xem filter expression, topK, chỉ mục vector, số lượng bản ghi và tải database. Đừng kết luận database chậm chỉ từ thời gian tổng của `similaritySearch` nếu backend thực hiện embedding bên trong lời gọi.
+When `similaritySearch` is slow, inspect query embedding and database query separately. Then examine filter expressions, topK, vector indexes, record count, and database load. Do not conclude the database is slow based solely on total `similaritySearch` time if the backend performs embedding inside the call.
 
-Khi tỷ lệ kết quả rỗng tăng, kiểm tra ingest có hoàn tất không, dữ liệu có đúng tenant và phiên bản không, filter có thay đổi không, model embedding có bị thay thế không và tài liệu mới có được nạp vào index hay chưa. Một thay đổi embedding model có thể khiến vector truy vấn và vector tài liệu không còn cùng không gian biểu diễn; cần đánh giá và có kế hoạch tái tạo embedding phù hợp.
+When empty result rates increase, check whether ingestion completed, whether data belongs to the right tenant and version, whether filters changed, whether the embedding model was swapped, and whether new documents were indexed. Changing an embedding model can place query vectors and document vectors into incompatible representation spaces; evaluate carefully and plan appropriate re-embedding.
 
-Khi thao tác delete thành công nhưng tài liệu vẫn xuất hiện, kiểm tra ID đã dùng để xóa, phạm vi filter, namespace/collection và các đoạn của phiên bản cũ. Có thể thao tác xóa chỉ loại bỏ một số ID trong khi pipeline đã tạo ID mới hoặc lưu bản ghi trùng.
+When a delete operation succeeds yet documents still appear, verify the IDs passed to delete, filter scope, namespace/collection, and chunks from older versions. The delete call may have removed only some IDs while the pipeline generated new IDs or stored duplicate records.
 
-## 14. Kiểm thử instrumentation
+## 14. Testing Instrumentation
 
-Observability cũng cần được kiểm thử để tránh trường hợp dashboard im lặng dù nghiệp vụ đang lỗi. Không cần gọi provider thật trong mọi test; có thể dùng model giả, `SimpleMeterRegistry` và observation handler dành cho test.
+Observability must also be tested to avoid silent dashboards while business logic is failing. You do not need to call real providers in every test; you can use mock models, `SimpleMeterRegistry`, and test observation handlers.
 
-Các nhóm kiểm thử nên có:
+Recommended test categories:
 
-1. Lời gọi embedding thành công làm tăng counter và ghi nhận timer.
-2. Lời gọi embedding lỗi được ghi nhận là error, đồng thời exception vẫn được truyền đến tầng xử lý.
-3. `VectorStore.add`, `delete` và `similaritySearch` tạo đúng observation hoặc metric theo operation.
-4. Số document trong batch và số kết quả truy vấn được ghi nhận đúng.
-5. Tags chỉ chứa các giá trị cardinality thấp đã cho phép.
-6. Trace liên kết được các span qua những bước đồng bộ và bất đồng bộ cần quan sát.
-7. Log lỗi có trace ID và error type, nhưng không chứa raw text, secret hoặc vector.
+1. Successful embedding calls increment counters and record timers.
+2. Failed embedding calls are recorded as errors while still propagating exceptions to the caller.
+3. `VectorStore.add`, `delete`, and `similaritySearch` emit the expected observations or metrics per operation.
+4. Batch document counts and query result counts are recorded accurately.
+5. Tags contain only permitted low-cardinality values.
+6. Traces link spans across observed synchronous and asynchronous steps.
+7. Error logs include trace ID and error type without leaking raw text, secrets, or vectors.
 
-Ví dụ kiểm tra metric với `SimpleMeterRegistry`:
+Example metric test using `SimpleMeterRegistry`:
 
 ```java
 SimpleMeterRegistry registry = new SimpleMeterRegistry();
@@ -423,37 +423,37 @@ assertThat(registry.get("rag.embedding.duration")
     .count()).isEqualTo(1);
 ```
 
-Đây là ví dụ kiểm tra Micrometer registry độc lập. Trong test service thực tế, gọi phương thức nghiệp vụ rồi xác minh registry nhận đúng số liệu. Với observation, dùng test observation registry/handler tương thích với phiên bản Micrometer trong dự án để xác minh observation được bắt đầu, kết thúc và mang các key-value dự kiến.
+This example tests the Micrometer registry in isolation. In actual service tests, invoke the business method and assert that the registry receives the expected measurements. For observations, use a test observation registry/handler compatible with the Micrometer version in your project to verify that observations start, stop, and carry the expected key-values.
 
-## 15. Những lỗi triển khai observability thường gặp
+## 15. Common Observability Implementation Mistakes
 
-**Chỉ đo thời gian tổng.** Thời gian tổng không cho biết embedding, database hay queue là điểm nghẽn. Hãy tạo span hoặc timer theo từng ranh giới có ý nghĩa.
+**Measuring only total duration.** Total duration does not reveal whether embedding, database, or queuing is the bottleneck. Create spans or timers along meaningful boundaries.
 
-**Đếm trùng thao tác.** Một lần `VectorStore.add` có thể gọi embedding model bên trong. Cần phân biệt metric của thao tác cấp ứng dụng và metric của lời gọi model.
+**Double-counting operations.** A single `VectorStore.add` call can invoke the embedding model internally. Separate application-level operation metrics from model-call metrics.
 
-**Đưa ID hoặc nội dung vào metric tag.** Điều này gây cardinality cao và có thể làm lộ dữ liệu. Dùng tag hữu hạn, log hoặc trace có kiểm soát khi cần.
+**Putting IDs or content into metric tags.** This causes high cardinality and risks leaking data. Use bounded tags, or controlled logs and traces when needed.
 
-**Chỉ theo dõi lỗi từ exception.** Một thao tác không ném exception vẫn có thể ghi thiếu dữ liệu, trả về danh sách rỗng hoặc để sót chunk cũ. Bổ sung kiểm tra số lượng, trạng thái ingest và đánh giá retrieval.
+**Tracking failures only via exceptions.** An operation that throws no exception can still write partial data, return empty lists, or leave stale chunks behind. Add record-count checks, ingestion status tracking, and retrieval evaluation.
 
-**Không theo dõi retry.** Retry có thể che giấu lỗi tạm thời nhưng làm tăng độ trễ và chi phí. Ghi số lần retry và kết quả cuối cùng.
+**Ignoring retries.** Retries can mask transient errors while increasing latency and cost. Record retry counts and final outcomes.
 
-**Bật log nội dung để điều tra.** Raw text, prompt và vector có thể chứa dữ liệu nhạy cảm. Ưu tiên metadata kỹ thuật, trace ID và mã tham chiếu đã được kiểm soát.
+**Enabling content logging for debugging.** Raw text, prompts, and vectors can contain sensitive data. Prefer technical metadata, trace IDs, and controlled reference IDs.
 
-**Không kiểm tra instrumentation sau nâng cấp.** Nâng phiên bản Spring AI hoặc đổi backend có thể thay đổi observation, metric hoặc cách thực thi nội bộ. Cần kiểm tra lại dashboard và test instrumentation trong quy trình nâng cấp.
+**Skipping instrumentation checks after upgrades.** Upgrading Spring AI or switching backends can change observations, metrics, or internal execution behavior. Re-verify dashboards and instrumentation tests during upgrades.
 
-## 16. Checklist vận hành
+## 16. Operational Checklist
 
-- [ ] Xác định các ranh giới cần quan sát: embedding, add, delete, search và toàn bộ pipeline.
-- [ ] Kiểm tra instrumentation có sẵn của Spring AI trước khi thêm custom observation.
-- [ ] Metrics có số lần gọi, latency, lỗi, retry và kích thước batch.
-- [ ] VectorStore có metrics riêng cho add, delete và similarity search.
-- [ ] Traces nối được các bước trong ingest và retrieval, kể cả worker bất đồng bộ.
-- [ ] Logs có cấu trúc, trace ID và nhóm lỗi nhất quán.
-- [ ] Metric tags chỉ dùng thuộc tính có cardinality thấp.
-- [ ] Không ghi raw text, vector, secret hoặc thông tin nhạy cảm vào metrics/logs/traces.
-- [ ] Dashboard có latency, error rate, throughput, queue lag, retrieval quality và chi phí.
-- [ ] Cảnh báo dựa trên SLO hoặc baseline và có hướng điều tra rõ ràng.
-- [ ] Test xác minh metrics, observations, traces và log trong cả trường hợp thành công lẫn thất bại.
-- [ ] Kiểm tra lại tín hiệu sau khi nâng Spring AI, đổi embedding model hoặc thay vector store.
+- [ ] Identify boundaries to observe: embedding, add, delete, search, and the end-to-end pipeline.
+- [ ] Check built-in Spring AI instrumentation before adding custom observations.
+- [ ] Metrics include call counts, latency, errors, retries, and batch sizes.
+- [ ] VectorStore has distinct metrics for add, delete, and similarity search.
+- [ ] Traces connect steps across ingestion and retrieval, including asynchronous workers.
+- [ ] Logs are structured with trace IDs and consistent error categories.
+- [ ] Metric tags use only low-cardinality attributes.
+- [ ] Raw text, vectors, secrets, and sensitive data are never written to metrics/logs/traces.
+- [ ] Dashboards cover latency, error rate, throughput, queue lag, retrieval quality, and cost.
+- [ ] Alerts are grounded in SLOs or baselines with clear investigation playbooks.
+- [ ] Tests verify metrics, observations, traces, and logs for both success and failure paths.
+- [ ] Re-verify signals after upgrading Spring AI, changing embedding models, or switching vector stores.
 
-Theo dõi tốt `EmbeddingModel` và `VectorStore` giúp nhóm phát triển nhìn thấy chất lượng vận hành của toàn bộ luồng RAG. Khi metrics cho biết xu hướng, traces chỉ ra bước gây chậm và logs giải thích sự kiện, nhóm có thể xử lý sự cố dựa trên bằng chứng, kiểm soát chi phí embedding và duy trì khả năng truy xuất ổn định khi dữ liệu, model hoặc backend thay đổi.
+Thorough monitoring of `EmbeddingModel` and `VectorStore` gives the engineering team visibility into the operational health of the entire RAG pipeline. When metrics reveal trends, traces pinpoint slow steps, and logs explain events, teams can resolve incidents based on evidence, control embedding costs, and maintain reliable retrieval as data, models, or backends evolve.

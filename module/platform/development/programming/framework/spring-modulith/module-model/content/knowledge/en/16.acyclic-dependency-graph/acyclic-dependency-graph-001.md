@@ -1,18 +1,18 @@
-# Vì sao module graph nên là directed acyclic graph?
+# Why Should the Module Graph Be a Directed Acyclic Graph?
 
-Một ứng dụng Spring Modulith có thể gồm nhiều mô-đun nghiệp vụ cùng chạy trong một ứng dụng Spring Boot. Mỗi mô-đun sở hữu một phần trách nhiệm và có thể sử dụng API công khai của mô-đun khác. Khi biểu diễn các quan hệ đó bằng đồ thị có hướng, ta có module graph.
+A Spring Modulith application can consist of multiple business modules running together inside a single Spring Boot application. Each module owns a specific set of responsibilities and can use the public API of another module. When these relationships are represented as a directed graph, we get the module graph.
 
-Module graph nên là directed acyclic graph (DAG), tức đồ thị có hướng không chứa chu trình. Điều này có nghĩa là một mô-đun có thể phụ thuộc trực tiếp hoặc gián tiếp vào mô-đun khác, nhưng không thể đi theo các cạnh phụ thuộc rồi quay trở lại mô-đun ban đầu. Giữ đồ thị không có chu trình giúp ranh giới mô-đun dễ hiểu, thay đổi độc lập và được Spring Modulith kiểm chứng tự động.
+The module graph should be a directed acyclic graph (DAG)—that is, a directed graph containing no cycles. This means a module can depend directly or indirectly on other modules, but you cannot follow dependency edges and return to the starting module. Keeping the graph acyclic makes module boundaries easy to understand, allows modules to change independently, and enables Spring Modulith to verify them automatically.
 
-## 1. Đọc module graph đúng chiều
+## 1. Reading the Module Graph in the Right Direction
 
-Trong module graph:
+In the module graph:
 
-- Mỗi node đại diện cho một application module.
-- Một cạnh có hướng `A → B` nghĩa là mô-đun `A` phụ thuộc vào mô-đun `B`.
-- Cạnh được suy ra từ quan hệ trong mã nguồn, chẳng hạn một kiểu API, một constructor parameter hoặc một event type được tham chiếu.
+- Each node represents an application module.
+- A directed edge `A → B` means module `A` depends on module `B`.
+- Edges are inferred from relationships in the source code, such as a referenced API type, a constructor parameter, or an event type.
 
-Ví dụ, `orders` dùng API của `inventory`:
+For example, `orders` uses the API of `inventory`:
 
 ```mermaid
 flowchart LR
@@ -20,15 +20,15 @@ flowchart LR
     orders --> customers[customers]
 ```
 
-Ở đây, `orders` cần `inventory` và `customers`; hai mô-đun được sử dụng không cần biết `orders` tồn tại. Đồ thị có thể có nhiều nhánh hoặc nhiều node độc lập. DAG không yêu cầu mọi mô-đun phải kết nối với nhau; nó chỉ yêu cầu không có đường đi có hướng nào quay lại node xuất phát.
+Here, `orders` needs `inventory` and `customers`; the two modules being used do not need to know that `orders` exists. The graph can have multiple branches or multiple independent nodes. A DAG does not require every module to be connected to every other module; it only requires that no directed path returns to the starting node.
 
-Chiều của cạnh thể hiện quan hệ phụ thuộc trong mã nguồn, không nhất thiết là chiều của dữ liệu hoặc luồng xử lý khi ứng dụng chạy. Ví dụ, `orders` phát event và `inventory` lắng nghe event đó thì luồng xử lý runtime đi từ publisher tới listener. Nhưng listener tham chiếu event type do `orders` sở hữu, nên cạnh kiến trúc là `inventory → orders`.
+The direction of an edge represents the dependency relationship in the source code, not necessarily the direction of data or the runtime processing flow. For example, if `orders` publishes an event and `inventory` listens to that event, the runtime processing flow goes from the publisher to the listener. However, the listener references the event type owned by `orders`, so the architectural edge is `inventory → orders`.
 
-## 2. Chu trình phụ thuộc là gì?
+## 2. What Is a Dependency Cycle?
 
-Một chu trình xuất hiện khi có thể bắt đầu tại một mô-đun, đi theo một hoặc nhiều cạnh phụ thuộc và quay lại chính mô-đun đó. Chu trình có thể trực tiếp giữa hai mô-đun hoặc gián tiếp qua nhiều mô-đun.
+A cycle occurs when you can start at a module, follow one or more dependency edges, and return to that same module. A cycle can be direct between two modules or indirect across multiple modules.
 
-**Chu trình trực tiếp:**
+**Direct cycle:**
 
 ```mermaid
 flowchart LR
@@ -36,9 +36,9 @@ flowchart LR
     inventory --> orders
 ```
 
-`orders` dùng API của `inventory`, đồng thời `inventory` lại tham chiếu API của `orders`. Hai mô-đun cùng biết chi tiết của nhau và không còn có thể xem xét riêng từng mô-đun theo một chiều phụ thuộc rõ ràng.
+`orders` uses the API of `inventory`, while `inventory` also references the API of `orders`. Both modules know details about each other and can no longer be reasoned about individually along a clear dependency direction.
 
-**Chu trình gián tiếp:**
+**Indirect cycle:**
 
 ```mermaid
 flowchart LR
@@ -47,23 +47,23 @@ flowchart LR
     shipping --> orders
 ```
 
-Trong ví dụ này, `orders` không phụ thuộc trực tiếp vào `shipping`, nhưng vẫn tồn tại đường đi `orders → inventory → shipping → orders`. Vì vậy, chỉ kiểm tra từng cặp mô-đun riêng lẻ là chưa đủ; cần kiểm tra toàn bộ đồ thị.
+In this example, `orders` does not depend directly on `shipping`, yet the path `orders → inventory → shipping → orders` still exists. Therefore, checking individual pairs of modules in isolation is not enough; the entire graph must be checked.
 
-## 3. Vì sao chu trình làm suy yếu ranh giới mô-đun?
+## 3. Why Do Cycles Weaken Module Boundaries?
 
-**Mô-đun khó thay đổi độc lập.** Nếu `orders` thay đổi hợp đồng mà `inventory` sử dụng, nhóm phát triển có thể phải thay đổi `inventory`. Do `inventory` lại cung cấp một hợp đồng mà `orders` đang dùng, việc sửa tiếp có thể quay lại ảnh hưởng `orders`. Một thay đổi nhỏ dễ lan qua nhiều mô-đun.
+**Modules become hard to change independently.** If `orders` changes a contract used by `inventory`, the development team may have to change `inventory`. Because `inventory` in turn provides a contract that `orders` uses, further modifications can ripple back and affect `orders`. A small change can easily propagate across multiple modules.
 
-**Quyền sở hữu trách nhiệm trở nên mơ hồ.** Khi hai mô-đun cần hiểu sâu về nhau, thường có một phần nghiệp vụ hoặc hợp đồng đang được đặt sai chỗ. Ví dụ, `orders` vừa quản lý trạng thái đơn hàng vừa điều phối trực tiếp chi tiết kho; `inventory` lại cần truy vấn trạng thái nội bộ của đơn hàng. Chu trình có thể là dấu hiệu hai mô-đun chưa có hợp đồng phù hợp hoặc trách nhiệm đang bị trộn lẫn.
+**Responsibility ownership becomes ambiguous.** When two modules need deep knowledge of each other, a piece of business logic or a contract is often placed in the wrong location. For example, `orders` both manages order state and directly orchestrates inventory details, while `inventory` needs to query the internal state of an order. A cycle can be a sign that two modules lack a proper contract or that responsibilities are mixed together.
 
-**Khó xác định thứ tự phụ thuộc.** Với đồ thị không có chu trình, ta có thể sắp xếp các node theo thứ tự topo: mô-đun được phụ thuộc có thể được xem xét trước mô-đun sử dụng nó. Khi có chu trình, không tồn tại thứ tự topo cho toàn bộ đồ thị. Điều này làm việc phân tích kiến trúc, chia lớp trách nhiệm và tổ chức kiểm thử trở nên khó khăn hơn.
+**Dependency order becomes difficult to determine.** With an acyclic graph, you can sort nodes in topological order: a depended-on module can be examined before the module that uses it. When a cycle exists, no topological ordering exists for the whole graph. This makes architectural analysis, responsibility layering, and test organization harder.
 
-**Kiểm thử và tái sử dụng khó hơn.** Một mô-đun có thể khó kiểm thử riêng vì phải dựng nhiều mô-đun liên quan cùng lúc. Việc trích một mô-đun sang thư viện hoặc dịch vụ khác cũng khó hơn vì các hợp đồng phụ thuộc lẫn nhau.
+**Testing and reuse become harder.** A module can be difficult to test in isolation because multiple related modules must be set up together. Extracting a module into another library or service is also harder because contracts depend on each other mutually.
 
-**Chu trình có thể kéo theo vấn đề khởi tạo bean.** Nếu các dependency kiến trúc được thực hiện bằng constructor injection hai chiều, Spring có thể không khởi tạo được các bean vì mỗi bean cần bean còn lại trước khi hoàn tất constructor. Tuy nhiên, chu trình module graph và circular bean dependency là hai khái niệm khác nhau: module graph có thể có chu trình dù không có bean cycle ở runtime, và bean cycle cũng có thể xảy ra bên trong một mô-đun duy nhất.
+**Cycles can lead to bean initialization issues.** If architectural dependencies are implemented with bidirectional constructor injection, Spring may fail to initialize the beans because each bean requires the other before its constructor completes. However, a module graph cycle and a circular bean dependency are two different concepts: the module graph can have a cycle even without a runtime bean cycle, and a bean cycle can also occur within a single module.
 
-## 4. DAG giúp kiến trúc có thể sắp xếp và phân tầng
+## 4. A DAG Makes the Architecture Orderable and Layered
 
-Với một DAG, có thể sắp xếp các mô-đun theo thứ tự topo. Nếu `orders → inventory`, `orders → customers` và `shipping → inventory`, các mô-đun nền tảng như `inventory` và `customers` có thể được xem xét trước các mô-đun sử dụng chúng.
+With a DAG, modules can be sorted in topological order. If `orders → inventory`, `orders → customers`, and `shipping → inventory`, foundational modules such as `inventory` and `customers` can be examined before the modules that use them.
 
 ```mermaid
 flowchart BT
@@ -76,13 +76,13 @@ flowchart BT
     inventory --> shipping
 ```
 
-Thứ tự topo không phải một cấu hình triển khai bắt buộc cho ứng dụng Spring Boot. Giá trị của nó là giúp nhóm nhìn thấy các tầng phụ thuộc và xác định nơi nên đặt hợp đồng. Mô-đun ở tầng dưới cung cấp API ổn định; mô-đun ở tầng trên sử dụng API đó và không buộc tầng dưới biết ngược lại về mình.
+Topological order is not a mandatory deployment configuration for a Spring Boot application. Its value lies in helping the team see dependency layers and decide where contracts should live. Lower-layer modules provide stable APIs; upper-layer modules use those APIs without forcing the lower layer to know about them in return.
 
-Một đồ thị có nhiều nhánh độc lập vẫn là DAG. Các mô-đun `billing` và `reporting` có thể không phụ thuộc lẫn nhau, miễn là không có đường phụ thuộc quay về node xuất phát.
+A graph with multiple independent branches is still a DAG. The `billing` and `reporting` modules may have no dependencies on each other, as long as there is no dependency path returning to a starting node.
 
-## 5. Kiểm tra DAG bằng Spring Modulith
+## 5. Checking for a DAG with Spring Modulith
 
-Spring Modulith cung cấp `ApplicationModules` để xây dựng mô hình mô-đun từ package của lớp ứng dụng và `verify()` để kiểm tra các quy tắc kiến trúc. Tạo một bài kiểm tra như sau:
+Spring Modulith provides `ApplicationModules` to build the module model from the application class's package and `verify()` to check architectural rules. Create a test like the following:
 
 ```java
 package com.acme.shop;
@@ -99,50 +99,50 @@ class ModularityTests {
 }
 ```
 
-Trong quá trình xác minh, Spring Modulith kiểm tra các dependency giữa mô-đun và phát hiện chu trình trong module graph. Nếu có chu trình hoặc một dependency vi phạm boundary khác, bài kiểm tra thất bại và báo các vi phạm để nhóm phát triển xử lý.
+During verification, Spring Modulith inspects dependencies between modules and detects cycles in the module graph. If a cycle exists or a dependency violates another boundary, the test fails and reports the violations for the development team to address.
 
-Nên chạy bài kiểm tra này trong CI. Một thay đổi có thể tạo chu trình mà không làm bất kỳ lớp Java nào lỗi biên dịch; kiểm tra kiến trúc giúp phát hiện vấn đề ở cấp mô-đun trước khi tích hợp thay đổi.
+This test should be run in CI. A change can introduce a cycle without causing any Java class to fail compilation; architectural verification helps catch module-level issues before changes are integrated.
 
-`allowedDependencies` có thể giới hạn mô-đun nào được phép phụ thuộc vào mô-đun nào. Khai báo này giúp diễn đạt chính sách phụ thuộc, nhưng không phải cách hợp lệ để che một chu trình. Nếu thêm allow-list rộng chỉ để làm cho kiểm tra qua, quan hệ hai chiều vẫn còn và ranh giới vẫn khó duy trì.
+`allowedDependencies` can restrict which modules are allowed to depend on which other modules. This declaration helps express dependency policy, but it is not a valid way to hide a cycle. Adding a broad allow-list just to make the check pass leaves the bidirectional relationship intact and keeps the boundaries hard to maintain.
 
-## 6. Cách đọc và xử lý lỗi chu trình
+## 6. How to Read and Resolve Cycle Errors
 
-Khi `verify()` báo chu trình, hãy đọc đường đi được báo và xác định từng cạnh đến từ đâu. Một cạnh có thể xuất phát từ:
+When `verify()` reports a cycle, read the reported path and identify where each edge comes from. An edge can originate from:
 
-- Constructor, field hoặc setter tham chiếu kiểu thuộc mô-đun khác.
-- Phương thức cấu hình `@Bean` có tham số thuộc mô-đun khác.
-- Listener tham chiếu event type do mô-đun khác sở hữu.
-- Một lớp hoặc interface được đặt trong package không phù hợp với quyền sở hữu nghiệp vụ.
+- A constructor, field, or setter referencing a type from another module.
+- A `@Bean` configuration method with parameters belonging to another module.
+- A listener referencing an event type owned by another module.
+- A class or interface placed in a package that does not match its business ownership.
 
-Ví dụ, nếu đường đi là `orders → inventory → shipping → orders`, hãy tìm từng tham chiếu mã nguồn tạo ra ba cạnh. Sau đó xác định hợp đồng nào cần được di chuyển hoặc thay đổi. Đừng chỉ nhìn vào cạnh cuối cùng; bỏ một cạnh có thể làm mất chu trình nhưng cũng có thể che một thiết kế không rõ quyền sở hữu.
+For example, if the path is `orders → inventory → shipping → orders`, locate the exact source code references producing those three edges. Then determine which contract needs to be moved or changed. Do not look only at the last edge; removing one edge might eliminate the cycle, but it can also mask a design with unclear ownership.
 
-## 7. Các cách tái cấu trúc để loại bỏ chu trình
+## 7. Refactoring Strategies to Eliminate Cycles
 
-**Đưa hợp đồng về mô-đun sở hữu đúng nghiệp vụ.** Nếu `inventory` cần thông tin về đơn hàng, hãy xác định chính xác thông tin nào thuộc hợp đồng công khai của `orders`. Tạo API hoặc DTO ổn định trong phần công khai và tránh để `inventory` truy cập entity hoặc repository nội bộ.
+**Move the contract to the module with the right business ownership.** If `inventory` needs information about an order, identify exactly which information belongs in the public contract of `orders`. Create a stable API or DTO in the public part and avoid letting `inventory` access internal entities or repositories.
 
-**Dùng event cho thông báo một chiều.** Nếu `orders` cần thông báo rằng đơn hàng đã hoàn tất để `inventory` phản ứng, `orders` có thể phát `OrderCompleted`. Listener ở `inventory` tham chiếu event type của `orders`, tạo cạnh `inventory → orders`; publisher không cần phụ thuộc ngược vào listener. Cách này phù hợp khi consumer phản ứng với sự kiện đã xảy ra và không cần publisher gọi đồng bộ một dịch vụ của consumer.
+**Use events for one-way notifications.** If `orders` needs to notify that an order has completed so `inventory` can react, `orders` can publish `OrderCompleted`. The listener in `inventory` references the event type of `orders`, creating the edge `inventory → orders`; the publisher does not need to depend back on the listener. This works well when the consumer reacts to something that has already happened and the publisher does not need to synchronously call a consumer service.
 
-**Tách hợp đồng thực sự dùng chung.** Nếu hai mô-đun cần cùng một khái niệm ổn định nhưng khái niệm đó không thuộc trách nhiệm riêng của mô-đun nào, cân nhắc một mô-đun contract nhỏ. Khi đó, cả hai mô-đun phụ thuộc vào contract module thay vì phụ thuộc lẫn nhau. Chỉ tạo mô-đun này khi nó có ý nghĩa nghiệp vụ rõ ràng; tránh biến nó thành nơi chứa mọi lớp dùng chung.
+**Extract a genuinely shared contract.** If two modules need the same stable concept and that concept does not belong exclusively to either module's responsibility, consider a small contract module. Both modules then depend on the contract module instead of depending on each other. Only create such a module when it has clear business meaning; avoid turning it into a dumping ground for every shared class.
 
-**Đưa điều phối lên mô-đun ứng dụng phù hợp.** Nếu một use case cần gọi cả `orders` và `inventory`, có thể đặt điều phối trong một application service ở tầng cao hơn. Service điều phối phụ thuộc vào các API cần thiết; các mô-đun nghiệp vụ không cần gọi ngược lẫn nhau.
+**Lift orchestration to an appropriate application module.** If a use case needs to call both `orders` and `inventory`, you can place the orchestration in a higher-level application service. The orchestrating service depends on the required APIs; the business modules do not need to call each other mutually.
 
-**Đảo chiều phụ thuộc qua abstraction khi phù hợp.** Nếu một mô-đun cần một khả năng do mô-đun khác thực thi, hãy đặt port hoặc interface ở nơi sở hữu hợp đồng phù hợp, rồi để implementation phụ thuộc vào abstraction đó. Cần xem xét kỹ quyền sở hữu interface để việc đảo chiều thực sự loại bỏ cạnh ngược trong module graph.
+**Invert dependencies through an abstraction when appropriate.** If a module needs a capability implemented by another module, place the port or interface where the contract rightfully belongs, and have the implementation depend on that abstraction. Carefully examine interface ownership so that dependency inversion genuinely removes the reverse edge in the module graph.
 
-## 8. Những điều không nên nhầm lẫn
+## 8. Things Not to Confuse
 
-| Khái niệm | Ý nghĩa | Có đồng nghĩa với DAG không? |
+| Concept | Meaning | Equivalent to a DAG? |
 |---|---|---|
-| Không có circular bean dependency | Spring không gặp vòng khởi tạo bean | Không. Module graph vẫn có thể có chu trình qua các kiểu hoặc event contract |
-| Không có lời gọi service hai chiều | Các service không gọi trực tiếp lẫn nhau | Không. Dependency có thể hình thành qua interface, cấu hình hoặc listener |
-| Dùng event thay lời gọi trực tiếp | Publisher phát thông báo và listener phản ứng | Không tự động. Listener vẫn phụ thuộc vào event type; nhiều event contract có thể tạo chu trình |
-| Có `allowedDependencies` | Giới hạn các dependency được phép | Không. Allow-list không làm biến mất chu trình thực tế |
-| Module graph là DAG | Không có chu trình có hướng trong toàn bộ graph | Có. Đây là thuộc tính của toàn đồ thị |
+| No circular bean dependency | Spring does not encounter a bean initialization cycle | No. The module graph can still have cycles through types or event contracts |
+| No bidirectional service calls | Services do not directly call each other | No. Dependencies can form through interfaces, configuration, or listeners |
+| Using events instead of direct calls | Publisher emits notifications and listeners react | Not automatically. Listeners still depend on event types; multiple event contracts can form a cycle |
+| Having `allowedDependencies` | Restricts permitted dependencies | No. An allow-list does not make an actual cycle disappear |
+| Module graph is a DAG | No directed cycles in the entire graph | Yes. This is a property of the whole graph |
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercise
 
-Xét ba đồ thị sau. Hãy xác định đồ thị nào là DAG và giải thích vì sao.
+Consider the following three graphs. Identify which graphs are DAGs and explain why.
 
-**Đồ thị A:**
+**Graph A:**
 
 ```mermaid
 flowchart LR
@@ -151,7 +151,7 @@ flowchart LR
     shipping[shipping] --> inventory
 ```
 
-**Đồ thị B:**
+**Graph B:**
 
 ```mermaid
 flowchart LR
@@ -160,7 +160,7 @@ flowchart LR
     shipping --> orders
 ```
 
-**Đồ thị C:**
+**Graph C:**
 
 ```mermaid
 flowchart LR
@@ -168,12 +168,12 @@ flowchart LR
     billing[billing] --> customers[customers]
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-| Đồ thị | Là DAG? | Giải thích |
+| Graph | Is a DAG? | Explanation |
 |---|---|---|
-| A | Có | Các cạnh đều đi một chiều, không có đường quay lại node xuất phát |
-| B | Không | Có chu trình `orders → inventory → shipping → orders` |
-| C | Có | Hai nhánh độc lập và không có chu trình |
+| A | Yes | All edges go in one direction, with no path returning to a starting node |
+| B | No | Contains the cycle `orders → inventory → shipping → orders` |
+| C | Yes | Two independent branches and no cycles |
 
-Tiếp theo, hãy tạo một dependency cycle có chủ đích trong một nhánh thử nghiệm, chạy `ApplicationModules.of(ShopApplication.class).verify()` để quan sát lỗi, rồi tái cấu trúc theo một trong các cách ở trên. Chạy lại kiểm tra để xác nhận module graph đã trở thành DAG và các API công khai vẫn phản ánh đúng quyền sở hữu nghiệp vụ.
+Next, intentionally introduce a dependency cycle on a test branch, run `ApplicationModules.of(ShopApplication.class).verify()` to observe the error, and then refactor using one of the approaches above. Re-run the check to confirm that the module graph has become a DAG and that the public APIs still reflect proper business ownership.

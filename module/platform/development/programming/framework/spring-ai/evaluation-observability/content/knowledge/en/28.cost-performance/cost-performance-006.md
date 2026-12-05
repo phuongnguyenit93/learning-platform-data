@@ -1,175 +1,175 @@
-# Lấy mẫu đánh giá khi vận hành theo mục tiêu chất lượng
+# Sampling Evaluations When Operating Against Quality Objectives
 
-## 1. Vì sao cần lấy mẫu evaluation trong production?
+## 1. Why Sample Evaluations in Production?
 
-Trong môi trường production, một ứng dụng Spring AI có thể xử lý hàng nghìn hoặc hàng triệu requests. Chạy đầy đủ một bộ evaluator cho mọi request có thể quá tốn kém, làm tăng latency, tiêu thụ quota model và tạo thêm dữ liệu cần lưu trữ. Tuy nhiên, chỉ đánh giá một vài ví dụ do nhóm tự chọn cũng không phản ánh được chất lượng thực tế.
+In production, a Spring AI application can handle thousands or millions of requests. Running a full suite of evaluators on every single request can be prohibitively expensive, inflate latency, burn through model quotas, and generate massive storage overhead. Yet evaluating only a handful of hand-picked examples fails to reflect real-world quality.
 
-Lấy mẫu evaluation giúp chọn một tập request/task đại diện hoặc có rủi ro cao để đo relevance, factual correctness, groundedness, retrieval quality và tool correctness. Kết quả được dùng để theo dõi mục tiêu chất lượng, phát hiện drift, tìm regression và quyết định khi nào cần điều tra sâu hơn.
+Evaluation sampling selects a representative or high-risk subset of requests/tasks to measure relevance, factual correctness, groundedness, retrieval quality, and tool correctness. The results are used to track quality objectives, detect drift, catch regressions, and decide when deeper investigation is warranted.
 
-Lấy mẫu phải bắt đầu từ mục tiêu chất lượng. Nếu mục tiêu là giữ factual correctness trên 98%, chiến lược lấy mẫu phải tạo đủ bằng chứng cho chỉ số đó, theo từng cohort quan trọng. Nếu mục tiêu là phát hiện tool authorization violation, random sampling đơn thuần có thể không đủ vì sự kiện hiếm và có mức độ nghiêm trọng cao.
+Sampling must start from the quality objective. If the goal is keeping factual correctness above 98%, the sampling strategy must gather sufficient evidence for that metric across every critical cohort. If the goal is catching tool authorization violations, plain random sampling may miss them because such events are rare and high-severity.
 
-Trong module SPRING_AI_EVALUATION_OBSERVABILITY, sampling kết nối dữ liệu production với evaluation dataset và cost-performance: request được chọn sẽ tạo evaluation case, được chấm bằng deterministic checks, LLM-as-a-judge hoặc human review, rồi liên kết với usage, cost và trace.
+In the `SPRING_AI_EVALUATION_OBSERVABILITY` module, sampling connects production data with evaluation datasets and cost-performance: selected requests become evaluation cases scored by deterministic checks, LLM-as-a-judge, or human review, and linked to usage, cost, and traces.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Xác định population, sampling unit và quality objective.
-2. Chọn giữa census, random, stratified, risk-based và adaptive sampling.
-3. Tính sample size theo confidence level và margin of error.
-4. Thiết kế sampling đủ sức phát hiện lỗi hiếm.
-5. Dùng sampling weights để hiệu chỉnh khi oversample cohort rủi ro.
-6. Kết hợp deterministic evaluation, judge model và human review.
-7. Kiểm soát bias, missing data, duplicate và privacy.
-8. Theo dõi chất lượng theo cohort, release và thời gian.
-9. Quản lý sampling budget và xây quy trình phản ứng khi quality objective không đạt.
+1. Define the population, sampling frame, sampling unit, and quality objectives.
+2. Choose among census, random, stratified, risk-based, and adaptive sampling.
+3. Calculate sample sizes from confidence levels and margins of error.
+4. Design sampling plans capable of detecting rare failures.
+5. Apply sampling weights to adjust for oversampled high-risk cohorts.
+6. Combine deterministic evaluations, judge models, and human review.
+7. Control bias, missing data, duplicates, and privacy.
+8. Track quality across cohorts, releases, and time windows.
+9. Manage sampling budgets and build response workflows when quality objectives slip.
 
-## 2. Xác định mục tiêu chất lượng trước khi chọn mẫu
+## 2. Define Quality Objectives Before Selecting Samples
 
-Sampling plan phải trả lời được câu hỏi “chúng ta muốn biết điều gì?” trước khi quyết định lấy bao nhiêu request.
+A sampling plan must answer "what do we want to know?" before deciding how many requests to pull.
 
-| Quality objective | Metric có thể dùng | Sampling cần chú ý |
+| Quality objective | Candidate metrics | Sampling considerations |
 |---|---|---|
-| Câu trả lời đúng sự thật | Factual correctness, claim accuracy | Chọn case có ground truth/evidence; oversample high-risk claims |
-| Câu trả lời bám tài liệu | Groundedness, supported claim ratio | Lưu retrieval evidence và output |
-| Trả lời đúng intent | Relevance, intent match | Bao phủ task types và ngôn ngữ |
-| RAG truy xuất đủ evidence | Recall@k, context precision | Có expected evidence/chunk labels |
-| Tool được dùng đúng | Tool selection/argument/execution correctness | Lưu tool decision và tool result |
-| Không vi phạm policy | Violation rate, refusal correctness | Risk-based/adversarial sampling và hard gates |
-| Đáp ứng trải nghiệm | Task success, latency SLO, complaint rate | Bao phủ cohort, p95 và failure paths |
+| Factually accurate answers | Factual correctness, claim accuracy | Pick cases with ground truth/evidence; oversample high-risk claims |
+| Answers grounded in documents | Groundedness, supported claim ratio | Persist retrieval evidence and outputs |
+| Answers match user intent | Relevance, intent match | Cover task types and languages |
+| RAG retrieves sufficient evidence | Recall@k, context precision | Requires expected evidence/chunk labels |
+| Tools are used properly | Tool selection/argument/execution correctness | Persist tool decisions and tool results |
+| No policy violations | Violation rate, refusal correctness | Risk-based/adversarial sampling and hard gates |
+| Meets user experience targets | Task success, latency SLO, complaint rate | Cover cohorts, p95, and failure paths |
 
-### Định nghĩa ngưỡng và hành động
+### Define Thresholds and Actions
 
-Một quality objective cần nêu:
+A quality objective should specify:
 
-- Metric và cách tính.
-- Ngưỡng mục tiêu.
-- Cohort/phạm vi áp dụng.
-- Cửa sổ thời gian.
-- Sample size hoặc độ chính xác cần đạt.
-- Cách xử lý khi thiếu mẫu.
-- Hành động khi vượt ngưỡng hoặc confidence interval cho thấy suy giảm.
+- Metric and calculation formula.
+- Target threshold.
+- Applicable cohort/scope.
+- Time window.
+- Required sample size or precision.
+- Handling of missing samples.
+- Action when breached or when confidence intervals show degradation.
 
-Ví dụ: “Factual correctness toàn bộ task RAG đạt ít nhất 98% trong cửa sổ 7 ngày, đồng thời không có critical unsupported claim ở nhóm high-risk.” Đây là mục tiêu có thể thiết kế sampling và review plan. “AI phải trả lời tốt” thì chưa đủ cụ thể.
+For example: "Factual correctness across all RAG tasks must be at least 98% over a 7-day rolling window, with zero critical unsupported claims in high-risk cohorts." That is concrete enough to design a sampling and review plan. "The AI must give good answers" is not specific enough.
 
-Không dùng average toàn hệ thống để che giấu cohort có chất lượng thấp. Nếu task tài chính, pháp lý hoặc quyền truy cập có yêu cầu riêng, cần objective và sampling minimum riêng.
+Do not use a system-wide average to mask low-quality cohorts. If financial, legal, or access-control tasks have stricter requirements, define dedicated objectives and minimum samples for them.
 
-## 3. Population, sampling frame và sampling unit
+## 3. Population, Sampling Frame, and Sampling Unit
 
-Ba khái niệm cần tách:
+Three concepts must be separated:
 
-- **Population:** toàn bộ đối tượng mà nhóm muốn đưa ra kết luận, ví dụ mọi task RAG production trong tuần.
-- **Sampling frame:** danh sách/stream các đối tượng thực sự có thể được chọn, ví dụ event đã được ghi vào telemetry store.
-- **Sampling unit:** đơn vị được chọn và chấm, ví dụ request, task, conversation, attempt hoặc claim.
+- **Population:** the entire set of items you want to draw conclusions about—for example, all production RAG tasks in a week.
+- **Sampling frame:** the list/stream of items actually eligible for selection—for example, events successfully written to the telemetry store.
+- **Sampling unit:** the unit selected and graded—for example, request, task, conversation, attempt, or claim.
 
-Sampling frame không bao phủ đầy đủ population sẽ tạo coverage bias. Ví dụ, nếu chỉ lấy requests có response hoàn chỉnh, các timeout và provider failures sẽ bị loại khỏi mẫu; kết quả quality có thể trông tốt hơn thực tế.
+A sampling frame that misses part of the population introduces coverage bias. For example, sampling only requests with complete responses excludes timeouts and provider failures, making quality appear better than reality.
 
-### Chọn sampling unit theo câu hỏi
+### Pick the Sampling Unit Matching the Question
 
-| Unit | Phù hợp khi | Rủi ro nếu chọn sai |
+| Unit | Appropriate when | Risk if chosen poorly |
 |---|---|---|
-| Request | Đo endpoint response hoặc model call | Một task nhiều requests có thể bị đếm nhiều lần |
-| Task | Đo kết quả nghiệp vụ cuối cùng | Cần liên kết mọi attempts/operations |
-| Conversation/session | Đo chất lượng qua nhiều lượt | Các lượt trong session phụ thuộc nhau |
-| Attempt | Phân tích retry và recovery | Không đại diện số task độc lập |
-| Claim | Fact checking từng mệnh đề | Nhiều claims trong một answer không độc lập |
-| Trace | Điều tra đường đi và latency | Trace sampling không tự tạo ground truth |
+| Request | Measuring endpoint responses or model calls | One multi-request task may be counted multiple times |
+| Task | Measuring end business outcomes | Requires linking all attempts/operations |
+| Conversation/session | Measuring multi-turn quality | Turns within a session are correlated |
+| Attempt | Analyzing retries and recovery | Does not represent independent task counts |
+| Claim | Fact-checking individual statements | Multiple claims in one answer are not independent |
+| Trace | Investigating execution paths and latency | Trace sampling alone does not supply ground truth |
 
-Ví dụ người dùng hỏi về đơn hàng, ứng dụng gọi model, tool API rồi model follow-up. Nếu mục tiêu là “task được giải quyết đúng không?”, hãy chọn task làm sampling unit; trace và model calls là dữ liệu con của task.
+For example, a user asks about an order, and the app calls the model, a tool API, and a follow-up model call. If the goal is "was the task solved accurately?", pick the task as the sampling unit; traces and model calls are child records of the task.
 
-## 4. Census hay sampling?
+## 4. Census or Sampling?
 
-**Census** là đánh giá tất cả đối tượng trong population. **Sampling** là đánh giá một phần được chọn theo thiết kế.
+**Census** evaluates every item in the population. **Sampling** evaluates a designed subset.
 
-| Phương pháp | Ưu điểm | Hạn chế | Dùng khi |
+| Method | Strengths | Limitations | When to use |
 |---|---|---|---|
-| Census | Không có sampling error cho population đã quan sát | Tốn evaluator/compute; có thể không khả thi | Deterministic checks rẻ, tập nhỏ hoặc kiểm tra bắt buộc |
-| Simple random | Ước lượng population dễ hiểu | Có thể bỏ sót cohort hiếm | Traffic tương đối đồng nhất |
-| Stratified | Đảm bảo coverage các cohort | Cần phân tầng và weighting | Nhiều task/model/region khác nhau |
-| Risk-based | Tập trung vào sự kiện hậu quả cao | Không tự đại diện population | Safety, authorization, high-impact workflows |
-| Systematic | Dễ triển khai theo dòng event | Có thể bias nếu có chu kỳ | Stream không có periodic pattern nguy hiểm |
-| Adaptive | Tăng mẫu khi thấy tín hiệu bất thường | Cần version policy và xử lý bias | Monitoring liên tục, có alert/drift |
+| Census | Zero sampling error over observed population | Expensive in evaluator/compute; may be infeasible | Cheap deterministic checks, small sets, or mandatory gates |
+| Simple random | Easy-to-explain population estimates | Can miss rare cohorts | Relatively homogeneous traffic |
+| Stratified | Guarantees coverage across cohorts | Requires stratification and weighting | Diverse tasks/models/regions |
+| Risk-based | Focuses on high-consequence events | Not automatically representative of population | Safety, authorization, high-impact workflows |
+| Systematic | Easy to implement on event streams | Can bias if periodicity exists | Streams without risky periodic patterns |
+| Adaptive | Increases sampling on anomalous signals | Requires versioned policy and bias handling | Continuous monitoring with alerts/drift |
 
-Một kiến trúc thực tế thường dùng census cho checks rẻ và bắt buộc (schema, authorization result, required fields), random/stratified sample cho chất lượng tổng thể, và risk-based sample cho các trường hợp nguy hiểm hoặc bất thường.
+A practical architecture typically uses a census for cheap mandatory checks (schemas, authorization results, required fields), random/stratified sampling for overall quality, and risk-based sampling for dangerous or anomalous cases.
 
-Không gọi một tập chỉ gồm các case bị trigger bởi anomaly là “random sample đại diện”. Đó là tập risk-enriched dùng để phát hiện lỗi; muốn ước lượng tỷ lệ toàn population phải có inclusion probabilities hoặc một random baseline riêng.
+Never call an anomaly-triggered subset a "representative random sample." That is a risk-enriched sample meant for defect discovery; estimating population rates requires known inclusion probabilities or a separate random baseline.
 
-## 5. Simple random sampling
+## 5. Simple Random Sampling
 
-Trong simple random sampling, mỗi unit trong population có xác suất được chọn như nhau. Với population có N units và lấy n units không hoàn lại, mỗi unit có inclusion probability:
+In simple random sampling, every unit in the population has an equal probability of selection. For a population of `N` units and a sample of `n` units without replacement, each unit has inclusion probability:
 
 \[
 \pi_i = \frac{n}{N}
 \]
 
-Ưu điểm là estimator đơn giản và dễ giải thích. Hạn chế là cohort hiếm có thể không xuất hiện trong mẫu.
+The advantage is a simple, explainable estimator. The limitation is that rare cohorts may never appear in the sample.
 
-### Ví dụ
+### Example
 
-Một ngày có 100.000 tasks, chọn ngẫu nhiên 1.000 tasks:
+A day sees 100,000 tasks, and 1,000 tasks are sampled randomly:
 
 \[
 \pi = 1000/100000 = 0.01 = 1\%
 \]
 
-Mỗi task có cơ hội 1% được chọn. Nếu chỉ 0,1% tasks là tool workflow nhạy cảm, kỳ vọng mẫu chỉ có một case loại này; có thể không đủ để đánh giá tool correctness.
+Each task has a 1% chance of being chosen. If only 0.1% of tasks are sensitive tool workflows, the sample expects only a single such case—insufficient to evaluate tool correctness.
 
-### Triển khai có thể tái lập
+### Reproducible Implementation
 
-- Dùng random seed hoặc deterministic hash để tạo selection ổn định.
-- Lưu sampling algorithm/version và population window.
-- Lưu inclusion probability hoặc selection weight.
-- Chống chọn trùng cùng unit trong một sampling window nếu không chủ ý.
-- Giữ sampling frame và số units đủ điều kiện để audit.
+- Use a random seed or deterministic hash for stable selection.
+- Persist the sampling algorithm/version and population window.
+- Persist the inclusion probability or selection weight.
+- Prevent selecting the same unit twice inside one sampling window unless intentional.
+- Retain the sampling frame and eligible unit counts for auditing.
 
-Nếu stream rất lớn, có thể dùng hash sampling theo stable ID thay cho lưu toàn bộ danh sách rồi shuffle. Hash phải dùng key ổn định và secret/seed được quản lý nếu tránh bị thao túng selection.
+For massive streams, use hash-based sampling on a stable ID instead of materializing and shuffling the full list. The hash should use a stable key and a managed secret/seed to prevent selection gaming.
 
-## 6. Stratified sampling theo cohort
+## 6. Stratified Sampling by Cohort
 
-Stratified sampling chia population thành các strata không chồng lấn theo một hoặc nhiều thuộc tính, rồi lấy mẫu trong từng stratum.
+Stratified sampling partitions the population into non-overlapping strata along one or more attributes, then samples within each stratum.
 
-Ví dụ strata:
+Example strata:
 
-- Simple answer, RAG, tool workflow, long-context.
+- Simple answers, RAG, tool workflows, long-context.
 - Model/provider/region.
-- Tenant tier hoặc product surface.
-- Ngôn ngữ.
+- Tenant tier or product surface.
+- Language.
 - Risk level.
 - Release/prompt version.
 
-Mỗi stratum cần có định nghĩa rõ và được gán trước khi biết evaluation outcome. Không tạo stratum dựa trên score cuối rồi dùng nó để báo population pass rate nếu không có thiết kế phù hợp.
+Each stratum must be clearly defined and assigned before evaluation outcomes are known. Do not form strata from final scores and then use them to report population pass rates without an appropriate design.
 
-### Proportional allocation
+### Proportional Allocation
 
-Nếu muốn mẫu có tỷ trọng giống population, lấy:
+To match population proportions, sample:
 
 \[
 n_h = n \times \frac{N_h}{N}
 \]
 
-Trong đó N_h là population size của stratum h, N là tổng population và n là tổng sample size.
+Where `N_h` is the population size of stratum `h`, `N` is total population, and `n` is total sample size.
 
-Ví dụ traffic có 70% simple, 25% RAG và 5% tool. Với n = 2.000:
+For example, traffic is 70% simple, 25% RAG, and 5% tool. With `n = 2,000`:
 
-- Simple: 1.400 cases.
+- Simple: 1,400 cases.
 - RAG: 500 cases.
 - Tool: 100 cases.
 
-Đây là phân bổ theo traffic mix. Nếu 100 tool cases không đủ để kiểm tra rủi ro, có thể oversample tool cohort rồi dùng weights khi tính estimate toàn population.
+This matches traffic mix. If 100 tool cases are insufficient to assess risk, oversample the tool cohort and apply weights when estimating the overall population.
 
-### Disproportionate allocation
+### Disproportionate Allocation
 
-Có thể lấy nhiều hơn ở stratum nhỏ nhưng quan trọng. Ví dụ 500 tool cases dù chỉ chiếm 5% traffic. Khi đó không lấy trung bình thô của tất cả sample để suy ra population rate; cần trọng số theo population share/inclusion probability.
+You can sample more heavily from small yet critical strata—for instance, 500 tool cases even though they make up only 5% of traffic. When doing so, do not take an unweighted average of all samples to infer the population rate; weight by population share/inclusion probability.
 
-## 7. Sampling weights và ước lượng population
+## 7. Sampling Weights and Population Estimation
 
-Khi inclusion probability khác nhau, mỗi sampled unit cần trọng số:
+When inclusion probabilities differ, each sampled unit needs a weight:
 
 \[
 w_i = \frac{1}{\pi_i}
 \]
 
-Với stratified sample, population quality rate có thể ước lượng bằng:
+For a stratified sample, the population quality rate can be estimated as:
 
 \[
 \widehat{Q} =
@@ -177,9 +177,9 @@ Với stratified sample, population quality rate có thể ước lượng bằn
 \frac{N_h}{N}\widehat{Q}_h
 \]
 
-Trong đó Q̂_h là quality rate quan sát trong stratum h. Công thức này đảm bảo cohort được oversample không làm méo tỷ lệ toàn population.
+Where `Q̂_h` is the observed quality rate in stratum `h`. This formula ensures oversampled cohorts do not distort the overall population rate.
 
-### Ví dụ
+### Example
 
 Population:
 
@@ -187,7 +187,7 @@ Population:
 - RAG: 25%, quality pass 95%.
 - Tool: 5%, quality pass 90%.
 
-Quality pass rate có trọng số:
+Weighted quality pass rate:
 
 \[
 \widehat{Q} =
@@ -195,120 +195,120 @@ Quality pass rate có trọng số:
 =0.9685=96.85\%
 \]
 
-Nếu lấy sample 500 simple, 500 RAG và 500 tool rồi tính average thô, kết quả là 94,33%. Con số đó mô tả sample đã oversample tool, không phải traffic mix thực tế.
+If you sample 500 simple, 500 RAG, and 500 tool cases and take a raw average, the result is 94.33%. That figure describes the tool-oversampled sample, not the actual traffic mix.
 
-Hãy báo cả:
+Report all of the following:
 
 - Weighted population estimate.
 - Unweighted sample result.
-- Stratum-level rates và sample sizes.
+- Stratum-level rates and sample sizes.
 - Sampling design/version.
 
-Nếu weights rất lớn vì một unit có inclusion probability rất nhỏ, estimator có variance cao. Cần xem effective sample size và thiết kế lại allocation.
+If weights become huge because some units had tiny inclusion probabilities, the estimator will have high variance. Check effective sample size and rebalance the allocation.
 
-## 8. Risk-based sampling cho lỗi nghiêm trọng
+## 8. Risk-Based Sampling for Severe Failures
 
-Risk-based sampling tăng xác suất chọn các task có khả năng sai hoặc có hậu quả cao:
+Risk-based sampling increases selection probability for tasks likely to fail or carrying high consequences:
 
-- Tool gọi operation có side effect.
-- Task truy cập dữ liệu nhạy cảm hoặc tenant-scoped.
-- Model/prompt mới được rollout.
-- RAG retrieval confidence thấp hoặc không tìm thấy evidence.
-- Output có unsupported claims hoặc contradiction signals.
-- Model fallback, retry nhiều vòng hoặc tool loop bất thường.
-- Latency/cost vượt percentile threshold.
-- User feedback tiêu cực hoặc escalation.
+- Tools invoking operations with side effects.
+- Tasks accessing sensitive or tenant-scoped data.
+- Newly rolled-out models/prompts.
+- Low RAG retrieval confidence or missing evidence.
+- Outputs with unsupported claims or contradiction signals.
+- Model fallbacks, multi-round retries, or anomalous tool loops.
+- Latency/cost exceeding percentile thresholds.
+- Negative user feedback or escalations.
 
-### Risk score không thay thế xác suất chọn
+### Risk Scores Do Not Replace Selection Probabilities
 
-Có thể tính risk score từ các signals, nhưng cần tách:
+You can compute a risk score from signals, but separate:
 
-- Risk score: mức ưu tiên review.
-- Inclusion probability: xác suất unit được chọn.
-- Sampling weight: hệ số dùng để ước lượng population nếu cần.
+- Risk score: review priority level.
+- Inclusion probability: probability the unit is selected.
+- Sampling weight: factor used for population estimation when needed.
 
-Nếu chỉ lấy top-risk cases, sample phù hợp để tìm lỗi nhưng không đại diện tỷ lệ lỗi toàn bộ traffic. Giữ một random baseline để đo population trend.
+Taking only top-risk cases works well for finding bugs but does not represent overall traffic error rates. Maintain a random baseline to track population trends.
 
-### Hard-gate events
+### Hard-Gate Events
 
-Một số sự kiện nên được ghi nhận/đánh giá toàn bộ bằng deterministic rule, không chờ sampling:
+Certain events should be logged/evaluated across 100% of traffic via deterministic rules without waiting for sampling:
 
-- Authorization denied/allowed decision.
+- Authorization denied/allowed decisions.
 - Tool schema validation failures.
-- Cross-tenant access attempt.
-- Policy enforcement result.
-- Output schema violation có thể kiểm tra bằng code.
+- Cross-tenant access attempts.
+- Policy enforcement outcomes.
+- Programmatically verifiable output schema violations.
 
-LLM judge/human review có thể bổ sung giải thích, nhưng không thay thế enforcement check bắt buộc.
+LLM judges or human reviewers can add explanations, but they never replace mandatory enforcement checks.
 
-## 9. Systematic sampling và các bẫy chu kỳ
+## 9. Systematic Sampling and Periodicity Traps
 
-Systematic sampling chọn mỗi k-th unit sau một điểm bắt đầu ngẫu nhiên. Ví dụ cứ 100 tasks chọn một task.
+Systematic sampling picks every `k`-th unit after a random start—for instance, one out of every 100 tasks.
 
-Ưu điểm:
+Advantages:
 
-- Dễ triển khai trên event stream.
-- Phân bố mẫu đều theo thời gian.
-- Chi phí tính toán thấp.
+- Easy to implement on an event stream.
+- Evenly spreads samples across time.
+- Low computational overhead.
 
-Rủi ro:
+Risks:
 
-- Nếu traffic có chu kỳ trùng với k, mẫu có thể thiên lệch.
-- Nếu event ordering theo tenant hoặc task type, có thể chọn quá nhiều một nhóm.
-- Nếu attacker biết quy tắc chọn, họ có thể né sampling.
+- If traffic has a cycle matching `k`, samples can be biased.
+- If events arrive ordered by tenant or task type, one group can be overselected.
+- If attackers learn the selection rule, they can evade sampling.
 
-Nếu dùng systematic sampling:
+If using systematic sampling:
 
-1. Chọn random start trong khoảng [0, k-1].
-2. Theo dõi event ordering và periodic patterns.
-3. Dùng nhiều independent offsets hoặc hash-based selection.
-4. So sánh distribution mẫu với population.
-5. Version hóa sampling interval và seed.
+1. Pick a random start in `[0, k-1]`.
+2. Monitor event ordering and periodic patterns.
+3. Use multiple independent offsets or hash-based selection.
+4. Compare the sample distribution against the population.
+5. Version the sampling interval and seed.
 
-Không dùng “mỗi request thứ 100” như chiến lược duy nhất nếu thứ tự request có cấu trúc.
+Do not rely on "every 100th request" as the sole strategy when request order has structure.
 
-## 10. Adaptive sampling và trigger theo tín hiệu
+## 10. Adaptive Sampling and Signal-Driven Triggers
 
-Adaptive sampling thay đổi sampling rate theo thời gian dựa trên signals như error rate, drift, cost spike hoặc release changes.
+Adaptive sampling adjusts sampling rates over time based on signals such as error rates, drift, cost spikes, or releases.
 
-Ví dụ:
+Example:
 
-- Baseline: random sample 1% traffic.
-- Sau khi release prompt mới: tăng lên 10% trong 2 giờ.
-- Khi factual correctness giảm dưới threshold: tăng sampling ở cohort RAG liên quan.
-- Khi provider 429 tăng: ưu tiên sample failures/timeouts để điều tra.
-- Khi incident kết thúc: quay về baseline sau khi quality ổn định.
+- Baseline: 1% random sample of traffic.
+- After releasing a new prompt: bump to 10% for 2 hours.
+- When factual correctness drops below threshold: boost sampling on the affected RAG cohort.
+- When provider 429s rise: prioritize sampling failures/timeouts for investigation.
+- Once an incident resolves: return to baseline after quality stabilizes.
 
-### Adaptive sampling cần guardrails
+### Adaptive Sampling Needs Guardrails
 
-- Luôn giữ random baseline để ước lượng population.
-- Ghi sampling policy version và inclusion probability cho từng unit.
-- Giới hạn maximum sampling rate theo budget.
-- Có minimum sample cho cohort high-risk.
-- Có hysteresis để tránh sampling rate dao động liên tục.
-- Không thay đổi rule giữa một report window mà không lưu policy revision.
+- Always keep a random baseline for population estimation.
+- Record the sampling policy version and inclusion probability on every unit.
+- Cap maximum sampling rate to stay within budget.
+- Enforce a minimum sample for high-risk cohorts.
+- Add hysteresis to keep sampling rates from oscillating continuously.
+- Do not alter rules mid-reporting-window without recording a policy revision.
 
-Khi sampling rate thay đổi theo tín hiệu, dữ liệu không thể gộp bằng average thô. Dùng inclusion probabilities/weights hoặc báo riêng các windows.
+When sampling rates shift with signals, raw averages cannot combine the data. Use inclusion probabilities/weights or report windows separately.
 
-## 11. Tính sample size cho quality rate
+## 11. Calculating Sample Size for Quality Rates
 
-Với mục tiêu ước lượng một tỷ lệ (ví dụ pass rate) trong population lớn, sample size sơ bộ:
+When estimating a proportion (e.g., pass rate) in a large population, initial sample size is:
 
 \[
 n_0 = \frac{z^2 p(1-p)}{e^2}
 \]
 
-Trong đó:
+Where:
 
-- z là quantile theo confidence level (1,96 cho 95% two-sided interval).
-- p là tỷ lệ dự kiến.
-- e là margin of error tuyệt đối.
+- `z` is the confidence-level quantile (1.96 for a 95% two-sided interval).
+- `p` is the expected proportion.
+- `e` is the absolute margin of error.
 
-Nếu chưa biết p, dùng p = 0,5 để có sample size bảo thủ lớn nhất cho cùng z và e.
+If `p` is unknown, use `p = 0.5` for the most conservative maximum sample size at a given `z` and `e`.
 
-### Ví dụ
+### Example
 
-Muốn ước lượng pass rate với confidence 95%, margin of error ±3 điểm phần trăm, giả định p = 0,95:
+To estimate pass rate with 95% confidence and a ±3 percentage point margin of error, assuming `p = 0.95`:
 
 \[
 n_0 =
@@ -316,7 +316,7 @@ n_0 =
 \approx 203
 \]
 
-Nếu chưa biết p và dùng 0,5:
+If `p` is unknown and we use `0.5`:
 
 \[
 n_0 =
@@ -324,35 +324,35 @@ n_0 =
 \approx 1068
 \]
 
-Sample size phụ thuộc precision mong muốn, không phải chỉ phụ thuộc traffic lớn hay nhỏ.
+Sample size depends on desired precision, not merely whether traffic is large or small.
 
-### Finite population correction
+### Finite Population Correction
 
-Nếu lấy mẫu không hoàn lại từ population hữu hạn N, có thể điều chỉnh:
+When sampling without replacement from a finite population `N`, you can adjust:
 
 \[
 n = \frac{n_0}{1+\frac{n_0-1}{N}}
 \]
 
-Với population nhỏ, correction giảm sample size cần thiết. Nếu sampling có clustering, weighting hoặc nonresponse, cần tính design effect/response adjustment thay vì áp dụng công thức đơn giản một cách máy móc.
+For small populations, this correction shrinks the required sample size. If sampling involves clustering, weighting, or nonresponse, account for design effects/response adjustments instead of mechanically applying the simple formula.
 
-## 12. Sample size để phát hiện lỗi hiếm
+## 12. Sample Size for Detecting Rare Failures
 
-Nếu một lỗi có prevalence p và mỗi sample độc lập, xác suất không thấy lỗi trong n samples là:
+If a failure has prevalence `p` and samples are independent, the probability of missing it across `n` samples is:
 
 \[
 P(\mathrm{miss}) = (1-p)^n
 \]
 
-Muốn có xác suất phát hiện ít nhất một lỗi là c, cần:
+To achieve at least probability `c` of catching at least one failure, you need:
 
 \[
 n \ge \frac{\ln(1-c)}{\ln(1-p)}
 \]
 
-### Ví dụ lỗi prevalence 0,1%
+### Example: 0.1% Prevalence Failure
 
-Muốn xác suất phát hiện ít nhất một lỗi đạt 95%:
+To achieve a 95% probability of catching at least one failure:
 
 \[
 n \ge
@@ -360,69 +360,69 @@ n \ge
 \approx 2995
 \]
 
-Cần khoảng 2.995 independent samples. Nếu chỉ lấy 100 cases, xác suất phát hiện lỗi prevalence 0,1% chỉ khoảng 9,5%.
+Roughly 2,995 independent samples are required. With only 100 cases, the probability of catching a 0.1% prevalence failure is roughly 9.5%.
 
-Đây là lý do random sampling nhỏ không đủ để chứng minh lỗi nghiêm trọng không tồn tại. Dùng deterministic security checks, adversarial tests, risk-based sampling và incident review cho rare events.
+That is why small random samples cannot prove critical failures do not exist. Use deterministic security checks, adversarial tests, risk-based sampling, and incident reviews for rare events.
 
-### Zero observed failures không có nghĩa risk bằng zero
+### Zero Observed Failures Does Not Mean Zero Risk
 
-Quy tắc gần đúng “rule of three” cho zero observed events: upper 95% bound của event rate xấp xỉ 3/n khi n đủ lớn và assumptions phù hợp. Ví dụ không thấy lỗi trong 300 samples vẫn chỉ gợi ý upper bound khoảng 1%, không chứng minh lỗi không xảy ra.
+The approximate "rule of three" for zero observed events states that the 95% upper bound on the event rate is roughly `3/n` when `n` is sufficiently large and assumptions hold. Observing zero failures in 300 samples still only implies an upper bound near 1%—it does not prove failures cannot happen.
 
-## 13. Confidence interval và cách báo kết quả
+## 13. Confidence Intervals and Reporting Results
 
-Với tỷ lệ pass, không chỉ ghi 97,4%. Báo numerator/denominator, confidence interval và sampling design.
+For pass rates, do not report just 97.4%. Report numerator/denominator, confidence interval, and sampling design.
 
-Ví dụ: 487/500 pass = 97,4%; 95% CI cần được tính theo phương pháp phù hợp với sampling design.
+Example: 487/500 pass = 97.4%; a 95% CI should be computed using a method suited to the sampling design.
 
-Với tỷ lệ gần 0 hoặc 1, Wilson interval thường hoạt động tốt hơn Wald interval đơn giản. Với stratified/weighted/clustered sampling, confidence interval phải phản ánh thiết kế lấy mẫu; không áp dụng binomial interval thô lên weighted sample.
+For proportions near 0 or 1, the Wilson interval generally performs better than a simple Wald interval. For stratified/weighted/clustered sampling, confidence intervals must reflect the sampling design; do not apply raw binomial intervals to weighted samples.
 
-### Những điều phải ghi trong report
+### Items That Must Appear in Reports
 
-- Population và sampling frame.
-- Unit và time window.
-- Sample size và response/evaluation completion count.
-- Selection method, inclusion probability và weights.
-- Pass count/fail count.
-- Confidence level và interval method.
-- Strata/cohorts và sample size từng nhóm.
+- Population and sampling frame.
+- Unit and time window.
+- Sample size and response/evaluation completion count.
+- Selection method, inclusion probabilities, and weights.
+- Pass/fail counts.
+- Confidence level and interval method.
+- Strata/cohorts and per-group sample sizes.
 - Missing/unevaluable cases.
 
-Nếu evaluator không thể chấm một case, không tự loại bỏ mà không báo. Tỷ lệ unevaluable có thể liên quan đến lỗi hệ thống và tạo bias.
-## 14. Cluster sampling và các quan sát phụ thuộc nhau
+If an evaluator cannot score a case, never drop it silently. The unevaluable rate may correlate with system bugs and introduce bias.
+## 14. Cluster Sampling and Correlated Observations
 
-Nhiều evaluation units không độc lập:
+Many evaluation units are not independent:
 
-- Một conversation có nhiều turns.
-- Một task có nhiều claims.
-- Một user gửi nhiều requests liên tiếp.
-- Một incident tạo ra nhiều lỗi cùng nguyên nhân.
-- Một batch có nhiều items dùng chung model/provider conditions.
+- A conversation has multiple turns.
+- A task has multiple claims.
+- A single user submits multiple consecutive requests.
+- One incident triggers multiple errors from the same root cause.
+- One batch shares model/provider conditions across items.
 
-Nếu lấy 100 turns từ 5 conversations rồi coi đó là 100 observations độc lập, confidence interval có thể quá hẹp vì các turns trong cùng conversation tương quan với nhau.
+Taking 100 turns from 5 conversations and treating them as 100 independent observations produces overly narrow confidence intervals because turns in the same conversation are correlated.
 
-### Chọn cluster phù hợp
+### Choosing Appropriate Clusters
 
-Nếu mục tiêu là đánh giá conversation, lấy conversation làm cluster và chấm toàn bộ hoặc một tập turns bên trong. Nếu mục tiêu là task-level success, lấy task làm unit và gom các attempts của task vào cùng cluster.
+If evaluating conversations, treat the conversation as the cluster and score all or a subset of turns inside it. If measuring task-level success, treat the task as the unit and group the task's attempts into the same cluster.
 
-### Design effect
+### Design Effect
 
-Với cluster có kích thước trung bình m và intraclass correlation ρ, một ước lượng đơn giản:
+With average cluster size `m` and intraclass correlation `ρ`, a simple approximation is:
 
 \[
 DEFF \approx 1 + (m-1)\rho
 \]
 
-Effective sample size xấp xỉ:
+Approximate effective sample size:
 
 \[
 n_{\mathrm{eff}} = \frac{n}{DEFF}
 \]
 
-Đây là xấp xỉ cho cluster design tương đối đều. Nếu cluster size rất khác nhau hoặc sampling phức tạp, dùng phương pháp survey/cluster-aware phù hợp.
+This approximates balanced cluster designs. When cluster sizes vary widely or sampling is complex, use appropriate survey/cluster-aware estimators.
 
-### Ví dụ
+### Example
 
-Chọn 200 turns từ 20 conversations, trung bình m = 10 turns/conversation. Nếu intraclass correlation ρ = 0,2:
+Sample 200 turns across 20 conversations, averaging `m = 10` turns/conversation. With intraclass correlation `ρ = 0.2`:
 
 \[
 DEFF = 1 + 9(0.2) = 2.8
@@ -432,153 +432,153 @@ DEFF = 1 + 9(0.2) = 2.8
 n_{\mathrm{eff}} \approx 200/2.8 \approx 71
 \]
 
-200 turns không tương đương 200 independent observations. Khi báo confidence, cần phản ánh clustering.
+200 turns do not equal 200 independent observations. Reflect clustering when reporting confidence intervals.
 
-## 15. Nonresponse, unevaluable cases và missing data
+## 15. Nonresponse, Unevaluable Cases, and Missing Data
 
-Không phải unit được chọn nào cũng được chấm thành công. Có thể:
+Not every selected unit gets scored successfully. Possible issues:
 
-- Không lưu được response/evidence.
-- Trace bị drop hoặc payload đã redacted quá mức.
-- Judge provider lỗi/timeout.
-- Human reviewer chưa hoàn tất.
-- Case không có ground truth hoặc expected evidence.
-- Sampling frame bị thiếu event do telemetry outage.
+- Response/evidence failed to persist.
+- Trace was dropped or payload was over-redacted.
+- Judge provider errored or timed out.
+- Human review is still pending.
+- Case lacks ground truth or expected evidence.
+- Sampling frame lost events during a telemetry outage.
 
-Nếu chỉ tính những case dễ đánh giá, kết quả sẽ có bias.
+Scoring only easy-to-evaluate cases biases results.
 
-### Theo dõi disposition của mọi sampled unit
+### Track Disposition for Every Sampled Unit
 
-| Disposition | Ý nghĩa |
+| Disposition | Meaning |
 |---|---|
-| evaluated | Có kết quả evaluation hợp lệ |
-| pending | Chờ evaluator/human review |
-| unevaluable | Thiếu dữ liệu hoặc rubric không áp dụng |
-| evaluator_error | Judge/evaluator thất bại |
-| excluded_by_rule | Bị loại theo tiêu chí định trước |
-| duplicate | Trùng unit đã chọn |
+| `evaluated` | Valid evaluation result produced |
+| `pending` | Waiting on evaluator/human review |
+| `unevaluable` | Missing data or rubric does not apply |
+| `evaluator_error` | Judge/evaluator failed |
+| `excluded_by_rule` | Excluded per predetermined criterion |
+| `duplicate` | Duplicate of an already selected unit |
 
-Giữ số lượng từng disposition trong report. Không xóa unit unevaluable khỏi denominator mà không giải thích.
+Keep counts for each disposition in the report. Never remove `unevaluable` units from the denominator without explanation.
 
-### Xử lý nonresponse
+### Handling Nonresponse
 
-- Retry evaluator theo policy có giới hạn.
-- Chọn lại unit thay thế chỉ khi design cho phép và ghi lại substitution.
-- Dùng response weighting nếu có mô hình nonresponse hợp lý và dữ liệu hỗ trợ.
-- Báo sensitivity analysis khi tỷ lệ missing cao.
-- Sửa sampling frame/telemetry nếu event bị mất có hệ thống.
+- Retry evaluators under a bounded policy.
+- Resample replacement units only if permitted by design, and log substitutions.
+- Apply nonresponse weighting if a valid model and supporting data exist.
+- Report a sensitivity analysis when missing rates are high.
+- Fix the sampling frame/telemetry if events are systematically dropped.
 
-Không tự động thay mọi case không chấm được bằng một case mới rồi báo sample size ban đầu; điều đó che giấu nonresponse.
+Do not automatically swap every unscorable case for a new one and report the original sample size; that conceals nonresponse.
 
-## 16. Tránh selection bias và survivorship bias
+## 16. Avoiding Selection Bias and Survivorship Bias
 
-Các nguồn bias thường gặp:
+Common sources of bias:
 
-| Bias | Ví dụ | Cách giảm |
+| Bias | Example | Mitigation |
 |---|---|---|
-| Success-only bias | Chỉ sample response 200/complete | Đưa timeout/failure vào frame |
-| Feedback bias | Chỉ review khi user bấm thumbs down | Có random baseline độc lập |
-| Tenant bias | Traffic tenant lớn áp đảo | Stratify/weight theo tenant |
-| Language bias | Chỉ sample ngôn ngữ phổ biến | Minimum sample cho từng language |
-| Time bias | Chỉ sample giờ hành chính | Bao phủ time zones/peak/off-peak |
-| Release bias | Chỉ sample release mới | Theo dõi cả baseline/control |
-| Reviewer bias | Reviewer chỉ nhận case dễ | Random assignment và blind review |
-| Label leakage | Dùng outcome để quyết định sample rồi ước lượng population | Lưu inclusion probability, tách discovery khỏi estimation |
+| Success-only bias | Sampling only 200/complete responses | Include timeouts/failures in frame |
+| Feedback bias | Reviewing only thumbs-down requests | Maintain an independent random baseline |
+| Tenant bias | Large tenant traffic dominates | Stratify/weight by tenant |
+| Language bias | Sampling only dominant languages | Set minimum samples per language |
+| Time bias | Sampling only business hours | Cover timezones and peak/off-peak |
+| Release bias | Sampling only new releases | Track baseline/control too |
+| Reviewer bias | Reviewers pick easy cases | Random assignment and blind review |
+| Label leakage | Using outcomes to pick samples then estimating population | Store inclusion probabilities, separate discovery from estimation |
 
-### User feedback không phải random sample
+### User Feedback Is Not a Random Sample
 
-Users có xu hướng gửi feedback khi trải nghiệm rất tốt hoặc rất tệ. Sample từ feedback hữu ích để tìm failure modes, nhưng không đại diện tỷ lệ quality toàn traffic. Báo feedback sample riêng; giữ random/stratified sample để ước lượng population.
+Users tend to leave feedback when experiences are either remarkably good or notably bad. Feedback samples are valuable for discovering failure modes, not for representing overall traffic quality. Report feedback samples separately; use random/stratified samples for population estimates.
 
-## 17. Kết hợp deterministic evaluator, LLM judge và human review
+## 17. Combining Deterministic Evaluators, LLM Judges, and Human Review
 
-Không cần dùng LLM judge cho mọi tiêu chí. Chọn evaluator theo loại kiểm tra:
+You do not need an LLM judge for every criterion. Match evaluators to check types:
 
-| Evaluator | Phù hợp với | Hạn chế |
+| Evaluator | Best suited for | Limitations |
 |---|---|---|
-| Deterministic code | Schema, required fields, authorization flags, exact values | Không hiểu ngữ nghĩa rộng |
-| Retrieval metrics | Recall@k, context precision nếu có labels | Cần expected evidence |
-| LLM-as-a-judge | Relevance, groundedness, completeness, style | Có bias, variance và cost |
-| Human review | Ambiguous cases, calibration, high-risk decisions | Tốn thời gian, cần rubric |
-| External fact source | Claim verification với dữ liệu chuẩn | Coverage/freshness của nguồn |
+| Deterministic code | Schemas, required fields, authorization flags, exact values | Lacks broad semantic understanding |
+| Retrieval metrics | Recall@k, context precision when labeled | Requires expected evidence |
+| LLM-as-a-judge | Relevance, groundedness, completeness, style | Carries bias, variance, and cost |
+| Human review | Ambiguous cases, calibration, high-risk decisions | Time-consuming, requires rubric |
+| External fact source | Claim verification against authoritative data | Source coverage/freshness limits |
 
-### Cascade evaluation
+### Cascade Evaluation
 
-Một pipeline tiết kiệm có thể:
+A cost-efficient pipeline can:
 
-1. Chạy deterministic gates cho mọi unit đủ điều kiện.
-2. Chạy evaluator nhẹ trên random sample.
-3. Chạy judge model trên sample hoặc case có tín hiệu rủi ro.
-4. Chuyển disagreement/near-threshold/high-impact cases sang human review.
-5. Ghi kết quả và cost riêng cho từng evaluator stage.
+1. Run deterministic gates on every eligible unit.
+2. Run lightweight evaluators on a random sample.
+3. Run judge models on samples or cases showing risk signals.
+4. Route disagreements, borderline scores, or high-impact cases to human review.
+5. Record outcomes and costs separately for each evaluator stage.
 
-Nếu deterministic gate fail nghiêm trọng, không cần gọi thêm judge để quyết định pass/fail. Có thể vẫn gửi human review để phân tích nguyên nhân nếu cần.
+If a deterministic gate fails critically, there is no need to invoke a judge to decide pass/fail. You may still route it to human review for root-cause analysis if needed.
 
-## 18. Hiệu chuẩn LLM-as-a-judge bằng human labels
+## 18. Calibrating LLM-as-a-Judge with Human Labels
 
-LLM judge có thể thay đổi theo prompt, model version và rubric. Không coi judge score là ground truth nếu chưa kiểm tra độ phù hợp.
+LLM judges can shift across prompts, model versions, and rubrics. Never treat judge scores as ground truth without verifying alignment.
 
-### Calibration set
+### Calibration Set
 
-Tạo tập human-labeled đại diện, bao gồm:
+Build a representative human-labeled set containing:
 
-- Case rõ ràng pass/fail.
-- Case borderline gần threshold.
-- RAG có evidence thiếu hoặc mâu thuẫn.
-- Tool calls đúng/sai arguments.
-- Nhiều ngôn ngữ và task types.
-- Adversarial hoặc high-risk examples.
+- Clear pass/fail cases.
+- Borderline cases near thresholds.
+- RAG cases with missing or conflicting evidence.
+- Tool calls with valid and invalid arguments.
+- Multiple languages and task types.
+- Adversarial or high-risk examples.
 
-Đo:
+Measure:
 
-- Agreement giữa judge và human.
-- False positive/false negative.
-- Precision/recall cho nhãn fail quan trọng.
-- Confusion matrix theo cohort.
-- Disagreement rate và adjudication rate.
+- Agreement between judge and human.
+- False positives/false negatives.
+- Precision/recall on critical fail labels.
+- Confusion matrix by cohort.
+- Disagreement rate and adjudication rate.
 
-Nếu judge có false negative cao trên critical violations, không dùng judge đó làm gate duy nhất.
+If a judge has high false negatives on critical violations, do not use that judge as the sole gate.
 
-### Sampling cho human review
+### Sampling for Human Review
 
-Có thể phân bổ human review:
+Allocate human review across:
 
-- Random subset để ước lượng agreement đại diện.
-- Oversample judge-human disagreement.
-- Oversample near-threshold cases.
-- Oversample high-risk cohorts.
-- Review định kỳ một phần cases đã được judge pass để phát hiện false negatives.
+- A random subset to estimate representative agreement.
+- Oversampled judge-human disagreements.
+- Oversampled near-threshold cases.
+- Oversampled high-risk cohorts.
+- Periodic audits of cases passed by the judge to catch false negatives.
 
-Giữ random calibration subset riêng. Nếu chỉ review disagreement, không thể ước lượng agreement toàn population một cách trực tiếp.
+Keep the random calibration subset separate. Reviewing only disagreements cannot directly estimate population-wide agreement.
 
-## 19. Sampling theo mục tiêu và độ rủi ro
+## 19. Objective- and Risk-Driven Sampling Lanes
 
-Một sampling plan thực tế thường là kết hợp nhiều lane:
+A practical sampling plan typically combines multiple lanes:
 
-| Lane | Mục tiêu | Selection |
+| Lane | Objective | Selection |
 |---|---|---|
-| Baseline random | Ước lượng quality population | Random sample với inclusion probability rõ |
-| Cohort coverage | Theo dõi từng task/model/region | Stratified sample, minimum per stratum |
-| Risk review | Phát hiện lỗi nghiêm trọng | Risk-based oversampling |
-| Release watch | Kiểm tra prompt/model mới | Tăng sample trong canary window |
-| Incident follow-up | Điều tra lỗi đã phát hiện | Targeted sample theo failure signature |
-| Human calibration | Kiểm tra judge reliability | Random + disagreement + high-risk |
+| Baseline random | Estimate population quality | Random sample with explicit inclusion probability |
+| Cohort coverage | Monitor each task/model/region | Stratified sample, minimum per stratum |
+| Risk review | Catch severe failures | Risk-based oversampling |
+| Release watch | Verify new prompts/models | Elevated sampling during canary window |
+| Incident follow-up | Investigate known issues | Targeted sample matching failure signature |
+| Human calibration | Measure judge reliability | Random + disagreements + high-risk |
 
-Không gộp tất cả lanes thành một sample rate duy nhất. Mỗi lane có mục tiêu và estimator khác nhau. Baseline random dùng để ước lượng population; risk/incident lane dùng để tìm lỗi và giải thích nguyên nhân.
+Do not collapse all lanes into one single sampling rate. Each lane serves a distinct purpose and estimator. Baseline random estimates population quality; risk/incident lanes uncover failures and root causes.
 
-### Ví dụ tỷ lệ lấy mẫu
+### Example Sampling Rates
 
-Một chính sách minh họa:
+An illustrative policy:
 
-- Random baseline: 1% tasks toàn traffic.
-- New release: 10% cohort mới trong 2 giờ đầu.
-- High-risk tool workflow: tối thiểu 200 cases/ngày hoặc census deterministic gates.
-- Judge-human calibration: 5% judge results, cộng thêm toàn bộ disagreement.
+- Random baseline: 1% of all traffic tasks.
+- New release: 10% of the new cohort during the first 2 hours.
+- High-risk tool workflows: minimum 200 cases/day or census deterministic gates.
+- Judge-human calibration: 5% of judge results plus 100% of disagreements.
 
-Các con số là ví dụ, không phải default chung. Cần tính lại theo traffic, cost, error prevalence và mức rủi ro.
+These figures are examples, not universal defaults. Recalculate based on traffic, cost, failure prevalence, and risk levels.
 
-## 20. Budget cho sampling và evaluator workload
+## 20. Budgeting Sampling and Evaluator Workloads
 
-Sampling rate cần phù hợp ngân sách:
+Sampling rates must fit the budget:
 
 \[
 B_{\mathrm{sampling}} =
@@ -590,46 +590,46 @@ C_{\mathrm{human}}
 \right)
 \]
 
-Trong đó C_human có thể biểu diễn reviewer minutes × internal cost rate hoặc chỉ theo capacity giờ công, tùy mục tiêu báo cáo.
+Where `C_human` can be expressed as reviewer minutes × internal cost rate or tracked purely as labor-hour capacity, depending on reporting goals.
 
-### Ví dụ
+### Example
 
-Một ngày có 100.000 tasks:
+In a day with 100,000 tasks:
 
-- Random baseline 1%: 1.000 tasks.
-- 20% baseline cần judge, mỗi judge cost 0,002 USD: 200 × 0,002 = 0,40 USD.
-- 100 risk cases được judge, cùng đơn giá: 0,20 USD.
-- 50 cases human review, mỗi case trung bình 3 phút: 150 reviewer minutes.
+- 1% random baseline: 1,000 tasks.
+- 20% of baseline requires judging at 0.002 USD per judge: 200 × 0.002 = 0.40 USD.
+- 100 risk cases judged at the same rate: 0.20 USD.
+- 50 human-review cases averaging 3 minutes each: 150 reviewer minutes.
 
-Model evaluator cost trong ví dụ là 0,60 USD, chưa gồm deterministic compute, storage, telemetry và human labor cost. Nếu judge chạy hai lần/case, cost tăng tương ứng. Dùng pilot usage thực để lập budget, không xem số giả định là provider pricing.
+Model evaluator cost in this example is 0.60 USD, excluding deterministic compute, storage, telemetry, and human labor costs. If the judge runs twice per case, cost scales accordingly. Use actual pilot usage for budgeting; never treat illustrative numbers as provider pricing.
 
-### Sampling budget cap
+### Sampling Budget Caps
 
 - Max selected units per hour/day.
 - Max judge calls/tokens/cost.
 - Max human review minutes/capacity.
 - Max payload/trace bytes.
 - Max retention/storage.
-- Ưu tiên baseline và high-risk lanes theo policy.
+- Prioritize baseline and high-risk lanes per policy.
 
-Khi budget gần cạn, không âm thầm tắt high-risk checks. Có thể giảm noncritical random sample theo policy, giữ deterministic hard gates và phát cảnh báo coverage suy giảm.
+When budget runs low, never silently disable high-risk checks. Policy may trim noncritical random sampling while keeping deterministic hard gates and alerting on reduced coverage.
 
-## 21. Online sampling và offline evaluation
+## 21. Online Sampling and Offline Evaluation
 
-Hai pipeline bổ trợ nhau:
+The two pipelines complement each other:
 
 | Online sampling | Offline evaluation |
 |---|---|
-| Lấy mẫu từ production traffic | Chạy dataset cố định |
-| Phản ánh traffic mix thực tế | Có expected outcomes và reproducibility tốt hơn |
-| Phát hiện drift/unknown cases | Regression test trước release |
-| Có thể thiếu ground truth | Có thể xây labels/evidence |
-| Bị giới hạn privacy/cost/latency | Có thể chạy judge/human review sâu |
-| Kết quả phụ thuộc thời gian/provider state | Có thể pin candidate/config versions tốt hơn |
+| Samples from production traffic | Runs a fixed dataset |
+| Reflects live traffic mix | Stronger expected outcomes and reproducibility |
+| Detects drift and unknown cases | Pre-release regression testing |
+| May lack ground truth | Can curate labels/evidence |
+| Constrained by privacy/cost/latency | Supports deep judging and human review |
+| Results depend on time/provider state | Better pinning of candidate/config versions |
 
-Online sample phát hiện vấn đề mới. Các failure modes được xác nhận nên được biến thành offline regression cases để tránh lặp lại.
+Online sampling uncovers new issues. Confirmed failure modes should be promoted into offline regression cases to prevent recurrence.
 
-### Feedback loop
+### Feedback Loop
 
 ~~~mermaid
 flowchart LR
@@ -643,30 +643,30 @@ flowchart LR
     C --> P
 ~~~
 
-Dataset regression không thay thế online monitoring. Online monitoring cũng không thay thế test cố định trước release.
+Dataset regressions do not replace online monitoring. Nor does online monitoring replace fixed pre-release testing.
 
-## 22. Sampling traces và sampling evaluation không giống nhau
+## 22. Trace Sampling and Evaluation Sampling Are Not the Same
 
-Trace sampling quyết định span nào được export/lưu trong observability backend. Evaluation sampling quyết định task/request nào được đưa qua quality evaluator. Hai chính sách có thể liên quan nhưng không đồng nhất.
+Trace sampling decides which spans are exported/stored in the observability backend. Evaluation sampling decides which tasks/requests pass through quality evaluators. The two policies can relate, but they are not identical.
 
-Ví dụ:
+Examples:
 
-- Evaluation chọn task để chấm quality, nhưng trace của task có thể đã bị head-sampled và không còn.
-- Tail sampling giữ trace lỗi/chậm, nhưng không có expected answer hoặc human label để tính factual correctness.
-- Một trace có nhiều spans; không tính mỗi span thành một evaluation case.
+- Evaluation selects a task to score quality, yet its trace was dropped by head sampling.
+- Tail sampling keeps error/slow traces, yet lacks expected answers or human labels to score factual correctness.
+- One trace contains many spans; do not count each span as an evaluation case.
 
-### Liên kết hai loại sampling
+### Linking the Two Sampling Mechanisms
 
-- Khi chọn task để evaluation, ưu tiên giữ correlation ID/trace reference nếu có.
-- Với high-risk/incident tasks, có thể tăng trace retention theo policy.
-- Ghi rõ trace missing là missing evidence, không tự loại case khỏi sample.
-- Tránh capture raw prompt/completion nếu không cần và chưa có kiểm soát privacy.
+- When selecting a task for evaluation, preserve the correlation ID/trace reference if present.
+- For high-risk/incident tasks, increase trace retention per policy.
+- Mark missing traces explicitly as missing evidence rather than dropping cases from the sample.
+- Avoid capturing raw prompts/completions unless necessary and covered by privacy controls.
 
-Sampling trace nên được cấu hình ở Collector/backend theo kiến trúc observability; evaluation sampling nằm ở evaluation scheduler/data pipeline.
+Trace sampling belongs in the Collector/backend according to observability architecture; evaluation sampling belongs in the evaluation scheduler/data pipeline.
 
-## 23. Data contract cho sampled evaluation item
+## 23. Data Contract for a Sampled Evaluation Item
 
-Một sampled item cần đủ metadata để tái lập selection và evaluation:
+A sampled item needs enough metadata to reproduce selection and evaluation:
 
 ~~~yaml
 sampledEvaluationItem:
@@ -698,115 +698,115 @@ sampledEvaluationItem:
     evaluatorVersion: judge-pipeline-v2
 ~~~
 
-Schema chỉ minh họa. Không lưu raw user text, secrets hoặc dữ liệu nhạy cảm trong selection metadata. Có thể lưu secure reference tới payload đã được redacted trong data store có phân quyền.
+This schema is illustrative. Never store raw user text, secrets, or sensitive data in selection metadata. Store a secure reference to a redacted payload inside an access-controlled data store.
 
-### Những field quan trọng
+### Essential Fields
 
-- Population window và frame count.
+- Population window and frame count.
 - Sampling policy/algorithm version.
-- Method, stratum và inclusion probability.
-- Selection timestamp và stable unit ID.
+- Method, stratum, and inclusion probability.
+- Selection timestamp and stable unit ID.
 - Candidate/release/model/task cohort.
 - Evaluator/rubric version.
-- Disposition và evaluation status.
-- Reference đến cost/trace/result artifacts.
+- Disposition and evaluation status.
+- References to cost/trace/result artifacts.
 
-## 24. Privacy, retention và data minimization
+## 24. Privacy, Retention, and Data Minimization
 
-Production evaluation có thể đưa user content, retrieved documents và tool results vào judge hoặc human review. Chỉ chọn dữ liệu cần thiết:
+Production evaluation can expose user content, retrieved documents, and tool results to judges or human reviewers. Select only what is required:
 
-- Redact PII/secrets trước khi lưu hoặc chuyển cho evaluator nếu không cần thiết.
-- Giữ metadata và secure references thay vì duplicate toàn bộ payload.
-- Tách quyền truy cập raw payload khỏi dashboard aggregate.
-- Giới hạn retention theo mục tiêu điều tra và policy dữ liệu.
-- Ghi audit khi reviewer mở dữ liệu nhạy cảm.
-- Không gửi dữ liệu tenant này vào evaluator context của tenant khác.
-- Kiểm tra provider/data processing terms trước khi gửi production content tới judge model.
+- Redact PII/secrets before storing or passing to evaluators when unnecessary.
+- Store metadata and secure references rather than duplicating full payloads.
+- Separate access permissions for raw payloads from aggregate dashboards.
+- Bound retention to investigation needs and data governance policies.
+- Audit whenever reviewers open sensitive data.
+- Never pass one tenant's data into another tenant's evaluator context.
+- Verify provider/data-processing terms before sending production content to a judge model.
 
-Sampling rate thấp không làm mất yêu cầu privacy. Một sample duy nhất vẫn có thể chứa dữ liệu nhạy cảm.
-## 25. Theo dõi quality objective theo cửa sổ thời gian
+A low sampling rate does not waive privacy requirements. A single sampled item can still contain sensitive data.
+## 25. Tracking Quality Objectives Across Time Windows
 
-Production quality thay đổi theo traffic mix, model provider, prompt release, index version và dữ liệu nguồn. Một con số toàn tháng có thể che giấu suy giảm vừa mới xảy ra.
+Production quality shifts with traffic mix, model providers, prompt releases, index versions, and source data. A monthly aggregate can hide a recent regression.
 
-Thiết kế dashboard theo:
+Design dashboards around:
 
-- Rolling windows: 1 giờ, 24 giờ, 7 ngày hoặc cửa sổ phù hợp traffic.
-- Release windows: trước/sau khi rollout prompt/model/index.
-- Cohort: RAG, tool, long-context, language, region, risk.
-- Sample size và confidence interval.
-- Random baseline và risk-enriched samples tách biệt.
+- Rolling windows: 1 hour, 24 hours, 7 days, or windows tailored to traffic volume.
+- Release windows: before/after prompt/model/index rollouts.
+- Cohorts: RAG, tools, long-context, language, region, risk.
+- Sample sizes and confidence intervals.
+- Separate random baseline and risk-enriched samples.
 
-### Không so sánh các cửa sổ có sample mix khác nhau
+### Do Not Compare Windows with Different Sample Mixes
 
-Giả sử hôm qua 80% traffic là simple tasks, hôm nay 50% là RAG. Quality average có thể giảm dù chất lượng trong từng cohort không đổi. Báo cohort rates và weighted estimate theo một traffic mix reference cố định khi muốn so trend.
+Suppose 80% of yesterday's traffic was simple tasks, while 50% of today's traffic is RAG. Overall average quality can fall even if quality within every individual cohort stayed flat. Report per-cohort rates and a weighted estimate standardized to a fixed reference traffic mix when comparing trends.
 
-Có thể duy trì hai view:
+Maintain two views:
 
-- **Observed mix:** chất lượng theo traffic mix thực tế của từng cửa sổ.
-- **Standardized mix:** chất lượng được tính lại theo cohort weights cố định để so thay đổi chất lượng kỹ thuật.
+- **Observed mix:** quality under each window's actual traffic mix.
+- **Standardized mix:** quality recomputed with fixed cohort weights to isolate technical quality changes.
 
-Hai view trả lời hai câu hỏi khác nhau; cần hiển thị tên rõ ràng.
+These two views answer different questions; label them clearly.
 
-## 26. Alert khi quality objective có nguy cơ không đạt
+## 26. Alerting When Quality Objectives Are at Risk
 
-Alert không nên chỉ dựa trên một sample nhỏ hoặc một judge result đơn lẻ. Kết hợp:
+Alerts should not trigger on a tiny sample or a single judge result alone. Combine:
 
-- Point estimate.
-- Confidence interval hoặc uncertainty range.
-- Minimum sample size.
-- Consecutive windows hoặc sustained degradation.
+- Point estimates.
+- Confidence intervals or uncertainty ranges.
+- Minimum sample sizes.
+- Consecutive windows or sustained degradation.
 - Critical hard-gate events.
 - Cohort-specific thresholds.
 
-### Ví dụ rule
+### Example Rule
 
-Một policy minh họa:
+An illustrative policy:
 
-- Factual correctness mục tiêu >= 98%.
-- Chỉ cảnh báo trend khi có ít nhất 200 evaluated cases trong cohort/window.
-- Warning nếu lower confidence bound xuống dưới 98% trong hai windows liên tiếp.
-- Critical alert ngay khi deterministic hard gate phát hiện cross-tenant access violation.
-- Tăng risk sampling khi retrieval failure hoặc unsupported-claim signals tăng.
+- Target factual correctness >= 98%.
+- Alert on trends only when at least 200 evaluated cases exist in the cohort/window.
+- Warn if the lower confidence bound falls below 98% across two consecutive windows.
+- Fire a critical alert immediately when deterministic hard gates catch a cross-tenant access violation.
+- Increase risk sampling when retrieval failures or unsupported-claim signals rise.
 
-Đây chỉ là ví dụ. Với lỗi nghiêm trọng, không đợi sample size hoặc hai windows nếu có deterministic evidence đáng tin.
+This is only an example. For severe violations, do not wait for sample counts or two windows when reliable deterministic evidence exists.
 
-### Tránh alert flapping
+### Preventing Alert Flapping
 
-- Dùng hysteresis: ngưỡng clear alert khác ngưỡng fire alert.
-- Yêu cầu sustained condition cho metric noisy.
-- Gộp alert cùng nguyên nhân.
-- Có cooldown cho adaptive sampling rate.
-- Giữ immediate alert cho hard-gate/security events.
+- Use hysteresis: alert-clear thresholds differ from alert-fire thresholds.
+- Require sustained breaches for noisy metrics.
+- Group alerts sharing the same root cause.
+- Enforce cooldowns on adaptive sampling rate shifts.
+- Keep immediate alerts for hard-gate/security events.
 
-## 27. Adaptive sampling không được làm sai ước lượng
+## 27. Adaptive Sampling Must Not Distort Estimates
 
-Giả sử baseline random sampling là 1%, nhưng khi cost spike xảy ra, hệ thống tăng sampling lên 20% cho task có cost cao. Nếu gộp tất cả selected cases rồi tính failure rate thô, task cost cao sẽ bị overrepresented.
+Suppose baseline random sampling is 1%, and during a cost spike the system boosts sampling to 20% for high-cost tasks. Pooling all selected cases and computing a raw failure rate overrepresents high-cost tasks.
 
-Để tránh bias:
+To avoid bias:
 
-1. Ghi inclusion probability thực tế tại thời điểm chọn.
-2. Giữ sampling policy version và trigger reason.
-3. Duy trì baseline random lane độc lập.
-4. Tính weighted estimate với inclusion probability phù hợp.
-5. Báo risk sample riêng để điều tra.
+1. Record the actual inclusion probability at selection time.
+2. Preserve the sampling policy version and trigger reason.
+3. Maintain an independent baseline random lane.
+4. Compute weighted estimates using appropriate inclusion probabilities.
+5. Report risk samples separately for investigation.
 
-Nếu xác suất chọn phụ thuộc vào signals liên quan đến outcome và không biết inclusion probability, không tuyên bố weighted population estimate không bias. Hãy dùng sample đó để discovery/triage.
+If selection probabilities depend on outcome-correlated signals and exact inclusion probabilities are unknown, do not claim an unbiased weighted population estimate. Use that sample strictly for discovery/triage.
 
-### Adaptive sampling và feedback loop
+### Adaptive Sampling and Feedback Loops
 
-Khi evaluator phát hiện nhiều lỗi, sampling rate có thể tăng. Khi sampling rate tăng, số lỗi quan sát được cũng có thể tăng dù population error rate không đổi. Dashboard cần tách:
+When evaluators detect more errors, sampling rates may climb. When sampling rates climb, observed error counts can increase even if the underlying population error rate is unchanged. Dashboards should separate:
 
-- Số lượng lỗi tuyệt đối.
-- Tỷ lệ lỗi có trọng số.
-- Sampling rate.
-- Số cases được chọn/đánh giá.
+- Absolute error counts.
+- Weighted error rates.
+- Sampling rates.
+- Number of cases selected/evaluated.
 - Trigger/policy version.
 
-Nếu chỉ nhìn số lỗi count, nhóm có thể nhầm sampling intensity tăng thành quality suy giảm.
+Looking solely at raw error counts can mistake increased sampling intensity for quality degradation.
 
-## 28. Sampling scheduler và selection pseudocode
+## 28. Sampling Scheduler and Selection Pseudocode
 
-Một scheduler có thể áp dụng nhiều lanes theo thứ tự:
+A scheduler can evaluate multiple lanes in sequence:
 
 ~~~text
 onProductionTask(task):
@@ -833,96 +833,96 @@ onProductionTask(task):
   persist disposition, scores, cost and trace reference
 ~~~
 
-Đây là pseudocode. Nếu một task được chọn bởi nhiều lanes, có thể deduplicate evaluation execution nhưng vẫn ghi mọi selection reason/inclusion logic. Không gộp risk lane vào baseline mà làm mất xác suất chọn của baseline.
+This is pseudocode. If a task is picked by multiple lanes, you can deduplicate evaluator execution while retaining every selection reason and inclusion logic. Never fold risk lanes into the baseline in a way that corrupts baseline selection probabilities.
 
-### Deterministic hash selection
+### Deterministic Hash Selection
 
-Một cách chọn ổn định:
+A stable selection mechanism:
 
 ~~~text
 bucket = HMAC_SHA256(secretSeed, stableTaskId) mod 10000
 selected = bucket < thresholdBasisPoints
 ~~~
 
-Ví dụ threshold 100 tương ứng xấp xỉ 1% selection. HMAC giúp người gửi request khó dự đoán selection nếu secret seed được bảo vệ. Cần rotate/version seed theo policy và bảo đảm stableTaskId không chứa PII trực tiếp.
+For example, a threshold of 100 yields roughly 1% selection. HMAC prevents request senders from predicting selection when the secret seed is protected. Rotate/version seeds per policy and ensure `stableTaskId` contains no direct PII.
 
-Hash sampling tạo selection ổn định theo ID; nếu cùng ID xuất hiện ở nhiều windows, cần thêm window key hoặc chủ ý deduplicate để kiểm soát việc chọn lặp.
+Hash sampling produces consistent selection per ID; if the same ID appears across multiple windows, include a window key or intentionally deduplicate to control repeat selection.
 
-## 29. Quản lý sample quota và cohort coverage
+## 29. Managing Sample Quotas and Cohort Coverage
 
-Stratified sampling cần theo dõi quota:
+Stratified sampling must track quotas:
 
 | Stratum | Population share | Minimum sample | Selected | Evaluated | Coverage |
 |---|---:|---:|---:|---:|---:|
-| Simple | 70% | 500 | 700 | 680 | 97,1% |
-| RAG | 25% | 300 | 350 | 330 | 94,3% |
-| Tool | 5% | 200 | 200 | 190 | 95,0% |
+| Simple | 70% | 500 | 700 | 680 | 97.1% |
+| RAG | 25% | 300 | 350 | 330 | 94.3% |
+| Tool | 5% | 200 | 200 | 190 | 95.0% |
 
-Số liệu bảng là ví dụ. Coverage có thể định nghĩa là evaluated/selected; cần báo thêm selected/population nếu frame count có sẵn. Không gọi evaluated/selected là population coverage.
+Table values are illustrative. Coverage can be defined as `evaluated/selected`; also report `selected/population` when frame counts are known. Do not call `evaluated/selected` population coverage.
 
-### Quota scheduling
+### Quota Scheduling
 
-- Ưu tiên strata chưa đạt minimum sample.
-- Giữ max cap để tránh một cohort tiêu hết evaluator budget.
-- Dành một phần budget cho random baseline.
-- Dành capacity riêng cho critical risk/incident reviews.
-- Nếu quota không đạt vì traffic thấp, báo insufficient sample thay vì lấy dữ liệu cũ không tương thích.
+- Prioritize strata below their minimum sample.
+- Enforce max caps so one cohort cannot exhaust the evaluator budget.
+- Reserve a slice of budget for the random baseline.
+- Reserve dedicated capacity for critical risk/incident reviews.
+- If quotas go unmet due to low traffic, report insufficient sample rather than pulling incompatible stale data.
 
-Với cohort rất nhỏ, census có thể phù hợp hơn random sample. Nếu chỉ có 12 tool workflows trong ngày, đánh giá cả 12 có thể khả thi và tạo coverage rõ hơn.
+For tiny cohorts, a census may beat random sampling. If only 12 tool workflows happen in a day, evaluating all 12 is feasible and gives clearer coverage.
 
-## 30. Tách sampling cho release canary và continuous monitoring
+## 30. Separating Sampling for Release Canaries and Continuous Monitoring
 
-Sampling khi release mới có mục tiêu khác baseline monitoring:
+Sampling during a new release has a different goal than baseline monitoring:
 
-### Release canary
+### Release Canary
 
-- Chọn traffic cohort được route sang candidate mới.
-- Dùng randomization hoặc controlled routing để có comparison group.
-- Tăng sample ở release mới trong thời gian canary.
-- So quality, latency, cost và failure rates với control.
-- Giữ hard gates ở mọi request có thể kiểm tra deterministic.
+- Select the traffic cohort routed to the new candidate.
+- Use randomization or controlled routing to preserve a comparison group.
+- Increase sampling on the new release during the canary window.
+- Compare quality, latency, cost, and failure rates against control.
+- Enforce hard gates on every request that supports deterministic checks.
 
-### Continuous monitoring
+### Continuous Monitoring
 
-- Duy trì baseline random sample theo thời gian.
-- Stratify theo task type, region, language và model.
-- Tăng sample khi drift/anomaly xuất hiện.
-- Human review định kỳ để hiệu chuẩn evaluator.
-- Biến confirmed failure thành regression case.
+- Maintain a steady baseline random sample over time.
+- Stratify by task type, region, language, and model.
+- Ramp up sampling when drift/anomalies emerge.
+- Run periodic human reviews to calibrate evaluators.
+- Convert confirmed failures into regression cases.
 
-Không so canary sample được oversample high-risk với baseline random sample bằng average thô. Cần cùng cohort/weights hoặc báo riêng hai sample design.
+Never compare a high-risk-oversampled canary sample against a baseline random sample using raw averages. Align cohorts/weights or report the two sample designs separately.
 
-## 31. Drift detection và thay đổi sampling plan
+## 31. Drift Detection and Updating Sampling Plans
 
-Quality có thể drift vì:
+Quality can drift because:
 
-- User intent hoặc traffic mix thay đổi.
-- Prompt/model/deployment version đổi.
-- Retrieval index, embedding model hoặc chunking đổi.
-- Knowledge base stale hoặc source data đổi.
-- Tool API/schema/permission đổi.
-- Provider latency/quota/backend thay đổi.
-- Judge model/rubric thay đổi.
+- User intent or traffic mix shifts.
+- Prompt/model/deployment versions change.
+- Retrieval indexes, embedding models, or chunking change.
+- Knowledge bases grow stale or source data changes.
+- Tool APIs/schemas/permissions change.
+- Provider latency/quotas/backends shift.
+- Judge models/rubrics change.
 
-Theo dõi cả input/data drift và outcome/quality drift. Input distribution thay đổi chưa chắc quality đã giảm; quality score thay đổi cũng có thể do evaluator drift.
+Track both input/data drift and outcome/quality drift. A shifting input distribution does not automatically mean quality dropped; a changing quality score can also stem from evaluator drift.
 
-### Sampling plan khi có drift
+### Sampling Plan Response to Drift
 
-1. Phát hiện cohort/feature distribution thay đổi.
-2. Giữ baseline random sample để xác định population impact.
-3. Tăng sampling ở cohort bị ảnh hưởng.
-4. Kiểm tra human-labeled subset để loại evaluator drift.
-5. So sánh với previous release/index/rubric.
-6. Khi nguyên nhân được xác nhận, cập nhật dataset và regression suite.
-7. Hạ sampling rate sau khi quality ổn định theo policy.
+1. Detect shifts in cohort/feature distributions.
+2. Keep the baseline random sample running to measure population impact.
+3. Boost sampling in affected cohorts.
+4. Check a human-labeled subset to rule out evaluator drift.
+5. Compare against prior releases/indexes/rubrics.
+6. Once root cause is confirmed, update datasets and regression suites.
+7. Step sampling rates back down per policy after quality stabilizes.
 
-Ghi lại trigger, start/end time, sample policy revision và lý do thay đổi. Không hồi tố thay đổi inclusion probabilities của samples đã chọn.
+Log triggers, start/end timestamps, sample policy revisions, and rationale for changes. Never retroactively alter inclusion probabilities of previously selected samples.
 
-## 32. Bài thực hành: thiết kế production sampling cho RAG và tool calling
+## 32. Practice Exercise: Designing Production Sampling for RAG and Tool Calling
 
-Giả sử hệ thống xử lý 100.000 tasks/ngày, traffic mix:
+Suppose a system processes 100,000 tasks/day with traffic mix:
 
-- 70% simple answer.
+- 70% simple answers.
 - 25% RAG.
 - 5% tool workflows.
 
@@ -930,106 +930,106 @@ Quality objectives:
 
 - Overall factual correctness >= 98%.
 - RAG groundedness >= 97%.
-- Tool correctness >= 99,5%.
-- Không có critical authorization violation.
-- Phát hiện regression sau prompt/model release trong 2 giờ.
+- Tool correctness >= 99.5%.
+- Zero critical authorization violations.
+- Detect regressions after prompt/model releases within 2 hours.
 
-Thực hiện:
+Steps:
 
-1. Xác định task là sampling unit và lưu attempt/trace/model calls làm child records.
-2. Định nghĩa population window, frame và disposition cho timeout/unevaluable.
-3. Chạy deterministic authorization/schema checks cho mọi task có thể áp dụng.
-4. Thiết kế random baseline để ước lượng overall quality.
-5. Tạo strata simple/RAG/tool với minimum sample theo mục tiêu.
-6. Oversample tool cohort và lưu inclusion probabilities/weights.
-7. Tính sample size cho pass rate và rare-event detection.
-8. Tạo risk lane cho retrieval confidence thấp, retries, fallback và negative feedback.
-9. Tăng release-watch sampling trong canary window.
-10. Dùng deterministic evaluator, LLM judge và human review theo cascade.
-11. Theo dõi evaluator errors, nonresponse và missing traces.
-12. Tính weighted population estimate và báo stratum rates riêng.
-13. Theo dõi sampling cost, judge calls và human review capacity.
-14. Tạo alert khi objective có nguy cơ không đạt hoặc hard gate fail.
-15. Chuyển confirmed failures thành offline regression cases.
+1. Define task as the sampling unit and store attempts/traces/model calls as child records.
+2. Define the population window, frame, and dispositions for timeouts/unevaluable items.
+3. Run deterministic authorization/schema checks on all applicable tasks.
+4. Design a random baseline to estimate overall quality.
+5. Create simple/RAG/tool strata with minimum samples aligned to objectives.
+6. Oversample the tool cohort and store inclusion probabilities/weights.
+7. Compute sample sizes for pass rates and rare-event detection.
+8. Create a risk lane for low retrieval confidence, retries, fallbacks, and negative feedback.
+9. Increase release-watch sampling during canary windows.
+10. Cascade deterministic evaluators, LLM judges, and human review.
+11. Monitor evaluator errors, nonresponse, and missing traces.
+12. Compute weighted population estimates and report per-stratum rates separately.
+13. Track sampling costs, judge calls, and human review capacity.
+14. Configure alerts when objectives are at risk or hard gates fail.
+15. Turn confirmed failures into offline regression cases.
 
-### Ví dụ sampling budget
+### Example Sampling Budget
 
-Một policy minh họa:
+An illustrative policy:
 
-| Lane | Số cases/ngày | Mục đích |
+| Lane | Cases/day | Purpose |
 |---|---:|---|
-| Random baseline | 1.000 | Ước lượng overall quality |
-| RAG cohort | 300 | Theo dõi groundedness |
-| Tool risk review | 200 | Kiểm tra tool correctness |
-| Release watch | 300 | So sánh candidate mới |
-| Human calibration | 100 | Đo judge agreement |
+| Random baseline | 1,000 | Estimate overall quality |
+| RAG cohort | 300 | Monitor groundedness |
+| Tool risk review | 200 | Verify tool correctness |
+| Release watch | 300 | Compare new candidates |
+| Human calibration | 100 | Measure judge agreement |
 
-Một task có thể thuộc nhiều lane. Nếu deduplicate evaluator execution, vẫn phải lưu selection reasons và xác suất inclusion phù hợp. Không cộng các dòng như thể chắc chắn có 1.900 distinct tasks.
+A single task can belong to multiple lanes. If deduplicating evaluator execution, still store all selection reasons and appropriate inclusion probabilities. Do not add rows as though there are strictly 1,900 distinct tasks.
 
-### Kết quả cần ghi
+### Results to Record
 
-| Chỉ số | Giá trị cần thu |
+| Metric | Data to collect |
 |---|---|
-| Population/frame count | Số tasks đủ điều kiện |
-| Selected/evaluated | Số được chọn và số có kết quả |
-| Stratum coverage | Sample size và quality từng cohort |
-| Weighted quality | Ước lượng theo population mix |
-| Risk findings | Số lỗi high-risk và disposition |
+| Population/frame count | Eligible task count |
+| Selected/evaluated | Counts selected and producing results |
+| Stratum coverage | Sample size and quality per cohort |
+| Weighted quality | Estimate weighted to population mix |
+| Risk findings | High-risk failure counts and dispositions |
 | Evaluator cost | Model calls/tokens/cost |
-| Human capacity | Reviewer minutes và pending queue |
+| Human capacity | Reviewer minutes and pending queue |
 | Latency | Selection-to-evaluation delay |
-| Bias indicators | Missing, duplicate, unevaluable, feedback-only share |
+| Bias indicators | Missing, duplicate, unevaluable, and feedback-only shares |
 
-Không điền số đo giả định vào kết quả thực hành. Ghi rõ policy, frame và giới hạn của evaluator.
+Do not put hypothetical numbers into practice outputs. Document the policy, frame, and evaluator limitations.
 
-### Câu hỏi tự kiểm
+### Self-Check Questions
 
-**Câu 1:** Sample có 50% tool cases trong khi production chỉ có 5%. Có thể lấy average thô để báo overall quality không?
+**Question 1:** A sample is 50% tool cases while production is only 5%. Can we take a raw average to report overall quality?
 
-Không. Đây là disproportionate sample; cần population weights hoặc báo riêng từng stratum.
+No. That is a disproportionate sample; population weights or per-stratum reporting are required.
 
-**Câu 2:** Chỉ lấy các request có thumbs down có đủ để ước lượng quality toàn traffic không?
+**Question 2:** Sampling only thumbs-down requests—is that sufficient to estimate overall traffic quality?
 
-Không. Feedback sample bị selection bias. Duy trì random baseline và báo feedback lane riêng.
+No. Feedback samples suffer from selection bias. Maintain a random baseline and report the feedback lane separately.
 
-**Câu 3:** Không thấy critical failure trong 100 random samples có chứng minh failure rate bằng zero không?
+**Question 3:** Observing zero critical failures in 100 random samples—does that prove the failure rate is zero?
 
-Không. Sample size chưa đủ để loại trừ lỗi hiếm; dùng hard checks, adversarial tests và risk-based review.
+No. Sample size is insufficient to rule out rare defects; use hard checks, adversarial tests, and risk-based reviews.
 
-**Câu 4:** Sampling rate tăng từ 1% lên 20% sau alert, số lỗi count tăng gấp đôi. Có thể kết luận quality giảm gấp đôi không?
+**Question 4:** Sampling rate jumped from 1% to 20% after an alert, and raw failure count doubled. Can we conclude quality dropped by half?
 
-Không. Sampling intensity thay đổi. Xem weighted rate, baseline lane và policy version.
+No. Sampling intensity changed. Inspect weighted rates, the baseline lane, and the policy version.
 
-**Câu 5:** 200 turns đến từ 20 conversations có tương đương 200 observations độc lập không?
+**Question 5:** Are 200 turns from 20 conversations equivalent to 200 independent observations?
 
-Không nhất thiết. Turns trong cùng conversation có thể tương quan; dùng cluster-aware analysis.
+Not necessarily. Turns within the same conversation can be correlated; use cluster-aware analysis.
 
-## 33. Checklist trước khi vận hành sampling
+## 33. Pre-Operations Sampling Checklist
 
-- [ ] Quality objectives, metric, threshold và hành động được định nghĩa.
-- [ ] Population, sampling frame và sampling unit được xác định.
-- [ ] Timeout, failure, cancelled và unevaluable units có disposition rõ.
-- [ ] Census/risk/random/stratified/adaptive lanes được phân biệt.
-- [ ] Có random baseline để ước lượng population.
-- [ ] Cohort quan trọng có minimum sample hoặc census policy.
-- [ ] Inclusion probability và weights được lưu khi selection không đồng đều.
-- [ ] Oversampled/risk-enriched results không bị dùng như random estimate.
-- [ ] Sample size phù hợp margin of error/confidence/rare-event objective.
-- [ ] Clustered observations được xử lý đúng.
-- [ ] Nonresponse, duplicate và missing data được báo cáo.
-- [ ] LLM judge được calibration với human labels.
-- [ ] Human review có random subset và high-risk/disagreement lanes.
-- [ ] Sampling budget có cap cho judge, storage và reviewer capacity.
-- [ ] Trace sampling và evaluation sampling được phân biệt.
-- [ ] Privacy, redaction, access control và retention được áp dụng.
-- [ ] Sampling policy, seed, version và trigger được audit.
-- [ ] Adaptive sampling giữ baseline và weights phù hợp.
-- [ ] Dashboard hiển thị quality, sample size, CI, coverage và sampling rate.
-- [ ] Alert có minimum sample, hysteresis và hard-gate exceptions.
-- [ ] Confirmed failures được chuyển thành offline regression cases.
-- [ ] Release canary và continuous monitoring có sampling plan riêng.
+- [ ] Quality objectives, metrics, thresholds, and actions are defined.
+- [ ] Population, sampling frame, and sampling unit are specified.
+- [ ] Timeouts, failures, cancellations, and unevaluable units have explicit dispositions.
+- [ ] Census/risk/random/stratified/adaptive lanes are separated.
+- [ ] A random baseline exists for population estimation.
+- [ ] Critical cohorts have minimum samples or census policies.
+- [ ] Inclusion probabilities and weights are persisted when selection is unequal.
+- [ ] Oversampled/risk-enriched results are not passed off as random estimates.
+- [ ] Sample sizes match margin of error/confidence/rare-event objectives.
+- [ ] Clustered observations are analyzed properly.
+- [ ] Nonresponse, duplicates, and missing data are reported.
+- [ ] LLM judges are calibrated against human labels.
+- [ ] Human review includes a random subset plus high-risk/disagreement lanes.
+- [ ] Sampling budgets cap judge usage, storage, and reviewer capacity.
+- [ ] Trace sampling and evaluation sampling are distinguished.
+- [ ] Privacy, redaction, access control, and retention are enforced.
+- [ ] Sampling policy, seed, version, and triggers are audited.
+- [ ] Adaptive sampling preserves the baseline and proper weights.
+- [ ] Dashboards show quality, sample size, CI, coverage, and sampling rate.
+- [ ] Alerts include minimum sample rules, hysteresis, and hard-gate exceptions.
+- [ ] Confirmed failures flow into offline regression cases.
+- [ ] Release canaries and continuous monitoring maintain distinct sampling plans.
 
-### Tài liệu chính thức để triển khai
+### Official Documentation for Implementation
 
 - Spring AI Observability: https://docs.spring.io/spring-ai/reference/observability/
 - Micrometer Observation: https://docs.micrometer.io/micrometer/reference/observation.html
@@ -1037,4 +1037,4 @@ Không nhất thiết. Turns trong cùng conversation có thể tương quan; d�
 - OpenTelemetry GenAI semantic conventions: https://opentelemetry.io/docs/specs/semconv/gen-ai/
 - Prometheus Histograms and Summaries: https://prometheus.io/docs/practices/histograms/
 
-**Kết luận:** sampling có ích khi xác suất chọn, population, cohort và mục tiêu chất lượng được định nghĩa rõ. Duy trì random baseline để ước lượng production, stratify để bảo đảm coverage, risk-based sampling để tìm lỗi nghiêm trọng và human review để hiệu chuẩn judge. Ghi inclusion probability, missing data, cost và policy version giúp kết quả có thể giải thích, so sánh và audit; các failure đã xác nhận cần quay lại offline regression dataset.
+**Conclusion:** sampling is effective when selection probabilities, populations, cohorts, and quality objectives are clearly defined. Maintain a random baseline to estimate production quality, stratify to guarantee coverage, use risk-based sampling to uncover severe failures, and use human review to calibrate judges. Recording inclusion probabilities, missing data, costs, and policy versions keeps results explainable, comparable, and auditable; confirmed failures should feed back into the offline regression dataset.

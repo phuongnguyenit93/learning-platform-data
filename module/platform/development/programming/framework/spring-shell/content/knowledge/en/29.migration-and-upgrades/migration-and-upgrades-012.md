@@ -1,38 +1,38 @@
-# Chuyển API kiểm thử và kiểm tra lại hỗ trợ native
+# Migrating Testing APIs and Re-Verifying Native Support
 
-Khi nâng cấp một ứng dụng Spring Shell từ 3.x lên 4.x, cần kiểm tra hai phần có liên quan nhưng không thay thế cho nhau: bộ API kiểm thử command và khả năng đóng gói ứng dụng thành GraalVM Native Image. Test chạy tốt trên JVM chưa chứng minh rằng native executable có thể khởi động, đăng ký command và xử lý argument đúng.
+When upgrading a Spring Shell application from 3.x to 4.x, two related but non-interchangeable areas must be verified: the command testing API suite and the ability to package the application as a GraalVM Native Image. Tests passing on the JVM do not prove that a native executable can start up, register commands, and handle arguments properly.
 
-Spring Shell 4 thay đổi đáng kể mô hình command, package, dependency và test utilities. Đồng thời, Spring Shell có hỗ trợ AOT/GraalVM, nhưng migration guide hiện vẫn ghi nhận giới hạn với cách đăng ký command bằng annotation khi biên dịch native: ở nhánh 4.0.x, cách được hỗ trợ là đăng ký command theo mô hình programmatic bằng bean kiểu **Command**. Vì vậy, hãy nâng cấp test API trước, xác nhận command chạy đúng trên JVM, rồi mới kiểm tra AOT và native binary.
+Spring Shell 4 significantly changes the command model, packages, dependencies, and test utilities. At the same time, Spring Shell supports AOT/GraalVM, yet the migration guide currently notes a limitation with annotation-based command registration during native compilation: in the 4.0.x line, the supported approach is programmatic command registration using **Command** beans. Therefore, upgrade the test APIs first, confirm commands run properly on the JVM, and only then verify AOT and the native binary.
 
-## 1. Phạm vi cần kiểm tra khi nâng cấp
+## 1. Scope to Verify When Upgrading
 
-Nên chia việc nâng cấp thành các mục độc lập:
+Break the upgrade into independent items:
 
-| Phần | Cần xác nhận |
+| Area | What to verify |
 | --- | --- |
-| Nền tảng | Spring Shell 4 dùng Spring Framework 7; tích hợp Spring Boot cần Spring Boot 4 trở lên |
-| Dependency | Dùng starter/module 4.x tương thích; core không tự kéo Spring Boot hoặc JLine như trước |
-| Test API | Chuyển sang ShellTestClient, ShellScreen, ShellAssertions và ShellInputProvider |
-| Command registration | Kiểm tra annotation model và programmatic model; dùng programmatic model nếu cần native image theo giới hạn hiện tại |
-| AOT | Spring AOT xử lý được application context và các bean cần thiết |
-| Native Image | GraalVM tạo được binary; runtime có đủ reachability metadata |
-| Terminal | Runner và JLine provider đã chọn hoạt động trong môi trường chạy native |
+| Platform | Spring Shell 4 uses Spring Framework 7; Spring Boot integration requires Spring Boot 4 or later |
+| Dependencies | Use compatible 4.x starters/modules; core no longer pulls Spring Boot or JLine automatically |
+| Test API | Migrate to ShellTestClient, ShellScreen, ShellAssertions, and ShellInputProvider |
+| Command registration | Verify annotation model and programmatic model; use the programmatic model if native image is needed under current limitations |
+| AOT | Spring AOT processes the application context and required beans |
+| Native Image | GraalVM builds the binary; runtime has sufficient reachability metadata |
+| Terminal | Chosen runner and JLine provider work in the native execution environment |
 
-Trước khi chuyển sang 4.x, migration guide khuyến nghị nâng ứng dụng lên phiên bản mới nhất của Spring Shell 3.4.x. Làm bước này trước giúp tách lỗi nâng cấp nội bộ 3.x khỏi các thay đổi lớn khi chuyển major version.
+Before moving to 4.x, the migration guide recommends upgrading the application to the latest Spring Shell 3.4.x release. Completing that step first separates internal 3.x upgrade issues from major-version breaking changes.
 
-## 2. Cập nhật nền tảng và dependency
+## 2. Update Platform and Dependencies
 
-Spring Shell 4 dựa trên Spring Framework 7. Nếu ứng dụng tích hợp Spring Boot, cần dùng Spring Boot 4+. Hãy đồng bộ BOM, Spring Shell starter và các module test theo cùng dòng phiên bản.
+Spring Shell 4 is based on Spring Framework 7. If the application integrates with Spring Boot, Spring Boot 4+ is required. Synchronize the BOM, Spring Shell starters, and test modules onto the same release line.
 
-Một thay đổi quan trọng là **spring-shell-core** không còn phụ thuộc Spring Boot hoặc JLine:
+A key change is that **spring-shell-core** no longer depends on Spring Boot or JLine:
 
-- Ứng dụng Spring Boot nên dùng một Spring Shell starter hoặc thêm **spring-shell-core-autoconfigure** tường minh.
-- Nếu cần JLine, thêm **spring-shell-jline** hoặc starter tương ứng.
-- Các module **spring-shell-standard** và **spring-shell-standard-commands** đã được gộp vào core.
-- **spring-shell-table** đã được gộp vào JLine.
-- Module auto-configuration cũ được đổi tên thành **spring-shell-core-autoconfigure**.
+- Spring Boot applications should use a Spring Shell starter or explicitly add **spring-shell-core-autoconfigure**.
+- If JLine is needed, add **spring-shell-jline** or the corresponding starter.
+- **spring-shell-standard** and **spring-shell-standard-commands** have been merged into core.
+- **spring-shell-table** has been merged into JLine.
+- The old auto-configuration module is renamed to **spring-shell-core-autoconfigure**.
 
-Với test, Spring Shell cung cấp **spring-shell-starter-test**. Khai báo dependency ở test scope và để BOM quản lý version:
+For testing, Spring Shell provides **spring-shell-starter-test**. Declare the dependency in test scope and let the BOM manage the version:
 
 ```xml
 <dependency>
@@ -42,21 +42,21 @@ Với test, Spring Shell cung cấp **spring-shell-starter-test**. Khai báo dep
 </dependency>
 ```
 
-Nếu dự án không dùng BOM, cần đặt version tương thích với Spring Shell đang chạy. Không giữ lẫn các module test 3.x và runtime 4.x trong cùng test classpath.
+If the project does not use a BOM, specify a version compatible with the active Spring Shell release. Do not mix 3.x test modules with 4.x runtime modules on the same test classpath.
 
-## 3. Các API kiểm thử mới trong Spring Shell 4
+## 3. New Testing APIs in Spring Shell 4
 
-API test 4.x tập trung vào việc gửi command và kiểm tra nội dung màn hình:
+The 4.x test API focuses on sending commands and inspecting screen content:
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| **ShellTestClient** | Gửi command như người dùng nhập và nhận kết quả |
-| **ShellScreen** | Đại diện cho nội dung màn hình sau khi command chạy |
-| **ShellAssertions** | Cung cấp assertion chuyên biệt trên ShellScreen |
-| **ShellInputProvider** | Mô phỏng command có đọc input hoặc password |
-| **@ShellTest** | Thiết lập Spring test context cho các shell component |
+| **ShellTestClient** | Sends commands like user input and returns results |
+| **ShellScreen** | Represents screen contents after a command runs |
+| **ShellAssertions** | Provides dedicated assertions on ShellScreen |
+| **ShellInputProvider** | Simulates commands that read input or passwords |
+| **@ShellTest** | Sets up the Spring test context for shell components |
 
-Với cách kiểm thử cơ bản, gọi **sendCommand(String)** rồi kiểm tra screen:
+For basic testing, call **sendCommand(String)** and inspect the screen:
 
 ```java
 @ShellTest
@@ -71,39 +71,39 @@ class ShellCommandTests {
         ShellScreen screen = client.sendCommand("hello");
 
         ShellAssertions.assertThat(screen)
-                .containsText("Xin chào");
+                .containsText("Hello");
     }
 }
 ```
 
-**ShellTestClient.sendCommand(String)** thực thi chuỗi command qua parser và registry trong test context. Nhờ vậy, test xác nhận cả tên command, cú pháp, việc bind argument/option và output. Gọi trực tiếp method Java chỉ kiểm tra logic method, không kiểm tra toàn bộ đường đi của command.
+**ShellTestClient.sendCommand(String)** executes the command string through the parser and registry in the test context. That way, tests verify command name, syntax, argument/option binding, and output. Calling the Java method directly only tests method logic, not the full command pipeline.
 
-**ShellScreen** có thể được đọc qua **lines()** khi cần kiểm tra thứ tự hoặc cấu trúc dòng. Với assertion nội dung, ưu tiên **ShellAssertions.assertThat(screen).containsText(...)** thay vì so sánh toàn bộ chuỗi định dạng dễ thay đổi.
+**ShellScreen** can be read via **lines()** when line ordering or structure needs inspection. For content assertions, prefer **ShellAssertions.assertThat(screen).containsText(...)** over comparing an entire formatting string that may easily shift.
 
-## 4. Thay thế các test API đã bị loại bỏ
+## 4. Replace Removed Test APIs
 
-Migration guide 4.x liệt kê một số test API và annotation của 3.x đã bị loại bỏ:
+The 4.x migration guide lists several removed 3.x test APIs and annotations:
 
-| API 3.x đã bị loại bỏ | Hướng chuyển đổi trong 4.x |
+| Removed 3.x API | Migration direction in 4.x |
 | --- | --- |
-| **ShellWriteSequence** | Dùng ShellInputProvider để cấp các câu trả lời input/password; gửi command bằng sendCommand(...) |
-| **@AutoConfigureShellTestClient** | Dùng @ShellTest để nạp test auto-configuration |
-| **@AutoConfigureShell** | Dùng @ShellTest kết hợp @ContextConfiguration hoặc Spring Boot test configuration phù hợp |
-| **ShellTypeExcludeFilter** | Rà soát lại cách giới hạn test context; dùng cấu hình context tường minh thay vì giữ filter cũ |
-| **SpringShellTestProperties** | Chuyển các thuộc tính cần thiết sang @SpringBootTest properties, test properties hoặc cấu hình Spring phù hợp |
+| **ShellWriteSequence** | Use ShellInputProvider to supply input/password answers; send commands via sendCommand(...) |
+| **@AutoConfigureShellTestClient** | Use @ShellTest to load test auto-configuration |
+| **@AutoConfigureShell** | Use @ShellTest combined with @ContextConfiguration or appropriate Spring Boot test configuration |
+| **ShellTypeExcludeFilter** | Re-examine how the test context is scoped; use explicit context configuration instead of keeping the old filter |
+| **SpringShellTestProperties** | Move needed properties to @SpringBootTest properties, test properties, or appropriate Spring configuration |
 
-Không có phép thay thế một-một cho mọi session helper cũ. Hãy xem lại mục đích của từng test:
+There is no one-to-one replacement for every old session helper. Review the purpose of each test:
 
-- Nếu test chỉ gửi một command và kiểm tra output, dùng **sendCommand(String)**.
-- Nếu test phải trả lời prompt, dùng **sendCommand(ShellInputProvider)**.
-- Nếu test cần khởi động đầy đủ ứng dụng và kiểm tra runner, dùng **@SpringBootTest**.
-- Nếu test cần kiểm tra hành vi của process native, chạy binary thật và kiểm tra output cùng exit code.
+- If a test simply sends a command and checks output, use **sendCommand(String)**.
+- If a test must answer prompts, use **sendCommand(ShellInputProvider)**.
+- If a test needs to boot the full application and verify runners, use **@SpringBootTest**.
+- If a test needs to verify native process behavior, execute the real binary and check output and exit codes.
 
-Đừng giữ một lớp adapter tự viết để giả lập toàn bộ session API cũ nếu test chỉ cần gửi command. API 4.x được thiết kế để các ca kiểm thử command phổ biến có thể viết trực tiếp và ngắn gọn hơn.
+Do not maintain a custom adapter layer emulating the entire old session API if tests only need to send commands. The 4.x API is designed so common command test cases are written more directly and concisely.
 
-## 5. Kiểm thử command không tồn tại và lỗi thực thi
+## 5. Test Unknown Commands and Execution Errors
 
-Command không có trong registry được báo bằng **CommandNotFoundException**. Có thể kiểm tra riêng:
+Commands absent from the registry are reported with **CommandNotFoundException**. This can be tested explicitly:
 
 ```java
 @Test
@@ -113,36 +113,36 @@ void rejectsUnknownCommand() {
 }
 ```
 
-Với lỗi trong command, hãy kiểm tra hợp đồng exception của ứng dụng. Spring Shell 4 thay đổi mô hình xử lý lỗi và trạng thái thoát:
+For errors inside a command, verify the application's exception contract. Spring Shell 4 changes the error handling and exit status model:
 
-- Command programmatic trả về **ExitStatus**.
-- Exception mặc định được truyền lên shell.
-- Có thể dùng **ExitStatusExceptionMapper** để ánh xạ exception thành exit status.
-- **ExitStatusExceptionMapper** thay thế vai trò của **CommandExceptionResolver** trong 3.x.
+- Programmatic commands return **ExitStatus**.
+- Exceptions propagate to the shell by default.
+- **ExitStatusExceptionMapper** can be used to map exceptions to exit statuses.
+- **ExitStatusExceptionMapper** replaces the role of **CommandExceptionResolver** in 3.x.
 
-Không nên chỉ kiểm tra một chuỗi ERROR trên màn hình để suy ra command thất bại. Kiểm tra riêng thông báo hiển thị và trạng thái thoát của command/process ở tầng phù hợp.
+Do not just check for an ERROR string on the screen to infer a command failed. Verify displayed messages and command/process exit status separately at the appropriate layers.
 
-## 6. Mô phỏng input và password
+## 6. Simulating Input and Passwords
 
-Spring Shell 4.0.2 bổ sung overload **sendCommand(ShellInputProvider)**. Provider giữ command cùng hai hàng đợi riêng cho input thông thường và password.
+Spring Shell 4.0.2 adds the **sendCommand(ShellInputProvider)** overload. The provider holds the command along with two separate queues for regular input and passwords.
 
-Ví dụ command đọc input:
+Example command reading input:
 
 ```java
 @Bean
 Command ask() {
-    return new AbstractCommand("ask", "Hỏi tên người dùng") {
+    return new AbstractCommand("ask", "Ask user name") {
         @Override
         public ExitStatus doExecute(CommandContext context) throws Exception {
             String name = context.inputReader().readInput();
-            context.outputWriter().println("Bạn đã nhập: " + name);
+            context.outputWriter().println("You entered: " + name);
             return ExitStatus.OK;
         }
     };
 }
 ```
 
-Test cung cấp câu trả lời:
+Test supplying the answer:
 
 ```java
 ShellInputProvider input = ShellInputProvider
@@ -153,10 +153,10 @@ ShellInputProvider input = ShellInputProvider
 ShellScreen screen = client.sendCommand(input);
 
 ShellAssertions.assertThat(screen)
-        .containsText("Bạn đã nhập: Ada");
+        .containsText("You entered: Ada");
 ```
 
-Với command đọc mật khẩu, dùng **withPassword(...)**:
+For commands reading passwords, use **withPassword(...)**:
 
 ```java
 ShellInputProvider input = ShellInputProvider
@@ -168,42 +168,42 @@ ShellInputProvider input = ShellInputProvider
 ShellScreen screen = client.sendCommand(input);
 ```
 
-Dùng dữ liệu giả dành riêng cho test. Không lưu password thật trong source, log hoặc assertion. Nếu command đọc nhiều giá trị, thêm chúng theo đúng thứ tự mà command gọi input reader.
+Use dummy data dedicated solely to tests. Never store real passwords in source, logs, or assertions. If a command reads multiple values, enqueue them in the exact order the command calls the input reader.
 
-## 7. Giữ test JVM và test native ở hai mục tiêu khác nhau
+## 7. Keep JVM Tests and Native Tests as Two Distinct Targets
 
-Phần lớn unit test và command test nên tiếp tục chạy trên JVM. Chúng nhanh, dễ chạy trong IDE và phù hợp để kiểm tra parser, binding, validation, output, service và exception mapping.
+Most unit tests and command tests should continue running on the JVM. They are fast, easy to run in an IDE, and well suited for verifying parsers, binding, validation, output, services, and exception mapping.
 
-Test trên JVM không chứng minh native binary hoạt động. Native Image sử dụng phân tích tĩnh khi build; các truy cập động như reflection, resource loading, serialization hoặc proxy cần được nhận diện và đăng ký trước. Vì vậy, quy trình native nên có thêm các bước:
+Passing JVM tests does not prove the native binary works. Native Image uses static analysis at build time; dynamic accesses such as reflection, resource loading, serialization, or proxies must be discovered and registered upfront. Therefore, a native pipeline should include additional steps:
 
-1. Chạy test suite thông thường trên JVM.
-2. Chạy ứng dụng với mã AOT đã sinh nhưng vẫn trên JVM.
-3. Biên dịch GraalVM Native Image.
-4. Khởi chạy binary và thực thi các command đại diện.
-5. Kiểm tra output, exit code, resource và hành vi terminal.
+1. Run the standard test suite on the JVM.
+2. Run the application with AOT-generated code while still on the JVM.
+3. Compile the GraalVM Native Image.
+4. Launch the binary and execute representative commands.
+5. Verify output, exit codes, resources, and terminal behavior.
 
-Spring Boot khuyến nghị tiếp tục dùng JVM cho phần lớn test, sau đó tập trung native testing vào các khu vực có khác biệt giữa JVM và native runtime. Cách này giúp giữ thời gian phát triển hợp lý mà vẫn kiểm tra được binary trước khi phát hành.
+Spring Boot recommends keeping most tests on the JVM, then focusing native testing on areas where JVM and native runtime behavior can diverge. This keeps development feedback fast while still verifying the binary before release.
 
-## 8. Giới hạn native cần kiểm tra trong Spring Shell 4
+## 8. Native Limitations to Check in Spring Shell 4
 
-Spring Shell 4 có cấu hình GraalVM riêng và dựa vào AOT của Spring Framework/Spring Boot. Tuy nhiên, migration guide v4 hiện ghi nhận một giới hạn quan trọng: **đăng ký command bằng annotation chưa được hỗ trợ cho native compilation với GraalVM; mô hình programmatic là cách được hỗ trợ ở thời điểm hướng dẫn nêu ra**.
+Spring Shell 4 has its own GraalVM configuration and relies on Spring Framework/Spring Boot AOT. However, the v4 migration guide currently documents a key limitation: **annotation-based command registration is not yet supported for native compilation with GraalVM; the programmatic model is the supported approach as stated in that guide**.
 
-Điều này không có nghĩa toàn bộ Spring Shell không thể chạy native. Cần phân biệt:
+This does not mean Spring Shell cannot run natively at all. Distinguish carefully:
 
-| Thành phần | Tình trạng và cách xử lý |
+| Component | Status and handling |
 | --- | --- |
-| Spring AOT và GraalVM Native Image | Có hướng dẫn build native trong Spring Shell 4 |
-| Spring Shell core | Có GraalVM configuration/reachability hints |
-| Command đăng ký bằng annotation | Migration guide hiện ghi nhận chưa hỗ trợ native compilation |
-| Command đăng ký bằng bean **Command** | Là mô hình được khuyến nghị cho native theo migration guide |
-| Dependency bên thứ ba | Có thể cần reachability metadata bổ sung |
-| JLine terminal provider | Có native code riêng; cần kiểm tra provider và quyền native access của JDK |
+| Spring AOT and GraalVM Native Image | Native build guides exist in Spring Shell 4 |
+| Spring Shell core | Includes GraalVM configuration/reachability hints |
+| Commands registered via annotations | Migration guide currently notes native compilation is not supported |
+| Commands registered via **Command** beans | Recommended model for native per the migration guide |
+| Third-party dependencies | May require additional reachability metadata |
+| JLine terminal provider | Contains native code; verify provider and JDK native access permissions |
 
-Giới hạn này có thể thay đổi theo bản phát hành. Trước khi quyết định kiến trúc, kiểm tra lại migration guide và issue **spring-projects/spring-shell#1229** của phiên bản đang dùng. Không kết luận rằng một bản 4.x mới hơn đã sửa giới hạn chỉ vì native image build thành công.
+This limitation may change across releases. Before finalizing architecture, re-check the migration guide and issue **spring-projects/spring-shell#1229** for your exact target version. Do not conclude a newer 4.x release fixed the limitation just because a native image build succeeds.
 
-## 9. Chuyển command annotation sang programmatic bean
+## 9. Migrating Annotated Commands to Programmatic Beans
 
-Một command annotation thường có dạng:
+An annotated command typically looks like:
 
 ```java
 @Component
@@ -211,12 +211,12 @@ class GreetingCommands {
 
     @Command(name = "hello")
     public String hello() {
-        return "Xin chào";
+        return "Hello";
     }
 }
 ```
 
-Nếu ứng dụng cần GraalVM native theo giới hạn hiện tại, chuyển đăng ký command sang bean **Command**:
+If the application needs GraalVM native under current limitations, move command registration to **Command** beans:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -230,7 +230,7 @@ class NativeCommandConfiguration {
     Command helloCommand(GreetingService greetingService) {
         return Command.builder()
                 .name("hello")
-                .description("Chào người dùng")
+                .description("Greet user")
                 .execute(context -> {
                     context.outputWriter().println(greetingService.greeting());
                 });
@@ -238,14 +238,14 @@ class NativeCommandConfiguration {
 }
 ```
 
-Spring Shell 4 tự đăng ký các bean có kiểu **Command** trong application context. Builder cho phép đặt tên, mô tả, nhóm, help, alias, option, argument, completion provider, availability provider và exception mapper.
+Spring Shell 4 automatically registers **Command** beans in the application context. The builder lets you set name, description, group, help, aliases, options, arguments, completion provider, availability provider, and exception mapper.
 
-Nếu cần chủ động trả trạng thái thoát, có thể dùng **AbstractCommand**:
+If you need to explicitly return an exit status, you can use **AbstractCommand**:
 
 ```java
 @Bean
 Command healthCommand(HealthService healthService) {
-    return new AbstractCommand("health", "Kiểm tra trạng thái ứng dụng") {
+    return new AbstractCommand("health", "Check application status") {
         @Override
         public ExitStatus doExecute(CommandContext context) {
             HealthResult result = healthService.check();
@@ -256,11 +256,11 @@ Command healthCommand(HealthService healthService) {
 }
 ```
 
-Trong ví dụ, service nghiệp vụ vẫn được inject theo cách thông thường của Spring. Chỉ cách định nghĩa và đăng ký command thay đổi; không cần đưa toàn bộ logic nghiệp vụ vào bean command.
+In these examples, business services are still injected in the usual Spring way. Only command definition and registration change; there is no need to put all business logic inside the command bean.
 
-### Giữ khả năng kiểm thử sau khi chuyển
+### Preserving Testability After Switching
 
-Programmatic command vẫn có thể được kiểm thử bằng **@ShellTest** và **ShellTestClient** trên JVM:
+Programmatic commands can still be tested with **@ShellTest** and **ShellTestClient** on the JVM:
 
 ```java
 @ShellTest
@@ -276,24 +276,24 @@ class NativeReadyCommandTests {
     @Test
     void executesProgrammaticCommand() throws Exception {
         ShellScreen screen = client.sendCommand("hello");
-        ShellAssertions.assertThat(screen).containsText("Xin chào");
+        ShellAssertions.assertThat(screen).containsText("Hello");
     }
 }
 ```
 
-Điều này giúp kiểm tra cùng một command bean trước khi chạy native build. Tuy nhiên, test client trên JVM vẫn không thay thế bước chạy native executable thật.
+This tests the exact same command bean before running a native build. However, the JVM test client still does not replace running the real native executable.
 
-## 10. Cấu hình GraalVM Native Image
+## 10. Configuring GraalVM Native Image
 
-Spring Shell yêu cầu GraalVM được cài đặt và **JAVA_HOME** trỏ tới GraalVM phù hợp. Spring Shell khuyến nghị bật GraalVM Reachability Metadata Repository để bổ sung hint cho dependency bên thứ ba chưa cung cấp đủ metadata.
+Spring Shell requires GraalVM to be installed with **JAVA_HOME** pointing to a matching GraalVM distribution. Spring Shell recommends enabling the GraalVM Reachability Metadata Repository to supply hints for third-party dependencies lacking built-in metadata.
 
 ### Gradle
 
-Thêm Native Build Tools plugin và bật metadata repository:
+Add the Native Build Tools plugin and enable the metadata repository:
 
 ```groovy
 plugins {
-    id 'org.graalvm.buildtools.native' version '<version-phu-hop>'
+    id 'org.graalvm.buildtools.native' version '<appropriate-version>'
 }
 
 graalvmNative {
@@ -303,17 +303,17 @@ graalvmNative {
 }
 ```
 
-Build binary:
+Build the binary:
 
 ```bash
 ./gradlew nativeCompile
 ```
 
-Spring Shell ghi nhận binary Gradle được tạo dưới **build/native/nativeCompile/**.
+Spring Shell notes that the Gradle binary is created under **build/native/nativeCompile/**.
 
 ### Maven
 
-Nếu dùng **spring-boot-starter-parent**, có thể kích hoạt profile native do Spring Boot cung cấp. Bật metadata repository cho Native Build Tools:
+If using **spring-boot-starter-parent**, you can activate the native profile provided by Spring Boot. Enable the metadata repository for Native Build Tools:
 
 ```xml
 <build>
@@ -333,31 +333,31 @@ Nếu dùng **spring-boot-starter-parent**, có thể kích hoạt profile nativ
 </build>
 ```
 
-Biên dịch:
+Compile:
 
 ```bash
 ./mvnw native:compile -Pnative
 ```
 
-Spring Shell ghi nhận binary Maven được tạo trong **target/**. Tên file thực tế phụ thuộc artifact và cấu hình build.
+Spring Shell notes that the Maven binary is generated in **target/**. The actual filename depends on artifact and build configuration.
 
-Nếu không dùng Spring Boot parent, cần tự cấu hình các execution AOT và Native Build Tools tương ứng với phiên bản Spring Boot. Không sao chép version plugin cũ một cách máy móc; dùng version được quản lý tương thích với JDK, Spring Boot và GraalVM của dự án.
+If not using the Spring Boot parent, configure the AOT and Native Build Tools executions matching your Spring Boot version yourself. Do not copy old plugin versions mechanically; use managed versions compatible with your project's JDK, Spring Boot, and GraalVM.
 
-## 11. Kiểm tra AOT trước khi biên dịch native
+## 11. Test AOT Before Native Compilation
 
-Biên dịch native có thể mất nhiều thời gian. Có thể chạy ứng dụng trên JVM nhưng dùng code khởi tạo do Spring AOT sinh để phát hiện một số lỗi sớm hơn:
+Native compilation can take a long time. You can run the application on the JVM while using AOT-generated initialization code to catch some errors earlier:
 
 ```bash
 java -Dspring.aot.enabled=true -jar target/spring-shell-cli.jar hello
 ```
 
-JAR phải chứa AOT-generated code. Với Maven, build bằng profile **native**; với Gradle, phải bật Native Image plugin để các task AOT được cấu hình.
+The JAR must contain AOT-generated code. With Maven, build with the **native** profile; with Gradle, enable the Native Image plugin so AOT tasks are configured.
 
-Nếu ứng dụng khởi động được với **spring.aot.enabled=true**, độ tin cậy về AOT tăng lên. Tuy nhiên, đây vẫn là JVM process; nó chưa chứng minh native image được tạo và chạy thành công.
+If the application starts with **spring.aot.enabled=true**, confidence in AOT increases. However, it is still a JVM process; it does not prove a native image builds and runs successfully.
 
-## 12. Native test và kiểm tra binary thực tế
+## 12. Native Tests and Verifying the Real Binary
 
-Spring Boot Native Build Tools hỗ trợ chạy test bên trong native image. Với các phiên bản Spring Boot có cấu hình native test:
+Spring Boot Native Build Tools supports running tests inside a native image. For Spring Boot versions configured with native testing:
 
 ```bash
 # Maven
@@ -367,18 +367,18 @@ Spring Boot Native Build Tools hỗ trợ chạy test bên trong native image. V
 ./gradlew nativeTest
 ```
 
-Native test thường chậm hơn test JVM vì cần tạo image chứa test engine và các test đã phát hiện. Có thể chạy trên CI theo lịch hoặc ở stage phát hành thay vì chạy sau mỗi thay đổi nhỏ. Kiểm tra tài liệu đúng minor version Spring Boot để xác nhận profile, plugin và task được hỗ trợ.
+Native tests are typically slower than JVM tests because they must build an image containing the test engine and discovered tests. They can run on a CI schedule or release stage rather than after every small edit. Check documentation for your exact Spring Boot minor version to confirm supported profiles, plugins, and tasks.
 
-Với ứng dụng CLI, nên bổ sung smoke test chạy chính native executable:
+For CLI applications, add smoke tests running the native executable directly:
 
 ```bash
-# Thay đường dẫn bằng binary được tạo trong build/native/nativeCompile hoặc target.
+# Replace path with the binary generated in build/native/nativeCompile or target.
 ./spring-shell-cli hello
 status=$?
 test "$status" -eq 0
 ```
 
-Một process test có thể dùng **ProcessBuilder** để chạy binary, capture stdout/stderr và kiểm tra exit value:
+A process test can use **ProcessBuilder** to run the binary, capture stdout/stderr, and assert the exit value:
 
 ```java
 Process process = new ProcessBuilder(
@@ -393,50 +393,50 @@ String output = new String(
 int exitCode = process.waitFor();
 
 assertThat(exitCode).isZero();
-assertThat(output).contains("Xin chào");
+assertThat(output).contains("Hello");
 ```
 
-Đường dẫn **nativeBinary** nên được truyền từ cấu hình build hoặc biến môi trường của test. Không hard-code đường dẫn riêng của máy phát triển vào test source.
+The **nativeBinary** path should be passed from build configuration or a test environment variable. Do not hard-code developer-specific paths in test source code.
 
-Kiểm tra tối thiểu:
+Minimum checks:
 
-- Ứng dụng khởi động được.
-- Command chính được đăng ký và chạy.
-- Argument/option được parse đúng.
-- Help và version command hoạt động.
-- Output có nội dung mong đợi.
-- Command lỗi trả trạng thái hoặc exit code đúng hợp đồng.
-- Resource, cấu hình và file cần thiết có mặt trong native image.
-- Không có lỗi missing reflection/resource/proxy metadata ở runtime.
+- Application starts up.
+- Main commands are registered and execute.
+- Arguments/options are parsed properly.
+- Help and version commands work.
+- Output contains expected content.
+- Failing commands return status or exit codes matching the contract.
+- Needed resources, configurations, and files are present inside the native image.
+- No missing reflection/resource/proxy metadata errors occur at runtime.
 
-## 13. Phân biệt GraalVM Native Image và native terminal provider
+## 13. Distinguish GraalVM Native Image from Native Terminal Providers
 
-Trong Spring Shell, từ **native** có thể chỉ hai việc khác nhau:
+In Spring Shell, the word **native** can refer to two different things:
 
-**GraalVM Native Image** biên dịch ứng dụng Java thành executable độc lập với JVM. Nó dựa vào AOT và reachability metadata, đồng thời chịu giới hạn đăng ký command bằng annotation đã nêu.
+**GraalVM Native Image** compiles a Java application into a JVM-independent executable. It relies on AOT and reachability metadata, and is subject to the annotation-based command registration limitation noted above.
 
-**JLine native terminal provider** dùng mã native để giao tiếp với terminal. Spring Shell cung cấp các lựa chọn provider như JANSI, JNI, JNA và FFM. Đây là lựa chọn cho terminal runtime, không phải cách biên dịch toàn bộ ứng dụng thành GraalVM binary.
+**JLine native terminal providers** use native code to communicate with the terminal. Spring Shell offers provider choices such as JANSI, JNI, JNA, and FFM. These are terminal runtime choices, not a way to compile the whole application into a GraalVM binary.
 
-| Provider | Ghi chú |
+| Provider | Notes |
 | --- | --- |
-| JANSI | Hỗ trợ xử lý terminal/ANSI qua provider riêng |
-| JNI | Dùng Java Native Interface |
-| JNA | Dùng Java Native Access |
-| FFM | Dùng Foreign Function and Memory API; Spring Shell hỗ trợ từ 3.4.x và yêu cầu JDK 22+ |
+| JANSI | Supports terminal/ANSI handling via a dedicated provider |
+| JNI | Uses Java Native Interface |
+| JNA | Uses Java Native Access |
+| FFM | Uses Foreign Function and Memory API; supported by Spring Shell from 3.4.x and requires JDK 22+ |
 
-Với FFM, JLine yêu cầu bật native access:
+With FFM, JLine requires enabling native access:
 
 ```bash
 java --enable-native-access=ALL-UNNAMED -jar spring-shell-cli.jar
 ```
 
-Hoặc thêm thuộc tính vào manifest của JAR:
+Or add the attribute to the JAR manifest:
 
 ```text
 Enable-Native-Access: ALL-UNNAMED
 ```
 
-Khi dùng Gradle:
+When using Gradle:
 
 ```groovy
 tasks.named("bootJar") {
@@ -446,81 +446,81 @@ tasks.named("bootJar") {
 }
 ```
 
-Nếu cần shell cơ bản, **SystemShellRunner** dùng Java Console và không cần JLine. Runner này không cung cấp các tính năng nâng cao như history, tab completion và rich text formatting. Nếu cần JLine, thêm module hoặc starter tương ứng và kiểm tra native provider trên hệ điều hành mục tiêu.
+If a basic shell suffices, **SystemShellRunner** uses Java Console and does not require JLine. This runner does not provide advanced features such as history, tab completion, and rich text formatting. If JLine is needed, add the corresponding module or starter and test the native provider on the target OS.
 
-## 14. Kiểm tra dependency và reachability metadata
+## 14. Check Dependencies and Reachability Metadata
 
-Native Image phân tích tĩnh để xác định phần code và resource cần giữ lại. Những thành phần được truy cập động có thể không được phát hiện nếu thiếu hint:
+Native Image performs static analysis to determine which code and resources to retain. Dynamically accessed elements may go undetected without hints:
 
-- Reflection trên class, constructor, method hoặc field.
-- Resource đọc bằng tên hoặc pattern.
+- Reflection on classes, constructors, methods, or fields.
+- Resources loaded by name or pattern.
 - Serialization/deserialization.
-- Dynamic proxy.
-- JNI hoặc thư viện native.
-- Dependency tải resource hoặc class theo cấu hình runtime.
+- Dynamic proxies.
+- JNI or native libraries.
+- Dependencies loading resources or classes from runtime configuration.
 
-Spring Shell có cấu hình GraalVM riêng, nhưng không thể tự bổ sung metadata cho mọi dependency bên thứ ba. Nếu native image build hoặc chạy thất bại:
+Spring Shell provides its own GraalVM configuration, but cannot automatically supply metadata for every third-party dependency. If native image building or execution fails:
 
-1. Xác định class/resource bị thiếu từ lỗi native runtime.
-2. Kiểm tra dependency đã có reachability metadata chưa.
-3. Bật GraalVM Reachability Metadata Repository trong build.
-4. Bổ sung RuntimeHints hoặc metadata riêng nếu ứng dụng cần truy cập động.
-5. Tạo lại native image và chạy lại smoke test.
+1. Identify missing classes/resources from the native runtime error.
+2. Check whether the dependency already has reachability metadata.
+3. Enable the GraalVM Reachability Metadata Repository in the build.
+4. Add custom `RuntimeHints` or metadata if the application performs dynamic access.
+5. Rebuild the native image and re-run smoke tests.
 
-Không thêm hint rộng cho mọi class chỉ để build qua. Hint nên mô tả đúng phần reflection/resource/proxy mà ứng dụng thực sự sử dụng; metadata dư thừa làm binary lớn hơn và che khuất nguyên nhân thật.
+Do not add broad hints for all classes just to make the build pass. Hints should describe the exact reflection/resource/proxy usage your application actually needs; excessive metadata inflates binary size and obscures real root causes.
 
-## 15. Quy trình CI đề xuất
+## 15. Recommended CI Pipeline
 
-Một pipeline nâng cấp có thể chia thành các stage:
+An upgrade pipeline can be split into stages:
 
-| Stage | Nội dung | Mục tiêu |
+| Stage | Content | Goal |
 | --- | --- | --- |
-| JVM tests | Unit test service, @ShellTest và test parser/output | Phát hiện lỗi nghiệp vụ và command |
-| Migration checks | Kiểm tra dependency, package và API 3.x còn sót | Xác nhận chuyển đổi source/test |
-| AOT-on-JVM | Chạy ứng dụng với spring.aot.enabled=true | Kiểm tra code sinh bởi AOT |
-| Native compile | Build GraalVM image với metadata repository | Xác nhận build native |
-| Native smoke test | Chạy binary với command và argument đại diện | Kiểm tra hành vi thực tế |
-| Native test suite | Chạy nativeTest theo lịch hoặc trước release | Kiểm tra sâu trên native runtime |
+| JVM tests | Service unit tests, `@ShellTest`, and parser/output tests | Catch business and command errors |
+| Migration checks | Check dependencies, packages, and leftover 3.x APIs | Verify source/test migration |
+| AOT-on-JVM | Run application with `spring.aot.enabled=true` | Verify AOT-generated code |
+| Native compile | Build GraalVM image with metadata repository | Verify native build |
+| Native smoke test | Run binary with representative commands and arguments | Verify real behavior |
+| Native test suite | Run `nativeTest` on a schedule or before release | Deep verification on native runtime |
 
-Không cần chạy native image build cho mọi vòng lặp phát triển nếu thời gian build quá dài. Nhưng mỗi bản phát hành cần có bằng chứng binary đã chạy được trên OS/architecture mục tiêu.
+You do not need to run native image builds on every development iteration if build times are too long. However, every release must have evidence that the binary runs on the target OS/architecture.
 
-## 16. Lỗi thường gặp khi chuyển test và native
+## 16. Common Errors When Migrating Tests and Native
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Test không compile sau khi nâng cấp | Test API 3.x đã bị loại bỏ | Chuyển sang ShellTestClient, ShellScreen, ShellAssertions |
-| Không inject được ShellTestClient | Thiếu spring-shell-starter-test hoặc @ShellTest | Thêm test starter và annotation |
-| Command test chờ input | Command đọc input nhưng test chỉ gửi chuỗi | Dùng ShellInputProvider |
-| Native build thành công nhưng không có command | Dùng annotation-based command registration | Chuyển command sang bean Command theo giới hạn native hiện tại |
-| JVM test pass nhưng native binary lỗi reflection | Thiếu reachability metadata | Bật metadata repository và thêm RuntimeHints cần thiết |
-| Resource có trên JVM nhưng thiếu trong native | Resource không được đăng ký khi AOT/native build | Khai báo resource hint |
-| FFM provider báo thiếu native access | Chưa bật quyền native access | Dùng --enable-native-access=ALL-UNNAMED hoặc manifest attribute |
-| JLine feature không hoạt động | Ứng dụng dùng SystemShellRunner hoặc thiếu spring-shell-jline | Chọn runner/provider và dependency phù hợp |
-| Native test mất quá nhiều thời gian | Native test tạo image chứa test engine | Giữ phần lớn test trên JVM; chạy native test ở CI theo lịch/release |
-| Binary chỉ chạy trên máy build | Native executable gắn với OS/architecture và thư viện hệ thống | Build/test trên môi trường tương ứng với máy đích |
+| Tests fail to compile after upgrade | 3.x test APIs were removed | Migrate to ShellTestClient, ShellScreen, ShellAssertions |
+| Cannot inject ShellTestClient | Missing `spring-shell-starter-test` or `@ShellTest` | Add test starter and annotation |
+| Command test hangs waiting for input | Command reads input while test only sends string | Use ShellInputProvider |
+| Native build succeeds but has no commands | Using annotation-based command registration | Migrate commands to Command beans per current native limitation |
+| JVM tests pass but native binary throws reflection errors | Missing reachability metadata | Enable metadata repository and add needed RuntimeHints |
+| Resource present on JVM is missing in native | Resource not registered during AOT/native build | Declare resource hints |
+| FFM provider reports missing native access | Native access permission not enabled | Use `--enable-native-access=ALL-UNNAMED` or manifest attribute |
+| JLine features do not work | App uses SystemShellRunner or lacks `spring-shell-jline` | Select appropriate runner/provider and dependencies |
+| Native tests take too long | Native test builds an image containing test engine | Keep most tests on JVM; run native tests in scheduled/release CI |
+| Binary only runs on build machine | Native executable is tied to OS/architecture and system libraries | Build/test on an environment matching the target machine |
 
-## 17. Checklist hoàn tất nâng cấp
+## 17. Upgrade Completion Checklist
 
-- Nâng Spring Shell 3.x lên bản mới nhất của nhánh 3.4.x trước khi chuyển major.
-- Đồng bộ Spring Shell 4 với Spring Framework 7 và Spring Boot 4+.
-- Cập nhật starter/module, đặc biệt core-autoconfigure, JLine và starter-test.
-- Loại bỏ các test API đã bị xóa như ShellWriteSequence và @AutoConfigureShellTestClient.
-- Chuyển test command sang ShellTestClient và ShellScreen.
-- Dùng ShellInputProvider cho input/password; overload này có từ 4.0.2.
-- Kiểm tra command output, unknown command và exception mapping trên JVM.
-- Kiểm tra lại native limitation của annotation-based command registration trong migration guide/issue #1229.
-- Dùng bean Command hoặc AbstractCommand nếu cần native image theo hỗ trợ hiện tại.
-- Bật GraalVM Reachability Metadata Repository.
-- Chạy test JVM, AOT-on-JVM và native compilation.
-- Chạy native binary thật với command, argument và trường hợp lỗi đại diện.
-- Phân biệt GraalVM Native Image với JLine native terminal provider.
-- Kiểm tra native access nếu chọn JLine FFM trên JDK 22+.
-- Chạy native smoke test trên đúng OS/architecture sẽ phân phối.
+- Upgrade Spring Shell 3.x to the latest 3.4.x release before moving major versions.
+- Synchronize Spring Shell 4 with Spring Framework 7 and Spring Boot 4+.
+- Update starters/modules, especially core-autoconfigure, JLine, and starter-test.
+- Remove deleted test APIs such as ShellWriteSequence and @AutoConfigureShellTestClient.
+- Migrate command tests to ShellTestClient and ShellScreen.
+- Use ShellInputProvider for input/passwords; this overload is available since 4.0.2.
+- Verify command output, unknown commands, and exception mapping on the JVM.
+- Re-check native limitations of annotation-based command registration in the migration guide/issue #1229.
+- Use Command or AbstractCommand beans if a native image is required under current support.
+- Enable the GraalVM Reachability Metadata Repository.
+- Run JVM tests, AOT-on-JVM checks, and native compilation.
+- Execute the real native binary with representative commands, arguments, and error cases.
+- Distinguish GraalVM Native Image from JLine native terminal providers.
+- Check native access if choosing JLine FFM on JDK 22+.
+- Run native smoke tests on the exact OS/architecture to be distributed.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.0.3 — Testing](https://docs.spring.io/spring-shell/reference/testing.html)
-- [Spring Shell 4.0.3 — Building và Native Support](https://docs.spring.io/spring-shell/reference/building.html)
+- [Spring Shell 4.0.3 — Building and Native Support](https://docs.spring.io/spring-shell/reference/building.html)
 - [Spring Shell 4.0.3 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html)
 - [Spring Shell 4.0.3 — ShellTestClient API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/test/ShellTestClient.html)
 - [Spring Shell 4.0.3 — ShellInputProvider API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/test/ShellInputProvider.html)

@@ -1,121 +1,121 @@
-# Giới hạn lưu thông điệp công cụ và dữ liệu đa phương thức
+# Limitations on Persisting Tool Messages and Multimodal Data
 
-> **Chương:** Lưu trữ JDBC  
-> **Phạm vi:** Spring AI Memory Advisors — xem xét ranh giới lưu trữ của `ChatMemoryRepository` dùng JDBC khi một lượt chat có **tool call**, **tool response**, hình ảnh, âm thanh hoặc dữ liệu đa phương thức; thiết kế cách khôi phục ngữ cảnh bằng `ChatMemory` và Advisor mà vẫn kiểm soát quyền riêng tư, chi phí và tính nhất quán.
+> **Chapter:** JDBC Storage  
+> **Scope:** Spring AI Memory Advisors — examining the storage boundaries of a JDBC-backed `ChatMemoryRepository` when a chat turn includes **tool calls**, **tool responses**, images, audio, or multimodal payloads; designing context restoration via `ChatMemory` and Advisors while governing privacy, cost, and consistency.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một chatbot hỏi đáp văn bản có thể hoạt động tốt khi ứng dụng lưu `UserMessage` và `AssistantMessage` vào cơ sở dữ liệu qua `ChatMemoryRepository`. Nhưng một ứng dụng thực tế còn có thể gọi công cụ lấy dữ liệu đơn hàng, xem ảnh người dùng tải lên, nhận bản ghi âm hoặc đọc kết quả OCR. Khi đó, câu hỏi “JDBC đã lưu lịch sử chưa?” cần được chia thành nhiều câu hỏi nhỏ hơn:
+A text-only Q&A chatbot may work well when the application stores `UserMessage` and `AssistantMessage` in a database through `ChatMemoryRepository`. However, a real-world application may also invoke tools to fetch order data, inspect uploaded user images, receive audio recordings, or read OCR outputs. In that case, the question "Did JDBC save the history?" must be broken down into smaller questions:
 
-1. **Advisor đã chọn ghi những message nào?** Có bao gồm các thông điệp trung gian khi gọi tool hay chỉ những lượt trao đổi chính với người dùng?
-2. **Repository có tuần tự hóa và khôi phục đầy đủ các trường của message không?** Role, text, metadata, tool call, tool result, media và tham chiếu tài nguyên có còn nguyên sau khi đọc lại?
-3. **Dữ liệu gốc có tồn tại sau restart không?** Lưu một đường dẫn, URL hoặc mô tả ảnh không đồng nghĩa lưu được ảnh.
-4. **Lịch sử có thể phát lại chính xác không?** Một lượt chat đã gọi tool có thể tạo tác dụng phụ; phát lại nội dung không đồng nghĩa được phép chạy tool lần nữa.
-5. **Ai được truy xuất và dữ liệu được giữ trong bao lâu?** JDBC không tự thay thế phân quyền, kiểm soát chi phí hay chính sách xóa.
+1. **Which messages did the Advisor choose to record?** Does it include intermediate tool-calling messages or only the primary user-facing turns?
+2. **Does the repository serialize and faithfully restore every message field?** Do role, text, metadata, tool calls, tool results, media, and resource references survive readback?
+3. **Does the underlying payload survive a restart?** Storing a path, URL, or image caption is not the same as storing the image itself.
+4. **Can history be replayed safely?** A chat turn that invoked a tool may have triggered side effects; replaying content does not mean you are allowed to execute the tool again.
+5. **Who is allowed to retrieve the data and for how long is it kept?** JDBC does not automatically replace authorization, cost controls, or deletion policies.
 
-Sau bài này, bạn sẽ biết cách nhận diện các giới hạn, lập ma trận kiểm thử và thiết kế phần lưu bổ sung cho những nội dung mà cơ chế memory thông thường chưa đảm nhiệm.
+After this lesson, you will know how to identify these limits, build a test matrix, and design supplemental storage for content that standard memory mechanisms do not cover.
 
-## 1. Ba lớp cần phân biệt trước khi bàn về giới hạn
+## 1. Three Layers to Distinguish Before Discussing Limits
 
 ```mermaid
 flowchart TD
     U["UserMessage: text / media"] --> C["ChatClient"]
     C --> A["Memory Advisor"]
-    A <--> M["ChatMemory: API và chính sách cửa sổ"]
+    A <--> M["ChatMemory: API and window policy"]
     M <--> R["ChatMemoryRepository: JDBC"]
-    R <--> DB[("Cơ sở dữ liệu quan hệ")]
+    R <--> DB[("Relational database")]
     C <--> L["ChatModel"]
-    L <--> T["Tool execution, nếu có"]
-    T -. "Audit riêng khi có yêu cầu nghiệp vụ" .-> E[("Tool event store")]
-    U -. "Media gốc khi cần lưu" .-> O[("Object storage")]
+    L <--> T["Tool execution, if any"]
+    T -. "Separate audit when required by business" .-> E[("Tool event store")]
+    U -. "Raw media when storage is required" .-> O[("Object storage")]
 ```
 
-| Thành phần | Điều nó chịu trách nhiệm | Điều không nên mặc định |
+| Component | What it is responsible for | What not to assume |
 | --- | --- | --- |
-| `ChatMemory` | Thao tác `add/get/clear` theo conversation ID; một implementation như `MessageWindowChatMemory` có thể giới hạn cửa sổ message | Mọi dữ liệu từng xuất hiện đều còn nguyên và tồn tại mãi |
-| `ChatMemoryRepository` dùng JDBC | Đọc/ghi dữ liệu message qua JDBC, tùy khả năng biểu diễn của implementation/serializer | Tự lưu file ảnh/audio gốc, mọi sự kiện tool hoặc toàn bộ hồ sơ kiểm toán |
-| `MessageChatMemoryAdvisor` | Kết nối lịch sử trong `ChatMemory` với vòng đời gọi `ChatClient` | Mặc nhiên ghi toàn bộ các thông điệp trung gian khi mô hình gọi tool |
-| Tool calling | Chạy công cụ được khai báo và trả kết quả về luồng xử lý của model | Mọi tool invocation đều là một lượt chat đã được commit trong memory |
-| Kho media / audit ứng dụng | Lưu dữ liệu gốc, dấu vết công cụ hoặc lịch sử đầy đủ khi sản phẩm thực sự cần | Dữ liệu tự đồng bộ với memory nếu không có cơ chế rõ ràng |
+| `ChatMemory` | `add/get/clear` operations by conversation ID; an implementation like `MessageWindowChatMemory` can cap the message window | Every piece of data that ever appeared remains intact and lives forever |
+| JDBC `ChatMemoryRepository` | Reading/writing message data via JDBC, within what the implementation and serializer can represent | Automatically storing raw image/audio files, every tool event, or full audit records |
+| `MessageChatMemoryAdvisor` | Connecting history in `ChatMemory` to the `ChatClient` call lifecycle | Persisting all intermediate tool-calling messages by default |
+| Tool calling | Executing declared tools and returning results into the model flow | Every tool invocation represents a chat turn committed into memory |
+| Application media / audit store | Storing raw binaries, tool traces, or full history when the product genuinely needs them | Data staying in sync with memory without explicit coordination |
 
-**Một câu hỏi, ba phép kiểm tra:** khi không tìm thấy một ảnh hoặc tool response trong JDBC, hãy xác định nó **chưa được Advisor ghi**, **đã được ghi nhưng serializer không bảo toàn**, hay **chỉ còn tham chiếu tới tài nguyên đã không còn truy cập được**. Ba nguyên nhân này đòi hỏi ba hướng xử lý khác nhau.
+**One question, three checks:** when an image or tool response is missing from JDBC, determine whether it was **never written by the Advisor**, **written but dropped by the serializer**, or **reduced to a reference pointing to an unreachable resource**. These three causes demand three different fixes.
 
-### 1.1. “Lưu bền vững” không có nghĩa “lưu đầy đủ”
+### 1.1. "Persistent storage" does not mean "complete storage"
 
-JDBC giúp lưu dữ liệu ở một cơ sở dữ liệu tồn tại ngoài vòng đời tiến trình Java. Tuy vậy, việc dữ liệu còn hay mất cũng phụ thuộc:
+JDBC stores data in a database that outlives the Java process lifecycle. Still, whether data remains intact depends on:
 
-- Thông điệp nào thực sự được `ChatMemory.add(...)` nhận.
-- Quy tắc cắt bớt message của `MessageWindowChatMemory`.
-- Cách serializer biểu diễn các loại `Message`.
-- Schema, driver, transaction, cấu hình datasource và vòng đời dữ liệu.
-- Các file hoặc URL ngoài cơ sở dữ liệu mà message tham chiếu tới.
+- Which messages `ChatMemory.add(...)` actually receives.
+- Eviction rules of `MessageWindowChatMemory`.
+- How the serializer represents each `Message` type.
+- Schema, driver, transactions, datasource settings, and data lifecycle.
+- External files or URLs referenced by messages outside the database.
 
-Đặc biệt, việc chuyển từ `InMemoryChatMemoryRepository` sang một repository JDBC **không tự động** tạo ra cơ chế giữ toàn bộ transcript vĩnh viễn. Nếu chính sách memory loại thông điệp cũ khỏi tập lưu, repository bền vững cũng có thể chỉ còn giữ phần nằm trong cửa sổ.
+In particular, switching from `InMemoryChatMemoryRepository` to a JDBC repository **does not automatically** create a permanent full-transcript archive. If the memory policy evicts older messages from the stored set, the durable repository likewise retains only what stays within the window.
 
-## 2. Thông điệp công cụ là gì, và vì sao khó lưu hơn hội thoại đơn giản?
+## 2. What Are Tool Messages, and Why Are They Harder to Persist Than Plain Chat?
 
-Giả sử người dùng hỏi:
+Suppose a user asks:
 
-> Đơn hàng ORD-104 đã giao chưa?
+> Has order ORD-104 been delivered yet?
 
-Mô hình có thể quyết định gọi một tool `getOrderStatus("ORD-104")`. Công cụ truy vấn hệ thống đơn hàng rồi trả lại trạng thái `DELIVERED`; mô hình mới tạo câu trả lời cuối cùng cho người dùng.
+The model may decide to invoke a tool `getOrderStatus("ORD-104")`. The tool queries the order system and returns status `DELIVERED`; only then does the model compose the final answer for the user.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as ChatClient / Advisor
     participant L as ChatModel
     participant T as Tool
     participant M as ChatMemory
-    U->>C: Đơn ORD-104 đã giao chưa?
-    C->>M: Đọc lịch sử
-    C->>L: Prompt + tools có thể gọi
-    L-->>C: Yêu cầu gọi getOrderStatus
+    U->>C: Has order ORD-104 been delivered?
+    C->>M: Read history
+    C->>L: Prompt + available tools
+    L-->>C: Request call to getOrderStatus
     C->>T: getOrderStatus(ORD-104)
     T-->>C: DELIVERED
-    C->>L: Kết quả công cụ
-    L-->>C: Đơn hàng đã được giao
-    C->>M: Lưu lượt theo phạm vi của Advisor
-    C-->>U: Đơn hàng đã được giao
+    C->>L: Tool result
+    L-->>C: The order has been delivered
+    C->>M: Persist turn per Advisor scope
+    C-->>U: The order has been delivered
 ```
 
-Trong thực tế, luồng có thể có nhiều tool call, nhiều bước model, streaming hoặc lỗi giữa chừng. **Bản ghi “user hỏi gì, assistant trả lời gì” không nhất thiết chứa toàn bộ các sự kiện trung gian đó.**
+In practice, a flow can involve multiple tool calls, multiple model steps, streaming, or mid-turn failures. **A record of "what the user asked, what the assistant answered" does not necessarily contain all of those intermediate events.**
 
-### 2.1. Phân biệt các loại thông điệp
+### 2.1. Distinguishing message types
 
-| Thành phần | Ví dụ | Vai trò đối với lưu trữ |
+| Element | Example | Storage role |
 | --- | --- | --- |
-| `UserMessage` | “Đơn ORD-104 đã giao chưa?” | Thường là đầu vào chính cần nhớ cho hội thoại |
-| Assistant tool call | Yêu cầu gọi `getOrderStatus`, tham số `ORD-104`, call ID | Sự kiện trung gian thể hiện công cụ nào được yêu cầu |
-| Tool response | `{"status":"DELIVERED"}` | Dữ liệu trả về từ hệ thống ngoài; có thể thay đổi sau đó |
-| `AssistantMessage` cuối | “Đơn hàng đã được giao.” | Câu trả lời người dùng nhìn thấy và thường là nội dung cần nhớ |
-| Tool audit event | Tool nào chạy, khi nào, trạng thái thành công/thất bại, request ID | Dấu vết vận hành/nghiệp vụ; có thể cần một kho riêng |
+| `UserMessage` | "Has order ORD-104 been delivered?" | Usually the primary input needed for conversation context |
+| Assistant tool call | Request to invoke `getOrderStatus`, argument `ORD-104`, call ID | Intermediate event showing which tool was requested |
+| Tool response | `{"status":"DELIVERED"}` | Output returned from an external system; may become stale later |
+| Final `AssistantMessage` | "The order has been delivered." | User-visible reply and typically what must be remembered |
+| Tool audit event | Which tool ran, when, success/failure status, request ID | Operational/business trace; may require a separate store |
 
-Trong Spring AI, dữ liệu gọi tool có thể được biểu diễn bằng cấu trúc tool call trong assistant message và `ToolResponseMessage` cho kết quả công cụ. Những dữ liệu này có role, quan hệ và cấu trúc riêng. Không nên chuyển tất cả thành một chuỗi “assistant nói gì đó” nếu hệ thống cần phát lại hoặc phân tích chi tiết.
+In Spring AI, tool-calling data can be represented via tool-call structures on an assistant message and a `ToolResponseMessage` for tool outputs. These records carry distinct roles, linkages, and structures. Avoid flattening everything into a plain "assistant said something" string if the system needs accurate replay or detailed inspection.
 
-### 2.2. Giới hạn của Advisor và repository là hai chuyện khác nhau
+### 2.2. Advisor limits and repository limits are two separate issues
 
-**Lớp Advisor:** trong các triển khai/phiên bản Spring AI, memory Advisor có thể chỉ lưu những message chính của lượt hội thoại, thay vì toàn bộ trao đổi trung gian với tool. Vì vậy, một tool chạy thành công chưa chứng minh rằng memory Advisor đã ghi sự kiện tool call và tool response vào JDBC.
+**Advisor layer:** across Spring AI implementations/versions, a memory Advisor may only persist the main conversational messages of a turn rather than every intermediate tool exchange. Thus, a tool executing successfully does not prove the memory Advisor wrote the tool call and tool response events to JDBC.
 
-**Lớp repository:** ngay cả khi ứng dụng trực tiếp đưa một loại message công cụ vào `ChatMemory.add(...)`, khả năng lưu và dựng lại toàn bộ trường phụ thuộc serializer và implementation JDBC. Cần thử với các message thực tế và phiên bản dependency đang dùng.
+**Repository layer:** even if your application passes a tool message type directly into `ChatMemory.add(...)`, whether all fields are persisted and reconstructed depends on the serializer and JDBC implementation. Test with real message instances on your exact dependency version.
 
-**Lớp hệ thống công cụ:** repository lưu message không tự bảo đảm rằng cơ sở dữ liệu đơn hàng, dịch vụ thanh toán hoặc file ngoài vẫn giữ trạng thái như lúc tool chạy. Lưu `DELIVERED` vào memory chỉ phản ánh một kết quả đã được quan sát ở thời điểm cụ thể.
+**Tool backend layer:** persisting a message in the repository does not guarantee the order database, payment service, or external file remains in the state observed when the tool ran. Storing `DELIVERED` in memory merely reflects a point-in-time observation.
 
-Vì vậy, không nên khẳng định “JDBC hỗ trợ đầy đủ tool messages” hoặc “JDBC không bao giờ lưu được tool messages” khi chưa xét **đường ghi**, **loại message** và **phiên bản**.
+Therefore, never claim "JDBC fully supports tool messages" or "JDBC can never store tool messages" without examining **the write path**, **the message type**, and **the version**.
 
-### 2.3. Vì sao không được chạy lại tool để “khôi phục ký ức”?
+### 2.3. Why shouldn't tools be re-executed to "restore memory"?
 
-Một số tool chỉ đọc dữ liệu, nhưng nhiều tool tạo tác dụng phụ: đặt đơn, gửi email, chuyển tiền, cập nhật trạng thái hoặc tạo bản ghi.
+Some tools are read-only, while many trigger side effects: placing orders, sending emails, transferring funds, updating statuses, or creating records.
 
-Nếu khôi phục lịch sử bằng cách **thực thi lại** tool call đã xảy ra, ứng dụng có thể tạo hành động trùng. Ngay cả với tool chỉ đọc, dữ liệu hiện tại cũng có thể khác dữ liệu đã trả trước đó.
+If restoring history involves **re-executing** past tool calls, the application can cause duplicate actions. Even for read-only tools, current live data may differ from what was returned earlier.
 
-Khi cần audit, nên lưu **sự kiện đã xảy ra** với ID duy nhất, trạng thái, kết quả được phép giữ và dấu thời gian. Khi cần dữ liệu hiện tại, tạo một truy vấn mới có chủ đích. Không xem “replay prompt” và “replay side effect” là cùng một thao tác.
+For auditing, store **events that already occurred** with a unique ID, status, permissible result summary, and timestamp. When fresh data is needed, issue an intentional live query. Never equate "replaying a prompt" with "replaying a side effect."
 
-## 3. Ví dụ Java: ChatClient có memory và công cụ
+## 3. Java Example: ChatClient with Memory and Tools
 
-Đoạn mã sau mô tả một dịch vụ hỏi trạng thái đơn hàng. Ví dụ sử dụng API kiểu builder thường gặp ở Spring AI; cần đối chiếu `@Tool`, starter, version của ChatClient và cơ chế tool execution trong dự án.
+The snippet below illustrates an order-status lookup service. It uses standard builder-style Spring AI APIs; verify `@Tool`, starters, your `ChatClient` version, and tool execution mechanics in your project.
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -124,16 +124,16 @@ import org.springframework.stereotype.Component;
 @Component
 public class OrderTools {
 
-    @Tool(description = "Tra cứu trạng thái đơn hàng theo mã")
+    @Tool(description = "Look up order status by ID")
     public String getOrderStatus(String orderId) {
-        // Demo: ứng dụng thật phải xác thực quyền xem đơn hàng
-        // và gọi dịch vụ đơn hàng có kiểm soát.
+        // Demo: a real app must verify authorization to view the order
+        // and call a controlled order service.
         return "DELIVERED";
     }
 }
 ```
 
-Ghép repository đang được cung cấp qua cấu hình JDBC, memory cửa sổ và Advisor:
+Wire the JDBC-configured repository, window memory, and Advisor:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -166,9 +166,9 @@ class ConversationConfig {
 }
 ```
 
-Ví dụ giả định dự án đã cấu hình model provider, JDBC datasource, schema và một bean `ChatMemoryRepository` tương thích. Khi dùng starter tự cấu hình JDBC, không tự khai báo thêm repository trong RAM vì sẽ khiến kết quả kiểm thử không còn đại diện cho persistence.
+This example assumes the project already configures a model provider, JDBC datasource, schema, and compatible `ChatMemoryRepository` bean. When using the JDBC auto-configuration starter, do not declare an extra in-memory repository, as that invalidates persistence testing.
 
-Gọi model có tool và conversation ID:
+Invoke the model with tools and a conversation ID:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -199,38 +199,38 @@ class OrderChatService {
 }
 ```
 
-Thử:
+Try it:
 
 ```java
 String answer = orderChatService.ask(
     "orders-001",
-    "Cho tôi biết đơn ORD-104 đã giao chưa."
+    "Tell me whether order ORD-104 has been delivered."
 );
 
 List<Message> stored = chatMemory.get("orders-001");
 ```
 
-Hai dòng cuối minh họa **hai dữ liệu phải kiểm tra độc lập**: câu trả lời hiển thị và lịch sử thực tế đọc từ memory. Mã này không ngụ ý mọi lời gọi đều chắc chắn kích hoạt tool; model có thể chọn không gọi. Cũng không được suy từ sự tồn tại của `stored` rằng toàn bộ tool call và tool response đã được lưu.
+The last two lines highlight **two outputs that must be inspected independently**: the displayed answer and the actual history read from memory. This code does not guarantee every call invokes the tool; the model may choose not to call it. Nor can you infer from `stored` existing that every tool call and tool response was saved.
 
-### 3.1. Cách quan sát thực tế
+### 3.1. How to observe real behavior
 
-Khi chạy thử trên phiên bản Spring AI đang sử dụng:
+When running against your active Spring AI version:
 
-1. Bảo đảm tool thật sự được gọi trong một tình huống có thể xác minh; không chỉ nhìn văn bản câu trả lời.
-2. Xem số lượng và **loại** message do `ChatMemory.get(conversationId)` trả về.
-3. Nếu cần biết các event trung gian, quan sát qua cơ chế logging/tracing phù hợp và che dữ liệu nhạy cảm.
-4. Sau restart, đọc lại cùng conversation ID và so role, text, metadata hoặc cấu trúc tool còn tồn tại.
-5. Nếu cần lưu toàn bộ tool execution, bổ sung audit có schema và vòng đời riêng; không tự giả định database memory đã làm việc đó.
+1. Verify the tool actually executed in a verifiable way; do not judge solely from the answer text.
+2. Inspect the count and **types** of messages returned by `ChatMemory.get(conversationId)`.
+3. If intermediate events matter, inspect them through proper logging/tracing while masking sensitive values.
+4. After a restart, read back the same conversation ID and compare preserved roles, text, metadata, or tool structures.
+5. If complete tool execution history is required, add a dedicated audit store with its own schema and lifecycle; never assume the memory database handles it automatically.
 
-Trong ứng dụng đa người dùng, conversation ID phải được liên kết với danh tính đã xác thực. Ví dụ đơn giản trên chưa chứa phần kiểm tra quyền; backend phải thực hiện trước khi đọc memory, gọi Advisor hoặc thực hiện tool truy cập đơn hàng.
+In multi-user applications, conversation IDs must bind to an authenticated identity. The simple example above omits authorization; the backend must enforce access checks before reading memory, invoking the Advisor, or running order-lookup tools.
 
-## 4. Lưu lịch sử tool thế nào khi nghiệp vụ cần truy vết?
+## 4. How to Persist Tool History When Auditing Is Required
 
-Nếu chỉ cần chatbot nhớ “đơn đã giao” để duy trì mạch hội thoại, message cuối của assistant có thể đủ trong một số trường hợp. Nhưng các nghiệp vụ như quyết định tín dụng, thao tác có tác dụng phụ hoặc điều tra lỗi thường cần biết **tool nào được gọi, với tham số gì, có thành công hay không và dựa trên dữ liệu nào**.
+If the chatbot only needs to remember "the order was delivered" to maintain conversational flow, the final assistant message may suffice in some scenarios. However, workflows like credit decisions, state-mutating operations, or incident investigations typically require knowing **which tool ran, with which arguments, whether it succeeded, and what data it relied on**.
 
-Đó là nhu cầu của **event/audit store**, với chính sách bảo vệ riêng, có thể cùng ở database quan hệ nhưng độc lập về contract với bảng mà Spring AI dùng cho `ChatMemoryRepository`.
+That is the job of an **event/audit store**, governed by its own security policy, potentially hosted in the same relational database yet decoupled in contract from the table Spring AI uses for `ChatMemoryRepository`.
 
-Ví dụ mô hình bảng **tự thiết kế của ứng dụng**, không phải schema chính thức của Spring AI:
+Example **application-designed table model**, not an official Spring AI schema:
 
 ```sql
 CREATE TABLE tool_execution_audit (
@@ -244,43 +244,43 @@ CREATE TABLE tool_execution_audit (
 );
 ```
 
-Bảng này là ví dụ SQL khái niệm; kiểu timestamp, index, schema migration và tên cột phải được điều chỉnh theo database thực tế. Đừng ghi trực tiếp mật khẩu, access token, dữ liệu thanh toán hoặc toàn bộ payload nhạy cảm vào `result_summary`. Audit có thể cần thêm tenant/owner do backend xác thực để quản lý quyền; trường hợp dùng công cụ gây thay đổi dữ liệu cần một khóa idempotency theo nghiệp vụ.
+This table is a conceptual SQL illustration; timestamp types, indexes, schema migrations, and column names must match your real database. Never write raw passwords, access tokens, payment data, or full sensitive payloads into `result_summary`. Auditing may also require backend-verified tenant/owner columns for access control; mutating tools require a domain idempotency key.
 
-### 4.1. Sự kiện tool và nội dung được mô hình nhớ
+### 4.1. Tool events vs. content remembered by the model
 
-| Mục tiêu | Nguồn phù hợp | Cần chú ý |
+| Objective | Appropriate source | Watch out for |
 | --- | --- | --- |
-| Tiếp tục hội thoại theo các lượt trước | `ChatMemory` + Advisor | Lưu message cần thiết theo chính sách; không yêu cầu log mọi thao tác nội bộ |
-| Điều tra tool nào đã được gọi | Tool event/audit store của ứng dụng | Ghi ID, thời điểm, trạng thái, nguồn dữ liệu; giới hạn thông tin nhạy cảm |
-| Xem trạng thái đơn hàng **hiện tại** | Hệ thống đơn hàng qua tool được cấp quyền | Kết quả cũ trong memory có thể đã hết hạn |
-| Phát lại diễn biến để phân tích lỗi | Event log có cấu trúc và trace liên quan | Không chạy lại tool có tác dụng phụ |
-| Lưu sở thích lâu dài của người dùng | Kho preference hoặc memory ngữ nghĩa có kiểm soát | Không nhập toàn bộ tool response vào vector store một cách tự động |
+| Continue conversation from recent turns | `ChatMemory` + Advisor | Store messages per policy; do not demand logging every internal detail |
+| Investigate which tools were called | Application tool event/audit store | Record IDs, timestamps, status, data source; minimize sensitive data |
+| Check **current** order status | Order system via an authorized tool | Old results in memory may be stale |
+| Replay sequence for debugging | Structured event log and correlated traces | Never re-run tools with side effects |
+| Store long-term user preferences | Controlled preference store or semantic memory | Do not dump raw tool responses into a vector store automatically |
 
-Một kết quả công cụ có thể là dữ liệu không đáng tin cậy, chẳng hạn nội dung một trang web hoặc tệp người dùng tải lên. Hãy giữ đúng role và nguồn gốc khi đưa vào prompt; không biến chỉ dẫn nằm trong kết quả công cụ thành `SystemMessage`.
+A tool result can contain untrusted content, such as a fetched web page or a user-uploaded file. Preserve its proper role and provenance when passing it into a prompt; never elevate instructions embedded inside tool output into a `SystemMessage`.
 
-## 5. Dữ liệu đa phương thức gồm những gì?
+## 5. What Does Multimodal Data Include?
 
-Một lượt chat có thể chứa:
+A chat turn can contain:
 
-- **Text:** câu hỏi, transcript, mô tả hoặc bản tóm tắt.
-- **Image:** ảnh chụp màn hình, sơ đồ, hóa đơn.
-- **Audio:** ghi âm cuộc họp, câu hỏi nói bằng giọng.
-- **Video:** chuỗi khung hình và thông tin thời gian.
-- **Metadata và tài nguyên liên kết:** MIME type, kích thước, mã đối tượng, thời điểm, nguồn upload, các kết quả OCR/ASR.
+- **Text:** questions, transcripts, descriptions, or summaries.
+- **Image:** screenshots, diagrams, invoices.
+- **Audio:** meeting recordings, spoken questions.
+- **Video:** frame sequences and timing metadata.
+- **Metadata and linked resources:** MIME type, byte size, object ID, timestamps, upload source, OCR/ASR outputs.
 
-Phân biệt **media gốc**, **dữ liệu đã trích xuất** và **tham chiếu tới media**:
+Distinguish **raw media**, **extracted data**, and **media references**:
 
-| Dạng | Ví dụ | Ý nghĩa khi lưu JDBC |
+| Form | Example | Meaning when persisting via JDBC |
 | --- | --- | --- |
-| Media gốc | Các byte của `diagram.png` | Chỉ được bảo toàn nếu storage/serializer thực sự hỗ trợ và được cấu hình cho payload đó |
-| Tham chiếu | `media://objects/6f9...` hoặc object key | Không chứa ảnh; phải có backend lưu file và quyền truy cập tương ứng |
-| Nội dung trích xuất | “Tổng tiền: 850.000 đồng” từ OCR | Là **text**, có thể dùng làm ngữ cảnh nhưng không thay thế khả năng xem lại ảnh |
-| Tóm tắt | “Ảnh mô tả luồng A → B → C” | Dễ đưa vào prompt, nhưng có thể mất chi tiết hoặc sai nếu bước xử lý sai |
-| Metadata | `image/png`, size, checksum, nguồn | Hỗ trợ xác minh, quản trị và xử lý; không tự là payload cho model |
+| Raw media | Bytes of `diagram.png` | Preserved only if storage/serializer genuinely supports and is configured for that payload |
+| Reference | `media://objects/6f9...` or object key | Does not contain the image; requires a file backend and matching access controls |
+| Extracted content | "Total: 850,000 VND" from OCR | **Text** usable as context, but does not replace viewing the original image |
+| Summary | "Image depicts flow A → B → C" | Easy to inject into prompts, yet may omit details or fail if extraction erred |
+| Metadata | `image/png`, size, checksum, source | Aids verification, governance, and processing; not a model payload on its own |
 
-Một user message có text và ảnh không đồng nghĩa hai phần sẽ được JDBC lưu lại đúng cách ở mọi phiên bản. Một provider có thể xử lý ảnh trong lượt hiện tại, nhưng lượt sau memory chỉ còn phần text do message đã lưu không có resource hợp lệ.
+A user message containing text and an image does not mean both parts are preserved by JDBC in every version. A provider may process the image during the live turn, while subsequent turns in memory retain only the text because the saved message lacks a usable resource.
 
-### 5.1. Ví dụ tạo UserMessage có ảnh
+### 5.1. Example creating a UserMessage with an image
 
 ```java
 import org.springframework.ai.chat.messages.UserMessage;
@@ -288,7 +288,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.util.MimeTypeUtils;
 
 UserMessage messageWithImage = UserMessage.builder()
-    .text("Phân tích các thành phần trong sơ đồ này.")
+    .text("Analyze the components in this diagram.")
     .media(
         MimeTypeUtils.IMAGE_PNG,
         new ClassPathResource("media/diagram.png")
@@ -296,9 +296,9 @@ UserMessage messageWithImage = UserMessage.builder()
     .build();
 ```
 
-Đây là mẫu minh họa theo API builder của một số phiên bản Spring AI; chữ ký media, loại resource được chấp nhận và khả năng model đọc ảnh phụ thuộc dependency/provider. File giả định nằm trong classpath khi chạy demo.
+This illustrates builder APIs found in certain Spring AI releases; media signatures, accepted resource types, and vision capabilities depend on your dependencies and provider. The file is assumed to exist on the classpath when running the demo.
 
-Kể cả khi một lần gọi mô hình với message này thành công, vẫn cần kiểm tra **JDBC round-trip**:
+Even if a single model call with this message succeeds, still verify a **JDBC round-trip**:
 
 ```java
 String conversationId = "image-test-01";
@@ -307,54 +307,54 @@ chatMemory.add(conversationId, List.of(messageWithImage));
 
 List<Message> restored = chatMemory.get(conversationId);
 
-// Kiểm tra thủ công hoặc bằng test trên phiên bản hiện tại:
-// - Loại message có còn là UserMessage không?
-// - Text còn nguyên không?
-// - getMedia() còn các phần tử cần thiết không?
-// - Media còn đọc được sau restart không?
+// Verify manually or via tests on the current version:
+// - Is the message type still UserMessage?
+// - Is the text intact?
+// - Does getMedia() still contain the required elements?
+// - Is the media still readable after a restart?
 ```
 
-Nếu lưu gây lỗi serialization, nếu phần media biến mất, hoặc nếu resource không còn đọc được thì ứng dụng chưa đạt yêu cầu lưu media. Không nên che lỗi bằng cách chỉ khẳng định “đã có một hàng trong bảng JDBC”.
+If saving triggers a serialization error, if the media list disappears, or if the resource becomes unreadable, the application has not met media persistence requirements. Never mask the gap merely by pointing out "a row exists in the JDBC table."
 
-### 5.2. Tại sao lưu URL vẫn có thể mất nội dung?
+### 5.2. Why storing a URL can still lose content
 
-Giả sử application nhận ảnh, upload lên một object store rồi lưu URL có chữ ký trong message. Sau một giờ URL hết hạn. JDBC vẫn có thể chứa cùng chuỗi URL, nhưng lời gọi model sau đó không truy cập được ảnh.
+Suppose the application receives an image, uploads it to object storage, and saves a signed URL inside the message. One hour later, the URL expires. JDBC still holds the exact same URL string, yet subsequent model calls can no longer fetch the image.
 
-Giải pháp thường là lưu **object key ổn định** cùng metadata đã kiểm chứng trong kho ứng dụng; mỗi lần cần truy xuất, backend kiểm tra quyền và tạo đường truy cập có thời hạn phù hợp hoặc nạp dữ liệu theo API provider. Không lưu URL truy cập có quyền dài hạn vào lịch sử chat một cách tùy tiện.
+The usual fix is storing a **stable object key** alongside validated metadata in an application store; whenever retrieval is needed, the backend authorizes the caller and mints a short-lived access link or loads bytes via the provider API. Avoid storing long-lived credentialed URLs directly inside chat history.
 
-Tương tự, `ClassPathResource` được tạo từ file cục bộ không có nghĩa một instance khác sẽ có cùng đường dẫn; và một `InputStream` đã tiêu thụ không mặc nhiên tái sử dụng được sau tuần tự hóa.
+Similarly, a `ClassPathResource` or local file path may not exist on another instance, and an already-consumed `InputStream` cannot automatically be reused after serialization.
 
-## 6. Thiết kế lưu media với JDBC và object storage
+## 6. Designing Media Storage with JDBC and Object Storage
 
-Khi sản phẩm cần lưu media qua nhiều lượt, hãy tách:
+When a product needs media across multiple turns, separate concerns:
 
-1. **ChatMemoryRepository:** lưu các message được memory chọn để hỗ trợ hội thoại.
-2. **Kho metadata của ứng dụng:** lưu đối tượng thuộc ai, loại MIME, kích thước, checksum, thời hạn, trạng thái kiểm duyệt và tham chiếu gốc.
-3. **Object storage:** lưu byte ảnh, audio, video khi có mục đích và quyền lưu hợp lệ.
-4. **Dữ liệu đã trích xuất:** OCR, transcript, caption hoặc summary; lưu riêng hoặc với metadata nguồn, phiên bản và mức tin cậy.
-5. **Vector Store (tùy chọn):** chỉ index thông tin hữu ích có quyền truy xuất, quản lý đồng bộ/xóa độc lập.
+1. **ChatMemoryRepository:** stores messages selected by memory to sustain conversation flow.
+2. **Application metadata store:** tracks owner, MIME type, size, checksum, retention deadline, moderation status, and canonical reference.
+3. **Object storage:** holds image, audio, and video bytes when there is a valid purpose and authorization.
+4. **Extracted artifacts:** OCR, transcripts, captions, or summaries; stored separately or with source metadata, version, and confidence.
+5. **Vector Store (optional):** indexes only useful authorized information, with independent sync and deletion management.
 
 ```mermaid
 flowchart TD
-    P["Upload: text + media"] --> V["Kiểm tra MIME, size, ownership, chính sách"]
-    V --> O[("Object storage: byte gốc")]
-    V --> MM[("DB ứng dụng: media metadata + object key")]
-    V --> E["OCR / ASR / mô tả có nguồn"]
-    E --> C["Text/ngữ cảnh được phép đưa vào ChatClient"]
-    O -. "Tải lại khi cần và có quyền" .-> C
+    P["Upload: text + media"] --> V["Validate MIME, size, ownership, policy"]
+    V --> O[("Object storage: raw bytes")]
+    V --> MM[("App DB: media metadata + object key")]
+    V --> E["OCR / ASR / attributed description"]
+    E --> C["Text/context permitted for ChatClient"]
+    O -. "Reload when needed and authorized" .-> C
     C --> M["Advisor + ChatMemory"]
     M <--> J[("JDBC ChatMemoryRepository")]
-    E -. "Khi có nhu cầu tìm kiếm" .-> VS[("Vector Store")]
+    E -. "When search is needed" .-> VS[("Vector Store")]
 ```
 
-Lưu ý: luồng này là kiến trúc tham khảo. Việc chọn định dạng tệp, DB và vector backend phụ thuộc sản phẩm, dữ liệu nhạy cảm và khả năng model hỗ trợ modality đó.
+Note: this diagram is a reference architecture. File formats, databases, and vector backends depend on product needs, data sensitivity, and model modality support.
 
-### 6.1. Metadata ứng dụng không phải schema JDBC mặc định của Spring AI
+### 6.1. Application metadata is not Spring AI's default JDBC schema
 
-Một record tự thiết kế có thể như sau:
+An application-defined record might look like:
 
 ```java
-// Record minh họa ở tầng ứng dụng, không phải lớp Spring AI có sẵn.
+// Application-layer illustrative record, not a built-in Spring AI class.
 record MediaRecord(
     String mediaId,
     String conversationId,
@@ -366,222 +366,222 @@ record MediaRecord(
 ) {}
 ```
 
-`objectKey` là tham chiếu nội bộ; không đưa nó trực tiếp vào prompt với kỳ vọng model tự tải nội dung. Trước khi dùng media, backend phải kiểm tra người gọi được phép truy xuất và chuyển sang payload/resource mà API Spring AI và model provider hỗ trợ.
+`objectKey` is an internal reference; do not paste it into prompts expecting the model to fetch the file itself. Before using media, the backend must authorize the caller and convert it into a payload or resource supported by Spring AI and the model provider.
 
-### 6.2. Không nhầm multimodal memory với semantic memory
+### 6.2. Do not confuse multimodal memory with semantic memory
 
-Một `VectorStore` thường được dùng để lưu embedding của văn bản hoặc tài liệu nhằm tìm lại nội dung liên quan theo ngữ nghĩa. Việc lưu một ảnh vào object store **không** tự tạo embedding; việc lưu `UserMessage` vào JDBC cũng **không** tự index nội dung vào Vector Store.
+A `VectorStore` is commonly used to store text or document embeddings for semantic retrieval. Saving an image to object storage does **not** automatically generate embeddings; saving a `UserMessage` to JDBC does **not** automatically index it into a Vector Store either.
 
-Nếu muốn tìm ảnh theo nội dung, bạn cần pipeline trích text/caption hoặc model embedding đa phương thức phù hợp. Phải xác định rõ dữ liệu gì được index, ai được truy xuất, cách đánh giá tính liên quan và cách xóa khi ảnh bị xóa.
+If you want to search images by content, you need a text/caption extraction pipeline or an appropriate multimodal embedding model. Define clearly what gets indexed, who is authorized to query it, how relevance is evaluated, and how entries are deleted when the source image is removed.
 
-## 7. Ma trận hỗ trợ: cần kiểm thử trên phiên bản thực tế
+## 7. Support Matrix: Test Against Your Real Version
 
-Thay vì mặc định “JDBC hỗ trợ mọi message”, hãy lập ma trận kiểm thử trên **đúng version Spring AI, model, JDBC driver và database** của dự án:
+Rather than assuming "JDBC supports every message," build a test matrix on your project's **exact Spring AI version, model, JDBC driver, and database**:
 
-| Dữ liệu cần kiểm tra | Đường đi vào memory | Điều cần xác nhận sau JDBC readback |
+| Data to test | Path into memory | What to confirm after JDBC readback |
 | --- | --- | --- |
-| User text cơ bản | Lượt chat qua Advisor hoặc `ChatMemory.add` | Text, role, thứ tự và conversation ID |
-| Assistant text cuối | Advisor hoặc `ChatMemory.add` | Text và role sau restart |
-| Assistant tool call trung gian | Luồng tool calling; nếu cần phải có đường ghi rõ ràng | Advisor có ghi hay không; cấu trúc tool call/call ID còn không |
-| Tool response trung gian | Kết quả tool; nếu cần phải có đường ghi rõ ràng | Có được lưu không; role, call ID và payload còn không |
-| User message có ảnh | API multimodal hoặc thêm trực tiếp | Kiểu message, danh sách media, byte/URL/resource còn dùng được không |
-| Audio/video hoặc media ngoài | API modality tương ứng | Có hỗ trợ serialization không; tài nguyên còn truy cập được không |
-| Metadata tùy biến | Message hoặc kho ứng dụng riêng | Những trường cần thiết có được giữ đúng kiểu, giá trị và quyền không |
-| Message rất dài | Text hoặc payload lớn | Có vượt giới hạn cột/driver/database, độ trễ và dung lượng không |
-| Message sau khi bị cắt cửa sổ | `MessageWindowChatMemory` | Có còn trong repository không theo policy thực tế |
+| Basic user text | Chat turn via Advisor or `ChatMemory.add` | Text, role, ordering, and conversation ID |
+| Final assistant text | Advisor or `ChatMemory.add` | Text and role after restart |
+| Intermediate assistant tool call | Tool-calling flow; requires explicit write path if needed | Whether Advisor records it; whether tool-call/call ID structure survives |
+| Intermediate tool response | Tool output; requires explicit write path if needed | Whether stored; whether role, call ID, and payload survive |
+| User message with image | Multimodal API or direct add | Message type, media list, and whether bytes/URL/resource remain usable |
+| Audio/video or external media | Matching modality API | Whether serialization is supported and resources remain accessible |
+| Custom metadata | Message or separate application store | Whether required fields preserve types, values, and permissions |
+| Very long message | Large text or payload | Column/driver/database limits, latency, and storage impact |
+| Messages past window cutoff | `MessageWindowChatMemory` | Whether retained or evicted in the repository per policy |
 
-**Một ô “PASS” chỉ có ý nghĩa khi đã thử đủ các bước:** tạo → ghi → đọc → restart → đọc lại → dùng trong một lượt chat có quyền tương ứng. Chỉ kiểm tra câu trả lời LLM là không đủ vì model có thể suy đoán.
+**A "PASS" cell is only valid after testing all steps:** create → write → read → restart → read again → reuse in an authorized chat turn. Checking only the LLM response is insufficient because the model may guess.
 
-### 7.1. Kiểm tra nội dung bằng readback có chủ đích
+### 7.1. Intentional content verification via readback
 
-Với message text, một thử nghiệm đơn giản:
+For text messages, a straightforward test:
 
 ```java
 String id = "readback-001";
 
 chatMemory.add(id, List.of(
-    new UserMessage("Tôi thích ví dụ bằng Java."),
-    new AssistantMessage("Tôi sẽ dùng ví dụ Java.")
+    new UserMessage("I prefer Java examples."),
+    new AssistantMessage("I will use Java examples.")
 ));
 
 List<Message> restored = chatMemory.get(id);
 
-// Trong bài test: so role, text, thứ tự và số message.
-// Sau đó restart và đọc lại qua cùng JDBC repository.
+// In the test: compare role, text, order, and message count.
+// Then restart and read back through the same JDBC repository.
 ```
 
-Với tool messages và media, chỉ chọn cách tạo test case tương thích với các API thực tế của phiên bản đang dùng. Đừng dùng một chuỗi văn bản mô phỏng tool call rồi kết luận serializer đã hỗ trợ chính loại message công cụ đó. Cần kiểm thử đối tượng message thực, bao gồm cấu trúc riêng của loại ấy.
+For tool messages and media, construct test cases using the real APIs of your running version. Never fake a tool call as plain text and conclude the serializer supports that tool message type. Test real message objects, including their type-specific fields.
 
-### 7.2. Phân biệt kiểm thử Advisor và kiểm thử repository
+### 7.2. Separating Advisor tests from repository tests
 
-**Bài test A — Advisor có ghi không?** Chạy một yêu cầu có tool được gọi, rồi đọc `ChatMemory.get(id)` để xác định các message nào xuất hiện.
+**Test A — Does the Advisor record it?** Run a request that triggers a tool, then read `ChatMemory.get(id)` to see which messages appear.
 
-**Bài test B — Repository có giữ đúng không?** Chủ động đưa các loại message được hỗ trợ qua API memory/repository phù hợp và so dữ liệu trước–sau đọc, trước–sau restart.
+**Test B — Does the repository preserve it?** Pass supported message types directly through the memory/repository API and compare before vs. after readback and before vs. after restart.
 
-Nếu A thiếu tool response nhưng B bảo toàn nó, có thể nguyên nhân thuộc **phạm vi ghi của Advisor**. Nếu A ghi đầy đủ nhưng B làm mất trường media, cần xem **serializer hoặc vòng đời resource**. Hai kết quả đưa đến những quyết định thiết kế khác nhau.
+If A omits the tool response while B preserves it, the cause lies in **the Advisor's recording scope**. If A records it yet B drops media fields, inspect **the serializer or resource lifecycle**. Those two findings lead to very different design decisions.
 
-## 8. Schema, migration và giới hạn của cơ sở dữ liệu JDBC
+## 8. Schema, Migrations, and JDBC Database Limits
 
-Repository JDBC có thể dùng một schema để lưu conversation ID và các message đã được tuần tự hóa, tùy implementation. **Không tự giả định tên bảng/cột, kiểu dữ liệu hoặc định dạng JSON** nếu chưa kiểm tra version Spring AI đã cấu hình. Không chỉnh trực tiếp schema nội bộ của Spring AI theo ví dụ tưởng tượng, vì thay đổi phiên bản có thể phá vỡ khả năng đọc lại dữ liệu.
+Depending on implementation, the JDBC repository uses a schema to store conversation IDs and serialized messages. **Never assume table/column names, data types, or JSON formats** without inspecting your configured Spring AI version. Never modify Spring AI's internal schema directly based on guesswork, since version upgrades can break deserialization.
 
-Các giới hạn vận hành đáng chú ý:
+Notable operational limits:
 
-| Nhóm giới hạn | Rủi ro | Cách tiếp cận |
+| Limit category | Risk | Approach |
 | --- | --- | --- |
-| Độ dài payload | Text dài hoặc data URI ảnh rất lớn có thể vượt cột, gói truyền hoặc memory | Áp dụng kích thước tối đa, ưu tiên object storage cho binary và đo dung lượng |
-| Serialization | Một kiểu message hoặc media không được serializer hỗ trợ trọn vẹn | Test round-trip theo kiểu dữ liệu, version và provider |
-| Migration | Schema/serializer thay đổi qua nâng cấp | Có chiến lược migration và kiểm thử dữ liệu cũ |
-| Truy vấn | Tập lịch sử lớn gây tăng I/O và độ trễ | Phân vùng theo ID, index phù hợp backend, giới hạn cửa sổ |
-| Transaction | Tool, model, database không cùng một transaction | Thiết kế idempotency, retry an toàn và trạng thái bất nhất |
-| Sao lưu | Backup database không tự bao gồm file trong object store | Đồng bộ chiến lược backup/restore giữa DB và tài nguyên ngoài |
-| Xóa dữ liệu | Xóa hàng DB chưa chắc xóa media, event log, embedding hay backup | Có quy trình xóa xuyên các kho theo quyền và retention |
+| Payload size | Long text or large image data URIs can exceed column, packet, or memory limits | Enforce max sizes, prefer object storage for binaries, and measure footprint |
+| Serialization | Certain message or media types not completely supported by the serializer | Test round-trips per data type, version, and provider |
+| Migration | Schema/serializer evolves across upgrades | Maintain migration plans and test legacy data |
+| Queries | Large histories increase I/O and latency | Partition by ID, index per backend, cap window size |
+| Transactions | Tools, model, and database do not share one transaction | Design idempotency, safe retries, and inconsistent-state handling |
+| Backups | Database backups do not automatically include object storage files | Align backup/restore strategies across DB and external stores |
+| Deletion | Deleting DB rows may not delete media, event logs, embeddings, or backups | Build cross-store deletion workflows per authorization and retention |
 
-### 8.1. Tại sao không nên lưu mọi ảnh dưới dạng Base64 trong text?
+### 8.1. Why not store every image as Base64 inside text?
 
-Base64 giúp biểu diễn byte bằng ký tự, nhưng nó tăng kích thước dữ liệu, làm việc đọc/ghi nặng hơn và có thể khiến pipeline xử lý text hiểu nhầm payload. Việc biến ảnh thành chuỗi text không làm model tự hỗ trợ thị giác; provider vẫn cần đúng modality và định dạng được chấp nhận.
+Base64 encodes bytes as characters, yet inflates payload size, slows reads/writes, and can confuse text-processing pipelines. Turning an image into a text string does not magically give a model vision support; providers still require the proper modality and accepted formats.
 
-Nếu sản phẩm thật sự cần lưu binary trong RDBMS, hãy thiết kế riêng kiểu dữ liệu, dung lượng, streaming, backup và quyền truy cập. Đừng nhét chuỗi Base64 vào `UserMessage.getText()` chỉ để vượt qua giới hạn serialization của một repository.
+If a product truly needs binary storage in an RDBMS, design dedicated column types, size limits, streaming, backups, and access checks. Never stuff Base64 strings into `UserMessage.getText()` merely to work around a repository's serialization limits.
 
-## 9. Quyền riêng tư và an toàn thông tin
+## 9. Privacy and Information Security
 
-Tool response có thể chứa dữ liệu khách hàng; ảnh có thể chứa giấy tờ, địa chỉ; âm thanh có thể chứa nội dung riêng tư; metadata có thể chứa định danh người dùng hoặc URL có quyền truy cập.
+Tool responses can expose customer data; images can contain ID documents or addresses; audio can hold private speech; metadata can carry user identifiers or credentialed URLs.
 
-Quy trình tối thiểu ở tầng ứng dụng:
+Minimum application-layer safeguards:
 
-1. **Phân quyền theo conversation:** xác thực người gọi, kiểm tra quyền sở hữu `conversationId` trước khi đọc memory hoặc dùng Advisor.
-2. **Phân quyền trong tool:** kiểm tra người dùng được xem/thay đổi dữ liệu bên trong từng tool; không coi việc model chọn gọi tool là đủ quyền.
-3. **Phân quyền cho media:** object key không phải chứng nhận quyền; backend phải xét quyền trên tài nguyên trước khi cấp dữ liệu.
-4. **Giảm dữ liệu lưu:** chỉ giữ các trường cần cho mục đích cụ thể; hạn chế kết quả tool chứa token, số thẻ hoặc dữ liệu nhạy cảm.
-5. **Giảm dữ liệu log:** không ghi nguyên văn prompt, ảnh, audio hay tool payload vào log/tracing thông thường.
-6. **Kiểm soát đầu vào không tin cậy:** nội dung tool/OCR/web có thể chứa prompt injection; nó phải được xử lý như dữ liệu, không được nâng thành chỉ dẫn hệ thống.
-7. **Xóa đồng bộ:** xóa qua `ChatMemory.clear(id)` không có nghĩa toàn bộ event log, object store và vector index đã được xóa.
+1. **Conversation authorization:** authenticate callers and verify `conversationId` ownership before reading memory or invoking Advisors.
+2. **Tool authorization:** verify the user is allowed to view/modify data inside every tool; never treat the model's choice to invoke a tool as authorization.
+3. **Media authorization:** an object key is not proof of permission; verify resource ownership before serving bytes.
+4. **Data minimization:** keep only fields needed for a specific purpose; avoid storing tokens, card numbers, or sensitive secrets inside tool outputs.
+5. **Log minimization:** never dump raw prompts, images, audio, or tool payloads into standard logs or traces.
+6. **Untrusted input controls:** tool/OCR/web content may contain prompt injection; treat it strictly as data, never elevating it to system instructions.
+7. **Coordinated deletion:** clearing via `ChatMemory.clear(id)` does not automatically purge event logs, object storage, and vector indexes.
 
-Không dựa vào `tenantId` hoặc `userId` được client tự khai báo trong metadata để cấp quyền. Chỉ dùng thông tin danh tính đã được backend xác thực và thực thi ranh giới truy xuất trước khi đưa dữ liệu cho model.
+Never rely on client-supplied `tenantId` or `userId` in metadata to grant access. Use only backend-authenticated identities and enforce retrieval boundaries before passing data to the model.
 
-## 10. Chi phí và độ trễ: tính cả media, tool và lưu trữ
+## 10. Cost and Latency: Accounting for Media, Tools, and Storage
 
-`MessageWindowChatMemory.maxMessages(10)` là giới hạn về **số message**. Một message có ảnh độ phân giải cao hoặc text dài vẫn có thể tạo chi phí lớn hơn nhiều message văn bản ngắn; việc gọi tool cũng có latency và chi phí của dịch vụ bên ngoài.
+`MessageWindowChatMemory.maxMessages(10)` caps **message count**. A single message carrying a high-resolution image or massive text can cost far more than ten short text messages; tool calls also incur external service latency and fees.
 
-| Thành phần | Chi phí hoặc độ trễ đáng quan tâm | Cách kiểm soát |
+| Component | Cost or latency factor | Control measure |
 | --- | --- | --- |
-| JDBC repository | I/O, dung lượng, connection pool, sao lưu | Cửa sổ memory hợp lý, schema/index, theo dõi truy vấn |
-| Model | Token văn bản, xử lý ảnh/audio và số lượt model khi tool calling | Context budget, giới hạn media, chính sách dùng tool |
-| Tool backend | API call, rate limit, truy vấn, tác dụng phụ | Timeout, retry an toàn, định mức, circuit breaker phù hợp |
-| Object storage | Dung lượng media, upload/download, băng thông | TTL/retention, nén hợp lý, phân loại tệp và hạn chế tải lại |
-| OCR/ASR/embedding | Tài nguyên chuyển đổi và index | Chỉ xử lý khi cần, cache theo quyền và phiên bản dữ liệu |
+| JDBC repository | I/O, storage, connection pool, backups | Sensible memory window, indexes, query monitoring |
+| Model | Text tokens, image/audio processing, extra model turns for tool calling | Context budgets, media caps, tool-usage policies |
+| Tool backend | API calls, rate limits, queries, side effects | Timeouts, safe retries, quotas, circuit breakers |
+| Object storage | Media footprint, upload/download bandwidth | TTL/retention, sensible compression, file limits, avoid redundant fetches |
+| OCR/ASR/embedding | Conversion and indexing compute | Run only when needed, cache with permissions and data versioning |
 
-Khi một lượt sau chỉ hỏi “Tổng tiền trên hóa đơn trước là bao nhiêu?”, có thể dùng một giá trị đã trích xuất và kiểm chứng thay vì gửi lại ảnh gốc ở mọi lượt. Nhưng nếu cần xác minh sai sót OCR, ứng dụng phải có đường truy xuất ảnh hợp lệ.
+When a follow-up turn only asks "What was the total on the previous invoice?", you can supply the extracted and verified text value rather than resending raw image bytes on every turn. However, if OCR accuracy must be double-checked, maintain a valid authorized path to retrieve the original image.
 
-**Chi phí lưu database và chi phí context của model là hai ngân sách khác nhau.** Lưu nhiều dữ liệu chưa chắc phải đưa tất cả dữ liệu vào prompt; đồng thời giảm số message không bảo đảm giảm mọi chi phí khi từng message có media lớn.
+**Database storage budgets and model context budgets are separate.** Persisting large volumes of data does not require stuffing all of it into prompts; conversely, reducing message count does not guarantee low costs when individual messages carry heavy media.
 
-## 11. Tính nhất quán khi tool, media và JDBC cùng tham gia
+## 11. Consistency When Tools, Media, and JDBC All Participate
 
-Giả sử một yêu cầu thực hiện tuần tự:
+Suppose a request executes sequentially:
 
 ```text
-1. Người dùng tải ảnh hóa đơn.
-2. Ảnh được lưu vào object storage.
-3. Tool OCR tạo ra kết quả và ứng dụng cập nhật trạng thái.
-4. ChatModel tạo câu trả lời.
-5. Memory Advisor ghi message vào JDBC.
+1. User uploads an invoice image.
+2. Image is saved to object storage.
+3. OCR tool produces a result and the app updates status.
+4. ChatModel generates the answer.
+5. Memory Advisor writes messages to JDBC.
 ```
 
-Nếu bước 5 thất bại, người dùng đã nhận câu trả lời nhưng history có thể không được cập nhật. Nếu bước 2 thành công còn bước 3 thất bại, object store có thể còn một đối tượng chưa được liên kết. Không có transaction JDBC nào mặc nhiên bao phủ đồng thời object store, model provider và tool ngoài.
+If step 5 fails, the user already received an answer yet history may remain un-updated. If step 2 succeeds and step 3 fails, object storage holds an unlinked object. No default JDBC transaction spans object storage, model providers, and external tools simultaneously.
 
-### 11.1. Những tình huống cần chuẩn bị
+### 11.1. Scenarios to prepare for
 
-- **Ghi tool event thành công, ghi memory thất bại:** cần trạng thái để đối soát và xử lý lại phần lưu memory nếu có thể.
-- **Ghi memory thành công, lưu media gốc thất bại:** không tạo tham chiếu “ảnh đã sẵn sàng” khi resource chưa tồn tại.
-- **Timeout sau khi tool gây tác dụng phụ:** không tự chạy lại tool chỉ vì không nhận được phản hồi; dùng idempotency key và cơ chế đối soát.
-- **Hai yêu cầu cùng conversation ID:** nếu cùng đọc history cũ, chúng có thể sinh câu trả lời thiếu lượt trước; cần tuần tự hóa hoặc kiểm soát cạnh tranh theo nghiệp vụ.
-- **Xóa conversation:** cần đánh dấu/quản lý việc xóa bản ghi memory, audit, media và embedding để tránh truy xuất nhầm dữ liệu cũ.
-- **Nâng cấp serializer:** dữ liệu đã ghi bằng phiên bản cũ cần đọc được hoặc có kế hoạch migration.
+- **Tool event succeeds, memory write fails:** maintain status records for reconciliation and retry memory persistence when feasible.
+- **Memory write succeeds, raw media upload fails:** never record an "image ready" reference when the underlying resource does not exist.
+- **Timeout after a mutating tool call:** never blindly re-run the tool just because the response timed out; use idempotency keys and reconciliation.
+- **Two requests sharing a conversation ID:** if both read stale history, one answer can miss the prior turn; serialize or enforce domain concurrency control.
+- **Deleting a conversation:** track and execute deletions across memory rows, audits, media, and embeddings so deleted data never resurfaces.
+- **Upgrading serializers:** ensure legacy persisted payloads remain readable or have a migration strategy.
 
-### 11.2. Một quy trình lưu và phục hồi an toàn hơn
+### 11.2. A safer persistence and recovery flow
 
-Ví dụ với media:
+Example for media:
 
-1. Tạo `requestId` và `mediaId` phía server; ghi trạng thái upload ban đầu.
-2. Kiểm tra quyền, MIME, kích thước; lưu media và checksum vào kho được phép.
-3. Đánh dấu media `READY` khi có thể truy xuất an toàn.
-4. Chỉ đưa tham chiếu/byte hợp lệ vào yêu cầu model, kèm chính sách cần lưu trong memory.
-5. Ghi kết quả processing và memory theo các bước có thể quan sát lỗi.
-6. Nếu thao tác thất bại, ghi trạng thái phù hợp, retry từng bước an toàn và dọn tham chiếu mồ côi theo policy.
+1. Generate `requestId` and `mediaId` server-side; record initial upload status.
+2. Validate permissions, MIME type, and size; persist media and checksum to authorized storage.
+3. Mark media `READY` once safely retrievable.
+4. Pass only valid references/bytes into the model call, aligned with memory retention policy.
+5. Record processing outcomes and memory writes in observable steps.
+6. On failure, record status, safely retry individual steps, and garbage-collect orphaned references per policy.
 
-Quy trình chỉ mang tính tham khảo, nhưng nó làm rõ **sự khác biệt giữa trạng thái tác nghiệp và lịch sử hội thoại**. Đừng dùng `ChatMemoryRepository` làm nguồn duy nhất thể hiện mọi trạng thái của một workflow nhiều hệ thống.
+This flow is illustrative, yet clarifies **the boundary between operational workflow state and conversational history**. Never use `ChatMemoryRepository` as the sole source of truth for a multi-system workflow state machine.
 
-## 12. Thực hành theo từng mức
+## 12. Tiered Hands-on Practice
 
-### Bài A — Xác minh lưu hội thoại văn bản với JDBC
+### Exercise A — Verify text conversation persistence with JDBC
 
-1. Cấu hình một `ChatMemoryRepository` dùng JDBC tương thích với phiên bản Spring AI; chuẩn bị schema theo hướng dẫn của dependency đang dùng.
-2. Tạo `MessageWindowChatMemory` với `maxMessages(8)` và gắn `MessageChatMemoryAdvisor` vào `ChatClient`.
-3. Gửi hai lượt dưới cùng ID, ví dụ “Tôi đang học Spring AI” và “Tôi đang học gì?”.
-4. Đọc lại bằng `ChatMemory.get(id)`, khởi động lại ứng dụng và đọc lại một lần nữa.
-5. Gửi thêm nhiều lượt để xác minh giới hạn cửa sổ thực tế.
+1. Configure a JDBC `ChatMemoryRepository` compatible with your Spring AI version; prepare the schema per your dependency's docs.
+2. Create `MessageWindowChatMemory` with `maxMessages(8)` and attach `MessageChatMemoryAdvisor` to `ChatClient`.
+3. Send two turns under the same ID, e.g. "I am learning Spring AI" and "What am I learning?".
+4. Read back with `ChatMemory.get(id)`, restart the application, and read back again.
+5. Send additional turns to verify actual window eviction.
 
-**Tiêu chí đạt:** phân biệt được dữ liệu còn sau restart với dữ liệu bị chính sách cửa sổ loại bỏ; không đánh đồng DB có bản ghi với việc model thực sự nhận history.
+**Passing criteria:** clearly distinguishes data surviving restarts from data evicted by the window policy; does not equate DB rows existing with the model actually receiving history.
 
-### Bài B — Kiểm tra tool call trung gian
+### Exercise B — Inspect intermediate tool calls
 
-1. Tạo một tool chỉ đọc dữ liệu mẫu và một yêu cầu chắc chắn có thể kiểm tra việc tool đã chạy.
-2. Quan sát các message trong `ChatMemory.get(id)` sau khi gọi qua Advisor.
-3. Ghi nhận cụ thể có hay không có assistant tool call, tool response và assistant final.
-4. Nếu cần audit đầy đủ, tạo sự kiện tool riêng gồm request ID, call ID, tên tool, thời điểm và kết quả đã giảm dữ liệu nhạy cảm.
-5. Restart rồi kiểm tra cả history và audit.
+1. Build a read-only sample tool and a prompt that reliably confirms whether the tool executed.
+2. Inspect the messages inside `ChatMemory.get(id)` after calling through the Advisor.
+3. Explicitly note the presence or absence of assistant tool calls, tool responses, and the final assistant message.
+4. If full auditing is required, log a separate tool event containing request ID, call ID, tool name, timestamp, and minimized result.
+5. Restart and inspect both history and audit records.
 
-**Tiêu chí đạt:** nêu được **Advisor đang ghi gì** và **audit cần lưu thêm gì**, trên chính phiên bản đang chạy. Không giả định tất cả event tool đều tự xuất hiện trong JDBC memory.
+**Passing criteria:** accurately states **what the Advisor records** and **what auditing must store separately** on your exact version. Never assumes all tool events appear automatically in JDBC memory.
 
-### Bài C — Kiểm tra round-trip của ảnh
+### Exercise C — Test image round-trip
 
-1. Tạo `UserMessage` gồm câu hỏi và một ảnh mẫu không chứa dữ liệu cá nhân.
-2. Lưu qua `ChatMemory` đang dùng repository JDBC trong môi trường thử nghiệm.
-3. Kiểm tra lỗi lúc ghi, loại message và text/media sau khi đọc lại.
-4. Restart; tiếp tục kiểm tra resource còn đọc được hay không.
-5. Nếu không đạt, lưu file vào object store và dùng tham chiếu ổn định, rồi kiểm thử đường nạp lại có kiểm tra quyền.
+1. Build a `UserMessage` with a question and a sample image containing no personal data.
+2. Save it through `ChatMemory` backed by the JDBC repository in a test environment.
+3. Inspect for write errors, message class, and text/media after readback.
+4. Restart and verify whether the resource remains readable.
+5. If unsupported, store the file in object storage using a stable reference and test authorized reloading.
 
-**Tiêu chí đạt:** báo rõ phần nào được lưu thật, phần nào bị mất và phần nào cần lưu ở kho riêng. Không kết luận “hỗ trợ ảnh” chỉ vì câu hỏi có tên tệp.
+**Passing criteria:** clearly reports what persisted, what was lost, and what requires external storage. Never concludes "images are supported" merely because a filename appears in the question text.
 
-### Bài D — Đồng bộ xóa và phân quyền
+### Exercise D — Coordinated deletion and authorization
 
-Tạo hai người dùng A/B, mỗi người có một conversation và một media object. Backend phải từ chối khi B gửi ID của A hoặc yêu cầu truy xuất object của A. Thử xóa conversation của A, rồi xác minh các message JDBC, sự kiện tool, object lưu ngoài và vector index liên quan đã được xử lý theo chính sách.
+Create two users A and B, each with a conversation and a media object. The backend must reject B when submitting A's conversation ID or requesting A's object. Delete A's conversation, then verify JDBC messages, tool events, external objects, and related vector index entries are handled per policy.
 
-**Tiêu chí đạt:** không có truy cập chéo; có thể chỉ ra mọi nơi dữ liệu được lưu và cơ chế xóa tương ứng.
+**Passing criteria:** zero cross-user access; able to identify every storage location and its corresponding deletion path.
 
-### Bài E — Xử lý lỗi ở các bước khác nhau
+### Exercise E — Failure handling across steps
 
-Trong môi trường test, giả lập lần lượt lỗi khi ghi JDBC, khi lưu media và khi tool trả timeout. Theo dõi trạng thái của từng hệ thống, sau đó đề xuất hành vi retry/đối soát có idempotency. Với tool gây tác dụng phụ, kiểm tra rằng retry không tạo hành động trùng.
+In a test environment, simulate failures individually during JDBC write, media upload, and tool timeout. Trace each system's state, then propose idempotent retry/reconciliation behavior. For mutating tools, verify retries do not cause duplicate actions.
 
-**Tiêu chí đạt:** mô tả được sự khác nhau giữa “model đã trả lời”, “tool đã thực hiện” và “memory đã commit”; có cách phát hiện và khôi phục trạng thái không nhất quán.
+**Passing criteria:** explains the difference between "model replied," "tool executed," and "memory committed," with concrete detection and recovery for inconsistent states.
 
-## 13. Những ngộ nhận thường gặp
+## 13. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Tôi dùng JDBC nên đã có full transcript.” | Repository chỉ có những message được ghi và còn lại theo policy/retention; có thể không chứa event trung gian |
-| “Tool trả JSON tức là nó được lưu thành ToolResponseMessage.” | Tool response phải thực sự được truyền vào đường ghi hỗ trợ và được serializer bảo toàn |
-| “Advisor tự lưu mọi request nội bộ đến model.” | Phạm vi lưu phụ thuộc Advisor/implementation; phải kiểm tra trên phiên bản |
-| “Ảnh đã ở trong UserMessage nên DB chắc chắn giữ ảnh.” | Phải thử serialization, resource và readback sau restart |
-| “JDBC có đường dẫn ảnh nên có nội dung ảnh.” | Đường dẫn/tham chiếu có thể hết hạn hoặc không có quyền; cần kho file và cơ chế tải hợp lệ |
-| “Có thể replay tool call đã lưu để khôi phục.” | Replay có thể gây tác dụng phụ và kết quả mới khác kết quả cũ |
-| “maxMessages(10) bảo đảm prompt không quá 10.000 token.” | Giới hạn theo số message; token/media có cách tính riêng |
-| “Xóa JDBC là đã xóa hết dữ liệu người dùng.” | Có thể còn event log, file, transcript, vector store và backup |
-| “Tool đã gọi thì chắc chắn người dùng có quyền.” | Tool phải kiểm tra quyền bằng danh tính backend đã xác thực |
-| “Có một record trong DB nghĩa là hệ thống đã nhất quán.” | Có thể còn lỗi với tool, media, event audit hoặc model response |
+| "I use JDBC so I have a full transcript." | The repository holds only written messages retained per policy/retention; it may omit intermediate events |
+| "Tool returns JSON so it is saved as ToolResponseMessage." | Tool responses must pass through a supported write path and be preserved by the serializer |
+| "Advisor automatically saves every internal model request." | Recording scope depends on the Advisor/implementation; verify on your exact version |
+| "The image was inside UserMessage so the DB definitely keeps it." | Must test serialization, resource lifecycle, and post-restart readback |
+| "JDBC holds the image URL so it holds the image." | Links/references can expire or lack permissions; a file store and valid loader are required |
+| "We can replay saved tool calls to restore state." | Replaying can trigger side effects and live outputs may differ from old results |
+| "maxMessages(10) caps prompts under 10,000 tokens." | It caps message count; tokens and media are metered separately |
+| "Deleting from JDBC deletes all user data." | Event logs, files, transcripts, vector stores, and backups may remain |
+| "If the tool ran, the user was definitely authorized." | Tools must enforce authorization using backend-authenticated identity |
+| "A record exists in DB so the system is consistent." | Failures may still exist in tools, media, audit events, or model delivery |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. `ChatMemoryRepository` dùng JDBC lưu loại thông tin gì, và tại sao không thể tự coi nó là kho lưu mọi dữ liệu nghiệp vụ?
-2. Vì sao cần tách câu hỏi **Advisor có ghi** và **serializer có khôi phục đầy đủ**?
-3. Assistant tool call, tool response và assistant final khác nhau thế nào?
-4. Nếu cần audit toàn bộ tool execution, nên lưu những sự kiện nào ngoài memory?
-5. Vì sao không nên thực thi lại tool có tác dụng phụ khi khôi phục lịch sử?
-6. Một ảnh được gửi thành công tới model có chắc sẽ còn trong JDBC sau restart không? Cần thử điều gì?
-7. Khác biệt giữa object key, URL truy cập có thời hạn, byte ảnh gốc và kết quả OCR là gì?
-8. Vì sao một repository JDBC vẫn có thể không còn message cũ khi dùng `MessageWindowChatMemory`?
-9. Làm thế nào bảo vệ quyền truy cập conversation và media trong ứng dụng nhiều tenant?
-10. Khi JDBC ghi thất bại sau khi tool đã chạy thành công, ứng dụng cần xử lý và đối soát ra sao?
-11. Bộ nhớ ngữ nghĩa với `VectorStore` khác kho message JDBC ở chức năng nào?
-12. Bạn sẽ thiết kế ma trận kiểm thử thế nào để đánh giá khả năng lưu tool response và media trên đúng phiên bản Spring AI của dự án?
+1. What kind of data does a JDBC `ChatMemoryRepository` store, and why can't it automatically act as a general business data store?
+2. Why separate the questions **"Does the Advisor write it?"** and **"Does the serializer fully restore it?"**?
+3. How do an assistant tool call, a tool response, and a final assistant message differ?
+4. When full tool-execution auditing is needed, which events should be stored outside memory?
+5. Why shouldn't tools with side effects be re-executed when restoring history?
+6. If an image was sent to a model successfully, is it guaranteed to remain in JDBC after a restart? What must be tested?
+7. What are the differences between an object key, a short-lived signed URL, raw image bytes, and OCR text?
+8. Why can a JDBC repository still lose older messages when using `MessageWindowChatMemory`?
+9. How do you protect conversation and media access in a multi-tenant application?
+10. When a JDBC write fails after a tool already executed successfully, how should the application handle and reconcile it?
+11. How does semantic memory with `VectorStore` differ functionally from a JDBC message store?
+12. How would you design a test matrix to evaluate tool-response and media persistence on your project's exact Spring AI version?
 
-**Ghi nhớ:** JDBC giúp `ChatMemoryRepository` lưu các message mà hệ thống yêu cầu và implementation hỗ trợ; nó không tự động biến các **tool invocation**, **tool response**, **byte media gốc** hay **audit nghiệp vụ** thành một lịch sử đầy đủ có thể phát lại. Khi dùng Spring AI Memory Advisors, hãy kiểm tra lần lượt phạm vi ghi của Advisor, chính sách `ChatMemory`, khả năng serializer/repository và vòng đời các tài nguyên ngoài. Chỉ khi các ranh giới đó được thiết kế và kiểm thử rõ ràng, ứng dụng mới có thể duy trì ngữ cảnh hội thoại đồng thời kiểm soát quyền riêng tư, chi phí và tính nhất quán.
+**Key takeaway:** JDBC enables `ChatMemoryRepository` to persist messages requested by the application and supported by the implementation; it does not automatically turn **tool invocations**, **tool responses**, **raw media bytes**, or **business audits** into a complete replayable history. When using Spring AI Memory Advisors, verify the Advisor's recording scope, `ChatMemory` policy, serializer/repository capabilities, and external resource lifecycles step by step. Only when those boundaries are explicitly designed and tested can an application maintain conversation context while governing privacy, cost, and consistency.

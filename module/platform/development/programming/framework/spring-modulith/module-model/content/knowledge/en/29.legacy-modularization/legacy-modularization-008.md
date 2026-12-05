@@ -1,16 +1,16 @@
-# Legacy modularization
+# Legacy Modularization
 
-## Đo tiến bộ bằng số violation và độ rõ graph
+## Measuring progress by violation count and graph clarity
 
-Khi đưa Spring Modulith vào một ứng dụng đã tồn tại lâu năm, nhóm thường phát hiện nhiều dependency vượt ranh giới package, truy cập implementation nội bộ hoặc chu trình giữa các module. Nếu chỉ nhìn vào một lần chạy `verify()`, nhóm biết kiến trúc đang có vấn đề nhưng khó trả lời ba câu hỏi: tình trạng hiện tại là bao nhiêu, thay đổi gần đây có cải thiện không, và graph có dễ hiểu hơn không?
+When introducing Spring Modulith into a long-standing application, teams often uncover many cross-boundary dependencies, accesses to internal implementations, or cycles between modules. Looking at a single `verify()` run tells the team the architecture has problems, yet leaves three questions hard to answer: how big is the current problem, did recent changes improve things, and is the graph becoming easier to understand?
 
-Để theo dõi quá trình modularization, hãy kết hợp hai nhóm bằng chứng: **số lượng và loại violation** do Spring Modulith phát hiện, cùng **độ rõ của dependency graph** được sinh từ mô hình application module. Các con số cần được gắn với một commit và một cấu hình phân tích cố định để có thể so sánh qua thời gian.
+To track modularization progress, combine two sets of evidence: **the count and kind of violations** detected by Spring Modulith, together with **the clarity of the dependency graph** generated from the application module model. Numbers must be tied to a specific commit and a fixed analysis configuration so they remain comparable over time.
 
-### 1. Tạo baseline trước khi refactor
+### 1. Creating a baseline before refactoring
 
-Baseline là ảnh chụp ban đầu của kiến trúc trước khi nhóm bắt đầu thay đổi. Nó giúp phân biệt vấn đề đã tồn tại với regression do pull request mới tạo ra.
+A baseline is an initial snapshot of the architecture before the team begins making changes. It helps separate pre-existing issues from regressions introduced by new pull requests.
 
-Ví dụ, ứng dụng legacy có các module `orders`, `inventory`, `customers` và `billing`. Trước khi di chuyển class hoặc tách package, hãy tạo mô hình bằng `ApplicationModules` và ghi lại violation:
+For example, a legacy application has modules `orders`, `inventory`, `customers`, and `billing`. Before moving classes or splitting packages, build the model with `ApplicationModules` and record violations:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -27,49 +27,49 @@ class ArchitectureInventory {
 }
 ```
 
-`detectViolations()` thu thập các vi phạm phát hiện được mà không yêu cầu nhóm phải coi toàn bộ trạng thái legacy là đạt. Có thể dùng kết quả này để lập danh sách ban đầu, phân loại từng vi phạm và lên kế hoạch xử lý. Khi kiến trúc đã đạt yêu cầu, `verify()` là assertion phù hợp để làm test thất bại nếu có vi phạm.
+`detectViolations()` collects detected violations without forcing the team to treat the entire legacy state as passing. You can use this output to build an initial backlog, classify each violation, and plan remediation. Once the architecture satisfies the rules, `verify()` is the appropriate assertion to fail tests if violations exist.
 
-Baseline nên ghi lại ít nhất:
+A baseline should record at least:
 
-- Commit hoặc tag nguồn được phân tích.
-- Phiên bản Spring Modulith, JDK và cấu hình module detection.
-- Số module được phát hiện và tên các module.
-- Tổng số violation và số violation theo từng nhóm.
-- Danh sách dependency giữa các module và các chu trình đã biết.
-- Sơ đồ PlantUML được sinh ở cùng commit.
+- The source commit or tag analyzed.
+- Spring Modulith version, JDK version, and module detection configuration.
+- Number of detected modules and module names.
+- Total violations and violation counts per category.
+- The list of inter-module dependencies and known cycles.
+- The PlantUML diagram generated at the same commit.
 
-Không so sánh hai lần đo nếu package gốc, detection strategy, dependency version hoặc phạm vi source code đã thay đổi mà không ghi nhận. Chẳng hạn, đổi từ package-based detection sang `explicitly-annotated` có thể làm số module được nhận diện thay đổi; đó là thay đổi cách đo, chưa chắc là cải thiện kiến trúc.
+Do not compare two measurements if root packages, detection strategy, dependency versions, or source code scope changed without being noted. For example, switching from package-based detection to `explicitly-annotated` may change the number of detected modules; that is a change in measurement method, not necessarily an architectural improvement.
 
-### 2. Đếm violation theo cách có ích
+### 2. Counting violations in a useful way
 
-Một tổng số duy nhất thường không đủ để điều phối công việc. Hãy phân loại vi phạm theo nguyên nhân và theo cặp module liên quan. Với mô hình Spring Modulith, các nhóm thường gặp gồm:
+A single total number is rarely enough to coordinate work. Classify violations by cause and by the module pair involved. In a Spring Modulith model, common categories include:
 
-| Nhóm violation | Ý nghĩa | Hướng xử lý thường gặp |
+| Violation category | Meaning | Typical remediation |
 |---|---|---|
-| Dependency cycle | Các module phụ thuộc vòng tròn | Xác định chiều phụ thuộc nghiệp vụ, tách hợp đồng hoặc chuyển giao tiếp sang event khi phù hợp |
-| Access to internal package | Module truy cập package không được công khai của module khác | Đưa API cần dùng vào package công khai hoặc named interface |
-| Disallowed dependency | Module phụ thuộc vào module hoặc named interface không nằm trong `allowedDependencies` | Xác nhận lại hợp đồng và khai báo dependency được phép nếu đó là chủ đích kiến trúc |
-| Dependency phát sinh qua event listener | Module lắng nghe event của module khác, tạo quan hệ phụ thuộc dù không có lời gọi service trực tiếp | Đánh giá quyền sở hữu event, chiều phụ thuộc và hợp đồng sự kiện |
+| Dependency cycle | Modules depend on each other in a cycle | Clarify business dependency direction, extract a contract, or switch communication to events when appropriate |
+| Access to internal package | A module accesses an unexposed package of another module | Move needed APIs to an exposed package or named interface |
+| Disallowed dependency | A module depends on a module or named interface outside `allowedDependencies` | Confirm the contract and declare the permitted dependency if architecturally intentional |
+| Dependency arising via event listener | A module listens to another module's event, creating a dependency even without direct service calls | Evaluate event ownership, dependency direction, and the event contract |
 
-Số violation nên được nhìn ở ít nhất hai mức:
+Violation counts should be viewed at least at two levels:
 
-1. **Occurrence count**: số occurrence mà công cụ báo cáo. Một cặp module có thể có nhiều vị trí truy cập vi phạm.
-2. **Unique violation count**: số vấn đề đã chuẩn hóa theo module nguồn, module đích, loại dependency và thành phần bị truy cập. Chỉ số này giúp tránh đếm một nguyên nhân nhiều lần do có nhiều call site tương tự.
+1. **Occurrence count**: the number of occurrences reported by the tool. A single module pair can have many violating call sites.
+2. **Unique violation count**: the number of issues normalized by source module, target module, dependency kind, and accessed component. This metric avoids counting one root cause multiple times simply because there are multiple similar call sites.
 
-Khi chuẩn hóa, giữ lại vị trí mã nguồn để lập ticket và review, nhưng dùng một fingerprint ổn định để so sánh qua commit. Ví dụ, fingerprint có thể dựa trên module nguồn, module đích, loại dependency và tên package hoặc kiểu bị truy cập. Không dùng số dòng làm thành phần duy nhất vì di chuyển code sẽ làm fingerprint thay đổi dù vấn đề kiến trúc vẫn còn.
+When normalizing, retain source locations for creating tickets and reviews, while using a stable fingerprint for comparisons across commits. For instance, a fingerprint can be based on source module, target module, dependency kind, and the accessed package or type name. Do not use line numbers as a primary key because moving code changes the fingerprint even while the architectural issue remains.
 
-Với baseline legacy, phân biệt:
+Against the legacy baseline, distinguish:
 
-- **Existing**: violation đã có trong baseline và vẫn còn.
-- **New**: violation chưa có trong baseline.
-- **Resolved**: violation có trong baseline nhưng không còn ở lần đo hiện tại.
-- **Reintroduced**: violation từng được xử lý nhưng xuất hiện lại.
+- **Existing**: violations present in the baseline and still present.
+- **New**: violations not present in the baseline.
+- **Resolved**: violations present in the baseline that are absent in the current run.
+- **Reintroduced**: violations previously resolved that have reappeared.
 
-Nhờ vậy, một pull request có thể được đánh giá là không tạo regression ngay cả khi toàn ứng dụng chưa đạt zero violation. Mục tiêu dài hạn vẫn là giảm và loại bỏ các vi phạm đã chấp nhận tạm thời, thay vì giữ baseline như một danh sách miễn trừ vĩnh viễn.
+This lets a pull request be evaluated as introducing no regressions even before the entire application reaches zero violations. The long-term goal remains reducing and eliminating temporarily accepted violations, rather than treating the baseline as a permanent exemption list.
 
-### 3. Dùng `verify()` làm cổng chất lượng
+### 3. Using `verify()` as a quality gate
 
-Khi bắt đầu modularization, nhóm có thể dùng `detectViolations()` để khảo sát và phân loại hiện trạng. Khi đã xác định quy tắc phải tuân thủ, đưa `verify()` vào test suite:
+At the start of modularization, the team can use `detectViolations()` to survey and classify the current state. Once rules that must be honored are established, add `verify()` to the test suite:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -84,18 +84,18 @@ class ModularityTests {
 }
 ```
 
-`verify()` làm test thất bại nếu mô hình có violation. Với codebase legacy còn nhiều vấn đề đã biết, nhóm có thể triển khai theo giai đoạn:
+`verify()` fails the test if the model contains violations. For a legacy codebase with many known issues, the team can roll this out in stages:
 
-- Giai đoạn khảo sát: tạo baseline và thống nhất cách phân loại violation.
-- Giai đoạn không regression: CI so sánh violation hiện tại với baseline, chặn violation mới và yêu cầu mọi thay đổi baseline được review.
-- Giai đoạn giảm nợ kiến trúc: xử lý từng nhóm violation, cập nhật baseline sau khi vấn đề được giải quyết.
-- Giai đoạn enforcement: khi các vi phạm đã xử lý hết, dùng `verify()` như cổng bắt buộc cho mọi thay đổi.
+- Survey stage: establish the baseline and agree on how violations are classified.
+- No-regression stage: CI compares current violations against the baseline, blocks new violations, and requires review for any baseline change.
+- Architectural debt reduction stage: resolve one group of violations at a time and update the baseline once issues are fixed.
+- Enforcement stage: once violations are resolved, use `verify()` as a mandatory gate for all changes.
 
-Nếu dùng cơ chế so sánh baseline riêng, hãy để nó làm rõ danh sách violation mới và đã được xử lý. Không bắt exception của `verify()` rồi trả về test xanh, vì cách đó che mất regression. Cũng không tự động cập nhật baseline mỗi khi CI thất bại; baseline chỉ được cập nhật cùng một thay đổi kiến trúc đã được review.
+If using a custom baseline comparison mechanism, make it clearly report new and resolved violations. Do not catch `verify()` exceptions and return a passing test, as that hides regressions. Likewise, do not auto-update the baseline whenever CI fails; update the baseline only alongside a reviewed architectural change.
 
-### 4. Đo graph thay vì chỉ đếm lỗi
+### 4. Measuring the graph instead of counting errors alone
 
-Dependency graph thể hiện các module như node và quan hệ phụ thuộc như directed edge. Spring Modulith có thể sinh sơ đồ PlantUML từ cùng một mô hình:
+A dependency graph represents modules as nodes and dependency relationships as directed edges. Spring Modulith can generate PlantUML diagrams from the same model:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -112,72 +112,72 @@ class ModuleDocumentation {
 }
 ```
 
-Đưa file `.puml` được sinh vào artifact của CI hoặc lưu ảnh render cùng báo cáo. Sơ đồ giúp reviewer nhìn ra module nào phụ thuộc nhiều nơi, module nào đang trở thành trung tâm và quan hệ nào cần được giải thích.
+Save the generated `.puml` file as a CI artifact or store rendered images alongside reports. Diagrams help reviewers spot which modules depend on too many places, which module is becoming a central hub, and which relationships need justification.
 
-Có thể theo dõi một số chỉ số graph cơ bản:
+You can track several basic graph metrics:
 
-| Chỉ số | Cách hiểu | Câu hỏi kiến trúc |
+| Metric | Interpretation | Architectural question |
 |---|---|---|
-| `N` — số node | Số application module được phát hiện | Ranh giới module có được xác định rõ và ổn định không? |
-| `E` — số edge | Số quan hệ dependency có hướng giữa các module | Có bao nhiêu quan hệ liên module cần duy trì? |
-| In-degree / out-degree | Số module phụ thuộc vào một module hoặc số module mà nó phụ thuộc, theo quy ước mũi tên đã chọn | Module nào là dependency dùng chung? Module nào phụ thuộc quá nhiều nơi? |
-| Cycle count | Số chu trình hoặc nhóm strongly connected có nhiều module | Các module có thể được sắp xếp theo thứ tự phụ thuộc rõ ràng không? |
-| Edge density | Mức độ dày của graph so với số edge tối đa | Dependency graph có đang trở nên quá dày không? |
-| Named-interface usage | Các edge đi qua named interface được công khai | Hợp đồng giữa module có được biểu đạt tường minh không? |
+| `N` — node count | Number of detected application modules | Are module boundaries clearly defined and stable? |
+| `E` — edge count | Number of directed dependency relationships between modules | How many inter-module relationships must be maintained? |
+| In-degree / out-degree | Number of modules depending on a module or modules it depends on, per chosen arrow convention | Which modules are shared dependencies? Which modules depend on too many others? |
+| Cycle count | Number of cycles or strongly connected groups with multiple modules | Can modules be ordered into a clear dependency hierarchy? |
+| Edge density | Graph density relative to maximum possible edges | Is the dependency graph becoming overly dense? |
+| Named-interface usage | Edges passing through explicitly exposed named interfaces | Are contracts between modules expressed explicitly? |
 
-Với graph có hướng, không có self-edge và tối đa một edge cho mỗi cặp module, mật độ có thể tính như sau:
+For a directed graph with no self-edges and at most one edge per pair of modules, density can be computed as:
 
 \[
 Density = \frac{E}{N(N-1)} \quad (N > 1)
 \]
 
-Nếu một cặp module có nhiều loại dependency hoặc nhiều quan hệ khác nhau, hãy thống nhất trước khi đếm edge là graph đơn (một edge cho mỗi cặp) hay multigraph (nhiều edge). Dùng cùng một quy ước trong mọi lần đo.
+If a pair of modules has multiple dependency kinds or multiple distinct relationships, agree beforehand whether to count edges as a simple graph (one edge per pair) or a multigraph (multiple edges). Use the same convention across every measurement.
 
-**Không xem density thấp là mục tiêu tuyệt đối.** Một ứng dụng có nhiều module độc lập có thể có density thấp nhưng vẫn khó hiểu vì tên module mơ hồ hoặc ranh giới nghiệp vụ bị chia nhỏ quá mức. Ngược lại, một module nền tảng có nhiều module phụ thuộc vào nó chưa chắc là thiết kế sai nếu nó thực sự cung cấp capability dùng chung ổn định.
+**Do not treat low density as an absolute goal.** An application with many independent modules might have low density yet remain hard to understand due to vague module names or over-fragmented business boundaries. Conversely, a foundational module that many modules depend on is not necessarily bad design if it genuinely provides a stable shared capability.
 
-### 5. Đánh giá độ rõ của graph
+### 5. Evaluating graph clarity
 
-Độ rõ không thể được biểu diễn đầy đủ bằng một con số. Hãy kết hợp chỉ số định lượng với review sơ đồ và khả năng giải thích của nhóm.
+Clarity cannot be fully captured by a single number. Combine quantitative metrics with diagram reviews and the team's ability to explain the system.
 
-Một graph dễ hiểu thường có các dấu hiệu:
+An understandable graph typically shows these signs:
 
-- Tên module phản ánh capability hoặc ngôn ngữ nghiệp vụ, chẳng hạn `orders`, `inventory`, `billing`.
-- Mỗi edge có thể giải thích bằng một nhu cầu nghiệp vụ hoặc một hợp đồng kỹ thuật có chủ đích.
-- Hướng phụ thuộc tương đối nhất quán; các module nghiệp vụ không tùy tiện gọi ngược vào implementation của nhau.
-- Không có chu trình khiến nhóm khó xác định module nào sở hữu capability hoặc dữ liệu.
-- Các API công khai và named interface có tên dễ hiểu, không phơi bày package nội bộ.
-- Module có nhiều incoming dependency được nhận diện là capability dùng chung và có owner rõ ràng.
+- Module names reflect business capabilities or domain language, such as `orders`, `inventory`, and `billing`.
+- Every edge can be explained by a business need or an intentional technical contract.
+- Dependency directions are reasonably consistent; business modules do not arbitrarily call back into each other's implementations.
+- No cycles make it unclear which module owns a capability or data.
+- Public APIs and named interfaces have clear names and do not expose internal packages.
+- Modules with high incoming dependencies are recognized as shared capabilities with clear ownership.
 
-Trong buổi review, yêu cầu người đọc chọn một module bất kỳ và trả lời được: module này cung cấp gì, phụ thuộc vào ai, module nào đang phụ thuộc vào nó, và các edge quan trọng đi qua API nào. Nếu sơ đồ có nhiều đường cắt nhau hoặc một node có quá nhiều edge khó giải thích, hãy cân nhắc chia sơ đồ theo bounded context, nhóm module hoặc tạo canvas riêng cho module cần xem xét.
+During reviews, ask readers to pick any module and answer: what does this module provide, whom does it depend on, which modules depend on it, and through which APIs do key edges flow? If the diagram has many crossing lines or a node has too many unexplained edges, consider splitting the diagram by bounded context, module group, or generating dedicated canvases for modules under inspection.
 
-### 6. Ví dụ theo dõi tiến bộ qua hai lần đo
+### 6. Example tracking progress across two measurements
 
-Giả sử baseline của ứng dụng có 8 module, 17 edge và 6 unique violation. Sau một số thay đổi, nhóm tách thêm module `pricing`, loại bỏ dependency trực tiếp vào package nội bộ và giảm chu trình. Lần đo mới có 9 module, 13 edge và 2 unique violation.
+Suppose the application baseline has 8 modules, 17 edges, and 6 unique violations. After several changes, the team extracts a `pricing` module, removes direct dependencies into internal packages, and eliminates a cycle. The new measurement shows 9 modules, 13 edges, and 2 unique violations.
 
-| Chỉ số | Baseline | Lần đo mới | Thay đổi |
+| Metric | Baseline | New measurement | Change |
 |---|---:|---:|---:|
-| Số module (`N`) | 8 | 9 | +1 |
-| Số edge (`E`) | 17 | 13 | -4 |
-| Edge density | 0,304 | 0,181 | Giảm |
-| Unique violation | 6 | 2 | -4 |
-| Dependency cycle | 1 | 0 | Đã loại bỏ |
-| Edge truy cập package nội bộ | 5 | 1 | -4 |
+| Module count (`N`) | 8 | 9 | +1 |
+| Edge count (`E`) | 17 | 13 | -4 |
+| Edge density | 0.304 | 0.181 | Decreased |
+| Unique violations | 6 | 2 | -4 |
+| Dependency cycles | 1 | 0 | Eliminated |
+| Edges accessing internal packages | 5 | 1 | -4 |
 
-Các số liệu cho thấy dependency graph ít dày hơn, số violation giảm và chu trình đã được loại bỏ. Tuy vậy, edge truy cập package nội bộ vẫn còn một trường hợp; nhóm cần giữ nó trong backlog và xác định API phù hợp. Việc số module tăng từ 8 lên 9 không phải regression tự thân: module mới có thể giúp tách một capability vốn bị trộn trong module cũ.
+The numbers show a sparser dependency graph, fewer violations, and the cycle eliminated. However, one edge accessing an internal package still remains; the team must keep it in the backlog and define an appropriate API. Increasing modules from 8 to 9 is not a regression in itself: the new module can separate a capability previously mixed inside an older module.
 
-Mỗi báo cáo nên có thêm phần giải thích thay đổi: module nào được tách, edge nào được loại bỏ, named interface nào được tạo, violation nào được giải quyết và rủi ro nào còn lại. Con số giúp định hướng; giải thích kiến trúc giúp reviewer đánh giá liệu thay đổi có làm hệ thống dễ bảo trì hơn hay chỉ làm graph trông thưa hơn.
+Every report should also explain the changes: which modules were split, which edges were removed, which named interfaces were created, which violations were resolved, and which risks remain. Numbers provide direction; architectural explanations help reviewers judge whether changes made the system more maintainable or merely made the graph look sparser.
 
-### 7. Tổ chức báo cáo trong CI
+### 7. Organizing reports in CI
 
-Với mỗi commit hoặc pull request, lưu cùng nhau:
+For each commit or pull request, store together:
 
-1. Kết quả test `ApplicationModules.verify()` hoặc danh sách violation từ bước khảo sát.
-2. Báo cáo số violation theo nhóm, bao gồm new, existing và resolved.
-3. File PlantUML và ảnh sơ đồ đã render nếu pipeline hỗ trợ.
-4. Số node, edge, density và cycle theo quy ước đếm đã thống nhất.
-5. Commit SHA, phiên bản công cụ và cấu hình detection strategy.
+1. Output from `ApplicationModules.verify()` or the violation list from the survey step.
+2. Violation counts by category, including new, existing, and resolved.
+3. The PlantUML file and rendered diagram image if the pipeline supports it.
+4. Node, edge, density, and cycle counts under the agreed counting convention.
+5. Commit SHA, tool versions, and detection strategy configuration.
 
-Một bảng theo dõi theo thời gian có thể có dạng:
+A tracking table over time might look like:
 
 | Commit | Modules | Edges | Unique violations | New | Resolved | Cycles |
 |---|---:|---:|---:|---:|---:|---:|
@@ -185,49 +185,49 @@ Một bảng theo dõi theo thời gian có thể có dạng:
 | `feature-a` | 8 | 15 | 4 | 0 | 2 | 1 |
 | `feature-b` | 9 | 13 | 2 | 0 | 2 | 0 |
 
-Đối với pull request, ưu tiên báo cáo phần chênh lệch so với base branch để reviewer nhìn thấy tác động của thay đổi hiện tại. Báo cáo toàn bộ graph vẫn hữu ích như artifact để kiểm tra xu hướng dài hạn.
+For pull requests, prioritize reporting the delta against the base branch so reviewers see the impact of the current change. Full-graph reports remain useful as artifacts for inspecting long-term trends.
 
-### 8. Những sai lệch cần tránh khi diễn giải metric
+### 8. Pitfalls to avoid when interpreting metrics
 
-- **Giảm violation bằng cách bỏ phát hiện module:** nếu đổi detection strategy hoặc loại package khỏi phạm vi phân tích, số violation có thể giảm mà kiến trúc không tốt lên. Ghi lại mọi thay đổi cấu hình và xem đó là mốc đo mới.
-- **Giảm edge bằng cách gom mọi thứ vào một module:** số edge liên module có thể giảm nhưng module trở nên quá lớn và mất ranh giới. Theo dõi cả số module, trách nhiệm nghiệp vụ và kích thước module.
-- **Coi mọi dependency là xấu:** dependency qua API công khai là một phần bình thường của modular monolith. Mục tiêu là dependency có chủ đích, có hướng và tuân thủ hợp đồng.
-- **Coi named interface coverage là điểm số tuyệt đối:** package API gốc cũng có thể là hợp đồng công khai hợp lệ. Named interface có ích khi module có nhiều nhóm API cần phân biệt.
-- **Chỉ đo một lần:** một snapshot không cho thấy xu hướng. Cần lưu lịch sử để biết violation mới có được xử lý và graph có ổn định qua các lần thay đổi hay không.
-- **Đếm không nhất quán:** nếu một lần tính edge theo cặp module và lần khác tính theo từng class dependency, số liệu không thể so sánh trực tiếp.
+- **Reducing violations by dropping module detection:** changing the detection strategy or excluding packages from analysis can lower violation counts without improving architecture. Record every configuration change and treat it as a new measurement epoch.
+- **Reducing edges by merging everything into one module:** inter-module edges drop, yet modules grow bloated and lose boundaries. Monitor module count, business responsibilities, and module size together.
+- **Treating all dependencies as bad:** dependencies through public APIs are a normal part of a modular monolith. The goal is intentional, directional dependencies honoring contracts.
+- **Treating named-interface coverage as an absolute score:** root API packages are also valid public contracts. Named interfaces help when a module has distinct API groups to differentiate.
+- **Measuring only once:** a single snapshot shows no trend. Keep history to verify whether new violations are addressed and whether the graph stabilizes across changes.
+- **Inconsistent counting:** if one run counts edges per module pair and another counts per class dependency, the metrics cannot be compared directly.
 
-### 9. Quy trình cải thiện theo vòng lặp
+### 9. Iterative improvement workflow
 
 ```mermaid
 flowchart TD
-    A[Phân tích ApplicationModules] --> B[Thu thập violation và dependency graph]
-    B --> C[So sánh với baseline]
-    C --> D[Chọn một nhóm violation hoặc một module]
-    D --> E[Refactor API và dependency]
-    E --> F[Chạy lại verify và sinh graph]
-    F --> G{Violation mới?}
-    G -->|Có| H[Điều tra regression và sửa]
+    A[Analyze ApplicationModules] --> B[Collect violations and dependency graph]
+    B --> C[Compare against baseline]
+    C --> D[Pick one violation group or module]
+    D --> E[Refactor APIs and dependencies]
+    E --> F[Re-run verify and generate graph]
+    F --> G{New violations?}
+    G -->|Yes| H[Investigate regression and fix]
     H --> F
-    G -->|Không| I[Cập nhật báo cáo và baseline đã review]
+    G -->|No| I[Update report and reviewed baseline]
     I --> D
 ```
 
-Mỗi vòng nên có phạm vi nhỏ, chẳng hạn xử lý toàn bộ truy cập package nội bộ của `orders` tới `inventory`. Khi hoàn tất, cập nhật số liệu và sơ đồ để nhóm thấy kết quả. Cách làm này giúp quá trình chuyển đổi legacy có thể đo lường, review được và tránh những đợt refactor lớn không rõ tác động.
+Keep each iteration narrowly scoped, such as resolving all `orders` accesses into `inventory`'s internal packages. When complete, update metrics and diagrams so the team sees tangible progress. This makes legacy migration measurable, reviewable, and avoids massive refactors with unclear impact.
 
-### Checklist đánh giá tiến bộ
+### Progress assessment checklist
 
-- [ ] Baseline được gắn với commit, phiên bản công cụ và detection strategy.
-- [ ] Violation được phân loại và có fingerprint ổn định.
-- [ ] Báo cáo tách occurrence count khỏi unique violation count.
-- [ ] Violation mới không bị che bởi baseline cũ.
-- [ ] PlantUML được sinh từ cùng mô hình và lưu làm artifact.
-- [ ] Quy ước đếm node, edge, cycle và density không đổi giữa các lần đo.
-- [ ] Graph được review về ý nghĩa nghiệp vụ, API và chiều phụ thuộc.
-- [ ] Mỗi lần đo có ghi chú về module được tách, dependency được loại bỏ và vấn đề còn tồn tại.
+- [ ] Baseline is tied to a commit, tool version, and detection strategy.
+- [ ] Violations are categorized and have stable fingerprints.
+- [ ] Reports separate occurrence counts from unique violation counts.
+- [ ] New violations are never masked by the legacy baseline.
+- [ ] PlantUML is generated from the same model and saved as an artifact.
+- [ ] Counting conventions for nodes, edges, cycles, and density stay consistent across runs.
+- [ ] Graphs are reviewed for business meaning, APIs, and dependency direction.
+- [ ] Each measurement notes split modules, removed dependencies, and remaining issues.
 
-Đo tiến bộ bằng violation và graph giúp nhóm biến modularization từ một mục tiêu trừu tượng thành chuỗi thay đổi có bằng chứng. Số violation cho biết quy tắc nào còn bị phá vỡ; graph cho biết các module đang liên hệ với nhau ra sao. Khi giữ cách đo nhất quán và giải thích được từng thay đổi, nhóm có thể giảm nợ kiến trúc từng bước mà vẫn bảo toàn khả năng phát triển của hệ thống legacy.
+Measuring progress with violations and graphs turns modularization from an abstract goal into an evidence-driven series of changes. Violation counts show which rules are still broken; the graph shows how modules relate to one another. By keeping measurements consistent and explaining each change, the team can pay down architectural debt step by step while preserving the legacy system's ability to evolve.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html)

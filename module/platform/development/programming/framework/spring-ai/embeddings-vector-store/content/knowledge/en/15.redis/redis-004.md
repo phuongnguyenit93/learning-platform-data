@@ -1,65 +1,65 @@
-# Khai báo trường metadata phù hợp với nhu cầu lọc
+# Declaring Metadata Fields to Match Filtering Needs
 
-Một Document trong Spring AI có nội dung, embedding và metadata. Metadata giúp ứng dụng giới hạn kết quả tìm kiếm theo tenant, loại tài liệu, ngôn ngữ, trạng thái hoặc thời gian. Khi dùng RedisVectorStore, việc thêm một key vào metadata của Document chưa đủ để key đó có thể tham gia mọi kiểu truy vấn. Redis Search cần biết trường nào được lập chỉ mục và trường đó có kiểu dữ liệu gì.
+A Document in Spring AI has content, an embedding, and metadata. Metadata helps an application restrict search results by tenant, document type, language, status, or time. When using RedisVectorStore, adding a key to a Document's metadata is not enough for that key to participate in every type of query. Redis Search needs to know which fields are indexed and what data type each field has.
 
-Spring AI cho phép khai báo các trường metadata qua RedisVectorStore.MetadataField. Ba kiểu chính là TAG, NUMERIC và TEXT. Chọn đúng kiểu giúp Redis tạo schema phù hợp với phép lọc: TAG cho giá trị phân loại và so khớp nhãn, NUMERIC cho số và khoảng giá trị, TEXT cho nội dung cần tìm kiếm toàn văn. Khai báo trường phải dựa trên cách ứng dụng truy vấn dữ liệu, không chỉ dựa trên kiểu Java của giá trị.
+Spring AI lets you declare metadata fields via RedisVectorStore.MetadataField. The three main types are TAG, NUMERIC, and TEXT. Choosing the right type enables Redis to create a schema suited to your filtering operations: TAG for categorical values and label matching, NUMERIC for numbers and value ranges, and TEXT for content requiring full-text search. Field declarations should be based on how the application queries the data, not solely on the Java type of the value.
 
-## 1. Metadata được lưu và được lập chỉ mục là hai việc khác nhau
+## 1. Storing metadata and indexing it are two different things
 
-Giả sử ứng dụng lưu một Document:
+Suppose the application stores a Document:
 
 ~~~java
 Document document = new Document(
-    "Chính sách hoàn tiền áp dụng trong vòng bảy ngày.",
+    "The refund policy applies within seven days.",
     Map.of(
         "tenantId", "tenant-a",
         "documentType", "policy",
         "language", "vi",
         "year", 2025,
-        "description", "Chính sách đổi trả và hoàn tiền"
+        "description", "Return and refund policy"
     )
 );
 ~~~
 
-Các key trên là metadata đi kèm Document. RedisVectorStore có thể lưu các giá trị metadata đó cùng nội dung và vector. Tuy nhiên, để dùng một trường trong filter expression, trường đó phải được khai báo trong metadata schema với kiểu Redis Search phù hợp.
+The keys above are metadata attached to the Document. RedisVectorStore can store those metadata values alongside the content and vector. However, to use a field in a filter expression, that field must be declared in the metadata schema with the appropriate Redis Search type.
 
-Có hai khái niệm cần phân biệt:
+There are two distinct concepts:
 
-- **Metadata được lưu:** các key/value được ghi cùng Document trong Redis.
-- **Metadata field được khai báo:** trường được đăng ký trong schema của Redis Search để lập chỉ mục, lọc hoặc tìm kiếm theo kiểu tương ứng.
+- **Stored metadata:** the key/value pairs written alongside the Document in Redis.
+- **Declared metadata field:** a field registered in the Redis Search schema to be indexed, filtered, or searched according to its corresponding type.
 
-Theo tài liệu RedisVectorStore, Redis có thể lưu mọi metadata key được ghi, nhưng kết quả tìm kiếm chỉ trả về những trường đã khai báo trong metadataFields. Vì vậy, cần khai báo cả trường dùng trong filter và trường mà ứng dụng cần đọc lại từ kết quả. Nếu bỏ sót, metadata có thể tồn tại trong JSON nhưng không xuất hiện trong Document trả về từ truy vấn.
+According to the RedisVectorStore documentation, Redis may store every metadata key written, but search results only return fields declared in metadataFields. Therefore, you must declare both the fields used in filters and the fields the application needs to read back from results. If omitted, metadata may exist in JSON without appearing in Documents returned from queries.
 
-## 2. Ba kiểu MetadataField của RedisVectorStore
+## 2. The three MetadataField types in RedisVectorStore
 
-Spring AI ánh xạ metadata field sang các kiểu trường Redis Search:
+Spring AI maps metadata fields to Redis Search field types:
 
-| Kiểu Spring AI | Kiểu Redis Search | Dùng cho | Ví dụ |
+| Spring AI type | Redis Search type | Used for | Examples |
 |---|---|---|---|
-| MetadataField.tag(name) | TAG | Nhãn, danh mục, mã định danh, giá trị phân loại và lọc khớp | tenantId, language, documentType, status |
-| MetadataField.numeric(name) | NUMERIC | Số, thứ tự, điểm, thời gian dạng số và truy vấn theo khoảng | year, pageNumber, priority, publishedAtEpoch |
-| MetadataField.text(name) | TEXT | Văn bản cần tìm kiếm toàn văn theo từ hoặc cụm từ | title, description, summary |
+| MetadataField.tag(name) | TAG | Labels, categories, identifiers, categorical values, and exact matching | tenantId, language, documentType, status |
+| MetadataField.numeric(name) | NUMERIC | Numbers, ordering, scores, numeric timestamps, and range queries | year, pageNumber, priority, publishedAtEpoch |
+| MetadataField.text(name) | TEXT | Text needing full-text search by words or phrases | title, description, summary |
 
-Chọn kiểu theo phép truy vấn mong muốn:
+Choose the type according to the desired query operation:
 
-- Nếu cần lọc chính xác theo nhãn hoặc dùng điều kiện in, ưu tiên TAG.
-- Nếu cần so sánh lớn hơn, nhỏ hơn hoặc nằm trong khoảng, dùng NUMERIC.
-- Nếu cần tìm từ và cụm từ bên trong nội dung văn bản, dùng TEXT.
+- If you need exact label filtering or `in` conditions, prefer TAG.
+- If you need greater-than, less-than, or range comparisons, use NUMERIC.
+- If you need to search words and phrases inside text content, use TEXT.
 
-Không dùng TEXT chỉ vì giá trị Java là String. Hầu hết metadata phân loại như tenant, language, status hoặc documentType là chuỗi nhưng nên khai báo TAG vì ứng dụng cần lọc theo giá trị nhãn. Ngược lại, không khai báo một đoạn mô tả dài thành TAG nếu mục tiêu là tìm kiếm từ trong đoạn văn đó.
+Do not use TEXT simply because the Java value is a String. Most categorical metadata such as tenant, language, status, or documentType are strings, yet they should be declared as TAG because the application filters by label values. Conversely, do not declare a long description paragraph as TAG if the goal is searching for words within that text.
 
-## 3. Chọn TAG cho dữ liệu phân loại
+## 3. Choosing TAG for categorical data
 
-TAG phù hợp với giá trị có tập nhãn hoặc mã mà ứng dụng muốn so khớp. Những trường thường gặp:
+TAG fits values with a set of labels or codes that the application wants to match. Common fields include:
 
-- tenantId: giới hạn dữ liệu theo tenant.
+- tenantId: restricts data by tenant.
 - documentType: policy, faq, manual, technical-guide.
 - language: vi, en, ja.
 - status: active, draft, archived.
 - department: sales, finance, engineering.
-- productCode: mã sản phẩm nếu cần khớp chính xác.
+- productCode: product code when exact matching is needed.
 
-Ví dụ khai báo:
+Example declarations:
 
 ~~~java
 RedisVectorStore.MetadataField.tag("tenantId");
@@ -68,21 +68,21 @@ RedisVectorStore.MetadataField.tag("language");
 RedisVectorStore.MetadataField.tag("status");
 ~~~
 
-Một filter có thể yêu cầu một giá trị:
+A filter can require a single value:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-    .query("Điều kiện hoàn tiền là gì?")
+    .query("What are the refund conditions?")
     .topK(5)
     .filterExpression("tenantId == 'tenant-a' && status == 'active'")
     .build();
 ~~~
 
-Hoặc chấp nhận một trong nhiều nhãn:
+Or accept one of multiple labels:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-    .query("Tài liệu hướng dẫn cho khách hàng")
+    .query("Customer guide documents")
     .topK(5)
     .filterExpression(
         "documentType in ['faq', 'manual'] && language == 'vi'"
@@ -90,21 +90,21 @@ SearchRequest request = SearchRequest.builder()
     .build();
 ~~~
 
-Tên field trong filter phải trùng với tên đã khai báo. Giá trị nhãn cần được chuẩn hóa thống nhất khi ingest, ví dụ không lưu cùng một trạng thái dưới các dạng active, ACTIVE và enabled nếu chúng biểu diễn cùng một ý nghĩa nghiệp vụ.
+The field name in the filter must match the declared name. Label values should be normalized consistently during ingestion—for example, do not store the same status as active, ACTIVE, and enabled if they represent the same business meaning.
 
-Với mã định danh có ký tự đặc biệt hoặc định dạng phức tạp, hãy kiểm tra quy tắc escape và phân tích TAG của phiên bản Redis Search đang chạy. Không ghép trực tiếp chuỗi filter từ input chưa tin cậy.
+For identifiers containing special characters or complex formats, check the escaping and TAG parsing rules of the running Redis Search version. Do not concatenate filter strings directly from untrusted input.
 
-## 4. Chọn NUMERIC cho số và khoảng giá trị
+## 4. Choosing NUMERIC for numbers and value ranges
 
-NUMERIC phù hợp khi ứng dụng cần so sánh số thay vì khớp một nhãn:
+NUMERIC is appropriate when the application needs numeric comparisons instead of label matching:
 
-- Năm phát hành hoặc năm hiệu lực.
-- Số trang, số phiên bản dạng số hoặc thứ tự ưu tiên.
-- Điểm xếp hạng do nghiệp vụ định nghĩa.
-- Thời điểm xuất bản lưu dưới dạng epoch.
-- Số lượng, giá trị hoặc ngưỡng nghiệp vụ.
+- Publication year or effective year.
+- Page number, numeric version number, or priority order.
+- Business-defined ranking score.
+- Publication timestamp stored as an epoch number.
+- Business quantities, values, or thresholds.
 
-Ví dụ khai báo:
+Example declarations:
 
 ~~~java
 RedisVectorStore.MetadataField.numeric("year");
@@ -112,53 +112,53 @@ RedisVectorStore.MetadataField.numeric("pageNumber");
 RedisVectorStore.MetadataField.numeric("publishedAtEpoch");
 ~~~
 
-Filter theo một khoảng năm:
+Filtering by a year range:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-    .query("Quy định bảo hành")
+    .query("Warranty regulations")
     .topK(10)
     .filterExpression("year >= 2023 && year <= 2025")
     .build();
 ~~~
 
-Filter theo thời điểm:
+Filtering by timestamp:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-    .query("Chính sách đang có hiệu lực")
+    .query("Currently effective policies")
     .topK(10)
     .filterExpression("publishedAtEpoch >= 1764547200")
     .build();
 ~~~
 
-Ví dụ epoch chỉ minh họa cách biểu diễn thời gian dưới dạng số; ứng dụng phải chuyển ngày giờ theo cùng một quy ước múi giờ và đơn vị, chẳng hạn epoch seconds hoặc epoch milliseconds. Không trộn hai đơn vị trong cùng một field vì điều kiện khoảng sẽ cho kết quả sai.
+The epoch example only illustrates representing time as a number; the application must convert dates and times using a consistent timezone and unit convention, such as epoch seconds or epoch milliseconds. Do not mix two units in the same field because range conditions will return incorrect results.
 
-Các toán tử thường dùng với NUMERIC gồm so sánh bằng, lớn hơn, lớn hơn hoặc bằng, nhỏ hơn, nhỏ hơn hoặc bằng và kết hợp điều kiện khoảng. Cú pháp filter expression cụ thể cần phù hợp với phiên bản Spring AI.
+Common operators with NUMERIC include equality, greater than, greater than or equal to, less than, less than or equal to, and combined range conditions. Specific filter expression syntax must match the Spring AI version.
 
-## 5. Chọn TEXT cho trường cần tìm kiếm toàn văn
+## 5. Choosing TEXT for fields needing full-text search
 
-TEXT dành cho nội dung mà người dùng cần tìm theo từ hoặc cụm từ. Ví dụ:
+TEXT is intended for content that users search by words or phrases. Examples:
 
-- title: tiêu đề tài liệu.
-- description: mô tả ngắn.
-- summary: phần tóm tắt.
-- keywordsText: trường văn bản chứa các cụm từ tìm kiếm.
+- title: document title.
+- description: short description.
+- summary: summary section.
+- keywordsText: text field containing search phrases.
 
-Khai báo:
+Declarations:
 
 ~~~java
 RedisVectorStore.MetadataField.text("title");
 RedisVectorStore.MetadataField.text("description");
 ~~~
 
-TEXT phù hợp với full-text search của Redis Query Engine. Cơ chế này dựa trên phân tích từ và scoring văn bản; nó khác với TAG là lọc nhãn nguyên vẹn và khác với NUMERIC là so sánh số. Tìm kiếm toàn văn có thể chịu ảnh hưởng của tokenizer, stopwords, stemming hoặc cấu hình ngôn ngữ của Redis Search. Cần thử với ngôn ngữ và dữ liệu thực tế, đặc biệt khi tìm tiếng Việt có dấu, tên riêng, mã kỹ thuật hoặc cụm từ ngắn.
+TEXT fits Redis Query Engine's full-text search. This mechanism relies on word tokenization and text scoring; it differs from TAG, which filters intact labels, and from NUMERIC, which compares numbers. Full-text search can be affected by tokenizers, stopwords, stemming, or Redis Search language settings. Test with real language and data, especially when searching accented Vietnamese text, proper names, technical codes, or short phrases.
 
-Không nên dùng TEXT cho mọi chuỗi metadata. Ví dụ, tenantId và status thường không cần phân tích từ; khai báo chúng là TAG giúp biểu diễn đúng ý nghĩa lọc theo nhãn.
+Do not use TEXT for every string metadata entry. For example, tenantId and status usually do not need word tokenization; declaring them as TAG accurately expresses label-based filtering.
 
-## 6. Khai báo metadata fields bằng Spring Boot bean
+## 6. Declaring metadata fields with a Spring Boot bean
 
-Với auto-configuration của Spring AI, có thể cung cấp một bean List<RedisVectorStore.MetadataField>. Ví dụ:
+With Spring AI auto-configuration, you can provide a `List<RedisVectorStore.MetadataField>` bean. Example:
 
 ~~~java
 import java.util.List;
@@ -186,9 +186,9 @@ public class RedisVectorMetadataConfiguration {
 }
 ~~~
 
-Spring AI sử dụng danh sách này để tạo schema Redis tương ứng khi khởi tạo index. Bean cần được đăng ký trong application context trước khi RedisVectorStore tạo schema.
+Spring AI uses this list to create the corresponding Redis schema when initializing the index. The bean must be registered in the application context before RedisVectorStore creates the schema.
 
-Nếu cấu hình RedisVectorStore thủ công bằng builder, truyền các field tương tự vào metadataFields(...):
+If configuring RedisVectorStore manually with the builder, pass the same fields to metadataFields(...):
 
 ~~~java
 RedisVectorStore vectorStore = RedisVectorStore.builder(redisClient, embeddingModel)
@@ -204,16 +204,16 @@ RedisVectorStore vectorStore = RedisVectorStore.builder(redisClient, embeddingMo
     .build();
 ~~~
 
-Đây là hai cách cấu hình thay thế nhau: auto-configuration qua bean hoặc builder thủ công. Không cần tạo hai RedisVectorStore chỉ để khai báo cùng một schema. Chữ ký builder và kiểu Redis client có thể khác giữa các phiên bản Spring AI; kiểm tra API đúng BOM của dự án.
+These are two alternative configuration approaches: auto-configuration via a bean or manual builder configuration. There is no need to create two RedisVectorStore instances just to declare the same schema. Builder signatures and Redis client types may vary across Spring AI versions; check the API matching your project's BOM.
 
-## 7. Kết hợp metadata field với filter expression
+## 7. Combining metadata fields with filter expressions
 
-Khi các trường đã được khai báo, có thể dùng filter expression trong SearchRequest:
+Once the fields are declared, you can use filter expressions in SearchRequest:
 
 ~~~java
 List<Document> results = vectorStore.similaritySearch(
     SearchRequest.builder()
-        .query("Hướng dẫn sử dụng sản phẩm")
+        .query("Product user guide")
         .topK(5)
         .filterExpression(
             "tenantId == 'tenant-a' && " +
@@ -224,14 +224,14 @@ List<Document> results = vectorStore.similaritySearch(
 );
 ~~~
 
-Ví dụ này kết hợp:
+This example combines:
 
-- TAG tenantId để giới hạn tenant.
-- TAG documentType để chọn một trong các loại tài liệu.
-- NUMERIC year để giới hạn thời gian.
-- TAG status để chỉ lấy tài liệu đang hoạt động.
+- TAG tenantId to scope the tenant.
+- TAG documentType to select one of the document types.
+- NUMERIC year to restrict the time period.
+- TAG status to retrieve only active documents.
 
-Spring AI chuyển biểu thức filter portable thành cú pháp truy vấn riêng của Redis. Ví dụ:
+Spring AI translates the portable filter expression into Redis-specific query syntax. Example:
 
 ~~~text
 Filter expression:
@@ -241,51 +241,51 @@ Redis Search expression:
 @country:{UK | NL} @year:[2020 inf]
 ~~~
 
-Ứng dụng nên sử dụng filter expression ở abstraction Spring AI thay vì tự ghép Redis query string trong logic nghiệp vụ. Cách này giữ logic truy vấn dễ đọc và giảm phụ thuộc vào cú pháp Redis riêng, dù vẫn cần kiểm tra các toán tử mà backend hỗ trợ.
+Applications should use filter expressions at the Spring AI abstraction layer rather than assembling Redis query strings directly in business logic. This keeps query logic readable and reduces coupling to Redis-specific syntax, though you still need to check which operators the backend supports.
 
-## 8. Mỗi field chỉ khai báo một kiểu phù hợp
+## 8. Declare only one appropriate type per field
 
-Một metadata key nên có một ý nghĩa và kiểu dữ liệu ổn định. Không dùng cùng field year khi Document này lưu số 2024 nhưng Document khác lại lưu chuỗi unknown. Không dùng field status lúc lưu chuỗi active, lúc lưu boolean true, rồi kỳ vọng một schema TAG duy nhất diễn giải mọi giá trị nhất quán.
+A metadata key should have a stable meaning and data type. Do not use the same year field where one Document stores the number 2024 and another stores the string unknown. Do not use the status field sometimes storing the string active and sometimes storing the boolean true, expecting a single TAG schema to interpret every value consistently.
 
-Gợi ý chuẩn hóa:
+Normalization suggestions:
 
-| Dữ liệu nghiệp vụ | Kiểu metadata nên lưu | Field Redis |
+| Business data | Metadata type to store | Redis field |
 |---|---|---|
-| Tenant ID | Chuỗi mã | TAG |
-| Document type | Chuỗi nhãn | TAG |
-| Language | Mã ngôn ngữ | TAG |
-| Active status | Chuỗi active/inactive | TAG |
-| Boolean đã phê duyệt | Chuỗi true/false nếu dùng lọc nhãn | TAG |
-| Năm | Số nguyên | NUMERIC |
-| Thời điểm epoch | Số nguyên theo một đơn vị thống nhất | NUMERIC |
-| Tiêu đề tìm theo từ | Chuỗi văn bản | TEXT |
-| Mô tả tìm theo từ | Chuỗi văn bản | TEXT |
+| Tenant ID | Code string | TAG |
+| Document type | Label string | TAG |
+| Language | Language code | TAG |
+| Active status | active/inactive string | TAG |
+| Approved boolean | true/false string if used for label filtering | TAG |
+| Year | Integer | NUMERIC |
+| Epoch timestamp | Integer in a consistent unit | NUMERIC |
+| Title searched by word | Text string | TEXT |
+| Description searched by word | Text string | TEXT |
 
-Nếu ngày giờ được lưu thành ISO-8601 string, không thể dùng phép so sánh số của NUMERIC trực tiếp. Nếu cần lọc khoảng thời gian, nên chuyển sang epoch seconds hoặc milliseconds theo quy ước rõ ràng và khai báo NUMERIC.
+If dates and times are stored as ISO-8601 strings, NUMERIC comparisons cannot be used directly. If time-range filtering is needed, convert them to epoch seconds or milliseconds following an explicit convention and declare NUMERIC.
 
-Với metadata là danh sách hoặc object lồng nhau, cần xác định cách chuyển thành các field phẳng có kiểu rõ ràng. Không giả định RedisVectorStore sẽ tự suy ra đúng schema từ mọi cấu trúc Java tùy ý.
+For metadata that is a list or nested object, determine how to flatten it into explicitly typed fields. Do not assume RedisVectorStore will automatically infer the right schema from any arbitrary Java structure.
 
-## 9. Chỉ khai báo những trường có mục đích truy vấn
+## 9. Declare only fields needed for querying
 
-Metadata field được khai báo có thể làm tăng kích thước schema và chi phí lập chỉ mục. Hãy chọn trường dựa trên truy vấn dự kiến:
+Declared metadata fields can increase schema size and indexing overhead. Select fields based on expected queries:
 
-| Câu hỏi nghiệp vụ | Field cần có | Kiểu |
+| Business question | Required field | Type |
 |---|---|---|
-| Chỉ tìm dữ liệu của tenant đang đăng nhập? | tenantId | TAG |
-| Chỉ tìm tài liệu hướng dẫn? | documentType | TAG |
-| Chỉ lấy tiếng Việt? | language | TAG |
-| Chỉ lấy tài liệu đã phê duyệt? | status | TAG |
-| Lấy tài liệu phát hành từ năm 2024? | year | NUMERIC |
-| Tìm tài liệu có tiêu đề chứa cụm từ? | title | TEXT |
-| Tìm theo từ trong phần mô tả? | description | TEXT |
+| Search only data of the logged-in tenant? | tenantId | TAG |
+| Search only guide documents? | documentType | TAG |
+| Retrieve only Vietnamese content? | language | TAG |
+| Retrieve only approved documents? | status | TAG |
+| Retrieve documents published from 2024 onward? | year | NUMERIC |
+| Find documents whose title contains a phrase? | title | TEXT |
+| Search by words in the description? | description | TEXT |
 
-Không cần khai báo mọi metadata field chỉ vì chúng đang được lưu. Các trường chỉ dùng để hiển thị hoặc truy vết có thể được lưu mà không nhất thiết phải lập chỉ mục tìm kiếm, tùy yêu cầu trả metadata của RedisVectorStore. Ngược lại, nếu ứng dụng cần field đó xuất hiện trong Document kết quả, phải khai báo theo hành vi của integration.
+You do not need to declare every metadata field just because it is being stored. Fields used only for display or tracing can be stored without necessarily being search-indexed, depending on RedisVectorStore's metadata return behavior. Conversely, if the application needs that field to appear in the resulting Document, it must be declared according to the integration's behavior.
 
-## 10. Lưu ý: field được ghi nhưng không được trả về
+## 10. Note: fields written but not returned
 
-Một điểm dễ gây nhầm lẫn là Document đã lưu metadata thành công nhưng kết quả similarity search không có một số key. RedisVectorStore có thể lưu tất cả metadata key được ghi, nhưng chỉ trả về các field đã khai báo trong metadataFields.
+A common point of confusion is when a Document stores metadata successfully, yet similarity search results omit some keys. RedisVectorStore may store all written metadata keys, but only returns fields declared in metadataFields.
 
-Ví dụ Document có:
+For example, a Document has:
 
 ~~~text
 tenantId = tenant-a
@@ -295,134 +295,134 @@ sourceUri = docs/refund.md
 internalBatchId = batch-2026-01
 ~~~
 
-Nếu chỉ khai báo tenantId và documentType, kết quả tìm kiếm có thể không chứa language, sourceUri hoặc internalBatchId. Nếu ứng dụng cần đọc lại sourceUri để hiển thị nguồn, hãy khai báo field này bằng kiểu phù hợp, thường là TAG nếu chỉ dùng như một nhãn/định danh hoặc TEXT nếu cần tìm toàn văn.
+If only tenantId and documentType are declared, search results might not include language, sourceUri, or internalBatchId. If the application needs to read back sourceUri to display the source, declare this field with an appropriate type, typically TAG if used merely as a label/identifier or TEXT if full-text search is needed.
 
-Tài liệu Spring AI cũng nêu rằng RedisVectorStore phát cảnh báo khi lần đầu ghi Document có metadata field chưa khai báo. Cần đọc cảnh báo này trong log khi phát triển và kiểm thử; đừng bỏ qua nếu ứng dụng dự kiến dùng trường đó trong filter hoặc kết quả trả về.
+Spring AI documentation also notes that RedisVectorStore logs a warning the first time a Document is written with an undeclared metadata field. Watch for this warning in logs during development and testing; do not ignore it if the application expects to use that field in filters or returned results.
 
-## 11. Thay đổi metadata schema sau khi index đã tồn tại
+## 11. Changing the metadata schema after the index already exists
 
-Khai báo thêm field trong code không đồng nghĩa index hiện có tự động được cập nhật. Schema Redis Search được tạo khi khởi tạo index. Nếu index đã tồn tại và ứng dụng bổ sung metadata field mới, cần có quy trình thay đổi schema tương ứng.
+Declaring an additional field in code does not automatically update an existing index. The Redis Search schema is created when the index is initialized. If the index already exists and the application adds a new metadata field, a corresponding schema change procedure is required.
 
-Tài liệu RedisVectorStore lưu ý rằng thêm field vào store đang dùng index có sẵn đòi hỏi tạo lại index. Vì vậy:
+The RedisVectorStore documentation notes that adding fields to a store using an existing index requires recreating the index. Therefore:
 
-1. Xác định field mới, kiểu dữ liệu và các truy vấn sẽ sử dụng.
-2. Kiểm tra dữ liệu cũ đã có giá trị cho field đó hay chưa.
-3. Lập kế hoạch tạo lại index hoặc migration phù hợp với backend.
-4. Bảo đảm dữ liệu Document và vector được giữ lại hoặc có thể tái tạo.
-5. Tạo schema mới với đầy đủ metadata fields.
-6. Xác minh filter và metadata trả về.
-7. Chuyển ứng dụng sang index mới sau khi kiểm thử.
+1. Identify the new field, its data type, and the queries that will use it.
+2. Check whether existing data already has values for that field.
+3. Plan index recreation or migration appropriate to the backend.
+4. Ensure Document data and vectors are preserved or can be regenerated.
+5. Create the new schema with all required metadata fields.
+6. Verify filters and returned metadata.
+7. Switch the application to the new index after testing.
 
-Trong local, có thể bật initialize-schema: true để thử nghiệm tự tạo schema. Trong production, không xóa index hoặc dữ liệu đang phục vụ chỉ để thử một field mới. Cần backup, kế hoạch migration và phương án rollback. initialize-schema mặc định là false trong cấu hình được tài liệu hóa; chỉ bật tự khởi tạo khi môi trường và quyền triển khai cho phép.
+Locally, you can enable initialize-schema: true to test automatic schema creation. In production, do not drop live indexes or serving data just to test a new field. Have backups, a migration plan, and a rollback strategy. initialize-schema defaults to false in the documented configuration; only enable auto-initialization when the environment and deployment permissions allow.
 
-## 12. Bảo vệ tenant và dữ liệu nhạy cảm trong metadata
+## 12. Protecting tenants and sensitive data in metadata
 
-Metadata filter thường được dùng để phân tách tenant và quyền truy cập. Đây là phần quan trọng của thiết kế bảo mật:
+Metadata filters are often used to isolate tenants and access permissions. This is a critical part of security design:
 
-- tenantId nên là TAG để lọc theo tenant chính xác.
-- Giá trị tenant phải lấy từ principal hoặc security context đã xác thực.
-- Không nhận trực tiếp tenantId từ query parameter rồi dùng làm căn cứ phân quyền.
-- Filter tenant phải được áp dụng ở mọi truy vấn có truy cập dữ liệu đa tenant.
-- Không khai báo hoặc trả về metadata nhạy cảm nếu ứng dụng không cần.
-- Không đưa password, token, API key hoặc bí mật vào metadata.
-- Kiểm tra quyền ở tầng ứng dụng trước khi trả nội dung và nguồn tài liệu.
+- tenantId should be TAG for exact tenant filtering.
+- The tenant value must come from an authenticated principal or security context.
+- Never accept tenantId directly from a query parameter to use as an authorization basis.
+- The tenant filter must be applied to every query accessing multi-tenant data.
+- Do not declare or return sensitive metadata if the application does not need it.
+- Never put passwords, tokens, API keys, or secrets into metadata.
+- Verify permissions at the application layer before returning content and document sources.
 
-Metadata field chỉ tạo khả năng lọc và trả dữ liệu. Nó không tự tạo chính sách phân quyền. Một filter bị thiếu hoặc được xây dựng từ dữ liệu client có thể làm lộ nội dung giữa các tenant dù schema được khai báo đúng.
+Metadata fields only provide filtering and data return capabilities. They do not create an authorization policy on their own. A missing filter or one built from client-supplied data can leak content across tenants even when the schema is declared properly.
 
-## 13. Kiểm tra schema và filter trên Redis
+## 13. Checking schema and filters on Redis
 
-Sau khi khởi tạo RedisVectorStore, kiểm tra index có các field mong đợi. Có thể dùng Redis CLI:
+After initializing RedisVectorStore, verify that the index has the expected fields. You can use the Redis CLI:
 
 ~~~bash
 redis-cli FT.INFO spring-ai-index
 ~~~
 
-Tên index phải khớp index-name của ứng dụng. Trong thông tin index, kiểm tra các field metadata đã được tạo với đúng kiểu TAG, NUMERIC hoặc TEXT; đồng thời kiểm tra field vector và số chiều.
+The index name must match the application's index-name. In the index details, verify that the metadata fields were created with the right TAG, NUMERIC, or TEXT types; also verify the vector field and its dimensions.
 
-Thực hiện các truy vấn thử theo từng kiểu:
+Run test queries for each type:
 
-| Kiểu | Thử nghiệm | Kết quả cần xác nhận |
+| Type | Test | Expected result to verify |
 |---|---|---|
-| TAG | tenantId == 'tenant-a' | Chỉ trả tài liệu có tenant tương ứng |
-| TAG + IN | documentType in ['faq', 'manual'] | Chỉ trả các nhãn được yêu cầu |
-| NUMERIC | year >= 2024 | Không trả tài liệu có năm thấp hơn |
-| NUMERIC range | year >= 2022 && year <= 2025 | Kết quả nằm trong khoảng |
-| TEXT | Tìm từ hoặc cụm từ trên field TEXT qua API được hỗ trợ | Kết quả khớp nội dung toàn văn |
-| Kết hợp | Tenant + status + year | Tất cả điều kiện cùng được áp dụng |
+| TAG | tenantId == 'tenant-a' | Returns only documents belonging to that tenant |
+| TAG + IN | documentType in ['faq', 'manual'] | Returns only the requested labels |
+| NUMERIC | year >= 2024 | Does not return documents with earlier years |
+| NUMERIC range | year >= 2022 && year <= 2025 | Results fall within the range |
+| TEXT | Search words or phrases on a TEXT field via supported API | Results match full-text content |
+| Combined | Tenant + status + year | All conditions are applied together |
 
-Kiểm tra cả nội dung và metadata trả về. Một filter chạy thành công nhưng field không xuất hiện trong Document kết quả có thể cho thấy metadata field chưa được khai báo đầy đủ hoặc chưa được index như mong muốn.
+Check both content and returned metadata. A filter that executes successfully yet leaves a field missing from the returned Document may indicate that the metadata field was not completely declared or was not indexed as intended.
 
-## 14. Lỗi thường gặp khi khai báo metadata fields
+## 14. Common errors when declaring metadata fields
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Not allowed filter identifier name | Field dùng trong filter chưa khai báo | Thêm MetadataField đúng tên và kiểu |
-| Filter không khớp dù Document có metadata | Sai tên field, sai kiểu hoặc giá trị không chuẩn hóa | Đối chiếu schema, key và giá trị thực tế |
-| Không lọc được theo khoảng | Field số được khai báo sai kiểu | Dùng NUMERIC và lưu giá trị số |
-| Kết quả thiếu metadata key | Field chưa có trong metadataFields | Khai báo field cần trả về |
-| Log cảnh báo metadata field undeclared | Document mang key chưa khai báo | Kiểm tra key có cần filter/return hay không rồi bổ sung schema nếu cần |
-| Thêm field trong code nhưng index không đổi | Index cũ vẫn dùng schema đã tạo | Thực hiện migration/tạo lại index có kiểm soát |
-| Tìm kiếm TEXT không như mong đợi | Phân tích từ, stopwords hoặc cách token hóa | Kiểm tra cấu hình text search và dữ liệu thực |
-| Giá trị ngày lọc sai | Trộn epoch seconds, milliseconds hoặc chuỗi ngày | Chuẩn hóa đơn vị và kiểu trước khi ingest |
+| Not allowed filter identifier name | Field used in filter is undeclared | Add MetadataField with exact name and type |
+| Filter does not match despite Document having metadata | Wrong field name, wrong type, or unnormalized value | Cross-check schema, keys, and actual values |
+| Range filtering fails | Numeric field declared with wrong type | Use NUMERIC and store numeric values |
+| Results missing metadata key | Field not included in metadataFields | Declare fields that need to be returned |
+| Log warning: metadata field undeclared | Document carries an undeclared key | Check if key is needed for filtering/returning and add to schema if so |
+| Field added in code but index unchanged | Existing index still uses the previously created schema | Perform a controlled index migration/recreation |
+| TEXT search behaves unexpectedly | Word tokenization, stopwords, or tokenization rules | Check text search configuration and actual data |
+| Date filter evaluates wrongly | Mixing epoch seconds, milliseconds, or date strings | Normalize unit and type before ingestion |
 
-Khi filter báo identifier không được phép, không nên bỏ điều kiện lọc để làm truy vấn chạy được. Đặc biệt với tenantId và access scope, cần sửa schema và giữ nguyên kiểm soát quyền.
+When a filter reports an identifier is not allowed, do not remove the filter condition just to make the query run. Especially for tenantId and access scope, fix the schema and keep access control intact.
 
-## 15. Quy trình thiết kế metadata field
+## 15. Metadata field design workflow
 
-Một quy trình thiết kế có thể thực hiện theo thứ tự:
+A design workflow can follow this order:
 
-1. Liệt kê các câu hỏi truy vấn và điều kiện nghiệp vụ cần hỗ trợ.
-2. Xác định metadata key nào tham gia lọc, key nào chỉ cần trả về hoặc truy vết.
-3. Chọn kiểu TAG, NUMERIC hoặc TEXT theo phép truy vấn.
-4. Chuẩn hóa tên field, kiểu dữ liệu và quy tắc giá trị khi ingest.
-5. Khai báo List<RedisVectorStore.MetadataField> trong Spring configuration hoặc builder.
-6. Khởi tạo schema trong môi trường phù hợp.
-7. Ghi Document mẫu và chạy filter expression cho từng kiểu.
-8. Kiểm tra metadata trả về, cảnh báo undeclared field và thông tin index.
-9. Khi thay schema, thực hiện migration có backup và rollback.
-10. Đánh giá lại hiệu năng khi số lượng field và dữ liệu tăng.
+1. List the query questions and business conditions to support.
+2. Identify which metadata keys participate in filtering and which are only for returning or tracing.
+3. Choose TAG, NUMERIC, or TEXT based on query operations.
+4. Standardize field names, data types, and value rules at ingestion time.
+5. Declare List<RedisVectorStore.MetadataField> in Spring configuration or the builder.
+6. Initialize the schema in an appropriate environment.
+7. Write sample Documents and run filter expressions for each type.
+8. Inspect returned metadata, undeclared field warnings, and index info.
+9. When changing the schema, perform migration with backup and rollback.
+10. Re-evaluate performance as field count and data volume grow.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Liệt kê nhu cầu truy vấn"] --> B["Chọn metadata key"]
-    B --> C{"Kiểu truy vấn?"}
-    C -->|Nhãn / khớp chính xác| D["TAG"]
-    C -->|So sánh / khoảng số| E["NUMERIC"]
-    C -->|Tìm toàn văn| F["TEXT"]
-    D --> G["Khai báo MetadataField"]
+    A["List query requirements"] --> B["Select metadata keys"]
+    B --> C{"Query type?"}
+    C -->|Labels / exact match| D["TAG"]
+    C -->|Comparison / numeric range| E["NUMERIC"]
+    C -->|Full-text search| F["TEXT"]
+    D --> G["Declare MetadataField"]
     E --> G
     F --> G
-    G --> H["Tạo hoặc migration Redis Search index"]
-    H --> I["Ghi Document mẫu"]
-    I --> J["Kiểm tra filter và metadata trả về"]
-    J --> K{"Schema đúng nhu cầu?"}
-    K -->|Không| B
-    K -->|Có| L["Đưa cấu hình vào pipeline ingest"]
+    G --> H["Create or migrate Redis Search index"]
+    H --> I["Write sample Documents"]
+    I --> J["Verify filters and returned metadata"]
+    J --> K{"Schema fits requirements?"}
+    K -->|No| B
+    K -->|Yes| L["Deploy configuration into ingestion pipeline"]
 ~~~
 
-## 16. Nguyên tắc áp dụng với Spring AI RedisVectorStore
+## 16. Guiding principles for Spring AI RedisVectorStore
 
-Khi khai báo metadata fields, hãy áp dụng:
+When declaring metadata fields, apply these principles:
 
-1. Dựa vào nhu cầu filter và truy vấn để chọn field, không khai báo tùy tiện.
-2. Dùng TAG cho tenant, loại tài liệu, ngôn ngữ, trạng thái và nhãn phân loại.
-3. Dùng NUMERIC cho năm, số lượng, điểm và timestamp đã chuẩn hóa.
-4. Dùng TEXT cho tiêu đề, mô tả hoặc nội dung cần tìm kiếm toàn văn.
-5. Khai báo mọi field xuất hiện trong filter expression.
-6. Khai báo cả metadata field cần đọc lại trong kết quả similarity search.
-7. Chuẩn hóa tên, kiểu và giá trị metadata ngay từ bước ingest.
-8. Không giả định thêm field vào code sẽ tự cập nhật index hiện có.
-9. Quản lý thay đổi schema bằng migration có backup và xác minh.
-10. Tạo filter tenant từ ngữ cảnh xác thực ở phía máy chủ; metadata schema không thay thế phân quyền.
+1. Choose fields based on filtering and querying needs, not arbitrarily.
+2. Use TAG for tenant, document type, language, status, and categorical labels.
+3. Use NUMERIC for years, quantities, scores, and normalized timestamps.
+4. Use TEXT for titles, descriptions, or content requiring full-text search.
+5. Declare every field appearing in filter expressions.
+6. Also declare metadata fields that need to be read back in similarity search results.
+7. Standardize metadata names, types, and values starting at ingestion.
+8. Do not assume adding a field in code automatically updates an existing index.
+9. Manage schema changes via migration with backup and verification.
+10. Build tenant filters from server-side authentication context; metadata schemas do not replace authorization.
 
-Trong Spring AI, RedisVectorStore.MetadataField nối cấu trúc metadata của Document với schema tìm kiếm của Redis. Khi mỗi field được khai báo đúng kiểu và đúng mục đích, ứng dụng có thể lọc dữ liệu theo nhãn, khoảng số hoặc nội dung văn bản, đồng thời nhận lại những metadata cần thiết để hiển thị và truy vết kết quả.
+In Spring AI, RedisVectorStore.MetadataField bridges a Document's metadata structure with Redis's search schema. When each field is declared with the right type and purpose, the application can filter data by labels, numeric ranges, or text content while receiving the metadata needed to display and trace results.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Redis Vector Store Reference](https://docs.spring.io/spring-ai/reference/api/vectordbs/redis.html)
 - [Redis Search and Query](https://redis.io/docs/latest/develop/ai/search-and-query/)
 - [Redis Vector Search](https://redis.io/docs/latest/develop/ai/search-and-query/query/vector-search/)
 
-Tên API, artifact và cấu hình có thể thay đổi theo phiên bản Spring AI và Redis. Khi triển khai, đối chiếu tài liệu với BOM và Redis server đang dùng.
+API names, artifacts, and configurations may change depending on Spring AI and Redis versions. When implementing, cross-reference documentation with your BOM and running Redis server.

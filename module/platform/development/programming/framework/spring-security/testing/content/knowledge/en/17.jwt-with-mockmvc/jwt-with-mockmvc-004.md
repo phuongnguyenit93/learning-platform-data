@@ -1,11 +1,11 @@
-# Gán authorities tường minh cho từng ca kiểm thử
+# Explicitly Assigning Authorities per Test Case
 
-> **Chương:** JWT với MockMvc  
-> **Module:** `SPRING_SECURITY_TESTING` — kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Bài này tập trung vào việc gán `GrantedAuthority` trực tiếp qua `jwt().authorities(...)` để kiểm thử từng quyết định authorization bằng `MockMvc`.
+> **Chapter:** JWT with MockMvc  
+> **Module:** `SPRING_SECURITY_TESTING` — verifying authentication, authorization, and HTTP protection with `spring-security-test` on Servlet and Reactive applications. This lesson focuses on assigning `GrantedAuthority` directly via `jwt().authorities(...)` to test individual authorization decisions with `MockMvc`.
 
-## 1. Mục đích của jwt().authorities(...)
+## 1. Purpose of jwt().authorities(...)
 
-Một API resource server thường bảo vệ endpoint bằng scope hoặc quyền được ánh xạ từ JWT. Ví dụ `GET /api/reports` yêu cầu authority `SCOPE_reports.read`. Khi muốn kiểm tra chính sách này, ta có thể dựng một JWT authentication giả lập và gán authority trực tiếp cho request:
+A resource server API typically protects endpoints using scopes or authorities mapped from a JWT. For example, `GET /api/reports` requires the `SCOPE_reports.read` authority. When testing this policy, you can construct a mock JWT authentication and assign authorities directly to the request:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -14,31 +14,31 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Cách này giúp kiểm tra những câu hỏi cụ thể:
+This helps verify specific questions:
 
-- Authority nào được phép gọi endpoint?
-- Authority nào không liên quan và phải bị từ chối?
-- Một request có nhiều authority được xử lý ra sao?
-- Rule dùng `hasAuthority` hay `hasRole` có khớp chính xác với chuỗi được cấp không?
-- Method được bảo vệ bằng `@PreAuthorize` có nhận đúng authority không?
+- Which authorities are allowed to call an endpoint?
+- Which authorities are unrelated and must be rejected?
+- How is a request with multiple authorities handled?
+- Do rules using `hasAuthority` or `hasRole` match the exact granted strings?
+- Does a method protected by `@PreAuthorize` receive the expected authorities?
 
-`jwt().authorities(...)` tạo JWT authentication cho request test và đặt danh sách `GrantedAuthority` được chỉ định vào authentication đó. Đây là cách cô lập authorization policy khỏi bước đọc claim và chuyển claim thành authority.
+`jwt().authorities(...)` creates a JWT authentication for the test request and puts the specified list of `GrantedAuthority` instances on that authentication. This isolates the authorization policy from reading claims and converting claims into authorities.
 
-**Giới hạn bằng chứng:** helper này không chứng minh issuer đã phát claim đúng, converter production đã ánh xạ đúng, Bearer token có chữ ký hợp lệ hoặc decoder đã kiểm tra expiration. Nó kiểm tra quyết định phân quyền với authentication đã được dựng trong test.
+**Scope of evidence:** this helper does not prove that the issuer emitted valid claims, that the production converter mapped them correctly, that a Bearer token has a valid signature, or that a decoder checked expiration. It verifies authorization decisions given the authentication constructed in the test.
 
-## 2. Phân biệt JWT claim, OAuth2 scope và GrantedAuthority
+## 2. Distinguishing JWT Claims, OAuth2 Scopes, and GrantedAuthority
 
-Ba khái niệm có liên quan nhưng khác nhau:
+These three concepts are related but distinct:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| JWT claim | Dữ liệu trong payload token | `scope = "reports.read"` |
-| OAuth2 scope | Quyền được issuer biểu diễn trong token | `reports.read` |
-| `GrantedAuthority` | Quyền Spring Security dùng để ra quyết định | `SCOPE_reports.read` |
+| JWT claim | Data inside the token payload | `scope = "reports.read"` |
+| OAuth2 scope | Permission represented in the token by the issuer | `reports.read` |
+| `GrantedAuthority` | Permission Spring Security uses for decisions | `SCOPE_reports.read` |
 
-Với converter mặc định, scope `reports.read` thường được ánh xạ thành authority `SCOPE_reports.read`. Tuy nhiên, khi dùng `jwt().authorities(...)`, test có thể cấp authority cuối cùng trực tiếp mà không cần đặt claim scope.
+With the default converter, the `reports.read` scope is typically mapped to the `SCOPE_reports.read` authority. However, when using `jwt().authorities(...)`, a test can grant the final authority directly without setting a scope claim.
 
-**Dựa trên claim:**
+**Claim-based:**
 
 ```java
 mvc.perform(get("/api/reports")
@@ -48,7 +48,7 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-**Gán authority trực tiếp:**
+**Direct authority assignment:**
 
 ```java
 mvc.perform(get("/api/reports")
@@ -57,11 +57,11 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Cách thứ nhất hữu ích khi muốn kiểm tra claim-to-authority mapping mặc định của helper. Cách thứ hai hữu ích khi chỉ muốn kiểm tra policy với một authority đã biết. Nếu test gán authority trực tiếp rồi kết luận converter production hoạt động đúng, kết luận đó vượt quá phạm vi test.
+The first approach is useful when you want to test the helper's default claim-to-authority mapping. The second approach is useful when you only want to test the policy with a known authority. If a test assigns authorities directly and then concludes that the production converter works properly, that conclusion exceeds the test's scope.
 
-## 3. Cú pháp và import cần thiết
+## 3. Required Syntax and Imports
 
-Helper được cung cấp bởi `SecurityMockMvcRequestPostProcessors`:
+The helper is provided by `SecurityMockMvcRequestPostProcessors`:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -69,14 +69,14 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 ```
 
-Các kiểu thường dùng:
+Commonly used types:
 
 ```java
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 ```
 
-Gán một authority:
+Assigning a single authority:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -85,7 +85,7 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Gán nhiều authority:
+Assigning multiple authorities:
 
 ```java
 mvc.perform(get("/api/admin/reports")
@@ -96,13 +96,13 @@ mvc.perform(get("/api/admin/reports")
     .andExpect(status().isOk());
 ```
 
-Overload varargs nhận một hoặc nhiều đối tượng `GrantedAuthority`. `SimpleGrantedAuthority` là lựa chọn thông dụng khi quyền được biểu diễn bằng một chuỗi chính xác.
+The varargs overload accepts one or more `GrantedAuthority` objects. `SimpleGrantedAuthority` is the usual choice when permissions are represented by an exact string.
 
-Hãy khớp authority với policy thực tế. `REPORT_ADMIN`, `ROLE_REPORT_ADMIN` và `SCOPE_reports.admin` là ba giá trị khác nhau; Spring Security không tự coi chúng tương đương.
+Match authorities with the actual policy. `REPORT_ADMIN`, `ROLE_REPORT_ADMIN`, and `SCOPE_reports.admin` are three different values; Spring Security does not automatically treat them as equivalent.
 
-## 4. Một request, một tập authority độc lập
+## 4. One Request, One Independent Set of Authorities
 
-Mỗi lần gọi `MockMvc.perform(...)` có thể dựng một authentication khác. Không cần tạo nhiều user trong database hoặc sửa cấu hình ứng dụng để thay quyền cho từng ca.
+Each `MockMvc.perform(...)` call can build a different authentication. You do not need to seed multiple users in a database or modify application configuration to vary permissions across cases.
 
 ```java
 @Test
@@ -122,24 +122,24 @@ void exporterCannotReadReport() throws Exception {
 }
 ```
 
-Hai test giữ nguyên endpoint và chỉ thay authority. Nếu policy bị nới từ `hasAuthority("SCOPE_reports.read")` thành `authenticated()`, ca thứ hai sẽ thất bại vì JWT authentication vẫn hợp lệ nhưng thiếu scope đọc.
+Both tests hit the same endpoint and change only the authority. If the policy were loosened from `hasAuthority("SCOPE_reports.read")` to `authenticated()`, the second test would fail because the JWT authentication is still valid but lacks the read scope.
 
-Ma trận quyền cho một số endpoint:
+Permission matrix for several endpoints:
 
-| Endpoint | Authority được cấp | Kỳ vọng |
+| Endpoint | Granted authority | Expected |
 |---|---|---|
-| `GET /api/reports` | `SCOPE_reports.read` | Cho phép |
-| `GET /api/reports` | `SCOPE_reports.export` | Từ chối |
-| `POST /api/reports/export` | `SCOPE_reports.export` | Cho phép |
-| `POST /api/reports/export` | `SCOPE_reports.read` | Từ chối |
-| `DELETE /api/reports/42` | `REPORT_ADMIN` | Cho phép nếu policy quy định |
-| `DELETE /api/reports/42` | `TENANT_acme` | Từ chối nếu tenant authority không bao hàm quyền xóa |
+| `GET /api/reports` | `SCOPE_reports.read` | Allow |
+| `GET /api/reports` | `SCOPE_reports.export` | Deny |
+| `POST /api/reports/export` | `SCOPE_reports.export` | Allow |
+| `POST /api/reports/export` | `SCOPE_reports.read` | Deny |
+| `DELETE /api/reports/42` | `REPORT_ADMIN` | Allow if policy permits |
+| `DELETE /api/reports/42` | `TENANT_acme` | Deny if tenant authority does not imply delete permission |
 
-Đừng cấp một authority rộng như `ADMIN` cho mọi test chỉ để request đi qua controller. Mỗi ca nên mô tả quyền tối thiểu cần có.
+Do not grant a broad authority like `ADMIN` to every test just to get requests past the controller. Each case should express the minimal permissions required.
 
-## 5. Kết hợp subject, claims và authorities
+## 5. Combining Subject, Claims, and Authorities
 
-Có thể vừa tùy chỉnh subject/claims, vừa gán authority trực tiếp. Cách này hữu ích khi controller hoặc service cần đọc claim, trong khi authorization matcher kiểm tra authority.
+You can customize subject/claims while also assigning authorities directly. This is useful when the controller or service reads claims while authorization matchers inspect authorities.
 
 ```java
 mvc.perform(get("/api/reports")
@@ -154,28 +154,28 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Request này có:
+This request has:
 
 - Subject `partner-42`.
 - Custom claim `tenant_id = acme`.
-- Hai authority `SCOPE_reports.read` và `TENANT_acme`.
+- Two authorities: `SCOPE_reports.read` and `TENANT_acme`.
 
-Rule HTTP có thể kiểm tra scope authority; policy trong service có thể đọc tenant claim hoặc principal. Khi đã gọi `authorities(...)`, tập quyền của authentication được đặt theo danh sách chỉ định. Không giả định scope trong claim sẽ tự động được cộng thêm.
+HTTP rules can check the scope authority; service policies can inspect the tenant claim or principal. Once `authorities(...)` is called, the authentication's authority set is fixed to the specified list. Do not assume scopes inside claims will automatically be added as well.
 
-Nếu mục tiêu là kiểm tra converter đọc claim `scope`, hãy bỏ `authorities(...)` và để converter mặc định thực hiện mapping.
+If the goal is to test the converter reading the `scope` claim, omit `authorities(...)` and let the default converter perform the mapping.
 
-## 6. Khớp ROLE_, SCOPE_ và authority tùy chỉnh
+## 6. Matching ROLE_, SCOPE_, and Custom Authorities
 
-Spring Security so sánh authority theo chuỗi. Các prefix phổ biến không tự đồng nhất:
+Spring Security compares authorities as strings. Common prefixes are not automatically equivalent:
 
-| Policy | Authority cần có | Giá trị test |
+| Policy | Required authority | Test value |
 |---|---|---|
 | `hasAuthority("REPORT_ADMIN")` | `REPORT_ADMIN` | `REPORT_ADMIN` |
-| `hasRole("ADMIN")` | Thường là `ROLE_ADMIN` | `ROLE_ADMIN` |
+| `hasRole("ADMIN")` | Typically `ROLE_ADMIN` | `ROLE_ADMIN` |
 | `hasAuthority("SCOPE_reports.read")` | `SCOPE_reports.read` | `SCOPE_reports.read` |
 | `hasAuthority("TENANT_acme")` | `TENANT_acme` | `TENANT_acme` |
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -186,7 +186,7 @@ Ví dụ cấu hình:
 )
 ```
 
-Test tương ứng:
+Corresponding tests:
 
 ```java
 mvc.perform(get("/api/admin/reports")
@@ -200,13 +200,13 @@ mvc.perform(get("/api/reports/42")
     .andExpect(status().isOk());
 ```
 
-Nếu cấp `ADMIN` trong test đầu tiên, `hasRole("ADMIN")` sẽ không khớp với prefix role mặc định `ROLE_`. Nếu ứng dụng tùy chỉnh `GrantedAuthorityDefaults`, hãy dùng prefix thật của ứng dụng.
+If you grant `ADMIN` in the first test, `hasRole("ADMIN")` will not match the default `ROLE_` prefix. If the application customizes `GrantedAuthorityDefaults`, use the application's actual prefix.
 
-Scope `reports.read` theo converter mặc định thành `SCOPE_reports.read`; nó không tự trở thành `ROLE_REPORTS_READ`.
+A `reports.read` scope becomes `SCOPE_reports.read` under the default converter; it does not automatically become `ROLE_REPORTS_READ`.
 
-## 7. Kiểm tra user đã xác thực nhưng thiếu quyền
+## 7. Testing Authenticated Users Missing Permissions
 
-Một ca authorization từ chối nên phân biệt được với authentication failure. `jwt()` tạo JWT authentication giả lập; nếu authority không đủ, request thường bị từ chối bằng `403` theo API contract.
+An authorization denial case should be clearly distinguished from an authentication failure. `jwt()` creates a mock JWT authentication; when authorities are insufficient, the request is typically rejected with `403` per the API contract.
 
 ```java
 @Test
@@ -225,19 +225,19 @@ void authenticatedPartnerWithoutReadScopeIsForbidden()
 }
 ```
 
-Matcher `authenticated()` xác nhận request có authentication với subject và authority đã dựng. Nó không chứng minh password hoặc Bearer token đã được xác minh thật.
+The `authenticated()` matcher confirms the request has an authentication with the constructed subject and authorities. It does not prove a password or real Bearer token was verified.
 
-Phân biệt các tình huống:
+Distinguish the scenarios:
 
-- Không có token hoặc token không hợp lệ: thường `401` theo contract.
-- JWT authentication đã có nhưng thiếu authority: thường `403`.
-- Ứng dụng có thể tùy chỉnh entry point, access-denied handler hoặc dùng `404` để che giấu tài nguyên; status cần khớp contract thực tế.
+- Missing or invalid token: usually `401` per contract.
+- Valid JWT authentication present, but missing required authority: usually `403`.
+- Applications may customize the entry point, access-denied handler, or return `404` to hide resources; expected status codes must match the actual contract.
 
-Đừng đặt tên test thiếu authority là `invalidJwtIsRejected`. Token trong test này không bị xác minh là invalid; request bị từ chối do authorization.
+Do not name a missing-authority test `invalidJwtIsRejected`. The token in this test is not being validated as invalid; the request is rejected due to authorization.
 
-## 8. Assert authorities trong kết quả MockMvc
+## 8. Asserting Authorities in MockMvc Results
 
-Có thể kiểm tra chính xác tập authority được gắn vào request:
+You can assert the exact set of authorities attached to the request:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -253,19 +253,19 @@ mvc.perform(get("/api/reports")
             new SimpleGrantedAuthority("TENANT_acme")));
 ```
 
-Assertion này giúp phát hiện lỗi gán nhầm role, scope hoặc tenant authority. Nếu test nhận `403` ngoài dự kiến, kiểm tra:
+This assertion catches mistakes such as assigning the wrong role, scope, or tenant authority. If a test gets an unexpected `403`, check:
 
-1. Authority có đúng chuỗi policy yêu cầu không?
-2. Rule dùng `hasRole` hay `hasAuthority`?
-3. Prefix `ROLE_` hoặc `SCOPE_` có bị thiếu/thừa không?
-4. Request có khớp matcher khác đứng trước không?
-5. Method security hoặc policy owner/tenant có bổ sung điều kiện không?
+1. Does the authority match the exact string required by the policy?
+2. Does the rule use `hasRole` or `hasAuthority`?
+3. Is a `ROLE_` or `SCOPE_` prefix missing or duplicated?
+4. Did the request match an earlier matcher?
+5. Does method security or an owner/tenant policy impose additional conditions?
 
-Matcher authentication chỉ quan sát security context trong request test. Nó không thay thế kiểm tra decoder hoặc authentication provider.
+Authentication matchers only observe the security context during the test request. They do not replace decoder or authentication provider checks.
 
-## 9. Tạo helper theo vai trò của từng ca
+## 9. Creating Per-Role Helpers for Test Cases
 
-Khi nhiều test dùng cùng một tập quyền, helper nhỏ có thể giảm lặp mà vẫn giữ rõ quyền được cấp.
+When many tests share the same permission set, a small helper reduces repetition while keeping granted permissions explicit.
 
 ```java
 private static RequestPostProcessor jwtAs(
@@ -283,7 +283,7 @@ private static RequestPostProcessor jwtAs(
 }
 ```
 
-Dùng helper:
+Using the helper:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -295,7 +295,7 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isForbidden());
 ```
 
-Có thể tạo helper mang tên theo policy:
+You can define policy-named helpers:
 
 ```java
 private static RequestPostProcessor reportReader(String subject) {
@@ -307,11 +307,11 @@ private static RequestPostProcessor reportExporter(String subject) {
 }
 ```
 
-Tránh helper chung tên `authenticatedUser()` tự động cấp mọi authority. Helper quá rộng làm test khó phát hiện endpoint vô tình yêu cầu quyền quá rộng hoặc bị mở policy.
+Avoid a generic `authenticatedUser()` helper that automatically grants every authority. Overly broad helpers prevent tests from detecting endpoints that accidentally require excessive permissions or have overly permissive policies.
 
-## 10. Data-driven tests cho ma trận authority
+## 10. Data-Driven Tests for Authority Matrices
 
-`@ParameterizedTest` giúp kiểm tra nhiều tập quyền theo cùng một quy tắc:
+`@ParameterizedTest` helps verify multiple authority sets against the same rule:
 
 ```java
 static Stream<Arguments> reportReadCases() {
@@ -354,13 +354,13 @@ void reportEndpointRequiresReadAuthority(
 }
 ```
 
-Ví dụ giả định endpoint chỉ yêu cầu `SCOPE_reports.read` và không có rule đặc biệt cho admin. Nếu admin được phép đọc, policy và test phải thể hiện quyền đó một cách tường minh.
+This example assumes the endpoint only requires `SCOPE_reports.read` and has no special rule for admins. If admins are allowed to read, both the policy and the test must explicitly express that permission.
 
-Mỗi row nên chỉ thay đổi một điều kiện quan trọng. Nếu đồng thời thay subject, tenant, authority và resource ID, status từ chối sẽ khó giải thích.
+Each row should vary only one meaningful condition. If subject, tenant, authorities, and resource ID all change at once, a denial status becomes difficult to explain.
 
-## 11. Dùng authorities trong @WebMvcTest
+## 11. Using authorities in @WebMvcTest
 
-`@WebMvcTest` có thể kiểm tra controller và request authorization trong MVC slice. Cần nạp security configuration thật của route và giữ filters hoạt động.
+`@WebMvcTest` can verify controllers and request authorization inside an MVC slice. Load the real security configuration for the route and keep filters active.
 
 ```java
 @WebMvcTest(ReportController.class)
@@ -398,13 +398,13 @@ class ReportAuthorityMvcTest {
 }
 ```
 
-Ví dụ dùng `@MockitoBean` trên các phiên bản Spring Framework hỗ trợ; dự án cũ có thể dùng annotation mock bean tương ứng. Service được mock vì mục tiêu là request authorization; filter chain và matcher vẫn phải thật.
+The example uses `@MockitoBean` on Spring Framework versions that support it; older projects may use the corresponding mock bean annotation. The service is mocked because the test focuses on request authorization; the filter chain and matchers must remain real.
 
-Không dùng `@AutoConfigureMockMvc(addFilters = false)` trong bài test này. Nếu slice cần bean `JwtDecoder` để khởi tạo resource server configuration, có thể cung cấp bean test/mock khi request dùng `jwt()`; việc đó không biến test thành decoder test.
+Do not use `@AutoConfigureMockMvc(addFilters = false)` in this test. If the slice requires a `JwtDecoder` bean to initialize the resource server configuration, provide a test/mock bean when requests use `jwt()`; doing so does not turn the test into a decoder test.
 
-## 12. Dùng authorities trong @SpringBootTest
+## 12. Using authorities in @SpringBootTest
 
-Khi cần application context rộng hơn, có thể dùng `@SpringBootTest` và `@AutoConfigureMockMvc`:
+When a broader application context is needed, use `@SpringBootTest` and `@AutoConfigureMockMvc`:
 
 ```java
 @SpringBootTest
@@ -433,13 +433,13 @@ class ReportAuthorityIntegrationTest {
 }
 ```
 
-Đây là test tích hợp application context nhưng authentication vẫn được dựng giả lập. Nó có thể chứng minh filter chain, controller và bean được nạp đã áp dụng authority đúng nếu request đi qua các thành phần đó. Nó không chứng minh Bearer header, decoder hoặc converter production đã xử lý token thật.
+This is an application-context integration test, though authentication is still mocked. It can prove that the loaded filter chain, controller, and beans enforce authorities properly when requests pass through them. It does not prove that the Bearer header, decoder, or production converter process real tokens.
 
-## 13. Dùng authorities với method security
+## 13. Using authorities with Method Security
 
-`jwt().authorities(...)` cũng có thể kiểm tra service được bảo vệ bằng `@PreAuthorize` nếu request đi qua controller gọi service bean thật.
+`jwt().authorities(...)` can also test services protected by `@PreAuthorize` if requests pass through a controller calling the real service bean.
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -452,7 +452,7 @@ class RefundService {
 }
 ```
 
-Test qua HTTP:
+HTTP test:
 
 ```java
 @Test
@@ -474,100 +474,100 @@ void reportReadCannotRefund() throws Exception {
 }
 ```
 
-Các test này chỉ chứng minh method security nếu:
+These tests only verify method security if:
 
-- `@EnableMethodSecurity` được bật.
-- `RefundService` là bean Spring thật.
-- Controller gọi bean đó qua proxy.
-- CSRF hợp lệ được cấp nếu endpoint/session policy yêu cầu.
-- Dependency phía sau được kiểm tra để bảo đảm request bị từ chối không gây side effect.
+- `@EnableMethodSecurity` is enabled.
+- `RefundService` is a real Spring bean.
+- The controller calls that bean through its proxy.
+- Valid CSRF is supplied if required by the endpoint/session policy.
+- Downstream dependencies are verified to confirm denied requests cause no side effects.
 
-Nếu kiểm tra trực tiếp service, inject bean Spring-managed và gọi qua proxy; không tạo service bằng `new` và không mock chính service.
+If testing the service directly, inject the Spring-managed bean and call it through its proxy; do not instantiate the service with `new` and do not mock the service itself.
 
-## 14. Direct assignment và converter overload
+## 14. Direct Assignment vs. Converter Overload
 
-`JwtRequestPostProcessor` có thể nhận authority gán trực tiếp hoặc một converter để tạo authority từ JWT.
+`JwtRequestPostProcessor` can accept directly assigned authorities or a converter that derives authorities from the JWT.
 
-**Gán trực tiếp:**
+**Direct assignment:**
 
 ```java
 .with(jwt().authorities(
     new SimpleGrantedAuthority("SCOPE_reports.read")))
 ```
 
-Cách này đặt rõ tập quyền cho test case và bỏ qua bước claim mapping.
+This sets the explicit authority set for the test case and skips claim mapping.
 
-**Cung cấp converter:**
+**Supplying a converter:**
 
 ```java
 .with(jwt().authorities(new JwtGrantedAuthoritiesConverter()))
 ```
 
-Overload nhận converter hữu ích khi muốn test post-processor sử dụng converter cụ thể. Tuy nhiên, nếu mục tiêu là xác minh converter bean production được resource server cấu hình sử dụng, truyền một converter mới trong test không chứng minh bean production đã được gắn vào chain.
+The converter overload is useful when you want to test the post-processor using a specific converter. However, if the goal is to verify that the production converter bean configured on the resource server is actually used, passing a new converter in the test does not prove the production bean is wired into the chain.
 
-Với custom converter, nên có ba lớp test:
+For a custom converter, maintain three layers of tests:
 
-1. Unit test converter nhận JWT fixture và trả authority mong đợi.
-2. Authorization test dùng authority trực tiếp để cô lập policy.
-3. Integration test Bearer token thật qua decoder và converter production để kiểm tra wiring.
+1. Converter unit tests taking a JWT fixture and returning expected authorities.
+2. Authorization tests using direct authorities to isolate the policy.
+3. Real Bearer token integration tests through the production decoder and converter to verify wiring.
 
-## 15. Những điều gán authorities trực tiếp không chứng minh
+## 15. What Direct Authority Assignment Does Not Prove
 
-| Điều muốn chứng minh | Direct assignment có đủ không? | Bằng chứng cần thêm |
+| What you want to prove | Is direct assignment enough? | Additional evidence needed |
 |---|---|---|
-| Matcher yêu cầu đúng authority | Có | Cặp allow/deny |
-| Method security kiểm tra đúng authority | Có, nếu gọi qua proxy thật | Test method security |
-| Controller đọc subject hoặc claim | Có thể kết hợp `jwt().jwt(...)` | Assertion principal/response |
-| Scope claim thành `SCOPE_` | Không | Claim-driven test và converter test |
-| Custom role claim được ánh xạ | Không | Unit test custom converter |
-| Bearer header được parse | Không | Authorization header qua filter chain |
-| Chữ ký JWT hợp lệ | Không | Decoder thật và token ký bằng test key |
-| `iss`/`aud`/`exp` được xác minh | Không | Validators thật với token tương ứng |
-| Token bị revoke/introspect | Không | Introspection/revocation integration test |
-| User tồn tại trong database | Không | Test user store/authentication provider |
-| Password đúng/sai | Không | Credentials qua authentication provider |
+| Matcher requires the right authority | Yes | Allow/deny pair |
+| Method security checks the right authority | Yes, if invoked via real proxy | Method security test |
+| Controller reads subject or claims | Can combine with `jwt().jwt(...)` | Principal/response assertions |
+| Scope claim becomes `SCOPE_` | No | Claim-driven test and converter test |
+| Custom role claim is mapped | No | Custom converter unit test |
+| Bearer header is parsed | No | `Authorization` header through the filter chain |
+| JWT signature is valid | No | Real decoder and token signed with a test key |
+| `iss`/`aud`/`exp` are verified | No | Real validators with corresponding tokens |
+| Token revocation/introspection | No | Real introspection/revocation integration test |
+| User exists in the database | No | User store/authentication provider test |
+| Password is valid/invalid | No | Credentials through authentication provider |
 
-Một test tên `invalidJwtIsRejected` nhưng dùng `jwt().authorities(...)` không phải test token invalid. Helper đã cung cấp authentication cho request; test đang kiểm tra authorization.
+A test named `invalidJwtIsRejected` that uses `jwt().authorities(...)` is not an invalid-token test. The helper already supplied authentication to the request; the test is exercising authorization.
 
-## 16. Lỗi thường gặp khi gán authority
+## 16. Common Mistakes When Assigning Authorities
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `reports.read` thay `SCOPE_reports.read` | Matcher mặc định không khớp | Gán authority đúng prefix |
-| Dùng `ROLE_ADMIN` cho `hasAuthority("ADMIN")` | Sai chuỗi | Khớp chính xác policy |
-| Dùng `ADMIN` cho `hasRole("ADMIN")` | Thiếu role prefix mặc định | Gán `ROLE_ADMIN` |
-| Gán authority trực tiếp rồi kết luận converter đúng | Bỏ qua claim mapping | Dùng claim-driven test và converter test |
-| Chỉ test ca đủ quyền | Policy có thể bị mở rộng mà test vẫn xanh | Thêm authority không liên quan |
-| Cấp mọi quyền trong helper dùng chung | Test không phát hiện quyền thừa | Helper theo từng vai trò/policy |
-| Dùng `jwt()` để kiểm tra password/chữ ký | Không chạy authentication mechanism | Credentials/token thật qua provider/decoder |
-| Tắt filters trong MockMvc | Bỏ qua request authorization | Giữ filter chain thật |
-| Mock service có `@PreAuthorize` | Method-security interceptor không chạy | Dùng service bean thật |
-| Không kiểm tra side effect | Có thể vẫn ghi dữ liệu/gọi gateway | Verify collaborator và trạng thái dữ liệu |
+| Using `reports.read` instead of `SCOPE_reports.read` | Default matcher fails to match | Assign the authority with the right prefix |
+| Using `ROLE_ADMIN` for `hasAuthority("ADMIN")` | String mismatch | Match the policy string exactly |
+| Using `ADMIN` for `hasRole("ADMIN")` | Missing default role prefix | Assign `ROLE_ADMIN` |
+| Assigning authorities directly and concluding the converter works | Skips claim mapping | Use claim-driven tests and converter tests |
+| Testing only sufficient permissions | Policy may widen silently while tests pass | Add unrelated authorities |
+| Granting every permission in a shared helper | Tests miss overly broad permissions | Create per-role/per-policy helpers |
+| Using `jwt()` to test passwords/signatures | Authentication mechanism never runs | Real credentials/tokens through provider/decoder |
+| Disabling filters in MockMvc | Bypasses request authorization | Keep the real filter chain |
+| Mocking a service with `@PreAuthorize` | Method-security interceptor never runs | Use the real service bean |
+| Skipping side-effect checks | Writes or gateway calls might still execute | Verify collaborators and data state |
 
-## 17. Bài tập: ma trận authority cho API báo cáo
+## 17. Practice Exercise: Authority Matrix for the Reports API
 
-Một resource server có các endpoint:
+A resource server has the following endpoints:
 
-- `GET /api/reports` yêu cầu `SCOPE_reports.read`.
-- `POST /api/reports/export` yêu cầu `SCOPE_reports.export`.
-- `DELETE /api/reports/{id}` yêu cầu `REPORT_ADMIN`.
-- `GET /api/tenant/reports` yêu cầu `SCOPE_reports.read` và tenant authority phù hợp.
-- `ReportExportService.export()` được bảo vệ bằng `@PreAuthorize("hasAuthority('SCOPE_reports.export')")`.
+- `GET /api/reports` requires `SCOPE_reports.read`.
+- `POST /api/reports/export` requires `SCOPE_reports.export`.
+- `DELETE /api/reports/{id}` requires `REPORT_ADMIN`.
+- `GET /api/tenant/reports` requires `SCOPE_reports.read` and an appropriate tenant authority.
+- `ReportExportService.export()` is protected by `@PreAuthorize("hasAuthority('SCOPE_reports.export')")`.
 
-Hãy viết các test:
+Write tests for:
 
-1. Gán `SCOPE_reports.read` và xác minh GET reports được phép.
-2. Gán `SCOPE_reports.export` và xác minh GET reports bị từ chối.
-3. Gán `SCOPE_reports.export` và xác minh POST export được phép.
-4. Gán `SCOPE_reports.read` và xác minh POST export bị từ chối.
-5. Gán `REPORT_ADMIN` và xác minh DELETE được phép.
-6. Gán `ROLE_ADMIN` nhưng không có `REPORT_ADMIN` và xác minh kết quả theo policy.
-7. Gán scope đúng nhưng tenant authority sai và xác minh tenant endpoint bị từ chối.
-8. Kết hợp subject/tenant claims với authority trực tiếp để kiểm tra principal và resource policy.
-9. Gọi method được bảo vệ qua Spring proxy với authority đủ/thiếu.
-10. Thêm converter test riêng để chứng minh claim-to-authority mapping; giải thích vì sao direct assignment không thay thế nó.
-11. Thêm token thật qua decoder để kiểm tra chữ ký, issuer, audience và expiration nếu các nội dung đó nằm trong phạm vi xác minh.
+1. Assign `SCOPE_reports.read` and verify GET reports is allowed.
+2. Assign `SCOPE_reports.export` and verify GET reports is denied.
+3. Assign `SCOPE_reports.export` and verify POST export is allowed.
+4. Assign `SCOPE_reports.read` and verify POST export is denied.
+5. Assign `REPORT_ADMIN` and verify DELETE is allowed.
+6. Assign `ROLE_ADMIN` without `REPORT_ADMIN` and verify the outcome per policy.
+7. Assign the right scope but wrong tenant authority and verify the tenant endpoint is denied.
+8. Combine subject/tenant claims with direct authorities to test principal and resource policies.
+9. Call the protected method through a Spring proxy with sufficient and insufficient authorities.
+10. Add a separate converter test proving claim-to-authority mapping; explain why direct assignment cannot replace it.
+11. Add real tokens through a decoder to verify signature, issuer, audience, and expiration if those are within verification scope.
 
-Với mỗi test, ghi rõ authority được gán, rule mong đợi, status, service nào được gọi và điều mà test không chứng minh.
+For each test, record the assigned authorities, expected rule, status, which service is invoked, and what the test does not prove.
 
-**Tiêu chí hoàn thành:** Bạn có thể gán chính xác một hoặc nhiều `GrantedAuthority` cho từng JWT request trong MockMvc, tạo cặp allow/deny rõ ràng, khớp đúng prefix `ROLE_`/`SCOPE_` và dùng assertion security context để kiểm tra principal. Đồng thời, bạn biết khi nào direct assignment là cách cô lập authorization phù hợp và khi nào phải kiểm tra claim converter hoặc decoder bằng một test riêng.
+**Completion criteria:** You can accurately assign one or more `GrantedAuthority` instances per JWT request in MockMvc, write clear allow/deny pairs, match `ROLE_`/`SCOPE_` prefixes accurately, and use security context assertions to verify the principal. At the same time, you know when direct assignment is appropriate for isolating authorization and when claim converters or decoders must be verified with separate tests.

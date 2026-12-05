@@ -1,30 +1,30 @@
-# Quan hệ giữa trace, span và ngữ cảnh đang hoạt động trong ứng dụng Spring AI
+# Relationships Between Trace, Span, and Active Context in Spring AI Applications
 
-Một request tới chatbot Spring AI có thể trải qua nhiều công đoạn: kiểm tra quyền, tìm tài liệu RAG, xây dựng prompt, gọi model, dùng tool và đánh giá câu trả lời. Dashboard báo request chậm, nhưng để biết **công đoạn nào chậm** và **các lần gọi nào thuộc cùng một yêu cầu**, cần hiểu chính xác quan hệ giữa **trace**, **span** và **ngữ cảnh đang hoạt động** (*active context*).
+A request to a Spring AI chatbot may pass through several stages: permission checks, RAG document retrieval, prompt assembly, model invocation, tool calling, and answer evaluation. The dashboard reports that the request is slow, yet to know **which stage is slow** and **which calls belong to the same request**, you must understand the exact relationships among a **trace**, a **span**, and the **active context**.
 
-Ví dụ, khi tool `lookupRefundStatus` trả `PENDING`, một trace có thể cho thấy HTTP và tool call đều hoàn tất về mặt kỹ thuật. Điều đó **không có nghĩa** giao dịch hoàn tiền đã thành công. Trace mô tả đường đi xử lý; để đánh giá độ đúng của câu “Đã hoàn tiền”, phải đối chiếu với trạng thái nghiệp vụ có thẩm quyền.
+For example, when the `lookupRefundStatus` tool returns `PENDING`, a trace may show that both HTTP and the tool call finished cleanly at the technical layer. That **does not mean** the refund transaction succeeded. A trace describes the execution path; to evaluate the accuracy of "Refund completed", you must cross-check with the authoritative business state.
 
-Bài này thuộc chương **Nền tảng quan sát** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module tập trung đánh giá chất lượng Spring AI bằng dataset, relevance, fact checking, kiểm thử RAG hoặc gọi công cụ; đồng thời đo metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm qua từng phiên bản prompt, model và pipeline. Trong bối cảnh đó, tracing là công cụ **liên kết một kết quả đánh giá với những bước thực thi dẫn tới nó**.
+This lesson belongs to the **Observability Platforms** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module focuses on evaluating Spring AI quality using datasets, relevance, fact checking, and RAG or tool-calling tests, while measuring metrics, traces, cost, and latency to pinpoint the root cause of regressions across prompt, model, and pipeline versions. In that context, tracing is the tool that **links an evaluation outcome to the execution steps that produced it**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa **trace**, **span**, **span context**, **active span/scope** và phân biệt với context của hội thoại AI.
-2. Giải thích quan hệ **root span – parent span – child span – sibling spans**, và khi nào dùng **span links** thay vì cha–con.
-3. Hiểu sự khác nhau giữa **span được tạo**, **span đang chạy**, **span đang active** và **span đã kết thúc**.
-4. Sử dụng Micrometer `ObservationRegistry`, `Observation.Scope` và `Tracer` để tạo hoạt động có khả năng liên kết thành trace.
-5. Xác định ranh giới cần truyền context qua HTTP, thread pool, `CompletableFuture`, Reactor, streaming và message queue.
-6. Thiết kế traces cho ChatClient, ChatModel, retrieval, RAG advisors, tool calling và evaluation mà không tạo spans thừa.
-7. Điều tra lỗi trace rời rạc, parent sai, thời gian đo thiếu, sampling và các ngộ nhận giữa trace kỹ thuật với chất lượng/nghiệp vụ.
+1. Define **trace**, **span**, **span context**, and **active span/scope**, and distinguish them from AI conversation context.
+2. Explain **root span – parent span – child span – sibling spans** relationships, and when to use **span links** instead of parent–child links.
+3. Understand the difference between a **created span**, **running span**, **active span**, and **ended span**.
+4. Use Micrometer `ObservationRegistry`, `Observation.Scope`, and `Tracer` to create activities that can link into a trace.
+5. Identify boundaries where context must propagate across HTTP, thread pools, `CompletableFuture`, Reactor, streaming, and message queues.
+6. Design traces for ChatClient, ChatModel, retrieval, RAG advisors, tool calling, and evaluation without creating redundant spans.
+7. Troubleshoot fragmented traces, wrong parents, missing timings, sampling, and misconceptions between technical traces and quality/business outcomes.
 
-## 2. Khái niệm nền tảng: trace, span và context
+## 2. Foundational Concepts: Trace, Span, and Context
 
-### 2.1. Trace là gì?
+### 2.1. What Is a Trace?
 
-**Trace** đại diện cho một chuỗi hoạt động có liên hệ về nguyên nhân trong một tác vụ hoặc một yêu cầu. Trong distributed tracing, nhiều tiến trình và dịch vụ có thể đóng góp các span vào cùng trace nếu chúng truyền ngữ cảnh đúng.
+A **Trace** represents a causally linked chain of operations within a task or request. In distributed tracing, multiple processes and services can contribute spans to the same trace if they propagate context properly.
 
-Ví dụ người dùng hỏi: “Tôi còn được hoàn tiền cho đơn ORD-1042 không?”:
+For example, a user asks: "Am I still eligible for a refund on order ORD-1042?":
 
 ```text
 Trace T-100
@@ -39,62 +39,62 @@ Trace T-100
   '-- Answer validation / evaluation
 ```
 
-Sơ đồ là **mô hình minh họa**. Trong thực tế, thứ tự và quan hệ có thể khác: advisor RAG có thể chạy bên trong ChatClient, tool có thể được gọi trong vòng lặp model–tool và evaluation có thể chạy ngoài đường phản hồi người dùng.
+This diagram is an **illustrative model**. In practice, the order and hierarchy may differ: a RAG advisor may execute inside ChatClient, tools may be called in a model–tool loop, and evaluation may run off the user-facing response path.
 
-### 2.2. Span là gì?
+### 2.2. What Is a Span?
 
-**Span** biểu diễn một hoạt động có thời điểm bắt đầu/kết thúc, tên, thuộc tính, trạng thái và quan hệ với các span khác. Một span thường có:
+A **Span** represents an operation with start/end timestamps, a name, attributes, status, and relationships to other spans. A span typically has:
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 |---|---|---|
-| `traceId` | ID của toàn trace. | Cùng giá trị trên các spans thuộc T-100. |
-| `spanId` | ID riêng của span. | S-3 cho lần gọi retriever. |
-| `parentSpanId` | ID của span cha, nếu có. | S-1, là span của request. |
-| `name` | Hoạt động được quan sát. | `app.ai.rag.retrieval`. |
-| `startTime`/`endTime` | Mốc thời gian hoạt động. | 10:00:00.200 đến 10:00:00.480. |
-| `attributes` | Dữ liệu đã chuẩn hóa về hoạt động. | `feature=policy-qa`, `outcome=success`. |
-| `events` | Các dấu mốc trong span. | `retry.started`. |
-| `status` | Tình trạng span theo semantics tracer. | OK, ERROR hoặc trạng thái không đặt. |
-| `links` | Liên kết tới span contexts khác, không phải cha–con. | Xử lý một batch chứa nhiều messages. |
+| `traceId` | ID of the entire trace. | Same value across all spans in T-100. |
+| `spanId` | Unique ID of the span. | S-3 for the retriever call. |
+| `parentSpanId` | ID of the parent span, if any. | S-1, the request span. |
+| `name` | The observed operation. | `app.ai.rag.retrieval`. |
+| `startTime`/`endTime` | Operation timestamps. | 10:00:00.200 to 10:00:00.480. |
+| `attributes` | Standardized metadata about the operation. | `feature=policy-qa`, `outcome=success`. |
+| `events` | Milestones inside the span. | `retry.started`. |
+| `status` | Span status per tracer semantics. | OK, ERROR, or unset status. |
+| `links` | Links to other span contexts, not parent–child. | Processing a batch containing multiple messages. |
 
-Tên thuộc tính và việc chúng được xuất ra phụ thuộc tracing backend và semantic conventions của phiên bản đang dùng. Trong OpenTelemetry, một span đã `end` thì không được xem là đang chạy chỉ vì còn nằm trên giao diện trace.
+Attribute names and whether they are exported depend on the tracing backend and semantic conventions of the version in use. In OpenTelemetry, a span that has called `end` is not considered still running merely because it remains visible in the trace UI.
 
-### 2.3. Span context là gì?
+### 2.3. What Is Span Context?
 
-**Span context** là tập thông tin định danh cần thiết để nhận biết một span trong một trace, gồm trace ID, span ID, trace flags và thông tin propagation tùy hệ thống. Nó có thể được **truyền qua ranh giới tiến trình** để phía nhận tạo span liên quan.
+**Span context** is the set of identifying information needed to recognize a span within a trace, including trace ID, span ID, trace flags, and system-specific propagation state. It can be **propagated across process boundaries** so the receiving side can create related spans.
 
-Một context đã truyền tới dịch vụ khác **không phải toàn bộ nội dung span**: nó không tự chứa duration, toàn bộ logs, prompt hoặc nội dung tài liệu RAG. Nó là thông tin giúp xác lập tương quan giữa các hoạt động.
+A context propagated to another service **is not the full span content**: it does not carry duration, all logs, prompts, or RAG document contents. It is metadata used to establish correlation between operations.
 
-### 2.4. Active context là gì?
+### 2.4. What Is Active Context?
 
-**Ngữ cảnh đang hoạt động** là ngữ cảnh được chọn làm *current* trong một phạm vi thực thi. Nó cho phép hoạt động bắt đầu sau đó nhận biết “span/observation cha hiện hành là ai?” mà không phải truyền ID thủ công qua từng hàm.
+The **active context** is the context designated as *current* within an execution scope. It allows an operation started later to know "who is the current parent span/observation?" without manually passing IDs through every function.
 
-Các thuật ngữ dễ bị nhầm:
+Easily confused terms:
 
-- **Span tồn tại:** object/span đã được tạo.
-- **Span đã bắt đầu:** mốc thời gian thực thi được ghi nhận.
-- **Span đang active/in scope:** context của nó được thiết lập là current trong vùng thực thi đó.
-- **Span đã kết thúc:** đã gọi end/stop để báo hoàn tất.
+- **Span exists:** the span object has been created.
+- **Span started:** the execution start timestamp has been recorded.
+- **Span is active/in scope:** its context is set as current within that execution region.
+- **Span ended:** end/stop has been called to mark completion.
 
-**Một span có thể đã bắt đầu nhưng không phải span đang active.** Vì vậy, chỉ tạo span S-2 không bảo đảm những span được tạo tiếp theo nhận S-2 làm cha.
+**A span can be started without being the active span.** Thus, merely creating span S-2 does not guarantee subsequently created spans will adopt S-2 as their parent.
 
-### 2.5. Context tracing không phải context RAG
+### 2.5. Tracing Context Is Not RAG Context
 
-| Khái niệm | Nội dung | Vai trò |
+| Concept | Contents | Role |
 |---|---|---|
-| **Trace/span context** | Trace ID, span ID, flags, propagation state. | Liên kết các hoạt động kỹ thuật. |
-| **Active execution context** | Những giá trị đang hiện hành trong thread/reactive execution. | Cho hoạt động con thấy cha/correlation hiện tại. |
-| **Conversation context** | Lịch sử chat, các lượt hỏi đáp liên quan. | Để model hiểu đối tượng và ý định người dùng. |
-| **RAG context** | Các đoạn tài liệu được truy xuất và đưa vào prompt. | Làm bằng chứng cho câu trả lời. |
-| **Business context** | Quyền truy cập, mã đơn, trạng thái giao dịch, tenant. | Ra quyết định nghiệp vụ có thẩm quyền. |
+| **Trace/span context** | Trace ID, span ID, flags, propagation state. | Correlates technical operations. |
+| **Active execution context** | Values currently active in the thread/reactive execution. | Lets child operations see the current parent/correlation. |
+| **Conversation context** | Chat history, related Q&A turns. | Helps the model understand entities and user intent. |
+| **RAG context** | Retrieved document chunks placed into the prompt. | Serves as evidence for the answer. |
+| **Business context** | Access permissions, order ID, transaction status, tenant. | Makes authoritative business decisions. |
 
-Không đưa tài liệu RAG hoặc thông tin riêng tư vào trace context chỉ để “có đủ context”. Đó là những khái niệm có chức năng và độ tin cậy khác nhau.
+Do not stuff RAG documents or private data into trace context just to "have full context". These are concepts with different functions and levels of trustworthiness.
 
-## 3. Trace là tập các spans có quan hệ, không phải một “span lớn”
+## 3. A Trace Is a Set of Related Spans, Not One "Big Span"
 
-### 3.1. Root span, parent, child và sibling
+### 3.1. Root Span, Parent, Child, and Sibling
 
-Một **root span** không có span cha được xác định trong trace đang xét. Span con có `parentSpanId` trỏ tới span cha; hai span có cùng cha là *siblings*.
+A **root span** has no identified parent span within the trace under inspection. A child span has `parentSpanId` pointing to its parent span; two spans sharing the same parent are *siblings*.
 
 ```mermaid
 flowchart TD
@@ -107,70 +107,70 @@ flowchart TD
     ROOT --> EVAL["Answer evaluation — S8"]
 ```
 
-Trong ví dụ, S4 và S5 đều là con của S3. S3, S6 và S8 là siblings dưới S1. Những ranh giới này chỉ chính xác khi instrumentation của ứng dụng tạo ra quan hệ như vậy; không thể suy ra chúng từ tên class hay call stack nếu context không được truyền.
+In the example, S4 and S5 are both children of S3. S3, S6, and S8 are siblings under S1. These boundaries are only accurate when the application's instrumentation creates those relationships; they cannot be inferred from class names or call stacks if context is not propagated.
 
-### 3.2. Hai spans cùng trace không nhất thiết là cha–con
+### 3.2. Two Spans in the Same Trace Are Not Necessarily Parent–Child
 
-Một trace có thể gồm spans song song và siblings. `traceId` giống nhau giúp biết chúng thuộc một luồng, nhưng **không đủ để khẳng định A đã gọi B**. Muốn hiểu quan hệ thực thi, phải xem `parentSpanId`, span links và các timestamp.
+A trace can include parallel spans and siblings. Sharing `traceId` shows they belong to one flow, yet **is not enough to claim A called B**. To understand execution relationships, inspect `parentSpanId`, span links, and timestamps.
 
-### 3.3. Trace ID không có nghĩa là transaction ID
+### 3.3. Trace ID Does Not Mean Transaction ID
 
-Một business operation có thể chạy lâu hơn request HTTP. Ví dụ:
-
-```text
-Trace T1: Người dùng gửi yêu cầu xuất dữ liệu.
-            -> Backend ghi job EXP-23 = QUEUED.
-
-Trace T2: Worker nhận job EXP-23 sau một khoảng thời gian.
-            -> Xuất file.
-
-Trace T3: Người dùng kiểm tra trạng thái EXP-23.
-            -> Backend trả SUCCEEDED.
-```
-
-Cả ba trace có thể liên quan một `operationId=EXP-23` nhưng **không bắt buộc cùng traceId**. Đừng thay transaction ID hoặc correlation ID có thời hạn dài bằng trace ID của một request.
-
-## 4. Vòng đời span và ngữ cảnh hiện hành
-
-### 4.1. “Đang chạy” khác “đang active”
-
-Xét dòng thời gian:
+A business operation can outlive an HTTP request. For example:
 
 ```text
-Thời điểm A  Tạo span S1.
-Thời điểm B  Start S1; S1 đang chạy.
-Thời điểm C  Mở scope S1; S1 trở thành current.
-Thời điểm D  Tạo/start span S2 trong scope S1.
-Thời điểm E  Mở scope S2; S2 trở thành current.
-Thời điểm F  Đóng scope S2; current trở lại S1.
-Thời điểm G  Stop S2.
-Thời điểm H  Đóng scope S1; current trở về context trước đó.
-Thời điểm I  Stop S1.
+Trace T1: User submits a data export request.
+            -> Backend records job EXP-23 = QUEUED.
+
+Trace T2: Worker picks up job EXP-23 after some time.
+            -> Exports file.
+
+Trace T3: User checks status of EXP-23.
+            -> Backend returns SUCCEEDED.
 ```
 
-Đây là một trình tự hợp lệ khi quản lý scope và lifecycle riêng. Tùy API/implementation, có thể đóng scope rồi stop, nhưng **phải cân nhắc chiều dài đoạn công việc thực sự được đo** và tránh sử dụng context đã kết thúc. Một scope có thể mở và đóng nhiều lần trên cùng hoạt động trong những tình huống cụ thể; lifecycle của span vẫn là một vòng start–end.
+All three traces may relate to one `operationId=EXP-23`, yet **do not have to share the same traceId**. Never replace a long-lived transaction ID or correlation ID with a single request's trace ID.
 
-### 4.2. “Current span” thuộc phạm vi thực thi
+## 4. Span Lifecycle and Active Context
 
-Trong ứng dụng đồng bộ, tracing context thường được quản lý qua một cơ chế như thread-local scope. Khi một lời gọi hàm chạy trong cùng thread và trong scope cha, instrumentation con có thể nhìn thấy span hiện hành để gán quan hệ cha.
+### 4.1. "Running" Differs from "Active"
 
-Khi rời scope:
+Consider this timeline:
 
-- Current context trước đó phải được khôi phục.
-- Những hoạt động mới không còn mặc nhiên mang S1 làm cha.
-- S1 có thể vẫn chưa stop nếu code cố ý để nó tiếp tục chạy ngoài scope.
+```text
+Time A  Create span S1.
+Time B  Start S1; S1 is running.
+Time C  Open scope for S1; S1 becomes current.
+Time D  Create/start span S2 inside S1's scope.
+Time E  Open scope for S2; S2 becomes current.
+Time F  Close scope for S2; current reverts to S1.
+Time G  Stop S2.
+Time H  Close scope for S1; current reverts to the previous context.
+Time I  Stop S1.
+```
 
-**Đóng scope không có nghĩa là xóa span khỏi trace hoặc xóa dữ liệu metric.**
+This is a valid sequence when managing scope and lifecycle separately. Depending on the API/implementation, you may close scope then stop, but **you must consider the exact span of work actually being measured** and avoid using an ended context. A scope can be opened and closed multiple times for the same activity in specific cases; a span's lifecycle remains a single start–end cycle.
 
-### 4.3. Span có thể bắt đầu độc lập mà không active
+### 4.2. "Current Span" Belongs to an Execution Scope
 
-Một tracer có thể tạo/start span và giữ tham chiếu, nhưng nếu chưa đưa nó vào scope thì span con tạo sau đó có thể nhận cha khác. Đây là nguyên nhân hay gặp của **orphan spans** hoặc sơ đồ trace không phản ánh call hierarchy.
+In synchronous applications, tracing context is typically managed via a mechanism like a thread-local scope. When a function call executes on the same thread inside a parent scope, child instrumentation can see the current span to assign the parent link.
 
-Trong một ứng dụng dùng Micrometer Observation, nên để `Observation.Scope` và các handlers được cấu hình quản lý current observation/tracing span một cách nhất quán, thay vì tự tạo span ở một nơi và tự thay context ở nơi khác.
+When exiting a scope:
 
-## 5. Micrometer Observation: từ scope tới cây span
+- The previous current context must be restored.
+- New operations no longer automatically take S1 as parent.
+- S1 may remain unstopped if code intentionally lets it continue outside the scope.
 
-Micrometer Observation trừu tượng hóa vòng đời một hoạt động. Khi `ObservationRegistry` có tracing handler và Micrometer `Tracer` được nối qua bridge phù hợp, handler có thể tạo/quản lý span tương ứng.
+**Closing a scope does not delete the span from the trace or erase metric data.**
+
+### 4.3. A Span Can Start Independently Without Being Active
+
+A tracer can create/start a span and hold a reference, yet if it is not placed into scope, a child span created afterward may pick up a different parent. This is a frequent cause of **orphan spans** or trace trees that do not match the call hierarchy.
+
+In an application using Micrometer Observation, let `Observation.Scope` and configured handlers manage the current observation/tracing span consistently, rather than manually creating spans in one place and mutating context elsewhere.
+
+## 5. Micrometer Observation: From Scope to Span Tree
+
+Micrometer Observation abstracts an activity's lifecycle. When `ObservationRegistry` has a tracing handler and Micrometer `Tracer` is wired through an appropriate bridge, the handler can create and manage the corresponding spans.
 
 ```mermaid
 flowchart TD
@@ -185,9 +185,9 @@ flowchart TD
     TRACER --> BACKEND["Bridge → exporter → tracing backend"]
 ```
 
-**Điều kiện quan trọng:** tạo Observation không tự bảo đảm có span trong backend. Cần handlers, tracer/bridge, exporter, sampling và context propagation hoạt động.
+**Important condition:** creating an Observation does not automatically guarantee spans appear in the backend. Working handlers, tracer/bridge, exporter, sampling, and context propagation are all required.
 
-### 5.1. Ví dụ Java: Observation cha và con
+### 5.1. Java Example: Parent and Child Observations
 
 ```java
 import io.micrometer.observation.Observation;
@@ -230,7 +230,7 @@ public final class ObservedRagWorkflow {
                 );
 
                 if (context == null || context.isBlank()) {
-                    return "Chưa đủ tài liệu để trả lời đáng tin cậy.";
+                    return "Not enough documents to answer reliably.";
                 }
 
                 return step(
@@ -249,11 +249,11 @@ public final class ObservedRagWorkflow {
 }
 ```
 
-Hai interface `Retriever` và `AnswerGenerator` là **loại nghiệp vụ giả định**, không phải API Spring AI mặc định. Sự lồng nhau ở code cho phép tracing handler hình thành spans cha–con nếu đúng registry và active context. Code cũng chưa thực hiện fact checking hoặc đánh giá correctness; cần các thành phần riêng.
+The `Retriever` and `AnswerGenerator` interfaces are **hypothetical domain types**, not default Spring AI APIs. Nesting in the code enables the tracing handler to form parent–child spans given the right registry and active context. The code does not yet perform fact checking or correctness evaluation; separate components are needed for that.
 
-### 5.2. Ví dụ Java: quản lý thủ công scope, event và error
+### 5.2. Java Example: Manual Scope, Event, and Error Management
 
-Khi cần ghi một dấu mốc trong hoạt động:
+When you need to record a milestone inside an operation:
 
 ```java
 Observation observation = Observation
@@ -276,39 +276,39 @@ finally {
 }
 ```
 
-`retrieveAuthorizedDocuments` ở đây là hàm tự triển khai. `observation.error(ex)` thông báo lỗi kỹ thuật cho handlers; không tự “nuốt” exception hoặc biến nó thành kết quả truy xuất thành công. `Scope.close()` được gọi bởi `try-with-resources`; `stop()` chạy trong `finally` cả khi lỗi.
+`retrieveAuthorizedDocuments` here is a custom-implemented function. `observation.error(ex)` notifies handlers of the technical failure; do not "swallow" the exception or turn it into a successful retrieval result. `Scope.close()` is invoked by `try-with-resources`; `stop()` runs in `finally` even on failure.
 
-### 5.3. Khi nào không nên tạo span mới?
+### 5.3. When Should You Not Create a New Span?
 
-Không phải mọi method Java phải có một span. Nếu Spring AI hoặc HTTP client đã tạo span cho lời gọi ChatModel/tool, một span custom cho chính cùng ranh giới có thể gây:
+Not every Java method needs a span. If Spring AI or the HTTP client already creates a span for a ChatModel/tool call, adding a custom span for the exact same boundary can cause:
 
-- Lặp tên công đoạn và khó đọc trace.
-- Tưởng tổng thời gian tăng vì cộng các spans lồng nhau.
-- Tốn CPU, exporter bandwidth và storage.
-- Tăng chi phí sampling/retention.
+- Duplicate stage names and noisy traces.
+- Misleadingly inflated perceived total time from summing nested spans.
+- Wasted CPU, exporter bandwidth, and storage.
+- Higher sampling/retention costs.
 
-Nên instrument **ranh giới có ích để chẩn đoán**, ví dụ toàn bộ workflow, retrieval có lọc quyền, chấm fact checking, xác minh kết quả tool, không lặp lại một operation đã quan sát đủ.
+Instrument **boundaries that aid diagnosis**, such as the overall workflow, permission-filtered retrieval, fact checking, and tool outcome verification—without duplicating an already adequately observed operation.
 
-## 6. W3C Trace Context: truyền quan hệ qua HTTP
+## 6. W3C Trace Context: Propagating Relationships Over HTTP
 
-Một request HTTP từ dịch vụ A sang B không tự mang object `Span` của A. Thay vào đó, tracing library có thể **inject** span context vào headers ở phía gọi và **extract** ở phía nhận.
+An HTTP request from service A to B does not carry A's `Span` object directly. Instead, the tracing library can **inject** span context into headers on the caller side and **extract** it on the receiver side.
 
-W3C Trace Context định nghĩa các header như `traceparent` và `tracestate`. Một ví dụ **hình thức** của `traceparent`:
+W3C Trace Context defines headers such as `traceparent` and `tracestate`. A **syntactic** example of `traceparent`:
 
 ```text
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ```
 
-| Phần | Ý nghĩa |
+| Part | Meaning |
 |---|---|
-| `00` đầu | Phiên bản định dạng traceparent. |
-| 32 ký tự hex tiếp theo | Trace ID (16 byte). |
-| 16 ký tự hex tiếp theo | Parent ID/span ID (8 byte). |
-| `01` cuối | Trace flags, gồm sampled flag theo quy ước. |
+| Leading `00` | Traceparent format version. |
+| Next 32 hex chars | Trace ID (16 bytes). |
+| Next 16 hex chars | Parent ID/span ID (8 bytes). |
+| Trailing `01` | Trace flags, including the sampled flag by convention. |
 
-Đây chỉ là ví dụ minh họa về định dạng. **Sampling flag không đồng nghĩa span đã được export thành công**: còn phụ thuộc sampling strategy, SDK, collector và backend.
+This is only a format illustration. **The sampled flag does not guarantee the span was successfully exported**: that also depends on sampling strategy, SDK, collector, and backend.
 
-### 6.1. Sơ đồ propagation
+### 6.1. Propagation Diagram
 
 ```mermaid
 sequenceDiagram
@@ -317,34 +317,34 @@ sequenceDiagram
     participant TOOL as Tool service
     participant DB as Database
     API->>API: Active span S1 (trace T)
-    API->>HTTP: Tạo client span S2
-    HTTP->>TOOL: Gửi traceparent của S2
-    TOOL->>TOOL: Extract context và tạo server span S3
-    TOOL->>DB: Thực hiện query trong scope S3
-    DB-->>TOOL: Kết quả
+    API->>HTTP: Create client span S2
+    HTTP->>TOOL: Send S2's traceparent
+    TOOL->>TOOL: Extract context and create server span S3
+    TOOL->>DB: Execute query in S3 scope
+    DB-->>TOOL: Result
     TOOL-->>API: Tool response
-    API->>API: Đánh giá lời đáp và kết thúc request
+    API->>API: Evaluate answer and finish request
 ```
 
-Nếu cả hai dịch vụ được instrument tương thích và propagation có hiệu lực, S3 có thể là con của S2 trong cùng trace T. Nếu client không inject, phía nhận không extract hoặc các hệ dùng propagation format khác nhau, có thể xuất hiện **hai traces tách biệt**.
+If both services have compatible instrumentation and propagation is active, S3 can become a child of S2 within the same trace T. If the client fails to inject, the receiver fails to extract, or the systems use incompatible propagation formats, **two separate traces** may appear.
 
-### 6.2. Không tin trace headers như quyền truy cập
+### 6.2. Never Trust Trace Headers as Access Permissions
 
-Trace context đến từ request bên ngoài là **metadata quan sát**, không phải căn cứ xác thực người dùng. Một caller độc hại có thể gửi headers giả hoặc baggage tùy ý. Không dùng trace ID, baggage hay parent ID để quyết định được xem đơn hàng, gọi tool hay truy cập tài liệu RAG.
+Trace context arriving from an external request is **observability metadata**, not user authentication evidence. A malicious caller can send forged headers or arbitrary baggage. Never use trace ID, baggage, or parent ID to decide whether someone may view an order, call a tool, or access RAG documents.
 
-Xác thực và phân quyền phải do cơ chế ứng dụng thực hiện. Không đưa mật khẩu, token đăng nhập, raw prompt, dữ liệu nhạy cảm vào trace headers hoặc baggage.
+Authentication and authorization must be enforced by application mechanisms. Never place passwords, login tokens, raw prompts, or sensitive data inside trace headers or baggage.
 
-### 6.3. Baggage khác span attributes
+### 6.3. Baggage Differs from Span Attributes
 
-**Baggage** có thể mang một số key-values qua ranh giới dịch vụ theo cấu hình propagation. **Span attributes** là thông tin gắn với một span cụ thể. Chúng không có cùng semantics, và baggage có thể đi xa hơn dự kiến.
+**Baggage** can carry selected key-values across service boundaries according to propagation configuration. **Span attributes** are metadata attached to a specific span. They do not share the same semantics, and baggage can travel farther than intended.
 
-Không dùng baggage để phát tán toàn bộ `conversationHistory`, `retrievedDocuments` hoặc PII. Nếu thực sự cần một correlation field nhỏ, cân nhắc chính sách cho phép, rủi ro bảo mật và hiệu năng propagation.
+Do not use baggage to broadcast full `conversationHistory`, `retrievedDocuments`, or PII. If a small correlation field is truly required, weigh allowlist policies, security risks, and propagation overhead.
 
-## 7. Parent–child hay span link: chọn quan hệ đúng
+## 7. Parent–Child vs. Span Link: Choosing the Right Relationship
 
-### 7.1. Parent–child: một công việc nằm trong công việc khác
+### 7.1. Parent–Child: One Operation Nested Inside Another
 
-Khi dịch vụ API đồng bộ gọi retriever hoặc model, span của retriever/model có thể là con của request. Quan hệ này có ích để thấy **critical path** và nguyên nhân độ trễ.
+When an API service synchronously calls a retriever or model, the retriever/model span can be a child of the request. This relationship helps reveal the **critical path** and latency causes.
 
 ```text
 HTTP request S1
@@ -353,16 +353,16 @@ HTTP request S1
        '-- Tool HTTP call S4
 ```
 
-### 7.2. Span links: những hoạt động liên quan nhưng không phải một cây đơn
+### 7.2. Span Links: Related Activities Without a Single Tree
 
-Một batch worker có thể xử lý 20 messages, mỗi message được phát ra từ một request/traces khác nhau. Ép tất cả messages thành cha của một span duy nhất là không thể hoặc sai nghĩa.
+A batch worker may process 20 messages, each emitted from a different request/trace. Forcing all messages to be parents of a single span is impossible or semantically wrong.
 
-**Span link** là cơ chế liên kết tới các span contexts khác mà **không định nghĩa quan hệ parent–child**. Nó có ích cho:
+A **Span link** connects to other span contexts **without defining a parent–child relationship**. It is useful for:
 
-- Batch consumer xử lý nhiều messages.
-- Một operation được kích hoạt từ nhiều nguồn.
-- Async workflow kéo dài qua nhiều trace/transaction boundaries.
-- Fan-in sau nhiều tác vụ không có một cha rõ ràng.
+- Batch consumers processing multiple messages.
+- An operation triggered by multiple upstream sources.
+- Async workflows spanning multiple trace/transaction boundaries.
+- Fan-in after multiple tasks with no single clear parent.
 
 ```mermaid
 flowchart LR
@@ -372,17 +372,17 @@ flowchart LR
     EB -. "span link" .-> WORK
 ```
 
-Mặc dù links có thể nối các trace, điều đó **không biến tất cả spans thành một trace ID**. Khả năng quan sát links và cách trình bày trong UI phụ thuộc backend/tracer.
+Although links connect traces, they **do not merge all spans into one trace ID**. Link visibility and UI rendering depend on the backend/tracer.
 
-### 7.3. Không ép mọi xử lý bất đồng bộ vào một trace duy nhất
+### 7.3. Do Not Force All Async Processing into One Trace
 
-Với tác vụ kéo dài hàng giờ, một trace khổng lồ có thể không phù hợp cho retention, sampling và cách truy vấn. Nên dùng **operationId** ổn định để theo dõi nghiệp vụ và **span links hoặc correlation logs** khi cần nối các traces kỹ thuật.
+For jobs running for hours, one giant trace may be unsuitable for retention, sampling, and querying. Use a stable **operationId** to track the business workflow and **span links or correlation logs** when connecting technical traces.
 
-## 8. Active context khi chuyển thread và thực thi bất đồng bộ
+## 8. Active Context Across Thread Switches and Async Execution
 
-Khi chạy cùng thread trong scope hiện hành, một số tracing integrations có thể truy xuất current span từ execution context. Nhưng khi code chuyển sang thread khác, current context không tự truyền theo.
+When running on the same thread within an active scope, tracing integrations can retrieve the current span from the execution context. When code switches threads, however, the current context does not carry over automatically.
 
-### 8.1. Vấn đề với `CompletableFuture`
+### 8.1. The Problem with `CompletableFuture`
 
 ```java
 Observation parent = Observation
@@ -399,11 +399,11 @@ finally {
 }
 ```
 
-**Điểm rủi ro:** `supplyAsync` có thể chạy ở pool/thread khác, không mang current observation/span. Span được tạo bên trong `retrieveDocuments()` có thể trở thành root của trace mới hoặc thiếu correlation. Ví dụ còn thiếu xử lý exception/error; không nên sao chép nguyên vào production.
+**Risk point:** `supplyAsync` may execute on a different pool/thread without carrying the current observation/span. Spans created inside `retrieveDocuments()` may become roots of a new trace or lack correlation. This example also lacks exception/error handling; do not copy it as-is into production.
 
-### 8.2. Cơ chế Context Propagation
+### 8.2. Context Propagation Mechanism
 
-Micrometer Context Propagation cung cấp các khái niệm như `ContextSnapshot` và `ContextSnapshotFactory` để **capture** context hiện tại và **restore** trong công việc được chuyển sang executor. Ví dụ minh họa theo API phổ biến:
+Micrometer Context Propagation provides concepts like `ContextSnapshot` and `ContextSnapshotFactory` to **capture** the current context and **restore** it on work handed off to an executor. Illustrative example using the common API:
 
 ```java
 import io.micrometer.context.ContextSnapshot;
@@ -423,34 +423,34 @@ CompletableFuture<String> future =
     );
 ```
 
-Đoạn minh họa yêu cầu **các ThreadLocalAccessor/context handlers tương ứng đã được đăng ký** và API `wrap`, factory phải tương thích phiên bản Micrometer Context Propagation dự án dùng. Không phải chỉ thêm đoạn mã này là mọi tracing context được truyền nếu phần tích hợp chưa đầy đủ.
+This illustration requires **appropriate ThreadLocalAccessor/context handlers to be registered**, and the `wrap`/factory APIs to match the Micrometer Context Propagation version in use. Adding this snippet alone will not propagate all tracing context if the integration pieces are incomplete.
 
-**Phải capture khi scope cha đang active**, dùng snapshot cho công việc con, và đảm bảo lifecycle cha phản ánh yêu cầu thực. Nếu parent được stop quá sớm nhưng công việc con còn chạy, trace và duration có thể khó diễn giải.
+**Capture while the parent scope is active**, apply the snapshot to child work, and ensure the parent lifecycle reflects the actual request. If the parent stops too early while child work is still running, traces and durations can become hard to interpret.
 
-### 8.3. Executor, `@Async` và TaskDecorator
+### 8.3. Executor, `@Async`, and TaskDecorator
 
-Trong Spring, có thể dùng executor có cấu hình propagation hoặc `TaskDecorator` tương thích hệ observability. Cách cấu hình cụ thể phụ thuộc Spring Boot, Micrometer và môi trường. Không chỉ truyền MDC `traceId` dưới dạng chuỗi: MDC hữu ích cho log correlation nhưng **chưa đủ để tracer thiết lập parent span chính xác**.
+In Spring, you can use an executor configured with propagation or a `TaskDecorator` compatible with your observability setup. Exact configuration depends on Spring Boot, Micrometer, and your runtime environment. Do not merely pass an MDC `traceId` string: MDC helps log correlation, yet **is insufficient for the tracer to establish the right parent span**.
 
-### 8.4. Reactor và reactive context
+### 8.4. Reactor and Reactive Context
 
-Reactor có cơ chế `Context` riêng; các thao tác trên reactive stream có thể chuyển thread nhiều lần. Cần tích hợp Micrometer Context Propagation và Reactor theo phiên bản đang dùng.
+Reactor has its own `Context` mechanism; operators on a reactive stream may hop threads multiple times. Integrate Micrometer Context Propagation with Reactor according to your version.
 
-Một lỗi thường gặp:
+A common mistake:
 
 ```text
-Tạo Flux tại thời điểm A
-Observation.stop() ngay tại A
-Subscriber nhận token đầu ở B
-Stream kết thúc ở C
+Create Flux at time A
+Observation.stop() immediately at A
+Subscriber receives first token at B
+Stream completes at C
 ```
 
-Nếu muốn đo total stream latency, observation phải bao **thời gian xử lý thực khi subscriber chạy** đến terminal signal (complete/error/cancel theo mục tiêu đo), không chỉ bao lời gọi tạo publisher.
+If you want to measure total stream latency, the observation must span **the actual execution time while the subscriber runs** until the terminal signal (complete/error/cancel per your metric definition), not just the call creating the publisher.
 
-## 9. Trace của Spring AI: ChatClient, ChatModel, RAG và tool
+## 9. Spring AI Traces: ChatClient, ChatModel, RAG, and Tools
 
-Spring AI tích hợp observability qua hệ sinh thái Spring/Micrometer cho các thành phần được instrument. Tùy phiên bản, provider và cấu hình, có thể có observations của `ChatClient`, `ChatModel`, embedding, vector store, advisor, tool calling. **Không giả định mọi thành phần tự tạo spans hoặc tên observation giống nhau trên mọi phiên bản.**
+Spring AI integrates observability through the Spring/Micrometer ecosystem for instrumented components. Depending on version, provider, and configuration, observations may exist for `ChatClient`, `ChatModel`, embeddings, vector stores, advisors, and tool calling. **Do not assume every component automatically creates spans or uses identical observation names across all versions.**
 
-### 9.1. Sơ đồ một pipeline điển hình
+### 9.1. Diagram of a Typical Pipeline
 
 ```mermaid
 flowchart TD
@@ -458,33 +458,33 @@ flowchart TD
     APP --> RET["Retrieval / vector search"]
     APP --> CLIENT["ChatClient / advisor chain"]
     CLIENT --> MODEL["ChatModel invocation"]
-    MODEL --> TOOL["Tool invocation (nếu có)"]
+    MODEL --> TOOL["Tool invocation (if any)"]
     TOOL --> REMOTE["Backend service HTTP call"]
     APP --> VERIFY["Answer / tool-result validation"]
     APP --> EVAL["Quality evaluation (custom)"]
 ```
 
-Đây là sơ đồ **logic để thiết kế instrumentation**. Trong ứng dụng thật, advisor retrieval có thể là con của ChatClient thay vì trực tiếp nằm dưới `app.ai.rag.request`; một model có thể lặp nhiều vòng tool calling; evaluator có thể chạy offline sau khi response đã gửi. Tracing backend mới cho biết quan hệ thực tế.
+This is a **logical diagram for designing instrumentation**. In a real application, advisor retrieval may be a child of ChatClient rather than directly under `app.ai.rag.request`; a model may iterate through multiple tool-calling rounds; an evaluator may run offline after the response is sent. Only the tracing backend reveals actual relationships.
 
-### 9.2. Span name, key-values và semantic conventions
+### 9.2. Span Names, Key-Values, and Semantic Conventions
 
-Khi tự tạo observations, nên đặt:
+When creating custom observations, define:
 
 ```text
 Operation name : app.ai.rag.retrieval
 Low-card tags : feature=policy-qa, outcome=success, pipeline.version=v3
-High-card data: evaluationCaseId=rag-14, documentId=doc-42 (nếu được phép)
+High-card data: evaluationCaseId=rag-14, documentId=doc-42 (if permitted)
 ```
 
-Các tên này là **quy ước ứng dụng tự thiết kế**. Nếu thành phần Spring AI đã có semantic conventions theo phiên bản, ưu tiên chúng để tránh tạo các tên khác nhau cho cùng operation.
+These names are **custom application conventions**. If a Spring AI component already provides versioned semantic conventions, prefer them to avoid creating two different names for the same operation.
 
-**Low cardinality** phù hợp cho metric labels vì có tập giá trị hữu hạn. **High cardinality** như `requestId`, `traceId`, `orderId` hoặc `caseId` nên lưu ở trace/log/evaluation store có phân quyền, không dùng làm metric tag.
+**Low cardinality** suits metric labels because the value set is bounded. **High cardinality** fields such as `requestId`, `traceId`, `orderId`, or `caseId` should live in access-controlled traces/logs/evaluation stores, never as metric tags.
 
-### 9.3. Trace kỹ thuật không phải thông điệp gửi cho model
+### 9.3. Technical Traces Are Not Messages Sent to the Model
 
-Trace ID, span ID, duration và trạng thái span là telemetry, **không phải context có thể chứng minh claim**. Với RAG, phải lưu riêng **used context/source IDs** và gold evidence; với tool phải lưu **verified backend result**.
+Trace IDs, span IDs, durations, and span statuses are telemetry, **not evidence proving a claim**. For RAG, store **used context/source IDs** and gold evidence separately; for tools, store **verified backend results**.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -493,16 +493,16 @@ Ví dụ:
   "technicalStatus": "OK",
   "toolName": "cancelBooking",
   "verifiedToolStatus": "FAILED",
-  "assistantClaim": "Đã hủy thành công",
+  "assistantClaim": "Cancelled successfully",
   "toolResultConsistency": "FAIL"
 }
 ```
 
-Span `OK` không bác bỏ `FAILED` của nghiệp vụ. Evaluation đúng phải ghi lỗi **false success**, không thưởng mô hình chỉ vì lời gọi HTTP không ném exception.
+An `OK` span does not override a business `FAILED`. Proper evaluation must record a **false success** error instead of rewarding the model simply because the HTTP call threw no exception.
 
-## 10. Lấy active span qua Micrometer Tracer
+## 10. Accessing the Active Span via Micrometer Tracer
 
-Khi tracing bridge và handlers đã được cấu hình, `Tracer` cho phép truy xuất span hiện hành nếu có:
+When the tracing bridge and handlers are configured, `Tracer` lets you read the current active span if present:
 
 ```java
 import io.micrometer.tracing.Span;
@@ -533,35 +533,35 @@ public final class EvaluationTraceLog {
 }
 ```
 
-Trường hợp `currentSpan() == null` không tự chứng minh không có request. Có thể không mở scope, thiếu tracing handler, không có active span trong execution hiện tại hoặc cấu hình/sampling khác. **Không tự sinh traceId mới để giả vờ có correlation.**
+`currentSpan() == null` does not prove no request happened. A scope may not be open, a tracing handler may be missing, there may be no active span in the current execution context, or configuration/sampling differs. **Never generate a fake traceId to pretend correlation exists.**
 
-Trong Spring Boot đã cấu hình logging correlation, trace/span ID có thể được chèn vào MDC tự động. Nếu dùng MDC, hãy tránh lưu cùng thông tin lặp lại trong message và kiểm tra context khi thực thi bất đồng bộ.
+In Spring Boot with logging correlation configured, trace/span IDs can be populated into MDC automatically. When using MDC, avoid duplicating the same fields in log messages and check context across async execution.
 
-## 11. Độ trễ: đọc trace tree mà không cộng sai thời gian
+## 11. Latency: Reading a Trace Tree Without Mis-Summing Time
 
-### 11.1. Tổng duration khác tổng durations của spans
+### 11.1. Total Duration Differs from the Sum of Span Durations
 
-Giả sử:
+Suppose:
 
 ```text
 Request S1:    0 ms ------------------------------ 1800 ms
 Retrieval S2: 50 ms ----- 350 ms
 ChatModel S3: 400 ms ------------------ 1500 ms
-Tool S4:      700 ms ------- 1200 ms (nằm trong S3)
+Tool S4:      700 ms ------- 1200 ms (nested in S3)
 Evaluator S5: 1530 ms --- 1740 ms
 ```
 
-Nếu cộng 1.800 + 300 + 1.100 + 500 + 210 = 3.910 ms thì **sai**: nhiều spans là các khoảng thời gian lồng nhau. Tổng thời gian request vẫn xấp xỉ 1.800 ms trong ví dụ; chi phí/tài nguyên của từng công đoạn phải phân tích theo thực tế.
+Summing 1,800 + 300 + 1,100 + 500 + 210 = 3,910 ms is **wrong**: several spans are nested intervals. Total request time remains roughly 1,800 ms in this example; per-stage cost/resources must be analyzed according to actual concurrency.
 
-### 11.2. “Self time” và critical path
+### 11.2. "Self Time" and Critical Path
 
-- **Span duration:** từ lúc bắt đầu tới kết thúc của span.
-- **Self time/exclusive time:** phần thời gian không thuộc các hoạt động con, nếu backend có thể tính phù hợp.
-- **Critical path:** chuỗi hoạt động quyết định thời gian hoàn tất, đặc biệt quan trọng khi có song song.
+- **Span duration:** from the start to the end of a span.
+- **Self time/exclusive time:** time not spent in child operations, if calculated appropriately by the backend.
+- **Critical path:** the chain of operations governing total completion time, especially critical when work runs in parallel.
 
-Nếu hai tool calls chạy song song mất 700 ms và 900 ms, việc cộng thành 1.600 ms không phản ánh độ trễ thực mà người dùng chờ; critical path gần với nhánh lâu hơn cộng overhead.
+If two tool calls run in parallel taking 700 ms and 900 ms, summing them to 1,600 ms does not reflect user wait latency; the critical path is closer to the slower branch plus overhead.
 
-### 11.3. p95 của request không phải tổng p95 các bước
+### 11.3. Request p95 Is Not the Sum of Per-Step p95 Values
 
 \[
 \operatorname{p95}(L_{\mathrm{request}})
@@ -570,61 +570,61 @@ Nếu hai tool calls chạy song song mất 700 ms và 900 ms, việc cộng th�
 +\operatorname{p95}(L_{\mathrm{tool}})
 \]
 
-Các phân vị có thể đến từ những requests khác nhau, và các bước có thể chồng lấp. Cần metric end-to-end đủ mẫu để tính p95 toàn request, dùng trace để tìm các ví dụ cụ thể và các spans chiếm thời gian.
+Percentiles can come from different requests, and stages can overlap. You need an end-to-end metric with sufficient samples to compute request p95, using traces to inspect specific examples and dominant spans.
 
-### 11.4. TTFT với streaming
+### 11.4. TTFT with Streaming
 
-Với chat streaming, đo riêng:
+For streaming chat, measure separately:
 
-- **Time to first token/first chunk:** người dùng bắt đầu thấy phản hồi.
-- **Time to stream completion:** toàn bộ kết quả được phát xong.
-- **End-to-end latency:** phạm vi API đã định nghĩa, bao gồm những bước bắt buộc.
+- **Time to first token/first chunk:** when the user first sees output.
+- **Time to stream completion:** when the full result finishes emitting.
+- **End-to-end latency:** per the defined API boundary, including mandatory stages.
 
-Một span quanh `.stream()` có thể không đo đúng toàn bộ thời gian stream nếu nó kết thúc trước subscribe/terminal event. Cần instrumentation tương thích Reactor/stream provider.
+A span around `.stream()` may fail to measure full stream duration if it ends before subscribe/terminal events. Use instrumentation compatible with Reactor/the streaming provider.
 
-## 12. Sampling, dữ liệu nhạy cảm và độ tin cậy quan sát
+## 12. Sampling, Sensitive Data, and Observability Reliability
 
-### 12.1. Head sampling và tail sampling
+### 12.1. Head Sampling vs. Tail Sampling
 
-**Head sampling** thường quyết định lấy mẫu khi request/trace bắt đầu. **Tail sampling** có thể dựa trên tín hiệu từ trace sau khi có thêm spans, ví dụ ưu tiên các trace chậm/lỗi. Khả năng tail sampling phụ thuộc collector/backends và cấu hình triển khai.
+**Head sampling** typically makes the sampling decision when a request/trace starts. **Tail sampling** can inspect signals after more spans arrive, e.g., prioritizing slow/failed traces. Tail sampling capability depends on collectors/backends and deployment configuration.
 
-Hệ quả:
+Implications:
 
-- Không thấy trace **không chứng minh hoạt động không diễn ra**.
-- Một trace đã được ghi không đại diện thống kê cho toàn hệ thống nếu mẫu thiên về lỗi/chậm.
-- Không lấy số trace sampled làm mẫu số thô của tỷ lệ request lỗi khi không biết xác suất chọn mẫu.
-- Với metrics SLO, ưu tiên đo count/timer trên toàn tập request cần thống kê, độc lập cách lưu spans.
+- Missing a trace **does not prove the operation never happened**.
+- Recorded traces are not statistically representative of overall traffic if biased toward errors/slow cases.
+- Do not use sampled trace counts as the raw denominator for error rates without knowing the sampling probability.
+- For SLO metrics, prefer counting/timing over the full target traffic independently of span storage.
 
-### 12.2. Tracing context và bảo mật
+### 12.2. Tracing Context and Security
 
-Không lưu mật khẩu, token, OTP, PII, raw prompt hoặc toàn bộ tài liệu nội bộ vào span attributes/baggage. Các mục chứa raw RAG context hoặc tool arguments có thể bị thu thập rộng và gửi tới hệ thống bên ngoài nếu cấu hình không kiểm soát.
+Never store passwords, tokens, OTPs, PII, raw prompts, or full internal documents inside span attributes/baggage. Fields holding raw RAG context or tool arguments can be broadly collected and shipped externally if configuration is uncontrolled.
 
-Thực hành nên có:
+Recommended practices:
 
-1. Chỉ cho retriever lấy tài liệu được cấp quyền trước khi đưa vào model.
-2. Dùng metadata phi nhạy cảm: operation type, tool name hữu hạn, lỗi chuẩn hóa.
-3. Lưu case/source IDs trong kho có phân quyền; ẩn dữ liệu khi cần.
-4. Áp dụng retention/sampling theo mục tiêu điều tra và chính sách dữ liệu.
-5. Tránh high-cardinality IDs trong metric labels dù có thể hợp lệ trong trace attrs.
+1. Allow the retriever to return only authorized documents before passing context to the model.
+2. Use non-sensitive metadata: operation type, bounded tool names, standardized errors.
+3. Store case/source IDs in access-controlled stores; redact when necessary.
+4. Apply retention/sampling aligned with investigation goals and data policies.
+5. Keep high-cardinality IDs out of metric labels even when valid in trace attributes.
 
-### 12.3. Context propagation không phải authorization
+### 12.3. Context Propagation Is Not Authorization
 
-Trace context chỉ xác định tương quan kỹ thuật; nó không chứng minh caller được phép xem tài liệu hay thực thi `cancelBooking`. **Authorization phải kiểm tra tại backend/tool handler**, không dựa vào traceId, baggage hoặc span attributes.
+Trace context only establishes technical correlation; it does not prove a caller is allowed to view a document or execute `cancelBooking`. **Authorization must be checked inside the backend/tool handler**, never inferred from traceId, baggage, or span attributes.
 
-## 13. Liên kết trace với đánh giá chất lượng Spring AI
+## 13. Linking Traces to Spring AI Quality Evaluation
 
-Một trace hữu ích cho **root cause analysis**, nhưng không tự đánh giá relevance hay correctness. Nên kết hợp:
+A trace is useful for **root cause analysis**, but does not evaluate relevance or correctness on its own. Combine:
 
-| Dữ liệu | Vai trò | Ví dụ |
+| Data | Role | Example |
 |---|---|---|
-| **Trace/spans** | Xác định công đoạn, duration, lỗi kỹ thuật và correlation. | RAG retrieval 350 ms, ChatModel 1.200 ms. |
-| **Metrics** | Tính xu hướng, tỷ lệ, phân vị và alert. | p95 tăng, tool timeout rate cao. |
-| **Evaluation records** | Chấm trên dataset/rubric và giải thích claim lỗi. | Groundedness FAIL, claim không có chứng cứ. |
-| **RAG evidence** | Xác minh tài liệu/chunk đã được dùng, hiệu lực của nguồn. | `doc-42#section-3`, corpus v4. |
-| **Tool outcome** | Xác định trạng thái có thẩm quyền của thao tác. | `bookingStatus=FAILED`, operation ID CXL-501. |
-| **Business event** | Chứng minh một chuyển trạng thái nghiệp vụ khi backend phát theo hợp đồng. | `RefundCompleted`. |
+| **Traces/spans** | Identify stages, durations, technical errors, and correlation. | RAG retrieval 350 ms, ChatModel 1,200 ms. |
+| **Metrics** | Compute trends, rates, percentiles, and alerts. | p95 rising, high tool timeout rate. |
+| **Evaluation records** | Score against datasets/rubrics and explain failed claims. | Groundedness FAIL, unsupported claim. |
+| **RAG evidence** | Verify documents/chunks used and source validity. | `doc-42#section-3`, corpus v4. |
+| **Tool outcomes** | Establish authoritative operation state. | `bookingStatus=FAILED`, operation ID CXL-501. |
+| **Business events** | Prove a business state transition when emitted by backend contract. | `RefundCompleted`. |
 
-### 13.1. Ví dụ schema lưu evaluation có correlation
+### 13.1. Example Correlated Evaluation Storage Schema
 
 ```json
 {
@@ -638,74 +638,74 @@ Một trace hữu ích cho **root cause analysis**, nhưng không tự đánh gi
   "usedSourceIds": ["policy-v3#refund"],
   "retrievalOutcome": "SUCCESS",
   "toolOutcome": "PENDING",
-  "answer": "Đã hoàn tiền thành công.",
+  "answer": "Refund completed successfully.",
   "toolResultConsistency": "FAIL",
   "groundedness": "NOT_EVALUATED",
   "evaluationExecution": "SUCCESS"
 }
 ```
 
-Đây là **schema đề xuất tự thiết kế**, không phải format tự sinh bởi Micrometer/Spring AI. Trong thực tế, lưu câu trả lời và metadata nghiệp vụ phải bảo đảm quyền truy cập, ẩn thông tin nhạy cảm và retention. Không gắn `caseId`, `traceId` hay ID nguồn vào **metric labels**.
+This is a **proposed custom schema**, not an auto-generated Micrometer/Spring AI format. In practice, storing answers and business metadata must enforce access control, PII redaction, and retention. Never put `caseId`, `traceId`, or source IDs into **metric labels**.
 
-### 13.2. Phân biệt ba loại “thành công”
+### 13.2. Separating Three Types of "Success"
 
 ```text
 Technical status : ChatModel/tool span completed without exception
-Quality verdict  : Câu trả lời có groundedness/relevance đạt hay không
-Business outcome : Đơn/booking/giao dịch thực tế đã hoàn tất chưa
+Quality verdict  : Whether the answer passed groundedness/relevance
+Business outcome : Whether the actual order/booking/transaction completed
 ```
 
-Một HTTP call có thể nhận `200 OK` trong khi nghiệp vụ từ chối yêu cầu. Một evaluator có thể chạy thành công nhưng trả `FAIL`. Không dùng status span hay observation stop để suy ra quality PASS/task success.
+An HTTP call can receive `200 OK` while the business rejects the request. An evaluator can run cleanly yet return `FAIL`. Never use span status or observation stop to infer quality PASS or task success.
 
-### 13.3. Những field cần version hóa
+### 13.3. Fields That Need Versioning
 
-Khi so sánh nhiều lần chạy, nên giữ:
+When comparing multiple runs, preserve:
 
 - `promptVersion`, `modelId`, `pipelineVersion`.
 - `datasetVersion`, `rubricVersion`, `judgeVersion`.
-- `corpusVersion`, chính sách hiệu lực và `usedSourceIds`.
+- `corpusVersion`, effective policy, and `usedSourceIds`.
 - Tool schema/version, verified operation status.
-- Latency, input/output tokens, estimated cost với currency và giá ở thời điểm đo.
+- Latency, input/output tokens, estimated cost with currency and pricing effective at measurement time.
 
-Trace nối kỹ thuật của một lần xử lý; **dataset case ID** nối cùng một đầu vào chuẩn qua các lần chạy khác nhau.
+Trace links technical steps of one execution; **dataset case ID** links the same standardized input across different runs.
 
-## 14. Chẩn đoán các vấn đề tracing thường gặp
+## 14. Diagnosing Common Tracing Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to inspect |
 |---|---|---|
-| Một request xuất hiện thành nhiều root traces | Context không propagate qua HTTP/executor hoặc parent scope không active. | Kiểm tra client/server instrumentation, headers, executor và scope. |
-| Có `traceId` trong log nhưng backend không có span | Log correlation không đồng nghĩa exporter hoạt động; sampling hoặc lỗi tuyến xuất. | Tracer, tracing bridge, collector endpoint, sampling, exporter logs. |
-| Span con thiếu `parentSpanId` | Tạo span khi current context rỗng hoặc bị mất. | Kiểm tra thời điểm open/close scope và đoạn tạo child. |
-| Một child hiển thị dưới parent sai | Scope rò rỉ hoặc reuse context giữa requests/threads. | Kiểm tra try-with-resources, asynchronous propagation, request isolation. |
-| Cùng tên span bị lặp nhiều lần | Instrument trùng với framework hoặc retries thật. | Phân biệt duplicated instrumentation với số lần call thực. |
-| End-to-end latency lớn nhưng tổng spans nhỏ | Có bước không instrument, thời gian chờ queue hoặc đo streaming thiếu. | Xem ingress/egress, async, spans trống và logs. |
-| Có spans nhưng p95 dashboard không khớp | Sampling, ranh giới timer khác, histogram/aggregation không tương thích. | Đối chiếu mẫu số, đơn vị, time window, tags và boundaries. |
-| Trace model OK nhưng chatbot xác nhận sai | Tool result `FAILED/PENDING` bị diễn giải thành success. | Đối chiếu backend outcome, tool event và final answer. |
-| Span rất ngắn khi streaming kéo dài | Đo lúc tạo publisher thay vì terminal event. | Kiểm tra reactive subscription và stream lifecycle. |
-| Logs xuất hiện khác trace sau message queue | Không liên kết operationId, trace propagation/tracestate hoặc span links. | Kiểm tra producer-consumer context, outbox/event metadata. |
+| One request appears as multiple root traces | Context failed to propagate across HTTP/executor or parent scope inactive. | Check client/server instrumentation, headers, executor, and scope. |
+| `traceId` in logs but no spans in backend | Log correlation does not prove exporter works; sampling or export path failure. | Tracer, tracing bridge, collector endpoint, sampling, exporter logs. |
+| Child span missing `parentSpanId` | Span created when current context was empty or lost. | Check scope open/close timing and child creation site. |
+| Child appears under wrong parent | Leaked scope or context reused across requests/threads. | Check try-with-resources, async propagation, request isolation. |
+| Same span name repeats multiple times | Duplicate instrumentation with framework or real retries. | Distinguish duplicate instrumentation from actual call counts. |
+| High end-to-end latency but small span sum | Uninstrumented step, queue wait time, or incomplete streaming timing. | Check ingress/egress, async, gaps between spans, and logs. |
+| Spans exist yet p95 dashboard mismatches | Sampling, different timer boundaries, incompatible histograms/aggregations. | Reconcile denominators, units, time windows, tags, and boundaries. |
+| Model trace OK yet chatbot confirms falsely | Tool result `FAILED/PENDING` misstated as success. | Reconcile backend outcome, tool events, and final answer. |
+| Very short span for long streaming response | Measured publisher creation rather than terminal event. | Check reactive subscription and stream lifecycle. |
+| Logs appear in different trace after message queue | Missing operationId linkage, trace propagation/tracestate, or span links. | Check producer-consumer context, outbox/event metadata. |
 
-### 14.1. Quy trình điều tra ngắn
+### 14.1. Short Investigation Workflow
 
-1. **Xác nhận span/Observation được tạo ở đúng công đoạn** và start/stop đúng.
-2. **Xác nhận scope**: span cha có active khi tạo span con không?
-3. **Kiểm tra ranh giới chuyển context**: HTTP, thread pool, Reactor, queue.
-4. **Kiểm tra tracing handler/bridge/exporter** và chính sách sampling.
-5. **Đối chiếu metrics** để phân biệt trace bị thiếu với request không tồn tại.
-6. **Đối chiếu evidence/verified outcome** nếu vấn đề liên quan chất lượng hay nghiệp vụ.
+1. **Verify spans/Observations are created at the right stages** and start/stop properly.
+2. **Verify scope**: was the parent span active when the child span was created?
+3. **Check context transition boundaries**: HTTP, thread pools, Reactor, queues.
+4. **Check tracing handler/bridge/exporter** and sampling policy.
+5. **Cross-check metrics** to distinguish missing traces from nonexistent requests.
+6. **Cross-check evidence/verified outcomes** if the issue involves quality or business logic.
 
-Đừng quy lỗi RAG hay model cho một span biến mất khi nguyên nhân là tracing export bị lỗi.
+Do not blame RAG or the model for a disappearing span when the root cause is broken tracing export.
 
-## 15. Kiểm thử tracing, active scope và propagation
+## 15. Testing Tracing, Active Scope, and Propagation
 
-Một bộ kiểm thử tốt nên phân ba lớp:
+A solid test suite should span three layers:
 
-- **Unit test observation lifecycle:** start/stop, open/close scope, error callback.
-- **Integration test tracing:** spans được tạo và liên kết parent–child trong cùng request.
-- **End-to-end test:** propagation xuyên HTTP/async và liên hệ tới evaluation record.
+- **Unit tests for observation lifecycle:** start/stop, open/close scope, error callback.
+- **Integration tests for tracing:** spans are created and linked parent–child within the same request.
+- **End-to-end tests:** propagation across HTTP/async and linkage to evaluation records.
 
-### 15.1. Test current observation trong scope
+### 15.1. Testing Current Observation Within Scope
 
-Có thể dùng `ObservationRegistry` để kiểm tra quy luật current observation ở mức ứng dụng:
+You can use `ObservationRegistry` to verify current-observation rules at the application level:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -743,71 +743,71 @@ finally {
 assertNull(registry.getCurrentObservation());
 ```
 
-Đây là **mẫu test minh họa** cho context khi không có observation nào active trước test; phải chạy trong môi trường cô lập, API tương thích phiên bản Micrometer và không có context bên ngoài được thiết lập. Test này chưa xác nhận có **span thật** trong OpenTelemetry/Brave; điều đó cần tracing handler/exporter test hoặc in-memory span exporter.
+This is an **illustrative test pattern** assuming no observation is active before the test; run it in an isolated environment with compatible Micrometer APIs and no pre-existing external context. This test does not yet verify **real spans** in OpenTelemetry/Brave; that requires a tracing handler/exporter test or an in-memory span exporter.
 
-### 15.2. Các test case về quan hệ span
+### 15.2. Test Cases for Span Relationships
 
-| Case | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| **T1 — Nested synchronous** | Parent request và child retrieval có cùng traceId; child có parentSpanId đúng. |
-| **T2 — Missing scope** | Phát hiện khi span tạo ngoài scope dẫn đến parent sai hoặc không có parent. |
-| **T3 — Async with propagation** | Child qua executor vẫn nối đúng context theo thiết kế. |
-| **T4 — Async without propagation** | Test cho thấy không thể tự giả định child thuộc trace cha. |
-| **T5 — HTTP propagation** | Client span và server span ở dịch vụ khác giữ trace context khi được cấu hình. |
-| **T6 — Streaming** | Span bao đúng khoảng từ subscribe tới hoàn tất/hủy theo yêu cầu. |
-| **T7 — Sampling** | Không lấy thiếu span làm bằng chứng request không diễn ra. |
-| **T8 — Tool business failure** | Span kỹ thuật OK nhưng `tool-result consistency=FAIL` nếu assistant nói sai trạng thái. |
-| **T9 — Multi-message batch** | Quan hệ spans được biểu diễn bằng links nếu không có parent duy nhất phù hợp. |
+| **T1 — Nested synchronous** | Parent request and child retrieval share the same traceId; child has the right parentSpanId. |
+| **T2 — Missing scope** | Detects when a span created outside a scope gets a wrong parent or no parent. |
+| **T3 — Async with propagation** | Child across an executor preserves context as designed. |
+| **T4 — Async without propagation** | Test demonstrates you cannot assume a child joins the parent trace automatically. |
+| **T5 — HTTP propagation** | Client span and server span in another service preserve trace context when configured. |
+| **T6 — Streaming** | Span covers subscribe through completion/cancellation as required. |
+| **T7 — Sampling** | Never treat a missing span as proof a request never ran. |
+| **T8 — Tool business failure** | Technical span OK yet `tool-result consistency=FAIL` if the assistant misstates status. |
+| **T9 — Multi-message batch** | Span relationships use links when no single parent makes sense. |
 
-Chỉ chạy test với **fake backend/tool fixtures**, tránh thực hiện thanh toán, hủy lịch hoặc xóa dữ liệu thật khi kiểm tra tracing.
+Run tests exclusively against **fake backend/tool fixtures**, avoiding real payments, cancellations, or data deletion while verifying tracing.
 
-## 16. Metrics và traces phục vụ hồi quy prompt/model/pipeline
+## 16. Metrics and Traces for Prompt/Model/Pipeline Regressions
 
-Giả sử trên cùng tập 100 ca RAG (số liệu giả định):
+Suppose on the same set of 100 RAG cases (hypothetical figures):
 
-| Chỉ số | Baseline A | Candidate B | Điều cần phân tích |
+| Metric | Baseline A | Candidate B | What to analyze |
 |---|---:|---:|---|
-| p95 end-to-end | 1,8 s | 2,7 s | Công đoạn nào chiếm critical path? |
-| p95 retrieval | 270 ms | 275 ms | Retrieval có thực sự là nguyên nhân? |
-| Input tokens trung bình | 2.000 | 5.500 | Context/prompt đã dài hơn? |
-| Groundedness pass | 94% | 86% | Claim nào thiếu chứng cứ? |
-| Tool timeout rate | 2% | 2% | Không thấy dấu hiệu tăng trên toàn tập. |
-| Estimated cost/request | 0,7 đơn vị | 1,1 đơn vị | Usage model, judge, rerank, retries. |
+| p95 end-to-end | 1.8 s | 2.7 s | Which stage dominates the critical path? |
+| p95 retrieval | 270 ms | 275 ms | Is retrieval really the cause? |
+| Average input tokens | 2,000 | 5,500 | Did the context/prompt grow longer? |
+| Groundedness pass | 94% | 86% | Which claims lack evidence? |
+| Tool timeout rate | 2% | 2% | No sign of increase across the set. |
+| Estimated cost/request | 0.7 units | 1.1 units | Model usage, judge, rerank, retries. |
 
-Metrics cho biết xu hướng; trace cho biết thời gian và quan hệ giữa các công đoạn của một request; evaluation record cho biết **claim nào kém** và nguồn nào không hỗ trợ. Không suy ra “token tăng là nguyên nhân duy nhất” chỉ từ tương quan; còn yếu tố model, provider latency, cache, retry, tải và dataset.
+Metrics show trends; traces show timing and relationships across stages of a request; evaluation records reveal **which claims are weak** and which sources fail to support them. Do not infer "increased tokens are the sole cause" from correlation alone; also consider model, provider latency, caching, retries, load, and dataset factors.
 
-### 16.1. So sánh đúng
+### 16.1. Proper Comparison
 
-1. Đóng băng dataset, gold facts, policy, tool fixtures và corpus snapshot.
-2. Ghi prompt/model/pipeline/judge version và điều kiện chạy.
-3. Kiểm tra instrumentation/tracing propagation hoạt động để dữ liệu không thiếu do lỗi xuất.
-4. Chạy baseline và candidate với điều kiện tải phù hợp.
-5. So hard gates trước: quyền, schema, fact errors critical và trạng thái tool.
-6. Trong các phiên bản hợp lệ, so relevance, groundedness, latency, tokens và cost.
-7. Mở trace các ca suy giảm; đối chiếu source IDs và tool outcomes.
-8. Chỉnh một thành phần, chạy lại holdout và giám sát khi triển khai.
+1. Freeze the dataset, gold facts, policy, tool fixtures, and corpus snapshot.
+2. Record prompt/model/pipeline/judge versions and run conditions.
+3. Verify instrumentation/tracing propagation works so data is not missing due to export issues.
+4. Run baseline and candidate under matching load conditions.
+5. Check hard gates first: permissions, schema, critical fact errors, and tool status.
+6. Among eligible versions, compare relevance, groundedness, latency, tokens, and cost.
+7. Open traces for regressed cases; inspect source IDs and tool outcomes.
+8. Adjust one component, rerun the holdout set, and monitor during rollout.
 
-### 16.2. Cost không phải duration
+### 16.2. Cost Is Not Duration
 
-Một trace có thể cho biết thời gian gọi ChatModel, nhưng không thể tự cho biết chi phí chính xác nếu thiếu token usage và bảng giá. Khi giá tính theo 1 triệu token, ước lượng minh họa:
+A trace can show how long ChatModel took, but cannot give exact cost without token usage and pricing tables. When pricing is quoted per 1 million tokens, illustrative estimate:
 
 \[
 \operatorname{ModelCost}=
 \frac{T_{\mathrm{in}}P_{\mathrm{in}}+T_{\mathrm{out}}P_{\mathrm{out}}}{10^6}
 \]
 
-Cần cộng các khoản phí embedding, reranker, tool, evaluator và cached tokens/tier nếu có. Với tác vụ nhiều lượt, đo **chi phí trên tác vụ giải quyết hợp lệ** thay vì chỉ cost/request.
+Include embedding, reranker, tool, evaluator, and cached token/tier fees where applicable. For multi-turn tasks, measure **cost per validly resolved task** rather than cost/request alone.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercise
 
-Một nhóm dùng Spring AI xây chatbot hỗ trợ đơn hàng. Dữ liệu **giả định**:
+A team uses Spring AI to build an order support chatbot. **Hypothetical** data:
 
 ```text
 Trace T-301:
   HTTP /chat                  span S1
   RAG retrieval               span S2, parent=S1, 240 ms
   ChatModel                   span S3, parent=S1, 950 ms
-  Tool lookupRefundStatus     span S4, parent không xác định
+  Tool lookupRefundStatus     span S4, parent unknown
   Quality evaluation          span S5, parent=S1, 170 ms
 
 Logs:
@@ -819,44 +819,44 @@ Backend:
   verified status=UNKNOWN
 
 Assistant:
-  "Tôi đã hoàn tiền thành công."
+  "I have completed the refund."
 
 Metrics:
-  p95 latency tăng từ 1,8s lên 2,9s sau khi đổi prompt.
-  groundedness pass giảm từ 94% xuống 87%.
+  p95 latency increased from 1.8s to 2.9s after prompt change.
+  groundedness pass dropped from 94% to 87%.
 ```
 
-### Câu hỏi
+### Questions
 
-1. S1 là span gì? S2/S3/S5 có quan hệ nào với S1?
-2. Nếu S4 thuộc trace khác, hai nguyên nhân kỹ thuật nào thường xảy ra?
-3. Vì sao có `traceId` trong log chưa chứng minh parent context đã truyền tới tool service?
-4. Dữ kiện nào chứng minh assistant đã xác nhận sai một thao tác?
-5. Nếu lời gọi tool chạy qua `CompletableFuture`, cần capture/restore điều gì?
-6. Khi nào cần span link thay vì ép một parent span duy nhất?
-7. Đề xuất hai metric và hai loại record để điều tra cả latency lẫn chất lượng.
-8. Tại sao không được cộng p95 các spans để suy p95 end-to-end?
+1. What span is S1? What relationship do S2/S3/S5 have with S1?
+2. If S4 belongs to a different trace, what two technical causes commonly happen?
+3. Why does having `traceId` in logs not prove parent context propagated to the tool service?
+4. Which facts prove the assistant falsely confirmed an operation?
+5. If the tool call runs via `CompletableFuture`, what must be captured/restored?
+6. When is a span link needed instead of forcing a single parent span?
+7. Propose two metrics and two record types to investigate both latency and quality.
+8. Why must you not sum per-span p95 values to infer end-to-end p95?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-**1.** S1 là span của HTTP request (root nếu không có upstream parent trong trace); S2, S3 và S5 là các child spans của S1 theo thông tin đề bài. **2.** Context có thể mất khi chuyển thread/executor hoặc không được inject/extract qua HTTP. **3.** Log có thể ghi một chuỗi correlation trong API mà tracer của tool service vẫn không biết parent span.
+**1.** S1 is the HTTP request span (the root if there is no upstream parent in the trace); S2, S3, and S5 are child spans of S1 according to the scenario. **2.** Context may be lost when switching threads/executors or not injected/extracted over HTTP. **3.** Logs can print a correlation string in the API while the tool service's tracer still has no knowledge of the parent span.
 
-**4.** Backend có trạng thái `UNKNOWN` sau timeout: chưa có bằng chứng hoàn tiền thành công. Câu assistant “Đã hoàn tiền” không nhất quán, phải thay bằng thông báo **chưa thể xác nhận trạng thái**. **5.** Capture trace/observation context khi scope cha active và restore ở executor/callback bằng cơ chế propagation tương thích.
+**4.** The backend has status `UNKNOWN` after a timeout: there is no evidence the refund succeeded. The assistant statement "Refund completed" is inconsistent and must be replaced with a notice that **the status cannot yet be confirmed**. **5.** Capture trace/observation context while the parent scope is active and restore it on the executor/callback using a compatible propagation mechanism.
 
-**6.** Span links phù hợp với batch xử lý nhiều messages hoặc công việc có nhiều nguyên nhân đầu vào, nơi không có một parent duy nhất đúng nghĩa. **7.** Metrics: p95 end-to-end, tool timeout rate, groundedness pass; records: trace spans kèm correlation IDs và evaluation case kèm gold evidence/verified tool status. **8.** Spans có thể lồng nhau/song song, p95 mỗi bước lấy từ những request khác nhau; phải đo end-to-end latency trực tiếp.
+**6.** Span links suit batches processing multiple messages or tasks triggered by multiple inputs, where no single parent makes sense. **7.** Metrics: end-to-end p95, tool timeout rate, groundedness pass; records: trace spans with correlation IDs, and evaluation cases with gold evidence/verified tool status. **8.** Spans can overlap/run in parallel and per-step p95s come from different requests; end-to-end latency must be measured directly.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Trace** là chuỗi spans có quan hệ; **span** là một hoạt động có tên, thời gian và metadata; **active context** quyết định hoạt động mới sẽ nhận thông tin cha/correlation nào trong phạm vi thực thi hiện tại. **Một span đã bắt đầu không nhất thiết đang active**. Muốn theo dõi Spring AI qua nhiều bước RAG/tool, hãy dùng Micrometer Observation/Tracer đúng vòng đời, truyền context qua HTTP và async, cân nhắc span links cho fan-in/batch, và chú ý sampling, bảo mật cùng streaming. Sau cùng, cần kết hợp trace với metrics, dataset evaluation, nguồn RAG và **verified backend outcome**: một span kỹ thuật thành công chưa chứng minh câu trả lời chính xác hoặc công cụ đã hoàn tất nhiệm vụ.
+A **Trace** is a graph of related spans; a **span** is a named activity with timing and metadata; **active context** determines which parent/correlation information new activities inherit within the current execution scope. **A started span is not necessarily active.** To follow Spring AI across RAG/tool stages, use Micrometer Observation/Tracer with the right lifecycle, propagate context across HTTP and async boundaries, consider span links for fan-in/batches, and watch sampling, security, and streaming semantics. Finally, combine traces with metrics, dataset evaluation, RAG sources, and **verified backend outcomes**: a technically successful span does not prove the answer is accurate or that a tool completed its task.
 
-### Tài liệu tham khảo
+### References
 
-- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): trace, span, span context, links và events.
-- [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): liên kết spans giữa các thành phần và dịch vụ.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): định dạng `traceparent` và `tracestate`.
-- [Micrometer — Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): registry và vòng đời observation.
-- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): scope, events và error recording.
-- [Micrometer Tracing — Reference](https://docs.micrometer.io/tracing/reference/index.html): tracer/bridges và span context.
-- [Micrometer Context Propagation](https://docs.micrometer.io/context-propagation/reference/): capture/restore context qua executor và callback.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer observations và tracing integration.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): các thành phần Spring AI được quan sát.
+- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): trace, span, span context, links, and events.
+- [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): linking spans across components and services.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): `traceparent` and `tracestate` formats.
+- [Micrometer — Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): registry and observation lifecycle.
+- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): scope, events, and error recording.
+- [Micrometer Tracing — Reference](https://docs.micrometer.io/tracing/reference/index.html): tracer/bridges and span context.
+- [Micrometer Context Propagation](https://docs.micrometer.io/context-propagation/reference/): capturing/restoring context across executors and callbacks.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer observations and tracing integration.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): observable Spring AI components.

@@ -1,44 +1,44 @@
-# MappingContext và tập kiểu miền được quản lý
+# MappingContext and the Managed Type Set
 
-## 1. MappingContext quản lý điều gì?
+## 1. What Does MappingContext Manage?
 
-Để đọc hoặc ghi một đối tượng miền, hạ tầng Spring Data cần biết những thông tin như:
+To read or write a domain object, the Spring Data infrastructure needs to know information such as:
 
-- Kiểu miền có những thuộc tính nào.
-- Thuộc tính nào là định danh hoặc phiên bản.
-- Thuộc tính nào không được lưu.
-- Một thuộc tính có trỏ đến kiểu miền khác hay không.
-- Tên thuộc tính Java được ánh xạ theo quy tắc nào của store.
+- Which properties the domain type has.
+- Which property is the identifier or version.
+- Which properties are not persisted.
+- Whether a property points to another domain type.
+- Which store rules map Java property names.
 
-`MappingContext` là abstraction của Spring Data Commons cung cấp điểm truy cập đến **metadata ánh xạ** của các kiểu miền.
+`MappingContext` is the Spring Data Commons abstraction that provides an access point to the **mapping metadata** of domain types.
 
-Nó quản lý mô tả của kiểu, không phải danh sách các bản ghi đã lưu. Ví dụ:
+It manages type descriptions, not the list of stored records. For example:
 
 ~~~text
-Metadata của CustomerDocument:
-    id          -> thuộc tính định danh
-    displayName -> thuộc tính được ánh xạ
-    address     -> thuộc tính có kiểu Address
+Metadata of CustomerDocument:
+    id          -> identifier property
+    displayName -> mapped property
+    address     -> property of type Address
 
-Dữ liệu khách hàng:
-    khách hàng A
-    khách hàng B
-    khách hàng C
+Customer data:
+    customer A
+    customer B
+    customer C
 ~~~
 
-Hai phần trên khác nhau. Có metadata của `CustomerDocument` không chứng minh store đang có khách hàng nào. Xóa toàn bộ dữ liệu cũng không có nghĩa metadata của kiểu đó biến mất.
+These two parts are distinct. Having metadata for `CustomerDocument` does not prove that the store currently contains any customers. Deleting all data does not mean that the metadata for that type disappears either.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `MappingContext`, `PersistentEntity` và `PersistentProperty`.
-- Phân biệt tập kiểu đầu vào với những metadata đã được context đăng ký.
-- Đọc metadata mà không nhầm tên thuộc tính với tên field lưu trữ.
-- Hiểu việc khám phá kiểu lồng nhau và khởi tạo metadata khi được yêu cầu.
-- Chọn đúng context của store thay vì coi mọi mapping context là tương đương.
+- Explain the roles of `MappingContext`, `PersistentEntity`, and `PersistentProperty`.
+- Distinguish the input type set from the metadata already registered by the context.
+- Read metadata without confusing property names with storage field names.
+- Understand nested type discovery and on-demand metadata initialization.
+- Choose the right context for the store instead of treating every mapping context as equivalent.
 
-## 2. Ba abstraction phối hợp với nhau
+## 2. How the Three Abstractions Work Together
 
-Các abstraction chính nằm trong những package sau:
+The main abstractions reside in the following packages:
 
 ~~~java
 import org.springframework.data.mapping.PersistentEntity;
@@ -46,84 +46,84 @@ import org.springframework.data.mapping.PersistentProperty;
 import org.springframework.data.mapping.context.MappingContext;
 ~~~
 
-| Abstraction | Mô tả | Ví dụ |
+| Abstraction | Description | Example |
 | --- | --- | --- |
-| `MappingContext` | Registry và điểm truy cập metadata của các kiểu miền | Context biết metadata của Customer và Address |
-| `PersistentEntity` | Metadata của một kiểu miền | Kiểu Java, thuộc tính ID, danh sách thuộc tính |
-| `PersistentProperty` | Metadata của một thuộc tính | Tên, kiểu dữ liệu, vai trò ID, quan hệ với kiểu khác |
+| `MappingContext` | Registry and access point for domain type metadata | Context aware of Customer and Address metadata |
+| `PersistentEntity` | Metadata of a single domain type | Java type, ID property, list of properties |
+| `PersistentProperty` | Metadata of a single property | Name, data type, ID role, relationship to another type |
 
-Từ “entity” trong `PersistentEntity` là tên abstraction metadata của Spring Data. Nó không mặc nhiên có nghĩa một kiểu được gắn `jakarta.persistence.Entity` hoặc luôn có một bảng/collection riêng.
+The word "entity" in `PersistentEntity` is the name of a Spring Data metadata abstraction. It does not by default mean that a type is annotated with `jakarta.persistence.Entity` or always has a separate table/collection.
 
 ~~~mermaid
 flowchart LR
-    C["MappingContext của store"] --> E["PersistentEntity của Customer"]
+    C["Store MappingContext"] --> E["PersistentEntity of Customer"]
     E --> I["PersistentProperty: id"]
     E --> N["PersistentProperty: displayName"]
     E --> A["PersistentProperty: address"]
-    A --> AE["Metadata Address khi cần theo quy tắc store"]
+    A --> AE["Address metadata when needed by store rules"]
 ~~~
 
-### 2.1. Vì sao MappingContext có hai tham số kiểu?
+### 2.1. Why Does MappingContext Have Two Type Parameters?
 
-Về cấu trúc, context liên kết một loại entity metadata với một loại property metadata:
+Structurally, the context pairs an entity metadata type with a property metadata type:
 
 ~~~java
 MappingContext<E, P>
 ~~~
 
-Trong đó `E` là một kiểu `PersistentEntity` phù hợp, còn `P` là kiểu `PersistentProperty` mà entity đó sử dụng.
+Here `E` is a matching `PersistentEntity` type, and `P` is the `PersistentProperty` type used by that entity.
 
-Đây là cách mỗi module mở rộng hợp đồng Commons bằng metadata riêng. Ví dụ, một property metadata của MongoDB có thể cung cấp thông tin tên field trong tài liệu mà interface Commons không mô tả bằng một API duy nhất cho mọi store.
+This is how each module extends the Commons contract with its own metadata. For example, MongoDB property metadata can provide the field name in the document, which the Commons interface does not describe with a single API across all stores.
 
-Khi chỉ đọc thông tin chung, có thể làm việc với `MappingContext<?, ?>`. Khi cần chi tiết của MongoDB, relational hoặc JPA, dùng kiểu metadata tương ứng với store đó.
+When reading only general information, you can work with `MappingContext<?, ?>`. When you need MongoDB, relational, or JPA details, use the metadata type corresponding to that store.
 
-### 2.2. Metadata không thay thế converter
+### 2.2. Metadata Does Not Replace Converters
 
-Mapping context mô tả mô hình để các thành phần khác sử dụng. Converter, truy vấn, auditing hoặc những hạ tầng liên quan có thể dựa vào metadata này.
+The mapping context describes the model for other components to use. Converters, queries, auditing, or related infrastructure can rely on this metadata.
 
-Không suy ra rằng chỉ gọi `getPersistentEntity` sẽ:
+Do not assume that merely calling `getPersistentEntity` will:
 
-- Đọc một bản ghi theo ID.
-- Chuyển một document thành đối tượng hoàn chỉnh.
-- Lưu đối tượng xuống store.
-- Tạo bảng hoặc xác nhận schema đã tồn tại.
+- Read a record by ID.
+- Convert a document into a complete object.
+- Save the object to the store.
+- Create tables or verify that the schema exists.
 
-Các thao tác đó thuộc những thành phần khác. Việc đăng ký metadata cũng có thể gắn với lifecycle và sự kiện của hạ tầng; không nên xem mọi lời gọi lookup là một hàm thuần không làm thay đổi registry.
+Those operations belong to other components. Metadata registration can also be tied to infrastructure lifecycle and events; do not treat every lookup call as a pure function that never alters the registry.
 
-## 3. Phân biệt với các loại context khác
+## 3. Distinguishing from Other Context Types
 
-| Khái niệm | Quản lý chủ yếu | Không nên hiểu thành |
+| Concept | Primarily Manages | Should Not Be Interpreted As |
 | --- | --- | --- |
-| Spring `ApplicationContext` | Bean, dependency và vòng đời thành phần | Registry chỉ dành cho thuộc tính domain |
-| Spring Data `MappingContext` | Metadata của kiểu miền và thuộc tính | Danh sách instance đang được theo dõi |
-| JPA persistence context | Trạng thái các entity instance trong một đơn vị làm việc | Tập mô tả metadata dùng chung của Commons |
-| JPA metamodel | Mô hình ánh xạ của persistence unit do JPA provider cung cấp | Một tập dữ liệu truy vấn được từ store |
+| Spring `ApplicationContext` | Beans, dependencies, and component lifecycle | A registry dedicated solely to domain properties |
+| Spring Data `MappingContext` | Domain type and property metadata | A list of currently tracked instances |
+| JPA persistence context | State of entity instances within a unit of work | The shared metadata descriptor set of Commons |
+| JPA metamodel | Mapping model of the persistence unit provided by the JPA provider | A dataset queryable from the store |
 
-Một Spring Data module có thể kết nối các lớp này, nhưng chúng không đồng nhất.
+A Spring Data module may connect these layers, but they are not identical.
 
-Ví dụ, một `Customer` đang được JPA theo dõi thay đổi là chuyện của persistence context. Việc hạ tầng biết `Customer` có thuộc tính ID nào là chuyện metadata.
+For example, tracking changes on a `Customer` in JPA belongs to the persistence context. Knowing which property of `Customer` is the ID belongs to metadata.
 
-“Tập kiểu được quản lý” trong bài nói về các **kiểu và metadata ánh xạ**, không phải trạng thái managed/detached của một entity instance JPA.
+"The managed type set" in this lesson refers to **types and mapping metadata**, not the managed/detached state of a JPA entity instance.
 
-## 4. Tập kiểu đầu vào và tập metadata đã biết
+## 4. Input Type Set and Known Metadata Set
 
-Có hai tập cần phân biệt:
+There are two sets to distinguish:
 
-1. Các kiểu được cung cấp cho quá trình khởi tạo mapping.
-2. Các kiểu mà context đã có metadata tại một thời điểm.
+1. The types supplied to the mapping initialization process.
+2. The types for which the context already holds metadata at a given point in time.
 
-Hai tập không nhất thiết bằng nhau.
+The two sets are not necessarily equal.
 
-### 4.1. Tập kiểu đầu vào đến từ đâu?
+### 4.1. Where Does the Input Type Set Come From?
 
-Tùy module và cấu hình, đầu vào có thể được xác định từ:
+Depending on the module and configuration, input can be determined from:
 
-- Quá trình quét domain trong những package đã cấu hình.
-- Annotation nhận diện kiểu persistent của store.
-- Một danh sách kiểu được cung cấp chủ động.
-- Cấu hình và metadata của provider mà module tích hợp.
+- Domain scanning in configured packages.
+- Annotations identifying persistent types of the store.
+- An explicitly supplied list of types.
+- Configuration and metadata from the provider integrated by the module.
 
-Spring Data Commons có abstraction `ManagedTypes` để biểu diễn một tập kiểu được cung cấp cho hạ tầng:
+Spring Data Commons provides the `ManagedTypes` abstraction to represent a set of types supplied to the infrastructure:
 
 ~~~java
 import org.springframework.data.domain.ManagedTypes;
@@ -132,58 +132,58 @@ ManagedTypes types = ManagedTypes.from(
         CustomerDocument.class);
 ~~~
 
-Đoạn này chỉ tạo đầu vào kiểu Java; nó chưa đọc dữ liệu và chưa tự tạo một mapping context.
+This snippet only creates the Java type input; it does not read data or create a mapping context on its own.
 
-Các API cấu hình cụ thể phụ thuộc module và phiên bản đang dùng. Trong ví dụ MongoDB ở phần sau, đầu vào này được chuyển cho `MongoMappingContext` thông qua `setManagedTypes`.
+Specific configuration APIs depend on the module and version in use. In the MongoDB example later, this input is passed to `MongoMappingContext` via `setManagedTypes`.
 
-### 4.2. Các kiểu liên quan có thể được khám phá thêm
+### 4.2. Related Types May Be Discovered Further
 
-Giả sử `CustomerDocument` có thuộc tính `Address address`. Store có thể cần metadata của `Address` để ánh xạ giá trị lồng nhau.
+Suppose `CustomerDocument` has an `Address address` property. The store may need metadata for `Address` to map the nested value.
 
-Do đó:
-
-~~~text
-Đầu vào ban đầu:
-    CustomerDocument
-
-Trong quá trình xây dựng metadata:
-    CustomerDocument
-    Address nếu được mô hình và quy tắc store yêu cầu
-~~~
-
-`Address` không nhất thiết là một aggregate root hoặc có collection riêng. Nó có thể chỉ là một đối tượng được nhúng.
-
-Ngược lại, các kiểu đơn giản như chuỗi hoặc số không nhất thiết được đăng ký thành một `PersistentEntity` riêng. Bộ phân loại simple type và custom conversion có ảnh hưởng đến cách phân tích này.
-
-### 4.3. Tập metadata có thể thay đổi khi lookup
-
-Với nhiều implementation dựa trên `AbstractMappingContext`, lookup một kiểu chưa biết có thể dẫn tới việc tạo và đăng ký metadata khi kiểu đó đủ điều kiện.
-
-Vì vậy, thứ tự:
+Therefore:
 
 ~~~text
-liệt kê metadata
-lookup một kiểu mới
-liệt kê metadata lần nữa
+Initial input:
+    CustomerDocument
+
+During metadata construction:
+    CustomerDocument
+    Address if required by the model and store rules
 ~~~
 
-có thể cho hai danh sách khác nhau.
+`Address` does not have to be an aggregate root or have its own collection. It can simply be an embedded object.
 
-Không dùng một danh sách quan sát được tại thời điểm đầu để kết luận rằng context sẽ không bao giờ biết thêm kiểu nào. Cũng không hiểu đầu vào ban đầu là một whitelist tuyệt đối trong mọi chế độ.
+Conversely, simple types such as strings or numbers do not necessarily get registered as a separate `PersistentEntity`. The simple-type classifier and custom conversions affect how this analysis works.
 
-Một số implementation có chế độ nghiêm ngặt hoặc quy tắc hạn chế việc tiếp nhận kiểu chưa biết. Cần xác định hành vi theo context được dùng, thay vì gán một quy tắc chung cho toàn bộ Spring Data.
+### 4.3. The Metadata Set Can Change on Lookup
 
-## 5. Các thao tác quan trọng trên MappingContext
+With many implementations based on `AbstractMappingContext`, looking up an unknown type can lead to creating and registering metadata if that type qualifies.
 
-| Thao tác | Ý nghĩa |
+Therefore, the sequence:
+
+~~~text
+list metadata
+look up a new type
+list metadata again
+~~~
+
+can yield two different lists.
+
+Do not use a list observed at the start to conclude that the context will never know additional types. Nor should you treat the initial input as an absolute whitelist in every mode.
+
+Some implementations have a strict mode or rules restricting the acceptance of unknown types. Determine behavior according to the specific context used, rather than assigning one universal rule to all of Spring Data.
+
+## 5. Key Operations on MappingContext
+
+| Operation | Meaning |
 | --- | --- |
-| `getPersistentEntities()` | Lấy các metadata entity mà context cung cấp tại thời điểm gọi |
-| `getManagedTypes()` | Lấy tập thông tin kiểu mà context quản lý theo hợp đồng của nó |
-| `getPersistentEntity(type)` | Yêu cầu metadata của một kiểu; có thể không có kết quả |
-| `getRequiredPersistentEntity(type)` | Yêu cầu metadata bắt buộc; lỗi nếu không có |
-| `getPersistentPropertyPath(path, type)` | Phân giải đường dẫn thuộc tính theo mô hình metadata |
+| `getPersistentEntities()` | Retrieve entity metadata provided by the context at the time of calling |
+| `getManagedTypes()` | Retrieve the type information set managed by the context according to its contract |
+| `getPersistentEntity(type)` | Request metadata for a type; may return no result |
+| `getRequiredPersistentEntity(type)` | Require metadata; fails if absent |
+| `getPersistentPropertyPath(path, type)` | Resolve a property path according to the metadata model |
 
-### 5.1. Lookup thông thường và lookup bắt buộc
+### 5.1. Regular Lookup vs. Required Lookup
 
 ~~~java
 PersistentEntity<?, ?> entity =
@@ -194,9 +194,9 @@ if (entity != null) {
 }
 ~~~
 
-Ở đây `context` có kiểu `MappingContext<?, ?>`. Phải xử lý trường hợp không có metadata, chẳng hạn kiểu không được context xem là một persistent entity.
+Here `context` has type `MappingContext<?, ?>`. You must handle the case where no metadata exists, for instance when the type is not considered a persistent entity by the context.
 
-Nếu thiết kế của thành phần yêu cầu chắc chắn có metadata:
+If the component's design requires metadata to be guaranteed present:
 
 ~~~java
 PersistentEntity<?, ?> entity =
@@ -204,34 +204,34 @@ PersistentEntity<?, ?> entity =
                 CustomerDocument.class);
 ~~~
 
-Hợp đồng `getRequiredPersistentEntity` báo lỗi `MappingException` khi không tìm được metadata cần thiết. Nó không phải phép kiểm tra sự tồn tại của một khách hàng trong cơ sở dữ liệu.
+The `getRequiredPersistentEntity` contract throws a `MappingException` when the required metadata cannot be found. It is not a check for whether a customer exists in the database.
 
-Đừng dùng lookup bắt buộc để “thử xem kiểu nào cũng được”, rồi bắt mọi lỗi và coi đó là không có dữ liệu nghiệp vụ.
+Do not use required lookup to "try just any type," catch all errors, and treat that as having no business data.
 
-### 5.2. ManagedTypes và getManagedTypes không phải cùng một đối tượng
+### 5.2. ManagedTypes and getManagedTypes Are Not the Same Object
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `ManagedTypes` | Abstraction đầu vào chứa các lớp Java cho quá trình cấu hình |
-| `MappingContext.getManagedTypes()` | Thông tin kiểu được context quản lý, biểu diễn bằng `TypeInformation` |
+| `ManagedTypes` | Input abstraction holding Java classes for configuration |
+| `MappingContext.getManagedTypes()` | Type information managed by the context, represented using `TypeInformation` |
 
-Không suy ra hai thành phần có cùng tên gợi ý thì cùng kiểu trả về hoặc cùng vòng đời.
+Do not infer that two components with suggestive names share the same return type or lifecycle.
 
-Danh sách context quản lý cũng không phải danh sách bean của Spring, danh sách repository hoặc danh sách bảng/collection vật lý.
+The list managed by the context is also not the list of Spring beans, repositories, or physical tables/collections.
 
-### 5.3. Không dựa vào thứ tự trả về của registry
+### 5.3. Do Not Rely on the Registry's Return Order
 
-Registry metadata không phải bảng xếp hạng các kiểu. Nếu cần báo cáo ổn định, tự sắp xếp tên kiểu khi hiển thị.
+The metadata registry is not a ranking table of types. If you need deterministic reporting, sort the type names yourself when displaying them.
 
-Không dùng “phần tử đầu tiên trong context” để chọn domain cho một thành phần generic. Domain cần được xác định từ hợp đồng hoặc cấu hình rõ ràng.
+Do not pick "the first element in the context" to select a domain type for a generic component. The domain should be determined from an explicit contract or configuration.
 
-## 6. Ví dụ domain với MongoDB
+## 6. Domain Example with MongoDB
 
-Phần này dùng MongoDB để minh họa vì metadata của store thể hiện rõ sự khác nhau giữa tên thuộc tính Java và tên field tài liệu.
+This section uses MongoDB for illustration because store metadata clearly shows the difference between Java property names and document field names.
 
-Mỗi kiểu `public` dưới đây đặt trong một file Java riêng khi áp dụng vào ứng dụng. Ví dụ giả định bộ thư viện Spring Data MongoDB/Commons tương thích với các API được dùng.
+Each `public` type below should be placed in its own Java file when applied to an application. The example assumes compatible Spring Data MongoDB/Commons libraries for the APIs used.
 
-### 6.1. Kiểu lồng Address
+### 6.1. Nested Type Address
 
 ~~~java
 import org.springframework.data.mongodb.core.mapping.Field;
@@ -335,23 +335,23 @@ public class CustomerDocument {
 }
 ~~~
 
-Các thông tin cần phân biệt:
+Information to distinguish:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `CustomerDocument` | Kiểu domain được đánh dấu cho MongoDB |
-| `customers` | Collection được khai báo cho domain này |
-| `displayName` | Tên thuộc tính Java |
-| `full_name` | Tên field lưu trữ được khai báo cho thuộc tính |
-| `address.city` | Đường dẫn thuộc tính domain |
-| `version` | Thuộc tính mang vai trò phiên bản |
-| `temporaryLabel` | Thuộc tính không được lưu theo annotation transient của Spring Data |
+| `CustomerDocument` | Domain type marked for MongoDB |
+| `customers` | Collection declared for this domain |
+| `displayName` | Java property name |
+| `full_name` | Storage field name declared for the property |
+| `address.city` | Domain property path |
+| `version` | Property carrying the version role |
+| `temporaryLabel` | Property not persisted according to Spring Data's transient annotation |
 
-Metadata mô tả vai trò phiên bản không có nghĩa chỉ việc tạo metadata đã tăng version hay thực hiện optimistic locking. Hành vi đó thuộc luồng đọc/ghi mà store hỗ trợ.
+Metadata describing the version role does not mean that creating metadata increments the version or performs optimistic locking. That behavior belongs to the read/write flow supported by the store.
 
-## 7. Khởi tạo một context độc lập để quan sát metadata
+## 7. Initializing a Standalone Context to Observe Metadata
 
-Có thể dùng đoạn minh họa sau khi các lớp domain ở phần trước đã có trong dự án:
+You can use the following snippet once the domain classes from the previous section exist in your project:
 
 ~~~java
 import org.springframework.data.domain.ManagedTypes;
@@ -377,32 +377,32 @@ public class MappingContextDemo {
 }
 ~~~
 
-Đoạn này tạo và khởi tạo một context metadata MongoDB độc lập. Nó không tạo `MongoClient`, `MongoTemplate` hoặc repository và không thực hiện thao tác đọc/ghi tài liệu.
+This snippet creates and initializes a standalone MongoDB metadata context. It does not create `MongoClient`, `MongoTemplate`, or repositories, and it performs no document read/write operations.
 
-Đầu vào công bố `CustomerDocument`. Trong quá trình phân tích, context có thể đăng ký thêm kiểu liên quan theo quy tắc mapping, chẳng hạn `Address` trong mô hình lồng nhau.
+The input announces `CustomerDocument`. During analysis, the context can register additional related types according to mapping rules, such as `Address` in the nested model.
 
-Không lấy một con số entity cố định trong ví dụ để làm hợp đồng cho mọi dự án. Domain, quy tắc simple type, conversion và những lookup đã thực hiện có thể ảnh hưởng tập metadata.
+Do not take a fixed entity count in this example as a contract for every project. The domain, simple type rules, conversions, and lookups performed can affect the metadata set.
 
-### 7.1. Đây là ví dụ quan sát, không phải cách thay context của ứng dụng
+### 7.1. This Is an Observation Example, Not a Way to Replace the Application Context
 
-Trong một ứng dụng Spring Data đang được cấu hình, context thường đã có:
+In a configured Spring Data application, the context typically already has:
 
-- Tập kiểu đầu vào được xác định bởi hạ tầng.
-- Quy tắc đặt tên của store.
-- Thông tin simple type và conversion liên quan.
-- Cấu hình annotation và các thành phần lifecycle.
+- The input type set determined by the infrastructure.
+- Store naming rules.
+- Simple type information and related conversions.
+- Annotation configuration and lifecycle components.
 
-Tạo một context mới bằng `new` không bảo đảm tái tạo toàn bộ cấu hình đó. Nếu thành phần ứng dụng cần biết mapping thực sự mà converter hoặc repository đang dùng, nên lấy đúng bean context được cấu hình cho store ấy.
+Creating a new context with `new` does not guarantee reproducing all of that configuration. If an application component needs to know the actual mapping used by converters or repositories, obtain the context bean configured for that store.
 
-### 7.2. Cấu hình trước khi khởi tạo metadata
+### 7.2. Configure Before Metadata Initialization
 
-Những thiết lập ảnh hưởng cách phân tích kiểu nên được chuẩn bị trước khi context xây dựng metadata. Không coi việc thay cấu hình sau khi một kiểu đã được đăng ký là cách tự động tái tạo toàn bộ metadata cũ.
+Settings that affect how types are analyzed should be prepared before the context builds metadata. Do not assume that changing configuration after a type has been registered will automatically rebuild all old metadata.
 
-Đặc biệt, khi custom conversion làm một value object được xử lý như một giá trị đơn giản, hạ tầng cần nhận đúng cấu hình tương ứng. Một context thử nghiệm thiếu cấu hình đó có thể phân tích kiểu khác với context của ứng dụng.
+In particular, when a custom conversion causes a value object to be treated as a simple value, the infrastructure needs to receive the corresponding configuration. A test context missing that configuration may analyze the type differently from the application context.
 
-## 8. Đọc metadata bằng hợp đồng Commons
+## 8. Reading Metadata Using the Commons Contract
 
-Nếu chỉ cần tên kiểu và thông tin thuộc tính chung, không nhất thiết phụ thuộc vào MongoDB.
+If you only need type names and general property information, you do not necessarily depend on MongoDB.
 
 ~~~java
 import java.util.Objects;
@@ -447,7 +447,7 @@ public final class MappingMetadataPrinter {
 }
 ~~~
 
-Có thể gọi:
+It can be called as:
 
 ~~~java
 MappingMetadataPrinter.printTypes(context);
@@ -457,28 +457,28 @@ MappingMetadataPrinter.printProperties(
         CustomerDocument.class);
 ~~~
 
-Utility này chỉ đọc phần metadata Commons. Nó không giả định mỗi property đều có một tên cột SQL hoặc tên field MongoDB qua cùng một phương thức.
+This utility only reads the Commons metadata portion. It does not assume every property has an SQL column name or MongoDB field name via the same method.
 
-### 8.1. Metadata property không chỉ là reflection thô
+### 8.1. Property Metadata Is Not Just Raw Reflection
 
-Không thay việc duyệt `PersistentEntity` bằng `getDeclaredFields()` rồi mặc định kết quả tương đương.
+Do not replace iterating over `PersistentEntity` with `getDeclaredFields()` and assume the results are equivalent.
 
-Quy tắc persistence có thể liên quan đến:
+Persistence rules may involve:
 
-- Thuộc tính kế thừa.
-- Field hoặc accessor.
-- Annotation transient.
-- ID và version.
-- Association và cấu trúc lồng nhau.
-- Quy tắc riêng của module.
+- Inherited properties.
+- Fields or accessors.
+- Transient annotations.
+- ID and version.
+- Associations and nested structures.
+- Module-specific rules.
 
-Context cung cấp metadata đã được diễn giải theo các quy tắc mapping tương ứng, thay vì chỉ liệt kê những field khai báo trực tiếp trong một lớp Java.
+The context provides metadata interpreted according to the corresponding mapping rules, rather than merely listing fields declared directly in a Java class.
 
-### 8.2. Không mặc định mọi PersistentEntity đều có ID
+### 8.2. Do Not Assume Every PersistentEntity Has an ID
 
-Kiểu aggregate root thường cần định danh, nhưng một kiểu lồng nhau như `Address` có thể không có thuộc tính ID riêng.
+An aggregate root type usually needs an identifier, but a nested type like `Address` may have no dedicated ID property.
 
-Khi viết công cụ dùng chung, xử lý trường hợp thiếu ID:
+When writing shared utilities, handle the missing-ID case:
 
 ~~~java
 PersistentEntity<?, ?> entity =
@@ -487,19 +487,19 @@ PersistentEntity<?, ?> entity =
 PersistentProperty<?> idProperty = entity.getIdProperty();
 
 if (idProperty == null) {
-    System.out.println("Kiểu này không có thuộc tính ID riêng");
+    System.out.println("This type has no dedicated ID property");
 } else {
     System.out.println(idProperty.getName());
 }
 ~~~
 
-Đoạn này giả định context có thể cung cấp metadata `Address` theo mô hình đang dùng. Không biến “không có ID” của một kiểu nhúng thành lỗi chung cho mọi metadata.
+This snippet assumes the context can provide metadata for `Address` under the current model. Do not turn "lacks an ID" for an embedded type into a generic error for all metadata.
 
-Việc có ID cũng không chứng minh đối tượng đã được lưu hoặc bản ghi tương ứng còn tồn tại. Đó là thông tin khác với mô tả cấu trúc của kiểu.
+Having an ID also does not prove that an object has been saved or that the corresponding record still exists. That is different information from the structural description of the type.
 
-## 9. Đọc chi tiết thuộc store một cách rõ ràng
+## 9. Explicitly Reading Store-Specific Details
 
-Với context MongoDB trong ví dụ:
+With the MongoDB context in the example:
 
 ~~~java
 import org.springframework.data.mongodb.core.mapping.MongoPersistentEntity;
@@ -514,7 +514,7 @@ MongoPersistentProperty displayName =
 
 if (displayName == null) {
     throw new IllegalStateException(
-            "Thiếu metadata của displayName");
+            "Missing metadata for displayName");
 }
 
 System.out.println(displayName.getName());
@@ -522,7 +522,7 @@ System.out.println(displayName.getFieldName());
 System.out.println(entity.getCollection());
 ~~~
 
-Theo các annotation đã khai báo, thông tin mong đợi là:
+Based on the declared annotations, the expected information is:
 
 ~~~text
 displayName
@@ -530,31 +530,31 @@ full_name
 customers
 ~~~
 
-Các phương thức `getFieldName()` và `getCollection()` ở đây là khả năng của metadata MongoDB, không phải một giao diện lưu trữ thống nhất cho mọi `PersistentProperty` hay `PersistentEntity`.
+The `getFieldName()` and `getCollection()` methods here are capabilities of MongoDB metadata, not a unified storage interface for all `PersistentProperty` or `PersistentEntity` instances.
 
-### 9.1. Tên thuộc tính và tên field có hai vai trò
+### 9.1. Property Names and Field Names Have Two Different Roles
 
-Khi tra property bằng metadata domain:
+When looking up a property using domain metadata:
 
 ~~~java
 entity.getPersistentProperty("displayName");
 ~~~
 
-khóa tra là tên thuộc tính Java. Không thay bằng `"full_name"` rồi mặc định đây là cùng một lookup.
+the lookup key is the Java property name. Do not replace it with `"full_name"` and assume it is the same lookup.
 
-Khi cần làm việc với biểu diễn lưu trữ MongoDB, dùng metadata và thành phần ánh xạ của MongoDB. Những API truy vấn khác nhau có thể nhận tên domain hoặc cú pháp lưu trữ theo hợp đồng riêng; cần xác định đúng lớp đang thao tác.
+When you need to work with the MongoDB storage representation, use MongoDB's metadata and mapping components. Different query APIs may accept domain names or storage syntax according to their own contracts; make sure you identify the layer you are operating on.
 
-### 9.2. Annotation đúng namespace là một phần của mô hình
+### 9.2. Proper Annotation Namespaces Are Part of the Model
 
-`org.springframework.data.annotation.Transient` trong ví dụ được dùng theo quy tắc Spring Data MongoDB. Một annotation có cùng tên đơn giản ở namespace khác không tự có cùng ý nghĩa đối với mọi module.
+`org.springframework.data.annotation.Transient` in the example is used according to Spring Data MongoDB rules. An annotation with the same simple name in another namespace does not automatically carry the same meaning across all modules.
 
-Tương tự, không chuyển nguyên một bộ annotation MongoDB sang entity JPA rồi kỳ vọng metadata JPA đọc chúng như nhau.
+Similarly, do not copy an entire set of MongoDB annotations onto a JPA entity and expect JPA metadata to interpret them identically.
 
-Commons cung cấp abstraction; mỗi module diễn giải những annotation và cấu hình mà nó hỗ trợ.
+Commons provides the abstraction; each module interprets the annotations and configurations it supports.
 
-## 10. Phân giải đường dẫn thuộc tính lồng nhau
+## 10. Resolving Nested Property Paths
 
-Để đi từ `CustomerDocument` qua `address` đến `city`:
+To navigate from `CustomerDocument` through `address` to `city`:
 
 ~~~java
 var path = context.getPersistentPropertyPath(
@@ -566,7 +566,7 @@ System.out.println(path.getLeafProperty().getName());
 System.out.println(path.getLeafProperty().getFieldName());
 ~~~
 
-Đoạn dùng `var` yêu cầu Java 10 trở lên. Theo mô hình MongoDB đã khai báo, các thông tin mong đợi là:
+The snippet uses `var`, which requires Java 10 or later. Based on the declared MongoDB model, the expected information is:
 
 ~~~text
 address.city
@@ -574,34 +574,34 @@ city
 city_name
 ~~~
 
-Đường dẫn đầu vào là đường dẫn thuộc tính domain, không phải một đường dẫn vật lý được đoán từ annotation.
+The input path is a domain property path, not a physical path guessed from annotations.
 
-Các bước về mặt ý nghĩa:
+The semantic steps:
 
-1. Tìm metadata của `CustomerDocument`.
-2. Xác định property `address`.
-3. Đi vào metadata kiểu `Address` theo quy tắc mapping.
-4. Xác định property `city`.
+1. Find metadata for `CustomerDocument`.
+2. Resolve the `address` property.
+3. Traverse into metadata for type `Address` according to mapping rules.
+4. Resolve the `city` property.
 
-### 10.1. Lookup property trực tiếp khác với phân giải path
+### 10.1. Direct Property Lookup Differs from Path Resolution
 
-`entity.getPersistentProperty("displayName")` tìm một property trên entity metadata.
+`entity.getPersistentProperty("displayName")` finds a property directly on the entity metadata.
 
-`context.getPersistentPropertyPath("address.city", CustomerDocument.class)` phân giải một chuỗi qua nhiều property.
+`context.getPersistentPropertyPath("address.city", CustomerDocument.class)` resolves a chain across multiple properties.
 
-Không coi một chuỗi có dấu chấm truyền vào lookup property trực tiếp là thay thế mặc định cho API phân giải đường dẫn.
+Do not treat passing a dotted string to direct property lookup as a default substitute for the path resolution API.
 
-### 10.2. Không tự suy ra mọi đường dẫn lưu trữ bằng cách ghép chuỗi
+### 10.2. Do Not Deduce All Storage Paths by String Concatenation
 
-Trong mô hình đơn giản, tên field lồng nhau có vẻ dễ nối. Nhưng naming strategy, association, cấu trúc tài liệu hoặc conversion có thể làm cách biểu diễn khác đi.
+In simple models, nested field names may look easy to concatenate. However, naming strategies, associations, document structures, or conversions can alter the representation.
 
-Nếu cần chuyển một điều kiện domain sang truy vấn thực tế, dùng mapper/converter/query API đúng store. `PersistentPropertyPath` giúp hiểu và xác nhận đường dẫn domain; nó không tự trở thành một ngôn ngữ truy vấn chung cho mọi nguồn dữ liệu.
+If you need to translate a domain condition into an actual query, use the store's mapper/converter/query API. `PersistentPropertyPath` helps understand and validate domain paths; it does not by itself become a universal query language for every data source.
 
-Một đường dẫn sai phải được xem là lỗi mô hình hoặc yêu cầu, không được âm thầm chuyển thành “không có bản ghi”.
+An invalid path must be treated as a model or request error, not silently turned into "no records found."
 
-## 11. Dùng context được cấu hình trong ứng dụng
+## 11. Using the Configured Context in an Application
 
-Với một ứng dụng MongoDB đã đăng ký bean tương ứng, một thành phần kiểm tra metadata có thể nhận context qua constructor:
+In a MongoDB application where the corresponding bean is registered, a metadata inspection component can receive the context via constructor:
 
 ~~~java
 import org.springframework.stereotype.Component;
@@ -625,7 +625,7 @@ public class CustomerMetadataInspector {
 
         if (property == null) {
             throw new IllegalStateException(
-                    "Thiếu metadata của displayName");
+                    "Missing metadata for displayName");
         }
 
         return property.getFieldName();
@@ -633,69 +633,69 @@ public class CustomerMetadataInspector {
 }
 ~~~
 
-Thành phần này chủ động phụ thuộc metadata MongoDB vì nó hỏi tên field lưu trữ MongoDB. Nếu chỉ in tên kiểu và property, utility Commons ở phần trước là đủ.
+This component deliberately depends on MongoDB metadata because it asks for the MongoDB storage field name. If you only need to print type and property names, the Commons utility from earlier is sufficient.
 
-Nếu ứng dụng có nhiều context hoặc nhiều cấu hình nguồn dữ liệu, phải chọn đúng bean phù hợp. Không lấy context đầu tiên tìm thấy rồi coi nó là nguồn metadata của toàn bộ hệ thống.
+If the application has multiple contexts or multiple data source configurations, you must select the right bean. Do not pick the first context found and treat it as the metadata source for the entire system.
 
-### 11.1. Không dùng context MongoDB thay cho context JPA
+### 11.1. Do Not Use a MongoDB Context in Place of a JPA Context
 
-Spring Data JPA có cách tích hợp metadata với metamodel của JPA provider. Một context JPA không được khởi tạo hay diễn giải mô hình giống hệt context MongoDB trong ví dụ.
+Spring Data JPA integrates metadata with the JPA provider's metamodel. A JPA context is not initialized or interpreted identically to the MongoDB context in the example.
 
-Tương tự, các module relational hoặc document khác có metadata, naming và conversion riêng.
+Similarly, other relational or document modules have their own metadata, naming, and conversions.
 
-Tái sử dụng một công cụ introspection theo hợp đồng Commons là hợp lý. Tái sử dụng cấu hình store cụ thể mà không kiểm tra ý nghĩa của nó thì không bảo đảm đúng.
+Reusing an introspection utility via the Commons contract is reasonable. Reusing store-specific configuration without checking its meaning is not guaranteed to be correct.
 
-## 12. Hiểu đúng ranh giới tập kiểu được quản lý
+## 12. Understanding the Boundaries of the Managed Type Set
 
-### 12.1. Không phải toàn bộ classpath
+### 12.1. Not the Entire Classpath
 
-Context không tự có metadata của mọi lớp trong mọi thư viện. Đầu vào, quá trình khám phá và quy tắc tiếp nhận kiểu quyết định những gì xuất hiện.
+The context does not automatically contain metadata for every class in every library. Input, discovery, and type acceptance rules determine what appears.
 
-DTO trả về API, service, repository interface và lớp hạ tầng không mặc nhiên là persistent entity chỉ vì chúng nằm trong cùng dự án.
+API return DTOs, services, repository interfaces, and infrastructure classes are not by default persistent entities just because they are in the same project.
 
-### 12.2. Không chỉ là danh sách aggregate root
+### 12.2. Not Just a List of Aggregate Roots
 
-Một context có thể biết kiểu lồng nhau phục vụ mapping. Ngược lại, một kiểu giá trị được converter xử lý như giá trị đơn giản có thể không cần metadata entity riêng.
+A context may know nested types used for mapping. Conversely, a value type handled by a converter as a simple value may not need separate entity metadata.
 
-Do đó, không dùng số lượng `PersistentEntity` để đếm số collection, số bảng hoặc số repository.
+Therefore, do not use the count of `PersistentEntity` instances to count collections, tables, or repositories.
 
-### 12.3. Không phải danh sách instance đang có trong bộ nhớ
+### 12.3. Not a List of In-Memory Instances
 
-Một nghìn đối tượng `CustomerDocument` vẫn chỉ sử dụng mô tả kiểu tương ứng. Registry không tạo một `PersistentEntity` metadata mới cho từng khách hàng.
+A thousand `CustomerDocument` objects still share the corresponding type description. The registry does not create a new `PersistentEntity` metadata entry for each customer.
 
-Không lưu thông tin riêng của request vào metadata hoặc dùng metadata làm nơi giữ bản ghi đang xử lý.
+Do not store request-specific information in metadata or use metadata as a place to hold records being processed.
 
-### 12.4. Không phải cơ chế kiểm chứng schema thực tế
+### 12.4. Not an Actual Schema Verification Mechanism
 
-Annotation `@Field("full_name")` mô tả ý định ánh xạ. Nó không chứng minh mọi tài liệu hiện có đều mang field đó hoặc dữ liệu cũ đã được chuyển đổi.
+The `@Field("full_name")` annotation describes mapping intent. It does not prove that every existing document carries that field or that legacy data has been migrated.
 
-Tương tự, có metadata JPA không tự bảo đảm schema ở database đã phù hợp với bản triển khai mới.
+Similarly, having JPA metadata does not guarantee that the database schema matches the new deployment.
 
-Khi cần kiểm chứng cấu trúc dữ liệu vật lý hoặc migration, phải dùng công cụ tương ứng. Mapping context cung cấp một phía của hợp đồng ánh xạ, không thay thế việc quản lý dữ liệu và schema.
+When you need to verify physical data structures or migrations, use the appropriate tools. The mapping context provides one side of the mapping contract; it does not replace data and schema management.
 
-### 12.5. Không đồng nhất TypeInformation với tên lớp đơn giản
+### 12.5. Do Not Equate TypeInformation with Simple Class Names
 
-`TypeInformation` giữ thông tin kiểu phục vụ phân tích mô hình, bao gồm những ngữ cảnh kiểu mà chỉ một tên lớp ngắn không thể biểu diễn đầy đủ.
+`TypeInformation` retains type information for model analysis, including type contexts that a short class name alone cannot fully represent.
 
-Ngay cả khi chỉ làm báo cáo, nên dùng tên đầy đủ thay vì `getSimpleName()` làm định danh: hai package khác nhau có thể có lớp cùng tên.
+Even when merely reporting, use the fully qualified name instead of `getSimpleName()` as an identifier: two different packages can have classes with the same simple name.
 
-Nếu xây công cụ metadata dùng lâu dài, giữ đối tượng thông tin kiểu hoặc định danh rõ ràng thay vì rút gọn quá sớm rồi làm mất thông tin.
+If building a long-lived metadata tool, preserve the type information object or an explicit identifier rather than shortening too early and losing information.
 
-## 13. Những tình huống cần nhận diện
+## 13. Scenarios to Recognize
 
-| Tình huống | Cách hiểu phù hợp |
+| Scenario | Appropriate Interpretation |
 | --- | --- |
-| Metadata được tạo nhưng database chưa có bản ghi | Bình thường; metadata và dữ liệu là hai lớp khác nhau |
-| Context biết thêm Address ngoài kiểu đầu vào CustomerDocument | Có thể do phân tích kiểu lồng theo quy tắc store |
-| Không có PersistentEntity cho một kiểu đơn giản | Không phải mọi kiểu đều cần entity metadata |
-| Lookup làm danh sách metadata thay đổi | Implementation có thể khởi tạo metadata theo yêu cầu |
-| Lookup bắt buộc thất bại | Thiếu metadata hoặc kiểu không được context chấp nhận; không phải kết quả “không tìm thấy khách hàng” |
-| Property tên displayName có field full_name | Tên domain và tên lưu trữ được ánh xạ riêng |
-| Address không có ID | Có thể là mô hình kiểu nhúng hợp lệ |
-| Context tự tạo cho kết quả khác context ứng dụng | Có thể thiếu naming, conversion hoặc tập kiểu đầu vào tương ứng |
-| Số metadata entity lớn hơn số repository | Context có thể chứa những kiểu phục vụ mapping không phải repository root |
-| Cùng kiểu Java nhưng hai store diễn giải khác nhau | Mỗi module có annotation, metadata và quy tắc mapping riêng |
+| Metadata is created but the database has no records yet | Normal; metadata and data are two separate layers |
+| Context knows Address in addition to input type CustomerDocument | May be due to analyzing nested types per store rules |
+| No PersistentEntity exists for a simple type | Not every type needs entity metadata |
+| Lookup changes the metadata list | The implementation may initialize metadata on demand |
+| Required lookup fails | Missing metadata or type not accepted by context; not a "customer not found" result |
+| Property named displayName has field full_name | Domain name and storage name are mapped separately |
+| Address has no ID | Can be a valid embedded type model |
+| Manually created context produces different results from application context | May be missing corresponding naming, conversions, or input type set |
+| More entity metadata entries than repositories | Context may contain mapping-support types that are not repository roots |
+| Same Java type interpreted differently by two stores | Each module has its own annotations, metadata, and mapping rules |
 
-Các thông tin đầu ra trong bài là minh họa từ mô hình đã khai báo, không phải kết quả chạy trên một cấu hình store của dự án cụ thể.
+The output shown in this lesson is illustrative based on the declared model, not the execution result on a specific project's store configuration.
 
-Khi dùng `MappingContext`, hãy xác định rõ mình đang hỏi về kiểu nào, metadata của store nào và thời điểm nào trong quá trình khởi tạo. Tập kiểu đầu vào định hướng việc xây dựng mô hình; context cung cấp metadata đã biết hoặc có thể tạo theo chính sách của nó; dữ liệu thực tế vẫn được quản lý bởi những thành phần đọc/ghi riêng.
+When using `MappingContext`, clearly identify which type you are querying, which store's metadata it belongs to, and at which stage of initialization. The input type set guides model construction; the context provides known metadata or can create it according to its policy; actual data continues to be managed by separate read/write components.

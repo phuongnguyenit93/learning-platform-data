@@ -1,90 +1,90 @@
-# Phân biệt biểu thức cấu hình tin cậy với giá trị do người dùng nhập
+# Distinguishing trusted configuration expressions from user-supplied values
 
-## 1. Ranh giới quan trọng: ai quyết định nội dung biểu thức?
+## 1. The critical boundary: who decides the expression content?
 
-Trong chương **Biểu thức giá trị** của module **SPRING_DATA_COMMONS**, cần phân biệt rõ **mã biểu thức** với **dữ liệu được biểu thức sử dụng**. Biểu thức có thể được đánh giá trên dữ liệu người dùng, nhưng điều đó không có nghĩa người dùng được quyền cung cấp toàn bộ biểu thức để ứng dụng thực thi.
+In the **Value Expressions** chapter of the **SPRING_DATA_COMMONS** module, you must clearly distinguish **expression code** from **data consumed by the expression**. An expression can be evaluated over user data, but that does not mean the user is allowed to supply the entire expression for the application to execute.
 
-Value Expressions kết hợp Spring Expression Language, thường viết trong `#{...}`, với property placeholder dạng `${...}`. Spring Data yêu cầu nguồn định nghĩa biểu thức phải đáng tin cậy, chẳng hạn giá trị annotation do ứng dụng quản lý. [Spring Data Commons: Value Expressions Fundamentals](https://docs.spring.io/spring-data/commons/reference/value-expressions.html)
+Value Expressions combine Spring Expression Language, typically written inside `#{...}`, with property placeholders of the form `${...}`. Spring Data requires the source defining an expression to be trusted, such as application-managed annotation values. [Spring Data Commons: Value Expressions Fundamentals](https://docs.spring.io/spring-data/commons/reference/value-expressions.html)
 
-Ví dụ, ứng dụng định nghĩa sẵn biểu thức `#{#input}` và truyền chuỗi tiêu đề từ request vào biến `input`. Trong luồng đó, ứng dụng quyết định cú pháp và thao tác; request chỉ cung cấp một giá trị.
+For example, the application predefines the expression `#{#input}` and passes a title string from a request into the `input` variable. In that flow, the application decides the syntax and operation; the request only supplies a value.
 
-Ngược lại, nếu ứng dụng nhận chuỗi từ request rồi gọi `parser.parse(requestText)`, request đã trở thành nguồn mã biểu thức. Ranh giới này không thay đổi chỉ vì chuỗi đã được lưu vào database, đi qua một màn hình quản trị hay có tên thuộc tính chứa từ `config`.
+Conversely, if the application takes a string from a request and calls `parser.parse(requestText)`, the request has become the source of expression code. This boundary does not change merely because the string was saved to a database, passed through an admin screen, or came from a property whose name contains the word `config`.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân loại nguồn biểu thức và nguồn dữ liệu theo quyền kiểm soát thực tế.
-- Nhận diện đường đưa dữ liệu người dùng vào parser, kể cả parse lần hai.
-- Dùng biến hoặc bind parameter cho giá trị, đồng thời giới hạn lựa chọn cấu trúc truy vấn.
-- Áp dụng các nguyên tắc đó vào repository, projection, phân trang, sắp xếp và phần mở rộng của Spring Data phù hợp với từng store.
+- Classify expression sources and data sources by actual control authority.
+- Recognize paths that feed user data into the parser, including second-pass parsing.
+- Use variables or bind parameters for values while constraining query structure choices.
+- Apply those principles to Spring Data repositories, projections, paging, sorting, and extensions appropriate for each store.
 
-## 2. Cùng là String nhưng có vai trò khác nhau
+## 2. Same String type, different roles
 
-| Chuỗi xuất hiện trong ứng dụng | Vai trò dự kiến | Câu hỏi phải đặt ra |
+| String appearing in the application | Intended role | Question you must ask |
 | --- | --- | --- |
-| `#{#input}` viết cố định trong code | Mã biểu thức | Ai được sửa biểu thức này? |
-| `${app.region:local}` trong cấu hình triển khai được quản lý | Tham chiếu thuộc tính | Ai được sửa nguồn property và thứ tự ưu tiên của nó? |
-| `Bài viết Spring Data` từ ô tìm kiếm | Giá trị tìm kiếm | Giá trị có bị đưa trở lại parser không? |
-| `#{2 + 3}` từ ô nhập tiêu đề | Vẫn là tiêu đề nếu chức năng chỉ nhận văn bản | Có lớp nào tự suy ra đây là biểu thức vì có dấu `#{` không? |
-| `created` từ tham số sắp xếp | Khóa lựa chọn của API | Khóa này được ánh xạ sang trường nào do server cho phép? |
-| Một mẫu do khách hàng nhập và lưu trong bảng cấu hình | Dữ liệu do khách hàng kiểm soát | Ai đã cho phép biến mẫu này thành mã thực thi? |
+| `#{#input}` hardcoded in code | Expression code | Who is allowed to modify this expression? |
+| `${app.region:local}` in managed deployment configuration | Property reference | Who can modify the property sources and their precedence order? |
+| `Spring Data article` from a search box | Search value | Could this value be fed back into a parser? |
+| `#{2 + 3}` from a title input field | Still a title if the feature only accepts text | Does any layer treat this as an expression because it contains `#{`? |
+| `created` from a sort parameter | API selection key | Which server-allowed field does this key map to? |
+| A template entered by a customer and saved in a config table | Customer-controlled data | Who authorized turning this template into executable code? |
 
-Tính tin cậy không đến từ việc chuỗi trông có vẻ vô hại. Nó đến từ nguồn tạo, quyền sửa và đường đi của dữ liệu.
+Trustworthiness does not come from a string looking harmless. It comes from its origin, edit permissions, and data flow.
 
-Một người có quyền quản trị nội dung của khách hàng không tự động có cùng mức tin cậy với người phát triển hoặc người vận hành được giao quyền cấu hình ứng dụng. Tài liệu Spring Framework phân biệt nguồn biểu thức do những chủ thể chịu trách nhiệm ứng dụng kiểm soát với nguồn từ người dùng cuối hoặc hệ thống bên ngoài. [Spring Framework: Security Considerations](https://docs.spring.io/spring-framework/reference/core/expressions/evaluation.html#expressions-evaluation-context-security-considerations)
+Someone authorized to administer a customer's content does not automatically share the same trust level as a developer or operator entrusted with configuring the application. Spring Framework documentation distinguishes expression sources controlled by parties responsible for the application from sources coming from end users or external systems. [Spring Framework: Security Considerations](https://docs.spring.io/spring-framework/reference/core/expressions/evaluation.html#expressions-evaluation-context-security-considerations)
 
-## 3. Hiểu cú pháp để không nhầm ranh giới
+## 3. Understanding syntax so boundaries do not blur
 
-### 3.1. SpEL, placeholder và chuỗi tổng hợp
+### 3.1. SpEL, placeholders, and composite strings
 
-| Dạng minh họa | Ý nghĩa |
+| Illustrative form | Meaning |
 | --- | --- |
-| `#{2 + 3}` | Đánh giá một phép tính SpEL. |
-| `#{#input}` | Đọc biến `input` từ evaluation context. |
-| `${app.region}` | Giải quyết property từ `Environment` tương ứng. |
-| `report-${app.region}` | Ghép literal và placeholder theo cơ chế Value Expression. |
+| `#{2 + 3}` | Evaluates a SpEL calculation. |
+| `#{#input}` | Reads the `input` variable from the evaluation context. |
+| `${app.region}` | Resolves a property from the corresponding `Environment`. |
+| `report-${app.region}` | Combines a literal and a placeholder via the Value Expression mechanism. |
 
-`ValueExpressionParser` nhận chuỗi nguồn và tạo đối tượng biểu thức; API hỗ trợ biểu thức, template cấu hình và cả literal. Vì vậy, việc đầu vào hôm nay là chuỗi thuần không làm một API parse đầu vào tùy ý trở thành thiết kế phù hợp. [API ValueExpressionParser](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueExpressionParser.html)
+`ValueExpressionParser` takes a source string and creates an expression object; the API supports expressions, configuration templates, and literals alike. Therefore, the fact that input happens to be a plain string today does not make an API that parses arbitrary input a sound design. [ValueExpressionParser API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueExpressionParser.html)
 
-### 3.2. Ranh giới parse và evaluate
+### 3.2. The parse vs. evaluate boundary
 
-Hai bước có trách nhiệm khác nhau:
+Two steps carry different responsibilities:
 
 ```text
-parse:    đọc mã biểu thức và xây dựng cách đánh giá
+parse:    reads expression code and builds how it will be evaluated
 
-evaluate: chạy biểu thức đã parse với context và dữ liệu được cung cấp
+evaluate: runs the parsed expression with the supplied context and data
 ```
 
-Dữ liệu có thể thay đổi giữa các lần evaluate mà không cần tạo mã biểu thức mới. Đó là cơ sở để giữ biểu thức cố định và đưa đầu vào qua biến.
+Data can change across evaluations without creating new expression code. That is the basis for keeping the expression fixed and passing input through variables.
 
-Đừng quyết định có parse hay không dựa trên việc chuỗi chứa `#{`, `${` hoặc một từ khóa nào đó. Với ô tiêu đề, chuỗi `#{2 + 3}` có thể đơn giản là nội dung người dùng muốn lưu nguyên vẹn.
+Do not decide whether to parse based on whether a string contains `#{`, `${`, or some keyword. In a title input field, the string `#{2 + 3}` may simply be text the user wants stored verbatim.
 
-### 3.3. Placeholder không phải một bước làm sạch dữ liệu
+### 3.3. Placeholders are not a data-sanitization step
 
-Nếu `${some.key}` lấy được một chuỗi, chưa thể kết luận chuỗi đó an toàn để ghép vào SQL, HTML, tên collection hoặc một biểu thức khác. Ý nghĩa của kết quả còn phụ thuộc nơi nó được sử dụng tiếp theo.
+If `${some.key}` retrieves a string, you cannot yet conclude that the string is safe to concatenate into SQL, HTML, a collection name, or another expression. The meaning of the result still depends on where it is used next.
 
-Cũng không suy từ một ví dụ parser sang mọi annotation và mọi vòng đời cấu hình Spring. Một pipeline có thể có nhiều bước resolve hoặc evaluate khác nhau. Khi đánh giá ranh giới, theo dõi toàn bộ đường đi từ property source đến nơi kết quả cuối cùng được dùng.
+Nor should you extrapolate from a single parser example to every annotation and every Spring configuration lifecycle. A pipeline can have multiple distinct resolution or evaluation steps. When assessing boundaries, trace the full path from the property source to where the final result is consumed.
 
-## 4. Luồng xử lý giữ dữ liệu ở đúng vai trò
+## 4. Processing flow that keeps data in its proper role
 
 ```mermaid
 flowchart LR
-    A[Biểu thức do ứng dụng kiểm soát] --> B[Parser]
-    B --> C[Biểu thức đã parse]
-    U[Dữ liệu từ request hoặc bản ghi] --> V[Biến hoặc tham số]
-    C --> E[Evaluate trong context đã chọn]
+    A[Application-controlled expression] --> B[Parser]
+    B --> C[Parsed expression]
+    U[Data from request or record] --> V[Variable or parameter]
+    C --> E[Evaluate in selected context]
     V --> E
-    E --> R[Giá trị kết quả]
-    R --> Q[Bind vào thao tác dữ liệu được định nghĩa sẵn]
+    E --> R[Result value]
+    R --> Q[Bind into predefined data operation]
 ```
 
-Trong luồng này, đầu vào người dùng không trở thành chuỗi nguồn của parser. Các lựa chọn về truy vấn và quyền truy cập vẫn do server quyết định.
+In this flow, user input does not become source text for the parser. Choices about queries and access permissions remain decided by the server.
 
-Cần đọc sơ đồ theo đúng từng ranh giới. Một giá trị đã an toàn để giữ dưới dạng dữ liệu trong SpEL vẫn phải được bind đúng khi dùng trong truy vấn. Nếu sau đó đưa ra HTML, nó lại đi qua quy tắc xử lý đầu ra của HTML.
+Read the diagram boundary by boundary. A value safe to hold as data in SpEL must still be bound properly when used in a query. If later rendered to HTML, it must also go through HTML output handling rules.
 
-## 5. Ví dụ API: một biểu thức cố định, nhiều giá trị đầu vào
+## 5. API example: one fixed expression, many input values
 
-Ví dụ sau dùng API Value Expressions có từ Spring Data Commons 3.3. Parser được tạo qua overload nhận cấu hình. Lớp chỉ minh họa việc truyền dữ liệu vào một biểu thức cố định; nếu chức năng chỉ cần trả lại chuỗi đầu vào thì code Java thông thường đã đủ.
+The following example uses the Value Expressions API introduced in Spring Data Commons 3.3. The parser is created via the overload taking a configuration factory. The class only illustrates passing data into a fixed expression; if a feature merely needs to return the input string, ordinary Java code suffices.
 
 ```java
 package example.values;
@@ -124,75 +124,75 @@ public final class FixedValueExample {
 }
 ```
 
-`ValueEvaluationContext` kết hợp `Environment` với SpEL `EvaluationContext`. Context là nơi cung cấp các tham chiếu khi đánh giá; nó không thay đổi nguồn gốc của chuỗi đã đưa vào parser. [API ValueEvaluationContext](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueEvaluationContext.html)
+`ValueEvaluationContext` combines `Environment` with a SpEL `EvaluationContext`. The context provides references during evaluation; it does not alter the origin of the string passed to the parser. [ValueEvaluationContext API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueEvaluationContext.html)
 
-Kết quả dự kiến của method trong ví dụ:
+Expected results of the example method:
 
-| Giá trị `input` | Kết quả |
+| `input` value | Result |
 | --- | --- |
 | `Spring Data` | `Spring Data` |
-| `#{2 + 3}` | Chuỗi nguyên vẹn `#{2 + 3}`. |
-| `${app.region}` | Chuỗi nguyên vẹn `${app.region}`. |
-| `O'Reilly` | Chuỗi nguyên vẹn `O'Reilly`. |
+| `#{2 + 3}` | Verbatim string `#{2 + 3}`. |
+| `${app.region}` | Verbatim string `${app.region}`. |
+| `O'Reilly` | Verbatim string `O'Reilly`. |
 
-Biểu thức đang được đánh giá là `#{#input}`. Kết quả lấy từ biến không được method trên đưa trở lại parser, nên nội dung trông giống biểu thức vẫn là dữ liệu.
+The expression being evaluated is `#{#input}`. The value read from the variable is not fed back to the parser by this method, so expression-like text remains data.
 
-Mỗi lần gọi tạo context riêng, tránh ghi đè biến đầu vào của request khác. Đây cũng không phải thao tác cấu hình lại context mà repository của một module đang sử dụng; ví dụ chỉ điều khiển context được tạo trực tiếp trong lớp này.
+Each call creates its own context, avoiding overwriting input variables from other requests. Nor does this reconfigure the context used by a module's repositories; the example only controls the context created directly inside this class.
 
-`ValueExpression.evaluate()` trả về một kết quả và có thể báo lỗi đánh giá. Khi xây dựng abstraction tổng quát hơn, cần quy định kiểu kết quả và cách xử lý null thay vì ép mọi kết quả thành String theo thói quen. [API ValueExpression](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueExpression.html)
+`ValueExpression.evaluate()` returns a result and can report evaluation errors. When building a more general abstraction, specify the result type and null handling rather than casting every result to String out of habit. [ValueExpression API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueExpression.html)
 
-## 6. Những cách vô tình biến dữ liệu thành mã biểu thức
+## 6. Ways data accidentally turns into expression code
 
-### 6.1. Parse trực tiếp request
+### 6.1. Parsing requests directly
 
-Đoạn sau là mẫu cần loại khỏi chức năng chỉ nhận dữ liệu:
+The following snippet is a pattern to keep out of features that only accept data:
 
 ```java
-// Mẫu không phù hợp cho ô nhập văn bản hoặc điều kiện tìm kiếm thông thường.
+// Pattern unsuitable for text inputs or ordinary search conditions.
 ValueExpression expression = parser.parse(requestText);
 Object value = expression.evaluate(context);
 ```
 
-Nếu `requestText` là `#{2 + 3}`, chức năng đã cho người gửi quyết định một phép tính thay vì giữ nguyên văn bản. Ví dụ này dùng phép tính vô hại để chỉ ra thay đổi vai trò, không phải để đo đầy đủ mọi khả năng của context.
+If `requestText` is `#{2 + 3}`, the feature has let the sender specify a computation instead of preserving plain text. This example uses a harmless calculation to illustrate the role shift, not to measure the full capabilities of the context.
 
-### 6.2. Ghép dữ liệu vào template rồi parse
+### 6.2. Concatenating data into a template then parsing
 
 ```java
-// Dữ liệu vẫn đi vào mã nguồn biểu thức qua phép nối chuỗi.
+// Data still enters expression source code through string concatenation.
 ValueExpression expression = parser.parse("label-" + userText);
 ```
 
-Tiền tố cố định không làm phần còn lại thành literal. Với `userText` chứa `#{2 + 3}`, template được tạo ra đã có thêm phần biểu thức do người dùng quyết định.
+A fixed prefix does not make the remainder a literal. When `userText` contains `#{2 + 3}`, the resulting template contains an additional expression segment chosen by the user.
 
-Tương tự, thêm dấu nháy quanh đầu vào hoặc chỉ escape một số ký tự không thay thế thiết kế truyền dữ liệu bằng biến. Khi thật sự cần literal trong một grammar, quy tắc quoting phải thuộc đúng grammar đó; không nên dùng nó để dựng một API nhận biểu thức ngoài dự kiến.
+Similarly, wrapping input in quotes or escaping only a few characters does not replace passing data via variables. When a literal is genuinely needed in a grammar, quoting rules must belong to that exact grammar; do not use them to build an API that unexpectedly accepts expressions.
 
-### 6.3. Parse lần hai kết quả đã đọc
+### 6.3. Parsing an already-read result a second time
 
 ```java
-// Một giá trị đã được lấy ra lại bị diễn giải thành mã biểu thức.
+// A previously retrieved value is interpreted again as expression code.
 String text = (String) configuredExpression.evaluate(context);
 Object result = parser.parse(text).evaluate(context);
 ```
 
-Nếu `text` đến từ field người dùng sửa được, database hoặc nguồn property không được quản lý ở mức cấu hình ứng dụng, bước thứ hai đã mở lại ranh giới thực thi.
+If `text` comes from a user-editable field, a database, or a property source not managed at application-configuration level, the second step reopens the execution boundary.
 
-Truy vết cả wrapper, converter và tiện ích “resolve thông minh”. Một helper tự đánh giá mọi String có dấu `#{` có thể làm thay đổi ý nghĩa của những field vốn được thiết kế là văn bản thuần.
+Trace wrappers, converters, and "smart resolve" utilities as well. A helper that automatically evaluates every String containing `#{` can alter the meaning of fields designed to hold plain text.
 
-### 6.4. Tin dữ liệu vì nó đã được lưu
+### 6.4. Trusting data because it has already been stored
 
-Một tiêu đề đi theo đường sau vẫn là dữ liệu người dùng:
+A title traveling the following path is still user data:
 
 ```text
-request → validation tiêu đề → database → đọc lại → render tiêu đề
+request → title validation → database → read back → render title
 ```
 
-Nếu thêm `parse()` trước bước render, nguồn dữ liệu không tự trở thành đáng tin cậy. Đây là lý do phải xét quyền kiểm soát nội dung thay vì chỉ xét vị trí lưu trữ hiện tại.
+If you insert `parse()` before the render step, the data source does not become trusted on its own. This is why you must examine content control authority rather than only its current storage location.
 
-## 7. Repository: bind giá trị thay vì dựng truy vấn từ đầu vào
+## 7. Repositories: bind values instead of building queries from input
 
-### 7.1. Ví dụ riêng cho Spring Data JPA
+### 7.1. Spring Data JPA-specific example
 
-Giả sử ứng dụng có entity JPA tên `Entry`, có thuộc tính `title` kiểu String. Hai method sau minh họa truy vấn được viết cố định và giá trị được truyền qua tham số:
+Suppose the application has a JPA entity named `Entry` with a String property `title`. The following two methods illustrate fixed queries where the value is passed via parameters:
 
 ```java
 package example.values;
@@ -212,23 +212,23 @@ public interface EntryRepository extends Repository<Entry, Long> {
 }
 ```
 
-Method đầu không cần expression. Method sau dùng cú pháp biểu thức tham số của Spring Data JPA để lấy đối số đầu tiên. Dù dùng cách nào, chuỗi tiêu đề vẫn phải giữ vai trò giá trị, không được nối vào mã nguồn truy vấn. Cú pháp và context này là của module JPA, cần đối chiếu khi dùng store khác. [Spring Data JPA: Named Parameters và Templated Queries](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html)
+The first method needs no expression. The second uses Spring Data JPA's parameter expression syntax to read the first argument. Either way, the title string must remain a value, never concatenated into the query source. This syntax and context belong to the JPA module; verify against the documentation when using another store. [Spring Data JPA: Named Parameters and Templated Queries](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html)
 
-Nếu người dùng nhập `#{2 + 3}`, yêu cầu của chức năng tìm tiêu đề chính xác là tìm chuỗi đó, không phải tìm tiêu đề `5`.
+If a user enters `#{2 + 3}`, an exact title search must search for that string, not search for title `5`.
 
-### 7.2. Bind parameter không phải biểu diễn mọi phần của truy vấn
+### 7.2. Bind parameters do not represent every part of a query
 
-Tên bảng, tên collection, property path và lựa chọn toán tử là các thành phần cấu trúc. Không thiết kế API cho phép người dùng gửi nguyên một đoạn điều kiện rồi kỳ vọng bind parameter sẽ biến đoạn đó thành cấu trúc an toàn.
+Table names, collection names, property paths, and operator choices are structural elements. Do not design an API allowing users to submit an entire condition clause and expect parameter binding to turn that clause into safe structure.
 
-Với tìm kiếm linh hoạt, server nên chọn cấu trúc từ tập khả năng đã định nghĩa, sau đó bind các giá trị tương ứng. Cách dựng truy vấn cụ thể có thể là derived query, criteria API, specification hoặc repository fragment mà module hỗ trợ.
+For flexible search, the server should select structure from a predefined set of capabilities, then bind the corresponding values. Concrete query construction may use derived queries, criteria APIs, specifications, or repository fragments supported by the module.
 
-### 7.3. Tham số LIKE vẫn có ý nghĩa nghiệp vụ riêng
+### 7.3. LIKE parameters still carry operator semantics
 
-Một giá trị đã được bind có thể chứa `%` hoặc `_` làm thay đổi nghĩa của tìm kiếm `LIKE`. Nếu chức năng yêu cầu tìm các ký tự đó theo nghĩa literal, cần xử lý wildcard theo quy tắc của module và database. Việc escape wildcard khác với ngăn đầu vào trở thành mã SpEL. Spring Data JPA có cơ chế hỗ trợ được mô tả riêng trong tài liệu truy vấn. [JPA: Sanitizing Input Values](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html)
+A safely bound value can contain `%` or `_`, altering the meaning of a `LIKE` search. If the feature requires matching those characters literally, handle wildcards per the module's and database's rules. Escaping wildcards differs from preventing input from becoming SpEL code. Spring Data JPA documents its own helper support separately in its query documentation. [JPA: Sanitizing Input Values](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html)
 
-## 8. Phân trang, sắp xếp và các lựa chọn cấu trúc
+## 8. Paging, sorting, and structural choices
 
-Đầu vào dạng `sort=created` nên là một khóa API được server hiểu, thay vì một đoạn biểu thức do client viết. Có thể ánh xạ khóa sang property path cho phép và đặt giới hạn kích thước trang.
+Input such as `sort=created` should be an API key understood by the server rather than a client-written expression snippet. You can map the key to an allowed property path and cap page size.
 
 ```java
 package example.values;
@@ -268,17 +268,17 @@ public final class EntryPaging {
 }
 ```
 
-Ví dụ giả định domain có `title`, `createdAt` và `id`; module thực tế phải hỗ trợ truy vấn và sắp xếp theo các thuộc tính đó. Thứ tự phụ theo ID giúp xác định thứ tự khi giá trị chính trùng nhau; nó không tự giải quyết biến động dữ liệu giữa các lần đọc trang.
+The example assumes the domain has `title`, `createdAt`, and `id`; the actual module must support querying and sorting by those properties. Secondary ordering by ID helps make order deterministic when primary values tie; it does not by itself resolve data mutations between page reads.
 
-Điểm cần giữ là client lựa chọn giữa `title` và `created`, còn server quyết định property path. Một chuỗi ngoài danh sách không được tự chuyển tiếp sang cơ chế cho phép biểu thức sắp xếp tùy ý.
+The invariant to preserve is that the client chooses between `title` and `created`, while the server decides the property path. A string outside the list must not fall through to a mechanism allowing arbitrary sort expressions.
 
-Danh sách cho phép cũng cần gắn với endpoint và quyền truy cập. Việc một thuộc tính tồn tại trong metadata không có nghĩa mọi người dùng được phép dùng nó để lọc hoặc sắp xếp.
+The allowlist must also be tied to the endpoint and access permissions. Just because a property exists in metadata does not mean every user is permitted to filter or sort by it.
 
-## 9. Projection và metadata không làm mất nguồn gốc dữ liệu
+## 9. Projections and metadata do not erase data origin
 
-### 9.1. Biểu thức projection được ứng dụng định nghĩa
+### 9.1. Application-defined projection expressions
 
-Ví dụ một open projection ghép nhãn từ dữ liệu domain:
+Example of an open projection assembling a label from domain data:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -290,55 +290,55 @@ public interface EntryLabel {
 }
 ```
 
-Giả định target có hai thuộc tính String phù hợp. Biểu thức trong annotation do code quyết định; `title` và `category` là giá trị được đọc. Nếu một title chứa `#{2 + 3}`, việc ghép chuỗi trong biểu thức trên không phải lời yêu cầu parse lại title đó.
+Assume `target` has two appropriate String properties. The expression in the annotation is decided by code; `title` and `category` are values being read. If a title contains `#{2 + 3}`, string concatenation in the expression above is not a request to re-parse that title.
 
-Spring Data hỗ trợ SpEL trong open projection, với aggregate gốc được truy cập qua `target`. Nên giữ biểu thức đơn giản và đối chiếu mức hỗ trợ projection của module. [Spring Data Commons: Open Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.interfaces.open)
+Spring Data supports SpEL in open projections, with the root aggregate accessed via `target`. Keep expressions simple and verify the module's level of projection support. [Spring Data Commons: Open Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.interfaces.open)
 
-Nếu lớp tiếp theo nhận `getLabel()` rồi đưa kết quả vào parser khác, phải đánh giá lại toàn bộ đường xử lý. Việc annotation đầu tiên đáng tin cậy không tự bao phủ một lần diễn giải sau đó.
+If a downstream layer takes `getLabel()` and feeds the result into another parser, re-evaluate the entire processing path. The trustworthiness of the initial annotation does not automatically cover a subsequent interpretation pass.
 
-### 9.2. Metadata ánh xạ và tên tài nguyên
+### 9.2. Mapping metadata and resource names
 
-Một module có thể hỗ trợ expression trong annotation ánh xạ, nhưng không phải module nào cũng có cùng khả năng. Chẳng hạn tài liệu Commons phân biệt module có mapping model riêng với module dựa trên mapping model của thư viện nền. Không suy từ ví dụ `@Query` sang việc mọi annotation JPA đều hiểu Value Expressions. [Commons: Scope của Value Expressions](https://docs.spring.io/spring-data/commons/reference/value-expressions.html)
+A module may support expressions in mapping annotations, but not every module shares the same capability. For instance, the Commons documentation distinguishes modules with their own mapping model from modules relying on an underlying library's mapping model. Do not extrapolate from a `@Query` example that every JPA annotation understands Value Expressions. [Commons: Scope of Value Expressions](https://docs.spring.io/spring-data/commons/reference/value-expressions.html)
 
-Khi biểu thức chọn tên collection hoặc tài nguyên theo tenant, cần kiểm soát cả giá trị tenant và quyền truy cập tài nguyên đó. Không lấy nguyên tên do client gửi rồi coi kết quả resolve thành một tài nguyên mà client được phép đọc.
+When an expression selects a collection or resource name by tenant, control both the tenant value and access rights to that resource. Do not take a raw client-sent name and treat the resolved result as a resource the client is permitted to read.
 
-## 10. Evaluation context: giảm khả năng tiếp cận, không hợp thức hóa mã ngoài
+## 10. Evaluation context: reducing exposure does not legitimize external code
 
-`StandardEvaluationContext` hỗ trợ phạm vi rộng của SpEL. `SimpleEvaluationContext` giới hạn một số khả năng như tham chiếu kiểu Java, constructor và bean. Tuy nhiên, tài liệu API nói rõ đây không phải bảo đảm an toàn cho biểu thức từ nguồn không đáng tin cậy. [API SimpleEvaluationContext](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/expression/spel/support/SimpleEvaluationContext.html)
+`StandardEvaluationContext` supports the broad scope of SpEL. `SimpleEvaluationContext` restricts certain capabilities such as Java type references, constructors, and beans. However, the API documentation explicitly states this is not a safety guarantee for expressions from untrusted sources. [SimpleEvaluationContext API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/expression/spel/support/SimpleEvaluationContext.html)
 
-Khi ứng dụng tự xây dựng context cho biểu thức được kiểm soát, nên chỉ cung cấp các dữ liệu và thao tác cần thiết. Ví dụ, truyền một DTO có giá trị scalar phù hợp thay vì toàn bộ service nghiệp vụ, application context hoặc đối tượng chứa kết nối hạ tầng.
+When the application builds a context for controlled expressions, supply only the needed data and operations. For example, pass a DTO with appropriate scalar values instead of an entire business service, the application context, or objects holding infrastructure connections.
 
-Một property getter cũng có thể thực hiện công việc khác ngoài đọc dữ liệu. Chế độ read-only chủ yếu hạn chế phép gán; nó không chứng minh mọi accessor được gọi đều không có tác dụng phụ. Đối tượng có thể đi tới qua property, biến và hàm cũng cần được xét. [Spring Framework: Object Design](https://docs.spring.io/spring-framework/reference/core/expressions/evaluation.html#expressions-evaluation-context-security-considerations)
+A property getter can also perform work beyond reading data. Read-only mode primarily restricts assignment; it does not prove every invoked accessor is side-effect-free. Objects reachable through properties, variables, and functions must also be reviewed. [Spring Framework: Object Design](https://docs.spring.io/spring-framework/reference/core/expressions/evaluation.html#expressions-evaluation-context-security-considerations)
 
-Ba điểm áp dụng trực tiếp:
+Three direct takeaways:
 
-- Giữ định nghĩa biểu thức trong phạm vi quyền sửa cấu hình ứng dụng đã được xác định.
-- Tạo dữ liệu context phù hợp với request hiện tại và tránh chia sẻ trạng thái biến có thể thay đổi giữa các request.
-- Không coi việc thay context bằng loại hạn chế hơn là lý do để nhận SpEL tùy ý từ người dùng.
+- Keep expression definitions within controlled application configuration permissions.
+- Create context data matching the current request and avoid sharing mutable variable state across requests.
+- Do not treat switching to a more restricted context as a reason to accept arbitrary SpEL from users.
 
-Nếu cache biểu thức đã parse, giữ riêng các instance cho những cấu hình context có ý nghĩa bảo mật khác nhau. Tài liệu Spring cảnh báo không tái sử dụng cùng parsed expression từ context nhiều quyền sang context hạn chế hơn và kỳ vọng mọi hạn chế mới luôn được áp dụng. [SimpleEvaluationContext: lifecycle contract](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/expression/spel/support/SimpleEvaluationContext.html)
+If caching parsed expressions, keep separate instances for context configurations with different security implications. Spring's documentation warns against reusing the same parsed expression from a broader context in a more restricted context while expecting every new restriction to always apply. [SimpleEvaluationContext: lifecycle contract](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/expression/spel/support/SimpleEvaluationContext.html)
 
-Cache kết quả cũng là quyết định riêng: giá trị phụ thuộc người dùng hoặc tenant không thể được coi như hằng số dùng chung chỉ vì mã biểu thức là cố định.
+Result caching is also a separate decision: values depending on a user or tenant cannot be treated as shared constants merely because the expression code is fixed.
 
-## 11. Validation giải quyết câu hỏi nào?
+## 11. Which question does validation answer?
 
-| Biện pháp | Câu hỏi được giải quyết | Giới hạn |
+| Measure | Question answered | Limitation |
 | --- | --- | --- |
-| Kiểm tra độ dài, kiểu và miền giá trị | Đầu vào có hợp lệ với nghiệp vụ không? | Không biến chuỗi thành nguồn biểu thức đáng tin cậy. |
-| Biến trong biểu thức cố định | Dữ liệu có bị ghép vào mã biểu thức không? | Không tự kiểm tra quyền nghiệp vụ của giá trị. |
-| Bind parameter truy vấn | Giá trị có giữ vai trò giá trị ở vị trí bind không? | Không thay thế danh sách lựa chọn cho cấu trúc truy vấn. |
-| Danh sách field và toán tử cho phép | Client được chọn những cấu trúc nào? | Vẫn cần bind và kiểm tra kiểu từng giá trị. |
-| Xử lý wildcard LIKE | Ký tự có nghĩa tìm kiếm hay nghĩa literal? | Khác với xử lý SpEL hoặc HTML. |
-| Encoding theo đầu ra | Dữ liệu được biểu diễn đúng trong ngữ cảnh hiển thị nào? | Không thay thế bảo vệ ranh giới parser và truy vấn. |
-| Kiểm tra quyền | Người dùng được phép thao tác trên dữ liệu nào? | Một giá trị đã bind đúng vẫn có thể trỏ đến tài nguyên không được phép. |
+| Length, type, and domain validation | Is the input valid for business rules? | Does not turn a string into a trusted expression source. |
+| Variables in a fixed expression | Is data prevented from entering expression code? | Does not automatically enforce business authorization for the value. |
+| Query bind parameters | Does the value remain data in a bind position? | Does not replace an allowlist for query structure. |
+| Field and operator allowlist | Which structural choices may the client pick? | Still requires binding and type checking each value. |
+| LIKE wildcard handling | Should characters act as search wildcards or literals? | Different from SpEL or HTML handling. |
+| Output encoding | How is data represented safely in a display context? | Does not replace parser and query boundary protection. |
+| Authorization checks | Which data is the user permitted to access? | A properly bound value can still point to an unauthorized resource. |
 
-Không xây dựng bộ lọc bằng cách chỉ cấm một vài từ khóa, dấu ngoặc hoặc tiền tố SpEL. Trong chức năng dữ liệu thông thường, giải pháp căn bản là không đưa dữ liệu đó tới nơi nhận mã biểu thức.
+Do not build filtering by merely blocking a few SpEL keywords, braces, or prefixes. In ordinary data features, the fundamental solution is never sending user data to a place expecting expression code.
 
-Cũng không xóa tùy tiện dấu nháy và ký tự đặc biệt khỏi mọi ô nhập. Tiêu đề `O'Reilly`, chuỗi `100%` và tài liệu giải thích `${...}` đều có thể là nội dung hợp lệ. Mỗi lớp xử lý cần áp dụng đúng hợp đồng của nó.
+Nor should you arbitrarily strip quotes and special characters from every input box. A title `O'Reilly`, a string `100%`, and documentation explaining `${...}` can all be valid content. Each processing layer must enforce its own contract.
 
-## 12. Nếu sản phẩm cần cho người dùng xây dựng bộ lọc
+## 12. If the product needs user-built filters
 
-Một yêu cầu như “cho khách hàng lưu điều kiện lọc” không nhất thiết cần cho khách hàng viết SpEL. Có thể định nghĩa một cấu trúc dữ liệu nhỏ:
+A requirement like "let customers save filter conditions" does not necessarily require letting customers write SpEL. You can define a small data structure:
 
 ```json
 {
@@ -348,21 +348,21 @@ Một yêu cầu như “cho khách hàng lưu điều kiện lọc” không nh
 }
 ```
 
-Server xử lý theo một tập quy tắc rõ ràng:
+The server processes it according to an explicit set of rules:
 
-1. `field` phải là field được endpoint cho phép, không phải mọi property trong entity.
-2. `operator` phải thuộc tập toán tử hỗ trợ cho field đó.
-3. `value` phải được chuyển thành kiểu domain hợp lệ.
-4. Điều kiện được dịch bằng API truy vấn của module và các giá trị được bind đúng.
-5. Phạm vi tenant và quyền truy cập được bổ sung từ ngữ cảnh xác thực của server.
+1. `field` must be a field permitted by the endpoint, not any arbitrary entity property.
+2. `operator` must belong to the set of operators supported for that field.
+3. `value` must be converted into a valid domain type.
+4. Conditions are translated via the module's query API and values are properly bound.
+5. Tenant scope and access constraints are added from the server's authenticated context.
 
-Với Query by Example, cũng cần tự chọn những thuộc tính được lấy từ request để xây probe, theo khả năng của module. Không sao chép toàn bộ request vào domain object rồi giả định mọi trường đều được phép ảnh hưởng đến truy vấn.
+With Query by Example, also explicitly select which properties are copied from the request to construct the probe, per the module's capabilities. Do not copy the whole request into a domain object and assume every field is allowed to influence the query.
 
-Nếu tính năng thật sự yêu cầu một ngôn ngữ do người dùng viết, đó là một hợp đồng sản phẩm riêng về grammar, dữ liệu được tiếp cận và giới hạn thực thi. Không mở tính năng đó bằng cách đưa chuỗi vào ValueExpressionParser đang dùng cho cấu hình nội bộ.
+If a feature genuinely requires a user-authored language, that is a separate product contract covering grammar, accessible data, and execution limits. Do not enable such a feature by passing user strings into the `ValueExpressionParser` used for internal configuration.
 
-## 13. Kiểm chứng ranh giới bằng ví dụ hồi quy
+## 13. Verifying the boundary with regression examples
 
-Với lớp `FixedValueExample`, một kiểm thử minh họa có thể khẳng định các chuỗi trông giống expression vẫn được giữ nguyên:
+With the `FixedValueExample` class, an illustrative test can assert that expression-looking strings remain untouched:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -390,30 +390,30 @@ class FixedValueExampleTest {
 }
 ```
 
-Đây là kiểm thử cho helper cụ thể, không phải bằng chứng cho toàn bộ ứng dụng. Cần kiểm chứng thêm tại những đường tích hợp thực tế:
+This tests the specific helper, not the entire application. Verify the actual integration paths as well:
 
-| Đường xử lý | Kỳ vọng |
+| Processing path | Expectation |
 | --- | --- |
-| Lưu rồi đọc tiêu đề | Chuỗi expression-looking vẫn được giữ như văn bản. |
-| Tìm tiêu đề chính xác qua repository | Tìm literal đầu vào, không đánh giá nội dung tiêu đề. |
-| Projection tạo nhãn | Chỉ đánh giá annotation cố định, không parse nội dung field lần nữa. |
-| Sắp xếp | Chỉ chấp nhận các khóa API đã định nghĩa. |
-| Lựa chọn tenant | Client không thay thế được phạm vi tenant do server xác định. |
-| Property source của cấu hình | Nguồn và quyền sửa đúng với mức tin cậy đã công bố. |
-| Repository fragment | Không có bước ghép đầu vào thành expression hoặc query text ngoài dự kiến. |
+| Save then read title | Expression-looking strings remain plain text. |
+| Exact title lookup via repository | Searches for the input literal without evaluating the title content. |
+| Projection building label | Evaluates only the fixed annotation without re-parsing field content. |
+| Sorting | Accepts only defined API keys. |
+| Tenant selection | Client cannot override the server-determined tenant scope. |
+| Configuration property sources | Sources and edit permissions match declared trust levels. |
+| Repository fragments | No step concatenates input into unexpected expressions or query text. |
 
-Khi kết quả sai, phân biệt lỗi parse của cấu hình, lỗi evaluate do thiếu context, lỗi validation của request và lỗi quyền truy cập. Không sửa lỗi bằng cơ chế fallback tự chuyển mọi String sang biểu thức hoặc âm thầm thay phạm vi truy vấn.
+When results are wrong, distinguish configuration parse errors, evaluation errors from missing context, request validation errors, and authorization errors. Do not fix failures by adding a fallback that converts any String into an expression or silently changes query scope.
 
-## 14. Những nhận định dễ gây nhầm lẫn
+## 14. Misleading assumptions
 
-| Nhận định | Cách hiểu cần áp dụng |
+| Assumption | Correct understanding |
 | --- | --- |
-| “Đã nằm trong database nên đáng tin.” | Nguồn gốc và quyền sửa nội dung vẫn phải được xét. |
-| “Chỉ cần chặn `#{` là đủ.” | Tránh thiết kế đưa dữ liệu vào parser, không dựa vào một dấu hiệu cú pháp. |
-| “Dùng SimpleEvaluationContext là cho nhập SpEL thoải mái.” | Context hạn chế không phải sandbox cho biểu thức ngoài. |
-| “Có bind parameter thì mọi chuỗi truy vấn đều an toàn.” | Bind giá trị khác với cho người dùng điều khiển cấu trúc. |
-| “Biểu thức cố định đồng nghĩa dữ liệu được truy cập đều hợp lệ.” | Quyền truy cập và phạm vi tenant vẫn là trách nhiệm riêng. |
-| “Một annotation hỗ trợ thì mọi store đều hỗ trợ.” | Kiểm tra đúng module, vị trí annotation và phiên bản. |
-| “Kết quả biểu thức là String nên có thể evaluate tiếp.” | Parse lần hai có thể biến dữ liệu không tin cậy thành mã. |
+| "It's already in the database so it's trusted." | Origin and content edit permissions still matter. |
+| "Just blocking `#{` is enough." | Avoid designs that send data to a parser instead of relying on syntax markers. |
+| "Using SimpleEvaluationContext allows accepting arbitrary SpEL." | A restricted context is not a sandbox for external expressions. |
+| "With bind parameters, any query string is safe." | Binding values differs from letting users control structure. |
+| "A fixed expression means all accessed data is authorized." | Access control and tenant scope remain separate responsibilities. |
+| "If one annotation supports it, every store supports it." | Check the exact module, annotation location, and version. |
+| "The expression result is a String, so it can be evaluated again." | Second-pass parsing can turn untrusted data into code. |
 
-Trong Spring Data Commons, cách áp dụng nhất quán là giữ định nghĩa biểu thức dưới quyền kiểm soát cấu hình ứng dụng, truyền dữ liệu người dùng qua biến hoặc tham số, và chọn cấu trúc truy vấn từ các khả năng mà server chủ động cung cấp. Khi mở rộng repository, projection hoặc metadata, tiếp tục giữ nguyên ranh giới đó qua từng bước xử lý.
+In Spring Data Commons, the consistent approach is to keep expression definitions under application configuration control, pass user data through variables or parameters, and select query structures from capabilities actively provided by the server. When extending repositories, projections, or metadata, preserve that boundary across every processing step.

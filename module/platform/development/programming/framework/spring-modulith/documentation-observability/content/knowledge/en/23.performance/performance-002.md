@@ -1,49 +1,49 @@
-# Chi phí ghi event metrics
+# Event Metrics Overhead
 
-> **Chương:** Hiệu năng  
-> **Bối cảnh:** Spring Modulith có thể tự ghi nhận số lần application event được publish bằng Micrometer counters. Các counter giúp theo dõi hoạt động giữa các module, nhưng mỗi lần ghi metric và mỗi time series đều có chi phí CPU, memory, scrape, network và lưu trữ. Bài này phân tích đường đi của event metrics, cách ước lượng cardinality và chi phí, cách đo overhead trong ứng dụng Spring Boot, cùng các lựa chọn tối ưu an toàn.
+> **Chapter:** Performance  
+> **Context:** Spring Modulith can automatically record the number of published application events using Micrometer counters. Counters help track activity across modules, but every metric update and every time series incurs CPU, memory, scrape, network, and storage costs. This lesson analyzes the event metrics path, how to estimate cardinality and cost, how to measure overhead in a Spring Boot application, and safe optimization options.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích hai metric event publication mặc định của Spring Modulith.
-2. Phân biệt chi phí tăng counter với chi phí tạo time series và scrape metrics.
-3. Ước lượng số counter updates, time series và sample volume theo event rate.
-4. Nhận diện custom tag có cardinality cao và nguy cơ làm Prometheus/backend quá tải.
-5. Phân biệt event metrics với module spans và Event Publication Registry.
-6. Đo overhead bằng workload thực tế, so sánh CPU, latency, allocation, series và scrape payload.
-7. Chọn cách instrument và dashboard phù hợp với lưu lượng của từng module.
+1. Explain Spring Modulith's two default event publication metrics.
+2. Distinguish the cost of incrementing a counter from the cost of creating time series and scraping metrics.
+3. Estimate counter updates, time series, and sample volume based on event rate.
+4. Identify high-cardinality custom tags and the risk of overloading Prometheus/the backend.
+5. Distinguish event metrics from module spans and the Event Publication Registry.
+6. Measure overhead with a realistic workload, comparing CPU, latency, allocation, series, and scrape payload.
+7. Choose instrumentation and dashboards suited to each module's traffic.
 
-## 1. Spring Modulith ghi nhận event metrics như thế nào?
+## 1. How Does Spring Modulith Record Event Metrics?
 
-Từ Spring Modulith 1.4, observability support có thể tự đăng ký counters cho application events được publish. Tài liệu Spring Modulith hiện hành mô tả hai metric:
+Since Spring Modulith 1.4, observability support can automatically register counters for published application events. Current Spring Modulith documentation describes two metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **module.events.published** | Counter tổng hợp tất cả event publication |
-| **module.events.published.$moduleIdentifier.$simpleEventTypeName** | Counter riêng cho từng event type thuộc module, có thể được bổ sung domain-specific tags |
+| **module.events.published** | Aggregate counter for all event publications |
+| **module.events.published.$moduleIdentifier.$simpleEventTypeName** | Dedicated counter per event type belonging to a module, which can be enriched with domain-specific tags |
 
-Metric tổng có các low-cardinality keys:
+The aggregate metric has low-cardinality keys:
 
-| Tag key | Ý nghĩa |
+| Tag key | Meaning |
 | --- | --- |
-| **module.event.type** | Loại event được publish |
-| **module.identifier** | Technical identifier của module |
-| **module.name** | Tên hiển thị của module |
+| **module.event.type** | Type of published event |
+| **module.identifier** | Technical identifier of the module |
+| **module.name** | Display name of the module |
 
-Metric riêng theo event có các low-cardinality keys:
+The per-event metric has low-cardinality keys:
 
-| Tag key | Ý nghĩa |
+| Tag key | Meaning |
 | --- | --- |
-| **module.identifier** | Technical identifier của module |
-| **module.name** | Tên hiển thị của module |
+| **module.identifier** | Technical identifier of the module |
+| **module.name** | Display name of the module |
 
-Metric tổng giúp so sánh hoạt động event giữa các module/type. Metric riêng giúp theo dõi một loại event cụ thể và cho phép thêm tag tùy biến khi có nhu cầu.
+The aggregate metric helps compare event activity across modules/types. The per-event metric helps track a specific event type and allows adding custom tags when needed.
 
-### 1.1. Kích hoạt observability support
+### 1.1. Enabling Observability Support
 
-Nếu dự án cần cả module Actuator và observability, cách thuận tiện là dùng Insight starter:
+If the project needs both the module Actuator endpoint and observability, a convenient option is the Insight starter:
 
 ~~~groovy
 dependencies {
@@ -51,7 +51,7 @@ dependencies {
 }
 ~~~
 
-Nếu chỉ cần module observability:
+If you only need module observability:
 
 ~~~groovy
 dependencies {
@@ -59,7 +59,7 @@ dependencies {
 }
 ~~~
 
-Khi muốn triển khai customizer cho event metrics, cần thêm API artifact ở compile scope:
+When you want to implement a customizer for event metrics, add the API artifact at compile scope:
 
 ~~~groovy
 dependencies {
@@ -67,17 +67,17 @@ dependencies {
 }
 ~~~
 
-Các ví dụ giả định dự án đã quản lý version Spring Modulith bằng BOM hoặc dependency management tương thích với Spring Boot. Insight starter không tự cấu hình mọi monitoring backend; registry/exporter và hạ tầng scrape vẫn tùy công cụ được chọn.
+These examples assume the project already manages the Spring Modulith version via a BOM or dependency management compatible with Spring Boot. The Insight starter does not automatically configure every monitoring backend; the registry/exporter and scraping infrastructure depend on your chosen tooling.
 
-## 2. Đường đi của một event metric
+## 2. Path of an Event Metric
 
-Một lần publish event có thể đi qua các bước:
+A single event publication can go through these steps:
 
 ~~~mermaid
 flowchart TD
     A["ApplicationEventPublisher.publishEvent()"] --> B["Spring Modulith observability"]
-    B --> C["Tăng counter tổng"]
-    B --> D["Tăng counter theo event type"]
+    B --> C["Increment total counter"]
+    B --> D["Increment per-event-type counter"]
     C --> E["Micrometer MeterRegistry"]
     D --> E
     E --> F["Actuator /actuator/metrics"]
@@ -86,85 +86,85 @@ flowchart TD
     H --> I["TSDB, query, dashboard, alert"]
 ~~~
 
-Có ba loại chi phí khác nhau:
+There are three distinct cost categories:
 
-1. **Chi phí tại thời điểm publish:** thực thi logic quan sát, tìm counter và tăng giá trị.
-2. **Chi phí quản lý time series:** đăng ký meter, giữ meter/label set và duy trì dữ liệu theo từng bộ tag.
-3. **Chi phí export và lưu trữ:** render endpoint, scrape, truyền sample, ingest, index và giữ dữ liệu theo retention.
+1. **Publish-time cost:** executing observation logic, looking up the counter, and incrementing the value.
+2. **Time-series management cost:** registering the meter, retaining the meter/label set, and maintaining state per tag combination.
+3. **Export and storage cost:** rendering the endpoint, scraping, transmitting samples, ingesting, indexing, and retaining data over the retention period.
 
-Không nên gộp cả ba thành một con số "chi phí metrics". Tối ưu tăng counter không đồng nghĩa giảm số time series hoặc giảm chi phí scrape.
+Do not lump all three into a single "metrics cost" number. Optimizing counter increments does not mean reducing time series count or scraping cost.
 
-## 3. Chi phí runtime trên mỗi lần publish
+## 3. Runtime Cost per Publication
 
-### 3.1. Counter update là thao tác thường xuyên
+### 3.1. Counter Updates Are Frequent Operations
 
-Với mỗi event publication, Spring Modulith ghi nhận counter tổng và counter riêng theo event type. Có thể dùng mô hình sơ bộ:
+For each event publication, Spring Modulith records an aggregate counter and a per-event-type counter. You can use a rough model:
 
 ~~~text
 counter updates / second
   ≈ event publications / second × 2
 ~~~
 
-Ví dụ 2.000 event publications/giây tương ứng khoảng 4.000 counter increments/giây cho hai counter mặc định, chưa tính custom metrics hoặc các instrumentation khác.
+For example, 2,000 event publications/second corresponds to roughly 4,000 counter increments/second for the two default counters, excluding custom metrics or other instrumentation.
 
-Đây là mô hình để ước lượng tải, không phải cam kết về số lời gọi nội bộ của mọi phiên bản. Chi tiết thực thi có thể thay đổi theo release và registry.
+This is a load-estimation model, not a guarantee on internal call counts across every version. Implementation details may change across releases and registries.
 
-### 3.2. Chi phí steady state và lần đầu khác nhau
+### 3.2. Steady-State and First-Seen Costs Differ
 
-Khi event type và tag set đã được đăng ký, các lần publish tiếp theo thường cập nhật meter đã tồn tại. Lần đầu xuất hiện một meter hoặc một tổ hợp tag mới có thể tốn thêm chi phí tạo/register meter.
+Once an event type and tag set are registered, subsequent publications typically update an existing meter. The first time a meter or new tag combination appears, extra cost can be incurred to create/register the meter.
 
-Do đó cần phân biệt:
+Therefore, distinguish between:
 
-- **Steady state:** counter đã được đăng ký, event chỉ cập nhật giá trị.
-- **First-seen event/tag set:** registry có thể phải tạo meter/time series mới.
-- **High-cardinality stream:** mỗi giá trị tag mới có thể tiếp tục tạo thêm meter/time series.
+- **Steady state:** the counter is already registered, and the event only updates the value.
+- **First-seen event/tag set:** the registry may need to create a new meter/time series.
+- **High-cardinality stream:** every new tag value continues creating additional meters/time series.
 
-Nếu event customizer gắn order ID vào tag, mỗi đơn hàng mới có thể tạo một series mới. Chi phí lúc này không còn chỉ là counter increment.
+If an event customizer attaches an order ID as a tag, each new order can create a new series. The cost is then no longer just a counter increment.
 
-### 3.3. CPU và allocation
+### 3.3. CPU and Allocation
 
-Chi phí CPU có thể đến từ:
+CPU overhead can come from:
 
-- Lấy event type/module metadata.
-- Tạo hoặc tra cứu meter theo tên và tag set.
-- Thực thi counter increment.
-- Tạo KeyValues, tag arrays hoặc object phụ trợ trong đường ghi metric.
-- Registry synchronization và quản lý meter khi có tag set mới.
+- Retrieving event type/module metadata.
+- Creating or looking up a meter by name and tag set.
+- Performing the counter increment.
+- Creating KeyValues, tag arrays, or helper objects along the metric recording path.
+- Registry synchronization and meter management when new tag sets appear.
 
-Không thể suy ra số microsecond cho mỗi event chỉ từ tài liệu. Chi phí phụ thuộc JDK, Micrometer version, registry, concurrency, số meter, tag set, CPU và workload. Cần đo trên ứng dụng thực tế.
+You cannot deduce microseconds per event from documentation alone. Cost depends on the JDK, Micrometer version, registry, concurrency, meter count, tag sets, CPU, and workload. Measure on the actual application.
 
-### 3.4. Metrics không tự ghi event vào database
+### 3.4. Metrics Do Not Automatically Write Events to the Database
 
-Hai counters event metrics là số liệu quan sát trong Micrometer registry. Bản thân thao tác tăng counter không tương đương với việc lưu một bản ghi event vào database.
+The two event metrics counters are observation measurements in the Micrometer registry. Incrementing a counter itself does not equate to persisting an event record in a database.
 
-Nếu ứng dụng bật Spring Modulith Event Publication Registry, đó là cơ chế riêng: registry có thể ghi publication entry cho từng transactional listener trong transaction nghiệp vụ. Chi phí database của registry gồm insert/update/delete, index, transaction và dọn dữ liệu; không nên quy toàn bộ chi phí đó cho event metrics.
+If the application enables Spring Modulith's Event Publication Registry, that is a separate mechanism: the registry can write a publication entry for each transactional listener within the business transaction. The registry's database cost includes inserts/updates/deletes, indexing, transactions, and cleanup; do not attribute all of that cost to event metrics.
 
-## 4. Chi phí cardinality: yếu tố dễ tăng nhanh nhất
+## 4. Cardinality Cost: The Fastest-Growing Factor
 
-Trong Prometheus, một time series được xác định bởi metric name và toàn bộ bộ label values. Mỗi tổ hợp label khác nhau có thể tạo một series riêng.
+In Prometheus, a time series is identified by the metric name and the complete set of label values. Each distinct combination of labels can create a separate series.
 
-Spring Modulith thiết kế các tag mặc định theo hướng low cardinality: module identifier, module name và event type là các giá trị hữu hạn theo cấu trúc ứng dụng. Rủi ro thường xuất hiện khi customizer thêm giá trị lấy từ dữ liệu runtime.
+Spring Modulith designs its default tags to be low cardinality: module identifier, module name, and event type are bounded values determined by the application structure. Risk typically arises when a customizer adds values sourced from runtime data.
 
-### 4.1. Công thức ước lượng
+### 4.1. Estimation Formula
 
-Gọi:
+Let:
 
-- **P** là số tổ hợp module/event type xuất hiện trong metric tổng.
-- **C_e** là số tổ hợp custom tag khác nhau của event type **e**.
+- **P** be the number of module/event type combinations appearing in the aggregate metric.
+- **C_e** be the number of distinct custom tag combinations for event type **e**.
 
-Số series xấp xỉ:
+The approximate number of series is:
 
 ~~~text
 series_total ≈ P + Σ C_e
 ~~~
 
-Đây là mô hình đơn giản cho hai metric mặc định. Số series thực tế phụ thuộc số module/event type, registry, tag set đã xuất hiện, filter và cách backend chuẩn hóa metric.
+This is a simplified model for the two default metrics. Actual series count depends on the number of modules/event types, the registry, observed tag sets, filters, and how the backend normalizes metrics.
 
-Không lấy event publications/giây làm cardinality. Một event type có thể publish hàng triệu lần nhưng vẫn giữ một số series cố định nếu bộ tag không thay đổi.
+Do not confuse event publications/second with cardinality. An event type can be published millions of times while maintaining a fixed number of series if the tag set does not change.
 
-### 4.2. Ví dụ tag có cardinality thấp
+### 4.2. Low-Cardinality Tag Example
 
-Giả sử event OrderPlaced có thuộc tính channel là enum gồm ba giá trị:
+Suppose the `OrderPlaced` event has a `channel` attribute that is an enum with three values:
 
 ~~~java
 enum OrderChannel {
@@ -172,11 +172,11 @@ enum OrderChannel {
 }
 ~~~
 
-Nếu thêm tag channel, event metric có tối đa ba tổ hợp tag cho loại event đó. Đây là cardinality hữu hạn và có thể dự báo.
+If you add a `channel` tag, the event metric has at most three tag combinations for that event type. This is bounded and predictable cardinality.
 
-### 4.3. Ví dụ tag có cardinality cao
+### 4.3. High-Cardinality Tag Example
 
-Không nên thêm các giá trị sau vào metric:
+Do not add values such as the following to metrics:
 
 ~~~text
 order.id = "ORD-2026-000001"
@@ -186,15 +186,15 @@ email = "..."
 full.url = "/orders/ORD-..."
 ~~~
 
-Nếu mỗi đơn hàng có một ID mới, series có thể tăng theo số đơn hàng. Khi có hàng triệu ID, Prometheus phải quản lý hàng triệu label sets; RAM, index, WAL, scrape và query cost đều tăng.
+If each order has a new ID, series count can grow with the number of orders. With millions of IDs, Prometheus has to manage millions of label sets; RAM, index, WAL, scrape, and query costs all increase.
 
-**Nguyên tắc:** tag mô tả nhóm hữu hạn; trace/log chứa định danh một lần thực thi khi chính sách dữ liệu cho phép.
+**Rule:** tags describe bounded groups; traces/logs hold single-execution identifiers when data policy permits.
 
-## 5. Custom event metrics an toàn
+## 5. Safe Custom Event Metrics
 
-Spring Modulith cung cấp ModulithEventMetricsCustomizer để bổ sung tag cho metric riêng theo event type.
+Spring Modulith provides `ModulithEventMetricsCustomizer` to add tags to per-event-type metrics.
 
-Ví dụ event có channel là enum:
+Example event with an enum channel:
 
 ~~~java
 public record OrderPlaced(
@@ -222,148 +222,148 @@ class ObservabilityConfiguration {
 }
 ~~~
 
-Tag channel có ba giá trị cố định. orderId không được thêm vào metric, dù nó có sẵn trên event object.
+The `channel` tag has three fixed values. `orderId` is not added to the metric, even though it is present on the event object.
 
-### 5.1. Quy tắc khi customizer đọc event data
+### 5.1. Rules When a Customizer Reads Event Data
 
-- Chỉ dùng enum hoặc tập giá trị đã giới hạn.
-- Chuẩn hóa các giá trị không biết về OTHER thay vì tạo tag mới cho mỗi giá trị.
-- Không dùng ID nghiệp vụ, token, email hoặc URL động.
-- Không đưa nội dung exception/message vào tag.
-- Xem xét việc tag có thể tiết lộ dữ liệu nghiệp vụ hay không.
-- Đo số series trước và sau khi thêm tag.
+- Use only enums or bounded sets of values.
+- Normalize unknown values to `OTHER` instead of creating a new tag per value.
+- Do not use business IDs, tokens, emails, or dynamic URLs.
+- Do not put exception messages or payloads into tags.
+- Consider whether a tag could expose sensitive business data.
+- Measure active series count before and after adding a tag.
 
-### 5.2. Giới hạn của customizer
+### 5.2. Limitations of the Customizer
 
-Customizer chỉ thay đổi cách tạo counter và tag. Nó không biến event metric thành event store, không cung cấp lịch sử từng event và không chứng minh listener đã hoàn tất.
+The customizer only changes how counters and tags are created. It does not turn event metrics into an event store, provide per-event history, or prove that listeners completed.
 
-Nếu cần truy vấn từng event hoặc kiểm tra listener publication state, dùng Event Publication Registry hoặc hệ thống lưu trữ nghiệp vụ phù hợp.
+If you need to query individual events or inspect listener publication state, use the Event Publication Registry or an appropriate business persistence mechanism.
 
-## 6. Chi phí scrape, export và storage
+## 6. Scrape, Export, and Storage Costs
 
-Counter được tăng khi event được publish, còn Prometheus đọc giá trị theo scrape interval. Hai tần suất này độc lập.
+Counters are incremented when events are published, while Prometheus reads values on each scrape interval. These two frequencies are independent.
 
-Ví dụ:
+For example:
 
-- 2.000 event publications/giây làm counter tăng liên tục.
-- Prometheus scrape mỗi 15 giây chỉ đọc snapshot counter ở mỗi lần scrape.
-- Tăng scrape frequency không làm ứng dụng tăng số lần publish event, nhưng làm backend nhận nhiều samples hơn trên mỗi series.
+- 2,000 event publications/second continuously increment the counter.
+- Prometheus scraping every 15 seconds only reads a counter snapshot on each scrape.
+- Increasing scrape frequency does not cause the application to publish more events, but it sends more samples per series to the backend.
 
-### 6.1. Sample volume
+### 6.1. Sample Volume
 
-Ước lượng số sample/ngày:
+Estimate samples per day:
 
 ~~~text
 samples/day ≈ active time series × (86,400 / scrape interval seconds)
 ~~~
 
-Ví dụ có 500 active series, scrape mỗi 15 giây:
+For example, with 500 active series scraped every 15 seconds:
 
 ~~~text
 500 × (86,400 / 15) = 2,880,000 samples/day
 ~~~
 
-Con số này chưa tính series từ các meter khác và không phản ánh chính xác bytes lưu trữ. Backend còn phụ thuộc encoding, compression, labels, index và retention.
+This number excludes series from other meters and does not directly equal stored bytes. The backend also depends on encoding, compression, labels, indexing, and retention.
 
-### 6.2. Scrape payload
+### 6.2. Scrape Payload
 
-Khi số series tăng:
+As the number of series grows:
 
-- Endpoint /actuator/prometheus phải render nhiều sample hơn.
-- Response body lớn hơn.
-- Scraper tốn network và thời gian parse.
-- Prometheus ingest nhiều samples hơn.
-- Dashboard query cần xử lý nhiều series hơn.
+- The `/actuator/prometheus` endpoint must render more samples.
+- The response body becomes larger.
+- The scraper spends more network bandwidth and parsing time.
+- Prometheus ingests more samples.
+- Dashboard queries must scan more series.
 
-Nếu chỉ có một counter nhưng hàng nghìn tag combinations, payload vẫn lớn dù số event metric names ít.
+Even with a single counter, thousands of tag combinations still make the payload large despite few event metric names.
 
 ### 6.3. Retention
 
-Retention kéo dài số ngày giữ sample của mỗi series. Nếu cardinality tăng gấp 10, chi phí lưu trữ có thể tăng đáng kể ngay cả khi event rate không đổi.
+Retention extends the number of days samples are kept per series. If cardinality increases 10x, storage cost can grow substantially even when the event rate is unchanged.
 
-Tài liệu vận hành nên ghi:
+Operational documentation should record:
 
-- Số active series theo service.
+- Active series per service.
 - Scrape interval.
 - Samples ingested/second.
-- Retention và replication.
-- Chi phí lưu trữ/index theo backend.
-- Ngưỡng cardinality và quy trình khi vượt ngưỡng.
+- Retention and replication.
+- Backend storage/index cost.
+- Cardinality thresholds and runbook when exceeded.
 
-## 7. Đo overhead thực tế
+## 7. Measuring Real Overhead
 
-Không có một con số cố định áp dụng cho mọi Spring Boot application. Đo trên workload gần production là cách đáng tin cậy hơn.
+No single fixed number applies to every Spring Boot application. Measuring on a production-like workload is much more reliable.
 
-### 7.1. Thiết kế ba kịch bản
+### 7.1. Design Three Scenarios
 
-| Kịch bản | Instrumentation | Mục đích |
+| Scenario | Instrumentation | Purpose |
 | --- | --- | --- |
-| A — Baseline | Không bật event metrics của Modulith | Mốc tham chiếu |
-| B — Default metrics | Bật hai counters mặc định, không custom tag | Đo chi phí cơ bản |
-| C — Custom metrics | Bật counters và tag hữu hạn như channel | Đo tác động của customization |
+| A — Baseline | Modulith event metrics disabled | Reference baseline |
+| B — Default metrics | Two default counters enabled, no custom tags | Measure base overhead |
+| C — Custom metrics | Counters enabled with a bounded tag like channel | Measure customization impact |
 
-Nếu có kịch bản D để kiểm tra tag cardinality cao, chỉ chạy trong local/staging với dữ liệu giả. Không đưa ID động vào production chỉ để benchmark.
+If you add a scenario D to test high-cardinality tags, run it only in local/staging with synthetic data. Never inject dynamic IDs into production just to benchmark.
 
-### 7.2. Giữ workload tương đương
+### 7.2. Keep Workloads Equivalent
 
-Trong từng kịch bản:
+Across each scenario:
 
-1. Dùng cùng event type và cùng tỷ lệ event/module.
-2. Giữ số listener và logic nghiệp vụ không đổi.
-3. Dùng cùng JDK, heap, CPU quota và database.
-4. Warm-up trước khi đo.
-5. Chạy đủ lâu để registry và JIT ổn định.
-6. Lặp lại nhiều lần và so sánh median/percentile.
+1. Use the same event types and the same event/module proportions.
+2. Keep the number of listeners and business logic unchanged.
+3. Use the same JDK, heap, CPU quota, and database.
+4. Warm up before measuring.
+5. Run long enough for the registry and JIT to stabilize.
+6. Repeat multiple runs and compare medians/percentiles.
 
-Không so sánh một lần chạy cold start với một lần chạy warm-up rồi kết luận phần chênh lệch hoàn toàn do metrics.
+Do not compare a cold-start run against a warmed-up run and attribute the entire difference to metrics.
 
-### 7.3. Các chỉ số cần thu thập
+### 7.3. Metrics to Collect
 
-| Nhóm | Chỉ số |
+| Group | Metrics |
 | --- | --- |
 | Throughput | Event publications/second, business requests/second |
-| Latency | p50, p95, p99 của đường publish và request bao quanh |
-| CPU | Process CPU, CPU time theo workload |
-| Memory | Heap used, allocation rate, GC count/pause |
-| Registry | Số meter và active time series |
-| Export | /actuator/prometheus response size và latency |
+| Latency | p50, p95, p99 of the publish path and surrounding request |
+| CPU | Process CPU, CPU time for the workload |
+| Memory | Heap used, allocation rate, GC count/pauses |
+| Registry | Meter count and active time series |
+| Export | `/actuator/prometheus` response size and latency |
 | Backend | Scrape duration, samples ingested/second, active series |
-| Storage | Bytes/day, index size và retention footprint |
+| Storage | Bytes/day, index size, and retention footprint |
 
-### 7.4. Không benchmark bằng một vòng lặp rỗng
+### 7.4. Do Not Benchmark with an Empty Loop
 
-Đo riêng Counter.increment() bằng một vòng lặp có thể hữu ích để so sánh registry implementations, nhưng không phản ánh toàn bộ chi phí trong ứng dụng. Đường publish thật còn có event dispatch, transaction, listener, module instrumentation và các meter khác.
+Measuring `Counter.increment()` in isolation inside a loop can be useful for comparing registry implementations, but it does not reflect total application overhead. The real publish path also includes event dispatch, transactions, listeners, module instrumentation, and other meters.
 
-Hãy dùng một integration/load test chạy qua ApplicationEventPublisher và giữ nguyên logic listener. Nếu cần microbenchmark riêng, tách nó thành một phép đo bổ sung thay vì thay thế workload ứng dụng.
+Use an integration/load test running through `ApplicationEventPublisher` with real listener logic intact. If you need a separate microbenchmark, treat it as a supplementary measurement rather than a substitute for an application workload.
 
-### 7.5. Tách tác động của scrape
+### 7.5. Isolate Scrape Impact
 
-Để đo riêng scrape cost:
+To measure scrape cost separately:
 
-- Giữ event rate cố định.
-- So sánh scrape interval khác nhau.
-- Đo response time và response bytes của /actuator/prometheus.
-- Quan sát CPU của ứng dụng và Prometheus.
-- Giữ số active series không đổi trong từng lần so sánh.
+- Hold the event rate constant.
+- Compare different scrape intervals.
+- Measure `/actuator/prometheus` response time and response bytes.
+- Observe CPU on both the application and Prometheus.
+- Keep active series count constant across comparisons.
 
-Scrape quá thường xuyên có thể tạo overhead ở cả ứng dụng lẫn backend, ngay cả khi event counter update cost không đổi.
+Overly frequent scraping can add overhead to both the application and the backend, even when event counter update cost is unchanged.
 
-## 8. Ví dụ ước lượng tải
+## 8. Load Estimation Example
 
-Giả sử:
+Suppose:
 
-- 2.000 event publications/giây.
-- Mỗi event cập nhật hai counters mặc định.
-- Có 40 tổ hợp module/event type.
-- Mỗi event type thêm tag channel với ba giá trị hữu hạn.
+- 2,000 event publications/second.
+- Each event updates two default counters.
+- There are 40 module/event type combinations.
+- Each event type adds a `channel` tag with three bounded values.
 
-Counter update rate ước lượng:
+Estimated counter update rate:
 
 ~~~text
 2,000 × 2 = 4,000 counter increments/second
 ~~~
 
-Series count minh họa:
+Illustrative series count:
 
 ~~~text
 all-events metric:       40 series
@@ -371,73 +371,73 @@ individual event metric: 40 × 3 = 120 series
 total:                   about 160 series
 ~~~
 
-Giả định mỗi event type chỉ thuộc một module và mọi channel đều đã xuất hiện. Series count thực tế phụ thuộc số tổ hợp tag đã được đăng ký và registry/backend.
+This assumes each event type belongs to one module and every channel has been observed. Actual series count depends on the registered tag combinations and the registry/backend.
 
-Nếu thêm orderId với 100.000 giá trị duy nhất trong cửa sổ quan sát, metric riêng có thể tạo gần 100.000 series chỉ cho dimension đó, thay vì ba series của channel. Đây là lý do cần review custom tags trước khi triển khai.
+If you add `orderId` with 100,000 unique values in an observation window, the per-event metric could create nearly 100,000 series for that dimension alone, instead of three series for `channel`. This is why custom tags must be reviewed before deployment.
 
-## 9. Metrics, tracing và Event Publication Registry khác nhau
+## 9. Metrics, Tracing, and Event Publication Registry Differ
 
-Ba cơ chế này có mục tiêu và chi phí riêng:
+These three mechanisms have distinct purposes and costs:
 
-| Cơ chế | Dữ liệu ghi nhận | Chi phí chính | Có chịu trace sampling không? |
+| Mechanism | Recorded Data | Primary Cost | Subject to Trace Sampling? |
 | --- | --- | --- | --- |
-| Event metrics | Số lần publish theo module/event type | Counter update, meter, series, scrape và storage | Không |
-| Module spans/traces | Đường thực thi qua module và thời gian invocation | Span creation, context, export, sampling và backend | Có |
-| Event Publication Registry | Publication entry gắn với transactional listener và trạng thái xử lý | Transaction, database write/update/delete, index và cleanup | Không |
+| Event metrics | Publication counts by module/event type | Counter updates, meters, series, scrape, and storage | No |
+| Module spans/traces | Cross-module execution path and invocation duration | Span creation, context, export, sampling, and backend | Yes |
+| Event Publication Registry | Publication entries tied to transactional listeners and processing status | Transactions, database writes/updates/deletes, indexes, and cleanup | No |
 
-### 9.1. Event metric không đếm listener completion
+### 9.1. Event Metrics Do Not Count Listener Completions
 
-Counter module.events.published đo event publication. Một event có thể được nhiều listener nhận, nhưng counter publication không phải bộ đếm số listener hoàn tất.
+The `module.events.published` counter measures event publication. One event can be received by multiple listeners, and the publication counter is not a counter of completed listeners.
 
-Muốn theo dõi trạng thái listener, cần dùng Event Publication Registry hoặc metric riêng cho listener success/failure. Không diễn giải counter publish tăng là tất cả consumer đã xử lý thành công.
+To track listener state, use the Event Publication Registry or dedicated listener success/failure metrics. Do not interpret an increasing publish counter as proof that all consumers processed events successfully.
 
-### 9.2. Event metrics không bị trace sampling loại bỏ
+### 9.2. Event Metrics Are Not Dropped by Trace Sampling
 
-Nếu trace sampling chỉ giữ 10% trace, counters event metrics vẫn được cập nhật theo event publications. Vì vậy:
+If trace sampling only keeps 10% of traces, event metrics counters are still updated for all event publications. Therefore:
 
-- Dùng metrics để xem xu hướng và số lượng tổng hợp.
-- Dùng traces để điều tra một số lần thực thi được lấy mẫu.
-- Dùng publication registry để theo dõi trạng thái transactional listener khi đã cấu hình registry.
+- Use metrics to observe trends and aggregate counts.
+- Use traces to investigate a sampled subset of executions.
+- Use the publication registry to track transactional listener state when configured.
 
-Không suy ra event volume từ trace count hoặc trace count từ metric count.
+Do not infer event volume from trace count or trace count from metric count.
 
-### 9.3. Registry persistence có thể là nguồn chi phí lớn hơn
+### 9.3. Registry Persistence Can Be a Larger Cost Source
 
-Spring Modulith Event Publication Registry có thể ghi một entry cho mỗi transactional listener nhận event. Nếu một event có nhiều listener, số bản ghi persistence có thể lớn hơn số event publish.
+Spring Modulith's Event Publication Registry can write one entry per transactional listener receiving an event. If an event has many listeners, persisted records can outnumber published events.
 
-Nếu completion mode giữ lại publication đã hoàn tất, cần có quy trình purge dữ liệu cũ. Bảng publication không được dọn có thể tăng không giới hạn, làm thao tác ghi/hoàn tất chậm dần. Đây là chi phí persistence của registry, không phải chi phí Micrometer counter.
+If the completion mode retains completed publications, you need a purge process for old rows. An uncleaned publication table can grow unboundedly, slowing writes and completion updates. This is registry persistence cost, not Micrometer counter cost.
 
-## 10. Quan sát event metrics bằng Actuator
+## 10. Observing Event Metrics with Actuator
 
-Nếu có Spring Boot Actuator, kiểm tra danh sách meter:
+With Spring Boot Actuator, inspect the meter list:
 
 ~~~http
 GET /actuator/metrics
 ~~~
 
-Đọc counter tổng:
+Read the aggregate counter:
 
 ~~~http
 GET /actuator/metrics/module.events.published
 ~~~
 
-Response của endpoint metrics có thể cung cấp:
+The metrics endpoint response can provide:
 
-- name: tên meter.
-- measurements: giá trị hiện tại và statistic.
-- availableTags: các tag key và value đang có.
+- `name`: meter name.
+- `measurements`: current value and statistic.
+- `availableTags`: available tag keys and values.
 
-Để lọc một module, dùng đúng tag được endpoint trả về:
+To filter by a module, use the exact tag returned by the endpoint:
 
 ~~~http
 GET /actuator/metrics/module.events.published?tag=module.identifier:orders
 ~~~
 
-Tên tag chính xác là module.identifier trong Micrometer meter; Prometheus có thể chuyển tên thành dạng label hợp lệ như module_identifier. Hãy kiểm tra /actuator/prometheus thay vì đoán tên sau khi chuẩn hóa.
+The exact tag name is `module.identifier` in the Micrometer meter; Prometheus may convert names into valid label syntax such as `module_identifier`. Check `/actuator/prometheus` rather than guessing normalized names.
 
-### 10.1. Expose Prometheus endpoint
+### 10.1. Exposing the Prometheus Endpoint
 
-Nếu dùng Prometheus registry:
+If using the Prometheus registry:
 
 ~~~groovy
 dependencies {
@@ -445,7 +445,7 @@ dependencies {
 }
 ~~~
 
-Cấu hình exposure:
+Exposure configuration:
 
 ~~~yaml
 management:
@@ -461,17 +461,17 @@ Endpoint:
 GET /actuator/prometheus
 ~~~
 
-Chỉ expose endpoint metrics cho mạng monitoring hoặc principal được phép. Không cần expose toàn bộ Actuator endpoints để scrape counters.
+Expose metrics endpoints only to the monitoring network or authorized principals. You do not need to expose all Actuator endpoints to scrape counters.
 
-### 10.2. PromQL minh họa
+### 10.2. Illustrative PromQL
 
-Tên counter Prometheus thường được chuẩn hóa từ meter name:
+The Prometheus counter name is typically normalized from the meter name:
 
 ~~~promql
 sum(rate(module_events_published_total[5m]))
 ~~~
 
-Phân tích theo module/event type:
+Breakdown by module/event type:
 
 ~~~promql
 sum by (module_identifier, module_event_type) (
@@ -479,135 +479,135 @@ sum by (module_identifier, module_event_type) (
 )
 ~~~
 
-Đây là PromQL minh họa. Tên metric và label thực tế phụ thuộc registry/version và dữ liệu scrape; kiểm tra output /actuator/prometheus trước khi đưa query vào dashboard.
+These are illustrative PromQL queries. Actual metric and label names depend on the registry/version and scraped output; verify `/actuator/prometheus` before putting queries into dashboards.
 
-Counter là giá trị tích lũy, nên dùng rate() hoặc increase() để xem tốc độ/số lượng trong một cửa sổ. Process restart có thể reset counter trong bộ nhớ; Prometheus xử lý counter reset khi tính rate/increase.
+Because counters are cumulative, use `rate()` or `increase()` to inspect rate or volume over a window. Process restarts reset in-memory counters; Prometheus handles counter resets when computing `rate`/`increase`.
 
-## 11. Tối ưu chi phí event metrics
+## 11. Optimizing Event Metrics Cost
 
-### 11.1. Giữ tag set nhỏ và ổn định
+### 11.1. Keep the Tag Set Small and Stable
 
-- Dùng module identifier và event type cố định.
-- Chỉ thêm enum hoặc nhóm giá trị hữu hạn.
-- Chuẩn hóa giá trị lạ về OTHER.
-- Không thêm ID nghiệp vụ hoặc dữ liệu cá nhân.
-- Review mọi customizer như một thay đổi schema metrics.
+- Use fixed module identifiers and event types.
+- Add only enums or bounded value sets.
+- Normalize unknown values to `OTHER`.
+- Do not add business IDs or personal data.
+- Review every customizer as a metrics schema change.
 
-### 11.2. Đừng tạo metric name động từ dữ liệu runtime
+### 11.2. Do Not Build Dynamic Metric Names from Runtime Data
 
-Metric name riêng của Spring Modulith đã bao gồm module identifier và simple event type name. Không tự xây thêm tên metric có chứa order ID, customer ID hoặc timestamp.
+Spring Modulith's per-event metric name already includes the module identifier and simple event type name. Do not construct additional metric names containing order IDs, customer IDs, or timestamps.
 
-Tên metric nên mô tả loại dữ liệu; tag nên biểu diễn các dimension có tập giá trị hữu hạn.
+Metric names should describe the measurement kind; tags should represent dimensions with bounded value sets.
 
-### 11.3. Chọn scrape interval theo nhu cầu
+### 11.3. Choose a Scrape Interval Based on Need
 
-Scrape interval thấp giúp dashboard cập nhật nhanh nhưng tăng sample ingestion, network và scrape load. Event counter thường dùng để xem xu hướng theo phút; không phải lúc nào cũng cần scrape mỗi giây.
+A short scrape interval updates dashboards faster but increases sample ingestion, network traffic, and scrape load. Event counters are commonly used for minute-level trends; scraping every second is rarely necessary.
 
-Chọn interval dựa trên:
+Choose the interval based on:
 
-- Độ trễ phát hiện sự cố mong muốn.
-- Số active series của toàn bộ ứng dụng.
-- Scrape duration và timeout.
+- Desired incident detection latency.
+- Total active series across the application.
+- Scrape duration and timeout.
 - Prometheus ingestion capacity.
-- Chi phí lưu trữ/retention.
+- Storage/retention cost.
 
-### 11.4. Giới hạn custom tag ngay tại nguồn
+### 11.4. Constrain Custom Tags at the Source
 
-Đừng dựa hoàn toàn vào backend để sửa cardinality sau khi series đã được tạo. Hãy thiết kế tag hữu hạn ngay trong ModulithEventMetricsCustomizer.
+Do not rely entirely on the backend to fix cardinality after series have already been created. Design bounded tags directly in `ModulithEventMetricsCustomizer`.
 
-Nếu cần dữ liệu chi tiết theo từng order/event, dùng log có cấu trúc, trace attribute phù hợp hoặc event store. Không dùng Prometheus counter làm bảng tra cứu từng entity.
+If you need per-order or per-event detail, use structured logs, appropriate trace attributes, or an event store. Do not use Prometheus counters as a per-entity lookup table.
 
-### 11.5. Chỉ bật đúng instrumentation cần thiết
+### 11.5. Enable Only the Instrumentation You Need
 
-Insight starter cung cấp nhiều khả năng production-ready, gồm Actuator và observability. Nếu dự án chỉ cần event metrics hoặc chỉ cần module spans, cân nhắc dependency phù hợp theo mục đích và version. Không thêm exporter hoặc backend registry không sử dụng.
+The Insight starter provides multiple production-ready capabilities, including Actuator and observability. If a project only needs event metrics or only needs module spans, pick dependencies suited to your goals and version. Do not include unused exporters or backend registries.
 
-Không tự giả định có property chung để tắt riêng event metrics nếu tài liệu version đang dùng không công bố property đó. Nếu muốn loại meter khỏi một registry, kiểm tra khả năng MeterFilter của Micrometer và xác nhận meter thực sự bị deny/no-op theo đúng registry.
+Do not assume a generic property exists to disable event metrics individually if your version's documentation does not publish one. If you want to exclude meters from a registry, check Micrometer's `MeterFilter` support and verify that the meter is actually denied/no-oped in the target registry.
 
-## 12. Alert và dashboard cho event metrics
+## 12. Alerts and Dashboards for Event Metrics
 
-### 12.1. Dashboard nên hiển thị
+### 12.1. What Dashboards Should Display
 
-- Event publications/second tổng.
-- Event publications/second theo module.
-- Top event types theo tốc độ publish.
-- Tỷ lệ tăng bất thường so với baseline.
-- Active time series và cardinality theo service.
-- Scrape duration, scrape errors và samples ingested.
+- Total event publications/second.
+- Event publications/second per module.
+- Top event types by publication rate.
+- Unusual spikes compared to baseline.
+- Active time series and cardinality per service.
+- Scrape duration, scrape errors, and samples ingested.
 
-### 12.2. Không alert theo giá trị counter thô
+### 12.2. Do Not Alert on Raw Counter Values
 
-Counter là giá trị tích lũy. Alert theo một ngưỡng cố định như module_events_published_total > 1000000 có thể luôn firing sau một thời gian và không mô tả tốc độ hiện tại.
+Counters are cumulative. Alerting on a fixed threshold like `module_events_published_total > 1000000` will eventually stay firing continuously and does not describe the current rate.
 
-Dùng rate hoặc increase:
+Use `rate` or `increase`:
 
 ~~~promql
 sum(rate(module_events_published_total[5m]))
 ~~~
 
-Để phát hiện tăng đột biến, so sánh với baseline hoặc ngưỡng theo nghiệp vụ. Một event volume cao có thể là tải bình thường trong campaign; không tạo alert chỉ từ một con số chung cho mọi thời điểm.
+To detect spikes, compare against a baseline or business thresholds. High event volume can be normal load during a campaign; do not alert from a single universal number for all times.
 
-### 12.3. Theo dõi cardinality riêng
+### 12.3. Monitor Cardinality Separately
 
-Event rate bình thường nhưng active series tăng nhanh có thể báo hiệu custom tag bị mở rộng ngoài dự kiến. Theo dõi số active series, scrape payload và ingestion rate độc lập với event rate.
+Normal event rates accompanied by rapidly growing active series can indicate a custom tag expanding unexpectedly. Monitor active series count, scrape payload, and ingestion rate independently of event rate.
 
-## 13. Checklist đo và review trước production
+## 13. Pre-Production Measurement and Review Checklist
 
-- [ ] Đã xác định có cần cả hai event counters mặc định không.
-- [ ] Đã ghi rõ Spring Modulith và Micrometer versions.
-- [ ] Đã kiểm tra tên meter/tag qua Actuator.
-- [ ] Đã tính event publications/second và counter update rate dự kiến.
-- [ ] Đã ước lượng số module/event type combinations.
-- [ ] Đã review custom tags và xác nhận cardinality hữu hạn.
-- [ ] Không có order ID, customer ID, request ID, email hoặc token trong metric tags.
-- [ ] Đã đo CPU, latency, allocation và GC với workload tương đương.
-- [ ] Đã đo /actuator/prometheus response size và scrape duration.
-- [ ] Đã xác nhận active series và samples ingested nằm trong budget.
-- [ ] Đã phân biệt event metrics với module spans và Event Publication Registry.
-- [ ] Đã có dashboard/query dùng rate() hoặc increase().
-- [ ] Đã xác nhận metrics không bị nhầm với listener success/completion.
-- [ ] Đã review access control cho metrics endpoint.
+- [ ] Confirmed whether both default event counters are needed.
+- [ ] Recorded exact Spring Modulith and Micrometer versions.
+- [ ] Verified meter/tag names via Actuator.
+- [ ] Calculated expected event publications/second and counter update rate.
+- [ ] Estimated the number of module/event type combinations.
+- [ ] Reviewed custom tags and confirmed bounded cardinality.
+- [ ] Confirmed no order ID, customer ID, request ID, email, or token is in metric tags.
+- [ ] Measured CPU, latency, allocation, and GC under an equivalent workload.
+- [ ] Measured `/actuator/prometheus` response size and scrape duration.
+- [ ] Confirmed active series and samples ingested stay within budget.
+- [ ] Distinguished event metrics from module spans and the Event Publication Registry.
+- [ ] Built dashboards/queries using `rate()` or `increase()`.
+- [ ] Confirmed metrics are not mistaken for listener success/completion.
+- [ ] Reviewed access control for metrics endpoints.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Câu 1.** Spring Modulith có hai counters event publication mặc định. Với 1.500 event publications/giây, ước lượng số counter increments/giây theo mô hình hai counters.
+**Question 1.** Spring Modulith has two default event publication counters. At 1,500 event publications/second, estimate the counter increments/second under the two-counter model.
 
-**Câu 2.** Một event type được publish 10 triệu lần/ngày nhưng chỉ có module identifier và event type cố định. Cardinality có nhất thiết tăng theo 10 triệu event không?
+**Question 2.** An event type is published 10 million times/day, but only has fixed module identifier and event type tags. Does cardinality necessarily grow with those 10 million events?
 
-**Câu 3.** Một customizer thêm orderId làm tag. Vì sao điều này nguy hiểm với Prometheus?
+**Question 3.** A customizer adds `orderId` as a tag. Why is this dangerous for Prometheus?
 
-**Câu 4.** Prometheus scrape mỗi 15 giây. Nếu tăng scrape lên mỗi 5 giây, event counter có tăng số lần update trong ứng dụng không? Chi phí nào tăng?
+**Question 4.** Prometheus scrapes every 15 seconds. If scraping is increased to every 5 seconds, does the application's event counter update rate increase? Which costs increase?
 
-**Câu 5.** Vì sao event metric tăng không chứng minh ApplicationModuleListener đã xử lý thành công?
+**Question 5.** Why does an increasing event metric not prove that an `ApplicationModuleListener` processed events successfully?
 
-**Câu 6.** Phân biệt chi phí của Micrometer counter với chi phí của Spring Modulith Event Publication Registry.
+**Question 6.** Distinguish the cost of Micrometer counters from the cost of Spring Modulith's Event Publication Registry.
 
-**Câu 7.** Vì sao không thể dùng trace sampling 10% để giảm event metrics xuống 10%?
+**Question 7.** Why can't you use 10% trace sampling to reduce event metrics to 10%?
 
-**Câu 8.** Một dashboard thấy event rate ổn định nhưng active series tăng mạnh. Hãy nêu nguyên nhân khả dĩ và bước điều tra.
+**Question 8.** A dashboard shows a steady event rate while active series grow sharply. State possible causes and investigation steps.
 
-### Gợi ý đáp án
+### Answer Key
 
-1. Khoảng 1.500 × 2 = 3.000 counter increments/giây, theo mô hình có counter tổng và counter riêng.
-2. Không. Event count làm counter value tăng, nhưng series count giữ ổn định nếu metric name và bộ tag không thay đổi.
-3. Mỗi order ID có thể tạo một label set/time series mới; cardinality, RAM, index, WAL, scrape và query cost tăng theo số ID.
-4. Không. Counter vẫn được tăng theo event publications. Scrape thường xuyên hơn làm tăng samples/giây, network, render/parse và backend ingestion.
-5. Metric đo publication, không đo trạng thái hoàn tất của từng listener. Dùng Event Publication Registry hoặc metric riêng cho listener.
-6. Counter là cập nhật số liệu trong Micrometer registry; Event Publication Registry ghi publication entry bền vững trong database theo transactional listener, có transaction/index/cleanup cost.
-7. Event metrics là counters độc lập với trace sampling; sampling chỉ quyết định trace/span được ghi lại.
-8. Có thể custom tag dùng ID động, URL động hoặc exception message. Kiểm tra meter tags, registry series count và customizer vừa thay đổi.
+1. Roughly `1,500 × 2 = 3,000` counter increments/second under the model with an aggregate counter and a per-event counter.
+2. No. Event count increases the counter value, while series count stays stable if the metric name and tag set do not change.
+3. Each order ID can create a new label set/time series; cardinality, RAM, index, WAL, scrape, and query costs grow with the number of IDs.
+4. No. Counters are still incremented per event publication. More frequent scraping increases samples/second, network traffic, rendering/parsing, and backend ingestion.
+5. The metric measures publication, not individual listener completion status. Use the Event Publication Registry or dedicated listener metrics.
+6. Counters update measurements in the Micrometer registry; the Event Publication Registry persists durable publication entries in the database per transactional listener, incurring transaction/index/cleanup costs.
+7. Event metrics are counters independent of trace sampling; sampling only determines which traces/spans are recorded.
+8. A custom tag may be using dynamic IDs, dynamic URLs, or exception messages. Inspect meter tags, registry series count, and recently changed customizers.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-Spring Modulith ghi hai counters cho event publication: một counter tổng và một counter theo module/event type. Chi phí runtime gồm logic quan sát và counter increments; chi phí hệ thống thường tăng mạnh hơn khi có nhiều tag combinations, series, scrape samples và dữ liệu phải lưu.
+Spring Modulith records two counters for event publication: an aggregate counter and a counter per module/event type. Runtime overhead includes observation logic and counter increments; system-wide cost grows much faster when there are many tag combinations, series, scrape samples, and stored data.
 
-Giữ tag mặc định hoặc bổ sung dimension hữu hạn như enum. Không dùng order ID, customer ID, request ID, email hay payload làm metric tag. Đo overhead bằng workload tương đương và theo dõi CPU, latency, allocation, active series, scrape payload cùng ingestion rate. Event metrics độc lập với trace sampling và không chứng minh listener hoàn tất; Event Publication Registry là cơ chế persistence riêng với chi phí database riêng.
+Keep default tags or add bounded dimensions such as enums. Never use order IDs, customer IDs, request IDs, emails, or payloads as metric tags. Measure overhead with equivalent workloads and monitor CPU, latency, allocation, active series, scrape payload, and ingestion rate. Event metrics are independent of trace sampling and do not prove listener completion; the Event Publication Registry is a separate persistence mechanism with its own database cost.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): hai event counters, low-cardinality keys và ModulithEventMetricsCustomizer.
-- [Spring Modulith — ModulithEventMetrics API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetrics.html): SPI tùy chỉnh counter cho cross-module events.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): Event Publication Registry, lifecycle, completion và cleanup.
-- [Spring Framework — Observability Support](https://docs.spring.io/spring-framework/reference/integration/observability.html): Micrometer Observation, low/high cardinality key values và metrics/traces.
-- [Micrometer — Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): lọc và giới hạn meter/tag.
-- [Prometheus — Data Model](https://prometheus.io/docs/concepts/data_model/): time series, metric names và label sets.
-- [Prometheus — Metric Types](https://prometheus.io/docs/concepts/metric_types/): counter semantics và cách diễn giải counter.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): the two event counters, low-cardinality keys, and `ModulithEventMetricsCustomizer`.
+- [Spring Modulith — ModulithEventMetrics API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetrics.html): SPI for customizing counters for cross-module events.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): Event Publication Registry, lifecycle, completion, and cleanup.
+- [Spring Framework — Observability Support](https://docs.spring.io/spring-framework/reference/integration/observability.html): Micrometer Observation, low/high cardinality key values, and metrics/traces.
+- [Micrometer — Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): filtering and limiting meters/tags.
+- [Prometheus — Data Model](https://prometheus.io/docs/concepts/data_model/): time series, metric names, and label sets.
+- [Prometheus — Metric Types](https://prometheus.io/docs/concepts/metric_types/): counter semantics and how to interpret counters.

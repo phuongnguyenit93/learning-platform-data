@@ -1,69 +1,69 @@
-# Chọn theo CPU hay IO: ma trận quyết định mở rộng Spring Batch đúng nút thắt
+# Choosing by CPU or IO: Decision Matrix for Scaling Spring Batch at the True Bottleneck
 
-## 1. Bài toán: thêm worker nhưng Job không nhanh hơn
+## 1. The Problem: Adding Workers Yet the Job Gets No Faster
 
-Một Job Spring Batch đọc 20 triệu bản ghi, chuẩn hóa dữ liệu rồi ghi PostgreSQL. Phiên bản ban đầu chạy một thread mất 90 phút. Đội triển khai tăng `TaskExecutor` lên 16 threads và thêm 8 worker pods; Job vẫn chạy 85–95 phút, trong khi `HikariCP pending`, database lock wait và số lần rollback tăng mạnh. Ở một Job khác, 8 threads giúp thời gian giảm từ 120 phút xuống 20 phút vì xử lý JSON/regex thực sự sử dụng nhiều CPU và từng partition độc lập.
+A Spring Batch job reads 20 million records, normalizes the data, and writes to PostgreSQL. The initial single-threaded version takes 90 minutes. The deployment team raises `TaskExecutor` to 16 threads and adds 8 worker pods; the job still takes 85–95 minutes, while `HikariCP pending`, database lock waits, and rollback counts spike. In another job, 8 threads cut runtime from 120 minutes down to 20 minutes because JSON/regex processing is genuinely CPU-intensive and every partition is independent.
 
-Hai kết quả trái ngược xuất phát từ cùng một nguyên tắc: **mở rộng theo tài nguyên đang giới hạn thông lượng**, không theo số lượng dữ liệu hay số threads muốn sử dụng. Một workload **CPU-bound** cần thêm CPU, tối ưu thuật toán hoặc phân phối công việc tính toán; một workload **I/O-bound** có thể hưởng lợi từ concurrency để che thời gian chờ, nhưng sẽ dừng tăng tốc khi chạm giới hạn database, mạng, broker, API hoặc storage.
+These two opposite outcomes stem from the same principle: **scale along the resource actually constraining throughput**, not according to record volume or how many threads you feel like allocating. A **CPU-bound** workload needs more CPU, algorithmic optimization, or distributed compute; an **I/O-bound** workload can benefit from concurrency to hide wait latency, yet stops accelerating once it hits database, network, broker, API, or storage limits.
 
-Bài thuộc chương **Ma trận lựa chọn** trong module `SPRING_BATCH_SCALING_OPERATIONS`. Mục tiêu module là mở rộng Spring Batch với workload dữ liệu lớn bằng **multi-threaded step, parallel steps, partitioning và những cách xử lý phân tán**, học cách đo nút thắt, giữ **thread safety, retry/restart** và chọn kiến trúc theo tài nguyên thực tế. Vì thế câu hỏi “chọn theo CPU hay IO” là **điểm khởi đầu của quyết định kiến trúc và vận hành**, không phải công thức cố định “CPU thì dùng X, I/O thì dùng Y”.
+This lesson belongs to the **Scaling Decision Matrix** chapter in the `SPRING_BATCH_SCALING_OPERATIONS` module. The module's goal is scaling Spring Batch for high-volume workloads via **multi-threaded steps, parallel steps, partitioning, and distributed processing**, while measuring bottlenecks, preserving **thread safety, retry/restart**, and choosing architectures fitted to real resources. Thus, the question "choose by CPU or IO?" is the **starting point for architectural and operational decisions**, not a rigid formula saying "for CPU use X, for I/O use Y."
 
-### Sau bài này, bạn có thể
+### After This Lesson, You Will Be Able To
 
-1. Phân biệt **CPU-bound, I/O-bound, mixed workload** và trường hợp nghẽn do tranh chấp tài nguyên.
-2. Đo thời gian **CPU thực**, thời gian chờ, throughput hữu ích, CPU throttling, JDBC connection acquire, database locks, broker queue và network latency.
-3. Dùng Amdahl's Law, Little's Law và mô hình **service demand / bottleneck throughput** để dự báo giới hạn của concurrency.
-4. Chọn có điều kiện giữa **single-threaded chunk**, **multi-threaded step**, **parallel flows**, **local partitioning**, **remote partitioning** và **remote chunking**.
-5. Ước lượng số threads, worker pods, chunk size, connection pools và in-flight requests như **giả thuyết cần benchmark**, không làm theo “magic numbers”.
-6. Thiết kế Java Spring Batch 5.2 đúng transaction, reader/writer scope, partition ownership và restart.
-7. Benchmark, giám sát, quyết định scale up/down và xử lý overload mà không mất/trùng dữ liệu.
+1. Distinguish **CPU-bound, I/O-bound, and mixed workloads** as well as resource-contention bottlenecks.
+2. Measure **actual CPU time**, wait time, useful throughput, CPU throttling, JDBC connection acquisition, database locks, broker queues, and network latency.
+3. Apply Amdahl's Law, Little's Law, and the **service demand / bottleneck throughput** model to forecast concurrency limits.
+4. Make conditional choices among **single-threaded chunk**, **multi-threaded step**, **parallel flows**, **local partitioning**, **remote partitioning**, and **remote chunking**.
+5. Estimate thread counts, worker pods, chunk sizes, connection pools, and in-flight requests as **hypotheses to benchmark**, rather than relying on "magic numbers."
+6. Design Java Spring Batch 5.2 configurations with proper transactions, reader/writer scopes, partition ownership, and restart behavior.
+7. Benchmark, monitor, decide when to scale up or down, and handle overload without losing or duplicating data.
 
-> **Phạm vi tham chiếu:** Spring Batch **5.2.x**, Spring Framework 6.x, Spring Boot 3.x, Java 17+, Micrometer, JDBC/PostgreSQL và Spring Integration khi dùng remote workers. Các con số CPU/IO, thời gian, throughput trong bài là **mô hình và ví dụ minh họa**, không phải phép đo trên môi trường của người học. Cần kiểm chứng tương thích API/driver/framework với phiên bản dự án thật.
+> **Reference scope:** Spring Batch **5.2.x**, Spring Framework 6.x, Spring Boot 3.x, Java 17+, Micrometer, JDBC/PostgreSQL, and Spring Integration when using remote workers. All CPU/IO figures, timings, and throughputs in this lesson are **illustrative models and examples**, not measurements from your environment. Verify API, driver, and framework compatibility against your project's actual version.
 
-## 2. CPU-bound và I/O-bound là gì trong một Batch Step?
+## 2. What Are CPU-Bound and I/O-Bound in a Batch Step?
 
-### 2.1. CPU-bound
+### 2.1. CPU-Bound
 
-Một workload **CPU-bound** khi tốc độ xử lý bị giới hạn chủ yếu bởi **CPU compute capacity** mà việc tăng parallelism (trong giới hạn tài nguyên) làm CPU utilization cao hơn và tăng throughput, ít nhất cho tới khi các cores đạt giới hạn.
+A workload is **CPU-bound** when processing speed is primarily limited by **CPU compute capacity**, such that increasing parallelism (within resource bounds) raises CPU utilization and increases throughput, at least until cores saturate.
 
-Ví dụ:
+Examples:
 
-- Parse/normalize XML/JSON phức tạp trên lượng dữ liệu lớn, sau khi đã cache hoặc localize input.
-- Chạy regex, validation nhiều quy tắc, mapping object graphs, encryption/compression.
-- Tính toán aggregate hay thuật toán số học thuần CPU với input đã được đọc đủ nhanh.
-- Xử lý mỗi item độc lập, không cần chờ remote DB/API lâu.
+- Parsing/normalizing complex XML/JSON at high volume once input is cached or local.
+- Running regexes, multi-rule validation, object-graph mapping, encryption, or compression.
+- Computing aggregates or pure-CPU numerical algorithms where input is already read fast enough.
+- Processing each item independently without long waits on remote DBs or APIs.
 
-Dấu hiệu:
+Signals:
 
-- `process CPU utilization` cao sát CPU quota/capacity **và** CPU time/item đáng kể.
-- Phần lớn sampled stacks tiêu thụ CPU tại `ItemProcessor`/codec.
-- Thêm threads dưới số cores khả dụng giúp tăng useful throughput; sau đó lợi ích giảm do contention/GC.
-- JDBC acquire/SQL/network wait thấp so với compute time; downstream chưa bão hòa.
+- `process CPU utilization` approaches CPU quota/capacity **and** CPU time per item is substantial.
+- Most sampled stacks consume CPU inside `ItemProcessor` or codecs.
+- Adding threads below available core count increases useful throughput; beyond that, gains taper off due to contention/GC.
+- JDBC acquisition/SQL/network wait is small compared to compute time; downstream is not saturated.
 
-**CPU utilization cao chưa tự chứng minh processor là bottleneck.** CPU cũng có thể bận với GC, serialization, broker client, busy-spin hoặc metrics overhead. Phải xác định **CPU hữu ích** và service demand thực tế.
+**High CPU utilization alone does not prove the processor is the bottleneck.** CPU can also be busy with GC, serialization, broker clients, busy-spinning, or metrics overhead. You must isolate **useful CPU** and real service demand.
 
-### 2.2. I/O-bound
+### 2.2. I/O-Bound
 
-Một workload **I/O-bound** khi nhiều thời gian của worker trôi qua trong **chờ đọc/ghi hoặc một tài nguyên bên ngoài**:
+A workload is **I/O-bound** when workers spend most of their time **waiting on reads/writes or external resources**:
 
-- Đọc/ghi JDBC, chờ connection từ HikariCP, lock wait, WAL/fsync.
-- HTTP/gRPC gọi dịch vụ ngoài với p95/p99 cao và rate limits.
-- Đọc S3/object storage, NFS, file system có độ trễ/throughput hữu hạn.
-- Publish/consume message từ JMS/RabbitMQ/Kafka, chờ reply/correlation.
-- Chờ network RTT hoặc thread pool executor điều phối I/O khác.
+- JDBC reads/writes, waiting for connections from HikariCP, lock waits, WAL/fsync.
+- External HTTP/gRPC calls with high p95/p99 latency and rate limits.
+- Reading S3/object storage, NFS, or filesystems with bounded latency/throughput.
+- Publishing/consuming messages on JMS/RabbitMQ/Kafka, waiting for replies/correlation.
+- Waiting on network RTT or another I/O-orchestrating thread pool executor.
 
-Dấu hiệu:
+Signals:
 
-- CPU process thấp/không bão hòa nhưng `wall-clock` cho mỗi item lớn.
-- Threads thường `WAITING`/`TIMED_WAITING`/blocked trong JDBC, sockets, locks hoặc pool.
-- In-flight requests tăng, pending connections/queue wait tăng.
-- Concurrency ban đầu có thể giúp che latency, nhưng tới ngưỡng sẽ khiến **latency, retries và backlog** cùng tăng.
+- Process CPU is low/unsaturated while per-item `wall-clock` duration is large.
+- Threads are frequently `WAITING`/`TIMED_WAITING`/blocked in JDBC, sockets, locks, or pools.
+- In-flight requests grow and pending connections/queue waits rise.
+- Initial concurrency can help mask latency, but past a threshold **latency, retries, and backlogs** all climb together.
 
-**I/O-bound không có nghĩa “cứ thêm threads vô hạn”.** Khi bottleneck là DB locks, IOPS hay API quota, tăng concurrency thường **kéo dài hàng đợi** mà không tăng capacity.
+**I/O-bound does not mean "keep adding threads indefinitely."** When the bottleneck is DB locks, IOPS, or API quotas, adding concurrency typically **lengthens queues** without increasing capacity.
 
-### 2.3. Mixed workload
+### 2.3. Mixed Workload
 
-Một Batch Step có thể chứa CPU và I/O nối tiếp:
+A single Batch Step can chain CPU and I/O sequentially:
 
 ```text
 Read JDBC 20ms
@@ -73,30 +73,30 @@ Read JDBC 20ms
   → JDBC write + commit 25ms
 ```
 
-Trong ví dụ giả định, mỗi item có **20ms CPU** và **115ms I/O/wall wait** nếu xử lý tuần tự. Có thể cần nhiều requests in-flight để giữ CPU busy, **nhưng** API/DB phải đủ capacity. Kịch bản khác có processor CPU 100ms và I/O 10ms, tối ưu theo CPU có thể phù hợp hơn.
+In this hypothetical example, each item takes **20ms CPU** and **115ms I/O/wall wait** when executed sequentially. You may need multiple in-flight requests to keep the CPU busy, **provided** the API and DB have sufficient capacity. In another scenario with 100ms processor CPU and 10ms I/O, CPU-focused scaling makes more sense.
 
-Thêm nữa, bottleneck **di chuyển** theo:
+Furthermore, bottlenecks **shift** depending on:
 
-- Số worker và threads.
-- Phân phối kích thước items/chunks.
-- Cache hit/miss, query plans và input skew.
-- Thời điểm các services khác dùng chung DB/API.
-- Broker replication, storage load và GC pressure.
+- Worker and thread counts.
+- Item and chunk size distributions.
+- Cache hit/miss rates, query plans, and input skew.
+- Times when other services share the same DB/API.
+- Broker replication, storage load, and GC pressure.
 
-Vì thế phân loại CPU/IO phải dựa trên **cửa sổ đo cụ thể**, có repeat và có thể thay sau tuning.
+Therefore, CPU/IO classification must be tied to a **specific measurement window**, repeated, and revisited after tuning.
 
-### 2.4. Latency khác throughput
+### 2.4. Latency Differs from Throughput
 
-- **Latency/item**: thời gian từ khi item được nhận tới khi xử lý xong (cần định nghĩa boundary).
-- **Throughput**: số items/chunks/logical operations được xử lý mỗi giây.
-- **Useful throughput**: **logical operations đúng và đã commit duy nhất** trên business side, không cộng retry/redelivery/restart attempts.
-- **Makespan/job duration**: thời gian toàn JobInstance từ scheduler/admission đến business completion; có thể có thời gian chờ ở cuối vì một hot partition.
+- **Latency/item**: time from when an item is received until processing finishes (boundaries must be defined).
+- **Throughput**: number of items/chunks/logical operations processed per second.
+- **Useful throughput**: **correct, uniquely committed logical operations** on the business side, excluding retries, redeliveries, and restart replays.
+- **Makespan/job duration**: duration of the entire `JobInstance` from scheduler admission to business completion; this can include a long tail wait caused by one hot partition.
 
-Một cấu hình tăng throughput nhưng làm p99 latency của requests khác tăng hoặc mất restartability chưa chắc là lựa chọn tốt.
+A configuration that boosts throughput at the expense of spiking p99 latency for other workloads or breaking restartability is rarely a good trade.
 
-## 3. Không chỉ nhìn CPU%: cách đo để phân loại đúng
+## 3. Don't Just Look at CPU%: Measuring to Classify Correctly
 
-### 3.1. Tách thời gian theo ranh giới
+### 3.1. Splitting Time at Boundaries
 
 ```mermaid
 flowchart LR
@@ -109,28 +109,28 @@ flowchart LR
     C --> Q["Next chunk / dispatch"]
 ```
 
-Đo **thời gian chạy ở mỗi boundary**, kèm queue/acquire wait bên trong. Chỉ đo `ItemWriter.write()` không tự bao gồm thời gian DB commit hoặc metadata transaction sau đó. Chỉ đo `ItemProcessor.process()` có thể gộp cả chờ HTTP và tính toán CPU; cần phân rã tiếp nếu muốn quyết định scale.
+Measure **elapsed time at each boundary**, including internal queue and acquire waits. Timing `ItemWriter.write()` alone does not automatically include subsequent DB commit or metadata transaction time. Timing `ItemProcessor.process()` alone can lump HTTP waits and CPU math together; break it down further before making scaling decisions.
 
-### 3.2. Một bảng phân loại nhanh
+### 3.2. A Quick Classification Table
 
-| Tín hiệu | CPU-bound khả dĩ | I/O-bound khả dĩ | Cần điều tra thêm |
+| Signal | Likely CPU-bound | Likely I/O-bound | Needs further investigation |
 | --- | --- | --- | --- |
-| Worker CPU theo quota | Cao | Thấp/trung bình | GC hoặc CPU throttling có thể giả nghẽn |
-| CPU time / wall time trong handler | Cao | Thấp | Nếu processor gọi HTTP, wall lớn không phải CPU |
-| Threads `RUNNABLE` | Nhiều đang sử dụng CPU | Có thể ít | RUNNABLE đôi khi đang native syscall tùy JVM/platform |
-| Hikari pending/acquire p95 | Thấp | Có thể cao | Pool too small hoặc DB chậm/locks |
-| DB lock wait/IO latency | Thấp | Có thể cao | Hot keys, connection pressure, slow query |
-| Executor queue age | Có thể tăng khi cores đầy | Có thể tăng khi workers block | Phân biệt dispatcher vs worker |
-| Broker ready/unacked/reply pending | Thấp nếu không dùng broker | Có thể cao | Request và reply có thể nghẽn khác nhau |
-| Scaling threads 1→2→4→8 | Tăng tới cores | Tăng tới downstream capacity | Đo cả throughput lẫn p99/errors |
-| GC pause/allocation | Có thể cao do CPU mapping | Có thể cao do large buffers | Tăng threads làm heap pressure |
-| Useful commits/s | Tăng khi CPU thêm và DB còn headroom | Tăng đến mức DB/API capacity | Đếm đúng deduplicated commits |
+| Worker CPU vs. quota | High | Low/medium | GC or CPU throttling can mimic saturation |
+| CPU time / wall time in handler | High | Low | If processor calls HTTP, large wall time is not CPU |
+| `RUNNABLE` threads | Many actively burning CPU | May be few | `RUNNABLE` can include blocking native syscalls depending on JVM/OS |
+| Hikari pending/acquire p95 | Low | May be high | Pool too small or slow DB/locks |
+| DB lock wait / IO latency | Low | May be high | Hot keys, connection pressure, slow queries |
+| Executor queue age | Can rise when cores are full | Can rise when workers block | Distinguish dispatcher vs. workers |
+| Broker ready/unacked/reply pending | Low if no broker used | May be high | Request and reply paths can bottleneck differently |
+| Scaling threads 1→2→4→8 | Scales up to core count | Scales up to downstream capacity | Measure both throughput and p99/errors |
+| GC pauses / allocation | May rise from CPU mapping | May rise from large buffers | Extra threads add heap pressure |
+| Useful commits/s | Rises with extra CPU if DB has headroom | Rises up to DB/API capacity | Count deduplicated commits accurately |
 
-**Không được suy “CPU thấp → I/O bottleneck cần nhiều threads”** nếu workload đang đợi scheduler, bị backpressure có chủ đích, một partition có serial ordering hoặc JobRepository đang không phát công việc.
+**Never conclude "low CPU → I/O bottleneck needing more threads"** if the workload is waiting on a scheduler, throttled by deliberate backpressure, serialized by partition ordering, or starved because `JobRepository` is not dispatching work.
 
-### 3.3. Phân biệt queue wait và service time
+### 3.3. Distinguishing Queue Wait from Service Time
 
-Đặt:
+Let:
 
 \[
 T_{\mathrm{response}} =
@@ -140,79 +140,79 @@ T_{\mathrm{service}}+
 T_{\mathrm{accounting}}
 \]
 
-- `Admission`: trước khi producer/executor/broker nhận công việc.
-- `Queue`: đợi được chọn chạy; có thể nằm trong executor queue, broker ready, prefetch buffer.
-- `Service`: worker thực thi CPU/I/O, kết thúc transaction/business effect.
-- `Accounting`: manager nhận response, persist metadata/ack/reply.
+- `Admission`: before the producer, executor, or broker accepts the work.
+- `Queue`: waiting to be picked up; may sit in executor queues, broker ready queues, or prefetch buffers.
+- `Service`: worker executing CPU/I/O and completing the transaction/business effect.
+- `Accounting`: manager receiving the response and persisting metadata/acks/replies.
 
-Một job chậm vì `queue wait` **không đồng nghĩa** bản thân `ItemProcessor` chậm. Đo từ lúc submit đến lúc start và từ start đến commit; nếu middleware nhiều hops, thêm correlation/spans theo từng queue.
+A job that is slow due to `queue wait` **does not mean** `ItemProcessor` itself is slow. Measure submit-to-start separately from start-to-commit; across multi-hop middleware, add correlation and spans per queue.
 
-### 3.4. CPU của container khác CPU host
+### 3.4. Container CPU Differs from Host CPU
 
-Trong Kubernetes:
+In Kubernetes:
 
-- `CPU usage cores` có thể là 1 core nhưng pod chỉ được quota 1 core; `cpu% trên host` có thể trông thấp.
-- `CFS throttling` làm threads chờ CPU quota dù node còn tài nguyên.
-- `requests/limits`, node contention và autoscaling khác nhau ảnh hưởng throughput.
-- Một container có 2 vCPU quota không nên tạo 32 CPU-bound workers rồi kỳ vọng 16× throughput.
+- `CPU usage cores` might read 1 core when the pod's quota is only 1 core; host-level `cpu%` can still look low.
+- `CFS throttling` stalls threads waiting for CPU quota even while the host node has idle capacity.
+- `requests/limits`, node contention, and autoscaling each alter throughput.
+- A container with a 2-vCPU quota should never spawn 32 CPU-bound workers expecting a 16x speedup.
 
-Đo **process CPU**, **container CPU quota/throttled time**, `availableProcessors` trong JVM theo cấu hình container, host contention và GC. **Không suy số cores khả dụng chỉ từ Java thread count**.
+Measure **process CPU**, **container CPU quota/throttled time**, JVM `availableProcessors` under container limits, host contention, and GC. **Never infer available CPU cores from Java thread counts.**
 
-## 4. Công thức hữu ích, nhưng không có “magic number”
+## 4. Useful Formulas, Though There Are No "Magic Numbers"
 
-### 4.1. CPU parallelism giới hạn bởi số cores
+### 4.1. CPU Parallelism Bounded by Cores
 
-Với một thuật toán có phần tuần tự `s` và `N` workers, Amdahl's Law cho giới hạn lý tưởng:
+For an algorithm with sequential fraction `s` and `N` workers, Amdahl's Law gives an ideal ceiling:
 
 \[
 S(N)\leq \frac{1}{s+\frac{1-s}{N}}
 \]
 
-Ví dụ `s=0.15` thì ngay cả với `N=16`:
+For example, with `s=0.15`, even at `N=16`:
 
 \[
 S(16)\leq \frac{1}{0.15+0.85/16}\approx 4.92
 \]
 
-Đây là **upper bound** trong mô hình đơn giản, chưa trừ serialize, memory bandwidth, synchronization, coordinator, DB, broker, GC và queueing. Trong Spring Batch, phần tuần tự có thể là single-threaded reader/manager, shared writer lock, metadata update, một partition nóng hoặc final aggregation.
+This is an **upper bound** in a simplified model, before subtracting serialization, memory bandwidth, synchronization, coordination, DB, broker, GC, and queueing costs. In Spring Batch, the sequential portion may be a single-threaded reader/manager, a shared writer lock, metadata updates, one hot partition, or a final aggregation.
 
-### 4.2. Little's Law cho công việc đang xử lý
+### 4.2. Little's Law for Work in Progress
 
-Ở trạng thái ổn định, cùng population:
+In steady state over the same population:
 
 \[
 L=\lambda W
 \]
 
-`L` là số requests/items trung bình đang trong một hệ thống, `λ` là throughput hoàn tất, `W` là thời gian trung bình trong hệ thống. Ví dụ API p95 chưa đủ để dùng Little's Law; cần **mean** latency và trạng thái gần ổn định.
+`L` is the average number of requests/items inside the system, `λ` is completion throughput, and `W` is average residence time. For example, API p95 alone is not enough for Little's Law; you need **mean** latency and near-steady state.
 
-Nếu trung bình mỗi remote request cần 200 ms và muốn duy trì 100 requests/s, số request in-flight trung bình theo mô hình xấp xỉ là **20**. Đó không phải “20 threads bắt buộc”: worker có thể hỗ trợ async/concurrent I/O, có batching; và API có thể chỉ nhận tối đa 30 requests/s.
+If each remote request averages 200 ms and you want to sustain 100 requests/s, average in-flight requests are roughly **20**. That does not mean "20 mandatory threads": workers may use async/concurrent I/O or batching, and the API might cap you at 30 requests/s anyway.
 
-### 4.3. Công thức threads ~ cores × (1 + wait/compute)
+### 4.3. The Formula `threads ~ cores × (1 + wait/compute)`
 
-Một heuristic cho blocking I/O tasks:
+A heuristic for blocking I/O tasks:
 
 \[
 N_{\mathrm{threads}}\approx
 N_{\mathrm{CPU}}\left(1+\frac{T_{\mathrm{wait}}}{T_{\mathrm{compute}}}\right)
 \]
 
-Ví dụ 4 cores, CPU 10 ms và wait 40 ms mỗi task cho ước lượng **20 threads** để che chờ, **nếu** các tasks độc lập, downstream chịu nổi concurrency và bottleneck chưa chuyển.
+For example, 4 cores with 10 ms CPU and 40 ms wait per task yields an estimate of **20 threads** to hide wait time—**provided** tasks are independent, downstream handles that concurrency, and the bottleneck has not shifted.
 
-Nhưng công thức này **không áp dụng máy móc** khi:
+However, this formula **cannot be applied blindly** when:
 
-- Có JDBC pool chỉ cho 8 connections hoặc API quota 10 req/s.
-- DB row locks khiến wait tăng theo concurrency.
-- Chunk transaction giữ connection trong lúc gọi API lâu.
-- Work có ordering/partition scope độc quyền.
-- Heap, memory bandwidth hoặc broker in-flight đã tới trần.
-- Một phần work thực hiện asynchronous/nonblocking I/O, không giữ một thread mỗi request.
+- The JDBC pool allows only 8 connections or the API quota is 10 req/s.
+- DB row locks cause wait time to climb with concurrency.
+- Chunk transactions hold DB connections across long API calls.
+- Work carries exclusive ordering or partition ownership constraints.
+- Heap, memory bandwidth, or broker in-flight limits are already maxed.
+- Part of the work uses asynchronous/nonblocking I/O rather than pinning one thread per request.
 
-Heuristic chỉ là **điểm xuất phát cho load-test matrix**, phải kẹp theo ngân sách tài nguyên.
+Heuristics are merely a **starting point for a load-test matrix**, constrained by resource budgets.
 
-### 4.4. Tốc độ hữu ích bị giới hạn bởi tầng nhỏ nhất
+### 4.4. Useful Rate Is Capped by the Slowest Stage
 
-Một pipeline nối tiếp với năng lực tối đa:
+A sequential pipeline with stage capacities:
 
 ```text
 Reader source        18,000 items/s
@@ -221,7 +221,7 @@ JDBC writer           5,000 items/s
 Broker/reply          9,000 items/s
 ```
 
-Khi các tầng phải xử lý cùng population, throughput ổn định tối đa xấp xỉ:
+When every stage processes the same population, maximum steady-state throughput is roughly:
 
 \[
 \mu_{\mathrm{pipeline}}\leq
@@ -229,19 +229,19 @@ Khi các tầng phải xử lý cùng population, throughput ổn định tối 
 \mu_{\mathrm{writer}},\mu_{\mathrm{broker}})
 \]
 
-Trong ví dụ writer 5.000 items/s là giới hạn. Tăng CPU workers từ 12.000 lên 24.000 items/s sẽ **không** làm pipeline đạt 24.000; backlog và DB contention có thể tăng.
+Here the 5,000 items/s writer is the cap. Scaling CPU workers from 12,000 to 24,000 items/s will **not** push the pipeline to 24,000; backlogs and DB contention will simply grow.
 
-Đó là cách hiểu **bottleneck shift**: sau khi tối ưu writer lên 10.000 items/s, broker 9.000 có thể thành trần kế tiếp.
+This illustrates **bottleneck shift**: after optimizing the writer to 10,000 items/s, the 9,000 items/s broker becomes the next ceiling.
 
-### 4.5. “Utilization sát 100%” là vùng rủi ro queueing
+### 4.5. "Utilization Near 100%" Is the Queueing Danger Zone
 
-Khi đến gần công suất bão hòa, một biến thiên nhỏ trong arrival/service time có thể làm **queueing latency tăng rất mạnh**, đặc biệt với tail distribution và shared locks.
+Near saturation, small fluctuations in arrival or service times trigger **sharp spikes in queueing latency**, especially in tail distributions and shared locks.
 
-Đối với I/O, không tối ưu để `Hikari active=max` hoặc broker workers chạy 100% kéo dài mà không có headroom. Hãy tìm **knee point**: điểm tăng concurrency bắt đầu mang lại rất ít useful throughput nhưng làm p95/p99 latency, retries và tài nguyên tăng nhanh.
+For I/O, never tune so `Hikari active=max` or broker workers sit at 100% indefinitely with zero headroom. Locate the **knee point**: where adding concurrency starts yielding negligible useful throughput while p95/p99 latency, retries, and resource usage climb rapidly.
 
-## 5. Mô hình workload: cùng một Job có thể đổi bottleneck theo pha
+## 5. Workload Modeling: One Job Can Shift Bottlenecks Across Phases
 
-Một Job điển hình:
+A typical job:
 
 ```mermaid
 flowchart LR
@@ -251,66 +251,66 @@ flowchart LR
     D --> E["Reconcile and publish"]
 ```
 
-Nếu chỉ có một Step xử lý tất cả, wall-clock là hỗn hợp CPU/I/O. Có ba cách tiếp cận:
+If a single Step handles everything, wall-clock runtime is a mix of CPU and I/O. There are three approaches:
 
-1. **Giữ một chunk Step và đo/điều chỉnh concurrency có giới hạn** khi correctness và checkpoint cho phép.
-2. **Tách thành các Steps theo phase** (staging → enrich → commit) để điều chỉnh resources cho mỗi phase, nhưng phải tính latency/disk cho intermediate data và restart.
-3. **Partition theo phạm vi dữ liệu** để mỗi worker tự đọc/ghi phạm vi riêng, rồi scale pods khi data sources và ownership cho phép.
+1. **Keep one chunk Step and tune bounded concurrency** when correctness and checkpoints permit.
+2. **Split into phased Steps** (staging → enrich → commit) to size resources per phase, accounting for intermediate storage latency and restart mechanics.
+3. **Partition by data range** so each worker reads and writes its own slice, then scale pods when data sources and ownership allow.
 
-Không có một lựa chọn “tốt nhất” phổ quát; cần xem **bottleneck thật, độc lập của tasks, dữ liệu trung gian, số DB connections, latency target và khả năng restart**.
+There is no universal "best" option; weigh **the true bottleneck, task independence, intermediate data, DB connection count, latency targets, and restartability**.
 
-## 6. Ma trận lựa chọn: CPU, I/O và ràng buộc kiến trúc
+## 6. Selection Matrix: CPU, I/O, and Architectural Constraints
 
-Bảng này là **ma trận sàng lọc ban đầu**, không phải quy tắc tự động:
+This table is an **initial screening matrix**, not an automated rulebook:
 
-| Kiểu workload và ràng buộc | Lựa chọn nên thử trước | Lựa chọn thử khi lớn hơn | Điều kiện quan trọng |
+| Workload pattern and constraints | Try first | Try at larger scale | Critical conditions |
 | --- | --- | --- | --- |
-| Input nhỏ, dễ xử lý, SLA thoải mái | **Single-threaded chunk step** | Tune reader/writer/chunk size | Đơn giản, restart rõ ràng |
-| CPU nặng, item độc lập, một JVM còn cores | **Multi-threaded step** hoặc local partitioning | Remote partitioning | Thread-safe reader/writer; CPU quota và heap đủ |
-| CPU nặng, cần nhiều nodes, dữ liệu chia được thành ranges/files | **Remote partitioning** | Scale workers theo partitions | Partition plan ổn định, business writer idempotent |
-| CPU nặng ở processor, reader tập trung, workers không tự đọc input | **Remote chunking** khi phù hợp | Worker consumers với broker | Manager read throughput và request/reply overhead không là bottleneck |
-| Nhiều Steps độc lập theo chức năng | **Parallel flows/steps** | Remote hóa từng step nếu thật cần | Không có dependency dữ liệu, DB capacity chung đủ |
-| I/O JDBC chậm vì pool nhỏ nhưng DB dư headroom | Pool/concurrency tuning **có đo** | Local partitioning | Tính **tổng** connections, not just per pod |
-| I/O JDBC chậm do locks/IO/DB saturation | **Tối ưu SQL/index/transaction**, throttle | Sharding/partition theo keys sau thiết kế | Thêm workers có thể gây hại |
-| I/O external API với latency lớn, service có quota | **Bounded concurrency** và retry/backpressure | Split remote workers/async nếu được phép | Quota, idempotency, rate limits |
-| I/O file/object storage, nhiều files độc lập | **Partition theo file/resource** | Remote partitioning | File stability/snapshot, IO throughput và checkpoint |
-| One hot partition, ordering/single owner | Tối ưu hot query/algorithm | Repartition **run sau** hoặc algorithm change | Không giao trùng scope đang chạy |
-| Broker request/reply p99 lớn | Phân rã middleware/worker/reply | Tune prefetch, request size, reply handler | Không tự scale worker khi reply/DB nghẽn |
-| CPU và I/O cùng có chi phí lớn | **Đo từng phase**, bounded pipeline | Tách steps/partition theo resource budgets | Tránh quá nhiều in-flight, checkpoint khó |
+| Small input, light processing, relaxed SLA | **Single-threaded chunk step** | Tune reader/writer/chunk size | Simple, crystal-clear restarts |
+| CPU-heavy, independent items, single JVM has spare cores | **Multi-threaded step** or local partitioning | Remote partitioning | Thread-safe reader/writer; sufficient CPU quota and heap |
+| CPU-heavy, needs multiple nodes, splittable into ranges/files | **Remote partitioning** | Scale workers with partitions | Stable partition plan, idempotent business writer |
+| CPU-heavy processor, centralized reader, workers cannot read input | **Remote chunking** where appropriate | Worker consumers via broker | Manager read rate and request/reply overhead do not bottleneck |
+| Multiple functionally independent Steps | **Parallel flows/steps** | Remote-execute individual steps if truly needed | Zero data dependency, sufficient shared DB capacity |
+| Slow JDBC I/O due to small pool while DB has headroom | **Measured** pool/concurrency tuning | Local partitioning | Budget **total** connections, not just per pod |
+| Slow JDBC I/O due to locks/IO/DB saturation | **Optimize SQL/indexes/transactions**, throttle | Key sharding/partitioning after redesign | Adding workers can hurt |
+| High-latency external API I/O with service quota | **Bounded concurrency** + retry/backpressure | Split remote workers/async if permitted | Quota, idempotency, rate limits |
+| File/object storage I/O across many independent files | **Partition by file/resource** | Remote partitioning | File stability/snapshots, IO throughput, checkpoints |
+| One hot partition, ordering / single owner | Optimize hot query/algorithm | Repartition on **next run** or change algorithm | Never reassign an active running scope |
+| High broker request/reply p99 | Decompose middleware/worker/reply | Tune prefetch, request size, reply handler | Do not scale workers blindly if reply/DB is stuck |
+| Both CPU and I/O are heavy | **Measure each phase**, bounded pipeline | Split steps/partitions per resource budget | Avoid excess in-flight state and brittle checkpoints |
 
-**CPU-bound** thường hướng tới **tăng compute parallelism ở nơi dữ liệu và logic độc lập**. **I/O-bound** thường hướng tới **che latency có giới hạn hoặc tăng capacity ở chính I/O service**. Hai nhóm dùng chung một giới hạn: **không thể scale vượt tài nguyên thấp nhất trong pipeline**.
+**CPU-bound** workloads usually benefit from **increasing compute parallelism where data and logic are independent**. **I/O-bound** workloads usually benefit from **bounded latency hiding or scaling the I/O service itself**. Both share one ceiling: **you cannot scale past the tightest resource in the pipeline**.
 
-### 6.1. Ma trận theo chi phí và độ phức tạp
+### 6.1. Matrix by Cost and Complexity
 
-| Kiến trúc | Chi phí điều phối | Mức phân tán | Restart/correctness cần chú ý |
+| Architecture | Coordination cost | Distribution level | Restart / correctness watch-outs |
 | --- | --- | --- | --- |
-| Single-threaded chunk | Thấp | Một JVM/StepExecution | Checkpoint/transaction đơn giản nhất |
-| Multi-threaded step | Thấp–trung bình | Một JVM/nhiều threads | Reader/writer shared state; concurrency/chunk order |
-| Parallel steps | Trung bình | Một JVM/nhiều flows | Step dependencies và DB/resource contention |
-| Local partitioning | Trung bình | Một JVM/nhiều StepExecutions | Phạm vi disjoint, partition naming, gridSize |
-| Remote partitioning | Cao | Nhiều JVM/nodes | Dispatch, shared repository, ownership, fencing |
-| Remote chunking | Cao | Manager + worker pool qua broker | Manager bottleneck, request/reply correlation, ACK, idempotency |
+| Single-threaded chunk | Low | One JVM / `StepExecution` | Simplest checkpoints and transactions |
+| Multi-threaded step | Low–medium | One JVM / multiple threads | Shared reader/writer state; concurrency/chunk order |
+| Parallel steps | Medium | One JVM / multiple flows | Step dependencies and DB/resource contention |
+| Local partitioning | Medium | One JVM / multiple `StepExecution`s | Disjoint bounds, partition naming, `gridSize` |
+| Remote partitioning | High | Multiple JVMs / nodes | Dispatch, shared repository, ownership, fencing |
+| Remote chunking | High | Manager + worker pool via broker | Manager bottleneck, request/reply correlation, ACKs, idempotency |
 
-Mức độ phức tạp không chỉ là số classes: broker clustering, operational metrics, monitoring DLQ, failures giữa DB commit và reply, rollout đa phiên bản, RPO/RTO đều có chi phí.
+Complexity is more than class count: broker clustering, operational metrics, DLQ monitoring, crashes between DB commit and reply, multi-version rollouts, and RPO/RTO all carry real cost.
 
-### 6.2. Sơ đồ quyết định
+### 6.2. Decision Flowchart
 
 ```mermaid
 flowchart TD
-    A["Job không đạt throughput/SLA"] --> B["Đo CPU time, waits, queues, unique commits/s"]
-    B --> C{"Nút thắt chính ở đâu?"}
-    C -->|"CPU processor"| D{"Có item/partition độc lập?"}
-    D -->|"Không"| E["Tối ưu thuật toán/ordering, giảm phần tuần tự"]
-    D -->|"Có"| F{"Còn CPU cores trên một JVM?"}
-    F -->|"Có"| G["Multi-threaded step hoặc local partition, benchmark"]
-    F -->|"Không"| H["Remote partition hoặc remote chunking tùy nơi reader/data nằm"]
-    C -->|"JDBC / locks / DB"| I{"DB còn headroom thật?"}
-    I -->|"Có"| J["Bounded concurrency, pool/SQL tuning"]
-    I -->|"Không"| K["Throttle; tối ưu SQL, transaction, key distribution/DB capacity"]
-    C -->|"HTTP/network/file"| L["Kiểm tra service quota, bytes/s, RTT"]
-    L --> M["Bounded inflight, retries/backpressure; partition khi scopes độc lập"]
-    C -->|"Broker/reply"| N["Đo ready/unacked, worker service, reply correlation"]
-    C -->|"Mixed/unknown"| O["Profile/trace từng phase; tìm bottleneck shift"]
+    A["Job misses throughput/SLA"] --> B["Measure CPU time, waits, queues, unique commits/s"]
+    B --> C{"Where is the primary bottleneck?"}
+    C -->|"CPU processor"| D{"Independent items/partitions?"}
+    D -->|"No"| E["Optimize algorithm/ordering, cut sequential work"]
+    D -->|"Yes"| F{"Spare CPU cores in one JVM?"}
+    F -->|"Yes"| G["Multi-threaded step or local partition, benchmark"]
+    F -->|"No"| H["Remote partition or remote chunking by data locality"]
+    C -->|"JDBC / locks / DB"| I{"Does DB have real headroom?"}
+    I -->|"Yes"| J["Bounded concurrency, pool/SQL tuning"]
+    I -->|"No"| K["Throttle; optimize SQL, transactions, key spread/DB capacity"]
+    C -->|"HTTP/network/file"| L["Check service quota, bytes/s, RTT"]
+    L --> M["Bounded in-flight, retries/backpressure; partition independent scopes"]
+    C -->|"Broker/reply"| N["Measure ready/unacked, worker service, reply correlation"]
+    C -->|"Mixed/unknown"| O["Profile/trace per phase; spot bottleneck shifts"]
     G --> P["Load test + restart correctness"]
     H --> P
     J --> P
@@ -321,51 +321,51 @@ flowchart TD
     E --> P
 ```
 
-**Nhánh hỏi “CPU hay I/O” không có câu trả lời chỉ dựa trên một số CPU%.** Nhiều threads đang `RUNNABLE` nhưng CPU throttled là một vấn đề cấp CPU quota; nhiều threads blocked vào cùng DB row là một vấn đề **serialization/locking** dù JDBC thuộc I/O.
+**The question "CPU or I/O?" cannot be answered from a single CPU% number.** Many `RUNNABLE` threads getting CPU-throttled is a CPU-quota issue; many threads blocking on the same DB row is a **serialization/locking** issue even though JDBC is I/O.
 
-## 7. CPU-bound: các cách scale có hiệu quả
+## 7. CPU-Bound: Effective Ways to Scale
 
-### 7.1. Tăng worker threads trong giới hạn CPU
+### 7.1. Increasing Worker Threads Within CPU Bounds
 
-Giả sử processor dành 5 ms CPU/item. Một core lý tưởng chỉ xử lý khoảng 200 items/s chưa tính overhead. Với bốn cores, upper bound CPU thuần là khoảng 800 items/s nếu các items độc lập, thread scheduling hoàn hảo và không có công việc khác.
+Suppose the processor spends 5 ms CPU per item. One core ideally processes ~200 items/s before overhead. Across four cores, the pure CPU upper bound is ~800 items/s assuming independent items, ideal scheduling, and zero competing work.
 
-**Tăng threads từ 4 lên 32 trên pod được cấp 4 vCPU không tạo thêm 28 cores.** Nó có thể gây:
+**Raising threads from 4 to 32 on a 4-vCPU pod does not create 28 extra cores.** It can trigger:
 
-- Context switches và synchronization overhead.
-- Giao tranh shared mutable state/queues.
-- CPU throttling, allocation rate/GC tăng.
-- Memory locality/cache misses.
-- Tăng thời gian giữ `ItemReader`/`ItemWriter` hoặc DB transaction.
+- Context switching and synchronization overhead.
+- Contention on shared mutable state and queues.
+- CPU throttling and higher allocation/GC rates.
+- Memory locality and CPU cache misses.
+- Longer `ItemReader`/`ItemWriter` or DB transaction hold times.
 
-Bắt đầu benchmark 1/2/4/8 threads với **CPU available=4**, xem throughput và efficiency. Nếu ở 4 threads CPU đã fully utilized và throughput không tăng ở 8, chọn tối ưu processor hoặc **thêm CPU/nodes với partitioning** thay vì thêm threads mù quáng.
+Start benchmarking 1/2/4/8 threads with **`CPU available = 4`**, tracking throughput and efficiency. If 4 threads already saturate CPU and 8 threads yield no gain, optimize the processor or **add CPU/nodes via partitioning** instead of blindly adding threads.
 
-### 7.2. Tối ưu compute trước hoặc song song với scale
+### 7.2. Optimize Compute Before or Alongside Scaling
 
-Những hướng thường hiệu quả:
+High-leverage steps:
 
-- Profile `ItemProcessor` bằng JFR/async-profiler hoặc Java CPU profiler được phê duyệt.
-- Tránh regex compilation lại mỗi item, parse nhiều lần, reflection/object mapping lặp.
-- Giảm allocations/boxing, copy payload không cần thiết, serialize qua lại nhiều lần.
-- Kiểm tra contention từ static caches, synchronized shared state và logging mỗi item.
-- Phân biệt CPU hữu ích với GC/codec/cryptography/metrics overhead.
-- Đánh giá vectorization/batching cho thuật toán có thể gộp.
+- Profile `ItemProcessor` with JFR, async-profiler, or an approved Java CPU profiler.
+- Avoid recompiling regexes per item, redundant parsing, and repeated reflection/object mapping.
+- Cut allocations/boxing, unnecessary payload copies, and repeated serialization passes.
+- Audit contention from static caches, synchronized shared state, and per-item logging.
+- Separate useful CPU from GC, codec, cryptography, and metrics overhead.
+- Evaluate vectorization or batching where algorithms allow grouping.
 
-Nếu CPU profiling cho thấy 50% thời gian trong JSON mapping, scale nodes chỉ là một phần: **giảm deserialize một lần ở manager và deserialize lại ở worker** có thể tiết kiệm compute + broker bytes.
+If CPU profiling reveals 50% of time spent in JSON mapping, scaling nodes is only part of the answer: **avoiding deserializing once on the manager and again on workers** saves both compute and broker bytes.
 
-### 7.3. Khi chọn multi-threaded step?
+### 7.3. When to Choose Multi-Threaded Step?
 
-Hợp lý khi:
+Reasonable when:
 
-- Item-level work độc lập, không phụ thuộc processing order.
-- `ItemReader`/`ItemProcessor`/`ItemWriter` tương thích concurrency hoặc được scope/decorate an toàn.
-- Một JVM có nhiều cores và DB/input không là bottleneck.
-- Có thể chứng minh restart không đọc trùng/làm sai checkpoints.
+- Item-level work is independent with no processing-order dependency.
+- `ItemReader`/`ItemProcessor`/`ItemWriter` are concurrency-safe or properly scoped/decorated.
+- One JVM has spare cores and the DB/source is not the bottleneck.
+- You can prove restarts neither double-read nor corrupt checkpoints.
 
-Không nên nếu reader có shared cursor không thread-safe và không có cách an toàn để giao công việc. **Single `StepExecution` với nhiều threads khác** với mỗi thread có StepExecution riêng; checkpoint granularity và semantics cần kiểm chứng.
+Avoid if the reader uses a shared non-thread-safe cursor with no safe work-distribution strategy. **A single `StepExecution` with multiple threads differs** from giving each thread its own `StepExecution`; verify checkpoint granularity and semantics.
 
-### 7.4. Khi chọn local/remote partitioning?
+### 7.4. When to Choose Local or Remote Partitioning?
 
-Nếu input có thể chia thành **phạm vi không chồng lấn**, partitioning thường giúp quản lý độc lập:
+When input splits into **non-overlapping ranges**, partitioning provides clean independent management:
 
 ```text
 source orders_snapshot_2026_11_26
@@ -375,106 +375,106 @@ source orders_snapshot_2026_11_26
   partition0003: id [750000,1000000)
 ```
 
-- Mỗi partition được giao `ExecutionContext` riêng và worker step có checkpoint riêng.
-- Local partitioning chạy trên một JVM, không yêu cầu message broker.
-- Remote partitioning cho phép thêm CPU ở nhiều JVM/nodes, **nếu** nguồn dữ liệu, business writer, JobRepository và mạng chịu được.
+- Each partition receives its own `ExecutionContext` and checkpointed worker step.
+- Local partitioning runs in one JVM without a message broker.
+- Remote partitioning lets you add CPU across multiple JVMs/nodes, **provided** the source, business writer, `JobRepository`, and network can sustain it.
 
-Nếu các ranges dùng cùng một DB primary đã chạm CPU/IO, remote workers **không giúp** chỉ vì compute phân tán. Tối ưu partition key theo locality và lock collision; tránh hai partitions cùng ghi một hot aggregate.
+If all ranges hammer the same primary DB that is already at CPU/IO saturation, remote workers **will not help** just by distributing compute. Pick partition keys for data locality and minimal lock collisions; avoid multiple partitions updating the same hot aggregate.
 
-### 7.5. Khi cân nhắc remote chunking cho CPU-bound processor?
+### 7.5. When to Consider Remote Chunking for a CPU-Bound Processor?
 
-Remote chunking có lợi khi:
+Remote chunking helps when:
 
-- Manager có thể đọc/serialize input nhanh hơn workers xử lý.
-- CPU nặng chủ yếu ở processor/worker.
-- Worker không cần tự truy cập source/reader; phân phối chunks linh hoạt cho consumers.
-- Broker request/reply/durability cost chấp nhận được.
+- The manager can read and serialize input faster than workers process it.
+- Heavy CPU sits primarily in the worker processor.
+- Workers do not need direct source/reader access; chunks distribute flexibly to consumers.
+- Broker request/reply and durability costs are acceptable.
 
-Nhưng:
+However:
 
-- **Manager ItemReader** vẫn là single/một số producer path; có thể thành bottleneck.
-- `ChunkRequest<T>` lớn tăng serialization, broker memory/disk và network.
-- Reply correlation/ACK failure window khiến business writer phải idempotent.
-- Worker scaling bị giới hạn bởi DB writer, broker, reply channel và manager checkpoint.
+- The **manager `ItemReader`** remains a single (or narrow) producer path and can become the bottleneck.
+- Large `ChunkRequest<T>` payloads increase serialization, broker memory/disk, and network load.
+- Reply-correlation/ACK failure windows mandate an idempotent business writer.
+- Worker scaling is still bounded by the DB writer, broker, reply channel, and manager checkpoints.
 
-**Không mặc định CPU-bound ⇒ remote chunking.** Nếu source có thể partition theo file/range và worker tự đọc, **remote partitioning** thường loại bỏ manager read bottleneck và giảm traffic items qua broker.
+**Never assume CPU-bound automatically implies remote chunking.** If the source can partition by file or range and workers can read directly, **remote partitioning** usually eliminates the manager read bottleneck and keeps item payloads off the broker.
 
-## 8. I/O-bound JDBC: tại sao thêm threads đôi khi chậm hơn?
+## 8. I/O-Bound JDBC: Why Adding Threads Sometimes Makes Jobs Slower
 
-### 8.1. Ba loại chờ trong JDBC
+### 8.1. Three Types of JDBC Waits
 
-| Chờ | Quan sát | Điều cần sửa |
+| Wait type | Symptom | What to fix |
 | --- | --- | --- |
-| **Connection acquisition** | Hikari pending, acquire p95 tăng | Pool budget, worker count, transaction lifetime |
-| **Query/IO** | Slow SQL, bytes read/write, disk IO, query plans | Index/paging/batching, storage throughput |
-| **Lock/commit** | `pg_blocking_pids`, lock wait, WAL/fsync/commit p95 | Partition key, transaction/lock order, contention |
+| **Connection acquisition** | Hikari pending and acquire p95 climb | Pool budget, worker count, transaction lifetime |
+| **Query/IO** | Slow SQL, high bytes read/written, disk IO, bad query plans | Indexes/paging/batching, storage throughput |
+| **Lock/commit** | `pg_blocking_pids`, lock waits, WAL/fsync/commit p95 | Partition key, transaction/lock ordering, contention |
 
-Chúng đều có thể làm Java threads **WAITING**, nhưng cách sửa khác hẳn:
+All three leave Java threads `WAITING`, yet their remedies differ sharply:
 
-- Pool pending dù DB có headroom: điều chỉnh pool/concurrency hợp lý.
-- Slow query vì thiếu index: tăng threads chỉ tạo thêm slow queries.
-- Lock hot row: nhiều workers làm **nhiều transactions đứng chờ cùng khóa**.
+- Pool pending while DB has headroom: tune pool and concurrency sensibly.
+- Slow queries missing indexes: adding threads just spawns more slow queries.
+- Hot-row locks: more workers mean **more transactions queued on the exact same lock**.
 
-### 8.2. JDBC pool là ngân sách toàn hệ
+### 8.2. The JDBC Pool Is a System-Wide Budget
 
-Ví dụ:
+Example:
 
 ```text
 DB max_connections = 200
 Reserve for admin/other services = 100
-Budget cho batch = 100 connections
+Budget for batch = 100 connections
 
 10 worker pods * Hikari maxPoolSize=20 = 200 possible
-→ cấu hình có thể vượt budget 100
+→ configuration can exceed the 100-connection budget
 ```
 
-**Không nhất thiết 10 pods lập tức mở 200 connections**, nhưng risk budget là 200. Nếu JobRepository dùng pool riêng hoặc có read/write DataSources riêng, phải cộng thêm. Để giữ budget 100, có thể chọn 10 pods × 8 connections và dự trù manager/admin/other overhead, rồi benchmark.
+**Ten pods will not necessarily open 200 connections immediately**, yet the risk ceiling is 200. If `JobRepository` uses a dedicated pool or separate read/write `DataSource`s exist, add them in. To stay under a 100-connection budget, you might configure 10 pods × 8 connections while reserving manager/admin/other overhead, then benchmark.
 
-Không phân bổ 100% max_connections cho batch; DB cần headroom để phục vụ ứng dụng khác, failover và vận hành.
+Never allocate 100% of `max_connections` to batch jobs; the DB needs headroom for online apps, failover, and maintenance.
 
-### 8.3. Vì sao Hikari pending cao cần phân tích thêm?
+### 8.3. Why High Hikari Pending Needs Deeper Analysis
 
-Hikari pending tăng khi caller phải chờ một connection. Nhưng có ít nhất ba giả thuyết:
+Hikari pending rises when callers wait for a connection. There are at least three hypotheses:
 
-1. Pool nhỏ hơn nhu cầu hợp lý và DB còn năng lực.
-2. Transactions giữ connections lâu vì SQL/lock/external API wait.
-3. Quá nhiều worker tasks được admit so với business DB capacity.
+1. The pool is smaller than legitimate demand and the DB still has capacity.
+2. Transactions hold connections too long waiting on SQL, locks, or external APIs.
+3. Too many worker tasks are admitted relative to business DB capacity.
 
-Nếu chỉ tăng pool từ 10 lên 30 khi SQL đã giữ lock 10 giây, có thể làm số transactions chờ DB tăng gấp ba mà useful commits/s không đổi. Xem **connection usage time** và `pg_stat_activity` trước khi chỉnh.
+Simply bumping a pool from 10 to 30 when SQL already holds locks for 10 seconds can triple the number of blocked transactions without raising useful commits/s. Inspect **connection usage time** and `pg_stat_activity` before tuning.
 
-### 8.4. Chọn chunk size khi writer là I/O bottleneck
+### 8.4. Choosing Chunk Size When the Writer Is the I/O Bottleneck
 
-Chunk nhỏ:
+Small chunks:
 
-- Nhiều transaction commits/context updates.
-- Có thể giảm peak memory và lock hold time.
-- Replay window nhỏ hơn nếu chunk thất bại.
+- More frequent transaction commits and context updates.
+- Lower peak memory and shorter lock hold times.
+- Smaller replay window if a chunk fails.
 
-Chunk lớn:
+Large chunks:
 
-- Giảm commit overhead nếu database hỗ trợ batching tốt.
-- Có thể cải thiện writer throughput trong trường hợp cost-per-commit lớn.
-- Tăng transaction/lock duration, WAL, rollback cost và memory pressure.
+- Lower commit overhead when the database handles batching well.
+- Can improve writer throughput when per-commit cost is high.
+- Longer transaction/lock durations, heavier WAL, higher rollback cost, and more heap pressure.
 
-**Không có chunk size tối ưu chung cho PostgreSQL/JMS.** Benchmark ở các mức 50/200/500/1.000 dựa trên item bytes, DB locks, commit p95/p99, throughput hữu ích và restart cost. Nếu tăng chunk size khiến connection usage time cao hơn nhiều, throughput có thể **giảm**.
+**There is no universal optimal chunk size for PostgreSQL or JMS.** Benchmark 50/200/500/1,000 while tracking item bytes, DB locks, commit p95/p99, useful throughput, and restart cost. If larger chunks stretch connection usage time too far, throughput can actually **drop**.
 
-### 8.5. Partition theo DB key và hotspot
+### 8.5. Partitioning by DB Key and Hotspots
 
-Partition key là lựa chọn quan trọng hơn số threads. Ví dụ bảng giao dịch có 90% dữ liệu thuộc một tenant lớn:
+Choosing the partition key matters more than thread count. Suppose a transaction table has 90% of rows belonging to one giant tenant:
 
-- Chia 10 partitions theo `tenantId` có thể tạo **một hot partition** chi phối makespan.
-- Chia theo hash của `transactionId` có thể phân tải nhưng vi phạm thứ tự xử lý/aggregation per tenant.
-- Chia theo range ID trong một snapshot cố định có thể giữ scope ổn định nhưng phải kiểm tra skew và index.
+- Slicing into 10 partitions by `tenantId` creates **one hot partition** that dictates makespan.
+- Slicing by hash of `transactionId` spreads load yet breaks per-tenant ordering/aggregation.
+- Slicing by ID range over a fixed snapshot preserves stable scopes, though skew and indexes must still be checked.
 
-Thiết kế partition theo **business invariants + data distribution + DB index locality + restart stability**. Không thay scope của JobInstance đang chạy tùy ý vì dễ gây overlap/gap.
+Design partitions around **business invariants + data distribution + DB index locality + restart stability**. Never mutate scopes of an in-flight `JobInstance` arbitrarily, as doing so invites overlaps and gaps.
 
-## 9. I/O-bound HTTP/API: concurrency, quota và idempotency
+## 9. I/O-Bound HTTP/API: Concurrency, Quotas, and Idempotency
 
-Một `ItemProcessor` gọi 3 dịch vụ REST để enrich mỗi bản ghi có thể tốn vài trăm milliseconds dù CPU local rất thấp.
+An `ItemProcessor` calling 3 REST services to enrich each record can take hundreds of milliseconds even when local CPU is minimal.
 
-### 9.1. Không lấy latency làm capacity
+### 9.1. Do Not Mistake Latency for Capacity
 
-Ví dụ:
+Example:
 
 ```text
 Average API response time       200 ms
@@ -483,13 +483,13 @@ Average item needs              2 API requests
 Business max sustainable rate   <= 50 items/s
 ```
 
-Ngay cả khi dùng 100 worker threads, quota upstream vẫn chặn tốc độ xấp xỉ **50 items/s** trước khi tính retries. Little's Law gợi ý khoảng 20 requests in-flight để đạt 100 req/s nếu latency trung bình 200 ms và hệ ở steady state; **không phải** cứ đặt 20 là upstream sẽ bảo đảm 100 req/s, hay 200 in-flight sẽ đạt 1.000 req/s.
+Even with 100 worker threads, the upstream quota caps sustainable throughput at roughly **50 items/s** before retries. Little's Law suggests ~20 in-flight requests to hit 100 req/s at 200 ms mean latency in steady state; that does **not** mean configuring 20 guarantees 100 req/s from upstream, nor that 200 in-flight yields 1,000 req/s.
 
-Nếu API trả `429 Too Many Requests`, hãy giảm admission và tôn trọng `Retry-After` khi phù hợp, dùng bounded exponential backoff/jitter; không kích hoạt 32 retries ngay lập tức khiến thundering herd.
+If an API returns `429 Too Many Requests`, reduce admission, honor `Retry-After` where applicable, and apply bounded exponential backoff with jitter; never trigger 32 immediate retries and create a thundering herd.
 
-### 9.2. Giữ DB transaction ngắn
+### 9.2. Keep DB Transactions Short
 
-Antipattern phổ biến:
+Common anti-pattern:
 
 ```text
 BEGIN DB transaction
@@ -499,17 +499,17 @@ BEGIN DB transaction
 COMMIT
 ```
 
-Trong khi chờ HTTP, transaction có thể giữ DB connection/locks, làm các threads khác thiếu JDBC resources. Với Spring Batch chunk Step, chính xác **transaction boundary của ItemReader/ItemProcessor/ItemWriter** phụ thuộc framework/cấu hình; cần xác định HTTP có nằm trong transaction hay không, vì mặc định chunk transaction thường bao phủ read/process/write của chunk.
+While waiting on HTTP, the transaction holds DB connections and locks, starving other threads of JDBC resources. In a Spring Batch chunk Step, exact **transaction boundaries across `ItemReader`/`ItemProcessor`/`ItemWriter`** depend on framework configuration; determine whether HTTP runs inside the transaction, since default chunk transactions normally span read/process/write.
 
-Một lựa chọn kiến trúc:
+One architectural option:
 
-1. Tách enrich/staging phase ra khỏi write transaction, hoặc cache pre-fetched results có quy tắc replay.
-2. Đảm bảo external call có **idempotency key** nếu có side effect.
-3. Trong writer, batch DB write trong transaction ngắn với results đã được xác minh.
+1. Separate the enrichment/staging phase from the write transaction, or cache pre-fetched results with replay rules.
+2. Attach an **idempotency key** to external calls that have side effects.
+3. In the writer, batch DB writes inside a short transaction using already-verified results.
 
-Nhưng khi tách phases, phải quản lý **durable intermediate data** và recovery: không đặt transient in-memory stage giữa JobInstances rồi giả định restart sẽ còn.
+When splitting phases, manage **durable intermediate data** and recovery: never hold transient in-memory staging between `JobInstance`s assuming restarts will preserve it.
 
-### 9.3. Chọn bounded concurrency thay vì mở hàng trăm threads
+### 9.3. Choose Bounded Concurrency Instead of Hundreds of Threads
 
 ```text
 API quota                100 req/s
@@ -519,36 +519,36 @@ Proposed per-JVM inflight max = 5
 Cluster total inflight   25 (<= 30)
 ```
 
-Đây là **budget ví dụ**. Nếu scale pods từ 5 lên 10 mà mỗi pod vẫn 5 in-flight, cluster total = 50 > API limit 30. Cần **shared admission limiter/rate limiter** hoặc policy phân bổ mới, không chỉ config trong từng pod.
+This is an **illustrative budget**. If pods scale from 5 to 10 while each keeps 5 in-flight, cluster total becomes `50 > 30` API limit. You need a **shared admission/rate limiter** or dynamic reallocation policy, not just static per-pod limits.
 
-Khi request timeout, không mặc định external operation chưa thực hiện. Nếu remote API có side effect, cần **stable business operation ID**, server-side deduplication hoặc workflow compensation.
+When a request times out, never assume the external operation did not execute. If a remote API mutates state, use a **stable business operation ID**, server-side deduplication, or compensating workflows.
 
-### 9.4. Blocking vs asynchronous I/O
+### 9.4. Blocking vs. Asynchronous I/O
 
-Nếu workload dành 95% thời gian chờ remote API và worker library hỗ trợ async I/O, một cấu trúc **bounded async pipeline** có thể giảm số Java threads đang chờ. Nhưng:
+If a workload spends 95% of its time waiting on remote APIs and the client library supports async I/O, a **bounded async pipeline** can reduce blocked Java threads. However:
 
-- Spring Batch chunk transaction vẫn cần **commit/checkpoint ở ranh giới đúng**.
-- `AsyncItemProcessor`/`AsyncItemWriter` có semantics và limits riêng; không tự chuyển framework thành một nonblocking event loop.
-- `Future`/`CompletableFuture` có thể tích tụ trong heap nếu producer không bounded.
-- Ordering, exception propagation, retries và `ExecutionContext` phải được test.
+- Spring Batch chunk transactions still must **commit and checkpoint at proper boundaries**.
+- `AsyncItemProcessor`/`AsyncItemWriter` have their own semantics and limits; they do not magically turn the framework into a non-blocking event loop.
+- `Future`/`CompletableFuture` instances can pile up on the heap if the producer is unbounded.
+- Ordering, exception propagation, retries, and `ExecutionContext` must all be tested.
 
-Đừng ghép một `@Async` vào `ItemWriter` rồi trả về ngay trước khi DB commit: Step có thể báo success/commit checkpoint khi business side effect chưa hoàn tất.
+Never slap `@Async` onto an `ItemWriter` and return before the DB commits: the Step could mark success and checkpoint before business side effects actually complete.
 
-## 10. I/O-bound file/object storage: băng thông, độ trễ và partitioning
+## 10. I/O-Bound File/Object Storage: Bandwidth, Latency, and Partitioning
 
-### 10.1. Latency-bound khác bandwidth-bound
+### 10.1. Latency-Bound Differs from Bandwidth-Bound
 
-Với object storage:
+With object storage:
 
-- Đọc nhiều file nhỏ có thể bị giới hạn bởi **request overhead/latency**.
-- Đọc vài file rất lớn có thể bị giới hạn bởi **network bandwidth, server throughput hoặc disk throughput**.
-- Nhiều readers song song giúp che latency ở các requests nhỏ, nhưng có thể đụng API quotas hoặc saturate network.
+- Reading thousands of small files is often capped by **request overhead and latency**.
+- Reading a few huge files is often capped by **network bandwidth, server throughput, or disk throughput**.
+- Parallel readers hide latency across small requests, yet can hit API quotas or saturate NICs.
 
-Nếu một host có network budget xấp xỉ 1 Gbit/s (lý tưởng ~125 MB/s trước overhead), 100 threads cùng tải từ object storage **không làm host đạt 1 GB/s**. Cần đo bytes/s, p95 request latency, throttling và retries.
+If a host has ~1 Gbit/s network capacity (~125 MB/s ideal before overhead), 100 threads downloading simultaneously from object storage **will not make that host achieve 1 GB/s**. Measure bytes/s, p95 request latency, throttling, and retries.
 
-### 10.2. Partition theo file
+### 10.2. Partitioning by File
 
-Ví dụ manifest bất biến:
+Example immutable manifest:
 
 ```text
 fileA.csv (1.2 GiB)
@@ -557,22 +557,22 @@ fileC.csv (100 MiB)
 fileD.csv (50 MiB)
 ```
 
-Mỗi file là một logical partition nếu files độc lập và có version/snapshot. Nhưng data skew rất lớn: pA có thể chiếm đa số makespan. Nếu cần split một file, phải chia theo **record boundaries**, format-specific offsets và checkpoint; không cắt một CSV/compressed file bằng byte offset bất kỳ mà bỏ qua quoted newlines/multibyte characters.
+Each file forms a logical partition if files are independent and versioned/snapshotted. Still, skew is high: `pA` may dominate makespan. To split a single file, slice strictly along **record boundaries** with format-specific offsets and checkpoints; never slice CSV or compressed files by arbitrary byte offsets ignoring quoted newlines or multibyte characters.
 
-### 10.3. File consistency và restart
+### 10.3. File Consistency and Restarts
 
-Một reader restart từ offset N chỉ đúng khi source file/object version không đổi. Nếu file bị overwrite, cùng offset có thể trỏ sang record khác; cần version ID/ETag/checksum hoặc immutable URI trong manifest.
+A reader restarting from offset `N` is only valid if the source file/object version has not changed. If overwritten, offset `N` may point to different records; pin version IDs, ETags, checksums, or immutable URIs in the manifest.
 
-Khi có ghi ra files:
+When writing output files:
 
-- Stage output trong path theo `runId/partitionId/attempt` để tránh hai owners ghi đè.
-- Chỉ **publish/rename/commit manifest** sau khi kiểm chứng đầy đủ.
-- Nếu object storage rename không atomic theo provider, cần atomic manifest/pointer commit hoặc idempotent reconciliation.
-- Đối chiếu số records/checksums, không coi `WRITE_COUNT` là số bytes đã publish durable.
+- Stage outputs under paths keyed by `runId/partitionId/attempt` so two owners never overwrite each other.
+- Only **publish/rename/commit the manifest** after full verification.
+- If object-storage renames are not atomic for your provider, use an atomic manifest/pointer commit or idempotent reconciliation.
+- Reconcile record counts and checksums; never treat `WRITE_COUNT` as durably published bytes.
 
-## 11. Mixed CPU/I/O: khi nào tách stages có lợi?
+## 11. Mixed CPU/I/O: When Does Splitting Stages Pay Off?
 
-Một Step vừa parse JSON nặng vừa gọi API vừa ghi DB có thể gặp hiện tượng **thread bị giữ** trong khi chờ remote I/O. Muốn tối ưu, ta có thể tách những phases có resource budget khác nhau:
+A single Step doing heavy JSON parsing, API calls, and DB writes can **pin threads** while waiting on remote I/O. To optimize, you can separate phases with distinct resource budgets:
 
 ```mermaid
 flowchart LR
@@ -586,46 +586,46 @@ flowchart LR
     H --> J[("Business output + ledger")]
 ```
 
-Ưu điểm:
+Benefits:
 
-- CPU normalization scale theo cores; API enrichment giới hạn bởi quota riêng.
-- DB writes có thể commit theo batch, không giữ transaction khi HTTP wait.
-- Restart mỗi phase riêng, biết work nào đã hoàn thành/đối soát.
-- Có thể cấp worker pool chuyên biệt cho CPU và I/O.
+- CPU normalization scales with cores; API enrichment stays capped by its own quota.
+- DB writes batch-commit cleanly without holding transactions open across HTTP waits.
+- Each phase restarts independently, with clear visibility into finished and reconciled work.
+- Specialized worker pools can serve CPU and I/O phases separately.
 
-Chi phí:
+Costs:
 
-- Thêm đọc/ghi staging, storage và operational cost.
-- Phải quản lý schema/version của intermediate data, retention và data privacy.
-- E2E latency có thể tăng do materialization.
-- Nếu partitions không thống nhất snapshot, có nguy cơ dữ liệu không nhất quán.
+- Extra staging reads/writes, storage footprint, and operational overhead.
+- Must manage intermediate schema/versioning, retention, and data privacy.
+- End-to-end latency can rise due to materialization.
+- Risk of inconsistency if partitions disagree on the input snapshot.
 
-**Chỉ tách phase khi bottleneck và SLA chứng minh có lợi**, không dựng thêm broker/storage vì “microservices là scalable”.
+**Split phases only when bottlenecks and SLAs prove the payoff**; do not stand up extra brokers and storage merely because "microservices are scalable."
 
-### 11.1. Parallel steps không tự tạo pipeline streaming
+### 11.1. Parallel Steps Do Not Automatically Create a Streaming Pipeline
 
-Spring Batch có thể chạy **parallel flows/steps** trên executor nếu chúng **độc lập về dữ liệu/phụ thuộc**. Nhưng hai steps có quan hệ `extract → transform` mà transform cần đầu ra extract đầy đủ không thể chạy song song bằng cách đơn giản đặt `split()`; cần staging và dependency/ordering được thiết kế.
+Spring Batch can execute **parallel flows/steps** on an executor when they are **data- and dependency-independent**. However, two steps in an `extract → transform` relationship where `transform` needs `extract`'s complete output cannot simply be parallelized with `split()`; you must design explicit staging and dependency/ordering control.
 
-Nếu một pipeline có hai công đoạn làm trên cùng item nhưng kết quả item trước phải bảo đảm commit trước công đoạn sau, dùng queues/staging phải thiết kế delivery/acknowledgement và recovery, không chỉ chuyển flow thành parallel bằng một nút.
+If a pipeline runs two stages on the same item where the first stage must commit before the second begins, queues/staging require designed delivery, acknowledgment, and recovery—not just flipping a flow to parallel.
 
-### 11.2. Kiến trúc vẫn phải trả lời “ai sở hữu item?”
+### 11.2. Architecture Must Still Answer "Who Owns the Item?"
 
-Với mỗi logical operation:
+For every logical operation:
 
-- Ai tạo/claim nó?
-- Nó thuộc JobInstance/manifest/partition nào?
-- Có bao nhiêu workers được phép xử lý đồng thời?
-- Khi worker chết, checkpoint/ledger nào xác nhận đã hoàn tất?
-- Nếu Phase B bắt đầu trước Phase A hoàn tất, làm sao không xử lý partial input?
-- Nếu receiver đọc cùng record hai lần, side effect có idempotent không?
+- Who creates/claims it?
+- Which `JobInstance`/manifest/partition does it belong to?
+- How many workers are permitted to process it concurrently?
+- When a worker crashes, which checkpoint/ledger confirms completion?
+- If Phase B starts before Phase A completes, how is partial input prevented?
+- If a consumer reads the same record twice, are side effects idempotent?
 
-Nếu không trả lời được, việc tăng throughput kỹ thuật có thể tạo **mất/trùng nghiệp vụ**.
+If you cannot answer these, raising technical throughput risks **business data loss or duplication**.
 
-## 12. Java Spring Batch 5.2: baseline và multi-threaded Step có giới hạn
+## 12. Java Spring Batch 5.2: Baseline and Bounded Multi-Threaded Step
 
-Ví dụ sau minh họa cách chuyển một chunk Step từ single-thread sang multi-threaded step **có ThreadPoolTaskExecutor riêng**. DTO, reader và writer là ứng dụng tự định nghĩa; quan trọng là lựa chọn concurrency và lifecycle.
+The example below shows how to convert a chunk Step from single-threaded to a multi-threaded step **with a dedicated `ThreadPoolTaskExecutor`**. DTOs, reader, and writer are application-defined; the key concerns are concurrency bounds and lifecycle.
 
-### 12.1. Cấu hình executor với số threads hữu hạn
+### 12.1. Configuring a Bounded-Thread Executor
 
 ```java
 // BatchExecutorConfig.java
@@ -648,14 +648,14 @@ public class BatchExecutorConfig {
         executor.setQueueCapacity(16);
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(60);
-        return executor; // Spring quản lý initialize/shutdown bean.
+        return executor; // Spring manages bean initialize/shutdown.
     }
 }
 ```
 
-Đây là **cấu hình thí nghiệm CPU 4 vCPU**, không phải khuyến nghị mặc định 4 threads. `setWaitForTasksToCompleteOnShutdown(true)` hỗ trợ graceful completion ở mức executor; **không chứng minh** business transaction, broker ACK, JobRepository state hoặc toàn bộ remote workers đã kết thúc. Cần Kubernetes termination grace period và stop/restart policy phù hợp.
+This is a **4-vCPU CPU-experiment configuration**, not a universal 4-thread recommendation. `setWaitForTasksToCompleteOnShutdown(true)` helps graceful completion at the executor level; it **does not prove** business transactions, broker ACKs, `JobRepository` state, or remote workers have all finished. Pair it with appropriate Kubernetes termination grace periods and stop/restart policies.
 
-### 12.2. StepBuilder và `taskExecutor`
+### 12.2. StepBuilder and `taskExecutor`
 
 ```java
 // CpuBoundStepConfig.java
@@ -698,19 +698,19 @@ public class CpuBoundStepConfig {
 }
 ```
 
-**Đây là snippet wiring**, `RawRecord`/`NormalizedRecord` và các ItemReader/Processor/Writer beans cần được ứng dụng định nghĩa. Để hoạt động đúng với multi-threaded step:
+**This is a wiring snippet**; `RawRecord`/`NormalizedRecord` and the `ItemReader`/`ItemProcessor`/`ItemWriter` beans must be defined by the application. For a multi-threaded step to behave safely:
 
-- Reader phải xử lý shared state an toàn hoặc dùng chiến lược reader/partition khác.
-- Processor không được giữ mutable state dùng chung ngoài synchronization/idempotency phù hợp.
-- Writer không được chia sẻ non-thread-safe buffers hoặc transactional resources sai.
-- Tính thứ tự xử lý/commit chunks có thể khác với single thread; không dựa vào global FIFO khi framework không cam kết.
-- Checkpoint và restart phải được thử sau crash giữa chunks.
+- The reader must handle shared state safely or use a different reader/partition strategy.
+- The processor must hold no shared mutable state without proper synchronization/idempotency.
+- The writer must not share non-thread-safe buffers or transactional resources improperly.
+- Chunk processing/commit order can differ from single-threaded runs; do not rely on global FIFO where the framework makes no guarantee.
+- Checkpoints and restarts must be tested across mid-chunk crashes.
 
-Không chỉ thêm `.taskExecutor(...)` rồi mặc định `JdbcCursorItemReader` dùng chung thread-safe hoặc `ExecutionContext` không có race. Cơ chế synchronized reader có thể sửa race nhưng cũng có thể thành bottleneck tuần tự.
+Never simply tack on `.taskExecutor(...)` and assume a shared `JdbcCursorItemReader` is thread-safe or `ExecutionContext` is race-free. Synchronized readers fix races yet can turn reading into a sequential bottleneck.
 
-### 12.3. Reader example: phân biệt safe input assignment và shared cursor
+### 12.3. Reader Example: Distinguishing Safe Input Assignment from Shared Cursors
 
-Một `ListItemReader`/custom in-memory reader có mutable index không đương nhiên thread-safe. Nếu test CPU compute bằng một lượng input nhỏ cố định, có thể tạo `AtomicInteger` index:
+A `ListItemReader` or custom in-memory reader with a mutable index is not automatically thread-safe. For small fixed-input CPU compute benchmarks, you can use an `AtomicInteger` index:
 
 ```java
 // InMemoryAtomicReader.java (diagnostic, not a restartable reader)
@@ -737,13 +737,13 @@ public final class InMemoryAtomicReader<T>
 }
 ```
 
-**Chỉ dùng minh họa kỹ thuật gán input trong benchmark/learning**. Reader này **không persist cursor trong `ExecutionContext`**, do đó **không restart-safe**; nhiều threads có thể lấy item trước, một chunk khác commit trước, nên chỉ lưu index cao nhất cũng không đủ chứng minh không mất item khi crash. Với production workload có restart requirement, ưu tiên **partition theo stable ranges/file keys**, hoặc một reader/queue claim protocol có checkpoint/idempotency được kiểm chứng.
+**Use solely to illustrate input assignment in benchmarks/learning.** This reader **does not persist its cursor in `ExecutionContext`**, so it is **not restart-safe**; multiple threads can grab items early while a later chunk commits first, meaning even storing the highest index would not prove zero lost items after a crash. For production workloads requiring restarts, prefer **partitioning by stable ranges/file keys** or a queue/claim protocol with verified checkpointing and idempotency.
 
-### 12.4. Gắn một Step benchmark CPU-only
+### 12.4. Setting Up a CPU-Only Benchmark Step
 
-Để quyết định CPU scaling, tạo một `ItemProcessor` thuần chức năng không I/O, writer `no-op` **trong môi trường benchmark cô lập**, rồi đo throughput và CPU. Nhưng **không dùng kết quả CPU-only làm throughput cuối của production**, vì business writer/JDBC/broker còn cần tài nguyên.
+To decide on CPU scaling, build a pure functional `ItemProcessor` with no I/O and a `no-op` writer **in an isolated benchmark environment**, then measure throughput and CPU. However, **never treat CPU-only results as final production throughput**, because the real writer, JDBC, and broker still consume resources.
 
-So sánh bốn runs:
+Compare four runs:
 
 ```text
 A: single thread, production reader, no-op processor, no-op writer
@@ -752,18 +752,18 @@ C: 4 threads, production reader, CPU processor, no-op writer
 D: 4 threads, production reader, CPU processor, real JDBC writer
 ```
 
-- A chậm → reader/source bottleneck.
-- B chậm hơn A rõ và CPU high → CPU processor đáng kể.
-- C cải thiện với CPU high và read source ổn → có cơ sở scale CPU.
-- D không tăng so C, Hikari/DB wait cao → bottleneck chuyển sang writer/DB.
+- A is slow → reader/source bottleneck.
+- B is markedly slower than A with high CPU → CPU processor cost is significant.
+- C improves with high CPU and steady source reads → strong case for CPU scaling.
+- D fails to improve over C while Hikari/DB waits spike → bottleneck shifted to writer/DB.
 
-Từng run phải dùng **input snapshot tương đương**; no-op writer chỉ dùng để cô lập bottleneck, **không được dùng để báo job business hoàn tất**.
+Each run must use an **equivalent input snapshot**; the no-op writer is strictly for bottleneck isolation and **must never be used to mark real business completion**.
 
-## 13. Parallel steps: khi cả CPU và I/O có những bước độc lập
+## 13. Parallel Steps: When Both CPU and I/O Have Independent Stages
 
-**Parallel flows/steps** chạy hai hoặc nhiều StepExecutions độc lập song song. Chúng khác **multi-threaded step** (nhiều threads cho chunks trong một StepExecution) và **partitioning** (một worker step được nhân thành StepExecutions theo các scopes dữ liệu).
+**Parallel flows/steps** run two or more independent `StepExecution`s concurrently. They differ from a **multi-threaded step** (multiple threads executing chunks within one `StepExecution`) and **partitioning** (one worker step cloned into `StepExecution`s across data scopes).
 
-Ví dụ job có:
+Example job:
 
 ```mermaid
 flowchart LR
@@ -774,21 +774,21 @@ flowchart LR
     J --> C["Write results"]
 ```
 
-Nếu `Read reference tables` và `Prepare remote API cache` thực sự không phụ thuộc, có thể chạy hai flow song song; thời gian pha chuẩn bị từ `T_A+T_B` lý tưởng gần `max(T_A,T_B)` thay vì tổng.
+If `Read reference tables` and `Prepare remote API cache` are truly independent, both flows can run concurrently; preparation time ideally drops from `T_A + T_B` closer to `max(T_A, T_B)`.
 
-### 13.1. Tại sao không thể parallel hóa mọi Step?
+### 13.1. Why Can't Every Step Be Parallelized?
 
-Không được chạy parallel khi:
+Never run steps in parallel when:
 
-- Step B dùng output chưa commit của Step A nhưng không có coordination/staging.
-- Hai steps cùng update một aggregate/row với ordering requirement.
-- Hai steps cạnh tranh DB pool/storage bão hòa khiến từng step chậm hơn.
-- Checkpoint/restart chưa xác định nếu một flow thất bại và flow kia đã publish.
-- Một Step dùng trạng thái global mutable không thread-safe.
+- Step B reads uncommitted output from Step A without coordination or staging.
+- Both steps update the same aggregate/row with ordering constraints.
+- Both steps compete on a saturated DB pool/storage, slowing each other down.
+- Checkpoint/restart behavior is undefined if one flow fails after the other has published.
+- Either step relies on non-thread-safe global mutable state.
 
-Parallel flows thường phù hợp với **độc lập nghiệp vụ** hơn là “CPU hay I/O” đơn thuần. Nếu hai phases dùng chung DB IO budget đang đầy, chạy song song có thể tăng makespan do contention.
+Parallel flows generally align better with **business independence** than pure "CPU vs. I/O." If two phases share an already saturated DB I/O budget, running them concurrently can lengthen makespan through contention.
 
-### 13.2. Ví dụ Java Spring Batch 5.2 `split(TaskExecutor)`
+### 13.2. Java Spring Batch 5.2 `split(TaskExecutor)` Example
 
 ```java
 // ParallelPreparationJobConfig.java
@@ -840,31 +840,31 @@ public class ParallelPreparationJobConfig {
 }
 ```
 
-Snippet giả định `loadReferenceStep`, `warmCacheStep`, `normalizeStep` và `preparationExecutor` là beans có sẵn; nó chỉ minh họa **topology**. Đảm bảo dependency trong code project thật, transactional outcomes và retry/restart của các flows được test trên framework version mục tiêu.
+The snippet assumes `loadReferenceStep`, `warmCacheStep`, `normalizeStep`, and `preparationExecutor` beans exist; it illustrates **topology only**. Ensure real project dependencies, transactional outcomes, and flow retry/restart behavior are tested on your target framework version.
 
-### 13.3. Resource budgeting cho parallel flows
+### 13.3. Resource Budgeting for Parallel Flows
 
-Nếu flow A cần 4 CPU cores và flow B cần 20 JDBC connections, việc chạy song song có thể tốt khi node/DB còn đủ. Nhưng nếu flow A cũng giữ 20 connections để đọc, tổng concurrent demand có thể vượt pool budget. **Thay vì “mỗi Step tự cấu hình 16 connections”, hãy tính budget toàn Job và cluster.**
+If Flow A needs 4 CPU cores and Flow B needs 20 JDBC connections, running them concurrently works well when node and DB have headroom. Yet if Flow A also holds 20 connections to read, total concurrent demand can breach the pool budget. **Instead of "every Step configures 16 connections," budget across the entire Job and cluster.**
 
-## 14. Local partitioning: tách CPU work theo phạm vi dữ liệu
+## 14. Local Partitioning: Splitting CPU Work by Data Range
 
-Local partitioning dùng manager Step và `PartitionHandler` trong **một JVM**, tạo worker `StepExecution` cho từng logical partition. Điểm mạnh so với multi-threaded step:
+Local partitioning uses a manager Step and `PartitionHandler` inside **one JVM**, creating a worker `StepExecution` per logical partition. Advantages over a multi-threaded step:
 
-- Mỗi partition có `ExecutionContext` riêng, ví dụ `minId/maxId`, file path hoặc tenant.
-- Reader/processor/writer có thể là **step-scoped instance**, tránh shared cursor giữa threads.
-- Có thể thấy tiến độ/trạng thái/retry của từng partition trong JobRepository.
-- Phù hợp khi cần partition ownership và restart theo scope.
+- Each partition owns a dedicated `ExecutionContext`, such as `minId/maxId`, file path, or tenant.
+- Reader/processor/writer can be **step-scoped instances**, avoiding shared cursors across threads.
+- Progress, status, and retries per partition are visible in `JobRepository`.
+- Fits well when per-scope partition ownership and restarts are needed.
 
-Nhược điểm:
+Drawbacks:
 
-- Metadata/partition planning overhead.
-- Tất cả workers chia sẻ CPU/heap/IO của **một JVM**.
-- Nếu partition count rất lớn hoặc nhiều snapshots, JobRepository có nhiều StepExecutions.
-- Nếu một partition có 90% dữ liệu, tăng `gridSize` không tự chia lại scope đó an toàn.
+- Metadata and partition planning overhead.
+- All workers share CPU, heap, and I/O of **one JVM**.
+- Huge partition counts or frequent snapshots generate many `StepExecution` rows in `JobRepository`.
+- If one partition holds 90% of the data, raising `gridSize` does not safely re-slice that scope mid-run.
 
-### 14.1. Ví dụ partition theo range ổn định
+### 14.1. Stable Range Partitioner Example
 
-Một `Partitioner` nên tạo **tên và phạm vi lặp lại được**. Với một input snapshot gồm các ID trong `[0, 1_000_000)`, chia thành bốn logical ranges:
+A `Partitioner` should produce **reproducible names and ranges**. Given an input snapshot with IDs in `[0, 1_000_000)`, split into four logical ranges:
 
 ```java
 // FixedRangePartitioner.java
@@ -938,14 +938,14 @@ public final class FixedRangePartitioner
 }
 ```
 
-**Quan trọng:** `partitionCount`, `startInclusive`, `endExclusive` và input snapshot phải **được chốt theo JobInstance**. Nếu cấu hình constructor thay đổi ở restart mà `PartitionNameProvider` trả names khác, framework có thể không khôi phục scope đúng. Trong hệ thật, đọc plan đã version hóa từ manifest/JobParameters đã kiểm soát, không lấy values mới từ `workerCount` sau một rolling deploy.
+**Important:** `partitionCount`, `startInclusive`, `endExclusive`, and the input snapshot must be **pinned per `JobInstance`**. If constructor arguments change on restart and `PartitionNameProvider` returns different names, the framework may fail to restore scopes properly. In production, load a versioned plan from a controlled manifest or `JobParameters`, never from a dynamic `workerCount` after a rolling deploy.
 
-Đoạn code chia **không gian số ID**, không đảm bảo mỗi range có cùng số rows. Nếu IDs có gaps/skew, hãy thống kê histogram hoặc chia theo stable manifest; không thay range giữa job đang chạy.
+This code slices **numeric ID space**, which does not guarantee equal row counts per range. If IDs have gaps or skew, inspect histograms or slice via a stable manifest; never alter ranges mid-job.
 
-### 14.2. Reader step-scoped theo partition context
+### 14.2. Step-Scoped Reader Bound to Partition Context
 
 ```java
-// Fragment ở @Configuration
+// Fragment in @Configuration
 @Bean
 @StepScope
 public JdbcPagingItemReader<RawRecord> rangeReader(
@@ -972,14 +972,14 @@ public JdbcPagingItemReader<RawRecord> rangeReader(
 }
 ```
 
-Imports của fragment gồm `JdbcPagingItemReader`, `JdbcPagingItemReaderBuilder`, `Order`, `DataSource`, `@Bean`, `@StepScope`, `@Value` và `Map`. `RawRecord` là record ứng dụng (ví dụ `record RawRecord(long id,String rawPayload){}`). Query dùng named parameters và giả định `id` là key duy nhất/ổn định.
+Fragment imports include `JdbcPagingItemReader`, `JdbcPagingItemReaderBuilder`, `Order`, `DataSource`, `@Bean`, `@StepScope`, `@Value`, and `Map`. `RawRecord` is an application record (e.g., `record RawRecord(long id, String rawPayload){}`). The query uses named parameters and assumes `id` is a unique, stable key.
 
-**Dù `@StepScope` giúp có reader instance cho từng worker StepExecution, restart safety vẫn phụ thuộc dữ liệu nguồn/ordering/row mapper/checkpoint**. Nếu source rows đổi trong lúc run, keyset/paging restart có thể đọc lại hoặc bỏ records. Chốt snapshot/transaction model; không chỉ dựa vào page number.
+**Even though `@StepScope` gives each worker `StepExecution` its own reader instance, restart safety still depends on source stability, ordering, row mapper, and checkpoints.** If source rows change mid-run, keyset/paging restarts can reread or skip records. Pin a snapshot/transaction model rather than relying solely on page numbers.
 
-### 14.3. Gắn local partition manager với `TaskExecutorPartitionHandler`
+### 14.3. Wiring a Local Partition Manager with `TaskExecutorPartitionHandler`
 
 ```java
-// Fragment ghép vào @Configuration
+// Fragment wired into @Configuration
 @Bean
 public Step localPartitionManager(
         JobRepository jobRepository,
@@ -1003,26 +1003,26 @@ public Step localPartitionManager(
 }
 ```
 
-Imports tương ứng: `Step`, `JobRepository`, `StepBuilder`, `TaskExecutorPartitionHandler`, `TaskExecutor`, `@Qualifier` và `@Bean`. Các beans `partitionWorkerStep`, `partitioner`, `partitionTaskExecutor` được cấu hình ở chỗ khác.
+Corresponding imports: `Step`, `JobRepository`, `StepBuilder`, `TaskExecutorPartitionHandler`, `TaskExecutor`, `@Qualifier`, and `@Bean`. `partitionWorkerStep`, `partitioner`, and `partitionTaskExecutor` are configured elsewhere.
 
-`handler.setGridSize(4)` là **hint concurrency/planning**; bản `FixedRangePartitioner` trên sử dụng `partitionCount` cố định để giữ logical scopes. Nếu muốn tăng số worker threads từ 4 lên 8, không được tùy tiện đổi partitionCount của **JobInstance đang restart**; chỉ thay **scheduling resources** theo runbook sau khi xác minh ownership.
+`handler.setGridSize(4)` is a **concurrency/planning hint**; the `FixedRangePartitioner` above uses a fixed `partitionCount` to preserve logical scopes. To raise worker threads from 4 to 8, do not arbitrarily change `partitionCount` on a **restarting `JobInstance`**; change only **scheduling resources** per runbook after verifying ownership.
 
-### 14.4. Đo hiệu quả local partitioning
+### 14.4. Measuring Local Partitioning Effectiveness
 
-Benchmarks nên đo:
+Benchmarks should measure:
 
-- Tổng `completed logical partitions`/s và `unique committed operations`/s.
-- Latency start→finish của từng partition.
-- Executor submit-to-start delay, active threads, queue, rejections.
-- CPU cores used, GC, heap, JDBC pending/acquire, DB locks.
-- Mức skew: p50/p95/max partition duration và estimated remaining work.
-- Restart với một partition FAILED và các partitions đã COMPLETED.
+- Total `completed logical partitions`/s and `unique committed operations`/s.
+- Start-to-finish latency per partition.
+- Executor submit-to-start delay, active threads, queue depth, and rejections.
+- CPU cores used, GC, heap, JDBC pending/acquire times, and DB locks.
+- Skew: p50/p95/max partition duration and estimated remaining work.
+- Restart behavior with one `FAILED` partition and several `COMPLETED` partitions.
 
-Nếu mọi partitions đều tranh một DB hot row, local partitioning không “CPU scale” được. Nếu một partition chiếm 80% work, khác biệt giữa `gridSize=4` và `gridSize=8` có thể rất ít.
+If all partitions contend on one hot DB row, local partitioning cannot "CPU-scale." If one partition holds 80% of the work, `gridSize=4` vs. `gridSize=8` may show little difference.
 
-## 15. Remote partitioning: khi một JVM không còn đủ CPU hoặc data-locality
+## 15. Remote Partitioning: When One JVM Lacks CPU or Data Locality
 
-Ở remote partitioning, manager phát **partition execution requests** đến workers nằm ở nhiều JVM/nodes. Mỗi worker thực thi phạm vi nguồn của mình và cập nhật `JobRepository` theo cấu hình; một số topology dùng replies, một số dùng `JobRepository` polling.
+In remote partitioning, the manager emits **partition execution requests** to workers across multiple JVMs/nodes. Each worker processes its assigned source range and updates `JobRepository` per configuration; some topologies use replies, others poll `JobRepository`.
 
 ```mermaid
 flowchart LR
@@ -1039,65 +1039,65 @@ flowchart LR
     W3 --> D
 ```
 
-### 15.1. Remote partitioning thường hợp CPU khi nào?
+### 15.1. When Does Remote Partitioning Fit CPU Workloads?
 
-- Input được chia thành file/range/hash buckets **ổn định và disjoint**.
-- Mỗi worker có thể **tự đọc** dữ liệu trong phạm vi, không bắt manager serialize từng item.
-- Processor CPU heavy, thêm nodes thực sự thêm CPU cores.
-- Network chủ yếu truyền **partition context/metadata**, không truyền mọi records.
-- Database/file storage đủ throughput và có connection budget cho tổng workers.
+- Input splits into **stable, disjoint** files, ranges, or hash buckets.
+- Each worker can **read directly** within its scope without forcing the manager to serialize every item.
+- Processor is CPU-heavy, so adding nodes genuinely adds CPU cores.
+- Network carries mainly **partition context/metadata**, not every business record.
+- Database/file storage has enough throughput and connection budget for total workers.
 
-Khi I/O chính là database đã nghẽn, remote partitioning **chỉ di chuyển compute**, không tăng tốc DB. Nếu source storage có data locality (sharded datasets, object partitions), remote workers gần nguồn có thể giảm network, nhưng phải đo placement thực tế.
+When the primary I/O database is already saturated, remote partitioning **only relocates compute** without speeding up the DB. When source storage offers data locality (sharded datasets, object partitions), placing remote workers near data cuts network traffic, though placement must be measured.
 
-### 15.2. Những điều khiến remote partitioning phức tạp hơn
+### 15.2. What Makes Remote Partitioning More Complex
 
-| Ranh giới | Cần thiết kế |
+| Boundary | Must design |
 | --- | --- |
-| Dispatch | Durable request, lease/ownership, retry khi worker fail |
-| Metadata | JobRepository shared, transaction isolation, checkpoint |
+| Dispatch | Durable requests, lease/ownership, retries on worker failure |
+| Metadata | Shared `JobRepository`, transaction isolation, checkpoints |
 | Input | Snapshot/version, stable partition names/ranges |
-| Writer | Idempotency, unique operation IDs, out-of-scope reject |
-| Failover | Old worker fencing, stale StepExecution, duplicate owner |
-| Resource | Tổng CPU/heap/DB connections, broker requests, network |
+| Writer | Idempotency, unique operation IDs, out-of-scope rejection |
+| Failover | Fencing old workers, stale `StepExecution`s, duplicate owners |
+| Resources | Total CPU/heap/DB connections, broker requests, network |
 | Deployment | Manager/worker compatibility, message schema, graceful drain |
-| Observability | Start delay, commit progress, worker heartbeat, reply |
+| Observability | Start delay, commit progress, worker heartbeats, replies |
 
-Đừng dùng Kubernetes replica count như bằng chứng có đúng một worker cho một partition. Broker redelivery/manager restart có thể giao lại, và old worker có thể vẫn đang ghi khi network bị partition. **Fencing/idempotency ở resource** vẫn cần.
+Never rely on Kubernetes replica counts as proof that only one worker owns a partition. Broker redeliveries or manager restarts can reassign work while an old worker keeps writing across a network partition. **Resource-level fencing/idempotency** is still mandatory.
 
-### 15.3. Chọn số logical partitions khác số running workers
+### 15.3. Decoupling Logical Partition Count from Running Worker Count
 
-Ví dụ một manifest có **64 partitions** nhưng chỉ **8 worker slots**:
+Suppose a manifest has **64 partitions** with only **8 worker slots**:
 
-- Plan có 64 scopes và tên cố định.
-- Broker/handler phân phối dần trong tối đa 8 slots, tùy cơ chế dispatch.
-- Khi một worker chết, chỉ những scopes chưa hoàn tất cần recovery.
-- Có thể tăng số slots từ 8 lên 12 theo config an toàn nếu DB/API budget cho phép, nhưng **không đổi 64 scopes thành 128 ngay khi restart**.
+- The plan defines 64 fixed scopes and names.
+- The broker/handler distributes them across up to 8 slots, depending on dispatch mechanics.
+- If a worker dies, only incomplete scopes need recovery.
+- You can safely scale slots from 8 to 12 via config if DB/API budgets allow, while **never changing 64 scopes into 128 during a restart**.
 
-Số partitions quá ít làm workers nhàn rỗi; quá nhiều partitions làm overhead JobRepository/dispatch/metadata tăng. Cần benchmark **granularity vs skew vs recovery cost**.
+Too few partitions leave workers idle; too many inflate `JobRepository`/dispatch/metadata overhead. Benchmark **granularity vs. skew vs. recovery cost**.
 
-## 16. Remote chunking: lựa chọn linh hoạt nhưng chịu thêm broker overhead
+## 16. Remote Chunking: Flexible Distribution at Higher Broker Cost
 
-Remote chunking thường đặt `ItemReader` ở manager, gửi `ChunkRequest<T>` qua middleware đến workers, workers xử lý/ghi và trả `ChunkResponse`. Nó có thể cân bằng số chunks linh hoạt hơn static partition scopes, nhưng tạo thêm transport/serialization và một coordinator path.
+Remote chunking usually keeps `ItemReader` on the manager, sends `ChunkRequest<T>` over middleware to workers, and receives `ChunkResponse` back after workers process/write. It balances chunk work more dynamically than static partition scopes, yet adds transport, serialization, and a coordinator path.
 
-### 16.1. Khi phù hợp
+### 16.1. When It Fits
 
-- Manager reader đọc từ nguồn **không dễ partition** hoặc cần global sequencing.
-- CPU-heavy processor/transform có thể outsource đến worker consumers.
-- Worker không cần tự truy cập source; chấp nhận shipping item payloads.
-- Broker và reply path được đo, provision đủ và có durable delivery.
-- Có idempotency khi request bị redeliver/response bị mất.
+- The manager reader reads a source that **cannot easily partition** or requires global sequencing.
+- CPU-heavy processing/transformation can be offloaded to worker consumers.
+- Workers do not need direct source access; shipping item payloads is acceptable.
+- Broker and reply paths are measured, properly provisioned, and durable.
+- Idempotency handles redelivered requests and lost replies.
 
-### 16.2. Khi không phù hợp
+### 16.2. When It Does Not Fit
 
-- Item payload cực lớn, serializing từng chunk qua broker tốn CPU/network/disk hơn tính toán.
-- Manager reader đã chạm throughput limit, dù thêm workers không tăng producer rate.
-- Worker phải đọc nhiều dữ liệu bổ sung từ DB đang bão hòa; broker chỉ thêm một queue.
-- Strict global ordering khó duy trì khi multiple consumers xử lý out of order.
-- Không có khả năng xử lý **commit then reply lost** mà không double side effect.
+- Item payloads are huge, so serializing chunks over the broker costs more CPU/network/disk than compute itself.
+- The manager reader has already hit its throughput ceiling; adding workers cannot raise producer rate.
+- Workers still fetch heavy extra data from a saturated DB; the broker merely adds another queue.
+- Strict global ordering is required while multiple consumers complete out of order.
+- You cannot safely handle **commit-then-reply-lost** without duplicating side effects.
 
-### 16.3. Công thức kiểm tra capacity sơ bộ
+### 16.3. Preliminary Capacity Check Formula
 
-Giả sử:
+Suppose:
 
 ```text
 Source reader             8,000 items/s
@@ -1108,27 +1108,27 @@ Worker aggregate CPU      <= 25,000 items/s
 Business DB writer        <= 15,000 items/s
 ```
 
-**Manager reader 8.000 items/s là bottleneck đầu**, nên thêm worker nodes không khiến hệ vượt 8.000 items/s. Nếu nâng source reader lên 20.000, DB writer 15.000 trở thành bottleneck tiếp.
+The **8,000 items/s manager reader is the first bottleneck**, so adding worker nodes will not push throughput past 8,000 items/s. If you upgrade the source reader to 20,000, the 15,000 items/s DB writer becomes the next bottleneck.
 
-Đây là **capacity-budget example**, không phải “200 items/chunk ⇒ 40 requests/s luôn đúng”: chunks có thể nhỏ hơn, input records khác output, retries/redeliveries làm broker deliveries khác logical chunks.
+This is a **capacity-budget example**, not a rule that `200 items/chunk ⇒ 40 requests/s always`: partial chunks occur, input counts differ from output counts, and retries/redeliveries decouple broker deliveries from logical chunks.
 
-### 16.4. Đặc biệt chú ý reply channel
+### 16.4. Watch the Reply Channel Carefully
 
-Ngay cả khi worker đã commit DB, manager vẫn có thể pending vì:
+Even after workers commit to the DB, the manager can stall because:
 
-- Reply channel/broker queue nghẽn.
-- Reply consumer concurrency thấp.
-- Correlation state không match/expired.
-- Manager JobRepository update bị block/optimistic lock.
-- Reply schema phiên bản mới không được manager cũ đọc.
+- The reply channel or broker queue is congested.
+- Reply consumer concurrency is too low.
+- Correlation state mismatches or expires.
+- Manager `JobRepository` updates hit locks or optimistic locking conflicts.
+- A newer reply schema cannot be deserialized by an older manager.
 
-**Không đo mọi request→reply RTT và gọi đó là broker latency.** RTT gồm worker CPU, DB commit và reply accounting. Tách producer send, broker ready/pre-fetch, listener entry, service, reply, manager account bằng tracing/metrics.
+**Never measure end-to-end request→reply RTT and label it "broker latency."** RTT includes worker CPU, DB commits, and reply accounting. Separate producer send, broker ready/prefetch, listener entry, service time, reply, and manager accounting using tracing/metrics.
 
-## 17. Instrumentation: đo CPU time và wall time trong processor
+## 17. Instrumentation: Measuring CPU Time and Wall Time in the Processor
 
-Để phân loại CPU/I/O, cần hiểu **CPU time consumed by thread** khác với **elapsed/wall time**. `System.nanoTime()` đo elapsed trong **một JVM**, còn `ThreadMXBean.getCurrentThreadCpuTime()` đo CPU time của thread khi JVM hỗ trợ và cho phép. Phần chênh **không phải chỉ thuần I/O**: nó có thể bao gồm lock waits, scheduler pause, GC safepoints, time slicing và I/O waits.
+To classify CPU vs. I/O, understand that **CPU time consumed by a thread** differs from **elapsed/wall time**. `System.nanoTime()` measures elapsed time within **one JVM**, while `ThreadMXBean.getCurrentThreadCpuTime()` measures thread CPU time when supported and enabled by the JVM. The difference **is not purely I/O**: it can include lock waits, scheduler pauses, GC safepoints, time slicing, and I/O waits.
 
-### 17.1. Ví dụ `ItemProcessor` decorator dùng Micrometer
+### 17.1. `ItemProcessor` Decorator Example Using Micrometer
 
 ```java
 // CpuVsWallProcessorProbe.java
@@ -1196,56 +1196,56 @@ public final class CpuVsWallProcessorProbe<I, O>
 }
 ```
 
-**Quan trọng:** `ThreadMXBean` CPU time được hỗ trợ/enable tùy JVM; nếu không có, `cpuTimer` không ghi sample. Không gắn label `itemId`, `requestId` hoặc `stepExecutionId` lên từng sample. Per-item timers có overhead; nên benchmark overhead, dùng sampling nếu processor rất nhẹ, không đo 10 triệu items bằng remote network telemetry synchronous.
+**Important:** `ThreadMXBean` CPU time depends on JVM support/enablement; if unavailable, `cpuTimer` records no samples. Never attach `itemId`, `requestId`, or `stepExecutionId` labels to every sample. Per-item timers have overhead; benchmark that overhead, use sampling if the processor is tiny, and never emit synchronous remote network telemetry across 10 million items.
 
-### 17.2. Đọc kết quả đúng
+### 17.2. Reading the Results Accurately
 
-Giả định 100.000 items:
+Hypothetical 100,000 items:
 
-| Stage | Mean wall | Mean CPU | Nhận xét |
+| Stage | Mean wall | Mean CPU | Observation |
 | --- | ---: | ---: | --- |
-| JSON mapping | 12 ms | 11 ms | Chủ yếu CPU |
-| HTTP enrich | 150 ms | 3 ms | Chủ yếu wait/network, cần xem quota |
-| JDBC lookup | 80 ms | 2 ms | Chờ DB/network/lock/pool, cần tách |
+| JSON mapping | 12 ms | 11 ms | Primarily CPU |
+| HTTP enrich | 150 ms | 3 ms | Primarily wait/network; check quota |
+| JDBC lookup | 80 ms | 2 ms | DB/network/lock/pool wait; break down further |
 | Regex/validation | 25 ms | 24 ms | CPU heavy |
 
-**Các giá trị là giả định**, không phải kết quả benchmark. Dù `wall-CPU≈147ms` ở HTTP enrich, không được gọi toàn bộ 147ms là “network latency”; scheduling/locks/GC cũng nằm trong đó. Muốn tách remote wait, cần client HTTP/JDBC instrumentation.
+**Values are hypothetical**, not benchmark results. Even though `wall - CPU ≈ 147ms` on HTTP enrich, never label all 147ms as "network latency"; scheduling, locks, and GC also contribute. To isolate remote wait, instrument HTTP and JDBC clients directly.
 
-### 17.3. CPU time của một thread khác CPU utilization của pod
+### 17.3. One Thread's CPU Time Differs from Pod CPU Utilization
 
-- CPU time của processor decorator đo chi phí trong đoạn code đo của **một thread**.
-- CPU utilization của JVM/container đo tổng CPU của tất cả threads, bao gồm GC, networking, logging và executor overhead.
-- `ProcessCpuTime` đo CPU tích lũy cả process trên một số JVM, nhưng phải chia theo elapsed/cores để diễn giải utilization.
-- Khi container CPU throttled, wall time tăng mà CPU time có thể giữ nguyên.
+- The processor decorator's CPU time measures cost inside the instrumented block on **one thread**.
+- JVM/container CPU utilization sums CPU across all threads, including GC, networking, logging, and executor overhead.
+- `ProcessCpuTime` measures cumulative process CPU on some JVMs, yet must be divided by elapsed time and cores to interpret utilization.
+- When a container is CPU-throttled, wall time grows while CPU time can stay flat.
 
-Do đó hãy đọc **cả sample profile và cgroup/container CPU metrics** trước khi kết luận CPU-bound.
+Therefore read **both sampled profiles and cgroup/container CPU metrics** before declaring a workload CPU-bound.
 
-### 17.4. Micrometer chỉ là một phần
+### 17.4. Micrometer Is Only Part of the Picture
 
-Spring Batch 5.2 có các nhóm metric `spring.batch.job`, `spring.batch.step`, `spring.batch.item.read`, `spring.batch.item.process`, `spring.batch.chunk.write` khi MeterRegistry/observation được cấu hình phù hợp. Chúng hữu ích cho **thời gian tại các operations**, nhưng không tự phân biệt CPU time với I/O wait hoặc cung cấp business unique commits.
+Spring Batch 5.2 provides `spring.batch.job`, `spring.batch.step`, `spring.batch.item.read`, `spring.batch.item.process`, and `spring.batch.chunk.write` metric groups when `MeterRegistry`/observations are configured. They help measure **operation durations**, but do not automatically separate CPU time from I/O waits or count unique business commits.
 
-Cần bổ sung:
+Supplement with:
 
-| Metric ứng dụng/tài nguyên | Loại | Mục đích |
+| Application / resource metric | Type | Purpose |
 | --- | --- | --- |
-| `batch.processor.cpu.duration` | Timer | Ước lượng CPU demand tại processor |
+| `batch.processor.cpu.duration` | Timer | Estimate processor CPU demand |
 | `batch.processor.wall.duration` | Timer | Processing elapsed time |
 | `batch.job.unique.commits` | Counter | Useful throughput (business-ledger-backed) |
-| `batch.job.remaining.operations` | Gauge | ETA nếu manifest sealed |
-| `batch.executor.start.delay` | Timer | Executor queue/admission |
-| `batch.executor.rejected` | Counter | Không giấu work bị reject |
+| `batch.job.remaining.operations` | Gauge | ETA when manifest is sealed |
+| `batch.executor.start.delay` | Timer | Executor queue/admission delay |
+| `batch.executor.rejected` | Counter | Never hide rejected work |
 | `batch.jdbc.acquire.duration` | Timer | JDBC pool wait |
-| `batch.jdbc.lock.wait` | Timer nếu instrument được | DB lock cost |
-| `batch.middleware.request.age` | Timer | Producer-to-listener age có clock caveat |
+| `batch.jdbc.lock.wait` | Timer if instrumented | DB lock cost |
+| `batch.middleware.request.age` | Timer | Producer-to-listener age with clock caveats |
 | `batch.middleware.reply.pending` | Gauge | Manager outstanding work |
-| `batch.partition.scope.violation` | Counter | Phạm vi partition sai |
-| `batch.job.reconciliation.missing` | Gauge | Correctness incident |
+| `batch.partition.scope.violation` | Counter | Out-of-scope partition access |
+| `batch.job.reconciliation.missing` | Gauge | Correctness incident indicator |
 
-Đây là **tên metrics đề xuất**, không phải tất cả đã được Spring Batch phát mặc định. Với Prometheus phải kiểm tra exporter naming convention, histogram buckets và cardinality.
+These are **suggested metric names**—not all are emitted by Spring Batch out of the box. For Prometheus, verify exporter naming conventions, histogram buckets, and label cardinality.
 
-## 18. Đọc CPU, I/O, pool và backpressure trên dashboard
+## 18. Reading CPU, I/O, Pools, and Backpressure on Dashboards
 
-### 18.1. Dashboard theo tầng
+### 18.1. Layered Dashboard
 
 ```text
 Run/JobInstance/Snapshot
@@ -1259,22 +1259,22 @@ Run/JobInstance/Snapshot
   Correctness missing/duplicate business effects
 ```
 
-Nếu chỉ có dashboard `CPU=30%`, bạn không biết đó là 30% host CPU hay 30% CPU quota, cũng không biết workers đang blocked DB hay không được dispatch. Cần đặt **tài nguyên và business progress cạnh nhau**.
+If a dashboard only shows `CPU=30%`, you cannot tell whether that is 30% of host CPU or 30% of CPU quota, nor whether workers are blocked on the DB or starved of dispatch. Place **resource metrics and business progress side by side**.
 
-### 18.2. Performance counters có thể gây hiểu lầm
+### 18.2. Performance Counters Can Mislead
 
-Một `StepExecution` có thể ghi `READ_COUNT=100.000`, `WRITE_COUNT=80.000`. Có thể:
+A `StepExecution` might report `READ_COUNT=100,000`, `WRITE_COUNT=80,000`. Possible causes:
 
-- 20.000 items đã được processor **filter** hợp lệ.
-- 20.000 đã skip theo policy được phê duyệt.
-- 20.000 chưa được checkpoint hoặc writer commit chưa cập nhật metadata.
-- Reader trả duplicates trong replay sau restart.
+- 20,000 items were legitimately **filtered** by the processor.
+- 20,000 were skipped under an approved skip policy.
+- 20,000 have not been checkpointed or writer commits haven't updated metadata yet.
+- The reader returned duplicates during a post-restart replay.
 
-Không suy ra **20.000 items bị mất** chỉ từ chênh lệch read/write. Đối chiếu `FILTER_COUNT`, skip counts, transaction commits và **business operation ledger/manifest**.
+Never infer **20,000 lost items** solely from a read/write gap. Cross-check `FILTER_COUNT`, skip counts, transaction commits, and the **business operation ledger/manifest**.
 
-### 18.3. Cảnh báo dựa trên tình trạng thực thay vì một ngưỡng
+### 18.3. Alerting on Actual Conditions Rather Than Single Thresholds
 
-Mẫu pseudo-policy:
+Pseudo-policy example:
 
 ```text
 CPU saturation:
@@ -1299,23 +1299,23 @@ Correctness:
   manifest-to-ledger missing or duplicate effects > allowed limit
 ```
 
-Đây là **quy tắc minh họa**, không phải file alert manager hợp lệ. Cần hiệu chỉnh theo dataset/service SLO và tránh các cảnh báo giả khi batch cố ý nghỉ giữa hai windows hoặc source đã hết input.
+These are **illustrative rules**, not a valid Alertmanager config. Calibrate against your dataset/service SLOs and suppress false alarms when batches intentionally pause between windows or finish draining input.
 
-### 18.4. Tránh high-cardinality tags
+### 18.4. Avoid High-Cardinality Tags
 
-Tags có thể chọn: `jobName`, `stepType`, `environment`, `workerPool`, `outcome`, `payloadSizeBand`.
+Good tag candidates: `jobName`, `stepType`, `environment`, `workerPool`, `outcome`, `payloadSizeBand`.
 
-Tránh đưa từng `itemId`, `partitionId`, `stepExecutionId`, `jobExecutionId`, tenant/key cardinality lớn vào mọi Micrometer meter/Prometheus series. Dùng **per-partition drilldown API/JobRepository** hoặc logs/traces có retention để điều tra cụ thể.
+Avoid placing `itemId`, `partitionId`, `stepExecutionId`, `jobExecutionId`, or high-cardinality tenants/keys on every Micrometer meter or Prometheus series. Use a **per-partition drilldown API/`JobRepository`** or retained logs/traces for granular investigations.
 
-### 18.5. Monitoring freshness
+### 18.5. Monitoring Freshness
 
-Số liệu đến từ JobRepository, Prometheus, broker và business ledger có thể **không cùng thời điểm**. Gắn `observedAt`, `sourceWatermark`, replica lag và sample count; không tô CPU=0 hoặc queueAge=0 khi exporter đang down và không có sample.
+Telemetry from `JobRepository`, Prometheus, the broker, and the business ledger may **not align to the same timestamp**. Attach `observedAt`, `sourceWatermark`, replica lag, and sample counts; never plot `CPU=0` or `queueAge=0` when an exporter is down and samples are missing.
 
-## 19. PostgreSQL/JDBC: SQL để tìm I/O bottleneck thật
+## 19. PostgreSQL/JDBC: SQL to Find the Real I/O Bottleneck
 
-Các SQL tiếp theo minh họa **PostgreSQL**, yêu cầu quyền truy vấn metadata phù hợp. Chạy bằng **role read-only** và filter để không tạo thêm pressure trên production DB.
+The following SQL illustrates **PostgreSQL** diagnostics and requires appropriate metadata privileges. Run under a **read-only role** with filters so you do not add load to a production DB.
 
-### 19.1. `pg_stat_activity`: phân biệt lock, I/O và chờ client
+### 19.1. `pg_stat_activity`: Separating Locks, I/O, and Client Waits
 
 ```sql
 SELECT application_name,
@@ -1330,11 +1330,11 @@ GROUP BY application_name, state, wait_event_type, wait_event
 ORDER BY sessions DESC, application_name;
 ```
 
-`wait_event_type='Lock'` cho biết đang đợi lock; `'IO'` cho biết loại chờ I/O theo PostgreSQL version; `'Client'` có thể là DB chờ client, không chứng minh DB overload. `idle in transaction` lâu cần xem vì giữ snapshot/locks/resources.
+`wait_event_type='Lock'` indicates lock waits; `'IO'` indicates I/O waits per PostgreSQL version; `'Client'` may mean the DB is waiting on the client, which does not prove DB overload. Long-lived `idle in transaction` sessions warrant attention because they hold snapshots, locks, and resources.
 
-**Không dùng `pg_stat_activity.query` raw lên dashboard rộng quyền** vì câu SQL có thể chứa literal/secrets. Chỉ khi cần và có RBAC mới lấy câu truy vấn cụ thể đã redact.
+**Never expose raw `pg_stat_activity.query` on broad-access dashboards** because SQL text can contain literals or secrets. Pull redacted queries only when necessary and gated by RBAC.
 
-### 19.2. `pg_blocking_pids`: tìm transaction gây lock wait
+### 19.2. `pg_blocking_pids`: Finding Transactions Causing Lock Waits
 
 ```sql
 SELECT waiting.pid AS waiting_pid,
@@ -1353,9 +1353,9 @@ WHERE waiting.datname = current_database()
 ORDER BY blocker.xact_start NULLS LAST;
 ```
 
-**Đây là query chẩn đoán, không phải license để `pg_terminate_backend`.** Dừng session đang giữ transaction có thể rollback lớn, gây retries và ảnh hưởng các ứng dụng khác. Phối hợp DB owner và recovery policy.
+**This is a diagnostic query, not a license to run `pg_terminate_backend`.** Killing a session holding a large transaction can trigger massive rollbacks, retries, and collateral outages. Coordinate with the DB owner and recovery policy.
 
-### 19.3. `pg_stat_database`: kiểm tra transaction/recovery pressure
+### 19.3. `pg_stat_database`: Checking Transaction and Recovery Pressure
 
 ```sql
 SELECT datname,
@@ -1371,9 +1371,9 @@ FROM pg_stat_database
 WHERE datname = current_database();
 ```
 
-Các counters thường **tích lũy từ khi reset stats**, nên cần lấy **delta/rate giữa hai snapshot**, không nhìn tổng `xact_commit=1000000` rồi suy hiện tại nhanh. `blks_hit` cao có thể là cache hiệu quả, nhưng không chứng minh SQL rẻ nếu CPU/locks vẫn là bottleneck.
+Counters typically **accumulate since the last stats reset**, so take **deltas/rates between two snapshots** rather than seeing `xact_commit=1000000` and assuming current throughput is high. High `blks_hit` may show effective caching, yet does not prove SQL is cheap if CPU or locks remain the bottleneck.
 
-### 19.4. SQL đọc StepExecution khi so CPU vs I/O
+### 19.4. SQL to Inspect `StepExecution` When Comparing CPU vs. I/O
 
 ```sql
 SELECT se.STEP_NAME,
@@ -1391,26 +1391,26 @@ WHERE se.JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY se.STEP_NAME, se.STEP_EXECUTION_ID;
 ```
 
-`:jobExecutionId` là named parameter của client/DAO, không phải cú pháp raw `psql`. Nếu table prefix/schema được custom thì dùng tên thực tế. Từ **hai snapshots cùng StepExecutionId**, tính `ΔREAD_COUNT/Δt`, `ΔWRITE_COUNT/Δt` và `ΔROLLBACK_COUNT/Δt`.
+`:jobExecutionId` is a client/DAO named parameter, not raw `psql` syntax. If table prefixes or schemas are customized, use your actual names. From **two snapshots of the same `StepExecutionId`**, compute `ΔREAD_COUNT/Δt`, `ΔWRITE_COUNT/Δt`, and `ΔROLLBACK_COUNT/Δt`.
 
-**Không cộng `READ_COUNT` của các JobExecution attempts qua restart** rồi gọi đó là unique items. Metadata cũng có thể cập nhật muộn khi chunk dài hoặc DB failover; nếu needed, kết hợp worker heartbeat, business ledger và source watermarks.
+**Never sum `READ_COUNT` across restarted `JobExecution` attempts** and call that unique items. Metadata can also lag during long chunks or DB failovers; when needed, corroborate with worker heartbeats, the business ledger, and source watermarks.
 
-### 19.5. Thử nghiệm tối ưu DB một cách an toàn
+### 19.5. Testing DB Optimizations Safely
 
-Nếu muốn so trước/sau index/query rewrite:
+To compare before and after index or query rewrites:
 
-1. Snapshot dataset và reproduce trên staging theo plan/scale tương đương.
-2. Phân tích `EXPLAIN`, `pg_stat_statements` (nếu được cài), SQL duration, actual row distribution.
-3. Đổi **một** index/query strategy; đánh giá write amplification và lock overhead.
-4. Chạy worker concurrency matrix, có p95/p99 lock/commit latency.
-5. Xác minh output ledger và restart/failover.
-6. Production rollout theo DB change policy; không chạy intrusive DDL/debug trong incident mà chưa được phép.
+1. Snapshot the dataset and reproduce in staging at comparable scale and execution plans.
+2. Analyze `EXPLAIN`, `pg_stat_statements` (if installed), SQL durations, and actual row distributions.
+3. Change **one** index or query strategy at a time; evaluate write amplification and lock overhead.
+4. Run the worker concurrency matrix, capturing p95/p99 lock and commit latencies.
+5. Verify the output ledger and restart/failover behavior.
+6. Roll out to production per DB change policy; never run intrusive DDL or debug operations during an incident without authorization.
 
-## 20. Benchmark để quyết định CPU hay I/O: không suy từ cảm giác
+## 20. Benchmarking to Decide CPU vs. I/O: Never Guess by Gut Feel
 
-Một quyết định kiến trúc phải có **baseline và phép thử tăng tải**. Chỉ một số `wall-clock Job=45 minutes` không cho biết phải mua thêm cores hay tối ưu DB.
+Architectural decisions require a **baseline and step-up load tests**. A single `wall-clock Job=45 minutes` reading does not tell you whether to buy more cores or tune the DB.
 
-### 20.1. Chốt measurement contract
+### 20.1. Lock Down the Measurement Contract
 
 ```yaml
 experimentId: spring-batch-cpu-io-matrix-v1
@@ -1448,73 +1448,73 @@ report:
   - restart-correctness-and-recovery-duration
 ```
 
-Đây là **tài liệu đặc tả thí nghiệm minh họa**, không phải config mà Spring Batch tự hiểu. `expectedUniqueOperations` phải có nguồn xác thực từ manifest, không chỉ `READ_COUNT` của một attempt.
+This is an **illustrative experiment spec**, not a native Spring Batch config. `expectedUniqueOperations` must come from an authoritative manifest, not from one attempt's `READ_COUNT`.
 
-### 20.2. Thiết kế các nhóm chạy cô lập
+### 20.2. Designing Isolated Run Groups
 
-| Nhóm | Thay đổi | Giữ cố định | Mục đích |
+| Group | Varied factor | Held constant | Purpose |
 | --- | --- | --- | --- |
-| **B0** | Single-thread baseline | Input snapshot/SQL/transaction | Đo tổng đầu tiên |
-| **B1** | CPU-only processor workload | Reader, no-op benchmark writer | Xác định compute demand |
-| **B2** | Reader-only / cheap processor | Source snapshot | Xác định source/data fetch bottleneck |
-| **B3** | Writer-only / staged input | DB data shape/index | Xác định JDBC/commit throughput |
-| **B4** | 1/2/4/8 threads | Dataset, CPU limits, DB pool | Tìm CPU scaling/knee point |
-| **B5** | 4/8/16 local partitions | Same sealed plan distribution | So granularity/skew/overhead |
-| **B6** | Remote partition 2/4/8 workers | Same logical partitions | Xác minh scale-out compute & DB pressure |
-| **B7** | Remote chunking same business logic | Durable broker and reply | Đo manager/broker overhead |
-| **B8** | 20/100/500/1000 items/chunk | Correctness/transaction semantics | Tìm commit overhead vs lock/replay |
-| **B9** | JDBC pool 4/8/16 per worker | Cluster DB budget | Xác định acquire vs DB overload |
-| **B10** | CPU quota 1/2/4 cores | Same code/input | Xác định CPU-bound thật |
-| **B11** | API latency/quota synthetic | Rate & concurrency | Phân biệt wait-hiding với service limit |
-| **B12** | Worker/broker/DB fault | Same plan & ledger | Xác minh restart/correctness |
+| **B0** | Single-thread baseline | Input snapshot/SQL/transactions | Measure initial total baseline |
+| **B1** | CPU-only processor workload | Reader, no-op benchmark writer | Isolate compute demand |
+| **B2** | Reader-only / cheap processor | Source snapshot | Isolate source/data-fetch bottleneck |
+| **B3** | Writer-only / staged input | DB data shape/indexes | Isolate JDBC/commit throughput |
+| **B4** | 1/2/4/8 threads | Dataset, CPU limits, DB pool | Find CPU scaling and knee point |
+| **B5** | 4/8/16 local partitions | Same sealed plan distribution | Compare granularity, skew, overhead |
+| **B6** | Remote partition 2/4/8 workers | Same logical partitions | Verify compute scale-out and DB pressure |
+| **B7** | Remote chunking same business logic | Durable broker and replies | Measure manager/broker overhead |
+| **B8** | 20/100/500/1000 items/chunk | Correctness/transaction semantics | Trade commit overhead vs. locks/replay |
+| **B9** | JDBC pool 4/8/16 per worker | Cluster DB budget | Distinguish acquire wait from DB overload |
+| **B10** | CPU quota 1/2/4 cores | Same code/input | Confirm true CPU-boundedness |
+| **B11** | Synthetic API latency/quota | Rate & concurrency | Separate latency hiding from service caps |
+| **B12** | Worker/broker/DB fault | Same plan & ledger | Verify restartability and correctness |
 
-**Không cần chạy mọi tổ hợp Cartesian** (thousands of tests). Sàng lọc từng biến có kiểm soát, rồi tập trung vào các tương tác quan trọng: `threads × DB pool`, `chunk size × lock wait`, `workers × broker reply` và `CPU quota × GC`.
+**You do not need every Cartesian combination** (thousands of tests). Screen one variable at a time under control, then focus on key interactions: `threads × DB pool`, `chunk size × lock wait`, `workers × broker reply`, and `CPU quota × GC`.
 
-### 20.3. Warmup, steady state, saturation và drain
+### 20.3. Warmup, Steady State, Saturation, and Drain
 
-Các pha tối thiểu:
+Minimum phases:
 
-1. **Cold start**: ghi riêng JIT, class loading, container startup, Hikari initialization, broker/TLS handshakes.
-2. **Warmup**: chạy tới khi JVM, caches và connections ổn định.
-3. **Steady state**: đủ lâu để đo p95/p99 throughput/latency.
-4. **Ramp-up**: tăng offered load/concurrency từng bậc.
-5. **Saturation bounded**: chủ động tìm trần và cơ chế overload, có stop conditions.
-6. **Drain**: ngừng admission, đo thời gian hoàn tất backlog.
-7. **Recovery**: kiểm thử crash/restart và business ledger correctness.
+1. **Cold start**: record JIT, class loading, container startup, Hikari initialization, and broker/TLS handshakes separately.
+2. **Warmup**: run until JVM, caches, and connections stabilize.
+3. **Steady state**: long enough to measure p95/p99 throughput and latency.
+4. **Ramp-up**: step up offered load/concurrency incrementally.
+5. **Bounded saturation**: deliberately locate ceilings and overload behavior with explicit stop conditions.
+6. **Drain**: stop admission and measure time to clear remaining backlog.
+7. **Recovery**: test crash/restart and business ledger correctness.
 
-Ở mỗi pha, báo **offered, accepted, completed, timed out, rejected, in-flight**. Nếu load generator là closed-loop, nó tự giảm offered rate khi response chậm; phải đánh dấu, không tuyên bố hệ đạt target open-loop rate.
+In every phase, report **offered, accepted, completed, timed out, rejected, and in-flight** counts. If the load generator is closed-loop, it slows its offered rate when responses slow down; flag that explicitly rather than claiming the system met an open-loop target rate.
 
-### 20.4. Kết quả ví dụ: CPU-bound
+### 20.4. Example Results: CPU-Bound
 
-Giả định node có quota 4 CPU cores, business DB còn headroom:
+Assume a node with a 4-CPU-core quota and headroom on the business DB:
 
-| Threads | CPU cores used | Useful items/s | Efficiency so với 1 thread | Observed bottleneck |
+| Threads | CPU cores used | Useful items/s | Efficiency vs. 1 thread | Observed bottleneck |
 | ---: | ---: | ---: | ---: | --- |
-| 1 | 0.9 | 200 | 1.0× | CPU single worker |
-| 2 | 1.8 | 390 | 1.95× | CPU |
-| 4 | 3.7 | 760 | 3.8× | CPU gần đầy |
-| 8 | 4.0 | 780 | 3.9× | CPU quota + context switches |
-| 16 | 4.0 | 755 | 3.78× | Contention/GC |
+| 1 | 0.9 | 200 | 1.0x | Single-worker CPU |
+| 2 | 1.8 | 390 | 1.95x | CPU |
+| 4 | 3.7 | 760 | 3.8x | CPU near saturation |
+| 8 | 4.0 | 780 | 3.9x | CPU quota + context switches |
+| 16 | 4.0 | 755 | 3.78x | Contention / GC |
 
-Đây là **mock data**. Nếu trend thực tương tự, thử thêm **CPU cores/nodes hoặc tối ưu processor**; tăng threads trên cùng pod quá 4 không phải giải pháp.
+These are **mock numbers**. If a real trend looks like this, try adding **CPU cores/nodes or optimizing the processor**; cranking threads past 4 on the same pod is not the answer.
 
-### 20.5. Kết quả ví dụ: JDBC I/O-bound
+### 20.5. Example Results: JDBC I/O-Bound
 
-Giả định DB có budget thấp và SQL lock contention:
+Assume a low-budget DB with SQL lock contention:
 
 | Worker threads | CPU utilized | Useful rows/s | Hikari pending | DB lock wait p95 |
 | ---: | ---: | ---: | ---: | ---: |
-| 2 | 25% | 1.000 | 0 | 20 ms |
-| 4 | 35% | 1.900 | 0 | 30 ms |
-| 8 | 45% | 2.200 | 5 | 180 ms |
-| 16 | 40% | 2.050 | 30 | 1.200 ms |
-| 32 | 35% | 1.700 | 90 | 3.500 ms |
+| 2 | 25% | 1,000 | 0 | 20 ms |
+| 4 | 35% | 1,900 | 0 | 30 ms |
+| 8 | 45% | 2,200 | 5 | 180 ms |
+| 16 | 40% | 2,050 | 30 | 1,200 ms |
+| 32 | 35% | 1,700 | 90 | 3,500 ms |
 
-Kết luận hợp lý: sweet spot gần 4–8 threads **trong cấu hình giả định**; tăng threads từ 8 lên 32 khiến throughput giảm do contention. Trước khi tăng worker pods, cần tối ưu SQL/transaction, connection budget và partition ownership.
+Reasonable takeaway: the sweet spot lies near 4–8 threads **in this hypothetical setup**; jumping from 8 to 32 threads drops throughput due to contention. Before adding worker pods, tune SQL/transactions, connection budgets, and partition ownership.
 
-### 20.6. Định lượng scaling efficiency
+### 20.6. Quantifying Scaling Efficiency
 
-Với throughput `X(N)` tại `N` workers:
+Given throughput `X(N)` at `N` workers:
 
 \[
 \mathrm{Speedup}(N)=\frac{X(N)}{X(1)}
@@ -1524,11 +1524,11 @@ Với throughput `X(N)` tại `N` workers:
 \mathrm{Efficiency}(N)=\frac{X(N)}{N\,X(1)}
 \]
 
-Với workload CPU-only và 4 workers, throughput tăng từ 200 lên 760 items/s → `speedup=3.8`, `efficiency≈95%`. Nhưng khi thêm remote nodes, `N` là “worker count”, mỗi worker có thể có CPU cores khác; phải normalise theo **allocated cores/actual resource cost** nếu so cost efficiency.
+On the CPU-only workload with 4 workers, throughput rose from 200 to 760 items/s → `speedup = 3.8`, `efficiency ≈ 95%`. Yet when adding remote nodes, `N` is "worker count" and different workers can have different core counts; normalize by **allocated cores or actual resource cost** when comparing cost efficiency.
 
-### 20.7. Không đánh tráo correctness để có throughput đẹp
+### 20.7. Never Trade Correctness for Pretty Throughput
 
-Một run có:
+Suppose a run shows:
 
 ```text
 Broker deliveries/s     5,000
@@ -1537,22 +1537,22 @@ Unique correct commits  1,000/s
 DLQ/retries increasing
 ```
 
-Không được báo “throughput 5.000 items/s”. Broker deliveries và read attempts có thể bao gồm **redelivery/replay**, còn logical effects chỉ 1.000/s. Nếu đã phát sinh duplicate/missing effects, benchmark **không đạt** bất kể p99 latency hay speedup.
+Never report "5,000 items/s throughput." Broker deliveries and read attempts can include **redeliveries and replays**, while real logical effects are only 1,000/s. If duplicate or missing effects occurred, the benchmark **failed** regardless of p99 latency or apparent speedup.
 
-### 20.8. Độ chính xác thống kê
+### 20.8. Statistical Rigor
 
-- Với p99 cần nhiều observations và repetitions, không kết luận từ 20 chunks.
-- Phân biệt p99 của **completed requests** với deadlines của timed-out/unprocessed work.
-- Không cộng p99 read + p99 process + p99 write thành p99 của chunk.
-- Khi dataset heterogeneity lớn, phân nhóm theo tenant/file size/payload band.
-- Cẩn thận caches/warmup, JVM GC và DB buffer cache giữa các runs; dùng randomised run order nếu phù hợp.
-- Có confidence/variance, nêu rõ dataset và thời điểm từng run.
+- p99 requires plenty of observations and repeated runs; never draw conclusions from 20 chunks.
+- Distinguish p99 of **completed requests** from deadlines on timed-out/unprocessed work.
+- Never sum `p99 read + p99 process + p99 write` and call it chunk p99.
+- When dataset heterogeneity is high, stratify by tenant, file size, or payload band.
+- Control for caches/warmup, JVM GC, and DB buffer caches across runs; randomize run order when appropriate.
+- Report confidence/variance, exact dataset, and timestamp of every run.
 
-## 21. Các ca quyết định thực tế: chọn giải pháp nào?
+## 21. Practical Decision Cases: Which Solution Wins?
 
-Các tình huống bên dưới là **case studies giả định**, hướng đến cách suy nghĩ dựa trên bằng chứng thay vì một đáp án cứng.
+The scenarios below are **hypothetical case studies**, illustrating evidence-based reasoning rather than rigid one-size answers.
 
-### 21.1. Case A: Processor CPU 95%, DB chỉ 20%
+### 21.1. Case A: Processor CPU 95%, DB Only 20%
 
 ```text
 Single node: CPU quota=4 cores
@@ -1563,16 +1563,16 @@ Unique commits: 1,800/s
 8 threads vs 4: almost no improvement
 ```
 
-**Kết luận:** CPU có vẻ là bottleneck. Nếu processor thuần deterministic/independent và source có ranges:
+**Conclusion:** CPU appears to be the bottleneck. If the processor is pure deterministic/independent and the source supports ranges:
 
-1. Profile CPU hot spots trước; giảm allocations/algorithmic cost.
-2. Dùng local partitioning để kiểm tra throughput tối ưu trên 4 cores.
-3. Nếu SLO cần hơn 4 cores, thử remote partitioning với 2 nodes × 4 cores.
-4. Đo DB/JobRepository/broker headroom khi tăng nodes, tránh bottleneck shift.
+1. Profile CPU hotspots first; cut allocations and algorithmic cost.
+2. Use local partitioning to verify optimal throughput across 4 cores.
+3. If the SLO demands more than 4 cores, test remote partitioning on 2 nodes × 4 cores.
+4. Check DB/`JobRepository`/broker headroom as nodes scale to avoid bottleneck shifts.
 
-**Không chọn** 32 threads trong pod 4-core. Nếu source không thể partition mà manager đọc nhanh, remote chunking có thể là candidate, nhưng phải benchmark overhead.
+**Do not** run 32 threads inside a 4-core pod. If the source cannot partition while the manager reads fast, remote chunking is a candidate, though its overhead must be benchmarked.
 
-### 21.2. Case B: CPU 20%, Hikari pending 50, DB locks cao
+### 21.2. Case B: CPU 20%, Hikari Pending 50, High DB Locks
 
 ```text
 CPU worker low
@@ -1582,11 +1582,11 @@ Hot table receives updates for same accountId
 Retry/rollback increasing
 ```
 
-**Kết luận:** I/O/locking contention, có thể do partition key sai. Throttle upstream và giảm in-flight; kiểm tra SQL/lock order và data distribution. Nếu tất cả partitions cùng update một account balance, thêm remote workers làm tình hình tệ hơn.
+**Conclusion:** I/O and locking contention, likely from a poor partition key. Throttle upstream and cut in-flight work; inspect SQL, lock ordering, and data distribution. If every partition updates the same account balance, adding remote workers makes things worse.
 
-**Kiến trúc cần nghĩ lại:** partition theo aggregate ownership/tenant nếu business ordering cho phép, hoặc dùng staging+reduce phase có xử lý cập nhật tổng hợp một owner duy nhất.
+**Architecture rethink:** partition by aggregate ownership/tenant if business ordering permits, or use a staging + reduce phase with single-owner aggregate updates.
 
-### 21.3. Case C: HTTP enrich p95 500ms, quota 80 req/s
+### 21.3. Case C: HTTP Enrich p95 500ms, Quota 80 req/s
 
 ```text
 CPU per item=5ms
@@ -1596,9 +1596,9 @@ Remote API quota=80 req/s
 Workers 20→40 gives more 429, useful throughput unchanged
 ```
 
-**Kết luận:** I/O-rate-limited bởi external API. Thực hiện bounded global rate limit, cache batch lookups hợp lệ, backoff/jitter và idempotency. Tăng CPU nodes không giúp vượt quota. Nếu workload cho phép, tách enrich phase với staging để không giữ DB transaction trong lúc chờ API.
+**Conclusion:** I/O-rate-limited by an external API. Enforce a bounded global rate limit, valid caching/batch lookups, backoff with jitter, and idempotency. Adding CPU nodes cannot bypass the quota. If the workload allows, split the enrichment phase with staging so DB transactions are not held open while waiting on the API.
 
-### 21.4. Case D: Hàng nghìn files độc lập, nhiều files nhỏ
+### 21.4. Case D: Thousands of Independent Small Files
 
 ```text
 10,000 small files; read latency 80ms/file
@@ -1607,9 +1607,9 @@ Object storage can serve multiple parallel GETs
 No strict ordering among files
 ```
 
-**Kết luận:** I/O latency-bound với work items độc lập. Partition theo **manifest file identities**, bounded parallel readers và checkpoint theo file/version. Local partition trước, remote partition khi network/IO/storage capacity đủ. Không shard file bằng raw byte ranges nếu định dạng không cho safe restart.
+**Conclusion:** I/O latency-bound with independent work units. Partition by **manifest file identities**, bounded parallel readers, and checkpoint by file/version. Try local partitioning first, then remote partitioning when network/I/O/storage capacity permits. Never shard files by raw byte ranges if the format does not support safe restarts.
 
-### 21.5. Case E: Job có 40 partitions, 39 xong, 1 hot partition
+### 21.5. Case E: 40 Partitions, 39 Done, 1 Hot Partition
 
 ```text
 Completed partitions=39/40 (97.5%)
@@ -1619,9 +1619,9 @@ Estimated remaining=100 minutes
 7 workers idle
 ```
 
-**Kết luận:** bottleneck là **skew/serial ownership**, không nhất thiết CPU hay I/O. Nếu range cố định theo JobInstance, không tự tạo workers mới trên cùng scope. Dùng query/index optimization và thiết kế split plan tốt hơn ở **run mới** hoặc dùng subpartition algorithm có protocol checkpoint mới được thiết kế rõ.
+**Conclusion:** the bottleneck is **skew/serial ownership**, not necessarily raw CPU or I/O. When ranges are pinned per `JobInstance`, do not dynamically spawn new workers on that same scope. Optimize queries/indexes and design a better split plan for the **next run**, or design a sub-partitioning algorithm with an explicit new checkpoint protocol.
 
-### 21.6. Case F: Broker request nhanh nhưng manager reply pending
+### 21.6. Case F: Fast Broker Requests, Manager Replies Pending
 
 ```text
 Worker service p95=80ms
@@ -1631,9 +1631,9 @@ Reply listener queue age p95=5s
 Business DB already committed many chunks
 ```
 
-**Kết luận:** reply channel/manager accounting là bottleneck. Tăng worker CPUs có thể chỉ đẩy thêm replies vào queue. Instrument reply handler, correlation map, Spring Integration channel type, JobRepository metadata latency; bảo vệ idempotent writer vì timeout không chứng minh rollback.
+**Conclusion:** the reply channel or manager accounting is the bottleneck. Adding worker CPUs may simply dump more replies onto the queue. Instrument the reply handler, correlation map, Spring Integration channel type, and `JobRepository` metadata latency; protect the idempotent writer because timeouts do not prove rollbacks.
 
-### 21.7. Case G: Tăng workers từ 8 lên 16, throughput giảm
+### 21.7. Case G: Scaling Workers from 8 to 16 Drops Throughput
 
 ```text
 CPU cores allocated total: doubled
@@ -1643,9 +1643,9 @@ JDBC pool pending: 0→80
 Broker redelivery: low
 ```
 
-**Kết luận:** bottleneck đã **chuyển** sang DB, hoặc concurrency làm lock conflicts tăng. Giảm admission/concurrency, profile DB; dùng cost per useful operation để tránh chọn cấu hình đắt hơn và chậm hơn.
+**Conclusion:** the bottleneck **shifted** to the DB, or extra concurrency amplified lock conflicts. Lower admission/concurrency and profile the DB; evaluate cost per useful operation so you never pick a configuration that is both pricier and slower.
 
-### 21.8. Case H: CPU high nhưng useful commits thấp do GC
+### 21.8. Case H: High CPU Yet Low Useful Commits Due to GC
 
 ```text
 CPU quota=8 cores, process CPU high
@@ -1655,9 +1655,9 @@ Heap after GC near limit
 DB acquire normal
 ```
 
-**Kết luận:** CPU metrics high nhưng nhiều cycles không tạo business output. Tối ưu allocation, chunk/payload sizes, caching và heap/GC settings. Thêm threads có thể tăng heap pressure. Khôi phục checkpoint ổn định nếu thay chunk strategy.
+**Conclusion:** CPU metrics look high while cycles produce little business output. Optimize allocations, chunk/payload sizes, caching, and heap/GC tuning. Adding threads increases heap pressure. Restore stable checkpoints whenever changing chunk strategies.
 
-### 21.9. Case I: Parallel flows cùng đọc DB làm cả hai chậm
+### 21.9. Case I: Parallel Flows Reading the Same DB Slow Both Down
 
 ```text
 Flow A: 40 min sequential
@@ -1667,9 +1667,9 @@ Observed parallel: 65 min
 DB IO saturated, queries compete on same disks
 ```
 
-**Kết luận:** Parallelism tăng tranh chấp DB; “độc lập dữ liệu” không có nghĩa “độc lập tài nguyên”. Giới hạn concurrency hoặc chuyển lịch/thực hiện data-local staging, tối ưu IO budget.
+**Conclusion:** Parallelism increased DB contention; "data independence" does not imply "resource independence." Cap concurrency, stagger schedules, perform data-local staging, or tune the I/O budget.
 
-### 21.10. Case J: Không cần scale vì source ingestion là trần
+### 21.10. Case J: No Scaling Needed Because Source Ingestion Is the Ceiling
 
 ```text
 Reader single endpoint=2,000 records/s max
@@ -1678,23 +1678,23 @@ Writer capacity=10,000 records/s
 Worker CPU under 20%
 ```
 
-**Kết luận:** Tăng CPU/remote chunks không giúp. Nếu source cho phép snapshot partitioning, dùng remote workers tự đọc source ranges hoặc staging multi-reader. Nếu API bắt buộc tuần tự vì cursor/global ordering, chấp nhận source limit hoặc thay source contract, không tạo concurrency vi phạm ordering.
+**Conclusion:** Adding CPU or remote chunks will not help. If the source allows snapshot partitioning, let remote workers read source ranges directly or use multi-reader staging. If the API enforces sequential cursors or global ordering, accept the source ceiling or change the source contract rather than introducing ordering-breaking concurrency.
 
-## 22. Chọn kiến trúc phải qua cổng restart, ordering và data correctness
+## 22. Architecture Selection Must Pass Restart, Ordering, and Correctness Gates
 
-Mục tiêu chính của Spring Batch không chỉ là xử lý nhanh mà còn là **xử lý lại có kiểm soát sau failure**. Scaling làm tăng số execution contexts, transactions, in-flight requests và các điểm có thể crash; vì vậy một lựa chọn tăng throughput nhưng phá checkpoint là không đạt.
+Spring Batch's core purpose is not just fast processing, but **controlled recovery after failures**. Scaling multiplies execution contexts, transactions, in-flight requests, and crash points; therefore, an option that raises throughput while breaking checkpoints fails acceptance.
 
-### 22.1. Ba dạng identity phải giữ rõ
+### 22.1. Three Identities to Keep Distinct
 
-| Identity | Vai trò | Điều cần cố định |
+| Identity | Role | What must stay fixed |
 | --- | --- | --- |
-| **JobInstance** | Logical run theo job name + identifying JobParameters | Input snapshot/manifest và business output contract |
-| **StepExecution/partition name** | Attempt/scope một step trong một job execution | Tên partition, checkpoint/reader restart semantics |
-| **Business operation ID** | Một hiệu ứng nghiệp vụ duy nhất | Stable qua retry, rechunk, worker reassignment, restart |
+| **`JobInstance`** | Logical run keyed by job name + identifying `JobParameters` | Input snapshot/manifest and business output contract |
+| **`StepExecution`/partition name** | Attempt/scope of a step in a job execution | Partition name, checkpoint/reader restart semantics |
+| **Business operation ID** | One unique business effect | Stable across retries, rechunking, worker reassignment, restarts |
 
-Nếu worker bị chuyển từ local sang remote hoặc chunks được chia lại, **business operation ID không được thay** chỉ vì JobExecutionId/request message ID thay. Ngược lại, một JobInstance mới có thể cố ý xử lý lại dữ liệu theo business policy; output target/ledger phải xử lý version hoặc dedup đúng.
+If a worker moves from local to remote or chunks are resized, the **business operation ID must not change** just because `JobExecutionId` or request message IDs changed. Conversely, a brand-new `JobInstance` may deliberately reprocess data per business policy; the target ledger must handle versioning or deduplication cleanly.
 
-### 22.2. Crash window quan trọng
+### 22.2. The Critical Crash Window
 
 ```text
 Worker reads item → process → business database COMMIT
@@ -1707,11 +1707,11 @@ Manager sees timeout or stale progress.
 Business side effect may ALREADY exist.
 ```
 
-Đây là điểm cốt lõi khiến **“timeout ⇒ chưa commit” là suy luận sai**. Khi scale remote chunking/partitioning, một request có thể được giao lại sau broker/JVM failure. Nếu writer áp dụng `balance += delta` một lần nữa, dữ liệu sai dù CPU throughput cao.
+This is why **"timeout ⇒ uncommitted" is a false inference**. When scaling remote chunking or partitioning, a request can be redelivered after a broker or JVM crash. If the writer blindly executes `balance += delta` again, data corrupts regardless of high CPU throughput.
 
-### 22.3. Ledger idempotency trong cùng DB transaction
+### 22.3. Idempotency Ledger Inside the Same DB Transaction
 
-Các bảng minh họa PostgreSQL **thuộc ứng dụng**, không phải Spring Batch:
+Illustrative PostgreSQL tables **belonging to the application**, not Spring Batch:
 
 ```sql
 CREATE TABLE batch_operation_ledger (
@@ -1729,7 +1729,7 @@ CREATE TABLE business_balance (
 );
 ```
 
-Một transaction xử lý một operation:
+One transaction handling an operation:
 
 ```text
 BEGIN
@@ -1746,13 +1746,13 @@ BEGIN
 COMMIT
 ```
 
-**Marker và business side effect phải cùng transaction**, hoặc có một protocol idempotency/outbox/compensation tương đương nếu writer gọi external API/khác database. Chỉ có unique index trên ledger nhưng cập nhật balance **trước khi kiểm tra conflict** là không đủ.
+**The ledger marker and business side effect must share the same transaction**, or use an equivalent idempotency/outbox/compensation protocol when calling external APIs or separate databases. Having a unique index on the ledger yet updating the balance **before checking for conflict** is insufficient.
 
-Nếu dùng `run_manifest_id` trong ledger, phải quyết định liệu cùng event ở một run mới được phép tạo effect lần nữa. Với event payment chỉ được charge một lần **toàn hệ**, idempotency key có thể phải bỏ run ID hoặc dùng key toàn nghiệp vụ. Contract đó không thể suy từ Spring Batch.
+If `run_manifest_id` sits in the ledger PK, decide whether a brand-new run is permitted to apply the same event again. For payment events that must charge **at most once system-wide**, omit the run ID or use a globally unique business key. That contract cannot be inferred from Spring Batch.
 
-### 22.4. Checkpoint theo partition
+### 22.4. Per-Partition Checkpointing
 
-Một `ExecutionContext` của partition có thể chứa:
+A partition's `ExecutionContext` might hold:
 
 ```text
 input.snapshot = immutable-orders-v7
@@ -1761,32 +1761,32 @@ range.maxExclusive = 500000
 reader.lastCommittedKey = 302199
 ```
 
-Trong restart, **không tự đổi range/ordering/snapshot** khi worker image hoặc concurrency thay đổi. Nếu source updates giữa run, offset/page checkpoint có thể không còn tham chiếu đúng record. Dùng immutable input hoặc source snapshot/watermark có nghĩa.
+On restart, **never change ranges, ordering, or snapshots** when worker images or concurrency change. If the source mutates mid-run, offset/page checkpoints may no longer point to the same records. Use immutable inputs or a meaningful source snapshot/watermark.
 
-### 22.5. `PartitionNameProvider` và số partitions cố định
+### 22.5. `PartitionNameProvider` and Fixed Partition Counts
 
-Tên partition ổn định giúp Spring Batch tái liên hệ StepExecutions cũ khi restart. Nhưng nếu `gridSize` bị hiểu là “mỗi lần chạy lại chia số buckets theo workers hiện tại”, cùng JobInstance có thể có plan khác và reader scope khác.
+Stable partition names let Spring Batch re-associate existing `StepExecution`s on restart. Yet if `gridSize` is treated as "re-slice into buckets matching current worker count on every rerun," the same `JobInstance` can get a different plan and different reader scopes.
 
-Trong ví dụ `FixedRangePartitioner`, `partitionCount` là logical plan đã chốt, còn `gridSize` chỉ là scheduling hint. Hệ thống thực nên persist manifest có plan version và fingerprint để **phát hiện thay đổi scope**, không chỉ dựa vào constructor arguments trong binary mới.
+In `FixedRangePartitioner`, `partitionCount` is the sealed logical plan while `gridSize` is only a scheduling hint. Production systems should persist a manifest with a plan version and fingerprint to **detect scope drift**, rather than trusting constructor arguments inside a new binary.
 
-### 22.6. Ordering là một constraint độc lập với CPU/IO
+### 22.6. Ordering Is a Constraint Independent of CPU/IO
 
-Ví dụ transactions cùng `accountId` phải apply theo event sequence. Hai workers cùng account có thể chạy 2× CPU nhưng thứ tự/total balance sai nếu updates không commutative hoặc có validation phụ thuộc prior state.
+Suppose transactions sharing `accountId` must apply in event sequence. Two workers on the same account might burn 2x CPU yet corrupt order and balances if updates are non-commutative or validations depend on prior state.
 
-Lựa chọn:
+Options:
 
-- Key-based partition ownership cho một account; các accounts khác có thể chạy song song.
-- Global order bằng single thread/serialized stage nếu nghiệp vụ yêu cầu.
-- Event log/sequence kiểm tra thứ tự, reject/requeue out-of-order theo business policy.
-- Associative/commutative reduce chỉ khi phép toán thật sự cho phép.
+- Key-based partition ownership per account; distinct accounts run in parallel.
+- Global ordering via a single thread or serialized stage when business rules require it.
+- Event logs/sequence numbers validating order, rejecting or requeueing out-of-order events per policy.
+- Associative/commutative reductions only when the math truly permits.
 
-**Không phá thứ tự chỉ vì một thuật toán được đánh giá là CPU-bound**. CPU-bound cho biết cách sử dụng tài nguyên, không cho phép bỏ business invariants.
+**Never break ordering simply because an algorithm is classified as CPU-bound.** Being CPU-bound describes resource usage; it does not grant permission to violate business invariants.
 
-## 23. Kiểm thử lựa chọn và khôi phục theo failure mode
+## 23. Testing Selection and Recovery by Failure Mode
 
-### 23.1. JUnit kiểm tra partition coverage và tên ổn định
+### 23.1. JUnit Test for Partition Coverage and Stable Naming
 
-Test này kiểm tra **logic của class `FixedRangePartitioner`** ở mục 14. Nó không thay thế integration test với JobRepository:
+This test verifies **the logic of `FixedRangePartitioner`** from Section 14. It does not replace an integration test with `JobRepository`:
 
 ```java
 // FixedRangePartitionerTest.java
@@ -1830,58 +1830,58 @@ class FixedRangePartitionerTest {
 }
 ```
 
-Với input thực, bổ sung test **source IDs không liên tục**, duplicate/out-of-scope records, skew, restart trên JobRepository thật và thử worker cũ còn sống sau network partition. Test tên/range thôi chưa chứng minh JDBC reader thực thi đúng boundaries hay business ledger không bị ghi trùng.
+With real inputs, add tests for **non-contiguous source IDs**, duplicate/out-of-scope records, skew, restarts against a real `JobRepository`, and stale workers still alive after a network partition. Testing names and ranges alone does not prove the JDBC reader honors boundaries or the business ledger prevents duplicates.
 
-### 23.2. Ma trận kiểm thử CPU/I/O và tính đúng
+### 23.2. CPU/I/O and Correctness Test Matrix
 
-| Test | Cách tạo tình huống | Quan sát | Tiêu chí đạt |
+| Test | How to induce | Observe | Pass criteria |
 | --- | --- | --- | --- |
-| 1. Baseline | Single thread, stable input | CPU/wall, useful rate | Đủ expected effects |
-| 2. Processor CPU heavy | Tăng pure compute | CPU time, worker cores | CPU-bound được nhận diện |
-| 3. CPU quota low | Giảm container cores | Throttled time, throughput | Không nhầm throttling với DB wait |
-| 4. Excess threads | 4→8→32 threads/4 cores | Context switch, GC, useful rate | Nhận diện knee point |
-| 5. GC pressure | Large DTO/allocation | GC CPU, heap, p99 | Không kết luận processor cần CPU nếu GC là gốc |
-| 6. JDBC pool small | Giảm max connections | Hikari pending/acquire | Throttle/pool budget đúng |
-| 7. DB lock contention | Two partitions hot account | pg locks, commit latency | Không tăng writers lên vô hạn |
-| 8. Missing index | Reader query scan nhiều | Query plan, read time | Phân loại I/O source |
-| 9. API slow | Inject latency 500ms | Wall vs CPU, inflight | Bounded concurrency |
-| 10. API 429 | Throttle downstream | Retry/backoff, useful rate | Tuân thủ quota, no storm |
-| 11. Object storage burst | Nhiều small files | Request age, bytes/s | Bounded readers/IO budget |
-| 12. Network bandwidth saturated | Large payload chunks | Network bytes, broker pending | Tránh remote chunk overhead |
-| 13. Executor queue huge | core nhỏ, queue lớn | Start delay, active/core | Không nhầm maxPool với actual concurrency |
-| 14. Executor rejected | Pool+queue đầy | Rejections vs delivered | Không silently drop tasks |
-| 15. Partition skew | Một range chứa 90% records | Max partition time, ETA | Hot partition được phát hiện |
-| 16. Partition overlap | Hai scopes trùng ID | Ledger duplicates/out-of-scope | Fail test/alert, không accept |
-| 17. Parallel flows contend | Hai steps cùng DB resource | DB wait, makespan | Thấy resource sharing |
-| 18. Remote worker crash before commit | Kill worker giữa chunk | Rollback, retry, ledger | Không partial incorrect effect |
-| 19. Crash after business commit | Kill trước reply/ACK | Redelivery/correlation | No double business effect |
-| 20. Broker reply lost | Block reply channel | Pending, timeouts, ledger | Reconcile unknown outcome |
-| 21. Broker restart | Persistent request in-flight | RTO, redelivery | Không mất logical work |
-| 22. JobRepository unavailable | Stop metadata DB | Checkpoints/restart | Không báo false success |
-| 23. DB failover async replica | Switch business DB primary | RPO gap, ledger | Repair/reconcile correctly |
-| 24. Old worker still alive | Network partition + reassignment | Fencing epoch, scope ownership | One owner or idempotent effect |
-| 25. Restart checkpoint | Fail+restart same JobInstance | Context IDs, missing/duplicates | Resume đúng manifest |
-| 26. Message schema change | Mixed manager/worker versions | Deserialize/reply errors | Wire/restart compatibility |
-| 27. Long chunk | CPU loop 15min before commit | Metadata stale, heartbeat fresh | Không auto-kill healthy worker |
-| 28. Low cardinality metrics | 10k partitions | Prometheus series budget | Monitoring không bão hòa |
-| 29. Collector down | Tắt telemetry exporter | Data freshness/no data | Business job không hỏng vì metrics |
-| 30. End-to-end full run | Production-like data and durability | Wall-clock + ledger + resources | Correct effects, meets SLO |
+| 1. Baseline | Single thread, stable input | CPU/wall, useful rate | All expected effects accounted |
+| 2. CPU-heavy processor | Increase pure compute | CPU time, worker cores | CPU-boundedness clearly identified |
+| 3. Low CPU quota | Lower container cores | Throttled time, throughput | Do not confuse throttling with DB wait |
+| 4. Excess threads | 4→8→32 threads on 4 cores | Context switches, GC, useful rate | Knee point identified |
+| 5. GC pressure | Large DTOs/allocations | GC CPU, heap, p99 | Do not misread GC as processor CPU need |
+| 6. Small JDBC pool | Lower max connections | Hikari pending/acquire | Proper throttling/pool budget |
+| 7. DB lock contention | Two partitions hit hot account | `pg` locks, commit latency | Never scale writers unboundedly |
+| 8. Missing index | Reader query scans broadly | Query plan, read time | Source I/O bottleneck isolated |
+| 9. Slow API | Inject 500ms latency | Wall vs. CPU, in-flight | Bounded concurrency maintained |
+| 10. API 429 | Throttle downstream | Retries/backoff, useful rate | Respects quota, no retry storm |
+| 11. Object storage burst | Many small files | Request age, bytes/s | Bounded readers/I/O budget |
+| 12. Saturated network bandwidth | Large payload chunks | Network bytes, broker pending | Avoid remote chunking overhead |
+| 13. Huge executor queue | Small core, large queue | Start delay, active/core | Do not confuse `maxPoolSize` with concurrency |
+| 14. Executor rejected | Pool + queue full | Rejections vs. delivered | Tasks never silently dropped |
+| 15. Partition skew | One range holds 90% of rows | Max partition time, ETA | Hot partition detected |
+| 16. Partition overlap | Two scopes share IDs | Ledger duplicates/out-of-scope | Test fails/alerts, never accepted |
+| 17. Contending parallel flows | Two steps hit same DB resource | DB waits, makespan | Resource sharing exposed |
+| 18. Remote worker crash before commit | Kill worker mid-chunk | Rollback, retries, ledger | Zero partial bad effects |
+| 19. Crash after business commit | Kill before reply/ACK | Redelivery/correlation | Zero double business effects |
+| 20. Lost broker reply | Block reply channel | Pending, timeouts, ledger | Unknown outcomes reconciled |
+| 21. Broker restart | Persistent request in-flight | RTO, redeliveries | Zero lost logical work |
+| 22. `JobRepository` unavailable | Stop metadata DB | Checkpoints/restarts | Never reports false success |
+| 23. DB async replica failover | Switch business DB primary | RPO gap, ledger | Repaired/reconciled cleanly |
+| 24. Old worker still alive | Network partition + reassignment | Fencing epoch, scope ownership | Single owner or idempotent effect |
+| 25. Checkpoint restart | Fail + restart same `JobInstance` | Context IDs, missing/duplicates | Resumes exact manifest |
+| 26. Message schema change | Mixed manager/worker versions | Deserialization/reply errors | Wire/restart compatibility |
+| 27. Long chunk | 15-min CPU loop before commit | Metadata stale, fresh heartbeat | Healthy worker not auto-killed |
+| 28. Low-cardinality metrics | 10k partitions | Prometheus series budget | Monitoring never saturates |
+| 29. Collector down | Stop telemetry exporter | Data freshness/missing data | Business job survives metrics outage |
+| 30. Full end-to-end run | Production-like data and durability | Wall-clock + ledger + resources | Correct effects, meets SLO |
 
-**Không inject lỗi trên production queue/database** chỉ để đo điểm giới hạn. Dùng staging có dữ liệu tổng hợp, broker/DB cô lập, failure scopes rõ và khả năng dọn tài nguyên sau test.
+**Never inject faults into production queues or databases** just to probe limits. Use staging with synthetic data, isolated brokers/DBs, bounded blast radii, and post-test cleanup.
 
-### 23.3. Khi một test performance không đạt
+### 23.3. When a Performance Test Fails
 
-Nếu thí nghiệm tăng threads cho throughput thấp hơn:
+If an experiment raising threads yields lower throughput:
 
-1. Ghi rõ offered/accepted/processed/unique committed numbers.
-2. Lấy CPU profiles, DB lock/acquire wait, queue age, GC/heap, broker replies.
-3. Đánh giá bottleneck đã chuyển hay producer không gửi đủ work.
-4. Lặp lại với cùng input snapshot và controlled variables.
-5. Trả cấu hình về mức baseline nếu không cải thiện SLA/correctness.
+1. Record offered, accepted, processed, and unique committed counts.
+2. Gather CPU profiles, DB lock/acquire waits, queue ages, GC/heap, and broker replies.
+3. Determine whether the bottleneck shifted or the producer isn't feeding enough work.
+4. Repeat with the same input snapshot and controlled variables.
+5. Revert configuration to baseline if neither SLA nor correctness improves.
 
-Nếu failure test xuất hiện **duplicate/missing effects**, cấu hình không đạt dù speedup cao. Cần sửa writer/ownership/recovery trước khi tune.
+If a failure test produces **duplicate or missing effects**, the configuration fails regardless of high speedup. Fix writer/ownership/recovery semantics before further tuning.
 
-### 23.4. Điều kiện kết thúc một bài benchmark
+### 23.4. Exit Criteria for a Benchmark Run
 
 ```text
 Inputs = immutable and fully enumerated
@@ -1895,70 +1895,70 @@ Performance report includes CPU/IO resource and p95/p99/errors
 Final configuration has rollback and monitoring plan
 ```
 
-**Không coi `BatchStatus.COMPLETED` một mình là bằng chứng exactly-once business effect** nếu databases/brokers/external APIs có transaction boundaries độc lập.
+**Never treat `BatchStatus.COMPLETED` alone as proof of exactly-once business effects** when databases, brokers, and external APIs have independent transaction boundaries.
 
-## 24. Runbook quyết định khi Job chậm: đo → phân loại → điều chỉnh
+## 24. Decision Runbook for Slow Jobs: Measure → Classify → Adjust
 
-Một runbook giúp tránh “scale vì nóng ruột”. Mỗi hành động phải gắn với **giả thuyết, bằng chứng và điều kiện rollback**.
+A runbook prevents "panic scaling." Every action must link to a **hypothesis, evidence, and rollback trigger**.
 
-### 24.1. Trong 5 phút đầu: nhận diện và chốt population
+### 24.1. First 5 Minutes: Identify and Lock the Population
 
-1. Xác định `jobName`, `JobInstanceId`, `JobExecutionId`, `workerStepName` và input manifest/snapshot.
-2. Đọc business deadline và **useful commits/s**, remaining operations/critical partition ETA, không chỉ `READ_COUNT`.
-3. Kiểm tra độ mới của JobRepository, broker metrics, worker heartbeat và ledger. Nếu replica lag, không kết luận worker stalled chỉ từ một timestamp.
-4. Chụp snapshot CPU quota/throttling, process CPU, GC, Hikari active/pending, DB locks, executor queue, broker ready/unacked/reply.
-5. Ghi recent deploy/config changes: số worker pods, `core/max/queueCapacity`, chunk size, DB pool, schema message, API quota.
+1. Identify `jobName`, `JobInstanceId`, `JobExecutionId`, `workerStepName`, and input manifest/snapshot.
+2. Check the business deadline, **useful commits/s**, remaining operations, and critical-partition ETA—not just `READ_COUNT`.
+3. Verify freshness of `JobRepository`, broker metrics, worker heartbeats, and ledger. If replica lag exists, never declare a worker stalled from a single timestamp.
+4. Capture snapshots of CPU quota/throttling, process CPU, GC, Hikari active/pending, DB locks, executor queues, and broker ready/unacked/reply counts.
+5. Note recent deploys/config changes: worker pods, `core/max/queueCapacity`, chunk size, DB pools, message schemas, and API quotas.
 
-**Không** mở 20 worker pods chỉ dựa vào CPU usage 30% hoặc queue depth > 0.
+**Never** spin up 20 worker pods solely because CPU is 30% or queue depth > 0.
 
-### 24.2. Phút 5–15: phân loại bottleneck
+### 24.2. Minutes 5–15: Classify the Bottleneck
 
-| Dấu hiệu đồng thời | Phân loại ưu tiên | Bước tiếp theo |
+| Co-occurring signals | Primary classification | Next step |
 | --- | --- | --- |
-| CPU time/item cao, cores fully utilized, DB/queues khỏe | CPU compute-bound | Profile processor, benchmark cores/partition |
-| CPU usage high nhưng GC consumes much CPU | JVM allocation/GC | Profile allocations, chunk/payload sizes |
-| CPU throttle high, host CPU nhìn thấp | CPU quota-limited | Xem pod limits, node sizing |
-| CPU thấp, Hikari pending high, DB locks high | JDBC locking/acquire-bound | Throttle, kiểm tra blockers, transaction |
-| CPU thấp, HTTP p95/429 high | External API I/O-bound | Global limiter, backoff, batching/cache |
-| CPU thấp, reader bytes/s fixed ceiling | Source/network bandwidth-bound | Data locality/source capacity |
-| Executor active core nhỏ, queue age high | Executor queue configuration | Core/max/queue policy |
-| Broker ready/unacked high, worker idle | Transport/delivery/consumer setup | Check prefetch/listener concurrency |
-| Worker commit nhanh, reply pending high | Reply/manager-bound | Reply flow/correlation/JobRepository |
-| Một partition giữ phần lớn work | Skew/serial ownership | Tune hot partition, redesign plan for next run |
-| Retry attempts high, unique commits low | Retry storm/unknown commit | Error classification, idempotency |
-| Metadata old nhưng worker heartbeat fresh | Long chunk/observability lag | Check thread state, commit budget |
+| High CPU time/item, cores saturated, DB/queues healthy | CPU compute-bound | Profile processor, benchmark cores/partitions |
+| High CPU usage, yet GC burns large CPU share | JVM allocation/GC | Profile allocations, adjust chunk/payload sizes |
+| High CPU throttling, host CPU looks low | CPU quota-limited | Inspect pod limits and node sizing |
+| Low CPU, high Hikari pending, high DB locks | JDBC locking/acquire-bound | Throttle, inspect blockers and transactions |
+| Low CPU, high HTTP p95 / 429s | External API I/O-bound | Global limiter, backoff, batching/caching |
+| Low CPU, reader bytes/s flat at ceiling | Source/network bandwidth-bound | Check data locality / source capacity |
+| Few active executor threads, high queue age | Executor queue config | Review core/max/queue policy |
+| High broker ready/unacked, idle workers | Transport/delivery/consumer setup | Check prefetch and listener concurrency |
+| Fast worker commits, high reply pending | Reply/manager-bound | Inspect reply flow, correlation, `JobRepository` |
+| One partition holds most remaining work | Skew / serial ownership | Tune hot partition, redesign plan for next run |
+| High retries, low unique commits | Retry storm / unknown commits | Classify errors, verify idempotency |
+| Stale metadata yet fresh worker heartbeats | Long chunks / telemetry lag | Inspect thread states and commit budget |
 
-Nếu không khớp một nhóm nào, dùng **traces/thread dumps/DB snapshots** và tránh kết luận sớm. CPU-bound và I/O-bound có thể **đồng thời** ở các steps khác nhau.
+If signals do not match one row cleanly, inspect **traces, thread dumps, and DB snapshots** and avoid premature conclusions. CPU-bound and I/O-bound behavior can occur **simultaneously** in different steps.
 
-### 24.3. Phút 15–30: can thiệp nhỏ có thể đảo ngược
+### 24.3. Minutes 15–30: Small, Reversible Interventions
 
 **CPU-bound:**
 
-- Tăng cores hoặc worker count **một nấc nhỏ** nếu source/writer/DB còn headroom.
-- Nếu chỉ có một pod, thử tăng local threads tối đa gần số cores còn hiệu quả.
-- Xác minh throughput trên **committed unique items** và không tăng GC/race.
+- Increase cores or worker count **by one small step** if source, writer, and DB have headroom.
+- On a single pod, raise local threads only up to effective core limits.
+- Verify gains on **unique committed items** without raising GC or races.
 
 **I/O-bound JDBC:**
 
-- Giảm outstanding tasks trước nếu DB quá tải.
-- Đánh giá connection pool toàn cluster; tăng pool chỉ khi DB thực sự còn capacity.
-- Phối hợp DB owner tối ưu SQL/index/locking/transaction; tránh DDL không được phê duyệt trong incident.
+- Cut outstanding tasks first if the DB is overloaded.
+- Audit cluster-wide connection pools; raise pool size only when the DB genuinely has capacity.
+- Partner with the DB owner to optimize SQL, indexes, locking, and transactions; avoid unapproved DDL during an incident.
 
 **I/O-bound HTTP/object store:**
 
-- Rate-limit/backoff/jitter theo downstream budget.
-- Kiểm tra caching/dedup/bulk APIs nếu semantics cho phép.
-- Giới hạn concurrency toàn cluster, không chỉ mỗi pod.
+- Apply rate limiting, backoff, and jitter within downstream budgets.
+- Leverage caching, deduplication, or bulk APIs where semantics allow.
+- Enforce concurrency limits cluster-wide, not just per pod.
 
 **Broker/reply-bound:**
 
-- Kiểm tra request/reply flows, prefetch, consumer concurrency, pending correlations.
-- Giảm producer rate khi reply channel nghẽn.
-- Không purge request/reply queues hoặc auto-ACK sớm để có “đồ thị đẹp”.
+- Inspect request/reply flows, prefetch, consumer concurrency, and pending correlations.
+- Throttle the producer rate when the reply channel clogs.
+- Never purge request/reply queues or auto-ACK early just to make graphs look clean.
 
-### 24.4. Nếu việc tối ưu không hiệu quả
+### 24.4. When Tuning Fails to Help
 
-Sau mỗi canary/tuning step, so:
+After every canary or tuning step, compare:
 
 ```text
 Before vs after:
@@ -1972,193 +1972,193 @@ Before vs after:
   missing/duplicate effects
 ```
 
-Nếu useful rate không tăng nhưng DB/broker p99 hoặc errors tăng, **rollback concurrency** và kiểm tra lại giả thuyết. Không đổi chunk size, connection pool, partition count và retry policy **cùng lúc**, nếu muốn biết yếu tố nào có tác dụng.
+If useful commit rate fails to improve while DB/broker p99 or errors rise, **roll back concurrency** and re-evaluate your hypothesis. Never change chunk size, connection pool, partition count, and retry policy **all at once** if you want to know which change mattered.
 
-### 24.5. Stop/restart không phải thao tác tăng tốc
+### 24.5. Stop/Restart Is Not a Speedup Lever
 
-Nếu cần stop vì không thể đạt deadline:
+If you must stop because the deadline cannot be met:
 
-1. Không đồng nhất `JobOperator.stop(...)` return với toàn bộ worker đã dừng.
-2. Đợi/verify `STOPPING→STOPPED` theo lifecycle, worker threads/process và remote in-flight state.
-3. Xác minh old owners đã **fenced**, không còn cùng scope ghi DB.
-4. Xác nhận JobInstance identifying parameters, input snapshot, partition names và `ExecutionContext` restart-compatible.
-5. Đối soát business commits đã xảy ra trước timeout/crash, đặc biệt remote chunking.
-6. Restart qua framework lifecycle phù hợp; không tạo JobInstance mới bằng runTimestamp chỉ để bypass trạng thái.
+1. Never equate `JobOperator.stop(...)` returning with every worker having halted.
+2. Wait for and verify `STOPPING→STOPPED` transitions, worker threads/processes, and remote in-flight state.
+3. Confirm old owners are **fenced** and no longer writing to the same DB scope.
+4. Verify `JobInstance` identifying parameters, input snapshot, partition names, and restart-compatible `ExecutionContext`.
+5. Reconcile business commits that landed before the timeout/crash, especially under remote chunking.
+6. Restart through the proper framework lifecycle; never mint a new `JobInstance` via `runTimestamp` merely to bypass state.
 
-Không chạy SQL sửa `BATCH_JOB_EXECUTION`/`BATCH_STEP_EXECUTION` tùy tiện để buộc job restart. Metadata là state về transaction/checkpoint và audit, không phải một queue status đơn giản.
+Never run manual SQL modifying `BATCH_JOB_EXECUTION`/`BATCH_STEP_EXECUTION` to force a restart. Metadata records transaction/checkpoint state and audit history, not a simple queue status flag.
 
-### 24.6. Khi kết thúc incident
+### 24.6. Closing an Incident
 
-Chỉ đóng khi:
+Close only when:
 
-- Business data outcomes được account đủ theo immutable input/manifest.
-- Có giải thích có bằng chứng cho bottleneck và biện pháp đã được đo.
-- Throughput/ETA đã phục hồi hoặc có kế hoạch business được phê duyệt cho phần chưa hoàn tất.
-- Không còn unsafe worker owners, unaccounted replies, DLQ chưa xử lý, missing/duplicate effects.
-- Config version, timeline, owner, follow-up tests và rollback plan đã ghi lại.
+- Business data outcomes are fully accounted for against the immutable input/manifest.
+- An evidence-backed explanation covers the bottleneck and measured mitigation.
+- Throughput/ETA has recovered or an approved business plan covers remaining work.
+- Zero unsafe worker owners, unaccounted replies, unhandled DLQs, or missing/duplicate effects remain.
+- Config versions, timeline, owners, follow-up tests, and rollback plans are documented.
 
-## 25. Anti-pattern khi chọn theo CPU hay I/O
+## 25. Anti-Patterns When Choosing by CPU or I/O
 
-| Anti-pattern | Vấn đề | Cách đúng |
+| Anti-pattern | Problem | Right approach |
 | --- | --- | --- |
-| **CPU 20% ⇒ thêm 20 threads** | Workers có thể bị block DB/API, scheduler hoặc ordering | Đo CPU time/wall/queue/locks trước |
-| **CPU 100% ⇒ scale CPUs ngay** | GC/throttling/busy-loop có thể chiếm CPU | CPU profiler và resource quota |
-| **N_threads = cores × (1+wait/CPU) cho mọi job** | Bỏ qua DB pools/quota/hotlocks/ordering | Xem như heuristic, benchmark và kẹp budgets |
-| **Amdahl dùng để dự báo tuyệt đối** | Bỏ qua broker, DB, GC, overhead | Treat as upper bound |
-| **Cộng p99 các spans thành p99 tổng** | Percentiles không cộng/trừ trực tiếp | Đo end-to-end per request |
-| **Tăng `maxPoolSize` nhưng giữ queue khổng lồ** | Executor thường queue trước khi mở threads vượt core | Hiểu core→queue→max |
-| **Dùng `DiscardPolicy` để khỏi bị queue nghẽn** | Mất work âm thầm | Bounded admission + explicit reject/retry |
-| **Thấy pool pending nên tăng Hikari max không kiểm DB** | DB connection/lock pressure tăng | Tổng cluster budget, SQL/lock analysis |
-| **Tăng worker count khi DB đã locked** | Tăng wait, deadlock, rollbacks | Giảm concurrency; sửa data/key/SQL |
-| **Remote chunking luôn tốt cho CPU** | Manager reader và broker có thể là bottleneck | So với remote partitioning theo source topology |
-| **Remote partitioning luôn tốt cho I/O** | DB/API quota không tăng theo số pods | Resource budget, source throughput và headroom |
-| **Chia partition theo số pods hiện tại** | Restart plan đổi khi autoscaling | Stable logical scopes theo JobInstance |
-| **Dùng `gridSize` làm completion denominator** | Partitioner có thể tạo số entries khác | Sealed manifest/actual plan |
-| **Chia range mà không đo skew** | Một hot partition quyết định makespan | Histogram/data-aware partitioning |
-| **Thay partition bounds khi worker fail** | Overlap/gap, mất checkpoint | Plan version + fencing + controlled repair |
-| **Dùng chung mutable reader giữa threads** | Race, lost/duplicate items | StepScope/partition readers hoặc protocol an toàn |
-| **Dùng synchronized reader rồi kỳ vọng 16×** | Synchronized read có thể serialize input | Đo reader bottleneck, partition source |
-| **Đổi chunkSize 200→10000 trong incident** | GC/locks/replay window lớn | Thử có controlled benchmark và restart plan |
-| **Gọi HTTP trong DB transaction dài** | Giữ connections/locks khi chờ network | Durable stage, shorten TX khi phù hợp |
-| **@Async writer trả về trước khi commit** | Step checkpoint sớm, loss sau crash | Writer completion đồng bộ với transaction |
-| **Broker queue depth bằng 0 ⇒ worker nhanh** | Messages prefetched/unacked/reply pending | Đọc ready+unacked+age+reply |
-| **Trừ p99 echo RTT khỏi real RTT để ra DB p99** | Populations và distributions khác | Instrument spans cùng request |
-| **Đếm retries/deliveries là unique throughput** | Double-count business operations | Stable operation IDs và ledger |
-| **Assume timeout ⇒ DB rollback** | Commit-before-reply-loss vẫn có thể xảy ra | Reconciliation/idempotent replay |
-| **Job COMPLETED ⇒ dữ liệu chắc đủ** | External side effects/async failover có thể lệch | Manifest-to-ledger reconciliation |
-| **Tăng concurrency trong blue/green không check old owner** | Duplicate partition ownership | Fencing/lease enforce ở resource |
-| **Chỉ benchmark với input 100 rows** | Không thấy memory/DB/broker saturation | Production-like distribution, steady test |
-| **Dùng JVM CPU% nhưng không check cgroup quota** | Kết luận sai về headroom | CPU quota/throttling và process CPU |
-| **Bỏ qua timeout/rejection khi tính p99** | Survivor bias | Report completed and censored outcomes |
-| **Đưa itemId/jobExecutionId vào metric tags** | Cardinality explosion | Bounded tags, drilldown logs/traces |
-| **Thay đổi năm biến cùng lúc** | Không xác định causal effect | A/B theo một biến, manifest/runbook |
-| **Tăng resources mà không đo cost per useful item** | Scaling đắt hơn, throughput không tăng | Normalize theo CPU-hours, DB cost, correct commits |
+| **CPU 20% ⇒ add 20 threads** | Workers may be blocked on DB/API, scheduler, or ordering | Measure CPU time, wall time, queues, and locks first |
+| **CPU 100% ⇒ scale CPUs immediately** | GC, throttling, or busy-loops may be burning CPU | Run CPU profiler and check resource quotas |
+| **`N_threads = cores × (1+wait/CPU)` everywhere** | Ignores DB pools, quotas, hot locks, ordering | Use as heuristic only, benchmark and cap by budgets |
+| **Using Amdahl for exact forecasts** | Ignores broker, DB, GC, and coordination overhead | Treat strictly as an upper bound |
+| **Summing span p99s into total p99** | Percentiles do not add or subtract linearly | Measure end-to-end per request |
+| **Raising `maxPoolSize` with a huge queue** | Executors usually queue before spawning past core size | Understand `core → queue → max` |
+| **Using `DiscardPolicy` to avoid queue stalls** | Silently drops work | Bounded admission + explicit reject/retry |
+| **Seeing pool pending and raising Hikari max blindly** | Increases DB connection and lock pressure | Cluster-wide budget + SQL/lock analysis |
+| **Adding workers when DB is already locked** | Raises waits, deadlocks, and rollbacks | Lower concurrency; fix data/keys/SQL |
+| **Remote chunking is always best for CPU** | Manager reader and broker can bottleneck | Compare against remote partitioning per source topology |
+| **Remote partitioning is always best for I/O** | DB/API quotas do not scale with pod count | Check resource budgets, source throughput, and headroom |
+| **Partitioning by current pod count** | Restart plan breaks under autoscaling | Keep stable logical scopes per `JobInstance` |
+| **Using `gridSize` as completion denominator** | Partitioner may emit a different entry count | Use sealed manifest / actual plan |
+| **Splitting ranges without measuring skew** | One hot partition dictates makespan | Histogram / data-aware partitioning |
+| **Changing partition bounds when a worker fails** | Overlaps/gaps, broken checkpoints | Versioned plan + fencing + controlled repair |
+| **Sharing mutable reader across threads** | Races, lost/duplicate items | `@StepScope` partition readers or safe protocol |
+| **Using synchronized reader expecting 16x** | Synchronized reads serialize input | Measure reader bottleneck and partition the source |
+| **Changing `chunkSize` 200→10000 mid-incident** | Larger GC, locks, and replay windows | Test via controlled benchmarks and restart plans |
+| **Calling HTTP inside long DB transactions** | Holds connections and locks during network waits | Durable staging, shorten TX where feasible |
+| **`@Async` writer returning before commit** | Step checkpoints early, losing data on crash | Sync writer completion with transaction |
+| **Broker queue depth = 0 ⇒ fast workers** | Messages may sit prefetched, unacked, or reply-pending | Track ready + unacked + age + replies |
+| **Subtracting echo RTT p99 from real RTT for DB p99** | Different populations and distributions | Instrument spans within the same request |
+| **Counting retries/deliveries as unique throughput** | Double-counts business operations | Stable operation IDs and ledger |
+| **Assuming timeout ⇒ DB rollback** | Commit-before-reply-loss still occurs | Reconciliation / idempotent replay |
+| **Job `COMPLETED` ⇒ all data intact** | External side effects or async failovers can drift | Manifest-to-ledger reconciliation |
+| **Scaling concurrency in blue/green without checking old owner** | Duplicate partition ownership | Enforce fencing/leases at the resource |
+| **Benchmarking only 100 rows** | Misses memory, DB, and broker saturation | Production-like distribution and steady runs |
+| **Reading JVM CPU% without checking cgroup quota** | Misreads available headroom | Inspect CPU quota/throttling and process CPU |
+| **Dropping timeouts/rejections from p99** | Survivorship bias | Report both completed and censored outcomes |
+| **Putting `itemId`/`jobExecutionId` in metric tags** | Cardinality explosion | Bounded tags; drill down via logs/traces |
+| **Changing five variables at once** | Impossible to attribute causal effect | One-variable A/B tests, manifest/runbook |
+| **Adding resources without measuring cost per useful item** | Pricier scaling with flat throughput | Normalize by CPU-hours, DB cost, and valid commits |
 
-### 25.1. Bảy câu hỏi phản biện trước khi scale
+### 25.1. Seven Challenge Questions Before Scaling
 
-1. **Đang chậm ở boundary nào**: reader, CPU processor, DB writer, executor queue hay broker/reply?
-2. **Có CPU time profile và wall time cùng boundary không**, hay chỉ nhìn container CPU%?
-3. **Tổng resource budget** của tất cả pods, DB connections, broker in-flight và external API quotas là bao nhiêu?
-4. **Tasks có thực sự độc lập** về dữ liệu, ordering, transaction và partition ownership?
-5. **Độ trễ có giảm khi tăng concurrency không**, hay queue/retries chỉ tăng?
-6. **Restart/failover có bảo đảm không mất/trùng effect không**, kể cả crash sau commit trước reply?
-7. **Cấu hình mới có cải thiện cost/SLO hữu ích không**, hay chỉ làm CPU utilization trông đẹp?
+1. **Which boundary is slow**: reader, CPU processor, DB writer, executor queue, or broker/reply?
+2. **Do you have both CPU time and wall time for that boundary**, or only container CPU%?
+3. **What is the total resource budget** across all pods, DB connections, broker in-flight, and external API quotas?
+4. **Are tasks truly independent** across data, ordering, transactions, and partition ownership?
+5. **Does latency drop when concurrency rises**, or do queues and retries simply grow?
+6. **Do restarts and failovers guarantee zero lost or duplicate effects**, including crashes after commit before reply?
+7. **Does the new configuration improve cost/SLO meaningfully**, or merely make CPU utilization look prettier?
 
-Nếu chưa trả lời được các câu quan trọng, quyết định scale nên là **thí nghiệm có giới hạn**, không phải production-wide rollout.
+If key questions remain unanswered, treat scaling as a **bounded experiment**, not a production-wide rollout.
 
-## 26. Checklist chọn kiến trúc theo CPU hay I/O
+## 26. Checklist for Choosing Architecture by CPU or I/O
 
-### 26.1. Định nghĩa workload và mục tiêu
+### 26.1. Define Workload and Targets
 
-- [ ] Có input manifest/snapshot bất biến hoặc nguồn dữ liệu có watermark/consistency contract rõ.
-- [ ] Có `jobName`, JobInstance/JobExecution, StepExecution và business operation identities.
-- [ ] Định nghĩa throughput là **unique correctly committed operations/s**, phân biệt attempts/deliveries.
-- [ ] Có business deadline, baseline wall-clock, cost budget và acceptable p95/p99 latency.
-- [ ] Phân biệt **compute-bound, JDBC-bound, network/API-bound, file/storage-bound, broker/reply-bound**.
-- [ ] Đo theo ít nhất hai snapshots/windows, không kết luận từ một sample.
-- [ ] Có dữ liệu representative về bytes/item, items/chunk, file sizes, data skew, hot keys và error rate.
-- [ ] Nếu input có strict ordering, ghi rõ phạm vi ordering không được phá.
+- [ ] Immutable input manifest/snapshot or clear source watermark/consistency contract exists.
+- [ ] `jobName`, `JobInstance`/`JobExecution`, `StepExecution`, and business operation identities are defined.
+- [ ] Throughput is defined as **unique correctly committed operations/s**, separate from attempts/deliveries.
+- [ ] Business deadline, baseline wall-clock, cost budget, and acceptable p95/p99 latency are documented.
+- [ ] Distinguished **compute-bound, JDBC-bound, network/API-bound, file/storage-bound, and broker/reply-bound**.
+- [ ] Measured across at least two snapshots/windows rather than relying on one sample.
+- [ ] Representative data covers bytes/item, items/chunk, file sizes, data skew, hot keys, and error rates.
+- [ ] Where input requires strict ordering, immutable ordering boundaries are documented.
 
-### 26.2. Chứng cứ CPU
+### 26.2. CPU Evidence
 
-- [ ] CPU time/item hoặc sampled CPU stacks xác định processor/codec/GC cost.
-- [ ] Wall time của handler được đo bằng clock monotonic trong cùng JVM.
-- [ ] Có container CPU quota, throttling, host contention và allocated cores.
-- [ ] Biết `process CPU%` có bao gồm GC, networking, logging/telemetry.
-- [ ] Đo threads 1→2→4→8 hoặc theo cores thực, có điểm knee/saturation.
-- [ ] Kiểm tra throughput với same input và DB/source headroom.
-- [ ] Tối ưu thuật toán/allocations nếu CPU 100% nhưng phần compute hữu ích thấp.
-- [ ] Không chia sẻ mutable cursor/cache/ItemProcessor state không thread-safe giữa worker threads.
+- [ ] CPU time/item or sampled CPU stacks identify processor, codec, and GC costs.
+- [ ] Handler wall time is measured via monotonic clock within the same JVM.
+- [ ] Container CPU quota, throttling, host contention, and allocated cores are captured.
+- [ ] Confirmed whether `process CPU%` includes GC, networking, and logging/telemetry.
+- [ ] Measured 1→2→4→8 threads (or across real cores), locating the knee/saturation point.
+- [ ] Checked throughput with identical input and verified DB/source headroom.
+- [ ] Optimized algorithms/allocations if CPU is 100% while useful compute share is low.
+- [ ] No non-thread-safe mutable cursors, caches, or `ItemProcessor` state shared across worker threads.
 
-### 26.3. Chứng cứ I/O
+### 26.3. I/O Evidence
 
-- [ ] Hikari active/idle/pending/acquire latency được theo dõi theo từng DataSource.
-- [ ] Tổng DB connections của tất cả worker pods/manager có budget và headroom.
-- [ ] DB lock waits/blocking sessions, query plans, IOPS, WAL/commit p95 được đo khi có dấu hiệu nghẽn.
-- [ ] Reader/source bytes/s, network RTT/bandwidth và storage API throttling được đo.
-- [ ] External API rate limits, in-flight requests, 429/503, p95/p99 và retries được đo.
-- [ ] Broker ready/unacked/prefetch, request and reply queues/correlation được đo nếu dùng messaging.
-- [ ] Executor core/max/queueCapacity, activeCount, oldest pending và rejected tasks được đo.
-- [ ] Queue time khác service time, producer send API khác broker persistence và worker DB commit.
-- [ ] Dùng bounded admission/backpressure; không thêm threads vượt downstream quotas.
+- [ ] Hikari active/idle/pending/acquire latency tracked per `DataSource`.
+- [ ] Total DB connections across all worker pods and manager fit inside budget with headroom.
+- [ ] DB lock waits/blocking sessions, query plans, IOPS, and WAL/commit p95 measured when bottlenecks appear.
+- [ ] Reader/source bytes/s, network RTT/bandwidth, and storage API throttling measured.
+- [ ] External API rate limits, in-flight requests, 429/503s, p95/p99, and retries measured.
+- [ ] Broker ready/unacked/prefetch and request/reply queues/correlation measured if using messaging.
+- [ ] Executor `core`/`max`/`queueCapacity`, `activeCount`, oldest pending age, and rejected tasks measured.
+- [ ] Queue time separated from service time; producer sends separated from broker persistence and worker DB commits.
+- [ ] Bounded admission/backpressure enforced; threads never exceed downstream quotas.
 
-### 26.4. Chọn topology Spring Batch
+### 26.4. Choose Spring Batch Topology
 
-- [ ] Có baseline single-thread để so kiến trúc và xác định restart semantics.
-- [ ] Multi-threaded step chỉ dùng khi reader/writer/processor và checkpoint đủ thread-safe.
-- [ ] Parallel flows thực sự **độc lập dữ liệu**, không cùng tranh một resource đã bão hòa.
-- [ ] Local partitioning có phạm vi disjoint/stable, StepScope reader, partition names/contexts không đổi.
-- [ ] Remote partitioning dùng khi worker tự đọc source và scale-out compute/data locality có lợi.
-- [ ] Remote chunking dùng khi manager reader/transport/reply không chặn workload và worker processor phù hợp.
-- [ ] Số logical partitions được quyết định bởi plan/manifest, không đổi tùy ý theo replica count khi restart.
-- [ ] Với skew/hot partition, có phương án optimization hoặc repartition ở run mới được thiết kế.
-- [ ] Chunk size được chọn theo commit overhead, lock lifetime, GC/memory và replay window.
-- [ ] Config worker threads, JDBC pools, broker consumers/prefetch và global API limit được tính trên **toàn cluster**.
-- [ ] Nếu tách CPU và I/O phases, có durable intermediate state, schema/version và recovery contract.
+- [ ] Single-thread baseline captured for architectural comparison and restart semantics.
+- [ ] Multi-threaded step used only when reader/writer/processor and checkpoints are sufficiently thread-safe.
+- [ ] Parallel flows are genuinely **data-independent** and do not contend on a saturated shared resource.
+- [ ] Local partitioning uses disjoint/stable ranges, `@StepScope` readers, and immutable partition names/contexts.
+- [ ] Remote partitioning used when workers read the source directly and compute scale-out or data locality pays off.
+- [ ] Remote chunking used when manager reader/transport/replies do not bottleneck and worker processing fits.
+- [ ] Logical partition count is fixed by plan/manifest, never varied arbitrarily by replica count across restarts.
+- [ ] Skew/hot partitions have optimization plans or redesigned partitioning for subsequent runs.
+- [ ] Chunk size tuned against commit overhead, lock lifetime, GC/memory, and replay window.
+- [ ] Worker threads, JDBC pools, broker consumers/prefetch, and global API limits are budgeted **cluster-wide**.
+- [ ] When splitting CPU and I/O phases, durable intermediate state, schema/versioning, and recovery contracts exist.
 
-### 26.5. Correctness, retry/restart và deployment
+### 26.5. Correctness, Retry/Restart, and Deployment
 
-- [ ] Item/partition scope ownership được kiểm chứng trước và sau scaling.
-- [ ] Writer có business operation ID bền qua retry/rechunk/restart.
-- [ ] Local DB ledger và business effect atomic khi có thể; external side effects có idempotency/outbox/compensation.
-- [ ] Có test crash **trước** và **sau** business commit, đặc biệt mất reply/ACK.
-- [ ] `ExecutionContext` checkpoint/reader/source ordering hỗ trợ restart đúng input snapshot.
-- [ ] Không tạo JobInstance mới bằng identifying timestamp chỉ vì muốn restart.
-- [ ] Remote old worker được xác minh dừng/fenced trước khi giao lại scope.
-- [ ] Broker request/reply/DLQ còn outstanding được drain/reconcile, không purge.
-- [ ] Mixed manager/worker versions có compatibility contract cho message schema và checkpoint.
-- [ ] Khi scale/down, graceful shutdown và termination budget đủ cho chunks/transactions.
-- [ ] Sau run hoặc recovery, manifest-to-ledger reconciliation không có unexpected missing/duplicate effects.
+- [ ] Item and partition scope ownership verified before and after scaling.
+- [ ] Writer carries a business operation ID stable across retries, rechunking, and restarts.
+- [ ] Local DB ledger and business effect are atomic where possible; external side effects use idempotency/outbox/compensation.
+- [ ] Tested crashes **before** and **after** business commits, especially lost replies/ACKs.
+- [ ] `ExecutionContext` checkpoints, readers, and source ordering support restarting on the exact input snapshot.
+- [ ] Never mint a new `JobInstance` with an identifying timestamp solely to force a restart.
+- [ ] Remote old workers confirmed stopped/fenced before reassigning scopes.
+- [ ] Outstanding broker requests/replies/DLQs are drained/reconciled, never purged.
+- [ ] Mixed manager/worker versions have compatibility contracts for message schemas and checkpoints.
+- [ ] Scale-down graceful shutdown and termination budgets cover active chunks/transactions.
+- [ ] Post-run or post-recovery manifest-to-ledger reconciliation shows zero unexpected missing or duplicate effects.
 
-### 26.6. Benchmark và vận hành
+### 26.6. Benchmarking and Operations
 
-- [ ] Experiment manifest ghi code, framework/DB/broker versions, resources, parameters, input snapshot.
-- [ ] Test warmup/steady-state/ramp-up/saturation/drain với stop conditions.
-- [ ] Có CPU-only, reader-only, writer-only và full business path tests để cô lập bottleneck.
-- [ ] Mỗi thử nghiệm thay một biến chính hoặc có factorial design được xác định trước.
-- [ ] Report p50/p95/p99, sample count, timeouts, retries, rejections và accepted/inflight counts.
-- [ ] Không cộng/trừ quantiles của những tầng khác nhau.
-- [ ] Không giấu work chưa start hoặc đã bị reject khỏi báo cáo.
-- [ ] Có biểu đồ scaling efficiency, useful commits/core-hour, DB usage, broker cost và SLA margin.
-- [ ] Có synthetic failure tests cho worker/DB/broker, old owner và reader checkpoint.
-- [ ] Monitoring có bounded cardinality và freshness, không làm bottleneck mới.
-- [ ] Cấu hình chọn cuối có canary, rollback thresholds, owner và runbook khi chậm.
+- [ ] Experiment manifest records code, framework/DB/broker versions, resources, parameters, and input snapshot.
+- [ ] Tested warmup, steady-state, ramp-up, saturation, and drain with explicit stop conditions.
+- [ ] Isolated CPU-only, reader-only, writer-only, and full business-path runs to pinpoint bottlenecks.
+- [ ] Each run varies one primary factor or follows a predefined factorial design.
+- [ ] Reports include p50/p95/p99, sample counts, timeouts, retries, rejections, and accepted/in-flight counts.
+- [ ] Never add or subtract quantiles from different pipeline stages.
+- [ ] Never hide unstarted or rejected work from reports.
+- [ ] Tracked scaling efficiency, useful commits/core-hour, DB usage, broker cost, and SLA margin.
+- [ ] Synthetic failure tests cover worker/DB/broker faults, stale owners, and reader checkpoints.
+- [ ] Monitoring uses bounded cardinality and freshness without becoming a new bottleneck.
+- [ ] Final configuration ships with canary steps, rollback thresholds, owners, and a slow-job runbook.
 
-## 27. Tổng kết: CPU hay I/O là phép đo, không phải một nhãn vĩnh viễn
+## 27. Summary: CPU or I/O Is a Measurement, Not a Permanent Label
 
-**Chọn theo CPU hay I/O** là một quyết định dựa trên **service demand, thời gian chờ, năng lực downstream, correctness và cơ chế restart**. Với Spring Batch:
+**Choosing by CPU or I/O** is a decision grounded in **service demand, wait times, downstream capacity, correctness, and restart mechanics**. In Spring Batch:
 
-1. **CPU-bound:** ưu tiên tối ưu processor, tận dụng cores còn dư bằng multi-threaded step hoặc local partitioning, scale-out bằng remote partitioning khi có stable scopes; cân nhắc remote chunking nếu manager reader và messaging path đủ năng lực.
-2. **I/O-bound:** phân biệt chờ JDBC connection, DB locks/IO, HTTP/API quota, file/object storage, broker queue và reply; dùng bounded concurrency để che latency khi còn headroom, nhưng không vượt capacity downstream.
-3. **Mixed:** đo từng phase và cân nhắc tách resource pools/steps/staging khi có lợi thực tế; tránh giữ DB transactions lâu trong lúc chờ network, và bảo vệ checkpoint qua các ranh giới mới.
-4. **Skew/ordering:** một hot partition hoặc khóa nghiệp vụ phải giữ thứ tự có thể quyết định makespan, bất kể số CPU cores hay worker pods.
-5. **Reliability:** chỉ chọn cấu hình khi throughput là **unique correct business output**, restart/failover có thể recover mà không mất/trùng và chi phí vận hành hợp lý.
+1. **CPU-bound:** prioritize optimizing the processor, utilizing spare cores via a multi-threaded step or local partitioning, and scaling out via remote partitioning with stable scopes; consider remote chunking when the manager reader and messaging path have sufficient capacity.
+2. **I/O-bound:** distinguish JDBC connection waits, DB locks/I/O, HTTP/API quotas, file/object storage, and broker queues/replies; use bounded concurrency to mask latency where headroom exists, without exceeding downstream capacity.
+3. **Mixed:** measure each phase and evaluate separating resource pools, steps, or staging when payoff is proven; avoid holding DB transactions across network waits, and guard checkpoints across new boundaries.
+4. **Skew/ordering:** a single hot partition or ordered business key can dictate makespan regardless of CPU cores or worker pods.
+5. **Reliability:** adopt a configuration only when throughput measures **unique correct business output**, restarts/failovers recover with zero lost or duplicate data, and operational cost makes sense.
 
-Một cách ghi nhớ:
+A rule to remember:
 
-> **Đừng hỏi “CPU hay I/O thì nên dùng bao nhiêu threads?” trước khi biết bottleneck đang ở đâu. Hãy hỏi “tăng một đơn vị tài nguyên/concurrency có làm tăng đúng số công việc đã commit không, với chi phí và rủi ro gì?”**
+> **Never ask "how many threads should I use for CPU or I/O?" before knowing where the bottleneck lives. Ask "does adding one unit of resource or concurrency increase uniquely committed work—and at what cost and risk?"**
 
-Khi có baseline, ma trận lựa chọn, kiểm thử tải và manifest-to-ledger reconciliation, nhóm vận hành có thể chọn giữa single-process, multi-threaded step, parallel flows, local/remote partitioning và remote chunking **theo bằng chứng**, thay vì chọn giải pháp có nhiều worker nhất.
+Armed with a baseline, decision matrix, load tests, and manifest-to-ledger reconciliation, operations teams can choose among single-process, multi-threaded step, parallel flows, local/remote partitioning, and remote chunking **based on evidence**, rather than picking whichever design runs the most workers.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html) — multi-threaded step, parallel flows, remote chunking, partitioning.
-- [Spring Batch 5.2 — Multi-threaded Step](https://docs.spring.io/spring-batch/reference/5.2/scalability.html#multithreadedStep) — `TaskExecutor` và lưu ý reader/writer thread safety.
-- [Spring Batch 5.2 — Partitioning](https://docs.spring.io/spring-batch/reference/5.2/scalability.html#partitioning) — `Partitioner`, `PartitionHandler` và restart.
-- [Spring Batch 5.2 — Late Binding / `@StepScope`](https://docs.spring.io/spring-batch/reference/5.2/step/late-binding.html) — binding `stepExecutionContext` vào reader/writer.
-- [Spring Batch 5.2 — Meta-Data Schema](https://docs.spring.io/spring-batch/reference/5.2/schema-appendix.html) — JobInstance/JobExecution/StepExecution, checkpoint metadata.
-- [Spring Batch 5.2 — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/5.2/monitoring-and-metrics.html) — `spring.batch.*` và Micrometer.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html) — multi-threaded steps, parallel flows, remote chunking, partitioning.
+- [Spring Batch 5.2 — Multi-threaded Step](https://docs.spring.io/spring-batch/reference/5.2/scalability.html#multithreadedStep) — `TaskExecutor` and reader/writer thread-safety notes.
+- [Spring Batch 5.2 — Partitioning](https://docs.spring.io/spring-batch/reference/5.2/scalability.html#partitioning) — `Partitioner`, `PartitionHandler`, and restarts.
+- [Spring Batch 5.2 — Late Binding / `@StepScope`](https://docs.spring.io/spring-batch/reference/5.2/step/late-binding.html) — binding `stepExecutionContext` to readers/writers.
+- [Spring Batch 5.2 — Meta-Data Schema](https://docs.spring.io/spring-batch/reference/5.2/schema-appendix.html) — `JobInstance`/`JobExecution`/`StepExecution`, checkpoint metadata.
+- [Spring Batch 5.2 — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/5.2/monitoring-and-metrics.html) — `spring.batch.*` and Micrometer.
 - [Spring Batch 5.2 — Chunk-Oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html) — read/process/write transaction boundaries.
-- [Spring Batch 5.2 — Retry Logic](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/retry-logic.html) — lỗi transient và retry policy.
+- [Spring Batch 5.2 — Retry Logic](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/retry-logic.html) — transient errors and retry policies.
 - [Spring Batch 5.2 — `TaskExecutorPartitionHandler` API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/partition/support/TaskExecutorPartitionHandler.html) — local partition handling.
-- [Spring Framework 6.2 — `ThreadPoolTaskExecutor` API](https://docs.spring.io/spring-framework/docs/6.2.14/javadoc-api/org/springframework/scheduling/concurrent/ThreadPoolTaskExecutor.html) — core/max/queueCapacity, lifecycle.
+- [Spring Framework 6.2 — `ThreadPoolTaskExecutor` API](https://docs.spring.io/spring-framework/docs/6.2.14/javadoc-api/org/springframework/scheduling/concurrent/ThreadPoolTaskExecutor.html) — core/max/`queueCapacity`, lifecycle.
 - [Java SE 17 — `ThreadMXBean`](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/ThreadMXBean.html) — CPU time per thread.
-- [Java SE 17 — `ThreadPoolExecutor`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html) — worker pool behavior và rejection.
+- [Java SE 17 — `ThreadPoolExecutor`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html) — worker pool behavior and rejection.
 - [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — duration/latency histograms, percentiles.
 - [Micrometer — Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html) — queue/concurrency gauges.
-- [Spring Boot 3.4 — Metrics](https://docs.spring.io/spring-boot/3.4/reference/actuator/metrics.html) — Actuator, JVM, HikariCP và Prometheus metrics.
-- [HikariCP — Configuration](https://github.com/brettwooldridge/HikariCP#gear-configuration-knobs-baby) — pool budget, maximumPoolSize, connectionTimeout.
+- [Spring Boot 3.4 — Metrics](https://docs.spring.io/spring-boot/3.4/reference/actuator/metrics.html) — Actuator, JVM, HikariCP, and Prometheus metrics.
+- [HikariCP — Configuration](https://github.com/brettwooldridge/HikariCP#gear-configuration-knobs-baby) — pool budget, `maximumPoolSize`, `connectionTimeout`.
 - [PostgreSQL — Monitoring Statistics](https://www.postgresql.org/docs/current/monitoring-stats.html) — `pg_stat_activity`, `pg_stat_database`, DB waits.
 - [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html) — lock contention/deadlocks.
 - [PostgreSQL — `pg_blocking_pids`](https://www.postgresql.org/docs/current/functions-info.html) — blocking transactions.
-- [Spring Integration — Messaging Channels](https://docs.spring.io/spring-integration/reference/channel.html) — direct/queue/executor channels và asynchronous handoffs.
+- [Spring Integration — Messaging Channels](https://docs.spring.io/spring-integration/reference/channel.html) — direct/queue/executor channels and asynchronous handoffs.

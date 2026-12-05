@@ -1,14 +1,14 @@
-# Thay đổi API và ảnh hưởng kiểm thử cấu trúc
+# API changes and their impact on structural tests
 
-Trong Spring Modulith, API của một application module không chỉ gồm các phương thức Java có thể gọi được. API còn được xác định bởi **package nào được công bố**, **named interface nào sở hữu các kiểu công khai** và **module tiêu thụ nào được phép phụ thuộc vào chúng**. Vì thế, một thay đổi tưởng như đơn giản — đổi tên named interface, di chuyển DTO, thêm một class public hoặc sửa chữ ký facade — có thể ảnh hưởng đến cả mã biên dịch, quan hệ phụ thuộc kiến trúc và hành vi nghiệp vụ.
+In Spring Modulith, an application module's API consists of more than just callable Java methods. The API is also defined by **which packages are exposed**, **which named interfaces own the public types**, and **which consuming modules are permitted to depend on them**. Therefore, a seemingly simple change—renaming a named interface, moving a DTO, adding a public class, or modifying a facade signature—can affect code compilation, architectural dependencies, and business behavior.
 
-Bài thuộc chương **Named interfaces** của lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**. Mục tiêu là đánh giá tác động thay đổi API, kiểm chứng ranh giới bằng `ApplicationModules.verify()`, bổ sung `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp, rồi đưa các phép kiểm tra vào **quality gate trong CI** để ngăn phụ thuộc sai và hồi quy.
+This lesson belongs to the **Named interfaces** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** track. The goal is to assess the impact of API changes, verify boundaries with `ApplicationModules.verify()`, add `@ApplicationModuleTest`, event tests, database tests, and integration tests, and put those checks into a **CI quality gate** to prevent invalid dependencies and regressions.
 
-> **Nguyên tắc:** Một lần chạy `ApplicationModules.verify()` thành công chỉ chứng minh mô hình phụ thuộc hiện tại thỏa các quy tắc kiến trúc được hỗ trợ; nó không tự kết luận thay đổi API tương thích với phiên bản cũ, đúng nghiệp vụ hay giữ nguyên dữ liệu.
+> **Principle:** A passing `ApplicationModules.verify()` run only proves that the current dependency model satisfies supported architectural rules; it does not by itself conclude that an API change is backward-compatible, business-correct, or data-preserving.
 
-## 1. API module gồm những lớp hợp đồng nào?
+## 1. Which contract layers make up a module API?
 
-Xét một ứng dụng Spring Boot có application module `catalog` cung cấp báo giá và `checkout` sử dụng báo giá. Trong một **closed application module**, những kiểu public ở package gốc thuộc **API mặc định**; các kiểu trong subpackage được coi là nội bộ nếu chưa được công bố bằng named interface hoặc cơ chế tương ứng.
+Consider a Spring Boot application with a `catalog` application module providing price quotes and `checkout` consuming them. In a **closed application module**, public types in the root package belong to the **default API**; types in subpackages are treated as internal unless exposed via a named interface or equivalent mechanism.
 
 ```text
 com.acme.shop
@@ -17,8 +17,8 @@ com.acme.shop
 │   ├── api/
 │   │   └── pricing/
 │   │       ├── package-info.java       ← @NamedInterface("pricing")
-│   │       ├── PriceLookup.java        ← hợp đồng truy vấn
-│   │       └── PriceQuote.java         ← kiểu dữ liệu công bố
+│   │       ├── PriceLookup.java        ← query contract
+│   │       └── PriceQuote.java         ← exposed data type
 │   └── internal/
 │       ├── ProductEntity.java
 │       ├── PriceRepository.java
@@ -28,26 +28,26 @@ com.acme.shop
     └── CheckoutPricingService.java
 ```
 
-Có **ba lớp cần xem xét** khi thay đổi API:
+There are **three layers to examine** when changing an API:
 
-| Lớp hợp đồng | Nội dung | Ví dụ thay đổi |
+| Contract layer | Contents | Example change |
 | --- | --- | --- |
-| **Java API** | Tên package, class, method, record component và chữ ký public | Đổi `PriceLookup.findBySku` thành `findQuote` |
-| **API kiến trúc** | Những kiểu được công bố qua API mặc định hoặc `@NamedInterface` | Đổi `pricing` thành `offers` |
-| **Quy tắc tiêu thụ** | `allowedDependencies` của module sử dụng | `checkout` chuyển từ `catalog::pricing` sang `catalog::offers` |
+| **Java API** | Package names, classes, methods, record components, and public signatures | Renaming `PriceLookup.findBySku` to `findQuote` |
+| **Architectural API** | Types exposed via default API or `@NamedInterface` | Changing `pricing` to `offers` |
+| **Consumption rules** | `allowedDependencies` on consuming modules | `checkout` switching from `catalog::pricing` to `catalog::offers` |
 
-Một thay đổi có thể tác động nhiều lớp cùng lúc. Ví dụ di chuyển `PriceQuote` từ `catalog.api.pricing` sang `catalog.internal` vừa làm đổi tên lớp đầy đủ (*fully qualified name*), vừa đưa một kiểu vốn thuộc API ra khỏi phần được công bố.
+A single change can impact multiple layers at once. For instance, moving `PriceQuote` from `catalog.api.pricing` into `catalog.internal` changes both its fully qualified name and removes a previously API-owned type from the exposed surface.
 
-### Ví dụ cấu hình ban đầu
+### Initial configuration example
 
-Ở module cung cấp:
+On the providing module:
 
 ```java
 // catalog/api/pricing/package-info.java
 /**
- * Hợp đồng tra cứu báo giá công khai của module catalog.
+ * Public price quote lookup contract of the catalog module.
  *
- * <p>Chỉ chứa API tra cứu và DTO, không chứa entity hoặc repository.
+ * <p>Contains only the lookup API and DTOs, no entities or repositories.
  */
 @org.springframework.modulith.NamedInterface("pricing")
 package com.acme.shop.catalog.api.pricing;
@@ -78,7 +78,7 @@ public interface PriceLookup {
 }
 ```
 
-Ở module tiêu thụ:
+On the consuming module:
 
 ```java
 // checkout/package-info.java
@@ -112,41 +112,41 @@ public class CheckoutPricingService {
 }
 ```
 
-Giả định `catalog.internal` cung cấp một Spring bean hiện thực `PriceLookup`. Phần triển khai và repository không cần xuất hiện trong mã của `checkout`. Với các cấu hình trên, quan hệ từ `checkout` tới `catalog::pricing` là hợp đồng kiến trúc được chủ động cho phép.
+Assume `catalog.internal` provides a Spring bean implementing `PriceLookup`. Implementations and repositories do not need to appear in `checkout`'s code. With the configurations above, the relationship from `checkout` to `catalog::pricing` is an intentionally permitted architectural contract.
 
-## 2. Ba loại lỗi sau khi thay đổi API
+## 2. Three categories of failure after an API change
 
-Khi CI thất bại, cần xác định **kiểu bảo đảm nào đã bị phá vỡ** trước khi sửa.
+When CI fails, identify **which kind of guarantee broke** before fixing.
 
-| Loại lỗi | Phát hiện bằng gì? | Ví dụ | Điều không được suy luận |
+| Failure type | Detected by? | Example | What must not be inferred |
 | --- | --- | --- | --- |
-| **Biên dịch** | `javac`, Maven/Gradle compile | Đổi tên `findBySku` nhưng service tiêu thụ vẫn gọi tên cũ | Lỗi biên dịch chưa chắc là lỗi `ApplicationModules.verify()` |
-| **Kiến trúc** | `ApplicationModules.verify()` trong test JUnit | `checkout` tham chiếu kiểu `catalog.internal` hoặc named interface chưa được cấp phép | PASS không có nghĩa API không bị mở rộng vô ý |
-| **Hành vi** | Unit, `@ApplicationModuleTest`, event, database và integration test | `findBySku` vẫn biên dịch nhưng trả giá sai hoặc sai đơn vị tiền | PASS kiến trúc không chứng minh transaction và dữ liệu đúng |
+| **Compilation** | `javac`, Maven/Gradle compile | Renaming `findBySku` while the consuming service still calls the old name | A compile error is not necessarily an `ApplicationModules.verify()` error |
+| **Architecture** | `ApplicationModules.verify()` in a JUnit test | `checkout` references `catalog.internal` or an unpermitted named interface | PASS does not mean the API wasn't unintentionally widened |
+| **Behavior** | Unit, `@ApplicationModuleTest`, event, database, and integration tests | `findBySku` compiles yet returns the wrong price or wrong currency | Architectural PASS does not prove transactions and data are correct |
 
-Ví dụ, đổi `@NamedInterface("pricing")` thành `@NamedInterface("offers")` nhưng giữ package và lớp Java có thể **vẫn biên dịch**. Tuy nhiên, `checkout` vẫn khai báo `allowedDependencies = "catalog::pricing"`, nên quyền phụ thuộc không còn phù hợp với tên API được công bố. Test kiến trúc cần phát hiện sai lệch đó.
+For example, changing `@NamedInterface("pricing")` to `@NamedInterface("offers")` while keeping the package and Java classes may **still compile**. However, `checkout` still declares `allowedDependencies = "catalog::pricing"`, so its dependency permission no longer matches the exposed API name. Architecture tests must detect that mismatch.
 
-Ngược lại, nếu `PriceLookup.findBySku` bắt đầu trả giá chưa gồm thuế thay vì giá cuối cùng nhưng **giữ nguyên chữ ký**, phép kiểm chứng kiến trúc không thể tự nhận biết hợp đồng nghiệp vụ đã thay đổi. Trường hợp này đòi hỏi test hành vi có kỳ vọng về thuế và đơn vị tiền.
+Conversely, if `PriceLookup.findBySku` starts returning pre-tax prices instead of final prices while **keeping the exact same signature**, structural verification cannot recognize that the business contract changed. That case requires behavioral tests asserting expectations about tax and currency.
 
-## 3. Thay đổi tên named interface
+## 3. Renaming a named interface
 
-### Tình huống: `pricing` thành `offers`
+### Scenario: `pricing` becomes `offers`
 
-Ban đầu, package `catalog.api.pricing` khai báo:
+Initially, package `catalog.api.pricing` declares:
 
 ```java
 @org.springframework.modulith.NamedInterface("pricing")
 package com.acme.shop.catalog.api.pricing;
 ```
 
-Nhóm phát triển quyết định tên `offers` phản ánh hợp đồng mới tốt hơn:
+The team decides the name `offers` better reflects the new contract:
 
 ```java
 @org.springframework.modulith.NamedInterface("offers")
 package com.acme.shop.catalog.api.pricing;
 ```
 
-Dù package Java vẫn là `catalog.api.pricing`, **tên kiến trúc** đã đổi từ `catalog::pricing` sang `catalog::offers`. Các module tiêu thụ hiện có cần được xem xét đồng bộ:
+Even though the Java package remains `catalog.api.pricing`, the **architectural name** changed from `catalog::pricing` to `catalog::offers`. Existing consuming modules must be updated in sync:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -155,33 +155,33 @@ Dù package Java vẫn là `catalog.api.pricing`, **tên kiến trúc** đã đ�
 package com.acme.shop.checkout;
 ```
 
-Các bước tác động:
+Impact steps:
 
-1. Xác định module nào đang tham chiếu `catalog::pricing` trong `allowedDependencies`.
-2. Đánh giá liệu giao diện thực sự đổi ý nghĩa hay chỉ đổi tên. Nếu chỉ tài liệu khó hiểu, đôi khi sửa JavaDoc ít gây ảnh hưởng hơn.
-3. Cập nhật annotation ở module cung cấp và danh sách quyền ở **tất cả module tiêu thụ liên quan** trong cùng thay đổi có kiểm soát.
-4. Chạy biên dịch, `ApplicationModules.verify()` và các test hành vi liên quan.
-5. Cập nhật tài liệu kiến trúc và ví dụ mã để người tiêu thụ không tiếp tục dùng tên cũ.
+1. Identify which modules reference `catalog::pricing` in `allowedDependencies`.
+2. Assess whether the interface actually changed meaning or just its name. If documentation was merely unclear, updating JavaDoc is sometimes less disruptive.
+3. Update the annotation on the providing module and allowlists on **all affected consuming modules** in the same controlled change.
+4. Run compilation, `ApplicationModules.verify()`, and relevant behavioral tests.
+5. Update architectural documentation and code examples so consumers do not keep using the old name.
 
-Đừng chỉ đổi tên `package-info.java` hoặc tên folder rồi mặc định `allowedDependencies` tự cập nhật. Giá trị `"catalog::pricing"` là một **chuỗi cấu hình**, không được Java tự refactor như symbol import.
+Do not just rename `package-info.java` or the folder and assume `allowedDependencies` updates automatically. The value `"catalog::pricing"` is a **configuration string**, not automatically refactored by Java like a symbol import.
 
-### Tình huống: đổi cả package Java
+### Scenario: changing the Java package as well
 
-Nếu chuyển `PriceLookup`, `PriceQuote` từ `catalog.api.pricing` sang `catalog.api.offers`, tên đầy đủ của các kiểu Java cũng đổi. Khi đó có thêm tác động:
+If you move `PriceLookup` and `PriceQuote` from `catalog.api.pricing` to `catalog.api.offers`, the fully qualified names of the Java types also change. That brings extra impact:
 
-- Các import ở `checkout` và module khác phải sửa để mã biên dịch.
-- File `package-info.java` phải nằm trong **đúng package mới** và khai báo đúng `package com.acme.shop.catalog.api.offers;`.
-- Nếu named interface vẫn tên `pricing`, quyền cấu hình có thể **không cần đổi**, miễn mô hình module vẫn công bố đúng `pricing`. Tên package Java và tên named interface là hai khái niệm độc lập.
-- Nếu cả tên kiến trúc cũng đổi, phải cập nhật thêm `allowedDependencies`.
+- Imports in `checkout` and other modules must be updated for the code to compile.
+- `package-info.java` must reside in the **exact new package** and declare `package com.acme.shop.catalog.api.offers;`.
+- If the named interface is still called `pricing`, dependency configuration might **not need changes**, provided the module model still exposes `pricing`. Java package names and named interface names are two independent concepts.
+- If the architectural name also changes, `allowedDependencies` must be updated too.
 
-**Kết luận cho trường hợp này:** thay đổi package và thay đổi tên named interface là hai trục khác nhau, cần kiểm tra riêng từng trục.
+**Conclusion for this case:** changing packages and renaming a named interface are two separate axes that must each be checked individually.
 
-## 4. Di chuyển hoặc rút một kiểu khỏi API công bố
+## 4. Moving or removing a type from the exposed API
 
-Giả sử nhóm phát triển cho rằng `PriceQuote` là chi tiết nội bộ và di chuyển nó vào `catalog.internal`, nhưng `PriceLookup` vẫn trả về kiểu đó:
+Suppose the team considers `PriceQuote` an internal detail and moves it into `catalog.internal`, yet `PriceLookup` still returns that type:
 
 ```java
-// Ví dụ SAI về ranh giới hợp đồng
+// WRONG example regarding contract boundaries
 package com.acme.shop.catalog.api.pricing;
 
 import com.acme.shop.catalog.internal.PriceQuote;
@@ -192,43 +192,43 @@ public interface PriceLookup {
 }
 ```
 
-Lúc này người tiêu thụ `PriceLookup` bị kéo theo một kiểu thuộc phần **không được công bố** của closed module. Dù triển khai có thể biên dịch, thiết kế đã rò rỉ kiểu nội bộ qua chữ ký public.
+Now consumers of `PriceLookup` are pulled into a type belonging to an **unexposed** part of a closed module. Even if the implementation compiles, the design leaks internal types through a public signature.
 
-Để sửa, giữ một DTO hợp đồng `PriceQuote` trong API `pricing` và thực hiện mapping từ entity/DTO nội bộ **bên trong `catalog`**. Trường hợp `PriceQuote` thực sự không còn được người tiêu thụ cần đến, hãy thay chữ ký bằng hợp đồng mới có chủ đích và cập nhật các module tiêu thụ cùng test.
+To fix this, keep a `PriceQuote` contract DTO inside the `pricing` API and map from internal entities/DTOs **inside `catalog`**. If `PriceQuote` is genuinely no longer needed by consumers, replace the signature with a new intentional contract and update consuming modules and tests.
 
-Một checklist nhỏ khi chuyển kiểu khỏi package API:
+A quick checklist when moving a type out of an API package:
 
-| Cần kiểm tra | Nguy cơ |
+| What to check | Risk |
 | --- | --- |
-| Có code tiêu thụ import trực tiếp kiểu không? | Lỗi biên dịch, phải sửa import/chữ ký |
-| Kiểu còn xuất hiện trong generic, tham số, `throws` hoặc kiểu trả về public không? | Lộ chi tiết nội bộ qua hợp đồng còn tồn tại |
-| Các public type khác có kế thừa hoặc dùng annotation tham chiếu kiểu đó không? | Phụ thuộc gián tiếp vẫn tồn tại |
-| Người tiêu thụ còn được phép tham chiếu API mới không? | Vi phạm `allowedDependencies` |
-| DTO/event có thay đổi ý nghĩa dữ liệu không? | Hồi quy hành vi dù test kiến trúc PASS |
+| Does consuming code directly import the type? | Compile error; must update imports/signatures |
+| Does the type still appear in public generics, parameters, `throws`, or return types? | Leaks internal details through remaining contracts |
+| Do other public types inherit from or annotate with references to that type? | Indirect dependency persists |
+| Are consumers still allowed to reference the new API? | `allowedDependencies` violation |
+| Did the DTO/event change data semantics? | Behavioral regression even if architecture tests PASS |
 
-**Không sửa bằng cách đánh dấu `catalog.internal` là một named interface lớn**. Việc đó mở thêm nhiều chi tiết triển khai và làm suy yếu ranh giới cần bảo vệ.
+**Do not fix this by marking `catalog.internal` as a giant named interface.** That exposes additional implementation details and weakens the boundary you are trying to protect.
 
-## 5. Thay đổi chữ ký facade, interface và DTO
+## 5. Changing facade, interface, and DTO signatures
 
-Không phải mọi thay đổi API đều cần sửa `@NamedInterface`. Ví dụ, nhóm phát triển mở rộng hợp đồng tra cứu giá:
+Not every API change requires editing `@NamedInterface`. For example, the team extends the price lookup contract:
 
 ```java
-// Trước
+// Before
 Optional<PriceQuote> findBySku(String sku);
 
-// Sau
+// After
 Optional<PriceQuote> findBySku(String sku, String customerSegment);
 ```
 
-Việc này có thể khiến các nơi gọi cũ hoặc lớp hiện thực của `PriceLookup` **không biên dịch**, trong khi package vẫn được công bố là `catalog::pricing` và các quy tắc `allowedDependencies` vẫn hợp lệ.
+This may break compilation at old call sites or `PriceLookup` implementations, while the package remains exposed as `catalog::pricing` and `allowedDependencies` rules remain valid.
 
-Với Java `record`, sửa cấu trúc cũng có ảnh hưởng tương tự:
+With Java `record`s, structural changes have a similar effect:
 
 ```java
-// Trước
+// Before
 public record PriceQuote(String sku, BigDecimal amount, Currency currency) {}
 
-// Sau: bổ sung thuế và thay đổi constructor chính của record
+// After: add tax and change the record's canonical constructor
 public record PriceQuote(
         String sku,
         BigDecimal amount,
@@ -237,40 +237,40 @@ public record PriceQuote(
 ) {}
 ```
 
-Các đoạn `new PriceQuote(sku, amount, currency)` trong mã cũ có thể lỗi biên dịch vì constructor canonical đã có tham số mới. JSON serialization, dữ liệu sự kiện hoặc các test so sánh record cũng có thể bị ảnh hưởng tùy cách sử dụng.
+Existing `new PriceQuote(sku, amount, currency)` calls may fail to compile because the canonical constructor gained a new parameter. JSON serialization, event payloads, or record equality tests can also be affected depending on usage.
 
-### Phân loại thay đổi theo mức ảnh hưởng
+### Classifying changes by impact level
 
-| Thay đổi | Kiểm tra tối thiểu | Ghi chú |
+| Change | Minimum verification | Notes |
 | --- | --- | --- |
-| Thêm method abstract vào interface public | Compile implementation + caller, test module | Implementation cũ phải đáp ứng method mới |
-| Thêm method `default` | Compile + test hành vi | Có thể tương thích nguồn, nhưng mặc định mới vẫn cần kiểm chứng |
-| Xóa/đổi tên method | Compile toàn bộ module liên quan | Caller cũ có nguy cơ bị lỗi |
-| Đổi record component hoặc kiểu kết quả | Compile, serialization/event test, integration test | Constructor và schema dữ liệu có thể đổi |
-| Đổi ý nghĩa của tham số nhưng giữ chữ ký | Contract test, test nghiệp vụ, review | `verify()` không nhận biết ý nghĩa |
-| Thêm `public` class vào package có `@NamedInterface` | Review bề mặt API, test kiến trúc | `verify()` có thể vẫn PASS dù API mở rộng ngoài ý muốn |
+| Adding an abstract method to a public interface | Compile implementation + callers, module tests | Existing implementations must satisfy the new method |
+| Adding a `default` method | Compile + behavioral tests | May be source-compatible, yet the new default still needs verification |
+| Removing/renaming a method | Compile all affected modules | Old callers risk breaking |
+| Changing a record component or return type | Compile, serialization/event tests, integration tests | Constructors and data schemas may change |
+| Changing parameter semantics while keeping signature | Contract tests, domain tests, review | `verify()` does not detect semantic changes |
+| Adding a `public` class to a `@NamedInterface` package | API surface review, architecture tests | `verify()` may still PASS even if the API widens unintentionally |
 
-**Phân biệt tương thích ở các cấp:** một thay đổi có thể biên dịch được trong repository hiện tại nhưng không tương thích với client bên ngoài được biên dịch trước đó; Spring Modulith chủ yếu giải quyết **kiến trúc bên trong ứng dụng**. Nếu module được đóng gói thành thư viện riêng cho người tiêu thụ ngoài repository, có thể cần công cụ kiểm tra tương thích binary/source và chính sách phiên bản API.
+**Distinguish compatibility levels:** a change may compile inside the current repository yet break pre-compiled external clients; Spring Modulith primarily addresses **in-application architecture**. If modules are packaged as standalone libraries for external consumers, binary/source compatibility tools and API versioning policies may also be needed.
 
-## 6. Mở rộng API công khai mà test kiến trúc vẫn PASS
+## 6. Expanding the public API while architecture tests still PASS
 
-Giả sử một người thêm `PriceRepository` vào chính package đã công bố `catalog.api.pricing` để tiện dùng. Tên named interface và `allowedDependencies` không đổi. Module `checkout` có thể bắt đầu phụ thuộc vào repository mà phép kiểm chứng kiến trúc **không nhất thiết báo vi phạm**, vì lớp đó hiện nằm trong bề mặt API đã được đánh dấu.
+Suppose someone adds `PriceRepository` directly into the already-exposed `catalog.api.pricing` package for convenience. Neither the named interface name nor `allowedDependencies` changes. The `checkout` module can begin depending on the repository without architectural verification **necessarily reporting a violation**, because the class now sits inside the marked API surface.
 
-Đây là trường hợp quan trọng: **test kiến trúc kiểm tra tính hợp lệ theo mô hình đã khai báo, không đánh giá chất lượng lựa chọn công bố**.
+This is a critical scenario: **architecture tests verify validity against the declared model, not the design quality of exposure choices**.
 
-Để tránh mở rộng API không chủ đích:
+To prevent unintended API expansion:
 
-1. Giữ package của named interface chỉ gồm các hợp đồng cần thiết như interface, DTO hoặc event.
-2. Đặt repository/entity/adapter ở subpackage nội bộ của module cung cấp.
-3. Khi xuất hiện kiểu `public` mới trong API, review lý do module khác cần kiểu đó.
-4. Kiểm tra chữ ký public không làm lộ các kiểu nội bộ hoặc dữ liệu nhạy cảm.
-5. Với hệ thống cần chính sách chặt hơn, bổ sung kiểm tra riêng cho danh sách kiểu API được phép công bố; không giả định `verify()` thực hiện kiểm tra nghiệp vụ này.
+1. Keep named interface packages limited strictly to necessary contracts such as interfaces, DTOs, or events.
+2. Put repositories, entities, and adapters in internal subpackages of the providing module.
+3. Whenever a new `public` type appears in an API, review why other modules need it.
+4. Check that public signatures do not leak internal types or sensitive data.
+5. For systems requiring stricter governance, add explicit checks against an approved list of exposed API types; do not assume `verify()` performs this business check.
 
-Một thay đổi **nới `allowedDependencies`** cũng có thể khiến test kiến trúc PASS mà không chứng minh đó là thiết kế phù hợp. Ví dụ chuyển từ `catalog::pricing` sang một quyền rộng hơn phải có lý do về người tiêu thụ thực tế, không phải cách né lỗi bằng cách mở quyền tùy ý.
+A change that **widens `allowedDependencies`** can also let architecture tests PASS without proving the design is sound. For example, switching from `catalog::pricing` to a broader permission must be justified by genuine consumer needs, not used as a shortcut to silence errors.
 
-## 7. Kiểm chứng bằng `ApplicationModules.verify()`
+## 7. Verifying with `ApplicationModules.verify()`
 
-Tạo một test JUnit ở package ứng dụng:
+Create a JUnit test in the application package:
 
 ```java
 // src/test/java/com/acme/shop/ModulithArchitectureTest.java
@@ -288,41 +288,41 @@ class ModulithArchitectureTest {
 }
 ```
 
-`ShopApplication` là lớp `@SpringBootApplication` ở `com.acme.shop`, bao quanh các module. Đây là test kiến trúc **cho toàn bộ mô hình application module** được phát hiện, không chỉ module `catalog` hoặc `checkout`.
+`ShopApplication` is the `@SpringBootApplication` class in `com.acme.shop`, enclosing the modules. This is an architecture test **for the entire discovered application module model**, not only `catalog` or `checkout`.
 
-`verify()` thực hiện các kiểm chứng cấu trúc quan trọng, bao gồm phát hiện chu trình phụ thuộc, phụ thuộc từ module khác vào phần **không công bố** của closed module, và vi phạm danh sách `allowedDependencies`. Test cần dependency Spring Modulith/JUnit phù hợp nhưng không phải khởi động toàn bộ `ApplicationContext` hoặc kết nối database chỉ để phân tích kiến trúc.
+`verify()` performs essential structural checks, including detecting dependency cycles, cross-module dependencies on **unexposed** parts of closed modules, and `allowedDependencies` violations. The test requires appropriate Spring Modulith/JUnit dependencies without needing to boot the full `ApplicationContext` or connect to a database just for architectural analysis.
 
-### Ma trận thay đổi và kết quả mong đợi
+### Change matrix and expected outcomes
 
-| Thí nghiệm | Thay đổi tạm thời | Kết quả kiểm chứng mong đợi |
+| Experiment | Temporary change | Expected verification outcome |
 | --- | --- | --- |
-| **A — Baseline** | `checkout` dùng `PriceLookup` và `PriceQuote` qua `catalog::pricing` | PASS nếu không có vi phạm khác |
-| **B — Đổi tên giao diện lệch phía tiêu thụ** | Đổi `@NamedInterface("pricing")` thành `@NamedInterface("offers")`, giữ `allowedDependencies = "catalog::pricing"` | FAIL: cấu hình quyền và API được công bố không còn khớp |
-| **C — Rút công bố** | Xóa `@NamedInterface` khỏi `catalog.api.pricing` nhưng `checkout` vẫn phụ thuộc các kiểu đó | FAIL: subpackage không còn là API được công bố |
-| **D — Truy cập implementation** | `checkout` dùng một class `public` ở `catalog.internal` | FAIL: phụ thuộc vào phần nội bộ |
-| **E — Sai interface** | `checkout` dùng kiểu thuộc `catalog::events` nhưng chỉ được phép dùng `pricing` | FAIL: vượt `allowedDependencies` |
-| **F — Đổi nghĩa giá** | Giữ chữ ký, nhưng implementation tính giá sai hoặc bỏ thuế | `verify()` có thể PASS; test hành vi phải báo lỗi |
-| **G — Công bố dư** | Thêm một repository public vào package `catalog.api.pricing` | `verify()` có thể PASS; cần review/kiểm tra danh mục API |
-| **H — Khôi phục hợp đồng** | Giữ đúng named interface, imports và quyền phụ thuộc | PASS nếu toàn bộ kiến trúc hợp lệ |
+| **A — Baseline** | `checkout` uses `PriceLookup` and `PriceQuote` via `catalog::pricing` | PASS if no other violations exist |
+| **B — Mismatched interface rename** | Rename `@NamedInterface("pricing")` to `@NamedInterface("offers")`, keep `allowedDependencies = "catalog::pricing"` | FAIL: permission configuration and exposed API no longer match |
+| **C — Revoking exposure** | Remove `@NamedInterface` from `catalog.api.pricing` while `checkout` still depends on those types | FAIL: subpackage is no longer an exposed API |
+| **D — Accessing implementation** | `checkout` uses a `public` class in `catalog.internal` | FAIL: depends on internal types |
+| **E — Wrong interface** | `checkout` uses a type in `catalog::events` while only `pricing` is allowed | FAIL: exceeds `allowedDependencies` |
+| **F — Changing price semantics** | Keep signature, but implementation calculates wrong price or omits tax | `verify()` may PASS; behavioral tests must fail |
+| **G — Over-exposing** | Add a public repository into `catalog.api.pricing` | `verify()` may PASS; requires review/API catalog check |
+| **H — Restoring contract** | Align named interface, imports, and dependency permissions | PASS if entire architecture is valid |
 
-**Lưu ý về thí nghiệm:** để kiểm tra lỗi kiến trúc ở D, class nội bộ phải đủ `public` cho Java biên dịch và phải được **tham chiếu thực sự** trong field, constructor, chữ ký hoặc lời gọi. Chỉ thêm một `import` không sử dụng có thể không tạo ra phụ thuộc được công cụ phân tích nhìn thấy. Nếu class là package-private thì lỗi biên dịch xảy ra trước khi test kiến trúc chạy.
+**Experiment note:** to test the architectural error in D, the internal class must be `public` enough for Java to compile and must be **actually referenced** in a field, constructor, signature, or call. Adding an unused `import` alone might not generate a bytecode dependency visible to the analyzer. If the class is package-private, a compilation error occurs before the architecture test runs.
 
-Không đưa mã vi phạm cố ý vào nhánh chính. Sau mỗi thí nghiệm, khôi phục trạng thái hợp lệ và chạy lại test. Các kết quả trong bảng là **kỳ vọng theo mô hình ví dụ**, chưa phải log đã chạy trên một repository cụ thể.
+Never merge intentional violations into the main branch. After each experiment, restore the valid state and re-run tests. Results in the table are **model-based expectations**, not logs run against a specific repository.
 
-## 8. Kiểm thử hành vi và dữ liệu sau thay đổi API
+## 8. Testing behavior and data after API changes
 
-Một API được công bố hợp lệ vẫn có thể chạy sai. Khi thay chữ ký hoặc ngữ nghĩa `PriceLookup`, cần mở rộng kiểm thử theo loại thay đổi.
+A validly exposed API can still behave incorrectly. When changing the signature or semantics of `PriceLookup`, expand testing according to the type of change.
 
-| Loại test | Trách nhiệm | Ví dụ sau thay đổi API |
+| Test category | Responsibility | Example after an API change |
 | --- | --- | --- |
-| **Unit test** | Logic biến đổi giá, trạng thái, validation | Giá theo `customerSegment` và thuế có đúng không? |
-| **`@ApplicationModuleTest`** | Khởi tạo module và kiểm tra bean/hành vi trong phạm vi module | `PriceLookup` vẫn có implementation sau refactor? |
-| **Database/integration test** | Truy vấn, mapping, transaction và migration | `PriceQuote` mới ánh xạ dữ liệu từ persistence đúng không? |
-| **Event test** | Sự kiện được phát/nhận với payload và ngữ nghĩa đúng | Nếu giá đổi, `PriceChanged` có schema được người nghe xử lý đúng không? |
-| **Test tích hợp liên module** | `checkout` sử dụng `catalog` qua hợp đồng thật | Giá cuối cùng dùng để tạo đơn có đúng không? |
-| **Architecture test** | Phụ thuộc tuân thủ API/named interface và không tạo chu trình | `checkout` vẫn chỉ dùng `catalog::pricing` |
+| **Unit tests** | Pricing transformation, state, validation logic | Are prices by `customerSegment` and tax calculated accurately? |
+| **`@ApplicationModuleTest`** | Module bootstrapping and bean/behavior checks within module scope | Does `PriceLookup` still have an implementation after refactoring? |
+| **Database/integration tests** | Queries, mapping, transactions, and migrations | Does the new `PriceQuote` map persistence data accurately? |
+| **Event tests** | Events published/received with right payload and semantics | If prices change, does `PriceChanged` match the schema consumers handle? |
+| **Cross-module integration tests** | `checkout` calls `catalog` through the real contract | Is the final price used to create orders accurate? |
+| **Architecture tests** | Dependencies obey API/named interfaces with no cycles | Does `checkout` still use only `catalog::pricing`? |
 
-Ví dụ kiểm tra một module cung cấp bean hợp đồng:
+Example testing that a module provides its contract bean:
 
 ```java
 // src/test/java/com/acme/shop/catalog/CatalogModuleTest.java
@@ -348,105 +348,105 @@ class CatalogModuleTest {
 }
 ```
 
-Test ví dụ giả định `catalog` có bean hiện thực `PriceLookup` và ngữ cảnh kiểm thử được cấu hình phù hợp, bao gồm test datasource nếu implementation cần database. Nó phát hiện **sự cố bean wiring** sau refactor nhưng chưa đủ để xác nhận giá đúng.
+The example test assumes `catalog` has a bean implementing `PriceLookup` and an appropriately configured test context, including a test datasource if the implementation needs a database. It catches **bean wiring issues** after refactoring, though it is insufficient to verify pricing accuracy.
 
-### Đối với sự kiện công bố qua named interface
+### For events exposed via named interfaces
 
-Nếu `catalog` còn có `@NamedInterface("events")` chứa `PriceChanged`, việc đổi record payload hoặc chuyển package của event có thể ảnh hưởng các listener ở module khác. Khi đó:
+If `catalog` also has `@NamedInterface("events")` containing `PriceChanged`, changing the event record payload or moving its package can affect listeners in other modules. In that case:
 
-- Rà soát named interface và `allowedDependencies` của module nghe sự kiện.
-- Biên dịch mọi listener tham chiếu kiểu event.
-- Test phát đúng event, đúng dữ liệu, đúng thời điểm giao dịch và xử lý lỗi.
-- Kiểm tra idempotency, xử lý trùng hoặc cơ chế giao nhận lại nếu luồng thực tế có khả năng chạy lại.
+- Audit named interfaces and `allowedDependencies` of event-listening modules.
+- Compile all listeners referencing the event type.
+- Test publishing the right event, right data, right transaction timing, and error handling.
+- Check idempotency, deduplication, or redelivery handling if real flows may replay events.
 
-`verify()` kiểm tra **quan hệ phụ thuộc đến kiểu sự kiện**, không chứng minh event đã được phát hoặc listener chạy đúng.
+`verify()` checks **dependency relationships to the event type**, not whether events are actually published or listeners execute properly.
 
-## 9. Quy trình kiểm tra tác động trước khi hợp nhất
+## 9. Impact review workflow before merging
 
-Để quản lý an toàn một thay đổi API, hãy thực hiện theo thứ tự:
+To safely manage an API change, proceed in order:
 
-1. **Nêu rõ lý do:** thay đổi tên vì dễ hiểu hơn, cần chức năng mới, hay cần tách trách nhiệm giữa các module?
-2. **Chụp hiện trạng hợp đồng:** tên module, named interface, các kiểu public, chữ ký và danh sách module tiêu thụ.
-3. **Xác định phạm vi thay đổi:** package/type Java, `@NamedInterface`, `allowedDependencies`, dữ liệu sự kiện và API mặc định có bị ảnh hưởng không?
-4. **Đánh giá tương thích:** caller cũ có biên dịch được không; test data, JSON payload hoặc tác dụng phụ có thay đổi không?
-5. **Cập nhật đồng bộ:** code bên cung cấp, code tiêu thụ, quy tắc phụ thuộc, tài liệu và test liên quan.
-6. **Chạy quality gate:** compile, `ApplicationModules.verify()`, `@ApplicationModuleTest`, event/database/integration tests phù hợp.
-7. **Review phạm vi công bố:** thay đổi có đưa repository, entity hoặc helper vào package API không; có nới quyền chỉ để hết lỗi test không?
-8. **Khóa hồi quy trong CI:** đảm bảo việc vi phạm ranh giới hoặc test hành vi thất bại khiến pipeline thất bại.
+1. **State the reason clearly:** renamed for clarity, new capability needed, or separating responsibilities between modules?
+2. **Snapshot current contract state:** module name, named interfaces, public types, signatures, and list of consuming modules.
+3. **Identify change scope:** are Java packages/types, `@NamedInterface`, `allowedDependencies`, event payloads, and the default API affected?
+4. **Assess compatibility:** do old callers compile; do test data, JSON payloads, or side effects change?
+5. **Update in sync:** provider code, consumer code, dependency rules, documentation, and relevant tests.
+6. **Run the quality gate:** compile, `ApplicationModules.verify()`, `@ApplicationModuleTest`, and relevant event/database/integration tests.
+7. **Review exposed scope:** did the change place repositories, entities, or helpers into API packages; were permissions widened just to pass tests?
+8. **Lock against regression in CI:** ensure boundary violations or behavioral test failures fail the pipeline.
 
-Một phương pháp code review hữu ích là viết ra **trước và sau** cho các hợp đồng thay đổi:
+A helpful code review technique is writing a **before-and-after** table for changed contracts:
 
-| Thuộc tính | Trước | Sau |
+| Attribute | Before | After |
 | --- | --- | --- |
 | Named interface | `catalog::pricing` | `catalog::offers` |
-| Package chứa API | `catalog.api.pricing` | `catalog.api.pricing` (giữ nguyên) |
-| Public types | `PriceLookup`, `PriceQuote` | Giữ nguyên |
-| Quyền của `checkout` | `catalog::pricing` | `catalog::offers` |
-| Phần cần kiểm tra | Kiến trúc hiện tại | Đồng bộ tên, `verify()`, test hành vi |
+| Package containing API | `catalog.api.pricing` | `catalog.api.pricing` (unchanged) |
+| Public types | `PriceLookup`, `PriceQuote` | Unchanged |
+| `checkout` permission | `catalog::pricing` | `catalog::offers` |
+| Items to verify | Current architecture | Synced names, `verify()`, behavioral tests |
 
-Bảng trên thể hiện một **đổi tên kiến trúc thuần túy**; nếu đồng thời chuyển package, cần bổ sung thay đổi import và chữ ký. Với một codebase lớn, cách theo dõi có cấu trúc giúp tránh bỏ sót module tiêu thụ.
+The table above represents a **pure architectural rename**; if also moving packages, include import and signature updates. In a large codebase, structured tracking avoids missing any consuming module.
 
-## 10. CI quality gate: test nào chặn thay đổi nào?
+## 10. CI quality gate: which test blocks which change?
 
-Tối thiểu, chạy test kiến trúc trong suite JUnit thường xuyên:
+At minimum, run the architecture test in the regular JUnit suite:
 
 ```bash
 ./gradlew test
 ```
 
-Với Windows dùng wrapper phù hợp; với Maven có thể chạy:
+On Windows use the appropriate wrapper; with Maven you can run:
 
 ```bash
 mvn test
 ```
 
-Một pipeline thực tế có thể chia các bước compile, architecture test, module test và integration test, nhưng **tất cả điều kiện bắt buộc phải có kết quả PASS trước khi chấp nhận thay đổi**. Việc chia job nhằm tối ưu tốc độ, không làm giảm phạm vi kiểm tra ranh giới.
+A real pipeline may split compilation, architecture tests, module tests, and integration tests into separate steps, yet **all mandatory checks must PASS before accepting the change**. Splitting jobs optimizes speed without reducing boundary verification scope.
 
-Ví dụ quy tắc:
+Example gate rules:
 
-- **Compile FAIL:** dừng nếu mã tiêu thụ còn import kiểu/method cũ.
-- **Architecture FAIL:** dừng nếu `allowedDependencies` không khớp giao diện đã công bố, có phụ thuộc vào `internal` hoặc có vòng phụ thuộc.
-- **Behavior FAIL:** dừng nếu DTO, transaction, event, dữ liệu hoặc logic báo giá không đáp ứng hợp đồng mới.
-- **Review chưa đạt:** xem xét lại nếu API public rộng hơn nhu cầu, dù tất cả test kỹ thuật PASS.
+- **Compile FAIL:** stop if consuming code still imports old types or methods.
+- **Architecture FAIL:** stop if `allowedDependencies` mismatches exposed interfaces, references `internal`, or creates dependency cycles.
+- **Behavior FAIL:** stop if DTOs, transactions, events, data, or pricing logic fail to meet the updated contract.
+- **Review not approved:** revisit if the public API is broader than needed, even when all technical tests PASS.
 
-Không nên “khắc phục” một lỗi bằng cách xóa `verify()`, chuyển toàn bộ module thành open hoặc mở rộng `allowedDependencies` vô điều kiện. Những hành động đó làm mất chất lượng ranh giới mà quality gate đang bảo vệ.
+Do not "fix" failures by deleting `verify()`, converting entire modules to open, or widening `allowedDependencies` unconditionally. Those actions destroy the boundary quality the gate is meant to protect.
 
-## 11. Bài thực hành: đổi tên API mà không phá kiến trúc
+## 11. Practice exercise: renaming an API without breaking architecture
 
-### Bối cảnh
+### Context
 
-Module `catalog` công bố `catalog::pricing`; module `checkout` chỉ được phụ thuộc vào phần API đó. Nhóm phát triển muốn đổi tên named interface thành `offers`, đồng thời xem xét bổ sung thông tin thuế vào `PriceQuote`.
+The `catalog` module exposes `catalog::pricing`; the `checkout` module may depend only on that API part. The team wants to rename the named interface to `offers` while considering adding tax details to `PriceQuote`.
 
-### Các bước thực hiện
+### Steps to perform
 
-1. **Dựng baseline:** tạo `PriceLookup`, `PriceQuote`, `catalog/api/pricing/package-info.java` và `checkout/package-info.java` như ví dụ. Chạy `ApplicationModules.of(ShopApplication.class).verify()`.
-2. **Đổi tên một phía:** chỉ đổi `@NamedInterface("pricing")` thành `@NamedInterface("offers")`; giữ `checkout` dùng `catalog::pricing`. Chạy lại test kiến trúc, ghi nhận nguyên nhân sai lệch.
-3. **Đồng bộ người tiêu thụ:** sửa `allowedDependencies` thành `catalog::offers`, giữ nguyên các Java import; kiểm chứng trở lại trạng thái hợp lệ.
-4. **Tạo lỗi Java API:** đổi tên `findBySku` thành `findQuote` trong `PriceLookup` nhưng chưa sửa code tiêu thụ/implementation. Chạy compile và giải thích vì sao đây là lỗi khác với ràng buộc named interface.
-5. **Sửa đồng bộ chữ ký:** cập nhật caller và implementation, chạy lại compile và `verify()`.
-6. **Thay DTO:** thêm `taxAmount` vào `PriceQuote`, cập nhật chỗ tạo record và test dữ liệu. Giải thích vì sao test kiến trúc không đủ xác nhận số thuế đúng.
-7. **Tạo lỗi công bố:** tạm chuyển `PriceQuote` vào `catalog.internal` nhưng để kiểu đó xuất hiện trong chữ ký của `PriceLookup`; phân tích phụ thuộc rò rỉ và đưa DTO trở lại phần API.
-8. **Thử mở rộng API vô ý:** thêm một kiểu `public` không phục vụ người tiêu thụ vào package `catalog.api.pricing`. Xem vì sao cần code review hoặc kiểm tra danh mục API ngay cả khi `verify()` PASS.
-9. **Khôi phục và chốt:** hoàn tất code, `@NamedInterface`, `allowedDependencies`, test module/event/database/integration cần thiết; khóa quy tắc trong CI.
+1. **Build baseline:** create `PriceLookup`, `PriceQuote`, `catalog/api/pricing/package-info.java`, and `checkout/package-info.java` as in the examples. Run `ApplicationModules.of(ShopApplication.class).verify()`.
+2. **One-sided rename:** change only `@NamedInterface("pricing")` to `@NamedInterface("offers")`; keep `checkout` on `catalog::pricing`. Re-run the architecture test and record the mismatch cause.
+3. **Sync the consumer:** update `allowedDependencies` to `catalog::offers`, keeping Java imports unchanged; verify the valid state returns.
+4. **Create a Java API error:** rename `findBySku` to `findQuote` in `PriceLookup` without updating consumers/implementations yet. Run compilation and explain why this error differs from named interface constraints.
+5. **Sync signatures:** update callers and implementations, then re-run compilation and `verify()`.
+6. **Change DTO:** add `taxAmount` to `PriceQuote`, update record instantiations and data tests. Explain why architecture tests alone are insufficient to verify tax accuracy.
+7. **Create an exposure error:** temporarily move `PriceQuote` into `catalog.internal` while keeping it in `PriceLookup`'s signature; analyze the leaked dependency and restore the DTO to the API package.
+8. **Test accidental API expansion:** add a `public` type unused by consumers into `catalog.api.pricing`. Observe why code review or API catalog checks are needed even when `verify()` PASSES.
+9. **Restore and finalize:** finalize code, `@NamedInterface`, `allowedDependencies`, and necessary module/event/database/integration tests; lock rules in CI.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-**1. Đổi `@NamedInterface("pricing")` thành `@NamedInterface("offers")` có bắt buộc đổi package Java không?** Không. Tên kiến trúc và tên package Java là hai khái niệm khác nhau; chỉ cần đồng bộ các quyền phụ thuộc liên quan.
+**1. Does renaming `@NamedInterface("pricing")` to `@NamedInterface("offers")` require changing the Java package?** No. Architectural names and Java package names are distinct concepts; you only need to synchronize related dependency permissions.
 
-**2. Khi xóa `@NamedInterface` khỏi subpackage nhưng vẫn giữ class `public`, vì sao có thể lỗi kiến trúc?** Vì subpackage đó không còn là API được công bố của closed module, dù Java vẫn có thể cho import.
+**2. When removing `@NamedInterface` from a subpackage while keeping classes `public`, why can architecture tests fail?** Because that subpackage is no longer an exposed API of the closed module, even though Java still permits imports.
 
-**3. Vì sao thêm record component có thể làm compile FAIL nhưng `verify()` không phải công cụ chính để chẩn đoán?** Vì thay đổi constructor/chữ ký là vấn đề tương thích Java API, cần compile và test hành vi.
+**3. Why might adding a record component fail compilation while `verify()` is not the primary tool to diagnose it?** Because changing constructors/signatures is a Java API compatibility issue, caught by compilation and behavioral tests.
 
-**4. Vì sao thêm repository public vào package named interface có thể vẫn PASS?** Vì công cụ thấy một kiểu nằm trong API đã công bố; đánh giá kiểu đó có **nên** được công bố là trách nhiệm của thiết kế/review và kiểm tra riêng.
+**4. Why might adding a public repository to a named interface package still PASS?** Because the tool sees a type residing inside an exposed API; evaluating whether that type **should** be exposed is the responsibility of design/review and dedicated checks.
 
-**5. Khi thay đổi ý nghĩa giá nhưng không đổi chữ ký, test nào phát hiện?** Test nghiệp vụ, database/tích hợp và contract test với các trường hợp dữ liệu rõ ràng; `verify()` không diễn giải nghĩa của giá.
+**5. When pricing semantics change without changing signatures, which tests catch it?** Business logic tests, database/integration tests, and contract tests with explicit data cases; `verify()` does not interpret price semantics.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-**Thay đổi API của module ảnh hưởng đồng thời tới tên Java, ranh giới công bố và các quyền phụ thuộc.** Khi đổi `@NamedInterface`, di chuyển kiểu, đổi chữ ký hoặc mở rộng DTO, cần đánh giá cả module cung cấp lẫn module tiêu thụ. **Biên dịch** phát hiện lỗi tương thích ngôn ngữ; **`ApplicationModules.verify()`** phát hiện phụ thuộc vi phạm cấu trúc; **`@ApplicationModuleTest`**, test sự kiện, database và tích hợp phát hiện hồi quy hành vi. Đưa các kiểm tra này vào **CI quality gate** và review phạm vi API công khai để bảo vệ tính độc lập của module qua từng lần refactor.
+**Module API changes simultaneously affect Java names, exposure boundaries, and dependency permissions.** When changing `@NamedInterface`, moving types, altering signatures, or expanding DTOs, evaluate both providing and consuming modules. **Compilation** catches language compatibility errors; **`ApplicationModules.verify()`** catches structural dependency violations; **`@ApplicationModuleTest`**, event, database, and integration tests catch behavioral regressions. Put these checks in the **CI quality gate** and review public API scope to preserve module independence across every refactoring.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith Reference — Application Modules và Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith Reference — Application Modules and Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)

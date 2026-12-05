@@ -1,26 +1,26 @@
 # Consumer group
 
-Khi application event được chuyển từ ứng dụng Spring Modulith sang một message broker, nhiều consumer có thể cùng đọc một luồng sự kiện. Consumer group xác định những consumer nào đang chia sẻ một workload và cách broker phân phối message giữa chúng. Thiết kế group đúng giúp tăng khả năng xử lý song song, mở rộng số instance và tách các nghiệp vụ nhận cùng một event.
+When application events are forwarded from a Spring Modulith application to a message broker, multiple consumers can read the same event stream concurrently. A consumer group defines which consumers share a workload and how the broker distributes messages among them. Designing groups properly improves concurrency, scales instance counts, and decouples different business capabilities consuming the same event.
 
-Khái niệm consumer group thường được nhắc đến với Apache Kafka. Trong Kafka, các consumer có cùng `group.id` phối hợp để chia nhau đọc các partition của topic. Các consumer thuộc group khác nhau đọc độc lập, vì vậy mỗi group có thể nhận toàn bộ luồng record của topic. Đây là mô hình phân phối ở tầng broker; nó có ranh giới và cơ chế offset riêng với application event listener chạy bên trong một ứng dụng Spring Modulith.
+The consumer group concept is most commonly associated with Apache Kafka. In Kafka, consumers sharing the same `group.id` coordinate to divide reading a topic's partitions. Consumers in different groups read independently, so each group can receive the topic's entire stream of records. This is a broker-level distribution model; it has separate boundaries and offset mechanisms from application event listeners running inside a Spring Modulith application.
 
-## 1. Consumer group giải quyết vấn đề gì?
+## 1. What problem does a consumer group solve?
 
-Giả sử module đơn hàng phát event `OrderPlaced`. Module kho cần giữ hàng, module thanh toán cần chuẩn bị thu tiền và hệ thống phân tích cần cập nhật số liệu. Các consumer này thực hiện những công việc độc lập, nhưng mỗi công việc có thể cần nhiều instance để đáp ứng tải.
+Suppose the order module publishes `OrderPlaced`. The inventory module needs to reserve stock, the billing module needs to prepare payment collection, and the analytics system needs to update metrics. These consumers perform independent work, yet each job may need multiple instances to handle load.
 
-Consumer group cho phép tổ chức các instance theo mục đích xử lý:
+Consumer groups let you organize instances by processing purpose:
 
-- Các instance `inventory` cùng đọc group `inventory-service`, chia nhau xử lý đơn hàng.
-- Các instance `billing` cùng đọc group `billing-service`, chia nhau xử lý công việc thanh toán.
-- Group `analytics` đọc luồng riêng để cập nhật dữ liệu phân tích.
+- `inventory` instances read together under the `inventory-service` group, splitting order handling among themselves.
+- `billing` instances read together under the `billing-service` group, sharing the billing work.
+- The `analytics` group reads a separate stream to update analytics data.
 
-Mỗi group có tiến độ đọc riêng. Việc group kho đã xử lý một record không làm group thanh toán mất record đó. Trong cùng một group, các consumer phối hợp để phân phối partition và lưu tiến độ đọc chung theo từng partition.
+Each group maintains its own reading progress. The fact that the inventory group has processed a record does not cause the billing group to lose that record. Within a single group, consumers coordinate to distribute partitions and store shared reading progress per partition.
 
-## 2. Consumer group trong Kafka hoạt động như thế nào?
+## 2. How do consumer groups work in Kafka?
 
-Kafka lưu record trong topic và chia topic thành một hoặc nhiều partition. Trong một consumer group, tại một thời điểm, mỗi partition được gán cho tối đa một consumer member. Một consumer có thể nhận nhiều partition; một partition không được hai member cùng group đọc song song trong cùng một thời điểm bình thường.
+Kafka stores records in topics and splits a topic into one or more partitions. Within a consumer group, at any given time, each partition is assigned to at most one consumer member. One consumer can receive multiple partitions; a single partition is not read concurrently by two members of the same group during normal operation.
 
-Ví dụ topic `orders` có bốn partition và group `inventory-service` có hai consumer:
+For example, the `orders` topic has four partitions and the `inventory-service` group has two consumers:
 
 ```mermaid
 flowchart TB
@@ -39,11 +39,11 @@ flowchart TB
     P3 --> C2
 ```
 
-Trong ví dụ này, mỗi instance xử lý hai partition. Khi thêm instance C, Kafka có thể phân phối lại partition cho ba member. Khi một member dừng hoặc rời group, broker thực hiện rebalance để những member còn lại tiếp nhận partition của nó.
+In this example, each instance processes two partitions. When instance C is added, Kafka can redistribute the partitions across the three members. When a member stops or leaves the group, the broker performs a rebalance so the remaining members take over its partitions.
 
-Số partition giới hạn mức song song tối đa trong một group tại một thời điểm. Nếu topic có bốn partition nhưng group có sáu consumer, ít nhất hai consumer sẽ không được gán partition. Tăng số instance vượt số partition không tự làm tăng throughput đọc của group. Muốn tăng song song, cần xem xét cả số partition, khả năng xử lý của consumer, tải hệ thống phụ thuộc và yêu cầu thứ tự.
+The number of partitions caps the maximum concurrency within a group at any point in time. If a topic has four partitions but a group has six consumers, at least two consumers will be assigned no partitions. Increasing instances beyond the partition count does not automatically increase the group's read throughput. To increase parallelism, consider partition count, consumer processing speed, downstream system capacity, and ordering requirements together.
 
-Các group khác nhau nhận cùng topic một cách độc lập:
+Different groups receive the same topic independently:
 
 ```mermaid
 flowchart LR
@@ -51,45 +51,45 @@ flowchart LR
     T --> GI[Group: inventory-service]
     T --> GB[Group: billing-service]
     T --> GA[Group: analytics-service]
-    GI --> I[Giữ hàng]
-    GB --> B[Thanh toán]
-    GA --> A[Phân tích]
+    GI --> I[Reserve inventory]
+    GB --> B[Billing]
+    GA --> A[Analytics]
 ```
 
-Đây là điểm khác biệt quan trọng giữa hai cách đặt group ID:
+This is the key difference between the two ways of setting a group ID:
 
-| Cấu hình | Hành vi |
+| Configuration | Behavior |
 | --- | --- |
-| Nhiều instance dùng cùng `group.id` | Chia sẻ workload; mỗi partition được phân cho một member trong group. |
-| Các nghiệp vụ dùng `group.id` khác nhau | Mỗi group có tiến độ riêng và tự đọc các record của topic. |
-| Mỗi lần khởi động tạo một group ID mới | Broker xem đó là group mới; hành vi đọc record cũ phụ thuộc chính sách offset reset. |
+| Multiple instances using the same `group.id` | Shares workload; each partition is assigned to one member in the group. |
+| Separate capabilities using different `group.id` values | Each group has its own progress and independently reads the topic's records. |
+| Generating a new group ID on every startup | The broker treats it as a new group; whether old records are read depends on the offset reset policy. |
 
-## 3. Group ID và offset
+## 3. Group ID and offsets
 
-`group.id` là định danh ổn định của một nhóm consumer logic. Kafka lưu offset theo group và partition. Offset cho biết group đã tiến tới vị trí nào trong partition; nó là tiến độ tiêu thụ của group, không phải trạng thái nghiệp vụ của đơn hàng.
+`group.id` is the stable identifier of a logical consumer group. Kafka stores offsets per group and partition. An offset indicates how far a group has progressed in a partition; it represents the group's consumption progress, not the business state of an order.
 
-Ví dụ, group `inventory-service` có thể đã commit offset đến record 120 của partition 0, trong khi group `billing-service` mới commit đến record 95 của cùng partition. Hai group tiến triển độc lập.
+For example, the `inventory-service` group may have committed offsets up to record 120 of partition 0, while the `billing-service` group has committed only up to record 95 of the same partition. The two groups progress independently.
 
-Hãy chọn group ID theo workload nghiệp vụ, ví dụ `inventory-service`, `billing-service` hoặc `order-analytics`. Các instance thực hiện cùng một trách nhiệm dùng chung ID. Môi trường production, staging và development thường cần group ID tách biệt để dữ liệu thử nghiệm không làm thay đổi tiến độ tiêu thụ production.
+Choose group IDs after the business workload, such as `inventory-service`, `billing-service`, or `order-analytics`. Instances performing the same responsibility share an ID. Production, staging, and development environments typically need separate group IDs so test traffic does not alter production consumption progress.
 
-Group ID nên ổn định qua các lần restart. Nếu ứng dụng tạo ID ngẫu nhiên mỗi lần khởi động, Kafka sẽ nhìn thấy một group mới. Khi group chưa có offset, cấu hình `auto.offset.reset` quyết định vị trí bắt đầu đọc, chẳng hạn `earliest` hoặc `latest`. Cần chọn rõ chính sách này để tránh vô tình đọc lại toàn bộ lịch sử hoặc bỏ qua record cũ.
+A group ID should remain stable across restarts. If the application generates a random ID on each startup, Kafka sees a brand-new group. When a group has no committed offset yet, `auto.offset.reset` decides where reading begins, such as `earliest` or `latest`. Choose this policy deliberately to avoid accidentally replaying full history or skipping older records.
 
-Offset được commit là tín hiệu tiến độ mà Kafka ghi nhận. Nếu consumer commit offset trước khi tác dụng phụ nghiệp vụ được lưu bền vững, tiến trình có thể dừng sau commit và trước khi hoàn tất công việc; record khi đó có thể bị bỏ qua khi chạy lại. Nếu consumer hoàn tất tác dụng phụ nhưng chưa commit offset rồi bị dừng, record có thể được giao lại. Vì thế, thứ tự xử lý và commit phải được thiết kế cùng với tính idempotent của consumer.
+Committed offsets are the progress signal recorded by Kafka. If a consumer commits an offset before business side effects are durably saved, the process might stop after the commit and before completing the work; that record could then be skipped on restart. If the consumer completes the side effect but stops before committing the offset, the record may be redelivered. Therefore, the order of processing and committing must be designed alongside consumer idempotency.
 
-## 4. Consumer group và ranh giới event trong Spring Modulith
+## 4. Consumer groups and event boundaries in Spring Modulith
 
-Spring Modulith tổ chức application event giữa các module trong cùng ứng dụng. Một module phát event qua `ApplicationEventPublisher`; module khác có thể đăng ký `@ApplicationModuleListener` để xử lý sau commit. Event Publication Registry theo dõi publication tới transactional listener, giúp ứng dụng nhận biết listener nào đã hoàn tất và publication nào cần được xử lý lại.
+Spring Modulith organizes application events across modules inside the same application. One module publishes an event via `ApplicationEventPublisher`; another module can register an `@ApplicationModuleListener` to handle it after commit. The Event Publication Registry tracks publications to transactional listeners, helping the application know which listeners finished and which publications need reprocessing.
 
-Các listener nội bộ này không tự động trở thành Kafka consumer group. Nếu một application event có nhiều listener nội bộ, mỗi listener đại diện cho một phản ứng nghiệp vụ riêng. Registry theo dõi publication theo listener. Consumer group lại là cơ chế phân phối record của broker tới nhiều instance thuộc cùng một workload logic.
+These internal listeners do not automatically become Kafka consumer groups. If an application event has multiple internal listeners, each listener represents a separate business reaction. The registry tracks publications per listener. A consumer group, by contrast, is the broker's mechanism for distributing records across multiple instances belonging to the same logical workload.
 
-Một ứng dụng có thể dùng cả hai tầng:
+An application can use both layers:
 
-1. Module nguồn phát application event trong transaction nghiệp vụ.
-2. Listener nội bộ xử lý các phản ứng thuộc cùng ứng dụng.
-3. Event được đánh dấu externalized được chuyển qua adapter tích hợp broker.
-4. Kafka lưu record trong topic và phân phối tới các consumer group bên ngoài.
+1. The source module publishes an application event within its business transaction.
+2. Internal listeners handle reactions belonging to the same application.
+3. Events marked as externalized are forwarded through the broker integration adapter.
+4. Kafka stores records in a topic and distributes them to external consumer groups.
 
-Ví dụ event có thể được đánh dấu để externalize:
+Example of an event marked for externalization:
 
 ```java
 import java.time.Instant;
@@ -102,9 +102,9 @@ public record OrderPlaced(UUID orderId, Instant occurredAt) {
 }
 ```
 
-`orders` là target logic được khai báo cho externalization. Adapter được cấu hình trong ứng dụng chịu trách nhiệm ánh xạ target đó sang đích của broker, chẳng hạn topic Kafka. Cấu hình adapter, serializer, schema và bảo đảm giao nhận phải phù hợp với phiên bản Spring Modulith và hạ tầng messaging đang dùng.
+`orders` is the logical target declared for externalization. The adapter configured in the application is responsible for mapping that target to a broker destination, such as a Kafka topic. Adapter configuration, serializers, schemas, and delivery guarantees must match the Spring Modulith version and messaging infrastructure in use.
 
-Một consumer Kafka ở ứng dụng nhận có thể khai báo group ID như sau:
+A Kafka consumer in a receiving application can declare a group ID as follows:
 
 ```java
 import org.springframework.kafka.annotation.KafkaListener;
@@ -126,147 +126,147 @@ class InventoryOrderConsumer {
 }
 ```
 
-Ví dụ consumer giả định ứng dụng đã cấu hình Kafka listener container, deserializer hoặc message converter để chuyển payload thành `OrderPlaced`. Annotation `@KafkaListener` thuộc Spring for Apache Kafka; nó không phải annotation của Spring Modulith. Một consumer khác xử lý thanh toán có thể đọc cùng topic với group ID `billing-service`.
+The consumer example assumes the application has configured a Kafka listener container, deserializer, or message converter to convert payloads into `OrderPlaced`. The `@KafkaListener` annotation belongs to Spring for Apache Kafka; it is not a Spring Modulith annotation. Another consumer handling billing can read the same topic with group ID `billing-service`.
 
-Khi chỉ cần giao tiếp giữa các module trong cùng ứng dụng, dùng application event và listener nội bộ thường là đủ. Consumer group trở nên cần thiết khi event được đưa qua broker và nhiều instance hoặc nhiều ứng dụng độc lập cần tiêu thụ luồng message.
+When communication is only needed between modules inside the same application, using application events and internal listeners is usually sufficient. Consumer groups become necessary when events cross a broker and multiple instances or independent applications need to consume the message stream.
 
-## 5. Chọn group theo trách nhiệm nghiệp vụ
+## 5. Choosing groups by business responsibility
 
-Một group nên đại diện cho một workload logic có cùng mục tiêu, quy tắc xử lý và tiến độ tiêu thụ. Ví dụ, ba replica của dịch vụ kho cùng xử lý giữ hàng thì dùng một group `inventory-service`. Dịch vụ thanh toán cần tự theo dõi tiến độ của mình thì dùng group `billing-service`.
+A group should represent one logical workload with a shared goal, processing rules, and consumption progress. For instance, three replicas of the inventory service all handling stock reservation use one `inventory-service` group. The billing service needs to track its own progress, so it uses the `billing-service` group.
 
-Không nên dùng chung một group cho hai nghiệp vụ độc lập chỉ vì chúng cùng đọc topic `orders`. Nếu inventory và billing dùng chung group, Kafka sẽ phân phối record cho một trong hai loại consumer theo assignment; mỗi record có thể chỉ đến một nghiệp vụ, trong khi cả hai nghiệp vụ đều cần nhận event. Hãy dùng hai group riêng để cả hai cùng nhận luồng.
+Do not share one group between two independent business capabilities simply because both read from the `orders` topic. If inventory and billing share a group, Kafka distributes each record to one of the two consumer types per partition assignment; each record might reach only one capability when both capabilities need the event. Use two separate groups so both receive the stream.
 
-Ngược lại, không nên tạo group riêng cho từng replica của cùng một dịch vụ nếu mục tiêu là chia tải. Mỗi group mới có offset riêng và có thể đọc lại toàn bộ luồng theo cấu hình reset. Điều đó làm tăng số lần xử lý và tài nguyên broker mà không tạo ra khả năng chia workload như mong muốn.
+Conversely, do not create a separate group for each replica of the same service if the goal is load sharing. Every new group maintains its own offsets and may re-read the entire stream depending on reset configuration. That multiplies processing and broker resource usage without achieving the desired workload sharing.
 
-Khi xác định group, hãy trả lời:
+When defining a group, answer these questions:
 
-- Các consumer có thực hiện cùng một trách nhiệm nghiệp vụ không?
-- Chúng có thể chia nhau xử lý các partition không?
-- Chúng có cần tiến độ đọc độc lập với consumer khác không?
-- Khi một consumer hoàn tất record, các consumer còn lại có cần xử lý chính record đó không?
-- Group có cần đọc lại lịch sử độc lập để xây dựng projection hoặc báo cáo không?
+- Do the consumers perform the same business responsibility?
+- Can they divide partition processing among themselves?
+- Do they need independent reading progress from other consumers?
+- When one consumer finishes a record, do the other consumers also need to process that same record?
+- Does the group need to replay history independently to build projections or reports?
 
-Nếu hai consumer có chính sách retry, thời hạn lưu dữ liệu hoặc yêu cầu replay khác nhau đáng kể, tách group thường giúp quản lý độc lập hơn.
+If two consumers have significantly different retry policies, data retention needs, or replay requirements, splitting them into separate groups usually makes independent management easier.
 
-## 6. Partition key và thứ tự xử lý
+## 6. Partition keys and processing order
 
-Kafka bảo đảm thứ tự record trong một partition. Để các event của cùng một nghiệp vụ được ghi vào cùng partition, producer thường chọn key ổn định, ví dụ `orderId`. Các record có cùng key thường được định tuyến vào cùng partition theo partitioner đang cấu hình.
+Kafka guarantees record ordering within a single partition. To write events belonging to the same business entity into the same partition, producers commonly select a stable key, such as `orderId`. Records with the same key are typically routed to the same partition according to the configured partitioner.
 
-Ví dụ, `OrderPlaced`, `PaymentCaptured` và `OrderCancelled` của cùng đơn hàng có thể dùng `orderId` làm key. Điều này giúp consumer quan sát các record của đơn hàng theo thứ tự trong partition. Tuy nhiên, nó không tạo ra thứ tự toàn cục giữa mọi đơn hàng hoặc giữa nhiều topic.
+For example, `OrderPlaced`, `PaymentCaptured`, and `OrderCancelled` for the same order can use `orderId` as the key. This allows consumers to observe that order's records in order within the partition. However, it does not establish global ordering across all orders or across multiple topics.
 
 ```java
-// Minh họa ý tưởng: dùng orderId làm record key khi gửi message.
+// Illustrative example: using orderId as the record key when sending a message.
 kafkaTemplate.send("orders", event.orderId().toString(), event);
 ```
 
-Đoạn gửi trên minh họa lựa chọn key ở tầng Kafka producer. Nếu dùng Spring Modulith externalization, cách đặt key phụ thuộc adapter và cấu hình routing tương ứng; không nên giả định giá trị target trong `@Externalized` tự động trở thành Kafka record key.
+The snippet above illustrates choosing the key at the Kafka producer layer. When using Spring Modulith externalization, how keys are set depends on the adapter and corresponding routing configuration; do not assume the target value in `@Externalized` automatically becomes the Kafka record key.
 
-Số partition và key distribution ảnh hưởng trực tiếp đến khả năng song song. Nếu một key chiếm phần lớn lưu lượng, partition nhận key đó có thể trở thành điểm nóng dù các partition khác còn rảnh. Tăng partition cũng có thể thay đổi cách key được ánh xạ trong một số cấu hình partitioner, nên cần cân nhắc ảnh hưởng tới thứ tự khi thay đổi topic.
+Partition count and key distribution directly affect concurrency. If one key accounts for most of the traffic, the partition receiving that key can become a hotspot even while other partitions sit idle. Increasing partitions can also alter how keys map under certain partitioner configurations, so consider ordering impact before changing a topic.
 
-Nếu nghiệp vụ cần thứ tự theo đơn hàng, consumer cũng phải tránh xử lý song song các record cùng key theo cách làm đảo thứ tự. Một thao tác bất đồng bộ được gửi đi rồi hoàn tất muộn hơn thao tác sau có thể làm trạng thái nghiệp vụ sai dù record được đọc theo thứ tự.
+If the business requires per-order sequencing, the consumer must also avoid concurrently processing records with the same key in a way that reorders them. An asynchronous operation dispatched earlier that finishes later than a subsequent operation can corrupt business state even though records were read in order.
 
-## 7. Rebalance và khả năng xử lý lại
+## 7. Rebalances and redelivery handling
 
-Rebalance xảy ra khi thành viên group thay đổi hoặc metadata partition thay đổi. Kafka phân phối lại partition cho các member. Trong giai đoạn này, consumer có thể ngừng nhận record tạm thời; công việc đang xử lý dở cần được quản lý để tránh commit offset sai hoặc tạo tác dụng phụ trùng.
+A rebalance occurs when group membership changes or partition metadata changes. Kafka reassigns partitions among members. During this phase, consumers may temporarily pause receiving records; in-flight work must be managed to prevent committing wrong offsets or producing duplicate side effects.
 
-Các nguyên nhân thường gặp gồm:
+Common causes include:
 
-- Một instance mới tham gia hoặc một instance hiện tại rời group.
-- Container bị restart, mất kết nối hoặc không gửi heartbeat đúng hạn.
-- Thời gian xử lý record dài hơn giới hạn cấu hình của consumer.
-- Số partition của topic thay đổi.
+- A new instance joins or an existing instance leaves the group.
+- A container restarts, loses connectivity, or fails to send heartbeats on time.
+- Record processing takes longer than the consumer's configured limit.
+- The topic's partition count changes.
 
-Consumer cần xử lý được tình huống record được giao lại sau rebalance. Không được giả định mỗi record chỉ được gọi một lần. Hãy giới hạn thời gian xử lý, cấu hình poll/heartbeat phù hợp, đóng consumer gọn gàng khi shutdown và thiết kế thao tác nghiệp vụ idempotent.
+Consumers must handle scenarios where records are redelivered after a rebalance. Never assume a record is delivered only once. Bound processing time, tune poll/heartbeat settings appropriately, shut consumers down cleanly, and design business operations to be idempotent.
 
-Nếu xử lý một record mất nhiều thời gian, cần chọn chiến lược phù hợp: tăng thời gian xử lý cho phép, tách công việc nặng sang worker có cơ chế xác nhận riêng hoặc tạm dừng partition theo khả năng của listener container. Tránh tăng timeout tùy tiện vì nó có thể chỉ che giấu consumer bị treo.
+If processing a record takes a long time, choose an appropriate strategy: increase the allowed processing window, offload heavy work to workers with dedicated acknowledgement mechanisms, or pause partitions via listener container capabilities. Avoid raising timeouts arbitrarily, as doing so may merely mask a hung consumer.
 
-## 8. Retry, offset và dead-letter topic
+## 8. Retries, offsets, and dead-letter topics
 
-Khi consumer gặp lỗi, chính sách retry phải phù hợp với loại lỗi và yêu cầu thứ tự. Lỗi tạm thời như timeout dịch vụ có thể được thử lại với backoff. Lỗi dữ liệu không hợp lệ có thể không tự hết và cần chuyển sang dead-letter topic (DLT) hoặc quy trình xử lý thủ công.
+When a consumer encounters an error, the retry policy must match the error type and ordering requirements. Transient errors such as service timeouts can be retried with backoff. Invalid data errors may never self-resolve and should be routed to a dead-letter topic (DLT) or manual remediation workflow.
 
-Một luồng xử lý thường có các quyết định:
+A processing pipeline typically involves these decisions:
 
-1. Xác định lỗi có thể thử lại hay là lỗi vĩnh viễn.
-2. Giới hạn số lần retry và thời gian backoff để tránh tạo tải tăng đột biến.
-3. Quyết định khi nào offset được commit sau khi xử lý thành công hoặc chuyển message sang DLT.
-4. Lưu metadata đủ để liên kết message gốc, lỗi, số lần thử và consumer group.
-5. Có quy trình replay DLT sau khi nguyên nhân được khắc phục.
+1. Determine whether an error is retryable or permanent.
+2. Bound retry attempts and backoff intervals to prevent load spikes.
+3. Decide when offsets are committed after successful handling or moving a message to a DLT.
+4. Store enough metadata to correlate the original message, error, attempt count, and consumer group.
+5. Maintain a DLT replay procedure once the root cause is resolved.
 
-Retry trên cùng partition có thể làm chậm các record phía sau hoặc làm thay đổi thứ tự nếu message lỗi được chuyển sang retry topic và record tiếp theo tiếp tục chạy. Với nghiệp vụ yêu cầu thứ tự theo key, cần thiết kế retry và DLT để không cho phép trạng thái sau vượt qua trạng thái trước một cách sai lệch.
+Retrying on the same partition can delay subsequent records or alter ordering if failed messages are moved to a retry topic while subsequent records continue running. For business flows requiring per-key ordering, design retries and DLTs so later states cannot overtake earlier states erroneously.
 
-Offset commit và cập nhật database là hai thao tác riêng nếu không có cơ chế transaction tích hợp phù hợp. Nếu consumer commit offset trước khi database commit, có thể mất tác dụng phụ. Nếu database commit trước rồi consumer dừng trước khi offset commit, record có thể được giao lại. Thiết kế phổ biến là chấp nhận khả năng giao ít nhất một lần và dùng idempotency để xử lý an toàn.
+Committing offsets and updating a database are two separate operations unless an integrated transaction mechanism is in place. If a consumer commits the offset before the database commits, side effects can be lost. If the database commits first and the consumer stops before committing the offset, the record can be redelivered. A common design is to embrace at-least-once delivery and use idempotency to handle duplicates safely.
 
-Không xem DLT là nơi lưu trữ vĩnh viễn không cần quản lý. Cần đặt retention, cảnh báo backlog, quyền truy cập, quy trình sửa dữ liệu và replay có kiểm soát. Khi replay, phải giữ hoặc ánh xạ idempotency key phù hợp để tránh tạo giao dịch trùng.
+Do not treat a DLT as an unmanaged permanent dumping ground. Establish retention, backlog alerts, access control, data repair workflows, and controlled replay procedures. During replay, preserve or map appropriate idempotency keys to avoid creating duplicate transactions.
 
-## 9. Idempotency và tác dụng phụ nghiệp vụ
+## 9. Idempotency and business side effects
 
-Một consumer có thể nhận lại cùng một record khi offset chưa được commit, khi group rebalance hoặc khi ứng dụng phục hồi sau lỗi. Vì vậy, thao tác xử lý nên idempotent: cùng một message được xử lý nhiều lần vẫn dẫn tới một kết quả nghiệp vụ đúng.
+A consumer may receive the same record again when an offset has not been committed, during a group rebalance, or when an application recovers from failure. Therefore, processing logic should be idempotent: processing the same message multiple times still yields one correct business outcome.
 
-Một số kỹ thuật:
+Common techniques:
 
-- Dùng event ID ổn định làm khóa chống trùng.
-- Lưu inbox/processed-message record cùng transaction với thay đổi nghiệp vụ.
-- Đặt unique constraint cho thao tác như reservation, payment capture hoặc notification delivery.
-- Truyền idempotency key ổn định khi gọi API bên ngoài.
-- Kiểm tra trạng thái và thực hiện chuyển trạng thái có điều kiện trong transaction.
+- Use a stable event ID as a deduplication key.
+- Persist an inbox/processed-message record in the same transaction as the business state change.
+- Enforce unique constraints on operations such as inventory reservation, payment capture, or notification delivery.
+- Pass a stable idempotency key when calling external APIs.
+- Check current state and execute conditional state transitions within a transaction.
 
-Ví dụ bảng inbox có thể lưu `consumer_name`, `event_id` và `processed_at`, với unique constraint trên cặp consumer và event. Consumer ghi nhận event ID và cập nhật nghiệp vụ trong cùng transaction. Khi message được giao lại, bản ghi đã tồn tại giúp nhận biết công việc đã hoàn tất. Đây là mẫu thiết kế do ứng dụng sở hữu; nó không tự động được tạo ra chỉ vì dùng consumer group.
+For example, an inbox table can store `consumer_name`, `event_id`, and `processed_at`, with a unique constraint on the `(consumer_name, event_id)` pair. The consumer records the event ID and updates business state in the same transaction. When a message is redelivered, the existing record signals that the work is already complete. This is an application-owned pattern; it does not appear automatically simply from using a consumer group.
 
-Exactly-once trong broker không tự động bảo đảm một lần duy nhất cho mọi tác dụng phụ bên ngoài. Nếu consumer gọi HTTP hoặc cập nhật một database khác, cần thiết kế idempotency hoặc transaction phối hợp cho chính ranh giới đó. Hãy mô tả rõ bảo đảm thực tế của hệ thống thay vì chỉ dựa vào tên cấu hình delivery semantics.
+Broker-level exactly-once semantics do not automatically guarantee once-only execution for all external side effects. If a consumer makes HTTP calls or updates a separate database, design idempotency or coordinated transactions specifically across that boundary. State the system's actual guarantees clearly rather than relying solely on configuration labels for delivery semantics.
 
-## 10. Quan sát consumer group
+## 10. Observing consumer groups
 
-Theo dõi trạng thái group giúp phát hiện consumer chậm, partition bị dồn tải hoặc message lỗi kéo dài. Các chỉ số hữu ích gồm:
+Monitoring group health helps detect slow consumers, overloaded partitions, or persistent message errors. Useful metrics include:
 
-| Chỉ số | Ý nghĩa vận hành |
+| Metric | Operational meaning |
 | --- | --- |
-| Consumer lag theo partition | Khoảng cách giữa vị trí record mới nhất và offset đã commit của group. |
-| Tuổi record cũ nhất chưa xử lý | Cho biết thời gian một nghiệp vụ phải chờ. |
-| Số member và assignment | Phát hiện member rời group, partition không có consumer hoặc phân phối không đều. |
-| Rebalance count và duration | Nhận biết group liên tục mất ổn định. |
-| Processing latency và error rate | Đánh giá tốc độ xử lý và lỗi theo loại event. |
-| Retry/DLT volume | Phát hiện lỗi lặp lại hoặc message không thể xử lý. |
+| Consumer lag per partition | Distance between the latest record position and the group's committed offset. |
+| Age of oldest unprocessed record | Shows how long a business operation has been waiting. |
+| Member count and assignment | Detects members leaving the group, unassigned partitions, or uneven distribution. |
+| Rebalance count and duration | Identifies groups experiencing continuous instability. |
+| Processing latency and error rate | Measures throughput speed and failures by event type. |
+| Retry/DLT volume | Surfaces recurring errors or unprocessable messages. |
 
-Lag thấp không luôn đồng nghĩa nghiệp vụ đã hoàn tất. Consumer có thể commit offset rồi thực hiện tác dụng phụ bất đồng bộ ở nơi khác. Cần kết hợp chỉ số broker với trạng thái nghiệp vụ, publication registry ở ứng dụng nguồn và trạng thái xử lý của consumer.
+Low lag does not always mean business work is finished. A consumer might commit an offset and execute side effects asynchronously elsewhere. Combine broker metrics with business state, the source application's publication registry, and consumer processing status.
 
-Log nên có event ID, business key, topic, partition, offset và group ID để liên kết sự cố giữa producer, broker và consumer. Không ghi payload nhạy cảm toàn phần nếu chỉ metadata là đủ cho điều tra.
+Logs should include event ID, business key, topic, partition, offset, and group ID to correlate incidents across producer, broker, and consumer. Avoid logging full sensitive payloads if metadata alone suffices for investigation.
 
-## 11. Kiểm thử consumer group
+## 11. Testing consumer groups
 
-Kiểm thử cần xác nhận hành vi phân phối và tính đúng đắn nghiệp vụ khi có nhiều instance:
+Testing should confirm distribution behavior and business correctness across multiple instances:
 
-- **Chia tải trong một group:** hai consumer cùng group xử lý các partition khác nhau và không chủ ý xử lý đồng thời cùng partition.
-- **Fan-out giữa các group:** inventory và billing dùng group ID khác nhau đều nhận record của topic.
-- **Thêm hoặc mất member:** group rebalance và tiếp tục xử lý sau khi assignment ổn định.
-- **Offset và restart:** record đã commit không bị đọc lại theo chính sách thông thường; record chưa commit có thể được giao lại.
-- **Idempotency:** gửi lại một event không tạo reservation hoặc thanh toán trùng.
-- **Thứ tự theo key:** các event của cùng business key được xử lý theo quy tắc đã thiết kế.
-- **Retry và DLT:** lỗi tạm thời được retry, lỗi không thể xử lý được chuyển theo chính sách và có thể replay sau khi khắc phục.
-- **Externalization:** event được chọn externalize tới đúng target; event nội bộ không bị phát ra ngoài ngoài ý muốn.
+- **Load sharing within a group:** two consumers in the same group process distinct partitions and do not unintentionally process the same partition concurrently.
+- **Fan-out across groups:** inventory and billing using different group IDs both receive the topic's records.
+- **Adding or losing members:** the group rebalances and resumes processing once assignments stabilize.
+- **Offsets and restarts:** committed records are not re-read under normal policy; uncommitted records can be redelivered.
+- **Idempotency:** redelivering an event does not create duplicate reservations or payments.
+- **Per-key ordering:** events sharing a business key are processed according to the designed rules.
+- **Retries and DLT:** transient errors are retried, unprocessable messages are routed per policy, and they can be replayed after remediation.
+- **Externalization:** selected events externalize to the intended target; internal events are not emitted externally by accident.
 
-Nên dùng integration test với broker thật hoặc môi trường tương đương, tạo topic có nhiều partition và khởi chạy nhiều consumer member. Test chỉ gọi trực tiếp method listener không xác minh được assignment, offset, rebalance hay fan-out giữa các group.
+Use integration tests with a real broker or equivalent test environment, create multi-partition topics, and launch multiple consumer members. Tests that merely invoke listener methods directly cannot verify partition assignment, offsets, rebalances, or fan-out across groups.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common misconceptions
 
-- **Consumer group không phải module boundary.** Module boundary được Spring Modulith kiểm soát trong cấu trúc ứng dụng; group là cơ chế phân phối message của broker.
-- **Cùng topic không có nghĩa cùng group.** Các nghiệp vụ độc lập thường cần group ID riêng để mỗi bên nhận đầy đủ event.
-- **Tăng consumer không luôn tăng throughput.** Số partition và năng lực hệ thống phụ thuộc giới hạn mức song song.
-- **Một record không đồng nghĩa chỉ được xử lý một lần.** Rebalance, retry và offset commit có thể dẫn tới giao lại.
-- **Offset không phải trạng thái nghiệp vụ.** Offset chỉ thể hiện tiến độ tiêu thụ mà broker ghi nhận.
-- **Consumer group không thay thế Event Publication Registry.** Registry theo dõi publication nội bộ của Spring Modulith; broker group phân phối record trong hạ tầng messaging.
-- **Các broker có mô hình khác nhau.** Kafka dùng group ID và partition assignment; RabbitMQ thường dùng nhiều consumer cạnh tranh trên cùng queue, còn fan-out tới các workload độc lập thường được tổ chức bằng các queue riêng được bind vào exchange. Không áp dụng máy móc thuật ngữ và bảo đảm của Kafka cho mọi broker.
+- **A consumer group is not a module boundary.** Module boundaries are enforced by Spring Modulith inside the application structure; a group is a broker message distribution mechanism.
+- **Same topic does not mean same group.** Independent business capabilities typically need separate group IDs so each receives the complete stream of events.
+- **Adding consumers does not always increase throughput.** Partition count and downstream capacity bound maximum parallelism.
+- **One record does not mean processed only once.** Rebalances, retries, and offset commit timing can lead to redelivery.
+- **An offset is not business state.** Offsets only reflect consumption progress recorded by the broker.
+- **Consumer groups do not replace the Event Publication Registry.** The registry tracks internal Spring Modulith publications; broker groups distribute records in messaging infrastructure.
+- **Brokers have different models.** Kafka uses group IDs and partition assignments; RabbitMQ typically uses competing consumers on a shared queue, while fan-out to independent workloads is commonly structured with separate queues bound to an exchange. Do not mechanically apply Kafka terminology and guarantees to every broker.
 
-## Checklist thiết kế
+## Design checklist
 
-- [ ] Mỗi group đại diện cho một workload logic có cùng mục tiêu xử lý.
-- [ ] Các replica của cùng workload dùng chung group ID ổn định.
-- [ ] Các nghiệp vụ cần nhận độc lập dùng group ID riêng.
-- [ ] Số partition phù hợp với throughput và mức song song mong muốn.
-- [ ] Partition key phù hợp với yêu cầu thứ tự nghiệp vụ.
-- [ ] Offset chỉ được commit theo chiến lược nhất quán với tác dụng phụ đã lưu bền vững.
-- [ ] Consumer có idempotency và xử lý được record giao lại.
-- [ ] Có chính sách retry, backoff, DLT và replay.
-- [ ] Có giám sát lag, tuổi record, rebalance, lỗi và DLT.
-- [ ] Đã kiểm thử nhiều member, nhiều group, restart và tình huống giao lại.
+- [ ] Each group represents one logical workload sharing a single processing goal.
+- [ ] Replicas of the same workload share a stable group ID.
+- [ ] Capabilities needing independent consumption use separate group IDs.
+- [ ] Partition count matches target throughput and desired concurrency.
+- [ ] Partition keys align with business ordering requirements.
+- [ ] Offsets are committed only under a strategy consistent with durably persisted side effects.
+- [ ] Consumers are idempotent and handle redelivered records safely.
+- [ ] Retry, backoff, DLT, and replay policies are in place.
+- [ ] Monitoring covers lag, record age, rebalances, errors, and DLTs.
+- [ ] Tests cover multiple members, multiple groups, restarts, and redelivery scenarios.
 
-Consumer group giúp mở rộng một workload và tách tiến độ tiêu thụ giữa các nghiệp vụ. Khi kết hợp đúng với externalization của Spring Modulith, partition key, offset, idempotency và quan sát vận hành, ứng dụng có thể phân phối event đáng tin cậy mà vẫn giữ rõ trách nhiệm của từng module và từng consumer.
+Consumer groups enable scaling a single workload and isolating consumption progress across business capabilities. When properly combined with Spring Modulith externalization, partition keys, offsets, idempotency, and operational observability, an application can distribute events reliably while keeping each module's and each consumer's responsibilities clear.

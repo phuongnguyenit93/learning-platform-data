@@ -1,63 +1,63 @@
-# Sự khác biệt giữa module dependency và bean dependency
+# Differences Between Module Dependencies and Bean Dependencies
 
-Một câu hỏi quan trọng khi kiểm chứng Spring Modulith là: **“Module `orders` không có dependency đến `payments` thì tại sao bean trong `orders` lại được Spring inject bằng một bean thuộc `payments`?”**
+An important question when verifying Spring Modulith applications is: **"If module `orders` has no dependency on `payments`, why does Spring inject a bean from `payments` into a bean inside `orders`?"**
 
-Điều này **hoàn toàn có thể hợp lệ**. Có hai đồ thị khác nhau:
+This can be **completely valid**. There are two distinct graphs:
 
-- **Module dependency graph**: các module có quan hệ phụ thuộc theo **type/reference trong mã nguồn đã biên dịch**, được Spring Modulith mô hình hóa và kiểm chứng.
-- **Bean dependency graph**: những bean nào được Spring **thực sự nối với nhau trong một `ApplicationContext` cụ thể** thông qua constructor, injection point, factory method hoặc cơ chế cấu hình tương ứng.
+- **Module dependency graph:** how modules depend on one another through **types/references in compiled source code**, modeled and verified by Spring Modulith.
+- **Bean dependency graph:** which beans Spring **actually wires together inside a specific `ApplicationContext`** via constructors, injection points, factory methods, or matching configuration mechanisms.
 
-Hai đồ thị có thể cùng chiều, ngược chiều, chỉ xuất hiện ở một bên, hoặc có vòng ở một bên mà bên còn lại không có. Vì vậy **`ApplicationModules.verify()` đạt không chứng minh context bootstrap thành công**, và **`@SpringBootTest` xanh không chứng minh module graph không có dependency cycle**.
+The two graphs can point in the same direction, opposite directions, appear on only one side, or have a cycle on one side while the other remains acyclic. Therefore **a passing `ApplicationModules.verify()` does not prove context bootstrapping succeeds**, and **a green `@SpringBootTest` does not prove the module graph has no dependency cycles**.
 
-Bài thuộc chương **Module boundaries** của **SPRING_MODULITH_VERIFICATION_TESTING**. Trọng tâm là cách phân biệt, suy luận và kiểm chứng chính xác hai đồ thị; các ví dụ Java/JUnit, `@ApplicationModuleTest`, event và CI chỉ được dùng để giải quyết trực tiếp vấn đề đó.
+This lesson belongs to the **Module boundaries** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. The focus is distinguishing, reasoning about, and accurately verifying both graphs; Java/JUnit examples, `@ApplicationModuleTest`, events, and CI are used solely to solve that problem directly.
 
-## 1. Hai định nghĩa cần ghi nhớ
+## 1. Two Definitions to Remember
 
-### 1.1. Module dependency: một quan hệ tĩnh giữa các module
+### 1.1. Module Dependency: A Static Relationship Between Modules
 
-Gọi `owner(T)` là application module sở hữu type `T` theo mô hình Spring Modulith.
+Let `owner(T)` denote the application module owning type `T` in the Spring Modulith model.
 
-Nếu code của một type thuộc module A **tham chiếu** đến type thuộc module B, mô hình kiến trúc có thể ghi nhận cạnh:
+If code in a type belonging to module A **references** a type belonging to module B, the architectural model records the edge:
 
 ```text
 A --> B
 ```
 
-Ví dụ các tham chiếu tạo quan hệ type cần kiểm tra:
+Examples of references creating type relationships to check:
 
-- Field hoặc constructor parameter có kiểu của module khác.
-- Class triển khai một interface do module khác công bố.
-- Tham số/kiểu trả về của method, supertype, annotation hoặc type được sử dụng trong mã.
-- Listener sử dụng một event record do module khác sở hữu.
-- Class gọi method/constructor hoặc truy cập thành viên của type module khác.
+- Fields or constructor parameters typed with another module's type.
+- Classes implementing an interface exposed by another module.
+- Method parameters/return types, supertypes, annotations, or types referenced inside code.
+- Listeners consuming an event record owned by another module.
+- Classes calling methods/constructors or accessing members of another module's types.
 
-Cách phát hiện cụ thể phụ thuộc phiên bản/cấu hình bộ phân tích class, nhưng **nó không đòi type được tham chiếu phải là Spring bean**.
+Exact detection depends on the version and configuration of the class analyzer, yet **it does not require referenced types to be Spring beans**.
 
-### 1.2. Bean dependency: một quan hệ lúc tạo và sử dụng context
+### 1.2. Bean Dependency: A Relationship When Building and Using a Context
 
-Trong một `ApplicationContext`, bean X có thể cần bean Y:
+Inside an `ApplicationContext`, bean X may require bean Y:
 
 ```text
 Bean X --(constructor/injection)--> Bean Y
 ```
 
-Ví dụ:
+Example:
 
 ```java
 @Service
 class CheckoutService {
 
     CheckoutService(PaymentGateway paymentGateway) {
-        // Spring cần tìm một bean phù hợp injection point này.
+        // Spring must locate a bean matching this injection point.
     }
 }
 ```
 
-Bean được chọn phụ thuộc vào **tập bean thực tế** trong context, `@Primary`, `@Qualifier`, profile, conditional configuration, test overrides và những quy tắc autowiring khác.
+Which bean gets chosen depends on the **actual beans present** in that context, `@Primary`, `@Qualifier`, profiles, conditional configuration, test overrides, and other autowiring rules.
 
-Quan trọng: constructor chỉ đề cập **type `PaymentGateway`**, chưa xác định rằng bean Y phải nằm ở module nào. Việc Spring tìm thấy implementation ở module khác là kết quả **runtime wiring**.
+Importantly: the constructor names only **type `PaymentGateway`**, without prescribing which module Bean Y must live in. Spring finding an implementation in another module is the result of **runtime wiring**.
 
-### 1.3. Công thức phân biệt
+### 1.3. Distinction Formula
 
 ```text
 Module graph:
@@ -67,40 +67,40 @@ Bean graph:
   G_bean(context) = (beans present in that context, runtime wiring relations)
 ```
 
-`G_module` chủ yếu dựa vào code/model của ứng dụng. `G_bean(context)` phụ thuộc vào context đang được bootstrap. Thay profile hoặc mode của `@ApplicationModuleTest` có thể làm **bean graph đổi** trong khi **module graph không đổi**.
+`G_module` depends primarily on application code/model. `G_bean(context)` depends on whichever context is bootstrapped. Changing profiles or `@ApplicationModuleTest` modes can alter the **bean graph** while the **module graph stays unchanged**.
 
-## 2. Bảng so sánh theo đúng loại bằng chứng
+## 2. Comparison Table by Evidence Type
 
-| Câu hỏi | Module dependency | Bean dependency |
+| Question | Module Dependency | Bean Dependency |
 |---|---|---|
-| Đơn vị của đồ thị | Application module | Spring bean |
-| Điều gì tạo cạnh? | Type/reference từ module nguồn đến module sở hữu type đích | Bean nguồn được nối đến bean đích trong context |
-| Cần `@Component` hay `@Bean`? | Không | Cần có bean definitions liên quan |
-| Cần bootstrap Spring context? | Không để phân tích kiến trúc tĩnh thông thường | Có, hoặc phải phân tích cấu hình/wiring thay cho bootstrap |
-| Có phụ thuộc active profile? | Thường không, khi code/model không đổi | Có thể thay đổi mạnh |
-| Test cốt lõi | `ApplicationModules.of(...).verify()` | `@ApplicationModuleTest`, `@SpringBootTest`, context assertions |
-| Lỗi thường gặp | Module cycle, dùng `internal` của module khác, ngoài `allowedDependencies` | Missing bean, nhiều candidate, circular constructor injection |
-| Có chứng minh nghiệp vụ đúng? | Không | Context bootstrap riêng cũng chưa đủ |
-| Quan hệ event | Consumer import event type tạo type dependency | Không nhất thiết có bean injection producer → consumer |
+| Graph unit | Application module | Spring bean |
+| What creates an edge? | Type/reference from source module to module owning target type | Source bean wired to target bean in context |
+| Requires `@Component` or `@Bean`? | No | Requires matching bean definitions |
+| Needs Spring context bootstrap? | No for standard static architecture analysis | Yes, or configuration/wiring analysis instead |
+| Depends on active profiles? | Usually no when code/model is constant | Can vary dramatically |
+| Core test | `ApplicationModules.of(...).verify()` | `@ApplicationModuleTest`, `@SpringBootTest`, context assertions |
+| Typical errors | Module cycles, using another module's `internal`, violating `allowedDependencies` | Missing bean, multiple candidates, circular constructor injection |
+| Proves business correctness? | No | Context bootstrap alone is also insufficient |
+| Event relationship | Consumer importing event type creates type dependency | Not necessarily bean injection producer → consumer |
 
-**Cảnh báo:** Bean dependency không chỉ là constructor-injection trực tiếp; một số mối quan hệ được giải quyết qua `@Bean` methods, collection/provider injection hoặc cấu hình động. Khi chẩn đoán, hãy tách **bean definition**, **candidate resolution** và **thời điểm khởi tạo bean** thay vì chỉ đếm constructor parameters.
+**Warning:** bean dependencies are not limited to direct constructor injection; some are resolved through `@Bean` methods, collection/provider injection, or dynamic configuration. When diagnosing, separate **bean definitions**, **candidate resolution**, and **bean instantiation timing** rather than merely counting constructor parameters.
 
-## 3. Bốn tình huống cho thấy hai đồ thị không đồng nhất
+## 3. Four Scenarios Showing the Two Graphs Differ
 
-| Tình huống | Module graph | Bean graph | Ví dụ |
+| Scenario | Module Graph | Bean Graph | Example |
 |---|---|---|---|
-| **A. Cùng chiều** | `orders → payments` | `OrderService → PaymentService bean` | Orders inject public interface do payments sở hữu |
-| **B. Có module edge, không cần bean edge** | `reporting → orders` | Không có injection giữa hai module | Reporting tham chiếu record `OrderSubmitted` |
-| **C. Chiều runtime ngược chiều type** | `payments → orders` | `OrderService → PaymentAdapter bean` | Orders sở hữu port `PaymentGateway`, payments triển khai |
-| **D. Có bean edge, không có inter-module edge** | Không có cạnh giữa hai module | Bean A → bean B trong cùng module | Hai service nội bộ của orders inject nhau |
+| **A. Same direction** | `orders → payments` | `OrderService → PaymentService bean` | Orders injects a public interface owned by payments |
+| **B. Module edge without bean edge** | `reporting → orders` | No injection between the two modules | Reporting references record `OrderSubmitted` |
+| **C. Runtime direction opposite type direction** | `payments → orders` | `OrderService → PaymentAdapter bean` | Orders owns `PaymentGateway` port; payments implements it |
+| **D. Bean edge without inter-module edge** | No edge between two modules | Bean A → Bean B inside same module | Two internal services in orders inject each other |
 
-Một tình huống khác thường gặp là **producer phát event và consumer nhận qua listener**. Runtime event truyền từ producer tới consumer, nhưng type dependency có thể đi **consumer → module công bố event**; đó **không phải constructor-injection từ producer sang consumer**.
+Another frequent scenario is **a producer emitting an event and a consumer listening**. Runtime events flow from producer to consumer, while type dependencies may go **consumer → module exposing the event**; that is **not constructor injection from producer to consumer**.
 
-Hãy đọc đồ thị dựa trên **quy tắc tạo cạnh** của từng hệ thống, không đoán theo luồng nghiệp vụ.
+Read each graph using **its own edge-creation rules**, rather than guessing from business flow.
 
-## 4. Tình huống A: module và bean dependencies cùng chiều
+## 4. Scenario A: Module and Bean Dependencies in the Same Direction
 
-Giả sử interface payment được **module payments sở hữu**:
+Suppose the payment interface is **owned by the payments module**:
 
 File `payments/PaymentProcessor.java`:
 
@@ -140,82 +140,82 @@ class CheckoutService {
 }
 ```
 
-Nếu payments cung cấp một bean triển khai `PaymentProcessor`, hai quan hệ thường cùng hướng:
+If payments supplies a bean implementing `PaymentProcessor`, both relationships point the same way:
 
 ```mermaid
 flowchart LR
     subgraph Modules["Module graph"]
         O["orders"] --> P["payments"]
     end
-    subgraph Beans["Bean graph trong full context"]
+    subgraph Beans["Bean graph in full context"]
         C["CheckoutService"] --> B["PaymentProcessor implementation"]
     end
 ```
 
-Lý do:
+Why:
 
-- `orders.internal.CheckoutService` có một type reference tới `payments.PaymentProcessor`: **orders → payments**.
-- Spring inject bean triển khai interface đó vào `CheckoutService`: **checkout bean → payment bean**.
+- `orders.internal.CheckoutService` holds a type reference to `payments.PaymentProcessor`: **orders → payments**.
+- Spring injects the implementing bean into `CheckoutService`: **checkout bean → payment bean**.
 
-`@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)` ở orders có thể nạp payments vì **payments là dependency module trực tiếp của orders**. Nhưng để test chạy, bean payments phải thực sự được tạo được với những dependency/configuration phù hợp.
+`@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)` on orders can load payments because **payments is a direct dependency module of orders**. Still, for the test to run, payments's bean must construct cleanly with its own dependencies and configuration.
 
-**Tình huống A và C dưới đây là hai lựa chọn kiến trúc thay thế**, không phải các lớp cần được ghép chung vào cùng ứng dụng mẫu.
+**Scenarios A and C below are alternative architectural choices**, not layers meant to be mixed into the same sample app.
 
-## 5. Tình huống B: có module dependency nhưng không có bean injection
+## 5. Scenario B: Module Dependency Without Bean Injection
 
-Giả sử `reporting` chỉ sử dụng **event DTO** do `orders` công bố:
+Suppose `reporting` uses only an **event DTO** published by `orders`:
 
 ```java
 package com.acme.shop.reporting;
 
 import com.acme.shop.orders.events.OrderSubmitted;
 
-// Data model thuần Java; không phải Spring bean.
+// Pure Java data model; not a Spring bean.
 public record ReportEntry(
     OrderSubmitted sourceEvent,
     String category
 ) {}
 ```
 
-`reporting.ReportEntry` tham chiếu `orders.events.OrderSubmitted`, nên có thể tạo **reporting → orders::events** trong module graph.
+`reporting.ReportEntry` references `orders.events.OrderSubmitted`, creating **reporting → orders::events** in the module graph.
 
-Nhưng đoạn code **không định nghĩa bất kỳ `@Component` hoặc injection point nào**. Do đó không có căn cứ kết luận đã xuất hiện bean dependency tương ứng.
+Yet the snippet **defines no `@Component` or injection point**. Hence there is no basis to conclude a corresponding bean dependency exists.
 
-Tương tự:
+Similarly:
 
-- Một enum/value object của module khác được dùng làm field.
-- Một static utility type được gọi từ code.
-- Một method dùng DTO của module khác trong signature.
-- Một interface được `implements` bởi class không phải Spring bean.
+- An enum/value object from another module used as a field.
+- A static utility type invoked from code.
+- A method using another module's DTO in its signature.
+- An interface implemented by a non-Spring-bean class.
 
-**Đừng xóa module edge khỏi sơ đồ chỉ vì “không có `@Autowired`”.** `ApplicationModules.verify()` quan tâm quan hệ type, kể cả những quan hệ không đi qua Spring DI.
+**Never omit a module edge from your diagram simply because "there is no `@Autowired`."** `ApplicationModules.verify()` tracks type relationships, including those outside Spring DI.
 
-## 6. Tình huống C: Dependency Inversion khiến hai đồ thị ngược chiều
+## 6. Scenario C: Dependency Inversion Reverses the Two Graphs
 
-Đây là trường hợp quan trọng nhất của bài.
+This is the most important case in this lesson.
 
-Ta chọn mô hình:
+We choose this model:
 
-- `orders` **sở hữu port `PaymentGateway`** mà use case đặt hàng cần.
-- `payments` **triển khai** port đó bằng một adapter.
-- Spring full context nối bean orders tới adapter payments.
-- Type dependency **payments → orders**, không phải orders → payments.
+- `orders` **owns the `PaymentGateway` port** needed by the ordering use case.
+- `payments` **implements** that port with an adapter.
+- Spring's full context wires orders's bean to payments's adapter.
+- Type dependency is **payments → orders**, not orders → payments.
 
-### 6.1. Đồ thị phải đọc theo hai quy tắc khác nhau
+### 6.1. The Graph Must Be Read by Two Different Rules
 
 ```mermaid
 flowchart LR
     subgraph Static["Type/module graph"]
         Payments["payments"] -->|"implements orders.PaymentGateway"| Orders["orders"]
     end
-    subgraph Runtime["Bean wiring trong full application"]
-        Handler["orders.DefaultPlaceOrder"] -->|"injection PaymentGateway"| Adapter["payments.DemoPaymentAdapter"]
+    subgraph Runtime["Bean wiring in full application"]
+        Handler["orders.DefaultPlaceOrder"] -->|"PaymentGateway injection"| Adapter["payments.DemoPaymentAdapter"]
     end
 ```
 
-**Vì sao không mâu thuẫn?** Khi biên dịch, `DefaultPlaceOrder` chỉ biết interface `orders.PaymentGateway` **thuộc chính module orders**. Adapter ở payments mới phải import interface orders để `implements`. Nhưng tại runtime, Spring chọn bean của adapter và inject vào handler.
+**Why is there no contradiction?** At compile time, `DefaultPlaceOrder` knows only `orders.PaymentGateway` **owned by orders itself**. It is payments's adapter that must import orders's interface to implement it. At runtime, however, Spring selects the adapter bean and injects it into the handler.
 
-### 6.2. Bố trí package theo mô hình port–adapter
+### 6.2. Package Layout Under the Port–Adapter Model
 
 ```text
 com.acme.shop
@@ -240,9 +240,9 @@ com.acme.shop
         └── OnOrderSubmitted.java
 ```
 
-Đây là application mẫu được dùng xuyên suốt **các mục tiếp theo**. Adapter in-memory chỉ phục vụ bài học; nó chưa là payment integration production.
+This is the sample application used throughout **the sections below**. The in-memory adapter is purely instructional; it is not a production payment integration.
 
-## 7. Code hoàn chỉnh cho port nằm trong orders
+## 7. Complete Code for the Port Owned by orders
 
 File `orders/PaymentGateway.java`:
 
@@ -272,7 +272,7 @@ public interface PlaceOrder {
 }
 ```
 
-Event contract tại `orders/events/OrderSubmitted.java`:
+Event contract at `orders/events/OrderSubmitted.java`:
 
 ```java
 package com.acme.shop.orders.events;
@@ -286,14 +286,14 @@ public record OrderSubmitted(
 ) {}
 ```
 
-Giao diện event nằm trong package con, công bố bằng `orders/events/package-info.java`:
+The event interface sits in a subpackage, exposed via `orders/events/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.orders.events;
 ```
 
-### 7.1. Implementation orders chỉ phụ thuộc type do orders sở hữu
+### 7.1. Orders Implementation Depends Only on Types Owned by orders
 
 File `orders/internal/DefaultPlaceOrder.java`:
 
@@ -339,17 +339,17 @@ class DefaultPlaceOrder implements PlaceOrder {
 }
 ```
 
-Hãy liệt kê import của `DefaultPlaceOrder`:
+List `DefaultPlaceOrder`'s imports:
 
-- `orders.PaymentGateway`: **nội bộ cùng application module**.
-- `orders.PlaceOrder`: API công khai cùng module.
-- `orders.events.OrderSubmitted`: event contract cùng module.
-- JDK và Spring Framework APIs.
-- **Không có** `payments.*`.
+- `orders.PaymentGateway`: **within the same application module**.
+- `orders.PlaceOrder`: public API of the same module.
+- `orders.events.OrderSubmitted`: event contract of the same module.
+- JDK and Spring Framework APIs.
+- **No** `payments.*`.
 
-Vì vậy **không có static type dependency orders → payments** được tạo bởi class này.
+Thus **no static type dependency orders → payments** is created by this class.
 
-### 7.2. Adapter thuộc payments triển khai interface của orders
+### 7.2. Payments Adapter Implements orders's Interface
 
 File `payments/internal/DemoPaymentAdapter.java`:
 
@@ -366,7 +366,7 @@ class DemoPaymentAdapter implements PaymentGateway {
 
     @Override
     public boolean authorize(UUID orderId, BigDecimal amount) {
-        // Demo: luôn chấp nhận giao dịch có số tiền hợp lệ.
+        // Demo: always approves transactions with a valid amount.
         return orderId != null
             && amount != null
             && amount.signum() > 0;
@@ -383,11 +383,11 @@ File `payments/package-info.java`:
 package com.acme.shop.payments;
 ```
 
-`payments` import `orders.PaymentGateway` rồi `implements` nó, tạo type dependency **payments → orders**. Chiều này được cho phép vì `PaymentGateway` ở public API root của orders.
+`payments` imports `orders.PaymentGateway` and implements it, creating type dependency **payments → orders**. This direction is allowed because `PaymentGateway` sits in orders's root public API.
 
-Đây là adapter **chạy trong Spring context** khi toàn ứng dụng được scan. Nó không gọi payment provider, không ghi database và không chứng minh giao dịch thật đã được ủy quyền.
+This adapter **runs in the Spring context** when the full app scans packages. It calls no payment provider, writes no database, and proves no real transaction authorization.
 
-### 7.3. Spring Boot application root
+### 7.3. Spring Boot Application Root
 
 ```java
 package com.acme.shop;
@@ -404,13 +404,13 @@ public class ShopApplication {
 }
 ```
 
-Với cấu hình component scan thông thường, Spring có thể tìm `DefaultPlaceOrder` và `DemoPaymentAdapter`, tạo một bean adapter phù hợp `PaymentGateway` và inject nó vào handler.
+With standard component scanning, Spring discovers `DefaultPlaceOrder` and `DemoPaymentAdapter`, creates a bean matching `PaymentGateway`, and injects it into the handler.
 
-**Kết quả wiring** là một quan hệ ở bean graph. Nó **không thay đổi** chiều type dependency đã có trong Java code.
+**Wiring outcome** is a bean-graph relationship. It **does not change** the type dependency direction already present in Java code.
 
-## 8. Cách suy luận chính xác qua từng dòng code
+## 8. Reasoning Precisely Line by Line
 
-Xét hai câu lệnh:
+Consider two statements:
 
 ```java
 // orders/internal/DefaultPlaceOrder.java
@@ -422,31 +422,31 @@ private final PaymentGateway payments;
 class DemoPaymentAdapter implements PaymentGateway { /* ... */ }
 ```
 
-Diễn giải đúng:
+Accurate interpretation:
 
-| Quan sát | Kết luận |
+| Observation | Conclusion |
 |---|---|
-| `PaymentGateway` thuộc `orders` | Handler của orders chỉ dùng type trong chính module |
-| `DemoPaymentAdapter implements PaymentGateway` | Payments có type dependency tới orders |
-| Spring chọn `DemoPaymentAdapter` cho injection point | Bean ở orders cần bean ở payments trong full context |
-| Chuyển adapter sang provider khác nhưng vẫn implement port | Module graph có thể giữ nguyên |
-| Đổi active profile khiến không còn adapter | Bean graph/context có thể lỗi trong khi `verify()` vẫn xanh |
+| `PaymentGateway` belongs to `orders` | Orders's handler uses only a type in its own module |
+| `DemoPaymentAdapter implements PaymentGateway` | Payments has a type dependency on orders |
+| Spring picks `DemoPaymentAdapter` for the injection point | Orders's bean needs payments's bean in the full context |
+| Swapping the adapter to another provider keeping the port | Module graph stays unchanged |
+| Switching active profiles so no adapter remains | Bean graph/context fails while `verify()` still passes |
 
-### 8.1. Dependency Inversion không làm các module hoàn toàn độc lập
+### 8.1. Dependency Inversion Does Not Make Modules Totally Independent
 
-Module payments vẫn phải biết và tuân thủ **port contract** của orders. Đổi chữ ký `PaymentGateway.authorize(...)` có thể buộc adapter sửa.
+The payments module still knows and obeys orders's **port contract**. Changing `PaymentGateway.authorize(...)`'s signature can force adapters to change.
 
-Điểm được cải thiện là **module use case không tham chiếu implementation adapter**, nên thay đổi kỹ thuật thanh toán có thể diễn ra mà không sửa `DefaultPlaceOrder` nếu contract giữ nguyên.
+What improves is that **the use-case module references no adapter implementation**, so payment technology can change without touching `DefaultPlaceOrder` as long as the contract holds.
 
-### 8.2. Runtime wiring không đồng nghĩa runtime business coupling được loại bỏ
+### 8.2. Decoupled Static Wiring Does Not Remove Runtime Business Coupling
 
-Mặc dù type dependency orders → payments không tồn tại, method `submit(...)` vẫn **đợi** `payments.authorize(...)` trả kết quả qua port, bởi đây là lời gọi đồng bộ.
+Even though no `orders → payments` type dependency exists, `submit(...)` still **waits** for `payments.authorize(...)` to return through the port, because it is a synchronous call.
 
-Nếu payment provider chậm hoặc lỗi, request đặt hàng vẫn có thể bị ảnh hưởng. **Dependency Inversion thay đổi hướng phụ thuộc mã nguồn, không tự chuyển một lời gọi đồng bộ thành bất đồng bộ.**
+If the payment provider is slow or fails, ordering requests are still affected. **Dependency Inversion changes source-code dependency direction; it does not turn synchronous calls into asynchronous ones.**
 
-## 9. Architecture test: kiểm chứng graph tĩnh mà không boot Spring context
+## 9. Architecture Test: Verifying the Static Graph Without Booting Spring Context
 
-Tại `src/test/java/com/acme/shop/ModuleArchitectureTests.java`:
+In `src/test/java/com/acme/shop/ModuleArchitectureTests.java`:
 
 ```java
 package com.acme.shop;
@@ -463,17 +463,17 @@ class ModuleArchitectureTests {
 }
 ```
 
-Với cấu trúc ở mục 6–7, kỳ vọng:
+With the structure in Sections 6–7, expectations are:
 
-- `payments → orders` là dependency cho phép vì payments thực hiện port public của orders.
-- Không có cạnh `orders → payments` từ handler trong ví dụ.
-- Không có dependency cycle giữa orders và payments.
-- Không có import vào implementation package của module khác.
-- Nếu audit tiêu thụ `orders::events`, dependency của audit cũng phải phù hợp metadata.
+- `payments → orders` is allowed because payments implements orders's public port.
+- No `orders → payments` edge comes from the example handler.
+- No dependency cycle exists between orders and payments.
+- No imports reach into another module's implementation package.
+- If audit consumes `orders::events`, audit's dependencies also obey metadata.
 
-`ApplicationModules.verify()` thông thường kiểm tra **no cycles**, **encapsulation/internal API** và **`allowedDependencies`** theo mô hình Spring Modulith. Nó **không** chạy `PaymentGateway.authorize(...)` hoặc thực hiện constructor injection trong Spring context.
+`ApplicationModules.verify()` normally checks **no cycles**, **encapsulation/internal API**, and **`allowedDependencies`** under the Spring Modulith model. It **never** runs `PaymentGateway.authorize(...)` or performs constructor injection in a Spring context.
 
-### 9.1. Kiểm tra mô hình chứa đủ module
+### 9.1. Confirm the Model Contains All Expected Modules
 
 ```java
 package com.acme.shop;
@@ -497,13 +497,13 @@ class ModuleDiscoveryTests {
 }
 ```
 
-Nếu bạn chỉ triển khai orders/payments và chưa tạo audit, bỏ assertion audit. Với module detection/naming tùy biến, sửa test theo mô hình thực tế.
+If you only implemented orders/payments without creating audit yet, omit the audit assertion. With custom module detection/naming, align the test with your actual model.
 
-**Một test `verify()` xanh trên model thiếu module cần kiểm tra không phải bằng chứng đầy đủ về ranh giới.**
+**A green `verify()` on a model missing modules meant to be checked is incomplete boundary evidence.**
 
-## 10. @ApplicationModuleTest STANDALONE: module hợp lệ nhưng có thể thiếu bean
+## 10. @ApplicationModuleTest STANDALONE: Valid Module, Missing Bean Possible
 
-Đặt test tại `com.acme.shop.orders`:
+Place the test in `com.acme.shop.orders`:
 
 ```java
 package com.acme.shop.orders;
@@ -589,51 +589,51 @@ class OrdersModuleTests {
 }
 ```
 
-### 10.1. Vì sao cần @MockitoBean dù không có module edge orders → payments?
+### 10.1. Why Is @MockitoBean Needed Despite Having No orders → payments Module Edge?
 
-`@ApplicationModuleTest` ở `STANDALONE` chỉ đưa **module orders** vào phạm vi kiểm thử theo cơ chế Spring Modulith Test. Adapter `DemoPaymentAdapter` thuộc **payments**, nên không được nạp chỉ vì nó implement interface `PaymentGateway` của orders.
+`@ApplicationModuleTest` in `STANDALONE` includes only **the orders module** in test scope per Spring Modulith Test. `DemoPaymentAdapter` belongs to **payments**, so it is not loaded merely because it implements orders's `PaymentGateway` interface.
 
-Trong orders có injection point `PaymentGateway` nhưng **không có bean implementation** được tạo trong phạm vi đó. `@MockitoBean` cung cấp một mock Spring bean cho port:
+Inside orders there is a `PaymentGateway` injection point, yet **no implementation bean** exists within that scope. `@MockitoBean` supplies a mock Spring bean for the port:
 
-- Giải quyết yêu cầu bean của `DefaultPlaceOrder`.
-- Giữ test tập trung vào behavior orders.
-- Không cần import `payments.internal.DemoPaymentAdapter`.
-- Không tạo static dependency orders → payments.
-- Không tuyên bố adapter production thật đã hoạt động.
+- Satisfies `DefaultPlaceOrder`'s bean requirement.
+- Keeps the test focused on orders's behavior.
+- Avoids importing `payments.internal.DemoPaymentAdapter`.
+- Introduces no static `orders → payments` dependency.
+- Makes no claim that the real production adapter works.
 
-Nếu bỏ mock mà không có bean/test config thay thế, **module test có thể thất bại khi tạo context** dù `ApplicationModules.verify()` đã đạt. Đây không phải mâu thuẫn.
+If you omit the mock without a replacement bean or test config, **the module test fails at context creation** even though `ApplicationModules.verify()` passed. There is no contradiction here.
 
-### 10.2. Chú ý phiên bản mock annotation
+### 10.2. Mock Annotation Version Note
 
-`@MockitoBean` từ `org.springframework.test.context.bean.override.mockito` được Spring Framework hỗ trợ từ 6.2. Với Spring Boot cũ có thể dùng `@MockBean`. Chọn theo phiên bản dependency thực tế và **không** đăng ký cả hai cho một bean chỉ để sửa lỗi import.
+`@MockitoBean` from `org.springframework.test.context.bean.override.mockito` is supported from Spring Framework 6.2. Older Spring Boot versions may use `@MockBean`. Pick based on your project's dependency version and **never** register both on one bean just to fix import errors.
 
-`@Mock` thuần Mockito không tự đăng ký Spring bean trong `@ApplicationModuleTest`.
+Plain Mockito `@Mock` does not auto-register a Spring bean in `@ApplicationModuleTest`.
 
-### 10.3. Kết luận đúng từ test này
+### 10.3. Right Conclusion from This Test
 
-Test chứng minh: với phản hồi port được giả lập, use case orders kiểm tra input, gọi port, phát hoặc không phát event đúng assertion.
+The test proves: given simulated port responses, orders's use case validates inputs, calls the port, and emits or suppresses events per assertions.
 
-Nó **không** chứng minh:
+It **does not** prove:
 
-- `payments.DemoPaymentAdapter` đang được Spring inject trong full application.
-- Thanh toán thật xảy ra.
-- Database đã commit.
-- Consumer downstream đã xử lý `OrderSubmitted`.
-- Module graph hợp lệ nếu chưa chạy architecture test độc lập.
+- `payments.DemoPaymentAdapter` is wired by Spring in the full app.
+- Real payments happen.
+- Databases committed.
+- Downstream consumers processed `OrderSubmitted`.
+- The module graph is valid unless architecture tests ran independently.
 
-## 11. DIRECT_DEPENDENCIES không có nghĩa “nạp mọi implementation được inject”
+## 11. DIRECT_DEPENDENCIES Does Not Mean "Load Every Injected Implementation"
 
-Đây là ngộ nhận đặc biệt quan trọng với mô hình Dependency Inversion.
+This misconception is especially critical under Dependency Inversion.
 
-`@ApplicationModuleTest` có ba bootstrap mode chính:
+`@ApplicationModuleTest` has three main bootstrap modes:
 
-| Mode | Module nằm trong context | Điều cần chú ý |
+| Mode | Modules in Context | Key Watchpoint |
 |---|---|---|
-| `STANDALONE` | Module đang test | Thường cần mock/fake port được implement ngoài module |
-| `DIRECT_DEPENDENCIES` | Module đang test và module nó **phụ thuộc trực tiếp** | Không tự bao gồm module chỉ có cạnh đi vào module đang test |
-| `ALL_DEPENDENCIES` | Module đang test và dependencies bắc cầu | Không tự nạp mọi module tiêu thụ API của module đang test |
+| `STANDALONE` | Module under test | Often needs mocks/fakes for ports implemented outside the module |
+| `DIRECT_DEPENDENCIES` | Module under test and modules it **directly depends on** | Does not automatically include modules that only have edges pointing *into* the tested module |
+| `ALL_DEPENDENCIES` | Module under test and transitive dependencies | Does not automatically load every module consuming the tested module's API |
 
-Ở ví dụ port–adapter:
+In our port–adapter example:
 
 ```text
 Static module graph:
@@ -643,9 +643,9 @@ Runtime bean wiring in full application:
   DefaultPlaceOrder -> DemoPaymentAdapter
 ```
 
-Vì `orders` **không có outgoing module dependency tới payments**, mở rộng `OrdersModuleTests` sang `DIRECT_DEPENDENCIES` hay `ALL_DEPENDENCIES` **không tự làm payments trở thành dependency của orders**.
+Because `orders` **has no outgoing module dependency to payments**, widening `OrdersModuleTests` to `DIRECT_DEPENDENCIES` or `ALL_DEPENDENCIES` **does not turn payments into a dependency of orders**.
 
-### 11.1. Ví dụ chọn mode không đúng để sửa Missing Bean
+### 11.1. Example of Picking the Wrong Mode to Fix Missing Beans
 
 ```java
 package com.acme.shop.orders;
@@ -653,8 +653,8 @@ package com.acme.shop.orders;
 import org.springframework.modulith.test.ApplicationModuleTest;
 import org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode;
 
-// Không có @MockitoBean hoặc fake PaymentGateway.
-// Với cấu trúc port–adapter đang xét, test có thể thiếu bean.
+// No @MockitoBean or fake PaymentGateway.
+// Under this port-adapter structure, the test may fail with a missing bean.
 @ApplicationModuleTest(
     mode = BootstrapMode.DIRECT_DEPENDENCIES
 )
@@ -663,24 +663,24 @@ class OrdersDependencyModeDemoTests {
 }
 ```
 
-Chọn mode này không làm một **incoming dependency `payments → orders`** biến thành **outgoing dependency `orders → payments`**.
+Selecting this mode does not turn an **incoming dependency `payments → orders`** into an **outgoing dependency `orders → payments`**.
 
-Cách xử lý:
+How to handle it:
 
-1. Với test hành vi cô lập, dùng `@MockitoBean PaymentGateway` hoặc fake test-only.
-2. Với test tích hợp adapter thật, dùng **full application context** hoặc một test configuration/import có chủ đích phù hợp quyền truy cập và scope.
-3. Không thêm static import `payments.internal.DemoPaymentAdapter` vào production orders chỉ để `DIRECT_DEPENDENCIES` nạp adapter.
-4. Nếu muốn chọn mô hình `orders → payments` thay vì Dependency Inversion, đó là **quyết định kiến trúc khác**, không phải cách chữa tạm một test.
+1. For isolated behavioral tests, use `@MockitoBean PaymentGateway` or a test-only fake.
+2. For real adapter integration tests, use a **full application context** or an intentional test configuration/import aligned with access rights and scope.
+3. Never add a static import of `payments.internal.DemoPaymentAdapter` in production orders just so `DIRECT_DEPENDENCIES` loads the adapter.
+4. Choosing `orders → payments` instead of Dependency Inversion is a **different architectural decision**, not a quick fix for a test.
 
-### 11.2. Khi DIRECT_DEPENDENCIES có ích?
+### 11.2. When Does DIRECT_DEPENDENCIES Help?
 
-Ở tình huống A, orders inject interface `payments.PaymentProcessor` do payments sở hữu. Khi đó static edge `orders → payments` có thật, nên `DIRECT_DEPENDENCIES` của orders có cơ sở để nạp payments.
+In Scenario A, orders injects `payments.PaymentProcessor` owned by payments. There a real static edge `orders → payments` exists, giving `DIRECT_DEPENDENCIES` on orders a reason to load payments.
 
-**Quy tắc:** Bootstrap mode dựa trên module dependency model, không suy từ **“bean runtime có thể do module nào cung cấp”**.
+**Rule:** Bootstrap modes follow the module dependency model, not **"which module might supply a bean at runtime."**
 
-## 12. Full-context test: chứng minh Spring nối port vào adapter thật
+## 12. Full-Context Test: Proving Spring Wires Ports to Real Adapters
 
-Sau khi architecture test đạt, cần thêm một kiểm tra runtime nếu contract yêu cầu adapter hiện diện trong ứng dụng thực.
+Once the architecture test passes, add a runtime check if the contract requires the adapter to exist in the live application.
 
 File `src/test/java/com/acme/shop/RealWiringTests.java`:
 
@@ -715,28 +715,28 @@ class RealWiringTests {
 }
 ```
 
-Với demo adapter ở mục 7:
+With Section 7's demo adapter:
 
-- Full context có thể tạo `DemoPaymentAdapter`.
-- Spring có một candidate `PaymentGateway`, inject nó vào `DefaultPlaceOrder`.
-- `submit(...)` chạy được với adapter demo.
-- Module dependency **payments → orders** vẫn giữ nguyên.
+- Full context instantiates `DemoPaymentAdapter`.
+- Spring finds one `PaymentGateway` candidate and injects it into `DefaultPlaceOrder`.
+- `submit(...)` runs against the demo adapter.
+- Module dependency **payments → orders** stays intact.
 
-### 12.1. Giới hạn của wiring test
+### 12.1. Limits of the Wiring Test
 
-Test này không thực hiện giao dịch thanh toán thật. Nó chưa chứng minh behavior với các profile khác, credential, network failure, database hoặc timeout. Để chứng minh provider thật, phải thay adapter demo bằng integration test phù hợp với port và dependency sản xuất.
+This test performs no real payment transaction. It does not prove behavior under other profiles, credentials, network failures, databases, or timeouts. To verify a real provider, replace the demo adapter with integration tests fitting production ports and dependencies.
 
-### 12.2. Nếu có nhiều adapter PaymentGateway
+### 12.2. When Multiple PaymentGateway Adapters Exist
 
-Ví dụ dự án đăng ký `StripePaymentAdapter` và `MockPaymentAdapter` cùng lúc, Spring có thể báo nhiều candidate cho một injection point.
+If a project registers `StripePaymentAdapter` and `MockPaymentAdapter` simultaneously, Spring may find multiple candidates for one injection point.
 
-Cách giải quyết runtime có thể gồm `@Primary`, `@Qualifier`, profile hoặc conditional bean registration — nhưng **không có cách nào trong số đó tự thay đổi chiều module type dependency**.
+Runtime resolutions include `@Primary`, `@Qualifier`, profiles, or conditional bean registration—yet **none of those alters module type dependency direction**.
 
-Mọi adapter vẫn phải tuân thủ public API và dependency policy của Spring Modulith.
+Every adapter must still obey Spring Modulith public APIs and dependency policies.
 
-## 13. Event: giao tiếp runtime không phải bean injection từ producer đến consumer
+## 13. Events: Runtime Communication Is Not Bean Injection from Producer to Consumer
 
-Thêm module `audit` ghi nhận event `OrderSubmitted`.
+Add an `audit` module recording `OrderSubmitted` events.
 
 File `audit/package-info.java`:
 
@@ -759,7 +759,7 @@ public interface AuditQueries {
 }
 ```
 
-Implementation in-memory tại `audit/internal/AuditProjection.java`:
+In-memory implementation at `audit/internal/AuditProjection.java`:
 
 ```java
 package com.acme.shop.audit.internal;
@@ -787,7 +787,7 @@ class AuditProjection implements AuditQueries {
 }
 ```
 
-Listener tại `audit/internal/OnOrderSubmitted.java`:
+Listener at `audit/internal/OnOrderSubmitted.java`:
 
 ```java
 package com.acme.shop.audit.internal;
@@ -812,12 +812,12 @@ class OnOrderSubmitted {
 }
 ```
 
-### 13.1. Phân loại hai cạnh trong ví dụ audit
+### 13.1. Classifying Both Edges in the audit Example
 
-1. `audit.internal.OnOrderSubmitted` có signature nhận `orders.events.OrderSubmitted`, vì vậy type graph có cạnh **audit → orders::events**.
-2. `OnOrderSubmitted` inject `AuditProjection`, tạo **bean dependency bên trong audit**.
-3. `DefaultPlaceOrder` của orders publish `OrderSubmitted` qua `ApplicationEventPublisher`, nhưng **không inject bean audit listener**.
-4. Trong full Spring context, event được dispatch từ orders tới audit listener theo cấu hình Spring Events. Đây là **runtime event delivery**, không phải một constructor injection edge orders → audit.
+1. `audit.internal.OnOrderSubmitted` takes `orders.events.OrderSubmitted` in its signature, so the type graph has edge **audit → orders::events**.
+2. `OnOrderSubmitted` injects `AuditProjection`, creating an **internal bean dependency inside audit**.
+3. Orders's `DefaultPlaceOrder` emits `OrderSubmitted` via `ApplicationEventPublisher`, yet **injects no audit listener bean**.
+4. In the full Spring context, events dispatch from orders to audit's listener per Spring Events configuration. That is **runtime event delivery**, not an `orders → audit` constructor injection edge.
 
 ```mermaid
 flowchart LR
@@ -830,9 +830,9 @@ flowchart LR
     end
 ```
 
-Không nên đồng nhất mũi tên sự kiện runtime với mũi tên module dependency.
+Never equate runtime event arrows with module dependency arrows.
 
-### 13.2. Consumer module test không cần producer bean
+### 13.2. Consumer Module Tests Need No Producer Bean
 
 ```java
 package com.acme.shop.audit;
@@ -866,13 +866,13 @@ class AuditModuleTests {
 }
 ```
 
-Ở ví dụ dùng `@EventListener` và Spring multicaster đồng bộ mặc định, test có thể kiểm tra projection ngay sau `publishEvent`.
+In this example using `@EventListener` and Spring's default synchronous multicaster, tests can inspect the projection immediately after `publishEvent`.
 
-Test này chứng minh **consumer behavior** với event đầu vào, nhưng không chứng minh provider payment thật đã được gọi, orders đã commit hoặc database audit đã lưu bền vững.
+This test proves **consumer behavior** for incoming events, not that real payments executed, orders committed, or an audit database persisted durably.
 
-## 14. Một cycle module có thể tồn tại mà không có bean cycle
+## 14. A Module Cycle Can Exist Without a Bean Cycle
 
-Lấy một ví dụ **độc lập** với ứng dụng port–adapter ở trên. Hai module có các records thuần Java.
+Take an example **independent** of the port–adapter app above. Two modules hold plain Java records.
 
 ```java
 // orders/OrderKey.java
@@ -901,10 +901,10 @@ import com.acme.shop.billing.PaymentReceipt;
 record ReceiptView(PaymentReceipt receipt) {}
 ```
 
-Quan hệ:
+Relationships:
 
-- `billing.PaymentReceipt` dùng `orders.OrderKey`: **billing → orders**.
-- `orders.internal.ReceiptView` dùng `billing.PaymentReceipt`: **orders → billing**.
+- `billing.PaymentReceipt` uses `orders.OrderKey`: **billing → orders**.
+- `orders.internal.ReceiptView` uses `billing.PaymentReceipt`: **orders → billing**.
 
 ```mermaid
 flowchart LR
@@ -912,15 +912,15 @@ flowchart LR
     Billing --> Orders
 ```
 
-**Không class nào trong ba class cần là Spring bean**. Tuy vậy `ApplicationModules.verify()` phải phát hiện module dependency cycle nếu mô hình mặc định nhận diện đúng hai module và references được phân tích.
+**None of these three classes need be Spring beans.** Yet `ApplicationModules.verify()` must catch a module dependency cycle if default detection recognizes both modules and analyzes references.
 
-Một `@SpringBootTest` có thể khởi động thành công vì không có circular constructor injection nào từ ba records này.
+An `@SpringBootTest` can boot cleanly because these three records create zero circular constructor injection.
 
-**Bài học:** Không được kết luận “không có module cycle” chỉ vì context load xanh. Và việc tất cả referenced types là `public` không hợp thức hóa vòng module.
+**Lesson:** Never conclude "there are no module cycles" just because context loading is green. And making all referenced types `public` does not legalize a module cycle.
 
-## 15. Một bean cycle có thể tồn tại mà module graph không có cycle
+## 15. A Bean Cycle Can Exist While the Module Graph Is Acyclic
 
-Quay về mô hình port `PaymentGateway` thuộc orders. Giả sử ta thêm một **public port query** do orders sở hữu:
+Returning to orders's `PaymentGateway` port model, suppose we add a **public query port** owned by orders:
 
 ```java
 package com.acme.shop.orders;
@@ -930,7 +930,7 @@ public interface OrderStatus {
 }
 ```
 
-Một bean mới của orders cần `PaymentGateway`:
+A new bean in orders needs `PaymentGateway`:
 
 ```java
 package com.acme.shop.orders.internal;
@@ -955,7 +955,7 @@ class StatusService implements OrderStatus {
 }
 ```
 
-Giả sử **thay** `DemoPaymentAdapter` bằng adapter mới thuộc payments:
+Suppose we **replace** `DemoPaymentAdapter` with a new payments adapter:
 
 ```java
 package com.acme.shop.payments.internal;
@@ -982,7 +982,7 @@ class CircularPaymentAdapter implements PaymentGateway {
 }
 ```
 
-**Đây là thí nghiệm tạo lỗi, không để cùng lúc cả hai adapter.** Với một candidate PaymentGateway là `CircularPaymentAdapter`, chu trình constructor injection xuất hiện:
+**This is a fault-injection experiment; do not keep both adapters active together.** With `CircularPaymentAdapter` as the sole `PaymentGateway` candidate, a constructor injection cycle arises:
 
 ```text
 StatusService bean
@@ -990,91 +990,91 @@ StatusService bean
         -> OrderStatus bean (StatusService)
 ```
 
-Spring Boot có thể không tạo được context vì circular bean reference trong constructor chain. Nhưng static type graph chỉ gồm:
+Spring Boot may fail to create the context due to a circular bean reference in the constructor chain. Yet the static type graph has only:
 
 ```text
 payments -> orders
 
-# StatusService dùng PaymentGateway và OrderStatus,
-# cả hai interface đều thuộc orders.
-# Không có static type reference orders -> payments.
+# StatusService uses PaymentGateway and OrderStatus,
+# both interfaces belong to orders.
+# No static type reference orders -> payments exists.
 ```
 
-Vì vậy **module graph không có orders ↔ payments cycle**, và `ApplicationModules.verify()` có thể đạt trong khi `@SpringBootTest` thất bại do bean cycle.
+Thus **the module graph has no `orders ↔ payments` cycle**, and `ApplicationModules.verify()` can pass while `@SpringBootTest` fails from the bean cycle.
 
-### 15.1. Vì sao không dùng @Lazy để coi như đã sửa kiến trúc?
+### 15.1. Why Not Use @Lazy and Pretend Architecture Is Fixed?
 
-`@Lazy` hoặc provider injection có thể trì hoãn tạo bean trong một số trường hợp, nhưng không đảm bảo bỏ được logic runtime loop hoặc tạo ra thiết kế đúng. Nếu `authorize(...)` gọi `ready()`, và `ready()` gọi lại `authorize(...)`, ứng dụng còn có nguy cơ vòng gọi runtime.
+`@Lazy` or provider injection can defer bean instantiation in some cases, yet neither eliminates runtime call loops nor produces a clean design. If `authorize(...)` calls `ready()` and `ready()` calls `authorize(...)`, the app still risks infinite runtime recursion.
 
-Cần xem lại trách nhiệm của port/provider, loại bỏ yêu cầu phụ thuộc vòng thật sự và test luồng xử lý.
+Revisit port/provider responsibilities, eliminate genuine cyclic dependencies, and test the execution flow.
 
-### 15.2. Không thêm module edge để giải quyết bean cycle
+### 15.2. Never Add a Module Edge to Solve a Bean Cycle
 
-Thêm `orders → payments` bằng cách cho orders import implementation adapter là cách sửa sai: nó làm tăng type coupling và có thể tạo **module cycle** mới, trong khi constructor-injection cycle vẫn không được giải quyết.
+Adding `orders → payments` by making orders import an adapter implementation is the wrong fix: it raises type coupling and risks creating a new **module cycle**, while leaving constructor-injection cycles unresolved.
 
-**Sửa bean graph tại đúng tầng**, không làm hỏng module graph để che lỗi context.
+**Fix the bean graph at its own layer** rather than breaking the module graph to mask context errors.
 
-## 16. Hai đồ thị thay đổi theo những nguyên nhân khác nhau
+## 16. The Two Graphs Change for Different Reasons
 
-| Thay đổi | Module graph có thể đổi? | Bean graph có thể đổi? |
+| Change | Can Module Graph Change? | Can Bean Graph Change? |
 |---|---|---|
-| Import/type reference tới module mới trong production | Có | Chưa chắc |
-| Đổi `implements` từ port A sang port B thuộc module khác | Có | Có thể |
-| Bật/tắt `@Profile` của adapter hiện có | Thường không | Có |
-| Thêm `@Primary` cho một bean | Thường không | Có, thay candidate được chọn |
-| Thêm `@Qualifier` tại injection point | Có thể thêm type/annotation reference, nhưng không tự đổi module ownership | Có, thay cách resolve |
-| Thay `@MockitoBean` trong bài test | Không sửa production graph | Có, trong test context |
-| Chuyển test từ STANDALONE sang DIRECT_DEPENDENCIES | Không | Có, thay tập bean đang nạp |
-| Thay synchronous method call bằng event type của module khác | Có thể đổi chiều type dependency | Thay runtime interaction, không nhất thiết thêm injection |
-| Đổi implementation adapter mà giữ port | Có thể giữ nguyên nếu ownership/type references không đổi | Có thể đổi bean/provider |
-| Thêm Spring `@Bean` trong auto-configuration | Phụ thuộc type references được thêm trong code | Thường có, nếu điều kiện kích hoạt |
+| Import/type reference to a new module in production | Yes | Not necessarily |
+| Switching `implements` from port A to port B in another module | Yes | Potentially |
+| Toggling `@Profile` on an existing adapter | Usually no | Yes |
+| Adding `@Primary` to a bean | Usually no | Yes, changes selected candidate |
+| Adding `@Qualifier` at injection point | May add type/annotation reference, does not alter module ownership | Yes, changes resolution |
+| Swapping `@MockitoBean` in a test | Leaves production graph unchanged | Yes, inside test context |
+| Switching test from STANDALONE to DIRECT_DEPENDENCIES | No | Yes, changes loaded bean set |
+| Replacing synchronous method call with another module's event type | Can flip type dependency direction | Changes runtime interaction without necessarily adding injection |
+| Swapping adapter implementation while keeping port | Stays unchanged if ownership/type references stay fixed | Changes wired bean/provider |
+| Adding a Spring `@Bean` in auto-configuration | Depends on code type references added | Usually yes if conditions match |
 
-**Kết luận:** Một sự thay đổi chỉ có ở bean configuration có thể làm runtime fail mà architecture test vẫn xanh. Một tham chiếu DTO mới có thể tạo module edge/cycle dù Spring wiring vẫn xanh.
+**Conclusion:** a change strictly in bean configuration can break runtime while architecture tests pass. A new DTO reference can introduce a module edge/cycle while Spring wiring stays green.
 
-## 17. Trường hợp Bean wiring không có candidate hoặc có nhiều candidate
+## 17. Bean Wiring Cases: Missing Candidates or Too Many Candidates
 
-Khi test gặp lỗi, cần phân loại trước khi sửa.
+When a test fails, classify the error before editing code.
 
-### 17.1. Không có PaymentGateway bean
+### 17.1. Missing PaymentGateway Bean
 
-Trong `OrdersModuleTests` STANDALONE:
+In `STANDALONE` `OrdersModuleTests`:
 
 ```text
-DefaultPlaceOrder cần PaymentGateway
-PaymentGateway là interface trong orders
-Implementation thực tế thuộc payments, không được nạp
-=> Spring thiếu bean ứng viên
+DefaultPlaceOrder needs PaymentGateway
+PaymentGateway is an interface in orders
+Real implementation lives in payments, which is not loaded
+=> Spring lacks a candidate bean
 ```
 
-**Cách sửa phù hợp:** `@MockitoBean PaymentGateway` hoặc `@TestConfiguration` cung cấp fake theo mục tiêu test. Không thêm import payments internal vào orders production.
+**Right fix:** `@MockitoBean PaymentGateway` or `@TestConfiguration` supplying a fake matching the test goal. Never add `payments.internal` imports to production orders.
 
-### 17.2. Nhiều PaymentGateway beans
+### 17.2. Multiple PaymentGateway Beans
 
-Trong full context:
+In a full context:
 
 ```text
 StripeAdapter implements PaymentGateway
 SandboxAdapter implements PaymentGateway
-=> Có thể nhiều ứng viên cho một injection point
+=> Multiple candidates for one injection point
 ```
 
-**Cách sửa:** chọn bean rõ bằng profile/condition/qualifier hoặc cấu hình `@Primary` có chủ đích, kiểm tra behavior theo profile thực. Không nới `allowedDependencies` vì đây không phải lỗi module policy.
+**Fix:** disambiguate beans explicitly via profiles, conditions, qualifiers, or intentional `@Primary`, and test under real profiles. Never widen `allowedDependencies` since this is not a module policy error.
 
-### 17.3. Constructor dependency cycle
+### 17.3. Constructor Dependency Cycle
 
-Spring có thể nêu tên bean nằm trong vòng constructor injection. Cần vẽ cạnh **bean X → bean Y** từ từng constructor được tạo và xem việc tách trách nhiệm có loại bỏ chu trình không.
+Spring typically names the beans in the constructor injection cycle. Draw **bean X → bean Y** edges from each constructor and check whether splitting responsibilities eliminates the loop.
 
-Không tự kết luận **module graph** cũng có cycle. Hãy chạy architecture test độc lập và phân tích cả hai.
+Do not assume **the module graph** also has a cycle. Run architecture tests independently and analyze both.
 
-### 17.4. Vi phạm module API
+### 17.4. Module API Violation
 
-Nếu `ApplicationModules.verify()` báo `orders` tham chiếu `payments.internal.*`, đây là **lỗi architecture**, ngay cả khi `@SpringBootTest` có thể khởi động và inject bình thường.
+If `ApplicationModules.verify()` reports `orders` references `payments.internal.*`, that is an **architectural error**, even when `@SpringBootTest` boots and injects cleanly.
 
-Cách sửa: dùng public API, đảo chiều phụ thuộc bằng port, hoặc tái thiết kế ownership; không tạo thêm mock để che static dependency.
+Fix: use public APIs, invert dependencies with ports, or redesign ownership; never add mocks to cover static dependencies.
 
-## 18. ObjectProvider, @Lazy và event không có nghĩa loại bỏ dependency
+## 18. ObjectProvider, @Lazy, and Events Do Not Erase Dependencies
 
-Ba kỹ thuật này dễ dẫn tới kết luận quá mức.
+These three techniques easily invite overbroad conclusions.
 
 ### 18.1. ObjectProvider<T>
 
@@ -1101,336 +1101,336 @@ class DeferredPaymentLookup {
 }
 ```
 
-Đoạn code vẫn có dependency **type tới `PaymentGateway`**, nhưng type này do orders sở hữu, nên không tạo orders → payments. Ở runtime, provider có thể trì hoãn việc resolve bean cho đến lúc gọi `getIfAvailable()`. Vì vậy không nên coi “constructor có `ObjectProvider`” là bằng chứng provider đích đã được tạo ngay lúc bootstrap.
+This code still holds a **type dependency on `PaymentGateway`**, yet that type belongs to orders, so no `orders → payments` edge forms. At runtime, the provider defers bean lookup until `getIfAvailable()`. Thus never treat "constructor takes `ObjectProvider`" as proof that a target bean exists at bootstrap.
 
-Nếu `PaymentGateway` thuộc payments trong một phương án thiết kế khác, dùng `ObjectProvider<PaymentGateway>` **vẫn tạo static type reference** orders → payments. Nó không làm biến mất module dependency.
+If `PaymentGateway` belonged to payments in another design, `ObjectProvider<PaymentGateway>` **would still create a static type reference** `orders → payments`. It does not erase module dependencies.
 
 ### 18.2. @Lazy
 
-`@Lazy` có thể ảnh hưởng thời điểm bean/proxy được tạo nhưng không làm compiler quên type ở injection point. Nó không phải phương pháp sửa dependency policy.
+`@Lazy` affects when beans/proxies instantiate, not whether the compiler sees the type at the injection point. It is not a way to bypass dependency policies.
 
 ### 18.3. ApplicationEventPublisher
 
-`ApplicationEventPublisher` cho phép producer phát event mà không inject trực tiếp consumer bean. Nhưng listener ở module khác thường **tham chiếu event type** của producer, nên module dependency vẫn có thể tồn tại theo chiều **consumer → event owner**.
+`ApplicationEventPublisher` lets producers publish events without injecting consumer beans directly. Yet listeners in other modules typically **reference the producer's event type**, so a module dependency still exists in the direction **consumer → event owner**.
 
-Tách **dependency tĩnh**, **wiring**, và **event dispatch** trước khi gọi một quan hệ là “loose coupling”.
+Separate **static dependencies**, **wiring**, and **event dispatch** before labeling a relationship "loose coupling."
 
-## 19. Kiểm thử cả hai đồ thị bằng các phép thử âm tính khác nhau
+## 19. Testing Both Graphs with Distinct Negative Tests
 
-Một bộ test đáng tin phải chứng minh phép kiểm tra thực sự nhạy với **đúng loại lỗi**.
+A trustworthy test suite proves each check catches **the right class of bug**.
 
-### 19.1. Thử âm tính architecture
+### 19.1. Architecture Negative Test
 
-Trên nhánh thử nghiệm, thêm field production vào orders:
+On a test branch, add a production field to orders:
 
 ```java
-// CỐ TÌNH VI PHẠM — chỉ dùng ở nhánh thử.
+// INTENTIONAL VIOLATION — test branch only.
 private com.acme.shop.payments.internal.SomePaymentRepository repo;
 ```
 
-Giả định `SomePaymentRepository` là Java `public` tồn tại trong payments internal để ví dụ biên dịch. Đây là tham chiếu type thực sự tới implementation module khác.
+Assume `SomePaymentRepository` is a Java `public` interface in payments internal so it compiles. This is a genuine type reference to another module's implementation.
 
-Kỳ vọng:
+Expectations:
 
-1. Java có thể compile.
-2. `ApplicationModules.verify()` báo vi phạm public/internal boundary.
-3. `@SpringBootTest` vẫn có thể thành công nếu field không được inject hoặc tạo bean dependency tương ứng.
-4. Gỡ field, dùng `orders.PaymentGateway`, rồi xác nhận architecture test đạt.
+1. Java compiles.
+2. `ApplicationModules.verify()` reports a public/internal boundary violation.
+3. `@SpringBootTest` may still succeed if the field isn't injected or causes no bean failure.
+4. Remove the field, use `orders.PaymentGateway`, and verify the architecture test passes.
 
-**Không chỉ thêm import thừa** vì có thể không tạo bytecode dependency mà bộ phân tích nhận diện. Không giữ code cố tình sai trên main branch.
+**Do not add only an unused import**, as it may leave no bytecode dependency for the analyzer. Keep intentional violations off the main branch.
 
-### 19.2. Thử âm tính runtime wiring
+### 19.2. Runtime Wiring Negative Test
 
-Trên nhánh thử nghiệm:
+On a test branch:
 
-1. Bỏ `DemoPaymentAdapter` khỏi Spring component scan hoặc chỉ kích hoạt nó ở profile không được test dùng.
-2. Giữ source port–adapter và module metadata không đổi.
-3. Chạy `ModuleArchitectureTests`: có thể vẫn đạt.
-4. Chạy `RealWiringTests`: context phải thất bại nếu không còn candidate `PaymentGateway`.
-5. Khôi phục cấu hình provider đúng và chạy lại.
+1. Exclude `DemoPaymentAdapter` from Spring component scanning or restrict it to a profile inactive in tests.
+2. Leave port–adapter sources and module metadata unchanged.
+3. Run `ModuleArchitectureTests`: still passes.
+4. Run `RealWiringTests`: context fails without a `PaymentGateway` candidate.
+5. Restore valid provider config and re-run.
 
-Điều này chứng minh **architecture verification không thay Spring bean wiring verification**.
+This proves **architecture verification does not replace Spring bean wiring verification**.
 
-### 19.3. Thử âm tính bean cycle
+### 19.3. Bean Cycle Negative Test
 
-Thay adapter demo bằng `CircularPaymentAdapter` và thêm `StatusService` ở mục 15:
+Swap the demo adapter for `CircularPaymentAdapter` and add `StatusService` from Section 15:
 
-- `verify()` có thể đạt vì chỉ có module edge payments → orders.
-- Full-context bootstrap thất bại vì circular constructor injection.
-- Xóa vòng Bean DI, không nới module dependency.
+- `verify()` passes because only module edge `payments → orders` exists.
+- Full-context bootstrap fails due to circular constructor injection.
+- Remove the bean DI cycle without widening module dependencies.
 
-### 19.4. Thử âm tính module cycle không có bean cycle
+### 19.4. Module Cycle Without Bean Cycle Negative Test
 
-Dùng records ở mục 14 để tạo orders ↔ billing:
+Use the records from Section 14 to create `orders ↔ billing`:
 
-- Architecture test phải đỏ.
-- Context test không nhất thiết thất bại, vì không có bean cycle.
-- Sửa type ownership/dependency, không chỉnh Spring `@Lazy` hay `@Primary`.
+- Architecture test must fail.
+- Context test does not necessarily fail, since there is no bean cycle.
+- Fix type ownership/dependencies rather than tweaking Spring `@Lazy` or `@Primary`.
 
-## 20. Ma trận kiểm chứng tối thiểu
+## 20. Minimal Verification Matrix
 
-| Kiểm chứng | Test/công cụ | Phát hiện | Không chứng minh |
+| Verification | Test / Tool | Catches | Does Not Prove |
 |---|---|---|---|
-| Module discovery | `ApplicationModules.getModuleByName(...)` | Những module mong đợi được nhận diện | Bean wiring đúng |
-| Module graph | `ApplicationModules.verify()` | Cycle/type dependency/internal API/allowedDependencies theo model | Active-profile bean creation |
-| Orders isolated behavior | `@ApplicationModuleTest` + `@MockitoBean PaymentGateway` | Logic orders với port mock | Adapter payments thật được tạo |
-| Full app wiring | `@SpringBootTest` | Bean port được resolve trong context được kiểm tra | Mọi profile hoặc external payment thành công |
-| Bean constructor-cycle | Context bootstrap test | Context không tạo được vì circular references | Module graph nhất thiết có cycle |
-| Event producer | `PublishedEvents` | Type/count/payload event orders đã publish | Audit đã xử lý |
-| Event consumer | `AuditModuleTests` | Listener audit xử lý input event trong test context | Database đã commit |
-| Database/transaction | Integration test với DB thật/Testcontainers | Ghi/đọc sau commit, constraint, idempotency | Tất cả execution paths nếu chưa test |
-| End-to-end | System/API tests | Luồng qua app theo môi trường test | Rule dependency nếu không chạy verify |
+| Module discovery | `ApplicationModules.getModuleByName(...)` | Expected modules detected | Right bean wiring |
+| Module graph | `ApplicationModules.verify()` | Cycles/type deps/internal APIs/`allowedDependencies` per model | Active-profile bean creation |
+| Orders isolated behavior | `@ApplicationModuleTest` + `@MockitoBean PaymentGateway` | Orders logic with mocked port | Real payments adapter instantiated |
+| Full app wiring | `@SpringBootTest` | Port bean resolves in checked context | All profiles or external payments work |
+| Bean constructor cycle | Context bootstrap test | Context fails on circular references | Module graph necessarily has a cycle |
+| Event producer | `PublishedEvents` | Type/count/payload of orders events | Audit handled it |
+| Event consumer | `AuditModuleTests` | Audit listener handles input event in test context | Database committed |
+| Database/transaction | Integration test with real DB/Testcontainers | Post-commit reads/writes, constraints, idempotency | Untested execution paths |
+| End-to-end | System/API tests | App flow in test environment | Dependency rules if verify didn't run |
 
-**Không một hàng đơn lẻ** đại diện cho “module đã được kiểm chứng đầy đủ”. Mỗi loại kiểm tra trả lời một câu hỏi riêng về cấu trúc, wiring hoặc behavior.
+**No single row** represents "the module is completely verified." Each check answers a separate structural, wiring, or behavioral question.
 
-## 21. Database và transaction không thay đổi định nghĩa của hai đồ thị
+## 21. Databases and Transactions Do Not Change the Definitions of the Two Graphs
 
-Một module có thể có bean JPA repository và `DataSource` trong Spring context. Chúng tạo các dependency runtime/hạ tầng nhưng không đồng nghĩa có static dependency tới application module sở hữu bảng khác.
+A module can hold JPA repository beans and a `DataSource` in the Spring context. Those create runtime/infrastructure dependencies without automatically creating static dependencies on application modules owning other tables.
 
-Ví dụ:
+Examples:
 
-- `orders` inject `OrderRepository` trong chính module orders: có bean dependency nội bộ.
-- `payments` query SQL trực tiếp vào bảng do orders sở hữu: có **coupling dữ liệu** dù không nhất thiết có Java type reference tới orders.
-- `audit` nhận `OrderSubmitted` qua `@EventListener`: có module type dependency audit → orders::events nhưng không phải orders inject audit bean.
+- `orders` injects `OrderRepository` within orders itself: internal bean dependency.
+- `payments` runs raw SQL against a table owned by orders: **data coupling**, even without a Java type reference to orders.
+- `audit` receives `OrderSubmitted` via `@EventListener`: module type dependency `audit → orders::events`, without orders injecting an audit bean.
 
-### 21.1. Khi dùng after-commit listener
+### 21.1. When Using After-Commit Listeners
 
-`@EventListener` đồng bộ mặc định thường xử lý ngay khi publish; `@TransactionalEventListener(AFTER_COMMIT)` và `@ApplicationModuleListener` có ngữ nghĩa sau commit/bất đồng bộ theo cấu hình phù hợp.
+Default synchronous `@EventListener` normally runs immediately on publish; `@TransactionalEventListener(AFTER_COMMIT)` and `@ApplicationModuleListener` follow after-commit/async semantics per configuration.
 
-Vì vậy:
+Therefore:
 
-- Producer `PublishedEvents` test chỉ chứng minh **đã publish**.
-- Consumer test chứng minh **đã xử lý input** theo mode listener được test.
-- Database integration test chứng minh **trạng thái sau commit**.
+- Producer `PublishedEvents` tests prove only **published**.
+- Consumer tests prove **input handled** under the tested listener mode.
+- Database integration tests prove **post-commit state**.
 
-Thay listener annotation có thể làm **runtime behavior/transaction graph** thay đổi mà không tạo module type dependency mới. Điều đó càng cho thấy không được dùng `verify()` như một kiểm chứng runtime toàn diện.
+Changing a listener annotation can alter the **runtime behavior/transaction graph** without adding any new module type dependency. That reinforces why `verify()` must never stand in for full runtime verification.
 
-### 21.2. Những rủi ro chỉ xuất hiện lúc runtime
+### 21.2. Risks Visible Only at Runtime
 
-- Producer rollback sau khi publish.
-- Listener async chưa hoàn tất khi test assert.
-- Consumer fail rồi retry/replay event.
-- Same event gây double side effect.
-- DataSource thiếu migration, unique constraint hoặc transaction isolation.
-- HTTP/payment provider timeout, từ chối hoặc trả dữ liệu không hợp lệ.
+- Producer rolls back after publishing.
+- Async listener hasn't finished when test assertions execute.
+- Consumer fails and retries/replays the event.
+- Duplicate events cause double side effects.
+- DataSource lacks migrations, unique constraints, or transaction isolation.
+- HTTP/payment providers time out, reject, or return malformed data.
 
-Dùng integration tests với cơ sở dữ liệu phù hợp, chẳng hạn Testcontainers, khi cần. **Container khởi động thành công không tự chứng minh commit và idempotency.**
+Use database integration tests such as Testcontainers when warranted. **A clean container startup does not automatically prove commits and idempotency.**
 
-## 22. Quy trình chẩn đoán có thứ tự khi test đỏ
+## 22. Ordered Diagnostic Workflow When Tests Turn Red
 
 ```mermaid
 flowchart TD
-    F["Có lỗi hoặc test thất bại"] --> Q{"Lỗi từ verify()?"}
-    Q -->|Có| M["Vẽ module type graph, kiểm API/allowedDependencies/cycle"]
-    Q -->|Không| S{"Context boot thất bại?"}
-    S -->|Có| B["Kiểm injection point, beans, profile, qualifier, constructor cycle"]
-    S -->|Không| H["Kiểm assertion behavior/event/data"]
-    M --> FIXM["Sửa dependency và owner của public contract"]
-    B --> FIXB["Sửa cấu hình/port adapter hoặc bean graph"]
-    H --> FIXH["Sửa use case, listener, transaction hoặc test fixture"]
-    FIXM --> RETEST["Chạy lại architecture + wiring + behavior"]
+    F["Error or test failure"] --> Q{"Failure from verify()?"}
+    Q -->|Yes| M["Draw module type graph; check API/allowedDependencies/cycles"]
+    Q -->|No| S{"Context bootstrap failed?"}
+    S -->|Yes| B["Check injection points, beans, profiles, qualifiers, constructor cycles"]
+    S -->|No| H["Check behavior/event/data assertions"]
+    M --> FIXM["Fix dependencies and public contract ownership"]
+    B --> FIXB["Fix config/port adapter or bean graph"]
+    H --> FIXH["Fix use case, listener, transaction, or test fixture"]
+    FIXM --> RETEST["Re-run architecture + wiring + behavior"]
     FIXB --> RETEST
     FIXH --> RETEST
 ```
 
-### 22.1. Checklist thực hành
+### 22.1. Practical Checklist
 
-1. **Ghi lỗi đầu tiên thật sự**: violation architecture, NoSuchBeanDefinition/NoUniqueBeanDefinition, circular dependency, hay assertion fail?
-2. **Xác định type owner** ở module graph: interface/record/implementation thuộc module nào?
-3. **Vẽ cạnh module** bằng các tham chiếu production, không chỉ các bean đang hoạt động.
-4. **Vẽ injection points** của bean context test: constructor của ai yêu cầu type nào?
-5. **Xác định candidate** theo `@Component`/`@Bean`, profile, condition, qualifier, test override.
-6. **Kiểm tra bootstrap mode**: STANDALONE, DIRECT_DEPENDENCIES hay ALL_DEPENDENCIES?
-7. **Xác định chiều dependency**: port bên A nhưng adapter ở B thường có type edge B → A.
-8. **Chạy đúng test**: verify cho structure; module test cho isolated behavior; full-context test cho real wiring.
-9. **Nếu event**: tách producer published, consumer handled, database committed.
-10. **Kiểm tra CI**: test bắt buộc có chạy, có bị skip hoặc thay bằng mock làm mất mục tiêu không?
+1. **Record the first real error**: architecture violation, NoSuchBeanDefinition/NoUniqueBeanDefinition, circular dependency, or assertion failure?
+2. **Identify type owner** in the module graph: which module holds the interface/record/implementation?
+3. **Draw module edges** from production references, not merely active beans.
+4. **Draw injection points** in the test's bean context: whose constructor requires which type?
+5. **Identify candidates** by `@Component`/`@Bean`, profiles, conditions, qualifiers, and test overrides.
+6. **Check bootstrap mode**: `STANDALONE`, `DIRECT_DEPENDENCIES`, or `ALL_DEPENDENCIES`?
+7. **Check direction**: port in A implemented in B normally yields type edge B → A.
+8. **Run the right test**: verify for structure; module tests for isolated behavior; full-context tests for real wiring.
+9. **For events**: separate producer published, consumer handled, and database committed.
+10. **Check CI**: did mandatory tests run, or were any skipped or mocked past their purpose?
 
-### 22.2. Hai câu hỏi ngăn sửa sai tầng
+### 22.2. Two Questions Preventing Fixes at the Wrong Layer
 
-Khi gặp Missing Bean, hỏi: “**Đây là bean cần có trong context hiện tại hay là module dependency cần được thêm vào code?**” Thường thiếu bean không buộc ta thêm type dependency.
+When hitting Missing Bean, ask: **"Is this a bean needed in the current context, or a module dependency that belongs in code?"** Missing beans rarely justify adding a static type dependency.
 
-Khi gặp `verify()` violation, hỏi: “**Có reference Java nào trái ranh giới hay không?**” Mock thêm bean không xóa được static reference.
+When hitting a `verify()` violation, ask: **"Which Java reference crosses a boundary?"** Adding mock beans never removes static references.
 
-## 23. CI quality gate: giữ hai phép kiểm chứng độc lập
+## 23. CI Quality Gate: Keeping Both Verifications Independent
 
-Cách tổ chức CI nên thể hiện rõ sự khác nhau giữa hai đồ thị.
+CI organization should reflect the difference between the two graphs.
 
 ```mermaid
 flowchart TD
     PR["Pull request / commit"] --> ARCH["Architecture JUnit: ApplicationModules.verify()"]
-    PR --> UNIT["Orders @ApplicationModuleTest (mock port)"]
+    PR --> UNIT["Orders @ApplicationModuleTest (mocked port)"]
     ARCH --> CHECK{"Architecture PASS?"}
-    CHECK -->|Không| FIX["Chặn merge: sửa type/module graph"]
-    CHECK -->|Có| WIRING["Full-context wiring tests"]
-    UNIT --> GATE{"Required checks đều đạt?"}
+    CHECK -->|No| FIX["Block merge: fix type/module graph"]
+    CHECK -->|Yes| WIRING["Full-context wiring tests"]
+    UNIT --> GATE{"All required checks pass?"}
     WIRING --> GATE
-    GATE -->|Có| INT["Event/DB integration khi thay đổi liên quan"]
-    GATE -->|Không| FIX
-    INT --> FINAL{"Những check bắt buộc đạt?"}
-    FINAL -->|Có| REVIEW["Có thể review/merge"]
-    FINAL -->|Không| FIX
+    GATE -->|Yes| INT["Event/DB integration for related changes"]
+    GATE -->|No| FIX
+    INT --> FINAL{"Required checks pass?"}
+    FINAL -->|Yes| REVIEW["Eligible for review/merge"]
+    FINAL -->|No| FIX
 ```
 
-Những jobs có thể chạy song song nếu phù hợp. Điều quan trọng không phải JUnit method order mà là **các required checks đều được thực thi và đạt trên commit cần merge**.
+Jobs can run in parallel when appropriate. What matters is not JUnit method order, but that **all required checks run and pass on the merge-candidate commit**.
 
-### 23.1. Maven hoặc Gradle: ví dụ bước kiểm tra
+### 23.1. Maven or Gradle Example Check Steps
 
 ```bash
-# Maven: architecture test riêng (khi Surefire/JUnit được cấu hình tương ứng)
+# Maven: dedicated architecture test (when Surefire/JUnit configured accordingly)
 ./mvnw -Dtest=ModuleArchitectureTests test
 
-# Maven: chạy lifecycle đến verify theo plugins/profiles đã cấu hình
+# Maven: lifecycle through verify per configured plugins/profiles
 ./mvnw verify
 
-# Gradle: architecture test riêng
+# Gradle: dedicated architecture test
 ./gradlew test --tests "com.acme.shop.ModuleArchitectureTests"
 
-# Gradle: các tests thuộc task test
+# Gradle: tests belonging to the test task
 ./gradlew test
 ```
 
-Không tự kết luận các lệnh này đã chạy toàn bộ integration tests; dự án có thể có Maven Failsafe, profile, hoặc Gradle `integrationTest` task riêng.
+Never conclude these commands ran the full integration suite; projects may split Maven Failsafe, profiles, or a Gradle `integrationTest` task.
 
-### 23.2. Một lỗi CI thường gặp
+### 23.2. A Common CI Pitfall
 
-Nếu chỉ chạy `OrdersModuleTests` với `@MockitoBean PaymentGateway`:
+If CI runs only `OrdersModuleTests` with `@MockitoBean PaymentGateway`:
 
-- Test có thể xanh **ngay cả khi** implementation thật ở payments không được Spring scan.
-- Test cũng có thể xanh **ngay cả khi** production source ở một nơi khác tạo dependency trái ranh giới.
-- Không thể dùng kết quả đó thay cho cả `ModuleArchitectureTests` lẫn `RealWiringTests`.
+- Tests stay green **even when** payments's real implementation is not scanned by Spring.
+- Tests also stay green **even when** another production file adds an illegal boundary dependency.
+- You cannot substitute those results for both `ModuleArchitectureTests` and `RealWiringTests`.
 
-Ngược lại, nếu chỉ chạy full-context test:
+Conversely, running only full-context tests:
 
-- Có thể khởi tạo được mọi bean nhưng module graph đã có cycle qua DTO/value references.
-- Không thể xem Spring context boot thành công như bằng chứng `allowedDependencies` được tuân thủ.
+- Can construct every bean while the module graph already contains a cycle through DTO/value references.
+- Cannot treat clean Spring context startup as proof that `allowedDependencies` held.
 
-### 23.3. Bằng chứng cần lưu
+### 23.3. Evidence to Archive
 
-- Commit/revision đã chạy.
-- Danh sách module mà `ApplicationModules` nhận diện.
-- Architecture violations hoặc xác nhận PASS.
-- Tên và số lượng module tests/full-context tests thực sự chạy.
-- Active profiles, mock/fake overrides và candidate beans quan trọng.
-- Tests bị skipped, hạ tầng database và điều kiện event listener.
-- Giới hạn chưa được kiểm chứng: ví dụ chưa chạy payment provider thật hoặc chưa thử rollback.
+- Commit/revision tested.
+- List of modules detected by `ApplicationModules`.
+- Architecture violations or PASS confirmation.
+- Names and counts of actually executed module tests/full-context tests.
+- Active profiles, mock/fake overrides, and key bean candidates.
+- Skipped tests, database infrastructure, and event listener conditions.
+- Unproven limits: e.g., real payment provider not called or rollback not exercised.
 
-## 24. Bài tập red–green: chứng minh hai đồ thị là khác nhau
+## 24. Red–Green Exercise: Proving the Two Graphs Differ
 
-**Mục tiêu:** trên cùng ứng dụng demo, tạo các thay đổi kiểm soát để thấy architecture và bean tests có thể đưa ra kết quả khác nhau.
+**Goal:** on the same demo app, introduce controlled changes showing architecture tests and bean tests can diverge.
 
-### Phần A — Mô hình port thuộc orders
+### Part A — Port Owned by orders
 
-1. Tạo `PaymentGateway` và `PlaceOrder` ở package gốc `orders`.
-2. Tạo `DefaultPlaceOrder` ở `orders.internal` inject `PaymentGateway`.
-3. Tạo `DemoPaymentAdapter` trong `payments.internal` implement port.
-4. Cho `payments` có `allowedDependencies = "orders"`.
-5. Vẽ graph: **payments → orders**.
-6. Vẽ full-context bean edge: **DefaultPlaceOrder → DemoPaymentAdapter**.
-7. Giải thích vì sao hai mũi tên có thể ngược chiều.
+1. Create `PaymentGateway` and `PlaceOrder` in `orders`'s root package.
+2. Create `DefaultPlaceOrder` in `orders.internal` injecting `PaymentGateway`.
+3. Create `DemoPaymentAdapter` in `payments.internal` implementing the port.
+4. Set `allowedDependencies = "orders"` on `payments`.
+5. Draw the module edge: **payments → orders**.
+6. Draw the full-context bean edge: **DefaultPlaceOrder → DemoPaymentAdapter**.
+7. Explain why the two arrows point in opposite directions.
 
-### Phần B — Kiểm chứng kiến trúc
+### Part B — Architecture Verification
 
-1. Viết `ApplicationModules.of(ShopApplication.class).verify()`.
-2. Kiểm tra orders và payments được nhận diện.
-3. Chạy verify với cấu trúc port–adapter hợp lệ.
-4. Thêm tham chiếu production từ orders tới `payments.internal.*` và quan sát architecture fail.
-5. Gỡ tham chiếu, không thêm mock để “sửa” lỗi này.
+1. Write `ApplicationModules.of(ShopApplication.class).verify()`.
+2. Confirm `orders` and `payments` are detected.
+3. Run verify on the valid port–adapter layout.
+4. Add a production reference from orders to `payments.internal.*` and observe architecture failure.
+5. Remove the reference; do not add a mock to "fix" this error.
 
-### Phần C — Kiểm chứng Spring wiring
+### Part C — Spring Wiring Verification
 
-1. Viết `@ApplicationModuleTest` STANDALONE cho orders.
-2. Bỏ `@MockitoBean PaymentGateway`, quan sát nguy cơ Missing Bean.
-3. Khôi phục `@MockitoBean` và assert business behavior bằng `PublishedEvents`.
-4. Thử `DIRECT_DEPENDENCIES` rồi xác định vì sao nó không tự nạp payments khi graph chỉ có **payments → orders**.
-5. Viết `@SpringBootTest` và assert có một provider `PaymentGateway` trong full context.
-6. Thay bean registration bằng profile không active, xác minh full-context test có thể lỗi trong khi `verify()` vẫn đạt.
+1. Write a `STANDALONE` `@ApplicationModuleTest` for orders.
+2. Remove `@MockitoBean PaymentGateway` and observe the Missing Bean failure.
+3. Restore `@MockitoBean` and assert business behavior with `PublishedEvents`.
+4. Try `DIRECT_DEPENDENCIES` and explain why it does not automatically load payments when the graph has only **payments → orders**.
+5. Write `@SpringBootTest` asserting one `PaymentGateway` provider exists in the full context.
+6. Restrict bean registration to an inactive profile and confirm the full-context test fails while `verify()` still passes.
 
-### Phần D — Hai loại cycle
+### Part D — Two Kinds of Cycles
 
-1. Tạo module graph vòng bằng records thuần Java như `orders.OrderKey` và `billing.PaymentReceipt`.
-2. Xác minh architecture test đỏ dù Spring có thể boot.
-3. Bỏ records/cạnh thử nghiệm sai.
-4. Thay adapter bằng `CircularPaymentAdapter` và thêm `StatusService` như mục 15.
-5. Xác minh Spring bootstrap đỏ do bean cycle dù module graph không có vòng.
-6. Khôi phục adapter hợp lệ.
+1. Create a cyclic module graph with pure Java records like `orders.OrderKey` and `billing.PaymentReceipt`.
+2. Confirm the architecture test fails even though Spring can boot.
+3. Remove the experimental cyclic records/edges.
+4. Replace the adapter with `CircularPaymentAdapter` and add `StatusService` as in Section 15.
+5. Confirm Spring bootstrap fails due to the bean cycle even though the module graph is acyclic.
+6. Restore the valid adapter.
 
-### Phần E — Event và CI
+### Part E — Events and CI
 
-1. Tạo `orders::events` với `OrderSubmitted` và `@NamedInterface`.
-2. Tạo `audit` consumer với `allowedDependencies = "orders::events"`.
-3. Viết producer test với `PublishedEvents` và consumer `@ApplicationModuleTest` riêng.
-4. Ghi rõ đây là **event delivery**, không phải constructor injection orders → audit.
-5. Đưa architecture test, isolated module tests và full-context wiring test vào required checks.
-6. Thử lỗi architecture và lỗi bean theo hai nhánh khác nhau, xác minh đúng gate báo đỏ.
-7. Nếu thêm DB/after-commit listener, bổ sung integration test có commit/rollback và idempotency phù hợp.
+1. Create `orders::events` with `OrderSubmitted` and `@NamedInterface`.
+2. Create an `audit` consumer with `allowedDependencies = "orders::events"`.
+3. Write separate producer tests with `PublishedEvents` and consumer `@ApplicationModuleTest` cases.
+4. Document that this is **event delivery**, not constructor injection `orders → audit`.
+5. Make architecture tests, isolated module tests, and full-context wiring tests required checks.
+6. Inject an architecture fault and a bean fault on separate test branches and verify the matching gates fail.
+7. If adding DB/after-commit listeners, add integration tests covering commits, rollbacks, and idempotency.
 
-**Tiêu chí hoàn thành:** người học có thể chỉ ra từng cạnh với **type owner**, **bean owner** và **context**; biết phép kiểm chứng nào phát hiện đúng loại lỗi; không chữa missing bean bằng static dependency sai hoặc chữa module violation bằng mock.
+**Completion criteria:** learners can label each edge with **type owner**, **bean owner**, and **context**; know which test detects which failure class; and never fix missing beans with illegal static dependencies or mask module violations with mocks.
 
-## 25. Câu hỏi ôn tập có giải thích ngắn
+## 25. Review Questions with Short Explanations
 
-**1. `orders` inject `orders.PaymentGateway`, payments implement interface đó. Module dependency đi chiều nào?**
+**1. `orders` injects `orders.PaymentGateway`, and payments implements that interface. Which way does the module dependency point?**
 
-Trong mô hình port–adapter này, `payments → orders` do payments import/implements interface của orders. Orders chỉ tham chiếu type thuộc chính module.
+In this port–adapter model, `payments → orders`, because payments imports and implements orders's interface. Orders references only types inside itself.
 
-**2. Bean dependency trong full context đi chiều nào?**
+**2. Which way does the bean dependency point in the full context?**
 
-Bean `DefaultPlaceOrder` dùng bean `DemoPaymentAdapter` được Spring chọn cho injection point `PaymentGateway`, tức orders bean → payments bean.
+Bean `DefaultPlaceOrder` uses bean `DemoPaymentAdapter` selected by Spring for the `PaymentGateway` injection point—i.e., orders bean → payments bean.
 
-**3. `ApplicationModules.verify()` có tự biết bean nào active theo profile không?**
+**3. Does `ApplicationModules.verify()` know which beans are active per profile?**
 
-Không phải mục đích của phép kiểm chứng tĩnh thông thường. Bean resolution cần test context/configuration tương ứng.
+That is not the purpose of standard static verification. Bean resolution requires a matching test context or configuration check.
 
-**4. Dùng một event DTO từ module B có tạo module dependency dù không inject bean không?**
+**4. Can using an event DTO from module B create a module dependency without injecting any bean?**
 
-Có thể có. Static type reference giữa modules không phụ thuộc việc type ấy là Spring bean.
+Yes. Static type references across modules do not depend on whether the type is a Spring bean.
 
-**5. `@SpringBootTest` xanh có loại trừ được module cycle không?**
+**5. Does a green `@SpringBootTest` rule out module cycles?**
 
-Không. Một module cycle có thể được tạo chỉ bằng DTO/interface references, không gây constructor bean cycle.
+No. A module cycle can arise purely from DTO/interface references without causing constructor bean cycles.
 
-**6. `verify()` xanh có loại trừ được constructor bean cycle không?**
+**6. Does a green `verify()` rule out constructor bean cycles?**
 
-Không. Bean dependency graph có thể có cycle trong khi module type graph là DAG.
+No. The bean dependency graph can be cyclic while the module type graph is a DAG.
 
-**7. Vì sao STANDALONE orders thiếu `PaymentGateway` implementation?**
+**7. Why does STANDALONE orders lack a `PaymentGateway` implementation?**
 
-Vì port ở orders nhưng implementation bean ở payments. Module test chỉ nạp orders; nó không tự kéo mọi inbound implementor.
+Because the port lives in orders while the implementation bean lives in payments. Module tests load only orders; they do not automatically pull in every inbound implementor.
 
-**8. Vì sao DIRECT_DEPENDENCIES không tự nạp payments trong ví dụ port–adapter?**
+**8. Why doesn't DIRECT_DEPENDENCIES load payments automatically in the port–adapter example?**
 
-Vì module graph có edge payments → orders, không phải orders → payments. Mode dựa trên outgoing dependencies từ module đang test.
+Because the module graph has edge `payments → orders`, not `orders → payments`. Modes follow outgoing dependencies from the module under test.
 
-**9. Khi nào dùng `@MockitoBean PaymentGateway`?**
+**9. When should you use `@MockitoBean PaymentGateway`?**
 
-Khi muốn test orders cô lập với phản hồi port được giả lập, không kiểm tra adapter payments thật.
+When testing orders in isolation against simulated port responses, without verifying the real payments adapter.
 
-**10. Khi nào dùng `@SpringBootTest`?**
+**10. When should you use `@SpringBootTest`?**
 
-Khi cần xác minh full application context giải quyết port thành provider bean đúng theo configuration/profile đang dùng.
+When verifying the full application context resolves ports to the right provider beans under active configuration and profiles.
 
-**11. `@Primary` có sửa dependency cycle ở cấp module không?**
+**11. Does `@Primary` fix a module-level dependency cycle?**
 
-Không. Nó tác động tới candidate selection của Spring, không xóa static type references tạo vòng module.
+No. It affects Spring candidate selection, without removing compiled type references causing the module cycle.
 
-**12. `@Lazy` có làm mất module dependency không?**
+**12. Does `@Lazy` eliminate a module dependency?**
 
-Không. Nó thay đổi thời điểm tạo/resolve bean trong một số trường hợp, không thay đổi type references đã biên dịch.
+No. It alters bean/proxy creation timing in certain cases without removing compiled type references.
 
-**13. Event orders phát cho audit có tạo bean injection orders → audit không?**
+**13. Do events emitted by orders for audit create an `orders → audit` bean injection edge?**
 
-Không bắt buộc. Orders có thể publish bằng Spring publisher; audit listener tham chiếu `orders::events` nhưng orders không inject listener.
+Not necessarily. Orders publishes via Spring's publisher; audit's listener references `orders::events`, yet orders injects no listener bean.
 
-**14. Kiểm thử producer bằng `PublishedEvents` có chứng minh audit đã commit DB không?**
+**14. Does testing a producer with `PublishedEvents` prove audit committed to the database?**
 
-Không. Published, handled và committed là ba bằng chứng riêng; cần consumer/integration tests tương ứng.
+No. Published, handled, and committed are three distinct pieces of evidence requiring dedicated consumer and integration tests.
 
-**15. Vì sao một module dependency và một bean dependency có thể có chiều ngược nhau?**
+**15. Why can a module dependency and a bean dependency point in opposite directions?**
 
-Vì mã của adapter implement **port do consumer sở hữu**, tạo static dependency adapter module → port owner; Spring runtime lại inject adapter bean vào consumer bean.
+Because adapter code implements **a port owned by the consumer**, creating a static dependency adapter module → port owner; at runtime, Spring injects the adapter bean back into the consumer bean.
 
-## Kết luận
+## Conclusion
 
-**Module dependency là quan hệ kiến trúc của các type giữa application module; bean dependency là quan hệ nối các bean trong một Spring context cụ thể.** Chúng có thể trùng chiều, ngược chiều hoặc tồn tại độc lập. Trường hợp `orders.PaymentGateway` được `payments.DemoPaymentAdapter` triển khai cho thấy rõ điều này: **type graph payments → orders**, nhưng **runtime bean graph orders service → payments adapter**.
+**Module dependencies are architectural type relationships between application modules; bean dependencies are runtime wiring relationships between beans in a specific Spring context.** They can point the same way, opposite ways, or exist independently. When `orders.PaymentGateway` is implemented by `payments.DemoPaymentAdapter`, this contrast is clear: **type graph `payments → orders`**, yet **runtime bean graph orders service → payments adapter**.
 
-Để kiểm chứng đúng, hãy dùng **`ApplicationModules.verify()`** và module discovery cho cấu trúc, **`@ApplicationModuleTest`** với mock/fake port cho hành vi cô lập, **`@SpringBootTest`** cho real bean wiring, producer/consumer tests cho event và database/transaction integration tests khi có trạng thái bền vững. CI phải giữ các bằng chứng **độc lập và bắt buộc**: một đồ thị đạt không làm đồ thị kia tự động đúng, và cả hai đồ thị đúng cũng chưa thay thế việc kiểm chứng nghiệp vụ.
+To verify accurately, use **`ApplicationModules.verify()`** and module discovery for structure, **`@ApplicationModuleTest`** with mocked/fake ports for isolated behavior, **`@SpringBootTest`** for real bean wiring, producer/consumer tests for events, and database/transaction integration tests when durable state is involved. CI must keep these checks **independent and mandatory**: one graph passing never guarantees the other is sound, and both graphs passing still do not replace business verification.

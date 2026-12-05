@@ -1,56 +1,56 @@
-# Tiêm bean cần thiết vào factory thông qua Spring
+# Injecting Required Beans into a Factory via Spring
 
-## 1. Khi factory cần dữ liệu và dịch vụ của ứng dụng
+## 1. When a Factory Needs Application Data and Services
 
-Một `WithSecurityContextFactory` có thể dựng principal và authorities hoàn toàn từ thuộc tính của annotation. Cách đó phù hợp với test đơn giản, nhưng nhiều kịch bản cần dữ liệu đã được quản lý bởi ứng dụng: người dùng phải tồn tại trong `UserDetailsService`, tài khoản phải đang hoạt động, người dùng phải là thành viên của tenant, hoặc quyền phải được ánh xạ qua một service dùng chung.
+A `WithSecurityContextFactory` can build a principal and authorities purely from annotation attributes. That works well for simple tests, yet many scenarios require data already managed by the application: the user must exist in `UserDetailsService`, the account must be active, the user must belong to a tenant, or permissions must be mapped through a shared service.
 
-Nếu factory tự `new` các dependency, tự tạo repository giả hoặc chép lại logic ánh xạ quyền, fixture có thể khác hành vi production. Spring Security Test cho phép factory nhận bean từ `ApplicationContext` thông qua cơ chế dependency injection của Spring. Vì vậy, factory có thể sử dụng chính `UserDetailsService`, service membership, mapper hoặc bean cấu hình mà ứng dụng đã đăng ký.
+If a factory manually invokes `new` on dependencies, builds fake repositories, or duplicates permission-mapping logic, the fixture can drift from production behavior. Spring Security Test lets a factory receive beans from the `ApplicationContext` through Spring's dependency injection. Consequently, the factory can use the exact `UserDetailsService`, membership service, mapper, or configuration beans registered by the application.
 
-Trong module **SPRING_SECURITY_TESTING**, mục tiêu là kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên Servlet và Reactive. Bài này tập trung vào cách đưa bean cần thiết vào factory để tạo một `SecurityContext` sát với mô hình danh tính của ứng dụng, đồng thời giữ ranh giới rõ giữa **dựng bối cảnh đã xác thực cho test** và **kiểm thử quy trình xác thực thật**.
+Within the **SPRING_SECURITY_TESTING** module, the goal is to verify authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive stacks. This lesson focuses on injecting the necessary beans into a factory to construct a `SecurityContext` faithful to the application's identity model, while keeping a clear boundary between **establishing an authenticated context for tests** and **testing the real authentication process**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao factory cần bean từ Spring và điều kiện để injection hoạt động.
-- Tiêm `UserDetailsService` hoặc service nghiệp vụ vào `WithSecurityContextFactory`.
-- Dùng dữ liệu người dùng và membership đã được seed để tạo principal/authorities phù hợp.
-- Chọn `setupBefore` đúng khi fixture dữ liệu được tạo trong `@BeforeEach`.
-- Xử lý test slice thiếu bean, bean trùng loại và lỗi dữ liệu khi factory được gọi.
-- Biết khi nào `@WithUserDetails` đã đủ và khi nào cần custom factory.
+- Explain why a factory needs beans from Spring and the prerequisites for injection to work.
+- Inject `UserDetailsService` or domain services into a `WithSecurityContextFactory`.
+- Use seeded user and membership data to construct the right principal and authorities.
+- Choose the right `setupBefore` timing when data fixtures are created in `@BeforeEach`.
+- Handle missing beans in test slices, duplicate bean types, and data errors when the factory runs.
+- Know when `@WithUserDetails` is enough and when a custom factory is warranted.
 
-## 2. Spring tạo factory và tiêm dependency như thế nào?
+## 2. How Does Spring Create the Factory and Inject Dependencies?
 
-Khi test sử dụng một annotation được đánh dấu `@WithSecurityContext`, `WithSecurityContextTestExecutionListener` của Spring Security Test đọc annotation, tạo factory được khai báo trong thuộc tính `factory`, rồi sử dụng Spring Test context để chuẩn bị các dependency được đánh dấu injection. Factory thực hiện `createSecurityContext(annotation)` và trả về context cho listener cài đặt trong vòng đời test.
+When a test uses an annotation meta-annotated with `@WithSecurityContext`, Spring Security Test's `WithSecurityContextTestExecutionListener` reads the annotation, instantiates the factory specified in the `factory` attribute, and uses the Spring Test context to satisfy any marked injection points. The factory executes `createSecurityContext(annotation)` and returns the context for the listener to install during the test lifecycle.
 
 ```mermaid
 flowchart TD
-    A[JUnit test chạy cùng Spring Test] --> B[WithSecurityContextTestExecutionListener]
-    B --> C[Đọc @WithDirectoryUser]
-    C --> D[Tạo DirectoryUserSecurityContextFactory]
-    D --> E[Spring autowire các dependency]
+    A[JUnit test runs with Spring Test] --> B[WithSecurityContextTestExecutionListener]
+    B --> C[Reads @WithDirectoryUser]
+    C --> D[Creates DirectoryUserSecurityContextFactory]
+    D --> E[Spring autowires dependencies]
     E --> F[UserDetailsService]
     E --> G[TenantMembershipService]
-    F --> H[Factory tạo principal và authorities]
+    F --> H[Factory creates principal and authorities]
     G --> H
-    H --> I[SecurityContext mới]
-    I --> J[Listener cài context cho test]
-    J --> K[Test gọi service hoặc MockMvc]
-    K --> L[Listener dọn context]
+    H --> I[New SecurityContext]
+    I --> J[Listener sets context for test]
+    J --> K[Test calls service or MockMvc]
+    K --> L[Listener clears context]
 ```
 
-Factory không cần tự gọi `new UserDetailsServiceImpl(...)` và cũng không cần được khởi tạo thủ công trong test. Nó chỉ khai báo dependency qua Spring, còn Spring Test chịu trách nhiệm cung cấp bean. Để việc này hoạt động, test phải chạy trong Spring Test context, ví dụ `@SpringBootTest`, `@ContextConfiguration` hoặc một test slice có `SpringExtension` và đủ bean cần thiết.
+The factory does not need to call `new UserDetailsServiceImpl(...)` itself, nor does it need to be instantiated manually inside tests. It simply declares dependencies via Spring, and Spring Test supplies the beans. For this to work, the test must run within a Spring Test context, such as `@SpringBootTest`, `@ContextConfiguration`, or a test slice with `SpringExtension` and the required beans available.
 
-Một factory thường là class riêng được tham chiếu từ `@WithSecurityContext(factory = ...)`. Không cần tự đăng ký factory như một singleton `@Component` chỉ để listener tìm thấy nó; factory được tạo từ class được annotation chỉ định và được Spring autowire. Đừng gọi `new DirectoryUserSecurityContextFactory()` trong test vì object tự tạo bên ngoài lifecycle này sẽ không nhận dependency injection.
+A factory is typically a standalone class referenced by `@WithSecurityContext(factory = ...)`. You do not need to register the factory as a `@Component` singleton merely for the listener to locate it; the factory is instantiated from the class named on the annotation and autowired by Spring. Do not call `new DirectoryUserSecurityContextFactory()` in tests, because an object instantiated outside this lifecycle will not receive dependency injection.
 
-## 3. Ví dụ: nạp người dùng và tenant membership qua bean
+## 3. Example: Loading a User and Tenant Membership via Beans
 
-Giả sử API hóa đơn cần người dùng đang hoạt động, có membership còn hiệu lực trong tenant và được cấp authority `invoice:read`. Ta dùng hai bean:
+Suppose an invoicing API requires an active user with an active membership in a tenant and the `invoice:read` authority. We use two beans:
 
-- `UserDetailsService` tải tài khoản và các authority toàn cục.
-- `TenantMembershipService` xác minh người dùng thuộc tenant được yêu cầu và trả về các authority có phạm vi tenant.
+- `UserDetailsService` loads the account and its global authorities.
+- `TenantMembershipService` verifies that the user belongs to the requested tenant and returns tenant-scoped authorities.
 
-### 3.1. Principal và membership model
+### 3.1. Principal and Membership Model
 
-Principal ứng dụng trong `src/main/java/com/example/security/TenantPrincipal.java`:
+Application principal in `src/main/java/com/example/security/TenantPrincipal.java`:
 
 ```java
 package com.example.security;
@@ -69,7 +69,7 @@ public record TenantPrincipal(
 }
 ```
 
-Membership mà service trả về:
+Membership returned by the service:
 
 ```java
 package com.example.security;
@@ -85,7 +85,7 @@ public record TenantMembership(
 }
 ```
 
-Hợp đồng service:
+Service contract:
 
 ```java
 package com.example.security;
@@ -93,18 +93,18 @@ package com.example.security;
 public interface TenantMembershipService {
 
     /**
-     * Trả về membership đang hoạt động của username trong tenant.
-     * Ném exception nghiệp vụ nếu user không thuộc tenant hoặc membership bị khóa.
+     * Returns the active membership of username in tenant.
+     * Throws a domain exception if the user does not belong to the tenant or membership is locked.
      */
     TenantMembership requireActiveMembership(String username, String tenantId);
 }
 ```
 
-`TenantMembershipService` là bean của ứng dụng. Implementation có thể đọc database, cache hoặc dịch vụ tổ chức; factory không cần biết chi tiết lưu trữ. Nó chỉ yêu cầu membership hợp lệ và dùng kết quả service trả về.
+`TenantMembershipService` is an application bean. Its implementation might query a database, cache, or organization service; the factory does not need to know storage details. It simply requests a valid membership and uses the result returned by the service.
 
-### 3.2. Annotation chỉ mô tả dữ liệu cần tra cứu
+### 3.2. Annotation Describing Only the Lookup Inputs
 
-Đặt `WithDirectoryUser.java` trong `src/test/java/com/example/security`:
+Place `WithDirectoryUser.java` in `src/test/java/com/example/security`:
 
 ```java
 package com.example.security;
@@ -130,11 +130,11 @@ public @interface WithDirectoryUser {
 }
 ```
 
-Ở đây chọn `TEST_EXECUTION` để cho phép `@BeforeEach` chuẩn bị user và membership trước khi factory truy vấn chúng. Nếu dữ liệu đã được seed trước đó (chẳng hạn bằng migration/test dataset hoặc `@Sql`), có thể giữ mặc định `TEST_METHOD`. Lựa chọn thời điểm phải phù hợp với thứ tự tạo dữ liệu của test.
+Here `TEST_EXECUTION` is chosen so `@BeforeEach` can prepare the user and membership before the factory queries them. If the data has already been seeded beforehand (for example via migrations, a fixed test dataset, or `@Sql`), you can keep the default `TEST_METHOD`. The timing choice must align with the order in which test data is created.
 
-### 3.3. Tiêm bean vào factory
+### 3.3. Injecting Beans into the Factory
 
-Đặt `DirectoryUserSecurityContextFactory.java` trong `src/test/java/com/example/security`:
+Place `DirectoryUserSecurityContextFactory.java` in `src/test/java/com/example/security`:
 
 ```java
 package com.example.security;
@@ -170,7 +170,7 @@ public final class DirectoryUserSecurityContextFactory
                 || !account.isAccountNonExpired()
                 || !account.isCredentialsNonExpired()) {
             throw new IllegalStateException(
-                    "Test fixture yêu cầu tài khoản đang hoạt động: "
+                    "Test fixture requires an active account: "
                             + marker.username());
         }
 
@@ -197,23 +197,23 @@ public final class DirectoryUserSecurityContextFactory
 }
 ```
 
-Các dependency được đánh dấu `@Autowired` được Spring cung cấp khi factory được tạo trong test context. `UserDetailsService` tải tài khoản và cung cấp trạng thái cùng quyền toàn cục; `TenantMembershipService` xác minh quan hệ tenant và cung cấp quyền theo membership. Factory kết hợp hai nguồn quyền, loại bỏ trùng lặp, rồi tạo một `Authentication` đã xác thực cho test.
+Dependencies marked `@Autowired` are supplied by Spring when the factory is created inside the test context. `UserDetailsService` loads the account and supplies its status and global authorities; `TenantMembershipService` verifies the tenant relationship and supplies membership-scoped authorities. The factory merges both authority sources, deduplicates them, and builds an authenticated `Authentication` for the test.
 
-Factory tạo `SecurityContext` mới mỗi lần gọi. Nó không lưu account, membership, authentication hay context vào field để tái sử dụng giữa test. Nếu username không tồn tại hoặc membership không hợp lệ, service ném exception và quá trình chuẩn bị test thất bại ngay; điều đó giúp phân biệt lỗi fixture với một request hợp lệ bị policy từ chối.
+The factory creates a new `SecurityContext` on every invocation. It does not retain the account, membership, authentication, or context in fields for reuse across tests. If the username does not exist or the membership is invalid, the service throws an exception and test setup fails immediately; that cleanly separates a fixture error from a valid request denied by policy.
 
-**Lưu ý về phạm vi ví dụ:** `UsernamePasswordAuthenticationToken.authenticated(...)` ở đây mô phỏng một người đã đăng nhập để kiểm tra authorization. Factory không kiểm tra mật khẩu và không chạy `AuthenticationManager`. Nếu cần kiểm chứng password encoder, authentication provider hoặc lockout flow, hãy gửi credential qua luồng xác thực thật trong một integration test riêng.
+**Scope note:** `UsernamePasswordAuthenticationToken.authenticated(...)` here simulates a logged-in user to test authorization. The factory does not check passwords and does not invoke `AuthenticationManager`. If you need to verify password encoders, authentication providers, or lockout flows, send credentials through the real authentication flow in a separate integration test.
 
-## 4. Dữ liệu test phải tồn tại trước thời điểm factory chạy
+## 4. Test Data Must Exist Before the Factory Runs
 
-Vì factory gọi `UserDetailsService` và `TenantMembershipService`, dữ liệu được truy vấn phải sẵn sàng khi `createSecurityContext(...)` được gọi. Có hai tình huống thường gặp:
+Because the factory calls `UserDetailsService` and `TenantMembershipService`, the queried data must already be ready when `createSecurityContext(...)` runs. There are two common situations:
 
-| Cách chuẩn bị dữ liệu | `setupBefore` phù hợp | Lý do |
+| How data is prepared | Suitable `setupBefore` | Reason |
 | --- | --- | --- |
-| Dữ liệu đã seed trước khi test bắt đầu (`@Sql` ở giai đoạn trước, migration hoặc dataset cố định) | `TEST_METHOD` mặc định | Listener có thể dựng context ngay trước `@BeforeEach` |
-| `@BeforeEach` tạo user/membership cho test hiện tại | `TEST_EXECUTION` | Factory chạy sau `@BeforeEach`, nên có thể đọc fixture vừa tạo |
-| `@BeforeEach` cần đọc authentication để chuẩn bị service | Thường là `TEST_METHOD` | Context phải được cài trước `@BeforeEach`; hãy seed dữ liệu ở bước sớm hơn |
+| Data seeded before the test starts (`@Sql` in an earlier phase, migrations, or a fixed dataset) | Default `TEST_METHOD` | The listener can build the context right before `@BeforeEach` |
+| `@BeforeEach` creates the user/membership for the current test | `TEST_EXECUTION` | The factory runs after `@BeforeEach`, so it can read the newly created fixture |
+| `@BeforeEach` needs to read authentication to prepare a service | Typically `TEST_METHOD` | The context must be set before `@BeforeEach`; seed data in an earlier step |
 
-Ví dụ test dùng fixture service để seed dữ liệu:
+Example test using a fixture service to seed data:
 
 ```java
 @SpringBootTest
@@ -242,22 +242,22 @@ class DirectoryUserSecurityTests {
 }
 ```
 
-`TestAccountFixture` ở đây là bean hỗ trợ test do dự án định nghĩa; các phương thức `ensureActiveAccount` và `ensureMembership` minh họa cách chuẩn bị dữ liệu, không phải API có sẵn của Spring. Vì annotation đặt `setupBefore = TEST_EXECUTION`, listener dựng authentication sau khi `seedAccountAndMembership()` hoàn tất. Nếu dùng transaction test, cần bảo đảm service được gọi trong cùng transaction hoặc dữ liệu đã commit/được nhìn thấy theo transaction isolation của môi trường.
+`TestAccountFixture` here is a test support bean defined by the project; `ensureActiveAccount` and `ensureMembership` illustrate data setup and are not built-in Spring APIs. Because the annotation specifies `setupBefore = TEST_EXECUTION`, the listener builds the authentication after `seedAccountAndMembership()` finishes. If using transactional tests, make sure the service runs within the same transaction or that data is visible under the environment's transaction isolation rules.
 
-Khi test dùng `@Sql`, kiểm tra thứ tự listener và transaction thực tế của dự án. Không đổi `setupBefore` chỉ để che lỗi seed data: trước tiên xác định thời điểm dữ liệu được ghi và thời điểm factory truy vấn.
+When tests use `@Sql`, check the actual listener and transaction ordering in your project. Do not change `setupBefore` merely to mask a data-seeding bug: first determine when data is written and when the factory queries it.
 
-## 5. Khi test slice không có đủ bean
+## 5. When a Test Slice Lacks Required Beans
 
-`@SpringBootTest` thường nạp application context rộng, nên các bean như `UserDetailsService` và `TenantMembershipService` có thể đã tồn tại. Các test slice như `@WebMvcTest` chỉ nạp một phần ứng dụng; nếu factory cần service không nằm trong slice, injection sẽ thất bại.
+`@SpringBootTest` typically loads a broad application context, so beans like `UserDetailsService` and `TenantMembershipService` may already exist. Test slices such as `@WebMvcTest` load only a subset of the application; if the factory requires a service outside the slice, injection will fail.
 
-Có một số cách xử lý:
+There are several ways to resolve this:
 
-1. Import cấu hình test chứa bean cần thiết bằng `@Import(...)`.
-2. Cung cấp bean giả lập trong `@TestConfiguration` nếu mục tiêu là test policy/controller với dữ liệu cố định.
-3. Dùng `@MockitoBean` hoặc cơ chế mock bean tương ứng với phiên bản Spring Boot/Spring Framework của dự án để thay dependency trong context.
-4. Chuyển test sang `@SpringBootTest` nếu mục tiêu thực sự cần kiểm tra tích hợp giữa nhiều bean và repository.
+1. Import the test configuration containing the required bean via `@Import(...)`.
+2. Provide a stub bean in `@TestConfiguration` when the goal is to test policy/controllers against fixed data.
+3. Use `@MockitoBean` or the bean-mocking mechanism corresponding to your project's Spring Boot/Spring Framework version to replace the dependency in the context.
+4. Switch the test to `@SpringBootTest` if the goal genuinely requires testing integration across multiple beans and repositories.
 
-Ví dụ khai báo service stub cho test slice:
+Example declaring a stub service for a test slice:
 
 ```java
 @TestConfiguration
@@ -267,7 +267,7 @@ static class SecurityTestBeans {
     TenantMembershipService tenantMembershipService() {
         return (username, tenantId) -> {
             if (!username.equals("alice") || !tenantId.equals("tenant-a")) {
-                throw new UsernameNotFoundException("Membership không tồn tại");
+                throw new UsernameNotFoundException("Membership does not exist");
             }
             return new TenantMembership(
                     "u-42", "tenant-a",
@@ -277,58 +277,58 @@ static class SecurityTestBeans {
 }
 ```
 
-Đây là stub có chủ đích, chỉ trả membership cho `alice` trong `tenant-a`. Để chạy được cần import `@Bean`, `@TestConfiguration`, `UsernameNotFoundException`, `List` và `SimpleGrantedAuthority`. Bean `UserDetailsService` cũng phải có sẵn trong slice hoặc được cung cấp tương tự. Không đăng ký nhiều bean cùng kiểu mà không có `@Primary` hoặc `@Qualifier`, vì khi đó Spring không biết chọn dependency nào để tiêm.
+This is an intentional stub returning a membership only for `alice` in `tenant-a`. To run it, import `@Bean`, `@TestConfiguration`, `UsernameNotFoundException`, `List`, and `SimpleGrantedAuthority`. A `UserDetailsService` bean must also be available in the slice or provided similarly. Do not register multiple beans of the same type without `@Primary` or `@Qualifier`, or Spring will not know which dependency to inject.
 
-### 5.1. Chẩn đoán lỗi injection
+### 5.1. Diagnosing Injection Errors
 
-| Lỗi | Nguyên nhân thường gặp | Hướng xử lý |
+| Error | Common cause | Resolution |
 | --- | --- | --- |
-| `UnsatisfiedDependencyException` khi chuẩn bị test | Context không có bean đúng kiểu | Import cấu hình hoặc cung cấp bean test |
-| `NoUniqueBeanDefinitionException` | Có nhiều bean cùng kiểu | Dùng `@Qualifier`, `@Primary` hoặc inject đúng abstraction |
-| Factory dependency `null` | Factory bị tự tạo bằng `new`, hoặc không chạy trong Spring Test lifecycle | Dùng `@WithSecurityContext` và Spring Test extension; không tự khởi tạo factory |
-| `UsernameNotFoundException` | Dữ liệu user chưa được seed hoặc username sai | Kiểm tra fixture và `setupBefore` |
-| Membership lookup thất bại | User chưa thuộc tenant, membership bị khóa hoặc sai tenant ID | Chuẩn bị membership hợp lệ cho ca được phép; dùng test riêng cho ca bị từ chối |
-| Test slice thiếu repository/service | Slice không nạp toàn bộ application beans | Import bean cần thiết hoặc chọn test context phù hợp |
-| Test chạy được riêng nhưng suite thất bại | Dữ liệu fixture dùng chung hoặc bị test khác sửa | Tạo dữ liệu cô lập theo test và transaction/cleanup rõ ràng |
+| `UnsatisfiedDependencyException` during test setup | Context lacks a bean of the expected type | Import configuration or provide a test bean |
+| `NoUniqueBeanDefinitionException` | Multiple beans of the same type exist | Use `@Qualifier`, `@Primary`, or inject the exact abstraction |
+| Factory dependency is `null` | Factory was instantiated manually with `new`, or test is not running in Spring Test lifecycle | Use `@WithSecurityContext` and Spring Test extension; never instantiate the factory manually |
+| `UsernameNotFoundException` | User data has not been seeded yet or username is wrong | Check fixture and `setupBefore` |
+| Membership lookup fails | User does not belong to tenant, membership is locked, or wrong tenant ID | Seed valid membership for allowed cases; use separate tests for denied cases |
+| Test slice lacks repository/service | Slice does not load all application beans | Import needed beans or pick the appropriate test context |
+| Test passes alone but fails in full suite | Fixture data is shared or mutated by another test | Create per-test isolated data with clear transactions/cleanup |
 
-## 6. Khi nào nên dùng `@WithUserDetails` thay custom factory?
+## 6. When Should You Use `@WithUserDetails` Instead of a Custom Factory?
 
-Spring Security Test đã có `@WithUserDetails` để nạp người dùng từ `UserDetailsService`. Nếu test chỉ cần một `UserDetails` tồn tại trong service và không phải kết hợp thêm dữ liệu miền, annotation dựng sẵn thường đơn giản hơn.
+Spring Security Test already includes `@WithUserDetails` to load a user from `UserDetailsService`. If a test only needs an existing `UserDetails` from the service without combining additional domain data, the built-in annotation is usually simpler.
 
-| Nhu cầu | Lựa chọn nên cân nhắc | Vì sao |
+| Need | Option to consider | Why |
 | --- | --- | --- |
-| Cần username, role/authority đơn giản, không gọi bean | `@WithMockUser` | Fixture gọn, không cần application lookup |
-| Cần `UserDetails` đã được nạp từ `UserDetailsService` | `@WithUserDetails` | Spring cung cấp sẵn việc tải người dùng |
-| Cần ghép `UserDetails` với tenant membership, organization, policy hoặc principal tùy biến | `@WithSecurityContext` + factory có injection | Factory điều phối nhiều bean và dựng đúng authentication/principal |
-| Cần một token JWT/OIDC mock theo từng HTTP request | `jwt()`, `oidcLogin()`, `mockJwt()`, `mockOidcLogin()` | Request post-processor/mutator biểu diễn đúng loại authentication |
-| Cần kiểm tra password/token thực sự được xác minh | Gửi request qua authentication flow của ứng dụng | Context mock bỏ qua bước xác minh credentials/token |
+| Simple username, role/authority, no bean calls | `@WithMockUser` | Compact fixture, no application lookup needed |
+| `UserDetails` loaded from `UserDetailsService` | `@WithUserDetails` | Spring handles loading the user out of the box |
+| Combining `UserDetails` with tenant membership, organization, policy, or a custom principal | `@WithSecurityContext` + factory with injection | Factory coordinates multiple beans and builds the exact authentication/principal |
+| Mock JWT/OIDC token per HTTP request | `jwt()`, `oidcLogin()`, `mockJwt()`, `mockOidcLogin()` | Request post-processors/mutators produce the right authentication type |
+| Verifying password/token is actually validated | Send request through the app's authentication flow | Mock contexts skip credential/token verification |
 
-Không tạo custom factory chỉ để thay đổi username của `@WithMockUser`. Hãy dùng factory khi nó biểu diễn một yêu cầu nghiệp vụ hoặc cấu trúc authentication mà các annotation chuẩn không đáp ứng.
+Do not write a custom factory merely to change the username of `@WithMockUser`. Use a factory when it models a domain requirement or authentication structure that the standard annotations cannot express.
 
-## 7. Factory có thể tiêm những loại bean nào?
+## 7. What Kinds of Beans Can a Factory Inject?
 
-Factory có thể nhận bất kỳ bean nào được Spring quản lý và có mặt trong test context, miễn là dependency phù hợp với nhiệm vụ tạo security context. Ví dụ:
+A factory can receive any Spring-managed bean present in the test context, as long as the dependency fits the task of building a security context. Examples:
 
-| Bean | Mục đích trong factory | Cần lưu ý |
+| Bean | Purpose in the factory | Things to watch out for |
 | --- | --- | --- |
-| `UserDetailsService` | Tải account và authorities | User phải tồn tại trước thời điểm factory chạy |
-| Tenant/organization membership service | Xác minh người dùng thuộc phạm vi dữ liệu | Không lấy tenant chỉ từ input client chưa xác minh |
-| `GrantedAuthoritiesMapper` | Ánh xạ role/authority theo cùng quy tắc ứng dụng | Test nên xác nhận mapping không cấp quyền thừa |
-| `Clock` | Tạo claim hoặc trạng thái phụ thuộc thời gian | Dùng clock cố định trong test để tránh phụ thuộc thời gian thực |
-| Policy/configuration bean | Chọn quyền theo loại tài khoản hoặc feature | Không biến factory thành nơi thực hiện toàn bộ business workflow |
-| Repository | Truy vấn fixture trực tiếp | Ưu tiên service abstraction để tránh lặp logic truy cập dữ liệu |
+| `UserDetailsService` | Load account and authorities | User must exist before the factory runs |
+| Tenant/organization membership service | Verify user belongs to data scope | Never take tenant solely from unverified client input |
+| `GrantedAuthoritiesMapper` | Map roles/authorities using the same app rules | Tests should verify the mapping does not over-grant permissions |
+| `Clock` | Create time-dependent claims or status | Use a fixed clock in tests to avoid wall-clock flakiness |
+| Policy/configuration bean | Pick permissions based on account tier or feature | Do not turn the factory into a full business workflow |
+| Repository | Query fixtures directly | Prefer service abstractions to avoid duplicating data-access logic |
 
-Factory nên làm nhiệm vụ **lắp ráp danh tính đã được test chọn**. Không nên gọi API bên ngoài, gửi email, tạo giao dịch nghiệp vụ hoặc thực hiện side effect khó rollback khi Spring chuẩn bị context. Các thao tác ấy làm test chậm và khó đoán; nếu cần, hãy chuẩn bị dữ liệu bằng fixture service riêng.
+The factory should strictly **assemble the identity chosen by the test**. Avoid calling external APIs, sending emails, creating business transactions, or performing hard-to-rollback side effects while Spring prepares the context. Those actions make tests slow and unpredictable; if needed, prepare data via a dedicated fixture service.
 
-### 7.1. Tiêm mapper để giữ đúng quy tắc authority
+### 7.1. Injecting a Mapper to Preserve Authority Rules
 
-Nếu ứng dụng có `GrantedAuthoritiesMapper`, factory có thể dùng cùng bean đó để ánh xạ quyền thay vì tự viết một bảng role-to-permission riêng:
+If the application has a `GrantedAuthoritiesMapper`, the factory can use that same bean to map permissions rather than duplicating a separate role-to-permission table:
 
 ```java
 @Autowired
 private GrantedAuthoritiesMapper authoritiesMapper;
 
-// Sau khi đã tải UserDetails account:
+// After loading UserDetails account:
 Collection<? extends GrantedAuthority> mapped =
         authoritiesMapper.mapAuthorities(account.getAuthorities());
 
@@ -336,54 +336,54 @@ Authentication authentication = UsernamePasswordAuthenticationToken.authenticate
         principal, null, mapped);
 ```
 
-Đoạn này là phần thay thế cho bước dựng authorities trong factory; cần import `GrantedAuthoritiesMapper` và `Collection`. Nếu factory kết hợp thêm tenant authorities, hãy kết hợp chúng theo đúng quy tắc production rồi mới tạo token. Không gọi mapper và đồng thời tự thêm các quyền suy diễn lần nữa nếu điều đó tạo quyền trùng hoặc vượt policy.
+This snippet replaces the authority-building step inside the factory; it requires importing `GrantedAuthoritiesMapper` and `Collection`. If the factory also merges tenant authorities, merge them according to production rules before constructing the token. Do not call the mapper and also manually re-add inferred permissions if doing so creates duplicate or over-privileged grants.
 
-## 8. Giới hạn Servlet, Reactive và xác thực thật
+## 8. Servlet, Reactive, and Real Authentication Boundaries
 
-### Servlet và `MockMvc`
+### Servlet and `MockMvc`
 
-Factory có thể được gọi trước test để đặt context cho method security hoặc request mock. `MockMvc` cần security filter chain được tích hợp. Với Spring Boot, `@AutoConfigureMockMvc` thường làm việc này; với builder thủ công, áp dụng `springSecurity()`. Request post-processor `authentication(...)` có thể thay đổi authentication riêng cho từng request.
+A factory can be invoked before a test to set the context for method security or mock requests. `MockMvc` needs the security filter chain integrated. With Spring Boot, `@AutoConfigureMockMvc` usually handles this; with a manual builder, apply `springSecurity()`. The `authentication(...)` request post-processor can override authentication for an individual request.
 
-Nếu test chạy server thật với `@SpringBootTest(webEnvironment = RANDOM_PORT)`, factory không tự gửi authentication qua socket đến server. Hãy gửi HTTP Basic credentials, bearer token hoặc cookie/session phù hợp để server chạy quy trình xác thực của nó.
+If a test starts a real server with `@SpringBootTest(webEnvironment = RANDOM_PORT)`, the factory does not automatically send authentication over the socket to the server. Send HTTP Basic credentials, a bearer token, or an appropriate cookie/session so the server runs its own authentication pipeline.
 
-### Reactive và `WebTestClient`
+### Reactive and `WebTestClient`
 
-Reactive security sử dụng Reactor Context. Với HTTP request mock, `WebTestClient` cung cấp `mockAuthentication`, `mockUser`, `mockJwt`, `mockOAuth2Login` và `mockOidcLogin` tùy kiểu authentication cần thử. Nếu dùng `@WithSecurityContext` cho reactive method test, tích hợp `ReactorContextTestExecutionListener` để context được đưa vào Reactor Context. Việc inject bean vào factory vẫn dựa trên Spring Test context, nhưng việc truyền security context vào reactive pipeline phải tuân theo cơ chế reactive.
+Reactive security uses the Reactor Context. For mock HTTP requests, `WebTestClient` provides `mockAuthentication`, `mockUser`, `mockJwt`, `mockOAuth2Login`, and `mockOidcLogin` depending on the authentication type under test. When using `@WithSecurityContext` for reactive method tests, integrate `ReactorContextTestExecutionListener` so the context is placed into the Reactor Context. Injecting beans into the factory still relies on the Spring Test context, while propagating the security context into a reactive pipeline must follow reactive conventions.
 
-### Factory không thay thế `AuthenticationManager`
+### A Factory Does Not Replace `AuthenticationManager`
 
-Một factory thường tạo một authentication **đã xác thực** trực tiếp để test authorization. Nó không chứng minh:
+A factory typically constructs an **already authenticated** token directly to test authorization. It does not prove:
 
-- Password có được encoder/decoder kiểm tra đúng không.
-- Account lockout, expired credentials hoặc MFA flow có hoạt động không.
-- JWT signature, issuer, audience, expiration có được validator kiểm tra không.
-- OAuth2 authorization code hoặc OIDC ID token có được provider xác minh không.
+- Whether passwords are checked properly by the encoder/decoder.
+- Whether account lockout, expired credentials, or MFA flows work.
+- Whether JWT signatures, issuer, audience, or expiration are verified by validators.
+- Whether OAuth2 authorization codes or OIDC ID tokens are verified by providers.
 
-Nếu mục tiêu là xác thực thật, gửi credential/token qua filter/provider/decoder trong integration test. Có thể vẫn dùng bean từ Spring trong factory để tạo fixture, nhưng không nên nhầm fixture đó với quy trình đăng nhập đang được kiểm chứng.
+If the goal is real authentication, send credentials/tokens through the filter/provider/decoder in an integration test. You can still inject Spring beans into a factory to prepare fixtures, but never mistake that fixture for testing the login flow itself.
 
-## 9. Bài thực hành
+## 9. Practice Exercise
 
-Mở rộng ví dụ với `InvoiceMembershipService` và dữ liệu test trong tenant:
+Extend the example with `InvoiceMembershipService` and tenant test data:
 
-1. Seed user `alice` đang hoạt động, có authority toàn cục `ROLE_FINANCE`.
-2. Seed membership của `alice` trong `tenant-a`, có authority `invoice:read`.
-3. Dùng `@WithDirectoryUser(username = "alice", tenantId = "tenant-a")`; factory phải inject `UserDetailsService` và `TenantMembershipService`, sau đó tạo `TenantPrincipal` cùng tập authorities kết hợp.
-4. Kiểm tra `GET /api/tenants/tenant-a/invoices` được phép.
-5. Dùng một user có membership trong `tenant-b` và yêu cầu `tenant-a`; request phải bị từ chối.
-6. Xóa authority `invoice:read` khỏi membership nhưng giữ account active; request phải nhận `403`.
-7. Chuyển seed data vào `@BeforeEach` và xác minh `setupBefore = TEST_EXECUTION` giúp factory đọc được dữ liệu sau khi seed.
-8. Thử chạy cùng test với `@WebMvcTest`; import hoặc cung cấp các bean còn thiếu để hiểu ranh giới của test slice.
+1. Seed an active user `alice` with global authority `ROLE_FINANCE`.
+2. Seed `alice`'s membership in `tenant-a` with authority `invoice:read`.
+3. Use `@WithDirectoryUser(username = "alice", tenantId = "tenant-a")`; the factory must inject `UserDetailsService` and `TenantMembershipService`, then build `TenantPrincipal` with the combined authorities.
+4. Verify `GET /api/tenants/tenant-a/invoices` is allowed.
+5. Use a user whose membership is in `tenant-b` and request `tenant-a`; the request must be denied.
+6. Remove the `invoice:read` authority from the membership while keeping the account active; the request must return `403`.
+7. Move the seed data into `@BeforeEach` and verify that `setupBefore = TEST_EXECUTION` lets the factory read the newly seeded data.
+8. Try running the same test with `@WebMvcTest`; import or provide the missing beans to understand test slice boundaries.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-- Spring tiêm dependency vào `WithSecurityContextFactory` ở thời điểm nào trong lifecycle test?
-- Vì sao gọi `new DirectoryUserSecurityContextFactory()` trong test không đảm bảo nhận được các bean `@Autowired`?
-- Khi dữ liệu người dùng được seed trong `@BeforeEach`, vì sao `TEST_EXECUTION` có thể phù hợp hơn `TEST_METHOD`?
-- Khi nào `@WithUserDetails` đủ dùng và khi nào cần custom factory?
-- Vì sao factory tạo authentication đã xác thực không chứng minh password hoặc JWT được kiểm tra đúng?
-- Một test slice không có `TenantMembershipService` nên được bổ sung bean thế nào?
+- At what point in the test lifecycle does Spring inject dependencies into `WithSecurityContextFactory`?
+- Why does calling `new DirectoryUserSecurityContextFactory()` inside a test fail to populate `@Autowired` beans?
+- When user data is seeded inside `@BeforeEach`, why can `TEST_EXECUTION` be more appropriate than `TEST_METHOD`?
+- When is `@WithUserDetails` sufficient, and when is a custom factory needed?
+- Why does a factory creating an authenticated token not prove that passwords or JWTs are validated properly?
+- How should missing beans be supplied to a test slice that lacks `TenantMembershipService`?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — Testing Method Security and `@WithSecurityContext`](https://docs.spring.io/spring-security/reference/servlet/test/method.html)
 - [Spring Security — `@WithUserDetails`](https://docs.spring.io/spring-security/reference/servlet/test/method.html)
@@ -391,4 +391,4 @@ Mở rộng ví dụ với `InvoiceMembershipService` và dữ liệu test trong
 - [Spring Security — MockMvc Setup](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html)
 - [Spring Security — Reactive Web Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html)
 
-Tiêm bean vào custom factory giúp test sử dụng cùng nguồn dữ liệu và quy tắc ánh xạ mà ứng dụng đang dùng. Hãy để annotation mô tả danh tính, để factory điều phối các bean cần thiết, tạo một `SecurityContext` mới và giao lifecycle cho Spring Security Test. Nhờ đó, ca test có thể mô phỏng đúng người dùng, tenant và authorities để kiểm tra cả quyền được cấp lẫn quyền bị từ chối.
+Injecting beans into a custom factory lets tests reuse the same data sources and mapping rules as the application. Let the annotation describe the identity, let the factory coordinate the required beans and build a fresh `SecurityContext`, and hand lifecycle management to Spring Security Test. That way, test cases accurately model users, tenants, and authorities to verify both granted and denied access.

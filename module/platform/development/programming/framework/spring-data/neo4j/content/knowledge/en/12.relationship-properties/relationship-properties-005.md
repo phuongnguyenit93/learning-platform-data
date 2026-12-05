@@ -1,22 +1,22 @@
-# Nhiều relationship cùng kiểu giữa cùng một cặp node
+# Multiple Relationships of the Same Type Between the Same Pair of Nodes
 
-Trong Neo4j, một cặp node có thể được nối với nhau bằng nhiều relationship cùng type và cùng hướng. Những relationship song song này là cấu trúc hợp lệ của property graph. Chúng biểu diễn các lần tương tác độc lập giữa cùng hai thực thể, chẳng hạn một người đánh giá cùng một bộ phim nhiều lần, hai tài khoản thực hiện nhiều lần chuyển tiền, hoặc một khách hàng phát sinh nhiều lần giao dịch với cùng cửa hàng.
+In Neo4j, a pair of nodes can be connected by multiple relationships of the same type and direction. These parallel relationships are a valid structure in a property graph. They represent independent interactions between the same two entities—for example, a person reviewing the same movie multiple times, two accounts making multiple money transfers, or a customer having multiple transactions with the same store.
 
-Điểm quan trọng là mỗi relationship có danh tính riêng và có thể mang bộ property riêng. Vì vậy, hai relationship cùng type giữa cùng cặp node vẫn có thể đại diện cho hai sự kiện khác nhau. Khi làm việc với Spring Data Neo4j (SDN), cần chọn kiểu collection phù hợp và dùng lớp **@RelationshipProperties** khi muốn ánh xạ thuộc tính của từng relationship thành một đối tượng Java riêng.
+The key point is that each relationship has its own identity and can carry its own set of properties. Therefore, two relationships of the same type between the same pair of nodes can still represent two distinct events. When working with Spring Data Neo4j (SDN), you need to choose an appropriate collection type and use a **@RelationshipProperties** class when you want to map each relationship's attributes into a separate Java object.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao Neo4j cho phép nhiều relationship cùng type giữa cùng hai node.
-- Phân biệt việc tạo relationship mới với việc bảo đảm một relationship tồn tại bằng **CREATE** và **MERGE**.
-- Thiết kế property nhận diện từng lần tương tác và chọn khi nào nên tạo node sự kiện.
-- Ánh xạ nhiều relationship song song bằng **List** và **@RelationshipProperties**.
-- Truy vấn, cập nhật và xóa đúng một relationship mà không vô tình tác động đến các relationship khác.
+- Explain why Neo4j allows multiple relationships of the same type between the same two nodes.
+- Distinguish between creating a new relationship and ensuring a relationship exists using **CREATE** and **MERGE**.
+- Design properties that identify each interaction and decide when to create an event node instead.
+- Map multiple parallel relationships using **List** and **@RelationshipProperties**.
+- Query, update, and delete a single relationship accurately without unintentionally affecting other relationships.
 
-## 1. Relationship song song trong property graph
+## 1. Parallel Relationships in a Property Graph
 
-Relationship trong Neo4j kết nối một node bắt đầu với một node đích, có một type và có thể có các property. Một node có thể có nhiều relationship đi ra hoặc đi vào. Neo4j cũng cho phép nhiều relationship có cùng node bắt đầu, node đích và type.
+A relationship in Neo4j connects a start node to a target node, has a type, and can have properties. A node can have multiple outgoing or incoming relationships. Neo4j also allows multiple relationships with the same start node, target node, and type.
 
-Ví dụ, một người có thể gửi hai đánh giá khác nhau cho cùng một bộ phim ở hai thời điểm:
+For example, a person can submit two different reviews for the same movie at two different times:
 
 ~~~mermaid
 flowchart LR
@@ -26,32 +26,32 @@ flowchart LR
     P -->|REVIEWED<br/>reviewCode: R-101<br/>score: 4| M
 ~~~
 
-Hai cạnh đều có type **REVIEWED**, cùng đi từ **Person** đến **Movie**, nhưng mỗi cạnh mô tả một lần đánh giá. Property **reviewCode**, **score** và **createdAt** có thể khác nhau giữa hai relationship.
+Both edges have the **REVIEWED** type and go from **Person** to **Movie**, yet each edge describes a separate review. The **reviewCode**, **score**, and **createdAt** properties can differ between the two relationships.
 
-Không nên nhầm relationship song song với hai relationship ngược chiều. Relationship trong Neo4j luôn có hướng lưu trữ xác định. Mẫu Cypher có mũi tên như **(a)-[:REVIEWED]->(b)** chỉ khớp theo hướng từ **a** đến **b**; mẫu không có mũi tên như **(a)-[:REVIEWED]-(b)** có thể khớp relationship theo cả hai hướng. Mẫu không có mũi tên không làm thay đổi hướng được lưu trong đồ thị.
+Do not confuse parallel relationships with two relationships in opposite directions. A relationship in Neo4j always has a defined stored direction. A directed Cypher pattern such as **(a)-[:REVIEWED]->(b)** only matches from **a** to **b**; an undirected pattern such as **(a)-[:REVIEWED]-(b)** can match relationships in either direction. An undirected pattern does not change the direction stored in the graph.
 
-Mỗi relationship là một thực thể liên kết riêng trong đồ thị, có thể được truy vấn và cập nhật độc lập. Nếu chỉ trả về node đích, kết quả truy vấn có thể lặp lại cùng một node khi có nhiều relationship cùng khớp. Nếu muốn phân biệt từng lần tương tác, hãy trả về cả relationship hoặc các property nhận diện nó.
+Each relationship is a separate link entity in the graph that can be queried and updated independently. If you only return the target node, the query result may repeat the same node when multiple relationships match. If you want to distinguish each interaction, return the relationship itself or its identifying properties.
 
-## 2. Khi nào cần nhiều relationship cùng type?
+## 2. When Do You Need Multiple Relationships of the Same Type?
 
-Hãy dùng nhiều relationship cùng type khi mỗi liên kết biểu diễn một lần tương tác hoặc một sự kiện riêng giữa hai thực thể, và sự kiện đó có thể được mô tả gọn bằng property của relationship.
+Use multiple relationships of the same type when each link represents a separate interaction or event between two entities, and that event can be described concisely by relationship properties.
 
-| Nghiệp vụ | Node nguồn | Relationship | Node đích | Property ví dụ |
+| Business Scenario | Source Node | Relationship | Target Node | Example Properties |
 |---|---|---|---|---|
-| Đánh giá phim nhiều lần | Person | **REVIEWED** | Movie | reviewCode, score, createdAt |
-| Chuyển tiền nhiều lần | Account | **TRANSFERRED** | Account | transferCode, amount, occurredAt |
-| Gửi tin nhắn giữa hai người | Person | **SENT_MESSAGE** | Person | messageCode, content, sentAt |
-| Theo dõi và bỏ theo dõi rồi theo dõi lại | Person | **FOLLOWED** | Person | followCode, startedAt |
+| Reviewing a movie multiple times | Person | **REVIEWED** | Movie | reviewCode, score, createdAt |
+| Making multiple money transfers | Account | **TRANSFERRED** | Account | transferCode, amount, occurredAt |
+| Sending messages between two people | Person | **SENT_MESSAGE** | Person | messageCode, content, sentAt |
+| Following, unfollowing, and following again | Person | **FOLLOWED** | Person | followCode, startedAt |
 
-Trước khi tạo nhiều relationship, hãy xác định mỗi cạnh có ý nghĩa riêng hay chỉ là dữ liệu bị lặp do lỗi ghi. Ví dụ, hai bản ghi **REVIEWED** có **reviewCode** khác nhau có thể là hai lần đánh giá hợp lệ. Hai relationship giống hệt nhau được tạo lại do request retry có thể là dữ liệu trùng ngoài ý muốn.
+Before creating multiple relationships, determine whether each edge has its own distinct meaning or is merely duplicate data caused by a write error. For example, two **REVIEWED** records with different **reviewCode** values can be two valid reviews. Two identical relationships created again due to a request retry may be unintended duplicate data.
 
-Nếu sự kiện có vòng đời phức tạp, có nhiều thực thể tham gia, hoặc cần được tham chiếu từ nhiều nơi, hãy cân nhắc mô hình sự kiện thành node riêng. Ví dụ một lần chuyển tiền có mã giao dịch, trạng thái xử lý, người phê duyệt, tài khoản nguồn, tài khoản đích và lịch sử thay đổi. Khi đó node **Transfer** kết nối với hai node **Account** có thể rõ nghĩa hơn việc nhồi mọi thông tin vào relationship.
+If an event has a complex lifecycle, involves multiple participating entities, or needs to be referenced from multiple places, consider modeling the event as a separate node. For example, a money transfer has a transaction code, processing status, approver, source account, target account, and change history. In that case, a **Transfer** node connected to two **Account** nodes can be clearer than packing all information onto a relationship.
 
-## 3. Tạo relationship song song bằng Cypher
+## 3. Creating Parallel Relationships with Cypher
 
-### Dùng CREATE khi mỗi lần gọi là một lần tương tác mới
+### Use CREATE when each call is a new interaction
 
-**CREATE** tạo mới mẫu được chỉ định. Nếu câu lệnh chạy hai lần, hai lần thực thi có thể tạo hai relationship khác nhau ngay cả khi cùng type và cùng cặp node.
+**CREATE** always creates the specified pattern. If the statement runs twice, the two executions can create two separate relationships even with the same type and the same pair of nodes.
 
 ~~~cypher
 MATCH (p:Person {personCode: $personCode})
@@ -68,9 +68,9 @@ CREATE (p)-[:REVIEWED {
 }]->(m)
 ~~~
 
-Hai lệnh **CREATE** tạo hai relationship **REVIEWED** độc lập. Chúng cùng nối **p** với **m**, nhưng mang **reviewCode** và **score** khác nhau. Các tham số như **$personCode** và **$reviewCode1** giúp câu lệnh tái sử dụng được và tránh nối dữ liệu đầu vào trực tiếp vào chuỗi Cypher.
+The two **CREATE** clauses create two independent **REVIEWED** relationships. Both connect **p** to **m**, but carry different **reviewCode** and **score** values. Parameters such as **$personCode** and **$reviewCode1** make the statement reusable and avoid concatenating input data directly into the Cypher string.
 
-Nếu ứng dụng ghi từng đánh giá trong một request, một lệnh tạo một relationship thường dễ kiểm soát hơn:
+If the application writes one review per request, a statement creating one relationship is usually easier to control:
 
 ~~~cypher
 MATCH (p:Person {personCode: $personCode})
@@ -83,11 +83,11 @@ CREATE (p)-[r:REVIEWED {
 RETURN r.reviewCode AS reviewCode, r.score AS score
 ~~~
 
-**CREATE** phù hợp khi mỗi request thực sự đại diện cho một sự kiện mới. Nếu client có thể gửi lại cùng request sau timeout, hãy thiết kế khóa idempotency hoặc cơ chế nhận diện sự kiện để tránh tạo relationship trùng do retry.
+**CREATE** is appropriate when each request genuinely represents a new event. If a client might resend the same request after a timeout, design an idempotency key or event-identification mechanism to avoid creating duplicate relationships on retry.
 
-### Dùng MERGE khi cần bảo đảm một relationship theo khóa nghiệp vụ
+### Use MERGE when you need to ensure a relationship by business key
 
-**MERGE** tìm mẫu đã tồn tại hoặc tạo mẫu đó nếu chưa có. Với nhiều relationship song song, cần xác định chính xác điều gì làm một relationship trở thành cùng một sự kiện. Chỉ ghép type và hai node đầu cuối thường không đủ để phân biệt nhiều lần tương tác.
+**MERGE** finds an existing pattern or creates it if it does not exist. With multiple parallel relationships, you must specify exactly what makes a relationship the same event. Matching only the type and the two endpoint nodes is usually not enough to distinguish multiple interactions.
 
 ~~~cypher
 MATCH (p:Person {personCode: $personCode})
@@ -99,11 +99,11 @@ ON CREATE SET
 RETURN r.reviewCode AS reviewCode, r.score AS score
 ~~~
 
-Trong ví dụ, **reviewCode** là khóa nghiệp vụ dùng để nhận diện lần đánh giá trong phạm vi cặp người và phim. Nếu chạy lại câu lệnh với cùng hai node và cùng **reviewCode**, **MERGE** có thể khớp relationship đã có thay vì tạo thêm một lần đánh giá. Với **reviewCode** mới, một relationship mới được tạo.
+In this example, **reviewCode** is the business key used to identify a review within the scope of the person and movie pair. If the statement is run again with the same two nodes and the same **reviewCode**, **MERGE** can match the existing relationship instead of creating another review. With a new **reviewCode**, a new relationship is created.
 
-**MERGE** so khớp mẫu và các property được khai báo trong mẫu. Nếu đưa **score** vào mẫu, một lần đánh giá đã tồn tại nhưng có score khác có thể không khớp mẫu đó và dẫn đến tạo relationship khác. Vì vậy, hãy dùng các thuộc tính nhận diện sự kiện trong mẫu **MERGE**; đặt các thuộc tính có thể thay đổi trong **ON CREATE SET** hoặc **ON MATCH SET**.
+**MERGE** matches the pattern and the properties declared inside the pattern. If **score** is included in the pattern, an existing review with a different score might not match that pattern and cause another relationship to be created. Therefore, use only the event-identifying attributes in the **MERGE** pattern; place mutable attributes in **ON CREATE SET** or **ON MATCH SET**.
 
-Trong ví dụ, hai node đầu mút được tìm bằng **MATCH** trước khi gọi **MERGE**. Với relationship merge giữa hai node đã được bind như vậy, Neo4j dùng khóa trên hai node đầu mút khi cần để xử lý các lần ghi đồng thời cùng mẫu. Nếu **reviewCode** phải duy nhất trên tất cả relationship **REVIEWED**, hãy bổ sung relationship property uniqueness constraint. Constraint này được hỗ trợ từ Neo4j 5.7:
+In this example, the two endpoint nodes are found using **MATCH** before calling **MERGE**. When merging a relationship between two already-bound nodes like this, Neo4j locks on the two endpoint nodes as needed to handle concurrent writes of the same pattern. If **reviewCode** must be unique across all **REVIEWED** relationships, add a relationship property uniqueness constraint. This constraint is supported starting in Neo4j 5.7:
 
 ~~~cypher
 CREATE CONSTRAINT review_code_unique IF NOT EXISTS
@@ -111,9 +111,9 @@ FOR ()-[r:REVIEWED]-()
 REQUIRE r.reviewCode IS UNIQUE
 ~~~
 
-Ràng buộc trên bảo vệ tính duy nhất của **reviewCode** trên toàn bộ relationship có type **REVIEWED**, kể cả khi các relationship nối những cặp node khác nhau. Nếu mã chỉ duy nhất trong phạm vi một cặp node, hãy chọn business key phù hợp và thiết kế cách kiểm tra tương ứng. Constraint cũng bảo vệ dữ liệu khi có các luồng ghi khác không đi qua câu lệnh **MERGE** này.
+The constraint above protects the uniqueness of **reviewCode** across all relationships of type **REVIEWED**, even when the relationships connect different pairs of nodes. If the code is only unique within the scope of a single pair of nodes, choose an appropriate business key and design corresponding validation. Constraints also protect data when other write paths bypass this **MERGE** statement.
 
-Các thuộc tính **personCode** và **movieCode** dùng để tìm node đầu mút cũng nên được bảo vệ bằng uniqueness constraint để một mã nghiệp vụ không vô tình khớp nhiều node:
+The **personCode** and **movieCode** properties used to look up endpoint nodes should also be protected by uniqueness constraints so a business code does not accidentally match multiple nodes:
 
 ~~~cypher
 CREATE CONSTRAINT person_code_unique IF NOT EXISTS
@@ -125,9 +125,9 @@ FOR (m:Movie)
 REQUIRE m.movieCode IS UNIQUE;
 ~~~
 
-### Đếm và xem từng relationship
+### Counting and viewing individual relationships
 
-Để liệt kê từng đánh giá, hãy trả về biến relationship:
+To list each review, return the relationship variable:
 
 ~~~cypher
 MATCH (p:Person {personCode: $personCode})
@@ -139,9 +139,9 @@ RETURN r.reviewCode AS reviewCode,
 ORDER BY r.createdAt DESC
 ~~~
 
-Mỗi relationship khớp tạo ra một dòng kết quả. Nếu chỉ trả về **m**, cùng một node phim có thể xuất hiện nhiều lần vì có nhiều relationship **REVIEWED**. Có thể dùng **RETURN DISTINCT m** nếu mục tiêu là danh sách phim duy nhất, nhưng thao tác **DISTINCT** sẽ loại bỏ sự khác biệt về số lần đánh giá.
+Each matching relationship produces one result row. If you only return **m**, the same movie node can appear multiple times because there are multiple **REVIEWED** relationships. You can use **RETURN DISTINCT m** if the goal is a unique list of movies, though **DISTINCT** removes the distinction between the multiple reviews.
 
-Để đếm số lần tương tác:
+To count interactions:
 
 ~~~cypher
 MATCH (p:Person {personCode: $personCode})
@@ -151,13 +151,13 @@ RETURN count(r) AS reviewCount,
        avg(r.score) AS averageScore
 ~~~
 
-**count(r)** đếm số relationship phù hợp; **avg(r.score)** tính điểm trung bình của các lần đánh giá. Khi cần thống kê, hãy xác định rõ đang đếm node, relationship hay sự kiện duy nhất theo business key.
+**count(r)** counts matching relationships; **avg(r.score)** computes the average score across reviews. When aggregating statistics, clearly determine whether you are counting nodes, relationships, or unique events by business key.
 
-## 4. Ánh xạ nhiều relationship trong Spring Data Neo4j
+## 4. Mapping Multiple Relationships in Spring Data Neo4j
 
-Trong SDN, một trường relationship có thể là collection. Khi mỗi relationship có property riêng, dùng lớp được đánh dấu **@RelationshipProperties**. Mỗi phần tử trong collection đại diện cho một relationship và tham chiếu node đích qua **@TargetNode**.
+In SDN, a relationship field can be a collection. When each relationship has its own properties, use a class annotated with **@RelationshipProperties**. Each element in the collection represents one relationship and references the target node via **@TargetNode**.
 
-Ví dụ, **Person** có thể đánh giá cùng một **Movie** nhiều lần:
+For example, **Person** can review the same **Movie** multiple times:
 
 ~~~java
 import java.util.ArrayList;
@@ -183,11 +183,11 @@ public class Person {
     )
     private List<Review> reviews = new ArrayList<>();
 
-    // Constructor, getter và các phương thức miền được lược bớt.
+    // Constructors, getters, and domain methods are omitted.
 }
 ~~~
 
-Node đích:
+Target node:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -204,11 +204,11 @@ public class Movie {
     private String movieCode;
     private String title;
 
-    // Constructor, getter và setter được lược bớt.
+    // Constructors, getters, and setters are omitted.
 }
 ~~~
 
-Lớp quan hệ:
+Relationship class:
 
 ~~~java
 import java.time.LocalDateTime;
@@ -230,30 +230,30 @@ public class Review {
     @TargetNode
     private Movie movie;
 
-    // Constructor, getter và setter được lược bớt.
+    // Constructors, getters, and setters are omitted.
 }
 ~~~
 
-Ở đây:
+Here:
 
-- **Person** và **Movie** là node entity.
-- **@Relationship(type = "REVIEWED")** xác định type và hướng của các cạnh đi ra từ **Person**.
-- **List<Review>** chứa nhiều đối tượng quan hệ, kể cả khi nhiều phần tử cùng trỏ đến một **Movie**.
-- **@RelationshipProperties** cho biết **Review** mô tả property của relationship.
-- **@TargetNode** xác định node đích của mỗi relationship.
-- **@RelationshipId** là định danh nội bộ để SDN nhận diện relationship khi materialize và cập nhật graph. Lớp relationship properties cần có trường này để SDN xác định relationship nào có thể được ghi đè an toàn khi lưu graph.
+- **Person** and **Movie** are node entities.
+- **@Relationship(type = "REVIEWED")** defines the type and direction of the edges outgoing from **Person**.
+- **List<Review>** holds multiple relationship objects, even when multiple elements point to the same **Movie**.
+- **@RelationshipProperties** indicates that **Review** describes relationship properties.
+- **@TargetNode** specifies the target node of each relationship.
+- **@RelationshipId** is an internal identifier for SDN to recognize the relationship when materializing and updating the graph. The relationship properties class needs this field so SDN can determine which relationship can be safely overwritten when saving the graph.
 
-**reviewCode** là mã nghiệp vụ do ứng dụng quản lý; **id** được đánh dấu **@RelationshipId** phục vụ mapping nội bộ của SDN. Không dùng ID nội bộ của relationship làm mã giao dịch hoặc định danh công khai trong API. Nếu cần tra cứu một lần đánh giá cụ thể từ nghiệp vụ, hãy dùng **reviewCode** và bảo đảm tính duy nhất theo phạm vi đã chọn.
+**reviewCode** is a business code managed by the application; **id** annotated with **@RelationshipId** serves SDN's internal mapping. Do not use the internal relationship ID as a transaction code or public identifier in an API. If you need to look up a specific review from business logic, use **reviewCode** and enforce uniqueness within the chosen scope.
 
-### Vì sao nên dùng List?
+### Why use List?
 
-Khi nhiều relationship cùng type có thể trỏ đến cùng node đích, **List<Review>** thể hiện trực tiếp số lượng relationship và giữ được nhiều phần tử có cùng target. Dùng **Set** có thể làm mất phần tử nếu **equals()** và **hashCode()** của lớp quan hệ xem hai phần tử là bằng nhau, chẳng hạn chỉ dựa trên **movie**. Nếu nghiệp vụ cần giữ từng lần tương tác, hãy tránh quy tắc equality làm gộp các relationship khác nhau.
+When multiple relationships of the same type can point to the same target node, **List<Review>** directly reflects the number of relationships and retains multiple elements that share the same target. Using **Set** can drop elements if the relationship class's **equals()** and **hashCode()** treat two elements as equal—for example, based solely on **movie**. If the business needs to preserve every interaction, avoid equality rules that merge distinct relationships.
 
-Thứ tự phần tử trong Java **List** không tự động có nghĩa là thứ tự tạo relationship trong Neo4j. Khi cần thứ tự theo thời gian, hãy sắp xếp rõ ràng theo **createdAt** trong truy vấn hoặc trong logic ứng dụng.
+Element order in a Java **List** does not automatically imply relationship creation order in Neo4j. When chronological order is needed, sort explicitly by **createdAt** in the query or in application logic.
 
-## 5. Tạo và cập nhật relationship từ repository
+## 5. Creating and Updating Relationships from a Repository
 
-Ứng dụng có thể cập nhật object graph rồi lưu entity nguồn. Ví dụ:
+The application can update the object graph and then save the source entity. For example:
 
 ~~~java
 Review first = new Review(
@@ -276,11 +276,11 @@ person.getReviews().add(second);
 Person saved = personRepository.save(person);
 ~~~
 
-Ví dụ minh họa hai đối tượng **Review** khác nhau cùng tham chiếu một **Movie**. SDN dùng collection relationship để lưu các cạnh tương ứng. Lớp **Review** cần constructor và accessor phù hợp với cách ánh xạ của phiên bản SDN mà ứng dụng sử dụng. Nếu thiết kế entity bất biến, hãy thay collection bằng bản sao mới và nhận instance mới từ phương thức miền trước khi gọi **save()**.
+This example illustrates two distinct **Review** objects referencing the same **Movie**. SDN uses the relationship collection to persist the corresponding edges. The **Review** class needs constructors and accessors compatible with the mapping strategy of the SDN version the application uses. If designing immutable entities, replace the collection with a new copy and obtain the new instance from the domain method before calling **save()**.
 
-Khi relationship đã tồn tại, SDN cần nhận diện đúng cạnh để cập nhật thay vì tạo cạnh mới. **@RelationshipId** cung cấp định danh nội bộ của relationship đã được materialize. Nếu ứng dụng dựng lại một đối tượng quan hệ mới mà không giữ được identity của cạnh cũ, SDN có thể coi đó là relationship mới. Hãy giữ lại các đối tượng quan hệ đã đọc hoặc dùng truy vấn Cypher rõ ràng theo business key khi cập nhật một sự kiện riêng lẻ.
+When a relationship already exists, SDN must identify the exact edge to update instead of creating a new one. **@RelationshipId** provides the internal identifier of the materialized relationship. If the application constructs a new relationship object without preserving the old edge's identity, SDN may treat it as a new relationship. Retain the loaded relationship objects or use an explicit Cypher query by business key when updating a single event.
 
-Với truy vấn tùy chỉnh, repository có thể trả về projection chứa dữ liệu của từng relationship:
+With a custom query, the repository can return a projection containing the data of each relationship:
 
 ~~~java
 import java.time.LocalDateTime;
@@ -320,13 +320,13 @@ List<ReviewSummary> findReviews(
 }
 ~~~
 
-Projection giúp đọc từng lần đánh giá mà không cần tải toàn bộ object graph. Các alias trong **RETURN** phải khớp với property hoặc getter của projection. Nếu trả về entity, hãy viết truy vấn theo quy tắc mapping của SDN và trả về đủ dữ liệu cần thiết để dựng graph.
+Projections allow reading individual reviews without loading the entire object graph. The aliases in **RETURN** must match the properties or getters of the projection. If returning entities, write the query following SDN's mapping rules and return sufficient data to reconstruct the graph.
 
-## 6. Cập nhật hoặc xóa đúng một relationship
+## 6. Updating or Deleting Exactly One Relationship
 
-Khi có nhiều relationship cùng type giữa hai node, truy vấn chỉ dựa vào hai đầu mút và type sẽ khớp nhiều cạnh. Muốn thay đổi một lần tương tác cụ thể, hãy lọc bằng business key hoặc một thuộc tính nhận diện đủ duy nhất.
+When there are multiple relationships of the same type between two nodes, a query filtering only by the two endpoints and the type will match multiple edges. To modify a specific interaction, filter by a business key or a sufficiently unique identifying attribute.
 
-Cập nhật điểm của một đánh giá:
+Updating the score of one review:
 
 ~~~cypher
 MATCH (p:Person {personCode: $personCode})
@@ -336,7 +336,7 @@ SET r.score = $newScore
 RETURN r.reviewCode AS reviewCode, r.score AS score
 ~~~
 
-Xóa một đánh giá:
+Deleting one review:
 
 ~~~cypher
 MATCH (p:Person {personCode: $personCode})
@@ -345,9 +345,9 @@ MATCH (p:Person {personCode: $personCode})
 DELETE r
 ~~~
 
-Điều kiện **reviewCode** phải nhận diện đúng một đánh giá trong phạm vi cặp node. Nếu mã không duy nhất, câu lệnh có thể cập nhật hoặc xóa nhiều relationship. Trong trường hợp cần bảo đảm duy nhất, hãy thiết kế constraint phù hợp hoặc mô hình sự kiện thành node có khóa duy nhất.
+The **reviewCode** condition must identify a single review within the node pair. If the code is not unique, the statement may update or delete multiple relationships. Where uniqueness must be guaranteed, design an appropriate constraint or model the event as a node with a unique key.
 
-Ngược lại, truy vấn dưới đây sẽ xóa tất cả relationship **REVIEWED** giữa người và phim đã chọn:
+Conversely, the query below deletes all **REVIEWED** relationships between the selected person and movie:
 
 ~~~cypher
 MATCH (p:Person {personCode: $personCode})
@@ -356,57 +356,57 @@ MATCH (p:Person {personCode: $personCode})
 DELETE r
 ~~~
 
-Chỉ dùng mẫu xóa nhiều cạnh khi nghiệp vụ thực sự yêu cầu xóa toàn bộ lịch sử đánh giá của cặp node đó. Nếu cần xóa một sự kiện, hãy bổ sung điều kiện nhận diện trước khi thực thi.
+Only use the multi-edge delete pattern when the business genuinely requires deleting the entire review history of that pair of nodes. If you need to delete a single event, add identifying criteria before executing.
 
-## 7. Khi nào nên chuyển relationship thành node sự kiện?
+## 7. When Should a Relationship Become an Event Node?
 
-Relationship properties phù hợp với sự kiện gọn, gắn chặt với đúng hai node và không cần có quan hệ riêng. Khi sự kiện trở thành đối tượng nghiệp vụ độc lập, hãy cân nhắc mô hình nó thành node.
+Relationship properties fit compact events tightly coupled to exactly two nodes that do not need relationships of their own. When an event becomes an independent business object, consider modeling it as a node.
 
-| Tiêu chí | Relationship có properties | Node sự kiện |
+| Criterion | Relationship with Properties | Event Node |
 |---|---|---|
-| Số đầu mút chính | Hai node | Có thể kết nối nhiều node |
-| Thuộc tính riêng | Có | Có |
-| Định danh nghiệp vụ độc lập | Có thể lưu property, nhưng identity vẫn là relationship | Tự nhiên hơn với ID hoặc business key riêng |
-| Quan hệ với các thực thể khác | Hạn chế, thường phải đi qua hai đầu mút | Có thể có nhiều relationship riêng |
-| Ví dụ | Một lần đánh giá phim | Đơn hàng, giao dịch chuyển tiền có vòng đời, phiếu hỗ trợ |
+| Number of primary endpoints | Two nodes | Can connect multiple nodes |
+| Own attributes | Yes | Yes |
+| Independent business identity | Can store properties, but identity remains the relationship | More natural with its own ID or business key |
+| Relationships with other entities | Limited; usually must go through the two endpoints | Can have many relationships of its own |
+| Examples | A movie review | Orders, money transfers with a lifecycle, support tickets |
 
-Ví dụ mô hình một giao dịch thành node:
+Example of modeling a transaction as a node:
 
 ~~~cypher
 (source:Account)-[:SENT]->(transfer:Transfer)
 (transfer)-[:RECEIVED_BY]->(target:Account)
 ~~~
 
-Node **Transfer** có thể lưu mã giao dịch, số tiền, trạng thái và thời gian; các node khác như người phê duyệt hoặc yêu cầu hoàn tiền có thể kết nối trực tiếp với giao dịch. Cách mô hình này tránh biến một relationship thành nơi chứa quá nhiều thông tin và giúp sự kiện có vòng đời riêng.
+The **Transfer** node can store the transaction code, amount, status, and timestamp; other nodes such as approvers or refund requests can connect directly to the transfer. This modeling approach avoids turning a relationship into a dumping ground for too much information and gives the event its own lifecycle.
 
-## 8. Những lỗi thường gặp
+## 8. Common Pitfalls
 
-**Cho rằng một cặp node chỉ có một relationship cho mỗi type.** Neo4j cho phép nhiều cạnh song song. Hãy kiểm tra số relationship thực tế thay vì giả định một cặp node chỉ có một liên kết.
+**Assuming a pair of nodes can have only one relationship per type.** Neo4j allows multiple parallel edges. Check the actual relationship count instead of assuming a pair of nodes has only one link.
 
-**Dùng MERGE mà không xác định business key.** Nếu chỉ dùng type và hai đầu mút, các lần tương tác khác nhau có thể bị gộp hoặc không được nhận diện đúng. Hãy xác định thuộc tính nào phân biệt từng sự kiện.
+**Using MERGE without specifying a business key.** If you use only the type and the two endpoints, distinct interactions may be merged or misidentified. Identify which attributes distinguish each event.
 
-**Dùng CREATE khi request có thể retry.** Request lặp có thể tạo nhiều relationship giống nhau. Hãy dùng khóa idempotency và chiến lược MERGE phù hợp với khóa đó.
+**Using CREATE when requests can be retried.** Repeated requests can create duplicate relationships. Use an idempotency key and a **MERGE** strategy tailored to that key.
 
-**Chỉ trả về node đích khi cần phân biệt các cạnh.** Nhiều relationship có thể làm cùng node xuất hiện nhiều lần trong kết quả. Hãy trả về biến relationship và property nhận diện.
+**Returning only the target node when edges need to be distinguished.** Multiple relationships can cause the same node to appear multiple times in the result. Return the relationship variable and identifying properties.
 
-**Dùng Set cho các lần tương tác có thể trùng target.** Quy tắc **equals()** và **hashCode()** có thể làm mất phần tử. Dùng **List** khi cần bảo toàn từng relationship.
+**Using Set for interactions that may share the same target.** **equals()** and **hashCode()** rules can drop elements. Use **List** when every relationship must be preserved.
 
-**Cập nhật hoặc xóa bằng type và hai đầu mút.** Mẫu này có thể khớp mọi relationship song song. Thêm business key hoặc điều kiện đủ chọn lọc.
+**Updating or deleting by type and two endpoints.** This pattern can match all parallel relationships. Add a business key or sufficiently selective conditions.
 
-**Dùng relationship ID nội bộ làm mã nghiệp vụ.** Hãy lưu một mã nghiệp vụ riêng, ổn định và có quy tắc duy nhất rõ ràng.
+**Using the internal relationship ID as a business code.** Store a separate, stable business code with clear uniqueness rules.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-1. Neo4j có cho phép hai node được nối bằng nhiều relationship cùng type và cùng hướng không? Mỗi relationship có thể khác nhau ở điểm nào?
-2. Khi nào nên dùng **CREATE**, khi nào nên dùng **MERGE** để ghi relationship?
-3. Vì sao **List<Review>** phù hợp hơn **Set<Review>** nếu nhiều đánh giá cùng trỏ đến một bộ phim?
-4. **@RelationshipId** và **reviewCode** khác nhau như thế nào?
-5. Vì sao câu lệnh xóa chỉ lọc theo hai node và relationship type có thể xóa nhiều cạnh?
-6. Nêu một dấu hiệu cho thấy sự kiện nên được mô hình hóa thành node thay vì relationship properties.
+1. Does Neo4j allow two nodes to be connected by multiple relationships of the same type and direction? How can each relationship differ?
+2. When should **CREATE** be used, and when should **MERGE** be used to write relationships?
+3. Why is **List<Review>** more suitable than **Set<Review>** if multiple reviews point to the same movie?
+4. How do **@RelationshipId** and **reviewCode** differ?
+5. Why can a delete statement filtering only by two nodes and a relationship type delete multiple edges?
+6. Name one sign that an event should be modeled as a node instead of relationship properties.
 
-**Bài tập thực hành:** Thiết kế graph cho nghiệp vụ một tài khoản có thể chuyển tiền nhiều lần cho cùng một tài khoản đích. Mỗi lần chuyển có mã giao dịch, số tiền, thời điểm và trạng thái. Viết hai câu Cypher: một câu dùng **CREATE** để ghi một giao dịch mới và một câu dùng **MERGE** theo mã giao dịch để xử lý request retry. Sau đó mô hình **Account** với **List<TransferRelationship>** và lớp **@RelationshipProperties** tương ứng trong SDN. Viết truy vấn trả về từng giao dịch, rồi viết truy vấn cập nhật trạng thái đúng một giao dịch theo mã giao dịch.
+**Practice Exercise:** Design a graph for a business case where an account can transfer money multiple times to the same target account. Each transfer has a transaction code, amount, timestamp, and status. Write two Cypher statements: one using **CREATE** to record a new transfer and one using **MERGE** by transaction code to handle request retries. Then model **Account** with **List<TransferRelationship>** and the corresponding **@RelationshipProperties** class in SDN. Write a query that returns each transfer, then write a query that updates the status of a single transfer by its transaction code.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Metadata-based Mapping](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)
 - [Neo4j Cypher Manual — CREATE](https://neo4j.com/docs/cypher-manual/current/clauses/create/)

@@ -1,12 +1,12 @@
-# Offset bắt đầu, theo dõi offset và đọc lại dữ liệu
+# Starting Offset, Offset Tracking, and Replaying Data
 
-**RabbitMQ Streams** lưu message theo mô hình **log nối tiếp có thể đọc lại**. Thay vì coi một message được ACK là đã biến mất khỏi queue như luồng xử lý thông thường của classic queue, stream lưu các bản ghi cho tới khi **chính sách retention** loại bỏ những phần dữ liệu cũ. Nhiều consumer có thể đọc cùng stream ở các vị trí khác nhau mà không giành quyền sở hữu từng message.
+**RabbitMQ Streams** store messages in a **replayable append-only log**. Rather than treating an ACKed message as gone from the queue as in classic queue processing, a stream retains records until its **retention policy** deletes older segments. Multiple consumers can read the same stream at different positions without competing for ownership of individual messages.
 
-Khi xây ứng dụng **SPRING_AMQP**, hiểu **offset bắt đầu**, **theo dõi offset** (*offset tracking*) và **replay** là điều kiện để khôi phục consumer sau sự cố, xây lại projection, chạy consumer mới hoặc kiểm tra sự kiện lịch sử. Các khái niệm này bổ sung cho những kiến thức về `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, xác nhận giao nhận, retry, dead-letter và quan sát hệ thống; cách dùng chính xác phụ thuộc việc ứng dụng đang sử dụng **AMQP 0-9-1** hay **giao thức RabbitMQ Stream gốc**.
+When building **SPRING_AMQP** applications, understanding **starting offsets**, **offset tracking**, and **replay** is essential for recovering consumers after failures, rebuilding projections, onboarding new consumers, or inspecting historical events. These concepts complement `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, delivery confirmations, retries, dead-lettering, and observability; exact usage depends on whether your application uses **AMQP 0-9-1** or the **native RabbitMQ Stream protocol**.
 
-## 1. Vì sao RabbitMQ Stream cần offset?
+## 1. Why Does a RabbitMQ Stream Need Offsets?
 
-Một stream có thể hình dung như chuỗi bản ghi được append theo thời gian:
+Think of a stream as a sequence of records appended over time:
 
 ```text
         RabbitMQ stream: orders.stream
@@ -16,120 +16,120 @@ Một stream có thể hình dung như chuỗi bản ghi được append theo th
            ^             ^                    ^
            |             |                    |
     Consumer A       Consumer B           Consumer C
-    xử lý đến 101    xử lý đến 103        đọc từ 106
+    processed to 101 processed to 103     reads from 106
 
-Consumer A: muốn tiếp tục từ vị trí đã hoàn thành
-Consumer B: muốn phát lại một vùng dữ liệu để sửa projection
-Consumer C: chỉ quan tâm các sự kiện mới gần cuối stream
+Consumer A: wants to resume from its completed position
+Consumer B: wants to replay a range to fix a projection
+Consumer C: only cares about new events near the tail
 ```
 
-Mỗi bản ghi có một **offset** được RabbitMQ gắn khi append vào stream. Offset là một **vị trí** trong **stream cụ thể**, cho biết dữ liệu ở đâu trong thứ tự log:
+Each record receives an **offset** assigned by RabbitMQ when appended to the stream. An offset is a **position** inside a **specific stream**, telling where the data sits in log order:
 
-- Offset **không phải** `messageId` nghiệp vụ, `correlationId` hay offset của consumer khác.
-- Một message được đọc nhiều lần vẫn là **cùng bản ghi và offset** trong stream.
-- Hai stream khác nhau có offset độc lập: offset 100 của stream A không có quan hệ thứ tự với offset 100 của stream B.
-- Offset tăng theo thứ tự vị trí append, nhưng không nên coi offset là bộ đếm business event liên tiếp hay khóa chính toàn hệ thống. Việc lọc, retention và chi tiết lưu trữ có thể làm dữ liệu quan sát không đầy đủ ở mọi số.
-- Consumer có thể nhận message rồi dừng trước khi ghi nhận tiến độ; **offset đã đọc** chưa chắc là **offset đã xử lý thành công**.
+- An offset **is not** a business `messageId`, `correlationId`, or another consumer's offset.
+- A message read multiple times still keeps the **same record and offset** in the stream.
+- Two different streams have independent offsets: offset 100 in stream A has no ordering relationship with offset 100 in stream B.
+- Offsets increase in append order, yet should not be treated as a gapless business-event counter or system-wide primary key. Filtering, retention, and storage internals can create gaps in observed numbers.
+- A consumer can receive a message and stop before recording progress; **offset read** does not necessarily equal **offset successfully processed**.
 
-**Phân biệt với classic queue:** Với classic queue, `basic.ack` thông báo delivery đã xử lý và message thông thường được loại khỏi queue. Với RabbitMQ Stream, **việc đọc/ghi tiến độ không xóa message khỏi log**; retention quyết định dữ liệu còn lại. Offset tracking là checkpoint cho consumer, khác với việc ACK từng message của AMQP queue thông thường.
+**Distinction from classic queues:** With a classic queue, `basic.ack` signals that a delivery was handled and the message normally leaves the queue. With a RabbitMQ Stream, **reading or saving progress does not delete messages from the log**; retention decides what remains. Offset tracking is a consumer checkpoint, distinct from per-message ACKs on standard AMQP queues.
 
-## 2. Ba khái niệm cần tách biệt
+## 2. Three Concepts to Keep Separate
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question answered | Example |
 |---|---|---|
-| **Start offset / offset specification** | Khi *attach* consumer, muốn bắt đầu đọc từ đâu? | Đọc từ đầu dữ liệu còn giữ, từ cuối, từ offset 205 hay theo timestamp |
-| **Offset tracking / checkpoint** | Consumer đã xử lý thành công đến vị trí nào? | Dịch vụ billing lưu `lastProcessedOffset=214` |
-| **Replay / reprocessing** | Có chủ đích đọc lại vùng dữ liệu đã đọc trước đó như thế nào? | Đọc lại từ offset 180 để dựng lại bảng tổng hợp |
+| **Start offset / offset specification** | When a consumer *attaches*, where should it begin reading? | From earliest retained data, tail, offset 205, or timestamp |
+| **Offset tracking / checkpoint** | How far has the consumer processed successfully? | Billing service records `lastProcessedOffset=214` |
+| **Replay / reprocessing** | How do we intentionally re-read previously read data? | Re-read from offset 180 to rebuild a summary table |
 
-Ba thao tác không tự thay thế nhau. Chỉ gọi `OffsetSpecification.first()` không tự kích hoạt checkpoint. Chỉ lưu checkpoint ở broker không ngăn consumer xử lý trùng khi crash. Và đặt offset bắt đầu bằng `last()` không phải là cách bảo đảm chỉ nhận “đúng một message cuối”.
+These three actions do not substitute for one another. Calling `OffsetSpecification.first()` alone does not enable checkpointing. Storing checkpoints on the broker alone does not stop duplicate processing on crash. And starting with `last()` does not guarantee receiving “strictly the single latest message.”
 
-Một quy trình hoạt động hợp lý:
+A sound operational flow:
 
 ```text
-[Consumer khởi tạo]
+[Consumer initializes]
       |
-      +-- Tra checkpoint đã lưu (nếu có)
+      +-- Look up saved checkpoint (if any)
       |
-      +-- Chọn offset bắt đầu
-      |
-      v
-[Attach vào stream / đọc message]
+      +-- Choose starting offset
       |
       v
-[Đọc offset + eventId]
+[Attach to stream / read messages]
       |
       v
-[Xử lý nghiệp vụ + commit DB]
+[Read offset + eventId]
       |
       v
-[Lưu checkpoint / xác nhận tiến độ]
+[Process business logic + DB commit]
       |
       v
-[Tiếp tục đọc]
+[Save checkpoint / confirm progress]
+      |
+      v
+[Continue reading]
 ```
 
-Để thiết kế chính xác, **xác định trước nguồn sự thật của checkpoint**: RabbitMQ broker, database riêng của ứng dụng hay một kết hợp có quy tắc rõ ràng.
+To design accurately, **decide the source of truth for checkpoints up front**: the RabbitMQ broker, the application's own database, or a clearly governed combination.
 
-## 3. Các lựa chọn offset bắt đầu trong RabbitMQ Streams
+## 3. Starting Offset Options in RabbitMQ Streams
 
-RabbitMQ Stream protocol hỗ trợ các điểm bắt đầu thường dùng; Java Stream client biểu diễn bằng `OffsetSpecification`.
+The RabbitMQ Stream protocol supports standard starting points; the Java Stream client represents them via `OffsetSpecification`.
 
-| Lựa chọn | Ý nghĩa thực tế | Dùng khi nào? |
+| Option | Practical meaning | When to use |
 |---|---|---|
-| `OffsetSpecification.first()` | Đọc từ bản ghi **sớm nhất còn được retention giữ lại** | Khởi tạo projection, điều tra toàn bộ dữ liệu còn lại |
-| `OffsetSpecification.last()` | Bắt đầu ở **chunk cuối** của stream; có thể nhận **nhiều message**, không chỉ đúng một message cuối | Muốn đọc vùng dữ liệu gần cuối và tiếp tục nhận mới |
-| `OffsetSpecification.next()` | Bắt đầu **sau phần dữ liệu hiện có tại thời điểm attach**; chỉ theo dõi message mới về sau | Consumer chỉ cần sự kiện phát sinh từ lúc bắt đầu theo dõi |
-| `OffsetSpecification.offset(n)` | Yêu cầu đọc từ vị trí offset cụ thể `n` trở đi nếu dữ liệu còn tồn tại | Resume theo checkpoint; replay một khoảng đã biết |
-| `OffsetSpecification.timestamp(t)` | Bắt đầu từ vị trí tương ứng mốc timestamp trong stream, theo cách broker ánh xạ timestamp sang chunk/offset | Điều tra dữ liệu xung quanh một thời điểm |
+| `OffsetSpecification.first()` | Reads from the **earliest record still retained** | Initializing a projection, inspecting all remaining data |
+| `OffsetSpecification.last()` | Starts at the **last chunk** of the stream; may deliver **multiple messages**, not just one final message | Reading near the tail while continuing with new arrivals |
+| `OffsetSpecification.next()` | Starts **after existing data at attach time**; only receives future messages | Consumer only needs events occurring from the moment it attaches |
+| `OffsetSpecification.offset(n)` | Requests reading from specific offset `n` onward if still retained | Resuming from a checkpoint; replaying a known range |
+| `OffsetSpecification.timestamp(t)` | Starts from the position matching a timestamp in the stream, per broker chunk/offset mapping | Investigating data around a point in time |
 
-### 3.1. first không phải “message đầu tiên từng được publish”
+### 3.1. `first` Is Not “the Very First Message Ever Published”
 
-Nếu stream từng có offset 1..500, nhưng retention đã xóa dữ liệu cũ và chỉ còn khoảng 300..500, `first()` đưa consumer tới vùng dữ liệu **còn giữ lại**, không khôi phục được 1..299. Không có start offset nào đọc lại dữ liệu đã bị retention xóa.
+If a stream once held offsets 1..500, but retention purged older data leaving 300..500, `first()` places the consumer at the **still-retained** region—it cannot recover 1..299. No start offset can replay data already removed by retention.
 
-### 3.2. last không tương đương next
+### 3.2. `last` Is Not Equivalent to `next`
 
-Một lỗi hiểu phổ biến là `last()` chỉ phát đúng message có offset lớn nhất. Stream lưu dữ liệu thành **chunks**; `last()` định vị theo chunk cuối, có thể chuyển về **nhiều message**. Trong khi đó `next()` chủ yếu để nhận **các message mới sau khi attach**, không dùng để dựng lại lịch sử.
+A common misunderstanding is that `last()` delivers only the single message with the highest offset. Streams store data in **chunks**; `last()` positions at the final chunk, which may deliver **multiple messages**. By contrast, `next()` exists specifically to receive **new messages after attach**, not to rebuild history.
 
-Ví dụ giả định chunk cuối chứa offsets 490..500:
+Example assuming the last chunk holds offsets 490..500:
 
 ```text
-Retained: [ 1 ... 489 ][ 490 491 492 ... 500 ] | tiếp tục append 501 ...
+Retained: [ 1 ... 489 ][ 490 491 492 ... 500 ] | appending continues 501 ...
                      ^                  ^        ^
                      |                  |        |
-                   last()         các message      next()
-                                 trong chunk cuối
+                   last()           messages     next()
+                                 in final chunk
 ```
 
-Trước khi chọn `next()` cho nghiệp vụ quan trọng, phải xác nhận rằng **không còn dữ liệu cũ cần xử lý** hoặc đã có cơ chế checkpoint/reconciliation khác. Nếu một consumer mới chỉ dùng `next()`, nó có thể bỏ qua backlog đã tồn tại.
+Before choosing `next()` for critical business logic, verify that **no backlog remains to be processed** or that another checkpoint/reconciliation mechanism exists. A brand-new consumer using `next()` can silently miss pre-existing backlog.
 
-### 3.3. Offset cụ thể và timestamp
+### 3.3. Specific Offsets and Timestamps
 
-`OffsetSpecification.offset(200L)` yêu cầu bắt đầu từ vùng vị trí 200. Nếu retention đã xóa vị trí 200, không thể mặc định rằng broker sẽ tái tạo được các message cũ; cần xác minh vị trí retained earliest và có kế hoạch snapshot/đối soát.
+`OffsetSpecification.offset(200L)` asks to start around offset 200. If retention already purged offset 200, never assume the broker can reconstruct older messages; check the earliest retained offset and plan snapshots/reconciliation.
 
-`OffsetSpecification.timestamp(...)` dùng timestamp **liên quan tới bản ghi do broker quản lý trong stream**, không phải tùy ý lấy field `occurredAt` trong JSON nghiệp vụ rồi suy ra kết quả chính xác tuyệt đối. Mốc thời gian được broker ánh xạ ở mức lưu trữ; có thể bắt đầu từ một chunk có một số bản ghi nằm trước mốc yêu cầu. Khi cần replay theo ranh giới thời gian nghiêm ngặt, ứng dụng nên **lọc lại theo thời gian nghiệp vụ** sau khi nhận và hiểu khác biệt giữa broker timestamp với event timestamp.
+`OffsetSpecification.timestamp(...)` uses timestamps **associated with broker-managed records in the stream**, not an arbitrary `occurredAt` JSON field expecting exact boundary precision. The broker maps timestamps at the storage/chunk level, so delivery may start from a chunk containing a few records slightly earlier than the requested timestamp. When strict business-time boundaries are needed during replay, **filter by business timestamp** after receipt and account for differences between broker timestamps and event timestamps.
 
-## 4. Giao thức Stream gốc và Spring AMQP khác nhau thế nào?
+## 4. How Native Stream Protocol and Spring AMQP Differ
 
-RabbitMQ có thể cho phép làm việc với kiểu queue `stream` qua hai đường truy cập:
+RabbitMQ can expose a `stream` queue type over two access paths:
 
-1. **Native RabbitMQ Stream protocol** (mặc định cổng **5552**): dùng RabbitMQ Java Stream client hoặc tích hợp stream tương ứng trong Spring AMQP. Client có API offset, tên consumer, offset tracking và replay chuyên dụng.
-2. **AMQP 0-9-1** (thường cổng **5672**): các client như `RabbitTemplate` và listener queue truyền thống dùng phương thức AMQP; RabbitMQ cũng hỗ trợ các khả năng tiêu thụ stream qua AMQP với quy tắc/consumer arguments riêng.
+1. **Native RabbitMQ Stream protocol** (default port **5552**): uses the RabbitMQ Java Stream client or Spring AMQP's stream integration. The client provides dedicated offset APIs, consumer names, offset tracking, and replay.
+2. **AMQP 0-9-1** (typically port **5672**): clients such as `RabbitTemplate` and standard queue listeners speak AMQP; RabbitMQ also supports stream consumption over AMQP with dedicated consumer arguments and rules.
 
-Hai con đường không dùng cùng API và không phải mọi tính năng được diễn giải y hệt. Với bài học về `OffsetSpecification` và broker-side tracking, ví dụ chính sử dụng **native Stream Java client**. Khi tích hợp Spring, sử dụng module **`spring-rabbit-stream`**, các thành phần như `StreamListenerContainer` và `RabbitStreamTemplate` tùy phiên bản Spring AMQP.
+The two paths do not share the same API, nor are all features interpreted identically. For this lesson's `OffsetSpecification` and broker-side tracking, the primary examples use the **native Stream Java client**. In Spring integrations, use the **`spring-rabbit-stream`** module with components like `StreamListenerContainer` and `RabbitStreamTemplate` depending on your Spring AMQP version.
 
-Không nên lấy code `@RabbitListener` dùng `SimpleRabbitListenerContainerFactory` của **classic queue** rồi mặc định có thể truyền `OffsetSpecification.first()` vào container đó. Đồng thời, `RabbitTemplate.convertAndSend(...)` dùng AMQP 0-9-1 không phải phương thức publish qua native Stream Java client.
+Do not take `@RabbitListener` code backed by a **classic queue** `SimpleRabbitListenerContainerFactory` assuming you can pass `OffsetSpecification.first()` to it. Likewise, `RabbitTemplate.convertAndSend(...)` uses AMQP 0-9-1, not the native Stream Java client publish path.
 
-### 4.1. Phần hạ tầng tối thiểu
+### 4.1. Minimal Infrastructure Prerequisites
 
-Để chạy thử Native Stream protocol:
+To experiment with the Native Stream protocol:
 
-- RabbitMQ phải hỗ trợ Streams và bật plugin `rabbitmq_stream`; nếu dùng Management UI, plugin management tương ứng cần cấu hình.
-- Broker mở Stream listener (thường **5552**) và client có quyền truy cập stream trong đúng virtual host.
-- Stream `orders.stream` phải tồn tại; tạo bằng stream client/API hoặc công cụ quản trị phù hợp.
-- Java ứng dụng có dependency `com.rabbitmq:stream-client` với phiên bản tương thích RabbitMQ server. Với Spring AMQP, chọn phiên bản `spring-rabbit-stream` tương thích với Spring Boot/Spring AMQP đang dùng.
-- Dùng tài khoản/vhost/TLS và network policy tương ứng; **không nhầm cổng 5552 với 5672**.
+- RabbitMQ must support Streams with `rabbitmq_stream` enabled; if using the Management UI, configure the corresponding management plugin too.
+- The broker must expose the Stream listener (typically **5552**) and the client must have stream permissions in the target virtual host.
+- The stream `orders.stream` must exist; create it via the stream client/API or appropriate admin tooling.
+- The Java app needs `com.rabbitmq:stream-client` compatible with the RabbitMQ server version. With Spring AMQP, match `spring-rabbit-stream` to your Spring Boot/Spring AMQP version.
+- Configure accounts, vhosts, TLS, and network policies properly; **never confuse port 5552 with 5672**.
 
-Ví dụ minh họa tối thiểu tạo môi trường native client:
+Minimal illustration creating a native client environment:
 
 ```java
 import com.rabbitmq.stream.Environment;
@@ -139,15 +139,15 @@ Environment environment = Environment.builder()
         .port(5552)
         .build();
 
-// Giả sử orders.stream đã được tạo và tài khoản có quyền phù hợp.
-// Khi ứng dụng kết thúc, cần đóng consumer trước rồi đóng environment.
+// Assumes orders.stream already exists and the account has proper permissions.
+// On shutdown, close consumers first and then close environment.
 ```
 
-Ví dụ không chứa mật khẩu; cấu hình credential/TLS tùy môi trường. Không tạo stream mới mỗi lần khởi động nếu đã có chính sách provision topology riêng.
+The snippet omits passwords; configure credentials and TLS per environment. Do not re-create streams on every startup if a separate topology-provisioning policy owns them.
 
-## 5. Code chọn offset khi tạo consumer
+## 5. Code to Choose an Offset When Creating a Consumer
 
-Native Java client có `ConsumerBuilder`, `OffsetSpecification` và callback xử lý message; context của callback cung cấp offset của bản ghi được giao.
+The native Java client provides `ConsumerBuilder`, `OffsetSpecification`, and a message handler callback whose context supplies the delivered record's offset.
 
 ```java
 import com.rabbitmq.stream.Consumer;
@@ -174,21 +174,21 @@ public class ReadFromBeginning {
 }
 ```
 
-Đây là consumer **đọc và in message**, chưa ghi tiến độ đáng tin cậy. Nó hữu ích để khám phá và so sánh `first()` với các start specification khác; nếu restart bằng `first()`, dữ liệu vẫn còn trong retention sẽ được gửi lại.
+This consumer **only reads and prints messages** without reliably tracking progress. It is useful for exploring and comparing `first()` against other start specifications; on restart with `first()`, retained data is delivered again.
 
-### 5.1. Đọc từ cuối và chỉ theo dõi message mới
+### 5.1. Reading from the Tail and Watching Only New Messages
 
 ```java
-// Bắt đầu trong chunk cuối, có thể đọc nhiều message hiện có.
+// Start in the final chunk; may read multiple existing messages.
 OffsetSpecification nearEnd = OffsetSpecification.last();
 
-// Chỉ theo dõi message mới kể từ lúc consumer attach.
+// Follow only new messages arriving after the consumer attaches.
 OffsetSpecification newOnly = OffsetSpecification.next();
 
-// Đọc từ một vị trí cụ thể, phù hợp checkpoint/replay.
+// Read from a specific position, suited for checkpoints/replay.
 OffsetSpecification fromPosition = OffsetSpecification.offset(250L);
 
-// Mốc millisecond từ epoch; broker ánh xạ vào vùng stream.
+// Epoch milliseconds; broker maps to the stream region.
 long epochMillis = java.time.Instant
         .parse("2026-11-01T00:00:00Z")
         .toEpochMilli();
@@ -196,31 +196,31 @@ OffsetSpecification fromTime =
         OffsetSpecification.timestamp(epochMillis);
 ```
 
-Các lệnh trên là ví dụ **lựa chọn**: một consumer builder chỉ nhận một offset specification ở lần attach. Không cộng thêm 1 vào timestamp; đơn vị và semantics của timestamp khác offset số nguyên.
+These lines illustrate **individual options**: one consumer builder takes one offset specification per attach. Do not add 1 to a timestamp; timestamp units and semantics differ from integer offsets.
 
-**Lưu ý phiên bản:** API và tên phương thức có thể tiến hóa theo version RabbitMQ Java Stream client. Kiểm tra Java client đang dùng khi chuyển ví dụ thành code production.
+**Version note:** APIs and method names can evolve across RabbitMQ Java Stream client releases. Check your exact Java client version when adapting snippets to production.
 
-## 6. Offset tracking: lưu tiến độ ở broker
+## 6. Offset Tracking: Saving Progress on the Broker
 
-Với native stream client, consumer **có tên** có thể dùng cơ chế broker lưu offset đã xử lý. Tên tiêu thụ là định danh logic của ứng dụng đọc stream, ví dụ `billing-projection-v1`.
+With the native stream client, a **named** consumer can use broker-side tracking to save processed offsets. The consumer name is a logical identifier for the application reading the stream, such as `billing-projection-v1`.
 
-### 6.1. Vì sao cần tên consumer?
+### 6.1. Why Does the Consumer Name Matter?
 
-Nếu mỗi lần restart bạn tạo một tên mới như `billing-2026-11-26-1230`, broker sẽ coi đó là consumer khác và không thể tự liên hệ checkpoint với tên cũ. Cách đặt tên cần ổn định theo **ứng dụng và luồng xử lý**, không ngẫu nhiên theo process ID.
+If you generate a new name on every restart like `billing-2026-11-26-1230`, the broker treats it as a brand-new consumer and cannot link old checkpoints to it. Keep naming stable by **application and processing pipeline**, not randomized by process ID.
 
-Ví dụ:
+Examples:
 
-| Đường xử lý | Tên consumer gợi ý | Stream |
+| Pipeline | Suggested consumer name | Stream |
 |---|---|---|
 | Billing projection | `billing-projection-v1` | `orders.stream` |
 | Search indexing | `search-indexer-v2` | `orders.stream` |
 | Replay sandbox | `billing-replay-test-001` | `orders.stream` |
 
-Một stream có thể được hai consumer logic đọc độc lập, checkpoint của `billing-projection-v1` không phải checkpoint của `search-indexer-v2`. Khi dùng **super stream** có nhiều partitions, offset theo từng partition/stream thành phần; cùng một số offset ở partition khác không có ý nghĩa chung.
+One stream can be read independently by two logical consumers; `billing-projection-v1`'s checkpoint is separate from `search-indexer-v2`'s. With multi-partition **super streams**, offsets belong to each partition/constituent stream; the same offset number in another partition has no shared meaning.
 
-### 6.2. Manual offset tracking
+### 6.2. Manual Offset Tracking
 
-Ví dụ dùng `manualTrackingStrategy()` và `context.storeOffset()`. Chỉ ghi nhận tiến độ **sau khi công việc nghiệp vụ đã hoàn tất thành công**:
+Example using `manualTrackingStrategy()` and `context.storeOffset()`. Record progress **only after business work completes successfully**:
 
 ```java
 import com.rabbitmq.stream.Consumer;
@@ -242,11 +242,11 @@ public class TrackedConsumer {
                 .manualTrackingStrategy()
                 .messageHandler((context, message) -> {
                     long offset = context.offset();
-                    // Service này là thành phần ứng dụng:
-                    // phải commit DB / effect bền vững rồi mới return.
+                    // Application service:
+                    // must commit DB / durable effect before returning.
                     projection.apply(message.getBodyAsBinary(), offset);
 
-                    // Ghi checkpoint tại broker sau khi apply thành công.
+                    // Save checkpoint on the broker after apply succeeds.
                     context.storeOffset();
                 })
                 .build();
@@ -254,51 +254,51 @@ public class TrackedConsumer {
 }
 ```
 
-`OrderProjectionService` là service giả định. Bài học tập trung vào vị trí lời gọi `storeOffset()` so với commit nghiệp vụ; đây là **khoảng tách biệt giữa broker và database**, không phải một transaction duy nhất.
+`OrderProjectionService` is an illustrative service. The key point is where `storeOffset()` sits relative to the business commit: there is a **gap between broker and database**, not a single atomic transaction.
 
-Khi khởi động lại consumer có tên, phải hiểu **cách Java client/phiên bản cụ thể sử dụng offset đã lưu so với cấu hình `offset(...)`**. Có client tự xử lý khôi phục offset đã tracking trong điều kiện phù hợp; với ứng dụng tự kiểm soát checkpoint, hãy truy xuất checkpoint, chọn start position rõ ràng và kiểm chứng bằng test restart. Không giả định rằng thêm `name(...)` sẽ đảm bảo không bao giờ có duplicate.
+When restarting a named consumer, verify **how your specific Java client version resolves stored offsets versus configured `offset(...)`**. Clients can automatically resume from tracked offsets under matching conditions; when managing checkpoints yourself, fetch the checkpoint, choose the start position explicitly, and verify with restart tests. Never assume adding `name(...)` guarantees zero duplicates.
 
-### 6.3. Automatic offset tracking
+### 6.3. Automatic Offset Tracking
 
-Stream client cũng hỗ trợ **automatic tracking** theo chiến lược gom nhóm/tần suất, thay vì mỗi callback đều gọi `storeOffset()`. Điều này giúp giảm số lần ghi offset lên broker, nhưng lưu tiến độ theo khoảng thời gian hoặc số message có thể dẫn đến **replay một số message cuối** khi consumer crash.
+The Stream client also supports **automatic tracking** using batching/frequency strategies instead of calling `storeOffset()` in every callback. This reduces broker offset writes, though flushing by interval or count can cause **replay of the last few messages** if the consumer crashes.
 
-Cần phân biệt:
+Keep these distinct:
 
-- **Message đã nhận:** handler được gọi.
-- **Message xử lý thành công:** dữ liệu nghiệp vụ đã commit.
-- **Offset lưu ở broker:** lần checkpoint được broker ghi nhận.
-- **Offset dùng khi restart:** có thể phụ thuộc checkpoint hiện có, bản dữ liệu được retention giữ lại và chính sách khởi tạo.
+- **Message received:** the handler was invoked.
+- **Message processed successfully:** business data committed.
+- **Offset stored on broker:** latest checkpoint persisted by the broker.
+- **Offset used on restart:** may depend on existing checkpoints, retained segments, and initialization policy.
 
-Nếu callback chỉ **đẩy việc xử lý vào executor rồi trả về ngay**, automatic tracking có thể lưu offset dù task chưa hoàn tất. Hãy thiết kế callback, backpressure và cơ chế checkpoint theo **thứ tự hoàn tất thực sự**. Không cập nhật checkpoint tới offset mới nhất nếu vẫn còn message offset nhỏ hơn chưa xử lý thành công.
+If a callback merely **offloads work to an executor and returns immediately**, automatic tracking may save the offset before the task finishes. Design callbacks, backpressure, and checkpoints around **actual completion order**. Never advance the checkpoint to a newer offset while an earlier offset has not completed successfully.
 
-### 6.4. Checkpoint lệch do crash
+### 6.4. Checkpoint Skew from Crashes
 
 ```text
-Message offset 300 nhận được
+Message offset 300 received
           |
           v
-       Ghi DB
+       Write DB
           |
      DB COMMIT OK
           |
      [CRASH HERE]
           |
-     chưa storeOffset(300)
+   storeOffset(300) not run
           |
-       restart
+        restart
           |
-   có thể đọc lại offset 300
+   may re-read offset 300
 ```
 
-Đây là **at-least-once processing**. Nếu nghiệp vụ tăng tiền, tạo hóa đơn hoặc gửi HTTP mỗi lần nhận, việc đọc lại có thể tạo tác dụng phụ trùng. Cách xử lý là **idempotency** dựa trên `eventId` hoặc một khóa nghiệp vụ được commit cùng tác dụng phụ.
+This is **at-least-once processing**. If business logic increments balances, generates invoices, or fires HTTP calls on every receipt, re-reading can produce duplicate side effects. Solve this with **idempotency** keyed by `eventId` or a business key committed alongside the side effect.
 
-Trường hợp ngược lại còn nguy hiểm hơn: nếu lưu checkpoint **trước** khi commit DB rồi process chết, sau restart có nguy cơ **bỏ qua event chưa xử lý**. Vì vậy không checkpoint trước commit chỉ để tránh đọc lại.
+The opposite mistake is even worse: saving a checkpoint **before** committing to the DB and crashing risks **skipping an unprocessed event** on restart. Never checkpoint before commit just to avoid duplicates.
 
-## 7. Lưu checkpoint trong database của ứng dụng
+## 7. Storing Checkpoints in the Application Database
 
-Broker-side offset tracking thuận tiện, nhưng có tình huống cần đảm bảo **checkpoint và projection database cùng commit**. Khi đó hãy dùng **application-owned checkpoint table** trong cùng DB transaction với thay đổi nghiệp vụ.
+Broker-side offset tracking is convenient, yet some workflows require **checkpoint and projection database updates to commit together**. In those cases, use an **application-owned checkpoint table** in the same DB transaction as your business write.
 
-### 7.1. Cấu trúc bảng PostgreSQL
+### 7.1. PostgreSQL Table Schema
 
 ```sql
 CREATE TABLE billing_projection (
@@ -323,13 +323,13 @@ CREATE TABLE stream_checkpoints (
 );
 ```
 
-Bảng checkpoint khóa theo **consumerName + streamName**. Với super stream, cần checkpoint riêng theo **partition stream** hoặc định danh phân vùng; không thể dùng một số offset toàn cục cho nhiều partitions.
+The checkpoint table is keyed by **`consumerName` + `streamName`**. For super streams, checkpoint per **partition stream** or partition identifier; never use a single global offset across multiple partitions.
 
-`processed_stream_events` chống sự kiện nghiệp vụ bị publish trùng dưới **offset mới**. Chỉ dựa vào `stream offset` có thể không phát hiện duplicate do producer gửi lại cùng event vào vị trí khác.
+`processed_stream_events` protects against a business event being published twice under a **new offset**. Relying on `stream offset` alone misses duplicates caused by producers re-sending the same event into a different position.
 
-### 7.2. Code cập nhật projection, dedup và checkpoint nguyên tử
+### 7.2. Code for Atomic Projection Update, Dedup, and Checkpoint
 
-Ví dụ nhận event JSON có các trường `eventId`, `orderId`, `amountCents` và `state`. `OrderSnapshot` có dạng:
+Suppose JSON events carry `eventId`, `orderId`, `amountCents`, and `state`. `OrderSnapshot` looks like:
 
 ```java
 public record OrderSnapshot(
@@ -340,7 +340,7 @@ public record OrderSnapshot(
 }
 ```
 
-Service dùng Spring JDBC và một transaction database. Ví dụ giả định mỗi stream/partition chỉ có **một worker xử lý tuần tự** cho consumer logic này; nếu xử lý song song, cần một cơ chế đánh dấu các offset hoàn tất liên tiếp thay vì lấy giá trị lớn nhất.
+The service uses Spring JDBC in one database transaction. This assumes **one sequential worker per stream/partition** for this logical consumer; concurrent workers would need a ledger tracking contiguous completed offsets rather than taking a simple maximum.
 
 ```java
 @Service
@@ -356,7 +356,7 @@ public class BillingProjectionService {
 
     @Transactional
     public void apply(OrderSnapshot event, long offset) {
-        // Một worker tuần tự/stream: chỉ apply offset mới hơn checkpoint.
+        // Sequential single worker/stream: apply only offsets newer than checkpoint.
         List<Long> rows = jdbc.query("""
                 SELECT last_applied_offset
                 FROM stream_checkpoints
@@ -367,7 +367,7 @@ public class BillingProjectionService {
                 CONSUMER, STREAM);
 
         if (!rows.isEmpty() && offset <= rows.get(0)) {
-            return; // Replay một vị trí đã commit.
+            return; // Replay of an already committed position.
         }
 
         int firstProcessing = jdbc.update("""
@@ -404,20 +404,20 @@ public class BillingProjectionService {
 }
 ```
 
-Các import: `java.util.UUID`, `java.util.List`, `org.springframework.jdbc.core.JdbcTemplate`, `org.springframework.stereotype.Service` và `org.springframework.transaction.annotation.Transactional`.
+Imports: `java.util.UUID`, `java.util.List`, `org.springframework.jdbc.core.JdbcTemplate`, `org.springframework.stereotype.Service`, and `org.springframework.transaction.annotation.Transactional`.
 
-**Giới hạn quan trọng của ví dụ:**
+**Key limitations of this example:**
 
-- Code minh họa **chỉ đúng khi offsets được xử lý tuần tự cho mỗi consumer/stream**. Nếu hai worker cùng gọi `apply` song song, hàng checkpoint chưa tồn tại lúc ban đầu và phép upsert có thể cho kết quả không mong muốn; production cần khóa/ownership và cập nhật có kiểm tra tiến độ.
-- Nếu đồng thời có offsets 301 hoàn tất trước 300, không được lưu checkpoint=301 rồi coi 300 đã xử lý. Cần xử lý tuần tự, hoặc duy trì ledger các offset hoàn tất và chỉ tăng **highest contiguous completed offset**.
-- Dữ liệu `billing_projection` ví dụ là snapshot cập nhật trực tiếp; event delta/state-machine phải có version/order check để tránh áp dụng trạng thái mới rồi bị snapshot cũ ghi đè.
-- Nếu `processed_stream_events` bị xóa theo retention, hãy xác định phạm vi còn đảm bảo dedup. Nếu same business event có thể xuất hiện lại sau thời gian dài, cần chiến lược retention của ledger phù hợp.
+- This code is **only valid when offsets are processed sequentially per consumer/stream**. If two workers invoke `apply` concurrently while no checkpoint row exists yet, concurrent upserts can race unexpectedly; production needs ownership locking and monotonic progress guards.
+- If offset 301 finishes before 300 concurrently, never store `checkpoint=301` treating 300 as done. Either process sequentially or track a ledger of finished offsets and advance only the **highest contiguous completed offset**.
+- `billing_projection` here is a direct snapshot upsert; delta or state-machine events need version/order checks so stale snapshots never overwrite newer state.
+- If `processed_stream_events` is pruned by retention, define how long deduplication remains guaranteed. If the same business event can reappear much later, retain the dedup ledger accordingly.
 
-**Lợi ích:** Nếu DB commit, cả projection, processed marker và checkpoint đều commit. Nếu DB rollback, cả ba cùng rollback. Broker checkpoint có thể vẫn được dùng để tối ưu, nhưng **DB checkpoint mới là nguồn sự thật** khi thiết kế chọn mô hình này.
+**Benefit:** If the DB commits, projection, processed marker, and checkpoint all commit together. If the DB rolls back, all three roll back. Broker checkpoints may still be used for optimization, while the **DB checkpoint serves as the source of truth** under this design.
 
-### 7.3. Chọn offset resume từ database
+### 7.3. Picking the Resume Offset from the Database
 
-Khi service khởi động:
+On service startup:
 
 ```java
 Long lastApplied = checkpointRepository.findLastApplied(
@@ -428,43 +428,43 @@ OffsetSpecification start = lastApplied == null
         : OffsetSpecification.offset(lastApplied + 1);
 ```
 
-`checkpointRepository` là abstraction ứng dụng cần viết để đọc bảng `stream_checkpoints`. Cần kiểm tra overflow/giá trị không hợp lệ và retention boundary. Nếu Java client/native consumer có hành vi tự resume theo broker stored offset, phải cấu hình sao cho **DB checkpoint được ưu tiên**, tránh việc một checkpoint broker mới hơn lấn át DB checkpoint cũ.
+`checkpointRepository` is an application abstraction querying `stream_checkpoints`. Validate against overflow, invalid values, and retention boundaries. If the native consumer auto-resumes from a broker-stored offset, configure it so the **DB checkpoint takes precedence** rather than letting a newer broker checkpoint override an older DB checkpoint.
 
-### 7.4. Trường hợp offset có thể nhảy
+### 7.4. When Offsets Can Jump
 
-Không nên kiểm tra `offset == last + 1` một cách máy móc ở mọi hệ thống: offset là vị trí stream và việc broker tổ chức message/filter/retention có thể làm những số nhìn thấy không liên tiếp như counter ứng dụng. Điều **cần** bảo đảm là consumer xử lý **theo thứ tự stream được giao** và không đánh dấu vượt quá message chưa hoàn tất. Để phát hiện mất sự kiện nghiệp vụ, dùng thêm `eventId`, `aggregateId`, `aggregateVersion`, sự kiện đối soát và trạng thái retention.
+Do not enforce `offset == last + 1` mechanically everywhere: an offset is a stream position, and broker internal records, filtering, or retention can make visible numbers non-contiguous unlike an application counter. What you **must** ensure is processing **in delivered stream order** without checkpointing past unfinished messages. To detect missing business events, combine `eventId`, `aggregateId`, `aggregateVersion`, reconciliation events, and retention monitoring.
 
-## 8. Replay dữ liệu: chủ đích, điểm bắt đầu và kết quả mong muốn
+## 8. Replaying Data: Intent, Starting Point, and Expected Outcome
 
-Replay là **đọc lại message lịch sử vẫn còn trên stream**, không nhất thiết gửi lại chúng từ producer. Một dịch vụ có thể tạo consumer mới với start position cụ thể rồi đọc lại chính log đó.
+Replay means **re-reading historical messages still on the stream**, not necessarily re-sending them from producers. A service can launch a new consumer at a chosen start position and read the existing log.
 
-### 8.1. Các tình huống replay
+### 8.1. Replay Scenarios
 
-| Mục đích | Cách chọn điểm bắt đầu | Chú ý |
+| Goal | Choosing the start position | Caveats |
 |---|---|---|
-| Tạo projection mới từ dữ liệu đã lưu | `first()` hoặc snapshot checkpoint | Dữ liệu cũ có thể đã bị retention xóa |
-| Sửa projection khi logic trước đó bị lỗi | Offset cũ hơn checkpoint hoặc reset ứng dụng | Không làm thay đổi production checkpoint nếu chạy thử |
-| Điều tra sự kiện khoảng thời gian | `timestamp(t)` kết hợp filter chính xác | Broker timestamp có thể khác event timestamp |
-| Reprocess một đơn hàng từ event store | Offset đầu vùng quan tâm + lọc `aggregateId` | Cần tránh gây tác dụng phụ phụ trùng |
-| Consumer mới chỉ nhận dữ liệu mới | `next()` | Không hồi phục backlog |
-| Kiểm tra vài bản ghi cuối | `last()` | Có thể đọc cả chunk cuối, không chính xác một record |
+| Build a new projection from stored data | `first()` or snapshot checkpoint | Older data may have been purged by retention |
+| Fix a projection after a prior logic bug | Older offset than checkpoint or app reset | Never alter the live production checkpoint during test runs |
+| Investigate events in a time window | `timestamp(t)` plus exact filtering | Broker timestamps can differ from event timestamps |
+| Reprocess one order from the event log | Early offset in range + filter `aggregateId` | Avoid triggering duplicate side effects |
+| New consumer wanting only future data | `next()` | Does not recover existing backlog |
+| Inspect the last few records | `last()` | May read the whole final chunk, not strictly one record |
 
-### 8.2. Quy trình replay an toàn
+### 8.2. Safe Replay Procedure
 
-Ví dụ service billing đã checkpoint đến offset 900 nhưng muốn sửa lỗi xử lý một nhóm đơn từ offset 700:
+Suppose the billing service is checkpointed at offset 900, and you want to fix how a batch of orders was processed starting at offset 700:
 
-1. **Xác định mục tiêu:** dựng lại một bảng projection hay chạy lại tác dụng phụ? Nếu chỉ sửa projection, không gửi email/thanh toán lần nữa.
-2. **Xác minh retention:** vị trí offset 700 còn được broker giữ lại không? Nếu không, phải dùng snapshot/backup hoặc nguồn sự thật khác.
-3. **Tách consumer/checkpoint replay:** chọn tên `billing-rebuild-2026-11` và database/schema/tables rebuild riêng. Không ghi đè checkpoint `billing-projection-v1` đang chạy sản xuất.
-4. **Bắt đầu từ `OffsetSpecification.offset(700L)`**, đọc tới một mốc cuối được chốt (ví dụ offset 900) hoặc tới điểm “bắt kịp” được kiểm soát.
-5. **Xử lý theo logic idempotent:** mỗi event có `eventId`; dựng lại projection dựa trên state machine/version đúng.
-6. **So sánh kết quả:** kiểm tra tổng số bản ghi, checksum, aggregate totals và chênh lệch với dữ liệu nguồn.
-7. **Chuyển đổi phiên bản projection:** chỉ khi đã kiểm tra mới quyết định chuyển consumer/nguồn đọc sang projection đã rebuild, xử lý event phát sinh trong lúc replay.
-8. **Ghi lại audit:** offset đầu/cuối, số event đã apply, số duplicate, poison record, mất dữ liệu do retention và thời điểm hoàn thành.
+1. **Clarify the goal:** rebuild a projection table or re-run external side effects? If only fixing a projection, do not re-send emails or payments.
+2. **Verify retention:** is offset 700 still retained by the broker? If not, use snapshots/backups or another source of truth.
+3. **Isolate the replay consumer/checkpoint:** use a separate name like `billing-rebuild-2026-11` and separate rebuild tables/schema. Never overwrite the live `billing-projection-v1` checkpoint.
+4. **Start from `OffsetSpecification.offset(700L)`** and read up to a fixed cutoff (e.g., offset 900) or a controlled catch-up point.
+5. **Process idempotently:** each event carries `eventId`; rebuild the projection following proper state-machine/version rules.
+6. **Verify results:** compare row counts, checksums, aggregate totals, and diffs against source data.
+7. **Cut over the projection version:** only after verification, switch readers/consumers to the rebuilt projection while handling events produced during the replay.
+8. **Record an audit trail:** start/end offsets, applied event count, duplicates, poison records, retention gaps, and completion timestamp.
 
-Chỉ đổi start offset của **consumer production** từ 900 xuống 700 mà không kiểm soát side effect có thể gửi lại email, thanh toán, thông báo hoặc áp dụng delta hai lần.
+Simply lowering the **production consumer's** start offset from 900 to 700 without controlling side effects can trigger duplicate emails, payments, notifications, or double-applied deltas.
 
-### 8.3. Ví dụ consumer replay từ offset cụ thể
+### 8.3. Example: Replay Consumer from a Specific Offset
 
 ```java
 Consumer replay = environment.consumerBuilder()
@@ -473,61 +473,61 @@ Consumer replay = environment.consumerBuilder()
         .messageHandler((context, message) -> {
             long offset = context.offset();
 
-            // RebuildService ghi projection sandbox; không gửi tác dụng phụ.
+            // RebuildService writes to a sandbox projection; no external side effects.
             rebuildService.accept(offset, message.getBodyAsBinary());
         })
         .build();
 ```
 
-`rebuildService` là service giả định. Bản code này không tự dừng ở offset 900 và không tự lưu checkpoint: hai cơ chế đó cần được bổ sung theo phạm vi replay. Nếu muốn đóng consumer sau một mốc, nên điều khiển lifecycle an toàn ở ngoài callback, tránh giả định gọi close ngay trong callback luôn hợp lệ.
+`rebuildService` is a placeholder service. This snippet neither stops automatically at offset 900 nor stores checkpoints: add both according to your replay scope. To close a consumer after reaching a target offset, manage lifecycle safely outside the callback rather than assuming calling `close()` inside the callback is always valid.
 
-## 9. Retention quyết định bạn có thể đọc lại đến đâu
+## 9. Retention Determines How Far Back You Can Replay
 
-RabbitMQ Streams được thiết kế lưu trữ log với chính sách retention, thường dựa trên **kích thước tối đa** và/hoặc **thời gian lưu**. Chính sách có thể xóa các **segments** cũ chứ không xóa chính xác từng message tại giây chạm ngưỡng.
+RabbitMQ Streams store logs under retention policies typically based on **maximum size** and/or **maximum age**. Policies purge old **segments** rather than deleting individual messages at the exact second a threshold expires.
 
 ```text
-Stream trên broker:
+Stream on broker:
   [segment 1][segment 2][segment 3][segment 4][segment 5]
            ^                                          ^
-       dữ liệu cũ                                  tail hiện tại
+        old data                                 current tail
 
-Sau retention:
+After retention:
               [segment 3][segment 4][segment 5]
                     ^
               earliest retained
-              (đầu dữ liệu có thể replay)
+              (start of replayable data)
 ```
 
-Các tình huống phải chuẩn bị:
+Scenarios to plan for:
 
-- Consumer checkpoint sau cùng là offset 120 nhưng broker chỉ còn dữ liệu từ khoảng 350: replay từ 121 **không thể tái tạo 121..349** chỉ từ stream.
-- Một consumer chạy chậm hơn tốc độ retention: dữ liệu có thể hết hạn trước khi nó xử lý tới, dù consumer vẫn còn sống.
-- Replay làm lại projection mất nhiều giờ: nếu retention tiếp tục xóa segments cũ trước khi replay đọc xong, kết quả có thể không đầy đủ.
-- Dùng `first()` không đảm bảo toàn bộ lịch sử doanh nghiệp: cần snapshot, backup hoặc archive dài hạn nếu đây là yêu cầu nghiệp vụ.
+- Consumer's last checkpoint is offset 120, while the broker only holds data starting around 350: replaying from 121 **cannot reconstruct 121..349** from the stream alone.
+- A consumer runs slower than retention cleanup: data can expire before it catches up, even while the consumer stays alive.
+- Rebuilding a projection takes hours: if retention continues purging older segments before the replay finishes reading them, results will be incomplete.
+- Using `first()` does not guarantee full enterprise history: maintain snapshots, backups, or long-term archives if required by business/compliance.
 
-**Đừng thiết kế retention bằng thời gian chờ trung bình duy nhất.** Cần xét thời gian gián đoạn tối đa chấp nhận, backlog lớn nhất, thời gian replay một lần, throughput consumer và chi phí lưu trữ.
+**Never size retention from average wait times alone.** Account for maximum acceptable outage duration, peak backlog, single-pass replay time, consumer throughput, and storage budget.
 
-Nếu checkpoint nằm **sau tail** do lưu sai, hoặc chỉ tới vùng đã bị retention xóa, không tự động “reset về first” trong production rồi coi đã khôi phục đúng. Phải phát cảnh báo, đối soát nguồn sự thật, chọn snapshot hoặc quyết định nghiệp vụ rõ ràng.
+If a checkpoint ends up **past the tail** due to a bug, or points into data purged by retention, never blindly “auto-reset to `first()`” in production pretending recovery succeeded. Raise alerts, reconcile against sources of truth, restore from snapshots, or make an explicit business decision.
 
-## 10. Stream, super stream và nhiều consumer
+## 10. Streams, Super Streams, and Multiple Consumers
 
-### 10.1. Một stream với nhiều consumer logic
+### 10.1. One Stream with Multiple Logical Consumers
 
-Hai consumer ứng dụng khác nhau có thể đọc cùng một stream:
+Different application consumers can read the same stream independently:
 
 ```text
 orders.stream: [e1][e2][e3][e4][e5][e6][e7]
                    |          |              |
                    v          v              v
-              Billing      Search         Audit
-           checkpoint=2  checkpoint=4   checkpoint=7
+               Billing      Search         Audit
+            checkpoint=2  checkpoint=4   checkpoint=7
 ```
 
-Mỗi consumer logic có tiến độ riêng. Đọc lại Billing không buộc Search hay Audit đọc lại, và một consumer đóng cũng không tự xóa dữ liệu khỏi stream.
+Each logical consumer tracks its own progress. Replaying Billing does not force Search or Audit to replay, and closing one consumer does not delete data from the stream.
 
-### 10.2. Super streams: offset theo partition
+### 10.2. Super Streams: Per-Partition Offsets
 
-**Super stream** là tập nhiều stream partitions cho khả năng scale và routing theo khóa. Với cấu trúc này:
+A **super stream** groups multiple stream partitions to enable key-based routing and horizontal scaling. With this layout:
 
 ```text
 super stream: orders.super
@@ -537,146 +537,145 @@ super stream: orders.super
            +-- orders.super-2: offsets 0,1,2,...
 ```
 
-Offset 50 của partition 0 **không** tương đương offset 50 của partition 1. Một checkpoint có ý nghĩa phải gắn với **stream partition**, consumer identity và phạm vi dữ liệu. Không lấy `max(offset)` toàn super stream rồi coi đó là checkpoint hợp lệ.
+Offset 50 of partition 0 is **not** equivalent to offset 50 of partition 1. A meaningful checkpoint must bind to the **stream partition**, consumer identity, and data scope. Never take `max(offset)` across the whole super stream and treat it as a valid checkpoint.
 
-Khi consumer group có nhiều instance, phải xác định **ownership của partition**, bảo đảm hai instance không cùng áp dụng một partition không kiểm soát. Nếu chuyển ownership lúc failover, instance mới resume từ checkpoint của partition đó và chấp nhận redelivery. Ordering theo một aggregate chỉ được đảm bảo trong giới hạn routing key/partition và cách xử lý song song của ứng dụng.
+When a consumer group runs multiple instances, enforce **partition ownership** so two instances never apply the same partition simultaneously without coordination. When ownership moves on failover, the new instance resumes from that partition's checkpoint and tolerates redelivery. Ordering per aggregate holds only within the limits of routing key/partition assignment and application-level concurrency.
 
-### 10.3. Không dùng offset để thay aggregateVersion
+### 10.3. Never Replace `aggregateVersion` with Offsets
 
-Offset trả lời: **message nằm ở đâu trong một stream partition**. `aggregateVersion` trả lời: **đối tượng nghiệp vụ đã thay đổi đến phiên bản nào**. Hai event cùng aggregate có thể ở hai offset khác nhau; nếu publish lại một event cũ, nó nhận offset mới nhưng có thể vẫn mang cùng `eventId` và `aggregateVersion`.
+An offset answers: **where does the message sit in a stream partition?** `aggregateVersion` answers: **which version has the business entity reached?** Two events for the same aggregate reside at different offsets; if an old event is republished, it receives a new offset while still carrying the same `eventId` and `aggregateVersion`.
 
-Khi dựng projection, dùng offset để resume/replay và dùng event ID/version để quyết định duplicate, thứ tự nghiệp vụ và transition hợp lệ.
+When building projections, use offsets for resuming/replaying and use event IDs/versions to detect duplicates, enforce business order, and validate state transitions.
 
-## 11. Lỗi điển hình khi tracking và replay
+## 11. Typical Tracking and Replay Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Luôn dùng `next()` khi restart | Có thể bỏ qua backlog | Resume từ checkpoint hoặc chính sách start rõ ràng |
-| Coi `last()` là đúng một message cuối | Có thể xử lý nhiều message trong chunk cuối | Hiểu semantics chunk; idempotency |
-| Ghi `storeOffset()` trước DB commit | Có thể bỏ qua dữ liệu chưa xử lý khi crash | Commit nghiệp vụ trước rồi checkpoint |
-| Không lưu offset hoặc lưu không ổn định | Mỗi restart replay rất nhiều dữ liệu | Dùng named consumer tracking hoặc DB checkpoint |
-| Đẩy task async rồi checkpoint ngay | Mark processed trước khi task hoàn thành | Theo dõi completion liên tiếp, backpressure |
-| Khởi động replay bằng tên consumer production | Ghi đè/làm thay đổi checkpoint production | Tên replay riêng, lưu checkpoint riêng |
-| Replay event và chạy side effect không idempotent | Thanh toán/email bị lặp | Sandbox projection, event ID dedup, chế độ replay |
-| Cho nhiều worker ghi checkpoint bằng `MAX(offset)` | Có thể vượt qua offset chưa hoàn tất | Chỉ advance theo thứ tự đã commit |
-| Không giám sát retention | Checkpoint rơi sau vùng đã bị xóa | Alert lag vs retention, snapshot/backup |
-| Nhầm offset global với partition offset | Resume sai trong super stream | Checkpoint per partition |
-| Nhầm `RabbitTemplate` với native stream client | Cấu hình offset không áp dụng như dự kiến | Chọn đúng protocol/API/container |
-| Dựa vào broker checkpoint để bảo đảm exactly-once | Xử lý trùng khi crash/retry | Dedup idempotent cùng transaction nghiệp vụ |
+| Always using `next()` on restart | Silently skips backlog | Resume from checkpoint or explicit start policy |
+| Assuming `last()` yields strictly one final message | May process multiple messages in the final chunk | Understand chunk semantics; enforce idempotency |
+| Calling `storeOffset()` before DB commit | Can skip unprocessed data after crash | Commit business state first, then checkpoint |
+| Never storing offsets or using unstable names | Every restart replays huge history | Use named consumer tracking or DB checkpoints |
+| Offloading async tasks and checkpointing immediately | Marks processed before tasks finish | Track contiguous completions, add backpressure |
+| Starting replay under the production consumer name | Overwrites/corrupts production checkpoint | Use dedicated replay name and separate checkpoint |
+| Replaying events with non-idempotent side effects | Duplicate payments/emails | Sandbox projections, event ID dedup, replay mode |
+| Multiple workers saving `MAX(offset)` as checkpoint | Skips over unfinished offsets | Advance only in committed contiguous order |
+| Not monitoring retention | Checkpoint falls behind purged region | Alert on lag vs. retention; keep snapshots/backups |
+| Confusing global offset with partition offset | Resumes at wrong position in super streams | Checkpoint per partition |
+| Confusing `RabbitTemplate` with native stream client | Offset configs do not apply as expected | Match protocol, API, and container |
+| Relying on broker checkpoints for exactly-once | Duplicates on crash/retry | Idempotent dedup inside the business transaction |
 
-**Một nguyên tắc vận hành:** Khi startup, hệ thống nên log nguồn checkpoint, stream/partition, offset bắt đầu được chọn và earliest retained offset (nếu có khả năng truy vấn), đồng thời cảnh báo nếu không thể đảm bảo khôi phục đầy đủ.
+**Operational rule:** On startup, log the checkpoint source, stream/partition, chosen starting offset, and earliest retained offset (when queryable), and emit warnings if full recovery cannot be guaranteed.
 
-## 12. Quan sát offset, lag và khả năng replay
+## 12. Observing Offsets, Lag, and Replay Readiness
 
-Các metrics và thông tin nên theo dõi:
+Metrics and telemetry worth tracking:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `last_received_offset` | Offset cao nhất đã đi vào handler; chưa chắc xử lý thành công |
-| `last_applied_offset` | Offset cao nhất đã commit nghiệp vụ theo thứ tự |
-| `last_stored_offset` | Checkpoint broker hoặc DB hiện đang biết |
-| `stream_tail_offset` | Vị trí gần cuối stream theo broker |
-| `consumer_offset_lag` | Chênh lệch giữa tail và checkpoint, có thể không phản ánh chính xác số message còn lại |
-| `oldest_retained_offset` | Vị trí dữ liệu sớm nhất broker còn giữ |
-| `retention_safety_margin` | Khoảng cách/thời gian dự kiến trước khi dữ liệu cần đọc bị retention xóa |
-| `offset_store_failures_total` | Lỗi ghi checkpoint |
-| `stream_replay_events_total` | Số bản ghi đã xử lý trong một phiên replay |
-| `consumer_duplicate_total` | Số event ID được nhận lại |
-| `stream_handler_latency` | Thời gian từ callback đến lúc commit nghiệp vụ |
+| `last_received_offset` | Highest offset entering the handler; not necessarily succeeded |
+| `last_applied_offset` | Highest offset committed in business order |
+| `last_stored_offset` | Latest checkpoint known to broker or DB |
+| `stream_tail_offset` | Approximate tail position of the stream on the broker |
+| `consumer_offset_lag` | Gap between tail and checkpoint; may not equal exact remaining message count |
+| `oldest_retained_offset` | Earliest data offset still retained by the broker |
+| `retention_safety_margin` | Estimated gap/time before unread data is purged by retention |
+| `offset_store_failures_total` | Checkpoint persistence failures |
+| `stream_replay_events_total` | Records processed during a replay run |
+| `consumer_duplicate_total` | Redelivered/duplicate event IDs encountered |
+| `stream_handler_latency` | Duration from handler entry to business commit |
 
-**Không nhầm “lag offset” với “lag thời gian”:** Offset tăng theo số vị trí, còn doanh nghiệp thường quan tâm độ trễ từ `occurredAt` đến khi side effect commit. Kết hợp cả hai, cùng tốc độ append/consume và retention window để dự báo rủi ro consumer tụt hậu.
+**Do not confuse “offset lag” with “time lag”:** offsets increment by stream position, whereas the business cares about elapsed time from `occurredAt` to committed side effect. Combine both with append/consume rates and retention windows to forecast lag risk.
 
-Log có thể mang `streamName`, `consumerName`, `offset`, `eventId`, `aggregateId`, `correlationId` và hành động `APPLIED`/`DUPLICATE`/`REPLAYED`. Với metrics, tránh gắn từng event ID làm label do cardinality quá cao.
+Logs can carry `streamName`, `consumerName`, `offset`, `eventId`, `aggregateId`, `correlationId`, and action `APPLIED`/`DUPLICATE`/`REPLAYED`. In metrics, avoid putting individual event IDs as labels due to high cardinality.
 
-## 13. Thực hành từng bước với RabbitMQ Streams
+## 13. Step-by-Step Practice with RabbitMQ Streams
 
-Dùng một RabbitMQ có Stream plugin hoạt động, một stream `orders.stream` và native Java Stream client. Có thể publish một dãy 10 message với event IDs cố định; trong bài thực hành, tạo vài message bằng producer native client hoặc công cụ của RabbitMQ có hỗ trợ Streams.
+Use a RabbitMQ instance with the Stream plugin active, a stream `orders.stream`, and the native Java Stream client. Publish a sequence of 10 messages with fixed event IDs using a native producer or a RabbitMQ Streams-capable tool.
 
-### Thí nghiệm 1 — first, last và next
+### Experiment 1 — `first`, `last`, and `next`
 
-1. Publish 10 message vào `orders.stream`.
-2. Tạo consumer với `first()`; ghi lại offsets và số message đọc được.
-3. Tạo consumer mới với `last()`; quan sát có thể nhận **nhiều message** ở chunk cuối.
-4. Tạo consumer với `next()` rồi publish thêm 2 message; xác minh nó chủ yếu nhận **message mới** sau attach.
-5. Ghi rõ offset đầu và cuối mà mỗi consumer quan sát, không chỉ số lượng.
+1. Publish 10 messages to `orders.stream`.
+2. Start a consumer with `first()`; record the offsets and count read.
+3. Start a new consumer with `last()`; observe that it can receive **multiple messages** from the final chunk.
+4. Start a consumer with `next()`, then publish 2 more messages; verify it primarily receives **new messages** after attach.
+5. Record the exact first and last offsets each consumer observed, not just message counts.
 
-### Thí nghiệm 2 — Bắt đầu từ offset cụ thể
+### Experiment 2 — Starting from a Specific Offset
 
-1. Từ kết quả thí nghiệm 1, chọn offset đã ghi nhận của message thứ tư.
-2. Tạo consumer mới với `OffsetSpecification.offset(chosenOffset)`.
-3. Đối chiếu event ID nhận được; xác minh replay không tự xóa message trước đó.
-4. Ghi lại số lượng đọc lại, kiểm tra mọi dữ liệu nằm trong retention.
+1. From Experiment 1, pick the recorded offset of the 4th message.
+2. Create a new consumer with `OffsetSpecification.offset(chosenOffset)`.
+3. Verify the received event IDs; confirm replaying did not delete earlier messages.
+4. Record the replayed count and verify everything fell within retention.
 
-### Thí nghiệm 3 — Checkpoint manual
+### Experiment 3 — Manual Checkpointing
 
-1. Dùng consumer tên `billing-projection-test` và `manualTrackingStrategy()`.
-2. Xử lý/commit các message; chỉ gọi `context.storeOffset()` **sau xử lý thành công**.
-3. Dừng consumer ở offset đã lưu, khởi động lại với chính sách resume được kiểm chứng.
-4. Đối chiếu offset đầu của lần khởi động mới và số duplicate (nếu có). Không coi kết quả “không trùng” ở một lần chạy là bảo đảm exactly-once.
+1. Use consumer name `billing-projection-test` and `manualTrackingStrategy()`.
+2. Process/commit messages, calling `context.storeOffset()` **only after successful processing**.
+3. Stop the consumer at a saved offset, then restart with a verified resume policy.
+4. Compare the first offset on restart and any duplicates observed. Never treat “zero duplicates” in a single run as proof of exactly-once guarantees.
 
-### Thí nghiệm 4 — Crash giữa DB commit và storeOffset
+### Experiment 4 — Crash Between DB Commit and `storeOffset`
 
-1. Giả lập DB projection ghi thành công, rồi dừng ứng dụng trước khi checkpoint broker được lưu.
-2. Restart; message cuối có thể được đọc lại.
-3. Dùng `processed_stream_events` có unique `eventId` để kiểm tra side effect không lặp.
-4. Quan sát checkpoint cuối cùng hội tụ với tiến độ đã commit.
+1. Have the DB projection commit successfully, then stop the app before the broker checkpoint saves.
+2. Restart; the last message may be delivered again.
+3. Use `processed_stream_events` with unique `eventId` to confirm side effects do not repeat.
+4. Observe the eventual checkpoint converging with committed progress.
 
-### Thí nghiệm 5 — Replay vào projection sandbox
+### Experiment 5 — Replay into a Sandbox Projection
 
-1. Giữ consumer production và checkpoint của nó nguyên vẹn.
-2. Tạo consumer tên riêng, bắt đầu từ offset cũ.
-3. Đọc sự kiện vào bảng projection khác.
-4. So sánh kết quả checksum/tổng hợp và quyết định cutover theo quy trình, không để replay gọi API thanh toán/thông báo.
+1. Leave the production consumer and its checkpoint untouched.
+2. Start a consumer with a dedicated name starting from an older offset.
+3. Write events into a separate projection table.
+4. Compare checksums/aggregates and plan cutover procedurally, ensuring replay never triggers payment or notification APIs.
 
-### Thí nghiệm 6 — Timestamp
+### Experiment 6 — Timestamps
 
-1. Ghi timestamp ở nhiều message cùng khoảng thời gian khác nhau.
-2. Chọn `OffsetSpecification.timestamp(epochMillis)` với mốc giữa chuỗi.
-3. Quan sát offset thực tế được giao đầu tiên.
-4. Lọc lại message theo `occurredAt` nếu yêu cầu giới hạn theo **thời gian nghiệp vụ**.
+1. Record timestamps across multiple messages spaced over time.
+2. Choose `OffsetSpecification.timestamp(epochMillis)` for a midpoint in the sequence.
+3. Observe which offset actually arrives first.
+4. Filter messages by `occurredAt` if strict **business-time** boundaries are needed.
 
-### Thí nghiệm 7 — Retention
+### Experiment 7 — Retention
 
-1. Trong môi trường test, thiết lập retention ngắn hoặc kích thước nhỏ để các segments cũ có thể hết hạn.
-2. Publish đủ dữ liệu và chờ retention có hiệu lực theo cơ chế broker.
-3. Tạo `first()` và offset cũ đã bị loại.
-4. Ghi rõ dữ liệu nào **không thể replay**; thử quy trình khôi phục từ snapshot/backup nguồn.
+1. In a test environment, set a short retention age or small max size so older segments expire.
+2. Publish enough data and wait for broker retention to kick in.
+3. Test `first()` and an older expired offset.
+4. Document which data **cannot be replayed**; practice recovering from a snapshot or source backup.
 
-### Thí nghiệm 8 — Super stream và per-partition offset
+### Experiment 8 — Super Streams and Per-Partition Offsets
 
-1. Tạo super stream nhiều partitions, publish cùng partition key cho một aggregate.
-2. Quan sát offset của từng partition.
-3. Mô phỏng chuyển owner một partition sang consumer instance khác.
-4. Xác nhận offset resume theo partition và business event ID vẫn chống duplicate.
+1. Create a multi-partition super stream and publish with a consistent partition key per aggregate.
+2. Observe offsets per partition.
+3. Simulate moving ownership of one partition to another consumer instance.
+4. Verify offsets resume per partition and business event IDs still block duplicates.
 
-**Tiêu chí đạt:** Học viên phân biệt được offset bắt đầu và checkpoint, không checkpoint trước DB commit, hiểu `last()`/`next()`, replay không ảnh hưởng consumer production, biết giới hạn retention và dùng idempotency để chịu được redelivery.
+**Pass criteria:** You can distinguish start offsets from checkpoints, never checkpoint before DB commits, understand `last()`/`next()`, run replays without disturbing production consumers, respect retention limits, and use idempotency to survive redeliveries.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Tại sao `first()` không phải luôn là message đầu tiên từng được publish vào stream?
-2. `last()` có luôn trả đúng một message cuối không?
-3. Khác biệt giữa `next()` và `offset(n)` khi consumer restart?
-4. Nếu xử lý DB thành công nhưng crash trước `storeOffset()`, điều gì có thể xảy ra và khắc phục ra sao?
-5. Nếu `storeOffset()` chạy trước DB commit, vì sao có nguy cơ mất xử lý?
-6. `eventId` khác stream offset thế nào khi producer publish lại cùng một event?
-7. Tại sao consumer chỉ xử lý đúng một stream partition mới có thể đơn giản cập nhật `last_applied_offset` sau mỗi message?
-8. Khi phải rebuild projection từ đầu nhưng retention đã xóa dữ liệu lịch sử, hướng khôi phục nào phù hợp?
-9. Vì sao timestamp broker không nhất thiết khớp timestamp event trong JSON?
-10. Có thể dùng một checkpoint offset chung cho mọi partition trong super stream không?
+1. Why is `first()` not always the very first message ever published to a stream?
+2. Does `last()` always return strictly one final message?
+3. What is the difference between `next()` and `offset(n)` when a consumer restarts?
+4. If DB processing succeeds but the consumer crashes before `storeOffset()`, what can happen and how do you handle it?
+5. If `storeOffset()` runs before DB commit, why is there a risk of losing processing?
+6. How does `eventId` differ from stream offset when a producer republishes the same event?
+7. Why can a consumer processing only one stream partition safely update `last_applied_offset` sequentially per message?
+8. When you must rebuild a projection from scratch after retention purged historical data, what recovery path applies?
+9. Why does a broker timestamp not necessarily match the event timestamp inside JSON?
+10. Can you share one single checkpoint offset across all partitions of a super stream?
 
-**Đáp án gợi ý:** (1) retention có thể xóa message cũ; (2) không, `last` thường bắt đầu từ chunk cuối; (3) `next` bỏ backlog còn `offset(n)` chủ đích đọc từ vị trí n; (4) có thể replay trùng, cần idempotency; (5) checkpoint có thể vượt tác dụng phụ chưa commit; (6) cùng event ID có thể nằm ở nhiều offset khác nhau; (7) tránh đánh dấu vượt message chưa hoàn tất; (8) dùng snapshot/backup/reconciliation; (9) timestamp broker và thời gian nghiệp vụ có nguồn/semantics khác; (10) không.
+**Suggested answers:** (1) retention may have purged older messages; (2) no, `last` typically starts at the final chunk; (3) `next` skips existing backlog while `offset(n)` explicitly reads from position `n`; (4) duplicate replay can occur, requiring idempotency; (5) the checkpoint may advance past an uncommitted side effect; (6) the same event ID can appear at multiple offsets; (7) prevents marking progress past unfinished messages; (8) snapshots/backups/reconciliation; (9) broker timestamps and business event times have different sources/semantics; (10) no.
 
-## 15. Tổng kết
+## 15. Summary
 
-RabbitMQ Streams cho phép consumer **định vị nơi bắt đầu đọc**, **lưu tiến độ đã xử lý** và **đọc lại dữ liệu lịch sử còn trong retention**. `first()`, `last()`, `next()`, `offset(n)` và `timestamp(t)` giải quyết những nhu cầu khởi tạo khác nhau. Chúng không tự tạo cam kết exactly-once: tiến độ thực sự cần dựa trên **xử lý nghiệp vụ đã commit**, còn broker checkpoint có thể trễ hơn và dẫn tới replay.
+RabbitMQ Streams let consumers **choose where to start reading**, **save processed progress**, and **replay retained history**. `first()`, `last()`, `next()`, `offset(n)`, and `timestamp(t)` address different initialization needs. None of them create an exactly-once guarantee on their own: true progress must rest on **committed business work**, while broker checkpoints may lag behind and trigger replays.
 
-Khi dùng Stream với Spring AMQP, cần phân biệt native stream client với `RabbitTemplate`/`@RabbitListener` classic queue, chọn đúng container/API theo protocol. Kết hợp **stable event ID, idempotent consumer, checkpoint có ranh giới transaction rõ ràng, retention đủ dài, quan sát lag và replay có kiểm soát** để đáp ứng yêu cầu độ tin cậy đầu cuối.
+When using Streams with Spring AMQP, distinguish the native stream client from classic-queue `RabbitTemplate`/`@RabbitListener` and choose the right container and API for your protocol. Combine **stable event IDs, idempotent consumers, transaction-aligned checkpoint boundaries, adequate retention, lag monitoring, and controlled replay** to achieve end-to-end reliability.
 
-### Tài liệu tham khảo
+### References
 
-- [RabbitMQ — Streams](https://www.rabbitmq.com/docs/streams): đặc điểm lưu trữ, retention và cơ chế sử dụng stream.
-- [RabbitMQ — Stream Protocol](https://www.rabbitmq.com/docs/stream): native protocol, offset và các lựa chọn khi consume.
-- [RabbitMQ Stream Java Client — Consumer Offset Tracking](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/#consumer-offset-tracking): consumer có tên, chiến lược tracking và lưu offset.
-- [RabbitMQ Stream Java Client — Consuming](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/#consuming): `OffsetSpecification`, consumer builder và callback.
-- [Spring AMQP — Using the RabbitMQ Stream Plugin](https://docs.spring.io/spring-amqp/reference/stream.html): tích hợp Spring AMQP với native RabbitMQ Streams.
-
+- [RabbitMQ — Streams](https://www.rabbitmq.com/docs/streams): storage behavior, retention, and stream usage mechanics.
+- [RabbitMQ — Stream Protocol](https://www.rabbitmq.com/docs/stream): native protocol, offsets, and consumption options.
+- [RabbitMQ Stream Java Client — Consumer Offset Tracking](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/#consumer-offset-tracking): named consumers, tracking strategies, and storing offsets.
+- [RabbitMQ Stream Java Client — Consuming](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/#consuming): `OffsetSpecification`, consumer builder, and callbacks.
+- [Spring AMQP — Using the RabbitMQ Stream Plugin](https://docs.spring.io/spring-amqp/reference/stream.html): Spring AMQP integration with native RabbitMQ Streams.

@@ -1,31 +1,31 @@
-# Ánh xạ exit code và `@ExceptionResolver` trong nhánh 3.x
+# Mapping Exit Codes and `@ExceptionResolver` in the 3.x Branch
 
-Một ứng dụng dòng lệnh thường cần cho biết command đã thành công hay thất bại bằng một mã số. Người dùng có thể đọc thông báo trên terminal, còn script, scheduler hoặc CI có thể kiểm tra exit code để quyết định bước tiếp theo. Ví dụ, pipeline chỉ chạy bước phát hành khi lệnh kiểm tra dữ liệu trả về mã `0`.
+A command-line application often needs to indicate whether a command succeeded or failed via a numeric code. Users can read messages on the terminal, while scripts, schedulers, or CI can inspect the exit code to decide the next step. For example, a pipeline runs the release step only when a data validation command returns code `0`.
 
-Trong Spring Shell 3.x, kết quả xử lý exception có thể chứa thông báo và exit code thông qua `CommandHandlingResult`. Với command đăng ký bằng annotation legacy, `@ExceptionResolver` cho phép đặt phương thức xử lý exception ngay trong `@ShellComponent`. Với command đăng ký bằng `CommandRegistration`, có thể dùng `CommandExceptionResolver` và `withExitCode()` để cấu hình riêng. Bài viết sử dụng API Spring Shell 3.4.3.
+In Spring Shell 3.x, exception handling results can include both a message and an exit code via `CommandHandlingResult`. For commands registered with legacy annotations, `@ExceptionResolver` lets you place exception-handling methods directly inside a `@ShellComponent`. For commands registered with `CommandRegistration`, you can use `CommandExceptionResolver` and `withExitCode()` for custom configuration. This article uses Spring Shell 3.4.3 APIs.
 
-## Exit code cho biết điều gì?
+## What does an exit code indicate?
 
-Exit code là một số nguyên biểu thị kết quả thực thi của command trong chế độ non-interactive. Theo quy ước thông dụng:
+An exit code is an integer representing the execution outcome of a command in non-interactive mode. By common convention:
 
-- `0`: command thành công.
-- Khác `0`: command thất bại hoặc không thể hoàn thành theo yêu cầu.
+- `0`: command succeeded.
+- Non-zero: command failed or could not complete as requested.
 
-Spring Shell 3.4.x có ánh xạ mặc định:
+Spring Shell 3.4.x has default mappings:
 
-| Trường hợp | Exit code mặc định |
+| Case | Default exit code |
 | --- | ---: |
-| Lỗi phân tích option của command | `2` |
-| Lỗi tổng quát khi thực thi | `1` |
-| Các trường hợp còn lại, bao gồm thành công | `0` |
+| Command option parsing error | `2` |
+| General error during execution | `1` |
+| All other cases, including success | `0` |
 
-Các mã tùy chỉnh như `3`, `4` hoặc `5` do ứng dụng quy ước. Hãy ghi lại ý nghĩa của từng mã để script bên ngoài có thể xử lý nhất quán. Không nên dùng mã `0` cho một thao tác thất bại chỉ vì exception đã được bắt và hiển thị thông báo.
+Custom codes such as `3`, `4`, or `5` are defined by application convention. Document the meaning of each code so external scripts can handle them consistently. Do not return code `0` for a failed operation merely because the exception was caught and a message was displayed.
 
-### Exit code chỉ có ý nghĩa trong non-interactive mode
+### Exit codes only matter in non-interactive mode
 
-Trong REPL tương tác, shell vẫn tiếp tục chạy sau một command. Exit code của `CommandHandlingResult` không phải là tín hiệu kết thúc tiến trình cho mỗi lệnh. Giá trị này có ý nghĩa khi shell thực thi command trong chế độ non-interactive, chẳng hạn được gọi từ script hoặc CI.
+In an interactive REPL, the shell keeps running after a command completes. The exit code of `CommandHandlingResult` is not a process-termination signal for each individual command. This value matters when the shell executes a command in non-interactive mode, such as when invoked from a script or CI.
 
-Spring Shell 3.3.x trở đi chỉ bật `NonInteractiveShellRunner` theo mặc định. Các runner khác có thể được bật/tắt bằng thuộc tính:
+From Spring Shell 3.3.x onward, only `NonInteractiveShellRunner` is enabled by default. Other runners can be enabled or disabled with properties:
 
 ```yaml
 spring:
@@ -36,31 +36,31 @@ spring:
       enabled: false
 ```
 
-Khi cần xác minh mã tiến trình mà hệ điều hành hoặc CI nhận được, hãy chạy ứng dụng đã đóng gói trong chế độ non-interactive và kiểm tra exit code của chính tiến trình. Kiểm thử command trong REPL chỉ xác minh thông báo và luồng xử lý bên trong shell.
+When you need to verify the process code received by the operating system or CI, run the packaged application in non-interactive mode and check the exit code of the process itself. Testing commands inside the REPL only verifies messages and shell-internal flow.
 
-## `CommandHandlingResult` chứa thông báo và mã thoát
+## `CommandHandlingResult` holds a message and an exit code
 
-`CommandHandlingResult` thuộc package `org.springframework.shell.command`. Đây là kiểu kết quả mà exception resolver có thể trả về. Nó có thể chứa:
+`CommandHandlingResult` belongs to package `org.springframework.shell.command`. It is the result type that exception resolvers can return. It can contain:
 
-- `message()`: thông báo sẽ được ghi ra shell.
-- `exitCode()`: mã kết quả, có ý nghĩa khi shell chạy non-interactive.
-- `isPresent()` và `isEmpty()`: cho biết kết quả có nội dung hay không.
+- `message()`: the message to be written to the shell.
+- `exitCode()`: the result code, meaningful when the shell runs non-interactively.
+- `isPresent()` and `isEmpty()`: indicate whether the result contains content.
 
-Tạo kết quả bằng các factory method:
+Create results with the factory methods:
 
 ```java
-CommandHandlingResult.of("Không tìm thấy khách hàng.\n", 4);
-CommandHandlingResult.of("Có lỗi xảy ra.\n");
+CommandHandlingResult.of("Customer not found.\n", 4);
+CommandHandlingResult.of("An error occurred.\n");
 CommandHandlingResult.empty();
 ```
 
-Nếu chỉ truyền message, mã thoát sẽ do quy tắc xử lý tương ứng quyết định. Khi muốn kiểm soát cả thông báo lẫn mã, hãy truyền hai tham số để tránh phụ thuộc vào mặc định.
+If only a message is passed, the exit code is determined by the applicable handling rules. When you want to control both the message and the code, pass two arguments to avoid relying on defaults.
 
-## Xử lý exception bằng `@ExceptionResolver`
+## Handling exceptions with `@ExceptionResolver`
 
-Với mô hình annotation legacy của Spring Shell 3.x, lớp `@ShellComponent` có thể khai báo một hoặc nhiều phương thức `@ExceptionResolver`. Các phương thức này xử lý exception phát sinh từ những phương thức command trong component.
+With Spring Shell 3.x's legacy annotation model, a `@ShellComponent` class can declare one or more `@ExceptionResolver` methods. These methods handle exceptions thrown by command methods inside the component.
 
-Ví dụ command tìm khách hàng:
+Example of a customer lookup command:
 
 ```java
 import org.springframework.shell.command.CommandHandlingResult;
@@ -78,7 +78,7 @@ public class CustomerCommands {
         this.customerService = customerService;
     }
 
-    @ShellMethod(key = "customer show", value = "Hiển thị khách hàng theo mã")
+    @ShellMethod(key = "customer show", value = "Display customer by code")
     public String show(@ShellOption(value = "--code") String code) {
         return customerService.findByCode(code)
                 .orElseThrow(() -> new CustomerNotFoundException(code))
@@ -89,38 +89,38 @@ public class CustomerCommands {
     public CommandHandlingResult handleCustomerNotFound(
             CustomerNotFoundException exception) {
         return CommandHandlingResult.of(
-                "Không tìm thấy khách hàng được yêu cầu.\n", 4);
+                "Requested customer was not found.\n", 4);
     }
 }
 ```
 
-Khi `customerService.findByCode(...)` không tìm thấy dữ liệu, command ném `CustomerNotFoundException`. Spring Shell tìm phương thức resolver phù hợp trong `CustomerCommands`, gọi nó và ghi thông báo trong `CommandHandlingResult`. Trong chế độ non-interactive, kết quả này mang exit code `4`.
+When `customerService.findByCode(...)` finds no record, the command throws `CustomerNotFoundException`. Spring Shell finds the matching resolver method in `CustomerCommands`, invokes it, and writes the message from `CommandHandlingResult`. In non-interactive mode, this result carries exit code `4`.
 
-`@ExceptionResolver` có thể đặt trên phương thức xử lý exception trong `@ShellComponent`. Nếu thuộc tính `value` để trống, loại exception được suy ra từ tham số exception của phương thức. Có thể chỉ định rõ các loại cần bắt:
+`@ExceptionResolver` can be placed on an exception-handling method inside `@ShellComponent`. If the `value` attribute is omitted, the exception type is inferred from the method's exception parameter. You can also explicitly specify the types to catch:
 
 ```java
 @ExceptionResolver({IllegalArgumentException.class, DateTimeException.class})
 public CommandHandlingResult handleInvalidInput(Exception exception) {
     return CommandHandlingResult.of(
-            "Dữ liệu ngày hoặc tham số không hợp lệ.\n", 2);
+            "Invalid date or parameter value.\n", 2);
 }
 ```
 
-Nên khai báo kiểu exception cụ thể trên tham số khi có thể. Khi nhiều resolver cùng khớp, Spring Shell dùng `ExceptionDepthComparator` để ưu tiên kiểu phù hợp nhất; exception ở root thường được ưu tiên hơn exception chỉ xuất hiện trong cause lồng bên trong. Cơ chế này cho phép xử lý exception được bọc trong một exception khác ở nhiều cấp cause.
+Declare specific exception types on the parameter whenever possible. When multiple resolvers match, Spring Shell uses `ExceptionDepthComparator` to prioritize the closest match; root exceptions are normally preferred over exceptions appearing only in nested causes. This mechanism enables handling exceptions wrapped inside another exception across multiple cause levels.
 
-### Các kiểu trả về của `@ExceptionResolver`
+### Return types of `@ExceptionResolver`
 
-Phương thức resolver hỗ trợ ba kiểu trả về chính:
+Resolver methods support three main return types:
 
-| Kiểu trả về | Hành vi | Exit code mặc định |
+| Return type | Behavior | Default exit code |
 | --- | --- | ---: |
-| `String` | Nội dung chuỗi được ghi ra shell | `1` |
-| `CommandHandlingResult` | Có thể đặt cả message và exit code | Theo kết quả trả về |
-| `void` | Được xem là đã xử lý exception hoàn toàn | `0` |
+| `String` | String content is written to the shell | `1` |
+| `CommandHandlingResult` | Can set both message and exit code | Per returned result |
+| `void` | Considered to have completely handled the exception | `0` |
 
-Với `String` hoặc `void`, có thể dùng `@ExitCode` để chỉ định mã khác. Với `CommandHandlingResult`, đặt mã trực tiếp trong `CommandHandlingResult.of(message, code)`.
+With `String` or `void`, you can use `@ExitCode` to specify a different code. With `CommandHandlingResult`, pass the code directly in `CommandHandlingResult.of(message, code)`.
 
-Ví dụ resolver trả `String` và đặt mã `5`:
+Example of a resolver returning `String` and setting code `5`:
 
 ```java
 import org.springframework.shell.command.annotation.ExitCode;
@@ -128,13 +128,13 @@ import org.springframework.shell.command.annotation.ExitCode;
 @ExceptionResolver
 @ExitCode(code = 5)
 public String handleRemoteServiceUnavailable(RemoteServiceUnavailableException exception) {
-    return "Dịch vụ từ xa hiện không khả dụng. Vui lòng thử lại sau.";
+    return "Remote service is currently unavailable. Please try again later.";
 }
 ```
 
-Nếu trả `String` mà không có `@ExitCode`, mã mặc định là `1`. Annotation `@ExitCode` ghi đè mã mặc định của phương thức resolver.
+If returning `String` without `@ExitCode`, the default code is `1`. The `@ExitCode` annotation overrides the resolver method's default code.
 
-Resolver `void` có thể nhận thêm `Terminal` để tự ghi nội dung:
+A `void` resolver can accept `Terminal` to write content directly:
 
 ```java
 import java.io.PrintWriter;
@@ -149,23 +149,23 @@ public void handleRemoteServiceUnavailable(
         Terminal terminal) {
 
     PrintWriter writer = terminal.writer();
-    writer.println("Dịch vụ từ xa hiện không khả dụng.");
+    writer.println("Remote service is currently unavailable.");
     writer.flush();
 }
 ```
 
-Nếu resolver `void` không đặt `@ExitCode`, exception được xem là đã xử lý và exit code là `0`. Vì vậy, nếu phương thức xử lý một lỗi thực sự khiến command thất bại, hãy đặt mã khác `0`.
+If a `void` resolver does not specify `@ExitCode`, the exception is treated as handled and the exit code is `0`. Therefore, if the method handles a real failure where the command did not succeed, specify a non-zero code.
 
-## Phân biệt `@ExceptionResolver` và `CommandExceptionResolver`
+## Distinguishing `@ExceptionResolver` and `CommandExceptionResolver`
 
-Hai API có mục đích gần nhau nhưng cách đăng ký khác nhau:
+These two APIs serve closely related purposes but are registered differently:
 
-| API | Cách hoạt động | Phạm vi |
+| API | How it works | Scope |
 | --- | --- | --- |
-| `@ExceptionResolver` | Spring Shell tìm phương thức xử lý exception trong `@ShellComponent` | Phù hợp với command theo mô hình annotation legacy |
-| `CommandExceptionResolver` | Implement interface `resolve(Exception)` và trả `CommandHandlingResult` | Đăng ký toàn cục hoặc gắn vào `CommandRegistration` |
+| `@ExceptionResolver` | Spring Shell locates exception-handling methods inside `@ShellComponent` | Fits commands using the legacy annotation model |
+| `CommandExceptionResolver` | Implements `resolve(Exception)` and returns `CommandHandlingResult` | Registered globally or attached to `CommandRegistration` |
 
-`CommandExceptionResolver` thuộc package `org.springframework.shell.command`. Ví dụ triển khai:
+`CommandExceptionResolver` belongs to package `org.springframework.shell.command`. Example implementation:
 
 ```java
 import org.springframework.shell.command.CommandExceptionResolver;
@@ -177,16 +177,16 @@ public class CustomerCommandExceptionResolver implements CommandExceptionResolve
     public CommandHandlingResult resolve(Exception exception) {
         if (exception instanceof CustomerNotFoundException) {
             return CommandHandlingResult.of(
-                    "Không tìm thấy khách hàng.\n", 4);
+                    "Customer not found.\n", 4);
         }
 
-        // Không xử lý loại exception này; nhường resolver tiếp theo.
+        // Do not handle this exception type; pass to the next resolver.
         return null;
     }
 }
 ```
 
-Có thể đăng ký resolver như một Spring bean để dùng toàn cục:
+You can register the resolver as a Spring bean for global use:
 
 ```java
 @Bean
@@ -195,7 +195,7 @@ CustomerCommandExceptionResolver customerCommandExceptionResolver() {
 }
 ```
 
-Hoặc gắn riêng vào một `CommandRegistration`:
+Or attach it specifically to a `CommandRegistration`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -229,13 +229,13 @@ public class CustomerCommandConfiguration {
 }
 ```
 
-Resolver gắn riêng cho command được gọi trước resolver toàn cục. Resolver toàn cục được sắp xếp theo precedence; có thể dùng `@Order` hoặc `Ordered` để kiểm soát thứ tự so với resolver mặc định của Spring Shell. Nếu resolver không nhận diện exception, trả `null` để resolver tiếp theo có cơ hội xử lý.
+A resolver attached directly to a command runs before global resolvers. Global resolvers are ordered by precedence; you can use `@Order` or `Ordered` to control their ordering relative to Spring Shell's default resolvers. If a resolver does not recognize an exception, return `null` so the next resolver has a chance to handle it.
 
-Chọn `@ExceptionResolver` khi muốn xử lý exception gần với nhóm command annotation. Chọn `CommandExceptionResolver` khi cần tái sử dụng logic trên nhiều command hoặc cần kiểm soát resolver bằng cấu hình Java.
+Choose `@ExceptionResolver` when you want error handling close to annotated commands. Choose `CommandExceptionResolver` when you need to reuse logic across many commands or control resolvers via Java configuration.
 
-## Ánh xạ exit code bằng `CommandRegistration.withExitCode()`
+## Mapping exit codes with `CommandRegistration.withExitCode()`
 
-Command được đăng ký bằng `CommandRegistration` có thể định nghĩa ánh xạ giữa exception và mã thoát qua `withExitCode()`:
+Commands registered with `CommandRegistration` can define mappings between exceptions and exit codes via `withExitCode()`:
 
 ```java
 CommandRegistration.builder()
@@ -252,13 +252,13 @@ CommandRegistration.builder()
         .build();
 ```
 
-Có thể ánh xạ một lớp exception sang mã cố định hoặc cung cấp hàm nhận `Throwable` để tính mã động. Cấu hình này thuộc từng `CommandRegistration` và áp dụng cho command được đăng ký theo cách programmatic.
+You can map an exception class to a fixed code or provide a function taking `Throwable` to compute the code dynamically. This configuration belongs to each `CommandRegistration` and applies to programmatically registered commands.
 
-Tài liệu Spring Shell 3.4.x lưu ý rằng mapping của `withExitCode()` không được cấu hình bằng annotation-based command registration. Điều này không có nghĩa `@ExitCode` vô hiệu: `@ExitCode` là annotation dành cho phương thức `@ExceptionResolver`, còn `withExitCode()` là API mapping exception trên `CommandRegistration`. Hai cơ chế có phạm vi khác nhau.
+The Spring Shell 3.4.x documentation notes that `withExitCode()` mappings are not configured via annotation-based command registration. This does not mean `@ExitCode` is ineffective: `@ExitCode` is an annotation for `@ExceptionResolver` methods, while `withExitCode()` is an exception-mapping API on `CommandRegistration`. The two mechanisms have different scopes.
 
-## Dùng `ExitCodeGenerator` của Spring Boot
+## Using Spring Boot's `ExitCodeGenerator`
 
-Một exception tùy chỉnh có thể implement `org.springframework.boot.ExitCodeGenerator` để cung cấp mã thoát:
+A custom exception can implement `org.springframework.boot.ExitCodeGenerator` to provide an exit code:
 
 ```java
 import org.springframework.boot.ExitCodeGenerator;
@@ -277,72 +277,72 @@ public class CustomerNotFoundException
 }
 ```
 
-Spring Shell 3.x tích hợp với cơ chế exit code của Spring Boot, vì vậy exception có thể mang mã thoát riêng qua `getExitCode()`. Cách này hữu ích khi mã lỗi gắn với chính loại exception và có thể được sử dụng ở nhiều nơi. Nếu cần một thông điệp thân thiện riêng cho người dùng terminal, vẫn nên dùng resolver để chuyển exception thành `CommandHandlingResult`.
+Spring Shell 3.x integrates with Spring Boot's exit-code mechanism, so an exception can carry its own exit code via `getExitCode()`. This works well when an error code is tied to the exception type itself and used in multiple places. If you also need a tailored user-friendly message on the terminal, still use a resolver to translate the exception into a `CommandHandlingResult`.
 
-Không nên đặt mã thoát tùy tiện ở nhiều tầng cùng lúc. Nếu exception đã implement `ExitCodeGenerator`, resolver cũng trả mã khác và registration cũng có mapping riêng, hãy xác định rõ cơ chế nào có quyền quyết định trong luồng xử lý cụ thể rồi kiểm thử để tránh kết quả khó đoán.
+Do not set exit codes arbitrarily across multiple layers at once. If an exception already implements `ExitCodeGenerator`, a resolver returns a different code, and the registration also defines a separate mapping, clearly determine which mechanism takes precedence in that flow and test it to avoid unpredictable outcomes.
 
-## Quy ước mã thoát cho ứng dụng
+## Exit code conventions for applications
 
-Hãy định nghĩa một bảng mã dùng chung thay vì để mỗi command tự chọn số riêng:
+Define a shared code table instead of letting each command pick numbers independently:
 
-| Mã | Ý nghĩa ví dụ |
+| Code | Example meaning |
 | ---: | --- |
-| `0` | Thành công |
-| `1` | Lỗi thực thi không phân loại |
-| `2` | Sai cú pháp hoặc lỗi phân tích option |
-| `3` | Dữ liệu bị trùng hoặc xung đột |
-| `4` | Không tìm thấy tài nguyên |
-| `5` | Dịch vụ phụ thuộc không khả dụng |
+| `0` | Success |
+| `1` | Uncategorized execution error |
+| `2` | Syntax error or option parsing failure |
+| `3` | Duplicate data or conflict |
+| `4` | Resource not found |
+| `5` | Dependent service unavailable |
 
-Đây chỉ là một quy ước mẫu. Ứng dụng cần ghi lại mã và ý nghĩa trong tài liệu vận hành, đặc biệt khi script hoặc CI phân nhánh theo mã. Không dùng cùng một mã cho hai tình huống mà pipeline cần xử lý khác nhau.
+This is only a sample convention. Applications should document codes and their meanings in operational guides, especially when scripts or CI branch based on those codes. Do not reuse the same code for two situations that pipelines need to handle differently.
 
-## Kiểm thử exception resolver và exit code
+## Testing exception resolvers and exit codes
 
-Nên kiểm thử cả thông báo lẫn mã thoát. Một resolver có thể hiển thị đúng message nhưng trả sai code; khi đó người dùng tương tác thấy lỗi hợp lý nhưng pipeline lại xem command là thành công.
+Test both messages and exit codes. A resolver might display the right message yet return the wrong code; interactive users see a reasonable error while pipelines treat the command as successful.
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 | --- | --- |
-| Command thành công | Không phát sinh exception và kết quả thành công có mã `0` trong non-interactive mode |
-| Lỗi parser | Exit code mặc định là `2` |
-| Exception không có resolver tùy chỉnh | Áp dụng xử lý mặc định và mã lỗi tổng quát `1` |
-| `@ExceptionResolver` trả `String` | Message xuất hiện và mã mặc định là `1` |
-| Resolver trả `String` có `@ExitCode` | Message xuất hiện và mã được đặt đúng |
-| Resolver trả `CommandHandlingResult` | Cả message và mã tùy chỉnh đều đúng |
-| Resolver `void` | Output được ghi qua `Terminal`; mặc định mã là `0` |
-| Exception lồng cause | Resolver khớp đúng loại exception và ưu tiên phù hợp |
-| Nhiều resolver | Resolver cụ thể được chọn; resolver trả `null` nhường xử lý tiếp |
-| Resolver theo command và toàn cục | Resolver gắn với command chạy trước resolver toàn cục |
-| Non-interactive process | Mã tiến trình thực tế khớp với hợp đồng đã định nghĩa |
+| Successful command | No exception thrown and success returns code `0` in non-interactive mode |
+| Parser error | Default exit code is `2` |
+| Exception without custom resolver | Default handling applies with general error code `1` |
+| `@ExceptionResolver` returning `String` | Message appears and default code is `1` |
+| Resolver returning `String` with `@ExitCode` | Message appears and configured code is returned |
+| Resolver returning `CommandHandlingResult` | Both message and custom code are accurate |
+| `void` resolver | Output written via `Terminal`; default code is `0` |
+| Nested cause exception | Resolver matches the right exception type with proper precedence |
+| Multiple resolvers | Specific resolver is chosen; resolver returning `null` delegates onward |
+| Command-level vs. global resolver | Command-attached resolver runs before global resolvers |
+| Non-interactive process | Actual process code matches the defined contract |
 
-Kiểm thử resolver riêng giúp xác minh cách phân loại exception. Kiểm thử command qua Spring Shell giúp xác minh exception thực sự được chuyển tới resolver. Cuối cùng, kiểm thử tiến trình đã đóng gói giúp xác minh mã mà shell runner và môi trường bên ngoài nhận được.
+Testing resolvers in isolation verifies exception classification. Testing commands through Spring Shell verifies exceptions actually reach the resolver. Finally, testing the packaged process verifies the code received by the shell runner and external environment.
 
-## Những lỗi thường gặp
+## Common pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `@ExceptionResolver` trên lớp không phải `@ShellComponent` trong mô hình legacy | Spring Shell không phát hiện phương thức resolver theo cơ chế này | Đặt resolver trong `@ShellComponent` phù hợp |
-| Trả `String` và nghĩ exit code là `0` | Resolver String mặc định trả mã `1` | Dùng `CommandHandlingResult` hoặc `@ExitCode(code = 0)` nếu thực sự là thành công |
-| Resolver `void` xử lý lỗi nhưng không đặt mã | Exception được xem là đã xử lý, mã mặc định `0` | Đặt `@ExitCode` khác `0` khi thao tác thất bại |
-| Chỉ trả thông báo mà quên exit code | Script có thể không phân biệt được các loại lỗi | Trả `CommandHandlingResult.of(message, code)` |
-| Trả `null` từ resolver và nghĩ lỗi đã được xử lý | Resolver tiếp theo sẽ được gọi | Chỉ trả `null` khi muốn nhường xử lý |
-| Cấu hình `withExitCode()` nhưng mong annotation tự áp dụng | Mapping thuộc registration programmatic | Dùng resolver annotation hoặc cấu hình registration đúng cơ chế |
-| Kiểm tra exit code trong REPL | Exit code không có ý nghĩa như mã kết thúc tiến trình trong interactive mode | Chạy và kiểm thử non-interactive runner |
-| Dùng `0` cho exception nghiệp vụ | CI có thể xem thao tác thất bại là thành công | Dùng mã khác `0` và ghi rõ ý nghĩa |
-| Không kiểm thử mã tiến trình | Mã trong kết quả command có thể khác kỳ vọng của script | Kiểm thử ứng dụng đã đóng gói từ shell/CI |
+| Using `@ExceptionResolver` on a non-`@ShellComponent` class in the legacy model | Spring Shell does not discover the resolver method through this mechanism | Place the resolver inside the matching `@ShellComponent` |
+| Returning `String` and assuming exit code `0` | String resolvers default to code `1` | Use `CommandHandlingResult` or `@ExitCode(code = 0)` if truly successful |
+| Using a `void` resolver for errors without setting a code | Exception is considered handled, default code `0` | Set a non-zero `@ExitCode` when the operation fails |
+| Returning only a message without an exit code | Scripts cannot distinguish error categories | Return `CommandHandlingResult.of(message, code)` |
+| Returning `null` from a resolver while assuming the error was handled | Next resolver will be invoked | Return `null` only when delegating onward |
+| Configuring `withExitCode()` and expecting annotations to apply it automatically | Mapping belongs to programmatic registration | Use annotation resolvers or configure registration with the matching mechanism |
+| Checking exit codes inside the REPL | Exit code does not act as a process exit signal in interactive mode | Run and test the non-interactive runner |
+| Using `0` for a business exception | CI may treat a failed operation as a success | Use a non-zero code and document its meaning |
+| Not testing the process code | Command result code may differ from what scripts expect | Test the packaged application from shell/CI |
 
-## Quy trình thiết kế exit code
+## Exit code design workflow
 
-1. Phân loại các lỗi mà command có thể phát sinh.
-2. Xây dựng bảng mã thoát ổn định, giữ `0` cho thành công.
-3. Với command annotation legacy, đặt `@ExceptionResolver` trong `@ShellComponent` và trả `CommandHandlingResult` khi cần kiểm soát cả message lẫn code.
-4. Dùng `@ExitCode` cho resolver trả `String` hoặc `void` khi cần ghi đè mã mặc định.
-5. Với command programmatic, chọn `CommandExceptionResolver` hoặc `withExitCode()` theo phạm vi xử lý.
-6. Trả `null` từ `CommandExceptionResolver` khi không nhận diện exception để nhường resolver kế tiếp.
-7. Kiểm thử trong non-interactive mode và xác nhận process exit code mà script/CI nhận được.
+1. Categorize the errors that commands can throw.
+2. Establish a stable exit code table, reserving `0` for success.
+3. For legacy annotated commands, place `@ExceptionResolver` in `@ShellComponent` and return `CommandHandlingResult` when controlling both message and code.
+4. Use `@ExitCode` on `String` or `void` resolvers when overriding default codes.
+5. For programmatic commands, choose `CommandExceptionResolver` or `withExitCode()` according to handling scope.
+6. Return `null` from `CommandExceptionResolver` for unrecognized exceptions to delegate to the next resolver.
+7. Test in non-interactive mode and verify the process exit code received by scripts/CI.
 
-Trong Spring Shell 3.x, `@ExceptionResolver` giúp đặt cách xử lý lỗi cạnh các command annotation, còn `CommandHandlingResult` mang thông báo và mã thoát về cơ chế xử lý kết quả. Khi kết hợp với mapping theo `CommandRegistration` hoặc `ExitCodeGenerator`, ứng dụng có thể cung cấp phản hồi dễ hiểu cho người dùng và mã ổn định cho hệ thống tự động hóa.
+In Spring Shell 3.x, `@ExceptionResolver` places error handling alongside annotated commands, while `CommandHandlingResult` carries messages and exit codes back to the result-handling mechanism. Combined with `CommandRegistration` mappings or `ExitCodeGenerator`, an application can deliver clear feedback to users and reliable codes to automation systems.
 
-## Tài liệu tham khảo
+## References
 
 - [Exception Resolving – Spring Shell 3.4.3](https://docs.spring.io/spring-shell/reference/3.4/commands/exceptionhandling/resolving.html)
 - [@ExceptionResolver – Spring Shell 3.4.3](https://docs.spring.io/spring-shell/reference/3.4/commands/exceptionhandling/annotation.html)

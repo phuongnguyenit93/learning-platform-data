@@ -1,37 +1,37 @@
-# Alert khi application event bị kẹt
+# Alerting on stuck application events
 
-Trong kiến trúc hướng sự kiện, một event có thể đã được phát nhưng chưa được listener xử lý hoàn tất. Publication có thể chờ quá lâu trong Event Publication Registry, message có thể nằm lâu trong queue, consumer có thể ngừng tiến độ hoặc liên tục retry một payload lỗi. Nếu chỉ theo dõi trạng thái ứng dụng và số exception, đội vận hành có thể không nhận ra một luồng nghiệp vụ đang bị đình trệ.
+In an event-driven architecture, an event may have been published without yet being processed to completion by listeners. A publication can linger too long in the Event Publication Registry, a message can sit in a queue, a consumer can stall, or it can continuously retry a malformed payload. Relying only on application health status and exception counts can leave operations teams unaware that a business workflow has stalled.
 
-**Alert event bị kẹt** là cảnh báo được kích hoạt khi event hoặc publication chưa hoàn tất lâu hơn thời gian cho phép, backlog không tiến triển, hoặc một điều kiện lỗi cho thấy luồng giao sự kiện có nguy cơ không đáp ứng SLO. Trong Spring Modulith, cần kết hợp trạng thái publication của từng listener với tín hiệu từ broker và consumer. Alert phải chỉ ra luồng nào bị ảnh hưởng, mức độ chậm và nơi cần điều tra để người vận hành có thể xử lý đúng nguyên nhân.
+**Stuck-event alerting** triggers when an event or publication stays incomplete longer than permitted, backlog makes no progress, or an error condition indicates the event delivery flow risks missing its SLO. In Spring Modulith, combine each listener's publication state with signals from brokers and consumers. Alerts must identify which flow is impacted, the degree of delay, and where to investigate so operators can resolve the true root cause.
 
-## 1. Thế nào là một event bị kẹt?
+## 1. What counts as a stuck event?
 
-Một event bị kẹt khi nó chưa đạt trạng thái hoàn tất trong thời gian dự kiến và không có tiến triển đủ để đáp ứng yêu cầu nghiệp vụ. Không phải mọi publication chưa hoàn tất đều là sự cố: một listener có thể đang xử lý tác vụ bình thường, một queue có thể tăng ngắn hạn trong giờ cao điểm hoặc một consumer có thể đang replay có kế hoạch.
+An event is stuck when it has not reached completion within the expected timeframe and is not making sufficient progress to meet business requirements. Not every incomplete publication is an incident: a listener may be doing normal work, a queue may swell briefly during peak hours, or a consumer may be running a planned replay.
 
-Nên phân biệt các tình huống:
+Distinguish these situations:
 
-| Tình huống | Dấu hiệu | Ý nghĩa vận hành |
+| Situation | Signal | Operational meaning |
 | --- | --- | --- |
-| Publication đang chờ bình thường | Tuổi publication còn trong ngân sách xử lý, backlog ổn định | Chưa cần cảnh báo |
-| Publication chậm | Tuổi publication vượt ngưỡng mục tiêu nhưng vẫn có tiến triển | Cảnh báo độ trễ hoặc cảnh báo sớm |
-| Publication bị kẹt | Tuổi lớn, không có tiến triển hoặc listener liên tục thất bại | Cần điều tra và phục hồi |
-| Backlog tăng | Tốc độ event mới cao hơn tốc độ xử lý trong một khoảng thời gian | Năng lực consumer không theo kịp nguồn phát |
-| Poison event | Một event cụ thể luôn lỗi trong khi các event khác có thể tiếp tục | Cần cách ly hoặc xử lý dữ liệu có kiểm soát |
-| Consumer mất kết nối | Queue depth/lag tăng và consumer không nhận message | Kiểm tra broker, subscription và consumer |
-| Dead-letter tăng | Message bị chuyển sang DLQ hoặc quarantine | Luồng chính có thể vẫn chạy nhưng một phần event không được xử lý |
+| Publication waiting normally | Publication age is within processing budget, backlog is steady | No alert needed yet |
+| Slow publication | Publication age exceeds target threshold while still making progress | Latency warning or early warning |
+| Stuck publication | High age, zero progress, or listener failing continuously | Investigation and recovery needed |
+| Growing backlog | New event rate exceeds processing rate over a window | Consumer capacity cannot keep up with producer |
+| Poison event | One specific event fails repeatedly while other events continue | Needs isolation or controlled data remediation |
+| Disconnected consumer | Queue depth/lag grows and consumer stops receiving messages | Check broker, subscriptions, and consumer |
+| Growing dead-letter | Messages move to DLQ or quarantine | Main flow may continue while a subset of events goes unprocessed |
 
-Một event chỉ được xem là “kẹt” khi đánh giá theo thời gian, tiến triển và yêu cầu nghiệp vụ. Số lượng publication chưa hoàn tất đơn thuần chưa đủ để kết luận sự cố.
+An event should only be considered "stuck" when evaluated against time, progress, and business requirements. Incomplete publication count alone is not enough to declare an incident.
 
-## 2. Các ranh giới cần quan sát
+## 2. Boundaries to observe
 
-Luồng event trong Spring Modulith có thể đi qua nhiều thành phần. Mỗi thành phần có một loại trạng thái khác nhau:
+An event flow in Spring Modulith can pass through multiple components. Each component has a distinct kind of state:
 
-1. **Publisher:** event được tạo và phát trong transaction nghiệp vụ.
-2. **Event Publication Registry:** theo dõi publication cần giao tới từng listener transactional.
-3. **Listener:** thực hiện xử lý nội bộ và hoàn tất publication khi xử lý thành công theo cấu hình.
-4. **Externalization adapter:** chuyển event được chọn tới broker hoặc hệ thống ngoài.
-5. **Broker:** nhận, lưu và định tuyến message tới queue/topic.
-6. **Consumer:** nhận message, cập nhật dữ liệu và xác nhận xử lý theo semantics của broker.
+1. **Publisher:** event is created and emitted inside a business transaction.
+2. **Event Publication Registry:** tracks publications that must be delivered to each transactional listener.
+3. **Listener:** performs internal processing and completes the publication upon success per configuration.
+4. **Externalization adapter:** forwards selected events to a broker or external system.
+5. **Broker:** receives, persists, and routes messages to queues/topics.
+6. **Consumer:** receives messages, updates data, and acknowledges processing per broker semantics.
 
 ```mermaid
 flowchart LR
@@ -40,128 +40,128 @@ flowchart LR
     B --> D[Externalization adapter]
     D --> E[Broker / topic / queue]
     E --> F[Consumer]
-    C --> G[Read model / nghiệp vụ]
-    F --> H[Read model / hệ thống nhận]
+    C --> G[Read model / business]
+    F --> H[Read model / target system]
     B -. incomplete publication .-> I[Alert publication]
     E -. queue age / lag .-> J[Alert broker]
     F -. failure / no progress .-> K[Alert consumer]
 ```
 
-Publication registry giúp nhận diện event chưa hoàn tất ở ranh giới listener được theo dõi. Broker metrics cho biết message đang chờ hoặc consumer lag. Consumer metrics cho biết tốc độ xử lý, lỗi và thời điểm tiến triển gần nhất. Không nên gộp các tín hiệu này thành một metric “event pending” duy nhất vì chúng mô tả những chặng khác nhau.
+The publication registry helps detect incomplete events at tracked listener boundaries. Broker metrics reveal waiting messages or consumer lag. Consumer metrics reveal processing rates, errors, and last progress timestamps. Do not collapse these signals into a single "event pending" metric because they describe different legs of the journey.
 
-## 3. Dùng Event Publication Registry làm nguồn tín hiệu
+## 3. Using the Event Publication Registry as a signal source
 
-Spring Modulith Event Publication Registry theo dõi publication của event tới các transactional listener. Với repository lưu trữ bền vững, ứng dụng có thể truy vấn các publication chưa hoàn tất và xây dựng cảnh báo dựa trên trạng thái đó.
+The Spring Modulith Event Publication Registry tracks event publications to transactional listeners. With a durable repository, applications can query incomplete publications and build alerts based on that state.
 
-`IncompleteEventPublications` là abstraction có thể dùng để làm việc với publication chưa hoàn tất, ví dụ xây dựng màn hình vận hành hoặc quy trình resubmit. API cụ thể cần theo Javadoc của phiên bản Spring Modulith đang sử dụng. Không nên truy vấn trực tiếp cấu trúc bảng nội bộ hoặc tự cập nhật trạng thái publication bằng SQL để làm cho cảnh báo biến mất.
+`IncompleteEventPublications` is an abstraction that can be used to work with incomplete publications, such as building an operational view or resubmission workflow. Exact APIs must follow the Javadoc of the Spring Modulith version in use. Do not query internal table structures directly or update publication states via SQL just to make alerts disappear.
 
-Các thông tin nên thu thập từ registry hoặc lớp adapter của ứng dụng:
+Information to collect from the registry or application adapter layer:
 
-- Số publication chưa hoàn tất theo listener và loại event.
-- Tuổi của publication chưa hoàn tất lâu nhất.
-- Thời điểm publication gần nhất được tạo và hoàn tất.
-- Số lần listener thất bại hoặc được resubmit nếu ứng dụng ghi nhận.
-- Nhóm exception gần nhất và listener liên quan.
-- Số publication chưa hoàn tất đã vượt ngưỡng thời gian nghiệp vụ.
+- Incomplete publications by listener and event type.
+- Age of the oldest incomplete publication.
+- Timestamps of the most recently created and completed publications.
+- Number of listener failures or resubmissions if tracked by the application.
+- Most recent exception category and affected listener.
+- Incomplete publications exceeding business time thresholds.
 
-Registry theo dõi publication theo listener, vì vậy một event có nhiều listener có thể có nhiều publication độc lập. Alert nên gắn với listener cụ thể. Nếu listener kho hoàn tất nhưng listener hóa đơn bị kẹt, cảnh báo cần chỉ ra listener hóa đơn thay vì chỉ báo chung rằng event `OrderCompleted` có vấn đề.
+The registry tracks publications per listener, so an event with multiple listeners can have multiple independent publications. Alerts should target a specific listener. If the inventory listener completes while the billing listener is stuck, the alert should point to the billing listener instead of reporting generically that `OrderCompleted` has an issue.
 
-### Lưu ý về metric
+### Note on metrics
 
-Không mặc định mọi phiên bản Spring Modulith tự xuất sẵn tất cả metric cần cho alert. Có thể cần một scheduled sampler hoặc adapter quan sát của ứng dụng để đọc số liệu từ API registry và xuất gauge/counter qua Micrometer. Việc đọc trạng thái phải giới hạn tần suất và số bản ghi để tránh làm tải thêm database khi backlog lớn.
+Do not assume every Spring Modulith version exports all alerting metrics out of the box. You may need a scheduled sampler or application observability adapter to read counts from the registry API and expose gauges/counters via Micrometer. State polling must limit frequency and record volume to avoid overloading the database during large backlogs.
 
-Nếu registry dùng repository trong bộ nhớ, trạng thái không tồn tại qua restart. Với luồng cần phục hồi và alert đáng tin cậy, nên dùng persistent Event Publication Registry và kiểm tra datasource/transaction manager tương ứng.
+If the registry uses an in-memory repository, state does not survive restarts. For flows requiring reliable recovery and alerting, use a persistent Event Publication Registry and verify the corresponding datasource and transaction manager.
 
-## 4. Đo tuổi publication và thời gian xử lý
+## 4. Measuring publication age and processing time
 
-Tuổi publication là một trong những tín hiệu trực tiếp nhất để phát hiện event bị kẹt. Nên đo từ thời điểm publication được tạo hoặc từ mốc bắt đầu xử lý đã được xác định, không lấy thời điểm hiện tại trừ một timestamp không cùng ý nghĩa.
+Publication age is one of the most direct signals for detecting stuck events. Measure it from when the publication was created or from a well-defined processing start milestone, rather than subtracting an unrelated timestamp from the current time.
 
-Một số khoảng thời gian hữu ích:
+Several useful intervals:
 
-- **Publication age:** thời gian từ khi registry tạo publication tới hiện tại nếu publication chưa hoàn tất.
-- **End-to-end event latency:** thời gian từ lúc nghiệp vụ phát event tới khi consumer hoàn tất.
-- **Processing duration:** thời gian listener/consumer thực sự chạy.
-- **Queue waiting age:** thời gian message cũ nhất chờ trong queue.
-- **Consumer lag:** khoảng cách tiến độ giữa nguồn phát và consumer, thường theo offset hoặc cursor của broker.
+- **Publication age:** time from when the registry created the publication until now if still incomplete.
+- **End-to-end event latency:** time from when the business published the event until the consumer finishes.
+- **Processing duration:** time the listener/consumer actually spends running.
+- **Queue waiting age:** time the oldest message has been waiting in a queue.
+- **Consumer lag:** progress gap between producer and consumer, usually measured by broker offset or cursor.
 
-Không nên dùng `occurredAt` làm mốc duy nhất nếu event có thể được phát muộn hoặc dữ liệu được replay. Ví dụ một event được replay từ lịch sử có `occurredAt` từ tuần trước; alert dựa trên tuổi event nghiệp vụ sẽ báo hàng loạt dù publication mới vừa được tạo. Cần tách event time khỏi publication/ingestion time.
+Do not use `occurredAt` as the sole reference point if events can be emitted late or data can be replayed. For example, a historically replayed event carries an `occurredAt` from last week; an alert based on business event age would fire immediately even though the new publication was just created. Separate event time from publication/ingestion time.
 
-Đối với từng loại event, xác định thời gian xử lý mục tiêu và ngưỡng cảnh báo theo SLO. Ví dụ, event cập nhật trạng thái đơn hàng có thể cần được xử lý trong vài phút, trong khi tác vụ tổng hợp báo cáo theo lô có thể được phép chậm hơn. Không áp dụng một ngưỡng duy nhất cho mọi listener.
+For each event type, establish target processing times and alert thresholds based on SLOs. For instance, order status update events may need processing within a few minutes, while batch report aggregation tasks may tolerate longer delays. Do not apply a single threshold to all listeners.
 
-## 5. Phát hiện backlog không tiến triển
+## 5. Detecting stalled backlogs
 
-Backlog tăng liên tục có thể là dấu hiệu consumer không đủ năng lực, nhưng backlog lớn trong một đợt replay có thể là hoạt động bình thường. Cần theo dõi đồng thời số lượng backlog và tốc độ thay đổi.
+A steadily growing backlog can indicate insufficient consumer capacity, whereas a large backlog during a replay can be normal operation. Monitor both backlog size and rate of change together.
 
-Các tín hiệu nên kết hợp:
+Signals to combine:
 
-- Số publication chưa hoàn tất hiện tại.
-- Số publication mới tạo trong mỗi khoảng thời gian.
-- Số publication hoàn tất trong cùng khoảng thời gian.
-- Tuổi publication lâu nhất và phân vị tuổi (p50/p95/p99) nếu có thể tính ổn định.
-- Thời điểm hoàn tất gần nhất của listener.
-- Consumer lag hoặc queue depth của broker.
-- Tốc độ xử lý event mỗi giây/phút.
+- Current incomplete publication count.
+- Newly created publications per time interval.
+- Completed publications in the same time interval.
+- Oldest publication age and age percentiles (p50/p95/p99) if stably computable.
+- Most recent listener completion timestamp.
+- Broker consumer lag or queue depth.
+- Event processing rate per second/minute.
 
-Nếu số publication đang chờ cao nhưng số hoàn tất vẫn tăng đều và tuổi lớn nhất nằm trong SLO, có thể chỉ cần dashboard. Nếu backlog tiếp tục tăng, không có publication hoàn tất trong một khoảng thời gian hoặc tuổi lâu nhất vượt ngưỡng, cần cảnh báo.
+If pending publications are high while completions rise steadily and max age stays within SLO, a dashboard may be sufficient. If backlog keeps climbing, zero publications complete over a window, or oldest age breaches thresholds, an alert is warranted.
 
-Một chỉ số đơn giản là chênh lệch giữa số publication mới và số publication hoàn tất trong cửa sổ thời gian. Đây là chỉ báo xu hướng, không phải trạng thái tuyệt đối; cần tính theo cùng listener và loại event, đồng thời xét việc retry/resubmit có thể tạo thêm lần xử lý.
+One simple indicator is the difference between newly created publications and completed publications over a time window. This is a trend indicator, not an absolute state; compute it for the same listener and event type, while accounting for extra executions caused by retries/resubmissions.
 
-## 6. Thiết kế ngưỡng alert theo SLO
+## 6. Designing SLO-based alert thresholds
 
-Ngưỡng nên phản ánh tác động nghiệp vụ và khả năng phục hồi, không chọn tùy ý chỉ vì một con số dễ nhớ. Có thể chia thành ba mức:
+Thresholds should reflect business impact and recoverability, rather than arbitrary memorable numbers. They can be organized into three levels:
 
-| Mức | Điều kiện tham khảo | Hành động |
+| Level | Reference condition | Action |
 | --- | --- | --- |
-| Warning | Tuổi publication vượt mục tiêu cảnh báo hoặc backlog tăng liên tục nhưng chưa ảnh hưởng nghiêm trọng | Theo dõi dashboard, kiểm tra xu hướng và dependency |
-| Critical | Tuổi vượt SLO, không có tiến triển trong thời gian xác định hoặc listener liên tục thất bại | On-call điều tra và phục hồi |
-| Emergency | Luồng nghiệp vụ quan trọng bị đình trệ, backlog tăng nhanh, dữ liệu có nguy cơ mất hoặc ảnh hưởng khách hàng diện rộng | Kích hoạt incident process và phối hợp các nhóm liên quan |
+| Warning | Publication age exceeds warning target or backlog grows steadily without severe impact yet | Watch dashboard, inspect trends and dependencies |
+| Critical | Age breaches SLO, zero progress over a defined window, or listener fails continuously | On-call investigation and recovery |
+| Emergency | Critical business flow stalled, backlog spiking rapidly, data loss risk, or broad customer impact | Trigger incident process and coordinate across affected teams |
 
-Ví dụ với một listener cần xử lý event trong vòng 5 phút:
+For example, for a listener required to process events within 5 minutes:
 
-- Warning khi tuổi publication lâu nhất vượt 3 phút liên tục trong 5 phút.
-- Critical khi tuổi vượt 5 phút và không có publication hoàn tất trong 5 phút.
-- Emergency khi backlog tăng nhanh cùng lúc consumer không hoạt động hoặc dependency chính bị gián đoạn kéo dài.
+- Warning when oldest publication age exceeds 3 minutes continuously for 5 minutes.
+- Critical when age exceeds 5 minutes and zero publications complete for 5 minutes.
+- Emergency when backlog spikes rapidly alongside an inactive consumer or a prolonged primary dependency outage.
 
-Đây chỉ là ví dụ. Ngưỡng thực tế phải dựa trên SLO của event, lưu lượng bình thường, thời gian retry và thời gian phục hồi của dependency. Nếu listener có lịch xử lý theo batch, cần tính tới cửa sổ batch để tránh cảnh báo giả.
+These are only examples. Real thresholds must reflect event SLOs, normal traffic, retry intervals, and dependency recovery times. If a listener runs on a batch schedule, account for batch windows to avoid false alerts.
 
-### Dùng `for` để tránh cảnh báo chập chờn
+### Using `for` to avoid flapping alerts
 
-Alert thường nên yêu cầu điều kiện tồn tại liên tục trong một khoảng thời gian trước khi chuyển sang firing. Cách này tránh cảnh báo khi backlog tăng thoáng qua hoặc một publication mất vài giây lâu hơn bình thường.
+Alerts should typically require a condition to persist continuously for a duration before firing. This prevents paging on transient backlog bumps or a publication taking a few extra seconds.
 
-Không nên trì hoãn cảnh báo quá lâu đối với event có hậu quả nghiêm trọng. Với thanh toán hoặc điều phối tồn kho, ngưỡng và thời gian `for` cần dựa trên thời gian chấp nhận được của nghiệp vụ.
+Do not delay alerts too long for high-consequence events. For payments or inventory coordination, thresholds and `for` durations must reflect business tolerance windows.
 
-## 7. Metric cần có cho alert
+## 7. Metrics needed for alerting
 
-Ứng dụng có thể xuất các metric custom qua Micrometer. Tên dưới đây là quy ước minh họa do ứng dụng định nghĩa, không phải cam kết tên metric mặc định của Spring Modulith:
+Applications can export custom metrics via Micrometer. The names below are illustrative application-defined conventions, not guaranteed default Spring Modulith metric names:
 
-| Metric | Loại | Ý nghĩa |
+| Metric | Type | Meaning |
 | --- | --- | --- |
-| `app_event_publications_incomplete` | Gauge | Số publication chưa hoàn tất theo listener |
-| `app_event_publication_oldest_age_seconds` | Gauge | Tuổi publication chưa hoàn tất lâu nhất |
-| `app_event_publications_completed_total` | Counter | Tổng publication hoàn tất |
-| `app_event_publications_failed_total` | Counter | Tổng lần xử lý publication thất bại |
-| `app_event_listener_last_success_timestamp_seconds` | Gauge | Thời điểm listener hoàn tất gần nhất |
-| `app_event_consumer_processing_duration_seconds` | Timer/Histogram | Thời gian xử lý event |
-| `app_event_consumer_retries_total` | Counter | Số lần retry theo nhóm lỗi |
-| `app_event_dead_letter_messages` | Gauge | Số message trong dead-letter queue |
+| `app_event_publications_incomplete` | Gauge | Incomplete publications by listener |
+| `app_event_publication_oldest_age_seconds` | Gauge | Age of the oldest incomplete publication |
+| `app_event_publications_completed_total` | Counter | Total completed publications |
+| `app_event_publications_failed_total` | Counter | Total failed publication executions |
+| `app_event_listener_last_success_timestamp_seconds` | Gauge | Timestamp of most recent listener completion |
+| `app_event_consumer_processing_duration_seconds` | Timer/Histogram | Event processing duration |
+| `app_event_consumer_retries_total` | Counter | Retry count by error category |
+| `app_event_dead_letter_messages` | Gauge | Messages in the dead-letter queue |
 
-Với broker, bổ sung queue depth, oldest message age, consumer count, consumer lag, unacked messages và tốc độ publish/deliver/ack. Tên metric phụ thuộc exporter và broker; cần ánh xạ đúng metric thực tế của môi trường.
+For brokers, add queue depth, oldest message age, consumer count, consumer lag, unacked messages, and publish/deliver/ack rates. Metric names depend on the exporter and broker; map accurately to the environment's actual metrics.
 
-### Tránh cardinality quá cao
+### Avoiding excessive cardinality
 
-Không đưa `eventId`, `publicationId`, `aggregateId`, email hoặc customer ID vào label của Prometheus. Mỗi giá trị mới có thể tạo một time series riêng, làm tăng bộ nhớ và chi phí query. Nên dùng label có tập giá trị hữu hạn như:
+Do not put `eventId`, `publicationId`, `aggregateId`, email, or customer ID into Prometheus labels. Every new value can create a separate time series, increasing memory and query cost. Use bounded-value labels such as:
 
-- `listener` hoặc `consumer` với danh sách được kiểm soát.
-- `event_type` theo loại event đã đăng ký.
-- `destination` theo tên exchange/topic/queue cố định.
-- `result` như `success`, `failure`, `retry`.
-- `error_class` theo nhóm exception, không dùng message exception động.
+- `listener` or `consumer` from a controlled list.
+- `event_type` matching registered event types.
+- `destination` matching fixed exchange/topic/queue names.
+- `result` such as `success`, `failure`, `retry`.
+- `error_class` by exception category, not dynamic exception messages.
 
-Định danh cụ thể của event nên nằm trong log hoặc trace có quyền truy cập phù hợp, không nằm trong label metric.
+Specific event identifiers belong in access-controlled logs or traces, not in metric labels.
 
-## 8. Ví dụ Prometheus alert rule
+## 8. Example Prometheus alert rules
 
-Ví dụ sau minh họa cách cảnh báo publication tồn tại quá lâu. Metric `app_event_publication_oldest_age_seconds` và label `listener` là metric custom mà ứng dụng cần xuất:
+The following example illustrates alerting on publications lingering too long. The `app_event_publication_oldest_age_seconds` metric and `listener` label are custom metrics that the application must export:
 
 ```yaml
 groups:
@@ -174,15 +174,15 @@ groups:
           severity: critical
           team: platform
         annotations:
-          summary: "Event publication bị kẹt ở listener {{ $labels.listener }}"
+          summary: "Event publication stuck on listener {{ $labels.listener }}"
           description: >-
-            Publication chưa hoàn tất lâu hơn 5 phút. Kiểm tra listener,
-            dependency và Event Publication Registry trước khi resubmit.
+            Publication incomplete for more than 5 minutes. Inspect listener,
+            dependencies, and Event Publication Registry before resubmitting.
 ```
 
-Đây là rule minh họa; cần điều chỉnh tên metric, label và thời gian theo hệ thống. Nếu gauge không có publication thì nên xác định rõ cách exporter biểu diễn (ví dụ không xuất series hoặc xuất giá trị 0) để alert không bị hiểu sai.
+This is an illustrative rule; adjust metric names, labels, and durations to fit your system. Define clearly how your exporter represents zero pending publications (e.g., omitting the series or emitting 0) so alerts are not misinterpreted.
 
-Có thể bổ sung alert cho backlog không tiến triển:
+You can add an alert for stalled backlogs:
 
 ```yaml
 - alert: EventPublicationNoProgress
@@ -193,46 +193,46 @@ Có thể bổ sung alert cho backlog không tiến triển:
   labels:
     severity: warning
   annotations:
-    summary: "Listener không hoàn tất publication trong 10 phút"
-    description: "Kiểm tra consumer health, lỗi listener và dependency liên quan."
+    summary: "Listener completed zero publications in 10 minutes"
+    description: "Check consumer health, listener errors, and related dependencies."
 ```
 
-Rule thứ hai cũng cần được điều chỉnh nếu listener có thời gian idle hợp lệ hoặc chỉ chạy theo batch. Nên kết hợp với tuổi publication và lịch hoạt động của listener để tránh cảnh báo khi không có event mới.
+The second rule must also be adjusted if a listener has legitimate idle periods or runs only in batches. Combine it with publication age and listener operating schedules to avoid firing when no new events exist.
 
-## 9. Alert riêng cho từng loại điểm nghẽn
+## 9. Dedicated alerts per bottleneck type
 
-Một alert chung cho toàn bộ event flow thường khó hành động. Nên phân loại cảnh báo theo thành phần:
+A single generic alert for the entire event flow is hard to act on. Categorize alerts by component:
 
-| Alert | Điều kiện | Nhóm điều tra đầu tiên |
+| Alert | Condition | First place to investigate |
 | --- | --- | --- |
-| `EventPublicationTooOld` | Publication registry có bản ghi quá tuổi | Listener, transaction, dependency nội bộ |
-| `EventListenerFailureRateHigh` | Tỷ lệ listener thất bại tăng | Exception, dữ liệu đầu vào, code mới triển khai |
-| `EventPublicationNoProgress` | Không có publication hoàn tất trong cửa sổ quan sát khi vẫn có backlog | Thread pool, listener bị treo, dependency |
-| `BrokerQueueAgeHigh` | Message cũ nhất trong queue vượt ngưỡng | Broker, consumer subscription và tốc độ xử lý |
-| `ConsumerLagHigh` | Offset/cursor consumer tụt xa nguồn | Consumer group, partition, rebalance, throughput |
-| `DeadLetterMessagesGrowing` | DLQ tăng liên tục | Poison event, schema mismatch, retry policy |
-| `EventExternalizationFailure` | Adapter không gửi được message | Kết nối broker, ACL, routing, serialization |
+| `EventPublicationTooOld` | Publication registry holds aged records | Listener, transaction, internal dependencies |
+| `EventListenerFailureRateHigh` | Listener failure rate rises | Exceptions, input data, recently deployed code |
+| `EventPublicationNoProgress` | Zero publications completed in window while backlog exists | Thread pool, hung listener, dependencies |
+| `BrokerQueueAgeHigh` | Oldest message in queue exceeds threshold | Broker, consumer subscriptions, and processing speed |
+| `ConsumerLagHigh` | Consumer offset/cursor falls far behind source | Consumer group, partitions, rebalances, throughput |
+| `DeadLetterMessagesGrowing` | DLQ grows continuously | Poison events, schema mismatches, retry policy |
+| `EventExternalizationFailure` | Adapter fails to send messages | Broker connectivity, ACLs, routing, serialization |
 
-Không phải mọi alert đều cần paging ngay. Ví dụ DLQ tăng một message có thể cần cảnh báo warning và dashboard; DLQ tăng nhanh cho event thanh toán quan trọng có thể cần critical. Mức độ phải gắn với tác động và SLO.
+Not every alert requires immediate paging. For instance, one message added to a DLQ might warrant a warning and dashboard visibility; a fast-growing DLQ for critical payment events might warrant critical paging. Severity must align with impact and SLOs.
 
-## 10. Thiết kế nội dung alert có thể hành động
+## 10. Designing actionable alert content
 
-Một alert tốt trả lời được các câu hỏi: thành phần nào bị ảnh hưởng, event nào hoặc listener nào liên quan, tình trạng kéo dài bao lâu, số lượng bao nhiêu và người trực nên bắt đầu ở đâu.
+A good alert answers: which component is affected, which event or listener is involved, how long the condition has lasted, what volume is impacted, and where the on-call engineer should start.
 
-Nội dung nên có:
+Recommended contents:
 
-- Tên listener/consumer hoặc destination.
-- Event type hoặc nhóm event bị ảnh hưởng.
-- Số publication/message đang chờ.
-- Tuổi lớn nhất và thời gian không có tiến triển.
-- Tỷ lệ thất bại hoặc retry gần đây.
-- Môi trường, service và phiên bản triển khai.
-- Link tới dashboard, log/trace và runbook tương ứng.
-- Mức độ ảnh hưởng nghiệp vụ và SLO liên quan.
+- Listener/consumer name or destination.
+- Affected event type or event group.
+- Number of pending publications/messages.
+- Maximum age and duration with zero progress.
+- Recent failure or retry rate.
+- Environment, service, and deployed version.
+- Links to the relevant dashboard, logs/traces, and runbook.
+- Business impact level and relevant SLO.
 
-Không đưa toàn bộ payload, email, số điện thoại hoặc dữ liệu khách hàng vào alert. Nếu cần điều tra một event cụ thể, alert có thể cung cấp `eventId` hoặc `publicationId` trong hệ thống quan sát được phân quyền; không dùng các định danh này làm label metric.
+Do not include full payloads, emails, phone numbers, or customer data in alerts. If investigating a specific event is required, alerts can provide an `eventId` or `publicationId` inside an access-controlled observability system; do not use these identifiers as metric labels.
 
-Ví dụ nội dung:
+Example alert content:
 
 ```text
 Alert: EventPublicationTooOld
@@ -242,122 +242,122 @@ Event type: OrderCompleted
 Incomplete publications: 42
 Oldest publication age: 12m 35s
 No successful completion: 8m
-Likely impact: tồn kho chưa phản ánh các đơn hàng hoàn tất
-Next step: xem dashboard listener và runbook Event Publication Recovery
+Likely impact: inventory does not reflect completed orders yet
+Next step: check listener dashboard and Event Publication Recovery runbook
 ```
 
-Đây là ví dụ minh họa. Chỉ nêu tác động nghiệp vụ khi có quan hệ đã được xác nhận giữa listener và read model/quy trình bị ảnh hưởng.
+This is an illustrative example. State business impact only when there is a confirmed link between the listener and the affected read model or workflow.
 
-## 11. Correlation giữa metric, log và trace
+## 11. Correlating metrics, logs, and traces
 
-Khi alert firing, người vận hành cần chuyển từ số liệu tổng hợp tới một lần xử lý cụ thể. Có thể dùng các trường tương quan sau:
+When an alert fires, operators must pivot from aggregate numbers to a specific execution. Use these correlation fields:
 
-- `eventId`: định danh event nghiệp vụ.
-- `publicationId`: định danh publication nếu registry hoặc lớp quan sát cung cấp.
-- `correlationId`/`traceId`: liên kết các bước trong cùng workflow.
-- `listener` hoặc `consumer`: thành phần đang xử lý.
-- `destination`, topic, exchange, queue và partition nếu có.
-- `eventType` và `schemaVersion`.
+- `eventId`: business event identifier.
+- `publicationId`: publication identifier if provided by the registry or observation layer.
+- `correlationId`/`traceId`: connects steps within the same workflow.
+- `listener` or `consumer`: component performing processing.
+- `destination`, topic, exchange, queue, and partition if applicable.
+- `eventType` and `schemaVersion`.
 
-Metric cho biết xu hướng và mức độ. Log cho biết exception và ngữ cảnh của lần xử lý. Trace cho biết thời gian ở từng chặng khi tracing được instrument đúng. Cần thống nhất cách truyền correlation metadata giữa publisher, listener và externalization adapter.
+Metrics reveal trends and severity. Logs reveal exceptions and execution context. Traces reveal per-step timing when tracing is properly instrumented. Standardize how correlation metadata travels across publishers, listeners, and externalization adapters.
 
-Không giả định trace context tự động được giữ nguyên qua mọi broker hoặc mọi phiên bản adapter. Nếu cần truyền trace context qua message headers, hãy cấu hình propagation theo chuẩn OpenTelemetry và kiểm tra consumer thực sự tiếp tục trace. Không đưa dữ liệu cá nhân vào baggage hoặc span attribute.
+Do not assume trace context automatically stays intact across every broker or adapter version. If trace context must pass through message headers, configure OpenTelemetry-compliant propagation and verify the consumer actually continues the trace. Do not place personal data in baggage or span attributes.
 
-## 12. Runbook khi alert event bị kẹt
+## 12. Runbook when a stuck-event alert fires
 
-Khi nhận alert, người trực nên thực hiện theo trình tự để xác định chặng bị nghẽn trước khi retry:
+Upon receiving an alert, the on-call engineer should proceed in order to isolate the bottleneck before retrying:
 
-1. **Xác định phạm vi:** service, listener/consumer, event type, destination, môi trường và thời điểm bắt đầu.
-2. **Đánh giá tác động:** xác định nghiệp vụ hoặc read model nào đang chậm; đối chiếu SLO và số lượng event bị ảnh hưởng.
-3. **Kiểm tra xu hướng:** xem backlog, tuổi publication lâu nhất, completion rate, failure rate và thời điểm thành công gần nhất.
-4. **Kiểm tra registry:** tìm publication chưa hoàn tất theo listener và exception gần nhất qua API/quan sát được hỗ trợ.
-5. **Kiểm tra listener:** trạng thái instance, thread pool, transaction, lock contention, timeout và dependency nội bộ.
-6. **Kiểm tra broker nếu có:** connection, queue depth, consumer count, unacked message, consumer lag, DLQ và routing.
-7. **Phân loại lỗi:** lỗi tạm thời, cấu hình, schema/payload, logic nghiệp vụ hay kết quả side effect chưa xác định.
-8. **Khắc phục nguyên nhân:** phục hồi dependency, sửa cấu hình hoặc triển khai bản sửa theo quy trình incident.
-9. **Resubmit có kiểm soát:** chỉ phát lại publication sau khi hiểu lỗi và đánh giá idempotency của listener/consumer.
-10. **Xác nhận phục hồi:** completion rate tăng, backlog giảm, tuổi lớn nhất trở về trong SLO và alert tự chuyển về trạng thái bình thường.
-11. **Ghi nhận incident:** lưu nguyên nhân gốc, thời gian ảnh hưởng, số event bị chậm và hành động phòng ngừa.
+1. **Determine scope:** service, listener/consumer, event type, destination, environment, and start time.
+2. **Assess impact:** identify which business workflows or read models are delayed; check SLOs and affected event volume.
+3. **Check trends:** review backlog, oldest publication age, completion rate, failure rate, and most recent success timestamp.
+4. **Inspect the registry:** find incomplete publications by listener and most recent exceptions via supported APIs/observability views.
+5. **Inspect the listener:** instance health, thread pools, transactions, lock contention, timeouts, and internal dependencies.
+6. **Inspect the broker if applicable:** connections, queue depth, consumer count, unacked messages, consumer lag, DLQ, and routing.
+7. **Classify the error:** transient outage, misconfiguration, schema/payload error, business logic bug, or uncertain side-effect state.
+8. **Fix the root cause:** restore the dependency, fix configuration, or deploy a fix per incident procedure.
+9. **Controlled resubmission:** redeliver publications only after understanding the error and evaluating listener/consumer idempotency.
+10. **Confirm recovery:** completion rate climbs, backlog drops, oldest age returns within SLO, and the alert resolves automatically.
+11. **Document the incident:** record root cause, impact window, delayed event count, and preventive actions.
 
-Không xóa publication chưa hoàn tất chỉ để làm metric giảm. Không đánh dấu publication hoàn tất bằng SQL nếu listener chưa thực sự xử lý thành công. Với publication lỗi do payload không hợp lệ, có thể cần quarantine hoặc quy trình xử lý thủ công thay vì retry vô hạn.
+Do not delete incomplete publications just to lower metrics. Do not mark publications complete via SQL if the listener has not genuinely succeeded. For publications failing due to invalid payloads, use quarantine or a manual handling process rather than infinite retries.
 
-## 13. Resubmit và retry sau khi alert
+## 13. Resubmission and retries after an alert
 
-Alert cho biết có vấn đề; nó không tự động quyết định event nào nên được phát lại. Trước khi resubmit, hãy xác định:
+An alert signals a problem; it does not automatically decide which events should be replayed. Before resubmitting, determine:
 
-- Listener đã thực hiện side effect nào trước khi thất bại?
-- Lỗi có thể phục hồi hay do payload/logic không hợp lệ?
-- Listener có idempotent khi nhận lại cùng event không?
-- Publication có thể đang được xử lý ở một instance khác hay không?
-- Việc retry có làm tăng tải lên broker hoặc dependency đang lỗi không?
-- Có cần cách ly một event để phần còn lại tiếp tục xử lý không?
+- What side effects did the listener already execute before failing?
+- Is the error recoverable, or caused by an invalid payload/logic bug?
+- Is the listener idempotent when receiving the same event again?
+- Could the publication currently be executing on another instance?
+- Will retrying add excessive load to a struggling broker or dependency?
+- Does one event need to be isolated so the rest can proceed?
 
-Spring Modulith cung cấp abstraction `IncompleteEventPublications` để làm việc với publication chưa hoàn tất và resubmit theo API của phiên bản. Cần kiểm tra hành vi retry, transaction và concurrency trong môi trường ứng dụng. Tránh viết một job tự lấy bản ghi rồi gọi listener trực tiếp, vì có thể bỏ qua semantics mà registry quản lý.
+Spring Modulith provides the `IncompleteEventPublications` abstraction to inspect incomplete publications and resubmit them via the version's API. Verify retry, transaction, and concurrency behavior in your application environment. Avoid writing a custom job that fetches records directly and calls listeners manually, as it can bypass semantics managed by the registry.
 
-Với broker, retry có thể thực hiện qua consumer policy, retry queue hoặc dead-letter flow. Phải hiểu rõ việc acknowledgement và requeue để tránh vòng lặp message vô hạn. Poison event nên được cách ly, ghi nhận nguyên nhân và xử lý sau khi sửa dữ liệu hoặc consumer.
+With brokers, retries can be handled via consumer policies, retry queues, or dead-letter flows. Understand acknowledgement and requeue semantics thoroughly to prevent infinite message loops. Poison events should be isolated, documented with their root cause, and reprocessed only after fixing the data or consumer.
 
-## 14. Giảm false positive và alert fatigue
+## 14. Reducing false positives and alert fatigue
 
-Alert quá nhạy sẽ khiến người trực bỏ qua cảnh báo. Một số cách giảm nhiễu:
+Overly sensitive alerts cause on-call engineers to ignore warnings. Ways to reduce noise:
 
-- Dùng ngưỡng riêng theo event type/listener và SLO.
-- Yêu cầu điều kiện tồn tại liên tục bằng `for` phù hợp.
-- Kết hợp backlog với tuổi và tiến triển, không cảnh báo chỉ vì một gauge lớn.
-- Loại trừ thời gian bảo trì hoặc replay có kế hoạch bằng cơ chế silence/maintenance window có thời hạn.
-- Nhóm alert theo service, listener và destination để tránh một incident tạo hàng trăm notification.
-- Dùng alert riêng cho lỗi cấu hình kéo dài và lỗi tạm thời.
-- Tự động resolve khi backlog trở về ngưỡng và completion rate phục hồi.
-- Rà soát alert không có hành động rõ ràng hoặc thường xuyên firing mà không gây tác động.
+- Use tailored thresholds per event type/listener and SLO.
+- Require sustained conditions with an appropriate `for` duration.
+- Combine backlog with age and progress rather than alerting on one large gauge alone.
+- Exclude planned maintenance or replays using time-bounded silence/maintenance windows.
+- Group alerts by service, listener, and destination so one incident does not spawn hundreds of notifications.
+- Separate alerts for prolonged configuration errors versus transient outages.
+- Auto-resolve alerts when backlogs return within thresholds and completion rates recover.
+- Review alerts that lack clear actions or fire frequently without real impact.
 
-Silence chỉ tạm ẩn notification; nó không khắc phục event bị kẹt. Mọi maintenance window cần có người chịu trách nhiệm, thời hạn kết thúc và dashboard theo dõi trong thời gian silence.
+Silences only mute notifications; they do not fix stuck events. Every maintenance window needs an owner, an end time, and active dashboard monitoring during the silence.
 
-## 15. Kiểm thử alert và tình huống event bị kẹt
+## 15. Testing alerts and stuck-event scenarios
 
-Alert rule cần được kiểm thử với dữ liệu metric mẫu và các tình huống lỗi thực tế. Một số kịch bản nên có:
+Alert rules should be tested against sample metric data and realistic failure scenarios. Recommended test scenarios:
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Publication tồn tại quá ngưỡng | Alert firing sau đúng thời gian `for` |
-| Publication hoàn tất trước ngưỡng | Alert không firing hoặc tự resolve |
-| Backlog cao nhưng completion vẫn đều | Không báo critical sai nếu tuổi vẫn trong SLO |
-| Backlog tăng và không có tiến triển | Alert cảnh báo đúng listener/destination |
-| Một listener lỗi, listener khác vẫn khỏe | Alert chỉ gắn với listener lỗi |
-| Broker mất kết nối | Alert externalization/connection và backlog xuất hiện phù hợp |
-| Consumer dừng hoặc lag tăng | Alert consumer/queue phản ánh đúng chặng |
-| Một poison event lặp lại | Failure/DLQ alert phát hiện mà không tạo retry storm |
-| Replay có kế hoạch | Maintenance/silence không che giấu sự cố ngoài phạm vi |
-| Không có event mới | Alert no-progress không báo sai khi listener không có việc |
-| Metric không được scrape | Có alert cho telemetry/monitoring gap riêng |
+| Publication exceeds age threshold | Alert fires after the exact `for` duration |
+| Publication completes before threshold | Alert does not fire or auto-resolves |
+| High backlog with steady completions | Does not falsely fire critical if age stays within SLO |
+| Growing backlog with zero progress | Alert identifies the right listener/destination |
+| One listener fails, another stays healthy | Alert targets only the failing listener |
+| Broker disconnects | Externalization/connection and backlog alerts appear appropriately |
+| Consumer stops or lag grows | Consumer/queue alerts reflect the affected stage |
+| Repeated poison event | Failure/DLQ alert detects it without triggering a retry storm |
+| Planned replay | Maintenance/silence does not mask unrelated incidents outside scope |
+| No new events | No-progress alert does not false-fire when listener has no work |
+| Metrics fail to scrape | Dedicated alert exists for telemetry/monitoring gaps |
 
-Nên dùng Prometheus rule test hoặc công cụ tương ứng của nền tảng alerting để xác nhận biểu thức. Với Event Publication Registry, có thể kiểm thử integration bằng cách làm listener thất bại có kiểm soát rồi xác nhận metric incomplete/age tăng và giảm sau khi phục hồi. Đây là kiểm thử observability, không thay thế kiểm thử logic nghiệp vụ của listener.
+Use Prometheus rule tests or your alerting platform's equivalent tooling to validate expressions. With the Event Publication Registry, run integration tests by making a listener fail controllably and confirming incomplete/age metrics rise and then drop after recovery. This tests observability and does not replace testing listener business logic.
 
-## 16. Các lỗi thiết kế alert thường gặp
+## 16. Common alert design mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to fix |
 | --- | --- | --- |
-| Chỉ cảnh báo theo số publication chưa hoàn tất | Backlog bình thường tạo false positive | Kết hợp tuổi, completion rate và SLO |
-| Dùng event timestamp để đo publication age | Replay lịch sử bị hiểu nhầm là event mới đang kẹt | Tách event time và publication/ingestion time |
-| Gộp mọi listener thành một metric | Khó xác định consumer nào gây nghẽn | Gắn label listener/consumer có tập giá trị kiểm soát |
-| Dùng event ID làm label metric | Cardinality tăng nhanh và tốn tài nguyên | Đưa định danh vào log/trace |
-| Alert không có runbook hoặc tác động | Người trực không biết bắt đầu ở đâu | Bổ sung listener, event type, tuổi, backlog và next step |
-| Tự động resubmit mọi publication khi alert | Tăng tải hoặc lặp side effect | Phân loại lỗi và xác nhận idempotency trước retry |
-| Xóa publication để làm sạch dashboard | Mất dấu event chưa được xử lý | Khắc phục nguyên nhân và resubmit/quarantine đúng cách |
-| Không giám sát telemetry pipeline | Metric mất nhưng hệ thống trông như không có event lỗi | Theo dõi scrape/collector và alert dữ liệu giám sát bị thiếu |
-| Dùng một ngưỡng cho mọi event | Alert không phù hợp với mức độ quan trọng khác nhau | Định nghĩa SLO theo luồng nghiệp vụ |
+| Alerting solely on incomplete publication count | Normal backlogs cause false positives | Combine age, completion rate, and SLO |
+| Using event timestamp to measure publication age | Historical replays look like newly stuck events | Separate event time from publication/ingestion time |
+| Merging all listeners into one metric | Hard to tell which consumer is bottlenecked | Attach controlled-value listener/consumer labels |
+| Using event ID as a metric label | Cardinality explodes and wastes resources | Place identifiers in logs/traces |
+| Alerts lacking runbooks or impact | On-call does not know where to begin | Include listener, event type, age, backlog, and next step |
+| Auto-resubmitting every publication on alert | Amplifies load or duplicates side effects | Classify errors and verify idempotency before retrying |
+| Deleting publications to clean up dashboards | Loses track of unprocessed events | Fix root cause and resubmit/quarantine properly |
+| Not monitoring the telemetry pipeline | Metrics disappear and system appears error-free | Monitor scrapes/collectors and alert on missing telemetry |
+| Using one threshold for all events | Alerts mismatch varying business criticality | Define SLOs per business flow |
 
-## 17. Quy trình triển khai alert trong module
+## 17. Alert implementation workflow in a module
 
-Khi bổ sung alert cho một luồng Spring Modulith, hãy triển khai theo thứ tự:
+When adding alerts to a Spring Modulith flow, implement in this order:
 
-1. Liệt kê listener, event type và luồng externalization cần quan sát.
-2. Xác định SLO xử lý, thời gian chấp nhận được và tác động nếu event bị trễ.
-3. Dùng persistent Event Publication Registry cho publication cần phục hồi qua restart.
-4. Xuất metric incomplete count, oldest age, completion/failure rate và last progress theo listener.
-5. Bổ sung queue depth, oldest message age, consumer lag và DLQ metrics cho broker.
-6. Thiết kế warning/critical theo tuổi, backlog, tiến triển và thời gian `for`.
-7. Giữ label có cardinality thấp; liên kết event cụ thể qua log/trace.
-8. Viết alert message có tác động nghiệp vụ, dashboard và runbook.
-9. Kiểm thử alert bằng listener failure, broker outage, consumer stop, poison event và replay.
-10. Diễn tập runbook, đo thời gian phục hồi và điều chỉnh ngưỡng theo dữ liệu thực tế.
+1. List the listeners, event types, and externalization flows to observe.
+2. Define processing SLOs, acceptable delays, and business impact if delayed.
+3. Use a persistent Event Publication Registry for publications needing survival across restarts.
+4. Export incomplete count, oldest age, completion/failure rate, and last progress metrics by listener.
+5. Add queue depth, oldest message age, consumer lag, and DLQ metrics for brokers.
+6. Design warning/critical rules based on age, backlog, progress, and `for` durations.
+7. Keep label cardinality low; link specific events via logs/traces.
+8. Write alert messages including business impact, dashboards, and runbooks.
+9. Test alerts with listener failures, broker outages, stopped consumers, poison events, and replays.
+10. Rehearse runbooks, measure recovery time, and tune thresholds from real operational data.
 
-Alert event bị kẹt cần dựa trên trạng thái publication, tuổi xử lý và tín hiệu tiến triển của từng listener/consumer. Khi cảnh báo được gắn với SLO, có metric phù hợp, nội dung hành động rõ ràng và runbook phục hồi an toàn, đội vận hành có thể phát hiện sớm event bị đình trệ và khôi phục luồng giao sự kiện mà vẫn giữ được tính đúng đắn của dữ liệu nghiệp vụ.
+Stuck-event alerting must rely on publication state, processing age, and progress signals for each listener and consumer. When alerts tie to SLOs, use appropriate metrics, carry clear actionable details, and link to safe recovery runbooks, operations teams can detect stalled events early and restore event delivery while preserving business data correctness.

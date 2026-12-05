@@ -1,27 +1,27 @@
-# countQuery cho Page và cách đếm đúng số entity gốc
+# countQuery for Page and counting root entities accurately
 
-Khi một repository Spring Data Neo4j trả về `Page<T>`, ứng dụng nhận được cả dữ liệu của trang hiện tại và thông tin tổng số phần tử, tổng số trang. Với truy vấn Cypher tùy chỉnh, SDN có thể cần một câu truy vấn đếm riêng được khai báo qua `countQuery` trong `@Query`. Câu đếm phải phản ánh đúng số kết quả logic mà trang đại diện.
+When a Spring Data Neo4j repository returns `Page<T>`, the application receives both the current page's data and total element and total page metadata. With custom Cypher queries, SDN may need a separate count query declared via `countQuery` on `@Query`. That count query must accurately reflect the number of logical results the page represents.
 
-Điểm dễ sai trong cơ sở dữ liệu đồ thị là một entity gốc có thể xuất hiện trên nhiều dòng sau khi `MATCH` qua relationship. Nếu trang trả về `Person`, nhưng một người tham gia nhiều phim, số dòng khớp không đồng nghĩa với số người. Bài học thuộc module **SPRING_DATA_NEO4J**, tập trung vào tầng dữ liệu đồ thị qua node entity, relationship, repository và Cypher; ví dụ dùng `Person`, `Movie`, `ACTED_IN` để làm rõ cách đếm đúng entity gốc.
+A common pitfall in graph databases is that a root entity can appear across multiple rows after a `MATCH` over relationships. If the page returns `Person`, yet one person acted in multiple movies, the number of matched rows does not equal the number of people. This lesson belongs to the **SPRING_DATA_NEO4J** module, focusing on the graph data layer via node entities, relationships, repositories, and Cypher; the examples use `Person`, `Movie`, and `ACTED_IN` to clarify how to count root entities accurately.
 
-## 1. Page cần biết tổng số phần tử
+## 1. Page needs to know the total element count
 
-`Page<T>` chứa dữ liệu trang hiện tại cùng metadata như:
+`Page<T>` contains the current page's data along with metadata such as:
 
-- `getContent()`: các phần tử của trang.
-- `getNumber()`: chỉ số trang hiện tại, bắt đầu từ 0.
-- `getSize()`: kích thước trang yêu cầu.
-- `getNumberOfElements()`: số phần tử thực tế trong trang hiện tại.
-- `getTotalElements()`: tổng số phần tử thỏa điều kiện trên toàn bộ tập kết quả.
-- `getTotalPages()`: tổng số trang dựa trên kích thước trang.
+- `getContent()`: elements on the page.
+- `getNumber()`: zero-based current page index.
+- `getSize()`: requested page size.
+- `getNumberOfElements()`: actual number of elements on the current page.
+- `getTotalElements()`: total elements matching the criteria across the entire result set.
+- `getTotalPages()`: total number of pages based on page size.
 
-Để tính `totalElements`, một truy vấn phân trang cần biết có bao nhiêu kết quả nếu bỏ giới hạn trang. Với derived query, Spring Data thường có thể suy ra truy vấn đếm. Với Cypher tùy chỉnh qua `@Query`, hãy khai báo `countQuery` khi cần tổng số chính xác và không thể dựa vào cách suy diễn mặc định.
+To compute `totalElements`, a paginated query must know how many results exist without page limits. For derived queries, Spring Data can usually infer the count query. For custom Cypher via `@Query`, declare `countQuery` whenever an accurate total is needed and you cannot rely on default inference.
 
-Ví dụ hình dung: có 37 người thỏa điều kiện, mỗi trang chứa 10 người. Trang đầu có 10 phần tử, nhưng `Page` còn cần biết tổng số là 37 để tính `totalPages = 4`.
+To visualize: suppose 37 people match the criteria, with 10 people per page. The first page has 10 elements, but `Page` also needs to know the total is 37 in order to compute `totalPages = 4`.
 
-## 2. countQuery trong @Query
+## 2. countQuery in @Query
 
-Annotation `@Query` của SDN có thuộc tính `countQuery` để khai báo câu Cypher đếm tổng số kết quả. Câu đếm được thực thi riêng với câu lấy dữ liệu trang; kết quả được dùng để điền metadata tổng của `Page`.
+SDN's `@Query` annotation has a `countQuery` attribute to declare the Cypher statement that counts total results. The count query executes separately from the page-fetching query; its result populates the total metadata on `Page`.
 
 ```java
 public interface PersonRepository extends Neo4jRepository<Person, Long> {
@@ -46,20 +46,20 @@ public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `value` là truy vấn lấy nội dung trang.
-- `countQuery` là truy vấn tính tổng số người phù hợp.
-- Cả hai truy vấn dùng cùng điều kiện `m.released >= $fromYear`.
-- `WITH DISTINCT p` bảo đảm mỗi người chỉ xuất hiện một lần trước khi phân trang.
-- `count(DISTINCT p)` đếm số node `Person` khác nhau, không đếm số relationship hoặc số dòng trung gian.
-- `Pageable` cung cấp thông tin phân trang cho repository; không cần tự thêm `SKIP` và `LIMIT` vào truy vấn này.
+- `value` is the query fetching page content.
+- `countQuery` is the query computing total matching people.
+- Both queries use the same `m.released >= $fromYear` condition.
+- `WITH DISTINCT p` ensures each person appears only once before pagination.
+- `count(DISTINCT p)` counts distinct `Person` nodes rather than relationships or intermediate rows.
+- `Pageable` supplies pagination information to the repository; there is no need to manually add `SKIP` and `LIMIT` to this query.
 
-Các tham số dùng trong `value` và `countQuery` phải được khai báo nhất quán. Dùng `@Param` tường minh để tránh phụ thuộc vào việc compiler có giữ tên tham số hay không.
+Parameters used in `value` and `countQuery` must be declared consistently. Use explicit `@Param` annotations to avoid depending on whether the compiler preserves parameter names.
 
-## 3. Vì sao count(*) có thể đếm sai số entity?
+## 3. Why can count(*) miscount entities?
 
-Xét graph:
+Consider the graph:
 
 ```mermaid
 flowchart LR
@@ -70,74 +70,39 @@ flowchart LR
     P3[Person C] -->|ACTED_IN| M2
 ```
 
-Truy vấn:
+The query:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
 RETURN p;
 ```
 
-tạo một dòng cho mỗi cặp `Person`–`Movie`. Trong dữ liệu trên, `Person A` xuất hiện ba lần; `Person B` và `Person C` mỗi người xuất hiện một lần. Có 5 dòng nhưng chỉ có 3 node `Person` khác nhau.
+produces one row per `Person`–`Movie` pair. In the data above, `Person A` appears three times; `Person B` and `Person C` each appear once. There are 5 rows, yet only 3 distinct `Person` nodes.
 
-Nếu `Page<Person>` dùng `count(*)`, tổng số có thể là 5 trong khi nội dung logic chỉ có 3 người. `count(p)` cũng đếm các giá trị `p` theo từng dòng, vì cùng node có thể xuất hiện nhiều lần. Để đếm node gốc duy nhất, dùng:
+If `Page<Person>` uses `count(*)`, the total may be 5 even though the logical content has only 3 people. `count(p)` also counts `p` values per row, because the same node can appear multiple times. To count unique root nodes, use:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
 RETURN count(DISTINCT p) AS totalPeople;
 ```
 
-`count(DISTINCT p)` đếm mỗi node `Person` một lần trong tập kết quả, dù node đó xuất hiện trên bao nhiêu relationship hoặc đường đi khớp.
+`count(DISTINCT p)` counts each `Person` node once in the result set, regardless of how many relationships or matching paths that node appears on.
 
-## 4. Phải khử trùng lặp cả nội dung trang và tổng số
+## 4. Deduplicate both page content and total count
 
-Một lỗi thường gặp là chỉ sửa `countQuery` thành `count(DISTINCT p)` nhưng vẫn để truy vấn trang trả về các dòng lặp:
+A common mistake is fixing only `countQuery` to `count(DISTINCT p)` while leaving the page query returning duplicate rows:
 
 ```cypher
-// Chưa đúng cho Page<Person> nếu một người khớp nhiều phim.
+// Incorrect for Page<Person> if one person matches multiple movies.
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
 WHERE m.released >= $fromYear
 RETURN p
 ORDER BY p.name;
 ```
 
-Khi đó, dù `totalElements` được đếm đúng, nội dung trang vẫn có thể chứa cùng một người nhiều lần. Một người có thể chiếm nhiều vị trí trong cùng trang, khiến số entity duy nhất ít hơn kích thước trang và các trang kế tiếp bị lệch.
+In that case, even if `totalElements` is counted accurately, the page content can still contain the same person multiple times. One person can occupy multiple slots on the same page, causing fewer unique entities than the page size and throwing off subsequent pages.
 
-Hãy khử trùng lặp node gốc trước khi áp dụng phân trang:
-
-```cypher
-MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
-WHERE m.released >= $fromYear
-WITH DISTINCT p
-RETURN p
-ORDER BY p.name ASC, p.personId ASC;
-```
-
-Và dùng câu đếm tương ứng:
-
-```cypher
-MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
-WHERE m.released >= $fromYear
-RETURN count(DISTINCT p);
-```
-
-Hai phần có hai trách nhiệm riêng:
-
-- Truy vấn trang tạo đúng một dòng cho mỗi entity gốc trước khi SDN áp dụng giới hạn trang.
-- `countQuery` đếm đúng số entity gốc trong toàn bộ tập thỏa điều kiện.
-
-Không thể dùng một câu count đúng để bù cho truy vấn nội dung trang còn trùng lặp.
-
-## 5. Giữ predicate của countQuery đồng nhất với truy vấn chính
-
-`countQuery` phải đếm đúng tập kết quả mà truy vấn trang đại diện. Các điều kiện làm thay đổi tập entity phải được giữ tương ứng:
-
-- Label và loại relationship được `MATCH`.
-- Điều kiện `WHERE` trên node, relationship hoặc property.
-- Điều kiện lọc theo tenant, trạng thái, quyền truy cập hoặc thời gian.
-- Logic `EXISTS`, `OPTIONAL MATCH` và các bước `WITH` làm thay đổi tập node được chọn.
-- Điều kiện lọc theo aggregate nếu nó quyết định entity nào xuất hiện trong trang.
-
-Ví dụ truy vấn trang chỉ lấy người có ít nhất một phim phát hành từ năm `$fromYear`:
+Deduplicate root nodes before applying pagination:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -147,7 +112,7 @@ RETURN p
 ORDER BY p.name ASC, p.personId ASC;
 ```
 
-Count query phải giữ cùng điều kiện:
+And use the matching count statement:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -155,13 +120,48 @@ WHERE m.released >= $fromYear
 RETURN count(DISTINCT p);
 ```
 
-Nếu bỏ `WHERE m.released >= $fromYear` khỏi `countQuery`, tổng số sẽ bao gồm cả người không có phim trong khoảng thời gian yêu cầu. Nếu thêm một điều kiện chỉ ở `countQuery`, metadata có thể nhỏ hơn số kết quả thực tế.
+The two parts have distinct responsibilities:
 
-`ORDER BY`, `SKIP` và `LIMIT` không thuộc câu đếm tổng thể: chúng chỉ sắp xếp hoặc cắt trang, không thay đổi số entity phù hợp trên toàn bộ tập kết quả. Không sao chép giới hạn trang vào `countQuery`.
+- The page query produces exactly one row per root entity before SDN applies page limits.
+- `countQuery` accurately counts the root entities across the entire matching set.
 
-## 6. Đếm node gốc với nhiều nhánh relationship
+You cannot use a correct count query to compensate for a page-content query that still contains duplicates.
 
-Một truy vấn có thể mở rộng nhiều nhánh từ cùng một node. Ví dụ tìm người vừa đóng phim vừa đạo diễn phim:
+## 5. Keeping countQuery predicates identical to the main query
+
+`countQuery` must count the exact result set represented by the page query. Conditions that alter the entity set must be kept consistent:
+
+- Matched labels and relationship types.
+- `WHERE` conditions on nodes, relationships, or properties.
+- Filter conditions by tenant, status, access permissions, or time range.
+- `EXISTS`, `OPTIONAL MATCH`, and `WITH` steps that change which nodes are selected.
+- Aggregate filter conditions if they determine which entities appear on the page.
+
+For example, a page query selecting only people with at least one movie released from `$fromYear`:
+
+```cypher
+MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
+WHERE m.released >= $fromYear
+WITH DISTINCT p
+RETURN p
+ORDER BY p.name ASC, p.personId ASC;
+```
+
+The count query must keep the same condition:
+
+```cypher
+MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
+WHERE m.released >= $fromYear
+RETURN count(DISTINCT p);
+```
+
+If you omit `WHERE m.released >= $fromYear` from `countQuery`, the total will include people with no movies in the requested timeframe. If you add an extra condition only in `countQuery`, metadata may be smaller than the actual result count.
+
+`ORDER BY`, `SKIP`, and `LIMIT` do not belong in the overall count query: they only sort or slice a page without changing the number of matching entities across the entire result set. Do not copy page limits into `countQuery`.
+
+## 6. Counting root nodes across multiple relationship branches
+
+A query may expand multiple branches from the same node. For example, finding people who both acted in and directed movies:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(acted:Movie)
@@ -170,9 +170,9 @@ WHERE acted.released >= $fromYear
 RETURN p;
 ```
 
-Nếu một người đóng trong 3 phim và đạo diễn 2 phim, phép ghép hai nhánh có thể tạo tối đa 6 tổ hợp dòng cho người đó. `count(*)` đếm các tổ hợp, không phải số người.
+If one person acted in 3 movies and directed 2 movies, joining the two branches can produce up to 6 row combinations for that person. `count(*)` counts combinations, not people.
 
-Với `Page<Person>`, có thể viết:
+With `Page<Person>`, you can write:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(acted:Movie)
@@ -183,7 +183,7 @@ RETURN p
 ORDER BY p.name ASC, p.personId ASC;
 ```
 
-Và:
+And:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(acted:Movie)
@@ -192,7 +192,7 @@ WHERE acted.released >= $fromYear
 RETURN count(DISTINCT p);
 ```
 
-Ở đây `DISTINCT p` loại các bản sao do tích hợp nhiều nhánh relationship. Nếu nghiệp vụ chỉ yêu cầu người có ít nhất một phim đóng và ít nhất một phim đạo diễn, có thể cân nhắc `EXISTS` để tránh nhân dòng:
+Here `DISTINCT p` eliminates duplicates caused by the Cartesian product across relationship branches. If business rules only require people who have at least one acting credit and at least one directing credit, consider `EXISTS` to avoid row multiplication:
 
 ```cypher
 MATCH (p:Person)
@@ -207,13 +207,13 @@ RETURN p
 ORDER BY p.name ASC, p.personId ASC;
 ```
 
-Vì truy vấn bắt đầu từ mỗi node `Person` và dùng `EXISTS` để kiểm tra điều kiện, mỗi người chỉ tạo một dòng. Count query có thể đếm `count(p)` với cùng các điều kiện `EXISTS`. Cách viết nào dễ hiểu và có hiệu năng tốt hơn cần được kiểm tra bằng `EXPLAIN` hoặc `PROFILE` trên dữ liệu thực tế.
+Because the query starts from each `Person` node and uses `EXISTS` to check conditions, each person produces only one row. The count query can simply compute `count(p)` with the same `EXISTS` conditions. Which formulation is clearer and performs better should be verified using `EXPLAIN` or `PROFILE` on real data.
 
-## 7. Đếm đúng khi dùng OPTIONAL MATCH
+## 7. Counting accurately when using OPTIONAL MATCH
 
-`OPTIONAL MATCH` giữ lại node gốc ngay cả khi không có relationship khớp; các biến không tìm thấy có giá trị `null`. Điều này ảnh hưởng đến `count(*)`, `count(expression)` và việc xác định tập entity.
+`OPTIONAL MATCH` preserves the root node even when no matching relationship exists; unmatched variables evaluate to `null`. This affects `count(*)`, `count(expression)`, and how the entity set is determined.
 
-Ví dụ muốn phân trang tất cả `Person`, kể cả người chưa tham gia phim nào, và đếm số phim của từng người:
+For example, suppose you want to paginate all `Person` nodes, including people who have not appeared in any movie, and count each person's movies:
 
 ```cypher
 MATCH (p:Person)
@@ -223,22 +223,22 @@ RETURN p, movieCount
 ORDER BY p.name ASC, p.personId ASC;
 ```
 
-Nếu repository trả về DTO gồm `Person` và `movieCount`, count query cần đếm tất cả node `Person` sau các điều kiện lọc áp dụng cho tập người. Ví dụ không có điều kiện lọc thêm:
+If the repository returns a DTO containing `Person` and `movieCount`, the count query needs to count all `Person` nodes after applying any filters on the person set. For example, with no additional filter:
 
 ```cypher
 MATCH (p:Person)
 RETURN count(p);
 ```
 
-Không dùng `count(m)` để đếm người: người chưa có phim sẽ có `m = null` và bị bỏ qua. Cũng không dùng `count(*)` sau `OPTIONAL MATCH` như một phép đếm entity nếu một người có nhiều phim, vì số dòng của người đó vẫn lớn hơn một.
+Do not use `count(m)` to count people: people without movies will have `m = null` and be excluded. Likewise, do not use `count(*)` after `OPTIONAL MATCH` as an entity count if one person can have multiple movies, because that person's row count will still exceed one.
 
-Nếu điều kiện lọc phụ thuộc vào relationship, hãy đặt điều kiện đúng vị trí. Ví dụ, nếu muốn giữ người không có phim và chỉ đếm phim từ năm `$fromYear`, đặt điều kiện trong pattern `OPTIONAL MATCH` hoặc trong biểu thức aggregate phù hợp; đặt `WHERE m.released >= $fromYear` ở vị trí khiến `null` bị loại có thể biến hành vi thành lọc bắt buộc.
+If a filter condition depends on the relationship, place the condition in the right location. For example, if you want to keep people without movies and only count movies from `$fromYear`, place the condition inside the `OPTIONAL MATCH` pattern or an appropriate aggregate expression; placing `WHERE m.released >= $fromYear` where `null` rows get filtered out turns the optional match into a mandatory filter.
 
-## 8. Page chứa DTO được nhóm theo phim
+## 8. Page containing DTOs grouped by movie
 
-Không phải `Page<T>` nào cũng đếm node `Person`. `T` có thể là DTO đại diện một nhóm. Nếu truy vấn trả về một dòng cho mỗi phim cùng số diễn viên, tổng số cần đếm là số phim thuộc tập nhóm, không phải số relationship `ACTED_IN`.
+Not every `Page<T>` counts `Person` nodes. `T` can be a DTO representing a group. If the query returns one row per movie along with its actor count, the total to count is the number of movies in the grouped set, not the number of `ACTED_IN` relationships.
 
-Truy vấn nội dung:
+Content query:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -250,7 +250,7 @@ RETURN m.movieId AS movieId,
 ORDER BY title ASC, movieId ASC;
 ```
 
-Count query cho một dòng mỗi node phim:
+Count query for one row per movie node:
 
 ```cypher
 MATCH (:Person)-[:ACTED_IN]->(m:Movie)
@@ -258,16 +258,16 @@ WHERE m.released >= $fromYear
 RETURN count(DISTINCT m);
 ```
 
-Ở đây:
+Here:
 
-- Nội dung trang là các nhóm theo `m`.
-- `actorCount` là giá trị tổng hợp bên trong mỗi nhóm.
-- `count(DISTINCT m)` đếm số phim duy nhất, tương ứng với số DTO `MovieSummary`.
-- `count(*)` trên các relationship đầu vào sẽ đếm số credit, không phải số nhóm/phim.
+- Page content consists of groups keyed by `m`.
+- `actorCount` is an aggregated value within each group.
+- `count(DISTINCT m)` counts unique movies, matching the number of `MovieSummary` DTOs.
+- `count(*)` over the input relationships would count credits, not groups/movies.
 
-Nếu nhóm được xác định bởi nhiều biểu thức, count query phải đếm số tổ hợp nhóm duy nhất. Có thể tạo tập nhóm bằng `WITH DISTINCT` hoặc subquery rồi đếm số dòng nhóm, thay vì đếm số dòng đầu vào ban đầu.
+If groups are defined by multiple expressions, the count query must count the number of unique group combinations. You can construct the group set via `WITH DISTINCT` or a subquery and then count the group rows, rather than counting raw input rows.
 
-Ví dụ, đếm số tổ hợp người và năm phát hành:
+For example, counting unique combinations of person and release year:
 
 ```cypher
 CALL {
@@ -278,9 +278,9 @@ CALL {
 RETURN count(*) AS totalGroups;
 ```
 
-Truy vấn này đếm số tổ hợp `(personId, releaseYear)` duy nhất. Cần bảo đảm phần subquery mô tả đúng cùng tập nhóm với truy vấn lấy nội dung trang.
+This query counts unique `(personId, releaseYear)` combinations. Ensure the subquery describes the exact same group set as the page-content query.
 
-## 9. Ví dụ hoàn chỉnh với PageRequest
+## 9. Complete example with PageRequest
 
 Repository:
 
@@ -329,40 +329,40 @@ long totalPeople = page.getTotalElements();
 int totalPages = page.getTotalPages();
 ```
 
-Trong ví dụ, thứ tự đã được khai báo tĩnh trong Cypher nên `Sort.unsorted()` tránh yêu cầu thêm một thứ tự động. Nếu muốn caller điều khiển sort, hãy thiết kế query và Pageable phù hợp, đồng thời bảo đảm thứ tự cuối cùng vẫn có tiêu chí phụ duy nhất để phân trang ổn định.
+In this example, the ordering is statically declared in Cypher, so `Sort.unsorted()` avoids requesting an additional dynamic order. If you want callers to control sorting, design the query and Pageable accordingly while ensuring the final order still includes a unique secondary criterion for deterministic pagination.
 
-Không tự chèn `SKIP` và `LIMIT` vào `value` khi đã dùng cơ chế phân trang của repository với `Pageable`, trừ khi có một thiết kế truy vấn riêng được kiểm soát rõ ràng. Nếu cả framework và câu Cypher cùng giới hạn, kết quả có thể bị cắt hai lần hoặc lệch offset.
+Do not manually insert `SKIP` and `LIMIT` into `value` when already using the repository pagination mechanism with `Pageable`, unless you have an explicitly controlled custom query design. If both the framework and the Cypher statement apply limits, results can be sliced twice or offset incorrectly.
 
-## 10. Page, Slice và List: chọn đúng nhu cầu
+## 10. Page, Slice, and List: choosing what fits
 
-| Kiểu trả về | Metadata | Nhu cầu đếm tổng |
+| Return type | Metadata | Total counting requirement |
 |---|---|---|
-| `Page<T>` | Trang hiện tại, tổng phần tử, tổng trang | Cần tổng số để cung cấp `totalElements` và `totalPages` |
-| `Slice<T>` | Trang hiện tại và thông tin còn trang tiếp theo hay không | Không cần tổng số toàn bộ kết quả; cách thực thi với custom query cần đối chiếu phiên bản SDN |
-| `List<T>` với `Pageable` | Chỉ danh sách trong phạm vi trang | Không tạo metadata tổng của `Page` |
+| `Page<T>` | Current page, total elements, total pages | Needs total count to provide `totalElements` and `totalPages` |
+| `Slice<T>` | Current page and whether a next page exists | Does not need total count across all results; custom query behavior should be checked against your SDN version |
+| `List<T>` with `Pageable` | Only the list within the page range | Does not create total metadata of `Page` |
 
-Nếu giao diện cần hiển thị “trang 2 trên 8” hoặc tổng số kết quả, `Page<T>` phù hợp. Nếu chỉ cần nút “Xem thêm”, `Slice<T>` có thể tránh chi phí tính tổng. Nếu chỉ cần giới hạn kết quả theo một `Pageable` nhưng không cần metadata, `List<T>` là lựa chọn đơn giản.
+If the UI needs to show "page 2 of 8" or total results, `Page<T>` fits. If it only needs a "Show more" button, `Slice<T>` can avoid total counting overhead. If you only need to bound results with a `Pageable` without metadata, `List<T>` is a simple option.
 
-Count query là một truy vấn bổ sung có thể tạo thêm round trip và chi phí tính toán. Với graph lớn hoặc nhiều nhánh relationship, hãy cân nhắc cách viết count query riêng gọn hơn, nhưng phải giữ nguyên ngữ nghĩa tập kết quả.
+A count query is an extra query that adds a network round trip and computation cost. For large graphs or many relationship branches, consider writing a leaner dedicated count query while preserving the exact result-set semantics.
 
-## 11. Sắp xếp ổn định khi phân trang
+## 11. Deterministic ordering when paginating
 
-Phân trang theo offset dựa trên thứ tự các dòng. Nếu không có `ORDER BY`, Neo4j không bảo đảm thứ tự kết quả; hai lần gọi cùng một trang có thể trả các phần tử khác nhau. Khi nhiều node có cùng `name`, chỉ sắp xếp theo `name` vẫn chưa xác định thứ tự giữa chúng.
+Offset pagination relies on row order. Without `ORDER BY`, Neo4j does not guarantee result order; two calls for the same page can return different elements. When multiple nodes share the same `name`, sorting only by `name` still leaves their relative order unspecified.
 
-Hãy thêm một khóa phụ duy nhất:
+Add a unique secondary key:
 
 ```cypher
 RETURN p
 ORDER BY p.name ASC, p.personId ASC;
 ```
 
-`personId` là ID nghiệp vụ duy nhất của `Person`, do đó tạo thứ tự xác định hơn khi tên bằng nhau. Nếu dùng ID nội bộ, hãy cân nhắc độ ổn định và khả năng thay đổi của loại định danh đó; ID nghiệp vụ thường phù hợp hơn cho thứ tự phân trang có thể tái lập.
+`personId` is the unique business ID of `Person`, thus creating a deterministic order when names match. If using internal IDs, consider the stability and mutability of that identifier type; business IDs are generally better suited for reproducible pagination ordering.
 
-Thứ tự ổn định không giải quyết hoàn toàn việc dữ liệu thay đổi giữa hai request. Nếu node được thêm hoặc xóa trong lúc người dùng chuyển trang, offset có thể dịch chuyển và gây lặp hoặc bỏ sót phần tử. Với tập dữ liệu cập nhật liên tục, cân nhắc keyset/seek pagination hoặc một chiến lược snapshot phù hợp với nghiệp vụ.
+Deterministic ordering does not completely solve data changing between two requests. If nodes are added or deleted while a user navigates pages, offsets can shift and cause duplicated or skipped elements. For continuously updated datasets, consider keyset/seek pagination or a snapshot strategy suited to the business domain.
 
-## 12. Kiểm tra countQuery bằng dữ liệu thử
+## 12. Verifying countQuery with test data
 
-Tạo dữ liệu có một người tham gia nhiều phim để kiểm chứng sự khác biệt giữa đếm dòng và đếm entity:
+Create data where one person participates in multiple movies to verify the difference between row counting and entity counting:
 
 ```cypher
 CREATE
@@ -379,7 +379,7 @@ CREATE
   (c)-[:ACTED_IN]->(m2);
 ```
 
-Đếm dòng và đếm người:
+Count rows and count people:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -389,9 +389,9 @@ RETURN count(*) AS matchedRows,
        count(DISTINCT p) AS uniquePeople;
 ```
 
-Kết quả kỳ vọng: `matchedRows = 5`, `personValues = 5`, `uniquePeople = 3`. Khi chạy `Page<Person>`, tổng số đúng là 3 và truy vấn trang cũng phải trả về tối đa ba người không lặp.
+Expected results: `matchedRows = 5`, `personValues = 5`, `uniquePeople = 3`. When running `Page<Person>`, the correct total is 3 and the page query must also return at most three non-duplicate people.
 
-Có thể gọi các trang với kích thước 2:
+You can fetch pages of size 2:
 
 ```java
 Page<Person> first = repository.findPeopleWithRecentCredits(
@@ -400,59 +400,59 @@ Page<Person> second = repository.findPeopleWithRecentCredits(
         2000, PageRequest.of(1, 2));
 ```
 
-Kiểm tra:
+Verify:
 
-- `first.getTotalElements()` và `second.getTotalElements()` đều bằng 3.
-- Trang đầu có 2 người duy nhất.
-- Trang thứ hai có 1 người duy nhất.
-- Không có người nào xuất hiện ở cả hai trang.
-- `getTotalPages()` bằng 2.
+- `first.getTotalElements()` and `second.getTotalElements()` are both 3.
+- The first page has 2 unique people.
+- The second page has 1 unique person.
+- No person appears on both pages.
+- `getTotalPages()` equals 2.
 
-## 13. Lỗi thường gặp
+## 13. Common mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `count(*)` khi `MATCH` nhân bản node gốc | `totalElements` lớn hơn số entity duy nhất | Dùng `count(DISTINCT root)` |
-| Chỉ sửa countQuery mà không khử trùng lặp page query | Nội dung trang vẫn có entity lặp | Dùng `WITH DISTINCT root` trước `RETURN` và phân trang |
-| Bỏ điều kiện `WHERE` khỏi countQuery | Tổng số không khớp tập kết quả trang | Giữ cùng predicate trong cả hai query |
-| Đưa `SKIP`/`LIMIT` vào countQuery | Đếm riêng một trang thay vì toàn bộ kết quả | Bỏ giới hạn trang khỏi countQuery |
-| Đếm relationship thay vì node | Tổng số là số cạnh/credit, không phải số entity | Xác định kiểu `T` và đếm node gốc tương ứng |
-| Đếm node gốc khi Page chứa DTO nhóm | Tổng số nhóm không khớp số node | Đếm số khóa nhóm hoặc số dòng sau grouping |
-| Dùng `count(m)` để đếm node nguồn sau OPTIONAL MATCH | Bỏ qua entity không có node đích | Đếm root hoặc biểu thức đúng với ý nghĩa nghiệp vụ |
-| Thiếu ORDER BY hoặc thiếu tie-breaker | Các trang có thể lặp hoặc bỏ sót phần tử | Sắp xếp theo nhiều tiêu chí, kết thúc bằng khóa duy nhất |
-| Dùng Page khi không cần tổng số | Phát sinh chi phí count không cần thiết | Cân nhắc Slice hoặc List |
+| Using `count(*)` when `MATCH` multiplies the root node | `totalElements` is larger than the number of unique entities | Use `count(DISTINCT root)` |
+| Fixing only countQuery without deduplicating the page query | Page content still contains duplicate entities | Use `WITH DISTINCT root` before `RETURN` and pagination |
+| Omitting `WHERE` conditions from countQuery | Total count mismatches the page result set | Keep the same predicates in both queries |
+| Putting `SKIP`/`LIMIT` into countQuery | Counts a single page instead of all results | Remove page limits from countQuery |
+| Counting relationships instead of nodes | Total equals edge/credit count instead of entity count | Identify type `T` and count the corresponding root nodes |
+| Counting root nodes when Page contains grouped DTOs | Total groups mismatch node count | Count group keys or rows after grouping |
+| Using `count(m)` to count source nodes after OPTIONAL MATCH | Excludes entities without target nodes | Count root or an expression matching business semantics |
+| Missing ORDER BY or missing tie-breaker | Pages can duplicate or skip elements | Sort by multiple criteria ending with a unique key |
+| Using Page when total count is not needed | Incurs unnecessary count query cost | Consider Slice or List |
 
-## 14. Checklist thiết kế Page và countQuery
+## 14. Page and countQuery design checklist
 
-- Xác định rõ `T` của `Page<T>` là entity node nào hay một DTO/group nào.
-- Xác định truy vấn tạo một dòng cho mỗi entity gốc hay nhiều dòng cho một entity.
-- Nếu một entity có thể lặp, khử trùng lặp trước khi phân trang.
-- Viết `countQuery` đếm đúng cùng tập kết quả logic.
-- Dùng `count(DISTINCT root)` khi đếm entity gốc qua relationship có thể nhân dòng.
-- Giữ cùng điều kiện lọc, tenant, quyền truy cập và điều kiện relationship trong hai query.
-- Không đưa `ORDER BY`, `SKIP`, `LIMIT` của trang vào countQuery.
-- Với DTO nhóm, đếm số nhóm chứ không đếm số dòng đầu vào.
-- Dùng tham số có tên nhất quán giữa `value`, `countQuery` và phương thức Java.
-- Thêm `ORDER BY` ổn định với khóa phụ duy nhất.
-- Kiểm thử bằng dữ liệu có một root node liên kết nhiều node đích.
-- Cân nhắc `Slice` hoặc `List` nếu không cần tổng số toàn bộ kết quả.
-- Dùng `EXPLAIN`/`PROFILE` để đánh giá chi phí truy vấn trang và truy vấn đếm riêng biệt.
+- Clearly identify whether `T` in `Page<T>` is a node entity or a DTO/group.
+- Determine whether the query produces one row per root entity or multiple rows per entity.
+- If an entity can repeat, deduplicate before paginating.
+- Write `countQuery` to count the exact same logical result set.
+- Use `count(DISTINCT root)` when counting root entities across relationships that can multiply rows.
+- Keep identical filter, tenant, access permission, and relationship conditions in both queries.
+- Do not include page `ORDER BY`, `SKIP`, or `LIMIT` in countQuery.
+- For grouped DTOs, count the groups rather than input rows.
+- Use consistent parameter names across `value`, `countQuery`, and the Java method.
+- Add deterministic `ORDER BY` with a unique secondary key.
+- Test with data where a single root node connects to multiple target nodes.
+- Consider `Slice` or `List` if the total count across all results is not required.
+- Use `EXPLAIN`/`PROFILE` to evaluate the cost of the page query and count query separately.
 
-## 15. Bài tập thực hành
+## 15. Hands-on exercise
 
-1. Viết repository `Page<Person>` tìm người tham gia phim phát hành từ năm cho trước; khai báo `countQuery` dùng `count(DISTINCT p)`.
-2. Tạo dữ liệu một người tham gia ba phim và hai người khác tham gia mỗi người một phim; so sánh `count(*)`, `count(p)` và `count(DISTINCT p)`.
-3. Bỏ `WITH DISTINCT p` khỏi truy vấn nội dung trang, quan sát việc một người xuất hiện nhiều lần dù `countQuery` vẫn đúng.
-4. Viết truy vấn có hai nhánh `ACTED_IN` và `DIRECTED`; giải thích vì sao số dòng có thể tăng theo tích số relationship.
-5. Viết lại truy vấn nhiều nhánh bằng `EXISTS` để tránh nhân dòng và so sánh count query.
-6. Dùng `OPTIONAL MATCH` để trả về cả người chưa tham gia phim nào; thiết kế count query đếm tất cả người phù hợp.
-7. Tạo `Page<MovieSummary>` với một dòng cho mỗi phim; viết count query đếm số phim duy nhất thay vì số credit.
-8. Thử phân trang khi chỉ sắp xếp theo `name`, sau đó thêm `personId` làm tie-breaker và so sánh tính ổn định.
-9. Chuyển từ `Page` sang `Slice` cho một màn hình “Xem thêm” và xác định metadata nào không còn được cung cấp.
+1. Write a `Page<Person>` repository method finding people who appeared in movies released from a given year; declare `countQuery` using `count(DISTINCT p)`.
+2. Create data with one person acting in three movies and two others acting in one movie each; compare `count(*)`, `count(p)`, and `count(DISTINCT p)`.
+3. Remove `WITH DISTINCT p` from the page-content query and observe one person appearing multiple times even though `countQuery` remains correct.
+4. Write a query with two branches `ACTED_IN` and `DIRECTED`; explain why row count can grow as the product of relationship counts.
+5. Rewrite the multi-branch query using `EXISTS` to avoid row multiplication and compare the count query.
+6. Use `OPTIONAL MATCH` to also return people with no movie credits; design a count query counting all matching people.
+7. Create `Page<MovieSummary>` with one row per movie; write a count query counting unique movies instead of credits.
+8. Test pagination when sorting only by `name`, then add `personId` as a tie-breaker and compare stability.
+9. Switch from `Page` to `Slice` for a "Show more" screen and identify which metadata is no longer provided.
 
-Khi hoàn thành, bạn cần phân biệt được số dòng Cypher với số entity hoặc nhóm kết quả mà `Page<T>` đại diện. `countQuery` phải đếm đúng tập kết quả logic, còn truy vấn lấy trang phải loại bỏ các bản sao của entity gốc trước khi phân trang. Đây là hai điều kiện cùng cần thiết để `totalElements`, nội dung trang và các trang tiếp theo nhất quán.
+Upon completion, you should be able to distinguish Cypher row counts from the entity or group counts represented by `Page<T>`. `countQuery` must count the exact logical result set, while the page query must eliminate duplicate root entities before paginating. Both conditions are required for `totalElements`, page content, and subsequent pages to remain consistent.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — @Query API 8.0.x](https://www.springframework.org/spring-data/data-graph/docs/8.0.x/api/org/springframework/data/neo4j/repository/query/Query.html)
 - [Spring Data Neo4j — @Query API 7.5.x](https://docs.spring.io/spring-data/neo4j/reference/7.5/api/java/org/springframework/data/neo4j/repository/query/Query.html)

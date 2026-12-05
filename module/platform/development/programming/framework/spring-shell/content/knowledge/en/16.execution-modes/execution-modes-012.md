@@ -1,55 +1,55 @@
-# Phím ngắt lệnh, hủy chờ đầu vào và thoát tiến trình
+# Interrupt Keys, Canceling Input Prompts, and Exiting the Process
 
-Khi làm việc với CLI, người dùng cần biết cách dừng một thao tác đang chạy, hủy một dòng lệnh nhập nhầm, thoát khỏi lúc chương trình đang chờ dữ liệu và đóng ứng dụng khi hoàn tất. Các hành động này có vẻ giống nhau vì đều dùng phím điều khiển hoặc làm prompt biến mất, nhưng chúng tác động tới những phần khác nhau của ứng dụng.
+When working with a CLI, users need to know how to stop a running operation, cancel a mistyped command line, exit when the program is waiting for input, and close the application when finished. These actions may look similar because they involve control keys or make the prompt disappear, but they affect very different parts of the application.
 
-Trong Spring Shell, terminal tương tác được đọc qua JLine. JLine phân biệt thao tác ngắt dòng đang nhập với tín hiệu kết thúc đầu vào; Spring Shell cũng có command `quit` và alias `exit` để yêu cầu shell đóng application context một cách có trật tự. Khi một command Java đang chạy, việc nhấn Ctrl+C lại phụ thuộc vào cách terminal và hệ điều hành chuyển tín hiệu tới tiến trình. Không nên mặc định mọi lần nhấn Ctrl+C đều tự động hủy được logic của command.
+In Spring Shell, the interactive terminal is read via JLine. JLine distinguishes interrupting a line being typed from an end-of-input signal; Spring Shell also has the `quit` command and `exit` alias to ask the shell to close the application context in an orderly fashion. When a Java command is executing, pressing Ctrl+C depends on how the terminal and OS deliver signals to the process. Do not assume that every Ctrl+C press automatically cancels command logic cleanly.
 
-Bài này phân biệt năm tình huống: hủy dòng đang nhập, ngắt thao tác đang chạy, kết thúc luồng đầu vào, thoát shell có trật tự và kết thúc tiến trình ở cấp hệ điều hành. Bạn sẽ biết phím nào phù hợp, điều gì xảy ra với command và tài nguyên, cũng như cách thiết kế command chạy lâu để có thể dừng an toàn.
+This lesson distinguishes five scenarios: canceling the current input line, interrupting a running operation, ending the input stream, exiting the shell gracefully, and terminating the process at the OS level. You will learn which keys apply, what happens to commands and resources, and how to design long-running commands to stop safely.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Ctrl+C khi đang nhập lệnh với Ctrl+C khi command đang thực thi.
-- Hiểu `UserInterruptException` và `EndOfFileException` trong JLine.
-- Dùng `quit` hoặc `exit` để đóng phiên Spring Shell có trật tự.
-- Phân biệt EOF, suspend và terminate trên các terminal khác nhau.
-- Thiết kế tác vụ dài có cơ chế hủy hợp tác bằng interruption hoặc cancellation token.
-- Xử lý `InterruptedException` mà không làm mất trạng thái interrupt.
-- Kiểm tra hành vi trên terminal tương tác, IDE, container và chế độ non-interactive.
+- Distinguish Ctrl+C while typing a command from Ctrl+C while a command is executing.
+- Understand `UserInterruptException` and `EndOfFileException` in JLine.
+- Use `quit` or `exit` to close a Spring Shell session in an orderly way.
+- Distinguish EOF, suspend, and terminate across different terminals.
+- Design long-running tasks with cooperative cancellation using interruption or cancellation tokens.
+- Handle `InterruptedException` without losing interrupt status.
+- Verify behavior across interactive terminals, IDEs, containers, and non-interactive mode.
 
-> Các mô tả API trong bài dựa trên Spring Shell 3.3.x và JLine 3. Phím điều khiển thực tế phụ thuộc hệ điều hành, terminal emulator, keymap và cách ứng dụng khởi tạo terminal.
+> API descriptions in this lesson are based on Spring Shell 3.3.x and JLine 3. Actual control keys depend on the OS, terminal emulator, keymap, and how the application initializes the terminal.
 
-## 1. Năm hành động cần phân biệt
+## 1. Five actions to distinguish
 
-| Hành động | Tác động chính | Ví dụ |
+| Action | Primary effect | Example |
 |---|---|---|
-| Hủy dòng đang nhập | Xóa đầu vào chưa gửi, quay lại prompt | Nhấn Ctrl+C khi đang gõ command trong JLine |
-| Ngắt command đang chạy | Gửi tín hiệu ngắt tới tiến trình hoặc kích hoạt cơ chế hủy của ứng dụng | Ctrl+C khi command đang xử lý |
-| Kết thúc đầu vào (EOF) | Báo cho chương trình rằng không còn dữ liệu đầu vào | Ctrl+D ở terminal Unix khi dòng nhập trống |
-| Thoát shell có trật tự | Yêu cầu Spring Shell đóng application context | Gõ `quit` hoặc `exit` |
-| Kết thúc tiến trình | Hệ điều hành dừng JVM | Tín hiệu terminate hoặc lệnh kết thúc tiến trình từ bên ngoài |
+| Cancel current input line | Clears unsubmitted input, returns to prompt | Pressing Ctrl+C while typing a command in JLine |
+| Interrupt running command | Sends an interrupt signal to the process or triggers application cancellation | Ctrl+C while a command is processing |
+| End input (EOF) | Signals to the program that no more input data remains | Ctrl+D in a Unix terminal on an empty input line |
+| Gracefully exit the shell | Asks Spring Shell to close the application context | Typing `quit` or `exit` |
+| Terminate process | The OS stops the JVM | Terminate signal or external process kill command |
 
-Một phím có thể có ý nghĩa khác nhau tùy trạng thái. Ví dụ, Ctrl+C khi JLine đang đọc dòng thường hủy dòng hiện tại; khi command đang chạy, terminal có thể gửi SIGINT tới tiến trình. Ctrl+D thường biểu thị EOF trên terminal Unix, không phải lệnh hủy command đang thực thi.
+A single key can mean different things depending on state. For example, Ctrl+C while JLine is reading a line typically cancels the current line; while a command is running, the terminal may send SIGINT to the process. Ctrl+D typically denotes EOF on Unix terminals, not a command to cancel an executing command.
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng tương tác với Spring Shell] --> B{Ứng dụng đang ở trạng thái nào?}
-    B -->|Đang nhập command| C[Ctrl+C]
-    C --> D[Hủy buffer nhập / UserInterruptException]
-    B -->|Command đang chạy| E[Ctrl+C hoặc tín hiệu hệ điều hành]
-    E --> F{Ứng dụng có cơ chế hủy?}
-    F -->|Có| G[Hủy hợp tác và dọn dẹp]
-    F -->|Không| H[Command có thể tiếp tục hoặc tiến trình bị kết thúc]
-    B -->|Đang chờ input| I[EOF hoặc hủy theo API nhập]
-    I --> J[EndOfFileException hoặc UserInterruptException]
-    B -->|Muốn đóng shell| K[quit / exit]
-    K --> L[Đóng Spring application context]
+    A[User interacts with Spring Shell] --> B{What state is the app in?}
+    B -->|Typing a command| C[Ctrl+C]
+    C --> D[Discard input buffer / UserInterruptException]
+    B -->|Command is running| E[Ctrl+C or OS signal]
+    E --> F{Does app have cancellation?}
+    F -->|Yes| G[Cooperative cancellation and cleanup]
+    F -->|No| H[Command may continue or process gets terminated]
+    B -->|Waiting for input| I[EOF or input API cancel]
+    I --> J[EndOfFileException or UserInterruptException]
+    B -->|Want to close shell| K[quit / exit]
+    K --> L[Close Spring application context]
 ~~~
 
-## 2. Ctrl+C khi đang nhập command
+## 2. Ctrl+C while typing a command
 
-Trong phiên tương tác dùng JLine, người dùng có thể đang gõ một command nhưng chưa nhấn Enter. Khi nhấn Ctrl+C, JLine báo thao tác ngắt dòng nhập bằng `UserInterruptException`. Một vòng lặp REPL thường bắt exception này, bỏ phần buffer chưa hoàn chỉnh rồi hiển thị prompt để người dùng nhập lại.
+In an interactive session using JLine, the user may be typing a command without having pressed Enter yet. When Ctrl+C is pressed, JLine reports the input line interruption via `UserInterruptException`. A REPL loop typically catches this exception, discards the incomplete buffer, and displays the prompt again for fresh input.
 
-Ví dụ:
+Example:
 
 ~~~text
 shell:>customer update --id 42 --status
@@ -57,9 +57,9 @@ shell:>customer update --id 42 --status
 shell:>
 ~~~
 
-Command chưa được gửi tới Spring Shell nên phương thức xử lý command chưa được gọi. Dữ liệu đã gõ trong dòng đó bị hủy; những command trước đó vẫn đã thực thi như bình thường.
+The command was never submitted to Spring Shell, so the command handler method was not called. Text typed on that line is discarded; previous commands have already executed normally.
 
-JLine minh họa cách xử lý trong một vòng lặp đọc dòng:
+JLine illustrates handling this in a line-reading loop:
 
 ~~~java
 import org.jline.reader.EndOfFileException;
@@ -72,42 +72,42 @@ public void readCommands(LineReader reader) {
             String line = reader.readLine("shell:> ");
             process(line);
         } catch (UserInterruptException ex) {
-            // Hủy dòng đang nhập và tiếp tục hiển thị prompt.
+            // Cancel current input line and keep showing the prompt.
         } catch (EndOfFileException ex) {
-            // Kết thúc vòng lặp khi đầu vào đã hết.
+            // Exit the loop when input has ended.
             return;
         }
     }
 }
 ~~~
 
-Đây là ví dụ vòng lặp JLine độc lập để minh họa hai loại exception. Ứng dụng Spring Shell đã có vòng lặp và tích hợp JLine riêng; thông thường không cần tự tạo `LineReader` hoặc tự viết REPL chỉ để hủy một dòng nhập.
+This is a standalone JLine loop example illustrating the two exception types. A Spring Shell application already has its own loop and JLine integration; normally you do not need to create a `LineReader` or write your own REPL just to cancel an input line.
 
-### Hủy một dòng chưa hoàn chỉnh khác với hủy command
+### Canceling an incomplete line differs from canceling a command
 
-Giả sử người dùng gõ `invoice delete --id 42` nhưng chưa nhấn Enter. Ctrl+C hủy dòng này và command không chạy. Nếu người dùng đã nhấn Enter và command bắt đầu xóa dữ liệu, Ctrl+C không thể hoàn tác thao tác đã hoàn tất. Muốn có khả năng hoàn tác cần thiết kế transaction, xác nhận trước thao tác hoặc command bù trừ theo yêu cầu nghiệp vụ.
+Suppose a user types `invoice delete --id 42` without pressing Enter. Ctrl+C cancels this line and the command never runs. If the user already pressed Enter and the command started deleting data, Ctrl+C cannot undo work already completed. To support undo, design transactions, pre-action confirmation, or compensating commands according to business requirements.
 
-## 3. Ctrl+C khi command đang chạy
+## 3. Ctrl+C while a command is running
 
-Khi command đã được gửi và phương thức Java đang thực thi, JLine không còn ở bước đọc dòng để nhận `UserInterruptException` theo cách trên. Terminal có thể gửi tín hiệu ngắt tới tiến trình foreground. Hành vi phụ thuộc hệ điều hành, terminal provider và signal handler được cài đặt.
+Once a command has been submitted and the Java method is executing, JLine is no longer at the line-reading step to receive `UserInterruptException` as above. The terminal may send an interrupt signal to the foreground process. Behavior depends on the OS, terminal provider, and installed signal handlers.
 
-Trên terminal POSIX, Ctrl+C thường tạo tín hiệu SIGINT cho foreground process group. Trên Windows, tài liệu JLine cảnh báo Ctrl+C mặc định có thể kết thúc ứng dụng nếu terminal không cài signal handler phù hợp. IDE console, SSH, container và terminal emulator cũng có thể xử lý tín hiệu khác nhau.
+On POSIX terminals, Ctrl+C typically generates SIGINT for the foreground process group. On Windows, JLine documentation warns that Ctrl+C may terminate the application by default if the terminal lacks an appropriate signal handler. IDE consoles, SSH, containers, and terminal emulators may also handle signals differently.
 
-Điều quan trọng: **Ctrl+C không tự động biến mọi command Java thành một tác vụ có thể hủy an toàn.** Một vòng lặp tính toán, lời gọi thư viện không kiểm tra interrupt hoặc thao tác I/O đang chặn có thể không dừng ngay. Nếu tín hiệu được xử lý theo hành vi mặc định của hệ điều hành/JVM, cả tiến trình có thể kết thúc thay vì chỉ command hiện tại bị hủy.
+Crucial point: **Ctrl+C does not automatically turn every Java command into a safely cancellable task.** A tight computation loop, a library call that ignores interrupts, or a blocking I/O call may not stop immediately. If the signal follows default OS/JVM handling, the entire process may terminate instead of canceling only the current command.
 
-Vì vậy, hãy phân biệt:
+Therefore, distinguish:
 
-- **Signal handling:** terminal và hệ điều hành chuyển tín hiệu ngắt tới tiến trình.
-- **Thread interruption:** một thread nhận trạng thái interrupt trong Java.
-- **Cancellation:** logic ứng dụng nhận biết yêu cầu hủy, dừng công việc và giải phóng tài nguyên phù hợp.
+- **Signal handling:** the terminal and OS deliver an interrupt signal to the process.
+- **Thread interruption:** a thread receives interrupt status in Java.
+- **Cancellation:** application logic detects the cancel request, stops work, and releases resources properly.
 
-Ba cơ chế này có liên quan nhưng không tự động đồng nhất. Muốn Ctrl+C dừng một command đang chạy mà vẫn giữ shell hoạt động, ứng dụng phải kết nối tín hiệu hoặc thao tác hủy với cơ chế cancellation của command và phải xử lý tình huống dọn dẹp.
+These three mechanisms are related but not automatically wired together. To make Ctrl+C stop a running command while keeping the shell alive, the application must connect the signal or cancel action to the command's cancellation mechanism and handle cleanup.
 
-## 4. Thiết kế command chạy lâu có thể hủy hợp tác
+## 4. Designing long-running commands for cooperative cancellation
 
-Một command chạy lâu nên chia công việc thành các bước có thể kiểm tra yêu cầu hủy. Với tác vụ chạy trên thread riêng, có thể dùng interruption hoặc cancellation token. Với tác vụ chạy trực tiếp trên thread xử lý command, cần đặc biệt cẩn thận vì việc chặn thread shell có thể làm prompt không phản hồi.
+A long-running command should split work into steps that check for cancellation requests. For tasks running on a separate thread, interruption or a cancellation token can be used. For tasks running directly on the command-handling thread, be extra careful because blocking the shell thread can make the prompt unresponsive.
 
-Ví dụ một service kiểm tra trạng thái interrupt giữa các batch:
+Example of a service checking interrupt status between batches:
 
 ~~~java
 import java.util.List;
@@ -119,7 +119,7 @@ public class ImportService {
 
         for (String row : rows) {
             if (Thread.currentThread().isInterrupted()) {
-                throw new InterruptedException("Yêu cầu dừng tác vụ import.");
+                throw new InterruptedException("Requested to stop import task.");
             }
 
             importOne(row);
@@ -130,26 +130,26 @@ public class ImportService {
     }
 
     private void importOne(String row) {
-        // Kiểm tra, chuyển đổi và lưu một bản ghi.
+        // Validate, transform, and save a single record.
     }
 }
 ~~~
 
-`isInterrupted()` đọc trạng thái interrupt mà không xóa cờ. Khi phát hiện yêu cầu hủy, service dừng ở ranh giới an toàn và báo lại cho caller. Nếu một thao tác bên trong ném `InterruptedException`, caller cũng cần xử lý đúng trạng thái đó.
+`isInterrupted()` reads the interrupt status without clearing the flag. Upon detecting a cancel request, the service stops at a safe boundary and notifies the caller. If an inner operation throws `InterruptedException`, the caller must also handle that status properly.
 
-### Không nuốt InterruptedException
+### Do not swallow InterruptedException
 
-Một lỗi thường gặp là bắt `InterruptedException` rồi bỏ qua:
+A common mistake is catching `InterruptedException` and ignoring it:
 
 ~~~java
 try {
     Thread.sleep(1000);
 } catch (InterruptedException ex) {
-    // Không làm gì.
+    // Do nothing.
 }
 ~~~
 
-`InterruptedException` thường xóa trạng thái interrupt khi được ném. Nếu tầng hiện tại không thể truyền exception lên, hãy khôi phục cờ interrupt:
+`InterruptedException` normally clears the interrupt status when thrown. If the current layer cannot propagate the exception, restore the interrupt flag:
 
 ~~~java
 try {
@@ -160,141 +160,141 @@ try {
 }
 ~~~
 
-Nếu phương thức có thể khai báo `throws InterruptedException`, thường nên truyền exception lên để tầng gọi quyết định cách kết thúc. Không tiếp tục xử lý như thể tác vụ vẫn hoàn tất bình thường sau khi đã nhận yêu cầu interrupt.
+If the method can declare `throws InterruptedException`, propagating the exception is usually better so the caller decides how to terminate. Never keep processing as if the task succeeded normally after receiving an interrupt request.
 
-### Hủy tác vụ chạy nền bằng Future
+### Canceling background tasks with Future
 
-Nếu command khởi chạy công việc trên executor và giữ `Future`, bộ điều phối hủy có thể gọi `cancel(true)` để yêu cầu thread thực thi nhận interrupt:
+If a command launches work on an executor and holds a `Future`, the cancellation coordinator can call `cancel(true)` to ask for the executing thread to be interrupted:
 
 ~~~java
 Future<Integer> future = executor.submit(() -> importService.importRows(rows));
 
-// Tại điểm điều khiển hủy của ứng dụng:
+// At the application's cancellation control point:
 future.cancel(true);
 ~~~
 
-`cancel(true)` chỉ yêu cầu ngắt thread đang chạy. Tác vụ vẫn cần hợp tác bằng cách kiểm tra interrupt hoặc gọi API có thể bị ngắt. Nó không đảm bảo rollback các thay đổi đã ghi, cũng không thể cưỡng bức dừng an toàn một đoạn code không phản hồi interruption.
+`cancel(true)` only requests interrupting the running thread. The task still needs to cooperate by checking interruption or calling interruptible APIs. It neither guarantees rollback of committed writes nor safely forces code that ignores interruption to stop.
 
-Ví dụ này chỉ minh họa cơ chế Java. Spring Shell không tự động nối Ctrl+C với `Future.cancel(true)` của ứng dụng. Muốn hỗ trợ thao tác hủy từ terminal, cần xây dựng và kiểm thử riêng đường truyền yêu cầu hủy, đồng thời bảo đảm terminal và signal handler do Spring Shell/JLine quản lý không bị ghi đè tùy tiện.
+This example only illustrates the Java mechanism. Spring Shell does not automatically wire Ctrl+C to your application's `Future.cancel(true)`. To support canceling from the terminal, build and test the cancellation signal path explicitly while ensuring terminals and signal handlers managed by Spring Shell/JLine are not arbitrarily overwritten.
 
-## 5. Hủy khi command đang chờ đầu vào
+## 5. Canceling when a command is waiting for input
 
-Một command có thể hỏi thêm thông tin sau khi đã bắt đầu, chẳng hạn yêu cầu người dùng xác nhận hoặc nhập mã OTP. Lúc này cần phân biệt việc hủy câu trả lời đang gõ với việc báo hết dữ liệu đầu vào.
+A command may prompt for additional information after starting, such as asking the user to confirm or enter an OTP code. Here you must distinguish canceling the answer being typed from signaling end of input.
 
-Với JLine `LineReader`, hai tình huống được biểu diễn bằng:
+With JLine `LineReader`, the two situations are represented by:
 
-| Exception | Ý nghĩa |
+| Exception | Meaning |
 |---|---|
-| `UserInterruptException` | Người dùng nhấn Ctrl+C trong lúc JLine đọc dòng |
-| `EndOfFileException` | Đầu vào kết thúc; trên terminal Unix thường do Ctrl+D |
+| `UserInterruptException` | User pressed Ctrl+C while JLine was reading a line |
+| `EndOfFileException` | Input ended; on Unix terminals usually via Ctrl+D |
 
-Ví dụ xử lý input bằng JLine:
+Example handling input with JLine:
 
 ~~~java
 String confirmation;
 try {
-    confirmation = reader.readLine("Xác nhận triển khai (yes/no): ");
+    confirmation = reader.readLine("Confirm deployment (yes/no): ");
 } catch (UserInterruptException ex) {
-    return "Đã hủy bước xác nhận.";
+    return "Confirmation step canceled.";
 } catch (EndOfFileException ex) {
-    return "Đầu vào đã kết thúc; không tiếp tục triển khai.";
+    return "Input ended; deployment will not proceed.";
 }
 ~~~
 
-Ví dụ trên dành cho code sở hữu `LineReader`. Trong Spring Shell, hãy dùng cơ chế tương tác được hỗ trợ bởi ứng dụng và phiên bản đang chạy; không tự lấy `System.in` hoặc tạo một terminal thứ hai nếu framework đã quản lý luồng nhập.
+The example above is for code that owns a `LineReader`. In Spring Shell, use the interactive mechanisms supported by the application and running version; do not read `System.in` directly or create a second terminal if the framework already manages the input stream.
 
-Nếu command đang chờ input từ pipe hoặc file, Ctrl+D có thể được nhìn như EOF thay vì tín hiệu hủy. Nếu command đang chờ một lời gọi mạng hoặc database, Ctrl+C ở terminal không nhất thiết làm lời gọi đó dừng ngay. Hãy cấu hình timeout và cancellation riêng cho tài nguyên bên ngoài.
+If a command is waiting for input from a pipe or file, Ctrl+D may be seen as EOF rather than a cancel signal. If a command is waiting on a network call or database query, Ctrl+C in the terminal does not necessarily stop that call immediately. Configure explicit timeouts and cancellation for external resources.
 
-## 6. Ctrl+D, EOF và Ctrl+Z
+## 6. Ctrl+D, EOF, and Ctrl+Z
 
-EOF (end of file) báo rằng luồng đầu vào không còn dữ liệu. Nó không có nghĩa là hủy một command đang chạy.
+EOF (end of file) indicates that the input stream has no more data. It does not mean canceling a running command.
 
-### Ctrl+D trên terminal Unix-like
+### Ctrl+D on Unix-like terminals
 
-Trong terminal POSIX ở chế độ canonical, Ctrl+D thường là ký tự VEOF. Khi dòng nhập trống, nó làm thao tác đọc nhận EOF. Trong JLine, EOF được biểu diễn bằng `EndOfFileException`; một vòng lặp REPL thường kết thúc khi nhận exception này.
+In a POSIX terminal in canonical mode, Ctrl+D is usually the VEOF character. When the input line is empty, it causes the read operation to see EOF. In JLine, EOF is represented by `EndOfFileException`; a REPL loop normally terminates upon receiving this exception.
 
-Nếu đang nhập một dòng có nội dung, hành vi VEOF có thể khác với lúc buffer trống vì terminal line discipline xử lý dữ liệu đã gõ. Không nên dùng Ctrl+D để xóa một dòng command chưa hoàn chỉnh; dùng phím hủy dòng phù hợp.
+If typing a line that already has content, VEOF behavior can differ from an empty buffer because the terminal line discipline processes already-typed bytes. Do not use Ctrl+D to clear an incomplete command line; use the appropriate line-cancel key.
 
-### Ctrl+Z trên POSIX
+### Ctrl+Z on POSIX
 
-Trong nhiều terminal POSIX, Ctrl+Z là ký tự VSUSP và gửi SIGTSTP, làm tiến trình foreground tạm dừng. Đây là suspend, không phải thoát shell. Người dùng thường có thể đưa tiến trình trở lại foreground bằng `fg` trong shell hệ điều hành.
+In many POSIX terminals, Ctrl+Z is the VSUSP character and sends SIGTSTP, suspending the foreground process. This is suspend, not exiting the shell. Users can usually bring the process back to the foreground with `fg` in the OS shell.
 
-Không dùng Ctrl+Z như một cách thoát ứng dụng Spring Shell. Một tiến trình bị suspend vẫn còn tồn tại và giữ tài nguyên.
+Do not use Ctrl+Z as a way to exit a Spring Shell application. A suspended process still exists and holds resources.
 
-### Windows và các terminal khác
+### Windows and other terminals
 
-Windows Console, Windows Terminal, PowerShell, Git Bash, WSL và terminal trong IDE có thể ánh xạ phím điều khiển khác nhau. JLine có thể dùng native terminal provider để đọc control character; Ctrl+C trên Windows có thể kết thúc ứng dụng theo hành vi mặc định nếu không có signal handler. Ctrl+Z cũng không có cùng ý nghĩa suspend như terminal POSIX.
+Windows Console, Windows Terminal, PowerShell, Git Bash, WSL, and IDE terminals may map control keys differently. JLine can use native terminal providers to read control characters; Ctrl+C on Windows can terminate the application by default if no signal handler is installed. Ctrl+Z also does not carry the same suspend semantics as POSIX terminals.
 
-Khi cần nhận EOF trên Windows, kiểm tra tài liệu terminal/console đang sử dụng và thử với ứng dụng nhỏ trước khi đưa vào quy trình vận hành. Không giả định Ctrl+D hay Ctrl+Z hoạt động giống nhau trên mọi môi trường.
+When you need to accept EOF on Windows, check the documentation of the terminal/console in use and test with a small app before adopting it in operational procedures. Do not assume Ctrl+D or Ctrl+Z behaves identically across all environments.
 
-## 7. Thoát Spring Shell bằng quit hoặc exit
+## 7. Exiting Spring Shell with quit or exit
 
-Spring Shell cung cấp built-in command `quit` và alias `exit`. Lệnh này yêu cầu shell thoát và đóng Spring application context một cách có trật tự:
+Spring Shell provides the built-in `quit` command and `exit` alias. This command asks the shell to exit and close the Spring application context in an orderly fashion:
 
 ~~~text
 shell:>quit
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 shell:>exit
 ~~~
 
-Đóng application context cho phép các bean thực hiện callback vòng đời, chẳng hạn `@PreDestroy`, `DisposableBean` hoặc hook đóng tài nguyên đã đăng ký. JLine history cũng có thể lưu lịch sử khi shell kết thúc theo cấu hình.
+Closing the application context lets beans execute lifecycle callbacks such as `@PreDestroy`, `DisposableBean`, or registered resource-closing hooks. JLine history can also save command history when the shell terminates depending on configuration.
 
-Đây là cách thoát bình thường được khuyến nghị trong phiên interactive. Nó khác với việc kill JVM từ bên ngoài hoặc gọi `Runtime.getRuntime().halt(...)`, vốn có thể bỏ qua phần lớn quy trình shutdown.
+This is the recommended normal exit path in an interactive session. It differs from killing the JVM externally or calling `Runtime.getRuntime().halt(...)`, which can skip most of the shutdown sequence.
 
-### Không gọi System.exit() trong command nghiệp vụ
+### Do not call System.exit() in business commands
 
-Không nên dùng `System.exit(0)` bên trong command thông thường chỉ để thoát shell. Lệnh đó kết thúc JVM và ảnh hưởng toàn bộ ứng dụng, làm các command khác không thể chạy tiếp. Nó cũng khiến việc kiểm thử command trở nên khó khăn.
+Avoid using `System.exit(0)` inside normal commands just to exit the shell. That call terminates the JVM and affects the entire application, preventing other commands from continuing. It also makes testing commands difficult.
 
-Nếu người dùng cần kết thúc shell, dùng built-in `quit` hoặc `exit`. Nếu ứng dụng cần yêu cầu shell đóng từ code, hãy dùng cơ chế shutdown/exit được Spring Shell cung cấp trong đúng phiên bản thay vì tự kết thúc JVM.
+When the user needs to exit the shell, use built-in `quit` or `exit`. When the application needs to ask the shell to close programmatically, use the shutdown/exit mechanism provided by your Spring Shell version instead of terminating the JVM directly.
 
-## 8. Shell thoát và tiến trình kết thúc có phải một việc?
+## 8. Are exiting the shell and terminating the process the same thing?
 
-Trong ứng dụng Spring Boot thông thường, Spring Shell chạy bên trong cùng JVM. Khi `quit` hoặc `exit` đóng application context, Spring Boot và các runner hoàn tất vòng đời ứng dụng. Nếu ứng dụng còn thread non-daemon hoặc tài nguyên do code tự tạo chưa được đóng, JVM có thể vẫn còn sống sau khi shell đã dừng.
+In a standard Spring Boot application, Spring Shell runs inside the same JVM. When `quit` or `exit` closes the application context, Spring Boot and runners finish the application lifecycle. If the application still has non-daemon threads or unclosed custom resources, the JVM may stay alive after the shell stops.
 
-| Tình huống | Kết quả |
+| Scenario | Outcome |
 |---|---|
-| `quit` / `exit` trong interactive shell | Yêu cầu đóng shell và application context |
-| Command non-interactive hoàn tất | Runner trả kết quả; ứng dụng kết thúc theo vòng đời khởi chạy |
-| Ctrl+C với signal handler xử lý graceful shutdown | Ứng dụng có cơ hội chạy shutdown hook và đóng context |
-| Ctrl+C theo hành vi terminate mặc định | JVM có thể bắt đầu shutdown hoặc bị kết thúc tùy môi trường |
-| Kill cưỡng bức tiến trình | Có thể bỏ qua callback dọn dẹp của ứng dụng |
-| Thread non-daemon vẫn chạy sau khi context đóng | JVM có thể chưa kết thúc |
+| `quit` / `exit` in interactive shell | Requests closing the shell and application context |
+| Non-interactive command finishes | Runner returns result; application exits per startup lifecycle |
+| Ctrl+C with signal handler performing graceful shutdown | Application gets a chance to run shutdown hooks and close context |
+| Ctrl+C under default terminate behavior | JVM may initiate shutdown or be terminated depending on environment |
+| Forcefully killing the process | May skip application cleanup callbacks |
+| Non-daemon threads still running after context closes | JVM may not exit yet |
 
-Nếu command tạo `ExecutorService`, thread riêng, socket hoặc watcher, cần đóng chúng khi tác vụ hoàn tất hoặc khi context shutdown. Có thể dùng bean lifecycle, `@PreDestroy` hoặc quản lý tài nguyên bằng try-with-resources.
+If a command creates an `ExecutorService`, custom threads, sockets, or watchers, close them when the task completes or on context shutdown. Use bean lifecycle methods, `@PreDestroy`, or try-with-resources for resource management.
 
-## 9. Interactive và non-interactive mode
+## 9. Interactive and non-interactive modes
 
-Trong interactive mode, Spring Shell giữ phiên REPL để người dùng nhập nhiều command và thoát bằng `quit` hoặc `exit`. Các phím điều khiển của JLine chỉ có ý nghĩa khi ứng dụng đang đọc input tương tác từ terminal hỗ trợ.
+In interactive mode, Spring Shell maintains a REPL session so users can enter multiple commands and exit with `quit` or `exit`. JLine control keys only apply while the application is reading interactive input from a supported terminal.
 
-Trong non-interactive mode, ứng dụng thường nhận một command từ tham số khởi chạy hoặc một nguồn input, thực thi rồi kết thúc theo runner. Built-in `quit` không có ý nghĩa tương tự vì không có REPL đang chờ để thoát. Exit code thường quan trọng ở chế độ này vì script hoặc hệ điều hành cần biết command thành công hay thất bại.
+In non-interactive mode, the application typically receives a command from launch arguments or an input source, executes it, and exits via the runner. Built-in `quit` does not have the same role because there is no waiting REPL to exit. Exit codes are typically important in this mode because scripts or the OS need to know whether the command succeeded or failed.
 
-Ví dụ:
+Example:
 
 ~~~powershell
 java -jar app.jar customer list --status ACTIVE
 ~~~
 
-Lệnh trên chạy một command và kết thúc tiến trình theo runner. Không thể nhấn Up hoặc gõ `exit` sau khi command đã hoàn tất vì shell không còn ở trạng thái tương tác.
+The command above runs one command and exits the process via the runner. You cannot press Up or type `exit` after the command finishes because the shell is no longer in an interactive state.
 
-Trong Spring Shell 3.3, cấu hình `spring.shell.interactive.enabled` điều khiển chế độ interactive. Khi thiết kế command, hãy xác định command có phù hợp với cả hai chế độ hay chỉ dành cho interactive; annotation legacy `@ShellMethod` có thuộc tính `interactionMode` để mô tả điều kiện khả dụng.
+In Spring Shell 3.3, the `spring.shell.interactive.enabled` property controls interactive mode. When designing commands, determine whether a command fits both modes or only interactive mode; the legacy `@ShellMethod` annotation has an `interactionMode` attribute to describe availability conditions.
 
-## 10. Xử lý tài nguyên khi hủy hoặc thoát
+## 10. Handling resources on cancellation or exit
 
-Khi command bị hủy, ứng dụng cần xác định tài nguyên nào phải được giải phóng và dữ liệu nào có thể đã được ghi:
+When a command is canceled, the application must determine which resources must be released and what data may already have been written:
 
-- Dùng try-with-resources cho stream, reader, writer và file handle do command mở.
-- Đóng transaction hoặc rollback khi nghiệp vụ cho phép và transaction chưa commit.
-- Không xóa dữ liệu đã commit chỉ vì người dùng nhấn Ctrl+C sau đó.
-- Hủy request mạng hoặc truy vấn database bằng API cancellation/timeout tương ứng.
-- Đóng executor và thread do ứng dụng sở hữu khi context shutdown.
-- Ghi trạng thái tác vụ dở dang nếu cần cho phép resume hoặc retry.
-- Không đóng terminal hoặc `System.in`/`System.out` dùng chung do framework sở hữu.
+- Use try-with-resources for streams, readers, writers, and file handles opened by the command.
+- Close transactions or roll back when business rules allow and the transaction is not yet committed.
+- Do not delete already-committed data solely because the user pressed Ctrl+C afterward.
+- Cancel network requests or database queries using the corresponding cancellation/timeout APIs.
+- Shut down application-owned executors and threads when the context shuts down.
+- Record incomplete task state if resume or retry is required.
+- Do not close the terminal or shared `System.in`/`System.out` owned by the framework.
 
-Ví dụ:
+Example:
 
 ~~~java
 public void copyFile(Path source, Path target) throws IOException {
@@ -305,62 +305,62 @@ public void copyFile(Path source, Path target) throws IOException {
 }
 ~~~
 
-Try-with-resources bảo đảm stream được đóng khi phương thức kết thúc bình thường hoặc ném exception. Tuy nhiên, nó không tự xóa file đích đã tạo một phần. Nếu yêu cầu không để lại file dang dở, hãy ghi vào file tạm rồi đổi tên nguyên tử khi hoàn tất, đồng thời xử lý việc dọn file tạm khi bị hủy.
+Try-with-resources guarantees streams are closed when the method returns normally or throws an exception. However, it does not automatically delete a partially written target file. If leaving partial files behind is unacceptable, write to a temporary file and atomically rename it upon completion, cleaning up the temporary file on cancellation.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common issues and resolutions
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Ctrl+C khi đang gõ làm mất dòng | JLine phát hiện user interrupt | Đây là hành vi hủy buffer nhập; gõ lại command nếu cần |
-| Ctrl+C khi command chạy làm tắt cả app | Terminal chuyển SIGINT tới tiến trình và không có handler phù hợp | Kiểm tra terminal provider, signal handling và thiết kế cancellation |
-| Ctrl+C không dừng vòng lặp Java | Code không kiểm tra interrupt hoặc đang ở API không thể ngắt | Thêm điểm kiểm tra cancellation, timeout hoặc API có hỗ trợ interrupt |
-| Bắt InterruptedException rồi tác vụ vẫn chạy | Code nuốt exception và làm mất trạng thái interrupt | Truyền exception lên hoặc khôi phục cờ bằng `Thread.currentThread().interrupt()` |
-| Ctrl+D không thoát shell | Terminal không ánh xạ phím thành EOF hoặc input không ở chế độ tương tác | Kiểm tra terminal, JLine và loại input đang dùng |
-| Ctrl+Z làm ứng dụng đứng | Trên POSIX, tiến trình bị suspend thay vì thoát | Dùng `fg` để tiếp tục hoặc `quit` để thoát shell |
-| `exit` không có tác dụng sau command một lần | Ứng dụng đã chạy non-interactive và không còn REPL | Để runner kết thúc hoặc xử lý exit code của command |
-| Shell đã thoát nhưng JVM còn chạy | Thread non-daemon hoặc tài nguyên riêng chưa đóng | Quản lý executor, watcher và bean lifecycle |
-| Dữ liệu bị ghi dở khi hủy | Tác vụ đã ghi một phần trước khi nhận yêu cầu dừng | Dùng transaction, file tạm, checkpoint hoặc cơ chế resume |
-| IDE xử lý Ctrl+C khác terminal | Console của IDE có quy tắc signal riêng | Kiểm thử trên terminal mục tiêu và không suy rộng từ một môi trường |
+| Ctrl+C while typing discards the line | JLine detected a user interrupt | This is input buffer cancellation behavior; retype the command if needed |
+| Ctrl+C while a command runs shuts down the whole app | Terminal sent SIGINT to the process with no custom handler | Check terminal provider, signal handling, and cancellation design |
+| Ctrl+C does not stop a Java loop | Code does not check interruption or is inside an uninterruptible API | Add cancellation checks, timeouts, or interruptible APIs |
+| Caught InterruptedException yet task keeps running | Code swallowed the exception and lost interrupt status | Propagate the exception or restore the flag with `Thread.currentThread().interrupt()` |
+| Ctrl+D does not exit the shell | Terminal does not map the key to EOF or input is not interactive | Check terminal, JLine, and active input type |
+| Ctrl+Z freezes the application | On POSIX, the process is suspended instead of exiting | Use `fg` to resume or `quit` to exit the shell |
+| `exit` has no effect after a single-run command | Application ran non-interactively with no REPL | Let the runner exit or handle the command's exit code |
+| Shell exited yet JVM keeps running | Non-daemon threads or unclosed custom resources remain | Manage executors, watchers, and bean lifecycles |
+| Partial data written on cancellation | Task wrote part of the output before receiving stop request | Use transactions, temporary files, checkpoints, or resume logic |
+| IDE handles Ctrl+C differently from terminal | IDE console has its own signal rules | Test on target terminals and do not generalize from a single environment |
 
-## 12. Checklist thiết kế hành vi ngắt và thoát
+## 12. Checklist for designing interrupt and exit behavior
 
-- Xác định Ctrl+C đang được dùng để hủy dòng nhập hay ngắt command đang chạy.
-- Phân biệt `UserInterruptException` với `EndOfFileException`.
-- Không xem EOF là cancellation của tác vụ.
-- Cung cấp `quit` hoặc `exit` để người dùng thoát interactive shell có trật tự.
-- Không gọi `System.exit()` từ command nghiệp vụ.
-- Thiết kế tác vụ dài có điểm kiểm tra cancellation.
-- Không nuốt `InterruptedException`; truyền tiếp hoặc khôi phục interrupt flag.
-- Cấu hình timeout và cancellation cho I/O, database và HTTP request.
-- Dọn tài nguyên và xử lý dữ liệu dở dang khi hủy.
-- Kiểm tra hành vi trên Windows, POSIX, IDE, SSH và container có/không có TTY.
-- Phân biệt interactive runner với non-interactive runner và exit code.
+- Clarify whether Ctrl+C is meant to cancel an input line or interrupt a running command.
+- Distinguish `UserInterruptException` from `EndOfFileException`.
+- Do not treat EOF as task cancellation.
+- Provide `quit` or `exit` for users to exit the interactive shell gracefully.
+- Do not call `System.exit()` from business commands.
+- Design long-running tasks with cancellation checkpoints.
+- Never swallow `InterruptedException`; propagate it or restore the interrupt flag.
+- Configure timeouts and cancellation for I/O, database, and HTTP requests.
+- Clean up resources and handle partial data on cancellation.
+- Test behavior on Windows, POSIX, IDEs, SSH, and containers with/without TTY.
+- Distinguish the interactive runner from the non-interactive runner and exit codes.
 
-## 13. Bài tập thực hành
+## 13. Hands-on exercise
 
-Tạo command `data import --file <path>` có thể xử lý một file lớn:
+Create a `data import --file <path>` command capable of processing a large file:
 
-1. Chạy command và nhập sai một option nhưng chưa nhấn Enter; nhấn Ctrl+C để xác nhận chỉ buffer nhập bị hủy.
-2. Chạy lại command và cho service xử lý theo từng batch 100 bản ghi.
-3. Thêm kiểm tra `Thread.currentThread().isInterrupted()` giữa các batch và dừng có kiểm soát khi nhận yêu cầu hủy.
-4. Viết một tác vụ chạy trên `ExecutorService`, giữ `Future` và thử `cancel(true)` từ một cơ chế điều khiển riêng.
-5. Bắt `InterruptedException` ở một tầng và xác nhận cờ interrupt được khôi phục nếu tầng đó không truyền exception lên.
-6. Thử Ctrl+D tại prompt trên terminal Unix hoặc terminal hỗ trợ EOF; so sánh với Ctrl+C.
-7. Dùng `quit` và `exit`, sau đó kiểm tra callback `@PreDestroy` của một bean được gọi.
-8. Chạy cùng ứng dụng ở non-interactive mode và giải thích vì sao không có prompt để nhập `quit`.
-9. Thử trong terminal Windows và POSIX nếu có; ghi lại sự khác nhau của Ctrl+C, Ctrl+D và Ctrl+Z.
-10. Nếu tác vụ ghi file, thêm file tạm và chỉ đổi tên sang file đích khi hoàn tất để tránh để lại output dở dang.
+1. Start typing the command and mistype an option before pressing Enter; press Ctrl+C to confirm only the input buffer is discarded.
+2. Run the command again and have the service process in batches of 100 records.
+3. Add a `Thread.currentThread().isInterrupted()` check between batches and stop cleanly when a cancellation request arrives.
+4. Write a task running on an `ExecutorService`, hold its `Future`, and try calling `cancel(true)` from a separate control mechanism.
+5. Catch `InterruptedException` in one layer and confirm the interrupt flag is restored if that layer does not propagate the exception.
+6. Test Ctrl+D at the prompt on a Unix terminal or an EOF-capable terminal; compare with Ctrl+C.
+7. Use `quit` and `exit`, then verify a bean's `@PreDestroy` callback is invoked.
+8. Run the same application in non-interactive mode and explain why there is no prompt to enter `quit`.
+9. Test in Windows and POSIX terminals if available; record differences between Ctrl+C, Ctrl+D, and Ctrl+Z.
+10. If the task writes a file, add a temporary file and rename it to the target file only upon completion to avoid leaving partial output.
 
-Khi hoàn thành, hãy mô tả cơ chế nào hủy dòng nhập, cơ chế nào yêu cầu dừng command và cơ chế nào đóng cả ứng dụng.
+When finished, describe which mechanism cancels the input line, which requests stopping a command, and which closes the entire application.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3 – Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): interactive và non-interactive mode, shell runner và phạm vi sử dụng của command `exit`.
-- [Spring Shell 3.3 – Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): built-in command `quit` và `exit`.
-- [Spring Shell 3.3 – Quit API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/commands/Quit.html): command thoát shell.
-- [JLine 3 – Line Reader](https://jline.org/versions/3.x/docs/line-reader/): `UserInterruptException`, `EndOfFileException` và vòng lặp đọc input.
-- [JLine 3 – Terminal](https://jline.org/versions/3.x/docs/terminal/): terminal signal, handler và control character.
-- [JLine 3 – Terminal Attributes](https://jline.org/versions/3.x/docs/advanced/terminal-attributes/): `VINTR`, `VEOF`, `VSUSP` và các ký tự điều khiển.
-- [JLine 3 – Troubleshooting](https://jline.org/versions/3.x/docs/troubleshooting/): khác biệt xử lý Ctrl+C trên Windows và vấn đề terminal.
-- [Java SE 21 – Thread](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html): interrupt flag, `isInterrupted()` và `InterruptedException`.
-- [Java SE 21 – Future](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html): hủy tác vụ bằng `cancel(boolean)`.
+- [Spring Shell 3.3 – Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): interactive and non-interactive modes, shell runners, and the scope of the `exit` command.
+- [Spring Shell 3.3 – Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): built-in `quit` and `exit` commands.
+- [Spring Shell 3.3 – Quit API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/commands/Quit.html): shell exit command.
+- [JLine 3 – Line Reader](https://jline.org/versions/3.x/docs/line-reader/): `UserInterruptException`, `EndOfFileException`, and input reading loop.
+- [JLine 3 – Terminal](https://jline.org/versions/3.x/docs/terminal/): terminal signals, handlers, and control characters.
+- [JLine 3 – Terminal Attributes](https://jline.org/versions/3.x/docs/advanced/terminal-attributes/): `VINTR`, `VEOF`, `VSUSP`, and control characters.
+- [JLine 3 – Troubleshooting](https://jline.org/versions/3.x/docs/troubleshooting/): differences in Ctrl+C handling on Windows and terminal issues.
+- [Java SE 21 – Thread](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html): interrupt flag, `isInterrupted()`, and `InterruptedException`.
+- [Java SE 21 – Future](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html): canceling tasks with `cancel(boolean)`.

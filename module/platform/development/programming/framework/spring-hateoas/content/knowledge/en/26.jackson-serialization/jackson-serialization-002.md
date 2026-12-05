@@ -1,28 +1,28 @@
-# Jackson module
+# Jackson modules
 
-Jackson module là một gói mở rộng cho `ObjectMapper` hoặc `JsonMapper`. Module có thể đăng ký serializer, deserializer, key serializer, mix-in, subtype và các thành phần tùy biến khác để Jackson chuyển đổi Java object thành JSON và ngược lại theo quy tắc của ứng dụng.
+A Jackson module is an extension package for `ObjectMapper` or `JsonMapper`. A module can register serializers, deserializers, key serializers, mix-ins, subtypes, and other customization components so Jackson converts Java objects into JSON and back according to the application's rules.
 
-Spring HATEOAS sử dụng Jackson module để biến các representation model thành định dạng hypermedia. Ví dụ, một `EntityModel<OrderDto>` không nên được serialize như một object Java có trường `content` và `links` thông thường khi client yêu cầu HAL. Module HAL hướng dẫn Jackson tạo `_links`, `_embedded`, relation và các metadata đúng với cấu trúc HAL.
+Spring HATEOAS uses Jackson modules to turn representation models into hypermedia formats. For example, an `EntityModel<OrderDto>` should not be serialized as a plain Java object with `content` and `links` fields when the client requests HAL. The HAL module instructs Jackson to generate `_links`, `_embedded`, relations, and metadata matching the HAL structure.
 
-## Jackson module nằm ở đâu trong quá trình serialize?
+## Where does the Jackson module fit in the serialization process?
 
-Khi controller trả về một representation model, Spring MVC chọn message converter phù hợp với media type response. Converter dùng mapper đã được cấu hình để serialize object. Jackson module cung cấp quy tắc chuyển đổi cho các kiểu Java mà module quản lý.
+When a controller returns a representation model, Spring MVC selects a message converter matching the response media type. The converter uses the configured mapper to serialize the object. The Jackson module provides conversion rules for the Java types the module manages.
 
 ```mermaid
 flowchart TD
-    A[Controller trả EntityModel hoặc CollectionModel] --> B[HTTP message converter]
+    A[Controller returns EntityModel or CollectionModel] --> B[HTTP message converter]
     B --> C[Jackson ObjectMapper]
     C --> D[Jackson modules]
-    D --> E[Serializer và mix-in cho Link, RepresentationModel]
-    E --> F[JSON theo media type được chọn]
+    D --> E[Serializers and mix-ins for Link, RepresentationModel]
+    E --> F[JSON in selected media type]
     F --> G[HTTP response]
 ```
 
-Module không phải message converter và cũng không tự chọn HTTP media type. Nó bổ sung quy tắc cho mapper. Message converter/codec kết hợp mapper với media type để đọc hoặc ghi body.
+A module is not a message converter and does not choose the HTTP media type itself. It adds rules to the mapper. The message converter/codec combines the mapper with the media type to read or write the body.
 
-## Jackson module là gì?
+## What is a Jackson module?
 
-Trong Jackson 2, `com.fasterxml.jackson.databind.Module` là abstraction đăng ký các quy tắc cho `ObjectMapper`; `SimpleModule` là lớp tiện ích thường dùng khi cần thêm serializer hoặc deserializer. Ví dụ một module có thể quy định enum `OrderStatus` được xuất thành mã API ngắn thay vì tên enum nội bộ.
+In Jackson 2, `com.fasterxml.jackson.databind.Module` is the abstraction for registering rules on `ObjectMapper`; `SimpleModule` is a convenient class commonly used when adding serializers or deserializers. For example, a module can specify that the `OrderStatus` enum is emitted as a short API code instead of the internal enum name.
 
 ```java
 import java.io.IOException;
@@ -50,49 +50,49 @@ public class OrderJacksonModule extends SimpleModule {
 }
 ```
 
-`OrderStatus` và `getApiCode()` là kiểu domain do ứng dụng định nghĩa. Module trên chỉ kiểm soát cách enum được serialize. Nó không cần biết controller nào trả enum và không thay đổi quy tắc hypermedia của Spring HATEOAS.
+`OrderStatus` and `getApiCode()` are domain types defined by the application. The module above only controls how the enum is serialized. It does not need to know which controller returns the enum and does not alter Spring HATEOAS hypermedia rules.
 
-Các khả năng thường được dùng trong một module:
+Commonly used capabilities in a module:
 
-- Serializer chuyển một kiểu Java thành cấu trúc JSON tùy chỉnh.
-- Deserializer đọc JSON và tạo kiểu Java tương ứng.
-- Key serializer/deserializer xử lý key của `Map`.
-- Mix-in bổ sung annotation Jackson cho kiểu không thể sửa trực tiếp.
-- Modifier hoặc subtype registration điều chỉnh quá trình xử lý kiểu.
+- Serializers convert a Java type into a custom JSON structure.
+- Deserializers read JSON and construct the corresponding Java type.
+- Key serializers/deserializers handle `Map` keys.
+- Mix-ins add Jackson annotations to types that cannot be modified directly.
+- Modifiers or subtype registrations adjust type processing.
 
-Không nên viết serializer tùy chỉnh nếu quy tắc mặc định của Jackson đã đáp ứng hợp đồng. Serializer riêng làm tăng trách nhiệm bảo trì và cần test cả chiều đọc nếu API có nhận lại kiểu dữ liệu đó.
+Do not write a custom serializer if Jackson's default rules already satisfy the contract. Custom serializers increase maintenance burden and require testing on the read side as well if the API also accepts that data type.
 
-## Vì sao Spring HATEOAS cần module riêng?
+## Why does Spring HATEOAS need dedicated modules?
 
-Các kiểu như `Link`, `RepresentationModel`, `EntityModel`, `CollectionModel` và `PagedModel` chứa cấu trúc hypermedia. Cách serialize chúng phụ thuộc vào media type đang được dùng.
+Types like `Link`, `RepresentationModel`, `EntityModel`, `CollectionModel`, and `PagedModel` carry hypermedia structure. How they are serialized depends on the media type being used.
 
-Với HAL, client mong đợi link nằm trong `_links`, embedded resource nằm trong `_embedded`, và tên relation tuân theo quy tắc của HAL. Một serializer JSON thông thường không thể tự suy ra các quy tắc đó chỉ từ tên field Java.
+With HAL, clients expect links inside `_links`, embedded resources inside `_embedded`, and relation names following HAL conventions. An ordinary JSON serializer cannot infer those rules from Java field names alone.
 
-Spring HATEOAS cung cấp các Jackson module dành cho các định dạng hypermedia được hỗ trợ. Trong dòng Spring HATEOAS 2.x dùng Jackson 2, những module thường gặp gồm:
+Spring HATEOAS provides Jackson modules for the supported hypermedia formats. In the Spring HATEOAS 2.x line using Jackson 2, common modules include:
 
-| Module | Vai trò |
+| Module | Role |
 | --- | --- |
-| `Jackson2HalModule` | Serialize và deserialize `Link` cùng representation model theo HAL. |
-| `Jackson2HalFormsModule` | Xử lý các thành phần của tài liệu HAL-FORMS, bao gồm template và property metadata. |
-| `Jackson2CollectionJsonModule` | Hỗ trợ representation theo Collection+JSON. |
-| `Jackson2UberModule` | Hỗ trợ định dạng UBER. |
+| `Jackson2HalModule` | Serializes and deserializes `Link` and representation models as HAL. |
+| `Jackson2HalFormsModule` | Handles elements of HAL-FORMS documents, including templates and property metadata. |
+| `Jackson2CollectionJsonModule` | Supports Collection+JSON representations. |
+| `Jackson2UberModule` | Supports the UBER format. |
 
-Với HAL, module đăng ký serializer/deserializer và mix-in cần thiết để representation model được chuyển thành JSON hypermedia. HAL module cũng có `HalHandlerInstantiator` để tạo các handler đặc thù như serializer và deserializer có phụ thuộc vào relation provider, CURIE provider, message resolver và cấu hình HAL.
+For HAL, the module registers the necessary serializers/deserializers and mix-ins so representation models are converted into hypermedia JSON. The HAL module also has `HalHandlerInstantiator` to create specialized handlers such as serializers and deserializers that depend on relation providers, CURIE providers, message resolvers, and HAL configuration.
 
-## Phân biệt module của HAL và module của ứng dụng
+## Distinguishing the HAL module from application modules
 
-Một ứng dụng có thể dùng đồng thời module Spring HATEOAS và module do chính ứng dụng viết:
+An application can use both Spring HATEOAS modules and application-authored modules at the same time:
 
-| Module | Phạm vi | Ví dụ |
+| Module | Scope | Example |
 | --- | --- | --- |
-| Module hypermedia của Spring HATEOAS | Cấu trúc link, embedded resource và representation model theo media type. | `Jackson2HalModule` |
-| Module của ứng dụng | Cách serialize kiểu domain hoặc DTO riêng. | `OrderJacksonModule` |
+| Spring HATEOAS hypermedia module | Link structure, embedded resources, and representation models per media type. | `Jackson2HalModule` |
+| Application module | Serialization of custom domain types or DTOs. | `OrderJacksonModule` |
 
-Module ứng dụng nên tập trung vào kiểu dữ liệu do ứng dụng sở hữu. Tránh đăng ký serializer mới cho `Link`, `EntityModel` hoặc `RepresentationModel` nếu mục tiêu chỉ là đổi cách hiển thị một trường DTO. Việc ghi đè serializer hypermedia có thể làm mất `_links`, `_embedded`, CURIE hoặc các quy tắc mà Spring HATEOAS đã cung cấp.
+Application modules should focus on data types owned by the application. Avoid registering new serializers for `Link`, `EntityModel`, or `RepresentationModel` if the goal is only to change how a DTO field is displayed. Overriding hypermedia serializers can lose `_links`, `_embedded`, CURIEs, or rules provided by Spring HATEOAS.
 
-## Cấu hình Spring HATEOAS trong ứng dụng Spring Boot
+## Configuring Spring HATEOAS in a Spring Boot application
 
-Với ứng dụng Spring Boot MVC, starter HATEOAS thường là cách đơn giản nhất để có cấu hình hypermedia và mapper phù hợp:
+For a Spring Boot MVC application, the HATEOAS starter is usually the simplest way to get appropriate hypermedia configuration and mapper setup:
 
 ```kotlin
 dependencies {
@@ -101,9 +101,9 @@ dependencies {
 }
 ```
 
-Spring Boot auto-configure các thành phần Spring HATEOAS và mapper để serialize response theo định dạng hypermedia. Khi dùng auto-configuration, thường không cần tự tạo một `ObjectMapper` mới chỉ để đăng ký HAL module.
+Spring Boot auto-configures Spring HATEOAS components and the mapper to serialize responses in hypermedia format. When using auto-configuration, you usually do not need to create a new `ObjectMapper` just to register the HAL module.
 
-Trong ứng dụng cần bật cấu hình hypermedia tường minh, có thể dùng `@EnableHypermediaSupport`:
+In an application where hypermedia configuration needs to be enabled explicitly, `@EnableHypermediaSupport` can be used:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -116,15 +116,15 @@ class HypermediaConfiguration {
 }
 ```
 
-Annotation này đăng ký các Jackson module cần thiết để render `EntityModel` và `CollectionModel` theo định dạng hypermedia đã chọn, đồng thời có thể đăng ký các thành phần hỗ trợ phía client như `LinkDiscoverer` nếu dependency tương ứng có mặt.
+This annotation registers the Jackson modules needed to render `EntityModel` and `CollectionModel` in the chosen hypermedia format, and can also register client-side support components such as `LinkDiscoverer` if the corresponding dependencies are present.
 
-Spring Boot đã có auto-configuration cho phần lớn ứng dụng; chỉ bật `@EnableHypermediaSupport` khi cần kiểm soát cấu hình hypermedia tường minh. Tránh tạo hai bộ cấu hình độc lập rồi không rõ converter đang dùng mapper nào. Ở các phiên bản Spring Boot mới, việc tự bật annotation cũng có thể làm thay đổi cách Boot áp dụng tùy chỉnh mapper, nên cần đọc hướng dẫn đúng phiên bản đang dùng.
+Spring Boot already provides auto-configuration for most applications; only enable `@EnableHypermediaSupport` when explicit control over hypermedia configuration is needed. Avoid creating two independent configuration sets where it becomes unclear which mapper the converter is using. In newer Spring Boot versions, enabling the annotation manually can also change how Boot applies mapper customizations, so consult the documentation for the specific version in use.
 
-Với WebFlux, không kết hợp `spring-boot-starter-hateoas` dành cho MVC với WebFlux. Dùng dependency `spring-hateoas` trực tiếp cùng `spring-boot-starter-webflux`, rồi xác nhận codec hypermedia của stack reactive được cấu hình.
+With WebFlux, do not combine `spring-boot-starter-hateoas` intended for MVC with WebFlux. Use the `spring-hateoas` dependency directly with `spring-boot-starter-webflux`, then verify that the reactive stack's hypermedia codec is configured.
 
-## Đăng ký module tùy chỉnh qua Spring Boot
+## Registering custom modules via Spring Boot
 
-Trong Spring Boot 3.x sử dụng Jackson 2, các bean kiểu `com.fasterxml.jackson.databind.Module` được đăng ký với mapper được auto-configure. Có thể khai báo module ứng dụng thành bean:
+In Spring Boot 3.x using Jackson 2, beans of type `com.fasterxml.jackson.databind.Module` are registered with the auto-configured mapper. An application module can be declared as a bean:
 
 ```java
 import com.fasterxml.jackson.databind.Module;
@@ -141,28 +141,28 @@ class JacksonConfiguration {
 }
 ```
 
-Spring Boot áp dụng module bean vào mapper được xây từ cấu hình auto-configured. Vì vậy, module `OrderJacksonModule` có thể tùy chỉnh `OrderStatus` trong khi Spring HATEOAS vẫn dùng module HAL để serialize các link và representation model.
+Spring Boot applies module beans to the mapper built from auto-configuration. Therefore, `OrderJacksonModule` can customize `OrderStatus` while Spring HATEOAS continues using the HAL module to serialize links and representation models.
 
-Nếu không dùng Spring Boot, đăng ký module vào chính `ObjectMapper` mà message converter sử dụng:
+If not using Spring Boot, register the module on the exact `ObjectMapper` used by the message converter:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(new OrderJacksonModule());
 ```
 
-Đoạn code này chỉ minh họa cách đăng ký một module Jackson thông thường. Với mapper độc lập dùng để serialize HAL, cần cấu hình đầy đủ các thành phần HAL mà phiên bản Spring HATEOAS yêu cầu, bao gồm module và handler instantiator phù hợp. Chỉ gọi `registerModule(new OrderJacksonModule())` không tự biến mapper thành HAL mapper.
+This snippet only illustrates how to register a regular Jackson module. For a standalone mapper used to serialize HAL, you need to configure all HAL components required by the Spring HATEOAS version, including the appropriate module and handler instantiator. Calling `registerModule(new OrderJacksonModule())` alone does not turn a mapper into a HAL mapper.
 
-## Không thay thế mapper mặc định một cách tùy tiện
+## Do not replace the default mapper arbitrarily
 
-Tạo `new ObjectMapper()` trong một bean rồi dùng mapper đó để serialize response có thể bỏ qua các module, naming strategy, date/time support, mix-in và các tùy chỉnh mà Spring Boot hoặc Spring HATEOAS đã đăng ký.
+Creating `new ObjectMapper()` in a bean and using that mapper to serialize responses can bypass modules, naming strategies, date/time support, mix-ins, and customizations registered by Spring Boot or Spring HATEOAS.
 
-Nếu cần một mapper riêng cho một tác vụ độc lập, hãy giới hạn phạm vi sử dụng của nó. Nếu muốn thay mapper HTTP mặc định, phải cấu hình đầy đủ module và converter/codec liên quan, rồi kiểm thử response qua HTTP. Đừng chỉ kiểm tra một mapper phụ trong unit test trong khi ứng dụng thực tế dùng mapper khác.
+If a separate mapper is needed for an isolated task, limit its scope of use. If you want to replace the default HTTP mapper, you must configure all required modules and related converters/codecs, then test the response over HTTP. Do not only test a secondary mapper in a unit test while the actual application uses a different mapper.
 
-## Tùy chỉnh media type bằng HypermediaMappingInformation
+## Customizing media types with HypermediaMappingInformation
 
-Nếu ứng dụng cần tạo một media type hypermedia riêng, Spring HATEOAS cung cấp SPI `HypermediaMappingInformation`. Cấu hình triển khai interface này công bố media type được hỗ trợ và cung cấp Jackson module để chuyển representation model sang cấu trúc tương ứng.
+If the application needs to create a custom hypermedia media type, Spring HATEOAS provides the `HypermediaMappingInformation` SPI. A configuration implementing this interface advertises supported media types and provides a Jackson module to convert representation models into the corresponding structure.
 
-Ví dụ khung cấu hình trong Spring HATEOAS 2.x với Jackson 2:
+Skeleton configuration example in Spring HATEOAS 2.x with Jackson 2:
 
 ```java
 import java.util.List;
@@ -194,29 +194,29 @@ class AcmeMediaTypeConfiguration implements HypermediaMappingInformation {
 }
 ```
 
-`AcmeJacksonModule` và `AcmeLinkDiscoverer` là thành phần do ứng dụng hoặc thư viện media type tự triển khai. Module thường cần serializer/deserializer cho các kiểu representation model như `RepresentationModel`, `EntityModel`, `CollectionModel` và `PagedModel`. `LinkDiscoverer` cho phép client tìm link theo relation trong representation của media type mới.
+`AcmeJacksonModule` and `AcmeLinkDiscoverer` are components implemented by the application or media type library. The module usually needs serializers/deserializers for representation model types such as `RepresentationModel`, `EntityModel`, `CollectionModel`, and `PagedModel`. `LinkDiscoverer` allows clients to locate links by relation in the new media type's representation.
 
-Nếu chỉ cần trả HAL, không cần viết SPI này; hãy dùng module HAL có sẵn. SPI phù hợp khi thực sự định nghĩa một media type khác với quy tắc serialize, cấu trúc link và cách client khám phá link riêng.
+If you only need to return HAL, there is no need to write this SPI; use the built-in HAL module. The SPI is appropriate when truly defining a different media type with its own serialization rules, link structure, and client link discovery mechanism.
 
-`getJacksonModule()` là lựa chọn gọn khi chỉ cần đăng ký module. Nếu cần cấu hình sâu hơn trên mapper, chẳng hạn cài đặt `HandlerInstantiator`, có thể override `configureObjectMapper(...)`. Chỉ dùng cách nâng cao khi module thực sự cần các thành phần đó.
+`getJacksonModule()` is a concise choice when only module registration is needed. If deeper configuration on the mapper is required, such as installing a `HandlerInstantiator`, `configureObjectMapper(...)` can be overridden. Only use the advanced approach when the module truly needs those components.
 
-## Kiểm soát thứ tự và xung đột module
+## Controlling module order and conflicts
 
-Một mapper có thể nhận nhiều module. Khi nhiều module cùng đăng ký serializer, deserializer hoặc mix-in cho một kiểu, kết quả có thể phụ thuộc thứ tự đăng ký và cách Jackson áp dụng cấu hình.
+A mapper can receive multiple modules. When multiple modules register serializers, deserializers, or mix-ins for the same type, the outcome can depend on registration order and how Jackson applies configurations.
 
-Một số nguyên tắc:
+Some guidelines:
 
-- Đặt tên module có ý nghĩa để log và debug dễ hơn.
-- Không đăng ký lặp cùng một module ở nhiều nơi nếu không có chủ đích.
-- Không để module ứng dụng ghi đè serializer của kiểu hypermedia.
-- Kiểm tra thứ tự khi nhiều module cùng xử lý một kiểu.
-- Sau khi thay đổi module, test mapper thực tế và response HTTP.
+- Give modules meaningful names to make logging and debugging easier.
+- Do not register the same module repeatedly in multiple places unless intentional.
+- Do not let application modules override serializers of hypermedia types.
+- Check ordering when multiple modules process the same type.
+- After changing modules, test both the actual mapper and the HTTP response.
 
-Jackson có thể bỏ qua một số lần đăng ký trùng dựa trên registration ID, nhưng không nên dựa vào hành vi đó để giải quyết cấu hình module chồng chéo. Cần xác định module nào chịu trách nhiệm cho mỗi kiểu dữ liệu.
+Jackson may skip some duplicate registrations based on registration ID, but you should not rely on that behavior to resolve overlapping module configurations. Determine clearly which module is responsible for each data type.
 
-## Kiểm thử serialization trực tiếp
+## Testing serialization directly
 
-Một unit test có thể dùng mapper được Spring cấu hình để xác nhận `EntityModel` trở thành HAL JSON. Ví dụ trong ứng dụng Spring Boot 3.x và Spring HATEOAS 2.x:
+A unit test can use the Spring-configured mapper to verify that `EntityModel` becomes HAL JSON. Example in a Spring Boot 3.x and Spring HATEOAS 2.x application:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -252,11 +252,11 @@ class HalJacksonModuleTest {
 }
 ```
 
-`OrderDto` là DTO của ứng dụng. Test này xác nhận mapper được inject từ Spring context có thể serialize model theo HAL. Nếu test dùng mapper tự tạo bằng `new ObjectMapper()`, nó có thể không phản ánh cấu hình mapper mà HTTP converter đang sử dụng.
+`OrderDto` is an application DTO. This test confirms that the mapper injected from the Spring context can serialize the model as HAL. If a test uses a manually created mapper via `new ObjectMapper()`, it may not reflect the mapper configuration used by the HTTP converter.
 
-## Kiểm thử qua HTTP converter
+## Testing via HTTP converter
 
-Unit test mapper giúp khoanh vùng lỗi serializer. Tuy nhiên, một integration test qua MockMvc còn kiểm tra cả controller mapping, content negotiation và message converter:
+Mapper unit tests help isolate serializer errors. However, an integration test via MockMvc also verifies controller mapping, content negotiation, and the message converter:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -289,47 +289,47 @@ class OrderHalResponseTest {
 }
 ```
 
-Fixture cần có đơn hàng `o-42`. Nếu mapper serialize đúng trong unit test nhưng response HTTP không có `_links`, hãy kiểm tra converter được chọn, `produces`, `Accept` và mapper thực tế mà converter dùng.
+The fixture needs order `o-42`. If the mapper serializes correctly in a unit test but the HTTP response lacks `_links`, check the selected converter, `produces`, `Accept`, and the actual mapper used by the converter.
 
-## Jackson 2 và Jackson 3: kiểm tra tên module theo phiên bản
+## Jackson 2 and Jackson 3: checking module names by version
 
-Tên lớp và package thay đổi khi hệ sinh thái chuyển từ Jackson 2 sang Jackson 3. Không sao chép import từ tài liệu của major version khác mà không kiểm tra dependency của dự án.
+Class and package names changed when the ecosystem moved from Jackson 2 to Jackson 3. Do not copy imports from documentation of another major version without checking the project's dependencies.
 
-| Hệ sinh thái | Module HAL | Module HAL-FORMS | Package Jackson |
+| Ecosystem | HAL Module | HAL-FORMS Module | Jackson Package |
 | --- | --- | --- | --- |
-| Spring HATEOAS 2.x với Jackson 2 | `Jackson2HalModule` | `Jackson2HalFormsModule` | `com.fasterxml.jackson.databind` |
-| Spring HATEOAS 3.x với Jackson 3 | `HalJacksonModule` | `HalFormsJacksonModule` | `tools.jackson.databind` |
+| Spring HATEOAS 2.x with Jackson 2 | `Jackson2HalModule` | `Jackson2HalFormsModule` | `com.fasterxml.jackson.databind` |
+| Spring HATEOAS 3.x with Jackson 3 | `HalJacksonModule` | `HalFormsJacksonModule` | `tools.jackson.databind` |
 
-Spring Boot 3.x chủ yếu dùng Jackson 2 và `ObjectMapper`; Spring Boot 4.x ưu tiên Jackson 3 và `JsonMapper`. Khi nâng cấp, cần kiểm tra đồng thời Spring Boot, Spring HATEOAS, Jackson và các module tùy chỉnh. Một module biên dịch với Jackson 2 không thể đăng ký trực tiếp vào mapper Jackson 3 vì đây là hai API/package khác nhau.
+Spring Boot 3.x primarily uses Jackson 2 and `ObjectMapper`; Spring Boot 4.x favors Jackson 3 and `JsonMapper`. When upgrading, inspect Spring Boot, Spring HATEOAS, Jackson, and custom modules together. A module compiled against Jackson 2 cannot be registered directly on a Jackson 3 mapper because they are two different APIs/packages.
 
-Spring Boot 4.x cung cấp `JsonMapperBuilderCustomizer` và `JacksonModule` cho Jackson 3; các component serializer có thể được đăng ký bằng `@JacksonComponent`. Không trộn `com.fasterxml.jackson.*` với `tools.jackson.*` trong cùng một module chỉ để làm cho code tương thích nhiều phiên bản.
+Spring Boot 4.x provides `JsonMapperBuilderCustomizer` and `JacksonModule` for Jackson 3; serializer components can be registered with `@JacksonComponent`. Do not mix `com.fasterxml.jackson.*` with `tools.jackson.*` in the same module just to make code compatible across multiple versions.
 
-## Lỗi thường gặp
+## Common mistakes
 
-| Vấn đề | Hệ quả | Cách xử lý |
+| Issue | Consequence | Resolution |
 | --- | --- | --- |
-| Tự tạo `ObjectMapper` không có module HAL | `EntityModel` không được serialize theo cấu trúc HAL. | Dùng mapper do Spring cấu hình hoặc đăng ký đầy đủ cấu hình hypermedia. |
-| Nghĩ Jackson module tự chọn HTTP media type | Body và `Content-Type` có thể không khớp. | Cấu hình converter và `produces` riêng cho media type. |
-| Đăng ký serializer ứng dụng cho `EntityModel` | Có thể làm mất `_links` hoặc `_embedded`. | Chỉ tùy chỉnh kiểu domain/DTO mà ứng dụng sở hữu. |
-| Ghi đè mapper mặc định mà quên module khác | Mất hỗ trợ date/time, HAL hoặc cấu hình chung. | Tùy chỉnh mapper hiện có hoặc đăng ký builder customizer/module bean. |
-| Đăng ký cùng module ở nhiều nơi | Cấu hình khó theo dõi và có thể xung đột. | Chọn một nơi quản lý module và test mapper cuối cùng. |
-| Dùng import Jackson 2 trong dự án Jackson 3 | Không biên dịch hoặc module không tương thích. | Kiểm tra major version và dùng tên lớp/package đúng phiên bản. |
-| Chỉ test mapper phụ | Test pass nhưng HTTP response sai. | Bổ sung MockMvc/WebTestClient test với converter thực tế. |
+| Creating `ObjectMapper` manually without the HAL module | `EntityModel` is not serialized in HAL structure. | Use the Spring-configured mapper or register the full hypermedia configuration. |
+| Assuming the Jackson module selects the HTTP media type | Body and `Content-Type` may mismatch. | Configure converters and `produces` specifically for the media type. |
+| Registering an application serializer for `EntityModel` | May lose `_links` or `_embedded`. | Only customize domain/DTO types owned by the application. |
+| Overriding the default mapper while forgetting other modules | Loses date/time support, HAL, or general configuration. | Customize the existing mapper or register builder customizers/module beans. |
+| Registering the same module in multiple places | Configuration is hard to track and may conflict. | Choose one place to manage the module and test the final mapper. |
+| Using Jackson 2 imports in a Jackson 3 project | Does not compile or modules are incompatible. | Check the major version and use version-appropriate class/package names. |
+| Only testing a secondary mapper | Tests pass while HTTP responses are wrong. | Add MockMvc/WebTestClient tests with the actual converter. |
 
-## Nguyên tắc thiết kế
+## Design principles
 
-- Xem Jackson module là cơ chế mở rộng mapper, không phải message converter hoặc media type.
-- Dùng module HAL/HAL-FORMS có sẵn để serialize representation model theo định dạng tương ứng.
-- Để Spring Boot hoặc `@EnableHypermediaSupport` quản lý module hypermedia khi có thể.
-- Đăng ký module tùy chỉnh cho kiểu dữ liệu của ứng dụng, tránh ghi đè serializer hypermedia.
-- Dùng `HypermediaMappingInformation` khi triển khai một media type hypermedia mới.
-- Không thay mapper mặc định nếu chưa tái tạo đầy đủ module và cấu hình cần thiết.
-- Phân biệt API Jackson 2 và Jackson 3 khi chọn import và tên module.
-- Kiểm thử cả JSON serialization trực tiếp lẫn response qua HTTP converter.
+- Treat a Jackson module as a mapper extension mechanism, not a message converter or media type.
+- Use built-in HAL/HAL-FORMS modules to serialize representation models into their respective formats.
+- Let Spring Boot or `@EnableHypermediaSupport` manage hypermedia modules whenever possible.
+- Register custom modules for application data types; avoid overriding hypermedia serializers.
+- Use `HypermediaMappingInformation` when implementing a new hypermedia media type.
+- Do not replace the default mapper unless all necessary modules and configurations are reproduced.
+- Distinguish Jackson 2 and Jackson 3 APIs when choosing imports and module names.
+- Test both direct JSON serialization and responses through the HTTP converter.
 
-Jackson module là lớp mở rộng giúp Jackson hiểu cách chuyển đổi các kiểu dữ liệu đặc thù. Trong Spring HATEOAS, module hypermedia biến representation model thành cấu trúc HAL hoặc HAL-FORMS mà client có thể điều hướng. Khi module được đăng ký đúng vào mapper mà ứng dụng thực sự sử dụng, dữ liệu, link và media type sẽ được serialize nhất quán theo hợp đồng API.
+A Jackson module is an extension layer that helps Jackson understand how to convert specialized data types. In Spring HATEOAS, hypermedia modules transform representation models into HAL or HAL-FORMS structures that clients can navigate. When modules are properly registered on the mapper the application actually uses, data, links, and media types are serialized consistently with the API contract.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference — Registering a custom media type](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.custom)
 - [Spring HATEOAS 2.5 API — Jackson2HalModule](https://docs.spring.io/spring-hateoas/docs/2.5.x/api/org/springframework/hateoas/mediatype/hal/Jackson2HalModule.html)

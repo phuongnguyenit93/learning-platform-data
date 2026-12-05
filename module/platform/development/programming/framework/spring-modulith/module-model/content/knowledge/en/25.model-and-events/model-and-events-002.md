@@ -1,36 +1,36 @@
-# Module phát event và module khác lắng nghe
+# One Module Publishes an Event and Another Module Listens
 
-Application event cho phép một module công bố sự kiện nghiệp vụ để module khác phản ứng mà module phát không cần biết listener cụ thể nào đang tồn tại. Trong Spring Modulith, event còn là một hợp đồng giữa các application module: module nhận cần truy cập kiểu event được module phát công khai, còn module phát chỉ cần công bố sự kiện sau khi nghiệp vụ của nó đạt trạng thái tương ứng.
+Application events allow one module to announce a domain occurrence for other modules to react to without the publishing module needing to know which specific listeners exist. In Spring Modulith, an event is also a contract between application modules: the receiving module needs access to the event type exposed by the publishing module, while the publishing module simply emits the event once its business operation reaches the corresponding state.
 
-Ví dụ, module `orders` phát `OrderPlaced` sau khi ghi nhận đơn hàng. Module `inventory` lắng nghe sự kiện để giữ hàng. Quan hệ phụ thuộc tĩnh được tạo bởi module `inventory` tham chiếu kiểu event của `orders`, trong khi luồng sự kiện runtime đi từ `orders` đến listener của `inventory`. Phân biệt hai hướng này là điều quan trọng khi đọc dependency graph.
+For example, the `orders` module publishes `OrderPlaced` after recording an order. The `inventory` module listens to the event to reserve stock. The static dependency is formed by `inventory` referencing the event type from `orders`, whereas the runtime event flow goes from `orders` to the listener in `inventory`. Distinguishing between these two directions is essential when reading the dependency graph.
 
-## 1. Vai trò của publisher và listener
+## 1. Roles of Publisher and Listener
 
-Một luồng event giữa hai module có ba thành phần:
+An event flow between two modules has three components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Event contract | Kiểu dữ liệu công khai mô tả sự kiện nghiệp vụ đã xảy ra |
-| Publisher module | Phát event sau khi thực hiện thay đổi nghiệp vụ của mình |
-| Listener module | Đăng ký xử lý event và thực hiện phần nghiệp vụ thuộc trách nhiệm của nó |
+| Event contract | Public data type describing the business event that occurred |
+| Publisher module | Publishes the event after performing its own business state change |
+| Listener module | Registers to handle the event and executes the business logic within its responsibility |
 
-Publisher không gọi trực tiếp service của listener. Nó phát event qua `ApplicationEventPublisher`, một abstraction của Spring. Spring tìm listener phù hợp và chuyển event tới các phương thức đã đăng ký.
+The publisher does not directly invoke the listener's service. It publishes the event through `ApplicationEventPublisher`, a Spring abstraction. Spring finds matching listeners and delivers the event to the registered methods.
 
 ```text
-Mô hình phụ thuộc tĩnh:
-inventory ───── phụ thuộc kiểu OrderPlaced ─────> orders
+Static dependency model:
+inventory ───── depends on type OrderPlaced ─────> orders
 
-Luồng event runtime:
-orders ───── publish OrderPlaced ─────> inventory listener
+Runtime event flow:
+orders ───── publishes OrderPlaced ─────> inventory listener
 ```
 
-Mũi tên thứ nhất mô tả module nào cần biết hợp đồng của module nào. Mũi tên thứ hai mô tả nơi phát và nơi nhận event khi ứng dụng chạy. Module `orders` không cần import `InventoryOnOrderPlaced` hay biết module `inventory` đang lắng nghe.
+The first arrow describes which module needs to know which module's contract. The second arrow describes where the event is emitted and where it is received at runtime. The `orders` module does not need to import `InventoryOnOrderPlaced` or know that `inventory` is listening.
 
-## 2. Đặt event contract ở API công khai của module phát
+## 2. Place the Event Contract in the Publisher's Public API
 
-Event được module khác sử dụng phải nằm trong phần API được công khai của module phát. Có thể đặt event trong package gốc của module hoặc tạo named interface riêng cho event.
+Events used by other modules must reside in the exposed API of the publishing module. You can place the event in the module's root package or create a dedicated named interface for events.
 
-Với ứng dụng bán hàng, cấu trúc package có thể là:
+For an e-commerce application, the package structure might look like:
 
 ```text
 com.acme.shop
@@ -47,14 +47,14 @@ com.acme.shop
     └── InventoryOnOrderPlaced.java
 ```
 
-Đánh dấu package event là named interface của module `orders`:
+Mark the event package as a named interface of the `orders` module:
 
 ```java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.orders.events;
 ```
 
-Sau đó định nghĩa event contract dưới dạng kiểu bất biến:
+Then define the event contract as an immutable type:
 
 ```java
 // OrderPlaced.java
@@ -86,13 +86,13 @@ public record PlacedOrderLine(
 }
 ```
 
-`OrderPlaced` là một sự kiện nghiệp vụ ở thì quá khứ: đơn hàng đã được ghi nhận. Payload chỉ mang thông tin mà listener cần để thực hiện trách nhiệm của nó. `PlacedOrderLine` cũng là một phần của hợp đồng event, vì vậy nó được đặt trong cùng package API.
+`OrderPlaced` is a business event in the past tense: an order has been placed. The payload carries only the information the listener needs to fulfill its responsibility. `PlacedOrderLine` is also part of the event contract, so it resides in the same API package.
 
-Không nên truyền trực tiếp JPA entity hoặc object nội bộ của module phát. Event contract cần ổn định, bất biến và đủ rõ để listener không phải truy cập repository hay trạng thái nội bộ của publisher. Nếu payload có collection, dùng collection bất biến hoặc sao chép dữ liệu đầu vào khi tạo event để tránh thay đổi sau khi phát.
+Avoid directly passing JPA entities or internal objects of the publishing module. The event contract should be stable, immutable, and clear enough that listeners do not have to access the publisher's repository or internal state. If the payload contains collections, use immutable collections or copy the input data when constructing the event to prevent mutation after publication.
 
-## 3. Giới hạn module listener vào named interface
+## 3. Restrict the Listener Module to the Named Interface
 
-Module `inventory` cần sử dụng event contract của `orders`. Có thể khai báo allowlist trên package gốc của `inventory`:
+The `inventory` module needs to use the event contract of `orders`. You can declare an allowlist on the root package of `inventory`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -101,13 +101,13 @@ Module `inventory` cần sử dụng event contract của `orders`. Có thể kh
 package com.acme.shop.inventory;
 ```
 
-`orders::events` cho phép module `inventory` phụ thuộc named interface `events` của module `orders`. Module listener không cần quyền truy cập `orders.internal` hoặc các implementation khác.
+`orders::events` allows the `inventory` module to depend on the `events` named interface of `orders`. The listener module does not need access to `orders.internal` or other implementation types.
 
-Nếu không dùng `allowedDependencies`, Spring Modulith vẫn phát hiện quan hệ phụ thuộc qua kiểu event được tham chiếu. Khi muốn giới hạn rõ hợp đồng mà module tiêu thụ được phép sử dụng, khai báo named interface và allowlist giúp ý định kiến trúc dễ đọc, dễ kiểm chứng hơn.
+Even without `allowedDependencies`, Spring Modulith still detects the dependency through the referenced event type. When you want to explicitly restrict which contracts a consuming module is allowed to use, declaring a named interface and an allowlist makes architectural intent easier to read and verify.
 
-## 4. Publisher phát event bằng ApplicationEventPublisher
+## 4. Publisher Emits Events Using ApplicationEventPublisher
 
-Publisher thực hiện nghiệp vụ của mình rồi phát event. Ví dụ sau tạo đơn hàng trong một transaction và công bố `OrderPlaced` sau khi đã lưu dữ liệu:
+The publisher executes its business logic and then emits the event. The following example creates an order within a transaction and publishes `OrderPlaced` after persisting the data:
 
 ```java
 package com.acme.shop.orders;
@@ -153,13 +153,13 @@ class OrderManagement {
 }
 ```
 
-`ApplicationEventPublisher.publishEvent(...)` gửi event vào Spring application event infrastructure. Publisher chỉ biết kiểu event và abstraction phát event; nó không tham chiếu listener hoặc service của `inventory`.
+`ApplicationEventPublisher.publishEvent(...)` sends the event into the Spring application event infrastructure. The publisher knows only the event type and the event-publishing abstraction; it does not reference listeners or services in `inventory`.
 
-Trong ví dụ, `@Transactional` đặt transaction bao quanh thao tác lưu đơn hàng và phát event. Điều này quan trọng khi listener sử dụng cơ chế transactional event listener: listener chỉ được kích hoạt sau khi transaction publisher commit thành công. Nếu transaction rollback, listener mặc định không xử lý event đó.
+In the example, `@Transactional` wraps both saving the order and publishing the event in a transaction. This matters when listeners use the transactional event listener mechanism: listeners are triggered only after the publisher's transaction commits successfully. If the transaction rolls back, listeners do not process that event by default.
 
-## 5. Listener xử lý event bằng @ApplicationModuleListener
+## 5. Listener Processes Events with @ApplicationModuleListener
 
-Trong module `inventory`, tạo một component lắng nghe event:
+In the `inventory` module, create a component that listens for the event:
 
 ```java
 package com.acme.shop.inventory;
@@ -188,64 +188,64 @@ class InventoryOnOrderPlaced {
 }
 ```
 
-`@ApplicationModuleListener` là annotation tiện ích của Spring Modulith dành cho listener giữa các module. Annotation này kết hợp xử lý bất đồng bộ với transactional event listener và transaction riêng cho phần xử lý listener. Về bản chất, nó kết hợp các hành vi tương ứng với `@Async`, `@Transactional(propagation = REQUIRES_NEW)` và `@TransactionalEventListener`.
+`@ApplicationModuleListener` is Spring Modulith's convenience annotation for cross-module listeners. This annotation combines asynchronous processing with a transactional event listener and a dedicated transaction for listener execution. In essence, it combines behaviors corresponding to `@Async`, `@Transactional(propagation = REQUIRES_NEW)`, and `@TransactionalEventListener`.
 
-Với cấu hình mặc định:
+With the default configuration:
 
-- Listener được gọi sau khi transaction của publisher commit.
-- Việc xử lý listener được thực hiện bất đồng bộ thông qua cơ chế task executor của Spring.
-- Listener chạy trong transaction riêng với propagation `REQUIRES_NEW`.
-- Nếu transaction publisher rollback, transactional listener không được gọi.
+- The listener is invoked after the publisher's transaction commits.
+- Listener execution runs asynchronously via Spring's task executor mechanism.
+- The listener runs in a separate transaction with `REQUIRES_NEW` propagation.
+- If the publisher's transaction rolls back, the transactional listener is not called.
 
-Điều này giúp publisher hoàn tất transaction nghiệp vụ của mình mà không phải chờ toàn bộ công việc của listener hoàn tất. Đổi lại, lỗi xảy ra trong listener không thể làm rollback transaction đã commit của publisher.
+This allows the publisher to complete its business transaction without waiting for all listener work to finish. In exchange, an error occurring inside the listener cannot roll back the publisher's already-committed transaction.
 
-## 6. Phân biệt @EventListener và @ApplicationModuleListener
+## 6. Distinguishing @EventListener and @ApplicationModuleListener
 
-Spring cung cấp `@EventListener` và `@TransactionalEventListener`; Spring Modulith bổ sung `@ApplicationModuleListener` để thể hiện rõ ý định tích hợp giữa application module.
+Spring provides `@EventListener` and `@TransactionalEventListener`; Spring Modulith adds `@ApplicationModuleListener` to express integration between application modules clearly.
 
-| Annotation | Đặc điểm chính | Khi phù hợp |
+| Annotation | Key Characteristics | When Appropriate |
 |---|---|---|
-| `@EventListener` | Xử lý event theo cơ chế listener thông thường; mặc định gọi đồng bộ khi event được phát | Phản ứng nội bộ đơn giản, không cần ràng buộc theo transaction commit |
-| `@TransactionalEventListener` | Gắn thời điểm xử lý với transaction phase, mặc định là `AFTER_COMMIT` | Cần kiểm soát rõ listener chạy trước hay sau commit |
-| `@ApplicationModuleListener` | Listener bất đồng bộ, transactional, dùng transaction riêng và phù hợp cho tích hợp module | Module nhận xử lý event được công bố bởi module khác |
+| `@EventListener` | Handles events via standard listener mechanism; invoked synchronously by default when the event is published | Simple internal reactions without needing binding to transaction commit |
+| `@TransactionalEventListener` | Binds execution timing to a transaction phase, `AFTER_COMMIT` by default | Need explicit control over whether the listener runs before or after commit |
+| `@ApplicationModuleListener` | Asynchronous, transactional listener using a separate transaction and tailored for module integration | Receiving module processing an event published by another module |
 
-Không nên chọn annotation chỉ vì tên ngắn hơn. Hãy xác định listener cần chạy đồng bộ hay bất đồng bộ, có cần transaction hay không, và có cần bảo đảm chỉ xử lý sau khi publisher commit hay không.
+Do not choose an annotation merely because its name is shorter. Determine whether the listener needs to run synchronously or asynchronously, whether it needs a transaction, and whether it must execute only after the publisher commits.
 
-## 7. Event Publication Registry theo dõi việc xử lý
+## 7. Event Publication Registry Tracks Processing
 
-Khi dùng transactional event listener, Spring Modulith có thể theo dõi publication thông qua Event Publication Registry. Registry ghi nhận event publication cần được giao tới từng listener transactional, sau đó cập nhật trạng thái khi listener xử lý thành công.
+When using transactional event listeners, Spring Modulith can track publications via the Event Publication Registry. The registry records event publications to be delivered to each transactional listener, then updates their status once the listener processes them successfully.
 
-Vòng đời khái quát:
+High-level lifecycle:
 
 ```text
-Publisher transaction bắt đầu
+Publisher transaction begins
         │
         ▼
-Ghi dữ liệu nghiệp vụ + publish event
+Write business data + publish event
         │
         ▼
-Ghi nhận event publication cho listener
+Record event publication for listener
         │
         ▼
-Publisher transaction commit
+Publisher transaction commits
         │
         ▼
-Listener được kích hoạt
+Listener is triggered
         │
-        ├── Xử lý thành công ──> Publication được đánh dấu hoàn tất
+        ├── Processing succeeds ──> Publication is marked completed
         │
-        └── Xử lý thất bại ───> Publication còn chưa hoàn tất
+        └── Processing fails ────> Publication remains incomplete
 ```
 
-Publication registry giúp nhận biết listener nào đã xử lý và listener nào còn publication chưa hoàn tất. Khi cấu hình một implementation lưu trữ bền vững phù hợp (chẳng hạn JDBC, JPA hoặc MongoDB), thông tin publication có thể tồn tại qua lần khởi động lại ứng dụng. Điều này tạo nền tảng để quan sát và resubmit các publication còn dang dở theo cơ chế Spring Modulith cung cấp.
+The publication registry helps identify which listeners have finished processing and which listeners still have incomplete publications. When configured with an appropriate durable storage implementation (such as JDBC, JPA, or MongoDB), publication records can survive application restarts. This provides the foundation for observing and resubmitting incomplete publications through mechanisms offered by Spring Modulith.
 
-Registry không biến listener thành exactly-once processing. Một listener có thể được thực thi lại trong quá trình phục hồi hoặc khi publication được resubmit. Vì vậy, handler nên được thiết kế idempotent: xử lý lặp lại cùng một `orderId` không tạo ra kết quả sai hoặc giữ hàng hai lần.
+The registry does not turn a listener into strictly exactly-once processing. A listener may be executed again during recovery or when a publication is resubmitted. Therefore, handlers should be designed to be idempotent: repeatedly processing the same `orderId` must not produce incorrect results or reserve stock twice.
 
-## 8. Xử lý lỗi và thiết kế listener idempotent
+## 8. Handling Errors and Designing Idempotent Listeners
 
-Giả sử listener giữ hàng cho một đơn. Nếu xử lý thành công nhưng ứng dụng dừng trước khi publication được đánh dấu hoàn tất, publication có thể được xem là chưa hoàn tất và được xử lý lại. Hoặc một lần resubmit có thể gọi handler lần nữa sau khi lỗi hạ tầng được khắc phục.
+Suppose a listener reserves stock for an order. If processing succeeds but the application stops before the publication is marked completed, the publication may be treated as incomplete and reprocessed. Or a resubmission may invoke the handler again after an infrastructure issue is resolved.
 
-Một cách thiết kế là dùng `orderId` làm khóa nghiệp vụ để tránh giữ hàng lặp:
+One design approach is to use `orderId` as a business key to avoid duplicate reservations:
 
 ```java
 @Service
@@ -260,32 +260,32 @@ class InventoryManagement {
         }
 
         reservations.save(Reservation.create(orderId, productId, quantity));
-        // Cập nhật lượng tồn kho trong cùng transaction.
+        // Update inventory levels within the same transaction.
     }
 }
 ```
 
-Ví dụ này minh họa ý tưởng; repository và cơ chế chống trùng cần được triển khai phù hợp với database thực tế. Nếu có nhiều worker xử lý đồng thời, nên dùng unique constraint hoặc thao tác ghi có tính nguyên tử thay vì chỉ dựa vào bước kiểm tra trước khi insert.
+This example illustrates the idea; repositories and deduplication mechanisms must be implemented appropriately for the actual database. If multiple workers process concurrently, use a unique constraint or an atomic write operation rather than relying solely on a pre-insert existence check.
 
-Khi listener thất bại, cần quan sát exception và publication chưa hoàn tất. Tùy persistence implementation và cách vận hành, nhóm có thể dùng API hoặc Actuator support của Spring Modulith để xem và resubmit các publication chưa hoàn tất. Không nên tự xóa publication lỗi trước khi hiểu nguyên nhân và xác định chính sách phục hồi.
+When a listener fails, inspect the exception and the incomplete publications. Depending on the persistence implementation and operational setup, teams can use Spring Modulith's APIs or Actuator support to inspect and resubmit incomplete publications. Do not delete failed publications manually before understanding the root cause and defining a recovery policy.
 
-## 9. Chọn dữ liệu event và ranh giới hợp đồng
+## 9. Choosing Event Data and Contract Boundaries
 
-Event là hợp đồng công khai nên cần được thiết kế cẩn thận:
+Events are public contracts and should be designed carefully:
 
-- **Dùng tên thể hiện sự kiện đã xảy ra:** `OrderPlaced`, `PaymentCaptured`, `CustomerRegistered`.
-- **Chỉ đưa dữ liệu cần thiết:** listener nhận đủ thông tin để thực hiện trách nhiệm của mình mà không cần truy cập package nội bộ của publisher.
-- **Ưu tiên type bất biến:** Java record phù hợp với payload dạng dữ liệu.
-- **Tránh truyền entity hoặc repository:** listener không nên nắm vòng đời persistence nội bộ của module phát.
-- **Ổn định hóa hợp đồng:** thay đổi tên field, kiểu dữ liệu hoặc ngữ nghĩa event có thể ảnh hưởng tất cả listener.
-- **Không giả định thứ tự giữa nhiều listener bất đồng bộ:** nếu nghiệp vụ phụ thuộc thứ tự, cần mô hình hóa quan hệ đó rõ ràng hoặc thiết kế một quy trình điều phối.
-- **Thiết kế cho xử lý lặp:** listener nên chịu được việc nhận lại event khi có phục hồi hoặc retry.
+- **Use names representing occurrences that already happened:** `OrderPlaced`, `PaymentCaptured`, `CustomerRegistered`.
+- **Include only necessary data:** listeners receive enough information to carry out their responsibilities without accessing internal packages of the publisher.
+- **Prefer immutable types:** Java records suit data-oriented payloads well.
+- **Avoid passing entities or repositories:** listeners should not hold onto the internal persistence lifecycle of the publishing module.
+- **Keep the contract stable:** changing field names, data types, or event semantics can impact all listeners.
+- **Do not assume ordering across multiple asynchronous listeners:** if business logic depends on ordering, model that relationship explicitly or design an orchestration workflow.
+- **Design for repeated processing:** listeners should tolerate receiving the same event again during recovery or retries.
 
-Nếu event cần được gửi ra message broker hoặc hệ thống bên ngoài, đó là bước externalization riêng. Application event nội bộ không tự động trở thành message Kafka, RabbitMQ hay sự kiện tích hợp qua mạng. Hãy phân biệt event giữa các module trong cùng ứng dụng với integration event được công bố ra ngoài.
+If an event needs to be sent to a message broker or external system, that is a separate externalization step. Internal application events do not automatically become Kafka messages, RabbitMQ messages, or network integration events. Distinguish between events among modules in the same application and integration events published externally.
 
-## 10. Kiểm chứng dependency và event flow
+## 10. Verifying Dependencies and Event Flow
 
-Có thể dùng `ApplicationModules` để kiểm tra ranh giới module:
+You can use `ApplicationModules` to verify module boundaries:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -300,43 +300,43 @@ class ModuleArchitectureTests {
 }
 ```
 
-Nếu module `inventory` tham chiếu `OrderPlaced` từ named interface `orders::events`, dependency đó được kiểm tra theo quy tắc API và `allowedDependencies`. Module listener không cần truy cập implementation nội bộ của `orders`.
+If the `inventory` module references `OrderPlaced` from the `orders::events` named interface, that dependency is verified against API rules and `allowedDependencies`. The listener module does not need access to internal implementations of `orders`.
 
-Ngoài kiểm tra kiến trúc, cần có integration test xác nhận event thực sự được phát và listener xử lý đúng. Có thể sử dụng `@ApplicationModuleTest` để khởi động phạm vi module cần thiết, rồi phát event hoặc gọi use case tạo event. Với listener bất đồng bộ và transactional, test phải chờ điều kiện kết quả hoàn tất hoặc dùng cơ chế kiểm tra phù hợp; assert ngay sau khi gọi publisher có thể chạy trước khi listener hoàn thành.
+Beyond architecture checks, integration tests are needed to confirm that events are actually published and listeners handle them properly. You can use `@ApplicationModuleTest` to bootstrap the required module scope, then publish an event or invoke a use case that produces the event. With asynchronous and transactional listeners, tests must await the completion condition or use appropriate verification mechanisms; asserting immediately after calling the publisher can execute before the listener finishes.
 
-Ví dụ một bài kiểm thử nghiệp vụ có thể xác nhận sau khi đặt đơn, reservation tương ứng xuất hiện. Khi viết test, cần kiểm soát transaction test: nếu test bao toàn bộ phương thức trong một transaction chưa commit, listener `AFTER_COMMIT` có thể chưa được gọi cho tới khi transaction đó kết thúc.
+For example, a business test might verify that after placing an order, the corresponding reservation appears. When writing tests, control test transactions carefully: if a test wraps the entire method in an uncommitted transaction, an `AFTER_COMMIT` listener will not run until that transaction completes.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| Publisher phải gọi service của listener | Publisher phát event qua abstraction; listener tự đăng ký nhận |
-| Mũi tên dependency phải cùng chiều event | Listener module phụ thuộc event contract của publisher; runtime event đi từ publisher đến listener |
-| Event class có thể nằm trong package internal | Event được module khác tham chiếu phải thuộc API được công khai |
-| `@ApplicationModuleListener` chạy ngay trong transaction publisher | Listener mặc định chạy sau commit và trong transaction riêng |
-| Publisher rollback nhưng listener vẫn xử lý event | Transactional listener mặc định không chạy khi transaction publisher rollback |
-| Listener lỗi làm rollback publisher | Publisher đã commit trước khi listener được kích hoạt; lỗi listener thuộc transaction riêng |
-| Event Publication Registry bảo đảm exactly-once | Registry theo dõi publication và trạng thái hoàn tất; handler vẫn cần idempotent |
-| `publishEvent()` tự gửi message ra broker | Đây là Spring application event nội bộ; externalization cần cấu hình riêng |
-| Test gọi publisher xong có thể assert listener ngay | Listener bất đồng bộ và sau commit; test cần chờ kết quả và quản lý transaction đúng cách |
+| The publisher must call the listener's service | The publisher emits events through an abstraction; listeners register themselves to receive them |
+| The dependency arrow must point in the same direction as the event | The listener module depends on the publisher's event contract; runtime events flow from publisher to listener |
+| Event classes can live in internal packages | Events referenced by other modules must belong to the exposed API |
+| `@ApplicationModuleListener` runs immediately inside the publisher transaction | By default the listener runs after commit and in a separate transaction |
+| The listener still processes the event if the publisher rolls back | Transactional listeners do not run by default when the publisher transaction rolls back |
+| A listener failure rolls back the publisher | The publisher already committed before the listener was triggered; listener errors belong to a separate transaction |
+| Event Publication Registry guarantees exactly-once delivery | The registry tracks publications and completion status; handlers still need to be idempotent |
+| `publishEvent()` automatically sends messages to a broker | These are internal Spring application events; externalization requires separate configuration |
+| Tests can assert listener effects right after calling the publisher | Listeners are asynchronous and post-commit; tests must wait for outcomes and manage transactions properly |
 
-## 12. Checklist triển khai module event
+## 12. Module Event Implementation Checklist
 
-- [ ] Event contract mô tả một sự kiện nghiệp vụ đã xảy ra.
-- [ ] Event type và các payload type liên quan nằm trong API được công khai của module phát.
-- [ ] Module nhận chỉ được phép phụ thuộc named interface cần thiết.
-- [ ] Publisher phát event qua `ApplicationEventPublisher` sau khi hoàn tất thay đổi nghiệp vụ phù hợp.
-- [ ] Publisher transaction được cấu hình đúng khi listener cần xử lý sau commit.
-- [ ] Listener dùng `@ApplicationModuleListener` khi cần xử lý bất đồng bộ, transactional và độc lập với publisher.
-- [ ] Handler có chiến lược idempotency để chịu được việc xử lý lặp.
-- [ ] Event Publication Registry có persistence phù hợp nếu cần theo dõi publication qua restart.
-- [ ] Có cách quan sát và phục hồi publication chưa hoàn tất.
-- [ ] Architecture test xác minh module dependency và integration test xác nhận event flow thực tế.
-- [ ] Không giả định thứ tự xử lý giữa các listener bất đồng bộ nếu chưa thiết kế điều phối.
+- [ ] Event contracts describe a business occurrence that has already taken place.
+- [ ] Event types and related payload types reside in the exposed API of the publishing module.
+- [ ] Consuming modules are permitted to depend only on the required named interface.
+- [ ] Publishers emit events via `ApplicationEventPublisher` after completing the relevant business change.
+- [ ] Publisher transactions are configured properly when listeners must process after commit.
+- [ ] Listeners use `@ApplicationModuleListener` when asynchronous, transactional, publisher-independent processing is needed.
+- [ ] Handlers have an idempotency strategy to tolerate repeated processing.
+- [ ] The Event Publication Registry has suitable persistence if publications must be tracked across restarts.
+- [ ] Observability and recovery mechanisms exist for incomplete publications.
+- [ ] Architecture tests verify module dependencies and integration tests confirm actual event flows.
+- [ ] No processing order is assumed across asynchronous listeners unless orchestration is explicitly designed.
 
-Spring Modulith giúp event trở thành một hợp đồng module có thể kiểm chứng. Publisher công bố sự kiện nghiệp vụ qua API ổn định, listener phụ thuộc vào hợp đồng đó và xử lý phần việc thuộc module của mình. Khi kết hợp transactional listener, Event Publication Registry và handler idempotent, modular monolith có thể tách trách nhiệm giữa các module mà vẫn kiểm soát được vòng đời event.
+Spring Modulith turns events into verifiable module contracts. Publishers announce business events via stable APIs, and listeners depend on those contracts to handle work belonging to their own modules. By combining transactional listeners, the Event Publication Registry, and idempotent handlers, a modular monolith can separate responsibilities across modules while maintaining control over the event lifecycle.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith – Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)
 - [ApplicationModuleListener API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/ApplicationModuleListener.html)

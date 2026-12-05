@@ -1,100 +1,100 @@
-# Biểu diễn một lượt hội thoại có nhiều thông điệp
+# Representing a Multi-Message Conversation Turn
 
-Trong ứng dụng chat, người dùng thường nhìn thấy mỗi lượt hỏi–đáp như hai bong bóng: một câu hỏi và một câu trả lời. Tuy nhiên, khi kết nối với mô hình AI, **một lượt hội thoại có thể được biểu diễn thành nhiều thông điệp**: thông điệp người dùng, chỉ dẫn hệ thống, thông điệp trợ lý yêu cầu gọi công cụ, kết quả trả về từ công cụ và thông điệp trợ lý trả lời cuối cùng. Mỗi thông điệp có **vai trò, nội dung và vị trí trong thứ tự hội thoại**; các thành phần này quyết định mô hình hiểu ngữ cảnh như thế nào.
+In a chat application, users typically see each Q&A turn as two bubbles: one question and one answer. However, when connecting to an AI model, **a single conversation turn can be represented as multiple messages**: a user message, system instructions, an assistant message requesting a tool call, the result returned from the tool, and the final assistant answer message. Each message has a **role, content, and position in the conversation order**; these components determine how the model understands the context.
 
-Đây là kiến thức nền của chương **Thông điệp** trong module **SPRING_AI_MEMORY_ADVISORS**. Module tập trung vào cách quản lý ngữ cảnh hội thoại bằng **ChatMemory**, **ChatMemoryRepository** và **Advisor** của **ChatClient**; từ đó giới hạn cửa sổ thông điệp, phối hợp truy xuất ngữ nghĩa với **Vector Store**, đồng thời kiểm soát quyền riêng tư, chi phí và tính nhất quán.
+This is foundational knowledge in the **Messages** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. The module focuses on managing conversational context using **ChatMemory**, **ChatMemoryRepository**, and **ChatClient** **Advisors**; from there, bounding message windows, coordinating semantic retrieval with a **Vector Store**, and controlling privacy, cost, and consistency.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **message**, **turn**, **conversation** và **prompt** trong một ứng dụng Spring AI.
-2. Biểu diễn một lượt đơn giản, một lượt có sử dụng công cụ và một chuỗi nhiều lượt bằng các thông điệp có thứ tự.
-3. Nhận biết các loại thông điệp thông dụng của Spring AI: **SystemMessage**, **UserMessage**, **AssistantMessage** và **ToolResponseMessage**.
-4. Tạo **Prompt** từ danh sách **Message** và xử lý **AssistantMessage** từ phản hồi của mô hình.
-5. Kết nối **ChatMemory** và **MessageChatMemoryAdvisor** để tái sử dụng thông điệp qua nhiều lượt.
-6. Thiết kế cách ghi nhận, đọc lại và giới hạn lịch sử mà vẫn giữ ranh giới hội thoại và thông điệp liên quan với nhau.
+1. Distinguish **message**, **turn**, **conversation**, and **prompt** in a Spring AI application.
+2. Represent a simple turn, a tool-using turn, and a multi-turn sequence as ordered messages.
+3. Recognize the common Spring AI message types: **SystemMessage**, **UserMessage**, **AssistantMessage**, and **ToolResponseMessage**.
+4. Construct a **Prompt** from a list of **Message**s and process the **AssistantMessage** from the model's response.
+5. Connect **ChatMemory** and **MessageChatMemoryAdvisor** to reuse messages across turns.
+6. Design how history is recorded, read back, and bounded while preserving conversation boundaries and related message groupings.
 
-Yêu cầu kiến thức trước: Java, Spring Boot và hiểu cơ bản cách gọi một chat model.
+Prerequisites: Java, Spring Boot, and basic familiarity with calling a chat model.
 
-## 2. Thông điệp, lượt hội thoại, cuộc hội thoại và prompt
+## 2. Message, Turn, Conversation, and Prompt
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Message** | Một đơn vị thông tin có vai trò và nội dung; có thể kèm metadata, media hoặc thông tin gọi công cụ | Người dùng: “Đơn hàng A102 ở đâu?” |
-| **Turn** (lượt) | Một lần tương tác logic, thường bắt đầu từ yêu cầu người dùng và kết thúc khi trợ lý hoàn thành phản hồi | Hỏi trạng thái đơn hàng, gọi công cụ tra cứu rồi trả lời |
-| **Conversation** (cuộc hội thoại) | Chuỗi các lượt cùng ngữ cảnh, thường được gắn một **conversation ID** | Toàn bộ trao đổi của người dùng với trợ lý về đơn hàng |
-| **Prompt** | Tập thông điệp và các tùy chọn được gửi tới mô hình tại một thời điểm | Chỉ dẫn hệ thống + lịch sử đã chọn + câu hỏi hiện tại |
+| **Message** | A unit of information with a role and content; may carry metadata, media, or tool-call info | User: "Where is order A102?" |
+| **Turn** | One logical interaction, typically starting with a user request and ending when the assistant finishes responding | Asking order status, calling a lookup tool, and replying |
+| **Conversation** | A sequence of turns sharing context, usually tagged with a **conversation ID** | The entire exchange between the user and assistant about orders |
+| **Prompt** | The set of messages and options sent to the model at a single point in time | System instructions + selected history + current question |
 
-**Một turn không bắt buộc bằng hai message.** Nếu trợ lý chỉ trả lời trực tiếp, lượt thường có một thông điệp **USER** và một thông điệp **ASSISTANT**. Nếu trợ lý gọi công cụ hoặc ứng dụng có bước điều phối phức tạp, lượt có thể gồm nhiều thông điệp **ASSISTANT** và **TOOL**.
+**One turn does not necessarily equal two messages.** If the assistant answers directly, the turn usually has one **USER** message and one **ASSISTANT** message. If the assistant invokes tools or the application performs multi-step orchestration, a turn may involve multiple **ASSISTANT** and **TOOL** messages.
 
-Thông điệp **SYSTEM** thường đặt chính sách và phạm vi làm việc cho mô hình. Nó có thể được ghép vào prompt mỗi lần gọi, nhưng không nhất thiết thuộc về một lượt hội thoại cụ thể. Vì vậy, cần phân biệt **các thông điệp xuất hiện trong prompt** với **các thông điệp được lưu như lịch sử lượt**.
+The **SYSTEM** message typically sets policies and operating scope for the model. It can be injected into the prompt on every call, without necessarily belonging to a specific conversation turn. Thus, distinguish **messages appearing in the prompt** from **messages stored as turn history**.
 
-### 2.1. Một lượt hỏi–đáp đơn giản
+### 2.1. A Simple Q&A Turn
 
 ~~~text
 Conversation: conv-101
 Turn:         turn-001
 
-[USER]       "Spring AI lưu hội thoại bằng gì?"
-[ASSISTANT]  "Bạn có thể dùng ChatMemory và một ChatMemoryRepository."
+[USER]       "What does Spring AI use to store conversations?"
+[ASSISTANT]  "You can use ChatMemory and a ChatMemoryRepository."
 ~~~
 
-Hai message nằm trong cùng một turn. Khi người dùng hỏi tiếp, ứng dụng có thể đưa các message này trở lại prompt để mô hình biết ngữ cảnh đã trao đổi.
+Both messages belong to the same turn. When the user asks a follow-up question, the application can pass these messages back into the prompt so the model knows what was already discussed.
 
-### 2.2. Một lượt chứa nhiều message do gọi công cụ
+### 2.2. A Turn Containing Multiple Messages Due to Tool Calling
 
-Ví dụ người dùng yêu cầu kiểm tra tình trạng đơn hàng:
+Suppose the user asks to check an order's status:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Trợ lý AI
-    participant T as Công cụ tra đơn hàng
-    U->>A: USER: "Đơn A102 đang ở đâu?"
+    participant U as User
+    participant A as AI Assistant
+    participant T as Order Lookup Tool
+    U->>A: USER: "Where is order A102?"
     A->>T: ASSISTANT: tool call getOrderStatus(A102)
-    T-->>A: TOOL: kết quả {status: "in_transit"}
-    A-->>U: ASSISTANT: "Đơn A102 đang vận chuyển."
+    T-->>A: TOOL: result {status: "in_transit"}
+    A-->>U: ASSISTANT: "Order A102 is in transit."
 ~~~
 
-Trong cách nhìn theo message, cùng một lượt logic có thể gồm:
+From a message-level perspective, the same logical turn can consist of:
 
-| Thứ tự | Vai trò | Nội dung chính | Mục đích |
+| Order | Role | Main Content | Purpose |
 |---|---|---|---|
-| 1 | **USER** | “Đơn A102 đang ở đâu?” | Yêu cầu của người dùng |
-| 2 | **ASSISTANT** | Yêu cầu gọi **getOrderStatus** với đối số **A102** | Trợ lý yêu cầu sử dụng công cụ |
-| 3 | **TOOL** | Trạng thái **in_transit** gắn với lời gọi tương ứng | Công cụ trả dữ liệu cho mô hình |
-| 4 | **ASSISTANT** | “Đơn A102 đang vận chuyển.” | Câu trả lời hoàn chỉnh cho người dùng |
+| 1 | **USER** | "Where is order A102?" | User's request |
+| 2 | **ASSISTANT** | Request to invoke **getOrderStatus** with argument **A102** | Assistant requests tool execution |
+| 3 | **TOOL** | Status **in_transit** tied to the corresponding call | Tool returns data to the model |
+| 4 | **ASSISTANT** | "Order A102 is in transit." | Complete answer for the user |
 
-**Điểm quan trọng:** yêu cầu gọi công cụ là một phần của thông điệp **ASSISTANT**, không phải một thông điệp **USER** mới. Kết quả công cụ được ghi nhận ở vai trò **TOOL**. ID của lần gọi giúp ghép phản hồi công cụ với yêu cầu đã tạo ra nó.
+**Key point:** a tool-call request is part of an **ASSISTANT** message, not a new **USER** message. Tool output is recorded under the **TOOL** role. The invocation ID links the tool response back to the request that produced it.
 
-Ở tầng triển khai, framework có thể điều phối việc gọi công cụ trong một chu kỳ phản hồi. Cách Spring AI đưa các thông điệp trung gian ấy vào lịch sử lưu trữ còn phụ thuộc phiên bản, công cụ và cách dùng Advisor. Không nên suy luận rằng mọi message trung gian đều được lưu tự động chỉ vì mô hình đã gọi công cụ.
+At the implementation layer, the framework may orchestrate tool calls within a single response cycle. How Spring AI persists these intermediate messages to stored history depends on the version, tools, and Advisor usage. Do not assume every intermediate message is automatically persisted merely because the model called a tool.
 
-## 3. Cấu trúc message trong Spring AI
+## 3. Message Structure in Spring AI
 
-Spring AI cung cấp một số biểu diễn chung trong package **org.springframework.ai.chat.messages**. Các loại phổ biến gồm:
+Spring AI provides common representations in the **org.springframework.ai.chat.messages** package. Common types include:
 
-| Loại Java | Vai trò logic | Nội dung thường gặp |
+| Java Type | Logical Role | Typical Content |
 |---|---|---|
-| **SystemMessage** | **SYSTEM** | Chỉ dẫn hệ thống, quy tắc ứng xử |
-| **UserMessage** | **USER** | Nội dung người dùng gửi; có thể kết hợp media |
-| **AssistantMessage** | **ASSISTANT** | Văn bản trợ lý trả lời hoặc thông tin tool call do mô hình yêu cầu |
-| **ToolResponseMessage** | **TOOL** | Kết quả một hoặc nhiều lời gọi công cụ |
-| **Message** | Giao diện trừu tượng | Cho phép làm việc với các loại message bằng một danh sách thống nhất |
+| **SystemMessage** | **SYSTEM** | System instructions, behavioral rules |
+| **UserMessage** | **USER** | User-submitted content; may combine media |
+| **AssistantMessage** | **ASSISTANT** | Assistant reply text or tool-call requests generated by the model |
+| **ToolResponseMessage** | **TOOL** | Results of one or more tool calls |
+| **Message** | Abstract interface | Allows working with all message types in a unified list |
 
-Về mặt mô hình dữ liệu, ta thường phải quan tâm đến:
+From a data-modeling perspective, pay attention to:
 
-- **role / message type**: ai là nguồn của thông điệp;
-- **content**: văn bản hoặc nội dung có cấu trúc; với thông điệp có media, không được giả định mọi thông tin đều nằm trong một chuỗi text;
-- **metadata**: các thuộc tính bổ sung do API hoặc ứng dụng quản lý;
-- **tool calls và tool results**: thông tin đặc thù của lượt sử dụng công cụ;
-- **thứ tự xuất hiện**: quyết định luồng hội thoại và quan hệ nhân quả.
+- **role / message type**: who originated the message;
+- **content**: text or structured content; for messages with media, never assume all information resides in a text string;
+- **metadata**: additional attributes managed by the API or application;
+- **tool calls and tool results**: data specific to tool-using turns;
+- **order of appearance**: determines conversation flow and causal relationships.
 
-Từng loại message có khả năng biểu diễn riêng. Ví dụ, **AssistantMessage** có thể chứa thông tin tool call, còn **ToolResponseMessage** chuyên biểu diễn kết quả từ công cụ. Không nên ép toàn bộ nội dung này vào một trường text rồi kỳ vọng khôi phục chính xác.
+Each message type has its own expressive capabilities. For example, **AssistantMessage** can carry tool-call metadata, whereas **ToolResponseMessage** is specialized for tool outputs. Do not cram all this information into a single text field and expect accurate reconstruction.
 
-### 3.1. Tạo danh sách message bằng Java
+### 3.1. Creating a Message List in Java
 
-Đoạn Java sau dùng các API nền tảng của Spring AI 1.x, minh họa một prompt gồm system message, các thông điệp đã trao đổi và câu hỏi hiện tại:
+The Java snippet below uses foundational Spring AI 1.x APIs to illustrate a prompt containing a system message, prior exchange messages, and the current question:
 
 ~~~java
 import java.util.List;
@@ -117,11 +117,11 @@ public class MultiMessagePromptExample {
 
     public String askFollowUp() {
         List<Message> messages = List.of(
-                new SystemMessage("Trả lời ngắn gọn bằng tiếng Việt."),
-                new UserMessage("ChatMemory dùng để làm gì?"),
+                new SystemMessage("Answer concisely in English."),
+                new UserMessage("What is ChatMemory used for?"),
                 new AssistantMessage(
-                        "ChatMemory giúp lưu và truy xuất ngữ cảnh hội thoại."),
-                new UserMessage("Vậy ChatMemoryRepository có vai trò gì?")
+                        "ChatMemory helps store and retrieve conversation context."),
+                new UserMessage("Then what role does ChatMemoryRepository play?")
         );
 
         Prompt prompt = new Prompt(messages);
@@ -133,19 +133,19 @@ public class MultiMessagePromptExample {
 }
 ~~~
 
-Phần tử trong **List<Message>** được sắp theo trình tự mô hình nên đọc. Đây là **một lần gọi ChatModel** với nhiều thông điệp; code không khởi tạo bốn cuộc gọi riêng. Lời gọi mô hình có thể phát sinh chi phí cho toàn bộ ngữ cảnh được gửi, bao gồm cả phần lịch sử.
+Elements in **List<Message>** are ordered in the sequence the model should read them. This is **one ChatModel call** with multiple messages; the code does not initiate four separate calls. The model call incurs cost for the entire context sent, including the history portion.
 
-**ChatModel.call(prompt)** trong ví dụ nhận prompt và trả về **ChatResponse**. Kết quả được chọn từ response là một **AssistantMessage**. Khi làm sản phẩm thực tế, cần xử lý tình huống phản hồi thiếu kết quả, lỗi mạng, giới hạn token và cả các loại phản hồi không chứa text đơn thuần.
+**ChatModel.call(prompt)** in the example takes a prompt and returns a **ChatResponse**. The result extracted from the response is an **AssistantMessage**. In production, handle missing results, network errors, token limits, and responses that do not contain plain text alone.
 
-### 3.2. Một lần gọi có nhiều message không có nghĩa là nhiều lượt mới
+### 3.2. One Call with Multiple Messages Does Not Mean Multiple New Turns
 
-Ở đoạn code trên, message đầu tiên là chỉ dẫn hệ thống; hai message tiếp theo là lượt hỏi–đáp trước đây; message cuối là câu hỏi hiện tại. Để mô hình trả lời câu hỏi mới, ứng dụng có thể đưa lịch sử vào prompt. Điều đó không có nghĩa ứng dụng **tạo lại** những lượt cũ trong kho lưu trữ mỗi khi gọi mô hình.
+In the code above, the first message is the system instruction; the next two messages are a prior Q&A turn; the last message is the current question. To enable the model to answer the new question, the application puts history into the prompt. That does not mean the application **re-creates** those old turns in storage every time it calls the model.
 
-Nếu người dùng hỏi tiếp lần thứ ba, bạn thường chỉ cần lấy lại lịch sử hiện có và thêm **UserMessage** mới. Sau khi nhận câu trả lời, mới ghi phần tương tác vừa hoàn thành vào lịch sử, tránh lưu trùng các message đã có.
+When the user asks a third question, you normally just retrieve existing history and append the new **UserMessage**. After receiving the answer, record only the newly completed interaction into history, avoiding duplicating existing messages.
 
-## 4. Biểu diễn một lượt nhiều message ở tầng nghiệp vụ
+## 4. Representing a Multi-Message Turn at the Business Layer
 
-Để dễ quan sát hoặc lưu event, ứng dụng có thể dùng cách biểu diễn dữ liệu độc lập với thư viện AI. Ví dụ sau chỉ là **schema minh họa do ứng dụng định nghĩa**, không phải JSON request/response chính thức của API Spring AI:
+For observability or event persistence, an application may use an AI-library-independent data representation. The example below is solely an **illustrative application-defined schema**, not an official Spring AI API JSON request/response:
 
 ~~~json
 {
@@ -155,7 +155,7 @@ Nếu người dùng hỏi tiếp lần thứ ba, bạn thường chỉ cần l�
     {
       "sequence": 1,
       "role": "USER",
-      "text": "Đơn A102 đang ở đâu?"
+      "text": "Where is order A102?"
     },
     {
       "sequence": 2,
@@ -178,23 +178,23 @@ Nếu người dùng hỏi tiếp lần thứ ba, bạn thường chỉ cần l�
     {
       "sequence": 4,
       "role": "ASSISTANT",
-      "text": "Đơn A102 đang được vận chuyển."
+      "text": "Order A102 is in transit."
     }
   ]
 }
 ~~~
 
-Để dữ liệu có thể đọc lại chính xác:
+For the data to be read back accurately:
 
-1. **conversationId** xác định cuộc hội thoại; mọi lượt thuộc cuộc hội thoại phải được ràng buộc với đúng người dùng hoặc tenant.
-2. **turnId** xác định một lượt logic; đây là metadata nghiệp vụ nếu bạn tự xây dựng, **không phải thuộc tính bắt buộc của mọi Spring AI Message**.
-3. **sequence** xác định thứ tự message. Không nên chỉ dựa vào thời điểm được ghi bằng đồng hồ vì các sự kiện gần nhau có thể trùng timestamp hoặc được xử lý song song.
-4. **role** và dữ liệu đặc thù của role phải được bảo toàn; nhất là thông tin **toolCallId**, tên công cụ, đối số và kết quả khi cần tái hiện tool cycle.
-5. **text / toolCalls / result** là các dạng nội dung khác nhau. Với message đa phương thức, schema cần chứa tham chiếu hoặc biểu diễn media và chính sách truy cập tương ứng.
+1. **conversationId** identifies the conversation; every turn in the conversation must be bound to the right user or tenant.
+2. **turnId** identifies one logical turn; this is business metadata if you define it yourself, **not a mandatory attribute on every Spring AI Message**.
+3. **sequence** defines message ordering. Do not rely solely on wall-clock timestamps because closely spaced events can share timestamps or execute concurrently.
+4. **role** and role-specific fields must be preserved—especially **toolCallId**, tool name, arguments, and results when replaying a tool cycle is required.
+5. **text / toolCalls / result** are distinct content shapes. For multimodal messages, the schema must also hold media references or representations and corresponding access policies.
 
-### 4.1. Thiết kế DTO biểu diễn sự kiện
+### 4.1. Designing an Event DTO
 
-Một DTO đơn giản để hiển thị, ghi log có kiểm soát hoặc lưu event có thể được định nghĩa như sau:
+A simple DTO for display, controlled logging, or event storage could be defined as:
 
 ~~~java
 import java.time.Instant;
@@ -211,28 +211,28 @@ public record ConversationEvent(
 ) {}
 ~~~
 
-Đây là **mô hình dữ liệu của ứng dụng**, không thay thế trực tiếp các loại **Message** của Spring AI. Khi chuyển đổi từ/to Spring AI Message, bạn phải xử lý từng message type và bảo toàn media, tool call, metadata quan trọng. Trường **details** cần có schema, kiểm tra dữ liệu đầu vào và quy tắc bảo mật rõ ràng; không nên coi một **Map** tùy ý là định dạng lưu trữ chuẩn lâu dài.
+This is an **application data model**, not a direct replacement for Spring AI's **Message** types. When converting to/from Spring AI Messages, handle each message type and preserve media, tool calls, and critical metadata. The **details** field needs an explicit schema, input validation, and security rules; do not treat an arbitrary **Map** as a long-term standard storage format.
 
-Nếu cần lưu cả thông điệp dùng để hiển thị và thông điệp đưa vào prompt, hãy xác định rõ hai nhu cầu: giao diện có thể chỉ cần câu trả lời cuối; việc tái hiện nguyên trạng một tool cycle có thể cần cả message trung gian. Không lưu tràn lan đối số và kết quả công cụ chứa dữ liệu nhạy cảm.
+If you need to store both display messages and prompt messages, clarify the two needs: the UI may only need the final answer, whereas faithfully replaying a tool cycle requires intermediate messages too. Do not indiscriminately persist tool arguments and outputs containing sensitive data.
 
-## 5. Từ danh sách message tới ChatMemory
+## 5. From a Message List to ChatMemory
 
-Tạo **List<Message>** thủ công phù hợp khi bạn đang thử nghiệm một prompt đơn lẻ. Với ứng dụng chat nhiều lượt, việc lấy lịch sử, cắt cửa sổ và lưu thông điệp nên được tổ chức có chủ đích. Spring AI cung cấp **ChatMemory** làm interface truy xuất/lưu thông điệp theo conversation ID và **ChatMemoryRepository** làm tầng lưu trữ phía dưới.
+Constructing **List<Message>** manually is suitable when testing a single prompt. For multi-turn chat applications, fetching history, trimming windows, and persisting messages should be organized intentionally. Spring AI provides **ChatMemory** as the interface for reading/storing messages by conversation ID, and **ChatMemoryRepository** as the underlying storage layer.
 
 ~~~mermaid
 flowchart TD
-    U["Yêu cầu hiện tại<br/>conversationId + UserMessage"] --> H["Đọc ChatMemory theo conversationId"]
-    H --> P["Ghép prompt theo thứ tự:<br/>SYSTEM + lịch sử + USER hiện tại"]
+    U["Current request<br/>conversationId + UserMessage"] --> H["Read ChatMemory by conversationId"]
+    H --> P["Assemble prompt in order:<br/>SYSTEM + history + current USER"]
     P --> M["ChatModel"]
     M --> A["AssistantMessage"]
-    A --> W["Lưu message mới vào ChatMemory"]
+    A --> W["Save new messages to ChatMemory"]
     W --> R["ChatMemoryRepository"]
-    A --> C["Trả câu trả lời cho người dùng"]
+    A --> C["Return answer to user"]
 ~~~
 
-Sơ đồ là luồng logic của một ứng dụng không có tool call trung gian. Khi dùng Advisor, các bước đọc/ghi được gắn vào chuỗi xử lý của ChatClient và có thể không cần viết bằng tay.
+The diagram shows the logical flow for an application without intermediate tool calls. When using an Advisor, read/write steps attach to `ChatClient`'s processing chain and may not need manual wiring.
 
-### 5.1. Tạo bộ nhớ cửa sổ bằng InMemoryChatMemoryRepository
+### 5.1. Creating Windowed Memory with InMemoryChatMemoryRepository
 
 ~~~java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -245,11 +245,11 @@ ChatMemory memory = MessageWindowChatMemory.builder()
         .build();
 ~~~
 
-**maxMessages(20)** là giới hạn theo **số message**, không phải số lượt hoặc số token. Một turn có bốn message có thể chiếm nhiều vị trí trong cửa sổ hơn turn chỉ có hai message.
+**maxMessages(20)** limits by **message count**, not turn count or token count. A turn with four messages consumes more slots in the window than a turn with only two messages.
 
-### 5.2. Lấy lịch sử và ghi cặp USER–ASSISTANT theo cách thủ công
+### 5.2. Manually Fetching History and Writing a USER–ASSISTANT Pair
 
-Ví dụ dưới đây sử dụng **ChatModel** trực tiếp, phù hợp để hiểu một vòng đời đơn giản **không gọi công cụ**:
+The example below uses **ChatModel** directly, suitable for understanding a simple lifecycle **without tool calls**:
 
 ~~~java
 import java.util.ArrayList;
@@ -278,7 +278,7 @@ public class ManualConversationService {
 
         List<Message> promptMessages = new ArrayList<>();
         promptMessages.add(new SystemMessage(
-                "Bạn là trợ lý học Spring AI. Trả lời bằng tiếng Việt."));
+                "You are a Spring AI learning assistant. Answer in English."));
         promptMessages.addAll(memory.get(conversationId));
         promptMessages.add(currentUserMessage);
 
@@ -295,13 +295,13 @@ public class ManualConversationService {
 }
 ~~~
 
-Các thông điệp đã lưu được lấy ra một lần, rồi **thông điệp mới** được thêm vào prompt. Sau khi có câu trả lời, ứng dụng chỉ lưu **hai thông điệp thuộc lượt hiện tại**. Nếu ghi lại toàn bộ prompt trong mỗi lần gọi, lịch sử có thể phình to và trùng lặp. Ví dụ này không bao gồm retry, streaming, tool calls và trường hợp mô hình trả về một response chưa hoàn chỉnh; ứng dụng thực tế cần xác định hành vi lưu trong các tình huống đó.
+Saved messages are retrieved once, then the **new message** is appended to the prompt. After receiving the answer, the application saves only **the two messages from the current turn**. If the entire prompt were saved back on every call, history would bloat and duplicate. This example omits retries, streaming, tool calls, and cases where the model returns an incomplete response; real applications must define persistence behavior for those scenarios.
 
-**Lưu ý về thứ tự:** phải đưa các message vào prompt theo thứ tự đúng. Nếu đặt AssistantMessage cũ sau UserMessage hiện tại, mô hình có thể hiểu sai đâu là câu hỏi mới nhất. Không nên gộp các role thành một đoạn văn duy nhất vì sẽ mất thông tin ai đã nói nội dung nào.
+**Note on order:** messages must be placed into the prompt in the right sequence. If an older `AssistantMessage` is placed after the current `UserMessage`, the model may misunderstand which question is newest. Do not merge roles into a single paragraph because doing so loses who said what.
 
-## 6. Cùng một lượt qua ChatClient và MessageChatMemoryAdvisor
+## 6. The Same Turn Through ChatClient and MessageChatMemoryAdvisor
 
-Spring AI cho phép dùng **MessageChatMemoryAdvisor** để ChatClient lấy và lưu lịch sử qua **ChatMemory**. Trong trường hợp này, ứng dụng không cần tự nối các UserMessage/AssistantMessage mỗi khi nhận HTTP request.
+Spring AI allows using **MessageChatMemoryAdvisor** so `ChatClient` fetches and persists history through **ChatMemory**. In this setup, the application does not need to manually append `UserMessage`/`AssistantMessage` on every HTTP request.
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -322,7 +322,7 @@ public class AdvisorConversationService {
 
     public String reply(String conversationId, String message) {
         return client.prompt()
-                .system("Bạn hỗ trợ học Spring AI bằng tiếng Việt.")
+                .system("You help users learn Spring AI in English.")
                 .user(message)
                 .advisors(advisor -> advisor.param(
                         ChatMemory.CONVERSATION_ID,
@@ -334,114 +334,114 @@ public class AdvisorConversationService {
 }
 ~~~
 
-Lần thứ nhất, gửi **conversationId=conv-101**, nội dung “Tôi muốn học về ChatMemory”. Lần thứ hai vẫn dùng **conv-101**, nội dung “Nó lấy lại lịch sử bằng cơ chế nào?”. Advisor giúp đưa ngữ cảnh liên quan từ lần trước vào lời gọi mới theo cấu hình bộ nhớ.
+On the first call, pass **conversationId=conv-101** with content "I want to learn about ChatMemory". On the second call, keep **conv-101** with content "What mechanism does it use to retrieve history?". The Advisor brings relevant prior context into the new call according to memory configuration.
 
-Ngược lại, nếu dùng **conv-102**, ChatMemory sẽ xử lý đây là một không gian lịch sử khác. **Conversation ID cần được ràng buộc với danh tính người dùng/tenant ở tầng ứng dụng.** Đừng coi việc biết một ID là đủ quyền để đọc lịch sử.
+Conversely, if **conv-102** is used, `ChatMemory` treats it as a separate history space. **Conversation IDs must be bound to user/tenant identity at the application layer.** Never assume knowing an ID grants permission to read its history.
 
-**Không đồng thời dùng cả cách ghi thủ công ở mục 5.2 và Advisor tự ghi cho cùng một lượt** nếu không có chiến lược xử lý rõ ràng; nếu cả hai cùng lưu, một cặp message có thể bị lưu hai lần. Chọn một nơi chịu trách nhiệm cập nhật lịch sử, hoặc thiết kế một cơ chế bổ sung có chống trùng.
+**Do not simultaneously use manual persistence from Section 5.2 and automatic Advisor persistence for the same turn** without a clear strategy; if both persist, a message pair can be saved twice. Designate a single place responsible for updating history, or build an idempotent deduplication mechanism.
 
-### 6.1. Advisor có lưu toàn bộ tool cycle không?
+### 6.1. Does the Advisor Persist the Entire Tool Cycle?
 
-Đó là một câu hỏi cần xác minh ở từng phiên bản Spring AI và từng cách cấu hình công cụ. Mặc dù một lượt sử dụng công cụ có thể bao gồm bốn message về mặt logic, Advisor chỉ bảo đảm những gì contract/triển khai tương ứng thực sự đọc và ghi.
+That is a question that must be verified per Spring AI version and per tool configuration. Although a tool-using turn logically comprises four messages, an Advisor only guarantees what its contract/implementation actually reads and writes.
 
-Khi yêu cầu **audit** cần tái hiện đầy đủ tool call, đối số, kết quả, thời điểm và thứ tự, hãy xác định riêng chính sách ghi sự kiện hoặc cơ chế lưu tool cycle. **Không dùng giả định “Advisor sẽ lưu tất cả” làm bằng chứng cho audit.** Đối với lịch sử đưa vào prompt, cũng cần kiểm tra xem các tool message có được lưu lại, cắt bỏ hoặc biên tập trước khi gửi mô hình không.
+When **audit** requirements demand full reconstruction of tool calls, arguments, results, timestamps, and order, define a separate event-logging policy or tool-cycle persistence mechanism. **Do not treat "the Advisor saves everything" as audit proof.** For history injected into prompts, also verify whether tool messages are preserved, stripped, or edited before sending to the model.
 
-## 7. Giới hạn cửa sổ: số lượng message và tính toàn vẹn của lượt
+## 7. Window Limits: Message Count and Turn Integrity
 
-Một chính sách cửa sổ có thể lấy N message gần nhất thay vì toàn bộ lịch sử. Điều này thường giúp giảm kích thước prompt và chi phí, nhưng cũng tạo ra những đánh đổi:
+A window policy may fetch the latest N messages instead of the full history. This usually reduces prompt size and cost, but introduces trade-offs:
 
-| Tình huống | Nguy cơ | Hướng xử lý |
+| Scenario | Risk | Mitigation |
 |---|---|---|
-| Cắt theo **20 message** | Số turn được giữ thay đổi khi mỗi turn có số message khác nhau | Theo dõi cả số message, độ dài token và số turn |
-| Lượt có tool call nhiều bước | Cửa sổ có thể bỏ sót message tạo tool call hoặc kết quả đi kèm | Xác minh chuỗi message hợp lệ; giữ nguyên nhóm cần thiết hoặc tóm tắt |
-| Thông điệp người dùng rất dài | Giữ ít message vẫn có thể vượt ngân sách token | Đo token và giới hạn nội dung hoặc tóm tắt |
-| Nhiều yêu cầu đồng thời cùng conversation ID | Có thể đảo thứ tự hoặc ghi trùng | Dùng sequence, điều phối đồng thời hoặc cơ chế khóa phù hợp |
-| Dữ liệu đã quá cũ | Lịch sử không còn chính xác | Làm rõ tính cập nhật của dữ liệu và truy vấn lại nguồn đáng tin cậy |
+| Trimming at **20 messages** | Number of retained turns fluctuates when turns have varying message counts | Track message count, token length, and turn count together |
+| Multi-step tool-call turns | Window may drop the message requesting the tool call or its paired result | Validate message chain integrity; keep required groups intact or summarize |
+| Very long user messages | Keeping few messages can still exceed the token budget | Measure tokens and bound content or summarize |
+| Concurrent requests on the same conversation ID | Can scramble order or create duplicate writes | Use sequence numbers, concurrency coordination, or appropriate locking |
+| Stale data | History is no longer accurate | Clarify data freshness and re-query authoritative sources |
 
-Chẳng hạn, một lượt có **USER → ASSISTANT(tool call) → TOOL → ASSISTANT** chiếm bốn message. Nếu bạn chỉ giữ ba message cuối cùng, prompt có thể thiếu yêu cầu gốc, dù câu trả lời công cụ vẫn còn. Tùy nhà cung cấp mô hình, một chuỗi có ToolResponseMessage mà thiếu AssistantMessage tương ứng có thể bị từ chối hoặc diễn giải sai. Khi xử lý lịch sử dùng công cụ, việc **kiểm tra tính toàn vẹn của chuỗi message** quan trọng không kém giới hạn số lượng.
+For example, a turn with **USER → ASSISTANT(tool call) → TOOL → ASSISTANT** occupies four messages. If you keep only the last three messages, the prompt may lack the original request even though the tool response remains. Depending on the model provider, a sequence containing a `ToolResponseMessage` without its corresponding `AssistantMessage` may be rejected or misinterpreted. When handling tool-using history, **verifying message chain integrity** is just as important as bounding message counts.
 
-**MessageWindowChatMemory** giúp giới hạn số message theo cấu hình. Nó không phải một cơ chế tóm tắt theo turn hoặc bộ kiểm tra token tự động. Nếu yêu cầu cần bảo toàn lượt hoàn chỉnh, hãy thiết kế chính sách lưu/chọn lịch sử phù hợp và kiểm chứng ở tầng ứng dụng.
+**MessageWindowChatMemory** bounds message count per configuration. It is not a turn-based summarizer or an automatic token-budget checker. If your requirements demand preserving complete turns, design an appropriate history persistence/selection policy and verify it at the application layer.
 
-## 8. Tính nhất quán khi lưu và phát lại lịch sử
+## 8. Consistency When Persisting and Replaying History
 
-Thông điệp có thứ tự không bảo đảm rằng chúng được lưu và phát lại đúng nếu hệ thống xử lý bất đồng bộ hoặc chạy trên nhiều instance.
+Ordered messages do not guarantee proper persistence and replay if the system processes asynchronously or runs across multiple instances.
 
-### 8.1. Ba bất biến cần giữ
+### 8.1. Three Invariants to Preserve
 
-1. **Đúng cuộc hội thoại.** Message của conversation A không được tự động trộn với conversation B. Kiểm tra quyền truy cập ở API và khi truy xuất dữ liệu.
-2. **Đúng trật tự.** Phản hồi công cụ phải xuất hiện sau yêu cầu gọi công cụ tương ứng; câu trả lời cuối cần đứng sau dữ liệu mà nó sử dụng.
-3. **Không ghi trùng.** Retry hoặc hai thành phần cùng lưu có thể tạo message lặp. Khi cần, dùng event ID / idempotency key cho thao tác ghi.
+1. **Right conversation.** Messages from conversation A must never leak into conversation B. Enforce access checks at the API and during data retrieval.
+2. **Right order.** Tool responses must appear after their corresponding tool-call requests; final answers must follow the data they rely on.
+3. **No duplicate writes.** Retries or two components both saving can create duplicate messages. Use event IDs / idempotency keys on write operations when needed.
 
-### 8.2. Lưu khi nào?
+### 8.2. When to Persist?
 
-Với ứng dụng đơn giản, thông thường bạn chỉ lưu **cặp USER–ASSISTANT sau khi nhận được phản hồi hoàn chỉnh**. Tuy nhiên, cách này không lưu những yêu cầu đã thất bại. Nếu nghiệp vụ cần theo dõi yêu cầu thất bại, có thể ghi nhận sự kiện **TURN_STARTED**, **TURN_COMPLETED**, **TURN_FAILED** ở kho sự kiện riêng hoặc lưu trạng thái rõ ràng cho từng lượt.
+In simple applications, you typically persist the **USER–ASSISTANT pair after receiving a complete response**. However, that approach misses failed requests. If the business needs to track failed attempts, record **TURN_STARTED**, **TURN_COMPLETED**, and **TURN_FAILED** events in a separate event store or store explicit per-turn statuses.
 
-Đối với streaming, cần định nghĩa **khi nào một AssistantMessage được xem là hoàn tất** và có được lưu từng đoạn nội dung hay không. Cách lưu một lượt nửa chừng có thể khiến lần gọi tiếp theo đưa vào prompt những thông tin chưa được mô hình hoàn thành.
+For streaming, define **when an AssistantMessage is considered complete** and whether partial content chunks are ever persisted. Saving half a turn can cause the next call to feed incomplete model outputs into the prompt.
 
-Khi cùng conversation ID nhận hai yêu cầu đồng thời, cần có chính sách: xử lý tuần tự, dùng version/sequence kiểm tra xung đột hoặc xác định rõ thứ tự chấp nhận. Repository bền vững hỗ trợ lưu qua nhiều instance, nhưng không tự giải quyết toàn bộ vấn đề thứ tự ghi.
+When two concurrent requests arrive for the same conversation ID, define a policy: sequential per-thread processing, optimistic conflict checks with version/sequence numbers, or explicit acceptance ordering. A durable repository supports multi-instance storage, but does not solve write-ordering conflicts on its own.
 
-## 9. Message, bộ nhớ ngữ nghĩa và dữ liệu riêng tư
+## 9. Messages, Semantic Memory, and Private Data
 
-**ChatMemory** thường lưu và truy xuất lịch sử message theo conversation ID. **Vector Store** phù hợp để tìm đoạn dữ liệu có liên quan theo ngữ nghĩa, chẳng hạn một ghi chú kiến thức người dùng đã cho phép dùng lại. Với ứng dụng kết hợp hai hướng:
+**ChatMemory** usually stores and retrieves message history by conversation ID. A **Vector Store** is suited for finding semantically relevant snippets, such as knowledge notes the user permitted for reuse. In applications combining both:
 
 ~~~mermaid
 flowchart TD
-    Q["Câu hỏi hiện tại"] --> H["ChatMemory: lịch sử hội thoại gần"]
-    Q --> S["Vector Store: truy xuất thông tin liên quan"]
-    H --> P["Ghép prompt theo chính sách ngữ cảnh"]
+    Q["Current question"] --> H["ChatMemory: recent conversation history"]
+    Q --> S["Vector Store: retrieve relevant info"]
+    H --> P["Assemble prompt per context policy"]
     S --> P
-    P --> L["ChatModel tạo phản hồi"]
+    P --> L["ChatModel generates response"]
 ~~~
 
-Không nên nhập nhằng **lịch sử theo thứ tự message** với **tài liệu truy xuất theo độ tương đồng**: Vector Store không tự bảo toàn trật tự USER–ASSISTANT–TOOL và thường không đủ để phát lại một tool cycle. Nếu cần cả hai, hãy quản lý ID, phiên bản dữ liệu và chính sách truy xuất cho từng nguồn.
+Do not conflate **ordered message history** with **similarity-retrieved documents**: a Vector Store does not automatically preserve USER–ASSISTANT–TOOL ordering and is usually insufficient for replaying a tool cycle. If both are needed, manage IDs, data versions, and retrieval policies separately for each source.
 
-Những điểm cần kiểm soát khi biểu diễn và lưu một lượt nhiều message:
+Things to control when representing and persisting multi-message turns:
 
-- **Quyền riêng tư:** hạn chế lưu thông tin định danh, bí mật, toàn văn dữ liệu công cụ khi không cần; quy định thời hạn giữ, quyền đọc/xóa và kiểm soát log.
-- **Phân quyền:** lọc cả ChatMemoryRepository và Vector Store theo người dùng/tenant; không dựa duy nhất vào ID do client cung cấp.
-- **Chi phí:** số lượng message, độ dài nội dung, hình ảnh/media và các lần tool call đều có thể tác động đến chi phí xử lý.
-- **Tính nhất quán:** quản lý thứ tự, retry, các lượt lỗi và chính sách đồng bộ khi nhiều client cập nhật cùng cuộc hội thoại.
-- **Chất lượng ngữ cảnh:** thông tin lấy từ Vector Store cần được kiểm chứng theo nguồn và thời điểm; một message cũ không bảo đảm phản ánh tình trạng hiện tại.
+- **Privacy:** avoid storing identifiers, secrets, or full tool payloads unnecessarily; define retention periods, read/delete rights, and log controls.
+- **Authorization:** filter both `ChatMemoryRepository` and Vector Store by user/tenant; never rely solely on client-supplied IDs.
+- **Cost:** message count, content length, images/media, and tool call rounds all affect processing cost.
+- **Consistency:** manage ordering, retries, failed turns, and synchronization when multiple clients update the same conversation.
+- **Context quality:** information retrieved from a Vector Store must be verified for source and freshness; an old message does not guarantee current state.
 
-## 10. Bài thực hành
+## 10. Hands-On Exercises
 
-### Bài 1 — Vẽ một lượt nhiều message
+### Exercise 1 — Diagramming a Multi-Message Turn
 
-Với yêu cầu “Cho biết thời tiết Hà Nội hôm nay” và công cụ **getWeather**, hãy lập bảng có bốn message: USER, ASSISTANT(tool call), TOOL, ASSISTANT(final answer). Ghi rõ thứ tự và ID liên kết giữa tool call với kết quả. Sử dụng dữ liệu giả lập; không cần truy cập dịch vụ thời tiết thật.
+Given the request "What is the weather in Hanoi today?" and a **getWeather** tool, build a four-message table: USER, ASSISTANT(tool call), TOOL, ASSISTANT(final answer). Specify the order and the ID linking the tool call with its result. Use mock data; no real weather service call is needed.
 
-**Tiêu chí đạt:** người đọc phân biệt được câu hỏi người dùng, yêu cầu công cụ, kết quả công cụ và câu trả lời cuối.
+**Pass criteria:** readers can clearly distinguish the user question, tool request, tool output, and final answer.
 
-### Bài 2 — Tạo Prompt từ lịch sử
+### Exercise 2 — Building a Prompt from History
 
-Dùng **List<Message>** tạo system message và một lượt hỏi–đáp cũ, sau đó thêm user message mới. In ra vai trò và thứ tự các message trước khi gọi mô hình. Giải thích vì sao câu hỏi mới cần ở cuối danh sách hội thoại.
+Use **List<Message>** to create a system message and one prior Q&A turn, then append a new user message. Print the roles and order of messages before calling the model. Explain why the new question must be at the end of the conversation list.
 
-**Tiêu chí đạt:** một lần gọi mô hình nhận nhiều message theo đúng thứ tự; ứng dụng không lưu lại lịch sử cũ dưới dạng lượt mới.
+**Pass criteria:** a single model call receives multiple messages in the proper order; the application does not re-save old history as new turns.
 
-### Bài 3 — Kiểm tra bộ nhớ theo conversation ID
+### Exercise 3 — Testing Memory by Conversation ID
 
-Cấu hình **MessageWindowChatMemory** với giới hạn 6 message. Tạo hai cuộc hội thoại **conv-a** và **conv-b**; mỗi cuộc có các message khác nhau. Truy xuất và xác nhận lịch sử không bị trộn. Tiếp tục thêm message vào **conv-a** để quan sát cửa sổ hoạt động.
+Configure **MessageWindowChatMemory** with a limit of 6 messages. Create two conversations **conv-a** and **conv-b**, each with distinct messages. Retrieve and verify histories do not mix. Continue adding messages to **conv-a** to observe the window behavior.
 
-**Tiêu chí đạt:** giải thích được vì sao “6 message” không tương đương “6 lượt” và vì sao một lượt có tool call có thể chiếm nhiều chỗ hơn.
+**Pass criteria:** you can explain why "6 messages" does not equal "6 turns" and why a tool-calling turn can occupy more slots.
 
-### Bài 4 — Phân tích đồng thời và bảo mật
+### Exercise 4 — Concurrency and Security Analysis
 
-Giả sử hai request vào cùng **conv-a** gần như đồng thời; một request gọi công cụ và request còn lại chỉ trả lời bằng text. Thiết kế sequence và quy tắc xử lý để lưu đúng thứ tự. Sau đó mô tả cách kiểm soát quyền nếu người dùng khác cố gửi cùng conversation ID.
+Suppose two requests arrive for **conv-a** almost simultaneously; one invokes a tool and the other responds with text only. Design sequence numbers and processing rules to persist the correct order. Then describe how to enforce authorization if another user tries sending the same conversation ID.
 
-**Tiêu chí đạt:** nêu được nguy cơ lộn thứ tự, ghi trùng và lộ lịch sử; đề xuất ít nhất một biện pháp xử lý cho mỗi nguy cơ.
+**Pass criteria:** identifies risks of scrambled order, duplicate writes, and history leakage; proposes at least one mitigation per risk.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Assessment Questions
 
-1. Vì sao một lượt chat có thể chứa nhiều hơn hai message?
-2. **AssistantMessage** chứa yêu cầu gọi công cụ và **ToolResponseMessage** khác nhau như thế nào?
-3. Tại sao cần giữ đúng thứ tự các message khi tạo Prompt?
-4. **Conversation ID** và **turn ID** phục vụ hai mục đích khác nhau ra sao?
-5. Khi dùng **MessageChatMemoryAdvisor**, vì sao không nên tự ghi lại cùng cặp USER–ASSISTANT vào ChatMemory?
-6. Vì sao giới hạn cửa sổ theo message có thể cắt mất một phần tool cycle?
-7. Vector Store có thể thay thế việc lưu các message theo thứ tự không? Giải thích.
-8. Nếu ứng dụng lưu kết quả từ công cụ chứa thông tin riêng tư, cần kiểm soát những gì?
+1. Why can a chat turn contain more than two messages?
+2. How do an **AssistantMessage** containing tool-call requests and a **ToolResponseMessage** differ?
+3. Why is preserving the right message order necessary when building a Prompt?
+4. How do **Conversation ID** and **turn ID** serve two different purposes?
+5. When using **MessageChatMemoryAdvisor**, why should you not manually save the same USER–ASSISTANT pair into `ChatMemory` again?
+6. Why can message-count windowing cut off part of a tool cycle?
+7. Can a Vector Store replace storing ordered messages? Explain.
+8. If an application stores tool outputs containing private information, what controls are required?
 
-## 12. Tổng kết
+## 12. Summary
 
-Để biểu diễn đúng một lượt hội thoại có nhiều thông điệp, cần giữ **vai trò, nội dung, thứ tự và mối liên hệ** giữa các message. Một turn có thể bắt đầu bằng **UserMessage**, gồm các **AssistantMessage** và **ToolResponseMessage** trung gian, rồi kết thúc bằng câu trả lời của trợ lý. **Prompt** là cách chọn và kết hợp thông điệp gửi tới mô hình; **conversation** là chuỗi các lượt được quản lý theo một định danh hội thoại.
+To properly represent a multi-message conversation turn, preserve **role, content, order, and relationships** among messages. A turn can start with a **UserMessage**, include intermediate **AssistantMessage** and **ToolResponseMessage** steps, and conclude with the assistant's final answer. A **Prompt** is how messages are selected and combined for sending to the model; a **conversation** is a sequence of turns managed under a conversation identifier.
 
-Trong Spring AI, **Message** và **Prompt** biểu diễn dữ liệu truyền tới mô hình; **ChatMemory**, **ChatMemoryRepository** và **MessageChatMemoryAdvisor** hỗ trợ duy trì lịch sử qua các lượt. Khi thiết kế bộ nhớ, phải lưu ý cửa sổ thông điệp, tính toàn vẹn của chuỗi gọi công cụ, quyền truy cập theo người dùng, chi phí và việc ghi nhận những yêu cầu đồng thời. Những nguyên tắc đó giúp lịch sử có thể được truy xuất đúng và sử dụng an toàn trong các lượt tiếp theo.
+In Spring AI, **Message** and **Prompt** represent data passed to the model; **ChatMemory**, **ChatMemoryRepository**, and **MessageChatMemoryAdvisor** support maintaining history across turns. When designing memory, account for message windows, tool-chain integrity, per-user authorization, cost, and concurrent request recording. These principles ensure history can be retrieved accurately and used safely in subsequent turns.

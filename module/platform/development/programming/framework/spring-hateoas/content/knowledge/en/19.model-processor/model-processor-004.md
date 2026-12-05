@@ -1,20 +1,20 @@
-# Processor cho collection
+# Collection Processors
 
-Trong Spring HATEOAS, `RepresentationModelProcessor<T>` cho phép hậu xử lý một representation model trước khi Spring serialize nó thành HTTP response. Khi cần bổ sung link ở cấp tập hợp, có thể khai báo processor nhận `CollectionModel` chứa các model phần tử. Processor này phù hợp để thêm những quan hệ dùng chung cho collection như `search`, `create` hoặc một link điều hướng theo chính sách của ứng dụng.
+In Spring HATEOAS, `RepresentationModelProcessor<T>` lets you post-process a representation model before Spring serializes it into an HTTP response. When you need to add links at the collection level, you can declare a processor that accepts a `CollectionModel` containing element models. This type of processor is suited for adding shared collection relations such as `search`, `create`, or a navigation link according to application policy.
 
-Điều quan trọng là phân biệt link cấp collection với link của từng phần tử. `CollectionModel` đại diện cho toàn bộ tập hợp; mỗi `EntityModel` bên trong đại diện cho một tài nguyên riêng. Processor cho collection thao tác trên model ngoài cùng, còn các link `self`, `customer`, `cancel` của từng phần tử thường được tạo trong assembler hoặc processor dành cho `EntityModel`.
+It is important to distinguish collection-level links from per-item links. `CollectionModel` represents the entire collection; each `EntityModel` inside it represents an individual resource. A collection processor operates on the outermost model, whereas `self`, `customer`, and `cancel` links for individual items are usually created in an assembler or a processor targeting `EntityModel`.
 
-## CollectionModel và RepresentationModelProcessor
+## CollectionModel and RepresentationModelProcessor
 
-`CollectionModel<T>` là representation model chứa một tập hợp các phần tử kiểu `T` và có thể mang các link ở cấp collection. Ví dụ:
+`CollectionModel<T>` is a representation model that holds a collection of elements of type `T` and can carry collection-level links. For example:
 
 ```java
 CollectionModel<EntityModel<OrderRepresentation>>
 ```
 
-Kiểu trên có nghĩa collection chứa các `EntityModel<OrderRepresentation>`. Mỗi model con có thể chứa dữ liệu và link riêng; `CollectionModel` có thể chứa thêm link `self`, `search`, `create` hoặc các relation liên quan tới tập hợp.
+This type means the collection holds `EntityModel<OrderRepresentation>` items. Each child model can carry its own data and links; the `CollectionModel` can carry additional `self`, `search`, `create`, or other collection-related relations.
 
-Giao diện processor có dạng tổng quát:
+The general processor interface looks like this:
 
 ```java
 public interface RepresentationModelProcessor<T extends RepresentationModel<?>> {
@@ -22,29 +22,29 @@ public interface RepresentationModelProcessor<T extends RepresentationModel<?>> 
 }
 ```
 
-`T` xác định chính xác kiểu representation mà processor nhận và trả về. Với collection đơn hàng, khai báo thường dùng là:
+`T` specifies the exact representation type the processor accepts and returns. For an order collection, the typical declaration is:
 
 ```java
 RepresentationModelProcessor<CollectionModel<EntityModel<OrderRepresentation>>>
 ```
 
-Phương thức `process` nhận model đã được tạo, bổ sung hoặc điều chỉnh metadata hypermedia, rồi trả lại model. Processor không thay thế repository, service hay assembler; nó không nên truy vấn từng phần tử hoặc thực hiện nghiệp vụ ghi dữ liệu.
+The `process` method receives an already-created model, adds or adjusts hypermedia metadata, and returns the model. A processor does not replace a repository, service, or assembler; it should not query individual elements or perform write operations.
 
-## Vị trí của processor trong luồng tạo response
+## Where the Processor Fits in the Response Flow
 
-Một luồng xử lý collection thường gồm các bước:
+A typical collection processing flow consists of these steps:
 
-1. Controller gọi service hoặc repository để lấy dữ liệu collection.
-2. Assembler ánh xạ từng domain object thành `EntityModel` và gắn link riêng cho từng phần tử.
-3. Controller hoặc assembler tạo `CollectionModel` và gắn các link cấp tập hợp đã biết.
-4. Spring HATEOAS áp dụng các `RepresentationModelProcessor` phù hợp đã được đăng ký trong ứng dụng.
-5. Message converter serialize representation thành media type đã thương lượng, ví dụ HAL JSON.
+1. The controller calls a service or repository to retrieve collection data.
+2. The assembler maps each domain object into an `EntityModel` and attaches item-specific links.
+3. The controller or assembler constructs a `CollectionModel` and attaches known collection-level links.
+4. Spring HATEOAS applies matching registered `RepresentationModelProcessor` beans.
+5. The message converter serializes the representation into the negotiated media type, such as HAL JSON.
 
-Processor được đăng ký như Spring bean, thường bằng `@Component`. Trong ứng dụng Spring MVC, Spring HATEOAS tích hợp bước áp dụng processor vào quá trình trả representation model. Việc khai báo kiểu generic phù hợp rất quan trọng: processor cho `CollectionModel<EntityModel<OrderRepresentation>>` được thiết kế để xử lý collection đơn hàng có đúng kiểu đó.
+Processors are registered as Spring beans, typically with `@Component`. In a Spring MVC application, Spring HATEOAS integrates processor execution into the representation return-value handling pipeline. Declaring the right generic type is critical: a processor for `CollectionModel<EntityModel<OrderRepresentation>>` is designed to handle order collections of that exact type.
 
-## Ví dụ: bổ sung search và create link cho collection
+## Example: Adding search and create Links to a Collection
 
-Giả sử endpoint `/orders` trả về danh sách đơn hàng. Collection cần công bố link tìm kiếm và chỉ công bố link tạo mới khi chính sách cho phép người dùng hiện tại tạo đơn hàng.
+Suppose the `/orders` endpoint returns a list of orders. The collection needs to advertise a search link and only advertise a create link when policy allows the current user to create an order.
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.afford;
@@ -94,45 +94,45 @@ class OrderCollectionProcessor implements
 }
 ```
 
-`OrderRepresentation`, `OrderController` và `OrderPolicy` là các kiểu thuộc ứng dụng minh họa. `OrderPolicy.canCreateOrder()` cần đánh giá quyền của người gọi và điều kiện nghiệp vụ hiện tại. Relation `search` là relation chuẩn; `create-order` là extension relation URI do API sở hữu. `Link.of(...)` tạo link template cho truy vấn; link tạo mới được gắn affordance dựa trên mapping POST của controller.
+`OrderRepresentation`, `OrderController`, and `OrderPolicy` are illustrative application types. `OrderPolicy.canCreateOrder()` should evaluate the caller's permissions and current business conditions. The `search` relation is a standard relation; `create-order` is an API-owned extension relation URI. `Link.of(...)` creates a URI template link for querying; the create link has an affordance attached based on the controller's POST mapping.
 
-Processor giữ nguyên nội dung collection và các link đã có. Nó chỉ bổ sung link khi relation tương ứng chưa tồn tại, tránh tạo link trùng nếu assembler hoặc controller đã chịu trách nhiệm cho relation đó. Trong ứng dụng thực tế, URI template tìm kiếm cần phản ánh base path, context path và route công khai; không hardcode đường dẫn tương đối nếu ứng dụng triển khai dưới một prefix khác.
+The processor preserves the collection's content and existing links. It only adds a link if the corresponding relation does not already exist, avoiding duplicate links when an assembler or controller is already responsible for that relation. In a real application, the search URI template should reflect the base path, context path, and public route; do not hardcode a relative path if the application is deployed under a different prefix.
 
-## Link cấp collection và link của từng phần tử
+## Collection-Level Links vs. Item-Level Links
 
-Hai cấp link có mục đích khác nhau:
+The two link levels serve different purposes:
 
-| Vị trí | Ví dụ relation | Ý nghĩa |
+| Location | Example Relation | Meaning |
 | --- | --- | --- |
-| `CollectionModel` | `self` | Chính collection hoặc view collection hiện tại |
-| `CollectionModel` | `search` | Cách tìm kiếm/lọc tập hợp |
-| `CollectionModel` | `create-order` | Điểm vào tạo một phần tử mới |
-| `EntityModel<OrderRepresentation>` | `self` | Một đơn hàng cụ thể |
-| `EntityModel<OrderRepresentation>` | `customer` | Khách hàng liên quan tới đơn hàng |
-| `EntityModel<OrderRepresentation>` | `cancel` | Thao tác trên chính đơn hàng đó |
+| `CollectionModel` | `self` | The collection itself or the current collection view |
+| `CollectionModel` | `search` | How to search or filter the collection |
+| `CollectionModel` | `create-order` | Entry point to create a new element |
+| `EntityModel<OrderRepresentation>` | `self` | A specific order |
+| `EntityModel<OrderRepresentation>` | `customer` | The customer associated with the order |
+| `EntityModel<OrderRepresentation>` | `cancel` | Action on that specific order |
 
-Không thêm link `cancel` vào collection chỉ vì một vài phần tử có thể hủy. Nếu mỗi đơn hàng có trạng thái khác nhau, link hủy nên nằm trên representation của từng đơn hàng đủ điều kiện. Processor collection chỉ nên công bố những thao tác có ý nghĩa với toàn bộ tập hợp hoặc với collection như một resource.
+Do not add a `cancel` link to the collection just because a few elements can be cancelled. When orders have different states, the cancel link should live on each eligible order's representation. A collection processor should only advertise operations that make sense for the whole set or for the collection as a resource.
 
-Tương tự, link `self` của collection không thay thế self link của từng phần tử. Client dùng `_links.self` ở cấp ngoài để truy cập lại collection; self link nằm trong từng phần tử nhúng giúp truy cập tài nguyên cụ thể.
+Similarly, the collection's `self` link does not replace each element's self link. Clients use `_links.self` at the outer level to re-fetch the collection; the self link inside each embedded item accesses that specific resource.
 
-## Processor cho collection rỗng
+## Processors for Empty Collections
 
-Collection rỗng vẫn là một resource hợp lệ. Dù `_embedded` không có phần tử, representation vẫn có thể chứa link `self`, `search` và `create` nếu những tương tác đó khả dụng.
+An empty collection is still a valid resource. Even when `_embedded` has no elements, the representation can still contain `self`, `search`, and `create` links if those interactions are available.
 
 ```java
 CollectionModel<EntityModel<OrderRepresentation>> empty =
     CollectionModel.empty();
 ```
 
-Processor vẫn có thể nhận collection rỗng và bổ sung các link cấp collection. Đây là lợi ích quan trọng: client vẫn khám phá được cách tìm kiếm hoặc tạo phần tử đầu tiên, ngay cả khi collection chưa có dữ liệu.
+A processor can still receive an empty collection and add collection-level links. This is a key advantage: clients can still discover how to search or create the first item, even when the collection currently has no data.
 
-Không suy luận rằng collection rỗng đồng nghĩa người dùng được phép tạo mới. Quyền tạo phải được đánh giá riêng qua policy/service và endpoint POST vẫn kiểm tra quyền khi nhận request.
+Do not assume an empty collection means the user is allowed to create items. Creation permissions must still be evaluated separately via a policy/service, and the POST endpoint must still enforce authorization when receiving requests.
 
-## Phân trang và PagedModel
+## Pagination and PagedModel
 
-`PagedModel<T>` biểu diễn collection có metadata phân trang và kế thừa cấu trúc collection model. Khi controller dùng `PagedResourcesAssembler`, Spring HATEOAS đã có thể tạo các link `first`, `prev`, `self`, `next` và `last` dựa trên `Page<T>`.
+`PagedModel<T>` represents a collection with pagination metadata and extends the collection model structure. When a controller uses `PagedResourcesAssembler`, Spring HATEOAS can already generate `first`, `prev`, `self`, `next`, and `last` links based on `Page<T>`.
 
-Nếu cần bổ sung link riêng cho representation phân trang, có thể khai báo processor chuyên biệt theo kiểu `PagedModel` mà endpoint trả về:
+If you need to add custom links to a paginated representation, you can declare a dedicated processor matching the `PagedModel` type returned by the endpoint:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -160,13 +160,13 @@ class OrderPagedModelProcessor implements
 }
 ```
 
-Ví dụ giả định controller trả `PagedModel<EntityModel<OrderRepresentation>>`. Processor chỉ thêm `search` và giữ nguyên metadata `page` cùng các link điều hướng do `PagedResourcesAssembler` tạo. Tránh tự thay `next` hoặc `prev` nếu không có yêu cầu rõ ràng, vì những link này phải phản ánh chính xác trang hiện tại và query đang áp dụng.
+This example assumes the controller returns `PagedModel<EntityModel<OrderRepresentation>>`. The processor only adds `search` and leaves the `page` metadata and navigation links generated by `PagedResourcesAssembler` intact. Avoid modifying `next` or `prev` manually unless explicitly required, since those links must accurately reflect the current page and active query parameters.
 
-Khi xử lý `PagedModel`, nên khai báo processor theo đúng kiểu model endpoint công bố và kiểm thử qua HTTP. Cách này làm rõ mục tiêu xử lý, đồng thời giúp phát hiện khác biệt trong cơ chế chọn processor giữa các phiên bản Spring HATEOAS.
+When processing `PagedModel`, declare the processor with the exact model type published by the endpoint and test it over HTTP. This makes the processing target explicit and helps catch differences in processor selection across Spring HATEOAS versions.
 
-## Tạo collection bằng assembler trước khi processor chạy
+## Building Collections with an Assembler Before the Processor Runs
 
-Assembler nên tập trung ánh xạ phần tử và tạo collection model. Ví dụ:
+The assembler should focus on mapping items and building the collection model. For example:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -199,32 +199,32 @@ class OrderCollectionAssembler {
 }
 ```
 
-Assembler ánh xạ từng `Order` và thêm self link của collection. Processor có thể bổ sung `search` hoặc `create-order` sau đó. Với Java trước phiên bản 16, thay `Stream.toList()` bằng `collect(Collectors.toList())`.
+The assembler maps each `Order` and adds the collection's self link. The processor can add `search` or `create-order` afterward. For Java versions prior to 16, use `collect(Collectors.toList())` instead of `Stream.toList()`.
 
-Không nên chuyển toàn bộ logic tạo representation sang processor. Assembler biết cách ánh xạ domain object thành model; processor áp dụng quy tắc hypermedia dùng chung hoặc có điều kiện cho model đã tạo. Ranh giới này giúp code dễ kiểm thử và dễ thay đổi.
+Do not move all representation-building logic into the processor. The assembler knows how to map domain objects into models; the processor applies shared or conditional hypermedia rules to an already-built model. This boundary keeps code easy to test and evolve.
 
-## Điều kiện và ngữ cảnh request
+## Conditions and Request Context
 
-Processor có thể dùng một policy/service để quyết định link có khả dụng hay không. Các điều kiện phổ biến gồm:
+A processor can use a policy or service to decide whether a link is available. Common conditions include:
 
-- Người dùng hiện tại có quyền tạo hoặc quản lý loại tài nguyên này.
-- Hệ thống đang mở nhận đơn hoặc đang ở chế độ chỉ đọc.
-- Collection thuộc tenant hoặc tổ chức mà người gọi được phép truy cập.
-- Tính năng tìm kiếm nâng cao được bật cho nhóm người dùng hiện tại.
+- Whether the current user has permission to create or manage this resource type.
+- Whether the system is open for new orders or in read-only mode.
+- Whether the collection belongs to a tenant or organization the caller can access.
+- Whether advanced search is enabled for the current user group.
 
-Nên đưa quy tắc vào một service/policy có tên rõ ràng thay vì nhúng logic phức tạp vào `process`. Nếu cần dữ liệu tenant hoặc user hiện tại, policy nên đọc từ cơ chế security/request context được ứng dụng quản lý. Tránh lưu thông tin request vào field của processor singleton vì có thể làm lẫn dữ liệu giữa các request đồng thời.
+Place rules in a clearly named service or policy instead of embedding complex logic directly inside `process`. If the current tenant or user is needed, the policy should read it from the application-managed security/request context. Avoid storing request data in fields of a singleton processor, as that can mix data across concurrent requests.
 
-Processor nên tránh truy vấn database cho từng phần tử trong collection. Nếu cần đánh giá quyền theo từng item, hãy nạp dữ liệu cần thiết theo lô trong service/assembler hoặc dùng một policy có thể kiểm tra trên dữ liệu đã tải. Nếu mỗi item đều phát sinh một query, response collection lớn sẽ gặp vấn đề N+1 và tăng độ trễ.
+Processors should avoid querying the database for every item in a collection. If per-item permissions need to be evaluated, batch-load the necessary data in the service/assembler or use a policy that evaluates against already-loaded data. Issuing a separate query per item turns large collection responses into an N+1 problem and increases latency.
 
-## Collection processor không thay thế bảo mật
+## Collection Processors Do Not Replace Security
 
-Việc không công bố link `create-order` hoặc `cancel` chỉ giúp client hiểu tương tác nào được API quảng bá trong representation hiện tại. Nó không phải cơ chế phân quyền. Client vẫn có thể tự gửi request tới URI đã biết hoặc đoán được.
+Omitting a `create-order` or `cancel` link only tells the client which interactions the API advertises in the current representation. It is not an authorization mechanism. Clients can still send requests directly to known or guessed URIs.
 
-Endpoint đích phải luôn xác thực người gọi, kiểm tra quyền, tenant, trạng thái nghiệp vụ và dữ liệu đầu vào. Policy trong processor và policy tại endpoint nên dùng chung quy tắc nghiệp vụ nếu có thể, nhưng endpoint vẫn là nơi quyết định cuối cùng vì trạng thái có thể thay đổi sau khi representation được trả về.
+The target endpoint must always authenticate the caller and verify permissions, tenant, business state, and input data. Policies in processors and policies at endpoints should share business rules where possible, but the endpoint remains the final authority because state can change after a representation is returned.
 
-## HAL JSON sau khi processor áp dụng
+## HAL JSON After the Processor Runs
 
-Một collection representation sau khi processor bổ sung link có thể trông như sau:
+A collection representation after the processor adds links might look like this:
 
 ```json
 {
@@ -256,11 +256,11 @@ Một collection representation sau khi processor bổ sung link có thể trôn
 }
 ```
 
-`_embedded.orders` chứa representation của từng đơn hàng; link `self` của từng phần tử trỏ tới item resource. `_links` ngoài cùng chứa quan hệ của collection. Nếu policy từ chối quyền tạo, relation `create-order` sẽ không xuất hiện. Tùy media type, affordance có thể được biểu diễn bổ sung; HAL JSON cơ bản chỉ cho biết link và relation.
+`_embedded.orders` holds each order's representation; each item's `self` link points to that item resource. The outer `_links` holds collection relations. If the policy denies creation permission, the `create-order` relation does not appear. Depending on the media type, affordances may be represented additionally; plain HAL JSON only conveys links and relations.
 
-## Kiểm thử processor cho collection
+## Testing Collection Processors
 
-Nên kiểm tra processor trực tiếp ở unit test và kiểm tra response cuối qua MockMvc. Unit test xác nhận processor thêm link nhưng giữ nguyên phần tử:
+You should test the processor directly in unit tests and test the final response via MockMvc. Unit tests verify the processor adds links while preserving elements:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -286,9 +286,9 @@ assertThat(result.getLink(LinkRelation.of(
     "https://api.example.com/rels/create-order"))).isPresent();
 ```
 
-Đoạn test giả định `processor` là instance của `OrderCollectionProcessor`, `orderPolicy` là mock Mockito và `orderModel` là model phần tử được tạo từ fixture. Phần khởi tạo fixture được lược bỏ để tập trung vào hành vi của processor.
+This test snippet assumes `processor` is an instance of `OrderCollectionProcessor`, `orderPolicy` is a Mockito mock, and `orderModel` is an item model created from a fixture. Fixture setup is omitted to focus on processor behavior.
 
-Khi policy từ chối, cần xác nhận link tạo mới không được thêm:
+When the policy denies creation, verify the create link is not added:
 
 ```java
 import static org.mockito.Mockito.when;
@@ -308,7 +308,7 @@ assertThat(result.getLink(LinkRelation.of(
 assertThat(result.getLink(IanaLinkRelations.SEARCH)).isPresent();
 ```
 
-Integration test xác nhận processor đã được Spring phát hiện và áp dụng khi serialize response:
+Integration tests confirm that Spring detects and applies the processor when serializing the response:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -325,19 +325,19 @@ mockMvc.perform(get("/orders").accept(MediaTypes.HAL_JSON))
     .andExpect(jsonPath("$._embedded.orders").isArray());
 ```
 
-Test HTTP ở trên giả định fixture tạo ít nhất một đơn hàng để `_embedded.orders` được serialize thành mảng. Với collection rỗng, hãy kiểm tra các link cấp collection và hành vi `_embedded` theo cấu hình HAL của ứng dụng.
+The HTTP test above assumes the fixture creates at least one order so `_embedded.orders` is serialized as an array. For empty collections, verify collection-level links and `_embedded` behavior according to the application's HAL configuration.
 
-Test bổ sung nên bao gồm collection rỗng, collection đã có sẵn link, người dùng có và không có quyền, tenant khác nhau, và response phân trang. Nếu assembler đã thêm `search` hoặc `create-order`, processor không nên tạo link trùng.
+Additional tests should cover empty collections, collections with pre-existing links, authorized and unauthorized users, different tenants, and paginated responses. If an assembler has already added `search` or `create-order`, the processor should not create duplicate links.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-- **Khai báo sai generic type:** processor không khớp kiểu collection controller trả về. Dùng đúng `CollectionModel<EntityModel<...>>` hoặc kiểu model thực tế.
-- **Nhầm cấp link:** thêm action link của từng đơn hàng lên collection, khiến client hiểu sai phạm vi thao tác.
-- **Làm mất link có sẵn:** tạo model mới hoặc thay link thay vì bổ sung vào model nhận được.
-- **Thêm link trùng:** không kiểm tra relation đã tồn tại trước khi bổ sung.
-- **Gắn nghiệp vụ vào processor:** truy vấn hoặc cập nhật dữ liệu trong `process` làm thành phần trình bày khó kiểm thử.
-- **Phát sinh N+1 query:** kiểm tra từng phần tử bằng truy vấn riêng.
-- **Dùng link như quyền truy cập:** ẩn link nhưng không bảo vệ endpoint.
-- **Can thiệp link phân trang tùy tiện:** làm sai `next`, `prev` hoặc query filter do assembler phân trang đã tạo.
+- **Declaring the wrong generic type:** the processor does not match the collection type returned by the controller. Use the exact `CollectionModel<EntityModel<...>>` or actual model type.
+- **Confusing link levels:** adding per-order action links onto the collection, misleading clients about operation scope.
+- **Losing existing links:** creating a new model or replacing links instead of adding to the received model.
+- **Adding duplicate links:** failing to check whether a relation already exists before adding it.
+- **Putting business logic in processors:** querying or mutating data inside `process` makes the presentation layer hard to test.
+- **Causing N+1 queries:** checking each element with a separate query.
+- **Using links as access control:** hiding links without protecting the endpoint.
+- **Arbitrarily modifying pagination links:** breaking `next`, `prev`, or query filters generated by the pagination assembler.
 
-`RepresentationModelProcessor` cho collection là nơi thích hợp để áp dụng quy tắc hypermedia chung lên `CollectionModel`. Giữ assembler chịu trách nhiệm ánh xạ phần tử, để processor bổ sung link cấp tập hợp, bảo toàn link phân trang và kiểm thử response HAL giúp API công bố khả năng tìm kiếm, tạo mới và điều hướng một cách nhất quán.
+`RepresentationModelProcessor` for collections is the right place to apply shared hypermedia rules onto a `CollectionModel`. Keeping the assembler responsible for item mapping, letting the processor add collection-level links, preserving pagination links, and testing HAL responses help the API advertise search, creation, and navigation consistently.

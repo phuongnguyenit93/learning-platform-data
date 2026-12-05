@@ -1,34 +1,34 @@
-# Tách tài nguyên đánh giá khỏi tài nguyên phục vụ chính
+# Isolating Evaluation Resources from Primary Serving Resources
 
-## 1. Vì sao cần cô lập tài nguyên đánh giá?
+## 1. Why Must Evaluation Resources Be Isolated?
 
-Một ứng dụng Spring AI có thể vừa phục vụ người dùng vừa đánh giá chất lượng câu trả lời. Luồng phục vụ chính thường gồm embedding query, truy xuất VectorStore, gọi ChatModel và trả response. Luồng đánh giá có thể gọi thêm RelevancyEvaluator, FactCheckingEvaluator hoặc một judge ChatModel để kiểm tra câu trả lời với context đã truy xuất.
+A Spring AI application often both serves end users and evaluates answer quality. The primary serving flow typically consists of query embedding, VectorStore retrieval, calling `ChatModel`, and returning a response. The evaluation flow may additionally invoke `RelevancyEvaluator`, `FactCheckingEvaluator`, or a judge `ChatModel` to check answers against retrieved context.
 
-Nếu cả hai luồng dùng chung thread pool, connection pool, model deployment, quota hoặc ngân sách CPU, một đợt đánh giá lớn có thể chiếm tài nguyên của request thật. Người dùng thấy latency tăng hoặc timeout dù model phục vụ chính vẫn khỏe. Trường hợp khác, evaluator gửi quá nhiều context dài khiến judge model tiêu thụ token và quota; generation request bị rate limit vì cả hai dùng chung provider account.
+If both flows share the same thread pool, connection pool, model deployment, quota, or CPU budget, a large evaluation run can starve real user requests. Users experience higher latency or timeouts even though the primary serving model is healthy. In another scenario, evaluators send long contexts that consume tokens and quota on the judge model; generation requests get rate-limited because both share the same provider account.
 
-Bài **“Tách tài nguyên đánh giá khỏi tài nguyên phục vụ chính”** thuộc chương **Vận hành** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module học đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm qua các phiên bản prompt, model và pipeline.
+The lesson **“Isolating Evaluation Resources from Primary Serving Resources”** belongs to the **Operations** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module teaches how to evaluate Spring AI application quality using datasets, relevance criteria, fact checking, and RAG/tool-calling testing; while measuring metrics, traces, cost, and latency to pinpoint regressions across prompt, model, and pipeline versions.
 
-Mục tiêu của bài là thiết kế ranh giới tài nguyên cho evaluator/judge, kiểm soát concurrency và quota, tránh để workload đánh giá làm suy giảm dịch vụ chính, đồng thời vẫn giữ khả năng liên kết trace và phân tích chất lượng.
+This lesson aims to design resource boundaries for evaluators/judges, control concurrency and quotas, prevent evaluation workloads from degrading the primary service, and preserve trace correlation and quality analysis.
 
-## 2. Hai loại workload có đặc tính khác nhau
+## 2. Two Workloads with Different Characteristics
 
-| Đặc tính | Phục vụ chính (serving) | Đánh giá (evaluation) |
+| Characteristic | Primary Serving | Evaluation |
 | --- | --- | --- |
-| Người nhận kết quả | Người dùng hoặc hệ thống gọi API | Dashboard chất lượng, release gate, nhóm vận hành |
-| Mục tiêu | Trả lời đúng và nhanh theo SLO | Đo chất lượng và phát hiện regression |
-| Latency | Thường có deadline chặt | Có thể chạy nền hoặc theo batch |
-| Tải | Theo traffic thật, thường có burst | Theo lịch, sample rate hoặc batch dataset |
-| Ưu tiên | Cao hơn trong production | Có thể hoãn hoặc giảm khi quá tải |
-| Model | Generation ChatModel | Judge ChatModel |
-| Quota | Ngân sách phục vụ người dùng | Ngân sách riêng cho judge |
-| Retry | Theo semantics request người dùng | Giới hạn để tránh chấm trùng và tăng chi phí |
-| Kết quả lỗi | Có thể ảnh hưởng trực tiếp người dùng | Thường ghi UNKNOWN/ERROR, không tự đổi thành PASS |
+| Result consumer | End users or API callers | Quality dashboards, release gates, operations team |
+| Goal | Answer accurately and quickly within SLO | Measure quality and detect regressions |
+| Latency | Usually tight deadlines | Can run in background or batches |
+| Load | Follows live traffic, often bursty | Follows schedules, sample rates, or batch datasets |
+| Priority | Higher in production | Can be deferred or shed under overload |
+| Model | Generation `ChatModel` | Judge `ChatModel` |
+| Quota | User-serving budget | Separate judge budget |
+| Retry | Follows user request semantics | Bounded to avoid duplicate scoring and extra cost |
+| Error impact | Can directly impact users | Typically recorded as `UNKNOWN`/`ERROR`, never coerced to `PASS` |
 
-Không phải mọi đánh giá đều có thể chạy nền. Trong CI, evaluator có thể là release gate và phải hoàn tất trước khi chấp nhận thay đổi. Trong production, phần lớn đánh giá giám sát có thể chạy bất đồng bộ sau khi đã trả câu trả lời. Cần chọn mô hình theo mục đích.
+Not all evaluations can run in the background. In CI, an evaluator may act as a release gate and must complete before accepting changes. In production, most monitoring evaluations can run asynchronously after returning the answer. Choose the model suited to the purpose.
 
-## 3. Kiến trúc tổng thể: serving lane và evaluation lane
+## 3. Overall Architecture: Serving Lane and Evaluation Lane
 
-Một thiết kế điển hình tách hai luồng tài nguyên:
+A typical design separates the two resource lanes:
 
 ```mermaid
 flowchart TD
@@ -47,37 +47,37 @@ flowchart TD
     OE --> M
 ```
 
-Serving lane giữ quyền ưu tiên tài nguyên cần thiết để đáp ứng SLO. Evaluation lane nhận một bản ghi tối thiểu cần thiết để chấm, chạy trên worker/concurrency riêng, gọi judge model có quota riêng và lưu verdict độc lập.
+The serving lane retains priority access to the resources needed to meet its SLO. The evaluation lane receives only the minimal record required for scoring, runs on separate workers/concurrency, calls a judge model with its own quota, and persists verdicts independently.
 
-Hai luồng vẫn có thể liên kết qua trace ID hoặc evaluation job ID, nhưng không cần dùng chung worker pool hoặc model deployment.
+Both lanes can still correlate via trace ID or evaluation job ID without sharing worker pools or model deployments.
 
-## 4. Ba cấp độ cô lập
+## 4. Three Levels of Isolation
 
-Không phải hệ thống nào cũng cần tách thành hai cluster. Chọn mức cô lập theo rủi ro và tải:
+Not every system needs two separate clusters. Choose the isolation level based on risk and load:
 
-| Mức | Cách làm | Cô lập được | Giới hạn |
+| Level | Approach | What Is Isolated | Limitations |
 | --- | --- | --- | --- |
-| **Logical isolation** | Bean riêng, model profile riêng, budget/tag riêng | Cấu hình và quan sát | Vẫn dùng chung CPU, heap, GC, network |
-| **Process isolation** | Evaluation service/JVM riêng, executor và container riêng | Thread, heap, CPU/memory limit, lifecycle | Có thể vẫn chung node, network hoặc provider quota |
-| **Infrastructure isolation** | Node pool, cluster, account/project hoặc deployment riêng | Năng lực compute, quota, network và blast radius tốt hơn | Tốn chi phí và vận hành phức tạp hơn |
+| **Logical isolation** | Separate beans, model profiles, budgets/tags | Configuration and observability | Still shares CPU, heap, GC, network |
+| **Process isolation** | Separate evaluation service/JVM, executors, and containers | Threads, heap, CPU/memory limits, lifecycle | May still share nodes, network, or provider quota |
+| **Infrastructure isolation** | Separate node pools, clusters, accounts/projects, or deployments | Stronger isolation of compute, quota, network, and blast radius | Higher cost and operational complexity |
 
-### Logical isolation
+### Logical Isolation
 
-Phù hợp khi traffic nhỏ và evaluator không chạy nặng. Tối thiểu phải tách generation model bean khỏi judge model bean, đặt executor/queue riêng, giới hạn concurrency và theo dõi chi phí theo role.
+Suitable when traffic is low and evaluators are lightweight. At minimum, separate the generation model bean from the judge model bean, configure a dedicated executor/queue, cap concurrency, and track costs by role.
 
-### Process isolation
+### Process Isolation
 
-Phù hợp khi evaluator chạy batch hoặc có thể tạo burst lớn. Tách evaluation worker thành deployment riêng giúp giới hạn heap, CPU, restart và autoscaling mà không ảnh hưởng trực tiếp API serving.
+Suitable when evaluators run in batches or can generate large bursts. Splitting evaluation workers into a separate deployment allows bounding heap, CPU, restarts, and autoscaling without directly affecting the serving API.
 
-### Infrastructure isolation
+### Infrastructure Isolation
 
-Phù hợp khi có SLO nghiêm ngặt, quota provider dùng chung dễ bị tranh chấp, dữ liệu đánh giá nhạy cảm hoặc workload evaluation lớn. Có thể dùng provider project/deployment riêng, node pool riêng, database/schema riêng hoặc network policy riêng.
+Suitable when SLOs are strict, shared provider quotas are prone to contention, evaluation data is sensitive, or evaluation workloads are heavy. You can use separate provider projects/deployments, node pools, databases/schemas, or network policies.
 
-**Tách bean không đồng nghĩa tách CPU.** Nếu cả hai model chạy trong cùng JVM hoặc gọi cùng một provider deployment, tài nguyên vẫn có thể tranh chấp ở tầng thấp hơn.
+**Separating beans does not mean separating CPUs.** If both models run inside the same JVM or call the same provider deployment, resources can still contend at lower layers.
 
-## 5. Tách generation ChatModel và judge ChatModel
+## 5. Separating Generation `ChatModel` and Judge `ChatModel`
 
-Spring AI cho phép ứng dụng dùng nhiều ChatModel bean. Evaluator nhận ChatClient.Builder, do đó có thể khởi tạo evaluator từ một judge model riêng:
+Spring AI allows an application to define multiple `ChatModel` beans. Evaluators accept a `ChatClient.Builder`, so they can be wired with a dedicated judge model:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -106,9 +106,9 @@ public class JudgeEvaluatorConfiguration {
 }
 ```
 
-Đoạn code chỉ cấu hình evaluator từ bean judge model. Cách tạo bean ChatModel cụ thể phụ thuộc provider starter và phiên bản Spring AI của dự án. Cần cấu hình model profile riêng để bảo đảm judge không vô tình trỏ tới generation deployment.
+This snippet only configures evaluators from a judge model bean. How `ChatModel` beans are instantiated depends on your provider starter and Spring AI version. Configure separate model profiles to ensure the judge does not accidentally point to the generation deployment.
 
-Khi inject model vào service, dùng qualifier rõ ràng:
+When injecting models into services, use explicit qualifiers:
 
 ```java
 import org.springframework.ai.chat.model.ChatModel;
@@ -138,26 +138,26 @@ public class QualityEvaluationService {
 }
 ```
 
-Tên bean là quy ước ứng dụng. Nếu auto-configuration tạo bean mặc định, hãy kiểm tra điều kiện cấu hình và tránh có nhiều bean cùng type mà không qualifier/primary rõ ràng.
+Bean names are application conventions. If auto-configuration creates a default bean, check configuration conditions and avoid having multiple beans of the same type without clear qualifiers or `@Primary`.
 
-## 6. Tách model deployment, endpoint và quota khi cần
+## 6. Separating Model Deployments, Endpoints, and Quotas When Needed
 
-Hai bean khác nhau nhưng cùng gọi một deployment có thể vẫn tranh quota, concurrency hoặc rate limit. Nếu provider hỗ trợ, hãy cân nhắc:
+Two separate beans hitting the same deployment can still contend on quotas, concurrency, or rate limits. Where your provider supports it, consider:
 
-- model/deployment riêng cho generation và judge;
-- provider project hoặc account riêng;
-- API key/credential riêng theo role;
-- rate limit hoặc quota riêng;
-- endpoint/region riêng nếu yêu cầu latency hoặc residency;
-- billing tag/cost center riêng.
+- separate models/deployments for generation and judge;
+- separate provider projects or accounts;
+- separate API keys/credentials by role;
+- separate rate limits or quotas;
+- separate endpoints/regions if latency or data residency requires it;
+- separate billing tags/cost centers.
 
-Không phải provider nào cũng có quota tách theo key hoặc project theo cách giống nhau. Cần kiểm tra quota thực tế: request per minute, tokens per minute, concurrent requests, daily budget và model-specific limits.
+Not every provider isolates quotas by key or project in the same way. Verify actual quotas: requests per minute, tokens per minute, concurrent requests, daily spend, and model-specific limits.
 
-Nếu không thể tách quota ở provider, application vẫn cần semaphore/rate limiter cho judge để giữ phần quota còn lại cho serving. Một quota dùng chung cần được phân bổ rõ, ví dụ reserved capacity cho generation và capped capacity cho evaluation.
+If provider-side quota cannot be separated, the application still needs a semaphore/rate limiter for the judge to reserve remaining quota for serving. A shared quota must be explicitly partitioned—for example, reserved capacity for generation and capped capacity for evaluation.
 
-## 7. Tách executor và queue trong cùng JVM
+## 7. Separating Executors and Queues Within the Same JVM
 
-Một trong những bước quan trọng là không để evaluator dùng chung executor với tác vụ phục vụ chính. Spring có thể khai báo ThreadPoolTaskExecutor riêng:
+A crucial step is preventing evaluators from sharing an executor with primary serving tasks. Spring can declare a dedicated `ThreadPoolTaskExecutor`:
 
 ```java
 import java.util.concurrent.ThreadPoolExecutor;
@@ -185,13 +185,13 @@ public class EvaluationExecutorConfiguration {
 }
 ```
 
-Queue có capacity hữu hạn. Khi queue đầy và worker đã đạt max pool size, executor từ chối task. Application cần bắt rejection và ghi trạng thái evaluation là SKIPPED_CAPACITY hoặc enqueue lại theo policy phù hợp.
+The queue has bounded capacity. When the queue is full and workers have reached max pool size, the executor rejects tasks. The application should catch the rejection and mark the evaluation status as `SKIPPED_CAPACITY` or re-enqueue per policy.
 
-Không dùng CallerRunsPolicy một cách vô thức cho evaluation executor. Policy này có thể chạy task bị từ chối ngay trên thread submit; nếu submit xảy ra trong request thread, judge call có thể quay lại critical path và phá vỡ mục tiêu cô lập.
+Never blindly use `CallerRunsPolicy` for an evaluation executor. That policy runs rejected tasks directly on the submitting thread; if submission happens on a request thread, judge calls return to the critical path and defeat isolation.
 
-### Async service phải nằm ở bean khác
+### Async Services Must Reside in a Separate Bean
 
-Bật async ở cấu hình ứng dụng:
+Enable async in application configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -232,9 +232,9 @@ public class EvaluationJobService {
 }
 ```
 
-Bật async bằng EnableAsync ở cấu hình ứng dụng. Phương thức async cần được gọi qua Spring proxy từ bean khác; gọi nội bộ trong cùng object (self-invocation) sẽ không đi qua proxy và không chạy trên executor như mong đợi.
+Enable async with `@EnableAsync` in application configuration. The async method must be invoked through a Spring proxy from another bean; internal calls within the same object (self-invocation) bypass the proxy and will not run on the expected executor.
 
-Khi executor từ chối task, caller có thể ghi nhận trạng thái bỏ qua theo policy. Ví dụ minh họa:
+When the executor rejects a task, the caller can record a skipped status per policy. Illustrative example:
 
 ```java
 import org.springframework.core.task.TaskRejectedException;
@@ -247,15 +247,15 @@ catch (TaskRejectedException ex) {
 }
 ```
 
-Tên `evaluationStatusStore` và `markSkipped` là API của ứng dụng giả định. Nếu method async được gọi qua một abstraction khác hoặc có retry decorator, hãy xác minh nơi rejection được phát sinh và bảo đảm trạng thái job được cập nhật idempotent.
+`evaluationStatusStore` and `markSkipped` are hypothetical application APIs. If the async method is invoked through another abstraction or wrapped by a retry decorator, verify where rejections are thrown and ensure job status updates are idempotent.
 
-Ở nơi submit, xử lý trường hợp executor từ chối task. Không chờ Future ngay trong controller nếu mục tiêu là trả kết quả generation trước. Với queue trong bộ nhớ, task có thể mất khi process restart; nếu cần độ bền, dùng message broker hoặc transactional outbox.
+At the submission site, handle executor task rejection. Do not block on the `Future` inside the controller when the goal is returning the generation result first. With an in-memory queue, tasks can be lost on process restart; if durability is required, use a message broker or transactional outbox.
 
-## 8. Giới hạn concurrency bằng bulkhead
+## 8. Limiting Concurrency with a Bulkhead
 
-Executor giới hạn số worker, nhưng có thể còn nhiều đường gọi evaluator khác. Bulkhead giới hạn số judge calls đồng thời tại boundary.
+An executor bounds worker count, yet there may still be multiple code paths invoking evaluators. A bulkhead bounds concurrent judge calls at the boundary.
 
-Ví dụ dùng Semaphore:
+Example using `Semaphore`:
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -268,7 +268,7 @@ public final class JudgeBulkhead {
     public JudgeBulkhead(int maxConcurrentCalls) {
         if (maxConcurrentCalls < 1) {
             throw new IllegalArgumentException(
-                    "maxConcurrentCalls phải lớn hơn 0");
+                    "maxConcurrentCalls must be greater than 0");
         }
         this.permits = new Semaphore(maxConcurrentCalls);
     }
@@ -294,116 +294,116 @@ public final class JudgeBulkhead {
 }
 ```
 
-Semaphore là bulkhead đơn giản cho một JVM. Nếu chạy nhiều replica, mỗi replica có permits riêng; tổng concurrency có thể là số replica nhân permits. Để giới hạn toàn provider account, cần quota/rate limiter phân tán hoặc giới hạn ở gateway/provider.
+`Semaphore` provides a simple single-JVM bulkhead. Across multiple replicas, each replica holds its own permits; total concurrency can reach replicas × permits. To bound across an entire provider account, use a distributed quota/rate limiter or enforce limits at the gateway/provider.
 
-Không giữ permit trong lúc chờ một queue dài. Lấy permit ngay trước khi gọi judge và luôn release trong finally.
+Never hold a permit while waiting in a long queue. Acquire the permit right before calling the judge and always release it in `finally`.
 
-## 9. Tách connection pool và network budget
+## 9. Separating Connection Pools and Network Budgets
 
-Thread pool riêng chưa đủ nếu generation và judge dùng chung HTTP connection pool có giới hạn thấp. Judge batch có thể chiếm hết connection, khiến request generation phải chờ lấy connection.
+Separate thread pools are insufficient if generation and judge share a tightly capped HTTP connection pool. An evaluation batch can exhaust all connections, forcing generation requests to wait for a connection.
 
-Khi provider client cho phép cấu hình transport riêng, hãy cân nhắc:
+When the provider client supports separate transport configuration, consider:
 
-- connection pool riêng cho generation và judge;
-- max connections và pending acquire timeout riêng;
-- connect/read/response timeout phù hợp;
-- keep-alive và connection eviction;
-- proxy/egress quota và bandwidth;
-- TLS/session overhead khi tách quá nhiều client.
+- separate connection pools for generation and judge;
+- separate max connections and pending acquire timeouts;
+- appropriate connect/read/response timeouts;
+- keep-alive and connection eviction;
+- proxy/egress quotas and bandwidth;
+- TLS/session overhead when splitting too many clients.
 
-Tên property và cách tạo HTTP client phụ thuộc provider starter và transport (RestClient, WebClient, Reactor Netty hoặc SDK riêng). Không giả định mọi Spring AI provider dùng cùng một connection pool hay cùng property.
+Property names and HTTP client construction depend on the provider starter and transport (`RestClient`, `WebClient`, Reactor Netty, or custom SDK). Never assume all Spring AI providers share the same connection pool or properties.
 
-Nếu không thể tách connection pool, hãy giữ judge concurrency thấp hơn mức có thể chiếm hết connection và đặt timeout acquire ngắn để task evaluation bị từ chối/hoãn thay vì làm serving chờ lâu.
+If connection pools cannot be separated, keep judge concurrency below what could exhaust the pool and configure short acquire timeouts so evaluation tasks fail fast or defer rather than stalling serving.
 
-## 10. Tách CPU, heap và garbage collection
+## 10. Separating CPU, Heap, and Garbage Collection
 
-Trong cùng JVM, executor riêng không tạo heap riêng. Judge response lớn, context dài hoặc batch dataset có thể làm tăng allocation, GC pause và heap pressure cho cả API serving.
+Inside the same JVM, separate executors do not create separate heaps. Large judge responses, long contexts, or batch datasets can drive up allocation rate, GC pauses, and heap pressure for the serving API as well.
 
-Các biện pháp:
+Mitigations:
 
-- giới hạn kích thước context đưa vào judge;
-- giới hạn số evaluation jobs đang chạy;
-- không giữ toàn bộ dataset hoặc response payload trong memory;
-- stream/đọc theo batch nếu API hỗ trợ;
-- tránh giữ object graph của request sau khi response đã trả;
-- đặt memory limit cho evaluation process nếu tách deployment;
-- theo dõi heap, allocation rate, GC pause và direct memory.
+- cap the context size passed to the judge;
+- cap the number of concurrent evaluation jobs;
+- avoid holding entire datasets or response payloads in memory;
+- stream or read in batches if supported by APIs;
+- avoid retaining request object graphs after the response has been sent;
+- set memory limits on evaluation processes if deployed separately;
+- monitor heap usage, allocation rate, GC pauses, and direct memory.
 
-Khi evaluator chạy trên cùng JVM và tạo memory pressure, latency của serving vẫn có thể tăng dù thread pool đã tách. Đây là giới hạn quan trọng của logical isolation.
+When evaluators run in the same JVM and cause memory pressure, serving latency can still climb despite separate thread pools. This is a key limitation of logical isolation.
 
-## 11. Tách dữ liệu và truy vấn VectorStore
+## 11. Separating Data and VectorStore Queries
 
-Evaluator thường cần câu hỏi, câu trả lời và context đã truy xuất. Nếu đánh giá lại bằng cách gọi VectorStore lần nữa, workload evaluation có thể tăng read QPS, làm cache miss hoặc tranh connection với serving.
+Evaluators typically need the question, answer, and retrieved context. Re-querying the `VectorStore` during evaluation can increase read QPS, cause cache misses, or contend for connections with serving.
 
-Có hai hướng:
+There are two approaches:
 
-1. **Evaluate captured context:** lưu danh sách tài liệu/context đã được serving retrieval trả về cùng metadata cần thiết, rồi judge trên snapshot đó. Cách này đánh giá đúng context đã dùng để tạo câu trả lời.
-2. **Offline replay:** chạy retrieval lại trên dataset và index snapshot riêng. Cách này phù hợp để đo thay đổi retrieval pipeline, nhưng cần version index và cấu hình retriever.
+1. **Evaluate captured context:** store the retrieved documents/context returned during serving along with necessary metadata, then judge against that snapshot. This evaluates the exact context used to generate the answer.
+2. **Offline replay:** re-run retrieval against datasets and an isolated index snapshot. This is suitable for measuring changes to the retrieval pipeline, but requires versioning the index and retriever configuration.
 
-Không dùng chung một truy vấn retrieval mới rồi kết luận nó là context của câu trả lời cũ. Nếu mục tiêu là fact checking câu trả lời đã sinh, cần chính context đã cung cấp cho model hoặc phải ghi rõ evaluation là replay.
+Do not run a fresh retrieval query and claim it was the context behind an older answer. If the goal is fact-checking a previously generated answer, use the exact context supplied to the model or explicitly mark the evaluation as a replay.
 
-Với dataset lớn, cân nhắc read replica, snapshot index hoặc evaluation namespace riêng. Tránh để batch evaluation tạo tải truy vấn bất ngờ lên VectorStore production.
+For large datasets, consider read replicas, index snapshots, or a dedicated evaluation namespace. Avoid letting batch evaluations create unexpected query spikes on the production `VectorStore`.
 
-## 12. Đồng bộ hay bất đồng bộ?
+## 12. Synchronous or Asynchronous?
 
-| Cách chạy | Phù hợp | Ảnh hưởng |
+| Execution Mode | Best Fit | Impact |
 | --- | --- | --- |
-| Synchronous in request | Luồng rủi ro cao cần verdict trước khi trả kết quả | Tăng latency và phụ thuộc judge availability |
-| Async in-process | Monitoring sau response, traffic vừa phải | Queue trong RAM; mất task khi restart |
-| Durable queue/broker | Production evaluation, batch và retry | Thêm vận hành nhưng có thể replay |
-| Offline CI/batch | Regression test, golden dataset, model comparison | Không ảnh hưởng request thật |
-| Scheduled sample | Theo dõi chất lượng traffic theo thời gian | Có độ trễ phát hiện |
+| Synchronous in request | High-risk flows needing a verdict before returning | Increases latency and depends on judge availability |
+| Async in-process | Post-response monitoring at moderate traffic | In-memory queue; tasks lost on restart |
+| Durable queue/broker | Production evaluation, batching, and retries | Adds operational overhead, supports replay |
+| Offline CI/batch | Regression testing, golden datasets, model comparison | Zero impact on live requests |
+| Scheduled sampling | Tracking traffic quality over time | Introduces detection delay |
 
-Một pattern production phổ biến là trả câu trả lời trước, sau đó phát evaluation event. Event nên chứa request ID, model/prompt version, context snapshot reference, answer reference, dataset/cohort metadata và trace correlation. Không cần copy toàn bộ dữ liệu nhạy cảm vào message nếu có thể truy xuất an toàn từ store.
+A common production pattern is returning the answer first and emitting an evaluation event afterward. The event should carry request ID, model/prompt version, context snapshot reference, answer reference, dataset/cohort metadata, and trace correlation. You do not need to copy all sensitive payloads into the message if they can be fetched securely from a store.
 
-Nếu evaluator là một phần quyết định cho phép/không cho phép hành động, nó không còn là telemetry hậu kiểm; phải coi là dependency nghiệp vụ và thiết kế SLO/fail policy tương ứng.
+If an evaluator gates whether an action is permitted or blocked, it is no longer post-hoc telemetry; treat it as a business dependency and design SLOs and failure policies accordingly.
 
-## 13. Queue evaluation và chính sách khi quá tải
+## 13. Evaluation Queues and Overload Policies
 
-Queue evaluation phải hữu hạn và có giới hạn thời gian chờ. Một task nằm trong queue lâu có thể không còn hữu ích nếu model/prompt version đã thay đổi hoặc context snapshot hết hạn.
+An evaluation queue must be bounded and have wait-time limits. A task sitting in a queue too long may no longer be useful if model/prompt versions changed or context snapshots expired.
 
-Các trạng thái nên phân biệt:
+Statuses to distinguish:
 
-- QUEUED: đã nhận job;
-- RUNNING: worker đang đánh giá;
-- COMPLETED: có verdict;
-- FAILED: judge/provider lỗi;
-- SKIPPED_CAPACITY: queue hoặc concurrency đã đầy;
-- EXPIRED: quá deadline;
-- CANCELLED: job bị hủy;
-- RETRY_SCHEDULED: chờ retry theo policy.
+- `QUEUED`: job accepted;
+- `RUNNING`: worker evaluating;
+- `COMPLETED`: verdict produced;
+- `FAILED`: judge/provider error;
+- `SKIPPED_CAPACITY`: queue or concurrency full;
+- `EXPIRED`: deadline exceeded;
+- `CANCELLED`: job cancelled;
+- `RETRY_SCHEDULED`: awaiting retry per policy.
 
-Khi queue đầy, lựa chọn có thể là reject job, giảm sample rate, bỏ job ít ưu tiên hoặc ghi durable queue để xử lý sau. Không block request generation để đợi queue có chỗ.
+When the queue fills, options include rejecting jobs, lowering sample rates, dropping low-priority jobs, or writing to a durable queue for later processing. Never block generation requests waiting for space in an evaluation queue.
 
-### Ưu tiên và fairness
+### Priority and Fairness
 
-Có thể chia evaluation queue theo lớp:
+You can partition evaluation queues by class:
 
-| Lớp | Ví dụ | Chính sách |
+| Class | Examples | Policy |
 | --- | --- | --- |
-| Critical | Case rủi ro cao, regression release gate | Reserved capacity, deadline rõ |
-| Standard | Traffic sample production | Giới hạn concurrency và rate |
-| Batch | Backfill, benchmark, replay dataset lớn | Chạy giờ thấp điểm, có thể pause |
-| Debug | Request phục vụ điều tra | TTL ngắn, quota nhỏ |
+| Critical | High-risk cases, regression release gates | Reserved capacity, explicit deadlines |
+| Standard | Production traffic sampling | Bounded concurrency and rate |
+| Batch | Backfills, benchmarks, large dataset replays | Run off-peak, pausable |
+| Debug | Investigation requests | Short TTL, small quota |
 
-Nếu chỉ dùng một FIFO queue, batch job lớn có thể đẩy các evaluation quan trọng xuống sau. Nếu dùng priority queue, phải tránh starvation cho lớp thấp bằng quota hoặc weighted scheduling.
+A single FIFO queue allows large batch jobs to delay critical evaluations. When using priority queues, prevent starvation of lower classes via quotas or weighted scheduling.
 
-## 14. Rate limit và quota: giới hạn theo request lẫn token
+## 14. Rate Limits and Quotas: Limiting Both Requests and Tokens
 
-Judge model có thể có nhiều loại giới hạn:
+A judge model can face multiple limits:
 
 - requests per minute (RPM);
 - tokens per minute (TPM);
 - concurrent requests;
 - daily spend;
 - context length;
-- model-specific quota.
+- model-specific quotas.
 
-Executor concurrency chỉ giới hạn số request đang chạy, không bảo đảm RPM/TPM. Nếu judge response nhanh, worker có thể phát nhiều request liên tiếp và vượt rate limit.
+Executor concurrency only limits in-flight requests; it does not enforce RPM/TPM. If the judge responds quickly, workers can fire many consecutive requests and breach rate limits.
 
-Cần có rate limiter theo provider/model/account. Khi có 429, tôn trọng Retry-After và backoff; không retry ngay đồng thời trên mọi worker.
+Use a rate limiter per provider/model/account. On HTTP 429, honor `Retry-After` and back off; never have every worker retry simultaneously.
 
-Ước tính judge token budget:
+Estimating judge token budget:
 
 ```text
 judge_calls_per_day =
@@ -418,7 +418,7 @@ judge_tokens_per_day =
     × average_output_tokens_per_call
 ```
 
-Ví dụ có 200.000 request/ngày, sample rate 1%, hai evaluator cho mỗi request được chọn, trung bình mỗi judge call dùng 2.000 input tokens và 200 output tokens:
+Example with 200,000 requests/day, 1% sample rate, two evaluators per sampled request, and an average of 2,000 input tokens and 200 output tokens per judge call:
 
 ```text
 Judge calls/day = 200,000 × 0.01 × 2 = 4,000
@@ -428,13 +428,13 @@ Output tokens/day = 4,000 × 200 = 800,000
 Total judge tokens/day = 8,800,000
 ```
 
-Đây là ví dụ giả định. Token thực tế phụ thuộc context length, evaluator prompt, retry và model tokenizer. Dùng usage provider-reported để đối chiếu estimate.
+This is a hypothetical example. Actual tokens depend on context length, evaluator prompts, retries, and model tokenizers. Reconcile estimates against provider-reported usage.
 
-## 15. Deadline và timeout riêng cho evaluation
+## 15. Separate Deadlines and Timeouts for Evaluation
 
-Không nên dùng chung timeout của serving cho judge. Một request API có thể có deadline 2 giây, còn evaluation hậu kiểm có thể chấp nhận hoàn thành trong 30 giây hoặc vài phút.
+Do not reuse serving timeouts for the judge. An API request might have a 2-second deadline, while post-hoc evaluation can tolerate 30 seconds or several minutes.
 
-Cần tách:
+Separate:
 
 - queue wait timeout;
 - semaphore acquire timeout;
@@ -444,22 +444,22 @@ Cần tách:
 - whole evaluation deadline;
 - retry budget.
 
-Tổng thời gian phải thỏa deadline. Nếu queue wait đã tiêu thụ phần lớn budget, không nên bắt đầu một judge call chắc chắn không thể hoàn thành đúng hạn.
+Total elapsed time must respect the overall deadline. If queue waiting has already consumed most of the budget, do not start a judge call guaranteed to miss the deadline.
 
-Khi hết deadline, ghi EXPIRED hoặc TIMEOUT. Không tự gán PASS, cũng không giữ worker mãi để đợi provider.
+When the deadline expires, record `EXPIRED` or `TIMEOUT`. Never mark as `PASS`, and do not tie up workers indefinitely waiting on a provider.
 
-## 16. Cấu hình tài nguyên theo môi trường
+## 16. Resource Configuration by Environment
 
-Một ma trận khởi đầu:
+A starting matrix:
 
-| Môi trường | Serving | Evaluation | Cách cô lập |
+| Environment | Serving | Evaluation | Isolation Approach |
 | --- | --- | --- | --- |
-| Local/dev | Một model profile | Judge nhỏ/local hoặc mock | Bean riêng, executor nhỏ |
-| CI | Không có traffic người dùng | Chạy toàn bộ golden dataset | Process/job riêng, concurrency cố định |
-| Staging | Profile gần production | Sample cao để kiểm release | Deployment hoặc executor riêng |
-| Production | SLO và quota ưu tiên | Sample giới hạn, batch ngoài giờ | Worker deployment, quota và queue riêng |
+| Local/dev | Single model profile | Small/local judge or mock | Separate beans, small executor |
+| CI | No live user traffic | Run full golden dataset | Dedicated process/job, fixed concurrency |
+| Staging | Near-production profile | High sampling to validate releases | Separate deployment or executor |
+| Production | Priority SLO and quota | Bounded sampling, off-peak batching | Separate worker deployment, quota, and queue |
 
-Ví dụ cấu hình ứng dụng tự định nghĩa:
+Example application-defined configuration:
 
 ```yaml
 app:
@@ -477,164 +477,164 @@ app:
     max-retries: 1
 ```
 
-Các key app.serving.* và app.evaluation.* là property do ứng dụng tự thiết kế, không phải property mặc định của Spring AI. Cần bind bằng ConfigurationProperties và validate giá trị ở startup.
+The `app.serving.*` and `app.evaluation.*` keys are application-designed properties, not built-in Spring AI properties. Bind them via `@ConfigurationProperties` and validate values at startup.
 
-Các số trong ví dụ không phải khuyến nghị dùng trực tiếp. Capacity phải dựa trên throughput, thời gian xử lý, quota và memory budget đo được.
+Example numbers are not direct recommendations. Size capacity based on measured throughput, processing duration, quotas, and memory budgets.
 
-## 17. Đo mức cô lập bằng metrics và traces
+## 17. Measuring Isolation with Metrics and Traces
 
-Cần theo dõi riêng hai workload:
+Track both workloads separately:
 
 | Metric | Serving | Evaluation |
 | --- | --- | --- |
 | Request/call rate | Generation calls/s | Judge calls/s |
 | Latency | API/model p50/p95/p99 | Queue wait + judge duration |
 | Concurrency | In-flight generation | In-flight evaluation |
-| Queue | Serving queue nếu có | Evaluation queue depth |
-| Rejection | Request overload/reject | SKIPPED_CAPACITY |
+| Queue | Serving queue if any | Evaluation queue depth |
+| Rejection | Request overload/reject | `SKIPPED_CAPACITY` |
 | Token usage | Generation input/output | Judge input/output |
 | Cost | Serving cost | Evaluation cost |
-| Error | Provider/model error | Judge/evaluator error |
-| Resource | CPU/heap/connection use | Worker CPU/heap/connection use |
+| Error | Provider/model errors | Judge/evaluator errors |
+| Resource | CPU/heap/connection usage | Worker CPU/heap/connection usage |
 
-Tên metric gợi ý do ứng dụng định nghĩa:
+Suggested application-defined metric names:
 
-- app.ai.serving.calls;
-- app.ai.evaluation.calls;
-- app.ai.evaluation.queue.size;
-- app.ai.evaluation.queue.rejected;
-- app.ai.evaluation.queue.wait;
-- app.ai.evaluation.duration;
-- app.ai.evaluation.tokens;
-- app.ai.evaluation.cost.
+- `app.ai.serving.calls`;
+- `app.ai.evaluation.calls`;
+- `app.ai.evaluation.queue.size`;
+- `app.ai.evaluation.queue.rejected`;
+- `app.ai.evaluation.queue.wait`;
+- `app.ai.evaluation.duration`;
+- `app.ai.evaluation.tokens`;
+- `app.ai.evaluation.cost`.
 
-Không dùng user ID, request ID, prompt, answer hoặc document ID làm metric tags. Dùng một tập label hữu hạn như workload=serving/evaluation, provider, model_profile, operation và outcome.
+Do not use user IDs, request IDs, prompts, answers, or document IDs as metric tags. Use a finite set of labels such as `workload=serving/evaluation`, `provider`, `model_profile`, `operation`, and `outcome`.
 
-### Trace correlation
+### Trace Correlation
 
-Có thể gắn evaluation job với trace/request gốc qua correlation ID hoặc span link. Khi evaluation chạy bất đồng bộ sau khi request kết thúc, không giả định nó luôn là child span của HTTP request đã đóng. Có thể tạo trace riêng và liên kết bằng span link hoặc correlation attribute theo mô hình tracing.
+Link evaluation jobs to the original trace/request via a correlation ID or span link. When evaluation runs asynchronously after the request completes, do not assume it is always a child span of an already-closed HTTP request. You can start a separate trace and connect it with a span link or correlation attribute per your tracing model.
 
-Trace sampling có thể khiến không phải job nào cũng có trace; metric counters vẫn cần phản ánh tổng số evaluation được chọn, hoàn tất, lỗi và bị bỏ qua.
+Trace sampling may mean not every job has a trace; metric counters must still reflect total selected, completed, failed, and skipped evaluations.
 
-## 18. Khi nào cần tách process hoặc deployment?
+## 18. When to Separate Processes or Deployments
 
-Dấu hiệu logical isolation trong một JVM không còn đủ:
+Signs logical isolation in one JVM is no longer enough:
 
-- GC pause hoặc heap pressure tăng khi chạy batch evaluation;
-- CPU judge worker làm serving p95/p99 tăng;
-- connection pool bị judge calls chiếm hết;
-- judge batch khiến provider quota của generation bị 429;
-- cần autoscale evaluation theo backlog mà không scale API;
-- cần rollout/restart evaluator độc lập;
-- evaluator cần thư viện/model hoặc network policy khác;
-- dữ liệu đánh giá có quyền truy cập khác dữ liệu serving.
+- GC pauses or heap pressure spike during batch evaluation runs;
+- judge worker CPU pushes serving p95/p99 upward;
+- judge calls exhaust the HTTP connection pool;
+- judge batches trigger provider 429s against generation quota;
+- evaluation needs to autoscale on backlog without scaling the serving API;
+- evaluators need independent rollouts or restarts;
+- evaluators require different libraries/models or network policies;
+- evaluation data has different access permissions than serving data.
 
-Khi tách deployment:
+When splitting deployments:
 
-- serving API và evaluation worker có CPU/memory request-limit riêng;
-- evaluation worker scale theo queue depth và oldest-job age;
-- model deployment/account có quota riêng nếu provider hỗ trợ;
-- database/vector store dùng read replica hoặc snapshot nếu cần;
-- network policy chỉ cho worker truy cập judge endpoint và evaluation store cần thiết;
-- message broker giữ job bền vững và có dead-letter queue;
-- autoscaling có min/max để tránh worker bùng nổ và vượt provider quota.
+- serving API and evaluation workers get separate CPU/memory requests and limits;
+- evaluation workers scale on queue depth and oldest-job age;
+- model deployments/accounts get separate quotas if provider-supported;
+- databases/vector stores use read replicas or snapshots when needed;
+- network policies restrict workers to only the needed judge endpoints and evaluation stores;
+- message brokers persist jobs durably with dead-letter queues;
+- autoscaling defines min/max bounds so workers do not burst past provider quotas.
 
-Không autoscale chỉ theo queue depth mà không đặt max concurrency toàn hệ thống. Nếu 20 replica cùng tăng worker, tổng judge requests có thể vượt quota.
+Never autoscale solely on queue depth without a system-wide max concurrency cap. If 20 replicas scale up workers simultaneously, total judge requests can breach quotas.
 
-## 19. Chi phí đánh giá phải có ngân sách độc lập
+## 19. Evaluation Costs Need an Independent Budget
 
-Chi phí evaluator thường bị ẩn trong tổng token usage nếu dashboard chỉ nhóm theo provider/model. Tách cost center theo workload:
+Evaluator costs often hide inside total token usage when dashboards group solely by provider/model. Split cost centers by workload:
 
 - generation;
 - relevancy judge;
 - fact-checking judge;
-- offline benchmark;
-- retry;
-- embedding/index replay nếu evaluation tạo lại vector.
+- offline benchmarks;
+- retries;
+- embedding/index replay if evaluation regenerates vectors.
 
-Theo dõi cost per evaluated request, cost per passed/failed verdict và cost per quality improvement. Không tối ưu sample rate bằng cách giảm đến mức không còn khả năng phát hiện regression.
+Track cost per evaluated request, cost per passed/failed verdict, and cost per quality improvement. Do not optimize sample rates down to the point where regressions can no longer be detected.
 
-Có thể đặt ngân sách ngày/tháng cho evaluation. Khi gần ngưỡng, giảm batch/traffic sample theo policy, giữ lại critical evaluation và golden regression suite. Ghi rõ số job bị hoãn/bỏ do budget để không nhầm với chất lượng đã được kiểm chứng.
+You can set daily/monthly evaluation budgets. When approaching the limit, throttle batch/traffic sampling per policy while preserving critical evaluations and the golden regression suite. Record jobs deferred or skipped due to budget so they are not mistaken for verified quality.
 
-## 20. Kiểm thử resource isolation
+## 20. Testing Resource Isolation
 
-Không chỉ test evaluator trả PASS/FAIL. Cần xác nhận evaluator không lấy mất năng lực phục vụ chính:
+Do not just test that evaluators return `PASS`/`FAIL`. Verify evaluators do not steal primary serving capacity:
 
-1. Chạy serving workload ở mức baseline và đo p95/p99, error rate, CPU, heap.
-2. Chạy evaluation workload độc lập và đo tài nguyên của nó.
-3. Tăng evaluation concurrency từng nấc.
-4. Xác nhận serving latency vẫn trong SLO hoặc xác định ngưỡng gây ảnh hưởng.
-5. Làm judge provider chậm/429/timeout và kiểm serving vẫn trả lời.
-6. Làm evaluation queue đầy và xác nhận job bị reject/skip theo policy.
-7. Xác nhận generation và judge model dùng đúng bean/deployment.
-8. Kiểm tra rate limit tổng khi chạy nhiều worker replica.
-9. Restart evaluation worker và kiểm job durable được retry/replay đúng.
-10. Đối chiếu cost ledger theo workload và retry.
-11. Kiểm tra trace correlation không tạo high-cardinality metric.
-12. Kiểm tra không có prompt/context nhạy cảm trong log/metric ngoài policy.
+1. Run the serving workload at baseline and record p95/p99, error rate, CPU, and heap.
+2. Run the evaluation workload independently and measure its resource usage.
+3. Step up evaluation concurrency incrementally.
+4. Confirm serving latency stays within SLO or pinpoint the contention threshold.
+5. Inject judge provider slowness/429s/timeouts and verify serving continues answering.
+6. Fill the evaluation queue and confirm jobs are rejected/skipped per policy.
+7. Confirm generation and judge models use their respective beans/deployments.
+8. Verify aggregate rate limits when running multiple worker replicas.
+9. Restart an evaluation worker and confirm durable jobs retry/replay properly.
+10. Reconcile cost ledgers by workload and retries.
+11. Verify trace correlation does not create high-cardinality metrics.
+12. Verify no sensitive prompts/context appear in logs/metrics outside policy.
 
-### Tiêu chí pass
+### Pass Criteria
 
-- Judge timeout không làm request serving thất bại nếu evaluation là hậu kiểm.
-- Evaluation queue/concurrency có giới hạn.
-- Khi quá tải, job evaluation được skip/defer có trạng thái rõ.
-- Generation quota còn phần dự phòng theo policy.
-- Serving p95/p99 không vượt SLO do evaluator.
-- Restart worker không làm mất job bắt buộc nếu đã chọn durable queue.
-- Metrics phân biệt serving và evaluation.
-- Cost có thể phân bổ riêng cho generation và judge.
+- Judge timeouts do not fail serving requests when evaluation is post-hoc.
+- Evaluation queue and concurrency are bounded.
+- Under overload, evaluation jobs are skipped/deferred with explicit statuses.
+- Generation quota retains its reserved headroom per policy.
+- Serving p95/p99 does not breach SLO due to evaluators.
+- Worker restarts do not lose mandatory jobs when a durable queue is chosen.
+- Metrics distinguish serving from evaluation.
+- Costs can be attributed separately to generation and judge.
 
-## 21. Playbook khi evaluator ảnh hưởng serving
+## 21. Playbook When Evaluators Affect Serving
 
-| Triệu chứng | Nguyên nhân có thể | Hành động |
+| Symptom | Possible Cause | Action |
 | --- | --- | --- |
-| Serving p95 tăng khi evaluation batch chạy | CPU/GC/connection contention | Giảm concurrency hoặc tách process |
-| Generation bị 429 | Judge dùng chung provider quota | Quota riêng, reserve serving capacity |
-| Request thread chờ judge | Synchronous evaluation hoặc CallerRunsPolicy | Chuyển async, sửa rejection policy |
-| Evaluation queue tăng liên tục | Arrival rate lớn hơn judge throughput | Giảm sample, tăng worker trong quota |
-| Judge worker chiếm hết connection | HTTP pool dùng chung | Pool riêng hoặc cap judge concurrency |
-| Heap tăng sau batch | Context/output được giữ trong memory | Batch nhỏ, payload limit, process riêng |
-| Job mất sau restart | Chỉ dùng in-memory queue | Durable broker/outbox |
-| Judge cost tăng đột biến | Retry, context dài, sample rate tăng | Token budget và retry cap |
-| Critical evaluation bị đói | Batch chiếm FIFO queue | Priority/fair scheduling |
-| Metric không tách generation/judge | Tag/model role thiếu | Thêm workload/model_profile labels |
+| Serving p95 rises during evaluation batches | CPU/GC/connection contention | Lower concurrency or isolate into separate process |
+| Generation hits 429 | Judge shares provider quota | Separate quotas, reserve serving capacity |
+| Request threads wait on judge | Synchronous evaluation or `CallerRunsPolicy` | Move to async, fix rejection policy |
+| Evaluation queue grows steadily | Arrival rate exceeds judge throughput | Lower sample rate, add workers within quota |
+| Judge workers exhaust connections | Shared HTTP pool | Separate pools or cap judge concurrency |
+| Heap climbs after batches | Context/outputs retained in memory | Smaller batches, payload limits, separate process |
+| Jobs lost on restart | In-memory queue only | Use durable broker/outbox |
+| Judge cost spikes unexpectedly | Retries, long contexts, higher sample rate | Enforce token budgets and retry caps |
+| Critical evaluations starved | Batch jobs monopolize FIFO queue | Priority/fair scheduling |
+| Metrics do not separate generation/judge | Missing workload/role tags | Add `workload`/`model_profile` labels |
 
-Quy trình:
+Procedure:
 
-1. Xác định serving hay evaluation đang chiếm tài nguyên.
-2. Kiểm tra executor, queue, connection pool, CPU/heap và provider quota.
-3. Giảm evaluation concurrency/sample rate trước khi thay đổi serving capacity.
-4. Tách model deployment hoặc process nếu contention vẫn còn.
-5. Đặt lại budget, deadline, queue TTL và retry.
-6. Kiểm tra trace/metric theo workload role.
-7. Chạy lại load test hỗn hợp để xác nhận SLO.
+1. Identify whether serving or evaluation is consuming the contended resource.
+2. Inspect executors, queues, connection pools, CPU/heap, and provider quotas.
+3. Reduce evaluation concurrency/sample rate before resizing serving capacity.
+4. Separate model deployments or processes if contention persists.
+5. Reset budgets, deadlines, queue TTLs, and retry limits.
+6. Inspect traces/metrics by workload role.
+7. Re-run mixed load tests to verify SLO compliance.
 
-## 22. Bài tập thực hành
+## 22. Hands-On Exercises
 
-1. **Isolation levels:** phân biệt logical, process và infrastructure isolation. Khi nào mỗi mức đủ dùng?
-2. **Model beans:** cấu hình generationChatModel và judgeChatModel bằng qualifier. Vì sao hai bean chưa chắc đã tách quota?
-3. **Executor:** cấu hình ThreadPoolTaskExecutor có queue hữu hạn và rejection policy phù hợp cho evaluation.
-4. **CallerRuns:** giải thích tại sao CallerRunsPolicy có thể làm judge call quay lại request thread.
-5. **Bulkhead:** với 4 permits và 3 replica, concurrency judge tối đa lý thuyết là bao nhiêu nếu mỗi replica có Semaphore riêng?
-6. **Quota:** provider giới hạn 60 RPM và 100.000 TPM. Thiết kế rate limiter cho judge khi generation cần reserved capacity.
-7. **Queue:** evaluation arrival 5 jobs/s, worker xử lý trung bình 2 jobs/s. Điều gì xảy ra với backlog sau 10 phút?
-8. **Async:** vì sao self-invocation không kích hoạt proxy @Async? Nêu cách tổ chức service.
-9. **Durability:** khi nào in-memory queue đủ dùng, khi nào cần broker/outbox?
-10. **VectorStore:** vì sao captured context phù hợp hơn chạy retrieval lại khi đánh giá câu trả lời cũ?
-11. **Memory:** executor riêng nhưng GC vẫn ảnh hưởng serving như thế nào?
-12. **Cost:** 300.000 requests/ngày, sample 0,5%, hai evaluators/request, mỗi judge call 1.500 input và 150 output tokens. Tính judge calls và token budget.
-13. **Fairness:** thiết kế ưu tiên cho critical, standard và batch evaluation mà không starvation.
-14. **Load test:** đề xuất test chứng minh judge provider timeout không ảnh hưởng serving p99.
-15. **Dashboard:** thiết kế metrics phân biệt generation, relevancy judge và fact-checking judge.
+1. **Isolation levels:** distinguish logical, process, and infrastructure isolation. When is each sufficient?
+2. **Model beans:** configure `generationChatModel` and `judgeChatModel` with qualifiers. Why do two beans not guarantee separated quotas?
+3. **Executor:** configure a `ThreadPoolTaskExecutor` with a bounded queue and suitable rejection policy for evaluation.
+4. **CallerRuns:** explain why `CallerRunsPolicy` can bring judge calls back onto the request thread.
+5. **Bulkhead:** with 4 permits and 3 replicas, what is the theoretical max judge concurrency if each replica has its own `Semaphore`?
+6. **Quota:** a provider limits 60 RPM and 100,000 TPM. Design a rate limiter for the judge when generation needs reserved capacity.
+7. **Queue:** evaluation arrivals are 5 jobs/s, and workers process an average of 2 jobs/s. What happens to the backlog after 10 minutes?
+8. **Async:** why does self-invocation fail to trigger the `@Async` proxy? Show how to structure the services.
+9. **Durability:** when is an in-memory queue sufficient, and when do you need a broker/outbox?
+10. **VectorStore:** why is captured context better than re-running retrieval when evaluating older answers?
+11. **Memory:** how can GC still affect serving despite a separate executor?
+12. **Cost:** 300,000 requests/day, 0.5% sample rate, two evaluators/request, 1,500 input and 150 output tokens per judge call. Calculate daily judge calls and token budget.
+13. **Fairness:** design priority handling for critical, standard, and batch evaluations without starvation.
+14. **Load test:** propose a test proving judge provider timeouts do not impact serving p99.
+15. **Dashboard:** design metrics distinguishing generation, relevancy judge, and fact-checking judge.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 – Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): Evaluator, EvaluationRequest, EvaluationResponse, RelevancyEvaluator và FactCheckingEvaluator.
-- [Spring AI 2.1.0 – Chat Models](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): ChatModel, ChatClient và cấu hình model.
-- [Spring Boot – Task Execution and Scheduling](https://docs.spring.io/spring-boot/reference/features/task-execution-and-scheduling.html): executor, task scheduling và cấu hình thread pool.
-- [Spring Framework – Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): TaskExecutor, @Async và async proxy semantics.
-- [Resilience4j – Bulkhead](https://resilience4j.readme.io/docs/bulkhead): giới hạn concurrent calls và semaphore/thread-pool bulkhead.
-- [Spring Boot – Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer metrics và registry.
-- [Spring Boot – Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): trace context, sampling và exporter.
+- [Spring AI 2.1.0 – Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, `EvaluationRequest`, `EvaluationResponse`, `RelevancyEvaluator`, and `FactCheckingEvaluator`.
+- [Spring AI 2.1.0 – Chat Models](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): `ChatModel`, `ChatClient`, and model configuration.
+- [Spring Boot – Task Execution and Scheduling](https://docs.spring.io/spring-boot/reference/features/task-execution-and-scheduling.html): executors, task scheduling, and thread pool configuration.
+- [Spring Framework – Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `TaskExecutor`, `@Async`, and async proxy semantics.
+- [Resilience4j – Bulkhead](https://resilience4j.readme.io/docs/bulkhead): limiting concurrent calls and semaphore/thread-pool bulkheads.
+- [Spring Boot – Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer metrics and registries.
+- [Spring Boot – Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): trace context, sampling, and exporters.
 
-> **Ghi chú triển khai:** Các tên bean, property app.serving.* / app.evaluation.*, queue, concurrency, quota và deployment profile trong bài là ví dụ thiết kế ứng dụng. Spring AI cung cấp abstraction Evaluator và ChatModel; việc tách deployment, connection pool, rate limit và durable queue phụ thuộc provider, Spring Boot, transport và hạ tầng cụ thể. Các ví dụ chưa được chạy trong dự án hoặc đối chiếu với quota provider thật. Hãy đo bằng workload hỗn hợp và xác nhận bằng load test trước khi áp dụng production.
+> **Implementation Note:** The bean names, `app.serving.*` / `app.evaluation.*` properties, queues, concurrency settings, quotas, and deployment profiles in this lesson are illustrative application designs. Spring AI provides the `Evaluator` and `ChatModel` abstractions; separating deployments, connection pools, rate limits, and durable queues depends on your specific provider, Spring Boot version, transport, and infrastructure. These examples have not been executed in a live project or tested against real provider quotas. Measure under mixed workloads and validate with load tests before production rollout.

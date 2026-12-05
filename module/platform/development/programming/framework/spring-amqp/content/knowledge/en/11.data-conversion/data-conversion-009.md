@@ -1,10 +1,10 @@
-# ParameterizedTypeReference và payload có kiểu generic
+# ParameterizedTypeReference and Generic Payloads
 
-## 1. Vấn đề: JSON đúng nhưng phần tử lại thành LinkedHashMap
+## 1. The Problem: Valid JSON, Yet Elements Become LinkedHashMap
 
-Trong hệ thống **Spring AMQP** kết nối RabbitMQ, producer thường dùng `RabbitTemplate.convertAndSend(...)` để chuyển object Java thành message, đi qua exchange, binding và queue; consumer dùng `@RabbitListener` hoặc `RabbitTemplate.receiveAndConvert(...)` để đọc và chuyển bytes trở lại object. Với payload kiểu đơn giản như `OrderCreated`, người học thường chỉ cần một JSON message converter.
+In a **Spring AMQP** system connected to RabbitMQ, producers typically call `RabbitTemplate.convertAndSend(...)` to convert a Java object into a message routed through an exchange, binding, and queue; consumers use `@RabbitListener` or `RabbitTemplate.receiveAndConvert(...)` to read and convert bytes back into objects. For simple payloads like `OrderCreated`, a standard JSON message converter is usually sufficient.
 
-Khó khăn xuất hiện khi payload mang **kiểu generic**, chẳng hạn:
+Difficulty arises when payloads carry **generic types**, such as:
 
 ~~~java
 List<OrderCreated>
@@ -13,28 +13,28 @@ Map<String, List<OrderCreated>>
 PageResult<EventEnvelope<OrderCreated>>
 ~~~
 
-Một JSON array không mang tên Java class của từng phần tử. Nếu chỉ yêu cầu converter giải mã về `List.class` hoặc `EventEnvelope.class`, kết quả có thể là `List<LinkedHashMap>` thay vì `List<OrderCreated>`. Chương trình nhìn qua có vẻ hoạt động nhưng lỗi khi thao tác với phần tử:
+A JSON array does not carry each element's Java class name. Asking the converter to decode only into `List.class` or `EventEnvelope.class` can yield `List<LinkedHashMap>` instead of `List<OrderCreated>`. The code appears to run at first, then fails when accessing elements:
 
 ~~~java
-// Cách dễ sai: chỉ cung cấp raw class.
+// Easy mistake: passing only the raw class.
 EventEnvelope raw = (EventEnvelope) rabbitTemplate.receiveAndConvert("orders.poll.q");
 Object first = ((List<?>) raw.data()).get(0);
-// first có thể là LinkedHashMap, không phải OrderCreated.
+// first may be a LinkedHashMap, not OrderCreated.
 ~~~
 
-**`ParameterizedTypeReference<T>`** của Spring Framework cho phép khai báo kiểu đích **đầy đủ**, kể cả các generic lồng nhau. Khi đi cùng `SmartMessageConverter` hỗ trợ chuyển đổi theo type hint (chẳng hạn Jackson JSON converter của Spring AMQP), converter biết cần tạo `EventEnvelope<List<OrderCreated>>`.
+Spring Framework's **`ParameterizedTypeReference<T>`** lets you declare the **complete** target type, including nested generics. Paired with a `SmartMessageConverter` supporting type-hint conversion (such as Spring AMQP's Jackson JSON converter), the converter knows to build `EventEnvelope<List<OrderCreated>>`.
 
-Mục tiêu của bài **Chuyển đổi dữ liệu** này là:
+The goals of this **Data Conversion** lesson are to:
 
-1. Hiểu nguyên nhân Java type erasure làm mất `List<OrderCreated>` ở runtime.
-2. Phân biệt `Class<T>` với `ParameterizedTypeReference<T>` và vai trò của `SmartMessageConverter`.
-3. Đọc generic payload bằng `RabbitTemplate.receiveAndConvert(...)` và generic response bằng `convertSendAndReceiveAsType(...)`.
-4. Xử lý generic payload trong `@RabbitListener` nhờ kiểu tham số suy luận.
-5. Chẩn đoán lỗi chuyển đổi JSON mà vẫn giữ được retry, dead-letter, xác nhận giao nhận và tính idempotent của nghiệp vụ.
+1. Understand why Java type erasure strips `List<OrderCreated>` at runtime.
+2. Distinguish `Class<T>` from `ParameterizedTypeReference<T>` and understand the role of `SmartMessageConverter`.
+3. Read generic payloads via `RabbitTemplate.receiveAndConvert(...)` and generic responses via `convertSendAndReceiveAsType(...)`.
+4. Handle generic payloads in `@RabbitListener` via inferred parameter types.
+5. Diagnose JSON conversion errors while preserving retries, dead-lettering, delivery confirmations, and business idempotency.
 
-## 2. Cơ chế chuyển đổi trong Spring AMQP
+## 2. Conversion Mechanics in Spring AMQP
 
-Một AMQP message có **body bytes** và **message properties/headers**. Khi gửi object, converter chuyển object sang bytes, có thể thêm `contentType=application/json` và metadata kiểu. Khi nhận, converter dùng bytes cùng thông tin về kiểu đích để tạo object Java.
+An AMQP message consists of **body bytes** and **message properties/headers**. On send, the converter encodes the object to bytes and can set `contentType=application/json` and type metadata. On receive, the converter uses the bytes together with target type information to construct Java objects.
 
 ~~~mermaid
 flowchart LR
@@ -44,54 +44,54 @@ flowchart LR
     Q["RabbitMQ<br/>exchange → queue"]
     C["SmartMessageConverter"]
     D["Consumer<br/>EventEnvelope&lt;List&lt;OrderCreated&gt;&gt;"]
-    T["ParameterizedTypeReference<br/>hoặc inferred listener type"]
+    T["ParameterizedTypeReference<br/>or inferred listener type"]
     A --> B --> M --> Q --> C --> D
     T --> C
 ~~~
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `Message` | Biểu diễn AMQP message của Spring: `byte[] body` và `MessageProperties`. |
-| `MessageConverter` | Chuyển object sang `Message` và ngược lại; không phải converter nào cũng hiểu generic type hint. |
-| `SmartMessageConverter` | Mở rộng khả năng chuyển đổi với **conversion hint**; các API nhận `ParameterizedTypeReference` yêu cầu converter thuộc loại này. |
-| `Jackson2JsonMessageConverter` | JSON converter của Spring AMQP 3.x dựa trên Jackson 2, triển khai `SmartMessageConverter`. |
-| `JacksonJsonMessageConverter` | JSON converter của Spring AMQP 4.x dựa trên Jackson 3, thay thế API Jackson 2 đã deprecated. |
-| `ParameterizedTypeReference<T>` | **Type token ở phía Java caller** chứa thông tin đầy đủ của generic `T`. Nó không tự serialize hoặc thay đổi routing. |
-| `@RabbitListener` | Có thể cung cấp kiểu đích suy luận từ tham số method cho JSON converter, không nhất thiết phải tạo `ParameterizedTypeReference` thủ công. |
+| `Message` | Spring's AMQP message representation: `byte[] body` and `MessageProperties`. |
+| `MessageConverter` | Converts objects to `Message` and back; not every converter understands generic type hints. |
+| `SmartMessageConverter` | Extends conversion with a **conversion hint**; APIs accepting `ParameterizedTypeReference` require a converter of this type. |
+| `Jackson2JsonMessageConverter` | Spring AMQP 3.x JSON converter backed by Jackson 2; implements `SmartMessageConverter`. |
+| `JacksonJsonMessageConverter` | Spring AMQP 4.x JSON converter backed by Jackson 3; replaces deprecated Jackson 2 APIs. |
+| `ParameterizedTypeReference<T>` | **Java caller-side type token** capturing full generic info for `T`. Does not serialize itself or alter routing. |
+| `@RabbitListener` | Can supply the target type inferred from the method parameter to the JSON converter, without manually building a `ParameterizedTypeReference`. |
 
-**Phạm vi phiên bản:** ví dụ Java chính bên dưới dùng **Spring Boot 3.x / Spring AMQP 3.x / RabbitMQ AMQP 0-9-1** với `Jackson2JsonMessageConverter`. Đối với **Spring AMQP 4.x**, dùng `JacksonJsonMessageConverter` dựa trên Jackson 3 và cấu hình starter tương thích theo phiên bản dự án; ý tưởng type token và các overload của `RabbitTemplate` vẫn áp dụng. Không trộn package của Jackson 2 và Jackson 3 tùy tiện trong cùng ví dụ.
+**Version scope:** the main Java examples below use **Spring Boot 3.x / Spring AMQP 3.x / RabbitMQ AMQP 0-9-1** with `Jackson2JsonMessageConverter`. For **Spring AMQP 4.x**, use `JacksonJsonMessageConverter` backed by Jackson 3 and the starter matching your project version; the type-token concepts and `RabbitTemplate` overloads still apply. Never mix Jackson 2 and Jackson 3 packages arbitrarily in the same example.
 
-## 3. Vì sao Class<T> không diễn đạt được generic lồng nhau?
+## 3. Why Can't Class<T> Express Nested Generics?
 
-### 3.1. Java type erasure
+### 3.1. Java Type Erasure
 
-Trong Java, generic chủ yếu giúp kiểm tra kiểu lúc biên dịch. Khi runtime chỉ cầm một `Class<?>`, nhiều chi tiết type argument đã bị xóa:
+In Java, generics primarily enforce compile-time type checking. At runtime, holding only a `Class<?>` leaves type argument details erased:
 
 ~~~java
 Class<?> a = List.class;
 Class<?> b = EventEnvelope.class;
 
-// Không thể viết:
+// Cannot write:
 // List<OrderCreated>.class
 // EventEnvelope<List<OrderCreated>>.class
 ~~~
 
-`List.class` không nói phần tử là `OrderCreated` hay `PaymentCreated`. `EventEnvelope.class` cũng không nói kiểu của `data` là `String` hay `List<OrderCreated>`.
+`List.class` does not say whether elements are `OrderCreated` or `PaymentCreated`. `EventEnvelope.class` likewise does not say whether `data` is `String` or `List<OrderCreated>`.
 
-Khi Jackson deserialize JSON với một raw type, các object lồng trong map/list có thể được biểu diễn bằng `LinkedHashMap` hoặc các cấu trúc Java chung khác. Ép kiểu ngoài cùng không biến phần tử bên trong thành DTO:
+When Jackson deserializes JSON using a raw type, nested JSON objects inside maps/lists can be represented as `LinkedHashMap` or other generic Java structures. Casting the outer container does not convert the inner elements into DTOs:
 
 ~~~java
-// Ví dụ minh họa raw type: không có type argument lúc deserialize.
+// Raw type example: no type arguments at deserialization time.
 List<?> list = (List<?>) someConvertedObject;
 Object element = list.get(0);
-// element có thể là java.util.LinkedHashMap.
+// element may be java.util.LinkedHashMap.
 ~~~
 
-Nguy cơ lớn nhất không phải lúc tạo list, mà khi gọi method của DTO, chẳng hạn `((OrderCreated) element).orderId()`, dẫn tới `ClassCastException`.
+The main hazard is not creating the list, but calling a DTO method such as `((OrderCreated) element).orderId()`, which triggers a `ClassCastException`.
 
-### 3.2. ParameterizedTypeReference giữ thông tin kiểu đầy đủ
+### 3.2. ParameterizedTypeReference Preserves Full Type Information
 
-Spring Framework cung cấp `org.springframework.core.ParameterizedTypeReference`. Cách thông dụng là tạo anonymous subclass:
+Spring Framework provides `org.springframework.core.ParameterizedTypeReference`. The standard idiom creates an anonymous subclass:
 
 ~~~java
 import java.util.List;
@@ -104,21 +104,21 @@ ParameterizedTypeReference<EventEnvelope<List<OrderCreated>>> envelopeType =
         new ParameterizedTypeReference<EventEnvelope<List<OrderCreated>>>() {};
 ~~~
 
-`{}` ở cuối là **anonymous subclass**, nhờ đó đối tượng token có thể giữ thông tin generic superclass trong reflection. Không thể thay bằng `new ParameterizedTypeReference<...>()` vì lớp được dùng theo mẫu type token và constructor của nó không phải API tạo instance trực tiếp.
+The trailing `{}` creates an **anonymous subclass**, enabling the token instance to retain its generic superclass type via reflection. You cannot replace it with `new ParameterizedTypeReference<...>()` because the class follows the super type token pattern and its constructor is not meant for direct instantiation.
 
-| Mục tiêu deserialize | Type token cần thiết |
+| Deserialization Target | Required Type Token |
 | --- | --- |
-| Một DTO cụ thể | Có thể suy luận từ `OrderCreated.class` hoặc listener parameter. |
+| Single concrete DTO | Can infer from `OrderCreated.class` or listener parameter. |
 | `List<OrderCreated>` | `new ParameterizedTypeReference<List<OrderCreated>>() {}` |
 | `Map<String, List<OrderCreated>>` | `new ParameterizedTypeReference<Map<String, List<OrderCreated>>>() {}` |
 | `EventEnvelope<List<OrderCreated>>` | `new ParameterizedTypeReference<EventEnvelope<List<OrderCreated>>>() {}` |
-| `EventEnvelope<Map<String, List<OrderCreated>>>` | Type token bao trọn cấu trúc lồng nhau. |
+| `EventEnvelope<Map<String, List<OrderCreated>>>` | Type token enclosing the entire nested structure. |
 
-Khai báo token chỉ là bước **mô tả kiểu mong muốn**. Converter phải dùng type hint đó để deserialize; `SimpleMessageConverter` mặc định của `RabbitTemplate` không đáp ứng nhu cầu JSON generic kiểu này.
+Declaring the token merely **describes the desired type**. The converter must actively use that type hint to deserialize; `RabbitTemplate`'s default `SimpleMessageConverter` cannot handle generic JSON payloads this way.
 
-### 3.3. Tạo Java DTO và JSON minh họa
+### 3.3. Sample Java DTOs and JSON
 
-Dùng Java 17+ với record:
+Using Java 17+ records:
 
 ~~~java
 public record OrderCreated(String orderId, long amount) {}
@@ -130,7 +130,7 @@ public record EventEnvelope<T>(
 ) {}
 ~~~
 
-Producer có thể gửi giá trị:
+A producer can send:
 
 ~~~java
 EventEnvelope<List<OrderCreated>> batch = new EventEnvelope<>(
@@ -143,7 +143,7 @@ EventEnvelope<List<OrderCreated>> batch = new EventEnvelope<>(
 );
 ~~~
 
-JSON tương ứng:
+Corresponding JSON:
 
 ~~~json
 {
@@ -156,13 +156,13 @@ JSON tương ứng:
 }
 ~~~
 
-Trong JSON không có tên class `OrderCreated`. Converter chỉ có thể tái tạo record này một cách đáng tin khi nó biết kiểu đích từ **type hint ở caller, inferred listener type hoặc type metadata được tin cậy**.
+There is no `OrderCreated` class name in the JSON. The converter can only reconstruct this record reliably when it learns the target type from **a caller type hint, an inferred listener type, or trusted type metadata**.
 
-## 4. Cấu hình Jackson JSON converter trong Spring AMQP
+## 4. Configuring a Jackson JSON Converter in Spring AMQP
 
-### 4.1. Dependency và broker
+### 4.1. Dependencies and Broker
 
-Với **Spring Boot 3.x**:
+For **Spring Boot 3.x**:
 
 ~~~groovy
 dependencies {
@@ -171,7 +171,7 @@ dependencies {
 }
 ~~~
 
-`spring-boot-starter-json` bảo đảm các thành phần Jackson 2 cần thiết có trên classpath của ví dụ; nhiều dự án có sẵn qua web starter. Trong `application.yml`:
+`spring-boot-starter-json` ensures the required Jackson 2 components are on the classpath for the examples; many projects already get them via a web starter. In `application.yml`:
 
 ~~~yaml
 spring:
@@ -185,9 +185,9 @@ spring:
         acknowledge-mode: auto
 ~~~
 
-Đây là thông số demo với RabbitMQ cục bộ. Môi trường triển khai thật nên dùng user/vhost, credentials và TLS riêng; mặc định tài khoản `guest` thường bị giới hạn đăng nhập từ loopback.
+These are demo settings for a local RabbitMQ broker. Real deployment environments should use dedicated users/vhosts, credentials, and TLS; by default, the `guest` account is typically restricted to loopback connections.
 
-### 4.2. Định nghĩa một JSON converter nhất quán cho gửi và nhận
+### 4.2. Defining a Consistent JSON Converter for Sending and Receiving
 
 ~~~java
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
@@ -203,9 +203,9 @@ public class JsonConversionConfiguration {
 }
 ~~~
 
-Trong Spring Boot 3.x có auto-configuration tương ứng, bean `MessageConverter` có thể được áp dụng cho `RabbitTemplate` và listener container factory do Boot tạo. Khi ứng dụng định nghĩa custom `RabbitTemplate` hoặc container factory, **hãy cấu hình converter trên các bean đó một cách tường minh** và kiểm tra đừng để producer dùng JSON còn consumer dùng `SimpleMessageConverter`.
+In Spring Boot 3.x with auto-configuration, the `MessageConverter` bean can be applied to `RabbitTemplate` and Boot's listener container factory. When an application defines a custom `RabbitTemplate` or container factory, **configure the converter explicitly on those beans** and verify that the producer is not sending JSON while the consumer still uses `SimpleMessageConverter`.
 
-Ví dụ cấu hình thủ công nếu không dựa vào cơ chế Boot:
+Manual configuration example if not relying on Boot's wiring:
 
 ~~~java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -240,14 +240,14 @@ public class ExplicitConverterWiring {
 }
 ~~~
 
-Đây là **phương án thay thế** wiring tự động; không cần thêm cả `ExplicitConverterWiring` nếu đã dùng Boot auto-config và xác minh nó chọn đúng bean converter. Trong cùng application context, tránh tạo nhiều `RabbitTemplate` cạnh tranh hoặc hai container factory cùng tên.
+This is an **alternative** to auto-wiring; there is no need to add `ExplicitConverterWiring` if Boot auto-configuration already wires the right converter bean. Avoid defining competing `RabbitTemplate` beans or duplicate container factory names in the same application context.
 
-### 4.3. Lưu ý khi dùng Spring AMQP 4.x
+### 4.3. Note for Spring AMQP 4.x
 
-Trong Spring AMQP 4.x, chuyển sang converter dựa trên Jackson 3:
+In Spring AMQP 4.x, switch to the Jackson 3–backed converter:
 
 ~~~java
-// Spring AMQP 4.x: thay import và bean khi dự án dùng Jackson 3.
+// Spring AMQP 4.x: update the import and bean when the project uses Jackson 3.
 import org.springframework.amqp.support.converter.JacksonJsonMessageConverter;
 
 @Bean
@@ -256,16 +256,16 @@ JacksonJsonMessageConverter jsonMessageConverter() {
 }
 ~~~
 
-**Chỉ dùng ví dụ của một phiên bản tương thích.** Các class `Jackson2JsonMessageConverter`/`AbstractJackson2MessageConverter` thuộc nhánh Jackson 2 đã deprecated để thay thế bằng API Jackson 3 trong Spring AMQP 4.x; build cần đồng bộ phiên bản Spring Framework, Boot và Jackson.
+**Use examples from only one compatible version.** `Jackson2JsonMessageConverter`/`AbstractJackson2MessageConverter` from the Jackson 2 branch are deprecated in favor of the Jackson 3 APIs in Spring AMQP 4.x; keep Spring Framework, Boot, and Jackson versions aligned in your build.
 
-## 5. Khai báo queue và publish generic payload
+## 5. Declaring Queues and Publishing Generic Payloads
 
-Để nhìn rõ từng luồng, ví dụ sử dụng **hai queue riêng**:
+To keep each flow distinct, this example uses **two separate queues**:
 
-- `orders.generic.listener.q`: có `@RabbitListener` nhận.
-- `orders.generic.poll.q`: không gắn listener, phục vụ thử nghiệm `RabbitTemplate.receiveAndConvert(...)`.
+- `orders.generic.listener.q`: consumed by `@RabbitListener`.
+- `orders.generic.poll.q`: has no listener attached, used for testing `RabbitTemplate.receiveAndConvert(...)`.
 
-Hai queue cùng nhận message qua **direct exchange** với routing key riêng. Không dùng cùng một queue cho polling và listener khi muốn quan sát kết quả chắc chắn: chúng sẽ **cạnh tranh tiêu thụ**, khiến kết quả phụ thuộc thời điểm.
+Both queues receive messages via a **direct exchange** with distinct routing keys. Never share a single queue between polling and a listener when deterministic observation is needed: they will **compete for deliveries**, making results timing-dependent.
 
 ### 5.1. Topology
 
@@ -317,9 +317,9 @@ public class GenericPayloadTopology {
 }
 ~~~
 
-`RabbitAdmin` có thể khai báo bean topology khi kết nối RabbitMQ được thiết lập. Với direct exchange, routing key `orders.batch.poll` sẽ tới queue poll, không tự tạo queue khác và không đi tới listener queue.
+`RabbitAdmin` can declare the topology beans once a RabbitMQ connection is established. With a direct exchange, routing key `orders.batch.poll` delivers only to the poll queue without creating extra queues or reaching the listener queue.
 
-### 5.2. Producer gửi object chứa generic data
+### 5.2. Producer Sending Objects with Generic Data
 
 ~~~java
 import java.util.List;
@@ -368,11 +368,11 @@ public class GenericBatchPublisher {
 }
 ~~~
 
-Jackson JSON converter chuyển payload sang bytes và khai báo content type JSON. Việc gọi `convertAndSend(...)` **không tự tạo `ParameterizedTypeReference` trên wire**: type token là cách người đọc **chỉ định kiểu đích**. Nếu producer và consumer có các phiên bản DTO khác nhau, hãy thống nhất JSON schema/contract, không lệ thuộc hoàn toàn vào tên Java class trong headers.
+The Jackson JSON converter encodes the payload to bytes and sets the JSON content type. Calling `convertAndSend(...)` **does not emit a `ParameterizedTypeReference` onto the wire**: the type token is how the reader **specifies the target type**. If producer and consumer have different DTO versions, standardize the JSON schema/contract instead of relying solely on Java class names in headers.
 
-## 6. Dùng ParameterizedTypeReference với RabbitTemplate.receiveAndConvert
+## 6. Using ParameterizedTypeReference with RabbitTemplate.receiveAndConvert
 
-### 6.1. Đọc kiểu generic chính xác
+### 6.1. Reading Exact Generic Types
 
 ~~~java
 import java.util.List;
@@ -402,27 +402,27 @@ public class GenericBatchPoller {
 }
 ~~~
 
-Cách thử:
+How to test:
 
-1. Gọi `GenericBatchPublisher.publishToPollQueue()`.
-2. Gọi `GenericBatchPoller.receiveOnce()`.
-3. Nếu nhận được giá trị khác `null`, đọc `result.data().get(0).orderId()`: phần tử phải là `OrderCreated` với cấu hình converter phù hợp.
+1. Call `GenericBatchPublisher.publishToPollQueue()`.
+2. Call `GenericBatchPoller.receiveOnce()`.
+3. If the returned value is non-null, read `result.data().get(0).orderId()`: with the right converter configuration, the element must be an `OrderCreated`.
 
-`receiveAndConvert(...)` có thể trả **`null`** nếu không có message đang sẵn sàng trong queue. Đây là API **chủ động lấy message** (*poll*), không phải listener chạy liên tục. Không đặt `@RabbitListener` khác trên `orders.generic.poll.q` nếu bài thực hành cần poll nhận đúng message vừa gửi.
+`receiveAndConvert(...)` can return **`null`** if no message is ready in the queue. It is an **active polling** API, not a continuously running listener. Do not attach an `@RabbitListener` to `orders.generic.poll.q` if the exercise expects polling to receive the published message.
 
-### 6.2. Đọc với timeout
+### 6.2. Reading with a Timeout
 
-Nếu muốn chờ một khoảng thời gian thay vì trả về ngay:
+To wait for a short period instead of returning immediately:
 
 ~~~java
 EventEnvelope<List<OrderCreated>> result = template.receiveAndConvert(
         GenericPayloadTopology.POLL_QUEUE,
-        3_000L, // chờ tối đa 3 giây
+        3_000L, // wait up to 3 seconds
         ENVELOPE_TYPE
 );
 
 if (result == null) {
-    System.out.println("Khong co message phu hop trong thoi gian cho");
+    System.out.println("No matching message within the timeout");
 } else {
     for (OrderCreated order : result.data()) {
         System.out.println(order.orderId() + " = " + order.amount());
@@ -430,34 +430,34 @@ if (result == null) {
 }
 ~~~
 
-Đây là đoạn minh họa **trong class đã có biến `template` và `ENVELOPE_TYPE`**. Với `receiveAndConvert` có type token, phải có `SmartMessageConverter` đã gắn vào `RabbitTemplate`; nếu để `SimpleMessageConverter` mặc định, thao tác không có khả năng chuyển JSON phức tạp thành DTO đúng type.
+This snippet assumes **`template` and `ENVELOPE_TYPE` are already declared in the class**. Using `receiveAndConvert` with a type token requires a `SmartMessageConverter` wired onto `RabbitTemplate`; with the default `SimpleMessageConverter`, it cannot decode complex generic JSON into the target DTOs.
 
-### 6.3. So sánh với cách đọc thiếu type hint
+### 6.3. Comparing Against Reading Without a Type Hint
 
 ~~~java
-// Khi converter không có đủ metadata kiểu,
-// kết quả của raw conversion có thể chứa LinkedHashMap.
+// When the converter lacks sufficient type metadata,
+// raw conversion output may contain LinkedHashMap.
 Object raw = template.receiveAndConvert(GenericPayloadTopology.POLL_QUEUE);
 
-// Đây KHÔNG phải cách bảo đảm phần tử là OrderCreated:
+// This does NOT guarantee elements are OrderCreated:
 @SuppressWarnings("unchecked")
 EventEnvelope<List<OrderCreated>> castOnly =
         (EventEnvelope<List<OrderCreated>>) raw;
 ~~~
 
-Phép cast chỉ giúp compiler tạm chấp nhận một tên kiểu; nó **không deserialize lại** các phần tử vốn đã thành `Map`. Muốn thấy rõ sự khác biệt, cần publish **hai message tương đương**, một message đọc bằng cách raw, một message đọc với type reference; mỗi lần `receiveAndConvert` tiêu thụ một message khỏi queue.
+The cast only satisfies the compiler; it **does not re-deserialize** elements that already became `Map`s. To see the difference clearly, publish **two equivalent messages**, reading one raw and one with a type reference; each `receiveAndConvert` call consumes one message from the queue.
 
-Lưu ý vận hành: `RabbitTemplate.receiveAndConvert` dùng cơ chế polling/basic-get của RabbitMQ; khi cần kiểm soát thất bại chuyển đổi, requeue và retry/ack theo nghiệp vụ, mô hình **`@RabbitListener` với error handler và dead-letter** thường phù hợp hơn. Không nên giả định đọc polling thất bại sẽ tự động đưa message vào DLQ.
+Operational note: `RabbitTemplate.receiveAndConvert` uses RabbitMQ's polling/`basic-get` mechanism; when you need structured handling of conversion failures, requeues, and business retries/acks, **`@RabbitListener` with an error handler and dead-lettering** is usually a better fit. Never assume a failed poll automatically routes messages to a DLQ.
 
-## 7. Dùng ParameterizedTypeReference cho RPC response có generic
+## 7. Using ParameterizedTypeReference for Generic RPC Responses
 
-`RabbitTemplate.convertSendAndReceiveAsType(...)` phục vụ mô hình **request/reply**: gửi request, đợi response và yêu cầu converter tạo đúng kiểu response. Ví dụ dịch vụ client yêu cầu danh sách đơn hàng:
+`RabbitTemplate.convertSendAndReceiveAsType(...)` supports the **request/reply** pattern: send a request, await a reply, and instruct the converter to build the exact response type. Suppose a client requests a list of orders:
 
 ~~~java
 public record OrderQuery(String customerId) {}
 ~~~
 
-Server có listener ở queue `orders.generic.rpc.q`, trả về object generic:
+The server runs a listener on `orders.generic.rpc.q` returning a generic object:
 
 ~~~java
 import java.util.List;
@@ -481,7 +481,7 @@ public class OrdersQueryHandler {
 }
 ~~~
 
-Khai báo thêm queue cho RPC (đặt bean này trong một class `@Configuration` thích hợp):
+Declare the queue for RPC (place this bean in an appropriate `@Configuration` class):
 
 ~~~java
 @Bean
@@ -490,7 +490,7 @@ Queue genericRpcQueue() {
 }
 ~~~
 
-Đối với RPC, ví dụ dùng **default exchange `""`** và routing key là chính tên queue, nên không cần bean binding riêng cho RPC queue. Producer/client:
+For RPC, the example uses the **default exchange `""`** with the queue name as the routing key, so no separate binding bean is needed for the RPC queue. Producer/client:
 
 ~~~java
 import java.util.List;
@@ -522,15 +522,15 @@ public class OrdersQueryClient {
 }
 ~~~
 
-RPC server trả lời tới reply destination do Spring/RabbitMQ sử dụng. `RESPONSE_TYPE` **áp dụng cho response**, không phải type của request. Cả phía xử lý request và phía nhận response cần converter tương thích với các DTO.
+The RPC server replies to the reply destination managed by Spring/RabbitMQ. `RESPONSE_TYPE` **applies to the response**, not the request type. Both the request handler and reply receiver require converters compatible with these DTOs.
 
-**Trường hợp trả `null`:** không có reply trong thời gian `replyTimeout`, message không định tuyến được hoặc service không trả response như mong đợi. Cần phân biệt timeout với response nghiệp vụ hợp lệ. Spring `RabbitTemplate` hỗ trợ correlation cho request/reply; correlation này không làm cho kết quả RPC tự có semantics **exactly once**.
+**Cases returning `null`:** no reply arrived within `replyTimeout`, the message was unroutable, or the service returned no response as expected. Distinguish timeouts from valid business responses. Spring's `RabbitTemplate` manages correlation for request/reply; this correlation does not give RPC **exactly-once** semantics.
 
-Khi lỗi mạng xảy ra sau khi server đã xử lý nhưng trước khi client nhận reply, client có thể thử lại và tạo request trùng. Với thao tác nghiệp vụ có side effect, cần request ID/idempotency ở server, cùng publisher confirms/returns và timeout phù hợp.
+If a network failure occurs after the server finishes processing but before the client receives the reply, the client may retry and issue a duplicate request. For operations with side effects, use request IDs/idempotency on the server alongside publisher confirms/returns and suitable timeouts.
 
-## 8. @RabbitListener có cần ParameterizedTypeReference không?
+## 8. Does @RabbitListener Need ParameterizedTypeReference?
 
-**Không nhất thiết.** Listener được khai báo bằng method có kiểu tham số cụ thể; Spring AMQP có thể **suy luận kiểu đích** từ tham số payload và cung cấp thông tin này cho Jackson converter. Ví dụ listener xử lý chính queue `orders.generic.listener.q`:
+**Not necessarily.** A listener is declared as a method with concrete parameter types; Spring AMQP can **infer the target type** from the payload parameter and pass that hint to the Jackson converter. For example, a listener handling `orders.generic.listener.q`:
 
 ~~~java
 import java.util.List;
@@ -552,62 +552,62 @@ public class GenericBatchListener {
 }
 ~~~
 
-Trong trường hợp converter và listener factory được cấu hình đúng, method signature `EventEnvelope<List<OrderCreated>>` là **kiểu đích được suy luận**, giúp converter tạo `OrderCreated` bên trong `List`.
+When the converter and listener factory are wired properly, the method signature `EventEnvelope<List<OrderCreated>>` serves as the **inferred target type**, letting the converter instantiate `OrderCreated` inside `List`.
 
-Điều kiện cần chú ý:
+Important caveats:
 
-- Suy luận kiểu hoạt động rõ nhất với **một tham số payload** (hoặc một tham số `@Payload`), trong khi các tham số hệ thống như raw `Message` có quy tắc xử lý riêng.
-- Inferred type thường được ưu tiên hơn type headers từ producer khi kiểu đích là concrete type hoặc thuộc `java.util`; cấu hình `TypePrecedence.TYPE_ID` có thể thay đổi thứ tự ưu tiên.
-- Khi listener nhận `Object`, `Map<String, Object>`, raw `List`, wildcard hoặc kiểu quá trừu tượng, thông tin kiểu của phần tử có thể không đủ.
-- Generic method/DTO phải có contract JSON tương thích: field names, constructors, record component names, enum values và version.
-- Với multi-method listener (`@RabbitHandler`) việc chọn handler khác với listener một method; không suy luận rằng mọi chữ ký generic luôn phân phối chính xác khi type headers không đủ.
+- Type inference works cleanest with **a single payload parameter** (or one `@Payload` parameter), while framework parameters like raw `Message` follow separate rules.
+- Inferred types normally take precedence over producer type headers when the target is concrete or in `java.util`; configuring `TypePrecedence.TYPE_ID` can reverse this precedence.
+- When a listener accepts `Object`, `Map<String, Object>`, raw `List`, wildcards, or overly abstract types, element type information may be insufficient.
+- Generic methods/DTOs must match the JSON contract: field names, constructors, record component names, enum values, and versioning.
+- With multi-method listeners (`@RabbitHandler`), handler dispatch differs from single-method listeners; do not assume every generic signature dispatches unambiguously when type headers are sparse.
 
-Nếu dùng listener như trên, không cần tự gọi `receiveAndConvert(...)` để nhận cùng queue. Listener container chịu trách nhiệm nhận delivery và ACK/NACK theo chính sách; việc dùng polling song song tạo **competing consumers**.
+When using a listener like this, do not also call `receiveAndConvert(...)` on the same queue. The listener container owns receiving deliveries and settling ACK/NACKs per policy; polling alongside it creates **competing consumers**.
 
-### Listener trả về generic response
+### Listener Returning a Generic Response
 
-Trong request/reply như `OrdersQueryHandler` ở mục 7, Spring chuyển return value sang reply message. Client vẫn có thể dùng `ParameterizedTypeReference` để mô tả **kiểu response mong muốn**. Hai hướng không đối lập: **server suy luận theo method signature**, còn **client truyền type token** khi gọi `convertSendAndReceiveAsType(...)`.
+In request/reply flows such as `OrdersQueryHandler` in section 7, Spring converts the return value into the reply message. The client still uses `ParameterizedTypeReference` to specify **the expected response type**. The two sides complement each other: **the server uses its method signature**, while **the client supplies a type token** in `convertSendAndReceiveAsType(...)`.
 
-## 9. Message type headers và độ tin cậy của thông tin kiểu
+## 9. Message Type Headers and Trustworthiness of Type Metadata
 
-Spring Jackson converter có thể thêm metadata như `__TypeId__` và các type headers liên quan để hỗ trợ deserialize ở phía nhận. Cần phân biệt:
+Spring's Jackson converters can attach metadata like `__TypeId__` and related type headers to assist deserialization on the receiving side. Distinguish these:
 
-| Thông tin | Ai cung cấp? | Công dụng |
+| Artifact | Who Provides It? | Purpose |
 | --- | --- | --- |
-| `__TypeId__` (và headers kiểu liên quan) | Converter/producer | Gợi ý Java type hoặc type mapping cho message. |
-| `ParameterizedTypeReference<EventEnvelope<List<OrderCreated>>>` | **Caller phía đọc** | Chỉ rõ kiểu đích đầy đủ, kể cả generic lồng nhau. |
-| Inferred parameter type | Chữ ký method `@RabbitListener` | Cho listener converter biết kiểu đích. |
-| `contentType=application/json` | Message converter/producer | Cho biết body có định dạng JSON; không nói các generic arguments là gì. |
-| `type` (AMQP standard property, nếu dùng) | Producer ứng dụng | Nhãn nghiệp vụ; không tự thay thế Java type headers. |
+| `__TypeId__` (and related type headers) | Converter/producer | Hints Java type or type mapping for the message. |
+| `ParameterizedTypeReference<EventEnvelope<List<OrderCreated>>>` | **Reading caller** | Explicitly specifies full target type, including nested generics. |
+| Inferred parameter type | `@RabbitListener` method signature | Informs the listener converter of the target type. |
+| `contentType=application/json` | Message converter/producer | Indicates JSON body format; says nothing about generic type arguments. |
+| `type` (standard AMQP property, if set) | Application producer | Business label; does not replace Java type headers. |
 
-Nếu publisher và consumer là các service viết bằng các ngôn ngữ khác nhau, **không nên phụ thuộc vào Java class name trong `__TypeId__`** làm contract liên dịch vụ. Thống nhất JSON schema, version và mapping type an toàn sẽ giúp bảo trì dễ hơn.
+When publishers and consumers are written in different languages, **never rely on Java class names in `__TypeId__`** as an inter-service contract. Standardize JSON schemas, versions, and safe type mappings for easier long-term maintenance.
 
-Đồng thời, **đừng tin mặc định class name do message bên ngoài khai báo**. Converter Jackson có cơ chế trusted packages/type mapper; cần cấu hình giới hạn loại class chấp nhận khi đọc từ nguồn không tin cậy. Phản xạ tạo object từ một type header không kiểm soát có thể dẫn đến vấn đề bảo mật và lỗi triển khai.
+Likewise, **never blindly trust class names declared by external messages**. Jackson converters provide trusted packages and type mappers; restrict accepted classes when consuming from untrusted sources. Reflectively instantiating classes from uncontrolled type headers creates security and operational risks.
 
-### Nếu type headers khác kiểu của listener
+### What If Type Headers Differ from the Listener's Type?
 
-Một service phát `EventEnvelope<LegacyOrder>` nhưng listener yêu cầu `EventEnvelope<List<OrderCreated>>` có thể gặp lỗi chuyển đổi. Đặt type reference không “sửa” được JSON thiếu field, sai kiểu giá trị, hoặc schema thay đổi không tương thích.
+If a service publishes `EventEnvelope<LegacyOrder>` while the listener expects `EventEnvelope<List<OrderCreated>>`, conversion can fail. Setting a type reference cannot "repair" missing JSON fields, incompatible field value types, or breaking schema changes.
 
-Trong một số trường hợp, Spring AMQP dùng inferred type của listener thay cho type ID headers. Nếu cần ưu tiên dữ liệu type ID từ producer, converter cho phép điều chỉnh type precedence. Hãy chỉ đổi chính sách này sau khi đánh giá type mapping và tính an toàn của nguồn dữ liệu; mặc định thường phù hợp hơn khi consumer nắm contract.
+In many cases, Spring AMQP favors the listener's inferred type over `__TypeId__` headers. If you need producer type IDs to take precedence, the converter lets you adjust type precedence. Only change that policy after auditing type mappings and sender trustworthiness; the default is usually safer when the consumer owns the contract.
 
-## 10. Chẩn đoán các lỗi phổ biến
+## 10. Diagnosing Common Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra/sửa |
+| Symptom | Common Cause | How to Check / Fix |
 | --- | --- | --- |
-| `List<LinkedHashMap>` thay cho `List<OrderCreated>` | Chuyển về raw `List.class` hoặc không có đủ thông tin generic. | Dùng `ParameterizedTypeReference<List<OrderCreated>>` hoặc listener parameter cụ thể. |
-| `ClassCastException` khi lấy phần tử của `EventEnvelope.data` | Chỉ ép kiểu raw object mà không deserialize lại phần tử. | Đưa type hint vào bước **conversion**, không chỉ cast sau conversion. |
-| `IllegalStateException`/lỗi yêu cầu `SmartMessageConverter` | Template vẫn đang dùng converter không hỗ trợ conversion hint. | Gắn Jackson JSON converter phù hợp vào `RabbitTemplate`. |
-| Listener nhận `byte[]` thay vì DTO | `contentType` không phải JSON hoặc converter không hỗ trợ format đang nhận. | Kiểm tra producer content type, JSON converter, setting `assumeSupportedContentType` và logs. |
-| `MessageConversionException` | JSON sai cú pháp, field không phù hợp constructor/record, type headers không hợp lệ, giá trị không thể deserialize. | Lưu thông tin message ID và nguyên nhân; đối chiếu schema và converter version. |
-| `receiveAndConvert(...)` trả `null` | Queue không có message sẵn sàng hoặc hết timeout. | Kiểm tra queue, routing key, consumer count, message ready và timeout. |
-| RPC trả `null` hoặc timeout | Request chưa đến worker, worker lỗi hoặc reply không về đúng nơi. | Kiểm tra reply queue, reply timeout, correlation, publisher returns/confirm, listener log. |
-| DTO đúng nhưng dữ liệu nghiệp vụ bị lặp | Message được redeliver/retry sau sự cố. | Dùng event ID ổn định và idempotency; type reference không chống trùng. |
+| `List<LinkedHashMap>` instead of `List<OrderCreated>` | Converted to raw `List.class` or missing generic info. | Use `ParameterizedTypeReference<List<OrderCreated>>` or a concrete listener parameter. |
+| `ClassCastException` accessing elements of `EventEnvelope.data` | Casting raw object afterward without deserializing elements. | Supply the type hint during **conversion**, not via a post-conversion cast. |
+| `IllegalStateException` / error requiring `SmartMessageConverter` | Template still uses a converter without conversion-hint support. | Attach an appropriate Jackson JSON converter to `RabbitTemplate`. |
+| Listener receives `byte[]` instead of DTO | `contentType` is not JSON or converter does not accept incoming format. | Check producer `contentType`, JSON converter, `assumeSupportedContentType`, and logs. |
+| `MessageConversionException` | Malformed JSON, fields mismatch constructor/record, invalid type headers, undeserializable values. | Record message ID and cause; compare schema and converter versions. |
+| `receiveAndConvert(...)` returns `null` | Queue has no ready messages or timeout elapsed. | Check queue, routing key, consumer count, ready count, and timeout. |
+| RPC returns `null` or times out | Request never reached worker, worker failed, or reply failed to return. | Check reply queue, `replyTimeout`, correlation, publisher returns/confirms, and listener logs. |
+| Correct DTO yet duplicate business execution | Message redelivered/retried after failure. | Use stable event IDs and idempotency; type references do not prevent duplicates. |
 
-Đừng cố giải quyết lỗi **schema không tương thích** bằng cách tăng retry vô hạn. Nếu message có JSON sai định dạng hoặc field không hợp lệ vĩnh viễn, việc giao lại message đó ngay lập tức thường không làm nó trở nên hợp lệ.
+Never try to solve **schema incompatibility** by increasing retries indefinitely. If a message carries malformed JSON or permanently invalid fields, immediately redelivering the exact same message rarely makes it valid.
 
-## 11. Retry, dead-letter và xác nhận giao nhận khi chuyển đổi generic lỗi
+## 11. Retries, Dead-Lettering, and Delivery Confirmations on Generic Conversion Errors
 
-Sử dụng generic type an toàn giúp tránh lỗi dữ liệu khi deserialize nhưng **không thay thế** các lớp bảo đảm message:
+Safe generic typing prevents deserialization bugs, yet **does not replace** message reliability layers:
 
 ~~~mermaid
 sequenceDiagram
@@ -617,66 +617,66 @@ sequenceDiagram
     participant L as @RabbitListener + JSON converter
     participant DB as Database
     P->>B: Publish JSON + contentType + eventId
-    B-->>P: Publisher confirm (nếu bật)
-    B->>L: Delivery từ queue
-    alt JSON hợp lệ, type đúng
+    B-->>P: Publisher confirm (if enabled)
+    B->>L: Delivery from queue
+    alt Valid JSON, matching type
         L->>L: Convert generic payload
-        L->>DB: Ghi nghiệp vụ + processedEventId
+        L->>DB: Write business data + processedEventId
         DB-->>L: Commit
         L-->>B: Consumer ACK
-    else JSON/type không hợp lệ
-        L-->>B: Reject/NACK theo error handler
-        B->>B: Requeue hoặc DLX/DLQ theo cấu hình
+    else Invalid JSON/type
+        L-->>B: Reject/NACK per error handler
+        B->>B: Requeue or DLX/DLQ per config
     end
 ~~~
 
-### 11.1. Phân loại lỗi
+### 11.1. Error Classification
 
-- **Lỗi serialization/conversion vĩnh viễn:** JSON sai cú pháp, schema thiếu trường bắt buộc, type header không an toàn. Không nên retry nóng; dùng error handler và dead-letter để điều tra.
-- **Lỗi nghiệp vụ tạm thời:** database timeout, dịch vụ phụ thuộc gián đoạn. Có thể retry hữu hạn với backoff; sau giới hạn thì dead-letter.
-- **Kết quả publish chưa rõ:** producer chưa nhận confirm do mất kết nối. Không đồng nghĩa converter đã sai hoặc consumer chưa nhận; cần đối soát và phát lại có kiểm soát.
-- **Consumer ACK thất lạc:** message có thể được giao lại sau khi DB đã commit. Đặt event ID cố định, kiểm tra dấu đã xử lý trong transaction và ACK sau khi hoàn thành.
+- **Permanent serialization/conversion errors:** malformed JSON, schema missing required fields, unsafe type headers. Do not hot-retry; route via error handler and dead-lettering for investigation.
+- **Transient business errors:** database timeout, temporary downstream service outage. Apply bounded retries with backoff, then dead-letter when exhausted.
+- **Uncertain publish outcome:** producer lost connection before confirm. Does not mean the converter failed or the consumer missed it; reconcile and replay in a controlled manner.
+- **Lost consumer ACK:** message may be redelivered after DB commit. Use a fixed event ID, check processed markers inside the transaction, and ACK after completion.
 
-### 11.2. Dùng metadata để quan sát
+### 11.2. Using Metadata for Observability
 
-Khi gửi `EventEnvelope<List<OrderCreated>>`, nên log `eventId`, `schemaVersion`, `contentType`, exchange, routing key và correlation ID. Khi listener lỗi, log **loại lỗi chuyển đổi** cùng ID, tránh ghi toàn bộ payload nếu chứa dữ liệu riêng tư.
+When sending `EventEnvelope<List<OrderCreated>>`, log `eventId`, `schemaVersion`, `contentType`, exchange, routing key, and correlation ID. On listener failure, log **the conversion error category** with IDs while avoiding full payloads containing private data.
 
-Khi listener chuyển đổi thất bại **trước khi method được gọi**, exception thường đi qua cơ chế error handler của listener container. Tùy cấu hình và loại lỗi, Spring AMQP có thể reject không requeue hoặc requeue; cần kiểm tra chính sách của phiên bản đang dùng. Muốn DLQ nhận message bị reject, phải khai báo DLX/DLQ phù hợp. Một `@RabbitListener` không bắt được mọi exception conversion bằng khối `try/catch` trong method nếu việc conversion thất bại trước khi method được gọi.
+When listener conversion fails **before the method is invoked**, the exception normally flows through the listener container's error handler. Depending on configuration and exception type, Spring AMQP may reject without requeue or requeue; verify the behavior for your exact version. For rejected messages to land in a DLQ, declare the matching DLX/DLQ topology. A `try/catch` inside `@RabbitListener` cannot catch every conversion exception if conversion fails prior to method invocation.
 
-### 11.3. Transaction và outbox
+### 11.3. Transactions and Outbox
 
-Một message được deserialize chính xác vẫn có thể thất bại trong transaction database. Nếu producer cần ghi DB và phát event như một bước nghiệp vụ nhất quán, xem xét **transactional outbox**: ghi record nghiệp vụ và event vào cùng DB transaction, sau đó worker phát event từ outbox. Khi retry publish cùng event, giữ ID ổn định.
+A cleanly deserialized message can still fail inside a database transaction. If a producer must commit DB state and publish an event as one atomic business step, consider **transactional outbox**: persist the business record and event record in the same DB transaction, then let a worker publish from the outbox. Keep event IDs stable across publish retries.
 
-RabbitMQ publisher confirm không tự biến hai hệ thống DB và RabbitMQ thành một transaction phân tán; consumer acknowledgment cũng không đảm bảo side effect xảy ra đúng một lần.
+RabbitMQ publisher confirms do not turn the DB and RabbitMQ into a single distributed transaction; consumer acknowledgements likewise do not guarantee exactly-once side effects.
 
-## 12. Khi nào nên dùng ParameterizedTypeReference?
+## 12. When Should You Use ParameterizedTypeReference?
 
-| Tình huống | Có cần tạo type reference thủ công? | Giải thích |
+| Scenario | Manual type reference needed? | Explanation |
 | --- | --- | --- |
-| `RabbitTemplate.receiveAndConvert` trả `EventEnvelope<List<OrderCreated>>` | **Nên dùng** | Caller phải chỉ rõ cấu trúc generic khi đọc. |
-| `RabbitTemplate.convertSendAndReceiveAsType` nhận RPC response generic | **Nên dùng** | Cho phép deserialize response theo kiểu đầy đủ. |
-| `@RabbitListener void handle(EventEnvelope<List<OrderCreated>> body)` | **Thường không cần** | Listener method cung cấp inferred type cho JSON converter. |
-| Producer gọi `convertAndSend` với một object generic | **Không cần chỉ để gửi** | Jackson serialize giá trị thực thành JSON; bên nhận vẫn cần biết contract/type thích hợp. |
-| Consumer nhận `byte[]` và tự parse JSON | Không dùng trực tiếp với `RabbitTemplate` | Có thể dùng Jackson `TypeReference`/`JavaType` nhưng đó là API khác; chỉ cần khi chủ động tự deserialize. |
-| Payload chỉ là `String` hoặc DTO cụ thể | Thường không cần | Không có generic lồng nhau cần bảo toàn. |
-| Event streaming đa ngôn ngữ | Dùng contract/schema thay vì chỉ dựa vào Java token | Token không đi qua wire như một schema chung. |
+| `RabbitTemplate.receiveAndConvert` returning `EventEnvelope<List<OrderCreated>>` | **Use it** | Caller must specify the full generic structure when reading. |
+| `RabbitTemplate.convertSendAndReceiveAsType` receiving generic RPC reply | **Use it** | Allows deserializing the reply into its full generic type. |
+| `@RabbitListener void handle(EventEnvelope<List<OrderCreated>> body)` | **Usually unnecessary** | The listener method provides the inferred type to the JSON converter. |
+| Producer calling `convertAndSend` with a generic object | **Not needed just to send** | Jackson serializes the runtime value to JSON; receiver still needs the right contract/type. |
+| Consumer receiving `byte[]` and parsing JSON manually | Not used directly with `RabbitTemplate` | Can use Jackson `TypeReference`/`JavaType`, which is a separate API when manually deserializing. |
+| Payload is just `String` or a concrete DTO | Usually unnecessary | No nested generics to preserve. |
+| Cross-language event streaming | Use contracts/schemas rather than relying only on Java tokens | Java type tokens do not travel over the wire as a universal schema. |
 
-**Đặc biệt:** `org.springframework.core.ParameterizedTypeReference` của Spring và `com.fasterxml.jackson.core.type.TypeReference` của Jackson là **hai API khác nhau**. Với các overload của `RabbitTemplate`, dùng **Spring `ParameterizedTypeReference`**; nếu bạn trực tiếp gọi `ObjectMapper.readValue`, Jackson có các cách chỉ kiểu khác.
+**Specifically:** Spring's `org.springframework.core.ParameterizedTypeReference` and Jackson's `com.fasterxml.jackson.core.type.TypeReference` are **two different APIs**. For `RabbitTemplate` overloads, use **Spring's `ParameterizedTypeReference`**; if invoking `ObjectMapper.readValue` directly, Jackson uses its own type constructs.
 
-## 13. Bài thực hành có thể kiểm chứng
+## 13. Verifiable Hands-On Exercises
 
-Thử nghiệm trên RabbitMQ cục bộ có Management UI và dự án Spring Boot 3.x đã cấu hình Jackson 2 JSON converter.
+Experiment on a local RabbitMQ broker with the Management UI and a Spring Boot 3.x project configured with a Jackson 2 JSON converter.
 
-1. **Chuẩn bị:** khai báo hai queue và exchange ở mục 5; chạy listener ở mục 8. Xác nhận cả hai queue tồn tại trước khi publish.
-2. **Gửi generic envelope:** gọi `publishToPollQueue()`. Kiểm tra message ready trong `orders.generic.poll.q` tăng lên 1 nếu chưa poll.
-3. **Đọc với type token:** gọi `receiveOnce()`, xác minh `data().get(0)` là `OrderCreated` và `orderId()` trả về `ORD-1001`.
-4. **Thử raw conversion:** publish thêm một message mới rồi dùng overload không có type reference; quan sát kiểu runtime của phần tử. Nếu converter đã có type headers đủ chi tiết, kết quả có thể khác; thí nghiệm cần ghi lại headers và converter config thay vì mặc định mọi raw conversion đều thành map.
-5. **Thử @RabbitListener:** gọi `publishToListenerQueue()`; listener phải đọc được `EventEnvelope<List<OrderCreated>>` mà không dùng type reference trực tiếp.
-6. **Thử RPC:** thêm `orders.generic.rpc.q`, chạy `OrdersQueryHandler` và gọi `OrdersQueryClient.find("CUST-1001")`. Ghi kết quả khi có reply và khi server không phản hồi trước timeout.
-7. **Tạo lỗi schema:** sửa payload JSON thành giá trị `"amount": "not-a-number"` trong môi trường thử nghiệm; quan sát lỗi chuyển đổi, requeue/reject và DLQ theo cấu hình.
-8. **Kiểm tra độ tin cậy:** gửi lại cùng một `eventId` và bổ sung bảng chống trùng trong listener; xác minh side effect nghiệp vụ không lặp lại dù message được delivery nhiều lần.
+1. **Setup:** declare both queues and the exchange from section 5; start the listener from section 8. Confirm both queues exist before publishing.
+2. **Send generic envelope:** call `publishToPollQueue()`. Verify the ready message count on `orders.generic.poll.q` increments by 1 before polling.
+3. **Read with type token:** call `receiveOnce()`, verify `data().get(0)` is `OrderCreated`, and confirm `orderId()` returns `ORD-1001`.
+4. **Try raw conversion:** publish another message and call the overload without a type reference; observe the runtime type of elements. If the converter emits detailed type headers, results may differ; record headers and converter config rather than assuming every raw conversion always produces a map.
+5. **Test @RabbitListener:** call `publishToListenerQueue()`; the listener should decode `EventEnvelope<List<OrderCreated>>` without using a type reference directly.
+6. **Test RPC:** add `orders.generic.rpc.q`, run `OrdersQueryHandler`, and call `OrdersQueryClient.find("CUST-1001")`. Record behavior both when a reply arrives and when the server does not respond before timeout.
+7. **Simulate schema error:** send a JSON payload with `"amount": "not-a-number"` in the test environment; observe conversion failure, requeue/reject, and DLQ behavior per config.
+8. **Verify reliability:** resend the same `eventId` and add a deduplication table in the listener; verify business side effects do not repeat across multiple deliveries.
 
-### Mẫu ghi nhận
+### Observation Log Template
 
 ~~~text
 Spring Boot / Spring AMQP version:
@@ -684,56 +684,56 @@ RabbitMQ version:
 JSON converter:
 Payload JSON:
 contentType:
-Type headers (nếu có):
-Đích nhận: listener / poll / RPC:
-ParameterizedTypeReference được dùng:
-Kiểu runtime của data:
-Kiểu runtime của phần tử trong List:
+Type headers (if any):
+Receiver target (listener / poll / RPC):
+ParameterizedTypeReference used:
+Runtime type of data:
+Runtime type of List elements:
 Conversion exception:
 Publisher confirm / returned message:
 Consumer ACK / reject / requeue / DLQ:
 Idempotency result:
 ~~~
 
-Nếu thấy `ClassCastException`, ghi **kiểu thực** của phần tử trước khi cast. Nếu thấy `MessageConversionException`, ghi phiên bản schema, content type, converter và type headers trước khi đổi mã xử lý lỗi.
+If you encounter `ClassCastException`, record **the actual runtime type** of the element before casting. If you encounter `MessageConversionException`, record the schema version, content type, converter, and type headers before altering error-handling code.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Vì sao `List<OrderCreated>.class` không hợp lệ trong Java?
+**Question 1.** Why is `List<OrderCreated>.class` invalid in Java?
 
-**Trả lời:** Java không có class literal cho parameterized generic type; type arguments bị xóa ở mức runtime `Class`. Dùng `ParameterizedTypeReference<List<OrderCreated>>` để cung cấp type token.
+**Answer:** Java has no class literal for parameterized generic types; type arguments are erased at the runtime `Class` level. Use `ParameterizedTypeReference<List<OrderCreated>>` to supply a type token.
 
-**Câu 2.** Ép một `List<LinkedHashMap>` thành `List<OrderCreated>` có deserialize lại các phần tử không?
+**Question 2.** Does casting a `List<LinkedHashMap>` to `List<OrderCreated>` re-deserialize its elements?
 
-**Trả lời:** Không. Ép kiểu không chuyển đổi từng phần tử; cần converter có type hint khi đọc bytes.
+**Answer:** No. Casting does not convert individual elements; the converter needs the type hint when reading bytes.
 
-**Câu 3.** Vì sao `ParameterizedTypeReference` vẫn không đủ nếu `RabbitTemplate` dùng `SimpleMessageConverter`?
+**Question 3.** Why is `ParameterizedTypeReference` still insufficient if `RabbitTemplate` uses `SimpleMessageConverter`?
 
-**Trả lời:** Các overload nhận type token yêu cầu `SmartMessageConverter` biết dùng conversion hint. `SimpleMessageConverter` mặc định không xử lý JSON generic theo cơ chế này.
+**Answer:** Overloads taking a type token require a `SmartMessageConverter` capable of using conversion hints. The default `SimpleMessageConverter` does not decode generic JSON with this mechanism.
 
-**Câu 4.** Listener `handle(EventEnvelope<List<OrderCreated>> data)` có bắt buộc tự tạo type reference?
+**Question 4.** Must a listener `handle(EventEnvelope<List<OrderCreated>> data)` manually construct a type reference?
 
-**Trả lời:** Thường không. Spring AMQP có thể suy luận generic type từ method parameter và truyền cho Jackson converter; điều này phụ thuộc chữ ký, converter và cấu hình listener.
+**Answer:** Typically no. Spring AMQP can infer the generic type from the method parameter and pass it to the Jackson converter; exact behavior depends on signature, converter, and listener setup.
 
-**Câu 5.** Type reference của `convertSendAndReceiveAsType` áp dụng cho request hay reply?
+**Question 5.** Does the type reference in `convertSendAndReceiveAsType` apply to the request or the reply?
 
-**Trả lời:** Cho **reply** mà client muốn deserialize. Phần gửi request vẫn dùng converter đã cấu hình.
+**Answer:** To the **reply** that the client wants to deserialize. Sending the request still uses the configured converter.
 
-**Câu 6.** Khi message JSON bị lỗi conversion trước khi vào method `@RabbitListener`, đặt `try/catch` trong method có xử lý được không?
+**Question 6.** When a JSON message fails conversion before entering the `@RabbitListener` method, will a `try/catch` inside the method handle it?
 
-**Trả lời:** Không đảm bảo, vì method có thể chưa được gọi. Phải kiểm tra converter, listener container error handler và DLQ.
+**Answer:** Not reliably, because the method may never be invoked. Configure and check the converter, listener container error handler, and DLQ.
 
-**Câu 7.** Dùng type token đã đảm bảo xử lý đúng một lần chưa?
+**Question 7.** Does using a type token guarantee exactly-once processing?
 
-**Trả lời:** Chưa. Type token chỉ hỗ trợ giải mã dữ liệu. Publisher confirm, consumer acknowledgment, retry/DLQ, idempotency và giao dịch vẫn phải được thiết kế độc lập.
+**Answer:** No. Type tokens only help decode payloads. Publisher confirms, consumer acknowledgements, retries/DLQ, idempotency, and transactions must still be designed independently.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): `SmartMessageConverter`, Jackson JSON converter và cách chuyển generic bằng `ParameterizedTypeReference`.
-- [Spring AMQP 3.2 — Message Converters](https://docs.spring.io/spring-amqp/reference/3.2/amqp/message-converters.html): `Jackson2JsonMessageConverter` cho các dự án dùng Spring AMQP 3.x.
-- [Spring AMQP — Annotation-driven Listener Conversion](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): suy luận kiểu từ method của `@RabbitListener`.
-- [Spring AMQP — RabbitTemplate API](https://docs.spring.io/spring-amqp/docs/3.2.8/api/org/springframework/amqp/rabbit/core/RabbitTemplate.html): các overload `receiveAndConvert(...)` và `convertSendAndReceiveAsType(...)`.
-- [Spring Framework — ParameterizedTypeReference](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/ParameterizedTypeReference.html): mẫu type token và cách giữ thông tin generic qua reflection.
-- [RabbitMQ — Publisher Confirms and Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms): phân biệt kết quả publish với delivery và ACK/NACK ở consumer.
+- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): `SmartMessageConverter`, Jackson JSON converters, and generic conversion with `ParameterizedTypeReference`.
+- [Spring AMQP 3.2 — Message Converters](https://docs.spring.io/spring-amqp/reference/3.2/amqp/message-converters.html): `Jackson2JsonMessageConverter` for Spring AMQP 3.x projects.
+- [Spring AMQP — Annotation-driven Listener Conversion](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): type inference from `@RabbitListener` methods.
+- [Spring AMQP — RabbitTemplate API](https://docs.spring.io/spring-amqp/docs/3.2.8/api/org/springframework/amqp/rabbit/core/RabbitTemplate.html): `receiveAndConvert(...)` and `convertSendAndReceiveAsType(...)` overloads.
+- [Spring Framework — ParameterizedTypeReference](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/ParameterizedTypeReference.html): type token pattern and retaining generic info via reflection.
+- [RabbitMQ — Publisher Confirms and Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms): distinguishing publish outcomes from consumer deliveries and ACK/NACKs.
 
-**Ghi nhớ:** `ParameterizedTypeReference<T>` giúp **Spring AMQP deserialize đúng cấu trúc generic** như `EventEnvelope<List<OrderCreated>>` khi `RabbitTemplate` làm việc với một `SmartMessageConverter` phù hợp. Với `@RabbitListener`, kiểu tham số method thường cung cấp cùng thông tin mà không cần tạo type token thủ công. Kiểu dữ liệu được chuyển đổi chính xác vẫn cần được đặt trong một luồng RabbitMQ có routing/binding rõ ràng, xử lý lỗi conversion, retry/dead-letter, publisher confirms, consumer acknowledgments và idempotency để nghiệp vụ bất đồng bộ đáng tin cậy.
+**Remember:** `ParameterizedTypeReference<T>` enables **Spring AMQP to accurately deserialize generic structures** like `EventEnvelope<List<OrderCreated>>` when `RabbitTemplate` works with a compatible `SmartMessageConverter`. With `@RabbitListener`, the method parameter type usually provides the same information without manually instantiating a type token. Accurately converted data still belongs inside a RabbitMQ flow with clear routing/bindings, conversion error handling, retries/dead-lettering, publisher confirms, consumer acknowledgements, and idempotency for reliable asynchronous processing.

@@ -1,17 +1,17 @@
-# Embedded và top-level link
+# Embedded Resources and Top-Level Links
 
-Một endpoint `/api/orders` có thể trả về danh sách đơn hàng. Client thường cần hai loại thông tin: dữ liệu của từng đơn hàng để hiển thị danh sách và các liên kết để tiếp tục điều hướng. Với HAL, Spring HATEOAS biểu diễn hai loại thông tin này ở hai vị trí khác nhau: resource được nhúng nằm trong `_embedded`, còn các liên kết điều hướng của resource hiện tại nằm trong `_links` ở cấp cao nhất.
+An `/api/orders` endpoint may return a list of orders. Clients typically need two kinds of information: the data of each order to render the list, and links to continue navigating. In HAL, Spring HATEOAS represents these two kinds of information in two different places: embedded resources reside in `_embedded`, while the current resource's navigation links reside in `_links` at the top level.
 
-Hai cấp này có vai trò riêng. Top-level link `self` trỏ đến collection đang được mô tả; top-level link `search` hoặc `next` giúp client khám phá chức năng hoặc trang khác. Mỗi resource nhúng có thể có `_links` riêng, chẳng hạn link `self` trỏ đến một đơn hàng cụ thể hoặc link `customer` dẫn đến khách hàng liên quan.
+These two levels serve distinct roles. The top-level `self` link points to the collection being described; top-level `search` or `next` links help clients discover other capabilities or pages. Each embedded resource can have its own `_links`, such as a `self` link pointing to a specific order or a `customer` link leading to the related customer.
 
-## Embedded resource và top-level link là gì?
+## What Are Embedded Resources and Top-Level Links?
 
-Trong HAL, một representation có thể chứa:
+In HAL, a representation can contain:
 
-- **`_links`:** các liên kết mô tả quan hệ giữa resource hiện tại và những resource khác. Ở cấp gốc, đây là các link của collection hoặc resource hiện tại.
-- **`_embedded`:** các representation của resource khác được đưa trực tiếp vào response theo một relation. Mỗi embedded resource có thể chứa dữ liệu và link riêng.
+- **`_links`:** links describing relationships between the current resource and other resources. At the root level, these are the links of the current collection or resource.
+- **`_embedded`:** representations of other resources included directly in the response under a relation. Each embedded resource can contain its own data and links.
 
-Ví dụ response của collection đơn hàng:
+Example response for an order collection:
 
 ```json
 {
@@ -43,36 +43,36 @@ Ví dụ response của collection đơn hàng:
 }
 ```
 
-Trong response này:
+In this response:
 
-- `._links.self` là top-level self link của collection `/api/orders`.
-- `._links.search` là top-level link đến chức năng tìm kiếm.
-- `._embedded.orders` chứa các representation đơn hàng được nhúng.
-- `._embedded.orders[0]._links.self` trỏ đến item resource `ord-1042`.
-- `._embedded.orders[0]._links.customer` trỏ đến resource khách hàng liên quan.
+- `._links.self` is the top-level self link of the `/api/orders` collection.
+- `._links.search` is the top-level link to the search capability.
+- `._embedded.orders` contains the embedded order representations.
+- `._embedded.orders[0]._links.self` points to the item resource `ord-1042`.
+- `._embedded.orders[0]._links.customer` points to the related customer resource.
 
-Một embedded resource không phải chỉ là một object JSON lồng tùy ý. Nó đại diện cho một resource liên quan và có thể mang dữ liệu cùng hypermedia riêng. Nếu chỉ cần một thuộc tính mô tả như `status` hoặc `total`, hãy để nó là field của representation đơn hàng, không cần tạo relation `_embedded` mới.
+An embedded resource is not just an arbitrary nested JSON object. It represents a related resource and can carry its own data and hypermedia. If you only need a descriptive property such as `status` or `total`, keep it as a field on the order representation—there is no need to create a new `_embedded` relation.
 
-## Phân biệt hai cấp link
+## Distinguishing the Two Link Levels
 
-Top-level link mô tả collection hiện tại hoặc các quan hệ điều hướng từ collection. Link bên trong embedded item mô tả item đó và các resource liên quan của nó.
+Top-level links describe the current collection or navigation relationships from the collection. Links inside an embedded item describe that item and its related resources.
 
-| Vị trí | Ví dụ relation | Đích thường gặp | Ý nghĩa |
+| Location | Example Relation | Common Target | Meaning |
 | --- | --- | --- | --- |
-| Top-level `_links` | `self` | `/api/orders` | Chính collection đang được trả về. |
-| Top-level `_links` | `search` | `/api/orders/search` | Điểm tìm kiếm đơn hàng. |
-| Top-level `_links` | `next` | `/api/orders?page=1` | Trang tiếp theo của collection. |
-| Embedded item `_links` | `self` | `/api/orders/ord-1042` | Chính đơn hàng đang nhúng. |
-| Embedded item `_links` | `customer` | `/api/customers/cus-73` | Khách hàng liên quan đến đơn hàng. |
-| Embedded item `_links` | `cancel` | `/api/orders/ord-1042/cancellation` | Hành động có thể thực hiện trên đơn hàng nếu điều kiện cho phép. |
+| Top-level `_links` | `self` | `/api/orders` | The collection currently being returned. |
+| Top-level `_links` | `search` | `/api/orders/search` | Order search endpoint. |
+| Top-level `_links` | `next` | `/api/orders?page=1` | The next page of the collection. |
+| Embedded item `_links` | `self` | `/api/orders/ord-1042` | The embedded order itself. |
+| Embedded item `_links` | `customer` | `/api/customers/cus-73` | The customer related to the order. |
+| Embedded item `_links` | `cancel` | `/api/orders/ord-1042/cancellation` | An action that can be performed on the order if conditions allow. |
 
-Không đặt link `self` của từng đơn hàng ở top-level collection. Nếu đưa tất cả item link lên cấp gốc, client khó biết link nào thuộc item nào. Ngược lại, không đặt link `next` của collection bên trong một item vì phân trang là đặc tính của collection.
+Do not place each order's `self` link in the top-level collection. Putting all item links at the root level makes it hard for clients to tell which link belongs to which item. Conversely, do not place the collection's `next` link inside an item because pagination is a property of the collection.
 
-## Tạo embedded resource bằng CollectionModel và EntityModel
+## Building Embedded Resources with CollectionModel and EntityModel
 
-Spring HATEOAS cung cấp `CollectionModel<T>` để biểu diễn collection và `EntityModel<T>` để bọc một item cùng các link riêng. Khi collection chứa `EntityModel`, mỗi phần tử được serialize thành embedded resource có thể mang `_links` riêng.
+Spring HATEOAS provides `CollectionModel<T>` to represent a collection and `EntityModel<T>` to wrap an item with its own links. When a collection contains `EntityModel` instances, each element is serialized as an embedded resource that can carry its own `_links`.
 
-Giả sử có DTO đơn hàng:
+Suppose we have an order DTO:
 
 ```java
 import java.math.BigDecimal;
@@ -89,9 +89,9 @@ public record OrderView(
 }
 ```
 
-`@Relation` định nghĩa tên relation dùng khi nhúng item và collection. `collectionRelation = "orders"` giúp collection được đặt dưới `_embedded.orders`. Các relation nên ổn định vì client có thể dựa vào chúng để tìm embedded resource.
+`@Relation` defines the relation names used when embedding an item and a collection. `collectionRelation = "orders"` places the collection under `_embedded.orders`. Relations should remain stable because clients may rely on them to locate embedded resources.
 
-Assembler tạo representation cho từng item:
+The assembler builds the representation for each item:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -121,9 +121,9 @@ class OrderModelAssembler
 }
 ```
 
-Assembler chuyển domain object thành DTO và thêm link ở cấp item. Ví dụ giả định `Order` có các getter tương ứng, `OrderController.one(UUID)` trả về chi tiết đơn hàng và `CustomerController.one(UUID)` trả về khách hàng. Nếu khách hàng không tồn tại hoặc không được phép công bố, hãy xử lý điều kiện đó trước khi thêm link.
+The assembler converts the domain object into a DTO and adds item-level links. The example assumes `Order` has corresponding getters, `OrderController.one(UUID)` returns order details, and `CustomerController.one(UUID)` returns the customer. If the customer does not exist or may not be disclosed, handle that condition before adding the link.
 
-Controller tạo collection và bổ sung top-level link:
+The controller builds the collection and adds top-level links:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -163,13 +163,13 @@ class OrderController {
 }
 ```
 
-Ví dụ giả định controller có phương thức `search(String status)` được ánh xạ đến endpoint tìm kiếm và `OrderService.findAll()` trả về `Iterable<Order>`. `toCollectionModel(...)` dùng assembler để tạo link riêng cho từng item. Hai lần `collection.add(...)` bổ sung link ở cấp collection.
+The example assumes the controller has a `search(String status)` method mapped to the search endpoint and `OrderService.findAll()` returns `Iterable<Order>`. `toCollectionModel(...)` uses the assembler to build links for each item. The two `collection.add(...)` calls add collection-level links.
 
-Khi serialize thành HAL, kết quả có cấu trúc tương tự ví dụ đầu bài: `_embedded.orders` chứa các item và `_links` ở gốc chứa `self`, `search`. Các item có `_links.self` và `_links.customer` riêng.
+When serialized as HAL, the result has a structure similar to the opening example: `_embedded.orders` holds the items, and root `_links` holds `self` and `search`. Each item has its own `_links.self` and `_links.customer`.
 
-## Dùng CollectionModel với DTO không có link riêng
+## Using CollectionModel with DTOs Without Item Links
 
-Không phải collection nào cũng cần link cho từng item. Nếu client chỉ cần đọc danh sách dữ liệu nhỏ và không cần mở từng resource qua hypermedia, có thể trả `CollectionModel<OrderView>`:
+Not every collection needs links for each item. If clients only need to read a small list of data and do not need to open each resource via hypermedia, you can return `CollectionModel<OrderView>`:
 
 ```java
 CollectionModel<OrderView> collection = CollectionModel.of(
@@ -177,23 +177,23 @@ CollectionModel<OrderView> collection = CollectionModel.of(
     linkTo(methodOn(OrderController.class).recent()).withSelfRel());
 ```
 
-Trong trường hợp này, collection vẫn có top-level `_links.self`, còn các phần tử nhúng là dữ liệu DTO thông thường. Không có `_links` riêng bên trong từng item vì kiểu phần tử không phải `EntityModel` hoặc custom `RepresentationModel`.
+In this case, the collection still has a top-level `_links.self`, while the embedded elements are plain DTO data. There is no `_links` inside each item because the element type is not `EntityModel` or a custom `RepresentationModel`.
 
-Nếu client cần điều hướng đến từng đơn hàng, dùng `CollectionModel<EntityModel<OrderView>>` hoặc một kiểu item model tùy chỉnh. Quyết định này nên xuất phát từ hành vi client cần thực hiện, không chỉ từ việc muốn response có thêm nhiều link.
+If clients need to navigate to individual orders, use `CollectionModel<EntityModel<OrderView>>` or a custom item model type. This decision should come from the actions clients need to perform, not just from wanting more links in the response.
 
-## Top-level link có thể mô tả những gì?
+## What Can Top-Level Links Describe?
 
-Top-level links thường giúp client khám phá hoặc điều hướng collection:
+Top-level links typically help clients discover or navigate the collection:
 
-- `self`: URI của collection hiện tại, giữ filter, sort hoặc page đang được áp dụng.
-- `search`: endpoint tìm kiếm hoặc lọc collection.
-- `next`, `prev`, `first`, `last`: điều hướng giữa các trang nếu API phân trang.
-- `profile`: tài liệu mô tả cấu trúc hoặc ngữ nghĩa representation.
-- `create`: quan hệ mở rộng do API định nghĩa nếu collection cho phép tạo item.
+- `self`: URI of the current collection, preserving active filters, sorting, or paging.
+- `search`: endpoint for searching or filtering the collection.
+- `next`, `prev`, `first`, `last`: navigation between pages when the API is paginated.
+- `profile`: documentation describing the structure or semantics of the representation.
+- `create`: an API-defined extension relation if the collection allows creating items.
 
-Chỉ thêm link khi hành động hoặc resource đích thực sự tồn tại và người gọi có thể sử dụng. Nếu collection phụ thuộc trạng thái người dùng, quyền truy cập hoặc filter, các link cần phản ánh đúng ngữ cảnh request.
+Add a link only when the target action or resource actually exists and the caller is allowed to use it. If the collection depends on user state, permissions, or filters, the links must accurately reflect the request context.
 
-Ví dụ collection có filter:
+Example of a filtered collection:
 
 ```java
 @GetMapping
@@ -210,36 +210,36 @@ CollectionModel<EntityModel<OrderView>> all(
 }
 ```
 
-Self link phải giữ giá trị `status` hiện tại. Nếu bỏ query parameter, client theo self link sẽ nhận một collection khác với representation vừa nhận.
+The self link must preserve the current `status` value. Dropping query parameters would cause a client following the self link to receive a different collection from the representation it just received.
 
-## Embedded resource và link-only resource
+## Embedded Resources vs. Link-Only Resources
 
-HAL cho phép server chọn nhúng representation hoặc chỉ cung cấp link đến resource liên quan. Hai cách có tác động khác nhau:
+HAL lets the server choose between embedding representations or providing only links to related resources. The two approaches have different trade-offs:
 
-| Tiêu chí | Embedded resource | Link-only resource |
+| Criterion | Embedded resource | Link-only resource |
 | --- | --- | --- |
-| Dữ liệu trong response | Có dữ liệu resource liên quan ngay trong `_embedded`. | Chỉ có link trong `_links`; client cần theo link để lấy representation. |
-| Số lần gọi | Có thể giảm request tiếp theo. | Có thể cần thêm request. |
-| Kích thước payload | Lớn hơn khi nhúng nhiều hoặc dữ liệu lớn. | Nhỏ hơn. |
-| Tính cập nhật | Dữ liệu là snapshot tại thời điểm response được tạo. | Client lấy representation mới nhất khi theo link. |
-| Cache | Cache collection có thể chứa bản sao dữ liệu liên quan. | Resource liên quan có thể được cache độc lập. |
-| Phân quyền | Server phải bảo đảm dữ liệu nhúng được phép xem trong request hiện tại. | Quyền được kiểm tra khi client truy cập resource đích. |
+| Data in response | Related resource data is present directly in `_embedded`. | Only a link in `_links`; client must follow the link to fetch the representation. |
+| Request count | Can reduce follow-up requests. | May require extra requests. |
+| Payload size | Larger when embedding many items or large data. | Smaller. |
+| Freshness | Data is a snapshot at the time the response was created. | Client fetches the latest representation when following the link. |
+| Caching | Collection cache may hold copies of related data. | Related resources can be cached independently. |
+| Authorization | Server must ensure embedded data is permitted in the current request. | Permissions are checked when the client accesses the target resource. |
 
-Nên nhúng dữ liệu nhỏ, thường được client cần cùng lúc với resource cha, chẳng hạn một số trường tóm tắt khách hàng trong danh sách đơn hàng. Nên chỉ cung cấp link khi resource liên quan lớn, ít được dùng, thay đổi độc lập, cần cache riêng hoặc có chính sách truy cập khác.
+Embed small data that clients frequently need alongside the parent resource, such as a few customer summary fields in an order list. Provide links only when the related resource is large, rarely used, changes independently, needs separate caching, or has a different access policy.
 
-Không nên nhúng toàn bộ graph object của domain. Việc nhúng cần có giới hạn rõ ràng để tránh payload lớn, vòng lặp quan hệ, lộ dữ liệu không cần thiết và khó kiểm soát độ tươi của dữ liệu.
+Do not embed the entire domain object graph. Embedding needs clear boundaries to avoid oversized payloads, relationship cycles, unnecessary data exposure, and freshness issues.
 
-## Có thể vừa embed vừa cung cấp link không?
+## Can You Both Embed and Provide Links?
 
-Có. Một embedded resource có thể chứa link `self` để client mở representation độc lập sau này. Ví dụ danh sách đơn hàng nhúng một số trường của từng đơn hàng, đồng thời mỗi item có link `self` đến resource đầy đủ. Client có thể dùng dữ liệu nhúng để hiển thị nhanh, sau đó theo link nếu cần tải chi tiết mới nhất.
+Yes. An embedded resource can include a `self` link so clients can open the standalone representation later. For example, an order list embeds a few fields for each order while each item has a `self` link to the full resource. Clients can use the embedded data for quick rendering and follow the link if they need to load the latest details.
 
-Tương tự, resource cha có thể embed một representation liên quan dưới `_embedded.customer` và đồng thời cung cấp `_links.customer` đến URI chuẩn của khách hàng. Cách này hữu ích khi client thường cần bản tóm tắt khách hàng ngay lập tức nhưng vẫn cần khả năng điều hướng đến resource đầy đủ.
+Similarly, a parent resource can embed a related representation under `_embedded.customer` while also providing `_links.customer` pointing to the customer's canonical URI. This is useful when clients frequently need a customer summary immediately but still need to navigate to the full resource.
 
-Nếu cung cấp cả hai, hãy xác định rõ embedded representation là snapshot hoặc projection nào, và link trỏ đến canonical resource nào. Tránh khiến client không biết dữ liệu nào là nguồn sự thật khi hai representation khác thời điểm.
+When providing both, clearly define what snapshot or projection the embedded representation represents and which canonical resource the link points to. Avoid leaving clients unsure which data is the source of truth when the two representations differ in timestamp.
 
-## Tên relation trong _embedded
+## Relation Names in _embedded
 
-Tên relation trong `_embedded` là một phần hợp đồng HAL. Spring HATEOAS có thể suy ra tên từ kiểu representation hoặc dùng `@Relation` để cấu hình tên item và collection:
+Relation names in `_embedded` are part of the HAL contract. Spring HATEOAS can infer names from the representation type or use `@Relation` to configure item and collection names:
 
 ```java
 @Relation(itemRelation = "order", collectionRelation = "orders")
@@ -247,15 +247,15 @@ public record OrderView(UUID id, String status) {
 }
 ```
 
-Với cấu hình này, collection relation là `orders`. Tên item relation là `order` và có thể được dùng bởi các cơ chế HAL cần biểu diễn một item theo relation tương ứng. Hãy kiểm tra JSON được serialize thực tế vì tên relation phụ thuộc model type và cấu hình relation provider.
+With this configuration, the collection relation is `orders`. The item relation is `order` and can be used by HAL mechanisms that need to represent a single item under the corresponding relation. Inspect the actual serialized JSON because relation names depend on the model type and relation provider configuration.
 
-Không nên để client phụ thuộc vào tên class Java như `orderViewList` nếu đó chỉ là tên mặc định do framework suy ra. Đổi tên class nội bộ không nên vô tình làm thay đổi key `_embedded` mà client đang sử dụng.
+Do not let clients depend on Java class-derived names like `orderViewList` if those are only framework-inferred defaults. Renaming an internal class should not accidentally change the `_embedded` key clients rely on.
 
-## Embedded và top-level link trong phân trang
+## Embedded Resources and Top-Level Links in Pagination
 
-Khi collection được phân trang, top-level links thường chứa `self`, `first`, `prev`, `next`, `last`. `_embedded` chứa các item trong trang hiện tại. Link điều hướng trang thuộc collection, không thuộc từng item.
+When a collection is paginated, top-level links typically include `self`, `first`, `prev`, `next`, and `last`. `_embedded` contains the items on the current page. Page navigation links belong to the collection, not to individual items.
 
-Spring Data HATEOAS có thể chuyển `Page<T>` thành `PagedModel` bằng `PagedResourcesAssembler`:
+Spring Data HATEOAS can convert a `Page<T>` into a `PagedModel` using `PagedResourcesAssembler`:
 
 ```java
 @GetMapping
@@ -265,13 +265,13 @@ PagedModel<EntityModel<OrderView>> all(Pageable pageable) {
 }
 ```
 
-Ví dụ giả định controller được tiêm `PagedResourcesAssembler<Order>` và `assembler` có kiểu `RepresentationModelAssembler<Order, EntityModel<OrderView>>`. Paged assembler tạo metadata trang và top-level links điều hướng; item assembler tạo representation và link riêng cho từng đơn hàng.
+The example assumes `PagedResourcesAssembler<Order>` is injected into the controller and `assembler` has type `RepresentationModelAssembler<Order, EntityModel<OrderView>>`. The paged assembler generates page metadata and top-level navigation links; the item assembler creates the representation and individual links for each order.
 
-Không nên đặt link `next` vào từng embedded item. Link đó đại diện cho trang tiếp theo của collection. Client nên theo `next.href` thay vì tự tăng tham số `page` hoặc tự ghép URL.
+Do not place the `next` link inside each embedded item. That link represents the next page of the collection. Clients should follow `next.href` instead of manually incrementing a `page` parameter or assembling URLs themselves.
 
-## Kiểm thử embedded resources và top-level links
+## Testing Embedded Resources and Top-Level Links
 
-Kiểm thử nên xác nhận cấu trúc response HAL ở cả hai cấp. Với MockMvc:
+Tests should verify the HAL response structure at both levels. With MockMvc:
 
 ```java
 mockMvc.perform(get("/api/orders")
@@ -286,9 +286,9 @@ mockMvc.perform(get("/api/orders")
     .andExpect(jsonPath("$._embedded.orders[0]._links.customer.href").exists());
 ```
 
-Test này xác nhận top-level links và item links nằm đúng vị trí. `orders` là tên embedded relation được cấu hình bằng `@Relation` trong ví dụ.
+This test verifies that top-level links and item links are in their proper places. `orders` is the embedded relation name configured with `@Relation` in the example.
 
-Với collection rỗng, HAL có thể bỏ `_embedded` vì không có phần tử. Do đó, nên kiểm tra top-level link độc lập:
+For empty collections, HAL may omit `_embedded` because there are no elements. Therefore, check top-level links independently:
 
 ```java
 mockMvc.perform(get("/api/orders")
@@ -297,43 +297,43 @@ mockMvc.perform(get("/api/orders")
     .andExpect(jsonPath("$._links.self.href").exists());
 ```
 
-Các trường hợp nên có test riêng:
+Cases that should have dedicated tests:
 
-- Collection có nhiều item và mỗi item có link `self` đúng.
-- Top-level `self` trỏ đến collection, không trỏ đến item đầu tiên.
-- Filter/sort/page hiện tại được giữ trong top-level self link.
-- Embedded relation giữ đúng tên đã công bố.
-- Link đến resource liên quan xuất hiện khi quan hệ có thể truy cập.
-- Dữ liệu nhúng không chứa field nhạy cảm hoặc field ngoài projection.
-- Collection rỗng vẫn trả link cấp collection theo hợp đồng.
-- Link phân trang nằm ở top-level `_links`, không nằm trong item.
+- A collection with multiple items where each item has the correct `self` link.
+- Top-level `self` pointing to the collection, not the first item.
+- Current filter/sort/page preserved in the top-level self link.
+- Embedded relation keeping its published name.
+- Link to related resources appearing when the relationship is accessible.
+- Embedded data containing no sensitive fields or fields outside the projection.
+- Empty collections still returning collection-level links per contract.
+- Pagination links residing in top-level `_links`, not inside items.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nhầm top-level `_links` với link trong embedded item | Client tìm link ở sai cấp và không điều hướng được. | Xác định resource mà mỗi link mô tả và đặt link đúng cấp. |
-| Trả `CollectionModel<DTO>` nhưng kỳ vọng item có `_links` | Embedded item chỉ có dữ liệu, không có link riêng. | Dùng `CollectionModel<EntityModel<DTO>>` hoặc custom model nếu cần item links. |
-| Dùng top-level link cho từng item | Không biết link nào thuộc đơn hàng nào. | Đặt item link bên trong representation của item. |
-| Nhúng quá nhiều dữ liệu | Payload lớn, chậm và khó cache. | Chỉ nhúng projection nhỏ mà client thường cần; phần còn lại cung cấp link. |
-| Không giữ relation `_embedded` ổn định | Đổi tên class có thể làm client không tìm thấy collection. | Cấu hình `@Relation` và kiểm thử JSON HAL. |
-| Bỏ filter khỏi top-level self link | Client theo link nhận một collection khác. | Giữ query parameter ảnh hưởng đến kết quả. |
-| Cho rằng embedded data luôn mới nhất | Client có thể dùng snapshot cũ. | Mô tả rõ snapshot và cung cấp self link đến canonical resource khi cần. |
-| Nhúng dữ liệu vượt quyền | Response làm lộ thông tin của resource liên quan. | Áp dụng authorization và projection ở server trước khi embed. |
-| Đặt link phân trang bên trong item | Client hiểu sai phạm vi điều hướng. | Đặt `next`, `prev`, `first`, `last` ở top-level collection links. |
+| Confusing top-level `_links` with links inside embedded items | Clients look for links at the wrong level and fail to navigate. | Identify which resource each link describes and place it at the right level. |
+| Returning `CollectionModel<DTO>` and expecting items to have `_links` | Embedded items contain data only, with no item links. | Use `CollectionModel<EntityModel<DTO>>` or a custom model if item links are needed. |
+| Placing per-item links at the top level | Impossible to tell which link belongs to which order. | Place item links inside each item's representation. |
+| Embedding too much data | Large, slow payloads that are hard to cache. | Embed only a small projection clients frequently need; provide links for the rest. |
+| Failing to keep `_embedded` relations stable | Class renames can prevent clients from finding the collection. | Configure `@Relation` and test HAL JSON output. |
+| Dropping filters from the top-level self link | Clients following the link receive a different collection. | Preserve query parameters that affect the result. |
+| Assuming embedded data is always fresh | Clients may use stale snapshots. | Clearly document snapshots and provide a self link to the canonical resource when needed. |
+| Embedding data beyond user permissions | Response leaks information from related resources. | Enforce authorization and projections on the server before embedding. |
+| Placing pagination links inside items | Clients misinterpret navigation scope. | Place `next`, `prev`, `first`, and `last` in top-level collection links. |
 
-## Ghi nhớ
+## Key Takeaways
 
-- HAL dùng `_embedded` để chứa representation của resource liên quan và `_links` để công bố các quan hệ điều hướng.
-- Top-level `_links` mô tả collection hiện tại; `_links` bên trong embedded item mô tả item đó.
-- Dùng `CollectionModel<EntityModel<T>>` khi collection cần item link riêng; dùng `CollectionModel<T>` khi chỉ cần dữ liệu item.
-- `@Relation(itemRelation, collectionRelation)` giúp ổn định tên relation khi embed.
-- Embedded resource giảm request tiếp theo nhưng tăng payload và có thể là snapshot; link-only resource cho phép client tải representation độc lập.
-- Có thể vừa embed vừa cung cấp link đến canonical resource nếu hợp đồng xác định rõ ý nghĩa của hai dạng dữ liệu.
-- Link phân trang như `next` và `prev` thuộc top-level collection.
-- Kiểm thử JSON HAL ở cả cấp collection và item, bao gồm collection rỗng, relation name, query context và quyền truy cập.
+- HAL uses `_embedded` to hold representations of related resources and `_links` to expose navigation relationships.
+- Top-level `_links` describes the current collection; `_links` inside an embedded item describes that item.
+- Use `CollectionModel<EntityModel<T>>` when a collection needs per-item links; use `CollectionModel<T>` when only item data is needed.
+- `@Relation(itemRelation, collectionRelation)` helps stabilize relation names when embedding.
+- Embedded resources reduce follow-up requests at the cost of larger payloads and snapshot semantics; link-only resources allow clients to load representations independently.
+- You can both embed and link to the canonical resource if the contract clearly defines the semantics of both representations.
+- Pagination links such as `next` and `prev` belong to the top-level collection.
+- Test HAL JSON at both collection and item levels, including empty collections, relation names, query context, and access permissions.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation – HAL](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal)
 - [Spring HATEOAS API – CollectionModel](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/CollectionModel.html)

@@ -1,74 +1,74 @@
-# Liên kết điều hướng, URI hiện tại và tham số phân trang
+# Navigation Links, Current URI, and Pagination Parameters
 
-Một phản hồi phân trang hữu ích không chỉ cho biết có bao nhiêu phần tử. Nó còn có thể cung cấp liên kết để client lấy trang trước, trang sau hoặc quay về trang đầu. Liên kết chỉ đúng khi vẫn trỏ đến cùng tài nguyên, cùng bộ lọc và cùng thứ tự, đồng thời dùng đúng quy ước tham số mà server hiểu.
+A useful paginated response does more than state how many elements exist. It can also provide links for the client to fetch the previous page, the next page, or return to the first page. Links are only right when they still point to the same resource, the same filters, and the same ordering, while using the exact parameter convention the server understands.
 
-Bài học thuộc chương **Biểu diễn kết quả web** của module **SPRING_DATA_COMMONS**. Trọng tâm là cách hạ tầng web của Spring Data phối hợp với Spring HATEOAS để tạo liên kết từ kết quả repository và URI của request, đồng thời giữ ranh giới với khả năng thực thi của từng store.
+This lesson belongs to the **Web Result Representation** chapter of the **SPRING_DATA_COMMONS** module. The focus is on how Spring Data's web infrastructure collaborates with Spring HATEOAS to generate links from repository results and request URIs, while maintaining the boundary with individual store execution capabilities.
 
-## 1. Liên kết điều hướng là một phần của hợp đồng truy vấn
+## 1. Navigation Links Are Part of the Query Contract
 
-Giả sử client gọi:
+Suppose a client calls:
 
 ```http
 GET /api/orders?status=PAID&page=1&size=20&sort=id,asc
 ```
 
-Theo quy ước đánh số từ 0, client đang đọc trang thứ hai của các đơn hàng đã thanh toán. Nếu có tổng 55 đơn hàng phù hợp, các đích điều hướng có thể là:
+Under zero-based numbering, the client is reading the second page of paid orders. If there are 55 matching orders in total, the navigation targets may be:
 
-| Relation | Ý nghĩa | Chỉ số trang trong ví dụ |
+| Relation | Meaning | Page index in example |
 | --- | --- | --- |
-| `self` | Trang đang được biểu diễn | 1 |
-| `prev` | Trang trước | 0 |
-| `next` | Trang kế tiếp | 2 |
-| `first` | Trang đầu | 0 |
-| `last` | Trang cuối theo tổng hiện có | 2 |
+| `self` | The page currently being represented | 1 |
+| `prev` | Previous page | 0 |
+| `next` | Next page | 2 |
+| `first` | First page | 0 |
+| `last` | Last page based on current total | 2 |
 
-Mỗi liên kết vẫn phải giữ `status=PAID`, `size=20` và thứ tự `id,asc`. Một link `next` bỏ mất status sẽ dẫn tới một tập kết quả khác, dù số trang có vẻ đúng.
+Every link must still preserve `status=PAID`, `size=20`, and the ordering `id,asc`. A `next` link that drops `status` leads to a different result set, even if the page number looks right.
 
-Vì vậy có thể xem một liên kết trang là:
+Therefore, a page link can be viewed as:
 
 ```text
-URI của tập kết quả
-    + điều kiện lọc
-    + thứ tự sắp xếp
-    + kích thước trang
-    + vị trí trang đích
+Result set URI
+    + filter criteria
+    + sort order
+    + page size
+    + target page position
 ```
 
-Không phải mọi relation đều xuất hiện trong mọi phản hồi. Ở trang đầu không có trang trước; ở trang cuối không có trang tiếp theo. Client nên quan sát relation được cung cấp thay vì mặc định bộ link luôn đủ năm phần tử.
+Not every relation appears in every response. On the first page, there is no previous page; on the last page, there is no next page. Clients should inspect the provided relations rather than assuming all five links are always present.
 
-## 2. Thành phần nào tạo liên kết?
+## 2. Which Component Builds the Links?
 
-Spring Data Commons có `PagedResourcesAssembler<T>` để chuyển `Page<T>` thành một mô hình phân trang của **Spring HATEOAS** và bổ sung liên kết điều hướng.
+Spring Data Commons provides `PagedResourcesAssembler<T>` to convert a `Page<T>` into a **Spring HATEOAS** pagination model and append navigation links.
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Kiểu | Vai trò trong bài |
+| Type | Role in this lesson |
 | --- | --- |
-| `org.springframework.data.domain.Page` | Kết quả phân trang và thông tin về các trang |
-| `org.springframework.data.web.PagedResourcesAssembler` | Dùng trang, resolver và URI để tạo mô hình có link |
-| `org.springframework.hateoas.PagedModel` | Mô hình phản hồi có thể mang metadata và các link |
-| `org.springframework.data.web.PagedModel` | Biểu diễn trang đơn giản của Commons, không tự tạo link điều hướng |
+| `org.springframework.data.domain.Page` | Paginated result and information about pages |
+| `org.springframework.data.web.PagedResourcesAssembler` | Uses page, resolver, and URI to build a linked model |
+| `org.springframework.hateoas.PagedModel` | Response model capable of carrying metadata and links |
+| `org.springframework.data.web.PagedModel` | Commons' simple page representation; does not generate navigation links |
 
-Tên assembler nằm trong package Spring Data, nhưng kiểu `PagedModel` dùng cho liên kết ở đây thuộc package HATEOAS. Không thay import bằng lớp Commons rồi kỳ vọng cùng API.
+The assembler class resides in a Spring Data package, yet the `PagedModel` type used for links here belongs to the HATEOAS package. Do not swap the import to the Commons class and expect the same API.
 
-Các cách chuyển đổi và constructor của assembler được mô tả trong [PagedResourcesAssembler API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/PagedResourcesAssembler.html).
+Assembler conversion methods and constructors are described in [PagedResourcesAssembler API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/PagedResourcesAssembler.html).
 
-Luồng xử lý:
+Processing flow:
 
 ```text
-Request HTTP
-    -> Resolver tạo Pageable
-    -> Service/repository tạo Page
-    -> Assembler đọc trạng thái trang
-    -> Assembler chọn URI nền và điền tham số trang đích
-    -> Mô hình HATEOAS được serialize
+HTTP Request
+    -> Resolver creates Pageable
+    -> Service/repository creates Page
+    -> Assembler reads page state
+    -> Assembler picks base URI and fills target page parameters
+    -> HATEOAS model is serialized
 ```
 
-Assembler không tạo dữ liệu truy vấn. Một store phải hỗ trợ kiểu truy vấn tương ứng, hoặc ứng dụng phải cung cấp một kết quả phân trang hợp lệ trước đó.
+The assembler does not generate query data. A store must support the corresponding query type, or the application must provide a valid paginated result beforehand.
 
-## 3. Ví dụ controller dùng URI của request hiện tại
+## 3. Controller Example Using the Current Request URI
 
-Ví dụ giả định Java 17 trở lên, Spring MVC, Spring Data Web Support và Spring HATEOAS đã được cấu hình cho HAL. `OrderQueries` được ứng dụng cài đặt bằng cơ chế truy vấn của store phù hợp.
+The example assumes Java 17 or later, Spring MVC, Spring Data Web Support, and Spring HATEOAS configured for HAL. `OrderQueries` is implemented by the application using the appropriate store query mechanism.
 
 ```java
 import org.springframework.data.domain.Page;
@@ -120,16 +120,16 @@ record OrderView(Long id, String status) {
 }
 ```
 
-`OrderQueries` là cổng truy vấn, không tự được Spring tạo implementation chỉ nhờ tên phương thức. Implementation phải áp dụng status, phạm vi dữ liệu và các chính sách truy vấn phù hợp. Controller minh họa này cũng chưa triển khai chính sách kiểm tra sort.
+`OrderQueries` is a query port; Spring does not automatically generate an implementation from method names alone. The implementation must enforce `status`, data scope, and appropriate query policies. This illustrative controller also does not implement a sort validation policy.
 
-Với request:
+With the request:
 
 ```http
 GET https://api.example.com/api/orders?status=PAID&page=1&size=20&sort=id,asc
 Accept: application/hal+json
 ```
 
-và tổng 55 phần tử, **trích phần link và metadata** có thể là:
+and 55 total elements, the **links and metadata excerpt** might look like:
 
 ```json
 {
@@ -159,13 +159,13 @@ và tổng 55 phần tử, **trích phần link và metadata** có thể là:
 }
 ```
 
-Phần nội dung các đơn hàng không được trình bày trong trích đoạn này. Thứ tự property hoặc cách encode những ký tự tương đương trong URL có thể khác; cần so sánh ý nghĩa URI thay vì so từng ký tự một cách máy móc.
+The order items section is omitted in this excerpt. Property order or equivalent percent-encoding in URLs may vary; compare URI semantics rather than mechanically matching character-by-character.
 
-Việc truyền assembler vào handler và phối hợp với resolver là một phần của [tích hợp hypermedia trong Spring Data Web Support](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions-web.html). Chỉ khai báo media type trên mapping chưa thay thế việc cấu hình hạ tầng HAL của ứng dụng.
+Passing the assembler into a handler and coordinating with resolvers is part of [hypermedia integration in Spring Data Web Support](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions-web.html). Merely declaring a media type on a mapping does not replace configuring HAL infrastructure in the application.
 
-## 4. URI hiện tại bao gồm những gì?
+## 4. What Does the Current URI Include?
 
-Một URI công khai có thể gồm:
+A public URI may consist of:
 
 ```text
 https://api.example.com/shop/api/orders?status=PAID&page=1&size=20
@@ -173,73 +173,73 @@ https://api.example.com/shop/api/orders?status=PAID&page=1&size=20
 scheme      host             path                 query
 ```
 
-Path có thể bao gồm context path, servlet mapping hoặc tiền tố do hệ thống triển khai quy định. Không nên giả định mọi ứng dụng đều chạy tại root `/`.
+The path may include a context path, servlet mapping, or prefix defined by deployment infrastructure. Do not assume every application runs at root `/`.
 
-Khi không có URI nền được chỉ định riêng, assembler có thể sử dụng URI của request hiện tại. Ở mức Spring MVC, hai factory method dễ bị nhầm là:
+When no explicit base URI is specified, the assembler can use the current request's URI. At the Spring MVC level, two factory methods are easily confused:
 
-| Factory method | Có query hiện tại? |
+| Factory method | Includes current query? |
 | --- | --- |
-| `ServletUriComponentsBuilder.fromCurrentRequest()` | Có |
-| `ServletUriComponentsBuilder.fromCurrentRequestUri()` | Không |
+| `ServletUriComponentsBuilder.fromCurrentRequest()` | Yes |
+| `ServletUriComponentsBuilder.fromCurrentRequestUri()` | No |
 
-Sự khác nhau này được nêu trong [ServletUriComponentsBuilder API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/servlet/support/ServletUriComponentsBuilder.html).
+This difference is documented in [ServletUriComponentsBuilder API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/servlet/support/ServletUriComponentsBuilder.html).
 
-Nếu tự dựng URI từ phương án không có query rồi chỉ thêm page và size, ứng dụng có thể vô tình bỏ mất `status`, từ khóa tìm kiếm hoặc một bộ lọc khác.
+If you build a URI manually from the query-less option and only append `page` and `size`, the application can accidentally drop `status`, search keywords, or other filters.
 
-### 4.1. Cùng đường dẫn chưa chắc cùng tập dữ liệu
+### 4.1. Same Path Does Not Mean Same Dataset
 
-Hai URI sau cùng path nhưng khác truy vấn:
+These two URIs share the same path but represent different queries:
 
 ```http
 /api/orders?status=PAID&page=0&size=20
 /api/orders?status=CANCELLED&page=0&size=20
 ```
 
-Link điều hướng phải tiếp tục truy vấn tập đang được biểu diễn. Không chỉ lấy path rồi tăng một con số.
+Navigation links must continue querying the dataset currently being represented. Do not merely take the path and increment a number.
 
-### 4.2. Không phải mọi trạng thái tìm kiếm đều có sẵn trong URI
+### 4.2. Not Every Search State Exists in the URI
 
-Điều kiện nằm trong request body hoặc trạng thái tạm trong frontend không tự xuất hiện trong URI hiện tại.
+Criteria placed in a request body or temporary frontend state do not automatically appear in the current URI.
 
-Nếu kết quả được tạo từ một payload tìm kiếm phức tạp, cần thiết kế cách tiếp tục truy vấn: đưa các điều kiện được hỗ trợ vào query, tạo một tài nguyên tìm kiếm có định danh, hoặc cung cấp cơ chế khác theo hợp đồng API. Một link GET không tự gửi lại body của request trước đó.
+If results are produced from a complex search payload, design how to continue querying: put supported criteria into query parameters, create an identifiable search resource, or provide another mechanism per the API contract. A GET link will not automatically resend the previous request's body.
 
-Giá trị mặc định hoặc bộ lọc đã chuẩn hóa ở server cũng cần được xét. Nếu URI không ghi status và controller luôn mặc định PAID, điều hướng tiếp tục có thể vẫn dùng cùng mặc định. Nếu muốn link mô tả tường minh trạng thái đã xử lý, ứng dụng phải đưa giá trị đó vào URI nền phù hợp.
+Server-side default values or normalized filters must also be considered. If the URI omits `status` and the controller always defaults to `PAID`, subsequent navigation may rely on the same default. If you want links to explicitly state the resolved status, the application must place that value into the appropriate base URI.
 
-## 5. Giữ bộ lọc, sort và encode đúng
+## 5. Preserving Filters, Sorting, and Proper Encoding
 
-### 5.1. Chỉ thay vị trí trang cần điều hướng
+### 5.1. Replace Only the Target Page Position
 
-Với request:
+With the request:
 
 ```http
 GET /api/orders?status=PAID&page=1&size=20&sort=createdAt,desc&sort=id,asc
 ```
 
-Link next phải giữ cả hai khóa sort. Nếu chỉ còn `sort=id,asc`, thứ tự của tập kết quả đã thay đổi.
+The `next` link must retain both sort keys. If only `sort=id,asc` remains, the result set's ordering has changed.
 
-Với một tham số phân trang đơn trị, cần **thay** giá trị cũ thay vì nối thêm:
+For a single-valued pagination parameter, **replace** the old value instead of appending:
 
 ```text
-Đúng về ý định:
+Correct intent:
 ?page=2&size=20
 
-Dễ gây xử lý không nhất quán:
+Prone to inconsistent handling:
 ?page=1&page=2&size=20
 ```
 
-Bộ dựng URI phân trang của Spring sử dụng resolver để điền vị trí và kích thước phù hợp. Khi tự tùy chỉnh link, vẫn phải giữ nguyên nguyên tắc tránh tham số page/size bị lặp ngoài ý muốn.
+Spring's pagination URI builder uses the resolver to populate the right position and size. When customizing links manually, uphold the same rule to avoid unintended duplicate `page`/`size` parameters.
 
-### 5.2. Tham số lặp có thể có ý nghĩa hợp lệ
+### 5.2. Repeated Parameters Can Be Valid and Meaningful
 
-`sort` có thể lặp để mô tả nhiều thứ tự ưu tiên. Các bộ lọc như `tag` cũng có thể được thiết kế là đa trị.
+`sort` can repeat to express multiple priority orders. Filters such as `tag` may also be designed as multi-valued.
 
-Không gom toàn bộ query vào một `Map<String, String>` rồi dựng lại nếu hợp đồng có tham số đa trị, vì một giá trị có thể ghi đè giá trị khác. Cấu trúc URI cần giữ đúng tập giá trị của từng tham số.
+Do not collapse the entire query into a `Map<String, String>` and rebuild it if the contract has multi-valued parameters, because one value will overwrite another. The URI structure must preserve each parameter's full set of values.
 
-### 5.3. Không nối chuỗi tùy ý để encode giá trị
+### 5.3. Do Not Concatenate Strings Arbitrarily to Encode Values
 
-Giả sử từ khóa là `A+B & C`. Nếu ghép thẳng vào `?q=`, dấu cộng và dấu `&` có thể bị hiểu sai khi request tiếp theo được phân tích.
+Suppose the keyword is `A+B & C`. If concatenated directly onto `?q=`, the plus sign and `&` can be misinterpreted when the next request is parsed.
 
-Ví dụ tạo URI từ một giá trị thô bằng template:
+Example building a URI from a raw value via template:
 
 ```java
 import java.net.URI;
@@ -256,56 +256,56 @@ URI uri = UriComponentsBuilder
         .toUri();
 ```
 
-Đoạn này chỉ minh họa encode một URI dùng tên tham số mặc định; nó không thay thế resolver trong mọi cấu hình phân trang.
+This snippet only illustrates encoding a URI with default parameter names; it does not replace resolvers across all pagination configurations.
 
-Spring giải thích việc encode template và biến URI trong [hướng dẫn dựng URI](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-uri-building.html). Khi thao tác trên URI đã encode, cần tránh encode lại toàn bộ chuỗi như thể đó vẫn là giá trị thô, khiến một dấu phần trăm bị biến đổi thêm.
+Spring explains template and URI variable encoding in the [URI building guide](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-uri-building.html). When manipulating an already-encoded URI, avoid re-encoding the entire string as if it were still raw values, which double-encodes percent signs.
 
-## 6. Resolver đọc request và resolver tạo link phải đồng bộ
+## 6. Request-Reading Resolver and Link-Building Resolver Must Stay in Sync
 
-### 6.1. Tên tham số không phải lúc nào cũng là page, size, sort
+### 6.1. Parameter Names Are Not Always page, size, sort
 
-Ứng dụng có thể chọn hợp đồng:
+An application might choose the contract:
 
 ```http
 GET /api/orders?p=1&limit=20&order=createdAt,desc&order=id,asc
 ```
 
-Nếu server đọc `p` nhưng link lại sinh `page`, client đi theo next có thể quay lại trang mặc định. Link hợp lệ về cú pháp nhưng sai hành vi.
+If the server reads `p` while links generate `page`, clients following `next` can fall back to the default page. The link is syntactically valid yet functionally broken.
 
-`HateoasPageableHandlerMethodArgumentResolver` vừa giải quyết thông tin trang vừa có khả năng bổ sung tham số vào URI. Xem [API của resolver hỗ trợ HATEOAS](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/HateoasPageableHandlerMethodArgumentResolver.html).
+`HateoasPageableHandlerMethodArgumentResolver` both resolves page info and appends parameters to URIs. See [HATEOAS-aware resolver API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/HateoasPageableHandlerMethodArgumentResolver.html).
 
-Tên tham số sort thuộc phần cấu hình resolver sort phối hợp. Đổi tên tham số page và size không phải một lệnh đổi đồng thời mọi quy ước của sort.
+The sort parameter name belongs to the paired sort resolver's configuration. Renaming `page` and `size` parameters does not simultaneously rename `sort` conventions.
 
-### 6.2. Quy ước bắt đầu từ 1 phải được chuyển đổi nhất quán
+### 6.2. 1-Based Conventions Must Convert Consistently
 
-Khi HTTP được cấu hình bắt đầu từ 1:
+When HTTP is configured to start at 1:
 
 ```text
-Request page=1  -> Page nội bộ có số trang 0
-Request page=2  -> Page nội bộ có số trang 1
+Request page=1  -> Internal Page has page number 0
+Request page=2  -> Internal Page has page number 1
 ```
 
-Khi tạo link, resolver cần thực hiện chuyển đổi ngược đúng một lần. Không tự cộng 1 trong controller rồi để resolver cộng thêm lần nữa.
+When building links, the resolver must perform the reverse conversion exactly once. Do not add 1 manually in the controller and let the resolver add 1 a second time.
 
-Implementation assembler được dẫn trong bài cũng căn chỉnh number của metadata HATEOAS theo cấu hình one-indexed của resolver. Vì vậy không suy ra hành vi của mô hình HATEOAS từ lớp `org.springframework.data.web.PagedModel` đơn giản, vốn đọc number trực tiếp từ trang nguồn.
+The assembler implementation cited in this lesson also aligns HATEOAS metadata `number` with the resolver's one-indexed setting. Therefore, do not infer HATEOAS model behavior from the simple `org.springframework.data.web.PagedModel` class, which reads `number` directly from the source page.
 
-Cơ chế điền tham số trang và điều chỉnh chỉ số được thể hiện trong [mã nguồn HateoasPageableHandlerMethodArgumentResolver](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/web/HateoasPageableHandlerMethodArgumentResolver.java).
+The mechanism for populating page parameters and adjusting indices is shown in [HateoasPageableHandlerMethodArgumentResolver source code](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/web/HateoasPageableHandlerMethodArgumentResolver.java).
 
-### 6.3. Link nên phản ánh kết quả phân trang thực sự được áp dụng
+### 6.3. Links Should Reflect the Actually Applied Pagination Result
 
-Client có thể yêu cầu size vượt mức và server chuẩn hóa về một kích thước nhỏ hơn. Với luồng assembler mặc định, thông tin `Pageable` của kết quả được dùng khi tạo link.
+A client may request an oversized `size` and the server normalizes it down to a smaller size. With the default assembler flow, the result's `Pageable` info is used when generating links.
 
-Không tự sao chép lại size thô chưa được áp dụng vào mọi link. Tương tự, nếu service đã điều chỉnh trang hoặc thứ tự theo một chính sách công bố rõ ràng, metadata và link cần mô tả đúng kết quả đó.
+Do not copy an unapplied raw size back into every link. Similarly, if the service adjusted page or sort order per a clearly published policy, metadata and links must describe that actual result.
 
-Assembler không xác định thay ứng dụng khi nào phải trả 400 cho request không hợp lệ. Binding, kiểm tra hợp đồng và biểu diễn kết quả vẫn là các trách nhiệm khác nhau.
+The assembler does not decide for the application when to return 400 for invalid requests. Binding, contract validation, and result representation remain distinct responsibilities.
 
-## 7. Chỉ định URI nền hoặc self link riêng
+## 7. Specifying a Custom Base URI or Self Link
 
-### 7.1. URI nền cố định phải giữ đủ điều kiện truy vấn
+### 7.1. Fixed Base URIs Must Retain All Query Criteria
 
-Một trường hợp cần URI nền riêng là API công khai dùng đường dẫn khác URI mà backend nhận được. Constructor của assembler có thể nhận một `UriComponents` làm URI nền.
+One scenario requiring a custom base URI is when the public API path differs from the URI the backend receives. The assembler constructor can accept a `UriComponents` as the base URI.
 
-Ví dụ helper sau áp dụng cho **một tập phân trang không qualifier**, với URI collection công khai lấy từ cấu hình tin cậy:
+The following helper example applies to **a single unqualified paginated set**, with the public collection URI taken from trusted configuration:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -316,7 +316,7 @@ import org.springframework.hateoas.PagedModel;
 import org.springframework.web.util.UriComponents;
 import org.springframework.web.util.UriComponentsBuilder;
 
-// Đặt phương thức trong một lớp tiện ích hoặc thành phần của ứng dụng.
+// Place method in a utility class or application component.
 static PagedModel<EntityModel<OrderView>> publicPage(
         Page<OrderView> page,
         String status,
@@ -338,13 +338,13 @@ static PagedModel<EntityModel<OrderView>> publicPage(
 }
 ```
 
-Giả định `publicCollectionUri` là URI collection không kèm query và `status` đã được ứng dụng xử lý hợp lệ. Nếu truy vấn còn có từ khóa, khoảng thời gian hoặc những bộ lọc khác, helper cũng phải đưa chúng vào URI nền. Các tham số phân trang được resolver bổ sung từ trang kết quả.
+Assume `publicCollectionUri` is a query-less collection URI and `status` has already been validly handled by the application. If the query also has keywords, date ranges, or other filters, the helper must include them in the base URI as well. Pagination parameters are appended by the resolver from the result page.
 
-Điểm quan trọng là truyền resolver có cấu hình phù hợp. Tự tạo assembler với resolver mặc định trong khi handler dùng quy ước khác sẽ làm mất tính nhất quán.
+The key point is passing a properly configured resolver. Instantiating an assembler with a default resolver while the handler uses different conventions breaks consistency.
 
-### 7.2. Overload nhận Link coi link đó là self được cung cấp
+### 7.2. The Overload Accepting Link Treats It as the Provided Self
 
-Một lựa chọn khác:
+Another option:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -353,15 +353,15 @@ Link selfLink = Link.of(publicSelfHref).withSelfRel();
 return assembler.toModel(page, selfLink);
 ```
 
-Đoạn này giả định `publicSelfHref` đã được ứng dụng dựng thành link self đúng cho kết quả hiện tại.
+This snippet assumes `publicSelfHref` has already been built by the application as an accurate `self` link for the current result.
 
-Cần phân biệt link self hoàn chỉnh với một URI collection chưa có vị trí trang. Trong implementation hiện tại được dẫn, overload này giữ self link do ứng dụng cung cấp và dùng href đó làm nền tạo các link điều hướng. Không dựa vào overload để tự sửa một self link đang mô tả sai trang hoặc thiếu bộ lọc.
+Distinguish a complete `self` link from a collection URI lacking a page position. In the cited current implementation, this overload preserves the application-provided `self` link and uses its `href` as the base for building navigation links. Do not rely on the overload to automatically fix a `self` link pointing to the wrong page or missing filters.
 
-Nếu muốn assembler tự điền cả self theo resolver, cách dùng URI nền với `toModel(page)` có ý nghĩa khác với truyền self link tường minh. Cách chọn URI và bổ sung từng relation được thể hiện trong [mã nguồn PagedResourcesAssembler](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/web/PagedResourcesAssembler.java).
+If you want the assembler to fill in `self` too via the resolver, using a base URI with `toModel(page)` has different semantics from passing an explicit `self` link. How URIs are chosen and each relation is added is shown in [PagedResourcesAssembler source code](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/web/PagedResourcesAssembler.java).
 
-## 8. Nhiều Pageable cần đúng ngữ cảnh qualifier
+## 8. Multiple Pageables Need the Right Qualifier Context
 
-Một dashboard có thể có hai danh sách độc lập. Chữ ký minh họa:
+A dashboard may contain two independent lists. Illustrative signature:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -374,88 +374,88 @@ void dashboard(
         @Qualifier("customers")
         PagedResourcesAssembler<CustomerView> customersAssembler) {
 
-    // Tạo riêng mô hình từ Page của từng tập dữ liệu.
+    // Build a separate model from the Page of each dataset.
 }
 ```
 
-`CustomerView` ở đây biểu thị DTO của danh sách khách hàng. Đoạn mã minh họa tham số; một handler thực tế cần mapping, truy vấn và kiểu phản hồi phù hợp.
+Here `CustomerView` represents the DTO of the customer list. The snippet illustrates parameters; an actual handler needs proper mappings, queries, and return type.
 
-Với quy ước qualifier mặc định, URI có thể chứa:
+With default qualifier conventions, the URI may look like:
 
 ```http
 GET /api/dashboard?orders_page=1&orders_size=20&customers_page=0&customers_size=5
 ```
 
-Khi điều hướng danh sách orders, link phải cập nhật `orders_page` và giữ ngữ cảnh của danh sách customers theo hợp đồng dashboard.
+When navigating the orders list, links must update `orders_page` and preserve the customers list's context per the dashboard contract.
 
-Assembler cần gắn với tham số `Pageable` tương ứng để biết tên tham số có qualifier. Cơ chế tìm tham số cùng qualifier được thể hiện trong [PageableMethodParameterUtils](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/web/PageableMethodParameterUtils.java).
+The assembler must be paired with the corresponding `Pageable` parameter to know the qualified parameter names. The mechanism for matching parameters by qualifier is shown in [PageableMethodParameterUtils](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/web/PageableMethodParameterUtils.java).
 
-Đây là lý do không nên thay một assembler do hạ tầng giải quyết tham số bằng một instance tự tạo thiếu ngữ cảnh rồi mặc định các tên `orders_page`, `orders_size` vẫn được giữ đúng.
+That is why you should not replace an infrastructure-resolved assembler with a manually instantiated one lacking context and assume `orders_page` and `orders_size` will still be preserved correctly.
 
-## 9. URI hiện tại sau reverse proxy
+## 9. Current URI Behind a Reverse Proxy
 
-Giả sử client gọi:
+Suppose the client calls:
 
 ```text
 https://api.example.com/shop/api/orders
 ```
 
-nhưng backend nhận request qua địa chỉ nội bộ:
+while the backend receives the request at an internal address:
 
 ```text
 http://order-service:8080/api/orders
 ```
 
-Nếu tạo link từ thông tin nội bộ chưa được hiệu chỉnh, phản hồi có thể chứa sai scheme, hostname, port hoặc thiếu tiền tố `/shop`. Client đi theo link có thể không truy cập được API công khai.
+If links are generated from uncorrected internal details, the response may contain the wrong scheme, hostname, port, or lack the `/shop` prefix. Clients following those links may be unable to reach the public API.
 
-Spring có cơ chế xử lý thông tin forwarded qua filter hoặc hạ tầng server tương ứng. Các thành phần dựng URI dựa trên request cần nhìn thấy đúng thông tin sau bước xử lý đó. `ServletUriComponentsBuilder` không tự đọc tùy ý mọi forwarded header để thay thế cấu hình triển khai.
+Spring provides mechanisms to process forwarded info through filters or corresponding server infrastructure. Request-based URI builders must see the corrected info after that step. `ServletUriComponentsBuilder` does not arbitrarily read every forwarded header as a substitute for deployment configuration.
 
-Cần thiết lập ranh giới tin cậy ở proxy: proxy biên loại bỏ hoặc thay thế forwarded header từ nguồn không tin cậy, rồi ứng dụng xử lý thông tin đã được hệ thống cho phép. Cơ chế và lý do được trình bày trong [Forwarded Headers của Spring Framework](https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html#filters-forwarded-headers).
+Establish a trust boundary at the proxy: edge proxies strip or overwrite forwarded headers from untrusted sources, and the application then processes system-authorized info. The mechanism and rationale are presented in [Spring Framework Forwarded Headers](https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html#filters-forwarded-headers).
 
-Khi kiểm tra link ở môi trường triển khai, phải kiểm tra từ phía client công khai. Một kết quả đúng khi gọi trực tiếp localhost chưa xác nhận đường đi qua gateway cũng đúng.
+When verifying links in a deployed environment, test from the public client perspective. A result that looks right when calling `localhost` directly does not prove the path through the gateway works properly.
 
-## 10. Relation phụ thuộc loại kết quả và trạng thái trang
+## 10. Relations Depend on Result Type and Page State
 
-### 10.1. Không tự phát sinh trang trước hoặc trang sau
+### 10.1. Do Not Fabricate Previous or Next Pages
 
-Assembler dựa vào trạng thái như `hasPrevious()`, `hasNext()` của trang. Độ dài content bằng size không tự chứng minh còn dữ liệu phía sau.
+The assembler relies on page states such as `hasPrevious()` and `hasNext()`. A content length equal to `size` does not by itself prove more data follows.
 
-Với cấu hình mặc định của `PagedResourcesAssembler`, first và last xuất hiện khi có khả năng điều hướng trước hoặc sau. Có thể dùng `setForceFirstAndLastRels(true)` nếu hợp đồng muốn luôn bổ sung hai relation đó; lựa chọn này không tạo thêm dữ liệu hay làm một trang không tồn tại trở thành hợp lệ.
+With `PagedResourcesAssembler`'s default configuration, `first` and `last` appear when previous or next navigation is possible. You can use `setForceFirstAndLastRels(true)` if the contract wants those two relations always included; this option does not create extra data or make a nonexistent page valid.
 
-Ở một tập kết quả chỉ có một trang, không nên coi việc thiếu next hoặc prev là lỗi serialize.
+In a result set with only a single page, do not treat the absence of `next` or `prev` as a serialization bug.
 
-### 10.2. Slice không có tổng như Page
+### 10.2. Slice Lacks a Page-Style Total
 
-Khi chỉ có `Slice`, ứng dụng có thể biết còn phần tiếp theo mà không biết tổng số trang. Khi đó không nên dựng một link last bằng một tổng giả định.
+When you only have a `Slice`, the application can know whether a next chunk exists without knowing the total number of pages. In that case, do not construct a `last` link using an assumed total.
 
-Spring Data có `SlicedResourcesAssembler` cho kiểu kết quả tương ứng; xem [SlicedResourcesAssembler API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/SlicedResourcesAssembler.html). Việc chọn Page hay Slice cần phù hợp nhu cầu API và khả năng của store.
+Spring Data provides `SlicedResourcesAssembler` for the corresponding result type; see [SlicedResourcesAssembler API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/SlicedResourcesAssembler.html). Choosing `Page` or `Slice` must match API needs and store capabilities.
 
-### 10.3. Link không tạo snapshot dữ liệu
+### 10.3. Links Do Not Create Data Snapshots
 
-Để điều hướng nhất quán, truy vấn cần thứ tự đủ rõ ràng, chẳng hạn `createdAt,desc` rồi `id,asc` để phân định những bản ghi có cùng ngày tạo.
+For consistent navigation, queries need sufficiently deterministic ordering, such as `createdAt,desc` followed by `id,asc` to break ties among records sharing the same creation date.
 
-Tuy nhiên, một link đúng không ngăn dữ liệu thay đổi giữa hai request. Bản ghi được thêm, xóa hoặc thay đổi khóa sort có thể làm phân trang offset dịch chuyển. Nếu nghiệp vụ cần mức nhất quán khác, cần thiết kế chiến lược truy vấn phù hợp; không giải quyết bằng cách chỉ thay phần biểu diễn link.
+However, a valid link does not prevent data from changing between two requests. Inserted, deleted, or sort-key-modified records can cause offset pagination to drift. If business rules require a different consistency level, design an appropriate query strategy; do not try to solve it solely by changing link representation.
 
-## 11. Client đi theo relation và những tình huống cần xác nhận
+## 11. Clients Following Relations and Scenarios to Verify
 
-Với hợp đồng hypermedia, client có thể tìm relation next trong phản hồi và sử dụng href được cung cấp. Nếu next không tồn tại, giao diện có thể vô hiệu hóa thao tác sang trang sau.
+With a hypermedia contract, clients can look up the `next` relation in the response and use the provided `href`. If `next` is absent, the UI can disable moving to the next page.
 
-Không lấy href rồi tự nối thêm một `page` khác, làm xuất hiện tham số trùng. Nếu phản hồi cung cấp URI template, client phải xử lý theo hợp đồng template thay vì gửi nguyên dấu ngoặc như một URI đã hoàn chỉnh.
+Do not take `href` and append another `page` parameter, producing duplicate parameters. If a response provides a URI template, clients must process it per the template contract rather than sending literal braces as a complete URI.
 
-Một số tình huống có giá trị để xác nhận trong ứng dụng:
+Several valuable scenarios to verify in the application:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Trang đầu, trang giữa, trang cuối | Relation xuất hiện đúng trạng thái |
-| Thêm bộ lọc status | Mọi link tiếp tục cùng tập kết quả |
-| Nhiều tham số sort | Giữ đủ khóa và thứ tự ưu tiên |
-| Giá trị có dấu cộng, khoảng trắng hoặc `&` | Request tiếp theo nhận lại đúng giá trị |
-| Size bị giới hạn ở server | Metadata và link phù hợp kích thước thực tế |
-| Đổi tên page/size/sort | Link dùng đúng tên mà resolver đọc |
-| HTTP đánh số từ 1 | Không chuyển đổi chỉ số hai lần |
-| Hai tập phân trang | Chỉ cập nhật tập tương ứng, giữ đúng qualifier |
-| Chạy dưới context path hoặc gateway | Scheme, host, port và path công khai đúng |
-| Tập rỗng hoặc chỉ có một trang | Không yêu cầu những relation không có ý nghĩa |
-| URI nền hoặc self link tùy chỉnh | Giữ đủ bộ lọc và mô tả đúng trang hiện tại |
+| First, middle, last page | Relations appear matching exact state |
+| Adding `status` filter | All links continue within the same result set |
+| Multiple `sort` parameters | All keys and precedence order are preserved |
+| Values with `+`, spaces, or `&` | Follow-up request receives exact original value |
+| Server-capped size | Metadata and links match effective size |
+| Renamed `page`/`size`/`sort` | Links use exact names read by resolver |
+| 1-based HTTP numbering | Index is not converted twice |
+| Two paginated sets | Only target set updates; qualifiers preserved |
+| Running under context path or gateway | Public scheme, host, port, and path are accurate |
+| Empty or single-page set | Do not require meaningless relations |
+| Custom base URI or self link | Preserves all filters and accurately describes current page |
 
-Một liên kết điều hướng đúng phải đưa client đến bước tiếp theo của cùng truy vấn. Kết quả đó đòi hỏi phối hợp giữa URI công khai, bộ lọc, resolver tham số và trạng thái trang mà repository thực sự trả về.
+A proper navigation link must take the client to the next step of the same query. Achieving that requires coordination across public URIs, filters, parameter resolvers, and the page state actually returned by the repository.

@@ -1,61 +1,61 @@
-# Tùy chỉnh ServerWebExchangeMatcher cho yêu cầu được kiểm tra
+# Customizing ServerWebExchangeMatcher for Protected Requests
 
-> **Chương:** CSRF trên Reactive  
-> **Trọng tâm:** Tùy chỉnh **request nào phải có CSRF token** trong Spring Security WebFlux thông qua `ServerWebExchangeMatcher` và `ServerHttpSecurity.CsrfSpec.requireCsrfProtectionMatcher(...)`; bảo toàn chính sách mặc định, giới hạn ngoại lệ thật hẹp và kiểm thử các request nhạy cảm.
+> **Chapter:** Reactive CSRF  
+> **Focus:** Customizing **which requests must carry a CSRF token** in Spring Security WebFlux via `ServerWebExchangeMatcher` and `ServerHttpSecurity.CsrfSpec.requireCsrfProtectionMatcher(...)`; preserving the default policy, keeping exceptions tightly scoped, and testing sensitive requests.
 
-Trong module `SPRING_SECURITY_HTTP_PROTECTION`, người học áp dụng các lớp phòng vệ HTTP và trình duyệt của Spring Security, từ CSRF, CORS, security headers, CSP, HSTS đến HTTP firewall và bảo vệ session. Module bao quát cả Servlet lẫn Reactive, kèm kiểm thử tình huống tấn công và chẩn đoán xung đột khi triển khai. Bài này đi sâu vào **Spring WebFlux**: khi ứng dụng vừa có form/SPA dùng cookie, vừa có endpoint nhận webhook của hệ thống ngoài, làm sao chọn chính xác request cần kiểm tra CSRF **mà không vô tình bỏ bảo vệ login, logout và API dùng session**?
+In the `SPRING_SECURITY_HTTP_PROTECTION` module, learners apply Spring Security's HTTP and browser defense layers, from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and session protection. The module covers both Servlet and Reactive, along with attack tests and deployment conflict diagnosis. This article focuses on **Spring WebFlux**: when an application has both cookie-backed forms/SPAs and an external-system webhook endpoint, how do you select the exact requests requiring CSRF verification **without accidentally dropping protection on login, logout, and session-backed APIs**?
 
-## 1. Vấn đề mà matcher giải quyết
+## 1. The Problem Matchers Solve
 
-Một trình duyệt đã đăng nhập có thể tự gửi cookie khi thực hiện yêu cầu đến đúng website. Trang độc hại có thể lợi dụng hành vi này để cố gắng tạo request thay đổi trạng thái. Với những request như vậy, `CsrfWebFilter` thường yêu cầu CSRF token mà client chủ động gửi qua header hoặc form, thay vì chỉ dựa vào cookie.
+An authenticated browser can automatically send cookies when making requests to the matching website. A malicious page can abuse this behavior to trigger state-changing requests. For such requests, `CsrfWebFilter` normally requires a CSRF token explicitly sent by the client in a header or form, rather than relying on cookies alone.
 
-Không phải mọi HTTP request đều cần kiểm tra CSRF. Ví dụ:
+Not every HTTP request needs CSRF verification. For example:
 
-- `GET /products` chỉ đọc dữ liệu: thông thường không yêu cầu token.
-- `POST /account/profile` dùng session đăng nhập: **phải yêu cầu** token.
-- `POST /login` và `POST /logout`: vẫn có rủi ro giả mạo thao tác; **không tự ý loại trừ**.
-- `POST /integrations/partner/events` nhận webhook do server đối tác ký và gửi trực tiếp, không sử dụng cookie phiên browser: có thể xem xét **ngoại lệ riêng** nếu server xác minh chữ ký và chống phát lại đúng cách.
+- `GET /products` only reads data: normally requires no token.
+- `POST /account/profile` uses a login session: **must require** a token.
+- `POST /login` and `POST /logout`: still carry request forgery risks; **never exclude casually**.
+- `POST /integrations/partner/events` receives server-to-server webhooks signed by a partner without browser session cookies: can consider a **dedicated exception** if the server verifies signatures and prevents replays properly.
 
-`ServerWebExchangeMatcher` là hợp đồng quyết định **request có khớp một điều kiện hay không**. Với CSRF, kết quả **match** nghĩa là **request cần qua bước kiểm tra CSRF**; **not match** nghĩa là **không yêu cầu token ở bước CSRF**. Đây **không phải** kết quả phân quyền hoặc bằng chứng request an toàn.
+`ServerWebExchangeMatcher` is the contract deciding **whether a request matches a condition**. For CSRF, a **match** means **the request must undergo CSRF verification**; **not match** means **no token is required at the CSRF step**. This is **not** an authorization decision or proof that the request is safe.
 
 ```mermaid
 flowchart TD
-    A["HTTP request vào SecurityWebFilterChain"] --> B["CsrfWebFilter hỏi requireCsrfProtectionMatcher"]
+    A["HTTP request enters SecurityWebFilterChain"] --> B["CsrfWebFilter queries requireCsrfProtectionMatcher"]
     B --> C{"MatchResult.isMatch()?"}
-    C -- "false" --> D["Bỏ bước kiểm tra token CSRF"]
-    C -- "true" --> E["Tải expected token từ repository"]
-    E --> F["Lấy actual token từ header/form qua request handler"]
-    F --> G{"Token hợp lệ?"}
+    C -- "false" --> D["Skip CSRF token check"]
+    C -- "true" --> E["Load expected token from repository"]
+    E --> F["Resolve actual token from header/form via request handler"]
+    F --> G{"Is token valid?"}
     G -- "false" --> H["403 Forbidden (CSRF)"]
-    G -- "true" --> I["Tiếp tục security filters/controller"]
+    G -- "true" --> I["Proceed to security filters/controller"]
     D --> I
 ```
 
-**Đặc biệt quan trọng:** Ngoại lệ CSRF **không tự làm request được phép truy cập**. Các lớp authentication, authorization, kiểm tra chữ ký webhook, rate limit và validation vẫn phải hoạt động.
+**Crucial rule:** A CSRF exception **does not automatically grant access to the request**. Authentication, authorization, webhook signature verification, rate limiting, and validation must still run.
 
-## 2. Matcher mặc định: chỉ kiểm tra các HTTP method không an toàn
+## 2. Default Matcher: Checks Only Unsafe HTTP Methods
 
-Spring Security WebFlux **bật CSRF mặc định**. Matcher mặc định được công bố qua `CsrfWebFilter.DEFAULT_CSRF_MATCHER`, dùng nguyên tắc: **không đòi CSRF token cho `GET`, `HEAD`, `TRACE`, `OPTIONS`; kiểm tra các method còn lại**. Những HTTP method không an toàn thường gặp gồm `POST`, `PUT`, `PATCH`, `DELETE`.
+Spring Security WebFlux **enables CSRF by default**. The default matcher is exposed via `CsrfWebFilter.DEFAULT_CSRF_MATCHER`, following the rule: **do not require a CSRF token for `GET`, `HEAD`, `TRACE`, `OPTIONS`; verify all other methods**. Common unsafe HTTP methods include `POST`, `PUT`, `PATCH`, and `DELETE`.
 
-| Method | Matcher mặc định yêu cầu CSRF? | Giải thích |
+| Method | Default Matcher Requires CSRF? | Explanation |
 | --- | --- | --- |
-| `GET` | Không | Method an toàn, endpoint chỉ được đọc. |
-| `HEAD` | Không | Không dùng để thay đổi trạng thái. |
-| `OPTIONS` | Không | Quan trọng với CORS preflight. |
-| `TRACE` | Không | Thuộc nhóm được mặc định miễn CSRF; có thể vô hiệu hóa TRACE ở tầng HTTP nếu không cần. |
-| `POST` | **Có** | Gửi form, login, logout, tạo dữ liệu. |
-| `PUT` | **Có** | Thay thế hoặc cập nhật tài nguyên. |
-| `PATCH` | **Có** | Cập nhật một phần tài nguyên. |
-| `DELETE` | **Có** | Xóa tài nguyên. |
-| Method tùy chỉnh | Thông thường có | Nếu không nằm trong danh sách method an toàn mặc định. |
+| `GET` | No | Safe method; endpoint must be read-only. |
+| `HEAD` | No | Not used to mutate state. |
+| `OPTIONS` | No | Essential for CORS preflight. |
+| `TRACE` | No | Exempt from CSRF by default; can disable TRACE at the HTTP layer if unneeded. |
+| `POST` | **Yes** | Form submissions, login, logout, creating data. |
+| `PUT` | **Yes** | Replacing or updating resources. |
+| `PATCH` | **Yes** | Partially updating resources. |
+| `DELETE` | **Yes** | Deleting resources. |
+| Custom methods | Generally yes | If not in the default safe-method list. |
 
-Javadoc `ServerHttpSecurity.CsrfSpec` mô tả ngắn mặc định là PUT/POST/DELETE; khi lập chính sách thực tế, cần nhớ **PATCH cũng thuộc nhóm unsafe**. Cách ít rủi ro nhất là **tái sử dụng `CsrfWebFilter.DEFAULT_CSRF_MATCHER`** thay vì tự liệt kê chỉ ba method.
+The `ServerHttpSecurity.CsrfSpec` Javadoc briefly summarizes the defaults as PUT/POST/DELETE; when writing real policies, remember **PATCH is also unsafe**. The lowest-risk approach is **reusing `CsrfWebFilter.DEFAULT_CSRF_MATCHER`** rather than manually listing only three methods.
 
-Đừng dùng GET để thay đổi trạng thái, ví dụ `GET /account/delete`. Matcher mặc định không bảo vệ CSRF cho GET vì dựa trên REST semantics đúng; nếu ứng dụng cố tình làm side effect trong GET, cần sửa thiết kế API thay vì xem việc loại trừ GET là một lỗi của Spring Security.
+Never use GET to mutate state, such as `GET /account/delete`. The default matcher skips CSRF on GET because it assumes proper REST semantics; if an application performs side effects in GET, fix the API design rather than treating GET exclusion as a Spring Security bug.
 
-## 3. API Reactive: `Mono<MatchResult>` chứ không phải Boolean
+## 3. Reactive API: `Mono<MatchResult>`, Not Boolean
 
-Interface đúng cho WebFlux:
+The right interface for WebFlux:
 
 ```java
 package org.springframework.security.web.server.util.matcher;
@@ -65,14 +65,14 @@ public interface ServerWebExchangeMatcher {
 }
 ```
 
-Trong đó:
+Where:
 
-- `matches(exchange)` nhận `ServerWebExchange`, trả một publisher `Mono<ServerWebExchangeMatcher.MatchResult>`.
-- `MatchResult.isMatch()` cho biết có khớp hay không.
-- `MatchResult.match()` và `MatchResult.notMatch()` là **factory trả sẵn `Mono<MatchResult>`**; không cần bọc `Mono.just(...)` thêm lần nữa.
-- `MatchResult` cũng có `getVariables()` để trả biến đường dẫn nếu matcher tương ứng hỗ trợ.
+- `matches(exchange)` takes a `ServerWebExchange` and returns a `Mono<ServerWebExchangeMatcher.MatchResult>` publisher.
+- `MatchResult.isMatch()` indicates whether it matched.
+- `MatchResult.match()` and `MatchResult.notMatch()` are **factories that already return `Mono<MatchResult>`**; do not wrap them in `Mono.just(...)`.
+- `MatchResult` also has `getVariables()` to return path variables if supported by the matcher.
 
-Ví dụ matcher đơn giản tự viết (dành để hiểu hợp đồng, chưa áp dụng ngoại lệ):
+Simple custom matcher example (for learning the contract, without exceptions yet):
 
 ```java
 import org.springframework.http.HttpMethod;
@@ -84,24 +84,24 @@ ServerWebExchangeMatcher onlyPost = exchange ->
         : ServerWebExchangeMatcher.MatchResult.notMatch();
 ```
 
-Nếu đưa **`onlyPost`** vào `requireCsrfProtectionMatcher(...)` thì chỉ method POST cần CSRF; **PUT/PATCH/DELETE không còn được bảo vệ**. Ví dụ trên để học API, **không phải matcher khuyến nghị dùng cho sản phẩm thực tế**.
+If you pass **`onlyPost`** into `requireCsrfProtectionMatcher(...)`, only POST requests require CSRF; **PUT/PATCH/DELETE are no longer protected**. The snippet above is for learning the API, **not a recommended matcher for production**.
 
-### Các matcher dựng sẵn
+### Built-in Matchers
 
-| Thành phần | Ngữ nghĩa |
+| Component | Semantics |
 | --- | --- |
-| `ServerWebExchangeMatchers.pathMatchers("/account/**")` | Match đường dẫn tương ứng, không giới hạn method. |
-| `ServerWebExchangeMatchers.pathMatchers(HttpMethod.POST, "/x")` | Match **đồng thời method POST và path /x**. |
-| `new AndServerWebExchangeMatcher(a, b)` | Match khi **cả a và b** khớp. |
-| `new OrServerWebExchangeMatcher(a, b)` | Match khi **ít nhất một** matcher khớp. |
-| `new NegatedServerWebExchangeMatcher(a)` | Đảo kết quả của a. |
-| `CsrfWebFilter.DEFAULT_CSRF_MATCHER` | Match các HTTP method mặc định phải kiểm tra CSRF. |
+| `ServerWebExchangeMatchers.pathMatchers("/account/**")` | Matches the given path across all methods. |
+| `ServerWebExchangeMatchers.pathMatchers(HttpMethod.POST, "/x")` | Matches **both method POST and path /x**. |
+| `new AndServerWebExchangeMatcher(a, b)` | Matches when **both a and b** match. |
+| `new OrServerWebExchangeMatcher(a, b)` | Matches when **at least one** matcher matches. |
+| `new NegatedServerWebExchangeMatcher(a)` | Negates the result of a. |
+| `CsrfWebFilter.DEFAULT_CSRF_MATCHER` | Matches the default HTTP methods requiring CSRF verification. |
 
-`ServerWebExchangeMatchers.matchers(a, b)` cũng tạo **OR matcher**, không phải AND. Nhầm OR/AND trong chính sách CSRF có thể tạo lỗ hổng: một matcher quá hẹp sẽ bỏ qua request unsafe mà bạn không chủ ý.
+`ServerWebExchangeMatchers.matchers(a, b)` also creates an **OR matcher**, not AND. Confusing OR and AND in CSRF policies can introduce vulnerabilities: an overly narrow matcher silently skips unsafe requests you did not intend to exempt.
 
-## 4. Cách cấu hình: `requireCsrfProtectionMatcher(...)`
+## 4. Configuration: `requireCsrfProtectionMatcher(...)`
 
-Trong Spring Security WebFlux, gọi phương thức trên **`ServerHttpSecurity.CsrfSpec`**:
+In Spring Security WebFlux, call this method on **`ServerHttpSecurity.CsrfSpec`**:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -127,27 +127,27 @@ public class ReactiveSecurityConfig {
 }
 ```
 
-Ví dụ này **không thay đổi hành vi mặc định**; nó chỉ chỉ ra chỗ cấu hình. Không cần viết matcher mới khi ứng dụng chỉ có form/SPA thông thường.
+This example **does not change default behavior**; it just shows where to configure it. You do not need a custom matcher when your app only has standard forms/SPAs.
 
-**Đừng nhầm `permitAll()` với tắt CSRF.** `authorizeExchange().pathMatchers("/login").permitAll()` chỉ cho phép chưa đăng nhập truy cập endpoint phù hợp. Nếu `POST /login` khớp matcher CSRF, request vẫn phải gửi token hợp lệ; đó là một lớp bảo vệ khác với xác thực.
+**Do not confuse `permitAll()` with disabling CSRF.** `authorizeExchange().pathMatchers("/login").permitAll()` only allows unauthenticated callers to reach matching endpoints. If `POST /login` matches the CSRF matcher, the request must still carry a valid token; that is a separate defense layer from authentication.
 
-## 5. Ví dụ chính: chỉ loại trừ webhook POST có xác minh riêng
+## 5. Primary Example: Excluding Only a Separately Verified Webhook POST
 
-Giả sử ứng dụng có những endpoint:
+Suppose the application has these endpoints:
 
-- `POST /account/profile`: request từ trình duyệt đã đăng nhập, cần CSRF.
-- `POST /login` và `POST /logout`: cần CSRF.
-- `POST /integrations/partner/events`: webhook **server-to-server**, đối tác ký payload bằng HMAC; backend xác minh chữ ký, timestamp và chống phát lại trước khi xử lý.
+- `POST /account/profile`: request from an authenticated browser, requires CSRF.
+- `POST /login` and `POST /logout`: require CSRF.
+- `POST /integrations/partner/events`: **server-to-server** webhook where the partner signs the payload with HMAC; the backend verifies the signature, timestamp, and replay protection before processing.
 
-Ta muốn **giữ toàn bộ chính sách mặc định**, chỉ **loại trừ duy nhất method POST tại đường dẫn webhook chính xác**. Dùng công thức:
+We want to **keep the entire default policy**, while **excluding only the POST method at the exact webhook path**. Use the formula:
 
 ```text
 REQUIRE_CSRF = DEFAULT_UNSAFE_METHODS AND NOT(SIGNED_WEBHOOK_POST_PATH)
 ```
 
-Tên `SIGNED_WEBHOOK_POST_PATH` ở đây chỉ chỉ **tuyến webhook dành riêng cho luồng có chữ ký**, không có nghĩa matcher đã xác minh chữ ký. **Xác minh chữ ký bắt buộc được triển khai riêng** trong xử lý webhook.
+The name `SIGNED_WEBHOOK_POST_PATH` here merely denotes **the dedicated route for the signed webhook flow**; it does not mean the matcher verifies signatures itself. **Signature verification must be implemented separately** in webhook handling.
 
-### Cấu hình đầy đủ
+### Complete Configuration
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -168,7 +168,7 @@ public class PartnerWebhookSecurityConfig {
 
     @Bean
     SecurityWebFilterChain securityWebFilterChain(ServerHttpSecurity http) {
-        // Ngoại lệ chỉ đúng một method + path, không dùng "/api/**".
+        // Exception covers only one exact method + path, never "/api/**".
         ServerWebExchangeMatcher partnerWebhookPost =
             ServerWebExchangeMatchers.pathMatchers(
                 HttpMethod.POST, "/integrations/partner/events");
@@ -191,38 +191,38 @@ public class PartnerWebhookSecurityConfig {
 }
 ```
 
-**Giải thích từng lớp:**
+**Layer-by-layer explanation:**
 
-1. `pathMatchers(HttpMethod.POST, "/integrations/partner/events")` chỉ khớp POST đúng đường dẫn webhook.
-2. `NegatedServerWebExchangeMatcher` đảo kết quả: các request **khác** webhook POST đều khớp phép NOT.
-3. `AndServerWebExchangeMatcher` yêu cầu **vừa** là method không an toàn theo mặc định, **vừa** không phải webhook POST. Điều này giữ CSRF cho các request `POST /account/profile`, `POST /login`, `POST /logout`, `PUT`, `PATCH`, `DELETE`.
-4. `permitAll()` ở webhook chỉ loại bỏ yêu cầu **đăng nhập bằng session** đối với endpoint này. Nó **không** kiểm tra HMAC; bộ xác minh webhook vẫn phải được thực thi trước mọi tác dụng phụ.
+1. `pathMatchers(HttpMethod.POST, "/integrations/partner/events")` matches only POST on the exact webhook path.
+2. `NegatedServerWebExchangeMatcher` flips the result: any request **other than** that webhook POST satisfies the NOT condition.
+3. `AndServerWebExchangeMatcher` requires the request to **both** be a default unsafe method **and** not be the webhook POST. This preserves CSRF for `POST /account/profile`, `POST /login`, `POST /logout`, `PUT`, `PATCH`, and `DELETE`.
+4. `permitAll()` on the webhook only removes the **session login** requirement for that endpoint. It does **not** verify HMAC; webhook verification must still run before any side effects.
 
-Phần cấu hình này **là ví dụ hoàn chỉnh về matcher nhưng chưa phải hệ thống webhook hoàn chỉnh**: hãy cài đặt cơ chế xác thực webhook đúng chuẩn của đối tác trước khi tiếp nhận traffic sản xuất. Nếu webhook không có cơ chế bảo vệ thay thế đáng tin cậy, **không tạo ngoại lệ CSRF**.
+This configuration **is a complete matcher example, not a complete webhook system**: implement partner-compliant webhook verification before accepting production traffic. If a webhook lacks a trustworthy alternative verification mechanism, **do not add a CSRF exception**.
 
-### Ma trận áp dụng của matcher trên
+### Application Matrix for the Matcher Above
 
-| HTTP request | `DEFAULT_CSRF_MATCHER` | Có phải webhook POST? | Kết quả: cần CSRF? |
+| HTTP Request | `DEFAULT_CSRF_MATCHER` | Is Webhook POST? | Result: CSRF Required? |
 | --- | --- | --- | --- |
-| `GET /account/profile` | Không | Không | Không |
-| `HEAD /account/profile` | Không | Không | Không |
-| `OPTIONS /integrations/partner/events` | Không | Không | Không |
-| `POST /account/profile` | Có | Không | **Có** |
-| `POST /login` | Có | Không | **Có** |
-| `POST /logout` | Có | Không | **Có** |
-| `PUT /account/profile` | Có | Không | **Có** |
-| `PATCH /account/profile` | Có | Không | **Có** |
-| `DELETE /account/profile` | Có | Không | **Có** |
-| `POST /integrations/partner/events` | Có | Có | **Không — ngoại lệ hẹp** |
-| `PUT /integrations/partner/events` | Có | Không | **Có** |
-| `POST /integrations/partner/events/extra` | Có | Không | **Có** |
-| `POST /integrations/other/events` | Có | Không | **Có** |
+| `GET /account/profile` | No | No | No |
+| `HEAD /account/profile` | No | No | No |
+| `OPTIONS /integrations/partner/events` | No | No | No |
+| `POST /account/profile` | Yes | No | **Yes** |
+| `POST /login` | Yes | No | **Yes** |
+| `POST /logout` | Yes | No | **Yes** |
+| `PUT /account/profile` | Yes | No | **Yes** |
+| `PATCH /account/profile` | Yes | No | **Yes** |
+| `DELETE /account/profile` | Yes | No | **Yes** |
+| `POST /integrations/partner/events` | Yes | Yes | **No — narrow exception** |
+| `PUT /integrations/partner/events` | Yes | No | **Yes** |
+| `POST /integrations/partner/events/extra` | Yes | No | **Yes** |
+| `POST /integrations/other/events` | Yes | No | **Yes** |
 
-Điểm quan trọng là trường hợp `PUT /integrations/partner/events` **vẫn cần CSRF** dù đường dẫn trùng webhook: ngoại lệ ràng buộc **cả method lẫn path**. Endpoint không hỗ trợ PUT có thể trả 405 ở tầng định tuyến, nhưng matcher vẫn phải giữ chính sách an toàn khi có route mới được thêm về sau.
+Notice that `PUT /integrations/partner/events` **still requires CSRF** even though the path matches the webhook: the exception binds **both method and path**. An endpoint that does not support PUT may return 405 at routing, yet the matcher still maintains a safe policy if new routes are added later.
 
-## 6. Khi có nhiều webhook: kết hợp bằng OR rồi phủ định
+## 6. Multiple Webhooks: Combine with OR, Then Negate
 
-Giả sử có **hai** endpoint POST nhận callback từ hai nhà cung cấp độc lập, cả hai đã có xác minh chữ ký riêng. Có thể gom **danh sách ngoại lệ xác định** bằng OR:
+Suppose there are **two** POST endpoints receiving callbacks from two independent providers, both with dedicated signature verification. You can group an **explicit allowlist of exceptions** using OR:
 
 ```java
 import org.springframework.http.HttpMethod;
@@ -245,18 +245,18 @@ ServerWebExchangeMatcher requireCsrf =
         CsrfWebFilter.DEFAULT_CSRF_MATCHER,
         new NegatedServerWebExchangeMatcher(allowedCallbacks));
 
-// Truyền requireCsrf vào .csrf(csrf -> csrf.requireCsrfProtectionMatcher(...)).
+// Pass requireCsrf into .csrf(csrf -> csrf.requireCsrfProtectionMatcher(...)).
 ```
 
-Vì `allowedCallbacks` có dạng `A OR B`, cả hai webhook POST được loại trừ. Nếu nhầm thành `AndServerWebExchangeMatcher(A, B)`, không request nào có thể đồng thời khớp cả hai path; kết quả sẽ là **không webhook nào được loại trừ**. Sai ở chiều ngược lại có thể nguy hiểm hơn: một matcher `NOT /api/**` quá rộng làm mất CSRF của hàng loạt endpoint dùng cookie.
+Because `allowedCallbacks` is `A OR B`, both webhook POSTs are excluded. If you mistakenly wrote `AndServerWebExchangeMatcher(A, B)`, no request could match both paths simultaneously; the result would be **neither webhook is excluded**. An error in the opposite direction is even more dangerous: an overly broad `NOT /api/**` matcher strips CSRF from numerous cookie-backed endpoints.
 
-Nên quản lý ngoại lệ như một **danh sách được xét duyệt**, trong đó mỗi endpoint có chủ sở hữu, cơ chế xác thực độc lập, kiểm thử và đánh giá rủi ro khi thay đổi đường dẫn. Không dùng `/integrations/**` làm ngoại lệ hàng loạt nếu chỉ có một webhook cần miễn.
+Manage exceptions as a **reviewed allowlist**, where each endpoint has an owner, an independent authentication mechanism, tests, and risk review when paths change. Never use `/integrations/**` as a blanket exception when only one webhook needs exemption.
 
-## 7. Viết matcher riêng: Reactive và không chặn
+## 7. Writing a Custom Matcher: Reactive and Non-Blocking
 
-Khi yêu cầu chính sách phức tạp hơn tổ hợp `AND`/`OR`/`NOT`, bạn có thể viết `ServerWebExchangeMatcher` tùy chỉnh. Nhưng nên ưu tiên matcher dựng sẵn vì chúng dễ đọc, dễ kiểm thử và ít nguy cơ xử lý nhầm đường dẫn.
+When policy needs exceed `AND`/`OR`/`NOT` compositions, you can write a custom `ServerWebExchangeMatcher`. Still, prefer built-in matchers because they are easier to read, easier to test, and less prone to path-handling bugs.
 
-Ví dụ dưới mô phỏng công thức ở mục 5 mà **không thay thế matcher method mặc định**:
+The example below mirrors the formula in Section 5 **without replacing the default method matcher**:
 
 ```java
 import org.springframework.http.HttpMethod;
@@ -289,73 +289,73 @@ final class RequireCsrfExceptPartnerWebhook
 }
 ```
 
-Khi cấu hình, truyền `new RequireCsrfExceptPartnerWebhook()` vào `.requireCsrfProtectionMatcher(...)`. Đây là ví dụ để hiểu `Mono<MatchResult>`; ở tình huống thực tế, **tổ hợp matcher dựng sẵn ở mục 5 được ưu tiên** vì so path bằng literal dễ sai khi có trailing slash, context path, gateway rewrite hoặc định nghĩa route khác.
+When configuring, pass `new RequireCsrfExceptPartnerWebhook()` into `.requireCsrfProtectionMatcher(...)`. This example is for understanding `Mono<MatchResult>`; in practice, **the built-in matcher composition in Section 5 is preferred** because literal string path checks easily break with trailing slashes, context paths, gateway rewrites, or alternate route definitions.
 
-**Quy tắc khi viết matcher Reactive:**
+**Rules when writing a Reactive matcher:**
 
-- Trả `MatchResult.match()` / `notMatch()` dưới dạng publisher; không trả `Mono<Boolean>`.
-- Không gọi `block()` trên event loop và không `subscribe()` thủ công bên trong matcher.
-- Không dựa vào `X-Requested-With`, `Content-Type`, `Origin` hoặc header do client tự khai làm **điều kiện duy nhất để bỏ CSRF**. Chúng không xác thực được người gửi.
-- Tránh đọc request body trong matcher. Body Reactive có thể chỉ được consume một lần; tự đọc trước controller có thể gây lỗi stream hoặc tạo bề mặt DoS.
-- Xử lý lỗi matcher như lỗi cấu hình/chuỗi bảo mật, **không tự chuyển mọi lỗi thành `notMatch()`**; làm vậy có thể vô tình bỏ bảo vệ khi hệ thống gặp sự cố.
+- Return `MatchResult.match()` / `notMatch()` as publishers; never return `Mono<Boolean>`.
+- Never call `block()` on the event loop or manually `subscribe()` inside a matcher.
+- Never rely on `X-Requested-With`, `Content-Type`, `Origin`, or client-supplied headers as the **sole condition to bypass CSRF**. They do not authenticate the sender.
+- Avoid reading the request body in a matcher. Reactive bodies can often only be consumed once; reading ahead of the controller can break streams or create a DoS surface.
+- Treat matcher errors as configuration/security-chain failures; **never turn arbitrary errors into `notMatch()`**, which could silently drop protection during system failures.
 
-## 8. Vì sao một số cách cấu hình là nguy hiểm?
+## 8. Why Certain Configuration Patterns Are Dangerous
 
-### 8.1. Chỉ matcher path mà quên method
+### 8.1. Matching Only Path and Forgetting Method
 
-Một cấu hình dễ bị viết nhầm:
+A common misconfiguration:
 
 ```java
-// KHÔNG KHUYẾN NGHỊ cho ứng dụng có session/cookie browser.
+// NOT RECOMMENDED for applications with browser sessions/cookies.
 .csrf(csrf -> csrf.requireCsrfProtectionMatcher(
     ServerWebExchangeMatchers.pathMatchers("/account/**")))
 ```
 
-Đây là **thay thế hoàn toàn matcher mặc định**: CSRF chỉ được kiểm tra trên `/account/**` cho **cả GET**, trong khi `POST /login`, `POST /logout`, `POST /orders` hoặc những API khác có thể **không cần token** dù chúng thay đổi trạng thái. Ngoài ra GET `/account/**` có thể bị yêu cầu token ngoài ý muốn.
+This **completely replaces the default matcher**: CSRF is only checked on `/account/**` including **GET**, while `POST /login`, `POST /logout`, `POST /orders`, or other APIs **require no token** even though they mutate state. Additionally, `GET /account/**` may unexpectedly require a token.
 
-Đừng coi `requireCsrfProtectionMatcher(...)` là thao tác “thêm một matcher” vào mặc định; nó **thiết lập matcher được dùng để quyết định CSRF**. Nếu muốn loại trừ một tuyến hẹp, dùng:
+Do not treat `requireCsrfProtectionMatcher(...)` as "adding a matcher" onto the defaults; it **replaces the matcher deciding CSRF enforcement**. To exclude a narrow route, use:
 
 ```text
 DEFAULT_CSRF_MATCHER AND NOT(EXACT_EXCEPTION)
 ```
 
-### 8.2. Bỏ qua toàn bộ `/api/**` vì tưởng API dùng JSON là an toàn
+### 8.2. Skipping All of `/api/**` Assuming JSON APIs Are Safe
 
-JSON API **không mặc nhiên miễn CSRF**. Nếu frontend browser đăng nhập bằng cookie/session, một số kiểu request cross-site vẫn có thể dẫn đến tác dụng ngoài ý muốn (đặc biệt khi middleware, CORS, content type hoặc endpoint được mở rộng). Không bỏ CSRF chỉ vì route có tiền tố `/api`, `Content-Type: application/json` hoặc sử dụng `fetch`.
+JSON APIs **are not automatically immune to CSRF**. If the browser frontend authenticates via cookies/sessions, certain cross-site requests can still trigger unintended actions (especially as middleware, CORS, content types, or endpoints evolve). Never drop CSRF solely because routes share an `/api` prefix, use `Content-Type: application/json`, or are called with `fetch`.
 
-Một API chỉ nhận bearer token do client tự chủ động gửi trong `Authorization` và **không bao giờ dùng cookie/session của browser** có thể có mô hình rủi ro khác. Khi đó, cân nhắc security chain riêng và đánh giá nguồn credential; không tự tắt CSRF cho cả hệ thống nếu còn endpoint browser khác.
+An API that only accepts bearer tokens explicitly placed in `Authorization` by the client and **never uses browser cookies/sessions** may have a different risk model. In that case, consider a separate security chain and verify the credential source; do not disable CSRF system-wide if browser endpoints still exist.
 
-### 8.3. Nhầm `authorizeExchange`, `securityMatcher` và CSRF matcher
+### 8.3. Confusing `authorizeExchange`, `securityMatcher`, and the CSRF Matcher
 
-| Cấu hình | Quyết định |
+| Configuration | What It Decides |
 | --- | --- |
-| `securityMatcher(...)` của `ServerHttpSecurity` | **SecurityWebFilterChain nào áp dụng** cho request. |
-| `authorizeExchange(...).pathMatchers(...).permitAll()` | Người gọi có cần quyền/xác thực để truy cập hay không. |
-| `csrf(...).requireCsrfProtectionMatcher(...)` | Request **có phải cung cấp CSRF token** hay không. |
+| `ServerHttpSecurity.securityMatcher(...)` | **Which `SecurityWebFilterChain` applies** to the request. |
+| `authorizeExchange(...).pathMatchers(...).permitAll()` | Whether the caller needs authentication/permissions to access it. |
+| `csrf(...).requireCsrfProtectionMatcher(...)` | Whether the request **must supply a CSRF token**. |
 
-Nếu security chain đang chọn **không chứa CSRF filter**, matcher CSRF của chain khác **không chạy**. Vì vậy trước khi sửa matcher, kiểm tra thứ tự của các `SecurityWebFilterChain`, `securityMatcher` và route thực tế. Không sử dụng `permitAll()` như một “cách bỏ qua CSRF”; nó không có tác dụng đó.
+If the selected security chain **does not include the CSRF filter**, another chain's CSRF matcher **will not run**. Therefore, before modifying matchers, inspect `SecurityWebFilterChain` ordering, `securityMatcher`, and actual routes. Never use `permitAll()` as a "way to bypass CSRF"; it has no such effect.
 
-**Lưu ý khác biệt Servlet:** Các ví dụ dùng `ignoringRequestMatchers(...)` trong `CsrfConfigurer` dành cho `HttpSecurity` (Servlet) **không phải cách cấu hình `ServerHttpSecurity.CsrfSpec` của WebFlux**. Với WebFlux dùng `requireCsrfProtectionMatcher(ServerWebExchangeMatcher)` như ở trên, hoặc thiết kế các chain riêng một cách có kiểm soát.
+**Note on Servlet differences:** Examples using `ignoringRequestMatchers(...)` in `CsrfConfigurer` for `HttpSecurity` (Servlet) **are not how `ServerHttpSecurity.CsrfSpec` is configured in WebFlux**. In WebFlux, use `requireCsrfProtectionMatcher(ServerWebExchangeMatcher)` as shown above, or design separate chains deliberately.
 
-## 9. Điều kiện để webhook được miễn CSRF an toàn
+## 9. Conditions for Safely Exempting a Webhook from CSRF
 
-CSRF bảo vệ các request mà browser có thể tự gửi credential. Một webhook server-to-server không dùng cookie phiên thường **không phù hợp** với cơ chế CSRF token lấy từ form, nhưng điều đó **không đồng nghĩa có thể tiếp nhận request ẩn danh mà không xác thực**.
+CSRF protects requests where browsers can attach credentials automatically. A server-to-server webhook that does not use session cookies typically **does not fit** form-based CSRF tokens, yet that **does not mean accepting anonymous requests without authentication**.
 
-Nếu loại trừ `POST /integrations/partner/events`, tối thiểu cần:
+If excluding `POST /integrations/partner/events`, at minimum enforce:
 
-1. **Xác minh nguồn webhook:** Kiểm tra HMAC/signature trên **payload bytes** và dữ liệu canonical theo tài liệu nhà cung cấp, dùng secret lưu an toàn; hoặc mTLS/credential mạnh nếu là giao thức phù hợp.
-2. **Chống phát lại:** Kiểm tra timestamp trong khoảng thời gian cho phép, event ID/nonce đã xử lý; lưu trạng thái chống replay phù hợp giữa nhiều node.
-3. **So sánh an toàn:** Dùng so sánh constant-time với chữ ký kỳ vọng và xử lý missing/bad signature như yêu cầu **không được xác thực**.
-4. **Giới hạn đầu vào:** Giới hạn request size, xử lý idempotency, rate limit, kiểm soát loại sự kiện và các thao tác nghiệp vụ.
-5. **Không gắn session browser:** Không dùng cookie đăng nhập của người dùng làm cơ sở chấp nhận webhook; tránh reuse cùng route cho yêu cầu HTML và webhook.
+1. **Webhook origin verification:** Verify HMAC/signatures over **payload bytes** and canonical data per provider specs using securely stored secrets; or strong mTLS/credentials where appropriate.
+2. **Replay protection:** Validate timestamps within an allowed window and track processed event IDs/nonces; persist anti-replay state appropriately across nodes.
+3. **Safe comparison:** Use constant-time comparison against expected signatures and treat missing/invalid signatures as **unauthenticated** requests.
+4. **Input hardening:** Enforce request size limits, idempotency, rate limits, allowed event types, and business-rule checks.
+5. **No browser session binding:** Never rely on user login cookies to accept webhooks; avoid reusing the same route for both HTML requests and webhooks.
 
-Matcher **chỉ làm nhiệm vụ phân loại request**, không kiểm chứng chữ ký. Không được làm kiểu “nếu header `X-Webhook-Signature` tồn tại thì bỏ CSRF” rồi quên kiểm tra chữ ký trong webhook handler; kẻ tấn công có thể tự gửi một header có tên tương tự.
+A matcher **only classifies requests**; it does not verify signatures. Never do "if header `X-Webhook-Signature` is present, skip CSRF" and forget to verify the signature inside the webhook handler; an attacker can send a header with that name themselves.
 
-Nếu webhook bị `403` sau khi loại trừ CSRF, hãy kiểm tra **chữ ký, authentication, authorization hoặc policy khác**, không mặc định ngoại lệ CSRF chưa hoạt động.
+If a webhook receives `403` after CSRF exclusion, check **signature verification, authentication, authorization, or other policies** rather than assuming the CSRF exception failed.
 
-## 10. Kiểm thử matcher bằng Reactor StepVerifier
+## 10. Testing the Matcher with Reactor StepVerifier
 
-Matcher là một publisher Reactive; có thể **kiểm thử chính logic matcher** mà chưa cần khởi động ứng dụng. Bài test sau dùng `spring-test`, `spring-security-web`, `reactor-test` và JUnit 5.
+Because a matcher is a Reactive publisher, you can **unit test the matcher logic itself** without booting the application. The following test uses `spring-test`, `spring-security-web`, `reactor-test`, and JUnit 5.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -417,26 +417,26 @@ class CsrfRequestMatcherTest {
 }
 ```
 
-**Giới hạn của unit test:** `result.isMatch() == true` chỉ chứng minh request **phải qua bước CSRF**. Nó chưa chứng minh filter thực sự trả `403` cho request thiếu token, hoặc webhook đã kiểm tra HMAC. Cần thêm test tích hợp cho security chain, session/cookie và xác minh webhook.
+**Limitation of unit tests:** `result.isMatch() == true` only proves the request **must go through the CSRF step**. It does not prove the filter actually returns `403` for missing tokens or that the webhook verifies HMAC. Add integration tests for the security chain, sessions/cookies, and webhook verification.
 
-### Ma trận kiểm thử tích hợp
+### Integration Test Matrix
 
-| Request | Có CSRF token? | Kỳ vọng |
+| Request | Has CSRF Token? | Expectation |
 | --- | --- | --- |
-| `GET /account/profile` | Không | Không bị chặn **vì CSRF**; vẫn chịu authentication/authorization. |
-| `POST /account/profile`, cookie hợp lệ | Thiếu | **403 do CSRF** nếu chain/handler được cấu hình đúng. |
-| `POST /account/profile`, cookie hợp lệ | Token đúng | Qua bước CSRF; controller/quyền quyết định kết quả cuối. |
-| `POST /login` hoặc `POST /logout` | Thiếu | Vẫn yêu cầu CSRF, không bị loại trừ bởi webhook matcher. |
-| `POST /integrations/partner/events` | Thiếu | Không bị chặn **chỉ vì CSRF**; chữ ký webhook giả/thiếu phải bị từ chối bởi cơ chế khác. |
-| `POST /integrations/partner/events` | Không | Chỉ xử lý thành công nếu webhook signature và các quy tắc nghiệp vụ hợp lệ. |
-| `POST /integrations/other/events` | Thiếu | **Vẫn yêu cầu CSRF** nếu request thuộc chain này. |
-| `PUT /integrations/partner/events` | Thiếu | **Vẫn yêu cầu CSRF**, hoặc có thể bị route từ chối do method không hỗ trợ. |
+| `GET /account/profile` | No | Not blocked **for CSRF**; still subject to authentication/authorization. |
+| `POST /account/profile`, valid cookie | Missing | **`403` due to CSRF** if chain/handler are properly configured. |
+| `POST /account/profile`, valid cookie | Valid token | Passes CSRF step; controller/permissions decide final result. |
+| `POST /login` or `POST /logout` | Missing | Still requires CSRF; not excluded by the webhook matcher. |
+| `POST /integrations/partner/events` | Missing | Not blocked **solely for CSRF**; missing/fake webhook signatures must be rejected by another mechanism. |
+| `POST /integrations/partner/events` | No | Succeeds only if webhook signature and business rules are valid. |
+| `POST /integrations/other/events` | Missing | **Still requires CSRF** if the request hits this chain. |
+| `PUT /integrations/partner/events` | Missing | **Still requires CSRF**, or may be rejected by routing as unsupported method. |
 
-Với `WebTestClient` và `spring-security-test`, có thể kiểm tra đường bảo vệ CSRF của endpoint browser:
+With `WebTestClient` and `spring-security-test`, you can test CSRF enforcement on browser endpoints:
 
 ```java
-// Thân bài test; client đã được bind application context
-// và .apply(springSecurity()); POST /account/profile trả 2xx khi hợp lệ.
+// Test bodies; client is bound to the application context
+// with .apply(springSecurity()); POST /account/profile returns 2xx when valid.
 // Static imports: SecurityMockServerConfigurers.mockUser(), csrf().
 
 client.mutateWith(mockUser())
@@ -450,47 +450,47 @@ client.mutateWith(mockUser()).mutateWith(csrf())
     .expectStatus().is2xxSuccessful();
 ```
 
-`csrf()` là tiện ích dành cho **test**, không tái hiện đầy đủ quá trình client thực lấy token và giữ cookie. Với bài kiểm thử HTTP end-to-end, mở `GET /csrf` hoặc trang form để lấy token, giữ cookie/session và gửi lại token đúng trong POST. Riêng webhook cần có **bài test chữ ký giả, chữ ký hợp lệ, timestamp sai và replay**; không dùng kết quả “matcher notMatch” làm bằng chứng webhook đã an toàn.
+`csrf()` is a **testing** utility and does not reproduce the full flow of a real client fetching tokens and retaining cookies. For end-to-end HTTP tests, call `GET /csrf` or a form page to fetch the token, preserve cookies/session, and send the exact token in POST. For webhooks specifically, add **tests for fake signatures, valid signatures, stale timestamps, and replays**; never treat "matcher returns notMatch" as proof the webhook is secure.
 
-## 11. Chẩn đoán khi matcher gây lỗi
+## 11. Troubleshooting When a Matcher Causes Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| `POST /account/profile` thiếu token vẫn đi qua | Matcher chỉ match `/webhooks/**` hoặc path/method quá hẹp | Bắt đầu bằng `CsrfWebFilter.DEFAULT_CSRF_MATCHER`, chỉ thêm phủ định cho ngoại lệ hẹp. |
-| `POST /login` hoặc `POST /logout` không cần CSRF | Scope matcher chỉ bảo vệ `/account/**` | Kiểm tra toàn bộ unsafe endpoints, đặc biệt login/logout; tránh matcher chỉ theo path. |
-| `GET /account/profile` bị yêu cầu token | Dùng `pathMatchers("/account/**")` trực tiếp làm require matcher | Dùng default unsafe matcher trong biểu thức AND; GET phải được xử lý như method an toàn. |
-| `POST` webhook vẫn trả `403` | Matcher không khớp path/method; hoặc chữ ký/quyền truy cập khác chặn | Test `matcher.matches(exchange)` trước, sau đó truy nguồn gốc `403` từ các filter khác. |
-| Ngoại lệ webhook áp dụng cho quá nhiều route | Dùng `/integrations/**` hoặc `/api/**` | Thay bằng exact path và method, test negative cases. |
-| `PUT`/`PATCH` bị bỏ CSRF | Custom matcher chỉ liệt kê `POST` | Dùng `DEFAULT_CSRF_MATCHER` để giữ toàn bộ các method không an toàn. |
-| Một chain bảo vệ, chain khác không | `securityMatcher(...)`/chain order khác nhau | Kiểm tra SecurityWebFilterChain được chọn trước khi đánh giá matcher CSRF. |
-| CORS preflight `OPTIONS` thất bại | CORS policy, không phải token CSRF | Kiểm tra allowed origin, credentials và request header; đừng tắt CSRF. |
-| Token có nhưng POST vẫn `403` | Session/cookie không khớp, raw/masked token không tương thích request handler | Kiểm tra repository, `CsrfToken`, cookie và handler XOR riêng. |
-| Webhook thiếu chữ ký vẫn cập nhật dữ liệu | Đã loại trừ CSRF nhưng không có xác thực webhook độc lập | Chặn xử lý nghiệp vụ cho đến khi xác minh chữ ký, timestamp và replay. |
+| `POST /account/profile` without token still goes through | Matcher only matched `/webhooks/**` or path/method was too narrow | Start from `CsrfWebFilter.DEFAULT_CSRF_MATCHER` and negate only the narrow exception. |
+| `POST /login` or `POST /logout` does not require CSRF | Matcher scope only protected `/account/**` | Audit all unsafe endpoints, especially login/logout; avoid path-only matchers. |
+| `GET /account/profile` requires a token | Passed `pathMatchers("/account/**")` directly as require matcher | Include the default unsafe matcher in an AND expression; GET must behave as a safe method. |
+| Webhook `POST` still returns `403` | Matcher did not match path/method; or signature/access control blocked it | Test `matcher.matches(exchange)` first, then trace `403` origin across other filters. |
+| Webhook exception applies to too many routes | Used `/integrations/**` or `/api/**` | Replace with exact path and method; test negative cases. |
+| `PUT`/`PATCH` skipped CSRF | Custom matcher listed only `POST` | Use `DEFAULT_CSRF_MATCHER` to keep all unsafe methods protected. |
+| One chain protects, another does not | Different `securityMatcher(...)`/chain ordering | Verify which `SecurityWebFilterChain` is selected before evaluating the CSRF matcher. |
+| CORS preflight `OPTIONS` fails | CORS policy, not CSRF token | Check allowed origins, credentials, and request headers; never disable CSRF. |
+| Token present yet POST still returns `403` | Session/cookie mismatch, or raw/masked token incompatible with handler | Check repository, `CsrfToken`, cookies, and XOR handler separately. |
+| Webhook without signature still mutates data | Excluded from CSRF without independent webhook verification | Block business execution until signature, timestamp, and replay checks pass. |
 
-**Thứ tự điều tra hiệu quả:** HTTP method/path thực tế → security chain được chọn → matcher có match không → nếu có, token kỳ vọng/actual token → nếu không, cơ chế xác thực webhook/authorization → CORS, cookie và proxy. Không log giá trị CSRF token, cookie phiên hay webhook secret; chỉ ghi kết quả phân loại, mã lỗi và request ID được quản lý an toàn.
+**Effective investigation order:** actual HTTP method/path → selected security chain → does matcher match? → if yes, expected/actual token → if no, webhook verification/authorization mechanism → CORS, cookies, and proxies. Never log CSRF token values, session cookies, or webhook secrets; record only classification results, error codes, and safely managed request IDs.
 
-## 12. Bài thực hành và ghi nhớ
+## 12. Hands-on Practice and Takeaways
 
-**Bài tập:** Xây ứng dụng WebFlux có `GET /products`, `POST /account/profile`, `POST /login`, `POST /logout` và `POST /integrations/partner/events`. Dùng `DEFAULT_CSRF_MATCHER` kết hợp `AND NOT` để loại trừ **duy nhất** webhook POST. Viết unit test cho tất cả các trường hợp trong bảng mục 5, đặc biệt thêm `PATCH` và `PUT`. Sau đó dùng `WebTestClient` chứng minh:
+**Exercise:** Build a WebFlux app with `GET /products`, `POST /account/profile`, `POST /login`, `POST /logout`, and `POST /integrations/partner/events`. Combine `DEFAULT_CSRF_MATCHER` with `AND NOT` to exclude **only** the webhook POST. Write unit tests for every case in Section 5's table, explicitly including `PATCH` and `PUT`. Then use `WebTestClient` to prove:
 
-1. POST browser thiếu CSRF token bị chặn; POST có token đúng và cookie hợp lệ qua bước CSRF.
-2. POST login/logout vẫn thuộc diện kiểm tra CSRF, dù các endpoint này có thể cho phép chưa đăng nhập.
-3. POST webhook không bị chặn **vì CSRF**, nhưng payload thiếu/sai HMAC, timestamp quá cũ hoặc replay vẫn phải bị từ chối bởi xác minh webhook.
-4. Mở rộng route `/integrations/partner/events/extra` không tự được miễn; nếu có thay đổi chính sách, cần xét duyệt và sửa test.
+1. Browser POST without a CSRF token is blocked; POST with valid token and valid cookie passes CSRF.
+2. Login/logout POSTs remain protected by CSRF even though those endpoints may permit unauthenticated access.
+3. Webhook POST is not blocked **because of CSRF**, yet payloads with missing/invalid HMAC, expired timestamps, or replays are still rejected by webhook verification.
+4. Extending routes such as `/integrations/partner/events/extra` does not automatically receive exemption; policy changes require review and test updates.
 
-**Điểm cần nhớ:**
+**Key takeaways:**
 
-- `ServerWebExchangeMatcher.matches(...)` trả **`Mono<MatchResult>`**, không phải `boolean` hay `Mono<Boolean>`.
-- `requireCsrfProtectionMatcher(...)` **thay thế điều kiện cần CSRF của chain**, không chỉ “bổ sung” một rule.
-- Cách an toàn cho ngoại lệ hẹp là **`CsrfWebFilter.DEFAULT_CSRF_MATCHER AND NOT(exact exception)`**.
-- Không trộn lẫn ba khái niệm **security chain selection**, **authorization** và **CSRF requirement**.
-- Chỉ loại trừ CSRF khi có cơ sở rủi ro rõ ràng và cơ chế bảo vệ thay thế; đặc biệt không bỏ CSRF toàn bộ API dùng browser cookie.
+- `ServerWebExchangeMatcher.matches(...)` returns **`Mono<MatchResult>`**, not `boolean` or `Mono<Boolean>`.
+- `requireCsrfProtectionMatcher(...)` **replaces the chain's CSRF condition**, rather than "appending" a rule.
+- The safe way to carve out a narrow exception is **`CsrfWebFilter.DEFAULT_CSRF_MATCHER AND NOT(exact exception)`**.
+- Never conflate **security chain selection**, **authorization**, and **CSRF requirement**.
+- Only exempt a route from CSRF when there is a clear risk basis and an alternative defense mechanism; especially never drop CSRF across all browser-cookie APIs.
 
-## Tài liệu tham khảo chính thức
+## Official Documentation
 
-- [Spring Security — CSRF cho WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html)
+- [Spring Security — CSRF for WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html)
 - [Spring Security API — ServerHttpSecurity.CsrfSpec](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/web/server/ServerHttpSecurity.CsrfSpec.html)
-- [Spring Security API — CsrfWebFilter và DEFAULT_CSRF_MATCHER](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/csrf/CsrfWebFilter.html)
+- [Spring Security API — CsrfWebFilter and DEFAULT_CSRF_MATCHER](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/csrf/CsrfWebFilter.html)
 - [Spring Security API — ServerWebExchangeMatcher](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/util/matcher/ServerWebExchangeMatcher.html)
 - [Spring Security API — ServerWebExchangeMatchers](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/util/matcher/ServerWebExchangeMatchers.html)
 - [Spring Security API — AndServerWebExchangeMatcher](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/util/matcher/AndServerWebExchangeMatcher.html)

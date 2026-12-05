@@ -1,14 +1,14 @@
-# Gửi lại cookie hoặc header từ phản hồi trước
+# Resending a Cookie or Header from a Previous Response
 
-Trong ứng dụng Spring WebFlux dùng Spring Session, một request có thể tạo `WebSession`, ghi thuộc tính rồi trả session identifier về client. Với resolver dùng cookie, identifier thường được gửi qua `Set-Cookie`; với resolver dùng header, identifier được gửi qua một response header do ứng dụng cấu hình. Client phải lấy đúng giá trị từ phản hồi trước và gửi lại trong request tiếp theo để server khôi phục cùng session từ repository.
+In a Spring WebFlux application using Spring Session, a request can create a `WebSession`, write attributes, and return a session identifier to the client. With a cookie resolver, the identifier is typically sent via `Set-Cookie`; with a header resolver, the identifier is sent via an application-configured response header. The client must capture that exact value from the previous response and send it back on the next request so the server can restore the same session from the repository.
 
-Đây là một chu trình HTTP quan trọng cần kiểm thử ở tầng WebFlux. Chỉ gọi hai controller method trong cùng một test hoặc tự tạo một session ID không chứng minh cookie/header resolver và repository hoạt động. Bài này dùng `WebTestClient` để thực hiện hai request riêng biệt, lấy credential từ response đầu tiên, gửi lại trong request thứ hai và xác minh thuộc tính được khôi phục. Phạm vi là Spring Session reactive trên WebFlux, với kho chia sẻ như Redis; API reactive sử dụng `Mono`, `Flux` và `WebSession`.
+This is a critical HTTP round-trip to test at the WebFlux layer. Calling two controller methods in the same test or fabricating a session ID yourself does not prove that the cookie/header resolver and repository work. This lesson uses `WebTestClient` to execute two separate requests, extract the credential from the first response, resend it in the second request, and verify that attributes are restored. The scope is reactive Spring Session on WebFlux, backed by a shared store such as Redis; reactive APIs use `Mono`, `Flux`, and `WebSession`.
 
-## 1. Vòng đời WebSession qua hai request
+## 1. WebSession Lifecycle Across Two Requests
 
-### 1.1. Request đầu tiên lấy và thay đổi WebSession
+### 1.1. The First Request Obtains and Modifies WebSession
 
-Trong WebFlux, controller thường nhận `ServerWebExchange` và gọi `exchange.getSession()`. Phương thức này trả `Mono<WebSession>` vì việc lấy session có thể cần truy cập repository bất đồng bộ.
+In WebFlux, controllers commonly accept `ServerWebExchange` and call `exchange.getSession()`. This method returns `Mono<WebSession>` because retrieving a session may require asynchronous repository access.
 
 ```java
 return exchange.getSession().map(session -> {
@@ -17,11 +17,11 @@ return exchange.getSession().map(session -> {
 });
 ```
 
-Khi thuộc tính được thêm, session được khởi động và Spring Session có thể lưu session ở cuối vòng đời response. `WebSessionManager` phối hợp với `WebSessionIdResolver` và `ReactiveSessionRepository` để nạp, lưu và phát session identifier. Client không cần biết session được lưu trong Redis hay một repository reactive khác.
+When an attribute is added, the session is started and Spring Session can save it at the end of the response lifecycle. `WebSessionManager` coordinates with `WebSessionIdResolver` and `ReactiveSessionRepository` to load, save, and issue the session identifier. The client does not need to know whether the session is stored in Redis or another reactive repository.
 
-### 1.2. Phản hồi đầu tiên trả session identifier
+### 1.2. The First Response Returns the Session Identifier
 
-Với cookie resolver, response có thể chứa:
+With a cookie resolver, the response may contain:
 
 ```http
 HTTP/1.1 200 OK
@@ -29,13 +29,13 @@ Set-Cookie: SESSION=<opaque-session-id>; Path=/; HttpOnly; Secure; SameSite=Lax
 Content-Type: application/json
 ```
 
-Tên cookie mặc định phổ biến là `SESSION`, nhưng có thể được cấu hình. Giá trị là một identifier opaque do server phát hành. Không decode, sửa hoặc tự sinh giá trị này trong client.
+A common default cookie name is `SESSION`, though it can be configured. The value is an opaque identifier issued by the server. Do not decode, alter, or generate this value on the client.
 
-Với header resolver, response có thể chứa một header như `X-Session-Id`. Tên header và cách phát hành phụ thuộc resolver được cấu hình. Session ID là bearer credential trong cả hai trường hợp; không ghi giá trị thô vào log.
+With a header resolver, the response may contain a header such as `X-Session-Id`. The header name and issuance behavior depend on the configured resolver. A session ID is a bearer credential in both cases; never log raw values.
 
-### 1.3. Request tiếp theo gửi lại đúng giá trị
+### 1.3. The Next Request Resends the Exact Value
 
-Với cookie, browser hoặc test client gửi:
+With cookies, the browser or test client sends:
 
 ```http
 GET /web-session/current HTTP/1.1
@@ -44,7 +44,7 @@ Cookie: SESSION=<opaque-session-id>
 Accept: application/json
 ```
 
-Với header resolver, client gửi header đã nhận:
+With a header resolver, the client sends the header it received:
 
 ```http
 GET /web-session/current HTTP/1.1
@@ -53,9 +53,9 @@ X-Session-Id: <opaque-session-id>
 Accept: application/json
 ```
 
-Resolver lấy identifier từ request, `WebSessionManager` yêu cầu repository tìm session và WebFlux cung cấp `WebSession` đã khôi phục cho handler. Nếu session không còn tồn tại hoặc đã hết hạn, server không thể khôi phục trạng thái cũ.
+The resolver extracts the identifier from the request, `WebSessionManager` asks the repository to look up the session, and WebFlux supplies the restored `WebSession` to the handler. If the session no longer exists or has expired, the server cannot restore the previous state.
 
-### 1.4. Sơ đồ chu trình
+### 1.4. Round-Trip Diagram
 
 ```mermaid
 sequenceDiagram
@@ -63,38 +63,38 @@ sequenceDiagram
     participant W as WebFlux WebSessionManager
     participant R as ReactiveSessionRepository
     participant H as Handler
-    C->>W: POST /web-session/start (chưa có identifier)
-    W->>R: Tạo WebSession mới
+    C->>W: POST /web-session/start (no identifier yet)
+    W->>R: Create new WebSession
     W->>H: ServerWebExchange + WebSession
-    H->>H: Ghi workflowMarker
+    H->>H: Write workflowMarker
     H-->>W: Mono<SessionView>
-    W->>R: Lưu session khi response được commit
-    W-->>C: Response + Set-Cookie hoặc session header
-    C->>W: GET /web-session/current + cookie/header cũ
-    W->>R: Tìm session theo identifier
-    R-->>W: WebSession và attributes
-    W->>H: Handler nhận session đã khôi phục
-    H-->>C: Response có workflowMarker cũ
+    W->>R: Save session when response commits
+    W-->>C: Response + Set-Cookie or session header
+    C->>W: GET /web-session/current + old cookie/header
+    W->>R: Find session by identifier
+    R-->>W: WebSession and attributes
+    W->>H: Handler receives restored session
+    H-->>C: Response with previous workflowMarker
 ```
 
-Test phải chứng minh response đầu phát identifier, request thứ hai gửi lại identifier đó và thuộc tính cũ xuất hiện trong response thứ hai.
+Tests must prove that the first response issues the identifier, the second request resends that identifier, and the previous attribute appears in the second response.
 
-## 2. WebSession khác HttpSession
+## 2. WebSession Differs from HttpSession
 
-| Đặc điểm | Servlet `HttpSession` | Reactive `WebSession` |
+| Characteristic | Servlet `HttpSession` | Reactive `WebSession` |
 |---|---|---|
 | API | `HttpServletRequest.getSession()` | `ServerWebExchange.getSession()` |
-| Kiểu trả về | Đối tượng đồng bộ | `Mono<WebSession>` |
+| Return type | Synchronous object | `Mono<WebSession>` |
 | Repository | `SessionRepository` | `ReactiveSessionRepository` |
-| Filter/lifecycle | `SessionRepositoryFilter` | WebFlux `WebSessionManager` và `WebSessionIdResolver` |
-| Kiểm thử HTTP | MockMvc | WebTestClient |
-| Lưu thay đổi | Theo flush/save mode của Servlet repository | Reactive save gắn với vòng đời WebSession/response commit |
+| Filter/lifecycle | `SessionRepositoryFilter` | WebFlux `WebSessionManager` and `WebSessionIdResolver` |
+| HTTP testing | MockMvc | WebTestClient |
+| Saving changes | According to Servlet repository flush/save mode | Reactive save tied to `WebSession`/response commit lifecycle |
 
-Không dùng `HttpSession` hoặc `SessionRepositoryFilter` làm mô hình cho ứng dụng WebFlux thuần reactive. Các API và lifecycle khác nhau dù mục tiêu chia sẻ session qua Redis/JDBC tương tự nhau.
+Do not use `HttpSession` or `SessionRepositoryFilter` as the mental model for a purely reactive WebFlux application. The APIs and lifecycles differ even though the goal of sharing sessions via Redis/JDBC is similar.
 
-### 2.1. `WebSession` được truy cập bất đồng bộ
+### 2.1. `WebSession` Is Accessed Asynchronously
 
-`ServerWebExchange.getSession()` trả `Mono<WebSession>`. Controller phải nối các thao tác trong pipeline reactive:
+`ServerWebExchange.getSession()` returns `Mono<WebSession>`. Controllers must chain operations inside the reactive pipeline:
 
 ```java
 public Mono<SessionView> current(ServerWebExchange exchange) {
@@ -104,17 +104,17 @@ public Mono<SessionView> current(ServerWebExchange exchange) {
 }
 ```
 
-Không gọi `block()` hoặc tự `subscribe()` trong controller/service để lấy session. Làm vậy có thể chặn event loop, tách việc thực thi khỏi lifecycle của request và khiến lỗi khó được chuyển tới response. Hãy trả `Mono`/`Flux` để framework điều phối subscription.
+Do not call `block()` or manually `subscribe()` inside a controller/service to fetch the session. Doing so can block the event loop, detach execution from the request lifecycle, and make errors difficult to translate into a response. Return `Mono`/`Flux` so the framework coordinates subscription.
 
-### 2.2. Session thường được tạo lười
+### 2.2. Sessions Are Usually Created Lazily
 
-Lấy `WebSession` không nhất thiết đồng nghĩa server đã phát cookie ngay. Session thường chỉ bắt đầu khi có thay đổi hoặc được yêu cầu lưu. Một request không thay đổi thuộc tính có thể không tạo identifier mới. Vì vậy, test tạo session cần thực hiện một thay đổi rõ ràng rồi chờ response hoàn tất trước khi đọc cookie/header.
+Obtaining `WebSession` does not necessarily mean the server emits a cookie immediately. A session typically starts only when modified or explicitly requested to save. A request that modifies no attributes may not issue a new identifier. Therefore, tests that create a session should make an explicit modification and wait for the response to complete before reading the cookie/header.
 
-## 3. Cấu hình Spring Session reactive với Redis
+## 3. Configuring Reactive Spring Session with Redis
 
-### 3.1. Bật Redis WebSession repository
+### 3.1. Enabling the Redis WebSession Repository
 
-Một ứng dụng WebFlux có thể bật Spring Session Redis bằng cấu hình server-side:
+A WebFlux application can enable Spring Session Redis with server-side configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -126,13 +126,13 @@ public class ReactiveSessionConfiguration {
 }
 ```
 
-Ứng dụng cần dependency Spring Session Data Redis và một `ReactiveRedisConnectionFactory` phù hợp. Trong ứng dụng Spring Boot, connection factory thường được cấu hình từ Redis starter và properties. Tất cả instance cần dùng cùng Redis deployment và cùng namespace nếu phải khôi phục cùng session.
+The application needs the Spring Session Data Redis dependency and a compatible `ReactiveRedisConnectionFactory`. In a Spring Boot application, the connection factory is typically configured from the Redis starter and properties. All instances must share the same Redis deployment and the same namespace if they must restore the same sessions.
 
-Không cấu hình đồng thời nhiều repository reactive cạnh tranh nhau. Chọn một nguồn session chính và kiểm tra cấu hình auto-configuration/annotation theo phiên bản Spring Session đang dùng.
+Do not configure multiple competing reactive repositories simultaneously. Choose one primary session source and verify auto-configuration/annotation settings for your Spring Session version.
 
-### 3.2. Session identifier qua cookie
+### 3.2. Session Identifier via Cookie
 
-Spring Session WebFlux sử dụng `WebSessionIdResolver`. Cookie là lựa chọn thường gặp cho browser. Có thể tùy chỉnh resolver:
+Spring Session WebFlux uses `WebSessionIdResolver`. Cookies are the common choice for browsers. You can customize the resolver:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -152,22 +152,22 @@ public class WebSessionCookieConfiguration {
 }
 ```
 
-Tên package/API cần khớp phiên bản Spring Session và Spring Framework của dự án. Nếu chỉ dùng cookie mặc định, không cần khai báo resolver riêng. Khi có bean tùy chỉnh, xác minh cấu hình `@EnableRedisWebSession` sử dụng đúng resolver đó.
+Package names/APIs must match your project's Spring Session and Spring Framework versions. If using only default cookies, no custom resolver bean is required. When declaring a custom bean, verify that the `@EnableRedisWebSession` setup uses that resolver.
 
-### 3.3. Bảo vệ cookie
+### 3.3. Securing Cookies
 
-Cookie session dùng trong production cần được bảo vệ bằng HTTPS và các thuộc tính phù hợp:
+Session cookies in production must be protected with HTTPS and appropriate attributes:
 
-- `Secure`: browser chỉ gửi cookie qua HTTPS.
-- `HttpOnly`: JavaScript không đọc được cookie.
-- `SameSite`: giảm việc gửi cookie trong một số request cross-site.
-- `Path` và `Domain`: giới hạn host/path nhận cookie.
+- `Secure`: the browser sends the cookie only over HTTPS.
+- `HttpOnly`: JavaScript cannot read the cookie.
+- `SameSite`: reduces cookie transmission on certain cross-site requests.
+- `Path` and `Domain`: restrict which hosts/paths receive the cookie.
 
-Các tùy chọn cookie có thể được cấu hình qua cookie resolver hoặc cookie initializer theo API của phiên bản. Nếu ứng dụng dùng OIDC redirect/callback cross-site, kiểm thử `SameSite` trên browser thực tế. WebTestClient gửi cookie theo lệnh test và không mô phỏng đầy đủ chính sách browser.
+Cookie options can be configured via the cookie resolver or a cookie initializer depending on the version's API. If the application uses cross-site OIDC redirects/callbacks, test `SameSite` in real browsers. `WebTestClient` sends whatever cookies the test commands and does not fully emulate browser policies.
 
-## 4. Ví dụ WebFlux controller
+## 4. WebFlux Controller Example
 
-Controller dưới đây có một endpoint tạo session và endpoint khác đọc thuộc tính đã lưu. Endpoint đọc không tự ghi đè thuộc tính cũ.
+The controller below has one endpoint to create a session and another to read stored attributes. The read endpoint does not overwrite previous attributes.
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -211,15 +211,15 @@ public class WebSessionProbeController {
 }
 ```
 
-`exchange.getSession()` tạo hoặc lấy session theo lifecycle WebFlux. Ở endpoint `/current`, session mới nếu có sẽ không chứa `workflowMarker`, do đó handler từ chối. Với API thực tế, kết hợp Spring Security để xác thực principal và phân quyền; một marker trong session chỉ là dữ liệu trạng thái, không tự chứng minh danh tính.
+`exchange.getSession()` creates or retrieves a session according to the WebFlux lifecycle. On `/current`, a newly created session (if any) will not contain `workflowMarker`, so the handler rejects it. For real APIs, combine Spring Security to authenticate the principal and authorize requests; a marker in the session is merely state data and does not by itself prove identity.
 
-## 5. Kiểm thử cookie round-trip bằng WebTestClient
+## 5. Testing Cookie Round-Trip with WebTestClient
 
-### 5.1. Không giả định test client tự giữ cookie
+### 5.1. Do Not Assume the Test Client Keeps Cookies Automatically
 
-WebTestClient được dùng để tạo request và kiểm tra response. Để kiểm tra đúng yêu cầu “lấy cookie từ response trước rồi gửi lại”, hãy chủ động đọc cookie từ `EntityExchangeResult` và gắn nó vào request tiếp theo. Cách này làm rõ test đang truyền đúng giá trị nào.
+`WebTestClient` is used to build requests and assert responses. To test the requirement "capture the cookie from the previous response and resend it," explicitly read the cookie from `EntityExchangeResult` and attach it to the next request. This makes it obvious which exact value the test is passing.
 
-### 5.2. Ví dụ kiểm thử đầy đủ
+### 5.2. Complete Test Example
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -270,36 +270,36 @@ class WebSessionCookieFlowTest {
 }
 ```
 
-Ví dụ giả định endpoint probe được phép gọi trong test context và resolver dùng cookie tên `SESSION`. Nếu Spring Security bảo vệ POST bằng CSRF, thêm token test phù hợp, chẳng hạn `mutateWith(csrf())` từ Spring Security WebFlux test support. Không tắt CSRF trong production chỉ để test dễ hơn.
+This example assumes the probe endpoint is permitted in the test context and the resolver uses the cookie name `SESSION`. If Spring Security protects `POST` with CSRF, add the appropriate test token, such as `mutateWith(csrf())` from Spring Security WebFlux test support. Do not disable CSRF in production just to make testing easier.
 
-### 5.3. Vì sao phải chờ response hoàn tất?
+### 5.3. Why Wait for the Response to Complete?
 
-Spring Session lưu WebSession gắn với vòng đời reactive response. `exchange()` và bước consume response body trong WebTestClient subscribe pipeline và chờ response hoàn tất. Sau khi lấy `EntityExchangeResult`, response cookie đã có thể được kiểm tra.
+Spring Session persists `WebSession` tied to the reactive response lifecycle. Calling `exchange()` and consuming the response body in `WebTestClient` subscribes to the pipeline and waits for the response to complete. Once `EntityExchangeResult` is returned, the response cookie is ready for inspection.
 
-Không lấy cookie trước khi response commit hoặc tự `subscribe()` trong controller để ép ghi session. Cách làm đó phá vỡ lifecycle reactive và khiến test không còn mô phỏng request thật.
+Do not inspect cookies before response commit or manually `subscribe()` inside a controller to force session saving. Doing so breaks the reactive lifecycle and stops the test from simulating real requests.
 
-### 5.4. Kiểm tra thuộc tính cookie
+### 5.4. Checking Cookie Attributes
 
-Ngoài việc cookie tồn tại, có thể kiểm tra:
+Beyond checking that the cookie exists, you can assert:
 
 ```java
 assertEquals("/", sessionCookie.getPath());
 assertEquals(true, sessionCookie.isHttpOnly());
 ```
 
-Kiểm tra `Secure`, `SameSite`, `Domain` theo cấu hình test tương ứng. `ResponseCookie` có thể cung cấp thuộc tính để assertion; nếu cần chứng minh browser thực sự tuân thủ chúng, dùng browser automation qua HTTPS.
+Check `Secure`, `SameSite`, and `Domain` according to your test configuration. `ResponseCookie` exposes attributes for assertions; if you need to prove real browsers enforce them, use browser automation over HTTPS.
 
-## 6. Gửi lại header từ phản hồi trước
+## 6. Resending a Header from a Previous Response
 
-### 6.1. Khi nào dùng header resolver?
+### 6.1. When to Use a Header Resolver?
 
-Header-based session identifier có thể phù hợp với native client hoặc API client cần tự quản lý credential. Nó không phải lựa chọn mặc định cho browser session vì JavaScript và client code có thể truy cập header/identifier, trong khi cookie `HttpOnly` hạn chế khả năng đọc bằng script.
+Header-based session identifiers can suit native clients or API clients that need to manage credentials explicitly. They are not the default choice for browser sessions because JavaScript and client code can access headers/identifiers, whereas `HttpOnly` cookies restrict script access.
 
-Nếu dùng header, cần bảo vệ TLS, không log header, giới hạn CORS, chống replay và xem xét CSRF theo cách credential được truyền. Session ID trong header vẫn là bearer credential; đổi vị trí từ cookie sang header không làm nó ít nhạy cảm hơn.
+If using headers, enforce TLS, do not log headers, restrict CORS, prevent replay, and consider CSRF based on how credentials are transmitted. A session ID in a header is still a bearer credential; moving it from a cookie to a header does not make it less sensitive.
 
-### 6.2. Cấu hình `HeaderWebSessionIdResolver`
+### 6.2. Configuring `HeaderWebSessionIdResolver`
 
-Có thể dùng resolver header thay cho cookie resolver:
+You can use a header resolver instead of a cookie resolver:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -317,9 +317,9 @@ public class WebSessionHeaderConfiguration {
 }
 ```
 
-Chỉ cấu hình một resolver phù hợp cho một ứng dụng/endpoint domain; không giả định cookie resolver và header resolver tự động đồng thời hoạt động. Xác minh constructor và package với phiên bản Spring Session đang dùng.
+Configure only one appropriate resolver for an application/endpoint domain; do not assume a cookie resolver and a header resolver work simultaneously by default. Verify constructor signatures and package names against your Spring Session version.
 
-### 6.3. Kiểm thử gửi lại header
+### 6.3. Testing Resending a Header
 
 ```java
 @Test
@@ -346,17 +346,17 @@ void sendsSessionHeaderFromFirstResponseOnTheNextRequest() {
 }
 ```
 
-Test phải chạy với `HeaderWebSessionIdResolver` đã được cấu hình trong application context. Không dùng kết quả test cookie để kết luận header resolver hoạt động; hai cách truyền identifier cần test riêng.
+The test must run with `HeaderWebSessionIdResolver` configured in the application context. Do not use cookie test results to conclude the header resolver works; both identifier transport mechanisms require separate tests.
 
-### 6.4. Không trộn header session ID với bearer access token
+### 6.4. Do Not Mix Header Session IDs with Bearer Access Tokens
 
-`X-Session-Id` ở ví dụ là identifier để tìm `WebSession`, không phải OAuth2 access token. Không đặt tên hoặc xử lý khiến client nhầm nó với `Authorization: Bearer ...`. Nếu API dùng bearer token stateless, thường không cần Spring Session để lưu Authentication.
+`X-Session-Id` in the example is an identifier to look up `WebSession`, not an OAuth2 access token. Do not name or process it in a way that causes clients to confuse it with `Authorization: Bearer ...`. If an API uses stateless bearer tokens, it typically does not need Spring Session to store `Authentication`.
 
-## 7. Kiểm thử khi không gửi lại cookie/header
+## 7. Testing Without Resending the Cookie/Header
 
-### 7.1. Không có identifier
+### 7.1. Missing Identifier
 
-Gửi request `/web-session/current` mà không có cookie/header. Handler nhận một session mới hoặc chưa được khởi động tùy lifecycle, nhưng không có `workflowMarker`; response phải từ chối yêu cầu cần trạng thái cũ.
+Send a request to `/web-session/current` without a cookie/header. Depending on the lifecycle, the handler receives a new or unstarted session, without `workflowMarker`; the response must reject a request that requires previous state.
 
 ```java
 @Test
@@ -369,25 +369,25 @@ void requestWithoutSessionIdentifierCannotReadPreviousState() {
 }
 ```
 
-### 7.2. Identifier sai hoặc session đã bị xóa
+### 7.2. Invalid Identifier or Deleted Session
 
-Nếu gửi một identifier không tồn tại, repository không trả session tương ứng. Server không được suy ra danh tính từ giá trị đó. Endpoint cần yêu cầu xác thực lại hoặc trả trạng thái chưa được xác thực.
+If a non-existent identifier is sent, the repository returns no matching session. The server must not infer identity from that value. The endpoint must require re-authentication or return an unauthenticated status.
 
-Không dùng session ID đoán được trong test. Có thể xóa session đã tạo bằng repository sau bước đầu, rồi gửi lại cookie cũ để xác minh server không khôi phục trạng thái.
+Do not use guessable session IDs in tests. You can delete the created session via the repository after the first step, then resend the old cookie to confirm the server does not restore state.
 
-### 7.3. Session hết inactivity timeout
+### 7.3. Session Exceeds Inactivity Timeout
 
-Session có thể còn cookie trong browser nhưng đã hết `maxInactiveInterval` ở server. Request gửi cookie cũ không khôi phục session hợp lệ. Cookie lifetime và server-side inactivity timeout là hai cơ chế khác nhau.
+A session may still have a cookie in the browser while having exceeded `maxInactiveInterval` on the server. A request sending the old cookie does not restore a valid session. Cookie lifetime and server-side inactivity timeout are two separate mechanisms.
 
-Không dùng `Thread.sleep` sát ngưỡng TTL nếu có thể tránh; test timeout nên có biên thời gian đủ rộng hoặc dùng clock/test seam mà repository hỗ trợ. Redis có thể dọn key vật lý bất đồng bộ so với thời điểm session hết hạn logic.
+Avoid `Thread.sleep` right at the TTL threshold if possible; timeout tests should use a sufficient margin or a clock/test seam supported by the repository. Redis may clean up physical keys asynchronously relative to the logical expiration time.
 
-## 8. Integration test với Redis reactive
+## 8. Integration Testing with Reactive Redis
 
-### 8.1. Vì sao cần Redis thật?
+### 8.1. Why Is Real Redis Needed?
 
-Test WebTestClient bind vào controller hoặc dùng repository giả có thể xác minh pipeline HTTP, nhưng không chứng minh serialization, Redis TTL, namespace và connection factory hoạt động. Nên có integration test trong môi trường cô lập với Redis riêng.
+`WebTestClient` tests bound to a controller or using a fake repository can verify the HTTP pipeline, but do not prove serialization, Redis TTL, namespaces, and the connection factory work. Keep integration tests in an isolated environment with a dedicated Redis instance.
 
-Ví dụ Testcontainers:
+Testcontainers example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -417,15 +417,15 @@ class RedisWebSessionIntegrationTest {
         registry.add("spring.session.redis.namespace", () -> "test:webflux-session");
     }
 
-    // Inject WebTestClient và chạy cookie/header round-trip trong test.
+    // Inject WebTestClient and run cookie/header round-trip in tests.
 }
 ```
 
-Ví dụ giả định dự án có dependency Spring Session Redis reactive, Spring Boot WebFlux test và Testcontainers. Tên property thay đổi theo phiên bản Spring Boot; kiểm tra cấu hình của BOM dự án. Nếu dùng `@EnableRedisWebSession`, xác minh annotation và property namespace không tạo cấu hình repository trùng lặp.
+This example assumes the project has Spring Session reactive Redis, Spring Boot WebFlux test, and Testcontainers dependencies. Property names vary by Spring Boot version; check your project BOM's configuration. If using `@EnableRedisWebSession`, verify the annotation and namespace property do not create duplicate repository configurations.
 
-### 8.2. Kiểm tra repository reactive trực tiếp
+### 8.2. Inspecting the Reactive Repository Directly
 
-Có thể inject `ReactiveSessionRepository` để kiểm tra session đã lưu hoặc xóa:
+You can inject `ReactiveSessionRepository` to verify saved or deleted sessions:
 
 ```java
 StepVerifier.create(sessionRepository.findById(sessionId))
@@ -435,51 +435,51 @@ StepVerifier.create(sessionRepository.findById(sessionId))
     .verifyComplete();
 ```
 
-Đoạn này minh họa kiểm tra repository trong test; `sessionId` phải được lấy từ response hoặc một test fixture có kiểm soát. `StepVerifier` subscribe vào publisher trong test và kiểm tra kết quả. Trong code ứng dụng, không tự `subscribe()` để ép repository ghi dữ liệu.
+This snippet illustrates repository inspection in tests; `sessionId` must come from a response or a controlled test fixture. `StepVerifier` subscribes to the publisher in the test and verifies the result. In application code, never manually `subscribe()` to force the repository to write data.
 
-### 8.3. Phân biệt HTTP test và repository test
+### 8.3. Distinguishing HTTP Tests from Repository Tests
 
-- HTTP test xác minh response phát identifier và request tiếp theo gửi lại đúng identifier.
-- Repository test xác minh dữ liệu session được lưu/nạp theo API reactive.
-- Integration test kết hợp cả hai với Redis thật để xác minh cấu hình và serialization.
+- HTTP tests verify that the response issues the identifier and the next request sends back that exact identifier.
+- Repository tests verify that session data is saved/loaded via the reactive API.
+- Integration tests combine both against real Redis to verify configuration and serialization.
 
-Không để repository test thay thế cookie/header round-trip. Một repository có thể hoạt động nhưng resolver/cookie name cấu hình sai vẫn khiến browser không khôi phục được session.
+Do not let repository tests replace cookie/header round-trip tests. A repository can work while a misconfigured resolver/cookie name still prevents browsers from restoring sessions.
 
-## 9. Kiểm thử chuyển request giữa nhiều instance
+## 9. Testing Request Transfer Across Multiple Instances
 
-### 9.1. Hai node dùng chung Redis
+### 9.1. Two Nodes Sharing Redis
 
-Để xác minh failover, chạy hai ứng dụng WebFlux A và B cùng dùng Redis và namespace:
+To verify failover, run two WebFlux applications A and B sharing the same Redis instance and namespace:
 
-1. Gửi POST `/web-session/start` tới A.
-2. Lấy cookie hoặc header identifier từ response A.
-3. Gửi GET `/web-session/current` tới B với đúng identifier.
-4. Xác minh B đọc được `workflowMarker` do A ghi.
-5. Cập nhật session ở B, sau đó gửi request tới A để xác minh thay đổi đã được lưu và chia sẻ.
+1. Send `POST /web-session/start` to A.
+2. Extract the cookie or header identifier from A's response.
+3. Send `GET /web-session/current` to B with that exact identifier.
+4. Verify B reads the `workflowMarker` written by A.
+5. Update the session on B, then send a request to A to verify changes were persisted and shared.
 
-Không dùng hai Redis namespace riêng nếu mục tiêu test là chia sẻ session. Cũng không dùng repository in-memory riêng cho từng node.
+Do not use two separate Redis namespaces if the test goal is sharing sessions. Also do not use separate per-node in-memory repositories.
 
-### 9.2. Kiểm thử node tạo session dừng trước request tiếp theo
+### 9.2. Testing the Session-Creating Node Stopping Before the Next Request
 
-Sau khi response đầu tiên hoàn tất, dừng node A rồi gửi request với cookie/header cũ tới B. Nếu Redis còn hoạt động và session đã được lưu, B phải khôi phục được session. Nếu dừng A trước khi response commit, test có thể quan sát mất thay đổi chưa lưu; đó là lý do cần đợi response hoàn tất trong bước đầu.
+After the first response completes, stop node A and send a request with the old cookie/header to B. As long as Redis remains running and the session was saved, B must restore the session. If A stops before the response commits, the test may observe lost unsaved changes; that is why waiting for the first response to complete is necessary.
 
-### 9.3. Kiểm thử namespace không khớp
+### 9.3. Testing Mismatched Namespaces
 
-Chạy A và B với namespace khác nhau trong test âm. Dù client gửi đúng cookie/header identifier, B không tìm thấy session của A. Kết quả phải là trạng thái chưa có session, không được tự tạo Authentication hoặc tin một giá trị từ client.
+Run A and B with different namespaces in a negative test. Even when the client sends A's valid cookie/header identifier, B cannot find A's session. The outcome must be a no-session state, never fabricating an `Authentication` or trusting a client-supplied value.
 
-### 9.4. Header/cookie không thay thế xác thực
+### 9.4. Headers/Cookies Do Not Replace Authentication
 
-Session identifier chỉ giúp tìm session. Ứng dụng vẫn phải kiểm tra SecurityContext/Authentication hợp lệ và authorization cho tài nguyên. Không coi việc client gửi một header tên `X-Session-Id` là bằng chứng người dùng đã đăng nhập.
+The session identifier only locates the session. The application must still validate a legitimate `SecurityContext`/`Authentication` and resource authorization. Do not treat a client sending a header named `X-Session-Id` as proof that the user is logged in.
 
-## 10. Session rotation, logout và cookie/header cũ
+## 10. Session Rotation, Logout, and Old Cookies/Headers
 
-### 10.1. Identifier có thể thay đổi
+### 10.1. Identifiers Can Change
 
-Trong một số luồng bảo mật, session ID được xoay sau khi xác thực hoặc thay đổi trạng thái. Khi response phát identifier mới, client phải dùng giá trị mới nhất. Test không nên giữ cookie/header cũ qua một thao tác rotation rồi kỳ vọng nó tiếp tục trỏ tới session hiện tại.
+In certain security flows, the session ID is rotated after authentication or a state change. When a response issues a new identifier, the client must switch to the latest value. Tests should not hold onto an old cookie/header across a rotation operation and expect it to keep pointing to the current session.
 
-### 10.2. Invalidate session
+### 10.2. Invalidating a Session
 
-Trong WebFlux, `WebSession.invalidate()` trả `Mono<Void>`. Hãy nối publisher vào luồng xử lý:
+In WebFlux, `WebSession.invalidate()` returns `Mono<Void>`. Chain the publisher into the processing pipeline:
 
 ```java
 public Mono<Void> logout(ServerWebExchange exchange) {
@@ -488,72 +488,72 @@ public Mono<Void> logout(ServerWebExchange exchange) {
 }
 ```
 
-Sau khi invalidate và response hoàn tất, resolver có thể phát cookie hết hạn hoặc header xóa identifier tùy loại resolver. Repository không còn trả session hợp lệ theo ID cũ.
+After invalidation and response completion, the resolver may emit an expired cookie or clear the header identifier depending on resolver type. The repository no longer returns a valid session for the old ID.
 
-### 10.3. Kiểm thử identifier cũ sau logout
+### 10.3. Testing Old Identifiers After Logout
 
-1. Tạo session và lấy cookie/header.
-2. Gọi endpoint logout với identifier đó.
-3. Consume response logout.
-4. Gửi lại identifier cũ tới endpoint cần session.
-5. Xác minh thuộc tính cũ không còn và ứng dụng yêu cầu xác thực lại.
+1. Create a session and capture the cookie/header.
+2. Call the logout endpoint with that identifier.
+3. Consume the logout response.
+4. Resend the old identifier to an endpoint requiring a session.
+5. Verify old attributes are gone and the application requires re-authentication.
 
-Chỉ kiểm tra response logout thành công là chưa đủ; cần kiểm tra repository hoặc request sau logout.
+Checking only that the logout response succeeded is not enough; verify the repository or a post-logout request.
 
-## 11. Những lỗi thường gặp khi gửi lại cookie/header
+## 11. Common Mistakes When Resending Cookies/Headers
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Response đầu không có `Set-Cookie` | Session chưa được khởi động, không có thay đổi hoặc resolver khác đang dùng | Ghi thuộc tính session và kiểm tra resolver/context |
-| Cookie có nhưng request sau tạo session mới | Test không gửi cookie, sai tên cookie hoặc cookie bị loại theo path/domain | Lấy `getResponseCookies().getFirst(...)` rồi gửi `.cookie(...)` |
-| Header response có nhưng request sau không khôi phục | Header name không khớp hoặc resolver không được cấu hình ở server | Kiểm tra `WebSessionIdResolver` và header request |
-| Session attribute bị null | Response trước chưa lưu xong, repository/namespace khác hoặc serialization lỗi | Consume response, kiểm tra Redis và repository |
-| Test bind-to-controller pass nhưng server fail | Test không đi qua WebSessionManager/repository thật | Chạy `@SpringBootTest` hoặc bind vào application context có đầy đủ filter/handler |
-| `block()` làm test/ứng dụng treo | Chặn event loop hoặc sai reactive composition | Trả `Mono` và để WebTestClient/StepVerifier subscribe |
-| `subscribe()` trong controller làm response thiếu dữ liệu | Tác vụ chạy ngoài lifecycle request | Nối thao tác bằng `map`, `flatMap`, `then` |
-| Cookie bị browser bỏ qua | Secure, SameSite, Domain, Path hoặc HTTPS proxy sai | Kiểm tra browser DevTools và cấu hình cookie |
-| Header session ID bị lộ | Log header, CORS rộng hoặc client lưu credential không an toàn | Che log, TLS, giới hạn CORS và cân nhắc cookie HttpOnly |
-| Node B không thấy session A tạo | Redis namespace/cluster/database khác nhau | So sánh cấu hình repository trên các node |
-| Cookie cũ không dùng sau login | Session identifier đã rotate | Lấy identifier mới từ response login |
-| Session cũ vẫn xuất hiện trong kho sau timeout | Cleanup vật lý có thể trễ hơn expiry logic | Kiểm tra repository semantics và TTL, không chỉ nhìn key thô |
+| First response has no `Set-Cookie` | Session was not started, nothing changed, or a different resolver is active | Write a session attribute and inspect the resolver/context |
+| Cookie exists, but next request creates a new session | Test did not send the cookie, wrong cookie name, or cookie dropped by path/domain | Call `getResponseCookies().getFirst(...)` and send `.cookie(...)` |
+| Response header exists, but next request does not restore | Header name mismatch or resolver not configured on the server | Inspect `WebSessionIdResolver` and request headers |
+| Session attribute is null | Previous response hadn't finished saving, different repository/namespace, or serialization error | Consume the response, inspect Redis and the repository |
+| Bind-to-controller test passes, server fails | Test bypasses real `WebSessionManager`/repository | Run `@SpringBootTest` or bind to an application context with full filters/handlers |
+| `block()` hangs the test/application | Blocked the event loop or broken reactive composition | Return `Mono` and let `WebTestClient`/`StepVerifier` subscribe |
+| `subscribe()` in controller causes missing response data | Work runs outside the request lifecycle | Chain operations with `map`, `flatMap`, `then` |
+| Browser ignores cookie | Incorrect `Secure`, `SameSite`, `Domain`, `Path`, or HTTPS proxy setup | Inspect browser DevTools and cookie configuration |
+| Header session ID leaks | Logged headers, overly broad CORS, or unsafe client credential storage | Mask logs, enforce TLS, restrict CORS, and consider `HttpOnly` cookies |
+| Node B cannot see session created by A | Different Redis namespace/cluster/database | Compare repository configuration across nodes |
+| Old cookie stops working after login | Session identifier was rotated | Capture the new identifier from the login response |
+| Old session still visible in store after timeout | Physical cleanup can lag behind logical expiration | Check repository semantics and TTL, not just raw keys |
 
-## 12. Checklist kiểm thử WebFlux session
+## 12. WebFlux Session Testing Checklist
 
-Trước khi coi test round-trip hoàn chỉnh, xác minh:
+Before considering round-trip tests complete, verify:
 
-1. Ứng dụng dùng `WebSession` và reactive repository phù hợp, không nhầm Servlet `HttpSession` API.
-2. `WebSessionManager` và `WebSessionIdResolver` được cấu hình đúng.
-3. Request đầu thực sự thay đổi session để kích hoạt lưu.
-4. Test chờ response đầu hoàn tất trước khi đọc cookie/header.
-5. Identifier được lấy từ `getResponseCookies()` hoặc `getResponseHeaders()`, không tự tạo.
-6. Request thứ hai gửi lại đúng cookie hoặc header đã lấy.
-7. Handler đọc được thuộc tính đã ghi ở request đầu.
-8. Test thiếu identifier và identifier đã hết hạn/xóa.
-9. Test cookie/header riêng biệt nếu ứng dụng hỗ trợ cả hai cấu hình ở môi trường khác nhau.
-10. Integration test dùng Redis thật xác minh repository reactive.
-11. Multi-node test gửi identifier từ node A sang node B cùng repository.
-12. Test logout/rotation xác minh identifier cũ không khôi phục session.
-13. Code ứng dụng không gọi `block()` hoặc tự `subscribe()`.
-14. Log và assertion output không làm lộ raw session ID.
+1. The application uses `WebSession` and the proper reactive repository, without confusing Servlet's `HttpSession` API.
+2. `WebSessionManager` and `WebSessionIdResolver` are properly configured.
+3. The first request actually modifies the session to trigger saving.
+4. The test waits for the first response to complete before reading the cookie/header.
+5. The identifier is taken from `getResponseCookies()` or `getResponseHeaders()`, never fabricated.
+6. The second request sends back the exact extracted cookie or header.
+7. The handler reads the attribute written during the first request.
+8. Missing identifiers and expired/deleted identifiers are tested.
+9. Cookies and headers are tested separately if the application supports both in different environments.
+10. Integration tests use real Redis to verify the reactive repository.
+11. Multi-node tests pass the identifier from node A to node B sharing the repository.
+12. Logout/rotation tests confirm old identifiers do not restore the session.
+13. Application code never calls `block()` or manual `subscribe()`.
+14. Logs and assertion output never expose raw session IDs.
 
-## 13. Quy trình thực hành
+## 13. Practical Workflow
 
-1. Bật `@EnableRedisWebSession` hoặc cấu hình reactive repository phù hợp.
-2. Xác định resolver: cookie cho browser hoặc header cho client có chủ đích.
-3. Tạo endpoint POST gọi `exchange.getSession()` và ghi một thuộc tính nhỏ.
-4. Tạo endpoint GET đọc thuộc tính bằng `WebSession`.
-5. Viết WebTestClient test gửi request đầu và consume response.
-6. Lấy `ResponseCookie` từ `getResponseCookies()` hoặc identifier từ response header.
-7. Gửi request thứ hai bằng `.cookie(name, value)` hoặc `.header(name, value)`.
-8. Xác minh thuộc tính được khôi phục.
-9. Lặp lại với Redis Testcontainers và repository reactive thật.
-10. Gửi cùng identifier tới instance khác để xác minh chia sẻ session.
-11. Kiểm thử identifier thiếu, sai, hết hạn, logout và rotation.
-12. Kiểm tra cookie policy trên browser thật và rà soát log để bảo vệ identifier.
+1. Enable `@EnableRedisWebSession` or configure the appropriate reactive repository.
+2. Choose the resolver: cookie for browsers or header for intentional API clients.
+3. Create a `POST` endpoint calling `exchange.getSession()` and writing a small attribute.
+4. Create a `GET` endpoint reading the attribute via `WebSession`.
+5. Write a `WebTestClient` test that sends the first request and consumes the response.
+6. Extract `ResponseCookie` from `getResponseCookies()` or the identifier from response headers.
+7. Send the second request using `.cookie(name, value)` or `.header(name, value)`.
+8. Verify the attribute is restored.
+9. Repeat with Redis Testcontainers and the real reactive repository.
+10. Send the same identifier to another instance to verify session sharing.
+11. Test missing, invalid, expired, logged-out, and rotated identifiers.
+12. Verify cookie policy in real browsers and audit logs to protect identifiers.
 
-Trong WebFlux, `WebSession` được truy cập bất đồng bộ qua `Mono`. Request đầu tiên thay đổi session và response commit sẽ lưu dữ liệu rồi phát cookie hoặc header identifier. Client phải lấy đúng giá trị từ response đó và gửi lại ở request tiếp theo. WebTestClient giúp kiểm tra chính xác chu trình này; kết hợp Redis integration test và request chuyển giữa nhiều instance sẽ xác nhận cả resolver, reactive repository và khả năng chia sẻ trạng thái của Spring Session.
+In WebFlux, `WebSession` is accessed asynchronously via `Mono`. The first request mutates the session, and upon response commit the data is saved and a cookie or header identifier is issued. The client must extract that exact value from the response and send it again on the next request. `WebTestClient` lets you verify this cycle accurately; combining Redis integration tests and cross-instance requests validates the resolver, reactive repository, and Spring Session's state-sharing capabilities.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Session — WebSession Integration](https://docs.spring.io/spring-session/reference/web-session.html)
 - [Spring Session — Reactive Redis Configuration](https://docs.spring.io/spring-session/reference/configuration/reactive-redis.html)

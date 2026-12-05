@@ -1,162 +1,162 @@
-# Kiểm tra cookie SameSite trên các hành trình thực tế
+# Testing SameSite Cookies Across Real-World User Journeys
 
-Một người dùng đã đăng nhập có thể mở ứng dụng từ bookmark, nhấn liên kết trong email, quay về từ cổng thanh toán, hoàn tất đăng nhập SSO, gửi form từ một trang khác, hoặc sử dụng giao diện nhúng trong iframe. Trong các hành trình này, **cookie phiên có lúc được trình duyệt gửi và có lúc không**, dù hostname đích, tài khoản và ứng dụng Spring Security không thay đổi. Một nguyên nhân quan trọng là thuộc tính cookie **`SameSite`**, được áp dụng theo **ngữ cảnh của request** thay vì chỉ theo trang đích.
+A logged-in user might open your application from a bookmark, click a link in an email, return from a payment gateway, complete an SSO login, submit a form from another page, or interact with an embedded iframe. Across these journeys, **the session cookie is sometimes sent by the browser and sometimes withheld**, even though the target hostname, user account, and Spring Security application never changed. A key reason is the **`SameSite` cookie attribute**, which browsers evaluate per **request context** rather than solely by target page.
 
-Ví dụ, với cookie `JSESSIONID; SameSite=Lax` được khai báo tường minh, một lần **điều hướng top-level bằng GET từ site khác** thường mang cookie vào ứng dụng, nhưng **form POST cross-site** thường không mang cookie. Trong khi đó, một SPA chạy trên subdomain khác nhưng **cùng site** có thể gửi cookie Lax qua `fetch(..., {credentials: "include"})`, dù request vẫn là **cross-origin và cần CORS để script đọc response**. Một popup SSO hoặc iframe còn có thể đi qua nhiều redirect và chịu chính sách third-party cookies, tạo ra kết quả khác bài thử GET đơn giản.
+For instance, with an explicitly declared `JSESSIONID; SameSite=Lax` cookie, a **top-level GET navigation from another site** normally carries the cookie into the app, whereas a **cross-site form POST** normally does not. Meanwhile, an SPA hosted on another subdomain of **the same site** can still send a Lax cookie via `fetch(..., {credentials: "include"})`, even though the request is **cross-origin and requires CORS for script to read the response**. An SSO popup or iframe can also traverse multiple redirects and hit third-party cookie restrictions, behaving differently from a simple GET check.
 
-Bài học thuộc chương **Kiểm thử trình duyệt** của module **SPRING_SECURITY_HTTP_PROTECTION**. Module nghiên cứu các lớp phòng vệ HTTP và trình duyệt trong Spring Security: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và quản lý session, trên cả Servlet lẫn Reactive, với trọng tâm kiểm thử kịch bản web và chẩn đoán xung đột bảo mật khi triển khai. Phần thực hành chính sử dụng **Spring Security Servlet**, Spring Boot và browser; mục cuối giải thích cách chuyển tư duy sang WebFlux.
+This lesson belongs to the **Browser Testing** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module. The module explores HTTP and browser defense layers in Spring Security—CSRF, CORS, security headers, CSP, HSTS, the HTTP firewall, and session management—for both Servlet and Reactive stacks, emphasizing web attack testing and deployment conflict diagnostics. The primary lab uses **Spring Security Servlet**, Spring Boot, and a browser; a final section explains how to carry the same approach over to WebFlux.
 
-**Mục tiêu:** giải thích được `Strict`, `Lax`, `None; Secure`; phân biệt same-origin/same-site/cross-site và ảnh hưởng của scheme; quan sát cookie trên từng bước GET, POST, redirect, iframe và `fetch`; dựng lab riêng có session giả và CSRF bật; tự động hóa bằng Playwright và kiểm thử server qua MockMvc; áp dụng kết quả vào deep link, SSO/OIDC, checkout, SPA và logout mà không đổi chính sách cookie một cách tùy tiện.
+**Objectives:** explain `Strict`, `Lax`, and `None; Secure`; distinguish same-origin, same-site, and cross-site alongside scheme effects; observe cookies step-by-step across GET, POST, redirects, iframes, and `fetch`; build an isolated lab with a dummy session and CSRF enabled; automate browser journeys with Playwright and server checks with MockMvc; and apply findings to deep links, SSO/OIDC, checkout, SPAs, and logout without weakening cookie policies arbitrarily.
 
-## 1. `SameSite` trả lời câu hỏi nào?
+## 1. What question does `SameSite` answer?
 
-`SameSite` là **thuộc tính của cookie do server đặt** bằng response `Set-Cookie`. Trình duyệt dùng nó cùng những yếu tố khác để quyết định **có đính kèm cookie vào request tiếp theo hay không**, xét theo quan hệ giữa **site khởi tạo thao tác** và **site đích**.
+`SameSite` is a **cookie attribute set by the server** in a `Set-Cookie` response header. The browser uses it alongside other rules to decide **whether to attach the cookie to a subsequent request**, based on the relationship between the **initiator site** and the **target site**.
 
-Ví dụ server phát cookie phiên:
+Example server response setting a session cookie:
 
 ```http
 HTTP/1.1 200 OK
-Set-Cookie: JSESSIONID=<gia-tri-duoc-an>; Path=/; HttpOnly; SameSite=Lax
+Set-Cookie: JSESSIONID=<hidden-value>; Path=/; HttpOnly; SameSite=Lax
 ```
 
-Một request tiếp theo mà cookie được phép gửi sẽ có:
+A subsequent request permitted to carry the cookie sends:
 
 ```http
 GET /lab/probe HTTP/1.1
 Host: localhost:8080
-Cookie: JSESSIONID=<gia-tri-duoc-an>
+Cookie: JSESSIONID=<hidden-value>
 ```
 
-Request `Cookie` **không lặp lại các thuộc tính** `HttpOnly`, `SameSite`, `Path` hoặc `Secure`. Những thuộc tính này là metadata được lưu trong cookie jar và dùng **trước khi browser tạo `Cookie` request header**.
+The `Cookie` request header **does not repeat attributes** such as `HttpOnly`, `SameSite`, `Path`, or `Secure`. Those attributes are metadata stored in the cookie jar and evaluated **before the browser constructs the `Cookie` request header**.
 
-**Bốn câu hỏi phải tách riêng:**
+**Four questions to keep separate:**
 
-1. Browser **đã lưu** cookie hay chưa? Response `Set-Cookie` có bị từ chối không?
-2. Cookie có **phù hợp URL đích** về hostname/domain, path, scheme, thời hạn và phân vùng không?
-3. `SameSite` có **cho gửi trong ngữ cảnh thao tác** hiện tại không?
-4. Request có thực sự được gửi, đi qua CORS/CSRF/authentication và có phản hồi mà script **được quyền đọc** không?
+1. Did the browser **store** the cookie? Was `Set-Cookie` rejected?
+2. Does the cookie **match the target URL** in hostname/domain, path, scheme, expiration, and partitioning?
+3. Does `SameSite` **allow sending in the current interaction context**?
+4. Was the request actually sent, did it pass CORS/CSRF/authentication, and was script **allowed to read** the response?
 
-Không thể dùng `document.cookie` để xác nhận cookie `HttpOnly`: cookie có thể tồn tại và được browser gửi dù JavaScript không đọc được. Cũng không thể lấy `response.headers.get("set-cookie")` làm bằng chứng có/không có cookie, vì `Set-Cookie` bị Fetch API cấm lộ.
+You cannot use `document.cookie` to verify an `HttpOnly` cookie: the cookie can exist and be sent by the browser even while JavaScript cannot read it. Nor can you use `response.headers.get("set-cookie")` as evidence of cookie presence or absence, because `Set-Cookie` is forbidden from Fetch API exposure.
 
-## 2. Tách `origin`, `site`, hostname và port
+## 2. Separating `origin`, `site`, hostname, and port
 
-**Origin** là bộ ba **scheme + hostname + port**. Còn **schemeful site** thường dựa trên **scheme + registrable domain** (eTLD+1), không dựa trên port; với `localhost` và địa chỉ IP, browser có những quy tắc host đặc thù.
+**Origin** is the tuple **scheme + hostname + port**. By contrast, **schemeful site** generally depends on **scheme + registrable domain** (eTLD+1), ignoring port; for `localhost` and IP addresses, browsers apply host-specific rules.
 
-| Trang nguồn | Endpoint đích | Origin | Site (thường gặp) |
+| Source page | Target endpoint | Origin | Site (typical) |
 | --- | --- | --- | --- |
 | `http://localhost:8080` | `http://localhost:8080` | Same-origin | Same-site |
-| `http://localhost:8081` | `http://localhost:8080` | Cross-origin vì port | **Same-site** |
-| `http://127.0.0.1:8081` | `http://localhost:8080` | Cross-origin vì hostname và port | **Cross-site** |
-| `https://shop.example.test` | `https://api.example.test` | Cross-origin vì hostname | **Same-site** (`https://example.test`) |
+| `http://localhost:8081` | `http://localhost:8080` | Cross-origin due to port | **Same-site** |
+| `http://127.0.0.1:8081` | `http://localhost:8080` | Cross-origin due to hostname and port | **Cross-site** |
+| `https://shop.example.test` | `https://api.example.test` | Cross-origin due to hostname | **Same-site** (`https://example.test`) |
 | `https://idp.other.test` | `https://shop.example.test` | Cross-origin | **Cross-site** |
-| `http://shop.example.test` | `https://shop.example.test` | Cross-origin vì scheme | **Cross-site** theo schemeful site |
+| `http://shop.example.test` | `https://shop.example.test` | Cross-origin due to scheme | **Cross-site** under schemeful site |
 
-Đây là lý do không được phát biểu “khác origin thì `SameSite=Lax` luôn chặn cookie”. Request từ `https://app.example.test` tới `https://api.example.test` có thể là **cross-origin nhưng same-site**, nên Lax/Strict vẫn có thể được gửi nếu `fetch` dùng credential mode thích hợp và các cookie constraints khác cho phép.
+This is why you must never say "if it is cross-origin, `SameSite=Lax` always blocks cookies." A request from `https://app.example.test` to `https://api.example.test` is **cross-origin yet same-site**, so Lax/Strict cookies can still be sent if `fetch` uses the appropriate credentials mode and other cookie constraints pass.
 
-### Đừng dùng port làm ranh giới cookie
+### Never use ports as a cookie boundary
 
-Cookie thường **không phân biệt theo port**. Cookie host-only đặt cho `localhost` với `Path=/` có thể được gửi tới cả port 8080 và 8081 của **cùng hostname**. Vì vậy lab dùng cả hai port phải kiểm soát cả hai server, không đặt dịch vụ **không tin cậy** trên cùng hostname khác port với ứng dụng thật.
+Cookies **are not partitioned by port**. A host-only cookie set for `localhost` with `Path=/` can be sent to both ports 8080 and 8081 on **the same hostname**. Therefore, a lab using both ports must keep both servers under your control—never run an **untrusted** service on the same hostname and a different port alongside a real app.
 
-### Schemeful site làm thay đổi kết quả HTTP → HTTPS
+### Schemeful site changes HTTP → HTTPS outcomes
 
-Hai URL cùng registrable domain nhưng khác `http`/`https` có thể bị xem là **cross-site** khi tính `SameSite`. Khi debug, ghi đủ scheme ở **nguồn lẫn đích**. Một luồng redirect từ site HTTP cũ sang site HTTPS có thể kích hoạt SameSite behavior khác kết nối hoàn toàn HTTPS, ngoài những hạn chế mixed content, `Secure` và HSTS.
+Two URLs sharing a registrable domain yet differing in `http` vs. `https` can be treated as **cross-site** for `SameSite`. When debugging, record the scheme on **both source and target**. A redirect chain from a legacy HTTP page to an HTTPS site can trigger different SameSite behavior than an all-HTTPS flow, alongside mixed content, `Secure`, and HSTS constraints.
 
-## 3. `Strict`, `Lax`, `None`: bảng quyết định nền tảng
+## 3. `Strict`, `Lax`, `None`: foundational decision matrix
 
-| Thuộc tính cookie | Request **same-site** phù hợp cookie scope | Cross-site **top-level GET navigation** | Cross-site **top-level POST** | Cross-site `fetch`, subresource hoặc iframe |
+| Cookie attribute | **Same-site** request matching cookie scope | Cross-site **top-level GET navigation** | Cross-site **top-level POST** | Cross-site `fetch`, subresource, or iframe |
 | --- | --- | --- | --- | --- |
-| **`SameSite=Strict`** | Thường gửi | **Không gửi** | **Không gửi** | **Không gửi** |
-| **`SameSite=Lax`** | Thường gửi | **Thường gửi** với method an toàn | **Thường không gửi** | **Thường không gửi** |
-| **`SameSite=None; Secure`** | Có thể gửi | Có thể gửi | Có thể gửi | Có thể gửi, **nhưng** còn third-party cookie policy |
+| **`SameSite=Strict`** | Usually sent | **Not sent** | **Not sent** | **Not sent** |
+| **`SameSite=Lax`** | Usually sent | **Usually sent** on safe methods | **Usually not sent** | **Usually not sent** |
+| **`SameSite=None; Secure`** | May be sent | May be sent | May be sent | May be sent, **subject to** third-party cookie policy |
 
-Từ “có thể” và “thường” là có chủ đích: cookie còn phải đúng `Domain`, `Path`, `Secure`, hết hạn, partition key, cookie-jar policy và browser support. `None; Secure` **không ép** browser chấp nhận cookie bên thứ ba khi browser có third-party-cookie blocking.
+The words "may" and "usually" are deliberate: the cookie must still satisfy `Domain`, `Path`, `Secure`, expiration, partition key, cookie-jar policy, and browser rules. `None; Secure` **does not force** browsers to accept third-party cookies when third-party cookie blocking is active.
 
 ### `Strict`
 
-`Strict` hạn chế cookie vào **ngữ cảnh same-site**. Nó hữu ích với phiên/tác vụ nhạy cảm nhưng có thể khiến người dùng click đường dẫn từ email hoặc trang đối tác rồi **tạm trông như chưa đăng nhập** ở request điều hướng đầu tiên. Nếu ứng dụng tự tạo session mới trong request đó, càng dễ tạo hành vi khó hiểu. Cần kiểm tra trải nghiệm deep link, redirect và login.
+`Strict` confines the cookie to **same-site contexts**. It protects sensitive sessions and actions well, yet can make a user clicking a link from an email or partner site **temporarily appear logged out** on that very first navigation request. If the app automatically creates a brand-new session on that landing request, behavior becomes even harder to follow. Test deep links, redirects, and login journeys carefully.
 
 ### `Lax`
 
-`Lax` cho phép cookie trong ngữ cảnh same-site; ngoài ra còn cho một số **cross-site top-level navigation bằng method an toàn**, đặc biệt là GET. **Cross-site form POST** thường không mang cookie Lax. `Lax` là lựa chọn tương thích cho nhiều website dùng session và truy cập qua liên kết, nhưng **không thể thay thế CSRF token**: cross-origin **same-site** vẫn có thể gửi cookie, và GET không được có side effect.
+`Lax` allows cookies in same-site contexts plus certain **cross-site top-level navigations using safe methods**, notably GET. **Cross-site form POSTs** normally do not carry Lax cookies. `Lax` is a practical compatibility choice for many session-based sites reached via links, yet **cannot replace CSRF tokens**: **same-site** cross-origin requests still carry cookies, and GET must never trigger side effects.
 
 ### `None; Secure`
 
-`None` cho phép cookie trong nhiều ngữ cảnh cross-site hơn, thường cần cho một số kịch bản nhúng hoặc callback POST, nhưng browser hiện đại yêu cầu **`Secure`**. Cookie này chỉ dùng được trên kênh phù hợp, chủ yếu là HTTPS; môi trường `localhost` có thể có ngoại lệ riêng. Vì `None` mở rộng nơi browser tự gửi credentials, phải đánh giá lại CSRF, session policy, origin trust, CORS và third-party cookie restrictions.
+`None` allows cookies across broader cross-site contexts—often needed for embedded scenarios or callback POSTs—but modern browsers require **`Secure`**. Such cookies work only over secure transport, primarily HTTPS; `localhost` may receive browser exceptions. Because `None` widens where browsers attach credentials automatically, re-evaluate CSRF, session policies, origin trust, CORS, and third-party cookie restrictions.
 
-**Không đề nghị đổi toàn bộ session cookie sang `SameSite=None` chỉ vì một bước SSO hoặc thanh toán gặp lỗi.** Trước hết xác định request nào thiếu cookie, từ site nào, method gì, có đi qua redirect/iframe không và cơ chế auth tương ứng có cần giữ session ở callback hay không.
+**Never recommend switching all session cookies to `SameSite=None` just because an SSO or checkout step failed.** First determine which request lacked the cookie, from which site, using which method, whether redirects/iframes were involved, and whether the auth protocol truly needs the session on that callback.
 
-## 4. Bẫy quan trọng: `SameSite` **không khai báo** khác `SameSite=Lax` tường minh
+## 4. Crucial trap: omitted `SameSite` vs. explicit `SameSite=Lax`
 
-Một số browser áp dụng Lax **theo mặc định** khi cookie không có thuộc tính `SameSite`. Tuy nhiên biến thể mặc định này trong một số browser có thể **thoáng hơn `Lax` được khai báo rõ**, chẳng hạn cho cookie mới được đặt **không quá khoảng hai phút** đi kèm một số **cross-site top-level POST**.
-
-```http
-Set-Cookie: DEMO=<an>; Path=/; HttpOnly
-```
-
-không được xem là tương đương tuyệt đối với:
+Several browsers default to Lax **when a cookie omits the `SameSite` attribute**. However, that default mode in some browsers can be **more permissive than explicit `Lax`**—for instance, allowing newly issued cookies **within roughly two minutes** to accompany certain **cross-site top-level POSTs**.
 
 ```http
-Set-Cookie: DEMO=<an>; Path=/; HttpOnly; SameSite=Lax
+Set-Cookie: DEMO=<hidden>; Path=/; HttpOnly
 ```
 
-**Hệ quả kiểm thử:** một POST cross-site thử **ngay sau khi login** có thể mang cookie ở browser áp dụng ngoại lệ “Lax-by-default” và **không** mang cookie sau vài phút, gây lỗi khó tái hiện. Ngược lại, với `SameSite=Lax` **tường minh**, không được mặc định có ngoại lệ này. Không dùng ngoại lệ làm hành vi mong muốn trong thiết kế.
+must not be treated as strictly identical to:
 
-Các browser và phiên bản có thể khác nhau. Cần ghi **browser name/version, cookie được khai báo tường minh hay không, thời điểm cookie được đặt và request thực tế**. Nếu đang kiểm tra chính sách, luôn kiểm tra dòng `Set-Cookie` ở response đã thực sự đến browser, không suy từ property file.
+```http
+Set-Cookie: DEMO=<hidden>; Path=/; HttpOnly; SameSite=Lax
+```
 
-## 5. `HttpOnly`, `Secure`, `Domain`, `Path`, `Partitioned` không phải `SameSite`
+**Testing consequence:** a cross-site POST run **immediately after login** might carry the cookie in a browser applying the "Lax-by-default" grace window and **omit** it a few minutes later, creating hard-to-reproduce bugs. With **explicit `SameSite=Lax`**, that grace exception does not apply. Never design features relying on that temporary window.
 
-| Thuộc tính | Quy tắc chủ yếu | Lỗi thường gặp |
+Browsers and versions vary. Always record **browser name/version, whether `SameSite` was set explicitly, when the cookie was issued, and the actual request**. When auditing policy, inspect the live `Set-Cookie` header delivered to the browser rather than inferring from a properties file.
+
+## 5. `HttpOnly`, `Secure`, `Domain`, `Path`, and `Partitioned` are not `SameSite`
+
+| Attribute | Primary rule | Common mistake |
 | --- | --- | --- |
-| `HttpOnly` | JavaScript trang không đọc được cookie bằng `document.cookie` | Cho rằng cookie bị mất vì Console không thấy nó |
-| `Secure` | Hạn chế gửi cookie qua kênh không an toàn, có ngoại lệ loopback | HTTP local không phản ánh triển khai HTTPS |
-| `Domain` | Quyết định cookie host-only hoặc mở rộng cho các subdomain phù hợp | Cookie bị gửi tới subdomain không đáng tin hoặc không phù hợp domain |
-| `Path` | Giới hạn những path nhận cookie | Callback `/login/oauth2/code/...` thiếu cookie đặt cho `/app` |
-| `Expires`/`Max-Age` | Điều khiển thời hạn, với `Max-Age=0` thường xóa cookie | Cookie hết hạn ngay hoặc chưa bị xóa đúng scope |
-| `SameSite` | Xét ngữ cảnh same-site/cross-site của request | Deep link/iframe/callback POST thiếu session |
-| `Partitioned` (CHIPS) | Phân vùng một số cookie theo top-level site ở browser hỗ trợ | Cookie tồn tại ở partition khác, không phải phiên top-level tương ứng |
-| Prefix `__Host-` | Yêu cầu `Secure`, `Path=/`, không `Domain` ở browser hỗ trợ | Cookie bị reject do cấu hình không đáp ứng |
+| `HttpOnly` | Page JavaScript cannot read cookie via `document.cookie` | Assuming cookie is missing because Console doesn't see it |
+| `Secure` | Restricts sending cookie over insecure channels, with loopback exceptions | Local HTTP fails to mirror HTTPS production |
+| `Domain` | Determines host-only vs. subdomain-wide scope | Cookie exposed to untrusted subdomains or domain mismatch |
+| `Path` | Restricts which request paths receive the cookie | Callback `/login/oauth2/code/...` lacks cookie scoped to `/app` |
+| `Expires`/`Max-Age` | Controls lifetime; `Max-Age=0` normally deletes cookie | Cookie expires immediately or fails deletion due to scope mismatch |
+| `SameSite` | Evaluates same-site/cross-site request context | Deep link, iframe, or callback POST lacks session |
+| `Partitioned` (CHIPS) | Partitions certain cookies by top-level site in supporting browsers | Cookie sits in a different partition from the top-level session |
+| `__Host-` prefix | Requires `Secure`, `Path=/`, and no `Domain` in supporting browsers | Browser rejects cookie failing any requirement |
 
-Cookie `Partitioned` và cơ chế Storage Access có thể hữu ích trong một số mô hình nhúng; chúng **không tự làm một cookie session truyền thống có thể dùng xuyên mọi top-level site**. Nếu phát triển third-party widget, kiểm thử theo partition key, browser support và policy hiện hành thay vì tin `SameSite=None; Secure` sẽ đủ.
+`Partitioned` cookies and the Storage Access API help in specific embedded designs; they **do not turn a traditional session cookie into one shared freely across all top-level sites**. If building a third-party widget, test against partition keys, browser support, and active policies rather than assuming `SameSite=None; Secure` suffices.
 
-### Phân biệt đặt cookie với gửi cookie
+### Distinguishing setting a cookie from sending a cookie
 
-Một response có:
+A response containing:
 
 ```http
-Set-Cookie: JSESSIONID=<an>; Path=/; HttpOnly; Secure; SameSite=Lax
+Set-Cookie: JSESSIONID=<hidden>; Path=/; HttpOnly; Secure; SameSite=Lax
 ```
 
-chỉ cho biết server **yêu cầu** browser lưu cookie. Browser còn có thể **từ chối** cookie do sai scheme/domain/policy. Nếu cookie đã được lưu, request tiếp theo mới xét các điều kiện gửi. Khi debug, xem cả **Network → Response Headers/Response Cookies** và **Application/Storage → Cookies**, sau đó xem **Request Cookies của từng actual request**.
+only means the server **asked** the browser to store the cookie. The browser can still **reject** it due to scheme, domain, or policy. Once stored, subsequent requests evaluate sending conditions. When debugging, inspect both **Network → Response Headers/Response Cookies** and **Application/Storage → Cookies**, then inspect **Request Cookies on each actual request**.
 
-## 6. Thiết kế phép đo: chỉ kiểm tra cookie ở request thực
+## 6. Designing the measurement: inspect cookies only on actual requests
 
-Một test tốt phải xác định:
+A solid test determines:
 
 ```text
-Nguồn thao tác là site nào?
+Which site initiated the action?
     ↓
-Điều hướng top-level, form POST, fetch, iframe hay subresource?
+Top-level navigation, form POST, fetch, iframe, or subresource?
     ↓
-Method của request thực cuối cùng là GET hay POST?
+Is the final actual request method GET or POST?
     ↓
-Cookie đã được lưu trước đó chưa? Thuộc tính thực là gì?
+Was the cookie already stored beforehand? What are its actual attributes?
     ↓
-Actual request có Cookie: JSESSIONID không?
+Does the actual request carry Cookie: JSESSIONID?
     ↓
-Spring Security/Controller có nhận ra session ban đầu không?
+Did Spring Security / Controller recognize the original session?
     ↓
-Request có cần CSRF, authorization hoặc kiểm tra state/nonce không?
+Does the request require CSRF, authorization, or state/nonce checks?
 ```
 
-Trong lab, chỉ gửi **session giả** và trường boolean về trạng thái. Không phản chiếu session ID hoặc token thực vào JSON, URL, log hay HTML. Với response lỗi, đừng xem `403` là bằng chứng browser đã gửi hoặc không gửi cookie: CSRF, CORS, authorization và HTTP firewall đều có thể từ chối ở những điểm khác nhau.
+In the lab, emit only a **dummy session** and boolean status flags. Never reflect real session IDs or tokens in JSON, URLs, logs, or HTML. On error responses, never treat `403` as proof that the browser sent or withheld cookies: CSRF, CORS, authorization, and the HTTP firewall reject at different stages.
 
-### Bằng chứng từ DevTools
+### Evidence from DevTools
 
-Mở DevTools trước thao tác, bật **Preserve log**; dùng filter **All** để thấy navigation, iframe, form POST, redirect và subresource, không chỉ Fetch/XHR. Trên mỗi actual request kiểm tra **Request URL, Method, `Cookie`, `Origin`, `Sec-Fetch-Site` (nếu có), status và redirect chain**. Sau mỗi response xem cookie jar; không dùng `document.cookie` để xác minh `HttpOnly` session.
+Open DevTools before acting, enable **Preserve log**, and set the filter to **All** so navigations, iframes, form POSTs, redirects, and subresources appear alongside Fetch/XHR. On each actual request, check **Request URL, Method, `Cookie`, `Origin`, `Sec-Fetch-Site` (if present), status, and redirect chain**. Check the cookie jar after each response; never use `document.cookie` to verify `HttpOnly` sessions.
 
-### Bằng chứng từ phía server
+### Evidence from the server side
 
-Một endpoint GET an toàn có thể trả:
+A safe GET endpoint can return:
 
 ```json
 {
@@ -165,53 +165,53 @@ Một endpoint GET an toàn có thể trả:
 }
 ```
 
-Nó **không** cho phép frontend tự suy ra “người dùng được cấp quyền truy cập tài nguyên”; marker chỉ dùng cho lab. Endpoint **không được gọi `getSession(true)`** khi đang đo cookie: nếu tự tạo một session mới, nó có thể che mất việc session cũ **không được gửi**.
+It **never** lets the frontend infer "the user is authorized to access protected data"; the marker exists solely for the lab. The endpoint **must never call `getSession(true)`** while measuring cookies: creating a fresh session can mask the fact that **the original session cookie was withheld**.
 
-## 7. Sơ đồ lab an toàn: phiên giả và ba loại trang nguồn
+## 7. Safe lab layout: dummy session and three source pages
 
-Thiết kế **hai HTTP server do chính người học kiểm soát** và một phiên giả:
+Set up **two learner-controlled HTTP servers** and a dummy session:
 
-| Thành phần | URL | Vai trò |
+| Component | URL | Role |
 | --- | --- | --- |
-| Spring Boot Servlet | `http://localhost:8080` | Phát cookie `JSESSIONID` và kiểm tra session |
-| Trang khởi tạo session | `http://localhost:8080/lab/start` | Lưu marker giả trong session |
-| Trang kiểm tra session | `http://localhost:8080/lab/probe` | GET chỉ đọc `hasSessionMarker`, không tạo session |
-| Form hợp lệ cùng origin | `http://localhost:8080/lab/form` | Minh họa POST có CSRF token |
-| Trang nguồn cross-origin, **same-site** | `http://localhost:8081/source.html` | So sánh cookie khi khác port |
-| Trang nguồn **cross-site** | `http://127.0.0.1:8081/source.html` | Thử link, POST, `fetch`, ảnh và iframe |
+| Spring Boot Servlet | `http://localhost:8080` | Issues `JSESSIONID` cookie and inspects sessions |
+| Session initializer page | `http://localhost:8080/lab/start` | Stores a dummy marker in the session |
+| Session probe endpoint | `http://localhost:8080/lab/probe` | Read-only GET returning `hasSessionMarker` without creating sessions |
+| Same-origin legitimate form | `http://localhost:8080/lab/form` | Demonstrates a POST carrying a CSRF token |
+| Cross-origin, **same-site** source | `http://localhost:8081/source.html` | Compares cookie behavior across ports |
+| **Cross-site** source | `http://127.0.0.1:8081/source.html` | Tests links, POSTs, `fetch`, images, and iframes |
 
 ```mermaid
 flowchart TD
-    A["localhost:8080/lab/start"] --> S["Session lưu marker LAB_STARTED"]
-    B["localhost:8081/source.html"] --> P["GET/POST đến localhost:8080"]
+    A["localhost:8080/lab/start"] --> S["Session stores marker LAB_STARTED"]
+    B["localhost:8081/source.html"] --> P["GET/POST to localhost:8080"]
     C["127.0.0.1:8081/source.html"] --> P
-    P --> D{"Browser gửi JSESSIONID?"}
-    D -- "Có" --> E["Server có thể tìm LAB_STARTED"]
-    D -- "Không" --> F["Server không thấy marker cũ"]
-    E --> G["CsrfFilter kiểm tra riêng unsafe POST"]
+    P --> D{"Did browser send JSESSIONID?"}
+    D -- "Yes" --> E["Server can find LAB_STARTED"]
+    D -- "No" --> F["Server sees no prior marker"]
+    E --> G["CsrfFilter separately checks unsafe POST"]
     F --> G
-    G --> H["State chỉ đổi khi token và phiên hợp lệ"]
+    G --> H["State changes only when token and session are valid"]
 ```
 
-**Hạn chế có chủ đích:** phiên chỉ chứa marker giả và ghi chú giả; không có tài khoản người thật, không gửi email, không sử dụng origin của tổ chức ngoài lab. Mô hình HTTP loopback phù hợp để so sánh `Strict`/`Lax` với site context. **Không** dùng nó để kết luận cuối cùng về `Secure`, `SameSite=None`, third-party cookies hay HSTS trong production: những chủ đề đó cần môi trường HTTPS test riêng.
+**Intentional limitations:** the session holds only a dummy marker and dummy note—no real user accounts, no emails, and no external organization origins. Loopback HTTP is suitable for comparing `Strict`/`Lax` across site contexts. **Never** use it for final conclusions about `Secure`, `SameSite=None`, third-party cookies, or HSTS in production: those require a dedicated HTTPS test setup.
 
-### Ma trận hành trình phải được thử theo các biến độc lập
+### Journey matrix to vary independently
 
-| Biến | Giá trị cần kiểm tra |
+| Variable | Values to test |
 | --- | --- |
-| Cookie attribute | `Strict`, `Lax`; `None; Secure` trên HTTPS |
-| Nguồn | Same-origin, cross-origin same-site, cross-site |
-| Cách khởi tạo | Link GET, form POST, `fetch`, iframe, image |
-| Redirect | Không redirect, 303 thành GET, 307 giữ POST |
-| Browser | Chromium, Firefox, WebKit tùy môi trường |
-| Cookie age | Cookie mới và cookie đã tồn tại; nhất là khi **không** khai báo SameSite |
-| State | Marker session có đọc được, POST có làm đổi ghi chú giả hay không |
+| Cookie attribute | `Strict`, `Lax`; `None; Secure` over HTTPS |
+| Source | Same-origin, cross-origin same-site, cross-site |
+| Initiator | GET link, form POST, `fetch`, iframe, image |
+| Redirect | No redirect, 303 to GET, 307 preserving POST |
+| Browser | Chromium, Firefox, WebKit per environment |
+| Cookie age | Freshly set vs. aged cookie; especially when `SameSite` is **omitted** |
+| State | Whether session marker is readable, whether POST updates dummy note |
 
-Để thu được kết quả tái lập, mỗi ca cần browser context mới hoặc reset cookie lab, sau đó **khởi tạo marker trên backend** trước khi mở trang nguồn.
+For reproducible results, start each case in a fresh browser context or clear lab cookies, then **initialize the backend marker** before visiting the source page.
 
-## 8. Cấu hình Spring Boot Servlet để chuyển đổi giữa `Strict` và `Lax`
+## 8. Spring Boot Servlet config to toggle between `Strict` and `Lax`
 
-Lab yêu cầu Java 17+, Spring Boot 3.x và Spring Security Servlet 6.x, với các dependency chính:
+The lab requires Java 17+, Spring Boot 3.x, and Spring Security Servlet 6.x with these dependencies:
 
 ```text
 spring-boot-starter-web
@@ -221,7 +221,7 @@ spring-boot-starter-test        (test scope)
 spring-security-test           (test scope)
 ```
 
-`application.properties` cho ca `Lax`:
+`application.properties` for the `Lax` run:
 
 ```properties
 server.port=8080
@@ -229,19 +229,19 @@ server.servlet.session.cookie.same-site=lax
 server.servlet.session.cookie.http-only=true
 ```
 
-Để thử `Strict`, **dừng/restart backend test** với:
+To test `Strict`, **stop/restart the test backend** with:
 
 ```properties
 server.servlet.session.cookie.same-site=strict
 ```
 
-Thuộc tính `server.servlet.session.cookie.same-site` được Spring Boot hỗ trợ cho session cookie trong môi trường servlet tương ứng (ví dụ auto-configured Tomcat/Jetty và Spring Session Servlet). Nhưng **phải xem `Set-Cookie` thực tế trong DevTools**: container, Spring Session, proxy hoặc cấu hình khác có thể là nơi cuối cùng thay đổi cookie.
+`server.servlet.session.cookie.same-site` is supported by Spring Boot for session cookies in matching servlet setups (e.g., auto-configured Tomcat/Jetty and Spring Session Servlet). Still, **inspect the live `Set-Cookie` in DevTools**: containers, Spring Session, proxies, or customizers can have the final word on the cookie.
 
-**Không đưa `server.servlet.session.cookie.same-site=none` vào HTTP lab rồi suy ra kết quả trên HTTPS.** Khi test `None`, phải cấu hình HTTPS và đảm bảo cookie thực sự có `Secure`; kiểm tra browser có chấp nhận nó và có chặn third-party cookie không. Các ngoại lệ của localhost không phải tiêu chuẩn production.
+**Never set `server.servlet.session.cookie.same-site=none` in an HTTP lab and infer HTTPS production behavior.** When testing `None`, configure HTTPS and ensure the cookie actually carries `Secure`; observe whether the browser accepts it or blocks third-party cookies. Localhost exceptions are not production standards.
 
-### Security configuration: giữ CSRF bật
+### Security configuration: keep CSRF enabled
 
-Tạo `BrowserSameSiteSecurity.java`:
+Create `BrowserSameSiteSecurity.java`:
 
 ```java
 import java.util.List;
@@ -264,7 +264,7 @@ class BrowserSameSiteSecurity {
             CorsConfigurationSource labCors) throws Exception {
 
         http
-            // Chỉ cấp CORS cho endpoint probe không nhạy cảm.
+            // Grant CORS only to the non-sensitive probe endpoint.
             .cors(cors -> cors.configurationSource(labCors))
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/lab/**").permitAll()
@@ -296,13 +296,13 @@ class BrowserSameSiteSecurity {
 }
 ```
 
-Ở đây `permitAll()` **không tắt CSRF**. Endpoint `POST /lab/change` vẫn phải có CSRF token. CORS allow-list **chỉ dành cho GET `/lab/probe` có dữ liệu giả**, bao gồm hai origin do người học sở hữu để quan sát response. Không sao chép allow-list này để cho phép một origin không đáng tin đọc dữ liệu phiên thật trong production.
+Here `permitAll()` **does not disable CSRF**. `POST /lab/change` still requires a CSRF token. The CORS allow-list applies **only to GET `/lab/probe` returning dummy booleans**, covering the two learner-owned origins solely to observe responses. Never copy this allow-list to let untrusted origins read real session data in production.
 
-Việc `/lab/probe` được CORS cho phép giúp script ở trang nguồn đọc `{hasSessionMarker: true/false}`. **Đây là một phép đo cookie có chủ đích**, không phải thiết kế cho endpoint chứa hồ sơ cá nhân. Nếu không cấp CORS, request có thể vẫn tới server nhưng JavaScript bị cấm đọc response, khiến việc đo hành vi cookie phải dựa vào DevTools và browser automation.
+Granting CORS on `/lab/probe` lets source-page script read `{hasSessionMarker: true/false}`. **This is an intentional cookie-measurement instrument**, not a pattern for endpoints returning personal profiles. Without CORS, requests could still hit the server while JavaScript is blocked from reading responses, forcing cookie inspection purely into DevTools and automation.
 
-## 9. Controller: tạo marker một lần, các phép đo sau không tạo session mới
+## 9. Controller: initialize the marker once, keep later probes session-safe
 
-Tạo `SameSiteLabController.java`. Tất cả dữ liệu chỉ tồn tại trong session test; không có tài khoản hoặc database:
+Create `SameSiteLabController.java`. All state lives strictly in the test session; there are no user accounts or databases:
 
 ```java
 import jakarta.servlet.http.Cookie;
@@ -330,7 +330,7 @@ public class SameSiteLabController {
     private static final String NOTE = "LAB_NOTE";
 
     private boolean hasMarker(HttpServletRequest request) {
-        // QUAN TRỌNG: false nghĩa là KHÔNG tạo session.
+        // IMPORTANT: false means DO NOT create a new session.
         HttpSession session = request.getSession(false);
         return session != null &&
             Boolean.TRUE.equals(session.getAttribute(MARKER));
@@ -340,7 +340,7 @@ public class SameSiteLabController {
         Cookie[] cookies = request.getCookies();
         if (cookies == null) return false;
         for (Cookie cookie : cookies) {
-            // Lab dùng tên mặc định JSESSIONID, không đọc value.
+            // Lab uses default JSESSIONID name; never read value.
             if ("JSESSIONID".equals(cookie.getName())) return true;
         }
         return false;
@@ -420,37 +420,37 @@ public class SameSiteLabController {
 }
 ```
 
-**Chủ đích của controller:**
+**Controller design intent:**
 
-- `/lab/start` **tạo session và marker**; nó là thao tác setup dành riêng cho lab, không phải ví dụ cho GET có thay đổi nghiệp vụ. Trong production, hãy giữ safe methods chỉ đọc; ở đây việc chuẩn bị state kỹ thuật tương tự khởi tạo session để test.
-- `/lab/probe` dùng `getSession(false)` để **không tạo session mới** khi cookie bị SameSite chặn.
-- `/lab/state` đọc ghi chú giả, giúp kiểm tra POST không token không làm thay đổi state.
-- `/lab/change` chỉ ghi khi có marker, có CSRF token hợp lệ và input giả. `CsrfFilter` chạy trước controller; không có token thì thường trả `403`.
-- `/lab/pixel` cho phép quan sát request **subresource `<img>`**; hình có thể tải mà script nguồn không đọc được response.
+- `/lab/start` **creates the session and marker**; it is a lab-only setup step, not an example of mutating business state over GET. In production, keep safe methods strictly read-only; here it serves as test fixture initialization.
+- `/lab/probe` calls `getSession(false)` so it **never creates a new session** when SameSite blocks the cookie.
+- `/lab/state` reads the dummy note so you can verify tokenless POSTs did not alter state.
+- `/lab/change` writes only when the marker, valid CSRF token, and dummy input are present. `CsrfFilter` runs ahead of the controller, returning `403` without a token.
+- `/lab/pixel` lets you observe **`<img>` subresource** requests; the image can load even while source script cannot read responses.
 
-**Phân biệt `sessionCookiePresent` và `hasSessionMarker`:** cookie có thể tồn tại nhưng trỏ tới session đã hết hạn/mất ở server. Khi đó `sessionCookiePresent=true`, `hasSessionMarker=false`. Không suy “cookie đã gửi = authenticated”; marker cũng chỉ là dữ liệu giả của lab.
+**Distinguishing `sessionCookiePresent` from `hasSessionMarker`:** a cookie may be present yet point to an expired or missing server session. In that case `sessionCookiePresent=true` and `hasSessionMarker=false`. Never assume "cookie sent = authenticated"; the marker is purely dummy lab state.
 
-### Sử dụng `Cookie` ở backend thế nào cho an toàn?
+### Handling `Cookie` safely on the backend
 
-Controller chỉ duyệt **tên cookie** để trả một boolean, không lấy `cookie.getValue()`. Trong log production, không in `Cookie`/`Set-Cookie`, token hoặc session ID. Nếu ứng dụng thực tế đổi tên cookie khỏi `JSESSIONID` hoặc dùng Spring Session cookie custom, test phải kiểm tra theo tên thực tế.
+The controller inspects **only the cookie name** to return a boolean, never reading `cookie.getValue()`. In production logs, never print `Cookie`/`Set-Cookie`, tokens, or session IDs. If your real application renames the session cookie away from `JSESSIONID` or uses a custom Spring Session cookie, update checks to match the real cookie name.
 
-## 10. Form cùng origin: đối chứng dương để bảo đảm CSRF còn hoạt động
+## 10. Same-origin form: positive control confirming CSRF still works
 
-Đặt template `src/main/resources/templates/lab-form.html` trong **dự án ví dụ**:
+Place `src/main/resources/templates/lab-form.html` in the **example project**:
 
 ```html
 <!doctype html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
   <meta charset="utf-8">
-  <title>SameSite lab — form cùng origin</title>
+  <title>SameSite lab — same-origin form</title>
 </head>
 <body>
-  <h1>Form hợp lệ cùng origin</h1>
-  <p>Có session marker: <span th:text="${hasMarker}">false</span></p>
+  <h1>Legitimate same-origin form</h1>
+  <p>Has session marker: <span th:text="${hasMarker}">false</span></p>
 
   <form method="post" action="/lab/change">
-    <label for="note">Ghi chú giả</label>
+    <label for="note">Dummy note</label>
     <input id="note" name="note"
            value="changed-by-valid-form@lab.test"
            maxlength="80" required>
@@ -458,53 +458,53 @@ Controller chỉ duyệt **tên cookie** để trả một boolean, không lấy
     <input type="hidden"
            th:name="${_csrf.parameterName}"
            th:value="${_csrf.token}">
-    <button type="submit">Gửi POST có CSRF</button>
+    <button type="submit">Submit POST with CSRF</button>
   </form>
 
   <p>
-    <a href="/lab/state">Xem trạng thái cùng phiên</a>
+    <a href="/lab/state">Inspect same-session state</a>
   </p>
 </body>
 </html>
 ```
 
-Hãy mở `/lab/start` trước, sau đó `/lab/form` trong **cùng browser context**. Thymeleaf render hidden field `_csrf` với token do `CsrfTokenRequestHandler` công bố. Với `XorCsrfTokenRequestAttributeHandler`, trường này thường chứa **masked token**, còn expected raw token được lưu trong session.
+Open `/lab/start` first, then `/lab/form` in the **same browser context**. Thymeleaf renders the hidden `_csrf` field with the token exposed by `CsrfTokenRequestHandler`. With `XorCsrfTokenRequestAttributeHandler`, this field holds the **masked token**, while the expected raw token lives in the session.
 
-Khi submit form hợp lệ, browser gửi `JSESSIONID` và `_csrf`; server giải quyết token rồi cho controller ghi ghi chú giả, trả JSON `{"changed":true,...}`. Đây là đối chứng dương: **backend thật sự có khả năng thực hiện POST khi cookie + CSRF hợp lệ**.
+Submitting the valid form sends `JSESSIONID` and `_csrf`; the server resolves the token and lets the controller save the dummy note, returning JSON `{"changed":true,...}`. This is your positive control: **the backend really can process the POST when both cookie and CSRF are valid**.
 
-**Lưu ý Thymeleaf:** một số thiết lập `th:action` có thể tự thêm hidden CSRF field. Template lab đã chủ động khai báo field và dùng `action` HTML thông thường để tránh hai field trùng tên khác giá trị. Ứng dụng có context path khác `/` cần xây URL theo context thay vì hard-code đường dẫn lab.
+**Thymeleaf note:** some `th:action` configurations automatically emit a hidden CSRF field. Because this lab template declares the field explicitly, it uses plain HTML `action` to avoid emitting duplicate fields with differing values. Apps using a non-root context path should construct context-aware URLs instead of hard-coding lab paths.
 
-### Vì sao form POST từ site khác không có token?
+### Why don't cross-site form POSTs carry a token?
 
-Một trang cross-site có thể **gửi form** tới `/lab/change`, nhưng bình thường không được đọc token do ứng dụng nguồn cấp trên `/lab/form` thông qua SOP. Chúng ta cố ý thử form **không có `_csrf`** để kiểm tra `CsrfFilter` chặn side effect, cho dù SameSite có gửi hoặc chặn cookie.
+A cross-site page can **submit a form** to `/lab/change`, yet SOP normally prevents it from reading the token rendered on `/lab/form`. We intentionally test a form **without `_csrf`** to confirm `CsrfFilter` blocks side effects regardless of whether SameSite sends or withholds the cookie.
 
-## 11. Trang nguồn chung: link, form, fetch, image và iframe
+## 11. Shared source page: link, form, fetch, image, and iframe
 
-Tạo một file `source.html` để phục vụ từ **hai URL**:
+Create one `source.html` served from **two URLs**:
 
 ```text
 http://localhost:8081/source.html
 http://127.0.0.1:8081/source.html
 ```
 
-Nhờ đó chỉ thay đổi quan hệ **same-site/cross-site** của trang nguồn, còn API đích và kiểu thao tác giữ nguyên.
+This varies only the source page's **same-site/cross-site** relationship while keeping the target API and interactions identical.
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <title>SameSite lab — source journey</title>
 </head>
 <body>
-  <h1>Kiểm tra hành trình cookie SameSite</h1>
-  <p>Origin trang nguồn: <code id="origin"></code></p>
-  <p>Đích: <code>http://localhost:8080</code></p>
+  <h1>Testing SameSite cookie journeys</h1>
+  <p>Source page origin: <code id="origin"></code></p>
+  <p>Target: <code>http://localhost:8080</code></p>
 
   <a id="external-link"
      target="_blank" rel="noopener"
      href="http://localhost:8080/lab/probe">
-    Mở liên kết GET top-level tới ứng dụng
+    Open top-level GET link to app
   </a>
 
   <form id="external-post"
@@ -513,18 +513,18 @@ Nhờ đó chỉ thay đổi quan hệ **same-site/cross-site** của trang ngu�
         target="_blank">
     <input type="hidden"
            name="note" value="changed-by-external-form@lab.test">
-    <!-- Không có field _csrf: chỉ để thử CSRF trong lab. -->
-    <button type="submit">Gửi POST từ trang nguồn</button>
+    <!-- No _csrf field: strictly for lab CSRF testing. -->
+    <button type="submit">Submit POST from source page</button>
   </form>
 
-  <button id="fetch-probe">Cross-origin fetch có credentials</button>
-  <button id="image-probe">Tải image subresource</button>
-  <button id="iframe-probe">Nhúng GET trong iframe</button>
-  <button id="redirect303">Thử redirect POST → GET (303)</button>
-  <button id="redirect307">Thử redirect giữ POST (307)</button>
+  <button id="fetch-probe">Cross-origin fetch with credentials</button>
+  <button id="image-probe">Load image subresource</button>
+  <button id="iframe-probe">Embed GET in iframe</button>
+  <button id="redirect303">Test POST → GET redirect (303)</button>
+  <button id="redirect307">Test POST-preserving redirect (307)</button>
 
   <div id="media"></div>
-  <pre id="result" aria-live="polite">Chưa thử.</pre>
+  <pre id="result" aria-live="polite">Not run yet.</pre>
 
   <script>
     const API = "http://localhost:8080";
@@ -547,7 +547,7 @@ Nhờ đó chỉ thay đổi quan hệ **same-site/cross-site** của trang ngu�
           const data = await response.json();
           show(JSON.stringify(data, null, 2));
         } catch (error) {
-          show(`Không đọc response: ${String(error)}`);
+          show(`Cannot read response: ${String(error)}`);
         }
       });
 
@@ -559,7 +559,7 @@ Nhờ đó chỉ thay đổi quan hệ **same-site/cross-site** của trang ngu�
         img.alt = "pixel test";
         img.src = `${API}/lab/pixel?case=image&n=${Date.now()}`;
         media.replaceChildren(img);
-        show("Đã yêu cầu image; kiểm tra Cookie ở Network.");
+        show("Image requested; inspect Cookie in Network.");
       });
 
     document.querySelector("#iframe-probe")
@@ -570,7 +570,7 @@ Nhờ đó chỉ thay đổi quan hệ **same-site/cross-site** của trang ngu�
         frame.height = "130";
         frame.src = `${API}/lab/probe?case=iframe&n=${Date.now()}`;
         media.replaceChildren(frame);
-        show("Đã yêu cầu iframe; xem actual GET ở Network.");
+        show("Iframe requested; inspect actual GET in Network.");
       });
 
     function postToRedirect(path) {
@@ -598,21 +598,21 @@ Nhờ đó chỉ thay đổi quan hệ **same-site/cross-site** của trang ngu�
 </html>
 ```
 
-Trang không tự gửi các request có thể thay đổi state ngay lúc load: mọi thao tác được kích hoạt bằng nút. Điều này giúp DevTools/Playwright dễ so **trước/sau một hành động**. `textContent` được dùng để in metadata thay vì đẩy JSON vào `innerHTML`. Không in cookie, CSRF token hoặc session ID.
+The page fires no state-changing requests on page load: every action is button-triggered. That makes before/after comparisons clean in DevTools and Playwright. `textContent` prints metadata rather than injecting JSON into `innerHTML`, and cookies, CSRF tokens, and session IDs are never printed.
 
-### Vì sao `iframe` có thể không hiển thị JSON?
+### Why might the `iframe` fail to display JSON?
 
-Spring Security Servlet thường có header `X-Frame-Options: DENY` hoặc CSP `frame-ancestors` do ứng dụng cấu hình. Header đó có thể ngăn **hiển thị response trong iframe**, nhưng Network vẫn có thể ghi nhận request GET tới `/lab/probe`. Mục tiêu phép thử là **Cookie request header trên iframe GET**, không phải ép iframe render thành công. Không tắt `X-Frame-Options` ở production chỉ để một test nhúng hiển thị.
+Spring Security Servlet normally emits `X-Frame-Options: DENY` or an app-configured CSP `frame-ancestors` header. That blocks **rendering the response inside an iframe**, yet Network still records the GET request to `/lab/probe`. The test checks the **`Cookie` request header on the iframe GET**, not forcing the iframe to render. Never disable `X-Frame-Options` in production just to make a test embed display.
 
-### Vì sao `<img>` không cần CORS để bắt đầu tải?
+### Why doesn't `<img>` need CORS to start loading?
 
-`<img>` thông thường có thể yêu cầu resource cross-origin mà không cần preflight; browser có thể không cho script đọc pixels nếu bị taint bởi canvas security, nhưng request vẫn có thể được gửi. Trong bài này chỉ nhìn **request cookie**, không thử trích xuất dữ liệu ảnh hay dùng hình cho mục đích theo dõi người dùng.
+A standard `<img>` can request a cross-origin resource without preflight; the browser blocks scripts from reading pixels if a canvas becomes tainted, yet the request itself still goes out. Here we inspect only **request cookies**, without trying to extract image bytes or track users.
 
-## 12. Static server thứ hai: cô lập nguồn thử nghiệm trên loopback
+## 12. Second static server: isolating the test source on loopback
 
-Để tránh `file://` tạo opaque origin hoặc `Origin: null`, phục vụ `source.html` qua Node HTTP server nhỏ **do bạn sở hữu**.
+To avoid `file://` opaque origins or `Origin: null`, serve `source.html` via a small **learner-owned** Node HTTP server.
 
-Trong một thư mục lab riêng:
+In a separate lab folder:
 
 ```text
 samesite-source-lab/
@@ -620,7 +620,7 @@ samesite-source-lab/
   static-server.mjs
 ```
 
-Tạo `static-server.mjs`:
+Create `static-server.mjs`:
 
 ```javascript
 import http from "node:http";
@@ -671,40 +671,40 @@ http.createServer((request, response) => {
 });
 ```
 
-Chạy:
+Run:
 
 ```bash
 node static-server.mjs
 ```
 
-Không cần cài package ngoài Node.js. Server **không log request headers, cookies hoặc form body**; nó chỉ phục vụ trang và phát redirect trong lab. Không dùng cấu hình listener công khai trên mạng LAN/Internet. Một số hệ điều hành ưu tiên IPv6 `::1` cho `localhost`; vì ví dụ bind IPv4 `127.0.0.1`, nếu `localhost:8081` không hoạt động cần chỉnh loopback listener/host mapping phù hợp, **không** mở server ra mọi network interfaces.
+No external packages beyond Node.js are required. The server **never logs request headers, cookies, or form bodies**; it solely serves the page and issues lab redirects. Never bind publicly on a LAN or the internet. Because some OSes prefer IPv6 `::1` for `localhost` while this sample binds IPv4 `127.0.0.1`, if `localhost:8081` fails to connect, adjust your loopback listener or host mapping—**never** open the server to all network interfaces.
 
-### Cần hiểu gì khi redirect 303 và 307?
+### What to understand about 303 and 307 redirects
 
-- **303 See Other** hướng browser chuyển thao tác POST sang **GET** tới URL trong `Location`. Với top-level navigation GET cross-site, `SameSite=Lax` thường được gửi.
-- **307 Temporary Redirect** giữ nguyên **method và body POST** khi theo redirect. Cookie Lax thường **không** được gửi trong một cross-site top-level POST, và actual POST thiếu CSRF token vẫn phải bị từ chối.
-- **302 Found** thường có hành vi đổi POST thành GET theo thực tế browser, nhưng không dùng suy luận từ số status thay việc quan sát method thật.
-- **308 Permanent Redirect** giữ method/body tương tự 307, không tự biến POST thành GET.
+- **303 See Other** instructs the browser to turn the POST into a **GET** to the `Location` URL. For a cross-site top-level GET navigation, `SameSite=Lax` is normally sent.
+- **307 Temporary Redirect** preserves the **POST method and body** across the redirect. A Lax cookie is normally **not** sent on a cross-site top-level POST, and an actual POST missing a CSRF token must still be rejected.
+- **302 Found** commonly converts POST to GET in modern browsers, yet never assume the method from the status code—inspect the actual request.
+- **308 Permanent Redirect** preserves method/body like 307 without converting POST to GET.
 
-Browser có thể xét **redirect chain, site-for-cookies và chính sách navigation** khi áp dụng SameSite. Vì thế dự đoán ở trên là điểm xuất phát; **kết luận cuối cùng phải dựa vào actual redirected request** trong Network của browser/version đang test. Không dựa vào một redirect GET để thực hiện thay đổi dữ liệu: safe methods phải không có side effect nghiệp vụ.
+Browsers evaluate the **redirect chain, site-for-cookies, and navigation context** when enforcing SameSite. Treat the rules above as starting expectations; **base final conclusions on the actual redirected request** in Network for the browser/version under test. Never perform state mutations on a redirected GET: safe methods must remain side-effect-free.
 
-## 13. Bước khởi tạo phiên: kiểm tra cookie thật trước khi rời site
+## 13. Session initialization step: verify the real cookie before leaving the site
 
-Mở browser context sạch và truy cập:
+Open a clean browser context and visit:
 
 ```text
 http://localhost:8080/lab/start
 ```
 
-Backend tạo `HttpSession` và lưu marker `LAB_STARTED=true`. Trên tab Network của **response này**, kiểm tra có `Set-Cookie` session và thuộc tính `SameSite=Lax` hoặc `Strict` đúng ca thử. **Che giá trị `JSESSIONID`** khi ghi lại bằng chứng. Nếu không có cookie/session được tạo, đừng tiếp tục kết luận request sau thiếu cookie do SameSite.
+The backend creates an `HttpSession` and stores `LAB_STARTED=true`. In Network for **that response**, verify `Set-Cookie` carries the session cookie with `SameSite=Lax` or `Strict` matching the active test case. **Redact the `JSESSIONID` value** when recording evidence. If no cookie/session was created, stop—do not blame SameSite for missing cookies later.
 
-Tiếp theo mở **một tab cùng origin**:
+Next, open a **same-origin tab**:
 
 ```text
 http://localhost:8080/lab/probe
 ```
 
-Kết quả trước khi rời site thường là:
+Before leaving the site, the output should be:
 
 ```json
 {
@@ -713,41 +713,42 @@ Kết quả trước khi rời site thường là:
 }
 ```
 
-Đây là đối chứng dương chứng minh cookie **đã được lưu, browser đang gửi nó tới API trong ngữ cảnh cùng origin và server tìm được session**. Nếu kết quả là `false`, cần kiểm tra cookie scope, session timeout, backend restart, load balancer hoặc cookie policy trước khi thử hành trình cross-site.
+This positive control proves the cookie **was stored, the browser sends it to the same-origin API, and the server finds the session**. If either value is `false`, check cookie scope, session timeout, backend restarts, load balancers, or cookie policies before running cross-site journeys.
 
-**Không đổi session/cookie giữa hai bước đo**, trừ khi bài thử chủ đích kiểm tra login/logout. Nếu server không tìm thấy marker trước khi mở external link, test SameSite không còn căn cứ.
-## 14. Hành trình 1: mở deep link từ email hoặc trang đối tác
+**Do not alter the session or cookies between measurements** unless login/logout itself is under test. If the server lacks the marker before opening an external link, SameSite measurements lose their baseline.
 
-Giả sử người dùng đã có phiên ở `http://localhost:8080`, sau đó click một liên kết tới ứng dụng từ trang thuộc **site khác**:
+## 14. Journey 1: opening a deep link from an email or partner site
+
+Suppose a user holds an active session on `http://localhost:8080`, then clicks a link to the app from a **cross-site** page:
 
 ```text
 http://127.0.0.1:8081/source.html
-    └── click liên kết GET top-level
+    └── clicks top-level GET link
         └── http://localhost:8080/lab/probe
 ```
 
-**Với `SameSite=Lax` tường minh:** top-level navigation GET thường cho phép gửi cookie; controller có thể trả `hasSessionMarker=true`.
+**With explicit `SameSite=Lax`:** top-level GET navigations normally send the cookie; the controller returns `hasSessionMarker=true`.
 
-**Với `SameSite=Strict`:** request **đầu tiên** từ site khác vào ứng dụng thường **không mang cookie session Strict**; controller thấy `hasSessionMarker=false`. Cookie không nhất thiết đã bị xóa khỏi browser: nó chỉ không được gửi trong **ngữ cảnh cross-site này**.
+**With `SameSite=Strict`:** the **very first** request from another site into the app normally **withholds the Strict session cookie**; the controller sees `hasSessionMarker=false`. The cookie was not deleted from the browser—it was simply withheld in **this cross-site context**.
 
-Sau khi browser đã ở trang ứng dụng, một **navigation hoặc reload cùng site tiếp theo** có thể lại gửi cookie Strict. Bởi vậy trang đầu tiên sau click deep link có thể trông như chưa login, còn trang tiếp theo nhận ra session cũ. Không tự động kết luận hệ thống logout hoặc cookie đã biến mất.
+Once the browser lands on the app, a **subsequent same-site navigation or reload** can send the Strict cookie again. Consequently, the first landing page after a deep link can appear unauthenticated while the next click restores the session. Never assume automatically that the user was logged out or the cookie vanished.
 
-| Request | Cookie Lax | Cookie Strict | Ý nghĩa |
+| Request | Lax cookie | Strict cookie | Meaning |
 | --- | --- | --- | --- |
-| GET `/lab/probe` từ cùng origin | Thường có | Thường có | Same-site |
-| Top-level GET từ site khác | Thường có | **Không có** lần đầu | Lax cho phép safe top-level navigation |
-| GET nội bộ sau khi tới site đích | Thường có | Có thể có | Site context có thể trở thành same-site |
-| GET trong iframe của site khác | Thường không | Không | Không phải top-level navigation |
+| GET `/lab/probe` same-origin | Usually present | Usually present | Same-site |
+| Cross-site top-level GET | Usually present | **Absent** on first hop | Lax permits safe top-level navigation |
+| Internal GET after reaching target site | Usually present | May be present | Context may become same-site |
+| Cross-site iframe GET | Usually absent | Absent | Not top-level navigation |
 
-**Kiểm chứng:** xem `Cookie` của **actual GET đầu tiên** tạo bởi click liên kết, không chỉ cookie jar hay request sau refresh. Với redirect chain, xem từng request trong Network/Preserve log.
+**Verification:** check `Cookie` on the **first actual GET** triggered by the link click, not just the cookie jar or a post-reload request. Across redirect chains, inspect each hop in Network with Preserve log enabled.
 
-Nếu chính sách session thật sự cần `Strict`, hãy thiết kế landing page không ghi đè session khi GET đầu thiếu cookie; đưa ra UX hợp lý để tiếp tục vào site. Không đổi cookie thành Lax hoặc bắt người dùng đăng nhập lại chỉ dựa vào một request điều hướng đầu tiên.
+If session policy truly mandates `Strict`, design landing pages not to overwrite active sessions when the initial GET lacks cookies, and provide a clear UX prompt to continue into the site. Never weaken cookies to Lax or force re-login solely based on that initial navigation hop.
 
-## 15. Hành trình 2: form POST từ site khác
+## 15. Journey 2: form POST from another site
 
-Từ `http://127.0.0.1:8081/source.html`, bấm **Gửi POST từ trang nguồn**. Browser tạo top-level form navigation tới `http://localhost:8080/lab/change`, **không chứa `_csrf`**.
+From `http://127.0.0.1:8081/source.html`, click **Submit POST from source page**. The browser issues a top-level form navigation to `http://localhost:8080/lab/change` **without `_csrf`**.
 
-Với `SameSite=Lax` **tường minh**, cookie phiên thường **không được gửi** trên cross-site top-level POST; với Strict cũng vậy. Nhưng **actual POST vẫn có thể tới backend** — SameSite chủ yếu quyết định **cookie**, không tự chặn cả request.
+With **explicit `SameSite=Lax`**, the session cookie is normally **withheld** on a cross-site top-level POST, just as with Strict. However, **the actual POST still reaches the backend**—SameSite governs the **cookie**, not blocking the HTTP request itself.
 
 ```http
 POST /lab/change HTTP/1.1
@@ -759,28 +760,28 @@ Sec-Fetch-Site: cross-site
 note=changed-by-external-form%40lab.test
 ```
 
-Đây là request minh họa; headers có thể khác theo browser. Vì form thiếu `_csrf`, `CsrfFilter` phải từ chối trước khi controller ghi state, thường trả `403`.
+This request is illustrative; exact headers vary by browser. Because the form lacks `_csrf`, `CsrfFilter` rejects it before the controller mutates state, typically returning `403`.
 
-**Lưu ý khi kiểm thử:** một POST không mang session cookie có thể khiến `CsrfFilter` giải quyết deferred expected token và tạo session **ẩn danh mới** để trả lỗi. Browser có thể chấp nhận cookie được phát trên response tùy policy; do đó **không chạy các ca nối tiếp mà không reset cookie jar** và không coi session mới sau `403` là session ban đầu.
+**Testing note:** a POST arriving without a session cookie can cause `CsrfFilter` to resolve a deferred expected token and create a **new anonymous session** when rendering the error. The browser may store that new cookie depending on policy; therefore **never run consecutive cases without resetting the cookie jar**, and never mistake a new post-`403` session for the original session.
 
-Quy trình một ca độc lập:
+Clean single-case procedure:
 
-1. Khởi tạo session marker trong browser context **sạch**.
-2. Xem same-origin `/lab/probe` trả marker true.
-3. Mở trang khác site **trong cùng context**.
-4. Submit form và xem **Request Cookies** của actual POST.
-5. Xác nhận HTTP `403`, không có nghiệp vụ thành công.
-6. Tạo context mới cho ca kế tiếp nếu POST lỗi tạo cookie/session mới.
+1. Initialize the session marker in a **fresh** browser context.
+2. Verify same-origin `/lab/probe` returns marker true.
+3. Open the cross-site page **in the same context**.
+4. Submit the form and inspect **Request Cookies** on the actual POST.
+5. Verify HTTP `403` and no business update occurred.
+6. Start a fresh context for the next case if the rejected POST issued a new cookie/session.
 
-### Form khác origin nhưng **same-site**
+### Cross-origin yet **same-site** form
 
-Lặp lại với `http://localhost:8081/source.html`, vẫn gửi tới `localhost:8080`. Đây là **cross-origin nhưng same-site**. Cookie Lax/Strict **có thể vẫn được đính kèm** vào POST, nhưng form thiếu `_csrf` nên backend phải chặn.
+Repeat using `http://localhost:8081/source.html`, still posting to `localhost:8080`. This is **cross-origin yet same-site**. Lax/Strict cookies **can still be attached** to the POST, yet because `_csrf` is missing, the backend still blocks it.
 
-**SameSite không thay thế CSRF token**, đặc biệt khi một subdomain/origin same-site có thể không đáng tin. Cookie không được phân chia theo port nên Node test server trên `localhost:8081` có thể nhận `JSESSIONID` ngay khi trình duyệt tải `source.html`. Lab kiểm soát cả hai server và không ghi cookie; đừng áp dụng mô hình này cho một host thật có dịch vụ khác không tin cậy.
+**SameSite does not replace CSRF tokens**, particularly when a same-site subdomain or origin cannot be fully trusted. Because cookies ignore ports, the Node server on `localhost:8081` can even receive `JSESSIONID` when serving `source.html`. This lab owns both servers and logs nothing; never replicate this layout on a production host shared with untrusted services.
 
-## 16. Hành trình 3: SPA cross-origin same-site so với cross-site
+## 16. Journey 3: cross-origin same-site vs. cross-site SPAs
 
-Một frontend `https://app.example.test` gọi `https://api.example.test` là **cross-origin nhưng thường same-site**. Cookie Lax/Strict có thể gửi tới API khi tất cả điều kiện đều phù hợp: cookie scope đích, `Secure`/HTTPS, `fetch` có `credentials: "include"`, chính sách cookie và backend CORS cho phép đọc response.
+A frontend at `https://app.example.test` calling `https://api.example.test` is **cross-origin yet normally same-site**. Lax/Strict cookies can be sent to the API when all conditions align: target cookie scope, `Secure`/HTTPS, `fetch` with `credentials: "include"`, cookie policy, and backend CORS granting response read access.
 
 ```javascript
 const response = await fetch("https://api.example.test/profile", {
@@ -792,296 +793,298 @@ if (!response.ok) throw new Error(`HTTP ${response.status}`);
 const profile = await response.json();
 ```
 
-Đây là topology minh họa, không phải endpoint thật. **Cookie session host-only cho `api.example.test` là đủ để browser gửi cookie đến API đích**; không cần đổi thành `Domain=.example.test` chỉ vì frontend ở subdomain khác. Việc mở rộng Domain có thể làm cookie được gửi tới những subdomain không nên nhận nó.
+This is an illustrative topology, not a real endpoint. **A host-only session cookie for `api.example.test` is enough for the browser to send it to that API**; you do not need `Domain=.example.test` merely because the frontend sits on another subdomain. Widening `Domain` exposes the cookie to subdomains that should never receive it.
 
-Nếu frontend ở `https://portal.other.test`, request tới API `https://api.example.test` lại **cross-site**. Với Lax/Strict, cookie thường không được gửi qua fetch, **dù** `credentials: "include"` và **dù** CORS đã cấp quyền đọc:
+If the frontend sits at `https://portal.other.test`, requests to `https://api.example.test` become **cross-site**. With Lax/Strict, fetch normally withholds the cookie **even with** `credentials: "include"` and **even when** CORS permits reading:
 
 ```javascript
-// CORS có thể cho JS đọc response, nhưng SameSite vẫn chặn cookie.
+// CORS may let JS read the response, yet SameSite still withholds the cookie.
 fetch("https://api.example.test/profile", {
   mode: "cors",
   credentials: "include"
 });
 ```
 
-**Đối chứng ngay trong lab:** dùng nút **Cross-origin fetch có credentials** ở `source.html`, đổi giữa hai origin nguồn:
+**Verify directly in the lab:** use the **Cross-origin fetch with credentials** button on `source.html`, switching between the two source origins:
 
-| Trang nguồn | Origin so với API | Site so với API | Marker thường thấy với Lax/Strict |
+| Source page | Origin vs. API | Site vs. API | Typical marker with Lax/Strict |
 | --- | --- | --- | --- |
 | `localhost:8081` | Cross-origin | Same-site | `hasSessionMarker=true` |
 | `127.0.0.1:8081` | Cross-origin | Cross-site | `hasSessionMarker=false` |
 
-Trong lab, chỉ GET `/lab/probe` mang **boolean giả** được CORS cho hai origin. Không được hiểu ví dụ này như lời khuyên cho origin bên ngoài quyền kiểm soát đọc response chứa dữ liệu cá nhân. Khi quan sát, đối chiếu Request Cookie và `getSession(false)` của server thay vì chỉ nhìn thông báo lỗi `fetch`.
-## 17. Hành trình 4: iframe, ảnh và chính sách third-party cookies
+In this lab, only GET `/lab/probe` returning **dummy booleans** grants CORS to both origins. Never treat this as advice to expose personal data to unowned origins. When observing, cross-check Request Cookies and server-side `getSession(false)` rather than reading `fetch` error strings alone.
 
-Từ trang **cross-site** `http://127.0.0.1:8081/source.html`, bấm **Tải image subresource** rồi **Nhúng GET trong iframe**. Cả hai dẫn tới API `localhost:8080`, nhưng không phải điều hướng top-level.
+## 17. Journey 4: iframes, images, and third-party cookie policies
 
-| Request cross-site | Strict | Lax | None; Secure trên HTTPS |
+From the **cross-site** page `http://127.0.0.1:8081/source.html`, click **Load image subresource** and then **Embed GET in iframe**. Both hit `localhost:8080`, yet neither is a top-level navigation.
+
+| Cross-site request | Strict | Lax | None; Secure over HTTPS |
 | --- | --- | --- | --- |
-| `<img src="...">` | Không gửi | Thường không gửi | Có thể gửi |
-| `<iframe src="...">` | Không gửi | Thường không gửi | Có thể gửi |
-| `fetch(...,{credentials:"include"})` | Không gửi | Thường không gửi | Có thể gửi |
-| Top-level `<a href="...">` GET | Không gửi | Thường gửi | Có thể gửi |
+| `<img src="...">` | Not sent | Usually not sent | May be sent |
+| `<iframe src="...">` | Not sent | Usually not sent | May be sent |
+| `fetch(...,{credentials:"include"})` | Not sent | Usually not sent | May be sent |
+| Top-level `<a href="...">` GET | Not sent | Usually sent | May be sent |
 
-Ngay cả với `SameSite=None; Secure`, trình duyệt có thể chặn hoặc **phân vùng** third-party cookies; một số môi trường hỗ trợ Storage Access API hoặc CHIPS `Partitioned` cho trường hợp nhúng. **Không** giả định cùng cookie session được tái sử dụng ở mọi iframe, mọi top-level site và mọi browser.
+Even with `SameSite=None; Secure`, browsers may block or **partition** third-party cookies; some environments support the Storage Access API or CHIPS `Partitioned` for embedded widgets. **Never** assume the same session cookie works identically inside every iframe, top-level site, and browser.
 
-### Kiểm thử ảnh và iframe mà không nhầm chính sách hiển thị
+### Testing images and iframes without confusing display policies
 
-Mở Network → All, bấm từng nút, chọn **actual GET** `/lab/pixel` hoặc `/lab/probe?case=iframe`, xem **Request Cookies** và blocked reason.
+Open Network → All, click each button, select the **actual GET** `/lab/pixel` or `/lab/probe?case=iframe`, and inspect **Request Cookies** and any blocked reason.
 
-- `X-Frame-Options: DENY` hoặc CSP `frame-ancestors` có thể chặn **render iframe** dù request đã đến server.
-- CSP `img-src` trên **trang nguồn** có thể chặn request image trước khi tới API.
-- SameSite quyết định **cookie được gửi**, không quyết định quyền script đọc DOM cross-origin.
-- CORS thường không bắt buộc để trình duyệt thử tải một ảnh cross-origin thông thường; khi đọc pixel qua canvas có quy tắc bảo mật khác.
+- `X-Frame-Options: DENY` or CSP `frame-ancestors` can block **iframe rendering** even after the request reached the server.
+- CSP `img-src` on the **source page** can block the image request before it hits the API.
+- SameSite governs **whether cookies are sent**, not cross-origin DOM read permissions.
+- CORS is normally not required for a browser to load a cross-origin image; reading pixels via canvas has separate tainting rules.
 
-Nếu ứng dụng cần được nhúng trên site đối tác, hãy xác minh user gesture, third-party storage policy, partition key, authentication và clickjacking protections. Không tắt `frame-ancestors` hoặc chuyển toàn bộ cookie sang None chỉ để iframe mẫu hiển thị.
+If your application intentionally supports partner embedding, verify user gestures, third-party storage policies, partition keys, authentication, and clickjacking defenses. Never disable `frame-ancestors` or flip every cookie to `None` just to make a demo iframe render.
 
-## 18. Hành trình 5: redirect 303 so với 307 từ một POST
+## 18. Journey 5: 303 vs. 307 redirects from a POST
 
-Từ trang source **khác site**, thử hai nút redirect, mỗi lần với browser context mới để tránh ảnh hưởng session do POST trước đó.
+From the **cross-site** source page, test both redirect buttons, using a fresh browser context each time so an earlier POST cannot pollute the session.
 
-Luồng 303:
+303 flow:
 
 ```text
 POST http://127.0.0.1:8081/relay303
   -> HTTP 303 See Other
      Location: http://localhost:8080/lab/probe
-  -> Browser theo redirect bằng GET /lab/probe
+  -> Browser follows redirect with GET /lab/probe
 ```
 
-Nếu là **top-level navigation GET**, cookie `SameSite=Lax` thường được phép theo ngữ cảnh cross-site; Strict thường không được gửi trên request đầu. Tuy nhiên browser xét **redirect chain/site-for-cookies** và context, vì vậy phải quan sát actual redirected GET thay vì bảo đảm mọi trường hợp đều giống nhau.
+Because the redirected hop is a **top-level GET navigation**, `SameSite=Lax` is normally allowed across sites, whereas Strict is normally withheld on that first hop. Still, browsers consider the **redirect chain / site-for-cookies** and context, so always inspect the actual redirected GET rather than assuming universal uniformity. Never place state changes on a redirected GET: safe methods must remain side-effect-free.
 
-Luồng 307:
+307 flow:
 
 ```text
 POST http://127.0.0.1:8081/relay307
   -> HTTP 307 Temporary Redirect
      Location: http://localhost:8080/lab/change
-  -> Browser theo redirect bằng POST giữ body ban đầu
+  -> Browser follows redirect with POST preserving the original body
 ```
 
-Với **cross-site top-level POST**, Lax tường minh thường không gửi cookie và Strict cũng vậy. Request vẫn không mang `_csrf`, nên `CsrfFilter` phải từ chối; không làm thay đổi ghi chú giả.
+On a **cross-site top-level POST**, explicit Lax normally withholds cookies, as does Strict. The request still lacks `_csrf`, so `CsrfFilter` rejects it and the dummy note stays unchanged.
 
-| Redirect | Đặc điểm HTTP | Điều cần kiểm tra SameSite |
+| Redirect | HTTP behavior | What to check for SameSite |
 | --- | --- | --- |
-| `302 Found` sau POST | Nhiều browser đổi sang GET theo quy tắc hiện hành | Không suy method; xem actual request |
-| `303 See Other` | Chuyển sang GET | Lax có thể gửi trên top-level safe navigation |
-| `307 Temporary Redirect` | Giữ method/body | Nếu vẫn POST cross-site, Lax thường bị chặn |
-| `308 Permanent Redirect` | Giữ method/body | Kiểm tra giống nhóm giữ method; không tự biến POST thành GET |
+| `302 Found` after POST | Most browsers switch to GET per modern rules | Never guess method; inspect actual request |
+| `303 See Other` | Switches to GET | Lax may send on safe top-level navigation |
+| `307 Temporary Redirect` | Preserves method/body | If still a cross-site POST, Lax is typically blocked |
+| `308 Permanent Redirect` | Preserves method/body | Inspect like 307; does not convert POST to GET |
 
-**Không đặt tác vụ thay đổi trạng thái lên GET** để “làm callback tương thích Lax”. GET cần an toàn và chỉ đọc. Nếu callback thật cần ghi dữ liệu, dùng xác minh trạng thái và giao thức tương ứng ở backend; với payment, ưu tiên xác thực trạng thái qua API/webhook server-to-server.
+**Never move state-changing work onto GET** to "make callbacks Lax-compatible." GET must remain safe and read-only. If a real callback must record state, verify protocol state server-side; for payments, prefer signed webhooks or server-to-server verification APIs.
 
-## 19. Hành trình 6: đăng nhập SSO/OAuth2/OIDC với callback GET
+## 19. Journey 6: SSO/OAuth2/OIDC login with a GET callback
 
-Một quy trình đăng nhập liên kết điển hình:
+A typical federated login flow:
 
 ```mermaid
 sequenceDiagram
     participant B as Browser
-    participant A as Ứng dụng Spring Security
+    participant A as Spring Security App
     participant I as Identity Provider
     B->>A: GET /oauth2/authorization/demo
-    A->>A: Lưu authorization request/state theo cấu hình
-    A-->>B: Redirect tới IdP
+    A->>A: Store authorization request/state per config
+    A-->>B: Redirect to IdP
     B->>I: GET authorize
-    I-->>B: Redirect GET tới ứng dụng với code, state
+    I-->>B: Redirect GET back to app with code, state
     B->>A: GET /login/oauth2/code/demo?code=...&state=...
-    A->>A: So khớp state và xử lý token qua back channel
-    A-->>B: Hoàn tất login/redirect
+    A->>A: Match state and exchange token via back channel
+    A-->>B: Complete login/redirect
 ```
 
-Trong Spring Security Servlet, luồng OAuth2 authorization code mặc định có thể dùng `HttpSessionOAuth2AuthorizationRequestRepository` để lưu authorization request trong session giữa lúc bắt đầu và lúc callback. Nếu browser **không gửi cookie session ở callback**, ứng dụng có thể không tìm được state/authorization request trước đó và đăng nhập thất bại.
+In Spring Security Servlet, the default OAuth2 authorization-code flow can use `HttpSessionOAuth2AuthorizationRequestRepository` to hold the authorization request in the session between initiation and callback. If the browser **withholds the session cookie on the callback**, the app cannot locate the saved state/authorization request and login fails.
 
-**GET callback từ IdP khác site:**
+**Cross-site GET callback from an IdP:**
 
-- `SameSite=Lax` tường minh thường **cho cookie** trên top-level GET navigation; thuận lợi cho nhiều luồng authorization-code redirect thông dụng.
-- `SameSite=Strict` thường **không gửi cookie** trên request GET đầu từ IdP khác site; có thể làm correlation với state lưu ở session thất bại.
-- `SameSite=None; Secure` có thể gửi, nhưng cần HTTPS, third-party policy và threat model; không bắt buộc phải dùng None chỉ vì “có SSO”.
+- Explicit `SameSite=Lax` normally **sends cookies** on top-level GET navigations, suiting standard authorization-code redirects.
+- `SameSite=Strict` normally **withholds cookies** on the initial cross-site GET from the IdP, breaking session-backed state correlation.
+- `SameSite=None; Secure` can send cookies, subject to HTTPS, third-party policies, and threat modeling; do not switch to None reflexively just because "we use SSO."
 
-**Đừng tùy tiện tắt CSRF** tại mọi route liên quan SSO. OAuth2 `state` và OIDC `nonce` có vai trò chống tấn công/correlation theo giao thức; việc bảo vệ form/unsafe endpoints còn cần chính sách CSRF riêng. Callback mặc định thông dụng GET không tương đương một POST form của người dùng và phải được xử lý theo đúng security filter.
+**Never disable CSRF globally** across SSO-related paths. OAuth2 `state` and OIDC `nonce` protect protocol correlation; forms and unsafe endpoints still need dedicated CSRF protection. Standard GET callbacks differ from user POST forms and belong in their proper security filters.
 
-### Lỗi hay gặp khi Strict quá chặt
+### Common failure when Strict is too restrictive
 
-Người dùng bắt đầu login ở ứng dụng, browser chuyển tới IdP, sau đó callback GET quay lại ứng dụng. Một response callback hoặc failure handler có thể báo “invalid state”, “authorization request not found” hoặc dẫn về login. Cần **xác minh cookie request trên callback** và repository lưu authorization request, không lập tức kết luận IdP trả code sai.
+The user starts login on the app, redirects to the IdP, and returns via the GET callback. The callback or failure handler reports "invalid state", "authorization request not found", or loops back to login. Always **inspect request cookies on the callback** and the authorization request repository rather than immediately blaming the IdP for bad codes.
 
-Nếu callback đi qua reverse proxy hoặc khác hostname/path/scheme so với lúc tạo session, kiểm tra thêm `Secure`, `Path`, `Domain`, forwarded headers, session store và cookie phát thực tế. Các lỗi này có thể trông giống SameSite nhưng là **scope của cookie** hoặc **session không nhất quán**.
+If the callback crosses a reverse proxy or switches hostname, path, or scheme from where the session started, also check `Secure`, `Path`, `Domain`, forwarded headers, session store, and the emitted cookie. Cookie scope and session mismatches often mimic SameSite failures.
 
-## 20. Hành trình 7: SSO/OIDC `response_mode=form_post`
+## 20. Journey 7: SSO/OIDC `response_mode=form_post`
 
-Một số tích hợp identity dùng `response_mode=form_post`: thay vì redirect callback bằng GET có code/state trong query, IdP trả một HTML form được trình duyệt gửi **POST** về callback của ứng dụng.
+Some identity integrations use `response_mode=form_post`: instead of redirecting with `code` and `state` in query parameters, the IdP renders an HTML form that the browser **POSTs** back to the app's callback.
 
 ```text
-Browser ở IdP khác site
+Browser on cross-site IdP
   └── HTML form POST /login/oauth2/callback/...
-       ├─ Có thể chứa code/state theo giao thức
-       └─ Không tự nhiên là top-level GET
+       ├─ Carries code/state per protocol
+       └─ Not a natural top-level GET
 ```
 
-**Vấn đề SameSite:** với cookie phiên `Lax` **tường minh**, cross-site top-level POST thường **không mang cookie**. Nếu Spring Security/lớp tích hợp đang giữ correlation state trong `HttpSession`, callback có thể không tìm thấy session cũ và đăng nhập lỗi, dù mã code/`state` được IdP trả đúng.
+**SameSite snag:** with explicit `SameSite=Lax` session cookies, a cross-site top-level POST normally **carries no cookie**. If Spring Security or integration code stores correlation state inside `HttpSession`, the callback misses the prior session and fails login even though the IdP returned valid `code`/`state`.
 
-Các hướng xử lý cần được cân nhắc theo **giao thức và threat model**, không chọn theo mẹo cookie:
+Evaluate fixes based on **protocol and threat model**, not cookie shortcuts:
 
-1. Kiểm tra IdP/client có hỗ trợ **response mode bằng GET redirect** theo thiết kế và yêu cầu bảo mật không.
-2. Nếu bắt buộc dùng cross-site POST, đánh giá nhu cầu về cookie có thể đi cross-site (`None; Secure` trên HTTPS) cùng **bảo vệ state/nonce/CSRF**, session fixation, origin trust, cookie scope và third-party policy.
-3. Xem xét repository/correlation mechanism phù hợp với quy trình mà **không lộ state/token ra URL hoặc cho phép request giả mạo**, theo tài liệu phiên bản Spring Security và IdP tương ứng.
-4. Giới hạn mọi **CSRF exception** chỉ ở callback thật sự cần thiết, nếu giao thức yêu cầu, với xác minh `state`, mã authorization và audience/issuer; **không** dùng `.csrf().disable()` trên toàn bộ ứng dụng.
+1. Check whether the IdP and client design permit **GET redirect response mode** securely.
+2. If cross-site POST is mandatory, assess cross-site cookie needs (`None; Secure` over HTTPS) alongside **state/nonce/CSRF**, session fixation, origin trust, cookie scope, and third-party cookie restrictions.
+3. Consider an appropriate correlation repository for the flow that **never leaks state/tokens in URLs or permits forged callbacks**, following Spring Security and IdP documentation for your versions.
+4. Scope any **CSRF exemption** strictly to the protocol callback when required, backed by `state`, authorization code, and issuer/audience verification—**never** apply `.csrf().disable()` application-wide.
 
-**Không hứa rằng `SameSite=None; Secure` luôn giải quyết được**: iframe, browser chống theo dõi, third-party-cookie partitioning, session expiration và callback domain không khớp vẫn có thể làm SSO thất bại.
+**Never promise `SameSite=None; Secure` always solves it:** iframes, anti-tracking browsers, third-party cookie partitioning, expired sessions, and domain mismatches can still break SSO.
 
-### Ghi nhận tương thích thay vì đoán
+### Record compatibility facts instead of guessing
 
-Một báo cáo SSO hữu ích cần: *IdP → app là GET hay POST?*; *callback top-level hay trong iframe?*; *request thực có `JSESSIONID`?*; *`SameSite`/`Secure` được phát thế nào?*; *state/nonce/correlation ở đâu?*; *Spring Security filter nào xử lý callback?* Dữ liệu này đáng tin hơn kết luận “SSO không chạy vì SameSite” chỉ dựa vào một lần nhận HTTP 401/403.
+A useful SSO diagnostic notes: *Is IdP → app GET or POST?*; *Is the callback top-level or inside an iframe?*; *Did the actual request carry `JSESSIONID`?*; *What `SameSite`/`Secure` flags were issued?*; *Where are state/nonce/correlation stored?*; *Which Spring Security filter handled the callback?* Those facts beat guessing "SameSite broke SSO" from a single `401`/`403`.
 
-## 21. Hành trình 8: quay lại website từ cổng thanh toán
+## 21. Journey 8: returning from a payment gateway
 
-Một hành trình checkout có thể trải qua:
+A checkout flow typically traverses:
 
 ```mermaid
 sequenceDiagram
     participant B as Browser
-    participant M as Cửa hàng
-    participant P as Cổng thanh toán
-    B->>M: Mở checkout bằng session cookie
-    M-->>B: Chuyển tới trang thanh toán
-    B->>P: Thực hiện bước thanh toán
-    P-->>B: Redirect GET hoặc trang form POST quay về
-    B->>M: Request callback/browser return
-    P->>M: Webhook server-to-server (nếu được cấu hình)
-    M->>M: Xác thực trạng thái giao dịch
-    M-->>B: Trang thông báo kết quả
+    participant M as Merchant App
+    participant P as Payment Gateway
+    B->>M: Open checkout with session cookie
+    M-->>B: Redirect to payment page
+    B->>P: Complete payment step
+    P-->>B: Redirect GET or form POST back
+    B->>M: Browser return / callback request
+    P->>M: Server-to-server webhook (when configured)
+    M->>M: Verify transaction state
+    M-->>B: Result page
 ```
 
-**GET browser return từ site khác** thường có thể gửi cookie `SameSite=Lax` nếu là top-level navigation an toàn; cookie `Strict` có thể bị chặn trên request đầu. **POST browser return** có thể không gửi session Lax. Nếu cổng thanh toán dùng iframe, điều kiện lại khác do third-party cookie policies và frame controls.
+**Cross-site GET browser returns** normally carry `SameSite=Lax` cookies on safe top-level navigation, whereas `Strict` may drop the cookie on that first hop. **POST browser returns** may omit Lax cookies. If checkout embeds the gateway inside an iframe, third-party cookie controls and framing headers change the picture again.
 
-Điểm kiến trúc quan trọng: **không coi browser return tự nó là bằng chứng thanh toán thành công**. Người dùng có thể không quay lại, mất cookie hoặc đóng tab, và URL return có thể bị giả mạo. Trạng thái đơn hàng cần được xác minh qua **webhook được xác thực chữ ký hoặc server-to-server verification API**, xử lý idempotent và liên kết với order ID không bí mật theo giao thức.
+Crucial architectural rule: **never treat a browser return URL by itself as proof of successful payment**. Users can close tabs, lose cookies, or forge return query parameters. Confirm order status through **cryptographically verified webhooks or server-to-server verification APIs**, handled idempotently and tied to non-secret order identifiers per protocol.
 
-| Hành trình | Nguy cơ SameSite | Thiết kế bền vững |
+| Journey | SameSite risk | Resilient design |
 | --- | --- | --- |
-| Cổng thanh toán redirect GET về cửa hàng | Strict có thể không gửi cookie lần đầu | Landing page an toàn, xác minh đơn hàng ở server |
-| Cổng thanh toán POST form về cửa hàng | Lax thường không gửi cookie | Không phụ thuộc riêng vào session browser để ghi nhận thanh toán |
-| Cổng thanh toán nhúng trong iframe | Third-party cookie bị chặn/phân vùng | Đánh giá topology và browser support, tránh phụ thuộc iframe state |
-| Webhook server-to-server | **Không chịu SameSite của browser** | Xác minh chữ ký/nguồn theo hợp đồng, idempotency |
-| Người dùng reload trang sau return | Cookie có thể lại được gửi | Truy vấn trạng thái đã xác thực, không lặp giao dịch |
+| Gateway redirects GET back to shop | Strict may withhold cookie on first hop | Safe landing page; verify order server-side |
+| Gateway POSTs form back to shop | Lax usually withholds cookie | Never rely solely on browser session to finalize payment |
+| Gateway embedded in iframe | Third-party cookies blocked/partitioned | Evaluate topology and browser support; avoid iframe state dependency |
+| Server-to-server webhook | **Not subject to browser SameSite** | Verify signature/origin per contract; process idempotently |
+| User reloads return page | Cookie may be sent on reload | Query verified status; never repeat charge/fulfillment |
 
-**Không bỏ CSRF ở toàn bộ đường checkout** để khắc phục callback POST. Nếu một webhook hoặc callback đặc biệt cần ngoại lệ theo thiết kế, tách endpoint và bảo vệ bằng giao thức xác thực riêng, kiểm chứng chữ ký/state và hạn chế phạm vi thật hẹp. Tránh xử lý đơn hàng thông qua GET có side effect.
+**Never drop CSRF across the entire checkout flow** to accommodate a callback POST. If a specific external callback requires a narrow exemption by design, isolate its endpoint, enforce signature/state verification, and keep scope minimal. Avoid processing orders via side-effecting GETs.
 
-## 22. Hành trình 9: login, session fixation, CSRF token mới và logout
+## 22. Journey 9: login, session fixation, CSRF token rotation, and logout
 
-`SameSite` quyết định **browser gửi cookie** theo ngữ cảnh, trong khi cơ chế xác thực của Spring Security có thể **đổi session ID hoặc xóa CSRF token cũ**.
+`SameSite` decides **when the browser sends cookies** by context, whereas Spring Security authentication can **rotate the session ID or clear prior CSRF tokens**.
 
-Trong Spring Security Servlet thông dụng:
+In typical Spring Security Servlet setups:
 
-- Sau xác thực thành công, session fixation protection có thể **đổi session ID** hoặc điều chỉnh session state theo cấu hình.
-- `CsrfAuthenticationStrategy` có thể **xóa CSRF token trước login** khi đường xác thực được tích hợp.
-- `CsrfLogoutHandler` có thể xóa CSRF token ở logout.
-- `DeferredCsrfToken` có thể trì hoãn tạo token mới cho tới khi có view/endpoint thật sự sử dụng.
+- After authentication succeeds, session fixation protection can **change the session ID** or adjust session attributes per config.
+- `CsrfAuthenticationStrategy` can **clear pre-login CSRF tokens** along integrated auth paths.
+- `CsrfLogoutHandler` can remove the CSRF token on logout.
+- `DeferredCsrfToken` can defer generating the next token until a view or endpoint actually accesses it.
 
-Do đó sau login, SPA có thể gặp `403` vì giữ CSRF token cũ **ngay cả khi cookie SameSite đang được gửi bình thường**. Ngược lại, callback SSO có thể không tìm thấy session vì cookie bị SameSite chặn **trước khi** bước xác thực hoàn tất. Hai lỗi ở **hai thời điểm khác nhau**.
+Thus after login, an SPA can hit `403` from holding a stale CSRF token **even while SameSite cookies are sent properly**. Conversely, an SSO callback can miss a session because SameSite withheld the cookie **before** authentication finished. Those two failures occur at **two completely different stages**.
 
-| Triệu chứng | Có thể do SameSite? | Cần kiểm tra thêm |
+| Symptom | Possibly SameSite? | What else to check |
 | --- | --- | --- |
-| Callback GET từ IdP không tìm được auth request | Có, nhất là Strict | Session scope, redirect_uri, state, repository, proxy |
-| Callback POST từ IdP không có cookie Lax | Có | `response_mode=form_post`, None; Secure, anti-CSRF/state |
-| Login thành công nhưng POST đầu của SPA bị 403 | Có thể, **không chắc** | CSRF token invalidation, session ID và bootstrap mới |
-| Logout POST không thực hiện | Có thể thiếu cookie, nhưng cũng có thể thiếu token | `CsrfFilter`, `LogoutFilter`, request method, actual POST |
-| Sau logout truy cập link ngoài quay về không thấy phiên cũ | Có thể là **đúng thiết kế** | Session đã invalidate chưa, cookie có bị xóa không |
-| Hai tab cùng site nhận khác phiên | Không mặc định do SameSite | Path/domain, session timeout, gateway, trình duyệt partitioning |
+| IdP GET callback misses auth request | Yes, especially Strict | Session scope, redirect_uri, state, repository, proxy |
+| IdP POST callback lacks Lax cookie | Yes | `response_mode=form_post`, None; Secure, anti-CSRF/state |
+| Login succeeds, yet SPA's first POST returns `403` | Possible, **not certain** | CSRF token invalidation, session ID rotation, fresh bootstrap |
+| Logout POST fails to execute | Could lack cookie or lack token | `CsrfFilter`, `LogoutFilter`, request method, actual POST |
+| After logout, external link no longer sees old session | Likely **working as intended** | Whether session invalidated and cookie deleted |
+| Two same-site tabs receive different sessions | Not SameSite by default | Path/domain, session timeout, gateway, browser partitioning |
 
-**Không cho phép `GET /logout` thay vì POST chỉ vì cookie Lax cho top-level GET từ site khác.** GET logout có thể bị bên ngoài kích hoạt qua navigation; logout là hành động thay đổi trạng thái cần chính sách chống giả mạo phù hợp.
+**Never enable `GET /logout` instead of POST just because Lax sends cookies on cross-site top-level GETs.** A GET logout can be triggered externally via navigation or image/link tags; logout mutates state and requires proper anti-forgery protection.
 
-### Login cross-site không phải cứ bỏ `HttpOnly` là xong
+### Cross-site login failures are not solved by removing `HttpOnly`
 
-`HttpOnly` không kiểm soát browser gửi cookie — nó ngăn JavaScript đọc. Nếu một callback thiếu cookie vì SameSite hoặc cookie scope, **tắt `HttpOnly` không khắc phục nguyên nhân** mà làm tăng rủi ro nếu ứng dụng có XSS. Không sửa cookie scope/flags khi chưa xem thực tế `Set-Cookie` và request cookie.
+`HttpOnly` does not control whether browsers send cookies—it stops JavaScript from reading them. If a callback lacks a cookie due to SameSite or cookie scope, **disabling `HttpOnly` solves nothing** while increasing XSS impact. Never tweak cookie flags or scope without first inspecting actual `Set-Cookie` and request cookies.
 
-## 23. Hành trình 10: top-level navigation, popup và iframe không giống nhau
+## 23. Journey 10: top-level navigation, popups, and iframes behave differently
 
-Cùng một URL đích `/lab/probe` nhưng cách mở có thể thay đổi ngữ cảnh site:
+The exact same target URL `/lab/probe` experiences different site contexts depending on how it opens:
 
 ```text
-(a) Click link top-level từ site khác
-    -> Site đích là top-level document
+(a) Click top-level link from another site
+    -> Target site becomes top-level document
 
-(b) Mở popup/tab mới từ site khác
-    -> Top-level document mới, request do trang khác khởi tạo
+(b) Open popup/new tab from another site
+    -> New top-level document, initiated by another page
 
-(c) Nhúng iframe trong site khác
-    -> Site đích chỉ là nested browsing context
+(c) Embed iframe inside another site
+    -> Target site is only a nested browsing context
 
-(d) fetch GET từ script ở site khác
-    -> Không thay top-level page
+(d) fetch GET from script on another site
+    -> Does not replace top-level page
 
-(e) <img src="/lab/pixel"> trên trang site khác
+(e) <img src="/lab/pixel"> on another site
     -> Subresource
 ```
 
-`Lax` đặc biệt cho phép một số **top-level safe-method navigations**; nó không cấp miễn trừ tương tự cho iframe/fetch/image. `Strict` không gửi cookie cho cross-site navigation đầu; `None; Secure` cho phép rộng hơn nhưng còn phụ thuộc browser privacy policy.
+`Lax` specifically carves out certain **top-level safe-method navigations**; it grants no such exception to iframes, `fetch`, or images. `Strict` withholds cookies on initial cross-site navigations; `None; Secure` permits more contexts yet remains subject to browser privacy policies.
 
-Một redirect hoặc `window.open()` còn có thể giữ dấu vết **site khởi tạo** trong chuỗi điều hướng. Nếu thử trên nhiều browser, **ghi nhận cách tạo navigation** (click link, form, redirect, address bar, reload), không ghi đơn giản “GET /lab/probe”.
+Redirects and `window.open()` can also preserve the **initiator site** across navigation steps. When testing across browsers, **record how navigation started** (link click, form submit, redirect, address bar, reload), never just "GET /lab/probe."
 
-### Nhập trực tiếp URL vào address bar khác click link từ site khác
+### Typing a URL into the address bar differs from clicking a cross-site link
 
-Mở URL bằng address bar có thể thuộc ngữ cảnh `Sec-Fetch-Site: none` hoặc user-initiated navigation tùy browser, trong khi click link từ site khác có ngữ cảnh cross-site. Vì vậy **không dùng `page.goto()` thẳng tới API** làm bản thay thế hoàn toàn cho một test “người dùng click link từ email/IdP”.
+Opening a URL from the address bar typically runs with `Sec-Fetch-Site: none` or user-initiated context, whereas clicking a link on another site runs with cross-site context. Therefore **never use `page.goto()` straight to the API** as a substitute for testing "user clicks link from email/IdP."
 
-Một browser test cần **trang nguồn thật** và hành động click/submit theo đúng hành trình. Các request đặt thủ công bằng `curl` hoặc Playwright `context.request` cũng không phản ánh site-for-cookies của browser.
+A valid browser test requires a **real source page** and a real click/submit along the journey. Manual requests via `curl` or Playwright's `context.request` also fail to reproduce browser `site-for-cookies`.
 
-## 24. DevTools: đọc cookie ở **actual request**, không nhìn mỗi cookie jar
+## 24. DevTools: inspect cookies on the **actual request**, not just the cookie jar
 
-Trong Chrome/Edge/Firefox, vị trí menu thay đổi theo phiên bản nhưng trình tự điều tra tương tự:
+Menu locations vary across Chrome, Edge, and Firefox versions, yet the investigation sequence is consistent:
 
-1. Mở DevTools → **Network** trước khi tạo hành trình; bật **Preserve log**.
-2. Mở browser context test sạch, truy cập `/lab/start` để tạo marker.
-3. Tại response `/lab/start`, xem `Set-Cookie`: tên, `Path`, `HttpOnly`, `Secure`, `SameSite`, domain và blocked reason nếu có.
-4. Trong tab **Application/Storage → Cookies**, xác nhận cookie đã được **lưu** cho host API.
-5. Thực hiện một thao tác từ **đúng origin nguồn**: link, POST, iframe hoặc fetch.
-6. Chọn **actual request tới `localhost:8080`** trong Network, xem Request Headers/Request Cookies. Đặc biệt phân biệt `OPTIONS` với actual POST nếu có preflight.
-7. Ghi **có/không có `JSESSIONID`**, không sao chép giá trị. Xem `Sec-Fetch-Site`, `Sec-Fetch-Mode`, `Sec-Fetch-Dest`, `Origin` và method khi có.
-8. Quan sát response server; với GET `/lab/probe`, so `hasSessionMarker` với `sessionCookiePresent`.
-9. Nếu request là POST, kiểm tra `CsrfFilter` đã chặn hay request đã tới controller; **không** đánh giá SameSite chỉ bằng status `403`.
-10. Reset browser context và cookie trước kịch bản tiếp theo.
+1. Open DevTools → **Network** before starting the journey; enable **Preserve log**.
+2. In a fresh test browser context, visit `/lab/start` to set the marker.
+3. On `/lab/start`'s response, inspect `Set-Cookie`: name, `Path`, `HttpOnly`, `Secure`, `SameSite`, domain, and any blocked reason.
+4. In **Application/Storage → Cookies**, confirm the cookie was **stored** for the API host.
+5. Trigger one action from the **intended source origin**: link, POST, iframe, or fetch.
+6. Select the **actual request to `localhost:8080`** in Network and inspect Request Headers / Request Cookies. Separate `OPTIONS` from the actual POST if preflighted.
+7. Record **whether `JSESSIONID` is present** without copying its value. Note `Sec-Fetch-Site`, `Sec-Fetch-Mode`, `Sec-Fetch-Dest`, `Origin`, and method when shown.
+8. Inspect the server response; on GET `/lab/probe`, compare `hasSessionMarker` and `sessionCookiePresent`.
+9. For POSTs, check whether `CsrfFilter` blocked it or the controller ran; **never** diagnose SameSite from status `403` alone.
+10. Reset the browser context and cookies before the next scenario.
 
-### Bảng đọc dấu hiệu
+### Signal interpretation table
 
-| Dấu hiệu | Điều chứng minh | Điều chưa chứng minh |
+| Signal | What it proves | What it does NOT prove |
 | --- | --- | --- |
-| `Set-Cookie` trên response | Server **yêu cầu** đặt cookie | Browser đã chấp nhận lưu |
-| Cookie nằm trong Application | Browser có một cookie cho host/scope | Cookie được gửi trên request cụ thể |
-| Request có `Cookie: JSESSIONID` | Browser đã gửi một cookie với tên đó | Server còn session tương ứng |
-| `sessionCookiePresent=true` | Cookie tên lab có trên request | Phiên authenticated/được cấp quyền |
-| `hasSessionMarker=true` | Server tìm được session test có marker | User thực đã đăng nhập |
-| `Sec-Fetch-Site: cross-site` | Browser báo ngữ cảnh request cross-site | Nguyên nhân duy nhất làm cookie thiếu |
-| `403` trên form POST | Server từ chối request | Cookie đã gửi hay đã bị chặn do SameSite |
-| Không có response mà JS đọc được | Browser có thể chặn CORS/CSP/network | Request chưa từng tới server |
+| `Set-Cookie` on response | Server **requested** setting the cookie | Browser accepted and stored it |
+| Cookie listed in Application | Browser holds a cookie for that host/scope | Cookie was sent on a specific request |
+| Request has `Cookie: JSESSIONID` | Browser sent a cookie with that name | Server still holds that session |
+| `sessionCookiePresent=true` | Lab cookie name arrived on the request | Session is authenticated or authorized |
+| `hasSessionMarker=true` | Server found the test session containing the marker | A real user is logged in |
+| `Sec-Fetch-Site: cross-site` | Browser signaled cross-site request context | Sole reason a cookie was missing |
+| `403` on form POST | Server rejected the request | Whether cookies were sent or blocked by SameSite |
+| No response readable by JS | Browser may have blocked CORS/CSP/network | Request never reached the server |
 
-### `Cookie` có mặt nhưng marker không có
+### `Cookie` present yet marker absent
 
-Nếu request có `JSESSIONID` mà `hasSessionMarker=false`, không mặc định đó là “bug SameSite”. Cookie có thể trỏ tới session đã hết hạn, server restart, cluster node khác chưa chia sẻ session, cookie path/domain trùng tên gây nhiễu hoặc session data đã bị thay. SameSite không quyết định **server có nhớ session tương ứng không**.
+If a request carries `JSESSIONID` while `hasSessionMarker=false`, do not assume a "SameSite bug." The cookie may point to an expired session, a restarted server, a non-shared cluster node, a colliding cookie path/domain, or overwritten session data. SameSite does not decide **whether the server still remembers the session**.
 
-## 25. Ma trận chẩn đoán các hành trình thường gặp
+## 25. Diagnostic matrix for common user journeys
 
-| Triệu chứng | Khả năng liên quan SameSite | Cần xác minh thêm |
+| Symptom | Possible SameSite link | What to verify next |
 | --- | --- | --- |
-| Vào từ email link lần đầu trông chưa login | Strict chặn cookie cross-site GET | Cookie vẫn trong jar? Internal navigation kế tiếp có marker? |
-| Vào từ link được nhưng form POST đối tác lỗi | Lax cho top-level GET, chặn cross-site POST | Actual POST Cookie, CSRF, callback contract |
-| SPA khác subdomain gọi API thiếu cookie | Có thể do schemeful site hoặc credential mode | `credentials:"include"`, host, path, HTTPS, CORS |
-| SPA khác site có ACAO đúng nhưng không có session | Lax/Strict chặn cookie cross-site fetch | SameSite, cookie scope, browser privacy |
-| Iframe bị logout | Cookie third-party không đi hoặc bị phân vùng | `None; Secure`, partition, Storage Access, frame headers |
-| Popup/redirect IdP mất state | Strict hoặc callback form_post với Lax | Request callback method, session repository, state/nonce |
-| Payment browser return GET không nhận session | Strict hoặc cookie scope/HTTPS | Có webhook xác minh đơn hàng không? |
-| Payment POST return không có session | Lax/Strict cross-site POST | Không phụ thuộc browser session để xác nhận thanh toán |
-| Form cross-site thiếu cookie nhưng vẫn `403` | Có thể SameSite chặn cookie | CSRF đã từ chối trước controller? |
-| Cookie vừa được đặt vẫn đi trên POST dù không khai báo SameSite | Có thể Lax-by-default ngoại lệ thời gian | Phân biệt explicit Lax, cookie age và browser |
-| Cookie None; Secure vẫn không có trong iframe | Third-party policy/partition | Browser/version, user interaction, HTTPS |
-| Status `403` sau login nhưng cookie có đủ | Chưa chắc SameSite | CSRF token rotation, authorization, session timeout |
-| Cross-origin fetch có cookie nhưng JS báo CORS lỗi | Cookie send và response read khác nhau | ACAO/ACAC/preflight/CSP |
-| HSTS thay đổi HTTP thành HTTPS | Schemeful site và Secure cookie thay đổi | Redirect chain và external URL thực tế |
-| Chỉ lỗi trên môi trường nhiều node | Không mặc định do SameSite | Session replication, LB affinity, proxy Set-Cookie |
+| Looks logged out on first click from email link | Strict withholds cookie on cross-site GET | Still in cookie jar? Next internal navigation sees marker? |
+| Link works, yet partner form POST fails | Lax allows top-level GET, blocks cross-site POST | Actual POST Cookie, CSRF, callback contract |
+| Subdomain SPA lacks cookie when calling API | Possible schemeful site or credentials mode | `credentials:"include"`, host, path, HTTPS, CORS |
+| Cross-site SPA sees valid ACAO yet lacks session | Lax/Strict blocks cookie on cross-site fetch | SameSite, cookie scope, browser privacy settings |
+| Embedded iframe appears logged out | Third-party cookie withheld or partitioned | `None; Secure`, partitioning, Storage Access, frame headers |
+| IdP popup/redirect loses state | Strict, or `form_post` callback under Lax | Callback method, session repository, state/nonce |
+| Payment GET browser return loses session | Strict, or cookie scope/HTTPS mismatch | Is there a server-verified webhook? |
+| Payment POST return lacks session | Lax/Strict cross-site POST | Never rely on browser session to confirm payment |
+| Cross-site form lacks cookie yet returns `403` | SameSite may have withheld cookie | Did CSRF reject before the controller? |
+| Freshly set cookie with omitted SameSite travels on POST | Possible Lax-by-default grace window | Compare explicit Lax, cookie age, and browser |
+| `None; Secure` cookie still absent in iframe | Third-party cookie restriction/partitioning | Browser/version, user interaction, HTTPS |
+| `403` after login even though cookie is present | Unlikely SameSite | CSRF token rotation, authorization, session timeout |
+| Cross-origin fetch sends cookie yet JS reports CORS error | Sending cookies and reading responses are separate | ACAO/ACAC/preflight/CSP |
+| HSTS upgrades HTTP to HTTPS | Schemeful site and `Secure` behavior change | Redirect chain and actual external URLs |
+| Fails only in multi-node environment | Not SameSite by default | Session replication, LB affinity, proxy `Set-Cookie` |
 
-**Nguyên tắc:** một lỗi có thể có nhiều tầng nguyên nhân. Chỉ kết luận SameSite khi chứng minh **cookie đã được lưu và phù hợp URL**, nhưng **không được gửi trong đúng cross-site context**, trong khi cùng cookie được gửi ở một đối chứng same-site.
-## 26. MockMvc: xác nhận server session và CSRF hoạt động độc lập với browser policy
+**Rule:** a single failure can involve multiple layers. Attribute an issue to SameSite only after proving **the cookie was stored and matches the URL**, yet **was withheld in the cross-site context** while the **same cookie was sent in a same-site control**.
 
-`MockMvc` giúp chứng minh **logic phía server**, nhưng **không có cookie jar và SameSite enforcement như browser**. Trong một MockMvc test, `.session(session)` gắn `MockHttpSession` trực tiếp vào request; điều đó không có nghĩa browser sẽ gửi `JSESSIONID` trong một cross-site POST.
+## 26. MockMvc: confirming server sessions and CSRF work independently of browser policy
 
-Ví dụ Spring Boot Test + Spring Security Test:
+`MockMvc` verifies **server-side logic**, yet **has no browser cookie jar or SameSite enforcement**. In MockMvc tests, `.session(session)` attaches `MockHttpSession` directly to the request; that does not mean a browser would send `JSESSIONID` on a cross-site POST.
+
+Spring Boot Test + Spring Security Test example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1139,7 +1142,7 @@ class SameSiteLabMvcTest {
         MockHttpSession session = (MockHttpSession)
             start.getRequest().getSession(false);
 
-        // GET Thymeleaf form tạo/công bố masked CSRF token.
+        // GET Thymeleaf form creates/exposes masked CSRF token.
         MvcResult form = mvc.perform(get("/lab/form")
                 .session(session))
             .andExpect(status().isOk())
@@ -1149,7 +1152,7 @@ class SameSiteLabMvcTest {
             form.getRequest().getAttribute("_csrf");
         assertNotNull(token);
 
-        // Form hợp lệ, same-origin về logic server.
+        // Valid form, same-origin in server logic.
         mvc.perform(post("/lab/change")
                 .session(session)
                 .param("note", "valid@lab.test")
@@ -1157,8 +1160,8 @@ class SameSiteLabMvcTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.changed").value(true));
 
-        // Form khác origin chỉ là Origin metadata trong MockMvc;
-        // nó không có actual CSRF token.
+        // Cross-origin form is just Origin metadata in MockMvc;
+        // it carries no actual CSRF token.
         mvc.perform(post("/lab/change")
                 .session(session)
                 .header("Origin", "http://127.0.0.1:8081")
@@ -1184,26 +1187,26 @@ class SameSiteLabMvcTest {
 }
 ```
 
-Đường form dùng **token do handler công bố khi render GET**, không tự gửi một raw token mà XOR handler chưa chắc chấp nhận. Test âm xác minh **POST không CSRF không đổi dữ liệu** dù đã gắn cùng server session.
+The form path uses the **token exposed by the handler during the GET render**, rather than injecting a raw token that the XOR handler might reject. The negative test confirms **a tokenless POST leaves data unchanged** even with the same server session attached.
 
-### Vì sao test này chưa chứng minh `SameSite=Lax`?
+### Why doesn't this test prove `SameSite=Lax`?
 
-`MockMvc` không có thuật toán browser quyết định có gửi cookie dựa trên site nguồn. `.session(session)` luôn cấp session theo ý test. Ta cần test **trong browser thật** để xác minh `Strict`, `Lax`, `None` và redirect/iframe. Sự khác biệt giữa MockMvc và Playwright ở đây là **chủ đích**, không phải mâu thuẫn.
+`MockMvc` lacks the browser algorithm that decides whether to send cookies based on initiator site. `.session(session)` always attaches whatever session the test provides. We need **real-browser** tests to verify `Strict`, `Lax`, `None`, and redirects/iframes. The difference between MockMvc and Playwright is **intentional**, not contradictory.
 
-### Test server nào nên có thêm?
+### Additional server tests to include
 
-Nếu ứng dụng có nhiều `SecurityFilterChain`, custom session repository hoặc reverse proxy, viết test cho route thực tế được chain nào xử lý. Một Spring MVC controller có response `200` trong MockMvc chưa bảo đảm browser nhận cùng cookies/headers sau gateway.
+If your app defines multiple `SecurityFilterChain` beans, a custom session repository, or a reverse proxy, write tests covering the exact chain matching each route. A `200` from a Spring MVC controller in MockMvc does not guarantee the browser sees identical cookies and headers after passing through a gateway.
 
-## 27. Playwright: đo `SameSite` bằng navigation thật
+## 27. Playwright: measuring `SameSite` via real navigation
 
-Chuẩn bị trong **dự án kiểm thử riêng** có Node.js:
+Prepare in a **separate test project** with Node.js:
 
 ```bash
 npm install --save-dev @playwright/test
 npx playwright install chromium
 ```
 
-Khởi động Spring Boot port 8080 với `SameSite=Lax` và Node static server port 8081. Tạo `tests/samesite-journey.spec.ts`:
+Start Spring Boot on port 8080 with `SameSite=Lax` and the Node static server on port 8081. Create `tests/samesite-journey.spec.ts`:
 
 ```typescript
 import { test, expect, Page } from "@playwright/test";
@@ -1212,8 +1215,8 @@ const API = "http://localhost:8080";
 const SAME_SITE_SOURCE = "http://localhost:8081/source.html";
 const CROSS_SITE_SOURCE = "http://127.0.0.1:8081/source.html";
 
-// Giá trị "Lax" hoặc "Strict" phải khớp cấu hình server
-// và Set-Cookie thực tế, không lấy từ một giả định trong test.
+// "Lax" or "Strict" must match the server config
+// and live Set-Cookie, not an arbitrary test assumption.
 const EXPECTED = process.env.TEST_SAMESITE || "Lax";
 
 async function initializeSession(page: Page) {
@@ -1225,23 +1228,23 @@ async function initializeSession(page: Page) {
   expect(session).toBeDefined();
   expect(session?.sameSite).toBe(EXPECTED);
 
-  // Đối chứng same-origin: session marker đã được lưu.
+  // Same-origin control: session marker is stored.
   const probe = await page.goto(`${API}/lab/probe`);
   expect(probe?.ok()).toBe(true);
   const data = await probe!.json();
   expect(data.hasSessionMarker).toBe(true);
 
-  // Không in session.value vào log!
+  // Never log session.value!
 }
 
-test("Lax cho phép cross-site top-level GET; Strict thường không",
+test("Lax allows cross-site top-level GET; Strict normally does not",
   async ({ context, page: victim }) => {
     await initializeSession(victim);
 
     const source = await context.newPage();
     await source.goto(CROSS_SITE_SOURCE);
 
-    // Lắng nghe response của navigation do click thật tạo.
+    // Listen for the navigation response triggered by a real click.
     const gotProbe = context.waitForEvent("response", {
       predicate: response =>
         response.url().startsWith(`${API}/lab/probe`) &&
@@ -1257,7 +1260,7 @@ test("Lax cho phép cross-site top-level GET; Strict thường không",
   }
 );
 
-test("same-site cross-origin fetch có thể mang Strict/Lax cookie",
+test("same-site cross-origin fetch can carry Strict/Lax cookie",
   async ({ context, page: victim }) => {
     await initializeSession(victim);
 
@@ -1270,7 +1273,7 @@ test("same-site cross-origin fetch có thể mang Strict/Lax cookie",
   }
 );
 
-test("cross-site fetch không mang Strict/Lax cookie",
+test("cross-site fetch omits Strict/Lax cookie",
   async ({ context, page: victim }) => {
     await initializeSession(victim);
 
@@ -1284,43 +1287,44 @@ test("cross-site fetch không mang Strict/Lax cookie",
 );
 ```
 
-`page.goto()` được dùng **chỉ để chuẩn bị session**; ca deep link sử dụng **click link thực từ trang nguồn khác site**, không dùng `page.goto(API + "/lab/probe")` làm giả một navigation cross-site.
+`page.goto()` is used **only to initialize the session**; the deep-link case performs a **real link click from the cross-site source page**, rather than calling `page.goto(API + "/lab/probe")` to fake cross-site navigation.
 
-**Chạy tuần tự để dễ đối chiếu DevTools:**
+**Run sequentially to match DevTools observations cleanly:**
 
 ```bash
 npx playwright test tests/samesite-journey.spec.ts --workers=1
 ```
 
-Để thử `Strict`, đổi `server.servlet.session.cookie.same-site=strict` ở backend test, restart server, dùng browser context sạch và chạy lại:
+To test `Strict`, switch `server.servlet.session.cookie.same-site=strict` in the test backend, restart the server, use a fresh browser context, and rerun:
 
 ```bash
 TEST_SAMESITE=Strict npx playwright test tests/samesite-journey.spec.ts --workers=1
 ```
 
-Lệnh gán biến môi trường trên phù hợp shell POSIX; với PowerShell dùng `$env:TEST_SAMESITE = "Strict"` rồi chạy `npx playwright test ...`. **Đây là mã/hướng dẫn mẫu cho người học**, không phải yêu cầu worker thực hiện build hoặc khởi động bất kỳ dịch vụ nào.
+The environment-variable assignment above uses POSIX shell syntax; in PowerShell use `$env:TEST_SAMESITE = "Strict"` and then run `npx playwright test ...`. **These are sample code/commands for learners**, not a request for a worker to build or start any service.
 
-### Vì sao automation có thể đọc response navigation?
+### Why can automation read the navigation response?
 
-Playwright `context.waitForEvent("response")` hoạt động ở **tầng automation**, không phải một `fetch()` của script nằm ở origin nguồn. Nó có thể xem HTTP status/body của navigation ngay cả khi script ở trang trước không có quyền truy cập DOM cross-origin của trang mới. Test đo cookie bằng **response của endpoint `/lab/probe`** và thực tế session marker; không suy từ quyền đọc của một browser script.
+Playwright's `context.waitForEvent("response")` operates at the **automation layer**, not as a `fetch()` inside the source origin's script. It can inspect the navigation's HTTP status/body even though the previous page's script has no cross-origin DOM access to the new page. The test measures cookies via **`/lab/probe` output** and the real session marker—never by assuming page scripts can read cross-origin data.
 
-### Những nguyên nhân làm test trên không ổn định
+### Common causes of flakiness in these tests
 
-- Browser không xem `127.0.0.1` và `localhost` là hai site theo đúng kỳ vọng của môi trường; hãy kiểm tra `Sec-Fetch-Site` và dùng hostname HTTPS test nếu cần.
-- Server không phát `SameSite` đúng property (cookie bị proxy hoặc container ghi đè).
-- Browser context đã có cookie từ lần chạy trước; dùng context mới.
-- `localhost:8081` không kết nối vì Node bind IPv4 còn browser ưu tiên IPv6.
-- Redirect, extension, service worker hoặc browser privacy policy thay đổi behavior.
-- Cookie bị đổi/xóa bởi request POST 403 trước khi test kế tiếp; **mỗi test phải có session mới**.
-- Test chạy trong Firefox/WebKit có hành vi hoặc giới hạn khác với Chromium; cần ghi version và điều chỉnh kỳ vọng theo browser sau khi xác nhận.
+- The browser does not treat `127.0.0.1` and `localhost` as distinct sites as expected; inspect `Sec-Fetch-Site` and use HTTPS test hostnames if needed.
+- The server did not emit `SameSite` matching the property (cookie overwritten by proxy or container).
+- The browser context retained cookies from a prior run; use a fresh context.
+- `localhost:8081` fails to connect because Node bound IPv4 while the browser prefers IPv6.
+- Redirects, extensions, service workers, or browser privacy settings alter behavior.
+- A rejected `403` POST altered/overwrote cookies before the next test; **every test must start with a fresh session**.
+- Firefox/WebKit behaves slightly differently from Chromium; record browser versions and adjust browser-specific expectations only after verifying.
 
-**Tránh overfit:** ma trận `Strict`/`Lax` là nền tảng; test cần coi actual request và cookie policy thực tế là nguồn kết luận cuối cùng, đặc biệt với browser embedded, incognito, partitioned cookies và redirect chain.
-## 28. Playwright: quan sát actual form POST, ảnh và redirect
+**Avoid overfitting:** the `Strict`/`Lax` table is a baseline; treat actual requests and live cookie policies as ground truth, particularly in embedded browsers, private modes, partitioned cookies, and redirect chains.
 
-Bổ sung vào **cùng file Playwright** của mục 27. Các test dùng `BrowserContext` mới cho mỗi case và **không** xuất cookie value:
+## 28. Playwright: observing actual form POSTs, images, and redirects
+
+Append these tests to the **same Playwright file** from Section 27. Each case uses a fresh `BrowserContext` and **never** outputs cookie values:
 
 ```typescript
-test("cross-site form POST thiếu CSRF, cookie Lax/Strict không đi",
+test("cross-site form POST without CSRF withholds Lax/Strict cookie",
   async ({ context, page: victim }) => {
     await initializeSession(victim);
 
@@ -1347,14 +1351,14 @@ test("cross-site form POST thiếu CSRF, cookie Lax/Strict không đi",
     const sentSessionCookie =
       cookieHeader?.includes("JSESSIONID=") ?? false;
 
-    // Lax tường minh và Strict: cross-site top-level POST
-    // thường không gửi session cookie.
+    // Explicit Lax and Strict: cross-site top-level POST
+    // normally withholds the session cookie.
     expect(sentSessionCookie).toBe(false);
     expect(response.status()).toBe(403);
   }
 );
 
-test("same-site khác port có thể mang session dù form thiếu CSRF",
+test("same-site across ports can carry session even when form lacks CSRF",
   async ({ context, page: victim }) => {
     await initializeSession(victim);
 
@@ -1381,13 +1385,13 @@ test("same-site khác port có thể mang session dù form thiếu CSRF",
     const sentSessionCookie =
       cookieHeader?.includes("JSESSIONID=") ?? false;
 
-    // Same-site: Strict/Lax có thể được gửi dù khác origin.
+    // Same-site: Strict/Lax may be sent despite differing origins.
     expect(sentSessionCookie).toBe(true);
-    expect(response.status()).toBe(403); // Thiếu _csrf.
+    expect(response.status()).toBe(403); // Missing _csrf.
   }
 );
 
-test("cross-site image request không mang Lax/Strict cookie",
+test("cross-site image request omits Lax/Strict cookie",
   async ({ context, page: victim }) => {
     await initializeSession(victim);
 
@@ -1408,7 +1412,7 @@ test("cross-site image request không mang Lax/Strict cookie",
   }
 );
 
-test("redirect 303 chuyển thành GET, redirect 307 giữ POST",
+test("303 redirect switches to GET, 307 redirect preserves POST",
   async ({ context, page: victim }) => {
     await initializeSession(victim);
 
@@ -1424,18 +1428,18 @@ test("redirect 303 chuyển thành GET, redirect 307 giữ POST",
     const get = await getReady;
     expect(get.method()).toBe("GET");
 
-    // 307 được thử tiếp trong môi trường thật; để cô lập cookie
-    // tốt hơn, đặt riêng vào test/context khác.
+    // Test 307 separately in real runs; for clean cookie
+    // isolation, place it in its own test/context.
   }
 );
 ```
 
-**Chú ý khi triển khai test:** mỗi request cross-site `POST` thiếu CSRF có thể kích hoạt xử lý token/session mới ở response lỗi. Không lấy cookie jar **sau `403`** để suy rằng cookie cũ đã được gửi **trên request đó**; phải xem `request.headerValue("cookie")` đã capture trước/đúng lúc request. Mỗi case dùng context mới là lựa chọn an toàn hơn.
+**Test implementation note:** any cross-site `POST` lacking CSRF can trigger a fresh token/session in the error response. Never look at the cookie jar **after a `403`** to infer the old cookie was sent **on that request**; check `request.headerValue("cookie")` captured at request time. Isolating each case in its own context is safest.
 
-### Kiểm tra 307 trong test riêng
+### Testing 307 in an isolated test
 
 ```typescript
-test("redirect 307 thực sự giữ POST đến endpoint đích",
+test("307 redirect actually preserves POST to target endpoint",
   async ({ context, page: victim }) => {
     await initializeSession(victim);
 
@@ -1451,35 +1455,35 @@ test("redirect 307 thực sự giữ POST đến endpoint đích",
     await source.locator("#redirect307").click();
     const actual = await posted;
     expect(actual.method()).toBe("POST");
-    // Xem Cookie presence bằng headerValue("cookie")
-    // và xem HTTP 403 qua Network/response event.
+    // Inspect Cookie presence via headerValue("cookie")
+    // and check HTTP 403 via Network/response events.
   }
 );
 ```
 
-Câu hỏi chính của redirect test là **method và Cookie ở actual request cuối**, không phải cookie của request đến Node server hay method ban đầu của form.
+The central question in a redirect test is **the final actual request's method and `Cookie`**, not the cookie sent to the Node relay server or the form's original method.
 
-### Vì sao không dùng `page.request.post(...)` để kiểm tra SameSite?
+### Why not use `page.request.post(...)` to test SameSite?
 
-`page.request`/`context.request` là API HTTP phía automation, không phải một navigation/fetch từ tài liệu browser nguồn với site-for-cookies tương ứng. Nó có thể cho request đi kèm cookie theo cách **không đại diện cho browser navigation**, nên không dùng làm bằng chứng SameSite. Hãy click link/submit form/gọi `fetch` **trong trang**, rồi quan sát request từ browser.
+`page.request`/`context.request` is an automation-level HTTP client, not a navigation/fetch originating from a browser document with `site-for-cookies`. It can attach cookies in ways **unrepresentative of browser navigation**, making it invalid as SameSite evidence. Always click links, submit forms, or call `fetch` **inside the page**, then inspect the browser's outgoing requests.
 
-### Không nhầm header automation với quyền của JavaScript trang
+### Never confuse automation header visibility with page JavaScript privileges
 
-Playwright có thể quan sát `request.headerValue("cookie")` ở tầng automation. Điều đó **không có nghĩa** JavaScript của trang có thể đọc `HttpOnly` session cookie hay tự đặt `Cookie` request header. Test chỉ ghi boolean `sentSessionCookie`, không log giá trị.
+Playwright can inspect `request.headerValue("cookie")` at the automation layer. That **does not mean** page JavaScript can read `HttpOnly` session cookies or set `Cookie` request headers. The test records only the boolean `sentSessionCookie`, never the value.
 
-## 29. Test `SameSite=None; Secure` chỉ trong môi trường HTTPS kiểm soát được
+## 29. Testing `SameSite=None; Secure` only in a controlled HTTPS environment
 
-Muốn kiểm chứng `None; Secure`, chuẩn bị một mô hình HTTPS có **hostname và chứng chỉ đáng tin cậy** trong môi trường test:
+To verify `None; Secure`, prepare an HTTPS setup with **trusted test hostnames and certificates**:
 
 ```text
-Ứng dụng:           https://app.example.test
-Frontend cùng site: https://ui.example.test
-Site đối tác:       https://partner.other.test
+Application:        https://app.example.test
+Same-site frontend: https://ui.example.test
+Partner site:       https://partner.other.test
 ```
 
-Tên `.test` dành cho thử nghiệm; cần cấu hình phân giải host và CA/cert phù hợp. Không trỏ domain test đến hệ thống production, không bỏ qua lỗi chứng chỉ và không sử dụng cookie/tài khoản thật.
+`.test` names are reserved for testing; configure host resolution and CA/certificates properly. Never point test domains at production, never bypass certificate warnings, and never use real cookies or accounts.
 
-Trong cấu hình Spring Boot Servlet cho **HTTPS test**, có thể dùng:
+In Spring Boot Servlet configuration for **HTTPS testing**, you can set:
 
 ```properties
 server.servlet.session.cookie.same-site=none
@@ -1487,34 +1491,34 @@ server.servlet.session.cookie.secure=true
 server.servlet.session.cookie.http-only=true
 ```
 
-Ngoài các property này, phải cấu hình **TLS/HTTPS đúng ở server hoặc reverse proxy**. Thuộc tính `Secure` trong response **không tự tạo HTTPS**.
+Alongside these properties, configure **real TLS/HTTPS on the server or reverse proxy**. Adding `Secure` to a cookie does **not enable HTTPS by itself**.
 
-### Những điều cần quan sát
+### What to observe
 
-| Bước | Bằng chứng |
+| Step | Evidence |
 | --- | --- |
-| Tải app HTTPS | Chứng chỉ hợp lệ; browser thấy scheme HTTPS thật |
-| Response tạo session | `Set-Cookie` có `SameSite=None; Secure; HttpOnly` |
-| Cookie jar | Cookie được chấp nhận hay blocked, thuộc partition nào |
-| Cross-site top-level GET | Cookie có đi trên actual request không? |
-| Cross-site top-level POST | Cookie có đi không? Server có CSRF/authorization bảo vệ? |
-| Cross-site iframe | Browser có chặn third-party cookie hoặc partitioning không? |
-| Cross-site fetch | `credentials:"include"` + CORS hợp lệ **vẫn cần** browser cho gửi cookie |
-| Logout | Cookie có bị xóa với đúng tên/path/domain không? |
+| Load HTTPS app | Valid certificate; browser shows genuine HTTPS scheme |
+| Session-creating response | `Set-Cookie` carries `SameSite=None; Secure; HttpOnly` |
+| Cookie jar | Whether cookie was accepted or blocked, and under which partition |
+| Cross-site top-level GET | Does cookie travel on the actual request? |
+| Cross-site top-level POST | Does cookie travel? Does server enforce CSRF/authorization? |
+| Cross-site iframe | Does the browser block or partition third-party cookies? |
+| Cross-site fetch | `credentials:"include"` + valid CORS **still depend** on browser cookie rules |
+| Logout | Is the cookie deleted with matching name, path, and domain? |
 
-Không dùng kết quả `localhost` HTTP để kết luận tính đúng của `None; Secure` trong production. Browser có thể áp dụng **ngoại lệ loopback**, third-party cookie blocking, partitioning và user privacy settings khác nhau.
+Never use `localhost` HTTP results to conclude `None; Secure` works in production. Browsers apply **loopback exceptions**, third-party cookie blocking, partitioning, and varying user privacy settings.
 
-### Không mở rộng session cookie scope quá rộng
+### Avoid widening session cookie scope unnecessarily
 
-Một API `api.example.test` có thể dùng cookie host-only cho chính API. Đặt `Domain=.example.test` chỉ để frontend `app.example.test` “nhìn thấy session” có thể mở rộng vùng nhận cookie cho những subdomain không đáng tin. Hãy nhớ frontend **không cần đọc `HttpOnly` cookie**, còn browser có thể gửi cookie host-only **đến API** khi URL request khớp API host.
+An API at `api.example.test` can use a host-only cookie for itself. Setting `Domain=.example.test` merely so `app.example.test` can "see the session" exposes the cookie to untrusted subdomains. Remember the frontend **never needs to read `HttpOnly` cookies**, while the browser sends host-only cookies **to the API** whenever request URLs match the API host.
 
-Nếu có nhu cầu cookie cross-site thực sự, hãy đánh giá cả CSRF, clickjacking, cross-site data access, cookie prefixes, session fixation, browser storage policy và luật/đồng ý người dùng phù hợp; không dùng `None` như cấu hình mặc định cho mọi cookie.
+If a cross-site cookie is truly required, evaluate CSRF, clickjacking, cross-site data access, cookie prefixes, session fixation, browser storage policies, and applicable privacy consent—never make `None` the default for all cookies.
 
-## 30. Spring Security Reactive/WebFlux: giữ bài test browser, đổi API server
+## 30. Spring Security Reactive/WebFlux: keep the browser tests, swap server APIs
 
-Các quy tắc SameSite được browser áp dụng **không phụ thuộc stack Java**. Những ca deep link, form POST, fetch/iframe, redirect 303/307, SSO và thanh toán vẫn cần kiểm tra tương tự khi backend dùng **Spring Security WebFlux**. Tuy nhiên cấu hình server/session khác:
- 
-| Servlet trong lab | Reactive/WebFlux |
+Browsers enforce SameSite rules **regardless of the Java stack**. Deep links, form POSTs, fetch/iframes, 303/307 redirects, SSO, and checkout journeys all need identical testing when the backend runs **Spring Security WebFlux**. However, server/session configuration differs:
+
+| Servlet in lab | Reactive/WebFlux |
 | --- | --- |
 | `HttpSecurity` | `ServerHttpSecurity` |
 | `SecurityFilterChain` | `SecurityWebFilterChain` |
@@ -1526,187 +1530,188 @@ Các quy tắc SameSite được browser áp dụng **không phụ thuộc stack
 | `HttpServletRequest` | `ServerWebExchange` |
 | `MockMvc` | `WebTestClient` |
 
-WebFlux dùng các cơ chế cookie/session phù hợp môi trường Reactive, chẳng hạn `CookieWebSessionIdResolver`/Spring Session khi được cấu hình. **Không** chép nguyên `server.servlet.session.cookie.same-site` vào một dịch vụ Reactive rồi mặc định nó sẽ thiết lập cookie giống servlet container; phải dùng cấu hình WebFlux/Spring Session thực tế và kiểm tra `Set-Cookie` ở browser.
+WebFlux uses reactive cookie/session abstractions such as `CookieWebSessionIdResolver` or Spring Session when configured. **Do not** paste `server.servlet.session.cookie.same-site` into a Reactive service and assume it configures cookies identically to a servlet container; use actual WebFlux/Spring Session configuration and verify `Set-Cookie` in the browser.
 
-Một endpoint Reactive đo session nên tránh **tạo session mới chỉ để kiểm tra có cookie hay không**. Với WebFlux, việc truy xuất `WebSession` và gọi `start()` hoặc thay đổi session data có thể ảnh hưởng phiên; thiết kế probe theo đúng semantics của reactive session store và xác minh response/cookie trong browser.
+A Reactive session-probing endpoint must avoid **creating a new session just to check if a cookie arrived**. In WebFlux, accessing `WebSession` and calling `start()` or mutating session data can affect session creation; design probes per reactive session store semantics and verify responses/cookies in the browser.
 
-**Điều kiện nghiệm thu không đổi:** cùng cookie đã được lưu, source site xác định, actual request có/không có session cookie theo `Strict`/`Lax`/`None`, CSRF chặn unsafe POST sai token, GET không có side effect nghiệp vụ, CORS chỉ quyết định đọc response và session/redirect không bị nhầm với auth lỗi.
-## 31. Cây quyết định khi người dùng “mất phiên” sau một hành trình
+**Acceptance criteria stay identical:** cookie stored, source site identified, actual request carries or omits the session cookie per `Strict`/`Lax`/`None`, CSRF blocks unsafe POSTs with invalid tokens, GET performs no business mutations, CORS governs only response reading, and session/redirect behavior is not confused with auth errors.
+
+## 31. Decision tree when users "lose their session" mid-journey
 
 ```mermaid
 flowchart TD
-    A["Người dùng quay lại/nhúng/mở link và không thấy phiên"] --> B{"Cookie session từng được lưu?"}
-    B -- "Không" --> C["Kiểm tra Set-Cookie, Secure, Domain, Path, expiry, reject reason"]
-    B -- "Có" --> D{"Actual request có Cookie JSESSIONID?"}
-    D -- "Không" --> E["So schemeful site, Strict/Lax/None, top-level, method, redirect chain"]
-    D -- "Có" --> F{"Server nhận diện session cũ?"}
-    F -- "Không" --> G["Session timeout, LB, session store, ID rotation, cookie collision"]
-    F -- "Có" --> H{"Request bị CSRF/auth từ chối?"}
-    H -- "Có" --> I["Kiểm tra raw/masked token, login/logout, permissions, callback state"]
-    H -- "Không" --> J["Kiểm tra controller, proxy, cache, CSP, UX"]
-    E --> K["Đối chứng same-site với cùng cookie"]
-    K --> L{"Same-site gửi, cross-site không?"}
-    L -- "Có" --> M["Bằng chứng mạnh cho SameSite/third-party policy"]
-    L -- "Không" --> C
+    A["User returns/embeds/opens link and session looks missing"] --> B{"Was the session cookie ever stored?"}
+    B -- "No" --> C["Check Set-Cookie, Secure, Domain, Path, expiry, reject reason"]
+    B -- "Yes" --> D{"Did actual request carry Cookie JSESSIONID?"}
+    D -- "No" --> E["Check schemeful site, Strict/Lax/None, top-level, method, redirect chain"]
+    D -- "Yes" --> F{"Did server recognize the old session?"}
+    F -- "No" --> G["Session timeout, LB, session store, ID rotation, cookie collision"]
+    F -- "Yes" --> H{"Rejected by CSRF or auth?"}
+    H -- "Yes" --> I["Check raw/masked token, login/logout, permissions, callback state"]
+    H -- "No" --> J["Check controller, proxy, cache, CSP, UX"]
+    E --> K["Run same-site control with same cookie"]
+    K --> L{"Sent same-site, withheld cross-site?"}
+    L -- "Yes" --> M["Strong evidence for SameSite/third-party policy"]
+    L -- "No" --> C
 ```
 
-### Nguyên tắc xác định đúng nguyên nhân
+### Root-cause discipline
 
-Nếu cookie **không được lưu**, sửa `SameSite` chưa chắc giải quyết vì cookie có thể bị reject do `Secure`, `Domain` hoặc third-party policy. Nếu cookie **đã gửi** nhưng server không có session, vấn đề có thể ở session store, load balancer hoặc session ID. Nếu cookie và session đầy đủ nhưng POST nhận `403`, lỗi có thể đến từ CSRF token hoặc authorization.
+If the cookie **was never stored**, changing `SameSite` may not fix it because `Secure`, `Domain`, or third-party rules rejected it. If the cookie **was sent** yet the server has no session, look at the session store, load balancer, or session ID rotation. If both cookie and session exist yet POST gets `403`, look at CSRF tokens or authorization.
 
-Đừng tự động retry một giao dịch/POST nhạy cảm khi cookie hoặc callback thất bại. Hãy xác minh **trạng thái server-side** và tính idempotency; với thanh toán, đối chiếu kết quả qua webhook/server-to-server verification thay vì phát lại browser return.
+Never auto-retry sensitive mutations or POSTs when cookies or callbacks fail. Verify **server-side state** and idempotency; for payments, rely on signed webhooks or server-to-server verification rather than replaying browser returns.
 
-## 32. Bài tập thực hành với tiêu chí PASS
+## 32. Hands-on exercises with PASS criteria
 
-### Bài A — Deep link từ site ngoài với Strict và Lax
+### Exercise A — Deep link from an external site under Strict vs. Lax
 
-Khởi tạo session tại `/lab/start` và xác nhận `/lab/probe` trong cùng origin có marker. Mở `127.0.0.1:8081/source.html`, click liên kết top-level GET tới API. Chạy hai lần với `Lax` và `Strict` tường minh, mỗi lần browser context sạch.
+Initialize a session at `/lab/start` and verify same-origin `/lab/probe` shows the marker. Open `127.0.0.1:8081/source.html` and click the top-level GET link to the API. Run twice—with explicit `Lax` and explicit `Strict`—each in a fresh browser context.
 
-**PASS:** ghi actual Cookie của GET đầu tiên và giá trị `hasSessionMarker`. Giải thích vì sao Strict có thể cho kết quả khác giữa request đầu và navigation nội bộ tiếp theo.
+**PASS:** record the actual `Cookie` on the first GET and `hasSessionMarker`. Explain why Strict can yield different outcomes on the first hop vs. subsequent internal navigations.
 
-### Bài B — Form POST khác site và cookie Lax
+### Exercise B — Cross-site form POST and Lax cookies
 
-Từ trang nguồn cross-site gửi form POST đến `/lab/change` không có `_csrf`. Kiểm tra request Cookie, status và dữ liệu lab.
+From the cross-site source page, submit the tokenless form POST to `/lab/change`. Inspect request `Cookie`, status, and lab state.
 
-**PASS:** phân biệt việc **cookie Lax không được gửi** với việc **`CsrfFilter` từ chối unsafe request**. Request có thể tới server nhưng không được cập nhật ghi chú giả. Không kết luận chỉ từ `403`.
+**PASS:** distinguish **Lax withholding the cookie** from **`CsrfFilter` rejecting an unsafe request**. The request can still reach the server yet must not update the dummy note. Never conclude from `403` alone.
 
-### Bài C — Form khác origin nhưng same-site
+### Exercise C — Cross-origin yet same-site form
 
-Mở cùng trang nguồn bằng `localhost:8081`, không dùng `127.0.0.1:8081`. Submit cùng form POST thiếu CSRF.
+Open the same source page via `localhost:8081` rather than `127.0.0.1:8081`. Submit the same tokenless form POST.
 
-**PASS:** chứng minh cookie Lax/Strict có thể được gửi khi **same-site** dù hai origin khác port; `CsrfFilter` vẫn ngăn side effect. Nêu rủi ro khi một subdomain/port không đáng tin dùng chung site/hostname.
+**PASS:** prove Lax/Strict cookies can still be sent when **same-site** despite differing ports, while `CsrfFilter` still prevents side effects. Explain the risk of colocating an untrusted subdomain/port on the same site/hostname.
 
-### Bài D — `fetch` có/không có credentials
+### Exercise D — `fetch` with and without credentials
 
-Trong trang nguồn same-site khác origin, thử GET `/lab/probe` với `credentials:"include"`, `"same-origin"` và `"omit"`.
+On the cross-origin same-site source page, call GET `/lab/probe` with `credentials:"include"`, `"same-origin"`, and `"omit"`.
 
-**PASS:** xác định khi nào session cookie thực sự được gửi. Giải thích vì sao `SameSite=Lax` không thay `fetch.credentials` và vì sao CORS response check là lớp riêng.
+**PASS:** identify when the session cookie is actually sent. Explain why `SameSite=Lax` does not override `fetch.credentials` and why CORS response checks are a separate layer.
 
-### Bài E — Cross-site image và iframe
+### Exercise E — Cross-site image and iframe
 
-Từ source cross-site, thử `/lab/pixel` và iframe `/lab/probe`.
+From the cross-site source, trigger `/lab/pixel` and the `/lab/probe` iframe.
 
-**PASS:** trên actual GET, cookie Lax/Strict thường không được gửi. Nếu iframe bị `X-Frame-Options`/CSP chặn hiển thị, phân biệt **rendering blocked** với **request sent**.
+**PASS:** on actual GETs, Lax/Strict cookies are normally withheld. If `X-Frame-Options`/CSP blocks iframe rendering, distinguish **rendering blocked** from **request sent**.
 
-### Bài F — 303 và 307
+### Exercise F — 303 and 307
 
-Submit POST từ source cross-site tới hai route redirect trong Node server: `relay303` và `relay307`.
+Submit POSTs from the cross-site source to the Node server's `relay303` and `relay307` routes.
 
-**PASS:** ghi từng hop, chứng minh 303 chuyển thành GET còn 307 giữ POST. Xác minh Cookie ở request đến API đích và giải thích điều kiện top-level safe method của Lax.
+**PASS:** record every hop, proving 303 switches to GET while 307 preserves POST. Inspect `Cookie` on the request arriving at the target API and explain Lax's top-level safe-method rule.
 
-### Bài G — OAuth2/OIDC callback
+### Exercise G — OAuth2/OIDC callbacks
 
-Lập sơ đồ authorization-code SSO có GET callback và một biến thể `form_post`. Xác định nơi lưu state/authorization request, request nào cần session cookie và phương thức callback nào được IdP dùng.
+Diagram an authorization-code SSO flow with a GET callback and a `form_post` variant. Identify where state/authorization requests live, which requests need the session cookie, and which callback mode the IdP uses.
 
-**PASS:** không đánh đồng tất cả callback với GET; giải thích vì sao Lax có thể tương thích GET nhưng gây lỗi POST. Đề xuất xử lý theo giao thức, HTTPS và CSRF/state thay vì tắt CSRF toàn ứng dụng.
+**PASS:** do not treat all callbacks as GET; explain why Lax works smoothly with GET yet breaks POST. Propose protocol-, HTTPS-, and CSRF/state-aligned solutions rather than disabling CSRF app-wide.
 
-### Bài H — Cổng thanh toán
+### Exercise H — Payment gateway
 
-Phân tích browser return GET, browser return POST và webhook server-to-server cho một checkout giả.
+Analyze GET browser returns, POST browser returns, and server-to-server webhooks for a dummy checkout.
 
-**PASS:** ghi cookie behavior từng đường và khẳng định **trạng thái thanh toán không được xác nhận chỉ từ URL/browser return**. Nêu việc xác minh webhook/chữ ký và idempotency.
+**PASS:** document cookie behavior per path and confirm **payment status must never be trusted solely from URL/browser returns**. Explain webhook/signature verification and idempotency.
 
-### Bài I — `SameSite=None; Secure` trong HTTPS test
+### Exercise I — `SameSite=None; Secure` in HTTPS testing
 
-Trên các hostname `.test` có chứng chỉ HTTPS tin cậy, kiểm tra cookie `None; Secure` qua iframe và cross-site fetch.
+Across `.test` hostnames with trusted HTTPS certificates, test `None; Secure` across iframes and cross-site fetches.
 
-**PASS:** response có đúng flags, browser chấp nhận cookie hay nêu blocked reason, thực tế có/không gửi cookie. Không suy rằng `None; Secure` vượt được mọi third-party cookie restrictions.
+**PASS:** response carries exact flags, record whether the browser accepted the cookie or reported a blocked reason, and check actual sent cookies. Never claim `None; Secure` bypasses all third-party cookie restrictions.
 
-### Bài J — Ngoại lệ “Lax-by-default”
+### Exercise J — The "Lax-by-default" grace window
 
-So sánh cookie không khai báo `SameSite` với cookie khai báo rõ `SameSite=Lax`, trên một browser đã xác minh hành vi hỗ trợ ngoại lệ thời gian đối với cookie mới.
+Compare a cookie omitting `SameSite` against an explicit `SameSite=Lax` cookie in a browser verified to apply the grace window for newly created cookies.
 
-**PASS:** nêu khác biệt **có điều kiện theo browser và tuổi cookie**, không xây sản phẩm dựa vào cửa sổ khoảng hai phút hoặc tự nhận mọi browser giống nhau.
+**PASS:** document differences **conditional on browser and cookie age**; never build production behavior around a roughly two-minute window or assume all browsers match.
 
-### Bài K — Lỗi sau login/logout
+### Exercise K — Failures after login/logout
 
-Mở form cũ, thực hiện đăng nhập hoặc đăng xuất trong một tab, sau đó gửi POST với CSRF token cũ ở tab kia.
+Open an older form, log in or log out in another tab, then submit the POST with the stale CSRF token in the first tab.
 
-**PASS:** phân biệt session cookie có/không có vì SameSite với CSRF token đã bị invalidated bởi chiến lược xác thực/logout. Không sửa `403` bằng cách đổi SameSite khi cookie đã được gửi đúng.
+**PASS:** distinguish cookies withheld by SameSite from CSRF tokens invalidated by authentication/logout strategies. Never "fix" a `403` by changing SameSite when the cookie was already sent properly.
 
-### Bài L — Báo cáo bảo mật có thể tái hiện
+### Exercise L — Reproducible security report
 
-Tạo một bảng kiểm thử cho ít nhất sáu hành trình: same-origin GET, cross-site link GET, cross-site POST, same-site cross-origin POST, iframe, redirect.
+Build a test matrix covering at least six journeys: same-origin GET, cross-site link GET, cross-site POST, same-site cross-origin POST, iframe, and redirect.
 
-**PASS:** có browser/version, URL nguồn/đích, method thực, site relation, cookie policy, presence của session cookie, expected vs observed và side effect. Không chụp hoặc lưu token/session ID thật.
+**PASS:** include browser/version, source/target URLs, actual method, site relation, cookie policy, session cookie presence, expected vs. observed outcomes, and side effects. Never capture or store live tokens or session IDs.
 
-## 33. Câu hỏi tự kiểm tra
+## 33. Self-check questions
 
-1. `SameSite` khác `HttpOnly`, `Secure`, `Domain` và `Path` ở điểm nào?
-2. Vì sao scheme + hostname + port tạo origin, nhưng site thường không tính port?
-3. `http://localhost:8081` và `http://localhost:8080` là cross-origin nhưng vẫn same-site như thế nào?
-4. Vì sao cùng registrable domain nhưng khác HTTP/HTTPS có thể là cross-site?
-5. `SameSite=Strict` có thể gây trải nghiệm gì khi người dùng click deep link từ email?
-6. Vì sao một link GET cross-site thường mang cookie `Lax`, còn form POST cross-site không?
-7. Cookie không khai báo `SameSite` có luôn tương đương `SameSite=Lax` tường minh không?
-8. Ngoại lệ khoảng hai phút của một số browser áp dụng khi nào, và vì sao không nên dựa vào nó?
-9. `SameSite=None` có hợp lệ khi không có `Secure` trong browser hiện đại không?
-10. Vì sao `SameSite=None; Secure` vẫn có thể không hoạt động trong iframe?
-11. Tại sao mở cookie Domain rộng ra mọi subdomain có thể nguy hiểm?
-12. Một cookie `HttpOnly` có thể được browser gửi trên POST mà script không đọc được hay không?
-13. Nếu cookie xuất hiện trong Application nhưng request không có `Cookie`, cần kiểm tra gì?
-14. `fetch.credentials:"include"` có thể ép browser gửi cookie bị SameSite chặn không?
-15. CORS được cấp phép đọc response có đồng nghĩa session cookie được gửi không?
-16. Vì sao iframe GET khác top-level GET dưới chính sách Lax?
-17. Redirect 303 và 307 khác nhau thế nào đối với method cuối và hành vi Lax?
-18. Vì sao không sửa quy trình thanh toán bằng cách cập nhật đơn hàng khi browser GET `/return`?
-19. Vì sao cookie Strict có thể làm callback OAuth2 GET không tìm thấy state session?
-20. `response_mode=form_post` tạo nguy cơ tương thích nào với session cookie Lax?
-21. Có thể giải quyết mọi lỗi OIDC `form_post` bằng cách tắt CSRF trên ứng dụng không?
-22. Tại sao response `Set-Cookie` không chứng minh cookie đã được lưu và gửi ở request sau?
-23. Khi request có cookie nhưng server không có session marker, có nên kết luận lỗi SameSite không?
-24. Vì sao test server MockMvc không đủ để đo cookie SameSite của trình duyệt?
-25. Playwright `context.request` có mô phỏng cùng site-for-cookies như click link trong browser không?
-26. Nếu form cross-site POST trả `403`, cần chứng minh thêm gì về CSRF và side effect?
-27. Vì sao session cookie không nên chia sẻ với dịch vụ khác chỉ vì dùng port khác?
-28. Khi chuyển từ Servlet sang WebFlux, quy tắc SameSite có đổi không? API session nào cần đổi?
-29. Với cross-site cookie có `Partitioned`, partition theo top-level site ảnh hưởng điều gì?
-30. Khi điều tra lỗi chỉ xảy ra sau login, làm sao phân biệt cookie SameSite với CSRF token cũ?
+1. How does `SameSite` differ from `HttpOnly`, `Secure`, `Domain`, and `Path`?
+2. Why do scheme + hostname + port define an origin while site normally ignores port?
+3. How are `http://localhost:8081` and `http://localhost:8080` cross-origin yet still same-site?
+4. Why can two URLs with the same registrable domain yet differing HTTP/HTTPS schemes be cross-site?
+5. What UX issue can `SameSite=Strict` cause when users click deep links from emails?
+6. Why does a cross-site GET link normally carry a `Lax` cookie while a cross-site form POST does not?
+7. Is a cookie omitting `SameSite` always identical to explicit `SameSite=Lax`?
+8. When does some browsers' ~2-minute exception apply, and why must you never rely on it?
+9. Is `SameSite=None` valid without `Secure` in modern browsers?
+10. Why can `SameSite=None; Secure` still fail inside an iframe?
+11. Why can widening cookie `Domain` across all subdomains be dangerous?
+12. Can an `HttpOnly` cookie be sent by the browser on a POST even though script cannot read it?
+13. If a cookie appears in Application yet is missing from a request's `Cookie` header, what do you check?
+14. Can `fetch.credentials:"include"` force the browser to send a cookie blocked by SameSite?
+15. Does CORS allowing response reads mean the session cookie was sent?
+16. Why is an iframe GET treated differently from a top-level GET under Lax?
+17. How do 303 and 307 redirects differ regarding final method and Lax cookies?
+18. Why shouldn't you fix checkout by updating orders on a browser GET `/return`?
+19. Why can a Strict cookie prevent an OAuth2 GET callback from finding session state?
+20. What compatibility risk does `response_mode=form_post` pose for Lax session cookies?
+21. Can you solve every OIDC `form_post` failure by disabling CSRF across the application?
+22. Why doesn't `Set-Cookie` on a response prove the cookie was stored and sent on later requests?
+23. When a request sends a cookie yet the server finds no session marker, should you blame SameSite?
+24. Why is MockMvc server testing insufficient to validate browser SameSite cookies?
+25. Does Playwright `context.request` model the same `site-for-cookies` as clicking a link in the browser?
+26. If a cross-site form POST returns `403`, what more must you verify about CSRF and side effects?
+27. Why shouldn't session cookies be shared with another service merely separated by port?
+28. When migrating from Servlet to WebFlux, do SameSite rules change? Which session APIs change?
+29. With cross-site cookies marked `Partitioned`, how does top-level site partitioning affect behavior?
+30. When investigating a post-login-only failure, how do you tell SameSite apart from stale CSRF tokens?
 
-## 34. Checklist nghiệm thu SameSite trên hành trình thực tế
+## 34. Acceptance checklist for SameSite across real-world journeys
 
-| Kiểm tra | Tiêu chí PASS |
+| Check | PASS criterion |
 | --- | --- |
-| Phạm vi môi trường | Chỉ dùng origin/domain test do người học kiểm soát và dữ liệu giả |
-| Origin/source | Ghi đầy đủ scheme, hostname, port của nguồn và đích |
-| Site relation | Đã phân biệt same-origin, cross-origin same-site, cross-site và schemeful site |
-| Cookie thực tế | Response `Set-Cookie` chứa SameSite đúng giá trị đã cấu hình |
-| Cookie jar | Xác minh cookie đã được browser chấp nhận và còn hiệu lực |
-| Request cụ thể | Kiểm tra **actual Cookie header** trên request cần đánh giá |
-| `HttpOnly` | Không yêu cầu JavaScript đọc session ID |
-| `Secure`/HTTPS | Kiểm tra với HTTPS tin cậy khi đánh giá `None; Secure` |
-| `Domain`/`Path` | Cookie phù hợp URL đích, không mở rộng scope tùy tiện |
-| Deep link GET | Lax/Strict được so bằng click link thật từ site khác |
-| Form POST cross-site | Đo cookie và `CsrfFilter` riêng, không kết luận từ 403 đơn lẻ |
-| Form POST same-site khác origin | Có test đối chứng với cookie có thể đi và CSRF vẫn chặn |
-| SPA fetch | `credentials` và CORS được đánh giá riêng với SameSite |
-| Iframe/subresource | Đã xét third-party cookie controls và frame/CSP policies |
-| Redirect 303/307 | Có actual method, Cookie và từng hop trong Preserve log |
-| SSO/OIDC | Ghi callback GET/form_post, state/nonce/correlation session, redirect URI |
-| Payment return | Không dựa browser return một mình để đánh dấu thanh toán thành công |
-| Webhook | Có xác minh nguồn/chữ ký và xử lý idempotent theo giao thức |
-| Login/logout | CSRF token rotation và session fixation không bị nhầm với SameSite |
-| `None; Secure` | Được kiểm thử trên HTTPS, không dựa vào localhost exception |
-| Browser compatibility | Có version/browser profile, third-party cookie policy và partition notes |
-| Test tự động | MockMvc đo server; Playwright đo browser navigation/cookie |
-| Lặp lại | Mỗi ca reset browser context hoặc cookie và chuẩn bị marker trước |
-| Side effect | POST thiếu token không làm thay đổi state dù cookie có thể được gửi |
-| Log | Chỉ presence/metadata, không lưu cookie/token/Authorization |
-| Reverse proxy | Kiểm tra cookie theo response **browser thực nhận**, không chỉ backend |
-| Reactive | Nếu dùng WebFlux, kiểm tra resolver/session config theo đúng stack |
+| Environment scope | Learner-controlled test origins/domains and dummy data only |
+| Origin/source | Full scheme, hostname, and port recorded for source and target |
+| Site relation | Same-origin, cross-origin same-site, cross-site, and schemeful site distinguished |
+| Actual cookie | Response `Set-Cookie` carries configured `SameSite` value |
+| Cookie jar | Verified cookie was accepted by browser and remains valid |
+| Specific request | **Actual `Cookie` header** inspected on the request under evaluation |
+| `HttpOnly` | JavaScript never required to read session ID |
+| `Secure`/HTTPS | Tested over trusted HTTPS when evaluating `None; Secure` |
+| `Domain`/`Path` | Cookie scoped cleanly to target URL without overly broad scope |
+| Deep-link GET | Lax/Strict compared via real link click from another site |
+| Cross-site form POST | Cookie and `CsrfFilter` checked separately; never inferred from `403` alone |
+| Cross-origin same-site POST | Control test verifies CSRF still blocks even when cookie travels |
+| SPA fetch | `credentials` and CORS evaluated separately from SameSite |
+| Iframe/subresource | Third-party cookie controls and framing/CSP policies considered |
+| 303/307 redirects | Actual method, Cookie, and every hop recorded in Preserve log |
+| SSO/OIDC | GET vs. `form_post` callback, state/nonce/session correlation, redirect URI checked |
+| Payment return | Never rely solely on browser return to mark payment succeeded |
+| Webhooks | Origin/signature verification and idempotent handling enforced per protocol |
+| Login/logout | CSRF token rotation and session fixation distinguished from SameSite |
+| `None; Secure` | Verified on real HTTPS without relying on localhost exceptions |
+| Browser compatibility | Browser/version, third-party cookie policy, and partitioning documented |
+| Automated tests | MockMvc for server; Playwright for browser navigation/cookies |
+| Repeatability | Fresh browser context/cookies and marker initialized before each case |
+| Side effects | Tokenless POSTs never alter state even if cookies are sent |
+| Logging | Presence/metadata only; no cookies, tokens, or Authorization stored |
+| Reverse proxy | Cookies inspected on **browser-received** responses, not backend alone |
+| Reactive | Under WebFlux, resolvers/session config matched to Reactive stack |
 
-**Ghi nhớ:** **`SameSite` không quyết định đơn giản theo URL đích mà theo *site nguồn, kiểu điều hướng, method, redirect context và chính sách browser*.** `Lax` thường giữ session cho top-level GET từ site ngoài nhưng không cho cross-site POST; `Strict` có thể làm mất session tạm thời ở deep link đầu; `None; Secure` mở rộng khả năng gửi nhưng không vượt mọi third-party-cookie policy. Hãy kiểm tra **Set-Cookie → cookie jar → actual request Cookie → session server → CSRF/authorization → side effect** và phân biệt CORS, CSP, HSTS, redirect, SSO và thanh toán trước khi sửa cấu hình.
+**Remember:** **`SameSite` is not decided solely by target URL—it depends on *initiator site, navigation type, HTTP method, redirect context, and browser policy*.** `Lax` usually preserves sessions on cross-site top-level GETs while withholding them on cross-site POSTs; `Strict` can drop sessions temporarily on initial deep links; `None; Secure` broadens sending yet cannot bypass every third-party cookie control. Trace **Set-Cookie → cookie jar → actual request Cookie → server session → CSRF/authorization → side effects**, and separate CORS, CSP, HSTS, redirects, SSO, and checkout before changing configuration.
 
-## 35. Tài liệu tham khảo và phạm vi áp dụng
+## 35. References and applicability scope
 
-Các tài liệu kỹ thuật nên đối chiếu khi dùng phiên bản Spring Security/Spring Boot hoặc browser khác với lab:
+Consult these technical references when using different Spring Security, Spring Boot, or browser versions than this lab:
 
-- [MDN — HTTP `Set-Cookie` và thuộc tính `SameSite`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): Strict/Lax/None, `Secure`, ngoại lệ một số browser khi áp dụng Lax mặc định, `Partitioned` và cookie scope.
-- [MDN — Using HTTP cookies](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies): cookie storage, CSRF, prefix và các thuộc tính an toàn.
-- [web.dev — Schemeful Same-Site](https://web.dev/articles/schemeful-samesite): lý do khác HTTP/HTTPS có thể tạo cross-site context.
-- [Spring Boot — Servlet Web Applications / SameSite Cookies](https://docs.spring.io/spring-boot/reference/web/servlet.html): `server.servlet.session.cookie.same-site` và cơ chế tùy biến cookie trong Servlet.
-- [Spring Security — CSRF trong Servlet](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): `CsrfFilter`, repository, token request handler và SPA.
-- [Spring Security — OAuth2 Authorization Grants](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/authorization-grants.html): `AuthorizationRequestRepository` và session correlation.
-- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): vì sao SameSite nên được dùng cùng CSRF token và các kiểm soát khác.
+- [MDN — HTTP `Set-Cookie` and the `SameSite` attribute](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): Strict/Lax/None, `Secure`, browser Lax-by-default nuances, `Partitioned`, and cookie scoping.
+- [MDN — Using HTTP cookies](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies): cookie storage, CSRF, prefixes, and security attributes.
+- [web.dev — Schemeful Same-Site](https://web.dev/articles/schemeful-samesite): why HTTP vs. HTTPS creates cross-site context.
+- [Spring Boot — Servlet Web Applications / SameSite Cookies](https://docs.spring.io/spring-boot/reference/web/servlet.html): `server.servlet.session.cookie.same-site` and Servlet cookie customization.
+- [Spring Security — CSRF in Servlet](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): `CsrfFilter`, repositories, token request handlers, and SPAs.
+- [Spring Security — OAuth2 Authorization Grants](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/authorization-grants.html): `AuthorizationRequestRepository` and session correlation.
+- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): why SameSite should complement CSRF tokens and additional controls.
 
-**Phạm vi cần nhớ:** các đoạn Java/TypeScript/HTML là **ví dụ thực hành có thể triển khai trong một dự án lab tương thích**, không phải cấu hình production mặc định. Chính sách browser, thứ tự redirect, phương thức callback và session store có thể khác theo phiên bản và hạ tầng. Trước khi đưa ra quyết định bảo mật, ưu tiên **actual network evidence, API docs đúng phiên bản và test tự động tái lập** thay vì suy kết quả chỉ từ nhãn `Strict`, `Lax` hoặc `None`.
+**Scope reminder:** Java, TypeScript, and HTML snippets are **runnable practice examples for compatible lab projects**, not default production configurations. Browser policies, redirect behavior, callback modes, and session stores vary across versions and infrastructure. Before making security decisions, prioritize **actual network evidence, version-matched API docs, and reproducible automated tests** over guessing solely from `Strict`, `Lax`, or `None` labels.

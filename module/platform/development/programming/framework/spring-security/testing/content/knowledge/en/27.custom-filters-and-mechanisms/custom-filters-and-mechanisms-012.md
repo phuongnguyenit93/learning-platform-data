@@ -1,87 +1,87 @@
-# Tách lỗi trong filter khỏi lỗi controller hoặc dịch vụ được bảo vệ
+# Separating filter failures from controller or protected service failures
 
-Một request API trả về **401 Unauthorized**, **403 Forbidden**, **400 Bad Request** hay **409 Conflict** chưa đủ để kết luận thành phần nào đã từ chối request. Một lỗi xác thực có thể được xử lý ngay trong custom filter; lỗi phân quyền có thể xuất hiện ở Spring Security authorization; JSON sai cú pháp được xử lý bởi Spring MVC; còn một exception nghiệp vụ có thể chỉ xuất hiện **sau khi service đã chạy**.
+An API request returning **401 Unauthorized**, **403 Forbidden**, **400 Bad Request**, or **409 Conflict** is not enough by itself to conclude which component rejected the request. An authentication error may be handled directly inside a custom filter; an authorization failure may occur in Spring Security authorization; malformed JSON is handled by Spring MVC; and a business exception may only arise **after the service has executed**.
 
-Bài học thuộc chương **Filter và cơ chế tùy biến** của module **SPRING_SECURITY_TESTING**, phục vụ mục tiêu kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên Servlet và Reactive. Người học sử dụng MockMvc, WebTestClient, `@WithMockUser`, SecurityContext, JWT/OAuth2/OIDC giả lập và các ca được phép hoặc bị từ chối. Trọng tâm ở đây là **phân biệt đúng nơi phát sinh lỗi** và **chứng minh bằng kiểm thử rằng tầng nghiệp vụ được gọi hoặc bị chặn đúng lúc**.
+This lesson belongs to the **Custom Filters and Mechanisms** chapter of the **SPRING_SECURITY_TESTING** module, serving the goal of verifying authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive. You use MockMvc, WebTestClient, `@WithMockUser`, SecurityContext, mocked JWT/OAuth2/OIDC, and allowed or denied test cases. Here the focus is **pinpointing where an error originated** and **proving through tests that the business layer was invoked or blocked at the right moment**.
 
-## 1. Bốn ranh giới xảy ra lỗi trong một request
+## 1. Four failure boundaries in a request
 
-Một request Servlet thường đi qua servlet filter, security filter chain, bộ xử lý Spring MVC rồi mới tới controller/service:
+A Servlet request typically passes through servlet filters, the security filter chain, Spring MVC dispatchers, and only then the controller/service:
 
 ```mermaid
 flowchart TD
-    A[Request HTTP] --> B[FilterChainProxy và custom filters]
-    B --> C{Xác thực hợp lệ?}
-    C -- Không --> D[401 - AuthenticationEntryPoint]
-    C -- Có --> E{Có authority phù hợp?}
-    E -- Không --> F[403 - AccessDeniedHandler]
-    E -- Có --> G[DispatcherServlet]
-    G --> H{Đọc/parse request thành công?}
-    H -- Không --> I[400 - MVC xử lý lỗi]
-    H -- Có --> J[Controller]
+    A[HTTP Request] --> B[FilterChainProxy and custom filters]
+    B --> C{Authentication valid?}
+    C -- No --> D[401 - AuthenticationEntryPoint]
+    C -- Yes --> E{Has matching authority?}
+    E -- No --> F[403 - AccessDeniedHandler]
+    E -- Yes --> G[DispatcherServlet]
+    G --> H{Request parsed successfully?}
+    H -- No --> I[400 - MVC error handling]
+    H -- Yes --> J[Controller]
     J --> K[Service]
-    K --> L{Nghiệp vụ thành công?}
-    L -- Không --> M[4xx/5xx theo business exception]
-    L -- Có --> N[2xx]
+    K --> L{Business logic succeeded?}
+    L -- No --> M[4xx/5xx per business exception]
+    L -- Yes --> N[2xx]
 ```
 
-Sơ đồ minh họa thứ tự chung. Status chính xác phụ thuộc `AuthenticationEntryPoint`, `AccessDeniedHandler`, CSRF, `HandlerExceptionResolver` và cấu hình ứng dụng.
+The diagram illustrates the general order. Exact status codes depend on `AuthenticationEntryPoint`, `AccessDeniedHandler`, CSRF, `HandlerExceptionResolver`, and application configuration.
 
-| Nguồn lỗi | Ví dụ | Nơi xử lý thường dùng | Service đã được gọi? |
+| Error source | Example | Common handling location | Was the service called? |
 | --- | --- | --- | --- |
-| **Filter xác thực** | Thiếu/sai API key; bearer token không hợp lệ | `AuthenticationEntryPoint`, failure handler | **Không**, khi dừng filter chain đúng lúc |
-| **Filter phân quyền** | Đã xác thực nhưng thiếu `SCOPE_orders.write` | `ExceptionTranslationFilter` → `AccessDeniedHandler` | **Không**, nếu chặn trước controller |
-| **Spring MVC** | JSON sai cú pháp, thiếu dữ liệu bắt buộc | `HandlerExceptionResolver` / MVC exception handling | Thường **chưa**, nếu handler chưa được gọi |
-| **Controller/service** | Hết hàng, xung đột nghiệp vụ | `@RestControllerAdvice`, `@ExceptionHandler` | **Có thể đã gọi**, cần kiểm tra interaction |
-| **Lỗi hệ thống** | NullPointerException chưa được xử lý | Xử lý lỗi chung của server/application | Phụ thuộc thời điểm lỗi |
+| **Authentication filter** | Missing/wrong API key; invalid bearer token | `AuthenticationEntryPoint`, failure handler | **No**, when the filter chain stops cleanly |
+| **Authorization filter** | Authenticated yet lacking `SCOPE_orders.write` | `ExceptionTranslationFilter` → `AccessDeniedHandler` | **No**, when blocked before the controller |
+| **Spring MVC** | Malformed JSON, missing required payload fields | `HandlerExceptionResolver` / MVC exception handling | Usually **not yet**, if handler method has not run |
+| **Controller/service** | Out of stock, business conflict | `@RestControllerAdvice`, `@ExceptionHandler` | **Possibly yes**, verify interactions |
+| **System error** | Unhandled NullPointerException | Server/application global error handling | Depends on when failure occurred |
 
-Điểm then chốt: cùng một status không chứng minh cùng nguyên nhân. Ví dụ `403` có thể đến từ thiếu CSRF, từ thiếu authority hoặc do controller tự trả `ResponseEntity.status(403)`.
+Key takeaway: the same status code does not prove the same cause. For instance, `403` can come from missing CSRF, missing authority, or a controller explicitly returning `ResponseEntity.status(403)`.
 
-## 2. Ai bắt exception: ExceptionTranslationFilter hay ControllerAdvice?
+## 2. Who catches the exception: ExceptionTranslationFilter or ControllerAdvice?
 
-Trong Spring Security Servlet, `ExceptionTranslationFilter` xử lý các `AuthenticationException` và `AccessDeniedException` được ném ra bởi **phần filter chain chạy phía sau nó**.
+In Spring Security Servlet, `ExceptionTranslationFilter` handles `AuthenticationException` and `AccessDeniedException` thrown by **the filter chain segment running after it**.
 
-- Khi chưa được xác thực, Spring Security thường gọi `AuthenticationEntryPoint` để khởi động cơ chế xác thực hoặc trả lỗi phù hợp.
-- Khi đã xác thực nhưng thiếu quyền, Spring Security thường gọi `AccessDeniedHandler` để trả `403`.
-- Các authentication filter dựng sẵn có thể tự xử lý authentication failure ngay trong filter, qua failure handler của chúng.
+- When unauthenticated, Spring Security typically invokes `AuthenticationEntryPoint` to initiate authentication or return an appropriate error.
+- When authenticated yet lacking permission, Spring Security typically invokes `AccessDeniedHandler` to return `403`.
+- Built-in authentication filters may handle authentication failures directly inside the filter via their own failure handlers.
 
-Ngược lại, `@RestControllerAdvice` thuộc **Spring MVC exception resolution**. Nó xử lý exception xuất hiện trong đường gọi MVC, không phải bộ bắt lỗi mặc định cho mọi servlet filter chạy trước `DispatcherServlet`.
+Conversely, `@RestControllerAdvice` belongs to **Spring MVC exception resolution**. It handles exceptions thrown along the MVC call path, not as a default catch-all for servlet filters running before `DispatcherServlet`.
 
-Một custom filter được đăng ký trước `ExceptionTranslationFilter` mà ném `BadCredentialsException` **trước khi gọi** `chain.doFilter(...)` sẽ không được `ExceptionTranslationFilter` phía sau tự bắt. Filter phải chủ động xử lý authentication failure hoặc được bố trí trong một cơ chế đã thiết kế để chuyển exception.
+A custom filter registered before `ExceptionTranslationFilter` that throws `BadCredentialsException` **before calling** `chain.doFilter(...)` will not automatically be caught by the downstream `ExceptionTranslationFilter`. The filter must handle authentication failures itself or be wired into a mechanism designed to translate exceptions.
 
-**Lỗi nguy hiểm cần tránh:**
+**Dangerous bug to avoid:**
 
 ```java
 try {
     filterChain.doFilter(request, response);
 } catch (Exception error) {
-    response.setStatus(401); // SAI: nuốt cả lỗi MVC và nghiệp vụ.
+    response.setStatus(401); // WRONG: swallows MVC and business errors too.
 }
 ```
 
-Đoạn này có thể biến `StockUnavailableException`, lỗi database hoặc lỗi lập trình sau khi đã gọi service thành `401`. Khi nhìn từ bên ngoài, client tưởng credential sai, còn hệ thống bỏ mất thông tin về nguồn lỗi thật.
+This snippet can turn `StockUnavailableException`, database failures, or programming bugs after the service ran into `401`. Externally, clients think credentials failed while the system hides the real error source.
 
-## 3. Ứng dụng mẫu và ma trận kỳ vọng
+## 3. Sample application and expectations matrix
 
-Giả sử API `POST /api/orders` dùng custom header `X-API-Key` cho client có quyền tạo đơn. Đây là **cơ chế giả lập trong test**, không phải đề xuất bảo mật API key production bằng chuỗi hard-code.
+Suppose `POST /api/orders` uses a custom `X-API-Key` header for clients authorized to create orders. This is a **test-mocked mechanism**, not a recommendation to secure production API keys with hardcoded strings.
 
 | Input | Expected HTTP | `OrderService.create(...)` |
 | --- | --- | --- |
-| Thiếu API key | 401 | Không gọi |
-| API key sai | 401 | Không gọi |
-| API key chỉ có scope đọc | 403 | Không gọi |
-| Key có scope ghi nhưng JSON lỗi | 400 | Không gọi |
-| Key có scope ghi, service báo hết hàng | 409 | **Gọi một lần** |
-| Key có scope ghi, service thành công | 201 | **Gọi một lần** |
+| Missing API key | 401 | Not called |
+| Wrong API key | 401 | Not called |
+| API key with read scope only | 403 | Not called |
+| Key with write scope but malformed JSON | 400 | Not called |
+| Key with write scope, service reports out of stock | 409 | **Called once** |
+| Key with write scope, service succeeds | 201 | **Called once** |
 
-Hai key thử nghiệm:
+Two test keys:
 
 - `test-write-key` → `SCOPE_orders.write`.
 - `test-read-key` → `SCOPE_orders.read`.
 
-Trong production, phải có cơ chế kiểm chứng API key an toàn, kho lưu bí mật, thu hồi, rotation và xác định chính xác authorities. Không sử dụng khóa thử nghiệm trong hệ thống thật.
+In production, use secure API key verification, secret storage, revocation, rotation, and accurate authority mapping. Never use test keys in real systems.
 
-### Controller và contract nghiệp vụ
+### Controller and business contract
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -112,11 +112,11 @@ class OrderController {
 }
 ```
 
-Request chỉ gọi `OrderService.create` nếu đã qua security chain và Spring MVC parse body thành công. Chúng ta mock service trong integration test để xác minh được ranh giới đó.
+A request invokes `OrderService.create` only after passing the security chain and Spring MVC body parsing. We mock the service in integration tests to verify that boundary.
 
-## 4. Tách business exception bằng @RestControllerAdvice
+## 4. Separating business exceptions with @RestControllerAdvice
 
-Một trường hợp hết hàng là lỗi **nghiệp vụ**, không phải lỗi authentication:
+An out-of-stock case is a **business** error, not an authentication error:
 
 ```java
 final class StockUnavailableException extends RuntimeException {
@@ -146,18 +146,18 @@ class OrderApiAdvice {
 }
 ```
 
-Trong ca `409`, service đã được gọi và ném `StockUnavailableException`. Sau đó MVC nhận exception và dùng advice chuyển thành response. Vì thế điều kiện đúng của bài test là **HTTP 409 + đúng mã lỗi + service được gọi một lần**.
+In the `409` case, the service was already invoked and threw `StockUnavailableException`. MVC then catches the exception and converts it via the advice. Thus the right test condition is **HTTP 409 + expected error code + service called once**.
 
-Không viết `@ExceptionHandler(Exception.class)` một cách quá rộng rồi đổi mọi lỗi thành `401` hoặc `200`. Handler tổng quát có thể che mất `AccessDeniedException`, `AuthenticationException` và lỗi lập trình nếu không thiết kế cẩn thận.
+Never write an overly broad `@ExceptionHandler(Exception.class)` turning every error into `401` or `200`. A catch-all handler can mask `AccessDeniedException`, `AuthenticationException`, and programming errors unless carefully designed.
 
-## 5. Custom filter xác thực hoặc dừng chuỗi xử lý
+## 5. Custom filter authenticating or stopping the chain
 
-Một custom authentication filter cần phân biệt rõ hai nhánh:
+A custom authentication filter must cleanly separate two branches:
 
-1. **Header không hợp lệ**: gọi `AuthenticationEntryPoint`, trả response lỗi và **return**, tuyệt đối không gọi `FilterChain.doFilter`.
-2. **Header hợp lệ**: tạo `Authentication` đã xác thực và authorities, đặt vào `SecurityContext`, cho request đi tiếp đến authorization rồi MVC.
+1. **Invalid header**: call `AuthenticationEntryPoint`, return the error response, and **return**—never invoke `FilterChain.doFilter`.
+2. **Valid header**: create an authenticated `Authentication` with authorities, place it into `SecurityContext`, and let the request proceed to authorization and MVC.
 
-Ví dụ `OncePerRequestFilter` để nghiên cứu cách kiểm thử:
+Example `OncePerRequestFilter` for studying testing techniques:
 
 ```java
 import java.io.IOException;
@@ -203,7 +203,7 @@ final class DemoApiKeyFilter extends OncePerRequestFilter {
             SecurityContextHolder.clearContext();
             entryPoint.commence(request, response,
                 new BadCredentialsException("Invalid or missing API key"));
-            return; // QUAN TRỌNG: controller chưa được gọi.
+            return; // IMPORTANT: controller has not been called.
         }
 
         Authentication authentication =
@@ -224,20 +224,20 @@ final class DemoApiKeyFilter extends OncePerRequestFilter {
 }
 ```
 
-**Đọc từng phần:**
+**Reading piece by piece:**
 
-- `shouldNotFilter` giới hạn filter cho đúng `POST /api/orders`. Nếu ứng dụng có servlet context path hoặc routing đặc biệt, phải dùng matcher phản ánh đường dẫn thực.
-- Khi key sai, filter gọi entry point **trước** khi vào controller và lập tức `return`.
-- Khi key hợp lệ, `Authentication` chứa authority tương ứng để `AuthorizationFilter` kiểm tra. Header không được chấp nhận nếu chưa được xác minh.
-- `SecurityContextHolder.createEmptyContext()` tạo một context mới; không sửa một object context có thể được dùng lại giữa các request.
-- `finally` giúp dọn ThreadLocal context của request Servlet.
-- **Không bắt tất cả exception sau `chain.doFilter`**. Lỗi nghiệp vụ cần được giữ đúng nguồn gốc.
+- `shouldNotFilter` scopes the filter strictly to `POST /api/orders`. If an app has a servlet context path or special routing, use a matcher reflecting actual paths.
+- When the key is invalid, the filter invokes the entry point **before** entering the controller and immediately `return`s.
+- When valid, `Authentication` carries the corresponding authority for `AuthorizationFilter` to check. Headers are never accepted unverified.
+- `SecurityContextHolder.createEmptyContext()` builds a fresh context; do not mutate a context object that could be shared across requests.
+- `finally` clears the Servlet request's ThreadLocal context.
+- **Do not catch all exceptions after `chain.doFilter`**. Business errors must preserve their true origin.
 
-Trong ứng dụng production, phải thay nhánh `switch` với kho xác minh credential phù hợp (ví dụ hash/lookup an toàn), có chính sách cấp quyền và thu hồi rõ ràng. Code này chỉ nhằm minh họa cách xác thực, không phải hướng dẫn triển khai API-key authentication hoàn chỉnh.
+In production, replace the `switch` branch with a proper credential verification store (such as secure hashing/lookup) with clear grant and revocation policies. This code only illustrates testing authentication vs. business boundaries, not a complete production API-key guide.
 
-## 6. Cấu hình filter trong Spring Security
+## 6. Configuring the filter in Spring Security
 
-Đặt custom filter vào Spring Security chain trước bộ filter xác thực dạng username/password, đồng thời sử dụng entry point thống nhất cho ca thiếu/sai API key:
+Place the custom filter in the Spring Security chain before the username/password filter, using a consistent entry point for missing/invalid API keys:
 
 ```java
 import org.springframework.context.annotation.*;
@@ -275,35 +275,35 @@ class DemoApiSecurity {
 }
 ```
 
-Lưu ý import `AuthenticationEntryPoint` thuộc gói `org.springframework.security.web`, còn `HttpStatusEntryPoint` và `UsernamePasswordAuthenticationFilter` thuộc `org.springframework.security.web.authentication`.
+Note the imports: `AuthenticationEntryPoint` is in `org.springframework.security.web`, while `HttpStatusEntryPoint` and `UsernamePasswordAuthenticationFilter` are in `org.springframework.security.web.authentication`.
 
-Đường đi chính:
+Primary execution path:
 
 ```text
 POST /api/orders
   -> Spring Security FilterChainProxy
        -> DemoApiKeyFilter
-            thiếu/sai key -> EntryPoint -> 401 -> return
-            key đúng -> SecurityContext -> tiếp tục
+            missing/wrong key -> EntryPoint -> 401 -> return
+            valid key -> SecurityContext -> continue
        -> ExceptionTranslationFilter / AuthorizationFilter
-            thiếu SCOPE_orders.write -> 403
-            đủ scope -> DispatcherServlet
+            missing SCOPE_orders.write -> 403
+            sufficient scope -> DispatcherServlet
   -> MVC JSON binding
-       JSON sai -> 400
-       JSON đúng -> OrderController -> OrderService
+       malformed JSON -> 400
+       valid JSON -> OrderController -> OrderService
             StockUnavailableException -> OrderApiAdvice -> 409
-            thành công -> 201
+            success -> 201
 ```
 
-Trong Spring Security 6, `AuthorizationFilter` thường chạy sau `ExceptionTranslationFilter`; exception phân quyền được phát sinh phía sau có thể được translation filter bắt. Tuy nhiên `DemoApiKeyFilter` đặt **trước** `UsernamePasswordAuthenticationFilter` cũng nằm trước `ExceptionTranslationFilter`, nên nó chủ động gọi entry point khi key không hợp lệ.
+In Spring Security 6, `AuthorizationFilter` typically runs after `ExceptionTranslationFilter`; authorization exceptions thrown downstream can be caught by the translation filter. However, `DemoApiKeyFilter` placed **before** `UsernamePasswordAuthenticationFilter` also sits before `ExceptionTranslationFilter`, so it explicitly invokes the entry point when keys are invalid.
 
-Ở ví dụ, CSRF được tắt **chỉ với API stateless thuần header, không dựa vào cookie/session gửi tự động từ trình duyệt**. Nếu ứng dụng sử dụng cookie login hoặc có rủi ro CSRF, không tắt toàn ứng dụng chỉ để vượt qua test POST. Khi CSRF bật, một `403` có thể xuất hiện **trước** authorization vì thiếu CSRF token.
+In this example, CSRF is disabled **strictly for a pure header-based stateless API that does not rely on browser auto-sent cookies/sessions**. If an application uses cookie logins or faces CSRF risks, never disable CSRF globally just to pass POST tests. When CSRF is enabled, a `403` can appear **before** authorization due to a missing CSRF token.
 
-**Tránh đăng ký filter hai lần:** đừng đồng thời dùng `@Component` để container tự đăng ký một `Filter` và dùng `addFilterBefore` để thêm nó vào Spring Security chain. Việc đăng ký kép có thể gây chạy hai lần hoặc đổi thứ tự bạn đang cố kiểm thử.
+**Avoid double filter registration:** never combine `@Component` (causing container auto-registration of a `Filter`) with `addFilterBefore` adding it to Spring Security's chain. Double registration can cause duplicate execution or alter the order you are trying to test.
 
-## 7. MockMvc: phân biệt lỗi filter, authorization, MVC và service
+## 7. MockMvc: separating filter, authorization, MVC, and service errors
 
-Dùng `@SpringBootTest` cùng `@AutoConfigureMockMvc` để security filters thật của application context chạy; chỉ mock collaborator `OrderService`. Ví dụ dưới yêu cầu các lớp trước đó nằm trong component scan của ứng dụng test.
+Use `@SpringBootTest` with `@AutoConfigureMockMvc` so the application context's real security filters run, mocking only the `OrderService` collaborator. The example below assumes the preceding classes are within the test application's component scan.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -405,42 +405,42 @@ class FilterVsBusinessFailureTest {
 }
 ```
 
-`@MockitoBean` là annotation có sẵn từ Spring Framework 6.2+/Spring Boot 3.4+. Nếu dự án dùng Spring Boot cũ hơn, hãy chọn annotation mock bean tương ứng với phiên bản đó. Bộ mock trong Spring Test thường được reset giữa các phương thức test; nếu thay đổi cách reset, cần tránh tương tác cũ ảnh hưởng kết quả `verifyNoInteractions`.
+`@MockitoBean` is available from Spring Framework 6.2+ / Spring Boot 3.4+. If using an older Spring Boot version, choose the matching mock-bean annotation for that version. Mocks in Spring Test are typically reset between test methods; if you customize reset behavior, ensure prior interactions do not pollute `verifyNoInteractions`.
 
-## 8. Giải thích ma trận: 401/403 không đồng nghĩa 400/409
+## 8. Explaining the matrix: 401/403 is not the same as 400/409
 
-| Test | Xác thực | Phân quyền | MVC binding | Service | Kỳ vọng |
+| Test | Authentication | Authorization | MVC binding | Service | Expected |
 | --- | --- | --- | --- | --- | --- |
-| Thiếu key | Chặn | Chưa xét | Chưa chạy | Không gọi | 401 |
-| Key sai | Chặn | Chưa xét | Chưa chạy | Không gọi | 401 |
-| Key chỉ đọc | Cho qua | Chặn | Chưa chạy | Không gọi | 403 |
-| Key ghi + JSON hỏng | Cho qua | Cho qua | Lỗi parse | Không gọi | 400 |
-| Key ghi + hết hàng | Cho qua | Cho qua | Hợp lệ | **Gọi rồi ném lỗi** | 409 |
-| Key ghi + thành công | Cho qua | Cho qua | Hợp lệ | **Gọi thành công** | 201 |
+| Missing key | Blocks | Not reached | Not run | Not called | 401 |
+| Wrong key | Blocks | Not reached | Not run | Not called | 401 |
+| Read-only key | Allows | Blocks | Not run | Not called | 403 |
+| Write key + bad JSON | Allows | Allows | Parse error | Not called | 400 |
+| Write key + out of stock | Allows | Allows | Valid | **Called then throws** | 409 |
+| Write key + success | Allows | Allows | Valid | **Called and succeeds** | 201 |
 
-Điểm kiểm tra độc lập:
+Independent checkpoints:
 
-- **HTTP status**: chứng minh client nhận kết quả như hợp đồng API.
-- **Service interaction**: chứng minh request bị chặn trước nghiệp vụ hay đã đi vào nghiệp vụ.
-- **Error code/body**: giúp phân biệt lỗi nghiệp vụ cụ thể với những lỗi khác dùng cùng status.
-- **Authentication/authority**: xác minh chính filter và security chain đã đưa request vào nhánh đúng.
+- **HTTP status**: proves the client receives responses matching the API contract.
+- **Service interaction**: proves whether the request was blocked before business logic or entered it.
+- **Error code/body**: distinguishes specific business failures from other errors sharing the same status.
+- **Authentication/authority**: verifies the filter and security chain routed the request into the right branch.
 
-Test `malformedJson_returns400_beforeService` vẫn có thể xanh nếu cơ chế phân quyền bị hỏng nhưng MVC tiếp tục trả 400 vì JSON lỗi. Vì vậy, test `400` **không thể thay thế** test xác thực/phân quyền.
+The `malformedJson_returns400_beforeService` test can still pass even if authorization were broken while MVC kept returning 400 for bad JSON. Therefore, `400` tests **cannot substitute** for authentication/authorization tests.
 
-## 9. Vì sao verifyNoInteractions mạnh hơn một assertion status?
+## 9. Why verifyNoInteractions is stronger than a status assertion
 
-Một mã lỗi trả ra ở cuối chuỗi không loại trừ khả năng service đã chạy trước đó:
+An error code returned at the end of a request does not rule out that the service already ran earlier:
 
 ```java
-mvc.perform(/* request cần bị chặn */)
+mvc.perform(/* request that should be blocked */)
     .andExpect(status().isForbidden());
 
 verifyNoInteractions(orderService);
 ```
 
-Cách này kiểm tra cả **đầu ra HTTP** và **mức độ chặn request**. Nếu controller vô tình gọi `orderService.create(...)` trước khi trả `403`, Mockito sẽ làm test thất bại.
+This checks both **HTTP output** and **request blocking depth**. If a controller accidentally calls `orderService.create(...)` before returning `403`, Mockito fails the test.
 
-Nếu chỉ cần ngăn **một thao tác ghi** nhưng các lệnh đọc khác vẫn được phép, có thể dùng:
+If only **one write operation** must be prevented while reads are allowed, you can use:
 
 ```java
 import static org.mockito.ArgumentMatchers.*;
@@ -449,13 +449,13 @@ import static org.mockito.Mockito.*;
 verify(orderService, never()).create(anyString(), anyInt());
 ```
 
-Tránh kiểm tra quá hẹp `verify(orderService, never()).create("BOOK-1", 2)` nếu service có thể bị gọi với tham số khác. Khi yêu cầu là không tạo **bất kỳ đơn hàng nào**, `verifyNoInteractions` hoặc matcher bao phủ tất cả các input hợp lệ phù hợp hơn.
+Avoid overly narrow checks like `verify(orderService, never()).create("BOOK-1", 2)` when the service could be called with other arguments. When the requirement is creating **zero orders**, `verifyNoInteractions` or matchers covering all inputs are better.
 
-Đừng khẳng định mock ở tầng service chứng minh mọi database/message broker khác đều không thay đổi. Nếu ứng dụng có đường ghi dữ liệu khác không đi qua mock, cần kiểm tra thêm repository hoặc downstream publisher thích hợp.
+Do not claim a mock at the service layer proves every other database or message broker stayed untouched. If the app has other write paths bypassing the mock, verify the appropriate repository or downstream publisher too.
 
-## 10. Unit test cho filter: chain có thực sự dừng không?
+## 10. Filter unit tests: did the chain actually stop?
 
-Bên cạnh MockMvc integration test, có thể kiểm tra trực tiếp `FilterChain.doFilter` bằng một mock. Điều này xác nhận **filter tự dừng** chứ không chỉ có một thành phần downstream nào đó tình cờ trả 401:
+Alongside MockMvc integration tests, test `FilterChain.doFilter` directly with a mock. This confirms **the filter itself stops** rather than some downstream component accidentally returning 401:
 
 ```java
 import jakarta.servlet.FilterChain;
@@ -505,11 +505,11 @@ class DemoApiKeyFilterUnitTest {
 }
 ```
 
-Hai test cấp thấp kiểm chứng filter **dừng đúng** và **cho qua đúng**. Nhưng chúng chưa thực thi `AuthorizationFilter`, controller hay service, nên **không** được dùng thay cho toàn bộ bài kiểm thử MockMvc.
+These two low-level tests verify the filter **stops properly** and **forwards properly**. Yet they do not execute `AuthorizationFilter`, controllers, or services, so they **must not** replace the full MockMvc test suite.
 
-## 11. MVC lỗi đầu vào khác filter lỗi authentication
+## 11. MVC input errors differ from filter authentication errors
 
-Ví dụ thử đồng thời **key sai và JSON sai**:
+Example testing both **wrong key and malformed JSON** simultaneously:
 
 ```java
 @Test
@@ -525,46 +525,46 @@ void badKeyWinsOverMalformedBodyBecauseFilterRunsFirst()
 }
 ```
 
-Với chain mẫu, filter dừng request **trước khi** `DispatcherServlet` parse JSON. Vì vậy kết quả là 401 chứ không phải 400. Thay bằng `test-write-key`, request đi qua filter rồi mới thất bại ở MVC binding, kết quả là 400.
+With the sample chain, the filter halts the request **before** `DispatcherServlet` parses JSON. Thus the outcome is 401 rather than 400. Substituting `test-write-key` lets the request pass the filter and fail at MVC binding, producing 400.
 
-Test cặp này giúp kiểm tra **thứ tự xử lý**, không chỉ giá trị status cuối cùng.
+Testing this pair checks **execution order**, not just final status values.
 
-Một exception mặc định của MVC như `HttpMessageNotReadableException` thường được Spring MVC chuyển thành 400. Còn exception tùy biến phát sinh trong filter **trước DispatcherServlet** không tự động đi qua `@ControllerAdvice`.
+A default MVC exception like `HttpMessageNotReadableException` is typically converted to 400 by Spring MVC. By contrast, a custom exception thrown inside a filter **before `DispatcherServlet`** does not automatically flow through `@ControllerAdvice`.
 
-## 12. Chú ý 500 và những exception chưa được MVC xử lý
+## 12. Watch out for 500s and exceptions unhandled by MVC
 
-Khi service ném một `NullPointerException` hoặc một exception bất ngờ và không có `@ExceptionHandler` phù hợp, ở HTTP server thực ứng dụng thường trả 5xx theo cơ chế xử lý lỗi chung.
+When a service throws a `NullPointerException` or unexpected exception without a matching `@ExceptionHandler`, a real HTTP server typically returns 5xx via global error handling.
 
-Tuy nhiên, trong một số kiểu cấu hình `MockMvc`, exception chưa được `HandlerExceptionResolver` giải quyết có thể được **ném ngược ra từ `mvc.perform(...)`**, thay vì tự biến thành một response 500 mà test có thể assert bằng `status().isInternalServerError()`.
+However, under some `MockMvc` configurations, an exception unresolved by `HandlerExceptionResolver` may be **thrown straight out of `mvc.perform(...)`** instead of turning into a 500 response that tests can assert with `status().isInternalServerError()`.
 
-Vì vậy:
+Therefore:
 
-- Với lỗi nghiệp vụ đã được `OrderApiAdvice` xử lý, assert rõ 409 và error code.
-- Với lỗi hệ thống chưa được xử lý, không tự giả định MockMvc luôn trả 500; kiểm tra behavior thực tế hoặc cấu hình error handler có chủ đích.
-- Với lỗi từ filter, chỉ assert 401/403 khi filter/entry point/access-denied handler đã được cấu hình chuyển lỗi thành những status này.
-- Không viết một handler tổng quát biến mọi exception thành lỗi credential.
+- For business errors handled by `OrderApiAdvice`, explicitly assert 409 and the error code.
+- For unhandled system errors, do not assume MockMvc always returns 500; inspect real behavior or configure an explicit error handler.
+- For filter errors, assert 401/403 only when the filter, entry point, or access-denied handler is configured to translate errors into those statuses.
+- Never write a blanket handler converting every exception into credential errors.
 
-Các bộ lọc authentication của Spring Security có thể tự xử lý failure (ví dụ thông qua `AuthenticationFailureHandler`); hãy xác minh cơ chế cụ thể thay vì suy luận rằng mọi `AuthenticationException` đều do `ExceptionTranslationFilter` bắt.
+Spring Security's authentication filters can handle failures themselves (for example via `AuthenticationFailureHandler`); verify the exact mechanism rather than assuming every `AuthenticationException` is caught by `ExceptionTranslationFilter`.
 
-## 13. Filter của Servlet container và filter của Spring Security
+## 13. Servlet container filters vs. Spring Security filters
 
-Có hai nơi có thể đăng ký filter:
+There are two places a filter can be registered:
 
-1. **Servlet container:** `@WebFilter`, `FilterRegistrationBean` hoặc một bean `Filter` được auto-register. Filter này có thể chạy ngoài vị trí bạn dự kiến trong Spring Security.
-2. **Spring Security:** `HttpSecurity.addFilterBefore`, `addFilterAfter` hoặc `addFilterAt`, nằm trong `FilterChainProxy` được chọn bởi `SecurityFilterChain`.
+1. **Servlet container:** `@WebFilter`, `FilterRegistrationBean`, or an auto-registered `Filter` bean. Such a filter can run outside your intended position in Spring Security.
+2. **Spring Security:** `HttpSecurity.addFilterBefore`, `addFilterAfter`, or `addFilterAt`, residing inside the `FilterChainProxy` selected by `SecurityFilterChain`.
 
-Nếu một filter vừa được container đăng ký, vừa được thêm vào security chain, nó có thể chạy trùng hoặc khiến thứ tự exception handling khó dự đoán.
+If a filter is both registered by the container and added to the security chain, it can run twice or make exception-handling order unpredictable.
 
-Muốn kiểm tra đúng security chain, nên dùng `@SpringBootTest + @AutoConfigureMockMvc` với filters được bật. Hai cấu hình có thể làm mất ý nghĩa test:
+To test the real security chain, use `@SpringBootTest + @AutoConfigureMockMvc` with filters enabled. Two setups can invalidate tests:
 
-- `MockMvcBuilders.standaloneSetup(controller)` mà không thêm security filters hoặc `springSecurity()` tương ứng.
-- `@AutoConfigureMockMvc(addFilters = false)` làm MockMvc bỏ qua các filter, khiến test xác thực/phân quyền không đi qua nơi cần kiểm chứng.
+- `MockMvcBuilders.standaloneSetup(controller)` without adding security filters or `springSecurity()`.
+- `@AutoConfigureMockMvc(addFilters = false)`, which skips filters so authentication/authorization tests never traverse what they need to verify.
 
-Nếu ứng dụng có **nhiều SecurityFilterChain**, phải kiểm tra `securityMatcher` và thứ tự `@Order`. Một request chạy vào chain khác có thể trả 401/403 nhưng không từ filter mà bài test nhắm đến.
+If an application has **multiple `SecurityFilterChain` beans**, check `securityMatcher` and `@Order`. A request routed to a different chain may return 401/403 from elsewhere rather than the filter under test.
 
-## 14. Method security là ranh giới khác với web authorization
+## 14. Method security is a separate boundary from web authorization
 
-Ứng dụng có thể dùng `@PreAuthorize` trên service:
+An application may use `@PreAuthorize` on a service:
 
 ```java
 @PreAuthorize("hasAuthority('SCOPE_orders.write')")
@@ -573,22 +573,22 @@ public OrderReceipt create(String sku, int quantity) {
 }
 ```
 
-Trong trường hợp này, controller có thể **đã gọi proxy service** trước khi `@PreAuthorize` chặn phần thân của phương thức. Nếu `verifyNoInteractions` được đặt lên mock/proxy sai tầng, assertion có thể không phản ánh chính xác “nghiệp vụ ghi dữ liệu có chạy hay không”.
+In this case, the controller may **have already invoked the service proxy** before `@PreAuthorize` blocks the method body. If `verifyNoInteractions` is placed on the wrong layer's mock or proxy, assertions may misrepresent whether "write business logic ran or not".
 
-Hãy xác minh collaborator gây tác dụng phụ **bên trong** method được bảo vệ, chẳng hạn `OrderRepository.save(...)` hoặc publisher sự kiện. Đây là bằng chứng rằng method body không thực hiện ghi dữ liệu khi thiếu quyền.
+Verify the side-effect collaborator **inside** the protected method, such as `OrderRepository.save(...)` or an event publisher. That proves the method body did not write data when lacking permission.
 
-Mô hình test đầy đủ gồm hai nhóm:
+A complete test model covers two groups:
 
-- **HTTP security:** filter có cho request vào controller không? Kiểm tra 401/403 và service không được gọi khi chặn trước controller.
-- **Method security:** lời gọi proxy có bị ngăn trước khi method body chạy không? Kiểm tra exception bảo mật và collaborator bên trong method không được gọi.
+- **HTTP security:** does the filter let the request reach the controller? Assert 401/403 and zero service calls when blocked before the controller.
+- **Method security:** is the proxy call blocked before the method body runs? Assert security exceptions and zero calls to collaborators inside the method.
 
-Trong Reactive, các method trả `Mono`/`Flux` cần bảo đảm side effect nằm trong pipeline và chỉ chạy khi subscribe; method security trực tiếp thường được kiểm tra bằng `StepVerifier` và `AccessDeniedException`, không phải HTTP status.
+In Reactive, methods returning `Mono`/`Flux` must keep side effects inside the pipeline so they execute only on subscription; direct method security is usually tested via `StepVerifier` and `AccessDeniedException`, not HTTP status codes.
 
-## 15. So sánh WebFlux: WebFilter và WebTestClient
+## 15. WebFlux comparison: WebFilter and WebTestClient
 
-Ứng dụng Reactive dùng `WebFilter` và `SecurityWebFilterChain` thay vì servlet `OncePerRequestFilter` và `HttpSecurity`.
+Reactive apps use `WebFilter` and `SecurityWebFilterChain` instead of Servlet `OncePerRequestFilter` and `HttpSecurity`.
 
-Ví dụ `WebFilter` riêng để kiểm tra header **dữ liệu request**, trả 400 khi thiếu:
+Example standalone `WebFilter` validating a **request data** header, returning 400 when missing:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -611,13 +611,13 @@ final class RequestTraceWebFilter implements WebFilter {
 }
 ```
 
-Đây **không phải** bộ lọc authentication; nó chỉ kiểm tra dữ liệu. Nếu cần xác thực tùy biến Reactive, hãy sử dụng `ReactiveAuthenticationManager`, `AuthenticationWebFilter`, `ServerAuthenticationEntryPoint` hoặc cơ chế tương ứng, và đặt danh tính trong Reactor security context thay vì sử dụng ThreadLocal tùy tiện.
+This is **not** an authentication filter; it only validates request data. For custom Reactive authentication, use `ReactiveAuthenticationManager`, `AuthenticationWebFilter`, `ServerAuthenticationEntryPoint`, or equivalent mechanisms, storing identity in Reactor's security context instead of arbitrary ThreadLocals.
 
-Ví dụ khung test khi filter trên được gắn vào mock WebFlux application context:
+Example test skeleton when this filter is attached to a mock WebFlux application context:
 
 ```java
-// webTestClient đã bind vào ứng dụng có RequestTraceWebFilter.
-// orderService là mock ở đúng ranh giới nghiệp vụ.
+// webTestClient is bound to the app containing RequestTraceWebFilter.
+// orderService is a mock at the exact business boundary.
 webTestClient.post()
     .uri("/api/orders")
     .bodyValue(new CreateOrderRequest("BOOK-1", 2))
@@ -627,44 +627,44 @@ webTestClient.post()
 verifyNoInteractions(orderService);
 ```
 
-Muốn chứng minh lỗi phân quyền 403 trong WebFlux, cần cho request **đi qua filter kiểm tra header trước**, rồi giả lập đúng principal bằng `mockUser()` / `mockJwt()` hoặc gửi credential thực. Nếu request thiếu header và nhận 400 trước, đó chưa phải test authorization.
+To prove a `403` authorization failure in WebFlux, let the request **pass the header-checking filter first**, then mock the principal via `mockUser()` / `mockJwt()` or send real credentials. If the request lacks the header and gets 400 first, that is not an authorization test.
 
-## 16. Ma trận mutation test: bộ test có thật sự phát hiện sai phạm?
+## 16. Mutation testing matrix: do your tests actually catch bugs?
 
-Trong nhánh thực hành tạm thời (khôi phục sau mỗi lần thử), hãy tạo các thay đổi sau:
+On a temporary practice branch (reverting after each trial), introduce these mutations:
 
-| Thay đổi cố ý | Test nào phải thất bại? | Lý do |
+| Intentional mutation | Which test must fail? | Reason |
 | --- | --- | --- |
-| Không `return` sau khi entry point báo 401 | Filter unit test và/hoặc service interaction | Request có thể lọt qua khi đã bị từ chối |
-| Cấp scope ghi cho `test-read-key` | Ca 403 read-only | Người thiếu quyền đã được phép |
-| Xóa rule `hasAuthority("SCOPE_orders.write")` | Ca 403 | Mất kiểm tra authorization |
-| Biến `StockUnavailableException` thành 401 | Ca 409 | Lỗi service bị gắn sai là credential |
-| Controller trả 201 mà không gọi service | Ca thành công có `verify(..., times(1))` | Status đơn lẻ không chứng minh nghiệp vụ thực thi |
-| Bỏ custom filter khỏi chain | Ca 401 thiếu key | Không còn cơ chế xác thực được giao kiểm tra |
-| Gửi key sai cùng JSON sai | Ca 401 ưu tiên filter | Chứng minh filter xử lý trước MVC |
-| Bật CSRF rồi bỏ token CSRF ở POST | Ca 403 có thể do CSRF | Tránh nhầm CSRF với thiếu authority |
+| Omit `return` after entry point sends 401 | Filter unit test and/or service interaction | Request could slip through despite being rejected |
+| Grant write scope to `test-read-key` | Read-only 403 case | Under-privileged caller was allowed |
+| Remove `hasAuthority("SCOPE_orders.write")` rule | 403 case | Authorization check missing |
+| Turn `StockUnavailableException` into 401 | 409 case | Service error misclassified as credential failure |
+| Controller returns 201 without calling service | Success case with `verify(..., times(1))` | Status alone does not prove business execution |
+| Remove custom filter from chain | Missing-key 401 case | Assigned authentication mechanism no longer checks |
+| Send wrong key with malformed JSON | Filter-precedence 401 case | Proves filter runs before MVC |
+| Enable CSRF and omit CSRF token on POST | 403 case may be CSRF | Avoid mistaking CSRF for missing authority |
 
-Mục tiêu là kiểm chứng **nguyên nhân** và **tác dụng**, không chỉ tối ưu số lượng assertion. Một test 403 vẫn xanh sau khi xóa rule authorization có thể đang bị chặn bởi CSRF hoặc một chain khác; cần điều tra, không kết luận bảo mật đúng.
+The goal is verifying **cause** and **effect**, not merely maximizing assertion counts. A `403` test still passing after removing an authorization rule might be getting blocked by CSRF or another chain; investigate rather than assuming security is intact.
 
-## 17. Bài thực hành và tiêu chí hoàn thành
+## 17. Practice exercise and completion criteria
 
-Mở rộng ví dụ thành `POST /api/refunds`, yêu cầu `SCOPE_refunds.write`. Dịch vụ `RefundService.issueRefund(orderId)` có thể ném `RefundAlreadyProcessedException` khi refund bị xử lý trước đó. Hãy xây những ca sau:
+Extend the example to `POST /api/refunds`, requiring `SCOPE_refunds.write`. Service `RefundService.issueRefund(orderId)` may throw `RefundAlreadyProcessedException` when a refund was already processed. Build the following cases:
 
-1. Thiếu credential → 401; custom filter không gọi chain và `RefundService` không có tương tác.
-2. Credential sai → 401; response không tiết lộ giá trị key hoặc thông tin bí mật.
-3. Credential hợp lệ nhưng thiếu scope ghi → 403; service không được gọi.
-4. Credential đủ quyền nhưng body JSON sai cú pháp → 400; service không được gọi.
-5. Credential đủ quyền và refund đã xử lý → 409; service được gọi **một lần**; advice trả mã lỗi nghiệp vụ.
-6. Credential đủ quyền và refund thành công → response theo contract, service được gọi một lần.
-7. Thử ném exception ngay trong custom filter; giải thích vì sao `@RestControllerAdvice` không phải cơ chế bắt lỗi mặc định ở đây.
-8. Với WebFlux, thử `WebFilter`, `WebTestClient`, `SecurityWebFilterChain` và mock collaborator, rồi so sánh ý nghĩa của status 400/401/403.
+1. Missing credentials → 401; custom filter does not call chain and `RefundService` has zero interactions.
+2. Wrong credentials → 401; response leaks no key values or secrets.
+3. Valid credentials lacking write scope → 403; service is not called.
+4. Authorized credentials with malformed JSON body → 400; service is not called.
+5. Authorized credentials and already-processed refund → 409; service called **once**; advice returns business error code.
+6. Authorized credentials and successful refund → response matches contract, service called once.
+7. Throw an exception directly in the custom filter; explain why `@RestControllerAdvice` is not the default error handler here.
+8. With WebFlux, try `WebFilter`, `WebTestClient`, `SecurityWebFilterChain`, and a mock collaborator, then contrast the meanings of 400/401/403 statuses.
 
-**Tiêu chí đạt:** chỉ ra được request dừng ở **filter xác thực**, **filter phân quyền**, **MVC binding** hay **dịch vụ nghiệp vụ**; chọn đúng `AuthenticationEntryPoint`, `AccessDeniedHandler`, `ExceptionTranslationFilter` hoặc `@RestControllerAdvice`; kết hợp HTTP assertion với Mockito interaction; và không biến exception nghiệp vụ thành lỗi authentication.
+**Completion criteria:** clearly pinpoint whether a request stopped at the **authentication filter**, **authorization filter**, **MVC binding**, or **business service**; choose `AuthenticationEntryPoint`, `AccessDeniedHandler`, `ExceptionTranslationFilter`, or `@RestControllerAdvice` appropriately; combine HTTP assertions with Mockito interaction checks; and never turn business exceptions into authentication errors.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Security — Servlet Architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html): `FilterChainProxy`, filter ordering và `ExceptionTranslationFilter`.
-- [Spring Security — Servlet Authentication Architecture](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html): `Authentication`, `SecurityContext`, entry point và authentication filters.
-- [Spring Security — Servlet MockMvc Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): tích hợp security filters và request postprocessor.
-- [Spring Framework — Exception Handling in Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-exceptionhandler.html): `@ExceptionHandler` và `@ControllerAdvice`.
-- [Spring Security — Reactive WebFlux Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html): `WebTestClient` và công cụ kiểm thử security Reactive.
+- [Spring Security — Servlet Architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html): `FilterChainProxy`, filter ordering, and `ExceptionTranslationFilter`.
+- [Spring Security — Servlet Authentication Architecture](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html): `Authentication`, `SecurityContext`, entry points, and authentication filters.
+- [Spring Security — Servlet MockMvc Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): integrating security filters and request post-processors.
+- [Spring Framework — Exception Handling in Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-exceptionhandler.html): `@ExceptionHandler` and `@ControllerAdvice`.
+- [Spring Security — Reactive WebFlux Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html): `WebTestClient` and Reactive security testing tools.

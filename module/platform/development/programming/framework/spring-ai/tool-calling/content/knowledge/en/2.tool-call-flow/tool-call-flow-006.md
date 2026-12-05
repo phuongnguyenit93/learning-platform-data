@@ -1,109 +1,109 @@
-# Vòng lặp nhiều lượt và điều kiện kết thúc
+# Multi-Turn Loops and Termination Conditions
 
-Một yêu cầu tool calling thường không kết thúc ngay sau khi mô hình đề xuất công cụ. Ứng dụng cần thực thi công cụ, đưa kết quả trở lại đúng ngữ cảnh hội thoại rồi gọi mô hình tiếp để mô hình xử lý kết quả. Mô hình có thể trả lời người dùng ở lượt tiếp theo, hoặc tiếp tục yêu cầu một công cụ khác. Chuỗi trao đổi này tạo thành **vòng lặp tool calling nhiều lượt**.
+A tool-calling request usually does not end immediately after the model proposes a tool. The application must execute the tool, place the result back into the proper conversation context, and call the model again so the model can process the result. The model may answer the user on the next turn or request another tool. This exchange sequence forms a **multi-turn tool-calling loop**.
 
-Trong Spring AI, luồng đó kết nối phản hồi của chat model với việc thực thi các `ToolCallback` và phần kết quả công cụ. Hiểu rõ vòng lặp giúp thiết kế ứng dụng biết khi nào tiếp tục, khi nào trả lời, khi nào cần hỏi người dùng và khi nào phải dừng để bảo vệ hệ thống. Đây cũng là nơi ứng dụng áp dụng giới hạn số lượt, timeout, kiểm tra quyền, xử lý lỗi và ngăn một chuỗi gọi công cụ chạy vô hạn.
+In Spring AI, this flow connects chat model responses with `ToolCallback` execution and tool results. Understanding the loop helps you design applications that know when to continue, when to answer, when to ask the user, and when to stop to protect the system. This is also where the application enforces iteration limits, timeouts, permission checks, error handling, and safeguards against runaway tool-calling chains.
 
-## Phân biệt lượt hội thoại và vòng thực thi công cụ
+## Distinguishing conversation turns from tool execution cycles
 
-Các từ “lượt” và “vòng” thường bị dùng thay thế nhau, nhưng chúng mô tả hai đơn vị khác nhau:
+The words “turn” and “cycle” are often used interchangeably, yet they describe different units:
 
-- **Lượt phản hồi của mô hình (model turn):** một lần mô hình nhận ngữ cảnh và tạo ra phản hồi. Phản hồi có thể là văn bản cuối cùng, hoặc một hay nhiều yêu cầu gọi công cụ.
-- **Lượt thực thi công cụ (tool execution):** một lần ứng dụng gọi một công cụ cụ thể với bộ đối số đã được kiểm tra.
-- **Vòng tool calling (tool cycle):** một chu kỳ gồm phản hồi có yêu cầu gọi công cụ, ứng dụng thực thi các công cụ được yêu cầu và gửi kết quả về cho mô hình.
+- **Model turn:** a single invocation where the model receives context and generates a response. The response may be final text, or one or more tool call requests.
+- **Tool execution:** a single invocation where the application calls a specific tool with validated arguments.
+- **Tool-calling cycle:** a cycle consisting of a response containing tool call requests, the application executing the requested tools, and sending the results back to the model.
 
-Một phản hồi của mô hình có thể yêu cầu nhiều công cụ. Vì vậy, một model turn có thể tạo ra nhiều tool execution trong cùng một vòng. Sau khi nhận các kết quả, mô hình có thể tạo model turn tiếp theo và mở thêm vòng mới.
+A single model response can request multiple tools. Therefore, one model turn can trigger multiple tool executions within the same cycle. After receiving those results, the model can produce the next model turn and open another cycle.
 
-Ví dụ, người dùng hỏi: “Kiểm tra đơn DH-2048 và cho tôi biết phí giao hàng nếu đổi sang địa chỉ mới”. Ứng dụng có thể cần tra cứu đơn hàng trước, sau đó dùng thông tin đơn và địa chỉ để tính phí. Mô hình có thể thực hiện theo hai vòng:
+For example, the user asks: “Check order DH-2048 and tell me the shipping fee if I change to the new address.” The application may need to look up the order first, then use the order details and address to calculate the fee. The model can proceed in two cycles:
 
-1. Gọi `lookupOrder` để lấy trạng thái và thông tin cần thiết của đơn hàng.
-2. Sau khi nhận kết quả, gọi `calculateDeliveryFee` để tính phí theo địa chỉ mới.
-3. Nhận kết quả tính phí và tạo câu trả lời cuối cùng.
+1. Call `lookupOrder` to fetch the order's status and required details.
+2. After receiving the result, call `calculateDeliveryFee` to compute the fee for the new address.
+3. Receive the fee calculation result and compose the final answer.
 
-Nếu mô hình yêu cầu cả hai công cụ cùng lúc và hai thao tác độc lập, ứng dụng có thể xử lý chúng trong cùng một vòng. Nếu công cụ thứ hai cần kết quả của công cụ thứ nhất, ứng dụng phải chờ kết quả đầu tiên rồi mới tiếp tục. Quyết định chạy tuần tự hay song song thuộc chính sách điều phối của ứng dụng và khả năng của cơ chế thực thi đang dùng.
+If the model requests both tools at once and the two operations are independent, the application can handle them in the same cycle. If the second tool needs the output of the first tool, the application must wait for the first result before proceeding. Deciding between sequential and parallel execution belongs to the application's orchestration policy and the capabilities of the execution mechanism in use.
 
-## Vòng lặp hoạt động như thế nào?
+## How does the loop work?
 
-Một vòng lặp tổng quát có các bước sau:
+A general loop follows these steps:
 
-1. **Chuẩn bị ngữ cảnh.** Ứng dụng xây dựng prompt từ yêu cầu người dùng và lịch sử hội thoại, đồng thời cung cấp danh sách công cụ được phép dùng trong yêu cầu này.
-2. **Gọi mô hình.** Mô hình trả về nội dung văn bản, yêu cầu gọi công cụ, hoặc kết hợp cả hai tùy giao thức và provider.
-3. **Kiểm tra phản hồi.** Ứng dụng xác định có tool call hay không. Nếu không có yêu cầu gọi công cụ và phản hồi hợp lệ, luồng có thể kết thúc bằng câu trả lời của mô hình.
-4. **Kiểm tra điều kiện tiếp tục.** Trước khi thực thi, ứng dụng kiểm tra ngân sách vòng lặp, số lần gọi, timeout, trạng thái hủy, chính sách xác nhận và giới hạn nghiệp vụ.
-5. **Thực thi công cụ.** Với từng yêu cầu, ứng dụng kiểm tra tên công cụ, schema và giá trị tham số, xác thực quyền rồi gọi phần thực thi tương ứng.
-6. **Gắn kết quả vào lịch sử.** Ứng dụng lưu phản hồi assistant có chứa tool call và kết quả tương ứng của từng công cụ. Mỗi kết quả phải gắn đúng với tool call mà nó trả lời.
-7. **Gọi mô hình tiếp.** Ứng dụng gửi lịch sử đã cập nhật cho mô hình. Mô hình có thể trả lời cuối cùng hoặc yêu cầu công cụ khác; nếu tiếp tục, vòng lặp quay lại bước kiểm tra.
+1. **Prepare context.** The application constructs the prompt from the user's request and conversation history while supplying the list of tools permitted for this request.
+2. **Call the model.** The model returns text content, tool call requests, or a combination of both depending on protocol and provider.
+3. **Inspect the response.** The application checks whether tool calls are present. If no tool call is requested and the response is valid, the flow can finish with the model's answer.
+4. **Check continuation conditions.** Before executing, the application checks loop budget, call count, timeout, cancellation status, confirmation policies, and business limits.
+5. **Execute tools.** For each request, the application validates tool name, schema, and parameter values, verifies permissions, and invokes the corresponding execution logic.
+6. **Attach results to history.** The application saves the assistant response containing tool calls and the matching result for each tool. Each result must link to the exact tool call it answers.
+7. **Call the model again.** The application sends the updated history to the model. The model may give a final answer or request another tool; if it continues, the loop returns to the check step.
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu và lịch sử hội thoại] --> B[Gọi mô hình với danh sách công cụ]
-    B --> C{Phản hồi có tool call?}
-    C -->|Không| D[Kiểm tra và trả câu trả lời cuối]
-    C -->|Có| E{Còn ngân sách và được phép tiếp tục?}
-    E -->|Không| F[Dừng có kiểm soát và trả trạng thái phù hợp]
-    E -->|Có| G[Kiểm tra tên công cụ, schema và quyền]
-    G --> H[Thực thi công cụ]
-    H --> I[Thêm assistant tool call và tool result vào lịch sử]
+    A[Receive request and conversation history] --> B[Call model with tool list]
+    B --> C{Response has tool calls?}
+    C -->|No| D[Validate and return final answer]
+    C -->|Yes| E{Budget remaining and allowed to continue?}
+    E -->|No| F[Controlled stop and return appropriate status]
+    E -->|Yes| G[Check tool name, schema, and permissions]
+    G --> H[Execute tool]
+    H --> I[Append assistant tool calls and tool results to history]
     I --> B
 ```
 
-Vòng lặp không đơn giản là gọi lại mô hình với một prompt mới chỉ chứa văn bản kết quả. Lịch sử cần giữ cấu trúc của giao thức: phản hồi assistant đã yêu cầu công cụ và thông điệp kết quả của công cụ. Với các giao thức có mã định danh tool call, kết quả phải tham chiếu đúng mã đó. Nếu bỏ mất mối liên hệ này, provider có thể từ chối lịch sử hoặc mô hình hiểu sai kết quả thuộc yêu cầu nào.
+The loop is not simply calling the model again with a new prompt containing just the result text. History must preserve the protocol structure: the assistant response that requested tools and the tool result messages. For protocols with tool call identifiers, each result must reference that exact identifier. Dropping this link can cause the provider to reject the history or the model to misinterpret which request a result belongs to.
 
-## Lịch sử hội thoại phải được giữ nhất quán
+## Conversation history must remain consistent
 
-Khi thực hiện nhiều vòng, lịch sử là trạng thái điều phối quan trọng. Ứng dụng cần bảo toàn thứ tự và vai trò của các thông điệp:
+Across multiple cycles, history is critical orchestration state. The application must preserve message ordering and roles:
 
-| Thành phần lịch sử | Ý nghĩa | Cách xử lý |
+| History entry | Meaning | How to handle |
 |---|---|---|
-| System/developer instruction | Quy tắc và phạm vi hoạt động của trợ lý | Giữ ổn định trong suốt yêu cầu, theo chính sách của ứng dụng |
-| User message | Câu hỏi hoặc thông tin người dùng cung cấp | Giữ nội dung cần thiết để mô hình hiểu mục tiêu |
-| Assistant tool call | Phản hồi của mô hình yêu cầu gọi công cụ | Giữ tên công cụ, đối số và mã định danh theo giao thức |
-| Tool result | Kết quả thực thi do ứng dụng tạo | Gắn với đúng tool call; chỉ chứa dữ liệu cần thiết |
-| Assistant final response | Câu trả lời dành cho người dùng | Chỉ xem là kết quả cuối khi điều kiện kết thúc được thỏa mãn |
+| System/developer instruction | Assistant rules and operating scope | Keep stable throughout the request per application policy |
+| User message | Question or information supplied by the user | Keep content needed for the model to understand the goal |
+| Assistant tool call | Model response requesting tool calls | Keep tool name, arguments, and protocol identifier |
+| Tool result | Execution output produced by the application | Link to the exact tool call; include only necessary data |
+| Assistant final response | Answer intended for the user | Treat as final only when termination conditions are met |
 
-Không nên chỉ lưu văn bản mà người dùng nhìn thấy rồi bỏ các thông điệp tool call và tool result. Khi gọi mô hình ở vòng sau, mô hình cần biết nó đã yêu cầu thao tác nào và ứng dụng đã trả về kết quả gì. Đồng thời, không đưa kết quả của một công cụ vào lịch sử như thể đó là phát biểu của người dùng hoặc một chỉ dẫn hệ thống.
+Do not store only the text shown to the user and discard tool call and tool result messages. On subsequent cycles, the model needs to know which operations it requested and what results the application returned. Likewise, never insert a tool result into history as if it were a user statement or a system instruction.
 
-Với hội thoại kéo dài, lịch sử có thể tăng nhanh. Ứng dụng nên giữ phần lịch sử cần thiết cho tác vụ, tóm tắt những phần cũ theo cách có kiểm soát và tôn trọng giới hạn context của model. Việc rút gọn không được làm mất các tool call chưa có kết quả, quan hệ giữa call và result, các ràng buộc an toàn hoặc dữ liệu cần cho quyết định tiếp theo.
+In long conversations, history can grow rapidly. The application should retain history needed for the task, summarize older portions in a controlled way, and respect the model's context limit. Compaction must never drop pending tool calls without results, call-to-result relationships, safety constraints, or data needed for the next decision.
 
-## Điều kiện kết thúc vòng lặp
+## Loop termination conditions
 
-Một vòng lặp tốt phải có điểm kết thúc rõ ràng. Có thể chia điều kiện kết thúc thành hai nhóm: kết thúc bình thường và dừng có kiểm soát.
+A well-designed loop must have clear termination points. Termination conditions fall into two groups: normal completion and controlled stops.
 
-### Kết thúc bình thường
+### Normal completion
 
-- **Mô hình trả lời mà không yêu cầu công cụ:** đây là trường hợp phổ biến nhất. Ứng dụng kiểm tra phản hồi hợp lệ rồi trả nội dung cho người dùng.
-- **Công cụ hoàn tất trực tiếp yêu cầu:** một số cách cấu hình cho phép kết quả của công cụ được trả trực tiếp thay cho việc gọi mô hình tiếp. Chỉ áp dụng khi hành vi này được thiết kế rõ ràng và kết quả công cụ đã đủ để đáp ứng yêu cầu.
-- **Quy trình nghiệp vụ đạt trạng thái hoàn tất:** ứng dụng nhận được kết quả xác nhận từ dịch vụ nghiệp vụ và không còn bước nào được phép hoặc cần thiết. Mô hình có thể diễn đạt kết quả nếu luồng còn yêu cầu một phản hồi cuối.
+- **The model answers without requesting tools:** the most common case. The application validates the response and returns the content to the user.
+- **A tool completes the request directly:** some configurations allow a tool result to be returned directly instead of calling the model again. Apply this only when explicitly designed and when the tool output alone satisfies the request.
+- **The business workflow reaches completion:** the application receives confirmation from a business service and no further steps are permitted or required. The model can articulate the outcome if the flow still calls for a final reply.
 
-### Dừng có kiểm soát
+### Controlled stops
 
-- **Đạt giới hạn số vòng:** số lần gọi lại mô hình hoặc số vòng tool calling đã chạm ngưỡng cấu hình.
-- **Hết ngân sách thực thi:** tổng số tool call, thời gian, token hoặc chi phí vượt ngân sách của yêu cầu.
-- **Bị hủy hoặc hết thời gian:** người dùng hủy yêu cầu, request timeout hoặc một phụ thuộc không phản hồi trong thời gian cho phép.
-- **Không thể tiếp tục an toàn:** công cụ không tồn tại, đối số sai, quyền bị từ chối, cần xác nhận người dùng hoặc trạng thái nghiệp vụ không cho phép thao tác.
-- **Phát hiện lặp không tiến triển:** mô hình liên tục yêu cầu cùng một công cụ với cùng đối số mà không tạo ra kết quả mới có ích.
-- **Lỗi không thể phục hồi:** lỗi cấu hình, lỗi giao thức hoặc lỗi phụ thuộc khiến ứng dụng không thể tiếp tục một cách đáng tin cậy.
+- **Iteration limit reached:** the number of model round-trips or tool-calling cycles has hit the configured threshold.
+- **Execution budget exhausted:** total tool calls, elapsed time, tokens, or cost exceeds the request's budget.
+- **Cancelled or timed out:** the user cancels the request, the request times out, or a dependency fails to respond within the allowed window.
+- **Cannot continue safely:** tool does not exist, arguments are invalid, permission is denied, user confirmation is required, or business state disallows the operation.
+- **Non-progressing loop detected:** the model repeatedly requests the exact same tool with the same arguments without producing useful new results.
+- **Unrecoverable error:** configuration, protocol, or dependency failures prevent the application from continuing reliably.
 
-Khi dừng, ứng dụng phải phân biệt rõ kết quả nghiệp vụ với trạng thái điều phối. Ví dụ, “đã hết giới hạn vòng gọi” không có nghĩa đơn hàng đã được cập nhật; “bị từ chối quyền” không có nghĩa dữ liệu không tồn tại. Câu trả lời cho người dùng phải phản ánh đúng điều đã xảy ra.
+When stopping, the application must clearly distinguish business outcomes from orchestration status. For example, “iteration limit reached” does not mean an order was updated; “permission denied” does not mean the data does not exist. The answer to the user must accurately reflect what happened.
 
-## Giới hạn vòng lặp và chống gọi vô hạn
+## Loop limits and preventing infinite calls
 
-Không nên để mô hình tự quyết định số vòng tối đa. Một lỗi diễn giải hoặc một kết quả công cụ không đủ thông tin có thể khiến mô hình tiếp tục yêu cầu gọi công cụ. Ứng dụng nên đặt nhiều giới hạn độc lập:
+Never let the model decide the maximum number of iterations on its own. A misinterpretation or an insufficiently informative tool result can cause the model to keep requesting tools. The application should enforce multiple independent limits:
 
-| Giới hạn | Mục đích | Ví dụ chính sách |
+| Limit | Purpose | Policy example |
 |---|---|---|
-| Số vòng mô hình | Chặn chuỗi trao đổi quá dài | Tối đa một số vòng đã cấu hình cho mỗi yêu cầu |
-| Tổng số tool call | Chặn một phản hồi chứa quá nhiều công cụ hoặc nhiều vòng liên tiếp | Giới hạn tổng số lần thực thi trong một request |
-| Timeout tổng | Bảo đảm request không chiếm tài nguyên vô hạn | Một deadline chung cho toàn bộ luồng |
-| Timeout từng công cụ | Cô lập dịch vụ chậm hoặc treo | Mỗi công cụ có thời gian chờ phù hợp |
-| Ngân sách token/chi phí | Kiểm soát chi phí của các lần gọi mô hình | Đặt ngưỡng theo loại tác vụ hoặc người dùng |
-| Giới hạn lặp | Phát hiện yêu cầu không tạo tiến triển | Theo dõi tên công cụ và dấu vân tay đối số trong một cửa sổ vòng gần nhất |
+| Model turn count | Blocks overly long exchange chains | At most a configured number of turns per request |
+| Total tool calls | Blocks a response with too many tools or consecutive loops | Cap total executions within one request |
+| Overall timeout | Ensures a request does not hold resources indefinitely | A single deadline across the entire flow |
+| Per-tool timeout | Isolates slow or hanging services | Each tool has an appropriate timeout |
+| Token/cost budget | Controls cost across model invocations | Set thresholds by task type or user |
+| Repetition limit | Detects non-progressing requests | Track tool name and argument fingerprint over a recent cycle window |
 
-Giới hạn tổng nên được tính xuyên suốt request, không đặt lại sau mỗi lần gọi công cụ. Nếu mỗi vòng đều có timeout riêng mà không có deadline chung, một chuỗi nhiều vòng vẫn có thể kéo dài quá lâu.
+Overall limits should be tracked across the entire request, not reset after each tool call. If each cycle only has its own timeout without a shared deadline, a multi-cycle chain can still run far too long.
 
-Để phát hiện lặp, ứng dụng có thể so sánh tên công cụ cùng bộ đối số đã chuẩn hóa. Nếu một yêu cầu giống hệt đã thất bại hoặc trả kết quả không thay đổi nhiều lần, ứng dụng có thể dừng, yêu cầu người dùng làm rõ hoặc chuyển sang nhánh xử lý lỗi. Không nên chặn máy móc mọi lần gọi cùng công cụ: tra cứu lại có thể hợp lệ nếu dữ liệu hoặc tham số đã thay đổi.
+To detect loops, the application can compare normalized tool names and argument sets. If an identical request has repeatedly failed or returned unchanged results, the application can stop, ask the user for clarification, or switch to an error-handling branch. Do not blindly block every repeated call to the same tool: re-querying can be valid if data or parameters have changed.
 
-Ví dụ chính sách điều phối dạng giả mã:
+Pseudocode example of an orchestration policy:
 
 ```java
 while (budget.hasTime()
@@ -126,103 +126,103 @@ while (budget.hasTime()
 return controlledStopResponse();
 ```
 
-Đây là giả mã mô tả trách nhiệm điều phối, không phải đoạn mã có thể biên dịch nguyên trạng với một phiên bản Spring AI cụ thể. Trong mã thật, kiểu message, cách đọc tool call và cách tạo tool result phụ thuộc API và model provider đang dùng. Điều cần giữ là mọi đường đi đều kiểm tra ngân sách và có kết quả kết thúc xác định.
+This pseudocode illustrates orchestration responsibilities, not code intended to compile verbatim against a specific Spring AI version. In real code, message types, reading tool calls, and building tool results depend on the API and model provider in use. What must remain constant is that every path checks the budget and produces a deterministic termination outcome.
 
-## Vai trò của Spring AI trong vòng lặp
+## Spring AI's role in the loop
 
-Spring AI cung cấp các abstraction để mô tả công cụ và nối yêu cầu gọi công cụ với phần thực thi Java. Một số thành phần liên quan trực tiếp đến vòng lặp:
+Spring AI provides abstractions to describe tools and connect tool call requests to Java execution logic. Several components directly participate in the loop:
 
-- **`ChatClient`:** API cấp cao để xây dựng lời gọi hội thoại, gửi prompt và cung cấp công cụ cho một yêu cầu. Ứng dụng có thể cấu hình công cụ ở phạm vi mặc định hoặc ở từng prompt tùy nhu cầu.
-- **`ToolCallback`:** biểu diễn công cụ mà hệ thống có thể thực thi. Nó kết nối tên, mô tả, schema đầu vào với phần xử lý tương ứng.
-- **`ToolCallingManager`:** abstraction quản lý việc xử lý các tool call trong phản hồi của mô hình, bao gồm ánh xạ yêu cầu tới công cụ và tạo kết quả thực thi. Cơ chế mặc định của Spring AI hỗ trợ luồng thực thi công cụ theo các abstraction này.
-- **`ToolExecutionResult`:** biểu diễn kết quả của bước thực thi công cụ và thông tin hội thoại cần dùng để tiếp tục xử lý. Khi tùy biến sâu, cần bảo toàn các thông điệp và quan hệ tool call/result mà kết quả cung cấp.
-- **`ToolContext`:** truyền dữ liệu ngữ cảnh do ứng dụng cung cấp tới công cụ trong quá trình thực thi. Đây là dữ liệu hỗ trợ xử lý; ứng dụng vẫn chịu trách nhiệm xác thực và phân quyền.
+- **`ChatClient`:** high-level API for building conversation calls, sending prompts, and providing tools for a request. The application can configure tools at default scope or per prompt as needed.
+- **`ToolCallback`:** represents an executable tool in the system. It connects name, description, and input schema to the corresponding handler.
+- **`ToolCallingManager`:** abstraction managing the processing of tool calls in model responses, including mapping requests to tools and producing execution results. Spring AI's default mechanisms support tool execution following these abstractions.
+- **`ToolExecutionResult`:** represents the outcome of a tool execution step and the conversation data needed to continue processing. When deeply customizing, preserve the messages and tool call/result relationships provided by the result.
+- **`ToolContext`:** passes application-supplied contextual data to a tool during execution. This is supporting processing data; the application remains responsible for authentication and authorization.
 
-Với cách dùng `ChatClient` tiêu chuẩn, Spring AI có thể đảm nhiệm phần lớn quy trình gọi công cụ và trao đổi tiếp với mô hình. Khi cần chính sách đặc thù như giới hạn nhiều tầng, kiểm soát xác nhận, đo ngân sách hoặc tích hợp một bộ điều phối riêng, ứng dụng cần xác định rõ điểm mở rộng phù hợp và kiểm tra hành vi của phiên bản đang dùng. Không nên đồng thời để hai tầng điều phối độc lập cùng thực thi một tool call, vì có thể dẫn đến gọi lặp hoặc ghi nhận kết quả hai lần.
+With standard `ChatClient` usage, Spring AI can handle most of the tool-calling and follow-up model exchange flow. When specialized policies are needed—such as multi-tier limits, confirmation controls, budget tracking, or integrating a custom orchestrator—the application must identify the right extension point and verify the behavior of the version in use. Never let two independent orchestration layers execute the same tool call simultaneously, as that can cause duplicate invocations or double-recorded results.
 
-Một nguyên tắc thực tế là phân định rõ:
+A practical principle is to draw clear boundaries:
 
-1. **Spring AI xử lý giao thức và kết nối công cụ:** chuyển đổi định nghĩa, nhận tool call, gọi callback và chuẩn bị kết quả theo abstraction của framework.
-2. **Ứng dụng quyết định chính sách:** công cụ nào được mở, ai được gọi, giới hạn bao nhiêu vòng, hành động nào cần xác nhận, lỗi nào được thử lại và khi nào dừng.
-3. **Dịch vụ nghiệp vụ quyết định tính hợp lệ của thao tác:** kiểm tra trạng thái dữ liệu, quy tắc miền và thực hiện giao dịch.
+1. **Spring AI handles protocol and tool wiring:** converting definitions, receiving tool calls, invoking callbacks, and preparing results under the framework's abstractions.
+2. **The application decides policy:** which tools are exposed, who may invoke them, how many iterations are allowed, which actions need confirmation, which errors are retried, and when to stop.
+3. **Business services decide operation validity:** checking data state, domain rules, and executing transactions.
 
-## Xử lý nhiều tool call trong một phản hồi
+## Handling multiple tool calls in a single response
 
-Một phản hồi của mô hình có thể chứa nhiều tool call. Ứng dụng cần quyết định cách xử lý theo quan hệ phụ thuộc giữa chúng:
+A single model response may contain multiple tool calls. The application must decide how to process them based on their dependencies:
 
-- **Độc lập:** có thể cân nhắc thực thi đồng thời nếu các công cụ an toàn khi chạy song song, giới hạn tài nguyên cho phép và framework hoặc bộ điều phối hỗ trợ cách chạy đó.
-- **Có phụ thuộc:** thực thi theo thứ tự. Ví dụ cần đọc thông tin đơn hàng trước khi tính phí đổi địa chỉ.
-- **Có tác động ghi dữ liệu:** đánh giá rủi ro và yêu cầu xác nhận phù hợp. Không giả định nhiều tool call cùng xuất hiện trong một phản hồi đồng nghĩa chúng đã được người dùng chấp thuận.
-- **Có một công cụ thất bại:** áp dụng chính sách cho từng loại lỗi. Ứng dụng có thể trả lỗi có cấu trúc để mô hình giải thích hoặc dừng toàn bộ chuỗi nếu tiếp tục có thể gây sai lệch.
+- **Independent:** concurrent execution can be considered if the tools are safe to run in parallel, resource limits allow it, and the framework or orchestrator supports that mode.
+- **Dependent:** execute sequentially. For example, order details must be read before calculating an address-change fee.
+- **Write-capable:** evaluate risk and require appropriate confirmation. Never assume that multiple tool calls appearing in one response means they have been approved by the user.
+- **One tool fails:** apply policy per error category. The application may return a structured error for the model to explain or halt the entire chain if continuing could cause inconsistency.
 
-Khi thực thi đồng thời, ứng dụng vẫn phải ghép từng kết quả với đúng tool call, kiểm soát số tác vụ chạy cùng lúc và xử lý trường hợp một tác vụ thành công còn tác vụ khác thất bại. Không để thứ tự hoàn thành bất đồng bộ làm thay đổi ý nghĩa của lịch sử hội thoại.
+When executing concurrently, the application must still match each result to the exact tool call, cap concurrency, and handle cases where one task succeeds while another fails. Never let asynchronous completion order alter the meaning of conversation history.
 
-## Lỗi, thử lại và trạng thái cần dừng
+## Errors, retries, and stop states
 
-Không phải mọi lỗi công cụ đều nên khiến toàn bộ vòng lặp kết thúc. Cần phân loại lỗi trước khi quyết định:
+Not every tool error should terminate the entire loop. Categorize errors before deciding:
 
-| Loại tình huống | Hành động phù hợp | Có tiếp tục gọi mô hình? |
+| Scenario type | Appropriate action | Continue calling the model? |
 |---|---|---|
-| Đối số sai định dạng hoặc thiếu dữ liệu | Trả lỗi kiểm tra có cấu trúc hoặc yêu cầu người dùng bổ sung | Có thể, nếu có cách sửa hợp lệ và còn ngân sách |
-| Không có quyền | Từ chối thao tác, ghi nhận quyết định và không tiết lộ dữ liệu | Thường dừng thao tác bị từ chối; chỉ tiếp tục nếu có hướng an toàn khác |
-| Không tìm thấy tài nguyên | Trả kết quả không tìm thấy theo quy ước nghiệp vụ | Có thể để mô hình giải thích kết quả |
-| Xung đột trạng thái nghiệp vụ | Dừng thao tác và yêu cầu làm mới hoặc xác nhận lại | Chỉ tiếp tục khi trạng thái mới được kiểm tra |
-| Lỗi tạm thời từ dịch vụ phụ thuộc | Thử lại có giới hạn nếu thao tác an toàn và còn deadline | Có thể sau khi có kết quả thử lại |
-| Lỗi không xác định hoặc lỗi giao thức | Dừng an toàn, ghi log và trả thông báo phù hợp | Không nên tiếp tục một cách mù quáng |
+| Malformed arguments or missing data | Return a structured validation error or ask the user to supply missing details | Possibly, if a valid fix exists and budget remains |
+| Unauthorized | Deny the operation, record the decision, and do not disclose data | Usually stop the denied action; continue only if another safe path exists |
+| Resource not found | Return a not-found result according to business conventions | Possibly, so the model can explain the result |
+| Business state conflict | Stop the operation and require refreshing or reconfirming | Continue only after the updated state is verified |
+| Transient error from downstream service | Retry with limits if the operation is safe and deadline remains | Possibly, after obtaining the retry outcome |
+| Unknown error or protocol error | Stop safely, log, and return an appropriate message | Should not continue blindly |
 
-Thử lại cần có giới hạn, backoff và deadline chung. Với thao tác ghi dữ liệu, phải xem xét idempotency trước khi thử lại: timeout không chứng minh dịch vụ chưa thực hiện giao dịch. Nếu không có cơ chế chống trùng, một lần thử lại có thể tạo đơn hàng, thanh toán hoặc yêu cầu hỗ trợ hai lần.
+Retries must have strict limits, backoff, and an overall deadline. For write operations, check idempotency before retrying: a timeout does not prove the service failed to execute the transaction. Without duplicate protection, a retry could create an order, payment, or support ticket twice.
 
-Kết quả lỗi gửi cho mô hình nên ngắn gọn và có cấu trúc, chẳng hạn mã lỗi nghiệp vụ, thông điệp an toàn và gợi ý bước tiếp theo. Không gửi stack trace, thông tin xác thực, truy vấn nội bộ hoặc dữ liệu của người dùng khác vào ngữ cảnh mô hình.
+Error results sent to the model should be concise and structured—for instance, a business error code, safe message, and suggested next step. Never place stack traces, authentication credentials, internal queries, or another user's data into model context.
 
-## Xác nhận của người dùng và thao tác cần phê duyệt
+## User confirmation and approval-gated operations
 
-Một chuỗi tool call có thể chuyển từ thao tác đọc sang thao tác ghi. Ví dụ, mô hình tra cứu lịch trống rồi đề xuất đặt lịch. Việc người dùng hỏi “có lịch nào trống?” không tự động cho phép ứng dụng đặt một lịch cụ thể.
+A tool-call sequence can transition from read operations to write operations. For example, the model checks available slots and then proposes booking an appointment. A user asking “what slots are available?” does not automatically authorize the application to book a specific slot.
 
-Ứng dụng nên dừng vòng lặp tại điểm cần xác nhận, trình bày rõ hành động dự kiến cùng dữ liệu quan trọng, sau đó chờ người dùng xác nhận qua một tương tác đáng tin cậy. Khi nhận xác nhận, ứng dụng tạo một request tiếp tục có liên kết với phiên hoặc giao dịch ban đầu, kiểm tra lại quyền và trạng thái hiện tại rồi mới thực thi. Không dùng một câu trả lời do mô hình tự tạo trong cùng vòng lặp làm bằng chứng rằng người dùng đã xác nhận.
+The application should pause the loop at the confirmation point, clearly present the intended action along with key details, and wait for user confirmation through a trustworthy interaction. Upon confirmation, the application creates a continuation request linked to the original session or transaction, re-checks permissions and current state, and only then executes. Never use text generated by the model in the same loop as proof that the user confirmed.
 
-Nếu người dùng từ chối hoặc xác nhận hết hiệu lực, ứng dụng kết thúc nhánh hành động và phản hồi đúng trạng thái. Nếu thao tác đã được thực hiện trước khi hệ thống nhận ra cần xác nhận, đó là lỗi thiết kế luồng cần được xử lý ở tầng nghiệp vụ.
+If the user declines or the confirmation expires, the application ends that action branch and reports the proper status. If an operation already executed before the system realized confirmation was needed, that is a flow-design bug that must be handled at the business layer.
 
-## Quan sát và kiểm thử vòng lặp
+## Observing and testing the loop
 
-Để hiểu một yêu cầu đã dừng ở đâu, nên ghi nhận theo mã tương quan của request:
+To understand where a request stopped, record the following keyed by request correlation ID:
 
-- số model turn và số vòng tool calling;
-- tên công cụ, thời gian thực thi và kết quả thành công/thất bại;
-- số tool call trong từng phản hồi;
-- lý do kết thúc: câu trả lời cuối, giới hạn ngân sách, timeout, hủy, từ chối quyền hoặc lỗi;
-- số token/chi phí nếu provider cung cấp dữ liệu usage;
-- mã tương quan tới dịch vụ nghiệp vụ để tra cứu giao dịch liên quan.
+- number of model turns and tool-calling cycles;
+- tool name, execution duration, and success/failure outcome;
+- number of tool calls per response;
+- termination reason: final answer, budget limit, timeout, cancellation, authorization denial, or error;
+- token count/cost if the provider supplies usage metadata;
+- correlation ID to business services for tracing related transactions.
 
-Log cần tuân thủ chính sách dữ liệu: không ghi toàn bộ prompt, đối số nhạy cảm, token truy cập hoặc kết quả có dữ liệu cá nhân nếu không cần thiết. Có thể ghi dấu vân tay đã chuẩn hóa của đối số để phát hiện vòng lặp lặp lại mà không lưu nguyên văn dữ liệu nhạy cảm.
+Logs must follow data policies: do not log full prompts, sensitive arguments, access tokens, or results containing personal data unless necessary. You can log normalized argument fingerprints to detect repeated loops without storing sensitive payloads verbatim.
 
-Các ca kiểm thử quan trọng gồm:
+Key test cases include:
 
-1. Mô hình trả lời ngay và không gọi công cụ: vòng lặp kết thúc sau một model turn.
-2. Một tool call thành công: kết quả được gửi lại và mô hình tạo câu trả lời cuối.
-3. Nhiều tool call độc lập trong một phản hồi: mọi kết quả được ghép đúng với call tương ứng.
-4. Tool call thứ hai phụ thuộc kết quả thứ nhất: ứng dụng thực thi đúng thứ tự.
-5. Mô hình tiếp tục yêu cầu công cụ qua nhiều vòng: bộ đếm và ngân sách được áp dụng xuyên suốt.
-6. Mô hình lặp lại cùng một yêu cầu: cơ chế phát hiện không tiến triển dừng chuỗi theo chính sách.
-7. Công cụ timeout, lỗi hoặc từ chối quyền: không phát sinh lần thực thi ngoài dự kiến và thông điệp trả về không làm lộ dữ liệu.
-8. Người dùng hủy hoặc không xác nhận: không tiếp tục hành động cần phê duyệt.
-9. Request chạm giới hạn vòng, tool call hoặc deadline: ứng dụng trả trạng thái kết thúc có kiểm soát.
-10. Lịch sử được gửi lại cho model: assistant tool call và tool result vẫn đúng vai trò, thứ tự và mã liên kết.
+1. Model answers immediately without calling tools: loop ends after one model turn.
+2. Single successful tool call: result is returned and model generates the final answer.
+3. Multiple independent tool calls in one response: every result is paired with its matching call.
+4. Second tool call depends on the first result: application executes in proper order.
+5. Model keeps requesting tools across multiple cycles: counters and budgets are enforced throughout.
+6. Model repeats the exact same request: non-progress detection stops the chain according to policy.
+7. Tool times out, errors, or fails authorization: no unintended executions occur and returned messages leak no data.
+8. User cancels or withholds confirmation: approval-gated action does not proceed.
+9. Request hits iteration, tool-call, or deadline limits: application returns a controlled stop status.
+10. History sent back to model: assistant tool calls and tool results maintain correct roles, ordering, and link IDs.
 
-Nên kiểm thử cả logic điều phối bằng công cụ giả lập và tích hợp với provider/model thực tế. Kiểm thử giả lập giúp tái tạo chính xác các chuỗi nhiều vòng và lỗi hiếm; kiểm thử tích hợp xác nhận định dạng tool call, finish reason và hành vi của provider tương thích với phiên bản Spring AI đang triển khai.
+Test both orchestration logic with mock tools and integration with real providers/models. Mock tests accurately reproduce multi-cycle chains and rare failure cases; integration tests confirm tool call formats, finish reasons, and provider behavior match the deployed Spring AI version.
 
-## Ví dụ tổng hợp: tra cứu rồi cập nhật
+## Combined example: lookup then update
 
-Giả sử người dùng yêu cầu: “Kiểm tra trạng thái đơn DH-2048 và nếu đơn chưa giao thì hủy giúp tôi”. Một luồng có kiểm soát có thể diễn ra như sau:
+Suppose the user asks: “Check the status of order DH-2048 and if it has not shipped yet, cancel it for me.” A controlled flow could proceed as follows:
 
-1. Mô hình yêu cầu `lookupOrder`.
-2. Ứng dụng kiểm tra người dùng có quyền xem đơn, sau đó gọi dịch vụ tra cứu.
-3. Nếu kết quả cho thấy đơn đã giao, ứng dụng gửi kết quả về mô hình; mô hình giải thích rằng không thể hủy theo trạng thái hiện tại. Vòng lặp kết thúc.
-4. Nếu đơn chưa giao nhưng chính sách yêu cầu xác nhận, ứng dụng dừng tại bước phê duyệt và hỏi người dùng xác nhận hủy đơn.
-5. Sau khi người dùng xác nhận, ứng dụng kiểm tra lại trạng thái và quyền. Nếu vẫn đủ điều kiện, ứng dụng gọi `cancelOrder` với khóa chống thực thi trùng phù hợp.
-6. Kết quả hủy được gửi lại cho mô hình để tạo thông báo cuối. Nếu dịch vụ báo xung đột trạng thái, ứng dụng dừng nhánh hủy và thông báo rằng trạng thái đã thay đổi.
+1. The model requests `lookupOrder`.
+2. The application checks whether the user is allowed to view the order, then invokes the lookup service.
+3. If the result shows the order has already shipped, the application returns the result to the model; the model explains that it cannot be cancelled in its current state. The loop ends.
+4. If the order has not shipped yet but policy requires confirmation, the application pauses at the approval step and asks the user to confirm cancellation.
+5. After the user confirms, the application re-checks state and permissions. If still eligible, the application invokes `cancelOrder` with an appropriate duplicate-execution guard key.
+6. The cancellation result is sent back to the model to compose the final message. If the service reports a state conflict, the application halts the cancellation branch and reports that the state changed.
 
-Ví dụ cho thấy mô hình có thể điều phối ý định qua nhiều lượt, nhưng ứng dụng vẫn kiểm soát từng lần thực thi và điều kiện kết thúc. Một câu trả lời cuối chỉ nên khẳng định đơn đã hủy khi dịch vụ nghiệp vụ xác nhận giao dịch thành công.
+This example shows that the model can coordinate intent across multiple turns, yet the application retains control over each execution and termination condition. A final answer should only state that the order was cancelled once the business service confirms the transaction succeeded.
 
-## Kết luận
+## Conclusion
 
-Vòng lặp nhiều lượt là cơ chế giúp mô hình kết hợp nhiều công cụ và sử dụng kết quả của bước trước để quyết định bước tiếp theo. Để vòng lặp đáng tin cậy, ứng dụng phải giữ lịch sử tool call/result nhất quán, giới hạn thời gian và số lần thực thi, nhận diện trạng thái lặp, phân loại lỗi và dừng tại các điểm cần xác nhận. Spring AI cung cấp abstraction để kết nối model với `ToolCallback` và quản lý việc thực thi; chính sách tiếp tục hay dừng vẫn cần được thiết kế phù hợp với nghiệp vụ của ứng dụng.
+Multi-turn loops are the mechanism that lets a model combine multiple tools and use earlier results to decide next steps. To keep loops reliable, the application must maintain consistent tool call/result history, bound time and execution counts, detect repetitive states, categorize errors, and pause at confirmation points. Spring AI provides abstractions to connect models with `ToolCallback` and manage execution; continuation and stop policies must still be designed to fit the application's business domain.

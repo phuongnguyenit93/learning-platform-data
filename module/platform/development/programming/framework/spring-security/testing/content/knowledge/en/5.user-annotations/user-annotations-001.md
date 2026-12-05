@@ -1,24 +1,24 @@
-# `@WithMockUser` ở phương thức và ở lớp kiểm thử
+# `@WithMockUser` on Methods and Test Classes
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Khi kiểm thử Spring Security, nhiều tình huống cần trả lời một câu hỏi cụ thể: **người dùng đã đăng nhập với một tập quyền nhất định có được phép gọi chức năng này không?** Việc thực hiện luồng đăng nhập thật cho mọi ca kiểm thử sẽ khiến bài test dài, khó cô lập và phụ thuộc vào cơ sở dữ liệu hoặc nhà cung cấp danh tính. `@WithMockUser`, thuộc thư viện `spring-security-test`, tạo một người dùng đã xác thực trong ngữ cảnh bảo mật của bài test, giúp tập trung kiểm chứng **phân quyền**.
+When testing Spring Security, many scenarios need to answer a specific question: **is an authenticated user with a given set of permissions allowed to invoke this feature?** Running a real login flow for every test case makes tests verbose, hard to isolate, and dependent on a database or identity provider. `@WithMockUser`, part of the `spring-security-test` library, creates an authenticated user in the test's security context, allowing you to focus on verifying **authorization**.
 
-Trong module **SPRING_SECURITY_TESTING**, kỹ thuật này là nền tảng để kiểm chứng HTTP trên ứng dụng Servlet với `MockMvc` và trên ứng dụng Reactive với `WebTestClient`. Bài học tập trung vào hai vị trí đặt annotation: **trên từng phương thức kiểm thử** và **trên lớp kiểm thử**; đồng thời giải thích cách cấu hình được kế thừa, ghi đè và sử dụng trong các ca được phép/bị từ chối.
+In the **SPRING_SECURITY_TESTING** module, this technique is foundational for verifying HTTP endpoints in Servlet applications with `MockMvc` and in Reactive applications with `WebTestClient`. This lesson focuses on two annotation placement positions: **on individual test methods** and **on test classes**; it also explains how configuration is inherited, overridden, and used in allowed/denied test cases.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tạo danh tính giả lập bằng `@WithMockUser` mà không cần gửi thông tin đăng nhập.
-- Chọn phạm vi áp dụng cho một phương thức hoặc toàn bộ lớp kiểm thử.
-- Phân biệt `roles` và `authorities` để kiểm tra đúng quy tắc `hasRole`/`hasAuthority`.
-- Viết các ca `200`/`204`, `401` và `403` có ý nghĩa, đồng thời tránh nhầm lỗi CSRF với lỗi phân quyền.
-- Biết lúc nào cần chuyển sang kiểm thử JWT, OAuth2/OIDC hoặc quá trình xác thực thực tế.
+- Create a mock identity with `@WithMockUser` without sending login credentials.
+- Choose whether to scope it to a single method or an entire test class.
+- Distinguish between `roles` and `authorities` to accurately test `hasRole`/`hasAuthority` rules.
+- Write meaningful `200`/`204`, `401`, and `403` test cases while avoiding confusing CSRF failures with authorization failures.
+- Know when to switch to testing JWT, OAuth2/OIDC, or the actual authentication process.
 
-## 2. `@WithMockUser` thực sự làm gì?
+## 2. What Does `@WithMockUser` Actually Do?
 
-`@WithMockUser` được xử lý bởi hạ tầng Spring Test và `WithSecurityContextTestExecutionListener`. Trước khi thực thi bài test, listener tạo một `SecurityContext` chứa `Authentication` đã được đánh dấu xác thực. Với annotation này, đối tượng xác thực thông thường là `UsernamePasswordAuthenticationToken`; principal là một `org.springframework.security.core.userdetails.User` được tạo cho bài test.
+`@WithMockUser` is processed by the Spring Test infrastructure and `WithSecurityContextTestExecutionListener`. Before the test executes, the listener creates a `SecurityContext` containing an `Authentication` marked as authenticated. With this annotation, the authentication object is typically a `UsernamePasswordAuthenticationToken`; the principal is an `org.springframework.security.core.userdetails.User` created for the test.
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -35,39 +35,39 @@ void contextContainsReader() {
 }
 ```
 
-Các kiểu và phương thức liên quan trong ví dụ là `Authentication`, `GrantedAuthority`, `SecurityContextHolder` của Spring Security và `assertThat` của AssertJ. Để annotation có hiệu lực, bài test phải chạy với hạ tầng Spring Test, chẳng hạn `@SpringBootTest`, `@WebMvcTest`, `@WebFluxTest` hoặc `@ExtendWith(SpringExtension.class)` với cấu hình thích hợp.
+The relevant types and methods in the example are Spring Security's `Authentication`, `GrantedAuthority`, `SecurityContextHolder`, and AssertJ's `assertThat`. For the annotation to take effect, the test must run with the Spring Test infrastructure, such as `@SpringBootTest`, `@WebMvcTest`, `@WebFluxTest`, or `@ExtendWith(SpringExtension.class)` with appropriate configuration.
 
-Điều cần phân biệt: **đây là người dùng được dựng sẵn để kiểm thử**. Annotation không gọi `UserDetailsService`, không kiểm tra mật khẩu, không trao đổi token với nhà cung cấp OAuth2 và không chứng minh cơ chế đăng nhập hoạt động. Nó phù hợp khi đối tượng cần kiểm chứng là hành vi của ứng dụng *sau khi* đã có danh tính và quyền truy cập.
+An important distinction: **this is a pre-built user for testing**. The annotation does not call `UserDetailsService`, does not verify a password, does not exchange tokens with an OAuth2 provider, and does not prove that the login mechanism works. It is appropriate when what needs to be verified is the application's behavior *after* an identity and access permissions are already present.
 
-### Các thuộc tính cần nhớ
+### Attributes to Remember
 
-| Cách khai báo | Ý nghĩa | Kết quả điển hình |
+| Declaration | Meaning | Typical Result |
 | --- | --- | --- |
-| `@WithMockUser` | Dùng các giá trị mặc định | Tên `user`, mật khẩu giả `password`, quyền `ROLE_USER` |
-| `@WithMockUser("mai")` | Đặt tên người dùng qua `value` | `authentication.getName()` là `mai` |
-| `@WithMockUser(username = "mai")` | Đặt tên bằng thuộc tính tường minh | Tương đương dùng `value = "mai"` |
-| `@WithMockUser(roles = "ADMIN")` | Khai báo vai trò, tự thêm tiền tố `ROLE_` | Authority `ROLE_ADMIN` |
-| `@WithMockUser(roles = {"READER", "EDITOR"})` | Khai báo nhiều vai trò | `ROLE_READER`, `ROLE_EDITOR` |
-| `@WithMockUser(authorities = "document:read")` | Khai báo trực tiếp authority | Chính xác `document:read` |
-| `@WithMockUser(password = "test-password")` | Đặt mật khẩu cho principal giả | Không thực hiện xác thực mật khẩu |
+| `@WithMockUser` | Uses default values | Username `user`, mock password `password`, authority `ROLE_USER` |
+| `@WithMockUser("mai")` | Sets username via `value` | `authentication.getName()` is `mai` |
+| `@WithMockUser(username = "mai")` | Sets username using explicit attribute | Equivalent to `value = "mai"` |
+| `@WithMockUser(roles = "ADMIN")` | Declares role, automatically adds `ROLE_` prefix | Authority `ROLE_ADMIN` |
+| `@WithMockUser(roles = {"READER", "EDITOR"})` | Declares multiple roles | `ROLE_READER`, `ROLE_EDITOR` |
+| `@WithMockUser(authorities = "document:read")` | Declares authority directly | Exact authority `document:read` |
+| `@WithMockUser(password = "test-password")` | Sets password on the mock principal | No password authentication is performed |
 
-Hai quy tắc dễ nhầm:
+Two easy-to-confuse rules:
 
-1. Với `roles`, hãy viết `"ADMIN"`, **không** viết `"ROLE_ADMIN"`; Spring Security sẽ thêm `ROLE_` và từ chối tên role vốn đã có tiền tố đó.
-2. Khi khai báo `authorities`, Spring sử dụng danh sách authority tường minh thay vì chuyển `roles` thành authority. Ví dụ `authorities = "ADMIN"` **không** thỏa mãn `hasRole("ADMIN")` vì quy tắc này thường tìm `ROLE_ADMIN`.
+1. With `roles`, write `"ADMIN"`, **not** `"ROLE_ADMIN"`; Spring Security adds `ROLE_` and rejects role names that already carry that prefix.
+2. When `authorities` is specified, Spring uses the explicit authority list instead of converting `roles` into authorities. For example, `authorities = "ADMIN"` **does not** satisfy `hasRole("ADMIN")` because that rule typically looks for `ROLE_ADMIN`.
 
 ```java
 @WithMockUser(roles = "ADMIN")
-// Phù hợp với: .hasRole("ADMIN") hoặc @PreAuthorize("hasRole('ADMIN')")
+// Matches: .hasRole("ADMIN") or @PreAuthorize("hasRole('ADMIN')")
 
 @WithMockUser(authorities = "document:publish")
-// Phù hợp với: .hasAuthority("document:publish")
-// hoặc @PreAuthorize("hasAuthority('document:publish')")
+// Matches: .hasAuthority("document:publish")
+// or @PreAuthorize("hasAuthority('document:publish')")
 ```
 
-## 3. Đặt annotation trên phương thức kiểm thử
+## 3. Placing the Annotation on Test Methods
 
-Khi mỗi ca kiểm thử cần một danh tính khác nhau, đặt `@WithMockUser` ngay trên `@Test` giúp người đọc biết rõ **ai đang gọi** và **được cấp quyền gì**. Các thông tin này chỉ áp dụng cho ca kiểm thử tương ứng; Spring Test dọn `SecurityContext` khi kết thúc để tránh rò rỉ sang ca khác.
+When each test case needs a different identity, placing `@WithMockUser` directly on `@Test` makes it clear to readers **who is calling** and **what permissions are granted**. This information applies only to that corresponding test case; Spring Test clears the `SecurityContext` when it finishes to prevent leaking into other tests.
 
 ```java
 @Test
@@ -85,11 +85,11 @@ void adminCanPublishDocument() throws Exception {
 }
 ```
 
-Đoạn trên giả định ứng dụng có hai endpoint và cấu hình `SecurityFilterChain` tương ứng: `GET /documents/{id}` cho `READER`, `POST /documents/{id}/publish` cho `ADMIN`. Để thấy đầy đủ cấu hình và kết quả của các ca bị từ chối, hãy xem ví dụ chạy xuyên suốt ở phần 5.
+The snippet above assumes the application has two endpoints and a matching `SecurityFilterChain` configuration: `GET /documents/{id}` for `READER`, and `POST /documents/{id}/publish` for `ADMIN`. To see the full configuration and the results of denied test cases, refer to the end-to-end example in Section 5.
 
-## 4. Đặt annotation trên lớp kiểm thử
+## 4. Placing the Annotation on Test Classes
 
-Nếu phần lớn phương thức cùng cần một người dùng mặc định, có thể đặt `@WithMockUser` ngay trên lớp. Mỗi phương thức sẽ nhận ngữ cảnh bảo mật tương ứng **khi thực thi**; các bài test không chia sẻ cùng một phiên đăng nhập thật.
+If most methods share a default user, you can place `@WithMockUser` directly on the class. Each method receives the corresponding security context **when executed**; the tests do not share a single real login session.
 
 ```java
 @WithMockUser(username = "linh", roles = "READER")
@@ -97,43 +97,43 @@ class DocumentAccessTest {
 
     @Test
     void readerCanView() {
-        // Dùng người dùng linh với authority ROLE_READER.
+        // Uses user linh with authority ROLE_READER.
     }
 
     @Test
     @WithMockUser(username = "quynh", roles = "ADMIN")
     void adminCanPublish() {
-        // Annotation ở phương thức ghi đè annotation ở lớp.
+        // Method-level annotation overrides the class-level annotation.
     }
 
     @Test
     @WithAnonymousUser
     void guestCannotView() {
-        // Ghi đè bằng ngữ cảnh người dùng ẩn danh.
+        // Overrides with an anonymous user context.
     }
 }
 ```
 
-Quy tắc chọn danh tính là:
+The identity selection rules are:
 
-| Trên lớp | Trên phương thức | Danh tính dùng cho phương thức |
+| On Class | On Method | Identity Used for Method |
 | --- | --- | --- |
-| `@WithMockUser(roles = "READER")` | Không có annotation riêng | Người dùng `READER` của lớp |
-| `@WithMockUser(roles = "READER")` | `@WithMockUser(roles = "ADMIN")` | Người dùng `ADMIN` của phương thức |
-| `@WithMockUser(roles = "READER")` | `@WithAnonymousUser` | Người dùng ẩn danh |
-| Không có annotation trên lớp | `@WithMockUser(roles = "ADMIN")` | Người dùng `ADMIN` của phương thức |
+| `@WithMockUser(roles = "READER")` | No method-level annotation | Class-level `READER` user |
+| `@WithMockUser(roles = "READER")` | `@WithMockUser(roles = "ADMIN")` | Method-level `ADMIN` user |
+| `@WithMockUser(roles = "READER")` | `@WithAnonymousUser` | Anonymous user |
+| No class-level annotation | `@WithMockUser(roles = "ADMIN")` | Method-level `ADMIN` user |
 
-Điểm quan trọng là **annotation ở phương thức thay thế cấu hình của lớp**, không cộng dồn roles. Ví dụ, phương thức khai báo `roles = "ADMIN"` chỉ nhận `ROLE_ADMIN` từ annotation đó, không tự nhận thêm `ROLE_READER` từ lớp. Nếu muốn cả hai, khai báo rõ `roles = {"READER", "ADMIN"}`.
+The key point is that **a method-level annotation replaces the class configuration**, rather than accumulating roles. For example, a method declaring `roles = "ADMIN"` receives only `ROLE_ADMIN` from that annotation, and does not inherit `ROLE_READER` from the class. If you want both, declare `roles = {"READER", "ADMIN"}` explicitly.
 
-Với một lớp có mặc định `@WithMockUser`, chỉ bỏ annotation khỏi phương thức **không thể** tạo ca kiểm thử chưa đăng nhập. Hãy dùng `@WithAnonymousUser` cho ca âm tính hoặc tách ca không có đăng nhập sang lớp không đặt `@WithMockUser`.
+In a class with a default `@WithMockUser`, simply omitting the annotation from a method **cannot** create an unauthenticated test case. Use `@WithAnonymousUser` for negative cases, or separate unauthenticated tests into a class without `@WithMockUser`.
 
-## 5. Ví dụ hoàn chỉnh: kiểm chứng phân quyền HTTP bằng `MockMvc`
+## 5. Complete Example: Verifying HTTP Authorization with `MockMvc`
 
-Giả sử yêu cầu nghiệp vụ là: người mang role `READER` được đọc tài liệu; chỉ `ADMIN` được xuất bản tài liệu; khách chưa xác thực không được đọc. Ta cần kiểm chứng cả **HTTP status thực tế** và các lớp bảo vệ liên quan, thay vì chỉ kiểm tra một lời gọi service.
+Suppose the business requirement is: users with the `READER` role can read documents; only `ADMIN` can publish documents; unauthenticated guests cannot read. We need to verify both the **actual HTTP status** and the related protection layers, rather than only checking a service call.
 
-### 5.1. Các phụ thuộc kiểm thử
+### 5.1. Test Dependencies
 
-Một dự án Spring Boot dùng Spring MVC, Spring Security, JUnit 5 và `MockMvc` cần thư viện kiểm thử Spring Security. Ví dụ với Gradle (để Spring Boot quản lý phiên bản):
+A Spring Boot project using Spring MVC, Spring Security, JUnit 5, and `MockMvc` requires the Spring Security testing library. Example with Gradle (letting Spring Boot manage versions):
 
 ```kotlin
 dependencies {
@@ -145,11 +145,11 @@ dependencies {
 }
 ```
 
-Với Maven, thêm `org.springframework.security:spring-security-test` có `scope` là `test` vào dự án đã có các starter tương ứng. Tên starter web có thể khác theo thế hệ Spring Boot, nhưng tọa độ thư viện `spring-security-test` vẫn là phần cốt lõi của ví dụ.
+With Maven, add `org.springframework.security:spring-security-test` with `scope` set to `test` to a project that already includes the corresponding starters. The web starter artifact name may vary across Spring Boot generations, but the `spring-security-test` coordinates remain the core part of the example.
 
-### 5.2. Endpoint và quy tắc bảo mật
+### 5.2. Endpoints and Security Rules
 
-Các đoạn dưới đây giả định lớp controller, lớp cấu hình bảo mật và lớp test cùng thuộc một package trong dự án Spring Boot. Có thể tách thành các file Java cùng tên lớp; các `import` tiêu chuẩn được liệt kê ở mỗi khối.
+The snippets below assume the controller class, security configuration class, and test class belong to the same package in a Spring Boot project. They can be split into Java files named after each class; standard `import` statements are listed in each block.
 
 ```java
 // DocumentController.java
@@ -198,15 +198,15 @@ class DocumentSecurityConfig {
                 .anyRequest().denyAll()
         );
         http.httpBasic(Customizer.withDefaults());
-        // Không tắt CSRF: POST phải có token CSRF hợp lệ.
+        // Do not disable CSRF: POST must include a valid CSRF token.
         return http.build();
     }
 }
 ```
 
-Ở đây phương thức `GET` cho phép cả `READER` lẫn `ADMIN`; phương thức `POST` chỉ cho `ADMIN`. `httpBasic()` cho phép trả `401 Unauthorized` khi khách chưa đăng nhập yêu cầu tài nguyên bảo vệ. Nếu ứng dụng dùng cơ chế đăng nhập khác, ví dụ form login, phản hồi cho khách chưa xác thực có thể là chuyển hướng thay vì `401`.
+Here the `GET` method allows both `READER` and `ADMIN`; the `POST` method allows only `ADMIN`. `httpBasic()` enables returning `401 Unauthorized` when an unauthenticated client requests a protected resource. If the application uses another authentication mechanism, such as form login, the response for an unauthenticated client might be a redirect instead of `401`.
 
-### 5.3. Kiểm thử quyền ở lớp và ghi đè ở phương thức
+### 5.3. Class-Level Authorization Testing and Method-Level Overrides
 
 ```java
 // DocumentControllerSecurityTest.java
@@ -263,22 +263,22 @@ class DocumentControllerSecurityTest {
 }
 ```
 
-`@WebMvcTest` tạo ngữ cảnh kiểm thử MVC, `@Import(DocumentSecurityConfig.class)` nạp chính sách HTTP đang được kiểm chứng và `MockMvc` thực thi request qua hệ thống filter được tích hợp Spring Security. Việc dùng `@WithMockUser` ở lớp áp dụng cho hai ca đầu; annotation ở hai phương thức sau ghi đè để mô phỏng quản trị viên và khách ẩn danh.
+`@WebMvcTest` creates the MVC test slice context, `@Import(DocumentSecurityConfig.class)` loads the HTTP policy under test, and `MockMvc` executes requests through the Spring Security-integrated filter chain. Placing `@WithMockUser` on the class applies to the first two tests; the annotations on the latter two methods override it to simulate an administrator and an anonymous guest.
 
-| Ca kiểm thử | Danh tính hiệu lực | Hành động | Kết quả cần thấy |
+| Test Case | Effective Identity | Action | Expected Result |
 | --- | --- | --- | --- |
-| `readerCanGetDocument` | `reader01`, `ROLE_READER` | `GET /documents/42` | `200 OK` và nội dung tài liệu |
-| `readerCannotPublish` | `reader01`, `ROLE_READER` | `POST /documents/42/publish` với CSRF | `403 Forbidden` |
-| `adminCanPublish` | `admin01`, `ROLE_ADMIN` | `POST /documents/42/publish` với CSRF | `204 No Content` |
-| `anonymousCannotGetDocument` | Ẩn danh | `GET /documents/42` | `401 Unauthorized` trong cấu hình HTTP Basic này |
+| `readerCanGetDocument` | `reader01`, `ROLE_READER` | `GET /documents/42` | `200 OK` and document content |
+| `readerCannotPublish` | `reader01`, `ROLE_READER` | `POST /documents/42/publish` with CSRF | `403 Forbidden` |
+| `adminCanPublish` | `admin01`, `ROLE_ADMIN` | `POST /documents/42/publish` with CSRF | `204 No Content` |
+| `anonymousCannotGetDocument` | Anonymous | `GET /documents/42` | `401 Unauthorized` in this HTTP Basic configuration |
 
-**Vì sao phải gọi `.with(csrf())` ở hai ca POST?** Khi CSRF đang bật, request POST thiếu token có thể bị từ chối `403` **trước khi** việc kiểm tra role thể hiện đúng hành vi mong muốn. Trong ca `readerCannotPublish`, việc cung cấp CSRF hợp lệ giúp kết quả `403` có ý nghĩa phân quyền. Trong ca `adminCanPublish`, CSRF hợp lệ là một phần điều kiện để request được phép thực hiện. `@WithMockUser` **không tự tạo CSRF token**.
+**Why must `.with(csrf())` be called in the two POST cases?** When CSRF is enabled, a POST request missing a token can be rejected with `403` **before** role checking shows the intended behavior. In `readerCannotPublish`, providing a valid CSRF token makes the `403` result meaningful for authorization. In `adminCanPublish`, valid CSRF is part of the requirement for the request to succeed. `@WithMockUser` **does not automatically generate a CSRF token**.
 
-Nếu cấu hình test bỏ các security filter (ví dụ tắt filter của `MockMvc`) hoặc dùng một `SecurityFilterChain` khác production, các kết quả có thể đánh lừa. Hãy bảo đảm chính sách cần kiểm thử thực sự được nạp và xử lý trong request.
+If a test configuration bypasses security filters (for example, disabling filters in `MockMvc`) or uses a `SecurityFilterChain` different from production, the results can be misleading. Make sure the policy you intend to test is actually loaded and processed during the request.
 
-## 6. Thứ tự thiết lập `SecurityContext` và vòng đời kiểm thử
+## 6. `SecurityContext` Setup Order and Test Lifecycle
 
-Mặc định, `@WithMockUser` thiết lập `SecurityContext` ở thời điểm `TEST_METHOD`, tức là trước bước chạy phương thức test của Spring Test. Với JUnit 5 và `SpringExtension`, điều này thường cho phép đọc context trong `@BeforeEach`. Trong trường hợp muốn lùi thời điểm thiết lập đến ngay trước khi thân `@Test` bắt đầu, dùng `setupBefore = TestExecutionEvent.TEST_EXECUTION`:
+By default, `@WithMockUser` sets up the `SecurityContext` at `TEST_METHOD`, meaning before Spring Test runs the test method. With JUnit 5 and `SpringExtension`, this typically allows reading the context in `@BeforeEach`. If you want to defer setup until right before the `@Test` body begins, use `setupBefore = TestExecutionEvent.TEST_EXECUTION`:
 
 ```java
 import org.springframework.security.test.context.support.TestExecutionEvent;
@@ -290,15 +290,15 @@ import org.springframework.security.test.context.support.TestExecutionEvent;
         setupBefore = TestExecutionEvent.TEST_EXECUTION
 )
 void testWithContextSetJustBeforeExecution() {
-    // SecurityContext được thiết lập sau giai đoạn @BeforeEach.
+    // SecurityContext is set up after the @BeforeEach phase.
 }
 ```
 
-Chọn mặc định trong phần lớn tình huống. Chỉ đổi `setupBefore` khi logic thiết lập fixture có nhu cầu cụ thể về thời điểm người dùng xuất hiện. Nếu code được kiểm thử chuyển sang thread khác, `SecurityContext` dựa trên `ThreadLocal` không tự bảo đảm được truyền sang thread đó; cần cấu hình chiến lược truyền context phù hợp thay vì cho rằng annotation áp dụng toàn bộ thread bất đồng bộ.
+Stick with the default in most situations. Only change `setupBefore` when fixture setup logic has a specific requirement regarding when the user appears. If the code under test switches to another thread, the `ThreadLocal`-based `SecurityContext` is not guaranteed to propagate automatically to that thread; configure an appropriate context propagation strategy instead of assuming the annotation applies across all asynchronous threads.
 
-## 7. Liên hệ với `WebTestClient` trong ứng dụng Reactive
+## 7. Relation to `WebTestClient` in Reactive Applications
 
-Với Spring WebFlux, `@WithMockUser` vẫn có thể đặt trên phương thức hoặc lớp. Hạ tầng `spring-security-test` phối hợp với `ReactorContextTestExecutionListener` để đưa danh tính kiểm thử vào Reactor Context, nơi Spring Security Reactive lấy thông tin xác thực. Khi kiểm thử HTTP bằng `WebTestClient`, cần cấu hình client và security chain Reactive để request thực sự đi qua cơ chế bảo vệ.
+With Spring WebFlux, `@WithMockUser` can still be placed on methods or classes. The `spring-security-test` infrastructure works with `ReactorContextTestExecutionListener` to place the test identity into the Reactor Context, where Spring Security Reactive retrieves authentication information. When testing HTTP with `WebTestClient`, configure the client and the Reactive security chain so requests actually pass through the protection mechanism.
 
 ```java
 @WebFluxTest(ReactiveDocumentController.class)
@@ -318,47 +318,47 @@ class ReactiveDocumentSecurityTest {
 }
 ```
 
-Đây là **phác thảo cấu trúc test**: `ReactiveDocumentController` và `ReactiveDocumentSecurityConfig` là các lớp WebFlux của ứng dụng, cần được định nghĩa với `SecurityWebFilterChain` phù hợp. Khi cần dùng nhiều danh tính trong **cùng một phương thức**, có thể thay thế hoặc bổ sung bằng bộ cấu hình request của `WebTestClient`, chẳng hạn `mutateWith(mockUser("admin01").roles("ADMIN"))` trong môi trường đã tích hợp `springSecurity()`.
+This is a **test structure sketch**: `ReactiveDocumentController` and `ReactiveDocumentSecurityConfig` are the application's WebFlux classes, which must be defined with an appropriate `SecurityWebFilterChain`. When you need multiple identities within **the same test method**, you can replace or supplement it with a `WebTestClient` request mutator, such as `mutateWith(mockUser("admin01").roles("ADMIN"))` in an environment configured with `springSecurity()`.
 
-Điểm khác nhau nằm ở cách Spring Security mang context qua luồng thực thi (Servlet `SecurityContextHolder` so với Reactor Context). Quy tắc đặt `@WithMockUser` trên lớp, ghi đè ở phương thức, phân biệt `roles`/`authorities` và giới hạn mô phỏng danh tính vẫn giữ nguyên.
+The difference lies in how Spring Security carries the context across execution flows (Servlet `SecurityContextHolder` vs. Reactor Context). The rules for placing `@WithMockUser` on classes, overriding on methods, distinguishing `roles`/`authorities`, and the limits of mocking identities remain the same.
 
-## 8. Khi nào cần công cụ khác?
+## 8. When Do You Need Another Tool?
 
-| Mục đích kiểm thử | Công cụ gợi ý | Lý do |
+| Testing Goal | Recommended Tool | Reason |
 | --- | --- | --- |
-| Một người dùng giả cho hầu hết test trong lớp | `@WithMockUser` trên lớp | Giảm lặp và cho phép ghi đè từng phương thức |
-| Mỗi test là một danh tính khác nhau | `@WithMockUser` trên phương thức | Ý đồ phân quyền rõ ngay tại chỗ |
-| Kiểm tra truy cập khi chưa xác thực trong lớp đã có mặc định | `@WithAnonymousUser` trên phương thức | Ghi đè danh tính của lớp |
-| Tạo người dùng qua `UserDetailsService` thật của ngữ cảnh test | `@WithUserDetails` | Dùng chi tiết người dùng được tải từ dịch vụ |
-| Quyền hoặc principal có kiểu riêng | `@WithSecurityContext` | Tự xây dựng security context theo mô hình ứng dụng |
-| Mỗi request `MockMvc` cần người dùng riêng | `.with(user("name").roles("ADMIN"))` | Cấu hình theo từng request |
-| Kiểm chứng endpoint JWT/OAuth2/OIDC với token hoặc principal giả lập | `.with(jwt())`, `.with(oauth2Login())`, `.with(oidcLogin())` cùng các cấu hình phù hợp | Mô phỏng kiểu xác thực mà ứng dụng sử dụng |
-| Kiểm tra việc đăng nhập, xác minh mật khẩu, chữ ký JWT, issuer/audience hoặc handshake OIDC | Test tích hợp chuyên biệt với bộ xác thực tương ứng | `@WithMockUser` không chạy các bước xác thực đó |
+| One mock user for most tests in a class | `@WithMockUser` on class | Reduces duplication and allows per-method overrides |
+| Each test has a different identity | `@WithMockUser` on method | Authorization intent is clear right at the test |
+| Testing unauthenticated access in a class with a default user | `@WithAnonymousUser` on method | Overrides the class-level identity |
+| Creating a user via the test context's real `UserDetailsService` | `@WithUserDetails` | Uses user details loaded from the service |
+| Custom principal type or permissions | `@WithSecurityContext` | Builds a custom security context matching the application's model |
+| Each `MockMvc` request needs its own user | `.with(user("name").roles("ADMIN"))` | Configured per request |
+| Verifying JWT/OAuth2/OIDC endpoints with mock tokens or principals | `.with(jwt())`, `.with(oauth2Login())`, `.with(oidcLogin())` with appropriate setup | Simulates the authentication style the application uses |
+| Testing login, password verification, JWT signatures, issuer/audience, or OIDC handshake | Dedicated integration tests with the corresponding authenticator | `@WithMockUser` does not execute those authentication steps |
 
-**Không dùng `@WithMockUser` làm bằng chứng rằng JWT hoặc đăng nhập thật hợp lệ.** Một endpoint được phép truy cập với principal mô phỏng chỉ chứng minh kết quả phân quyền trong bối cảnh đó; nó không chứng minh việc parse token, xác minh chữ ký, chuyển claim thành authority hay xử lý lỗi token của hệ thống.
+**Do not use `@WithMockUser` as proof that JWT or real login is valid.** An endpoint allowing access with a mocked principal only proves the authorization outcome in that context; it does not prove token parsing, signature verification, claim-to-authority mapping, or the system's token error handling.
 
-## 9. Lỗi thường gặp và cách tự kiểm tra
+## 9. Common Mistakes and Self-Check
 
-1. **Đặt `roles = "ROLE_ADMIN"`**: bỏ tiền tố và dùng `roles = "ADMIN"`; hoặc khai báo chính xác `authorities = "ROLE_ADMIN"` nếu cần authority tường minh.
-2. **Dùng `authorities = "ADMIN"` rồi kỳ vọng `hasRole("ADMIN")` thành công**: `hasRole` mặc định tìm `ROLE_ADMIN`, trong khi `authorities` không tự thêm tiền tố.
-3. **Cho rằng annotation ở lớp và phương thức cộng quyền**: phương thức ghi đè lớp; liệt kê đủ các role cần thiết trong phương thức.
-4. **Ca kiểm thử khách ẩn danh vẫn đăng nhập**: khi lớp có `@WithMockUser`, hãy ghi đè phương thức bằng `@WithAnonymousUser`.
-5. **POST của quản trị viên trả `403`**: kiểm tra CSRF trước, sau đó mới xét role và cấu hình matcher; request cần `.with(csrf())` nếu CSRF được bật.
-6. **Test trả `200` dù cấu hình bảo mật sai**: kiểm tra `SecurityFilterChain`/`SecurityWebFilterChain` đã được nạp và security filter thực sự chạy trong `MockMvc`/`WebTestClient`.
-7. **Dùng `@WithMockUser` nhưng muốn lấy principal OAuth2 hoặc JWT**: annotation tạo principal dạng `User` thông thường, nên code yêu cầu `Jwt` hay `OidcUser` có thể không phù hợp. Chọn mock JWT/OAuth2/OIDC hoặc custom security context tương ứng.
-8. **Annotation không có tác dụng với test thuần JUnit**: bổ sung tích hợp Spring Test và listener cần thiết, thông thường thông qua slice test hoặc `SpringExtension`.
+1. **Setting `roles = "ROLE_ADMIN"`**: omit the prefix and use `roles = "ADMIN"`; or declare `authorities = "ROLE_ADMIN"` if you need an explicit authority.
+2. **Using `authorities = "ADMIN"` and expecting `hasRole("ADMIN")` to succeed**: `hasRole` looks for `ROLE_ADMIN` by default, whereas `authorities` does not add a prefix automatically.
+3. **Assuming class and method annotations combine permissions**: method annotations override the class; list all required roles in the method annotation.
+4. **Anonymous guest test case still appears authenticated**: when the class has `@WithMockUser`, override the method with `@WithAnonymousUser`.
+5. **Admin POST returns `403`**: check CSRF first, then roles and matcher configuration; requests need `.with(csrf())` if CSRF is enabled.
+6. **Test returns `200` despite broken security configuration**: verify that `SecurityFilterChain`/`SecurityWebFilterChain` is loaded and that security filters actually run in `MockMvc`/`WebTestClient`.
+7. **Using `@WithMockUser` when expecting an OAuth2 or JWT principal**: the annotation creates a standard `User` principal, so code requiring `Jwt` or `OidcUser` may fail or mismatch. Choose mock JWT/OAuth2/OIDC or a custom security context instead.
+8. **Annotation has no effect in a plain JUnit test**: add Spring Test integration and the required listener, typically via a test slice or `SpringExtension`.
 
-## 10. Bài tập vận dụng
+## 10. Practice Exercise
 
-Cho API với chính sách: `GET /reports/{id}` cho `ANALYST` hoặc `ADMIN`; `DELETE /reports/{id}` chỉ cho `ADMIN`; yêu cầu CSRF khi dùng HTTP DELETE. Hãy tạo một lớp kiểm thử có `@WithMockUser(username = "analyst01", roles = "ANALYST")` và viết bốn ca:
+Given an API with the policy: `GET /reports/{id}` for `ANALYST` or `ADMIN`; `DELETE /reports/{id}` only for `ADMIN`; CSRF required when using HTTP DELETE. Create a test class with `@WithMockUser(username = "analyst01", roles = "ANALYST")` and write four test cases:
 
-1. Analyst đọc báo cáo: kỳ vọng `200`.
-2. Analyst xóa báo cáo với token CSRF hợp lệ: kỳ vọng `403` vì thiếu role.
-3. Ghi đè ở phương thức thành `@WithMockUser(roles = "ADMIN")` để xóa với CSRF: kỳ vọng phản hồi thành công theo hợp đồng API.
-4. Ghi đè bằng `@WithAnonymousUser` và gọi `GET`: kiểm tra phản hồi chưa xác thực theo cơ chế đăng nhập của ứng dụng.
+1. Analyst reads a report: expect `200`.
+2. Analyst deletes a report with a valid CSRF token: expect `403` due to missing role.
+3. Override at the method level with `@WithMockUser(roles = "ADMIN")` to delete with CSRF: expect a success response according to the API contract.
+4. Override with `@WithAnonymousUser` and call `GET`: verify the unauthenticated response according to the application's login mechanism.
 
-Sau đó thay role `ANALYST` bằng `authorities = "ANALYST"` trong một ca và giải thích vì sao `hasRole("ANALYST")` không còn khớp. Đây là phép thử trực tiếp để xác nhận bạn đã phân biệt **tên vai trò**, **authority thực tế**, **phạm vi annotation** và **tầng HTTP**.
+Then replace the `ANALYST` role with `authorities = "ANALYST"` in one test case and explain why `hasRole("ANALYST")` no longer matches. This is a direct check to confirm you distinguish **role name**, **actual authority**, **annotation scope**, and the **HTTP layer**.
 
-### Ghi nhớ
+### Takeaway
 
-`@WithMockUser` tạo danh tính *đã xác thực* phục vụ kiểm tra phân quyền; đặt ở lớp để dùng chung, ở phương thức để chỉ định hoặc ghi đè. `roles` sinh authority có tiền tố `ROLE_`, còn `authorities` dùng nguyên giá trị khai báo. Muốn kết luận một endpoint được bảo vệ đúng, hãy kiểm chứng cả ca được phép và bị từ chối thông qua security chain thật của ngữ cảnh test, đồng thời tách bạch phân quyền với CSRF và quá trình xác thực token/đăng nhập.
+`@WithMockUser` creates an *authenticated* identity for authorization testing; place it on a class for shared defaults, or on a method to specify or override. `roles` generates authorities prefixed with `ROLE_`, whereas `authorities` uses the declared values verbatim. To conclude that an endpoint is properly protected, verify both allowed and denied cases through the test context's real security chain, while keeping authorization separate from CSRF and token/login authentication.

@@ -1,78 +1,78 @@
-# Thiết kế hợp đồng phân trang cho ứng dụng mà không che chi phí truy vấn
+# Designing Application Pagination Contracts Without Hiding Query Costs
 
-Một hợp đồng phân trang không chỉ mô tả danh sách và số trang. Khi hứa cung cấp tổng số chính xác, cho phép nhảy tới trang rất sâu hoặc trả entity có nhiều quan hệ, ứng dụng đang nhận thêm nghĩa vụ truy vấn. Nếu mọi use case đều dùng một hàm chung trả `Page<T>`, các nghĩa vụ đó dễ bị che sau một interface gọn nhưng đắt hơn nhu cầu thật.
+A pagination contract describes more than just a list and a page number. When promising an exact total count, allowing jumps to very deep pages, or returning entities with many associations, the application takes on additional query obligations. If every use case goes through one generic function returning `Page<T>`, those obligations easily get hidden behind a tidy interface that costs more than the actual need.
 
-Trong chương **Phân trang** của **SPRING_DATA_COMMONS**, bài này đi từ yêu cầu của caller đến kiểu kết quả, tham số, metadata và khả năng thực thi của store. Mục tiêu là tạo hợp đồng rõ ràng về điều ứng dụng cung cấp, đồng thời giữ chi phí count, offset, sort, mapping và tải quan hệ có thể được nhận diện và đo lường.
+In the **Pagination** chapter of **SPRING_DATA_COMMONS**, this lesson moves from caller requirements to return types, parameters, metadata, and store execution capabilities. The goal is creating a clear contract for what the application provides while keeping count, offset, sort, mapping, and relationship-loading costs visible and measurable.
 
-## 1. Bắt đầu bằng thông tin caller thật sự cần
+## 1. Start with What the Caller Actually Needs
 
-Trước khi chọn `Page`, cần trả lời:
+Before choosing `Page`, answer:
 
-1. Caller có cần tổng số kết quả và tổng số trang không?
-2. Caller cần nhảy tới một trang tùy ý hay chỉ đi tiếp?
-3. Dữ liệu có thay đổi trong lúc người dùng duyệt không?
-4. Mỗi phần tử cần những trường nào?
-5. Store và loại truy vấn đang dùng hỗ trợ hình dạng truy cập nào?
+1. Does the caller need the total result count and total page count?
+2. Does the caller need to jump to an arbitrary page, or only move forward?
+3. Does the data change while the user is browsing?
+4. Which fields does each element need?
+5. Which access shapes do the store and query type in use support?
 
-| Nhu cầu | Hợp đồng khởi đầu phù hợp | Nghĩa vụ cần nhìn thấy |
+| Need | Suitable starting contract | Obligations to keep visible |
 | --- | --- | --- |
-| Bảng quản trị cần tổng số và số trang | `Page` theo khả năng module | Có metadata tổng, có thể cần count riêng |
-| Danh sách chỉ có nút xem tiếp | `Slice` hoặc một hợp đồng tiếp tục tương ứng | Cần xác định còn kết quả, không cần tổng chính xác |
-| Feed tiếp tục từ mốc đã đọc | `Window`/cursor nếu module hỗ trợ | Quản lý vị trí, sort và điều kiện tiếp tục |
-| Export hoặc xử lý nhiều dữ liệu | Cơ chế duyệt có checkpoint và mức nhất quán phù hợp | Không chỉ là một page size lớn |
-| Màn hình chỉ cần tổng khi người dùng yêu cầu | Luồng nội dung và thao tác lấy tổng được thiết kế riêng | Count là một khả năng được gọi có chủ đích |
+| Admin table needing total count and page count | `Page` per module capabilities | Has total metadata, may require a separate count |
+| List with only a "Load more" button | `Slice` or a corresponding continuation contract | Needs to detect remaining results, does not need exact total |
+| Feed continuing from a read marker | `Window`/cursor if supported by module | Manage position, sort, and continuation criteria |
+| Export or processing large volumes of data | Traversal mechanism with checkpoint and appropriate consistency level | Not merely a large page size |
+| Screen needing total only when user requests it | Separate content flow and total-fetching operation | Count is an intentionally invoked capability |
 
-Không cần công bố chi tiết SQL trong trải nghiệm người dùng để làm chi phí rõ ràng. Hợp đồng sản phẩm cần nói đúng khả năng: có tổng hay không, có thể nhảy trang hay chỉ tiếp tục, giới hạn kích thước và mức mới của dữ liệu. Ở tầng kỹ thuật, những khả năng đó phải được nối với cơ chế truy vấn và quan sát thực thi tương ứng.
+You do not need to expose SQL details in the user experience to make costs clear. The product contract should accurately state its capabilities: whether a total is available, whether page jumping or only continuation is supported, size limits, and data freshness. At the technical layer, those capabilities must connect to corresponding query mechanisms and execution observability.
 
-## 2. Một yêu cầu phân trang có nhiều nhóm chi phí
+## 2. A Pagination Request Has Multiple Cost Groups
 
-Có thể phân tích theo những thành phần sau:
+It can be analyzed across the following components:
 
-| Nhóm chi phí | Ví dụ |
+| Cost group | Examples |
 | --- | --- |
-| Tìm và lấy nội dung | Predicate, join, chỉ mục, truy cập dữ liệu |
-| Xác định vị trí | Bỏ qua offset sâu hoặc tạo điều kiện seek/keyset |
-| Sắp xếp | Sort có được hỗ trợ bởi chỉ mục hoặc cần xử lý thêm |
-| Tính tổng | Count đúng bộ lọc, distinct hoặc grouping |
-| Ánh xạ kết quả | Tạo entity/projection, chuyển đổi kiểu |
-| Tải quan hệ | Các truy vấn phát sinh khi đọc thuộc tính liên quan |
-| Truyền và tuần tự hóa | Số trường, số phần tử, kích thước phản hồi |
+| Finding and fetching content | Predicates, joins, indexes, data access |
+| Positioning | Skipping deep offsets or building seek/keyset conditions |
+| Sorting | Whether sort is supported by indexes or needs extra processing |
+| Computing total | Count with exact filters, distinct, or grouping |
+| Result mapping | Instantiating entities/projections, type conversion |
+| Loading associations | Extra queries triggered when reading related properties |
+| Transfer and serialization | Field count, element count, response payload size |
 
-Đây là các nhóm để phân tích và đo, không phải một công thức buộc thời gian luôn cộng tuần tự; một số công việc có thể chồng lấp tùy stack.
+These are groups for analysis and measurement, not a formula forcing latencies to always add sequentially; some work may overlap depending on the stack.
 
-Page size nhỏ chỉ trực tiếp giới hạn nội dung mà hợp đồng muốn trả. Nó không tự giới hạn số hàng được store quét, chi phí count hay số lượt tải quan hệ.
+A small page size directly limits only the content the contract intends to return. It does not automatically limit the number of rows scanned by the store, count cost, or association-loading round trips.
 
-Một phản hồi có hai mươi phần tử vẫn có thể đắt nếu count xử lý một tập lớn, offset nằm rất sâu hoặc mapper truy cập quan hệ gây thêm nhiều truy vấn.
+A twenty-element response can still be expensive if count processes a large set, offset sits very deep, or the mapper accesses relationships causing many extra queries.
 
-## 3. Chọn kiểu kết quả trước khi viết abstraction chung
+## 3. Choose the Return Type Before Writing a Generic Abstraction
 
-### 3.1. Page mang nghĩa vụ về tổng số
+### 3.1. Page Carries Total-Count Obligations
 
-`Page<T>` cung cấp nội dung, vị trí trang và metadata như `totalElements`, `totalPages`. Module có thể cần truy vấn đếm riêng hoặc suy ra tổng trong một số trường hợp.
+`Page<T>` provides content, page position, and metadata like `totalElements`, `totalPages`. The module may need a separate count query or deduce the total in certain cases.
 
-Không nên khẳng định mỗi `Page` luôn tạo đúng hai truy vấn. Nhưng cũng không nên nghĩ bỏ lời gọi `getTotalElements()` ở caller sẽ tự tránh được count: việc chọn query method trả `Page` đã giao cho hạ tầng nghĩa vụ tạo metadata tổng theo cách implementation thực hiện.
+Do not claim every `Page` always generates exactly two queries. Yet also do not think omitting `getTotalElements()` in the caller avoids the count: choosing a query method returning `Page` already hands the infrastructure the obligation of producing total metadata per the implementation's strategy.
 
-Nếu cuối cùng chỉ lấy `page.getContent()` để trả một feed không có tổng, ứng dụng có thể đã trả chi phí cho thông tin không sử dụng.
+If ultimately only `page.getContent()` is taken to return a feed without a total, the application may have paid for unused information.
 
-### 3.2. Slice tránh nghĩa vụ tổng, vẫn phải xác định tiếp tục
+### 3.2. Slice Avoids Total Obligation, Still Must Determine Continuation
 
-`Slice<T>` cung cấp nội dung và thông tin như `hasNext`, không có tổng số như `Page`. Cách thường gặp là lấy thêm một phần tử so với kích thước yêu cầu để xác định có phần sau.
+`Slice<T>` provides content and information such as `hasNext`, without a total count like `Page`. A common approach is fetching one extra element beyond the requested size to determine whether more follows.
 
-Với size bằng `20`, backend có thể đọc thêm để biết còn kết quả rồi chỉ trả hai mươi phần tử nội dung. Không coi “không count” là “chỉ làm đúng hai mươi đơn vị công việc”.
+With size equal to `20`, the backend may read extra to know if results remain and then return only twenty content elements. Do not equate "no count" with "only doing exactly twenty units of work".
 
-Nếu Slice vẫn được truy cập bằng offset, trang sâu vẫn có chi phí xác định vị trí. Đổi kiểu trả về không tự chuyển query sang keyset.
+If `Slice` is still accessed via offset, deep pages still incur positioning costs. Changing the return type does not automatically convert the query to keyset.
 
-### 3.3. Window gắn với scrolling, cần khả năng store
+### 3.3. Window Ties to Scrolling, Requires Store Capabilities
 
-`Window<T>` cung cấp nội dung cửa sổ và vị trí tiếp tục. Nếu module hỗ trợ keyset, cách tiếp tục có thể dựa trên bộ khóa sort thay vì bỏ qua một offset lớn.
+`Window<T>` provides window content and continuation position. If the module supports keyset, continuation can be based on sort keys instead of skipping a large offset.
 
-Tuy vậy, `Window` có thể liên quan offset scrolling hoặc keyset scrolling theo cơ chế thực tế. Không suy từ tên kiểu rằng backend đã dùng một cursor server-side, đã tránh mọi chi phí truy cập sâu hoặc đã tạo snapshot.
+Even so, `Window` can involve offset scrolling or keyset scrolling depending on the actual mechanism. Do not infer from the type name that the backend uses a server-side cursor, avoids all deep-access costs, or creates a snapshot.
 
-Không thể đổi mọi method trả `Page` thành `Window` chỉ bằng thay kiểu trả về. Tham số, giới hạn, nguồn truy vấn, sort và mapping phải thuộc những tổ hợp module hỗ trợ.
+You cannot convert every `Page`-returning method to `Window` simply by changing the return type. Parameters, limits, query sources, sorting, and mapping must be combinations supported by the module.
 
-## 4. Công bố hai dạng phản hồi thay vì giấu tổng trong một danh sách
+## 4. Publish Two Response Shapes Instead of Hiding Total in One List
 
-Ví dụ một API theo số trang, page index từ `0`, có tổng chính xác theo truy vấn đã thực hiện:
+Example of a page-numbered API, `0`-based page index, with an exact total per the executed query:
 
 ```json
 {
@@ -89,7 +89,7 @@ Ví dụ một API theo số trang, page index từ `0`, có tổng chính xác 
 }
 ```
 
-Một API tiếp tục theo cursor có thể công bố:
+A cursor-based continuation API can expose:
 
 ```json
 {
@@ -104,44 +104,44 @@ Một API tiếp tục theo cursor có thể công bố:
 }
 ```
 
-Token trong ví dụ chỉ minh họa một giá trị do ứng dụng định nghĩa, không phải định dạng mặc định của `ScrollPosition`.
+The token in the example merely illustrates an application-defined value, not a default format of `ScrollPosition`.
 
-Ở hợp đồng thứ hai, không có trường tổng số. Không điền `totalElements: 0` để biểu đạt “chưa tính tổng”, vì số không khẳng định một thông tin khác: toàn bộ tập không có kết quả.
+In the second contract, there is no total field. Do not populate `totalElements: 0` to express "total not computed", because zero asserts a different fact: the entire set has no results.
 
-Có thể thiết kế một DTO chung có trạng thái tổng rõ ràng, nhưng cần phân biệt ít nhất “đã cung cấp” và “không được cung cấp”. Đừng để một giá trị mặc định che việc count đã chạy, chưa chạy hay thất bại.
+You can design a shared DTO with an explicit total status, but it must distinguish at least "provided" from "not provided". Do not let a default value obscure whether count ran, did not run, or failed.
 
-### Tổng ước lượng và tổng cũ cần tên gọi riêng
+### Estimated Totals and Stale Totals Need Separate Names
 
-Nếu sản phẩm chấp nhận ước lượng hoặc cache count, phải công bố đúng tính chất của nó, chẳng hạn một trường riêng về ước lượng hoặc thời điểm quan sát. Không đặt một số gần đúng vào cùng hợp đồng “tổng chính xác” rồi coi việc các số không khớp là lỗi pagination ngẫu nhiên.
+If the product accepts estimates or cached counts, expose their exact nature, such as a dedicated estimate field or observation timestamp. Do not put an approximate number into the same "exact total" contract and then treat mismatched numbers as random pagination bugs.
 
-Đây là lựa chọn thiết kế bổ sung, không phải khả năng mà mọi repository tự cung cấp.
+This is an additional design choice, not a capability every repository provides automatically.
 
-## 5. Quy định đầu vào và điều hướng
+## 5. Specify Input and Navigation Rules
 
-Một hợp đồng phân trang nên xác định rõ:
+A pagination contract should clearly specify:
 
-| Thành phần | Quyết định cần công bố |
+| Component | Decision to publish |
 | --- | --- |
-| Chỉ số trang | Bắt đầu từ `0` hay `1` ở ranh giới API |
-| Kích thước | Mặc định, khoảng được chấp nhận và cách xử lý vượt giới hạn |
-| Sort | Các lựa chọn hợp lệ và thứ tự mặc định |
-| Điểm tiếp tục | Page index, offset hay cursor |
-| Vượt cuối dữ liệu | Trả nội dung rỗng, điều hướng lại hoặc báo theo hợp đồng |
-| Thay bộ lọc/sort | Bắt đầu lại lượt duyệt hay có hành vi khác được định nghĩa |
+| Page index | `0`-based or `1`-based at the API boundary |
+| Size | Default, accepted range, and handling when exceeding limits |
+| Sort | Valid choices and default ordering |
+| Continuation point | Page index, offset, or cursor |
+| Past end of data | Return empty content, redirect, or report per contract |
+| Changing filter/sort | Restart traversal or apply another defined behavior |
 
-Ví dụ ứng dụng chọn size từ `1` đến `100`. Đây là chính sách sản phẩm/kỹ thuật của ứng dụng, không phải trần cố định của Commons.
+For example, an application chooses size from `1` to `100`. This is the application's product/engineering policy, not a fixed Commons ceiling.
 
-Nếu chọn từ chối yêu cầu quá lớn, hãy từ chối theo hợp đồng. Nếu chọn điều chỉnh size xuống giới hạn, phản hồi phải cho caller biết kích thước thực tế đã áp dụng, thay vì giữ một metadata không đúng với query.
+If choosing to reject oversized requests, reject per the contract. If choosing to clamp size down to the limit, the response must tell the caller the actual applied size instead of keeping metadata inconsistent with the query.
 
-`PageRequest` dùng index từ `0` và offset bằng page index nhân page size. Nếu API dùng số trang từ `1`, chuyển đổi ở một ranh giới đã chọn và không trừ lặp tại service khi web resolver đã xử lý.
+`PageRequest` uses `0`-based indexing and offset equals page index times page size. If the API uses `1`-based page numbers, convert at a chosen boundary and do not subtract again in the service when the web resolver already handled it.
 
-Một giới hạn truy cập offset sâu cũng cần được đặt theo khả năng và yêu cầu của ứng dụng. Hợp đồng không nên hứa nhảy tới mọi trang tùy ý khi store hoặc ngân sách truy vấn không đáp ứng điều đó.
+A deep-offset access limit should also be set according to application capacity and requirements. The contract should not promise jumping to any arbitrary page when the store or query budget cannot support it.
 
-## 6. Sort xác định là một phần của hợp đồng tiếp tục
+## 6. Deterministic Sort Is Part of the Continuation Contract
 
-Giả sử domain `PurchaseOrder` có các thuộc tính `id`, `tenantId`, `status`, `createdAt`, `total`. Id duy nhất và `createdAt` không null ở dữ liệu đã lưu.
+Suppose domain `PurchaseOrder` has properties `id`, `tenantId`, `status`, `createdAt`, `total`. `id` is unique and `createdAt` is non-null in stored data.
 
-Ví dụ sort mặc định:
+Default sort example:
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -151,23 +151,23 @@ Sort newest = Sort.by(
         Sort.Order.desc("id"));
 ```
 
-Khóa id phân định các đơn trùng thời điểm. Một danh sách chỉ sort theo `createdAt` chưa mô tả đầy đủ thứ tự trong nhóm bằng nhau.
+The `id` key disambiguates orders sharing the same timestamp. A list sorted only by `createdAt` does not fully specify the order within tied groups.
 
-Có thể công bố các lựa chọn nghiệp vụ rồi ánh xạ ở tầng ứng dụng:
+You can expose business options and map them at the application layer:
 
-| Lựa chọn | Bộ khóa nội bộ |
+| Option | Internal key set |
 | --- | --- |
-| Mới nhất | `createdAt DESC, id DESC` |
-| Cũ nhất | `createdAt ASC, id ASC` |
-| Giá trị cao nhất | `total DESC, id DESC` |
+| Newest | `createdAt DESC, id DESC` |
+| Oldest | `createdAt ASC, id ASC` |
+| Highest value | `total DESC, id DESC` |
 
-Sort theo một biểu thức tính toán hoặc một thuộc tính khó tận dụng chỉ mục có thể có chi phí khác với sort mặc định. Khả năng chấp nhận sort cần gắn với những query shape mà module/store hỗ trợ, không chỉ với việc caller gửi được tên field.
+Sorting by a computed expression or a property poorly served by indexes can have a different cost than the default sort. Accepted sort options must align with query shapes supported by the module/store, not merely whether callers can send a field name.
 
-Cursor của một lượt duyệt phải được dùng cùng bộ lọc, tenant và bộ khóa tương ứng. Đổi sort hoặc filter nên bắt đầu một lượt duyệt mới theo hợp đồng đã chọn.
+A traversal's cursor must be used with the matching filters, tenant, and key set. Changing sort or filters should start a new traversal per the chosen contract.
 
-## 7. Ví dụ tách Page và Slice ở repository
+## 7. Example Separating Page and Slice at the Repository
 
-Ví dụ dưới đây dùng **Spring Data JPA** với entity, mapping và hạ tầng đã được cấu hình phù hợp. DTO projection cần được module hỗ trợ và có constructor tương ứng các thuộc tính được chọn.
+The example below uses **Spring Data JPA** with appropriately configured entity, mapping, and infrastructure. DTO projections must be supported by the module and have a constructor matching the selected properties.
 
 ```java
 import java.math.BigDecimal;
@@ -180,7 +180,7 @@ public record OrderSummary(
 }
 ```
 
-`OrderStatus` là enum nghiệp vụ, chẳng hạn `NEW`, `PAID`, `CANCELLED`.
+`OrderStatus` is a business enum, such as `NEW`, `PAID`, `CANCELLED`.
 
 ```java
 import org.springframework.data.domain.Page;
@@ -203,23 +203,23 @@ public interface PurchaseOrderRepository
 }
 ```
 
-`Page` và `Slice` trước `By` là phần mô tả subject trong hai tên minh họa; kiểu trả về cùng implementation của module quyết định metadata kết quả.
+`Page` and `Slice` before `By` serve as subject descriptions in the two illustrative names; the return type and module implementation govern the result metadata.
 
-Hai method cho phép use case lựa chọn hợp đồng có tổng hoặc chỉ có tiếp tục. Không cần luôn gọi method trả `Page` rồi xóa trường tổng khỏi phản hồi.
+Having two methods allows use cases to choose a contract with a total or one with continuation only. There is no need to always call the `Page`-returning method and strip the total field from the response.
 
-Ví dụ tạo request:
+Request creation example:
 
 ```java
 Pageable request = PageRequest.of(0, 20, newest);
 ```
 
-`Pageable` đã chứa size và sort. Không thêm một `Sort` riêng cùng một tham số `Pageable` để điều khiển trùng chức năng trong chữ ký chuẩn.
+`Pageable` already contains size and sort. Do not add a separate `Sort` alongside a `Pageable` parameter for duplicate control in standard signatures.
 
-Projection được dùng để giới hạn hình dạng dữ liệu caller cần. Nó không tự bảo đảm query không join, không count hoặc không có chi phí mapping; những phần đó vẫn phải được quan sát theo query thực tế.
+Projections are used to narrow the data shape the caller needs. They do not guarantee the query has no joins, no count, or no mapping cost; those aspects still must be observed on actual queries.
 
-## 8. DTO ứng dụng giữ metadata đúng với lựa chọn
+## 8. Application DTOs Preserve Metadata Matching the Choice
 
-Một phản hồi theo số trang có thể được biểu đạt bằng Java record:
+A page-numbered response can be expressed with a Java record:
 
 ```java
 import java.util.List;
@@ -243,9 +243,9 @@ public record SliceResult<T>(
 }
 ```
 
-Đây là các khai báo độc lập cho từng kiểu, được trình bày cùng nhau để so sánh; khi đặt trong source Java cần tổ chức file/package theo quy tắc của Java.
+These are independent declarations for each type, shown together for comparison; when placing them in Java source, organize files/packages per Java rules.
 
-Use case cần tổng:
+Use case needing total:
 
 ```java
 Page<OrderSummary> result = repository.findPageByTenantIdAndStatus(
@@ -261,7 +261,7 @@ return new NumberedResult<>(
         result.hasNext());
 ```
 
-Use case chỉ cần tiếp tục:
+Use case needing only continuation:
 
 ```java
 Slice<OrderSummary> result = repository.findSliceByTenantIdAndStatus(
@@ -275,223 +275,223 @@ return new SliceResult<>(
         result.hasNext());
 ```
 
-DTO riêng giúp ứng dụng kiểm soát những trường được cam kết và không buộc caller phụ thuộc vào toàn bộ implementation của một container Spring Data.
+Dedicated DTOs help the application control committed fields without forcing callers to depend on the entire implementation of a Spring Data container.
 
-Hai ví dụ không tạo một transaction chung cho mọi lần đọc trang. Chúng cũng không tự định nghĩa một giao thức cursor; nếu dùng Window, cần adapter khác cho vị trí tiếp tục và khả năng scrolling đã xác nhận.
+Neither example creates a shared transaction across page reads. Nor do they define a cursor protocol; if using `Window`, another adapter is needed for continuation positions and verified scrolling capabilities.
 
-## 9. Không xây abstraction chung buộc mọi consumer phải count
+## 9. Do Not Build a Generic Abstraction Forcing Every Consumer to Count
 
-Một interface quá tổng quát như:
+An overly generic interface like:
 
 ```java
 Page<T> search(Criteria criteria, Pageable pageable);
 ```
 
-có thể hợp lý nếu mọi consumer thật sự cần tổng. Nhưng nếu cùng interface phục vụ feed, export và bảng quản trị, nó đang áp đặt nghĩa vụ count lên nhiều use case khác nhau.
+may make sense if every consumer genuinely needs the total. However, if the same interface serves feeds, exports, and admin tables, it imposes count obligations on vastly different use cases.
 
-Có thể tổ chức các khả năng ở tầng query service theo nhu cầu:
+You can organize capabilities at the query service layer by need:
 
-- Tìm một trang cùng tổng cho bảng có số trang.
-- Lấy phần tiếp theo không có tổng cho danh sách xem tiếp.
-- Duyệt theo vị trí cho tác vụ hoặc feed mà store hỗ trợ scrolling.
-- Tính tổng riêng khi sản phẩm yêu cầu rõ ràng.
+- Find a page with total for numbered tables.
+- Fetch the next slice without total for load-more lists.
+- Traverse by position for jobs or feeds where the store supports scrolling.
+- Compute total separately when the product explicitly requires it.
 
-Không nhất thiết tạo thật nhiều interface cho một tính năng nhỏ. Điều quan trọng là tên, kiểu trả về và đường thực thi phải giúp người bảo trì biết nơi nào yêu cầu tổng, nơi nào chỉ yêu cầu dữ liệu.
+You do not necessarily need lots of interfaces for a small feature. What matters is that names, return types, and execution paths help maintainers tell where a total is required and where only data is requested.
 
-Nếu một store không hỗ trợ một khả năng, adapter không nên lén tải toàn bộ dữ liệu để giả lập rồi trình bày như một truy vấn phân trang rẻ. Cần chọn một implementation có chi phí phù hợp hoặc công bố giới hạn khả năng của use case.
+If a store lacks a capability, the adapter should not secretly load all data to emulate it and present it as a cheap paginated query. Choose an implementation with suitable cost or publish the use case's capability limits.
 
-## 10. Count là một truy vấn có ngữ nghĩa và ngân sách riêng
+## 10. Count Is a Query with Its Own Semantics and Budget
 
-### 10.1. Count phải tương đương nội dung
+### 10.1. Count Must Be Equivalent to Content
 
-Nếu nội dung lọc theo tenant, trạng thái và điều kiện nghiệp vụ, total phải đếm cùng tập đó. Không gọi một `count()` toàn repository để làm tổng cho một trang đã lọc.
+If content filters by tenant, status, and business rules, total must count that exact set. Do not call a repository-wide `count()` as the total for a filtered page.
 
-Với join, grouping và distinct, cần xác định đơn vị đếm: entity gốc, dòng chi tiết hay nhóm kết quả. Một count nhanh nhưng đếm sai đơn vị không đáp ứng hợp đồng.
+With joins, grouping, and distinct, define the counting unit: root entity, line item, or result group. A fast count that counts the wrong unit breaks the contract.
 
-Trong Spring Data JPA, query khai báo phức tạp có thể cần `countQuery` riêng. Khả năng suy ra query đếm không đồng nghĩa mọi JPQL hoặc SQL native đều có phép đếm đúng và rẻ.
+In Spring Data JPA, complex declared queries may require a separate `countQuery`. Being able to derive a count query does not mean every JPQL or native SQL query gets an accurate and cheap count automatically.
 
-### 10.2. Lấy tổng riêng có thể là một chức năng riêng
+### 10.2. Fetching Total Separately Can Be a Dedicated Feature
 
-Nếu người dùng hiếm khi cần tổng, có thể thiết kế thao tác lấy tổng độc lập hoặc một chế độ request tường minh. Khi đó các điều kiện sau phải được xác định:
+If users rarely need the total, you can design an independent total-fetching operation or an explicit request mode. When doing so, define these conditions:
 
-- Cùng bộ lọc và phạm vi dữ liệu với nội dung đang quan sát.
-- Thời điểm và mức mới mà tổng đại diện.
-- Cách phản hồi khi count không thực hiện được.
-- Có cho phép cache hoặc ước lượng không, và cách công bố tính chất đó.
+- Same filters and data scope as the observed content.
+- Point in time and freshness that the total represents.
+- How to respond when count cannot be executed.
+- Whether caching or estimation is permitted, and how that property is disclosed.
 
-Một tổng lấy riêng sau đó không tự là tổng của snapshot mà danh sách trước đó đã đọc. Không ghép hai số liệu cách nhau theo thời gian rồi hứa một tính nhất quán chưa được triển khai.
+A total fetched separately afterward is not automatically the total of the snapshot that an earlier list read. Do not combine two numbers separated in time and promise unimplemented consistency.
 
-### 10.3. Cache tổng cần giữ đúng hợp đồng
+### 10.3. Cached Totals Must Keep the Right Contract
 
-Cache count theo sai tenant hoặc thiếu một filter có thể trả metadata sai dù query nội dung đúng. Cache cũ cũng cần được hiểu như dữ liệu có độ trễ, không phải một cách làm count chính xác tức thời miễn phí.
+Caching count under the wrong tenant or missing a filter can return wrong metadata even when the content query is accurate. Stale caches must also be understood as lagged data, not a free way to get instant exact counts.
 
-Nếu ứng dụng dùng số liệu cũ để hỗ trợ hiển thị, hợp đồng nên nói đúng độ mới được cung cấp. Không dùng sự bất nhất giữa nội dung và total để âm thầm che một count query sai.
+If the application uses stale numbers to aid display, the contract should state the freshness provided. Do not use inconsistency between content and total to quietly mask a broken count query.
 
-## 11. Nhìn thấy chi phí phía sau entity và projection
+## 11. Seeing Costs Behind Entities and Projections
 
-### 11.1. Nhiều truy vấn có thể phát sinh sau khi repository trả kết quả
+### 11.1. Many Queries Can Fire After the Repository Returns
 
-Một method lấy Page entity có thể hoàn tất, nhưng mapper DTO hoặc quá trình tuần tự hóa lại truy cập các quan hệ liên quan. Tùy mapping và fetch strategy, điều này có thể gây thêm nhiều truy vấn.
+A method fetching a `Page` of entities may finish, yet the DTO mapper or serialization touches related associations. Depending on mapping and fetch strategy, this can trigger many additional queries.
 
-Vì vậy, chỉ đếm câu lệnh trong thời gian thực thi method repository có thể chưa phản ánh chi phí đầy đủ của endpoint. Cần xem cả việc tạo response mà use case thực hiện.
+Therefore, counting statements only during repository method execution may not reflect the endpoint's full cost. Examine the entire response construction performed by the use case.
 
-Projection có thể giúp giảm các trường cần tải nếu truy vấn/module hỗ trợ. Nhưng projection lồng nhau hoặc lựa chọn trường quan hệ vẫn có thể cần join và công việc bổ sung; không coi tên DTO là bằng chứng đủ cho hiệu năng.
+Projections can help reduce fetched fields when supported by the query/module. However, nested projections or selecting association fields may still require joins and extra work; do not treat DTO names as sufficient proof of performance.
 
-### 11.2. Fetch join không phải thuốc chữa chung cho pagination
+### 11.2. Fetch Joins Are Not a Cure-All for Pagination
 
-Một join quan hệ một-nhiều có thể tạo nhiều dòng trung gian cho một entity gốc. Kết hợp fetch, distinct, limit và count cần được đánh giá theo JPA provider, query shape và phiên bản đang dùng.
+A one-to-many association join can create multiple intermediate rows for one root entity. Combining fetch, distinct, limit, and count must be evaluated against the JPA provider, query shape, and version in use.
 
-Không thay một vấn đề truy vấn bổ sung bằng một query fetch phức tạp rồi mặc định page size, số entity và tổng số vẫn đúng. Hợp đồng kết quả phải được kiểm chứng cùng hình dạng SQL/thao tác store thực tế.
+Do not swap an extra-query issue for a complex fetch query and assume page size, entity count, and total count remain accurate. The result contract must be verified alongside actual SQL / store operations.
 
-### 11.3. Không post-filter một trang rồi công bố tổng của tập khác
+### 11.3. Do Not Post-Filter a Page and Publish Another Set's Total
 
-Nếu service lấy hai mươi entity rồi bỏ mười lăm theo một điều kiện nghiệp vụ, phản hồi còn năm phần tử nhưng total có thể vẫn đếm tập gốc. Một trang bị lọc hết cũng không chứng minh toàn bộ truy vấn không có dữ liệu.
+If a service fetches twenty entities and drops fifteen due to a business rule, the response has five elements while total may still count the original set. A page completely emptied by post-filtering also does not prove the whole query has no data.
 
-Nếu điều kiện thuộc bộ lọc phân trang, nên đưa nó vào cơ chế truy vấn phù hợp. Nếu cố ý post-filter, cần công bố đúng đơn vị và ngữ nghĩa metadata; không điền một total mới chỉ từ nội dung trang hiện tại.
+If the condition belongs to the pagination filter, move it into the appropriate query mechanism. If intentionally post-filtering, publish the exact unit and metadata semantics; do not fabricate a new total from current page content alone.
 
-## 12. Offset sâu, cursor và khả năng điều hướng
+## 12. Deep Offsets, Cursors, and Navigation Capabilities
 
-Một hợp đồng cho nhảy đến trang `50000` với size `20` có thể yêu cầu offset `1000000`. Dù phản hồi chỉ có hai mươi phần tử, store có thể phải xử lý nhiều dữ liệu để tới vị trí đó.
+A contract allowing jumps to page `50000` with size `20` can require offset `1000000`. Even though the response has only twenty elements, the store may have to process large amounts of data to reach that position.
 
-Nếu ứng dụng cần nhảy trang tùy ý, chi phí này phải nằm trong thiết kế và đo lường. Nếu sản phẩm chỉ cần đi tiếp, cursor/keyset có thể phù hợp hơn khi module hỗ trợ.
+If the application needs arbitrary page jumping, this cost must be accounted for in design and measurement. If the product only needs forward progression, cursor/keyset may fit better when supported by the module.
 
-Đổi sang cursor cũng thay đổi khả năng sản phẩm:
+Switching to cursors also changes product capabilities:
 
-| Điều hướng | Thông tin cần có | Giới hạn cần hiểu |
+| Navigation | Information required | Limits to understand |
 | --- | --- | --- |
-| Nhảy đến page index tùy ý | Page index, size, sort | Có thể gặp offset sâu và cần tổng nếu hiển thị số trang |
-| Đi tiếp theo cursor | Token hợp lệ cùng bộ lọc/sort | Không tự có khả năng nhảy tới một trang số bất kỳ |
-| Duyệt tác vụ có checkpoint | Vị trí và chính sách khôi phục | Cần xử lý lỗi, cập nhật dữ liệu và khả năng chạy lại |
+| Jump to arbitrary page index | Page index, size, sort | Can hit deep offsets and needs total if displaying page numbers |
+| Advance by cursor | Valid token plus filters/sort | Does not inherently support jumping to an arbitrary numbered page |
+| Job traversal with checkpoint | Position and recovery policy | Must handle errors, data updates, and replayability |
 
-Một cursor không phải phiên bản mã hóa của một số offset theo mọi implementation. Cũng không phải mọi cursor đều cho lợi ích keyset. Cần xác nhận thuật toán phía sau adapter.
+A cursor is not an encoded version of an offset number across all implementations. Nor does every cursor deliver keyset benefits. Confirm the algorithm behind the adapter.
 
-Nếu dùng keyset với projection, kết quả phải có các khóa cần trích xuất vị trí theo yêu cầu module. Token cũ không nên được dùng cho một sort hoặc phạm vi tenant khác.
+If using keyset with projections, results must include the keys needed to extract position per module requirements. Old tokens should not be reused for a different sort or tenant scope.
 
-## 13. Công bố mức nhất quán mà ứng dụng thật sự cung cấp
+## 13. Disclosing the Consistency Level the Application Actually Provides
 
-Một total được tính chính xác theo predicate tại lúc count không đồng nghĩa nội dung và total cùng thuộc một snapshot. Insert/delete/update giữa các lần đọc có thể làm trang sau lặp, thiếu hoặc trở nên rỗng.
+A total computed accurately by predicate at count time does not mean content and total belong to the same snapshot. Inserts/deletes/updates between reads can make subsequent pages duplicate, skip, or turn empty.
 
-Các mức nhu cầu khác nhau:
+Needs vary across levels:
 
-- Danh sách tương tác có thể chấp nhận dữ liệu mới theo từng request.
-- Một báo cáo có thể cần mốc thời gian hoặc snapshot được xác định.
-- Một tác vụ xử lý cần checkpoint và chính sách idempotency để tiếp tục sau lỗi.
+- Interactive lists may accept fresh data per request.
+- A report may require a fixed point in time or snapshot.
+- A processing job needs checkpoints and idempotency policies to resume after errors.
 
-Sort đầy đủ giải quyết thứ tự giữa các giá trị bằng nhau. Keyset giúp tiếp tục theo mốc. Transaction hoặc cơ chế snapshot giải quyết một phần bài toán phiên bản dữ liệu theo khả năng store. Không dùng một trong các cơ chế đó để hứa thay cho tất cả.
+Full sorting resolves ordering among equal values. Keyset helps resume from a marker. Transactions or snapshot mechanisms partially address the data-version problem per store capabilities. Do not use any single mechanism to promise what all of them together provide.
 
-Nếu page cuối biến mất sau khi xóa, ứng dụng có thể điều hướng lại theo chính sách hoặc trả nội dung rỗng cùng metadata hiện có. Đừng thay một trang vượt phạm vi có total dương bằng `Page.empty(...)`, vì factory đó công bố tổng bằng không.
+If the last page disappears after deletions, the application can redirect per policy or return empty content with current metadata. Do not replace an out-of-range page having a positive total with `Page.empty(...)`, because that factory declares a zero total.
 
-## 14. Lỗi và suy giảm chức năng không được giả làm kết quả rỗng
+## 14. Errors and Degradation Must Not Masquerade as Empty Results
 
-Count thất bại, query nội dung lỗi và không có entity là ba trạng thái khác nhau. Một mẫu bắt mọi exception rồi trả một page tổng bằng không làm hợp đồng có vẻ thành công trong khi dữ liệu chưa được đọc đúng.
+A failed count, a failed content query, and zero matching entities are three distinct states. A pattern catching all exceptions and returning a zero-total page makes the contract look successful when data was not properly read.
 
-Nếu sản phẩm cho phép trả nội dung khi tổng tạm thời không cung cấp được, khả năng đó phải được thiết kế tường minh trong DTO và đường xử lý. Nó không còn là cùng một lời hứa luôn có total chính xác của một Page bình thường.
+If the product allows returning content when the total is temporarily unavailable, design that capability explicitly in the DTO and execution path. It is no longer the same always-exact-total promise of a normal `Page`.
 
-Một giới hạn kỹ thuật của backend, chẳng hạn truy cập quá sâu bị từ chối, cũng khác với offset nằm sau entity cuối của một query thực thi thành công.
+A backend technical limit, such as rejecting overly deep access, also differs from an offset lying beyond the last entity of a successfully executed query.
 
-Đối với empty state:
+For empty states:
 
-| Trạng thái | Metadata nên biểu đạt |
+| State | Metadata to express |
 | --- | --- |
-| Toàn bộ filter không có kết quả | Tổng bằng không nếu đã biết điều đó |
-| Trang quá xa nhưng tập còn dữ liệu | Nội dung rỗng cùng tổng đã xác định hoặc chính sách ngoài phạm vi |
-| Chưa yêu cầu tổng | Không công bố một số giả làm total |
-| Không thực hiện được truy vấn | Đường lỗi hoặc trạng thái suy giảm đã được thiết kế |
+| Entire filter has no results | Total zero if that fact is known |
+| Page too far yet set still has data | Empty content with determined total or out-of-range policy |
+| Total not requested | Do not expose a dummy number as total |
+| Unable to execute query | Designed error path or degraded state |
 
-## 15. Xác nhận khả năng theo module và loại query
+## 15. Verify Capabilities by Module and Query Type
 
-Không chỉ kiểm tra tên store; cần kiểm tra tổ hợp thực tế:
+Do not just check the store name; verify the actual combination:
 
-| Tổ hợp | Điều cần xác nhận |
+| Combination | What to confirm |
 | --- | --- |
-| JPA derived Page/Slice | Predicate, projection, count, sort và paging được giải quyết đúng |
-| JPQL/SQL native khai báo | Cách áp dụng sort/limit, query đếm và mapping |
-| JPA scrolling | Bộ phiên bản, loại query, loại ScrollPosition và khóa sort được hỗ trợ |
-| Kho tài liệu hoặc công cụ tìm kiếm | API tiếp tục, giới hạn truy cập sâu, semantics count và sort |
-| JDBC so với R2DBC | Phân biệt đồng bộ và reactive, không suy hỗ trợ wrapper từ việc cùng dùng SQL |
-| Repository reactive | Chữ ký publisher được hỗ trợ; `Mono<Page<T>>` không tự có chỉ vì Commons định nghĩa Page |
-| Fragment tùy biến | Implementation thực sự đáp ứng metadata và ngân sách truy cập đã hứa |
+| JPA derived Page/Slice | Predicates, projections, count, sort, and paging resolve properly |
+| Declared JPQL/SQL native | How sort/limit apply, count query, and mapping |
+| JPA scrolling | Supported version set, query types, ScrollPosition types, and sort keys |
+| Document store or search engine | Continuation API, deep-access limits, count and sort semantics |
+| JDBC vs. R2DBC | Distinguish sync and reactive; do not infer wrapper support from sharing SQL |
+| Reactive repository | Supported publisher signatures; `Mono<Page<T>>` does not exist just because Commons defines Page |
+| Custom fragment | Implementation actually satisfies promised metadata and access budget |
 
-Commons cung cấp nền tảng chung. Nó không tự chuyển SQL thành một query tài liệu, biến publisher thành một tổng số hoặc tạo cursor cho mọi nguồn truy vấn.
+Commons provides the shared foundation. It does not automatically turn SQL into a document query, turn a publisher into a total count, or create cursors for every query source.
 
-Một adapter có thể giúp tầng ứng dụng giữ hình dạng DTO nhất quán, nhưng không được làm mất các giới hạn có ý nghĩa của backend. Khi không thể cung cấp một khả năng ở chi phí phù hợp, cần điều chỉnh hợp đồng trước khi tạo một lớp giả lập tốn kém.
+An adapter can help the application layer keep a consistent DTO shape, but must not hide meaningful backend limits. When a capability cannot be delivered at an acceptable cost, adjust the contract before building an expensive emulation layer.
 
-## 16. Đo lường và kiểm thử hợp đồng cùng chi phí
+## 16. Measuring and Testing Both Contract and Cost
 
-### 16.1. Những chỉ số hữu ích
+### 16.1. Useful Metrics
 
-Theo use case và store có thể quan sát:
+Depending on use case and store, you can observe:
 
-- Thời gian lấy nội dung và thời gian count nếu có.
-- Số lượt truy cập dữ liệu trong toàn bộ quá trình tạo phản hồi.
-- Kích thước nội dung, số trường và lượng dữ liệu trả về.
-- Chi phí ở các vùng offset khác nhau, không chỉ trang đầu.
-- Hành vi sort và chỉ mục theo query plan hoặc cơ chế chẩn đoán backend.
-- Số lần tải quan hệ phát sinh ở mapper/serialization nếu có.
+- Content fetch latency and count latency if applicable.
+- Number of data-access round trips across the entire response-building flow.
+- Content size, field count, and returned data volume.
+- Cost across different offset regions, not just the first page.
+- Sort and index behavior via query plans or backend diagnostics.
+- Association-loading count triggered during mapper/serialization if any.
 
-Không cần đưa các chi tiết này vào flow sản phẩm nếu chúng không giúp người dùng quyết định. Chúng cần có ở nơi nhóm phát triển và vận hành đánh giá được nghĩa vụ mà hợp đồng đã tạo ra.
+There is no need to expose these details in product flows if they do not help users decide. They must be visible where development and operations teams can evaluate the obligations the contract created.
 
-### 16.2. Kiểm thử kết quả
+### 16.2. Testing Results
 
-Các trường hợp nên phân biệt:
+Cases worth distinguishing:
 
-| Trường hợp | Bằng chứng cần có |
+| Case | Evidence needed |
 | --- | --- |
-| Trang đầu, giữa, cuối | Nội dung và metadata đúng |
-| Tổng chia hết cho size | `hasNext` không bị suy sai từ kích thước nội dung |
-| Không có kết quả và trang vượt cuối | Không làm mất sự khác nhau của total |
-| Nhiều entity cùng khóa chính | Thứ tự có khóa phụ đúng |
-| Bộ lọc tenant/trạng thái | Nội dung và count đếm cùng tập |
-| DTO projection | Có đúng dữ liệu cần dùng và mapping phù hợp |
-| Thay đổi size/sort/filter | Vị trí mới tuân chính sách API |
+| First, middle, last page | Content and metadata accurate |
+| Total divisible by size | `hasNext` not mis-inferred from content size |
+| No results vs. out-of-bounds page | Preserves the difference in total |
+| Multiple entities sharing primary sort key | Tie-breaker ordering accurate |
+| Tenant/status filters | Content and count count the exact same set |
+| DTO projection | Contains needed fields and proper mapping |
+| Changing size/sort/filter | New position obeys API policy |
 
-### 16.3. Kiểm thử nghĩa vụ truy cập dữ liệu
+### 16.3. Testing Data-Access Obligations
 
-Nếu hợp đồng feed không cần tổng, cần chứng minh đường đó không gọi một count chỉ để bỏ kết quả. Nếu hợp đồng quản trị có tổng, kiểm tra count tương đương predicate nội dung.
+If a feed contract does not need total, prove that path does not run a count only to discard the result. If an admin contract has total, verify count matches the content predicate.
 
-Khi muốn quan sát đường count, fixture phải đủ lớn để implementation không luôn suy ra tổng từ một trang đầu ngắn. Không viết assertion rằng mọi Page luôn có đúng hai truy vấn, vì một số nhánh hợp lệ có thể tránh count.
+When wanting to observe the count path, fixtures must be large enough so the implementation does not always deduce total from a short first page. Do not assert that every `Page` always runs exactly two queries, because valid branches may skip count.
 
-Cũng không chỉ assert số truy vấn tại repository rồi bỏ qua mapper tạo response. Một phép đo có ý nghĩa cần bao phủ đường sử dụng đã cam kết, đồng thời tách các truy vấn chuẩn bị fixture khỏi công việc đang đánh giá.
+Nor should you only assert query count at the repository and ignore the response-building mapper. Meaningful measurement must cover the committed usage path while separating fixture-setup queries from the work being evaluated.
 
-Nếu đánh giá offset sâu hoặc keyset, dùng dữ liệu và kế hoạch thực thi phù hợp backend mục tiêu. Một test vài hàng trong store thay thế không chứng minh ngân sách hiệu năng trên dữ liệu thực tế.
+When evaluating deep offsets or keyset, use data and execution plans representative of the target backend. A few-row test in a substitute store does not prove performance budgets on production data.
 
-## 17. Bài tập thiết kế
+## 17. Design Exercises
 
-### Bài 1: Một abstraction cho ba màn hình
+### Exercise 1: One Abstraction for Three Screens
 
-Một hàm `search(...)` luôn trả `Page<OrderSummary>` được dùng cho bảng quản trị, feed xem tiếp và widget năm đơn mới nhất.
+A function `search(...)` always returns `Page<OrderSummary>` and is used for an admin table, a load-more feed, and a five-latest-orders widget.
 
-**Phân tích:** bảng có thể cần Page, feed có thể chỉ cần Slice/Window, widget có thể chỉ cần danh sách giới hạn. Cần xác định từng nghĩa vụ trước khi thống nhất abstraction. Một kiểu trả về chung không có nghĩa các caller có cùng nhu cầu count.
+**Analysis:** The table may need `Page`, the feed may only need `Slice`/`Window`, and the widget may only need a limited list. Identify each obligation before unifying abstractions. One shared return type does not mean callers share the same count need.
 
-### Bài 2: Tổng bằng không hay chưa tính?
+### Exercise 2: Total Zero or Not Computed?
 
-Feed có hai phần tử và `hasNext = true`, nhưng DTO mặc định `totalElements = 0` vì chưa chạy count.
+A feed has two elements and `hasNext = true`, yet the DTO defaults `totalElements = 0` because count did not run.
 
-**Phân tích:** metadata mâu thuẫn. Hợp đồng nên bỏ trường tổng hoặc biểu đạt rõ tổng không được cung cấp, thay vì dùng số không với nghĩa khác.
+**Analysis:** Metadata contradicts itself. The contract should omit the total field or explicitly express that total is not provided, instead of using zero with a different meaning.
 
-### Bài 3: Size nhỏ nhưng endpoint chậm
+### Exercise 3: Small Size Yet Slow Endpoint
 
-Mỗi trang chỉ có hai mươi đơn. Quan sát cho thấy count join tốn phần lớn thời gian, mapper còn đọc thêm quan hệ cho từng đơn.
+Each page only has twenty orders. Observations show the join count takes most of the time, and the mapper loads additional associations per order.
 
-**Phân tích:** tăng tốc nội dung query chưa đủ. Cần xem caller có thật sự cần total, count có đúng đơn vị và mapper có đang tạo truy vấn bổ sung. Chọn projection/fetch strategy phải đi cùng việc giữ đúng semantics trang.
+**Analysis:** Speeding up the content query alone is not enough. Check whether callers actually need total, whether count uses the right unit, and whether the mapper triggers extra queries. Choosing a projection/fetch strategy must go alongside keeping accurate page semantics.
 
-### Bài 4: Cursor có thay được mọi page index?
+### Exercise 4: Can Cursors Replace Every Page Index?
 
-Một sản phẩm đổi sang cursor nhưng vẫn hứa người dùng nhảy thẳng tới trang số bất kỳ mà không có mốc trước đó.
+A product switches to cursors yet still promises users direct jumps to any arbitrary page number without a prior marker.
 
-**Phân tích:** cần thiết kế một khả năng khác để đáp ứng lời hứa đó hoặc điều chỉnh flow điều hướng. Cursor tiếp tục không tự cung cấp địa chỉ của mọi trang số.
+**Analysis:** Either design another capability to fulfill that promise or adjust the navigation flow. Continuation cursors do not automatically address every numbered page.
 
-### Bài 5: Count lỗi nhưng nội dung đã có
+### Exercise 5: Count Failed Yet Content Is Available
 
-Ứng dụng muốn vẫn trả dữ liệu khi count lỗi.
+The application wants to still return data when count fails.
 
-**Phân tích:** đây là một quyết định hợp đồng suy giảm chức năng. Cần phân biệt tổng không cung cấp được với tổng bằng không, và quyết định caller xử lý ra sao. Không trả một Page thành công với total giả chỉ để giữ cùng kiểu dữ liệu.
+**Analysis:** This is a degraded-mode contract decision. Distinguish an unavailable total from a zero total, and decide how callers handle it. Do not return a successful `Page` with a fake total just to keep the same data type.
 
-## 18. Các điểm cần nhớ
+## 18. Key Takeaways
 
-- Hợp đồng phân trang bắt đầu từ nhu cầu tổng số, điều hướng, dữ liệu trả về và mức nhất quán của caller.
-- Page giao thêm nghĩa vụ metadata tổng; bỏ trường tổng ở response không tự loại bỏ chi phí đã phát sinh.
-- Slice, Window và danh sách giới hạn có thể phù hợp hơn cho những nhu cầu khác, nhưng phải thuộc khả năng thực tế của module/store.
-- Offset, count, sort, mapping và tải quan hệ là các nhóm chi phí riêng cần được quan sát trong toàn bộ use case.
-- Metadata phải phân biệt tổng bằng không, tổng chưa cung cấp, trang vượt phạm vi và lỗi truy vấn.
-- Abstraction tốt giúp nhóm phát triển nhìn thấy những nghĩa vụ đã chọn, giữ API rõ ràng và không giả lập một khả năng tốn kém phía sau một chữ ký tưởng như đơn giản.
+- Pagination contracts start from caller requirements on total counts, navigation, returned data, and consistency level.
+- `Page` adds total metadata obligations; omitting the total field in the response does not automatically remove incurred cost.
+- `Slice`, `Window`, and bounded lists can fit other needs better, provided they are within the module/store's actual capabilities.
+- Offset, count, sort, mapping, and association loading are separate cost groups that must be observed across the entire use case.
+- Metadata must distinguish zero total, unprovided total, out-of-range page, and query error.
+- Good abstractions help engineering teams see chosen obligations, keep APIs clear, and avoid emulating an expensive capability behind a seemingly simple signature.

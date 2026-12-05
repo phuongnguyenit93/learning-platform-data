@@ -1,111 +1,111 @@
-# Giá trị phù hợp để lưu trong phiên và dữ liệu nên thuộc cơ sở dữ liệu nghiệp vụ
+# Values Suitable for Session Storage vs. Data Belonging in the Business Database
 
-Khi dùng Spring Session, ứng dụng có thể lưu `HttpSession` trong Redis, JDBC hoặc một kho dữ liệu dùng chung khác. Điều đó giúp nhiều instance của ứng dụng đọc được cùng một phiên, nhưng không có nghĩa mọi dữ liệu của người dùng đều nên được đưa vào session. Cần phân định rõ **trạng thái tương tác tạm thời** với **dữ liệu nghiệp vụ cần được bảo toàn**. Quyết định này ảnh hưởng trực tiếp đến độ tin cậy, bảo mật, khả năng mở rộng và cách ứng dụng phục hồi sau khi phiên hết hạn.
+When using Spring Session, an application can store `HttpSession` in Redis, JDBC, or another shared data store. That enables multiple application instances to read the same session, but it does not mean all user data should be placed into the session. You must clearly distinguish **temporary interaction state** from **business data that must be preserved**. This decision directly affects reliability, security, scalability, and how the application recovers after a session expires.
 
-## 1. Session giữ vai trò gì trong Spring Session?
+## 1. What role does the session play in Spring Session?
 
-HTTP vốn không tự ghi nhớ trạng thái giữa hai request. Session cung cấp một vùng trạng thái gắn với một lượt tương tác của người dùng. Với Spring Session, mã ứng dụng vẫn thao tác qua API quen thuộc của `HttpSession`, còn Spring Session thay thế cơ chế lưu session mặc định bằng một repository. Repository có thể dùng Redis hoặc JDBC để các instance cùng truy cập dữ liệu phiên.
+HTTP does not inherently remember state between two requests. A session provides a state area tied to a user's interaction session. With Spring Session, application code continues working through the familiar `HttpSession` API, while Spring Session replaces the default session storage mechanism with a repository. The repository can use Redis or JDBC so instances access session data together.
 
-Trình duyệt thường chỉ giữ cookie chứa mã định danh phiên. Các thuộc tính như `checkout.step` hoặc `checkout.cartId` được lưu ở repository phía máy chủ. Cookie không phải nơi lưu toàn bộ dữ liệu nghiệp vụ. Khi trình duyệt gửi lại cookie, Spring Session tìm phiên tương ứng và cung cấp các thuộc tính cho request hiện tại.
+The browser usually holds only a cookie containing the session identifier. Attributes such as `checkout.step` or `checkout.cartId` are stored in the server-side repository. Cookies are not the place to store full business payloads. When the browser sends back the cookie, Spring Session looks up the corresponding session and provides the attributes to the current request.
 
 ```mermaid
 flowchart LR
-    B[Trình duyệt] -->|Cookie chứa session ID| A[Instance ứng dụng A]
-    B -->|Request tiếp theo| C[Instance ứng dụng B]
-    A --> R[(Spring Session Repository<br/>Redis hoặc JDBC)]
+    B[Browser] -->|Cookie with session ID| A[Application Instance A]
+    B -->|Next request| C[Application Instance B]
+    A --> R[(Spring Session Repository<br/>Redis or JDBC)]
     C --> R
-    A --> D[(Cơ sở dữ liệu nghiệp vụ)]
+    A --> D[(Business Database)]
     C --> D
 ```
 
-Repository dùng chung giải quyết việc chia sẻ trạng thái phiên giữa nhiều instance. Nó không biến session thành cơ sở dữ liệu nghiệp vụ. Session thường có thời hạn ngắn, có thể hết hạn do không hoạt động, bị xóa khi đăng xuất hoặc mất đi khi repository được dọn dẹp. Dữ liệu cần tồn tại sau những tình huống đó phải có nơi lưu trữ phù hợp hơn.
+A shared repository solves sharing session state across multiple instances. It does not turn the session into a business database. Sessions usually have short lifetimes and can expire from inactivity, be deleted on logout, or be lost when the repository is cleaned up. Data that needs to survive those situations must have a more suitable storage location.
 
-## 2. Tiêu chí quyết định nên lưu ở đâu
+## 2. Criteria for deciding where to store data
 
-Một giá trị phù hợp với session thường đáp ứng phần lớn các điều kiện sau:
+A value suitable for the session generally meets most of the following conditions:
 
-- Chỉ phục vụ một người dùng hoặc một luồng tương tác đang diễn ra.
-- Có vòng đời ngắn, gắn với phiên hoặc một bước của quy trình.
-- Dung lượng nhỏ và không cần truy vấn, thống kê hay chia sẻ như một bản ghi nghiệp vụ.
-- Có thể tạo lại, yêu cầu người dùng nhập lại hoặc khôi phục từ dữ liệu chuẩn khi session hết hạn.
-- Không phải nguồn dữ liệu có thẩm quyền cho quyết định nghiệp vụ quan trọng.
+- Serves only a single user or an ongoing interaction flow.
+- Has a short lifecycle, tied to the session or a step in a workflow.
+- Is small in size and does not need to be queried, aggregated, or shared like a business record.
+- Can be recreated, re-entered by the user, or restored from authoritative data when the session expires.
+- Is not the authoritative source of data for critical business decisions.
 
-Ngược lại, dữ liệu nên nằm trong cơ sở dữ liệu nghiệp vụ nếu cần tồn tại độc lập với session, cần giao dịch, kiểm toán, truy vấn, quan hệ dữ liệu hoặc được nhiều thiết bị và người dùng có quyền truy cập. Bảng sau giúp so sánh nhanh:
+Conversely, data belongs in the business database if it needs to exist independently of the session, requires transactions, auditing, querying, data relationships, or needs to be accessible across multiple devices and authorized users. The following table provides a quick comparison:
 
-| Tiêu chí | Session | Cơ sở dữ liệu nghiệp vụ |
+| Criterion | Session | Business database |
 |---|---|---|
-| Vòng đời | Thường ngắn, theo thời gian không hoạt động | Theo chính sách lưu trữ của nghiệp vụ |
-| Phạm vi | Một phiên tương tác | Có thể dùng qua nhiều phiên, thiết bị hoặc người dùng được phân quyền |
-| Mục đích | Giữ ngữ cảnh để xử lý request tiếp theo | Lưu trạng thái và sự kiện nghiệp vụ có ý nghĩa lâu dài |
-| Tính bền vững | Có thể mất khi hết hạn hoặc bị xóa | Được bảo toàn theo chính sách sao lưu và lưu trữ |
-| Truy vấn, báo cáo | Không phù hợp | Phù hợp với truy vấn, ràng buộc và báo cáo |
-| Giao dịch | Không thay thế giao dịch nghiệp vụ | Hỗ trợ giao dịch và kiểm soát nhất quán |
-| Kích thước | Nên nhỏ, giới hạn rõ ràng | Có thể lưu cấu trúc dữ liệu lớn hơn theo thiết kế |
+| Lifecycle | Typically short, based on inactivity time | Follows business retention policies |
+| Scope | One interaction session | Can span multiple sessions, devices, or authorized users |
+| Purpose | Holds context to handle the next request | Stores long-lived business state and events |
+| Durability | Can be lost on expiration or deletion | Preserved under backup and retention policies |
+| Querying, reporting | Not suitable | Suitable for queries, constraints, and reporting |
+| Transactions | Does not replace business transactions | Supports transactions and consistency control |
+| Size | Should be small with clear limits | Can store larger data structures by design |
 
-Hãy tự hỏi: “Nếu người dùng đóng trình duyệt, đăng xuất, đổi thiết bị hoặc quay lại vào ngày mai, dữ liệu này có cần còn nguyên không?” Nếu câu trả lời là có, dữ liệu đó thường thuộc cơ sở dữ liệu nghiệp vụ. Nếu câu trả lời là không và dữ liệu chỉ giúp tiếp tục request hoặc quy trình đang diễn ra, session có thể là lựa chọn hợp lý.
+Ask yourself: "If the user closes the browser, logs out, switches devices, or comes back tomorrow, does this data need to remain intact?" If the answer is yes, that data usually belongs in the business database. If the answer is no and the data only helps continue the ongoing request or workflow, the session can be a reasonable choice.
 
-## 3. Những loại giá trị phù hợp để lưu trong session
+## 3. Types of values suitable for storing in the session
 
-### 3.1. Ngữ cảnh của quy trình đang thực hiện
+### 3.1. Context of an in-progress workflow
 
-Session có thể giữ thông tin nhỏ giúp ứng dụng biết người dùng đang ở bước nào của một quy trình ngắn:
+The session can hold small pieces of information that tell the application which step of a short workflow the user is on:
 
-- Bước hiện tại của biểu mẫu nhiều bước, chẳng hạn `checkout.step = DELIVERY`.
-- Mã giỏ hàng hoặc mã bản nháp đang được thao tác, chẳng hạn `checkout.cartId`.
-- Mã phương thức giao hàng hoặc phương án đang được chọn trong lần checkout hiện tại.
-- Một lựa chọn tạm thời chưa được xác nhận, miễn là máy chủ vẫn kiểm tra lại tính hợp lệ khi thực hiện nghiệp vụ.
+- The current step of a multi-step form, such as `checkout.step = DELIVERY`.
+- The ID of the cart or draft currently being edited, such as `checkout.cartId`.
+- The selected delivery method ID or option for the current checkout attempt.
+- A temporary unconfirmed choice, provided the server re-validates it when executing the business operation.
 
-Nên lưu mã định danh hoặc một vài giá trị gọn thay vì lưu toàn bộ đối tượng nghiệp vụ. Khi cần hiển thị giỏ hàng, ứng dụng dùng `cartId` để đọc dữ liệu mới nhất từ cơ sở dữ liệu, rồi kiểm tra giỏ hàng có thuộc người dùng hiện tại hay không.
+Store identifiers or a few compact values instead of entire business objects. When displaying the cart, the application uses `cartId` to read the latest data from the database and checks whether the cart belongs to the current user.
 
-### 3.2. Ngữ cảnh giao diện có thời hạn ngắn
+### 3.2. Short-lived UI context
 
-Các lựa chọn chỉ giúp điều hướng trong phiên có thể được lưu ở session, ví dụ tab đang mở, bộ lọc tạm thời hoặc trang đang xem trong một luồng thao tác. Tuy nhiên, nếu người dùng mong muốn lựa chọn đó được ghi nhớ lâu dài hoặc đồng bộ trên nhiều thiết bị, hãy lưu tùy chọn vào hồ sơ người dùng trong cơ sở dữ liệu. Với bộ lọc có thể chia sẻ hoặc đánh dấu trang, tham số URL đôi khi còn phù hợp hơn session.
+Choices that only assist navigation within a session can be stored in the session, such as the active tab, a temporary filter, or the current page in an interaction flow. However, if users expect that choice to be remembered long-term or synchronized across multiple devices, store the preference in the user profile in the database. For filters that should be shareable or bookmarkable, URL parameters are sometimes even more suitable than the session.
 
-### 3.3. Danh tính xác thực và ngữ cảnh bảo mật
+### 3.3. Authenticated identity and security context
 
-Khi tích hợp Spring Security, `SecurityContext` thường được lưu trong session theo cơ chế tích hợp của Spring Security. Ứng dụng nên dùng cơ chế đó thay vì tự sao chép mật khẩu, thông tin xác thực hoặc toàn bộ đối tượng người dùng vào các thuộc tính session tùy ý. Khi cần mã người dùng, có thể lấy từ principal đã được xác thực.
+When integrating Spring Security, `SecurityContext` is typically stored in the session via Spring Security's integration mechanism. Applications should use that mechanism rather than copying passwords, credentials, or entire user objects into arbitrary session attributes. When a user ID is needed, retrieve it from the authenticated principal.
 
-Không xem vai trò hoặc quyền lưu trong session là nguồn sự thật bất biến. Nếu quyền có thể bị thu hồi trong lúc session còn hiệu lực, ứng dụng cần có chiến lược làm mới hoặc kiểm tra lại quyền phù hợp với yêu cầu bảo mật. Các thao tác nhạy cảm vẫn phải được máy chủ phân quyền ở thời điểm thực hiện.
+Do not treat roles or permissions stored in the session as an immutable source of truth. If permissions can be revoked while a session remains active, the application needs a refresh strategy or re-validation aligned with security requirements. Sensitive operations must still be authorized on the server at execution time.
 
-## 4. Dữ liệu nên thuộc cơ sở dữ liệu nghiệp vụ
+## 4. Data that belongs in the business database
 
-Các nhóm dữ liệu sau thường cần được lưu bằng mô hình dữ liệu nghiệp vụ:
+The following categories of data typically need to be stored in the business data model:
 
-- **Hồ sơ người dùng:** tên, địa chỉ, thông tin liên hệ, tùy chọn lâu dài và các thông tin người dùng mong muốn dùng lại ở những lần đăng nhập sau.
-- **Giỏ hàng có giá trị lâu dài:** các dòng hàng, số lượng, chủ sở hữu, thời điểm cập nhật và trạng thái giỏ hàng nếu cần khôi phục sau khi đăng xuất hoặc đổi thiết bị.
-- **Đơn hàng và thanh toán:** mã đơn, mặt hàng, giá tại thời điểm mua, trạng thái thanh toán, hóa đơn và lịch sử xử lý. Session không thể thay thế bản ghi đơn hàng.
-- **Tồn kho và giá:** số lượng có thể bán, bảng giá và khuyến mại có hiệu lực. Đây là dữ liệu phải được đọc và kiểm tra lại từ nguồn có thẩm quyền khi xác nhận giao dịch.
-- **Dữ liệu cần kiểm toán:** chấp thuận điều khoản, lịch sử thay đổi, trạng thái phê duyệt và các sự kiện phải truy vết.
-- **Bản nháp hoặc quy trình cần tiếp tục về sau:** hồ sơ đăng ký nhiều ngày, đơn xin phê duyệt hoặc biểu mẫu cần khôi phục sau khi phiên hết hạn.
-- **Quyền và cấu hình dùng chung:** vai trò, chính sách truy cập, cấu hình tổ chức và dữ liệu được nhiều request hoặc người dùng có quyền truy cập.
+- **User profile:** name, address, contact information, persistent preferences, and details users expect across future logins.
+- **Long-lived shopping cart:** line items, quantities, owner, update timestamps, and cart state if recovery after logout or device switching is needed.
+- **Orders and payments:** order ID, items, price at time of purchase, payment status, invoices, and processing history. Sessions cannot substitute for order records.
+- **Inventory and pricing:** sellable quantities, price lists, and active promotions. This data must be read and re-verified from an authoritative source when confirming a transaction.
+- **Auditable data:** terms acceptance, change history, approval status, and events requiring traceability.
+- **Drafts or workflows to resume later:** multi-day applications, approval requests, or forms that must be recoverable after the session expires.
+- **Shared permissions and configurations:** roles, access policies, organization settings, and data accessible by multiple requests or users.
 
-Nếu dữ liệu cần được giữ lại theo yêu cầu nghiệp vụ hoặc pháp lý, phải thiết kế thời hạn lưu trữ và cơ chế xóa trong tầng dữ liệu nghiệp vụ. TTL của session chỉ điều khiển vòng đời phiên, không phải chính sách lưu trữ hồ sơ, đơn hàng hay sự đồng ý của người dùng.
+If data must be retained for business or legal reasons, retention periods and deletion mechanisms must be designed in the business data layer. Session TTL only governs session lifecycle, not retention policies for profiles, orders, or user consents.
 
-## 5. Xử lý các trường hợp dễ nhầm lẫn
+## 5. Handling commonly confused cases
 
-### Giỏ hàng
+### Shopping cart
 
-Giỏ hàng là ví dụ thường gây nhầm lẫn. Nếu giỏ hàng chỉ là lựa chọn tạm thời trong một phiên khách vãng lai và được phép mất khi session hết hạn, có thể giữ một bản trạng thái nhỏ trong session. Tuy nhiên, với cửa hàng mà người dùng mong muốn giỏ hàng tồn tại qua nhiều lần đăng nhập, nhiều thiết bị hoặc cần khôi phục sau sự cố, các dòng hàng phải được lưu trong cơ sở dữ liệu. Session khi đó chỉ cần giữ `cartId` hoặc mã ngữ cảnh hiện tại.
+The shopping cart is a frequent source of confusion. If a cart is purely a temporary selection in an anonymous guest session and is allowed to disappear when the session expires, a small state representation may live in the session. However, for a store where users expect carts to persist across logins, across devices, or be recoverable after failures, line items must be stored in the database. The session then only needs to hold `cartId` or the current context identifier.
 
-Ngay cả khi session giữ `cartId`, ứng dụng phải kiểm tra quyền sở hữu giỏ hàng và đọc lại giá, khuyến mại, tồn kho trước khi tạo đơn. Không tin vào tổng tiền hoặc giá sản phẩm do trình duyệt gửi lên hay vào một bản sao cũ được lưu trong session.
+Even when the session holds `cartId`, the application must verify cart ownership and re-read prices, promotions, and inventory before creating an order. Do not trust totals or product prices submitted by the browser or a stale copy stored in the session.
 
-### Quy trình checkout
+### Checkout workflow
 
-Session có thể giữ bước hiện tại, phương thức giao hàng được chọn và mã địa chỉ đã chọn. Khi người dùng xác nhận, ứng dụng đọc giỏ hàng và địa chỉ từ cơ sở dữ liệu, kiểm tra quyền truy cập, kiểm tra lại giá và tồn kho, sau đó tạo đơn hàng trong giao dịch nghiệp vụ. Sau khi hoàn tất, có thể xóa các thuộc tính checkout khỏi session.
+The session can hold the current step, chosen delivery method, and selected address ID. When the user confirms, the application reads the cart and address from the database, checks access permissions, re-verifies pricing and inventory, and creates the order inside a business transaction. Upon completion, checkout attributes can be removed from the session.
 
-Nếu người dùng cần rời trang rồi tiếp tục checkout sau nhiều giờ hoặc từ thiết bị khác, hãy lưu bản nháp checkout trong cơ sở dữ liệu với trạng thái và thời hạn riêng. Không kéo dài session vô hạn để mô phỏng một bản nháp nghiệp vụ.
+If the user needs to leave the page and resume checkout hours later or from another device, store the checkout draft in the database with its own status and expiration. Do not extend the session indefinitely to mimic a business draft.
 
-### Biểu mẫu nhiều bước
+### Multi-step forms
 
-Một biểu mẫu ngắn, chỉ cần hoàn tất trong một phiên, có thể giữ bước hiện tại và một số lựa chọn tạm thời trong session. Nếu biểu mẫu có dữ liệu quan trọng, cần lưu từng bước, có thể chỉnh sửa, cần kiểm toán hoặc phải khôi phục sau khi mất kết nối, hãy lưu bản nháp trong cơ sở dữ liệu. Có thể kết hợp hai nơi: cơ sở dữ liệu giữ nội dung bản nháp, session giữ mã bản nháp và vị trí người dùng đang xem.
+A short form that only needs to be completed within a single session can keep the current step and a few temporary selections in the session. If the form contains important data, needs step-by-step saving, needs editing, requires auditing, or must recover after connection loss, store the draft in the database. Both can be combined: the database holds the draft contents, while the session holds the draft ID and the user's current position.
 
-### Thông báo sau redirect
+### Post-redirect messages
 
-Thông báo chỉ hiển thị một lần sau redirect thường phù hợp với flash attribute hoặc cơ chế lưu tạm theo request của framework. Không nên giữ một thông báo dùng một lần trong session lâu hơn cần thiết. Hãy chọn phạm vi lưu trữ nhỏ nhất đáp ứng đúng vòng đời của dữ liệu.
+Messages displayed once after a redirect usually fit flash attributes or the framework's request-scoped temporary storage. Avoid keeping a one-time message in the session longer than necessary. Choose the smallest storage scope that matches the data's lifecycle.
 
-## 6. Ví dụ: lưu ngữ cảnh checkout, còn dữ liệu giỏ hàng ở cơ sở dữ liệu
+## 6. Example: storing checkout context in the session while keeping cart data in the database
 
-Ví dụ sau minh họa việc session giữ mã giỏ hàng, mã phương thức giao hàng và bước hiện tại. `CartService` và `CheckoutService` đại diện cho các dịch vụ nghiệp vụ của ứng dụng; chúng phải kiểm tra quyền sở hữu và đọc dữ liệu chuẩn từ cơ sở dữ liệu.
+The following example illustrates keeping the cart ID, delivery method ID, and current step in the session. `CartService` and `CheckoutService` represent the application's business services; they must verify ownership and read authoritative data from the database.
 
 ```java
 import java.security.Principal;
@@ -139,7 +139,7 @@ class CheckoutSessionController {
             @RequestBody CheckoutContextRequest request,
             Principal principal,
             HttpSession session) {
-        // Kiểm tra giỏ hàng thuộc về người dùng đã xác thực.
+        // Verify that the cart belongs to the authenticated user.
         cartService.assertOwnedBy(request.cartId(), principal.getName());
 
         session.setAttribute(CART_ID, request.cartId());
@@ -157,7 +157,7 @@ class CheckoutSessionController {
             throw new IllegalStateException("Checkout context has expired");
         }
 
-        // Dịch vụ đọc lại giỏ hàng, kiểm tra giá/tồn kho và tạo đơn trong DB.
+        // Service re-reads the cart, checks price/inventory, and creates the order in DB.
         OrderResponse order = checkoutService.createOrder(
                 cartId, deliveryOptionId, principal.getName());
 
@@ -178,69 +178,69 @@ class CheckoutSessionController {
 record CheckoutContextRequest(String cartId, String deliveryOptionId) {}
 ```
 
-Trong ví dụ này, session chỉ giữ một vài chuỗi nhỏ. Các giá trị nhận từ request vẫn phải được xác thực: mã giỏ hàng phải thuộc người dùng hiện tại, phương thức giao hàng phải còn hiệu lực và có thể áp dụng cho địa chỉ/đơn hàng. Khi tạo đơn, `CheckoutService` cần tính toán từ dữ liệu nghiệp vụ hiện tại và ghi đơn trong một giao dịch. Việc xóa ngữ cảnh checkout sau khi hoàn tất giúp tránh dùng lại trạng thái cũ ở lần thao tác tiếp theo.
+In this example, the session holds only a few small strings. Values received from the request must still be validated: the cart ID must belong to the current user, and the delivery option must still be valid and applicable to the address/order. When creating the order, `CheckoutService` computes from current business data and persists the order in a transaction. Clearing the checkout context after completion avoids reusing stale state on the next attempt.
 
-Đây là ví dụ về ranh giới dữ liệu, không phải một triển khai đầy đủ cho mọi ứng dụng. Tên dịch vụ, kiểu trả về và chính sách lỗi cần được điều chỉnh theo mô hình nghiệp vụ thực tế. Nếu dùng Spring Security, `Principal` phải đến từ ngữ cảnh xác thực đã được cấu hình và endpoint phải được bảo vệ phù hợp.
+This is an example of data boundaries, not a complete implementation for every application. Service names, return types, and error policies must be adapted to the actual business model. When using Spring Security, `Principal` must come from the configured security context and the endpoint must be appropriately protected.
 
-## 7. Những dữ liệu không nên đưa vào session
+## 7. Data that should not be put in the session
 
-Tránh lưu các loại dữ liệu sau, trừ khi có thiết kế bảo mật và lý do kỹ thuật được đánh giá rõ ràng:
+Avoid storing the following types of data unless there is a clearly evaluated security design and technical justification:
 
-- Mật khẩu, bí mật xác thực, khóa riêng, mã khôi phục hoặc token có quyền truy cập rộng. Không nhân bản thông tin xác thực vào thuộc tính tùy ý; để cơ chế bảo mật chuyên dụng quản lý chúng.
-- Số thẻ thanh toán, mã bảo mật thẻ hoặc dữ liệu thanh toán nhạy cảm. Dùng nhà cung cấp thanh toán và token tham chiếu phù hợp.
-- Toàn bộ entity JPA, đồ thị đối tượng lớn, proxy lazy hoặc collection chứa nhiều bản ghi. Chúng làm session phình to, khó tuần tự hóa và có thể mang dữ liệu cũ.
-- Tệp tải lên, nội dung lớn, kết quả tìm kiếm lớn hoặc dữ liệu có thể truy vấn lại. Lưu tệp ở kho phù hợp và chỉ giữ mã tham chiếu nếu thật sự cần.
-- Giá, tồn kho, hạn mức, quyền hoặc trạng thái mà quyết định nghiệp vụ cần được xác nhận tại thời điểm thao tác. Session có thể chứa bản sao cũ và không đảm bảo đồng bộ với nguồn dữ liệu chuẩn.
-- Bản ghi cần kiểm toán hoặc phải được bảo toàn sau khi người dùng đăng xuất.
+- Passwords, authentication secrets, private keys, recovery codes, or broadly scoped access tokens. Do not duplicate credentials into arbitrary attributes; let dedicated security mechanisms manage them.
+- Payment card numbers, card security codes, or sensitive payment data. Use a payment provider and appropriate reference tokens.
+- Full JPA entities, large object graphs, lazy proxies, or collections containing many records. They bloat the session, complicate serialization, and can carry stale data.
+- Uploaded files, large payloads, large search results, or re-queryable data. Store files in an appropriate store and keep only a reference ID if genuinely needed.
+- Prices, inventory, quotas, permissions, or state where business decisions must be verified at operation time. The session may hold a stale copy and is not guaranteed to stay synchronized with the authoritative data source.
+- Records requiring auditing or preservation after the user logs out.
 
-Không nên coi session là cache tổng quát. Cache có chính sách nhất quán, làm mới và loại bỏ riêng; session có vòng đời gắn với người dùng và cookie. Dùng session cho dữ liệu có thể tái tạo nhưng lớn hoặc được nhiều luồng dùng chung sẽ làm tăng chi phí lưu trữ và khiến hành vi ứng dụng khó dự đoán.
+Do not treat the session as a general-purpose cache. Caches have dedicated consistency, refresh, and eviction policies; sessions have lifecycles tied to users and cookies. Using the session for reproducible data that is large or shared across flows increases storage cost and makes application behavior harder to predict.
 
-## 8. Lưu ý khi vận hành với Redis hoặc JDBC
+## 8. Operational considerations with Redis or JDBC
 
-**TTL và hết hạn.** Thời gian timeout của session thường dựa trên khoảng không hoạt động. Khi phiên hết hạn, các thuộc tính trong phiên có thể không còn. Hãy xử lý trường hợp thiếu thuộc tính như một trạng thái bình thường: yêu cầu người dùng bắt đầu lại hoặc khôi phục từ bản nháp trong cơ sở dữ liệu. Không dùng TTL session làm TTL cho đơn hàng, giỏ hàng hoặc hồ sơ.
+**TTL and expiration.** Session timeout is typically based on inactivity duration. When a session expires, its attributes may no longer exist. Handle missing attributes as a normal state: ask the user to start over or restore from a draft in the database. Do not use session TTL as the TTL for orders, carts, or profiles.
 
-**Tuần tự hóa và tương thích phiên bản.** Repository phải tuần tự hóa các thuộc tính để lưu trữ. Ưu tiên kiểu dữ liệu đơn giản, nhỏ và ổn định như chuỗi, số, enum hoặc DTO có cấu trúc rõ ràng. Tránh entity JPA và đối tượng phụ thuộc vào trạng thái runtime. Khi triển khai phiên bản ứng dụng mới, cần cân nhắc session cũ được tạo bởi phiên bản trước có còn đọc được hay không; thay đổi tên lớp hoặc cấu trúc đối tượng có thể gây lỗi giải tuần tự hóa.
+**Serialization and version compatibility.** The repository must serialize attributes for storage. Prefer simple, small, and stable data types such as strings, numbers, enums, or well-structured DTOs. Avoid JPA entities and objects tied to runtime state. When deploying a new application version, consider whether existing sessions created by the previous version can still be read; changing class names or object structures can cause deserialization errors.
 
-**Kích thước và tần suất ghi.** Mỗi thuộc tính bổ sung làm tăng dung lượng lưu trữ và có thể tăng chi phí đọc/ghi Redis hoặc JDBC. Đặt giới hạn hợp lý cho dữ liệu session, không lưu các danh sách lớn và chỉ cập nhật khi trạng thái thực sự thay đổi. Với JDBC, session còn tạo tải đọc/ghi lên cơ sở dữ liệu; với Redis, cần tính dung lượng bộ nhớ và chính sách eviction.
+**Size and write frequency.** Each additional attribute increases storage volume and may increase Redis or JDBC read/write overhead. Set reasonable bounds for session data, avoid storing large lists, and only update when state actually changes. With JDBC, sessions also add read/write load to the database; with Redis, account for memory capacity and eviction policies.
 
-**Nhiều request đồng thời.** Một người dùng có thể mở nhiều tab và gửi nhiều request cùng lúc. Hai request cùng đọc rồi ghi lại một đối tượng mutable trong session có thể ghi đè thay đổi của nhau. Giữ các thuộc tính độc lập, tránh read-modify-write phức tạp trong session. Nếu cần bảo đảm một thay đổi nghiệp vụ chỉ diễn ra một lần hoặc phải cập nhật nguyên tử, dùng ràng buộc, transaction, optimistic locking hoặc cơ chế đồng bộ thích hợp ở tầng nghiệp vụ.
+**Multiple concurrent requests.** A user can open multiple tabs and send multiple requests at the same time. Two requests that read and write back a mutable object in the session may overwrite each other's changes. Keep attributes independent and avoid complex read-modify-write patterns in the session. If a business change must happen only once or update atomically, use constraints, transactions, optimistic locking, or appropriate synchronization in the business layer.
 
-**Đăng xuất và cookie.** Khi đăng xuất, cần để Spring Security hoặc cơ chế đăng xuất của ứng dụng xóa session và cookie theo cấu hình. Cookie session nên được thiết lập phù hợp với HTTPS, `Secure`, `HttpOnly` và `SameSite`; không đưa session ID vào URL. Các thuộc tính session có thể chứa ngữ cảnh riêng tư nên cần giới hạn quyền truy cập vào repository và bảo vệ dữ liệu lưu trữ.
+**Logout and cookies.** On logout, ensure Spring Security or the application's logout mechanism deletes the session and cookie as configured. Session cookies should be configured appropriately with HTTPS, `Secure`, `HttpOnly`, and `SameSite`; do not place session IDs in URLs. Because session attributes can contain private context, restrict access to the repository and protect stored data.
 
-**Không giả định session tồn tại mãi.** Redis có thể khởi động lại, dữ liệu có thể bị loại bỏ hoặc session có thể hết hạn; JDBC cũng có thể gặp lỗi kết nối hay dọn dẹp dữ liệu. Request cần phản hồi rõ ràng khi session không còn. Những thay đổi nghiệp vụ đã xác nhận phải được ghi trong cơ sở dữ liệu nghiệp vụ với transaction và cơ chế xử lý lỗi phù hợp, để mất session không làm mất đơn hàng hoặc trạng thái đã cam kết.
+**Do not assume sessions live forever.** Redis can restart, data can be evicted, or sessions can expire; JDBC can also experience connection errors or data cleanup. Requests must respond cleanly when a session is gone. Confirmed business changes must be recorded in the business database with proper transactions and error handling so losing a session never loses orders or committed state.
 
-## 9. Quy trình phân loại một thuộc tính mới
+## 9. Process for classifying a new attribute
 
-Khi thiết kế một thuộc tính, hãy đi qua các câu hỏi theo thứ tự:
+When designing an attribute, walk through these questions in order:
 
-1. Giá trị có cần tồn tại sau khi đăng xuất, hết hạn session hoặc đổi thiết bị không? Nếu có, lưu trong cơ sở dữ liệu nghiệp vụ.
-2. Giá trị có phải nguồn sự thật cho giá, quyền, tồn kho, thanh toán hoặc một quyết định nghiệp vụ không? Nếu có, lưu và kiểm tra ở tầng nghiệp vụ; session chỉ có thể giữ mã tham chiếu hoặc lựa chọn tạm thời.
-3. Giá trị có nhỏ, ngắn hạn và chỉ phục vụ một phiên tương tác không? Nếu có, session là ứng viên phù hợp.
-4. Giá trị có thể được tạo lại từ URL, request, cache hoặc cơ sở dữ liệu không? Chọn nơi lưu có vòng đời ngắn nhất và đơn giản nhất đáp ứng trải nghiệm cần thiết.
-5. Nếu session mất hoặc hai request cập nhật đồng thời, hậu quả là gì? Nếu gây mất dữ liệu nghiệp vụ hoặc sai lệch giao dịch, thiết kế cần dựa vào cơ sở dữ liệu và cơ chế nhất quán phù hợp.
+1. Does the value need to survive logout, session expiration, or switching devices? If yes, store it in the business database.
+2. Is the value the source of truth for pricing, permissions, inventory, payments, or a business decision? If yes, store and validate it in the business layer; the session may only hold a reference ID or temporary choice.
+3. Is the value small, short-lived, and used only within a single interaction session? If yes, the session is a suitable candidate.
+4. Can the value be recreated from the URL, request, cache, or database? Choose the storage location with the shortest and simplest lifecycle that satisfies the required experience.
+5. If the session is lost or two requests update concurrently, what is the consequence? If it causes lost business data or inconsistent transactions, the design must rely on the database and appropriate consistency mechanisms.
 
-Ví dụ phân loại nhanh:
+Quick classification examples:
 
-| Thuộc tính | Nơi lưu phù hợp | Lý do |
+| Attribute | Suitable storage | Reason |
 |---|---|---|
-| Bước hiện tại của wizard ngắn | Session | Ngữ cảnh tạm thời của một lượt tương tác |
-| `cartId` đang checkout | Session có thể giữ mã; giỏ hàng ở DB | Session giữ tham chiếu, DB giữ dữ liệu chuẩn |
-| Các dòng hàng cần khôi phục ngày mai | DB | Cần tồn tại qua nhiều session |
-| Tổng tiền đơn hàng đã xác nhận | DB | Dữ liệu nghiệp vụ cần giao dịch và kiểm toán |
-| Tab giao diện đang mở | Session hoặc URL | Tùy có cần chia sẻ/đánh dấu trang hay không |
-| Địa chỉ giao hàng trong hồ sơ | DB | Dữ liệu hồ sơ dùng lại lâu dài |
-| Mã địa chỉ được chọn trong checkout | Session có thể giữ mã | Chỉ là lựa chọn tạm thời; phải kiểm tra quyền và dữ liệu ở DB |
-| Thông báo hiển thị một lần | Flash attribute/request | Vòng đời ngắn hơn session thông thường |
+| Current step of a short wizard | Session | Temporary context of a single interaction flow |
+| `cartId` during checkout | Session can hold ID; cart in DB | Session holds reference, DB holds authoritative data |
+| Line items needing recovery tomorrow | DB | Must persist across multiple sessions |
+| Confirmed order total | DB | Business data requiring transactions and auditing |
+| Active UI tab | Session or URL | Depends on whether sharing/bookmarking is needed |
+| Delivery address in user profile | DB | Long-lived reusable profile data |
+| Address ID selected during checkout | Session can hold ID | Only a temporary choice; must verify permissions and data in DB |
+| One-time notification message | Flash attribute/request | Shorter lifecycle than a typical session |
 
-## 10. Kiểm tra thiết kế trước khi đưa vào vận hành
+## 10. Pre-production design verification
 
-Với mỗi loại dữ liệu session, hãy xác định rõ tên thuộc tính, kiểu dữ liệu, kích thước dự kiến, lý do cần lưu, thời điểm tạo, thời điểm xóa và hành vi khi session hết hạn. Kiểm tra các tình huống sau trong ứng dụng:
+For each type of session data, clearly specify the attribute name, data type, expected size, reason for storage, creation point, deletion point, and behavior on session expiration. Test the following scenarios in the application:
 
-- Request kế tiếp được xử lý ở instance khác nhưng vẫn nhận đúng session khi dùng cùng cookie và repository dùng chung.
-- Session hết hạn giữa quy trình; ứng dụng thông báo phù hợp hoặc khôi phục dữ liệu từ bản nháp nghiệp vụ.
-- Người dùng đăng xuất rồi đăng nhập lại; không còn ngữ cảnh nhạy cảm từ session cũ.
-- Người dùng sửa giỏ hàng ở tab khác; thao tác xác nhận đọc lại dữ liệu chuẩn và phát hiện thay đổi cần thiết.
-- Hai request đồng thời cập nhật cùng một quy trình; dữ liệu nghiệp vụ không bị ghi đè hoặc tạo giao dịch trùng.
-- Nâng cấp ứng dụng khi vẫn còn session được tạo bởi phiên bản trước; dữ liệu có thể đọc được hoặc được xử lý an toàn khi không tương thích.
+- A subsequent request is handled by another instance yet still resolves the same session when using the same cookie and shared repository.
+- The session expires mid-workflow; the application notifies appropriately or restores data from a business draft.
+- The user logs out and logs back in; no sensitive context remains from the old session.
+- The user modifies the cart in another tab; the confirmation operation re-reads authoritative data and detects necessary changes.
+- Two concurrent requests update the same workflow; business data is not overwritten and duplicate transactions are not created.
+- Upgrading the application while sessions created by the previous version still exist; data can be read or is handled safely when incompatible.
 
-Một thiết kế tốt dùng session để giữ ngữ cảnh ngắn hạn và dùng cơ sở dữ liệu nghiệp vụ làm nguồn sự thật cho dữ liệu cần bảo toàn. Với Spring Session, Redis hoặc JDBC giúp chia sẻ session giữa nhiều instance; chúng không thay đổi nguyên tắc phân định này. Khi không chắc chắn, hãy lưu mã tham chiếu nhỏ trong session và để dịch vụ nghiệp vụ đọc, xác thực, cập nhật dữ liệu chuẩn trong cơ sở dữ liệu.
+A good design uses the session to hold short-term context and uses the business database as the source of truth for data that must be preserved. With Spring Session, Redis or JDBC enables sharing sessions across multiple instances; they do not change this boundary principle. When in doubt, store a small reference ID in the session and let the business service read, validate, and update the authoritative data in the database.

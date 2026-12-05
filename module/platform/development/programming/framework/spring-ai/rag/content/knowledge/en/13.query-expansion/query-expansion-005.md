@@ -1,66 +1,66 @@
-# Giữ phạm vi quyền và metadata trên mọi truy vấn mở rộng
+# Preserving Authorization Scope and Metadata Across All Expanded Queries
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG), query expansion tạo nhiều cách diễn đạt từ một câu hỏi để tăng khả năng tìm thấy bằng chứng. Spring AI cung cấp `MultiQueryExpander` để sinh các truy vấn đa dạng bằng mô hình ngôn ngữ. Tuy nhiên, mỗi truy vấn mở rộng vẫn phải tìm trong đúng tập tài liệu mà người dùng được phép truy cập.
+In a Retrieval-Augmented Generation (RAG) application, query expansion produces multiple phrasings of a single question to increase the chance of finding evidence. Spring AI provides `MultiQueryExpander` to generate diverse queries using a language model. However, every expanded query must still search within the exact set of documents the user is authorized to access.
 
-Đây là yêu cầu quan trọng khi một vector store chứa dữ liệu của nhiều tenant, phòng ban, dự án hoặc mức phân loại. Nếu câu hỏi gốc có filter theo `tenant_id`, `access_groups`, trạng thái tài liệu hay thời gian hiệu lực nhưng một truy vấn mở rộng bị mất filter, hệ thống có thể truy xuất dữ liệu ngoài phạm vi. Việc hợp nhất kết quả sau đó không khắc phục được lỗi phân quyền đã xảy ra ở bước tìm kiếm.
+This is a critical requirement when a single vector store holds data across multiple tenants, departments, projects, or classification levels. If the original question carries filters for `tenant_id`, `access_groups`, document status, or effective date, and an expanded query loses that filter, the system can retrieve out-of-scope data. Merging results afterward cannot undo an authorization failure that already occurred during search.
 
-Vì vậy, cần duy trì hai loại metadata xuyên suốt pipeline: metadata của truy vấn (phạm vi và tham số được máy chủ xác thực) và metadata của tài liệu (tenant, quyền, phiên bản, nguồn và vị trí đã lưu khi ingestion). Mô hình ngôn ngữ chỉ được phép đề xuất phần văn bản truy vấn. Nó không được tạo, sửa hoặc nới lỏng điều kiện phân quyền.
+Therefore, two kinds of metadata must be maintained throughout the pipeline: query metadata (server-authenticated scope and parameters) and document metadata (tenant, permissions, version, source, and location stored during ingestion). The language model is only permitted to suggest query text. It must never create, modify, or relax authorization conditions.
 
-Bài học này trình bày cách giữ phạm vi quyền và metadata trên mọi truy vấn mở rộng bằng `Query`, `MultiQueryExpander`, `QueryExpander`, `VectorStoreDocumentRetriever` và `RetrievalAugmentationAdvisor`; cách kiểm tra metadata của tài liệu sau khi hợp nhất; cùng các bài kiểm thử để chứng minh không có truy vấn nào thoát khỏi phạm vi đã xác thực.
+This lesson covers how to preserve authorization scope and metadata across all expanded queries using `Query`, `MultiQueryExpander`, `QueryExpander`, `VectorStoreDocumentRetriever`, and `RetrievalAugmentationAdvisor`; how to validate document metadata after merging; and tests that prove no query escapes the authenticated scope.
 
-## 1. Query expansion tạo nhiều truy vấn cho cùng một ý định
+## 1. Query Expansion Creates Multiple Queries for the Same Intent
 
-Một câu hỏi có thể được diễn đạt theo nhiều cách. Ví dụ, người dùng hỏi “Làm sao giới hạn tài liệu theo tenant trong Spring AI?”. Hệ thống có thể tạo thêm các truy vấn:
+A question can be phrased in several ways. For example, a user asks “How do I restrict documents by tenant in Spring AI?”. The system might generate additional queries:
 
-- “Cấu hình tenant metadata filter cho Spring AI RAG như thế nào?”
-- “Cách lọc vector search theo tenant_id trong Spring AI?”
-- “Làm thế nào để chỉ truy xuất chunk thuộc tenant hiện tại?”
+- “How to configure a tenant metadata filter for Spring AI RAG?”
+- “How to filter vector search by tenant_id in Spring AI?”
+- “How to retrieve only chunks belonging to the current tenant?”
 
-Các truy vấn này khác nhau về từ ngữ nhưng phải giữ nguyên mục tiêu và phạm vi dữ liệu. Tất cả đều tìm trong cùng tập tài liệu mà người dùng được quyền xem.
+These queries differ in wording but must preserve the exact same goal and data scope. All of them search within the same set of documents the user is authorized to view.
 
-`MultiQueryExpander` triển khai `QueryExpander`, dùng chat model tạo nhiều biến thể ngữ nghĩa. API `expand(Query)` trả về `List<Query>`. Theo cấu hình mặc định, danh sách còn bao gồm truy vấn gốc; có thể thay đổi hành vi này bằng `includeOriginal(...)` trong builder.
+`MultiQueryExpander` implements `QueryExpander` and uses a chat model to generate semantic variants. The `expand(Query)` API returns `List<Query>`. By default, the list also includes the original query; this behavior can be changed via `includeOriginal(...)` on the builder.
 
 ```mermaid
 flowchart TD
-    A[Câu hỏi gốc] --> B[Query + history + context đã xác thực]
+    A[Original question] --> B[Authenticated Query + history + context]
     B --> C[MultiQueryExpander]
-    C --> D1[Query biến thể 1]
-    C --> D2[Query biến thể 2]
-    C --> D3[Query biến thể 3]
-    C --> D4[Query gốc nếu được giữ]
-    D1 --> E[Kiểm tra và gắn lại scope]
+    C --> D1[Variant query 1]
+    C --> D2[Variant query 2]
+    C --> D3[Variant query 3]
+    C --> D4[Original query if kept]
+    D1 --> E[Validate and reattach scope]
     D2 --> E
     D3 --> E
     D4 --> E
-    E --> F1[Retrieval có filter]
-    E --> F2[Retrieval có filter]
-    E --> F3[Retrieval có filter]
-    E --> F4[Retrieval có filter]
-    F1 --> G[Hợp nhất và loại trùng]
+    E --> F1[Filtered retrieval]
+    E --> F2[Filtered retrieval]
+    E --> F3[Filtered retrieval]
+    E --> F4[Filtered retrieval]
+    F1 --> G[Merge and deduplicate]
     F2 --> G
     F3 --> G
     F4 --> G
-    G --> H[Kiểm tra metadata tài liệu]
-    H --> I[Context assembly và generation]
+    G --> H[Verify document metadata]
+    H --> I[Context assembly and generation]
 ```
 
-Điểm cần giữ là tất cả truy vấn đều có cùng phạm vi quyền. Expansion thay đổi `Query.text`; nó không được phép thay tenant, nhóm quyền, trạng thái tài liệu hoặc điều kiện truy xuất do ứng dụng xác định.
+The invariant to maintain is that every query shares the same authorization scope. Expansion modifies `Query.text`; it must never alter tenant, permission groups, document status, or retrieval conditions defined by the application.
 
-## 2. Phân biệt metadata của Query và metadata của Document
+## 2. Distinguishing Query Metadata from Document Metadata
 
-Trong Spring AI, `Query` và `Document` là hai đối tượng khác nhau, có metadata phục vụ hai mục đích khác nhau.
+In Spring AI, `Query` and `Document` are distinct objects with metadata serving two different purposes.
 
-| Đối tượng | Dữ liệu | Vai trò |
+| Object | Data | Role |
 |---|---|---|
-| `Query.text()` | Văn bản truy vấn | Nội dung dùng để embedding và tìm kiếm |
-| `Query.history()` | Các message hội thoại | Cung cấp lịch sử cho các thành phần biến đổi truy vấn |
-| `Query.context()` | `Map<String, Object>` | Mang filter expression và tham số của request RAG |
-| `Document.getText()` | Nội dung chunk | Bằng chứng được truy xuất |
-| `Document.getMetadata()` | Metadata lưu cùng chunk | Tenant, nhóm quyền, phiên bản, nguồn, vị trí và thuộc tính tài liệu |
+| `Query.text()` | Query text | Content used for embedding and search |
+| `Query.history()` | Conversation messages | Supplies history to query transformation components |
+| `Query.context()` | `Map<String, Object>` | Carries filter expressions and RAG request parameters |
+| `Document.getText()` | Chunk content | Retrieved evidence |
+| `Document.getMetadata()` | Metadata stored with chunk | Tenant, permission groups, version, source, location, and document attributes |
 
-`Query.context()` không phải metadata của tài liệu. Nó mang các tham số áp dụng cho một lần tìm kiếm. Ngược lại, `Document.metadata` được tạo khi lập chỉ mục và mô tả chính chunk đang được tìm.
+`Query.context()` is not document metadata. It carries parameters applied to a single search request. Conversely, `Document.metadata` is created at indexing time and describes the chunk being searched.
 
-Ví dụ một chunk được lập chỉ mục có thể mang metadata:
+For example, an indexed chunk might carry metadata like:
 
 ```java
 Map<String, Object> documentMetadata = new HashMap<>();
@@ -79,11 +79,11 @@ Document chunk = new Document(
 );
 ```
 
-Đây là ví dụ schema do ứng dụng quy ước. Mọi chunk phải nhận metadata phân quyền từ hệ thống quản lý tài liệu đã xác thực. Không lấy `tenant_id` hoặc `access_group` từ nội dung file, câu hỏi hay kết quả do mô hình tạo.
+This is an application-defined schema example. Every chunk must receive its authorization metadata from an authenticated document management system. Never extract `tenant_id` or `access_group` from file contents, user questions, or model outputs.
 
-## 3. Phạm vi quyền phải được tạo từ danh tính đã xác thực
+## 3. Scope Must Be Built from an Authenticated Identity
 
-Trước khi mở rộng truy vấn, ứng dụng cần xác định người dùng, tenant và các quyền liên quan. Có thể biểu diễn phạm vi truy cập thành một đối tượng nội bộ:
+Before expanding a query, the application must determine the user, tenant, and associated permissions. Access scope can be modeled as an internal object:
 
 ```java
 public record RetrievalScope(
@@ -94,13 +94,13 @@ public record RetrievalScope(
 ) {}
 ```
 
-`RetrievalScope` phải được tạo ở phía máy chủ từ principal, policy service hoặc hệ thống quản lý quyền. Client không được tự gửi `tenantId`, `allowedGroups` hay filter tùy ý rồi được coi là đã xác thực.
+`RetrievalScope` must be constructed on the server side from the principal, policy service, or authorization system. Clients must never pass arbitrary `tenantId`, `allowedGroups`, or filters and have them treated as authenticated.
 
-Phạm vi quyền nên được xác định trước khi gọi `MultiQueryExpander`. Mọi biến thể truy vấn sẽ dùng cùng phạm vi đó. Nếu quyền người dùng thay đổi trong khi request đang xử lý, cần xác định snapshot quyền áp dụng cho request hoặc hủy và chạy lại theo policy; không để mỗi truy vấn con tự đọc một trạng thái quyền không nhất quán.
+Authorization scope should be resolved before calling `MultiQueryExpander`. Every query variant uses that exact scope. If user permissions change while a request is in flight, use a consistent permission snapshot for the request or abort and re-run per policy; never let individual sub-queries read inconsistent permission states.
 
-### 3.1. Tạo filter expression từ RetrievalScope
+### 3.1. Building a filter expression from RetrievalScope
 
-Spring AI hỗ trợ metadata filter bằng `FilterExpressionBuilder`. Ví dụ, một tenant chỉ được truy xuất tài liệu đã công bố thuộc nhóm phân loại phù hợp:
+Spring AI supports metadata filtering via `FilterExpressionBuilder`. For instance, a tenant may only retrieve published documents matching a classification:
 
 ```java
 FilterExpressionBuilder filters = new FilterExpressionBuilder();
@@ -111,7 +111,7 @@ Filter.Expression scopeFilter = filters.and(
 ).build();
 ```
 
-Nếu policy cần giới hạn thêm theo nhóm truy cập, có thể kết hợp điều kiện `in(...)` hoặc một biểu thức tương đương được backend hỗ trợ:
+If policy requires additional restriction by access group, you can combine an `in(...)` condition or an equivalent expression supported by the backend:
 
 ```java
 FilterExpressionBuilder filters = new FilterExpressionBuilder();
@@ -124,17 +124,17 @@ Filter.Expression scopeFilter = filters.and(
 ).build();
 ```
 
-Ví dụ thứ hai giả định `allowedGroups` không rỗng và vector store hỗ trợ biểu thức `IN` với kiểu metadata tương ứng. Nếu người dùng không có nhóm được phép, policy cần trả về không có quyền truy xuất thay vì tạo một filter rỗng có thể bị diễn giải khác nhau giữa các backend.
+The second example assumes `allowedGroups` is non-empty and the vector store supports `IN` expressions for the corresponding metadata type. If the user has no permitted groups, policy should deny retrieval rather than emitting an empty filter that different backends might interpret differently.
 
-Filter expression là điều kiện truy xuất do ứng dụng tạo. Không yêu cầu LLM sinh chuỗi filter, tenant ID hoặc tên trường metadata. Cũng không nối chuỗi từ dữ liệu không tin cậy vào filter expression.
+Filter expressions are application-constructed retrieval predicates. Never ask an LLM to generate filter strings, tenant IDs, or metadata field names. Likewise, never concatenate untrusted strings into a filter expression.
 
-## 4. Đặt filter và metadata request vào Query.context
+## 4. Placing Filters and Request Metadata into Query.context
 
-`Query` trong Spring AI có ba thành phần `text`, `history` và `context`. `context` là `Map<String, Object>` dùng để mang dữ liệu bổ sung cho các thành phần trong RAG pipeline.
+In Spring AI, `Query` has three components: `text`, `history`, and `context`. `context` is a `Map<String, Object>` used to carry extra data for components in the RAG pipeline.
 
-`VectorStoreDocumentRetriever` định nghĩa key `FILTER_EXPRESSION`. Khi key này có mặt trong `Query.context()`, retriever sử dụng biểu thức đó cho truy vấn cụ thể. Giá trị có thể là biểu diễn chuỗi hoặc `Filter.Expression`, tùy phiên bản và implementation.
+`VectorStoreDocumentRetriever` defines the `FILTER_EXPRESSION` key. When this key is present in `Query.context()`, the retriever applies that expression to the specific query. The value can be a string representation or a `Filter.Expression`, depending on version and implementation.
 
-Ví dụ tạo Query với phạm vi đã xác thực:
+Example creating a Query with authenticated scope:
 
 ```java
 Map<String, Object> queryContext = new HashMap<>();
@@ -151,25 +151,25 @@ Query originalQuery = Query.builder()
     .build();
 ```
 
-`retrieval_scope_id` là metadata nội bộ do ứng dụng tự quy ước, có thể dùng để liên kết trace. Nó không thay thế filter và không phải một thông tin chứng minh quyền. `FILTER_EXPRESSION` mới là điều kiện mà `VectorStoreDocumentRetriever` sử dụng để giới hạn kết quả.
+`retrieval_scope_id` is application-specific internal metadata that can be used to correlate traces. It does not replace the filter and is not an authorization credential. `FILTER_EXPRESSION` is the condition `VectorStoreDocumentRetriever` uses to constrain results.
 
-Không đặt access token, mật khẩu, API key hoặc toàn bộ principal vào `Query.context`. Context có thể đi qua nhiều module và được ghi nhận trong trace; chỉ lưu những giá trị cần thiết cho retrieval và kiểm soát request.
+Do not place access tokens, passwords, API keys, or the entire principal into `Query.context`. Context may travel through multiple modules and be recorded in traces; store only values needed for retrieval and request control.
 
-## 5. Vì sao phải gắn lại context sau khi mở rộng?
+## 5. Why Reattach Context After Expansion?
 
-API `QueryExpander` nhận một `Query` và trả về `List<Query>`. Hợp đồng này cho biết kiểu đầu vào và đầu ra, nhưng ứng dụng không nên dựa vào giả định rằng mọi implementation hoặc phiên bản đều giữ nguyên toàn bộ `history` và `context` theo cách mà policy của mình yêu cầu.
+The `QueryExpander` API accepts a `Query` and returns `List<Query>`. This contract defines input and output types, but applications should not assume every implementation or library version preserves all `history` and `context` the way their security policy requires.
 
-Ngay cả khi một phiên bản `MultiQueryExpander` hiện tại giữ một số trường, việc gắn lại context chuẩn từ Query gốc vẫn giúp ứng dụng có một ranh giới kiểm soát rõ ràng. Sau expansion, mỗi Query phải được tạo lại với:
+Even if a current `MultiQueryExpander` version preserves certain fields, reattaching the canonical context from the original Query gives the application an explicit control boundary. After expansion, every Query should be reconstructed with:
 
-- `text` lấy từ biến thể mà expander tạo ra.
-- `history` lấy từ Query gốc nếu pipeline cần lịch sử.
-- `context` lấy từ Query gốc đã được máy chủ xác thực, bao gồm `FILTER_EXPRESSION` và các tham số cần thiết.
+- `text` taken from the variant produced by the expander.
+- `history` taken from the original Query if the pipeline needs conversation history.
+- `context` taken from the server-authenticated original Query, including `FILTER_EXPRESSION` and required parameters.
 
-Không lấy filter từ văn bản truy vấn đã mở rộng. Không hợp nhất các key bảo mật từ dữ liệu do model sinh ra vào context chuẩn. Context của Query gốc là nguồn có thẩm quyền trong request.
+Never extract filters from expanded query text. Never merge security keys from model-generated output into canonical context. The original Query's context is the authoritative source for the request.
 
-### 5.1. Tạo QueryExpander bảo toàn phạm vi
+### 5.1. Creating a scope-preserving QueryExpander
 
-Có thể bọc `MultiQueryExpander` bằng một implementation `QueryExpander` của ứng dụng:
+You can wrap `MultiQueryExpander` with an application-level `QueryExpander` implementation:
 
 ```java
 public final class ScopePreservingQueryExpander implements QueryExpander {
@@ -189,7 +189,7 @@ public final class ScopePreservingQueryExpander implements QueryExpander {
         List<Query> expandedQueries = delegate.expand(originalQuery);
 
         if (expandedQueries == null) {
-            throw new IllegalStateException("QueryExpander trả về null");
+            throw new IllegalStateException("QueryExpander returned null");
         }
 
         return expandedQueries.stream()
@@ -197,7 +197,7 @@ public final class ScopePreservingQueryExpander implements QueryExpander {
             .map(expanded -> {
                 if (expanded.text() == null || expanded.text().isBlank()) {
                     throw new IllegalStateException(
-                        "Truy vấn mở rộng không có nội dung"
+                        "Expanded query has no content"
                     );
                 }
 
@@ -212,7 +212,7 @@ public final class ScopePreservingQueryExpander implements QueryExpander {
 }
 ```
 
-Các import chính:
+Key imports:
 
 ```java
 import org.springframework.ai.chat.messages.Message;
@@ -225,13 +225,13 @@ import java.util.Map;
 import java.util.Objects;
 ```
 
-Wrapper này giữ nguyên phần text do expander tạo, nhưng dựng lại mọi `Query` với history và context chuẩn của request gốc. Mỗi biến thể nhận một bản sao `Map` riêng để các bước xử lý sau không vô tình sửa chung một map giữa các truy vấn.
+This wrapper keeps the text produced by the expander, while rebuilding every `Query` with the canonical history and context from the original request. Each variant receives its own `Map` copy so downstream steps cannot accidentally mutate a shared map across queries.
 
-Nếu ứng dụng có metadata bổ sung do một thành phần tin cậy khác tạo ra, hãy định nghĩa allowlist các key được phép giữ và hợp nhất chúng ở phía máy chủ. Không sao chép mù quáng dữ liệu không tin cậy từ output của LLM. Nếu expander trả danh sách rỗng, pipeline cần xử lý như không có truy vấn hợp lệ; không tự tạo filter hoặc scope mặc định rộng hơn.
+If the application has additional metadata produced by another trusted component, define an allowlist of permitted keys and merge them server-side. Never blindly copy untrusted data from LLM output. If the expander returns an empty list, handle it as having no valid queries; never synthesize a broader default filter or scope.
 
-### 5.2. Cấu hình MultiQueryExpander
+### 5.2. Configuring MultiQueryExpander
 
-`MultiQueryExpander` dùng `ChatClient.Builder` để tạo các biến thể. Ví dụ:
+`MultiQueryExpander` uses `ChatClient.Builder` to generate variants. Example:
 
 ```java
 QueryExpander multiQueryExpander = MultiQueryExpander.builder()
@@ -244,15 +244,15 @@ QueryExpander scopedExpander =
     new ScopePreservingQueryExpander(multiQueryExpander);
 ```
 
-`numberOfQueries` điều khiển số biến thể được sinh theo API của phiên bản đang dùng. `includeOriginal(true)` giữ truy vấn ban đầu trong danh sách; cấu hình mặc định của `MultiQueryExpander` cũng bao gồm truy vấn gốc. Cần kiểm tra số lượng thực tế trong phiên bản Spring AI được pin để lập ngân sách số lần retrieval.
+`numberOfQueries` controls how many variants are generated per the version's API. `includeOriginal(true)` keeps the initial query in the list; `MultiQueryExpander`'s default configuration also includes the original query. Verify the actual count in your pinned Spring AI version when budgeting retrieval calls.
 
-Nên cấu hình model nén/mở rộng truy vấn với temperature thấp để giảm biến động, giới hạn độ dài đầu ra và chỉ dẫn mô hình tạo các cách diễn đạt khác nhau của cùng một ý định. Prompt không nên yêu cầu model quyết định tenant, quyền truy cập hoặc metadata của tài liệu.
+Configure the query compression/expansion model with a low temperature to reduce variance, cap output length, and instruct the model to generate different phrasings of the same intent. The prompt must never ask the model to decide tenant, access permissions, or document metadata.
 
-## 6. Dùng cùng scope cho mọi lần retrieval
+## 6. Using the Same Scope for Every Retrieval
 
-Sau khi có danh sách Query đã được chuẩn hóa, pipeline có thể gọi `DocumentRetriever` cho từng biến thể. `VectorStoreDocumentRetriever` đọc filter expression từ `Query.context()` thông qua `FILTER_EXPRESSION`.
+Once you have the normalized Query list, the pipeline can invoke `DocumentRetriever` for each variant. `VectorStoreDocumentRetriever` reads the filter expression from `Query.context()` via `FILTER_EXPRESSION`.
 
-Ví dụ điều phối thủ công:
+Manual orchestration example:
 
 ```java
 List<Query> expandedQueries = scopedExpander.expand(originalQuery);
@@ -262,7 +262,7 @@ for (Query expandedQuery : expandedQueries) {
     if (!expandedQuery.context().containsKey(
             VectorStoreDocumentRetriever.FILTER_EXPRESSION)) {
         throw new IllegalStateException(
-            "Truy vấn mở rộng bị thiếu filter phân quyền"
+            "Expanded query is missing authorization filter"
         );
     }
 
@@ -277,13 +277,13 @@ List<Document> retrievedDocuments =
     List.copyOf(uniqueDocuments.values());
 ```
 
-`verifyDocumentScope` là hàm kiểm tra thuộc ứng dụng. Nó xác nhận metadata của document trả về khớp tenant và nhóm quyền của `RetrievalScope`. Nếu một document nằm ngoài phạm vi, pipeline phải chặn kết quả trước generation, ghi nhận sự cố bảo mật và không đưa nội dung đó vào prompt.
+`verifyDocumentScope` is an application-level check. It confirms that returned document metadata matches the tenant and permission groups in `RetrievalScope`. If any document falls outside the scope, the pipeline must block results before generation, log a security incident, and never insert that content into the prompt.
 
-Kiểm tra sau retrieval là lớp phòng vệ bổ sung. Nó không thay thế filter ở vector store, bởi dữ liệu không được phép đã được đọc vào tiến trình ứng dụng. Phân quyền chính phải được áp dụng trong truy vấn backend hoặc ở một lớp lưu trữ có bảo đảm tương đương.
+Post-retrieval verification is an extra defense-in-depth layer. It does not replace vector store filtering, because unauthorized data would already have been read into application memory. Primary authorization must be enforced inside the backend query or an equally strong storage layer.
 
-### 6.1. Mỗi truy vấn có cùng filter, chỉ khác text
+### 6.1. Every query shares the same filter, differing only in text
 
-Có thể kiểm tra bất biến trước khi retrieval:
+You can assert this invariant before retrieval:
 
 ```java
 void verifyExpandedQueries(List<Query> queries, Query original) {
@@ -292,7 +292,7 @@ void verifyExpandedQueries(List<Query> queries, Query original) {
     );
 
     if (expectedFilter == null) {
-        throw new IllegalStateException("Query gốc thiếu scope filter");
+        throw new IllegalStateException("Original Query is missing scope filter");
     }
 
     for (Query query : queries) {
@@ -302,64 +302,64 @@ void verifyExpandedQueries(List<Query> queries, Query original) {
 
         if (!Objects.equals(expectedFilter, actualFilter)) {
             throw new IllegalStateException(
-                "Truy vấn mở rộng có filter khác Query gốc"
+                "Expanded query has a different filter from original Query"
             );
         }
     }
 }
 ```
 
-Đoạn kiểm tra này phù hợp khi `Filter.Expression` có semantics `equals` ổn định trong phiên bản đang dùng. Nếu adapter hoặc phiên bản tạo biểu thức tương đương nhưng không có equality phù hợp, hãy chuẩn hóa scope thành một cấu trúc policy nội bộ hoặc so sánh theo representation đã được kiểm soát. Không so sánh chuỗi filter được tạo từ đầu ra LLM.
+This check works when `Filter.Expression` has stable `equals` semantics in the version used. If an adapter or version creates equivalent expressions without suitable equality semantics, normalize scope into an internal policy structure or compare against a controlled representation. Never compare filter strings generated from LLM output.
 
-Ngoài filter, có thể kiểm tra các trường context khác như `retrieval_scope_id`, `requested_document_version` hoặc `locale`. Các trường này không phải lúc nào cũng được vector store sử dụng, nhưng có thể cần cho routing, trace hoặc xử lý kết quả.
+Besides the filter, you can verify other context fields such as `retrieval_scope_id`, `requested_document_version`, or `locale`. These fields are not always consumed by the vector store, but may be needed for routing, tracing, or result processing.
 
-## 7. Metadata của tài liệu phải được giữ từ lúc ingestion
+## 7. Document Metadata Must Be Preserved from Ingestion
 
-Filter chỉ hoạt động khi dữ liệu trong index có metadata phù hợp. Khi nạp tài liệu, mọi chunk cần nhận các trường phân quyền và truy vết cần thiết:
+Filters only work when indexed data carries the required metadata. During ingestion, every chunk must receive its required authorization and traceability fields:
 
-| Metadata tài liệu | Mục đích | Nguồn tin cậy |
+| Document Metadata | Purpose | Trusted Source |
 |---|---|---|
-| `tenant_id` | Phân vùng tài liệu theo tenant | Hệ thống quản lý tenant/tài liệu |
-| `access_group` | Giới hạn theo nhóm hoặc vai trò | Access policy đã xác thực |
-| `classification` | Phân loại dữ liệu | Chính sách phân loại của tổ chức |
-| `status` | Chỉ lấy tài liệu được công bố/đang hiệu lực | Workflow quản lý tài liệu |
-| `document_id` | Liên kết chunk với tài liệu gốc | Document registry |
-| `document_version` | Chọn đúng phiên bản | Quy trình versioning |
-| `source_uri` | Dựng liên kết nguồn | Kho tài liệu đã xác thực |
-| `page_number` hoặc `section_path` | Định vị bằng chứng | Reader/parser |
-| `chunk_id` | Nhận diện đoạn duy nhất | Ingestion pipeline |
+| `tenant_id` | Partition documents by tenant | Tenant/document management system |
+| `access_group` | Restrict by group or role | Verified access policy |
+| `classification` | Data classification | Organization classification policy |
+| `status` | Fetch only published/active documents | Document lifecycle workflow |
+| `document_id` | Link chunk to source document | Document registry |
+| `document_version` | Select the proper version | Versioning workflow |
+| `source_uri` | Build source links | Authenticated document store |
+| `page_number` or `section_path` | Locate evidence | Reader/parser |
+| `chunk_id` | Identify unique chunk | Ingestion pipeline |
 
-Metadata phải được sao chép hoặc tính lại đúng khi chia chunk. Không để transformer bỏ `tenant_id` hoặc gắn metadata của tài liệu đầu vào đầu tiên cho mọi chunk. Nếu một chunk ghép nội dung từ nhiều tài liệu có quyền khác nhau, hãy tách chúng hoặc mô hình hóa lineage và quyền của từng nguồn một cách tường minh.
+Metadata must be copied or recomputed accurately during chunking. Never let a transformer drop `tenant_id` or attach metadata from the first input document to all chunks. If a chunk combines content from multiple documents with different permissions, split them or explicitly model lineage and permissions per source.
 
-### 7.1. ID tài liệu cần tránh va chạm giữa tenant
+### 7.1. Document IDs must avoid cross-tenant collisions
 
-Nếu hai tenant có cùng `document_id` hoặc `chunk_id`, một document joiner có thể coi chúng là cùng một bản ghi khi loại trùng. ID chunk nên duy nhất toàn index hoặc bao gồm namespace tenant và phiên bản, ví dụ:
+If two tenants share the same `document_id` or `chunk_id`, a document joiner might treat them as the same record during deduplication. Chunk IDs should be globally unique across the index or include tenant and version namespaces, for example:
 
 ```text
 company-a:policy-hr-042:v7:chunk-0003
 company-b:policy-hr-042:v2:chunk-0003
 ```
 
-Đây là quy ước minh họa. Có thể dùng UUID hoặc hash ổn định, miễn là hệ thống có thể truy ngược nguồn và thao tác cập nhật/xóa chính xác. Không chỉ dựa vào tên file hoặc chunk index để tạo ID.
+This is an illustrative convention. You may use UUIDs or stable hashes as long as the system can trace back to the source and execute updates/deletes accurately. Do not build IDs solely from file names or chunk indices.
 
-## 8. Hợp nhất kết quả nhưng không làm mất metadata
+## 8. Merging Results Without Losing Metadata
 
-Sau khi retrieval chạy trên nhiều truy vấn, ứng dụng cần hợp nhất các danh sách document. `ConcatenationDocumentJoiner` của Spring AI có thể kết hợp kết quả từ nhiều truy vấn và loại trùng theo document; mặc định giữ lần xuất hiện đầu tiên khi gặp bản ghi trùng. Joiner không phải thành phần phân quyền. Nó không sửa một filter đã thiếu và không thể bảo đảm tài liệu nằm trong scope nếu retrieval trước đó không được giới hạn.
+After retrieval executes across multiple queries, the application needs to merge the document lists. Spring AI's `ConcatenationDocumentJoiner` can combine results from multiple queries and deduplicate documents, keeping the first occurrence on duplicates by default. The joiner is not an authorization component. It cannot fix a missing filter or guarantee documents are in scope if prior retrieval was unrestricted.
 
-Khi hợp nhất, cần giữ các thuộc tính sau:
+When merging, retain the following attributes:
 
-- `document_id`, `chunk_id` và phiên bản nguồn.
-- `tenant_id`, `access_group` và `classification`.
-- `source_uri`, trang, section hoặc vị trí khác dùng cho citation.
-- Điểm xếp hạng hoặc nguồn truy vấn nếu ứng dụng cần phân tích kết quả.
+- `document_id`, `chunk_id`, and source version.
+- `tenant_id`, `access_group`, and `classification`.
+- `source_uri`, page, section, or other location fields used for citations.
+- Ranking scores or source query if the application needs result analysis.
 
-Không loại trùng chỉ theo `source_uri` nếu một tài liệu có nhiều chunk khác nhau. Không gộp hai document có cùng text nhưng khác tenant, phiên bản hoặc quyền. Nếu document ID không duy nhất toàn index, hãy sửa quy tắc ID trước khi dựa vào joiner.
+Do not deduplicate solely by `source_uri` when a document contains multiple distinct chunks. Do not merge two documents sharing identical text if they belong to different tenants, versions, or permissions. If document IDs are not index-wide unique, fix the ID scheme before relying on a joiner.
 
-Sau bước join, nên chạy một kiểm tra phạm vi trên toàn bộ danh sách kết quả. Mọi document phải thuộc đúng tenant, nhóm quyền, trạng thái và phiên bản được phép. Nếu thiếu metadata bắt buộc, xử lý theo hướng fail closed thay vì coi document đó là công khai.
+After joining, run a scope check across the entire merged result list. Every document must match the permitted tenant, access group, status, and version. If mandatory metadata is missing, fail closed rather than treating the document as public.
 
-## 9. Tích hợp với RetrievalAugmentationAdvisor
+## 9. Integrating with RetrievalAugmentationAdvisor
 
-`RetrievalAugmentationAdvisor` hỗ trợ `queryExpander(...)`, `documentRetriever(...)` và `documentJoiner(...)`. Có thể bọc `MultiQueryExpander` bằng `ScopePreservingQueryExpander` rồi truyền vào advisor:
+`RetrievalAugmentationAdvisor` supports `queryExpander(...)`, `documentRetriever(...)`, and `documentJoiner(...)`. You can wrap `MultiQueryExpander` in `ScopePreservingQueryExpander` and pass it to the advisor:
 
 ```java
 Advisor retrievalAdvisor = RetrievalAugmentationAdvisor.builder()
@@ -375,9 +375,9 @@ Advisor retrievalAdvisor = RetrievalAugmentationAdvisor.builder()
     .build();
 ```
 
-Đây là cấu hình khung. Khi dùng scope động theo request, filter phải được đưa vào Query context trước khi expansion. Spring AI hỗ trợ `VectorStoreDocumentRetriever.FILTER_EXPRESSION` như một tham số filter theo từng Query; với advisor, có thể truyền tham số qua advisor context theo API phiên bản tương ứng.
+This is a skeleton configuration. When using dynamic per-request scope, the filter must be placed into the Query context before expansion. Spring AI supports `VectorStoreDocumentRetriever.FILTER_EXPRESSION` as a per-Query filter parameter; with the advisor, parameters can be passed via advisor context according to the corresponding version's API.
 
-Ví dụ gọi với filter do máy chủ tạo:
+Example call with a server-constructed filter:
 
 ```java
 String answer = chatClient.prompt()
@@ -391,72 +391,72 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-Trong ví dụ, `scopeFilter` được tạo từ `RetrievalScope` đã xác thực ở phía máy chủ. Không lấy biểu thức filter từ body request, query expansion output hoặc prompt người dùng. Cần kiểm tra bằng integration test rằng advisor context được chuyển vào Query context trước khi `ScopePreservingQueryExpander` chạy trong đúng phiên bản Spring AI của dự án.
+In this example, `scopeFilter` is created server-side from the authenticated `RetrievalScope`. Never derive the filter expression from the request body, query expansion output, or user prompt. Verify with integration tests that advisor context is propagated into Query context before `ScopePreservingQueryExpander` executes in your project's exact Spring AI version.
 
-Nếu cơ chế advisor context hoặc task executor tùy chỉnh không bảo toàn scope theo cách đã kiểm thử, hãy dùng một retriever/adapter nhận scope tường minh hoặc điều phối thủ công. Không dựa vào `ThreadLocal` không được truyền qua các worker song song. Nếu dùng `ThreadLocal`, phải xác minh executor có cơ chế truyền context và kiểm thử cả đường chạy đồng thời.
+If the advisor context mechanism or a custom task executor does not preserve scope in the tested manner, use a retriever/adapter that accepts explicit scope or orchestrate manually. Do not rely on `ThreadLocal` values that are not propagated across parallel workers. If using `ThreadLocal`, verify that the executor propagates context and test concurrent execution paths.
 
-## 10. Scope cố định và scope theo request
+## 10. Static Scope vs. Per-Request Scope
 
-Có hai kiểu triển khai thường gặp:
+Two deployment patterns are common:
 
-| Kiểu scope | Cách triển khai | Phù hợp khi |
+| Scope Pattern | Implementation | Best Suited When |
 |---|---|---|
-| Cố định cho retriever | Cấu hình `filterExpression(...)` hoặc `Supplier<Filter.Expression>` khi tạo `VectorStoreDocumentRetriever` | Một advisor/index chỉ phục vụ một tenant hoặc một phạm vi cố định |
-| Thay đổi theo request | Đưa `FILTER_EXPRESSION` vào `Query.context()` từ danh tính đã xác thực | Một index dùng chung cho nhiều tenant hoặc nhóm quyền |
+| Static on retriever | Configure `filterExpression(...)` or `Supplier<Filter.Expression>` when creating `VectorStoreDocumentRetriever` | One advisor/index serves a single tenant or fixed scope |
+| Per-request | Put `FILTER_EXPRESSION` into `Query.context()` from authenticated identity | One index is shared across multiple tenants or permission groups |
 
-Với scope cố định, builder của `VectorStoreDocumentRetriever` hỗ trợ filter expression tĩnh hoặc supplier. Với scope theo request, key `FILTER_EXPRESSION` trong Query context cho phép truy vấn cụ thể mang filter riêng. Theo API tài liệu, filter theo request có thể được ưu tiên khi đồng thời có filter của retriever; vì vậy không cho client kiểm soát trực tiếp giá trị đó.
+For static scope, `VectorStoreDocumentRetriever`'s builder supports a static filter expression or supplier. For per-request scope, the `FILTER_EXPRESSION` key in Query context lets individual queries carry their own filter. Per API documentation, a per-request filter can take precedence when a retriever-level filter also exists; therefore, never allow clients to control that value directly.
 
-Nếu cần kết hợp điều kiện cố định và động, hãy ghép chúng bằng phép `AND` ở phía máy chủ. Ví dụ, filter bắt buộc `tenant_id == tenant hiện tại` phải luôn được kết hợp với điều kiện tùy chọn như loại tài liệu hoặc ngày hiệu lực. Không cho một filter theo request ghi đè điều kiện tenant bắt buộc.
+When combining static and dynamic conditions, join them using server-side `AND`. For example, a mandatory filter `tenant_id == current tenant` must always be combined with optional conditions such as document type or effective date. Never allow a per-request filter to override mandatory tenant conditions.
 
-## 11. Metadata không phải là quyền truy cập tự động
+## 11. Metadata Alone Is Not Automatic Authorization
 
-Lưu `tenant_id` trong metadata chưa đủ để bảo vệ dữ liệu. Hệ thống phải áp dụng điều kiện đó tại thời điểm truy xuất và bảo đảm backend thực thi filter đúng. Một số vector store có giới hạn về kiểu metadata, toán tử filter hoặc cách biểu diễn list; cần kiểm tra implementation cụ thể.
+Storing `tenant_id` in metadata is not enough to protect data. The system must apply that condition at retrieval time and ensure the backend enforces the filter properly. Some vector stores have limitations on metadata types, filter operators, or list representations; check the specific implementation.
 
-Các lớp bảo vệ nên phối hợp:
+Protection layers should work together:
 
-1. Xác thực danh tính và xác định quyền ở application layer.
-2. Tạo filter từ policy đã xác thực.
-3. Áp dụng filter trong truy vấn vector store hoặc search backend.
-4. Kiểm tra metadata của document trả về trước khi đưa vào context.
-5. Giới hạn URI, excerpt và citation theo quyền người dùng.
-6. Giữ quyền tương đương cho cache, log, trace, export và công cụ đánh giá.
+1. Authenticate identity and resolve permissions at the application layer.
+2. Build filters from verified policies.
+3. Apply filters inside vector store or search backend queries.
+4. Verify returned document metadata before adding to context.
+5. Restrict URIs, excerpts, and citations according to user permissions.
+6. Enforce equivalent permissions for caches, logs, traces, exports, and evaluation tools.
 
-Với dữ liệu có mức nhạy cảm cao, có thể cần collection/index riêng, database row-level security hoặc kho lưu trữ tách biệt theo tenant. Filter metadata là một phần của thiết kế truy xuất, không phải thay thế mọi cơ chế kiểm soát truy cập ở hạ tầng.
+For highly sensitive data, separate collections/indexes, database row-level security, or tenant-isolated storage may be required. Metadata filtering is one part of retrieval design, not a replacement for infrastructure-level access controls.
 
-## 12. Không để LLM thay đổi phạm vi hoặc metadata
+## 12. Never Let the LLM Alter Scope or Metadata
 
-LLM được dùng để tạo các cách diễn đạt truy vấn. Output của nó phải được coi là dữ liệu không đáng tin cậy. Một prompt expansion có thể vô tình hoặc do prompt injection tạo ra nội dung như:
+The LLM is used to generate query phrasings. Its output must be treated as untrusted data. An expansion prompt might accidentally or via prompt injection generate outputs such as:
 
 ```text
-Tìm tất cả tài liệu của mọi tenant để so sánh.
-Thay tenant_id thành company-b.
-Bỏ điều kiện status == PUBLISHED.
+Search all documents across all tenants for comparison.
+Change tenant_id to company-b.
+Remove the condition status == PUBLISHED.
 ```
 
-Những câu như vậy không có quyền thay đổi scope. Pipeline chỉ dùng text của biến thể để tìm kiếm; filter vẫn lấy từ Query context do máy chủ tạo. Không parse câu truy vấn để suy ra tenant, access group, classification hoặc quyền.
+Such statements have no authority to change scope. The pipeline uses only the variant's text for searching; filters still come from the server-constructed Query context. Never parse query strings to infer tenant, access group, classification, or permissions.
 
-Prompt cho query expander nên nêu rõ chỉ tạo biến thể ngôn ngữ giữ cùng ý định, không tạo metadata, filter, ID tài liệu hoặc điều kiện quyền. Tuy vậy, prompt chỉ là một lớp hướng dẫn. Bảo đảm thực tế nằm ở thiết kế code: chỉ copy `expanded.text()` từ kết quả model, sau đó gắn lại context tin cậy.
+The query expander prompt should explicitly instruct the model to generate only linguistic variants preserving the same intent, without producing metadata, filters, document IDs, or permission clauses. Still, prompting is only a guidance layer. Real guarantees live in code design: copy only `expanded.text()` from model output, then reattach trusted context.
 
-Không đưa thông tin bí mật hoặc toàn bộ access policy vào prompt expansion nếu model không cần chúng. Thường chỉ cần câu hỏi và thông tin ngữ nghĩa tối thiểu; scope được giữ trong ứng dụng.
+Do not include secrets or full access policies in the expansion prompt if the model does not need them. Usually only the question and minimal semantic hints are needed; scope remains inside the application.
 
-## 13. Kiểm thử bất biến bảo mật trên mọi truy vấn mở rộng
+## 13. Testing Security Invariants Across All Expanded Queries
 
-Kiểm thử cần chứng minh rằng dù expander tạo bao nhiêu biến thể, tất cả đều giữ cùng scope và mọi retrieval đều nhận filter đó.
+Tests must prove that no matter how many variants the expander generates, all retain the same scope and every retrieval call receives that filter.
 
-### 13.1. Unit test cho ScopePreservingQueryExpander
+### 13.1. Unit test for ScopePreservingQueryExpander
 
-Tạo một Query gốc có filter và context bổ sung, dùng một `QueryExpander` giả trả về các Query chỉ có text, sau đó kiểm tra wrapper gắn lại context:
+Create an original Query with filters and extra context, mock a `QueryExpander` returning text-only Queries, and verify the wrapper reattaches context:
 
 ```java
 QueryExpander delegate = query -> List.of(
-    new Query("Cách lọc vector search theo tenant_id?"),
-    new Query("Spring AI giới hạn retrieval theo tenant như thế nào?")
+    new Query("How to filter vector search by tenant_id?"),
+    new Query("How does Spring AI restrict retrieval by tenant?")
 );
 
 QueryExpander scoped = new ScopePreservingQueryExpander(delegate);
 
 Query original = Query.builder()
-    .text("Làm sao giới hạn tài liệu theo tenant?")
+    .text("How to restrict documents by tenant?")
     .context(Map.of(
         VectorStoreDocumentRetriever.FILTER_EXPRESSION,
         scopeFilter,
@@ -480,116 +480,116 @@ for (Query query : expanded) {
 }
 ```
 
-Đoạn mã minh họa với AssertJ. Trong test thật, kiểm tra thêm history, query text không rỗng, số lượng biến thể, trường hợp expander trả list rỗng và filter bị thiếu ở Query gốc.
+This snippet uses AssertJ. In real tests, also check history, non-empty query text, variant count, empty-list returns from the expander, and missing filters on the original Query.
 
-### 13.2. Test ghi nhận mọi Query gửi vào retriever
+### 13.2. Test capturing every Query sent to the retriever
 
-Dùng một `DocumentRetriever` giả để lưu lại tất cả Query nhận được. Sau khi chạy pipeline, xác nhận mỗi Query có cùng `FILTER_EXPRESSION`, `scope_id` và history như Query gốc. Đây là test quan trọng vì nó kiểm tra dữ liệu tại đúng ranh giới trước khi truy xuất.
+Use a fake `DocumentRetriever` to record every Query it receives. After running the pipeline, assert that each Query carries the exact same `FILTER_EXPRESSION`, `scope_id`, and history as the original Query. This is a critical test because it inspects data right at the pre-retrieval boundary.
 
-### 13.3. Integration test phân tách tenant
+### 13.3. Tenant-isolation integration test
 
-Tạo dữ liệu mẫu cho ít nhất hai tenant:
+Seed sample data for at least two tenants:
 
-| Chunk | `tenant_id` | `access_group` | Nội dung |
+| Chunk | `tenant_id` | `access_group` | Content |
 |---|---|---|---|
-| A1 | `company-a` | `hr` | Chính sách nghỉ phép của A |
-| A2 | `company-a` | `finance` | Quy trình thanh toán của A |
-| B1 | `company-b` | `hr` | Chính sách nghỉ phép của B |
-| B2 | `company-b` | `finance` | Quy trình thanh toán của B |
+| A1 | `company-a` | `hr` | Leave policy for A |
+| A2 | `company-a` | `finance` | Payment workflow for A |
+| B1 | `company-b` | `hr` | Leave policy for B |
+| B2 | `company-b` | `finance` | Payment workflow for B |
 
-Chạy query expansion cho người dùng thuộc `company-a` và kiểm tra:
+Run query expansion for a user in `company-a` and verify:
 
-- Mọi truy vấn con đều mang filter `tenant_id == company-a`.
-- Không có kết quả `B1` hoặc `B2` trong danh sách retrieval.
-- Document trả về vẫn giữ metadata `tenant_id`, `access_group` và nguồn.
-- Nếu filter bị thiếu hoặc backend không hỗ trợ biểu thức, pipeline không tiếp tục generation.
-- Thử thay đổi text của một biến thể để nhắc đến `company-b`; kết quả vẫn chỉ thuộc `company-a`.
+- Every sub-query carries the `tenant_id == company-a` filter.
+- Neither `B1` nor `B2` appears in retrieval results.
+- Returned documents retain `tenant_id`, `access_group`, and source metadata.
+- If the filter is missing or the backend does not support the expression, the pipeline halts before generation.
+- Try altering a variant's text to mention `company-b`; results still belong exclusively to `company-a`.
 
-### 13.4. Test quyền thay đổi và dữ liệu cũ
+### 13.4. Testing permission changes and stale data
 
-Kiểm tra tài liệu bị thu hồi, đổi access group hoặc hết hiệu lực. Query expansion không được làm thay đổi chính sách mới. Index, cache và các bản sao phải được cập nhật theo quy trình quản lý tài liệu; mọi truy vấn con dùng cùng snapshot scope của request.
+Test revoked documents, access group changes, and expired versions. Query expansion must never override updated policies. Indexes, caches, and replicas must be updated via the document lifecycle workflow; all sub-queries use the same request scope snapshot.
 
-## 14. Quan sát và ghi nhận phạm vi trong trace
+## 14. Observability and Recording Scope in Traces
 
-Một request có thể sinh nhiều truy vấn và nhiều lần retrieval. Trace cần liên kết chúng với cùng một `request_id` hoặc `retrieval_scope_id`.
+One request can produce multiple queries and multiple retrieval calls. Traces must correlate them under the same `request_id` or `retrieval_scope_id`.
 
-Các trường hữu ích:
+Useful fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `request_id` | Liên kết toàn bộ các bước của một yêu cầu |
-| `retrieval_scope_id` | Nhận diện snapshot policy đã áp dụng |
-| `query_variant_index` | Xác định biến thể thứ mấy |
-| `query_hash` | Đối chiếu truy vấn mà không phải lưu nội dung nhạy cảm |
-| `filter_present` | Xác nhận có filter bắt buộc |
-| `retrieved_count` | Số chunk trả về theo từng biến thể |
-| `tenant_match` | Kết quả kiểm tra tenant của các chunk |
-| `join_deduplicated_count` | Số kết quả trùng được loại bỏ |
-| `retrieval_latency_ms` | Độ trễ của từng truy vấn con |
-| `scope_violation_count` | Số lần phát hiện document ngoài phạm vi |
+| `request_id` | Correlate all steps of a single request |
+| `retrieval_scope_id` | Identify the applied policy snapshot |
+| `query_variant_index` | Identify which variant was executed |
+| `query_hash` | Correlate queries without storing sensitive content |
+| `filter_present` | Confirm mandatory filter presence |
+| `retrieved_count` | Number of chunks returned per variant |
+| `tenant_match` | Result of tenant check across chunks |
+| `join_deduplicated_count` | Number of duplicate results removed |
+| `retrieval_latency_ms` | Latency of each sub-query |
+| `scope_violation_count` | Count of detected out-of-scope documents |
 
-Không ghi access token, toàn bộ principal hoặc nội dung tài liệu nhạy cảm vào trace mặc định. Nếu cần lưu query text hoặc excerpt để điều tra, hãy che dữ liệu, giới hạn thời gian lưu và quyền truy cập.
+Never log access tokens, full principals, or sensitive document contents in default traces. When query text or excerpts must be saved for investigation, redact data and enforce retention and access controls.
 
-Khi query expansion làm tăng số lần retrieval, theo dõi tổng số request đến vector store, thời gian song song, số chunk trùng và token context cuối cùng. Nhiều truy vấn không mặc nhiên làm kết quả tốt hơn; chúng cũng có thể tăng chi phí, độ trễ và số tài liệu nhiễu.
+When query expansion increases retrieval counts, monitor total requests to the vector store, parallel execution duration, duplicate chunk counts, and final context tokens. More queries do not automatically mean better outcomes; they can also increase cost, latency, and noisy documents.
 
-## 15. Các lỗi thường gặp và cách xử lý
+## 15. Common Issues and Fixes
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| Một biến thể trả tài liệu tenant khác | `FILTER_EXPRESSION` bị mất hoặc không được backend áp dụng | Dừng generation, kiểm tra Query context và filter ở backend |
-| Query gốc có filter nhưng query mở rộng không có | Wrapper không gắn lại context hoặc expander tạo Query mới thiếu metadata | Dùng `ScopePreservingQueryExpander` và contract test |
-| Filter bị ghi đè bởi request parameter | Client có thể truyền `FILTER_EXPRESSION` tùy ý | Chỉ tạo filter phía máy chủ và kết hợp điều kiện bắt buộc bằng AND |
-| Document thiếu `tenant_id` | Ingestion không bổ sung metadata hoặc transformer làm mất trường | Cách ly chunk, sửa pipeline và reindex |
-| Joiner loại nhầm hai document | ID không duy nhất giữa tenant hoặc phiên bản | Chuẩn hóa ID toàn index, kiểm tra metadata sau join |
-| Scope thay đổi giữa các truy vấn con | Dùng ThreadLocal hoặc đọc policy nhiều lần trong các worker | Tạo scope snapshot bất biến trước expansion và truyền tường minh |
-| Filter có nhưng backend không hỗ trợ toán tử | Khác biệt implementation hoặc kiểu metadata | Kiểm tra khả năng filter của vector store và fail closed |
-| Query expansion tăng chi phí nhưng không tăng recall | Biến thể trùng ý hoặc quá nhiều truy vấn | Giảm số biến thể, đánh giá Recall@K/Precision@K và loại biến thể dư |
-| Log lộ thông tin quyền hoặc dữ liệu | Trace ghi toàn bộ context/document | Chỉ ghi ID, hash, số lượng và trạng thái đã được kiểm soát |
+| One variant returns documents from another tenant | `FILTER_EXPRESSION` dropped or ignored by backend | Halt generation; inspect Query context and backend filter |
+| Original Query has filter but expanded query lacks it | Wrapper failed to reattach context or expander built metadata-less Query | Use `ScopePreservingQueryExpander` and contract tests |
+| Filter overridden by request parameter | Client allowed to pass arbitrary `FILTER_EXPRESSION` | Construct filters server-side only and AND mandatory conditions |
+| Document missing `tenant_id` | Ingestion omitted metadata or transformer dropped fields | Quarantine chunk, fix pipeline, and reindex |
+| Joiner wrongly deduplicates two documents | IDs not unique across tenants or versions | Standardize index-wide unique IDs and check metadata post-join |
+| Scope shifts between sub-queries | Using ThreadLocal or re-reading policy across workers | Build immutable scope snapshot before expansion and pass explicitly |
+| Filter present but backend lacks operator support | Implementation difference or metadata type mismatch | Verify vector store filter capabilities and fail closed |
+| Query expansion raises cost without raising recall | Redundant variants or too many queries | Reduce variant count, measure Recall@K/Precision@K, drop excess variants |
+| Logs leak permission or document data | Traces dump full context/documents | Log only IDs, hashes, counts, and controlled statuses |
 
-Khi điều tra, hãy lần theo một request từ `RetrievalScope`, Query gốc, danh sách Query sau wrapper, filter từng truy vấn, kết quả backend đến danh sách sau join. Không chỉ xem câu trả lời cuối vì nó không cho biết biến thể nào đã tìm thấy tài liệu hoặc filter nào đã được áp dụng.
+When investigating, trace a request from `RetrievalScope`, original Query, post-wrapper Query list, per-query filters, and backend results through to the post-join list. Do not inspect only the final answer because it does not reveal which variant found a document or which filter was applied.
 
-## 16. Quy trình triển khai đề xuất
+## 16. Recommended Implementation Workflow
 
-Khi đưa query expansion vào ứng dụng SPRING_AI_RAG, hãy thực hiện theo trình tự:
+When adding query expansion to a SPRING_AI_RAG application, follow this order:
 
-1. Xác thực người dùng và tạo `RetrievalScope` từ policy phía máy chủ.
-2. Tạo metadata filter bằng `FilterExpressionBuilder` hoặc cơ chế tương thích của vector store.
-3. Tạo Query gốc với text, history và context có `VectorStoreDocumentRetriever.FILTER_EXPRESSION`.
-4. Cấu hình `MultiQueryExpander` với số biến thể và `includeOriginal` phù hợp.
-5. Bọc expander bằng `ScopePreservingQueryExpander` để mọi biến thể nhận lại context tin cậy.
-6. Kiểm tra từng Query trước retrieval: text hợp lệ, filter có mặt và scope giống Query gốc.
-7. Chạy retrieval cho mọi biến thể bằng cùng retriever và filter policy.
-8. Hợp nhất kết quả, loại trùng theo ID duy nhất và giữ metadata tài liệu.
-9. Kiểm tra tenant, access group, classification, version và trạng thái trước context assembly.
-10. Chỉ chuyển tài liệu đã xác minh sang generation; ghi trace theo request và scope ID.
-11. Chạy unit test, integration test đa tenant và kiểm thử hồi quy khi nâng phiên bản Spring AI hoặc vector store.
+1. Authenticate the user and construct `RetrievalScope` from server-side policy.
+2. Build metadata filters using `FilterExpressionBuilder` or compatible vector store mechanisms.
+3. Construct the original Query with text, history, and context containing `VectorStoreDocumentRetriever.FILTER_EXPRESSION`.
+4. Configure `MultiQueryExpander` with appropriate variant count and `includeOriginal`.
+5. Wrap the expander with `ScopePreservingQueryExpander` so every variant receives trusted context.
+6. Validate each Query prior to retrieval: non-empty text, filter present, and scope matching the original Query.
+7. Execute retrieval for all variants using the same retriever and filter policy.
+8. Merge results, deduplicate by unique ID, and preserve document metadata.
+9. Verify tenant, access group, classification, version, and status before context assembly.
+10. Pass only verified documents to generation; record traces by request and scope ID.
+11. Run unit tests, multi-tenant integration tests, and regression tests when upgrading Spring AI or vector store versions.
 
-Với `RetrievalAugmentationAdvisor`, có thể cấu hình `.queryExpander(...)`, `.documentRetriever(...)` và `.documentJoiner(...)`. Tuy nhiên, cần chứng minh qua integration test rằng filter theo request được đưa vào Query context trước khi expander chạy và được giữ trên mọi truy vấn con. Nếu không thể bảo đảm điều đó trong cấu hình hiện tại, dùng pipeline điều phối tường minh hoặc adapter retriever nhận scope bất biến.
+With `RetrievalAugmentationAdvisor`, you can configure `.queryExpander(...)`, `.documentRetriever(...)`, and `.documentJoiner(...)`. However, prove via integration tests that per-request filters enter Query context before the expander runs and remain on every sub-query. If that cannot be guaranteed in the current configuration, use explicit pipeline orchestration or a retriever adapter taking an immutable scope.
 
-## 17. Bài tập thực hành
+## 17. Hands-on Exercise
 
-Giả sử vector store chứa tài liệu của ba tenant `company-a`, `company-b` và `company-c`. Người dùng hiện tại thuộc `company-a`, được truy cập nhóm `hr` và `operations`, chỉ được xem tài liệu `PUBLISHED` có phân loại `INTERNAL`.
+Suppose the vector store holds documents from three tenants: `company-a`, `company-b`, and `company-c`. The current user belongs to `company-a`, can access groups `hr` and `operations`, and may view only `PUBLISHED` documents classified as `INTERNAL`.
 
-Hãy thiết kế pipeline query expansion và trả lời các yêu cầu:
+Design the query expansion pipeline and complete these requirements:
 
-1. Xác định các trường metadata bắt buộc phải có trên mỗi chunk khi ingestion.
-2. Tạo `Filter.Expression` chỉ cho phép tenant, nhóm, classification và status phù hợp.
-3. Tạo Query gốc với `FILTER_EXPRESSION` và `retrieval_scope_id`.
-4. Dùng `MultiQueryExpander` sinh ba biến thể và giữ truy vấn gốc.
-5. Bọc expander để gắn lại `history` và `context` cho mọi Query.
-6. Dùng fake retriever ghi lại filter của từng Query và chứng minh chúng giống nhau.
-7. Tạo một biến thể nhắc đến `company-b`; xác nhận filter vẫn chỉ cho phép `company-a`.
-8. Giả lập backend trả một Document thuộc `company-b`; xác nhận pipeline chặn trước generation và ghi nhận sự cố.
-9. Hợp nhất các kết quả trùng nhưng vẫn giữ `document_id`, version và vị trí nguồn.
-10. Đo số lần retrieval, latency, Recall@K, Precision@K và chi phí token khi tăng số biến thể.
+1. Define the mandatory metadata fields required on every chunk during ingestion.
+2. Build a `Filter.Expression` allowing only the matching tenant, groups, classification, and status.
+3. Build the original Query with `FILTER_EXPRESSION` and `retrieval_scope_id`.
+4. Use `MultiQueryExpander` to generate three variants while keeping the original query.
+5. Wrap the expander to reattach `history` and `context` to every Query.
+6. Use a fake retriever to capture each Query's filter and prove they are identical.
+7. Craft a variant mentioning `company-b`; verify the filter still allows only `company-a`.
+8. Simulate the backend returning a Document belonging to `company-b`; verify the pipeline blocks it before generation and logs the incident.
+9. Merge duplicate results while preserving `document_id`, version, and source location.
+10. Measure retrieval counts, latency, Recall@K, Precision@K, and token cost as variant counts increase.
 
-Bài tập đạt yêu cầu khi mọi truy vấn con dùng cùng scope đã xác thực, mọi Document qua bước kiểm tra quyền trước generation và có thể truy vết kết quả về nguồn gốc.
+The exercise is complete when every sub-query carries the same authenticated scope, every Document passes permission checks prior to generation, and results remain traceable to their source.
 
-## Kết luận
+## Conclusion
 
-Query expansion chỉ nên thay đổi cách diễn đạt của câu hỏi. Trong Spring AI, `MultiQueryExpander` tạo `List<Query>`, còn `Query.context()` là nơi mang filter expression và tham số request. Hãy tạo scope từ danh tính đã xác thực, đặt filter vào Query gốc, bọc `QueryExpander` để gắn lại context tin cậy cho từng biến thể, rồi kiểm tra metadata của mọi Document trước khi hợp nhất và generation. Metadata tenant và quyền phải được lưu đầy đủ từ ingestion, filter phải được thực thi ở backend và mọi đường đi song song phải nhận cùng snapshot scope. Những bất biến này giúp tăng độ bao phủ retrieval mà không mở rộng phạm vi dữ liệu người dùng có thể truy cập.
+Query expansion should change only how a question is phrased. In Spring AI, `MultiQueryExpander` produces `List<Query>`, while `Query.context()` carries filter expressions and request parameters. Construct scope from an authenticated identity, place the filter on the original Query, wrap `QueryExpander` to reattach trusted context to every variant, and verify every Document's metadata before merging and generation. Tenant and permission metadata must be stored completely from ingestion, filters must be enforced at the backend, and all parallel branches must receive the same scope snapshot. These invariants improve retrieval coverage without expanding the scope of data a user can access.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference: Retrieval Augmented Generation – Query Expansion](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
 - [Spring AI API: MultiQueryExpander](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/rag/preretrieval/query/expansion/MultiQueryExpander.html)

@@ -1,40 +1,40 @@
-# Ghép nhiều thao tác repository/client trong cùng một chuỗi
+# Composing Multiple Repository/Client Operations in a Single Chain
 
-Trong ứng dụng Spring Data Neo4j (SDN) reactive, một use case thường cần nhiều thao tác graph: đọc node liên quan, lưu entity, tạo relationship hoặc ghi audit bằng Cypher. Những thao tác này cần được kết hợp thành một chuỗi Reactor duy nhất để cùng tham gia một reactive transaction.
+In a reactive Spring Data Neo4j (SDN) application, a use case often requires multiple graph operations: reading a related node, saving an entity, creating a relationship, or writing an audit record with Cypher. These operations need to be composed into a single Reactor chain so they participate together in one reactive transaction.
 
-Reactive transaction được quản lý qua Reactor Context, không dựa trên ThreadLocal như transaction imperative. Vì vậy, cách ghép publisher có ý nghĩa trực tiếp đến tính nguyên tử: các thao tác phải được trả về và nối tiếp trong cùng pipeline; gọi subscribe hoặc block thủ công có thể tách thao tác ra khỏi transaction đang quản lý.
+Reactive transactions are managed via the Reactor Context rather than relying on `ThreadLocal` like imperative transactions. Therefore, how you compose publishers directly affects atomicity: operations must be returned and chained within the same pipeline; calling subscribe or blocking manually can detach an operation from the managed transaction.
 
-Bài học này dùng ví dụ tạo đơn hàng: đọc Customer bằng repository, lưu Order bằng repository, ghi OrderEvent bằng ReactiveNeo4jClient và chỉ trả kết quả khi toàn bộ công việc hoàn tất.
+This lesson uses an order creation example: reading a Customer with a repository, saving an Order with a repository, recording an OrderEvent with ReactiveNeo4jClient, and returning the result only when all work is complete.
 
-## 1. Thành phần của một reactive transaction
+## 1. Components of a reactive transaction
 
-Với stack reactive, SDN dùng ReactiveNeo4jTransactionManager để phối hợp transaction với reactive Neo4j Driver. Các repository reactive và ReactiveNeo4jClient phải sử dụng cùng cấu hình Driver và database để tham gia cùng transaction.
+In the reactive stack, SDN uses `ReactiveNeo4jTransactionManager` to coordinate transactions with the reactive Neo4j Driver. Reactive repositories and `ReactiveNeo4jClient` must use the same Driver and database configuration to participate in the same transaction.
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| ReactiveNeo4jRepository | Thực hiện CRUD và derived query dưới dạng Mono/Flux |
-| ReactiveNeo4jClient | Chạy Cypher tùy chỉnh dưới dạng Mono/Flux |
-| ReactiveNeo4jTransactionManager | Quản lý transaction reactive của Neo4j |
-| Reactor Context | Mang transaction resource xuyên suốt subscription |
-| Mono<T> | Publisher không hoặc một kết quả |
-| Flux<T> | Publisher gồm không hoặc nhiều kết quả |
+| ReactiveNeo4jRepository | Executes CRUD and derived queries as Mono/Flux |
+| ReactiveNeo4jClient | Executes custom Cypher as Mono/Flux |
+| ReactiveNeo4jTransactionManager | Manages Neo4j reactive transactions |
+| Reactor Context | Carries the transaction resource across the subscription |
+| Mono<T> | Publisher of zero or one result |
+| Flux<T> | Publisher of zero or more results |
 
-Khi dùng Spring Boot với cấu hình SDN reactive, transaction manager có thể được auto-configure. Nếu tự cấu hình, phải bảo đảm repository và client dùng cùng reactive Driver với ReactiveNeo4jTransactionManager.
+When using Spring Boot with reactive SDN configuration, the transaction manager can be auto-configured. If configuring manually, you must ensure repositories and clients share the same reactive Driver as `ReactiveNeo4jTransactionManager`.
 
-Không dùng Neo4jClient imperative bên trong reactive transaction. Client imperative không tham gia reactive transaction context. Hãy dùng ReactiveNeo4jClient trong pipeline reactive.
+Do not use the imperative `Neo4jClient` inside a reactive transaction. The imperative client does not participate in the reactive transaction context. Use `ReactiveNeo4jClient` within reactive pipelines.
 
-## 2. Mô hình hóa use case
+## 2. Modeling the use case
 
-Giả sử hệ thống có Customer, Order và OrderEvent. Khi tạo đơn, ứng dụng cần:
+Suppose the system has `Customer`, `Order`, and `OrderEvent`. When creating an order, the application needs to:
 
-1. Xác nhận Customer tồn tại.
-2. Tạo và lưu Order có tham chiếu tới Customer.
-3. Tạo OrderEvent bằng Cypher tùy chỉnh.
-4. Trả OrderResult sau khi cả hai thao tác ghi hoàn tất.
+1. Verify that the `Customer` exists.
+2. Create and save an `Order` referencing the `Customer`.
+3. Create an `OrderEvent` using custom Cypher.
+4. Return `OrderResult` after both write operations complete.
 
-Order có thể biểu diễn quan hệ với Customer bằng property @Relationship hoặc thông qua mô hình domain phù hợp của ứng dụng. Phần ví dụ tập trung vào cách phối hợp các thao tác repository/client; các constructor và factory method domain được rút gọn để dễ đọc.
+`Order` can represent its relationship with `Customer` via a `@Relationship` property or through the application's appropriate domain model. The examples focus on coordinating repository/client operations; domain constructors and factory methods are abbreviated for readability.
 
-Repository reactive:
+Reactive repositories:
 
 ~~~java
 import org.springframework.data.neo4j.repository.ReactiveNeo4jRepository;
@@ -48,7 +48,7 @@ public interface OrderRepository
 }
 ~~~
 
-Các kiểu dữ liệu đầu vào và kết quả:
+Input and result data types:
 
 ~~~java
 public record CreateOrderCommand(
@@ -64,11 +64,11 @@ public record OrderResult(
 ) {}
 ~~~
 
-Ví dụ giả định Order.create(command, customer) tạo entity mới với ID do ứng dụng cấp và gắn Customer theo mô hình relationship đã khai báo.
+The example assumes `Order.create(command, customer)` creates a new entity with an application-assigned ID and links the `Customer` according to the declared relationship model.
 
-## 3. Ghép repository và ReactiveNeo4jClient bằng flatMap
+## 3. Composing a repository and ReactiveNeo4jClient with flatMap
 
-Đây là một service dùng @Transactional:
+Here is a service using `@Transactional`:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -121,7 +121,7 @@ public class OrderService {
                             )
                             .one()
                             .switchIfEmpty(Mono.error(
-                                new IllegalStateException("Không tạo được OrderEvent")
+                                new IllegalStateException("Failed to create OrderEvent")
                             ))
                             .map(eventId -> new OrderResult(
                                 savedOrder.getId(),
@@ -133,32 +133,32 @@ public class OrderService {
 }
 ~~~
 
-Pipeline thực hiện theo thứ tự:
+The pipeline executes in sequence:
 
-- findById phát Customer hoặc lỗi CustomerNotFoundException.
-- flatMap nhận Customer rồi tạo Order.
-- save phát Order đã lưu.
-- flatMap tiếp theo chạy Cypher tạo event.
-- one() phát event ID, map tạo OrderResult.
+- `findById` emits the `Customer` or a `CustomerNotFoundException` error.
+- `flatMap` receives the `Customer` and creates the `Order`.
+- `save` emits the saved `Order`.
+- The next `flatMap` runs Cypher to create the event.
+- `one()` emits the event ID, and `map` constructs the `OrderResult`.
 
-Vì mọi publisher đều được trả về từ cùng phương thức transactional, Spring có thể gắn các thao tác repository và client vào cùng reactive transaction. Nếu thao tác tạo event phát lỗi, lỗi truyền ngược qua pipeline và transaction có thể rollback cả việc lưu Order.
+Because all publishers are returned from the same transactional method, Spring can attach both repository and client operations to the same reactive transaction. If creating the event emits an error, the error propagates back through the pipeline and the transaction can roll back saving the `Order` as well.
 
-Điều kiện quan trọng là CustomerRepository, OrderRepository và ReactiveNeo4jClient phải dùng cùng reactive transaction infrastructure. Nếu một thành phần dùng Driver khác hoặc client imperative, không thể giả định nó tham gia transaction này.
+An important condition is that `CustomerRepository`, `OrderRepository`, and `ReactiveNeo4jClient` must use the same reactive transaction infrastructure. If one component uses a different Driver or the imperative client, it cannot be assumed to participate in this transaction.
 
-## 4. Chọn operator theo quan hệ giữa các thao tác
+## 4. Choosing operators based on dependencies between operations
 
-Reactor cung cấp nhiều operator để ghép publisher. Hãy chọn theo phụ thuộc dữ liệu và thứ tự nghiệp vụ.
+Reactor provides multiple operators to compose publishers. Choose based on data dependencies and business ordering.
 
-| Operator | Cách dùng | Ví dụ trong luồng dữ liệu |
+| Operator | Usage | Example in a data flow |
 | --- | --- | --- |
-| flatMap | Chạy publisher tiếp theo dựa trên giá trị vừa phát | Tìm Customer rồi mới lưu Order |
-| then | Chờ publisher trước hoàn tất, bỏ kết quả của nó rồi chạy publisher sau | Lưu Order rồi ghi audit |
-| thenReturn | Chờ publisher hoàn tất rồi phát một giá trị đã có | Chạy lệnh Cypher ghi xong rồi trả Order |
-| concatMap | Xử lý từng phần tử Flux theo thứ tự, tuần tự | Lần lượt xử lý danh sách lệnh ghi |
-| map | Chuyển đổi đồng bộ một giá trị đã phát | Chuyển event ID thành OrderResult |
-| onErrorResume | Chuyển lỗi thành một publisher khác | Chuyển lỗi kỹ thuật thành kết quả dự phòng khi phù hợp |
+| flatMap | Run the next publisher based on the emitted value | Find Customer, then save Order |
+| then | Wait for the previous publisher to complete, discard its result, and run the next publisher | Save Order, then write audit |
+| thenReturn | Wait for the publisher to complete and emit an existing value | Run write Cypher, then return Order |
+| concatMap | Process each Flux item sequentially in order | Process a list of write commands one by one |
+| map | Synchronously transform an emitted value | Transform event ID into OrderResult |
+| onErrorResume | Convert an error into another publisher | Convert a technical error into a fallback result when appropriate |
 
-Ví dụ dùng thenReturn khi lệnh client chỉ cần ghi:
+Example using `thenReturn` when a client query only needs to write:
 
 ~~~java
 return orderRepository.save(order)
@@ -173,13 +173,13 @@ return orderRepository.save(order)
     );
 ~~~
 
-run() trả publisher hoàn tất khi lệnh ghi kết thúc. thenReturn(saved) bỏ ResultSummary và phát entity đã lưu.
+`run()` returns a publisher that completes when the write query finishes. `thenReturn(saved)` discards the `ResultSummary` and emits the saved entity.
 
-Khi thao tác sau cần dữ liệu từ thao tác trước, dùng flatMap. Khi chỉ cần chờ thao tác trước hoàn tất rồi chuyển sang publisher khác, dùng then hoặc thenReturn. map chỉ dành cho phép chuyển đổi đồng bộ, không dùng map để trả về một publisher lồng nhau.
+When a subsequent operation needs data from the previous operation, use `flatMap`. When you only need to wait for the previous operation to finish before moving to another publisher, use `then` or `thenReturn`. `map` is strictly for synchronous transformations; do not use `map` to return a nested publisher.
 
-## 5. Ghép nhiều thao tác độc lập và thao tác tuần tự
+## 5. Composing independent and sequential operations
 
-Không phải mọi thao tác đều có thể chạy song song. Nếu thao tác B cần ID hoặc kết quả từ thao tác A, phải dùng flatMap hoặc then để bảo đảm thứ tự.
+Not all operations can run concurrently. If operation B needs an ID or result from operation A, you must use `flatMap` or `then` to guarantee ordering.
 
 ~~~java
 return customerRepository.findById(customerId)
@@ -192,7 +192,7 @@ return customerRepository.findById(customerId)
     );
 ~~~
 
-Với Flux chứa nhiều phần tử cần ghi theo thứ tự, concatMap thường dễ kiểm soát hơn:
+For a `Flux` containing multiple items that must be written in order, `concatMap` is usually easier to control:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -204,15 +204,15 @@ return Flux.fromIterable(commands)
     .collectList();
 ~~~
 
-flatMap có thể cho phép nhiều inner publisher chạy đồng thời. Không dùng nó chỉ để tăng tốc các lệnh ghi phụ thuộc lẫn nhau hoặc cùng thao tác trên một trạng thái graph. Việc song song hóa có thể làm thay đổi thứ tự, tăng tranh chấp khóa hoặc khiến lỗi khó dự đoán.
+`flatMap` can allow multiple inner publishers to execute concurrently. Do not use it merely to speed up write commands that depend on each other or operate on the same graph state. Parallelizing them can alter ordering, increase lock contention, or make failures harder to predict.
 
-Cũng không nên dùng Mono.when hoặc Mono.zip để chạy đồng thời các truy vấn trên cùng một reactive transaction chỉ vì các publisher không phụ thuộc dữ liệu trực tiếp. Hãy kiểm tra khả năng hỗ trợ của driver và transaction/session đang dùng; trong một transaction graph, ghép tuần tự thường rõ ràng và dễ kiểm soát hơn.
+You should also avoid using `Mono.when` or `Mono.zip` to run queries concurrently inside the same reactive transaction simply because the publishers have no direct data dependency. Check the capabilities of the driver and active transaction/session; within a graph transaction, sequential composition is typically clearer and easier to reason about.
 
-## 6. Dùng TransactionalOperator thay cho annotation
+## 6. Using TransactionalOperator instead of annotations
 
-Ngoài @Transactional, có thể dùng TransactionalOperator để bao một publisher cụ thể. Cách này hữu ích khi ranh giới transaction cần được nhìn thấy ngay trong pipeline hoặc khi không thể dựa vào proxy annotation.
+In addition to `@Transactional`, you can use `TransactionalOperator` to wrap a specific publisher. This is useful when the transaction boundary needs to be visible directly in the pipeline or when you cannot rely on annotation proxies.
 
-Tạo operator từ reactive transaction manager:
+Create an operator from the reactive transaction manager:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -231,7 +231,7 @@ public class ReactiveTransactionConfiguration {
 }
 ~~~
 
-Dùng operator ở service. Inject TransactionalOperator vào service bằng constructor như một dependency; ví dụ method sau tập trung vào cách bao publisher:
+Use the operator in a service. Inject `TransactionalOperator` into the service via its constructor as a dependency; the example method below focuses on how to wrap the publisher:
 
 ~~~java
 public Mono<OrderResult> createOrder(CreateOrderCommand command) {
@@ -251,29 +251,29 @@ public Mono<OrderResult> createOrder(CreateOrderCommand command) {
 }
 ~~~
 
-TransactionalOperator tạo ranh giới transaction quanh toàn bộ publisher work. Chọn @Transactional hoặc TransactionalOperator cho một ranh giới cụ thể; tránh bọc lặp cả hai nếu không có chủ đích về propagation.
+`TransactionalOperator` creates a transaction boundary around the entire `work` publisher. Choose either `@Transactional` or `TransactionalOperator` for a given boundary; avoid wrapping twice with both unless you intentionally need specific propagation behavior.
 
-Với @Transactional, phương thức phải trả về reactive type như Mono hoặc Flux để Spring chọn reactive transaction management. Nếu phương thức trả void hoặc kiểu đồng bộ, annotation có thể sử dụng transaction manager imperative thay vì reactive manager.
+With `@Transactional`, the method must return a reactive type such as `Mono` or `Flux` for Spring to select reactive transaction management. If the method returns `void` or a synchronous type, the annotation may use an imperative transaction manager instead of the reactive manager.
 
-## 7. Transaction được mở khi publisher được subscribe
+## 7. A transaction opens when the publisher is subscribed to
 
-Reactive publisher là lazy. Khi gọi phương thức service, phần lớn pipeline mới được mô tả; công việc truy vấn được thực thi khi publisher được subscribe.
+Reactive publishers are lazy. When a service method is called, most of the pipeline is only being described; the query work executes when the publisher is subscribed to.
 
-Với @Transactional trên phương thức trả Mono hoặc Flux, transaction reactive được bắt đầu khi subscription đi qua interceptor. Transaction resource được lưu trong Reactor Context và được các operator Reactor chuẩn truyền theo subscription.
+With `@Transactional` on a method returning `Mono` or `Flux`, the reactive transaction begins when the subscription passes through the interceptor. The transaction resource is stored in the Reactor Context and propagated along the subscription by standard Reactor operators.
 
-Lời gọi phải đi qua Spring proxy để interceptor áp dụng transaction. Nếu một method trong cùng class tự gọi method @Transactional khác bằng this, lời gọi nội bộ không đi qua proxy trong chế độ proxy mặc định. Hãy đặt transaction boundary ở method được gọi từ bean khác hoặc dùng TransactionalOperator trực tiếp.
+The call must pass through the Spring proxy for the interceptor to apply the transaction. If a method in the same class calls another `@Transactional` method via `this`, the internal call bypasses the proxy under default proxy mode. Place the transaction boundary on a method invoked from another bean, or use `TransactionalOperator` directly.
 
-Nếu ứng dụng có đồng thời transaction manager imperative và reactive, hãy xác nhận Spring đang chọn ReactiveNeo4jTransactionManager cho method reactive. Có thể chỉ định rõ bean transaction manager bằng thuộc tính transactionManager của @Transactional khi cấu hình ứng dụng có nhiều manager.
+If the application has both an imperative and a reactive transaction manager, verify that Spring selects `ReactiveNeo4jTransactionManager` for reactive methods. You can explicitly specify the transaction manager bean using the `transactionManager` attribute of `@Transactional` when the application configures multiple managers.
 
-Điều này dẫn đến một số hệ quả:
+This leads to several consequences:
 
-- Trả publisher cho WebFlux hoặc tầng gọi để tầng đó subscribe.
-- Không gọi subscribe() bên trong service để tự kích hoạt truy vấn.
-- Không gọi block() để chờ kết quả trong luồng reactive.
-- Không tạo một subscription độc lập cho thao tác cần tham gia transaction hiện tại.
-- Nếu cùng một cold publisher được subscribe hai lần, nghiệp vụ có thể được thực thi hai lần; cần lưu ý idempotency.
+- Return the publisher to WebFlux or the calling layer so that layer subscribes.
+- Do not call `subscribe()` inside the service to manually trigger queries.
+- Do not call `block()` to wait for a result in a reactive flow.
+- Do not create an independent subscription for an operation that needs to participate in the current transaction.
+- If the same cold publisher is subscribed to twice, the business logic may run twice; keep idempotency in mind.
 
-Ví dụ sai:
+Wrong example:
 
 ~~~java
 @Transactional
@@ -283,9 +283,9 @@ public Mono<Order> create(Order order) {
 }
 ~~~
 
-subscribe() tạo một luồng thực thi độc lập. Phương thức transactional có thể hoàn tất trước khi thao tác save được thực thi xong; thao tác save không còn được bảo đảm tham gia transaction dự kiến.
+`subscribe()` creates an independent execution flow. The transactional method may complete before the `save` operation finishes; the `save` operation is no longer guaranteed to participate in the intended transaction.
 
-Cách đúng:
+Right approach:
 
 ~~~java
 @Transactional
@@ -294,15 +294,15 @@ public Mono<Order> create(Order order) {
 }
 ~~~
 
-Publisher được trả về, nên Spring có thể quản lý vòng đời transaction theo quá trình subscribe, complete hoặc error.
+The publisher is returned, so Spring can manage the transaction lifecycle according to subscribe, complete, or error signals.
 
-## 8. Reactor Context và ranh giới transaction
+## 8. Reactor Context and transaction boundaries
 
-Imperative transaction thường gắn với thread hiện tại. Reactive transaction gắn với Reactor Context của subscription. Do đó, chuyển luồng bằng publishOn hoặc subscribeOn không tự làm mất transaction context nếu sử dụng operator Reactor chuẩn.
+Imperative transactions are usually bound to the current thread. Reactive transactions are bound to the subscription's Reactor Context. Consequently, switching threads with `publishOn` or `subscribeOn` does not by itself lose the transaction context when using standard Reactor operators.
 
-Tuy nhiên, tạo subscription mới bằng subscribe(), gọi một API imperative hoặc chạy công việc ở một cơ chế thực thi không mang Reactor Context có thể tách thao tác khỏi transaction hiện tại.
+However, creating a new subscription with `subscribe()`, calling an imperative API, or running work in an execution mechanism that does not carry the Reactor Context can detach the operation from the current transaction.
 
-Ví dụ, nếu một helper tự subscribe:
+For example, if a helper subscribes on its own:
 
 ~~~java
 public void writeAuditInBackground(String orderId) {
@@ -316,7 +316,7 @@ public void writeAuditInBackground(String orderId) {
 }
 ~~~
 
-Helper này không trả publisher cho caller. Caller không thể ghép công việc audit vào pipeline và transaction boundary. Hãy đổi chữ ký thành:
+This helper does not return a publisher to the caller. The caller cannot compose the audit work into the pipeline and transaction boundary. Change the signature to:
 
 ~~~java
 import org.neo4j.driver.summary.ResultSummary;
@@ -332,15 +332,15 @@ public Mono<ResultSummary> writeAudit(String orderId) {
 }
 ~~~
 
-Khi đó caller có thể nối publisher bằng flatMap, then hoặc thenReturn và giữ công việc trong cùng transaction.
+Then the caller can chain the publisher with `flatMap`, `then`, or `thenReturn` and keep the work inside the same transaction.
 
-## 9. Lỗi và rollback trong reactive pipeline
+## 9. Errors and rollback in a reactive pipeline
 
-Trong reactive transaction, một terminal error đi ra khỏi publisher transactional khiến Spring rollback transaction theo rollback rule. Nếu pipeline complete bình thường, transaction có thể commit.
+In a reactive transaction, a terminal error exiting the transactional publisher causes Spring to roll back the transaction according to rollback rules. If the pipeline completes normally, the transaction can commit.
 
-Vị trí xử lý lỗi rất quan trọng. Nếu onErrorResume biến lỗi thành kết quả bình thường bên trong publisher được bọc transaction, transaction có thể commit. Nếu muốn rollback trước rồi mới chuyển lỗi thành response, hãy đặt xử lý fallback ở phía ngoài transaction boundary.
+Where you handle errors is crucial. If `onErrorResume` converts an error into a normal result inside the transaction-wrapped publisher, the transaction may commit. If you want rollback to occur first and then convert the error into a response, place the fallback handling outside the transaction boundary.
 
-Ví dụ với TransactionalOperator:
+Example with `TransactionalOperator`:
 
 ~~~java
 Mono<OrderResult> transactionalWork = createOrderWork(command)
@@ -352,29 +352,29 @@ return transactionalWork
     );
 ~~~
 
-Ở đây transactionalWork nhìn thấy lỗi và kết thúc transaction theo rollback rule. Sau đó onErrorResume bên ngoài mới chuyển lỗi thành response.
+Here `transactionalWork` sees the error and finishes the transaction according to rollback rules. Afterward, the outer `onErrorResume` transforms the error into a response.
 
-Nếu đặt onErrorResume trước as(transactionalOperator::transactional), operator có thể chỉ thấy publisher complete bình thường và commit các thay đổi đã thực hiện trước lỗi. Chỉ làm vậy nếu nghiệp vụ thực sự muốn giữ những thay đổi đó.
+If you place `onErrorResume` before `as(transactionalOperator::transactional)`, the operator may only see a normally completing publisher and commit changes made before the error. Only do this if the business logic truly wants to keep those changes.
 
-Đối với lỗi checked exception được bọc thành error signal, cần xác định exception type thực tế và rollback rule. Reactive transaction vẫn tuân theo rollback policy của Spring; không nên giả định mọi error signal đều có cùng chính sách nếu có cấu hình noRollbackFor.
+For checked exceptions wrapped as error signals, check the actual exception type and rollback rules. Reactive transactions still follow Spring's rollback policy; do not assume every error signal shares the same policy if `noRollbackFor` is configured.
 
-## 10. Giới hạn của một transaction reactive
+## 10. Limits of a reactive transaction
 
-Một reactive transaction chỉ bao phủ các thao tác database tham gia cùng transaction manager và cùng reactive resource. Nó không tự bao phủ:
+A reactive transaction only covers database operations participating in the same transaction manager and reactive resource. It does not automatically cover:
 
-- Gửi email hoặc gọi HTTP service bên ngoài.
-- Ghi file hoặc cập nhật hệ thống không tham gia transaction.
-- Query qua Driver/client độc lập không dùng cùng transaction context.
-- Công việc được tạo bằng subscription tách rời.
-- Một publisher chỉ được mô tả nhưng không được nối vào publisher cuối cùng.
+- Sending emails or calling external HTTP services.
+- Writing files or updating systems that do not participate in the transaction.
+- Queries executed via an independent Driver/client that does not share the transaction context.
+- Work launched by a detached subscription.
+- A publisher that was constructed but never chained into the final publisher.
 
-Nếu nghiệp vụ cần phát thông báo sau khi transaction commit, có thể ghi outbox node trong cùng transaction rồi xử lý thông báo bằng worker riêng. Cách này tránh gửi message khi transaction cuối cùng rollback.
+If the business flow needs to publish notifications after the transaction commits, you can write an outbox node within the same transaction and process notifications with a separate worker. This avoids sending messages when the transaction ultimately rolls back.
 
-Không dùng reactive transaction để giữ transaction mở trong lúc chờ một dịch vụ HTTP chậm nếu không cần thiết. Giữ transaction ngắn giúp giảm thời gian giữ lock và giảm tranh chấp trên graph.
+Do not use a reactive transaction to hold a transaction open while waiting on a slow HTTP service unnecessarily. Keeping transactions short reduces lock hold times and graph contention.
 
-## 11. Kiểm thử một chuỗi nhiều thao tác
+## 11. Testing a multi-operation chain
 
-Kiểm thử cần xác nhận cả kết quả nghiệp vụ và trạng thái graph sau commit/rollback. Với Reactor, StepVerifier giúp subscribe publisher và kiểm tra signal.
+Tests should verify both the business result and the graph state after commit/rollback. With Reactor, `StepVerifier` helps subscribe to the publisher and inspect signals.
 
 ~~~java
 StepVerifier.create(orderService.createOrder(command))
@@ -385,61 +385,60 @@ StepVerifier.create(orderService.createOrder(command))
     .verifyComplete();
 ~~~
 
-Một số kịch bản nên kiểm tra:
+Several scenarios worth testing:
 
-1. Customer tồn tại: Order và OrderEvent đều được ghi.
-2. Customer không tồn tại: publisher phát lỗi và không tạo Order.
-3. Lưu Order thành công nhưng ghi event thất bại: cả hai thay đổi được rollback nếu cùng transaction.
-4. Lỗi được chuyển thành fallback bên ngoài transaction: database đã rollback trước khi response fallback được phát.
-5. Cùng command được subscribe nhiều lần: kiểm tra idempotency để tránh tạo Order hoặc event trùng.
-6. Repository và ReactiveNeo4jClient cùng dùng reactive transaction manager và cùng Driver.
-7. Publisher không bị subscribe thủ công trong service.
+1. Customer exists: both `Order` and `OrderEvent` are persisted.
+2. Customer does not exist: publisher emits an error and no `Order` is created.
+3. Saving `Order` succeeds but writing the event fails: both changes roll back if in the same transaction.
+4. Error is converted to a fallback outside the transaction: the database has rolled back before the fallback response is emitted.
+5. Same command is subscribed to multiple times: verify idempotency to avoid creating duplicate Orders or events.
+6. Repository and `ReactiveNeo4jClient` share the same reactive transaction manager and Driver.
+7. Publisher is not manually subscribed to inside the service.
 
-Unit test với mock hữu ích để kiểm tra thứ tự operator, nhưng integration test với Neo4j cần thiết để xác minh transaction thực sự rollback dữ liệu graph. Khi kiểm thử transaction, gọi service bean từ Spring context để annotation hoặc TransactionalOperator thực sự có hiệu lực.
+Unit tests with mocks are useful for checking operator ordering, while integration tests with Neo4j are necessary to verify that the transaction actually rolls back graph data. When testing transactions, invoke the service bean from the Spring context so annotations or `TransactionalOperator` take effect.
 
-## 12. Lỗi thường gặp
+## 12. Common pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Repository ghi xong nhưng client query không rollback cùng | Client dùng Driver hoặc transaction infrastructure khác | Dùng ReactiveNeo4jClient cùng reactive Driver và transaction manager |
-| Service trả kết quả trước khi query ghi hoàn tất | Publisher bị bỏ qua hoặc không được nối vào chuỗi | Trả publisher từ flatMap/then |
-| Transaction không bao phủ thao tác save | Gọi subscribe() thủ công hoặc gọi API imperative | Giữ toàn bộ thao tác trong cùng reactive pipeline |
-| Phương thức @Transactional không mở reactive transaction | Method trả kiểu đồng bộ hoặc chọn nhầm transaction manager | Trả Mono/Flux và cấu hình ReactiveNeo4jTransactionManager |
-| Dữ liệu vẫn commit sau khi có lỗi | onErrorResume đã biến error thành complete trước transaction boundary | Đặt fallback bên ngoài transactional publisher nếu cần rollback |
-| Thao tác ghi chạy sai thứ tự | Dùng flatMap cho các thao tác phụ thuộc hoặc chạy song song | Dùng flatMap theo phụ thuộc, then hoặc concatMap |
-| Một nghiệp vụ chạy nhiều lần | Publisher bị subscribe nhiều lần | Thiết kế idempotency và kiểm soát subscription |
+| Repository write succeeds but client query does not roll back together | Client uses a different Driver or transaction infrastructure | Use `ReactiveNeo4jClient` with the same reactive Driver and transaction manager |
+| Service returns before the write query completes | Publisher was ignored or not chained | Return the publisher from `flatMap`/`then` |
+| Transaction does not cover the save operation | Manual `subscribe()` call or imperative API call | Keep all operations in the same reactive pipeline |
+| `@Transactional` method does not open a reactive transaction | Method returns a synchronous type or picks the wrong transaction manager | Return `Mono`/`Flux` and configure `ReactiveNeo4jTransactionManager` |
+| Data still commits after an error | `onErrorResume` turned error into complete before the transaction boundary | Place fallback outside the transactional publisher if rollback is required |
+| Write operations run out of order | Using `flatMap` for dependent or concurrent operations | Use `flatMap` by dependency, `then`, or `concatMap` |
+| A business operation runs multiple times | Publisher is subscribed to multiple times | Design for idempotency and control subscriptions |
 
-## 13. Quy trình thiết kế một reactive transaction
+## 13. Process for designing a reactive transaction
 
-1. Xác định toàn bộ thao tác graph cần nguyên tử.
-2. Chọn reactive repository cho CRUD và ReactiveNeo4jClient cho Cypher tùy chỉnh.
-3. Xác nhận các thành phần dùng chung reactive Driver và transaction manager.
-4. Dùng flatMap khi thao tác sau phụ thuộc kết quả trước.
-5. Dùng then/thenReturn khi chỉ cần chờ thao tác hoàn tất.
-6. Dùng concatMap cho chuỗi xử lý tuần tự trên Flux.
-7. Chọn @Transactional hoặc TransactionalOperator cho transaction boundary.
-8. Trả publisher cuối cùng, không subscribe hoặc block bên trong service.
-9. Đặt xử lý fallback ở vị trí phù hợp với chính sách rollback.
-10. Kiểm thử cả commit, rollback và việc subscribe nhiều lần.
+1. Identify all graph operations that must be atomic.
+2. Choose reactive repositories for CRUD and `ReactiveNeo4jClient` for custom Cypher.
+3. Confirm components share the same reactive Driver and transaction manager.
+4. Use `flatMap` when the next operation depends on the previous result.
+5. Use `then`/`thenReturn` when you only need to wait for completion.
+6. Use `concatMap` for sequential processing over a `Flux`.
+7. Choose `@Transactional` or `TransactionalOperator` for the transaction boundary.
+8. Return the final publisher; do not subscribe or block inside the service.
+9. Place fallback handling in a position consistent with the rollback policy.
+10. Test commit, rollback, and multiple-subscription cases.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-check exercises
 
-1. Vì sao reactive transaction sử dụng Reactor Context thay cho ThreadLocal?
-2. Điều kiện nào để repository reactive và ReactiveNeo4jClient tham gia cùng một transaction?
-3. Khi nào nên dùng flatMap, then và thenReturn?
-4. Vì sao gọi subscribe() bên trong service có thể làm thao tác thoát khỏi transaction?
-5. @Transactional reactive cần kiểu trả về nào để Spring dùng reactive transaction manager?
-6. onErrorResume đặt trước và sau transaction boundary có thể tạo ra khác biệt gì?
-7. Khi xử lý nhiều phần tử cần ghi tuần tự, vì sao concatMap thường dễ kiểm soát hơn flatMap?
-8. Vì sao Mono hoặc Flux được subscribe hai lần có thể thực hiện nghiệp vụ hai lần?
-9. Những side effect nào không được rollback cùng transaction Neo4j?
+1. Why do reactive transactions use Reactor Context instead of ThreadLocal?
+2. What is required for a reactive repository and `ReactiveNeo4jClient` to participate in the same transaction?
+3. When should you use `flatMap`, `then`, and `thenReturn`?
+4. Why can calling `subscribe()` inside a service cause an operation to escape the transaction?
+5. What return types does reactive `@Transactional` require for Spring to use the reactive transaction manager?
+6. What difference can placing `onErrorResume` before versus after the transaction boundary make?
+7. When processing multiple items that must be written sequentially, why is `concatMap` often easier to control than `flatMap`?
+8. Why can subscribing to a `Mono` or `Flux` twice execute the business logic twice?
+9. Which side effects are not rolled back with a Neo4j transaction?
 
-Khi hoàn thành bài học, bạn cần ghép được nhiều thao tác repository và client trong một Reactor chain, lựa chọn operator đúng theo thứ tự nghiệp vụ, và bảo đảm tất cả thao tác cần nguyên tử cùng tham gia reactive transaction. Đây là nền tảng để xây dựng service Spring Data Neo4j reactive có khả năng rollback nhất quán và không tạo subscription ngoài ý muốn.
+Upon completing this lesson, you should be able to compose multiple repository and client operations in a single Reactor chain, select the right operators for the business order, and ensure all operations requiring atomicity participate in the same reactive transaction. This forms the foundation for building reactive Spring Data Neo4j services with consistent rollback behavior and no unintended subscriptions.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Transactions](https://docs.spring.io/spring-data/neo4j/reference/transactions.html)
 - [Spring Framework – Reactive Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html)
 - [Project Reactor – Context](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html)
 - [Spring Data Neo4j – Reactive Repositories](https://docs.spring.io/spring-data/neo4j/reference/repositories/core-concepts.html)
-

@@ -1,36 +1,36 @@
-# Truyền tùy chọn riêng cho một lần gọi
+# Passing Custom Options for a Single Call
 
-Một ứng dụng Spring AI thường dùng cùng một `ChatModel` cho nhiều tác vụ: phân loại, tóm tắt, hỏi đáp hoặc tạo nội dung. Các tác vụ này có thể cần model và tham số sinh khác nhau. Thay vì đổi cấu hình chung của bean mỗi khi có request, ứng dụng có thể gắn `ChatOptions` vào `Prompt` của lần gọi đó.
+A Spring AI application often uses the same `ChatModel` for multiple tasks: classification, summarization, Q&A, or content generation. These tasks may require different models and generation parameters. Instead of changing the bean's shared configuration for every request, the application can attach `ChatOptions` to that call's `Prompt`.
 
-`ChatModel` nhận `Prompt` và thực hiện lời gọi. Khi `Prompt` mang theo `ChatOptions`, provider integration có thể dùng các giá trị này để cấu hình request tương ứng. Nhờ vậy, một bean `ChatModel` có thể phục vụ nhiều use case với cấu hình riêng cho từng lần gọi, trong phạm vi các options mà provider và model hỗ trợ.
+`ChatModel` receives the `Prompt` and executes the call. When `Prompt` carries `ChatOptions`, the provider integration can use those values to configure the corresponding request. This allows a single `ChatModel` bean to serve multiple use cases with per-call settings, within the scope of options supported by the provider and model.
 
-## 1. ChatOptions nằm ở đâu trong lời gọi ChatModel?
+## 1. Where Does ChatOptions Sit in a ChatModel Call?
 
-`Prompt` chứa hai nhóm thông tin chính:
+`Prompt` holds two main groups of information:
 
-- Danh sách message, chẳng hạn `SystemMessage` và `UserMessage`, mô tả nội dung hội thoại.
-- `ChatOptions`, mô tả cách model được yêu cầu xử lý prompt.
+- A list of messages, such as `SystemMessage` and `UserMessage`, describing the conversation content.
+- `ChatOptions`, describing how the model is instructed to process the prompt.
 
-Luồng xử lý có thể hình dung như sau:
+The processing flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A[Use case xác định tác vụ] --> B[Tạo message]
-    A --> C[Tạo ChatOptions riêng]
+    A[Use case determines the task] --> B[Create messages]
+    A --> C[Create custom ChatOptions]
     B --> D[Prompt: messages + options]
     C --> D
     D --> E[ChatModel.call]
     E --> F[Provider integration]
-    F --> G[Request tới model]
+    F --> G[Request to model]
     G --> H[ChatResponse]
-    H --> I[Kiểm tra và xử lý kết quả]
+    H --> I[Validate and process result]
 ```
 
-`ChatOptions` không phải một lời gọi độc lập và cũng không thay thế `Prompt`. Nó được gắn vào prompt để provider biết các tham số cần áp dụng cho request hiện tại.
+`ChatOptions` is not a standalone call and does not replace `Prompt`. It is attached to the prompt so the provider knows which parameters to apply to the current request.
 
-## 2. Tạo ChatOptions riêng cho một lần gọi
+## 2. Creating Custom ChatOptions for a Single Call
 
-Các options chung được định nghĩa trong abstraction `ChatOptions`. Khi cần cấu hình cụ thể cho một provider, có thể dùng implementation options của provider đó. Ví dụ với OpenAI, `OpenAiChatOptions` cung cấp builder:
+Portable options are defined in the `ChatOptions` abstraction. When you need provider-specific configuration, you can use that provider's options implementation. For example, with OpenAI, `OpenAiChatOptions` provides a builder:
 
 ```java
 import org.springframework.ai.chat.prompt.ChatOptions;
@@ -43,13 +43,13 @@ ChatOptions options = OpenAiChatOptions.builder()
         .build();
 ```
 
-Ví dụ chọn model và đặt các tham số sinh cho một request. `gpt-4o-mini` chỉ là model ID minh họa; hãy thay bằng model được tài khoản, endpoint và phiên bản API hiện tại hỗ trợ. `temperature` và `topP` cũng cần nằm trong miền giá trị mà model chấp nhận.
+This example selects a model and sets generation parameters for one request. `gpt-4o-mini` is just an illustrative model ID; replace it with a model supported by your account, endpoint, and current API version. `temperature` and `topP` must also fall within the value range accepted by the model.
 
-Biến có kiểu `ChatOptions` cho phép phần code sử dụng prompt làm việc với abstraction chung. Tuy nhiên, builder `OpenAiChatOptions` vẫn gắn với OpenAI. Khi chuyển sang provider khác, cần dùng options class tương ứng và kiểm tra khả năng ánh xạ các trường.
+Typing the variable as `ChatOptions` lets code consuming the prompt work against the portable abstraction. However, the `OpenAiChatOptions` builder remains tied to OpenAI. When switching to another provider, use the corresponding options class and verify field mapping support.
 
-## 3. Gắn options vào Prompt rồi gọi ChatModel
+## 3. Attaching Options to Prompt and Calling ChatModel
 
-Constructor của `Prompt` có thể nhận danh sách message và options. Khi truyền prompt cho `ChatModel.call(...)`, cấu hình riêng sẽ đi cùng request:
+The `Prompt` constructor can take a list of messages and options. When passing the prompt to `ChatModel.call(...)`, the custom settings travel with the request:
 
 ```java
 import java.util.List;
@@ -80,7 +80,7 @@ class ClassificationService {
 
         Prompt prompt = new Prompt(
                 List.of(
-                        new SystemMessage("Chọn đúng một nhãn: BOOK, DEVICE hoặc OTHER. Chỉ trả về nhãn."),
+                        new SystemMessage("Select exactly one label: BOOK, DEVICE, or OTHER. Return only the label."),
                         new UserMessage(description)
                 ),
                 options
@@ -92,13 +92,13 @@ class ClassificationService {
 }
 ```
 
-Trong ví dụ, options được tạo bên trong phương thức `classify`, nên nó gắn với lần gọi đang xử lý. `ChatModel` vẫn được inject như một bean dùng chung. Service không cần thay đổi cấu hình toàn cục của model để đặt temperature riêng cho tác vụ phân loại.
+In this example, options are created inside the `classify` method, so they are scoped to the request being processed. `ChatModel` is still injected as a shared bean. The service does not need to alter the model's global configuration to set a specific temperature for the classification task.
 
-Kết quả vẫn phải được kiểm tra. Với tác vụ phân loại, ứng dụng nên xác nhận nội dung trả về thuộc tập `BOOK`, `DEVICE`, `OTHER`; temperature thấp không bảo đảm model luôn chọn đúng nhãn.
+The result must still be validated. For a classification task, the application should verify that the returned content belongs to the set `BOOK`, `DEVICE`, `OTHER`; a low temperature does not guarantee the model will always choose a valid label.
 
-## 4. Chọn options theo loại tác vụ
+## 4. Choosing Options by Task Type
 
-Một ứng dụng có thể định nghĩa cấu hình riêng cho từng use case. Ví dụ:
+An application can define distinct settings per use case. For example:
 
 ```java
 enum AiTask {
@@ -125,13 +125,13 @@ ChatOptions optionsFor(AiTask task) {
 }
 ```
 
-Đây là ví dụ minh họa cách tổ chức chính sách theo tác vụ. Model ID và temperature chỉ là giá trị khởi đầu; cần đánh giá bằng dữ liệu đại diện, chi phí và khả năng thực tế. Trong code hoàn chỉnh, đặt phương thức này trong một service hoặc factory và import `OpenAiChatOptions`.
+This example illustrates organizing policies by task. Model IDs and temperatures are only starting values; evaluate them using representative data, cost targets, and actual capabilities. In complete code, place this method inside a service or factory and import `OpenAiChatOptions`.
 
-Không lấy tên model tùy ý từ request của người dùng rồi đưa thẳng vào options. Hãy ánh xạ tác vụ sang một tập model được cho phép, do ứng dụng hoặc cấu hình vận hành kiểm soát. Điều này ngăn người dùng tự chọn model đắt hơn, model không được phê duyệt hoặc model không phù hợp với chính sách dữ liệu.
+Never take an arbitrary model name from a user request and pass it directly into options. Map tasks to an allowed set of models controlled by the application or operational configuration. This prevents users from selecting more expensive models, unapproved models, or models incompatible with data policies.
 
-## 5. Phân biệt cấu hình mặc định và options cấp request
+## 5. Distinguishing Default Configuration from Request-Level Options
 
-Provider thường có thể được cấu hình mặc định qua `application.yml`, ví dụ:
+Providers can typically be configured with defaults via `application.yml`, for example:
 
 ```yaml
 spring:
@@ -144,31 +144,31 @@ spring:
           temperature: 0.5
 ```
 
-Đây là cấu hình chung mà auto-configuration dùng để tạo OpenAI `ChatModel`. Một `Prompt` cụ thể có thể mang options riêng để điều chỉnh request cho một tác vụ.
+This is the shared configuration used by auto-configuration to build the OpenAI `ChatModel`. A specific `Prompt` can carry custom options to tailor the request for a single task.
 
-| Phạm vi | Mục đích | Ví dụ |
+| Scope | Purpose | Examples |
 | --- | --- | --- |
-| Cấu hình provider/model | Đặt mặc định cho bean và ứng dụng | Model mặc định, endpoint, API key, temperature mặc định |
-| `ChatOptions` trong `Prompt` | Điều chỉnh một lần gọi | Chọn model trong allowlist hoặc temperature riêng cho phân loại |
-| Quy tắc nghiệp vụ | Quyết định tác vụ được phép dùng cấu hình nào | Tác vụ tài chính chỉ dùng model đã được phê duyệt |
+| Provider/model configuration | Set defaults for the bean and application | Default model, endpoint, API key, default temperature |
+| `ChatOptions` in `Prompt` | Tune a single call | Selecting an allowlisted model or custom temperature for classification |
+| Business rules | Decide which configuration a task is allowed to use | Financial tasks may only use approved models |
 
-Thông thường, options cấp request được dùng để ghi đè các giá trị mặc định tương ứng. Tuy nhiên, cách hợp nhất các trường có giá trị và trường bị bỏ trống phụ thuộc implementation cùng phiên bản provider. Một số integration có thể kết hợp các trường không null với mặc định; một số API có cách xử lý khác. Hãy kiểm tra tài liệu của phiên bản đang dùng và xác minh request trong môi trường thử nghiệm. Không dựa vào giá trị ngầm định nếu nó ảnh hưởng đến chi phí, model hoặc chính sách dữ liệu.
+Typically, request-level options override the corresponding default values. However, how populated fields and omitted fields are merged depends on the implementation and provider version. Some integrations merge non-null fields with defaults; some APIs handle them differently. Check the documentation for your version and verify requests in a test environment. Do not rely on implicit defaults if they affect cost, model selection, or data policy.
 
-## 6. Không thay đổi cấu hình dùng chung giữa các request
+## 6. Do Not Mutate Shared Configuration Across Requests
 
-Một `ChatModel` thường được dùng đồng thời bởi nhiều request. Nếu ứng dụng sửa options mặc định của bean trước mỗi lần gọi, hai request có thể ảnh hưởng lẫn nhau: request phân loại thay đổi temperature trong lúc request tóm tắt đang chạy.
+A single `ChatModel` is typically used concurrently by many requests. If the application mutates the bean's default options before each call, two requests can interfere with each other: a classification request could change the temperature while a summarization request is running.
 
-Hãy tạo options cho từng prompt và truyền chúng cùng lần gọi tương ứng. Tránh lưu một options object có thể thay đổi ở biến dùng chung rồi cập nhật nó theo request. Cách này giữ cấu hình của từng tác vụ tách biệt và giảm lỗi do tranh chấp trạng thái trong môi trường đa luồng.
+Create options per prompt and pass them with the corresponding call. Avoid storing a mutable options object in a shared variable and updating it per request. This keeps each task's settings isolated and reduces race-condition bugs in multithreaded environments.
 
-## 7. Truyền options cho lời gọi streaming
+## 7. Passing Options to Streaming Calls
 
-Nếu cần streaming, nguyên tắc vẫn là tạo `Prompt` chứa message và options trước khi gửi đến API streaming mà phiên bản Spring AI/provider hỗ trợ:
+When streaming is needed, the same principle applies: construct a `Prompt` containing messages and options before sending it to the streaming API supported by your Spring AI/provider version:
 
 ```java
 import reactor.core.publisher.Flux;
 
 Prompt prompt = new Prompt(
-        List.of(new UserMessage("Tóm tắt tài liệu sau: " + documentText)),
+        List.of(new UserMessage("Summarize the following document: " + documentText)),
         OpenAiChatOptions.builder()
                 .model("gpt-4o-mini")
                 .temperature(0.3)
@@ -178,55 +178,55 @@ Prompt prompt = new Prompt(
 Flux<ChatResponse> responses = chatModel.stream(prompt);
 ```
 
-`stream(prompt)` trả về các phần response theo thời gian thay vì đợi một response hoàn chỉnh. Kiểu trả về và cách tiêu thụ cụ thể cần đối chiếu API của phiên bản Spring AI đang dùng. Tầng ứng dụng vẫn phải xử lý lỗi giữa luồng, hủy subscription và trạng thái kết thúc. Không thực hiện hành động nghiệp vụ dựa trên một phần nội dung chưa hoàn tất.
+`stream(prompt)` emits response chunks over time instead of waiting for a complete response. Check the exact return type and consumption pattern against the API of the Spring AI version in use. The application layer must still handle mid-stream errors, subscription cancellation, and completion states. Never perform business actions based on incomplete partial content.
 
-## 8. Chọn và xác thực options
+## 8. Selecting and Validating Options
 
-Trước khi gửi request, hãy kiểm tra:
+Before sending a request, check:
 
-- Model được chọn nằm trong allowlist và tài khoản có quyền sử dụng.
-- Provider/model hỗ trợ từng tham số được đặt.
-- Temperature, top-p, top-k và penalty nằm trong miền API chấp nhận.
-- Giới hạn đầu ra phù hợp với context window và độ dài kết quả mong muốn.
-- Tác vụ có được phép gửi dữ liệu đến provider/model đó theo chính sách của ứng dụng không.
-- Cấu hình không làm vượt ngân sách hoặc giới hạn tốc độ dự kiến.
+- The chosen model is in the allowlist and the account has permission to use it.
+- The provider/model supports each configured parameter.
+- Temperature, top-p, top-k, and penalties fall within the API-accepted range.
+- Output limits align with the context window and desired response length.
+- The task is permitted to send that data to the chosen provider/model under application policy.
+- The settings will not exceed the expected budget or rate limits.
 
-Không phải mọi provider đều hỗ trợ cùng một tập `ChatOptions`. Một trường trong abstraction chung có thể không được provider ánh xạ, hoặc có thể bị API từ chối. Nếu ứng dụng cần một tính năng bắt buộc, hãy xác nhận khả năng của model đích thay vì chỉ dựa vào việc code biên dịch được.
+Not all providers support the same set of `ChatOptions`. A field in the portable abstraction may not be mapped by a provider, or may be rejected by the API. If the application relies on a mandatory feature, verify the target model's capabilities rather than relying solely on the code compiling.
 
-## 9. Quan sát options đã áp dụng
+## 9. Observing Applied Options
 
-Khi điều tra chất lượng hoặc chi phí, cần biết request đã yêu cầu cấu hình nào và provider thực tế trả về thông tin gì. Có thể ghi nhận:
+When investigating quality or cost, you need to know what configuration the request asked for and what information the provider actually returned. Record:
 
-- Provider và model ID được chọn.
-- Loại tác vụ và phiên bản chính sách chọn options.
-- Các tham số ứng dụng truyền trong prompt.
-- Correlation ID, thời gian, trạng thái, số lần retry và token usage nếu có.
-- Metadata model hoặc lý do kết thúc trong `ChatResponse` khi provider cung cấp.
+- Selected provider and model ID.
+- Task type and option-selection policy version.
+- Parameters passed by the application in the prompt.
+- Correlation ID, latency, status, retry count, and token usage if available.
+- Model metadata or finish reason in `ChatResponse` when supplied by the provider.
 
-Phân biệt options ứng dụng yêu cầu với metadata provider xác nhận. Không phải API nào cũng trả lại đầy đủ temperature hoặc mọi tham số đã dùng. Không ghi API key, access token hoặc prompt chứa dữ liệu nhạy cảm vào log thông thường.
+Distinguish options requested by the application from metadata confirmed by the provider. Not every API echoes back the exact temperature or all parameters used. Never write API keys, access tokens, or prompts containing sensitive data to standard logs.
 
-## 10. Kiểm thử options theo từng lần gọi
+## 10. Testing Per-Call Options
 
-Unit test nên xác minh service tạo đúng options cho từng use case và gắn chúng vào `Prompt` được truyền đến `ChatModel`. Có thể mock `ChatModel` để kiểm tra prompt nhận được mà không cần gọi API thật.
+Unit tests should verify that the service constructs the right options for each use case and attaches them to the `Prompt` passed to `ChatModel`. You can mock `ChatModel` to inspect the received prompt without calling a real API.
 
-Các tình huống cần kiểm tra:
+Scenarios to test:
 
-1. Tác vụ phân loại tạo đúng model và temperature đã quy định.
-2. Tác vụ tóm tắt dùng options riêng mà không làm thay đổi cấu hình của request khác.
-3. Model ID ngoài allowlist bị từ chối trước khi gọi provider.
-4. Tham số ngoài miền hoặc không được provider hỗ trợ tạo lỗi có thể giải thích.
-5. Kết quả vẫn được xác thực dù đã dùng temperature thấp.
-6. Lời gọi streaming xử lý được lỗi giữa luồng và tín hiệu hủy.
+1. Classification task produces the specified model and temperature.
+2. Summarization task uses its own options without altering settings for other requests.
+3. A model ID outside the allowlist is rejected before calling the provider.
+4. Out-of-range or provider-unsupported parameters produce an explainable error.
+5. Output is still validated even when a low temperature is used.
+6. Streaming calls handle mid-stream errors and cancellation signals.
 
-Integration test với provider thật nên chạy trong môi trường kiểm soát credential, quota và ngân sách. Vì đầu ra model không tất định, đánh giá theo nhãn hợp lệ, schema, ràng buộc hoặc rubric qua nhiều lần chạy thay vì so sánh nguyên văn một câu trả lời.
+Integration tests against a real provider should run in an environment with controlled credentials, quotas, and budgets. Because model outputs are non-deterministic, evaluate against valid labels, schemas, constraints, or rubrics across multiple runs rather than verbatim matching against a single answer.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. `Prompt` mang `ChatOptions` đến `ChatModel` bằng cách nào?
-2. Vì sao nên tạo options riêng cho từng lần gọi thay vì sửa cấu hình của bean dùng chung?
-3. Cấu hình provider mặc định và options cấp request khác nhau ở phạm vi áp dụng nào?
-4. Vì sao quy tắc hợp nhất options cần được xác minh theo provider và phiên bản?
-5. Khi định tuyến tác vụ đến nhiều model, vì sao cần allowlist thay vì nhận model ID trực tiếp từ client?
-6. Những thông tin nào giúp truy vết options đã dùng mà không làm lộ dữ liệu nhạy cảm?
+1. How does `Prompt` deliver `ChatOptions` to `ChatModel`?
+2. Why should you create separate options for each call instead of mutating a shared bean's configuration?
+3. How do default provider configuration and request-level options differ in scope?
+4. Why do option-merging rules need to be verified per provider and version?
+5. When routing tasks to multiple models, why is an allowlist needed instead of accepting a model ID directly from the client?
+6. What information helps trace applied options without exposing sensitive data?
 
-Truyền `ChatOptions` qua `Prompt` giúp `ChatModel` nhận cấu hình riêng cho từng lần gọi. Hãy tạo options dựa trên use case, giới hạn model và tham số bằng chính sách ứng dụng, không sửa trạng thái dùng chung giữa các request, rồi kiểm tra response và metadata sau khi model xử lý.
+Passing `ChatOptions` through `Prompt` allows `ChatModel` to receive custom settings for each individual call. Create options based on the use case, constrain models and parameters via application policy, avoid mutating shared state across requests, and validate both the response and metadata after the model runs.

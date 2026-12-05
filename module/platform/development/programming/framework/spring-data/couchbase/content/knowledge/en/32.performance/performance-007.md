@@ -1,8 +1,8 @@
-# Tối ưu truy vấn tham số hóa và kế hoạch chuẩn bị theo API hỗ trợ
+# Optimizing Parameterized Queries and Prepared Plans Where Supported by the API
 
-## 1. Cùng một câu SQL++ được gọi hàng nghìn lần: điều gì có thể tối ưu?
+## 1. The Same SQL++ Query Called Thousands of Times: What Can Be Optimized?
 
-Trong hệ thống Spring Data Couchbase, API lịch sử đơn hàng thường nhận một `customerId` và một `status` khác nhau ở mỗi request. Logic truy vấn không đổi:
+In a Spring Data Couchbase system, an order history API typically receives a different `customerId` and `status` on each request. The query logic remains constant:
 
 ~~~sql
 SELECT META(o).id AS id,
@@ -18,61 +18,61 @@ ORDER BY o.createdAtEpochMs DESC
 LIMIT 20;
 ~~~
 
-Nếu ứng dụng xây một chuỗi SQL++ mới bằng cách chèn giá trị `customerId`/`status` vào mỗi request, nó vừa tạo nguy cơ injection, vừa làm các câu lệnh có hình dạng văn bản khác nhau. Điều đó gây khó cho việc đo đạc, bảo trì và có thể giảm cơ hội tái sử dụng kế hoạch truy vấn.
+If the application builds a new SQL++ string by interpolating `customerId`/`status` values on every request, it creates an injection risk and produces statements with varying text shapes. That hampers observability, maintainability, and reduces opportunities for query plan reuse.
 
-Có hai kỹ thuật thường được nói cùng nhau nhưng **không phải một**:
+Two techniques are often discussed together yet are **not the same**:
 
-- **Tham số hóa (parameterization):** giữ câu lệnh SQL++ ổn định, truyền giá trị tách khỏi cú pháp bằng named/positional parameters.
-- **Prepared statement/plan reuse:** yêu cầu hệ thống chuẩn bị và có thể tái sử dụng kế hoạch cho dạng câu lệnh phù hợp; trong Couchbase Java SDK 3.x, một API quan trọng là `QueryOptions.adhoc(false)`.
+- **Parameterization:** keeps the SQL++ statement stable and passes values separately from syntax via named or positional parameters.
+- **Prepared statements / plan reuse:** instructs the system to prepare and potentially reuse execution plans for matching statement shapes; in the Couchbase Java SDK 3.x, a key API is `QueryOptions.adhoc(false)`.
 
-Bài **“Tối ưu truy vấn tham số hóa và kế hoạch chuẩn bị theo API hỗ trợ”** thuộc chương **Hiệu năng** của module **SPRING_DATA_COUCHBASE**. Module xây dựng tầng truy cập Couchbase với document mapping, repository, `CouchbaseTemplate` và SQL++; thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và lựa chọn API reactive nhằm bảo đảm hiệu năng, nhất quán và khả năng vận hành.
+The lesson **"Optimizing Parameterized Queries and Prepared Plans Where Supported by the API"** belongs to the **Performance** chapter of the **SPRING_DATA_COUCHBASE** module. The module builds a Couchbase access layer using document mapping, repositories, `CouchbaseTemplate`, and SQL++; and designs buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive API choices to ensure performance, consistency, and operability.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Viết SQL++ có **named** hoặc **positional parameters**, không nối giá trị người dùng vào câu lệnh.
-2. Phân biệt bind **value** với việc chọn field, collection, operator hay hướng sort.
-3. Dùng Couchbase Java SDK `cluster.query`/`scope.query` cùng `QueryOptions.adhoc(false)` khi phiên bản hỗ trợ.
-4. Hiểu sự khác nhau giữa lượt chuẩn bị đầu tiên và các lượt có khả năng dùng lại plan.
-5. Biết các giới hạn của prepared plans khi có index/schema changes, parameter skew và dynamic query shapes.
-6. Xác minh generated SQL++ của Spring Data derived query, `@Query` và repository projections trước khi tối ưu.
-7. Giữ đúng query consistency, index, authorization, pagination và response contract.
-8. Đo p50/p95/p99, throughput, query plan/caching behavior, bytes và lỗi trong benchmark công bằng.
+1. Write SQL++ with **named** or **positional parameters**, never concatenating user values into statements.
+2. Distinguish binding **values** from selecting fields, collections, operators, or sort directions.
+3. Use Couchbase Java SDK `cluster.query`/`scope.query` with `QueryOptions.adhoc(false)` when supported by your version.
+4. Understand the difference between the initial preparation call and subsequent plan-reusing calls.
+5. Recognize prepared-plan limitations around index/schema changes, parameter skew, and dynamic query shapes.
+6. Verify generated SQL++ from Spring Data derived queries, `@Query`, and repository projections before optimizing.
+7. Preserve query consistency, indexes, authorization, pagination, and response contracts.
+8. Measure p50/p95/p99, throughput, query plan/caching behavior, bytes, and errors in fair benchmarks.
 
-Ví dụ hướng tới Java 17, Spring Boot 3.x, Spring Data Couchbase 5.x, Couchbase Java SDK 3.x và Couchbase Server có SQL++ Query service. Tên API cụ thể, cache behavior và các tính năng optimizer tùy phiên bản; không suy từ một ví dụ rằng mọi release hoặc mọi Spring Data abstraction đều expose cùng tùy chọn chuẩn bị.
+Examples target Java 17, Spring Boot 3.x, Spring Data Couchbase 5.x, Couchbase Java SDK 3.x, and Couchbase Server with the SQL++ Query service. Exact API names, cache behaviors, and optimizer features depend on version; never infer from one example that every release or every Spring Data abstraction exposes the exact same preparation options.
 
-## 2. Trước khi tối ưu, chọn đúng đường truy cập
+## 2. Before Optimizing, Pick the Right Access Path
 
-Nếu đã có **document ID chính xác** và biết bucket/scope/collection, `CouchbaseRepository.findById` hoặc SDK `Collection.get` thường phù hợp hơn việc viết SQL++ chỉ để đọc một key.
+If you already have the **exact document ID** and know the bucket/scope/collection, `CouchbaseRepository.findById` or SDK `Collection.get` usually fits better than writing SQL++ just to read one key.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu dữ liệu"] --> B{"Có exact document ID?"}
-    B -- "Có" --> C["KV get / findById / lookupIn"]
-    B -- "Chưa, có predicate" --> D["SQL++ parameterized"]
-    D --> E{"Query shape lặp nhiều lần?"}
-    E -- "Có" --> F["Đánh giá prepared plan qua API hỗ trợ"]
-    E -- "Không" --> G["Ad hoc query và đo"]
+    A["Data request"] --> B{"Exact document ID known?"}
+    B -- "Yes" --> C["KV get / findById / lookupIn"]
+    B -- "No, has predicates" --> D["Parameterized SQL++"]
+    D --> E{"Query shape repeated often?"}
+    E -- "Yes" --> F["Evaluate prepared plan via supported API"]
+    E -- "No" --> G["Ad hoc query and measure"]
     F --> H["EXPLAIN + benchmark + consistency"]
     G --> H
-    C --> I["Không cần Query service/GSI cho KV lookup"]
+    C --> I["No Query service/GSI needed for KV lookup"]
 ~~~
 
-Ví dụ:
+Examples:
 
-| Nhu cầu | Lựa chọn khởi đầu |
+| Requirement | Starting Choice |
 | --- | --- |
-| Lấy một session theo token/key | KV GET, không SQL++ |
-| Lấy order theo document ID | Repository `findById` hoặc SDK GET |
-| 20 order mới nhất theo customer/status | SQL++ có parameters + index |
-| Top 10 order theo total | SQL++ + index/sort |
-| Thống kê theo status | SQL++ aggregation |
-| Tìm theo full-text | Search service nếu đúng nhu cầu |
-| Truy vấn giống nhau hàng nghìn lần với values khác | SQL++ parameters, thử prepared plan |
-| Một truy vấn bảo trì chạy một lần | Parameterized query, chưa chắc cần prepare |
+| Fetch a session by token/key | KV GET, not SQL++ |
+| Fetch an order by document ID | Repository `findById` or SDK GET |
+| 20 newest orders by customer/status | Parameterized SQL++ + index |
+| Top 10 orders by total | SQL++ + index/sort |
+| Statistics by status | SQL++ aggregation |
+| Full-text search | Search service where appropriate |
+| Identical query run thousands of times with different values | Parameterized SQL++, test prepared plans |
+| One-off maintenance query | Parameterized query, preparation rarely needed |
 
-**Prepared statement không làm một full scan trở nên chọn lọc** nếu index và predicate kém. Đường truy cập và index đúng luôn là nền tảng.
+**Prepared statements do not make a full scan selective** when indexes and predicates are poor. The right access path and index are always foundational.
 
-## 3. Mô hình dữ liệu và truy vấn xuyên suốt
+## 3. Running Data Model and Query
 
 Collection:
 
@@ -83,7 +83,7 @@ Collection: orders
 Document key: order::O-2026-001
 ~~~
 
-Ví dụ JSON:
+JSON example:
 
 ~~~json
 {
@@ -104,7 +104,7 @@ Endpoint:
 GET /tenants/tenant-a/customers/u-42/orders?status=PAID
 ~~~
 
-Một câu query có đầy đủ điều kiện bảo vệ tenant:
+A query with full tenant-isolation predicates:
 
 ~~~sql
 SELECT META(o).id AS id,
@@ -120,9 +120,9 @@ ORDER BY o.createdAtEpochMs DESC, o.orderSequence DESC
 LIMIT 20;
 ~~~
 
-Các tên `tenantId`, `customerId` và `status` trong SQL++ là **tên trường**; dấu `$` đánh dấu **giá trị parameter** được gửi kèm query. Bucket/scope/collection là **identifiers trong cú pháp**, không phải values để bind như customer ID.
+`tenantId`, `customerId`, and `status` in SQL++ are **field names**; the `$` prefix marks **parameter values** sent alongside the query. Bucket/scope/collection are **syntax identifiers**, not values to bind like a customer ID.
 
-### 3.1. Tách schema, query shape và values
+### 3.1. Separate Schema, Query Shape, and Values
 
 ~~~text
 Schema/keyspace:
@@ -135,39 +135,39 @@ Query shape:
   ORDER BY createdAtEpochMs DESC
   LIMIT 20
 
-Values request A:
+Request A values:
   tenantId = tenant-a; customerId = u-42; status = PAID
 
-Values request B:
+Request B values:
   tenantId = tenant-a; customerId = u-99; status = SHIPPED
 ~~~
 
-Hai request có thể dùng cùng statement text và chỉ đổi parameters. Đây là cơ sở để tránh tạo vô hạn query strings và đánh giá khả năng reuse prepared plan.
+Both requests share identical statement text and differ only in parameter values. This forms the basis for avoiding unbounded distinct query strings and evaluating prepared plan reuse.
 
-## 4. Anti-pattern: nối input vào SQL++ string
+## 4. Anti-Pattern: Concatenating Input into SQL++ Strings
 
 ~~~java
-// Không dùng: input người dùng được chèn vào cú pháp query.
+// Do not use: user input is injected into query syntax.
 String sql =
         "SELECT META(o).id FROM `commerce`.`sales`.`orders` o " +
         "WHERE o.customerId = '" + customerId + "' " +
         "AND o.status = '" + status + "'";
 ~~~
 
-Vấn đề:
+Problems:
 
-1. Dữ liệu chứa dấu nháy có thể làm query lỗi.
-2. Input có thể biến thành cú pháp SQL++ nếu không được xử lý an toàn.
-3. Statement text thay đổi theo từng customer/status.
-4. Metrics/log có thể chứa giá trị nhạy cảm.
-5. Khó kiểm thử và kiểm soát query shape.
-6. Không tận dụng tối đa khả năng prepared plan cho dạng câu lệnh lặp.
+1. Values containing quotes can cause syntax errors.
+2. Input can turn into SQL++ syntax if not safely separated.
+3. Statement text mutates for every customer/status combination.
+4. Metrics and logs can capture sensitive values.
+5. Harder to test and govern query shapes.
+6. Misses opportunities for prepared plan reuse on repeated shapes.
 
-Không tự sửa bằng cách replace ký tự nháy thủ công: hãy **bind values qua API**.
+Do not patch this by manually escaping quotes: **bind values via the API**.
 
-## 5. Named parameters với Java SDK 3.x
+## 5. Named Parameters with Java SDK 3.x
 
-Đây là cách đọc và bảo trì rõ ràng khi query có nhiều input:
+This is the clearest approach to read and maintain when queries have multiple inputs:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -215,11 +215,11 @@ public final class OrderQueryGateway {
 }
 ~~~
 
-**Chú ý:** tên key trong `JsonObject` là `tenantId`, không kèm `$`; dấu `$tenantId` nằm trong SQL++.
+**Note:** the key name inside `JsonObject` is `tenantId` without `$`; `$tenantId` is only in the SQL++ statement.
 
-Việc bind ngăn values bị diễn giải như query syntax trong vị trí parameter hợp lệ. Nó không tự xác minh người dùng có quyền với tenant được bind; authorization vẫn là trách nhiệm nghiệp vụ.
+Binding prevents values in valid parameter slots from being parsed as query syntax. It does not automatically verify whether the user has access to the bound tenant; authorization remains the application's responsibility.
 
-### 5.1. Named parameters không phụ thuộc thứ tự
+### 5.1. Named Parameters Are Order-Independent
 
 ~~~java
 JsonObject params = JsonObject.create()
@@ -228,27 +228,27 @@ JsonObject params = JsonObject.create()
         .put("customerId", customerId);
 ~~~
 
-Với named parameters, key names xác định cách bind. Thứ tự gọi `put` không làm query đổi thứ tự WHERE hay ORDER BY.
+With named parameters, key names determine binding. The order of `.put(...)` calls does not change `WHERE` or `ORDER BY` execution.
 
-### 5.2. Không thêm dấu nháy quanh parameter
+### 5.2. Do Not Wrap Parameters in Quotes
 
-Sai:
+Wrong:
 
 ~~~sql
 WHERE o.customerId = '$customerId'
 ~~~
 
-Khi ở trong literal string, `$customerId` có thể được hiểu là chữ trong chuỗi, **không phải placeholder**. Đúng:
+Inside a string literal, `$customerId` is treated as literal characters, **not a placeholder**. Correct:
 
 ~~~sql
 WHERE o.customerId = $customerId
 ~~~
 
-Đừng truyền một giá trị chứa dấu nháy và cố “escape” để trở thành SQL string literal; cứ bind string Java bình thường.
+Do not pass a quote-wrapped value or try to escape it into a SQL string literal; bind the plain Java string directly.
 
-## 6. Positional parameters
+## 6. Positional Parameters
 
-SQL++ hỗ trợ placeholders vị trí như `$1`, `$2`. Java SDK nhận `JsonArray` khi API hỗ trợ:
+SQL++ supports positional placeholders like `$1`, `$2`. The Java SDK accepts `JsonArray` where supported:
 
 ~~~java
 import com.couchbase.client.java.json.JsonArray;
@@ -269,24 +269,24 @@ var result = cluster.query(
 );
 ~~~
 
-Trong ví dụ, phần tử đầu gắn với `$1`, phần tử thứ hai với `$2`. **Không dùng chỉ số 0 trong SQL++ chỉ vì array Java thường index từ 0.**
+In this example, the first element binds to `$1` and the second to `$2`. **Never use index 0 in SQL++ just because Java arrays are 0-based.**
 
-### 6.1. Chọn named hay positional?
+### 6.1. Choosing Named vs. Positional
 
-| Tình huống | Gợi ý |
+| Scenario | Guidance |
 | --- | --- |
-| Query dài, nhiều điều kiện | Named parameters dễ review |
-| Query ngắn, ít giá trị | Positional có thể đủ |
-| Refactor thêm một predicate | Named giảm rủi ro sai thứ tự |
-| Tự động generated query của framework | Dùng binding syntax framework hỗ trợ |
-| Debug mismatch parameters | Named rõ ý nghĩa hơn |
-| Bảo vệ injection | Cả hai đều an toàn khi bind đúng |
+| Long query, many predicates | Named parameters are easier to review |
+| Short query, few values | Positional may suffice |
+| Refactoring to add a predicate | Named reduces ordering-mismatch risk |
+| Framework-generated query | Use the binding syntax supported by the framework |
+| Debugging parameter mismatches | Named is clearer semantically |
+| Injection protection | Both are safe when properly bound |
 
-Không trộn cả hai kiểu tùy tiện trong một statement nếu SDK/server release không cho phép hoặc làm contract khó hiểu. Chọn nhất quán theo codebase.
+Do not arbitrarily mix both styles in one statement if your SDK/server release forbids it or obscures the contract. Stay consistent across the codebase.
 
-## 7. Bind đúng kiểu dữ liệu, không stringify mọi giá trị
+## 7. Bind the Right Data Type—Do Not Stringify Everything
 
-SQL++ phân biệt string, number, boolean, null, object và array. Ví dụ:
+SQL++ distinguishes strings, numbers, booleans, nulls, objects, and arrays. Example:
 
 ~~~java
 JsonObject params = JsonObject.create()
@@ -305,9 +305,9 @@ WHERE o.customerId = $customerId
   AND o.active = $active;
 ~~~
 
-Nếu truyền số tiền thành string `"100000"` thay vì number, phép so sánh có thể khác hoặc không match index/type. Tương tự, thời gian nên có contract rõ: epoch milliseconds dạng số hoặc định dạng timestamp nhất quán với schema, không tùy ý đổi giữa các request.
+Passing an amount as string `"100000"` instead of a number alters comparison behavior or fails to match index types. Similarly, timestamps need an explicit contract: numeric epoch milliseconds or a uniform timestamp format matching the schema, never varying arbitrarily per request.
 
-### 7.1. Định nghĩa typed request trước khi bind
+### 7.1. Define a Typed Request Before Binding
 
 ~~~java
 public record OrderSearch(
@@ -330,11 +330,11 @@ public record OrderSearch(
 }
 ~~~
 
-Khi type và boundary hợp lệ ở Java, parameter binding phản ánh đúng nghiệp vụ; database parameters không thay validation.
+When types and bounds are validated in Java, parameter binding accurately reflects business rules; database parameters do not replace input validation.
 
-## 8. Bind một danh sách bằng array parameter
+## 8. Bind a List Using an Array Parameter
 
-Muốn tìm nhiều trạng thái, đừng nối raw input vào `IN (...)`:
+To match multiple statuses, never concatenate raw input into `IN (...)`:
 
 ~~~sql
 SELECT META(o).id AS id, o.status
@@ -355,19 +355,19 @@ var parameters = JsonObject.create()
                 JsonArray.from("PAID", "SHIPPED", "PACKED"));
 ~~~
 
-`IN $statuses` dùng giá trị array được bind, không phải chuỗi chứa dấu ngoặc. Hãy validate danh sách không quá lớn, giá trị status thuộc allowlist và behavior khi array rỗng.
+`IN $statuses` consumes the bound array directly rather than a parenthesized string. Validate list size limits, allowlisted status values, and empty-array behavior.
 
-### 8.1. Có phải IN luôn tối ưu?
+### 8.1. Is `IN` Always Optimal?
 
-Không. Với index `(customerId, status, createdAtEpochMs DESC)`, `IN` gồm nhiều status có thể tạo nhiều spans và phải merge/sort. Prepared plan không thay đổi chi phí scan của một predicate kém phù hợp. Cần `EXPLAIN` cho các cardinality array thường gặp.
+No. On index `(customerId, status, createdAtEpochMs DESC)`, an `IN` with many statuses can produce multiple spans requiring merging/sorting. A prepared plan does not change the scan cost of a poorly aligned predicate. Run `EXPLAIN` for typical array cardinalities.
 
-### 8.2. Đừng đưa danh sách ID hàng triệu phần tử vào một query
+### 8.2. Never Pass Millions of IDs into One Query Parameter
 
-Nếu đã biết nhiều document IDs, hãy cân nhắc KV batch/concurrency có giới hạn, hoặc SQL++ `USE KEYS` theo phạm vi phù hợp. Một parameter array cực lớn có network/parse/memory cost và không thay thế thiết kế data access.
+If you already know many document IDs, consider bounded-concurrency KV batches or scoped SQL++ `USE KEYS`. A massive array parameter incurs network, parsing, and memory costs and is no substitute for proper data access design.
 
-## 9. Bind object hoặc nested value khi thật sự cần
+## 9. Bind Objects or Nested Values Only When Needed
 
-Các parameters có thể là JSON object:
+Parameters can be JSON objects:
 
 ~~~java
 JsonObject filters = JsonObject.create()
@@ -389,50 +389,50 @@ WHERE o.customerId = $customerId
   AND o.total <= $filter.maxTotal;
 ~~~
 
-Cú pháp truy cập thuộc tính trên bound JSON object phải được kiểm tra với SQL++ server release; khi không cần object phức tạp, **named scalars** thường dễ đọc, dễ gỡ lỗi và phù hợp hơn với query/index analysis.
+Verify property access on bound JSON objects against your SQL++ server release; when complex objects are unnecessary, **named scalars** are usually easier to read, debug, and analyze against indexes.
 
-Tránh cho phép client gửi một object có cấu trúc bất kỳ để quyết định operators/field names. Parameters đại diện **dữ liệu**, không phải toàn bộ AST của query.
+Avoid letting clients supply arbitrary object structures to drive operators or field names. Parameters represent **data**, not the query's AST.
 
-## 10. NULL, MISSING và optional filters
+## 10. NULL, MISSING, and Optional Filters
 
-SQL++ có ngữ nghĩa phân biệt `NULL`, `MISSING` và trường không tồn tại. Việc bind Java `null` không nhất thiết tương đương việc bỏ hẳn predicate.
+SQL++ distinguishes `NULL`, `MISSING`, and absent fields. Binding Java `null` is not equivalent to omitting a predicate.
 
-Ví dụ:
+Example:
 
 ~~~sql
 WHERE o.customerId = $customerId
   AND o.status = $status
 ~~~
 
-Nếu `$status = NULL`, đừng giả định điều kiện nghĩa là “bất kỳ status”. Phép so sánh với NULL có semantics riêng và có thể không match các row như người viết mong đợi.
+If `$status = NULL`, do not assume the condition means "any status." Comparisons with `NULL` follow three-valued logic and will not match rows as the author might expect.
 
-Có hai hướng có chủ đích:
+Two intentional approaches:
 
-1. Dùng **query template riêng** khi filter status không có.
-2. Dùng một predicate optional có logic chính xác, rồi **đo query plan**.
+1. Use a **separate query template** when the status filter is absent.
+2. Use an explicit optional predicate with exact logic, then **inspect the query plan**.
 
-Ví dụ hai templates:
+Example with two templates:
 
 ~~~sql
--- Có status:
+-- With status:
 SELECT META(o).id AS id
 FROM `commerce`.`sales`.`orders` AS o
 WHERE o.customerId = $customerId
   AND o.status = $status;
 
--- Không có status:
+-- Without status:
 SELECT META(o).id AS id
 FROM `commerce`.`sales`.`orders` AS o
 WHERE o.customerId = $customerId;
 ~~~
 
-Hai query shapes có thể cần hai indexes/plan khác nhau; đây không phải vấn đề cần ép về một statement bằng mọi giá.
+Two query shapes may need two different indexes/plans; forcing them into one statement at any cost is unnecessary.
 
-## 11. Giá trị được bind; identifiers thì không
+## 11. Values Are Bound; Identifiers Are Not
 
-Một parameter placeholder **không phải** cách thay thế tên bucket, scope, collection, field hay hướng `ASC/DESC`.
+A parameter placeholder is **not** a mechanism for substituting bucket, scope, collection, field names, or `ASC/DESC` directions.
 
-Sai về ý tưởng:
+Conceptually wrong:
 
 ~~~sql
 SELECT *
@@ -440,9 +440,9 @@ FROM $collection
 ORDER BY $field $direction;
 ~~~
 
-`$collection`, `$field` và `$direction` ở đây không phải chỗ thích hợp để bind identifiers/SQL grammar. Không mong SDK tự quote hoặc validate chúng.
+`$collection`, `$field`, and `$direction` are invalid targets for value binding in SQL grammar. Never expect the SDK to quote or validate identifiers there.
 
-Giải pháp an toàn là **allowlist query structure**:
+The safe solution is to **allowlist query structures**:
 
 ~~~java
 public enum OrderSort {
@@ -462,32 +462,32 @@ static String orderBy(OrderSort sort) {
 }
 ~~~
 
-Chỉ dùng những fragments được định nghĩa sẵn trong code, không nối trực tiếp chuỗi `sortBy` hay `direction` từ HTTP request.
+Use only predefined code fragments—never splice raw `sortBy` or `direction` strings from an HTTP request.
 
-### 11.1. Keyspace động cần whitelist và identifier quoting
+### 11.1. Dynamic Keyspaces Require Allowlists and Identifier Quoting
 
-Nếu multi-tenant architecture dùng nhiều collections khác nhau, thay đổi collection là thay đổi **query structure**; hãy xác nhận namespace thuộc danh sách cấu hình được phép và dùng cơ chế quote identifier phù hợp. Khi có thể, prefer một shared collection với `tenantId` được bind và tenant authorization đúng contract.
+If a multi-tenant architecture uses separate collections, switching collections changes **query structure**; validate the namespace against an allowed configuration list and apply proper identifier quoting. When feasible, prefer a shared collection with a bound `tenantId` and contract-enforced tenant authorization.
 
-**Bind value bảo vệ một loại injection**, không miễn trách nhiệm kiểm tra identifiers và quyền truy cập.
+**Value binding stops value-level injection**, it does not absolve you from validating identifiers and access permissions.
 
-## 12. Tham số hóa không thay authorization
+## 12. Parameterization Does Not Replace Authorization
 
-Một caller biết `tenantId = tenant-b` vẫn có thể gửi value đó. Vì vậy giá trị tenant dùng trong query phải lấy từ **context đã xác thực/được cho phép**, không tin hoàn toàn vào query string của client.
+A caller who knows `tenantId = tenant-b` can still send that value. Therefore, the tenant value passed into the query must come from the **authenticated/authorized security context**, never blindly from the client's query string.
 
-Ví dụ:
+Example:
 
 ~~~sql
 WHERE o.tenantId = $authorizedTenantId
   AND o.customerId = $customerId
 ~~~
 
-`$authorizedTenantId` cần được xác định bởi service từ identity/authorization context. Parameter binding giúp query an toàn cú pháp, **không tự đảm bảo row-level security**.
+`$authorizedTenantId` must be resolved by the service from the identity/authorization context. Parameter binding makes queries syntactically safe; **it does not enforce row-level security**.
 
-Không log raw customer identifiers, session IDs hoặc giá trị nhạy cảm chỉ để debug prepared plan hit.
+Never log raw customer identifiers, session IDs, or sensitive values just to debug prepared plan cache hits.
 
-## 13. Prepared statement là gì ở cấp khái niệm?
+## 13. What Is a Prepared Statement Conceptually?
 
-Một câu SQL++ thường cần các bước như parse, kiểm tra semantics, chọn access path/index và xây execution plan trước khi thực thi.
+A SQL++ statement typically goes through parsing, semantic checks, access-path/index selection, and execution-plan construction before running.
 
 ~~~mermaid
 sequenceDiagram
@@ -497,10 +497,10 @@ sequenceDiagram
     participant IS as Index/Data services
     App->>SDK: Statement + named parameters
     SDK->>QS: Query request
-    alt Ad hoc / chưa có prepared plan
+    alt Ad hoc / no matching prepared plan
         QS->>QS: Parse / optimize / plan
-    else Prepared plan có thể tái sử dụng
-        QS->>QS: Tìm prepared plan phù hợp
+    else Reusable prepared plan exists
+        QS->>QS: Look up matching prepared plan
     end
     QS->>IS: Scan / fetch / execute
     IS-->>QS: Rows
@@ -508,22 +508,22 @@ sequenceDiagram
     SDK-->>App: Rows/metadata
 ~~~
 
-Prepared plan có mục tiêu giảm công việc chuẩn bị lặp lại cho cùng dạng statement. Nó **không lưu sẵn kết quả query**. Request A và B dùng cùng plan vẫn đọc dữ liệu theo parameters khác nhau.
+Prepared plans aim to reduce repeated preparation work for the same statement shape. They **do not cache query results**. Request A and Request B sharing a plan still read data matching their distinct parameters.
 
-### 13.1. Plan reuse khác result caching
+### 13.1. Plan Reuse Differs from Result Caching
 
-| Khái niệm | Có thể được tái sử dụng | Không bảo đảm |
+| Concept | What Can Be Reused | What Is Not Guaranteed |
 | --- | --- | --- |
-| Parameterized statement | Cú pháp/structure ổn định | Query nhanh hơn nếu index kém |
-| Prepared plan | Một execution plan đã chuẩn bị | Reuse mãi mãi; có cache miss/invalidation |
-| Application data cache | Kết quả/DTO theo cache key | Fresh read hoặc quyền truy cập luôn đúng |
-| KV read by key | Đường tìm document trực tiếp | Tự tạo kết quả cho query predicate |
+| Parameterized statement | Stable syntax/structure | Faster query if index is poor |
+| Prepared plan | A prepared execution plan | Eternal reuse; misses/invalidations happen |
+| Application data cache | Results/DTOs by cache key | Fresh reads or automatic access control |
+| KV read by key | Direct document lookup path | Serving predicate-based query searches |
 
-Nếu app dùng cache dữ liệu, latency giảm có thể đến từ cache hit, không phải prepared plan. Phân biệt những nguồn tối ưu này trong benchmark.
+If an app caches query results, latency drops may come from cache hits rather than prepared plans. Isolate these optimization sources in benchmarks.
 
 ## 14. Couchbase Java SDK: `QueryOptions.adhoc(false)`
 
-Trong Couchbase Java SDK 3.x, thiết lập:
+In Couchbase Java SDK 3.x, setting:
 
 ~~~java
 import com.couchbase.client.java.query.QueryOptions;
@@ -533,9 +533,9 @@ var options = QueryOptions.queryOptions()
         .adhoc(false);
 ~~~
 
-yêu cầu đường truy vấn dùng **prepared statement behavior** theo khả năng SDK/Query service. SDK và server có thể xử lý việc chuẩn bị, ghi nhớ và dùng lại plan phù hợp; cơ chế cache cụ thể phụ thuộc version và topology.
+requests **prepared statement behavior** as supported by the SDK and Query service. The SDK and server handle preparing, caching, and reusing matching plans; exact cache mechanics depend on version and topology.
 
-Thực hiện:
+Usage:
 
 ~~~java
 var result = cluster.query(
@@ -546,7 +546,7 @@ var result = cluster.query(
 );
 ~~~
 
-Trong đó `ORDER_LIST_SQL` là câu SQL++ **ổn định**, được khai báo một lần:
+Where `ORDER_LIST_SQL` is a **constant** SQL++ string declared once:
 
 ~~~java
 private static final String ORDER_LIST_SQL = """
@@ -565,95 +565,95 @@ private static final String ORDER_LIST_SQL = """
         """;
 ~~~
 
-Không cần nối values vào constant SQL. Mỗi request tạo `JsonObject` parameters mới chứa values hợp lệ.
+No values are concatenated into the constant SQL. Each request creates a fresh `JsonObject` of validated parameter values.
 
-### 14.1. `adhoc(false)` không có nghĩa “câu query được cache kết quả”
+### 14.1. `adhoc(false)` Does Not Mean "Query Results Are Cached"
 
-Sau mutation, query vẫn phải đọc dữ liệu/độ mới theo scan consistency. Plan có thể được dùng lại trong khi rows thay đổi; đó là điều bình thường.
+After a mutation, queries still read data at the freshness dictated by scan consistency. A plan can be reused while underlying rows change—that is normal.
 
-### 14.2. `adhoc(true)` không đồng nghĩa “không an toàn”
+### 14.2. `adhoc(true)` Does Not Mean "Unsafe"
 
-Ad hoc chỉ nói về lựa chọn prepared statement behavior. Một query ad hoc vẫn có thể được **tham số hóa an toàn** bằng `QueryOptions.parameters`.
+Ad hoc only controls prepared statement behavior. An ad hoc query can—and should—still be **safely parameterized** via `QueryOptions.parameters`.
 
-**Tham số hóa và prepared plan là hai quyết định độc lập.** Tất cả queries nhận user values nên bind đúng, dù dùng ad hoc hay prepared plan.
+**Parameterization and prepared plans are two independent decisions.** Every query accepting user values must bind parameters safely, whether ad hoc or prepared.
 
-## 15. Khi nào chuẩn bị plan đáng cân nhắc?
+## 15. When Is Preparing a Plan Worth Considering?
 
-| Query pattern | Lựa chọn cần benchmark |
+| Query Pattern | What to Benchmark |
 | --- | --- |
-| SQL++ cùng shape, hàng nghìn calls/phút | `adhoc(false)` có thể có lợi |
-| Query quan trọng chạy liên tục với parameters khác | Prepared plan đáng thử |
-| Query một lần trong migration | Ad hoc thường đơn giản hơn |
-| Mỗi request tạo SQL++ string riêng | Sửa dynamic shape trước khi chuẩn bị |
-| Query có rất nhiều plan variants | Tránh làm phình cache; phân nhóm templates |
-| Query predicate/index kém | Tối ưu index/predicate trước |
-| Query cost rất cao do scan hàng triệu rows | Plan preparation có thể là phần nhỏ |
-| Query rất ngắn, kết quả ít và thường xuyên | Plan overhead có thể đáng kể |
+| Same SQL++ shape, thousands of calls/min | `adhoc(false)` may help |
+| Critical query running continuously with varying params | Prepared plan worth testing |
+| One-off migration query | Ad hoc is usually simpler |
+| Every request builds a distinct SQL++ string | Fix dynamic shapes before preparing |
+| Huge number of distinct plan variants | Avoid cache bloat; consolidate templates |
+| Poor predicates or missing indexes | Fix indexes and predicates first |
+| Query spends most time scanning millions of rows | Plan prep is likely a minor fraction |
+| Very short, low-row, high-frequency query | Plan overhead can be noticeable |
 
-Không tuyên bố có một ngưỡng cố định “sau 2 lần thì prepared luôn nhanh hơn”. Lợi ích phụ thuộc thời gian lập plan, hit ratio, topology, index changes và tần suất thực.
+Do not claim a fixed threshold like "after 2 executions prepared is always faster." Actual gains depend on planning time, hit ratios, topology, index changes, and execution frequency.
 
-## 16. First-call overhead và lượt lặp có plan
+## 16. First-Call Overhead vs. Repeated Warm Plan Executions
 
-Một thử nghiệm nên tách:
+An experiment should separate:
 
 ~~~text
 Cold run:
-  Statement chưa có prepared plan phù hợp
-  Có thể tốn thêm chi phí chuẩn bị
+  Statement lacks a matching prepared plan yet
+  Incurs initial preparation overhead
 
 Warm runs:
-  Gửi cùng statement text/query context
-  Bind values khác
-  Có thể dùng lại prepared plan
+  Same statement text and query context
+  Different bound values
+  Can reuse prepared plan
 
-Invalidation/change:
-  Index/schema/topology đổi
-  Plan có thể cần refresh/reprepare
+Invalidation / change:
+  Index, schema, or topology changes
+  Plan may need refresh/reprepare
 ~~~
 
-Dữ liệu giả định:
+Illustrative comparison:
 
-| Giai đoạn | Ad hoc | Prepared |
+| Phase | Ad Hoc | Prepared |
 | --- | --- | --- |
-| First call | Lập plan + thực thi | Chuẩn bị + thực thi |
-| Subsequent calls | Có thể lập plan lại theo behavior | Có cơ hội reuse |
-| After index change | Optimizer dùng metadata mới | Có thể phải reprepare |
-| One-off statement | Không cần quan tâm cache | Có thể tốn setup không bù lợi ích |
+| First call | Plan + execute | Prepare + execute |
+| Subsequent calls | May replan depending on behavior | Opportunity for plan reuse |
+| After index change | Optimizer uses updated metadata | May require reprepare |
+| One-off statement | No cache lifecycle concern | Setup overhead may not pay off |
 
-Đây là mô hình tư duy, không phải mô tả chính xác từng packet của mọi phiên bản SDK. Benchmark phải tính cả cold/warm và các lần reprepare.
+This is a mental model, not a packet-level specification of every SDK version. Benchmarks must account for cold runs, warm steady state, and repreparation events.
 
-## 17. Cache plans nằm ở đâu, khi nào có thể mất?
+## 17. Where Do Plan Caches Live and When Can They Be Lost?
 
-Tùy Couchbase Server/SDK release, prepared statement và cache liên quan có thể được quản lý ở Query service và/hoặc qua SDK behavior. Khi có nhiều Query nodes, failover, rolling upgrade hoặc mất cache, không thể giả định mọi request luôn trúng cùng một plan đã chuẩn bị.
+Depending on Couchbase Server and SDK releases, prepared statements and related caches may be managed on the Query service and/or through SDK behavior. With multiple Query nodes, failovers, rolling upgrades, or cache eviction, you cannot assume every request always hits the exact same prepared plan.
 
-Các trường hợp cần theo dõi:
+Events to monitor:
 
-- Server/SDK restart hoặc thay đổi Query service node.
-- Index được tạo, drop, build lại hoặc đổi trạng thái.
-- Schema/keyspace/query context thay đổi.
-- Statement text/template thay đổi.
-- Lượng query shapes quá đa dạng làm cache thrash.
-- Query planner chọn một plan mới theo khả năng version hỗ trợ.
+- Server/SDK restarts or Query service node changes.
+- Indexes created, dropped, rebuilt, or changing state.
+- Schema, keyspace, or query context changes.
+- Statement text or template changes.
+- Excessive query shape diversity causing cache thrashing.
+- Planner selecting a new plan per version capabilities.
 
-**Không pin kiến trúc ứng dụng vào giả định cache hit 100%.** Cần có test/resilience đối với plan miss, reprepare và lỗi hạ tầng thật.
+**Never build application architecture around an assumption of 100% cache hits.** Test and handle plan misses, repreparation, and real infrastructure errors resiliently.
 
-### 17.1. Prepared plan không bảo vệ trước lỗi index
+### 17.1. A Prepared Plan Does Not Protect Against Missing Indexes
 
-Nếu index đang được dùng bị drop, hoặc Query service không thể chọn index hợp lệ, một prepared plan cũ không thay thế dữ liệu/index đã mất. Hãy xử lý lỗi, điều phối rollout index trước ứng dụng và benchmark sau khi plan thay đổi.
+If an active index is dropped or the Query service can no longer select a valid index, a stale prepared plan does not substitute for missing data or indexes. Handle errors properly, deploy index changes before dependent code, and re-benchmark when plans change.
 
-## 18. Có cần gửi `PREPARE`/`EXECUTE` SQL++ thủ công?
+## 18. Should You Send Manual `PREPARE`/`EXECUTE` SQL++ Statements?
 
-Couchbase SQL++ có khái niệm lệnh chuẩn bị/thực thi trực tiếp theo server version. Tuy nhiên khi ứng dụng dùng Java SDK 3.x, thường nên **bắt đầu với API `adhoc(false)` được hỗ trợ**, thay vì tự xây cơ chế tạo tên, lưu, phân phối và invalidation kế hoạch.
+Couchbase SQL++ provides explicit prepare/execute commands depending on server version. However, when using Java SDK 3.x, it is generally best to **start with the supported `adhoc(false)` API** rather than building custom naming, storage, distribution, and invalidation logic for plans.
 
-Việc chủ động điều khiển `PREPARE`/`EXECUTE` có thể phù hợp với công cụ SQL++ hay một use case đặc thù, nhưng cú pháp và caching semantics cần kiểm tra **đúng server version**. Không trộn một manual plan name với SDK automatic preparation mà không hiểu ai sở hữu vòng đời.
+Explicit `PREPARE`/`EXECUTE` control can suit SQL++ tooling or specialized cases, though syntax and caching semantics must be verified against your **exact server version**. Do not mix manual plan names with automatic SDK preparation without understanding lifecycle ownership.
 
-### 18.1. Đừng tự phát minh plan cache ở Java bằng string map
+### 18.1. Do Not Invent a "Plan Cache" in Java with a String Map
 
-Một `Map<String, String>` lưu SQL statement text trong Java không đồng nghĩa đã có prepared execution plan ở Query service. Nó chỉ tái sử dụng text. SDK/server phải thực hiện cơ chế prepared statement thật.
+A `Map<String, String>` caching SQL statement strings in Java does not create prepared execution plans in the Query service—it only reuses text. Real prepared statement handling must happen via the SDK and server.
 
-## 19. Query shape ổn định giúp reuse dễ hơn
+## 19. Stable Query Shapes Make Reuse Easier
 
-Nên giữ statement constant:
+Keep statements constant:
 
 ~~~java
 private static final String RECENT_PAID_SQL = """
@@ -669,7 +669,7 @@ private static final String RECENT_PAID_SQL = """
         """;
 ~~~
 
-Với query shape cố định, requests chỉ khác parameter values:
+With a fixed query shape, requests vary only in parameter values:
 
 ~~~java
 JsonObject params = JsonObject.create()
@@ -677,23 +677,23 @@ JsonObject params = JsonObject.create()
         .put("customerId", "u-42");
 ~~~
 
-Tránh tự tạo các biến thể text vì whitespace, alias hoặc fragment động không cần thiết. Việc thay nhỏ statement text có thể tạo nhiều plan entries tùy implementation.
+Avoid generating gratuitous text variations via dynamic whitespace, aliases, or unnecessary fragments. Even small statement text differences can create separate plan entries depending on implementation.
 
-**Không áp “constant text bằng mọi giá” nếu làm sai tối ưu index.** Khi các filter khác nhau đòi plan khác nhau, dùng một tập templates có kiểm soát là hợp lý.
+**Never enforce "one constant string at all costs" if doing so harms index selection.** When distinct filters genuinely need different plans, maintaining a controlled set of templates is the right choice.
 
-## 20. Optional predicates: đừng ép một plan phục vụ mọi trường hợp
+## 20. Optional Predicates: Do Not Force One Plan to Serve Every Case
 
-Hai endpoint:
+Two endpoints:
 
 ~~~text
 /orders?customerId=u-42
 /orders?customerId=u-42&status=PAID
 ~~~
 
-Hai dạng query có thể cần index khác:
+Two query shapes may need different indexes:
 
 ~~~sql
--- Template 1: chỉ customer, sort theo thời gian
+-- Template 1: customer only, sorted by time
 SELECT META(o).id AS id, o.createdAtEpochMs
 FROM `commerce`.`sales`.`orders` AS o
 WHERE o.customerId = $customerId
@@ -702,7 +702,7 @@ LIMIT 20;
 ~~~
 
 ~~~sql
--- Template 2: customer + status, sort theo thời gian
+-- Template 2: customer + status, sorted by time
 SELECT META(o).id AS id, o.createdAtEpochMs
 FROM `commerce`.`sales`.`orders` AS o
 WHERE o.customerId = $customerId
@@ -711,16 +711,16 @@ ORDER BY o.createdAtEpochMs DESC
 LIMIT 20;
 ~~~
 
-Một cách dễ viết nhưng không chắc tối ưu:
+Easy to write, yet not guaranteed optimal:
 
 ~~~sql
 WHERE o.customerId = $customerId
   AND ($status IS NULL OR o.status = $status)
 ~~~
 
-Predicate chứa `OR` và parameter optional có thể khó push down/sargable theo index hoặc cho plan ít chọn lọc. Hãy đo thay vì cố gom về một template duy nhất.
+Predicates combining `OR` and optional parameters can be hard to push down into index spans or produce less selective plans. Measure instead of forcing everything into one template.
 
-### 20.1. Query builder an toàn với ít templates
+### 20.1. Safe Query Selection Across a Small Set of Templates
 
 ~~~java
 static String selectSql(boolean hasStatus) {
@@ -730,31 +730,31 @@ static String selectSql(boolean hasStatus) {
 }
 ~~~
 
-Hai hằng SQL++ được audit và có index tương ứng là giải pháp đơn giản, vừa an toàn vừa cho optimizer nhìn thấy predicate rõ.
+Two audited SQL++ constants backed by matching indexes are simple, safe, and give the optimizer clear predicates.
 
-## 21. Phân bố giá trị lệch có thể làm plan chung kém phù hợp
+## 21. Skewed Value Distributions Can Make One Shared Plan Suboptimal
 
-Giả sử:
+Suppose:
 
 ~~~text
-status = PAID      → 80% documents
-status = CANCELLED → 0,5% documents
+status = PAID      → 80% of documents
+status = CANCELLED → 0.5% of documents
 ~~~
 
-Một plan dùng cho mọi `$status` có thể không tối ưu như nhau khi selectivity rất khác. Prepared plan tiết kiệm công việc lập kế hoạch, nhưng khả năng tối ưu theo từng value/cost model phụ thuộc server version và thực thi.
+A single plan reused across every `$status` may not be equally optimal when selectivity varies dramatically. Prepared plans save planning work, while value-specific optimization and cost modeling depend on server version and execution engine.
 
-Đừng kết luận “prepared luôn tốt” chỉ nhờ thử một status hiếm. Benchmark với:
+Do not declare "prepared is always better" after testing only a rare status. Benchmark across:
 
-- Giá trị cực phổ biến.
-- Giá trị rất hiếm.
-- Customer có nhiều đơn/hot key.
-- Customer có rất ít đơn.
-- Mảng `IN` ngắn và dài.
-- Các trường hợp không match.
+- Very common values.
+- Very rare values.
+- High-volume / hot-key customers.
+- Low-volume customers.
+- Short and long `IN` arrays.
+- Zero-match cases.
 
-Khi một số groups cần kế hoạch khác, cân nhắc query/index/template riêng thay vì thay giá trị parameter thành SQL literal trực tiếp để ép plan mà không kiểm soát.
+When distinct segments genuinely need different plans, consider separate queries, indexes, or templates rather than inlining parameters as uncontrolled SQL literals.
 
-## 22. Index vẫn là trung tâm của query performance
+## 22. Indexes Remain Central to Query Performance
 
 Query:
 
@@ -770,7 +770,7 @@ ORDER BY o.createdAtEpochMs DESC
 LIMIT 20;
 ~~~
 
-Index ứng viên:
+Candidate index:
 
 ~~~sql
 CREATE INDEX ix_orders_tenant_customer_status_recent
@@ -782,24 +782,24 @@ ON `commerce`.`sales`.`orders` (
 );
 ~~~
 
-Các equality prefix có thể thu hẹp index spans, key thời gian hỗ trợ order nếu plan phù hợp. Nhưng cần kiểm tra:
+Equality prefixes narrow index spans while the timestamp key supports ordering if the plan aligns. Still verify:
 
-1. Index name được optimizer chọn.
-2. Index spans có chọn lọc không.
-3. Có `Fetch` nhiều document hay chỉ index cover.
-4. Có `Order` sort riêng không.
-5. Có `Limit` sớm không.
-6. Query p95/p99 thay đổi ra sao theo parameter values.
+1. Exact index name chosen by the optimizer.
+2. Whether index spans are selective.
+3. Whether many documents are `Fetch`ed or the index covers the query.
+4. Whether an explicit `Order` sort still runs.
+5. Whether `Limit` stops scanning early.
+6. How query p95/p99 behaves across different parameter values.
 
-Prepared plan reuse không giúp nếu statement thực hiện primary scan lớn; một index đúng thường có tác động lớn hơn tối ưu thời gian parse/plan.
+Prepared plan reuse will not rescue a query executing a huge primary scan; a proper index almost always outweighs parse/plan savings.
 
-### 22.1. Covering index và projection
+### 22.1. Covering Indexes and Projections
 
-Để tránh Fetch, query cần projection/predicate/order fields được index đáp ứng theo khả năng version. Nếu `SELECT o.*`, một index chỉ chứa bốn fields không mặc nhiên cover query. Prepared plan không làm rộng khả năng cover của index.
+To avoid `Fetch`, projection, predicate, and sort fields must be satisfied by the index as supported by your server version. With `SELECT o.*`, a four-field index will not cover the query. Prepared plans do not expand what an index covers.
 
-## 23. `EXPLAIN` với parameterized query
+## 23. Using `EXPLAIN` with Parameterized Queries
 
-Khi phân tích, dùng một query có shape tương đương, cho các values đại diện và xem plan theo version/Query Workbench API.
+During analysis, use an equivalent query shape with representative values and inspect the plan via your version's Query Workbench/API.
 
 ~~~sql
 EXPLAIN
@@ -814,17 +814,17 @@ ORDER BY o.createdAtEpochMs DESC
 LIMIT 20;
 ~~~
 
-Đoạn dùng literal cố định là **mẫu phân tích plan** trong môi trường tin cậy, không phải gợi ý nối user input vào production query. Để kiểm tra plan prepared với parameters, dùng tooling/API hỗ trợ và xác minh đúng statement shape và binding.
+Using fixed literals here is a **plan-analysis example** in a trusted environment—not an invitation to inline user input in production queries. To inspect a prepared plan with bound parameters, use supported tooling/APIs and confirm matching statement shape and bindings.
 
-Không suy ra plan prepared chắc chắn trùng hoàn toàn với plan ad hoc có literal nếu optimizer/version áp quy tắc khác. Dùng profile/query metrics trên **đường production thực tế**.
+Do not assume a prepared plan is always identical to an ad hoc literal plan if your optimizer/version applies different rules. Use runtime profiling and query metrics on **real production-like paths**.
 
-### 23.1. Kiểm tra cost thay vì chỉ có tên index
+### 23.1. Check Cost, Not Just the Index Name
 
-Một plan dùng đúng index nhưng scan hàng trăm nghìn entries vẫn có thể chậm. Kiểm tra estimated cardinality, runtime scanned entries, fetch/sort work và request latencies theo server version.
+A plan using the right index yet scanning hundreds of thousands of entries will still be slow. Inspect estimated cardinality, runtime scanned entries, fetch/sort work, and request latencies for your server version.
 
-## 24. Spring Data Couchbase derived query
+## 24. Spring Data Couchbase Derived Queries
 
-Ví dụ entity:
+Example entity:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -868,13 +868,13 @@ public interface OrderRepository
 }
 ~~~
 
-Spring Data có thể dựng và bind SQL++ cho derived method theo framework/version. Việc code Java không tự nối string không có nghĩa Query service sẽ dùng prepared plan theo tùy chọn mong muốn.
+Spring Data constructs and binds SQL++ for derived methods per framework version. Avoiding manual string concatenation in Java does not automatically mean the Query service uses a prepared plan with your desired options.
 
-**Quan trọng:** phải kiểm tra SQL++ thực sự phát ra, mapping fields, type filter, sort, projection và API nào expose `adhoc(false)` ở version đang dùng. Không khẳng định `CouchbaseRepository` mặc định chuẩn bị mọi query.
+**Important:** inspect the actual emitted SQL++, field mappings, type filters, sorts, projections, and which APIs expose `adhoc(false)` in your resolved version. Never assume `CouchbaseRepository` prepares every query by default.
 
-## 25. Spring Data `@Query` với binding có kiểm soát
+## 25. Spring Data `@Query` with Controlled Binding
 
-Spring Data Couchbase thường hỗ trợ `@Query` với những SpEL placeholders dành cho entity query ở các release tương thích:
+Spring Data Couchbase generally supports `@Query` with SpEL placeholders for entity queries in compatible releases:
 
 ~~~java
 import java.util.List;
@@ -895,31 +895,31 @@ public interface OrderSearchRepository
 }
 ~~~
 
-Các placeholders `#{#n1ql.selectEntity}`/`#{#n1ql.filter}` là công cụ Spring Data (khác với `$1`/`$2`/`$3` để bind values trong SQL++). Chúng có thể giúp giữ entity selection và type discriminator theo framework contract.
+`#{#n1ql.selectEntity}` and `#{#n1ql.filter}` are Spring Data SpEL placeholders (distinct from `$1`/`$2`/`$3` SQL++ value bindings). They preserve entity selection and type discriminators per framework contract.
 
-Cần xác minh query thật trên phiên bản đã resolve. Một derived/annotated query có thể chọn full entity nên không có covering index; projection DTO có shape khác. Không xóa type filter chỉ để benchmark nhanh rồi vô tình trả nhầm entity.
+Verify the actual query generated on your resolved version. Derived/annotated queries selecting full entities may miss covering indexes; DTO projections have different shapes. Never strip type filters just for faster benchmarks and risk returning the wrong entity type.
 
-### 25.1. Tránh dùng Java string interpolation cho `@Query`
+### 25.1. Avoid Java String Interpolation in `@Query`
 
-Không tạo một annotation hoặc dynamic `@Query` bằng cách nối giá trị người dùng thành literal. Dùng parameter binding mà repository/framework hỗ trợ và test các chuỗi có dấu nháy/ký tự đặc biệt.
+Never construct dynamic `@Query` strings by interpolating user values as literals. Use parameter binding supported by the repository/framework and test strings containing quotes and special characters.
 
-## 26. `CouchbaseTemplate` và tùy chọn prepared plan
+## 26. `CouchbaseTemplate` and Prepared Plan Options
 
-`CouchbaseTemplate` có API đọc theo ID và truy vấn entity trong Spring Data Couchbase. Tuy nhiên **không phải mọi abstraction của template/repository đều expose trực tiếp một đối số `QueryOptions.adhoc(false)` giống SDK**.
+`CouchbaseTemplate` provides ID-based and entity-query APIs in Spring Data Couchbase. However, **not every template or repository abstraction directly exposes an SDK-style `QueryOptions.adhoc(false)` argument**.
 
-Cách tiếp cận thực tế:
+Practical approach:
 
-1. Nếu biết document key, dùng `findById`/KV phù hợp.
-2. Nếu cần repository derived query, giữ framework binding/mapping và **đo query behavior**.
-3. Nếu hot query cần điều khiển explicit QueryOptions như `adhoc(false)`, scan consistency hay diagnostics, cân nhắc một **custom gateway** dựa trên SDK `Cluster.query`/`Scope.query`.
-4. Tách result mapping/projection sang DTO rõ ràng.
-5. Integration test để bảo đảm keyspace, type filter, tenant, JSON fields và consistency như đường cũ.
+1. When the document key is known, use `findById`/KV appropriately.
+2. When repository derived queries fit, keep framework binding/mapping and **measure query behavior**.
+3. When a hot query needs explicit `QueryOptions` control—such as `adhoc(false)`, scan consistency, or diagnostics—consider a **custom gateway** backed by SDK `Cluster.query`/`Scope.query`.
+4. Separate result mapping and DTO projections cleanly.
+5. Integration test to verify keyspace, type filters, tenant isolation, JSON fields, and consistency match the original path.
 
-Không cố “đẩy” một option không có trong public API template bằng giả định hoặc reflection không được hỗ trợ.
+Do not try to force unsupported options onto a template abstraction through guesswork or unsupported reflection.
 
-## 27. Tích hợp SDK gateway trong ứng dụng Spring Data
+## 27. Integrating an SDK Gateway in a Spring Data Application
 
-Một service chuyên cho hot SQL++ query có thể nhận `Cluster` đã được Spring quản lý hoặc một bean tương đương do configuration tạo:
+A dedicated gateway for a hot SQL++ query can inject the Spring-managed `Cluster` or an equivalent configuration bean:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -967,19 +967,19 @@ public final class RecentOrdersGateway {
 }
 ~~~
 
-Đây là một **gateway chuyên trách**, không có nghĩa toàn ứng dụng phải bỏ repository. Code production cần auth validation ở service, timeout/error handling và DTO mapping; list size phải có giới hạn rõ.
+This is a **purpose-built gateway**, not a mandate to abandon repositories across the entire app. Production code still requires service-layer authorization checks, timeouts/error handling, DTO mapping, and bounded list sizes.
 
-### 27.1. Không tạo Cluster mới mỗi request
+### 27.1. Never Create a New `Cluster` Per Request
 
-SDK `Cluster`/connection environment có vòng đời tương đối dài; Spring Boot nên quản lý và dùng chung. Tạo `Cluster.connect`/`disconnect` mỗi query có overhead và làm sai phép đo prepared reuse.
+The SDK `Cluster` and connection environment are long-lived; let Spring Boot manage and share them. Calling `Cluster.connect`/`disconnect` per query adds heavy overhead and invalidates prepared-plan reuse measurements.
 
-### 27.2. QueryOptions nên gắn với từng request
+### 27.2. Scope `QueryOptions` to Each Request
 
-Để tránh trộn parameters giữa concurrent requests, tạo options/values mới hoặc dùng pattern bất biến được SDK bảo đảm. Không chia sẻ một mutable options builder chứa user values cho nhiều threads.
+To avoid mixing parameters across concurrent requests, construct fresh options and value objects or follow SDK-guaranteed immutable patterns. Never share a mutable options builder holding user values across threads.
 
-## 28. `Cluster.query` và `Scope.query`
+## 28. `Cluster.query` and `Scope.query`
 
-Java SDK 3.x cung cấp API truy vấn ở nhiều entrypoints, tùy version:
+Java SDK 3.x exposes query entrypoints at multiple levels depending on version:
 
 ~~~java
 var result = cluster.query(
@@ -990,7 +990,7 @@ var result = cluster.query(
 );
 ~~~
 
-Khi dùng một `Scope` handle, có thể viết query với keyspace tương đối và Query context phù hợp:
+With a `Scope` handle, you can write queries with relative keyspaces and the appropriate query context:
 
 ~~~java
 var scope = cluster.bucket("commerce").scope("sales");
@@ -1012,11 +1012,11 @@ var result = scope.query(
 );
 ~~~
 
-Query context là một phần quan trọng của statement resolution/caching. Không dùng cùng SQL text tương đối ở nhiều scope rồi giả định kết quả hoặc prepared plan là một. Kiểm tra khả năng `Scope.query` và query context theo SDK/server version thực tế.
+Query context is a critical part of statement resolution and caching. Never run identical relative SQL text across multiple scopes assuming results or prepared plans are shared interchangeably. Verify `Scope.query` and query-context behavior on your actual SDK and server version.
 
-## 29. Async SDK cũng phải giữ query options
+## 29. Async SDK Calls Must Still Set Query Options
 
-Ứng dụng có thể dùng `cluster.async().query(...)` để lấy `CompletableFuture` ở SDK phiên bản hỗ trợ:
+Applications can call `cluster.async().query(...)` to obtain a `CompletableFuture` on supported SDK versions:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -1031,13 +1031,13 @@ CompletableFuture<QueryResult> future =
         );
 ~~~
 
-Chọn async vì kiến trúc concurrency/I-O, **không vì prepared statement chỉ hoạt động với async**. Bản blocking và async cần cùng query semantics nếu benchmark.
+Choose async for concurrency and I/O architecture—**not because prepared statements only work with async**. Blocking and async paths must preserve identical query semantics when benchmarked.
 
-Đừng tạo một lượng futures không giới hạn; tổng in-flight và Query service queue có thể gây p99/timeout cao.
+Never spawn unbounded numbers of futures; total in-flight operations and Query service queueing can drive up p99 and timeouts.
 
-## 30. Reactive SDK với tham số và prepared option
+## 30. Reactive SDK with Parameters and Prepared Options
 
-Trong WebFlux/Reactor, có thể compose reactive SQL++ query:
+In WebFlux/Reactor, compose a reactive SQL++ query:
 
 ~~~java
 import com.couchbase.client.java.json.JsonObject;
@@ -1055,36 +1055,36 @@ Flux<JsonObject> ordersFlux =
                 .flatMapMany(result -> result.rowsAsObject());
 ~~~
 
-Cần chú ý:
+Keep in mind:
 
-- Publisher được thực thi theo subscription, không phải lúc biến được tạo.
-- Mỗi request cần `values`/`QueryOptions` riêng; dùng `Mono.defer` nếu phải tạo params tại subscription.
-- Reactive backpressure giúp quản lý luồng Java, không tự cắt Query service index scan khi SQL++ không có LIMIT/predicate.
-- `collectList()` sẽ materialize toàn bộ rows; chỉ dùng khi result count đã bị giới hạn hợp lý.
-- Không `block()` trên WebFlux event loop.
-- Bật `adhoc(false)` không tự làm một query chậm vì scan hàng triệu rows trở nên nhanh.
+- Publishers execute on subscription, not when variables are constructed.
+- Each request needs its own `values` and `QueryOptions`; wrap with `Mono.defer` if parameters are built at subscription time.
+- Reactive backpressure manages Java stream flow—it does not truncate Query service index scans when SQL++ lacks `LIMIT` or predicates.
+- `collectList()` materializes all rows in memory; use it only when result counts are strictly bounded.
+- Never call `block()` on the WebFlux event loop.
+- Setting `adhoc(false)` will not make a query scanning millions of rows fast.
 
-### 30.1. Kiểm soát số query đồng thời
+### 30.1. Bound Concurrent Queries
 
-Nếu pipeline `Flux.fromIterable(customers).flatMap(id -> query(...), 64)`, số 64 là giới hạn một pipeline, không phải giới hạn toàn hệ thống. Đo tổng Query requests, queueing, retries và server CPU khi chọn concurrency.
+In `Flux.fromIterable(customers).flatMap(id -> query(...), 64)`, `64` bounds a single pipeline, not the entire system. Measure total Query requests, queueing, retries, and server CPU when tuning concurrency.
 
-## 31. Prepared plan, timeout và retries
+## 31. Prepared Plans, Timeouts, and Retries
 
-Đặt một query timeout hay client-side timeout không thay đổi TTL của document hoặc tạo khả năng retry an toàn cho mọi query.
+Setting a query timeout or client-side timeout neither alters document TTL nor makes arbitrary queries safe to retry.
 
-Với `SELECT` read-only, một retry sau transient error có thể hợp lệ theo contract, nhưng cần:
+For read-only `SELECT`s, retrying after transient errors may be valid per contract, provided you include:
 
-- Timeout budget tổng hợp.
-- Bounded retries/backoff/jitter theo design.
-- Cancellation và in-flight control.
-- Tránh retry storm làm Query service quá tải.
-- Đối chiếu consistency để tránh trả dữ liệu quá cũ ngoài yêu cầu.
+- An overall timeout budget.
+- Bounded retries with backoff and jitter by design.
+- Cancellation and in-flight control.
+- Protection against retry storms overloading the Query service.
+- Consistency verification to avoid serving unacceptably stale data.
 
-Với SQL++ `UPDATE`/`DELETE`/`INSERT` có side effects, **không blind retry sau ambiguous timeout** chỉ vì query được parameterized/prepared. Phải xét idempotency, transaction và trạng thái server có thể đã thay đổi.
+For SQL++ `UPDATE`/`DELETE`/`INSERT` statements with side effects, **never blind-retry after an ambiguous timeout** just because the query is parameterized/prepared. Account for idempotency, transactions, and partially mutated server state.
 
-## 32. Scan consistency không được thay để tăng cache hit
+## 32. Scan Consistency Must Not Be Weakened Just to Boost Cache Hits
 
-Query `NOT_BOUNDED`, `REQUEST_PLUS` hoặc các cơ chế consistency khác có thể có chi phí và độ mới khác nhau:
+Query modes like `NOT_BOUNDED`, `REQUEST_PLUS`, or token-based consistency carry distinct costs and freshness guarantees:
 
 ~~~java
 import com.couchbase.client.java.query.QueryScanConsistency;
@@ -1095,97 +1095,97 @@ var options = QueryOptions.queryOptions()
         .scanConsistency(QueryScanConsistency.REQUEST_PLUS);
 ~~~
 
-`REQUEST_PLUS` có thể cần đợi Index service phản ánh mutation theo contract. Nó **không phải chức năng buộc plan cache hit** và không nhất thiết giảm latency.
+`REQUEST_PLUS` waits for the Index service to catch up per contract. It is **not a flag to force plan cache hits** and does not inherently lower latency.
 
-Để benchmark prepared versus ad hoc, giữ **cùng scan consistency**. Không dùng `NOT_BOUNDED` cho candidate khi baseline yêu cầu `REQUEST_PLUS` rồi gọi đó là cải thiện hiệu năng thuần.
+To benchmark prepared vs. ad hoc fairly, hold **scan consistency constant**. Never switch the candidate to `NOT_BOUNDED` when the baseline requires `REQUEST_PLUS` and report that as a pure performance win.
 
-### 32.1. KV read-after-write khác SQL++ index visibility
+### 32.1. KV Read-After-Write Differs from SQL++ Index Visibility
 
-Với exact document ID sau khi upsert, KV GET thường tránh phụ thuộc secondary index. Nếu một service vừa ghi order rồi truy vấn theo customer/status, Index service và scan consistency trở thành yếu tố cần đo. Prepared plan chỉ giải quyết kế hoạch query, không thay quy tắc mới/cũ của index.
+With an exact document ID right after an upsert, KV GET avoids secondary index lag. When a service writes an order and immediately queries by customer/status, the Index service and scan consistency become key measurement factors. Prepared plans only handle query planning—they do not alter index freshness rules.
 
-## 33. Prepared plan không làm giảm bytes response mặc nhiên
+## 33. Prepared Plans Do Not Automatically Shrink Response Bytes
 
-Hai query giống logic, một có `adhoc(false)`, một ad hoc, vẫn trả cùng field/result count. Kích thước result bytes phụ thuộc `SELECT` projection, pagination, dữ liệu và compression; không vì plan được chuẩn bị mà payload tự nhỏ lại.
+Two logically identical queries—one with `adhoc(false)` and one ad hoc—return the exact same fields and row count. Response byte size depends on `SELECT` projections, pagination, data, and compression; preparing a plan does not shrink the payload.
 
-Nếu muốn giảm bytes, xem:
+To reduce bytes, look at:
 
-- `SELECT` vài field thay vì `SELECT o.*`.
-- Covering index khi có thể để giảm Fetch.
-- `LIMIT` và keyset pagination.
-- KV `lookupIn` nếu biết exact document key và chỉ cần ít path.
-- Tránh JOIN/UNNEST tạo quá nhiều rows.
+- Selecting specific fields instead of `SELECT o.*`.
+- Covering indexes where beneficial to avoid `Fetch`.
+- `LIMIT` and keyset pagination.
+- KV `lookupIn` when the exact document key is known and only a few paths are needed.
+- Avoiding row-multiplying `JOIN`/`UNNEST` patterns.
 
-Không đổi đồng thời projection và `adhoc(false)` khi mục tiêu benchmark là đo riêng prepared-plan overhead, trừ khi có ma trận thí nghiệm tách được hiệu ứng.
+Do not change projection and `adhoc(false)` simultaneously when benchmarking prepared-plan overhead in isolation, unless running a factorial matrix that separates each variable.
 
-## 34. Metrics cần thu để đánh giá prepared plan
+## 34. Metrics to Collect When Evaluating Prepared Plans
 
-| Tầng | Metric | Vì sao cần |
+| Layer | Metric | Why Needed |
 | --- | --- | --- |
-| HTTP | p50/p95/p99 | Tác động tới người dùng |
-| SDK query | p50/p95/p99 | Chi phí data access |
-| Query service | Request latency, service/queue time | Phân rã bottleneck |
-| Query prepare | Số lần chuẩn bị/cache hit nếu telemetry cung cấp | Có reuse thật không |
-| Index | Entries scanned, fetch count | Có query cost lớn hơn plan cost không |
+| HTTP | p50/p95/p99 | User-facing impact |
+| SDK query | p50/p95/p99 | Data-access cost |
+| Query service | Request latency, service/queue time | Pinpoint bottlenecks |
+| Query prepare | Prepare count / cache hits (if exposed) | Confirm real reuse |
+| Index | Entries scanned, fetch count | Check if query cost dwarfs plan cost |
 | Application | CPU/GC/allocations | Mapping/serialization |
-| Network | Request/result bytes | Parameter payload khác nhau? |
-| Throughput | Completed goodput/s | Có tăng business capacity không |
-| Error | Timeout, retry, stale-plan errors | Có regression vận hành không |
+| Network | Request/result bytes | Check parameter payload sizes |
+| Throughput | Completed goodput/s | Confirm business capacity gain |
+| Errors | Timeouts, retries, stale-plan errors | Detect operational regressions |
 
-**Metric name và khả năng nhìn thấy plan-cache hit phụ thuộc server/SDK**. Nếu không có counter đáng tin, ghi rõ rằng bạn chỉ quan sát latency/plan behavior, không tự tuyên bố “cache hit 99%”.
+**Metric names and plan-cache hit visibility depend on server and SDK versions.** Without a reliable counter, explicitly state you observed latency/plan behavior—never invent claims like "99% cache hit rate."
 
-### 34.1. Tách warm và cold measurements
+### 34.1. Separate Warm and Cold Measurements
 
-Nếu benchmark A chạy trước tạo cache nóng, B chạy sau được hưởng lợi, so sánh thiếu công bằng. Tái lập vòng đời cache theo cùng quy tắc, đo cold separately và warm steady-state separately, chạy nhiều lượt đảo thứ tự A/B khi phù hợp.
+If benchmark A runs first and warms caches that benefit benchmark B running afterward, the comparison is biased. Reset or control cache lifecycles consistently, measure cold and warm steady states separately, and run alternating A/B trials where appropriate.
 
-## 35. Thiết kế benchmark `adhoc(true)` so với `adhoc(false)`
+## 35. Designing an `adhoc(true)` vs. `adhoc(false)` Benchmark
 
-Một thí nghiệm hợp lý:
+A sound experiment:
 
 ~~~text
 Use case: recent order summaries
-Statement shape: giống nhau
-Parameters: thay customerId/status/tenantId theo phân bố thật
-Dataset: đủ lớn, index đã online
-Query consistency: giống nhau
-Result projection: giống nhau
+Statement shape: identical
+Parameters: vary customerId/status/tenantId per realistic distribution
+Dataset: sufficiently large, indexes online
+Query consistency: identical
+Result projection: identical
 Load: 100 / 300 / 600 req/s
 Phases:
   A: parameterized, ad hoc execution
   B: parameterized, prepared via adhoc(false)
-Kiểm soát:
+Controls:
   warm-up, connection reuse, JVM, cluster, network, GC
-Đo:
-  query p50/p95/p99, goodput, retry/error rate,
+Measurements:
+  query p50/p95/p99, goodput, retry/error rates,
   Query CPU/queue, prepare behavior, scan/fetch, bytes
 ~~~
 
-Cần phân biệt:
+Distinguish:
 
-1. **Cold preparation cost:** lần đầu chưa có plan.
-2. **Warm repeated cost:** nhiều lần gọi cùng shape.
-3. **Plan invalidation behavior:** sau index/schema thay đổi trong môi trường test.
-4. **Parameter skew:** status/customer phân bố không đều.
-5. **Concurrent load:** query throughput và queueing ở nhiều users.
+1. **Cold preparation cost:** first execution before a plan exists.
+2. **Warm repeated cost:** repeated calls sharing the same shape.
+3. **Plan invalidation behavior:** after index/schema changes in a test environment.
+4. **Parameter skew:** uneven customer/status distributions.
+5. **Concurrent load:** query throughput and queueing under multi-user concurrency.
 
-Không đo một query ba lần ở local rồi kết luận prepared plan “tiết kiệm X%” toàn production.
+Never run a query three times locally and declare prepared plans "save X%" across production.
 
-### 35.1. Giá trị minh họa, không phải benchmark thực tế
+### 35.1. Illustrative Values, Not Real Benchmarks
 
-| Metric | Parameterized ad hoc | Parameterized prepared |
+| Metric | Parameterized Ad Hoc | Parameterized Prepared |
 | --- | ---: | ---: |
 | p50 query | 17 ms | 15 ms |
 | p95 query | 48 ms | 43 ms |
 | p99 query | 115 ms | 109 ms |
 | Goodput | 295 req/s | 298 req/s |
-| Unexpected errors | 0,3% | 0,3% |
+| Unexpected errors | 0.3% | 0.3% |
 | Scan entries/query | 60 | 60 |
 | Logical response bytes | 6 KiB | 6 KiB |
 
-Các con số **giả định để học cách đọc kết quả**. Chúng cho thấy prepared có thể cải thiện latency một phần trong khi scan/bytes không đổi. Nếu query scan tốn hàng trăm mili giây, tiết kiệm plan compilation vài ms có thể không đáng kể.
+These are **hypothetical numbers for learning how to interpret results**. They illustrate how preparation can shave some planning latency while scan work and bytes stay unchanged. If a query spends hundreds of milliseconds scanning, saving a few milliseconds of plan compilation may be negligible.
 
-## 36. Tình huống nâng index làm prepared plan cần refresh
+## 36. Index Rollouts That Require Prepared Plan Refresh
 
-Một release thêm index mới:
+A release adds a new index:
 
 ~~~sql
 CREATE INDEX ix_orders_customer_recent
@@ -1195,152 +1195,152 @@ ON `commerce`.`sales`.`orders` (
 );
 ~~~
 
-Ứng dụng tiếp tục gọi prepared query cũ. Tùy version, cache/plan có thể cần invalidation hoặc query preparation lại để dùng index mới. Đừng mặc định một process Java chạy lâu tự động chuyển ngay sang index mới đúng thời điểm bạn mong muốn.
+The application keeps executing its existing prepared query. Depending on version, caches/plans may require invalidation or repreparation to adopt the new index. Never assume a long-running Java process instantly switches to a new index at the exact moment you expect.
 
-Quy trình an toàn:
+Safe rollout workflow:
 
-1. Provision index ở staging và bảo đảm online.
-2. Chạy `EXPLAIN`/profile trên query thực tế.
-3. Kiểm thử output/consistency.
-4. Load test trước và sau.
-5. Triển khai thay đổi có monitoring.
-6. Kiểm tra lỗi plan/not-found/index và latency sau rollout.
-7. Cập nhật kế hoạch rollback theo môi trường/version.
+1. Provision the index in staging and confirm it is online.
+2. Run `EXPLAIN`/profiling on the real query.
+3. Verify output and consistency.
+4. Load test before and after.
+5. Roll out application changes with monitoring.
+6. Monitor plan/not-found/index errors and latency post-rollout.
+7. Maintain an environment- and version-appropriate rollback plan.
 
-**Không drop index cũ trước khi xác nhận query không còn phụ thuộc.**
+**Never drop the old index before confirming no queries still depend on it.**
 
-## 37. Khi `adhoc(false)` không nên là ưu tiên đầu tiên
+## 37. When `adhoc(false)` Should Not Be Your First Priority
 
-Các dấu hiệu:
+Warning signs:
 
-- Query mới chạy một lần trong tool quản trị.
-- Statement shape mỗi request khác nhau do nhiều dynamic fragments.
-- Query đang full scan hàng triệu entries vì thiếu index.
-- Query fetch full JSON lớn vì `SELECT *`.
-- Query trả hàng trăm nghìn rows không có LIMIT.
-- App tạo `Cluster.connect()` mới cho mỗi request.
-- Số query variants lớn làm plan cache không ổn định.
-- Workload bị nghẽn do HTTP serialization, downstream khác hoặc hot key.
+- One-off query run inside an admin tool.
+- Statement shape changes every request due to dynamic fragments.
+- Query full-scans millions of entries due to missing indexes.
+- Query fetches huge full JSON via `SELECT *`.
+- Query returns hundreds of thousands of rows without `LIMIT`.
+- App creates a new `Cluster.connect()` per request.
+- Too many query variants destabilize the plan cache.
+- Workload is bottlenecked on HTTP serialization, downstream calls, or hot keys.
 
-Trong các trường hợp đó, phải sửa query shape, index, projection, pagination, connection reuse hoặc data modeling trước. Prepared plan là **một đòn bẩy nhỏ nhưng đúng chỗ**, không phải thay thế tối ưu cơ bản.
+In those cases, fix query shapes, indexes, projections, pagination, connection reuse, or data modeling first. Prepared plans are **a targeted lever**, not a substitute for foundational tuning.
 
 ## 38. Troubleshooting
 
-| Triệu chứng | Khả năng | Cách chẩn đoán |
+| Symptom | Possible Cause | Diagnosis |
 | --- | --- | --- |
-| Query lỗi syntax khi ID có dấu nháy | Chèn literal string | Dùng named/positional binding |
-| Query không lọc theo giá trị truyền | Viết `'$id'` thay vì `$id` | Bỏ quotes quanh parameter |
-| Query filter sai khi null | NULL khác bỏ predicate | Hai templates hoặc logic rõ |
-| Parameter bind không nhận | Key JsonObject có `$` hoặc thiếu key | Dùng tên không có `$` |
-| `$1`/`$2` bị đảo giá trị | Positional order sai | Test array order |
-| Query không chọn collection | Cố bind identifier | Allowlist và quote keyspace |
-| Prepared không nhanh hơn | Scan/fetch/index bottleneck | EXPLAIN và Query metrics |
-| Cold query chậm hơn | Chuẩn bị plan lần đầu | Tách cold/warm benchmark |
-| Sau index rollout query lỗi | Cached plan/index invalidation | Kiểm tra reprepare/version |
-| Nhiều query shapes | Dynamic SQL string | Chốt số templates |
-| Plan tệ với status phổ biến | Skew/selectivity | Benchmark values khác nhau |
-| DTO projection vẫn fetch full entity | Mapping/SELECT thực tế rộng | Ghi statement, EXPLAIN |
-| Repo không có `adhoc` option | Abstraction không expose như SDK | Custom SDK gateway khi cần |
-| Query `REQUEST_PLUS` chậm | Đợi index visibility | Giữ consistency, xem index lag |
-| p99 tăng khi concurrency cao | Query queue/client overload | Giới hạn in-flight |
-| Timeout bị coi là empty list | Catch-all lỗi | Tách error và no-results |
-| Cache result sai tenant | Authorization/cache key sai | Lấy tenant từ auth context |
-| Query trả quá nhiều rows | Không LIMIT/pagination | Bounded query/paging |
+| Syntax error when ID has quotes | Interpolated string literal | Switch to named/positional binding |
+| Query ignores passed value | Wrote `'$id'` instead of `$id` | Remove quotes around parameter |
+| Filter behaves oddly on null | NULL differs from omitting predicate | Use separate templates or explicit logic |
+| Bound parameter unrecognized | `JsonObject` key includes `$` or missing | Use key names without `$` |
+| `$1`/`$2` values swapped | Wrong positional order | Check `JsonArray` argument order |
+| Query fails to resolve collection | Tried binding identifier | Allowlist and quote keyspace |
+| Prepared is no faster | Scan/fetch/index bottleneck | Inspect `EXPLAIN` and Query metrics |
+| Cold query is slower | Initial plan preparation | Separate cold vs. warm benchmarks |
+| Errors after index rollout | Stale cached plan/index invalidation | Check repreparation and version behavior |
+| Too many plan shapes | Dynamic SQL string construction | Consolidate to fixed templates |
+| Poor plan for popular status | Parameter skew / selectivity | Benchmark across varied parameter values |
+| DTO projection still fetches full entity | Wide generated `SELECT`/mapping | Log actual statement and run `EXPLAIN` |
+| Repo lacks `adhoc` option | Abstraction does not expose SDK flag | Use custom SDK gateway when needed |
+| `REQUEST_PLUS` query is slow | Waiting for index visibility | Keep required consistency; check index lag |
+| p99 spikes at high concurrency | Query queue / client overload | Bound in-flight concurrency |
+| Timeouts treated as empty list | Catch-all exception handler | Separate errors from empty results |
+| Cached results leaked across tenants | Flawed auth / cache key | Derive tenant from auth context |
+| Query returns too many rows | Missing `LIMIT`/pagination | Enforce bounded queries/paging |
 
-## 39. Kiểm thử an toàn của parameter binding
+## 39. Testing Parameter Binding Safety
 
-Tạo integration test với các inputs:
+Write integration tests covering:
 
-- Customer ID bình thường.
-- Chuỗi có dấu nháy đơn và dấu nháy kép.
-- Chuỗi chứa ký tự đặc biệt, Unicode.
-- Giá trị status không hợp lệ.
-- `null`/empty/blank theo validation contract.
-- Number đúng kiểu, giới hạn lớn/nhỏ.
-- Array statuses rỗng, 1, 3, nhiều giá trị.
-- Tenant ID không được phép.
-- Trường hợp không có row.
-- Trường hợp rất nhiều row cần LIMIT.
+- Normal customer IDs.
+- Strings with single and double quotes.
+- Strings with special characters and Unicode.
+- Invalid status values.
+- `null`, empty, and blank inputs per validation contract.
+- Properly typed numbers, including upper/lower bounds.
+- Status arrays: empty, 1, 3, and many elements.
+- Unauthorized tenant IDs.
+- Zero-row cases.
+- High-row-count cases requiring `LIMIT`.
 
-Đầu ra phải được xác minh theo **kết quả business**, không chỉ “query không throw exception”. Việc bind an toàn không tự giới hạn result size hoặc quyền truy cập.
+Verify outcomes by **business correctness**, not merely "the query did not throw." Safe binding alone does not cap result sizes or enforce access permissions.
 
-### 39.1. Test injection mà không chèn raw SQL vào production path
+### 39.1. Testing Injection Without Injecting Raw SQL in Production
 
-Có thể đưa giá trị chuỗi bất thường vào **parameter** và assert nó được đối xử như dữ liệu, không như operator. Không xây query độc hại để thử trên production; kiểm thử trong collection và quyền test riêng.
+Pass adversarial strings as **bound parameter values** and assert they are treated strictly as literal data, never as operators. Never craft malicious queries against production; test strictly inside isolated test collections and credentials.
 
-## 40. Kiểm thử prepared behavior và correctness
+## 40. Testing Prepared Behavior and Correctness
 
-Một test integration hữu ích:
+A useful integration test structure:
 
 ~~~text
 Arrange
-  - Tạo đúng bucket/scope/collection test.
-  - Provision index cần thiết, chờ online.
-  - Ghi orders cho customer A, B và hai tenants.
+  - Provision isolated test bucket/scope/collection.
+  - Provision required indexes and wait until online.
+  - Seed orders for customers A, B across two tenants.
 
 Act
-  - Gọi cùng statement với adhoc(false).
-  - Thay named params theo từng request.
-  - Gọi nhiều lần và dưới concurrency có giới hạn.
+  - Execute the same statement with adhoc(false).
+  - Vary named parameters per request.
+  - Run repeatedly and under bounded concurrency.
 
 Assert
-  - Không rò row giữa tenants/customers.
-  - Status filter và ORDER BY đúng.
-  - Response fields/limit đúng.
-  - Query exceptions được phân loại.
-  - Không có dữ liệu request A bị dùng nhầm cho request B.
+  - Zero row leakage across tenants or customers.
+  - Status filters and ORDER BY are accurate.
+  - Response fields and LIMIT match contract.
+  - Query exceptions are classified accurately.
+  - Request A data never bleeds into Request B.
 
 Observe
-  - Query latency/throughput, prepare behavior nếu có metrics.
-  - EXPLAIN/profile khi cần và index plan phù hợp.
+  - Query latency/throughput and prepare metrics if available.
+  - EXPLAIN/profile where needed and confirm expected index plan.
 ~~~
 
-Test còn cần chú ý JSON projection/DTO mapping: SDK query trả rows không có `@Id`/type metadata của Spring Data entity theo cách repository cần. Đừng dùng raw rows như entity hoàn chỉnh khi converter/`@Version` phụ thuộc metadata.
+Also test JSON projection and DTO mapping: SDK queries return rows without Spring Data `@Id`/type metadata expected by repositories. Never treat raw rows as full Spring entities when converters or `@Version` depend on that metadata.
 
-### 40.1. Không dùng test elapsed time cố định làm assertion duy nhất
+### 40.1. Never Use a Hardcoded Elapsed-Time Assertion Alone
 
 ~~~java
-// Anti-pattern: dễ flaky theo tốc độ CI và cache state.
+// Anti-pattern: flaky across CI speed and cache states.
 assertThat(elapsedMillis).isLessThan(10);
 ~~~
 
-Performance regression test nên dựa trên benchmark harness/threshold có bối cảnh và nhiều mẫu, không biến một lần query CI thành cam kết latency cứng.
+Performance regression tests belong in benchmark harnesses with proper context, warm-up, and sample sizes—never turn a single CI query into a brittle latency assertion.
 
-## 41. Test prepared plan sau đổi index phải có scope
+## 41. Testing Prepared Plans After Index Changes Within Scope
 
-Nếu muốn kiểm tra reprepare:
+To test repreparation:
 
-1. Dùng môi trường test riêng, không production.
-2. Tạo index ban đầu và chạy query.
-3. Thực hiện thay đổi index có kiểm soát.
-4. Chờ index state phù hợp.
-5. Gọi query tiếp và xác minh results/correctness.
-6. Quan sát lỗi/latency/plan behavior theo server version.
-7. Dọn test resource đúng phạm vi.
+1. Use an isolated test environment, never production.
+2. Create the initial index and run queries.
+3. Perform controlled index changes.
+4. Wait for the expected index state.
+5. Continue querying and verify results and correctness.
+6. Observe errors, latency, and plan behavior for your server version.
+7. Clean up test resources within scope.
 
-Không tự drop index đang dùng bởi test khác. Nếu server tự reprepare, test không nên giả định số lần chuẩn bị cụ thể trừ khi có API contract/telemetry chính xác.
+Never drop indexes shared with other tests. If the server automatically reprepares plans, do not assert exact prepare counts unless backed by an explicit API contract or telemetry metric.
 
-## 42. Ma trận quyết định API
+## 42. API Decision Matrix
 
-| Nhu cầu | Công cụ |
+| Need | Tool |
 | --- | --- |
-| Một document theo key | `repository.findById` hoặc SDK KV GET |
-| Query predicate, ít calls | SDK SQL++ with parameters |
-| Query predicate, nhiều calls cùng shape | SDK parameters + thử `adhoc(false)` |
-| Repository derived search | Spring Data binding/mapping, đo SQL++ thực |
-| Tùy biến `adhoc`/consistency chính xác | Custom SDK gateway nếu API Spring Data không expose |
-| Async query pipeline | `cluster.async().query` với QueryOptions |
-| WebFlux non-blocking | `cluster.reactive().query` với QueryOptions |
-| Dynamic WHERE theo vài cases | Một số templates cho phép, values được bind |
-| Dynamic sort fields/direction | Enum/allowlisted SQL fragments |
-| Query returning 1M rows | Filter/INDEX/LIMIT/pagination/streaming trước prepare |
-| Query chi phí nặng do index kém | Sửa index và EXPLAIN trước |
+| Single document by key | `repository.findById` or SDK KV GET |
+| Predicate query, low call volume | SDK SQL++ with parameters |
+| Predicate query, high volume same shape | SDK parameters + evaluate `adhoc(false)` |
+| Repository derived search | Spring Data binding/mapping; inspect real SQL++ |
+| Fine-grained `adhoc`/consistency control | Custom SDK gateway if Spring Data does not expose |
+| Async query pipeline | `cluster.async().query` with `QueryOptions` |
+| WebFlux non-blocking | `cluster.reactive().query` with `QueryOptions` |
+| Dynamic `WHERE` across a few cases | Small set of allowlisted templates + bound values |
+| Dynamic sort fields/direction | Enum / allowlisted SQL fragments |
+| Query returning 1M rows | Filter/index/LIMIT/pagination/streaming before preparing |
+| Expensive query due to poor index | Fix index and inspect `EXPLAIN` first |
 
-**“Theo API hỗ trợ”** nghĩa là không cố gọi một method không có trên public abstraction. Chọn API có chức năng thật, giữ mapping và kiểm tra version trước khi dùng.
+**"Where supported by the API"** means never attempting to call nonexistent methods on a public abstraction. Pick an API that genuinely offers the capability, preserve mappings, and verify against your exact version.
 
-## 43. Tình huống thực hành: lịch sử đơn hàng multi-tenant
+## 43. Practice Scenario: Multi-Tenant Order History
 
-Ứng dụng có:
+An application manages:
 
 ~~~text
 commerce.sales.orders
@@ -1348,7 +1348,7 @@ commerce.sales.invoices
 commerce.checkout.carts
 ~~~
 
-API:
+APIs:
 
 ~~~text
 GET /tenants/{tenantId}/customers/{customerId}/orders?status=PAID
@@ -1357,72 +1357,71 @@ GET /tenants/{tenantId}/orders?sort=total
 GET /orders/{documentId}
 ~~~
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Viết SQL++ named parameters cho customerId/status/tenantId.
-2. Chuyển sang positional parameters và chỉ ra vai trò `$1`, `$2`.
-3. Thêm status list với `IN $statuses`; làm rõ behavior array rỗng.
-4. Vì sao `FROM $collection` không phải cách bind tên collection?
-5. Thiết kế enum `sort` và allowlist fragments để ngăn injection.
-6. Khi status không có, nên dùng hai templates hay một OR predicate? Cần đo gì?
-7. Vì sao query theo document ID nên dùng KV thay vì chuẩn bị SQL++?
-8. Tạo index phục vụ tenant/customer/status/recent sort.
-9. Bật `QueryOptions.adhoc(false)` trong gateway SDK và giữ options theo request.
-10. Cho biết đâu là khác biệt giữa parameterization và plan reuse.
-11. Vì sao `adhoc(false)` không cache kết quả của request A cho request B?
-12. Nếu status `PAID` rất phổ biến và `FAILED` rất hiếm, benchmark plan như thế nào?
-13. Nếu Spring Data repository không expose `adhoc`, nên làm gì?
-14. Khi đổi index, prepared plan có thể gặp vấn đề nào?
-15. Đo p50/p95/p99, goodput, prepare behavior, scan count và error rate ra sao?
-16. Vì sao không hạ `REQUEST_PLUS` để khoe prepared query nhanh hơn?
-17. Nếu muốn đổi filter tenant theo URL input, cần kiểm tra quyền ở đâu?
-18. Query non-idempotent UPDATE timeout có nên blind retry vì prepared không?
-19. Prepared plan cache hit ước lượng bằng gì khi server không expose metric?
-20. Phác thảo rollout query/index change không làm gián đoạn production.
+1. Write parameterized SQL++ with named parameters for `customerId`, `status`, and `tenantId`.
+2. Convert it to positional parameters and explain `$1` and `$2`.
+3. Add a status list filter using `IN $statuses`; clarify empty-array behavior.
+4. Why is `FROM $collection` not a valid way to bind collection names?
+5. Design a `sort` enum and allowlisted fragments to prevent injection.
+6. When `status` is omitted, should you use two templates or one `OR` predicate? What should you measure?
+7. Why should lookups by `documentId` use KV rather than preparing a SQL++ statement?
+8. Create an index serving tenant/customer/status/recent sort.
+9. Enable `QueryOptions.adhoc(false)` in an SDK gateway and keep options scoped per request.
+10. Explain the difference between parameterization and plan reuse.
+11. Why does `adhoc(false)` not cache Request A's results for Request B?
+12. If `PAID` is very common and `FAILED` is very rare, how should you benchmark the plan?
+13. If Spring Data repositories do not expose `adhoc`, what should you do?
+14. When changing indexes, what issues can cached prepared plans encounter?
+15. How will you measure p50/p95/p99, goodput, preparation behavior, scan counts, and error rates?
+16. Why must you not downgrade `REQUEST_PLUS` just to make prepared queries look faster?
+17. When filtering by tenant from a URL path, where must authorization be enforced?
+18. Should a timed-out non-idempotent `UPDATE` be blind-retried just because it is prepared?
+19. How can you estimate prepared-plan benefit when the server does not expose a direct cache-hit metric?
+20. Outline a zero-disruption rollout for query and index changes in production.
 
-**Định hướng:** dùng bound values, controlled query structures, index theo predicate, prepared plan trên hot stable query và benchmark cùng consistency/error contract. Không coi prepared statement là cache kết quả hay bảo đảm an toàn truy cập dữ liệu.
+**Guidance:** bind values safely, control query structures, index predicates/sorts, evaluate prepared plans on hot stable shapes, and benchmark under consistent correctness and error contracts. Never treat prepared statements as result caches or authorization mechanisms.
 
-## 44. Checklist trước production
+## 44. Production Pre-Flight Checklist
 
-- [ ] Đã xác định query có thực sự cần SQL++ hay có thể KV theo key.
-- [ ] User-supplied values được bind bằng named/positional parameters.
-- [ ] Không nối string values trực tiếp thành SQL++ literals.
-- [ ] Placeholder không nằm trong dấu nháy đơn ngoài ý muốn.
-- [ ] Key của named parameters không bao gồm dấu `$`.
-- [ ] Positional parameters có thứ tự đã test.
-- [ ] Số, boolean, array, null được bind đúng JSON type.
-- [ ] Optional filters có semantics rõ; không xem null là bỏ predicate.
-- [ ] Bucket/scope/collection, field names và ORDER BY direction được allowlist.
-- [ ] Tenant ID dùng từ authorized context, không chỉ từ client input.
-- [ ] Query shape được giữ ổn định với constants/templates.
-- [ ] Không ép mọi query vào một OR template nếu index plan kém.
-- [ ] Có benchmark cho parameter skew và query array sizes.
-- [ ] `adhoc(false)` được dùng đúng SDK/API version khi có lợi.
-- [ ] Không mặc định Spring Data repository/template expose adhoc setting.
-- [ ] Không nhầm prepared plan reuse với caching result.
-- [ ] Cold/warm plan scenarios được đo riêng.
-- [ ] Prepared plan invalidation/reprepare được theo dõi trong rollout.
-- [ ] Có `EXPLAIN` và query metrics về scan/fetch/order.
-- [ ] Composite index phù hợp với WHERE/ORDER BY thực tế.
-- [ ] Projection và LIMIT được thiết kế theo API contract.
-- [ ] Scan consistency giữ nguyên trước/sau tối ưu.
-- [ ] Async/reactive query kiểm soát concurrency và không block event loop.
-- [ ] Mỗi request không chia sẻ mutable parameter object có user values.
-- [ ] Retry/timeout phân biệt read-only và mutation side effects.
-- [ ] Không tạo/đóng Cluster mỗi request.
-- [ ] Latency p50/p95/p99, throughput/goodput và errors có baseline.
-- [ ] Byte transfer, Query/Index CPU và plan-cache metrics được ghi theo khả năng.
-- [ ] Không log raw PII/secret hoặc bind values nhạy cảm.
-- [ ] Test SQL++ injection, null, Unicode, arrays, tenant isolation.
-- [ ] Test query after index/schema change trên môi trường riêng.
-- [ ] Có release/rollback cho index và query-template changes.
-- [ ] Báo cáo kết luận dựa trên dữ liệu thật, không hứa tỷ lệ tăng tốc phổ quát.
+- [ ] Verified each query genuinely needs SQL++ rather than key-based KV access.
+- [ ] All user-supplied values bound via named or positional parameters.
+- [ ] No string values concatenated directly into SQL++ literals.
+- [ ] No placeholders accidentally enclosed in single quotes.
+- [ ] Named parameter keys exclude the `$` prefix.
+- [ ] Positional parameter ordering tested.
+- [ ] Numbers, booleans, arrays, and nulls bound with accurate JSON types.
+- [ ] Optional filters have explicit semantics; `null` is not assumed to omit predicates.
+- [ ] Bucket/scope/collection, field names, and `ORDER BY` directions allowlisted.
+- [ ] Tenant ID sourced from trusted auth context, not solely client input.
+- [ ] Query shapes kept stable via constants/templates.
+- [ ] Avoided cramming all cases into one `OR` template if index plans degrade.
+- [ ] Benchmarked across parameter skew and varying array sizes.
+- [ ] `adhoc(false)` used per SDK/API version where beneficial.
+- [ ] Did not assume Spring Data repositories/templates expose `adhoc` settings.
+- [ ] Never confused prepared plan reuse with result caching.
+- [ ] Cold and warm plan scenarios measured separately.
+- [ ] Prepared plan invalidation/repreparation tracked during rollouts.
+- [ ] `EXPLAIN` and query metrics inspected for scan/fetch/order.
+- [ ] Composite indexes aligned with real `WHERE`/`ORDER BY` clauses.
+- [ ] Projections and `LIMIT` matched to API contract.
+- [ ] Scan consistency held identical before and after optimization.
+- [ ] Async/reactive queries bound concurrency and never block event loops.
+- [ ] Mutable parameter objects holding user values never shared across requests.
+- [ ] Retry/timeout policies distinguish read-only queries from side-effecting mutations.
+- [ ] Never create/close `Cluster` per request.
+- [ ] Baseline captured for p50/p95/p99 latency, throughput/goodput, and errors.
+- [ ] Byte transfer, Query/Index CPU, and plan-cache metrics recorded where supported.
+- [ ] Never log raw PII, secrets, or sensitive bound values.
+- [ ] Tested SQL++ injection, nulls, Unicode, arrays, and tenant isolation.
+- [ ] Tested queries across index/schema changes in isolated environments.
+- [ ] Release and rollback plans ready for index and query-template changes.
+- [ ] Conclusions backed by real data—no universal speedup ratios promised.
 
-## 45. Tổng kết
+## 45. Summary
 
-Trong **Spring Data Couchbase**, **tham số hóa SQL++** là kỹ thuật tách **values** khỏi query syntax để tránh injection, giữ query shape rõ ràng và dễ kiểm thử. Couchbase Java SDK 3.x cung cấp named/positional parameter binding qua `QueryOptions.parameters`. Nếu cùng statement được gọi lặp lại, `QueryOptions.adhoc(false)` là API quan trọng để cân nhắc **prepared plan reuse** theo hành vi SDK/Query service của phiên bản hiện tại.
+In **Spring Data Couchbase**, **SQL++ parameterization** separates **values** from query syntax to prevent injection, keep query shapes clean, and simplify testing. Couchbase Java SDK 3.x provides named and positional binding via `QueryOptions.parameters`. When the same statement repeats frequently, `QueryOptions.adhoc(false)` is the primary API to evaluate **prepared plan reuse** per your current SDK and Query service behavior.
 
-Prepared plan có thể tiết kiệm công việc lập kế hoạch, **nhưng không cache rows**, không tự tạo index tốt, không thay tenant authorization hoặc consistency, và không đảm bảo kế hoạch luôn phù hợp với mọi parameter distribution. Với Spring Data repository, `@Query` và `CouchbaseTemplate`, cần kiểm tra generated SQL++ và public APIs thật trước khi giả định có cùng cờ điều khiển.
+Prepared plans save planning overhead, **yet they do not cache rows**, do not fix poor indexes, do not replace tenant authorization or scan consistency, and do not guarantee optimal plans across skewed parameter distributions. For Spring Data repositories, `@Query`, and `CouchbaseTemplate`, always verify generated SQL++ and public APIs before assuming identical flags exist.
 
-Tối ưu bền vững kết hợp **đúng đường KV/SQL++**, **parameter binding an toàn**, **query templates có kiểm soát**, **index theo predicate/sort**, **prepared plan cho hot repeated shapes**, và **benchmark cold/warm với p95/p99, throughput, errors, scan/fetch/bytes**. Chỉ khi giữ nguyên correctness, CAS/TTL, quyền truy cập và yêu cầu độ mới dữ liệu thì sự giảm độ trễ mới là cải thiện thực sự.
-
+Sustainable optimization combines **choosing KV vs. SQL++ properly**, **safe parameter binding**, **controlled query templates**, **indexes matching predicates and sorts**, **prepared plans for hot stable shapes**, and **cold/warm benchmarks tracking p95/p99, throughput, errors, scans/fetches, and bytes**. Only when correctness, CAS/TTL, access control, and freshness requirements remain intact is lower latency a genuine improvement.

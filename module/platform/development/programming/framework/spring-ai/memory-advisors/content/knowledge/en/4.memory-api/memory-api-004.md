@@ -1,99 +1,99 @@
-# Xóa bộ nhớ một hội thoại bằng ChatMemory.clear
+# Clearing a Conversation's Memory with ChatMemory.clear
 
-Trong một trợ lý AI hỗ trợ nhiều lượt trò chuyện, người dùng có thể muốn **bắt đầu lại từ đầu**, xóa ngữ cảnh cũ hoặc kết thúc một phiên trao đổi. Trong Spring AI, thao tác cốt lõi cho nhu cầu đó là **ChatMemory.clear(conversationId)**: yêu cầu ChatMemory xóa các thông điệp đang được quản lý cho **một mã hội thoại xác định**.
+In an AI assistant supporting multi-turn conversations, users may want to **start over from scratch**, clear old context, or end an exchange session. In Spring AI, the core operation for that need is **ChatMemory.clear(conversationId)**: asking `ChatMemory` to delete the messages currently managed for **a specific conversation ID**.
 
-Bài học nằm trong chương **API bộ nhớ** của module **SPRING_AI_MEMORY_ADVISORS**. Sau bài này, bạn sẽ biết cách xác định đúng conversation ID, xóa bộ nhớ khi dùng ChatClient và Memory Advisor, kiểm tra kết quả bằng ChatMemory.get, tránh ảnh hưởng hội thoại khác, và hiểu giới hạn của thao tác xóa đối với ChatMemoryRepository, Vector Store, quyền riêng tư, chi phí và tính nhất quán.
+This lesson is part of the **Memory API** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. After this lesson, you will know how to identify the right conversation ID, clear memory when using `ChatClient` and a Memory Advisor, verify the result with `ChatMemory.get`, avoid affecting other conversations, and understand the limits of clearing with respect to `ChatMemoryRepository`, Vector Stores, privacy, cost, and consistency.
 
-## 1. ChatMemory.clear giải quyết vấn đề gì?
+## 1. What Problem Does ChatMemory.clear Solve?
 
-Một lời gọi mô hình ngôn ngữ không mặc nhiên biết các câu hỏi của người dùng trong quá khứ. Ứng dụng Spring AI thường gắn **Memory Advisor** vào ChatClient để lấy lịch sử từ ChatMemory và thêm lịch sử đó vào yêu cầu mới. ChatMemory có thể dùng **ChatMemoryRepository** để lưu thông điệp trong bộ nhớ tiến trình hoặc cơ sở dữ liệu.
+A language model call does not inherently know a user's past questions. A Spring AI application typically attaches a **Memory Advisor** to `ChatClient` to retrieve history from `ChatMemory` and include that history in the new request. `ChatMemory` may use a **ChatMemoryRepository** to store messages in process memory or a database.
 
-Khi cần quên những thông điệp của một hội thoại, gọi:
+When you need to forget a conversation's messages, call:
 
 ~~~java
 chatMemory.clear(conversationId);
 ~~~
 
-Trong đó, **conversationId** là khóa định danh của cuộc hội thoại cần xóa. Hành vi mong đợi là các Message được quản lý dưới khóa này không còn được ChatMemory trả về ở những lần truy xuất tiếp theo.
+Here, **conversationId** is the identifier key of the conversation to clear. The expected behavior is that `Message` instances managed under this key are no longer returned by `ChatMemory` in subsequent retrievals.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
-Trước khi clear("thread-A"):
+Before clear("thread-A"):
 
 thread-A:
-  User:      "Tôi đang học Spring AI"
-  Assistant: "Tôi sẽ giải thích theo Java"
+  User:      "I am learning Spring AI"
+  Assistant: "I will explain in Java"
 thread-B:
-  User:      "Tôi đang học Kotlin"
-  Assistant: "Tôi sẽ dùng ví dụ Kotlin"
+  User:      "I am learning Kotlin"
+  Assistant: "I will use Kotlin examples"
 
-Sau khi clear("thread-A"):
+After clear("thread-A"):
 
 thread-A: []
 thread-B:
-  User:      "Tôi đang học Kotlin"
-  Assistant: "Tôi sẽ dùng ví dụ Kotlin"
+  User:      "I am learning Kotlin"
+  Assistant: "I will use Kotlin examples"
 ~~~
 
-**Điểm cốt lõi:** clear được gọi với **một conversation ID**. Nó không có ý nghĩa “xóa tất cả cuộc hội thoại của mọi người dùng”, và không phải một câu lệnh gửi tới mô hình để yêu cầu mô hình tự quên.
+**Core point:** `clear` is called with **a single conversation ID**. It does not mean “delete all conversations of all users”, and it is not a prompt command telling the model to forget on its own.
 
-### Phân biệt các thao tác trong ChatMemory
+### Distinguishing Operations in ChatMemory
 
-| API | Mục đích | Ảnh hưởng thường gặp |
+| API | Purpose | Typical Effect |
 | --- | --- | --- |
-| **add(conversationId, messages)** | Thêm thông điệp vào bộ nhớ của một hội thoại. | Các Message mới có thể xuất hiện khi truy xuất lịch sử, tùy chính sách cửa sổ. |
-| **get(conversationId)** | Truy xuất các thông điệp ChatMemory đang quản lý cho hội thoại đó. | Phục vụ đưa ngữ cảnh vào Prompt; không có nghĩa truy vấn toàn bộ transcript lưu vĩnh viễn. |
-| **clear(conversationId)** | Xóa những thông điệp đang được quản lý cho hội thoại đó. | Những lượt tiếp theo không còn nhận lại các thông điệp đã xóa từ chính ChatMemory này. |
+| **add(conversationId, messages)** | Adds messages to a conversation's memory. | New `Message` objects may appear when retrieving history, depending on the window policy. |
+| **get(conversationId)** | Retrieves the messages `ChatMemory` currently manages for that conversation. | Used to inject context into the Prompt; does not mean querying the entire permanently stored transcript. |
+| **clear(conversationId)** | Deletes the messages currently managed for that conversation. | Subsequent turns no longer receive the deleted messages from this `ChatMemory`. |
 
-**ChatMemory** là giao diện thao tác ở tầng bộ nhớ; **ChatMemoryRepository** là tầng lưu trữ mà một triển khai ChatMemory có thể sử dụng. Ứng dụng nên gọi thao tác thông qua ChatMemory để nhất quán với trừu tượng và chính sách đang dùng, thay vì tự ý xóa bản ghi trong database rồi giả định mọi bản sao/trạng thái bộ nhớ đã đồng bộ.
+**ChatMemory** is the memory-layer interface; **ChatMemoryRepository** is the storage layer that a `ChatMemory` implementation may use. Applications should invoke operations through `ChatMemory` to stay consistent with the abstraction and policy in use, rather than manually deleting database rows and assuming all copies/memory state are synchronized.
 
-## 2. Vị trí của clear trong vòng đời hội thoại
+## 2. Where clear Fits in the Conversation Lifecycle
 
-Hãy hình dung một ứng dụng dùng ChatClient với MessageChatMemoryAdvisor. Trong hai lượt đầu, Advisor nạp các Message cũ rồi ghi thêm lượt hỏi đáp. Khi người dùng chọn “Xóa ngữ cảnh”, ứng dụng gọi ChatMemory.clear bằng **đúng ID mà Advisor đang dùng**.
+Imagine an application using `ChatClient` with `MessageChatMemoryAdvisor`. During the first two turns, the Advisor loads prior `Message` instances and records each Q&A turn. When the user selects “Clear context”, the application calls `ChatMemory.clear` with the **exact same ID the Advisor uses**.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant API as Ứng dụng
+    actor U as User
+    participant API as Application
     participant M as ChatMemory
     participant R as ChatMemoryRepository
     participant A as Memory Advisor
     participant L as ChatModel
 
-    U->>API: Yêu cầu xóa ngữ cảnh thread-A
-    API->>API: Xác thực và kiểm tra quyền với thread-A
+    U->>API: Request to clear context of thread-A
+    API->>API: Authenticate and authorize thread-A
     API->>M: clear("thread-A")
-    M->>R: Xóa thông điệp của thread-A
-    R-->>M: Hoàn tất thao tác xóa
-    M-->>API: Hoàn tất
-    API-->>U: Đã làm mới bộ nhớ hội thoại
-    U->>API: Câu hỏi mới trong thread-A
-    API->>A: Prompt mới + conversationId thread-A
+    M->>R: Delete messages for thread-A
+    R-->>M: Deletion complete
+    M-->>API: Complete
+    API-->>U: Conversation memory refreshed
+    U->>API: New question in thread-A
+    API->>A: New Prompt + conversationId thread-A
     A->>M: get("thread-A")
-    M->>R: Đọc lịch sử còn lại
-    R-->>M: Không có thông điệp trước đó
+    M->>R: Read remaining history
+    R-->>M: No prior messages
     M-->>A: []
-    A->>L: Yêu cầu mới không có lịch sử vừa xóa
-    L-->>A: Câu trả lời
-    A-->>API: Kết quả và cập nhật bộ nhớ mới
-    API-->>U: Câu trả lời
+    A->>L: New request without deleted history
+    L-->>A: Answer
+    A-->>API: Result and update new memory
+    API-->>U: Answer
 ~~~
 
-Sơ đồ mô tả đường đi **khái niệm** trong tình huống không có yêu cầu đang xử lý đồng thời. Chi tiết thứ tự ghi Message hoặc cách truy xuất khác nhau theo Advisor và phiên bản Spring AI. Đặc biệt, ứng dụng phải xử lý riêng những yêu cầu cũ còn đang chạy nếu muốn cam kết sau khi xóa sẽ không có thông điệp cũ được ghi trở lại.
+The diagram depicts the **conceptual** flow when there are no concurrent in-flight requests. Details of message write ordering or retrieval behavior vary by Advisor and Spring AI version. In particular, the application must handle older in-flight requests separately if it needs to guarantee that after clearing, no old messages will be written back.
 
-Có ba ranh giới cần phân biệt:
+There are three boundaries to distinguish:
 
-1. **Xóa bộ nhớ quản lý bởi ChatMemory:** lịch sử được trả về qua ChatMemory.get(conversationId) thay đổi.
-2. **Đổi Prompt gửi tới mô hình ở tương lai:** Memory Advisor sẽ không tự thêm lại những Message vừa được xóa từ nguồn ChatMemory đó.
-3. **Xóa mọi bản sao dữ liệu:** đây là bài toán rộng hơn, vì transcript, log, bản sao lưu, dữ liệu đã gửi tới nhà cung cấp mô hình hoặc Vector Store có thể được quản lý riêng.
+1. **Clearing memory managed by ChatMemory:** the history returned by `ChatMemory.get(conversationId)` changes.
+2. **Changing future Prompts sent to the model:** the Memory Advisor will no longer re-add the deleted `Message` instances from that `ChatMemory` source.
+3. **Deleting all copies of the data:** this is a broader problem, because transcripts, logs, backups, data already sent to model providers, or Vector Stores may be managed separately.
 
-Hành vi ở mục 1 không tự động bảo đảm mục 3.
+Behavior in item 1 does not automatically guarantee item 3.
 
-## 3. Ví dụ tối giản: thêm, đọc, xóa rồi đọc lại
+## 3. Minimal Example: Add, Read, Clear, and Read Again
 
-Để thực hành mà không cần gọi API mô hình, có thể sử dụng **MessageWindowChatMemory** và **InMemoryChatMemoryRepository**. Đoạn code dưới đây minh họa API phổ biến trong Spring AI 1.x; hãy đồng bộ dependency với phiên bản Spring AI của ứng dụng.
+To practice without calling a model API, you can use **MessageWindowChatMemory** and **InMemoryChatMemoryRepository**. The snippet below illustrates the common API in Spring AI 1.x; align dependencies with your application's Spring AI version.
 
 ~~~java
 import java.util.List;
@@ -115,10 +115,10 @@ public class ClearMemoryDemo {
         String threadB = "thread-B";
 
         memory.add(threadA, List.of(
-                new UserMessage("Tôi học Spring AI bằng Java.")
+                new UserMessage("I am learning Spring AI in Java.")
         ));
         memory.add(threadB, List.of(
-                new UserMessage("Tôi học Kotlin.")
+                new UserMessage("I am learning Kotlin.")
         ));
 
         System.out.println(memory.get(threadA).size()); // 1
@@ -132,27 +132,27 @@ public class ClearMemoryDemo {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Hai khóa threadA và threadB đại diện hai hội thoại riêng.
-- Sau khi gọi clear(threadA), danh sách các Message của A đang được ChatMemory quản lý trở thành rỗng.
-- Các Message của threadB vẫn còn, vì thao tác xóa nhắm vào ID của A.
+- The two keys `threadA` and `threadB` represent two separate conversations.
+- After calling `clear(threadA)`, the list of `Message` instances for A managed by `ChatMemory` becomes empty.
+- The `Message` instances for `threadB` remain, because the clear operation targeted A's ID.
 
-Đây là kiểm tra tại lớp ChatMemory. Nó không khẳng định dữ liệu đã biến mất khỏi mọi hệ thống phụ trợ. InMemoryChatMemoryRepository phù hợp với demo, nhưng không bền vững khi tiến trình khởi động lại.
+This is a check at the `ChatMemory` layer. It does not confirm that data has vanished from every auxiliary system. `InMemoryChatMemoryRepository` is suitable for demos, but does not persist across process restarts.
 
-### Điều gì xảy ra nếu gọi clear nhiều lần?
+### What Happens If clear Is Called Repeatedly?
 
-Với một triển khai ChatMemory thông thường, xóa hội thoại đã rỗng sẽ giữ kết quả truy xuất ở trạng thái rỗng. Đây là tính chất hữu ích khi ứng dụng retry yêu cầu xóa. Dù vậy, khi dùng repository tùy chỉnh, bạn vẫn nên kiểm tra cách triển khai xử lý trường hợp không có bản ghi và cách nó báo lỗi.
+With a standard `ChatMemory` implementation, clearing an already empty conversation leaves retrieval results empty. This property is useful when an application retries a clear request. Even so, when using a custom repository, verify how the implementation handles missing records and reports errors.
 
-### Khi nào cần dùng clear thay vì chờ cửa sổ tự loại Message?
+### When Should You Use clear Instead of Waiting for the Window to Evict Messages?
 
-MessageWindowChatMemory giới hạn **số lượng Message gần đây**. Việc các Message cũ dần bị loại là chính sách duy trì ngữ cảnh ngắn; clear là hành động **có chủ đích xóa toàn bộ bộ nhớ đang quản lý của một conversation ID**, ngay cả khi cửa sổ vẫn còn nhiều thông điệp.
+`MessageWindowChatMemory` limits the **count of recent Messages**. Gradual eviction of older `Message` objects is a policy for maintaining short-term context; `clear` is an **intentional action to erase all currently managed memory for a conversation ID**, even when the window still holds many messages.
 
-Hai cơ chế phục vụ mục tiêu khác nhau. Ví dụ, một người dùng muốn bắt đầu cuộc hội thoại mới ngay sau khi thảo luận thông tin nhạy cảm không nên phải tiếp tục hỏi đủ nhiều lần chỉ để dữ liệu cũ ra khỏi cửa sổ.
+The two mechanisms serve different goals. For instance, a user who wants to start fresh right after discussing sensitive information should not have to send enough filler questions just to push old data out of the window.
 
-## 4. Gọi clear trong ứng dụng có ChatClient và Memory Advisor
+## 4. Calling clear in an Application with ChatClient and Memory Advisor
 
-Một cấu hình đơn giản kết nối **ChatClient → MessageChatMemoryAdvisor → ChatMemory → Repository** như sau:
+A simple configuration connecting **ChatClient → MessageChatMemoryAdvisor → ChatMemory → Repository** looks like this:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -186,9 +186,9 @@ public class MemoryConfig {
 }
 ~~~
 
-Đối tượng ChatMemory trong bean trên **phải là cùng bộ nhớ logic** mà Advisor dùng khi xử lý yêu cầu. Nếu ứng dụng tạo một ChatMemory khác để gọi clear, việc xóa có thể không ảnh hưởng nguồn mà Advisor đang truy xuất, nhất là khi các repository không dùng chung dữ liệu.
+The `ChatMemory` object in the bean above **must be the same logical memory** that the Advisor uses when processing requests. If the application creates a separate `ChatMemory` instance to call `clear`, clearing may not affect the source the Advisor reads from, especially when repositories do not share data.
 
-Một service có thể dùng cùng ChatMemory và ChatClient:
+A service can use both `ChatMemory` and `ChatClient`:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -226,41 +226,41 @@ public class ConversationService {
 }
 ~~~
 
-Điểm quan trọng nhất của đoạn code là phương thức ask và clearConversation sử dụng **cùng chuỗi conversationId**. Nếu lời gọi hỏi đáp dùng "user42:thread9" nhưng thao tác xóa lại dùng "thread9", hai khóa khác nhau và lịch sử thực tế có thể vẫn còn.
+The most important point in this snippet is that `ask` and `clearConversation` use **the exact same `conversationId` string**. If Q&A calls use `"user42:thread9"` while the clear operation uses `"thread9"`, the two keys differ and the actual history may remain intact.
 
-### Quy trình kiểm tra thủ công
+### Manual Verification Flow
 
-Giả sử ứng dụng đã cấu hình ChatModel và các bean ở trên:
+Assuming the application has configured `ChatModel` and the beans above:
 
 ~~~java
 String conversationId = "user42:thread9";
 
 service.ask(conversationId,
-        "Tôi muốn mọi ví dụ đều dùng Java.");
+        "I want all examples to use Java.");
 
 service.ask(conversationId,
-        "Ngôn ngữ lập trình tôi muốn sử dụng là gì?");
+        "Which programming language do I want to use?");
 
 service.clearConversation(conversationId);
 
 String afterClear = service.ask(conversationId,
-        "Ngôn ngữ lập trình tôi vừa yêu cầu là gì?");
+        "Which programming language did I just request?");
 ~~~
 
-Lời gọi cuối diễn ra sau clear. **Memory Advisor không còn lịch sử trước đó để lấy từ ChatMemory cho conversationId này**. Nhưng không nên kiểm tra thành công chỉ bằng cách kỳ vọng mô hình trả về một câu cụ thể: mô hình có thể suy đoán ngôn ngữ, nhận thông tin từ system prompt, từ Vector Store, hoặc từ các nguồn ngữ cảnh khác. Kết quả chắc chắn cần kiểm tra ở tầng bộ nhớ bằng ChatMemory.get(conversationId) ngay sau clear, trước khi gửi lượt mới.
+The final call occurs after `clear`. **The Memory Advisor no longer has prior history to fetch from `ChatMemory` for this `conversationId`**. However, do not verify success merely by expecting the model to output a specific phrase: the model might guess the language, or get information from a system prompt, a Vector Store, or other context sources. A reliable check must inspect the memory layer using `ChatMemory.get(conversationId)` right after `clear`, before sending a new turn.
 
-## 5. Conversation ID và quyền xóa: tránh xóa nhầm hội thoại
+## 5. Conversation ID and Deletion Permissions: Avoiding Accidental Clears
 
-**conversationId là khóa dữ liệu, không phải bằng chứng về quyền truy cập.** Nếu client được phép truyền tùy ý ID của người khác, kẻ xấu có thể xóa lịch sử ngoài phạm vi của mình dù ChatMemory.clear hoạt động hoàn toàn đúng theo API.
+**`conversationId` is a data key, not proof of access permission.** If a client is allowed to pass another user's arbitrary ID, an attacker could erase history outside their scope even though `ChatMemory.clear` works strictly as specified by the API.
 
-Một thiết kế ứng dụng cần:
+An application design needs to:
 
-1. Lấy danh tính người dùng và tenant từ nguồn **đã xác thực**.
-2. Kiểm tra người đó có quyền với thread cần thao tác.
-3. Tạo conversation ID **nhất quán** với ID sử dụng khi gọi ChatClient.
-4. Chỉ sau đó gọi ChatMemory.clear(conversationId).
+1. Obtain user and tenant identity from an **authenticated** source.
+2. Verify that the user has permission for the target thread.
+3. Build a `conversationId` **consistent** with the ID used when calling `ChatClient`.
+4. Only then call `ChatMemory.clear(conversationId)`.
 
-Ví dụ dùng một endpoint REST. **ThreadAccessService** ở đây là dịch vụ phân quyền nghiệp vụ mà ứng dụng cần tự triển khai:
+Example using a REST endpoint. **ThreadAccessService** here is a business authorization service that the application must implement itself:
 
 ~~~java
 import java.util.UUID;
@@ -296,129 +296,129 @@ public class ThreadMemoryController {
     ) {
         String userId = authentication.getName();
 
-        // Phải ném lỗi nếu người dùng không được phép xóa bộ nhớ thread.
+        // Must throw an error if the user is not permitted to clear the thread's memory.
         threadAccessService.assertCanClearMemory(userId, threadId);
 
-        // Cùng quy tắc tạo ID phải được dùng khi gọi ChatClient.
+        // The same ID-construction rule must be used when calling ChatClient.
         String conversationId = userId + ":" + threadId;
         conversationService.clearConversation(conversationId);
     }
 }
 ~~~
 
-Endpoint minh họa cơ chế xác thực và ủy quyền; để biên dịch dự án cần dependency Spring Web, Spring Security và triển khai ThreadAccessService. Trong hệ thống đa tenant hoặc hội thoại được chia sẻ, quy tắc tạo ID phải phù hợp mô hình sở hữu của ứng dụng (thường có tenant ID và thread ID do máy chủ quản lý), tránh ghép tùy tiện các đầu vào không được chuẩn hóa.
+This endpoint illustrates authentication and authorization; to compile the project you need Spring Web, Spring Security dependencies, and a `ThreadAccessService` implementation. In multi-tenant systems or shared conversations, the ID-construction rule must match the application's ownership model (typically including a server-managed tenant ID and thread ID), avoiding arbitrary concatenation of unvalidated inputs.
 
-**Trả HTTP 204** chỉ nên diễn ra sau khi phương thức xóa hoàn tất mà không báo lỗi. Tuy nhiên, kết quả này chỉ đại diện cho phạm vi của thao tác xóa bộ nhớ; không tự chứng nhận mọi bản sao ở log, kho transcript, vector hay backup đã được tiêu hủy.
+**Returning HTTP 204** should only happen after the clear method completes without errors. However, this response only represents the scope of the memory-clearing operation; it does not certify that every copy in logs, transcript stores, vectors, or backups has been destroyed.
 
-### “Làm mới ngữ cảnh” và “Xóa cuộc hội thoại” có giống nhau?
+### Are “Refresh Context” and “Delete Conversation” the Same?
 
-Không nhất thiết. Trong sản phẩm, hai nút có thể mang ý nghĩa khác nhau:
+Not necessarily. In a product, the two buttons can carry different meanings:
 
-| Tác vụ sản phẩm | Cần xử lý |
+| Product Action | What Must Be Handled |
 | --- | --- |
-| **Làm mới bộ nhớ hội thoại** | ChatMemory.clear đúng conversation ID; giữ thread và cho phép trò chuyện tiếp không dùng lịch sử vừa xóa. |
-| **Tạo cuộc hội thoại mới** | Sinh conversation ID mới; tùy yêu cầu nghiệp vụ có thể giữ lại bộ nhớ của thread cũ để người dùng quay lại. |
-| **Xóa lịch sử trò chuyện hiển thị** | Xóa transcript mà giao diện sử dụng; nếu chatbot còn ChatMemory, phải đồng bộ với chính sách sản phẩm. |
-| **Yêu cầu xóa dữ liệu cá nhân** | Xác định và xử lý dữ liệu liên quan trên mọi kho được phép lưu, gồm transcript, ChatMemory, Vector Store và các bản sao khác theo chính sách. |
+| **Refresh conversation memory** | `ChatMemory.clear` on the right conversation ID; keep the thread and allow continuing the chat without the cleared history. |
+| **Start a new conversation** | Generate a new conversation ID; depending on business rules, optionally retain the old thread's memory so the user can return to it. |
+| **Delete visible chat history** | Delete the transcript used by the UI; if the chatbot also has `ChatMemory`, synchronize with product policy. |
+| **Personal data deletion request** | Identify and process related data across every authorized store, including transcripts, `ChatMemory`, Vector Stores, and other copies per policy. |
 
-Không nên ánh xạ tất cả những hành động này vào một lệnh clear rồi khẳng định mọi nơi đã được xóa.
+Do not map all of these actions to a single `clear` call and claim everything everywhere has been deleted.
 
-## 6. Xóa có tác động gì tới ChatMemoryRepository?
+## 6. How Does Clearing Affect ChatMemoryRepository?
 
-Khi dùng MessageWindowChatMemory, ChatMemory thường ủy quyền việc lưu và truy xuất Message cho ChatMemoryRepository. Gọi clear là thao tác ở tầng ChatMemory; tầng dưới cần thực hiện việc xóa theo backend tương ứng.
+When using `MessageWindowChatMemory`, `ChatMemory` typically delegates storing and retrieving `Message` objects to `ChatMemoryRepository`. Calling `clear` is an operation at the `ChatMemory` layer; the underlying layer must perform deletion according to its backend.
 
-| Loại lưu trữ | Tác động mong đợi của clear | Điều cần kiểm tra |
+| Storage Type | Expected Effect of clear | What to Verify |
 | --- | --- | --- |
-| **InMemoryChatMemoryRepository** | Loại bỏ thông điệp gắn với conversation ID trong tiến trình đang dùng repository. | Có bao nhiêu instance, mỗi instance có chung dữ liệu hay không? |
-| **Repository dùng JDBC** | Cập nhật/xóa thông điệp của ID trong kho dữ liệu quan hệ theo triển khai tương ứng. | Transaction, lỗi kết nối, cache, tính bền vững và quyền truy cập. |
-| **Repository tự xây dựng** | Hành vi phụ thuộc cách triển khai hợp đồng lưu trữ. | Có xóa đúng phạm vi ID, xử lý retry, đồng thời, bản sao và TTL không? |
+| **InMemoryChatMemoryRepository** | Removes messages associated with the conversation ID in the process using that repository. | How many instances exist, and do instances share data? |
+| **JDBC-backed repository** | Updates/deletes the ID's messages in the relational store per its implementation. | Transactions, connection failures, caches, durability, and access permissions. |
+| **Custom repository** | Behavior depends on how the storage contract is implemented. | Does it delete the right ID scope and handle retries, concurrency, replicas, and TTL? |
 
-Trong môi trường nhiều instance, chỉ gọi clear trên một repository **lưu trong RAM** không thể làm các instance khác quên lịch sử đang giữ riêng. Kho dữ liệu chia sẻ hỗ trợ tính nhất quán tốt hơn nhưng không tự xử lý mọi cache hoặc yêu cầu đang chạy.
+In a multi-instance environment, calling `clear` on an **in-memory** repository in one instance cannot make other instances forget the history they hold locally. A shared database provides better consistency, though it does not automatically clear all caches or cancel in-flight requests.
 
-Khi cần biết dữ liệu được xóa vật lý lúc nào, phải xem xét cơ chế backend: transaction đã commit chưa, có replica hay cache nào, dữ liệu nằm trong log giao dịch hoặc backup bao lâu, và chính sách lưu giữ áp dụng ra sao. **ChatMemory.clear không cung cấp một cam kết xóa vật lý đồng thời ở mọi lớp lưu trữ.**
+When you need to know when data is physically deleted, examine the backend mechanism: whether the transaction has committed, whether replicas or caches exist, how long data stays in transaction logs or backups, and what retention policies apply. **ChatMemory.clear does not guarantee simultaneous physical erasure across every storage layer.**
 
-## 7. Tình huống khó: xóa trong khi yêu cầu khác vẫn đang chạy
+## 7. Tricky Scenario: Clearing While Another Request Is Still Running
 
-Đây là vấn đề quan trọng khi chatbot xử lý bất đồng bộ hoặc streaming.
+This is an important issue when a chatbot handles requests asynchronously or via streaming.
 
-Giả sử trong cùng thread-A có hai thao tác:
+Suppose within the same `thread-A` there are two operations:
 
-- **Yêu cầu A:** bắt đầu gọi mô hình, Advisor đã đọc lịch sử cũ nhưng mô hình chưa trả lời xong.
-- **Yêu cầu B:** người dùng nhấn “Xóa bộ nhớ”, ứng dụng gọi clear("thread-A").
+- **Request A:** begins calling the model; the Advisor has already read the old history, but the model has not finished responding.
+- **Request B:** the user clicks “Clear memory”, and the application calls `clear("thread-A")`.
 
-Nếu yêu cầu A hoàn tất **sau khi** B đã xóa, Advisor có thể ghi lượt trao đổi A trở lại ChatMemory. Kết quả là lịch sử xuất hiện trở lại dù B đã clear thành công tại thời điểm gọi.
+If request A completes **after** B has cleared, the Advisor may write turn A back into `ChatMemory`. As a result, history reappears even though B succeeded at the time `clear` was called.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    participant A as Yêu cầu A đang chạy
+    participant A as In-flight Request A
     participant M as ChatMemory
-    participant B as Yêu cầu xóa B
+    participant B as Clear Request B
     participant L as ChatModel
 
     A->>M: get("thread-A")
-    M-->>A: Lịch sử trước đó
-    A->>L: Gọi mô hình bằng lịch sử cũ
+    M-->>A: Prior history
+    A->>L: Call model with old history
     B->>M: clear("thread-A")
-    M-->>B: Hoàn tất, bộ nhớ đang rỗng
-    L-->>A: Trả lời cho yêu cầu A
-    A->>M: add("thread-A", lượt A)
-    Note over M: Hội thoại có Message trở lại
+    M-->>B: Done, memory is now empty
+    L-->>A: Response for request A
+    A->>M: add("thread-A", turn A)
+    Note over M: Conversation has Messages again
 ~~~
 
-Đây là **race condition** thuộc vòng đời ứng dụng; việc clear chạy thành công không đồng nghĩa đã hủy các lời gọi mô hình đang chạy hoặc các Message mà những lời gọi đó đang giữ trong bộ nhớ cục bộ.
+This is an application-lifecycle **race condition**; a successful `clear` call does not mean in-flight model calls or the `Message` objects they hold in local memory have been canceled.
 
-Các chiến lược có thể cân nhắc:
+Strategies to consider:
 
-- **Xử lý tuần tự theo conversation ID:** các yêu cầu hỏi đáp và xóa cùng thread được điều phối trong một luồng tác vụ logic. Khi xóa đến lượt, không còn thao tác cũ được ghi sau nó.
-- **Epoch/version của hội thoại:** mỗi lần xóa tăng phiên bản; phản hồi của lượt cũ chỉ được ghi khi phiên bản lúc bắt đầu vẫn bằng phiên bản hiện hành.
-- **Hủy/loại bỏ kết quả đang chạy:** nếu nghiệp vụ cần “xóa tức thì”, ứng dụng có thể hủy streaming hoặc không chấp nhận ghi tiếp từ những tác vụ thuộc thế hệ cũ.
+- **Per-conversation-ID serialization:** Q&A and clear requests on the same thread are coordinated within a logical task queue. When `clear` takes its turn, no older operation writes after it.
+- **Conversation epoch/version:** each clear increments a version; an older turn's response is only written if its starting version still matches the current version.
+- **Canceling/discarding in-flight results:** if business rules require “instant clear”, the application can cancel streaming or reject writes from tasks belonging to older generations.
 
-Ở môi trường phân tán, lock trong một JVM có thể không đủ. Cần thiết kế cơ chế nhất quán tương ứng giữa nhiều instance. Đặc biệt, nếu sử dụng cơ chế version, việc **kiểm tra version và ghi** phải có bảo vệ phù hợp để tránh khoảng hở kiểm tra rồi bị thay đổi ngay trước lúc ghi.
+In distributed environments, an in-JVM lock may not suffice. Design an appropriate cross-instance consistency mechanism. In particular, if using versioning, **checking the version and writing** must be properly guarded to avoid a race window between checking and writing.
 
-### Clear và lời gọi mô hình đã được gửi
+### Clear and Already-Dispatched Model Calls
 
-Nếu Prompt chứa lịch sử cũ **đã gửi tới mô hình** trước thời điểm clear, lệnh xóa tại repository không thể rút lại dữ liệu khỏi lời gọi đang xử lý. Chính sách dữ liệu của nhà cung cấp mô hình và cơ chế hủy request là một phạm vi khác, cần quản lý tại tầng tích hợp nhà cung cấp.
+If a Prompt containing old history **has already been sent to the model** before `clear` is invoked, deleting at the repository cannot retract data from the in-flight call. Model provider data policies and request cancellation mechanisms are a separate scope, managed at the provider integration layer.
 
-## 8. ChatMemory.clear không tự xóa Vector Store
+## 8. ChatMemory.clear Does Not Automatically Clear the Vector Store
 
-Trong module này, ChatMemory có thể được kết hợp với một **Vector Store** để tìm lại ngữ cảnh lâu dài theo ý nghĩa. Đây là hai nguồn dữ liệu với mục đích khác nhau:
+In this module, `ChatMemory` can be combined with a **Vector Store** to retrieve long-term context by semantic meaning. These are two data sources with different purposes:
 
-- **ChatMemory:** quản lý những Message của một conversation ID, thường ưu tiên các lượt gần nhất.
-- **Vector Store:** lưu embedding và nội dung/metadata để truy xuất ngữ nghĩa. Thông tin liên quan có thể xuất hiện từ rất lâu, nằm ngoài cửa sổ hiện tại.
+- **ChatMemory:** manages the `Message` instances of a conversation ID, typically prioritizing the most recent turns.
+- **Vector Store:** stores embeddings and content/metadata for semantic retrieval. Relevant information may originate from long ago, outside the current window.
 
-Ví dụ, người dùng từng nói “Tôi thích ví dụ Java” và hệ thống lưu sở thích đó vào Vector Store như một ký ức dài hạn. Khi người dùng gọi clear("thread-A"), danh sách Message của thread-A trong ChatMemory có thể rỗng nhưng truy vấn ngữ nghĩa vẫn tìm thấy sở thích cũ.
+For example, a user once said “I like Java examples” and the system saved that preference into a Vector Store as a long-term memory. When the user calls `clear("thread-A")`, `thread-A`'s `Message` list in `ChatMemory` may become empty, yet semantic queries can still find the old preference.
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng yêu cầu xóa thread-A"] --> API["Ứng dụng xác thực và phân quyền"]
+    U["User requests clearing thread-A"] --> API["Application authenticates and authorizes"]
     API --> C["ChatMemory.clear(thread-A)"]
     C --> R[("ChatMemoryRepository")]
-    API -. "Nếu chính sách yêu cầu xóa thêm" .-> D["Dịch vụ quản lý dữ liệu"]
-    D --> T[("Kho transcript")]
+    API -. "If policy requires additional deletion" .-> D["Data management service"]
+    D --> T[("Transcript store")]
     D --> V[("Vector Store")]
-    D --> O[("Các bản sao/log theo chính sách")]
+    D --> O[("Copies/logs per policy")]
 ~~~
 
-**Đừng đồng nhất thao tác xóa ChatMemory với xóa trí nhớ ngữ nghĩa.** Nếu sản phẩm cho phép “xóa tất cả dữ liệu hội thoại”, cần biết những document/vector nào thuộc thread hoặc người dùng nào, áp dụng bộ lọc quyền, và xóa theo ID/phạm vi được kiểm soát. Không được xóa toàn bộ Vector Store hoặc dữ liệu của các thread khác vì một yêu cầu dành riêng cho một hội thoại.
+**Do not equate clearing ChatMemory with erasing semantic memory.** If the product supports “delete all conversation data”, you must know which documents/vectors belong to which thread or user, apply authorization filters, and delete within a controlled ID/scope. Never wipe the entire Vector Store or other threads' data for a request targeting a single conversation.
 
-Metadata như tenant, user, thread, thời gian tạo và nguồn trích xuất giúp khoanh vùng bản ghi khi cần chỉnh sửa hoặc xóa. Tuy nhiên, quyền truy cập vẫn phải được kiểm tra ở tầng nghiệp vụ trước khi truy vấn hay xóa.
+Metadata such as tenant, user, thread, creation timestamp, and extraction source helps scope records when updating or deleting. Still, access permissions must be checked at the business layer before querying or deleting.
 
-## 9. Quyền riêng tư, chi phí và lưu giữ dữ liệu
+## 9. Privacy, Cost, and Data Retention
 
-Xóa bộ nhớ ảnh hưởng trực tiếp đến dữ liệu có thể được đưa vào Prompt ở những lượt sau. Vì thế, chức năng này liên quan cả đến trải nghiệm người dùng lẫn quyền riêng tư.
+Clearing memory directly affects what data can be injected into Prompts on subsequent turns. Thus, this feature impacts both user experience and privacy.
 
-**Phạm vi đúng:** không cho client tự chỉ định conversation ID bất kỳ rồi gọi clear. Hãy kiểm tra người dùng/tenant đã xác thực và quyền sở hữu thread; ghi lại kết quả vận hành ở mức cần thiết mà không ghi nguyên văn dữ liệu nhạy cảm.
+**Proper scoping:** never let clients specify an arbitrary `conversationId` and invoke `clear`. Check the authenticated user/tenant and thread ownership; log operational outcomes at the required level without logging sensitive data verbatim.
 
-**Lưu giữ và xóa:** nếu hệ thống có ChatMemoryRepository bền vững, transcript, bản sao lưu, log và Vector Store, cần phân biệt việc làm rỗng ngữ cảnh với yêu cầu xóa dữ liệu rộng hơn. Thời hạn lưu và cơ chế xóa nên được tài liệu hóa theo từng kho.
+**Retention and deletion:** if the system has a durable `ChatMemoryRepository`, transcripts, backups, logs, and a Vector Store, distinguish emptying context from broader data-deletion requests. Retention periods and deletion mechanisms should be documented per store.
 
-**Chi phí:** sau clear, các lượt mới thường ít Message lịch sử hơn, nên có thể tiết kiệm token của Prompt. Tuy nhiên, clear không tự xóa tài liệu retrieval hoặc SystemMessage cố định; chi phí cũng không nhất thiết giảm đáng kể nếu các nguồn này đang chiếm phần lớn Prompt.
+**Cost:** after `clear`, new turns usually have fewer historical `Message` items, which can save Prompt tokens. However, `clear` does not remove retrieved documents or fixed `SystemMessage` instructions; costs may not drop significantly if those sources dominate the Prompt.
 
-**Nhất quán:** việc người dùng nhìn thấy một giao diện lịch sử trống trong khi Advisor vẫn đọc được Message cũ là lỗi trải nghiệm và có thể là rủi ro riêng tư. Cần xác định nguồn sự thật và đồng bộ giữa giao diện, transcript, bộ nhớ mô hình và chức năng xóa.
+**Consistency:** a user seeing an empty history UI while the Advisor still reads old `Message` data is a UX bug and a potential privacy risk. Define the source of truth and synchronize across the UI, transcripts, model memory, and deletion workflows.
 
-## 10. Kiểm thử thao tác xóa
+## 10. Testing the Clear Operation
 
-Kiểm thử quan trọng nhất là **xóa một hội thoại, giữ nguyên hội thoại khác**. Có thể viết một unit test sử dụng repository in-memory mà không cần gọi ChatModel.
+The most important test is **clearing one conversation while leaving another intact**. You can write a unit test using an in-memory repository without calling `ChatModel`.
 
 ~~~java
 import java.util.List;
@@ -444,8 +444,8 @@ class ChatMemoryClearTest {
         String target = "tenant-1:user-7:thread-A";
         String another = "tenant-1:user-7:thread-B";
 
-        memory.add(target, List.of(new UserMessage("Thông tin của A")));
-        memory.add(another, List.of(new UserMessage("Thông tin của B")));
+        memory.add(target, List.of(new UserMessage("Information for A")));
+        memory.add(another, List.of(new UserMessage("Information for B")));
 
         memory.clear(target);
 
@@ -468,60 +468,60 @@ class ChatMemoryClearTest {
 }
 ~~~
 
-Kiểm thử ở đây xác minh hợp đồng với triển khai in-memory trong tình huống tuần tự. Nó chưa kiểm chứng khả năng lưu bền vững, xóa qua nhiều instance hoặc race condition. Những vấn đề đó nên được kiểm tra thêm bằng integration test trên repository và môi trường thực tế mà ứng dụng triển khai.
+The tests above verify the contract with an in-memory implementation under sequential execution. They do not verify durable persistence, cross-instance clearing, or race conditions. Those aspects should be tested further with integration tests against the actual repository and deployment environment.
 
-### Các trường hợp nên kiểm tra riêng
+### Cases to Test Separately
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Xóa thread A khi thread B cùng tồn tại | A rỗng, B vẫn giữ nguyên dữ liệu. |
-| Gửi câu hỏi mới sau clear | Advisor chỉ nạp bộ nhớ còn lại và Message mới, không nạp lại các Message đã xóa. |
-| Gọi clear nhiều lần | Không sinh thêm Message và không gây lỗi không cần thiết theo hợp đồng triển khai. |
-| Người dùng không có quyền với thread | Từ chối trước khi gọi clear; dữ liệu thread không đổi. |
-| Hai yêu cầu đồng thời, một yêu cầu clear | Không có thao tác cũ ghi ngược lại lịch sử sau mốc xóa mà sản phẩm đã cam kết. |
-| Backend repository gặp lỗi | Không trả thông báo xóa thành công khi thao tác lưu trữ thất bại. |
-| Có thêm Vector Store/trancript | Mỗi kho được xử lý theo phạm vi và chính sách xóa đã định nghĩa. |
+| Clear thread A while thread B coexists | A is empty; B retains its data intact. |
+| Send a new question after clear | Advisor loads only remaining memory and the new `Message`, not the cleared `Message` instances. |
+| Call clear multiple times | Produces no extra `Message` instances and raises no unnecessary errors per the implementation contract. |
+| User lacks permission for thread | Rejected before calling `clear`; thread data remains unchanged. |
+| Two concurrent requests, one is clear | No older operation writes history back after the committed clear point promised by the product. |
+| Backend repository failure | Does not report a successful deletion when storage fails. |
+| Vector Store / transcripts also exist | Each store is handled according to its defined scope and deletion policy. |
 
-## 11. Chẩn đoán những lỗi thường gặp
+## 11. Diagnosing Common Errors
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Gọi clear nhưng bot vẫn nhớ nội dung cũ | ID dùng để clear khác ID mà Advisor dùng; nội dung còn trong nguồn khác. | So sánh conversation ID đã chuẩn hóa, kiểm tra ChatMemory.get sau clear và truy nguồn các Advisor. |
-| Bộ nhớ chỉ mất ở một instance | Dùng repository in-memory riêng giữa các instance. | Dùng backend chung hoặc giải pháp đồng bộ phù hợp kiến trúc. |
-| Xóa một thread lại làm mất lịch sử thread khác | Tái sử dụng conversation ID chung hoặc xây sai khóa. | Thiết kế ID tách biệt theo user/tenant/thread; kiểm thử phân vùng. |
-| Lịch sử xuất hiện lại ngay sau khi xóa | Request cũ vẫn chạy và ghi Message sau clear. | Điều phối tuần tự, epoch hoặc cơ chế hủy/không ghi kết quả cũ. |
-| Giao diện đã trống nhưng Advisor vẫn có lịch sử | Chỉ xóa transcript phía giao diện. | Đồng bộ thao tác xóa với ChatMemory của thread. |
-| ChatMemory rỗng nhưng truy xuất ngữ nghĩa vẫn nhớ | Vector Store giữ ký ức đã lưu trước đó. | Xác định chính sách xóa ký ức dài hạn và xóa theo ID có kiểm tra quyền. |
-| Clear thất bại khi dùng JDBC | Lỗi kết nối, transaction, schema hoặc quyền ghi. | Kiểm tra lỗi repository và chỉ báo thành công sau khi hoàn tất. |
-| Xóa xong nhưng vẫn thấy chỉ dẫn hệ thống cũ | Chỉ dẫn là SystemMessage/thiết lập cố định được tạo lại mỗi yêu cầu. | Phân biệt cấu hình hệ thống với bộ nhớ hội thoại; clear không thay đổi system prompt. |
+| Called `clear`, yet bot still remembers old content | ID passed to `clear` differs from ID used by Advisor; content exists in another source. | Compare normalized conversation IDs, inspect `ChatMemory.get` after `clear`, and trace all Advisors. |
+| Memory only lost on one instance | Separate in-memory repositories per instance. | Use a shared backend or architecture-appropriate synchronization. |
+| Clearing one thread wipes another thread's history | Reusing a shared conversation ID or malformed key construction. | Design IDs isolated by user/tenant/thread; test partitioning. |
+| History reappears right after clearing | In-flight old request finishes and writes `Message` after `clear`. | Sequential coordination, epoch versioning, or canceling/discarding stale writes. |
+| UI is empty, yet Advisor still has history | Cleared only the UI-side transcript. | Synchronize deletion with the thread's `ChatMemory`. |
+| `ChatMemory` is empty, yet semantic retrieval remembers | Vector Store retains previously saved memories. | Define a long-term memory deletion policy and delete by ID with authorization checks. |
+| `clear` fails when using JDBC | Connection, transaction, schema, or write permission errors. | Check repository errors and report success only after completion. |
+| Cleared, yet old system instructions still appear | Instructions are a `SystemMessage`/fixed setup recreated on every request. | Distinguish system configuration from conversation memory; `clear` does not alter the system prompt. |
 
-### Một hiểu lầm cần tránh
+### A Misconception to Avoid
 
-Nếu người dùng hỏi “Bạn còn nhớ tôi thích Java không?” ngay sau khi xóa, mô hình vẫn có thể trả lời “Java” do suy đoán hoặc do thông tin trong câu hỏi hiện tại. Đây không phải bằng chứng clear thất bại. Hãy kiểm tra **lịch sử thực sự được lấy từ ChatMemory** và **Prompt đã gửi tới mô hình**, với cơ chế quan sát bảo vệ dữ liệu nhạy cảm.
+If the user asks “Do you still remember I like Java?” immediately after clearing, the model might still answer “Java” by guessing or from information inside the current question itself. That is not proof that `clear` failed. Inspect the **actual history retrieved from `ChatMemory`** and the **Prompt sent to the model**, using observability mechanisms that protect sensitive data.
 
-## 12. Bài thực hành tổng hợp
+## 12. Comprehensive Practice Exercise
 
-Hãy xây dựng một tính năng “Làm mới ngữ cảnh” cho chatbot Spring AI sử dụng ChatClient và MessageChatMemoryAdvisor:
+Build a “Refresh context” feature for a Spring AI chatbot using `ChatClient` and `MessageChatMemoryAdvisor`:
 
-1. Tạo hai conversation ID khác nhau, dùng cùng một ChatMemoryRepository.
-2. Gửi ít nhất hai lượt hỏi đáp vào mỗi hội thoại, đảm bảo Message được lưu qua Advisor.
-3. Gọi clear cho ID của hội thoại thứ nhất và đọc lại ChatMemory.get của cả hai ID.
-4. Hỏi tiếp trong hội thoại thứ nhất, quan sát rằng các Message cũ của thread đó không còn được lấy từ ChatMemory.
-5. Thử thực hiện thao tác xóa khi người dùng không có quyền với thread và xác minh ứng dụng từ chối yêu cầu.
-6. Nếu có Vector Store cho bộ nhớ ngữ nghĩa, ghi rõ chiến lược xóa riêng: ký ức nào thuộc thread, ký ức nào thuộc người dùng, ký ức nào còn được giữ sau hành động “Làm mới ngữ cảnh”.
-7. Mô phỏng hai yêu cầu đồng thời trong cùng thread, một yêu cầu đang gọi mô hình và một yêu cầu xóa; xem có cần cơ chế bảo vệ khỏi Message được ghi muộn không.
+1. Create two distinct conversation IDs using the same `ChatMemoryRepository`.
+2. Send at least two Q&A turns to each conversation, ensuring `Message` instances are saved via the Advisor.
+3. Call `clear` for the first conversation's ID and read back `ChatMemory.get` for both IDs.
+4. Ask another question in the first conversation and observe that old `Message` instances from that thread are no longer retrieved from `ChatMemory`.
+5. Attempt the clear operation when the user lacks permission for the thread and verify the application rejects the request.
+6. If a Vector Store is used for semantic memory, document a separate deletion strategy: which memories belong to the thread, which belong to the user, and which remain after “Refresh context”.
+7. Simulate two concurrent requests on the same thread—one calling the model and one clearing—and evaluate whether protection against late `Message` writes is needed.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. ChatMemory.clear cần tham số gì và vì sao tham số đó quan trọng đối với hệ thống nhiều người dùng?
-2. Sau clear, ChatMemory.get(conversationId) dự kiến cho kết quả gì trong điều kiện không có thao tác ghi đồng thời?
-3. Thay ChatMemoryRepository từ in-memory sang JDBC có làm thay đổi cách gọi ChatMemory.clear không? Những vấn đề vận hành nào vẫn cần xem xét?
-4. Vì sao việc xóa Message trong ChatMemory không đồng nghĩa đã xóa embedding trong Vector Store?
-5. Nếu ChatClient và thao tác clear dùng hai bean ChatMemory khác nhau, điều gì có thể xảy ra?
-6. Tại sao một yêu cầu mô hình chưa hoàn thành có thể khiến bộ nhớ được ghi trở lại sau clear?
-7. Nút “Bắt đầu chat mới” có nhất thiết phải gọi clear cho thread cũ không?
-8. Cần kiểm tra quyền nào trước khi cho phép xóa bộ nhớ của một hội thoại?
-9. Vì sao giảm số Message sau clear chỉ có thể giảm một phần chi phí token?
-10. Làm thế nào kiểm tra rõ ràng việc xóa thành công mà không dựa vào một câu trả lời ngẫu nhiên của mô hình?
+1. What parameter does `ChatMemory.clear` require and why is it critical in multi-user systems?
+2. After `clear`, what result is `ChatMemory.get(conversationId)` expected to return when there are no concurrent writes?
+3. Does switching `ChatMemoryRepository` from in-memory to JDBC change how `ChatMemory.clear` is called? What operational concerns still need attention?
+4. Why does deleting `Message` instances in `ChatMemory` not mean embeddings in a Vector Store are deleted?
+5. If `ChatClient` and the `clear` operation use two different `ChatMemory` beans, what can happen?
+6. Why can an incomplete model request cause memory to be written back after `clear`?
+7. Does a “Start new chat” button necessarily have to call `clear` on the old thread?
+8. What permissions must be verified before allowing a conversation's memory to be cleared?
+9. Why does reducing the `Message` count after `clear` only partially reduce token costs?
+10. How can you reliably verify that clearing succeeded without relying on a coincidental model response?
 
-**Kết luận:** ChatMemory.clear(conversationId) là API trực tiếp để làm rỗng bộ nhớ của **một hội thoại** trong phạm vi ChatMemory đang quản lý. Để hành vi của chatbot đúng như mong đợi, hãy dùng cùng conversation ID với Memory Advisor của ChatClient, kiểm tra quyền trước khi xóa, xác minh bằng ChatMemory.get, xử lý yêu cầu đồng thời, và tách biệt chức năng xóa bộ nhớ khỏi quy trình xóa transcript, Vector Store hoặc mọi bản sao dữ liệu khác.
+**Conclusion:** `ChatMemory.clear(conversationId)` is the direct API for emptying the memory of **a single conversation** within the scope managed by `ChatMemory`. For the chatbot to behave as expected, use the exact same conversation ID as `ChatClient`'s Memory Advisor, check permissions before clearing, verify with `ChatMemory.get`, handle concurrent requests, and separate memory clearing from deleting transcripts, Vector Stores, or any other data copies.

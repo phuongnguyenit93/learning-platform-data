@@ -1,44 +1,44 @@
-# Cách ly namespace và dữ liệu thử nghiệm giữa các ca kiểm thử
+# Isolating Namespaces and Test Data Across Test Cases
 
-Spring Session lưu trạng thái phiên bên ngoài bộ nhớ của một request, thường trong Redis hoặc JDBC. Vì dữ liệu sống lâu hơn một test method và có thể được dùng bởi nhiều instance ứng dụng, test có nguy cơ đọc nhầm session do test trước tạo ra. Hai ca kiểm thử có thể dùng cùng cookie, cùng principal, cùng namespace hoặc cùng bảng session; khi đó kết quả phụ thuộc thứ tự chạy, chạy song song hay chạy lại sau lỗi.
+Spring Session stores session state outside the memory of a single request, typically in Redis or JDBC. Because data outlives a single test method and can be accessed by multiple application instances, tests risk accidentally reading sessions created by a previous test. Two test cases may share the same cookie, principal, namespace, or session table; when that happens, outcomes depend on execution order, parallel execution, or re-runs after failures.
 
-Cách ly test cần được thiết kế ở nhiều lớp: kho dữ liệu, namespace của Spring Session, định danh test, cookie/session ID, dữ liệu phụ trợ và cleanup. Một namespace riêng giúp tách key của các nhóm test trong Redis; một schema hoặc database riêng giúp cô lập dữ liệu JDBC. Trong phạm vi một namespace, mỗi test vẫn cần principal và session ID riêng, đồng thời phải xóa dữ liệu do chính nó tạo ra. `@Transactional` hoặc `@DirtiesContext` không tự động dọn mọi dữ liệu session ở Redis/JDBC.
+Test isolation must be designed across multiple layers: datastore, Spring Session namespace, test identity, cookie/session IDs, auxiliary data, and cleanup. A dedicated namespace separates keys across test groups in Redis; a separate schema or database isolates JDBC data. Within a single namespace, each test still needs its own principal and session ID, and must delete the data it created. `@Transactional` or `@DirtiesContext` does not automatically clean up all session data in Redis/JDBC.
 
-## 1. Vì sao session làm test bị phụ thuộc lẫn nhau?
+## 1. Why do sessions cause tests to depend on each other?
 
-Trong test không dùng Spring Session, một `MockHttpSession` có thể chỉ sống trong bộ nhớ của test. Khi bật Spring Session, `SessionRepositoryFilter` thay đổi cách `HttpSession` được lưu và khôi phục. Response có thể phát cookie chứa session ID; request tiếp theo dùng cookie đó để đọc session từ Redis/JDBC.
+In tests without Spring Session, a `MockHttpSession` may live solely in test memory. When Spring Session is enabled, `SessionRepositoryFilter` changes how `HttpSession` is saved and restored. Responses can emit a cookie containing a session ID; subsequent requests use that cookie to load the session from Redis/JDBC.
 
-Nếu test A tạo session rồi kết thúc mà không xóa, test B có thể vô tình:
+If test A creates a session and finishes without deleting it, test B can accidentally:
 
-- Khôi phục SecurityContext đã đăng nhập của test A.
-- Đọc cart, workflow hoặc attribute do test A để lại.
-- Thấy session count lớn hơn dự kiến khi kiểm thử giới hạn đăng nhập đồng thời.
-- Thất bại khi test kỳ vọng principal chưa có session.
-- Ghi đè attributes hoặc xóa session mà test khác đang sử dụng.
-- Phụ thuộc vào thứ tự chạy, khiến test pass riêng nhưng fail khi chạy toàn bộ suite.
+- Restore test A's authenticated `SecurityContext`.
+- Read a cart, workflow, or attributes left behind by test A.
+- Observe a higher session count than expected when testing concurrent login limits.
+- Fail when expecting a principal with no existing session.
+- Overwrite attributes or delete a session currently used by another test.
+- Depend on execution order, passing in isolation but failing when running the whole suite.
 
-Vấn đề này càng dễ xuất hiện khi test chạy song song, khi Maven/Gradle fork nhiều JVM hoặc khi nhiều pipeline CI cùng dùng một Redis/database dùng chung.
+This problem appears even more readily when tests run in parallel, when Maven/Gradle forks multiple JVMs, or when multiple CI pipelines share a common Redis/database instance.
 
-## 2. Phân biệt các lớp cách ly
+## 2. Distinguishing layers of isolation
 
-Không có một biện pháp duy nhất xử lý mọi loại rò rỉ test. Hãy phân biệt các lớp sau:
+No single measure handles every kind of test leakage. Distinguish these layers:
 
-| Lớp | Cần cách ly điều gì? | Biện pháp thường dùng |
+| Layer | What needs to be isolated? | Common approach |
 |---|---|---|
-| Hạ tầng | Redis/database của test với môi trường khác | Testcontainers hoặc instance test chuyên dụng |
-| Namespace/schema | Key hoặc bảng Spring Session của một nhóm test | Redis namespace riêng; JDBC schema/database/table riêng |
-| Test identity | Principal, session và dữ liệu nghiệp vụ của từng ca | UUID/prefix riêng cho mỗi test |
-| Cookie/client | Session ID và cookie jar giữa các test | Tạo client mới, không dùng cookie tĩnh dùng chung |
-| Application context | Bean, filter, cache và security state trong JVM | Context test được cấu hình nhất quán; đóng/rebuild khi cần |
-| Cleanup | Dữ liệu còn lại sau test | Xóa session theo ID/principal và dọn dữ liệu phụ trợ |
+| Infrastructure | Test Redis/database from other environments | Testcontainers or dedicated test instances |
+| Namespace/schema | Spring Session keys or tables for a test group | Dedicated Redis namespace; dedicated JDBC schema/database/table |
+| Test identity | Principal, session, and business data per case | Unique UUID/prefix per test |
+| Cookie/client | Session IDs and cookie jars between tests | Create a fresh client; avoid static shared cookies |
+| Application context | Beans, filters, caches, and security state in the JVM | Consistently configured test contexts; close/rebuild when needed |
+| Cleanup | Residual data after tests | Delete sessions by ID/principal and clean up auxiliary data |
 
-Namespace tách dữ liệu theo nhóm nhưng không thay thế test identity. Một namespace dùng chung cho toàn bộ suite vẫn có thể chứa session của nhiều test; vì vậy cần định danh duy nhất và cleanup rõ ràng.
+Namespaces separate data by group but do not replace test identity. A namespace shared across an entire suite can still hold sessions from many tests; therefore, unique identifiers and explicit cleanup are still required.
 
-## 3. Redis namespace của Spring Session
+## 3. Spring Session Redis namespaces
 
-Spring Session Redis thường thêm một namespace vào các key session. Namespace mặc định phổ biến là `spring:session`. Có thể thay đổi bằng thuộc tính `redisNamespace` của cấu hình annotation hoặc property tương ứng của Spring Boot.
+Spring Session Redis typically prepends a namespace to session keys. The common default namespace is `spring:session`. You can change it via the `redisNamespace` attribute of the annotation configuration or the corresponding Spring Boot property.
 
-Ví dụ cấu hình Servlet:
+Example Servlet configuration:
 
 ```java
 @Configuration
@@ -49,36 +49,36 @@ class TestSessionConfiguration {
 }
 ```
 
-Với Spring Boot, có thể đặt property trong test configuration:
+With Spring Boot, you can set properties in test configuration:
 
 ```properties
 spring.session.redis.namespace=test:servlet-session
 spring.session.timeout=10m
 ```
 
-Tên property và cách auto-configuration được áp dụng cần đối chiếu với phiên bản Spring Boot/Spring Session đang dùng. Nếu ứng dụng tự khai báo `@EnableRedisHttpSession`, cấu hình annotation và property phải được kiểm tra để tránh nghĩ rằng property đã ghi đè một bean cấu hình tường minh.
+Property names and how auto-configuration applies should be checked against your Spring Boot/Spring Session version. If the application declares `@EnableRedisHttpSession` itself, inspect both annotation configuration and properties so you do not assume a property overrides an explicit configuration bean.
 
-Namespace tạo prefix cho key của Spring Session. Ví dụ, dữ liệu session của suite có thể nằm dưới `test:servlet-session:*`, trong khi ứng dụng khác dùng `app:session:*`. Không nên dùng namespace production trong test tự động.
+A namespace creates a key prefix for Spring Session. For example, a suite's session data might live under `test:servlet-session:*`, while another application uses `app:session:*`. Never use the production namespace in automated tests.
 
-Namespace chỉ là cách phân vùng key. Nó không phải ranh giới bảo mật độc lập: tiến trình có quyền Redis rộng vẫn có thể đọc/xóa key của namespace khác. Hãy dùng Redis ACL, network isolation và instance riêng khi cần cô lập an toàn giữa môi trường hoặc tenant.
+A namespace is only key partitioning. It is not an independent security boundary: a process with broad Redis permissions can still read/delete keys in another namespace. Use Redis ACLs, network isolation, and dedicated instances when strict isolation across environments or tenants is required.
 
-## 4. Tách namespace theo suite, class và test method
+## 4. Separating namespaces by suite, class, and test method
 
-Chọn mức namespace dựa trên cách Spring context được tạo và cache:
+Choose the namespace granularity based on how Spring contexts are created and cached:
 
-- **Theo suite:** dễ quản lý, dùng một namespace cho một lần chạy test; mỗi test method vẫn dùng principal/session ID duy nhất và cleanup.
-- **Theo test class:** giảm va chạm giữa các nhóm test, phù hợp khi mỗi class có cấu hình hoặc tập dữ liệu riêng.
-- **Theo test method:** cách ly mạnh hơn, nhưng cần khởi tạo context/repository với namespace mới cho từng method hoặc dùng hạ tầng riêng. Có thể làm chậm suite và tương tác với Spring TestContext cache.
+- **Per suite:** easy to manage, using one namespace per test run; each test method still uses a unique principal/session ID and cleans up.
+- **Per test class:** reduces collisions across test groups, suitable when each class has distinct configuration or datasets.
+- **Per test method:** stronger isolation, but requires initializing a context/repository with a new namespace per method or using dedicated infrastructure. This can slow down the suite and interact with the Spring TestContext cache.
 
-Không nên giả định một property động được đánh giá lại mỗi test method. `@DynamicPropertySource` thường cung cấp property khi Spring TestContext tạo context; nếu context được cache, giá trị namespace có thể tiếp tục được dùng giữa nhiều method. Tạo chuỗi UUID trong một method rồi kỳ vọng bean đã khởi tạo sẽ tự chuyển namespace là không đúng.
+Do not assume a dynamic property is re-evaluated for every test method. `@DynamicPropertySource` typically supplies properties when Spring TestContext builds the context; if the context is cached, the same namespace value continues across multiple methods. Generating a UUID string inside a test method and expecting already-initialized beans to switch namespaces automatically does not work.
 
-Một lựa chọn đơn giản là dùng namespace cố định theo class, sau đó dùng principal duy nhất và cleanup sau mỗi method. Khi thật sự cần namespace theo method, hãy tạo context riêng có vòng đời rõ ràng hoặc dùng repository/connection được khởi tạo trực tiếp trong fixture của test.
+A simple option is a fixed namespace per class, paired with a unique principal and cleanup after each method. When per-method namespaces are genuinely necessary, build an explicit context with a clear lifecycle or initialize the repository/connection directly in the test fixture.
 
-## 5. Testcontainers cho Redis riêng của suite
+## 5. Testcontainers for a suite-dedicated Redis
 
-Testcontainers có thể khởi chạy Redis dùng riêng cho test suite. Điều này tránh phụ thuộc vào Redis developer hoặc Redis dùng chung của CI.
+Testcontainers can start a dedicated Redis instance for the test suite. This avoids relying on a developer's local Redis or a shared CI Redis.
 
-Ví dụ với JUnit 5 và Spring Boot:
+Example with JUnit 5 and Spring Boot:
 
 ```java
 @SpringBootTest
@@ -101,24 +101,24 @@ class SessionRepositoryIntegrationTests {
 }
 ```
 
-Ví dụ dùng property `spring.data.redis.*` của các dòng Spring Boot mới; dự án cũ có thể dùng prefix `spring.redis.*`. Hãy dùng đúng dependency và API Testcontainers trong dự án. Nếu ứng dụng dùng reactive Redis, vẫn cần cấu hình reactive connection factory tương ứng.
+The example uses `spring.data.redis.*` properties from newer Spring Boot versions; older projects may use the `spring.redis.*` prefix. Use the exact Testcontainers dependencies and APIs in your project. If the application uses reactive Redis, configure the matching reactive connection factory as well.
 
-Container tĩnh thường sống trong phạm vi class hoặc suite tùy cách quản lý lifecycle. Không cần tạo một Redis container mới cho từng test method nếu test identity và cleanup đã bảo đảm độc lập. Một container riêng cho mỗi suite thường cân bằng giữa tốc độ và cách ly.
+A static container usually lives at class or suite scope depending on lifecycle management. You do not need a new Redis container per test method if test identities and cleanup already guarantee independence. One container per suite usually balances speed and isolation.
 
-Nếu nhiều JVM/fork CI dùng chung một Redis test service thay vì container riêng, hãy tạo namespace có thành phần build ID/fork ID để không đụng dữ liệu giữa các tiến trình.
+If multiple CI JVMs/forks share one Redis test service instead of dedicated containers, include a build ID/fork ID component in the namespace so processes do not collide on data.
 
-## 6. Tách JDBC session data
+## 6. Separating JDBC session data
 
-Với Spring Session JDBC, dữ liệu thường nằm trong bảng `SPRING_SESSION` và `SPRING_SESSION_ATTRIBUTES`. Các ứng dụng hoặc test suite dùng chung database có thể va chạm nếu cùng bảng và cùng session ID.
+With Spring Session JDBC, data typically lives in the `SPRING_SESSION` and `SPRING_SESSION_ATTRIBUTES` tables. Applications or test suites sharing a database can collide if they share the same table and session IDs.
 
-Các cách cách ly phổ biến:
+Common isolation strategies:
 
-1. Dùng database riêng cho mỗi suite hoặc mỗi CI job.
-2. Dùng schema riêng cho từng suite nếu database hỗ trợ schema.
-3. Dùng tên bảng riêng được cấu hình qua `spring.session.jdbc.table-name` hoặc API cấu hình tương ứng của phiên bản.
-4. Dùng cùng bảng test nhưng principal/session ID riêng và cleanup theo ID.
+1. Use a separate database per suite or per CI job.
+2. Use a separate schema per suite if the database supports schemas.
+3. Use a distinct table name configured via `spring.session.jdbc.table-name` or the corresponding version configuration API.
+4. Share a test table, but use unique principals/session IDs and clean up by ID.
 
-Ví dụ property minh họa:
+Illustrative property example:
 
 ```properties
 spring.session.jdbc.initialize-schema=always
@@ -126,27 +126,27 @@ spring.session.jdbc.table-name=TEST_SESSION
 spring.session.timeout=10m
 ```
 
-Kiểm tra schema script của đúng phiên bản để biết cách tạo cả bảng attributes và các constraint/index liên quan. Nếu đổi tên bảng, xác nhận repository dùng tên tương ứng cho các bảng phụ; không chỉ tạo một bảng metadata rồi bỏ sót bảng attributes.
+Check the schema script for your exact version to see how both the attributes table and related constraints/indexes are created. If you rename the table, verify the repository uses the matching name for secondary tables; do not create only the primary metadata table while missing the attributes table.
 
-Không chạy test tự động vào database production hoặc database dùng chung với dữ liệu thật. Dùng credentials riêng, quyền tối thiểu và schema được tạo cho test. Nếu database không hỗ trợ schema riêng, hãy dùng database/container riêng hoặc table name riêng theo khả năng repository.
+Never run automated tests against a production database or a shared database holding real data. Use dedicated credentials, least-privilege permissions, and a schema created for tests. If the database does not support separate schemas, use a separate database/container or table name as supported by the repository.
 
-## 7. Vì sao @Transactional không đủ để dọn session?
+## 7. Why is @Transactional not enough to clean up sessions?
 
-Rollback transaction là cách tốt để cách ly dữ liệu nghiệp vụ khi mọi thao tác nằm trong cùng transaction. Tuy nhiên, không thể mặc định Spring Session session write tham gia transaction của test:
+Transaction rollback is a good way to isolate business data when all operations run within the same transaction. However, you cannot assume Spring Session writes participate in the test's transaction:
 
-- Redis không tham gia transaction JDBC của test.
-- Request HTTP thật có thể được xử lý trên thread/transaction khác với test method.
-- Session thường được lưu ở thời điểm filter flush hoặc response hoàn tất.
-- Repository có thể dùng transaction/connection riêng tùy cấu hình.
-- Các thao tác cleanup, expiration hoặc event có thể chạy ngoài transaction của test.
+- Redis does not participate in the test's JDBC transaction.
+- Real HTTP requests may execute on a different thread/transaction than the test method.
+- Sessions are often saved when the filter flushes or the response completes.
+- Repositories may use separate transactions/connections depending on configuration.
+- Cleanup, expiration, or event operations may run outside the test's transaction.
 
-Với JDBC, một số thao tác repository có thể tham gia transaction hiện hành trong một cấu hình cụ thể, nhưng chỉ dựa vào `@Transactional` là chưa đủ để chứng minh điều đó. Kiểm thử bằng repository thật và đọc lại dữ liệu sau rollback để xác nhận semantics. Với Redis, cần cleanup tường minh hoặc hạ tầng riêng.
+With JDBC, some repository operations may join an active transaction in specific configurations, but relying on `@Transactional` alone is not enough to prove that. Test with the real repository and read back data after rollback to confirm semantics. With Redis, explicit cleanup or isolated infrastructure is required.
 
-Hãy dùng transaction rollback cho dữ liệu nghiệp vụ nếu phù hợp, đồng thời có chiến lược riêng cho session store. Không dùng một annotation để thay thế việc kiểm soát vòng đời của external state.
+Use transaction rollback for business data where appropriate, while maintaining a separate strategy for the session store. Never rely on a single annotation to manage the lifecycle of external state.
 
-## 8. Dùng principal và test ID duy nhất
+## 8. Using unique principals and test IDs
 
-Ngay cả khi toàn bộ suite dùng một namespace, mỗi test nên tạo định danh không trùng:
+Even when the whole suite shares one namespace, each test should generate non-colliding identifiers:
 
 ```java
 String testRunId = UUID.randomUUID().toString();
@@ -154,21 +154,21 @@ String principal = "test-user-" + testRunId;
 String cartId = "test-cart-" + testRunId;
 ```
 
-Không dùng principal cố định như `alice` cho mọi test nếu repository index theo principal và test chạy song song. Một test có thể xóa mọi session của `alice` trong khi test khác đang kiểm tra số phiên.
+Do not use a fixed principal like `alice` for every test if the repository indexes by principal and tests run in parallel. One test could delete all sessions for `alice` while another test is asserting session counts.
 
-Đối với CI, có thể thêm build ID, fork ID hoặc worker ID vào prefix:
+For CI, you can include build ID, fork ID, or worker ID in the prefix:
 
 ```text
 test:<build-id>:<fork-id>:<test-class>:<test-id>
 ```
 
-Tránh đưa email hoặc dữ liệu cá nhân thật vào test principal. Dùng dữ liệu giả và ID không chứa thông tin nhận dạng thật.
+Avoid putting real emails or personal data in test principals. Use synthetic data and IDs containing no real identifying information.
 
-## 9. Theo dõi session ID được tạo bởi test
+## 9. Tracking session IDs created by tests
 
-Để cleanup chính xác, ghi nhận session ID do test tạo. Với HTTP test, ID thường được trả qua `Set-Cookie`; test client cần giữ cookie trong phạm vi test đó.
+To clean up accurately, record the session IDs created by the test. In HTTP tests, the ID is usually returned via `Set-Cookie`; the test client must hold the cookie within that test's scope.
 
-Ví dụ với `MockMvc`:
+Example with `MockMvc`:
 
 ```java
 MvcResult result = mockMvc.perform(post("/login")
@@ -183,13 +183,13 @@ assertThat(sessionCookie).isNotNull();
 String sessionId = sessionCookie.getValue();
 ```
 
-Cookie name phải khớp `DefaultCookieSerializer` đang cấu hình; có ứng dụng dùng `JSESSIONID` hoặc tên riêng. Nếu test chỉ gọi controller mà không đi qua filter chain, nó có thể không kiểm tra được session persistence/cookie behavior thực tế.
+The cookie name must match the configured `DefaultCookieSerializer`; some applications use `JSESSIONID` or a custom name. If a test invokes only the controller without going through the filter chain, it may fail to exercise real session persistence/cookie behavior.
 
-Không lưu session ID vào log test lâu dài hoặc báo cáo CI nếu không cần. Dùng ID trong bộ nhớ để cleanup, sau đó bỏ tham chiếu khi test kết thúc.
+Do not store session IDs in long-lived test logs or CI reports unnecessarily. Keep the ID in memory for cleanup, then drop references when the test ends.
 
-## 10. Cleanup session bằng repository API
+## 10. Cleaning up sessions with the repository API
 
-Nếu biết session ID, xóa đúng phiên bằng repository:
+When you know the session ID, delete that exact session via the repository:
 
 ```java
 @Autowired
@@ -202,9 +202,9 @@ void deleteSession(String sessionId) {
 }
 ```
 
-Đoạn mã minh họa injection; kiểu generic cụ thể có thể cần điều chỉnh theo repository bean của ứng dụng. Gọi cleanup trong `@AfterEach` hoặc fixture teardown, kể cả khi assertion thất bại. Dùng `try/finally` hoặc JUnit extension để bảo đảm cleanup luôn được thực hiện.
+The snippet illustrates injection; exact generic types may need adjustment to match the application's repository bean. Invoke cleanup in `@AfterEach` or fixture teardown, even when an assertion fails. Use `try/finally` or a JUnit extension to guarantee cleanup always runs.
 
-Nếu repository hỗ trợ `FindByIndexNameSessionRepository`, có thể tìm session theo principal test duy nhất rồi xóa tất cả ID của principal đó:
+If the repository supports `FindByIndexNameSessionRepository`, you can look up sessions by the unique test principal and delete all IDs for that principal:
 
 ```java
 @Autowired
@@ -217,74 +217,74 @@ void deleteSessionsForTestPrincipal(String principal) {
 }
 ```
 
-Chỉ dùng principal được tạo bởi test hiện tại. Không gọi xóa theo principal chung có thể được test khác dùng.
+Use only the principal created by the current test. Never run a delete by a shared principal that another test might be using.
 
-Nếu test dùng repository không hỗ trợ principal index, hãy lưu session ID trong fixture ngay khi tạo và xóa từng ID. Đừng quét toàn bộ session store chỉ để dọn một test.
+If the test uses a repository that does not support principal indexing, record the session ID in the fixture as soon as it is created and delete each ID individually. Never scan the entire session store just to clean up one test.
 
-## 11. Không dùng FLUSHDB hoặc FLUSHALL trên kho dùng chung
+## 11. Never run FLUSHDB or FLUSHALL on a shared store
 
-`FLUSHDB` xóa toàn bộ key trong Redis logical database hiện tại; `FLUSHALL` xóa key trên mọi logical database. Hai lệnh này có thể xóa dữ liệu của test khác hoặc ứng dụng khác nếu Redis đang được chia sẻ.
+`FLUSHDB` deletes every key in the current Redis logical database; `FLUSHALL` deletes keys across all logical databases. Both commands can wipe data belonging to other tests or other applications if Redis is shared.
 
-Chỉ cân nhắc lệnh xóa toàn database khi Redis container được tạo riêng cho đúng test suite, không có consumer khác và lifecycle container bảo đảm bị hủy sau test. Ngay cả khi đó, xóa container hoặc tạo container mới thường rõ ràng hơn.
+Consider whole-database wipe commands only when a Redis container is created exclusively for that single test suite, has no other consumers, and the container lifecycle guarantees destruction after tests. Even then, destroying or recreating the container is usually cleaner.
 
-Với Redis dùng chung, cleanup phải giới hạn theo namespace hoặc session ID. Nếu cần xóa theo prefix, dùng `SCAN` theo batch và xác minh pattern chỉ thuộc test hiện tại; tránh `KEYS *` trên môi trường có tải. Repository API vẫn là lựa chọn ưu tiên vì hiểu cấu trúc session và metadata phụ trợ.
+With a shared Redis, cleanup must be scoped to the namespace or session IDs. If prefix deletion is ever needed, use batched `SCAN` and verify the pattern belongs exclusively to the current test; avoid `KEYS *` in loaded environments. The repository API remains the preferred option because it understands session structures and secondary metadata.
 
-Với JDBC, không chạy `DELETE FROM SPRING_SESSION` trên database dùng chung. Nó có thể xóa session của test khác hoặc người dùng thật. Nếu cần truncate bảng, chỉ thực hiện trong database/schema test riêng mà không có consumer khác.
+With JDBC, never execute `DELETE FROM SPRING_SESSION` on a shared database. It can delete sessions of other tests or real users. If you need to truncate tables, do so only in a dedicated test database/schema with no other consumers.
 
-## 12. Cách ly cookie jar và client giữa test
+## 12. Isolating cookie jars and clients between tests
 
-Cookie session ID là trạng thái của client. Dùng một HTTP client hoặc cookie jar static cho toàn bộ test có thể làm test sau gửi session của test trước.
+A session ID cookie is client-side state. Sharing a static HTTP client or cookie jar across tests can cause a later test to send the previous test's session.
 
-Nguyên tắc:
+Principles:
 
-- Tạo client/cookie jar mới cho mỗi test method hoặc mỗi test user.
-- Không giữ cookie session trong static field hoặc singleton test fixture.
-- Khi test logout, giữ một bản sao cookie cũ để xác minh server từ chối ID đã thu hồi; không vô tình dùng cookie jar đã tự xóa cookie làm mất ý nghĩa kiểm tra.
-- Với `MockMvc`, truyền cookie rõ ràng cho request cần kiểm tra và không chia sẻ `MockHttpSession` giữa test.
-- Với HTTP client thật, tắt hoặc reset cookie store giữa các test.
-- Xác nhận response `Set-Cookie` xóa đúng name, domain và path.
+- Create a new client/cookie jar per test method or per test user.
+- Never hold session cookies in static fields or singleton test fixtures.
+- When testing logout, keep a copy of the old cookie to verify the server rejects the revoked ID; do not accidentally rely on a cookie jar that automatically discards the cookie, which defeats the check.
+- With `MockMvc`, pass cookies explicitly to the requests under test and do not share `MockHttpSession` across tests.
+- With real HTTP clients, disable or reset cookie stores between tests.
+- Confirm the `Set-Cookie` deletion response matches the exact name, domain, and path.
 
-Một cookie jar riêng không xóa session ở repository. Ngược lại, xóa session ở repository không tự xóa cookie trong một client khác. Cần xử lý cả hai lớp.
+An isolated cookie jar does not delete the session in the repository. Conversely, deleting the session in the repository does not automatically clear cookies in another client. Both layers must be handled.
 
-## 13. Context caching và @DirtiesContext
+## 13. Context caching and @DirtiesContext
 
-Spring TestContext cache `ApplicationContext` để tăng tốc suite. Nhiều test class có cấu hình giống nhau có thể dùng cùng context, cùng bean, cùng filter và cùng repository. Điều này không nhất thiết là vấn đề nếu test data được cách ly.
+Spring TestContext caches `ApplicationContext` instances to speed up suites. Multiple test classes with identical configuration can share the same context, beans, filters, and repository. This is not necessarily a problem as long as test data is isolated.
 
-`@DirtiesContext` đánh dấu context cần đóng và tạo lại cho test tiếp theo. Nó hữu ích khi test thay đổi singleton bean hoặc cấu hình context theo cách không thể hoàn nguyên. Tuy nhiên, đóng context không tự xóa dữ liệu đã ghi vào Redis hoặc JDBC. External session data có thể tồn tại sau khi bean bị hủy.
+`@DirtiesContext` marks the context to be closed and recreated for the next test. It is useful when a test mutates a singleton bean or context configuration irreversibly. However, closing the context does not automatically delete data already written to Redis or JDBC. External session data can outlive destroyed beans.
 
-Đừng dùng `@DirtiesContext` làm cơ chế cleanup session mặc định. Dùng nó cho state của ApplicationContext; dùng repository API, namespace/schema riêng hoặc container lifecycle cho external state.
+Do not use `@DirtiesContext` as a default session cleanup mechanism. Use it for `ApplicationContext` state; use the repository API, isolated namespaces/schemas, or container lifecycles for external state.
 
-## 14. Chạy test song song an toàn
+## 14. Running tests in parallel safely
 
-Test chạy song song cần tránh cả xung đột dữ liệu và xung đột cleanup:
+Parallel test execution must avoid both data collisions and cleanup collisions:
 
-1. Namespace riêng theo suite/fork hoặc kho test riêng.
-2. Principal và session ID duy nhất theo test.
-3. Cookie jar độc lập.
-4. Cleanup chỉ xóa ID/principal thuộc test hiện tại.
-5. Không dùng chung tài khoản test cố định cho các test kiểm tra session count hoặc logout-all.
-6. Không đổi namespace động trong context đã cache.
-7. Dùng lock/serial execution cho test thật sự kiểm tra singleton/global configuration.
-8. Đặt timeout cho cleanup và chờ repository operation hoàn tất trước khi kết thúc test.
+1. Dedicated namespace per suite/fork or dedicated test store.
+2. Unique principal and session ID per test.
+3. Independent cookie jars.
+4. Cleanup deleting only IDs/principals owned by the current test.
+5. No shared hardcoded test accounts for tests verifying session counts or logout-all.
+6. No dynamic namespace changes inside an already-cached context.
+7. Use locks/serial execution for tests genuinely mutating singleton/global configuration.
+8. Set timeouts on cleanup and wait for repository operations to finish before exiting the test.
 
-Nếu một test kiểm tra giới hạn “mỗi người dùng chỉ có một session”, hai test chạy song song với cùng principal sẽ làm kết quả không xác định. Dùng principal riêng hoặc đánh dấu test đó chạy tuần tự trong một môi trường riêng.
+If a test verifies a limit such as "one session per user", two tests running in parallel with the same principal will produce non-deterministic results. Use separate principals or mark those tests to run sequentially in an isolated environment.
 
-## 15. Test isolation cho Redis và JDBC
+## 15. Test isolation for Redis and JDBC
 
-| Đặc điểm | Redis | JDBC |
+| Characteristic | Redis | JDBC |
 |---|---|---|
-| Cách tách nhóm test | `redisNamespace` riêng | Database/schema/table riêng |
-| Định danh từng test | Principal và session ID duy nhất | Principal và session ID duy nhất |
-| Cleanup | Repository `deleteById`; xóa key theo prefix chỉ trong môi trường test riêng | Repository `deleteById`; cleanup bảng phụ trong schema riêng |
-| Transaction rollback | Không rollback bằng transaction JDBC | Chỉ hiệu quả nếu thao tác session thật sự tham gia transaction test |
-| Rủi ro đặc thù | `FLUSHDB`, keyspace và TTL còn tồn tại sau test | Bảng attributes, FK, cleanup job và table name không khớp |
-| Kiểm thử tích hợp | Redis container riêng | Database container/schema riêng gần production |
+| Separating test groups | Dedicated `redisNamespace` | Dedicated database/schema/table |
+| Identifying each test | Unique principal and session ID | Unique principal and session ID |
+| Cleanup | Repository `deleteById`; prefix key deletion only in dedicated test environments | Repository `deleteById`; clean up secondary tables in dedicated schema |
+| Transaction rollback | Not rolled back by JDBC transactions | Effective only if session operations actually join the test transaction |
+| Specific risks | `FLUSHDB`, keyspace and TTL persisting after tests | Attributes table, FKs, cleanup jobs, and table name mismatches |
+| Integration testing | Dedicated Redis container | Dedicated database container/schema close to production |
 
-Với Redis, xác minh TTL và expiration marker nếu implementation indexed sử dụng chúng. Với JDBC, xác minh cả metadata và attributes được xóa; nếu chỉ xóa bảng chính mà bỏ sót bảng attributes, dữ liệu thử nghiệm có thể còn lại hoặc constraint gây lỗi.
+With Redis, verify TTLs and expiration markers if the indexed implementation uses them. With JDBC, verify both metadata and attributes are deleted; if you delete only the primary table while missing the attributes table, test data can remain or constraints can fail.
 
-## 16. Ví dụ fixture JUnit cho principal và session cleanup
+## 16. Example JUnit fixture for principal and session cleanup
 
-Một fixture có thể tạo principal duy nhất và cleanup mọi session của nó sau test:
+A fixture can generate a unique principal and clean up all of its sessions after the test:
 
 ```java
 @SpringBootTest
@@ -309,130 +309,130 @@ class SessionIsolationTests {
 }
 ```
 
-Ví dụ giả định repository đang dùng hỗ trợ principal index và test authentication flow thực sự ghi principal vào session. Nếu test tạo session không có SecurityContext/index, hãy track ID trực tiếp thay vì trông chờ `findByPrincipalName` tìm thấy nó.
+The example assumes the repository in use supports principal indexing and the test authentication flow actually records the principal in the session. If a test creates a session without a `SecurityContext`/index, track the ID directly instead of expecting `findByPrincipalName` to find it.
 
-Trong test có thể phát sinh exception khi cleanup, hãy bảo đảm lỗi teardown không che mất lỗi assertion ban đầu. Có thể thu thập cleanup failure và gắn như suppressed exception hoặc dùng extension quản lý resource.
+In tests where cleanup might throw an exception, ensure teardown errors do not mask the original assertion failure. You can collect cleanup failures and attach them as suppressed exceptions or use a resource-managing extension.
 
-## 17. Kiểm thử namespace isolation giữa hai ứng dụng
+## 17. Testing namespace isolation between two applications
 
-Một test có thể chứng minh hai namespace không nhìn thấy session của nhau dù cùng dùng một Redis container:
+A test can prove that two namespaces do not see each other's sessions even when sharing a single Redis container:
 
-1. Khởi chạy context A với namespace `test:app-a`.
-2. Khởi chạy context B với namespace `test:app-b`.
-3. Đăng nhập/tạo session qua A và lấy cookie A.
-4. Gửi cookie A tới B.
-5. Xác nhận B không khôi phục session A và xử lý request như anonymous hoặc tạo session B mới theo endpoint.
-6. Tạo session qua B và xác nhận A không nhìn thấy session đó.
-7. Dọn session của từng namespace bằng repository tương ứng.
+1. Start context A with namespace `test:app-a`.
+2. Start context B with namespace `test:app-b`.
+3. Log in/create a session through A and capture cookie A.
+4. Send cookie A to B.
+5. Confirm B does not restore session A and treats the request as anonymous or creates a new session B per endpoint behavior.
+6. Create a session through B and confirm A does not see that session.
+7. Clean up sessions in each namespace using its respective repository.
 
-Khi test hai context, cần bảo đảm chúng thực sự dùng namespace khác nhau. Nếu Spring context cache làm tái sử dụng bean cấu hình A cho B, test có thể vô tình kiểm tra cùng namespace. Hãy kiểm tra property/bean cấu hình trong từng context và tránh thay đổi property sau khi context đã được tạo.
+When testing two contexts, ensure they genuinely use different namespaces. If Spring context caching reuses A's configuration beans for B, the test could accidentally test the same namespace. Inspect properties/configuration beans in each context and avoid mutating properties after a context has been created.
 
-Namespace isolation không có nghĩa Redis ACL đã cô lập hai ứng dụng. Test trên chỉ chứng minh repository prefix không trùng; quyền Redis vẫn cần được kiểm soát riêng.
+Namespace isolation does not mean Redis ACLs isolate the two applications. The test above only proves repository prefixes do not collide; Redis permissions must still be controlled separately.
 
-## 18. Kiểm thử dữ liệu không rò rỉ giữa hai test method
+## 18. Testing that data does not leak between two test methods
 
-Một kiểm thử regression hữu ích:
+A useful regression check:
 
-1. Test A tạo session với principal và attribute có marker duy nhất, ví dụ `ownerTestId`.
-2. A kết thúc và cleanup session.
-3. Test B dùng client mới, không gửi cookie A.
-4. B kiểm tra không thể tìm session A theo principal hoặc session ID.
-5. B tạo session riêng và xác nhận chỉ dữ liệu B xuất hiện.
+1. Test A creates a session with a unique principal and a marker attribute such as `ownerTestId`.
+2. A finishes and cleans up the session.
+3. Test B uses a new client without sending A's cookie.
+4. B verifies it cannot find A's session by principal or session ID.
+5. B creates its own session and verifies only B's data appears.
 
-Không dùng một giá trị marker chung như `test-data`; dùng UUID để phát hiện rò rỉ chính xác. Khi cleanup bị bỏ sót, test B có thể phát hiện session còn lại. Tuy nhiên, test B vẫn cần được cách ly để không tự xóa dữ liệu của test chạy song song.
+Do not use a generic marker value like `test-data`; use UUIDs to detect leaks accurately. When cleanup is missed, test B can detect the leftover session. Still, test B must stay isolated so it does not delete data belonging to a parallel test.
 
-## 19. Test context và security state
+## 19. Test context and security state
 
-Session có thể giữ `SecurityContext`. Nếu test dùng cùng cookie hoặc `MockHttpSession`, request sau có thể được xác thực bằng principal từ test trước. Điều này khiến test authorization có kết quả sai dù test method đã tạo user mới.
+A session can hold a `SecurityContext`. If tests share the same cookie or `MockHttpSession`, a later request can be authenticated as the principal from the previous test. This causes authorization tests to produce false results even when the test method created a new user.
 
-Các nguyên tắc:
+Principles:
 
-- Tạo user/principal riêng cho mỗi test khi kiểm tra session persistence.
-- Xóa session repository record sau test.
-- Không dùng lại `MockHttpSession` giữa các test method.
-- Dùng security test support để thiết lập authentication cho unit test, nhưng dùng login flow thật trong integration test cần xác minh lưu session.
-- Dọn `SecurityContextHolder` nếu test trực tiếp thiết lập ThreadLocal; Spring Security Test thường có listener quản lý context, nhưng không thay thế cleanup session đã lưu.
-- Kiểm tra logout bằng cookie ID cũ thay vì chỉ xóa authentication trong test thread.
+- Create a separate user/principal per test when testing session persistence.
+- Delete session repository records after the test.
+- Never reuse `MockHttpSession` across test methods.
+- Use security test support to set up authentication for unit tests, but use the real login flow in integration tests verifying session persistence.
+- Clear `SecurityContextHolder` if a test sets the `ThreadLocal` directly; Spring Security Test normally registers a listener to manage the context, but that does not replace cleaning up persisted sessions.
+- Test logout with the old cookie ID rather than only clearing authentication in the test thread.
 
-Với WebFlux, context bảo mật nằm trong Reactor Context của publisher hiện tại; điều đó khác với SecurityContext được lưu vào WebSession qua repository. Dọn Reactor Context của một test không xóa WebSession trong Redis.
+With WebFlux, the security context resides in the current publisher's Reactor Context; that is distinct from the `SecurityContext` persisted to `WebSession` via the repository. Clearing a test's Reactor Context does not delete the `WebSession` in Redis.
 
-## 20. Cleanup job và thời gian chạy test
+## 20. Cleanup jobs and test execution time
 
-Spring Session có thể có cleanup/expiration task. Test dùng timeout rất ngắn có thể bị ảnh hưởng bởi lịch chạy cleanup, Redis expiration notification hoặc scheduler. Không giả định key vật lý biến mất chính xác tại mili giây timeout.
+Spring Session may run cleanup/expiration tasks. Tests using very short timeouts can be affected by cleanup schedules, Redis expiration notifications, or schedulers. Do not assume physical keys vanish at the exact millisecond of the timeout.
 
-Để test ổn định:
+For reliable tests:
 
-- Assert session không còn hợp lệ theo repository/API trước khi assert key vật lý đã bị xóa.
-- Nếu cần kiểm tra cleanup, chờ điều kiện cuối bằng polling có timeout hữu hạn.
-- Không dùng `Thread.sleep` cố định như bằng chứng cleanup đã chạy.
-- Tắt hoặc điều chỉnh scheduled cleanup trong test chỉ khi test không kiểm tra chính cleanup behavior.
-- Khi kiểm tra expiration thật, giữ scheduler/notification tương tự production và chấp nhận độ trễ hợp lý.
-- Cleanup test data trực tiếp bằng repository API sau mỗi test; không chờ TTL hết để giữ suite nhanh và độc lập.
+- Assert the session is no longer valid via the repository/API before asserting the physical key was removed.
+- If you must verify cleanup, wait for the eventual condition using bounded polling with a timeout.
+- Do not use fixed `Thread.sleep` calls as proof that cleanup ran.
+- Disable or adjust scheduled cleanup in tests only when the test is not verifying cleanup behavior itself.
+- When testing real expiration, keep schedulers/notifications similar to production and allow reasonable latency.
+- Clean up test data directly via the repository API after each test; do not wait for TTL expiration so the suite stays fast and independent.
 
-## 21. Những cách cleanup nguy hiểm
+## 21. Dangerous cleanup practices
 
-| Cách làm | Rủi ro | Cách an toàn hơn |
+| Practice | Risk | Safer alternative |
 |---|---|---|
-| `FLUSHALL` trên Redis dùng chung | Xóa session của mọi database/ứng dụng | Redis container riêng hoặc xóa theo ID/namespace test |
-| `FLUSHDB` trên database dùng chung | Xóa dữ liệu test khác | Container riêng hoặc cleanup theo namespace |
-| `DELETE FROM SPRING_SESSION` trên DB chung | Xóa session của test/người dùng khác | Database/schema/table riêng hoặc delete theo session ID |
-| Xóa theo principal cố định | Xóa session của test song song | Principal UUID riêng cho mỗi test |
-| Chỉ dùng `@Transactional` | External Redis/session write có thể không rollback | Cleanup repository tường minh |
-| Chỉ dùng `@DirtiesContext` | Dữ liệu Redis/JDBC vẫn còn | Context lifecycle cộng cleanup external state |
-| Chỉ chờ TTL | Suite chậm và phụ thuộc scheduler | Delete theo repository sau test |
-| Dùng static cookie jar | Test sau mang session của test trước | Cookie jar riêng theo test |
+| `FLUSHALL` on shared Redis | Deletes sessions across every database/application | Dedicated Redis container or delete by test ID/namespace |
+| `FLUSHDB` on shared database | Deletes other tests' data | Dedicated container or namespace-scoped cleanup |
+| `DELETE FROM SPRING_SESSION` on shared DB | Deletes sessions of other tests/users | Dedicated database/schema/table or delete by session ID |
+| Deleting by fixed principal | Deletes sessions of parallel tests | Unique principal UUID per test |
+| Using only `@Transactional` | External Redis/session writes may not roll back | Explicit repository cleanup |
+| Using only `@DirtiesContext` | Redis/JDBC data remains behind | Context lifecycle plus external state cleanup |
+| Waiting only for TTL | Slow suite and scheduler-dependent | Repository delete after tests |
+| Using a static cookie jar | Later test sends previous test's session | Per-test cookie jar |
 
-## 22. Kiểm tra tính độc lập của suite
+## 22. Verifying suite independence
 
-Ngoài test từng method, cần kiểm tra suite ở các cách chạy khác nhau:
+Beyond testing individual methods, verify the suite under different execution modes:
 
-1. Chạy từng test class riêng lẻ.
-2. Chạy toàn bộ suite theo thứ tự mặc định.
-3. Chạy lại một test class nhiều lần.
-4. Chạy test song song nếu dự án bật parallel execution.
-5. Chạy nhiều fork/worker CI nếu cấu hình hỗ trợ.
-6. Chạy test sau một lần build thất bại trước đó, khi external container hoặc service có thể còn dữ liệu.
-7. Kiểm tra teardown khi test fail giữa chừng.
+1. Run each test class individually.
+2. Run the full suite in default order.
+3. Re-run a test class multiple times.
+4. Run tests in parallel if the project enables parallel execution.
+5. Run across multiple CI forks/workers if configuration supports it.
+6. Run tests after a previously failed build when external containers or services may still contain leftover data.
+7. Check teardown behavior when a test fails mid-execution.
 
-Một suite thực sự được cách ly phải cho cùng kết quả bất kể thứ tự chạy và không dựa vào dữ liệu do lần chạy trước để lại. Nếu test chỉ pass khi chạy riêng, hãy kiểm tra namespace, principal, cookie jar, context cache và cleanup trước khi tăng timeout hoặc thêm retry.
+A truly isolated suite yields the same results regardless of execution order and never depends on leftover data from prior runs. If a test only passes when run alone, check namespaces, principals, cookie jars, context caching, and cleanup before raising timeouts or adding retries.
 
-## 23. Checklist thiết kế test Spring Session
+## 23. Spring Session test design checklist
 
-| Câu hỏi | Kỳ vọng |
+| Question | Expected |
 |---|---|
-| Test có dùng Redis/JDBC riêng hoặc namespace/schema riêng không? | Có |
-| Mỗi test có principal và session ID riêng không? | Có |
-| Cookie jar có được tạo mới theo test không? | Có |
-| Session ID được track để cleanup không? | Có |
-| Cleanup chạy kể cả khi assertion thất bại không? | Có |
-| Cleanup chỉ xóa dữ liệu thuộc test hiện tại không? | Có |
-| Có tránh `FLUSHDB`/`FLUSHALL` trên kho dùng chung không? | Có |
-| Có hiểu giới hạn rollback của `@Transactional` không? | Có |
-| Có phân biệt context cache với external session data không? | Có |
-| Test song song có dùng dữ liệu riêng không? | Có |
-| Có kiểm tra session thực sự qua filter/cookie/repository không? | Có |
-| Có xác minh dữ liệu không còn sau cleanup không? | Có |
+| Does the test use dedicated Redis/JDBC or a dedicated namespace/schema? | Yes |
+| Does each test have its own principal and session ID? | Yes |
+| Is a fresh cookie jar created per test? | Yes |
+| Are session IDs tracked for cleanup? | Yes |
+| Does cleanup run even when an assertion fails? | Yes |
+| Does cleanup delete only data belonging to the current test? | Yes |
+| Are `FLUSHDB`/`FLUSHALL` avoided on shared stores? | Yes |
+| Are the rollback limits of `@Transactional` understood? | Yes |
+| Is context caching distinguished from external session data? | Yes |
+| Do parallel tests use isolated data? | Yes |
+| Are sessions verified genuinely through filters/cookies/repository? | Yes |
+| Is data verified absent after cleanup? | Yes |
 
-## 24. Quy trình triển khai trong dự án
+## 24. Project implementation workflow
 
-1. Chọn Redis/JDBC container hoặc dịch vụ test chuyên dụng; không trỏ test vào kho production.
-2. Đặt namespace Redis hoặc schema/table JDBC riêng cho suite/class.
-3. Dùng principal, session ID và dữ liệu nghiệp vụ giả duy nhất cho từng test.
-4. Tạo HTTP client/cookie jar mới theo test method.
-5. Track session ID hoặc principal index được tạo để cleanup.
-6. Dọn session bằng `SessionRepository`/`FindByIndexNameSessionRepository` trong teardown.
-7. Không dựa vào transaction rollback hoặc `@DirtiesContext` để xóa external session data.
-8. Không dùng lệnh xóa toàn kho trên Redis/database dùng chung.
-9. Kiểm thử expiration/cleanup bằng điều kiện quan sát được và timeout hữu hạn.
-10. Chạy suite theo thứ tự khác nhau, song song và trên nhiều CI worker để phát hiện rò rỉ.
+1. Choose a dedicated Redis/JDBC container or test service; never point tests at production stores.
+2. Assign a dedicated Redis namespace or JDBC schema/table per suite/class.
+3. Use a unique principal, session ID, and synthetic business data for every test.
+4. Create a fresh HTTP client/cookie jar per test method.
+5. Track created session IDs or principal indexes for cleanup.
+6. Clean up sessions using `SessionRepository`/`FindByIndexNameSessionRepository` during teardown.
+7. Do not rely on transaction rollback or `@DirtiesContext` to erase external session data.
+8. Never run whole-store wipe commands on shared Redis/databases.
+9. Test expiration/cleanup with observable conditions and bounded timeouts.
+10. Run the suite in varying orders, in parallel, and across multiple CI workers to uncover leaks.
 
-## 25. Tài liệu chính thức để đối chiếu
+## 25. Official reference documentation
 
-Property và annotation thay đổi theo phiên bản Spring Boot/Spring Session. Khi cấu hình test, hãy đối chiếu tài liệu của đúng dòng đang dùng:
+Properties and annotations vary by Spring Boot/Spring Session version. When configuring tests, consult the documentation for the exact release line in use:
 
 - [Spring Session — Redis configuration](https://docs.spring.io/spring-session/reference/configuration/redis.html)
 - [Spring Session — JDBC configuration](https://docs.spring.io/spring-session/reference/configuration/jdbc.html)
 - [Spring Boot — Application properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html)
 - [Spring TestContext Framework — Context caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html)
 
-Cách ly namespace và dữ liệu test giúp mỗi ca kiểm thử bắt đầu từ trạng thái có thể dự đoán và kết thúc mà không để lại session cho ca khác. Dùng Redis namespace hoặc JDBC schema riêng để phân vùng, principal/session ID và cookie jar riêng để tránh va chạm trong cùng vùng, rồi cleanup bằng repository API. Hãy xem transaction rollback, context caching và TTL là những cơ chế có phạm vi riêng; không cơ chế nào tự thay thế toàn bộ chiến lược cách ly external session state.
+Isolating namespaces and test data allows each test case to start from a predictable state and finish without leaving sessions behind for other cases. Use a dedicated Redis namespace or JDBC schema for partitioning, unique principals/session IDs and cookie jars to avoid collisions within the same partition, and then clean up via the repository API. Treat transaction rollback, context caching, and TTLs as mechanisms with their own distinct scopes; none of them alone replaces a complete strategy for isolating external session state.

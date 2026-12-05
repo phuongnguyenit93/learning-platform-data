@@ -1,29 +1,29 @@
-# File descriptor limit: giới hạn tài nguyên ẩn khi scale Spring Batch
+# File Descriptor Limit: The Hidden Resource Ceiling When Scaling Spring Batch
 
-Một Spring Batch job chạy ổn ở một thread, nhưng sau khi tăng lên 32 partition đồng thời thì bắt đầu báo lỗi `Too many open files`, không thể mở input CSV, không lấy được connection HTTP hoặc thậm chí không ghi được log. Nhiều người lập tức tăng heap hoặc tăng thread pool, nhưng nguyên nhân có thể là **file descriptor (FD)** — tài nguyên do hệ điều hành cấp cho **file, socket, pipe và các handle I/O** đang mở trong process.
+A Spring Batch job runs fine on a single thread, yet once scaled to 32 concurrent partitions it starts throwing `Too many open files`, failing to open CSV inputs, failing to acquire HTTP connections, or even failing to write logs. Many engineers immediately raise heap size or thread pools, yet the culprit can be **file descriptors (FDs)** — operating-system resources allocated for **files, sockets, pipes, and I/O handles** open inside the process.
 
-Bài học **File descriptor limit** thuộc chương **Resource pool**, module `SPRING_BATCH_SCALING_OPERATIONS`. Mục tiêu là hiểu vì sao multi-threaded steps, parallel steps, local/remote partitioning và worker phân tán có thể làm cạn FD; cách đo đúng giới hạn và mức sử dụng; cách chọn ngân sách kết nối/file khi mở rộng; và cách khôi phục an toàn khi lỗi I/O xuất hiện giữa job có retry/restart. Ví dụ tập trung **Linux + Java 17+ + Spring Batch 5.x**; lệnh vận hành dành cho Linux, không áp nguyên văn sang Windows/macOS.
+The **File Descriptor Limit** lesson belongs to the **Resource pool** chapter of the `SPRING_BATCH_SCALING_OPERATIONS` module. Its goals are to explain why multi-threaded steps, parallel steps, local/remote partitioning, and distributed workers can exhaust FDs; how to measure limits and utilization accurately; how to budget connections/files when scaling; and how to recover safely when I/O errors hit mid-job with retries and restarts. Examples focus on **Linux + Java 17+ + Spring Batch 5.x**; operational commands target Linux and should not be applied verbatim to Windows/macOS.
 
-## 1. File descriptor là gì?
+## 1. What Is a File Descriptor?
 
-Trên hệ điều hành kiểu Unix, một **file descriptor** là số nguyên trong process trỏ đến một tài nguyên đang mở. Ba số `0`, `1`, `2` thường đại diện cho stdin, stdout và stderr; các FD tiếp theo có thể là:
+On Unix-like operating systems, a **file descriptor** is a per-process integer pointing to an open resource. Numbers `0`, `1`, and `2` typically represent stdin, stdout, and stderr; subsequent FDs may be:
 
-- File dữ liệu đang được `FlatFileItemReader` đọc hoặc `FlatFileItemWriter` ghi.
-- Socket TCP tới database, HTTP API, RabbitMQ/JMS broker, Redis hoặc hệ thống phân tán.
-- File log, file tạm và file được thư viện nén/giải nén mở.
-- Pipe giữa process, eventfd, inotify, epoll và các descriptor nội bộ khác.
-- Unix domain socket dùng để trao đổi giữa các process trên cùng host.
+- Data files being read by `FlatFileItemReader` or written by `FlatFileItemWriter`.
+- TCP sockets to databases, HTTP APIs, RabbitMQ/JMS brokers, Redis, or distributed systems.
+- Log files, temporary files, and files opened by compression/decompression libraries.
+- Inter-process pipes, eventfd, inotify, epoll, and other internal descriptors.
+- Unix domain sockets used for communication between processes on the same host.
 
-**FD không phải Java object, thread hay byte của heap.** Một Java object giữ tham chiếu tới stream/socket có thể dẫn đến FD đang mở, nhưng không thể suy số FD từ số object. Nhiều Java thread chia sẻ **cùng bảng file descriptor của JVM process**. Đối với TCP connection thường có một socket FD ở phía client, nhưng không được tính mọi hệ thống I/O luôn theo đúng tỷ lệ một-một nếu client hỗ trợ multiplexing hoặc dùng descriptor nội bộ.
+**An FD is not a Java object, thread, or byte of heap.** A Java object holding a stream/socket reference can correspond to an open FD, but you cannot infer FD count from object count. Multiple Java threads share **the same file descriptor table of the JVM process**. A TCP connection typically uses one client-side socket FD, but you cannot assume a strict 1:1 ratio across every I/O system when clients support multiplexing or use internal descriptors.
 
 ```mermaid
 flowchart LR
-    subgraph JVM["Một JVM worker"]
+    subgraph JVM["One worker JVM"]
         T1["Thread / partition 1"] --> R["File reader"]
         T2["Thread / partition 2"] --> W["File writer"]
         T3["Thread / partition 3"] --> HTTP["HTTP client pool"]
         T4["Thread / partition 4"] --> JDBC["JDBC pool"]
-        R --> FD["Bảng FD của process"]
+        R --> FD["Process FD table"]
         W --> FD
         HTTP --> FD
         JDBC --> FD
@@ -32,73 +32,73 @@ flowchart LR
     FD --> K["Linux kernel"]
 ```
 
-Các thread không có ngân sách FD độc lập: nếu thread 1 đang mở quá nhiều file, thread 4 có thể không tạo được kết nối tới database dù code của thread 4 hoàn toàn đúng.
+Threads do not have independent FD budgets: if thread 1 opens too many files, thread 4 can fail to open a database connection even though thread 4's code is completely sound.
 
-## 2. RLIMIT_NOFILE: soft limit, hard limit và EMFILE
+## 2. RLIMIT_NOFILE: Soft Limit, Hard Limit, and EMFILE
 
-Trên Linux, `RLIMIT_NOFILE` là giới hạn tài nguyên **của mỗi process**:
+On Linux, `RLIMIT_NOFILE` is a **per-process** resource limit:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Soft limit** | Mức kernel thực thi khi process mở/nhân bản FD | `1024` |
-| **Hard limit** | Trần mà process không có quyền đặc biệt có thể nâng soft lên | `8192` |
-| `EMFILE` | Process không cấp được FD mới vì đã chạm giới hạn của chính mình | `Too many open files` |
-| `ENFILE` | Hệ thống cạn bảng file đang mở ở mức system-wide | `Too many open files in system` |
-| `/proc/sys/fs/nr_open` | Trần kernel cho việc thiết lập `RLIMIT_NOFILE` trên Linux | Giá trị tùy host |
-| `/proc/sys/fs/file-max` | Giới hạn system-wide về file handles | Giá trị tùy host |
+| **Soft limit** | Level enforced by the kernel when the process opens/duplicates FDs | `1024` |
+| **Hard limit** | Ceiling up to which an unprivileged process can raise its soft limit | `8192` |
+| `EMFILE` | Process cannot allocate a new FD because it hit its own limit | `Too many open files` |
+| `ENFILE` | System exhausted the system-wide open-file table | `Too many open files in system` |
+| `/proc/sys/fs/nr_open` | Kernel ceiling for setting `RLIMIT_NOFILE` on Linux | Host-dependent value |
+| `/proc/sys/fs/file-max` | System-wide limit on file handles | Host-dependent value |
 
-Diễn giải chính xác theo `getrlimit(2)`: `RLIMIT_NOFILE` là giá trị **lớn hơn một đơn vị so với số FD tối đa** được phép cấp. Nếu soft limit là `1024`, không thể cấp FD mới có số `1024` trở lên; trên thực tế đây là giới hạn gần đúng về số FD mở đồng thời, dù còn phụ thuộc các lỗ trống/FD đã đóng.
+According to `getrlimit(2)`, `RLIMIT_NOFILE` specifies a value **one greater than the maximum FD number** that can be allocated. If the soft limit is `1024`, no new FD numbered `1024` or higher can be opened; in practice this approximates the concurrent open FD cap, though gaps from closed FDs play a role.
 
-**Không nhầm với `RLIMIT_NPROC`, `ulimit -u` hoặc memory limit.** Tăng `-Xmx` không giải quyết `EMFILE`. Tăng FD limit có thể giúp khi sizing thấp, nhưng nếu **leak** không được sửa thì process sẽ tiếp tục tiêu thụ cho tới ngưỡng mới.
+**Do not confuse this with `RLIMIT_NPROC`, `ulimit -u`, or memory limits.** Increasing `-Xmx` will not fix `EMFILE`. Raising the FD limit helps when sizing was too low, yet if a **leak** goes unfixed, the process will keep consuming descriptors up to the new threshold.
 
-### 2.1. Lệnh xem giới hạn của shell hiện tại
+### 2.1. Commands to View the Current Shell's Limits
 
 ```bash
-ulimit -Sn    # soft limit cho file descriptors
+ulimit -Sn    # soft limit for file descriptors
 ulimit -Hn    # hard limit
 ```
 
-Các lệnh này hiển thị giới hạn **của shell hiện tại**, không nhất thiết là giới hạn của Java service đang chạy. Container, `systemd` unit hoặc supervisor có thể khởi động JVM với cấu hình khác. Khi điều tra production, **đọc giới hạn của chính JVM process**.
+These commands show the **current shell's** limits, not necessarily the running Java service's limits. Containers, `systemd` units, or supervisors may launch the JVM with different settings. During production investigations, **read the limits of the actual JVM process**.
 
-### 2.2. Lệnh xem giới hạn thực của JVM
+### 2.2. Commands to View the JVM's Actual Limits
 
 ```bash
-PID=12345  # Thay bằng PID JVM cần kiểm tra trên host/container
+PID=12345  # Replace with the JVM PID to inspect on the host/container
 cat /proc/"$PID"/limits | grep "Max open files"
 prlimit --pid "$PID" --nofile
 ```
 
-`prlimit` là tiện ích Linux có thể không được cài trong image nhỏ; `/proc/<pid>/limits` thường dễ dùng hơn khi procfs có sẵn và có quyền đọc. Giới hạn trong container cần được quan sát **từ đúng namespace/process**.
+`prlimit` is a Linux utility that may be absent from minimal images; `/proc/<pid>/limits` is often easier to use when procfs is mounted and readable. Limits inside a container must be observed **from the right namespace/process**.
 
-## 3. “Open files” bao gồm cả socket và pipe
+## 3. "Open Files" Includes Sockets and Pipes
 
-Tên lỗi `Too many open files` dễ làm người ta chỉ nhìn CSV, nhưng với Spring Batch làm việc qua HTTP, JDBC và broker, phần lớn FD có thể là **socket**.
+The error message `Too many open files` tricks many into looking only at CSV files, yet for Spring Batch jobs talking over HTTP, JDBC, and brokers, most FDs may be **sockets**.
 
 ```text
 Spring Batch JVM
 ├──  64   JDBC connections -> database
 ├── 128   HTTP client sockets -> API
-├──   8   broker connections và sockets phụ
-├──  48   file readers/writers của partitions
-├──  20   log/file/temp
-├──  30   pipes/eventfd/epoll/khác (minh họa)
-└──   ?   thư viện/agent/monitoring đang dùng
+├──   8   broker connections and auxiliary sockets
+├──  48   partition file readers/writers
+├──  20   logs/files/temp
+├──  30   pipes/eventfd/epoll/other (illustrative)
+└──   ?   active libraries/agents/monitoring
 ```
 
-Các con số này chỉ để hiểu **nhóm tài nguyên**, không phải số đo thực. Pool JDBC/HTTP có thể giữ idle connections lâu, nên FD vẫn được dùng dù số request active thấp. Ngược lại, `maxPoolSize=128` không có nghĩa đã có 128 socket đang mở ở mọi thời điểm; cách tạo kết nối phụ thuộc implementation, minIdle và tải.
+These numbers are only to illustrate **resource categories**, not real measurements. JDBC/HTTP pools can hold idle connections for a long time, so FDs remain occupied even when active requests are low. Conversely, `maxPoolSize=128` does not mean 128 sockets are open at all times; connection creation depends on implementation, `minIdle`, and load.
 
-Đặc biệt, connection pool được nhân theo **số JVM**:
+In particular, connection pools multiply by **JVM count**:
 
 ```text
-4 worker JVM x HTTP max 80 connections/JVM
-= tối đa 320 HTTP connections danh nghĩa toàn cụm
+4 worker JVMs x HTTP max 80 connections/JVM
+= up to 320 nominal HTTP connections cluster-wide
 ```
 
-Đó không phải 320 FD **trong một process**, nhưng có thể thành áp lực tổng trên node/host và upstream. Vì vậy phải kiểm cả **per-process limit** lẫn ngân sách toàn node.
+That is not 320 FDs **inside one process**, yet it creates aggregate pressure on the host node and upstream. Therefore, check both **per-process limits** and node-wide budgets.
 
-## 4. Dấu hiệu FD exhaustion trong log
+## 4. Signs of FD Exhaustion in Logs
 
-Tùy loại I/O, cùng `EMFILE` có thể xuất hiện dưới các lớp exception khác nhau:
+Depending on the I/O type, the same `EMFILE` can surface as different exception classes:
 
 ```text
 java.io.FileNotFoundException: /data/invoices/part-17.csv
@@ -113,33 +113,33 @@ org.springframework.batch.item.ItemStreamException:
     Failed to initialize the reader
 ```
 
-Đây là **mẫu triệu chứng**, không phải stack trace khẳng định cho mọi version/JDK. Có thể thấy lỗi ở `ItemStream.open(...)`, writer tạo file output, JDBC/HTTP client mở socket, broker reconnect hoặc logger quay vòng. **Lỗi thường mang tính dây chuyền:** process chạm soft limit có thể **không ghi log được**, khiến operator thấy lỗi từ JDBC/HTTP thay vì nguyên nhân ban đầu. Nên thu metrics FD **trước** khi chạm trần.
+These are **symptom patterns**, not guaranteed stack traces across every JDK/version. Errors may appear in `ItemStream.open(...)`, writers creating output files, JDBC/HTTP clients opening sockets, broker reconnects, or log rotation. **Failures often cascade:** a process hitting its soft limit may **fail to write logs**, leaving operators seeing JDBC/HTTP errors instead of the original cause. Collect FD metrics **before** hitting the ceiling.
 
-## 5. Vì sao scale Spring Batch làm tăng FD?
+## 5. Why Does Scaling Spring Batch Increase FDs?
 
-| Kiểu xử lý | Nguồn FD tăng khi scale | Điều cần kiểm |
+| Processing Style | Sources of FD Growth When Scaling | What to Check |
 | --- | --- | --- |
-| Single-threaded step | Một reader/writer, JDBC và HTTP pool, logs | Leak tích lũy qua item/chunk |
-| Multi-threaded step | Nhiều HTTP/JDBC call cùng lúc, nhiều socket | Reader/writer thread safety; pool size |
-| Parallel steps | Nhiều step cùng mở input/output và HTTP pool | Các pool có dùng chung không? |
-| Local partitioning | `StepExecution` đồng thời, reader/writer theo partition | Mỗi partition mở bao nhiêu file? |
-| Remote partitioning | Mỗi worker JVM có FD budget riêng | Partition active/JVM và FD host cộng dồn |
-| Remote chunking | Worker xử lý nhiều chunk/message, broker sockets, HTTP/JDBC | Consumer concurrency và pool per worker |
-| File-per-item writer | Có thể tạo file/stream cho mỗi item nếu không đóng đúng | Bounded open handles và lifecycle |
+| Single-threaded step | One reader/writer, JDBC and HTTP pools, logs | Leaks accumulating across items/chunks |
+| Multi-threaded step | Concurrent HTTP/JDBC calls, more sockets | Reader/writer thread safety; pool sizes |
+| Parallel steps | Multiple steps opening inputs/outputs and HTTP pools simultaneously | Are pools shared? |
+| Local partitioning | Concurrent `StepExecution`s, per-partition readers/writers | How many files does each partition open? |
+| Remote partitioning | Each worker JVM has its own FD budget | Active partitions/JVM and cumulative host FDs |
+| Remote chunking | Workers handling multiple chunks/messages, broker sockets, HTTP/JDBC | Consumer concurrency and per-worker pools |
+| File-per-item writer | Can open a file/stream per item if not closed properly | Bounded open handles and lifecycle |
 
-Số partition logic **không tự động bằng số FD**. Nếu có 100 partition nhưng chỉ 8 chạy đồng thời trên một worker, mức FD đồng thời phụ thuộc khoảng 8 reader/writer được mở, cùng pools và overhead, không phải luôn 100 readers. Nếu manager tạo **100 process** riêng thì chi phí FD lại phân bố qua nhiều JVM/node.
+Logical partition count **does not automatically equal FD count**. If there are 100 partitions but only 8 run concurrently on one worker, concurrent FDs depend on roughly 8 open readers/writers plus pools and overhead, not always 100 readers. If the manager launches **100 separate processes**, FD usage spreads across multiple JVMs/nodes.
 
-### 5.1. File count không phải open-file count
+### 5.1. File Count Is Not Open-File Count
 
-Một job xử lý 1 triệu file **không cần mở đồng thời 1 triệu FD** nếu làm tuần tự/bounded. Câu hỏi đúng là **peak number of simultaneously open resources**, không phải số file trong dataset. `MultiResourceItemReader` thông thường chuyển qua các resource theo vòng đời reader; không mặc định mở tất cả input file cùng lúc.
+A job processing 1 million files **does not need 1 million FDs open simultaneously** if processed sequentially or in bounded batches. The right question is **peak number of simultaneously open resources**, not total files in the dataset. A typical `MultiResourceItemReader` advances across resources following the reader lifecycle; it does not open all input files at once by default.
 
-### 5.2. Resource pools có thể là giới hạn kép
+### 5.2. Resource Pools Can Create Double Limits
 
-Giả sử `TaskExecutor` có 32 thread, HikariCP max 32 và HTTP pool per-route max 16. Một item gọi database lẫn HTTP; 16 thread có thể đợi HTTP trong khi một số connection JDBC vẫn bị giữ do transaction. Khi hệ thống cạn FD, cả hai pool phát sinh lỗi. Phải đo **thời gian giữ transaction + connection**, không chỉ đếm max của từng pool.
+Suppose `TaskExecutor` has 32 threads, HikariCP max is 32, and the HTTP pool per-route max is 16. An item calls both the database and HTTP; 16 threads may wait on HTTP while several JDBC connections remain held inside open transactions. When the system exhausts FDs, both pools throw errors. Measure **transaction + connection hold duration**, not just each pool's max size.
 
-## 6. Tính ngân sách FD theo process
+## 6. Budgeting FDs Per Process
 
-Một ngân sách gần đúng cho **một worker JVM**:
+An approximate budget for **one worker JVM**:
 
 ```text
 FD_budget ≈ baseline_runtime
@@ -153,27 +153,27 @@ FD_budget ≈ baseline_runtime
           + safety_headroom
 ```
 
-Đây là **cách lập kế hoạch**, không phải công thức chuẩn của Linux; một số nhóm có thể chồng lấn nếu đo bằng profiler. Khi chuyển từ dự báo sang quan sát, hãy đếm FD thực ở `/proc/<pid>/fd` để tránh tính lặp.
+This is a **planning heuristic**, not an official Linux formula; some categories may overlap when measured with a profiler. When moving from planning to observation, count real FDs in `/proc/<pid>/fd` to avoid double counting.
 
-### 6.1. Ví dụ với soft limit 1024
+### 6.1. Example with a 1024 Soft Limit
 
-| Nhóm | Mức FD dự kiến (minh họa) |
+| Category | Estimated FDs (Illustrative) |
 | --- | ---: |
-| JVM/libraries/logs/agent/FD nền | 250 |
-| HTTP pool tới API | 300 |
+| JVM/libraries/logs/agent/baseline FDs | 250 |
+| HTTP pool to API | 300 |
 | JDBC pool | 64 |
-| Broker và sockets phụ | 12 |
-| 32 partition × 3 FD/partition | 96 |
-| Dự phòng (~20% của 1024) | 205 |
-| **Tổng** | **927** |
+| Broker and auxiliary sockets | 12 |
+| 32 partitions × 3 FDs/partition | 96 |
+| Reserve (~20% of 1024) | 205 |
+| **Total** | **927** |
 
-Giới hạn `1024` còn khoảng `97` FD trên mô hình này. Nhưng nếu một thư viện mở thêm 200 file tạm khi nén dữ liệu thì nó sẽ vượt trần. Một thiết kế production có thể cần **soft limit cao hơn và/hoặc concurrency thấp hơn**, tùy memory, file tables, upstream quota và quan sát.
+A limit of `1024` leaves roughly `97` FDs in this model. However, if a library opens 200 temporary files during data compression, it will breach the ceiling. A production setup may need a **higher soft limit and/or lower concurrency**, depending on memory, file tables, upstream quotas, and measurements.
 
-**Không xem 1024/8192/65535 là số “chuẩn cho mọi hệ thống”.** Chọn trên cơ sở load test, peak headroom và giới hạn host. Nếu peak đã chiếm 90–95% soft limit, nên cảnh báo sớm vì lỗi có thể đến rất nhanh trong giai đoạn retry/reconnect.
+**Do not treat 1024/8192/65535 as "universal standards."** Choose based on load tests, peak headroom, and host limits. If peak usage already hits 90–95% of the soft limit, alert early because failures can arrive abruptly during retries/reconnects.
 
-### 6.2. Quy đổi từ partition concurrency
+### 6.2. Converting from Partition Concurrency
 
-Nếu mỗi partition giữ `F` FD dành riêng trong lúc chạy và một JVM có `C` partition active:
+If each partition holds `F` dedicated FDs while running and a JVM has `C` active partitions:
 
 ```text
 partition_FD_peak ≈ C × F
@@ -183,28 +183,28 @@ available_for_partitions
 C_upper_bound ≈ floor(available_for_partitions / F)
 ```
 
-Nếu `F=3` và còn 300 FD thực sự khả dụng, trần riêng theo FD khoảng 100 partition; **CPU, DB, HTTP quota, memory hoặc broker thường có thể là giới hạn thấp hơn**. Không dùng số này làm concurrency thực tế khi chưa đo các nút thắt khác.
+If `F=3` and 300 FDs are genuinely available, the FD-only ceiling is about 100 partitions; **CPU, DB, HTTP quotas, memory, or brokers will often impose a lower ceiling**. Never use this number as actual concurrency without measuring the other bottlenecks.
 
-## 7. Quan sát số FD hiện tại qua /proc
+## 7. Observing Current FD Counts via /proc
 
-Trên Linux, `/proc/<pid>/fd` có các symlink tới descriptor của process:
+On Linux, `/proc/<pid>/fd` contains symlinks to the process's open descriptors:
 
 ```bash
 PID=12345
 
-# Số mục trong bảng FD của đúng JVM
+# Number of entries in the JVM's FD table
 find /proc/"$PID"/fd -mindepth 1 -maxdepth 1 -printf '.' 2>/dev/null | wc -c
 
-# Nhìn nhóm resource: socket, pipe, file, anon_inode
+# View resource groups: socket, pipe, file, anon_inode
 ls -l /proc/"$PID"/fd | head -40
 
-# Soft/hard limits của JVM (không phải của terminal)
+# Soft/hard limits of the JVM (not the terminal)
 grep "Max open files" /proc/"$PID"/limits
 ```
 
-**Điều kiện:** có procfs, quyền đọc `/proc/<pid>/fd` và PID chính xác. Trong container không có `find -printf` hoặc shell utilities thì dùng cách khác (JMX metric ở mục 11 hoặc kiểm tra từ host). Lệnh `ls` in ra symlink và có thể thất bại với một số descriptor vừa đóng; kết quả là **snapshot** trong process nhiều thread.
+**Prerequisites:** procfs mounted, permission to read `/proc/<pid>/fd`, and the exact PID. In minimal containers lacking `find -printf` or shell utilities, use alternative methods (JMX metrics in Section 11 or host-side inspection). `ls` prints symlinks and may fail on descriptors closing mid-scan; output is a **point-in-time snapshot** in a multi-threaded process.
 
-Đếm bằng `lsof -p "$PID"` cũng hữu ích:
+Counting with `lsof -p "$PID"` is also useful:
 
 ```bash
 PID=12345
@@ -212,79 +212,79 @@ lsof -nP -p "$PID" | head -50
 lsof -nP -a -p "$PID" -iTCP | head -50
 ```
 
-**Không coi số dòng `lsof` là số FD chính xác:** output còn các entry như working directory, memory-mapped files và metadata khác. Khi cần con số FD mở thật, ưu tiên đếm entries ở `/proc/<pid>/fd` hoặc `UnixOperatingSystemMXBean`.
+**Do not treat `lsof` line count as the exact FD count:** output includes entries such as current working directory, memory-mapped files, and other metadata. When you need the true open FD count, prefer counting entries in `/proc/<pid>/fd` or `UnixOperatingSystemMXBean`.
 
-### 7.1. Điều tra nhóm descriptor nào tăng
+### 7.1. Investigating Which Descriptor Group Is Growing
 
 ```bash
 PID=12345
 
-# Chụp trạng thái trong lúc nghi có leak
+# Capture state while suspecting a leak
 ls -l /proc/"$PID"/fd > /tmp/batch-fd-snapshot.txt
 
-# Xem các socket TCP liên quan đến process (cần ss)
+# View TCP sockets associated with the process (requires ss)
 ss -tanp | grep "pid=$PID," | head -50
 
-# Xem các file đang mở của process
+# View open files of the process
 lsof -nP -p "$PID" | grep -E 'REG|IPv4|IPv6|unix|FIFO' | head -80
 ```
 
-`/tmp/batch-fd-snapshot.txt` chỉ là đường dẫn ví dụ **trên host được phép ghi**. Đừng lưu vào filesystem production không được bảo vệ nếu danh sách FD làm lộ tên file nhạy cảm; output `lsof` cũng có thể chứa path dữ liệu người dùng. Nếu **chính JVM** đã chạm EMFILE, lệnh giám sát ở process **khác** vẫn cần FD và có thể thất bại khi toàn host cạn tài nguyên.
+`/tmp/batch-fd-snapshot.txt` is only an example path **on a writable host**. Avoid writing to unprotected production filesystems if FD listings expose sensitive file names; `lsof` output can also contain user data paths. If **the JVM itself** has hit `EMFILE`, monitoring commands in **another** process still need FDs and may fail if the entire host is exhausted.
 
-## 8. Đừng đọc nhầm số giới hạn ở shell, systemd và container
+## 8. Do Not Misread Limits Across Shell, systemd, and Containers
 
-`ulimit -n` phản ánh **shell đang chạy lệnh**. Một service chạy qua `systemd` nhận limit khi service process được tạo, không tự thay đổi khi operator mở terminal mới.
+`ulimit -n` reflects **the shell executing the command**. A service managed by `systemd` receives its limits when the service process is spawned, and they do not change when an operator opens a new terminal.
 
-| Nơi chạy batch | Cần kiểm tra | Lưu ý |
+| Where Batch Runs | What to Inspect | Notes |
 | --- | --- | --- |
-| Terminal tương tác | `ulimit -Sn` / `-Hn` | Chỉ áp dụng shell và process con |
-| `systemd` service | `systemctl show ... -p LimitNOFILE` + `/proc/PID/limits` | Đổi unit cần restart process để nhận giới hạn mới |
-| Docker container | `/proc/1/limits` hoặc PID JVM; tham số runtime `--ulimit` nếu được hỗ trợ | Host và image entrypoint có thể khác |
-| Kubernetes Pod | `/proc/<pid>/limits` trong container; cấu hình container runtime/node | Không giả định có trường `ulimits` chuẩn trong mọi PodSpec |
-| VM truyền thống | `/etc/security/limits.conf` khi PAM áp dụng, shell/service launcher | PAM config không nhất thiết áp dụng lên systemd system service |
+| Interactive terminal | `ulimit -Sn` / `-Hn` | Applies only to the shell and child processes |
+| `systemd` service | `systemctl show ... -p LimitNOFILE` + `/proc/PID/limits` | Unit changes require restarting the process to take effect |
+| Docker container | `/proc/1/limits` or JVM PID; runtime flag `--ulimit` if supported | Host and image entrypoint may differ |
+| Kubernetes Pod | `/proc/<pid>/limits` inside container; container runtime/node config | Do not assume a standard `ulimits` field exists in every PodSpec |
+| Traditional VM | `/etc/security/limits.conf` when PAM applies, shell/service launcher | PAM config does not necessarily apply to systemd system services |
 
-**Quan sát process thật là nguồn xác nhận cuối**. Trong container, PID 1 đôi khi là wrapper/init chứ không phải JVM. Hãy lấy **PID JVM**, vì limit được thừa kế từ launcher nhưng có thể thay đổi theo runtime.
+**Inspecting the actual process is the final source of truth.** Inside a container, PID 1 is sometimes a wrapper/init rather than the JVM. Find the **JVM PID**, as limits are inherited from the launcher but may be adjusted at runtime.
 
-## 9. Đặt LimitNOFILE với systemd đúng phạm vi
+## 9. Setting LimitNOFILE Properly in systemd
 
-Ví dụ cấu hình unit override khi có quyền vận hành:
+Example unit override configuration when holding operational privileges:
 
 ```ini
 [Service]
 LimitNOFILE=8192:16384
 ```
 
-Trong `systemd`, cách viết trên minh họa **soft:hard limit**, và service mới cần được khởi động lại theo quy trình deploy/stop an toàn để nhận limit. Đừng chỉnh unit trực tiếp rồi mặc định một JVM đang chạy sẽ lập tức đổi giới hạn.
+In `systemd`, this syntax illustrates **soft:hard limits**, and the service must be restarted through a safe stop/deploy procedure to pick up the new limit. Do not edit a unit directly and assume an already running JVM will immediately update its limit.
 
-**Cảnh báo tương thích:** tài liệu systemd lưu ý phần mềm cũ dùng `select(2)` với `FD_SETSIZE=1024` có thể không xử lý descriptor có số lớn hơn 1023. Java NIO, poll/epoll hiện đại thường không phải loại code này, nhưng hãy kiểm tra thư viện native/JNI/legacy trước khi tăng soft limit quá cao. Không chọn limit theo phong trào rồi bỏ qua kiểm thử.
+**Compatibility warning:** systemd documentation notes that older software using `select(2)` with `FD_SETSIZE=1024` may fail to handle descriptors numbered above 1023. Modern Java NIO and poll/epoll usually do not suffer from this, but audit native/JNI/legacy libraries before raising soft limits very high. Never pick a limit blindly and skip testing.
 
-Các thay đổi hệ thống có thể cần quyền quản trị. Trong bài lab, chỉ thao tác trên service và host được phép, ghi lại cấu hình trước/sau và dùng deployment runbook riêng; không thay đổi mặc định toàn máy chỉ để chữa một job.
+System-level changes may require administrative privileges. In lab environments, only modify authorized services and hosts, record before/after configs, and use dedicated deployment runbooks; never alter host-wide defaults just to patch one job.
 
-## 10. File descriptor limit trong Docker và Kubernetes
+## 10. File Descriptor Limits in Docker and Kubernetes
 
-Một container không tạo “pool FD dùng chung cho mọi Pod”: thông thường mỗi process có bảng FD và `RLIMIT_NOFILE` của riêng nó, nhưng tất cả process trên node còn chia sẻ tài nguyên kernel/system-wide.
+A container does not create a "shared FD pool for all Pods": each process normally has its own FD table and `RLIMIT_NOFILE`, while all processes on the node still share kernel/system-wide resources.
 
-Ví dụ Docker (môi trường thử):
+Docker example (test environment):
 
 ```bash
 docker run --rm --ulimit nofile=8192:8192 \
   my-batch-image:lab
 ```
 
-Lệnh chỉ là ví dụ của Docker CLI. Trong Kubernetes, các khả năng cấu hình ulimit phụ thuộc CRI/runtime và chính sách node/platform; **không có một thuộc tính `spec.containers[].ulimits` chuẩn phổ quát** để áp thẳng vào mọi manifest. Đặt giới hạn theo cơ chế vận hành được cluster hỗ trợ, rồi kiểm chứng `/proc/<jvm-pid>/limits` **từ chính container**.
+This command is only a Docker CLI example. In Kubernetes, ulimit configuration depends on the CRI/runtime and node/platform policies; **there is no universal standard `spec.containers[].ulimits` field** applicable across all manifests. Set limits through the mechanism supported by your cluster, then verify `/proc/<jvm-pid>/limits` **inside the container itself**.
 
-**Không đồng nhất per-process với per-node:** nếu 30 worker JVM cùng node, mỗi JVM có limit 8192, điều đó **không đảm bảo** node chịu được 245.760 FD đang mở; kernel, memory, sockets, cgroup và service quotas đều có thể giới hạn thấp hơn.
+**Do not equate per-process with per-node:** if 30 worker JVMs run on the same node, each with a limit of 8192, that **does not guarantee** the node can sustain 245,760 open FDs; the kernel, memory, sockets, cgroups, and service quotas can all impose lower bounds.
 
-Nếu scheduler tiếp tục khởi động thêm Pods mà upstream DB/API không tăng tương ứng, tăng FD limit chỉ khiến hệ thống mở được nhiều connection hơn và có thể **chuyển điểm nghẽn sang downstream**.
+If the scheduler keeps starting more Pods without matching upstream DB/API capacity, raising FD limits only lets the system open more connections and may **push the bottleneck downstream**.
 
-## 11. Lấy FD metrics bằng Java Management API
+## 11. Collecting FD Metrics with the Java Management API
 
-Trên nhiều JVM Unix-like, `com.sun.management.UnixOperatingSystemMXBean` có:
+On many Unix-like JVMs, `com.sun.management.UnixOperatingSystemMXBean` provides:
 
-- `getOpenFileDescriptorCount()`: số FD đang mở của JVM process.
-- `getMaxFileDescriptorCount()`: giá trị giới hạn FD mà MXBean công bố.
+- `getOpenFileDescriptorCount()`: currently open FDs of the JVM process.
+- `getMaxFileDescriptorCount()`: FD limit reported by the MXBean.
 
-Ví dụ Java 17:
+Java 17 example:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -305,9 +305,9 @@ public final class FdDiagnostics {
 }
 ```
 
-Đây là API mở rộng **của HotSpot/JDK có module `jdk.management`**; không phải mọi JVM hoặc hệ điều hành đều có implementation tương ứng. Dùng `instanceof` và fallback. Hai con số là mức quan sát ở **process**, không phải tính riêng từng job/step và không cho biết loại socket/file nào đang sử dụng.
+This is a **HotSpot/JDK extension API in the `jdk.management` module**; not every JVM or OS provides a matching implementation. Use `instanceof` with a fallback. Both numbers observe the **process** level—they do not break down per job/step or reveal which sockets/files are open.
 
-### 11.1. Micrometer gauges cho Spring Boot Actuator
+### 11.1. Micrometer Gauges for Spring Boot Actuator
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -341,36 +341,36 @@ public class FileDescriptorMetricsConfiguration {
 }
 ```
 
-Các tên meter là **tên tùy biến của ứng dụng**, không phải metric mặc định của Spring Batch. Spring Boot Actuator/JVM instrumentation có thể đã cung cấp metric tương đương tùy phiên bản; kiểm tránh **double registration** khi bổ sung tên riêng.
+These meter names are **custom application names**, not Spring Batch default metrics. Spring Boot Actuator/JVM instrumentation may already provide equivalent metrics depending on version; check to avoid **double registration** when adding custom names.
 
-Với Prometheus, tạo alert theo tỷ lệ **`open_fd / limit_fd`**, kết hợp thời gian duy trì và tốc độ tăng. Không tạo label `stepExecutionId`/`jobExecutionId` cho hàng triệu partition; lưu identity đó trong logs/traces thay vì metric cardinality cao.
+With Prometheus, alert on the ratio **`open_fd / limit_fd`**, combined with sustained duration and growth rate. Never attach `stepExecutionId`/`jobExecutionId` labels across millions of partitions; keep those identities in logs/traces instead of high-cardinality metric labels.
 
-## 12. FD leak là gì, và cách phân biệt với tải hợp lệ
+## 12. What Is an FD Leak, and How to Distinguish It from Valid Load
 
-Một **resource leak** xảy ra khi chương trình giữ descriptor không còn cần thiết, khiến mức FD không giảm sau khi công việc kết thúc. Nhưng một mức FD cao trong job đang tải lớn **chưa chắc là leak**: HTTP/JDBC pool giữ idle connections để tái sử dụng và reader mở file trong suốt một `StepExecution` là hành vi hợp lệ.
+A **resource leak** occurs when a program retains descriptors that are no longer needed, preventing FD counts from dropping after work finishes. However, a high FD count during a heavy job **is not necessarily a leak**: HTTP/JDBC pools retaining idle connections for reuse and readers keeping files open across a `StepExecution` are valid behavior.
 
-| Tín hiệu | Leak đáng nghi | Pool/tải hợp lệ |
+| Signal | Suspected Leak | Valid Pool / Load |
 | --- | --- | --- |
-| FD open sau mỗi 10.000 item | Tăng đều, không trở lại baseline | Đạt plateau ổn định |
-| Sau step `COMPLETED`, không còn traffic | FD vẫn tăng hoặc giữ stream cũ vô lý | FD giảm hoặc còn số idle pool đã cấu hình |
-| `lsof` thấy nhiều file riêng từng item | Có thể không đóng stream | Chỉ còn file của partition đang chạy |
-| HTTP pool leased=max mãi, active request ít | Response stream leak / call treo | Leased giảm sau response |
-| Khi restart process, FD về thấp rồi tăng dần theo thời gian | Nghi leak theo workload | Pool warmup rồi ổn định |
+| Open FDs every 10,000 items | Climbs steadily without returning to baseline | Reaches a stable plateau |
+| After step `COMPLETED`, zero traffic | FDs keep rising or retain stale streams unreasonably | FDs drop or stay at configured pool idle counts |
+| `lsof` shows many individual files per item | Likely unclosed streams | Only active partition files remain open |
+| HTTP pool `leased=max` forever, few active requests | Response stream leak / hung calls | `leased` drops after responses finish |
+| On process restart, FDs start low then climb over time | Suspected workload-driven leak | Pool warms up then stabilizes |
 
-**Kiểm tra bằng đường cong, không chỉ một snapshot.** Thu metric trước/chạy/sau job, dưới cùng concurrency, rồi phân nhóm open resources. Nếu số FD tỷ lệ với số item **đã xử lý**, thay vì số item đang xử lý đồng thời, đó là dấu hiệu leak quan trọng.
+**Inspect trends over time, not a single snapshot.** Collect metrics before/during/after the job under identical concurrency, then group open resources. If FD count scales with **items already processed** rather than concurrently processed items, that is a strong leak indicator.
 
-## 13. Java: đóng tài nguyên bằng try-with-resources
+## 13. Java: Closing Resources with try-with-resources
 
-Hai lỗi thường gặp:
+Two common patterns:
 
 ```java
-// KHÔNG NÊN: stream chưa đóng đúng vòng đời
+// DO NOT: stream not closed per proper lifecycle
 Stream<String> rows = Files.lines(path);
 long count = rows.filter(s -> !s.isBlank()).count();
-// Thiếu rows.close() khi xảy ra exception hoặc khi hoàn tất
+// Missing rows.close() on exception or completion
 ```
 
-Và phiên bản đúng:
+And the proper version:
 
 ```java
 import java.io.IOException;
@@ -394,13 +394,13 @@ public final class FileScan {
 }
 ```
 
-`Files.lines(...)` và `Files.walk(...)` trả về stream gắn với nguồn I/O; `try-with-resources` đảm bảo đóng ngay cả khi xử lý ném exception. Điều tương tự áp dụng cho `BufferedReader`, `InputStream`, `OutputStream`, `DirectoryStream`, `ZipFile` hoặc `Socket` do code **tự sở hữu**.
+`Files.lines(...)` and `Files.walk(...)` return streams backed by I/O resources; `try-with-resources` guarantees closing even if processing throws an exception. The same applies to `BufferedReader`, `InputStream`, `OutputStream`, `DirectoryStream`, `ZipFile`, or `Socket` instances **owned by your code**.
 
-**Không đóng bừa tài nguyên không thuộc sở hữu của mình:** nếu đang sử dụng `DataSource`/`HttpClient` singleton do Spring quản lý, đừng gọi `close()` trong mỗi item hoặc chunk. Phải phân biệt **resource của một operation** và **connection manager dùng chung trong process**.
+**Do not recklessly close resources you do not own:** if using a Spring-managed singleton `DataSource`/`HttpClient`, never call `close()` per item or chunk. Distinguish **per-operation resources** from **process-wide shared connection managers**.
 
-## 14. Spring Batch ItemStream quản lý mở/đóng tài nguyên
+## 14. Spring Batch ItemStream Manages Opening and Closing Resources
 
-Các reader/writer gắn file thường triển khai `ItemStream` với các lifecycle methods:
+File-backed readers/writers typically implement `ItemStream` with these lifecycle methods:
 
 ```java
 void open(ExecutionContext executionContext);
@@ -408,19 +408,19 @@ void update(ExecutionContext executionContext);
 void close();
 ```
 
-Trong chunk-oriented step, framework gọi `open` để chuẩn bị reader/writer, `update` để lưu state/checkpoint trước commit theo contract, và `close` khi kết thúc vòng đời stream. `close` được thiết kế để giải phóng file/socket/resource đang giữ.
+In a chunk-oriented step, the framework calls `open` to prepare the reader/writer, `update` to save state/checkpoints before commit per contract, and `close` when the stream lifecycle ends. `close` is designed to release held files, sockets, and resources.
 
-**Không dùng `close` như bằng chứng restart an toàn sau `kill -9` hoặc OOM:** khi process chết đột ngột, callback close có thể không chạy. Kernel thường thu hồi FD của process khi process kết thúc, nhưng **transaction/checkpoint/external side effect** vẫn cần cơ chế recovery riêng.
+**Do not treat `close` as proof of safe restart after `kill -9` or OOM:** when a process dies abruptly, `close` callbacks may never run. The kernel normally reclaims the process's FDs upon exit, yet **transactions/checkpoints/external side effects** still require dedicated recovery logic.
 
-### 14.1. Cảnh báo với delegate ItemStream
+### 14.1. Warning on Delegate ItemStreams
 
-Nếu custom `CompositeItemWriter` hoặc một reader/writer khác bao `ItemStream`, hãy bảo đảm delegate cần lifecycle được **Spring Batch đăng ký quản lý đúng**. Nếu delegate bị ẩn bên trong component không được đăng ký stream, `open/close` có thể không được gọi như mong đợi.
+If a custom `CompositeItemWriter` or another reader/writer wraps an `ItemStream`, ensure the lifecycle-managed delegates are **properly registered with Spring Batch**. If a delegate is hidden inside a component not registered as a stream, `open/close` may not be invoked as expected.
 
-Không tự triển khai một wrapper `ItemReader` rồi bỏ qua `ItemStream.close` của delegate có tài nguyên file. Đây vừa là vấn đề FD leak, vừa là lỗi checkpoint/restart.
+Never implement a wrapper `ItemReader` that skips calling `ItemStream.close` on a file-backed delegate. That causes both an FD leak and checkpoint/restart corruption.
 
-## 15. File reader riêng theo partition với @StepScope
+## 15. Per-Partition File Readers with @StepScope
 
-Trong local hoặc remote partitioning, mỗi `StepExecution` có thể cần đọc **một file khác nhau**. Dùng `@StepScope` để tránh một reader stateful bị chia sẻ giữa các partition.
+In local or remote partitioning, each `StepExecution` may need to read **a different file**. Use `@StepScope` to avoid sharing a stateful reader across partitions.
 
 ```java
 import org.springframework.batch.core.configuration.annotation.StepScope;
@@ -439,7 +439,7 @@ public class PartitionFileReaderConfiguration {
     FlatFileItemReader<String> partitionFileReader(
             @Value("#{stepExecutionContext['inputFile']}") String inputFile) {
         if (inputFile == null || inputFile.isBlank()) {
-            throw new IllegalArgumentException("Thiếu inputFile của partition");
+            throw new IllegalArgumentException("Missing partition inputFile");
         }
 
         return new FlatFileItemReaderBuilder<String>()
@@ -453,56 +453,56 @@ public class PartitionFileReaderConfiguration {
 }
 ```
 
-Ví dụ giả định manager/partitioner đã đặt khóa `inputFile` vào `ExecutionContext` và mỗi worker có quyền truy cập file. Không dùng path từ nguồn không tin cậy nếu chưa kiểm tra canonical path/allowed directory. Bean này được tạo theo **mỗi `StepExecution`**; framework quản lý lifecycle để mở/đóng reader vào đúng thời điểm.
+This example assumes the manager/partitioner placed the `inputFile` key in `ExecutionContext` and each worker has file access. Never accept paths from untrusted sources without canonical-path/allowed-directory validation. This bean is created **per `StepExecution`**; the framework manages the lifecycle to open/close the reader at the right times.
 
-**Số FD file reader đồng thời** thường tỷ lệ với số step executions đang thực thi có reader đang mở, **không** bằng tổng số partition trong toàn job. Nhưng nếu tăng partition active quá cao và mỗi partition còn mở output/temporary files, tổng vẫn có thể chạm giới hạn.
+**Concurrent file-reader FDs** typically scale with currently executing step executions that hold open readers, **not** the total partition count across the job. However, if active partitions are raised too high and each also opens output/temporary files, the total can still hit the limit.
 
-### 15.1. Vì sao @StepScope không giải quyết mọi vấn đề?
+### 15.1. Why @StepScope Does Not Solve Everything
 
-`@StepScope` bảo đảm phạm vi state theo step execution, **không tự cấp thêm FD** và không làm reader đó thread-safe nếu **nhiều thread cùng chạy trong một `StepExecution`**. Multi-threaded step cần kiểm tra reader/writer stateful riêng; tránh chia sẻ chung cursor/file position chưa được bảo vệ.
+`@StepScope` scopes state per step execution; it **does not grant extra FDs** and does not make that reader thread-safe if **multiple threads run inside a single `StepExecution`**. Multi-threaded steps must audit stateful readers/writers separately; avoid sharing unprotected cursors or file positions.
 
-## 16. File writer và quy tắc “không mở một file cho mỗi item rồi giữ mãi”
+## 16. File Writers and the Rule "Never Open One File Per Item and Keep It Open Forever"
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
-// KHÔNG NÊN: giữ output stream trong map toàn cục, không có giới hạn
+// DO NOT: retain output streams in an unbounded global map
 Map<Long, BufferedWriter> writersByCustomer = new ConcurrentHashMap<>();
-// Mỗi customer mới có thể làm mở thêm một file và không đóng
+// Every new customer may open another file and never close it
 ```
 
-Nếu có 200.000 khách hàng, map có thể giữ hàng nghìn `BufferedWriter` mở cùng lúc, dù job chỉ có vài thread. `ConcurrentHashMap` chỉ giúp một phần thread safety của map, **không giải quyết FD cap, atomic file writes hoặc close lifecycle**.
+With 200,000 customers, the map can hold thousands of `BufferedWriter` instances open simultaneously even if the job uses only a few threads. `ConcurrentHashMap` only provides partial thread safety for the map itself; **it does not solve FD caps, atomic file writes, or close lifecycles**.
 
-Các phương án:
+Better alternatives:
 
-- Ghi ra **một số lượng file giới hạn** theo partition/shard.
-- Dùng writer `ItemStream` có lifecycle và resource naming rõ ràng.
-- Nếu bắt buộc file-per-key, dùng **bounded cache** có eviction đóng stream an toàn và thiết kế format/append/restart.
-- Ghi staging DB rồi xuất file theo từng nhóm, mỗi lần mở một file.
-- Nếu nhiều process ghi cùng đường dẫn, dùng output paths duy nhất theo `jobInstance/partitionKey` hoặc cơ chế đồng bộ/atomic publish được thiết kế.
+- Write to a **bounded number of files** keyed by partition/shard.
+- Use `ItemStream` writers with explicit lifecycles and resource naming.
+- If file-per-key is mandatory, use a **bounded cache** whose eviction closes streams safely, paired with clean formatting/append/restart design.
+- Stage writes in a DB and export files in controlled batches, opening one file at a time.
+- If multiple processes target the same directory, use unique output paths per `jobInstance/partitionKey` or a designed synchronization/atomic publish mechanism.
 
-**Không mở/đóng file mỗi item như một giải pháp mặc định:** cách đó tránh giữ quá nhiều FD nhưng có thể làm throughput thấp, tăng lỗi append/truncate và phá format output. Thiết kế writer theo chunk/partition và thử nghiệm hiệu năng cùng tính đúng khi restart.
+**Do not open/close a file on every single item as a default workaround:** that avoids holding many FDs, yet can crush throughput, introduce append/truncate errors, and corrupt output formatting. Design writers per chunk/partition and benchmark both performance and restart correctness.
 
-## 17. JDBC connection pool cũng sử dụng FD
+## 17. JDBC Connection Pools Also Consume FDs
 
-HikariCP, Tomcat JDBC Pool hoặc các driver JDBC mở socket đến DB server. Một `maximumPoolSize=50` có thể chiếm khoảng 50 socket FD ở JVM nếu tất cả connection đã được mở và giữ. Nhưng số thực còn phụ thuộc driver, kết nối local/TLS và additional internal resources.
+HikariCP, Tomcat JDBC Pool, or JDBC drivers open sockets to the DB server. A `maximumPoolSize=50` can occupy around 50 socket FDs in the JVM once all connections are open and retained. Actual usage also depends on the driver, local/TLS connections, and additional internal resources.
 
 ```text
-12 JVM worker
+12 worker JVMs
 Hikari maxPoolSize per JVM = 40
-=> tối đa khoảng 480 JDBC connections theo cấu hình cluster
+=> up to roughly 480 JDBC connections per cluster config
 ```
 
-Điều này tạo **hai giới hạn đồng thời**:
+This creates **two simultaneous limits**:
 
-1. **Client per-process FD limit** và pool capacity.
-2. **Server max connections**, CPU/locks/I/O và giới hạn DB.
+1. **Client per-process FD limit** and pool capacity.
+2. **Server max connections**, CPU/locks/I/O, and DB limits.
 
-Tăng `LimitNOFILE` ở worker không làm database tự chịu được thêm 480 connections. Nếu DB pool wait cao hoặc connection acquisition timeout, phải đo cùng `open_fd`, `active/idle/pending JDBC` và DB server sessions để xác định bottleneck.
+Raising `LimitNOFILE` on workers does not make the database capable of handling 480 more connections. When DB pool waits or connection acquisition timeouts spike, measure `open_fd`, `active/idle/pending JDBC`, and DB server sessions together to isolate the bottleneck.
 
-## 18. HTTP connection pool và FD
+## 18. HTTP Connection Pools and FDs
 
-HTTP client có pool giữ idle sockets lâu để tái sử dụng. Với Apache HttpClient 5, các tham số `maxConnTotal` và `maxConnPerRoute` giới hạn kết nối. Tăng `maxConnTotal` chỉ có ý nghĩa nếu số routes, concurrency và quota upstream tương ứng.
+HTTP client pools keep idle sockets open for reuse. In Apache HttpClient 5, `maxConnTotal` and `maxConnPerRoute` cap connections. Raising `maxConnTotal` only helps if route counts, concurrency, and upstream quotas match.
 
 ```text
 16 processor threads/JVM
@@ -510,63 +510,63 @@ maxConnPerRoute=8
 maxConnTotal=32
 ```
 
-Nếu 16 thread cùng gọi một route HTTP/1.1 blocking, tối đa khoảng 8 connection cho route đó; các thread còn lại **đợi lease**. Tăng per-route lên 16 có thể giảm chờ pool nhưng tiêu thêm socket FD và gây quá tải API.
+If 16 threads call one HTTP/1.1 route in blocking mode, at most around 8 connections serve that route; remaining threads **wait for a lease**. Raising per-route to 16 may lower pool wait time, yet consumes more socket FDs and can overload the API.
 
-Khi `open_fd` tăng cùng `HTTP leased`, hãy xem có nhiều request concurrent hợp lệ hay một **response leak**. Nếu `leased=max` nhưng upstream chỉ thấy ít request active, nghi stream chưa đóng hoặc request treo.
+When `open_fd` climbs alongside `HTTP leased`, check whether there are valid concurrent requests or a **response leak**. If `leased=max` while upstream sees few active requests, suspect unclosed streams or hung requests.
 
-**Đóng đúng tầng sở hữu:** response body/stream mức thấp cần được consume/close; shared `CloseableHttpClient`/manager nên đóng **khi application shutdown**. Không tạo một HTTP client mới cho mỗi `ItemProcessor.process()`.
+**Close at the proper ownership layer:** low-level response bodies/streams must be consumed/closed; shared `CloseableHttpClient`/managers should close **at application shutdown**. Never instantiate a new HTTP client per `ItemProcessor.process()`.
 
-## 19. Broker sockets và remote workers
+## 19. Broker Sockets and Remote Workers
 
-RabbitMQ/JMS connections, channels, consumer sockets và nội bộ networking đều góp vào ngân sách FD. Số broker **channel** không nhất thiết tương ứng một socket FD (ví dụ nhiều AMQP channels có thể multiplex trên một connection), nên **không nhân thẳng số channels thành số FD**.
+RabbitMQ/JMS connections, channels, consumer sockets, and internal networking all draw from the FD budget. Broker **channel** count does not necessarily equal socket FD count (e.g., multiple AMQP channels can multiplex over one TCP connection), so **never multiply channel counts directly into FD counts**.
 
-Ở remote chunking:
+In remote chunking:
 
-- Manager có network connections để gửi `ChunkRequest` và nhận `ChunkResponse`.
-- Worker có connections/consumers để nhận message và trả reply.
-- Tăng worker instances làm tăng socket count **toàn cụm**.
-- Retry storm/reconnect liên tục có thể tạo spike FD khi hệ thống gặp lỗi.
+- The manager maintains network connections to send `ChunkRequest` and receive `ChunkResponse`.
+- Workers maintain connections/consumers to receive messages and send replies.
+- Scaling worker instances raises socket counts **cluster-wide**.
+- Continuous retry storms/reconnects can trigger FD spikes during incidents.
 
-Ở remote partitioning:
+In remote partitioning:
 
-- Manager gửi `StepExecutionRequest`; worker tự đọc nguồn.
-- Worker có thể giữ DB/HTTP/file connections trong thời gian `StepExecution` dài.
-- Broker request có thể unacked lâu nếu execution kéo dài; thời gian giữ broker socket phụ thuộc client/pool lifecycle.
+- The manager sends `StepExecutionRequest`; workers read data sources themselves.
+- Workers may hold DB/HTTP/file connections across long `StepExecution` lifetimes.
+- Broker requests may stay unacknowledged during long executions; broker socket retention depends on client/pool lifecycles.
 
-**FD exhaustion của một worker có thể gây broker redelivery** nếu process chết hoặc consumer mất connection. Vì vậy phải nối điều tra FD với `JobRepository`, business idempotency và queue status, không chỉ sửa limit rồi restart worker vô điều kiện.
+**FD exhaustion in a worker can cause broker redelivery** if the process crashes or the consumer drops its connection. Therefore, connect FD investigations with `JobRepository`, business idempotency, and queue status rather than blindly raising limits and restarting workers.
 
-## 20. Thread count, FD count và “quá nhiều file” không phải cùng đơn vị
+## 20. Thread Count, FD Count, and "Too Many Files" Are Not the Same Unit
 
-Một JVM có 200 threads **không nhất thiết có 200 socket FD**; 200 threads có thể cùng làm CPU hoặc đọc từ một nguồn. Ngược lại, một thread có thể mở hàng chục nghìn file descriptors nếu code giữ handle trong map/list.
+A JVM with 200 threads **does not necessarily hold 200 socket FDs**; 200 threads might be computing on CPU or reading from one source. Conversely, a single thread can open tens of thousands of file descriptors if code retains handles in a map or list.
 
 ```text
-threads = số luồng thực thi
-FDs     = số handle I/O do process đang giữ
-items   = số đơn vị dữ liệu logic
-files   = số file tồn tại trên filesystem
+threads = execution threads
+FDs     = I/O handles held by the process
+items   = logical data units
+files   = files existing on the filesystem
 ```
 
-**Tương quan chứ không đồng nhất.** Khi tăng `TaskExecutor` concurrency, số FD thường tăng vì nhiều request/reader/writer được mở đồng thời; nhưng cần đo số FD thực và phân nhóm theo file/socket.
+**Correlated, not identical.** Raising `TaskExecutor` concurrency often increases FDs because more requests/readers/writers open simultaneously; still, measure real FDs and categorize by file vs. socket.
 
-Đừng dùng `ulimit -u` (số process/threads theo phạm vi hệ điều hành) để giải thích một lỗi `EMFILE`; cũng không dùng `ulimit -n` để giải thích mọi lỗi `OutOfMemoryError: unable to create native thread`.
+Never use `ulimit -u` (OS-level process/thread count) to explain an `EMFILE` error, and never use `ulimit -n` to explain every `OutOfMemoryError: unable to create native thread`.
 
-## 21. File descriptor exhaustion vs ephemeral port exhaustion
+## 21. File Descriptor Exhaustion vs. Ephemeral Port Exhaustion
 
-Hai tình huống có triệu chứng mạng giống nhau nhưng khác nguyên nhân:
+Two conditions with similar network symptoms yet distinct causes:
 
-| Dấu hiệu | FD exhaustion | Ephemeral port/socket exhaustion |
+| Indicator | FD Exhaustion | Ephemeral Port / Socket Exhaustion |
 | --- | --- | --- |
-| Lỗi Linux có thể gặp | `EMFILE`, `ENFILE` | `EADDRNOTAVAIL`, `EADDRINUSE` tùy call |
-| Cơ chế | Vượt trần FD của process hoặc bảng file hệ thống | Thiếu cổng/source tuple khả dụng cho kết nối mới |
-| Quan sát | `/proc/PID/fd`, `RLIMIT_NOFILE`, `file-nr` | `ss`, TIME_WAIT, `ip_local_port_range` |
-| Cách xử lý | Đóng resource/leak, giới hạn concurrency, sizing FD | Connection reuse, giảm connection churn, network/NAT tuning hợp lệ |
-| Tăng `ulimit -n` có giúp chắc chắn? | Có thể nếu limit quá thấp | Không giải quyết trực tiếp |
+| Typical Linux errors | `EMFILE`, `ENFILE` | `EADDRNOTAVAIL`, `EADDRINUSE` depending on call |
+| Mechanism | Exceeding per-process FD cap or system file table | Running out of available source ports/tuples for new connections |
+| Observation | `/proc/PID/fd`, `RLIMIT_NOFILE`, `file-nr` | `ss`, `TIME_WAIT`, `ip_local_port_range` |
+| Remediation | Close resources/leaks, cap concurrency, size FDs | Connection reuse, curb connection churn, valid network/NAT tuning |
+| Will raising `ulimit -n` definitely help? | Possibly if the limit was too low | Does not solve it directly |
 
-Ví dụ nếu code tạo HTTP client mới cho mỗi item, nó vừa làm tăng FD chớp nhoáng vừa tạo nhiều socket `TIME_WAIT` sau khi đóng. Tăng FD limit có thể làm tình trạng cạn ephemeral ports xuất hiện rõ hơn; **tái sử dụng connection và giảm churn** thường là giải pháp nền tảng.
+For instance, creating a new HTTP client per item both spikes FDs transiently and leaves many `TIME_WAIT` sockets after closing. Raising FD limits can expose ephemeral port exhaustion more starkly; **reusing connections and curbing churn** is usually the foundational fix.
 
-## 22. Theo dõi giới hạn system-wide
+## 22. Monitoring System-Wide Limits
 
-Trên Linux có các chỉ số:
+On Linux, inspect:
 
 ```bash
 cat /proc/sys/fs/file-nr
@@ -574,246 +574,246 @@ cat /proc/sys/fs/file-max
 cat /proc/sys/fs/nr_open
 ```
 
-`/proc/sys/fs/file-nr` thường cung cấp số file handles đã cấp phát, trường “unused” (trên kernel hiện đại thường là `0`) và số tối đa, **không phải số FD của một JVM cụ thể**. `file-max` liên quan hệ thống, `nr_open` giới hạn giá trị cấu hình `RLIMIT_NOFILE` có thể đặt.
+`/proc/sys/fs/file-nr` typically reports allocated file handles, an "unused" field (usually `0` on modern kernels), and the maximum—**not the FDs of one specific JVM**. `file-max` is system-wide, while `nr_open` caps configurable `RLIMIT_NOFILE` values.
 
-**Phân biệt:**
+**Distinguish:**
 
-- `EMFILE`: kiểm `open_fd` và `RLIMIT_NOFILE` của **process** đầu tiên.
-- `ENFILE`: kiểm **host-wide handles** và workload của các process khác.
-- `EADDRNOTAVAIL`: kiểm socket/port/NAT trước khi tăng `file-max`.
+- `EMFILE`: inspect the **process's** `open_fd` and `RLIMIT_NOFILE` first.
+- `ENFILE`: inspect **host-wide handles** and workloads of other processes.
+- `EADDRNOTAVAIL`: inspect sockets/ports/NAT before touching `file-max`.
 
-Nếu chạy container, node dùng chung file table/memory với Pod khác; root cause có thể ở một process ngoài worker. Điều tra host cần quyền vận hành; không thay đổi `sysctl` khi chưa xác định bottleneck.
+In containers, nodes share file tables and memory across Pods; the root cause may lie in a process outside your worker. Host-level investigation requires operational privileges; never alter `sysctl` before pinpointing the bottleneck.
 
-## 23. Alerting và dashboard nên có gì?
+## 23. What Should Alerting and Dashboards Include?
 
-| Nhóm | Metric/quan sát | Cảnh báo gợi ý |
+| Category | Metrics / Observations | Suggested Alerts |
 | --- | --- | --- |
-| FD process | `open_fd`, `max_fd`, ratio | Ratio cao kéo dài, tăng liên tục không plateau |
-| Pool JDBC | active, idle, pending, max | pending tăng cùng FD cao |
-| HTTP pool | leased, available, pending, max; per-route | Leased bão hòa, response leak |
-| File writer | Số file/stream active; FD theo resource type | Mở theo số item thay vì concurrency |
-| Broker | connections, consumer count, queue ready/unacked | Reconnect storm hoặc redelivery |
-| OS/container | host file handles, systemd limit, container restarts | Node bão hòa; process liên tục restart |
-| Batch correctness | `JobExecution` status, fail/retry/rollback | Đối chiếu input/output và side effects |
+| Process FDs | `open_fd`, `max_fd`, ratio | Sustained high ratio, continuous rise without plateauing |
+| JDBC pool | active, idle, pending, max | Rising pending paired with high FDs |
+| HTTP pool | leased, available, pending, max; per-route | Saturated `leased`, response leaks |
+| File writers | Active files/streams; FDs by resource type | Opening proportional to items rather than concurrency |
+| Broker | connections, consumer count, ready/unacked queues | Reconnect storms or redeliveries |
+| OS/container | host file handles, systemd limits, container restarts | Node saturation; crash-looping processes |
+| Batch correctness | `JobExecution` status, failures/retries/rollbacks | Reconcile inputs/outputs and side effects |
 
-Ví dụ quy tắc theo dõi **không cố định số ngưỡng**:
+Example monitoring rules **without hardcoding universal thresholds**:
 
 ```text
 FD utilization = open_file_descriptors / max_file_descriptors
 
-Warn:  utilization duy trì > 70% dưới workload bình thường
-Alert: utilization duy trì > 85% hoặc tăng dốc tới trần
-Critical: EMFILE/ENFILE trong logs, bất kể utilization đang đo
+Warn:     utilization sustained > 70% under normal workload
+Alert:    utilization sustained > 85% or climbing steeply toward ceiling
+Critical: EMFILE/ENFILE in logs, regardless of measured utilization
 ```
 
-Ngưỡng `70/85%` chỉ là **điểm bắt đầu cho bài lab**, không phải giới hạn Linux khuyến cáo cho mọi production. Phải dựa vào peak, tốc độ tăng, lượng headroom và khả năng đo lường. Nếu OS/JVM báo `max_fd` không hợp lệ, bỏ tỷ lệ thay vì chia cho 0.
+The `70/85%` thresholds are only a **lab starting point**, not universal Linux recommendations for every production system. Base thresholds on peaks, growth velocity, headroom, and observability coverage. If the OS/JVM reports an invalid `max_fd`, skip the ratio instead of dividing by 0.
 
-Đặt log/traces theo `jobExecutionId`, `stepExecutionId`, `workerInstance`, nhưng **tránh dùng từng execution ID làm metric label** vì cardinality bùng nổ trên workload lớn.
+Tag logs/traces with `jobExecutionId`, `stepExecutionId`, and `workerInstance`, yet **avoid individual execution IDs as metric labels** because cardinality explodes on large workloads.
 
-## 24. Phát hiện leak theo thời gian
+## 24. Detecting Leaks Over Time
 
-Trong một test dài, lấy số FD trước/chạy/sau:
+During a long run, capture FD counts before/during/after:
 
 ```bash
 PID=12345
 
-# Thực hiện thủ công trong ba mốc hoặc thu bởi monitor riêng
+# Run manually at three checkpoints or collect via a dedicated monitor
 date -Is
 find /proc/"$PID"/fd -mindepth 1 -maxdepth 1 -printf '.' 2>/dev/null | wc -c
 ```
 
-Giả sử kết quả:
+Suppose the results show:
 
 ```text
-T0 trước job:         220 FD
-T1 sau 10.000 items:  390 FD
-T2 sau 20.000 items:  560 FD
-T3 sau 30.000 items:  730 FD
-T4 step COMPLETED:    725 FD
+T0 before job:         220 FDs
+T1 after 10,000 items: 390 FDs
+T2 after 20,000 items: 560 FDs
+T3 after 30,000 items: 730 FDs
+T4 step COMPLETED:     725 FDs
 ```
 
-Nếu cùng một JVM không có workload mới và pool không chủ ý tăng, đây là **dấu hiệu leak cần điều tra**, không phải kết luận tuyệt đối. Hãy so số lượng open file path và sockets, kiểm `lsof`, thread dump và lifecycle của custom reader/writer/HTTP response.
+If the same JVM has no new workloads and pools are not intentionally expanding, this is a **leak signal requiring investigation**, not a final verdict. Compare open file paths and sockets, check `lsof`, thread dumps, and custom reader/writer/HTTP response lifecycles.
 
-Đối chứng:
+Control comparison:
 
 ```text
-T0 trước job:        220 FD
-T1 sau warmup:       360 FD
-T2 sau 20.000 items: 365 FD
-T3 sau 30.000 items: 359 FD
-T4 hoàn tất:         245 FD
+T0 before job:         220 FDs
+T1 after warmup:       360 FDs
+T2 after 20,000 items: 365 FDs
+T3 after 30,000 items: 359 FDs
+T4 completed:          245 FDs
 ```
 
-Đây có thể là pool/reader lifecycle bình thường. Phải có **cùng concurrency, input và môi trường** để so sánh; nếu đổi số worker hoặc tăng JDBC/HTTP max trong lúc test thì đường cong thay đổi là dự kiến.
+This looks like normal pool/reader lifecycle behavior. Keep **concurrency, input, and environment identical** when comparing; changing worker counts or JDBC/HTTP max settings mid-test naturally shifts the curve.
 
-## 25. Lỗi FD trong chunk transaction và restart
+## 25. FD Errors in Chunk Transactions and Restarts
 
-Ví dụ `FlatFileItemWriter` hoặc JDBC pool ném exception vì `EMFILE` ở cuối một chunk:
+For example, `FlatFileItemWriter` or the JDBC pool throws an `EMFILE` exception at the end of a chunk:
 
-1. Transaction chunk có thể rollback nếu output nằm trong transaction tương ứng.
-2. File output hoặc side effect ngoài DB **không tự rollback** chỉ nhờ Spring Batch rollback database.
-3. Reader checkpoint có thể mới được cập nhật một phần, tùy transaction/resource và thời điểm lỗi.
-4. `StepExecution` có thể chuyển `FAILED`, nhưng nếu JVM chết đột ngột metadata còn `STARTED`.
-5. Restart đúng `JobInstance` phải dùng metadata/checkpoint, xác minh worker cũ đã dừng và đảm bảo writer idempotent.
+1. The chunk transaction may roll back if outputs participate in that transaction.
+2. Output files or external side effects **do not automatically roll back** just because Spring Batch rolls back the database.
+3. Reader checkpoints may be only partially updated depending on transaction/resource behavior and failure timing.
+4. `StepExecution` may transition to `FAILED`, though an abrupt JVM crash can leave metadata in `STARTED`.
+5. Restarting the same `JobInstance` must rely on metadata/checkpoints, confirm old workers stopped, and ensure writers are idempotent.
 
-**Không tự xóa output file hoặc sửa `BATCH_STEP_EXECUTION` thủ công** chỉ để job chạy tiếp. Với file writer, thiết kế quy tắc output nhất quán: file tạm theo partition/execution, publish atomic khi hoàn thành hoặc idempotent merge theo khóa nghiệp vụ. Với HTTP POST/payment/email, idempotency key ở downstream vẫn bắt buộc.
+**Never manually delete output files or edit `BATCH_STEP_EXECUTION`** just to force a job onward. For file writers, enforce consistent output rules: per-partition/execution staging files, atomic publishing upon completion, or idempotent merges by business key. For HTTP POST/payments/emails, downstream idempotency keys remain mandatory.
 
-### 25.1. Lỗi phục hồi dây chuyền
+### 25.1. Cascading Recovery Failures
 
-Nếu FD đã đầy, manager/worker có thể không gửi được reply; broker redeliver request sau khi reconnect, nhưng business write trước đó đã commit. Việc tăng limit và bật lại worker có thể khiến **cùng item được xử lý lần nữa**. Recovery cần đánh giá cả **tài nguyên** và **idempotency**.
+When FDs are exhausted, managers/workers may fail to send replies; the broker redelivers requests after reconnect even though earlier business writes already committed. Simply raising the limit and restarting workers can make **the same items execute again**. Recovery must evaluate both **resources** and **idempotency**.
 
-## 26. Runbook khi xuất hiện Too many open files
+## 26. Runbook When "Too Many Open Files" Occurs
 
-### Bước 1 — Xác nhận phạm vi
+### Step 1 — Confirm Scope
 
-Ghi `jobExecutionId`, step, process PID, worker/pod, thời điểm lỗi, OS/container và concurrency. Phân biệt chỉ một JVM lỗi hay nhiều process trên node.
+Record `jobExecutionId`, step, process PID, worker/pod, failure timestamp, OS/container, and concurrency. Distinguish whether one JVM failed or multiple processes on the node are affected.
 
-### Bước 2 — Đo trước khi restart
+### Step 2 — Measure Before Restarting
 
-Đọc `/proc/<pid>/limits`, số mục `/proc/<pid>/fd`, `lsof` hoặc JVM metrics. Thu thập file/socket groups, HTTP/JDBC pool stats và thread dump nếu môi trường cho phép. Nếu process đã chết, lấy metrics lịch sử và logs, không đoán.
+Inspect `/proc/<pid>/limits`, `/proc/<pid>/fd` counts, `lsof`, or JVM metrics. Gather file/socket groupings, HTTP/JDBC pool stats, and thread dumps if permitted. If the process already crashed, pull historical metrics and logs instead of guessing.
 
-### Bước 3 — Chẩn đoán
+### Step 3 — Diagnose
 
-| Quan sát | Cách nghĩ |
+| Observation | Interpretation |
 | --- | --- |
-| `open_fd` sát soft limit, tăng theo số item | Resource leak hoặc file-per-item không đóng |
-| `open_fd` tăng theo worker/partition active rồi ổn định | Ngân sách FD hoặc concurrency chưa phù hợp |
-| HTTP leased=max, pending cao | HTTP pool saturated hoặc response leak |
-| JDBC active/max và DB wait cao | DB pool/downstream bottleneck, FD là một trong nhiều giới hạn |
-| `EMFILE` dù `file-max` còn dư | Per-process `RLIMIT_NOFILE` |
-| `ENFILE` và host file-nr cao | Host/system-wide pressure |
-| `EADDRNOTAVAIL`/TIME_WAIT cao | Kiểm ephemeral ports/reconnection churn |
+| `open_fd` near soft limit, climbing with item count | Resource leak or unclosed file-per-item handles |
+| `open_fd` climbs with active workers/partitions then stabilizes | FD budget or concurrency mismatch |
+| HTTP `leased=max`, high pending | Saturated HTTP pool or response leak |
+| JDBC active/max and DB waits high | DB pool/downstream bottleneck; FDs are one of several ceilings |
+| `EMFILE` despite ample `file-max` | Per-process `RLIMIT_NOFILE` |
+| `ENFILE` and high host `file-nr` | Host/system-wide pressure |
+| `EADDRNOTAVAIL` / high `TIME_WAIT` | Inspect ephemeral ports / reconnection churn |
 
-### Bước 4 — Giảm áp lực có kiểm soát
+### Step 4 — Relieve Pressure Safely
 
-Giảm active partitions, worker concurrency, fan-out API hoặc số file mở đồng thời. Có thể tạm tăng soft/hard limit cho **process mới** khi đã xác minh host có headroom, nhưng đừng dùng như cách thay thế việc sửa leak.
+Lower active partitions, worker concurrency, API fan-out, or simultaneously open files. You may temporarily raise soft/hard limits for **new processes** once host headroom is verified, but never treat that as a substitute for fixing leaks.
 
-### Bước 5 — Khắc phục root cause
+### Step 5 — Fix the Root Cause
 
-Đóng `Files.lines/Files.walk` streams bằng try-with-resources, bảo đảm `ItemStream.close` cho custom delegates, tái sử dụng HTTP/JDBC clients, chặn cache file handles không giới hạn, điều chỉnh pool/concurrency theo SLA.
+Close `Files.lines/Files.walk` streams via try-with-resources, ensure `ItemStream.close` on custom delegates, reuse HTTP/JDBC clients, prevent unbounded file-handle caches, and align pools/concurrency with SLAs.
 
-### Bước 6 — Khôi phục job an toàn
+### Step 6 — Recover the Job Safely
 
-Xác nhận worker cũ đã dừng hoặc không còn quyền ghi; kiểm `JobRepository`/`ExecutionContext`, request/reply pending và output nghiệp vụ. Khi execution ở trạng thái được phép restart, chạy lại **cùng `JobInstance`** bằng workflow được hỗ trợ. Không tạo `JobInstance` mới với timestamp bất kỳ để “resume”.
+Confirm old workers stopped or lost write privileges; inspect `JobRepository`/`ExecutionContext`, pending requests/replies, and business outputs. Once the execution is in a restartable state, restart the **same `JobInstance`** using supported workflows. Never create a new `JobInstance` with a random timestamp just to "resume."
 
-### Bước 7 — Đối soát
+### Step 7 — Reconcile
 
-So business IDs, output files/chunks, checksum/aggregate và side effects bên ngoài; xác nhận không thiếu hoặc trùng. Theo dõi `open_fd` qua nhiều chu kỳ job sau sửa lỗi để đảm bảo không tái phát.
+Compare business IDs, output files/chunks, checksums/aggregates, and external side effects; verify zero missing or duplicate items. Monitor `open_fd` across multiple post-fix job cycles to confirm no regression.
 
-## 27. Failure injection và load test
+## 27. Failure Injection and Load Testing
 
-Một lab nên chạy trên Linux/container với `RLIMIT_NOFILE` được cấu hình **có kiểm soát**, không làm trên host production. Dùng input cố định, nhiều partition, HTTP mock, DB test và khả năng lấy `/proc/PID/fd`.
+Run labs on Linux/containers with a **controlled** `RLIMIT_NOFILE`—never on production hosts. Use fixed inputs, multiple partitions, HTTP mocks, test DBs, and `/proc/PID/fd` access.
 
-1. **Baseline:** chạy một worker, 1 partition, log `open_fd` trước/trong/sau.
-2. **Tăng local partitioning:** 1→2→4→8→16 partition active; đo FD và throughput để xác định số FD/partition thực.
-3. **Tăng HTTP pool:** giữ số partition, tăng HTTP maxConnTotal/perRoute; quan sát sockets và thời gian chờ.
-4. **Tăng JDBC pool:** quan sát FD JVM và DB server connections, không chỉ pool max setting.
-5. **File-per-item leak:** trong lab tạo stream mà quên close, thấy FD tăng theo item; sửa và chạy lại để thấy plateau.
-6. **Reader ItemStream lifecycle:** cố tình ném exception giữa bước; xác minh `close` được gọi trong đường thất bại bình thường.
-7. **Kill worker:** gửi kill đột ngột để xác minh OS thu hồi descriptors nhưng checkpoint/idempotency vẫn cần recovery.
-8. **Soft limit nhỏ:** đặt ví dụ `256` **cho test process** và đẩy concurrency dần tới lỗi, không thay đổi cấu hình host.
-9. **HTTP response leak:** tạo response stream không đóng trong mock test, quan sát leased/pending và FD.
-10. **Broker reconnect storm:** restart broker test, theo dõi socket/FD spike và retry/backoff.
-11. **Split workload across Pods:** cùng concurrency/Pod, tăng Pod count; đo host-wide handles và upstream quota.
-12. **Restart sau EMFILE:** sửa tài nguyên, restart cùng JobInstance, đối chiếu input/output business keys không thiếu/trùng.
-13. **Đo dài hạn:** chạy 2–4 giờ với nhiều job, xem FD plateau hay tăng theo thời gian.
+1. **Baseline:** run one worker, 1 partition, logging `open_fd` before/during/after.
+2. **Scale local partitioning:** 1→2→4→8→16 active partitions; measure FDs and throughput to determine true FDs/partition.
+3. **Scale HTTP pool:** hold partitions constant, raise HTTP `maxConnTotal/perRoute`; observe sockets and wait times.
+4. **Scale JDBC pool:** observe JVM FDs and DB server connections, not just pool max settings.
+5. **File-per-item leak:** in the lab, intentionally omit closing streams to observe FDs climbing with items; fix and rerun to verify a plateau.
+6. **Reader ItemStream lifecycle:** intentionally throw an exception mid-step; confirm `close` runs on normal failure paths.
+7. **Kill worker:** send an abrupt kill to verify the OS reclaims descriptors while checkpoints/idempotency still govern recovery.
+8. **Small soft limit:** set e.g. `256` **for the test process** and ramp concurrency until failure without altering host-wide settings.
+9. **HTTP response leak:** leave low-level response streams unclosed in a mock test; watch `leased/pending` and FDs.
+10. **Broker reconnect storm:** restart the test broker and watch socket/FD spikes and retry/backoff behavior.
+11. **Split workload across Pods:** keep concurrency/Pod constant while adding Pods; measure host-wide handles and upstream quotas.
+12. **Restart after EMFILE:** fix the resource issue, restart the same `JobInstance`, and reconcile input/output business keys for zero missing/duplicates.
+13. **Soak test:** run 2–4 hours across multiple jobs, checking whether FDs plateau or drift upward over time.
 
-### Bảng kết quả thí nghiệm
+### Experiment Results Table
 
-| Case | Workers | Active partitions/worker | Open FD peak | FD limit | Throughput | Output missing/duplicate |
+| Case | Workers | Active Partitions/Worker | Open FD Peak | FD Limit | Throughput | Output Missing/Duplicate |
 | --- | ---: | ---: | --- | --- | --- | --- |
-| A | 1 | 1 | Đo thực | Đo thực | Đo thực | Đo thực |
-| B | 1 | 8 | Đo thực | Đo thực | Đo thực | Đo thực |
-| C | 4 | 8 | Đo từng JVM và node | Đo từng JVM | Đo thực | Đo thực |
-| D: leak simulation | 1 | 8 | Đo thực | Giới hạn test | Đo thực | Đo thực |
+| A | 1 | 1 | Measure | Measure | Measure | Measure |
+| B | 1 | 8 | Measure | Measure | Measure | Measure |
+| C | 4 | 8 | Measure per JVM and node | Measure per JVM | Measure | Measure |
+| D: leak simulation | 1 | 8 | Measure | Test limit | Measure | Measure |
 
-Bảng là **mẫu đo** chứ không phải kết quả đã chạy. Khi test rủi ro `EMFILE`, phải có môi trường cách ly và quyền điều chỉnh limit rõ ràng.
+This table is a **measurement template**, not executed results. When testing `EMFILE` failures, ensure an isolated environment and explicit permission to adjust limits.
 
-### Bất biến dữ liệu
+### Data Invariants
 
 ```text
-Input unique business IDs               = 10.000
-Output unique business IDs              = 10.000
+Input unique business IDs               = 10,000
+Output unique business IDs              = 10,000
 Missing IDs                             = 0
 Duplicate committed business operations = 0
 Unexpected partition overlap            = 0
-No unclosed resources after job close    = theo baseline/pool policy
+No unclosed resources after job close   = per baseline/pool policy
 ```
 
-**Mục tiêu cuối:** vừa không cạn FD, vừa **giữ tính đúng khi retry/restart**. Một thay đổi sizing được coi là thành công khi throughput, FD headroom và output correctness đều đáp ứng yêu cầu.
+**Ultimate goal:** avoid exhausting FDs while **preserving correctness under retries/restarts**. A sizing change succeeds only when throughput, FD headroom, and output correctness all meet requirements.
 
-## 28. Những sai lầm thường gặp
+## 28. Common Mistakes
 
-| Sai lầm | Tại sao sai | Cách làm đúng |
+| Mistake | Why It Is Wrong | Right Practice |
 | --- | --- | --- |
-| “Too many open files = chỉ lỗi CSV” | Socket/pipe/log cũng dùng FD | Phân nhóm FD của JVM |
-| “Tăng heap sẽ hết EMFILE” | Heap và RLIMIT_NOFILE khác tài nguyên | Đo/điều chỉnh FD hoặc sửa leak |
-| “ulimit -n trong terminal của tôi là limit Java service” | Limit được process thừa kế từ launcher | Xem `/proc/PID/limits` |
-| “Mỗi thread có 1024 FD riêng” | RLIMIT_NOFILE là theo process | Tính chung mọi thread |
-| “Tăng system file-max là hết EMFILE” | EMFILE thường do giới hạn mỗi process | Kiểm soft/hard của JVM trước |
-| “Tăng LimitNOFILE sửa mọi lỗi” | Leak, port exhaustion, upstream limit vẫn còn | Sửa lifecycle và sizing |
-| “Số lsof lines = số FD mở” | `lsof` có cả entries khác FD | `/proc/PID/fd` hoặc JVM metrics |
-| “100 partition = 100 FD” | Mỗi partition có thể mở nhiều/ít resource, concurrency khác | Tính peak active × FD/partition |
-| “Một DataSource bean nghĩa là 1 socket” | Pool có nhiều JDBC connections | Đo actual active/idle/socket |
-| “Một AMQP channel = một socket” | Channels có thể chia sẻ connection | Đo sockets thực |
-| “Close HTTP client sau từng item” | Phá pool reuse và gây socket churn | Client singleton, close ở shutdown |
-| “Dùng @StepScope thì không thể leak” | Scope không đảm bảo custom resource tự close | ItemStream lifecycle/try-with-resources |
-| “EMFILE thì gửi lại tất cả request” | Có thể đã commit business side effect | Idempotency + checkpoint/reconciliation |
-| “Kubernetes có ulimits field chuẩn như Docker” | Không đúng với PodSpec phổ quát | Theo runtime/node policy, xác minh process |
-| “Chỉ tăng worker, node chịu được hết” | Host-wide handles và DB/API quota còn giới hạn | Tính budget cluster và node |
+| "Too many open files = CSV error only" | Sockets/pipes/logs also consume FDs | Categorize JVM FDs |
+| "Raising heap will eliminate EMFILE" | Heap and `RLIMIT_NOFILE` are separate resources | Measure/adjust FDs or fix leaks |
+| "`ulimit -n` in my terminal is the Java service's limit" | Processes inherit limits from their launcher | Inspect `/proc/PID/limits` |
+| "Each thread gets 1024 FDs of its own" | `RLIMIT_NOFILE` is per process | Sum across all threads |
+| "Raising system `file-max` stops EMFILE" | `EMFILE` is usually a per-process limit | Check JVM soft/hard limits first |
+| "Raising `LimitNOFILE` fixes everything" | Leaks, port exhaustion, and upstream limits remain | Fix lifecycles and sizing |
+| "`lsof` line count = open FDs" | `lsof` includes non-FD entries | Use `/proc/PID/fd` or JVM metrics |
+| "100 partitions = 100 FDs" | Partitions vary in open resources and concurrency | Calculate peak active × FDs/partition |
+| "One DataSource bean means 1 socket" | Pools hold multiple JDBC connections | Measure actual active/idle/sockets |
+| "One AMQP channel = one socket" | Channels can share a connection | Measure actual sockets |
+| "Close HTTP client after each item" | Breaks pool reuse and causes socket churn | Singleton client, close at shutdown |
+| "Using `@StepScope` prevents leaks" | Scope does not auto-close custom resources | `ItemStream` lifecycle / try-with-resources |
+| "`EMFILE` means resend every request" | Business side effects may already have committed | Idempotency + checkpoint/reconciliation |
+| "Kubernetes has a standard `ulimits` field like Docker" | Not true across generic PodSpecs | Follow runtime/node policy, verify the process |
+| "Just add workers, the node can take it" | Host-wide handles and DB/API quotas still bind | Budget cluster and node capacity |
 
-## 29. Bài tập tự kiểm tra
+## 29. Self-Check Questions
 
-**Câu 1.** Một Spring Batch worker có 24 thread và soft limit `1024`. Có phải mỗi thread dùng được 1024 file descriptors riêng?
+**Question 1.** A Spring Batch worker has 24 threads and a soft limit of `1024`. Does each thread get 1024 file descriptors of its own?
 
-**Đáp án:** Không. Các thread chia sẻ bảng FD và `RLIMIT_NOFILE` của **một JVM process**.
+**Answer:** No. All threads share the FD table and `RLIMIT_NOFILE` of **one JVM process**.
 
-**Câu 2.** Dùng `ulimit -n` trong terminal thấy 8192, nhưng Java service vẫn báo `Too many open files`. Vì sao?
+**Question 2.** Running `ulimit -n` in a terminal shows 8192, yet the Java service still throws `Too many open files`. Why?
 
-**Đáp án:** Terminal và service có thể có soft/hard limits khác nhau. Cần đọc `/proc/<jvm-pid>/limits` và số FD thực của JVM.
+**Answer:** The terminal and service can have different soft/hard limits. Read `/proc/<jvm-pid>/limits` and the JVM's actual FD count.
 
-**Câu 3.** `open_fd` tăng từ 200 lên 500 khi job chạy rồi ổn định ở 500, sau job còn 250. Đây có chắc là leak không?
+**Question 3.** `open_fd` climbs from 200 to 500 during the job, plateaus at 500, and drops to 250 afterward. Is this definitely a leak?
 
-**Đáp án:** Không. Có thể do pool/reader warmup và lifecycle hợp lệ. Cần đối chiếu với concurrency, pool size và xu hướng qua nhiều lần chạy.
+**Answer:** No. It may reflect normal pool/reader warmup and lifecycle behavior. Correlate against concurrency, pool sizes, and trends across multiple runs.
 
-**Câu 4.** `lsof -p PID | wc -l` có phải phép đếm chính xác số FD của JVM?
+**Question 4.** Is `lsof -p PID | wc -l` an exact count of the JVM's FDs?
 
-**Đáp án:** Không; `lsof` có các dòng không tương ứng 1:1 với FD (cwd, memory map,...). Dùng `/proc/PID/fd` hoặc MXBean.
+**Answer:** No; `lsof` outputs lines that do not map 1:1 to FDs (cwd, memory maps, etc.). Use `/proc/PID/fd` or MXBean metrics.
 
-**Câu 5.** Có 8 worker JVM, mỗi worker HTTP pool max 40. Giới hạn HTTP socket toàn cụm có phải 40 không?
+**Question 5.** There are 8 worker JVMs, each with an HTTP pool max of 40. Is the cluster-wide HTTP socket limit 40?
 
-**Đáp án:** Không. Nếu mỗi process mở đủ pool, có thể tới khoảng 320 socket, chưa tính tài nguyên khác và các giới hạn thực tế.
+**Answer:** No. If each process opens its full pool, the cluster can reach roughly 320 sockets, excluding other resources and real-world limits.
 
-**Câu 6.** Khi một `StepExecution` bị kill, `ItemStream.close()` có chắc chạy không?
+**Question 6.** When a `StepExecution` is killed, is `ItemStream.close()` guaranteed to run?
 
-**Đáp án:** Không. Crash đột ngột có thể bỏ qua callback; kernel thu hồi FD khi process kết thúc nhưng job vẫn cần checkpoint/restart/idempotency.
+**Answer:** No. An abrupt crash can skip callbacks; the kernel reclaims FDs when the process terminates, yet the job still needs checkpoints/restarts/idempotency.
 
-**Câu 7.** Vì sao một reader có `@StepScope` vẫn có thể gây lỗi file descriptor limit?
+**Question 7.** Why can a `@StepScope` reader still cause file descriptor limit errors?
 
-**Đáp án:** Nhiều partition active cùng lúc nghĩa là nhiều reader/file handles đang mở. Scope ngăn chia sẻ state giữa execution, không cấp thêm FD.
+**Answer:** Many simultaneously active partitions mean many open readers/file handles. Scope prevents sharing state across executions; it does not create extra FDs.
 
-**Câu 8.** `EMFILE` và `ENFILE` có giống nhau không?
+**Question 8.** Are `EMFILE` and `ENFILE` the same?
 
-**Đáp án:** Không. `EMFILE` liên quan giới hạn file descriptors cấp process; `ENFILE` liên quan bảng file handles toàn hệ thống.
+**Answer:** No. `EMFILE` relates to per-process file descriptor limits; `ENFILE` relates to the system-wide open-file handle table.
 
-**Câu 9.** Tăng `LimitNOFILE` từ 1024 lên 8192, nhưng số FD tăng đều theo item và không giảm sau job. Đã sửa lỗi chưa?
+**Question 9.** You raised `LimitNOFILE` from 1024 to 8192, yet FD counts still climb steadily per item and never drop after the job. Is the bug fixed?
 
-**Đáp án:** Chưa; rất có thể vẫn còn resource leak. Nâng trần chỉ trì hoãn lỗi. Phải xác định resource chưa đóng và sửa lifecycle.
+**Answer:** Not yet; a resource leak is very likely still present. Raising the ceiling only postpones failure. Locate unclosed resources and fix their lifecycle.
 
-**Câu 10.** Vì sao cần kiểm business output sau lỗi `Too many open files` chứ không chỉ restart worker?
+**Question 10.** Why must you verify business outputs after a `Too many open files` error instead of merely restarting the worker?
 
-**Đáp án:** Một số chunk/HTTP side effect có thể đã commit trước khi manager nhận kết quả, dẫn tới replay sau restart. Cần đối soát và idempotency để không thiếu/trùng.
+**Answer:** Some chunks or HTTP side effects may have committed before the manager received results, causing replays upon restart. Reconciliation and idempotency are required to avoid missing or duplicate records.
 
-## 30. Tài liệu tham khảo
+## 30. References
 
-- [Linux `getrlimit(2)` — `RLIMIT_NOFILE`, soft/hard và `EMFILE`](https://man7.org/linux/man-pages/man2/getrlimit.2.html): đặc tả giới hạn tài nguyên cấp process.
-- [Linux `proc(5)`](https://man7.org/linux/man-pages/man5/proc.5.html): `/proc/<pid>/fd`, `/proc/<pid>/limits` và quan sát trạng thái process.
+- [Linux `getrlimit(2)` — `RLIMIT_NOFILE`, soft/hard, and `EMFILE`](https://man7.org/linux/man-pages/man2/getrlimit.2.html): specification of per-process resource limits.
+- [Linux `proc(5)`](https://man7.org/linux/man-pages/man5/proc.5.html): `/proc/<pid>/fd`, `/proc/<pid>/limits`, and process inspection.
 - [Linux `proc_sys_fs(5)`](https://man7.org/linux/man-pages/man5/proc_sys_fs.5.html): `file-nr`, `file-max`, `nr_open`.
-- [systemd.exec — `LimitNOFILE=`](https://www.freedesktop.org/software/systemd/man/260/systemd.exec.html): limit per service và cảnh báo `select(2)`.
-- [Spring Batch 5.2 — ItemStream](https://docs.spring.io/spring-batch/reference/5.2/readers-and-writers/item-stream.html): lifecycle `open`, `update`, `close` và restart.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threaded step, partitioning và quản lý concurrency.
-- [Spring Batch 5.2 — FlatFileItemReaderBuilder API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/file/builder/FlatFileItemReaderBuilder.html): thiết lập `resource`, `lineMapper`, `saveState`.
-- [JDK — UnixOperatingSystemMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.management/com/sun/management/UnixOperatingSystemMXBean.html): metric FD đang mở và giới hạn FD của JVM.
-- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `lines`, `walk` và yêu cầu đóng stream.
+- [systemd.exec — `LimitNOFILE=`](https://www.freedesktop.org/software/systemd/man/260/systemd.exec.html): per-service limits and `select(2)` warnings.
+- [Spring Batch 5.2 — ItemStream](https://docs.spring.io/spring-batch/reference/5.2/readers-and-writers/item-stream.html): `open`, `update`, `close` lifecycle and restarts.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threaded steps, partitioning, and concurrency management.
+- [Spring Batch 5.2 — FlatFileItemReaderBuilder API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/file/builder/FlatFileItemReaderBuilder.html): configuring `resource`, `lineMapper`, `saveState`.
+- [JDK — UnixOperatingSystemMXBean](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.management/com/sun/management/UnixOperatingSystemMXBean.html): JVM open FD and FD limit metrics.
+- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `lines`, `walk`, and stream-closing requirements.
 
-**Ghi nhớ:** **File descriptor limit** là ngân sách **I/O ở mức process**, dùng chung bởi file readers/writers, HTTP/JDBC/broker sockets, logs và các handle khác. Mở rộng Spring Batch an toàn cần **đo FD thực của từng JVM, tính peak theo active partitions và pool sizes, quản lý `ItemStream`/try-with-resources, đặt giới hạn từ đúng launcher/container, cảnh báo trước `EMFILE`, và bảo vệ restart bằng checkpoint + idempotency**. Tăng limit chỉ là một biện pháp sizing; không thay thế việc sửa leak hoặc giảm bottleneck thực tế.
+**Remember:** The **file descriptor limit** is a **process-level I/O budget** shared across file readers/writers, HTTP/JDBC/broker sockets, logs, and other handles. Scaling Spring Batch safely requires **measuring actual FDs per JVM, calculating peak usage from active partitions and pool sizes, managing `ItemStream`/try-with-resources, setting limits in the right launcher/container, alerting before `EMFILE`, and protecting restarts with checkpoints + idempotency**. Raising the limit is only a sizing step; it never replaces fixing leaks or relieving real bottlenecks.

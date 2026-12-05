@@ -1,48 +1,48 @@
-# Endpoints, EndpointSlice và mối liên hệ với Service
+# Endpoints, EndpointSlice, and Their Relationship with Service
 
-## 1. Vì sao Service chưa phải là Pod đích?
+## 1. Why a Service Is Not Yet the Target Pod
 
-Khi một ứng dụng Spring gọi tên `inventory-service`, nó thường không muốn biết từng Pod đang chạy ở đâu. Ứng dụng cần một điểm truy cập ổn định, còn Kubernetes cần một cách ghi nhận những địa chỉ nào có thể nhận lưu lượng.
+When a Spring application calls `inventory-service`, it typically does not want to know where each individual Pod is running. The application needs a stable access point, while Kubernetes needs a way to record which addresses can receive traffic.
 
-Ba đối tượng có vai trò liên quan nhưng không đồng nhất:
+Three objects have related but distinct roles:
 
-- **Service** định nghĩa điểm truy cập ổn định, cổng và cách chọn tập workload.
-- **EndpointSlice** ghi các địa chỉ backend được nhóm cho một Service, cùng cổng và trạng thái liên quan.
-- **Pod** là nơi tiến trình container thực sự chạy.
+- **Service** defines a stable access point, ports, and how the workload set is selected.
+- **EndpointSlice** records the grouped backend addresses for a Service, along with ports and associated status.
+- **Pod** is where the container process actually runs.
 
-Có thể hình dung luồng dữ liệu như sau:
+You can visualize the data flow as follows:
 
 ```text
-Ứng dụng Spring
+Spring application
     |
-    | gọi inventory-service:8080
+    | calls inventory-service:8080
     v
 Service (ClusterIP/DNS/port)
     |
-    | liên kết tới các backend phù hợp
+    | links to matching backends
     v
 EndpointSlice
     |
-    | các địa chỉ Pod và điều kiện sẵn sàng
+    | Pod addresses and readiness conditions
     v
-Pod inventory
+inventory Pod
 ```
 
-Service không chứa mã ứng dụng và cũng không tự biến thành một Pod. EndpointSlice không phải một địa chỉ duy nhất để ứng dụng tùy ý lưu lại lâu dài. Đây là dữ liệu nền tảng dùng để hướng lưu lượng tới những backend mà Service đang đại diện.
+A `Service` contains no application code and does not turn into a Pod by itself. An `EndpointSlice` is not a single address for an application to cache permanently. It is underlying data used to route traffic to the backends that the `Service` represents.
 
-Trong module **Spring Cloud Kubernetes**, hiểu ranh giới này giúp chọn đúng cách tích hợp. Ứng dụng có thể gọi Service qua DNS mà không đọc Kubernetes API. Khi cần danh sách instance cho DiscoveryClient hoặc Spring Cloud LoadBalancer, một integration có thể lấy dữ liệu Service và endpoint từ Kubernetes. Mỗi lựa chọn kéo theo một mô hình quyền, cache và xử lý thay đổi khác nhau.
+In the **Spring Cloud Kubernetes** module, understanding this boundary helps you pick the right integration. An application can call a Service via DNS without reading the Kubernetes API. When an instance list is needed for `DiscoveryClient` or Spring Cloud LoadBalancer, an integration can retrieve Service and endpoint data from Kubernetes. Each choice brings a different permission, caching, and change-handling model.
 
-## 2. Service cung cấp tên và chính sách truy cập
+## 2. Service Provides the Name and Access Policy
 
-Một Service thường có các thông tin chính:
+A Service typically holds these key fields:
 
-- Tên và namespace tạo nên tên DNS ổn định trong cluster.
-- Một hoặc nhiều `port` mà client gọi.
-- `targetPort`, là cổng mà lưu lượng được chuyển tới trên backend.
-- Loại Service, chẳng hạn `ClusterIP`, `NodePort`, `LoadBalancer` hoặc headless Service.
-- Selector, nếu Service dùng nhãn để tìm backend tự động.
+- Name and namespace, forming a stable cluster DNS name.
+- One or more `port`s that clients call.
+- `targetPort`, the port to which traffic is forwarded on the backend.
+- Service type, such as `ClusterIP`, `NodePort`, `LoadBalancer`, or headless Service.
+- Selector, if the Service uses labels to find backends automatically.
 
-Ví dụ Service nội bộ:
+Example internal Service:
 
 ```yaml
 apiVersion: v1
@@ -60,33 +60,33 @@ spec:
   type: ClusterIP
 ```
 
-Với Service có ClusterIP, client trong cluster có thể dùng:
+With a `ClusterIP` Service, clients inside the cluster can use:
 
 ```text
 http://inventory-service:8080
 ```
 
-Nếu client ở namespace khác, tên đầy đủ thường có dạng:
+If the client is in another namespace, the fully qualified name typically has the form:
 
 ```text
 http://inventory-service.shop.svc.cluster.local:8080
 ```
 
-Tên miền cluster có thể được cấu hình khác, nên ví dụ trên không nên được hard-code khi môi trường dùng hậu tố khác. Spring Boot có thể nhận base URL qua ConfigMap, Secret hoặc biến môi trường phù hợp với cách triển khai.
+The cluster domain name can be configured differently, so the example above should not be hardcoded when an environment uses another suffix. Spring Boot can receive the base URL via `ConfigMap`, `Secret`, or environment variables suited to the deployment.
 
-Khi client gọi Service, nó không cần tự đọc danh sách Pod chỉ để gửi một request HTTP. DNS cung cấp địa chỉ của Service, còn lớp mạng và cơ chế proxy của cluster xử lý việc đưa kết nối tới backend. Đây thường là lựa chọn đơn giản nhất cho lời gọi giữa các dịch vụ có tên ổn định.
+When a client calls a Service, it does not need to read the Pod list itself just to send an HTTP request. DNS provides the Service address, while the cluster's networking layer and proxy mechanism route the connection to a backend. This is usually the simplest option for calls between services with stable names.
 
-## 3. Selector tạo mối liên hệ với backend
+## 3. Selectors Create the Link to Backends
 
-Selector của Service là một tập điều kiện nhãn. Với ví dụ trên, Service tìm các đối tượng phù hợp với:
+A Service selector is a set of label conditions. In the example above, the Service looks for objects matching:
 
 ```text
 app = inventory
 ```
 
-Chỉ có Pod mang nhãn tương ứng mới được xem xét cho Service. Selector không dựa vào tên Deployment, tên container hay tên Java class.
+Only Pods carrying matching labels are considered for the Service. The selector does not rely on the Deployment name, container name, or Java class name.
 
-Một Deployment mẫu có thể gắn nhãn ở đúng Pod template:
+A sample Deployment can attach labels on the Pod template:
 
 ```yaml
 apiVersion: apps/v1
@@ -112,24 +112,24 @@ spec:
               containerPort: 8080
 ```
 
-Có hai nơi cần phân biệt:
+Two places must be distinguished:
 
-- `spec.selector.matchLabels` của Deployment quyết định Pod nào thuộc quyền quản lý của Deployment.
-- `spec.selector` của Service quyết định Pod nào được Service chọn.
+- The Deployment's `spec.selector.matchLabels` determines which Pods fall under the Deployment's management.
+- The Service's `spec.selector` determines which Pods the Service selects.
 
-Chúng thường dùng cùng nhãn `app: inventory`, nhưng Kubernetes không tự bắt buộc hai selector phải giống nhau. Nếu chỉnh một bên mà quên bên kia, Deployment vẫn có thể chạy Pod trong khi Service không có backend.
+They commonly use the same label `app: inventory`, but Kubernetes does not automatically enforce that both selectors are identical. If you edit one and forget the other, the Deployment can keep running Pods while the Service has no backends.
 
-Service selector cũng không tự kiểm tra một tiến trình có thực sự lắng nghe đúng cổng. `targetPort: 8080` chỉ có ý nghĩa khi container hoặc Pod có dịch vụ nhận kết nối ở cổng đó. Tên cổng có thể giúp tham chiếu nhất quán, nhưng vẫn cần kiểm tra ứng dụng và manifest phối hợp đúng.
+The Service selector also does not verify that a process is actually listening on the right port. `targetPort: 8080` only works if the container or Pod has a process accepting connections on that port. Port names can help keep references consistent, yet you still must verify that the application and manifest align.
 
-## 4. Endpoint và EndpointSlice
+## 4. Endpoints and EndpointSlice
 
-### 4.1. Endpoint là dữ liệu backend
+### 4.1. Endpoints as Backend Data
 
-Kubernetes từng biểu diễn backend của Service qua đối tượng Endpoints. Đối tượng này có thể chứa tập địa chỉ và cổng của các backend. Với hệ thống lớn, một danh sách quá dài trong một đối tượng duy nhất khó mở rộng và khó cập nhật hiệu quả.
+Kubernetes originally represented Service backends via the `Endpoints` object. This object could hold the addresses and ports of all backends. In large systems, a single oversized list in one object is hard to scale and update efficiently.
 
-EndpointSlice chia tập backend thành những phần nhỏ hơn. Một Service có thể liên quan tới nhiều EndpointSlice. Mỗi slice chứa một nhóm endpoint và thông tin cổng dùng chung trong slice đó.
+`EndpointSlice` splits the backend set into smaller chunks. One Service can map to multiple `EndpointSlice`s. Each slice contains a subset of endpoints and shared port information for that slice.
 
-Ví dụ rút gọn một EndpointSlice:
+Abbreviated example of an `EndpointSlice`:
 
 ```yaml
 apiVersion: discovery.k8s.io/v1
@@ -161,37 +161,37 @@ endpoints:
     nodeName: worker-b
 ```
 
-Manifest trên minh họa cấu trúc và không nên được xem là một cách thủ công để duy trì backend cho Service có selector. Trong thông thường, controller của Kubernetes tạo và cập nhật EndpointSlice dựa trên Service, Pod, readiness và các điều kiện liên quan.
+The manifest above illustrates the structure and should not be treated as a manual way to maintain backends for a selector-based Service. Normally, Kubernetes controllers create and update `EndpointSlice`s based on the Service, Pods, readiness, and related conditions.
 
-Nhãn `kubernetes.io/service-name` liên kết EndpointSlice với tên Service trong cùng namespace. Một Service có thể có nhiều slice, vì vậy client đọc discovery phải gộp dữ liệu từ các slice phù hợp trước khi tạo danh sách instance.
+The `kubernetes.io/service-name` label links the `EndpointSlice` to the Service name in the same namespace. A Service can have multiple slices, so discovery clients must merge data from all matching slices before building an instance list.
 
-### 4.2. EndpointSlice không phải lúc nào cũng chỉ chứa endpoint sẵn sàng
+### 4.2. EndpointSlice Does Not Always Contain Only Ready Endpoints
 
-Một endpoint có thể mang nhiều điều kiện:
+An endpoint can carry multiple conditions:
 
-| Điều kiện | Ý nghĩa khi đọc discovery |
+| Condition | Meaning when reading discovery |
 |---|---|
-| `ready` | Backend sẵn sàng nhận lưu lượng theo trạng thái mà Kubernetes công bố |
-| `serving` | Backend vẫn đang phục vụ; có thể hữu ích trong giai đoạn chuyển tiếp |
-| `terminating` | Endpoint thuộc Pod đang dừng và cần được xử lý theo chính sách kết nối |
+| `ready` | The backend is ready to receive traffic according to the state published by Kubernetes |
+| `serving` | The backend is still serving; useful during transition phases |
+| `terminating` | The endpoint belongs to a terminating Pod and must be handled per connection policy |
 
-Các chi tiết xử lý chuyển tiếp phụ thuộc phiên bản Kubernetes, loại Service và thành phần sử dụng dữ liệu. Ứng dụng không nên tự coi mọi địa chỉ trong mọi EndpointSlice là lựa chọn hợp lệ cho request mới.
+Exact transition-handling details depend on the Kubernetes version, Service type, and the component consuming the data. Applications should not blindly treat every address in every `EndpointSlice` as valid for new requests.
 
-Với client nghiệp vụ thông thường, backend chưa sẵn sàng không nên được đưa vào tập instance mới. Với quá trình graceful termination, một endpoint có thể còn phục vụ kết nối đang mở trong khi không nhận request mới. Chính sách của kube-proxy, ingress, service mesh hoặc client riêng có thể làm hành vi quan sát được khác nhau.
+For normal business clients, unready backends should not be placed into the new-request instance pool. During graceful termination, an endpoint may continue serving existing open connections while not accepting new requests. Policies of `kube-proxy`, ingress, service mesh, or custom clients can make observed behavior differ.
 
-Khi điều tra một request đi nhầm Pod, cần xem cả:
+When investigating a request routed to the wrong Pod, check all of:
 
-1. Pod có readiness probe và probe đang thành công không?
-2. EndpointSlice công bố điều kiện gì?
-3. Service có cấu hình đặc biệt như `publishNotReadyAddresses` không?
-4. Client hoặc load balancer có cache dữ liệu endpoint không?
-5. Kết nối HTTP có được giữ lại qua thời điểm endpoint thay đổi không?
+1. Does the Pod have a readiness probe and is it passing?
+2. What conditions does the `EndpointSlice` publish?
+3. Does the Service have special settings like `publishNotReadyAddresses`?
+4. Does the client or load balancer cache endpoint data?
+5. Are HTTP connections kept alive across the moment endpoints change?
 
-## 5. Readiness quyết định backend có nên nhận lưu lượng mới
+## 5. Readiness Decides Whether a Backend Should Receive New Traffic
 
-Một ứng dụng Spring có thể đã mở cổng nhưng chưa sẵn sàng xử lý nghiệp vụ. Ví dụ, ứng dụng còn đang chạy migration, chưa kết nối được kho dữ liệu hoặc chưa nạp cấu hình bắt buộc.
+A Spring application may already have an open port yet not be ready for business requests. For instance, the application might still be running migrations, not yet connected to its datastore, or still loading mandatory configuration.
 
-Readiness probe mô tả điều kiện để Pod được xem là sẵn sàng. Ví dụ với Spring Boot Actuator:
+The readiness probe describes the condition for a Pod to be considered ready. Example with Spring Boot Actuator:
 
 ```yaml
 apiVersion: apps/v1
@@ -221,21 +221,21 @@ spec:
             periodSeconds: 10
 ```
 
-Readiness và liveness có mục đích khác nhau:
+Readiness and liveness serve different purposes:
 
-- **Readiness:** tạm ngừng đưa lưu lượng mới tới Pod khi Pod chưa thể phục vụ an toàn.
-- **Liveness:** cho biết container có cần được khởi động lại vì bị kẹt hoặc không còn hoạt động không.
-- **Startup:** cho phép ứng dụng khởi động lâu có thời gian vượt qua giai đoạn ban đầu trước khi liveness bắt đầu áp dụng.
+- **Readiness:** temporarily stops sending new traffic to a Pod when it cannot serve safely.
+- **Liveness:** indicates whether a container needs to be restarted because it is stuck or unresponsive.
+- **Startup:** gives slow-starting applications time to get past initialization before liveness begins applying.
 
-Không dùng liveness để biểu diễn một phụ thuộc tạm thời như API server hoặc database nếu việc đó khiến tất cả Pod liên tục bị khởi động lại. Liveness sai có thể biến một sự cố bên ngoài thành vòng lặp khởi động, làm mất cache và tạo thêm tải.
+Do not use liveness to represent a transient dependency such as the API server or a database if doing so causes all Pods to restart continuously. Misconfigured liveness can turn an external outage into a restart loop, wiping caches and adding load.
 
-Readiness cũng không thay thế kiểm tra nghiệp vụ hoàn chỉnh. Một endpoint health có thể trả thành công trong khi một chức năng riêng đang lỗi. Hãy chọn nhóm kiểm tra phản ánh điều kiện nhận lưu lượng của dịch vụ, với timeout hợp lý và không gây tải lớn lên hệ thống phụ thuộc.
+Readiness also does not replace comprehensive business checks. A health endpoint can return success while a specific feature is broken. Choose a set of checks that reflect traffic-serving eligibility for the service, with reasonable timeouts and without overloading dependencies.
 
-## 6. Khi nào Service không dùng selector?
+## 6. When Does a Service Not Use a Selector?
 
-Một Service có thể không có selector. Cách này hữu ích khi backend không phải Pod được chọn bằng nhãn, hoặc khi cần quản lý ánh xạ tới một đích ở bên ngoài cluster theo cơ chế riêng.
+A Service can omit a selector. This is useful when backends are not label-selected Pods, or when mapping to an external target outside the cluster must be managed separately.
 
-Ví dụ, Service không selector tạo ra tên và cổng ổn định:
+For example, a selectorless Service creates a stable name and port:
 
 ```yaml
 apiVersion: v1
@@ -250,11 +250,11 @@ spec:
       targetPort: 8080
 ```
 
-Service như vậy không tự có endpoint backend chỉ vì đã khai báo `port`. Cần một cơ chế phù hợp cung cấp EndpointSlice hoặc dùng kiểu liên kết được Kubernetes hỗ trợ cho trường hợp đó. Không được gán tùy ý một EndpointSlice có dữ liệu không khớp rồi kỳ vọng hệ thống chấp nhận.
+Such a Service does not automatically get backend endpoints merely because `port` is declared. An appropriate mechanism must supply an `EndpointSlice`, or a Kubernetes-supported binding mode for that case must be used. You cannot arbitrarily attach an `EndpointSlice` with mismatched data and expect the system to accept it.
 
-Điểm cần nhớ là “có Service” và “có backend được Service định tuyến tới” là hai điều kiện khác nhau. Khi DNS phân giải được tên nhưng kết nối thất bại, hãy kiểm tra cả endpoint, không chỉ kiểm tra Service tồn tại.
+Remember that "the Service exists" and "the Service has backends to route to" are two different conditions. When DNS resolves the name yet connections fail, check endpoints too—not just whether the Service exists.
 
-Service headless với `clusterIP: None` cũng có mô hình khác:
+A headless Service with `clusterIP: None` also follows a different model:
 
 ```yaml
 apiVersion: v1
@@ -272,73 +272,73 @@ spec:
       targetPort: 8080
 ```
 
-DNS của headless Service có thể trả về địa chỉ của các Pod thay vì một ClusterIP duy nhất. Đây là lựa chọn phù hợp cho một số hệ thống cần nhận diện từng backend, nhưng nó thay đổi giả định của client về DNS, cân bằng tải và vòng đời địa chỉ. Không đổi từ ClusterIP sang headless chỉ để “nhìn thấy Pod” mà chưa xác định rõ trách nhiệm của client.
+DNS for a headless Service can return individual Pod addresses instead of a single `ClusterIP`. This is suitable for systems that need to identify each backend individually, though it changes client assumptions about DNS, load balancing, and address lifecycles. Do not switch from `ClusterIP` to headless just to "see Pods" without clearly defining client responsibilities.
 
-## 7. Liên hệ với DiscoveryClient và Spring Cloud LoadBalancer
+## 7. Relationship with DiscoveryClient and Spring Cloud LoadBalancer
 
-### 7.1. Gọi Service qua DNS
+### 7.1. Calling a Service via DNS
 
-Nếu `order-service` chỉ cần gọi `inventory-service`, cấu hình URL tới tên Service thường đủ:
+If `order-service` only needs to call `inventory-service`, configuring the URL to the Service name is usually enough:
 
 ```properties
 inventory.base-url=http://inventory-service.shop.svc.cluster.local:8080
 ```
 
-Luồng này không yêu cầu Order đọc Service hoặc EndpointSlice qua Kubernetes API. Pod chỉ cần mạng, DNS và cấu hình endpoint đúng. Đây là cách giảm quyền RBAC và giảm số kết nối control plane.
+This path does not require `order-service` to read Services or EndpointSlices via the Kubernetes API. The Pod only needs networking, DNS, and the right endpoint configuration. This reduces RBAC permissions and minimizes control plane connections.
 
-Kubernetes chịu trách nhiệm cập nhật backend của Service. Client HTTP vẫn phải xử lý timeout, retry có kiểm soát, connection pool và lỗi tạm thời. DNS thành công không bảo đảm backend đang khỏe; endpoint và mạng vẫn cần được quan sát.
+Kubernetes is responsible for updating Service backends. The HTTP client must still handle timeouts, bounded retries, connection pooling, and transient errors. DNS succeeding does not guarantee backends are healthy; endpoints and networking still require observability.
 
-### 7.2. Dùng DiscoveryClient khi cần danh sách instance
+### 7.2. Using DiscoveryClient When an Instance List Is Needed
 
-DiscoveryClient tạo một abstraction để thành phần Spring hỏi danh sách instance theo tên dịch vụ. Backend tích hợp Kubernetes có thể lấy thông tin từ Service và EndpointSlice, tùy tính năng, phiên bản và cấu hình.
+`DiscoveryClient` creates an abstraction so a Spring component can query a list of instances by service name. A Kubernetes integration backend can pull data from `Service` and `EndpointSlice`, depending on features, version, and configuration.
 
-Luồng khái quát:
+High-level flow:
 
 ```text
 DiscoveryClient
-    -> bộ tích hợp Spring Cloud Kubernetes
-    -> Service và EndpointSlice
-    -> danh sách ServiceInstance
-    -> thành phần gọi dịch vụ
+    -> Spring Cloud Kubernetes integration
+    -> Service and EndpointSlice
+    -> List of ServiceInstance
+    -> Service-calling component
 ```
 
-Khi dùng cách này, cần xác minh:
+When using this approach, verify:
 
-- Tài nguyên nào được client đọc: Service, Endpoints, EndpointSlice, Pod hay metadata khác?
-- Client đọc trong namespace hiện tại hay nhiều namespace?
-- Dữ liệu được cache và refresh như thế nào?
-- Endpoint chưa ready có bị loại ra không?
-- Service port được ánh xạ thành host và port của ServiceInstance ra sao?
-- ServiceAccount có đúng quyền `get/list/watch` cần thiết không?
+- Which resources the client reads: `Service`, `Endpoints`, `EndpointSlice`, `Pod`, or other metadata?
+- Does the client read in the current namespace or across multiple namespaces?
+- How is data cached and refreshed?
+- Are unready endpoints filtered out?
+- How are Service ports mapped into `ServiceInstance` host and port?
+- Does the `ServiceAccount` have the required `get/list/watch` permissions?
 
-Không cấp quyền đọc toàn cluster chỉ vì một ứng dụng gọi DiscoveryClient. Nếu module và client cho phép giới hạn namespace, hãy đặt giới hạn theo phạm vi nghiệp vụ.
+Do not grant cluster-wide read permissions just because an application calls `DiscoveryClient`. If the module and client allow namespace scoping, restrict scope to the business boundary.
 
-### 7.3. Dùng Spring Cloud LoadBalancer
+### 7.3. Using Spring Cloud LoadBalancer
 
-Spring Cloud LoadBalancer có thể chọn một instance từ danh sách mà DiscoveryClient cung cấp. Khi đó có hai lớp cần phân biệt:
+Spring Cloud LoadBalancer can choose one instance from the list provided by `DiscoveryClient`. In that setup, two layers must be distinguished:
 
-| Lớp | Vai trò |
+| Layer | Role |
 |---|---|
-| Kubernetes Service | Điểm truy cập và chính sách định tuyến ở cấp cluster |
-| DiscoveryClient | Đọc và chuyển đổi thông tin backend thành ServiceInstance |
-| Spring Cloud LoadBalancer | Chọn một instance theo chiến lược client-side |
-| HTTP client | Mở kết nối, timeout, retry và xử lý phản hồi |
+| Kubernetes Service | Access point and cluster-level routing policy |
+| `DiscoveryClient` | Reads and converts backend data into `ServiceInstance`s |
+| Spring Cloud LoadBalancer | Picks one instance according to a client-side strategy |
+| HTTP client | Opens connections, enforces timeouts, retries, and handles responses |
 
-Nếu LoadBalancer chọn địa chỉ Pod từ EndpointSlice, ứng dụng đang tham gia cân bằng tải phía client. Nếu ứng dụng gọi ClusterIP của Service, Kubernetes tiếp tục chịu trách nhiệm chọn backend ở lớp nền tảng. Chồng nhiều lớp có thể hợp lệ, nhưng cần biết mỗi lớp đang chọn gì.
+If the LoadBalancer picks a Pod address from `EndpointSlice`, the application participates in client-side load balancing. If the application calls the Service's `ClusterIP`, Kubernetes continues selecting the backend at the infrastructure layer. Stacking multiple layers can be valid, provided you know what each layer is selecting.
 
-Một thiết kế có thể gặp hiện tượng request phân phối không như mong đợi vì:
+A design can exhibit unexpected request distribution because:
 
-- LoadBalancer chọn một instance, nhưng connection pool giữ kết nối lâu.
-- Cache discovery chưa kịp loại endpoint không còn ready.
-- Service và client-side load balancing cùng áp dụng chiến lược riêng.
-- Retry gửi lại request sang instance khác sau khi request đầu đã có thể được xử lý.
-- Cổng của Service và cổng của Pod bị ánh xạ sai.
+- LoadBalancer picks an instance, yet the connection pool keeps long-lived connections open.
+- The discovery cache has not evicted an endpoint that is no longer ready.
+- Both the Service and client-side load balancing apply separate strategies.
+- Retries send a request to another instance after the first request may already have been processed.
+- Service ports and Pod ports are mapped incorrectly.
 
-Retry chỉ nên bật khi thao tác có thể lặp an toàn hoặc có cơ chế idempotency. Không biến việc endpoint thay đổi thành lý do retry vô hạn.
+Retries should only be enabled when operations are safely repeatable or backed by idempotency. Do not turn endpoint churn into a reason for unbounded retries.
 
-## 8. RBAC cho việc đọc endpoint
+## 8. RBAC for Reading Endpoints
 
-Đọc EndpointSlice là quyền trên tài nguyên thuộc API group `discovery.k8s.io`. Ví dụ Role tối giản trong một namespace:
+Reading `EndpointSlice` requires permissions on resources in the `discovery.k8s.io` API group. Example minimal `Role` in one namespace:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -355,9 +355,9 @@ rules:
     verbs: ["get", "list", "watch"]
 ```
 
-Role này chỉ minh họa phạm vi tài nguyên; quyền thực tế phải khớp hành vi của integration đang dùng. Một client có thể còn cần `endpoints`, `pods` hoặc `configmaps` cho tính năng khác. Không đoán quyền từ tên dependency.
+This `Role` only illustrates resource scope; actual permissions must match the behavior of the integration in use. A client might also need `endpoints`, `pods`, or `configmaps` for other features. Do not guess permissions from dependency names.
 
-Một RoleBinding gắn Role với ServiceAccount:
+A `RoleBinding` binds the `Role` to a `ServiceAccount`:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -375,131 +375,131 @@ roleRef:
   name: order-discovery-reader
 ```
 
-Các lỗi thường gặp:
+Common mistakes:
 
-| Lỗi | Hậu quả |
+| Mistake | Consequence |
 |---|---|
-| Có ServiceAccount nhưng không có RoleBinding | API trả `403 Forbidden` |
-| Chỉ cấp quyền trên core API nhưng bỏ qua `discovery.k8s.io` | Không đọc được EndpointSlice |
-| Role ở namespace `shop`, nhưng client đọc namespace khác | Quyền không áp dụng cho tài nguyên ngoài namespace |
-| Chỉ có `get`, trong khi client dùng `list/watch` | Discovery khởi động hoặc refresh thất bại |
-| Cấp `cluster-admin` để chữa `403` | Quyền vượt xa nhu cầu và tăng rủi ro |
+| `ServiceAccount` exists without a `RoleBinding` | API returns `403 Forbidden` |
+| Granting permissions on core API only and omitting `discovery.k8s.io` | Cannot read `EndpointSlice` |
+| `Role` in namespace `shop`, while client reads another namespace | Permissions do not apply outside that namespace |
+| Granting `get` only, while client uses `list/watch` | Discovery startup or refresh fails |
+| Granting `cluster-admin` to fix `403` | Permissions far exceed need and increase risk |
 
-Nếu không cần đọc Kubernetes API, có thể dùng Service/DNS và tránh cấp các quyền này. Nếu cần discovery động, hãy bắt đầu từ log hoặc tài liệu cấu hình của integration để xác định thao tác API thực tế, sau đó thu hẹp quyền.
+If you do not need to read the Kubernetes API, use Service/DNS and avoid granting these permissions. If dynamic discovery is needed, start from logs or the integration's configuration docs to determine actual API operations, then narrow permissions.
 
-## 9. EndpointSlice thay đổi và tính nhất quán tạm thời
+## 9. EndpointSlice Churn and Eventual Consistency
 
-Endpoint không phải dữ liệu tĩnh. Khi Pod mới vượt readiness, địa chỉ có thể được thêm vào tập ready. Khi Pod dừng hoặc mất readiness, địa chỉ có thể bị loại hoặc chuyển trạng thái. Những bước này diễn ra qua các controller và cơ chế mạng, nên có độ trễ giữa thay đổi của Pod và quan sát của từng client.
+Endpoints are not static data. When a new Pod passes readiness, its address can be added to the ready set. When a Pod stops or loses readiness, its address can be removed or change state. These steps pass through controllers and networking mechanisms, so there is latency between a Pod state change and each client observing it.
 
-Một client discovery cần chịu được:
+A discovery client must tolerate:
 
-- EndpointSlice đến theo nhiều sự kiện.
-- Watch bị ngắt và phải nối lại.
-- Cache tạm thời chứa dữ liệu cũ.
-- Một Pod vừa sẵn sàng nhưng ứng dụng chưa được mọi nơi nhìn thấy.
-- Một Pod vừa dừng nhưng connection pool vẫn còn kết nối cũ.
-- Các instance thay đổi trong lúc request đang thực hiện.
+- `EndpointSlice` updates arriving across multiple events.
+- Watches disconnecting and having to reconnect.
+- Caches temporarily holding stale data.
+- A Pod just becoming ready while not yet visible everywhere.
+- A Pod just stopping while connection pools still hold old connections.
+- Instances changing while requests are in flight.
 
-Không dùng cache discovery như nguồn sự thật tuyệt đối cho giao dịch. Cache giúp giảm truy vấn và phản ứng nhanh hơn, nhưng logic nghiệp vụ vẫn phải xử lý lỗi kết nối và phản hồi không thành công.
+Do not treat the discovery cache as an absolute source of truth for transactions. Caching reduces queries and speeds up reactions, but business logic must still handle connection failures and unsuccessful responses.
 
-Với Spring Cloud Kubernetes, cần quan sát thời điểm đồng bộ gần nhất, lỗi watch, kích thước danh sách instance và độ trễ refresh nếu integration cung cấp các tín hiệu này. Không ghi token, Secret hoặc toàn bộ nội dung nhạy cảm vào log khi chẩn đoán.
+With Spring Cloud Kubernetes, monitor last sync time, watch errors, instance list size, and refresh latency if the integration exposes those signals. Do not log tokens, Secrets, or full sensitive payloads during diagnostics.
 
-## 10. Quy trình điều tra khi Service không tới được Pod
+## 10. Investigation Procedure When a Service Cannot Reach Pods
 
-Khi `order-service` không gọi được `inventory-service`, kiểm tra theo lớp:
+When `order-service` cannot reach `inventory-service`, inspect layer by layer:
 
-1. Tên Service có đúng namespace và DNS suffix không?
-2. Service có port và `targetPort` đúng với ứng dụng không?
-3. Selector của Service có khớp nhãn Pod không?
-4. Có EndpointSlice liên quan tới Service không?
-5. Endpoint có địa chỉ và cổng đúng không?
-6. Điều kiện `ready` của endpoint là gì?
-7. Pod có lắng nghe trên đúng interface và cổng không?
-8. NetworkPolicy hoặc firewall có chặn lưu lượng không?
-9. Client có cache địa chỉ cũ hoặc giữ connection lâu không?
-10. Nếu dùng DiscoveryClient, ServiceAccount có quyền trên đúng namespace và API group không?
+1. Does the Service name have the right namespace and DNS suffix?
+2. Do the Service `port` and `targetPort` match the application?
+3. Does the Service selector match Pod labels?
+4. Is there an `EndpointSlice` associated with the Service?
+5. Do endpoints have the right addresses and ports?
+6. What is the `ready` condition of each endpoint?
+7. Is the Pod listening on the right interface and port?
+8. Is a `NetworkPolicy` or firewall blocking traffic?
+9. Is the client caching old addresses or holding stale connections?
+10. If using `DiscoveryClient`, does the `ServiceAccount` have permissions in the right namespace and API group?
 
-Bảng sau giúp tách nguyên nhân:
+The following table helps isolate the cause:
 
-| Hiện tượng | Lớp nên kiểm tra trước | Diễn giải |
+| Symptom | Layer to inspect first | Interpretation |
 |---|---|---|
-| DNS không phân giải | Namespace, tên Service và DNS | Chưa tới bước kiểm tra EndpointSlice |
-| DNS có kết quả nhưng connection refused | Pod, cổng, targetPort và ứng dụng | Có địa chỉ nhưng không có tiến trình nhận kết nối |
-| Timeout | Mạng, NetworkPolicy, node và Pod | Cần phân biệt bị chặn với backend không phản hồi |
-| Service không có backend | Selector, nhãn Pod và readiness | Có thể Deployment chạy nhưng Service chọn nhầm |
-| Discovery trả danh sách rỗng | RBAC, namespace, API group và cache | Client có thể không đọc được hoặc lọc hết endpoint |
-| Request tới Pod cũ | Cache, connection pool và thời điểm refresh | Endpoint đã đổi nhưng client chưa hội tụ |
-| API trả 403 | Role, RoleBinding, ServiceAccount | Đây là lỗi quyền đọc control plane, khác lỗi HTTP nghiệp vụ |
+| DNS fails to resolve | Namespace, Service name, and DNS | Has not reached the `EndpointSlice` step yet |
+| DNS returns a result but connection refused | Pod, port, `targetPort`, and application | Address exists, but no process accepts connections |
+| Timeout | Network, `NetworkPolicy`, node, and Pod | Distinguish blocked traffic from an unresponsive backend |
+| Service has no backends | Selector, Pod labels, and readiness | Deployment may be running while Service selects the wrong targets |
+| Discovery returns empty list | RBAC, namespace, API group, and cache | Client cannot read or filters out all endpoints |
+| Requests hit old Pods | Cache, connection pool, and refresh timing | Endpoints changed but the client has not converged |
+| API returns 403 | `Role`, `RoleBinding`, `ServiceAccount` | Control plane read permission error, distinct from business HTTP errors |
 
-Không giải quyết lỗi DNS bằng cách cấp thêm RBAC. Không giải quyết lỗi `403` bằng cách đổi readiness. Mỗi lớp có bằng chứng riêng cần kiểm tra.
+Do not solve DNS errors by adding RBAC. Do not solve `403` errors by changing readiness. Each layer has its own evidence to inspect.
 
-## 11. Thực hành nhỏ: thêm một Pod mà không làm gián đoạn
+## 11. Mini-Exercise: Adding a Pod Without Disruption
 
-Giả sử `inventory-service` đang có hai Pod. Mục tiêu là thêm Pod thứ ba an toàn.
+Suppose `inventory-service` currently has two Pods. The goal is to add a third Pod safely.
 
-Luồng mong đợi:
+Expected flow:
 
 ```text
-Pod mới được tạo
-    -> ứng dụng Spring khởi động
-    -> startup probe vượt qua (nếu có)
-    -> readiness probe thành công
-    -> EndpointSlice công bố endpoint ready
-    -> Service/LoadBalancer có thể chọn backend
+New Pod created
+    -> Spring application starts
+    -> startup probe passes (if configured)
+    -> readiness probe succeeds
+    -> EndpointSlice publishes ready endpoint
+    -> Service/LoadBalancer can select backend
 ```
 
-Cần xác định:
+Verify that:
 
-- Readiness chỉ thành công sau khi ứng dụng đã có cấu hình bắt buộc.
-- Cổng ứng dụng và `targetPort` khớp.
-- Pod mới mang đúng nhãn Service selector.
-- EndpointSlice có thêm địa chỉ với cổng đúng.
-- Lưu lượng thử nghiệm tới Pod mới thành công trước khi tăng tải.
-- Khi Pod bị dừng, readiness giảm hoặc quá trình termination loại Pod khỏi lựa chọn mới trước khi tiến trình kết thúc.
+- Readiness passes only after the application has mandatory configuration.
+- Application port and `targetPort` match.
+- The new Pod carries the right Service selector labels.
+- `EndpointSlice` gains the new address with the right port.
+- Test traffic to the new Pod succeeds before increasing load.
+- When a Pod is stopped, readiness drops or termination removes the Pod from new selection before the process exits.
 
-Với một ứng dụng Spring dùng DiscoveryClient, danh sách instance có thể cập nhật sau thời điểm EndpointSlice thay đổi. Vì vậy “Pod đã ready” và “mọi client đã thấy Pod” không phải cùng một thời điểm. Test rollout cần có khoảng hội tụ và kiểm tra lỗi thực tế.
+For a Spring application using `DiscoveryClient`, the instance list may update after `EndpointSlice` changes. Thus, "Pod is ready" and "every client sees the Pod" are not the exact same instant. Rollout tests need a convergence window and real error checking.
 
-## 12. Các nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-### “Service là một Pod đặc biệt”
+### "A Service is a special kind of Pod"
 
-Service là abstraction truy cập và định tuyến. Pod chạy ứng dụng; EndpointSlice ghi backend mà Service có thể liên quan. Ba khái niệm có vòng đời và trách nhiệm khác nhau.
+A Service is an access and routing abstraction. Pods run applications; `EndpointSlice` records backends a Service can associate with. The three concepts have distinct lifecycles and responsibilities.
 
-### “Service tồn tại là chắc chắn có backend”
+### "If a Service exists, it definitely has backends"
 
-Service không selector hoặc selector sai có thể không có endpoint phù hợp. Hãy kiểm tra EndpointSlice và nhãn Pod.
+A selectorless Service or one with a wrong selector may have no matching endpoints. Check `EndpointSlice` and Pod labels.
 
-### “Tất cả địa chỉ trong EndpointSlice đều nhận request mới”
+### "Every address in an EndpointSlice receives new requests"
 
-Endpoint có thể chưa ready hoặc đang terminating. Client phải tôn trọng điều kiện và chính sách của integration.
+An endpoint can be unready or terminating. Clients must respect conditions and integration policies.
 
-### “Readiness làm ứng dụng khỏe tuyệt đối”
+### "Readiness makes the application completely healthy"
 
-Readiness chỉ mô tả khả năng nhận lưu lượng theo tiêu chí đã chọn tại thời điểm kiểm tra. Nó không bảo đảm mọi giao dịch sẽ thành công.
+Readiness only reflects traffic-serving eligibility per chosen criteria at check time. It does not guarantee every transaction will succeed.
 
-### “Dùng EndpointSlice nghĩa là ứng dụng phải gọi API server”
+### "Using EndpointSlice means the application must call the API server"
 
-Không bắt buộc. Client thường gọi Service qua DNS; thành phần discovery mới có thể đọc EndpointSlice để tạo danh sách instance.
+Not required. Clients typically call a Service via DNS; only discovery components read `EndpointSlice` to build an instance list.
 
-### “Có DiscoveryClient là không cần Service”
+### "Having DiscoveryClient means Service is unnecessary"
 
-DiscoveryClient vẫn cần một nguồn discovery và chính sách kết nối. Trong Kubernetes, Service thường là phần định danh và cấu hình nền tảng; DiscoveryClient không tự xóa mọi vai trò của Service.
+`DiscoveryClient` still needs a discovery source and connection policy. In Kubernetes, `Service` is usually the foundational identity and configuration anchor; `DiscoveryClient` does not automatically replace every role of a `Service`.
 
-## 13. Checklist thiết kế
+## 13. Design Checklist
 
-Trước khi triển khai ứng dụng Spring cùng Service, hãy trả lời:
+Before deploying a Spring application alongside a Service, answer:
 
-- Tên Service, namespace, port và targetPort là gì?
-- Selector của Service khớp chính xác nhãn trên Pod template chưa?
-- Backend cần ClusterIP hay headless Service?
-- Readiness probe kiểm tra điều kiện nào để endpoint được nhận lưu lượng?
-- Có cần xem EndpointSlice trong ứng dụng, hay gọi Service qua DNS đã đủ?
-- Nếu dùng DiscoveryClient, client cần đọc tài nguyên và namespace nào?
-- Spring Cloud LoadBalancer đang chọn ClusterIP hay instance backend?
-- Cache, watch, timeout và retry xử lý thay đổi endpoint ra sao?
-- Khi Pod termination bắt đầu, lưu lượng mới được dừng trước khi container thoát thế nào?
-- Có metric hoặc log cho số instance, thời điểm refresh và lỗi discovery không?
+- What are the Service name, namespace, `port`, and `targetPort`?
+- Does the Service selector match the exact labels on the Pod template?
+- Does the backend need a `ClusterIP` or headless Service?
+- Which conditions does the readiness probe verify before an endpoint accepts traffic?
+- Does the application need to inspect `EndpointSlice`, or is calling the Service via DNS enough?
+- If using `DiscoveryClient`, which resources and namespaces does the client need to read?
+- Is Spring Cloud LoadBalancer choosing a `ClusterIP` or backend instance addresses?
+- How do caching, watches, timeouts, and retries handle endpoint changes?
+- When Pod termination begins, how is new traffic stopped before the container exits?
+- Are there metrics or logs for instance count, refresh timestamps, and discovery errors?
 
-Nếu câu trả lời chỉ là “ứng dụng cần gọi một dịch vụ có tên cố định”, Service/DNS thường là điểm bắt đầu hợp lý. Nếu ứng dụng cần danh sách instance hoặc lựa chọn theo metadata, DiscoveryClient và Spring Cloud LoadBalancer có thể phù hợp, nhưng cần kèm RBAC tối thiểu, cache có giới hạn và xử lý lỗi rõ ràng.
+If the answer is simply "the application needs to call a service with a fixed name," Service/DNS is usually the sensible starting point. If the application needs an instance list or metadata-based selection, `DiscoveryClient` and Spring Cloud LoadBalancer can fit, provided they come with minimal RBAC, bounded caching, and clear error handling.
 
-Endpoints và EndpointSlice là cầu nối giữa trạng thái Pod và lưu lượng Service. Hiểu cầu nối đó giúp thiết kế readiness đúng, điều tra lỗi theo lớp và quyết định khi nào tính năng Spring Cloud Kubernetes thật sự cần thiết.
+Endpoints and `EndpointSlice` are the bridge between Pod state and Service traffic. Understanding that bridge helps design accurate readiness checks, diagnose errors by layer, and decide when Spring Cloud Kubernetes features are truly necessary.

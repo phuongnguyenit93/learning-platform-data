@@ -1,28 +1,28 @@
-# Phân biệt đổi gói dịch vụ, đổi tham số và cập nhật context
+# Distinguishing Plan Changes, Parameter Changes, and Context Updates
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, service broker nhận yêu cầu cập nhật service instance theo Open Service Broker API (OSB API). Một request update có thể liên quan đến ba loại dữ liệu khác nhau: gói dịch vụ được chọn, các tham số cấu hình riêng của broker và context do platform cung cấp. Ba loại dữ liệu này có mục đích, quyền sở hữu và tác động vận hành khác nhau.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, a service broker receives service instance update requests according to the Open Service Broker API (OSB API). An update request may involve three different types of data: the selected service plan, broker-specific configuration parameters, and platform-provided context. These three types of data have distinct purposes, ownership, and operational impact.
 
-Đổi plan có thể làm thay đổi cấp dịch vụ, quota, chi phí hoặc loại tài nguyên. Đổi parameters có thể điều chỉnh cấu hình như dung lượng, backup hay giới hạn kết nối mà không nhất thiết đổi plan. Context mô tả môi trường hoặc phạm vi platform gắn với instance, chẳng hạn organization, space, cluster hoặc namespace. Nếu gộp cả ba vào một khối cấu hình duy nhất, broker dễ cập nhật nhầm dữ liệu sở hữu, áp dụng sai migration hoặc làm mất metadata cần thiết để xử lý các request sau.
+Changing a plan can alter the service tier, quota, pricing, or resource type. Changing parameters can adjust settings such as storage size, backups, or connection limits without necessarily changing the plan. Context describes the platform environment or scope attached to the instance, such as organization, space, cluster, or namespace. If all three are lumped into a single configuration block, the broker can easily overwrite ownership data, apply the wrong migration, or lose metadata required to handle future requests.
 
-Bài học này tập trung vào cách đọc request update, xác định chính xác phần nào thay đổi, kiểm tra khả năng của plan và platform, sau đó triển khai quy trình cập nhật có kiểm soát trong Spring Cloud Service Broker.
+This lesson focuses on how to parse an update request, accurately determine which parts changed, verify plan and platform capabilities, and implement a controlled update workflow in Spring Cloud Service Broker.
 
-## 1. Ba loại thay đổi có ý nghĩa khác nhau
+## 1. Three Types of Changes Have Different Meanings
 
-Trước khi xử lý endpoint update, cần phân loại dữ liệu:
+Before processing the update endpoint, classify the incoming data:
 
-| Loại thay đổi | Dữ liệu đại diện | Ai quyết định | Tác động thường gặp |
+| Change type | Representative data | Who decides | Common impact |
 |---|---|---|---|
-| Đổi service plan | **plan_id** | Người dùng hoặc platform chọn plan đích | Thay cấp dịch vụ, quota, tính năng, chi phí hoặc cấu hình tài nguyên |
-| Đổi tham số | **parameters** | Người dùng hoặc client gửi cấu hình theo schema của broker | Thay đổi thuộc tính của instance như dung lượng, backup, retention hoặc giới hạn kết nối |
-| Cập nhật context | **context** | Platform cung cấp theo môi trường tích hợp | Bổ sung hoặc làm mới metadata về tenant, organization, space, cluster, namespace hoặc môi trường |
+| Service plan change | **plan_id** | User or platform chooses target plan | Changes service tier, quota, features, pricing, or resource profile |
+| Parameter change | **parameters** | User or client sends configuration per broker schema | Modifies instance attributes like storage, backup, retention, or connection limit |
+| Context update | **context** | Platform supplies per integration environment | Adds or refreshes metadata about tenant, organization, space, cluster, namespace, or environment |
 
-Một request có thể chỉ thay đổi một loại dữ liệu hoặc kết hợp nhiều loại. Ví dụ, người dùng chuyển từ plan nhỏ sang plan tiêu chuẩn đồng thời tăng dung lượng và bật backup. Một platform cũng có thể gửi context hiện tại trong request update dù người dùng không thay đổi cấu hình dịch vụ.
+A single request may change only one type of data or combine multiple types. For example, a user transitions from a small plan to a standard plan while also increasing storage and enabling backups. A platform may also send the current context in an update request even when the user did not alter service configuration.
 
-Không nên suy luận rằng cứ có request update là plan đã thay đổi. Cũng không nên coi context là một tập parameters do người dùng tự do sửa. Broker cần phân loại thay đổi dựa trên dữ liệu hiện tại đã lưu, dữ liệu request và quy tắc OSB API.
+Do not assume that every update request implies a plan change. Nor should context be treated as a parameter set freely editable by end users. The broker must classify changes based on stored current state, request data, and OSB API rules.
 
-## 2. Update service instance trong OSB API
+## 2. Updating a Service Instance in the OSB API
 
-Endpoint cập nhật service instance là:
+The endpoint for updating a service instance is:
 
 ~~~http
 PATCH /v2/service_instances/{instance_id}
@@ -30,25 +30,25 @@ X-Broker-API-Version: 2.17
 Content-Type: application/json
 ~~~
 
-Nếu broker cần thực hiện thao tác bất đồng bộ, platform có thể gửi query parameter **accepts_incomplete=true** để cho biết nó chấp nhận workflow bất đồng bộ:
+If the broker needs to run the operation asynchronously, the platform may send the query parameter **accepts_incomplete=true** to indicate it accepts asynchronous workflows:
 
 ~~~http
 PATCH /v2/service_instances/instance-7f3a?accepts_incomplete=true
 ~~~
 
-Request update thường có các trường:
+An update request typically includes the following fields:
 
-| Trường | Ý nghĩa | Cách sử dụng |
+| Field | Meaning | How it is used |
 |---|---|---|
-| **service_id** | ID của service offering | Xác định offering của instance; phải nhất quán với instance đã tồn tại |
-| **plan_id** | ID của plan đích | Gửi khi yêu cầu chuyển plan; broker kiểm tra khả năng update |
-| **parameters** | Tham số cấu hình | Validate theo schema update của plan và quy tắc nghiệp vụ |
-| **context** | Context platform | Cung cấp ngữ cảnh tích hợp liên quan đến thao tác update |
-| **previous_values** | Một số giá trị trước cập nhật | Giúp broker biết trạng thái cũ mà platform cung cấp, nhất là khi cần xử lý chuyển plan |
+| **service_id** | ID of the service offering | Identifies the instance's offering; must match the existing instance |
+| **plan_id** | ID of the target plan | Sent when requesting a plan transition; broker verifies update capability |
+| **parameters** | Configuration parameters | Validated against the plan's update schema and business rules |
+| **context** | Platform context | Provides integration context associated with the update operation |
+| **previous_values** | Certain pre-update values | Helps the broker see the prior state known to the platform, especially when handling plan transitions |
 
-Các trường tùy chọn và điều kiện bắt buộc cụ thể cần được đối chiếu với phiên bản OSB API mà broker hỗ trợ. Trong xử lý nghiệp vụ, broker nên phân biệt rõ trường không xuất hiện, trường xuất hiện với object rỗng và trường xuất hiện với giá trị mới.
+Specific optional fields and required conditions must be checked against the OSB API version supported by the broker. In business logic, the broker should clearly distinguish an absent field, a field present with an empty object, and a field present with new values.
 
-Ví dụ request kết hợp đổi plan và parameters:
+Example request combining a plan change and parameters:
 
 ~~~json
 {
@@ -70,7 +70,7 @@ Ví dụ request kết hợp đổi plan và parameters:
 }
 ~~~
 
-Ví dụ chỉ đổi parameters, giữ nguyên plan:
+Example changing only parameters while keeping the same plan:
 
 ~~~json
 {
@@ -82,28 +82,28 @@ Ví dụ chỉ đổi parameters, giữ nguyên plan:
 }
 ~~~
 
-Trong ví dụ thứ hai, không có plan ID đích mới. Broker cần giữ plan hiện tại và xác định schema update tương ứng với plan đó. Không được tự chọn một plan mặc định chỉ vì request không gửi plan ID.
+In the second example, there is no new target plan ID. The broker must keep the current plan and select the update schema corresponding to that plan. Do not choose a default plan simply because the request omits a plan ID.
 
-## 3. Đổi service plan: thay đổi cấp dịch vụ
+## 3. Changing the Service Plan: Changing the Service Tier
 
-Service plan mô tả một cấp hoặc cấu hình dịch vụ được công bố trong catalog. Hai plan có thể khác nhau về CPU, RAM, dung lượng lưu trữ, số kết nối, backup, SLA, vùng triển khai hoặc mức giá.
+A service plan describes a tier or service configuration advertised in the catalog. Two plans may differ in CPU, RAM, storage capacity, connection count, backups, SLA, deployment region, or pricing.
 
-Ví dụ:
+Example:
 
-| Thuộc tính | Plan small | Plan standard |
+| Attribute | Plan small | Plan standard |
 |---|---:|---:|
 | vCPU | 1 | 2 |
 | RAM | 2 GB | 8 GB |
-| Storage ban đầu | 20 GB | 100 GB |
-| Kết nối tối đa | 50 | 200 |
-| Backup tự động | Tùy chọn | Có |
-| Phạm vi hỗ trợ | Development | Production |
+| Initial storage | 20 GB | 100 GB |
+| Max connections | 50 | 200 |
+| Automated backup | Optional | Included |
+| Support scope | Development | Production |
 
-Khi người dùng chọn plan standard cho instance đang chạy plan small, platform gửi plan ID của plan đích. Broker phải kiểm tra service offering có công bố khả năng cập nhật plan hay không.
+When a user selects the standard plan for an instance currently running the small plan, the platform sends the target plan ID. The broker must verify whether the service offering advertises plan update capability.
 
-### 3.1. plan_updateable là capability về đổi plan
+### 3.1. plan_updateable Is a Capability for Plan Changes
 
-Trong catalog, service có thể công bố:
+In the catalog, a service can declare:
 
 ~~~json
 {
@@ -124,41 +124,41 @@ Trong catalog, service có thể công bố:
 }
 ~~~
 
-**plan_updateable: true** thể hiện broker hỗ trợ thay đổi plan cho service offering theo quy tắc OSB API. Chỉ khai báo capability này khi broker thực sự có thể thực hiện và quản lý chuyển đổi plan.
+**plan_updateable: true** indicates that the broker supports plan changes for the service offering per OSB API rules. Only declare this capability when the broker can genuinely execute and manage plan transitions.
 
-Cần phân biệt hai việc:
+Two things must be distinguished:
 
-- **Đổi parameters:** thay đổi cấu hình theo schema của instance; không nhất thiết chuyển plan.
-- **Đổi plan:** chuyển instance từ plan hiện tại sang plan khác; cần hỗ trợ plan update theo capability đã công bố.
+- **Parameter change:** modifies configuration per the instance's schema; does not necessarily change the plan.
+- **Plan change:** moves the instance from its current plan to another plan; requires plan update support per the advertised capability.
 
-Một broker có thể hỗ trợ cập nhật parameters nhưng không hỗ trợ chuyển plan. Trong trường hợp đó, broker không nên công bố **plan_updateable: true** chỉ vì endpoint update đã tồn tại. Ngược lại, nếu công bố capability plan update, broker phải xử lý đúng yêu cầu chuyển plan và các lỗi tương ứng.
+A broker may support parameter updates without supporting plan transitions. In that case, the broker should not advertise **plan_updateable: true** merely because the update endpoint exists. Conversely, if it advertises plan update capability, the broker must properly handle plan transition requests and corresponding errors.
 
-### 3.2. Kiểm tra khả năng chuyển đổi
+### 3.2. Checking Transition Compatibility
 
-Không phải mọi cặp plan đều có thể chuyển đổi. Broker nên duy trì ma trận tương thích hoặc policy theo offering:
+Not every pair of plans can transition between each other. The broker should maintain a compatibility matrix or per-offering policy:
 
-| Plan hiện tại | Plan đích | Quyết định minh họa | Lý do |
+| Current plan | Target plan | Illustrative decision | Reason |
 |---|---|---|---|
-| small | standard | Cho phép | Có thể tăng tài nguyên tại chỗ |
-| standard | enterprise | Cho phép có điều kiện | Cần kiểm tra quota và migration |
-| enterprise | small | Từ chối | Không thể giảm dung lượng đang sử dụng |
-| plan vùng A | plan vùng B | Từ chối hoặc migration riêng | Thay đổi vị trí dữ liệu có rủi ro cao |
+| small | standard | Permitted | Resources can be scaled up in place |
+| standard | enterprise | Conditionally permitted | Requires quota check and migration |
+| enterprise | small | Rejected | Cannot shrink storage currently in use |
+| region A plan | region B plan | Rejected or separate migration | Changing data locality carries high risk |
 
-Đây là quy tắc sản phẩm của broker, không phải danh sách chuyển đổi được OSB API định nghĩa sẵn. Broker phải xác định các plan có thể chuyển đổi, điều kiện tiên quyết, thời gian downtime, chi phí và cách phục hồi.
+These are the broker's product rules, not a predefined transition list in the OSB API. The broker must determine which plans can transition, along with prerequisites, downtime, cost, and recovery procedures.
 
-### 3.3. previous_values hỗ trợ nhận diện trạng thái cũ
+### 3.3. previous_values Helps Identify Prior State
 
-**previous_values** có thể chứa các giá trị trước cập nhật mà platform biết, chẳng hạn service ID, plan ID và một số định danh context của platform trong các tích hợp tương ứng. Nó giúp broker đối chiếu trạng thái trước và sau khi update.
+**previous_values** may contain pre-update values known to the platform, such as service ID, plan ID, and certain platform context identifiers in relevant integrations. It helps the broker compare state before and after the update.
 
-Không nên coi **previous_values** là kho lưu toàn bộ cấu hình trước đó. Các tham số tùy chỉnh của broker có thể không có mặt ở đây. Nếu cần so sánh parameters cũ với mới, broker phải đọc trạng thái instance đã lưu trong database của mình.
+Do not treat **previous_values** as a complete repository of all prior configuration. Broker-custom parameters may not be present there. If old parameters need to be compared with new ones, the broker must read the stored instance state from its own database.
 
-Broker cũng cần kiểm tra giá trị cũ có khớp với bản ghi hiện tại hay không. Nếu platform gửi **previous_values.plan_id** khác plan broker đang lưu, có thể đã xảy ra request đồng thời, trạng thái stale hoặc lỗi đồng bộ. Cần xử lý xung đột có chủ đích thay vì ghi đè im lặng.
+The broker also needs to verify whether the old values match the current record. If the platform sends a **previous_values.plan_id** that differs from the plan stored by the broker, a concurrent request, stale state, or synchronization issue may have occurred. Handle conflicts deliberately instead of silently overwriting.
 
-## 4. Đổi parameters: thay đổi cấu hình của instance
+## 4. Changing Parameters: Updating Instance Configuration
 
-Parameters là dữ liệu cấu hình riêng do broker định nghĩa. Chúng có thể ảnh hưởng đến tài nguyên thực tế nhưng không nhất thiết thay đổi service plan.
+Parameters are custom configuration data defined by the broker. They can affect actual resources without necessarily changing the service plan.
 
-Ví dụ, trong cùng plan standard, người dùng có thể bật/tắt backup, thay đổi connection limit hoặc điều chỉnh thời gian lưu log. Các tham số này được mô tả trong catalog tại schema update của plan.
+For instance, within the same standard plan, a user might enable/disable backups, change the connection limit, or adjust log retention duration. These parameters are described in the catalog under the plan's update schema.
 
 ~~~json
 {
@@ -195,67 +195,67 @@ Ví dụ, trong cùng plan standard, người dùng có thể bật/tắt backup
 }
 ~~~
 
-Schema cho update có thể khác schema cho create. Ví dụ, region được chọn lúc tạo instance nhưng không cho đổi sau khi dữ liệu đã được đặt ở một vùng. Dung lượng có thể chỉ được tăng, không được giảm dưới mức đang sử dụng. Vì vậy, không nên dùng nguyên schema create cho update mà không xem xét vòng đời và khả năng của provider.
+The update schema may differ from the create schema. For example, a region is chosen at instance creation and cannot be changed once data resides in that region. Storage may only be allowed to grow, not shrink below current usage. Therefore, never reuse the create schema verbatim for updates without reviewing lifecycle constraints and provider capabilities.
 
-### 4.1. Không đồng nhất parameters với plan
+### 4.1. Do Not Conflate Parameters with Plans
 
-Giả sử instance đang dùng plan standard có 100 GB storage. Người dùng yêu cầu tăng lên 150 GB bằng parameters. Nếu plan standard cho phép phạm vi 100 đến 500 GB, broker có thể giữ nguyên plan và cập nhật tham số.
+Suppose an instance is on the standard plan with 100 GB of storage. The user asks to increase it to 150 GB via parameters. If the standard plan permits a range of 100 to 500 GB, the broker can keep the same plan and update the parameter.
 
-Nếu người dùng yêu cầu chuyển sang plan enterprise, plan ID phải chỉ ra plan đích. Broker kiểm tra khả năng chuyển plan, giới hạn của plan mới và những thay đổi cấu hình đi kèm.
+If the user asks to switch to the enterprise plan, the plan ID must indicate the target plan. The broker checks plan transition capability, the new plan's limits, and any accompanying configuration changes.
 
-Một bảng phân loại đơn giản:
+A simple classification table:
 
-| Yêu cầu người dùng | Trường request chính | Plan có đổi không? |
+| User request | Primary request field | Does the plan change? |
 |---|---|---|
-| Bật backup | **parameters.backup_enabled** | Không |
-| Tăng storage trong giới hạn plan | **parameters.storage_gb** | Không |
-| Tăng giới hạn kết nối trong cùng plan | **parameters.connection_limit** | Không |
-| Chuyển small sang standard | **plan_id** | Có |
-| Chuyển plan và bật tính năng backup | **plan_id** và **parameters** | Có |
-| Đổi namespace/tenant do platform quản lý | **context** | Không tự suy ra |
+| Enable backups | **parameters.backup_enabled** | No |
+| Increase storage within plan limits | **parameters.storage_gb** | No |
+| Raise connection limit within same plan | **parameters.connection_limit** | No |
+| Switch small to standard | **plan_id** | Yes |
+| Switch plan and enable backups | **plan_id** and **parameters** | Yes |
+| Change platform-managed namespace/tenant | **context** | Not inferred automatically |
 
-### 4.2. Quy tắc merge và giá trị bị bỏ qua
+### 4.2. Merge Rules and Omitted Values
 
-OSB API không tự định nghĩa chính sách merge mọi tham số tùy chỉnh của broker. Broker cần quy định rõ cách diễn giải object **parameters** trong update.
+The OSB API does not automatically define merge policies for every broker-custom parameter. The broker must explicitly specify how the **parameters** object is interpreted during an update.
 
-Một chính sách phổ biến là chỉ cập nhật các thuộc tính có mặt trong request và giữ nguyên những thuộc tính không được gửi. Tuy nhiên, nếu broker chọn cách merge này, cần kiểm soát rõ các trường hợp:
+A common policy is to update only the properties present in the request while preserving omitted properties. However, if the broker adopts this merge strategy, it must handle edge cases explicitly:
 
-- Field bị bỏ qua nghĩa là giữ nguyên.
-- Field được gửi với giá trị mới nghĩa là thay đổi.
-- Field được gửi với **null** chỉ có ý nghĩa nếu schema và business rule cho phép.
-- Object rỗng không được tự động hiểu là xóa toàn bộ cấu hình.
-- Giá trị default của schema không tự động ghi đè cấu hình hiện tại khi update.
+- An omitted field means keep existing value.
+- A field sent with a new value means change it.
+- A field sent as **null** is meaningful only if schema and business rules allow it.
+- An empty object must not automatically mean clearing the entire configuration.
+- Schema default values must not automatically overwrite current configuration during an update.
 
-Ví dụ, request chỉ có **backup_enabled** không nên vô tình reset **storage_gb** về giá trị mặc định. Broker có thể lưu cấu hình đã chuẩn hóa trong instance configuration và áp dụng patch có kiểm soát lên bản ghi hiện tại.
+For example, a request containing only **backup_enabled** must not accidentally reset **storage_gb** to its default. The broker can store the normalized configuration in the instance record and apply a controlled patch to the existing record.
 
-## 5. Cập nhật context: metadata thuộc platform
+## 5. Updating Context: Platform-Owned Metadata
 
-Context là object do platform cung cấp để mô tả môi trường hoặc phạm vi mà service instance được tạo và quản lý. Nó có thể chứa thông tin như platform, organization, space, cluster, namespace, project hoặc tenant theo mô hình tích hợp.
+Context is an object provided by the platform to describe the environment or scope in which a service instance is created and managed. It can contain details like platform, organization, space, cluster, namespace, project, or tenant depending on the integration model.
 
-Context có vai trò khác parameters:
+Context serves a different role from parameters:
 
-| Tiêu chí | Parameters | Context |
+| Criterion | Parameters | Context |
 |---|---|---|
-| Nguồn | Người dùng/client theo schema broker công bố | Platform theo hợp đồng tích hợp |
-| Mục đích | Cấu hình dịch vụ | Mô tả môi trường và phạm vi platform |
-| Ví dụ | storage, backup, connection limit | organization, space, cluster, namespace |
-| Schema | Có thể công bố JSON Schema trong plan | Cấu trúc platform-specific |
-| Quyền sở hữu | Broker định nghĩa và validate | Platform định nghĩa; broker sử dụng theo hợp đồng |
-| Tác động | Cấu hình tài nguyên | Tenant scoping, policy, audit hoặc tích hợp |
+| Source | User/client per broker-advertised schema | Platform per integration contract |
+| Purpose | Configure the service | Describe platform environment and scope |
+| Examples | storage, backup, connection limit | organization, space, cluster, namespace |
+| Schema | Can publish JSON Schema in plan | Platform-specific structure |
+| Ownership | Defined and validated by broker | Defined by platform; consumed by broker per contract |
+| Impact | Resource configuration | Tenant scoping, policy, audit, or integration |
 
-OSB API xem context là dữ liệu platform-specific. Broker cần tránh giả định mọi platform có cùng cấu trúc context. Cloud Foundry có thể gửi organization/space; một integration trên Kubernetes có thể gửi cluster/namespace hoặc tenant metadata riêng.
+The OSB API treats context as platform-specific data. Brokers should avoid assuming all platforms share the same context structure. Cloud Foundry may send organization/space; a Kubernetes integration may send cluster/namespace or its own tenant metadata.
 
-### 5.1. Context trong request update không phải parameters
+### 5.1. Context in an Update Request Is Not Parameters
 
-Nếu request update có trường **context**, broker cần biết platform đang cung cấp context cho thao tác này. Context có thể được dùng để định tuyến, kiểm tra phạm vi sở hữu, ghi audit hoặc cấu hình tích hợp phía provider.
+If an update request includes a **context** field, the broker needs to understand that the platform is supplying context for this operation. Context may be used for routing, ownership scope validation, audit logging, or configuring provider-side integration.
 
-Không nên cho phép người dùng sửa context như một cách chuyển quyền sở hữu instance. Ví dụ, thay namespace từ payments sang finance không tự động có nghĩa instance được chuyển tenant. Broker phải kiểm tra danh tính caller và quan hệ sở hữu đã lưu, đồng thời tuân theo semantics của platform adapter.
+Users must not be allowed to edit context as a way to transfer instance ownership. For example, changing namespace from `payments` to `finance` does not automatically mean the instance moves tenants. The broker must verify caller identity and stored ownership relationships while adhering to the platform adapter's semantics.
 
-Nếu request không gửi context, broker cần giữ metadata context đã lưu theo chính sách của mình. Không nên thay context bằng object rỗng hoặc xóa context cũ chỉ vì field bị bỏ qua. Nếu request gửi context mới, broker cần xác định đây là context hiện tại của platform, metadata bổ sung hay thay đổi được phép theo tích hợp. Không tự suy diễn ý nghĩa từ việc một field xuất hiện.
+If the request omits context, the broker should retain stored context metadata per its policy. Do not replace context with an empty object or wipe out prior context just because the field was omitted. If the request sends a new context, the broker must determine whether it is the platform's current context, supplementary metadata, or an authorized change per the integration. Never infer meaning solely from the presence of a field.
 
-### 5.2. Chuẩn hóa context qua platform adapter
+### 5.2. Normalizing Context via a Platform Adapter
 
-Có thể chuyển context từ nhiều platform về một mô hình nội bộ:
+Context from multiple platforms can be translated into a single internal model:
 
 ~~~java
 public record PlatformContext(
@@ -268,36 +268,36 @@ public record PlatformContext(
 ) {}
 ~~~
 
-Đây là mô hình minh họa. Không phải mọi field đều có mặt trên mọi platform. Adapter có thể ánh xạ các field phù hợp và giữ metadata gốc cần thiết theo chính sách lưu trữ.
+This is an illustrative model. Not all fields are present on every platform. The adapter can map relevant fields and preserve required raw metadata per retention policy.
 
-Ví dụ:
+Examples:
 
-| Nguồn | Context có thể gặp | Mô hình nội bộ |
+| Source | Possible context fields | Internal model |
 |---|---|---|
 | Cloud Foundry | organization GUID, space GUID | organizationId, spaceId |
 | Kubernetes integration | cluster, namespace | clusterId, namespace |
-| Platform SaaS | tenant identifier, project | tenantId, project metadata |
+| SaaS platform | tenant identifier, project | tenantId, project metadata |
 
-Lifecycle coordinator nên dùng mô hình context đã chuẩn hóa cho policy và audit. Nó không nên chứa nhiều nhánh xử lý dựa trực tiếp trên tên field của từng platform.
+The lifecycle coordinator should use the normalized context model for policy and auditing. It should not contain sprawling conditional branches keyed directly on raw field names from individual platforms.
 
-## 6. Phân tích request update trước khi thay đổi dữ liệu
+## 6. Analyzing the Update Request Before Modifying Data
 
-Một request update có thể chứa plan ID, parameters và context cùng lúc. Broker nên chuyển request thành một bản mô tả thay đổi rõ ràng trước khi gọi provider.
+An update request can contain a plan ID, parameters, and context at the same time. The broker should translate the request into an explicit change description before calling the provider.
 
-Có thể dùng quy trình:
+A workflow can follow these steps:
 
-1. Xác thực platform và kiểm tra header phiên bản OSB API.
-2. Tải service instance theo instance ID và xác minh caller có quyền thao tác.
-3. Kiểm tra service ID trong request khớp offering của instance.
-4. Xác định plan hiện tại và plan đích; chỉ coi là đổi plan khi plan ID đích khác plan đang lưu.
-5. Nếu đổi plan, kiểm tra **plan_updateable**, plan đích tồn tại và tương thích.
-6. Chọn schema update phù hợp rồi validate parameters.
-7. Chuẩn hóa và kiểm tra context theo platform adapter; xác minh tenant/ownership.
-8. Tính toán thay đổi thực tế giữa trạng thái hiện tại và trạng thái yêu cầu.
-9. Kiểm tra quota, khả năng provider, downtime, migration và chính sách bảo mật.
-10. Ghi operation hoặc thực hiện đồng bộ tùy khả năng và thời gian xử lý.
+1. Authenticate the platform and check the OSB API version header.
+2. Load the service instance by instance ID and verify caller authorization.
+3. Verify `service_id` in the request matches the instance's offering.
+4. Determine the current plan and target plan; treat it as a plan change only when the target plan ID differs from the stored plan.
+5. If changing plans, check **plan_updateable**, target plan existence, and compatibility.
+6. Select the appropriate update schema and validate parameters.
+7. Normalize and inspect context via the platform adapter; verify tenant/ownership.
+8. Compute the effective diff between the current state and requested state.
+9. Check quota, provider capacity, downtime, migration requirements, and security policies.
+10. Persist an operation or execute synchronously depending on capabilities and duration.
 
-Kết quả phân tích có thể là một command nội bộ:
+The analysis output can be an internal command:
 
 ~~~java
 public record ServiceInstanceUpdateCommand(
@@ -313,54 +313,54 @@ public record ServiceInstanceUpdateCommand(
 ) {}
 ~~~
 
-Các cờ **planChanged**, **parametersChanged** và **contextChanged** là kết quả so sánh trạng thái, không nên lấy trực tiếp từ việc request có chứa field hay không. Ví dụ, platform gửi lại cùng context hiện tại không nhất thiết tạo ra một thay đổi thực tế.
+The **planChanged**, **parametersChanged**, and **contextChanged** flags are the result of state comparison and should not be taken directly from whether the request included a field. For example, a platform resending the identical current context does not necessarily produce an actual change.
 
-## 7. Quy trình update an toàn cho provider
+## 7. Provider-Safe Update Workflow
 
-Sau khi phân tích request, broker cần xác định thứ tự thay đổi tại provider. Đổi plan có thể yêu cầu nâng cấp máy chủ, chuyển storage tier, migration dữ liệu hoặc thay endpoint. Đổi parameters có thể chỉ cần cập nhật cấu hình và reload dịch vụ. Cập nhật context có thể chỉ cần làm mới metadata nội bộ.
+After analyzing the request, the broker must determine the order of provider changes. A plan change may require upgrading compute nodes, moving storage tiers, migrating data, or changing endpoints. A parameter change may only require updating configuration and reloading the service. A context update may only require refreshing internal metadata.
 
-Một quy trình điển hình:
+A typical workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận PATCH update"] --> B["Xác thực và tải instance"]
-    B --> C["So sánh plan, parameters, context"]
-    C --> D["Validate schema và policy"]
-    D --> E{"Có thay đổi plan?"}
-    E -->|Có| F["Kiểm tra plan_updateable và tương thích"]
-    E -->|Không| G["Giữ plan hiện tại"]
-    F --> H["Tạo Update Command"]
+    A["Receive PATCH update"] --> B["Authenticate and load instance"]
+    B --> C["Compare plan, parameters, context"]
+    C --> D["Validate schema and policy"]
+    D --> E{"Plan changed?"}
+    E -->|Yes| F["Check plan_updateable and compatibility"]
+    E -->|No| G["Keep current plan"]
+    F --> H["Build Update Command"]
     G --> H
-    H --> I{"Operation kéo dài?"}
-    I -->|Không| J["Gọi provider và lưu kết quả"]
-    I -->|Có| K["Lưu operation và enqueue worker"]
-    K --> L["Worker cập nhật provider"]
-    J --> M["Cập nhật trạng thái instance"]
+    H --> I{"Long-running operation?"}
+    I -->|No| J["Call provider and save result"]
+    I -->|Yes| K["Persist operation and enqueue worker"]
+    K --> L["Worker updates provider"]
+    J --> M["Update instance state"]
     L --> M
-    M --> N["Trả kết quả OSB"]
+    M --> N["Return OSB result"]
 ~~~
 
-Không nên cập nhật **currentPlanId** trong database thành plan mới ngay khi mới nhận request nếu provider chưa hoàn tất migration. Có thể lưu riêng **desiredPlanId** hoặc plan đích trong operation, trong khi **currentPlanId** vẫn phản ánh trạng thái đang có hiệu lực. Khi provider xác nhận hoàn tất, broker mới chuyển trạng thái instance sang plan mới.
+Do not update **currentPlanId** in the database to the new plan right upon receiving the request if the provider has not completed the migration. Store **desiredPlanId** or the target plan separately in the operation, while **currentPlanId** continues reflecting the effective state. Only when the provider confirms completion does the broker transition the instance state to the new plan.
 
-Nếu provider thực hiện được một phần rồi thất bại, broker phải ghi nhận bước đã hoàn thành và quyết định retry, compensation hoặc yêu cầu can thiệp. Không nên báo update thành công khi chỉ mới ghi nhận yêu cầu.
+If the provider partially succeeds and then fails, the broker must record the completed steps and decide on retry, compensation, or operator intervention. Never report the update as succeeded merely because the request was recorded.
 
-## 8. Đồng bộ và bất đồng bộ trong update
+## 8. Synchronous and Asynchronous Updates
 
-Một update nhỏ có thể hoàn tất nhanh, ví dụ đổi một tham số cấu hình có thể áp dụng tức thời. Update plan hoặc migration dữ liệu có thể kéo dài. OSB API cho phép workflow bất đồng bộ khi platform gửi **accepts_incomplete=true** và broker chọn xử lý theo cơ chế đó.
+A minor update can finish quickly—for example, changing a configuration parameter that takes effect immediately. A plan change or data migration may take a long time. The OSB API allows asynchronous workflows when the platform sends **accepts_incomplete=true** and the broker opts to process asynchronously.
 
-### 8.1. Update đồng bộ
+### 8.1. Synchronous Update
 
-Khi thao tác hoàn tất trong request, broker trả response thành công theo hợp đồng OSB API, thường là **200 OK** cùng nội dung response update phù hợp. Broker chỉ cập nhật trạng thái cuối sau khi provider và metadata nội bộ nhất quán theo cam kết của sản phẩm.
+When the operation finishes within the request, the broker returns a success response per the OSB API contract, typically **200 OK** with the appropriate update response body. The broker updates the final state only after the provider and internal metadata are consistent per product guarantees.
 
-### 8.2. Update bất đồng bộ
+### 8.2. Asynchronous Update
 
-Khi platform chấp nhận async, broker có thể trả **202 Accepted** cùng operation identifier. Platform dùng endpoint last operation để poll:
+When the platform accepts async, the broker can return **202 Accepted** along with an operation identifier. The platform polls the last operation endpoint:
 
 ~~~http
 GET /v2/service_instances/{instance_id}/last_operation?operation=update-001
 ~~~
 
-Trạng thái operation có thể được broker quản lý nội bộ như sau:
+Operation states can be managed internally by the broker as follows:
 
 ~~~mermaid
 stateDiagram-v2
@@ -376,114 +376,114 @@ stateDiagram-v2
     FAILED --> [*]
 ~~~
 
-Các trạng thái nội bộ cần được ánh xạ sang các trạng thái OSB mà platform hiểu, chẳng hạn **in progress**, **succeeded** hoặc **failed**. Không để platform nhìn thấy các trạng thái tùy biến nếu chúng không thuộc response contract.
+Internal states must be mapped to OSB states understood by the platform, such as **in progress**, **succeeded**, or **failed**. Never expose custom internal states to the platform if they are not part of the response contract.
 
-### 8.3. Idempotency và request lặp
+### 8.3. Idempotency and Duplicate Requests
 
-Platform có thể gửi lại update khi timeout hoặc không nhận được response. Broker cần nhận diện cùng một thao tác bằng instance ID, loại operation, dữ liệu yêu cầu và operation đang tồn tại.
+The platform may resend an update on timeout or when no response is received. The broker must recognize the same operation by instance ID, operation type, request payload, and active operation.
 
-Một số nguyên tắc:
+Key principles:
 
-- Cùng một update request đang chạy không được tạo hai migration song song.
-- Retry sau khi provider đã thực hiện xong nhưng broker chưa ghi kết quả phải có cách tra cứu trạng thái provider.
-- Request mới có plan đích khác trong khi update trước đang chạy cần bị chặn hoặc xếp hàng theo policy.
-- Request update lặp với cùng trạng thái mong muốn nên trả kết quả phù hợp thay vì tạo tác động lặp.
-- Dùng optimistic locking hoặc version number để tránh hai request đồng thời ghi đè.
+- The same in-progress update request must not spawn two parallel migrations.
+- A retry after the provider finished before the broker recorded the result must have a way to query provider state.
+- A new request with a different target plan while a previous update is running should be blocked or queued per policy.
+- A duplicate update request with the same desired state should return the appropriate result instead of repeating side effects.
+- Use optimistic locking or version numbers to prevent two concurrent requests from overwriting each other.
 
-## 9. Lưu trạng thái trước, trong và sau update
+## 9. Storing State Before, During, and After Update
 
-Để xử lý crash và retry, broker cần lưu cả trạng thái hiện tại lẫn tiến trình thay đổi.
+To handle crashes and retries, the broker must store both the current state and update progress.
 
-Một mô hình đơn giản:
+A simple model:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| **instance_id** | Định danh instance theo platform |
-| **current_plan_id** | Plan đang có hiệu lực |
-| **desired_plan_id** | Plan đích của operation đang chạy, nếu có |
-| **configuration** | Parameters đã chuẩn hóa và được áp dụng |
-| **platform_context** | Context cần thiết cho policy và tích hợp |
-| **version** | Phiên bản bản ghi để optimistic locking |
-| **operation_id** | Operation update hiện tại hoặc gần nhất |
-| **lifecycle_state** | Trạng thái vòng đời của instance |
-| **updated_at** | Thời điểm cập nhật gần nhất |
+| **instance_id** | Platform-assigned instance identifier |
+| **current_plan_id** | Currently effective plan |
+| **desired_plan_id** | Target plan of the active operation, if any |
+| **configuration** | Normalized and applied parameters |
+| **platform_context** | Context needed for policies and integration |
+| **version** | Record version for optimistic locking |
+| **operation_id** | Current or most recent update operation |
+| **lifecycle_state** | Lifecycle state of the instance |
+| **updated_at** | Timestamp of last update |
 
-Một bản ghi operation nên lưu loại thay đổi và kết quả:
+An operation record should store the change type and outcome:
 
-- Plan cũ và plan đích.
-- Những parameters thay đổi đã được làm sạch.
-- Context cần thiết để xử lý hoặc audit.
-- Trạng thái từng bước provider.
-- Số lần retry, lỗi đã chuẩn hóa và correlation ID.
-- Thời điểm bắt đầu, hoàn tất hoặc thất bại.
+- Old plan and target plan.
+- Sanitized changed parameters.
+- Context needed for processing or auditing.
+- Step-by-step provider status.
+- Retry count, normalized error, and correlation ID.
+- Start, completion, or failure timestamps.
 
-Không lưu secret trong operation payload hoặc log nếu không cần thiết. Nếu provider cần secret để thực hiện migration, hãy tham chiếu đến secret store bằng ID hoặc key an toàn.
+Do not store secrets in operation payloads or logs unnecessarily. If the provider requires secrets to run a migration, reference a secret store using a secure ID or key.
 
-## 10. Tình huống thực tế: nâng cấp PostgreSQL từ small lên standard
+## 10. Real-World Scenario: Upgrading PostgreSQL from small to standard
 
-Một ứng dụng đang sử dụng PostgreSQL plan small với 20 GB storage. Đội vận hành muốn nâng lên plan standard, tăng dung lượng lên 100 GB và bật backup tự động. Platform gửi request update có plan đích, parameters và context hiện tại.
+An application is running PostgreSQL on the small plan with 20 GB of storage. The operations team wants to upgrade to the standard plan, increase storage to 100 GB, and enable automated backups. The platform sends an update request containing the target plan, parameters, and current context.
 
-Broker xử lý theo các bước:
+The broker processes it in steps:
 
-1. Tải instance theo instance ID và xác nhận tenant sở hữu.
-2. Xác định plan hiện tại là small và plan đích là standard.
-3. Kiểm tra service công bố **plan_updateable: true**.
-4. Kiểm tra plan standard tồn tại và cho phép chuyển từ small.
-5. Validate parameters theo schema update của plan đích hoặc theo quy tắc migration đã định nghĩa.
-6. Xác minh quota tenant và khả năng provider tại vùng triển khai.
-7. So sánh context với context đã lưu; nếu chỉ là context hiện tại được gửi lại thì không tạo thay đổi sở hữu.
-8. Lưu operation với current plan là small và desired plan là standard.
-9. Worker gọi provider để tăng tài nguyên và bật backup.
-10. Khi provider xác nhận hoàn tất, broker cập nhật current plan, configuration và version.
-11. Platform poll last operation đến khi nhận **succeeded**.
+1. Load the instance by instance ID and confirm the owning tenant.
+2. Identify the current plan as small and the target plan as standard.
+3. Verify the service advertises **plan_updateable: true**.
+4. Verify the standard plan exists and permits transitions from small.
+5. Validate parameters against the target plan's update schema or defined migration rules.
+6. Verify tenant quota and provider capacity in the deployment region.
+7. Compare context with stored context; if it is merely the existing context resent, do not treat it as an ownership change.
+8. Save the operation with current plan = small and desired plan = standard.
+9. The worker calls the provider to scale resources and enable backups.
+10. Once the provider confirms completion, the broker updates current plan, configuration, and version.
+11. The platform polls `last_operation` until it receives **succeeded**.
 
-Nếu bước tăng storage thành công nhưng bật backup thất bại, broker không nên đánh dấu operation thành công. Nó cần retry bước backup, chạy hành động bù trừ nếu có thể hoặc đánh dấu lỗi kèm trạng thái thực tế để operator xử lý. Trạng thái broker phải phản ánh chính xác những gì provider đã làm.
+If scaling storage succeeds but enabling backups fails, the broker must not mark the operation as succeeded. It needs to retry the backup step, run compensation if possible, or mark failure with the actual state so an operator can intervene. Broker state must accurately reflect what the provider actually did.
 
-## 11. Cập nhật context trong tích hợp Cloud Foundry và Kubernetes
+## 11. Context Updates in Cloud Foundry and Kubernetes Integrations
 
 ### 11.1. Cloud Foundry
 
-Cloud Foundry context có thể chứa organization và space identifiers cùng metadata do platform cung cấp. Khi xử lý update, broker cần giữ liên kết giữa instance và phạm vi platform ban đầu để xác thực caller và audit.
+Cloud Foundry context may contain organization and space identifiers along with platform-supplied metadata. During updates, the broker needs to preserve the link between the instance and its original platform scope for caller authentication and auditing.
 
-Nếu request mang context mới, broker cần hiểu semantics theo tích hợp Cloud Foundry đang dùng. Không tự coi thay đổi organization hoặc space là yêu cầu chuyển service instance sang tenant khác. Việc chuyển sở hữu nếu sản phẩm hỗ trợ phải là một quy trình riêng với kiểm tra quyền, chính sách dữ liệu và audit.
+If a request carries new context, the broker must interpret semantics per the Cloud Foundry integration in use. Do not automatically treat a change in organization or space as a request to move the service instance to another tenant. Ownership transfers, if supported by the product, must be a separate workflow with permission checks, data policies, and auditing.
 
 ### 11.2. Kubernetes
 
-Trong một integration Kubernetes, context có thể mang cluster, namespace hoặc tenant identifier. Broker có thể dùng các giá trị đó để định tuyến provider adapter, xác định quota hoặc áp dụng policy.
+In a Kubernetes integration, context may carry cluster, namespace, or tenant identifiers. The broker can use those values to route provider adapters, determine quotas, or enforce policies.
 
-Nếu namespace thay đổi, broker phải kiểm tra controller hoặc principal gọi request có quyền với cả instance và phạm vi đích theo quy trình được thiết kế. Một trường namespace trong JSON không đủ để chứng minh quyền. Context cũng không nên được sử dụng làm nơi chứa password, token hoặc thông tin xác thực.
+If the namespace changes, the broker must verify that the calling controller or principal has permission on both the instance and the target scope according to a designed workflow. A namespace field in JSON is insufficient to prove authorization. Context should also never be used to carry passwords, tokens, or credentials.
 
-### 11.3. Giữ context có thể truy vết
+### 11.3. Keeping Context Traceable
 
-Dù platform khác nhau, broker nên lưu các định danh cần thiết để trả lời:
+Regardless of platform differences, the broker should store the identifiers needed to answer:
 
-- Instance được tạo trong tenant hoặc namespace nào?
-- Request update do platform nào gửi?
-- Caller có quyền trên instance đó không?
-- Context nào được dùng khi provision?
-- Context trong update có khác context đang lưu không?
-- Sự thay đổi có được cho phép và đã được audit chưa?
+- Which tenant or namespace was the instance created in?
+- Which platform sent the update request?
+- Is the caller authorized on that instance?
+- Which context was used during provisioning?
+- Does the context in the update differ from stored context?
+- Was the change authorized and audited?
 
-Việc chuẩn hóa context giúp lifecycle coordinator không phụ thuộc trực tiếp vào cấu trúc của từng platform.
+Normalizing context prevents the lifecycle coordinator from depending directly on the raw structure of individual platforms.
 
-## 12. Ánh xạ update vào Spring Cloud Service Broker
+## 12. Mapping Updates to Spring Cloud Service Broker
 
-Spring Cloud Open Service Broker cung cấp abstraction để triển khai xử lý update service instance. Tùy phiên bản thư viện, service layer có thể nhận một **UpdateServiceInstanceRequest** và trả về response tương ứng. Request model cung cấp các giá trị như service ID, plan ID, parameters, context và previous values theo hợp đồng của phiên bản đang dùng.
+Spring Cloud Open Service Broker provides abstractions to implement service instance update handling. Depending on the library version, the service layer may receive an **UpdateServiceInstanceRequest** and return the corresponding response. The request model supplies values such as service ID, plan ID, parameters, context, and previous values per the contract of the version in use.
 
-Một kiến trúc rõ ràng nên chia thành:
+A clean architecture should split into:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| OSB API adapter | Nhận PATCH request, kiểm tra giao thức và map request |
-| Catalog service | Tra cứu service, plan, capability và schema |
-| Update application service | Phân loại plan/parameters/context change |
-| Context adapter | Chuẩn hóa context theo platform |
-| Policy service | Kiểm tra quyền, quota và plan compatibility |
-| Operation repository | Lưu operation và trạng thái |
-| Provider adapter | Thực hiện thay đổi tại nhà cung cấp |
-| Instance repository | Lưu current state và version |
+| OSB API adapter | Receives PATCH requests, checks protocol, and maps requests |
+| Catalog service | Looks up services, plans, capabilities, and schemas |
+| Update application service | Classifies plan/parameter/context changes |
+| Context adapter | Normalizes context per platform |
+| Policy service | Checks permissions, quotas, and plan compatibility |
+| Operation repository | Persists operations and states |
+| Provider adapter | Executes changes at the provider |
+| Instance repository | Stores current state and version |
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ~~~java
 public UpdateResult update(UpdateServiceInstanceRequest request) {
@@ -515,74 +515,74 @@ public UpdateResult update(UpdateServiceInstanceRequest request) {
 }
 ~~~
 
-Đây là pseudocode về trách nhiệm, không phải chữ ký API cố định của mọi phiên bản thư viện. Tên getter, kiểu response và cơ chế đồng bộ/bất đồng bộ cần đối chiếu dependency thực tế.
+This is pseudocode demonstrating responsibilities, not fixed API signatures across all library versions. Getter names, response types, and sync/async mechanics must be verified against actual dependencies.
 
-Điểm quan trọng là update analyzer phân biệt ba nhóm thay đổi. Update coordinator nhận một kế hoạch đã được xác thực, sau đó chọn xử lý đồng bộ hoặc tạo operation nền. Provider adapter không nên tự quyết định caller có được đổi plan hay context hay không; các quyết định đó thuộc policy và application layer.
+The key point is that the update analyzer distinguishes the three change groups. The update coordinator receives a validated plan and then chooses synchronous execution or creates a background operation. The provider adapter should not decide whether the caller is allowed to change plans or context; those decisions belong to the policy and application layers.
 
-## 13. Kiểm thử ma trận thay đổi
+## 13. Testing the Change Matrix
 
-Update service instance có nhiều tổ hợp request. Cần kiểm thử riêng từng loại thay đổi và các trường hợp kết hợp.
+Service instance updates have many request combinations. Test each change type individually as well as combined scenarios.
 
-| Trường hợp | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Không đổi plan, không đổi parameters, context giống nhau | Không tạo thay đổi provider không cần thiết |
-| Chỉ đổi parameters hợp lệ | Giữ nguyên plan và áp dụng đúng cấu hình |
-| Parameters vượt schema | Từ chối trước khi tạo operation hoặc gọi provider |
-| Chỉ đổi plan, capability không hỗ trợ | Từ chối theo hợp đồng OSB |
-| Đổi plan tương thích | Thực hiện migration và cập nhật plan sau khi thành công |
-| Đổi plan không tương thích | Trả lỗi có mô tả rõ |
-| Plan và parameters cùng đổi | Validate theo quy tắc của plan đích và migration |
-| Context không được gửi | Giữ context đã lưu theo policy |
-| Context được gửi lại không đổi | Không coi là thay đổi quyền sở hữu |
-| Context thay đổi tenant/namespace | Kiểm tra authorization và policy riêng |
-| Request lặp trong khi operation đang chạy | Không chạy hai update song song |
-| Hai update đồng thời | Một request được xử lý hoặc request xung đột bị từ chối có kiểm soát |
-| Provider thất bại giữa chừng | Lưu trạng thái thực tế, retry hoặc compensation |
-| Provider thành công nhưng broker crash trước khi ghi state | Reconciliation khôi phục trạng thái mà không lặp side effect |
+| No plan change, no parameter change, identical context | No unnecessary provider changes triggered |
+| Valid parameter-only change | Keep current plan and apply configuration accurately |
+| Parameters violate schema | Reject before creating operation or calling provider |
+| Plan change when capability is unsupported | Reject per OSB contract |
+| Compatible plan change | Execute migration and update plan upon success |
+| Incompatible plan change | Return descriptive error |
+| Both plan and parameters change | Validate against target plan and migration rules |
+| Context omitted | Keep stored context per policy |
+| Same context resent unchanged | Not treated as an ownership change |
+| Context changes tenant/namespace | Check authorization and dedicated policy |
+| Duplicate request while operation is running | Do not execute two updates in parallel |
+| Two concurrent updates | One request proceeds or conflicting request is rejected cleanly |
+| Provider fails midway | Record actual state, retry, or compensate |
+| Provider succeeds but broker crashes before persisting state | Reconciliation recovers state without repeating side effects |
 
-Một số kiểm thử quan trọng cần có:
+Essential tests to include:
 
-- **Unit test:** phân loại planChanged, parametersChanged và contextChanged.
-- **Schema test:** validate parameters theo đúng plan và operation.
-- **Policy test:** plan compatibility, quota, tenant ownership và capability.
-- **Contract test:** PATCH request và response theo OSB API.
-- **Async test:** 202, operation key, last operation và retry.
-- **Concurrency test:** optimistic locking và chống update song song.
-- **Recovery test:** crash window giữa provider side effect và database commit.
+- **Unit tests:** classify `planChanged`, `parametersChanged`, and `contextChanged`.
+- **Schema tests:** validate parameters against the right plan and operation.
+- **Policy tests:** plan compatibility, quota, tenant ownership, and capabilities.
+- **Contract tests:** PATCH requests and responses per OSB API.
+- **Async tests:** 202, operation key, last operation, and retries.
+- **Concurrency tests:** optimistic locking and preventing parallel updates.
+- **Recovery tests:** crash window between provider side effects and database commit.
 
-## 14. Những lỗi thiết kế cần tránh
+## 14. Design Mistakes to Avoid
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Coi mọi update là đổi plan | Từ chối nhầm parameter update hoặc migration sai | So sánh plan ID cũ và plan ID đích |
-| Dùng **plan_updateable** để quyết định mọi loại update | Hạn chế nhầm việc đổi parameters | Chỉ áp dụng capability cho đổi plan |
-| Dùng schema create cho update | Cho phép field không thể thay đổi hoặc từ chối field hợp lệ | Công bố và validate schema update riêng |
-| Coi context là parameters | Người dùng có thể gửi dữ liệu platform sai phạm vi | Xử lý context qua platform adapter và policy |
-| Ghi đè context bằng object rỗng khi field bị bỏ qua | Mất metadata sở hữu hoặc audit | Phân biệt absent, empty và populated |
-| Tin **previous_values** là trạng thái chuẩn duy nhất | Request stale có thể ghi đè dữ liệu mới | Đối chiếu với state store và version |
-| Cập nhật current plan trước khi provider hoàn tất | Database broker báo trạng thái không đúng thực tế | Lưu desired state trong operation, commit current state khi thành công |
-| Chạy hai migration song song | Hỏng tài nguyên hoặc mất dữ liệu | Khóa theo instance và optimistic locking |
-| Retry không idempotent | Tạo side effect trùng | Dùng operation key và provider reconciliation |
-| Không lưu trạng thái từng bước | Khó phục hồi khi provider thất bại giữa chừng | Lưu operation progress và compensation state |
+| Treating every update as a plan change | Falsely rejects parameter updates or runs wrong migrations | Compare old plan ID and target plan ID |
+| Using **plan_updateable** to gate all update types | Wrongly restricts parameter updates | Apply capability only to plan changes |
+| Reusing the create schema for updates | Permits immutable fields or rejects valid ones | Advertise and validate a separate update schema |
+| Treating context as parameters | Users could pass out-of-scope platform data | Handle context via platform adapter and policies |
+| Overwriting context with empty object when omitted | Loses ownership or audit metadata | Distinguish absent, empty, and populated |
+| Trusting **previous_values** as the sole authoritative state | Stale requests can overwrite newer data | Cross-check with state store and version |
+| Updating current plan before provider completes | Broker database reports inaccurate state | Store desired state in operation; commit current state on success |
+| Running two migrations in parallel | Resource corruption or data loss | Lock per instance and use optimistic locking |
+| Non-idempotent retries | Creates duplicate side effects | Use operation keys and provider reconciliation |
+| Not persisting step-by-step state | Hard to recover when provider fails mid-flight | Persist operation progress and compensation state |
 
-## 15. Checklist trước khi phát hành chức năng update
+## 15. Pre-Release Checklist for Update Functionality
 
-Trước khi công bố khả năng update của broker, hãy xác nhận:
+Before advertising the broker's update capability, verify:
 
-- [ ] Catalog khai báo **plan_updateable** đúng với khả năng đổi plan thực tế.
-- [ ] Broker phân biệt đổi plan, đổi parameters và cập nhật context.
-- [ ] service_id của request khớp service offering của instance.
-- [ ] Plan đích tồn tại và có quy tắc tương thích với plan hiện tại.
-- [ ] Parameters được validate theo schema update của đúng plan.
-- [ ] Chính sách absent, empty, null và default được định nghĩa.
-- [ ] previous_values được dùng như thông tin đối chiếu, không thay thế state store.
-- [ ] Context được chuẩn hóa và kiểm tra theo platform; không cho phép đổi tenant chỉ bằng cách sửa JSON.
-- [ ] Quota, provider capacity, downtime và migration được kiểm tra trước side effect.
-- [ ] Request update được bảo vệ bằng idempotency và concurrency control.
-- [ ] Operation async có trạng thái bền vững và endpoint last operation.
-- [ ] Current plan chỉ chuyển sang plan mới khi provider update đạt trạng thái thành công theo cam kết.
-- [ ] Lỗi giữa chừng có chiến lược retry, compensation hoặc reconciliation.
-- [ ] Log và audit có correlation ID nhưng không chứa secret.
-- [ ] Có unit, contract, async, concurrency và recovery tests.
+- [ ] The catalog declares **plan_updateable** accurately reflecting real plan-change support.
+- [ ] The broker distinguishes plan changes, parameter changes, and context updates.
+- [ ] `service_id` in the request matches the instance's service offering.
+- [ ] The target plan exists and has compatibility rules with the current plan.
+- [ ] Parameters are validated against the update schema of the right plan.
+- [ ] Policies for absent, empty, null, and default values are defined.
+- [ ] `previous_values` is used for cross-checking, not as a replacement for the state store.
+- [ ] Context is normalized and validated per platform; changing tenants solely by editing JSON is disallowed.
+- [ ] Quotas, provider capacity, downtime, and migrations are checked before side effects.
+- [ ] Update requests are protected by idempotency and concurrency control.
+- [ ] Async operations have durable state and a `last_operation` endpoint.
+- [ ] The current plan transitions to the new plan only when the provider update reaches a guaranteed succeeded state.
+- [ ] Mid-flight failures have retry, compensation, or reconciliation strategies.
+- [ ] Logs and audits include correlation IDs without exposing secrets.
+- [ ] Unit, contract, async, concurrency, and recovery tests are in place.
 
-Đổi plan, đổi parameters và cập nhật context đều có thể xuất hiện trong cùng một request update, nhưng mỗi loại phải được xử lý theo đúng ý nghĩa của nó. Khi broker so sánh request với trạng thái đã lưu, kiểm tra capability và schema, xác thực context theo platform, rồi điều phối provider qua operation có thể phục hồi, chức năng update sẽ giữ được tính nhất quán giữa platform, service broker và tài nguyên thực tế.
+Plan changes, parameter changes, and context updates can all appear in the same update request, but each must be handled according to its true meaning. When the broker compares the request with stored state, checks capabilities and schemas, validates context per platform, and orchestrates the provider through recoverable operations, update functionality preserves consistency across the platform, service broker, and actual resources.

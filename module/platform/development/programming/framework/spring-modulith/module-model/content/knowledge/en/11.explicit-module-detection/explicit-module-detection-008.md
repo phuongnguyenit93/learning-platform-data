@@ -1,14 +1,14 @@
-# Migration từ detection mặc định sang explicit detection
+# Migrating from default detection to explicit detection
 
-Spring Modulith mặc định phát hiện application module bằng cách xem các package con trực tiếp của package chứa lớp `@SpringBootApplication` là module. Cách này thuận tiện khi package cấp cao đã được tổ chức theo năng lực nghiệp vụ. Khi ứng dụng có nhiều package kỹ thuật ở cùng cấp, hoặc nhóm muốn kiểm soát chính xác package nào là module, có thể chuyển sang chiến lược `explicitly-annotated`.
+By default, Spring Modulith detects application modules by treating direct sub-packages of the package containing the `@SpringBootApplication` class as modules. This works well when top-level packages are already organized by business capabilities. When an application has many technical packages at the same level, or when the team wants exact control over which packages are modules, you can switch to the `explicitly-annotated` strategy.
 
-Với chiến lược tường minh, Spring Modulith chỉ chọn các package được đánh dấu bằng `@ApplicationModule` hoặc annotation `@Module` của jMolecules làm module base package. Việc chuyển đổi cần được thực hiện có kế hoạch: kiểm kê mô hình hiện tại, đánh dấu đầy đủ các module mong muốn, bật chiến lược mới, rồi kiểm tra lại các module, dependency và module test. Nếu bỏ sót annotation, một package trước đây là module có thể biến mất khỏi mô hình kiến trúc.
+With the explicit strategy, Spring Modulith only selects packages annotated with `@ApplicationModule` or jMolecules' `@Module` annotation as module base packages. The migration must be planned carefully: inventory the current model, annotate all desired modules, enable the new strategy, and then re-verify modules, dependencies, and module tests. If an annotation is missed, a package that used to be a module can disappear from the architectural model.
 
-Trong phạm vi **SPRING_MODULITH_MODULE_MODEL**, explicit detection giúp nhóm xác định rõ ranh giới nghiệp vụ và API công khai trong ứng dụng Spring Boot. Chiến lược này kiểm soát việc Spring Modulith nhận diện module; nó không thay thế component scanning của Spring Boot và không tự thay đổi cách ứng dụng khởi tạo bean.
+Within **SPRING_MODULITH_MODULE_MODEL**, explicit detection helps the team clearly define business boundaries and public APIs in a Spring Boot application. This strategy controls how Spring Modulith recognizes modules; it does not replace Spring Boot's component scanning and does not automatically alter how the application instantiates beans.
 
-## 1. Khác biệt giữa default detection và explicit detection
+## 1. Differences between default detection and explicit detection
 
-Giả sử ứng dụng có root package `com.acme.shop`:
+Suppose the application has the root package `com.acme.shop`:
 
 ```text
 com.acme.shop
@@ -21,21 +21,21 @@ com.acme.shop
 └── persistence
 ```
 
-Với chiến lược mặc định, các package con trực tiếp đều được xem là module base package nếu chúng hiện diện trong mô hình classpath. Do đó, `orders`, `inventory`, `customers` và cả `config`, `mapper`, `persistence` đều có thể được phát hiện thành module. Spring Modulith không phân loại package theo việc nó chứa nghiệp vụ hay chỉ chứa technical class.
+With the default strategy, all direct sub-packages are treated as module base packages if they are present on the analyzed classpath. Consequently, `orders`, `inventory`, `customers`, as well as `config`, `mapper`, and `persistence` can all be detected as modules. Spring Modulith does not classify a package based on whether it contains business logic or only technical classes.
 
-Với `explicitly-annotated`, package chỉ trở thành module nếu được đánh dấu bằng `@ApplicationModule` hoặc jMolecules `@Module`. Nếu nhóm chỉ đánh dấu `orders`, `inventory` và `customers`, các package `config`, `mapper` và `persistence` không còn là module riêng. Những class đó vẫn có thể được Spring Boot quét và sử dụng; chúng chỉ không còn là ranh giới application module độc lập trong mô hình Modulith.
+With `explicitly-annotated`, a package only becomes a module if it is annotated with `@ApplicationModule` or jMolecules' `@Module`. If the team annotates only `orders`, `inventory`, and `customers`, the `config`, `mapper`, and `persistence` packages are no longer separate modules. Those classes can still be scanned and used by Spring Boot; they simply no longer form independent application module boundaries in the Modulith model.
 
-| Đặc điểm | Default detection | Explicit detection |
+| Characteristic | Default detection | Explicit detection |
 |---|---|---|
-| Cách chọn module | Package con trực tiếp của application root | Package có `@ApplicationModule` hoặc jMolecules `@Module` |
-| Cần annotation trên mỗi module | Không | Có |
-| Package kỹ thuật ở cấp trực tiếp | Có thể thành module | Không thành module nếu không được đánh dấu |
-| Kiểm soát ranh giới | Dựa nhiều vào package arrangement | Ý định module được khai báo trực tiếp |
-| Công việc bảo trì | Ít khai báo hơn | Phải duy trì annotation khi thêm hoặc đổi module |
+| Module selection | Direct sub-packages of the application root | Packages with `@ApplicationModule` or jMolecules' `@Module` |
+| Annotation required on each module | No | Yes |
+| Technical packages at direct level | Can become modules | Do not become modules unless annotated |
+| Boundary control | Relies heavily on package arrangement | Module intent is declared directly |
+| Maintenance effort | Fewer declarations | Must maintain annotations when adding or changing modules |
 
-## 2. Kiểm kê mô hình hiện tại trước khi chuyển đổi
+## 2. Inventory the current model before migrating
 
-Không nên bật chiến lược mới trước khi biết default detection đang tạo ra những module nào. Hãy tạo mô hình từ lớp ứng dụng và liệt kê identifier cùng package nền:
+Do not enable the new strategy before knowing which modules default detection currently produces. Build the model from the application class and list identifiers along with base packages:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -49,7 +49,7 @@ modules.stream()
     .forEach(System.out::println);
 ```
 
-Ví dụ đầu ra:
+Example output:
 
 ```text
 config -> com.acme.shop.config
@@ -60,17 +60,17 @@ orders -> com.acme.shop.orders
 persistence -> com.acme.shop.persistence
 ```
 
-Từ danh sách này, phân loại từng package:
+From this list, categorize each package:
 
-- **Module nghiệp vụ cần giữ:** `orders`, `inventory`, `customers`.
-- **Package kỹ thuật thuộc một module:** `mapper`, `persistence` hoặc `config` nếu chúng chỉ phục vụ một năng lực cụ thể.
-- **Module dùng chung thực sự:** một package như `identity`, `messaging` hoặc `audit` có thể vẫn là module riêng nếu nó sở hữu trách nhiệm và API độc lập.
+- **Business modules to keep:** `orders`, `inventory`, `customers`.
+- **Technical packages belonging to a module:** `mapper`, `persistence`, or `config` if they only serve a specific capability.
+- **Truly shared modules:** a package like `identity`, `messaging`, or `audit` may remain a separate module if it owns an independent responsibility and API.
 
-Ghi lại module nào đang được consumer sử dụng, những dependency nào được khai báo và các bài test nào bootstrap theo tên module. Danh sách này là baseline để so sánh sau khi chuyển đổi.
+Record which modules are used by consumers, which dependencies are declared, and which tests bootstrap by module name. This list serves as the baseline to compare against after migrating.
 
-## 3. Đánh dấu từng module bằng @ApplicationModule
+## 3. Annotating each module with @ApplicationModule
 
-Với explicit detection, đặt `@ApplicationModule` trong `package-info.java` của từng package module. Ví dụ, `orders/package-info.java`:
+With explicit detection, place `@ApplicationModule` in `package-info.java` of each module package. For example, `orders/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule
@@ -91,7 +91,7 @@ package com.acme.shop.inventory;
 package com.acme.shop.customers;
 ```
 
-`@ApplicationModule` đánh dấu package là module base package. Có thể bổ sung metadata ngay trên annotation khi cần, ví dụ identifier hoặc quy tắc phụ thuộc:
+`@ApplicationModule` marks the package as a module base package. You can add metadata directly on the annotation when needed, such as an identifier or dependency rules:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -102,15 +102,15 @@ package com.acme.shop.customers;
 package com.acme.shop.orders;
 ```
 
-Không cần khai báo `id` nếu tên module mặc định đã phù hợp. Hãy chỉ thêm metadata thực sự cần thiết và bảo đảm giá trị `allowedDependencies` tham chiếu đúng identifier cùng named interface của module đích.
+There is no need to declare `id` if the default module name is already suitable. Only add metadata that is genuinely needed, and ensure `allowedDependencies` values reference the exact identifiers and named interfaces of target modules.
 
-Có thể dùng jMolecules `@Module` thay cho `@ApplicationModule` làm dấu hiệu explicit detection nếu dự án đã dùng annotation đó. Trong một dự án mới hoặc khi chỉ cần khả năng phát hiện của Spring Modulith, `@ApplicationModule` thường là lựa chọn trực tiếp và dễ hiểu hơn.
+You can use jMolecules' `@Module` instead of `@ApplicationModule` as the explicit detection marker if the project already uses that annotation. In a new project, or when you only need Spring Modulith's detection capabilities, `@ApplicationModule` is usually the more direct and straightforward choice.
 
-Lưu ý `@NamedInterface` không thay thế `@ApplicationModule` trong chiến lược này. `@NamedInterface` đánh dấu một package API bên trong module đã được xác định; nó không phải annotation để chọn module base package cho explicit detection.
+Note that `@NamedInterface` does not replace `@ApplicationModule` under this strategy. `@NamedInterface` marks an API package inside an already identified module; it is not an annotation for selecting a module base package for explicit detection.
 
-## 4. Đưa technical package ra khỏi danh sách module
+## 4. Moving technical packages out of the module list
 
-Giả sử `mapper` và `persistence` chỉ phục vụ đơn hàng. Thay vì đánh dấu chúng là module, hãy đặt class bên trong module sở hữu:
+Suppose `mapper` and `persistence` only serve orders. Instead of marking them as modules, place the classes inside the owning module:
 
 ```text
 com.acme.shop
@@ -136,19 +136,19 @@ com.acme.shop
     └── CustomerManagement.java
 ```
 
-Các package `orders.mapper` và `orders.persistence` không có `@ApplicationModule`, nên thuộc module `orders` thay vì trở thành module riêng. Cách này giúp mô hình phản ánh năng lực nghiệp vụ và giữ technical implementation bên trong module sở hữu.
+The `orders.mapper` and `orders.persistence` packages lack `@ApplicationModule`, so they belong to the `orders` module instead of becoming separate modules. This keeps the model aligned with business capabilities and keeps technical implementations inside their owning module.
 
-Không nên xóa hoặc di chuyển package chỉ để làm danh sách module ngắn hơn. Nếu `messaging` thật sự có hợp đồng, chính sách retry và vòng đời riêng, nó có thể xứng đáng là module được đánh dấu. Quyết định cần dựa trên ownership và trách nhiệm, không chỉ dựa vào tên package.
+Do not delete or move packages just to shorten the module list. If `messaging` truly has its own contracts, retry policies, and lifecycle, it may deserve to be an annotated module. The decision should be based on ownership and responsibility, not package names alone.
 
-## 5. Bật explicitly-annotated
+## 5. Enabling explicitly-annotated
 
-Sau khi đã đánh dấu các module cần giữ, cấu hình chiến lược phát hiện trong `application.properties`:
+Once you have annotated the modules to keep, configure the detection strategy in `application.properties`:
 
 ```properties
 spring.modulith.detection-strategy=explicitly-annotated
 ```
 
-Hoặc trong `application.yml`:
+Or in `application.yml`:
 
 ```yaml
 spring:
@@ -156,13 +156,13 @@ spring:
     detection-strategy: explicitly-annotated
 ```
 
-Khi tạo `ApplicationModules` từ lớp ứng dụng, Spring Modulith sẽ dùng chiến lược này để xác định module base package. Hãy bảo đảm cấu hình đang được áp dụng trong đúng profile và môi trường dùng để chạy kiểm thử kiến trúc.
+When building `ApplicationModules` from the application class, Spring Modulith uses this strategy to determine module base packages. Ensure the configuration is active in the exact profile and environment used to run architectural tests.
 
-Nếu dự án có custom `ApplicationModuleDetectionStrategy` được cấu hình trước đó, cần kiểm tra và quyết định rõ có thay nó bằng `explicitly-annotated` hay tiếp tục dùng chiến lược tùy chỉnh. Không nên giả định hai chiến lược được tự động kết hợp.
+If the project previously had a custom `ApplicationModuleDetectionStrategy` configured, review it and decide explicitly whether to replace it with `explicitly-annotated` or continue using the custom strategy. Do not assume two strategies are automatically combined.
 
-## 6. Kiểm tra các package không còn là module
+## 6. Checking packages that are no longer modules
 
-Sau khi bật explicit detection, chạy lại đoạn code liệt kê module:
+After enabling explicit detection, re-run the module listing code:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
@@ -174,7 +174,7 @@ modules.stream()
     .forEach(System.out::println);
 ```
 
-Kết quả kỳ vọng có thể là:
+Expected output might look like:
 
 ```text
 customers -> com.acme.shop.customers
@@ -182,26 +182,26 @@ inventory -> com.acme.shop.inventory
 orders -> com.acme.shop.orders
 ```
 
-Nếu `config`, `mapper` hoặc `persistence` không còn xuất hiện, điều đó có nghĩa chúng không còn là module độc lập theo mô hình explicit. Các class bên trong vẫn thuộc ứng dụng; component scanning của Spring Boot vẫn hoạt động theo phạm vi cấu hình riêng.
+If `config`, `mapper`, or `persistence` no longer appear, that means they are no longer independent modules under the explicit model. The classes inside still belong to the application; Spring Boot's component scanning still operates according to its own scan scope configuration.
 
-Hãy xác minh package kỹ thuật có được đặt trong module sở hữu hay không. Một package không được đánh dấu có thể được xem là phần của module cha phù hợp, nhưng nếu nó nằm ngoài mọi module base package thì nó có thể không được quản lý như một module. Đừng để package nghiệp vụ quan trọng biến mất khỏi mô hình chỉ vì thiếu annotation.
+Verify whether technical packages are placed inside an owning module. An unannotated package can be treated as part of an appropriate parent module, but if it sits outside all module base packages, it may not be managed as a module. Do not let an important business package disappear from the model simply due to a missing annotation.
 
-## 7. Rà soát dependency và module test
+## 7. Reviewing dependencies and module tests
 
-Việc thay đổi danh sách module có thể làm thay đổi ý nghĩa của các dependency. Ví dụ, nếu `mapper` trước đây là một module và `orders` khai báo phụ thuộc vào nó, sau khi `mapper` trở thành package nội bộ của `orders`, dependency đó không còn phù hợp và cần được loại bỏ hoặc thiết kế lại.
+Changing the module list can change the meaning of dependencies. For example, if `mapper` was previously a module and `orders` declared a dependency on it, once `mapper` becomes an internal package of `orders`, that dependency is no longer relevant and needs to be removed or redesigned.
 
-Kiểm tra các vị trí sau:
+Check the following locations:
 
-| Vị trí | Điều cần xác minh |
+| Location | What to verify |
 |---|---|
-| `@ApplicationModule(allowedDependencies = ...)` | Chỉ tham chiếu các module và named interface còn tồn tại |
-| `ApplicationModules.getModuleByName(...)` | Tên module vẫn hợp lệ sau khi thay đổi detection |
-| `ApplicationModuleTest(module = ...)` | Module test trỏ tới module đã được phát hiện |
-| `ApplicationModuleTest(extraIncludes = ...)` | Các module được thêm vào test slice còn tồn tại và cần thiết |
-| `@Modulithic(sharedModules = ...)` | Danh sách shared module không chứa package đã bị loại khỏi mô hình |
-| Architecture tests và báo cáo | Kỳ vọng về số lượng, tên và package module được cập nhật |
+| `@ApplicationModule(allowedDependencies = ...)` | Only references modules and named interfaces that still exist |
+| `ApplicationModules.getModuleByName(...)` | Module names remain valid after changing detection |
+| `ApplicationModuleTest(module = ...)` | Module tests target modules that are detected |
+| `ApplicationModuleTest(extraIncludes = ...)` | Modules added to the test slice still exist and are needed |
+| `@Modulithic(sharedModules = ...)` | The shared modules list does not contain packages removed from the model |
+| Architecture tests and reports | Expectations for module counts, names, and packages are updated |
 
-Ví dụ, nếu `orders` chỉ dùng API `api` của `inventory`, giữ dependency:
+For example, if `orders` only uses the `api` interface of `inventory`, keep the dependency:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -210,18 +210,18 @@ Ví dụ, nếu `orders` chỉ dùng API `api` của `inventory`, giữ dependen
 package com.acme.shop.orders;
 ```
 
-Và đánh dấu named interface ở package `inventory/api`:
+And annotate the named interface in the `inventory/api` package:
 
 ```java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.inventory.api;
 ```
 
-Explicit detection chỉ thay đổi cách tìm module base package. Quy tắc API và dependency vẫn cần được thiết kế, khai báo và kiểm tra như trước.
+Explicit detection only changes how module base packages are found. API and dependency rules still need to be designed, declared, and verified as before.
 
-## 8. Kiểm chứng bằng ApplicationModules.verify()
+## 8. Verifying with ApplicationModules.verify()
 
-Sau khi cập nhật annotation và cấu hình, chạy kiểm tra kiến trúc:
+After updating annotations and configuration, run the architecture verification:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -236,9 +236,9 @@ class ModularityTests {
 }
 ```
 
-`verify()` giúp phát hiện các dependency không hợp lệ và chu trình phụ thuộc theo mô hình mới. Tuy nhiên, test chỉ có ý nghĩa khi nó chạy với đúng cấu hình detection mà ứng dụng sử dụng. Nếu test chạy trong profile khác hoặc tạo mô hình với cấu hình khác, kết quả có thể không phản ánh cấu trúc runtime mong muốn.
+`verify()` helps catch invalid dependencies and dependency cycles under the new model. However, the test is only meaningful when it runs with the same detection configuration the application uses. If tests run in a different profile or construct the model with different configuration, results may not reflect the intended runtime structure.
 
-Nên có thêm kiểm thử xác nhận các module quan trọng đã được phát hiện:
+It is good practice to add tests confirming that key modules are detected:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -260,64 +260,64 @@ class ModuleDetectionTests {
 }
 ```
 
-Test này bảo vệ cả hai phía: module nghiệp vụ cần có mặt và package kỹ thuật không còn là module độc lập. Điều chỉnh assertion theo cấu trúc thực tế của dự án.
+This test guards both sides: business modules must be present and technical packages must no longer be independent modules. Adjust assertions to match your project's actual structure.
 
-## 9. Rủi ro khi migration không đầy đủ
+## 9. Risks of incomplete migration
 
-### Bỏ sót annotation
+### Missing annotations
 
-Nếu quên đánh dấu `inventory`, module này không còn xuất hiện trong mô hình explicit. Các dependency tới `inventory::api`, truy vấn `getModuleByName("inventory")` hoặc module test có thể thất bại.
+If you forget to annotate `inventory`, that module no longer appears in the explicit model. Dependencies on `inventory::api`, `getModuleByName("inventory")` lookups, or module tests may fail.
 
-### Đánh dấu quá nhiều package
+### Annotating too many packages
 
-Nếu nhóm thêm `@ApplicationModule` cho mọi package kỹ thuật, danh sách module vẫn bị phân mảnh. Explicit detection cho quyền lựa chọn tường minh, nhưng không tự quyết định ranh giới nghiệp vụ đúng.
+If the team adds `@ApplicationModule` to every technical package, the module list remains fragmented. Explicit detection grants explicit choice, but it does not automatically determine the right business boundaries.
 
-### Nhầm Named Interface với module marker
+### Confusing Named Interfaces with module markers
 
-Đánh dấu `@NamedInterface("api")` cho `inventory.api` chỉ công khai package API của module `inventory`; nó không thay thế `@ApplicationModule` ở package gốc `inventory` khi dùng `explicitly-annotated`.
+Annotating `inventory.api` with `@NamedInterface("api")` only exposes the API package of the `inventory` module; it does not replace `@ApplicationModule` on the `inventory` root package when using `explicitly-annotated`.
 
-### Quên cấu hình test hoặc profile
+### Forgetting test or profile configuration
 
-Ứng dụng có thể dùng explicit detection trong runtime nhưng test lại khởi tạo mô hình với cấu hình khác. Hãy kiểm tra property source, profile và cách tạo `ApplicationModules` trong test.
+The application might use explicit detection at runtime while tests build the model with different configuration. Check property sources, profiles, and how `ApplicationModules` is constructed in tests.
 
-### Cho rằng component scanning thay đổi theo detection strategy
+### Assuming component scanning changes with the detection strategy
 
-Spring Modulith detection strategy chỉ quyết định package nào là application module. `@SpringBootApplication` và component scanning của Spring Boot vẫn tuân theo package gốc hoặc cấu hình scan riêng. Một class có thể vẫn được Spring tạo bean dù package chứa nó không phải module độc lập.
+Spring Modulith's detection strategy only determines which packages are application modules. `@SpringBootApplication` and Spring Boot's component scanning still follow the root package or separate scan configurations. A class can still be instantiated as a Spring bean even if its containing package is not an independent module.
 
-## 10. Quy trình migration đề xuất
+## 10. Recommended migration workflow
 
-Có thể thực hiện chuyển đổi theo các bước sau:
+You can carry out the migration in the following steps:
 
-1. **Chụp baseline.** Dùng `ApplicationModules` liệt kê module identifier và base package theo chiến lược mặc định.
-2. **Phân loại package.** Xác định module nghiệp vụ, module dùng chung thực sự và technical package chỉ phục vụ một module khác.
-3. **Điều chỉnh package nếu cần.** Đưa mapper, persistence, config và helper vào module sở hữu chúng khi đó là chi tiết triển khai.
-4. **Đánh dấu module cần giữ.** Tạo `package-info.java` và thêm `@ApplicationModule` cho từng module base package mong muốn; kiểm tra các nested module nếu dự án sử dụng.
-5. **Bật explicit detection.** Đặt `spring.modulith.detection-strategy=explicitly-annotated` trong cấu hình được dùng khi chạy ứng dụng và test.
-6. **So sánh module list.** Xác nhận các module nghiệp vụ vẫn xuất hiện và package kỹ thuật dự kiến đã biến khỏi danh sách module.
-7. **Cập nhật dependency và test.** Sửa `allowedDependencies`, module lookup, module test, shared modules và các assertion liên quan.
-8. **Chạy verification.** Gọi `ApplicationModules.verify()` và các module integration tests.
-9. **Ghi lại quy ước.** Hướng dẫn nhóm phải thêm `@ApplicationModule` khi tạo module mới để package không bị bỏ sót khỏi mô hình.
+1. **Capture a baseline.** Use `ApplicationModules` to list module identifiers and base packages under the default strategy.
+2. **Classify packages.** Identify business modules, genuinely shared modules, and technical packages serving only another module.
+3. **Adjust packages if needed.** Move mappers, persistence, config, and helpers into their owning module when they are implementation details.
+4. **Annotate modules to keep.** Create `package-info.java` and add `@ApplicationModule` to each desired module base package; check nested modules if the project uses them.
+5. **Enable explicit detection.** Set `spring.modulith.detection-strategy=explicitly-annotated` in the configuration used by both the application and tests.
+6. **Compare the module list.** Confirm business modules still appear and expected technical packages have dropped out of the module list.
+7. **Update dependencies and tests.** Fix `allowedDependencies`, module lookups, module tests, shared modules, and related assertions.
+8. **Run verification.** Execute `ApplicationModules.verify()` and module integration tests.
+9. **Document the convention.** Guide the team to add `@ApplicationModule` when creating new modules so packages are not omitted from the model.
 
-Trong hệ thống lớn, có thể thực hiện theo từng vùng nghiệp vụ ở nhánh refactor riêng. Tuy nhiên, trước khi bật explicit detection trên cấu hình chính, cần bảo đảm mọi module dự kiến đều được đánh dấu; nếu không, mô hình sẽ không đầy đủ.
+In large systems, you can work region by region on a separate refactoring branch. However, before enabling explicit detection in the main configuration, ensure all intended modules are annotated; otherwise, the model will be incomplete.
 
-## 11. Checklist sau khi chuyển đổi
+## 11. Post-migration checklist
 
-- [ ] Mọi module nghiệp vụ dự kiến đều có `@ApplicationModule` hoặc jMolecules `@Module`.
-- [ ] Package kỹ thuật không còn bị phát hiện thành module riêng ngoài ý muốn.
-- [ ] `@NamedInterface` chỉ dùng để công khai API bên trong module đã được nhận diện.
-- [ ] `allowedDependencies` chỉ tham chiếu module và named interface còn tồn tại.
-- [ ] Các lời gọi `getModuleByName()` dùng identifier đúng.
-- [ ] `ApplicationModuleTest`, `extraIncludes` và `sharedModules` đã được rà soát.
-- [ ] Runtime và test sử dụng cùng detection strategy dự kiến.
-- [ ] `ApplicationModules.verify()` chạy thành công.
-- [ ] Có kiểm thử xác nhận module cần có và package không nên là module.
-- [ ] Quy trình tạo module mới đã nhắc đến annotation bắt buộc.
+- [ ] Every intended business module has `@ApplicationModule` or jMolecules' `@Module`.
+- [ ] Technical packages are no longer unintentionally detected as separate modules.
+- [ ] `@NamedInterface` is only used to expose APIs inside already detected modules.
+- [ ] `allowedDependencies` only references modules and named interfaces that still exist.
+- [ ] Calls to `getModuleByName()` use the right identifiers.
+- [ ] `ApplicationModuleTest`, `extraIncludes`, and `sharedModules` have been reviewed.
+- [ ] Runtime and tests use the same intended detection strategy.
+- [ ] `ApplicationModules.verify()` passes.
+- [ ] Tests exist confirming required modules and packages that should not be modules.
+- [ ] The workflow for creating new modules mentions the required annotation.
 
-## Kết luận
+## Conclusion
 
-Migration sang `explicitly-annotated` chuyển quyền chọn module từ quy ước package con trực tiếp sang khai báo có chủ đích bằng `@ApplicationModule` hoặc jMolecules `@Module`. Trước khi bật chiến lược mới, hãy kiểm kê mô hình mặc định, phân biệt module nghiệp vụ với technical package và đánh dấu đầy đủ các module cần giữ. Sau khi chuyển, kiểm tra lại module list, dependency, module test và cấu hình runtime; dùng `ApplicationModules.verify()` cùng các test phát hiện module để bảo đảm mô hình mới phản ánh đúng kiến trúc mong muốn. Explicit detection làm ý định rõ hơn, nhưng chất lượng ranh giới vẫn phụ thuộc vào cách nhóm chọn trách nhiệm và API của từng module.
+Migrating to `explicitly-annotated` shifts module selection from the direct sub-package convention to deliberate declaration via `@ApplicationModule` or jMolecules' `@Module`. Before enabling the new strategy, inventory the default model, separate business modules from technical packages, and annotate all modules to retain. After switching, re-verify the module list, dependencies, module tests, and runtime configuration; use `ApplicationModules.verify()` alongside module detection tests to ensure the new model accurately reflects the intended architecture. Explicit detection makes intent clearer, though boundary quality still depends on how the team assigns responsibilities and APIs to each module.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Application Module Detection](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — ApplicationModuleDetectionStrategy API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDetectionStrategy.html)

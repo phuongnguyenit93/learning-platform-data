@@ -1,16 +1,16 @@
-# Phân biệt thuộc tính thường với thuộc tính vận hành
+# Distinguishing User Attributes from Operational Attributes
 
-Trong chương **Schema** của **SPRING_DATA_LDAP**, một entry LDAP không chỉ có `uid`, `cn`, `mail`, `sn` hay `objectClass` do ứng dụng sử dụng. Directory còn có thể cung cấp những thông tin như **ai đã tạo entry**, **entry được sửa lần cuối khi nào**, **định danh ổn định của entry** hoặc **schema nào điều khiển entry**. Những thuộc tính sau thường thuộc nhóm **operational attributes** (*thuộc tính vận hành*), và cách server trả về, cho phép tìm kiếm hoặc chỉnh sửa chúng khác với thuộc tính thông thường.
+In the **Schema** chapter of **SPRING_DATA_LDAP**, an LDAP entry does not only contain `uid`, `cn`, `mail`, `sn`, or `objectClass` used by the application. The directory can also provide metadata such as **who created the entry**, **when it was last modified**, **the entry's stable identifier**, or **which schema governs the entry**. Those attributes generally belong to **operational attributes**, and how the server returns, allows searching on, or permits modifying them differs from user attributes.
 
-Một câu lệnh `ldapsearch` có thể trả `cn` và `mail` nhưng không hiển thị `modifyTimestamp`, dù thuộc tính thời gian thực sự tồn tại. Một repository `findByUid("lan")` có thể đọc thành công hồ sơ nhân viên nhưng chưa cho phép ứng dụng kết luận ai đã sửa hồ sơ hoặc khi nào. Nguyên nhân không nhất thiết là schema sai hay server thiếu dữ liệu: **LDAP phân biệt thuộc tính dành cho dữ liệu ứng dụng với thuộc tính phục vụ vận hành directory**, trong đó nhiều thuộc tính vận hành không được trả khi chỉ yêu cầu tập thuộc tính mặc định.
+An `ldapsearch` command may return `cn` and `mail` without showing `modifyTimestamp`, even though the timestamp attribute genuinely exists. A `findByUid("lan")` repository call may read an employee profile successfully yet still not let the application conclude who modified the profile or when. The cause is not necessarily a broken schema or missing server data: **LDAP separates attributes meant for application data from attributes serving directory operations**, and many operational attributes are not returned when only the default attribute set is requested.
 
-Bài học này giải thích cách xác định loại thuộc tính dựa trên **`USAGE` trong LDAP schema**, cơ chế chọn thuộc tính bằng `*`, `+` hoặc tên tường minh, cách truy cập qua JNDI/`LdapTemplate`, mối quan hệ với Spring Data LDAP `@Entry`/`@Attribute`/`LdapRepository`, giới hạn CRUD, ACL và những khác biệt giữa directory server.
+This lesson explains how to identify attribute categories based on **`USAGE` in the LDAP schema**, attribute selection via `*`, `+`, or explicit names, accessing them via JNDI/`LdapTemplate`, their relationship with Spring Data LDAP `@Entry`/`@Attribute`/`LdapRepository`, CRUD limits, ACLs, and differences across directory servers.
 
-**Mục tiêu:** đọc đúng thuộc tính vận hành mà không phụ thuộc vào giả định; không sửa nhầm metadata do server quản lý; không coi timestamp hay `memberOf` là quyền hoặc bằng chứng audit hoàn chỉnh; và kiểm thử chính xác với directory đang triển khai.
+**Goal:** read operational attributes accurately without relying on assumptions; avoid mistakenly modifying server-managed metadata; never treat timestamps or `memberOf` as authorization or complete audit proof; and test accurately against the deployed directory.
 
-## 1. Một LDAP entry có cả dữ liệu nghiệp vụ và metadata vận hành
+## 1. An LDAP Entry Contains Both Business Data and Operational Metadata
 
-Xét entry nhân viên:
+Consider an employee entry:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -24,7 +24,7 @@ sn: Nguyen
 mail: lan@example.org
 ```
 
-Đây là những thuộc tính **thông thường** trong một LDAP schema điển hình: ứng dụng dùng để tìm, hiển thị, đồng bộ hoặc chỉnh sửa hồ sơ theo quyền. Khi yêu cầu thêm metadata được server hỗ trợ, kết quả có thể có:
+These are **user attributes** in a typical LDAP schema: applications use them to search, display, synchronize, or edit profiles according to permissions. When requesting additional server-supported metadata, the result may include:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -39,72 +39,72 @@ modifiersName: uid=hr-writer,ou=services,dc=example,dc=org
 entryUUID: 91c1a756-3d7f-4ac2-a38a-03d6de825b35
 ```
 
-Khối LDIF thứ hai là **ví dụ kết quả đọc có chọn thuộc tính**, không phải một change record để nạp những thuộc tính operational bằng tay. Server có thể sinh hoặc quản lý các giá trị này; không phải server nào cũng hỗ trợ `entryUUID` hoặc công bố mọi trường theo cùng cách.
+The second LDIF block is **an example of a read result with explicit attribute selection**, not a change record for manually loading operational attributes. The server generates or manages these values; not every server supports `entryUUID` or exposes every field the same way.
 
-### 1.1. So sánh nhanh
+### 1.1. Quick Comparison
 
-| Tiêu chí | Thuộc tính thường (*user attributes*) | Thuộc tính vận hành (*operational attributes*) |
+| Criterion | User Attributes | Operational Attributes |
 | --- | --- | --- |
-| Mục đích chủ yếu | Mô tả dữ liệu entry phục vụ ứng dụng | Hỗ trợ directory quản trị, trạng thái, định danh, schema, đồng bộ hoặc hoạt động nội bộ |
-| Phân loại theo chuẩn | `USAGE userApplications` hoặc mặc định | `USAGE directoryOperation`, `distributedOperation` hoặc `dSAOperation` |
-| Ví dụ thường gặp | `uid`, `cn`, `sn`, `mail`, `objectClass` | `createTimestamp`, `modifyTimestamp`, `creatorsName`, `modifiersName`, `entryUUID`, `subschemaSubentry` |
-| Yêu cầu `*` khi Search | Thường thuộc tập được chọn | Không mặc nhiên thuộc tập `*` |
-| Yêu cầu `+` khi Search | Không phải mục đích của `+` | Có thể được chọn khi server hỗ trợ RFC 3673 và ACL cho phép |
-| Chỉnh sửa | Tùy schema/ACL và chính sách | Thường do server quản lý; quyền/chế độ sửa tùy loại và server |
-| Có phải bí mật không? | Không mặc định | Cũng không mặc định; **cả hai** có thể nhạy cảm |
-| Có luôn tồn tại không? | Không; thuộc tính MAY có thể vắng | Không; phụ thuộc server, schema, trạng thái và tính năng đã bật |
+| Primary purpose | Describe entry data for applications | Support directory administration, state, identifiers, schema, sync, or internal operations |
+| Standard classification | `USAGE userApplications` or default | `USAGE directoryOperation`, `distributedOperation`, or `dSAOperation` |
+| Common examples | `uid`, `cn`, `sn`, `mail`, `objectClass` | `createTimestamp`, `modifyTimestamp`, `creatorsName`, `modifiersName`, `entryUUID`, `subschemaSubentry` |
+| Requesting `*` in Search | Normally included in the selected set | Not included in the `*` set by default |
+| Requesting `+` in Search | Not the purpose of `+` | Returned when the server supports RFC 3673 and ACLs permit |
+| Modification | Depends on schema/ACLs and policies | Typically server-managed; modifiability depends on type and server |
+| Are they secret? | Not by default | Not by default either; **both** can be sensitive |
+| Always present? | No; MAY attributes can be absent | No; depends on server, schema, state, and enabled features |
 
-**Không dùng tiêu chí “đọc được hay không”, “có thể sửa hay không” hoặc “tên bắt đầu bằng dấu gì” để xác định loại thuộc tính.** Cách phân loại chuẩn xuất phát từ định nghĩa **attribute type trong schema**; quyền và cách server trả dữ liệu là những vấn đề bổ sung.
+**Do not use “readable or not”, “modifiable or not”, or “name prefix” to classify an attribute.** The standard classification comes from the **attribute type definition in the schema**; permissions and server return behavior are separate concerns.
 
 ```mermaid
 flowchart TD
-    A["LDAP entry với DN và objectClass"] --> B["Attribute types theo schema"]
-    B --> C["USAGE userApplications\nthuộc tính thường"]
-    B --> D["USAGE directoryOperation\nhoạt động directory"]
-    B --> E["USAGE distributedOperation\nhoạt động phân tán"]
-    B --> F["USAGE dSAOperation\nnội bộ DSA"]
-    C --> G["Search selection: * hoặc tên cụ thể"]
-    D --> H["Search selection: + hoặc tên cụ thể"]
+    A["LDAP entry with DN and objectClass"] --> B["Attribute types per schema"]
+    B --> C["USAGE userApplications\nuser attributes"]
+    B --> D["USAGE directoryOperation\ndirectory operation"]
+    B --> E["USAGE distributedOperation\ndistributed operation"]
+    B --> F["USAGE dSAOperation\nDSA internal"]
+    C --> G["Search selection: * or explicit names"]
+    D --> H["Search selection: + or explicit names"]
     E --> H
     F --> H
     G --> I["ACL + server capabilities + mapping"]
     H --> I
 ```
 
-## 2. Căn cứ trong schema: thuộc tính có USAGE gì?
+## 2. Schema Basis: What USAGE Does an Attribute Have?
 
-LDAP schema (theo mô hình RFC 4512) định nghĩa **attribute types**, **object classes**, matching rules và syntax. Một attribute type có thể có các thành phần như:
+An LDAP schema (per the RFC 4512 model) defines **attribute types**, **object classes**, matching rules, and syntaxes. An attribute type can include clauses such as:
 
-| Thành phần | Ý nghĩa |
+| Clause | Meaning |
 | --- | --- |
-| `NAME` và OID | Tên và mã định danh loại thuộc tính |
-| `SYNTAX` | Kiểu giá trị, ví dụ Directory String, Generalized Time, DN, UUID theo định nghĩa liên quan |
-| `EQUALITY` / `ORDERING` / `SUBSTR` | Quy tắc so sánh bằng, thứ tự, chuỗi con nếu được khai báo |
-| `SINGLE-VALUE` | Thuộc tính chỉ có tối đa một giá trị |
-| `NO-USER-MODIFICATION` | Client không được phép sửa thuộc tính theo định nghĩa schema |
-| **`USAGE`** | **Phân loại mục đích sử dụng**: `userApplications` hoặc một loại operational |
-| `SUP` | Kế thừa từ attribute type khác; cần kiểm tra thông tin liên quan của loại cha |
+| `NAME` and OID | Name and identifier of the attribute type |
+| `SYNTAX` | Value type, e.g., Directory String, Generalized Time, DN, UUID per relevant definition |
+| `EQUALITY` / `ORDERING` / `SUBSTR` | Equality, ordering, and substring comparison rules if declared |
+| `SINGLE-VALUE` | Attribute can have at most one value |
+| `NO-USER-MODIFICATION` | Clients are not permitted to modify the attribute per schema definition |
+| **`USAGE`** | **Usage classification**: `userApplications` or an operational kind |
+| `SUP` | Inheritance from another attribute type; inspect related info on the parent type |
 
-**Điểm then chốt:** nếu không khai báo `USAGE`, giá trị mặc định là **`userApplications`**. Vì vậy một thuộc tính do server tự điền **không nhất thiết** được phân loại operational nếu schema không nói như vậy; ngược lại, một thuộc tính có `USAGE directoryOperation` vẫn là operational dù tên không giống timestamp.
+**Key point:** if `USAGE` is omitted, the default value is **`userApplications`**. Therefore, an attribute populated automatically by the server is **not necessarily** classified as operational unless the schema states so; conversely, an attribute with `USAGE directoryOperation` is still operational even if its name does not look like a timestamp.
 
-### 2.1. Bốn giá trị USAGE
+### 2.1. Four USAGE Values
 
-| Giá trị `USAGE` | Phân loại | Mục đích khái quát |
+| `USAGE` Value | Category | General Purpose |
 | --- | --- | --- |
-| `userApplications` | **Thông thường** | Dữ liệu mà ứng dụng và người dùng lưu trong directory |
-| `directoryOperation` | **Vận hành** | Thông tin directory sử dụng để thực thi/quản lý các thao tác |
-| `distributedOperation` | **Vận hành** | Thông tin hỗ trợ hoạt động phân tán giữa các thành phần directory |
-| `dSAOperation` | **Vận hành** | Thông tin vận hành của Directory System Agent (DSA) |
+| `userApplications` | **User** | Data stored in the directory by applications and users |
+| `directoryOperation` | **Operational** | Information used by the directory to execute/manage operations |
+| `distributedOperation` | **Operational** | Information supporting distributed operations across directory components |
+| `dSAOperation` | **Operational** | Operational information internal to a Directory System Agent (DSA) |
 
-Đây là **phân loại ở mức schema**, không phải bốn quyền ACL hay bốn loại Java annotation. Một ứng dụng thông thường chủ yếu thấy user attributes và một số directory operational attributes; các operational attributes nội bộ hoặc phân tán có thể không được server cho đọc.
+This is a **schema-level classification**, not four ACL permissions or four Java annotation types. A typical application mostly sees user attributes and some directory operational attributes; internal or distributed operational attributes may not be readable from the server.
 
-### 2.2. Ví dụ mô tả attribute type đã rút gọn
+### 2.2. Simplified Attribute Type Description Examples
 
 ```text
 uid:
     SYNTAX Directory String
     EQUALITY caseIgnoreMatch
-    USAGE userApplications  (mặc định nếu không khai báo)
+    USAGE userApplications  (default if omitted)
 
 modifyTimestamp:
     SYNTAX Generalized Time
@@ -115,69 +115,69 @@ modifyTimestamp:
     USAGE directoryOperation
 ```
 
-Đây là **sơ đồ giải thích thuộc tính**, không phải các dòng schema LDAP có thể nạp nguyên văn. Để xác minh thuộc tính thật, đọc `attributeTypes` từ **subschema** của directory và xem OID/`USAGE`/matching rules được công bố.
+This is an **explanatory attribute summary**, not verbatim LDAP schema lines to load directly. To verify a real attribute, read `attributeTypes` from the directory's **subschema** and inspect the published OID/`USAGE`/matching rules.
 
-### 2.3. USAGE khác NO-USER-MODIFICATION
+### 2.3. USAGE Differs from NO-USER-MODIFICATION
 
-Hai khái niệm thường bị gộp:
+Two concepts are frequently conflated:
 
-- **`USAGE`** nói thuộc tính được thiết kế để phục vụ mục đích nào.
-- **`NO-USER-MODIFICATION`** nói client không được phép sửa giá trị thông qua những thao tác người dùng thông thường theo schema.
+- **`USAGE`** states what purpose the attribute was designed to serve.
+- **`NO-USER-MODIFICATION`** states that clients are not permitted to alter the value through ordinary user operations per the schema.
 
-Nhiều metadata do server tạo vừa là operational vừa có `NO-USER-MODIFICATION`. Nhưng không được dùng một trường đơn lẻ để suy luận **mọi operational attribute đều không thể sửa trong mọi tình huống**: một số có thể được thay đổi qua thao tác quản trị đặc biệt hoặc cơ chế khác của server. Ứng dụng quản trị không được tìm cách sửa một thuộc tính chỉ vì Bind account có quyền đọc nó.
+Many server-generated metadata attributes are both operational and marked `NO-USER-MODIFICATION`. Still, never use a single clause to infer that **every operational attribute is unmodifiable in all situations**: some can be modified via special administrative operations or other server mechanisms. An administrative application must not try to edit an attribute merely because the Bind account has permission to read it.
 
-## 3. Những thuộc tính vận hành nên biết
+## 3. Operational Attributes Worth Knowing
 
-| Tên thuộc tính | Vai trò thông thường | Điều cần thận trọng |
+| Attribute Name | Typical Role | Caution |
 | --- | --- | --- |
-| `createTimestamp` | Thời điểm entry được tạo | Không phải thời điểm nhân viên gia nhập công ty |
-| `modifyTimestamp` | Thời điểm server ghi nhận sửa đổi entry | Không phải nhật ký đầy đủ mọi lần sửa hay cursor CDC hoàn chỉnh |
-| `creatorsName` | DN của danh tính được ghi nhận là tác nhân tạo entry | Có thể là service account, không phải người phê duyệt nghiệp vụ |
-| `modifiersName` | DN của danh tính được ghi nhận ở lần sửa cuối | Có thể bị thay đổi bởi provisioning/sync; có thể nhạy cảm |
-| `entryUUID` | Định danh entry kiểu UUID trên server hỗ trợ chuẩn tương ứng | Không dùng thay thế `objectGUID` của AD theo kiểu dữ liệu chuỗi |
-| `subschemaSubentry` | DN của subschema áp dụng cho entry | Có thể cần request tường minh; không phải group/user DN |
-| `structuralObjectClass` | Thông tin về structural class của entry trên server hỗ trợ | Không mặc định thay `objectClass` để phân loại mọi entry |
-| `hasSubordinates` | Thông tin entry có con hay không, nếu được hỗ trợ | Không phải bằng chứng người gọi được phép xem mọi con |
-| `entryDN` | DN của entry dưới dạng operational attribute trên server hỗ trợ RFC 5020 | Không phải server nào cũng có; DN vẫn có ở kết quả Search |
+| `createTimestamp` | Timestamp when the entry was created | Not when the employee joined the company |
+| `modifyTimestamp` | Timestamp when the server recorded an entry modification | Not a full history of all edits or a complete CDC cursor |
+| `creatorsName` | DN of the identity recorded as creating the entry | May be a service account, not a business approver |
+| `modifiersName` | DN of the identity recorded on the last modification | Can be overwritten by provisioning/sync; may be sensitive |
+| `entryUUID` | UUID-style entry identifier on servers supporting the standard | Do not substitute directly for AD `objectGUID` as a string type |
+| `subschemaSubentry` | DN of the subschema governing the entry | May require explicit request; not a group/user DN |
+| `structuralObjectClass` | Info on the entry's structural class on supporting servers | Do not replace `objectClass` by default for classifying all entries |
+| `hasSubordinates` | Indicates whether the entry has child entries, if supported | Not proof the caller is allowed to view any children |
+| `entryDN` | Entry's DN exposed as an operational attribute on RFC 5020 servers | Not present on every server; DN is already in Search results |
 
-**Không đồng nhất operational metadata với audit log:** `modifiersName` thường cho biết danh tính liên quan đến **lần thay đổi cuối** theo logic server, chứ không có lịch sử từng thuộc tính, giá trị trước/sau, người duyệt hoặc hành vi phía ứng dụng. Muốn kiểm toán đầy đủ cần hệ thống audit có bảo vệ riêng.
+**Do not equate operational metadata with an audit log:** `modifiersName` usually identifies the principal associated with the **last change** per server logic, without per-attribute history, before/after values, business approver, or application-tier context. Full auditing requires a dedicated, tamper-protected audit system.
 
-### 3.1. Operational attributes không nhất thiết được trả mặc định
+### 3.1. Operational Attributes Are Not Necessarily Returned by Default
 
-Ngay cả khi entry thật sự có `modifyTimestamp`, một Search chỉ yêu cầu `*` có thể bỏ nó khỏi response. Khi đó ứng dụng cần **yêu cầu cụ thể** `modifyTimestamp` hoặc **`+`** để lấy các operational attributes mà server cho phép.
+Even when an entry truly has `modifyTimestamp`, a Search requesting only `*` may omit it from the response. The application must **explicitly request** `modifyTimestamp` or **`+`** to retrieve server-permitted operational attributes.
 
-Vắng trong response có thể do:
+Absence from a response can be caused by:
 
-1. Thuộc tính không được yêu cầu.
-2. Server không hỗ trợ hoặc không duy trì thuộc tính này.
-3. ACL không cho account Bind đọc.
-4. Directory yêu cầu dạng truy vấn/controls riêng.
-5. Entry, replica hoặc schema khác với nơi bạn kiểm tra.
-6. Mapper ở Java chỉ ánh xạ một tập thuộc tính hoặc đã bỏ trường thiếu.
+1. The attribute was not requested.
+2. The server does not support or maintain that attribute.
+3. ACLs prevent the Bind account from reading it.
+4. The directory requires a specific query form or controls.
+5. The entry, replica, or schema differs from what you inspected.
+6. The Java mapper only projects a subset of attributes or skips missing fields.
 
-Do đó, `attrs.get("modifyTimestamp") == null` **không chứng minh** entry chưa từng được sửa.
+Hence, `attrs.get("modifyTimestamp") == null` **does not prove** the entry has never been modified.
 
-## 4. Cách chọn thuộc tính khi Search: *, +, tên tường minh và 1.1
+## 4. Attribute Selection in Search: *, +, Explicit Names, and 1.1
 
-LDAP Search có thành phần **attribute selection**: client nêu những loại thuộc tính muốn nhận. Các selector quan trọng:
+An LDAP Search includes an **attribute selection** list specifying which attributes the client wants to receive. Important selectors:
 
-| Selector | Ý nghĩa | Dùng khi nào? |
+| Selector | Meaning | When to use? |
 | --- | --- | --- |
-| **`*`** | Yêu cầu **tất cả user attributes** được phép trả | Đọc dữ liệu entry thông thường |
-| **`+`** | Yêu cầu **tất cả operational attributes** theo RFC 3673 khi server hỗ trợ | Chẩn đoán metadata, rà soát server capabilities |
-| **`uid`, `cn`, `modifyTimestamp`...** | Yêu cầu **thuộc tính chỉ định**, bất kể nhóm user/operational | Ứng dụng production cần projection rõ ràng |
-| **`1.1`** | Selector đặc biệt yêu cầu **không trả thuộc tính** khi dùng riêng | Kiểm tra có entry khớp mà không cần tải dữ liệu |
+| **`*`** | Requests **all permitted user attributes** | Reading ordinary entry data |
+| **`+`** | Requests **all operational attributes** per RFC 3673 when supported by server | Inspecting metadata, reviewing server capabilities |
+| **`uid`, `cn`, `modifyTimestamp`...** | Requests **named attributes**, regardless of user/operational group | Production applications needing explicit projections |
+| **`1.1`** | Special selector requesting **no attributes** when used alone | Checking whether matching entries exist without fetching data |
 
-Khi không cung cấp danh sách attribute cụ thể, hành vi chuẩn thường tương đương yêu cầu **tập user attributes** (`*`), không phải tất cả metadata vận hành. Một số công cụ hiển thị mặc định khác nhau, nên muốn kiểm chứng phải nêu selector rõ.
+When no attribute list is provided, standard behavior generally equates to requesting **the user attribute set** (`*`), not all operational metadata. Some CLI tools have differing display defaults, so specify selectors explicitly when verifying behavior.
 
-**`+` không cấp quyền mới.** Nó chỉ đề nghị server trả các operational attributes đang có và được phép cung cấp. Server có thể không hỗ trợ toàn bộ quy tắc `+`, hoặc áp giới hạn riêng cho những thuộc tính nhạy cảm.
+**`+` grants no new permissions.** It only asks the server to return operational attributes that exist and are authorized for disclosure. A server may not support all `+` semantics or may restrict sensitive attributes individually.
 
-### 4.1. ldapsearch: so sánh ba kiểu projection
+### 4.1. ldapsearch: Comparing Three Projection Styles
 
-Giả sử đã có LDAP server dùng LDAPS, chứng chỉ hợp lệ và account service chỉ đọc:
+Assume an LDAP server using LDAPS with valid certificates and a read-only service account:
 
 ```bash
-# Chỉ user attributes
+# User attributes only
 ldapsearch -LLL -x -H ldaps://directory.example.org:636 \
   -D "uid=app-reader,ou=services,dc=example,dc=org" -W \
   -b "uid=lan,ou=people,dc=example,dc=org" -s base \
@@ -185,7 +185,7 @@ ldapsearch -LLL -x -H ldaps://directory.example.org:636 \
 ```
 
 ```bash
-# Chỉ operational attributes được server cho phép
+# Operational attributes permitted by the server only
 ldapsearch -LLL -x -H ldaps://directory.example.org:636 \
   -D "uid=app-reader,ou=services,dc=example,dc=org" -W \
   -b "uid=lan,ou=people,dc=example,dc=org" -s base \
@@ -193,16 +193,16 @@ ldapsearch -LLL -x -H ldaps://directory.example.org:636 \
 ```
 
 ```bash
-# Chỉ các trường cần dùng; có cả user và operational
+# Only required fields; includes both user and operational
 ldapsearch -LLL -x -H ldaps://directory.example.org:636 \
   -D "uid=app-reader,ou=services,dc=example,dc=org" -W \
   -b "uid=lan,ou=people,dc=example,dc=org" -s base \
   "(objectClass=*)" uid cn mail createTimestamp modifyTimestamp entryUUID
 ```
 
-Với `ldapsearch`, các selector nằm **sau filter**, và nên đặt `"*"` hoặc `"+"` trong dấu nháy để shell không diễn giải ký tự đặc biệt. Dấu `+` không có nghĩa mọi server đều trả `entryUUID`; nếu server không hỗ trợ một thuộc tính thì kết quả có thể thiếu nó.
+In `ldapsearch`, attribute selectors come **after the filter**, and `"*"` or `"+"` should be quoted so the shell does not expand special characters. Using `+` does not guarantee every server returns `entryUUID`; if the server does not support an attribute, it will simply be absent.
 
-Muốn xem cả hai loại, dùng `"*" "+"` trong cùng một Search:
+To retrieve both kinds, pass `"*" "+"` in the same Search:
 
 ```bash
 ldapsearch -LLL -x -H ldaps://directory.example.org:636 \
@@ -211,11 +211,11 @@ ldapsearch -LLL -x -H ldaps://directory.example.org:636 \
   "(objectClass=*)" "*" "+"
 ```
 
-Đây là cách tiện để **chẩn đoán trong môi trường kiểm thử**. Với ứng dụng production, ưu tiên **liệt kê tên thuộc tính cụ thể** để giảm dữ liệu truyền, chi phí mapping và nguy cơ lộ metadata nội bộ.
+This is convenient for **diagnostics in test environments**. In production applications, prefer **listing explicit attribute names** to reduce payload size, mapping overhead, and risk of exposing internal metadata.
 
-### 4.2. Filter và attribute projection là hai việc độc lập
+### 4.2. Filter and Attribute Projection Are Independent
 
-Ví dụ:
+Example:
 
 ```text
 Base:    ou=people,dc=example,dc=org
@@ -224,22 +224,22 @@ Filter:  (&(objectClass=inetOrgPerson)(uid=lan))
 Attrs:   uid,cn,mail,modifyTimestamp
 ```
 
-`Filter` quyết định entry nào thỏa điều kiện (theo base/scope, schema và ACL). `Attrs` quyết định những thuộc tính được đề nghị trả về cho **các entry đã khớp**. Thêm `modifyTimestamp` vào projection **không** khiến Search tự lọc theo thời gian hoặc tìm thêm entry ở OU khác.
+`Filter` determines which entries match (within base/scope, schema, and ACLs). `Attrs` specifies which attributes are requested for **the matched entries**. Adding `modifyTimestamp` to the projection **does not** cause Search to filter by timestamp or search other OUs.
 
-## 5. Cách kiểm tra phân loại của một attribute type từ subschema
+## 5. How to Check an Attribute Type's Classification from Subschema
 
-Khi không chắc `memberOf`, `entryUUID` hay một thuộc tính do nhà cung cấp thêm được phân loại ra sao, **đừng suy luận từ tên**. Hãy xem schema của directory.
+When unsure how `memberOf`, `entryUUID`, or a vendor-added attribute is classified, **do not guess from its name**. Check the directory's schema.
 
-Quy trình:
+Procedure:
 
-1. Xác định một **entry thực** sử dụng thuộc tính muốn kiểm tra.
-2. Yêu cầu thuộc tính `subschemaSubentry` của entry, nếu directory công bố.
-3. Dùng DN subschema được trả để đọc `attributeTypes`.
-4. Tìm mô tả attribute type theo `NAME` hoặc OID; xem `USAGE`, `NO-USER-MODIFICATION`, `SYNTAX`, matching rules và `SUP`.
-5. Nếu `USAGE` không được khai báo, theo chuẩn hiểu là **`userApplications`**; xác minh thêm tính năng ngoài chuẩn hoặc schema riêng của nhà cung cấp nếu có.
-6. Thử Search với `*`, `+` và tên cụ thể, bằng **cùng Bind identity**, để phân biệt schema với quyền và projection.
+1. Identify a **real entry** using the attribute you want to inspect.
+2. Request the entry's `subschemaSubentry` attribute, if published by the directory.
+3. Use the returned subschema DN to read `attributeTypes`.
+4. Locate the attribute type definition by `NAME` or OID; inspect `USAGE`, `NO-USER-MODIFICATION`, `SYNTAX`, matching rules, and `SUP`.
+5. If `USAGE` is omitted, per standard it defaults to **`userApplications`**; check vendor-specific extensions or documentation if applicable.
+6. Test Search with `*`, `+`, and explicit names using the **same Bind identity** to separate schema behavior from ACLs and projection.
 
-### 5.1. Truy vấn subschemaSubentry của entry
+### 5.1. Querying an Entry's subschemaSubentry
 
 ```bash
 ldapsearch -LLL -x -H ldaps://directory.example.org:636 \
@@ -248,14 +248,14 @@ ldapsearch -LLL -x -H ldaps://directory.example.org:636 \
   "(objectClass=*)" subschemaSubentry
 ```
 
-Nếu nhận:
+If you receive:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
 subschemaSubentry: cn=subschema
 ```
 
-thì **với directory mẫu này** mới dùng `cn=subschema` làm DN tra schema:
+then **for this sample directory** you use `cn=subschema` as the DN to look up the schema:
 
 ```bash
 ldapsearch -LLL -x -H ldaps://directory.example.org:636 \
@@ -264,11 +264,11 @@ ldapsearch -LLL -x -H ldaps://directory.example.org:636 \
   "(objectClass=*)" attributeTypes
 ```
 
-`cn=subschema` **không phải đường dẫn subschema mặc định của tất cả LDAP server**. Tên entry subschema, mức truy cập, định dạng schema và việc hỗ trợ đọc qua LDAP khác nhau theo sản phẩm. `attributeTypes` là tập nhiều mô tả và có thể rất lớn; không cần tải toàn bộ vào request web của người dùng chỉ để lấy một thông tin.
+`cn=subschema` **is not the default subschema path on every LDAP server**. Subschema entry names, access levels, schema formatting, and LDAP read support vary across products. `attributeTypes` holds many definitions and can be very large; never load the entire list inside an end-user web request just to check one detail.
 
-### 5.2. Đừng nhầm subschema với Root DSE
+### 5.2. Do Not Confuse Subschema with the Root DSE
 
-**Root DSE** là entry đặc biệt ở DN rỗng `""` thường chứa các thông tin về server như `namingContexts`, `supportedControl`, `supportedExtension` hoặc `subschemaSubentry` nếu được công bố. **Subschema entry** là nơi có thể tra định nghĩa `attributeTypes` và `objectClasses`.
+The **Root DSE** is the special entry at the empty DN `""` typically containing server metadata such as `namingContexts`, `supportedControl`, `supportedExtension`, or `subschemaSubentry` if published. The **subschema entry** is where `attributeTypes` and `objectClasses` definitions can be read.
 
 ```bash
 ldapsearch -LLL -x -H ldaps://directory.example.org:636 \
@@ -276,13 +276,13 @@ ldapsearch -LLL -x -H ldaps://directory.example.org:636 \
   namingContexts subschemaSubentry supportedLDAPVersion
 ```
 
-Lệnh trên có thể được thực hiện trước Bind tùy chính sách công bố Root DSE của server; nếu môi trường yêu cầu xác thực, dùng account phù hợp. Không mặc định Root DSE, subschema và một employee entry có **cùng** các thuộc tính, quyền hoặc cách chọn projection.
+Depending on the server's Root DSE disclosure policy, this command may run before binding; if the environment requires authentication, use an appropriate account. Do not assume the Root DSE, subschema, and an employee entry share the **same** attributes, permissions, or projection behavior.
 
-## 6. JNDI: yêu cầu operational attributes trong SearchControls
+## 6. JNDI: Requesting Operational Attributes in SearchControls
 
-JNDI có `DirContext`, `SearchControls`, `Attributes` và `NamingEnumeration` để làm việc với LDAP. `SearchControls.setReturningAttributes(...)` cho phép client liệt kê những thuộc tính cần nhận.
+JNDI provides `DirContext`, `SearchControls`, `Attributes`, and `NamingEnumeration` for working with LDAP. `SearchControls.setReturningAttributes(...)` lets clients list the attributes they wish to receive.
 
-Ví dụ đọc một entry theo DN, yêu cầu rõ cả dữ liệu thường và metadata vận hành:
+Example reading an entry by DN, explicitly requesting both user data and operational metadata:
 
 ```java
 import java.util.Hashtable;
@@ -336,8 +336,8 @@ public final class JndiOperationalAttributeReader {
                     String changedAt = changed == null ? null :
                         String.valueOf(changed.get());
 
-                    // Chuyển vào DTO/logic nghiệp vụ thích hợp.
-                    // changedAt null KHÔNG chứng minh chưa từng sửa.
+                    // Map into appropriate DTO/business logic.
+                    // A null changedAt does NOT prove the entry was never modified.
                 }
             } finally {
                 entries.close();
@@ -349,21 +349,21 @@ public final class JndiOperationalAttributeReader {
 }
 ```
 
-Các điểm cần lưu ý:
+Key notes:
 
-- Mật khẩu **được truyền vào** từ nguồn secret an toàn, không viết cứng hoặc in log.
-- `SearchControls.OBJECT_SCOPE` chỉ đọc đúng entry được chỉ định; `(objectClass=*)` là filter kiểm tra entry, **không** có nghĩa trả mọi loại thuộc tính.
-- `setReturningAttributes(...)` yêu cầu **tên cụ thể**, không phụ thuộc tập mặc định `*`.
-- `Attributes.get("modifyTimestamp")` có thể là `null` vì server, ACL, metadata hoặc projection, không nên ném `NullPointerException`.
-- Nếu attribute có nhiều giá trị, `get()` chỉ lấy **một** giá trị; dùng `getAll()`/mapper phù hợp khi schema cho phép nhiều giá trị.
-- Phải đóng `NamingEnumeration` và `DirContext` đúng vòng đời; trong Spring thông thường ưu tiên `LdapTemplate` để quản lý context.
-- Những thuộc tính trả dưới dạng binary (ví dụ `objectGUID` của AD) phải được xử lý đúng kiểu `byte[]`, không dùng `String.valueOf(byteArray)` để tạo ID.
+- Passwords **are supplied** from a secure secret source, never hardcoded or logged.
+- `SearchControls.OBJECT_SCOPE` reads only the specified entry; `(objectClass=*)` is an entry-matching filter, **not** an instruction to return all attribute kinds.
+- `setReturningAttributes(...)` requests **explicit names**, independent of the default `*` set.
+- `Attributes.get("modifyTimestamp")` may be `null` due to server support, ACLs, metadata, or projection—avoid throwing `NullPointerException`.
+- If an attribute has multiple values, `get()` retrieves only **one**; use `getAll()` or an appropriate mapper when the schema allows multiple values.
+- Close `NamingEnumeration` and `DirContext` cleanly; in typical Spring applications, prefer `LdapTemplate` for context lifecycle management.
+- Attributes returned in binary form (such as AD `objectGUID`) must be handled as `byte[]`, never via `String.valueOf(byteArray)` to construct IDs.
 
-**Không dùng JNDI raw chỉ để lấy timestamp nếu `LdapTemplate` có thể thực hiện Search tương ứng.** Ví dụ JNDI giúp hiểu ranh giới giao thức và vì sao yêu cầu thuộc tính tường minh quan trọng.
+**Do not drop down to raw JNDI solely to fetch timestamps when `LdapTemplate` can perform the corresponding Search.** The JNDI example illustrates protocol boundaries and why explicit attribute requests matter.
 
-## 7. Spring LDAP: LdapTemplate lấy metadata bằng projection
+## 7. Spring LDAP: Using LdapTemplate Projection to Fetch Metadata
 
-Trong Spring Boot, cấu hình nguồn LDAP có thể như sau:
+In Spring Boot, the LDAP source configuration might look like:
 
 ```yaml
 spring:
@@ -374,9 +374,9 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Ở đây `spring.ldap.urls` là endpoint; `spring.ldap.base` xác định **DN gốc của `ContextSource`**; `username` là Bind identity dùng cho truy vấn dữ liệu. Với `ContextSource.base=dc=example,dc=org`, base tương đối `ou=people` có hiệu lực tại `ou=people,dc=example,dc=org`. LDAPS phải xác minh CA/hostname; không tắt TLS validation để vượt lỗi truy cập metadata.
+Here `spring.ldap.urls` is the endpoint; `spring.ldap.base` defines the **base DN of `ContextSource`**; `username` is the Bind identity used for data queries. With `ContextSource.base=dc=example,dc=org`, the relative base `ou=people` resolves to `ou=people,dc=example,dc=org`. LDAPS must verify CA/hostname; never disable TLS validation to bypass metadata access errors.
 
-### 7.1. LdapQueryBuilder với attributes(...) tường minh
+### 7.1. LdapQueryBuilder with Explicit attributes(...)
 
 ```java
 import java.util.List;
@@ -441,32 +441,32 @@ public final class EmployeeMetadataLookup {
 }
 ```
 
-`LdapQueryBuilder` giúp xây điều kiện `uid` an toàn: giá trị đầu vào được escape theo filter LDAP thay vì nối `"(uid=" + uid + ")"`. Tên thuộc tính là **hằng số do adapter kiểm soát**, không chấp nhận client HTTP truyền một danh sách thuộc tính tùy ý nếu không có allowlist.
+`LdapQueryBuilder` constructs the `uid` condition safely: input values are escaped per LDAP filter rules instead of concatenating `"(uid=" + uid + ")"`. Attribute names are **constants controlled by the adapter**; never let an HTTP client pass an arbitrary attribute list without an allowlist.
 
-Điều mà ví dụ **không hứa hẹn**:
+What this example **does not guarantee**:
 
-- Server nào cũng có `entryUUID`, `creatorsName` hay `modifiersName`.
-- `String` timestamp đã tự được parse thành `Instant`; đó chỉ là giá trị raw cần xử lý chuẩn LDAP Generalized Time.
-- Tập Search đã đầy đủ nếu chạm giới hạn `countLimit(10)` hoặc `timeLimit(3000)`.
-- Caller được phép xem mọi metadata; ACL có thể ẩn một số field.
-- `cn` hay `uid` luôn duy nhất toàn bộ directory; nhiều OU/naming context có thể tạo trùng.
+- Every server has `entryUUID`, `creatorsName`, or `modifiersName`.
+- Timestamp `String` values are automatically parsed into `Instant`; they are raw values requiring LDAP Generalized Time parsing.
+- Search results are complete if `countLimit(10)` or `timeLimit(3000)` is hit.
+- The caller is permitted to view all metadata; ACLs may hide certain fields.
+- `cn` or `uid` is globally unique across the directory; multiple OUs/naming contexts can create duplicates.
 
-Với một trang quản trị, **projection hữu hạn** là lựa chọn tốt hơn yêu cầu `*` và `+` một cách mù quáng: chỉ đọc metadata cần dùng cho chức năng được phê duyệt.
+For an admin screen, a **bounded projection** is far better than blindly requesting `*` and `+`: read only the metadata required by an approved feature.
 
-### 7.2. Khi cần tất cả operational attributes để chẩn đoán
+### 7.2. When All Operational Attributes Are Needed for Diagnostics
 
-Một adapter kiểm thử có thể đặt danh sách returning attributes là `{"*","+"}` với API cho phép truyền attribute selection. Tuy nhiên, kết quả phụ thuộc:
+A diagnostic adapter can set returning attributes to `{"*","+"}` via an API that accepts attribute selection. However, results depend on:
 
-1. Server có hỗ trợ `+` theo RFC 3673 hay không.
-2. ACL của Bind principal.
-3. Loại entry và schema tương ứng.
-4. Thuộc tính server thực sự duy trì.
+1. Whether the server supports `+` per RFC 3673.
+2. The Bind principal's ACLs.
+3. The entry type and corresponding schema.
+4. Which attributes the server actually maintains.
 
-Không nên biến lệnh chẩn đoán này thành API “dump mọi metadata của user”. Operational attributes có thể chứa DN của tài khoản quản trị, trạng thái đồng bộ hoặc thông tin tổ chức nhạy cảm.
+Never turn such a diagnostic command into a “dump all user metadata” endpoint. Operational attributes can expose admin service account DNs, sync states, or sensitive organizational details.
 
-## 8. Spring Data LDAP: @Entry, @Attribute và repository có giới hạn nào?
+## 8. Spring Data LDAP: What Limits Do @Entry, @Attribute, and Repositories Have?
 
-Spring Data LDAP mang đến mô hình repository và ánh xạ entry sang object Java. Ví dụ entity chứa dữ liệu nghiệp vụ:
+Spring Data LDAP provides the repository model and entry-to-Java-object mapping. Example entity containing business data:
 
 ```java
 import javax.naming.Name;
@@ -505,26 +505,26 @@ interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ```
 
-Ba vai trò khác nhau:
+Three distinct roles:
 
-- **`@Entry`** xác định objectClasses và base của entity; không mô tả quyền LDAP hoặc metadata vận hành.
-- **`@Id Name dn`** là **DN của entry trong context mapping**, không phải giá trị `entryUUID` và không tự làm DN trở thành định danh bất biến.
-- **`@Attribute`** ánh xạ tên thuộc tính sang property; **không thay đổi `USAGE`, matching rule hoặc ACL** của attribute type trong schema.
+- **`@Entry`** specifies the entity's objectClasses and base; it does not describe LDAP permissions or operational metadata.
+- **`@Id Name dn`** is the **entry's DN in the mapping context**, not `entryUUID`, and does not make the DN an immutable identifier.
+- **`@Attribute`** maps an attribute name to a property; it **does not alter `USAGE`, matching rules, or ACLs** of the attribute type in the schema.
 
-`personRepository.findByUid("lan")` chủ yếu phục vụ truy vấn entity nhân viên. Không nên mặc định mọi repository implementation tự yêu cầu toàn bộ operational attributes. Một thuộc tính chỉ có thể được map khi server thực sự trả nó và cơ chế ODM phiên bản sử dụng hỗ trợ ánh xạ phù hợp.
+`personRepository.findByUid("lan")` primarily serves employee entity lookups. Do not assume every repository implementation automatically requests all operational attributes. An attribute can only be mapped if the server actually returns it and the ODM mechanism in your library version supports mapping it appropriately.
 
-### 8.1. Có nên thêm @Attribute(name="modifyTimestamp") vào entity?
+### 8.1. Should You Add @Attribute(name="modifyTimestamp") to an Entity?
 
-Điều đó có thể hữu ích cho một **read model** nếu ODM phiên bản hiện tại trả/ánh xạ đúng operational attribute. Nhưng cần lưu ý:
+This can be useful on a **read model** if your current ODM version fetches and maps the operational attribute properly. Keep in mind:
 
-- Entity dùng cả `save` có thể khiến người viết code tưởng `modifyTimestamp` là field được phép cập nhật.
-- Một số thao tác repository có thể truy xuất các thuộc tính khác với một Search có projection tường minh.
-- Operational values có thể thiếu, bất biến đối với client hoặc có kiểu binary/đặc thù.
-- Việc bổ sung annotation không buộc server trả thuộc tính operational bị ACL ẩn.
+- An entity also used with `save` may mislead developers into thinking `modifyTimestamp` is an updatable field.
+- Some repository operations may retrieve attributes differently from a Search with an explicit projection.
+- Operational values may be absent, client-immutable, or binary/custom-typed.
+- Adding the annotation does not force the server to return an operational attribute hidden by ACLs.
 
-**Khuyến nghị về thiết kế:** giữ entity CRUD tập trung vào user attributes có quyền ghi rõ ràng; tạo **adapter chỉ đọc bằng `LdapTemplate`** để lấy audit metadata, trả DTO riêng. Nếu dự án có yêu cầu mapping operational fields trực tiếp, cần xác minh hành vi read/write qua integration test của đúng phiên bản thư viện.
+**Design recommendation:** keep CRUD entities focused on user attributes with clear write permissions; create a **read-only adapter using `LdapTemplate`** to fetch audit metadata and return a separate DTO. If a project requires mapping operational fields directly, verify read/write behavior via integration tests on the exact library version.
 
-### 8.2. Repository + metadata adapter trong một service
+### 8.2. Repository + Metadata Adapter in a Service
 
 ```mermaid
 flowchart LR
@@ -533,55 +533,55 @@ flowchart LR
     S --> M["EmployeeMetadataLookup\ncreateTimestamp, entryUUID, ..."]
     R --> L[("LDAP Directory")]
     M --> L
-    S --> DTO["Employee DTO + metadata được phép công bố"]
+    S --> DTO["Employee DTO + authorized metadata"]
 ```
 
-Với yêu cầu chỉ hiển thị hồ sơ, service có thể dùng repository. Khi người có quyền kiểm toán yêu cầu “lần sửa cuối”, service gọi adapter metadata dưới cùng chính sách Bind/ACL thích hợp, **không trả raw LDAP attributes** trực tiếp cho HTTP client.
+When merely displaying profiles, the service can use the repository. When an auditor requests “last modified time,” the service invokes the metadata adapter under the proper Bind/ACL policies, **never returning raw LDAP attributes** directly to HTTP clients.
 
-Một luồng nghiệp vụ đồng bộ giữa hai nguồn dữ liệu cũng nên xác định metadata nào là **thông tin tham khảo** và metadata nào thực sự đủ mạnh để làm checkpoint hoặc khóa đối soát.
+A business synchronization flow between two data sources should also decide which metadata is **informational only** and which is actually strong enough to serve as a checkpoint or reconciliation key.
 
-## 9. DN, entryUUID và objectGUID: khác nhau thế nào?
+## 9. DN, entryUUID, and objectGUID: How Do They Differ?
 
-Một nhầm lẫn khác là coi DN và các định danh do server cung cấp như những cách viết khác nhau của một ID.
+Another misconception is treating DNs and server-supplied identifiers as different spellings of the same ID.
 
-| Thuộc tính/khái niệm | Ví dụ | Ý nghĩa |
+| Attribute/Concept | Example | Meaning |
 | --- | --- | --- |
-| **DN** | `uid=lan,ou=people,dc=example,dc=org` | Tên/vị trí entry trong DIT; **có thể đổi** sau Modify DN |
-| **`entryUUID`** | `91c1a756-...` | Định danh entry trên server triển khai đặc tả entryUUID; thường ổn định qua rename trong phạm vi hỗ trợ |
-| **`objectGUID`** của AD | Binary GUID | Định danh AD theo cơ chế riêng, **không** phải một chuỗi `entryUUID` LDAP thay thế trực tiếp |
-| **`uid`** | `lan` | Login/thuộc tính ứng dụng; có thể trùng giữa các namespace hoặc đổi theo quy trình |
-| **`uidNumber`** | `11001` | Mã người dùng POSIX; không phải DN hoặc UUID |
+| **DN** | `uid=lan,ou=people,dc=example,dc=org` | Entry's name/position in the DIT; **can change** after Modify DN |
+| **`entryUUID`** | `91c1a756-...` | Entry identifier on servers implementing the entryUUID spec; typically stable across renames where supported |
+| **AD `objectGUID`** | Binary GUID | AD-specific identifier, **not** an interchangeable string `entryUUID` |
+| **`uid`** | `lan` | Login/application attribute; may collide across namespaces or change by workflow |
+| **`uidNumber`** | `11001` | POSIX user ID; neither a DN nor a UUID |
 
-Trên directory hỗ trợ `entryUUID` (RFC 4530), ứng dụng có thể dùng nó như một khóa tham chiếu ổn định hơn DN cho một số luồng đồng bộ. Nhưng:
+On directories supporting `entryUUID` (RFC 4530), applications can use it as a more stable reference key than a DN for certain sync flows. However:
 
-1. Kiểm tra server có cấp đúng thuộc tính không.
-2. Xác nhận sự ổn định khi rename/move/replication trong topology hiện tại.
-3. Xác định hành vi **xóa rồi tạo lại entry**: dù DN hoặc `uid` giống trước, đó có thể là entry khác.
-4. Nếu chuyển sang Active Directory, không coi `objectGUID` là chuỗi UUID đã sẵn cùng format; LDAP client có thể trả `byte[]` và cần decode đúng encoding AD.
-5. Không dùng UUID/GUID làm bằng chứng authorization; identifier không cấp quyền đọc/ghi.
+1. Verify whether the server actually provides the attribute.
+2. Confirm stability across renames, moves, and replication in your topology.
+3. Define behavior for **delete-and-recreate**: even if the DN or `uid` matches, it may be a different entry.
+4. When targeting Active Directory, do not treat `objectGUID` as an already-formatted UUID string; LDAP clients may return `byte[]` requiring AD-specific decoding.
+5. Never use UUID/GUID as proof of authorization; an identifier grants neither read nor write permissions.
 
-**`@Id` của Spring Data LDAP là DN**, không tự động là `entryUUID`. Muốn dùng ID ổn định xuyên move, thiết kế một field/read model riêng và xử lý mapping, sự thiếu dữ liệu và phạm vi uniqueness.
+**Spring Data LDAP's `@Id` is the DN**, not automatically `entryUUID`. To use an ID stable across moves, design a separate field/read model and handle mapping, missing data, and uniqueness scope.
 
-## 10. createTimestamp và modifyTimestamp: hiểu đúng mốc thời gian
+## 10. createTimestamp and modifyTimestamp: Understanding Timestamps Correctly
 
-Giá trị như:
+Values such as:
 
 ```text
 createTimestamp: 20260112083015Z
 modifyTimestamp: 20260819114530Z
 ```
 
-thường dùng **Generalized Time** theo LDAP schema, với hậu tố `Z` biểu diễn UTC. Một số server có thể dùng fractional seconds hoặc offset theo cú pháp được hỗ trợ. Không xem mọi Generalized Time là một số `long` hoặc gọi `LocalDateTime.parse(...)` theo định dạng ISO tùy ý.
+typically use **Generalized Time** per LDAP schema, with trailing `Z` denoting UTC. Some servers may include fractional seconds or offsets per supported syntax. Never treat every Generalized Time as a `long` or call `LocalDateTime.parse(...)` with an arbitrary ISO format.
 
-### 10.1. Tìm entry được sửa sau một mốc
+### 10.1. Finding Entries Modified After a Timestamp
 
-Ví dụ một Search với thuộc tính operational có matching rule phù hợp:
+Example Search using an operational attribute with an appropriate matching rule:
 
 ```text
 (&(objectClass=inetOrgPerson)(modifyTimestamp>=20260101000000Z))
 ```
 
-Với OpenLDAP CLI:
+With the OpenLDAP CLI:
 
 ```bash
 ldapsearch -LLL -x -H ldaps://directory.example.org:636 \
@@ -591,64 +591,64 @@ ldapsearch -LLL -x -H ldaps://directory.example.org:636 \
   dn uid modifyTimestamp
 ```
 
-**Lọc theo operational attribute không có nghĩa nó được server hỗ trợ hoặc index hiệu quả.** Cần kiểm tra schema `ORDERING` như `generalizedTimeOrderingMatch`, ACL, base/scope và server implementation. `modifyTimestamp` không bảo đảm ghi nhận mọi trạng thái quyền, metadata ngoài LDAP hoặc mọi biến động replication.
+**Filtering on an operational attribute does not mean the server supports or efficiently indexes it.** Verify `ORDERING` in the schema such as `generalizedTimeOrderingMatch`, ACLs, base/scope, and server implementation. `modifyTimestamp` is not guaranteed to record every permission state, external metadata, or every replication event.
 
-### 10.2. Vì sao modifyTimestamp chưa đủ làm cơ chế CDC?
+### 10.2. Why Is modifyTimestamp Insufficient as a CDC Mechanism?
 
-Một job đồng bộ dùng “lần cuối chạy tới timestamp T, lần sau tìm `modifyTimestamp>=T`” có thể bỏ sót hoặc lặp entry:
+A sync job using “last run up to timestamp T, next run query `modifyTimestamp>=T`” can miss or duplicate entries:
 
-- Nhiều entry được sửa **cùng một timestamp** ở cùng độ phân giải.
-- Entry có thể đổi DN sang OU khác hoặc bị **xóa**, khiến Search theo thời gian hiện tại không trả một tombstone tương ứng.
-- Trong lúc paging, dữ liệu thay đổi; không mặc định có snapshot ổn định.
-- Các replica khác nhau có độ trễ đồng bộ.
-- Server có thể áp size/time limit, trả referral hoặc kết quả một phần.
-- Đồng hồ, semantics timestamp và thuộc tính thay thế có thể khác nhà cung cấp.
+- Multiple entries can be modified at the **same timestamp** within the same clock resolution.
+- An entry may change its DN to another OU or be **deleted**, so querying current entries by timestamp returns no tombstone.
+- Data can change during paging; a stable snapshot is not guaranteed by default.
+- Different replicas experience replication lag.
+- The server may enforce size/time limits, return referrals, or return partial results.
+- Clocks, timestamp semantics, and replacement attributes can vary by vendor.
 
-Muốn CDC tin cậy, cân nhắc cơ chế đồng bộ thay đổi được directory hỗ trợ (ví dụ LDAP Sync, DirSync đặc thù AD hoặc change log thích hợp), checkpoint có quy tắc, phát hiện xóa và đối soát. `modifyTimestamp` có thể hữu ích để **lọc ứng viên**, nhưng không tự thay một giao thức đồng bộ hoàn chỉnh.
+For reliable CDC, consider directory-supported change synchronization mechanisms (e.g., LDAP Sync, AD-specific DirSync, or an appropriate change log), disciplined checkpoints, deletion detection, and reconciliation. `modifyTimestamp` can be useful for **candidate filtering**, but it does not replace a complete synchronization protocol.
 
-### 10.3. creatorsName và modifiersName không phải danh tính nghiệp vụ
+### 10.3. creatorsName and modifiersName Are Not Business Identities
 
-Ví dụ một HR user yêu cầu ứng dụng sửa email, nhưng LDAP Bind thực hiện dưới account `uid=hr-writer,ou=services,...`. Server có thể lưu:
+Suppose an HR user asks the application to update an email, and the LDAP Bind runs under `uid=hr-writer,ou=services,...`. The server may record:
 
 ```text
 modifiersName: uid=hr-writer,ou=services,dc=example,dc=org
 ```
 
-Giá trị này **không chứng minh HR user nào đã phê duyệt** thay đổi. Muốn audit nghiệp vụ cần log liên kết giữa caller HTTP đã xác thực, yêu cầu được phê duyệt, operation LDAP và kết quả, được bảo vệ khỏi chỉnh sửa theo policy.
+This value **does not prove which HR user approved** the change. Business auditing requires logs linking the authenticated HTTP caller, approved request, LDAP operation, and outcome, protected against tampering per policy.
 
-## 11. Thuộc tính computed/vendor-specific không mặc định là operational chuẩn
+## 11. Computed/Vendor-Specific Attributes Are Not Standard Operational Attributes by Default
 
-Các LDAP server triển khai những thuộc tính mở rộng, virtual attributes hoặc computed attributes khác nhau. Hai ví dụ dễ nhầm:
+LDAP servers implement varying extended, virtual, or computed attributes. Two commonly confused examples:
 
 ### 11.1. memberOf
 
-`memberOf` có thể được tính hoặc duy trì từ quan hệ nhóm (`member`) bởi directory hay plugin/overlay. Nhưng:
+`memberOf` may be computed or maintained from group membership (`member`) by the directory or a plugin/overlay. However:
 
-- Không phải mọi LDAP server có `memberOf`.
-- Thuộc tính có thể chỉ biểu diễn **membership trực tiếp**, không tự suy ra toàn bộ nhóm lồng nhau.
-- Có directory yêu cầu request tường minh hoặc coi đây là operational/computed attribute; server khác có cách phân loại/trả về khác.
-- Mô hình POSIX `memberUid` chứa login name và primary group dựa trên `gidNumber`, không phải lúc nào cũng có backlink `memberOf`.
-- Kể cả khi đọc `memberOf` thành công, đó **không phải** toàn bộ permission của ứng dụng.
+- Not every LDAP server has `memberOf`.
+- The attribute may represent **direct membership** only, without automatically expanding all nested groups.
+- Some directories require an explicit request or classify it as an operational/computed attribute; other servers classify or return it differently.
+- POSIX `memberUid` stores login names and primary groups via `gidNumber`, which does not always have a `memberOf` backlink.
+- Even when `memberOf` is read successfully, it **is not** the entirety of application permissions.
 
-Vì vậy **không gắn nhãn `memberOf` là operational trên mọi directory** chỉ vì nó thường do server tính. Xem định nghĩa schema và cách triển khai thực tế.
+Therefore, **do not label `memberOf` as operational on every directory** merely because it is often server-computed. Check the schema definition and actual server implementation.
 
-### 11.2. Các trường của OpenLDAP và Active Directory
+### 11.2. OpenLDAP and Active Directory Fields
 
-OpenLDAP có thể cung cấp `entryUUID`, `entryCSN` và các trường liên quan đồng bộ tùy cấu hình. Active Directory có thể cung cấp `objectGUID`, `whenCreated`, `whenChanged`, `uSNChanged` và các thuộc tính hệ thống khác.
+OpenLDAP can expose `entryUUID`, `entryCSN`, and sync-related fields depending on configuration. Active Directory can expose `objectGUID`, `whenCreated`, `whenChanged`, `uSNChanged`, and other system attributes.
 
-**Không suy loại thuộc tính từ tên:** `whenChanged` được server cập nhật không tự chứng minh nó có cùng `USAGE`, thuộc tính binary hay projection semantics với `modifyTimestamp` trong schema khác. Không thay `entryCSN` bằng `uSNChanged` trong checkpoint mà chưa kiểm tra topology và ý nghĩa tăng/giảm của chúng.
+**Do not infer attribute kind from its name:** `whenChanged` being updated by the server does not prove it shares the same `USAGE`, binary property, or projection semantics as `modifyTimestamp` in another schema. Never substitute `uSNChanged` for `entryCSN` in checkpoints without inspecting topology and monotonicity semantics.
 
-| Nhu cầu | Hướng tiếp cận an toàn |
+| Need | Safe Approach |
 | --- | --- |
-| Lấy ID ổn định của entry | Chọn `entryUUID`/`objectGUID` theo đúng server; giải mã đúng syntax |
-| Xem lần sửa cuối | Chọn thuộc tính thời gian được server hỗ trợ; hiểu timezone và quy tắc cập nhật |
-| Truy vấn membership | Kiểm tra `member`, `memberUid`, `memberOf` và nested group theo schema |
-| Theo dõi thay đổi | Dùng cơ chế sync/changelog được nhà cung cấp hỗ trợ; xử lý delete và replication |
-| Biết ai thao tác | Phối hợp LDAP metadata với audit của ứng dụng/server, không chỉ nhìn `modifiersName` |
+| Obtain a stable entry ID | Choose `entryUUID`/`objectGUID` per actual server; decode per proper syntax |
+| View last modification time | Pick the server-supported timestamp attribute; understand timezone and update rules |
+| Query membership | Check `member`, `memberUid`, `memberOf`, and nested groups per schema |
+| Track changes | Use a vendor-supported sync/changelog mechanism; handle deletes and replication |
+| Know who acted | Combine LDAP metadata with application/server audit logs rather than relying only on `modifiersName` |
 
-## 12. CRUD: thuộc tính vận hành thường không phải trường cho client ghi
+## 12. CRUD: Operational Attributes Are Usually Not Client-Writable Fields
 
-Một ứng dụng muốn cập nhật email nhân viên:
+An application wants to update an employee's email:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -657,9 +657,9 @@ replace: mail
 mail: lan.new@example.org
 ```
 
-Đây là thao tác Modify **thuộc tính thường** (nếu schema và ACL cho phép). Sau thay đổi, server **có thể cập nhật** `modifyTimestamp` và `modifiersName` theo chính sách của nó.
+This is a Modify on a **user attribute** (if schema and ACLs permit). Afterward, the server **may update** `modifyTimestamp` and `modifiersName` according to its policies.
 
-Ngược lại, không nên gửi:
+Conversely, never send:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -668,67 +668,67 @@ replace: modifyTimestamp
 modifyTimestamp: 20990101000000Z
 ```
 
-với kỳ vọng application service tự “chỉnh thời gian sửa cuối”. Thuộc tính này thường có `NO-USER-MODIFICATION` hoặc quy tắc bảo vệ tương đương. Server có thể từ chối Modify dù Bind account có khả năng đọc nó.
+expecting the application service to “override the last modified time.” This attribute typically carries `NO-USER-MODIFICATION` or an equivalent protection rule. The server can reject Modify even when the Bind account can read the attribute.
 
-### 12.1. Phân biệt lỗi do schema, ACL và thao tác
+### 12.1. Distinguishing Schema, ACL, and Operation Errors
 
-| Hiện tượng | Nhóm nguyên nhân có thể | Điều cần kiểm tra |
+| Symptom | Possible Cause Group | What to Check |
 | --- | --- | --- |
-| Search không trả `modifyTimestamp` | Không yêu cầu operational attr, ACL, server không hỗ trợ | Projection, `+`, tên tường minh và schema |
-| Modify `modifyTimestamp` bị từ chối | `NO-USER-MODIFICATION`, ACL, chính sách server | Có đang cố ghi metadata server-managed không? |
-| LDAP mã **16 `noSuchAttribute`** | Attribute/giá trị mục tiêu không hiện diện trong operation liên quan | DN, phép Modify/Compare và dữ liệu hiện tại |
-| LDAP mã **17 `undefinedAttributeType`** | Server không biết tên loại thuộc tính | Đọc subschema và kiểm phiên bản/server |
-| LDAP mã **21 `invalidAttributeSyntax`** | Giá trị không đúng syntax | Generalized Time, binary, DN, Integer... |
-| LDAP mã **50 `insufficientAccessRights`** | Bind account không được phép thực hiện thao tác | ACL của đúng DN/thuộc tính/operation |
-| LDAP mã **53 `unwillingToPerform`** | Server từ chối theo policy hoặc điều kiện | Server log/audit, quy tắc quản trị và loại operation |
-| LDAP mã **65 `objectClassViolation`** | Entry hoặc thuộc tính không phù hợp schema/objectClass | MUST/MAY và loại structural/auxiliary |
-| Search trả `0 success` với 0 entry | Không có entry khớp trong phạm vi được phép | Base/scope/filter, không quy thành lỗi metadata |
-| Timeout/TLS error trước response | Client chưa nhận LDAP result code | Không gán bừa mã LDAP cho lỗi mạng |
+| Search does not return `modifyTimestamp` | Operational attr not requested, ACL, unsupported by server | Projection, `+`, explicit name, and schema |
+| Modifying `modifyTimestamp` is rejected | `NO-USER-MODIFICATION`, ACL, server policy | Are you trying to write server-managed metadata? |
+| LDAP code **16 `noSuchAttribute`** | Target attribute/value not present in the operation | DN, Modify/Compare operation, and current data |
+| LDAP code **17 `undefinedAttributeType`** | Server does not recognize the attribute type name | Read subschema and verify version/server |
+| LDAP code **21 `invalidAttributeSyntax`** | Value violates syntax | Generalized Time, binary, DN, Integer, etc. |
+| LDAP code **50 `insufficientAccessRights`** | Bind account lacks permission for the operation | ACLs for the exact DN/attribute/operation |
+| LDAP code **53 `unwillingToPerform`** | Server refuses due to policy or state | Server logs/audit, administrative rules, and operation type |
+| LDAP code **65 `objectClassViolation`** | Entry or attribute violates schema/objectClass | MUST/MAY and structural/auxiliary kind |
+| Search returns `0 success` with 0 entries | No matching entries within permitted scope | Base/scope/filter; do not blame metadata error |
+| Timeout/TLS error before response | Client received no LDAP result code | Do not assign arbitrary LDAP codes to network errors |
 
-Không xem mọi lỗi Modify operational attributes là “chỉ cần tăng quyền ACL”. Nếu thuộc tính **không dành cho thao tác ghi của client**, cấp admin toàn cục không giải quyết đúng thiết kế và có thể tạo lỗ hổng bảo mật.
+Do not treat every operational attribute Modify error as “just grant higher ACLs.” If an attribute **is not meant for client writes**, granting global admin rights fixes the wrong problem and creates a security hole.
 
-### 12.2. Tách read model và write model
+### 12.2. Separating Read Models and Write Models
 
-Một thiết kế thực tế:
+A practical design:
 
 ```text
 EmployeeWriteCommand:
     uid, mail
     -> validate + authorization
-    -> LdapTemplate.modifyAttributes(mail) hoặc repository phù hợp
+    -> LdapTemplate.modifyAttributes(mail) or appropriate repository
 
 EmployeeMetadataRead:
     entryUUID, createTimestamp, modifyTimestamp
-    -> Search với projection tường minh
-    -> DTO chỉ đọc được phép công bố
+    -> Search with explicit projection
+    -> Read-only DTO allowed to be exposed
 ```
 
-Không để JSON HTTP nhận `modifyTimestamp` hoặc `creatorsName` tùy ý rồi tự map ngược vào entity `save`. Nếu API cho khách xem ngày cập nhật, nên đổi tên field DTO thành ý nghĩa nghiệp vụ rõ ràng như `directoryLastModifiedAt` thay vì khẳng định đó là lịch sử thay đổi đầy đủ.
+Never let HTTP JSON accept arbitrary `modifyTimestamp` or `creatorsName` values and map them back into an entity `save`. If an API displays an update date to users, rename the DTO field to a clear business term like `directoryLastModifiedAt` rather than claiming it is a complete change history.
 
-## 13. Bảo mật và quyền riêng tư khi đọc operational attributes
+## 13. Security and Privacy When Reading Operational Attributes
 
-Việc một trường là operational không làm nó “an toàn để công bố”. `creatorsName`, `modifiersName` hoặc các metadata vận hành có thể tiết lộ:
+An attribute being operational does not make it “safe to expose.” `creatorsName`, `modifiersName`, or other operational metadata can reveal:
 
-- DN của service account quản trị, automation hoặc tác nhân đồng bộ.
-- Nhánh OU nội bộ và mô hình tổ chức.
-- Thời điểm một tài khoản được tạo, đổi hoặc vô hiệu hóa theo cách triển khai.
-- Identifier dùng để đối soát người dùng qua các dịch vụ.
-- Thông tin topology hoặc replication mà client bên ngoài không cần biết.
+- DNs of administrative service accounts, automation, or sync agents.
+- Internal OU branches and organizational models.
+- When an account was created, modified, or disabled per deployment patterns.
+- Identifiers used to correlate users across services.
+- Topology or replication details external clients have no need to know.
 
-Nguyên tắc:
+Principles:
 
-1. **TLS bắt buộc:** dùng LDAPS hoặc StartTLS đã xác minh CA/hostname trước simple Bind; không fallback sang kết nối không mã hóa.
-2. **Quyền tối thiểu:** tài khoản đọc hồ sơ không nhất thiết được đọc mọi metadata operational. Cấp ACL theo use case.
-3. **Projection tối thiểu:** ưu tiên tên thuộc tính cụ thể, không trả `*`/`+` từ endpoint đại trà.
-4. **Authorization ở API:** chỉ người có quyền mới được xem metadata quản trị; LDAP ACL và Spring Security authorization là hai lớp kiểm soát.
-5. **Đúng ranh giới dữ liệu:** service chỉ được đọc nhánh/OU/tenant đã phê duyệt, không cho caller chọn base DN tùy ý.
-6. **Chống filter injection:** dùng `LdapQueryBuilder`/filter builder; escaping filter khác escaping DN, không nối raw filter.
-7. **Không log secret/metadata nhạy cảm:** mật khẩu, raw DN, toàn bộ filter và user identifiers không dùng làm metric labels có cardinality cao.
-8. **Không suy ra quyền từ metadata:** `creatorsName`, `modifiersName` và `memberOf` không thay thế cơ chế kiểm tra role/ACL.
+1. **Mandatory TLS:** use LDAPS or StartTLS with verified CA/hostname before simple Bind; never fall back to unencrypted connections.
+2. **Least privilege:** profile-reading accounts do not automatically need permission to read all operational metadata. Grant ACLs per use case.
+3. **Minimal projection:** prefer explicit attribute names; never expose `*`/`+` from general-purpose endpoints.
+4. **API-tier authorization:** only authorized users may view administrative metadata; LDAP ACLs and Spring Security authorization are two separate control layers.
+5. **Respect data boundaries:** services may only read approved branches/OUs/tenants; never let callers supply arbitrary base DNs.
+6. **Prevent filter injection:** use `LdapQueryBuilder`/filter builders; filter escaping differs from DN escaping—never concatenate raw filters.
+7. **Do not log secrets or sensitive metadata:** passwords, raw DNs, full filters, and user identifiers must not be used as high-cardinality metric labels.
+8. **Do not infer permissions from metadata:** `creatorsName`, `modifiersName`, and `memberOf` do not replace role/ACL checks.
 
-### 13.1. Metadata trong log và metrics
+### 13.1. Metadata in Logs and Metrics
 
-Một log vận hành có thể ghi:
+An operational log entry might record:
 
 ```json
 {
@@ -742,45 +742,45 @@ Một log vận hành có thể ghi:
 }
 ```
 
-Không đưa raw `entryUUID`, `uid`, `creatorsName` hoặc `modifyTimestamp` của từng nhân viên vào metric tag. Nếu audit cần lưu danh tính liên quan đến entry, phải dùng kho audit có phân quyền, thời gian lưu và mục đích xử lý dữ liệu rõ ràng.
+Do not put raw `entryUUID`, `uid`, `creatorsName`, or `modifyTimestamp` of individual employees into metric tags. If auditing must record entry-related identities, use a dedicated audit store with access controls, retention limits, and a clear data-processing purpose.
 
-## 14. Các hiểu nhầm thường gặp
+## 14. Common Misconceptions
 
-### 14.1. “Không thấy modifyTimestamp trong findByUid nghĩa là entry không có”
+### 14.1. “Not seeing modifyTimestamp in findByUid means the entry lacks it”
 
-Không. Truy vấn mặc định/mapper có thể chưa yêu cầu operational attributes, hoặc ACL/implementation không cho trả. Dùng Search có projection tường minh, đối chiếu `ldapsearch ... "+"` và schema.
+No. The default query/mapper may not have requested operational attributes, or ACLs/implementation may withhold it. Use a Search with explicit projection and compare against `ldapsearch ... "+"` and the schema.
 
-### 14.2. “Dùng dấu * sẽ lấy hết mọi thứ”
+### 14.2. “Using * retrieves everything”
 
-Không. `*` chọn user attributes, còn `+` được chuẩn hóa để chọn operational attributes trên server hỗ trợ. Muốn cả hai có thể yêu cầu `"*" "+"`; vẫn phải xét ACL và thuộc tính thực sự tồn tại.
+No. `*` selects user attributes, whereas `+` is standardized to select operational attributes on supporting servers. To request both, pass `"*" "+"`; ACLs and actual attribute existence still apply.
 
-### 14.3. “Thuộc tính server tự điền luôn là operational”
+### 14.3. “Any server-populated attribute is always operational”
 
-Không chắc. Phân loại theo `USAGE` của schema, không chỉ theo việc client hay server điền giá trị. Một số vendor-specific/computed attributes có cơ chế trả về khác nhau.
+Not necessarily. Classification follows `USAGE` in the schema, not merely whether the client or server populates the value. Some vendor-specific/computed attributes have different return mechanisms.
 
-### 14.4. “Operational nghĩa là ai có quyền đọc cũng có thể cập nhật”
+### 14.4. “Operational means anyone with read access can also update it”
 
-Không. Nhiều thuộc tính có `NO-USER-MODIFICATION` hoặc bảo vệ theo chính sách directory, và ACL luôn được kiểm tra riêng. Đọc được một timestamp không có nghĩa ghi lại timestamp.
+No. Many attributes carry `NO-USER-MODIFICATION` or directory policy protections, and ACLs are always evaluated separately. Being able to read a timestamp does not mean you can overwrite it.
 
-### 14.5. “memberOf luôn là operational và chứa mọi nhóm lồng nhau”
+### 14.5. “memberOf is always operational and contains every nested group”
 
-Không. Phân loại và cách duy trì `memberOf` phụ thuộc server/plugin; thông tin có thể chỉ là membership trực tiếp, không bao gồm nhóm POSIX chính hoặc mọi nhóm lồng nhau. Không tự map mọi `memberOf` thành `ROLE_ADMIN`.
+No. The classification and maintenance of `memberOf` depend on the server/plugin; values may reflect direct membership only, excluding primary POSIX groups or nested groups. Never automatically map every `memberOf` to `ROLE_ADMIN`.
 
-### 14.6. “entryUUID luôn tồn tại và giống objectGUID”
+### 14.6. “entryUUID always exists and is identical to objectGUID”
 
-Không. `entryUUID` theo LDAP extension và `objectGUID` của AD có encoding/đặc tính cung cấp khác nhau; phải kiểm tra server và decode đúng.
+No. `entryUUID` per LDAP extension and AD `objectGUID` differ in encoding and availability; verify the server and decode properly.
 
-### 14.7. “modifyTimestamp giúp đồng bộ không bao giờ bỏ sót”
+### 14.7. “modifyTimestamp guarantees sync never misses anything”
 
-Không. Nó không biểu diễn đầy đủ xóa entry, thay đổi trong lúc paging, độ trễ replication và mọi tính năng CDC. Cần checkpoint, tombstone/changelog hoặc cơ chế sync thích hợp khi bài toán yêu cầu nhất quán.
+No. It does not fully represent entry deletions, changes during paging, replication lag, or full CDC semantics. You need checkpoints, tombstones/changelogs, or a suitable sync protocol when consistency is required.
 
-### 14.8. “Thêm @Attribute vào entity là server sẽ trả trường đó”
+### 14.8. “Adding @Attribute to an entity makes the server return that field”
 
-Không. `@Attribute` là mapping metadata phía Java, không cấp ACL, không thay schema, không bảo đảm projection của mọi repository method hoặc tính năng server. Test với LDAP thật và thiết kế read adapter tường minh khi cần.
+No. `@Attribute` is Java-side mapping metadata; it does not grant ACLs, alter the schema, or guarantee projection across every repository method or server feature. Test against a real LDAP server and build an explicit read adapter when needed.
 
-## 15. Kiểm thử với directory có schema thực
+## 15. Testing Against a Directory With a Real Schema
 
-Để kiểm chứng điểm khác biệt, chuẩn bị test directory có:
+To verify the differences, prepare a test directory with:
 
 ```text
 dc=example,dc=org
@@ -789,82 +789,82 @@ dc=example,dc=org
     ├── uid=nam   (inetOrgPerson, cn, sn)
     └── uid=mai   (inetOrgPerson, cn, sn, mail)
 
-Account test:
-    directory-reader: đọc user attributes
-    metadata-reader:  có quyền xem một số operational attrs khi server hỗ trợ
-    directory-writer: Modify mail trong nhánh được phép
+Test accounts:
+    directory-reader: reads user attributes
+    metadata-reader:  permitted to read certain operational attrs when supported by server
+    directory-writer: Modifies mail within the permitted branch
 ```
 
-Nếu test directory chỉ có một account admin, sẽ khó phân biệt **projection thiếu** với **ACL giới hạn**. Nên kiểm thử bằng account tương tự deployment thật, có các quyền tách biệt.
+If the test directory only has one admin account, it will be hard to distinguish **missing projection** from **restricted ACLs**. Test using accounts resembling real deployments with separated permissions.
 
-| Ca kiểm thử | Thao tác | Kỳ vọng cần xác minh |
+| Test Case | Action | Expected Verification |
 | --- | --- | --- |
-| Default Search | `ldapsearch` không liệt kê attribute selection | Nhận user attributes mặc định theo server; không mặc định có metadata |
-| User selector | Search `"*"` | Có `uid`, `cn`, `mail` khi tồn tại/được phép |
-| Operational selector | Search `"+"` | Có các operational attrs server hỗ trợ và account được xem |
-| Kết hợp | Search `"*" "+"` | Có cả hai lớp được phép; không suy ra có mọi vendor field |
-| Projection cụ thể | Search `uid cn modifyTimestamp` | Trả những trường được yêu cầu và server cho phép |
-| Không trả attributes | Search chỉ `1.1` | Entry khớp được tìm nhưng không tải danh sách thuộc tính |
-| Schema usage | Đọc `attributeTypes` từ subschema | `USAGE` và `NO-USER-MODIFICATION` phù hợp schema |
-| ACL reader hạn chế | Tài khoản chỉ đọc user attrs | Không xem metadata bị ẩn là entry không tồn tại |
-| JNDI SearchControls | Yêu cầu `modifyTimestamp` tường minh | Mapper xử lý null/giá trị hợp lệ |
-| LdapTemplate projection | `findByUid` với `.attributes(...)` | Có DTO user + metadata theo khả năng server |
-| Repository mặc định | `PersonRepository.findByUid` | Đúng dữ liệu người dùng, không giả định có toàn bộ metadata |
-| Modify mail | Writer sửa `mail` trong test OU | Thành công nếu ACL/schema cho phép, kiểm tra metadata sau thao tác |
-| Modify operational | Thử thay `modifyTimestamp` **chỉ trên test** | Server từ chối khi schema/policy quy định; không bypass |
-| Rename/move entry | Đổi DN bằng Modify DN được phép | DN đổi, xem ID server-managed có được giữ ổn định không |
-| Xóa/tạo lại DN cũ | Xóa entry test và tạo entry mới cùng DN | Phân biệt entry mới bằng ID khi có hỗ trợ |
-| AD binary metadata | Truy vấn `objectGUID` trên test AD | Mapping `byte[]` và decode đúng, không dùng `String.valueOf` |
-| Time filtering | Query `modifyTimestamp>=...` | Kiểm matching rule, UTC, ACL, index và kết quả biên |
-| Partial Search | Tạo size/time limit/referral | Không coi danh sách chưa đủ là dữ liệu hoàn chỉnh |
-| TLS lỗi | CA/hostname không hợp lệ | Từ chối kết nối, không downgrade |
-| Audit separation | Request sửa mail qua API | LDAP `modifiersName` và audit nghiệp vụ được phân biệt |
+| Default Search | `ldapsearch` without listing attribute selection | Receives default user attributes per server; no metadata by default |
+| User selector | Search `"*"` | Returns `uid`, `cn`, `mail` when present/permitted |
+| Operational selector | Search `"+"` | Returns operational attrs supported by server and readable by account |
+| Combined | Search `"*" "+"` | Returns both permitted sets; do not assume all vendor fields appear |
+| Explicit projection | Search `uid cn modifyTimestamp` | Returns requested fields permitted by server |
+| No attributes | Search `1.1` only | Matching entry is found without downloading attribute lists |
+| Schema usage | Read `attributeTypes` from subschema | `USAGE` and `NO-USER-MODIFICATION` match schema |
+| Restricted ACL reader | Account reading only user attrs | Do not treat hidden metadata as nonexistent entry |
+| JNDI SearchControls | Request `modifyTimestamp` explicitly | Mapper handles null/valid values properly |
+| LdapTemplate projection | `findByUid` with `.attributes(...)` | Returns user + metadata DTO per server capability |
+| Default repository | `PersonRepository.findByUid` | Returns user data properly; do not assume full metadata |
+| Modify mail | Writer updates `mail` in test OU | Succeeds if ACL/schema permits; inspect metadata afterward |
+| Modify operational | Attempt changing `modifyTimestamp` **in test only** | Server rejects per schema/policy; do not bypass |
+| Rename/move entry | Change DN via permitted Modify DN | DN changes; check whether server-managed ID stays stable |
+| Delete/recreate same DN | Delete test entry and create a new entry at same DN | Distinguish new entry by ID when supported |
+| AD binary metadata | Query `objectGUID` on test AD | Map `byte[]` and decode properly, without `String.valueOf` |
+| Time filtering | Query `modifyTimestamp>=...` | Verify matching rules, UTC, ACLs, indexes, and boundary results |
+| Partial Search | Trigger size/time limit/referral | Do not treat incomplete list as complete data |
+| TLS error | Invalid CA/hostname | Connection rejected; no downgrade |
+| Audit separation | Email edit request via API | LDAP `modifiersName` and business audit log remain distinct |
 
-**Unit test** có thể kiểm DTO mapping, parsing Generalized Time và logic khi metadata vắng mặt. Nhưng mock repository không chứng minh server có `entryUUID`, phân loại `USAGE`, cách xử lý `+` hay ACL đúng. **Integration test** phải dùng directory có schema và quyền giống môi trường triển khai, đồng thời đối chiếu được dữ liệu nhận qua JNDI/Spring LDAP.
+**Unit tests** can check DTO mapping, Generalized Time parsing, and behavior when metadata is absent. However, mocked repositories do not prove the server has `entryUUID`, `USAGE` classification, `+` handling, or proper ACLs. **Integration tests** must use a directory with schema and permissions matching the deployment environment and cross-check data received through JNDI/Spring LDAP.
 
-### 15.1. Một test đối chứng tối thiểu
+### 15.1. A Minimal Control Test
 
-1. Đọc cùng entry bằng account đọc, Search chỉ `*`.
-2. Đọc lại cùng DN, cùng account, yêu cầu `modifyTimestamp` tường minh.
-3. Đọc lại bằng account khác có quyền metadata (nếu policy cho phép).
-4. So giá trị và số thuộc tính trả; nếu khác, xác định **projection hay ACL** đang tạo khác biệt.
-5. Đọc subschema để xác nhận `USAGE`; không suy luận loại thuộc tính từ output một lần Search.
-6. Sửa `mail` trên **entry test** dưới account writer, đọc lại `modifyTimestamp`/`modifiersName` và ghi nhận semantics server.
+1. Read the same entry using the reader account with Search `*` only.
+2. Read the same DN again with the same account requesting `modifyTimestamp` explicitly.
+3. Read again with another account having metadata permissions (if policy allows).
+4. Compare values and returned attribute counts; if they differ, determine whether **projection or ACL** caused the difference.
+5. Read the subschema to verify `USAGE`; never infer attribute kind from the output of a single Search.
+6. Update `mail` on a **test entry** under the writer account, re-read `modifyTimestamp`/`modifiersName`, and note server semantics.
 
-Chỉ sử dụng bản ghi thử nghiệm hoặc một môi trường được ủy quyền. Những command `ldapmodify` hoặc API `save` thực sự tác động directory; không tự viết vào production chỉ để chứng minh metadata thay đổi.
+Use only test records or an authorized environment. `ldapmodify` commands and `save` APIs genuinely mutate the directory; never write to production just to prove metadata updates.
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-1. **Xác định attribute type** theo schema, không chỉ nhìn tên hoặc kiểu Java.
-2. **Đọc `USAGE`:** `userApplications` là loại thông thường (mặc định); ba loại còn lại là operational.
-3. **Phân biệt `NO-USER-MODIFICATION` và ACL:** đọc được không đồng nghĩa sửa được.
-4. **Dùng projection đúng:** `*` cho user attrs, `+` cho operational attrs trên server hỗ trợ, tên tường minh cho API production.
-5. **Chọn base/scope rõ ràng:** DN entry, Search scope và quyền Bind phải khớp use case.
-6. **Tách entity CRUD và metadata DTO:** repository cho dữ liệu nghiệp vụ, `LdapTemplate` để đọc metadata theo nhu cầu.
-7. **Không coi DN là ID bất biến:** xác minh `entryUUID`/`objectGUID` nếu cần đối soát qua move.
-8. **Không dùng timestamp làm CDC duy nhất:** xử lý đổi DN, xóa, replication, paging và checkpoint.
-9. **Không suy quyền từ `memberOf` hoặc modifiersName:** authorization ứng dụng và LDAP ACL luôn độc lập.
-10. **Bảo vệ kết nối/secret:** LDAPS/StartTLS đã xác minh, credential không nằm trong code/log.
-11. **Giới hạn dữ liệu được trả:** không công bố `*`/`+` ra HTTP khi không có lý do nghiệp vụ.
-12. **Kiểm thử server thật:** schema `USAGE`, projection, ACL, mapping, lỗi Modify và khác biệt vendor.
+1. **Identify attribute types** from the schema, not merely from names or Java types.
+2. **Read `USAGE`:** `userApplications` is a user attribute (default); the other three values are operational.
+3. **Distinguish `NO-USER-MODIFICATION` from ACLs:** readability does not imply modifiability.
+4. **Use proper projections:** `*` for user attrs, `+` for operational attrs on supporting servers, explicit names for production APIs.
+5. **Choose clear base/scope:** entry DN, Search scope, and Bind permissions must fit the use case.
+6. **Separate CRUD entities from metadata DTOs:** repositories for business data, `LdapTemplate` for reading metadata as needed.
+7. **Do not treat DN as an immutable ID:** verify `entryUUID`/`objectGUID` when tracking across moves.
+8. **Do not rely on timestamps as sole CDC:** handle DN renames, deletes, replication, paging, and checkpoints.
+9. **Do not infer permissions from `memberOf` or modifiersName:** application authorization and LDAP ACLs are always independent.
+10. **Protect connections and secrets:** verified LDAPS/StartTLS, with credentials excluded from code and logs.
+11. **Limit returned data:** never expose `*`/`+` over HTTP without a business justification.
+12. **Test against a real server:** schema `USAGE`, projection, ACLs, mapping, Modify errors, and vendor differences.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. **Thuộc tính operational được xác định bằng gì?** Bằng `USAGE` trong định nghĩa attribute type của schema, không phải chỉ tên hay khả năng sửa.
-2. **Nếu `USAGE` bị bỏ qua, mặc định là gì?** `userApplications`, tức thuộc tính thường.
-3. **Ba giá trị USAGE operational là gì?** `directoryOperation`, `distributedOperation` và `dSAOperation`.
-4. **`NO-USER-MODIFICATION` có đồng nghĩa `USAGE directoryOperation` không?** Không. Một trường là hạn chế sửa, trường kia là phân loại mục đích.
-5. **`*` và `+` khác nhau ra sao?** `*` chọn user attributes; `+` chọn operational attributes khi server hỗ trợ.
-6. **Có thể yêu cầu `modifyTimestamp` bằng tên tường minh mà không dùng `+` không?** Có, nếu server cho phép và thuộc tính tồn tại.
-7. **`1.1` dùng để làm gì?** Yêu cầu không trả thuộc tính khi dùng riêng, phù hợp phép kiểm tra có entry khớp.
-8. **Vì sao `attrs.get("modifyTimestamp")` có thể null?** Do projection, ACL, schema, server support hoặc dữ liệu vắng, không nhất thiết là entry chưa sửa.
-9. **`@Attribute(name="createTimestamp")` có tự cấp quyền đọc/sửa không?** Không. Nó chỉ mô tả mapping phía Java.
-10. **DN và `entryUUID` khác gì?** DN là tên/vị trí có thể đổi; entryUUID là một định danh server-managed khi được hỗ trợ.
-11. **`objectGUID` của AD có thể convert trực tiếp bằng `String.valueOf(byte[])` không?** Không. Phải decode đúng định dạng binary GUID.
-12. **`modifiersName` có chứng minh HR user nào bấm nút sửa hồ sơ không?** Không. Nó có thể là DN của account dịch vụ thực hiện Bind.
-13. **`modifyTimestamp` có đủ để phát hiện mọi lần xóa/đổi entry cho job CDC không?** Không. Cần cơ chế đồng bộ và đối soát phù hợp.
-14. **`memberOf` có luôn là operational attribute không?** Không thể mặc định; xác minh schema và server/plugin.
-15. **Vì sao không nên Modify `modifyTimestamp`?** Đây thường là metadata do server quản lý, có thể có `NO-USER-MODIFICATION` và bị từ chối theo policy.
-16. **Muốn kiểm tra một thuộc tính có USAGE gì nên làm gì?** Đọc `subschemaSubentry`, tra `attributeTypes` và kiểm tra định nghĩa theo đúng directory.
+1. **How is an operational attribute identified?** By `USAGE` in the schema's attribute type definition, not merely by name or modifiability.
+2. **If `USAGE` is omitted, what is the default?** `userApplications`, meaning a user attribute.
+3. **What are the three operational USAGE values?** `directoryOperation`, `distributedOperation`, and `dSAOperation`.
+4. **Is `NO-USER-MODIFICATION` synonymous with `USAGE directoryOperation`?** No. One restricts modification; the other classifies purpose.
+5. **How do `*` and `+` differ?** `*` selects user attributes; `+` selects operational attributes when supported by the server.
+6. **Can `modifyTimestamp` be requested by explicit name without `+`?** Yes, if the server permits it and the attribute exists.
+7. **What is `1.1` used for?** Requesting no attributes when used alone, suitable for checking whether matching entries exist.
+8. **Why might `attrs.get("modifyTimestamp")` be null?** Due to projection, ACLs, schema, server support, or missing data—not necessarily because the entry was never edited.
+9. **Does `@Attribute(name="createTimestamp")` grant read/write access by itself?** No. It only describes Java-side mapping.
+10. **How do DN and `entryUUID` differ?** DN is a mutable name/location; entryUUID is a server-managed identifier when supported.
+11. **Can AD `objectGUID` be converted directly via `String.valueOf(byte[])`?** No. It must be decoded according to the binary GUID format.
+12. **Does `modifiersName` prove which HR user clicked the edit profile button?** No. It may be the DN of the service account performing the Bind.
+13. **Is `modifyTimestamp` enough to detect all entry deletions and changes for a CDC job?** No. An appropriate synchronization and reconciliation mechanism is needed.
+14. **Is `memberOf` always an operational attribute?** You cannot assume so; check the schema and server/plugin.
+15. **Why should you avoid modifying `modifyTimestamp`?** It is typically server-managed metadata, may carry `NO-USER-MODIFICATION`, and will be rejected by policy.
+16. **What should you do to check an attribute's `USAGE`?** Read `subschemaSubentry`, look up `attributeTypes`, and inspect the definition on that specific directory.
 
-**Ghi nhớ:** Thuộc tính **thường** và **vận hành** trong LDAP được phân biệt bằng **`USAGE` của schema**. `userApplications` là dữ liệu ứng dụng; `directoryOperation`, `distributedOperation` và `dSAOperation` là các nhóm operational. `*` thường chọn user attributes, `+` chọn operational attributes khi server hỗ trợ, còn tên tường minh giúp ứng dụng lấy đúng metadata cần thiết. Với Spring Data LDAP và `LdapTemplate`, hãy tách dữ liệu CRUD khỏi metadata chỉ đọc, không coi DN/timestamp/backlink là bằng chứng audit hoặc quyền tuyệt đối, và luôn kiểm tra schema, ACL, TLS cùng hành vi server thực tế trước khi sử dụng thuộc tính vận hành trong nghiệp vụ.
+**Takeaway:** **User** and **operational** attributes in LDAP are distinguished by **schema `USAGE`**. `userApplications` represents application data; `directoryOperation`, `distributedOperation`, and `dSAOperation` are operational categories. `*` generally selects user attributes, `+` selects operational attributes on supporting servers, and explicit names let applications fetch exactly the required metadata. With Spring Data LDAP and `LdapTemplate`, separate CRUD data from read-only metadata, never treat DNs/timestamps/backlinks as absolute audit proof or permissions, and always verify schema, ACLs, TLS, and actual server behavior before relying on operational attributes in business logic.

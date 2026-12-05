@@ -1,23 +1,23 @@
-# Chờ event bất đồng bộ trước khi assertion
+# Waiting for Asynchronous Events Before Assertions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Event assertions** thuộc học phần **Spring Modulith Verification & Testing**, ta không chỉ kiểm tra ranh giới phụ thuộc giữa các application module mà còn kiểm tra hợp đồng tương tác của chúng qua event. Một khó khăn thường gặp là event hoặc kết quả từ listener được tạo **bất đồng bộ**: nếu test assert ngay sau khi gọi nghiệp vụ, thread xử lý có thể chưa hoàn thành và tạo ra kết quả thất bại không ổn định.
+In the **Event assertions** chapter of the **Spring Modulith Verification & Testing** module, we verify not only dependency boundaries between application modules, but also their interaction contracts via events. A common challenge is that an event or listener result is produced **asynchronously**: if a test asserts immediately after invoking business logic, the worker thread may not have finished yet, causing flaky failures.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt thời điểm **publish event**, **listener bắt đầu chạy**, **listener phát event tiếp theo** và **side effect đã hoàn tất**.
-- Giải thích vì sao `PublishedEvents` phù hợp để assert sự kiện được phát trực tiếp, nhưng một assertion tức thì có thể quá sớm đối với event đến từ listener bất đồng bộ.
-- Dùng `Scenario` trong `@ApplicationModuleTest` để kích hoạt nghiệp vụ, **chờ event thuộc kiểu mong đợi**, lọc theo khóa tương quan và kiểm tra payload khi event đến.
-- Thiết kế timeout có giới hạn, tránh `Thread.sleep(…)` và nhận biết các nguyên nhân khiến việc chờ hết hạn.
-- Kiểm thử listener `@Async`, listener sau commit và tác động lên database theo đúng mục tiêu của từng test.
-- Kết hợp test event với `ApplicationModules.verify()` thành quality gate CI để chặn sai phụ thuộc module và hồi quy hành vi.
+- Distinguish **event publishing**, **listener start**, **downstream event publishing by the listener**, and **side-effect completion**.
+- Explain why `PublishedEvents` suits asserting directly published events, whereas an immediate assertion can be too early for events emitted by asynchronous listeners.
+- Use `Scenario` in `@ApplicationModuleTest` to trigger business logic, **wait for an event of the expected type**, filter by correlation key, and verify its payload on arrival.
+- Design bounded timeouts, avoid `Thread.sleep(…)`, and diagnose causes when waits time out.
+- Test `@Async` listeners, post-commit listeners, and database effects according to each test's exact goal.
+- Combine event tests with `ApplicationModules.verify()` as CI quality gates to catch module dependency errors and behavioral regressions.
 
-## 1. Vì sao assertion tức thì dễ thất bại?
+## 1. Why Immediate Assertions Easily Fail
 
-Giả sử module `orders` tiếp nhận đơn, phát `OrderSubmitted`, sau đó listener bất đồng bộ chuẩn bị thông báo xác nhận và phát `ReceiptPrepared`.
+Suppose the `orders` module receives an order, publishes `OrderSubmitted`, and then an asynchronous listener prepares a confirmation notice and publishes `ReceiptPrepared`.
 
-Luồng thực tế có thể như sau:
+The actual execution flow may look like this:
 
 ```mermaid
 sequenceDiagram
@@ -29,43 +29,43 @@ sequenceDiagram
 
     Test->>Orders: submit(orderId)
     Orders->>Spring: publishEvent(OrderSubmitted)
-    Spring-->>Capture: ghi nhận OrderSubmitted
-    Spring-->>Worker: lên lịch xử lý event
-    Orders-->>Test: submit() trả về
-    Note over Test,Worker: Listener có thể chưa hoàn tất
-    Test->>Capture: assertion ReceiptPrepared ngay
-    Note over Test: Có thể thấy tập rỗng
+    Spring-->>Capture: captured OrderSubmitted
+    Spring-->>Worker: schedules event processing
+    Orders-->>Test: submit() returns
+    Note over Test,Worker: Listener may not have finished yet
+    Test->>Capture: immediate ReceiptPrepared assertion
+    Note over Test: May see empty set
     Worker->>Spring: publishEvent(ReceiptPrepared)
-    Spring-->>Capture: ghi nhận ReceiptPrepared
+    Spring-->>Capture: captured ReceiptPrepared
 ```
 
-Nếu test làm như sau thì có nguy cơ gặp *race condition*:
+If a test does the following, it risks a *race condition*:
 
 ```java
 workflow.submit(orderId);
 
-// Có thể chạy trước khi listener bất đồng bộ phát ReceiptPrepared.
+// May run before the asynchronous listener publishes ReceiptPrepared.
 assertThat(events.ofType(ReceiptPrepared.class)).hasSize(1);
 ```
 
-Lỗi không nhất thiết nằm ở mã nghiệp vụ. Test đang quan sát kết quả **trước khi điều kiện cần kiểm chứng có cơ hội xảy ra**. Khi máy CI bận, listener xử lý chậm hơn và test có thể fail; trên máy phát triển, listener kịp hoàn tất nên test pass.
+The bug is not necessarily in the business code. The test is observing the outcome **before the condition under verification has had a chance to occur**. When the CI machine is busy, the listener runs slower and the test can fail; on a developer machine, the listener finishes in time so the test passes.
 
-Điều quan trọng là xác định test đang kiểm tra **mốc nào**:
+The key is identifying **which milestone** the test is verifying:
 
-| Mốc | Ý nghĩa | Cách kiểm chứng phù hợp |
+| Milestone | Meaning | Appropriate verification |
 | --- | --- | --- |
-| `OrderSubmitted` được phát ngay trong `submit(…)` | Hợp đồng publish của service | `PublishedEvents` và assertion trực tiếp sau khi service trả về |
-| Listener bất đồng bộ phát `ReceiptPrepared` | Kết quả event đến sau một khoảng thời gian không cố định | `Scenario` chờ event phù hợp rồi assert |
-| Listener tạo xong một bản ghi receipt | Side effect bền vững trong database | Chờ trạng thái phù hợp và đọc repository |
-| Consumer ở hệ thống khác đã nhận message | Tương tác qua broker/HTTP | Integration test với hạ tầng vận chuyển thực tế |
+| `OrderSubmitted` published immediately inside `submit(…)` | Publishing contract of the service | `PublishedEvents` and direct assertion after service returns |
+| Asynchronous listener publishes `ReceiptPrepared` | Result event arriving after an indeterminate delay | `Scenario` waiting for the matching event, then asserting |
+| Listener finishes creating a receipt record | Durable side effect in the database | Wait for appropriate state and query repository |
+| Consumer in another system received the message | Interaction via broker/HTTP | Integration test with real transport infrastructure |
 
-> **Publish event không đồng nghĩa với xử lý event thành công.** Một `OrderSubmitted` đã được ghi nhận không chứng minh listener đã phát `ReceiptPrepared`, ghi database hay gửi thông báo xong.
+> **Publishing an event does not mean event processing succeeded.** An observed `OrderSubmitted` does not prove the listener published `ReceiptPrepared`, wrote to the database, or sent a notification.
 
-## 2. Công cụ chờ event: Scenario
+## 2. Tool for Waiting on Events: Scenario
 
-Spring Modulith cung cấp `Scenario` trong gói `org.springframework.modulith.test`. Khi chạy `@ApplicationModuleTest`, framework có thể cung cấp đối tượng này qua tham số phương thức JUnit.
+Spring Modulith provides `Scenario` in the `org.springframework.modulith.test` package. When running `@ApplicationModuleTest`, the framework can supply this object as a JUnit method parameter.
 
-Mẫu sử dụng:
+Usage pattern:
 
 ```java
 @Test
@@ -79,26 +79,26 @@ void waitsForEvent(Scenario scenario) {
 }
 ```
 
-Đây là **mẫu API**: `performBusinessAction`, `ExpectedEvent` và `expectedId` đại diện cho code của ứng dụng, được thay bằng lớp thật trong ví dụ đầy đủ ở phần tiếp theo.
+This is an **API template**: `performBusinessAction`, `ExpectedEvent`, and `expectedId` represent application code, replaced by real classes in the full example below.
 
-Các bước có ý nghĩa rõ ràng:
+The steps have clear semantics:
 
-1. `stimulate(…)` khai báo **hành động kích hoạt** hành vi cần kiểm chứng.
-2. `andWaitForEventOfType(ExpectedEvent.class)` chỉ định **loại event cần đợi**.
-3. `matching(…)` chọn event liên quan đến đúng giao dịch, ví dụ cùng `orderId`. Khi hệ thống có nhiều test hoặc giao dịch chạy gần nhau, điều kiện này rất quan trọng.
-4. `toArriveAndVerify(…)` thực hiện assertion khi event thỏa điều kiện đã đến. Nếu điều kiện không được đáp ứng trong giới hạn chờ, test thất bại.
+1. `stimulate(…)` declares **the action that triggers** the behavior under verification.
+2. `andWaitForEventOfType(ExpectedEvent.class)` specifies **the event type to wait for**.
+3. `matching(…)` selects the event belonging to the right transaction, e.g., sharing `orderId`. When multiple tests or transactions run close together, this condition is critical.
+4. `toArriveAndVerify(…)` executes assertions once the matching event arrives. If the condition is not satisfied within the wait limit, the test fails.
 
-`Scenario` thiết kế việc kích hoạt và chờ thành **một quy trình test thống nhất**, giúp tránh tình huống đăng ký quan sát quá muộn sau khi event đã xảy ra. Trong khi đó, `Thread.sleep(…)` chỉ trì hoãn theo đồng hồ và không bảo đảm điều kiện nghiệp vụ đã thành công.
+`Scenario` bundles triggering and waiting into **one unified test flow**, avoiding cases where observation is registered too late after the event has already occurred. Meanwhile, `Thread.sleep(…)` only delays by wall-clock time and does not ensure the business condition succeeded.
 
-### 2.1. Chờ event nào?
+### 2.1. Which Event Should You Wait For?
 
-Nếu `OrderWorkflow.submit(…)` tự gọi `publishEvent(new OrderSubmitted(…))` đồng bộ, sau khi hàm trả về ta có thể assert `OrderSubmitted` trực tiếp. Nhưng nếu cần xác minh listener đã chuẩn bị receipt, hãy chờ **`ReceiptPrepared`** — kết quả do listener phát ra.
+If `OrderWorkflow.submit(…)` synchronously calls `publishEvent(new OrderSubmitted(…))`, we can assert `OrderSubmitted` directly once the method returns. However, if we need to verify that the listener prepared the receipt, wait for **`ReceiptPrepared`**—the outcome emitted by the listener.
 
-Chờ lại `OrderSubmitted` chỉ chứng minh event ban đầu được phát; nó không cho biết listener đã hoàn thành bước chuẩn bị receipt.
+Waiting for `OrderSubmitted` again only proves the initial event was published; it does not tell you whether the listener completed receipt preparation.
 
-## 3. Chuẩn bị ví dụ thực hành
+## 3. Preparing the Hands-on Example
 
-Ví dụ sử dụng Java 17+, Spring Boot, JUnit Jupiter, AssertJ và Spring Modulith test starter. Phụ thuộc Maven (phiên bản cần được quản lý tương thích qua Spring Modulith BOM của dự án):
+The example uses Java 17+, Spring Boot, JUnit Jupiter, AssertJ, and the Spring Modulith test starter. Maven dependency (version should be managed consistently via your project's Spring Modulith BOM):
 
 ```xml
 <dependency>
@@ -108,7 +108,7 @@ Ví dụ sử dụng Java 17+, Spring Boot, JUnit Jupiter, AssertJ và Spring Mo
 </dependency>
 ```
 
-Với Gradle:
+With Gradle:
 
 ```groovy
 dependencies {
@@ -116,11 +116,11 @@ dependencies {
 }
 ```
 
-Ví dụ này đặt service, event và listener **trong cùng application module `orders`**. Vì thế `@ApplicationModuleTest` có thể chạy một module độc lập mà vẫn chứa listener cần kiểm thử. Nếu listener thật nằm ở module khác (chẳng hạn `notifications`), phải chọn phạm vi bootstrap bao gồm module đó hoặc dùng integration test phù hợp; không được giả định `@ApplicationModuleTest` mặc định khởi động mọi module trong ứng dụng.
+This example places the service, events, and listener **inside the same `orders` application module**. Thus `@ApplicationModuleTest` can run a single standalone module while still containing the listener under test. If the real listener lives in another module (such as `notifications`), choose a bootstrap scope that includes that module or use an appropriate integration test; never assume `@ApplicationModuleTest` starts every module in the application by default.
 
-### 3.1. Event gốc và event kết quả
+### 3.1. Initial Event and Result Event
 
-Tệp `OrderSubmitted.java` trong package `com.example.shop.orders`:
+File `OrderSubmitted.java` in package `com.example.shop.orders`:
 
 ```java
 package com.example.shop.orders;
@@ -131,7 +131,7 @@ public record OrderSubmitted(UUID orderId) {
 }
 ```
 
-Tệp `ReceiptPrepared.java`:
+File `ReceiptPrepared.java`:
 
 ```java
 package com.example.shop.orders;
@@ -144,11 +144,11 @@ public record ReceiptPrepared(
 }
 ```
 
-`OrderSubmitted` mô tả việc đơn hàng được tiếp nhận. `ReceiptPrepared` mô tả một bước xử lý tiếp theo: nội dung receipt đã được chuẩn bị để sử dụng. Hai event có cùng `orderId` để liên kết một hành động gốc với kết quả bất đồng bộ. Trong production, hãy đặt ranh giới event và tên gọi theo đúng ngữ nghĩa nghiệp vụ thực tế.
+`OrderSubmitted` describes that an order was received. `ReceiptPrepared` describes a subsequent step: receipt content has been prepared for use. Both events share `orderId` to link the initial action with the asynchronous outcome. In production, align event boundaries and naming with actual domain semantics.
 
-### 3.2. Service phát event gốc
+### 3.2. Service Publishing the Initial Event
 
-Tệp `OrderWorkflow.java`:
+File `OrderWorkflow.java`:
 
 ```java
 package com.example.shop.orders;
@@ -175,11 +175,11 @@ public class OrderWorkflow {
 }
 ```
 
-Đây là service tối giản để minh họa cơ chế phát event; nó chưa lưu trạng thái đơn hàng trong repository. Trong ứng dụng thật, hãy bổ sung xử lý, transaction và kiểm tra database đúng hợp đồng của module.
+This is a minimal service illustrating event publishing; it does not yet persist order state in a repository. In a real application, add processing, transactions, and database checks matching the module's contract.
 
-### 3.3. Listener chạy bất đồng bộ và phát event kết quả
+### 3.3. Asynchronous Listener Publishing the Result Event
 
-Tệp `ReceiptPreparationListener.java`:
+File `ReceiptPreparationListener.java`:
 
 ```java
 package com.example.shop.orders;
@@ -201,15 +201,15 @@ public class ReceiptPreparationListener {
     @Async
     @EventListener
     public void on(OrderSubmitted event) {
-        // Tượng trưng cho công việc chuẩn bị receipt.
-        // Khi công việc hoàn tất, phát event kết quả.
+        // Represents work to prepare a receipt.
+        // When the work completes, publish the result event.
         publisher.publishEvent(
                 new ReceiptPrepared(event.orderId(), "ORDER_RECEIVED"));
     }
 }
 ```
 
-Để `@Async` có hiệu lực, cần bật cơ chế xử lý bất đồng bộ qua `@EnableAsync`. Ví dụ tệp `AsyncEventConfiguration.java` trong cùng package:
+For `@Async` to take effect, asynchronous execution must be enabled via `@EnableAsync`. For example, `AsyncEventConfiguration.java` in the same package:
 
 ```java
 package com.example.shop.orders;
@@ -223,17 +223,17 @@ class AsyncEventConfiguration {
 }
 ```
 
-Lớp cấu hình này được Spring quét cùng module `orders` trong ví dụ. Khi ứng dụng đã có `@EnableAsync` ở cấu hình chung, không cần khai báo lặp lại. Nếu dùng cấu hình riêng cho test, hãy import nó vào test context.
+This configuration class is scanned by Spring along with the `orders` module in the example. When the application already has `@EnableAsync` in shared configuration, do not declare it redundantly. If using dedicated test configuration, import it into the test context.
 
-Lưu ý:
+Note:
 
-- `@Async` chỉ hoạt động trên phương thức bean được Spring quản lý, qua cơ chế proxy thích hợp; tự tạo listener bằng `new` hoặc tự gọi phương thức trong cùng instance có thể bỏ qua proxy.
-- Listener trên đây **không** gửi email thật. Nó chỉ mô phỏng hoàn tất một bước và phát event kết quả. Điều này giúp bài test tập trung vào việc chờ event.
-- Không dùng `Thread.sleep(…)` để giả lập công việc chậm trong ví dụ. Bản chất vấn đề là lịch thực thi của thread bất đồng bộ, vốn không bảo đảm thời điểm hoàn tất cố định.
+- `@Async` only works on Spring-managed bean methods invoked through the proper proxy; instantiating the listener with `new` or self-invoking within the same instance can bypass the proxy.
+- The listener above does **not** send a real email. It merely simulates completing a step and publishing the result event. This keeps the test focused on waiting for events.
+- Do not use `Thread.sleep(…)` to simulate slow work in the example. The core issue is asynchronous thread scheduling, which does not guarantee a fixed completion time.
 
-## 4. Test đúng cách: Stimulate, wait, verify
+## 4. Testing Properly: Stimulate, Wait, Verify
 
-Tạo `src/test/java/com/example/shop/orders/ReceiptAsyncEventTests.java`:
+Create `src/test/java/com/example/shop/orders/ReceiptAsyncEventTests.java`:
 
 ```java
 package com.example.shop.orders;
@@ -281,38 +281,38 @@ class ReceiptAsyncEventTests {
 }
 ```
 
-Hai bài test cố ý tách hai hợp đồng:
+The two tests intentionally separate two contracts:
 
-| Test | Hành vi được chứng minh |
+| Test | Behavior proved |
 | --- | --- |
-| `publishesOrderSubmittedSynchronously` | `OrderWorkflow.submit(…)` phát `OrderSubmitted` cho đúng `orderId` |
-| `waitsUntilAsyncListenerPublishesReceipt` | Sau khi kích hoạt nghiệp vụ, **event `ReceiptPrepared` có cùng ID thực sự đến**, sau đó payload của event được kiểm tra |
+| `publishesOrderSubmittedSynchronously` | `OrderWorkflow.submit(…)` publishes `OrderSubmitted` for the right `orderId` |
+| `waitsUntilAsyncListenerPublishesReceipt` | After triggering business logic, **a `ReceiptPrepared` event with the same ID actually arrives**, and its payload is verified |
 
-Trong bài thứ hai, không gọi `workflow.submit(…)` **trước** chuỗi `scenario.stimulate(…)`. Hãy để `Scenario` điều phối cả hành động và bước chờ, tránh bỏ lỡ event do listener xử lý rất nhanh. Chỉ so loại event mà bỏ `matching` cũng nguy hiểm: một event cùng loại của giao dịch khác không chứng minh kết quả cho đơn đang kiểm tra.
+In the second test, do not call `workflow.submit(…)` **before** the `scenario.stimulate(…)` chain. Let `Scenario` coordinate both the action and the wait step so you do not miss an event if the listener runs very fast. Matching only by event type without `matching` is also dangerous: an event of the same type from another transaction does not prove the outcome for the order under test.
 
-### 4.1. Vì sao chờ event kết quả tốt hơn chờ một khoảng thời gian?
+### 4.1. Why Waiting for the Result Event Is Better Than Waiting a Fixed Duration
 
-So sánh:
+Compare:
 
 ```java
-// Cách dễ dao động: đợi theo một thời gian tùy ý.
+// Flaky approach: wait for an arbitrary duration.
 workflow.submit(orderId);
 Thread.sleep(300);
 assertThat(events.ofType(ReceiptPrepared.class)).hasSize(1);
 ```
 
-Vấn đề của `Thread.sleep(300)`:
+Problems with `Thread.sleep(300)`:
 
-- Listener có thể hoàn tất sau 301 ms hoặc vài giây nếu CI đang quá tải.
-- Nếu listener hoàn tất sau 5 ms, test vẫn chờ hết 300 ms không cần thiết.
-- Việc ngủ 300 ms không cho biết lỗi do listener ném exception, sai `orderId` hay chưa được khởi động.
-- Một lần pass không chứng minh phương pháp ổn định trên các máy khác.
+- The listener might finish after 301 ms or several seconds if CI is overloaded.
+- If the listener finishes in 5 ms, the test still wastes the rest of the 300 ms.
+- Sleeping 300 ms does not tell you whether a failure came from an exception in the listener, a wrong `orderId`, or the listener not starting.
+- One passing run does not prove the approach is stable on other machines.
 
-`Scenario` đợi **đúng loại event và điều kiện nghiệp vụ**, dừng khi điều kiện thỏa hoặc khi vượt quá giới hạn chờ. Bài test vừa rõ ý nghĩa, vừa có khả năng hoạt động ổn định hơn.
+`Scenario` waits for **the exact event type and business condition**, stopping as soon as the condition is satisfied or when the wait limit is exceeded. The test is both clearer in intent and far more reliable.
 
-## 5. Chọn điều kiện matching chính xác
+## 5. Choosing Exact Matching Conditions
 
-Trong ứng dụng có nhiều đơn hàng, listener có thể phát nhiều `ReceiptPrepared`. Hãy luôn gắn điều kiện chờ với khóa tương quan của thao tác mà test kích hoạt:
+In an application with many orders, listeners may publish many `ReceiptPrepared` events. Always tie the wait condition to the correlation key of the operation triggered by the test:
 
 ```java
 UUID targetOrderId = UUID.randomUUID();
@@ -326,49 +326,49 @@ scenario.stimulate(() -> workflow.submit(targetOrderId))
                 assertThat(event.orderId()).isEqualTo(targetOrderId));
 ```
 
-Ở đây, predicate đảm bảo test chỉ hoàn tất khi **đúng receipt của đúng đơn hàng** xuất hiện. Nếu listener vô tình dùng ID khác, việc chờ sẽ hết hạn thay vì nhận nhầm một event không liên quan.
+Here, the predicate ensures the test only completes when **the exact receipt for the exact order** arrives. If the listener accidentally uses a different ID, the wait times out instead of accepting an unrelated event by mistake.
 
-Có một lựa chọn thiết kế quan trọng:
+There is an important design choice:
 
-- Nếu mục tiêu là **chờ theo ID rồi phát hiện payload sai với thông báo rõ**, chỉ đặt `orderId` trong `matching` và assert `templateCode` ở `toArriveAndVerify`.
-- Nếu mục tiêu là **chỉ chấp nhận event đáp ứng toàn bộ điều kiện trước khi kết thúc chờ**, có thể đặt cả `orderId` và `templateCode` trong `matching`. Khi payload sai, test thường hết hạn chờ thay vì cho biết chính xác field nào sai.
+- If the goal is **to wait by ID and catch wrong payloads with a clear failure message**, put only `orderId` inside `matching` and assert `templateCode` inside `toArriveAndVerify`.
+- If the goal is **to accept only an event meeting all criteria before ending the wait**, you can put both `orderId` and `templateCode` inside `matching`. When the payload is wrong, the test usually times out rather than pinpointing which field was wrong.
 
-Trong nhiều trường hợp, lọc theo **ID** và kiểm tra các field khác trong **assertion** giúp thông điệp lỗi dễ chẩn đoán hơn.
+In many cases, filtering by **ID** and checking other fields in **assertions** produces easier-to-diagnose failure messages.
 
-## 6. Timeout: Test phải thất bại có giới hạn
+## 6. Timeouts: Tests Must Fail Within Bounds
 
-Không nên cho phép test chờ vô hạn. Khi event không xuất hiện, cần một timeout hữu hạn để CI báo lỗi và tiếp tục xử lý.
+Never let a test wait forever. When an event does not appear, a finite timeout is needed so CI reports failure and moves on.
 
-Các API và cơ chế cấu hình thời gian chờ có thể khác nhau giữa các phiên bản Spring Modulith. Hãy tham khảo Javadoc/reference của **phiên bản dependency đang dùng** để thiết lập giới hạn chờ thích hợp cho `Scenario`; tránh chép một lời gọi cấu hình timeout từ phiên bản khác mà không kiểm tra.
+APIs and timeout configuration mechanisms can differ across Spring Modulith versions. Consult the Javadoc/reference of **the exact dependency version you are using** to configure an appropriate wait limit on `Scenario`; avoid copying a timeout configuration call from another version without checking.
 
-Đặt timeout dựa trên điều kiện thực tế:
+Set timeouts based on realistic conditions:
 
-- Ngắn và có giới hạn đối với công việc chỉ thực hiện trong JVM.
-- Cho phép biên độ phù hợp với độ trễ database, transaction và worker trên CI.
-- Tránh đặt quá lớn khiến một lỗi thật làm toàn bộ pipeline chậm đáng kể.
-- Chỉ kéo dài timeout khi có bằng chứng hệ thống cần thêm thời gian; không dùng timeout dài để che giấu deadlock hoặc event bị mất.
+- Short and bounded for work that stays entirely inside the JVM.
+- Allow headroom for database, transaction, and worker latency in CI.
+- Avoid making them so large that a real failure stalls the entire pipeline significantly.
+- Only extend a timeout when evidence shows the system needs more time; never use long timeouts to mask deadlocks or lost events.
 
-**Timeout không phải bằng chứng rằng “event không bao giờ xảy ra”.** Nó chỉ chứng minh test **không quan sát event thỏa điều kiện trong khoảng chờ đã chọn**. Với hợp đồng **không được phát event**, nên thiết kế điểm hoàn tất nghiệp vụ rõ ràng và assertion phù hợp, thay vì chỉ ngủ một khoảng rồi kết luận vĩnh viễn không có event.
+**A timeout is not proof that "the event never happens".** It only proves the test **did not observe a matching event within the chosen wait window**. For a contract requiring **no event to be published**, design a clear business completion point and appropriate assertion rather than merely sleeping for a while and concluding no event will ever appear.
 
-### 6.1. Khi bài test timeout, chẩn đoán như thế nào?
+### 6.1. How to Diagnose When a Test Times Out
 
-| Triệu chứng | Điều cần kiểm tra | Cách xác minh |
+| Symptom | What to check | How to verify |
 | --- | --- | --- |
-| Không thấy `ReceiptPrepared` | Listener có được đăng ký trong test context không? | Kiểm tra package, bean, bootstrap mode |
-| `@Async` không chạy như mong đợi | Đã bật `@EnableAsync` chưa? Bean có đi qua Spring proxy không? | Kiểm tra cấu hình async và đường gọi |
-| Event đến nhưng không match | `orderId` có bị đổi hoặc map sai không? | Log correlation ID và assert payload khi cần |
-| Listener dừng giữa chừng | Exception trong async method không truyền về thread gọi | Quan sát log, thiết lập handler và test riêng logic listener |
-| Chờ listener `AFTER_COMMIT` nhưng không có event | Transaction đã commit hay test đang rollback? | Xác định ranh giới transaction và pha listener |
-| Test pass cục bộ nhưng timeout trên CI | Executor hoặc database bị nghẽn, timeout quá chặt | Đo độ trễ thực tế, xem tài nguyên CI |
-| Listener nằm ở module khác | Module đó có được bootstrap không? | Điều chỉnh phạm vi integration test |
+| `ReceiptPrepared` not seen | Is the listener registered in the test context? | Check package, bean, bootstrap mode |
+| `@Async` does not run as expected | Is `@EnableAsync` enabled? Does the call go through Spring's proxy? | Check async configuration and call path |
+| Event arrives but does not match | Was `orderId` altered or mis-mapped? | Log correlation ID and assert payload as needed |
+| Listener aborts midway | Exceptions in async methods do not propagate to the caller thread | Inspect logs, configure exception handler, and unit-test listener logic separately |
+| Waiting for `AFTER_COMMIT` listener yields no event | Did the transaction commit, or is the test rolling back? | Check transaction boundaries and listener phase |
+| Test passes locally but times out in CI | Executor or database contention, timeout too tight | Measure actual latency, inspect CI resources |
+| Listener lives in another module | Was that module bootstrapped? | Adjust integration test scope |
 
-Trong test bất đồng bộ, thông điệp timeout chỉ là **triệu chứng**. Bổ sung log theo `orderId` và tên event trong môi trường test giúp xác định event bị mất, bị sai ID hay listener thất bại.
+In asynchronous tests, a timeout message is only a **symptom**. Adding logging with `orderId` and event name in the test environment helps identify whether the event was lost, had the wrong ID, or the listener failed.
 
-## 7. @ApplicationModuleListener và xử lý sau commit
+## 7. @ApplicationModuleListener and Post-Commit Processing
 
-Spring Modulith có `@ApplicationModuleListener` cho các listener module mang ngữ nghĩa giao dịch và bất đồng bộ. Đây là trường hợp cần cẩn thận hơn ví dụ `@Async @EventListener` ở trên.
+Spring Modulith provides `@ApplicationModuleListener` for module listeners with transactional and asynchronous semantics. This case requires more care than the `@Async @EventListener` example above.
 
-Về mặt nghiệp vụ:
+Conceptually:
 
 ```mermaid
 sequenceDiagram
@@ -378,94 +378,94 @@ sequenceDiagram
     participant Listener as Module listener
     participant DB as Database
 
-    Test->>Tx: stimulus: xác nhận đơn
-    Tx->>DB: cập nhật trạng thái
+    Test->>Tx: stimulus: confirm order
+    Tx->>DB: update state
     Tx->>Pub: publishEvent(OrderConfirmed)
-    Pub-->>Tx: publish đã được gọi
+    Pub-->>Tx: publish invoked
     Tx->>DB: COMMIT
-    DB-->>Listener: kích hoạt listener sau commit
-    Listener->>DB: ghi tác động downstream
-    Listener-->>Test: phát event kết quả / trạng thái mới
-    Test->>Test: assertion khi điều kiện chờ thỏa
+    DB-->>Listener: triggers post-commit listener
+    Listener->>DB: writes downstream side effect
+    Listener-->>Test: publishes result event / new state
+    Test->>Test: assertion when wait condition is met
 ```
 
-Đối với listener ở pha `AFTER_COMMIT`, event ban đầu có thể đã được publish trong transaction, nhưng listener chỉ được kích hoạt khi transaction đó **commit**. Nếu một phương thức test được bao bởi transaction rồi tự động rollback, listener sau commit có thể không chạy. Kết quả là `PublishedEvents` thấy event ban đầu, còn `Scenario` chờ event kết quả bị timeout.
+For a listener in the `AFTER_COMMIT` phase, the initial event may be published inside the transaction, yet the listener only fires when that transaction **commits**. If a test method is wrapped in a transaction that automatically rolls back, the post-commit listener may never run. Consequently, `PublishedEvents` sees the initial event while `Scenario` waiting for the result event times out.
 
-Khi kiểm thử dạng này:
+When testing this pattern:
 
-1. Bảo đảm hành động nghiệp vụ chạy trong transaction thật và có commit phù hợp.
-2. Dùng `Scenario` để tổ chức stimulus và bước chờ theo cơ chế transaction mà phiên bản Spring Modulith hỗ trợ.
-3. Đặt điều kiện chờ trên **event kết quả hoặc trạng thái sau listener**, thay vì chỉ trên event ban đầu.
-4. Làm sạch dữ liệu đã commit sau test bằng cơ chế phù hợp. Đừng mặc định mọi thay đổi do stimulus của `Scenario` sẽ được rollback cùng transaction của phương thức test bên ngoài.
+1. Ensure the business action runs inside a real transaction that commits properly.
+2. Use `Scenario` to organize the stimulus and wait step according to the transaction mechanism supported by your Spring Modulith version.
+3. Place the wait condition on **the result event or post-listener state**, rather than only on the initial event.
+4. Clean up committed data after the test using an appropriate mechanism. Never assume changes made by `Scenario`'s stimulus will automatically roll back with an outer test method transaction.
 
-Một listener dạng `@ApplicationModuleListener` là lựa chọn thực tế khi giao tiếp giữa các module cần xử lý sự kiện sau commit. Tuy nhiên, khi module nhận nằm ngoài phạm vi bootstrap của `@ApplicationModuleTest` hiện tại, listener sẽ không chạy dù annotation hoàn toàn hợp lệ.
+An `@ApplicationModuleListener` is a practical choice when inter-module communication needs post-commit event handling. However, if the receiving module lies outside the bootstrap scope of the current `@ApplicationModuleTest`, the listener will not run even though the annotation is completely valid.
 
-### 7.1. Event đã đến có đủ chứng minh database đã cập nhật?
+### 7.1. Is an Arriving Event Enough to Prove the Database Updated?
 
-Chưa chắc. Nếu listener phát `ReceiptPrepared` **trước khi transaction ghi receipt commit**, test chờ event này có thể hoàn tất trong khi bản ghi vẫn chưa đọc được từ một transaction khác. Vì vậy phải định nghĩa rõ event kết quả đại diện cho mốc nào.
+Not necessarily. If the listener publishes `ReceiptPrepared` **before the receipt-writing transaction commits**, a test waiting for that event can finish while the record is not yet visible from another transaction. Therefore, define clearly which milestone the result event represents.
 
-Nếu hợp đồng yêu cầu “receipt đã được lưu bền vững”, hãy kiểm tra **dữ liệu thực từ repository** sau transaction. Trong tình huống bất đồng bộ, có thể dùng tiện ích chờ thay đổi trạng thái của `Scenario` (theo API phiên bản đang dùng) hoặc cơ chế chờ điều kiện tương đương, rồi mới assert chi tiết bản ghi.
+If the contract requires "the receipt has been durably saved", check **real data from the repository** after the transaction. In asynchronous scenarios, you can use `Scenario`'s state-change waiting utilities (per your version's API) or an equivalent conditional wait before asserting record details.
 
-**Không suy ra commit của database chỉ từ việc Spring application event xuất hiện**.
+**Do not infer a database commit solely from the appearance of a Spring application event.**
 
-## 8. Kiểm tra event đến khác với kiểm tra số lần xử lý
+## 8. Checking Event Arrival vs. Checking Processing Count
 
-`Scenario` trong ví dụ chờ **một** `ReceiptPrepared` thỏa điều kiện. Khi test pass, điều được khẳng định là **ít nhất một event phù hợp đã đến trong giới hạn chờ**, cùng với payload đã được verify.
+`Scenario` in the example waits for **one** matching `ReceiptPrepared`. When the test passes, what is established is that **at least one matching event arrived within the wait limit**, with a verified payload.
 
-Nó chưa tự chứng minh:
+It does not by itself prove:
 
-- Listener chỉ được gọi đúng một lần trong toàn bộ vòng đời yêu cầu.
-- Event không được phát trùng ngay sau khi assertion hoàn tất.
-- Consumer khác chỉ xử lý đúng một lần khi có retry hoặc redelivery.
-- Message đã được gửi thành công qua broker.
+- The listener was invoked only once over the entire request lifecycle.
+- No duplicate event was published right after the assertion finished.
+- Another consumer processed it only once under retries or redelivery.
+- A message was successfully sent over a broker.
 
-Nếu hợp đồng yêu cầu **không phát trùng**, cần bổ sung kiểm chứng số lượng tại một điểm kết thúc xử lý xác định, hoặc kiểm tra trạng thái/unique constraint/idempotency key trong database. Ví dụ, với tác vụ tạo receipt, đặt unique constraint theo `orderId` và xác minh chỉ có một receipt sau khi luồng xử lý hoàn tất.
+If the contract requires **no duplicates**, add count verification at a well-defined processing completion point, or verify state/unique constraints/idempotency keys in the database. For example, for receipt creation, place a unique constraint on `orderId` and verify only one receipt exists once the flow completes.
 
-Nếu cần kiểm chứng tính idempotent trong trường hợp retry, hãy viết một integration test riêng kích hoạt cùng `orderId` nhiều lần và kiểm tra dữ liệu cuối cùng cùng các event công khai theo hợp đồng. Việc đếm một event trong một cửa sổ test không bảo đảm cơ chế phân phối “exactly once” cho hệ thống phân tán.
+If you need to verify idempotency under retries, write a dedicated integration test that triggers the same `orderId` multiple times and checks final data alongside public events per contract. Counting one event within a wait window does not guarantee "exactly-once" delivery for a distributed system.
 
-## 9. Các anti-pattern khi kiểm thử event bất đồng bộ
+## 9. Anti-Patterns When Testing Asynchronous Events
 
-### 9.1. Kích hoạt rồi sleep
+### 9.1. Trigger and Sleep
 
-`Thread.sleep(500)` không đợi một điều kiện nghiệp vụ; nó phụ thuộc tốc độ máy. Thay bằng `Scenario` hoặc một công cụ chờ có điều kiện, có timeout.
+`Thread.sleep(500)` does not wait for a business condition; it depends on machine speed. Replace it with `Scenario` or a conditional wait tool with a timeout.
 
-### 9.2. Chờ sai event
+### 9.2. Waiting for the Wrong Event
 
-Chờ `OrderSubmitted` trong test cần chứng minh receipt đã chuẩn bị sẽ tạo false positive: event ban đầu xuất hiện dù listener bị lỗi. Hãy chờ `ReceiptPrepared` hoặc trạng thái receipt thực.
+Waiting for `OrderSubmitted` in a test meant to prove a receipt was prepared creates false positives: the initial event appears even if the listener fails. Wait for `ReceiptPrepared` or actual receipt state.
 
-### 9.3. Không lọc theo khóa tương quan
+### 9.3. Not Filtering by Correlation Key
 
-Một event cùng loại từ giao dịch khác có thể đánh lừa test. Luôn dùng `orderId`, `paymentId` hay correlation ID phù hợp.
+An event of the same type from another transaction can mislead the test. Always use `orderId`, `paymentId`, or an appropriate correlation ID.
 
-### 9.4. Chỉ kiểm tra event tồn tại mà bỏ qua payload
+### 9.4. Checking Only Event Existence and Ignoring Payload
 
-`toArriveAndVerify` nên xác minh dữ liệu thực sự có ý nghĩa như ID, loại kết quả hoặc số tiền. Nếu chỉ cần chờ, vẫn nên ghi rõ hợp đồng được chứng minh để tránh test quá rộng.
+`toArriveAndVerify` should verify meaningful data such as IDs, outcome types, or amounts. Even if you only need to wait, explicitly state what contract is being proved to avoid overly broad tests.
 
-### 9.5. Giả định async exception được ném về thread test
+### 9.5. Assuming Async Exceptions Propagate to the Test Thread
 
-Một `@Async` listener kiểu `void` có thể ném exception trên worker thread; thread gọi `submit(…)` vẫn trả về bình thường. Hãy kiểm tra log/handler của executor và có test riêng cho logic listener để lỗi hiển thị rõ.
+A `void` `@Async` listener can throw an exception on a worker thread while the thread calling `submit(…)` returns normally. Check executor logs/handlers and keep dedicated unit tests for listener logic so errors surface clearly.
 
-### 9.6. Lạm dụng transaction rollback của test
+### 9.6. Overusing Test Transaction Rollbacks
 
-Listener `AFTER_COMMIT` cần commit. Nếu test tự động rollback, assertion có thể timeout dù business code đúng. Hãy chọn giao dịch và cách dọn fixture có chủ đích.
+`AFTER_COMMIT` listeners require a commit. If a test automatically rolls back, assertions can time out even when business code is correct. Choose transactions and fixture cleanup deliberately.
 
-### 9.7. Dùng mock thay listener thật trong test tích hợp
+### 9.7. Mocking Real Listeners in Integration Tests
 
-Mock listener có thể giúp unit test publisher, nhưng không chứng minh `@Async`, transaction và event dispatch trong ứng dụng thật hoạt động. Dành một integration test có listener thật và dữ liệu thích hợp để xác minh toàn bộ tuyến xử lý.
+Mocking listeners can help unit-test a publisher, but it does not prove `@Async`, transactions, and event dispatch work in the real application. Keep an integration test with real listeners and proper data to verify the entire pipeline.
 
-## 10. Test ở ranh giới module và quality gate CI
+## 10. Module Boundary Tests and CI Quality Gates
 
-Mục tiêu rộng của **Spring Modulith Verification & Testing** là ngăn cả lỗi **kiến trúc** lẫn **hành vi**:
+The broader goal of **Spring Modulith Verification & Testing** is catching both **architectural** and **behavioral** defects:
 
-| Hợp đồng cần bảo vệ | Test phù hợp |
+| Contract to protect | Appropriate test |
 | --- | --- |
-| Module không tham chiếu package nội bộ của module khác | `ApplicationModules.verify()` |
-| Service công bố đúng loại và payload event gốc | `@ApplicationModuleTest` + `PublishedEvents` |
-| Listener bất đồng bộ công bố event kết quả | `@ApplicationModuleTest` + `Scenario` |
-| Listener cập nhật database sau commit | Integration test với transaction/điều kiện chờ và repository |
-| Message đến một hệ thống khác qua broker | Integration/contract test với broker hoặc transport thực tế |
+| Module does not reference internal packages of other modules | `ApplicationModules.verify()` |
+| Service publishes the right initial event type and payload | `@ApplicationModuleTest` + `PublishedEvents` |
+| Asynchronous listener publishes result event | `@ApplicationModuleTest` + `Scenario` |
+| Listener updates database after commit | Integration test with transaction/wait condition and repository |
+| Message reaches another system via broker | Integration/contract test with real broker or transport |
 
-Kiểm chứng kiến trúc có thể được viết trong một bài JUnit độc lập:
+Architectural verification can be written in a standalone JUnit test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -480,58 +480,58 @@ class ArchitectureTests {
 }
 ```
 
-Trong ví dụ, `ShopApplication` là lớp ứng dụng Spring Boot thực tế cần được thay đúng tên dự án. Test này kiểm tra các quy tắc ranh giới module, không xác minh listener đã xử lý xong.
+In this example, `ShopApplication` is the actual Spring Boot application class, which must be replaced with your project's name. This test checks module boundary rules; it does not verify that listeners finished processing.
 
-Đặt các test vào bước chạy kiểm thử của pipeline (ví dụ `mvn test` hoặc `./gradlew test`). Một quality gate có ý nghĩa nên:
+Include these tests in the pipeline's test step (e.g., `mvn test` or `./gradlew test`). A meaningful quality gate should:
 
-1. Chạy test kiến trúc để phát hiện phụ thuộc sai giữa các module.
-2. Chạy test phát event gốc để bảo vệ hợp đồng của publisher.
-3. Chạy test `Scenario` cho kết quả async và listener sau commit quan trọng.
-4. Dùng timeout có giới hạn, fixture độc lập và cleanup dữ liệu sau các test có commit.
+1. Run architectural tests to catch improper dependencies between modules.
+2. Run initial event-publishing tests to protect publisher contracts.
+3. Run `Scenario` tests for critical async outcomes and post-commit listeners.
+4. Use bounded timeouts, independent fixtures, and data cleanup after committing tests.
 
-Test bất đồng bộ timeout trên CI cần được chẩn đoán, không đơn giản bỏ qua hoặc tăng thời gian chờ vô hạn.
+An asynchronous test timing out on CI must be diagnosed, not simply skipped or given an unbounded wait time.
 
-## 11. Bài thực hành
+## 11. Hands-on Exercise
 
-Với `OrderWorkflow`, `ReceiptPreparationListener` và `ReceiptAsyncEventTests`:
+Using `OrderWorkflow`, `ReceiptPreparationListener`, and `ReceiptAsyncEventTests`:
 
-1. **Đường đi thành công:** chạy test chờ `ReceiptPrepared`. Kiểm tra `orderId` và `templateCode` khớp với fixture.
-2. **Cố ý bỏ event kết quả:** tạm xóa dòng `publishEvent(new ReceiptPrepared(…))` trong listener. Xác nhận test chờ không thể hoàn tất và thất bại trong giới hạn timeout, rồi hoàn tác.
-3. **Sai correlation ID:** đổi listener để phát `ReceiptPrepared` bằng `UUID.randomUUID()`. Test lọc theo `orderId` của stimulus phải thất bại.
-4. **Sai payload:** giữ ID đúng nhưng đổi `templateCode` sang giá trị khác. Test nên báo assertion field sai, không chỉ báo timeout; dùng `matching` chỉ theo ID rồi assert template.
-5. **Thiếu @EnableAsync:** thử thay đổi cấu hình async trong môi trường demo. Phân tích vì sao test có thể vẫn pass nếu listener vô tình chạy đồng bộ, và xác định cần một phép kiểm cấu hình/luồng riêng nếu tính bất đồng bộ là yêu cầu kiến trúc.
-6. **Transaction:** thay listener bằng một listener giao dịch chạy sau commit trong dự án thực tế. Viết test chờ side effect và chứng minh điều kiện commit cần được đáp ứng.
-7. **Tách module:** chuyển listener sang module `notifications` rồi kiểm tra phạm vi bootstrap. Dùng một integration test khởi động đúng các module cần thiết để bảo vệ tuyến tương tác.
+1. **Happy path:** run the test waiting for `ReceiptPrepared`. Verify `orderId` and `templateCode` match the fixture.
+2. **Intentionally omit the result event:** temporarily remove `publishEvent(new ReceiptPrepared(…))` in the listener. Confirm the waiting test cannot complete and fails within the timeout limit, then revert.
+3. **Wrong correlation ID:** change the listener to publish `ReceiptPrepared` with `UUID.randomUUID()`. The test filtering by the stimulus's `orderId` must fail.
+4. **Wrong payload:** keep the ID right but change `templateCode` to another value. The test should report a field assertion failure rather than just a timeout; filter in `matching` only by ID and assert the template.
+5. **Missing @EnableAsync:** experiment with async configuration in the demo environment. Analyze why a test might still pass if the listener accidentally runs synchronously, and identify that a dedicated configuration/thread check is needed if asynchrony is an architectural requirement.
+6. **Transactions:** replace the listener with a transactional listener running after commit in a real project. Write a test waiting for the side effect and demonstrate that the commit condition must be satisfied.
+7. **Split modules:** move the listener to a `notifications` module and check bootstrap scope. Use an integration test starting the required modules to protect the interaction path.
 
-**Tiêu chí hoàn thành:** test phát hiện event kết quả bị mất, sai ID hoặc sai payload; không phụ thuộc `Thread.sleep`; dùng điều kiện chờ có giới hạn; và nêu rõ điều đã xác minh là event được phát hay side effect đã commit.
+**Completion criteria:** tests detect missing result events, wrong IDs, or wrong payloads; do not rely on `Thread.sleep`; use bounded wait conditions; and clearly state whether what was verified is an emitted event or a committed side effect.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Knowledge Check
 
-**Câu 1.** Vì sao `assertThat(events.ofType(ReceiptPrepared.class)).hasSize(1)` ngay sau `submit(…)` có thể thất bại?
+**Question 1.** Why might `assertThat(events.ofType(ReceiptPrepared.class)).hasSize(1)` right after `submit(…)` fail?
 
-**Trả lời:** `submit(…)` có thể trả về khi listener `@Async` vẫn đang chạy. Event kết quả chưa được publish tại thời điểm assertion.
+**Answer:** `submit(…)` can return while the `@Async` listener is still running. The result event has not been published yet at the time of the assertion.
 
-**Câu 2.** Vì sao phải dùng `matching(event -> expectedId.equals(event.orderId()))` khi chờ event?
+**Question 2.** Why use `matching(event -> expectedId.equals(event.orderId()))` when waiting for an event?
 
-**Trả lời:** Để event cùng loại của giao dịch khác không làm test hoàn tất sai. Khóa tương quan gắn kết stimulus với kết quả thực sự cần kiểm tra.
+**Answer:** So an event of the same type from another transaction does not falsely satisfy the wait. The correlation key ties the stimulus to the exact outcome under test.
 
-**Câu 3.** Test cần chứng minh listener đã chuẩn bị receipt. Nên chờ `OrderSubmitted` hay `ReceiptPrepared`?
+**Question 3.** A test needs to prove the listener prepared a receipt. Should it wait for `OrderSubmitted` or `ReceiptPrepared`?
 
-**Trả lời:** `ReceiptPrepared`, vì đó là kết quả do listener phát. `OrderSubmitted` chỉ cho biết hành động gốc đã công bố event.
+**Answer:** `ReceiptPrepared`, because that is the outcome emitted by the listener. `OrderSubmitted` only shows the initial action published its event.
 
-**Câu 4.** Một listener `@TransactionalEventListener(phase = AFTER_COMMIT)` không chạy khi test rollback. Test timeout có chứng minh listener sai không?
+**Question 4.** A `@TransactionalEventListener(phase = AFTER_COMMIT)` listener does not run when a test rolls back. Does the test timeout prove the listener is broken?
 
-**Trả lời:** Không. Phải kiểm tra ranh giới transaction và bảo đảm commit thực sự xảy ra trước khi kết luận listener có lỗi.
+**Answer:** No. You must inspect transaction boundaries and ensure a commit actually occurs before concluding the listener has a bug.
 
-**Câu 5.** `Scenario` chờ được một `ReceiptPrepared`. Đã đủ chứng minh chỉ có duy nhất một receipt được lưu trong database chưa?
+**Question 5.** `Scenario` waited successfully for one `ReceiptPrepared`. Is that enough to prove only a single receipt is saved in the database?
 
-**Trả lời:** Chưa. Cần kiểm tra trạng thái database và ràng buộc idempotency/số lượng sau khi quá trình xử lý hoàn tất.
+**Answer:** Not yet. You need to inspect database state and idempotency/count constraints after processing completes.
 
-## Kết luận
+## Conclusion
 
-Với event bất đồng bộ, test cần **chờ đúng điều kiện nghiệp vụ** trước khi assertion. `PublishedEvents` phù hợp với event được phát trực tiếp; `Scenario.stimulate(…).andWaitForEventOfType(…).matching(…).toArriveAndVerify(…)` giúp chờ event kết quả theo `orderId` và xác minh payload khi event đến. Hãy phân biệt event đã publish với listener đã hoàn tất hoặc transaction đã commit, thiết lập timeout hữu hạn, và bổ sung test side effect khi hợp đồng liên quan database. Kết hợp các bài test này với `ApplicationModules.verify()` để quality gate trong CI kiểm soát cả phụ thuộc kiến trúc lẫn hành vi runtime của Spring Modulith.
+For asynchronous events, tests must **wait for the right business condition** before asserting. `PublishedEvents` fits directly published events; `Scenario.stimulate(…).andWaitForEventOfType(…).matching(…).toArriveAndVerify(…)` lets you wait for a result event by `orderId` and verify its payload upon arrival. Distinguish published events from completed listeners or committed transactions, configure finite timeouts, and add side-effect tests when contracts involve the database. Combine these tests with `ApplicationModules.verify()` so CI quality gates govern both architectural dependencies and Spring Modulith runtime behavior.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith Reference — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)

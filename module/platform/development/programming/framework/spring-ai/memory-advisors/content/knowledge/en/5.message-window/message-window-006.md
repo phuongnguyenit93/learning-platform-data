@@ -1,135 +1,135 @@
-# Ranh giới lượt hội thoại và sự khác biệt hành vi giữa các phiên bản
+# Conversation Turn Boundaries and Behavioral Differences Across Versions
 
-Khi xây dựng chatbot với Spring AI, giới hạn `MessageWindowChatMemory.maxMessages` giúp kiểm soát lượng lịch sử được đưa vào `ChatClient`. Tuy nhiên, **giữ đúng số thông điệp gần nhất chưa chắc đã giữ đúng một lượt hội thoại**: hệ thống có thể chỉ còn câu trả lời của trợ lý, không còn câu hỏi tạo ra câu trả lời đó. Với luồng gọi công cụ (tool calling), nguy cơ còn rõ hơn khi một lượt bao gồm nhiều thông điệp trung gian.
+When building a chatbot with Spring AI, `MessageWindowChatMemory.maxMessages` helps control how much history enters `ChatClient`. However, **keeping an exact number of recent messages does not guarantee keeping intact conversation turns**: the system might retain only the assistant's reply without the user question that triggered it. With tool-calling flows, the risk is even higher when a single turn contains multiple intermediate messages.
 
-Bài học thuộc chương **Cửa sổ thông điệp** của module **SPRING_AI_MEMORY_ADVISORS**. Trọng tâm là hiểu ranh giới lượt (*turn boundary*), thuật toán loại bỏ lịch sử của `MessageWindowChatMemory`, khác biệt giữa Spring AI 1.x, 2.0 và 2.1, cùng cách kiểm tra khi dùng `ChatMemory`, `ChatMemoryRepository` và memory `Advisor`. Những nguyên tắc này cũng giúp lựa chọn bộ nhớ ngữ nghĩa bằng `VectorStore`, kiểm soát chi phí, tính nhất quán và quyền riêng tư.
+This lesson belongs to the **Message Window** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. The focus is understanding *turn boundaries*, the history eviction algorithm of `MessageWindowChatMemory`, differences across Spring AI 1.x, 2.0, and 2.1, and how to test when using `ChatMemory`, `ChatMemoryRepository`, and memory `Advisors`. These principles also help when choosing semantic memory with `VectorStore`, controlling costs, maintaining consistency, and protecting privacy.
 
-> **Mốc phiên bản quan trọng:** Spring AI **2.0.0-RC1** (công bố ngày 06/06/2026) bổ sung cơ chế đẩy điểm cắt sang ranh giới `UserMessage`. Spring AI **2.1.0** (phát hành ngày 20/11/2026) vẫn hỗ trợ API cũ nhưng đã đánh dấu `ChatMemory`, `MessageWindowChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` là *deprecated*, dự kiến loại bỏ trong 3.0.0; dự án mới được khuyến nghị dùng **Session Memory**. Khi triển khai hoặc nâng cấp, hãy đối chiếu đúng phiên bản dependency thực tế.
+> **Important Version Milestones:** Spring AI **2.0.0-RC1** (announced June 6, 2026) added the mechanism to snap the cut point forward to a `UserMessage` boundary. Spring AI **2.1.0** (released November 20, 2026) still supports the legacy APIs but marked `ChatMemory`, `MessageWindowChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` as *deprecated*, slated for removal in 3.0.0; new projects are recommended to use **Session Memory**. When deploying or upgrading, verify against your exact dependency version.
 
-## 1. Phân biệt thông điệp, lượt hội thoại và phiên
+## 1. Distinguishing Messages, Turns, and Sessions
 
-Ba khái niệm thường bị gọi chung là “một lượt chat” nhưng có ý nghĩa khác nhau:
+Three concepts are often casually grouped together as “a chat turn” yet carry distinct meanings:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Message** | Một đơn vị thông điệp có vai trò và nội dung; trong Spring AI là đối tượng `Message`. | `UserMessage`, `AssistantMessage`, `SystemMessage`, `ToolResponseMessage`. |
-| **Turn (lượt)** | Một chuỗi bắt đầu từ `UserMessage`, bao gồm các thông điệp trợ lý, lời gọi công cụ và kết quả công cụ liên quan, kết thúc ngay trước `UserMessage` tiếp theo. | Hỏi thời tiết → trợ lý gọi công cụ → công cụ trả dữ liệu → trợ lý trả lời. |
-| **Conversation/session** | Không gian chứa nhiều lượt gắn với cùng định danh hội thoại và chủ sở hữu. | Người dùng A có các cuộc hội thoại `chat-1` và `chat-2` độc lập. |
+| **Message** | A single message unit with a role and content; in Spring AI, a `Message` object. | `UserMessage`, `AssistantMessage`, `SystemMessage`, `ToolResponseMessage`. |
+| **Turn** | A sequence starting from a `UserMessage`, including related assistant messages, tool calls, and tool results, ending right before the next `UserMessage`. | Ask weather → assistant calls tool → tool returns data → assistant replies. |
+| **Conversation/session** | A space holding multiple turns bound to the same conversation identifier and owner. | User A has independent conversations `chat-1` and `chat-2`. |
 
-Trong cách xác định ranh giới mà `MessageWindowChatMemory` của Spring AI 2.0+ sử dụng, **`UserMessage` đánh dấu điểm bắt đầu của một lượt mới**. Ranh giới này được xác định theo loại thông điệp chứ không dựa vào khoảng thời gian chờ hay dấu chấm kết thúc câu trả lời.
+Under the boundary definition used by `MessageWindowChatMemory` in Spring AI 2.0+, **`UserMessage` marks the start of a new turn**. This boundary is determined by message type rather than elapsed wait time or punctuation at the end of an answer.
 
-Ký hiệu sử dụng trong bài:
+Notation used in this lesson:
 
-- `S`: system message, chứa hướng dẫn tin cậy của ứng dụng.
-- `U1`, `U2`: user message của lượt 1, lượt 2.
-- `A1`, `A2`: assistant message.
-- `T1`: tool response; `A1-call`: assistant message yêu cầu gọi tool.
+- `S`: system message, containing trusted instructions from the application.
+- `U1`, `U2`: user messages of turn 1, turn 2.
+- `A1`, `A2`: assistant messages.
+- `T1`: tool response; `A1-call`: assistant message requesting a tool call.
 
-Ví dụ một cuộc hội thoại không có công cụ:
+Example of a conversation without tools:
 
 ```text
 Conversation C
 Turn 1           Turn 2           Turn 3
 [U1, A1]         [U2, A2]         [U3, A3]
-^ ranh giới      ^ ranh giới      ^ ranh giới
+^ boundary       ^ boundary       ^ boundary
 ```
 
-Ví dụ một lượt có hai vòng tương tác với công cụ:
+Example of a turn with two tool-interaction rounds:
 
 ```text
 Turn 1
 [U1, A1-call, T1, A1-call-2, T2, A1-final]
  ^
- chỉ có một UserMessage mở đầu toàn bộ lượt
+ only one UserMessage opens the entire turn
 ```
 
-Không nên suy luận rằng một lượt luôn có đúng hai message. Số lần gọi tool, streaming, phản hồi nhiều phần hoặc lỗi giữa chừng có thể khiến số thông điệp thay đổi đáng kể.
+Do not assume a turn always has exactly two messages. The number of tool calls, streaming, multi-part responses, or mid-turn errors can alter the message count significantly.
 
-**Lưu ý:** trong chế độ mặc định của `MessageChatMemoryAdvisor`, các message công cụ trung gian có thể không được lưu vào `ChatMemory`. Khi đó, transcript mà memory thực sự nhìn thấy thường chỉ là `UserMessage` và `AssistantMessage` cuối cùng. Tính khả dụng của các ví dụ chứa `T1` phụ thuộc cách tổ chức advisor và khả năng lưu định dạng message của repository.
+**Note:** in the default mode of `MessageChatMemoryAdvisor`, intermediate tool messages may not be persisted to `ChatMemory`. In that case, the transcript actually seen by memory usually consists only of `UserMessage` and the final `AssistantMessage`. The applicability of examples containing `T1` depends on how advisors are arranged and the repository's message format capabilities.
 
-## 2. Vì sao cắt theo số message dễ làm hỏng ngữ cảnh?
+## 2. Why Slicing by Message Count Easily Breaks Context
 
-Giả sử bộ nhớ chứa bốn message:
+Suppose memory contains four messages:
 
 ```text
 [U1, A1, U2, A2]
 ```
 
-Nếu giới hạn `maxMessages = 3` và chỉ chọn ba message cuối, kết quả sẽ là:
+If `maxMessages = 3` and you merely pick the last three messages, the result is:
 
 ```text
-[A1, U2, A2]    <- bắt đầu bằng câu trả lời của lượt 1
+[A1, U2, A2]    <- starts with turn 1's reply
 ```
 
-Về mặt số lượng, bộ nhớ đã tuân thủ giới hạn ba message. Về mặt ngữ nghĩa, `A1` không còn câu hỏi `U1` để giải thích vì sao nó được tạo ra. Mô hình ở lượt sau có thể hiểu nhầm lời trợ lý cũ như một phát biểu độc lập, hoặc thấy các công cụ trả dữ liệu mà không biết công cụ đã được gọi để làm gì.
+In terms of count, memory obeyed the three-message limit. Semantically, `A1` has lost the question `U1` that explains why it was generated. In a later turn, the model may misinterpret the old assistant statement as a standalone assertion, or see tool return data without knowing why the tool was called.
 
-**Cắt theo ranh giới lượt** thay đổi nguyên tắc: nếu điểm cắt rơi vào giữa một lượt, thay vì để phần đuôi của lượt đó, chuyển điểm cắt về phía trước đến `UserMessage` kế tiếp.
+**Turn-boundary eviction** changes the rule: if the cut point falls inside a turn, instead of leaving that turn's tail behind, advance the cut point forward to the next `UserMessage`.
 
 ```text
-Đầu vào:
+Input:
 [U1, A1, U2, A2]
-      ^ điểm cắt thô để giữ 3 message
+      ^ raw cut point to keep 3 messages
 
-Điểm cắt mới:
+New cut point:
 [U1, A1 | U2, A2]
           ^
-          UserMessage bắt đầu lượt hoàn chỉnh
+          UserMessage starting a complete turn
 
-Bộ nhớ còn lại:
-[U2, A2]        <- 2 message, không có câu trả lời "mồ côi"
+Remaining memory:
+[U2, A2]        <- 2 messages, no "orphaned" reply
 ```
 
-Như vậy **`maxMessages` là giới hạn số lượng tối đa dự kiến, không phải cam kết luôn có đúng `N` message**. Khi phải điều chỉnh đến ranh giới, kết quả có thể ít hơn `N` để bảo toàn mạch hội thoại.
+Thus **`maxMessages` is an upper bound on expected count, not a guarantee of always keeping exactly `N` messages**. When adjustment to a boundary is needed, the result may hold fewer than `N` messages to preserve conversational coherence.
 
-Điều này không có nghĩa là hệ thống sẽ tạo bản tóm tắt cho phần bị loại. `MessageWindowChatMemory` chỉ chọn lịch sử được giữ lại; **không tự tóm tắt, không tự lưu toàn bộ transcript và không tự chuyển message cũ sang Vector Store**.
+This does not mean the system creates a summary for the dropped portion. `MessageWindowChatMemory` only selects retained history; **it does not auto-summarize, does not store the full transcript, and does not automatically move old messages to a Vector Store**.
 
-## 3. Cơ chế MessageWindowChatMemory ở nhánh 2.0+
+## 3. MessageWindowChatMemory Mechanics in 2.0+
 
-`MessageWindowChatMemory` là implementation `ChatMemory` lưu một cửa sổ gần đây thông qua `ChatMemoryRepository`. Cửa sổ mặc định có kích thước **20 message**, và có thể thay bằng `maxMessages(int)`. Trước khi áp dụng điểm cắt, implementation phải ghép lịch sử đang lưu với message vừa thêm.
+`MessageWindowChatMemory` is a `ChatMemory` implementation storing a recent window via `ChatMemoryRepository`. The default window size is **20 messages**, changeable via `maxMessages(int)`. Before applying the cut point, the implementation merges existing stored history with the newly added messages.
 
-Luồng thao tác rút gọn:
+Condensed operation flow:
 
 ```mermaid
 flowchart TD
-    A["add(conversationId, messages)"] --> B["Đọc history từ ChatMemoryRepository"]
-    B --> C["Ghép messages mới; xử lý SystemMessage"]
-    C --> D{"Số message > maxMessages?"}
-    D -- "Không" --> H["Lưu danh sách đã xử lý"]
-    D -- "Có" --> E["Liệt kê các message không phải SystemMessage"]
-    E --> F["Tính điểm cắt thô theo số lượng"]
-    F --> G["Đẩy điểm cắt đến USER tiếp theo"]
-    G --> I["Loại phần cũ trước điểm cắt; giữ SystemMessage"]
+    A["add(conversationId, messages)"] --> B["Read history from ChatMemoryRepository"]
+    B --> C["Append new messages; handle SystemMessage"]
+    C --> D{"Message count > maxMessages?"}
+    D -- "No" --> H["Save processed list"]
+    D -- "Yes" --> E["List non-SystemMessage messages"]
+    E --> F["Calculate raw cut point by count"]
+    F --> G["Advance cut point to next USER"]
+    G --> I["Remove old part before cut point; keep SystemMessage"]
     I --> H
     H --> J["ChatMemoryRepository.saveAll"]
 ```
 
-Để hiểu tại sao kết quả có thể ngắn hơn `maxMessages`, ta có thể diễn giải thuật toán ở cấp khái niệm:
+To understand why the result can be shorter than `maxMessages`, we can trace the algorithm conceptually:
 
-1. Lấy lịch sử của `conversationId` bằng `ChatMemoryRepository.findByConversationId`.
-2. Nếu một `SystemMessage` *mới* được đưa vào, bỏ các system message cũ trước khi ghép; các message khác giữ nguyên thứ tự.
-3. Ghép các message mới vào cuối. Nếu tổng số message không vượt `maxMessages`, lưu luôn.
-4. Nếu vượt giới hạn, lập danh sách **vị trí các message không thuộc `SystemMessage`**.
-5. Tính số message cần loại ban đầu bằng `totalMessages - maxMessages`. Đây là chỉ số điểm cắt thô trong danh sách message không phải system.
-6. Nếu tại điểm cắt là `AssistantMessage` hoặc `ToolResponseMessage`, dịch điểm cắt sang phải cho đến `UserMessage` tiếp theo.
-7. Loại các message không phải system nằm trước điểm cắt mới; giữ lại toàn bộ `SystemMessage`, rồi gọi `saveAll`.
+1. Fetch history for `conversationId` using `ChatMemoryRepository.findByConversationId`.
+2. If a *new* `SystemMessage` is introduced, remove old system messages before merging; other messages keep their order.
+3. Append new messages to the end. If total messages do not exceed `maxMessages`, save immediately.
+4. If exceeding the limit, collect the **positions of messages that are not `SystemMessage`**.
+5. Calculate initial messages to drop as `totalMessages - maxMessages`. This gives the raw cut-point index within the non-system messages.
+6. If the message at the cut point is an `AssistantMessage` or `ToolResponseMessage`, shift the cut point right until the next `UserMessage`.
+7. Drop non-system messages before the new cut point; retain all `SystemMessage` entries, then call `saveAll`.
 
-**Điều kiện quan trọng:** cơ chế tìm điểm cắt này **chỉ chạy khi bộ nhớ vượt giới hạn**. Nếu ứng dụng nạp trực tiếp một lịch sử lỗi bắt đầu bằng assistant hoặc tool message nhưng chưa vượt giới hạn, implementation không tự động sửa cấu trúc lượt đó. Vì vậy việc nạp dữ liệu đúng vai trò/thứ tự vẫn là trách nhiệm của ứng dụng.
+**Important condition:** this cut-point search **runs only when memory exceeds the limit**. If an application directly inserts a malformed history starting with an assistant or tool message while still under the limit, the implementation does not automatically repair that turn structure. Therefore, feeding messages with valid roles and order remains the application's responsibility.
 
-### Vai trò đặc biệt của SystemMessage
+### Special Role of SystemMessage
 
-`SystemMessage` không được tính như một message thông thường có thể cắt bỏ. Theo implementation:
+`SystemMessage` is not treated as an ordinary message eligible for trimming. According to the implementation:
 
-- Khi có một system message mới thay thế cấu hình cũ, các system message cũ được loại trước khi lưu.
-- Khi vượt giới hạn, ưu tiên giữ system message và loại các message khác.
-- Với dữ liệu bất thường có nhiều system message được thêm cùng lúc, việc giữ tất cả system message có thể khiến tổng số phần tử vượt `maxMessages`. Không nên xem giới hạn thông điệp là một quota cứng cho mọi loại nội dung.
+- When a new system message replaces an old configuration, prior system messages are removed before saving.
+- When exceeding the limit, system messages are prioritized for retention while other messages are evicted.
+- With unusual data where many system messages are added at once, keeping all system messages can cause total elements to exceed `maxMessages`. Do not treat the message limit as a hard quota across every content type.
 
-Chỉ mã nguồn tin cậy của ứng dụng mới được tạo hoặc thay `SystemMessage`. Tuyệt đối không biến một chuỗi do người dùng tự nhập hoặc tài liệu RAG cung cấp thành system instruction chỉ để “không bị cắt”.
+Only trusted application code may create or replace `SystemMessage`. Never promote a user-entered string or RAG-retrieved document into a system instruction just to “prevent it from being trimmed”.
 
-## 4. Ví dụ so sánh kết quả cắt cửa sổ
+## 4. Examples Comparing Window Trimming Results
 
-Bảng sau biểu diễn **kết quả quan sát kỳ vọng của thuật toán** trong những trường hợp điển hình, không phải kết quả từ một câu trả lời do LLM tự sinh:
+The table below shows **expected algorithmic observations** in typical cases, not outputs generated by an LLM:
 
-| Lịch sử trước khi cắt | `maxMessages` | Cắt thô theo message (kiểu cũ) | Cắt theo ranh giới lượt (2.0+) |
+| History Before Trimming | `maxMessages` | Raw Message Cut (Legacy Style) | Turn-Boundary Cut (2.0+) |
 | --- | ---: | --- | --- |
 | `[U1,A1,U2,A2]` | 3 | `[A1,U2,A2]` | `[U2,A2]` |
 | `[U1,A1,U2,A2,U3,A3]` | 4 | `[U2,A2,U3,A3]` | `[U2,A2,U3,A3]` |
@@ -137,21 +137,21 @@ Bảng sau biểu diễn **kết quả quan sát kỳ vọng của thuật toán
 | `[U1,A1-call,T1,A1-final,U2,A2]` | 4 | `[T1,A1-final,U2,A2]` | `[U2,A2]` |
 | `[U1,A1-call,T1,A1-final]` | 3 | `[A1-call,T1,A1-final]` | `[]` |
 
-Cột “kiểu cũ” biểu diễn cơ chế **loại message theo số lượng mà chưa căn ranh giới lượt**, vốn có nguy cơ giữ phần đuôi của một lượt. Cột 2.0+ biểu diễn thuật toán `MessageWindowChatMemory` có căn ranh giới `USER` theo tài liệu và mã nguồn mới. Đối với dữ liệu có tool message, việc chúng có thực sự được lưu phụ thuộc vào cấu hình Advisor/repository.
+The “Legacy Style” column illustrates **evicting strictly by message count without turn-boundary alignment**, which risks keeping the tail of a turn. The 2.0+ column shows the `MessageWindowChatMemory` algorithm snapping to a `USER` boundary per newer docs and source code. For histories containing tool messages, whether they are actually persisted depends on Advisor/repository configuration.
 
-### Trường hợp kết quả rỗng khi một lượt quá dài
+### Empty Result When One Turn Is Too Long
 
-Dòng cuối bảng đáng chú ý. Một lượt có bốn message nhưng giới hạn chỉ ba. Điểm cắt thô rơi vào `A1-call`; từ đó đến cuối không có `UserMessage` mới. Thuật toán đi tiếp đến hết danh sách không phải system rồi bỏ toàn bộ phần này.
+The last row of the table is noteworthy. A single turn has four messages while the limit is only three. The raw cut point lands on `A1-call`; from there to the end there is no new `UserMessage`. The algorithm advances to the end of the non-system list and drops all of it.
 
-Kết quả là **bộ nhớ có thể chỉ còn system message hoặc rỗng**, dù vừa thêm một lượt hợp lệ. Đây là hệ quả đã được tài liệu Spring AI cảnh báo khi cửa sổ nhỏ hơn kích thước một lượt gọi công cụ. Chọn `maxMessages` đủ lớn để chứa ít nhất một lượt đại diện; với workflow dùng nhiều tool, cần ngân sách rộng hơn hoặc sử dụng Session Memory với chính sách compaction phù hợp.
+As a result, **memory may retain only system messages or become empty**, even right after adding a valid turn. This consequence is explicitly warned about in Spring AI documentation when the window is smaller than the size of a tool-calling turn. Choose `maxMessages` large enough to fit at least one representative turn; for tool-heavy workflows, provide a larger budget or use Session Memory with an appropriate compaction policy.
 
-### Khi nào hai thuật toán cho cùng kết quả?
+### When Do Both Algorithms Produce the Same Result?
 
-Nếu điểm cắt thô **đã trùng một `UserMessage`**, không cần đẩy thêm. Ví dụ sáu message `[U1,A1,U2,A2,U3,A3]` với giới hạn bốn cho kết quả `[U2,A2,U3,A3]` ở cả hai cách. Vì thế, một bài kiểm tra chỉ dùng các cặp hỏi–đáp có số lượng chia hết cho hai có thể **bỏ sót** sự khác biệt phiên bản.
+If the raw cut point **already lands on a `UserMessage`**, no further advancement is needed. For example, six messages `[U1,A1,U2,A2,U3,A3]` with a limit of four yields `[U2,A2,U3,A3]` under both approaches. Therefore, a test suite using only even-numbered Q&A pairs can **miss** the version difference.
 
-## 5. Demo Java kiểm tra ranh giới với hai overload add
+## 5. Java Demo Testing Boundaries with Two add Overloads
 
-Ví dụ dưới đây không gọi LLM và không yêu cầu API key: ta chủ động đưa các đối tượng `Message` vào `MessageWindowChatMemory`, sau đó đọc kết quả bằng `get`.
+The example below calls no LLM and requires no API key: we explicitly feed `Message` objects into `MessageWindowChatMemory`, then read back the result with `get`.
 
 ```java
 import java.util.List;
@@ -166,32 +166,32 @@ public class TurnBoundaryDemo {
     public static void main(String[] args) {
         ChatMemory memory = MessageWindowChatMemory.builder()
                 .maxMessages(3)
-                .build(); // Dùng in-memory repository mặc định.
+                .build(); // Uses default in-memory repository.
 
         String id = "learner-42:turn-boundary";
 
-        // Một add với List<Message> để nạp hai lượt trọn vẹn.
+        // Single add with List<Message> to load two complete turns.
         memory.add(id, List.<Message>of(
-                new UserMessage("U1: Tôi muốn tìm hiểu ChatMemory."),
-                new AssistantMessage("A1: ChatMemory lưu ngữ cảnh hội thoại."),
-                new UserMessage("U2: maxMessages có nghĩa là gì?"),
-                new AssistantMessage("A2: Giới hạn cửa sổ theo số message.")
+                new UserMessage("U1: I want to learn about ChatMemory."),
+                new AssistantMessage("A1: ChatMemory stores conversation context."),
+                new UserMessage("U2: What does maxMessages mean?"),
+                new AssistantMessage("A2: It limits the window by message count.")
         ));
 
         List<Message> saved = memory.get(id);
 
-        System.out.println("Số message: " + saved.size());
+        System.out.println("Message count: " + saved.size());
         for (Message message : saved) {
             System.out.println(message.getMessageType());
         }
 
-        // Với implementation có turn-boundary eviction (2.0+):
-        // Số message: 2
+        // With an implementation having turn-boundary eviction (2.0+):
+        // Message count: 2
         // USER
         // ASSISTANT
         //
-        // Với code cũ chỉ cắt theo số lượng, có thể thấy:
-        // Số message: 3
+        // With older count-only trimming, you may see:
+        // Message count: 3
         // ASSISTANT
         // USER
         // ASSISTANT
@@ -199,11 +199,11 @@ public class TurnBoundaryDemo {
 }
 ```
 
-Lưu ý: kết quả trên chỉ có giá trị cho **implementation và version tương ứng**, không thể suy ra chính xác các chi tiết nếu dự án tự viết `ChatMemory` khác, có policy hoặc repository tùy chỉnh. Các phiên bản 2.1 có thể phát cảnh báo biên dịch deprecated nhưng API vẫn hoạt động theo hợp đồng cho đến khi bị loại bỏ.
+Note: the results above apply only to the **corresponding implementation and version**; exact details cannot be inferred if a project writes its own `ChatMemory` or uses a custom policy or repository. Version 2.1 may emit deprecation compiler warnings, yet the API continues functioning per its contract until removed.
 
-Có thể tăng mức quan sát bằng cách ghi chính xác **vai trò và ID message** vào log thử nghiệm. Với production, tránh log nguyên văn nội dung hội thoại.
+You can improve observability by logging exact **message roles and IDs** during testing. In production, avoid logging verbatim conversation contents.
 
-### Demo bổ sung: giữ SystemMessage và lượt mới
+### Additional Demo: Keeping SystemMessage and the Latest Turn
 
 ```java
 import org.springframework.ai.chat.messages.SystemMessage;
@@ -215,64 +215,64 @@ ChatMemory memory = MessageWindowChatMemory.builder()
 String id = "learner-42:system-example";
 
 memory.add(id, List.<Message>of(
-        new SystemMessage("Luôn trả lời bằng tiếng Việt."),
-        new UserMessage("U1: Giải thích về memory."),
-        new AssistantMessage("A1: Đây là bộ nhớ hội thoại."),
-        new UserMessage("U2: Cửa sổ ngữ cảnh là gì?"),
-        new AssistantMessage("A2: Nó giới hạn lịch sử gần đây.")
+        new SystemMessage("Always respond in English."),
+        new UserMessage("U1: Explain memory."),
+        new AssistantMessage("A1: This is conversation memory."),
+        new UserMessage("U2: What is a context window?"),
+        new AssistantMessage("A2: It limits recent history.")
 ));
 
 List<Message> saved = memory.get(id);
-// Với 2.0+: [SYSTEM, USER(U2), ASSISTANT(A2)]
-// Dù maxMessages = 4, chỉ giữ 3 message để không tách U1/A1.
+// With 2.0+: [SYSTEM, USER(U2), ASSISTANT(A2)]
+// Even though maxMessages = 4, only 3 messages are kept to avoid splitting U1/A1.
 ```
 
-Đoạn thứ hai là phần minh họa để đặt trong một method, sử dụng các kiểu đã import ở ví dụ trên cùng `SystemMessage`. Nó cho thấy message hệ thống được bảo toàn và giới hạn có thể không được sử dụng hết. Không đưa khóa truy cập, token hoặc thông tin cá nhân vào nội dung system hoặc các message thử nghiệm.
+The second snippet is an illustration meant to live inside a method, using the types imported in the example above plus `SystemMessage`. It shows that the system message is preserved and that the message limit may not be completely filled. Do not place access keys, tokens, or personal information into system instructions or test messages.
 
-## 6. Khác biệt theo phiên bản Spring AI
+## 6. Differences Across Spring AI Versions
 
-Cần phân biệt **thay đổi thuật toán cắt**, **cách vòng gọi công cụ tương tác với Advisor**, và **việc thay đổi API**. Chúng không xảy ra cùng một thời điểm.
+You must distinguish **trimming algorithm changes**, **how tool-calling loops interact with Advisors**, and **API changes**. They did not all happen at the same time.
 
-| Dòng phiên bản | Cắt cửa sổ | Luồng tool calling và Advisor | Trạng thái API |
+| Version Line | Window Trimming | Tool-Calling Flow and Advisor | API Status |
 | --- | --- | --- | --- |
-| **1.0.x, 1.1.x** | Giới hạn `maxMessages`, giữ `SystemMessage`; cơ chế cắt cũ có thể để lại phần đuôi của lượt. | Vòng tool calling chủ yếu do từng `ChatModel` xử lý; memory Advisor thường chỉ thấy lượt người dùng và câu trả lời cuối. | `ChatMemory` là API chính. |
-| **2.0.0-RC1 và nhánh 2.0 chính thức** | Có **turn-boundary snapping**: nếu điểm cắt rơi vào non-USER thì đẩy đến USER tiếp theo. | `ToolCallingAdvisor` đưa vòng tool calling vào Advisor chain; thứ tự các Advisor quyết định có lưu message tool trung gian không. | Vẫn dùng `ChatMemory`/`MessageChatMemoryAdvisor`. |
-| **2.1.0** | Cơ chế cắt theo ranh giới lượt tiếp tục hoạt động trong `MessageWindowChatMemory` cũ. | Có thể dùng memory Advisor cũ nhưng tài liệu giới thiệu `SessionAdvisors` để quản lý turn/event hoàn chỉnh. | `ChatMemory`, repository và `MessageChatMemoryAdvisor` **deprecated**, dự kiến bỏ ở **3.0.0**; **Session Memory** được khuyến nghị cho triển khai mới. |
+| **1.0.x, 1.1.x** | `maxMessages` limit, preserves `SystemMessage`; older trimming may leave behind the tail of a turn. | Tool-calling loop handled mainly by each `ChatModel`; memory Advisor typically sees only user turns and final replies. | `ChatMemory` is the primary API. |
+| **2.0.0-RC1 and 2.0 GA line** | Has **turn-boundary snapping**: if cut point hits non-USER, advances to the next USER. | `ToolCallingAdvisor` brings tool-calling loop into the Advisor chain; Advisor order decides whether intermediate tool messages are stored. | Still uses `ChatMemory`/`MessageChatMemoryAdvisor`. |
+| **2.1.0** | Turn-boundary trimming continues operating inside legacy `MessageWindowChatMemory`. | Legacy memory Advisor still usable, though docs introduce `SessionAdvisors` to manage complete turns/events. | `ChatMemory`, repositories, and `MessageChatMemoryAdvisor` **deprecated**, slated for removal in **3.0.0**; **Session Memory** recommended for new builds. |
 
-Nguồn cho mốc cải tiến là thông báo chính thức [Spring AI 2.0.0-RC1, ngày 06/06/2026](https://spring.io/blog/2026/06/06/spring-ai-2-0-0-RC1-available-now/). Thông báo mô tả điểm cắt mới đi đến `USER` gần nhất ở phía sau để tránh chia tách một lượt. Tài liệu [Chat Memory nhánh 1.0](https://docs.spring.io/spring-ai/reference/1.0/api/chat-memory.html) và [nhánh 2.0](https://docs.spring.io/spring-ai/reference/2.0/api/chat-memory.html) giúp đối chiếu cách mô tả tính năng qua các đời.
+The source for the enhancement milestone is the official [Spring AI 2.0.0-RC1 announcement (June 6, 2026)](https://spring.io/blog/2026/06/06/spring-ai-2-0-0-RC1-available-now/). It describes advancing the new cut point to the nearest trailing `USER` to avoid splitting a turn. The [Chat Memory 1.0](https://docs.spring.io/spring-ai/reference/1.0/api/chat-memory.html) and [2.0](https://docs.spring.io/spring-ai/reference/2.0/api/chat-memory.html) documentation helps compare how features are specified across releases.
 
-**Không suy phiên bản từ ví dụ trên internet:** dự án có thể dùng patch release khác nhau, dependency bị chốt phiên bản cũ hoặc tự triển khai memory. Khi cập nhật production, cần xác nhận đúng artifact/version trong build và chạy bài kiểm tra hành vi trên chính dependency đó. Nếu đang dùng nhánh 1.x, không lấy một kết quả của 2.x làm điều hiển nhiên.
+**Do not assume a version from examples on the internet:** a project may use a different patch release, pin an older dependency, or use a custom memory implementation. When updating production, confirm the exact artifact/version in the build and run behavioral tests against that exact dependency. If on the 1.x line, do not take 2.x behavior for granted.
 
-### Cửa sổ message khác cửa sổ lượt
+### Message Window vs. Turn Window
 
-Một lỗi thường gặp khi chuyển phiên bản là cho rằng `maxMessages(10)` tương đương “lưu 10 lượt hội thoại”. Đây là **10 đối tượng message**, chỉ được điều chỉnh để không mở đầu một phần lượt đã bị cắt; không phải một `maxTurns(10)`.
+A common mistake when migrating versions is assuming `maxMessages(10)` means “store 10 conversation turns”. It means **10 message objects**, merely adjusted not to open mid-way through a trimmed turn; it is not `maxTurns(10)`.
 
-Với 10 lượt đơn giản (mỗi lượt 2 message), giới hạn 10 message thường chỉ giữ khoảng 5 lượt. Với 10 lượt có gọi nhiều công cụ, số lượt giữ lại có thể còn thấp hơn. Muốn chính xác “giữ N lượt”, nên dùng chính sách hướng lượt rõ ràng, ví dụ `WindowCompactionStrategy.lastTurns` trong Session Memory.
+With 10 simple turns (2 messages each), a 10-message limit typically keeps around 5 turns. With 10 turns invoking multiple tools, even fewer turns may survive. If you specifically want “keep N turns”, use an explicitly turn-oriented policy, such as `WindowCompactionStrategy.lastTurns` in Session Memory.
 
-## 7. Memory Advisor và ToolCallingAdvisor trong Spring AI 2.0+
+## 7. Memory Advisor and ToolCallingAdvisor in Spring AI 2.0+
 
-**Ranh giới lượt trong transcript không đồng nghĩa với việc repository đang chứa toàn bộ transcript.** Để biết algorithm cắt có gặp `ToolResponseMessage` không, phải xem nơi `MessageChatMemoryAdvisor` đứng trong Advisor chain.
+**Turn boundaries in a transcript do not mean the repository actually holds the full transcript.** To know whether the trimming algorithm encounters `ToolResponseMessage`, check where `MessageChatMemoryAdvisor` sits in the Advisor chain.
 
-Trong Spring AI 2.0+, `ToolCallingAdvisor` điều phối việc gọi tool. Theo cách cấu hình mặc định:
+In Spring AI 2.0+, `ToolCallingAdvisor` orchestrates tool invocations. Under the default setup:
 
-1. `MessageChatMemoryAdvisor` bao ngoài vòng gọi công cụ.
-2. Nó đọc lịch sử trước khi vòng bắt đầu.
-3. Nó lưu thông điệp người dùng và lời đáp cuối cùng sau khi vòng kết thúc.
-4. Nó **không** thấy các message gọi công cụ/trả kết quả trung gian.
+1. `MessageChatMemoryAdvisor` wraps outside the tool-calling loop.
+2. It reads history before the loop starts.
+3. It saves the user message and final answer after the loop finishes.
+4. It does **not** see intermediate tool call / tool result messages.
 
-Vì vậy memory thường có cấu trúc gần với `[U1,A1,U2,A2,...]`. Đây là lựa chọn tương thích với nhiều implementation `ChatMemoryRepository` chưa hỗ trợ serialization của tool message.
+Thus memory typically has a structure close to `[U1,A1,U2,A2,...]`. This choice maintains compatibility with many `ChatMemoryRepository` implementations that do not yet support serializing tool messages.
 
-Nếu chủ động đặt memory Advisor **bên trong** vòng gọi công cụ, nó có thể nhìn thấy chuỗi như:
+If you explicitly place the memory Advisor **inside** the tool-calling loop, it can observe a sequence like:
 
 ```text
 U1  -> Assistant(tool call) -> ToolResponse(T1) -> Assistant(final)
 ```
 
-Khi đó việc cắt theo ranh giới lượt giúp tránh giữ `T1` mà đã mất `U1`. Tuy nhiên cần thêm hai điều kiện: repository phải hỗ trợ các loại tool message, và cơ chế lưu lịch sử trung gian của ToolCallingAdvisor phải được phối hợp để không ghi trùng.
+In that setup, turn-boundary trimming prevents keeping `T1` after `U1` has been dropped. However, two additional conditions are required: the repository must support tool message types, and `ToolCallingAdvisor`'s intermediate history persistence must be coordinated to avoid duplicate writes.
 
-### Minh họa cấu hình Advisor
+### Advisor Configuration Illustration
 
-Ví dụ dùng API cũ của Spring AI 2.0/2.1, giả sử đã có `chatModel` và `chatMemory`:
+Example using the legacy Spring AI 2.0/2.1 API, assuming `chatModel` and `chatMemory` exist:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -286,43 +286,43 @@ ChatClient client = ChatClient.builder(chatModel)
 
 String conversationId = "user-42:conversation-7";
 String answer = client.prompt()
-        .user("Giải thích ranh giới lượt hội thoại.")
+        .user("Explain conversation turn boundaries.")
         .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
         .call()
         .content();
 ```
 
-Đây là **cấu hình memory bên ngoài tool loop theo thứ tự mặc định**. Để lưu các vòng tool trung gian, cần thay đổi thứ tự Advisor và kiểm tra tương thích repository dựa theo [tài liệu Tool Calling của đúng nhánh Spring AI](https://docs.spring.io/spring-ai/reference/api/tools.html). Ở Spring AI 2.1, `MemoryAdvisor.CONVERSATION_ID` là khóa mới được giới thiệu thay cho tên hằng cũ (giá trị context tương thích).
+This is the **default ordering with memory outside the tool loop**. To record intermediate tool rounds, you must reorder Advisors and verify repository compatibility according to the [Tool Calling documentation for your exact Spring AI branch](https://docs.spring.io/spring-ai/reference/api/tools.html). In Spring AI 2.1, `MemoryAdvisor.CONVERSATION_ID` is introduced as a new key replacing the old constant name (compatible context value).
 
-**Không nên tự ý đổi thứ tự Advisor chỉ để “ghi được nhiều hơn”.** Một số repository, đặc biệt khi lưu qua JDBC phiên bản cũ, không hỗ trợ đầy đủ `ToolResponseMessage`. Trong trường hợp muốn một session lưu toàn bộ chuỗi công cụ và vẫn có cửa sổ gọn, Session Memory là phương án được tài liệu 2.1 hướng dẫn.
+**Do not arbitrarily reorder Advisors just to “record more”.** Some repositories, especially older JDBC schemas, do not fully support `ToolResponseMessage`. When you want a session to store the full tool chain while keeping a compact prompt window, Session Memory is the approach guided by the 2.1 documentation.
 
-## 8. Session Memory 2.1: lượt và cửa sổ được quản lý thế nào?
+## 8. Session Memory 2.1: How Are Turns and Windows Managed?
 
-Spring AI 2.1 đưa **Session Memory** vào làm hướng thiết kế thay thế API chat memory. Thay vì repository chỉ giữ một danh sách message đang hoạt động, session giữ một **log sự kiện append-only**. Lúc tạo prompt, ứng dụng chọn một *active view* của log; khi quá lớn, một chính sách *compaction* thu gọn view nhưng không xóa các event gốc khỏi log.
+Spring AI 2.1 introduces **Session Memory** as the replacement design for the chat memory API. Instead of a repository storing only an active message list, a session stores an **append-only event log**. When building a prompt, the application selects an *active view* of the log; when it grows too large, a *compaction* policy condenses the view without deleting original events from the log.
 
 ```mermaid
 flowchart TD
     U["ChatClient + SessionAdvisors"] --> S["SessionService"]
-    S --> E[("Session event log append-only")]
-    E --> V["Active view cho lượt hiện tại"]
-    V --> P["Prompt gửi LLM"]
-    V --> T{"Vượt ngưỡng compaction?"}
-    T -- "Không" --> N["Tiếp tục giữ view"]
-    T -- "Có" --> C["Compaction trên ranh giới lượt"]
-    C --> B["Ghi boundary event, tạo view mới"]
+    S --> E[("Append-only session event log")]
+    E --> V["Active view for current turn"]
+    V --> P["Prompt sent to LLM"]
+    V --> T{"Exceeds compaction threshold?"}
+    T -- "No" --> N["Keep current view"]
+    T -- "Yes" --> C["Compaction along turn boundaries"]
+    C --> B["Record boundary event, create new view"]
     B --> E
 ```
 
-Khác biệt cốt lõi:
+Core differences:
 
-| ChatMemory window | Session Memory |
+| ChatMemory Window | Session Memory |
 | --- | --- |
-| `ChatMemoryRepository` lưu danh sách message mà cửa sổ giữ lại; message bị loại có thể mất khỏi kho này. | `SessionRepository` giữ log event; compaction tạo boundary xác định active view mà không sửa/xóa log gốc. |
-| `maxMessages(N)` là giới hạn message và căn điểm cắt khi tràn. | Có thể chọn cửa sổ theo event, **số lượt** hoặc ngân sách token ước tính bằng các filter/compaction. |
-| Tool message phụ thuộc thứ tự và khả năng serialization của memory Advisor/repository. | `SessionAdvisors` được thiết kế để phối hợp với tool calling và lưu sự kiện của các vòng trong một lượt. |
-| Muốn có toàn bộ lịch sử cần kho riêng. | Event log giữ nguồn lịch sử; vẫn cần chính sách retention, phân quyền, backup và xóa phù hợp. |
+| `ChatMemoryRepository` stores the message list retained by the window; evicted messages may be lost from this store. | `SessionRepository` holds the event log; compaction writes a boundary defining the active view without modifying/deleting the underlying log. |
+| `maxMessages(N)` is a message limit that snaps cut points on overflow. | Can window by event, **turn count**, or estimated token budget via filters/compaction. |
+| Tool messages depend on Advisor ordering and serialization capabilities of the repository. | `SessionAdvisors` are designed to coordinate with tool calling and record events across rounds in a turn. |
+| Retaining full history requires a separate store. | Event log preserves historical source; still requires appropriate retention, authorization, backup, and deletion policies. |
 
-Mẫu tích hợp Spring AI 2.1 theo hướng session (giả sử ứng dụng đã cấu hình `ChatModel` và `SessionService`):
+Spring AI 2.1 session-oriented integration pattern (assuming the application has configured `ChatModel` and `SessionService`):
 
 ```java
 @Bean
@@ -339,113 +339,113 @@ ChatClient chatClient(ChatModel chatModel, SessionService sessionService) {
             .build();
 }
 
-// Khi gọi ở một phương thức xử lý request đã xác thực:
+// When calling inside an authenticated request handler method:
 String answer = chatClient.prompt()
-        .user("Tóm tắt quyết định ở lượt trước.")
+        .user("Summarize the decision from the previous turn.")
         .advisors(SessionAdvisors.session(sessionId))
         .call()
         .content();
 ```
 
-Các tên class trong ví dụ gồm `SessionService`, `SessionAdvisors`, `TurnCountTrigger` và `WindowCompactionStrategy` thuộc nhóm API Session Memory 2.1; cần khai báo dependency session advisor/starter phù hợp và import theo phiên bản dự án. Ví dụ minh họa **nguyên tắc cấu hình**, không phải class hoàn chỉnh có đủ các import và bean của ứng dụng.
+Class names in this example—`SessionService`, `SessionAdvisors`, `TurnCountTrigger`, and `WindowCompactionStrategy`—belong to the Session Memory 2.1 API group; declare the matching session advisor/starter dependencies and imports for your project version. The snippet illustrates **configuration principles**, not a complete application class with every import and bean.
 
-Ở đây, `TurnCountTrigger(20)` là điều kiện kích hoạt compaction theo số lượt trong active view; `lastTurns(10)` là chiến lược giữ **10 lượt gần đây**, thay vì giữ 10 message. Ngưỡng và số lượt phải được chọn theo kích thước prompt, số vòng tool và giới hạn model.
+Here, `TurnCountTrigger(20)` is the trigger condition for compaction based on turn count in the active view; `lastTurns(10)` is the strategy that keeps the **10 most recent turns**, rather than 10 messages. Thresholds and turn counts must be chosen based on prompt size, tool loop counts, and model limits.
 
-Một điểm quan trọng khi nâng cấp: kho JDBC của Chat Memory và kho JDBC của Session Memory **không dùng chung bảng lưu lịch sử**. Dữ liệu cũ trong `SPRING_AI_CHAT_MEMORY` sẽ không tự xuất hiện trong session mới; cần kế hoạch migration nếu muốn tiếp tục hội thoại trước khi nâng cấp.
+An important upgrade note: the JDBC store for Chat Memory and the JDBC store for Session Memory **do not share the same history table**. Existing data in `SPRING_AI_CHAT_MEMORY` will not automatically appear in new sessions; a migration plan is needed if you want to continue conversations from before the upgrade.
 
-## 9. Đánh đổi: bảo toàn lượt, chi phí và độ dài prompt
+## 9. Trade-Offs: Turn Preservation, Cost, and Prompt Length
 
-Việc giữ nguyên ranh giới lượt cải thiện mạch hội thoại, nhưng không miễn phí. Cần cân đối theo các chiều sau:
+Keeping turn boundaries intact improves conversational flow, yet it is not free. Balance across the following dimensions:
 
-**Mất chi tiết:** nếu một lượt dài hơn cửa sổ thì toàn bộ phần không phải system của lượt đó có thể bị loại. Với chatbot hỗ trợ agent nhiều công cụ, giới hạn `maxMessages` quá thấp có thể khiến mô hình “quên” ngay bước vừa thực hiện. Tăng `maxMessages` hoặc chuyển sang Session Memory với cửa sổ theo lượt, token và tóm tắt.
+**Loss of detail:** if a single turn is longer than the window, the entire non-system part of that turn may be evicted. For chatbots backing tool-heavy agents, setting `maxMessages` too low can make the model immediately “forget” the step it just took. Increase `maxMessages` or switch to Session Memory with turn-based windows, token limits, and summarization.
 
-**Tốn token:** thông điệp rất dài hoặc chuỗi tool result lớn có thể vượt ngân sách model dù số message không vượt `maxMessages`. Giới hạn theo message chỉ là một phần của kiểm soát chi phí; nên đo token, độ trễ, giá truy vấn và dung lượng context thực tế.
+**Token consumption:** very long messages or large tool result chains can exceed the model budget even when message count stays under `maxMessages`. Limiting by message count is only one piece of cost control; measure tokens, latency, query pricing, and actual context size.
 
-**Độ bền dữ liệu:** việc tràn cửa sổ trong `MessageWindowChatMemory` dẫn tới cập nhật danh sách được lưu bởi repository. Có JDBC không đồng nghĩa là mọi message cũ còn nằm trong memory. Nếu cần audit log đầy đủ, phải có nguồn lưu lịch sử độc lập hoặc chiến lược session phù hợp.
+**Data durability:** overflowing the window in `MessageWindowChatMemory` updates the list persisted by the repository. Having JDBC does not mean all older messages remain in memory. If full audit logs are required, maintain an independent history store or an appropriate session strategy.
 
-**Bộ nhớ ngữ nghĩa:** `VectorStore` có thể truy xuất dữ kiện từ nhiều phiên, nhưng không tự được cập nhật bởi `MessageWindowChatMemory`. Nếu muốn giữ “quyết định quan trọng” khi cửa sổ loại bớt lượt cũ, cần thiết kế pipeline xác nhận/chắt lọc dữ kiện, quyền lưu, cập nhật hoặc xóa, và truy xuất có lọc theo người dùng/tenant.
+**Semantic memory:** `VectorStore` can retrieve facts across sessions, but is not automatically updated by `MessageWindowChatMemory`. If you want to preserve “important decisions” after older turns leave the window, design a pipeline for validating/distilling facts, storage permissions, updates or deletions, and user/tenant-filtered retrieval.
 
-**Tính nhất quán:** `MessageWindowChatMemory.add` thường thực hiện chu trình đọc danh sách → ghép → cắt → ghi lại. Hai request đồng thời cho cùng `conversationId` có nguy cơ tranh chấp và làm mất cập nhật nếu backend không hỗ trợ điều phối. Với ứng dụng nhiều node, cần ràng buộc thứ tự theo cuộc hội thoại hoặc cơ chế transaction/version phù hợp.
+**Consistency:** `MessageWindowChatMemory.add` typically performs a read-list → append → trim → write-back cycle. Two concurrent requests for the same `conversationId` risk racing and losing updates if the backend lacks coordination. In multi-node applications, enforce per-conversation ordering or an appropriate transaction/versioning mechanism.
 
-**Quyền riêng tư:** memory và event log có thể chứa thông tin cá nhân. ID cuộc hội thoại phải thuộc người dùng đã xác thực; chỉ truy xuất dữ liệu đúng chủ sở hữu, cấu hình retention, mã hóa lưu trữ, xóa, kiểm soát tracing/log. Dữ liệu được truy xuất từ RAG và tool result không được nâng lên thành system instruction.
+**Privacy:** memory and event logs can contain personal information. Conversation IDs must belong to an authenticated user; retrieve data only for its owner, and configure retention, storage encryption, deletion, and trace/log sanitization. Data retrieved from RAG and tool results must never be elevated into system instructions.
 
-## 10. Bài thực hành: phát hiện thay đổi hành vi qua phiên bản
+## 10. Lab Exercise: Detecting Behavioral Changes Across Versions
 
-Hãy làm bài lab **không dùng API key** với `InMemoryChatMemoryRepository` và `MessageWindowChatMemory`. Chạy trên hai phiên bản bạn muốn so sánh, mỗi lần dùng dependency nhất quán trong build. Nếu chỉ có Spring AI 2.1, vẫn có thể quan sát thuật toán mới.
+Run a lab **without an API key** using `InMemoryChatMemoryRepository` and `MessageWindowChatMemory`. Execute it on the two versions you want to compare, using consistent dependencies in the build each time. If you only have Spring AI 2.1, you can still observe the newer algorithm.
 
-### Trường hợp A: ranh giới với số message lẻ
+### Case A: Boundary with an Odd Message Count
 
-1. Tạo memory với `maxMessages(3)`.
-2. Thêm `[U1,A1,U2,A2]` trong một lần `add`, đọc `get(id)`.
-3. Ghi lại số lượng và vai trò: phiên bản có turn-boundary snapping kỳ vọng `[U2,A2]`, trong khi cơ chế cắt thuần message là `[A1,U2,A2]`.
-4. Giải thích vì sao `A1` khi không có `U1` là một phần lượt không hoàn chỉnh.
+1. Create memory with `maxMessages(3)`.
+2. Add `[U1,A1,U2,A2]` in one `add` call, then read `get(id)`.
+3. Record count and roles: a version with turn-boundary snapping expects `[U2,A2]`, whereas count-only trimming produces `[A1,U2,A2]`.
+4. Explain why `A1` without `U1` represents an incomplete turn fragment.
 
-### Trường hợp B: cửa sổ vừa đủ
+### Case B: Exact-Fit Window
 
-1. Khởi tạo memory mới với `maxMessages(4)`.
-2. Thêm `[U1,A1,U2,A2,U3,A3]`.
-3. Kết quả kỳ vọng theo cả hai cách: `[U2,A2,U3,A3]`.
-4. Giải thích vì sao chỉ kiểm thử trường hợp này sẽ không phát hiện thuật toán cắt ranh giới.
+1. Initialize a fresh memory with `maxMessages(4)`.
+2. Add `[U1,A1,U2,A2,U3,A3]`.
+3. Expected output under both approaches: `[U2,A2,U3,A3]`.
+4. Explain why testing only this case fails to detect the boundary-snapping algorithm.
 
-### Trường hợp C: SystemMessage và lượt dài
+### Case C: SystemMessage and Long Turns
 
-1. Chạy trường hợp `[S,U1,A1,U2,A2]` với `maxMessages(4)`, quan sát system được bảo toàn và lượt cũ có thể bị loại trọn.
-2. Xây luồng khái niệm `[U1,A1-call,T1,A1-final]` với `maxMessages(3)`; dự đoán trường hợp **không còn non-system message**.
-3. Nếu dùng tool calling thật, xác nhận thứ tự Advisor và repository có lưu được tool message trước khi thử. Đừng kết luận “tool không được ghi” chỉ từ một lần `get` rỗng.
+1. Run `[S,U1,A1,U2,A2]` with `maxMessages(4)`, observing that system is preserved and the older turn can be evicted whole.
+2. Construct the conceptual sequence `[U1,A1-call,T1,A1-final]` with `maxMessages(3)`; predict the case where **zero non-system messages remain**.
+3. If testing real tool calling, confirm Advisor ordering and repository support for storing tool messages first. Do not conclude “tools are not recorded” from a single empty `get`.
 
-### Trường hợp D: nâng cấp từ ChatMemory sang Session Memory
+### Case D: Upgrading from ChatMemory to Session Memory
 
-1. Tạo một session thử với `SessionService` theo Spring AI 2.1.
-2. Cấu hình `SessionAdvisors` và compaction: ngưỡng trên 20 lượt, giữ 10 lượt.
-3. Tạo nhiều lượt, kiểm tra active view vẫn bắt đầu theo ranh giới hợp lệ và các event cũ còn có trong log.
-4. Kiểm tra repository, quyền truy cập và cách xóa session; không giả định session đọc trực tiếp các bảng của `ChatMemoryRepository`.
+1. Create a test session with `SessionService` under Spring AI 2.1.
+2. Configure `SessionAdvisors` and compaction: trigger above 20 turns, retain 10 turns.
+3. Generate multiple turns, verifying the active view still starts on a valid boundary while older events remain in the log.
+4. Check repository, access permissions, and session deletion; do not assume sessions read directly from `ChatMemoryRepository` tables.
 
-### Tiêu chí quan sát
+### Observation Criteria
 
-| Tiêu chí | Cách đo |
+| Criterion | How to Measure |
 | --- | --- |
-| Đúng ranh giới | Message không phải system đầu tiên sau khi **cắt** là `USER` (hoặc không còn message nào). |
-| Đúng số lượng | Tổng message giữ lại có thể **nhỏ hơn `maxMessages`** vì làm tròn đến đầu lượt. |
-| Đúng dữ liệu | Không nhầm conversation giữa hai user/tenant. |
-| Đúng tool flow | Biết Advisor lưu chỉ `User`/`Assistant` cuối hay cả chuỗi tool. |
-| Phù hợp chi phí | Theo dõi prompt tokens, độ trễ, dung lượng context, quota. |
-| Nâng cấp an toàn | Ghi rõ version, dự đoán trước dữ liệu bị cắt và kiểm tra lại sau khi đổi dependency. |
+| Boundary correctness | The first non-system message after **trimming** is `USER` (or no messages remain). |
+| Count correctness | Total retained messages may be **less than `maxMessages`** due to rounding to turn start. |
+| Data isolation | No cross-conversation leakage between two users/tenants. |
+| Tool flow accuracy | Know whether the Advisor stores only final `User`/`Assistant` or the entire tool chain. |
+| Cost fit | Monitor prompt tokens, latency, context usage, and quotas. |
+| Safe upgrades | Pin/record versions, predict evicted data beforehand, and re-verify after changing dependencies. |
 
-## 11. Lỗi thường gặp và cách chẩn đoán
+## 11. Common Issues and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `get` trả về ít hơn `maxMessages` | Cắt đến ranh giới `USER`, không giữ phần đuôi lượt cũ. | Kiểm tra chuỗi message đầu vào, vị trí cắt thô và `maxMessages`. |
-| Memory rỗng ngay sau khi thêm tool-heavy turn | Một lượt có số message lớn hơn giới hạn, không còn `USER` kế tiếp. | Tăng giới hạn phù hợp hoặc dùng Session Memory/compaction theo lượt. |
-| Khi đổi version, assistant message cũ biến mất | Version mới loại trọn lượt thay vì cắt giữa lượt. | So sánh dependency và kết quả bài lab A; xác nhận không phải lỗi repository. |
-| Không thấy tool message trong memory | Advisor mặc định nằm ngoài ToolCallingAdvisor; hoặc repository không hỗ trợ tool messages. | Kiểm tra thứ tự Advisor và khả năng serialize của store. |
-| Prompt quá dài dù bộ nhớ chỉ có ít message | Một message/tool result lớn, không có giới hạn token riêng. | Đặt ngân sách token, cắt/chắt lọc tool output, đo usage. |
-| Chat mới đọc được ký ức của người khác | Dùng chung hoặc không xác thực `conversationId`. | Cấp ID theo chủ sở hữu, kiểm tra quyền trước mỗi thao tác. |
-| Dữ liệu trong JDBC không còn sau cắt | `ChatMemory` đã ghi lại cửa sổ được giữ; JDBC chỉ lưu phần đó. | Dùng kho lịch sử đầy đủ hoặc Session Memory theo nhu cầu. |
-| Đổi sang Session Memory nhưng hội thoại cũ trống | Chat Memory và Session Memory dùng schema/store khác nhau. | Thiết kế import/migration rõ ràng nếu cần giữ dữ liệu cũ. |
-| Mất lượt khi gửi đồng thời hai request | Đọc-sửa-ghi thiếu phối hợp. | Bảo đảm xử lý tuần tự hoặc cơ chế concurrency control theo conversation. |
+| `get` returns fewer than `maxMessages` | Snapped to `USER` boundary rather than keeping an old turn's tail. | Inspect input message sequence, raw cut position, and `maxMessages`. |
+| Memory becomes empty right after a tool-heavy turn | A single turn has more messages than the limit, with no trailing `USER`. | Raise the limit appropriately or use Session Memory/turn compaction. |
+| Old assistant message disappears after version upgrade | Newer version evicts whole turns instead of splitting mid-turn. | Compare dependencies and Lab A results; confirm it is not a repository bug. |
+| Tool messages missing from memory | Default Advisor sits outside ToolCallingAdvisor; or repository lacks tool-message support. | Check Advisor ordering and store serialization capabilities. |
+| Prompt too long despite few messages in memory | One huge message/tool result with no separate token cap. | Enforce a token budget, truncate/filter tool output, and measure usage. |
+| New chat reads someone else's memory | Shared or unauthenticated `conversationId`. | Derive ID by owner and enforce authorization before every operation. |
+| Data gone from JDBC after trimming | `ChatMemory` overwrote with the retained window; JDBC holds only that window. | Use a full history store or Session Memory as required. |
+| Empty history after switching to Session Memory | Chat Memory and Session Memory use different schemas/stores. | Design explicit import/migration if old data must be preserved. |
+| Lost turns when two concurrent requests fire | Uncoordinated read–modify–write. | Enforce sequential processing or concurrency control per conversation. |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Ranh giới lượt được xác định bằng `UserMessage` hay bằng cặp `UserMessage`–`AssistantMessage` cố định?
-2. Vì sao `maxMessages(3)` có thể chỉ trả về hai message sau khi thêm bốn message?
-3. Nếu cửa sổ tràn và không còn `UserMessage` nào nằm phía sau điểm cắt thô, điều gì xảy ra?
-4. Vì sao một `SystemMessage` thường được giữ lại dù các lượt cũ đã bị loại?
-5. Bản phát hành nào công bố cơ chế *turn-boundary snapping* của `MessageWindowChatMemory`?
-6. Vì sao kết quả của bài thử `maxMessages(4)` với ba cặp hỏi–đáp có thể giống nhau ở cả hai thuật toán?
-7. `MessageChatMemoryAdvisor` nằm ngoài tool loop thì thường lưu những thông điệp nào?
-8. Session Memory khác `ChatMemoryRepository` dạng cửa sổ ở điểm nào về vòng đời dữ liệu đã bị loại khỏi prompt?
-9. Nếu cần giữ 10 **lượt** thay vì 10 **message**, bạn nên chọn loại cấu hình nào?
-10. Có thể dùng `VectorStore` như một giải pháp tự động sao lưu mọi message bị cửa sổ loại không? Vì sao?
+1. Are turn boundaries determined by `UserMessage` or by fixed `UserMessage`–`AssistantMessage` pairs?
+2. Why can `maxMessages(3)` return only two messages after adding four messages?
+3. If the window overflows and there is no `UserMessage` after the raw cut point, what happens?
+4. Why is a `SystemMessage` usually retained even after older turns are evicted?
+5. Which release announced *turn-boundary snapping* for `MessageWindowChatMemory`?
+6. Why can a `maxMessages(4)` test with three Q&A pairs produce identical results under both algorithms?
+7. When `MessageChatMemoryAdvisor` sits outside the tool loop, which messages does it usually save?
+8. How does Session Memory differ from a windowed `ChatMemoryRepository` regarding the lifecycle of data removed from the prompt?
+9. If you need to keep 10 **turns** instead of 10 **messages**, what kind of configuration should you choose?
+10. Can `VectorStore` be used as an automatic backup for every message evicted by the window? Why or why not?
 
-## Tài liệu tham khảo và kiểm tra phiên bản
+## References and Version Checks
 
-- [Spring AI 2.0.0-RC1 release notes (06/06/2026)](https://spring.io/blog/2026/06/06/spring-ai-2-0-0-RC1-available-now/): mốc công bố *turn-boundary snapping*, thay đổi tool calling và Advisor.
-- [Spring AI 1.0 — Chat Memory](https://docs.spring.io/spring-ai/reference/1.0/api/chat-memory.html): tài liệu nhánh 1.x về `MessageWindowChatMemory`, giới hạn cửa sổ và repository.
-- [Spring AI 2.0 — Chat Memory](https://docs.spring.io/spring-ai/reference/2.0/api/chat-memory.html): mô tả chính thức về điểm cắt theo ranh giới lượt.
-- [Spring AI 2.1 — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): thuật toán cửa sổ, cách xử lý `SystemMessage` và thông báo deprecated.
-- [Spring AI — MessageWindowChatMemory.java](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-model/src/main/java/org/springframework/ai/chat/memory/MessageWindowChatMemory.java): tham khảo implementation mới; khi cần kiểm chứng bản cụ thể, chuyển sang đúng Git tag của bản đó.
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): thứ tự `MessageChatMemoryAdvisor` với `ToolCallingAdvisor` và khả năng lưu tool message.
-- [Spring AI 2.1 — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): log sự kiện, active view, lượt và compaction.
-- [Spring AI — Upgrade Notes (2.1)](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): ghi chú chuyển sang Session Memory, đường dẫn tới hướng dẫn migration và các thay đổi liên quan.
+- [Spring AI 2.0.0-RC1 release notes (June 6, 2026)](https://spring.io/blog/2026/06/06/spring-ai-2-0-0-RC1-available-now/): milestone introducing *turn-boundary snapping*, tool calling, and Advisor changes.
+- [Spring AI 1.0 — Chat Memory](https://docs.spring.io/spring-ai/reference/1.0/api/chat-memory.html): 1.x branch documentation for `MessageWindowChatMemory`, window limits, and repositories.
+- [Spring AI 2.0 — Chat Memory](https://docs.spring.io/spring-ai/reference/2.0/api/chat-memory.html): official specification of turn-boundary cut points.
+- [Spring AI 2.1 — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): window algorithm, `SystemMessage` handling, and deprecation notice.
+- [Spring AI — MessageWindowChatMemory.java](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-model/src/main/java/org/springframework/ai/chat/memory/MessageWindowChatMemory.java): reference for current implementation; switch to the exact Git tag when verifying a specific release.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): ordering of `MessageChatMemoryAdvisor` with `ToolCallingAdvisor` and tool message persistence.
+- [Spring AI 2.1 — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): event log, active view, turns, and compaction.
+- [Spring AI — Upgrade Notes (2.1)](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): notes on migrating to Session Memory, migration guide links, and related changes.
 

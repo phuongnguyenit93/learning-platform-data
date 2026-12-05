@@ -1,45 +1,45 @@
-# Ánh xạ vai diễn, điểm đánh giá hoặc thời điểm tạo liên kết
+# Mapping Roles, Ratings, or Link Creation Timestamps
 
-Trong Neo4j, relationship không chỉ nối hai node mà còn có thể mang các property mô tả chính mối liên kết đó. Ví dụ, một người tham gia diễn xuất trong một bộ phim có thể đảm nhận một hoặc nhiều vai, được chấm điểm cho lần tham gia đó và có thời điểm ghi nhận credit. Các thông tin này thuộc về relationship `ACTED_IN`, vì chúng phụ thuộc vào cả người lẫn bộ phim.
+In Neo4j, a relationship not only connects two nodes, it can also carry properties that describe the link itself. For example, a person acting in a movie may take on one or more roles, receive a rating for that appearance, and have a timestamp recording when the credit was created. This information belongs to the `ACTED_IN` relationship, because it depends on both the person and the movie.
 
-Spring Data Neo4j (SDN) ánh xạ loại dữ liệu này bằng lớp được đánh dấu `@RelationshipProperties`. Lớp đó chứa các property của relationship và một trường `@TargetNode` trỏ đến node ở đầu còn lại. Bài học thuộc module **SPRING_DATA_NEO4J**, tập trung vào xây dựng tầng dữ liệu đồ thị qua node entity, relationship, repository và Cypher; ví dụ xuyên suốt dùng `Person`, `Movie` và relationship `ACTED_IN`.
+Spring Data Neo4j (SDN) maps this kind of data using a class annotated with `@RelationshipProperties`. That class contains the relationship's properties and a `@TargetNode` field pointing to the node at the other end. This lesson belongs to the **SPRING_DATA_NEO4J** module, focusing on building the graph data layer through node entities, relationships, repositories, and Cypher; the running example uses `Person`, `Movie`, and the `ACTED_IN` relationship.
 
-## 1. Khi nào cần relationship properties?
+## 1. When Are Relationship Properties Needed?
 
-Hãy xem đồ thị:
+Consider the graph:
 
 ```mermaid
 flowchart LR
     P[Person: Keanu Reeves] -->|ACTED_IN\nroles: Neo\nrating: 9.5\ncreatedAt: 2024-04-20| M[Movie: The Matrix]
 ```
 
-`Person` mô tả người, `Movie` mô tả phim. `roles`, `rating` và `createdAt` mô tả lần người đó tham gia bộ phim cụ thể:
+`Person` describes a person, and `Movie` describes a movie. `roles`, `rating`, and `createdAt` describe that person's participation in that specific movie:
 
-- `roles`: các vai diễn mà người đó đảm nhận trong phim.
-- `rating`: điểm đánh giá cho lần tham gia hoặc credit này.
-- `createdAt`: thời điểm credit được ghi nhận trong hệ thống.
+- `roles`: the roles played by that person in the movie.
+- `rating`: the rating for this appearance or credit.
+- `createdAt`: the timestamp when the credit was recorded in the system.
 
-Nếu đặt `roles` trên node `Person`, ta không phân biệt được người đó đóng vai nào trong từng phim. Nếu đặt `rating` trên node `Movie`, ta không biết điểm đó thuộc về diễn viên nào. Relationship là nơi phù hợp vì các giá trị thay đổi theo từng cặp `Person`–`Movie`.
+If `roles` were placed on the `Person` node, we could not distinguish which roles the person played in each movie. If `rating` were placed on the `Movie` node, we would not know which actor the rating belonged to. The relationship is the right place because these values vary for each `Person`–`Movie` pair.
 
-| Dữ liệu | Nơi nên lưu | Lý do |
+| Data | Where to Store | Reason |
 |---|---|---|
-| Tên người, năm sinh | Node `Person` | Mô tả người độc lập với một bộ phim cụ thể |
-| Tiêu đề, năm phát hành | Node `Movie` | Mô tả bộ phim |
-| Vai diễn trong phim | Relationship `ACTED_IN` | Phụ thuộc vào cả người và phim |
-| Điểm đánh giá credit | Relationship `ACTED_IN` | Điểm áp dụng cho lần tham gia cụ thể |
-| Thời điểm tạo credit | Relationship `ACTED_IN` | Ghi nhận thời điểm liên kết được tạo |
+| Person's name, birth year | `Person` node | Describes the person independently of a specific movie |
+| Title, release year | `Movie` node | Describes the movie |
+| Roles in the movie | `ACTED_IN` relationship | Depends on both the person and the movie |
+| Credit rating | `ACTED_IN` relationship | Rating applies to the specific appearance |
+| Credit creation timestamp | `ACTED_IN` relationship | Records when the link was created |
 
-Nếu thông tin có vòng đời, danh tính và nhiều thuộc tính độc lập như một thực thể riêng, hãy cân nhắc mô hình nó thành node thay vì tiếp tục mở rộng relationship properties. Relationship properties phù hợp với dữ liệu mô tả liên kết giữa hai node.
+If the information has its own lifecycle, identity, and multiple independent attributes like a separate entity, consider modeling it as a node instead of continuing to expand relationship properties. Relationship properties fit data that describes the link between two nodes.
 
-## 2. Mô hình Java với @RelationshipProperties
+## 2. Java Model with @RelationshipProperties
 
-Trong SDN, lớp relationship properties được đánh dấu bằng `@RelationshipProperties`. Lớp này thường có:
+In SDN, a relationship properties class is annotated with `@RelationshipProperties`. This class typically has:
 
-- Một trường `@RelationshipId` để SDN nhận diện relationship đã được ánh xạ.
-- Các trường Java tương ứng với property của relationship.
-- Một trường `@TargetNode` trỏ tới node ở đầu còn lại của relationship.
+- A `@RelationshipId` field for SDN to identify the mapped relationship.
+- Java fields corresponding to the relationship's properties.
+- A `@TargetNode` field pointing to the node at the other end of the relationship.
 
-Ví dụ lớp `ActingCredit`:
+Example `ActingCredit` class:
 
 ```java
 import java.time.ZonedDateTime;
@@ -66,17 +66,17 @@ public class ActingCredit {
     @TargetNode
     private Movie movie;
 
-    // Constructor, getter và setter được lược bỏ để tập trung vào mapping.
+    // Constructors, getters, and setters are omitted to focus on mapping.
 }
 ```
 
-`@RelationshipProperties` và các annotation schema trong ví dụ thuộc package `org.springframework.data.neo4j.core.schema`. `@RelationshipId` là metadata để SDN theo dõi relationship trong quá trình đọc/ghi; nó không phải mã credit do nghiệp vụ cấp. Không tự gán giá trị cho trường này và không công khai nó như ID nghiệp vụ.
+`@RelationshipProperties` and the schema annotations in the example belong to the `org.springframework.data.neo4j.core.schema` package. `@RelationshipId` is metadata for SDN to track the relationship during reads/writes; it is not a business-issued credit code. Do not assign a value to this field manually and do not expose it as a business ID.
 
-`@TargetNode` xác định node `Movie` ở đầu kia của relationship. Những trường còn lại như `roles`, `rating` và `createdAt` là property trên cạnh. `@Property("created_at")` ánh xạ tên trường Java `createdAt` sang property Neo4j `created_at`; nếu dùng tên mặc định, có thể bỏ annotation này.
+`@TargetNode` identifies the `Movie` node at the other end of the relationship. The remaining fields such as `roles`, `rating`, and `createdAt` are properties on the edge. `@Property("created_at")` maps the Java field name `createdAt` to the Neo4j property `created_at`; if using the default name, this annotation can be omitted.
 
-### 2.1. Khai báo relationship ở node nguồn
+### 2.1. Declaring the Relationship on the Source Node
 
-Lớp `Person` chứa collection các credit:
+The `Person` class contains the collection of credits:
 
 ```java
 import java.util.ArrayList;
@@ -103,9 +103,9 @@ public class Person {
 }
 ```
 
-`@Relationship` vẫn là nơi khai báo relationship type `ACTED_IN` và hướng đi từ `Person` sang `Movie`. Kiểu của thuộc tính là `List<ActingCredit>` thay vì `List<Movie>` vì ứng dụng cần truy cập cả property của cạnh lẫn node đích.
+`@Relationship` remains the place where the `ACTED_IN` relationship type and the direction from `Person` to `Movie` are declared. The field type is `List<ActingCredit>` instead of `List<Movie>` because the application needs to access both the edge properties and the target node.
 
-Node đích `Movie` có thể được khai báo như sau:
+The target node `Movie` can be declared as follows:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -125,56 +125,56 @@ public class Movie {
 }
 ```
 
-Các ID sinh tự động ở đây chỉ để minh họa mapping node. Trong ứng dụng thực tế, hãy chọn ID phù hợp với quy tắc định danh của miền nghiệp vụ.
+The auto-generated IDs here only illustrate node mapping. In a real application, choose IDs that match the domain's identification rules.
 
-## 3. Chọn kiểu Java cho từng relationship property
+## 3. Choosing Java Types for Each Relationship Property
 
-Kiểu Java cần tương thích với kiểu property mà Neo4j hỗ trợ và cách ứng dụng sử dụng dữ liệu.
+The Java type needs to be compatible with property types supported by Neo4j and how the application uses the data.
 
-| Ý nghĩa | Kiểu Java minh họa | Ví dụ giá trị |
+| Meaning | Illustrative Java Type | Example Value |
 |---|---|---|
-| Danh sách vai diễn | `List<String>` | `List.of("Neo", "Mr. Anderson")` |
-| Điểm đánh giá | `Double` | `9.5` |
-| Thời điểm tạo có múi giờ | `ZonedDateTime` | `2024-04-20T09:30:00Z` |
-| Ngày ghi nhận, không cần giờ | `LocalDate` | `2024-04-20` |
-| Cờ trạng thái | `Boolean` | `true` |
+| List of roles | `List<String>` | `List.of("Neo", "Mr. Anderson")` |
+| Rating score | `Double` | `9.5` |
+| Creation timestamp with timezone | `ZonedDateTime` | `2024-04-20T09:30:00Z` |
+| Recorded date, no time needed | `LocalDate` | `2024-04-20` |
+| Status flag | `Boolean` | `true` |
 
-Neo4j hỗ trợ các kiểu property đơn giản như chuỗi, số, boolean, mảng giá trị cùng kiểu và các kiểu temporal được hỗ trợ. Với danh sách `roles`, các phần tử cần cùng kiểu dữ liệu và không chứa `null`. Không nên dùng một collection Java tùy ý như một cấu trúc object lồng nhau làm property relationship; nếu phần tử có nhiều trường và vòng đời riêng, hãy mô hình hóa rõ ràng hơn.
+Neo4j supports simple property types such as strings, numbers, booleans, homogeneous arrays of values, and supported temporal types. For the `roles` list, elements must have the same data type and must not contain `null`. Do not use an arbitrary Java collection as a nested object structure for a relationship property; if elements have multiple fields and their own lifecycle, model them more explicitly.
 
-### 3.1. Vai diễn với List<String>
+### 3.1. Roles with List<String>
 
-Một diễn viên có thể đảm nhận nhiều vai trong cùng một phim, do đó `List<String>` là lựa chọn phù hợp:
+An actor can take on multiple roles in the same movie, so `List<String>` is a suitable choice:
 
 ```java
 credit.setRoles(List.of("Neo", "Thomas Anderson"));
 ```
 
-Neo4j lưu danh sách này thành property dạng mảng chuỗi. Nếu nghiệp vụ chỉ cho phép một vai, có thể dùng `String role`; không cần tạo collection khi miền dữ liệu không yêu cầu nhiều giá trị.
+Neo4j stores this list as a string array property. If the business allows only a single role, you can use `String role`; there is no need to create a collection when the domain does not require multiple values.
 
-### 3.2. Điểm đánh giá với Double
+### 3.2. Rating with Double
 
-`Double` phù hợp khi điểm có phần thập phân:
+`Double` is suitable when the score has a fractional part:
 
 ```java
 credit.setRating(9.5);
 ```
 
-Kiểu `Double` có thể nhận `null`, hữu ích nếu credit chưa được đánh giá. Hãy xác thực miền giá trị ở tầng nghiệp vụ, ví dụ điểm từ `0.0` đến `10.0`. Nếu cần tính toán tài chính hoặc độ chính xác thập phân tuyệt đối, hãy xem xét cách lưu và quy đổi số phù hợp thay vì mặc định dùng số dấu phẩy động.
+`Double` can accept `null`, which is useful if the credit has not been rated yet. Validate the value range at the business layer, such as scores from `0.0` to `10.0`. If financial calculations or exact decimal precision are required, consider an appropriate storage and numeric conversion strategy rather than defaulting to floating-point numbers.
 
-### 3.3. Thời điểm với ZonedDateTime
+### 3.3. Timestamp with ZonedDateTime
 
-Nếu cần ghi lại thời điểm kèm múi giờ, `ZonedDateTime` phù hợp với property `datetime` của Neo4j:
+If you need to record a point in time with a time zone, `ZonedDateTime` matches Neo4j's `datetime` property:
 
 ```java
 ZonedDateTime createdAt = ZonedDateTime.now(ZoneOffset.UTC);
 credit.setCreatedAt(createdAt);
 ```
 
-Để lưu thời điểm theo UTC nhất quán, ứng dụng có thể chuẩn hóa trước khi ghi. Nếu chỉ cần ngày lịch như ngày ký hợp đồng, dùng `LocalDate`; nếu cần ngày và giờ nhưng không lưu thông tin múi giờ, dùng `LocalDateTime` sau khi đã thống nhất quy ước diễn giải. Chọn kiểu temporal dựa trên ý nghĩa nghiệp vụ, không chỉ dựa trên định dạng hiển thị.
+To store timestamps consistently in UTC, the application can normalize them before writing. If only a calendar date such as a contract signing date is needed, use `LocalDate`; if date and time are needed without storing time zone information, use `LocalDateTime` after agreeing on an interpretation convention. Choose temporal types based on business semantics, not solely on display formatting.
 
-## 4. Tạo relationship và property bằng Cypher
+## 4. Creating Relationships and Properties with Cypher
 
-Ví dụ sau tạo hoặc tìm node `Person`, `Movie`, sau đó tạo relationship `ACTED_IN` và gán các property cho cạnh:
+The following example creates or finds `Person` and `Movie` nodes, then creates the `ACTED_IN` relationship and assigns properties to the edge:
 
 ```cypher
 MERGE (p:Person {personId: 'P-1042'})
@@ -191,9 +191,9 @@ ON CREATE SET
     credit.created_at = datetime('2024-04-20T09:30:00Z');
 ```
 
-`roles`, `rating` và `created_at` nằm trên biến relationship `credit`, không nằm trên `p` hoặc `m`. `ON CREATE SET` chỉ gán thời điểm tạo khi relationship mới được tạo; nếu chạy lại truy vấn, thời điểm ban đầu không bị thay đổi.
+`roles`, `rating`, and `created_at` reside on the relationship variable `credit`, not on `p` or `m`. `ON CREATE SET` assigns the creation timestamp only when the relationship is newly created; if the query is run again, the original timestamp is not altered.
 
-Nếu muốn cập nhật điểm đánh giá sau này, có thể cập nhật riêng property đó:
+If you want to update the rating later, you can update that property individually:
 
 ```cypher
 MATCH (p:Person {personId: $personId})
@@ -203,11 +203,11 @@ SET credit.rating = $rating
 RETURN credit.rating AS rating;
 ```
 
-Tham số giúp tái sử dụng truy vấn và tránh ghép dữ liệu đầu vào trực tiếp vào chuỗi Cypher. Nên xác thực `$rating` ở tầng dịch vụ trước khi thực thi.
+Parameters help reuse query plans and avoid concatenating input data directly into Cypher strings. Validate `$rating` at the service layer before executing.
 
-## 5. Đọc relationship properties qua entity
+## 5. Reading Relationship Properties Through Entities
 
-Khi SDN đọc `Person` cùng relationship `ACTED_IN`, mỗi phần tử `ActingCredit` có thể cung cấp cả property của cạnh và node đích:
+When SDN reads a `Person` along with the `ACTED_IN` relationship, each `ActingCredit` element can provide both the edge's properties and the target node:
 
 ```java
 Person person = personRepository.findById(personId)
@@ -223,13 +223,13 @@ for (ActingCredit credit : person.getActingCredits()) {
 }
 ```
 
-Đoạn code giả định getter và repository đã được khai báo. Relationship được ánh xạ theo phạm vi truy vấn và cấu hình tải quan hệ của SDN. Không nên giả định mọi quan hệ ở mọi độ sâu đều tự động được tải khi đọc một node; hãy kiểm tra query, mapping và fetch depth mà ứng dụng sử dụng.
+The snippet assumes getters and the repository have been declared. Relationships are mapped according to the query scope and SDN's relationship loading configuration. Do not assume all relationships at every depth are automatically loaded when reading a node; check the query, mapping, and fetch depth the application uses.
 
-Nếu cần hiển thị một màn hình chỉ gồm tiêu đề phim, vai diễn và điểm đánh giá, có thể tạo DTO/projection phù hợp để chỉ lấy dữ liệu cần thiết. Không nhất thiết tải toàn bộ graph lớn chỉ để đọc một vài thuộc tính relationship.
+If you need to display a screen with only the movie title, roles, and rating, you can create an appropriate DTO/projection to fetch only the required data. It is unnecessary to load a large graph just to read a few relationship properties.
 
-## 6. Cập nhật relationship properties
+## 6. Updating Relationship Properties
 
-Sau khi đọc entity, ứng dụng có thể thay đổi property của relationship và lưu lại graph theo quy tắc mapping của SDN:
+After reading the entity, the application can modify the relationship's properties and save the graph back according to SDN's mapping rules:
 
 ```java
 Person person = personRepository.findById(personId)
@@ -246,18 +246,18 @@ credit.setRating(9.8);
 personRepository.save(person);
 ```
 
-Đây là ví dụ rút gọn, giả định `Movie` có getter `getMovieId()` và `ActingCredit` có các getter/setter tương ứng. Trước khi lưu, cần xác định entity và các relationship liên quan đã được tải đủ để biểu diễn trạng thái muốn ghi. Khi chỉ có một phần graph trong bộ nhớ, không nên giả định phần quan hệ bị thiếu luôn có nghĩa là muốn xóa khỏi database; hãy chọn truy vấn cập nhật riêng hoặc tải aggregate phù hợp.
+This is a condensed example, assuming `Movie` has a `getMovieId()` getter and `ActingCredit` has corresponding getters/setters. Before saving, verify that the entity and related relationships have been loaded sufficiently to represent the state you intend to write. When only part of the graph is in memory, do not assume a missing relationship always means deletion from the database; choose a dedicated update query or load the appropriate aggregate.
 
-Nếu cập nhật bằng Cypher trực tiếp thông qua `@Query` hoặc `Neo4jClient`, dữ liệu entity đang nằm trong bộ nhớ có thể không phản ánh thay đổi mới. Hãy tải lại khi cần sử dụng trạng thái đã cập nhật.
+If updating via Cypher directly through `@Query` or `Neo4jClient`, entity data currently in memory may not reflect the new changes. Reload it when you need to use the updated state.
 
-### 6.1. createdAt và updatedAt
+### 6.1. createdAt and updatedAt
 
-Hai mốc thời gian có ý nghĩa khác nhau:
+These two timestamps have different meanings:
 
-- `createdAt`: thời điểm relationship được tạo lần đầu; thường chỉ đặt trong `ON CREATE SET`.
-- `updatedAt`: thời điểm property hoặc thông tin relationship được cập nhật gần nhất; có thể đặt trong mỗi lần cập nhật.
+- `createdAt`: the timestamp when the relationship was first created; typically set only in `ON CREATE SET`.
+- `updatedAt`: the timestamp when relationship properties or information were most recently updated; can be set on each update.
 
-Ví dụ:
+Example:
 
 ```cypher
 MATCH (p:Person {personId: $personId})
@@ -268,26 +268,26 @@ SET credit.rating = $rating,
 RETURN credit;
 ```
 
-Trong entity Java, có thể ánh xạ thêm `updatedAt` bằng `ZonedDateTime` và `@Property("updated_at")`. Nếu nhiều service cùng ghi dữ liệu, hãy quy định rõ service nào chịu trách nhiệm cập nhật timestamp để giá trị có ý nghĩa nhất quán.
+In the Java entity, you can additionally map `updatedAt` with `ZonedDateTime` and `@Property("updated_at")`. If multiple services write data, clearly specify which service is responsible for updating timestamps so the values remain consistent and meaningful.
 
-## 7. Nhiều relationship cùng type giữa một cặp node
+## 7. Multiple Relationships of the Same Type Between a Pair of Nodes
 
-Neo4j có thể lưu nhiều relationship cùng type giữa cùng hai node. Ví dụ, một người có thể có nhiều credit hoặc nhiều lần tham gia được ghi nhận riêng cho cùng một phim. Mỗi relationship có property riêng và được nhận diện riêng trong database.
+Neo4j can store multiple relationships of the same type between the same two nodes. For example, a person may have multiple credits or multiple separately recorded appearances for the same movie. Each relationship has its own properties and is identified separately in the database.
 
-Khi domain cho phép nhiều relationship như vậy, collection `List<ActingCredit>` có thể chứa nhiều phần tử cùng trỏ đến một `Movie`. `@RelationshipId` giúp SDN phân biệt các relationship đã được ánh xạ. Không nên dùng cặp `Person`–`Movie` như khóa duy nhất nếu nghiệp vụ thực sự cho phép nhiều credit giữa cùng cặp node.
+When the domain allows multiple such relationships, the `List<ActingCredit>` collection can hold multiple elements pointing to the same `Movie`. `@RelationshipId` helps SDN distinguish mapped relationships. Do not use the `Person`–`Movie` pair as a unique key if the business truly allows multiple credits between the same pair of nodes.
 
-Nếu nghiệp vụ chỉ cho phép một `ACTED_IN` giữa một người và một phim, hãy kiểm soát quy tắc này khi ghi dữ liệu. Đừng giả định `Set<ActingCredit>` hoặc kiểu collection Java tự tạo ra uniqueness constraint trong Neo4j. Việc hỗ trợ constraint cho relationship và các điều kiện áp dụng phụ thuộc phiên bản/edition; nếu quy tắc phức tạp, cân nhắc mô hình credit thành node riêng.
+If the business allows only one `ACTED_IN` between a person and a movie, enforce this rule when writing data. Do not assume `Set<ActingCredit>` or a Java collection type automatically creates a uniqueness constraint in Neo4j. Support for relationship constraints and their conditions depends on the Neo4j version/edition; if the rules are complex, consider modeling a credit as a separate node.
 
-## 8. Khi nào nên chuyển relationship thành node?
+## 8. When Should a Relationship Become a Node?
 
-Relationship properties rất phù hợp khi dữ liệu chỉ mô tả liên kết. Tuy nhiên, một `ActingCredit` có thể trở thành thực thể riêng nếu cần:
+Relationship properties are well suited when data only describes the link. However, an `ActingCredit` may become a separate entity if it needs:
 
-- Có ID nghiệp vụ độc lập được tham chiếu từ nhiều nơi.
-- Có nhiều relationship khác nối đến chính credit.
-- Có vòng đời riêng như trạng thái duyệt, hủy, chỉnh sửa và lịch sử thay đổi.
-- Có nhiều nhóm thuộc tính hoặc quy tắc bảo mật riêng.
+- An independent business ID referenced from multiple places.
+- Multiple other relationships connecting directly to the credit itself.
+- Its own lifecycle such as approval, cancellation, editing statuses, and change history.
+- Multiple groups of attributes or separate security rules.
 
-Trong trường hợp đó, có thể mô hình hóa `ActingCredit` thành node:
+In that case, `ActingCredit` can be modeled as a node:
 
 ```mermaid
 flowchart LR
@@ -295,42 +295,42 @@ flowchart LR
     C -->|FOR_MOVIE| M[Movie]
 ```
 
-Khi vẫn chỉ cần vai diễn, điểm và thời điểm gắn với một cặp người–phim, lớp `@RelationshipProperties` thường đơn giản và sát mô hình đồ thị hơn.
+When only roles, ratings, and timestamps tied to a person–movie pair are needed, a `@RelationshipProperties` class is usually simpler and closer to the graph model.
 
-## 9. Lỗi thường gặp và cách khắc phục
+## 9. Common Pitfalls and How to Fix Them
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Handle |
 |---|---|---|
-| Đặt `roles` trên `Person` | Không xác định được vai diễn thuộc phim nào | Chuyển property sang lớp `@RelationshipProperties` |
-| Quên `@TargetNode` | SDN không có trường rõ ràng cho node ở đầu còn lại | Khai báo trường đích với `@TargetNode` |
-| Dùng `List<Movie>` khi cần đọc property của cạnh | Không có chỗ ánh xạ `rating`, `roles`, `createdAt` | Dùng `List<ActingCredit>` |
-| Tự gán `@RelationshipId` | Nhầm metadata nội bộ với ID nghiệp vụ | Để SDN quản lý trường relationship ID |
-| Dùng kiểu temporal không phù hợp | Mất hoặc hiểu sai thông tin múi giờ | Chọn `ZonedDateTime`, `LocalDate` hoặc kiểu khác theo semantics |
-| Ghi đè `createdAt` mỗi lần cập nhật | Mất thời điểm tạo ban đầu | Chỉ đặt `createdAt` khi tạo relationship; dùng `updatedAt` riêng |
-| Lưu entity chỉ tải một phần graph | Có thể làm trạng thái relationship không như mong muốn | Tải aggregate phù hợp hoặc cập nhật cạnh bằng truy vấn chuyên biệt |
-| Không xác thực rating hoặc roles | Dữ liệu không đáp ứng quy tắc nghiệp vụ | Kiểm tra miền giá trị và danh sách đầu vào ở service |
+| Putting `roles` on `Person` | Cannot determine which movie a role belongs to | Move the property to a `@RelationshipProperties` class |
+| Forgetting `@TargetNode` | SDN has no explicit field for the node at the other end | Declare the target field with `@TargetNode` |
+| Using `List<Movie>` when edge properties need to be read | Nowhere to map `rating`, `roles`, `createdAt` | Use `List<ActingCredit>` |
+| Assigning `@RelationshipId` manually | Confuses internal metadata with a business ID | Let SDN manage the relationship ID field |
+| Using an unsuitable temporal type | Loses or misinterprets timezone information | Choose `ZonedDateTime`, `LocalDate`, or another type based on semantics |
+| Overwriting `createdAt` on every update | Loses the original creation timestamp | Set `createdAt` only when creating the relationship; use a separate `updatedAt` |
+| Saving an entity with only part of the graph loaded | May leave relationship state in an unintended state | Load the proper aggregate or update the edge with a dedicated query |
+| Not validating rating or roles | Data fails to meet business rules | Validate value ranges and input lists in the service |
 
-## 10. Checklist thiết kế relationship properties
+## 10. Relationship Properties Design Checklist
 
-- Xác định property thực sự mô tả mối liên kết giữa hai node.
-- Khai báo lớp `@RelationshipProperties` cho các property đó.
-- Có trường `@TargetNode` trỏ đúng node ở đầu còn lại.
-- Dùng `@RelationshipId` như metadata persistence, không dùng làm ID nghiệp vụ.
-- Khai báo `@Relationship(type = ..., direction = ...)` trên thuộc tính của node nguồn.
-- Chọn kiểu Java phù hợp với property Neo4j: `List<String>`, `Double`, `ZonedDateTime`, `LocalDate`...
-- Dùng `@Property` nếu tên property trong Neo4j khác tên trường Java.
-- Xác định rõ thời điểm tạo và cập nhật; không ghi đè `createdAt` khi sửa dữ liệu.
-- Kiểm tra dữ liệu đã tải trước khi lưu lại graph.
-- Cân nhắc chuyển relationship thành node nếu nó có identity hoặc vòng đời riêng.
+- Identify properties that truly describe the link between two nodes.
+- Declare a `@RelationshipProperties` class for those properties.
+- Include a `@TargetNode` field pointing to the right node at the other end.
+- Use `@RelationshipId` as persistence metadata, not as a business ID.
+- Declare `@Relationship(type = ..., direction = ...)` on the source node's field.
+- Choose Java types compatible with Neo4j properties: `List<String>`, `Double`, `ZonedDateTime`, `LocalDate`, etc.
+- Use `@Property` if the property name in Neo4j differs from the Java field name.
+- Clearly distinguish creation and update timestamps; do not overwrite `createdAt` when modifying data.
+- Verify loaded data before saving the graph back.
+- Consider turning a relationship into a node if it has its own identity or lifecycle.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-1. Tạo lớp `ActingCredit` có `roles`, `rating`, `createdAt` và `@TargetNode Movie`.
-2. Ánh xạ `Person.actingCredits` bằng `@Relationship(type = "ACTED_IN", direction = Direction.OUTGOING)`.
-3. Viết Cypher tạo relationship với `roles = ['Neo']`, `rating = 9.5` và `created_at = datetime(...)`.
-4. Đọc danh sách credit của một người và in tiêu đề phim cùng vai diễn, điểm đánh giá và thời điểm tạo.
-5. Viết truy vấn cập nhật `rating` và `updated_at` mà vẫn giữ nguyên `created_at`.
-6. Thiết kế trường hợp một người có hai credit khác nhau với cùng một phim; giải thích cách `@RelationshipId` phân biệt các relationship.
-7. Đề xuất khi nào `ActingCredit` nên chuyển thành node riêng và vẽ lại graph tương ứng.
+1. Create an `ActingCredit` class with `roles`, `rating`, `createdAt`, and `@TargetNode Movie`.
+2. Map `Person.actingCredits` with `@Relationship(type = "ACTED_IN", direction = Direction.OUTGOING)`.
+3. Write Cypher to create a relationship with `roles = ['Neo']`, `rating = 9.5`, and `created_at = datetime(...)`.
+4. Read a person's list of credits and print the movie title along with the roles, rating, and creation timestamp.
+5. Write a query to update `rating` and `updated_at` while keeping `created_at` unchanged.
+6. Design a scenario where one person has two distinct credits with the same movie; explain how `@RelationshipId` distinguishes the relationships.
+7. Propose when `ActingCredit` should become a separate node and redraw the corresponding graph.
 
-Khi hoàn thành, bạn cần biết đặt dữ liệu ở node hay relationship, ánh xạ các property của cạnh vào Java và đọc/ghi chúng qua SDN hoặc Cypher. Kỹ năng này giúp mô hình phim–diễn viên giữ đúng ngữ nghĩa: vai diễn, điểm đánh giá và thời điểm tạo thuộc về lần tham gia một bộ phim, không bị gắn nhầm vào người hoặc phim nói chung.
+Upon completion, you should know whether to place data on a node or a relationship, map edge properties into Java, and read/write them via SDN or Cypher. This skill helps keep the movie–actor model semantically accurate: roles, ratings, and creation timestamps belong to an appearance in a specific movie, rather than being mistakenly attached to the person or movie in general.

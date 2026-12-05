@@ -1,10 +1,10 @@
-# Thứ tự thành phần, dấu phân cách và tính ổn định của khóa trong Spring Data Couchbase
+# Component Ordering, Delimiters, and Key Stability in Spring Data Couchbase
 
-## 1. Vì sao cùng dữ liệu có thể tạo ra hai document key khác nhau?
+## 1. Why Can the Same Data Produce Two Different Document Keys?
 
-Trong Couchbase, **document key (document ID)** là định danh duy nhất của một document **bên trong một collection**. Các thao tác KV như đọc, thêm, thay thế và xóa sử dụng ID chính xác để tìm document. Trong Spring Data Couchbase, thuộc tính được đánh dấu `@Id` ánh xạ tới ID này; `CouchbaseRepository.findById(id)` đọc theo ID đã biết.
+In Couchbase, a **document key (document ID)** is a document's unique identifier **within a collection**. KV operations such as read, insert, replace, and delete use the exact ID to locate the document. In Spring Data Couchbase, the property annotated with `@Id` maps to this ID; `CouchbaseRepository.findById(id)` reads by a known ID.
 
-Một ứng dụng quản lý đào tạo đa tenant cần lưu **một tiến độ hiện hành** cho mỗi cặp học viên–khóa học. Tại thời điểm gọi API, hệ thống có:
+A multi-tenant training management application needs to store **one current progress record** per learner–course pair. When the API is called, the system has:
 
 ```text
 tenantId  = acme
@@ -12,36 +12,36 @@ learnerId = learner-17
 courseId  = course-42
 ```
 
-Từ cùng ba giá trị, hai service có thể tạo ra hai chuỗi:
+From the same three values, two services might construct two strings:
 
 ```text
 progress::acme::learner-17::course-42
 acme::progress::course-42::learner-17
 ```
 
-Chúng biểu diễn cùng một thực thể theo nghiệp vụ nhưng là **hai ID hoàn toàn khác nhau** đối với Couchbase. Service ghi theo mẫu thứ nhất rồi đọc theo mẫu thứ hai sẽ nhận kết quả không tìm thấy, dù document vẫn tồn tại. Tương tự, chỉ cần thay dấu `::` thành `.` cũng tạo ID khác.
+They represent the same entity in business terms, yet they are **two completely different IDs** to Couchbase. A service that writes using the first pattern and reads using the second will get a not-found result even though the document exists. Likewise, merely changing `::` to `.` produces a different ID.
 
-Vì vậy, thiết kế khóa phải là một **hợp đồng định danh ổn định** gồm thứ tự thành phần, dấu phân cách, quy tắc chuẩn hóa, phạm vi duy nhất và chính sách thay đổi về sau.
+Therefore, key design must be a **stable identity contract** covering component ordering, delimiters, normalization rules, uniqueness scope, and future change policies.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Chọn và tài liệu hóa thứ tự của loại document, tenant và ID nghiệp vụ.
-- Nhận diện lỗi va chạm do phép ghép chuỗi hoặc chuẩn hóa không nhất quán.
-- Triển khai một hàm tạo key xác định, giới hạn độ dài và kiểm tra đầu vào.
-- Sử dụng `@Id` và cơ chế `@GeneratedValue(USE_ATTRIBUTES)` của Spring Data Couchbase đúng với hợp đồng đọc/ghi.
-- Phân biệt tính ổn định của ID với CAS, TTL, giao dịch và truy vấn SQL++.
+- Choose and document the ordering of document type, tenant, and business IDs.
+- Identify collision bugs caused by inconsistent concatenation or normalization.
+- Implement a deterministic key builder with length limits and input validation.
+- Use `@Id` and Spring Data Couchbase's `@GeneratedValue(USE_ATTRIBUTES)` consistently with your read/write contract.
+- Distinguish ID stability from CAS, TTL, transactions, and SQL++ queries.
 
-## 2. Thứ tự thành phần: định nghĩa một ngữ pháp duy nhất
+## 2. Component Ordering: Defining a Single Grammar
 
-### 2.1. Khóa thường gồm những gì?
+### 2.1. What Does a Key Typically Contain?
 
-Một mẫu rõ ràng cho collection lưu chung nhiều loại document của nhiều tenant:
+A clear pattern for a collection storing multiple document types across multiple tenants:
 
 ```text
 <entity-type>::<tenant-id>::<stable-id>
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 customer::acme::c-100
@@ -50,67 +50,67 @@ course-progress::acme::learner-17::course-42
 cart::acme::c-100
 ```
 
-Các thành phần đóng vai trò khác nhau:
+Each component plays a distinct role:
 
-| Thành phần | Vai trò | Điều kiện cần |
+| Component | Role | Requirement |
 | --- | --- | --- |
-| `entity-type` | Phân biệt customer, order, cart, progress | Danh mục cố định trong ứng dụng |
-| `tenant-id` | Phân biệt vùng định danh tenant khi dùng chung collection | Giá trị nội bộ đã chuẩn hóa và xác minh quyền |
-| `stable-id` | Nhận diện đúng thực thể hoặc một tổ hợp bất biến | Không đổi trong suốt vòng đời định danh |
-| `::` | Dấu phân cách làm cấu trúc dễ nhận biết | Không gây nhập nhằng với dữ liệu thành phần |
+| `entity-type` | Distinguishes customer, order, cart, progress | Fixed catalog in the application |
+| `tenant-id` | Isolates tenant identity scope in a shared collection | Normalized internal value, authorization-checked |
+| `stable-id` | Identifies the specific entity or immutable combination | Does not change over the identity lifecycle |
+| `::` | Delimiter making structure recognizable | Must not be ambiguous with component data |
 
-Có thể dùng `<tenant>::<type>::<id>` thay cho `<type>::<tenant>::<id>`, miễn là **mọi đường tạo, đọc, xóa và tham chiếu** đều thống nhất. Không có thứ tự nào tự động hiệu quả hơn chỉ vì Couchbase thấy chung một prefix.
+You can use `<tenant>::<type>::<id>` instead of `<type>::<tenant>::<id>`, as long as **every create, read, delete, and reference path** agrees. Neither order is automatically faster simply because Couchbase sees a shared prefix.
 
-### 2.2. Vì sao đổi thứ tự là đổi định danh?
+### 2.2. Why Is Changing the Order Changing Identity?
 
-So sánh:
+Compare:
 
 ```text
 course-progress::acme::learner-17::course-42
 course-progress::acme::course-42::learner-17
 ```
 
-Dù hai key chứa cùng tập giá trị, Couchbase không hiểu ý nghĩa của `learnerId` hay `courseId` trong chuỗi. Với KV, đó là hai khóa khác nhau. Do đó:
+Although both keys carry the same set of values, Couchbase does not understand the meaning of `learnerId` or `courseId` inside the string. To KV, they are two distinct keys. Consequently:
 
-1. Không tự đổi thứ tự các thành phần khi refactor Java class.
-2. Không để các service tự ghép ID bằng nhiều quy ước khác nhau.
-3. Không giả định thứ tự viết các field trong source code là thứ tự ghép key.
-4. Nếu một key đã được sử dụng trong dữ liệu thực, đổi cấu trúc phải có kế hoạch migration.
+1. Never reorder components casually when refactoring a Java class.
+2. Never let services assemble IDs with differing conventions.
+3. Never assume source-code field declaration order defines key assembly order.
+4. Once a key is in use in live data, changing its structure requires a migration plan.
 
 ```mermaid
 flowchart TD
-    A["API nhận tenantId, learnerId, courseId"] --> B["Chuẩn hóa và kiểm tra đầu vào"]
-    B --> C["Tạo key theo thứ tự đã công bố"]
+    A["API receives tenantId, learnerId, courseId"] --> B["Normalize and validate inputs"]
+    B --> C["Build key in published order"]
     C --> D["course-progress::tenant::learner::course"]
-    D --> E{"Nhu cầu truy cập?"}
-    E -->|Biết đủ ID| F["KV: findById/get"]
-    E -->|Lọc hoặc liệt kê| G["SQL++ + chỉ mục"]
-    F --> H["Document trong đúng collection"]
+    D --> E{"Access pattern?"}
+    E -->|Full ID known| F["KV: findById/get"]
+    E -->|Filter or list| G["SQL++ + index"]
+    F --> H["Document in the right collection"]
     G --> H
 ```
 
-### 2.3. Thứ tự trong ID không phải thứ tự trong chỉ mục
+### 2.3. Ordering in the ID Is Not Ordering in an Index
 
-Chuỗi `course-progress::acme::learner-17::course-42` **không** tạo một chỉ mục cho tất cả tiến độ của `learner-17`. Couchbase KV tra cứu theo **khóa đầy đủ**, không cung cấp API KV wildcard như `course-progress::acme::learner-17::*`.
+The string `course-progress::acme::learner-17::course-42` does **not** create an index for all progress records of `learner-17`. Couchbase KV looks up by **exact full key** and does not offer wildcard KV APIs like `course-progress::acme::learner-17::*`.
 
-Để lọc theo tenant, học viên hoặc ngày tạo, lưu các trường tương ứng trong JSON body và tạo **chỉ mục SQL++** cho mẫu truy vấn. Thứ tự trường của chỉ mục là một quyết định riêng dựa trên điều kiện lọc, sắp xếp và kế hoạch thực thi.
+To filter by tenant, learner, or creation date, store those fields in the JSON body and create a **SQL++ index** matching the query pattern. Field ordering in an index is a separate decision driven by filter predicates, sorting, and query execution plans.
 
-## 3. Dấu phân cách: dễ đọc nhưng phải không nhập nhằng
+## 3. Delimiters: Readable Yet Unambiguous
 
-Dấu phân cách thường gặp là `::`, `:`, `|`, `/` hoặc `.`. Với Spring Data Couchbase, tham số `delimiter` của `@GeneratedValue` quyết định chuỗi phân cách khi ghép khóa theo thuộc tính; nếu không chỉ rõ, **mặc định là dấu chấm `.`**.
+Common delimiters are `::`, `:`, `|`, `/`, or `.`. With Spring Data Couchbase, `@GeneratedValue`'s `delimiter` parameter sets the separator when assembling attribute-based keys; if omitted, **the default is a period `.`**.
 
-Chẳng hạn cùng thành phần tạo:
+For example, the same components produce:
 
 ```text
 delimiter = "::"  -> progress::acme::learner-17::course-42
 delimiter = "."   -> progress.acme.learner-17.course-42
 ```
 
-Hai ID khác nhau hoàn toàn. Dấu phân cách được chọn phải được **ghi trong hợp đồng ID** và giữ nhất quán giữa service tạo key, entity mapping, repository reader, job nền, cache và dữ liệu được ghi trong sự kiện.
+These are two completely different IDs. The chosen delimiter must be **documented in the ID contract** and kept consistent across the key-building service, entity mapping, repository readers, background jobs, caches, and event payloads.
 
-### 3.1. Va chạm khi thành phần chứa dấu phân cách
+### 3.1. Collisions When Components Contain the Delimiter
 
-Nếu hệ thống chấp nhận `::` bên trong thành phần động, hai bộ giá trị khác nhau có thể sinh cùng một key:
+If the system allows `::` inside dynamic components, two distinct tuples can produce the exact same key:
 
 ```text
 ["progress", "acme::school", "learner-17"]
@@ -120,37 +120,37 @@ Nếu hệ thống chấp nhận `::` bên trong thành phần động, hai bộ
     -> progress::acme::school::learner-17
 ```
 
-Đó là **va chạm do cách mã hóa thành phần**, không liên quan đến khả năng UUID trùng ngẫu nhiên. Việc thêm tiền tố loại document không giải quyết được nếu các thành phần vẫn có thể chứa delimiter.
+This is a **component-encoding collision**, unrelated to random UUID collision probability. Adding a document-type prefix does not solve it if components can still contain the delimiter.
 
-Ba phương án phổ biến:
+Three common approaches:
 
-| Phương án | Cách làm | Khi nào hợp lý |
+| Approach | How it works | When it fits |
 | --- | --- | --- |
-| **Giới hạn bộ ký tự** | Chỉ cho phép ID nội bộ gồm chữ, số, `-`, `_`; từ chối `:` | Phù hợp với tenantId/UUID/mã nội bộ |
-| **Encode từng thành phần** | Base64 URL-safe UTF-8 hoặc encoding một-một, với quy ước cố định | Khi ID nguồn có Unicode/dấu phân cách |
-| **Định dạng có độ dài** | Ví dụ `4:acme`, `10:learner-17` với bộ giải mã rõ ràng | Khi cần hỗ trợ dữ liệu tự do và tự giải mã |
+| **Restrict character set** | Allow only internal IDs of letters, digits, `-`, `_`; reject `:` | Suits `tenantId`/UUIDs/internal codes |
+| **Encode each component** | URL-safe Base64 of UTF-8 or one-to-one encoding under a fixed rule | When source IDs contain Unicode or delimiters |
+| **Length-prefixed format** | E.g., `4:acme`, `10:learner-17` with an explicit decoder | When arbitrary data must be supported and self-delimited |
 
-Một chuỗi đơn giản như `a + b + c` **không có dấu phân cách** cũng có thể va chạm: `["ab", "c"]` và `["a", "bc"]` cùng tạo `abc`. Đổi sang một ký tự phân cách khác chỉ là giải pháp khi ký tự ấy được **cấm hoặc escape** trong mọi thành phần.
+Even simple concatenation like `a + b + c` **with no delimiter** can collide: `["ab", "c"]` and `["a", "bc"]` both yield `abc`. Switching to a different delimiter character only works when that character is **forbidden or escaped** in every component.
 
-### 3.2. Chuẩn hóa không được làm mất tính duy nhất
+### 3.2. Normalization Must Preserve Uniqueness
 
-Cần xác định trước:
+Decide upfront:
 
-- `ACME` và `acme` có là cùng một tenant không?
-- `SKU-1` và `sku-1` có mang cùng nghĩa không?
-- Dấu cách trước/sau ID có được chấp nhận không?
-- Unicode có được chuẩn hóa NFC/NFKC hay không, và chính sách đó ảnh hưởng dữ liệu ra sao?
-- Có được phép đưa email hoặc số điện thoại vào ID không?
+- Are `ACME` and `acme` the same tenant?
+- Do `SKU-1` and `sku-1` mean the same thing?
+- Is leading/trailing whitespace on IDs accepted?
+- Is Unicode normalized with NFC/NFKC, and how does that policy affect data?
+- Should emails or phone numbers be permitted inside IDs?
 
-Nếu mã nghiệp vụ phân biệt hoa/thường, việc tự chuyển sang chữ thường có thể tạo **va chạm**. Nếu chúng tương đương về nghiệp vụ, phải có **một bước chuẩn hóa duy nhất** được áp dụng trước cả lưu và đọc. Không “sửa” key bằng cách xóa mọi ký tự không hợp lệ: thao tác đó có thể khiến `a-b` và `ab` trở thành cùng giá trị.
+If business codes are case-sensitive, automatically lowercasing them can cause **collisions**. If they are business-equivalent, apply **one canonical normalization step** before both writes and reads. Never "sanitize" a key by deleting invalid characters: doing so can turn `a-b` and `ab` into the same value.
 
-Đối với dữ liệu cá nhân như email và số điện thoại, ưu tiên dùng **định danh thay thế** trong key rồi lưu thuộc tính cần tìm kiếm trong body. Document ID thường xuất hiện trong URL, log hoặc công cụ vận hành.
+For personal data such as emails and phone numbers, prefer a **surrogate identifier** in the key and store searchable attributes in the body. Document IDs frequently appear in URLs, logs, and operational tools.
 
-### 3.3. Giới hạn 250 byte của document ID
+### 3.3. The 250-Byte Document ID Limit
 
-Couchbase giới hạn document ID tối đa **250 byte**, không phải 250 ký tự Unicode. Một chuỗi Java có ký tự nhiều byte có thể vượt giới hạn dù trông ngắn.
+Couchbase caps document IDs at **250 bytes**, not 250 Unicode characters. A Java string with multi-byte characters can exceed the limit even when it looks short.
 
-Kiểm tra toàn bộ key bằng UTF-8:
+Check the full key in UTF-8:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -158,57 +158,57 @@ import java.nio.charset.StandardCharsets;
 String key = "progress::acme::learner-17::course-42";
 int bytes = key.getBytes(StandardCharsets.UTF_8).length;
 if (bytes > 250) {
-    throw new IllegalArgumentException("Document ID vượt 250 byte");
+    throw new IllegalArgumentException("Document ID exceeds 250 bytes");
 }
 ```
 
-**Không cắt cụt** key dài để vừa giới hạn: hai khóa khác nhau có thể trở thành cùng một khóa sau khi cắt. Hãy giới hạn đầu vào hoặc chọn định danh ngắn, ổn định; nếu dùng digest cần xác định độ dài và cách kiểm soát rủi ro va chạm phù hợp.
+**Never truncate** long keys to fit the limit: two distinct keys can become identical after truncation. Bound inputs or choose short, stable identifiers; if using a digest, establish its length and collision-risk controls properly.
 
-## 4. Tính ổn định của khóa trong vòng đời document
+## 4. Key Stability Across the Document Lifecycle
 
-Một document key nên gắn với **danh tính thực thể**, không gắn với trạng thái hay thông tin dễ đổi. Với hệ thống đơn hàng:
+A document key should be tied to **entity identity**, not to status or volatile details. For an order system:
 
 ```text
-Nên:
+Prefer:
 order::acme::8f242056-8b1d-498b-a20a-215b5fe2fa66
 
-Tránh:
+Avoid:
 order::acme::pending::2026-11-25::8f242056-8b1d-498b-a20a-215b5fe2fa66
 ```
 
-Trạng thái `pending` có thể thành `paid`, `shipped` hay `cancelled`. Nếu status nằm trong key, mỗi lần chuyển trạng thái sẽ đổi định danh, buộc ứng dụng chuyển document hoặc xử lý tham chiếu cũ.
+A `pending` status can transition to `paid`, `shipped`, or `cancelled`. If status lives in the key, every state transition changes the identifier, forcing the application to move the document or fix stale references.
 
-| Thành phần | Đưa vào ID? | Lý do |
+| Component | Put in ID? | Reason |
 | --- | --- | --- |
-| UUID cấp một lần cho order | Thường có | Bất biến, không phụ thuộc nghiệp vụ |
-| Tenant ID bất biến trong mô hình nhiều tenant cùng collection | Có thể | Phân biệt phạm vi duy nhất |
-| Learner ID và course ID cho **một tiến độ hiện hành của mỗi cặp** | Có thể | Tổ hợp bền vững xác định một document |
-| Email/tên hiển thị | Thường không | Có thể đổi và chứa dữ liệu cá nhân |
-| `status`, `updatedAt` | Không | Thường xuyên thay đổi |
-| CAS/`@Version` | Không | Thay đổi sau mỗi thao tác ghi |
-| Thời hạn TTL | Không | Chính sách lưu trữ có thể đổi |
-| Ngày tháng | Chỉ khi là phần **bất biến của định danh** | Ví dụ bản chốt một kỳ cố định |
+| UUID issued once for an order | Usually yes | Immutable, decoupled from business fields |
+| Immutable tenant ID in shared-collection multi-tenancy | Possible | Separates uniqueness scope |
+| Learner ID and course ID for **one current progress per pair** | Possible | Durable combination identifying one document |
+| Email / display name | Usually no | Mutable and contains personal data |
+| `status`, `updatedAt` | No | Changes frequently |
+| CAS / `@Version` | No | Changes after every write |
+| TTL duration | No | Retention policies can change |
+| Calendar date | Only when it is an **immutable part of identity** | E.g., a fixed-period closing snapshot |
 
-Lưu ý: việc dùng `tenantId`, `warehouseId` hoặc `courseId` trong key chỉ an toàn nếu các giá trị ấy thực sự ổn định theo mô hình. Nếu một document có thể **chuyển tenant hoặc đổi courseId mà vẫn được xem là cùng thực thể**, phải cân nhắc dùng surrogate ID thay vì ghép các thuộc tính đó.
+Note: using `tenantId`, `warehouseId`, or `courseId` in a key is only safe if those values are truly immutable in your model. If a document can **move between tenants or change `courseId` while remaining the same entity**, consider a surrogate ID instead of embedding those attributes.
 
-### 4.1. ID cố định, nội dung thay đổi: CAS và TTL xử lý phần nào?
+### 4.1. Fixed ID, Changing Content: What Do CAS and TTL Handle?
 
-- **CAS/`@Version`:** kiểm soát xung đột khi hai writer cùng cập nhật một document; không tạo ra một ID mới.
-- **TTL:** xác định thời điểm document hết hạn. Khi document hết hạn hoặc bị xóa, **cùng ID có thể được tạo lại**; vì vậy key có tính ổn định không đồng nghĩa “đã tồn tại vĩnh viễn”.
-- **Transaction:** hữu ích khi cần điều phối thay đổi nhiều document hoặc document chính với document giữ chỗ, nhưng bản thân key không tự tạo transaction.
-- **Phân quyền:** không được dựa vào chuỗi tenant xuất hiện trong key để cho phép truy cập; phải xác minh quyền theo ngữ cảnh người gọi.
+- **CAS / `@Version`:** detects conflicts when two writers update the same document concurrently; it does not create a new ID.
+- **TTL:** determines when a document expires. Once expired or deleted, **the same ID can be created again**; key stability does not mean "has existed forever."
+- **Transactions:** useful when coordinating changes across multiple documents or between a main document and a reservation document, though the key itself does not create a transaction.
+- **Authorization:** never rely on a tenant string appearing in the key to grant access; always verify permissions from the caller's security context.
 
-### 4.2. Tại sao đổi ID có chi phí cao?
+### 4.2. Why Is Changing an ID Expensive?
 
-Couchbase không có thao tác “đổi tên document ID” tự động chỉ vì Java cập nhật trường `@Id`. Đổi ID thường tương đương **ghi một document theo ID mới** và quản lý việc xóa/thu hồi document cũ.
+Couchbase has no automatic "rename document ID" operation triggered merely because Java updates an `@Id` field. Changing an ID usually equates to **writing a document under the new ID** and managing deletion/cleanup of the old document.
 
-Các ràng buộc chịu ảnh hưởng có thể gồm: tham chiếu trong document khác, cache, sự kiện bất đồng bộ, idempotency record, TTL, luồng đọc cũ và những request đang ghi đồng thời. Vì thế, một thay đổi tưởng như nhỏ ở delimiter hoặc thứ tự thành phần có thể trở thành **migration dữ liệu**.
+Affected dependencies can include references in other documents, caches, asynchronous events, idempotency records, TTLs, legacy read paths, and concurrent write requests. Thus, a seemingly minor change to a delimiter or component order can turn into a **data migration**.
 
-## 5. Thực hành Spring Data Couchbase: thứ tự trong `@GeneratedValue`
+## 5. Spring Data Couchbase in Practice: Ordering in `@GeneratedValue`
 
-Spring Data Couchbase hỗ trợ `@GeneratedValue` cùng các thành phần `@IdPrefix`, `@IdAttribute` và `@IdSuffix` khi dùng chiến lược `GenerationStrategy.USE_ATTRIBUTES`.
+Spring Data Couchbase supports `@GeneratedValue` together with `@IdPrefix`, `@IdAttribute`, and `@IdSuffix` when using `GenerationStrategy.USE_ATTRIBUTES`.
 
-Ví dụ một document tiến độ:
+Example progress document:
 
 ```java
 import java.time.Instant;
@@ -268,26 +268,26 @@ public class CourseProgressDocument {
 }
 ```
 
-Với các giá trị `tenantId = "acme"`, `learnerId = "learner-17"`, `courseId = "course-42"` và ID rỗng lúc tạo mới, cấu trúc key **dự kiến** là:
+With `tenantId = "acme"`, `learnerId = "learner-17"`, `courseId = "course-42"`, and an empty ID on creation, the **expected** key structure is:
 
 ```text
 course-progress::acme::learner-17::course-42::current
 ```
 
-Các điểm cần nắm vững:
+Key takeaways:
 
-1. `@IdPrefix` tạo thành phần đầu, `@IdAttribute` tạo phần định danh chính, `@IdSuffix` bổ sung phần cuối.
-2. `order` dùng để sắp thứ tự **bên trong từng nhóm annotation**; với nhiều trường cùng nhóm, hãy gán thứ tự tường minh và khác nhau.
-3. `delimiter = "::"` phải đúng với quy tắc các service dùng để đọc.
-4. Nếu `@Id` đã có giá trị, cơ chế sinh tự động được bỏ qua; annotation không sửa ID đã có.
-5. Prefix/suffix dùng để sinh ID không nên được giả định sẽ luôn được lưu thành trường JSON. Nếu cần truy vấn theo loại document hay variant, hãy có trường body được ánh xạ phù hợp.
-6. Thử nghiệm với **phiên bản Spring Data Couchbase đang triển khai** để xác minh chính xác kết quả và metadata ánh xạ.
+1. `@IdPrefix` forms the leading part, `@IdAttribute` forms the primary identifier, and `@IdSuffix` appends the trailing part.
+2. `order` sorts **within each annotation group**; with multiple fields in the same group, assign explicit, distinct orders.
+3. `delimiter = "::"` must match the rule services use for reading.
+4. If `@Id` already has a value, automatic generation is skipped; annotations do not rewrite an existing ID.
+5. Prefixes/suffixes used for ID generation should not be assumed to persist as JSON fields. If you need to query by document type or variant, map dedicated body fields.
+6. Test against your **deployed Spring Data Couchbase version** to verify exact output and mapping metadata.
 
-> `@GeneratedValue` ở đây phải import từ `org.springframework.data.couchbase.core.mapping.id`. Đừng nhầm với `jakarta.persistence.GeneratedValue` của JPA; các cơ chế cấp khóa có hợp đồng khác nhau.
+> Here `@GeneratedValue` must be imported from `org.springframework.data.couchbase.core.mapping.id`. Do not confuse it with JPA's `jakarta.persistence.GeneratedValue`; those key-generation mechanisms have different contracts.
 
-### 5.1. Sai thứ tự `order`
+### 5.1. Wrong `order`
 
-Giả sử hai annotation sau có thứ tự khác bản hợp đồng:
+Suppose these two annotations have an ordering different from the contract:
 
 ```java
 @IdAttribute(order = 0)
@@ -297,30 +297,30 @@ private String courseId;
 private String learnerId;
 ```
 
-Document ID tạo ra có thể đảo vị trí `courseId` và `learnerId`. Dữ liệu cũ theo thứ tự trước vẫn tồn tại dưới key cũ; framework không tự cập nhật lại các document đã ghi.
+The generated document ID swaps `courseId` and `learnerId`. Legacy data written under the previous ordering still sits under the old keys; the framework does not automatically update existing documents.
 
-**Không dựa vào thứ tự khai báo field** để thay `order`. Đặc biệt, khi nhiều `@IdPrefix` cùng mang `order = 0` (giá trị mặc định), việc ghép có thể không giữ mọi prefix như mong muốn; cần khai báo `order` rõ ràng và kiểm tra output.
+**Never rely on field declaration order** in place of `order`. In particular, when multiple `@IdPrefix` fields share the default `order = 0`, assembly may not preserve every prefix as intended; declare `order` explicitly and check the output.
 
-### 5.2. Sai delimiter
+### 5.2. Wrong Delimiter
 
-Giả sử entity dùng:
+Suppose the entity uses:
 
 ```java
 @GeneratedValue(strategy = GenerationStrategy.USE_ATTRIBUTES)
 ```
 
-Dấu phân cách mặc định là `.`. Trong khi đó, service đọc lại tự tạo `course-progress::acme::...`. Kết quả là `findById` không tìm thấy vì hai ID khác nhau. Do đó, với dữ liệu đã được tạo, thay đổi delimiter cần migration tương tự đổi định dạng ID.
+The default delimiter is `.`. Meanwhile, the reading service manually builds `course-progress::acme::...`. As a result, `findById` misses because the two IDs differ. Consequently, with existing data, changing the delimiter requires a migration just like changing the ID format.
 
-## 6. Một KeyFactory xác định cho mọi đường truy cập
+## 6. A Deterministic KeyFactory for Every Access Path
 
-Ngay cả khi dùng annotation để tự sinh ID lúc ghi, code đọc bằng `findById` thường chỉ biết các thành phần từ API. Một **hàm tạo khóa dùng chung** giúp:
+Even when using annotations to auto-generate IDs on write, code reading via `findById` usually only receives the components from an API. A **shared key builder** helps:
 
-- Diễn đạt hợp đồng ID rõ ràng.
-- Kiểm tra đầu vào trước khi tạo hoặc truy vấn.
-- Dùng cùng quy tắc ở repository, template, job và sự kiện.
-- Kiểm thử nhanh khi thay đổi thứ tự hoặc delimiter.
+- Express the ID contract explicitly.
+- Validate inputs before creating or querying.
+- Apply the exact same rule across repositories, templates, jobs, and events.
+- Test quickly whenever ordering or delimiters are checked.
 
-Ví dụ lựa chọn các thành phần chỉ gồm ASCII chữ thường, số, `-` và `_`, loại bỏ hoàn toàn ký tự `:` để `::` không thể xuất hiện bên trong thành phần động:
+Example restricting components to lowercase ASCII letters, digits, `-`, and `_`, completely excluding `:` so `::` can never appear inside dynamic components:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -347,7 +347,7 @@ public final class ProgressKeys {
         int bytes = key.getBytes(StandardCharsets.UTF_8).length;
         if (bytes > MAX_KEY_BYTES) {
             throw new IllegalArgumentException(
-                    "Document key vượt 250 byte");
+                    "Document key exceeds 250 bytes");
         }
         return key;
     }
@@ -356,16 +356,16 @@ public final class ProgressKeys {
         Objects.requireNonNull(value, field);
         if (!PART.matcher(value).matches()) {
             throw new IllegalArgumentException(
-                    field + " chưa chuẩn hóa hoặc không hợp lệ");
+                    field + " is unnormalized or invalid");
         }
         return value;
     }
 }
 ```
 
-Hàm này là **hàm thuần**: với cùng bộ đầu vào hợp lệ, luôn trả về cùng một ID. Nó không sử dụng `Instant.now()`, `UUID.randomUUID()` hoặc trạng thái toàn cục.
+This function is **pure**: given the same valid inputs, it always returns the exact same ID. It uses no `Instant.now()`, `UUID.randomUUID()`, or global state.
 
-Ví dụ:
+Example:
 
 ```java
 String key = ProgressKeys.current(
@@ -374,9 +374,9 @@ String key = ProgressKeys.current(
 // course-progress::acme::learner-17::course-42::current
 ```
 
-**Lưu ý thiết kế:** regex chỉ phù hợp khi ứng dụng định nghĩa ID nội bộ theo chính bộ ký tự đó. Nếu learnerId hoặc courseId có thể là mã Unicode hoặc dấu đặc biệt, cần encode/escape **một-một** theo một hợp đồng rõ ràng. Đừng thay thế bộ kiểm tra bằng xóa mọi ký tự khác regex vì có thể làm hai ID khác nhau trở thành trùng nhau.
+**Design note:** regexes only fit when the application defines internal IDs using that exact character set. If `learnerId` or `courseId` can contain Unicode or special characters, apply a **one-to-one** encoding/escaping under an explicit contract. Never replace validation by stripping characters outside the regex, as doing so can make two distinct IDs collide.
 
-### 6.1. Repository sử dụng key hoàn chỉnh
+### 6.1. Repository Using the Complete Key
 
 ```java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -407,22 +407,22 @@ public final class ProgressReader {
 }
 ```
 
-`authorizedTenantId` ở ví dụ đã được lấy từ ngữ cảnh xác thực và kiểm tra quyền. Trường hợp đọc qua `CouchbaseTemplate` hoặc KV Java SDK, cũng phải dùng **đúng key** và **đúng collection**.
+In the example, `authorizedTenantId` comes from the authenticated and authorized context. When reading via `CouchbaseTemplate` or the KV Java SDK, you must likewise use **the exact key** and **the exact collection**.
 
-### 6.2. Đồng bộ cách framework tạo với cách service đọc
+### 6.2. Aligning Framework Generation with Service Reads
 
-Nếu một service tạo ID bằng `@GeneratedValue(USE_ATTRIBUTES)`, còn service khác dùng `ProgressKeys.current(...)`, cần **integration test** kiểm tra hai cách tạo cho cùng dữ liệu ra **đúng một chuỗi**. Một hàm helper giống về mặt lý thuyết không đủ chứng minh framework của phiên bản đang dùng sinh cùng kết quả.
+If one service builds IDs with `@GeneratedValue(USE_ATTRIBUTES)` while another calls `ProgressKeys.current(...)`, you need an **integration test** verifying that both produce **the exact same string** for identical inputs. A theoretically matching helper is not enough to prove the deployed framework version generates the same output.
 
-Đối với ứng dụng có nhiều team và ngôn ngữ lập trình, cân nhắc mô tả key grammar như một hợp đồng phiên bản hóa kèm test vectors. Không buộc các team sao chép mã Java; yêu cầu là **cùng input → cùng byte string**.
+For applications spanning multiple teams and programming languages, consider publishing the key grammar as a versioned contract with test vectors. Do not force teams to copy Java code; the requirement is **same inputs → same byte string**.
 
-## 7. Ghi đồng thời, retry và tính duy nhất
+## 7. Concurrent Writes, Retries, and Uniqueness
 
-Cùng một key có thể xuất hiện vì hai nguyên nhân khác nhau:
+The same key can appear for two different reasons:
 
-- **Cùng thực thể** được tạo lại do retry hoặc hai request đồng thời.
-- **Hai thực thể khác nhau** va chạm do thiếu tenant, đảo thứ tự, chuẩn hóa sai hoặc cắt cụt ID.
+- **The same entity** is being created again due to a retry or two concurrent requests.
+- **Two different entities** collide due to a missing tenant, swapped ordering, broken normalization, or ID truncation.
 
-Để tạo document mới mà không ghi đè document đã tồn tại, Couchbase Java SDK cung cấp `Collection.insert(key, body)`. Nếu key đã tồn tại trong collection, thao tác trả về `DocumentExistsException`.
+To create a new document without overwriting an existing one, the Couchbase Java SDK provides `Collection.insert(key, body)`. If the key already exists in the collection, the operation throws `DocumentExistsException`.
 
 ```java
 import com.couchbase.client.core.error.DocumentExistsException;
@@ -448,36 +448,36 @@ public void insertNewProgress(
         collection.insert(key, body);
     } catch (DocumentExistsException ex) {
         throw new IllegalStateException(
-                "Tiến độ đã tồn tại", ex);
+                "Progress already exists", ex);
     }
 }
 ```
 
-Đoạn SDK là minh họa **độc lập** cho ngữ nghĩa tạo mới. Khi trộn thao tác SDK trực tiếp và Spring Data mapping, phải đảm bảo body và metadata tương thích với entity được repository đọc. Không giả định một JSON tối giản tự tương thích với mọi cấu hình Spring Data.
+This SDK snippet is a **standalone** illustration of create-only semantics. When mixing direct SDK calls with Spring Data mapping, keep body and metadata compatible with the entity read by the repository. Do not assume a minimal JSON payload is automatically compatible with every Spring Data configuration.
 
-Lệnh `insert` giúp kiểm soát key đang tồn tại; nó không tự chứng minh hai request có cùng payload hay cùng ý nghĩa nghiệp vụ. Muốn retry an toàn cần idempotency key hoặc cách đối chiếu yêu cầu đã xử lý.
+`insert` guards against an already-existing key; it does not by itself prove two requests have the same payload or business intent. Safe retries require an idempotency key or comparing against the recorded request.
 
-**Không** dùng `existsById(key)` rồi `save(document)` như một cơ chế chống tạo trùng trong cạnh tranh: hai luồng có thể đều thấy “chưa tồn tại” trước khi ghi. Khi cập nhật document đã có, dùng CAS/`@Version` và xử lý xung đột nếu nghiệp vụ cần bảo vệ khỏi ghi đè.
+**Do not** use `existsById(key)` followed by `save(document)` to guard against duplicate creation under concurrency: two threads can both observe absence before either writes. When updating an existing document, use CAS/`@Version` and conflict handling if overwrites must be prevented.
 
-### 7.1. Điều gì xảy ra nếu key chứa một UUID ngẫu nhiên?
+### 7.1. What Happens If a Key Contains a Random UUID?
 
-Với các thực thể như lần đăng ký học mới, UUID là lựa chọn hợp lý. Nhưng UUID phải được cấp **một lần cho một thực thể**, rồi giữ qua retry. Nếu sinh một UUID mới mỗi lần xử lý lại webhook/request, hệ thống có thể tạo hai document khác key dù đây vẫn là một sự kiện nghiệp vụ.
+For entities such as a new course enrollment, a UUID is a sensible choice. However, the UUID must be issued **once per entity** and preserved across retries. Generating a fresh UUID each time a webhook/request is reprocessed can create two documents with different keys for the same business event.
 
 ```text
-Lần đầu: order::acme::uuid-A
-Retry:   order::acme::uuid-B   <- có nguy cơ tạo đơn thứ hai
+First attempt: order::acme::uuid-A
+Retry:         order::acme::uuid-B   <- risks creating a second order
 ```
 
-Dùng ID nghiệp vụ ổn định, idempotency key hoặc ánh xạ requestId → UUID để duy trì danh tính; không đưa “thời điểm retry” vào khóa.
+Use a stable business ID, an idempotency key, or a `requestId → UUID` mapping to preserve identity; never put a "retry timestamp" into the key.
 
-## 8. SQL++ và chỉ mục: thứ tự key không thay thế truy vấn
+## 8. SQL++ and Indexes: Key Ordering Does Not Replace Queries
 
-Giả sử cần hiển thị mọi tiến độ của `course-42` trong tenant `acme` có tỷ lệ hoàn thành dưới 100%. Key đã biết kiểu `course-progress::<tenant>::<learner>::<course>::current`, nhưng API **chưa biết learnerId của từng document**, nên không thể gọi `findById` cho cả danh sách.
+Suppose you need to display all progress records for `course-42` in tenant `acme` that have completion below 100%. The key pattern is `course-progress::<tenant>::<learner>::<course>::current`, yet the API **does not know each document's `learnerId`**, so it cannot call `findById` for the list.
 
-Thiết kế query và index tách khỏi hợp đồng key:
+Design queries and indexes separately from the key contract:
 
 ```sql
--- Bucket/scope/collection sau đây chỉ là ví dụ.
+-- The bucket/scope/collection below are examples only.
 CREATE INDEX ix_progress_tenant_course_percent
 ON `learning`.`academy`.`progress`(
     tenantId, courseId, completedPercent
@@ -495,60 +495,60 @@ WHERE p.tenantId = $tenantId
   AND p.completedPercent < 100;
 ```
 
-Giá trị `$tenantId` và `$courseId` được **bind bằng tham số**, không nối input người dùng vào SQL++. Các thuộc tính `tenantId`, `courseId`, `completedPercent` phải có trong JSON body. Khi phân tích hiệu năng, kiểm tra `EXPLAIN`, độ chọn lọc và độ nhất quán của query theo workload thực.
+`$tenantId` and `$courseId` are **bound as parameters**, never concatenated from user input into SQL++. Attributes `tenantId`, `courseId`, and `completedPercent` must exist in the JSON body. When analyzing performance, inspect `EXPLAIN`, selectivity, and query consistency under realistic workloads.
 
-Một tiền tố chung `course-progress::acme::` không đảm bảo các document được đặt cùng partition; Couchbase phân phối key theo cơ chế băm. Không thể lấy thứ tự thành phần của document key để suy ra thứ tự lưu trữ vật lý hay kết quả `ORDER BY` của SQL++.
+A shared prefix `course-progress::acme::` does not ensure documents are co-located on the same partition; Couchbase distributes keys via hashing. You cannot infer physical storage order or SQL++ `ORDER BY` results from document key component order.
 
-Với luồng đọc một document vừa ghi khi đã biết ID, truy cập KV thường là đường đơn giản hơn query qua chỉ mục. Khi cần SQL++ nhìn thấy ngay các thay đổi, lựa chọn mức scan consistency phù hợp với yêu cầu và chi phí vận hành.
+For reading a single just-written document when the ID is known, KV access is usually simpler than an indexed query. When SQL++ must see changes immediately, pick a scan consistency level matched to requirements and operational cost.
 
-## 9. Migration nếu cần đổi thứ tự, delimiter hoặc namespace
+## 9. Migration When Changing Order, Delimiter, or Namespace
 
-Giả sử phiên bản ban đầu dùng:
+Suppose version 1 used:
 
 ```text
 v1: progress.acme.learner-17.course-42
 ```
 
-Sau đó nhóm phát triển muốn đổi sang:
+Later the team wants to switch to:
 
 ```text
 v2: course-progress::acme::learner-17::course-42::current
 ```
 
-Dữ liệu đã lưu theo v1 **không tự chuyển sang ID v2** khi đổi annotation hoặc helper. Một quy trình chuyển đổi cẩn trọng:
+Data already stored under v1 **does not automatically move to v2 IDs** when you edit annotations or helpers. A careful migration process:
 
-1. **Công bố hợp đồng v2** (loại, thứ tự, delimiter, chuẩn hóa, byte encoding), kèm test vectors.
-2. **Xác định thời điểm chuyển ghi** hoặc cơ chế phối hợp dual-write; tránh hai nguồn sự thật được cập nhật độc lập.
-3. **Đọc dữ liệu cũ và ghi dưới key mới**, giữ nguyên các trường nghiệp vụ cần thiết; xử lý TTL, CAS và liên kết đến document khác.
-4. **Chuyển các đường đọc**, có thể hỗ trợ fallback đọc v1 trong thời gian ngắn nếu cần tương thích.
-5. **Theo dõi kết quả**: số document chuyển, xung đột ID, lỗi đọc, sự kiện và cache tham chiếu key cũ.
-6. **Loại bỏ key cũ** sau khi xác minh dữ liệu, đồng bộ writer và tính đầy đủ của các tham chiếu.
+1. **Publish the v2 contract** (type, order, delimiter, normalization, byte encoding) along with test vectors.
+2. **Establish a write cutover** or coordinated dual-write mechanism; avoid two independent sources of truth diverging.
+3. **Read old data and write under the new keys**, preserving required business fields; handle TTL, CAS, and links to other documents.
+4. **Switch read paths**, optionally supporting temporary v1 fallback reads when compatibility is needed.
+5. **Monitor outcomes**: migrated document count, ID conflicts, read errors, events, and caches referencing old keys.
+6. **Remove old keys** only after verifying data, writer synchronization, and completeness of references.
 
-Nếu việc đổi ID liên quan nhiều document, cần cân nhắc transaction hoặc quy trình bù trừ và khôi phục. Không nên chỉ sửa `@Id` của một entity đang tồn tại rồi gọi `save` và giả định mọi tham chiếu tự cập nhật.
+If ID changes span multiple documents, consider transactions or a compensation and recovery workflow. Never simply change `@Id` on an existing entity, call `save`, and assume all references update automatically.
 
-**Nguyên tắc versioning:** nếu chỉ thay cấu trúc body JSON, có thể dùng trường `schemaVersion` thay vì đổi key. Chỉ đổi quy ước key khi thực sự cần thay danh tính hoặc namespace.
+**Versioning principle:** if only the JSON body structure changes, use a `schemaVersion` field instead of changing the key. Only change the key convention when you genuinely need to change identity or namespaces.
 
-## 10. Kiểm thử hợp đồng khóa
+## 10. Testing the Key Contract
 
-Các trường hợp nên kiểm thử trước khi triển khai:
+Cases to test before deployment:
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Cùng bộ `tenantId, learnerId, courseId` | Cùng key ở mọi lần gọi |
-| Đảo `learnerId` và `courseId` | Key khác; test phát hiện thay đổi cấu trúc ngoài ý muốn |
-| Khác tenant, cùng learner/course | Khác key nếu dùng chung collection |
-| Khác entity type, cùng mã | Khác key nhờ prefix |
-| Input chứa `::` hoặc ký tự ngoài chính sách | Bị từ chối hoặc encode một-một |
-| Input rỗng/`null` | Bị từ chối |
-| Chuỗi vượt giới hạn byte | Bị từ chối, không cắt cụt |
-| Entity mới với `@GeneratedValue` | Framework sinh đúng key dự kiến |
-| Entity đã có `@Id` | Không tự thay key khi cập nhật |
-| Hai `insert` cùng key | Một thành công, một bị báo tồn tại |
-| Update `completedPercent` | ID không thay đổi |
-| Đọc bằng repository ở collection khác | Không coi cùng ID là cùng document |
-| Query theo course | Có index thích hợp; không dựa vào KV wildcard |
+| Same `tenantId, learnerId, courseId` tuple | Same key across every call |
+| Swapped `learnerId` and `courseId` | Different key; test catches unintended structural changes |
+| Different tenant, same learner/course | Different key in a shared collection |
+| Different entity type, same code | Different key thanks to prefix |
+| Input containing `::` or disallowed characters | Rejected or encoded one-to-one |
+| Empty/`null` input | Rejected |
+| String exceeding byte limit | Rejected, never truncated |
+| New entity with `@GeneratedValue` | Framework generates the exact expected key |
+| Entity already has `@Id` | Does not automatically change key on update |
+| Two `insert` calls with the same key | One succeeds, the other reports already exists |
+| Updating `completedPercent` | ID remains unchanged |
+| Reading via repository in a different collection | Does not treat the same ID as the same document |
+| Querying by course | Backed by an appropriate index; does not rely on KV wildcards |
 
-Ví dụ kiểm thử đơn vị cho helper:
+Unit test example for the helper:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -583,53 +583,53 @@ class ProgressKeysTest {
 }
 ```
 
-Các unit test trên chỉ xác minh **helper**; để biết `@GeneratedValue(USE_ATTRIBUTES)` sinh đúng ID, cần integration test lưu entity vào Couchbase bằng repository rồi so sánh `saved.getId()` với `ProgressKeys.current(...)`. Đồng thời kiểm tra phép đọc theo ID đó và collection thực được cấu hình.
+The unit tests above only verify **the helper**; to confirm `@GeneratedValue(USE_ATTRIBUTES)` produces the exact same ID, write an integration test that saves the entity to Couchbase via the repository and compares `saved.getId()` with `ProgressKeys.current(...)`. Also verify reading by that ID against the configured collection.
 
-## 11. Bài tập tình huống: bản ghi điểm theo kỳ
+## 11. Case Study Exercise: Term Grade Reports
 
-Một nền tảng giáo dục lưu `GradeReport` cho mỗi học viên, khóa học và học kỳ. Mỗi học viên chỉ có **một bản chốt điểm** cho mỗi bộ `tenantId + learnerId + courseId + termId`. Điểm số có thể điều chỉnh, tên học kỳ có thể đổi cách hiển thị, nhưng `termId` nội bộ là bất biến.
+An education platform stores `GradeReport` per learner, course, and academic term. Each learner has only **one finalized grade report** per `tenantId + learnerId + courseId + termId`. Scores may be adjusted and term display names may change, but the internal `termId` is immutable.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Đề xuất thứ tự và dấu phân cách của document key.
-2. Xác định trường nào là thành phần định danh, trường nào chỉ lưu trong body.
-3. Giải thích điều gì xảy ra nếu đổi `termId` từ vị trí cuối sang vị trí đầu.
-4. Đề xuất cách tra cứu tất cả báo cáo điểm của một học viên trong một năm.
-5. Nêu cách xử lý khi hai service cùng tạo bản chốt điểm cho một bộ thành phần.
+1. Propose the component ordering and delimiter for the document key.
+2. Identify which fields belong in identity and which belong only in the body.
+3. Explain what happens if `termId` is moved from last position to first position.
+4. Propose how to look up all grade reports for a learner in a given academic year.
+5. Explain how to handle two services creating the finalized grade report for the same tuple concurrently.
 
-**Gợi ý thiết kế:**
+**Design suggestion:**
 
 ```text
 grade-report::<tenantId>::<learnerId>::<courseId>::<termId>
 ```
 
-Giữ `score`, `grade`, `displayTermName` và `updatedAt` trong body; không ghép chúng vào key vì có thể thay đổi. Với `@GeneratedValue(USE_ATTRIBUTES)`, dùng `@IdPrefix(order=0)` cho `grade-report`, rồi `@IdAttribute(order=0..3)` theo thứ tự tenant, learner, course, term và `delimiter="::"`.
+Keep `score`, `grade`, `displayTermName`, and `updatedAt` in the body; do not put them in the key because they can change. With `@GeneratedValue(USE_ATTRIBUTES)`, place `@IdPrefix(order=0)` on `grade-report`, followed by `@IdAttribute(order=0..3)` in tenant, learner, course, term order and `delimiter="::"`.
 
-Đổi thứ tự `termId` là đổi key của toàn bộ các bản ghi đã lưu; không áp dụng chỉ bằng cách sửa annotation. Để tìm tất cả báo cáo điểm trong năm học, lưu `year` hoặc thông tin phân loại cần thiết trong body và dùng SQL++ với index thích hợp. Khi hai service cùng tạo một bản chốt, thao tác `insert-if-absent` giúp chống ghi đè và ứng dụng phải xử lý trùng key hoặc retry theo nghiệp vụ.
+Reordering `termId` changes the keys of all stored records; editing annotations alone will not migrate them. To find all grade reports in an academic year, store `year` or the required classification field in the body and use SQL++ with a suitable index. When two services create the same report concurrently, `insert-if-absent` prevents overwrites and the application must handle key conflicts or retries per business rules.
 
-## 12. Checklist thiết kế trước khi đưa vào production
+## 12. Pre-Production Design Checklist
 
-1. Đã xác định **phạm vi duy nhất** theo collection, tenant và loại entity?
-2. Đã viết một **grammar key** có thứ tự cố định, ví dụ `kind::tenant::stable-id`?
-3. Đã chỉ rõ dấu phân cách và chính sách cấm/escape dấu đó trong mỗi thành phần?
-4. Cùng một input có tạo cùng **chuỗi byte** ở mọi service và mọi lần retry?
-5. Các thành phần có bất biến trong vòng đời thực thể, không chứa status/time/CAS?
-6. Đã tránh đưa thông tin cá nhân, bí mật và tên hiển thị dễ thay đổi vào key?
-7. Đã kiểm tra **giới hạn 250 byte UTF-8**, từ chối ID quá dài thay vì cắt?
-8. Đã đặt `order` tường minh cho các `@IdAttribute`/prefix/suffix và cấu hình đúng `delimiter`?
-9. Đã kiểm chứng key do Spring Data tự sinh khớp với key helper đọc lại?
-10. Repository, `CouchbaseTemplate` và SDK KV có cùng cấu hình bucket/scope/collection?
-11. Đã chọn ngữ nghĩa `insert` cho create và CAS/`@Version` cho update khi cần?
-12. Retry/idempotency đã được xử lý để không sinh bản ghi nghiệp vụ trùng?
-13. Các nhu cầu lọc/liệt kê đã có trường body và chỉ mục SQL++ tương ứng?
-14. Có kế hoạch migration rõ ràng nếu đổi thứ tự, prefix, suffix, delimiter hoặc canonicalization?
+1. Have you defined the **uniqueness scope** by collection, tenant, and entity type?
+2. Have you written a fixed-order **key grammar**, such as `kind::tenant::stable-id`?
+3. Have you specified the delimiter and policy forbidding/escaping it inside each component?
+4. Do identical inputs produce the exact same **byte string** across all services and retries?
+5. Are all components immutable over the entity lifecycle, free of status/time/CAS?
+6. Have you avoided personal data, secrets, and mutable display names in keys?
+7. Do you enforce the **250-byte UTF-8 limit**, rejecting oversized IDs rather than truncating?
+8. Are explicit `order` values set on `@IdAttribute`/prefix/suffix annotations with the right `delimiter`?
+9. Have you verified Spring Data auto-generated keys match the read-side key helper?
+10. Do repositories, `CouchbaseTemplate`, and KV SDK calls target the same bucket/scope/collection?
+11. Did you choose `insert` semantics for creates and CAS/`@Version` for updates where needed?
+12. Are retries/idempotency handled so duplicate business records are not created?
+13. Do filtering/listing needs have body fields and matching SQL++ indexes?
+14. Is there a clear migration plan if order, prefix, suffix, delimiter, or canonicalization must change?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Couchbase Reference — Auto generating keys](https://docs.spring.io/spring-data/couchbase/reference/couchbase/autokeygeneration.html): chiến lược `USE_ATTRIBUTES` và cách sử dụng `@IdPrefix`, `@IdAttribute`, `@IdSuffix`, `order`, `delimiter`.
-- [Spring Data Couchbase Javadoc — GeneratedValue](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/id/GeneratedValue.html): khai báo `strategy` và `delimiter`.
-- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): thao tác KV theo document key, trong đó có `insert`, `get` và CAS.
+- [Spring Data Couchbase Reference — Auto generating keys](https://docs.spring.io/spring-data/couchbase/reference/couchbase/autokeygeneration.html): `USE_ATTRIBUTES` strategy and using `@IdPrefix`, `@IdAttribute`, `@IdSuffix`, `order`, and `delimiter`.
+- [Spring Data Couchbase Javadoc — GeneratedValue](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/id/GeneratedValue.html): declaring `strategy` and `delimiter`.
+- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): KV operations by document key, including `insert`, `get`, and CAS.
 
-## Kết luận
+## Conclusion
 
-Trong Spring Data Couchbase, **thứ tự thành phần**, **dấu phân cách** và **tính ổn định của key** phải được thiết kế như một hợp đồng định danh thống nhất. Một thay đổi nhỏ trong thứ tự, delimiter hoặc chuẩn hóa có thể tạo ra document ID mới, khiến đường ghi và đọc lệch nhau và phải migration dữ liệu. Hãy dùng thành phần bất biến, kiểm tra va chạm và giới hạn byte, cấu hình `@GeneratedValue(USE_ATTRIBUTES)`/`order`/`delimiter` nhất quán hoặc áp dụng một KeyFactory xác định; đồng thời tách bài toán truy cập KV khỏi SQL++/index và xử lý riêng concurrency, CAS, TTL, idempotency và phân quyền tenant.
+In Spring Data Couchbase, **component ordering**, **delimiters**, and **key stability** must be designed as one unified identity contract. Even a minor change in ordering, delimiter, or normalization produces a brand-new document ID, causing writes and reads to diverge and forcing a data migration. Use immutable components, test for collisions and byte limits, configure `@GeneratedValue(USE_ATTRIBUTES)`/`order`/`delimiter` consistently or adopt a deterministic `KeyFactory`, and keep KV access separate from SQL++/indexes while explicitly addressing concurrency, CAS, TTL, idempotency, and tenant authorization.

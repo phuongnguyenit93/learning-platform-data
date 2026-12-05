@@ -1,34 +1,34 @@
-# Content-Disposition và trách nhiệm của lớp phục vụ tệp
+# Content-Disposition and File-Serving Layer Responsibilities
 
-## 1. Bối cảnh: trả một tệp không chỉ là gửi các byte
+## 1. Context: Serving a File Is More Than Sending Bytes
 
-Một ứng dụng dùng Spring Security phục vụ nhiều loại tài nguyên: CSS và JavaScript công khai, ảnh đại diện, hợp đồng PDF, bảng lương, tài liệu do người dùng tải lên và bản xuất dữ liệu từ hệ thống. Với `GET /api/documents/{id}/download`, máy chủ không chỉ cần trả đúng nội dung; còn phải quyết định:
+A Spring Security application serves many kinds of resources: public CSS and JavaScript, avatars, PDF contracts, payslips, user-uploaded documents, and system exports. For `GET /api/documents/{id}/download`, the server must not only return the right content; it must also decide:
 
-- Người yêu cầu **có quyền** xem và tải **chính tệp đó** hay không.
-- Response là dữ liệu muốn browser **hiển thị trong trang** hay **xử lý như tệp tải xuống**.
-- `Content-Type` có mô tả đúng bytes và `Content-Disposition` có đề xuất cách xử lý/tên tệp an toàn hay không.
-- Có cho HTTP cache ở trình duyệt, reverse proxy hoặc CDN lưu response không.
-- Có cần hỗ trợ file lớn, truyền luồng, `Range`/`206 Partial Content` và tải tiếp hay không.
-- Khi có lỗi hoặc người dùng đăng xuất, dữ liệu có thể bị phát lại hoặc nằm trong storage phía client như thế nào.
+- Whether the requester **is authorized** to view and download **that exact file**.
+- Whether the response is meant for the browser to **display inline** or **handle as a file download**.
+- Whether `Content-Type` accurately describes the bytes and `Content-Disposition` suggests safe handling/filename.
+- Whether HTTP caches in the browser, reverse proxy, or CDN may store the response.
+- Whether large files, streaming, `Range`/`206 Partial Content`, and resumable downloads must be supported.
+- When an error occurs or the user logs out, how data could be replayed or linger in client-side storage.
 
-Nếu sai bất kỳ bước nào, `Content-Disposition: attachment` **không thể tự ngăn rò rỉ dữ liệu, path traversal, XSS do file không đáng tin, hoặc quyền đọc chéo tài khoản**.
+If any step fails, `Content-Disposition: attachment` **cannot by itself prevent data leaks, path traversal, XSS via untrusted files, or cross-account reads**.
 
-Bài thuộc chương **Bộ nhớ đệm và MIME** của mô-đun **SPRING_SECURITY_HTTP_PROTECTION**. Trong phạm vi các lớp phòng vệ HTTP/trình duyệt như CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session, bài này tập trung vào **`Content-Disposition` và trách nhiệm của lớp phục vụ tệp** trong cả Spring MVC/Servlet lẫn Spring WebFlux/Reactive. Người học sẽ thiết kế endpoint download an toàn, phân biệt luồng inline/attachment, kiểm thử header, phân quyền, cache/CDN và chẩn đoán sự cố triển khai.
+This lesson belongs to the **Caching and MIME** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module. Within HTTP/browser defense layers such as CSRF, CORS, security headers, CSP, HSTS, HTTP firewalls, and session protection, this lesson focuses on **`Content-Disposition` and file-serving layer responsibilities** in both Spring MVC/Servlet and Spring WebFlux/Reactive. Learners will design secure download endpoints, distinguish inline/attachment flows, test headers, authorization, and caching/CDNs, and diagnose deployment issues.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `inline`, `attachment`, `filename` và `filename*` theo ngữ nghĩa HTTP; phân biệt với multipart upload.
-2. Chọn `Content-Type`, `Content-Disposition`, `Cache-Control` và `X-Content-Type-Options` phù hợp với tài liệu công khai, tài liệu riêng và tệp không đáng tin.
-3. Xây dựng lớp phục vụ tệp có bước **xác thực, phân quyền trên bản ghi, tra cứu storage key an toàn, chuẩn hóa tên tải xuống và streaming có kiểm soát**.
-4. Trả `ResponseEntity<Resource>` qua Spring MVC và Reactive, hiểu điều kiện hỗ trợ HTTP Range.
-5. Tránh các lỗi phổ biến như IDOR, path traversal, header injection, content sniffing, cache dùng chung và redirect signed URL không kiểm soát.
-6. Viết kiểm thử cả luồng thành công và bị từ chối, từ đơn vị ứng dụng đến trình duyệt/CDN.
+1. Explain `inline`, `attachment`, `filename`, and `filename*` under HTTP semantics, and distinguish them from multipart uploads.
+2. Choose `Content-Type`, `Content-Disposition`, `Cache-Control`, and `X-Content-Type-Options` suited for public documents, private documents, and untrusted files.
+3. Build a file-serving layer with **authentication, record-level authorization, safe storage key lookup, download filename normalization, and controlled streaming**.
+4. Return `ResponseEntity<Resource>` in Spring MVC and Reactive, understanding the conditions for HTTP Range support.
+5. Avoid common flaws such as IDOR, path traversal, header injection, content sniffing, shared caching, and uncontrolled signed URL redirects.
+6. Write tests for both authorized and denied paths, from application unit tests to browser/CDN checks.
 
-## 2. `Content-Disposition` là gì?
+## 2. What Is `Content-Disposition`?
 
-`Content-Disposition` là HTTP response header biểu đạt **cách user agent nên trình bày hoặc xử lý nội dung của response**, thường là hiển thị nội tuyến (*inline*) hoặc tải xuống (*attachment*). Nó không thay `Content-Type`, không tự xác minh định dạng, và không cấp quyền cho người gọi.
+`Content-Disposition` is an HTTP response header expressing **how the user agent should present or handle the response content**, typically rendered inline (*inline*) or downloaded (*attachment*). It does not replace `Content-Type`, does not verify file format, and does not grant permissions to the caller.
 
-Hai ví dụ cùng chứa bytes PDF nhưng diễn đạt **ý định khác nhau**:
+Two examples carrying the same PDF bytes yet expressing **different intent**:
 
 ```http
 HTTP/1.1 200 OK
@@ -42,35 +42,35 @@ Content-Type: application/pdf
 Content-Disposition: attachment; filename="manual.pdf"
 ```
 
-Browser có thể hiển thị PDF với `inline` nếu hỗ trợ và chính sách cho phép; với `attachment`, browser thường xử lý như một tệp tải xuống và có thể gợi ý tên tệp. Cách hiện hộp thoại Save As hoặc tự lưu phụ thuộc trình duyệt, cài đặt, download manager và hệ điều hành. **Không có bảo đảm mọi trình duyệt sẽ thực hiện một hành vi giống hệt nhau.**
+Browsers can display the PDF with `inline` if supported and permitted by policy; with `attachment`, browsers typically treat it as a download and may suggest the filename. Whether a Save As dialog appears or the file saves automatically depends on the browser, user settings, download manager, and OS. **There is no guarantee every browser behaves identically.**
 
-### 2.1. Các directive và tham số chính
+### 2.1. Key Directives and Parameters
 
-| Thành phần | Ý nghĩa | Lưu ý |
+| Component | Meaning | Notes |
 | --- | --- | --- |
-| `inline` | Cho phép hiển thị như một phần trang/trình xem nếu user agent hỗ trợ | **Không** làm nội dung không đáng tin trở nên an toàn |
-| `attachment` | Yêu cầu browser xem response như tệp đính kèm/tải xuống | Không kiểm tra người tải, không loại bỏ mã độc trong tệp |
-| `filename="file.pdf"` | Tên tệp gợi ý, tương thích rộng với client | Cần quote/escape và chuẩn hóa; client có thể sửa tên khi lưu |
-| `filename*=UTF-8''...` | Tên tệp gợi ý theo mã hóa mở rộng (RFC 8187) | Hữu ích cho tiếng Việt và Unicode; hỗ trợ tùy user agent |
-| Không gửi header | Browser quyết định theo MIME, ngữ cảnh và chính sách của nó | Không nên dựa vào mặc định khi yêu cầu tải xuống là quan trọng |
+| `inline` | Permits displaying as part of a page/viewer if supported by the user agent | **Does not** make untrusted content safe |
+| `attachment` | Instructs the browser to treat the response as an attachment/download | Does not verify the downloader or remove malware in the file |
+| `filename="file.pdf"` | Suggested filename, broadly compatible across clients | Must be quoted/escaped and normalized; clients may alter names when saving |
+| `filename*=UTF-8''...` | Extended-encoded suggested filename (RFC 8187) | Useful for Vietnamese and Unicode; support depends on user agent |
+| Header omitted | Browser decides per MIME, context, and internal policy | Do not rely on defaults when forcing a download matters |
 
-Ví dụ định dạng một dòng hợp lệ:
+Valid single-line format example:
 
 ```http
 Content-Disposition: attachment; filename="bao-cao.pdf"
 ```
 
-Ví dụ tên Unicode:
+Unicode filename example:
 
 ```http
 Content-Disposition: attachment; filename="bao-cao.pdf"; filename*=UTF-8''b%C3%A1o-c%C3%A1o.pdf
 ```
 
-Khi cả hai tham số được gửi, client hiểu `filename*` nên ưu tiên giá trị đó. `filename` ASCII giúp tương thích client cũ. Tuy nhiên, **không nên tự ghép `filename*` từ raw input**; dùng API encoding của framework và thử trình duyệt mục tiêu.
+When both parameters are sent, clients supporting `filename*` should prefer that value. ASCII `filename` aids compatibility with older clients. However, **never manually assemble `filename*` from raw input**; use the framework's encoding API and test target browsers.
 
-### 2.2. `Content-Type` không phải `Content-Disposition`
+### 2.2. `Content-Type` Is Not `Content-Disposition`
 
-Giả sử cùng URL trả một PDF riêng tư:
+Suppose the same URL returns a private PDF:
 
 ```http
 HTTP/1.1 200 OK
@@ -80,18 +80,18 @@ Cache-Control: no-store
 X-Content-Type-Options: nosniff
 ```
 
-Bốn header xử lý bốn trách nhiệm:
+Four headers address four responsibilities:
 
-- `Content-Type`: representation là PDF thực sự.
-- `Content-Disposition`: đề nghị tải xuống và tên file.
-- `Cache-Control`: không cho HTTP cache tuân thủ chuẩn lưu body riêng tư.
-- `X-Content-Type-Options: nosniff`: hạn chế browser sử dụng response sai MIME trong các ngữ cảnh tiêu chuẩn quy định.
+- `Content-Type`: the representation is genuinely a PDF.
+- `Content-Disposition`: recommends downloading and suggests a filename.
+- `Cache-Control`: prevents compliant HTTP caches from storing the private body.
+- `X-Content-Type-Options: nosniff`: restricts browsers from using mismatched MIME responses in spec-defined contexts.
 
-**Authentication và authorization vẫn là những bước riêng**: dù header đúng hoàn toàn, nếu Bob có thể đổi ID để tải hóa đơn của Alice thì endpoint vẫn có lỗ hổng.
+**Authentication and authorization remain separate steps**: even with completely accurate headers, if Bob can swap an ID to download Alice's invoice, the endpoint is still vulnerable.
 
-### 2.3. `Content-Disposition` của multipart upload là chuyện khác
+### 2.3. `Content-Disposition` in Multipart Uploads Is Different
 
-Một form upload có thể gửi:
+An upload form may send:
 
 ```http
 POST /api/uploads HTTP/1.1
@@ -105,70 +105,70 @@ Content-Type: application/pdf
 --demo--
 ```
 
-`form-data` trong **multipart part** mô tả trường form và tên file phía client; nó **không phải** directive download của response. Tên `filename` khi upload là dữ liệu đầu vào **không đáng tin**: không dùng nó làm đường dẫn lưu trên máy chủ, không dùng làm tên hiển thị/tải xuống khi chưa làm sạch.
+`form-data` in a **multipart part** describes the form field and client-side filename; it is **not** a response download directive. The uploaded `filename` is **untrusted input**: never use it as a server storage path, and never use it as a display/download name without sanitization.
 
-Đặc biệt, `filename*` của response download theo RFC 6266/8187 không nên được bê nguyên cách dùng sang multipart form-data; các quy tắc của RFC 7578 khác nhau.
+In particular, RFC 6266/8187 `filename*` conventions for download responses must not be copied verbatim to multipart `form-data`; RFC 7578 rules differ.
 
-## 3. `inline` hay `attachment`: chọn theo nguồn gốc và độ tin cậy
+## 3. `inline` vs. `attachment`: Choose by Source and Trust Level
 
-Một hệ thống có thể cho phép preview PDF đã được tạo bởi chính ứng dụng nhưng yêu cầu tải xuống đối với file upload chưa đáng tin. Không nên quyết định chỉ dựa vào đuôi `.html` hoặc `.pdf`.
+A system may permit previewing PDFs generated by the application itself while requiring downloads for untrusted uploaded files. Never decide solely based on `.html` or `.pdf` extensions.
 
-| Nhóm tệp | Cách xử lý gợi ý | Lý do |
+| File category | Suggested handling | Rationale |
 | --- | --- | --- |
-| PDF hướng dẫn công khai đã kiểm soát nội dung | `application/pdf`; `inline` hoặc `attachment` tùy sản phẩm | Có thể preview; cache public nếu bytes công khai |
-| Hóa đơn PDF riêng tư, định dạng đã xác minh | `application/pdf` + `attachment` + `no-store` | Tránh preview không cần thiết, bảo vệ cache |
-| Ảnh công khai của sản phẩm | `image/png` / `image/jpeg`; thường inline | Phù hợp cho `<img>`; cache có thể dài nếu URL version hóa |
-| CSV xuất dữ liệu người dùng | `text/csv` + `attachment` + `no-store` | Tránh shared cache, hướng tải xuống; còn cần xử lý CSV/formula injection |
-| File upload bất kỳ/chưa đáng tin | `application/octet-stream` + `attachment`, cân nhắc origin tách biệt | Không cố để browser render HTML/SVG dưới origin ứng dụng |
-| HTML do người dùng tự viết, cần preview | Chỉ preview trong môi trường **sandbox/origin riêng** với quy tắc rõ ràng | `inline` trên origin có cookie ứng dụng có thể nguy hiểm |
-| ZIP/ảnh/tài liệu được upload nhưng chỉ nội bộ | MIME đã được xác thực hoặc `octet-stream`; attachment theo mục đích | Kiểm tra loại file, quyền, giới hạn kích thước và malware |
+| Public guide PDF with verified content | `application/pdf`; `inline` or `attachment` per product | Safe to preview; publicly cacheable if bytes are public |
+| Private PDF invoice, format verified | `application/pdf` + `attachment` + `no-store` | Avoid unnecessary inline preview, protect cache |
+| Public product images | `image/png` / `image/jpeg`; usually inline | Suitable for `<img>`; long cache if URL is versioned |
+| User data CSV export | `text/csv` + `attachment` + `no-store` | Avoid shared caches, prompt download; also guard against CSV/formula injection |
+| Arbitrary/untrusted uploaded file | `application/octet-stream` + `attachment`, consider separate origin | Never let browsers render HTML/SVG under the application origin |
+| User-authored HTML needing preview | Preview only in a **sandboxed/isolated origin** with strict rules | `inline` on an origin holding app cookies is dangerous |
+| Internal-only uploaded ZIP/images/docs | Verified MIME or `octet-stream`; attachment per intent | Validate file types, permissions, size limits, and malware |
 
-`attachment` là tín hiệu hữu ích nhưng **không phải sandbox**: người dùng có thể mở tệp đã tải trong trình duyệt hoặc ứng dụng khác. Với SVG/HTML/PDF do người ngoài cung cấp, vẫn cần validation, malware scanning nếu quy trình yêu cầu, và thiết kế nguồn gốc an toàn.
+`attachment` is a helpful signal, yet **not a sandbox**: users can still open downloaded files in a browser or another application. For externally supplied SVG/HTML/PDF, validation, malware scanning (where required), and safe origin design remain essential.
 
-## 4. Tên file tải xuống: dữ liệu hiển thị không phải storage key
+## 4. Download Filenames: Display Metadata Is Not a Storage Key
 
-Lỗi thiết kế phổ biến là sử dụng cùng một chuỗi cho cả **đường dẫn lưu vật lý** và **tên tải xuống**. Điều này làm tăng nguy cơ path traversal, lộ tên thư mục, chèn ký tự điều khiển hoặc ghi đè tệp.
+A common design mistake is using the same string for both the **physical storage path** and the **download filename**. This increases the risk of path traversal, exposing directory names, control-character injection, or file overwrites.
 
-Thiết kế tốt tách ba khái niệm:
+Good design separates three concepts:
 
-| Thuộc tính | Ví dụ | Nguồn và trách nhiệm |
+| Attribute | Example | Source and responsibility |
 | --- | --- | --- |
-| Public document ID | `bb40ecf4-...` | ID không mang đường dẫn; chỉ dùng để tra metadata |
-| Storage key nội bộ | `private/2026/11/7c8e...bin` | Server tự tạo hoặc metadata đã kiểm tra; **không** lấy trực tiếp từ tên file client |
-| Safe display/download name | `bao-cao-thang-11.pdf` | Metadata đã được chuẩn hóa, có fallback an toàn và giới hạn độ dài |
+| Public document ID | `bb40ecf4-...` | Path-free identifier; used only to look up metadata |
+| Internal storage key | `private/2026/11/7c8e...bin` | Server-generated or verified metadata; **never** taken directly from client filenames |
+| Safe display/download name | `bao-cao-thang-11.pdf` | Normalized metadata with safe fallback and length limit |
 
-Ví dụ upload `../../config/application.yml` không được tạo path trực tiếp từ chuỗi đó. Với một filename như `hóa-đơn.pdf`, vấn đề lại là mã hóa tiếng Việt hợp lệ trong `Content-Disposition`. Hai việc này **khác nhau**: mã hóa header đúng không đồng nghĩa đường dẫn lưu hoặc tên gợi ý đã an toàn.
+For example, uploading `../../config/application.yml` must never construct a filesystem path directly from that string. For a filename like `hóa-đơn.pdf`, the challenge is valid Vietnamese encoding in `Content-Disposition`. These two concerns are **distinct**: proper header encoding does not mean a storage path or suggested name is safe.
 
-### 4.1. Nguy cơ với filename chưa kiểm soát
+### 4.1. Risks with Unchecked Filenames
 
-- `../`, `..\\`, ký tự slash/backslash: có thể dẫn đến traversal nếu dùng làm path hoặc filename nguy hiểm khi client lưu.
-- CR, LF và ký tự điều khiển: nguy cơ phá cú pháp response header nếu tự nối chuỗi mà không kiểm tra.
-- Dấu nháy kép, chấm phẩy và ký tự không ASCII: yêu cầu encode/escape đúng quy tắc header.
-- Unicode bidirectional control, ký tự gần giống nhau: có thể làm tên file **trông khác** đuôi/thứ tự thật.
-- Tên file dài, tên đặc biệt của Windows hoặc tên bắt đầu bằng dấu chấm: có thể gây lỗi tương thích khi tải.
-- Double extension như `invoice.pdf.html`: có thể đánh lừa người dùng về định dạng thật.
-- Ký tự `%` và các escape sequence: client khác nhau có thể xử lý khác nhau.
+- `../`, `..\\`, slash/backslash characters: can lead to traversal if used in paths or unsafe filenames on client save.
+- CR, LF, and control characters: risk breaking response header syntax if concatenated unchecked.
+- Double quotes, semicolons, and non-ASCII characters: require proper header encoding/escaping rules.
+- Unicode bidirectional controls and homoglyphs: can make a filename **visually disguise** its true extension/order.
+- Long names, reserved Windows filenames, or leading dots: can cause client compatibility errors on download.
+- Double extensions like `invoice.pdf.html`: can mislead users about the real format.
+- `%` characters and escape sequences: different clients may handle them inconsistently.
 
-**Chiến lược:** Chuẩn hóa tên hiển thị theo allowlist ký tự/phạm vi Unicode cho phép, loại bỏ đường dẫn và control characters, giới hạn độ dài, kiểm tra extension theo định dạng thực, có tên fallback kiểu `download.bin`. Đây là phần việc của **file metadata/service**, không phải nhiệm vụ của browser.
+**Strategy:** Normalize display names against an allowlisted character/Unicode range, strip path segments and control characters, cap length, align extensions with verified formats, and provide a fallback name like `download.bin`. This belongs in the **file metadata/service layer**, not the browser.
 
-### 4.2. Dùng `ContentDisposition` builder của Spring
+### 4.2. Using Spring's `ContentDisposition` Builder
 
-Thay vì:
+Instead of:
 
 ```java
-// Sai: không ghép trực tiếp tên do client cung cấp.
+// Wrong: never concatenate client-supplied names directly.
 response.setHeader("Content-Disposition",
     "attachment; filename=\"" + untrustedName + "\"");
 ```
 
-hãy dùng:
+use:
 
 ```java
 import java.nio.charset.StandardCharsets;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 
-String safeName = "bao-cao-thang-11.pdf"; // Service đã chuẩn hóa.
+String safeName = "bao-cao-thang-11.pdf"; // Normalized by service.
 ContentDisposition value = ContentDisposition.attachment()
     .filename(safeName, StandardCharsets.UTF_8)
     .build();
@@ -177,78 +177,78 @@ response.setHeader(
     HttpHeaders.CONTENT_DISPOSITION, value.toString());
 ```
 
-`ContentDisposition` biết cách format/encode giá trị tham số theo API Spring. Nó **không tự xử lý mọi nguy cơ tên tệp hoặc thực hiện chính sách đặt tên của sản phẩm**. Phải luôn kết hợp với bước tạo `safeName` độc lập và kiểm thử tên có dấu, dấu nháy, backslash, khoảng trắng và control characters. Tùy phiên bản Spring, chuỗi header cuối có thể khác nhau; không viết test so khớp từng byte với một định dạng mã hóa tự đoán.
+`ContentDisposition` formats and encodes parameter values per Spring's API. It **does not automatically eliminate every filename hazard or enforce product naming rules**. Always pair it with an independent `safeName` sanitizer and test names containing accents, quotes, backslashes, spaces, and control characters. Depending on Spring version, the exact serialized header string may vary; do not write tests matching a guessed encoding byte-for-byte.
 
-### 4.3. Tên file response và multipart request khác nhau
+### 4.3. Response Filenames vs. Multipart Request Filenames
 
-Theo Spring `ContentDisposition.Builder`, overload `filename(name, UTF_8)` sử dụng encoding của tham số response; đừng dùng kiểu mã hóa mở rộng này khi xây dựng `Content-Disposition` cho một part `multipart/form-data` upload vì quy tắc RFC 7578 khác. Phía nhận upload phải kiểm tra tên file client gửi, không dùng API xây response download như cơ chế làm sạch tên đầu vào.
+Per Spring's `ContentDisposition.Builder`, the `filename(name, UTF_8)` overload uses response parameter encoding; do not use this extended encoding when building `Content-Disposition` for a `multipart/form-data` upload part because RFC 7578 rules differ. On the upload-receiving side, validate client-supplied filenames directly rather than treating the download response builder as an input sanitizer.
 
-## 5. Trách nhiệm thực sự của lớp phục vụ tệp
+## 5. True Responsibilities of the File-Serving Layer
 
-Một endpoint download an toàn là tổ hợp nhiều bước, không chỉ là một controller trả `Resource`:
+A secure download endpoint combines multiple steps, not merely a controller returning a `Resource`:
 
 ```mermaid
 flowchart TD
-    A["GET /api/documents/{id}/download"] --> B["Spring Security xác thực người gọi"]
-    B --> C["Service tra metadata theo ID"]
-    C --> D{"Người gọi có quyền với document + tenant?"}
-    D -- "Không" --> E["403 hoặc 404 theo chính sách; không phát bytes"]
-    D -- "Có" --> F["Xác minh trạng thái tệp, loại và storage key"]
-    F --> G["Tạo safe filename và response metadata"]
+    A["GET /api/documents/{id}/download"] --> B["Spring Security authenticates caller"]
+    B --> C["Service looks up metadata by ID"]
+    C --> D{"Is caller authorized for document + tenant?"}
+    D -- "No" --> E["403 or 404 per policy; emit no bytes"]
+    D -- "Yes" --> F["Verify file status, type, and storage key"]
+    F --> G["Build safe filename and response metadata"]
     G --> H["Content-Type + Content-Disposition + no-store + nosniff"]
-    H --> I["Stream Resource / hỗ trợ Range nếu thiết kế cho phép"]
-    I --> J["Client nhận bytes đã được cấp quyền"]
+    H --> I["Stream Resource / support Range if designed"]
+    I --> J["Client receives authorized bytes"]
 ```
 
-### 5.1. Phân quyền trên từng đối tượng, không chỉ `authenticated()`
+### 5.1. Per-Object Authorization, Not Just `authenticated()`
 
-Rule:
+The rule:
 
 ```java
 .requestMatchers("/api/documents/**").authenticated()
 ```
 
-chỉ yêu cầu request đã đăng nhập. Nó **chưa chứng minh** người đó có quyền tải `documentId` bất kỳ. Nếu Alice sở hữu tài liệu `D1` và Bob có thể gửi `GET /api/documents/D1/download` rồi nhận body, đây là lỗi **IDOR/Broken Object Level Authorization** dù Spring Security filter chain hoạt động đúng.
+only requires the request to be logged in. It **does not prove** the caller is allowed to download any given `documentId`. If Alice owns document `D1` and Bob can send `GET /api/documents/D1/download` and receive the body, that is an **IDOR / Broken Object Level Authorization** flaw even though Spring Security's filter chain ran properly.
 
-Service phải kiểm tra owner/tenant/quyền trên bản ghi đang được yêu cầu **trước khi mở tệp hoặc ký URL**, và có chính sách rõ ràng với admin, chia sẻ tài liệu hoặc tài liệu công khai.
+The service must check owner/tenant/permissions on the requested record **before opening the file or signing a URL**, and enforce explicit policies for admins, shared documents, or public documents.
 
-### 5.2. Mapping ID sang storage key an toàn
+### 5.2. Safely Mapping IDs to Storage Keys
 
-Không thiết kế:
+Never design like this:
 
 ```java
-// Sai: user có thể tác động trực tiếp vào path.
+// Wrong: user can manipulate the path directly.
 Path requested = Path.of("/data/uploads", userProvidedPath);
 return new FileSystemResource(requested);
 ```
 
-Thiết kế tốt hơn: client chỉ biết `UUID` hoặc opaque document identifier; service tra metadata đã lưu, từ đó lấy storage key server kiểm soát. Với filesystem phải kiểm tra path nằm dưới thư mục được phép sau normalization/canonicalization phù hợp, cẩn trọng symbolic links và race conditions. Với object storage, giới hạn bucket/prefix và IAM, không dùng raw object key do người dùng tự chọn.
+Better design: clients know only a `UUID` or opaque document identifier; the service looks up stored metadata and retrieves a server-controlled storage key. On a filesystem, verify the resolved path stays inside the allowed root directory after proper normalization/canonicalization, guarding against symbolic links and race conditions. On object storage, restrict buckets/prefixes and IAM rather than using raw user-chosen object keys.
 
-### 5.3. Độ tin cậy của định dạng và nội dung
+### 5.3. Format and Content Trustworthiness
 
-Upload có `Content-Type: application/pdf` **không chứng minh bytes là PDF**. Cần chính sách kiểm tra file ở lúc upload (signature/file magic, bộ parse hoặc scanner, giới hạn kích thước, loại file được phép). Nếu phải phục vụ nội dung chưa đáng tin, đừng render HTML/SVG tùy ý ở origin có cookie đăng nhập của hệ thống.
+An upload claiming `Content-Type: application/pdf` **does not prove the bytes are PDF**. Enforce upload validation policies (file magic/signature, parser or scanner, size limits, allowed file types). If untrusted content must be served, never render arbitrary HTML/SVG on an origin holding system login cookies.
 
-Nếu service biết chắc tệp PDF hợp lệ, có thể đặt `application/pdf`. Nếu mục tiêu là **tải bytes chưa đáng tin** và không có loại MIME được xác minh, dùng `application/octet-stream` cùng `attachment`. Đây là cơ chế hướng client; nó không loại bỏ nguy cơ người dùng mở tệp về sau.
+If the service confirms the file is a valid PDF, it may set `application/pdf`. If the goal is **downloading untrusted bytes** without a verified MIME type, use `application/octet-stream` with `attachment`. This guides the client; it does not eliminate the risk of a user opening the file later.
 
-### 5.4. Quản lý luồng và tài nguyên
+### 5.4. Stream and Resource Management
 
-Với tệp lớn, tránh đọc toàn bộ bytes vào `byte[]`/`ByteArrayResource` nếu không có nhu cầu hoặc giới hạn rõ ràng. Ưu tiên cơ chế `Resource`/streaming, có giới hạn concurrency và timeout phù hợp; khi nguồn đọc lỗi, phải giải phóng file handle/kết nối storage theo lifecycle.
+For large files, avoid reading all bytes into a `byte[]` or `ByteArrayResource` unless explicitly needed and bounded. Prefer `Resource`/streaming mechanisms with proper concurrency limits and timeouts; when a read source fails, ensure file handles and storage connections are released per lifecycle.
 
-Các điểm vận hành:
+Operational points:
 
-- `Content-Length` **chỉ phát khi biết chính xác số byte** của body sẽ gửi; không đoán và không buộc đọc hết stream chỉ để tính size.
-- Với tệp từ network/object store, cách đọc có thể blocking; trong WebFlux cần tránh chặn event-loop.
-- Lưu ý client ngắt kết nối, hủy tải, lỗi giữa luồng và giới hạn tài nguyên.
-- Có thể dùng `HEAD` để trả metadata nhưng phải **kiểm tra quyền** như GET.
-- Hỗ trợ `Range` không được làm lỏng kiểm tra quyền; mỗi request partial vẫn phải được xác thực/phân quyền.
+- Emit `Content-Length` **only when the exact byte size** of the body is known; never guess and never drain a stream just to compute size.
+- Reading from network/object stores can block; in WebFlux, avoid blocking the event loop.
+- Handle client disconnects, aborted downloads, mid-stream errors, and resource limits.
+- `HEAD` may return metadata, yet must enforce the **same authorization checks** as GET.
+- `Range` support must never relax authorization; every partial request must be authenticated and authorized.
 
-### 5.5. Kiểm soát lộ thông tin khi từ chối
+### 5.5. Controlling Information Disclosure on Denial
 
-Nếu tệp không tồn tại, đã bị xóa, bị cách ly hoặc người dùng không có quyền, endpoint cần trả status thích hợp mà **không tiết lộ path vật lý, bucket nội bộ, secret hoặc thông tin của người khác**. Tùy threat model, với tài liệu không thuộc quyền có thể chọn `404 Not Found` để tránh xác nhận sự tồn tại, hoặc `403 Forbidden` để phản ánh chính sách API. Quan trọng là nhất quán và có test; không tải bytes ra rồi mới kiểm tra.
+If a file does not exist, was deleted, is quarantined, or the user lacks permission, the endpoint must return an appropriate status without **leaking physical paths, internal buckets, secrets, or another user's details**. Depending on your threat model, unauthorized documents may return `404 Not Found` to avoid confirming existence, or `403 Forbidden` to reflect API policy. Consistency and testing matter; never load file bytes before checking permissions.
 
-## 6. Spring Security Servlet: bảo vệ route trước khi tải tệp
+## 6. Spring Security Servlet: Protecting the Route Before Loading the File
 
-Ví dụ ứng dụng có assets công khai ở `/assets/**`, API tải tài liệu có đăng nhập ở `/api/documents/**` và phần còn lại cần xác thực.
+Example app with public assets at `/assets/**`, authenticated document downloads at `/api/documents/**`, and authentication required elsewhere.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -271,11 +271,11 @@ class ServletSecurityConfig {
 }
 ```
 
-Đây là ví dụ giữ các security headers mặc định, trong đó thường có `X-Content-Type-Options: nosniff` và bộ chống HTTP caching. Không tắt `http.headers(...)` để xử lý sự cố download. Trong thực tế, chọn form login/session hay bearer token, CSRF, CORS, method security và logout theo yêu cầu triển khai.
+This example keeps default security headers, typically including `X-Content-Type-Options: nosniff` and anti-HTTP-caching headers. Never disable `http.headers(...)` to work around download issues. In practice, add form login/sessions or bearer tokens, CSRF, CORS, method security, and logout per deployment requirements.
 
-### 6.1. Contract của service tải tài liệu
+### 6.1. Document Download Service Contract
 
-Tách service khỏi HTTP controller:
+Decouple the service from the HTTP controller:
 
 ```java
 import org.springframework.core.io.Resource;
@@ -293,9 +293,9 @@ interface AuthorizedFileService {
 }
 ```
 
-`AuthorizedFileService` là interface minh họa. Triển khai thật phải xác thực document ownership/tenant, trạng thái file, storage location, tên tải xuống đã chuẩn hóa và tính chính xác của `contentLength`. Khi không biết kích thước, thay đổi contract để biểu diễn giá trị không xác định và **không phát `Content-Length`**.
+`AuthorizedFileService` is an illustrative interface. Real implementations must verify document ownership/tenant, file status, storage location, normalized download filename, and accuracy of `contentLength`. When length is unknown, adapt the contract to represent an unknown size and **omit `Content-Length`**.
 
-### 6.2. Trả `ResponseEntity<Resource>` có đầy đủ header
+### 6.2. Returning `ResponseEntity<Resource>` with Full Headers
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -348,7 +348,7 @@ class PrivateDownloadController {
 }
 ```
 
-Kết quả với PDF riêng tư có thể là:
+A response for a private PDF might look like:
 
 ```http
 HTTP/1.1 200 OK
@@ -359,23 +359,23 @@ X-Content-Type-Options: nosniff
 Content-Length: 20480
 ```
 
-Giá trị `Content-Length`, tên file và cách Spring encode header thực tế phụ thuộc metadata; response trên chỉ minh họa. `nosniff` đến từ Spring Security nếu filter chain của request có cấu hình header writer mặc định. `Cache-Control: no-store` được controller đặt có chủ đích cho tệp riêng.
+Actual `Content-Length`, filename, and Spring header encoding depend on metadata; the response above is illustrative. `nosniff` comes from Spring Security when the request's filter chain includes the default header writer. `Cache-Control: no-store` is explicitly set by the controller for private files.
 
-Với source stream chỉ đọc được một lần, phải kiểm tra loại `Resource` và khả năng Spring xử lý; `InputStreamResource` có những hạn chế về tính length và HTTP Range. Không tạo `new InputStreamResource(streamĐãĐọc())` rồi đo length bằng cách đọc hết input stream trước khi gửi.
+For single-use input streams, inspect the `Resource` type and Spring's handling capabilities; `InputStreamResource` has limitations around length calculation and HTTP Range requests. Never do `new InputStreamResource(alreadyReadStream())` and consume the entire input stream just to measure length before sending.
 
-### 6.3. Vì sao controller không nên biết đường dẫn vật lý?
+### 6.3. Why Should Controllers Never Know Physical Paths?
 
-Controller trên chỉ nhận `UUID` và `Authentication` rồi gọi service. Service chịu trách nhiệm truy vấn bản ghi, kiểm tra quyền và lấy `Resource` từ nguồn đã được kiểm soát. Đây là ranh giới có lợi:
+The controller above accepts only `UUID` and `Authentication`, then delegates to the service. The service handles querying the record, verifying permissions, and obtaining the `Resource` from a controlled store. This separation is beneficial:
 
-- HTTP layer quản lý status/headers/content negotiation.
-- Domain/service layer kiểm soát **ai được tải cái gì**.
-- Storage layer mở file/object theo key nội bộ, tuân thủ resource policy.
+- The HTTP layer manages statuses, headers, and content negotiation.
+- The domain/service layer enforces **who may download what**.
+- The storage layer opens files/objects by internal key, respecting resource policies.
 
-Tách lớp giúp thay filesystem bằng S3-compatible object storage hoặc database blob mà không chuyển quyền kiểm tra vào tên URL hay query string.
+Layer separation lets you swap the filesystem for S3-compatible object storage or database blobs without pushing access checks into URL names or query strings.
 
-## 7. Spring WebFlux (Reactive): giữ nguyên chính sách, khác cách truyền dữ liệu
+## 7. Spring WebFlux (Reactive): Same Policies, Different Delivery Model
 
-Trong WebFlux, dùng `SecurityWebFilterChain` và `ServerHttpSecurity`:
+In WebFlux, use `SecurityWebFilterChain` and `ServerHttpSecurity`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -399,9 +399,9 @@ class ReactiveSecurityConfig {
 }
 ```
 
-### 7.1. Service reactive và controller
+### 7.1. Reactive Service and Controller
 
-Đây là **phương án độc lập**, không đăng ký đồng thời với Servlet controller ở mục 6 trên cùng endpoint.
+This is a **standalone alternative**—do not register alongside the Servlet controller in Section 6 on the same endpoint.
 
 ```java
 import java.util.UUID;
@@ -473,28 +473,28 @@ class ReactiveDownloadController {
 }
 ```
 
-Điều kiện bảo mật **không đổi**: người gọi phải có quyền đối với tệp cụ thể trước khi mở hoặc phát bytes; tên file hiển thị và storage key được tách biệt; `no-store` cho dữ liệu riêng, MIME đáng tin, `attachment` khi cần download.
+Security requirements **do not change**: callers must be authorized for the specific file before opening or streaming bytes; display filenames and storage keys stay separate; use `no-store` for private data, trustworthy MIME types, and `attachment` when downloading.
 
-### 7.2. `Mono` không tự biến đọc file thành non-blocking
+### 7.2. `Mono` Does Not Automatically Make File Reads Non-Blocking
 
-Nếu `loadAuthorized(...)` dùng JDBC đồng bộ, gọi filesystem/blocking object-storage SDK hoặc mở stream ngay trên event loop rồi bọc trong `Mono.just(...)`, ứng dụng vẫn có thể **chặn event loop**. Service phải dùng storage/driver reactive phù hợp, hoặc chuyển việc blocking sang scheduler được thiết kế cho blocking I/O (ví dụ bounded elastic) với cơ chế giải phóng tài nguyên đúng.
+If `loadAuthorized(...)` uses synchronous JDBC, calls filesystem/blocking object-storage SDKs, or opens streams directly on the event loop wrapped in `Mono.just(...)`, the app can still **block the event loop**. Services must use genuinely reactive storage/drivers or offload blocking work to a scheduler built for blocking I/O (such as bounded elastic) with proper resource cleanup.
 
-Với tệp rất lớn hoặc lưu trong object store, cân nhắc luồng `Flux<DataBuffer>` và `DataBufferUtils`, kiểm soát backpressure, timeout và cancel. Không mặc nhiên xây tệp lớn thành `byte[]` chỉ vì API dùng `Mono`.
+For very large files or object-store streams, consider `Flux<DataBuffer>` and `DataBufferUtils`, managing backpressure, timeouts, and cancellation. Never materialize large files into `byte[]` just because an API returns `Mono`.
 
-### 7.3. Đặt header trước response commit
+### 7.3. Setting Headers Before Response Commit
 
-`ServerHttpResponse` và `ServerResponse` của WebFlux chỉ cho thay đổi header **trước khi response đã được commit**. Khi streaming đã bắt đầu, không thể bảo đảm sửa `Content-Disposition`, `Content-Type` hay `Cache-Control` còn có tác dụng. `ResponseEntity` cung cấp cách khai báo status/header/body rõ ràng trước giai đoạn ghi dữ liệu.
+WebFlux `ServerHttpResponse` and `ServerResponse` allow modifying headers only **before the response is committed**. Once streaming starts, modifying `Content-Disposition`, `Content-Type`, or `Cache-Control` cannot be guaranteed to take effect. `ResponseEntity` provides a clean way to declare status/headers/body before the write phase.
 
-## 8. HTTP Range, 206, tải tiếp và tệp lớn
+## 8. HTTP Range, 206, Resumable Downloads, and Large Files
 
-Nhiều client tải video, PDF hoặc file lớn theo từng phần. HTTP cho phép request gửi:
+Many clients download videos, PDFs, or large files in chunks. HTTP allows requests to send:
 
 ```http
 GET /api/documents/<id>/download HTTP/1.1
 Range: bytes=0-1023
 ```
 
-Server có thể trả:
+The server may reply:
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -505,138 +505,138 @@ Content-Length: 1024
 Cache-Control: no-store
 ```
 
-Đây là response ví dụ, không phải bằng chứng ứng dụng tự hỗ trợ mọi dạng range. Nếu không hỗ trợ range, server có thể bỏ qua `Range` và trả toàn bộ representation với `200` theo quy tắc HTTP; request range không hợp lệ có thể dẫn đến `416 Range Not Satisfiable`.
+This is an illustrative response, not proof an app automatically supports all range forms. If ranges are unsupported, servers may ignore `Range` and return the full representation with `200` per HTTP rules; invalid range requests may yield `416 Range Not Satisfiable`.
 
-### 8.1. Điều kiện hỗ trợ tự động trong Spring MVC/WebFlux
+### 8.1. Conditions for Automatic Support in Spring MVC/WebFlux
 
-Theo tài liệu Spring Framework, khi annotated controller trả `Resource` hoặc `ResponseEntity<Resource>`, Spring có thể xử lý `Range` một cách minh bạch với một số điều kiện:
+Per Spring Framework documentation, when an annotated controller returns `Resource` or `ResponseEntity<Resource>`, Spring can handle `Range` transparently under certain conditions:
 
-- `Resource` **không phải `InputStreamResource`**.
-- Với `ResponseEntity<Resource>`, status ban đầu phải là **`200 OK`**.
-- Resource phải có đặc tính phù hợp để truy cập vùng bytes (ví dụ tài nguyên file hỗ trợ truy cập lại).
-- Có bộ converter/writer phù hợp và ứng dụng không dùng một đường truyền response tự viết làm mất cơ chế hỗ trợ.
+- The `Resource` **is not an `InputStreamResource`**.
+- For `ResponseEntity<Resource>`, the initial status must be **`200 OK`**.
+- The resource must support byte-range access (such as file resources supporting re-reads).
+- An appropriate converter/writer is present and the app does not bypass support with custom manual response writing.
 
-Với `InputStreamResource` dùng stream chỉ đọc một lần, không mặc định có HTTP Range tự động. Nếu ứng dụng cần tải tiếp từ object storage, có thể phải tự mapping range sang yêu cầu storage và tạo response `206` đúng chuẩn; không giả định mọi nguồn stream đều random-access.
+With `InputStreamResource` wrapping a single-read stream, automatic HTTP Range is not supported by default. If your app needs resumable downloads from object storage, you may need to map ranges onto storage requests manually and build compliant `206` responses; never assume every stream is random-access.
 
-### 8.2. Mỗi yêu cầu Range vẫn cần kiểm tra quyền
+### 8.2. Every Range Request Still Requires Authorization
 
-Nếu Alice có quyền tải file nhưng đã logout giữa hai lượt tải tiếp:
+If Alice had download permission yet logged out between two resume requests:
 
 ```http
 GET /api/documents/<id>/download
 Range: bytes=8192-16383
-Cookie: JSESSIONID=<session-da-huy>
+Cookie: JSESSIONID=<invalidated-session>
 ```
 
-server phải xử lý request mới theo **quyền hiện tại**. Không trả `206` chỉ vì client biết `Range`, `ETag` hoặc URL đã dùng trước đó. Tương tự, nếu có CDN, phải đảm bảo **không shared-cache các range của tài liệu riêng tư**.
+the server must evaluate the new request under **current permissions**. Never return `206` merely because the client knows a `Range`, `ETag`, or previously used URL. Likewise, if a CDN sits in front, ensure **ranges of private documents are never shared-cached**.
 
-### 8.3. `HEAD`, `ETag` và `If-Range`
+### 8.3. `HEAD`, `ETag`, and `If-Range`
 
-- `HEAD` có thể cung cấp metadata không chứa body, nhưng phải áp cùng cơ chế phân quyền với `GET`.
-- `ETag` và `Last-Modified` có thể giúp client revalidate hoặc chọn phiên bản representation.
-- `If-Range` có thể yêu cầu server trả một phần **chỉ khi validator khớp**, nếu không trả representation đầy đủ theo ngữ nghĩa HTTP.
-- Với tài liệu nhạy cảm, `no-store` giúp tránh HTTP cache giữ body; validator không phải công cụ phân quyền.
-- Khi phản hồi `206`, `Content-Range` và `Content-Length` phải mô tả **phần bytes thực gửi**, không phải cứ dùng kích thước toàn bộ file.
+- `HEAD` can supply bodyless metadata, yet must enforce the same authorization rules as `GET`.
+- `ETag` and `Last-Modified` help clients revalidate or verify representation consistency.
+- `If-Range` asks the server for a partial response **only if the validator matches**, otherwise returning the full representation per HTTP semantics.
+- For sensitive documents, `no-store` keeps bodies out of HTTP caches; validators are not authorization tools.
+- When returning `206`, `Content-Range` and `Content-Length` must describe **the actual byte slice sent**, rather than blindly using the total file size.
 
-Để kiểm tra, dùng GET có `Range` thật thay vì chỉ một request HEAD; quan sát status, headers và kích thước body.
+To test, send a real `Range` GET rather than only a `HEAD` request; observe status, headers, and body byte count.
 
-## 9. Phục vụ trực tiếp, qua gateway hay signed URL?
+## 9. Direct Serving, Gateway Acceleration, or Signed URLs?
 
-Có ba kiến trúc thường gặp:
+Three common delivery architectures:
 
-| Cách truyền bytes | Lợi ích | Cần kiểm tra bảo mật |
+| Byte delivery approach | Benefits | Security checks required |
 | --- | --- | --- |
-| Spring controller trả `ResponseEntity<Resource>` | Dễ kiểm soát header, quyền và log tại ứng dụng | Streaming, timeout, số kết nối và I/O blocking |
-| Reverse proxy dùng cơ chế nội bộ được ủy quyền (ví dụ internal redirect/acceleration) | Giảm tải xử lý bytes ở application | Chỉ phát tệp sau kiểm tra quyền; chặn truy cập trực tiếp đường nội bộ, truyền metadata an toàn |
-| Redirect hoặc cấp **signed URL** có thời hạn đến object store/CDN | Offload bytes lớn, mở rộng băng thông | Signed URL là một capability, có thể bị chia sẻ; giới hạn object/phương thức/TTL, logging và cache policy |
+| Spring controller returns `ResponseEntity<Resource>` | Easy control of headers, permissions, and app logging | Streaming, timeouts, connection limits, and blocking I/O |
+| Reverse proxy uses authorized internal mechanism (e.g., internal redirect/acceleration) | Offloads byte transfer from the app | Serve only after permission checks; block direct external access to internal paths, pass metadata safely |
+| Redirect or issue time-limited **signed URL** to object store/CDN | Offloads large bytes, scales bandwidth | A signed URL is a capability and can be shared; restrict object/method/TTL, logging, and cache policy |
 
-### 9.1. Signed URL không xóa trách nhiệm phân quyền
+### 9.1. Signed URLs Do Not Eliminate Authorization Responsibility
 
-Trước khi tạo signed URL, Spring Security vẫn phải kiểm tra người gọi và quyền đối với tài liệu. URL được ký cần:
+Before generating a signed URL, Spring Security must still authenticate the caller and authorize access to the document. Signed URLs should:
 
-- Chỉ áp dụng cho **đúng object** và thao tác tải xuống; tránh cấp quyền liệt kê cả bucket.
-- Thời hạn ngắn, tùy dữ liệu và yêu cầu sản phẩm; chú ý cơ chế thu hồi sớm nếu cần.
-- Không xuất hiện ở referrer/log không an toàn, email công khai hoặc analytics.
-- HTTPS và bucket/storage policy phù hợp.
-- `Content-Type`/`Content-Disposition` của response cuối ở storage/CDN được thiết lập đúng; header controller **không tự theo redirect sang một origin khác**.
-- Không shared-cache file riêng tư theo một cache key có thể bị dùng chung sai.
+- Scope strictly to the **exact object** and download operation; avoid granting bucket-listing rights.
+- Use short lifetimes tailored to data sensitivity and product needs; plan early revocation if required.
+- Stay out of unsafe referrers/logs, public emails, or analytics.
+- Enforce HTTPS and appropriate bucket/storage policies.
+- Ensure final `Content-Type`/`Content-Disposition` at storage/CDN are set correctly; controller headers **do not follow redirects to another origin automatically**.
+- Never shared-cache private files under a cache key that can be mis-shared.
 
-Một signed URL có thể tiếp tục dùng được cho đến lúc hết hạn dù session Spring đã logout. Nếu chính sách yêu cầu thu hồi tức thì, kiến trúc cần phương án phù hợp (short TTL, proxy kiểm tra quyền, revocation/denylist nếu hệ thống hỗ trợ).
+A signed URL remains usable until expiration even if the Spring session logs out. If policy demands immediate revocation, the architecture needs suitable controls (short TTLs, authorizing proxy, or revocation/denylist if supported).
 
-### 9.2. Đừng chuyển tiếp header download từ client không kiểm tra
+### 9.2. Never Forward Unchecked Client Download Parameters
 
-Nếu client được phép truyền query như `?filename=...&contentType=...`, **không** lấy trực tiếp hai giá trị đó để làm `Content-Disposition` và `Content-Type` cho object. Chỉ dùng metadata server đã xác minh hoặc allowlist định dạng hợp lệ, đồng thời kiểm soát cách storage/CDN áp các tham số response override.
+If clients can pass query parameters like `?filename=...&contentType=...`, **never** pass those raw values directly into `Content-Disposition` and `Content-Type` for an object. Use only server-verified metadata or an allowlist of safe media types, and control how storage/CDN applies response-override parameters.
 
-## 10. `Content-Disposition`, `nosniff`, CSRF, CORS và CSP
+## 10. `Content-Disposition`, `nosniff`, CSRF, CORS, and CSP
 
-Các lớp bảo vệ giải quyết những rủi ro khác nhau:
+Defense mechanisms address distinct threats:
 
-| Cơ chế | Mục đích chính | Không thay được điều gì? |
+| Mechanism | Primary purpose | What it cannot replace |
 | --- | --- | --- |
-| `Content-Disposition: attachment` | Hướng browser xử lý response như tệp tải xuống | Không xác thực người dùng, không quét malware |
-| `Content-Type` | Khai báo media type của bytes | Không bảo đảm file thực sự đúng định dạng nếu metadata sai |
-| `X-Content-Type-Options: nosniff` | Hạn chế dùng sai MIME cho một số request như script/style | Không làm sạch HTML/SVG được phục vụ dưới MIME cho phép |
-| `Cache-Control: no-store` | Ngăn HTTP cache tuân thủ chuẩn lưu response nhạy cảm | Không xóa file đã tải khỏi Downloads |
-| CSRF protection | Chặn một số thao tác trạng thái trái ý người dùng với credential tự động | Không phải cơ chế định dạng tệp |
-| CORS / same-origin policy | Quy định JavaScript cross-origin được đọc response như thế nào | Không tự kiểm soát link navigation tải xuống hoặc phân quyền file |
-| CSP, sandbox, origin riêng | Giảm nguy cơ thực thi/nhúng active content không đáng tin | Không thay việc chuẩn hóa tên hoặc kiểm tra quyền |
-| Session/bearer authorization | Ai được tải bytes | Không sửa `Content-Disposition` hoặc MIME sai |
+| `Content-Disposition: attachment` | Guides browsers to treat response as a download | Does not authenticate users or scan malware |
+| `Content-Type` | Declares media type of bytes | Does not guarantee bytes match format if metadata is wrong |
+| `X-Content-Type-Options: nosniff` | Restricts MIME misuse on requests like script/style | Does not sanitize HTML/SVG served with an allowed MIME |
+| `Cache-Control: no-store` | Stops compliant HTTP caches from storing sensitive responses | Does not delete downloaded files from Downloads |
+| CSRF protection | Blocks unwanted state-changing actions via ambient credentials | Not a file-formatting mechanism |
+| CORS / same-origin policy | Controls how cross-origin JavaScript reads responses | Does not govern navigation download links or file authorization |
+| CSP, sandbox, isolated origin | Reduces risk of executing/embedding untrusted active content | Does not replace filename normalization or permission checks |
+| Session/bearer authorization | Controls who may download bytes | Does not fix wrong `Content-Disposition` or MIME |
 
-### 10.1. Khi JavaScript dùng `fetch()` để tải tệp
+### 10.1. When JavaScript Uses `fetch()` to Download a File
 
-`Content-Disposition: attachment` đặc biệt hữu ích khi browser **điều hướng** đến URL download hoặc người dùng kích hoạt link thích hợp. Tuy nhiên, nếu code viết:
+`Content-Disposition: attachment` is especially effective when the browser **navigates** to a download URL or a user clicks a link. However, if code runs:
 
 ```javascript
 const response = await fetch("/api/documents/123/download");
 ```
 
-trình duyệt **không tự mở hộp thoại Save As chỉ vì response có `attachment`**. `fetch()` trao response cho JavaScript, và ứng dụng phải chủ động xử lý dữ liệu (ví dụ tạo `Blob`/link tải xuống) hoặc dùng cách tải khác.
+the browser **does not automatically open a Save As dialog just because `attachment` is present**. `fetch()` hands the `Response` object to JavaScript, and the app must handle bytes explicitly (e.g., building a `Blob`/download link) or use another download approach.
 
-Với tệp rất lớn, biến toàn bộ body thành `Blob` có thể tốn nhiều bộ nhớ. Nếu có thể dùng cookie/session an toàn cùng route download, một `<a href="/api/documents/.../download">` có thể phù hợp hơn; với bearer token chỉ có trong JS, cần thiết kế riêng để truyền credential an toàn, tránh đưa token vào query string.
+For very large files, buffering the entire body into a `Blob` consumes heavy memory. When secure cookies/sessions work on the download route, `<a href="/api/documents/.../download">` may be preferable; with JS-only bearer tokens, design credential passing safely without putting tokens into query strings.
 
-Thuộc tính HTML `download` của `<a>` không có hiệu lực giống nhau với URL cross-origin; `Content-Disposition` do server trả vẫn rất quan trọng cho việc điều hướng tải về.
+The HTML `download` attribute on `<a>` does not apply identically across cross-origin URLs; server-sent `Content-Disposition` remains critical for navigation downloads.
 
-### 10.2. Đọc `Content-Disposition` từ JavaScript cross-origin
+### 10.2. Reading `Content-Disposition` from Cross-Origin JavaScript
 
-Khi frontend ở `https://app.example.com` gọi API download ở `https://api.example.net` bằng `fetch()`, CORS phải cho phép origin/credentials phù hợp. Nếu frontend cần **đọc tên file từ header**:
+When a frontend at `https://app.example.com` calls a download API at `https://api.example.net` via `fetch()`, CORS must allow the appropriate origin/credentials. If the frontend needs to **read the filename from the header**:
 
 ```http
 Access-Control-Expose-Headers: Content-Disposition
 ```
 
-Header này là cách chỉ định `Content-Disposition` có thể được JavaScript cross-origin truy cập khi CORS thành công, vì nó không thuộc nhóm response headers được CORS expose mặc định. Đừng nhầm `Access-Control-Expose-Headers` với `Access-Control-Allow-Headers` (cấp phép request headers).
+This header specifies that `Content-Disposition` may be accessed by cross-origin JavaScript once CORS succeeds, since it is not CORS-safelisted by default. Do not confuse `Access-Control-Expose-Headers` with `Access-Control-Allow-Headers` (which permits request headers).
 
-Với CORS credentials, phải cấu hình allowed origin cụ thể theo chính sách; không tùy tiện dùng `Access-Control-Allow-Origin: *` cùng credentials. Tuy nhiên, **expose header không cấp quyền tải tài liệu**: origin vẫn phải thực hiện authentication/authorization từng tệp.
+With CORS credentials, configure explicit allowed origins per policy; never blindly combine `Access-Control-Allow-Origin: *` with credentials. Moreover, **exposing a header does not authorize downloading a document**: the origin must still enforce per-file authentication/authorization.
 
-## 11. Cache browser, reverse proxy và CDN cho file download
+## 11. Browser, Reverse Proxy, and CDN Caching for Downloads
 
-Một PDF cá nhân có thể được lưu nếu CDN “cache mọi GET có đuôi `.pdf`” dù đường dẫn thực là API trả tài liệu riêng. Đây là lỗi nghiêm trọng nếu cùng URL ID bị dùng lại giữa tài khoản, hoặc cache key không phân biệt session.
+A personal PDF can be cached if a CDN "caches every GET ending in `.pdf`" even though the route is a private document API. This is a severe flaw if the same URL ID is shared across accounts or the cache key ignores sessions.
 
-| Loại nội dung | Cache-Control gợi ý | Lý do |
+| Content category | Recommended `Cache-Control` | Rationale |
 | --- | --- | --- |
-| Tài liệu lương, hóa đơn, bản xuất dữ liệu theo người dùng | `no-store` | Không cho HTTP cache lưu body riêng tư |
-| File upload riêng tư theo tenant | `no-store` | Chặn shared-cache và hạn chế browser cache |
-| Tài liệu công khai, URL có hash nội dung | `public, max-age=31536000` *(ví dụ)* | Các client được phép nhận cùng bytes, cập nhật bằng URL mới |
-| Tài liệu công khai ở URL ổn định | `public, max-age=300` hoặc `no-cache` | Giới hạn độ cũ, revalidate khi cần |
-| File chia sẻ qua signed URL | Phụ thuộc threat model; thường tránh shared cache nếu riêng tư | URL là capability; phải hiểu TTL, key, edge rule và thu hồi |
+| Payslips, invoices, per-user data exports | `no-store` | Prevent HTTP caches from storing private bodies |
+| Per-tenant private uploaded files | `no-store` | Block shared caching and limit browser storage |
+| Public documents with content-hashed URLs | `public, max-age=31536000` *(example)* | All clients may receive identical bytes; updates use new URLs |
+| Public documents at stable URLs | `public, max-age=300` or `no-cache` | Bound staleness, revalidate when needed |
+| Files shared via signed URLs | Depends on threat model; usually avoid shared caches if private | URL is a capability; evaluate TTL, keys, edge rules, and revocation |
 
-Spring Security mặc định có các header chống HTTP cache và `nosniff`. Khi controller đã đặt `Cache-Control: no-store`, không nhất thiết thấy đầy đủ `Pragma`/`Expires`, vì writer có thể xem policy đã do ứng dụng kiểm soát. Điều cần kiểm tra là **header cuối có `no-store` và edge không override**.
+Spring Security provides anti-HTTP-cache headers and `nosniff` by default. Once a controller explicitly sets `Cache-Control: no-store`, `Pragma`/`Expires` may not appear because the writer treats caching as application-managed. Verify that **the final header contains `no-store` and the edge does not override it**.
 
-**Lưu ý:** `no-store` không xóa bản PDF đã được người dùng lưu ở Downloads. Không thể cam kết “thu hồi tệp đã tải” bằng cách logout hoặc thêm header vào response sau này.
+**Note:** `no-store` does not erase PDFs users already saved to Downloads. You cannot promise "revoking already-downloaded files" via logout or later response headers.
 
-### 11.1. Không cache theo phần mở rộng một cách mù quáng
+### 11.1. Never Cache Blindly by File Extension
 
-Rule kiểu “`*.pdf` → `public, max-age=3600`” không phân biệt PDF công khai và phiếu lương riêng. Với CDN, dùng **allowlist route public** và bypass `/api/documents/**`, `/api/account/**`, `/exports/**` nếu các endpoint này gắn với quyền; không dựa vào `.pdf`/`.zip`/`.csv` làm bằng chứng công khai.
+A rule like "`*.pdf` → `public, max-age=3600`" cannot tell public PDFs apart from private payslips. At the CDN, use a **public route allowlist** and bypass `/api/documents/**`, `/api/account/**`, and `/exports/**` when tied to permissions; never rely on `.pdf`/`.zip`/`.csv` as proof of public content.
 
-### 11.2. Response lỗi cũng cần chính sách
+### 11.2. Error Responses Need Policies Too
 
-`401`, `403`, `404`, `302` và `416` có thể xuất hiện trong quy trình download. Một proxy có thể cache lỗi theo rule riêng; đừng để một login redirect hoặc thông báo lỗi chứa dữ liệu riêng bị lưu lâu ngoài chủ đích. Kiểm tra header/cache policy trên **nhánh thành công lẫn từ chối** và sau gateway.
+`401`, `403`, `404`, `302`, and `416` can all occur during download flows. Proxies may cache errors under custom rules; never let a login redirect or an error payload holding private info stay cached longer than intended. Check headers/cache policies on **both success and denial branches** and behind gateways.
 
-## 12. Kiểm thử bằng HTTP client và trình duyệt
+## 12. Testing with HTTP Clients and Browsers
 
-### 12.1. Kiểm tra GET thực thay vì chỉ HEAD
+### 12.1. Test Real GET Requests Instead of Only HEAD
 
-Ví dụ với credential thử nghiệm:
+Example with test credentials:
 
 ```bash
 curl -sS -D - -o /dev/null \
@@ -644,23 +644,23 @@ curl -sS -D - -o /dev/null \
   'https://app.example.com/api/documents/00000000-0000-0000-0000-000000000001/download'
 ```
 
-Kỳ vọng với file riêng tư đã được cấp quyền:
+Expected for an authorized private file:
 
-- Status `200` (hoặc `206` nếu gửi request Range và được hỗ trợ).
-- `Content-Type` đúng với loại file, hoặc `application/octet-stream` khi chủ đích phục vụ bytes chưa đáng tin.
-- `Content-Disposition` có `attachment` và tên file được mã hóa/chuẩn hóa an toàn.
-- `Cache-Control` chứa `no-store`, `X-Content-Type-Options: nosniff` khi security headers được áp dụng.
-- Không có `public`/`s-maxage` do CDN ghi đè sai.
+- Status `200` (or `206` if a supported `Range` header was sent).
+- Accurate `Content-Type` for the file, or `application/octet-stream` when deliberately serving untrusted bytes.
+- `Content-Disposition` with `attachment` and a safely encoded/normalized filename.
+- `Cache-Control` containing `no-store`, and `X-Content-Type-Options: nosniff` when security headers apply.
+- No `public`/`s-maxage` injected by a misconfigured CDN.
 
-`curl -I` gửi HEAD, đôi khi đi qua code path khác; HEAD hữu ích để kiểm tra metadata nhưng **không đủ** chứng minh GET và streaming sẽ đúng. Với `curl -D - -o /dev/null`, phương thức vẫn là GET nhưng body bị bỏ, không ghi file.
+`curl -I` sends HEAD, which sometimes takes a different code path; HEAD is useful for checking metadata, yet **insufficient** to prove GET and streaming work properly. With `curl -D - -o /dev/null`, the method remains GET while discarding the body without writing a file.
 
-### 12.2. Kiểm tra tên file Unicode
+### 12.2. Testing Unicode Filenames
 
-Sử dụng tài liệu test có tên `hóa-đơn tháng 11.pdf` và kiểm tra response `Content-Disposition` được browser giải mã hợp lý. Không assume string header phải bằng chuỗi do bạn tự ghép; các phiên bản Spring/client có thể dùng fallback và dạng mã hóa khác nhau.
+Use a test document named `hóa-đơn tháng 11.pdf` and verify the `Content-Disposition` response decodes sensibly in browsers. Do not assume the header string must equal a hand-built string; different Spring/client versions may emit different fallbacks and encodings.
 
-Thử các tên chứa dấu nháy, dấu chấm phẩy, khoảng trắng, ký tự điều khiển và chuỗi giống path trong **môi trường kiểm thử** để bảo đảm hệ thống chuẩn hóa hoặc từ chối trước khi gửi header. Không sử dụng tên file mang payload có chủ đích trên hệ thống không được phép thử.
+Test names containing quotes, semicolons, spaces, control characters, and path-like strings in a **test environment** to ensure the system normalizes or rejects them before emitting headers. Never send intentional payload filenames against systems you are not authorized to test.
 
-### 12.3. Kiểm thử Range
+### 12.3. Testing Range Requests
 
 ```bash
 curl -sS -i \
@@ -669,20 +669,20 @@ curl -sS -i \
   'https://app.example.com/api/documents/00000000-0000-0000-0000-000000000001/download'
 ```
 
-Nếu ứng dụng và resource hỗ trợ range, có thể nhận `206` với `Content-Range: bytes 0-31/<total>` và body 32 bytes. Nếu không hỗ trợ, có thể nhận `200` với body đầy đủ; phải xác định theo contract thực. Kiểm tra thêm `416` cho range không hợp lệ và quyền truy cập trước khi xử lý range.
+If the app and resource support ranges, you should receive `206` with `Content-Range: bytes 0-31/<total>` and a 32-byte body. If unsupported, you may receive `200` with the full body; verify against your contract. Also test `416` for invalid ranges and authorization checks prior to range handling.
 
-### 12.4. Kiểm tra download trong browser
+### 12.4. Testing Downloads in Browsers
 
-- Dùng link/điều hướng thực đến URL download, không chỉ gọi `fetch()`.
-- Xem DevTools Network: status, redirect, `Content-Type`, `Content-Disposition`, `Cache-Control`, `X-Content-Type-Options`.
-- Kiểm tra tên file được đề xuất bằng Chrome/Edge, Firefox, Safari và mobile nếu sản phẩm hỗ trợ.
-- Đăng xuất, chuyển tài khoản, thử ID không thuộc quyền và xem browser/CDN có phát lại body riêng hay không.
-- Nếu dùng signed URL, kiểm tra response **tại object storage/CDN đích**, không chỉ response `302` của Spring.
-- Với file lớn, thử tạm ngắt mạng/hủy tải/tải tiếp và theo dõi release file handles, lỗi stream.
+- Use an actual link/navigation to the download URL, not solely `fetch()`.
+- Inspect DevTools Network: status, redirects, `Content-Type`, `Content-Disposition`, `Cache-Control`, `X-Content-Type-Options`.
+- Verify suggested filenames across Chrome/Edge, Firefox, Safari, and mobile if supported.
+- Log out, switch accounts, try an unauthorized ID, and verify neither browser nor CDN replays private bodies.
+- If using signed URLs, inspect the response **at the target object storage/CDN**, not just Spring's `302` response.
+- For large files, test network interruption/abort/resume and watch for leaked file handles or stream errors.
 
-## 13. Kiểm thử Spring MVC bằng MockMvc
+## 13. Testing Spring MVC with MockMvc
 
-Các test sau minh họa `MockMvc` với Spring Security filter chain, service download fixture và file test được cấp quyền cho Alice. Chúng **không tự tạo** service/resource; cần cấu hình test double hoặc bộ fixture phù hợp.
+The tests below illustrate `MockMvc` with the Spring Security filter chain, a download service fixture, and a test file authorized for Alice. They **do not create** services/resources automatically; configure an appropriate test double or fixture set.
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -734,40 +734,40 @@ class PrivateDownloadMvcTest {
                 int status = result.getResponse().getStatus();
                 if (status == 200 || status == 206) {
                     throw new AssertionError(
-                        "Tệp riêng không được trả khi chưa xác thực");
+                        "Private files must not be returned when unauthenticated");
                 }
             });
     }
 }
 ```
 
-Ví dụ thứ hai **không cố định `401`** vì form login có thể redirect `302` thay vì trả JSON `401`. Với endpoint chỉ dành cho API bearer token và đã cấu hình entry point, có thể assert `401` chính xác. Cần thêm test người **đã đăng nhập nhưng không có quyền** để phát hiện IDOR.
+The second example **does not hardcode `401`** because form login may redirect `302` instead of returning `401` JSON. On bearer-token API endpoints configured with an entry point, you can assert `401` directly. Add a test for an **authenticated yet unauthorized** user to catch IDORs.
 
-### 13.1. Kiểm thử phân quyền từng tệp
+### 13.1. Per-File Authorization Testing
 
-Nên tạo fixture có hai tài khoản Alice và Bob, mỗi người sở hữu một tài liệu riêng. Với Bob gửi ID của Alice, kỳ vọng `403` hoặc `404` theo API contract; **không có bytes tài liệu của Alice**.
+Create fixtures with two accounts, Alice and Bob, each owning a separate document. When Bob sends Alice's ID, expect `403` or `404` per API contract; **zero bytes of Alice's document** may appear.
 
-Bản quyền download phải nằm ở service, nên test cần assert cả việc **service kiểm tra user ID/tenant** hoặc truy vấn có scope phù hợp, không chỉ test security matcher `authenticated()`. Nếu hệ thống có admin hoặc chia sẻ tài liệu, bổ sung test quyền tương ứng.
+Download authorization belongs in the service, so tests should assert that **the service checks user ID/tenant** or uses properly scoped queries, rather than testing only the `authenticated()` security matcher. If your system supports admins or document sharing, add tests for those roles too.
 
-### 13.2. Kiểm thử tên file và Content-Length
+### 13.2. Testing Filenames and Content-Length
 
-- Filename có tiếng Việt được encode/escape hợp lệ qua builder, browser có thể giải mã.
-- Tên chứa path separator/CRLF không được giữ raw.
-- `Content-Length` bằng kích thước body đầy đủ thực tế trên response `200` khi giá trị được gửi.
-- Với `206`, `Content-Range` và `Content-Length` phải khớp range.
-- Một file bị thiếu/xóa trong storage không được trả `200` cùng body lỗi HTML mang `Content-Type: application/pdf`.
-- Không để converter đọc stream một lần chỉ để đo length trước khi gửi.
+- Vietnamese filenames are validly encoded/escaped by the builder and decoded properly by browsers.
+- Names containing path separators/CRLF are never passed through raw.
+- `Content-Length`, when sent on a `200` response, matches the actual full body size.
+- For `206`, `Content-Range` and `Content-Length` match the slice.
+- A missing/deleted file in storage never returns `200` with an HTML error body wearing `Content-Type: application/pdf`.
+- Converters never drain a single-use stream just to measure length before sending.
 
-## 14. Kiểm thử WebFlux bằng WebTestClient
+## 14. Testing WebFlux with WebTestClient
 
-Với application context WebFlux có Spring Security test support, có thể dùng `WebTestClient` và `mockUser`:
+With a WebFlux application context wired with Spring Security test support, use `WebTestClient` and `mockUser`:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
     .SecurityMockServerConfigurers.mockUser;
 
-// client đã bindToApplicationContext(context).apply(springSecurity())
-// .configureClient().build() hoặc được cấu hình tương đương.
+// client bound via bindToApplicationContext(context).apply(springSecurity())
+// .configureClient().build() or configured equivalently.
 
 client.mutateWith(mockUser("alice"))
     .get().uri("/api/documents/00000000-0000-0000-0000-000000000001/download")
@@ -781,91 +781,91 @@ client.mutateWith(mockUser("alice"))
         "X-Content-Type-Options", "nosniff");
 ```
 
-Đây là **trích đoạn test**, cần `ReactiveAuthorizedFileService` và fixture nội dung/metadata đúng. Test header không thay thế test stream tệp lớn, backpressure hoặc quyền owner; kiểm tra riêng các trường hợp WebSession/token hết hạn và request `Range` khi hệ thống hỗ trợ.
+This is a **test snippet**, requiring `ReactiveAuthorizedFileService` and accurate content/metadata fixtures. Header tests do not replace large-file streaming, backpressure, or owner-authorization tests; separately test expired WebSession/tokens and `Range` requests if supported.
 
-## 15. Chẩn đoán lỗi khi phục vụ tệp
+## 15. Troubleshooting File-Serving Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible causes | Remediation |
 | --- | --- | --- |
-| PDF mở trong tab dù muốn tải về | Không có `attachment`, hoặc browser/plugin xử lý riêng | Kiểm tra `Content-Disposition` tại response cuối và thử đúng browser |
-| Tệp được tải với tên lạ hoặc mất dấu tiếng Việt | Tên chưa encode đúng; filename fallback/filename* không tương thích | Dùng `ContentDisposition` builder, test tên Unicode |
-| Response có `Content-Disposition` nhưng `fetch()` không bật Save As | `fetch()` trả object Response cho JS | Dùng link/điều hướng tải trực tiếp hoặc xử lý Blob/stream chủ động |
-| Bob tải được file của Alice khi đổi ID | Thiếu kiểm tra quyền ở service, IDOR | Authorize theo document + tenant + principal trước khi mở |
-| Tên tệp chứa `../` dẫn đến đọc nhầm file | Ghép raw filename/path từ request vào filesystem | Tra storage key qua metadata server, giới hạn root và chống symlink/traversal |
-| File upload HTML chạy dưới origin ứng dụng | Phục vụ `inline`/`text/html` cho untrusted content | Dùng attachment/`octet-stream`, sandbox/tách origin theo nhu cầu |
-| JS/CSS bị chặn khi tải qua download handler | Response MIME/`Content-Disposition` không phù hợp cho script/style | Phân nhóm asset và download route riêng, giữ `nosniff` |
-| Controller trả `no-store` nhưng CDN vẫn có HIT trên file riêng | Edge rule ép cache hoặc sai key | Bypass, sửa policy và purge bản cache cũ |
-| `206` có length sai | Dùng tổng kích thước file làm `Content-Length` của range | Xác định đúng số bytes phần trả về, kiểm thử Range |
-| Request Range không hoạt động | Dùng `InputStreamResource`, status không phải 200 hoặc storage không hỗ trợ random access | Chọn Resource/streaming phù hợp và kiểm tra Spring range support |
-| Tải file lớn làm tăng RAM đột biến | Đọc toàn bộ tệp vào `byte[]`, `Blob` hoặc memory buffer | Dùng streaming, giới hạn concurrency và kiểm soát cancel |
-| WebFlux có latency cao khi tải file | Blocking I/O trên event loop | Dùng non-blocking resource/service hoặc offload blocking đúng cách |
-| Browser có tên file tốt nhưng header có ký tự đáng ngờ | Header builder encode nhưng filename chưa sanitize | Chuẩn hóa tên trong service trước khi format header |
-| Signed URL vẫn tải được sau logout | URL là capability chưa hết hạn | TTL ngắn, revocation hoặc proxy bảo vệ theo chính sách |
-| Frontend cross-origin không đọc được `Content-Disposition` | Chưa expose header qua CORS | Thêm `Access-Control-Expose-Headers: Content-Disposition` khi allowed origin phù hợp |
-| `HEAD` thành công nhưng `GET` lỗi | Luồng file/storage hoặc path thực không đọc được | Test GET thật, release resource và log lỗi an toàn |
+| PDF opens in a tab even though download was intended | Missing `attachment`, or custom browser/plugin handling | Check `Content-Disposition` on the final response and test target browsers |
+| Downloaded file has garbled name or broken Vietnamese accents | Improper encoding; incompatible fallback `filename`/`filename*` | Use `ContentDisposition` builder, test Unicode names |
+| Response has `Content-Disposition` yet `fetch()` does not open Save As | `fetch()` returns a `Response` object to JS | Use direct navigation/link download or handle `Blob`/stream explicitly |
+| Bob downloads Alice's file by changing ID | Missing service-layer permission check (IDOR) | Authorize by document + tenant + principal before opening |
+| Filename with `../` reads unintended file | Raw request filename/path concatenated into filesystem path | Resolve storage key from server metadata; constrain root and block symlinks/traversal |
+| Uploaded HTML runs under app origin | Untrusted content served `inline`/`text/html` | Use `attachment`/`octet-stream`, sandbox/isolate origin as needed |
+| JS/CSS blocked when served through download handler | Wrong MIME/`Content-Disposition` for script/style | Separate public asset and download routes; keep `nosniff` |
+| Controller returns `no-store` yet CDN still gets HITs on private files | Edge rule forces caching or wrong cache key | Bypass, fix policy, and purge stale cached entries |
+| `206` has wrong length | Total file size used as range `Content-Length` | Compute exact slice byte count; test Range responses |
+| Range requests do not work | Using `InputStreamResource`, status not `200`, or storage lacks random access | Choose proper `Resource`/streaming and verify Spring range support |
+| Large downloads spike RAM usage | Whole file buffered into `byte[]`, `Blob`, or memory buffer | Use streaming, cap concurrency, and handle cancellation |
+| WebFlux shows high latency during downloads | Blocking I/O on event loop | Use non-blocking resources/services or offload blocking work properly |
+| Browser shows clean name yet header holds suspicious characters | Builder encodes, yet filename was not sanitized | Sanitize filename in service before formatting header |
+| Signed URL still downloads after logout | URL is an unexpired capability | Use short TTLs, revocation, or authorizing proxy per policy |
+| Cross-origin frontend cannot read `Content-Disposition` | Header not exposed via CORS | Add `Access-Control-Expose-Headers: Content-Disposition` with safe allowed origins |
+| `HEAD` succeeds while `GET` fails | Underlying file/storage stream or real path unreadable | Test real GETs, release resources, and log errors safely |
 
-Quy trình khoanh vùng:
+Isolation workflow:
 
-1. Xác định **route** và đối tượng bảo vệ: file public, file riêng hay upload không đáng tin.
-2. Kiểm tra **xác thực/phân quyền**: ai sở hữu file, service có kiểm tra trước khi đọc không.
-3. Đọc response ở **origin**: status, `Content-Type`, `Content-Disposition`, `Cache-Control`, `Content-Length` và body.
-4. So sánh với **CDN/proxy**: redirect, cache hit, thay header, signed URL hay internal redirect.
-5. Kiểm tra **browser/client**: link navigation hay `fetch()`, tên tệp, file mở inline hay tải.
-6. Với file lớn, thử **Range/interrupt/resume** và xác minh không leak tài nguyên.
-7. Chạy lại các test phủ định: ID người khác, không đăng nhập, revoked token, filename xấu, file bị xóa, storage error.
+1. Identify the **route** and protection target: public file, private file, or untrusted upload.
+2. Check **authentication/authorization**: who owns the file, and does the service check before reading?
+3. Inspect the **origin** response: status, `Content-Type`, `Content-Disposition`, `Cache-Control`, `Content-Length`, and body.
+4. Compare with **CDN/proxy**: redirects, cache hits, header changes, signed URLs, or internal redirects.
+5. Check **browser/client**: link navigation vs. `fetch()`, filename, inline rendering vs. download.
+6. For large files, test **Range/interrupt/resume** and confirm zero resource leaks.
+7. Re-run negative tests: another user's ID, unauthenticated, revoked token, bad filenames, deleted files, storage errors.
 
-Không ghi bearer token/cookie thật, đường dẫn nội bộ nhạy cảm hoặc nội dung khách hàng vào báo cáo kiểm thử.
+Never record real bearer tokens/cookies, sensitive internal paths, or customer contents in test reports.
 
-## 16. Bài thực hành tổng hợp
+## 16. Comprehensive Hands-on Exercise
 
-Ứng dụng Spring Security cung cấp:
+A Spring Security application serves:
 
-- `GET /public/guides/setup.pdf`: tài liệu hướng dẫn công khai đã được xác minh định dạng.
-- `GET /api/payroll/slips/{id}/download`: phiếu lương PDF theo nhân viên.
-- `GET /api/uploads/{id}/download`: file do người dùng tải lên, có thể là HTML/SVG/ZIP tùy quy định.
-- `GET /exports/{id}`: file CSV kết quả truy vấn nhạy cảm, có thể vài GB.
-- Một CDN đang có rule cache mọi đường dẫn kết thúc bằng `.pdf` trong một giờ.
+- `GET /public/guides/setup.pdf`: format-verified public user guide.
+- `GET /api/payroll/slips/{id}/download`: per-employee PDF payslip.
+- `GET /api/uploads/{id}/download`: user-uploaded file, potentially HTML/SVG/ZIP depending on rules.
+- `GET /exports/{id}`: CSV query export with sensitive data, potentially several GB.
+- A CDN currently configured with a rule caching every path ending in `.pdf` for one hour.
 
-Hiện tượng: nhân viên Bob thay ID phiếu lương trong URL và tải được PDF của Alice; file tải về có tên `hóa đơn.pdf` nhưng vài trình duyệt hiển thị không đúng dấu; sau khi logout vẫn có thể dùng một signed URL tải file ở object store.
+Observed issues: employee Bob alters the payslip ID in the URL and downloads Alice's PDF; downloaded files named `hóa đơn.pdf` render broken accents in several browsers; after logout, a signed URL still downloads files from the object store.
 
-### Yêu cầu
+### Tasks
 
-1. Chỉ ra những lỗi mà `Content-Disposition: attachment` **không thể ngăn** trong tình huống này.
-2. Thiết kế security rule và service cho download; phân biệt `authenticated()` với kiểm tra document ownership.
-3. Đặt `Content-Type`, `Content-Disposition`, `Cache-Control` cho bốn nhóm tài nguyên và giải thích lựa chọn.
-4. Dùng Spring `ContentDisposition` builder để tạo tên tải xuống UTF-8 an toàn, không dùng path/filename trực tiếp từ client.
-5. Mô tả vì sao việc CDN cache mọi `*.pdf` là nguy hiểm và cách thay bằng allowlist route công khai.
-6. Đối với file lớn, chọn `Resource`/streaming phù hợp, giải thích giới hạn của `InputStreamResource` trong Spring Range support.
-7. Thiết kế kịch bản `GET`, `HEAD`, `Range`, `401`/`403`/`404` và test chuyển tài khoản.
-8. Nếu frontend `fetch()` tài liệu từ origin khác, giải thích khi nào cần `Access-Control-Expose-Headers: Content-Disposition` và vì sao không tự xuất hiện hộp thoại tải.
-9. Đề xuất chính sách signed URL để hạn chế việc tiếp tục tải sau logout, đồng thời nêu giới hạn thu hồi.
-10. Nêu cách xử lý nội dung HTML/SVG do người dùng upload nếu sản phẩm muốn cho xem trước trong trình duyệt.
+1. Identify the flaws that `Content-Disposition: attachment` **cannot prevent** in this scenario.
+2. Design security rules and a download service; distinguish `authenticated()` from document ownership checks.
+3. Assign `Content-Type`, `Content-Disposition`, and `Cache-Control` for all four resource groups and justify your choices.
+4. Use Spring's `ContentDisposition` builder to produce safe UTF-8 download names without using raw client paths/filenames.
+5. Explain why CDN caching of all `*.pdf` is dangerous and how to replace it with a public-route allowlist.
+6. For large files, select an appropriate `Resource`/streaming approach and explain `InputStreamResource` limitations in Spring Range support.
+7. Design scenarios for `GET`, `HEAD`, `Range`, `401`/`403`/`404`, and account-switching tests.
+8. If a frontend `fetch()`es documents from another origin, explain when `Access-Control-Expose-Headers: Content-Disposition` is needed and why no Save As dialog appears automatically.
+9. Propose a signed URL policy to limit continued downloads after logout while noting revocation limitations.
+10. Explain how to handle user-uploaded HTML/SVG if the product wants in-browser previews.
 
-### Định hướng đáp án
+### Solution Hints
 
-- Phiếu lương và bản export theo user là **dữ liệu riêng**: kiểm tra quyền từng bản ghi, `no-store`, CDN bypass, trả `attachment` và MIME khớp định dạng được xác minh.
-- File upload chưa đáng tin có thể trả `application/octet-stream` + `attachment`; nếu phải preview HTML/SVG, dùng origin riêng/sandbox và quy trình sanitize phù hợp.
-- Tài liệu public PDF có thể dùng `application/pdf` và `inline` hoặc `attachment` tùy sản phẩm; cho phép shared cache nếu thực sự công khai và cache key đúng.
-- `authenticated()` không ngăn IDOR; service phải scope theo owner/tenant/quyền trước khi phát `Resource` hoặc ký URL.
-- Filename cần an toàn ở tầng service và được format qua `ContentDisposition.attachment().filename(safeName, UTF_8)`; builder không thay bước sanitize.
-- Với tệp lớn, dùng Resource/streaming có kiểm soát, quan sát Range support và không đoán content length; không dùng `InputStreamResource` nếu dựa vào auto-range.
-- CDN chỉ cache các URL public đã allowlist, không chọn theo phần mở rộng file. Signed URL cần scope chặt, TTL ngắn và cân nhắc cách thu hồi; URL đã cấp thường có thể dùng cho đến hết hạn.
-- Bài test phải kiểm tra **status, headers, body và owner**, không dừng ở việc hộp thoại Save As xuất hiện.
+- Payslips and per-user exports are **private data**: enforce per-record permissions, `no-store`, CDN bypass, `attachment`, and MIME matching verified formats.
+- Untrusted uploaded files can return `application/octet-stream` + `attachment`; if HTML/SVG preview is required, use an isolated origin/sandbox and proper sanitization.
+- Public guide PDFs can use `application/pdf` with `inline` or `attachment` per product; allow shared caching if genuinely public and cache keys are accurate.
+- `authenticated()` does not prevent IDOR; the service must scope by owner/tenant/permissions before serving a `Resource` or signing a URL.
+- Filenames must be sanitized in the service layer and formatted via `ContentDisposition.attachment().filename(safeName, UTF_8)`; the builder does not replace sanitization.
+- For large files, use controlled `Resource`/streaming, verify Range support, and never guess content length; avoid `InputStreamResource` if relying on auto-range.
+- CDNs should cache only allowlisted public URLs, never by file extension. Signed URLs require tight scoping, short TTLs, and revocation considerations; issued URLs typically remain valid until expiry.
+- Tests must verify **status, headers, body, and owner**, not stop at observing a Save As dialog.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 6266 — Use of the Content-Disposition Header Field in HTTP](https://www.rfc-editor.org/rfc/rfc6266.html): `inline`, `attachment`, `filename` và cách xử lý an toàn.
-- [RFC 8187 — Character Set and Language Encoding for HTTP Header Field Parameters](https://www.rfc-editor.org/rfc/rfc8187.html): mã hóa tham số tên file Unicode.
-- [RFC 7578 — multipart/form-data](https://www.rfc-editor.org/rfc/rfc7578.html): `Content-Disposition: form-data` trong upload khác download.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): representation metadata, conditional requests, `Range`, `206` và `416`.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): shared/private cache và `Cache-Control: no-store`.
-- [Spring Framework — ResponseEntity (Spring MVC)](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/responseentity.html): trả `ResponseEntity<Resource>`, metadata và streaming.
-- [Spring Framework — Range Requests (Spring MVC)](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-range.html): điều kiện tự xử lý `Range` với `Resource`.
-- [Spring Framework — Range Requests (Spring WebFlux)](https://docs.spring.io/spring-framework/reference/web/webflux/range.html): hỗ trợ `Range` và giới hạn `InputStreamResource` trên Reactive.
-- [Spring Framework Javadoc — ContentDisposition.Builder](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/ContentDisposition.Builder.html): `attachment()`, `filename(String, Charset)` và các tham số.
-- [Spring Security — Servlet HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): `nosniff`, cache headers và cấu hình Servlet.
-- [Spring Security — Reactive HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): HTTP response headers của WebFlux.
-- [Spring Security — Authorize HTTP Requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): HTTP-level authorization và giới hạn matcher.
-- [MDN — Content-Disposition](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Disposition): cách browser xử lý attachment/inline, filename và form-data.
-- [MDN — phần tử `<a>` và download](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/a): khác biệt giữa direct navigation, thuộc tính `download` và nguồn cross-origin.
-- [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): header exposure, credential và quyền đọc response cross-origin.
+- [RFC 6266 — Use of the Content-Disposition Header Field in HTTP](https://www.rfc-editor.org/rfc/rfc6266.html): `inline`, `attachment`, `filename`, and safe handling.
+- [RFC 8187 — Character Set and Language Encoding for HTTP Header Field Parameters](https://www.rfc-editor.org/rfc/rfc8187.html): encoding Unicode filename parameters.
+- [RFC 7578 — multipart/form-data](https://www.rfc-editor.org/rfc/rfc7578.html): `Content-Disposition: form-data` in uploads vs. downloads.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): representation metadata, conditional requests, `Range`, `206`, and `416`.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): shared/private caches and `Cache-Control: no-store`.
+- [Spring Framework — ResponseEntity (Spring MVC)](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/responseentity.html): returning `ResponseEntity<Resource>`, metadata, and streaming.
+- [Spring Framework — Range Requests (Spring MVC)](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-range.html): conditions for automatic `Range` handling with `Resource`.
+- [Spring Framework — Range Requests (Spring WebFlux)](https://docs.spring.io/spring-framework/reference/web/webflux/range.html): `Range` support and `InputStreamResource` limits in Reactive.
+- [Spring Framework Javadoc — ContentDisposition.Builder](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/ContentDisposition.Builder.html): `attachment()`, `filename(String, Charset)`, and parameters.
+- [Spring Security — Servlet HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): `nosniff`, cache headers, and Servlet configuration.
+- [Spring Security — Reactive HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): HTTP response headers in WebFlux.
+- [Spring Security — Authorize HTTP Requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): HTTP-level authorization and matcher limitations.
+- [MDN — Content-Disposition](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Disposition): how browsers handle attachment/inline, filename, and form-data.
+- [MDN — The `<a>` element and download](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/a): differences between direct navigation, the `download` attribute, and cross-origin sources.
+- [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): header exposure, credentials, and cross-origin response access.

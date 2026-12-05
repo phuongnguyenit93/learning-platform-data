@@ -1,68 +1,68 @@
-# Đo token, độ trễ từng công đoạn và lỗi nhà cung cấp
+# Measuring Tokens, Per-Stage Latency, and Provider Errors
 
-Trong ứng dụng **SPRING_AI_RAG**, một request có thể đi qua nhiều dịch vụ trước khi trả lời: xác thực, query rewriting, embedding truy vấn, vector search, keyword search, reranking, context assembly và gọi chat model. Nếu chỉ đo thời gian toàn request hoặc chỉ ghi lỗi cuối cùng, nhóm vận hành khó xác định stage nào chậm, model nào tiêu thụ token, provider nào đang lỗi và chi phí phát sinh ở đâu.
+In a **SPRING_AI_RAG** application, a single request may traverse multiple services before returning an answer: authentication, query rewriting, query embedding, vector search, keyword search, reranking, context assembly, and calling a chat model. Measuring only end-to-end request duration or logging only the final error makes it difficult for operations teams to identify which stage is slow, which model is consuming tokens, which provider is failing, and where cost is accruing.
 
-Observability cần nối được ba góc nhìn: **trace** cho biết request đi qua những stage nào và mất bao lâu; **metrics** cho biết xu hướng token, latency, lỗi và chi phí trên toàn hệ thống; **logs/events** cung cấp chi tiết có kiểm soát để điều tra một request cụ thể. Các tín hiệu phải dùng chung correlation ID và tên stage để có thể đối chiếu.
+Observability must connect three perspectives: **traces** show which stages a request passed through and how long each took; **metrics** show system-wide trends in tokens, latency, errors, and cost; **logs/events** provide controlled details for investigating an individual request. All signals must share correlation IDs and stage names so they can be cross-referenced.
 
-Bài học này hướng dẫn thiết kế đo lường pipeline RAG bằng Spring AI, Micrometer Observation, metrics và tracing. Nội dung tập trung vào token usage theo từng lần gọi model, latency theo stage, provider error taxonomy, retry và circuit breaker, ước lượng chi phí, dashboard, alert và bảo vệ dữ liệu trong telemetry. Mục tiêu là tìm được bottleneck và nguyên nhân lỗi bằng dữ liệu, đồng thời kiểm soát chi phí mà không ghi lộ prompt hoặc tài liệu.
+This lesson explains how to design RAG pipeline telemetry using Spring AI, Micrometer Observation, metrics, and tracing. It covers per-model-call token usage, per-stage latency, provider error taxonomy, retries and circuit breakers, cost estimation, dashboards, alerts, and telemetry data protection. The goal is to locate bottlenecks and error root causes using data while controlling cost without exposing prompts or documents.
 
-## 1. Observability cần trả lời những câu hỏi nào?
+## 1. Which Questions Should Observability Answer?
 
-Một hệ thống RAG có thể trả lời chậm vì nhiều lý do: query embedding bị rate limit, vector store chậm, reranker nhận quá nhiều candidate, context assembler phải xử lý nhiều token hoặc chat model có thời gian tạo token đầu tiên cao. Cùng một triệu chứng ở phía người dùng có thể bắt nguồn từ các stage khác nhau.
+A RAG system can respond slowly for many reasons: query embedding hits rate limits, the vector store is slow, the reranker receives too many candidates, the context assembler processes too many tokens, or the chat model has high time to first token. The same user-facing symptom can originate from different stages.
 
-Observability nên giúp trả lời:
+Observability should help answer:
 
-- Request nào chậm và chậm ở stage nào?
-- p50, p95 và p99 latency của từng stage đang thay đổi ra sao?
-- Bao nhiêu token được gửi và nhận ở mỗi lần gọi model?
-- Token đến từ query rewrite, embedding, reranking hay answer generation?
-- Chi phí ước tính theo request, model, provider và loại truy vấn là bao nhiêu?
-- Provider đang trả lỗi 429, timeout, 5xx, quota hay lỗi cấu hình?
-- Retry có giúp phục hồi hay đang làm tăng latency và chi phí?
-- Tỷ lệ retrieval rỗng, context thiếu evidence hoặc answer bị từ chối có tăng không?
-- Một request có gọi fallback provider hoặc model nhiều lần không?
-- Có tenant, model hoặc loại tài liệu nào tạo ra mức tiêu thụ bất thường không?
+- Which requests are slow, and at which stage?
+- How are p50, p95, and p99 latencies changing for each stage?
+- How many tokens are sent and received in each model call?
+- Are tokens coming from query rewriting, embedding, reranking, or answer generation?
+- What is the estimated cost by request, model, provider, and query type?
+- Is the provider returning 429s, timeouts, 5xx errors, quota errors, or configuration errors?
+- Are retries helping recovery or adding latency and cost?
+- Are empty retrieval rates, insufficient-evidence contexts, or answer abstentions rising?
+- Does a request invoke fallback providers or models multiple times?
+- Are any tenants, models, or document categories generating abnormal consumption?
 
-Metrics phù hợp để theo dõi xu hướng và cảnh báo; trace phù hợp để thấy thứ tự stage và quan hệ cha-con; logs phù hợp để xem reason code, provider request ID và thông tin điều tra đã được lọc nhạy cảm.
+Metrics are suited for tracking trends and alerting; traces reveal stage ordering and parent-child relationships; logs capture reason codes, provider request IDs, and redacted diagnostic details.
 
-## 2. Vẽ ranh giới các stage cần đo
+## 2. Drawing Boundaries for Stages to Measure
 
-Trước khi thêm instrumentation, thống nhất tên stage và điểm bắt đầu/kết thúc. Một trace RAG điển hình có thể gồm:
+Before adding instrumentation, standardize stage names and start/end boundaries. A typical RAG trace may include:
 
-1. HTTP/API request và xác thực principal.
-2. Query normalization hoặc conversation resolution.
-3. Query rewriting và query expansion.
+1. HTTP/API request and principal authentication.
+2. Query normalization or conversation resolution.
+3. Query rewriting and query expansion.
 4. Query embedding.
 5. Vector retrieval.
-6. Keyword hoặc hybrid retrieval.
-7. Merge, deduplication và metadata validation.
+6. Keyword or hybrid retrieval.
+7. Merge, deduplication, and metadata validation.
 8. Reranking.
-9. Context selection, compression và token counting.
+9. Context selection, compression, and token counting.
 10. Chat model call.
-11. Citation validation và response assembly.
-12. Ghi cache, audit và trả response.
+11. Citation validation and response assembly.
+12. Cache write, audit, and response return.
 
-Mỗi stage nên có span riêng nếu nó có thời gian xử lý đáng kể, có thể thất bại độc lập hoặc cần chẩn đoán. Không cần tạo span cho từng hàm nhỏ vì trace quá chi tiết làm tăng overhead và khó đọc.
+Each stage should have its own span if it has significant processing duration, can fail independently, or requires diagnostics. Avoid creating spans for trivial helper functions, as overly granular traces add overhead and reduce readability.
 
-| Stage | Thời điểm bắt đầu/kết thúc | Dữ liệu đo chính |
+| Stage | Start/End Boundary | Primary Measurements |
 |---|---|---|
-| Query rewrite | Trước và sau khi gọi rewriter | Latency, model, token usage, error |
-| Query embedding | Bao quanh embedding call | Latency, input count/token nếu có, error |
-| Retrieval | Từ lúc gửi search tới khi nhận kết quả | Latency, topK, result count |
-| Hybrid merge | Bắt đầu merge đến khi có candidate list | Latency, số candidate, duplicate count |
-| Reranking | Bao quanh reranker | Latency, input candidate count, output count |
-| Context assembly | Từ candidate đến evidence cuối | Latency, estimated tokens, selected count |
-| Answer generation | Bao quanh chat model | Time to first token, total latency, input/output tokens |
-| Citation validation | Bao quanh kiểm tra nguồn | Latency, valid/invalid citation count |
-| End-to-end | Nhận request đến khi trả response | Total latency, outcome, cost estimate |
+| Query rewrite | Before and after calling the rewriter | Latency, model, token usage, errors |
+| Query embedding | Around the embedding call | Latency, input count/tokens if available, errors |
+| Retrieval | From sending search to receiving results | Latency, `topK`, result count |
+| Hybrid merge | Start of merge until candidate list is ready | Latency, candidate count, duplicate count |
+| Reranking | Around the reranker | Latency, input candidate count, output count |
+| Context assembly | From candidates to final evidence | Latency, estimated tokens, selected count |
+| Answer generation | Around the chat model | Time to first token, total latency, input/output tokens |
+| Citation validation | Around source verification | Latency, valid/invalid citation counts |
+| End-to-end | Request receipt to response return | Total latency, outcome, cost estimate |
 
-Ghi rõ thời gian đo là wall-clock duration, CPU time hay thời gian chờ provider. Với request bất đồng bộ, tổng latency của request có thể bao gồm queue wait, network wait và thời gian xử lý. Không cộng thời gian của các span chạy song song như thể chúng diễn ra tuần tự.
+Specify clearly whether durations measure wall-clock duration, CPU time, or provider wait time. For asynchronous requests, total request latency may include queue wait, network wait, and processing time. Never sum durations of concurrent spans as if they ran sequentially.
 
-## 3. Dùng trace để nối toàn bộ request
+## 3. Using Traces to Connect the Entire Request
 
-Trace cho phép theo dõi một request qua nhiều service và provider. Mỗi request gốc có trace ID; mỗi stage tạo span riêng với parent-child relationship. Khi gọi service ngoài, propagation header cần mang trace context nếu provider hoặc gateway hỗ trợ.
+Traces follow a request across multiple services and providers. Each root request gets a trace ID; each stage creates a span with parent-child relationships. When calling external services, propagation headers should carry trace context if the provider or gateway supports it.
 
-Một trace minh họa:
+An illustrative trace:
 
 ```text
 rag.request
@@ -81,40 +81,40 @@ rag.request
   └─ response.serialize
 ```
 
-Trace nên cho thấy stage bắt đầu/kết thúc, parent span, service/provider đích, model hoặc vector store adapter, outcome, retry attempt, token usage và exception type hoặc normalized error code.
+Traces should reveal stage start/end times, parent spans, target services/providers, models or vector store adapters, outcomes, retry attempts, token usage, and exception types or normalized error codes.
 
-### 3.1. Correlation ID và trace ID
+### 3.1. Correlation ID and Trace ID
 
-Trace ID là định danh cho một distributed trace. Correlation ID có thể là request ID do ứng dụng tạo hoặc nhận từ gateway để nối log, event và hệ thống nghiệp vụ. Không nhầm trace ID với user ID, tenant ID hoặc document ID.
+A trace ID identifies a distributed trace. A correlation ID may be a request ID generated by the application or received from a gateway to connect logs, events, and business systems. Do not confuse trace IDs with user IDs, tenant IDs, or document IDs.
 
-Nếu request tạo background job ingestion, job có thể có trace riêng và lưu link tới trace gốc hoặc event ID. Không nên giữ một trace mở hàng giờ chỉ để nối hai workflow bất đồng bộ; dùng trace link hoặc correlation metadata.
+If a request spawns a background ingestion job, the job can have its own trace storing a link to the parent trace or event ID. Do not keep a trace open for hours just to connect two asynchronous workflows; use trace links or correlation metadata instead.
 
-### 3.2. Propagation qua async và reactive flow
+### 3.2. Propagation Across Async and Reactive Flows
 
-Với Spring MVC, WebFlux, executor hoặc message consumer, context propagation cần được cấu hình phù hợp. Không giả định ThreadLocal luôn đi qua scheduler, thread pool hoặc message boundary.
+With Spring MVC, WebFlux, executors, or message consumers, context propagation must be configured properly. Never assume `ThreadLocal` automatically crosses schedulers, thread pools, or message boundaries.
 
-Kiểm tra trace có bị đứt tại CompletableFuture/executor riêng, Reactor publishOn/subscribeOn, queue/message broker, scheduled ingestion job, callback từ provider SDK và retry chạy trên scheduler khác.
+Verify that traces do not break across `CompletableFuture`/custom executors, Reactor `publishOn`/`subscribeOn`, queues/message brokers, scheduled ingestion jobs, provider SDK callbacks, and retries scheduled on different threads.
 
-Nếu trace context không được truyền, log vẫn cần có correlation ID và event ID để nối các phần liên quan.
+If trace context is not propagated, logs must still include correlation IDs and event IDs to connect related parts.
 
-## 4. Instrumentation với Spring AI và Micrometer
+## 4. Instrumentation with Spring AI and Micrometer
 
-Spring AI tích hợp observability thông qua cơ chế Observation của Micrometer cho các hoạt động như ChatClient, ChatModel, EmbeddingModel và VectorStore tùy phiên bản và adapter. Ứng dụng có thể dùng ObservationRegistry và các registry/exporter của Micrometer để ghi metrics và tracing.
+Spring AI integrates observability through Micrometer's `Observation` mechanism for operations such as `ChatClient`, `ChatModel`, `EmbeddingModel`, and `VectorStore`, depending on version and adapter. Applications can use `ObservationRegistry` along with Micrometer registries and exporters to emit metrics and traces.
 
-Cách triển khai tổng quát:
+General setup steps:
 
-1. Thêm các dependency observability phù hợp với Spring Boot/Spring AI version.
-2. Cấu hình ObservationRegistry và meter/tracing bridge.
-3. Bật instrumentation cho các abstraction Spring AI đang dùng.
-4. Thêm custom observation quanh stage nghiệp vụ riêng như query rewrite, merge, context assembly và citation validation.
-5. Export metrics tới hệ thống metrics và trace tới backend tracing.
-6. Xác minh span thực tế có xuất hiện và không chứa dữ liệu nhạy cảm.
+1. Add observability dependencies compatible with your Spring Boot/Spring AI version.
+2. Configure `ObservationRegistry` and meter/tracing bridges.
+3. Enable instrumentation for the Spring AI abstractions in use.
+4. Add custom observations around business stages such as query rewriting, merging, context assembly, and citation validation.
+5. Export metrics to a metrics system and traces to a tracing backend.
+6. Verify that actual spans appear and contain no sensitive data.
 
-Tên property, dependency và mức độ instrumentation có thể thay đổi theo phiên bản Spring AI. Cần kiểm tra reference của phiên bản trong ứng dụng. Không giả định mọi vector store adapter hoặc provider SDK đều phát cùng tập observation.
+Property names, dependencies, and instrumentation levels may vary by Spring AI version. Check the reference docs matching your application's version. Do not assume every vector store adapter or provider SDK emits the exact same set of observations.
 
-### 4.1. Observation cho stage nghiệp vụ
+### 4.1. Observations for Business Stages
 
-Một số stage do ứng dụng tự viết không được tự động đo. Có thể bọc bằng Micrometer Observation hoặc Timer. Ví dụ khái niệm:
+Application-authored stages are not automatically measured. Wrap them with Micrometer `Observation` or `Timer`. Conceptual example:
 
 ```java
 Observation observation = Observation
@@ -126,55 +126,55 @@ return observation.observe(() -> {
 });
 ```
 
-Đây là ví dụ minh họa. Cách tạo Observation, gắn convention và lấy ObservationRegistry cần đối chiếu với Micrometer version đang dùng. Không đặt raw query, prompt hoặc document text vào key-value của observation.
+This is an illustrative example. Check `Observation` creation, conventions, and `ObservationRegistry` wiring against your Micrometer version. Never place raw queries, prompts, or document text in observation key-values.
 
-### 4.2. Đặt tên metric và span nhất quán
+### 4.2. Consistent Metric and Span Naming
 
-Dùng một bộ tên ổn định, ví dụ:
+Use a stable set of names, for example:
 
-- rag.request.duration
-- rag.stage.duration
-- rag.model.tokens
-- rag.model.calls
-- rag.provider.errors
-- rag.provider.retries
-- rag.retrieval.results
-- rag.context.tokens
-- rag.cache.events
-- rag.cost.estimated
+- `rag.request.duration`
+- `rag.stage.duration`
+- `rag.model.tokens`
+- `rag.model.calls`
+- `rag.provider.errors`
+- `rag.provider.retries`
+- `rag.retrieval.results`
+- `rag.context.tokens`
+- `rag.cache.events`
+- `rag.cost.estimated`
 
-Tên metric cần phù hợp naming convention của backend. Dùng tag có cardinality thấp như stage, provider, model family, operation và outcome. Tránh tag theo request ID, user ID, document ID, prompt text hoặc raw exception message.
+Metric names should follow your backend's naming convention. Use low-cardinality tags such as `stage`, `provider`, `model family`, `operation`, and `outcome`. Avoid tagging by request ID, user ID, document ID, prompt text, or free-form exception messages.
 
-## 5. Đo token theo từng lần gọi model
+## 5. Measuring Tokens Per Model Call
 
-Một request RAG có thể gọi nhiều model: query rewrite, query expansion, reranker dạng LLM, answer generation và đôi khi citation verification. Nếu chỉ ghi tổng token của request, nhóm vận hành không biết stage nào tiêu thụ nhiều nhất.
+A RAG request may call multiple models: query rewriting, query expansion, LLM-based reranking, answer generation, and sometimes citation verification. Recording only total tokens per request prevents operations teams from knowing which stage consumes the most.
 
-Với mỗi model call, nên ghi provider và model ID, operation/stage, input/prompt tokens, output/completion tokens, total tokens nếu provider trả về, cached input tokens nếu provider hỗ trợ, reasoning tokens nếu provider công bố riêng, nguồn usage (provider xác nhận hay ước lượng), request attempt, retry count, latency, outcome và provider request ID.
+For each model call, record provider and model ID, operation/stage, input/prompt tokens, output/completion tokens, total tokens if returned by the provider, cached input tokens if supported, reasoning tokens if reported separately, usage source (provider-confirmed vs. estimated), request attempt, retry count, latency, outcome, and provider request ID.
 
-Không phải provider nào cũng trả đầy đủ mọi trường. Khi thiếu usage, ghi trạng thái **unavailable** hoặc **estimated**; không điền 0 vì sẽ khiến báo cáo hiểu nhầm rằng call không tiêu thụ token.
+Not every provider returns all fields. When usage is missing, record status as **unavailable** or **estimated**; never fill in `0`, which misleads reports into thinking the call consumed no tokens.
 
-### 5.1. Token input và output
+### 5.1. Input and Output Tokens
 
-Input tokens thường gồm system/developer instruction, lịch sử hội thoại, user question, retrieved evidence, tool output và schema/format instruction. Output tokens là phần model sinh ra, có thể gồm câu trả lời, structured JSON hoặc tool call tùy cách provider báo usage.
+Input tokens typically consist of system/developer instructions, conversation history, user question, retrieved evidence, tool outputs, and schema/format instructions. Output tokens are generated by the model and may include the answer, structured JSON, or tool calls depending on how the provider reports usage.
 
-Để phân tích RAG, nên phân rã input theo thành phần nếu ứng dụng có thể ước lượng:
+For RAG analysis, break down input components when the application can estimate them:
 
-| Thành phần | Cách đo |
+| Component | Measurement Method |
 |---|---|
-| System/developer prompt | Tokenizer hoặc provider usage detail nếu có |
-| Conversation history | Tokenizer trên phần history thực gửi |
-| User question | Tokenizer trên câu hỏi đã gửi |
-| Retrieved context | Tokenizer trên evidence sau assembly |
-| Tool/schema overhead | Ước lượng theo rendered request hoặc usage breakdown |
-| Output | Provider usage sau khi hoàn tất |
+| System/developer prompt | Tokenizer or provider usage details if available |
+| Conversation history | Tokenizer on history actually sent |
+| User question | Tokenizer on sent question |
+| Retrieved context | Tokenizer on post-assembly evidence |
+| Tool/schema overhead | Estimate from rendered request or usage breakdown |
+| Output | Provider usage upon completion |
 
-Tổng input thực tế từ provider là nguồn chính để tính billable usage nếu provider công bố. Phân rã theo thành phần là phép đo nội bộ để hiểu phần nào làm prompt lớn; tổng các phần ước lượng có thể khác usage provider do tokenizer, template và serialization.
+Total actual input from the provider is the authoritative source for billable usage when published. Component breakdown is an internal measurement showing what drives prompt size; the sum of estimated components may differ from provider usage due to tokenizers, templates, and serialization.
 
-### 5.2. Đọc usage từ Spring AI ChatResponse
+### 5.2. Reading Usage from Spring AI ChatResponse
 
-Trong Spring AI, kết quả chat có metadata và usage tùy phiên bản/provider. Khi provider hỗ trợ, lấy usage từ ChatResponse metadata thay vì chỉ ước lượng từ chuỗi prompt.
+In Spring AI, chat results carry metadata and usage depending on version/provider. When supported, retrieve usage from `ChatResponse` metadata rather than relying solely on prompt string estimates.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 ChatResponse response = chatModel.call(prompt);
@@ -190,53 +190,53 @@ if (usage != null) {
 }
 ```
 
-Đây là ví dụ định hướng API. Package, kiểu Usage, tên accessor và khả năng cung cấp token details phụ thuộc phiên bản Spring AI và model provider. Cần kiểm tra API thực tế. Một số provider chỉ trả total/input/output ở response cuối; streaming có thể chỉ gửi usage trong chunk cuối hoặc yêu cầu bật tùy chọn usage.
+This is an API-oriented illustration. Packages, `Usage` type, accessor names, and token detail availability depend on the Spring AI version and model provider. Check the actual API. Some providers return total/input/output only in the final response; streaming may deliver usage only in the final chunk or require enabling a usage option.
 
-### 5.3. Streaming và usage cuối cùng
+### 5.3. Streaming and Final Usage
 
-Với streaming, không nên ghi output token là 0 chỉ vì chưa có response hoàn chỉnh. Theo dõi thời điểm bắt đầu request, thời điểm nhận token/chunk đầu tiên, số chunk nhận được, thời điểm nhận chunk cuối, usage cuối nếu provider gửi và trạng thái kết thúc: complete, cancelled, timeout hoặc disconnected.
+With streaming, do not record output tokens as 0 simply because a complete response is not yet available. Track request start time, first token/chunk arrival time, received chunk count, last chunk arrival time, final usage if emitted by the provider, and termination status: `complete`, `cancelled`, `timeout`, or `disconnected`.
 
-Nếu client ngắt kết nối, provider có thể vẫn tiếp tục xử lý hoặc tính phí tùy API. Ghi rõ request bị hủy ở phía client và trạng thái provider nếu biết; không tự suy ra usage bằng 0.
+If the client disconnects, the provider may still finish processing or bill depending on the API. Explicitly record client cancellation and provider status if known; never assume usage was 0.
 
-### 5.4. Token ước lượng và token xác nhận
+### 5.4. Estimated Tokens vs. Confirmed Tokens
 
-Có thể dùng tokenizer để ước lượng trước khi gọi model nhằm giới hạn context. Sau response, dùng provider usage để đối soát.
+You can use a tokenizer to estimate counts before calling the model in order to bound context. After receiving the response, reconcile against provider usage.
 
-Nên lưu hai trường riêng:
+Store two separate fields:
 
-- estimated_input_tokens: ước lượng trước request.
-- provider_input_tokens: usage provider trả về.
+- `estimated_input_tokens`: pre-request estimate.
+- `provider_input_tokens`: usage returned by the provider.
 
-Đo sai lệch theo model/provider để hiệu chỉnh token estimator. Không trộn số ước lượng với số billable trong cùng một series mà không có tag phân biệt.
+Measure discrepancies by model/provider to calibrate the token estimator. Never mix estimated counts and billable counts into the same series without a distinguishing tag.
 
-## 6. Đo latency từng công đoạn
+## 6. Measuring Per-Stage Latency
 
-Độ trễ end-to-end là tổng thời gian người dùng cảm nhận, nhưng cần phân rã để biết nguyên nhân. Với các stage chạy tuần tự, có thể xem tổng gần bằng tổng duration cộng overhead. Với các stage chạy song song, end-to-end thường bị chi phối bởi nhánh chậm nhất cộng thời gian merge.
+End-to-end latency is the total time perceived by the user, yet must be broken down to pinpoint causes. For sequential stages, total time roughly equals the sum of stage durations plus overhead. For parallel stages, end-to-end time is typically dominated by the slowest branch plus merge time.
 
-Các chỉ số cần có:
+Key measurements:
 
 - Request duration.
 - Queue wait duration.
-- Stage duration theo operation.
+- Stage duration by operation.
 - Provider round-trip duration.
-- Connection/acquisition wait nếu client cung cấp.
+- Connection/acquisition wait if exposed by the client.
 - Time to first token (TTFT).
-- Time between tokens hoặc inter-token latency.
+- Time between tokens or inter-token latency.
 - Model generation duration.
 - End-to-end response duration.
 - Cancellation/timeout duration.
 
-### 6.1. Time to first token và generation duration
+### 6.1. Time to First Token and Generation Duration
 
-Với streaming, TTFT là khoảng từ lúc bắt đầu gọi model đến khi nhận token/chunk đầu tiên. Generation duration là thời gian từ token đầu đến token cuối. Hai chỉ số này giúp phân biệt provider khởi động chậm với tốc độ streaming thấp.
+With streaming, TTFT is the interval from starting the model call until receiving the first token/chunk. Generation duration is the interval from the first token to the last token. These two indicators distinguish slow provider startup from slow streaming throughput.
 
-Nếu API không stream, có thể chỉ đo total model call latency. Không đặt TTFT bằng total latency; đánh dấu metric này không áp dụng.
+For non-streaming APIs, measure total model call latency. Do not set TTFT equal to total latency; mark the metric not applicable.
 
-### 6.2. Đo song song retrieval
+### 6.2. Measuring Parallel Retrieval
 
-Nếu vector search và keyword search chạy song song, mỗi nhánh cần span riêng. Ghi thêm merge wait và tổng retrieval stage duration.
+If vector search and keyword search run concurrently, each branch needs its own span. Also record merge wait and total retrieval stage duration.
 
-Ví dụ:
+Example:
 
 ```text
 retrieval.hybrid
@@ -247,108 +247,108 @@ retrieval.hybrid
 retrieval.hybrid total  158 ms
 ```
 
-Tổng hybrid duration không phải 82 + 145 + 12 nếu hai search chạy đồng thời. Nhánh keyword mất 145 ms, sau đó merge 12 ms nên tổng xấp xỉ 157 ms, tùy scheduling và overhead.
+Total hybrid duration is not `82 + 145 + 12` when both searches run concurrently. The keyword branch takes 145 ms followed by 12 ms for merge, yielding roughly 157 ms depending on scheduling and overhead.
 
-### 6.3. Percentile thay vì chỉ trung bình
+### 6.3. Percentiles Instead of Averages Alone
 
-Theo dõi p50, p90, p95 và p99 theo stage. Mean có thể che giấu một nhóm request rất chậm. p95 đặc biệt hữu ích cho SLO vì phản ánh trải nghiệm của phần lớn request chậm hơn bình thường.
+Track p50, p90, p95, and p99 by stage. Means can hide a group of very slow requests. p95 is particularly useful for SLOs because it reflects the experience of the slower tail.
 
-Phân đoạn theo query type, model, provider, tenant tier hoặc region khi cardinality và privacy policy cho phép. Không gắn mọi dimension vào một metric nếu tạo ra hàng triệu time series.
+Segment by query type, model, provider, tenant tier, or region where cardinality and privacy policies allow. Do not attach every dimension to a single metric if it creates millions of time series.
 
-## 7. Đo retrieval và context assembly
+## 7. Measuring Retrieval and Context Assembly
 
-Token và latency của model không đủ để giải thích chất lượng RAG. Cần đo số lượng và chất lượng evidence đi qua retrieval.
+Model tokens and latencies alone cannot explain RAG quality. Measure the volume and quality of evidence flowing through retrieval.
 
-Các metric hữu ích:
+Useful metrics:
 
-- retrieval candidate count.
-- vector result count.
-- keyword result count.
-- duplicate count.
-- result count sau metadata/ACL validation.
-- reranker input/output count.
-- selected evidence count.
-- estimated context tokens.
-- final prompt input tokens.
-- facet coverage nếu benchmark có nhãn.
-- empty retrieval rate.
-- citation validation failure count.
+- Retrieval candidate count.
+- Vector result count.
+- Keyword result count.
+- Duplicate count.
+- Result count after metadata/ACL validation.
+- Reranker input/output counts.
+- Selected evidence count.
+- Estimated context tokens.
+- Final prompt input tokens.
+- Facet coverage when benchmarks have labels.
+- Empty retrieval rate.
+- Citation validation failure count.
 
-Không ghi document text để đo các chỉ số này. Có thể ghi ID nội bộ đã bảo vệ, số lượng, rank và reason code.
+Never log document text to collect these metrics. You can record protected internal IDs, counts, ranks, and reason codes.
 
-### 7.1. Phân biệt retrieval empty với context empty
+### 7.1. Distinguishing Retrieval Empty from Context Empty
 
-- **Retrieval empty:** vector/keyword retriever không trả candidate.
-- **Authorized empty:** candidate có nhưng không có kết quả nào được phép.
-- **Reranker empty:** candidate bị loại ở bước reranking.
-- **Context empty:** context assembler không giữ đoạn nào.
-- **Answer abstention:** model nhận request nhưng quyết định không đủ bằng chứng.
+- **Retrieval empty:** vector/keyword retriever returns no candidates.
+- **Authorized empty:** candidates exist, but none are permitted.
+- **Reranker empty:** candidates are filtered out during reranking.
+- **Context empty:** context assembler retains no segments.
+- **Answer abstention:** the model receives the request but determines evidence is insufficient.
 
-Các trường hợp này có nguyên nhân và cách xử lý khác nhau. Một dashboard chỉ ghi no_context sẽ không phân biệt được filter ACL với topK, reranker hoặc token budget.
+These cases have different causes and remedies. A dashboard showing only `no_context` cannot separate ACL filters from `topK`, rerankers, or token budgets.
 
-### 7.2. Đo context utilization
+### 7.2. Measuring Context Utilization
 
-Theo dõi evidence tokens được chọn so với budget:
+Compare selected evidence tokens against the budget:
 
-context_utilization = selected_evidence_tokens / evidence_token_budget
+`context_utilization = selected_evidence_tokens / evidence_token_budget`
 
-Tỷ lệ quá thấp có thể cho thấy retrieval thiếu kết quả hoặc filter quá chặt. Tỷ lệ luôn gần 100% có thể cho thấy budget bị lấp bởi nội dung dư thừa. Đây là tín hiệu điều tra, không phải mục tiêu cần tối đa hóa.
+Too low a ratio may indicate sparse retrieval or overly tight filters. A ratio constantly near 100% may indicate the budget is being filled with redundant content. Treat this as an investigation signal, not a number to maximize blindly.
 
-## 8. Phân loại lỗi provider
+## 8. Classifying Provider Errors
 
-Không phải lỗi nào cũng nên retry. Cần chuẩn hóa lỗi từ provider SDK thành nhóm nội bộ, giữ lại status code và provider request ID khi được phép.
+Not every error should be retried. Normalize provider SDK errors into internal categories while retaining status codes and provider request IDs when permitted.
 
-| Nhóm lỗi | Ví dụ | Hành vi thường phù hợp |
+| Error Category | Examples | Usually Appropriate Behavior |
 |---|---|---|
-| Authentication | API key sai, token hết hạn | Không retry mù; sửa credential |
-| Authorization | Project/model không được cấp quyền | Không retry; kiểm tra quyền |
-| Invalid request | Payload sai, model không hỗ trợ tham số | Không retry nguyên request |
-| Context/token limit | Prompt quá dài, output limit không hợp lệ | Giảm input hoặc điều chỉnh cấu hình |
-| Rate limit | HTTP 429, concurrency quota | Backoff, tôn trọng Retry-After |
-| Quota/billing | Hạn mức hết hoặc billing bị khóa | Dừng retry; cảnh báo vận hành |
-| Timeout | Provider không phản hồi đúng hạn | Retry có giới hạn nếu operation an toàn |
-| Network/transient | Connection reset, DNS tạm thời | Retry có backoff và jitter |
-| Provider 5xx | Lỗi server hoặc gateway | Retry có giới hạn; cân nhắc circuit breaker |
-| Model unavailable | Model/deployment không sẵn sàng | Fallback nếu tương thích và được phép |
-| Content/policy refusal | Provider từ chối nội dung | Không retry để né policy |
-| Response invalid | JSON sai schema, thiếu usage hoặc stream bị cắt | Repair có giới hạn hoặc đánh dấu lỗi |
+| Authentication | Wrong API key, expired token | Do not retry blindly; fix credentials |
+| Authorization | Project/model not permitted | Do not retry; check permissions |
+| Invalid request | Malformed payload, unsupported parameter | Do not retry identical request |
+| Context/token limit | Prompt too long, invalid output limit | Trim input or adjust configuration |
+| Rate limit | HTTP 429, concurrency quota | Back off, honor `Retry-After` |
+| Quota/billing | Quota exhausted or billing locked | Stop retrying; alert operations |
+| Timeout | Provider failed to respond in time | Bounded retry if operation is safe |
+| Network/transient | Connection reset, transient DNS | Retry with backoff and jitter |
+| Provider 5xx | Server or gateway error | Bounded retry; consider circuit breaker |
+| Model unavailable | Model/deployment unavailable | Fall back if compatible and permitted |
+| Content/policy refusal | Provider rejected content | Do not retry to evade policy |
+| Response invalid | Schema-invalid JSON, missing usage, or truncated stream | Bounded repair or mark as error |
 
-### 8.1. Giữ cả lỗi gốc và lỗi chuẩn hóa
+### 8.1. Keeping Both Original and Normalized Errors
 
-Log nên chứa provider, model/deployment, operation, normalized_error_code, HTTP status hoặc SDK error category, retryable flag, attempt number, provider request ID và timeout phase nếu xác định được.
+Logs should contain provider, model/deployment, operation, `normalized_error_code`, HTTP status or SDK error category, retryable flag, attempt number, provider request ID, and timeout phase if identifiable.
 
-Không chỉ ghi exception message vì nội dung có thể chứa URL, request body hoặc dữ liệu nhạy cảm. Error message cũng có thể thay đổi giữa các phiên bản SDK.
+Do not log only the raw exception message, because it may contain URLs, request bodies, or sensitive data. Error messages can also change across SDK versions.
 
-### 8.2. Phân biệt provider error và application error
+### 8.2. Distinguishing Provider Errors from Application Errors
 
-Ví dụ:
+For example:
 
-- Lỗi serialize request trước khi gửi là application/client error.
-- HTTP 400 từ provider là provider rejection của payload.
-- Timeout khi chờ connection pool là client resource exhaustion.
-- Timeout sau khi gửi request là provider/network uncertainty.
-- JSON parse failure sau response 200 là output contract failure.
+- Failure serializing a request before sending is an application/client error.
+- HTTP 400 from the provider is a provider rejection of the payload.
+- Timeout waiting for a connection pool is client resource exhaustion.
+- Timeout after sending the request is provider/network uncertainty.
+- JSON parse failure after HTTP 200 is an output contract failure.
 
-Phân loại đúng giúp tránh retry những lỗi không thể tự phục hồi.
+Accurate classification prevents retrying non-recoverable failures.
 
-## 9. Retry có kiểm soát
+## 9. Controlled Retries
 
-Retry có thể tăng khả năng phục hồi với lỗi tạm thời, nhưng cũng làm tăng latency, token usage và chi phí. Mỗi operation cần retry policy riêng.
+Retries improve resilience against transient errors, yet also increase latency, token usage, and cost. Each operation needs its own retry policy.
 
-Nguyên tắc:
+Principles:
 
-- Chỉ retry lỗi có khả năng tạm thời.
-- Dùng exponential backoff với jitter.
-- Tôn trọng Retry-After nếu provider gửi.
-- Giới hạn số attempt và tổng retry time.
-- Có timeout cho từng attempt và deadline cho toàn request.
-- Không retry vô hạn.
-- Ghi attempt, delay và kết quả từng lần.
-- Tránh retry ở nhiều tầng cùng lúc gây retry amplification.
+- Retry only errors likely to be transient.
+- Use exponential backoff with jitter.
+- Honor `Retry-After` if returned by the provider.
+- Cap attempt counts and total retry duration.
+- Enforce per-attempt timeouts and an overall request deadline.
+- Never retry unboundedly.
+- Record each attempt, delay, and outcome.
+- Avoid retrying across multiple layers simultaneously, which causes retry amplification.
 
-### 9.1. Ví dụ backoff
+### 9.1. Backoff Example
 
-Một policy minh họa:
+An illustrative policy:
 
 ```text
 delay(attempt) =
@@ -356,43 +356,43 @@ delay(attempt) =
   + random_jitter
 ```
 
-Giá trị base, max và số attempt phải dựa trên SLO, provider guidance và deadline của request. Với 429, ưu tiên Retry-After nếu hợp lệ. Nếu deadline request đã gần hết, retry có thể không còn giá trị.
+Base delay, max delay, and max attempts must align with SLOs, provider guidance, and the request deadline. For 429s, prioritize valid `Retry-After` headers. When the request deadline is nearly exhausted, retrying may no longer be worthwhile.
 
-### 9.2. Idempotency và retry
+### 9.2. Idempotency and Retries
 
-Query embedding thường có thể retry an toàn về mặt nghiệp vụ, nhưng vẫn tiêu thụ tài nguyên. Ingestion upsert cần ID ổn định để retry không tạo vector trùng. Với thao tác provider có side effect hoặc tính phí theo job, dùng idempotency key nếu API hỗ trợ.
+Query embeddings are typically safe to retry from a business standpoint, though they still consume resources. Ingestion upserts require stable IDs so retries do not create duplicate vectors. For provider operations with side effects or job-based billing, use an idempotency key if supported by the API.
 
-Chat generation retry có thể tạo câu trả lời khác và phát sinh thêm token. Không tự động retry khi response đã hoàn chỉnh nhưng client bị ngắt trước khi nhận; cần biết provider request đã được xử lý tới đâu.
+Retrying chat generation can produce a different answer and incur extra tokens. Never automatically retry when a response has completed and the client disconnected before receiving it; determine how far the provider processed the request.
 
-### 9.3. Tránh retry amplification
+### 9.3. Avoiding Retry Amplification
 
-Nếu gateway, service, SDK và message consumer đều retry ba lần, một lỗi có thể tạo nhiều request hơn dự kiến. Chọn một tầng chịu trách nhiệm retry chính cho mỗi dependency, truyền deadline và ghi tổng attempts xuyên suốt.
+If the gateway, service, SDK, and message consumer each retry three times, one failure can generate far more requests than intended. Designate one primary retry owner per dependency, propagate deadlines, and record total attempts end-to-end.
 
-## 10. Circuit breaker, timeout và fallback
+## 10. Circuit Breakers, Timeouts, and Fallbacks
 
-Circuit breaker ngăn ứng dụng tiếp tục gọi dependency đang lỗi liên tục. Khi tỷ lệ lỗi hoặc timeout vượt ngưỡng, circuit mở trong một khoảng thời gian; sau đó chuyển half-open để thử phục hồi.
+Circuit breakers stop the application from repeatedly calling a consistently failing dependency. When error or timeout rates cross a threshold, the circuit opens for a cooldown window and then enters half-open to test recovery.
 
-Cần xác định riêng cho từng dependency: Chat model provider, embedding provider, reranker, vector store, keyword search và policy/metadata service. Không dùng chung một circuit cho mọi provider nếu lỗi chỉ xảy ra ở một dependency.
+Configure separate circuits per dependency: chat model provider, embedding provider, reranker, vector store, keyword search, and policy/metadata service. Do not share a single circuit across all providers if only one dependency is failing.
 
-### 10.1. Timeout theo stage
+### 10.1. Per-Stage Timeouts
 
-Đặt timeout cho connection, response và toàn request. Deadline tổng cần đủ chỗ cho các stage còn lại. Ví dụ, nếu request còn phải rerank và generate sau retrieval, không để retrieval tiêu thụ toàn bộ deadline.
+Set timeouts for connections, responses, and overall requests. The overall deadline must leave room for downstream stages. For instance, if reranking and generation still remain after retrieval, do not let retrieval consume the entire deadline.
 
-Timeout cần dựa trên percentile latency và SLO, không chọn tùy tiện. Ghi timeout stage và elapsed time để phân biệt lỗi provider với timeout do application deadline.
+Base timeouts on latency percentiles and SLOs rather than arbitrary numbers. Record the timeout stage and elapsed time to distinguish provider failures from application deadline expirations.
 
-### 10.2. Fallback model/provider
+### 10.2. Fallback Models and Providers
 
-Fallback có thể giúp duy trì dịch vụ khi provider chính lỗi, nhưng cần kiểm tra model fallback có hỗ trợ ngôn ngữ và structured output, context window có đủ, giá và latency có khác, policy dữ liệu có cho phép gửi nội dung sang provider đó, và citation/grounding behavior có được đánh giá không.
+Fallbacks help maintain availability when the primary provider fails, provided you verify that the fallback model supports the language and structured output, has an adequate context window, fits cost and latency differences, complies with data policies for sending content to that provider, and has been evaluated for citation and grounding behavior.
 
-Không dùng embedding model khác để tạo query vector rồi tìm trong index được tạo bởi model cũ. Nếu chuyển embedding provider, cần index tương thích hoặc một pipeline migration riêng.
+Never use a different embedding model to embed queries against an index built by an older model. Switching embedding providers requires a compatible index or a dedicated migration pipeline.
 
-Ghi fallback provider/model và lý do. Dashboard cần phân biệt request thành công bằng provider chính với request thành công qua fallback.
+Record the fallback provider/model and reason. Dashboards must distinguish requests served by the primary provider from requests served via fallback.
 
-## 11. Ước lượng chi phí từ token usage
+## 11. Estimating Cost from Token Usage
 
-Chi phí model thường phụ thuộc input tokens, output tokens, model, provider, cached tokens, region hoặc tier. Các dịch vụ retrieval/reranking/storage có thể có cách tính riêng.
+Model cost typically depends on input tokens, output tokens, model, provider, cached tokens, region, or tier. Retrieval, reranking, and storage services may have separate pricing models.
 
-Công thức khái quát:
+General formula:
 
 ```text
 estimated_model_cost =
@@ -401,62 +401,62 @@ estimated_model_cost =
   + other_billable_usage
 ```
 
-Đơn giá cần được quản lý theo provider/model/version và thời điểm có hiệu lực. Không hardcode một mức giá duy nhất trong code nếu giá có thể thay đổi.
+Manage unit prices by provider/model/version and effective date. Never hardcode a single price in code when pricing can change.
 
-### 11.1. Tách chi phí online và ingestion
+### 11.1. Separating Online and Ingestion Costs
 
-**Ingestion cost** gồm parse/OCR nếu tính phí, embedding toàn bộ chunk, storage và index operations.
+**Ingestion cost** includes parsing/OCR if billed, embedding all chunks, storage, and index operations.
 
-**Online request cost** gồm query embedding, query rewrite, reranker, context compression, answer generation và các lần retry/fallback.
+**Online request cost** includes query embedding, query rewriting, reranking, context compression, answer generation, and retries/fallbacks.
 
-Không gán toàn bộ chi phí embedding corpus cho một request. Có thể phân bổ chi phí ingestion theo document, tenant, số request sử dụng hoặc chu kỳ cập nhật corpus, nhưng cần công bố phương pháp phân bổ.
+Do not charge the entire corpus embedding cost to a single request. Ingestion cost can be amortized by document, tenant, request volume, or corpus refresh cycle, provided the allocation methodology is documented.
 
-### 11.2. Cost per request và cost per successful answer
+### 11.2. Cost Per Request and Cost Per Successful Answer
 
-Theo dõi cost/request, cost theo provider/model/operation, cost per successful answer, cost theo query type hoặc tenant tier và retry/fallback cost.
+Track cost/request, cost by provider/model/operation, cost per successful answer, cost by query type or tenant tier, and retry/fallback cost.
 
-Cost per successful answer giúp thấy cấu hình rẻ nhưng fail nhiều có thể tốn hơn sau retry hoặc human escalation. Luôn báo cùng pass rate để tránh hiểu nhầm khi mẫu số successful answers rất nhỏ.
+Cost per successful answer reveals when a cheaper configuration with high failure rates actually costs more after retries or human escalations. Always report it alongside pass rate to avoid misinterpretation when the successful-answer denominator is very small.
 
-### 11.3. Đối soát với hóa đơn provider
+### 11.3. Reconciling Against Provider Invoices
 
-Usage metadata trong response có thể không phản ánh mọi thành phần tính phí. Đối soát định kỳ với usage/billing export của provider. Ghi rõ estimated cost và invoiced cost là hai nguồn khác nhau, có thể lệch do cached token, rounding, minimum charge, batch discount hoặc currency conversion.
+Usage metadata in responses may not reflect every billing component. Reconcile periodically against provider usage/billing exports. Note explicitly that estimated cost and invoiced cost come from different sources and can diverge due to cached tokens, rounding, minimum charges, batch discounts, or currency conversion.
 
-## 12. Metrics cần có cho pipeline RAG
+## 12. Recommended Metrics for a RAG Pipeline
 
-Một bộ metric tối thiểu có thể chia thành các nhóm:
+A baseline metric suite can be grouped as follows:
 
-| Nhóm | Metric | Ý nghĩa |
+| Group | Metric | Meaning |
 |---|---|---|
-| Request | rag_request_total | Tổng request theo outcome |
-| Request | rag_request_duration | End-to-end latency |
-| Stage | rag_stage_duration | Duration từng stage |
-| Model | rag_model_calls_total | Số model calls |
-| Model | rag_model_tokens_total | Token input/output |
-| Model | rag_model_time_to_first_token | TTFT khi streaming |
-| Provider | rag_provider_errors_total | Lỗi theo provider/error class |
-| Provider | rag_provider_retries_total | Retry attempts |
-| Provider | rag_provider_fallback_total | Lần dùng fallback |
-| Retrieval | rag_retrieval_results | Số candidate trả về |
-| Retrieval | rag_retrieval_empty_total | Retrieval rỗng |
-| Context | rag_context_tokens | Token evidence đã chọn |
-| Context | rag_context_utilization | Mức sử dụng evidence budget |
-| Cost | rag_cost_estimated | Chi phí ước tính |
-| Cache | rag_cache_hits_total | Cache hit/miss |
-| Quality | rag_answer_outcomes_total | Pass/fail/abstain nếu có evaluator |
+| Request | `rag_request_total` | Total requests by outcome |
+| Request | `rag_request_duration` | End-to-end latency |
+| Stage | `rag_stage_duration` | Duration of each stage |
+| Model | `rag_model_calls_total` | Number of model calls |
+| Model | `rag_model_tokens_total` | Input/output tokens |
+| Model | `rag_model_time_to_first_token` | TTFT during streaming |
+| Provider | `rag_provider_errors_total` | Errors by provider/error class |
+| Provider | `rag_provider_retries_total` | Retry attempts |
+| Provider | `rag_provider_fallback_total` | Fallback invocations |
+| Retrieval | `rag_retrieval_results` | Returned candidate count |
+| Retrieval | `rag_retrieval_empty_total` | Empty retrievals |
+| Context | `rag_context_tokens` | Selected evidence tokens |
+| Context | `rag_context_utilization` | Evidence budget utilization |
+| Cost | `rag_cost_estimated` | Estimated cost |
+| Cache | `rag_cache_hits_total` | Cache hits/misses |
+| Quality | `rag_answer_outcomes_total` | Pass/fail/abstain when evaluator is active |
 
-Metric names là ví dụ; cần tuân theo naming convention của hệ thống đang dùng. Với counter, ghi đơn điệu tăng; với duration và token distribution, dùng histogram để tính percentile hoặc phân vị phù hợp.
+Metric names are examples; follow your system's naming conventions. Use monotonically increasing counters, and use histograms for durations and token distributions to compute percentiles or quantiles appropriately.
 
-### 12.1. Low-cardinality tags
+### 12.1. Low-Cardinality Tags
 
-Các tag thường phù hợp: stage, provider, model family hoặc model ID đã giới hạn, operation, outcome, error class, streaming true/false, cache status và query type nếu tập giá trị nhỏ.
+Generally suitable tags: `stage`, `provider`, `model family` or bounded `model ID`, `operation`, `outcome`, `error class`, `streaming` true/false, `cache status`, and `query type` if the value set is small.
 
-Không dùng làm tag: prompt text, raw query, user ID, document ID, conversation ID, request/trace ID, exception message tự do hoặc arbitrary tenant ID nếu số lượng lớn.
+Do not use as tags: prompt text, raw queries, user IDs, document IDs, conversation IDs, request/trace IDs, free-form exception messages, or arbitrary tenant IDs when numerous.
 
-Các ID cần cho điều tra nên nằm trong trace/log có kiểm soát, không nằm trong metric labels.
+IDs needed for investigation belong in controlled traces/logs, not metric labels.
 
-## 13. Logging có cấu trúc và bảo vệ dữ liệu
+## 13. Structured Logging and Data Protection
 
-Log nên là JSON hoặc structured event với các trường thống nhất. Ví dụ:
+Logs should be JSON or structured events with consistent fields. Example:
 
 ```json
 {
@@ -474,183 +474,183 @@ Log nên là JSON hoặc structured event với các trường thống nhất. V
 }
 ```
 
-Đây là schema minh họa, không phải payload production cố định. Cần xác định trường nào được phép lưu, thời hạn lưu và quyền truy cập.
+This is an illustrative schema, not a fixed production payload. Define which fields are allowed, their retention period, and access permissions.
 
-Không log API key, bearer token hoặc secret; raw prompt và retrieved document text theo mặc định; nội dung cá nhân hoặc dữ liệu tenant nhạy cảm; raw provider request body nếu có thể chứa dữ liệu; full exception dump không được redaction.
+Never log by default: API keys, bearer tokens, or secrets; raw prompts and retrieved document text; personal information or sensitive tenant data; raw provider request bodies that may carry user data; unredacted full exception dumps.
 
-Nếu cần debug nội dung, dùng sampling có phê duyệt, masking/redaction, kho lưu riêng, encryption, access audit và retention ngắn. Log event không nên trở thành bản sao không kiểm soát của corpus.
+If content debugging is needed, use approved sampling, masking/redaction, dedicated storage, encryption, access auditing, and short retention. Log events must never become an uncontrolled replica of the corpus.
 
-### 13.1. Provider request ID
+### 13.1. Provider Request ID
 
-Provider request ID hữu ích khi cần liên hệ hỗ trợ hoặc tra cứu dashboard provider. Lưu nó cùng trace ID và timestamp. Không dùng provider request ID làm metric tag vì cardinality cao.
+The provider request ID is invaluable when contacting support or checking provider dashboards. Store it alongside the trace ID and timestamp. Never use provider request IDs as metric tags due to high cardinality.
 
-## 14. Dashboard cho vận hành
+## 14. Operational Dashboards
 
-Dashboard nên giúp người trực ca đi từ sức khỏe tổng quan đến stage cụ thể.
+Dashboards should guide on-call engineers from overall health down to specific stages.
 
 ### 14.1. Overview
 
-Hiển thị request rate, success/error/timeout rate, p50/p95/p99 end-to-end latency, input/output tokens per minute, estimated cost per hour/day, provider error rate, retry và fallback rate, empty retrieval và abstention rate.
+Display request rate, success/error/timeout rates, p50/p95/p99 end-to-end latency, input/output tokens per minute, estimated cost per hour/day, provider error rate, retry and fallback rates, and empty retrieval and abstention rates.
 
-### 14.2. Stage latency
+### 14.2. Stage Latency
 
-Biểu đồ latency theo query rewrite, embedding, vector/keyword retrieval, merge/rerank, context assembly, answer generation và citation validation. Có thể hiển thị p50/p95 và volume. Một stage ít request nhưng p95 cao không nhất thiết ảnh hưởng lớn toàn hệ thống; cần xem contribution theo request volume và critical path.
+Chart latency across query rewriting, embedding, vector/keyword retrieval, merge/rerank, context assembly, answer generation, and citation validation. Display p50/p95 alongside volume. A low-volume stage with a high p95 does not necessarily dominate overall latency; evaluate contribution by request volume and critical path.
 
-### 14.3. Token và cost
+### 14.3. Tokens and Cost
 
-Tách theo operation/model/provider: input tokens, output tokens, cached input tokens nếu có, estimated cost, cost/request, cost/successful answer và retry/fallback share.
+Break down by operation/model/provider: input tokens, output tokens, cached input tokens if available, estimated cost, cost/request, cost/successful answer, and retry/fallback share.
 
-Một spike input token thường liên quan context hoặc history; output token spike có thể do prompt yêu cầu trả lời dài hoặc giới hạn output thay đổi.
+An input token spike often points to context or history growth; an output token spike may stem from prompts requesting longer answers or changed output limits.
 
-### 14.4. Provider health
+### 14.4. Provider Health
 
-Hiển thị error rate theo error class, 429, 5xx, timeout, quota, retry success, circuit state và fallback usage. Không gộp mọi lỗi vào một con số duy nhất.
+Show error rates by error class, 429s, 5xx errors, timeouts, quota errors, retry success rates, circuit states, and fallback usage. Never collapse all failures into a single number.
 
-## 15. Alert theo SLO và hành vi thực tế
+## 15. Alerts Based on SLOs and Actual Behavior
 
-Alert cần có ngưỡng, cửa sổ thời gian, điều kiện volume và hướng xử lý. Tránh cảnh báo chỉ vì một request lỗi đơn lẻ.
+Alerts need thresholds, time windows, minimum volume conditions, and clear remediation steps. Avoid paging on a single isolated failed request.
 
-| Alert | Điều kiện minh họa | Hành động đầu tiên |
+| Alert | Illustrative Condition | First Action |
 |---|---|---|
-| End-to-end latency | p95 vượt SLO liên tục | Mở trace mẫu và tìm stage chậm |
-| Provider 429 | Tỷ lệ 429 tăng trên volume đủ lớn | Kiểm tra quota/concurrency và Retry-After |
-| Provider 5xx | Error rate tăng theo cửa sổ | Kiểm tra status provider, circuit và fallback |
-| Token spike | Input/output token tăng đột biến | So sánh context/history và model usage |
-| Cost spike | Cost rate vượt baseline | Phân tích operation/model/retry |
-| Empty retrieval | Tỷ lệ tăng bất thường | Kiểm tra index freshness, filter và embedding |
-| Retry amplification | Attempts/request vượt ngưỡng | Kiểm tra retry ở các tầng |
-| Fallback active | Fallback kéo dài | Xác minh provider chính và chất lượng fallback |
-| Context overflow | Tỷ lệ lỗi context limit tăng | Kiểm tra token estimator và budget |
-| Observability gap | Trace/span hoặc usage missing tăng | Kiểm tra instrumentation/exporter |
+| End-to-end latency | p95 breaches SLO continuously | Open sample traces and locate the slow stage |
+| Provider 429 | 429 rate rises over sufficient volume | Check quota/concurrency and `Retry-After` |
+| Provider 5xx | Error rate rises over window | Check provider status, circuit state, and fallback |
+| Token spike | Input/output tokens jump sharply | Compare context/history and model usage |
+| Cost spike | Cost rate exceeds baseline | Break down by operation/model/retry |
+| Empty retrieval | Rate increases abnormally | Check index freshness, filters, and embeddings |
+| Retry amplification | Attempts/request exceed threshold | Audit retries across layers |
+| Fallback active | Fallback stays active | Verify primary provider and fallback quality |
+| Context overflow | Context-limit errors rise | Check token estimator and budgets |
+| Observability gap | Missing traces/spans or usage rises | Check instrumentation and exporters |
 
-Ngưỡng phải được đặt theo baseline, SLO, volume và mức độ ảnh hưởng. Không sao chép số minh họa thành production threshold mà chưa đo.
+Thresholds must reflect baselines, SLOs, volume, and business impact. Never copy illustrative numbers into production alerts without measuring first.
 
-### 15.1. Burn rate
+### 15.1. Burn Rate
 
-Với SLO dựa trên error budget, có thể dùng burn-rate alert để phát hiện khi ngân sách lỗi đang bị tiêu thụ nhanh. Kết hợp cửa sổ ngắn và dài để tránh alert do spike thoáng qua hoặc bỏ lỡ sự cố kéo dài.
+For error-budget-based SLOs, use burn-rate alerts to detect rapid consumption of the error budget. Combine short and long windows to avoid alerting on brief spikes while still catching sustained incidents.
 
-## 16. Điều tra một request chậm hoặc đắt
+## 16. Investigating a Slow or Expensive Request
 
-Một quy trình điều tra hữu ích:
+A practical investigation workflow:
 
-1. Lấy request ID/trace ID từ log hoặc phản ánh người dùng.
-2. Mở distributed trace và xác định critical path.
-3. Tìm span có duration cao hoặc retry.
-4. Đối chiếu stage với model/provider và error class.
-5. Kiểm tra input/output token usage từng model call.
-6. Kiểm tra retrieval candidate count và reranker input.
-7. Kiểm tra evidence tokens, history tokens và prompt version.
-8. Tính cost estimate theo price table có hiệu lực.
-9. So sánh với request cùng query type và model.
-10. Xác định nguyên nhân và tạo regression/alert nếu cần.
+1. Grab the request ID/trace ID from logs or a user report.
+2. Open the distributed trace and identify the critical path.
+3. Find spans with high duration or retries.
+4. Match stages to models/providers and error classes.
+5. Inspect input/output token usage per model call.
+6. Check retrieval candidate count and reranker input size.
+7. Check evidence tokens, history tokens, and prompt version.
+8. Calculate cost estimates from the active price table.
+9. Compare against requests with the same query type and model.
+10. Identify the root cause and add regression tests or alerts if needed.
 
-### 16.1. Ví dụ: request chậm do reranker
+### 16.1. Example: Request Slow Due to Reranker
 
-Trace cho thấy vector retrieval 90 ms, keyword retrieval 130 ms, merge 10 ms, reranker 1,8 s và generation 900 ms. Critical path cho thấy reranker là bottleneck. Kiểm tra candidate count, model endpoint, batch size và timeout trước khi thay topK hoặc chat model.
+The trace shows vector retrieval took 90 ms, keyword retrieval 130 ms, merge 10 ms, reranker 1.8 s, and generation 900 ms. The critical path pinpoints the reranker as the bottleneck. Inspect candidate count, model endpoint, batch size, and timeout before changing `topK` or the chat model.
 
-### 16.2. Ví dụ: chi phí tăng do context
+### 16.2. Example: Cost Spike Due to Context
 
-Input token của answer generation tăng từ mức nền 3.000 lên 11.000 trong khi query count không đổi. Kiểm tra context assembler, chunk size, topK, history inclusion và duplicate rate. Nếu evidence tokens tăng nhưng answer quality không cải thiện, có thể đang đưa nhiều đoạn trùng hoặc ít liên quan.
+Input tokens for answer generation jumped from a baseline of 3,000 to 11,000 while query count stayed flat. Inspect the context assembler, chunk size, `topK`, history inclusion, and duplicate rate. If evidence tokens increase without improving answer quality, redundant or marginally relevant passages may be entering the prompt.
 
-### 16.3. Ví dụ: provider 429 và retry
+### 16.3. Example: Provider 429 and Retries
 
-Trace cho thấy một call model có ba attempts, mỗi lần nhận 429 và backoff. Tổng latency tăng dù không có generation thành công. Kiểm tra quota, concurrency, token-per-minute limit và Retry-After; điều chỉnh admission control thay vì tăng số retry.
+The trace shows a model call making three attempts, each receiving HTTP 429 and backing off. Total latency rises even with no successful generation. Check quotas, concurrency, tokens-per-minute limits, and `Retry-After`; tune admission control rather than increasing retry counts.
 
-## 17. Kiểm soát chi phí và độ trễ bằng dữ liệu
+## 17. Controlling Cost and Latency with Data
 
-Observability chỉ có ích khi dẫn đến quyết định tối ưu có kiểm chứng.
+Observability only pays off when it drives verifiable optimizations.
 
-| Quan sát | Hướng tối ưu có thể thử | Điều cần giữ nguyên/đo lại |
+| Observation | Possible Optimization to Test | What to Preserve/Re-measure |
 |---|---|---|
-| Query rewrite dùng nhiều token | Dùng rewrite có điều kiện hoặc model nhỏ hơn | Retrieval recall và query quality |
-| Embedding latency cao | Batch hoặc cache query embedding phù hợp | Freshness và cache scope |
-| Retrieval chậm | Index/filter/query tuning | Recall@k và ACL correctness |
-| Reranker chậm | Giảm candidate sau prefilter hoặc chọn reranker khác | nDCG và answer quality |
-| Context token cao | Dedup, facet-aware selection, history trimming | Groundedness và completeness |
-| Generation output dài | Giới hạn output hoặc điều chỉnh format | Độ đầy đủ câu trả lời |
-| 429 tăng | Rate limit/admission control | Throughput và deadline |
-| Retry tốn kém | Sửa retry policy, circuit breaker | Recovery rate và failure rate |
+| Query rewrite uses many tokens | Conditional rewriting or smaller model | Retrieval recall and query quality |
+| High embedding latency | Batching or safe query embedding cache | Freshness and cache scope |
+| Slow retrieval | Index/filter/query tuning | Recall@k and ACL correctness |
+| Slow reranker | Reduce post-prefilter candidates or swap reranker | nDCG and answer quality |
+| High context tokens | Deduplication, facet-aware selection, history trimming | Groundedness and completeness |
+| Long generation output | Constrain output or adjust formatting | Answer completeness |
+| Rising 429s | Rate limiting/admission control | Throughput and deadlines |
+| Expensive retries | Adjust retry policy, circuit breaker | Recovery rate and failure rate |
 
-Mỗi thay đổi nên có benchmark hoặc canary. Không tối ưu chỉ theo latency nếu chất lượng câu trả lời giảm; cũng không giảm token bằng cách bỏ evidence bắt buộc.
+Every optimization needs a benchmark or canary. Never optimize purely for latency if answer quality degrades; likewise, never cut tokens by dropping mandatory evidence.
 
-## 18. Kiểm thử instrumentation
+## 18. Testing Instrumentation
 
-Trước khi phát hành observability, cần xác minh tín hiệu được tạo đúng.
+Before shipping observability changes, verify that signals are emitted accurately.
 
-Checklist test:
+Test checklist:
 
-- Một request thành công tạo trace có root span và các stage dự kiến.
-- Correlation/trace context được truyền qua async/reactive boundary.
-- Mỗi model call ghi đúng provider, model và operation.
-- Usage provider được phân biệt với token estimate.
-- Streaming ghi TTFT và completion outcome.
-- Timeout/retry ghi attempt và error class.
-- Fallback được ghi rõ provider/model đã chọn.
-- Retrieval candidate count và context token count được ghi.
-- Không có raw prompt, token secret hoặc document text trong metric/log mặc định.
-- Metric labels có cardinality được kiểm soát.
-- Exporter outage không làm hỏng request nghiệp vụ.
-- Sampling không làm mất các lỗi nghiêm trọng cần điều tra.
+- A successful request emits a trace with a root span and expected stages.
+- Correlation/trace context propagates across async/reactive boundaries.
+- Each model call records the right provider, model, and operation.
+- Provider usage is kept distinct from token estimates.
+- Streaming records TTFT and completion outcome.
+- Timeouts/retries record attempts and error classes.
+- Fallbacks explicitly record the chosen provider/model.
+- Retrieval candidate count and context token count are recorded.
+- No raw prompts, token secrets, or document text appear in default metrics/logs.
+- Metric labels have bounded cardinality.
+- Exporter outages do not break business requests.
+- Sampling does not drop critical failures needing investigation.
 
-### 18.1. Kiểm tra exporter và backend observability
+### 18.1. Testing Exporters and Observability Backends
 
-Metrics/tracing backend có thể chậm hoặc không sẵn sàng. Export thường nên chạy bất đồng bộ và có buffer/queue giới hạn. Khi exporter lỗi, ứng dụng cần tiếp tục phục vụ theo policy đã chọn, ghi internal diagnostic và tránh tăng memory vô hạn.
+Metrics/tracing backends can become slow or unavailable. Exports should generally run asynchronously with bounded buffers/queues. When an exporter fails, the application must continue serving per its chosen policy, log an internal diagnostic, and prevent unbounded memory growth.
 
-Không để telemetry failure biến thành request failure trừ khi có một yêu cầu kiểm soát riêng được thiết kế rõ ràng.
+Never let a telemetry failure turn into a request failure unless an explicit compliance/control requirement dictates otherwise.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Pitfalls
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Pitfall | Consequence | Remedy |
 |---|---|---|
-| Chỉ đo end-to-end latency | Không tìm được stage gây chậm | Tạo span theo stage và critical path |
-| Chỉ ghi total token của request | Không biết call nào tiêu thụ token | Ghi usage theo từng model call |
-| Ghi token estimate như provider usage | Sai lệch cost report | Phân biệt estimated và reported |
-| Không đo streaming TTFT | Không thấy model khởi động chậm | Ghi first chunk và last chunk |
-| Retry mọi lỗi | Tăng chi phí và latency | Phân loại retryable/non-retryable |
-| Retry ở nhiều tầng | Retry amplification | Chọn một tầng retry chính |
-| Không ghi fallback | Không biết model nào thực sự trả lời | Ghi provider/model và fallback reason |
-| Tag metric bằng request/user ID | Cardinality tăng mạnh | Đưa ID vào trace/log |
-| Log raw prompt/chunk | Rò rỉ dữ liệu | Redaction và metadata tối thiểu |
-| Coi exporter luôn sẵn sàng | Telemetry outage ảnh hưởng app | Buffer giới hạn và fail-safe |
-| Alert theo một lỗi đơn lẻ | Nhiều cảnh báo nhiễu | Dùng rate, volume và time window |
-| Tối ưu token mà không đo quality | Câu trả lời thiếu bằng chứng | Kết hợp answer evaluation |
+| Measuring only end-to-end latency | Cannot identify slow stages | Create per-stage spans and analyze critical path |
+| Recording only total request tokens | Unknown which call consumed tokens | Record usage per model call |
+| Recording token estimates as provider usage | Inaccurate cost reports | Separate estimated from reported |
+| Not measuring streaming TTFT | Slow model startup goes unnoticed | Record first chunk and last chunk |
+| Retrying all errors | Higher cost and latency | Classify retryable vs. non-retryable |
+| Retrying at multiple layers | Retry amplification | Designate one primary retry layer |
+| Not recording fallbacks | Unknown which model answered | Record provider/model and fallback reason |
+| Tagging metrics with request/user IDs | Cardinality explosion | Put IDs into traces/logs |
+| Logging raw prompts/chunks | Data leakage | Redaction and minimal metadata |
+| Assuming exporters are always up | Telemetry outage impacts app | Bounded buffers and fail-safe handling |
+| Alerting on a single error | Alert fatigue | Use rates, volume, and time windows |
+| Optimizing tokens without measuring quality | Answers lack evidence | Pair with answer evaluation |
 
-## 20. Quy trình triển khai observability
+## 20. Observability Implementation Workflow
 
-1. Vẽ pipeline và thống nhất stage names.
-2. Chọn trace, metric và log fields cho từng stage.
-3. Bật Spring AI/Micrometer observations phù hợp phiên bản.
-4. Thêm custom Observation cho stage ứng dụng tự triển khai.
-5. Lấy token usage từ response metadata khi provider hỗ trợ.
-6. Ghi token estimate riêng với provider-reported usage.
-7. Đo duration, TTFT và retry theo từng dependency.
-8. Chuẩn hóa provider error taxonomy.
-9. Thiết lập retry, timeout, circuit breaker và fallback có giới hạn.
-10. Tạo metrics cho request, stage, token, retrieval, context và cost.
-11. Tạo dashboard overview, stage latency, token/cost và provider health.
-12. Đặt alert theo SLO và baseline.
-13. Kiểm thử propagation, privacy, cardinality và exporter failure.
-14. Dùng trace thực tế để tối ưu một bottleneck tại một thời điểm.
+1. Map the pipeline and standardize stage names.
+2. Choose trace, metric, and log fields per stage.
+3. Enable Spring AI/Micrometer observations matching your version.
+4. Add custom `Observation` wrappers for application-implemented stages.
+5. Extract token usage from response metadata when supported by the provider.
+6. Record token estimates separately from provider-reported usage.
+7. Measure duration, TTFT, and retries per dependency.
+8. Standardize the provider error taxonomy.
+9. Configure bounded retries, timeouts, circuit breakers, and fallbacks.
+10. Create metrics for requests, stages, tokens, retrieval, context, and cost.
+11. Build dashboards for overview, stage latency, tokens/cost, and provider health.
+12. Configure alerts aligned with SLOs and baselines.
+13. Test propagation, privacy, cardinality, and exporter failures.
+14. Use real traces to optimize one bottleneck at a time.
 
-## 21. Checklist trước khi đưa telemetry vào production
+## 21. Pre-Production Telemetry Checklist
 
-- [ ] Có root trace cho mỗi request RAG.
-- [ ] Các stage quan trọng có span và tên thống nhất.
-- [ ] Trace context được truyền qua async/reactive và message boundary.
-- [ ] Token usage được ghi theo từng model call và operation.
-- [ ] Provider-reported usage tách biệt token estimate.
-- [ ] Streaming có TTFT, completion time và cancellation status.
-- [ ] Retrieval, reranking và context assembly có duration/count.
-- [ ] Provider errors được chuẩn hóa theo error class.
-- [ ] Retry có backoff, jitter, deadline và attempt limit.
-- [ ] Circuit breaker và fallback có metrics riêng.
-- [ ] Cost estimate dùng price table có version/effective date.
-- [ ] Dashboard có end-to-end, stage latency, tokens, cost và provider health.
-- [ ] Alert dùng SLO, volume và time window.
-- [ ] Metric labels có cardinality thấp.
-- [ ] Raw prompt, document text, credential và PII không bị log mặc định.
-- [ ] Exporter/backend outage không làm hỏng request và queue có giới hạn.
-- [ ] Có test cho success, timeout, 429, 5xx, retry, fallback và streaming.
-- [ ] Có quy trình điều tra request bằng trace ID và provider request ID.
+- [ ] Every RAG request has a root trace.
+- [ ] Key stages have spans and consistent names.
+- [ ] Trace context propagates across async/reactive and message boundaries.
+- [ ] Token usage is recorded per model call and operation.
+- [ ] Provider-reported usage is separated from token estimates.
+- [ ] Streaming captures TTFT, completion time, and cancellation status.
+- [ ] Retrieval, reranking, and context assembly record durations and counts.
+- [ ] Provider errors are normalized by error class.
+- [ ] Retries have backoff, jitter, deadlines, and attempt limits.
+- [ ] Circuit breakers and fallbacks have dedicated metrics.
+- [ ] Cost estimates use versioned/dated price tables.
+- [ ] Dashboards cover end-to-end, stage latency, tokens, cost, and provider health.
+- [ ] Alerts use SLOs, volume thresholds, and time windows.
+- [ ] Metric labels have low cardinality.
+- [ ] Raw prompts, document text, credentials, and PII are not logged by default.
+- [ ] Exporter/backend outages do not fail requests, and queues are bounded.
+- [ ] Tests cover success, timeout, 429, 5xx, retry, fallback, and streaming.
+- [ ] Runbooks exist for investigating requests by trace ID and provider request ID.
 
-Đo token, độ trễ từng công đoạn và lỗi nhà cung cấp giúp nhóm vận hành nhìn thấy chi phí và sức khỏe của toàn pipeline RAG. Trace chỉ ra stage gây chậm; usage theo từng model call cho biết token được tiêu thụ ở đâu; error taxonomy, retry và circuit breaker giải thích cách hệ thống phản ứng khi provider gặp sự cố. Khi metrics, traces và logs được nối bằng correlation ID, có kiểm soát cardinality và bảo vệ nội dung nhạy cảm, ứng dụng Spring AI có thể phát hiện bottleneck, xử lý lỗi có căn cứ và tối ưu chi phí mà vẫn giữ chất lượng câu trả lời.
+Measuring tokens, per-stage latency, and provider errors gives operations teams visibility into the cost and health of the entire RAG pipeline. Traces pinpoint slow stages; per-call usage shows where tokens are spent; and error taxonomy, retries, and circuit breakers explain how the system responds when providers degrade. When metrics, traces, and logs are tied together with correlation IDs, bounded cardinality, and protection of sensitive content, Spring AI applications can isolate bottlenecks, handle errors with evidence, and optimize costs without sacrificing answer quality.

@@ -1,38 +1,38 @@
-# Đối chiếu callback, projection, aggregate boundary và tính năng mới theo phiên bản
+# Comparing Callbacks, Projections, Aggregate Boundaries, and New Features by Version
 
-Khi nâng cấp Spring Data Neo4j (SDN), một số khác biệt không chỉ là đổi package hoặc tên annotation. Cách SDN nhận biết lifecycle của entity, cách repository dựng query, cách projection giới hạn graph được tải và cách mapping dừng ở ranh giới aggregate đều ảnh hưởng trực tiếp đến hành vi đọc/ghi. Nếu chỉ sửa import cho code biên dịch lại mà không kiểm tra những khác biệt này, ứng dụng có thể mất callback, tải quá nhiều relationship hoặc ghi đè dữ liệu chưa được hydrate.
+When upgrading Spring Data Neo4j (SDN), several differences go beyond renaming packages or annotations. How SDN tracks entity lifecycles, how repositories build queries, how projections limit the loaded graph, and how mapping stops at aggregate boundaries all directly affect read/write behavior. If you only fix imports so the code compiles without checking these differences, the application may drop callbacks, load too many relationships, or overwrite unhydrated data.
 
-Bài này đối chiếu SDN 5.x, 6.x, 7.x và 8.x, tập trung vào callback, projection, aggregate root và aggregate boundary. Mục tiêu là xác định API nào cần thay thế, tính năng nào xuất hiện từ phiên bản nào và các kiểm thử cần chạy trước khi đưa bản nâng cấp vào production.
+This lesson compares SDN 5.x, 6.x, 7.x, and 8.x, focusing on callbacks, projections, aggregate roots, and aggregate boundaries. The goal is to identify which APIs need replacement, which features appeared in which version, and what tests to run before promoting an upgrade to production.
 
-## 1. Bản đồ thay đổi theo thế hệ SDN
+## 1. Change Map Across SDN Generations
 
-| Thế hệ | Nền tảng mapping | Lifecycle chính | Projection và aggregate | Điều cần chú ý khi nâng cấp |
+| Generation | Mapping Foundation | Main Lifecycle | Projections and Aggregates | What to Watch When Upgrading |
 | --- | --- | --- | --- | --- |
-| SDN 5.x | Neo4j-OGM, `SessionFactory`, `Session`, OGM annotations | OGM events: `PRE_SAVE`, `POST_SAVE`, `PRE_DELETE`, `POST_DELETE` | Repository aggregate root và projection theo Spring Data; chưa có `@Node.aggregateBoundary` | Callback/event gắn với OGM `Session`; custom Cypher qua `session.query()` không phát OGM persistence event |
-| SDN 6.0–6.0.1 | Mapping tích hợp trong Spring Data, Neo4j Java Driver, `Neo4jClient`/`Neo4jTemplate` | Entity callback imperative/reactive được đưa vào SDN | Interface/DTO/dynamic projection; mapping graph theo domain type | Major migration từ SDN+OGM; callback API mới stable từ 6.0.2 |
-| SDN 6.0.2–6.0.x | Kiến trúc SDN 6 | `BeforeBindCallback` imperative/reactive trong package mới | Projection đọc theo domain type; persistence projection `saveAs` chưa có | Callback package cũ dưới `repository.event` và default callback registrar bị deprecated |
-| SDN 6.1–6.3 | Tiếp tục kiến trúc SDN 6 | `AfterConvertCallback` dùng chung imperative/reactive từ 6.3 | `saveAs(entity, Projection.class)` từ 6.1; predicate-based `saveAs` từ 6.3 | Có thể lưu entity theo projection, nhưng kết quả có thể chưa hydrate đầy đủ |
-| SDN 7.x | Tiếp tục mapping và Driver architecture của SDN 6 | Giữ callback API mới, imperative/reactive | Interface, DTO, dynamic, multi-level projection và projection persistence | Kiểm tra Spring Data/Spring Framework/Driver theo BOM; chưa có aggregate boundary API như dòng 8.0 |
-| SDN 8.0+ | Tiếp tục API SDN hiện đại | Callback và projection API tiếp tục được duy trì | Có `@Node(aggregateBoundary = ...)` để giới hạn traversal và mapping theo entity boundary | Rà boundary đã khai báo vì nó thay đổi dữ liệu được tải và ghi qua graph mapping |
+| SDN 5.x | Neo4j-OGM, `SessionFactory`, `Session`, OGM annotations | OGM events: `PRE_SAVE`, `POST_SAVE`, `PRE_DELETE`, `POST_DELETE` | Repository aggregate roots and Spring Data projections; no `@Node.aggregateBoundary` yet | Callbacks/events are tied to OGM `Session`; custom Cypher via `session.query()` does not emit OGM persistence events |
+| SDN 6.0–6.0.1 | Mapping integrated into Spring Data, Neo4j Java Driver, `Neo4jClient`/`Neo4jTemplate` | Imperative/reactive entity callbacks introduced in SDN | Interface/DTO/dynamic projections; graph mapping by domain type | Major migration from SDN+OGM; new callback API stabilized in 6.0.2 |
+| SDN 6.0.2–6.0.x | SDN 6 architecture | Imperative/reactive `BeforeBindCallback` in new package | Read projections by domain type; `saveAs` persistence projection not yet available | Old callback package under `repository.event` and default callback registrar deprecated |
+| SDN 6.1–6.3 | Continuation of SDN 6 architecture | `AfterConvertCallback` shared across imperative/reactive from 6.3 | `saveAs(entity, Projection.class)` from 6.1; predicate-based `saveAs` from 6.3 | Entities can be saved by projection, though the returned object may not be fully hydrated |
+| SDN 7.x | Continuation of SDN 6 mapping and Driver architecture | Preserves new callback API, imperative/reactive | Interface, DTO, dynamic, multi-level projections, and projection persistence | Verify Spring Data/Spring Framework/Driver via BOM; no aggregate boundary API like the 8.0 line yet |
+| SDN 8.0+ | Continuation of modern SDN APIs | Callback and projection APIs continue to be maintained | Adds `@Node(aggregateBoundary = ...)` to limit traversal and mapping at entity boundaries | Review declared boundaries because they alter data loaded and written through graph mapping |
 
-Các mốc trên là mốc API cần quan tâm, không phải bảng tương thích đầy đủ giữa mọi phiên bản Neo4j Server, Java, Spring Boot và Driver. Khi nâng cấp thực tế, hãy lấy Spring Boot BOM hoặc Spring Data release train làm nguồn quản lý dependency chính; không tự nâng riêng SDN, Spring Data Commons và Neo4j Java Driver theo các số phiên bản độc lập.
+These milestones highlight key API changes, not a complete compatibility table across all Neo4j Server, Java, Spring Boot, and Driver versions. During an actual upgrade, use the Spring Boot BOM or Spring Data release train as your primary dependency management source; do not upgrade SDN, Spring Data Commons, and Neo4j Java Driver independently with mismatched versions.
 
-## 2. SDN 5.x: lifecycle dựa trên Neo4j-OGM
+## 2. SDN 5.x: Neo4j-OGM-Based Lifecycle
 
-SDN 5.x sử dụng Neo4j-OGM làm lớp object graph mapping. Domain model thường dùng các annotation OGM như `@NodeEntity`, `@RelationshipEntity`, `@StartNode` và `@EndNode`. `SessionFactory` tạo `Session`, còn OGM quản lý việc đồng bộ object graph với Neo4j.
+SDN 5.x uses Neo4j-OGM as its object-graph mapping layer. Domain models typically use OGM annotations such as `@NodeEntity`, `@RelationshipEntity`, `@StartNode`, and `@EndNode`. `SessionFactory` creates `Session` instances, and OGM manages synchronizing the object graph with Neo4j.
 
-Neo4j-OGM cung cấp bốn lifecycle event:
+Neo4j-OGM provides four lifecycle events:
 
-| OGM event | Thời điểm |
+| OGM Event | Timing |
 | --- | --- |
-| `PRE_SAVE` | Trước khi lưu entity |
-| `POST_SAVE` | Sau khi lưu entity |
-| `PRE_DELETE` | Trước khi xóa entity |
-| `POST_DELETE` | Sau khi xóa entity |
+| `PRE_SAVE` | Before saving an entity |
+| `POST_SAVE` | After saving an entity |
+| `PRE_DELETE` | Before deleting an entity |
+| `POST_DELETE` | After deleting an entity |
 
-Các event có thể được phát cho node, relationship và object liên quan bị tác động bởi thao tác save/delete. Chúng chỉ phát khi dùng OGM `Session.save()` hoặc `Session.delete()`. Chạy Cypher trực tiếp bằng `Session.query()` không kích hoạt các persistence event này.
+Events can be fired for nodes, relationships, and related objects affected by save/delete operations. They fire only when using OGM `Session.save()` or `Session.delete()`. Executing Cypher directly via `Session.query()` does not trigger these persistence events.
 
-Ví dụ listener theo API OGM cũ:
+Example listener using the legacy OGM API:
 
 ```java
 import org.neo4j.ogm.session.event.Event;
@@ -43,57 +43,57 @@ public class ProductOgmListener implements EventListener {
     @Override
     public void onPreSave(Event event) {
         Object entity = event.getObject();
-        // Kiểm tra hoặc chuẩn bị entity trước khi OGM lưu.
+        // Validate or prepare entity before OGM saves it.
     }
 
     @Override
     public void onPostSave(Event event) {
         Object entity = event.getObject();
-        // Phản ứng sau khi OGM lưu entity.
+        // React after OGM saves the entity.
     }
 
     @Override
     public void onPreDelete(Event event) {
-        // Xử lý trước khi OGM xóa object.
+        // Handle before OGM deletes the object.
     }
 
     @Override
     public void onPostDelete(Event event) {
-        // Xử lý sau khi OGM xóa object.
+        // Handle after OGM deletes the object.
     }
 }
 ```
 
-Đây là ví dụ cho code SDN+OGM cũ. Không mang `EventListener` của Neo4j-OGM sang SDN 6+ rồi kỳ vọng repository hoặc `Neo4jClient` sẽ gọi nó. Sau khi bỏ OGM, lifecycle và callback cần được chuyển sang Spring Data EntityCallback hoặc application/domain event phù hợp.
+This is an example for legacy SDN+OGM code. Do not carry Neo4j-OGM's `EventListener` into SDN 6+ and expect repositories or `Neo4jClient` to invoke it. After removing OGM, lifecycles and callbacks should migrate to Spring Data `EntityCallback` or appropriate application/domain events.
 
-## 3. SDN 6+: thay đổi lớn về mapping và callback
+## 3. SDN 6+: Major Mapping and Callback Changes
 
-SDN 6 là major version thay đổi kiến trúc. Chức năng OGM được đưa vào mapping infrastructure của Spring Data Neo4j; ứng dụng làm việc qua Neo4j Java Driver, `Neo4jClient`, `ReactiveNeo4jClient`, `Neo4jTemplate` và `ReactiveNeo4jTemplate`. SDN 6 đồng thời hỗ trợ imperative và reactive transaction, entity immutable và mapping Java record.
+SDN 6 is an architectural major release. OGM functionality moved into Spring Data Neo4j's own mapping infrastructure; applications operate through the Neo4j Java Driver, `Neo4jClient`, `ReactiveNeo4jClient`, `Neo4jTemplate`, and `ReactiveNeo4jTemplate`. SDN 6 also supports imperative and reactive transactions, immutable entities, and Java record mapping.
 
-Các thay đổi thường gặp khi chuyển từ SDN 5:
+Common changes when migrating from SDN 5:
 
 | SDN 5.x | SDN 6+ |
 | --- | --- |
 | `org.neo4j.ogm.annotation.NodeEntity` | `org.springframework.data.neo4j.core.schema.Node` |
 | `@RelationshipEntity` | `@RelationshipProperties` |
-| `@StartNode`, `@EndNode` | `@TargetNode` cùng property quan hệ được mapping |
+| `@StartNode`, `@EndNode` | `@TargetNode` with mapped relationship property |
 | OGM `SessionFactory` / `Session` | Neo4j `Driver`, SDN `Neo4jClient`, `Neo4jTemplate` |
-| OGM `EventListener` | Spring Data `EntityCallback` hoặc application/domain event |
-| OGM session query | `Neo4jClient` hoặc custom repository query |
+| OGM `EventListener` | Spring Data `EntityCallback` or application/domain events |
+| OGM session query | `Neo4jClient` or custom repository queries |
 
-Không phải mọi API đều có phép thay thế một-một. Hãy chuyển theo mục đích: sửa entity trước khi ghi dùng `BeforeBindCallback`; bổ sung dữ liệu sau khi mapping dùng `AfterConvertCallback`; phát thông báo nghiệp vụ dùng domain/application event; query không trả domain entity có thể dùng `Neo4jClient` và DTO mapping.
+Not every API has a one-to-one replacement. Migrate by intent: modify entities before writing using `BeforeBindCallback`; enrich data after mapping using `AfterConvertCallback`; publish business notifications using domain/application events; queries not returning domain entities can use `Neo4jClient` and DTO mapping.
 
-## 4. Callback mới: `BeforeBindCallback`
+## 4. New Callback: `BeforeBindCallback`
 
-`BeforeBindCallback<T>` được gọi trước khi SDN chuyển entity thành record/map để bind vào câu lệnh ghi. Callback nhận entity và phải trả về entity tiếp tục được persistence pipeline sử dụng. Có thể trả lại cùng instance đã sửa hoặc trả một instance mới nếu entity immutable.
+`BeforeBindCallback<T>` is invoked before SDN converts an entity into a record/map for binding to a write statement. The callback receives the entity and must return the entity to continue through the persistence pipeline. You can return the modified instance itself or a new instance if the entity is immutable.
 
-API này có trạng thái stable từ SDN 6.0.2. Package đúng là:
+This API reached stable status in SDN 6.0.2. The correct package is:
 
 ```java
 org.springframework.data.neo4j.core.mapping.callback.BeforeBindCallback
 ```
 
-Ví dụ chuẩn hóa tên sản phẩm trước khi ghi:
+Example normalizing a product name before saving:
 
 ```java
 import org.springframework.core.annotation.Order;
@@ -112,11 +112,11 @@ public class NormalizeProductCallback implements BeforeBindCallback<Product> {
 }
 ```
 
-Callback được phát hiện như Spring bean trong application context. Không cần đăng ký lại vào OGM `SessionFactory`. Với entity immutable, hãy tạo và trả về instance mới chứa đầy đủ field cần lưu; nếu bỏ qua giá trị trả về hoặc quên sao chép field, dữ liệu được ghi có thể thiếu.
+Callbacks are discovered as Spring beans in the application context. There is no need to register them with an OGM `SessionFactory`. For immutable entities, create and return a new instance containing all fields to persist; if you ignore the return value or forget to copy fields, saved data may be incomplete.
 
-### 4.1. Callback sau khi mapping: `AfterConvertCallback`
+### 4.1. Post-Mapping Callback: `AfterConvertCallback`
 
-`AfterConvertCallback<T>` có từ SDN 6.3.0, được gọi sau khi record đã được chuyển thành entity và các association của entity đã được xử lý. Nó phù hợp để bổ sung giá trị tính toán hoặc chuẩn hóa object sau khi đọc. API này không có reactive counterpart riêng và được dùng cho cả imperative lẫn reactive workload:
+`AfterConvertCallback<T>`, introduced in SDN 6.3.0, is invoked after a record has been converted into an entity and its associations have been processed. It is useful for adding computed values or normalizing objects after reading. This API has no separate reactive counterpart and is used for both imperative and reactive workloads:
 
 ```java
 import org.springframework.data.neo4j.core.mapping.Neo4jPersistentEntity;
@@ -139,21 +139,21 @@ public class ProductAfterConvertCallback implements AfterConvertCallback<Product
 }
 ```
 
-Chữ ký callback phải được đối chiếu với API của SDN version đang dùng. Không copy callback từ một major version khác chỉ vì tên interface giống nhau. Tránh đặt side effect như gửi email hoặc gọi HTTP vào callback đọc/ghi; callback nên tập trung vào entity mapping.
+Verify the callback signature against the API of the SDN version in use. Do not copy a callback from a different major version just because the interface name looks identical. Avoid placing side effects such as sending emails or making HTTP calls inside read/write callbacks; callbacks should focus on entity mapping.
 
-### 4.2. Callback imperative và reactive không dùng thay thế cho nhau
+### 4.2. Imperative and Reactive Callbacks Are Not Interchangeable
 
-SDN cung cấp hai nhóm callback trước khi bind và một callback dùng chung sau khi convert:
+SDN provides two sets of pre-bind callbacks and one shared post-convert callback:
 
 | Callback | Imperative | Reactive |
 | --- | --- | --- |
-| Trước khi bind | `BeforeBindCallback<T>` | `ReactiveBeforeBindCallback<T>` |
-| Sau khi convert | `AfterConvertCallback<T>` | Dùng chung `AfterConvertCallback<T>` |
-| Giá trị trả về | Entity | Callback trước bind reactive trả `Publisher`/reactive type; `AfterConvertCallback` trả entity |
+| Before bind | `BeforeBindCallback<T>` | `ReactiveBeforeBindCallback<T>` |
+| After convert | `AfterConvertCallback<T>` | Shared `AfterConvertCallback<T>` |
+| Return value | Entity | Reactive before-bind callback returns `Publisher`/reactive type; `AfterConvertCallback` returns entity |
 
-Với callback trước khi bind, reactive persistence xét `ReactiveBeforeBindCallback`; đừng triển khai callback imperative rồi kỳ vọng `ReactiveNeo4jRepository` sẽ tự gọi nó. `AfterConvertCallback` là ngoại lệ: cùng một callback được dùng cho cả hai loại workload. Không gọi `.block()` bên trong reactive callback để chờ logic đồng bộ; hãy compose thành `Mono`/`Flux` trong pipeline.
+For pre-bind callbacks, reactive persistence consults `ReactiveBeforeBindCallback`; do not implement the imperative callback and expect `ReactiveNeo4jRepository` to invoke it automatically. `AfterConvertCallback` is the exception: the same callback serves both workloads. Do not call `.block()` inside a reactive callback to wait on synchronous logic; compose into `Mono`/`Flux` within the pipeline.
 
-Ví dụ callback reactive trước khi bind:
+Reactive before-bind callback example:
 
 ```java
 import org.springframework.data.neo4j.core.mapping.callback.ReactiveBeforeBindCallback;
@@ -174,32 +174,32 @@ public class ReactiveNormalizeProductCallback
 }
 ```
 
-## 5. Đổi package callback cũ trong SDN 6.0.2
+## 5. Legacy Callback Package Change in SDN 6.0.2
 
-Trong các bản SDN 6.0 đầu tiên, một số callback mới nằm dưới package `org.springframework.data.neo4j.repository.event`. Từ SDN 6.0.2, package này được deprecated và callback chính thức chuyển sang `org.springframework.data.neo4j.core.mapping.callback`.
+In early SDN 6.0 releases, some new callbacks resided under `org.springframework.data.neo4j.repository.event`. Starting in SDN 6.0.2, that package was deprecated and callbacks officially moved to `org.springframework.data.neo4j.core.mapping.callback`.
 
-| API cũ | API nên dùng từ 6.0.2 |
+| Old API | API to Use Since 6.0.2 |
 | --- | --- |
 | `org.springframework.data.neo4j.repository.event.BeforeBindCallback` | `org.springframework.data.neo4j.core.mapping.callback.BeforeBindCallback` |
 | `org.springframework.data.neo4j.repository.event.ReactiveBeforeBindCallback` | `org.springframework.data.neo4j.core.mapping.callback.ReactiveBeforeBindCallback` |
 | `org.springframework.data.neo4j.repository.event.AuditingBeforeBindCallback` | `org.springframework.data.neo4j.core.mapping.callback.AuditingBeforeBindCallback` |
 | `org.springframework.data.neo4j.repository.event.ReactiveAuditingBeforeBindCallback` | `org.springframework.data.neo4j.core.mapping.callback.ReactiveAuditingBeforeBindCallback` |
-| `Neo4jDefaultCallbacksRegistrar` | Không cần tự đăng ký; hạ tầng tự thêm callback mặc định |
+| `Neo4jDefaultCallbacksRegistrar` | No manual registration needed; infrastructure registers default callbacks automatically |
 
-Khi nâng từ SDN 6.0.1 hoặc thấp hơn lên 6.0.2+, hãy tìm toàn bộ import `repository.event` và chuyển sang package mới. Không tiếp tục khai báo default callback registrar đã deprecated chỉ để bật auditing.
+When upgrading from SDN 6.0.1 or earlier to 6.0.2+, search for all `repository.event` imports and switch to the new package. Do not keep declaring the deprecated default callback registrar merely to enable auditing.
 
-## 6. Callback, application event và domain event có mục đích khác nhau
+## 6. Callbacks, Application Events, and Domain Events Serve Different Purposes
 
-Không phải mọi hành động sau khi lưu entity đều nên đặt trong entity callback:
+Not every action after saving an entity belongs in an entity callback:
 
-| Cơ chế | Dùng khi | Đặc điểm |
+| Mechanism | When to Use | Characteristics |
 | --- | --- | --- |
-| `BeforeBindCallback` | Sửa entity ngay trước khi ghi | Nằm trong persistence pipeline, trả về entity được ghi |
-| `AfterConvertCallback` | Sửa entity sau khi đọc và mapping | Chạy sau khi entity/association đã được convert |
-| Spring application event | Thông báo một sự kiện cho thành phần khác | Có thể được cấu hình bất đồng bộ; không mặc nhiên phù hợp cho logic phải chạy đồng bộ với persistence |
-| `@DomainEvents` trên aggregate root | Phát domain event từ thao tác repository | Gắn event với aggregate root; có thể dọn event sau khi publish bằng `@AfterDomainEventPublication` |
+| `BeforeBindCallback` | Modify an entity right before persistence | Runs inside the persistence pipeline, returns the entity to be written |
+| `AfterConvertCallback` | Modify an entity after reading and mapping | Runs after the entity and associations are converted |
+| Spring application event | Notify another component of an event | Can be configured asynchronously; not suitable by default for logic that must run synchronously with persistence |
+| `@DomainEvents` on aggregate root | Emit domain events from repository operations | Tied to aggregate root; can clean up events after publishing via `@AfterDomainEventPublication` |
 
-Ví dụ aggregate root công bố domain event:
+Example aggregate root publishing a domain event:
 
 ```java
 import java.util.Collection;
@@ -215,7 +215,7 @@ public class PurchaseOrder {
     private final List<Object> domainEvents = new java.util.ArrayList<>();
 
     public void confirm() {
-        // Cập nhật trạng thái nghiệp vụ...
+        // Update domain state...
         domainEvents.add(new PurchaseOrderConfirmed(orderNumber));
     }
 
@@ -234,19 +234,19 @@ record PurchaseOrderConfirmed(String orderNumber) {
 }
 ```
 
-`@DomainEvents` được Spring Data gọi khi repository thực hiện các thao tác như `save`, `saveAll`, `delete` và `deleteAll`. Nếu cần đảm bảo event được xử lý theo ranh giới commit, hãy thiết kế transaction/event publication phù hợp, ví dụ transactional event listener hoặc outbox; đừng coi `@DomainEvents` tự nó là một message broker bảo đảm giao nhận exactly-once.
+`@DomainEvents` is invoked by Spring Data when repositories execute operations such as `save`, `saveAll`, `delete`, and `deleteAll`. If you need guarantees aligned with commit boundaries, design appropriate transaction/event publication—such as transactional event listeners or an outbox; do not treat `@DomainEvents` itself as an exactly-once message broker.
 
-## 7. Projection: giới hạn dữ liệu trả về
+## 7. Projections: Limiting Returned Data
 
-Repository thường trả về domain type đã khai báo. Projection cho phép trả một view nhỏ hơn để giảm số property và relationship phải truyền qua Bolt, đặc biệt khi entity có nhiều association.
+Repositories normally return the declared domain type. Projections let you return a smaller view to reduce the properties and relationships transferred over Bolt, especially when an entity has many associations.
 
-SDN hỗ trợ interface-based projection, class-based projection/DTO (bao gồm Java record), closed/open projection, dynamic projection và multi-level projection.
+SDN supports interface-based projections, class-based/DTO projections (including Java records), closed/open projections, dynamic projections, and multi-level projections.
 
-Projection được xây dựng dựa trên domain type của repository. Interface projection tạo proxy và accessor phải khớp với property của entity. DTO projection tạo object giá trị trực tiếp, không dùng proxy.
+Projections are built against the repository's domain type. Interface projections create proxies whose accessors must match entity properties. DTO projections instantiate value objects directly without proxies.
 
-### 7.1. Interface-based projection
+### 7.1. Interface-Based Projections
 
-Ví dụ chỉ cần tên đơn hàng và tên khách hàng:
+Example fetching only order summary fields and customer display name:
 
 ```java
 public interface OrderSummary {
@@ -276,13 +276,13 @@ public interface PurchaseOrderRepository
 }
 ```
 
-SDN tạo projection proxy dựa trên `PurchaseOrder`. Các accessor như `getOrderNumber()` và `getStatus()` phải tương ứng với property trong domain type; projection lồng nhau có thể giới hạn field trên Customer.
+SDN creates a projection proxy backed by `PurchaseOrder`. Accessors such as `getOrderNumber()` and `getStatus()` must correspond to properties on the domain type; nested projections can restrict fields on `Customer`.
 
-### 7.2. Closed và open projection
+### 7.2. Closed and Open Projections
 
-Closed projection chỉ khai báo accessor khớp với property có sẵn trên aggregate. SDN biết chính xác các property cần thiết nên có thể tối ưu query.
+Closed projections declare only accessors matching existing properties on the aggregate. SDN knows the exact properties required and can optimize the generated query.
 
-Open projection dùng `@Value`/SpEL để tính property dựa trên `target`:
+Open projections use `@Value`/SpEL to compute properties from `target`:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -294,11 +294,11 @@ public interface CustomerNameView {
 }
 ```
 
-Vì SpEL có thể đọc bất kỳ property nào của target, SDN không thể tối ưu query theo danh sách field nhỏ như closed projection. Nếu chỉ nối hai field đã có trong projection, cân nhắc default method thay vì SpEL.
+Because SpEL can access any property on `target`, SDN cannot narrow the query to a small field list as with closed projections. If you only need to concatenate two fields already included in the projection, consider a `default` method instead of SpEL.
 
-### 7.3. DTO projection và custom query
+### 7.3. DTO Projections and Custom Queries
 
-DTO projection phù hợp cho response có giá trị tổng hợp hoặc field không nằm trong entity:
+DTO projections fit responses with aggregated values or fields not on the entity:
 
 ```java
 public record OrderReportRow(
@@ -309,7 +309,7 @@ public record OrderReportRow(
 }
 ```
 
-Query cần trả alias trùng chính xác với tên component:
+The query must return aliases matching the component names exactly:
 
 ```java
 @Query("""
@@ -322,64 +322,64 @@ Query cần trả alias trùng chính xác với tên component:
 List<OrderReportRow> findReportRows(String status);
 ```
 
-Với custom query, DTO có thể chứa thêm property ngoài domain type nếu record trả về field cùng tên. Property bổ sung cần là simple type hoặc persistent entity đã biết; map không được hỗ trợ như property DTO thông thường. Hãy đặt alias rõ ràng để tránh lỗi mapping.
+With custom queries, a DTO can include properties beyond the domain type if the returned record contains matching field names. Extra properties must be simple types or known persistent entities; maps are not supported like regular DTO properties. Use explicit aliases to avoid mapping errors.
 
-### 7.4. Dynamic và multi-level projection
+### 7.4. Dynamic and Multi-Level Projections
 
-Dynamic projection cho phép chọn kiểu kết quả tại thời điểm gọi:
+Dynamic projections allow choosing the return type at call time:
 
 ```java
 <T> List<T> findByStatus(String status, Class<T> projectionType);
 ```
 
-Ví dụ có thể gọi với `PurchaseOrder.class` hoặc `OrderSummary.class`. Không dùng một method repository override `findAll()` từ base repository rồi đổi return type để mong có projection; base method vẫn được dispatch về implementation gốc. Hãy đặt method query riêng hoặc dùng `@Query` phù hợp.
+For instance, callers can pass `PurchaseOrder.class` or `OrderSummary.class`. Do not override `findAll()` from the base repository and change its return type expecting a projection; base methods still dispatch to the base implementation. Define dedicated query methods or use `@Query` appropriately.
 
-Multi-level projection có thể lồng các projection khác để giới hạn từng tầng. SDN không đi theo vòng lặp vô hạn của graph; projection query được tạo theo đường không chu kỳ. `RelationshipProperties` cũng được xem là entity trong quá trình áp dụng projection.
+Multi-level projections can nest other projections to constrain each layer. SDN does not traverse infinite graph loops; projection queries are generated along acyclic paths. `RelationshipProperties` are also treated as entities when applying projections.
 
-## 8. Projection không chỉ dùng để đọc: `saveAs`
+## 8. Projections Are Not Just for Reads: `saveAs`
 
-Từ SDN 6.1, `Neo4jTemplate`/`Neo4jOperations` có thể dùng projection như blueprint cho thao tác lưu:
+Starting in SDN 6.1, `Neo4jTemplate`/`Neo4jOperations` can use a projection as a blueprint for save operations:
 
 ```java
 OrderWriteView saved =
     neo4jTemplate.saveAs(order, OrderWriteView.class);
 ```
 
-Projection có thể giới hạn property và relationship được cập nhật. API predicate-based `saveAs(entity, includeProperty)` có từ SDN 6.3 và có thể được xem như dynamic projection khi ghi.
+Projections can restrict which properties and relationships are updated. The predicate-based `saveAs(entity, includeProperty)` API was introduced in SDN 6.3 and acts like a dynamic projection on write.
 
-Lưu ý quan trọng:
+Important notes:
 
-- Nếu muốn cập nhật property của related entity, phải include association property trong projection/predicate.
-- Object trả về từ một save projection có thể chưa được hydrate đầy đủ.
-- Không lấy object partial đó rồi gọi một save đầy đủ khác mà không tải lại dữ liệu cần thiết.
-- Nếu relationship bị bỏ khỏi projection, thao tác ghi có thể thay đổi hoặc loại bỏ relationship ngoài ý muốn theo semantics persistence.
+- To update properties of a related entity, include the association property in the projection/predicate.
+- The object returned from a projection save may not be fully hydrated.
+- Do not pass that partial returned object into another full save without reloading the required data first.
+- If a relationship is omitted from the projection, write operations may alter or remove relationships unintentionally depending on persistence semantics.
 
-Khi migration từ SDN 6.1/6.3 lên 7.x hoặc 8.x, hãy kiểm thử các lệnh `saveAs` với graph có nhiều relationship. Không coi projection dùng để đọc và projection dùng để ghi là cùng một thao tác vô hại.
+When migrating from SDN 6.1/6.3 to 7.x or 8.x, test `saveAs` calls on graphs with multiple relationships. Do not treat read projections and write projections as equally harmless operations.
 
-## 9. Aggregate root trong Spring Data Neo4j
+## 9. Aggregate Roots in Spring Data Neo4j
 
-Repository quản lý một domain type được xem là aggregate root. Ví dụ `PurchaseOrderRepository` quản lý `PurchaseOrder`; các entity/relationship được mapping từ `PurchaseOrder` tạo thành graph mà SDN có thể tải hoặc lưu theo domain model.
+A repository manages a domain type treated as the aggregate root. For example, `PurchaseOrderRepository` manages `PurchaseOrder`; entities/relationships mapped from `PurchaseOrder` form the graph that SDN loads or saves according to the domain model.
 
-Trong graph database, một node có thể được nhiều node khác tham chiếu. Nếu model mọi relationship hai chiều rồi để mapping tự duyệt toàn bộ graph, query có thể tải quá nhiều dữ liệu hoặc gặp graph lớn có nhiều nhánh. Aggregate root vì thế là điểm bắt đầu của persistence operation, không có nghĩa mọi node liên quan chỉ thuộc về một root.
+In a graph database, a node may be referenced by many other nodes. If every relationship is modeled bidirectionally and mapping traverses the entire graph, queries may load excessive data or hit large multi-branch subgraphs. An aggregate root is therefore the starting point of persistence operations, not a claim that all connected nodes belong exclusively to one root.
 
-Ví dụ, Customer có thể liên quan tới nhiều PurchaseOrder. Khi tải một PurchaseOrder, ứng dụng có thể chỉ cần ID Customer để nối graph, không cần tải toàn bộ hồ sơ và các đơn hàng khác của Customer.
+For instance, a `Customer` may relate to many `PurchaseOrder` nodes. When loading a `PurchaseOrder`, the application might only need the `Customer` ID to link the graph, without loading the customer's entire profile and all other orders.
 
 ```mermaid
 flowchart TD
     O[PurchaseOrder aggregate root] --> L1[OrderLine]
     O --> L2[OrderLine]
-    O --> C[Customer được chia sẻ]
-    C --> O2[PurchaseOrder khác]
-    C --> O3[PurchaseOrder khác]
+    O --> C[Shared Customer]
+    C --> O2[Another PurchaseOrder]
+    C --> O3[Another PurchaseOrder]
 ```
 
-Đừng biến graph thành một object graph hai chiều không giới hạn. Hãy chọn chiều relationship theo use case và dùng projection hoặc aggregate boundary để giới hạn dữ liệu được hydrate.
+Do not turn the graph into an unbounded bidirectional object graph. Choose relationship directions per use case and use projections or aggregate boundaries to bound hydrated data.
 
-## 10. `aggregateBoundary` trong SDN 8.0+
+## 10. `aggregateBoundary` in SDN 8.0+
 
-SDN 8.0 bổ sung `aggregateBoundary` trên `@Node`. Thuộc tính này nhận một hoặc nhiều class được xem là boundary trong quá trình mapping. Khi SDN gặp entity thuộc boundary, nó chỉ dùng `@Id` của entity đó; không tiếp tục theo relationship hoặc lấy các property khác.
+SDN 8.0 adds `aggregateBoundary` on `@Node`. This attribute accepts one or more classes considered boundaries during mapping. When SDN encounters a boundary entity, it uses only that entity's `@Id` and does not traverse further relationships or fetch other properties.
 
-Ví dụ `PurchaseOrder` cần giữ liên kết tới Customer nhưng không cần hydrate toàn bộ Customer:
+Example where `PurchaseOrder` keeps its link to `Customer` without hydrating the entire `Customer`:
 
 ```java
 import java.util.List;
@@ -408,7 +408,7 @@ public class PurchaseOrder {
 }
 ```
 
-Customer vẫn là một node entity riêng:
+`Customer` remains its own separate node entity:
 
 ```java
 @Node
@@ -423,122 +423,122 @@ public class Customer {
 }
 ```
 
-Với boundary trên `PurchaseOrder`, SDN chỉ dùng ID của Customer khi đi qua association đó; không tải các property Customer và không tiếp tục traversal qua graph của Customer. Nếu use case cần `displayName`, hãy dùng projection phù hợp hoặc query riêng để lấy Customer view.
+With the boundary on `PurchaseOrder`, SDN uses only `Customer`'s ID when crossing that association; it does not load `Customer` properties or continue traversing `Customer`'s graph. If a use case needs `displayName`, use an appropriate projection or a separate query to fetch the `Customer` view.
 
-`aggregateBoundary` không phải transaction boundary, database boundary hoặc security boundary. Nó không tạo transaction riêng, không cấp quyền truy cập và không ngăn Cypher tùy chỉnh truy cập graph. Đây là quy tắc mapping để giới hạn phần graph được SDN theo dõi trong entity operation.
+`aggregateBoundary` is not a transaction boundary, database boundary, or security boundary. It does not start separate transactions, enforce access control, or prevent custom Cypher from accessing the graph. It is a mapping rule that limits the portion of the graph tracked by SDN during entity operations.
 
-### 10.1. Projection và aggregate boundary có thể phối hợp
+### 10.1. Projections and Aggregate Boundaries Can Work Together
 
-Projection giới hạn dữ liệu cho một query/result type. Aggregate boundary khai báo giới hạn traversal ở cấp entity mapping. Interface projection có thể yêu cầu thêm property hoặc relationship của entity đang nằm ở boundary; projection đó có thể rộng hơn boundary được khai báo. Vì vậy, cần kiểm tra query/projection thực tế chứ không giả định aggregate boundary luôn chặn mọi đường tải dữ liệu.
+Projections limit data for a single query/result type. Aggregate boundaries declare traversal limits at the entity mapping level. An interface projection can still request additional properties or relationships of an entity placed at a boundary; that projection can reach beyond the declared boundary. Always inspect actual queries and projections rather than assuming an aggregate boundary blocks every data-loading path.
 
-### 10.2. Khi nào nên dùng aggregate boundary?
+### 10.2. When Should You Use an Aggregate Boundary?
 
-| Trường hợp | Cách xử lý |
+| Situation | How to Handle It |
 | --- | --- |
-| Entity liên quan có nhiều nhánh graph và chỉ cần ID | Dùng aggregate boundary |
-| Màn hình cần một tập field nhỏ thay đổi theo use case | Dùng interface/DTO projection |
-| Báo cáo cần count/sum hoặc field tính toán | Dùng custom query và DTO projection |
-| Nghiệp vụ cần thay đổi nhiều aggregate độc lập | Thiết kế service/transaction rõ ràng; không dùng boundary để thay transaction |
-| Query cần dữ liệu tùy biến vượt mapping domain | Dùng `Neo4jClient` với custom mapping |
+| Related entity has many graph branches and only its ID is needed | Use an aggregate boundary |
+| Screen needs a small set of fields varying by use case | Use an interface/DTO projection |
+| Report needs counts/sums or computed fields | Use a custom query and DTO projection |
+| Business flow must update multiple independent aggregates | Design clear services/transactions; do not use boundaries in place of transactions |
+| Query needs custom data beyond domain mapping | Use `Neo4jClient` with custom mapping |
 
-## 11. Phân biệt aggregate root, aggregate boundary và projection
+## 11. Distinguishing Aggregate Root, Aggregate Boundary, and Projection
 
-| Khái niệm | Quyết định điều gì? | Phạm vi |
+| Concept | What Does It Determine? | Scope |
 | --- | --- | --- |
-| Aggregate root | Repository bắt đầu persistence/query từ domain type nào | Domain/repository |
-| `aggregateBoundary` | Mapping có dừng traversal và chỉ giữ ID của class nào không | Entity mapping |
-| Projection | Query/save operation cần property và relationship nào | Từng query hoặc save operation |
-| Transaction boundary | Các thay đổi nào commit/rollback cùng nhau | Transaction manager |
+| Aggregate root | Which domain type a repository starts persistence/queries from | Domain/repository |
+| `aggregateBoundary` | Whether mapping stops traversal and keeps only the ID of certain classes | Entity mapping |
+| Projection | Which properties and relationships a query/save operation needs | Per query or save operation |
+| Transaction boundary | Which changes commit/roll back together | Transaction manager |
 
-Ví dụ `PurchaseOrder` là aggregate root của repository. `Customer` có thể là aggregate boundary để chỉ giữ ID trong mapping của PurchaseOrder. `OrderSummary` là projection cho màn hình. Ba khái niệm này có thể cùng tồn tại nhưng không thay thế nhau.
+For example, `PurchaseOrder` is the repository's aggregate root. `Customer` may be an aggregate boundary so only its ID is retained in `PurchaseOrder`'s mapping. `OrderSummary` is a projection for the UI. These three concepts can coexist without replacing one another.
 
-## 12. Các tính năng mới cần đối chiếu theo phiên bản
+## 12. New Features to Cross-Check by Version
 
-| Tính năng | Mốc phiên bản | Ý nghĩa khi nâng cấp |
+| Feature | Version Milestone | Upgrade Implication |
 | --- | --- | --- |
-| SDN không còn phụ thuộc Neo4j-OGM riêng | SDN 6.0 | Chuyển `Session`/OGM sang Driver, Client, Template và mapping Spring Data |
-| Reactive transaction và reactive repository | SDN 6.0 | Có thể dùng imperative và reactive trong cùng binary; cần chọn đúng API |
-| Immutable entity và Java record mapping | SDN 6.0 generation; Java 15 records còn ở giai đoạn preview khi SDN 6.0 ra mắt | Rà constructor, property population và callback trả instance mới; dự án Java 8 dùng immutable class/wither thay cho record |
-| Callback API mới | `BeforeBindCallback` stable từ SDN 6.0.2; `AfterConvertCallback` từ SDN 6.3 | Chuyển package cũ `repository.event` sang `core.mapping.callback`; `AfterConvertCallback` không có reactive counterpart riêng |
-| `saveAs(entity, Projection.class)` | SDN 6.1 | Có thể dùng projection làm blueprint cho persistence |
-| Predicate-based `saveAs` | SDN 6.3 | Có thể định nghĩa field được lưu bằng predicate |
-| `@Node.aggregateBoundary` | Dòng SDN 8.0 | Có thể giới hạn traversal và mapping theo boundary class |
-| Projection nhiều tầng và relationship properties | SDN 6+; tiếp tục ở 7.x/8.x | Rà graph depth, alias và số relationship thực sự cần tải |
+| SDN no longer depends on standalone Neo4j-OGM | SDN 6.0 | Migrate `Session`/OGM to Driver, Client, Template, and Spring Data mapping |
+| Reactive transactions and reactive repositories | SDN 6.0 | Imperative and reactive can coexist in one binary; pick the right APIs |
+| Immutable entities and Java record mapping | SDN 6.0 generation; Java 15 records were still in preview when SDN 6.0 launched | Review constructors, property population, and callbacks returning new instances; Java 8 projects use immutable classes/withers instead of records |
+| New callback APIs | `BeforeBindCallback` stable from SDN 6.0.2; `AfterConvertCallback` from SDN 6.3 | Move old `repository.event` package to `core.mapping.callback`; `AfterConvertCallback` has no separate reactive counterpart |
+| `saveAs(entity, Projection.class)` | SDN 6.1 | Projections can act as persistence blueprints |
+| Predicate-based `saveAs` | SDN 6.3 | Fields to save can be specified via predicates |
+| `@Node.aggregateBoundary` | SDN 8.0 line | Limits traversal and mapping at boundary classes |
+| Multi-level projections and relationship properties | SDN 6+; continued in 7.x/8.x | Review graph depth, aliases, and relationships actually loaded |
 
-Không nên hiểu bảng này là mọi tính năng mới của từng major version. Nó tập trung vào các API liên quan trực tiếp tới callback, projection và aggregate boundary. Khi đọc release notes của patch/minor release, kiểm tra thêm các thay đổi deprecation, bug fix mapping và Driver compatibility.
+Do not read this table as an exhaustive list of every feature in each major release. It focuses on APIs directly related to callbacks, projections, and aggregate boundaries. When reading patch/minor release notes, also check deprecations, mapping bug fixes, and Driver compatibility.
 
-## 13. Quy trình migration từ SDN 5.x lên SDN 6+
+## 13. Migration Process from SDN 5.x to SDN 6+
 
-Đây là bước migration lớn nhất vì thay đổi cả mapping stack:
+This is the largest migration step because the entire mapping stack changes:
 
-1. Ghi nhận các dependency Neo4j-OGM, driver và transport đang sử dụng.
-2. Liệt kê tất cả entity dùng annotation OGM, relationship entity, custom converter và ID strategy.
-3. Liệt kê mọi `EventListener`, `@PostLoad`, OGM event và chỗ gọi `Session.query()`.
-4. Chuyển mapping annotation sang `org.springframework.data.neo4j.core.schema`.
-5. Thay `SessionFactory`/`Session` bằng Driver, Client, Template và repository infrastructure.
-6. Chuyển event tiền lưu thành `BeforeBindCallback`; event sau mapping thành `AfterConvertCallback` nếu đúng lifecycle.
-7. Chuyển reactive workload sang callback reactive tương ứng.
-8. Kiểm tra projection và custom query để bảo đảm domain entity không bị hydrate thiếu.
-9. Kiểm thử lại transaction, relationship direction, optimistic locking và ID generation.
-10. Chạy integration test trên đúng Neo4j server/Driver tương thích với release train mới.
+1. Record all Neo4j-OGM dependencies, drivers, and transports currently in use.
+2. List all entities using OGM annotations, relationship entities, custom converters, and ID strategies.
+3. List all `EventListener`, `@PostLoad`, OGM events, and `Session.query()` call sites.
+4. Migrate mapping annotations to `org.springframework.data.neo4j.core.schema`.
+5. Replace `SessionFactory`/`Session` with Driver, Client, Template, and repository infrastructure.
+6. Migrate pre-save events to `BeforeBindCallback`; migrate post-mapping events to `AfterConvertCallback` if matching the lifecycle.
+7. Migrate reactive workloads to their corresponding reactive callbacks.
+8. Audit projections and custom queries to ensure domain entities are not under-hydrated.
+9. Re-test transactions, relationship directions, optimistic locking, and ID generation.
+10. Run integration tests against the exact Neo4j server/Driver compatible with the new release train.
 
-Đặc biệt, OGM event từng phát cho nhiều object liên quan trong một lần save. `BeforeBindCallback<T>` mới gắn với domain type cụ thể và chạy tại checkpoint trước khi bind entity. Không giả định số lần callback hoặc tập object nhận callback sẽ giống hệt OGM event cũ; hãy viết test xác nhận các side effect cần giữ.
+In particular, OGM events used to fire for multiple related objects during a single save. The new `BeforeBindCallback<T>` is bound to a specific domain type and runs at the checkpoint before binding the entity. Do not assume the callback invocation count or the set of objects receiving callbacks will match legacy OGM events identically; write tests verifying every side effect that must be preserved.
 
-## 14. Quy trình migration từ SDN 6.x lên 7.x/8.x
+## 14. Migration Process from SDN 6.x to 7.x/8.x
 
-Với nâng cấp minor/major trong kiến trúc SDN hiện đại, không cần viết lại toàn bộ mapping như khi bỏ OGM, nhưng vẫn cần kiểm tra:
+For minor/major upgrades within modern SDN's architecture, you do not have to rewrite all mappings as when leaving OGM, but you still need to check:
 
-- Callback còn dùng package mới hay vẫn import package deprecated?
-- Imperative và reactive callback có đúng loại persistence API?
-- Projection interface có getter trùng property của domain type?
-- DTO constructor/component name có khớp alias trong custom query?
-- Projection write có lưu đủ relationship cần thiết?
-- `@Node.aggregateBoundary` có được phiên bản đích hỗ trợ?
-- Entity được dùng ở nhiều repository có bị boundary làm thay đổi graph hydration không?
-- Custom `@Query` có trả partial domain object rồi object đó lại được save đầy đủ không?
-- Driver, Spring Data Commons, Spring Framework và Spring Boot có được BOM quản lý đồng bộ không?
+- Do callbacks use the new package, or do they still import deprecated packages?
+- Do imperative and reactive callbacks match the persistence API in use?
+- Do projection interfaces have getters matching domain properties?
+- Do DTO constructor/component names match aliases in custom queries?
+- Do write projections persist all required relationships?
+- Is `@Node.aggregateBoundary` supported by the target version?
+- Do boundaries change graph hydration for entities shared across multiple repositories?
+- Does any custom `@Query` return a partial domain object that is later passed to a full save?
+- Are Driver, Spring Data Commons, Spring Framework, and Spring Boot aligned under the BOM?
 
-Nếu nâng từ SDN 7.5 lên 8.0+, hãy rà lại các entity được bổ sung `aggregateBoundary`. Nếu nâng từ 6.0.1 lên 6.0.2+, hãy sửa callback import đã deprecated. Nếu nâng từ 6.0 lên 6.1 hoặc 6.3, có thể cân nhắc `saveAs` theo nhu cầu; không cần chuyển mọi repository sang projection persistence.
+When upgrading from SDN 7.5 to 8.0+, review entities where `aggregateBoundary` is added. When upgrading from 6.0.1 to 6.0.2+, fix deprecated callback imports. When upgrading from 6.0 to 6.1 or 6.3, consider `saveAs` where needed; there is no need to convert every repository to projection persistence.
 
-## 15. Lỗi thường gặp sau khi nâng cấp
+## 15. Common Post-Upgrade Errors
 
-| Biểu hiện | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Handle It |
 | --- | --- | --- |
-| Callback không còn được gọi | Vẫn dùng OGM `EventListener` sau khi chuyển SDN 6+ | Dùng `BeforeBindCallback`/`AfterConvertCallback` phù hợp |
-| Callback reactive không chạy | Chỉ đăng ký callback imperative | Triển khai reactive callback tương ứng |
-| Compile warning về callback deprecated | Import package `repository.event` | Chuyển sang `core.mapping.callback` |
-| Entity immutable không nhận thay đổi callback | Callback sửa object nhưng không trả instance mới | Trả về instance đã được tạo lại |
-| DTO projection có field null | Alias query không khớp tên constructor/component | Đặt alias chính xác theo DTO |
-| Interface projection không lấy được property | Getter không khớp property trong domain type | Đổi accessor hoặc dùng DTO/custom query |
-| Query vẫn tải graph quá sâu | Projection mở rộng hoặc mapping relationship hai chiều | Dùng projection hẹp, aggregate boundary hoặc query riêng |
-| Save projection làm mất relationship | Projection không bao gồm association cần giữ | Load và include đầy đủ association trước khi save |
-| Custom query trả entity thiếu field rồi save làm mất dữ liệu | SDN coi domain model là mô tả dữ liệu cần persist | Trả projection/DTO hoặc hydrate đầy đủ trước khi ghi |
-| `aggregateBoundary` không compile | Đang dùng SDN trước dòng 8.0 | Nâng phiên bản phù hợp hoặc dùng projection |
-| Transaction/callback hoạt động khác trước | Thay đổi persistence API và transaction manager | Test trên Neo4j thật với transaction boundary thực tế |
+| Callbacks are no longer invoked | Still using OGM `EventListener` after moving to SDN 6+ | Switch to `BeforeBindCallback`/`AfterConvertCallback` |
+| Reactive callbacks do not run | Only registered imperative callbacks | Implement the corresponding reactive callback |
+| Compile warnings about deprecated callbacks | Importing from `repository.event` | Switch to `core.mapping.callback` |
+| Immutable entity misses callback changes | Callback mutates object or ignores returning a new instance | Return the newly constructed instance |
+| DTO projection has null fields | Query aliases do not match constructor/component names | Match aliases precisely to the DTO |
+| Interface projection misses properties | Getter does not match property in domain type | Fix the accessor or use a DTO/custom query |
+| Queries still load too deep into the graph | Broad projections or bidirectional relationship mappings | Use narrower projections, aggregate boundaries, or dedicated queries |
+| Projection save drops relationships | Projection omitted associations that needed to stay | Load and include all required associations before saving |
+| Custom query returns partial entity and save loses data | SDN treats domain models as the desired state to persist | Return projections/DTOs or hydrate fully before writing |
+| `aggregateBoundary` fails to compile | Running an SDN version prior to 8.0 | Upgrade to a supported version or use projections |
+| Transactions/callbacks behave differently than before | Changes in persistence API and transaction manager | Test against real Neo4j with realistic transaction boundaries |
 
-## 16. Checklist kiểm tra trước khi hoàn tất migration
+## 16. Pre-Completion Migration Checklist
 
-1. Xác định rõ SDN major/minor hiện tại và phiên bản đích.
-2. Dùng dependency BOM phù hợp thay vì tự pin từng dependency không tương thích.
-3. Không còn import Neo4j-OGM trong module SDN 6+ nếu đã chuyển hẳn khỏi OGM.
-4. Không còn callback trong package deprecated từ SDN 6.0.2.
-5. Callback imperative/reactive khớp với repository/template đang sử dụng.
-6. Callback trả đúng instance cần persist, đặc biệt với entity immutable.
-7. Projection interface có accessor khớp domain property.
-8. DTO projection có constructor/component và query alias khớp chính xác.
-9. Custom query projection trả đủ dữ liệu cần dùng; không save object partial như entity đầy đủ.
-10. Projection persistence chỉ cập nhật field/relationship được chủ đích chọn.
-11. Aggregate root và graph relationship được thiết kế theo use case, không tải toàn bộ graph.
-12. `aggregateBoundary` chỉ được dùng trên phiên bản hỗ trợ và đã có test mapping.
-13. Test save/load/delete, auditing, optimistic locking và relationship direction.
-14. Kiểm tra số query, graph depth và hiệu năng trước/sau nâng cấp.
-15. Kiểm tra event nghiệp vụ, transaction commit/rollback và side effect ngoài database.
+1. Clearly identify current and target SDN major/minor versions.
+2. Use a proper dependency BOM instead of pinning incompatible versions individually.
+3. Ensure no Neo4j-OGM imports remain in SDN 6+ modules once migrated away from OGM.
+4. Ensure no callbacks remain in packages deprecated since SDN 6.0.2.
+5. Ensure imperative/reactive callbacks match the repositories/template in use.
+6. Ensure callbacks return the proper instance to persist, especially for immutable entities.
+7. Ensure projection interface accessors match domain properties.
+8. Ensure DTO projection constructors/components match query aliases exactly.
+9. Ensure custom query projections return all required data; never save partial objects as full entities.
+10. Ensure projection persistence updates only intentionally selected fields/relationships.
+11. Design aggregate roots and graph relationships per use case without loading the entire graph.
+12. Use `aggregateBoundary` only on supported versions and back it with mapping tests.
+13. Test save/load/delete, auditing, optimistic locking, and relationship directions.
+14. Check query counts, graph depth, and performance before and after upgrading.
+15. Verify domain events, transaction commit/rollback, and external side effects.
 
-## Kết luận
+## Conclusion
 
-Khi đối chiếu SDN theo phiên bản, hãy xem SDN 5.x OGM events và SDN 6+ EntityCallbacks là hai lifecycle khác nhau. Callback mới ổn định từ SDN 6.0.2; `saveAs` theo projection xuất hiện từ 6.1 và predicate-based save projection từ 6.3. Projection giới hạn property/relationship theo query hoặc save operation, trong khi aggregate root xác định điểm bắt đầu của repository. Từ SDN 8.0, `@Node.aggregateBoundary` bổ sung cách giới hạn traversal và mapping tại một số entity liên quan. Nâng cấp an toàn đòi hỏi kiểm tra đồng thời callback, alias projection, graph depth, relationship persistence và transaction behavior trên đúng phiên bản SDN/Driver mục tiêu.
+When comparing SDN across versions, treat SDN 5.x OGM events and SDN 6+ `EntityCallback`s as two different lifecycles. The new callbacks stabilized in SDN 6.0.2; projection-based `saveAs` appeared in 6.1 and predicate-based save projections in 6.3. Projections constrain properties/relationships per query or save operation, while aggregate roots define repository entry points. Starting in SDN 8.0, `@Node.aggregateBoundary` adds a way to limit traversal and mapping at related entities. Safe upgrades require verifying callbacks, projection aliases, graph depth, relationship persistence, and transaction behavior together on the exact target SDN/Driver versions.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 5.0.5 — Neo4j-OGM persistence events](https://docs.spring.io/spring-data/neo4j/docs/5.0.5.RELEASE/reference/pdf/spring-data-neo4j-reference.pdf)
 - [Neo4j — Spring Data Neo4j 6 major version and architecture](https://neo4j.com/docs/getting-started/languages-guides/java/spring-data-neo4j/)

@@ -1,50 +1,50 @@
-# Dựng kho Git tạm có branch, tag, commit và profile
+# Setting Up a Temporary Git Repository with Branches, Tags, Commits, and Profiles
 
-Để kiểm thử Spring Cloud Config Git backend một cách có thể lặp lại, nên tạo một Git repository riêng cho bài lab thay vì dùng repository cấu hình production. Kho tạm này cần có branch, tag và nhiều commit để kiểm tra cách Config Server chọn label; đồng thời cần các file theo application và profile để xác minh property source được ghép đúng.
+To test the Spring Cloud Config Git backend reproducibly, you should create a dedicated Git repository for the lab rather than using a production configuration repository. This temporary repository needs branches, tags, and multiple commits to test how Config Server selects labels; it also needs application- and profile-specific files to verify that property sources are assembled properly.
 
-Bài thực hành này dựng một **bare Git repository** làm remote cục bộ và một working tree để tạo commit. Config Server trỏ tới bare repository bằng `file://` URI. Ta sẽ truy vấn cùng một application/profile với các label khác nhau, sau đó thay đổi branch và quan sát Config Server trả về phiên bản nào.
+This hands-on lab sets up a **bare Git repository** as a local remote and a working tree to create commits. Config Server points to the bare repository using a `file://` URI. We will query the same application/profile with different labels, then modify a branch and observe which version Config Server returns.
 
-## 1. Mục tiêu và sơ đồ bài lab
+## 1. Lab Objectives and Diagram
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Tạo một Git repository tạm có bare remote và working copy.
-- Tạo branch, tag và nhiều commit có nội dung cấu hình khác nhau.
-- Tổ chức file dùng chung, file theo application và file theo profile.
-- Cấu hình Config Server đọc repository qua `file://` URI.
-- Gọi endpoint Environment theo application, profile và label.
-- Xác minh khác biệt giữa branch hiện tại, branch thử nghiệm, tag và commit SHA.
-- Chẩn đoán lỗi clone, sai label, sai profile, fetch chậm và property source không như mong đợi.
+- Create a temporary Git repository with a bare remote and a working copy.
+- Create branches, tags, and multiple commits with different configuration contents.
+- Organize shared, application-specific, and profile-specific files.
+- Configure Config Server to read the repository via a `file://` URI.
+- Call the Environment endpoint by application, profile, and label.
+- Verify differences between the current branch, an experimental branch, a tag, and a commit SHA.
+- Diagnose clone failures, wrong labels, wrong profiles, slow fetches, and unexpected property sources.
 
 ```mermaid
 flowchart TD
     W[Working tree: config-work] -->|git push| B[(Bare repository: config-repo.git)]
     B -->|file:// URI| S[Spring Cloud Config Server]
-    C[Config Client hoặc curl] -->|application/profile/label| S
+    C[Config Client or curl] -->|application/profile/label| S
     S -->|Environment + property sources| C
 ```
 
-Các lệnh bên dưới dùng Bash hoặc Git Bash. Có thể chạy trên Linux/macOS hoặc Git Bash trên Windows. Nếu chạy Config Server trên Windows, phần sau có ví dụ chuyển đường dẫn filesystem thành `file://` URI.
+The commands below use Bash or Git Bash. They can run on Linux/macOS or Git Bash on Windows. If running Config Server on Windows, a later section provides examples for converting a filesystem path to a `file://` URI.
 
-## 2. Chuẩn bị công cụ và thư mục riêng
+## 2. Preparing Tools and a Dedicated Directory
 
-Cần có:
+Prerequisites:
 
 - Git CLI.
-- JDK và build tool phù hợp với dự án Spring Boot.
-- Một ứng dụng Spring Cloud Config Server tương thích với Spring Boot/Spring Cloud release train.
-- Cổng local chưa được ứng dụng khác sử dụng, ví dụ `8888`.
+- JDK and a build tool suitable for a Spring Boot project.
+- A Spring Cloud Config Server application compatible with your Spring Boot/Spring Cloud release train.
+- A free local port not used by another application, such as `8888`.
 
-Tạo thư mục lab riêng:
+Create a dedicated lab directory:
 
 ```bash
 mkdir -p /tmp/spring-config-lab/config-work
 cd /tmp/spring-config-lab/config-work
 ```
 
-Trên Windows, có thể dùng thư mục như `C:/spring-config-lab/config-work` trong Git Bash hoặc `C:\spring-config-lab\config-work` trong PowerShell. Không đặt lab trong repository cấu hình thật để tránh commit nhầm dữ liệu kiểm thử.
+On Windows, you can use a directory like `C:/spring-config-lab/config-work` in Git Bash or `C:\spring-config-lab\config-work` in PowerShell. Do not place the lab inside a real configuration repository to avoid accidentally committing test data.
 
-Khởi tạo working repository và đặt branch chính là `main`:
+Initialize the working repository and set the primary branch to `main`:
 
 ```bash
 git init
@@ -53,21 +53,21 @@ git config user.name "Config Lab"
 git config user.email "config-lab@example.invalid"
 ```
 
-Tên và email ở đây chỉ là metadata commit cho bài lab, không cần là địa chỉ thật.
+The name and email here are just commit metadata for the lab and do not need to be real addresses.
 
-## 3. Tạo các file cấu hình dùng chung và theo profile
+## 3. Creating Shared and Profile-Specific Configuration Files
 
-Spring Cloud Config Git backend nhận diện file theo application và profile. Ví dụ:
+The Spring Cloud Config Git backend recognizes files by application and profile. Examples:
 
-| File | Phạm vi |
+| File | Scope |
 |---|---|
-| `application.yml` | Cấu hình dùng chung cho các ứng dụng |
-| `application-production.yml` | Cấu hình dùng chung cho profile `production` |
-| `order-service.yml` | Cấu hình mặc định của `order-service` |
-| `order-service-production.yml` | Cấu hình riêng của `order-service` ở profile `production` |
-| `order-service-staging.yml` | Cấu hình riêng của `order-service` ở profile `staging` |
+| `application.yml` | Shared configuration across applications |
+| `application-production.yml` | Shared configuration for the `production` profile |
+| `order-service.yml` | Default configuration for `order-service` |
+| `order-service-production.yml` | Specific configuration for `order-service` in the `production` profile |
+| `order-service-staging.yml` | Specific configuration for `order-service` in the `staging` profile |
 
-Tạo `application.yml`:
+Create `application.yml`:
 
 ```yaml
 platform:
@@ -76,7 +76,7 @@ feature:
   checkout-enabled: false
 ```
 
-Tạo `application-production.yml`:
+Create `application-production.yml`:
 
 ```yaml
 platform:
@@ -85,7 +85,7 @@ feature:
   checkout-enabled: true
 ```
 
-Tạo `order-service.yml`:
+Create `order-service.yml`:
 
 ```yaml
 checkout:
@@ -95,7 +95,7 @@ service:
   banner: order-default
 ```
 
-Tạo `order-service-production.yml`:
+Create `order-service-production.yml`:
 
 ```yaml
 checkout:
@@ -105,7 +105,7 @@ service:
   banner: order-production
 ```
 
-Tạo `order-service-staging.yml`:
+Create `order-service-staging.yml`:
 
 ```yaml
 checkout:
@@ -115,9 +115,9 @@ service:
   banner: order-staging
 ```
 
-Trong bài lab, các giá trị `checkout.timeout` được chọn khác nhau để có thể nhìn thấy ngay label/profile nào đang được phục vụ. Không đặt password, token hoặc secret thật trong repository kiểm thử.
+In this lab, distinct `checkout.timeout` values are chosen so you can immediately see which label/profile is being served. Do not put real passwords, tokens, or secrets in a test repository.
 
-Nếu dùng Bash, có thể tạo file bằng here-document:
+If using Bash, you can create the files with here-documents:
 
 ```bash
 cat > application.yml <<'EOF'
@@ -159,11 +159,11 @@ service:
 EOF
 ```
 
-Nếu tạo file bằng editor, hãy giữ đúng tên file và phần mở rộng `.yml`; không đặt nhầm thành `order-service-production.yaml.txt` do ẩn phần mở rộng của hệ điều hành.
+If creating files using an editor, preserve the exact filename and `.yml` extension; do not accidentally save them as `order-service-production.yaml.txt` due to hidden OS file extensions.
 
-## 4. Tạo commit đầu tiên và tag release
+## 4. Creating the First Commit and Release Tag
 
-Kiểm tra file trước khi commit:
+Inspect the files before committing:
 
 ```bash
 git status --short
@@ -173,25 +173,25 @@ git add application.yml application-production.yml \
 git commit -m "Add initial order service configuration"
 ```
 
-Ghi lại commit SHA đầu tiên và tạo tag:
+Record the first commit SHA and create a tag:
 
 ```bash
 BASE_SHA=$(git rev-parse HEAD)
 git tag release-v1 "$BASE_SHA"
 ```
 
-`release-v1` là một tag trỏ tới snapshot đầu tiên. Ta sẽ dùng tag và commit SHA này để truy vấn lại cấu hình cũ sau khi branch `main` thay đổi.
+`release-v1` is a tag pointing to the initial snapshot. We will use this tag and commit SHA to query the old configuration again after the `main` branch changes.
 
-## 5. Tạo bare repository làm remote cục bộ
+## 5. Creating a Bare Repository as a Local Remote
 
-Bare repository lưu Git objects và refs, không có working tree. Đây là cách mô phỏng một Git server nhỏ trên máy local:
+A bare repository stores Git objects and refs without a working tree. This simulates a lightweight Git server on your local machine:
 
 ```bash
 cd /tmp/spring-config-lab
 git init --bare config-repo.git
 ```
 
-Quay lại working tree, thêm remote và push branch cùng tag:
+Return to the working tree, add the remote, and push the branch and tag:
 
 ```bash
 cd /tmp/spring-config-lab/config-work
@@ -200,7 +200,7 @@ git push -u origin main
 git push origin --tags
 ```
 
-Kiểm tra remote và refs:
+Inspect the remote and refs:
 
 ```bash
 git remote -v
@@ -209,21 +209,21 @@ git tag --list
 git log --oneline --decorate --all
 ```
 
-Kết quả mong đợi có remote `origin`, branch `main`, tag `release-v1` và commit khởi tạo. Có thể xác minh bare repository bằng:
+The expected result includes the `origin` remote, `main` branch, `release-v1` tag, and the initial commit. You can verify the bare repository with:
 
 ```bash
 git --git-dir=/tmp/spring-config-lab/config-repo.git show-ref
 ```
 
-## 6. Tạo branch thử nghiệm với cấu hình khác
+## 6. Creating an Experimental Branch with Different Configuration
 
-Tạo branch `feature-test` từ commit đầu tiên:
+Create the `feature-test` branch from the first commit:
 
 ```bash
 git switch -c feature-test
 ```
 
-Trong branch này, đổi timeout production thành `6s`:
+On this branch, change the production timeout to `6s`:
 
 ```yaml
 checkout:
@@ -233,7 +233,7 @@ service:
   banner: order-feature-test
 ```
 
-Ghi thay đổi vào `order-service-production.yml`, sau đó commit và push branch:
+Write the changes to `order-service-production.yml`, then commit and push the branch:
 
 ```bash
 git add order-service-production.yml
@@ -241,17 +241,17 @@ git commit -m "Tune production timeout on feature branch"
 git push -u origin feature-test
 ```
 
-Branch `feature-test` hiện có một commit khác `main`, nhưng vẫn dựa trên cùng snapshot ban đầu. Tag `release-v1` tiếp tục trỏ tới commit khởi tạo.
+The `feature-test` branch now has a commit diverging from `main`, while still based on the same initial snapshot. The `release-v1` tag continues pointing to the initial commit.
 
-## 7. Tạo commit mới trên `main`
+## 7. Creating a New Commit on `main`
 
-Chuyển lại `main`:
+Switch back to `main`:
 
 ```bash
 git switch main
 ```
 
-Đổi timeout production thành `7s`:
+Change the production timeout to `7s`:
 
 ```yaml
 checkout:
@@ -261,7 +261,7 @@ service:
   banner: order-main-latest
 ```
 
-Commit và push:
+Commit and push:
 
 ```bash
 git add order-service-production.yml
@@ -269,15 +269,15 @@ git commit -m "Update production timeout on main"
 git push origin main
 ```
 
-Lúc này ba nhãn có nội dung khác nhau:
+At this point, the three labels have different contents:
 
-| Label | `checkout.timeout` ở profile `production` | `service.banner` |
+| Label | `checkout.timeout` in `production` profile | `service.banner` |
 |---|---:|---|
 | `release-v1` | `5s` | `order-production` |
 | `feature-test` | `6s` | `order-feature-test` |
 | `main` | `7s` | `order-main-latest` |
 
-Kiểm tra trạng thái:
+Inspect the state:
 
 ```bash
 git log --oneline --decorate --all
@@ -286,13 +286,13 @@ git show feature-test:order-service-production.yml
 git show main:order-service-production.yml
 ```
 
-Các lệnh `git show` giúp xác nhận nội dung từng ref trước khi đưa Config Server vào bài kiểm thử.
+The `git show` commands confirm the contents of each ref before bringing Config Server into the test.
 
-## 8. Cấu hình Spring Cloud Config Server trỏ tới bare repository
+## 8. Configuring Spring Cloud Config Server to Point to the Bare Repository
 
-Ứng dụng Config Server cần dependency `spring-cloud-config-server` và bật `@EnableConfigServer` trên class ứng dụng.
+The Config Server application requires the `spring-cloud-config-server` dependency and `@EnableConfigServer` enabled on the application class.
 
-Ví dụ `application.yml` của Config Server:
+Example Config Server `application.yml`:
 
 ```yaml
 server:
@@ -311,57 +311,57 @@ spring:
           refresh-rate: 0
 ```
 
-Các thuộc tính đáng chú ý:
+Notable properties:
 
-| Thuộc tính | Mục đích |
+| Property | Purpose |
 |---|---|
-| `git.uri` | Đường dẫn tới bare Git repository |
-| `git.default-label` | Label mặc định khi request không chỉ rõ label; bài lab đặt `main` tường minh |
-| `git.clone-on-start` | Yêu cầu clone repository khi Config Server khởi động để phát hiện lỗi sớm |
-| `git.refresh-rate` | Khoảng thời gian tối thiểu giữa các lần fetch; `0` yêu cầu fetch theo mỗi request trong bài lab |
+| `git.uri` | Path to the bare Git repository |
+| `git.default-label` | Default label when a request does not specify one; the lab sets `main` explicitly |
+| `git.clone-on-start` | Instructs Config Server to clone the repository at startup to catch errors early |
+| `git.refresh-rate` | Minimum interval between fetches; `0` requests a fetch per request in this lab |
 
-`refresh-rate: 0` thuận tiện cho bài thực hành vì push commit mới xong có thể truy vấn lại ngay. Trong môi trường thật, cần chọn tần suất fetch phù hợp với tải Git server và độ trễ cập nhật mong muốn.
+`refresh-rate: 0` is convenient for a hands-on lab because you can immediately query again after pushing a new commit. In real environments, choose a fetch frequency appropriate for Git server load and desired update latency.
 
-### Đường dẫn `file://` trên các hệ điều hành
+### `file://` Paths Across Operating Systems
 
-| Hệ điều hành | Ví dụ URI |
+| Operating System | Example URI |
 |---|---|
 | Linux | `file:///srv/config-lab/config-repo.git` |
 | macOS | `file:///Users/dev/config-lab/config-repo.git` |
 | Windows | `file:///C:/spring-config-lab/config-repo.git` |
 
-URI dùng dấu `/`, kể cả trên Windows. Nếu đường dẫn có khoảng trắng, mã hóa thành `%20`; tốt nhất dùng thư mục không có dấu cách để giảm lỗi. Process chạy Config Server phải có quyền đọc repository và quyền tạo working clone/cache ở vị trí mà Git backend sử dụng.
+URIs use `/` forward slashes, even on Windows. If a path contains spaces, encode them as `%20`; ideally, use directories without spaces to minimize errors. The Config Server process must have read permissions on the repository and permissions to create the working clone/cache at the location used by the Git backend.
 
-`file://` chỉ phù hợp cho local lab hoặc filesystem được chia sẻ có kiểm soát. Trong production, dùng Git server qua HTTPS/SSH hoặc backend được tổ chức hỗ trợ; không trỏ Config Server vào một thư mục người dùng có thể thay đổi tùy ý.
+`file://` is only suitable for local labs or controlled shared filesystems. In production, use a Git server over HTTPS/SSH or an organizationally supported backend; do not point Config Server at a directory that users can modify arbitrarily.
 
-## 9. Khởi động và xác minh Config Server
+## 9. Starting and Verifying Config Server
 
-Khởi động ứng dụng Config Server theo build tool của dự án. Khi `clone-on-start` bật, log khởi động cần cho thấy repository được clone thành công.
+Start the Config Server application using your project's build tool. With `clone-on-start` enabled, startup logs should show that the repository was cloned successfully.
 
-Nếu server chạy tại `localhost:8888`, thử endpoint:
+If the server runs at `localhost:8888`, test the endpoint:
 
 ```bash
 curl --fail --silent --show-error \
   http://localhost:8888/order-service/production/main
 ```
 
-Endpoint dạng:
+Endpoint format:
 
 ```text
 /{application}/{profile}/{label}
 ```
 
-Trong đó:
+Where:
 
 - `application`: `order-service`.
 - `profile`: `production`.
-- `label`: `main`, `feature-test`, `release-v1` hoặc commit SHA.
+- `label`: `main`, `feature-test`, `release-v1`, or a commit SHA.
 
-Response là Environment JSON với metadata version và danh sách `propertySources`. Không chỉ kiểm tra HTTP 200; hãy xem `version`, `label` và các giá trị trong property source để xác nhận Config Server đã đọc đúng ref.
+The response is Environment JSON containing version metadata and a `propertySources` list. Do not just check for HTTP 200; inspect `version`, `label`, and the values in the property sources to confirm Config Server read the right ref.
 
-## 10. So sánh profile `production` và `staging`
+## 10. Comparing the `production` and `staging` Profiles
 
-Gọi cùng application và label `main` với hai profile:
+Call the same application and `main` label with two profiles:
 
 ```bash
 curl --fail --silent --show-error \
@@ -371,21 +371,21 @@ curl --fail --silent --show-error \
   http://localhost:8888/order-service/staging/main
 ```
 
-Kết quả cần quan sát:
+Observed results:
 
-| Key | Profile `production` | Profile `staging` |
+| Key | `production` Profile | `staging` Profile |
 |---|---|---|
-| `platform.region` | `ap-southeast-1` | `global` nếu không có nguồn staging ghi đè |
-| `feature.checkout-enabled` | `true` | `false` nếu không có nguồn staging ghi đè |
+| `platform.region` | `ap-southeast-1` | `global` if no staging source overrides it |
+| `feature.checkout-enabled` | `true` | `false` if no staging source overrides it |
 | `checkout.timeout` | `7s` | `3s` |
 | `checkout.max-retries` | `2` | `1` |
 | `service.banner` | `order-main-latest` | `order-staging` |
 
-Các file profile-specific chỉ được áp dụng khi request có profile tương ứng. Nếu một key không được khai báo trong file profile-specific, Config Server có thể lấy giá trị từ file application-specific hoặc shared context theo thứ tự property source.
+Profile-specific files are only applied when the request includes the corresponding profile. If a key is not declared in a profile-specific file, Config Server can pull the value from the application-specific file or shared context according to property source order.
 
-## 11. So sánh branch, tag và commit SHA qua API
+## 11. Comparing Branch, Tag, and Commit SHA via the API
 
-Gọi cùng application/profile với từng label:
+Call the same application/profile with each label:
 
 ```bash
 curl --fail --silent --show-error \
@@ -398,13 +398,13 @@ curl --fail --silent --show-error \
   http://localhost:8888/order-service/production/release-v1
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-- `main` trả timeout `7s`.
-- `feature-test` trả timeout `6s`.
-- `release-v1` trả timeout `5s`.
+- `main` returns timeout `7s`.
+- `feature-test` returns timeout `6s`.
+- `release-v1` returns timeout `5s`.
 
-Thử label bằng commit SHA của snapshot ban đầu:
+Try querying by the commit SHA of the initial snapshot as the label:
 
 ```bash
 BASE_SHA=$(git rev-parse release-v1)
@@ -412,45 +412,45 @@ curl --fail --silent --show-error \
   "http://localhost:8888/order-service/production/${BASE_SHA}"
 ```
 
-Commit SHA và tag `release-v1` cùng trỏ tới snapshot ban đầu, vì vậy kết quả mong đợi là timeout `5s`. Đây là cách kiểm tra tính tái lập của một phiên bản cấu hình đã phát hành.
+The commit SHA and the `release-v1` tag both point to the initial snapshot, so the expected result is timeout `5s`. This is how you verify the reproducibility of a released configuration version.
 
-Trong môi trường có reverse proxy hoặc shell khác, cần đảm bảo label được URL-encode đúng. Bài lab dùng branch `feature-test` không có dấu `/` để tránh nhầm lẫn giữa dấu phân cách path và ký tự trong label.
+Behind a reverse proxy or in other shells, ensure labels are properly URL-encoded. This lab uses a `feature-test` branch without `/` to avoid confusion between path separators and characters inside the label.
 
-## 12. Kiểm tra default label
+## 12. Testing the Default Label
 
-Nếu không truyền label trong request:
+If no label is passed in the request:
 
 ```bash
 curl --fail --silent --show-error \
   http://localhost:8888/order-service/production
 ```
 
-Config Server sử dụng `default-label` đã cấu hình, trong bài lab là `main`. Kết quả vì thế cần tương đương request `/order-service/production/main`.
+Config Server uses the configured `default-label`, which is `main` in this lab. The result should therefore match the `/order-service/production/main` request.
 
-Nếu muốn kiểm tra nhãn mặc định của server, hãy khai báo `default-label` tường minh thay vì dựa vào giá trị mặc định khác nhau giữa các phiên bản hoặc cấu hình. Khi request chỉ có application/profile, lỗi default label có thể bị hiểu nhầm thành lỗi Git branch.
+If you want to verify the server's default label, declare `default-label` explicitly rather than relying on defaults that differ across versions or configurations. When a request only specifies application/profile, a default label error can be mistaken for a Git branch issue.
 
-## 13. Kiểm tra property source và precedence
+## 13. Checking Property Sources and Precedence
 
-Environment response có danh sách `propertySources`. Đây là bằng chứng quan trọng để xác định giá trị đến từ file nào.
+The Environment response contains a `propertySources` list. This is key evidence for determining which file each value comes from.
 
-Với profile `production`, hãy kiểm tra các nguồn liên quan:
+With the `production` profile, check the relevant sources:
 
-- `application.yml` cung cấp cấu hình dùng chung.
-- `application-production.yml` cung cấp cấu hình dùng chung cho production.
-- `order-service.yml` cung cấp cấu hình riêng của ứng dụng.
-- `order-service-production.yml` cung cấp cấu hình riêng của ứng dụng và profile.
+- `application.yml` provides shared configuration.
+- `application-production.yml` provides shared configuration for production.
+- `order-service.yml` provides application-specific configuration.
+- `order-service-production.yml` provides application- and profile-specific configuration.
 
-Config Server ghép các nguồn theo quy tắc precedence của application/profile. Nguồn chuyên biệt hơn có thể ghi đè giá trị từ nguồn chung. Hãy xem thứ tự `propertySources` trong response thay vì chỉ nhìn một giá trị đã được phân giải.
+Config Server merges sources according to application/profile precedence rules. A more specific source can override values from a shared source. Inspect the order of `propertySources` in the response rather than looking only at a single resolved value.
 
-Ví dụ `checkout.timeout` xuất hiện ở cả `order-service.yml` và `order-service-production.yml`; request profile `production` cần dùng giá trị profile-specific. Nếu response không như mong đợi, kiểm tra tên file, profile trong URL, label và property source order.
+For example, `checkout.timeout` appears in both `order-service.yml` and `order-service-production.yml`; a request for the `production` profile should use the profile-specific value. If the response is unexpected, check the filename, profile in the URL, label, and property source order.
 
-Không nên chỉ dựa vào `curl` trả HTTP 200 để kết luận profile hoạt động đúng. Một request thành công có thể vẫn dùng default profile nếu client/request không gửi profile như dự kiến.
+Do not rely solely on `curl` returning HTTP 200 to conclude that profiles are working properly. A successful request could still be using the default profile if the client/request did not send the expected profile.
 
-## 14. Thử thay đổi branch sau khi Config Server đã chạy
+## 14. Testing Branch Changes After Config Server Is Running
 
-Vì `refresh-rate` trong bài lab đặt bằng `0`, sau khi push commit mới lên `main`, gọi lại endpoint label `main` để quan sát giá trị mới.
+Because `refresh-rate` in this lab is set to `0`, after pushing a new commit to `main`, calling the endpoint with label `main` again lets you observe the new value.
 
-Thử cập nhật `order-service-production.yml` trên `main`:
+Try updating `order-service-production.yml` on `main`:
 
 ```yaml
 checkout:
@@ -460,7 +460,7 @@ service:
   banner: order-main-second-update
 ```
 
-Commit và push:
+Commit and push:
 
 ```bash
 git add order-service-production.yml
@@ -468,20 +468,20 @@ git commit -m "Raise production timeout for config watch test"
 git push origin main
 ```
 
-Gọi lại:
+Query again:
 
 ```bash
 curl --fail --silent --show-error \
   http://localhost:8888/order-service/production/main
 ```
 
-Giá trị mong đợi là `8s`. Các label `feature-test` và `release-v1` vẫn phải trả `6s` và `5s` tương ứng. Nếu kết quả không đổi, kiểm tra log fetch, URI repository, label, `refresh-rate` và việc push đã thành công hay chưa.
+The expected value is `8s`. The `feature-test` and `release-v1` labels must still return `6s` and `5s`, respectively. If the result does not change, check fetch logs, repository URI, label, `refresh-rate`, and whether the push succeeded.
 
-Nếu `refresh-rate` là số dương, Config Server có thể chưa fetch lại ngay sau push. Hãy đợi hết khoảng fetch được cấu hình hoặc dùng một cấu hình test phù hợp; không kết luận Git backend bị lỗi chỉ vì response chưa đổi ngay.
+If `refresh-rate` is a positive number, Config Server may not re-fetch immediately after a push. Wait for the configured fetch interval to elapse or use an appropriate test setting; do not assume the Git backend is broken just because the response does not change right away.
 
-## 15. Dùng Config Client để kiểm tra end-to-end
+## 15. Using a Config Client for End-to-End Verification
 
-Sau khi API Config Server hoạt động, có thể chạy một ứng dụng Config Client nhỏ để kiểm tra Config Data import.
+Once the Config Server API is working, you can run a small Config Client application to verify Config Data import.
 
 Dependency:
 
@@ -492,7 +492,7 @@ Dependency:
 </dependency>
 ```
 
-Ví dụ `application.yml` của client:
+Example client `application.yml`:
 
 ```yaml
 spring:
@@ -502,94 +502,94 @@ spring:
     import: "configserver:http://localhost:8888"
 ```
 
-Kích hoạt profile và label qua environment variables:
+Activate the profile and label via environment variables:
 
 ```bash
 export SPRING_PROFILES_ACTIVE=production
 export SPRING_CLOUD_CONFIG_LABEL=feature-test
 ```
 
-Khởi động client. Nó cần nhận cấu hình `order-service` với profile `production` và label `feature-test`; `checkout.timeout` kỳ vọng là `6s` ở trạng thái branch lab đã tạo.
+Start the client. It should receive the `order-service` configuration for the `production` profile and `feature-test` label; `checkout.timeout` is expected to be `6s` given the lab branch state created earlier.
 
-Có thể thay label thành `release-v1` hoặc `main` để xác minh client chọn đúng phiên bản. Nếu cần quan sát giá trị, dùng một endpoint/runner nội bộ chỉ trả các key không nhạy cảm, không expose toàn bộ Environment ra mạng.
+You can switch the label to `release-v1` or `main` to verify the client picks up the right version. If you need to observe the values, use an internal endpoint or runner that only returns non-sensitive keys, and never expose the full Environment over the network.
 
-## 16. Ma trận kiểm thử gợi ý
+## 16. Suggested Test Matrix
 
-| Bài kiểm tra | Request hoặc thao tác | Kết quả mong đợi |
+| Test Case | Request or Action | Expected Result |
 |---|---|---|
-| Default profile | `/order-service/default/main` | Có cấu hình dùng chung và application mặc định; không có profile-specific production/staging |
-| Production profile | `/order-service/production/main` | Có giá trị production; timeout `7s` trước commit cập nhật thứ hai |
+| Default profile | `/order-service/default/main` | Includes shared and default application config; no production/staging profile-specific sources |
+| Production profile | `/order-service/production/main` | Has production values; timeout `7s` before the second update commit |
 | Staging profile | `/order-service/staging/main` | Timeout `3s`, retry `1` |
-| Branch thử nghiệm | `/order-service/production/feature-test` | Timeout `6s` |
-| Tag release | `/order-service/production/release-v1` | Timeout `5s` |
+| Experimental branch | `/order-service/production/feature-test` | Timeout `6s` |
+| Release tag | `/order-service/production/release-v1` | Timeout `5s` |
 | Commit SHA | `/order-service/production/{BASE_SHA}` | Timeout `5s` |
-| Default label | `/order-service/production` | Dùng `default-label: main` |
-| Main branch sau commit mới | `/order-service/production/main` | Timeout cập nhật thành `8s` khi server đã fetch |
-| Branch không tồn tại | `/order-service/production/no-such-label` | Lỗi không tìm thấy label/ref; kiểm tra response và log server |
-| Application không tồn tại | `/unknown-service/production/main` | Có thể trả Environment chỉ có nguồn dùng chung hoặc lỗi theo backend; kiểm tra property sources |
+| Default label | `/order-service/production` | Uses `default-label: main` |
+| Main branch after new commit | `/order-service/production/main` | Timeout updates to `8s` once the server has fetched |
+| Non-existent branch | `/order-service/production/no-such-label` | Error indicating label/ref not found; check response and server logs |
+| Non-existent application | `/unknown-service/production/main` | May return an Environment with only shared sources or an error depending on backend; inspect property sources |
 
-Nên lưu kết quả test dưới dạng bảng hoặc test report của môi trường lab. Không đưa response chứa secret vào log hoặc artifact.
+Save test results as a table or test report for the lab environment. Do not include responses containing secrets in logs or artifacts.
 
-## 17. Lỗi thường gặp và cách xử lý
+## 17. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Config Server không clone được repository | Sai `file://` URI, đường dẫn không tồn tại hoặc process không có quyền đọc | Kiểm tra URI tuyệt đối, quyền filesystem và log clone-on-start |
-| Bare repository không có branch `main` | Chưa push branch hoặc branch có tên khác | Chạy `git branch -a` ở working tree và `show-ref` ở bare repo |
-| Tag không truy vấn được | Tag chưa push hoặc không trỏ tới commit đã có trong remote | Chạy `git push origin --tags`, kiểm tra `git show-ref --tags` |
-| Commit SHA không truy vấn được | SHA sai hoặc commit không có trong repository mà server clone | Dùng `git rev-parse`, xác minh commit đã được push/được reachable từ remote |
-| `main` vẫn trả giá trị cũ | Server chưa fetch, `refresh-rate` dương hoặc request nhầm label | Kiểm tra fetch log, refresh-rate, version và endpoint đầy đủ |
-| Profile `production` không áp dụng | Tên file sai hoặc request không chứa profile production | Kiểm tra `order-service-production.yml` và URL `/production/` |
-| Key có giá trị không như dự kiến | Property source precedence hoặc file application/profile bị đặt sai tên | Đọc toàn bộ `propertySources` và so sánh từng nguồn |
-| Local Windows URI lỗi | Dùng backslash hoặc URI không có dấu `/` sau scheme | Dùng dạng `file:///C:/...` và mã hóa khoảng trắng |
-| Clone bị khóa hoặc lỗi quyền | Config Server không tạo/đọc được thư mục clone/cache | Kiểm tra user chạy process và quyền thư mục làm việc |
-| Client nhận cấu hình khác curl | Client dùng application/profile/label khác hoặc property source local ghi đè | Kiểm tra environment variables, Config Data import và log client |
+| Config Server cannot clone repository | Wrong `file://` URI, non-existent path, or process lacks read permission | Check absolute URI, filesystem permissions, and clone-on-start logs |
+| Bare repository has no `main` branch | Branch not pushed yet or branch has a different name | Run `git branch -a` in the working tree and `show-ref` in the bare repo |
+| Tag cannot be queried | Tag not pushed or does not point to a commit present in the remote | Run `git push origin --tags`, check `git show-ref --tags` |
+| Commit SHA cannot be queried | Wrong SHA or commit missing from the repository cloned by the server | Use `git rev-parse`, verify the commit was pushed/is reachable from the remote |
+| `main` still returns old value | Server has not fetched, `refresh-rate` is positive, or request uses wrong label | Check fetch logs, refresh-rate, version, and full endpoint URL |
+| `production` profile not applied | Wrong filename or request missing the production profile | Check `order-service-production.yml` and the `/production/` URL segment |
+| Key has an unexpected value | Property source precedence or misnamed application/profile file | Read all `propertySources` and compare each source |
+| Local Windows URI error | Backslashes used or URI missing `/` after scheme | Use `file:///C:/...` format and encode spaces |
+| Clone locked or permission error | Config Server cannot create/read the clone/cache directory | Check the process user and permissions on the working directory |
+| Client receives different config than curl | Client uses a different application/profile/label or local property source overrides | Check environment variables, Config Data import, and client logs |
 
-## 18. Dọn dẹp bài lab
+## 18. Cleaning Up the Lab
 
-Khi hoàn tất, dừng Config Server và client. Bare repository và working tree chỉ là dữ liệu thử nghiệm; có thể xóa thư mục lab riêng:
+When finished, stop Config Server and the client. The bare repository and working tree are only test data; you can delete the dedicated lab directory:
 
 ```bash
 rm -rf /tmp/spring-config-lab
 ```
 
-Trên Windows, xóa đúng thư mục `C:\spring-config-lab` sau khi xác nhận không chứa dữ liệu khác. Không chạy lệnh xóa với biến đường dẫn chưa kiểm tra hoặc trên thư mục repository thật.
+On Windows, delete the exact `C:\spring-config-lab` directory after confirming it contains no other data. Never run deletion commands with unverified path variables or on real repository directories.
 
-## 19. Checklist hoàn thành
+## 19. Completion Checklist
 
-- [ ] Đã tạo working repository và bare remote riêng.
-- [ ] Đã cấu hình Git identity cho commit lab.
-- [ ] Đã tạo `application.yml` và `application-production.yml`.
-- [ ] Đã tạo `order-service.yml`, `order-service-production.yml` và `order-service-staging.yml`.
-- [ ] Đã tạo commit khởi tạo và tag `release-v1`.
-- [ ] Đã tạo branch `feature-test` với giá trị khác.
-- [ ] Đã tạo commit mới trên `main` với giá trị khác branch/tag.
-- [ ] Đã push branch và tag tới bare remote.
-- [ ] Config Server trỏ đúng `file://` URI và clone thành công.
-- [ ] Đã gọi API với application, profile và từng label.
-- [ ] Đã kiểm tra property source order và giá trị profile-specific.
-- [ ] Đã kiểm tra default-label và commit SHA.
-- [ ] Đã thử push commit mới sau khi server khởi động.
-- [ ] Đã xác minh `refresh-rate` ảnh hưởng thời điểm server nhìn thấy commit mới.
-- [ ] Đã thử Config Client import end-to-end nếu có ứng dụng mẫu.
-- [ ] Đã dừng ứng dụng và dọn dẹp thư mục lab riêng.
+- [ ] Created a dedicated working repository and bare remote.
+- [ ] Configured Git identity for lab commits.
+- [ ] Created `application.yml` and `application-production.yml`.
+- [ ] Created `order-service.yml`, `order-service-production.yml`, and `order-service-staging.yml`.
+- [ ] Created the initial commit and `release-v1` tag.
+- [ ] Created the `feature-test` branch with different values.
+- [ ] Created a new commit on `main` with values different from the branch/tag.
+- [ ] Pushed branches and tags to the bare remote.
+- [ ] Config Server pointed to the correct `file://` URI and cloned successfully.
+- [ ] Called the API with application, profile, and each label.
+- [ ] Checked property source order and profile-specific values.
+- [ ] Verified `default-label` and commit SHA.
+- [ ] Tested pushing a new commit after the server started.
+- [ ] Verified how `refresh-rate` affects when the server sees new commits.
+- [ ] Tested Config Client import end-to-end if a sample application is available.
+- [ ] Stopped applications and cleaned up the dedicated lab directory.
 
-## 20. Mục tiêu cần đạt sau bài học
+## 20. Learning Outcomes
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Dựng một Git repository tạm có working tree và bare remote.
-- Tạo và phân biệt branch, tag, commit SHA.
-- Tổ chức file cấu hình theo application và profile của Spring Cloud Config.
-- Cấu hình Config Server dùng Git backend qua `file://` URI.
-- Truy vấn Environment theo application/profile/label và đọc property sources.
-- Giải thích vì sao cùng một application/profile có thể trả giá trị khác theo branch, tag hoặc commit.
-- Chẩn đoán lỗi clone, quyền filesystem, fetch interval, sai profile và sai label.
-- Dùng bài lab để kiểm thử thay đổi cấu hình mà không tác động repository production.
+- Set up a temporary Git repository with a working tree and bare remote.
+- Create and distinguish between branches, tags, and commit SHAs.
+- Organize configuration files by Spring Cloud Config application and profile.
+- Configure Config Server with a Git backend via a `file://` URI.
+- Query the Environment by application/profile/label and read property sources.
+- Explain why the same application/profile can return different values depending on branch, tag, or commit.
+- Diagnose clone errors, filesystem permissions, fetch intervals, wrong profiles, and wrong labels.
+- Use the lab to test configuration changes without impacting production repositories.
 
-**Tự kiểm tra:** Sau khi dựng lab, endpoint `/order-service/production/main` trả `7s`, `/feature-test` trả `6s` và `/release-v1` trả `5s`. Hãy giải thích các giá trị này đến từ commit/ref nào, cách xác minh bằng `git log` và `git show`, rồi mô tả điều gì cần kiểm tra nếu vừa push commit mới lên `main` nhưng Config Server vẫn trả `7s`.
+**Self-check:** After setting up the lab, `/order-service/production/main` returns `7s`, `/feature-test` returns `6s`, and `/release-v1` returns `5s`. Explain which commits/refs these values come from, how to verify them with `git log` and `git show`, and describe what to check if you just pushed a new commit to `main` but Config Server still returns `7s`.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config — Git Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html)
 - [Spring Cloud Config — Serving Configuration](https://docs.spring.io/spring-cloud-config/reference/server/serving-configuration.html)

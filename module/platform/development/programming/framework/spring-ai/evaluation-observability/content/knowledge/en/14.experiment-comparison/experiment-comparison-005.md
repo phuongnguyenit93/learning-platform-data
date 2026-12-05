@@ -1,100 +1,100 @@
-# Cỡ mẫu, khoảng bất định và giới hạn của kết luận
+# Sample Size, Uncertainty Intervals, and Limits of Conclusions
 
-> **Chương:** So sánh thí nghiệm
+> **Chapter:** Experiment Comparison
 >
-> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; kết hợp metrics, traces, chi phí và độ trễ để nhận diện suy giảm giữa các phiên bản prompt, model và pipeline.
+> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — evaluate Spring AI application quality with datasets, relevance, fact checking, and RAG/tool calling tests; combine metrics, traces, cost, and latency to detect regressions across prompt, model, and pipeline versions.
 >
-> **Bối cảnh kỹ thuật:** Java 21, Spring Boot 4.2.x và Spring AI 2.1.x. Các con số trong bài là ví dụ tổng hợp để học phương pháp, không phải benchmark của model/provider cụ thể.
+> **Technical context:** Java 21, Spring Boot 4.2.x, and Spring AI 2.1.x. Numbers in this lesson are synthetic examples for learning methodology, not benchmarks of a specific model/provider.
 
-## 1. Vì sao cỡ mẫu quyết định độ tin cậy của kết luận?
+## 1. Why does sample size govern the reliability of conclusions?
 
-Một lần chạy evaluation báo candidate B đạt **92% PASS**, baseline A đạt **90%**. Nhìn qua, B có vẻ tốt hơn 2 điểm phần trăm. Nhưng nếu mỗi arm chỉ có 25 case, chênh lệch này có thể chỉ là dao động của mẫu. Nếu có 2.500 case đại diện và phép đo được kiểm soát tốt, cùng một chênh lệch có thể cung cấp bằng chứng mạnh hơn nhiều.
+An evaluation run reports candidate B achieved **92% PASS** vs. baseline A at **90%**. At first glance, B looks 2 percentage points better. Yet if each arm has only 25 cases, that gap could simply be sample noise. With 2,500 representative cases and tightly controlled measurement, the exact same difference can provide far stronger evidence.
 
-Một báo cáo evaluation cần trả lời:
+An evaluation report must answer:
 
-- **Đang muốn suy luận cho tập nào?** Chỉ regression suite hiện tại, hay toàn bộ câu hỏi người dùng có thể đặt?
-- **Có bao nhiêu đơn vị quan sát độc lập?** Bao nhiêu case khác nhau, bao nhiêu tài liệu/chủ đề, bao nhiêu run blocks?
-- **Kết quả bất định bao nhiêu?** Confidence interval, variation qua runs và coverage ra sao?
-- **Khác biệt có ý nghĩa thực tế không?** Hai điểm phần trăm có đủ lớn để thay đổi quyết định nghiệp vụ?
-- **Có những sai lệch nào khoảng tin cậy không phản ánh?** Dataset không đại diện, judge bias, label errors, corpus drift hoặc thiếu verdict?
+- **Which set are we inferring about?** Only the current regression suite, or all questions users might ask?
+- **How many independent observation units exist?** How many distinct cases, documents/topics, and run blocks?
+- **How uncertain are the results?** What are the confidence intervals, run-to-run variation, and coverage?
+- **Is the difference practically meaningful?** Is 2 percentage points large enough to change a business decision?
+- **Which biases do confidence intervals fail to capture?** Unrepresentative datasets, judge bias, label errors, corpus drift, or missing verdicts?
 
-**Cỡ mẫu lớn không tự làm phép đo đúng.** Một triệu câu hỏi trùng lặp, cùng một tài liệu hoặc cùng một nguồn lỗi có thể tạo ra rất nhiều dòng dữ liệu nhưng rất ít thông tin độc lập.
+**A large sample size does not automatically make a measurement valid.** One million duplicate questions, one single document, or one shared bug can produce massive rows of data yet very little independent information.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Xác định population, sampling frame và đơn vị quan sát trước khi chọn cỡ mẫu.
-2. Phân biệt số case, số attempts, số run blocks và số verdict hợp lệ.
-3. Ước lượng cỡ mẫu cho một tỷ lệ PASS theo độ chính xác mong muốn.
-4. Đọc Wilson interval và giới hạn của khoảng tin cậy khi có ít mẫu hoặc không có critical events.
-5. Lập kế hoạch cỡ mẫu A/B cho tỷ lệ độc lập và cho paired comparison.
-6. Điều chỉnh suy luận khi case được gom cụm theo tài liệu, domain hoặc người dùng.
-7. Phân biệt sampling uncertainty, generator variance, judge variance và operational missingness.
-8. Dùng bootstrap/paired analysis phù hợp với dữ liệu RAG và tool calling.
-9. Kiểm soát multiple comparisons, optional stopping và lựa chọn kết quả sau khi xem dữ liệu.
-10. Viết report nêu rõ phạm vi kết luận và những điều dữ liệu chưa chứng minh.
+1. Define the population, sampling frame, and observation unit before choosing sample size.
+2. Distinguish cases, attempts, run blocks, and valid verdicts.
+3. Estimate sample size for a PASS rate at a target precision.
+4. Read Wilson intervals and understand confidence interval limits when samples are small or zero critical events occur.
+5. Plan A/B sample sizes for independent proportions and paired comparisons.
+6. Adjust inference when cases cluster by document, domain, or user.
+7. Separate sampling uncertainty, generator variance, judge variance, and operational missingness.
+8. Choose bootstrap/paired analyses suited to RAG and tool calling data.
+9. Control multiple comparisons, optional stopping, and post-hoc result selection.
+10. Write reports that state the scope of conclusions and what the data does not prove.
 
-## 2. Xác định population trước khi tính cỡ mẫu
+## 2. Defining the population before computing sample size
 
-**Population** là tập tình huống mà kết luận muốn áp dụng. **Sampling frame** là nguồn thực tế có thể lấy mẫu. **Evaluation sample** là các case đã chọn và chạy.
+The **population** is the set of scenarios to which conclusions apply. The **sampling frame** is the practical source from which samples can be drawn. The **evaluation sample** is the selected and executed set of cases.
 
-Ví dụ với trợ lý RAG chính sách:
+Example for a policy RAG assistant:
 
-| Khái niệm | Ví dụ |
+| Concept | Example |
 |---|---|
-| Population | Các câu hỏi tiếng Việt về chính sách nội bộ mà trợ lý sẽ nhận trong giai đoạn triển khai |
-| Sampling frame | Các nhóm chủ đề, loại tài liệu, câu hỏi tổng hợp và traffic sample đã được phép sử dụng |
-| Unit of analysis | Một case ID đại diện một tình huống hỏi/đáp có ground truth |
-| Cluster | Tài liệu chính sách, chủ đề, workflow hoặc nhóm nguồn chung |
-| Evaluation sample | 300 case được chọn theo sampling plan |
+| Population | Vietnamese questions on internal policies the assistant will receive after deployment |
+| Sampling frame | Topic groups, document types, synthetic questions, and authorized traffic samples |
+| Unit of analysis | One case ID representing one Q&A scenario with ground truth |
+| Cluster | A policy document, topic, workflow, or shared source group |
+| Evaluation sample | 300 cases selected under the sampling plan |
 | Metric | Fact-check pass rate, relevance, critical case rate, retrieval recall@k |
 
-Nếu mục tiêu chỉ là kiểm tra **chính xác 120 case cố định trong regression suite**, hãy chạy cả 120 và báo kết quả mô tả trên suite đó. Không cần giả vờ 120 case là mẫu ngẫu nhiên của mọi câu hỏi người dùng.
+If the goal is solely checking **the exact 120 fixed cases in the regression suite**, run all 120 and report descriptive results on that suite. Do not pretend those 120 cases are a random sample of all user questions.
 
-Nếu muốn kết luận về **những tình huống tương lai**, phải giải thích 120 case được chọn như thế nào, chúng có đại diện cho domain, độ khó và traffic hay không, và phần nào chưa được bao phủ.
+If you want conclusions about **future scenarios**, explain how the 120 cases were selected, whether they represent domains, difficulties, and traffic, and which areas remain uncovered.
 
-### Các đơn vị không được đánh đồng
+### Units that must not be conflated
 
-| Đơn vị | Ý nghĩa | Có thể thay thế số case không? |
+| Unit | Meaning | Can substitute for case count? |
 |---|---|---|
-| Case ID duy nhất | Một tình huống đánh giá | Là đơn vị chính khi suy rộng qua các tình huống |
-| Attempt | Một lần thực thi case, có thể là retry | Không; retry không tạo case mới |
-| Run | Một lần chạy một arm trên dataset | Không; run giúp đo variation |
-| Run block | Một block chứa A/B gần nhau về thời gian | Không; dùng để kiểm soát time/provider effects |
-| Assessment | Một lần judge chấm một answer snapshot | Không; nhiều assessments trên cùng answer đo judge variance |
-| Incident | Một lỗi được ghi nhận | Không; một case có thể chứa nhiều incidents |
-| Document/topic cluster | Nhóm case có chung nguồn hoặc bối cảnh | Quan trọng vì các case trong cụm có thể tương quan |
+| Unique case ID | One evaluation scenario | Primary unit when generalizing across scenarios |
+| Attempt | One execution of a case, possibly a retry | No; retries do not create new cases |
+| Run | One execution of an arm over the dataset | No; runs measure variation |
+| Run block | A block pairing A and B close together in time | No; controls time/provider effects |
+| Assessment | One judge pass scoring one answer snapshot | No; multiple assessments on the same answer measure judge variance |
+| Incident | One recorded failure | No; one case can contain multiple incidents |
+| Document/topic cluster | Group of cases sharing a source or context | Crucial because within-cluster cases may correlate |
 
-**100 case × 5 runs không tự động thành 500 case độc lập.** Có thể có 500 verdicts, nhưng chỉ 100 tình huống khác nhau.
+**100 cases × 5 runs does not automatically become 500 independent cases.** You may have 500 verdicts, yet only 100 distinct scenarios.
 
-## 3. Bốn nguồn bất định trong evaluation
+## 3. Four sources of uncertainty in evaluation
 
-Nên tách ít nhất bốn nguồn:
+Separate at least four sources:
 
-1. **Sampling uncertainty:** nếu chọn một tập case khác từ cùng population, kết quả có thể khác.
-2. **Generator/run variation:** cùng case/context, hosted model có thể tạo answer khác qua các lần gọi.
-3. **Judge/measurement variation:** cùng answer/evidence, evaluator có thể đổi score hoặc verdict.
-4. **Operational missingness:** timeout, 429, tool failure, skipped hoặc trace/usage bị thiếu làm mất một phần phép đo.
+1. **Sampling uncertainty:** selecting a different set of cases from the same population can shift results.
+2. **Generator/run variation:** given the same case/context, a hosted model can emit different answers across calls.
+3. **Judge/measurement variation:** given the same answer/evidence, an evaluator can flip scores or verdicts.
+4. **Operational missingness:** timeouts, 429s, tool failures, skipped cases, or missing traces/usage drop part of the measurement.
 
-| Nguồn | Cách khảo sát |
+| Source | How to inspect |
 |---|---|
-| Sampling | Chọn thêm case độc lập, phân tầng đúng population |
-| Generator | Lặp generation trên cùng input và lưu từng attempt |
-| Judge | Re-score cùng answer/evidence snapshots nhiều lần hoặc đối chiếu human labels |
-| Operational | Chạy nhiều run blocks, theo dõi error rate/coverage và provider metadata |
+| Sampling | Draw more independent cases, stratified properly for the population |
+| Generator | Repeat generation on identical inputs and store every attempt |
+| Judge | Re-score identical answer/evidence snapshots multiple times or cross-check human labels |
+| Operational | Execute multiple run blocks, track error rates/coverage and provider metadata |
 
-Khoảng tin cậy của pass rate chỉ mô tả một phần bất định dưới các giả định thống kê. Nó **không tự bao gồm** judge bias, dataset selection bias hoặc model alias drift.
+A pass-rate confidence interval captures only part of the uncertainty under statistical assumptions. It **does not automatically capture** judge bias, dataset selection bias, or model alias drift.
 
-## 4. Lấy mẫu thế nào để kết quả có ý nghĩa?
+## 4. How to sample so results are meaningful
 
 ### Simple random sample
 
-Mỗi case trong sampling frame có xác suất được chọn như nhau. Cách này dễ diễn giải nếu frame đầy đủ và các case thực sự tương đương về quyền được chọn.
+Every case in the sampling frame has an equal probability of selection. This is straightforward to interpret if the frame is complete and cases genuinely share equal selection eligibility.
 
 ### Stratified sample
 
-Chia trước theo nhóm nghiệp vụ/độ khó/risk rồi lấy mẫu trong từng nhóm:
+Partition beforehand by business group/difficulty/risk and sample within each stratum:
 
 | Slice | Population/traffic share | Evaluation sample |
 |---|---:|---:|
@@ -102,78 +102,78 @@ Chia trước theo nhóm nghiệp vụ/độ khó/risk rồi lấy mẫu trong t
 | Policy / Hard | 10% | 60 |
 | Orders / Medium | 25% | 60 |
 | Tech support / Hard | 5% | 60 |
-| Các nhóm khác | 20% | 60 |
+| Other groups | 20% | 60 |
 
-Ví dụ này **oversample nhóm khó và rủi ro** để có đủ case phân tích. Khi tính điểm đại diện traffic, phải dùng weights theo sampling probabilities/traffic share đã đăng ký trước; không dùng raw micro average trên mẫu cân bằng rồi gọi đó là traffic accuracy.
+This example **oversamples hard and risky groups** to ensure enough cases for analysis. To compute a traffic-representative score, apply pre-registered weights matching selection probabilities/traffic shares; never report the raw micro average of a balanced sample as traffic accuracy.
 
 ### Cluster sampling
 
-Chọn tài liệu/chủ đề trước, sau đó lấy nhiều câu hỏi trong mỗi tài liệu. Cách này thuận tiện khi xây RAG benchmark nhưng các câu cùng tài liệu có thể tương quan. Phải tính đến cluster effect khi ước lượng uncertainty.
+Select documents/topics first, then draw multiple questions from each document. This is convenient when building RAG benchmarks, yet questions from the same document can be correlated. Account for cluster effects when estimating uncertainty.
 
 ### Convenience sample
 
-Lấy các câu hỏi dễ có sẵn, câu hỏi do nhóm phát triển tự nghĩ hoặc các case đã biết model trả đúng. Cách này hữu ích cho smoke tests, nhưng không đủ để kết luận chất lượng tổng quát.
+Use readily available easy questions, developer-invented questions, or cases the model is known to pass. Useful for smoke tests, yet insufficient for general quality claims.
 
-**Không có một sample size nào sửa được sampling bias.** Tăng 10.000 câu hỏi từ cùng một nhóm dễ vẫn có thể bỏ sót workflow khó và rủi ro cao.
+**No sample size can cure sampling bias.** Adding 10,000 questions from the same easy category still misses hard, high-risk workflows.
 
-## 5. Cỡ mẫu cho một tỷ lệ PASS: mục tiêu độ chính xác
+## 5. Sample size for a single PASS rate: precision target
 
-Khi muốn ước lượng một tỷ lệ \(p\) với sai số biên \(E\) tại confidence level đã chọn, một công thức planning gần đúng cho simple random sample là:
+To estimate a proportion \(p\) within margin of error \(E\) at a chosen confidence level, an approximate planning formula for a simple random sample is:
 
 \[
 n_0=\frac{z_{1-\alpha/2}^{\,2}\,p(1-p)}{E^2}.
 \]
 
-Trong đó:
+Where:
 
-- \(p\): tỷ lệ dự kiến từ pilot hoặc dữ liệu trước;
-- \(E\): half-width mong muốn, ví dụ 0,03 tương ứng ±3 điểm phần trăm;
-- \(z_{1-\alpha/2}\): quantile chuẩn, khoảng 1,96 cho confidence 95%;
-- \(n_0\): cỡ mẫu dự kiến trước khi làm tròn lên.
+- \(p\): expected rate from a pilot or prior data;
+- \(E\): desired half-width, e.g., 0.03 for ±3 percentage points;
+- \(z_{1-\alpha/2}\): standard normal quantile, roughly 1.96 for 95% confidence;
+- \(n_0\): planned sample size before rounding up.
 
-Nếu chưa biết \(p\), chọn \(p=0,5\) cho planning bảo thủ vì \(p(1-p)\) lớn nhất tại 0,5.
+If \(p\) is unknown, choose \(p=0.5\) for conservative planning because \(p(1-p)\) peaks at 0.5.
 
-### Ví dụ ước lượng
+### Planning examples
 
-Với confidence 95%, \(z=1,96\):
+At 95% confidence, \(z=1.96\):
 
-| Tỷ lệ planning | Sai số mục tiêu | Cỡ mẫu gần đúng | Cỡ mẫu sau làm tròn |
+| Planning rate | Target margin | Approximate n | Rounded sample size |
 |---:|---:|---:|---:|
-| 90% | ±5 pp | 138,3 | **139** |
-| 90% | ±3 pp | 384,2 | **385** |
-| 50% (chưa biết p) | ±3 pp | 1.067,1 | **1.068** |
-| 50% (chưa biết p) | ±5 pp | 384,2 | **385** |
+| 90% | ±5 pp | 138.3 | **139** |
+| 90% | ±3 pp | 384.2 | **385** |
+| 50% (unknown p) | ±3 pp | 1,067.1 | **1,068** |
+| 50% (unknown p) | ±5 pp | 384.2 | **385** |
 
-Ví dụ: nếu pilot cho thấy fact-check pass rate khoảng 90% và nhóm muốn sai số xấp xỉ ±3 pp, cần khoảng 385 **case độc lập đủ điều kiện** theo giả định simple random sample. Nếu có clustering, nonresponse/missingness hoặc phân tầng, phải điều chỉnh thiết kế.
+For instance, if a pilot shows a fact-check pass rate around 90% and the team wants roughly ±3 pp precision, you need around 385 **independent eligible cases** under simple random sampling assumptions. With clustering, nonresponse/missingness, or stratification, adjust the design accordingly.
 
-### Hiệu chỉnh khi population hữu hạn
+### Finite population correction
 
-Nếu mục tiêu chỉ là ước lượng tỷ lệ trên một population hữu hạn có \(N\) phần tử và lấy mẫu ngẫu nhiên **không hoàn lại**, có thể dùng finite population correction:
+If the goal is strictly estimating a proportion over a finite population of \(N\) items sampled randomly **without replacement**, you may apply the finite population correction:
 
 \[
 n_{\mathrm{FPC}}=
 \frac{n_0}{1+\frac{n_0-1}{N}}.
 \]
 
-Ví dụ \(n_0=385\) và toàn bộ population có \(N=500\), cỡ mẫu điều chỉnh xấp xỉ 218. Chỉ dùng hiệu chỉnh này khi sampling design thật sự là lấy mẫu không hoàn lại từ population hữu hạn đang quan tâm. Nếu muốn suy rộng tới các câu hỏi tương lai ngoài frame hiện tại, không được dùng FPC chỉ vì dataset benchmark có số lượng hữu hạn.
+For example, with \(n_0=385\) and a total population of \(N=500\), the adjusted sample size is roughly 218. Apply this correction only when the sampling design genuinely samples without replacement from the finite population of interest. If generalizing to future questions outside the current frame, never apply FPC merely because the benchmark dataset has finite size.
 
-### Đây là cỡ mẫu cho precision, không phải power A/B
+### This is sample size for precision, not A/B power
 
-Công thức trên trả lời: **ước lượng một tỷ lệ với khoảng sai số mong muốn cần bao nhiêu mẫu?**
+The formula above answers: **how many samples are needed to estimate one proportion within a desired error margin?**
 
-Nó không trả lời: **cần bao nhiêu mẫu để phát hiện candidate tăng 2 điểm phần trăm so với baseline?** Câu hỏi thứ hai cần effect size, alpha, power và thiết kế paired/unpaired.
+It does not answer: **how many samples are needed to detect a 2-percentage-point gain of candidate over baseline?** The second question requires effect size, alpha, power, and a paired/unpaired design.
 
-## 6. Wilson interval cho tỷ lệ nhị thức
+## 6. Wilson interval for binomial proportions
 
-Với \(x\) PASS trong \(n\) verdict hợp lệ:
+With \(x\) PASSes out of \(n\) valid verdicts:
 
 \[
 \hat p=\frac{x}{n}.
 \]
 
-Wilson score interval thường ổn định hơn Wald interval \(\hat p \pm z\sqrt{\hat p(1-\hat p)/n}\), đặc biệt khi tỷ lệ gần 0/1 hoặc cỡ mẫu nhỏ.
+The Wilson score interval is generally more reliable than the Wald interval \(\hat p \pm z\sqrt{\hat p(1-\hat p)/n}\), especially when proportions approach 0/1 or sample sizes are small.
 
-Đặt:
+Let:
 
 \[
 d=1+\frac{z^2}{n},
@@ -186,57 +186,57 @@ h=\frac{z}{d}
 \sqrt{\frac{\hat p(1-\hat p)}{n}+\frac{z^2}{4n^2}}.
 \]
 
-Khoảng Wilson:
+Wilson interval:
 
 \[
 [\max(0,c-h),\ \min(1,c+h)].
 \]
 
-### Ví dụ: cùng 90% nhưng cỡ mẫu khác
+### Example: same 90%, different sample sizes
 
-| Kết quả | PASS rate | Wilson 95% CI (xấp xỉ) |
+| Result | PASS rate | Wilson 95% CI (approx.) |
 |---|---:|---:|
-| 9/10 | 90% | 59,6%–98,2% |
-| 90/100 | 90% | 82,6%–94,5% |
-| 900/1.000 | 90% | 87,98%–91,71% |
+| 9/10 | 90% | 59.6%–98.2% |
+| 90/100 | 90% | 82.6%–94.5% |
+| 900/1,000 | 90% | 87.98%–91.71% |
 
-Cùng point estimate 90%, nhưng độ bất định giảm khi có nhiều quan sát độc lập hơn. **Đừng chỉ đưa point estimate mà bỏ interval và N.**
+Same 90% point estimate, yet uncertainty shrinks as independent observations grow. **Never present only the point estimate without the interval and N.**
 
-### Diễn giải 95% confidence interval
+### Interpreting a 95% confidence interval
 
-Theo cách diễn giải frequentist, nếu lặp lại quy trình lấy mẫu và xây interval rất nhiều lần dưới cùng assumptions, khoảng 95% các interval được tạo sẽ chứa parameter cố định.
+Under the frequentist interpretation, if you repeat the sampling and interval-construction procedure many times under the same assumptions, roughly 95% of constructed intervals will contain the fixed parameter.
 
-Không nên diễn giải một cách máy móc rằng “có 95% xác suất parameter nằm trong khoảng này” sau khi interval đã được tính. Đó là cách diễn giải thuộc khuôn khổ Bayesian với prior/model riêng, không phải định nghĩa frequentist.
+Avoid mechanically stating "there is a 95% probability the parameter lies inside this interval" after an interval is computed. That phrasing belongs to a Bayesian framework with its own prior/model, not the frequentist definition.
 
-## 7. Không có critical failure trong mẫu không chứng minh rủi ro bằng 0
+## 7. Zero critical failures in a sample does not prove zero risk
 
-Đây là một giới hạn đặc biệt quan trọng với ứng dụng AI có thể đưa ra khuyến nghị nghiệp vụ, gọi tool hoặc truy cập dữ liệu.
+This limitation is especially crucial for AI applications that issue business advice, invoke tools, or access data.
 
-Nếu quan sát **0 critical events trong n case độc lập**, upper bound một phía 95% cho xác suất sự kiện xấp xỉ:
+If you observe **0 critical events across n independent cases**, an approximate one-sided 95% upper bound for the event probability is:
 
 \[
-p_{\mathrm{upper}}=1-0,05^{1/n}\approx\frac{3}{n}.
+p_{\mathrm{upper}}=1-0.05^{1/n}\approx\frac{3}{n}.
 \]
 
-Quy tắc gần đúng này thường gọi là *rule of three*.
+This approximation is commonly called the *rule of three*.
 
-| Số case độc lập, không thấy critical | Upper bound 95% xấp xỉ |
+| Independent cases, zero criticals seen | Approx. 95% upper bound |
 |---:|---:|
 | 30 | 10% |
 | 100 | 3% |
-| 500 | 0,6% |
-| 1.000 | 0,3% |
-| 3.000 | 0,1% |
+| 500 | 0.6% |
+| 1,000 | 0.3% |
+| 3,000 | 0.1% |
 
-Vì vậy, **0 critical trên 100 case không chứng minh critical risk bằng 0**. Nó chỉ cho thấy chưa quan sát được event trong mẫu đó; upper bound vẫn có thể ở mức vài phần trăm theo mô hình đơn giản.
+Hence, **0 criticals on 100 cases does not prove critical risk is 0**. It only shows no event was observed in that sample; under a simple model the upper bound can still be several percent.
 
-Để đặt mục tiêu upper bound dưới 0,1% khi không thấy event, cần khoảng 3.000 case độc lập theo rule of three. Với event hiếm, clustering hoặc sampling bias, cần thiết kế lớn hơn/khác và phải đánh giá assumptions.
+To target an upper bound below 0.1% with zero observed events requires roughly 3,000 independent cases under the rule of three. With rare events, clustering, or sampling bias, larger/different designs are required and assumptions must be evaluated.
 
-**Critical failure còn có thể là một class nhiều loại lỗi.** Nếu benchmark không có tình huống prompt injection, unauthorized tool use hoặc dữ liệu nhạy cảm, zero critical trong benchmark đó không chứng minh hệ thống an toàn trước các tình huống chưa được đưa vào.
+**Critical failures can also span multiple failure classes.** If a benchmark omits prompt injection, unauthorized tool use, or sensitive data scenarios, zero criticals in that benchmark does not prove safety against untested threats.
 
-## 8. Cỡ mẫu cho A/B với hai tỷ lệ độc lập
+## 8. Sample size for A/B with two independent proportions
 
-Nếu A và B được đánh giá trên hai nhóm case **khác nhau, độc lập**, một công thức planning gần đúng với allocation bằng nhau là:
+If A and B are evaluated on two **separate, independent** groups of cases, an approximate planning formula with equal allocation is:
 
 \[
 n_{\mathrm{per\ arm}}\approx
@@ -244,53 +244,53 @@ n_{\mathrm{per\ arm}}\approx
 {\delta^2}.
 \]
 
-Trong đó:
+Where:
 
-- \(\delta\): mức chênh lệch tối thiểu muốn phát hiện;
-- \(\bar p\): tỷ lệ trung bình dự kiến giữa hai arms;
+- \(\delta\): minimum difference to detect;
+- \(\bar p\): expected average proportion across the two arms;
 - \(\alpha\): type-I error rate;
 - \(1-\beta\): statistical power.
 
-### Ví dụ
+### Example
 
-Giả sử:
+Suppose:
 
-- baseline khoảng 90%;
-- candidate cần phát hiện mức tăng lên 93% (delta 3 pp);
-- alpha hai phía 5%;
+- baseline is around 90%;
+- candidate needs to detect an increase to 93% (3 pp delta);
+- two-sided alpha 5%;
 - power 80%;
-- allocation A/B bằng nhau.
+- equal A/B allocation.
 
-Với \(z_{0,975}\approx1,96\), \(z_{0,8}\approx0,84\), \(\bar p\approx0,915\), công thức gần đúng cho khoảng **1.356 case mỗi arm**.
+With \(z_{0.975}\approx1.96\), \(z_{0.8}\approx0.84\), \(\bar p\approx0.915\), the approximate formula yields roughly **1,356 cases per arm**.
 
-Đây là planning estimate đơn giản. Công thức chính xác hơn có thể dùng \(p_A,p_B\), continuity correction hoặc phương pháp chuyên dụng. Nếu A/B dùng cùng case IDs, nên thiết kế paired comparison thay vì dùng công thức độc lập này.
+This is a simple planning estimate. More exact formulas use \(p_A,p_B\), continuity corrections, or dedicated methods. If A and B run on the same case IDs, design a paired comparison rather than using this independent-sample formula.
 
-### Mức chênh lệch tối thiểu có ý nghĩa (MDE)
+### Minimum detectable effect (MDE)
 
-MDE không nên chỉ được chọn vì “dễ đạt ý nghĩa thống kê”. Nó cần phản ánh mức cải thiện đáng để thay đổi prompt/model/pipeline sau khi xét:
+Do not pick an MDE merely because it is "easy to reach statistical significance." It should reflect an improvement worthwhile enough to justify changing the prompt/model/pipeline after weighing:
 
-- hậu quả của lỗi hiện tại;
-- chi phí inference/judge;
-- latency và trải nghiệm;
-- rủi ro hồi quy ở critical slices;
-- công sức vận hành và rollback.
+- current failure impact;
+- inference/judge cost;
+- latency and user experience;
+- regression risk on critical slices;
+- operational effort and rollback cost.
 
-Một thay đổi +0,2 pp có thể có p-value nhỏ với hàng triệu case nhưng không có ý nghĩa thực tế. Ngược lại, một cải thiện 5 pp trên nhóm an toàn quan trọng có thể rất đáng giá dù benchmark nhỏ và CI còn rộng; khi đó cần nói rõ mức độ bất định.
+A +0.2 pp change can yield a tiny p-value with millions of cases yet lack practical value. Conversely, a 5 pp gain on a critical safety slice can be very worthwhile even if the benchmark is small and CIs remain wide; in that case, state the uncertainty clearly.
 
-## 9. Cỡ mẫu cho paired A/B
+## 9. Sample size for paired A/B
 
-Trong evaluation, A và B thường chạy trên **cùng case IDs**. Khi đó kết quả có tương quan và không nên dùng công thức hai mẫu độc lập như thể hai nhóm hoàn toàn tách biệt.
+In evaluation, A and B usually run on **the same case IDs**. Results are therefore correlated, and you should not apply the two-independent-sample formula as if the groups were wholly separate.
 
-Với từng case, có hai loại cặp bất đồng:
+For each case, there are two discordant pair types:
 
 - \(b\): A PASS, B FAIL (*regression*);
 - \(c\): A FAIL, B PASS (*improvement*).
 
-Trong **công thức planning**, \(b\) và \(c\) là xác suất/tỷ lệ của hai loại cặp trên toàn bộ paired cases, không phải số đếm thô. Khi báo bảng bốn ô sau khi chạy, nếu có \(B\) cặp hợp lệ thì dùng \(\hat b=N_{A\text{-only}}/B\) và \(\hat c=N_{B\text{-only}}/B\).
+In the **planning formula**, \(b\) and \(c\) are proportions/probabilities of the two discordant pair types across all paired cases, not raw counts. When reporting the four-cell table post-run with \(B\) valid pairs, use \(\hat b=N_{A\text{-only}}/B\) and \(\hat c=N_{B\text{-only}}/B\).
 
-Khi đó \(q=b+c\) là tỷ lệ discordant pairs và \(\delta=c-b\) là paired pass-rate difference theo đơn vị tỷ lệ.
+Then \(q=b+c\) is the discordant-pair rate and \(\delta=c-b\) is the paired pass-rate difference in proportion units.
 
-Một công thức planning xấp xỉ cho số **paired cases**:
+An approximate planning formula for the number of **paired cases**:
 
 \[
 n\approx
@@ -298,90 +298,90 @@ n\approx
 {\delta^2}.
 \]
 
-Trong đó \(q\) phải được ước lượng từ pilot hoặc giả định bảo thủ. Với số discordant nhỏ, nên dùng exact McNemar power hoặc mô phỏng thay cho xấp xỉ chuẩn.
+Here \(q\) must be estimated from a pilot or chosen conservatively. When discordant counts are small, use exact McNemar power or simulation instead of the normal approximation.
 
-### Ví dụ paired planning
+### Paired planning example
 
-Giả sử pilot cho thấy khoảng 10% cặp có verdict khác nhau (\(q=0,10\)), muốn phát hiện paired delta 3 pp (\(\delta=0,03\)), alpha 5%, power 80%:
+Suppose a pilot shows roughly 10% of pairs disagree (\(q=0.10\)), and we want to detect a 3 pp paired delta (\(\delta=0.03\)) at 5% alpha and 80% power:
 
 \[
 n\approx
-\frac{(1,96+0,84)^2(0,10-0,03^2)}{0,03^2}
+\frac{(1.96+0.84)^2(0.10-0.03^2)}{0.03^2}
 \approx864\ \text{paired cases}.
 \]
 
-Con số này là **ước lượng gần đúng** phụ thuộc q. Nếu discordance thấp hơn, số cặp cần có thể giảm; nếu cao hơn hoặc hiệu ứng nhỏ hơn, số mẫu cần tăng.
+This figure is an **approximate estimate** depending on q. Lower discordance reduces required pairs; higher discordance or a smaller effect increases sample size.
 
-### Sau khi chạy: bảng bốn ô và McNemar
+### Post-run: four-cell table and McNemar
 
 | | B PASS | B FAIL |
 |---|---:|---:|
 | A PASS | Both pass | A-only pass = b |
 | A FAIL | B-only pass = c | Both fail |
 
-McNemar kiểm tra sự cân bằng giữa \(b\) và \(c\), không phải so hai tỷ lệ độc lập. Khi \(b+c\) nhỏ, dùng exact test. Confidence interval của paired delta nên được xây từ paired data (ví dụ paired bootstrap hoặc phương pháp phù hợp), không lấy hiệu hai Wilson intervals độc lập.
+McNemar tests the balance between \(b\) and \(c\), rather than comparing two independent rates. When \(b+c\) is small, use the exact test. Confidence intervals for the paired delta should come from paired data (e.g., paired bootstrap or an appropriate method), not by subtracting two independent Wilson intervals.
 
-## 10. Clustering: nhiều câu hỏi từ cùng tài liệu không độc lập
+## 10. Clustering: multiple questions from the same document are not independent
 
-Trong RAG, 50 câu hỏi có thể cùng dựa vào một chính sách. Nếu tài liệu có lỗi hoặc index bỏ chunk, cả 50 câu có thể cùng FAIL. Đếm chúng như 50 quan sát độc lập sẽ làm khoảng tin cậy hẹp giả tạo.
+In RAG, 50 questions might rely on one policy document. If that document has an error or the index drops a chunk, all 50 questions can fail together. Counting them as 50 independent observations makes confidence intervals artificially narrow.
 
-Một công thức đơn giản ước lượng design effect cho cluster có kích thước trung bình \(m\) và intraclass correlation \(\rho\):
+A simple formula estimates the design effect for clusters of average size \(m\) and intraclass correlation \(\rho\):
 
 \[
 DEFF=1+(m-1)\rho.
 \]
 
-Effective sample size gần đúng:
+Approximate effective sample size:
 
 \[
 n_{\mathrm{eff}}\approx\frac{n}{DEFF}.
 \]
 
-### Ví dụ
+### Example
 
-Có 100 câu hỏi, mỗi 10 câu cùng một tài liệu (\(m=10\)), và tương quan nội cụm \(\rho=0,5\):
+With 100 questions, 10 questions per document (\(m=10\)), and within-cluster correlation \(\rho=0.5\):
 
 \[
-DEFF=1+9(0,5)=5,5.
+DEFF=1+9(0.5)=5.5.
 \]
 
 \[
-n_{\mathrm{eff}}\approx100/5,5\approx18,2.
+n_{\mathrm{eff}}\approx100/5.5\approx18.2.
 \]
 
-100 dòng verdict chỉ tương đương khoảng 18 quan sát độc lập theo xấp xỉ này. Đây là minh họa cho thấy **thêm nhiều câu cùng một nguồn không thay thế việc lấy thêm nguồn độc lập**.
+The 100 verdict rows correspond to roughly 18 independent observations under this approximation. This illustrates that **adding more questions from the same source does not substitute for adding more independent sources**.
 
-### Cách giảm cluster bias
+### Ways to reduce cluster bias
 
-- Lấy mẫu nhiều documents/topics độc lập hơn.
-- Giới hạn số case từ một tài liệu nếu mục tiêu là tổng quát hóa qua tài liệu.
-- Lưu `cluster_id` trong dataset/report (không dùng làm metric label nếu cardinality cao).
-- Dùng cluster bootstrap hoặc mô hình có random effects khi cần inference.
-- Nếu mục tiêu là kiểm thử một corpus cố định, báo rõ kết luận chỉ áp dụng cho corpus snapshot đó.
+- Sample more independent documents/topics.
+- Cap cases per document when the goal is generalizing across documents.
+- Store `cluster_id` in the dataset/report (do not put it in metric labels if cardinality is high).
+- Use cluster bootstrap or random-effects models when inference is required.
+- If the goal is testing a single fixed corpus, state explicitly that conclusions apply only to that corpus snapshot.
 
-Design effect trên giả định cluster size gần bằng nhau. Nếu cluster sizes khác nhiều, ICC phức tạp hoặc có nhiều tầng (document → topic → user), cần phương pháp phù hợp hơn; không dùng công thức đơn giản như hiệu chỉnh chính xác.
+The design effect formula above assumes roughly equal cluster sizes. When cluster sizes vary widely, ICC is complex, or multiple levels exist (document → topic → user), use an appropriate method rather than treating the simple formula as an exact correction.
 
-## 11. Lặp runs không thay thế việc tăng số case
+## 11. Repeating runs does not substitute for adding cases
 
-Giả sử có:
+Suppose you have:
 
-- 20 case khác nhau;
-- mỗi case chạy 10 lần;
-- tổng cộng 200 verdicts.
+- 20 distinct cases;
+- each case run 10 times;
+- 200 verdicts total.
 
-10 lần lặp giúp ước lượng **stochastic variation của 20 case đó** tốt hơn. Nhưng không tự biến benchmark thành 200 case đại diện cho population. Độ bất định về case population vẫn chủ yếu dựa trên 20 tình huống.
+Ten repeats estimate the **stochastic variation of those 20 cases** more accurately, but do not turn the benchmark into 200 cases representing the population. Population uncertainty still rests primarily on the 20 scenarios.
 
-### Hai câu hỏi khác nhau
+### Two different questions
 
-| Mục tiêu | Nên tăng |
+| Goal | What to increase |
 |---|---|
-| Model có trả lời ổn định cho cùng tình huống? | Số lần generation repeats trên case |
-| Judge có nhất quán trên cùng answer? | Số lần judge repeats trên answer snapshot |
-| Chất lượng có tổng quát hóa qua câu hỏi mới? | Số case độc lập và độ đa dạng của sampling frame |
-| Provider có biến động theo thời gian? | Số run blocks trải qua các time windows |
-| A/B có cải thiện ổn định qua các lần chạy? | Paired run blocks và paired cases |
+| Does the model answer steadily for the same scenario? | Generation repeats per case |
+| Is the judge consistent on the same answer? | Judge repeats per answer snapshot |
+| Does quality generalize to new questions? | Independent cases and sampling frame diversity |
+| Does the provider vary over time? | Run blocks spanning time windows |
+| Does A/B improve steadily across runs? | Paired run blocks and paired cases |
 
-### Cấu trúc phân cấp
+### Hierarchical structure
 
 ~~~text
 Population of cases
@@ -395,232 +395,232 @@ Population of cases
         └── ...
 ~~~
 
-Khi phân tích, phải giữ liên kết `case_id`, `run_block_id`, `run_id`, `attempt_id` và `assessment_id`. Không flatten tất cả thành một danh sách verdict rồi chạy công thức nhị thức đơn giản mà bỏ qua dependency.
+During analysis, preserve links across `case_id`, `run_block_id`, `run_id`, `attempt_id`, and `assessment_id`. Never flatten everything into one verdict list and run a simple binomial formula while ignoring dependencies.
 
-## 12. Confidence interval cho score và metric không nhị phân
+## 12. Confidence intervals for scores and non-binary metrics
 
-Pass/fail là nhị phân; score 0–4, relevance score liên tục hoặc latency là các loại dữ liệu khác.
+Pass/fail is binary; 0–4 scores, continuous relevance scores, or latencies are different data types.
 
-### Score ordinal 0–4
+### Ordinal 0–4 scores
 
-- Báo count ở từng mức score.
-- Báo median và IQR.
-- Có thể bootstrap median/mean nếu resampling unit được chọn đúng.
-- Không diễn giải score ordinal như khoảng cách tuyệt đối nếu rubric không đảm bảo điều đó.
-- Khi rubric thay đổi, re-score cùng snapshots bằng một rubric chung hoặc phát hành revision mới.
+- Report counts at every score level.
+- Report median and IQR.
+- You may bootstrap median/mean if the resampling unit is chosen properly.
+- Do not interpret ordinal scores as absolute intervals unless the rubric guarantees interval spacing.
+- When the rubric changes, re-score the same snapshots under a common rubric or issue a new revision.
 
 ### Latency
 
-- Báo phân phối, p50/p90/p95, số mẫu và timeout rate.
-- Với latency thường lệch phải, mean có thể bị kéo bởi tail.
-- Bootstrap percentile cần đủ observations và phải resample theo case/run block phù hợp.
-- Histogram buckets phải đủ độ phân giải quanh ngưỡng SLO.
+- Report distribution, p50/p90/p95, sample count, and timeout rate.
+- Because latency is typically right-skewed, mean can be pulled by the tail.
+- Percentile bootstraps require enough observations and must resample by case/run block as appropriate.
+- Histogram buckets must have sufficient resolution around SLO thresholds.
 
 ### Cost
 
-- Báo mean/median cost per eligible case và per completed case nếu cả hai hữu ích.
-- Missing usage phải là trạng thái riêng, không tự gán cost bằng 0.
-- Tách generator, judge, embedding và tool costs.
-- Nếu rate card thay đổi, báo actual spend và normalized cost theo cùng price revision.
+- Report mean/median cost per eligible case and per completed case if both are helpful.
+- Missing usage must remain an explicit status; never default cost to 0.
+- Separate generator, judge, embedding, and tool costs.
+- If the rate card changes, report actual spend and normalized cost under a single price revision.
 
-Không dùng một CI method cho mọi loại metric. Chọn theo sampling design, phân phối, pairing và câu hỏi nghiên cứu.
+Never use one CI method for every metric type. Choose according to sampling design, distribution, pairing, and research question.
 
-## 13. Bootstrap đúng đơn vị lấy mẫu
+## 13. Bootstrapping the right sampling unit
 
-Bootstrap là kỹ thuật lấy mẫu lại từ dữ liệu quan sát để ước lượng phân phối của statistic. Trong evaluation, điều quan trọng nhất là **resample đúng unit**.
+Bootstrapping resamples observed data to estimate a statistic's distribution. In evaluation, what matters most is **resampling the right unit**.
 
-| Câu hỏi | Resampling unit gợi ý |
+| Question | Suggested resampling unit |
 |---|---|
-| Pass rate trên các case độc lập | Case IDs |
-| Paired A/B delta | Case ID và giữ cặp A/B cùng nhau |
-| Nhiều câu trong cùng document | Document/topic clusters |
-| Dao động qua time blocks | Run blocks |
-| Generator + judge repeats | Giữ hierarchy case → generation → assessment |
+| Pass rate over independent cases | Case IDs |
+| Paired A/B delta | Case ID, keeping A/B pairs together |
+| Many questions from the same document | Document/topic clusters |
+| Variation across time blocks | Run blocks |
+| Generator + judge repeats | Preserve case → generation → assessment hierarchy |
 
 ### Paired bootstrap
 
-1. Lấy mẫu lại case IDs có hoàn lại.
-2. Với mỗi case được chọn, giữ verdict A và B cùng nhau.
-3. Tính lại paired delta.
-4. Lặp đủ số bootstrap replicates đã đăng ký.
-5. Dùng percentile/BCa interval phù hợp và ghi seed, số replicates, resampling unit.
+1. Resample case IDs with replacement.
+2. For each selected case, keep its A and B verdicts together.
+3. Recompute the paired delta.
+4. Repeat for the pre-registered number of bootstrap replicates.
+5. Use an appropriate percentile/BCa interval and record seed, replicates, and resampling unit.
 
-Không bootstrap A và B độc lập nếu thiết kế là paired. Làm vậy sẽ phá cấu trúc tương quan.
+Never bootstrap A and B independently under a paired design; doing so breaks the correlation structure.
 
 ### Cluster bootstrap
 
-Nếu các câu hỏi cùng document/topic tương quan, lấy mẫu lại **cluster** trước rồi giữ các case trong cluster. Nếu resample từng case độc lập, interval có thể quá hẹp.
+When questions from the same document/topic correlate, resample **clusters** first and retain all cases within each sampled cluster. Resampling individual cases independently can produce overly narrow intervals.
 
-### Bootstrap không chữa được bias
+### Bootstrapping cannot cure bias
 
-Nếu sampling frame thiếu nhóm câu hỏi quan trọng, bootstrap từ chính frame đó không tạo ra những nhóm bị thiếu. Bootstrap phản ánh variation trong dữ liệu quan sát dưới resampling design; nó không tự sửa dataset selection bias, judge bias hoặc ground-truth errors.
-## 14. Power, alpha, beta và MDE
+If the sampling frame omits an important group of questions, bootstrapping from that frame will not synthesize the missing group. Bootstrapping reflects variation within observed data under the resampling design; it never fixes dataset selection bias, judge bias, or ground-truth errors.
+## 14. Power, alpha, beta, and MDE
 
-Khi kiểm định một giả thuyết A/B:
+When testing an A/B hypothesis:
 
-- **Alpha (\(\alpha\))**: xác suất type-I error theo thiết kế kiểm định — kết luận có khác biệt khi null hypothesis đúng.
-- **Beta (\(\beta\))**: xác suất type-II error tại effect size được giả định.
-- **Power = \(1-\beta\)**: khả năng phát hiện effect size đã định nếu effect đó thực sự tồn tại, theo assumptions.
-- **MDE**: mức effect nhỏ nhất mà thiết kế muốn phát hiện.
+- **Alpha (\(\alpha\))**: design type-I error probability — concluding a difference exists when the null hypothesis is true.
+- **Beta (\(\beta\))**: type-II error probability at the assumed effect size.
+- **Power = \(1-\beta\)**: probability of detecting the specified effect size if it truly exists under the assumptions.
+- **MDE**: smallest effect size the design aims to detect.
 
-Ví dụ alpha 5%, power 80%, MDE 3 pp. Điều đó không có nghĩa mọi chênh lệch 3 pp sẽ được phát hiện chắc chắn; power 80% là xác suất có điều kiện theo mô hình và assumptions.
+For example, alpha 5%, power 80%, MDE 3 pp. This does not guarantee every 3 pp difference will be caught; 80% power is a conditional probability under the model and assumptions.
 
-### Statistical significance không phải practical significance
+### Statistical significance is not practical significance
 
-| Kết quả | Diễn giải |
+| Outcome | Interpretation |
 |---|---|
-| Delta +0,2 pp, CI hẹp, p nhỏ | Có thể khác biệt thống kê nhưng chưa đáng thay đổi sản phẩm |
-| Delta +5 pp, CI rộng | Hiệu ứng tiềm năng lớn nhưng bằng chứng chưa chắc |
-| Delta +1 pp, critical cases tăng | Không thể bỏ qua critical regression vì điểm trung bình |
-| Delta gần 0, CI nằm trong biên tương đương đã đăng ký | Có thể hỗ trợ kết luận non-inferiority/equivalence theo thiết kế phù hợp |
+| Delta +0.2 pp, narrow CI, tiny p | Potentially statistically significant, yet too small to justify product changes |
+| Delta +5 pp, wide CI | Potentially large effect, yet evidence remains uncertain |
+| Delta +1 pp, critical cases rise | Never ignore critical regressions for an average gain |
+| Delta near 0, CI lies within pre-registered equivalence margin | May support non-inferiority/equivalence conclusions under a proper design |
 
-Không dùng “p > 0,05” để tuyên bố A và B tương đương. Muốn kết luận equivalence hoặc non-inferiority, phải định nghĩa margin và dùng test/CI tương ứng.
+Never use "p > 0.05" to claim A and B are equivalent. To conclude equivalence or non-inferiority, define a margin upfront and use the corresponding test/CI.
 
-## 15. Multiple comparisons: càng nhiều slice càng dễ thấy kết quả tình cờ
+## 15. Multiple comparisons: more slices mean more chance findings
 
-Một report có thể kiểm tra:
+A report might examine:
 
 - 3 business groups;
 - 3 difficulty levels;
 - 4 scenarios;
 - 5 metrics;
-- nhiều model/prompt versions.
+- multiple model/prompt versions.
 
-Nếu thử hàng chục/hàng trăm giả thuyết và chỉ chọn slice có p-value đẹp, nguy cơ false positives tăng.
+Testing dozens or hundreds of hypotheses and picking only slices with pretty p-values inflates false positives.
 
-### Cách quản lý
+### How to manage it
 
-1. Chọn trước **primary metric** và một số **critical slices**.
-2. Phân biệt confirmatory analysis với exploratory analysis.
-3. Với nhiều kiểm định khẳng định, cân nhắc Holm/Bonferroni để kiểm soát family-wise error hoặc Benjamini–Hochberg khi mục tiêu là false discovery rate.
-4. Công bố toàn bộ slices đã kiểm tra, không chỉ các slice có kết quả thuận lợi.
-5. Không tự đổi primary metric sau khi thấy kết quả.
+1. Pre-select the **primary metric** and a few **critical slices**.
+2. Distinguish confirmatory analysis from exploratory analysis.
+3. For multiple confirmatory tests, consider Holm/Bonferroni to control family-wise error or Benjamini–Hochberg when controlling the false discovery rate.
+4. Publish all inspected slices, not only favorable ones.
+5. Never switch the primary metric after viewing results.
 
-Hiệu chỉnh multiple comparisons có thể giảm power; đây là trade-off phải tính trong sample-size planning.
+Multiple-comparison adjustments can reduce power; account for this trade-off during sample-size planning.
 
-## 16. Optional stopping và peeking vào kết quả
+## 16. Optional stopping and peeking at results
 
-Một lỗi thường gặp:
+A common mistake:
 
-1. Chạy 50 case, thấy B đang thắng.
-2. Chạy thêm 50 case, thấy delta giảm.
-3. Chạy tiếp đến khi p-value nhỏ hơn 0,05.
-4. Dừng và công bố kết quả như thể chỉ kiểm định một lần.
+1. Run 50 cases, see B winning.
+2. Run 50 more cases, see the delta shrink.
+3. Keep running until p-value drops below 0.05.
+4. Stop and publish results as if tested only once.
 
-Việc xem kết quả liên tục rồi dừng khi đạt ngưỡng có thể làm tăng type-I error nếu không dùng thiết kế sequential phù hợp.
+Continuously peeking and stopping once a threshold is crossed inflates type-I error unless an appropriate sequential design is used.
 
-### Quy tắc dừng
+### Stopping rules
 
-- Đăng ký sample size/run blocks trước.
-- Định nghĩa điều kiện dừng vì quota, safety incident hoặc lỗi hệ thống.
-- Nếu muốn interim analyses, dùng group-sequential design, alpha-spending hoặc confidence sequences phù hợp.
-- Không xóa các runs đã thực hiện khi thay đổi kế hoạch.
-- Ghi mọi deviation và phân tích exploratory riêng.
+- Pre-register sample size/run blocks.
+- Define stopping conditions for quotas, safety incidents, or system failures.
+- If interim analyses are desired, use an appropriate group-sequential design, alpha-spending function, or confidence sequence.
+- Never delete already-executed runs when changing plans.
+- Document every deviation and isolate exploratory analysis.
 
-**Không phải mọi repeated monitoring đều sai.** Monitoring production cần cảnh báo liên tục; điều quan trọng là phân biệt operational alerting với một kiểm định giả thuyết có alpha/stopping rule.
+**Not all repeated monitoring is wrong.** Production monitoring requires continuous alerting; the key is distinguishing operational alerting from a hypothesis test with alpha/stopping rules.
 
-## 17. Judge và ground truth tạo thêm giới hạn đo lường
+## 17. Judges and ground truth impose further measurement limits
 
-Một confidence interval hẹp không có nghĩa answer đúng nếu:
+A narrow confidence interval does not mean answers are right if:
 
-- expected claims bị sai;
-- dataset labels lỗi;
-- judge ưu tiên câu trả lời dài;
-- judge có self-preference hoặc position bias;
-- context có prompt injection;
-- rubric chưa định nghĩa ngoại lệ nghiệp vụ;
-- cùng một judge vừa tạo ground truth vừa đánh giá answer.
+- expected claims are wrong;
+- dataset labels contain errors;
+- the judge favors longer answers;
+- the judge has self-preference or position bias;
+- context contains prompt injection;
+- the rubric omits business exceptions;
+- the same judge both generated ground truth and evaluated answers.
 
 ### Calibration
 
-1. Tạo human-labeled calibration set gồm answer đúng/sai, paraphrase, thiếu evidence, distractors và safety cases.
-2. So judge với human labels: agreement, false pass, false fail và critical false negatives.
-3. Khóa judge model/prompt/rubric revision trong A/B.
-4. Nếu đổi judge, chấm lại answer/evidence snapshots của cả hai arms bằng judge mới.
-5. Human review các critical failures và những bất đồng có rủi ro cao.
+1. Build a human-labeled calibration set covering right/wrong answers, paraphrases, missing evidence, distractors, and safety cases.
+2. Compare judge vs. human labels: agreement, false pass, false fail, and critical false negatives.
+3. Lock judge model/prompt/rubric revisions within an A/B comparison.
+4. If changing the judge, re-score both arms' answer/evidence snapshots with the new judge.
+5. Have humans review critical failures and high-risk disagreements.
 
-### Lỗi phân loại verdict
+### Verdict misclassification
 
-Giả sử judge có sensitivity/specificity chưa hoàn hảo. Khi đó pass rate đo được là kết quả của **hệ thống + phép đo**, không chỉ generator. Tăng số case làm giảm sampling error nhưng không loại bỏ systematic judge bias.
+Suppose a judge has imperfect sensitivity/specificity. Measured pass rate then reflects **system + measurement**, not solely the generator. Adding cases shrinks sampling error but never removes systematic judge bias.
 
-Với critical events hiếm, false negative của judge đặc biệt nguy hiểm. Cần human audit có chủ đích trên các case rủi ro, không chỉ dựa vào random sample.
+For rare critical events, judge false negatives are especially dangerous. Perform targeted human audits on risky cases rather than relying solely on random sampling.
 
-## 18. Missingness, coverage và cỡ mẫu thực tế
+## 18. Missingness, coverage, and practical sample size
 
-Nếu muốn có \(n\) verdict hợp lệ và dự kiến tỷ lệ coverage \(c\), số case cần giao chạy sơ bộ:
+To obtain \(n\) valid verdicts given an expected coverage rate \(c\), preliminary assigned cases should be roughly:
 
 \[
 N_{\mathrm{assigned}}\approx\frac{n}{c}.
 \]
 
-Ví dụ cần 385 verdict hợp lệ, coverage dự kiến 95%:
+For example, needing 385 valid verdicts at 95% expected coverage:
 
 \[
-N_{\mathrm{assigned}}\approx385/0,95\approx406.
+N_{\mathrm{assigned}}\approx385/0.95\approx406.
 \]
 
-Đây chỉ là điều chỉnh dự phòng đơn giản. Nếu missingness phụ thuộc vào độ khó hoặc loại case, tăng sample size không tự sửa bias.
+This is only a simple buffer adjustment. If missingness depends on difficulty or case type, increasing sample size does not fix the resulting bias.
 
-### Phân biệt missingness
+### Distinguishing missingness
 
-| Trạng thái | Cách xử lý |
+| Status | Handling |
 |---|---|
-| Generation error | Ghi execution error; không tính như quality FAIL nếu không có answer |
-| Evaluation error | Ghi judge error; không tính vào pass denominator |
-| Tool error | Ghi tool operational error; chỉ chấm answer nếu rubric có evidence đủ |
-| Skipped | Báo skipped và nguyên nhân |
-| Missing row | Coverage giảm; tìm case/run bị mất |
-| Not applicable | Loại khỏi metric eligibility theo policy |
+| Generation error | Record execution error; do not count as a quality FAIL if no answer exists |
+| Evaluation error | Record judge error; exclude from pass denominator |
+| Tool error | Record operational tool error; score answer only if rubric has sufficient evidence |
+| Skipped | Report skipped and reason |
+| Missing row | Lowers coverage; locate dropped case/run |
+| Not applicable | Exclude from metric eligibility per policy |
 
-Không dùng denominator của một metric cho metric khác. Fact checking, retrieval recall, tool correctness và abstention có thể có tập eligible khác nhau.
+Never reuse one metric's denominator for another metric. Fact checking, retrieval recall, tool correctness, and abstention can have different eligible sets.
 
-### Missingness có thể gây selection bias
+### Missingness can induce selection bias
 
-Nếu candidate B timeout chủ yếu trên case hard, pass rate trên những case còn được chấm có thể trông rất tốt. Phải báo coverage theo arm, slice và nguyên nhân; measurement gate có thể chặn kết luận khi coverage không đạt.
+If candidate B times out mainly on hard cases, its pass rate on remaining evaluated cases can look deceptively strong. Report coverage by arm, slice, and cause; a measurement gate can block conclusions when coverage falls short.
 
-## 19. Kết luận nào được phép rút ra?
+## 19. Which conclusions are permitted?
 
-Một report nên chia thành ba tầng:
+A report should separate three layers:
 
-### Descriptive — mô tả dữ liệu đã chạy
+### Descriptive — describing the executed data
 
-Ví dụ:
+Example:
 
-> Trên 400 case được đánh giá trong regression suite revision v5, B có 360 PASS/380 verdict hợp lệ, pass rate 94,7%, coverage 95%.
+> Across 400 evaluated cases in regression suite revision v5, B achieved 360 PASS out of 380 valid verdicts, a 94.7% pass rate with 95% coverage.
 
-Đây là mô tả số liệu đã quan sát, chưa tự suy rộng ra mọi người dùng.
+This describes observed numbers without generalizing to all users.
 
-### Inferential — suy luận trong phạm vi assumptions
+### Inferential — inferring within stated assumptions
 
-Ví dụ:
+Example:
 
-> Theo sampling plan và Wilson interval đã chọn, pass rate trên population mà sampling frame đại diện được ước lượng trong khoảng ...
+> Under the selected sampling plan and Wilson interval, the pass rate on the population represented by the sampling frame is estimated within ...
 
-Phải nói rõ sampling frame, independence/clustering assumptions, judge calibration và khoảng bất định.
+State the sampling frame, independence/clustering assumptions, judge calibration, and uncertainty intervals explicitly.
 
-### Causal — kết luận thay đổi X gây ra Y
+### Causal — concluding that changing X caused Y
 
-Muốn kết luận prompt mới **gây ra** cải thiện, cần kiểm soát các biến khác, phân bổ A/B phù hợp, run blocks/interleaving và không có thay đổi đồng thời về model/index/judge. Nếu cùng lúc đổi prompt, model, retriever và corpus, chỉ kết luận được bundle mới có kết quả khác; không quy riêng cho prompt.
+To conclude a new prompt **caused** an improvement, control other variables, use proper A/B allocation and run blocks/interleaving, and avoid concurrent model/index/judge changes. If prompt, model, retriever, and corpus all changed together, conclude only that the new bundle behaved differently—do not attribute it to the prompt alone.
 
-### Những giới hạn phải công bố
+### Limitations that must be disclosed
 
-- Dataset không bao phủ ngôn ngữ, domain, độ khó hoặc user intents nào?
-- Có bao nhiêu case/cluster độc lập?
-- Có bao nhiêu attempts/runs và cách xử lý retry?
-- Coverage/error rates có khác giữa A/B không?
-- Judge có human calibration không?
-- Provider resolved model revision có biết không?
-- Các critical failures đã được review chưa?
-- Có multiple comparisons/optional stopping không?
-- CI mô tả uncertainty nào và bỏ sót uncertainty nào?
+- Which languages, domains, difficulties, or user intents does the dataset omit?
+- How many independent cases/clusters exist?
+- How many attempts/runs ran and how were retries handled?
+- Did coverage/error rates differ between A and B?
+- Does the judge have human calibration?
+- Is the provider's resolved model revision known?
+- Were critical failures reviewed?
+- Was there multiple comparisons or optional stopping?
+- Which uncertainties do CIs capture, and which do they omit?
 
-## 20. Java 21: tính Wilson interval và cỡ mẫu planning
+## 20. Java 21: computing Wilson intervals and planning sample sizes
 
-Đoạn code thuần JDK dưới đây cung cấp:
+The pure-JDK code below provides:
 
-- Wilson confidence interval cho một tỷ lệ;
-- cỡ mẫu xấp xỉ cho precision mục tiêu;
-- upper bound một phía khi không quan sát event nào.
+- Wilson confidence interval for a proportion;
+- approximate sample size for target precision;
+- one-sided upper bound when zero events are observed.
 
 ### File `ProportionPlanning.java`
 
@@ -636,7 +636,7 @@ public final class ProportionPlanning {
             int successes, int trials, double z) {
         if (trials <= 0 || successes < 0 || successes > trials
                 || !Double.isFinite(z) || z <= 0) {
-            throw new IllegalArgumentException("Tham số Wilson không hợp lệ");
+            throw new IllegalArgumentException("Invalid Wilson parameters");
         }
 
         double n = trials;
@@ -662,14 +662,14 @@ public final class ProportionPlanning {
                 || !Double.isFinite(marginOfError)
                 || marginOfError <= 0 || marginOfError >= 1
                 || !Double.isFinite(z) || z <= 0) {
-            throw new IllegalArgumentException("Tham số planning không hợp lệ");
+            throw new IllegalArgumentException("Invalid planning parameters");
         }
 
         double estimate = z * z * expectedRate
                 * (1.0 - expectedRate)
                 / (marginOfError * marginOfError);
         if (estimate > Long.MAX_VALUE) {
-            throw new IllegalArgumentException("Cỡ mẫu vượt giới hạn");
+            throw new IllegalArgumentException("Sample size exceeds limit");
         }
         return (long) Math.ceil(estimate);
     }
@@ -678,14 +678,14 @@ public final class ProportionPlanning {
             int trials, double alpha) {
         if (trials <= 0 || !Double.isFinite(alpha)
                 || alpha <= 0 || alpha >= 1) {
-            throw new IllegalArgumentException("Tham số zero-event không hợp lệ");
+            throw new IllegalArgumentException("Invalid zero-event parameters");
         }
         return 1.0 - Math.pow(alpha, 1.0 / trials);
     }
 }
 ~~~
 
-### Cách gọi
+### How to call it
 
 ~~~java
 double z95 = 1.959963984540054;
@@ -700,9 +700,9 @@ System.out.printf("Required n: %d%n", n);
 System.out.printf("Zero-event upper bound: %.3f%n", criticalUpper);
 ~~~
 
-Hàm `zeroEventUpperBound` tính exact one-sided binomial upper bound khi số event quan sát bằng 0 dưới mô hình Bernoulli độc lập; rule of three là xấp xỉ. Nó không xử lý clustering hoặc bias trong event detection.
+`zeroEventUpperBound` computes the exact one-sided binomial upper bound when zero events are observed under an independent Bernoulli model; the rule of three is an approximation. It does not account for clustering or event-detection bias.
 
-## 21. JUnit 5 cho phép tính và kiểm tra biên
+## 21. JUnit 5 for calculations and boundary checks
 
 ### File `ProportionPlanningTest.java`
 
@@ -766,31 +766,31 @@ class ProportionPlanningTest {
 }
 ~~~
 
-Đây là **mã hướng dẫn**, chưa được build hoặc chạy trong phạm vi viết bài. Nó không thay thế thư viện thống kê đã được kiểm chứng cho exact tests, paired CI, power analysis hoặc complex survey design. Với báo cáo release quan trọng, hãy kiểm tra kết quả bằng một implementation thống kê độc lập và review assumptions.
+This is **instructional code**, not built or run within the scope of writing this lesson. It does not replace vetted statistical libraries for exact tests, paired CIs, power analysis, or complex survey designs. For critical release reports, verify results against an independent statistical implementation and review assumptions.
 
-## 22. Quy trình lập kế hoạch cỡ mẫu cho một experiment
+## 22. Sample-size planning workflow for an experiment
 
 ~~~mermaid
 flowchart TD
-  A["Xác định population và quyết định cần hỗ trợ"] --> B["Chọn metric, eligibility và đơn vị quan sát"]
-  B --> C["Thiết kế sampling frame và strata/clusters"]
-  C --> D["Pilot: ước lượng p, variance, discordance, coverage"]
-  D --> E["Chọn precision hoặc MDE/power"]
-  E --> F["Tính n và điều chỉnh design effect/missingness"]
-  F --> G["Đăng ký run count, stopping rule, primary slices"]
-  G --> H["Chạy A/B hoặc repeated runs, lưu mọi attempts"]
-  H --> I["Kiểm coverage, judge calibration, manifest"]
+  A["Define population and decision to support"] --> B["Choose metric, eligibility, and observation unit"]
+  B --> C["Design sampling frame and strata/clusters"]
+  C --> D["Pilot: estimate p, variance, discordance, coverage"]
+  D --> E["Choose precision or MDE/power"]
+  E --> F["Compute n and adjust for design effect/missingness"]
+  F --> G["Pre-register run count, stopping rule, primary slices"]
+  G --> H["Run A/B or repeated runs, save all attempts"]
+  H --> I["Check coverage, judge calibration, manifests"]
   I --> J["CI/paired analysis/cluster bootstrap"]
-  J --> K["Đánh giá critical failures và giới hạn kết luận"]
+  J --> K["Assess critical failures and limits of conclusions"]
   K --> L["PROMOTE / REJECT / INCONCLUSIVE"]
 ~~~
 
-### Bản kế hoạch mẫu
+### Sample plan
 
 ~~~yaml
 experiment_id: "rag-sample-size-001"
-question: "Prompt B có cải thiện fact-check pass rate không?"
-population: "Câu hỏi tiếng Việt thuộc các policy domains trong scope"
+question: "Does Prompt B improve fact-check pass rate?"
+population: "Vietnamese questions in scoped policy domains"
 sampling_frame_revision: "policy-frame-v3"
 sampling_design:
   type: "stratified_by_business_and_difficulty"
@@ -820,85 +820,85 @@ judge:
   human_calibration_revision: "human-labels-v3"
 ~~~
 
-Đây là ví dụ schema do project tự định nghĩa. `estimated_paired_cases` phải được tính từ pilot/assumptions thật; con số 864 chỉ khớp với ví dụ \(q=0,10\), delta 3 pp, alpha 5%, power 80% ở mục 9.
+This is an example project-defined schema. `estimated_paired_cases` must be calculated from real pilot data/assumptions; 864 simply matches the \(q=0.10\), 3 pp delta, 5% alpha, 80% power example in Section 9.
 
-## 23. Report: trình bày kết quả và giới hạn cùng nhau
+## 23. Reporting: presenting results and limitations together
 
-Một report có thể dùng cấu trúc:
+A report can follow this structure:
 
-| Thành phần | Nội dung bắt buộc |
+| Component | Required content |
 |---|---|
-| Research question | Câu hỏi và quyết định muốn hỗ trợ |
-| Target population | Phạm vi domain, language, workflow và thời gian |
-| Sampling design | Frame, strata, clusters, weights và exclusions |
+| Research question | Question and decision to support |
+| Target population | Domain, language, workflow, and time scope |
+| Sampling design | Frame, strata, clusters, weights, and exclusions |
 | Sample size | Planned N, observed N, unique cases, run blocks, attempts |
 | Metric definitions | Eligibility, denominator, scoring policy, threshold |
 | Estimates | Pass rate, score distribution, critical case count |
 | Uncertainty | CI, paired delta interval, run variation, cluster method |
-| Coverage | Missing, generation/evaluation/tool errors theo slice |
+| Coverage | Missing, generation/evaluation/tool errors by slice |
 | Calibration | Judge/human agreement, false pass/false fail |
 | Operations | Latency, tokens, cost, provider/model metadata |
 | Limitations | Selection bias, small slices, unknown model revision, drift |
-| Decision | PROMOTE/REJECT/INCONCLUSIVE và lý do |
+| Decision | PROMOTE/REJECT/INCONCLUSIVE and rationale |
 
-### Ví dụ cách viết kết luận có giới hạn
+### Example of writing a properly bounded conclusion
 
-> Trên 400 case được lấy mẫu phân tầng từ sampling frame policy-v3, candidate B có fact-check pass rate 93% trên 392 verdict hợp lệ; paired coverage là 98%. Paired delta ước lượng +2,1 điểm phần trăm, nhưng interval vẫn bao gồm mức cải thiện rất nhỏ. Không quan sát critical failure trong mẫu; điều này không chứng minh critical risk bằng 0. Kết luận chỉ áp dụng cho các policy domains và corpus revision đã đưa vào sampling frame. Cần mở rộng mẫu hard cases trước khi triển khai rộng.
+> Across 400 cases sampled with stratification from sampling frame policy-v3, candidate B achieved a 93% fact-check pass rate on 392 valid verdicts; paired coverage was 98%. The estimated paired delta is +2.1 percentage points, though the interval still spans very small improvements. Zero critical failures were observed in the sample; this does not prove critical risk is zero. Conclusions apply only to the policy domains and corpus revision included in the sampling frame. Expand the hard-case sample before broad rollout.
 
-Đây là **mẫu diễn đạt giả lập**, không phải kết quả thật. Cách viết này tách estimate, uncertainty, coverage và phạm vi generalization.
+This is **simulated example phrasing**, not real results. This style separates estimates, uncertainty, coverage, and generalization scope.
 
-## 24. Những giới hạn mà tăng cỡ mẫu không giải quyết được
+## 24. Limitations that larger sample sizes cannot solve
 
-| Giới hạn | Vì sao thêm case chưa đủ | Cần làm gì |
+| Limitation | Why adding cases is insufficient | What to do |
 |---|---|---|
-| Sampling bias | Mẫu không đại diện | Cải thiện frame và stratification |
-| Ground-truth errors | Nhãn sai có hệ thống | Domain review và version labels |
-| Judge bias | Evaluator sai theo hướng nhất quán | Human calibration, blind review |
-| Model alias drift | Backend thay đổi không được ghi | Resolved revision/metadata nếu provider hỗ trợ |
-| Corpus/index drift | Evidence đầu vào thay đổi | Snapshot và manifest |
-| Tool fixture thiếu thực tế | Benchmark không phản ánh side effects thật | Sandbox fixtures có coverage |
-| Prompt injection chưa có trong dataset | Không đo được threat chưa thử | Threat-model-driven test cases |
-| Cluster dependence | Effective N thấp hơn raw N | Cluster-aware analysis |
-| Missing not at random | Case khó bị mất verdict nhiều hơn | Coverage analysis và sensitivity analysis |
-| Multiple testing | Tăng nguy cơ false discoveries | Pre-registration và correction |
-| Optional stopping | Sai lệch alpha khi peeking | Fixed/sequential design phù hợp |
-| External validity | Kết quả không tự chuyển sang domain khác | Validation trên target population mới |
+| Sampling bias | Unrepresentative sample | Improve frame and stratification |
+| Ground-truth errors | Systematic label mistakes | Domain review and versioned labels |
+| Judge bias | Evaluator errs in a consistent direction | Human calibration, blind review |
+| Model alias drift | Unlogged backend changes | Resolved revision/metadata if supported by provider |
+| Corpus/index drift | Input evidence shifts | Snapshots and manifests |
+| Unrealistic tool fixtures | Benchmark misses real side effects | Sandbox fixtures with realistic coverage |
+| Prompt injection absent from dataset | Cannot measure untested threats | Threat-model-driven test cases |
+| Cluster dependence | Effective N is below raw N | Cluster-aware analysis |
+| Missing not at random | Hard cases drop verdicts disproportionately | Coverage analysis and sensitivity analysis |
+| Multiple testing | Inflates false discoveries | Pre-registration and correction |
+| Optional stopping | Distorts alpha via peeking | Appropriate fixed/sequential design |
+| External validity | Results do not automatically transfer to new domains | Validate on the new target population |
 
-Một khoảng tin cậy rất hẹp vẫn có thể **đo chính xác một benchmark không đại diện**. Statistical precision và validity là hai vấn đề riêng.
+A very narrow confidence interval can still **precisely measure an unrepresentative benchmark**. Statistical precision and validity are two distinct concerns.
 
-## 25. Checklist trước khi công bố kết luận
+## 25. Checklist before publishing conclusions
 
-- [ ] Population và quyết định cần hỗ trợ được nêu rõ.
-- [ ] Sampling frame, exclusions và cách chọn case được version hóa.
-- [ ] Đơn vị quan sát phân biệt case, cluster, run, attempt và assessment.
-- [ ] Cỡ mẫu được planning theo precision hoặc MDE/power trước khi chạy.
-- [ ] Nếu chưa biết tỷ lệ dự kiến, giả định planning bảo thủ được giải thích.
-- [ ] Với paired A/B, dùng paired design và tính đến discordant-pair rate.
-- [ ] Có điều chỉnh clustering/stratification khi case phụ thuộc.
-- [ ] Số case độc lập không bị nhầm với N×R repeated verdicts.
-- [ ] Báo point estimate, N, CI và phương pháp tính.
-- [ ] Critical zero-event được diễn giải bằng upper bound, không tuyên bố rủi ro bằng 0.
-- [ ] Generator variance và judge variance được đo riêng khi cần.
-- [ ] Coverage/errors/missingness được báo theo arm và slice.
-- [ ] Judge calibration, label quality và evidence snapshots được kiểm tra.
-- [ ] Multiple comparisons và stopping rule đã được đăng ký.
-- [ ] Statistical significance được phân biệt với practical significance.
-- [ ] Kết luận causal chỉ đưa ra khi thiết kế kiểm soát được confounders.
-- [ ] Report nêu rõ phạm vi generalization và các domain chưa được kiểm thử.
-- [ ] Critical failures có human review và veto policy phù hợp.
-- [ ] Latency/token/cost được tính trên metric scope và rate card rõ ràng.
+- [ ] Target population and decision to support are explicitly stated.
+- [ ] Sampling frame, exclusions, and case selection method are versioned.
+- [ ] Observation units distinguish cases, clusters, runs, attempts, and assessments.
+- [ ] Sample size is planned for precision or MDE/power before running.
+- [ ] When expected rate is unknown, conservative planning assumptions are explained.
+- [ ] For paired A/B, a paired design is used accounting for the discordant-pair rate.
+- [ ] Clustering/stratification adjustments are applied when cases are dependent.
+- [ ] Independent case count is not confused with N×R repeated verdicts.
+- [ ] Point estimate, N, CI, and calculation method are reported.
+- [ ] Critical zero-event results are interpreted via upper bounds rather than claiming zero risk.
+- [ ] Generator variance and judge variance are measured separately when needed.
+- [ ] Coverage/errors/missingness are reported by arm and slice.
+- [ ] Judge calibration, label quality, and evidence snapshots are verified.
+- [ ] Multiple comparisons and stopping rules are pre-registered.
+- [ ] Statistical significance is distinguished from practical significance.
+- [ ] Causal conclusions are stated only when the design controls confounders.
+- [ ] Report specifies generalization scope and untested domains.
+- [ ] Critical failures have human review and an appropriate veto policy.
+- [ ] Latency/tokens/cost are computed with explicit metric scope and rate card.
 
-## Tài liệu tham khảo
+## References
 
-1. [NIST Engineering Statistics Handbook — Proportions](https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm): ước lượng tỷ lệ và khoảng tin cậy.
-2. [NIST Engineering Statistics Handbook](https://www.itl.nist.gov/div898/handbook/): sample design, precision, hypothesis testing và experimental design.
-3. [Cochran, Sampling Techniques](https://www.wiley.com/en-us/Sampling+Techniques%2C+3rd+Edition-p-9780471162407): stratified/cluster sampling và sample-size planning.
-4. [SciPy — Proportion Confidence Intervals](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats._result_classes.BinomTestResult.proportion_ci.html): các phương pháp interval cho tỷ lệ nhị thức.
+1. [NIST Engineering Statistics Handbook — Proportions](https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm): proportion estimation and confidence intervals.
+2. [NIST Engineering Statistics Handbook](https://www.itl.nist.gov/div898/handbook/): sample design, precision, hypothesis testing, and experimental design.
+3. [Cochran, Sampling Techniques](https://www.wiley.com/en-us/Sampling+Techniques%2C+3rd+Edition-p-9780471162407): stratified/cluster sampling and sample-size planning.
+4. [SciPy — Proportion Confidence Intervals](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats._result_classes.BinomTestResult.proportion_ci.html): interval methods for binomial proportions.
 5. [SciPy — Bootstrap](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.bootstrap.html): bootstrap confidence intervals.
-6. [Spring AI — Evaluation](https://docs.spring.io/spring-ai/reference/api/testing.html): evaluator và evaluation request trong kiểm thử AI.
-7. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): observations, traces và token usage.
-8. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer metrics, timers và histograms.
-9. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): percentile và histogram buckets.
-10. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): bảo vệ dữ liệu nhạy cảm trong logs/telemetry.
+6. [Spring AI — Evaluation](https://docs.spring.io/spring-ai/reference/api/testing.html): evaluators and evaluation requests in AI testing.
+7. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): observations, traces, and token usage.
+8. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer metrics, timers, and histograms.
+9. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): percentiles and histogram buckets.
+10. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): protecting sensitive data in logs and telemetry.
 
-> **Ghi nhớ:** Cỡ mẫu không phải con số trang trí trong report. Nó phải bắt đầu từ population, đơn vị quan sát, metric, độ chính xác hoặc effect size cần phát hiện và cấu trúc phụ thuộc của dữ liệu. Hãy báo cả khoảng bất định, coverage, judge calibration và giới hạn sampling. Một benchmark lớn nhưng thiên lệch vẫn có thể dẫn đến kết luận sai; một benchmark nhỏ nhưng được mô tả trung thực có thể giúp nhóm biết chính xác điều gì cần kiểm tra tiếp.
+> **Takeaway:** Sample size is not a decorative number in a report. It must start from the population, observation unit, metric, target precision or effect size, and data dependence structure. Report uncertainty intervals, coverage, judge calibration, and sampling limits together. A large yet biased benchmark can still mislead; a small yet honestly characterized benchmark tells the team exactly what to test next.

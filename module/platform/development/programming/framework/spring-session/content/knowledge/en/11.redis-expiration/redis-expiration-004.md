@@ -1,43 +1,43 @@
-# Cấu hình dọn phiên và phạm vi ảnh hưởng của lịch chạy
+# Configuring Session Cleanup and the Scope of Schedule Impact
 
-Spring Session Redis có thể đặt TTL cho dữ liệu phiên, nhưng thời điểm Redis thực sự phát thông báo hết hạn không luôn trùng chính xác với thời điểm TTL về 0. Với `RedisIndexedSessionRepository`, Spring Session bổ sung một tác vụ nền định kỳ để truy cập các khóa hết hạn đã được lập lịch, giúp Redis phát sự kiện expiration và cho repository xử lý vòng đời session.
+Spring Session Redis can set TTLs on session data, yet the moment Redis actually emits an expiration notification does not always coincide exactly with when the TTL reaches 0. With `RedisIndexedSessionRepository`, Spring Session adds a periodic background task to access scheduled expiration keys, helping Redis emit expiration events and allowing the repository to handle the session lifecycle.
 
-Lịch này được cấu hình bằng `cleanupCron` trong `@EnableRedisIndexedHttpSession` hoặc thuộc tính Spring Boot `spring.session.data.redis.cleanup-cron`. Mặc định tác vụ chạy mỗi phút. Hiểu đúng phạm vi của lịch giúp cân bằng độ trễ xử lý sự kiện với tải Redis, đặc biệt khi ứng dụng có nhiều instance cùng sử dụng một kho session.
+This schedule is configured via `cleanupCron` on `@EnableRedisIndexedHttpSession` or the Spring Boot property `spring.session.data.redis.cleanup-cron`. By default, the task runs every minute. Understanding the exact scope of this schedule helps balance event-processing latency against Redis load, especially when an application has multiple instances sharing a session store.
 
-## 1. Phân biệt TTL của session và lịch cleanup
+## 1. Distinguishing Session TTL from the Cleanup Schedule
 
-Hai cấu hình thường bị nhầm lẫn:
+Two configurations are commonly confused:
 
-- **Session timeout / TTL:** xác định khi nào một session không còn hợp lệ do không hoạt động. Repository ghi thời hạn này vào Redis.
-- **Cleanup cron:** xác định tần suất tác vụ nền của repository kiểm tra các mốc hết hạn đã được theo dõi và truy cập khóa liên quan để Redis thực hiện expiration nếu TTL đã hết.
+- **Session timeout / TTL:** determines when a session is no longer valid due to inactivity. The repository writes this expiration to Redis.
+- **Cleanup cron:** determines how often the repository's background task checks tracked expiration milestones and touches the relevant keys so Redis performs expiration if the TTL has elapsed.
 
-Ví dụ, session có thời hạn không hoạt động 30 phút. Khi hết 30 phút, session phải được xem là hết hạn theo logic ứng dụng. Tuy nhiên, Redis có thể phát thông báo expired muộn hơn vì cơ chế dọn key hết hạn của Redis không cam kết phát event đúng ngay thời điểm TTL đạt 0. Cleanup task giúp chủ động truy cập các key tại những mốc đã dự kiến để việc phát hiện hết hạn ổn định hơn.
+For example, a session has an inactivity timeout of 30 minutes. Once 30 minutes elapse, the session must be treated as expired by application logic. However, Redis may emit the expired notification later because Redis's expired-key cleanup mechanism does not guarantee emitting an event at the exact instant TTL hits 0. The cleanup task proactively touches keys at scheduled milestones to make expiration detection more predictable.
 
-`cleanupCron` không kéo dài hay rút ngắn `maxInactiveInterval`. Thay đổi cron từ mỗi phút sang mỗi năm phút không làm session được phép hoạt động lâu hơn năm phút; nó chỉ thay đổi nhịp của tác vụ nền hỗ trợ xử lý expiration.
+`cleanupCron` neither extends nor shortens `maxInactiveInterval`. Changing the cron from every minute to every five minutes does not allow a session to stay valid five minutes longer; it only changes the cadence of the background task assisting expiration handling.
 
-## 2. Vì sao RedisIndexedSessionRepository có cleanup task?
+## 2. Why Does RedisIndexedSessionRepository Have a Cleanup Task?
 
-`RedisIndexedSessionRepository` lưu session và các chỉ mục phụ trợ trong Redis. Repository cũng cần nhận biết khi session bị xóa hoặc hết hạn để phát các sự kiện như `SessionDeletedEvent` và `SessionExpiredEvent`. Những sự kiện này có thể được ứng dụng sử dụng để đóng WebSocket liên quan đến session, giải phóng tài nguyên hoặc cập nhật trạng thái quan sát.
+`RedisIndexedSessionRepository` stores sessions and auxiliary indexes in Redis. The repository also needs to detect when sessions are deleted or expire so it can publish events such as `SessionDeletedEvent` and `SessionExpiredEvent`. Applications can use these events to close WebSockets tied to a session, release resources, or update observability state.
 
-Redis cung cấp keyspace notifications. Khi một key hết hạn hoặc bị xóa, Redis có thể phát thông báo đến các subscriber. Spring Session sử dụng các thông báo này để xác định session liên quan và thực hiện xử lý vòng đời.
+Redis provides keyspace notifications. When a key expires or is deleted, Redis can emit notifications to subscribers. Spring Session uses these notifications to identify the corresponding session and perform lifecycle processing.
 
-Tuy nhiên, Redis có thể chỉ phát thông báo expired khi key được truy cập hoặc khi cơ chế active expiration của Redis chọn dọn key đó. Một key không được truy cập có thể vẫn nằm trong bộ nhớ sau thời điểm TTL về 0. Vì vậy, chỉ dựa vào thông báo tự nhiên của Redis có thể khiến `SessionExpiredEvent` đến trễ.
+However, Redis may emit expired notifications only when a key is accessed or when Redis's active expiration mechanism happens to clean up that key. An unaccessed key can remain in memory after its TTL reaches 0. Relying solely on passive/organic Redis notifications can therefore delay `SessionExpiredEvent`.
 
-Cleanup task giải quyết khoảng trễ này bằng cách đọc các mapping expiration đã được lập lịch và truy cập các khóa hết hạn tương ứng. Việc truy cập khiến Redis tự kiểm tra TTL; nếu TTL đã hết, Redis thực hiện xóa key và phát keyspace notification. Repository sau đó xử lý thông báo và phát sự kiện Spring tương ứng.
+The cleanup task bridges this delay by reading scheduled expiration mappings and touching the corresponding expiration keys. Accessing the key prompts Redis to check its TTL; if the TTL has elapsed, Redis deletes the key and emits a keyspace notification. The repository then processes the notification and publishes the corresponding Spring event.
 
-## 3. Cấu trúc expiration key trong Redis
+## 3. Expiration Key Structure in Redis
 
-Để giữ dữ liệu session đủ lâu cho quá trình xử lý event, indexed repository không đặt TTL hết hạn trực tiếp trên hash session theo đúng thời điểm session hết hạn. Thay vào đó, repository sử dụng một khóa expiration riêng và các bucket theo mốc thời gian.
+To retain session data long enough for event processing, the indexed repository does not set the expiration TTL directly on the session hash to the exact moment the session expires. Instead, the repository uses a separate expiration key and time-bucketed sets.
 
-Với namespace mặc định `spring:session`, các key minh họa có dạng:
+With the default `spring:session` namespace, illustrative keys look like:
 
-| Loại key | Ví dụ | Mục đích |
+| Key type | Example | Purpose |
 |---|---|---|
-| Session hash | `spring:session:sessions:<id>` | Lưu thuộc tính và metadata của session |
-| Session expiration key | `spring:session:sessions:expires:<id>` | Có TTL tại thời điểm session cần hết hạn và phát notification |
-| Expiration bucket | `spring:session:expirations:<minute>` | Theo dõi các expiration key dự kiến hết hạn quanh một phút |
+| Session hash | `spring:session:sessions:<id>` | Stores session attributes and metadata |
+| Session expiration key | `spring:session:sessions:expires:<id>` | Has a TTL at the time the session should expire and emit a notification |
+| Expiration bucket | `spring:session:expirations:<minute>` | Tracks expiration keys expected to expire around a given minute |
 
-Một luồng lưu session có thể tạo các thao tác Redis tương đương:
+A session save flow can produce equivalent Redis operations such as:
 
 ```redis
 HSET spring:session:sessions:<id> creationTime <timestamp>
@@ -51,44 +51,44 @@ SADD spring:session:expirations:<minute> expires:<id>
 EXPIRE spring:session:expirations:<minute> 2100
 ```
 
-Các con số trên minh họa session timeout 30 phút. Trong cách lưu của indexed repository, hash session có thể được giữ thêm khoảng năm phút sau thời điểm hết hạn thực tế để Spring Session còn đọc được dữ liệu cần thiết khi xử lý sự kiện. Khóa `expires:<id>` hết hạn theo thời điểm session cần kết thúc. Expiration bucket gom các khóa theo phút để tác vụ nền có thể tìm những khóa sắp hoặc đã đến hạn.
+These numbers illustrate a 30-minute session timeout. In the indexed repository storage layout, the session hash may be kept for roughly five extra minutes after the actual expiration time so Spring Session can still read necessary data while handling events. The `expires:<id>` key expires at the time the session should end. Expiration buckets group keys by minute so the background task can find keys that are due or overdue.
 
-Tên key, cấu trúc nội bộ và khoảng thời gian giữ thêm là chi tiết triển khai; ứng dụng không nên phụ thuộc trực tiếp vào chúng như một API ổn định. Hãy dùng repository API và tài liệu của đúng phiên bản Spring Session.
+Key names, internal structures, and extra retention windows are implementation details; applications should not depend directly on them as a stable API. Rely on the repository API and documentation for your exact Spring Session version.
 
-## 4. Cleanup task truy cập key thay vì tự xóa session
+## 4. The Cleanup Task Touches Keys Instead of Directly Deleting Sessions
 
-Khi chạy, cleanup task lấy các expiration bucket đã đến thời điểm cần kiểm tra và truy cập các expiration key được liệt kê trong đó. Nó không đơn giản xóa tất cả session có mặt trong bucket.
+When it runs, the cleanup task retrieves expiration buckets that have reached their check time and touches the expiration keys listed in them. It does not simply delete every session present in the bucket.
 
-Lý do là mapping expiration có thể không hoàn toàn đồng bộ với thay đổi session. Ví dụ, một request mới có thể gia hạn session gần cùng lúc cleanup task xử lý bucket cũ. Nếu task tự gửi `DEL` cho session key dựa trên mapping cũ, nó có thể xóa nhầm một session vừa được gia hạn.
+The reason is that expiration mappings may not be completely synchronized with session updates. For example, a new request might renew a session right around the time the cleanup task processes an older bucket. If the task sent `DEL` on the session key based on a stale mapping, it could accidentally delete a freshly renewed session.
 
-Bằng cách chỉ truy cập expiration key, Redis tự áp dụng TTL hiện tại của key. Nếu TTL chưa hết, key vẫn tồn tại và session không bị xóa chỉ vì cleanup task đã chạy. Nếu TTL đã hết, Redis thực hiện expiration và phát notification theo cấu hình. Cách làm này giảm rủi ro race condition giữa request gia hạn session và tác vụ cleanup.
+By only touching the expiration key, Redis itself enforces the key's current TTL. If the TTL has not elapsed, the key remains and the session is not deleted just because the cleanup task ran. If the TTL has elapsed, Redis performs expiration and emits a notification as configured. This approach reduces the risk of race conditions between session-renewing requests and the cleanup task.
 
-Cleanup task vì vậy là cơ chế hỗ trợ expiration notification và xử lý các mapping thời hạn. Nó không phải một batch job nghiệp vụ để tự quyết định người dùng nào bị đăng xuất.
+The cleanup task is thus a mechanism supporting expiration notifications and expiration mapping processing. It is not a business batch job that decides on its own which users to log out.
 
-## 5. Lịch mặc định và cú pháp cron
+## 5. Default Schedule and Cron Syntax
 
-`RedisIndexedSessionRepository` mặc định chạy cleanup task mỗi phút. Biểu thức Spring cron sử dụng sáu trường, bắt đầu bằng giây:
+`RedisIndexedSessionRepository` runs the cleanup task every minute by default. Spring cron expressions use six fields, starting with seconds:
 
 ```text
 second minute hour day-of-month month day-of-week
 ```
 
-Một số ví dụ:
+Some examples:
 
-| Biểu thức | Lịch chạy |
+| Expression | Schedule |
 |---|---|
-| `0 * * * * *` | Đầu mỗi phút |
-| `0 */2 * * * *` | Mỗi hai phút |
-| `0 */5 * * * *` | Mỗi năm phút |
-| `0 0 * * * *` | Đầu mỗi giờ |
+| `0 * * * * *` | Top of every minute |
+| `0 */2 * * * *` | Every two minutes |
+| `0 */5 * * * *` | Every five minutes |
+| `0 0 * * * *` | Top of every hour |
 
-Ví dụ, `0 */5 * * * *` chạy ở giây 0 của các phút chia hết cho 5. Đây là cú pháp cron của Spring, không nên sao chép nguyên xi biểu thức năm trường của một cron daemon Unix.
+For example, `0 */5 * * * *` runs at second 0 of minutes divisible by 5. This is Spring cron syntax; do not copy a five-field Unix cron daemon expression verbatim.
 
-Mặc định mỗi phút thường là điểm bắt đầu hợp lý. Chỉ thay đổi khi có dữ liệu vận hành cho thấy tần suất hiện tại tạo tải không cần thiết hoặc độ trễ xử lý expiration không đáp ứng yêu cầu.
+The one-minute default is usually a reasonable starting point. Only change it when operational data shows the current frequency creates unnecessary load or expiration processing latency fails to meet requirements.
 
-## 6. Cấu hình bằng @EnableRedisIndexedHttpSession
+## 6. Configuring via @EnableRedisIndexedHttpSession
 
-Khi ứng dụng Servlet dùng cấu hình Spring Session tường minh, có thể đặt `cleanupCron` ngay trên annotation:
+When a Servlet application uses explicit Spring Session configuration, you can set `cleanupCron` directly on the annotation:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -104,9 +104,9 @@ public class RedisSessionConfiguration {
 }
 ```
 
-Ví dụ này đặt timeout mặc định 30 phút và yêu cầu cleanup task chạy mỗi hai phút. `redisNamespace` tách dữ liệu session của ứng dụng khỏi ứng dụng khác dùng chung Redis.
+This example sets a 30-minute default timeout and instructs the cleanup task to run every two minutes. `redisNamespace` isolates this application's session data from other applications sharing Redis.
 
-Nếu muốn giữ lịch mặc định, có thể bỏ thuộc tính `cleanupCron`. Nếu muốn tắt tác vụ định kỳ, Spring hỗ trợ giá trị `Scheduled.CRON_DISABLED`:
+To keep the default schedule, omit the `cleanupCron` attribute. To disable the periodic task, Spring supports `Scheduled.CRON_DISABLED`:
 
 ```java
 import org.springframework.scheduling.annotation.Scheduled;
@@ -120,13 +120,13 @@ public class RedisSessionConfiguration {
 }
 ```
 
-Giá trị này tắt lịch cleanup của repository. TTL Redis vẫn được thiết lập cho các key và Redis vẫn có thể phát notification khi tự dọn key hết hạn. Tuy nhiên, không còn tác vụ định kỳ chủ động truy cập expiration key, nên event có thể đến trễ hơn khi Redis chưa tự chọn key đó để active expiration.
+This value disables the repository's cleanup schedule. Redis TTLs are still set on the keys and Redis can still emit notifications when it removes expired keys on its own. However, there is no longer a periodic task proactively touching expiration keys, so events may arrive later if Redis has not yet selected those keys for active expiration.
 
-Không tắt cleanup chỉ để giảm một ít Redis command nếu ứng dụng phụ thuộc vào sự kiện hết hạn để dọn WebSocket hoặc tài nguyên khác. Hãy đo độ trễ và kiểm thử tác động trước khi thay đổi.
+Do not disable cleanup merely to save a few Redis commands if your application depends on expiration events to clean up WebSockets or other resources. Measure latency and test the impact before changing it.
 
-## 7. Cấu hình bằng Spring Boot properties
+## 7. Configuring via Spring Boot Properties
 
-Nếu dùng Spring Boot auto-configuration với indexed repository, có thể đặt cron trong `application.yml`:
+If you use Spring Boot auto-configuration with the indexed repository, you can set the cron in `application.yml`:
 
 ```yaml
 spring:
@@ -143,9 +143,9 @@ spring:
     timeout: 30m
 ```
 
-Thuộc tính `spring.session.data.redis.cleanup-cron` chỉ có ý nghĩa khi repository được chọn là `indexed`. Repository Redis cơ bản không có cùng cleanup task và không sử dụng thuộc tính này. Các phiên bản Spring Boot cũ có thể chưa hỗ trợ thuộc tính hoặc prefix giống hiện tại; hãy kiểm tra configuration metadata của phiên bản dự án đang chạy.
+The `spring.session.data.redis.cleanup-cron` property only applies when the repository type is `indexed`. The basic Redis repository does not share this cleanup task and does not use this property. Older Spring Boot versions may not support the exact same property or prefix; check the configuration metadata of your project's running version.
 
-Nếu cần tắt lịch trong cấu hình Boot, có thể dùng giá trị cron disabled được Spring hỗ trợ:
+If you need to disable the schedule in Boot configuration, you can use the Spring-supported disabled cron value:
 
 ```yaml
 spring:
@@ -156,70 +156,70 @@ spring:
         cleanup-cron: "-"
 ```
 
-Khi dùng auto-configuration, không cần đồng thời bật `@EnableRedisIndexedHttpSession` chỉ để đặt cron. Chọn một đường cấu hình để tránh hai cơ chế cùng tạo repository hoặc filter.
+When using auto-configuration, do not also add `@EnableRedisIndexedHttpSession` just to set the cron. Choose one configuration path to avoid both mechanisms creating repositories or filters simultaneously.
 
-## 8. Phạm vi ảnh hưởng của cleanup cron
+## 8. Scope of Impact of Cleanup Cron
 
-Lịch cleanup có phạm vi hẹp hơn session timeout. Cần phân biệt những thành phần sau:
+The cleanup schedule has a narrower scope than session timeout. Distinguish the following components:
 
-| Thành phần | Bị cleanup cron điều khiển? | Ý nghĩa |
+| Component | Controlled by cleanup cron? | Meaning |
 |---|---|---|
-| `maxInactiveInterval` | Không | Quyết định thời hạn không hoạt động của session |
-| TTL trên Redis key | Không trực tiếp | Redis áp dụng thời hạn đã được repository ghi |
-| Cleanup task của indexed repository | Có | Quyết định tần suất truy cập các expiration mapping/key |
-| Keyspace notifications | Không trực tiếp | Quyết định Redis có phát thông báo hết hạn/xóa hay không |
-| `SessionExpiredEvent` | Ảnh hưởng gián tiếp | Event phụ thuộc notification và thời điểm task/Redis phát hiện expiration |
-| Cookie ở trình duyệt | Không | Cookie được xử lý bởi resolver và thuộc tính cookie |
-| Repository JDBC | Không | JDBC có lịch cleanup riêng |
+| `maxInactiveInterval` | No | Determines the inactivity timeout of the session |
+| TTL on Redis keys | Not directly | Redis enforces the expiration written by the repository |
+| Indexed repository cleanup task | Yes | Determines how often expiration mappings/keys are touched |
+| Keyspace notifications | Not directly | Determines whether Redis emits expiration/deletion notifications |
+| `SessionExpiredEvent` | Indirectly affected | Event depends on notifications and when the task/Redis detects expiration |
+| Browser cookie | No | Cookies are handled by the resolver and cookie attributes |
+| JDBC repository | No | JDBC has its own cleanup schedule |
 
-Do đó, giảm cron không phải cách kéo dài session; tăng cron cũng không phải cách làm session hết hạn sớm hơn. Cookie còn tồn tại sau khi session hết hạn cũng không làm session sống lại. `SessionRepository` vẫn phải từ chối session đã hết hạn theo thời gian của nó.
+Therefore, slowing down the cron is not a way to extend sessions; speeding up the cron is not a way to expire sessions earlier either. A cookie surviving after the session expires does not revive the session. `SessionRepository` must still reject expired sessions based on their timestamps.
 
-Cleanup cron trong bài này áp dụng cho `RedisIndexedSessionRepository` của Spring Session Servlet. `RedisSessionRepository` không có cùng cơ chế indexed expiration cleanup. Repository reactive có API tùy chỉnh cleanup riêng; không áp dụng máy móc thuộc tính Servlet này cho WebFlux. JDBC cũng có thuộc tính cleanup cron độc lập, không dùng `spring.session.data.redis.cleanup-cron`.
+The cleanup cron in this guide applies to `RedisIndexedSessionRepository` for Spring Session Servlet. `RedisSessionRepository` does not have the same indexed expiration cleanup mechanism. Reactive repositories have their own cleanup customization APIs; do not mechanically apply this Servlet property to WebFlux. JDBC also has an independent cleanup cron property and does not use `spring.session.data.redis.cleanup-cron`.
 
-## 9. Phạm vi lịch chạy trong hệ thống nhiều instance
+## 9. Schedule Scope in Multi-Instance Systems
 
-Một biểu thức cron được cấu hình trong ApplicationContext của ứng dụng. Khi ứng dụng triển khai nhiều replica và mỗi replica tạo một `RedisIndexedSessionRepository`, cần giả định mỗi context có thể đăng ký lịch cleanup cục bộ của nó.
+A cron expression is configured within the application's ApplicationContext. When an application deploys multiple replicas and each replica creates a `RedisIndexedSessionRepository`, assume each context can register its own local cleanup schedule.
 
-Ví dụ có ba instance cùng dùng namespace `orders:session`:
+For example, three instances sharing the `orders:session` namespace:
 
 ```mermaid
 flowchart TB
-    A["App instance A<br/>cleanup cron"] --> R[("Redis dùng chung")]
+    A["App instance A<br/>cleanup cron"] --> R[("Shared Redis")]
     B["App instance B<br/>cleanup cron"] --> R
     C["App instance C<br/>cleanup cron"] --> R
     R --> E["Expiration keys / buckets"]
 ```
 
-Các instance cùng truy cập một tập expiration mapping. Điều đó có thể tạo các lượt kiểm tra trùng nhau và tăng số Redis command. Cron không tự cung cấp cơ chế bầu chọn leader hay distributed lock để bảo đảm chỉ một instance chạy.
+Instances access the same set of expiration mappings. That can produce overlapping checks and increase Redis command counts. Cron itself provides no leader election or distributed lock to ensure only one instance runs.
 
-Repository được thiết kế để truy cập expiration key và để Redis áp dụng TTL, thay vì xóa session key theo một danh sách có thể cũ. Dù vậy, không nên tăng số replica hoặc đặt cron quá dày mà không đo tải. Khi scale out, số lịch cục bộ cũng có thể tăng theo số ApplicationContext.
+The repository is designed to touch expiration keys and let Redis enforce TTL, rather than deleting session keys from a potentially stale list. Even so, do not increase replica count or set an overly aggressive cron without measuring load. As you scale out, the number of local schedules can grow with the number of ApplicationContexts.
 
-Các nguyên tắc vận hành:
+Operational principles:
 
-- Giữ cấu hình cron nhất quán giữa các instance trong cùng ứng dụng.
-- Dùng cùng namespace, timeout và cấu hình repository trong toàn cụm.
-- Theo dõi Redis command rate và độ trễ khi tăng số replica.
-- Không dựa vào cleanup cron như cơ chế đảm bảo một side effect chỉ chạy đúng một lần.
-- Nếu nghiệp vụ yêu cầu xử lý đúng một lần hoặc audit bền vững, dùng message broker/outbox và idempotency thay cho session cleanup event.
-- Tránh cho nhiều ứng dụng độc lập dùng chung namespace nếu chúng không có cùng vòng đời session.
+- Keep the cron configuration consistent across instances of the same application.
+- Use the same namespace, timeout, and repository configuration across the cluster.
+- Monitor Redis command rate and latency as replica counts grow.
+- Do not rely on the cleanup cron as a mechanism guaranteeing that a side effect runs only once.
+- If business logic requires exactly-once processing or durable auditing, use a message broker/outbox and idempotency instead of session cleanup events.
+- Avoid sharing a namespace across multiple independent applications if they do not share the same session lifecycle.
 
-## 10. Keyspace notifications phải được cấu hình đúng
+## 10. Keyspace Notifications Must Be Configured Properly
 
-Cleanup task truy cập expiration key để Redis phát event khi TTL đã hết. Nhưng ứng dụng vẫn cần Redis keyspace notifications được bật cho nhóm sự kiện Spring Session sử dụng.
+The cleanup task touches expiration keys so Redis emits an event when TTL has elapsed. Still, the application requires Redis keyspace notifications to be enabled for the event groups used by Spring Session.
 
-Một cấu hình thường gặp là:
+A common configuration is:
 
 ```text
 notify-keyspace-events Egx
 ```
 
-Trong đó các cờ bật keyevent notifications cùng nhóm generic và expired event cần thiết. Có thể kiểm tra cấu hình Redis trong môi trường được phép:
+These flags enable keyevent notifications along with the required generic and expired event groups. You can inspect Redis configuration in permitted environments:
 
 ```redis
 CONFIG GET notify-keyspace-events
 ```
 
-Spring Session có thể tự yêu cầu cấu hình notifications khi khởi tạo. Trong môi trường Redis được bảo vệ, nhà cung cấp có thể chặn `CONFIG SET` hoặc không cấp quyền thay đổi cấu hình. Khi đó, quản trị viên cần bật notifications ở cấu hình Redis managed service trước, và ứng dụng có thể tắt thao tác tự cấu hình bằng bean:
+Spring Session can attempt to configure notifications itself during initialization. In secured Redis environments, the provider may block `CONFIG SET` or withhold configuration permissions. In that case, an administrator must enable notifications in the managed Redis service configuration first, and the application can disable automatic configuration using a bean:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -236,91 +236,90 @@ public class RedisNotificationConfiguration {
 }
 ```
 
-`ConfigureRedisAction.NO_OP` có nghĩa ứng dụng không tự thay đổi `notify-keyspace-events`. Nó không bật notifications thay cho Redis. Nếu dùng `NO_OP` mà quản trị viên chưa bật cấu hình phù hợp, event expiration/deletion có thể không được chuyển đến listener của Spring Session.
+`ConfigureRedisAction.NO_OP` means the application does not modify `notify-keyspace-events` itself. It does not enable notifications on Redis's behalf. If you use `NO_OP` without an administrator having already enabled the proper configuration, expiration/deletion events may not be delivered to Spring Session listeners.
 
-Không dùng `CONFIG SET` tùy tiện trên production nếu cấu hình Redis được quản lý tập trung. Thay đổi notification có thể ảnh hưởng ứng dụng khác cùng Redis instance.
+Do not run `CONFIG SET` arbitrarily in production if Redis configuration is managed centrally. Changing notifications can affect other applications sharing the same Redis instance.
 
-## 11. Chọn tần suất theo độ trễ và tải
+## 11. Choosing Frequency Based on Latency and Load
 
-Tần suất cleanup là một lựa chọn vận hành. Chạy thường xuyên hơn có thể làm expiration event được kích hoạt gần thời điểm dự kiến hơn, nhưng cũng tăng lượt đọc các expiration bucket. Chạy thưa hơn giảm hoạt động nền, nhưng có thể làm event xử lý muộn hơn khi Redis chưa tự dọn key.
+Cleanup frequency is an operational trade-off. Running more frequently can trigger expiration events closer to the expected time, but also increases reads against expiration buckets. Running less frequently reduces background activity, though events may be processed later if Redis has not yet removed keys on its own.
 
-| Mục tiêu | Hướng cấu hình | Điều cần quan sát |
+| Goal | Configuration direction | What to observe |
 |---|---|---|
-| Bắt đầu với hành vi mặc định | Giữ `0 * * * * *` | Redis command rate và event latency |
-| Giảm lượt quét khi tải nền đáng kể | Cân nhắc chu kỳ vài phút | Độ trễ `SessionExpiredEvent` và số key hết hạn còn tồn |
-| Cần event được phát hiện sớm hơn | Giữ hoặc tăng tần suất so với mặc định nếu phù hợp | CPU/network Redis và tải trên từng instance |
-| Không cần cleanup event | Chỉ cân nhắc disable sau khi đánh giá phụ thuộc | Tác động tới listener, WebSocket và tài nguyên liên quan |
+| Start with default behavior | Keep `0 * * * * *` | Redis command rate and event latency |
+| Reduce scans when background load is significant | Consider a multi-minute interval | `SessionExpiredEvent` latency and remaining expired keys |
+| Need events detected sooner | Keep or increase frequency vs. default if appropriate | Redis CPU/network and per-instance load |
+| Do not need cleanup events | Consider disabling only after evaluating dependencies | Impact on listeners, WebSockets, and related resources |
 
-Không có một cron expression tối ưu cho mọi hệ thống. Hãy dùng dữ liệu về số session, phân bố thời điểm hết hạn, số replica và chi phí Redis để lựa chọn. Nếu event chỉ dùng cho telemetry, độ trễ vài phút có thể chấp nhận được. Nếu event đóng kết nối hoặc giải phóng tài nguyên cần thiết, cần kiểm thử kỹ trước khi giảm tần suất.
+There is no single optimal cron expression for every system. Use data on session counts, expiration distribution over time, replica count, and Redis cost to decide. If events are only used for telemetry, a few minutes of delay may be acceptable. If events close connections or release critical resources, test thoroughly before reducing frequency.
 
-## 12. Chẩn đoán khi session hết hạn nhưng cleanup hoặc event chậm
+## 12. Diagnosing When Sessions Expire Yet Cleanup or Events Are Slow
 
-Khi người dùng đã hết phiên nhưng dữ liệu hoặc tài nguyên liên quan vẫn còn, cần tách việc xác thực session khỏi việc dọn key và xử lý event.
+When a user's session has expired yet related data or resources remain, separate session validation from key cleanup and event handling.
 
-Thực hiện theo thứ tự:
+Proceed in order:
 
-1. Kiểm tra `maxInactiveInterval` và thời điểm truy cập cuối của session.
-2. Xác nhận repository thực tế là `RedisIndexedSessionRepository` nếu ứng dụng đang phụ thuộc cleanup cron và indexed events.
-3. Kiểm tra `cleanupCron` hoặc `spring.session.data.redis.cleanup-cron` có được bind như dự kiến không.
-4. Xác nhận scheduler của ứng dụng đang hoạt động và không có lỗi khi task truy cập Redis.
-5. Kiểm tra `notify-keyspace-events` có bao gồm cấu hình cần thiết.
-6. Kiểm tra Redis message listener container còn kết nối và nhận notification.
-7. Xác nhận namespace mà repository dùng trùng với namespace đang quan sát trong Redis.
-8. Kiểm tra các instance có cùng phiên bản và cấu hình, tránh một node dùng indexed còn node khác dùng repository cơ bản.
-9. Kiểm tra log và metric để phân biệt lỗi Redis, lỗi subscriber, lỗi scheduled task và lỗi listener ứng dụng.
+1. Check the session's `maxInactiveInterval` and last accessed time.
+2. Confirm the actual repository is `RedisIndexedSessionRepository` if the application depends on cleanup cron and indexed events.
+3. Check whether `cleanupCron` or `spring.session.data.redis.cleanup-cron` is bound as expected.
+4. Confirm the application's scheduler is running and no errors occur when the task accesses Redis.
+5. Check that `notify-keyspace-events` includes the required flags.
+6. Check that the Redis message listener container remains connected and receives notifications.
+7. Confirm the namespace used by the repository matches the namespace observed in Redis.
+8. Check that all instances share the same version and configuration, avoiding one node using indexed while another uses the basic repository.
+9. Inspect logs and metrics to distinguish Redis errors, subscriber errors, scheduled task failures, and application listener errors.
 
-Một session hết hạn về logic không nên được chấp nhận chỉ vì key hash còn tồn tại tạm thời. `findById` của repository kiểm tra trạng thái hết hạn và không trả session đã hết hạn. Cleanup task và event chủ yếu hỗ trợ dọn dữ liệu vật lý cùng tài nguyên phụ thuộc.
+A logically expired session should not be accepted merely because the hash key temporarily remains. The repository's `findById` checks expiration state and does not return expired sessions. The cleanup task and events primarily support physical data cleanup and dependent resources.
 
-Nếu Redis notification không hoạt động, đừng tăng tần suất cron một cách mù quáng. Task truy cập key có thể giúp Redis phát event khi key đã hết TTL, nhưng không thay thế cấu hình keyspace notification hoặc kết nối subscriber.
+If Redis notifications are not working, do not blindly increase cron frequency. The task touches keys to help Redis emit events when TTL has elapsed, but it does not replace keyspace notification configuration or subscriber connectivity.
 
-## 13. Kiểm thử cleanup cron
+## 13. Testing Cleanup Cron
 
-Nên kiểm thử bằng Redis thật hoặc môi trường tương đương production vì mock repository không mô phỏng TTL và keyspace notifications đầy đủ.
+Test against real Redis or a production-equivalent environment because mock repositories do not fully simulate TTL and keyspace notifications.
 
-Một kịch bản kiểm thử:
+A test scenario:
 
-1. Cấu hình indexed repository với timeout ngắn trong profile test.
-2. Đặt cron cleanup ở tần suất ngắn phù hợp với thời gian test.
-3. Tạo session và xác nhận các key session/expiration được tạo trong namespace dự kiến.
-4. Không gửi request tiếp tục session cho đến khi timeout.
-5. Chờ Redis expiration và cleanup task xử lý bucket tương ứng.
-6. Xác nhận repository không còn trả session đã hết hạn.
-7. Lắng nghe `SessionExpiredEvent` và xác nhận event được phát khi keyspace notifications hoạt động.
-8. Thử tắt notification trong một môi trường test riêng để quan sát khác biệt giữa session không còn hợp lệ và event chưa được nhận.
-9. Chạy hai instance cùng namespace để xác định tác động của lịch cleanup lặp và kiểm tra không có side effect nghiệp vụ bị nhân đôi.
-10. Thử tắt cleanup task và xác nhận TTL vẫn được áp dụng, đồng thời ghi nhận event có thể trễ hơn.
+1. Configure the indexed repository with a short timeout in a test profile.
+2. Set the cleanup cron to a short interval suited to test runtime.
+3. Create a session and confirm the session/expiration keys are created in the expected namespace.
+4. Send no further requests to keep the session alive until timeout.
+5. Wait for Redis expiration and the cleanup task to process the corresponding bucket.
+6. Confirm the repository no longer returns the expired session.
+7. Listen for `SessionExpiredEvent` and verify the event is published when keyspace notifications are working.
+8. Disable notifications in a separate test environment to observe the difference between a session becoming invalid and an event not being received.
+9. Run two instances sharing a namespace to observe the effect of duplicate cleanup schedules and verify no business side effects are duplicated.
+10. Disable the cleanup task and verify TTL is still enforced, while noting events may arrive later.
 
-Test nên dùng timeout và cron đủ ngắn để giảm thời gian chạy, nhưng tránh kiểm tra bằng sleep cố định quá sát ranh giới thời gian. Có thể dùng Awaitility hoặc polling có giới hạn để chờ điều kiện repository/event xuất hiện. Khi test event, cần timeout tổng thể và log chẩn đoán nếu notification không đến.
+Tests should use short enough timeouts and crons to keep runtime low, while avoiding fixed sleeps right on timing boundaries. Use Awaitility or bounded polling to wait for repository/event conditions to appear. When testing events, set an overall timeout and diagnostic logging if notifications do not arrive.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-**Tăng cleanup cron để kéo dài session.** Cron không điều chỉnh timeout. Hãy cấu hình `maxInactiveInterval` nếu yêu cầu thời hạn phiên thay đổi.
+**Increasing cleanup cron frequency to extend sessions.** Cron does not adjust timeout. Configure `maxInactiveInterval` if session lifetime requirements change.
 
-**Tăng cleanup cron để xóa session sớm hơn.** Session timeout và Redis TTL quyết định thời điểm session hết hạn. Cron chỉ hỗ trợ kích hoạt việc phát hiện expiration.
+**Increasing cleanup cron frequency to delete sessions earlier.** Session timeout and Redis TTL determine when a session expires. Cron only assists in triggering expiration detection.
 
-**Cho rằng cleanup task chạy một lần trên toàn cụm.** Mỗi ApplicationContext có repository có thể đăng ký lịch riêng. Không có bảo đảm leader election chỉ từ cron expression.
+**Assuming the cleanup task runs once across the entire cluster.** Every ApplicationContext with a repository can register its own schedule. There is no leader election guarantee from a cron expression alone.
 
-**Cho rằng cron thay thế keyspace notifications.** Cleanup task truy cập key; Redis vẫn phải phát notification và Spring Session vẫn cần subscriber để chuyển event.
+**Assuming cron replaces keyspace notifications.** The cleanup task touches keys; Redis must still emit notifications and Spring Session still needs a subscriber to deliver events.
 
-**Cho rằng Redis key hết hạn là mọi dữ liệu session lập tức biến mất.** Indexed repository giữ dữ liệu session thêm một khoảng thời gian phục vụ xử lý event. Session không còn hợp lệ không đồng nghĩa mọi key vật lý đã biến mất ngay lập tức.
+**Assuming an expired Redis key means all session data disappears immediately.** The indexed repository keeps session data for an additional window to support event handling. A session becoming invalid does not mean every physical key vanished instantly.
 
-**Dùng property Redis cho JDBC hoặc WebFlux.** JDBC có cấu hình cleanup riêng; reactive Redis indexed có cơ chế tùy chỉnh cleanup khác. Cần dùng đúng repository và đúng cấu hình phiên bản.
+**Using Redis properties for JDBC or WebFlux.** JDBC has its own cleanup configuration; reactive indexed Redis has a different cleanup customization mechanism. Use the right repository and version-appropriate properties.
 
-**Tắt cron mà không kiểm tra listener.** Các tính năng như WebSocket cleanup có thể phụ thuộc session destruction event. Hãy kiểm tra mọi consumer trước khi disable.
+**Disabling cron without checking listeners.** Features such as WebSocket cleanup may depend on session destruction events. Audit all consumers before disabling.
 
-## 15. Quy trình triển khai an toàn
+## 15. Safe Deployment Process
 
-Trước khi thay đổi lịch cleanup trong production:
+Before changing the cleanup schedule in production:
 
-1. Xác nhận repository đang chạy là indexed và phiên bản Spring Session/Boot hỗ trợ thuộc tính cần dùng.
-2. Đo baseline về Redis command rate, số session, expiration event latency và số listener failure.
-3. Chọn một cron expression có mục tiêu rõ ràng, bắt đầu từ mặc định nếu chưa có dữ liệu.
-4. Thử nghiệm trong staging với số replica gần production và lượng session đại diện.
-5. Xác nhận keyspace notifications và Redis listener hoạt động.
-6. Kiểm thử session hết hạn, logout, WebSocket cleanup và chuyển request giữa các instance.
-7. Triển khai đồng nhất cron, namespace và repository type lên mọi instance.
-8. Theo dõi Redis load, lỗi scheduler, event latency và số session vật lý tồn tại sau khi hết hạn.
-9. Nếu kết quả xấu, quay lại cron mặc định và điều tra notification hoặc listener trước khi tăng thêm tần suất.
+1. Confirm the running repository is indexed and the Spring Session/Boot version supports the property you intend to use.
+2. Measure baselines for Redis command rate, session count, expiration event latency, and listener failure count.
+3. Pick a cron expression with a clear objective, starting from the default if you lack data.
+4. Test in staging with a replica count close to production and representative session volume.
+5. Confirm keyspace notifications and Redis listeners are working.
+6. Test session expiration, logout, WebSocket cleanup, and routing requests across instances.
+7. Deploy uniform cron, namespace, and repository type across all instances.
+8. Monitor Redis load, scheduler errors, event latency, and physical sessions remaining after expiration.
+9. If results degrade, revert to the default cron and investigate notifications or listeners before increasing frequency further.
 
-`cleanupCron` là một phần của cơ chế expiration của `RedisIndexedSessionRepository`. Nó giúp tác vụ nền truy cập các expiration key để Redis phát hiện key đã hết TTL và gửi notification cho Spring Session. Lịch chạy ảnh hưởng đến độ trễ xử lý expiration event và tải Redis, còn thời hạn hợp lệ của session vẫn do timeout và TTL quyết định. Trong cụm nhiều instance, cần tính đến lịch cục bộ trên từng node, cấu hình notification và khả năng xử lý lặp của listener.
-
+`cleanupCron` is one piece of `RedisIndexedSessionRepository`'s expiration mechanism. It lets a background task touch expiration keys so Redis detects elapsed TTLs and sends notifications to Spring Session. The schedule affects expiration event processing latency and Redis load, while valid session lifetime remains governed by timeout and TTL. In multi-instance clusters, account for local schedules per node, notification configuration, and listener idempotency under duplicate delivery.

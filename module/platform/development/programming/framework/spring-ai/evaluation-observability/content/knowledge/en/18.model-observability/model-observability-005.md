@@ -1,78 +1,78 @@
-# Quan sát mô hình: Phân biệt token được cache, token thông thường và thông tin không có
+# Model Observability: Distinguishing Cached Tokens, Ordinary Tokens, and Missing Information
 
-## 1. Vì sao cần phân biệt ba trường hợp?
+## 1. Why Must These Three Cases Be Kept Separate?
 
-Trong một ứng dụng Spring AI, câu hỏi gửi cho mô hình thường đi kèm system prompt, tool schemas, lịch sử hội thoại và tài liệu RAG. Khi một phần đầu vào lặp lại, một số provider hỗ trợ **prompt caching** để tái sử dụng kết quả xử lý prefix đã gặp trước đó. Caching có thể giúp giảm chi phí hoặc độ trễ, nhưng không đồng nghĩa “mô hình không dùng token”.
+In a Spring AI application, a question sent to a model often travels alongside a system prompt, tool schemas, conversation history, and RAG documents. When part of the input repeats across turns, some providers support **prompt caching** to reuse computation from previously seen prefixes. Caching can reduce cost or latency, yet it does **not** mean "the model used zero tokens."
 
-Có ba tình huống khác biệt cần giữ riêng khi đánh giá usage:
+There are three distinct cases that must be tracked separately when evaluating usage:
 
-1. **Token được đọc từ cache** (*cache read*): provider/adapter báo một lượng đầu vào đã được phục vụ từ cache.
-2. **Token thông thường** (*ordinary/uncached input*): phần token được xử lý theo nhóm không thuộc cache read/write, theo quy ước provider đã xác minh.
-3. **Thông tin không có** (*unavailable/unknown*): response hoặc adapter không cung cấp số liệu cache; không được khẳng định hit bằng 0.
+1. **Tokens read from cache** (*cache read*): the provider/adapter reports a portion of the input was served from cache.
+2. **Ordinary tokens** (*ordinary/uncached input*): the portion of input processed outside cache read/write, per verified provider conventions.
+3. **Unavailable information** (*unavailable/unknown*): the response or adapter provides no cache metrics; you must never claim zero hits.
 
-Ngoài ra còn **cache write/cache creation tokens**, tức là token được ghi vào cache để phục vụ những lượt gọi sau. Cache write là một hoạt động khác cache read và có thể bị tính phí theo quy tắc khác.
+In addition, there are **cache write / cache creation tokens**, meaning tokens written into the cache to serve future calls. A cache write is a different operation from a cache read and may be billed under different rules.
 
-Ví dụ hai phản hồi có cùng `getPromptTokens() == 1500`:
+Consider two responses with the same `getPromptTokens() == 1500`:
 
 ~~~text
-Lượt A:
+Turn A:
   promptTokens          = 1500
   cacheReadInputTokens  = 1000
   cacheWriteInputTokens = null
 
-Lượt B:
+Turn B:
   promptTokens          = 1500
   cacheReadInputTokens  = null
   cacheWriteInputTokens = null
 ~~~
 
-Ở lượt A có bằng chứng về **1.000 cached read tokens**. Ở lượt B không có chứng cứ để nói “cache hit bằng 0”: `null` có thể do adapter không hỗ trợ, provider không báo, hoặc không có hoạt động cache theo semantics của API.
+In Turn A, there is evidence of **1,000 cached read tokens**. In Turn B, there is no evidence to claim "zero cache hits": `null` could mean the adapter lacks support, the provider did not report it, or no caching occurred per the API's semantics.
 
-Bài này thuộc chương **Quan sát mô hình** của module `SPRING_AI_EVALUATION_OBSERVABILITY`: đánh giá chất lượng Spring AI qua dataset, relevance, fact checking và kiểm thử RAG/tool calling, đồng thời đo metrics, traces, chi phí và độ trễ để truy nguyên thay đổi qua phiên bản prompt/model/pipeline.
+This lesson belongs to the **Model Observability** chapter of the `SPRING_AI_EVALUATION_OBSERVABILITY` module: evaluating Spring AI quality via datasets, relevance, fact checking, and RAG/tool-calling testing while measuring metrics, traces, cost, and latency to trace changes across prompt/model/pipeline versions.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Đọc `Usage.getCacheReadInputTokens()` và `getCacheWriteInputTokens()` trong `ChatResponse`.
-- Phân biệt **null**, **zero**, **positive**, `EmptyUsage` và số liệu bất thường.
-- Hiểu phiên bản Spring AI ảnh hưởng đến `getPromptTokens()` khi có cache.
-- Biết khi nào được suy ra số ordinary input, khi nào phải trả `UNKNOWN`.
-- Viết mã Java/JUnit phân loại cache usage và phát hiện thiếu dữ liệu.
-- Theo dõi cache bằng Micrometer, trace attributes và metric ứng dụng nếu cần.
-- Ước lượng chi phí không cộng trùng cache read/write hoặc usage của tool loop.
-- Kết hợp cache efficiency với chất lượng phản hồi và độ trễ RAG.
+- Read `Usage.getCacheReadInputTokens()` and `getCacheWriteInputTokens()` in `ChatResponse`.
+- Distinguish **null**, **zero**, **positive**, `EmptyUsage`, and inconsistent numbers.
+- Understand how Spring AI versions affect `getPromptTokens()` when caching is active.
+- Know when ordinary input can be derived and when `UNKNOWN` must be reported.
+- Write Java/JUnit code to classify cache usage and detect missing data.
+- Monitor caching with Micrometer, trace attributes, and custom application metrics if needed.
+- Estimate cost without double-counting cache read/write or tool-loop usage.
+- Correlate cache efficiency with response quality and RAG latency.
 
-## 2. Các khái niệm và ranh giới
+## 2. Concepts and Boundaries
 
-| Khái niệm | Điều nó biểu diễn | Có luôn được provider báo? |
+| Concept | What It Represents | Always Reported by Provider? |
 | --- | --- | --- |
-| `promptTokens` | Token đầu vào theo giao diện usage chuẩn hóa | Không |
-| `completionTokens` | Token đầu ra được báo | Không |
-| `totalTokens` | Tổng usage theo giao diện | Không; đôi khi có thể được tính mặc định |
-| `cacheReadInputTokens` | Token đầu vào đọc từ cache | Không |
-| `cacheWriteInputTokens` | Token đầu vào ghi/tạo cache | Không |
-| `ordinaryInputTokens` | Token đầu vào không thuộc phần cache theo quy tắc billing | Không có một getter portable mặc định |
-| **Cache hit** | Lượt gọi có ít nhất một phần đầu vào tái sử dụng cache | Chỉ xác định chắc khi có evidence |
-| **Cache write** | Tạo/cập nhật cache dùng cho những lần sau | Không phải cache hit |
-| **Missing cache data** | Không có số liệu cache được báo | Không được coi như zero |
+| `promptTokens` | Input tokens per the standardized usage interface | No |
+| `completionTokens` | Reported output tokens | No |
+| `totalTokens` | Total usage per interface | No; sometimes computed by default |
+| `cacheReadInputTokens` | Input tokens read from cache | No |
+| `cacheWriteInputTokens` | Input tokens written/created in cache | No |
+| `ordinaryInputTokens` | Input tokens outside cached portions per billing rules | No default portable getter |
+| **Cache hit** | A call where at least part of input reused cache | Confirmed only when evidence exists |
+| **Cache write** | Creating/updating cache entries for future turns | Not a cache hit |
+| **Missing cache data** | No cache numbers reported | Must not be treated as zero |
 
-**Cache hit ở cấp request** khác với **tỷ lệ token được cache**: một request có một token đọc cache và một request có 2.000 token đọc cache đều được tính là “một request có hit”, nhưng lượng token tái sử dụng rất khác nhau.
+**Request-level cache hit** differs from **cached token ratio**: a request with 1 cached read token and a request with 2,000 cached read tokens both count as "one request with a hit," yet the amount of reused tokens differs vastly.
 
-### 2.1. Cache read và cache write không phải hai tên của cùng số liệu
+### 2.1. Cache Read and Cache Write Are Not Two Names for the Same Metric
 
-- `cacheReadInputTokens > 0`: có số token read được báo, tức có bằng chứng sử dụng lại nội dung đã cache.
-- `cacheWriteInputTokens > 0`: có số token được báo là ghi vào cache, có thể nhằm dùng trong tương lai.
-- Cả hai có thể cùng dương trong một lượt khi provider cho phép đọc một phần prefix và ghi phần mới.
-- Một write thành công **không chứng minh** lượt đó đã được hưởng tiết kiệm chi phí do cache read.
+- `cacheReadInputTokens > 0`: read tokens were reported, giving evidence of reusing cached content.
+- `cacheWriteInputTokens > 0`: tokens were reported as written into cache, potentially for future use.
+- Both can be positive in the same turn when a provider reads part of a prefix and writes a new suffix.
+- A successful write **does not prove** that turn achieved cache-read cost savings.
 
-### 2.2. Token thông thường có phải luôn bằng promptTokens trừ cacheRead?
+### 2.2. Does Ordinary Input Always Equal promptTokens Minus cacheRead?
 
-**Không.** Có provider biểu diễn native input tokens dưới dạng token uncached riêng; có adapter Spring AI chuẩn hóa tổng input đã bao gồm cache read/write. Khi viết phép trừ, bạn cần biết semantics của **cùng phiên bản provider/adapter**.
+**No.** Some providers represent native input tokens as separate uncached tokens; some Spring AI adapters normalize total input to already include cache read/write. Before writing a subtraction formula, you must know the semantics of the **exact provider/adapter version**.
 
-Không áp một công thức chung cho OpenAI, Anthropic, Bedrock, Gemini hay custom gateway chỉ vì chúng dùng một giao diện `Usage`.
+Do not apply one universal formula across OpenAI, Anthropic, Bedrock, Gemini, or custom gateways merely because they share the `Usage` interface.
 
-## 3. Đọc Usage trong Spring AI
+## 3. Reading Usage in Spring AI
 
-Spring AI 2.1.0 cung cấp giao diện `org.springframework.ai.chat.metadata.Usage` với các getter dùng chung:
+Spring AI 2.1.0 exposes `org.springframework.ai.chat.metadata.Usage` with common getters:
 
 ~~~java
 import org.springframework.ai.chat.metadata.Usage;
@@ -87,13 +87,13 @@ Long cacheWrite = usage.getCacheWriteInputTokens();
 Object nativeUsage = usage.getNativeUsage();
 ~~~
 
-Hai getter cache trả `Long` nullable. Giá trị `null` theo tài liệu có thể do provider không hỗ trợ hoặc không cung cấp thông tin tương ứng. Không dùng phép tự động `Objects.requireNonNullElse(cacheRead, 0L)` rồi báo là dữ liệu đo được.
+Both cache getters return a nullable `Long`. According to the docs, `null` may mean the provider does not support or did not supply the corresponding value. Never automatically run `Objects.requireNonNullElse(cacheRead, 0L)` and report it as measured data.
 
-Đường đi của dữ liệu:
+Data flow:
 
 ~~~mermaid
 flowchart TD
-    P["Prompt gồm system + user + RAG + tools"] --> M["ChatModel.call hoặc stream"]
+    P["Prompt containing system + user + RAG + tools"] --> M["ChatModel.call or stream"]
     M --> PROVIDER["Provider / model / prompt cache"]
     PROVIDER --> RESPONSE["ChatResponse"]
     RESPONSE --> META["ChatResponseMetadata"]
@@ -108,9 +108,9 @@ flowchart TD
     OBS --> TRACE["Traces / model metrics"]
 ~~~
 
-Sơ đồ chỉ mô tả luồng **khi provider có gửi metadata phù hợp**. Không phải mọi trường đều hiện diện ở mọi model và chế độ streaming.
+The diagram only describes the flow **when the provider returns the relevant metadata**. Not every field is present across all models and streaming modes.
 
-### 3.1. Ví dụ Java đọc từ ChatModel
+### 3.1. Java Example Reading from ChatModel
 
 ~~~java
 import org.springframework.ai.chat.model.ChatModel;
@@ -138,17 +138,17 @@ public final class CacheUsageReader {
 }
 ~~~
 
-Đây là ví dụ minh họa cách đọc; `null` nghĩa là **chưa có Usage để kiểm tra**, không phải model đã xử lý 0 token.
+This illustrates how to read usage; `null` means **there is no Usage available to inspect**, not that the model processed 0 tokens.
 
-### 3.2. Ví dụ qua ChatClient
+### 3.2. Example via ChatClient
 
 ~~~java
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.metadata.Usage;
 
-// chatClient đã được cấu hình trước.
+// chatClient is already configured.
 ChatResponse response = chatClient.prompt()
-        .user("Thời hạn đổi trả online là bao lâu?")
+        .user("What is the return window for online orders?")
         .call()
         .chatResponse();
 
@@ -164,17 +164,17 @@ if (usage != null) {
 }
 ~~~
 
-`call().content()` chỉ trả nội dung văn bản; dùng `chatResponse()` để truy cập usage. Không ghi raw prompt hoặc API key ra log để kiểm tra cache.
+`call().content()` returns only text; use `chatResponse()` to access usage. Do not log raw prompts or API keys when inspecting cache behavior.
 
-## 4. Thay đổi quan trọng của Spring AI từ 2.0.3
+## 4. Important Spring AI Change Since 2.0.3
 
-Theo **Spring AI Upgrade Notes**, kể từ **Spring AI 2.0.3**, hai adapter **Anthropic** và **Bedrock Converse** tính cả cache read và cache write vào `Usage.getPromptTokens()`, cũng như thuộc tính trace `gen_ai.usage.input_tokens`. Trước thay đổi đó, cách tính prompt tokens ở hai adapter có thể chỉ phản ánh phần uncached.
+According to the **Spring AI Upgrade Notes**, starting in **Spring AI 2.0.3**, both the **Anthropic** and **Bedrock Converse** adapters include cache read and cache write tokens in `Usage.getPromptTokens()`, as well as in the trace attribute `gen_ai.usage.input_tokens`. Prior to that change, prompt token counts in those adapters could reflect only the uncached portion.
 
-Với Anthropic, `getTotalTokens()` cũng đã bao gồm cached input; Bedrock đã có provider-reported total chứa các thành phần đó. Hai getter cache riêng vẫn tồn tại.
+For Anthropic, `getTotalTokens()` also includes cached input; Bedrock already provided a provider-reported total containing those components. The two dedicated cache getters remain available.
 
-**Hệ quả:** nếu ứng dụng đã từng “bù cache” bằng cách cộng `cacheRead + cacheWrite` vào `getPromptTokens()`, cần bỏ workaround đó khi dùng các adapter đã chuẩn hóa. Nếu không, bạn **đếm trùng input**.
+**Consequence:** if an application previously "compensated for cache" by adding `cacheRead + cacheWrite` onto `getPromptTokens()`, remove that workaround when using normalized adapters. Otherwise, you **double-count input**.
 
-Ví dụ mô phỏng trên bản Spring AI có logic chuẩn hóa:
+Simulated example on a Spring AI version with normalized accounting:
 
 ~~~text
 getPromptTokens()          = 2000
@@ -182,17 +182,17 @@ getCacheReadInputTokens()  = 1200
 getCacheWriteInputTokens() =  300
 getCompletionTokens()      =  180
 
-Tổng theo input + output = 2180
+Total of input + output    = 2180
 
-SAI nếu đếm:
+WRONG if counted as:
   2000 + 1200 + 300 + 180 = 3680
 ~~~
 
-Số liệu chỉ để minh họa semantics. Nếu so dữ liệu Spring AI 2.0.2 với 2.1.0, cần lưu `springAiVersion` và chuyển đổi hợp lệ hoặc giữ các chuỗi thống kê tách biệt, tránh kết luận prompt dài hơn chỉ vì **cách đếm đã thay đổi**.
+These numbers illustrate semantics only. When comparing data between Spring AI 2.0.2 and 2.1.0, store `springAiVersion` and normalize validly or keep statistical series separate so you do not mistakenly conclude prompts grew longer merely because **counting changed**.
 
-### 4.1. Native usage của Anthropic có thể khác số chuẩn hóa
+### 4.1. Anthropic Native Usage Can Differ from Normalized Numbers
 
-Giả sử response gốc provider có dạng:
+Suppose the raw provider response looks like:
 
 ~~~json
 {
@@ -205,7 +205,7 @@ Giả sử response gốc provider có dạng:
 }
 ~~~
 
-Theo ngữ nghĩa của provider trong trường hợp này, `input_tokens` là phần thông thường, còn read/write cache được báo riêng. Với adapter Spring AI đã chuẩn hóa tổng input, có thể đọc:
+Per the provider's semantics here, `input_tokens` is the ordinary portion while cache read/write are reported separately. With a Spring AI adapter that normalizes total input, you may observe:
 
 ~~~text
 Spring AI promptTokens     = 500 + 1200 + 300 = 2000
@@ -213,55 +213,55 @@ Spring AI cacheReadTokens  = 1200
 Spring AI cacheWriteTokens = 300
 ~~~
 
-**Đây không phải cách ánh xạ bắt buộc của mọi provider.** Muốn phân tích chính xác, đối chiếu dữ liệu native và version của adapter.
+**This is not a mandatory mapping for every provider.** For accurate analysis, cross-check native usage and the adapter version.
 
-## 5. Khả năng map cache usage khác nhau giữa provider
+## 5. Cache Usage Mapping Varies Across Providers
 
-Theo Spring AI Reference 2.1.0:
+According to the Spring AI Reference 2.1.0:
 
-| Provider adapter | Cache read getter | Cache write getter | Ghi chú |
+| Provider Adapter | Cache Read Getter | Cache Write Getter | Notes |
 | --- | --- | --- | --- |
-| **Anthropic** | Có | Có | Có dữ liệu cache creation/read |
-| **AWS Bedrock** | Có | Có | Theo hỗ trợ API/model tương ứng |
-| **OpenAI** | Có | Chưa được bảng hỗ trợ getter liệt kê | SDK/provider API có thể cung cấp chi tiết native khác |
-| **Google Gemini** | Có | Chưa được bảng hỗ trợ getter liệt kê | Có thể có breakdown theo modality |
-| **DeepSeek** | Không | Không | `null` không chứng minh số read thực tế bằng 0 |
-| **Mistral** | Không | Không | Phân biệt thiếu trường và không có hit |
-| **Ollama** | Không | Không | Không suy diễn cache nội bộ từ cache getter |
-| **Provider khác** | Tùy adapter/version | Tùy adapter/version | Kiểm tra API và metadata thật |
+| **Anthropic** | Yes | Yes | Provides cache creation/read data |
+| **AWS Bedrock** | Yes | Yes | Subject to corresponding API/model support |
+| **OpenAI** | Yes | Not listed in getter support table | SDK/provider API may provide other native details |
+| **Google Gemini** | Yes | Not listed in getter support table | May include per-modality breakdown |
+| **DeepSeek** | No | No | `null` does not prove actual reads are zero |
+| **Mistral** | No | No | Distinguish missing field from zero hits |
+| **Ollama** | No | No | Do not infer internal caching from cache getters |
+| **Other providers** | Depends on adapter/version | Depends on adapter/version | Check actual API and metadata |
 
-Bảng đề cập **các getter của Spring AI**, không khẳng định provider không thể có một loại cache khác hoặc không có field mới ở API riêng. API và adapter có thể được cập nhật ở thời điểm khác nhau.
+The table refers to **Spring AI getters**, not claiming that a provider lacks another cache type or newer fields in its own API. APIs and adapters can update on different schedules.
 
-### 5.1. Tại sao một provider có cache mà không thấy hit?
+### 5.1. Why Might a Cache-Capable Provider Show No Hits?
 
-Các nguyên nhân có thể là:
+Possible reasons include:
 
-- Prompt chưa đủ độ dài tối thiểu để cache.
-- Prefix thay đổi do timestamp, request ID, tool schema hoặc thứ tự message.
-- TTL hết hạn hoặc entry bị evict.
-- Routing sang vùng cache/deployment khác.
-- Request chạy ở một model hoặc chế độ không áp dụng caching.
-- Provider có hit nhưng adapter chưa ánh xạ metadata.
-- Metadata cache chỉ xuất hiện khi lời gọi/stream hoàn tất.
+- The prompt is below the minimum length required for caching.
+- The prefix changes due to timestamps, request IDs, tool schemas, or message ordering.
+- TTL expired or the entry was evicted.
+- Routing shifted to a different cache region or deployment.
+- The request ran on a model or mode where caching does not apply.
+- The provider hit cache, but the adapter has not mapped the metadata.
+- Cache metadata only arrives upon call/stream completion.
 
-**Một giá trị `null` không đủ để phân biệt các nguyên nhân này.**
+**A single `null` value is not enough to distinguish these causes.**
 
-## 6. Thiết kế trạng thái UNKNOWN, EXPLICIT_ZERO và POSITIVE
+## 6. Designing UNKNOWN, EXPLICIT_ZERO, and POSITIVE States
 
-Một hệ thống đáng tin cần lưu **giá trị** và **độ chắc chắn của giá trị đó**.
+A reliable system stores both **the value** and **the certainty of that value**.
 
-| Giá trị cache getter | Trạng thái do ứng dụng định nghĩa | Ý nghĩa |
+| Cache Getter Value | Application-Defined Status | Meaning |
 | --- | --- | --- |
-| `null` | `UNKNOWN` | Không có con số để kết luận |
-| `0L` | `EXPLICIT_ZERO` | Getter trả số 0, cần xem provenance |
-| `800L` | `POSITIVE` | Getter báo 800 cached tokens |
-| Số âm | `INVALID` | Metadata bất thường |
+| `null` | `UNKNOWN` | No number available to draw conclusions |
+| `0L` | `EXPLICIT_ZERO` | Getter returned 0; check provenance |
+| `800L` | `POSITIVE` | Getter reported 800 cached tokens |
+| Negative number | `INVALID` | Anomalous metadata |
 
-Số 0 chỉ chứng minh **đầu ra của getter bằng 0**; để khẳng định “provider có hỗ trợ cache và không có hit”, cần xác nhận object đó thật sự ánh xạ số 0 do provider gửi.
+A zero only proves **the getter returned 0**; to assert "the provider supports caching and had no hit," confirm the object actually mapped a zero sent by the provider.
 
-### 6.1. EmptyUsage khác 0 do provider báo
+### 6.1. EmptyUsage Differs from a Provider-Reported Zero
 
-Spring AI có `EmptyUsage` trả 0 cho các getter usage cơ bản. Đối tượng này có thể được dùng khi metadata usage không có:
+Spring AI has `EmptyUsage`, which returns 0 for basic usage getters. This object may be used when usage metadata is absent:
 
 ~~~java
 import org.springframework.ai.chat.metadata.EmptyUsage;
@@ -274,9 +274,9 @@ System.out.println(usage.getCompletionTokens());  // 0
 System.out.println(usage.getTotalTokens());       // 0
 ~~~
 
-**Không tự coi `EmptyUsage` là lời khẳng định provider tiêu thụ đúng 0 token.** Một `Usage` khác thực sự báo 0 có thể tồn tại; phải xét nguồn dữ liệu và tình huống.
+**Do not automatically treat `EmptyUsage` as proof the provider consumed 0 tokens.** Another `Usage` instance genuinely reporting 0 may exist; evaluate the data source and context.
 
-### 6.2. Ví dụ Java: snapshot giữ nguyên missing
+### 6.2. Java Example: Snapshot Preserving Missing Values
 
 ~~~java
 public enum CacheFieldState {
@@ -335,8 +335,8 @@ public final class CacheUsageInspector {
         Integer prompt = usage.getPromptTokens();
         Integer completion = usage.getCompletionTokens();
 
-        // Một số implementation mặc định cộng prompt + completion
-        // để tính total. Giữ null khi thiếu dữ liệu thành phần.
+        // Some implementations sum prompt + completion by default
+        // to compute total. Keep null when component data is missing.
         Integer total = prompt != null && completion != null
                 ? usage.getTotalTokens()
                 : null;
@@ -349,11 +349,11 @@ public final class CacheUsageInspector {
 }
 ~~~
 
-**Lớp này do ứng dụng tự viết**, không phải API có sẵn trong Spring AI. `usagePresent=true` chỉ nói có Usage object không phải `EmptyUsage`; **không bảo đảm mọi trường đều có giá trị**. Với provider có total độc lập dù thiếu prompt/output, muốn đọc riêng total phải xác minh implementation và điều chỉnh mã.
+**This class is application-written**, not a built-in Spring AI API. `usagePresent=true` only means there is a non-`EmptyUsage` object; it **does not guarantee all fields have values**. For providers returning an independent total even when prompt/output are missing, verify the implementation and adjust the code before reading `total` separately.
 
-### 6.3. JUnit kiểm thử mọi nhóm mà không gọi LLM
+### 6.3. JUnit Testing All Groups Without Calling an LLM
 
-Spring AI có `DefaultUsage` constructor sáu tham số gồm `prompt, completion, total, native, cacheRead, cacheWrite`.
+Spring AI provides a six-argument `DefaultUsage` constructor: `prompt, completion, total, native, cacheRead, cacheWrite`.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -420,27 +420,27 @@ class CacheUsageInspectorTest {
 }
 ~~~
 
-Đây là **unit test phân loại dữ liệu**, không chứng minh provider thật đã trả metadata chính xác. Integration test vẫn cần đối chiếu provider adapter, SDK, chế độ streaming và phiên bản Spring AI.
+These are **data-classification unit tests**; they do not prove a real provider returned accurate metadata. Integration tests are still needed to verify provider adapters, SDKs, streaming mode, and Spring AI versions.
 
-## 7. Khi nào được tính ordinary input bằng phép trừ?
+## 7. When Can Ordinary Input Be Calculated by Subtraction?
 
-Một công thức thường được đề xuất:
+A commonly suggested formula:
 
 ~~~text
 ordinaryInputTokens =
     promptTokens - cacheReadInputTokens - cacheWriteInputTokens
 ~~~
 
-**Chỉ áp dụng khi tất cả điều kiện sau được kiểm chứng:**
+**Apply it only when all of the following conditions are verified:**
 
-1. `promptTokens` **bao gồm** hai phần cache read/write ở phiên bản adapter đang dùng.
-2. Các số read/write là hai nhóm **không chồng lấp** theo provider.
-3. Mọi số liệu thuộc **cùng một model call** hoặc aggregate đã được xác nhận cùng cấp.
-4. Cả hai trường cache đều có số đáng tin, không dùng `null` thay bằng 0.
-5. Không có nhóm token đầu vào khác cần xử lý riêng theo hợp đồng provider.
-6. Hiệu số không âm và không vượt các ràng buộc hợp lý.
+1. `promptTokens` **includes** both cache read and cache write portions in the adapter version in use.
+2. Read and write counts are **non-overlapping** categories according to the provider.
+3. Every figure belongs to the **same model call** or an aggregate verified at the same level.
+4. Both cache fields contain trustworthy numbers—never replace `null` with 0.
+5. No other input token category requires separate accounting under the provider contract.
+6. The difference is non-negative and respects reasonable bounds.
 
-Ví dụ **giả định đã xác nhận semantics**:
+Example **assuming verified semantics**:
 
 ~~~text
 promptTokens         = 2000
@@ -450,9 +450,9 @@ cacheWriteInputTokens=  300
 ordinaryInputTokens  = 2000 - 1200 - 300 = 500
 ~~~
 
-Nhưng nếu `cacheWrite == null` thì kết quả **UNKNOWN**, không mặc định là `2000 - 1200`. Nếu phép trừ cho số âm, ghi `INCONSISTENT_USAGE` rồi điều tra adapter/provider; không âm thầm dùng `Math.max(0, value)`.
+However, if `cacheWrite == null`, the result is **UNKNOWN**—do not default to `2000 - 1200`. If subtraction produces a negative number, record `INCONSISTENT_USAGE` and investigate the adapter/provider; never silently clamp with `Math.max(0, value)`.
 
-### 7.1. Bộ kiểm tra phòng thủ bằng Java
+### 7.1. Defensive Calculator in Java
 
 ~~~java
 public final class OrdinaryInputCalculator {
@@ -460,26 +460,26 @@ public final class OrdinaryInputCalculator {
     private OrdinaryInputCalculator() {
     }
 
-    // Chỉ gọi khi provider contract đã xác nhận:
-    // prompt includes cache, read/write không chồng lấp.
+    // Call only when provider contract confirms:
+    // prompt includes cache, and read/write do not overlap.
     public static Long derive(
             int promptTokens, Long read, Long write,
             boolean verifiedAccounting) {
 
         if (!verifiedAccounting || promptTokens < 0
                 || read == null || write == null) {
-            return null; // UNKNOWN, không thể suy ra
+            return null; // UNKNOWN, cannot derive
         }
 
         if (read < 0 || write < 0) {
-            throw new IllegalArgumentException("Cache count âm");
+            throw new IllegalArgumentException("Negative cache count");
         }
 
         long remainder = (long) promptTokens - read - write;
 
         if (remainder < 0) {
             throw new IllegalStateException(
-                    "Cache tokens vượt quá prompt tokens");
+                    "Cache tokens exceed prompt tokens");
         }
 
         return remainder;
@@ -487,28 +487,28 @@ public final class OrdinaryInputCalculator {
 }
 ~~~
 
-Đây là logic **theo một bộ giả định đã kiểm chứng**, không phải phép tính Spring AI tự thực hiện. Trong thực tế, ứng dụng nên cấu hình `verifiedAccounting` theo provider/version đã được kiểm toán, không để người gọi tùy ý đánh dấu `true`.
+This logic encodes **a verified set of assumptions**, not an automatic Spring AI calculation. In practice, applications should configure `verifiedAccounting` based on audited provider/version pairs rather than letting callers arbitrarily pass `true`.
 
-## 8. Đừng cộng trùng cache khi tính total tokens hoặc chi phí
+## 8. Do Not Double-Count Cache When Calculating Total Tokens or Cost
 
-Nếu `getPromptTokens()` đã bao gồm cache reads/writes thì:
+If `getPromptTokens()` already includes cache reads and writes, then:
 
 ~~~text
 promptTokens       = 2000
 completionTokens   = 180
 totalTokens        = 2180
 
-cacheReadTokens    = 1200   // breakdown của input
-cacheWriteTokens   = 300    // breakdown của input
+cacheReadTokens    = 1200   // input breakdown
+cacheWriteTokens   = 300    // input breakdown
 
-KHÔNG tính total = 2180 + 1200 + 300
+DO NOT compute total = 2180 + 1200 + 300
 ~~~
 
-Cache breakdown là **phân loại đầu vào**, không nhất thiết là token bổ sung ngoài tổng.
+The cache breakdown is a **classification of input**, not necessarily extra tokens outside the total.
 
-### 8.1. Ước lượng chi phí theo nhóm có đơn giá khác
+### 8.1. Estimating Cost Across Categories with Different Unit Prices
 
-Một công thức chỉ hợp lệ khi đã xác nhận các nhóm đầu vào **tách biệt**:
+A formula is valid only after confirming input categories are **disjoint**:
 
 ~~~text
 estimatedCost =
@@ -518,101 +518,101 @@ estimatedCost =
   + outputTokens        / 1_000_000 * outputRate
 ~~~
 
-Các provider có thể có nhiều mức giá cache theo TTL, modality hoặc loại API; khi đó cần phân nhóm chi tiết hơn. `getNativeUsage()` có thể hữu ích nếu adapter giữ được dữ liệu gốc.
+Providers may have multiple cache pricing tiers by TTL, modality, or API type; in such cases finer grouping is required. `getNativeUsage()` can help if the adapter preserves raw data.
 
-Ví dụ **đơn giá hoàn toàn giả định**:
+Example with **completely hypothetical unit prices**:
 
-| Loại | Token | Giá USD / triệu token |
+| Category | Tokens | Price USD / million tokens |
 | --- | ---: | ---: |
-| Ordinary input | 500 | 2,00 |
-| Cache read input | 1.200 | 0,20 |
-| Cache write input | 300 | 2,50 |
-| Output | 180 | 8,00 |
+| Ordinary input | 500 | 2.00 |
+| Cache read input | 1,200 | 0.20 |
+| Cache write input | 300 | 2.50 |
+| Output | 180 | 8.00 |
 
 ~~~text
-Ordinary =  500 / 1.000.000 * 2,00 = 0,00100 USD
-Read     = 1200 / 1.000.000 * 0,20 = 0,00024 USD
-Write    =  300 / 1.000.000 * 2,50 = 0,00075 USD
-Output   =  180 / 1.000.000 * 8,00 = 0,00144 USD
-Estimated total                     = 0,00343 USD
+Ordinary =  500 / 1,000,000 * 2.00 = 0.00100 USD
+Read     = 1200 / 1,000,000 * 0.20 = 0.00024 USD
+Write    =  300 / 1,000,000 * 2.50 = 0.00075 USD
+Output   =  180 / 1,000,000 * 8.00 = 0.00144 USD
+Estimated total                    = 0.00343 USD
 ~~~
 
-Con số chỉ để luyện cách tính, **không phải giá hiện hành của OpenAI, Anthropic hay Bedrock**. Nếu `cacheWrite` thiếu, không được tự dùng mức giá write là 0. Khi cần hóa đơn chuẩn, đối chiếu báo cáo billing chính thức của nhà cung cấp.
+These figures are purely for practicing the math, **not current pricing for OpenAI, Anthropic, or Bedrock**. If `cacheWrite` is missing, never assume a write price of 0. When exact billing is required, reconcile with official provider billing reports.
 
-### 8.2. Đánh giá lợi ích cache qua nhiều lượt, không chỉ một write
+### 8.2. Evaluate Cache Benefit Across Multiple Turns, Not a Single Write
 
-Một lượt ghi cache có thể bị tính phí cao hơn ordinary input, nhưng nhiều lượt đọc sau có thể tiết kiệm. Khi phân tích, cần cộng **chi phí tạo cache + chi phí các lượt đọc + lượt hết hạn/không hit** trên cùng cửa sổ quan sát; không tuyên bố tiết kiệm ngay chỉ vì có cacheWrite > 0.
+A cache write may cost more per token than ordinary input, while multiple subsequent reads save money. When analyzing ROI, combine **cache creation cost + read turn costs + expired/miss turns** over the same observation window; never declare savings solely because `cacheWrite > 0`.
 
-## 9. Cache-hit rate và tỷ lệ token được tái sử dụng
+## 9. Cache-Hit Rate and Reused Token Fraction
 
-Hai chỉ số thường bị nhầm:
+Two metrics are frequently confused:
 
-| Chỉ số | Công thức điều kiện | Mục đích |
+| Metric | Conditional Formula | Purpose |
 | --- | --- | --- |
-| **Request hit rate** | Số calls có `read > 0` / số calls **đã biết read status** | Bao nhiêu lượt có ít nhất một cache read? |
-| **Cached-input fraction** | Tổng cacheRead / tổng promptTokens trên **cùng tập đo đủ** | Tỷ phần token input được đọc cache |
-| **Cache write rate** | Tổng cacheWrite / thời gian | Đang tạo thêm bao nhiêu cache? |
-| **Usage coverage** | Số calls có cache metadata / tổng calls kỳ vọng | Có đủ bằng chứng để phân tích không? |
+| **Request hit rate** | Calls with `read > 0` / calls **with known read status** | How many turns had at least one cache read? |
+| **Cached-input fraction** | Sum of cacheRead / sum of promptTokens across **the same fully measured set** | Share of input tokens read from cache |
+| **Cache write rate** | Sum of cacheWrite / time | How much new cache is being created? |
+| **Usage coverage** | Calls with cache metadata / expected total calls | Is there enough evidence to analyze? |
 
-Ví dụ bốn lượt:
+Example with four calls:
 
-| Call | Prompt tokens | Cache read | Cách xử lý |
+| Call | Prompt Tokens | Cache Read | How to Handle |
 | --- | ---: | ---: | --- |
-| A | 1.000 | 700 | Biết positive |
-| B | 2.000 | 0 | Biết explicit zero |
-| C | 1.500 | `null` | **Thiếu dữ liệu** |
-| D | 500 | 300 | Biết positive |
+| A | 1,000 | 700 | Known positive |
+| B | 2,000 | 0 | Known explicit zero |
+| C | 1,500 | `null` | **Missing data** |
+| D | 500 | 300 | Known positive |
 
-Với điều kiện prompt tokens đã bao gồm cached reads và chỉ xét A, B, D:
+Assuming prompt tokens include cached reads and examining only A, B, and D:
 
 ~~~text
 cached-input fraction = (700 + 0 + 300) / (1000 + 2000 + 500)
                       = 1000 / 3500
-                      ≈ 28,57%
+                      ≈ 28.57%
 
-request hit rate      = 2 / 3 ≈ 66,67%
+request hit rate      = 2 / 3 ≈ 66.67%
 coverage              = 3 / 4 = 75%
 ~~~
 
-**Không đưa C vào mẫu số như thể read=0**. Nếu làm vậy, tỷ lệ cached-input fraction bị kéo xuống sai lệch. Cũng không dùng `2/3` làm tỷ lệ hit **của mọi request** vì số liệu của C còn thiếu.
+**Do not put C into the denominator as if `read=0`.** Doing so artificially depresses the cached-input fraction. Likewise, do not report `2/3` as the hit rate **across all requests**, because C's data is missing.
 
-### 9.1. Request đủ điều kiện cache vẫn có thể không hit
+### 9.1. Cache-Eligible Requests Can Still Miss
 
-Cache hit phụ thuộc TTL, độ dài tối thiểu và nội dung prefix. Các chỉ số `eligibleCalls` và `callsWithReportedCache` khác nhau. Muốn tính hiệu quả tối ưu cache, tốt nhất giữ thêm tỷ lệ lượt gọi đủ điều kiện, không chỉ số lần `read>0`.
+Cache hits depend on TTL, minimum prefix length, and prefix content. `eligibleCalls` and `callsWithReportedCache` are distinct counts. To measure caching optimization effectiveness, also track the fraction of eligible calls, not just `read>0` counts.
 
-Các trạng thái đề xuất `CACHE_ELIGIBLE`, `CACHE_INELIGIBLE`, `CACHE_STATUS_UNKNOWN` là **thiết kế của ứng dụng**, không phải enum Spring AI.
+Suggested statuses `CACHE_ELIGIBLE`, `CACHE_INELIGIBLE`, and `CACHE_STATUS_UNKNOWN` are **application designs**, not Spring AI enums.
 
-## 10. Traces và metrics: lấy dữ liệu cache ở đâu?
+## 10. Traces and Metrics: Where to Find Cache Data
 
-Spring AI sử dụng Micrometer Observation cho thao tác `ChatModel`, thường mang tên `gen_ai.client.operation`. Các dữ liệu usage có thể được ghi trong **trace attributes**:
+Spring AI uses Micrometer Observation for `ChatModel` operations, typically named `gen_ai.client.operation`. Usage data can be recorded as **trace attributes**:
 
-| Trace attribute | Ý nghĩa |
+| Trace Attribute | Meaning |
 | --- | --- |
-| `gen_ai.usage.input_tokens` | Input tokens theo số đã chuẩn hóa |
+| `gen_ai.usage.input_tokens` | Normalized input tokens |
 | `gen_ai.usage.output_tokens` | Output tokens |
-| `gen_ai.usage.total_tokens` | Tổng usage |
-| `gen_ai.usage.cache_read.input_tokens` | Token đọc từ cache |
-| `gen_ai.usage.cache_creation.input_tokens` | Token ghi/tạo cache |
+| `gen_ai.usage.total_tokens` | Total usage |
+| `gen_ai.usage.cache_read.input_tokens` | Tokens read from cache |
+| `gen_ai.usage.cache_creation.input_tokens` | Tokens written/created in cache |
 
-**Không phải mọi provider/response đều có đủ những thuộc tính này.** Trong Spring AI Reference, đây là nhóm thuộc tính được mô tả cho model observation; khi dữ liệu không có, không nên suy diễn giá trị 0.
+**Not every provider/response populates all of these attributes.** In the Spring AI Reference, this group is documented for model observations; when data is absent, do not infer 0.
 
-Ở tầng metrics, Spring AI có `gen_ai.client.token.usage`. Khi xuất Prometheus, counter thường có tên:
+At the metrics layer, Spring AI provides `gen_ai.client.token.usage`. When exported to Prometheus, the counter is typically named:
 
 ~~~text
 gen_ai_client_token_usage_total
 ~~~
 
-Các giá trị `gen_ai_token_type=input`, `output` và `total` phản ánh nhóm token tiêu chuẩn. **Không tự cho rằng counter này đã tách riêng `cache_read` và `cache_write`**; hai trường cache có thể nằm trong trace hoặc cần instrumentation ứng dụng bổ sung.
+Values `gen_ai_token_type=input`, `output`, and `total` reflect standard token groups. **Do not assume this counter already separates `cache_read` and `cache_write`**; the two cache fields may reside in traces or require additional application instrumentation.
 
-### 10.1. Vì sao không dùng raw trace làm tỷ lệ cache production?
+### 10.1. Why Not Compute Production Cache Rates from Raw Traces?
 
-Traces có thể được **sampling**, ví dụ chỉ lấy 10% requests. Một vài trace chứa `cacheRead>0` hữu ích để chẩn đoán, nhưng không tự đại diện toàn bộ traffic. Để tính hit rate production, cần nguồn dữ liệu có coverage ổn định, như counters do ứng dụng ghi tại đúng một điểm đo hoặc báo cáo chính thức từ provider.
+Traces may be **sampled**, e.g., capturing only 10% of requests. A few traces showing `cacheRead>0` are helpful for diagnostics, yet they do not automatically represent overall traffic. To compute production hit rates, use a data source with stable coverage, such as application counters recorded at a single measurement point or official provider reports.
 
-**Chọn đúng mẫu số:** một `ChatClient` request có thể tạo nhiều `ChatModel` calls do tool calling. Cache read per **model call** khác cache read per **user request**. Nếu một user request gọi model ba lần, không thể lấy call hit rate rồi đặt tên là user hit rate.
+**Choose the right denominator:** a single `ChatClient` request may make multiple `ChatModel` calls due to tool calling. Cache reads per **model call** differ from cache reads per **user request**. If one user request calls the model three times, you cannot take the call hit rate and label it the user hit rate.
 
-### 10.2. Prometheus có input, output và total
+### 10.2. Prometheus Has Input, Output, and Total
 
-Ví dụ query lấy tốc độ input token theo provider:
+Example query for input token rate by provider:
 
 ~~~promql
 sum by (gen_ai_system) (
@@ -623,7 +623,7 @@ sum by (gen_ai_system) (
 )
 ~~~
 
-Query lấy output tokens:
+Query for output tokens:
 
 ~~~promql
 sum by (gen_ai_system) (
@@ -634,13 +634,13 @@ sum by (gen_ai_system) (
 )
 ~~~
 
-Với metric có các nhóm `input`, `output` và `total`, **không cộng cả ba** vì `total` đã biểu diễn tổng. Chỉ dùng `total`, hoặc cộng input/output khi cần và chắc chắn cả hai có dữ liệu.
+For a metric containing `input`, `output`, and `total` series, **do not add all three together** because `total` already represents the sum. Use `total` alone, or add `input` and `output` when needed and confirmed both have data.
 
-Việc counter token không tăng trong một khoảng **không chứng minh model không dùng token**: lượt gọi có thể thiếu usage. Timer `gen_ai.client.operation` vẫn có thể tăng số lượt gọi hoàn tất.
+A flat token counter during an interval **does not prove the model used zero tokens**: calls may simply lack usage data. The `gen_ai.client.operation` timer may still show completed calls increasing.
 
-## 11. Ví dụ Micrometer: tự tạo cache metrics có coverage
+## 11. Micrometer Example: Creating Cache Metrics with Coverage
 
-Nếu cần dashboard cache theo provider, ứng dụng có thể tạo **counter riêng** từ `CacheUsageInspector.Snapshot`. Ví dụ dùng số nhãn hữu hạn, không ghi user ID hay raw prompt:
+If you need a per-provider cache dashboard, the application can emit **custom counters** from `CacheUsageInspector.Snapshot`. The example uses bounded labels without recording user IDs or raw prompts:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -656,8 +656,8 @@ public final class CacheObservationMetrics {
     public void record(String provider,
             CacheUsageInspector.Snapshot snapshot) {
 
-        // provider phải đến từ allowlist/bean config, không lấy
-        // trực tiếp từ trường văn bản do người dùng nhập.
+        // provider must come from an allowlist/bean config, never directly
+        // from a user-entered text field.
         if (!snapshot.usagePresent()) {
             meters.counter(
                     "application.cache.usage.calls",
@@ -695,26 +695,26 @@ public final class CacheObservationMetrics {
 }
 ~~~
 
-Đây là **metric của ứng dụng**, không phải metric mặc định Spring AI. Cần gắn nó vào **một điểm ghi duy nhất cho mỗi model call** để không đếm trùng. Không ghi thêm usage tổng của ChatClient như một model call mới nếu các child calls đã được ghi.
+These are **application metrics**, not default Spring AI metrics. Attach them at **a single recording point per model call** to avoid double-counting. Do not record ChatClient's aggregated usage as if it were an extra model call if the child calls were already recorded.
 
-### 11.1. Thêm thống kê về dữ liệu thiếu
+### 11.1. Adding Missing-Data Statistics
 
-Có thể định nghĩa:
+You can define:
 
-| Counter tự tạo | Khi tăng |
+| Custom Counter | When Incremented |
 | --- | --- |
-| `application.cache.usage.calls{status="USAGE_MISSING"}` | Không có `Usage` đọc được |
-| `application.cache.usage.calls{kind="read",status="UNKNOWN"}` | Không có số read |
-| `application.cache.usage.calls{kind="read",status="EXPLICIT_ZERO"}` | Có số read bằng 0 |
-| `application.cache.usage.calls{kind="read",status="POSITIVE"}` | Có số read dương |
-| `application.cache.usage.calls{kind="write",status="POSITIVE"}` | Có số write dương |
-| `application.cache.usage.tokens{kind="read"}` | Số token read dương được ghi |
+| `application.cache.usage.calls{status="USAGE_MISSING"}` | No readable `Usage` |
+| `application.cache.usage.calls{kind="read",status="UNKNOWN"}` | No read count available |
+| `application.cache.usage.calls{kind="read",status="EXPLICIT_ZERO"}` | Read count is 0 |
+| `application.cache.usage.calls{kind="read",status="POSITIVE"}` | Read count is positive |
+| `application.cache.usage.calls{kind="write",status="POSITIVE"}` | Write count is positive |
+| `application.cache.usage.tokens{kind="read"}` | Positive read token count recorded |
 
-Không nên dùng tên metric mà không xác nhận việc Micrometer/Prometheus chuẩn hóa thành series tương ứng. Ví dụ timer và counter có những hậu tố khác nhau theo registry.
+Do not assume metric names without verifying how Micrometer/Prometheus normalizes them into series names. For instance, timers and counters use different suffixes depending on the registry.
 
-### 11.2. PromQL cho metric tự tạo
+### 11.2. PromQL for Custom Metrics
 
-Giả sử counter token custom được xuất thành `application_cache_usage_tokens_total`, có thể lấy cache read tokens/phút:
+Assuming the custom token counter exports as `application_cache_usage_tokens_total`, you can query cache read tokens/minute:
 
 ~~~promql
 sum by (provider) (
@@ -724,7 +724,7 @@ sum by (provider) (
 ) * 60
 ~~~
 
-Token cache write/phút:
+Cache write tokens/minute:
 
 ~~~promql
 sum by (provider) (
@@ -734,7 +734,7 @@ sum by (provider) (
 ) * 60
 ~~~
 
-Tỷ lệ calls **có read dương trên các calls có read được báo**:
+Ratio of calls **with positive reads among calls with reported read status**:
 
 ~~~promql
 sum by (provider) (
@@ -752,65 +752,65 @@ sum by (provider) (
 )
 ~~~
 
-Mẫu số không bao gồm `UNKNOWN`, vì thế tên biểu đồ phải ghi rõ **“cache read positive rate on reported calls”**, không phải “cache hit rate trên mọi lượt gọi”.
+The denominator excludes `UNKNOWN`, so the chart title must explicitly say **"cache read positive rate on reported calls,"** not "cache hit rate across all calls."
 
-Khi mẫu số bằng 0 hoặc không có series, hiển thị **không đủ dữ liệu** thay vì gán 0%. Trước khi dùng trong sản phẩm, kiểm tra chính xác tên series và labels tại `/actuator/prometheus`.
+When the denominator is 0 or the series is absent, display **insufficient data** rather than showing 0%. Before deploying to production, verify exact series and label names at `/actuator/prometheus`.
 
-## 12. Tình huống RAG: prompt dài nhưng cache read thấp
+## 12. RAG Scenario: Long Prompt Yet Low Cache Reads
 
-RAG có thể đưa các tài liệu khác nhau vào prompt ở mỗi yêu cầu. Một prompt ví dụ gồm:
+RAG can inject different documents into the prompt on each request. An example prompt layout:
 
 ~~~text
-[System instructions cố định]
-[Định nghĩa các tools]
-[Lịch sử hội thoại]
-[Các chunk được truy xuất của lượt này]
-[Câu hỏi hiện tại]
+[Fixed system instructions]
+[Tool definitions]
+[Conversation history]
+[Retrieved chunks for this turn]
+[Current question]
 ~~~
 
-Phần **system instructions/tool definitions** thường ổn định hơn các chunk RAG. Một số provider có cơ chế cache theo prefix, nên **vị trí và thứ tự các phần của prompt** có thể ảnh hưởng cache reuse.
+**System instructions and tool definitions** are usually more stable than RAG chunks. Some providers cache by prefix, so the **placement and ordering of prompt sections** can influence cache reuse.
 
-### 12.1. Những nguyên nhân làm prefix thay đổi liên tục
+### 12.1. Reasons a Prefix Constantly Changes
 
-- Chèn timestamp hoặc request ID vào đầu system prompt.
-- Thay đổi thứ tự tool definitions giữa các lần gọi.
-- Serialize một map thành JSON với thứ tự keys không ổn định.
-- Đặt nội dung truy xuất động trước phần hướng dẫn lặp lại.
-- Ghi metadata của người dùng vào đầu các prompt giống nhau.
-- Đổi model, phiên bản template, cache settings hoặc routing.
-- Cache entry hết TTL hoặc request không đủ điều kiện cache.
+- Inserting a timestamp or request ID at the start of the system prompt.
+- Changing the order of tool definitions between calls.
+- Serializing a map to JSON with unstable key ordering.
+- Placing dynamic retrieved content ahead of repeated instructions.
+- Embedding per-user metadata at the beginning of otherwise shared prompts.
+- Changing models, template versions, cache settings, or routing.
+- Cache entries expiring past TTL or requests failing eligibility criteria.
 
-Ví dụ gợi ý:
+Suggested comparison:
 
 ~~~text
-Ít ổn định:
+Less stable:
   [timestamp] [system] [tool schemas] [RAG] [question]
 
-Có thể ổn định hơn:
-  [system cố định] [tool schemas cố định] [RAG] [question]
+Likely more stable:
+  [fixed system] [fixed tool schemas] [RAG] [question]
 ~~~
 
-Đây là **gợi ý để thử nghiệm**, không phải cam kết cách bố trí duy nhất luôn tối ưu với mọi provider. Caching có thể còn phụ thuộc các giới hạn độ dài, TTL, cache breakpoints và quy tắc của SDK.
+This is a **suggestion to test**, not a guarantee that one layout is always optimal across every provider. Caching can also depend on length thresholds, TTLs, cache breakpoints, and SDK rules.
 
-### 12.2. Tối ưu cache không đồng nghĩa tối ưu relevance
+### 12.2. Optimizing Cache Is Not Equal to Optimizing Relevance
 
-Giả sử sau khi tăng số chunk RAG:
+Suppose after increasing the number of RAG chunks:
 
-| Chỉ số giả định | Pipeline A | Pipeline B |
+| Hypothetical Metric | Pipeline A | Pipeline B |
 | --- | ---: | ---: |
-| Input tokens trung bình/case | 1.200 | 2.200 |
-| Cache read tokens trung bình/case | 500 | 900 |
-| P95 answer latency | 1,4 giây | 1,9 giây |
+| Mean input tokens/case | 1,200 | 2,200 |
+| Mean cache read tokens/case | 500 | 900 |
+| P95 answer latency | 1.4 seconds | 1.9 seconds |
 | Relevance pass rate | 82% | 84% |
 | Retrieval source coverage | 90% | 92% |
 
-B có nhiều cached tokens hơn, nhưng tổng input và latency cũng tăng. Không thể kết luận B tốt hơn chỉ vì cache read tăng. Cần so **chi phí thực/ước lượng, nguồn liên quan, sự đầy đủ của câu trả lời và chất lượng theo nhãn chuyên gia**.
+B has more cached tokens, yet total input and latency also rose. You cannot conclude B is better just because cache reads increased. Compare **actual/estimated cost, relevant sources, answer completeness, and quality per expert labels**.
 
-Nếu judge model hoặc rubric cũng đổi trong phép thử, tỷ lệ relevance không còn là thước đo ổn định để kết luận tác động của cache/prompt.
+If the judge model or rubric also changed during the experiment, the relevance rate is no longer a stable yardstick for evaluating cache/prompt impact.
 
-## 13. Tool calling: aggregate Usage có thể đã chứa cache read/write
+## 13. Tool Calling: Aggregated Usage May Already Include Cache Read/Write
 
-Một lượt `ChatClient` có thể gọi mô hình hai lần trong vòng tool calling, sau đó trả một `ChatResponse` cuối với usage cộng dồn.
+A single `ChatClient` exchange may call the model twice in a tool-calling loop, then return a final `ChatResponse` with aggregated usage.
 
 ~~~mermaid
 sequenceDiagram
@@ -818,7 +818,7 @@ sequenceDiagram
     participant CC as ChatClient
     participant CM as ChatModel
     participant TOOL as Tool
-    U->>CC: Hỏi trạng thái đơn
+    U->>CC: Ask order status
     CC->>CM: Model call #1
     CM-->>CC: Tool request + Usage #1
     CC->>TOOL: getOrderStatus
@@ -828,73 +828,73 @@ sequenceDiagram
     CC-->>U: ChatResponse + aggregated Usage
 ~~~
 
-Spring AI 2.1.0 mô tả `UsageCalculator` tổng hợp **standard input/output/total** và các trường cache read/write của nhiều model calls. Object native usage không thể gộp chung một cách tổng quát và có thể là `null` sau multi-call aggregation.
+Spring AI 2.1.0 documents that `UsageCalculator` aggregates **standard input/output/total** as well as cache read/write fields across multiple model calls. The native usage object cannot be merged generically and may be `null` after multi-call aggregation.
 
-Ví dụ **chỉ để tính**:
+Calculation-only example:
 
-| Cấp | Input | Cache read | Cache write | Output |
+| Level | Input | Cache Read | Cache Write | Output |
 | --- | ---: | ---: | ---: | ---: |
 | Model call #1 | 600 | 300 | 0 | 40 |
 | Model call #2 | 900 | 450 | 100 | 120 |
 | **ChatClient aggregate** | **1500** | **750** | **100** | **160** |
 
-Nếu báo chi phí cho **một ChatClient exchange**, dùng dòng aggregate **hoặc** tổng hai model calls; **không cộng cả ba dòng**.
+When reporting cost for **one ChatClient exchange**, use the aggregate row **or** the sum of the two model calls; **never add all three rows together**.
 
-### 13.1. Judge usage không mặc nhiên nằm trong answer aggregate
+### 13.1. Judge Usage Is Not Automatically Inside the Answer Aggregate
 
-Một bài đánh giá RAG có thể thực hiện:
+A RAG evaluation might run:
 
 ~~~text
-Answer ChatClient exchange: usage đã tổng hợp nhiều calls
-RelevancyEvaluator:         một lượt judge model khác
-FactCheckingEvaluator:      có thể thêm lượt judge nữa
-Embedding / retrieval:      usage riêng nếu provider/model có báo
+Answer ChatClient exchange: aggregated usage across calls
+RelevancyEvaluator:         another judge model turn
+FactCheckingEvaluator:      possibly another judge turn
+Embedding / retrieval:      separate usage if reported by provider/model
 ~~~
 
-Nếu muốn chi phí **toàn bộ evaluation case**, cần cộng **những phần không chồng lấp** và lưu nhãn vai trò `answer`, `judge`, `embedding`. Khi so sánh chất lượng, cố định judge model và rubric nếu mục tiêu là đánh giá sự thay đổi của answer model/prompt.
+If you want the cost of the **entire evaluation case**, sum **non-overlapping parts** and tag roles as `answer`, `judge`, and `embedding`. When comparing quality, pin the judge model and rubric if your goal is evaluating changes to the answer model/prompt.
 
-### 13.2. Vì sao native usage thiếu sau tool loop không phải lỗi?
+### 13.2. Why Null Native Usage After a Tool Loop Is Not an Error
 
-Một object native OpenAI không thể đại diện trung thực cho hai response riêng, đặc biệt khi chúng có những breakdown khác nhau. Spring AI có thể giữ standard usage cộng dồn trong `getPromptTokens()` và cache getters, còn `getNativeUsage()` là `null`.
+A single OpenAI native object cannot faithfully represent two separate responses, especially when their breakdowns differ. Spring AI can retain aggregated standard usage in `getPromptTokens()` and the cache getters while setting `getNativeUsage()` to `null`.
 
-**Không suy ra cache usage bằng 0 vì `getNativeUsage() == null`.** Kiểm tra hai cache getter chuẩn trước; nếu cần breakdown chuyên biệt từng lượt, instrument từng `ChatModel` call.
+**Do not infer cache usage is zero because `getNativeUsage() == null`.** Check the two standard cache getters first; if you need provider-specific per-turn breakdowns, instrument each `ChatModel` call.
 
-## 14. Streaming, cancel và lỗi kỹ thuật
+## 14. Streaming, Cancellations, and Technical Errors
 
-Với `ChatClient.stream().chatResponse()`, một `Flux<ChatResponse>` có thể chứa các chunks với metadata từng phần. Một số provider chỉ trả usage ở cuối stream; khi kết nối lỗi hoặc người dùng hủy sớm, usage có thể không được nhận đầy đủ.
+With `ChatClient.stream().chatResponse()`, a `Flux<ChatResponse>` can emit chunks with partial metadata. Some providers send usage only at the end of the stream; when connections fail or users cancel early, full usage may not arrive.
 
-**Không cộng cache counts trong mọi chunk một cách máy móc:**
+**Do not mechanically sum cache counts across every chunk:**
 
 ~~~java
-// PHẢN VÍ DỤ: có thể vừa NPE vừa đếm trùng.
+// ANTI-PATTERN: can both throw NPE and double-count.
 long totalRead = chunks.stream()
         .mapToLong(c -> c.getMetadata()
                 .getUsage().getCacheReadInputTokens())
         .sum();
 ~~~
 
-Đoạn này sai về giả định: số usage trong từng chunk không nhất thiết là **phần tăng mới**, getter có thể `null` và dữ liệu cuối có thể không đến.
+This snippet rests on wrong assumptions: per-chunk usage is not necessarily an **incremental delta**, getters can be `null`, and trailing metadata may never arrive.
 
-### 14.1. Phân loại trạng thái luồng
+### 14.1. Stream State Classification
 
-| Trạng thái ứng dụng | Ý nghĩa |
+| Application Status | Meaning |
 | --- | --- |
-| `STREAM_COMPLETED` | Đã nhận tín hiệu kết thúc bình thường |
-| `STREAM_CANCELLED` | Subscriber hủy trước khi kết thúc |
-| `STREAM_ERROR` | Publisher có `onError` |
-| `USAGE_COMPLETE` | Có đủ usage theo tiêu chí ứng dụng |
-| `USAGE_PARTIAL` | Chỉ một phần dữ liệu token/cache |
-| `USAGE_UNKNOWN` | Không có bằng chứng để kết luận |
+| `STREAM_COMPLETED` | Normal completion signal received |
+| `STREAM_CANCELLED` | Subscriber canceled before completion |
+| `STREAM_ERROR` | Publisher emitted `onError` |
+| `USAGE_COMPLETE` | Sufficient usage received per application criteria |
+| `USAGE_PARTIAL` | Only partial token/cache data available |
+| `USAGE_UNKNOWN` | No evidence to draw conclusions |
 
-Các tên này không phải enum usage mặc định trong Spring AI. Nếu không có usage do cancel/error, **không gán 0 USD** cho lượt gọi đó; provider có thể đã xử lý và tính phí một phần. Khi cần đối chiếu billing chính xác, xem báo cáo từ phía provider.
+These names are not default Spring AI usage enums. When usage is missing due to cancellation/error, **do not assign $0** to that call; the provider may already have processed and billed part of it. For accurate billing reconciliation, check provider-side reports.
 
-### 14.2. Một stream có read nhưng không có write metadata
+### 14.2. A Stream with Read Metadata but No Write Metadata
 
-Có thể gặp `cacheRead > 0` khi write missing. Ghi **read known, write unknown**; đừng giả định write=0, nhất là nếu adapter hiện chỉ có getter read. Tương tự, nếu thấy write > 0 và read null, không được gọi đó là cache hit.
+You may observe `cacheRead > 0` while write is missing. Record **read known, write unknown**; do not assume write=0, especially if the adapter currently exposes only the read getter. Conversely, seeing write > 0 and read `null` does not count as a cache hit.
 
-## 15. Bản ghi usage để so sánh phiên bản
+## 15. Usage Records for Version Comparisons
 
-Một case evaluation nên lưu đủ dữ liệu để phân tích **chất lượng, chi phí và coverage**:
+An evaluation case should store enough data to analyze **quality, cost, and coverage**:
 
 ~~~json
 {
@@ -921,24 +921,24 @@ Một case evaluation nên lưu đủ dữ liệu để phân tích **chất lư
 }
 ~~~
 
-Đây là **schema do ứng dụng tự thiết kế**, không phải payload Spring AI tự động xuất. `ordinaryInputTokens=null` là có chủ đích: chưa có số write nên không thể xác minh phép trừ. `relevancePass=true` chỉ là một nhãn đánh giá trong ví dụ, không chứng minh câu trả lời đã đúng sự thật ngoài ngữ cảnh.
+This is an **application-designed schema**, not a payload emitted automatically by Spring AI. `ordinaryInputTokens=null` is intentional: because write tokens are unknown, subtraction cannot be verified. `relevancePass=true` is merely an illustrative evaluation label and does not prove factual accuracy outside context.
 
-### 15.1. Phân biệt nguồn số liệu
+### 15.1. Distinguishing Data Provenance
 
-Một record production có thể cần:
+A production record may need:
 
-- `usageOrigin=PROVIDER_REPORTED` hoặc `ESTIMATED`.
-- `cacheMetricsOrigin=SPRING_AI_ADAPTER`, `NATIVE_SDK` hoặc `UNAVAILABLE`.
-- `accountingRulesVersion` xác định cache read/write đã nằm trong input chưa.
-- `pricingRulesVersion` và đơn vị tiền tệ.
-- `traceId`, role của model call và trạng thái streaming.
-- `rawMetadataAvailable` nếu có lưu dữ liệu gốc theo chính sách bảo mật.
+- `usageOrigin=PROVIDER_REPORTED` or `ESTIMATED`.
+- `cacheMetricsOrigin=SPRING_AI_ADAPTER`, `NATIVE_SDK`, or `UNAVAILABLE`.
+- `accountingRulesVersion` indicating whether cache read/write are included in input.
+- `pricingRulesVersion` and currency unit.
+- `traceId`, model call role, and streaming status.
+- `rawMetadataAvailable` if raw data is retained under security policy.
 
-Không gắn `caseId` duy nhất hoặc request UUID làm Prometheus low-cardinality label. Dùng trace/log có kiểm soát để truy vết từng case.
+Never attach unique `caseId` or request UUID values as Prometheus low-cardinality labels. Use access-controlled traces/logs to trace individual cases.
 
-## 16. Bảo mật: không cần ghi raw prompt để biết cache tokens
+## 16. Security: You Do Not Need Raw Prompts to Track Cache Tokens
 
-Spring AI mặc định không xuất nội dung prompt/completion vì chúng có thể nhạy cảm. Các cờ liên quan:
+By default, Spring AI does not emit prompt/completion content because they can be sensitive. Related flags:
 
 ~~~properties
 spring.ai.chat.observations.log-prompt=false
@@ -947,100 +947,99 @@ spring.ai.chat.client.observations.log-prompt=false
 spring.ai.chat.client.observations.log-completion=false
 ~~~
 
-Thông thường, để biết cache read/write chỉ cần `Usage` metadata, không cần ghi nội dung thật của system prompt, tài liệu RAG hay lời nhắn người dùng.
+Typically, tracking cache reads and writes only requires `Usage` metadata—not logging actual system prompts, RAG documents, or user messages.
 
-Tránh đưa vào metric labels:
+Avoid putting into metric labels:
 
-- API key, bearer token hoặc endpoint có secret.
-- Email, số điện thoại, ID người dùng, mã đơn hàng.
-- Prompt, completion, tool arguments, tài liệu RAG.
-- Request ID hay case ID duy nhất.
-- Tên model/deployment do người dùng nhập tùy ý, không giới hạn số giá trị.
+- API keys, bearer tokens, or endpoints with secrets.
+- Emails, phone numbers, user IDs, order IDs.
+- Prompts, completions, tool arguments, RAG documents.
+- Unique request IDs or case IDs.
+- Arbitrary user-supplied model/deployment names with unbounded cardinality.
 
-Nếu cần nghiên cứu cache miss sâu hơn, hãy so sánh **phiên bản prompt hoặc checksum có kiểm soát** thay vì lưu nguyên prompt production. Khi thực sự cần raw content, phải có phê duyệt, redaction, retention và giới hạn quyền truy cập thích hợp.
+If you need deeper investigation into cache misses, compare **prompt versions or controlled checksums** rather than storing full production prompts. Whenever raw content is genuinely required, enforce proper approval, redaction, retention, and access controls.
 
-## 17. Chẩn đoán các vấn đề thường gặp
+## 17. Troubleshooting Common Issues
 
-| Hiện tượng | Không nên kết luận ngay | Hướng điều tra |
+| Symptom | Do Not Conclude Immediately | Investigation Path |
 | --- | --- | --- |
-| `cacheRead=null` | Provider chắc chắn có 0 hit | Kiểm tra adapter hỗ trợ, metadata native và trạng thái stream |
-| `cacheRead=0` | Cache bị tắt hoặc provider hỏng | Kiểm tra dữ liệu có thật từ provider, prompt eligibility và TTL |
-| `cacheWrite>0`, read chưa có | Đã tiết kiệm chi phí | Chờ dữ liệu read và tính chi phí tạo cache |
-| Input tokens tăng sau upgrade | Prompt dài hơn | Đối chiếu thay đổi accounting Spring AI 2.0.3 |
-| ordinary input tính ra âm | Ordinary = 0 | Kiểm tra sai giả định token groups, cùng phạm vi model calls |
-| Cache read giảm sau đổi prompt | Adapter hỏng | Xem sự thay đổi prefix, tool definitions, TTL, routing |
-| Cost tăng dù total tokens ổn định | Model dùng nhiều hơn | Xem cache pricing mix, rate version và retries |
-| Token counter thiếu cache breakdown | Không có caching | Kiểm tra trace attributes hoặc thêm custom metrics |
-| Cache read dương, latency vẫn cao | Cache vô dụng | Xem network, output tokens, tool loops, provider load |
-| Cache read cao nhưng relevance giảm | Cache gây sai câu trả lời | Kiểm tra dataset, context, prompt và judge |
-| Native usage null sau tool loop | Cache information đã mất hết | Đọc standard aggregate getters hoặc từng model call |
-| Stream cancel và thiếu usage | Lượt gọi chắc chắn miễn phí | Đối chiếu provider billing |
-| Mọi usage đều là 0 | Model tiêu 0 token | Kiểm tra `EmptyUsage`, mocks và missing metadata |
+| `cacheRead=null` | Provider definitely had 0 hits | Check adapter support, native metadata, and stream status |
+| `cacheRead=0` | Cache disabled or provider broken | Verify real provider data, prompt eligibility, and TTL |
+| `cacheWrite>0`, no read yet | Cost savings already achieved | Wait for read data and account for cache-creation cost |
+| Input tokens jump after upgrade | Prompt got longer | Check Spring AI 2.0.3 accounting changes |
+| Derived ordinary input is negative | Ordinary = 0 | Check faulty token-group assumptions and call scope |
+| Cache reads drop after prompt edit | Adapter broke | Inspect prefix changes, tool definitions, TTL, routing |
+| Cost rises while total tokens stay flat | Model used more tokens | Check cache pricing mix, rate version, and retries |
+| Token counter lacks cache breakdown | No caching occurred | Check trace attributes or add custom metrics |
+| Cache read positive yet latency stays high | Cache is useless | Check network, output tokens, tool loops, provider load |
+| High cache reads yet relevance drops | Cache caused wrong answers | Inspect dataset, context, prompt, and judge |
+| Native usage null after tool loop | All cache info was lost | Read standard aggregate getters or per-model-call data |
+| Stream canceled and usage missing | The call was definitely free | Reconcile with provider billing |
+| All usage values are 0 | Model consumed 0 tokens | Check `EmptyUsage`, mocks, and missing metadata |
 
-### 17.1. Quy trình gỡ lỗi khi cache read giảm
+### 17.1. Debugging Workflow When Cache Reads Drop
 
-1. Xác nhận `getUsage()` tồn tại, object không phải `EmptyUsage`.
-2. Xem `cacheRead` là số thật, `0L`, hay `null`; ghi trạng thái tương ứng.
-3. Kiểm tra provider/model, Spring AI version, adapter và SDK.
-4. Kiểm tra `getPromptTokens()` đã gồm cache tokens theo version chưa.
-5. Kiểm tra prefix prompt, system messages, thứ tự tools và RAG context.
-6. Kiểm tra TTL/eligibility, backend routing và traffic composition.
-7. So read/write counts, latency, token usage và estimated cost.
-8. Đối chiếu chất lượng RAG và judge trên cùng dataset.
-9. Ghi nguyên nhân có bằng chứng, đánh dấu `UNKNOWN` nếu chưa xác minh.
+1. Confirm `getUsage()` exists and is not `EmptyUsage`.
+2. Check whether `cacheRead` is a real number, `0L`, or `null`; record the corresponding status.
+3. Check provider/model, Spring AI version, adapter, and SDK.
+4. Check whether `getPromptTokens()` includes cache tokens in that version.
+5. Inspect prompt prefixes, system messages, tool ordering, and RAG context.
+6. Inspect TTL/eligibility, backend routing, and traffic composition.
+7. Compare read/write counts, latency, token usage, and estimated cost.
+8. Cross-check RAG and judge quality on the same dataset.
+9. Document evidence-backed causes, marking `UNKNOWN` if unverified.
 
-## 18. Bài tập thực hành
+## 18. Hands-On Exercises
 
-### Bài 1. Phân loại metadata
+### Exercise 1. Classifying Metadata
 
-Tạo ba `DefaultUsage` có `cacheRead = null`, `0L` và `750L`. Dùng `CacheUsageInspector` để phân loại. Giải thích vì sao `null` không được đổi thành 0.
+Create three `DefaultUsage` instances with `cacheRead = null`, `0L`, and `750L`. Use `CacheUsageInspector` to classify them. Explain why `null` must never be converted to 0.
 
-### Bài 2. Kiểm thử thay đổi version
+### Exercise 2. Testing Version Changes
 
-Giả sử một pipeline dùng Spring AI 2.0.2 và phiên bản khác dùng 2.1.0 với adapter Anthropic. Thiết kế bảng quy tắc accounting để bảo đảm so sánh prompt tokens không nhầm do thay đổi cách tính cached input.
+Suppose one pipeline uses Spring AI 2.0.2 and another uses 2.1.0 with the Anthropic adapter. Design an accounting rule table to ensure prompt token comparisons are not skewed by the change in cached-input accounting.
 
-### Bài 3. Tính ordinary theo điều kiện
+### Exercise 3. Conditional Ordinary Calculation
 
-Với input=2.000, read=1.200, write=300 và hai cache groups đã được xác nhận không chồng lấp, tính ordinary. Sau đó thử write=null và read=2.500, giải thích khi nào là `UNKNOWN` và khi nào là `INVALID`.
+Given input=2,000, read=1,200, write=300, and confirmation that the two cache groups do not overlap, calculate ordinary input. Then test write=null and read=2,500, explaining when the result is `UNKNOWN` versus `INVALID`.
 
-### Bài 4. Cache write và chi phí
+### Exercise 4. Cache Write and Cost
 
-Dùng đơn giá giả định ở phần 8. Tính chi phí nhóm ordinary/read/write/output. Thử trường hợp cache write bị tính giá riêng theo TTL và nêu lý do không được dùng một rate nếu chưa có breakdown.
+Using the hypothetical unit prices in Section 8, calculate cost across ordinary/read/write/output groups. Test a case where cache writes are priced differently by TTL, and explain why a single flat rate cannot be applied without a breakdown.
 
-### Bài 5. Prometheus cache metrics
+### Exercise 5. Prometheus Cache Metrics
 
-Tạo metric custom như phần 11, kiểm tra output `/actuator/prometheus`. Vẽ cache read tokens/phút, write tokens/phút và tỷ lệ positive read **trên mẫu có reporting**, đồng thời hiển thị missing data.
+Create custom metrics as in Section 11 and inspect `/actuator/prometheus` output. Plot cache read tokens/minute, write tokens/minute, and positive read ratio **on reported samples**, while also surfacing missing data.
 
-### Bài 6. RAG prefix ổn định
+### Exercise 6. Stable RAG Prefix
 
-Tạo dataset 20 câu hỏi có các chunk RAG khác nhau. So hai cách lắp prompt với system/tool prefix ổn định và không ổn định. Đo cache read/write, latency, token và relevance; giữ judge model/rubric cố định.
+Build a 20-question dataset with varying RAG chunks. Compare two prompt-assembly patterns with a stable versus unstable system/tool prefix. Measure cache read/write, latency, tokens, and relevance while holding the judge model/rubric fixed.
 
-### Bài 7. Tool calling và judge
+### Exercise 7. Tool Calling and Judge
 
-Một ChatClient gọi model hai lần trong tool loop, sau đó `RelevancyEvaluator` gọi judge riêng. Đọc aggregate usage và usage từng model call, xác định phần được cộng một lần để tính toàn case.
+Have `ChatClient` call the model twice in a tool loop, followed by `RelevancyEvaluator` calling a separate judge. Read both aggregate usage and per-model-call usage, and identify which pieces are added once to compute the total case cost.
 
-### Bài 8. Streaming bị hủy
+### Exercise 8. Canceled Streaming
 
-Trong integration test, chủ động hủy stream giữa chừng. Xem có usage cuối không và ghi `USAGE_PARTIAL` hoặc `USAGE_UNKNOWN` thích hợp; không gán tiền bằng 0 khi thiếu metadata.
+In an integration test, intentionally cancel a stream mid-way. Check whether trailing usage arrives and record `USAGE_PARTIAL` or `USAGE_UNKNOWN` appropriately; never record \$0 cost when metadata is missing.
 
-## 19. Tổng kết
+## 19. Summary
 
-Ba nguyên tắc quan trọng:
+Three essential principles:
 
-1. **Cache read**, **cache write** và **ordinary input** là các khái niệm khác nhau; read dương là bằng chứng tái sử dụng cache, write dương là bằng chứng tạo cache, còn ordinary cần quy tắc provider để xác định.
-2. **Không có dữ liệu không phải bằng 0.** `null`, `EmptyUsage`, `0L` và số dương phải được phân loại riêng. Dashboard cần công khai coverage của cache metrics.
-3. **Không cộng trùng usage.** Từ Spring AI 2.0.3, Anthropic/Bedrock đã đưa cached input vào `getPromptTokens()`; đừng cộng lại cache read/write. Không cộng aggregate ChatClient với các child calls khi tổng hợp chi phí.
+1. **Cache read**, **cache write**, and **ordinary input** are distinct concepts; positive reads are evidence of cache reuse, positive writes are evidence of cache creation, and ordinary input requires verified provider rules to determine.
+2. **Missing data is not zero.** `null`, `EmptyUsage`, `0L`, and positive counts must be classified separately. Dashboards should transparently show cache-metric coverage.
+3. **Do not double-count usage.** Since Spring AI 2.0.3, Anthropic/Bedrock include cached input in `getPromptTokens()`; never re-add cache read/write on top. Never add ChatClient aggregates together with child calls when summing costs.
 
-Khi đánh giá ứng dụng Spring AI bằng relevance, fact checking và dữ liệu RAG/tool calling, hãy đặt cache usage bên cạnh **chất lượng đầu ra, latency, token, chi phí và phiên bản prompt/model/pipeline**. Caching giúp tối ưu vận hành nhưng tự nó không xác nhận dữ liệu retrieval đúng hay câu trả lời phù hợp.
+When evaluating Spring AI applications using relevance, fact checking, and RAG/tool-calling data, place cache usage alongside **output quality, latency, tokens, cost, and prompt/model/pipeline versions**. Caching helps optimize operations, yet by itself never confirms that retrieved data is right or that answers are appropriate.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI Reference — Chat Response Metadata / Prompt Cache Usage Metrics](https://docs.spring.io/spring-ai/reference/api/usage-handling.html): các cache getters, bảng provider, cumulative usage và native usage trong tool calling.
-- [Spring AI Upgrade Notes — Prompt Token Usage with Caching](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/spring-ai-2-0.html): thay đổi ở Spring AI 2.0.3 đối với Anthropic và Bedrock.
+- [Spring AI Reference — Chat Response Metadata / Prompt Cache Usage Metrics](https://docs.spring.io/spring-ai/reference/api/usage-handling.html): cache getters, provider table, cumulative usage, and native usage in tool calling.
+- [Spring AI Upgrade Notes — Prompt Token Usage with Caching](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/spring-ai-2-0.html): Spring AI 2.0.3 changes for Anthropic and Bedrock.
 - [Spring AI API — Usage](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/metadata/Usage.html): `getPromptTokens()`, `getCacheReadInputTokens()`, `getCacheWriteInputTokens()`.
-- [Spring AI API — DefaultUsage](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/metadata/DefaultUsage.html): constructor sáu tham số và các trường cache.
-- [Spring AI API — EmptyUsage](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/metadata/EmptyUsage.html): placeholder usage trả 0.
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): ChatModel observation, cache trace attributes và token metrics.
-- [OpenAI API — Prompt Caching](https://developers.openai.com/api/docs/guides/prompt-caching): các loại token cache và cách diễn giải breakdown theo API/provider.
-- [Claude Platform Docs — Prompt Caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching): native usage của cache creation/read, TTL và tính chi phí theo nhóm.
-
+- [Spring AI API — DefaultUsage](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/metadata/DefaultUsage.html): six-argument constructor and cache fields.
+- [Spring AI API — EmptyUsage](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/metadata/EmptyUsage.html): placeholder usage returning zeros.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): ChatModel observations, cache trace attributes, and token metrics.
+- [OpenAI API — Prompt Caching](https://developers.openai.com/api/docs/guides/prompt-caching): cache token categories and API/provider breakdown interpretation.
+- [Claude Platform Docs — Prompt Caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching): native cache creation/read usage, TTL, and category-based billing.

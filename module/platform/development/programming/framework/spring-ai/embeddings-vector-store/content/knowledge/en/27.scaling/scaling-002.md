@@ -1,40 +1,40 @@
-# Tự triển khai EmbeddingModel và ánh xạ yêu cầu, phản hồi, lỗi
+# Implementing a Custom EmbeddingModel and Mapping Requests, Responses, and Errors
 
-Spring AI cung cấp nhiều adapter EmbeddingModel cho các nhà cung cấp phổ biến. Khi cần kết nối một dịch vụ embedding nội bộ, một API của nhà cung cấp chưa có starter, một model chạy trong hạ tầng riêng hoặc một gateway thống nhất của doanh nghiệp, ứng dụng có thể tự triển khai interface EmbeddingModel.
+Spring AI provides many `EmbeddingModel` adapters for popular providers. When you need to connect to an internal embedding service, a provider API without a starter, a model running on private infrastructure, or a unified enterprise gateway, the application can implement the `EmbeddingModel` interface directly.
 
-Điểm quan trọng là adapter phải chuyển đổi đúng hợp đồng ở cả hai chiều: nhận EmbeddingRequest và EmbeddingOptions, gửi request theo giao thức của provider, ánh xạ từng vector trong response về EmbeddingResponse, rồi chuyển lỗi của provider thành loại exception phù hợp. Nếu chỉ trả về một mảng float mà bỏ qua thứ tự, dimensions, metadata và lỗi, adapter có thể chạy được trong ví dụ nhỏ nhưng gây lỗi khó tìm khi được VectorStore sử dụng trong ingestion hoặc retrieval.
+The key point is that the adapter must correctly translate the contract in both directions: accept `EmbeddingRequest` and `EmbeddingOptions`, send requests using the provider's protocol, map each vector in the response back to `EmbeddingResponse`, and translate provider errors into appropriate exception types. If it merely returns a float array while ignoring ordering, dimensions, metadata, and errors, the adapter might work in a small demo but cause hard-to-diagnose failures when used by `VectorStore` during ingestion or retrieval.
 
-Với module SPRING_AI_EMBEDDINGS_VECTOR_STORE, EmbeddingModel là lớp nối giữa pipeline xử lý Document và các vector store như PGvector, Redis, Qdrant, Milvus hoặc Neo4j. Tự triển khai adapter giúp thay đổi provider mà phần code gọi vector store vẫn dùng cùng abstraction của Spring AI.
+Within the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, `EmbeddingModel` is the bridge between the `Document` processing pipeline and vector stores such as PGvector, Redis, Qdrant, Milvus, or Neo4j. Implementing a custom adapter allows swapping providers while keeping the code calling the vector store on the same Spring AI abstraction.
 
-## 1. EmbeddingModel nằm ở đâu trong kiến trúc Spring AI?
+## 1. Where does EmbeddingModel fit in Spring AI architecture?
 
-EmbeddingModel là một phần của Model API tổng quát. Nó nhận EmbeddingRequest và trả về EmbeddingResponse. Các phương thức tiện ích như embed(String), embed(List<String>), embed(Document) và embedForResponse(List<String>) được xây dựng quanh phương thức call(...).
+`EmbeddingModel` is part of the general Model API. It accepts an `EmbeddingRequest` and returns an `EmbeddingResponse`. Convenience methods such as `embed(String)`, `embed(List<String>)`, `embed(Document)`, and `embedForResponse(List<String>)` are built around the `call(...)` method.
 
 ~~~mermaid
 flowchart TD
-    A[Document hoặc query text] --> B[EmbeddingModel]
+    A[Document or query text] --> B[EmbeddingModel]
     B --> C[EmbeddingRequest]
     C --> D[Custom provider adapter]
     D --> E[HTTP / SDK / local runtime]
     E --> F[Provider response]
     F --> G[EmbeddingResponse]
     G --> H[float vectors]
-    H --> I[VectorStore hoặc ứng dụng]
+    H --> I[VectorStore or application]
 ~~~
 
-Một implementation cần hiểu các lớp chính:
+An implementation needs to understand the core classes:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| EmbeddingModel | Hợp đồng chuẩn để tạo vector từ text hoặc Document |
-| EmbeddingRequest | Danh sách input text và tùy chọn của lần gọi |
-| EmbeddingOptions | Các tùy chọn chung như model và dimensions; provider có thể mở rộng thêm |
-| EmbeddingResponse | Danh sách kết quả embedding cùng metadata của lần gọi |
-| Embedding | Một vector float, vị trí index và metadata riêng của kết quả |
-| EmbeddingResponseMetadata | Metadata cấp response như model và usage |
-| EmbeddingResultMetadata | Metadata gắn với một vector cụ thể |
+| EmbeddingModel | Standard contract for generating vectors from text or Document |
+| EmbeddingRequest | List of input texts and options for the call |
+| EmbeddingOptions | Common options such as model and dimensions; providers may extend further |
+| EmbeddingResponse | List of embedding results along with call-level metadata |
+| Embedding | A single float vector, its index position, and result-specific metadata |
+| EmbeddingResponseMetadata | Response-level metadata such as model and usage |
+| EmbeddingResultMetadata | Metadata attached to a specific vector |
 
-Trong Spring AI 2.1.0, interface có dạng:
+In Spring AI 2.1.0, the interface looks like this:
 
 ~~~java
 public interface EmbeddingModel
@@ -44,30 +44,30 @@ public interface EmbeddingModel
 
     float[] embed(Document document);
 
-    // Các phương thức tiện ích khác có implementation mặc định.
+    // Other convenience methods have default implementations.
 }
 ~~~
 
-Phần code của provider adapter tập trung vào call(...). Các shortcut của interface sử dụng kết quả từ phương thức này để tạo vector đơn hoặc danh sách vector.
+The provider adapter code focuses on `call(...)`. Interface shortcuts use the results from this method to produce a single vector or a list of vectors.
 
-## 2. Chọn cách triển khai: EmbeddingModel hay AbstractEmbeddingModel?
+## 2. Choosing the implementation approach: EmbeddingModel or AbstractEmbeddingModel?
 
-Có hai cách thường dùng:
+Two approaches are commonly used:
 
-| Cách | Khi nào dùng? | Trách nhiệm chính |
+| Approach | When to use? | Primary responsibility |
 |---|---|---|
-| Implement EmbeddingModel trực tiếp | Muốn kiểm soát rõ toàn bộ hợp đồng, dimensions và cách xử lý Document | Tự triển khai call(...), embed(Document) và dimensions() |
-| Kế thừa AbstractEmbeddingModel | Muốn dùng cơ chế cache dimensions có sẵn và giảm một phần code lặp | Triển khai lời gọi provider; kiểm tra các phương thức trừu tượng còn lại của phiên bản đang dùng |
+| Implement EmbeddingModel directly | When you want explicit control over the entire contract, dimensions, and Document handling | Implement call(...), embed(Document), and dimensions() yourself |
+| Extend AbstractEmbeddingModel | When you want built-in dimension caching and slightly less boilerplate | Implement the provider call; check the remaining abstract methods for the version in use |
 
-AbstractEmbeddingModel cung cấp cache cho số chiều embedding. Tuy nhiên, nó không thay thế việc ánh xạ request/response và xử lý lỗi của provider. Với adapter có dimensions cố định, triển khai trực tiếp EmbeddingModel và override dimensions() là cách dễ đọc, dễ kiểm tra.
+`AbstractEmbeddingModel` provides caching for embedding dimensions. However, it does not replace request/response mapping or provider error handling. For adapters with fixed dimensions, implementing `EmbeddingModel` directly and overriding `dimensions()` is easy to read and test.
 
-Không nên để dimensions() mặc định gọi endpoint từ xa trong mọi lần khởi tạo nếu model đã biết trước kích thước vector. Implementation mặc định có thể embed một chuỗi thử nghiệm để đo số chiều, nghĩa là một lần kiểm tra cấu hình cũng có thể phát sinh request và chi phí provider.
+Do not let the default `dimensions()` call a remote endpoint on every initialization if the model's vector size is already known. The default implementation may embed a test string to measure dimensions, meaning even a configuration check could incur provider requests and costs.
 
-## 3. Hợp đồng đầu vào: EmbeddingRequest và EmbeddingOptions
+## 3. Input contract: EmbeddingRequest and EmbeddingOptions
 
-EmbeddingRequest chứa danh sách input thông qua getInstructions() và tùy chọn thông qua getOptions(). Với một request batch, thứ tự các phần tử input có ý nghĩa: vector trả về ở index i phải tương ứng với input thứ i.
+`EmbeddingRequest` holds the list of inputs via `getInstructions()` and options via `getOptions()`. For a batch request, the order of input elements matters: the vector returned at index `i` must correspond to the `i`-th input.
 
-Ví dụ tạo request trực tiếp:
+Example creating a request directly:
 
 ~~~java
 import java.util.List;
@@ -82,36 +82,36 @@ EmbeddingOptions options = EmbeddingOptions.builder()
 
 EmbeddingRequest request = new EmbeddingRequest(
     List.of(
-        "Spring AI cung cấp abstraction cho embedding.",
-        "VectorStore lưu vector và metadata."
+        "Spring AI provides an abstraction for embeddings.",
+        "VectorStore stores vectors and metadata."
     ),
     options
 );
 ~~~
 
-EmbeddingOptions chung có hai trường quan trọng:
+Common `EmbeddingOptions` has two important fields:
 
-- model: tên hoặc ID model mà provider cần sử dụng.
-- dimensions: số chiều đầu ra nếu provider cho phép chọn kích thước.
+- `model`: the model name or ID the provider should use.
+- `dimensions`: the output dimensionality if the provider allows selecting the size.
 
-Các provider có thể có tùy chọn riêng như input type, encoding format, task type hoặc metadata mode. Adapter cần nhận diện loại options mà nó hỗ trợ. Không được âm thầm bỏ qua một option có ảnh hưởng đến embedding space, vì ứng dụng có thể tưởng rằng đã dùng cấu hình mới trong khi provider vẫn chạy cấu hình mặc định.
+Providers may have specific options such as input type, encoding format, task type, or metadata mode. The adapter must recognize the option types it supports. Never silently ignore an option that affects the embedding space, because the application might assume the new setting was applied while the provider actually ran with defaults.
 
-Một adapter nên xác định rõ quy tắc:
+An adapter should define explicit rules:
 
-1. Nếu request không truyền model, dùng model mặc định trong cấu hình adapter.
-2. Nếu request truyền dimensions, chỉ chấp nhận khi provider hỗ trợ dimensions đó.
-3. Nếu request truyền option không được hỗ trợ, từ chối rõ ràng hoặc ghi tài liệu rằng option không áp dụng.
-4. Không thay model/dimensions ngầm giữa ingestion và query.
+1. If the request does not pass `model`, use the default model from the adapter configuration.
+2. If the request passes `dimensions`, accept it only when the provider supports that dimensionality.
+3. If the request passes an unsupported option, reject it explicitly or document that the option does not apply.
+4. Never silently change `model`/`dimensions` between ingestion and query.
 
-## 4. Hợp đồng đầu ra: EmbeddingResponse, Embedding và metadata
+## 4. Output contract: EmbeddingResponse, Embedding, and metadata
 
-Provider thường trả về một danh sách vector, mỗi vector có index tương ứng với input. Spring AI biểu diễn mỗi kết quả bằng Embedding:
+Providers usually return a list of vectors, each with an index corresponding to an input. Spring AI represents each result with `Embedding`:
 
 ~~~java
 Embedding embedding = new Embedding(vector, index);
 ~~~
 
-Hoặc kèm metadata riêng:
+Or with per-result metadata:
 
 ~~~java
 Embedding embedding = new Embedding(
@@ -121,7 +121,7 @@ Embedding embedding = new Embedding(
 );
 ~~~
 
-Một response chứa danh sách Embedding và metadata cấp response:
+A response contains a list of `Embedding` objects and response-level metadata:
 
 ~~~java
 EmbeddingResponse response = new EmbeddingResponse(
@@ -130,36 +130,36 @@ EmbeddingResponse response = new EmbeddingResponse(
 );
 ~~~
 
-EmbeddingResponseMetadata có thể chứa model và Usage. Với provider có báo token usage, adapter nên ánh xạ số token vào Usage để ứng dụng quan sát chi phí. Nếu provider không cung cấp usage, để giá trị đó trống thay vì tự ước lượng và ghi như số liệu chính thức.
+`EmbeddingResponseMetadata` can contain `model` and `Usage`. For providers that report token usage, the adapter should map token counts into `Usage` so the application can observe costs. If the provider does not supply usage, leave that value empty rather than estimating and recording it as official data.
 
-| Dữ liệu provider | Spring AI |
+| Provider data | Spring AI |
 |---|---|
-| Vector của một input | Embedding.getOutput() |
-| Vị trí input trong batch | Embedding.getIndex() |
-| Metadata riêng một vector | Embedding.getMetadata() |
-| Model thực tế đã xử lý | EmbeddingResponseMetadata.getModel() |
+| Vector for a single input | Embedding.getOutput() |
+| Input position in batch | Embedding.getIndex() |
+| Per-vector metadata | Embedding.getMetadata() |
+| Actual model executed | EmbeddingResponseMetadata.getModel() |
 | Token usage | EmbeddingResponseMetadata.getUsage() |
 
-Không trả một response rỗng khi provider thực sự trả thiếu vector. Nếu request có 5 input nhưng response chỉ có 4 vector, adapter phải báo lỗi hợp đồng; nếu tiếp tục, vector có thể bị gắn nhầm với Document và lưu sai nội dung.
+Do not return an empty response when the provider actually returns fewer vectors than requested. If a request has 5 inputs but the response only has 4 vectors, the adapter must raise a contract error; if it proceeds, vectors could be mismatched with `Document`s and store wrong content.
 
-## 5. Ví dụ: xây dựng adapter cho một embedding HTTP API
+## 5. Example: building an adapter for an embedding HTTP API
 
-Phần này dùng một API giả định tên Acme để minh họa. Endpoint và JSON là hợp đồng minh họa của provider, không phải API chuẩn của Spring AI hay một nhà cung cấp cụ thể.
+This section uses a hypothetical API named Acme for illustration. The endpoint and JSON represent an illustrative provider contract, not a standard Spring AI API or a specific vendor.
 
-Giả sử request của provider:
+Suppose the provider request is:
 
 ~~~json
 {
   "model": "acme-multilingual-v2",
   "input": [
-    "Spring AI cung cấp abstraction cho embedding.",
-    "VectorStore lưu vector và metadata."
+    "Spring AI provides an abstraction for embeddings.",
+    "VectorStore stores vectors and metadata."
   ],
   "dimensions": 1024
 }
 ~~~
 
-Provider trả về:
+The provider returns:
 
 ~~~json
 {
@@ -175,11 +175,11 @@ Provider trả về:
 }
 ~~~
 
-Ví dụ cố tình trả data không theo thứ tự input để làm rõ trách nhiệm sắp xếp theo index. Vector trong JSON chỉ có 3 phần tử để minh họa cấu trúc; implementation thực tế phải dùng đúng dimensions đã cấu hình.
+The example intentionally returns `data` out of input order to highlight the responsibility of sorting by `index`. The vectors in JSON have only 3 elements to illustrate structure; a real implementation must match the configured `dimensions`.
 
-### 5.1. Cấu hình adapter
+### 5.1. Adapter configuration
 
-Định nghĩa cấu hình riêng:
+Define dedicated configuration properties:
 
 ~~~java
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -193,22 +193,22 @@ public record AcmeEmbeddingProperties(
 ) {
     public AcmeEmbeddingProperties {
         if (baseUrl == null || baseUrl.isBlank()) {
-            throw new IllegalArgumentException("baseUrl không được rỗng");
+            throw new IllegalArgumentException("baseUrl must not be blank");
         }
         if (apiKey == null || apiKey.isBlank()) {
-            throw new IllegalArgumentException("apiKey không được rỗng");
+            throw new IllegalArgumentException("apiKey must not be blank");
         }
         if (model == null || model.isBlank()) {
-            throw new IllegalArgumentException("model không được rỗng");
+            throw new IllegalArgumentException("model must not be blank");
         }
         if (dimensions <= 0) {
-            throw new IllegalArgumentException("dimensions phải lớn hơn 0");
+            throw new IllegalArgumentException("dimensions must be greater than 0");
         }
     }
 }
 ~~~
 
-Cấu hình trong application.yml:
+Configuration in `application.yml`:
 
 ~~~yaml
 app:
@@ -220,9 +220,9 @@ app:
       dimensions: 1024
 ~~~
 
-Trong production, lấy API key từ secret manager hoặc biến môi trường được quản lý an toàn. Không commit secret vào repository, không ghi token vào log và không đưa API key vào metadata của Document.
+In production, retrieve the API key from a secret manager or securely managed environment variable. Never commit secrets to the repository, log tokens, or place API keys into `Document` metadata.
 
-Tạo RestClient và EmbeddingModel bean:
+Create the `RestClient` and `EmbeddingModel` beans:
 
 ~~~java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -260,11 +260,11 @@ public class AcmeEmbeddingConfiguration {
 }
 ~~~
 
-Nếu ứng dụng có nhiều EmbeddingModel bean, hãy inject bằng Qualifier hoặc chọn Primary có chủ đích. Đừng để một VectorStore vô tình nhận nhầm model do Spring không phân biệt được nhiều bean cùng kiểu.
+If the application has multiple `EmbeddingModel` beans, inject them with `@Qualifier` or choose `@Primary` intentionally. Never let a `VectorStore` accidentally receive the wrong model because Spring cannot disambiguate multiple beans of the same type.
 
-### 5.2. Triển khai AcmeEmbeddingModel
+### 5.2. Implementing AcmeEmbeddingModel
 
-Adapter sau minh họa các trách nhiệm cốt lõi:
+The following adapter illustrates the core responsibilities:
 
 ~~~java
 import java.util.ArrayList;
@@ -306,7 +306,7 @@ public final class AcmeEmbeddingModel implements EmbeddingModel {
     public EmbeddingResponse call(EmbeddingRequest request) {
         if (request == null || request.getInstructions() == null) {
             throw new NonTransientAiException(
-                "EmbeddingRequest hoặc danh sách input không hợp lệ"
+                "Invalid EmbeddingRequest or input list"
             );
         }
 
@@ -320,7 +320,7 @@ public final class AcmeEmbeddingModel implements EmbeddingModel {
 
         if (inputs.stream().anyMatch(text -> !StringUtils.hasText(text))) {
             throw new NonTransientAiException(
-                "Batch embedding chứa input null hoặc rỗng"
+                "Embedding batch contains null or blank input"
             );
         }
 
@@ -335,14 +335,14 @@ public final class AcmeEmbeddingModel implements EmbeddingModel {
 
         if (dimensions <= 0) {
             throw new NonTransientAiException(
-                "Dimensions trong EmbeddingOptions không hợp lệ"
+                "Invalid dimensions in EmbeddingOptions"
             );
         }
 
         if (!model.equals(properties.model())
                 || dimensions != properties.dimensions()) {
             throw new NonTransientAiException(
-                "Request model/dimensions khác embedding profile đã cấu hình"
+                "Request model/dimensions differ from the configured embedding profile"
             );
         }
 
@@ -365,26 +365,26 @@ public final class AcmeEmbeddingModel implements EmbeddingModel {
         }
         catch (ResourceAccessException ex) {
             throw new TransientAiException(
-                "Không kết nối được embedding provider",
+                "Unable to connect to the embedding provider",
                 ex
             );
         }
         catch (RestClientException ex) {
             throw new NonTransientAiException(
-                "Không thể giải mã response từ embedding provider",
+                "Unable to decode response from the embedding provider",
                 ex
             );
         }
 
         if (providerResponse == null || providerResponse.data() == null) {
             throw new NonTransientAiException(
-                "Embedding provider trả response rỗng hoặc thiếu data"
+                "Embedding provider returned an empty response or missing data"
             );
         }
 
         if (providerResponse.data().size() != inputs.size()) {
             throw new NonTransientAiException(
-                "Số vector trả về không khớp số input"
+                "Returned vector count does not match input count"
             );
         }
 
@@ -395,14 +395,14 @@ public final class AcmeEmbeddingModel implements EmbeddingModel {
         for (ProviderEmbedding item : providerResponse.data()) {
             if (item == null || item.index() == null) {
                 throw new NonTransientAiException(
-                    "Một embedding result thiếu index"
+                    "An embedding result is missing its index"
                 );
             }
 
             int index = item.index();
             if (index < 0 || index >= inputs.size() || ordered.get(index) != null) {
                 throw new NonTransientAiException(
-                    "Embedding result có index ngoài phạm vi hoặc bị trùng"
+                    "Embedding result has an out-of-bounds or duplicate index"
                 );
             }
 
@@ -418,7 +418,7 @@ public final class AcmeEmbeddingModel implements EmbeddingModel {
 
         if (ordered.stream().anyMatch(item -> item == null)) {
             throw new NonTransientAiException(
-                "Provider không trả đủ vector cho tất cả input"
+                "Provider did not return vectors for all inputs"
             );
         }
 
@@ -435,13 +435,13 @@ public final class AcmeEmbeddingModel implements EmbeddingModel {
     @Override
     public float[] embed(Document document) {
         if (document == null) {
-            throw new NonTransientAiException("Document không được null");
+            throw new NonTransientAiException("Document must not be null");
         }
 
         String content = getEmbeddingContent(document);
         if (!StringUtils.hasText(content)) {
             throw new NonTransientAiException(
-                "Document không có nội dung để tạo embedding"
+                "Document has no content to generate an embedding"
             );
         }
 
@@ -456,14 +456,14 @@ public final class AcmeEmbeddingModel implements EmbeddingModel {
     private static void validateVector(float[] vector, int expectedDimensions) {
         if (vector == null || vector.length != expectedDimensions) {
             throw new NonTransientAiException(
-                "Vector có dimensions không khớp cấu hình"
+                "Vector dimensions do not match configuration"
             );
         }
 
         for (float value : vector) {
             if (!Float.isFinite(value)) {
                 throw new NonTransientAiException(
-                    "Vector chứa NaN hoặc giá trị vô hạn"
+                    "Vector contains NaN or infinite values"
                 );
             }
         }
@@ -492,7 +492,7 @@ public final class AcmeEmbeddingModel implements EmbeddingModel {
         RestClientResponseException exception
     ) {
         int status = exception.getStatusCode().value();
-        String message = "Embedding provider trả HTTP " + status;
+        String message = "Embedding provider returned HTTP " + status;
 
         if (status == 408 || status == 429 || status >= 500) {
             return new TransientAiException(message, exception);
@@ -529,27 +529,27 @@ public final class AcmeEmbeddingModel implements EmbeddingModel {
 }
 ~~~
 
-Đây là adapter mẫu cho một provider có JSON contract tương ứng. Khi triển khai thật, thay DTO, URI, authentication và quy tắc status code bằng tài liệu chính thức của provider. Không giả định mọi API đều trả field index, usage hoặc dimensions giống ví dụ.
+This is a sample adapter for a provider with a matching JSON contract. In a real implementation, replace the DTOs, URI, authentication, and status code rules according to the provider's official documentation. Do not assume every API returns `index`, `usage`, or `dimensions` fields identically to this example.
 
-Ví dụ này pin một model và dimensions cho mỗi bean. Nếu EmbeddingOptions truyền model hoặc dimensions khác profile cấu hình, adapter từ chối request. Khi cần model/dimensions khác, hãy tạo bean/profile và vector index riêng; không đổi embedding space theo từng request trên cùng một VectorStore.
+This example pins one `model` and `dimensions` per bean. If `EmbeddingOptions` passes a different `model` or `dimensions` than the configured profile, the adapter rejects the request. When you need a different model/dimensions, create a separate bean/profile and vector index; never change the embedding space per request on the same `VectorStore`.
 
-Các điểm đáng chú ý:
+Key highlights:
 
-1. call(...) đọc input qua getInstructions() và options qua getOptions().
-2. Request gửi model và dimensions đã được chọn theo request hoặc cấu hình mặc định.
-3. Response được ánh xạ theo index, không dựa vào thứ tự phần tử trả về của mạng.
-4. Adapter kiểm tra số kết quả, index trùng, dimensions và giá trị float không hợp lệ.
-5. Metadata cấp response lưu model thực tế và usage nếu provider có cung cấp.
-6. Lỗi mạng, timeout, rate limit và server error được phân loại riêng với lỗi request/cấu hình.
-7. dimensions() trả về cấu hình đã biết, không gọi provider chỉ để đo số chiều.
+1. `call(...)` reads inputs via `getInstructions()` and options via `getOptions()`.
+2. The request sends the model and dimensions selected from the request or default configuration.
+3. The response is mapped by `index`, without relying on network return order.
+4. The adapter validates result count, duplicate indexes, dimensions, and non-finite float values.
+5. Response-level metadata stores the actual model and usage when provided by the provider.
+6. Network errors, timeouts, rate limits, and server errors are classified separately from request/configuration errors.
+7. `dimensions()` returns the known configured value instead of calling the provider just to measure dimensionality.
 
-## 6. Ánh xạ Document và MetadataMode
+## 6. Document mapping and MetadataMode
 
-Phương thức embed(Document) không nhất thiết gửi nguyên object Document đến provider. Adapter phải quyết định phần nội dung nào được dùng để tạo vector.
+The `embed(Document)` method does not necessarily send the entire `Document` object to the provider. The adapter must decide which part of the content is used to generate the vector.
 
-Mặc định getEmbeddingContent(Document) trả về Document.getText(). Một số implementation hỗ trợ MetadataMode ghi đè phương thức này để dùng Document.getFormattedContent(...) và có thể đưa metadata đã chọn vào văn bản gửi cho provider.
+By default, `getEmbeddingContent(Document)` returns `Document.getText()`. Some implementations supporting `MetadataMode` override this method to use `Document.getFormattedContent(...)` and can include selected metadata in the text sent to the provider.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Override
@@ -558,21 +558,21 @@ public String getEmbeddingContent(Document document) {
 }
 ~~~
 
-Chỉ dùng cách này nếu metadata cần thiết thực sự nên ảnh hưởng đến embedding. Không đưa tenant ID, quyền truy cập, API key hoặc metadata nhạy cảm vào văn bản embedding một cách tùy tiện. Metadata phục vụ filter và authorization nên tiếp tục được lưu thành metadata có cấu trúc trong VectorStore.
+Only use this if the metadata truly should influence the embedding. Do not arbitrarily include tenant IDs, access permissions, API keys, or sensitive metadata in the embedded text. Metadata used for filtering and authorization should remain structured metadata in `VectorStore`.
 
-Một nguyên tắc hữu ích:
+A useful rule of thumb:
 
-- Text cần biểu diễn ngữ nghĩa: đưa vào nội dung embedding.
-- Metadata dùng để lọc hoặc phân quyền: giữ thành field metadata.
-- Thông tin không nên gửi tới provider: loại bỏ trước khi gọi model.
+- Text that carries semantic meaning: include in embedding content.
+- Metadata used for filtering or authorization: keep as metadata fields.
+- Information that must not be sent to the provider: strip before calling the model.
 
-Nếu thay đổi cách format metadata hoặc tiền xử lý văn bản, embedding profile đã lưu phải được xem là thay đổi. Không trộn vector tạo từ hai cách format khác nhau trong cùng một index mà không có kế hoạch migration.
+If you change how metadata is formatted or how text is preprocessed, the stored embedding profile must be treated as changed. Never mix vectors generated from two different formatting schemes in the same index without a migration plan.
 
-## 7. Batch, giới hạn token và bảo toàn thứ tự
+## 7. Batching, token limits, and preserving order
 
-Nhiều provider giới hạn số input trong một request, số token trên mỗi input hoặc tổng token trong một batch. Một adapter chỉ hoạt động với một input sẽ không đáp ứng tốt đường đi của VectorStore khi ingest nhiều Document.
+Many providers limit the number of inputs per request, tokens per input, or total tokens per batch. An adapter that only handles a single input will not serve `VectorStore` paths well when ingesting many `Document`s.
 
-Spring AI có BatchingStrategy cho phương thức:
+Spring AI provides `BatchingStrategy` for:
 
 ~~~java
 List<float[]> vectors = embeddingModel.embed(
@@ -582,18 +582,18 @@ List<float[]> vectors = embeddingModel.embed(
 );
 ~~~
 
-BatchingStrategy chia danh sách Document thành các batch phù hợp giới hạn. Hợp đồng yêu cầu vector trả về giữ đúng thứ tự tương ứng với danh sách Document đầu vào. TokenCountBatchingStrategy có thể chia batch theo token count thay vì chỉ đếm số document.
+`BatchingStrategy` splits the `Document` list into batches within limits. The contract requires returned vectors to preserve exact order matching the input `Document` list. `TokenCountBatchingStrategy` can split batches by token count rather than document count alone.
 
-Khi tự triển khai call(...), cần chú ý:
+When implementing `call(...)` yourself, pay attention to:
 
-- Provider có thể trả data theo thứ tự khác input; dùng index để tái lập thứ tự.
-- Không bỏ một input lỗi rồi trả danh sách ngắn hơn mà không báo.
-- Nếu chia batch thủ công, ghép kết quả về đúng vị trí ban đầu.
-- Không gửi batch vượt giới hạn token hoặc số lượng input của provider.
-- Ghi nhận batch size, token count và thời gian xử lý để điều chỉnh throughput.
-- Khi một batch thất bại, xác định rõ retry cả batch hay chỉ input lỗi theo khả năng của provider.
+- Providers may return `data` in a different order than inputs; use `index` to restore order.
+- Never drop a failed input and return a shorter list silently.
+- If splitting batches manually, reassemble results into their original positions.
+- Never send a batch exceeding the provider's token or input count limits.
+- Record batch size, token count, and processing time to tune throughput.
+- When a batch fails, decide explicitly whether to retry the whole batch or only failed inputs according to provider capabilities.
 
-Ví dụ ghép kết quả từ nhiều batch:
+Example merging results from multiple batches:
 
 ~~~java
 List<float[]> allVectors = new ArrayList<>();
@@ -611,72 +611,72 @@ for (List<String> batch : batches) {
 }
 ~~~
 
-Đoạn code chỉ đúng khi mỗi batch trả đủ vector và thứ tự bên trong batch đã được adapter bảo toàn. Nếu provider trả index, hãy sắp xếp trong adapter trước khi trả EmbeddingResponse.
+This snippet is only valid when every batch returns all vectors and order within each batch has been preserved by the adapter. If the provider returns `index`, sort inside the adapter before returning `EmbeddingResponse`.
 
-## 8. Ánh xạ lỗi provider thành exception của Spring AI
+## 8. Mapping provider errors to Spring AI exceptions
 
-Không phải lỗi nào cũng nên retry. Một request sai model hoặc sai dimensions sẽ tiếp tục thất bại nếu gửi lại y nguyên. Ngược lại, rate limit hoặc provider tạm thời không khả dụng có thể thành công khi thử lại sau một khoảng chờ.
+Not every error should be retried. A request with the wrong model or invalid dimensions will keep failing if sent again unchanged. Conversely, rate limits or temporary provider unavailability may succeed when retried after a delay.
 
-Spring AI có hai nhóm exception quan trọng:
+Spring AI has two important exception categories:
 
-| Exception | Ý nghĩa | Ví dụ |
+| Exception | Meaning | Examples |
 |---|---|---|
-| TransientAiException | Lỗi tạm thời, có thể thành công nếu retry | HTTP 408, HTTP 429, HTTP 5xx, lỗi kết nối hoặc timeout |
-| NonTransientAiException | Lỗi cần sửa request/cấu hình trước khi thử lại | HTTP 400, 401, 403, 404, 422, model không tồn tại, dimensions không hợp lệ |
+| TransientAiException | Temporary error that may succeed on retry | HTTP 408, HTTP 429, HTTP 5xx, connection errors or timeouts |
+| NonTransientAiException | Error requiring request/configuration fixes before retrying | HTTP 400, 401, 403, 404, 422, non-existent model, invalid dimensions |
 
-Mapping cụ thể phải dựa trên hợp đồng provider:
+Specific mappings must follow the provider contract:
 
-| Provider failure | Phân loại thường dùng | Hành động |
+| Provider failure | Typical classification | Action |
 |---|---|---|
-| 400 / 422: input sai, vượt token limit | Non-transient | Sửa input hoặc chia batch nhỏ hơn |
-| 401 / 403: API key hoặc quyền sai | Non-transient | Sửa secret/quyền |
-| 404: model hoặc endpoint không tồn tại | Non-transient | Sửa model ID hoặc URL |
-| 408: request timeout | Transient | Retry có backoff và giới hạn |
-| 429: rate limit | Transient | Tôn trọng Retry-After nếu provider trả về |
-| 500–599 | Thường transient | Retry có backoff; theo dõi provider outage |
-| DNS/connect/read timeout | Transient | Kiểm tra mạng và retry |
-| Response thiếu vector hoặc sai dimensions | Non-transient | Kiểm tra schema/model/config; không retry mù |
+| 400 / 422: bad input, token limit exceeded | Non-transient | Fix input or split into smaller batches |
+| 401 / 403: bad API key or permissions | Non-transient | Fix secret/permissions |
+| 404: model or endpoint does not exist | Non-transient | Fix model ID or URL |
+| 408: request timeout | Transient | Retry with bounded backoff |
+| 429: rate limit | Transient | Honor Retry-After if returned by provider |
+| 500–599 | Usually transient | Retry with backoff; monitor provider outages |
+| DNS/connect/read timeout | Transient | Check network and retry |
+| Response missing vectors or wrong dimensions | Non-transient | Check schema/model/config; do not retry blindly |
 
-Không biến tất cả 4xx thành lỗi transient. Nếu retry một request 401 hoặc 422 nhiều lần, hệ thống chỉ tăng chi phí và tải mà không sửa được nguyên nhân.
+Do not turn all 4xx errors into transient errors. Retrying a 401 or 422 request repeatedly only increases cost and load without fixing the root cause.
 
-### 8.1. Retry không tự động xuất hiện chỉ vì implement EmbeddingModel
+### 8.1. Retries do not appear automatically just by implementing EmbeddingModel
 
-Spring AI có retry support và ResponseErrorHandler cho một số integration. Các provider khác có thể dùng retry riêng của SDK. Một custom EmbeddingModel tự gọi RestClient không tự động được áp dụng toàn bộ spring.ai.retry properties chỉ vì bean implement interface này.
+Spring AI includes retry support and `ResponseErrorHandler` for certain integrations. Other providers may use their own SDK retries. A custom `EmbeddingModel` calling `RestClient` directly does not automatically inherit all `spring.ai.retry` properties simply by implementing the interface.
 
-Custom adapter cần chọn một nơi quản lý retry:
+Custom adapters must choose one place to manage retries:
 
-- Dùng retry của SDK nếu SDK đã có chính sách rõ ràng.
-- Bọc lời gọi provider bằng RetryTemplate hoặc cơ chế retry tương ứng của Spring Framework.
-- Retry ở tầng worker/job nếu đã có idempotency và checkpoint.
+- Use the SDK's retry mechanism if the SDK already defines a clear policy.
+- Wrap provider calls with `RetryTemplate` or the corresponding Spring Framework retry mechanism.
+- Retry at the worker/job layer if idempotency and checkpoints are already in place.
 
-Không đồng thời bật nhiều tầng retry với số lần lớn mà không tính tổng số request. Ví dụ 3 lần retry ở SDK cộng 5 lần ở worker có thể tạo nhiều lần gọi hơn dự kiến.
+Do not enable multiple retry layers simultaneously with large retry counts without calculating total request attempts. For example, 3 retries in the SDK multiplied by 5 in the worker can trigger far more calls than intended.
 
-### 8.2. Backoff, Retry-After và giới hạn retry
+### 8.2. Backoff, Retry-After, and retry limits
 
-Với 429, provider có thể trả Retry-After. Nên ưu tiên thời gian provider yêu cầu nếu hợp lệ; nếu không có, dùng exponential backoff có jitter. Giới hạn tổng số lần thử và tổng thời gian chờ theo SLA ingestion.
+For HTTP 429, providers may return `Retry-After`. Prefer honoring the provider-requested wait time when valid; otherwise, use exponential backoff with jitter. Bound the total retry attempts and total wait duration according to ingestion SLAs.
 
-Không retry liên tục với khoảng nghỉ cố định quá ngắn. Khi provider đang quá tải, retry đồng loạt có thể làm tăng tải và kéo dài sự cố.
+Never retry continuously with an overly short fixed interval. When a provider is overloaded, synchronized retries increase load and prolong the incident.
 
-## 9. Kiểm tra hợp đồng response trước khi trả cho VectorStore
+## 9. Validating the response contract before returning to VectorStore
 
-Adapter là biên tích hợp, nên cần xác thực response ngay tại đây thay vì để lỗi trôi xuống vector database.
+The adapter is the integration boundary, so responses must be validated right here instead of letting bad data flow down to the vector database.
 
-| Kiểm tra | Lý do |
+| Check | Reason |
 |---|---|
-| Số vector bằng số input | Không được mất kết quả trong batch |
-| Index nằm trong [0, inputCount) | Không ánh xạ nhầm vector sang document |
-| Index không trùng | Một input không được nhận hai vector trong cùng response |
-| Tất cả index đều có mặt | Không trả response thiếu vector |
-| Dimensions đúng cấu hình | Vector store yêu cầu một vector width nhất quán |
-| Giá trị float hữu hạn | NaN/Infinity làm hỏng similarity calculation hoặc bị database từ chối |
-| Model ID đúng profile | Tránh vô tình trộn embedding space |
-| Usage được ánh xạ nếu có | Hỗ trợ theo dõi chi phí và quota |
+| Vector count equals input count | No results may be dropped in a batch |
+| Index within [0, inputCount) | Prevent mapping vectors to the wrong document |
+| No duplicate indexes | One input must not receive two vectors in the same response |
+| All indexes present | Do not return responses missing vectors |
+| Dimensions match configuration | Vector stores require a consistent vector width |
+| Finite float values | NaN/Infinity breaks similarity calculations or gets rejected by the database |
+| Model ID matches profile | Avoid accidentally mixing embedding spaces |
+| Usage mapped when present | Supports cost and quota tracking |
 
-Nếu provider hỗ trợ nhiều dimensions, hãy coi dimensions là một phần của embedding profile. Không cho phép một request thay dimensions tùy ý nếu vector store đang lưu index cố định.
+If the provider supports multiple dimensions, treat dimensions as part of the embedding profile. Do not allow a request to arbitrarily change dimensions if the vector store maintains a fixed-dimension index.
 
-## 10. Đăng ký nhiều EmbeddingModel và chọn model tường minh
+## 10. Registering multiple EmbeddingModels and choosing models explicitly
 
-Một ứng dụng có thể dùng nhiều model cho những phạm vi khác nhau, ví dụ model đa ngôn ngữ cho knowledge base chung và model chuyên ngành cho tài liệu kỹ thuật. Mỗi bean cần có profile riêng và không được trộn vector giữa các profile.
+An application may use multiple models for different scopes, such as a multilingual model for a general knowledge base and a domain-specific model for technical documentation. Each bean needs its own profile, and vectors must not be mixed across profiles.
 
 ~~~java
 @Bean("acmeVietnameseEmbeddingModel")
@@ -696,7 +696,7 @@ EmbeddingModel technicalEmbeddingModel(
 }
 ~~~
 
-Inject bằng qualifier:
+Inject with `@Qualifier`:
 
 ~~~java
 public KnowledgeIndexService(
@@ -707,50 +707,50 @@ public KnowledgeIndexService(
 }
 ~~~
 
-Nếu hai model khác nhau về model ID, revision, dimensions, normalization hoặc task type, hãy dùng vector index riêng hoặc lưu profile metadata để quản lý migration. Không thay bean runtime sang model khác rồi tiếp tục ghi vector vào index cũ.
+If two models differ in model ID, revision, dimensions, normalization, or task type, use separate vector indexes or store profile metadata to manage migrations. Do not swap a runtime bean to a different model and keep writing vectors into the old index.
 
-## 11. Observability và thông tin nên ghi nhận
+## 11. Observability and what to record
 
-Một adapter production cần cung cấp đủ thông tin để điều tra latency, quota, lỗi và chất lượng vector.
+A production adapter must provide enough telemetry to investigate latency, quotas, errors, and vector quality.
 
-| Nhóm | Dữ liệu nên theo dõi |
+| Category | Data to monitor |
 |---|---|
-| Request | Model ID, số input, token estimate, dimensions, batch ID |
-| Response | Model thực tế, số vector, dimensions, usage nếu provider có |
-| Latency | Thời gian kết nối, thời gian provider xử lý, tổng request time |
+| Request | Model ID, input count, token estimate, dimensions, batch ID |
+| Response | Actual model, vector count, dimensions, usage if provided |
+| Latency | Connection time, provider processing time, total request time |
 | Error | HTTP status, exception class, provider request ID, retry count |
 | Capacity | Batch size, queue depth, concurrency, rate-limit events |
-| Correctness | Vector count mismatch, index mismatch, dimension mismatch, non-finite value |
-| Cost | Prompt/input tokens, tổng token và chi phí theo bảng giá provider |
+| Correctness | Vector count mismatch, index mismatch, dimension mismatch, non-finite values |
+| Cost | Prompt/input tokens, total tokens, and cost per provider pricing |
 
-Không ghi nội dung document đầy đủ hoặc API key vào log. Dùng request ID và document ID đã được kiểm soát để truy vết. Nếu nội dung có dữ liệu cá nhân hoặc bí mật doanh nghiệp, chỉ ghi metadata vận hành đã được phê duyệt.
+Do not log full document content or API keys. Use controlled request IDs and document IDs for tracing. If content contains personal data or business secrets, log only approved operational metadata.
 
-Spring AI có observability cho model API. Custom adapter cần kiểm tra cách instrumentation được cấu hình trong ứng dụng; nếu tự gọi HTTP client mà không dùng instrumentation của model, hãy bổ sung observation/metrics phù hợp để không làm mất khả năng quan sát so với provider starter chính thức.
+Spring AI provides observability for the Model API. Custom adapters must check how instrumentation is configured in the application; if calling an HTTP client directly without model instrumentation, add appropriate observations/metrics so visibility is not lost compared to official provider starters.
 
-## 12. Kiểm thử adapter theo hợp đồng
+## 12. Contract testing the adapter
 
-Không chỉ test rằng phương thức embed trả về một float array. Cần kiểm tra request mapping, response mapping và error mapping bằng test có response giả lập.
+Do not just test that `embed` returns a float array. Test request mapping, response mapping, and error mapping using mocked responses.
 
-| Test case | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Một input, một vector | Response có một Embedding với index 0 |
-| Nhiều input, response đúng thứ tự | Mỗi vector khớp input tương ứng |
-| Nhiều input, response đảo thứ tự nhưng có index | Adapter sắp xếp đúng thứ tự input |
-| Response thiếu một vector | Ném NonTransientAiException |
-| Response có index trùng hoặc ngoài phạm vi | Ném NonTransientAiException |
-| Vector sai dimensions | Ném NonTransientAiException |
-| Vector có NaN hoặc Infinity | Ném NonTransientAiException |
-| Provider trả 400 hoặc 401 | Không retry tự động như lỗi tạm thời |
-| Provider trả 429 hoặc 503 | Ánh xạ TransientAiException để retry theo policy |
-| Mạng timeout hoặc connection reset | Ánh xạ lỗi transient |
-| Provider trả model ID thực tế | EmbeddingResponseMetadata giữ model ID |
-| Provider có usage | Usage được ánh xạ đúng số token |
-| Request truyền model/dimensions override | Adapter gửi đúng option hoặc từ chối nếu không hỗ trợ |
-| Document rỗng hoặc null | Lỗi đầu vào rõ ràng, không gửi request vô nghĩa |
+| Single input, single vector | Response contains one Embedding with index 0 |
+| Multiple inputs, ordered response | Each vector matches its corresponding input |
+| Multiple inputs, out-of-order response with index | Adapter sorts into input order |
+| Response missing a vector | Throws NonTransientAiException |
+| Response with duplicate or out-of-bounds index | Throws NonTransientAiException |
+| Vector with wrong dimensions | Throws NonTransientAiException |
+| Vector containing NaN or Infinity | Throws NonTransientAiException |
+| Provider returns 400 or 401 | Does not auto-retry as a transient error |
+| Provider returns 429 or 503 | Maps to TransientAiException for policy-driven retry |
+| Network timeout or connection reset | Maps to transient error |
+| Provider returns actual model ID | EmbeddingResponseMetadata preserves model ID |
+| Provider returns usage | Usage is mapped with exact token counts |
+| Request passes model/dimensions override | Adapter sends valid options or rejects unsupported ones |
+| Empty or null document | Clear input error without sending meaningless requests |
 
-Nên dùng MockRestServiceServer, WireMock hoặc HTTP test server để kiểm tra request JSON và response JSON. Với provider SDK, có thể dùng mock transport hoặc mock client ở biên adapter. Ngoài unit test, cần một integration test có kiểm soát với provider thật để xác minh authentication, endpoint, dimensions, model ID và giới hạn batch.
+Use `MockRestServiceServer`, WireMock, or an HTTP test server to verify request JSON and response JSON. With provider SDKs, use a mock transport or mock client at the adapter boundary. Beyond unit tests, run a controlled integration test against the real provider to verify authentication, endpoints, dimensions, model ID, and batch limits.
 
-### Ví dụ kiểm tra thứ tự vector
+### Example checking vector ordering
 
 ~~~java
 List<String> inputs = List.of("text A", "text B");
@@ -764,53 +764,53 @@ assertThat(response.getResults().get(0).getIndex()).isEqualTo(0);
 assertThat(response.getResults().get(1).getIndex()).isEqualTo(1);
 ~~~
 
-Test này xác nhận adapter trả kết quả theo thứ tự input sau khi xử lý index của provider. Có thể kiểm tra thêm giá trị vector giả lập để bảo đảm index 0 thực sự mang vector của text A, không chỉ có số lượng đúng.
+This test verifies that the adapter returns results in input order after processing provider indexes. You can also assert mocked vector values to ensure index 0 genuinely carries the vector for `text A`, not just the right count.
 
-## 13. Những lỗi thường gặp khi tự triển khai EmbeddingModel
+## 13. Common mistakes when implementing a custom EmbeddingModel
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ implement embed(String) mà bỏ call(...) | Không đáp ứng hợp đồng Model và batch path | Triển khai call(EmbeddingRequest) làm điểm chính |
-| Dùng thứ tự response mà không đọc index | Vector có thể gắn nhầm Document | Sắp xếp theo index và kiểm tra duplicate/missing |
-| Trả danh sách vector thiếu phần tử | Document bị ghép sai hoặc ingestion lỗi muộn | Kiểm tra số kết quả bằng số input |
-| Không kiểm tra dimensions | Vector store từ chối ghi hoặc search sai | Kiểm tra từng vector trước khi trả response |
-| dimensions() gọi provider ở mỗi lần khởi tạo | Tăng latency và chi phí không cần thiết | Override dimensions nếu kích thước đã biết |
-| Nuốt lỗi provider rồi trả vector zero | Tạo dữ liệu có vẻ hợp lệ nhưng sai ngữ nghĩa | Ném exception đúng loại, không giả lập vector thành công |
-| Retry mọi HTTP 4xx | Tăng tải mà không khắc phục lỗi request/auth | Phân loại transient và non-transient |
-| Không xử lý 429 | Ingestion bị lỗi hàng loạt khi chạm rate limit | Backoff, jitter, concurrency limit và Retry-After |
-| Bỏ qua EmbeddingOptions | Gửi sai model hoặc dimensions | Ánh xạ options rõ ràng, từ chối option không hỗ trợ |
-| Không giữ response usage | Không theo dõi được chi phí provider | Map Usage khi provider cung cấp |
-| Dùng cùng index cho nhiều model profile | Trộn embedding space | Tách index hoặc generation theo profile |
-| Ghi API key và request text vào log | Rò rỉ secret hoặc dữ liệu nhạy cảm | Redact header, body và chỉ log metadata an toàn |
+| Implementing only embed(String) and skipping call(...) | Fails Model contract and batch paths | Implement call(EmbeddingRequest) as the entry point |
+| Relying on response order without reading index | Vectors can attach to the wrong Document | Sort by index and check duplicates/missing entries |
+| Returning a vector list with missing elements | Documents get misaligned or ingestion fails late | Assert result count equals input count |
+| Skipping dimension checks | Vector store rejects writes or searches inaccurately | Validate each vector before returning response |
+| Calling the provider from dimensions() on every startup | Adds unnecessary latency and cost | Override dimensions when size is known |
+| Swallowing provider errors and returning zero vectors | Produces plausible-looking but semantically wrong data | Throw typed exceptions; never fake successful vectors |
+| Retrying all HTTP 4xx errors | Increases load without fixing request/auth errors | Distinguish transient vs non-transient |
+| Not handling 429 | Batch ingestion fails en masse when hitting rate limits | Backoff, jitter, concurrency limits, and Retry-After |
+| Ignoring EmbeddingOptions | Sends wrong model or dimensions | Map options explicitly; reject unsupported options |
+| Dropping response usage | Cannot track provider cost | Map Usage whenever provider supplies it |
+| Sharing one index across multiple model profiles | Mixes embedding spaces | Separate indexes or generations per profile |
+| Logging API keys and request text | Leaks secrets or sensitive data | Redact headers/bodies and log safe metadata only |
 
-## 14. Checklist trước khi đưa custom EmbeddingModel vào production
+## 14. Production readiness checklist for custom EmbeddingModels
 
-- [ ] Đã xác định rõ provider request schema, endpoint, authentication và model ID.
-- [ ] Đã triển khai call(EmbeddingRequest) và ánh xạ EmbeddingResponse.
-- [ ] Đã xử lý EmbeddingOptions.model và dimensions.
-- [ ] Đã giữ đúng thứ tự vector theo index của provider.
-- [ ] Đã kiểm tra input count, duplicate/missing index và response null.
-- [ ] Đã xác thực dimensions và giá trị float trước khi trả kết quả.
-- [ ] Đã override dimensions() khi số chiều được biết trước.
-- [ ] Đã quyết định cách lấy text từ Document và MetadataMode.
-- [ ] Đã hỗ trợ batch theo giới hạn token/input của provider.
-- [ ] Đã ánh xạ model và usage metadata nếu có.
-- [ ] Đã phân loại TransientAiException và NonTransientAiException.
-- [ ] Đã cấu hình retry, backoff, jitter và timeout ở đúng một tầng có kiểm soát.
-- [ ] Đã giới hạn concurrency để tuân thủ quota provider.
-- [ ] Đã dùng secret manager và redaction log.
-- [ ] Đã kiểm thử request/response, thứ tự, dimensions, lỗi và retry.
-- [ ] Đã kiểm tra tích hợp với VectorStore và xác minh embedding profile.
+- [ ] Defined provider request schema, endpoint, authentication, and model ID clearly.
+- [ ] Implemented `call(EmbeddingRequest)` and mapped `EmbeddingResponse`.
+- [ ] Handled `EmbeddingOptions.model` and `dimensions`.
+- [ ] Preserved vector ordering according to provider `index`.
+- [ ] Checked input count, duplicate/missing indexes, and null responses.
+- [ ] Validated dimensions and finite float values before returning results.
+- [ ] Overrode `dimensions()` when dimensions are known ahead of time.
+- [ ] Decided how text is extracted from `Document` and `MetadataMode`.
+- [ ] Supported batching within provider token/input limits.
+- [ ] Mapped model and usage metadata when available.
+- [ ] Classified `TransientAiException` vs `NonTransientAiException`.
+- [ ] Configured retry, backoff, jitter, and timeouts at a single controlled layer.
+- [ ] Bounded concurrency to respect provider quotas.
+- [ ] Used a secret manager and log redaction.
+- [ ] Tested request/response mapping, ordering, dimensions, errors, and retries.
+- [ ] Tested integration with `VectorStore` and verified the embedding profile.
 
-Tự triển khai EmbeddingModel là cách mở rộng Spring AI khi cần kết nối provider hoặc runtime riêng mà vẫn giữ API chung cho ingestion và retrieval. Hãy coi call(EmbeddingRequest) là ranh giới hợp đồng: ánh xạ đầy đủ input/options, trả EmbeddingResponse có thứ tự và metadata rõ ràng, kiểm tra vector trước khi trả về, rồi phân loại lỗi để retry chỉ khi có khả năng thành công. Một adapter tốt giúp VectorStore và các service phía trên không phải biết chi tiết HTTP/SDK của từng provider.
+Implementing a custom `EmbeddingModel` is how you extend Spring AI to connect proprietary providers or runtimes while keeping a unified API for ingestion and retrieval. Treat `call(EmbeddingRequest)` as the contract boundary: map inputs and options completely, return an `EmbeddingResponse` with explicit order and metadata, validate vectors before returning, and classify errors so retries only happen when recovery is plausible. A solid adapter keeps `VectorStore` and upper services insulated from the HTTP/SDK details of each provider.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Spring AI 2.1.0 — Embeddings Model API](https://docs.spring.io/spring-ai/reference/api/embeddings.html): EmbeddingModel, EmbeddingRequest, EmbeddingResponse, EmbeddingOptions, batching và dimensions.
-- [Spring AI 2.1.x — EmbeddingModel Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/embedding/EmbeddingModel.html): hợp đồng call, embed, embedForResponse, getEmbeddingContent và dimensions.
-- [Spring AI 2.1.x — EmbeddingRequest Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/embedding/EmbeddingRequest.html): input instructions và options.
-- [Spring AI 2.1.x — EmbeddingResponse Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/embedding/EmbeddingResponse.html): danh sách kết quả và response metadata.
-- [Spring AI 2.1.x — EmbeddingResponseMetadata Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/embedding/EmbeddingResponseMetadata.html): model và usage metadata.
-- [Spring AI 2.1.x — AbstractEmbeddingModel Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/embedding/AbstractEmbeddingModel.html): cache dimensions và base implementation.
-- [Spring AI 2.1.x — Retry](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/resilience/retry.html): TransientAiException, NonTransientAiException, retry và backoff.
-- [Spring Framework — REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html): RestClient và cách gọi HTTP đồng bộ.
+- [Spring AI 2.1.0 — Embeddings Model API](https://docs.spring.io/spring-ai/reference/api/embeddings.html): EmbeddingModel, EmbeddingRequest, EmbeddingResponse, EmbeddingOptions, batching, and dimensions.
+- [Spring AI 2.1.x — EmbeddingModel Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/embedding/EmbeddingModel.html): contract for call, embed, embedForResponse, getEmbeddingContent, and dimensions.
+- [Spring AI 2.1.x — EmbeddingRequest Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/embedding/EmbeddingRequest.html): input instructions and options.
+- [Spring AI 2.1.x — EmbeddingResponse Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/embedding/EmbeddingResponse.html): result list and response metadata.
+- [Spring AI 2.1.x — EmbeddingResponseMetadata Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/embedding/EmbeddingResponseMetadata.html): model and usage metadata.
+- [Spring AI 2.1.x — AbstractEmbeddingModel Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/embedding/AbstractEmbeddingModel.html): dimension caching and base implementation.
+- [Spring AI 2.1.x — Retry](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/resilience/retry.html): TransientAiException, NonTransientAiException, retry, and backoff.
+- [Spring Framework — REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html): RestClient and synchronous HTTP calls.

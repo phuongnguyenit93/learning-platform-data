@@ -1,117 +1,117 @@
-# Kiểm thử serialization với phiên bản Jackson tương thích
+# Testing Serialization with Compatible Jackson Versions
 
-## 1. Tương thích phiên bản phải đi cùng tương thích JSON
+## 1. Version Compatibility Must Go Hand in Hand with JSON Compatibility
 
-Trong chương **Biểu diễn kết quả web** của module **SPRING_DATA_COMMONS**, serialization là bước biến kết quả truy vấn thành dữ liệu mà client thực sự nhận được.
+In the **Web Result Representation** chapter of the **SPRING_DATA_COMMONS** module, serialization is the step that turns query results into the data clients actually receive.
 
-Một repository có thể trả đúng Page, projection hoặc DTO, nhưng response vẫn có thể sai nếu mapper, module hoặc HTTP message converter không phù hợp.
+A repository may return the right `Page`, projection, or DTO, yet the response can still be wrong if the mapper, modules, or HTTP message converter do not match.
 
-Cần phân biệt ba mức kiểm chứng:
+Three levels of verification should be distinguished:
 
-| Mức | Câu hỏi |
+| Level | Question |
 | --- | --- |
-| Tương thích thư viện | Các dependency có chạy cùng nhau mà không lỗi liên kết hoặc khởi tạo không? |
-| Tương thích cấu hình | Mapper dùng ở endpoint có đủ module, mixin và serializer cần thiết không? |
-| Tương thích hợp đồng | JSON có giữ đúng field, kiểu dữ liệu, metadata và media type mà client cần không? |
+| Library compatibility | Do dependencies run together without linkage or startup errors? |
+| Configuration compatibility | Does the mapper used at the endpoint have all required modules, mixins, and serializers? |
+| Contract compatibility | Does the JSON preserve the exact fields, data types, metadata, and media types clients need? |
 
-Ứng dụng khởi động thành công mới chỉ cung cấp một phần bằng chứng. Một test gọi writeValueAsString thành công cũng chưa chứng minh response HTTP có hợp đồng đúng.
+An application starting up cleanly provides only partial evidence. A test calling `writeValueAsString` successfully also does not prove the HTTP response upholds the right contract.
 
-Luồng cần quan sát:
+Flow to observe:
 
 ~~~text
 Query/repository
-  → Page, projection hoặc DTO
-  → representation được controller trả về
-  → HTTP message converter được chọn
-  → mapper, module và serializer tương ứng
-  → bytes JSON và Content-Type
-  → cách client diễn giải dữ liệu
+  → Page, projection, or DTO
+  → representation returned by controller
+  → selected HTTP message converter
+  → corresponding mapper, modules, and serializers
+  → JSON bytes and Content-Type
+  → how the client interprets the data
 ~~~
 
-Ví dụ chính trong bài chọn **Spring Boot 3.5, Spring Data Commons 3.5 và Jackson 2**, với Java 17 trở lên. Đây là baseline minh họa, không phải kết luận về dependency hiện có của một dự án cụ thể.
+The main example in this lesson chooses **Spring Boot 3.5, Spring Data Commons 3.5, and Jackson 2**, with Java 17 or later. This is an illustrative baseline, not a statement about a specific project's existing dependencies.
 
-## 2. Không trộn mã Jackson 2 và Jackson 3
+## 2. Do Not Mix Jackson 2 and Jackson 3 Code
 
-Jackson 3 là thay đổi major version, không tương thích API trực tiếp với Jackson 2. Việc chuyển major cần kiểm tra dependency, import, module và hành vi, không chỉ sửa số version. [Jackson 3.0: thay đổi tương thích](https://github.com/FasterXML/jackson/wiki/Jackson-Release-3.0)
+Jackson 3 is a major version change, not directly API-compatible with Jackson 2. Crossing major versions requires checking dependencies, imports, modules, and behavior, not merely bumping a version number. [Jackson 3.0: compatibility changes](https://github.com/FasterXML/jackson/wiki/Jackson-Release-3.0)
 
-| Thành phần | Baseline ví dụ Jackson 2 | Khi chuyển sang hệ hỗ trợ Jackson 3 |
+| Component | Jackson 2 example baseline | When moving to a Jackson 3-supported stack |
 | --- | --- | --- |
-| Databind API | com.fasterxml.jackson.databind | tools.jackson.databind |
-| Mapper thường gặp trong Boot | ObjectMapper | JsonMapper trong cấu hình JSON của Boot 4 |
-| Custom serializer | API JsonSerializer của Jackson 2 | API serializer tương ứng của Jackson 3 |
-| Module | Module và artifact của dòng 2 | Module hoặc chức năng tích hợp của dòng 3 |
-| Spring Data integration | Bản Spring Data có hỗ trợ dòng 2 | Bản Spring Data và web integration hỗ trợ dòng 3 |
+| Databind API | `com.fasterxml.jackson.databind` | `tools.jackson.databind` |
+| Common mapper in Boot | `ObjectMapper` | `JsonMapper` in Boot 4 JSON configuration |
+| Custom serializer | Jackson 2 `JsonSerializer` API | Corresponding Jackson 3 serializer API |
+| Modules | 2.x modules and artifacts | 3.x modules or built-in capabilities |
+| Spring Data integration | Spring Data version supporting 2.x | Spring Data and web integration supporting 3.x |
 
-Spring Boot 3.5 cung cấp cấu hình tự động cho ObjectMapper khi Jackson có trên classpath. Spring Boot 4.0 ưu tiên Jackson 3; hỗ trợ Jackson 2 trong dòng này phục vụ chuyển đổi và đã được đánh dấu deprecated trong tài liệu. Không suy rằng chỉ thay một dependency trong Boot 3.5 là có toàn bộ tích hợp của Boot 4. [JSON trong Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/features/json.html), [JSON trong Boot 4.0](https://docs.spring.io/spring-boot/4.0/reference/features/json.html)
+Spring Boot 3.5 provides auto-configuration for `ObjectMapper` when Jackson is on the classpath. Spring Boot 4.0 favors Jackson 3; Jackson 2 support in that line is for transition purposes and is marked deprecated in the documentation. Do not assume swapping one dependency inside Boot 3.5 gives you all of Boot 4's integration. [JSON in Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/features/json.html), [JSON in Boot 4.0](https://docs.spring.io/spring-boot/4.0/reference/features/json.html)
 
-Một ngoại lệ quan trọng: Jackson 3 tiếp tục dùng dòng jackson-annotations 2.x cho các annotation thuộc com.fasterxml.jackson.annotation. Vì vậy, không thay hàng loạt mọi import com.fasterxml.jackson thành tools.jackson. Phải đối chiếu từng API theo hướng dẫn migration của phiên bản đích. [Quy tắc package và annotations](https://github.com/FasterXML/jackson/wiki/Jackson-Release-3.0)
+An important exception: Jackson 3 continues using the `jackson-annotations` 2.x line for annotations in `com.fasterxml.jackson.annotation`. Therefore, do not mass-replace every `com.fasterxml.jackson` import with `tools.jackson`. Check each API against the target version's migration guide. [Package and annotations rules](https://github.com/FasterXML/jackson/wiki/Jackson-Release-3.0)
 
-Việc hai major có thể xuất hiện đồng thời trên classpath không chứng minh endpoint đang dùng mapper mong muốn. Cần kiểm tra converter thực sự xử lý response và kiểm thử qua HTTP.
+Having both major versions present on the classpath simultaneously does not prove the endpoint is using the intended mapper. Inspect the converter actually handling responses and test over HTTP.
 
-## 3. Quản lý dependency theo một bộ tương thích
+## 3. Manage Dependencies as a Compatible Set
 
-Trong ứng dụng Spring Boot, nên bắt đầu từ bộ dependency mà phiên bản Boot quản lý. Không mặc định jackson-core, jackson-databind và mọi module có cùng một version chỉ vì chúng cùng mang tên Jackson.
+In a Spring Boot application, start from the dependency set managed by your Boot version. Do not assume `jackson-core`, `jackson-databind`, and every module share identical version numbers simply because they all carry the Jackson name.
 
-Nếu có lý do override, phải đánh giá cả bộ liên quan:
+If there is a reason to override, evaluate the entire related set:
 
-- Core, databind và annotations.
-- Module cho Java time, Optional, Kotlin hoặc kiểu dữ liệu ứng dụng thực sự dùng.
-- Spring Data Web và các module hỗ trợ serialization.
-- Spring HATEOAS nếu response có hypermedia.
-- Custom serializer, mixin và tích hợp của thư viện khác.
+- Core, databind, and annotations.
+- Modules for Java time, `Optional`, Kotlin, or other data types the application actually uses.
+- Spring Data Web and serialization support modules.
+- Spring HATEOAS if responses include hypermedia.
+- Custom serializers, mixins, and third-party library integrations.
 
-Boot công bố các dependency được quản lý; Jackson BOM cung cấp một tập phiên bản phối hợp cho các artifact Jackson. BOM giúp quản lý phiên bản nhưng không thay thế kiểm thử với Spring và ứng dụng của bạn. [Dependency management của Boot](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/index.html), [Jackson BOM](https://github.com/FasterXML/jackson-bom)
+Boot publishes managed dependencies; the Jackson BOM provides a coordinated version set for Jackson artifacts. BOMs help manage versions, though they do not replace testing with Spring and your application. [Boot dependency management](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/index.html), [Jackson BOM](https://github.com/FasterXML/jackson-bom)
 
-Không nên giải quyết một lỗi NoSuchMethodError bằng cách nâng riêng một artifact rồi dừng khi ứng dụng khởi động lại được. Cần xác định artifact nào cung cấp class đang được nạp và phiên bản nào được chọn trong runtime, sau đó kiểm tra lại hợp đồng JSON.
+Do not resolve a `NoSuchMethodError` by bumping a single artifact and stopping as soon as the application boots. Identify which artifact supplies the loaded class and which version is selected at runtime, then re-verify the JSON contract.
 
-Không có quy tắc “Spring Data minor bao nhiêu thì Jackson minor phải giống số đó”. Hai dự án có hệ đánh số và ma trận tích hợp riêng.
+There is no rule saying "Spring Data minor X must match Jackson minor X". The two projects have separate versioning schemes and compatibility matrices.
 
-## 4. Chọn representation có chủ đích trước khi viết assertion
+## 4. Choose an Intentional Representation Before Writing Assertions
 
-Không nên dùng JSON mặc định của implementation PageImpl như một hợp đồng công khai lâu dài. Cấu trúc serialization của implementation có thể thay đổi khi thư viện thay đổi.
+Do not treat the default JSON of the `PageImpl` implementation as a long-term public contract. The implementation's serialization structure can change when libraries evolve.
 
-Spring Data cung cấp org.springframework.data.web.PagedModel từ dòng 3.3 để tạo biểu diễn JSON ổn định hơn cho Page. Có thể bọc tường minh bằng new PagedModel<>(page), hoặc dùng cấu hình VIA_DTO cho đường serialization tương ứng. [API PagedModel của Spring Data](https://docs.spring.io/spring-data/commons/docs/3.5.1/api/org/springframework/data/web/PagedModel.html)
+Spring Data has provided `org.springframework.data.web.PagedModel` since 3.3 to give `Page` a more stable JSON representation. You can wrap explicitly with `new PagedModel<>(page)` or use `VIA_DTO` configuration for the corresponding serialization path. [Spring Data PagedModel API](https://docs.spring.io/spring-data/commons/docs/3.5.1/api/org/springframework/data/web/PagedModel.html)
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Representation | Hợp đồng cần kiểm thử |
+| Representation | Contract to test |
 | --- | --- |
-| DTO do ứng dụng định nghĩa | Field, kiểu, null policy, ngày giờ và số |
-| org.springframework.data.web.PagedModel | Content và metadata page |
-| org.springframework.hateoas.PagedModel | Nội dung, metadata và hypermedia theo media type |
-| Page được chuyển qua VIA_DTO | Cả việc cấu hình chuyển đổi thực sự có hiệu lực |
-| Entity hoặc projection trực tiếp | Những property thực sự xuất hiện và nguy cơ kéo theo dữ liệu không dự định |
+| Application-defined DTO | Fields, types, null policy, dates/times, and numbers |
+| `org.springframework.data.web.PagedModel` | Content and `page` metadata |
+| `org.springframework.hateoas.PagedModel` | Content, metadata, and hypermedia per media type |
+| `Page` converted via `VIA_DTO` | Also verify the conversion configuration actually took effect |
+| Direct entity or projection | Which properties actually appear and risk of pulling unintended data |
 
-Ví dụ bên dưới dùng **org.springframework.data.web.PagedModel**, không dùng lớp cùng tên của Spring HATEOAS.
+The examples below use **`org.springframework.data.web.PagedModel`**, not the same-named class from Spring HATEOAS.
 
-Một projection giới hạn dữ liệu đọc từ store không tự bảo đảm JSON đúng hợp đồng. Ngược lại, DTO chỉ có vài field cũng không tự chứng minh query chỉ đọc vài column.
+A projection restricting data read from the store does not automatically guarantee contract-compliant JSON. Conversely, a DTO with only a few fields does not prove the query only selected a few columns.
 
-## 5. Xây dựng fixture có khả năng phát hiện lỗi
+## 5. Build Fixtures Capable of Catching Bugs
 
-Fixture kiểm thử nên chứa những giá trị dễ bị serialization làm thay đổi:
+Test fixtures should include values prone to being altered by serialization:
 
-- ID lớn hơn miền số nguyên an toàn của một số client JavaScript.
-- BigDecimal có nhiều chữ số.
-- Instant xác định, không dùng thời gian hiện tại.
-- Chuỗi Unicode tiếng Việt.
-- Field null và field có giá trị.
-- Trang có metadata khác số phần tử hiện tại.
-- Trang rỗng.
+- IDs larger than the safe integer range of some JavaScript clients.
+- `BigDecimal` values with many digits.
+- Fixed `Instant` values, never current wall-clock time.
+- Vietnamese Unicode strings.
+- Null fields and populated fields.
+- A page whose metadata differs from the current element count.
+- An empty page.
 
-Chính sách minh họa của API:
+Illustrative API policy:
 
-| Dữ liệu | Hình thức JSON đã chọn |
+| Data | Chosen JSON representation |
 | --- | --- |
-| ID | String để client giữ nguyên biểu diễn định danh |
-| Total | Number, giữ giá trị thập phân chính xác |
-| CreatedAt | String ISO-8601 thể hiện thời điểm UTC |
-| Note null | Không xuất hiện field note |
-| Nội dung trang | Mảng content |
-| Metadata | Object page có size, number, totalElements, totalPages |
+| ID | String so clients preserve the exact identifier representation |
+| Total | Number, preserving exact decimal value |
+| CreatedAt | ISO-8601 string representing UTC instant |
+| Null note | Omit the `note` field |
+| Page content | `content` array |
+| Metadata | `page` object with `size`, `number`, `totalElements`, `totalPages` |
 
-Đây là quyết định của ví dụ, không phải định dạng bắt buộc của mọi API.
+These are decisions of the example, not mandatory formats for every API.
 
-### 5.1. DTO minh họa cho Jackson 2
+### 5.1. Illustrative DTO for Jackson 2
 
 ~~~java
 package com.example.serialization;
@@ -132,13 +132,13 @@ public record OrderSummary(
 }
 ~~~
 
-JsonFormat thể hiện lựa chọn về ID và thời gian ở DTO này. Nó không áp đặt chính sách cho mọi Long hay Instant trong toàn ứng dụng.
+`JsonFormat` expresses the ID and timestamp choices on this DTO. It does not impose a global policy on every `Long` or `Instant` across the application.
 
-Với Jackson 2, hỗ trợ java.time thường đến từ module JavaTimeModule phù hợp. Jackson 3 tích hợp các chức năng Java time, JDK8 datatype và parameter names vào databind; không sao chép nguyên danh sách module của dòng 2 sang dòng 3. [Các module Java 8 của Jackson](https://github.com/FasterXML/jackson-modules-java8)
+With Jackson 2, `java.time` support typically comes from the matching `JavaTimeModule`. Jackson 3 integrates Java time, JDK8 datatypes, and parameter names into databind; do not copy the 2.x module list verbatim to 3.x. [Jackson Java 8 modules](https://github.com/FasterXML/jackson-modules-java8)
 
-### 5.2. Endpoint fixture dành cho test
+### 5.2. Fixture Endpoint for Tests
 
-Controller sau trả dữ liệu cố định để tách kiểm thử representation khỏi database. Có thể đặt nó trong test source và import vào test context; không cần công bố endpoint này trong ứng dụng triển khai.
+The controller below returns fixed data to decouple representation tests from the database. It can live in test sources and be imported into the test context; there is no need to expose this endpoint in the deployed application.
 
 ~~~java
 package com.example.serialization;
@@ -194,13 +194,13 @@ public class SerializationProbeController {
 }
 ~~~
 
-Mỗi public type được hiểu là một type riêng trong cùng package. Fixture tạo hai item nhưng totalElements bằng 3, nhờ đó test phát hiện việc vô tình dựng metadata từ riêng content của trang.
+Each public type is meant as a separate type in the same package. The fixture creates two items while `totalElements` equals 3, enabling tests to catch accidental metadata built solely from page content.
 
-Đối với JSON đã chọn, field total của item đầu phải là một number có giá trị 12345678901234567890.12; id phải là string "9007199254740993". Chỉ so nội dung ký tự mà không kiểm tra kiểu có thể bỏ sót việc hai field bị đổi hình thức.
+For the chosen JSON, the `total` field of the first item must be a number with value `12345678901234567890.12`; `id` must be the string `"9007199254740993"`. Comparing textual content without checking types can miss when those two fields change representation.
 
-## 6. Test mapper để chẩn đoán lỗi ở DTO
+## 6. Mapper Tests to Diagnose DTO Issues
 
-Một JSON test tập trung có thể dùng JsonTest và mapper do test context cung cấp:
+A focused JSON test can use `JsonTest` and the mapper supplied by the test context:
 
 ~~~java
 package com.example.serialization;
@@ -251,17 +251,17 @@ class OrderSummaryJsonTest {
 }
 ~~~
 
-JsonTest cấu hình các thành phần JSON phù hợp trong phạm vi test slice. Nếu ứng dụng có cấu hình serializer hoặc customizer nằm ngoài slice, cần đưa đúng cấu hình cần thiết vào test; không tạo một cấu hình giả chỉ để assertion đi qua. [JSON test slice của Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html#testing.spring-boot-applications.json-tests)
+`JsonTest` configures relevant JSON components within the test slice. If the application has serializer configurations or customizers outside that slice, include the necessary configuration in the test; do not build a fake configuration just to make assertions pass. [Boot 3.5 JSON test slice](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html#testing.spring-boot-applications.json-tests)
 
-Tránh dùng new ObjectMapper() trong test rồi suy rằng kết quả đại diện cho endpoint. Mapper tự tạo có thể thiếu module, naming strategy, mixin hoặc tùy biến mà ứng dụng đang dùng.
+Avoid creating `new ObjectMapper()` in tests and assuming the output represents the endpoint. A manually created mapper may lack modules, naming strategies, mixins, or customizations used by the application.
 
-Test DTO này giúp thu hẹp nguyên nhân khi lỗi phát sinh. Nó chưa kiểm tra được việc Spring MVC chọn đúng HTTP message converter.
+This DTO test helps narrow down root causes when errors occur. It does not yet test whether Spring MVC selects the right HTTP message converter.
 
-## 7. Test response HTTP với cấu hình ứng dụng
+## 7. Testing HTTP Responses with Application Configuration
 
-HTTP test đi qua đường trả response của Spring MVC, nơi HTTP message converter lựa chọn mapper và ghi body. Đây là phần không được thay thế chỉ bằng việc serialize trực tiếp một object trong test. [HTTP message conversion của Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/message-converters.html)
+HTTP tests exercise Spring MVC's response path, where HTTP message converters choose the mapper and write the body. That part cannot be replaced merely by serializing an object directly in a unit test. [Spring MVC HTTP message conversion](https://docs.spring.io/spring-framework/reference/web/webmvc/message-converters.html)
 
-Ví dụ dưới đây dùng SpringBootTest và AutoConfigureMockMvc của Boot 3.5. Test context phải khởi tạo được cấu hình ứng dụng cùng hạ tầng test cần thiết. Nếu endpoint chịu bảo mật, hãy cung cấp ngữ cảnh xác thực phù hợp với ứng dụng.
+The example below uses Boot 3.5's `SpringBootTest` and `AutoConfigureMockMvc`. The test context must be able to initialize the application configuration along with required test infrastructure. If the endpoint is secured, provide an authentication context matching the application.
 
 ~~~java
 package com.example.serialization;
@@ -402,22 +402,22 @@ class PageSerializationContractTest {
 }
 ~~~
 
-Điểm cần chú ý trong test:
+Key points in the test:
 
-- Response được lấy sau khi MVC hoàn tất serialization.
-- Parse trực tiếp bytes giúp tránh lỗi decode Unicode do chọn charset không phù hợp khi đọc response.
-- Reader dùng BigDecimal cho số thập phân để không đưa mất mát độ chính xác của double vào chính assertion.
-- Cấu hình reader chỉ phục vụ phân tích response; test không sửa mapper toàn cục.
-- Metadata phân biệt số item của trang hiện tại với tổng kết quả.
-- Tập field chính xác là một lựa chọn nghiêm ngặt của hợp đồng minh họa.
+- The response is captured after MVC finishes serialization.
+- Parsing bytes directly avoids Unicode decoding errors caused by choosing the wrong charset when reading responses.
+- The reader uses `BigDecimal` for floating-point numbers so `double` precision loss does not taint assertions.
+- Reader configuration applies only to response parsing; the test does not mutate the global mapper.
+- Metadata distinguishes the current page's item count from total results.
+- Exact field-set checks enforce the strictness chosen for this illustrative contract.
 
-SpringBootTest kết hợp AutoConfigureMockMvc kiểm thử trong web context mà không nhất thiết khởi động một HTTP server thật. Nếu cần kiểm tra đóng gói, reverse proxy hoặc hành vi qua mạng thật, cần lớp kiểm thử phù hợp bổ sung. [Kiểm thử ứng dụng Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html)
+`SpringBootTest` combined with `AutoConfigureMockMvc` tests inside the web context without necessarily starting a real HTTP server. If you need to verify packaging, reverse proxies, or live network behavior, add an appropriate test layer. [Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html)
 
-Các đoạn code trong bài là ví dụ thiết kế kiểm thử; chúng không xác nhận một môi trường cụ thể đã chạy test thành công.
+Code snippets in this lesson illustrate test design; they do not attest that tests were executed successfully in a specific environment.
 
-## 8. Không để expected JSON được sinh bằng cùng lỗi với actual
+## 8. Do Not Generate Expected JSON with the Same Bug as Actual
 
-Một assertion yếu có dạng:
+A weak assertion looks like:
 
 ~~~java
 String expected = mapper.writeValueAsString(expectedObject);
@@ -426,44 +426,44 @@ String actual = mapper.writeValueAsString(actualObject);
 assertEquals(expected, actual);
 ~~~
 
-Nếu mapper đổi tên field hoặc đổi Instant sang một hình thức không mong muốn ở cả hai phía, phép so sánh vẫn có thể qua.
+If the mapper renames a field or formats `Instant` into an unintended form on both sides, the comparison can still pass.
 
-Expected cần thể hiện hợp đồng độc lập:
+Expected assertions must express an independent contract:
 
-- Tên field được ghi tường minh.
-- Kiểu JSON được kiểm tra trước giá trị.
-- Fixture kỳ vọng hoặc schema được quản lý như một hợp đồng.
-- Giá trị quan trọng được chọn để phân biệt cách biểu diễn đúng và sai.
+- Field names are written explicitly.
+- JSON types are checked before values.
+- Expected fixtures or schemas are managed as a contract.
+- Significant values are chosen to distinguish valid representations from broken ones.
 
-Đừng dùng asText để so ID rồi bỏ qua việc actual là number hay string. Một phép chuyển đổi trong assertion có thể che chính thay đổi mà test cần phát hiện.
+Do not use `asText` to compare an ID and ignore whether actual is a number or a string. A conversion inside the assertion can mask the exact regression the test was meant to catch.
 
-### 8.1. So sánh cấu trúc thay vì thứ tự field
+### 8.1. Compare Structure Rather Than Field Order
 
-Thứ tự key trong JSON object thường không phải một phần của hợp đồng nghiệp vụ. So toàn bộ chuỗi có thể thất bại chỉ vì indentation hoặc thứ tự key đổi.
+Key order inside a JSON object is typically not part of the business contract. Comparing raw full strings can fail merely because indentation or key order changed.
 
-Nên so cấu trúc, kiểu và giá trị. Tuy nhiên, thứ tự phần tử trong mảng kết quả có thể là một phần của hợp đồng sort, nên không tùy tiện biến mọi array thành tập hợp để so.
+Compare structure, types, and values. However, element order inside result arrays may be part of the sorting contract, so do not arbitrarily turn every array into an unordered set when comparing.
 
-Với BigDecimal, cần xác định đang kiểm tra giá trị số hay cách trình bày ký tự. Ví dụ 12.5 và 12.50 có cùng giá trị số nhưng khác representation văn bản. Nếu API yêu cầu đúng chuỗi hai chữ số thập phân, hãy thiết kế hợp đồng tương ứng rồi kiểm tra nó, không dựa vào scale hiển thị ngẫu nhiên của một JSON number.
+For `BigDecimal`, clarify whether you are testing numeric value or character formatting. For instance, `12.5` and `12.50` have the same numeric value but different textual representations. If the API requires an exact two-decimal-place string, design that contract and test it explicitly rather than relying on incidental scale formatting of a JSON number.
 
-### 8.2. Snapshot phải có chính sách thay đổi
+### 8.2. Snapshots Must Have a Change Policy
 
-Snapshot hữu ích khi response có nhiều field, nhưng cần tránh:
+Snapshots are useful when responses have many fields, but avoid:
 
-- Tự động cập nhật snapshot sau mỗi lần nâng dependency.
-- Xóa mọi field khác biệt trước khi so.
-- Chuẩn hóa number thành string khiến thay đổi kiểu bị bỏ qua.
-- Bỏ qua toàn bộ metadata chỉ vì có một thay đổi không mong muốn.
-- Giữ dữ liệu động như thời gian hiện tại khiến test thiếu ổn định.
+- Automatically updating snapshots after every dependency upgrade.
+- Stripping all differing fields before comparing.
+- Normalizing numbers to strings in a way that ignores type changes.
+- Ignoring all metadata just because one unexpected change occurred.
+- Keeping dynamic data like current timestamps that make tests flaky.
 
-Một snapshot thay đổi phải được đánh giá theo ảnh hưởng với client. Với response cho phép thêm field tùy chọn, có thể kiểm tra tập field bắt buộc và field cấm thay vì yêu cầu toàn bộ tập key phải bằng nhau. Chọn mức nghiêm ngặt trước khi nâng phiên bản.
+A snapshot change must be evaluated by its impact on clients. For responses that allow optional fields to be added, you can assert required fields and forbidden fields rather than demanding complete key-set equality. Choose the strictness level before upgrading versions.
 
-## 9. Kiểm tra riêng cơ chế VIA_DTO và HAL
+## 9. Testing VIA_DTO and HAL Mechanisms Separately
 
-### 9.1. Explicit wrapper khác tự chuyển Page
+### 9.1. Explicit Wrapper Differs from Automatic Page Conversion
 
-Endpoint fixture trong bài trả new PagedModel<>(page). Test của nó chứng minh biểu diễn wrapper đó qua HTTP, nhưng không chứng minh cấu hình tự chuyển mọi PageImpl sang DTO đã hoạt động.
+The fixture endpoint in this lesson returns `new PagedModel<>(page)`. Its test proves the wrapper's HTTP representation, but does not prove that configuration automatically converting every `PageImpl` to a DTO is active.
 
-Nếu ứng dụng dựa vào VIA_DTO, cần một test của endpoint thực sự trả Page và dùng cấu hình:
+If the application relies on `VIA_DTO`, write a test for an endpoint actually returning `Page` using the configuration:
 
 ~~~java
 @Configuration
@@ -474,108 +474,108 @@ class DataWebSerializationConfiguration {
 }
 ~~~
 
-Configuration thuộc org.springframework.context.annotation; EnableSpringDataWebSupport thuộc org.springframework.data.web.config.
+`Configuration` belongs to `org.springframework.context.annotation`; `EnableSpringDataWebSupport` belongs to `org.springframework.data.web.config`.
 
-Test phải xác nhận response của chính đường Page đó có cấu trúc theo hợp đồng. Việc có một bean ObjectMapper không đủ chứng minh module hoặc cấu hình chuyển Page đã áp dụng.
+The test must verify that the response from that exact `Page` path matches the contract structure. Having an `ObjectMapper` bean alone is insufficient proof that the page-converting module or setting took effect.
 
-Metadata content/page của wrapper được xác định bởi representation công khai của Spring Data, không nên thay bằng một snapshot của toàn bộ getter nội bộ PageImpl. [PagedModel và chế độ VIA_DTO](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/web/PagedModel.java)
+The wrapper's `content`/`page` metadata is defined by Spring Data's public representation and should not be replaced by a snapshot of all internal `PageImpl` getters. [PagedModel and VIA_DTO mode](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/web/PagedModel.java)
 
-### 9.2. HAL cần đúng converter và media type
+### 9.2. HAL Requires the Right Converter and Media Type
 
-Nếu endpoint dùng PagedResourcesAssembler và org.springframework.hateoas.PagedModel:
+If an endpoint uses `PagedResourcesAssembler` and `org.springframework.hateoas.PagedModel`:
 
-- Gửi Accept tương ứng, chẳng hạn application/hal+json.
-- Kiểm tra Content-Type thực tế.
-- Kiểm tra _embedded cùng collection relation đã chọn.
-- Kiểm tra _links của trang và, nếu hợp đồng có, link của từng item.
-- Kiểm thử riêng collection rỗng.
-- Parse URI để kiểm tra bộ lọc và tham số phân trang trong link.
+- Send the appropriate `Accept` header, such as `application/hal+json`.
+- Verify the actual `Content-Type`.
+- Verify `_embedded` with the chosen collection relation.
+- Verify page `_links` and, if included in the contract, item links.
+- Test empty collections explicitly.
+- Parse URIs to verify filters and pagination parameters in links.
 
-Một test dùng mapper JSON thông thường có thể serialize được object nhưng thiếu hình thức hypermedia mà client mong đợi. Với nhiều mapper hoặc converter chuyên biệt, mapper bean được inject vào test DTO chưa chắc là mapper đã ghi mọi response.
+A test using a plain JSON mapper might serialize the object yet lack the hypermedia structure clients expect. When multiple mappers or specialized converters exist, the mapper bean injected into a DTO test is not necessarily the mapper writing every response.
 
-## 10. Ma trận dữ liệu giúp phát hiện thay đổi sau nâng cấp
+## 10. Data Matrix to Catch Changes After Upgrades
 
-| Trục dữ liệu | Ví dụ | Điều cần phát hiện |
+| Data axis | Examples | What to detect |
 | --- | --- | --- |
-| Kiểu định danh | Long lớn, UUID | Đổi kiểu number/string hoặc mất biểu diễn |
-| Số thập phân | Giá trị lớn, 0, số âm hợp lệ | Làm tròn, đổi kiểu, thay quy tắc hiển thị |
-| Thời gian | Instant UTC, thời gian có phần lẻ | Đổi sang timestamp, mất độ chính xác |
-| Null | Field null, field có giá trị | Null bị đổi thành vắng field hoặc ngược lại |
-| Collection | Rỗng, một phần tử, nhiều phần tử | Mảng bị đổi thành null/object hoặc mất thứ tự |
-| Unicode | Tiếng Việt và ký tự hợp lệ khác | Sai decode hoặc thay đổi nội dung |
-| Page | Trang đầu, giữa, cuối và rỗng | Metadata không nhất quán |
-| HAL | Có item và không có item | Mất relation hoặc link |
-| Projection/DTO | Chỉ field được công bố | Xuất hiện getter hoặc thuộc tính ngoài hợp đồng |
-| Kiểu đặc thù store | Kiểu thật mà API sử dụng | Thiếu module hoặc biểu diễn sai ý nghĩa |
+| Identifier types | Large `Long`, `UUID` | Number/string flip or representation loss |
+| Decimals | Large values, `0`, valid negatives | Rounding, type change, formatting rule shift |
+| Date/time | UTC `Instant`, fractional seconds | Switch to numeric epoch, precision loss |
+| Nulls | Null field, populated field | Null turned into omitted field or vice versa |
+| Collections | Empty, single-element, multi-element | Array turned into null/object or order lost |
+| Unicode | Vietnamese and other valid characters | Decoding errors or content alteration |
+| Page | First, middle, last, and empty pages | Inconsistent metadata |
+| HAL | Populated and empty items | Missing relations or links |
+| Projection/DTO | Published fields only | Out-of-contract getters or properties appearing |
+| Store-specific types | Real types used by the API | Missing module or semantically wrong representation |
 
-Chỉ đưa các kiểu thực sự xuất hiện trong API vào bộ kiểm thử cần duy trì. Không cần biến test ứng dụng thành một bản kiểm thử lại toàn bộ thư viện Jackson.
+Include only types that actually appear in your API in the test suite you maintain. There is no need to turn application tests into a re-test of the entire Jackson library.
 
-Đối với LocalDateTime, không tự suy rằng nó mang timezone hoặc biểu diễn cùng ý nghĩa với Instant. Fixture và assertion phải phản ánh miền dữ liệu thực sự của DTO.
+For `LocalDateTime`, do not assume it carries a timezone or has the same meaning as `Instant`. Fixtures and assertions must reflect the DTO's actual data domain.
 
-Đối với auditing, kiểm tra hình thức công bố createdAt/modifiedAt trong DTO riêng với việc auditing của store đã gán đúng thời gian hay chưa. Serialization đúng không chứng minh auditing hoạt động.
+For auditing, test `createdAt`/`modifiedAt` formatting in the DTO separately from whether store auditing populated the timestamps accurately. Correct serialization does not prove auditing works.
 
-## 11. Khi chuyển từ Jackson 2 sang Jackson 3
+## 11. When Migrating from Jackson 2 to Jackson 3
 
-Một quy trình có thể kiểm chứng:
+A verifiable process:
 
-1. Xác định platform Spring/Boot/Spring Data hỗ trợ major đích.
-2. Ghi nhận dependency được resolve và hợp đồng JSON của phiên bản hiện tại.
-3. Chuẩn bị một môi trường kiểm thử riêng với bộ dependency đích.
-4. Chuyển API, custom serializer, module và cấu hình theo hướng dẫn của major đích.
-5. Chạy cùng các fixture hợp đồng trên cả hai môi trường.
-6. So các khác biệt về field, kiểu, metadata, media type và lỗi.
-7. Quyết định khác biệt nào phải giữ tương thích, khác biệt nào cần thay đổi hợp đồng có chủ đích.
+1. Identify the Spring/Boot/Spring Data platform supporting the target major version.
+2. Record resolved dependencies and the JSON contract of the current version.
+3. Prepare a separate test environment with the target dependency set.
+4. Migrate APIs, custom serializers, modules, and configuration per the target major's migration guide.
+5. Run the same contract fixtures on both environments.
+6. Compare differences in fields, types, metadata, media types, and errors.
+7. Decide which differences must remain backward-compatible and which constitute intentional contract changes.
 
-Không cố nạp hai bộ API không tương thích vào cùng một test rồi dùng mapper do test tự dựng để thay cho đường HTTP của cả hai ứng dụng.
+Do not force two incompatible API sets into the same test and use a test-built mapper as a stand-in for both applications' HTTP paths.
 
-Trong Jackson 3, nhiều API và default đã thay đổi. Không chỉ đổi import của ObjectMapper rồi cho rằng custom serializer, cấu hình module hoặc helper test sẽ biên dịch và hoạt động nguyên vẹn. Tài liệu Boot 4 dùng JsonMapper và API serializer của Jackson 3 cho cấu hình JSON tương ứng. [Tích hợp Jackson 3 của Boot](https://docs.spring.io/spring-boot/4.0/reference/features/json.html)
+In Jackson 3, many APIs and defaults changed. Do not merely swap the `ObjectMapper` import and assume custom serializers, module configurations, or test helpers will compile and behave identically. Boot 4 documentation uses `JsonMapper` and Jackson 3 serializer APIs for corresponding JSON configurations. [Boot Jackson 3 integration](https://docs.spring.io/spring-boot/4.0/reference/features/json.html)
 
-Các bản Spring Data mới có hạ tầng Jackson 3 riêng. Khi chuyển phiên bản, kiểm tra đúng tài liệu của dòng Spring Data được chọn; không lấy tên module từ một ví dụ Jackson 2 rồi ép vào major mới. [Spring Data Jackson modules](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html#core.web)
+Newer Spring Data lines have dedicated Jackson 3 infrastructure. When changing versions, consult the exact documentation for the selected Spring Data line; do not grab a module name from a Jackson 2 example and force it onto the new major version. [Spring Data Jackson modules](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html#core.web)
 
-Mục tiêu là cùng một hợp đồng được kiểm tra qua các runtime phù hợp. Không yêu cầu mọi chi tiết implementation của mapper phải giống nhau.
+The goal is verifying the same contract across the respective runtimes. It does not require every internal implementation detail of the mappers to be identical.
 
-## 12. Chẩn đoán lỗi theo lớp
+## 12. Diagnosing Errors by Layer
 
-| Biểu hiện | Khả năng cần xem xét | Bước kiểm chứng hữu ích |
+| Symptom | Possible cause to investigate | Useful verification step |
 | --- | --- | --- |
-| NoSuchMethodError hoặc NoClassDefFoundError | Dependency hoặc module không tương thích | Xác định class/artifact thực tế trong runtime |
-| Test DTO lỗi với Instant | Thiếu hỗ trợ kiểu hoặc cấu hình thời gian | Kiểm tra module và fixture bằng mapper của context |
-| DTO test qua nhưng HTTP test sai | Converter, media type hoặc mapper khác nhau | Quan sát endpoint qua MVC context thật |
-| Một số field biến mất sau nâng cấp | Naming, visibility hoặc annotation thay đổi | So tập property và kiểu DTO cụ thể |
-| Total sai trong assertion | Mất precision khi parse hoặc mapper đổi hình thức số | Đọc bằng reader phù hợp và kiểm tra kiểu |
-| Unicode sai chỉ trong test | Đọc bytes bằng charset không phù hợp | Parse bytes JSON hoặc decode UTF-8 tường minh |
-| Page trả thêm field nội bộ | Dùng implementation làm hợp đồng | Dùng representation ổn định và test đúng đường |
-| HAL thiếu _embedded hoặc _links | Serializer/converter hypermedia chưa phù hợp | Kiểm tra cấu hình media type và HTTP response |
-| Entity phát sinh truy vấn khi ghi JSON | Getter hoặc quan hệ được truy cập muộn | Dùng DTO phù hợp và quan sát I/O toàn response |
+| `NoSuchMethodError` or `NoClassDefFoundError` | Incompatible dependencies or modules | Identify exact runtime class/artifact |
+| DTO test fails on `Instant` | Missing type support or date/time config | Inspect modules and fixture with context mapper |
+| DTO test passes yet HTTP test fails | Different converter, media type, or mapper | Observe endpoint through real MVC context |
+| Fields disappear after upgrade | Naming, visibility, or annotation changes | Compare exact property set and DTO types |
+| Total wrong in assertions | Precision loss while parsing or mapper format shift | Read with appropriate reader and check types |
+| Unicode wrong only in tests | Reading bytes with wrong charset | Parse JSON bytes or explicitly decode UTF-8 |
+| `Page` returns extra internal fields | Using implementation as contract | Use stable representation and test the right path |
+| HAL lacks `_embedded` or `_links` | Hypermedia serializer/converter mismatch | Check media type config and HTTP response |
+| Entity triggers queries while writing JSON | Lazy getters or relationships accessed | Use appropriate DTOs and monitor full-response I/O |
 
-Có thể ghi nhận class và version của mapper trong thông tin chẩn đoán test. Tuy nhiên, kiểm tra một danh sách module ID hoặc chuỗi version không thay thế assertion về hành vi.
+You can log mapper classes and versions in test diagnostics. However, asserting a list of module IDs or version strings is no substitute for behavioral assertions.
 
-Không xử lý lỗi bằng cách tắt một loạt tính năng kiểm tra, cho serializer trả object rỗng hoặc catch mọi lỗi rồi trả danh sách rỗng. Những thay đổi đó có thể che sai lệch hợp đồng.
+Do not handle failures by disabling checks wholesale, letting serializers emit empty objects, or catching all errors to return empty lists. Such changes can mask contract regressions.
 
-## 13. Giới hạn của từng lớp bằng chứng
+## 13. Limits of Each Layer of Evidence
 
-| Bằng chứng | Chứng minh được | Chưa chứng minh được |
+| Evidence | What it proves | What it does not prove |
 | --- | --- | --- |
-| Unit test của DTO | Annotation/serializer với mapper được dùng trong test | Mapper của endpoint thực tế |
-| JsonTest | Cấu hình JSON trong phạm vi slice | Mọi cấu hình và converter của toàn ứng dụng |
-| MockMvc trong context ứng dụng | Response qua đường MVC được khởi tạo | Hành vi proxy/mạng hoặc mọi khác biệt đóng gói |
-| Test HTTP trên bản đóng gói | Response của runtime được triển khai để thử | Tính đúng đắn của mọi query nghiệp vụ |
-| Test client tiêu thụ fixture | Cách client diễn giải hợp đồng | Việc server đã tải đúng dữ liệu nguồn |
+| DTO unit test | Annotations/serializers with the test's mapper | The live endpoint's mapper |
+| `JsonTest` | JSON config within the test slice | All application-wide configs and converters |
+| `MockMvc` in application context | Response through initialized MVC path | Proxy/network behavior or packaging differences |
+| HTTP test on packaged artifact | Deployed runtime response under test | Correctness of all business queries |
+| Consumer test with fixtures | How clients interpret the contract | Whether the server loaded the right source data |
 
-Test serialization không xác nhận derived query đúng predicate, phân trang đúng ở database hoặc quyền truy cập đã được giới hạn. Những hành vi đó cần bằng chứng ở tầng tương ứng.
+Serialization tests do not confirm derived queries have the right predicates, database pagination works correctly, or access control is enforced. Those behaviors require evidence at their respective layers.
 
-Ngược lại, một repository integration test trả đúng DTO cũng không chứng minh null policy, định dạng thời gian và metadata qua HTTP vẫn giữ nguyên sau nâng dependency.
+Conversely, a repository integration test returning the right DTO does not prove null policies, timestamp formatting, and HTTP metadata survived a dependency upgrade intact.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. Vì sao ứng dụng khởi động thành công chưa đủ kết luận Jackson tương thích với hợp đồng API?
-2. new ObjectMapper() trong test có thể bỏ sót cấu hình nào của ứng dụng?
-3. Vì sao cần kiểm tra id là string trước khi so giá trị?
-4. Reader của test có thể làm mất độ chính xác BigDecimal như thế nào?
-5. Test explicit PagedModel khác test VIA_DTO ở điểm nào?
-6. Vì sao HAL cần kiểm thử media type và converter riêng?
-7. Khi nâng major Jackson, vì sao không đổi mọi import bằng tìm-thay thế toàn cục?
-8. Snapshot thay đổi sau nâng dependency cần được đánh giá theo tiêu chí nào?
-9. Các test nào giúp phân biệt lỗi mapper, lỗi MVC và lỗi query?
+1. Why is an application starting cleanly insufficient to conclude Jackson is compatible with the API contract?
+2. Which application configurations might `new ObjectMapper()` in a test miss?
+3. Why check that `id` is a string before asserting its value?
+4. How can a test reader lose `BigDecimal` precision?
+5. How does testing explicit `PagedModel` differ from testing `VIA_DTO`?
+6. Why does HAL require separate media type and converter testing?
+7. When upgrading Jackson major versions, why not rewrite every import with global search-and-replace?
+8. By what criteria should snapshot changes after a dependency upgrade be evaluated?
+9. Which tests help distinguish mapper bugs, MVC bugs, and query bugs?
 
-Một bộ kiểm thử serialization hữu ích gắn bộ phiên bản được hỗ trợ với dữ liệu và representation thực sự được công bố. Mapper test giúp tìm nguyên nhân, còn kiểm thử HTTP giữ cho field, kiểu, metadata và media type tiếp tục phục vụ đúng client sau khi cấu hình hoặc thư viện thay đổi.
+A useful serialization test suite pairs a supported version set with real published data and representations. Mapper tests pinpoint causes, while HTTP tests ensure fields, types, metadata, and media types continue serving clients properly after configurations or libraries change.

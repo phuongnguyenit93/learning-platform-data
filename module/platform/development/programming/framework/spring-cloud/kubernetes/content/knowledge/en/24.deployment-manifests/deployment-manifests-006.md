@@ -1,33 +1,33 @@
-# Requests, limits và giới hạn mức đồng thời của ứng dụng
+# Requests, Limits, and Application Concurrency Limits
 
-## Mục tiêu và bối cảnh
+## Objectives and context
 
-Trong chương **Manifest triển khai** của module **SPRING_CLOUD_KUBERNETES**, cấu hình tài nguyên phải đi cùng cách ứng dụng tiếp nhận công việc. Một Pod có CPU và bộ nhớ giới hạn vẫn có thể nhận quá nhiều request, tạo quá nhiều tác vụ hoặc làm cạn connection pool của dịch vụ phụ thuộc.
+In the **Deployment Manifests** chapter of the **SPRING_CLOUD_KUBERNETES** module, resource configuration must accompany how the application admits work. A Pod with bounded CPU and memory can still accept too many requests, spawn too many tasks, or exhaust a dependent service's connection pool.
 
-Bài học hướng dẫn phối hợp ba lớp: **ngân sách tài nguyên của container**, **ngân sách bộ nhớ và luồng của JVM**, và **số công việc ứng dụng cho phép xử lý đồng thời**. Các ví dụ liên hệ với DiscoveryClient, Spring Cloud LoadBalancer và Configuration Watcher để làm rõ tính năng nào cần được tính vào ngân sách triển khai.
+This lesson guides you through coordinating three layers: **container resource budgets**, **JVM memory and thread budgets**, and **the number of concurrent work items the application allows**. The examples tie into DiscoveryClient, Spring Cloud LoadBalancer, and Configuration Watcher to clarify which features need to be factored into the deployment budget.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đặt requests/limits đúng đơn vị và giải thích được tác dụng của chúng.
-- Phân biệt CPU throttling, container OOM, Java heap OOM và quá tải hàng đợi.
-- Đặt giới hạn in-flight, thread pool, task queue và connection pool theo đúng phạm vi.
-- Tính lại ngân sách toàn hệ thống khi scale hoặc rolling update.
-- Kiểm chứng bằng dữ liệu tải, trạng thái Pod và các giá trị ứng dụng quan sát được.
+- Set requests/limits with the right units and explain their effects.
+- Distinguish CPU throttling, container OOM, Java heap OOM, and queue overload.
+- Set in-flight, thread pool, task queue, and connection pool limits at the right scope.
+- Recalculate system-wide budgets during scaling or rolling updates.
+- Verify with load data, Pod status, and observable application metrics.
 
-Ví dụ sử dụng Linux container, Java 21, Spring Boot tương thích với Spring MVC/Tomcat và Actuator. Phần cấu hình virtual threads dành cho phiên bản Spring Boot có hỗ trợ, chẳng hạn từ dòng 3.2. Các con số là điểm khởi đầu của lab, cần đo trước khi dùng cho sản phẩm.
+The examples use a Linux container, Java 21, Spring Boot compatible with Spring MVC/Tomcat, and Actuator. The virtual threads configuration section applies to Spring Boot versions that support them, such as line 3.2 onward. The numbers are lab starting points and must be measured before production use.
 
-## 1. Requests và limits kiểm soát điều gì?
+## 1. What do requests and limits control?
 
-| Trường | Vai trò chính | Không tự thực hiện |
+| Field | Primary role | Does not automatically do |
 | --- | --- | --- |
-| `requests.cpu` | Đầu vào xếp lịch và trọng số CPU khi tranh chấp | Giới hạn số request HTTP |
-| `limits.cpu` | Hạn chế mức sử dụng CPU, thường qua throttling | Tự động từ chối request dư |
-| `requests.memory` | Khai báo nhu cầu bộ nhớ phục vụ xếp lịch | Cấp sẵn Java heap tương ứng |
-| `limits.memory` | Giới hạn bộ nhớ container; có thể dẫn tới OOM kill | Chỉ giới hạn riêng Java heap |
+| `requests.cpu` | Scheduling input and CPU weight under contention | Limit HTTP request rate |
+| `limits.cpu` | Caps CPU usage, typically via throttling | Automatically reject excess requests |
+| `requests.memory` | Declares memory need for scheduling | Pre-allocate matching Java heap |
+| `limits.memory` | Container memory ceiling; can lead to OOM kill | Cap Java heap alone |
 
-Container có thể sử dụng vượt request khi tài nguyên cho phép. CPU và bộ nhớ có cơ chế cưỡng chế khác nhau: CPU có thể bị throttling; vượt khả năng bộ nhớ có thể làm tiến trình bị kernel kết thúc. Requests không phải mức trần sử dụng. Xem [Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/).
+Containers can consume above their requests when resources allow. CPU and memory have different enforcement mechanisms: CPU can be throttled; exceeding memory capacity can cause the kernel to terminate the process. Requests are not usage ceilings. See [Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/).
 
-Ví dụ:
+Example:
 
 ~~~yaml
 resources:
@@ -39,145 +39,145 @@ resources:
     memory: 768Mi
 ~~~
 
-`500m` CPU là `0,5` đơn vị CPU, không phải 500 mili giây. `"1"` là một đơn vị CPU. `Mi` và `Gi` là đơn vị nhị phân cho bộ nhớ; không viết `500m` với ý nghĩa 500 MiB bộ nhớ.
+`500m` CPU is `0.5` CPU units, not 500 milliseconds. `"1"` is one CPU unit. `Mi` and `Gi` are binary units for memory; do not write `500m` meaning 500 MiB of memory.
 
-Với khai báo trên, scheduler xét nhu cầu CPU `500m` và bộ nhớ `512Mi` của container này. Khi tính khả năng đặt Pod lên node, còn phải xét các container khác, init container và overhead phù hợp. Nếu không đủ tài nguyên theo request, Pod có thể Pending dù một số container hiện sử dụng ít.
+With the declaration above, the scheduler accounts for `500m` CPU and `512Mi` memory for this container. When determining whether a Pod fits on a node, other containers, init containers, and applicable overhead must also be counted. If requests exceed available node capacity, the Pod can remain Pending even if some containers currently use little.
 
-LimitRange hoặc ResourceQuota của namespace có thể bổ sung mặc định, ràng buộc hoặc từ chối khai báo. Hãy đọc Pod thực tế sau admission, không chỉ dựa vào tệp YAML ban đầu.
+A namespace's LimitRange or ResourceQuota may inject defaults, constrain, or reject declarations. Read the live Pod after admission rather than relying solely on the initial YAML file.
 
-### 1.1. CPU throttling khác với lỗi ứng dụng
+### 1.1. CPU throttling differs from application errors
 
-Giới hạn CPU không tạo thêm năng lực xử lý. Khi nhiều luồng cần CPU vượt ngân sách, thời gian xử lý có thể tăng dù node vẫn còn CPU nhàn rỗi. Tăng thread pool trong tình huống đó có thể làm tăng tranh chấp, hàng đợi và thời gian GC.
+A CPU limit does not create extra processing capacity. When many threads demand CPU beyond the budget, processing time can climb even when the node still has idle CPU. Increasing the thread pool in that situation can worsen contention, queueing, and GC time.
 
-Không coi mọi độ trễ cao là throttling. Cần đối chiếu CPU sử dụng, dữ liệu throttling nếu runtime xuất ra, thời gian chờ I/O và tình trạng pool.
+Do not treat all high latency as throttling. Correlate CPU usage, throttling data if exposed by the runtime, I/O wait time, and pool states.
 
-### 1.2. QoS không thay thế kiểm soát quá tải
+### 1.2. QoS does not replace overload control
 
-Với cách khai báo từng container trong ví dụ, request và limit không bằng nhau nên Pod thuộc lớp Burstable nếu không có cấu hình khác làm thay đổi điều kiện phân loại.
+With the per-container declaration in the example, requests and limits are unequal, so the Pod falls into the Burstable class unless other configuration changes its classification.
 
-Guaranteed đòi hỏi thỏa điều kiện tài nguyên tương ứng của Pod, không chỉ đặt một trường request bằng một trường limit. Tên lớp QoS không có nghĩa ứng dụng được miễn OOM, được cấp CPU riêng hoặc không cần giới hạn tải. Xem [Pod Quality of Service Classes](https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/).
+Guaranteed requires satisfying the corresponding Pod-level resource conditions, not merely setting one request equal to one limit. A QoS class name does not mean the application is immune to OOM, gets dedicated CPUs, or needs no load limiting. See [Pod Quality of Service Classes](https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/).
 
-## 2. Mức đồng thời khác số luồng, số kết nối và tốc độ
+## 2. Concurrency differs from thread count, connection count, and rate
 
-**In-flight** là số công việc đã được nhận nhưng chưa hoàn tất trong một phạm vi cụ thể.
+**In-flight** is the number of work items admitted but not yet completed within a specific boundary.
 
-| Đại lượng | Ví dụ | Ý nghĩa |
+| Metric | Example | Meaning |
 | --- | --- | --- |
-| Tốc độ request | 30 request/giây | Số request trong một đơn vị thời gian |
-| Request in-flight | 16 request | Số request đang chiếm chỗ xử lý |
-| Worker threads | 32 luồng Tomcat | Số luồng xử lý của một executor |
-| Kết nối HTTP | 128 kết nối | Có thể bao gồm kết nối keep-alive không xử lý request |
-| Kết nối JDBC | 8 kết nối | Số kết nối mở trong một pool dữ liệu |
-| Hàng đợi tác vụ | 16 phần tử | Công việc chờ executor thực hiện |
+| Request rate | 30 requests/sec | Number of requests per unit of time |
+| In-flight requests | 16 requests | Number of requests currently occupying processing slots |
+| Worker threads | 32 Tomcat threads | Number of processing threads in an executor |
+| HTTP connections | 128 connections | May include idle keep-alive connections not handling a request |
+| JDBC connections | 8 connections | Open connections in a database pool |
+| Task queue | 16 items | Work waiting for an executor to run |
 
-Các đại lượng này không bằng nhau. Với HTTP/2, một kết nối có thể mang nhiều stream; với I/O bất đồng bộ, một luồng có thể tham gia nhiều request. Rate limit cũng không tự tạo giới hạn in-flight khi thời gian xử lý tăng.
+These quantities are not equal. With HTTP/2, one connection can carry multiple streams; with asynchronous I/O, one thread can participate in many requests. Rate limiting also does not automatically cap in-flight concurrency when processing time increases.
 
-Một luồng tiếp nhận đơn giản:
+A simple admission flow:
 
 ~~~text
 Client
-  → kết nối và hàng chờ của HTTP server
-  → worker xử lý request
-  → cổng giới hạn công việc nghiệp vụ
-  → pool kết nối / bulkhead của dịch vụ phụ thuộc
-  → hoàn tất hoặc từ chối trong thời gian có giới hạn
+  → HTTP server connections and accept queue
+  → request-handling workers
+  → business work-limiting gate
+  → connection pool / bulkhead of dependent service
+  → complete or reject within bounded time
 ~~~
 
-Giới hạn ở lớp ứng dụng không xóa hàng đợi phía trước nó. Proxy, connector, executor và client vẫn cần timeout cùng ngân sách chờ phù hợp.
+Limits at the application layer do not eliminate queues ahead of it. Proxies, connectors, executors, and clients still need appropriate timeouts and wait budgets.
 
-### 2.1. Dùng quan hệ giữa tải và thời gian xử lý để ước lượng
+### 2.1. Using the relationship between load and processing time to estimate
 
-Trong điều kiện ổn định và cùng một ranh giới đo, định luật Little cho biết:
+Under steady-state conditions and within the same measurement boundary, Little's Law states:
 
 ~~~text
-Số công việc trung bình trong hệ thống
-    = tốc độ hoàn tất trung bình × thời gian trung bình trong hệ thống
+Average work items in the system
+    = average completion rate × average time in the system
 
 L = λ × W
 ~~~
 
-Ví dụ một Pod hoàn tất trung bình `30 request/s`, mỗi request ở trong phạm vi đang đo trung bình `0,2 s`:
+For example, a Pod completing an average of `30 requests/s`, with each request spending an average of `0.2 s` within the measured boundary:
 
 ~~~text
-L = 30 × 0,2 = 6 request
+L = 30 × 0.2 = 6 requests
 ~~~
 
-Đây là giá trị trung bình, không phải mức cap chắc chắn đáp ứng mọi đợt tăng tải. Có thể bắt đầu thử cap `16` rồi đo độ trễ, tỷ lệ từ chối, CPU và bộ nhớ. Không thay `W` trung bình bằng p95 và coi đó vẫn là đẳng thức trên.
+This is an average value, not a guaranteed ceiling covering every burst. You can start by testing a cap of `16` and measuring latency, rejection rate, CPU, and memory. Do not plug p95 into `W` instead of the mean and treat the equality as still holding.
 
-Nếu downstream chậm lên, số in-flight có thể tăng ngay cả khi tốc độ đến không tăng. Hàng đợi không giới hạn chỉ giữ thêm công việc trong RAM; nó không làm downstream nhanh hơn.
+If a downstream service slows down, in-flight count can rise even when arrival rate does not increase. An unbounded queue merely holds more work in RAM; it does not make the downstream faster.
 
-## 3. Tách ngân sách bộ nhớ container và Java heap
+## 3. Separating container memory budget and Java heap
 
-Một ngân sách minh họa cho limit `768Mi`:
+An illustrative budget for a `768Mi` limit:
 
-| Thành phần dự kiến | Ngân sách |
+| Expected component | Budget |
 | --- | --- |
-| Java heap tối đa | `384Mi` |
-| Metaspace, code cache, thread stack, direct/native buffer và phần khác | Dự trù `192Mi` |
-| Biên an toàn cho biến động | Dự trù `192Mi` |
-| Tổng ngân sách thiết kế | `768Mi` |
+| Maximum Java heap | `384Mi` |
+| Metaspace, code cache, thread stacks, direct/native buffers, and other | Reserve `192Mi` |
+| Safety margin for spikes | Reserve `192Mi` |
+| Total design budget | `768Mi` |
 
-Hai khoản dự trù phải được thay bằng số đo. Việc dành ra một khoản không tự cưỡng chế từng thành phần native chỉ dùng đúng khoản đó.
+Both reserves must be replaced with measurements. Setting aside a line item does not automatically enforce that each native component stays within that exact allocation.
 
-Có thể bắt đầu với:
+You can start with:
 
 ~~~text
 -Xms128m -Xmx384m -XX:+ExitOnOutOfMemoryError
 ~~~
 
-`-Xmx` chỉ giới hạn heap. `MaxRAMPercentage` là một lựa chọn khác để tính heap theo bộ nhớ JVM nhận diện; không coi nó là giới hạn toàn bộ tiến trình. Kiểm tra tùy chọn hiệu lực của đúng JVM/image, nhất là khi launcher hoặc buildpack đã tính sẵn ngân sách. Không chồng nhiều cơ chế tính heap mà không biết cơ chế nào có hiệu lực. Tham khảo [lệnh java của JDK 21](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html).
+`-Xmx` caps only the heap. `MaxRAMPercentage` is another option to size heap relative to memory detected by the JVM; do not treat it as a whole-process limit. Check the effective flags of your exact JVM/image, especially when a launcher or buildpack already computes a memory budget. Do not stack multiple heap-sizing mechanisms without knowing which one wins. See [JDK 21 java command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html).
 
-Cần phân biệt:
+Distinguish carefully:
 
-- **Java heap OOM:** JVM không cấp phát được trong heap; có thể có `OutOfMemoryError` và log của JVM.
-- **Container OOM kill:** kernel kết thúc tiến trình do giới hạn hoặc tình trạng bộ nhớ; JVM có thể chưa kịp ghi heap dump.
-- **Node pressure/eviction:** vòng đời Pod bị ảnh hưởng bởi áp lực tài nguyên ở node, cần đọc sự kiện và lý do cụ thể.
+- **Java heap OOM:** the JVM cannot allocate in the heap; may produce `OutOfMemoryError` and JVM logs.
+- **Container OOM kill:** the kernel terminates the process due to memory limits or pressure; the JVM may not have time to write a heap dump.
+- **Node pressure/eviction:** Pod lifecycle is impacted by node-level resource pressure; read the specific events and reasons.
 
-Mã thoát `137` chỉ là một tín hiệu liên quan việc bị kết thúc bằng SIGKILL; không đủ để tự kết luận nguyên nhân là OOM. Kiểm tra `lastState`, reason, sự kiện và dữ liệu bộ nhớ.
+Exit code `137` is merely a signal associated with SIGKILL termination; it is not enough on its own to conclude the cause was OOM. Inspect `lastState`, reason, events, and memory data.
 
-Tăng số platform thread còn có thể tăng nhu cầu stack/native memory. File trong `emptyDir` dùng RAM khi chọn `medium: Memory` cũng cần được tính vào ngân sách liên quan; nó không phải vùng lưu trữ miễn phí ngoài bộ nhớ container.
+Increasing platform threads can also increase stack/native memory demand. Files in `emptyDir` backed by RAM when `medium: Memory` is chosen must also be counted in the relevant budget; it is not free storage outside container memory.
 
-## 4. Tính giới hạn theo toàn bộ số bản sao đang đóng góp tải
+## 4. Calculating limits across all load-contributing replicas
 
-Giới hạn cục bộ thường áp dụng **mỗi JVM hoặc mỗi Pod**, không tự trở thành giới hạn toàn cluster.
+Local limits usually apply **per JVM or per Pod**, and do not automatically become cluster-wide limits.
 
-Giả sử database cho nhóm ứng dụng này ngân sách `80` kết nối. Kế hoạch triển khai có:
+Suppose a database grants this application group a budget of `80` connections. The deployment plan includes:
 
-- Từ `2` đến `6` replica.
-- Rolling update dùng `maxSurge: 1`.
-- Một khoản dự phòng cho các Pod đang termination nhưng còn giữ kết nối.
-- Ngân sách thiết kế ban đầu là tối đa `9` tiến trình còn đóng góp kết nối trong các tình huống đã xét.
+- From `2` to `6` replicas.
+- Rolling updates using `maxSurge: 1`.
+- An allowance for terminating Pods still holding open connections.
+- An initial design budget of at most `9` processes simultaneously contributing connections across considered scenarios.
 
-Nếu mỗi tiến trình có một pool tối đa `8` kết nối:
+If each process has a pool capped at `8` connections:
 
 ~~~text
-9 × 8 = 72 kết nối
+9 × 8 = 72 connections
 72 ≤ 80
 ~~~
 
-Số `9` là giả định năng lực phải được kiểm chứng và kiểm soát bằng quy trình triển khai, không phải hard cap mà Deployment tự đảm bảo. Pod đang termination có thể khiến tổng số Pod thực tế vượt `replicas + maxSurge`. Nhiều đợt rollout chồng nhau hoặc đóng kết nối chậm có thể làm giả định không còn đúng. Xem [Deployments của Kubernetes](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
+The number `9` is a capacity assumption that must be verified and enforced through deployment procedures, not a hard cap automatically guaranteed by Deployment. Terminating Pods can push actual total Pods above `replicas + maxSurge`. Overlapping rollouts or slow connection closing can invalidate the assumption. See [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
 
-Cách tính tổng quát:
+General calculation:
 
 ~~~text
-Tổng kết nối tiềm năng
-  = tổng của mọi pool trong mọi tiến trình còn giữ kết nối
+Total potential connections
+  = sum of every pool in every process still holding connections
 
-Ngân sách một pool mỗi Pod
-  ≤ phần ngân sách dành cho workload / số Pod đóng góp tải đã dự kiến
+Per-Pod pool budget
+  ≤ workload's share of budget / expected load-contributing Pod count
 ~~~
 
-Nếu ứng dụng có nhiều datasource, job nền, nhiều pool tới cùng database hoặc workload khác dùng chung ngân sách, phải cộng tất cả.
+If the application has multiple datasources, background jobs, multiple pools to the same database, or other workloads sharing the budget, add them all together.
 
-Tương tự, với ngân sách `60` lời gọi downstream đồng thời và `9` tiến trình, một bulkhead tối đa `6` lời gọi/tiến trình tạo mức tiềm năng `54`. Đây là tính toán cho bulkhead outbound, không phải lý do đặt mọi loại concurrency trong ứng dụng bằng `6`.
+Similarly, with a budget of `60` concurrent downstream calls and `9` processes, a bulkhead capped at `6` calls/process gives a potential level of `54`. That is a calculation for the outbound bulkhead, not a reason to set every kind of concurrency in the application to `6`.
 
-Autoscaling có thể giảm tải cho từng Pod nhưng làm tăng tổng kết nối, tổng tác vụ và tổng lời gọi tới hệ thống đích. DiscoveryClient và LoadBalancer giúp tìm/chọn instance; chúng không tự bảo vệ ngân sách toàn hệ thống của downstream.
+Autoscaling can reduce load per Pod while increasing total connections, total tasks, and total calls to target systems. DiscoveryClient and LoadBalancer help find and select instances; they do not protect downstream system-wide budgets by themselves.
 
-## 5. Phối hợp các giới hạn trong Spring
+## 5. Coordinating limits in Spring
 
-### 5.1. Lớp HTTP
+### 5.1. HTTP layer
 
-Bài lab dùng Tomcat với platform threads:
+The lab uses Tomcat with platform threads:
 
 ~~~yaml
 server:
@@ -196,15 +196,15 @@ app:
     max-in-flight: 16
 ~~~
 
-`app.concurrency.max-in-flight` là property tự định nghĩa, chỉ có tác dụng vì mã ứng dụng ở mục 6 đọc nó. Spring Boot không tự hiểu một property tùy ý và biến nó thành giới hạn request.
+`app.concurrency.max-in-flight` is a custom-defined property and only takes effect because the application code in section 6 reads it. Spring Boot does not automatically interpret an arbitrary property and turn it into a request limit.
 
-`threads.max` kiểm soát worker threads; `max-connections` kiểm soát kết nối; `accept-count` liên quan backlog kết nối khi connector bão hòa. Không cộng chúng thành một số request tối đa và không coi `accept-count` là tổng mọi hàng đợi bên trong Tomcat. Đối chiếu [Common Application Properties của Spring Boot](https://docs.spring.io/spring-boot/appendix/application-properties/) theo phiên bản đang sử dụng.
+`threads.max` controls worker threads; `max-connections` controls connections; `accept-count` relates to the connection backlog when the connector is saturated. Do not add them up into a single max request count, and do not treat `accept-count` as the sum of all queues inside Tomcat. Check [Spring Boot Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/) for your version.
 
-Khi bật virtual threads, các thuộc tính pool Tomcat tương ứng có thể không còn hiệu lực. Virtual threads cũng không làm database, HTTP client hoặc downstream có năng lực vô hạn. Với WebFlux, cần giới hạn theo luồng reactive và tài nguyên thực tế; không lấy số event-loop thread làm cap request.
+When virtual threads are enabled, corresponding Tomcat thread pool properties may no longer apply. Virtual threads also do not give databases, HTTP clients, or downstreams infinite capacity. With WebFlux, limit based on reactive streams and actual resources; do not treat the event-loop thread count as a request cap.
 
-### 5.2. Tác vụ nền và hàng đợi
+### 5.2. Background tasks and queues
 
-Nếu sử dụng executor do Spring Boot tự cấu hình, một điểm khởi đầu có thể là:
+If using the executor auto-configured by Spring Boot, one starting point could be:
 
 ~~~yaml
 spring:
@@ -216,15 +216,15 @@ spring:
         queue-capacity: 16
 ~~~
 
-Với ThreadPoolTaskExecutor thông thường, sau khi đạt core size, công việc thường vào queue trước khi pool tăng tới max size. Hàng đợi hữu hạn giúp giới hạn công việc đang chờ, nhưng vẫn cần xử lý tình huống submit bị từ chối.
+With a standard `ThreadPoolTaskExecutor`, after reaching core size, tasks typically enter the queue before the pool grows toward max size. A bounded queue caps waiting work, though you still must handle submission rejections.
 
-Cấu hình này không tự giới hạn mọi `CompletableFuture`, executor tự tạo, scheduler hoặc message listener. Xác định executor nào đang chạy tác vụ. Khi bật virtual threads, cơ chế executor có thể khác; xem [Task Execution and Scheduling](https://docs.spring.io/spring-boot/reference/features/task-execution-and-scheduling.html).
+This configuration does not automatically limit arbitrary `CompletableFuture` calls, custom executors, schedulers, or message listeners. Identify which executor runs each task. When virtual threads are enabled, the executor mechanism may differ; see [Task Execution and Scheduling](https://docs.spring.io/spring-boot/reference/features/task-execution-and-scheduling.html).
 
-Không dùng hàng đợi trong RAM làm nơi nhận vô hạn công việc đã cam kết bền vững với client. Nếu cần tiếp nhận để xử lý sau, thiết kế hàng đợi bền vững, giới hạn consumer và xử lý backpressure thích hợp.
+Do not use an in-memory queue as an unbounded intake for work already durably promised to clients. If work must be accepted for later processing, design durable queues, consumer limits, and proper backpressure handling.
 
-### 5.3. Pool database và client outbound
+### 5.3. Database pools and outbound clients
 
-Khi ứng dụng thực sự dùng datasource HikariCP, có thể cấu hình riêng:
+When the application actually uses a HikariCP datasource, configure it separately:
 
 ~~~yaml
 spring:
@@ -235,20 +235,20 @@ spring:
       connection-timeout: 500
 ~~~
 
-`connection-timeout` trong ví dụ là thời gian chờ mượn kết nối theo mili giây, không phải timeout thực thi câu SQL. `minimum-idle: 0` là lựa chọn lab để giảm số kết nối duy trì khi nhàn rỗi, không phải giá trị tối ưu mặc định cho mọi hệ thống. Xem [tài liệu HikariCP](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby).
+`connection-timeout` in the example is the wait time in milliseconds to borrow a connection, not the SQL execution timeout. `minimum-idle: 0` is a lab choice to minimize idle maintained connections, not a universal optimal default for every system. See [HikariCP documentation](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby).
 
-Pool database không giới hạn request không dùng database. Một request cũng có thể giữ kết nối quá lâu nếu bao cả lời gọi HTTP chậm trong transaction. Hãy giảm thời gian giữ tài nguyên, thay vì chỉ tăng pool.
+A database pool does not limit requests that do not touch the database. A request can also hold a connection too long if it wraps slow HTTP calls inside a transaction. Shorten resource hold times instead of simply enlarging the pool.
 
-Đối với HTTP client:
+For HTTP clients:
 
-- Đặt giới hạn kết nối, thời gian chờ mượn kết nối, connect timeout và response timeout ở đúng client đang dùng.
-- Nếu cần giới hạn số lời gọi đồng thời, dùng bulkhead/semaphore ở phạm vi outbound phù hợp.
-- Với HTTP/2 hoặc cơ chế multiplexing, giới hạn kết nối không đồng nghĩa giới hạn lời gọi.
-- Không giả định cấu hình của một RestClient/WebClient tự áp dụng cho mọi client khác.
+- Configure connection limits, borrow wait times, connect timeouts, and response timeouts on the exact client in use.
+- If you need to cap concurrent calls, use a bulkhead/semaphore at the appropriate outbound scope.
+- With HTTP/2 or multiplexing, limiting connections does not mean limiting concurrent calls.
+- Do not assume settings for one `RestClient`/`WebClient` automatically apply to every other client.
 
-## 6. Ví dụ cổng giới hạn cho công việc đồng bộ
+## 6. Example concurrency gate for synchronous work
 
-Ví dụ sau dành cho **Spring MVC xử lý đồng bộ**. Ứng dụng đã có lớp khởi động Spring Boot và Actuator. Đặt controller trong package được component scan.
+The example below is for **synchronous Spring MVC processing**. The application already has a Spring Boot startup class and Actuator. Place the controller in a component-scanned package.
 
 ~~~java
 package example.resourcebudget;
@@ -301,7 +301,7 @@ public class WorkController {
         int admitted = active.incrementAndGet();
         maxObserved.accumulateAndGet(admitted, Math::max);
         try {
-            // Chỉ mô phỏng công việc chờ I/O trong lab.
+            // Only simulates I/O wait work in the lab.
             Thread.sleep(delayMs);
             return ResponseEntity.ok(Map.of(
                     "status", "ok",
@@ -330,27 +330,27 @@ public class WorkController {
 }
 ~~~
 
-`tryAcquire()` từ chối ngay khi hết permit; `finally` trả permit khi công việc đồng bộ kết thúc, kể cả khi có lỗi. Tham khảo [Semaphore của Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html).
+`tryAcquire()` rejects immediately when permits are exhausted; `finally` releases the permit when synchronous work completes, even on error. See [Java SE 21 Semaphore](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html).
 
-Phạm vi cần hiểu rõ:
+Scope to understand clearly:
 
-- Controller là singleton mặc định, nên các request tới phương thức này trong cùng JVM dùng chung một semaphore.
-- Mỗi Pod có semaphore riêng; `16` không phải cap toàn cluster.
-- Chỉ `/api/work` được giới hạn. Những endpoint hoặc tác vụ khác không tự dùng chung cap.
-- `Thread.sleep` mô phỏng thời gian chờ, không mô phỏng tải CPU.
-- Endpoint chẩn đoán chỉ dành cho lab hoặc kênh nội bộ được bảo vệ.
+- Controllers are singletons by default, so requests to this method within the same JVM share one semaphore.
+- Each Pod has its own semaphore; `16` is not a cluster-wide cap.
+- Only `/api/work` is gated. Other endpoints or tasks do not automatically share the cap.
+- `Thread.sleep` simulates wait time, not CPU load.
+- The diagnostic endpoint is only for labs or protected internal channels.
 
-Không áp dụng nguyên vòng đời permit này cho `Mono`, `CompletableFuture`, Servlet async hoặc streaming. Khi phương thức trả về trước lúc công việc kết thúc, phải giữ permit đến tín hiệu hoàn tất/hủy thực sự, đồng thời xử lý timeout và cancellation.
+Do not apply this exact permit lifecycle unchanged to `Mono`, `CompletableFuture`, Servlet async, or streaming. When a method returns before work finishes, you must retain the permit until the actual completion/cancellation signal while handling timeouts and cancellation.
 
-Mã `503` ở đây biểu thị dịch vụ tạm thiếu năng lực. `429` thường dùng cho chính sách hạn mức của client; hãy chọn mã và hợp đồng retry nhất quán với API. Không yêu cầu mọi client retry ngay chỉ vì đã trả `Retry-After`.
+Status `503` here indicates the service temporarily lacks capacity. `429` is typically used for client rate-limit policies; choose status codes and retry contracts consistent with your API. Do not require every client to retry immediately just because `Retry-After` is returned.
 
-## 7. Manifest ghép tài nguyên với cấu hình ứng dụng
+## 7. Manifest tying resources to application configuration
 
-Chuẩn bị image `resource-demo:lab` chứa controller ở mục 6, web server và Actuator. Image phải tương thích Java 21, chạy được bằng UID/GID `10001` và không cần ghi ngoài volume tạm đã cấp.
+Prepare an image `resource-demo:lab` containing the controller from section 6, web server, and Actuator. The image must be Java 21 compatible, runnable with UID/GID `10001`, and require no writes outside the provisioned temporary volume.
 
-Manifest dùng ConfigMap qua volume để Spring Boot nạp cấu hình. Ứng dụng không cần tự gọi Kubernetes API, nên token tự động được tắt. Nếu workload thực tế dùng DiscoveryClient hoặc đọc cấu hình qua API, cần cấu hình ServiceAccount/RBAC riêng theo tính năng đó.
+The manifest uses a ConfigMap via volume so Spring Boot loads configuration. The application does not need to call the Kubernetes API itself, so the token is automatically disabled. If a real workload uses DiscoveryClient or reads configuration via the API, configure a dedicated ServiceAccount/RBAC for that feature.
 
-Lưu nội dung thành `resource-demo.yaml` trong môi trường thực hành:
+Save the contents as `resource-demo.yaml` in your practice environment:
 
 ~~~yaml
 apiVersion: v1
@@ -519,25 +519,25 @@ spec:
       targetPort: http
 ~~~
 
-Nạp image vào node của cluster cục bộ hoặc thay `image` bằng địa chỉ registry/digest của artifact đã chuẩn bị. Không dùng việc build trên host làm bằng chứng node đã có image.
+Load the image onto the local cluster node or replace `image` with the registry/digest of the prepared artifact. Building on the host does not prove the node already has the image.
 
-Các cấu hình executor chỉ có tác dụng khi công việc được submit vào đúng executor. Lab không tạo job nền hoặc datasource, nên chưa kiểm chứng các pool đó. Cấu hình HikariCP ở mục 5 chỉ thêm vào ứng dụng có datasource thật và ngân sách kết nối đã thống nhất.
+Executor settings only take effect when tasks are submitted to that exact executor. The lab does not create background jobs or datasources, so those pools are not yet exercised. The HikariCP configuration in section 5 should only be added to applications with a real datasource and an agreed-upon connection budget.
 
-Một số điểm cần đối chiếu:
+Points to cross-check:
 
-- Limit bộ nhớ `768Mi` và heap `384m` là hai ngân sách khác nhau.
-- Cổng nghiệp vụ có cap `16`, trong khi worker Tomcat có mức tối đa `32`.
-- Actuator không đi qua semaphore của `/api/work` nhưng vẫn dùng tài nguyên của ứng dụng.
-- Shutdown của Spring có ngân sách `20s`, nằm trong thời gian kết thúc Pod `30s`; cần tính thêm các bước shutdown khác nếu có.
-- Chỉ ConfigMap được mount; không cấp RBAC rộng khi ứng dụng chỉ đọc tệp.
+- Memory limit `768Mi` and heap `384m` are two distinct budgets.
+- The business gate has a cap of `16`, whereas Tomcat workers have a max of `32`.
+- Actuator does not pass through `/api/work`'s semaphore, yet still consumes application resources.
+- Spring shutdown has a `20s` budget inside the Pod's `30s` termination grace period; account for any additional shutdown steps if present.
+- Only the ConfigMap is mounted; do not grant broad RBAC when the application only reads files.
 
-Tách probe khỏi cap nghiệp vụ không đảm bảo tuyệt đối probe luôn được phục vụ khi CPU, connector hoặc RAM đã bão hòa. Không đưa trạng thái “đang hết permit” hay lỗi downstream nhất thời trực tiếp vào liveness để khởi động lại Pod liên tục.
+Separating probes from the business cap does not absolutely guarantee probes will always be served if CPU, connectors, or RAM are saturated. Do not wire “out of permits” or transient downstream errors directly into liveness so Pods keep restarting continuously.
 
-## 8. Kiểm tra manifest và giới hạn trên một Pod
+## 8. Testing the manifest and limits on a single Pod
 
-### 8.1. Triển khai và đọc cấu hình thực tế
+### 8.1. Deploying and inspecting live configuration
 
-Các lệnh sau dành cho cluster thực hành:
+The following commands are for a practice cluster:
 
 ~~~powershell
 kubectl apply -f resource-demo.yaml
@@ -547,11 +547,11 @@ kubectl get deployment resource-demo -n resource-lab -o yaml
 kubectl top pods -n resource-lab --containers
 ~~~
 
-`kubectl top` cần Metrics API phù hợp trong cluster. Không có dữ liệu từ lệnh này không đồng nghĩa ứng dụng không dùng CPU hoặc bộ nhớ.
+`kubectl top` requires a compatible Metrics API in the cluster. No output from this command does not mean the application uses zero CPU or memory.
 
-Nếu Pod Pending, đọc sự kiện bằng `kubectl describe pod` cho đúng tên Pod. Nếu tiến trình khởi động rồi thoát, đọc log và trạng thái container; không tăng request hoặc heap chỉ từ một thông báo lỗi chung.
+If a Pod is Pending, read events with `kubectl describe pod` for the exact Pod name. If the process starts and exits, read container logs and status; do not blindly raise requests or heap from a generic error message alone.
 
-Chọn một Pod để kiểm tra cap cục bộ:
+Pick one Pod to test the local cap:
 
 ~~~powershell
 $PodSnapshot = kubectl get pods -n resource-lab -l app=resource-demo -o json | ConvertFrom-Json
@@ -559,7 +559,7 @@ $ProbePod = $PodSnapshot.items[0].metadata.name
 kubectl port-forward -n resource-lab "pod/$ProbePod" 18080:8080
 ~~~
 
-Trong terminal khác:
+In another terminal:
 
 ~~~powershell
 Invoke-RestMethod http://127.0.0.1:18080/internal/concurrency
@@ -567,13 +567,13 @@ Invoke-RestMethod http://127.0.0.1:18080/actuator/health/readiness
 Invoke-RestMethod "http://127.0.0.1:18080/api/work?delayMs=200"
 ~~~
 
-Giá trị `limit` phải là `16`. Nếu nhận giá trị khác, kiểm tra ConfigMap, đường dẫn, biến môi trường và nguồn ghi đè trước khi đánh giá hiệu năng.
+The `limit` value must be `16`. If you see another value, check the ConfigMap, path, environment variables, and override sources before evaluating performance.
 
-Port-forward tới một Pod phục vụ kiểm tra chính Pod đó. Port-forward tới Service hoặc Deployment cũng không thay thế phép đo phân phối tải thực tế qua nhiều backend.
+Port-forwarding to a single Pod tests that specific Pod. Port-forwarding to a Service or Deployment also does not replace measuring actual load distribution across multiple backends.
 
-### 8.2. Tạo một đợt request chồng lấn có giới hạn
+### 8.2. Generating a bounded burst of overlapping requests
 
-Ví dụ yêu cầu **PowerShell 7**, dùng `ForEach-Object -Parallel` và `-SkipHttpErrorCheck` để ghi nhận cả phản hồi `503`:
+The example requires **PowerShell 7**, using `ForEach-Object -Parallel` and `-SkipHttpErrorCheck` to record `503` responses as well:
 
 ~~~powershell
 $Results = 1..120 | ForEach-Object -Parallel {
@@ -600,42 +600,42 @@ $Results | Where-Object Status -eq "200" |
 Invoke-RestMethod http://127.0.0.1:18080/internal/concurrency
 ~~~
 
-Đây là batch với tối đa `48` tác vụ client cùng lúc, không phải bộ tạo tải có tốc độ đến cố định. Máy client, port-forward và thời gian khởi tạo runspace ảnh hưởng kết quả.
+This is a batch with up to `48` concurrent client tasks, not a constant-arrival-rate load generator. The client machine, port-forward, and runspace startup time affect results.
 
-Các quan sát mong đợi khi có đủ request chồng lấn:
+Expected observations when sufficient request overlap occurs:
 
-- Có request hoàn tất bình thường và có request bị từ chối vì hết permit.
-- `maxObserved` không vượt `16` trong Pod được đo.
-- Sau khi tải kết thúc, `active` trở về `0`.
-- Request mới vẫn được phục vụ, Pod không liên tục restart.
-- Có thể phân biệt phản hồi `503` từ cổng giới hạn với lỗi kết nối từ hạ tầng.
+- Some requests complete normally and some are rejected because permits are exhausted.
+- `maxObserved` does not exceed `16` on the measured Pod.
+- After load ends, `active` returns to `0`.
+- New requests continue to be served and the Pod does not repeatedly restart.
+- `503` responses from the limiting gate can be distinguished from infrastructure connection errors.
 
-Nếu tất cả request đều thành công, chưa chắc cap bị sai; có thể tải chưa tạo đủ chồng lấn. Đối chiếu `maxObserved` và mức đồng thời thực tế trước khi kết luận.
+If all requests succeed, the cap is not necessarily broken; the load may simply not have created enough overlap. Check `maxObserved` and actual concurrency before drawing conclusions.
 
-Không gộp độ trễ của phản hồi `503` nhanh vào rồi kết luận p95 của công việc thành công đã tốt hơn. Phân tích riêng request thành công, request bị từ chối và lỗi transport.
+Do not lump fast `503` latencies together with successful requests and conclude p95 of successful work improved. Analyze successful requests, rejected requests, and transport errors separately.
 
-`Thread.sleep` làm phép thử này chủ yếu kiểm tra giới hạn in-flight khi chờ. Muốn đánh giá CPU limit, GC hoặc database pool, phải dùng workload đại diện cho CPU, kích thước dữ liệu và hệ thống phụ thuộc thật hoặc stub phù hợp.
+Using `Thread.sleep` makes this test primarily check in-flight limits while waiting. To evaluate CPU limits, GC, or database pools, use workloads representative of CPU work, data sizes, and real or appropriately stubbed dependent systems.
 
-### 8.3. Những dữ liệu cần có ngoài lệnh top
+### 8.3. Data needed beyond the top command
 
-| Nhóm tín hiệu | Câu hỏi cần trả lời |
+| Signal group | Question to answer |
 | --- | --- |
-| Request rate, p95/p99, số `503/429` | Thời gian chờ và tỷ lệ từ chối có trong hợp đồng không? |
-| CPU sử dụng và throttling | CPU đang bận thật hay bị giới hạn theo quota? |
-| Bộ nhớ container và heap | Tổng bộ nhớ có đủ biên an toàn không? |
-| GC, số luồng, thời gian pause | JVM có đang trả giá vì lượng công việc giữ trong RAM không? |
-| Active/queued/rejected của executor | Hàng đợi có tăng kéo dài hay có từ chối đúng dự kiến? |
-| JDBC active/pending và thời gian mượn | Database hoặc pool có phải điểm nghẽn không? |
-| Outbound in-flight, timeout và retry | Downstream có bị khuếch đại tải không? |
-| Restart, OOMKilled và eviction | Cấu hình tài nguyên có làm mất ổn định vòng đời Pod không? |
+| Request rate, p95/p99, `503/429` count | Are wait times and rejection rates within contract? |
+| CPU usage and throttling | Is CPU genuinely busy or throttled by quota? |
+| Container memory and heap | Does total memory have enough safety margin? |
+| GC, thread count, pause times | Is the JVM paying a penalty for work retained in RAM? |
+| Executor active/queued/rejected | Are queues growing persistently or rejecting as expected? |
+| JDBC active/pending and borrow time | Is the database or pool the bottleneck? |
+| Outbound in-flight, timeouts, and retries | Is downstream load being amplified? |
+| Restarts, OOMKilled, and evictions | Are resource settings destabilizing the Pod lifecycle? |
 
-Actuator/Micrometer cung cấp các nhóm metrics JVM, HTTP, executor hoặc datasource khi thành phần tương ứng được tích hợp; tên và mức chi tiết phụ thuộc phiên bản và thư viện. Xem [Spring Boot Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html).
+Actuator/Micrometer exposes JVM, HTTP, executor, or datasource metric groups when the corresponding components are integrated; names and granularity depend on versions and libraries. See [Spring Boot Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html).
 
-`jvm.memory.used` không phải tổng bộ nhớ container. Ngược lại, số bộ nhớ từ `kubectl top` không đủ để giải thích thành phần heap/native hoặc đỉnh sử dụng rất ngắn. Cần ghép các góc nhìn.
+`jvm.memory.used` is not total container memory. Conversely, memory figures from `kubectl top` are not enough to explain heap/native components or very short spikes. Combine multiple perspectives.
 
-## 9. Requests tác động tới cách HPA đọc tải
+## 9. Requests affect how HPA reads load
 
-Nếu cluster có Metrics API, có thể thử HPA sau khi đã hiểu giới hạn cục bộ:
+If the cluster has a Metrics API, you can test HPA after understanding local limits:
 
 ~~~yaml
 apiVersion: autoscaling/v2
@@ -659,81 +659,81 @@ spec:
           averageUtilization: 70
 ~~~
 
-Với một container ứng dụng có CPU request `500m`, mức dùng `350m` tương ứng `70%` của request, không phải `70%` của limit `1` CPU. Đổi CPU request có thể đổi hành vi HPA dù lưu lượng không đổi.
+For an application container with CPU request `500m`, usage of `350m` corresponds to `70%` of the request, not `70%` of the `1` CPU limit. Changing the CPU request can alter HPA behavior even when traffic is unchanged.
 
-HPA cần request và dữ liệu metric phù hợp để tính utilization. Khi thêm sidecar, phải xem lại phạm vi metric và tài nguyên của các container. Xem [Horizontal Pod Autoscaling](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/).
+HPA requires requests and appropriate metric data to compute utilization. When adding sidecars, review the metric scope and resources of all containers. See [Horizontal Pod Autoscaling](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/).
 
-Các hệ quả vận hành:
+Operational consequences:
 
-- HPA phản ứng theo vòng lấy mẫu và điều kiện điều khiển; nó không thay cổng từ chối tải tức thời.
-- Workload chờ I/O có thể đầy permit nhưng CPU còn thấp, nên CPU-only HPA có thể không phản ánh hết nhu cầu.
-- Thêm Pod có thể làm vượt ngân sách database hoặc downstream nếu không tính tổng pool.
-- HPA không tự bổ sung node; replica mới vẫn có thể Pending.
-- Khi HPA quản lý replica, tránh thao tác liên tục ép lại `spec.replicas` bằng quy trình deploy không phù hợp.
+- HPA reacts on sampling intervals and control conditions; it does not replace an immediate load-shedding gate.
+- I/O-bound workloads can saturate permits while CPU remains low, so CPU-only HPA may not reflect full demand.
+- Adding Pods can exceed database or downstream budgets if total pool counts are not accounted for.
+- HPA does not add nodes itself; new replicas can still stay Pending.
+- When HPA manages replicas, avoid deployment processes that repeatedly overwrite `spec.replicas`.
 
-Đo tải qua Service/Ingress hoặc bộ tạo tải trong cluster để đánh giá nhiều Pod. Kiểm tra phân phối thực tế, vì keep-alive, HTTP/2 và thuật toán load balancing có thể khiến tải lệch giữa các Pod.
+Measure load through Service/Ingress or an in-cluster load generator to evaluate multiple Pods. Inspect actual distribution, as keep-alive, HTTP/2, and load balancing algorithms can skew traffic across Pods.
 
-## 10. Retry, discovery và cập nhật cấu hình trong Spring Cloud Kubernetes
+## 10. Retries, discovery, and config updates in Spring Cloud Kubernetes
 
-### 10.1. Retry có thể khuếch đại tải đã bị từ chối
+### 10.1. Retries can amplify rejected load
 
-Một request nghiệp vụ có thể tạo nhiều lần thử tới downstream. Với nhiều lớp retry ở gateway, client và service, lượng công việc thực tế có thể lớn hơn đáng kể lưu lượng ban đầu.
+One business request can trigger multiple attempts downstream. With multiple retry layers across gateway, client, and service, actual work can vastly exceed initial traffic.
 
-Spring Cloud LoadBalancer chọn instance và có tùy chọn retry theo tích hợp/cấu hình; nó không tự trở thành bulkhead. Cấu hình lab tắt `spring.cloud.loadbalancer.retry.enabled` để quan sát giới hạn mà không thêm retry của lớp này. Điều đó không tắt retry ở mọi HTTP client hoặc proxy. Xem [Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
+Spring Cloud LoadBalancer selects instances and offers retry options depending on integration/configuration; it does not turn into a bulkhead by itself. The lab configuration disables `spring.cloud.loadbalancer.retry.enabled` to observe limits without extra retries from this layer. That does not disable retries in every HTTP client or proxy. See [Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
 
-Nếu sản phẩm cần retry:
+If production requires retries:
 
-- Giới hạn số lần thử và tổng deadline.
-- Xét tính idempotent của thao tác.
-- Dùng backoff/jitter theo thiết kế client.
-- Không retry hàng loạt phản hồi quá tải ngay lập tức.
-- Đặt budget cho cả số attempt và số lời gọi đang chạy.
+- Bound attempt counts and total deadlines.
+- Evaluate operation idempotency.
+- Use backoff/jitter per client design.
+- Do not immediately retry bursts of overload responses.
+- Budget both attempt counts and active in-flight calls.
 
-### 10.2. Tính cả các thành phần nền thực sự được bật
+### 10.2. Count all background components actually enabled
 
-DiscoveryClient, watcher, HTTP client Kubernetes, cache và executor nền đều có thể dùng kết nối, luồng hoặc bộ nhớ. Chỉ đưa vào image và bật các tính năng cần cho triển khai, rồi đo tác động của chúng.
+DiscoveryClient, watchers, Kubernetes HTTP clients, caches, and background executors can all consume connections, threads, or memory. Only include and enable features needed for the deployment, and measure their impact.
 
-Nếu ứng dụng chỉ cần Kubernetes Service DNS và ConfigMap qua volume, bài lab không cần quyền đọc API để chứng minh resources/concurrency hoạt động.
+If the application only needs Kubernetes Service DNS and a ConfigMap via volume, the lab does not need API read permissions to prove resources/concurrency work.
 
-Nếu có Configuration Watcher, cần kiểm tra workload watcher riêng và kiểm tra cả luồng cập nhật ứng dụng. Năng lực của watcher không tự trở thành giới hạn request của workload nhận refresh.
+If Configuration Watcher is present, test the watcher workload separately and test the application update flow as well. Watcher capacity does not become the request limit of workloads receiving refreshes.
 
-### 10.3. Thay cấu hình không đồng nghĩa thay bộ giới hạn đang chạy
+### 10.3. Changing config does not mean changing the running limiter
 
-Semaphore trong controller được tạo ở constructor. Thay ConfigMap hoặc gọi refresh không tự thay số permit đúng cách.
+The semaphore in the controller is created in the constructor. Changing the ConfigMap or calling refresh does not properly update the permit count.
 
-Với lab, cập nhật ConfigMap rồi rollout Deployment để khởi tạo phiên bản giới hạn mới. Trong thời gian rollout, bản cũ và bản mới cùng tồn tại, nên vẫn phải tính tổng tải theo cả hai cấu hình.
+For the lab, update the ConfigMap and roll out the Deployment to initialize a new limiter version. During the rollout, old and new versions coexist, so total load must still be budgeted across both configurations.
 
-Không đặt semaphore vào một bean được tạo lại rồi mặc định việc refresh là an toàn: request cũ có thể còn giữ permit của limiter cũ trong khi request mới dùng limiter mới. Nếu cần thay cap tại chỗ, dùng cơ chế cập nhật hỗ trợ rõ vòng đời công việc và kiểm chứng dưới tải.
+Do not place a semaphore inside a recreated bean and assume refresh is safe: older requests may still hold permits from the old limiter while new requests use the new limiter. If in-place cap changes are required, use an update mechanism that explicitly manages work lifecycle and verify it under load.
 
-Các tham số JVM và `resources` cũng có vòng đời cập nhật riêng. Trong workflow Deployment của bài, thay Pod template dẫn tới rollout; sửa mỗi ConfigMap không tự tạo cùng hiệu ứng đó.
+JVM flags and `resources` also have their own update lifecycles. In this lesson's Deployment workflow, modifying the Pod template triggers a rollout; editing the ConfigMap alone does not produce that same effect.
 
-## 11. Chẩn đoán theo triệu chứng
+## 11. Diagnosing by symptom
 
-| Triệu chứng | Điều cần kiểm tra trước | Thay đổi có căn cứ |
+| Symptom | What to check first | Evidence-based change |
 | --- | --- | --- |
-| Pod Pending với thiếu CPU/RAM | Requests, khả năng node, quota và các container khác | Điều chỉnh kế hoạch cấp tài nguyên hoặc nhu cầu đã đo |
-| CPU sát limit, độ trễ tăng | Throttling, CPU của công việc, GC và contention | Giảm cạnh tranh, tối ưu công việc hoặc tăng CPU theo dữ liệu |
-| Heap thấp nhưng container gần limit | Native/direct memory, stack, cache, file dùng RAM | Đo phần ngoài heap và sửa ngân sách tổng |
-| `OOMKilled` | Bộ nhớ container và trạng thái lần chạy trước | Giảm giữ dữ liệu/in-flight hoặc cấp đủ ngân sách |
-| Java báo heap OOM | Heap, dữ liệu giữ lại, queue và dấu hiệu rò rỉ | Phân tích nguyên nhân trước khi chỉ tăng `-Xmx` |
-| Nhiều request chờ JDBC | Pool pending, truy vấn, transaction và tổng kết nối | Rút ngắn thời gian giữ kết nối hoặc giảm tải |
-| Nhiều `503` do gate, CPU thấp | Downstream chậm, cap, phân phối tải | Kiểm tra nút nghẽn và ngân sách đích trước khi scale |
-| Queue tăng nhưng throughput không tăng | Hàng đợi che giấu điểm nghẽn | Giới hạn queue, deadline và tốc độ tiếp nhận |
-| Pod restart khi tải tăng | Liveness, thiếu tài nguyên, lỗi ứng dụng | Phân biệt quá tải với trạng thái không thể tự phục hồi |
-| Scale lên làm database kém hơn | Tổng pool/attempt trên mọi Pod | Giảm ngân sách mỗi Pod hoặc đổi giới hạn scale |
+| Pod Pending due to insufficient CPU/RAM | Requests, node capacity, quotas, and other containers | Adjust resource plan or measured demand |
+| CPU near limit, latency rising | Throttling, work CPU cost, GC, and contention | Reduce contention, optimize work, or raise CPU based on data |
+| Heap low yet container near limit | Native/direct memory, stacks, caches, RAM-backed files | Measure off-heap usage and adjust total budget |
+| `OOMKilled` | Container memory and previous run state | Reduce retained data/in-flight work or provide sufficient budget |
+| Java reports heap OOM | Heap, retained objects, queues, and leak signs | Analyze root cause before only raising `-Xmx` |
+| Many requests waiting on JDBC | Pool pending count, queries, transactions, and total connections | Shorten connection hold time or reduce load |
+| Many `503`s from gate, low CPU | Slow downstream, cap, load distribution | Inspect bottleneck and downstream budget before scaling |
+| Queue grows while throughput stays flat | Queue masking a bottleneck | Cap queue, deadlines, and admission rate |
+| Pods restart under rising load | Liveness, resource starvation, application errors | Distinguish overload from unrecoverable state |
+| Scaling up degrades the database | Total pools/attempts across all Pods | Lower per-Pod budget or adjust scale limits |
 
-Giảm request không làm ứng dụng tự dùng ít CPU/RAM hơn. Tăng limit không tự làm pool hợp lý hơn. Tăng cap không tự làm tăng throughput nếu điểm nghẽn nằm ở CPU hoặc downstream.
+Lowering requests does not make an application use less CPU/RAM. Raising limits does not make pools more sensible. Raising caps does not increase throughput if the bottleneck is CPU or a downstream service.
 
-Khi đổi cấu hình, ghi rõ giả thuyết, giữ workload so sánh được và thay từng nhóm tham số có liên quan. So sánh độ trễ, tỷ lệ từ chối, throughput thành công và sự ổn định, không chỉ nhìn CPU trung bình.
+When changing settings, state a clear hypothesis, keep workloads comparable, and change one related parameter group at a time. Compare latency, rejection rate, successful throughput, and stability rather than looking only at average CPU.
 
-## 12. Bài thực hành và điều kiện hoàn thành
+## 12. Hands-on lab and completion criteria
 
-1. Giải thích vì sao `500m` CPU request, `1` CPU limit và `16` request in-flight là ba con số độc lập.
-2. Triển khai manifest và xác nhận resources thực tế, trạng thái Ready và cap ứng dụng.
-3. Tạo tải trên một Pod, ghi lại `maxObserved`, số phản hồi từ chối và khả năng phục vụ lại sau tải.
-4. Thử cap `8` rồi `16` trên cùng workload; so sánh throughput thành công và độ trễ, không mặc định cap lớn hơn sẽ tốt hơn.
-5. Đánh giá thêm workload CPU hoặc downstream phù hợp để thấy sự khác biệt với phép thử `Thread.sleep`.
-6. Tính lại tổng database pool và outbound concurrency khi có autoscaling, surge và Pod đang termination.
-7. Nêu cơ chế cập nhật cap, cách giới hạn retry và những thành phần Spring Cloud Kubernetes thực sự cần bật.
+1. Explain why `500m` CPU request, `1` CPU limit, and `16` in-flight requests are three independent numbers.
+2. Deploy the manifest and confirm actual resources, Ready status, and application cap.
+3. Generate load against one Pod, recording `maxObserved`, rejection counts, and recovery after load.
+4. Test a cap of `8` and then `16` on the same workload; compare successful throughput and latency rather than assuming a higher cap is always better.
+5. Also evaluate a suitable CPU or downstream workload to see the difference from the `Thread.sleep` test.
+6. Recalculate total database pools and outbound concurrency with autoscaling, surge, and terminating Pods.
+7. Describe the mechanism for updating caps, how retries are bounded, and which Spring Cloud Kubernetes components genuinely need to be enabled.
 
-Hoàn thành khi bạn đưa ra được một bộ manifest và cấu hình ứng dụng có ngân sách nhất quán, kèm bằng chứng giới hạn hoạt động trong phạm vi đã chọn. Quyết định tài nguyên và mức đồng thời phải bảo vệ cả Pod lẫn hệ thống phụ thuộc trong điều kiện tải, scale và rollout thực tế.
+Completed when you present a manifest set and application configuration with a consistent budget, accompanied by evidence that limits operate within the chosen boundaries. Resource and concurrency decisions must protect both the Pod and dependent systems under realistic load, scaling, and rollout conditions.

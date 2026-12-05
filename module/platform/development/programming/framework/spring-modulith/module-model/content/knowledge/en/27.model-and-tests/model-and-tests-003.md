@@ -1,12 +1,12 @@
-# `sharedModules` và module luôn được đưa vào test
+# `sharedModules` and Modules Always Included in Tests
 
-Khi dùng `@ApplicationModuleTest`, Spring Modulith thường chỉ khởi động module đang được kiểm thử cùng phạm vi dependency mà bootstrap mode yêu cầu. Cách làm này giúp test tập trung vào một capability và tránh khởi động toàn bộ ứng dụng. Tuy nhiên, có những module chứa cấu hình Spring hoặc component hạ tầng được nhiều module sử dụng, chẳng hạn cấu hình bảo mật chung, clock, audit infrastructure hoặc các bean nền tảng.
+When using `@ApplicationModuleTest`, Spring Modulith normally bootstraps only the module under test along with the dependency scope requested by the bootstrap mode. This keeps tests focused on one capability and avoids starting the entire application. However, some modules contain Spring configurations or infrastructure components used by many modules, such as shared security configuration, clocks, audit infrastructure, or foundational beans.
 
-Nếu mỗi module test đều cần những thành phần đó, ta có thể khai báo chúng là shared module bằng thuộc tính `sharedModules` của `@Modulithic`. Spring Modulith sẽ luôn đưa các module được khai báo vào bootstrap của application module integration tests, bất kể test đang dùng `STANDALONE`, `DIRECT_DEPENDENCIES` hay `ALL_DEPENDENCIES`.
+If every module test needs those components, you can declare them as shared modules using the `sharedModules` attribute of `@Modulithic`. Spring Modulith will always include declared shared modules when bootstrapping application module integration tests, regardless of whether a test uses `STANDALONE`, `DIRECT_DEPENDENCIES`, or `ALL_DEPENDENCIES`.
 
-## 1. Bài toán khi test từng module độc lập
+## 1. The problem when testing modules in isolation
 
-Giả sử ứng dụng bán hàng có các module:
+Suppose an e-commerce application has these modules:
 
 ```text
 com.acme.shop
@@ -24,7 +24,7 @@ com.acme.shop
     └── CustomerManagement.java
 ```
 
-Module `order` sử dụng một `Clock` do cấu hình dùng chung cung cấp:
+The `order` module uses a `Clock` provided by the shared configuration:
 
 ```java
 package com.acme.shop.shared;
@@ -44,7 +44,7 @@ class SharedInfrastructureConfiguration {
 }
 ```
 
-Service của module `order` inject `Clock`:
+A service in the `order` module injects `Clock`:
 
 ```java
 package com.acme.shop.order.internal;
@@ -64,13 +64,13 @@ class PlaceOrderService {
 }
 ```
 
-Một integration test đặt trong package `order` và dùng `@ApplicationModuleTest` mặc định chạy ở mode `STANDALONE`. Nếu chỉ module `order` được bootstrap mà không có module `shared`, Spring không tìm thấy bean `Clock` để tạo `PlaceOrderService`. Test có thể thất bại ngay ở bước khởi tạo ApplicationContext, dù `Clock` là hạ tầng mà mọi module đều được thiết kế để sử dụng.
+An integration test placed in the `order` package and annotated with `@ApplicationModuleTest` runs in `STANDALONE` mode by default. If only the `order` module is bootstrapped without the `shared` module, Spring cannot find a `Clock` bean to instantiate `PlaceOrderService`. The test can fail during `ApplicationContext` startup even though `Clock` is infrastructure designed for every module to use.
 
-Ta có thể đưa `shared` vào mọi module test bằng `@Modulithic(sharedModules = "shared")`.
+We can include `shared` in every module test with `@Modulithic(sharedModules = "shared")`.
 
-## 2. Khai báo shared module ở cấp ứng dụng
+## 2. Declaring shared modules at the application level
 
-Đặt `@Modulithic` trên lớp Spring Boot application và liệt kê logical name của các module dùng chung:
+Place `@Modulithic` on the Spring Boot application class and list the logical names of the shared modules:
 
 ```java
 package com.acme.shop;
@@ -84,7 +84,7 @@ public class ShopApplication {
 }
 ```
 
-Nếu có nhiều module dùng chung, truyền nhiều tên:
+If there are multiple shared modules, pass multiple names:
 
 ```java
 @Modulithic(sharedModules = {
@@ -97,15 +97,15 @@ public class ShopApplication {
 }
 ```
 
-`sharedModules` là thuộc tính kiểu `String[]`; mỗi giá trị là tên module theo module arrangement mà Spring Modulith nhận diện. Trong ví dụ, `shared` phải là một application module đã được phát hiện. Thuộc tính này đánh dấu module đã có là shared; nó không tự tạo module mới từ một package bất kỳ.
+`sharedModules` is a `String[]` attribute; each value is a module name according to the module arrangement detected by Spring Modulith. In this example, `shared` must be an already discovered application module. This attribute marks an existing module as shared; it does not create a new module out of an arbitrary package.
 
-Với cách phát hiện mặc định, package con trực tiếp `com.acme.shop.shared` được nhận diện là module. Nếu ứng dụng dùng `explicitly-annotated` hoặc custom detection strategy, package đó vẫn phải đáp ứng quy tắc discovery tương ứng.
+With the default detection strategy, the direct sub-package `com.acme.shop.shared` is recognized as a module. If the application uses `explicitly-annotated` or a custom detection strategy, that package must still satisfy the corresponding discovery rules.
 
-`@Modulithic` có thể được dùng cùng `@SpringBootApplication` như ví dụ trên. Spring Modulith cũng cung cấp `@Modulith`, một annotation tổng hợp cho ứng dụng Spring Boot theo quy ước Modulith và có các thuộc tính tương ứng, bao gồm `sharedModules`.
+`@Modulithic` can be used alongside `@SpringBootApplication` as shown above. Spring Modulith also provides `@Modulith`, a composed annotation for Spring Boot applications following Modulith conventions with the corresponding attributes, including `sharedModules`.
 
-## 3. Shared module được đưa vào mọi `@ApplicationModuleTest`
+## 3. Shared modules are included in every `@ApplicationModuleTest`
 
-Để dùng `@ApplicationModuleTest`, thêm Spring Modulith test starter vào test classpath. Ví dụ với Gradle:
+To use `@ApplicationModuleTest`, add the Spring Modulith test starter to the test classpath. Gradle example:
 
 ```kotlin
 dependencies {
@@ -113,9 +113,9 @@ dependencies {
 }
 ```
 
-Nếu dự án quản lý phiên bản bằng Spring Modulith BOM, không cần ghi version riêng cho dependency này.
+If the project manages versions with the Spring Modulith BOM, you do not need to specify a separate version for this dependency.
 
-Tạo integration test cho module `order`:
+Create an integration test for the `order` module:
 
 ```java
 package com.acme.shop.order;
@@ -125,43 +125,43 @@ import org.springframework.modulith.test.ApplicationModuleTest;
 @ApplicationModuleTest
 class OrderIntegrationTests {
 
-    // Test các luồng nghiệp vụ của module order.
+    // Tests for business flows of the order module.
 }
 ```
 
-Với `sharedModules = "shared"`, bootstrap của test sẽ bao gồm:
+With `sharedModules = "shared"`, the test bootstrap will include:
 
 ```text
-ApplicationContext của OrderIntegrationTests
-├── order       module đang được kiểm thử
-└── shared      module được khai báo dùng chung
+ApplicationContext of OrderIntegrationTests
+├── order       module under test
+└── shared      module declared as shared
 ```
 
-Nhờ đó, bean `Clock` từ `shared` có mặt khi Spring tạo các component của `order`. Test vẫn được giới hạn theo module, nhưng có thêm những module nền tảng đã được nhóm xác định là cần thiết ở mọi lần bootstrap.
+As a result, the `Clock` bean from `shared` is present when Spring creates `order`'s components. The test remains scoped by module, while also receiving the foundational modules that the team designated as required in every bootstrap.
 
-Quy tắc này áp dụng cho application module integration tests dùng `@ApplicationModuleTest` (được xây dựng trên `@ModuleSlicing`). Nó không có nghĩa mọi JUnit test, unit test thuần hoặc mọi `@SpringBootTest` trong dự án đều tự động nạp shared module.
+This rule applies to application module integration tests using `@ApplicationModuleTest` (built on `@ModuleSlicing`). It does not mean every JUnit test, plain unit test, or `@SpringBootTest` in the project automatically loads shared modules.
 
-## 4. `sharedModules` tương tác với bootstrap mode thế nào?
+## 4. How does `sharedModules` interact with bootstrap modes?
 
-`@ApplicationModuleTest` có ba bootstrap mode chính:
+`@ApplicationModuleTest` has three main bootstrap modes:
 
-| Mode | Module được đưa vào test | Shared module |
+| Mode | Modules included in test | Shared modules |
 | --- | --- | --- |
-| `STANDALONE` | Chỉ module chứa test | Luôn được thêm |
-| `DIRECT_DEPENDENCIES` | Module chứa test và các module mà nó phụ thuộc trực tiếp | Luôn được thêm |
-| `ALL_DEPENDENCIES` | Module chứa test và toàn bộ cây dependency trực tiếp, bắc cầu | Luôn được thêm |
+| `STANDALONE` | Only the module containing the test | Always added |
+| `DIRECT_DEPENDENCIES` | The module containing the test and modules it directly depends on | Always added |
+| `ALL_DEPENDENCIES` | The module containing the test and the entire tree of direct and transitive dependencies | Always added |
 
-Ví dụ, giả sử dependency graph là:
+For example, suppose the dependency graph is:
 
 ```text
 order ------> inventory ------> catalog
   |
   +---------> customer
 
-shared: được đưa vào mọi module test
+shared: included in every module test
 ```
 
-Test của `order` có thể khai báo mode:
+A test for `order` can declare a mode:
 
 ```java
 @ApplicationModuleTest(mode = ApplicationModuleTest.BootstrapMode.DIRECT_DEPENDENCIES)
@@ -169,15 +169,15 @@ class OrderIntegrationTests {
 }
 ```
 
-Khi đó, bootstrap bao gồm `order`, `inventory`, `customer` và `shared`. Module `catalog` là dependency bắc cầu của `order` qua `inventory`, nên không thuộc phạm vi `DIRECT_DEPENDENCIES` chỉ vì quan hệ bắc cầu đó.
+Then the bootstrap includes `order`, `inventory`, `customer`, and `shared`. The `catalog` module is a transitive dependency of `order` via `inventory`, so it is not part of `DIRECT_DEPENDENCIES` solely through that transitive relationship.
 
-Nếu đổi sang `ALL_DEPENDENCIES`, `catalog` cũng được đưa vào vì mode này mở rộng tới toàn bộ dependency tree. `shared` vẫn được thêm theo cấu hình toàn ứng dụng, độc lập với lựa chọn mode.
+If you switch to `ALL_DEPENDENCIES`, `catalog` is also included because this mode expands to the entire dependency tree. `shared` is still added via the application-wide configuration, independent of the mode choice.
 
-## 5. Phân biệt `sharedModules` và `extraIncludes`
+## 5. Distinguishing `sharedModules` from `extraIncludes`
 
-Không phải module nào cần thêm vào một test cũng nên được đánh dấu shared. Spring Modulith có thuộc tính `extraIncludes` của `@ApplicationModuleTest` để thêm module cho riêng test đó, bất kể bootstrap mode.
+Not every module needed in a single test should be marked as shared. Spring Modulith provides the `extraIncludes` attribute on `@ApplicationModuleTest` to add modules for that specific test regardless of the bootstrap mode.
 
-Ví dụ, chỉ một test của `order` cần module `reporting`:
+For example, only one test in `order` needs the `reporting` module:
 
 ```java
 package com.acme.shop.order;
@@ -189,22 +189,22 @@ class OrderReportingIntegrationTests {
 }
 ```
 
-So sánh hai cách:
+Comparing the options:
 
-| Cấu hình | Phạm vi | Khi nên dùng |
+| Configuration | Scope | When to use |
 | --- | --- | --- |
-| `@Modulithic(sharedModules = "shared")` | Toàn bộ application module integration tests | Module nền tảng cần có trong mọi bootstrap |
-| `@ApplicationModuleTest(extraIncludes = "reporting")` | Chỉ test class được gắn annotation | Module bổ sung chỉ cần trong một số kịch bản |
-| `mode = DIRECT_DEPENDENCIES` | Theo dependency trực tiếp của module đang test | Muốn chạy tích hợp với các module mà module hiện tại phụ thuộc trực tiếp |
-| `mode = ALL_DEPENDENCIES` | Theo toàn bộ dependency tree | Muốn kiểm tra cả chuỗi module phụ thuộc bắc cầu |
+| `@Modulithic(sharedModules = "shared")` | All application module integration tests | Foundational module needed in every bootstrap |
+| `@ApplicationModuleTest(extraIncludes = "reporting")` | Only the annotated test class | Additional module needed only in a few scenarios |
+| `mode = DIRECT_DEPENDENCIES` | Direct dependencies of the module under test | When testing integration with modules that the current module directly depends on |
+| `mode = ALL_DEPENDENCIES` | Entire dependency tree | When testing across the full chain of transitively dependent modules |
 
-Đừng đưa một module vào `sharedModules` chỉ vì một test cụ thể cần nó. Làm như vậy khiến mọi module test đều phải bootstrap module đó, làm tăng thời gian và phạm vi ApplicationContext không cần thiết.
+Do not add a module to `sharedModules` simply because one specific test needs it. Doing so forces every module test to bootstrap that module, unnecessarily increasing startup time and `ApplicationContext` scope.
 
-## 6. Shared module vẫn là application module
+## 6. A shared module is still an application module
 
-Shared module không biến mất khỏi module model và cũng không phải package bị bỏ qua. Nó vẫn là một application module có base package, Spring beans, API và implementation nội bộ như các module khác.
+A shared module does not disappear from the module model, nor is it an ignored package. It remains an application module with a base package, Spring beans, an API, and internal implementation like any other module.
 
-Có thể quan sát các module đã được đánh dấu shared qua API:
+You can inspect modules marked as shared via the API:
 
 ```java
 package com.acme.shop;
@@ -221,59 +221,59 @@ class ModuleInspection {
 }
 ```
 
-`getSharedModules()` trả về tập `ApplicationModule` được đăng ký là shared trong module arrangement. Đây là cách xác nhận cấu hình `@Modulithic` đã được phản ánh trong module model.
+`getSharedModules()` returns the set of `ApplicationModule` instances registered as shared in the module arrangement. This is how you confirm that the `@Modulithic` configuration is reflected in the module model.
 
-Shared module vẫn tuân thủ các quy tắc package boundary. Nếu module `shared` có package `shared.internal`, module khác không tự động được quyền truy cập package đó chỉ vì `shared` được đánh dấu dùng chung. Consumer vẫn phải sử dụng API package gốc hoặc Named Interface mà module `shared` công bố.
+Shared modules remain subject to package boundary rules. If the `shared` module has a `shared.internal` package, other modules do not automatically gain access to that package just because `shared` is marked as shared. Consumers must still use the root API package or a Named Interface exposed by the `shared` module.
 
-## 7. Shared module và `allowedDependencies`
+## 7. Shared modules and `allowedDependencies`
 
-`sharedModules` còn có ý nghĩa với kiểm tra dependency. Spring Modulith xem các shared module là dependency được phép của các module khác. API `ApplicationModule.getAllowedDependencies(modules)` mô tả tập dependency được phép, bao gồm dependency khai báo tường minh và dependency được đánh dấu shared trên `ApplicationModules`.
+`sharedModules` also matters for dependency checks. Spring Modulith treats shared modules as allowed dependencies for other modules. The `ApplicationModule.getAllowedDependencies(modules)` API describes the set of permitted dependencies, including explicitly declared dependencies and dependencies marked as shared on `ApplicationModules`.
 
-Ví dụ, `order` cần dùng API của module `shared`. Khi `shared` đã được khai báo trong `@Modulithic(sharedModules = "shared")`, module đó được tính vào tập allowed dependencies của `order`.
+For example, `order` needs to use the API of the `shared` module. Once `shared` is declared in `@Modulithic(sharedModules = "shared")`, that module is included in `order`'s allowed dependencies.
 
-Điều này không có nghĩa mọi dependency đều được cho phép. Nếu `order` gọi `reporting` mà module đó không phải shared và không nằm trong allowlist, verification vẫn có thể báo vi phạm. Shared chỉ mở rộng quyền dependency tới đúng các module đã khai báo shared.
+This does not mean every dependency is allowed. If `order` calls `reporting` when `reporting` is neither shared nor in the allowlist, verification can still report a violation. Shared only extends dependency permission to the modules explicitly declared as shared.
 
-Shared module cũng không mở toàn bộ package nội bộ. Hai câu hỏi vẫn cần được phân biệt:
+A shared module also does not expose all internal packages. Two questions still need to be kept distinct:
 
-- Module nào được phép phụ thuộc? `sharedModules` và `allowedDependencies` liên quan đến câu hỏi này.
-- Module tiêu thụ được phép truy cập package/type nào? API package, Named Interface và quy tắc closed/open module quyết định phạm vi này.
+- Which modules may be depended upon? `sharedModules` and `allowedDependencies` relate to this question.
+- Which packages/types may a consuming module access? The API package, Named Interfaces, and closed/open module rules determine this scope.
 
-Vì vậy, hãy công bố API của shared module rõ ràng và giữ implementation nội bộ ở package con phù hợp.
+Therefore, expose the shared module's API clearly and keep internal implementations in appropriate sub-packages.
 
-## 8. Chọn module nào để đánh dấu shared?
+## 8. Which modules should be marked as shared?
 
-Một module phù hợp để đưa vào `sharedModules` thường chứa các thành phần nền tảng thực sự cần có trong hầu hết module test:
+A module suitable for `sharedModules` typically contains foundational components genuinely needed in almost every module test:
 
-| Nhóm chức năng | Ví dụ |
+| Functional group | Examples |
 | --- | --- |
-| Cấu hình Spring dùng chung | Bean `Clock`, converter chung, cấu hình serialization |
-| Hạ tầng cross-cutting | Audit infrastructure, observability, correlation ID |
-| Thành phần nền tảng | Security configuration hoặc một abstraction chung mà mọi module cần |
-| Chính sách dùng chung | Các thành phần kỹ thuật thực thi một quy ước toàn ứng dụng |
+| Shared Spring configuration | `Clock` bean, common converters, serialization configuration |
+| Cross-cutting infrastructure | Audit infrastructure, observability, correlation IDs |
+| Foundational components | Security configuration or a common abstraction required by every module |
+| Shared policies | Technical components enforcing an application-wide convention |
 
-Không nên đưa toàn bộ code tiện ích vào một module `shared` lớn chỉ vì nhiều nơi có thể import nó. Hãy phân biệt một module nền tảng có ownership rõ với một package `common` tích lũy mọi class không biết đặt ở đâu.
+Do not dump all utility code into one large `shared` module just because many places might import it. Distinguish a foundational module with clear ownership from a `common` package that accumulates every class without an obvious home.
 
-Nếu module chứa nghiệp vụ riêng, dữ liệu riêng hoặc có dependency nặng tới một hệ thống ngoài, hãy cân nhắc để nó là module bình thường. Những test cần nó có thể chọn `DIRECT_DEPENDENCIES`, `ALL_DEPENDENCIES` hoặc `extraIncludes` phù hợp.
+If a module contains its own business logic, its own data, or heavy dependencies on an external system, consider leaving it as a regular module. Tests that need it can choose `DIRECT_DEPENDENCIES`, `ALL_DEPENDENCIES`, or `extraIncludes` appropriately.
 
-## 9. Chi phí khi shared module được nạp ở mọi test
+## 9. Cost of loading shared modules in every test
 
-Mỗi shared module làm tăng phạm vi bootstrap của tất cả application module integration tests. Nếu shared module chứa nhiều bean, auto-configuration, kết nối hạ tầng hoặc dependency ngoài, thời gian khởi động test có thể tăng và test có thể phụ thuộc vào môi trường nhiều hơn.
+Every shared module increases the bootstrap scope of all application module integration tests. If a shared module contains many beans, auto-configurations, infrastructure connections, or external dependencies, test startup time can grow and tests can become more environment-dependent.
 
-Ví dụ, một module `shared` chứa cả cấu hình `DataSource`, client HTTP, message broker, cache và các component không liên quan sẽ khiến nhiều test phải nạp những thành phần đó dù test chỉ kiểm tra một luồng nghiệp vụ nhỏ.
+For example, a `shared` module containing `DataSource` configuration, HTTP clients, message brokers, caches, and unrelated components forces many tests to load those components even when testing a small business flow.
 
-Để giữ test nhanh và ổn định:
+To keep tests fast and reliable:
 
-1. Chỉ đánh dấu module thực sự cần cho mọi module test.
-2. Tách các cấu hình hạ tầng nặng thành module riêng nếu không phải test nào cũng cần.
-3. Dùng `extraIncludes` cho các test đặc biệt thay vì mở rộng phạm vi toàn cục.
-4. Dùng `@MockitoBean` để thay component ở module khác khi chỉ cần mô phỏng một dependency.
-5. Bật log `DEBUG` cho `org.springframework.modulith` khi cần xem module nào được đưa vào bootstrap.
+1. Mark only modules genuinely needed by every module test.
+2. Separate heavy infrastructure configurations into their own modules if not every test needs them.
+3. Use `extraIncludes` for special tests instead of expanding global scope.
+4. Use `@MockitoBean` to replace a component from another module when only mocking a dependency is needed.
+5. Enable `DEBUG` logging for `org.springframework.modulith` when inspecting which modules are included in bootstrap.
 
-Nếu một module nghiệp vụ phải nạp quá nhiều bean từ các module khác, hãy xem lại mức coupling. Có thể module đó đang cần một hợp đồng hẹp hơn hoặc có thể phản ứng với domain event thay vì phụ thuộc vào nhiều component trực tiếp.
+If a business module must load too many beans from other modules, review its coupling. The module may need a narrower contract or may be able to react to domain events instead of depending directly on many components.
 
-## 10. Kiểm chứng cấu hình shared module
+## 10. Verifying shared module configuration
 
-Có thể tạo một bài test nhỏ để xác nhận shared module xuất hiện trong module model:
+You can write a small test to confirm that the shared module appears in the module model:
 
 ```java
 package com.acme.shop;
@@ -296,7 +296,7 @@ class SharedModuleConfigurationTests {
 }
 ```
 
-Sau đó, chạy một `@ApplicationModuleTest` trong module cần sử dụng bean shared. Nếu muốn xem phạm vi bootstrap, đặt logging:
+Then run an `@ApplicationModuleTest` in a module that uses a shared bean. If you want to inspect the bootstrap scope, configure logging:
 
 ```yaml
 logging:
@@ -304,36 +304,36 @@ logging:
     org.springframework.modulith: DEBUG
 ```
 
-Log của module test thể hiện logical name, base package, dependency trực tiếp và các bean được đưa vào ApplicationContext. Kiểm tra log giúp xác nhận shared module thực sự được bootstrap cùng module đang test.
+The module test log shows the logical name, base package, direct dependencies, and beans included in the `ApplicationContext`. Checking the log helps confirm that the shared module is actually bootstrapped alongside the module under test.
 
-`ApplicationModules.verify()` vẫn có thể được dùng để kiểm tra module boundary và dependency:
+`ApplicationModules.verify()` can still be used to verify module boundaries and dependencies:
 
 ```java
 ApplicationModules.of(ShopApplication.class).verify();
 ```
 
-Verification kiểm tra module arrangement; `@ApplicationModuleTest` kiểm tra khả năng bootstrap và hành vi tích hợp của module. Hai hình thức kiểm tra bổ sung cho nhau.
+Verification checks the module arrangement; `@ApplicationModuleTest` tests module bootstrap capability and integration behavior. The two forms of verification complement each other.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common misconceptions
 
-| Nhận định | Cách hiểu chính xác |
+| Claim | Accurate understanding |
 | --- | --- |
-| `sharedModules` tạo một module mới từ package được ghi tên | Module phải được phát hiện trong module arrangement; thuộc tính chỉ đánh dấu module hiện có là shared |
-| Shared module chỉ được nạp khi module test phụ thuộc trực tiếp vào nó | Shared module được đưa vào mọi application module integration test, bất kể bootstrap mode |
-| `STANDALONE` luôn chỉ nạp đúng một module | Nó nạp module hiện tại cùng các shared module đã khai báo |
-| `sharedModules` và `extraIncludes` giống nhau | Một cấu hình áp dụng toàn cục; cấu hình kia chỉ áp dụng cho test class cụ thể |
-| Shared module không còn chịu module verification | Nó vẫn là application module và vẫn có API/internal boundary |
-| Đánh dấu shared đồng nghĩa mở toàn bộ package nội bộ | Shared ảnh hưởng bootstrap và allowed dependency; nó không tự biến module thành `OPEN` |
-| Mọi test trong dự án đều nạp shared module | Quy tắc áp dụng cho application module integration tests, không tự động áp dụng cho mọi unit test hoặc `@SpringBootTest` |
-| Càng nhiều shared module càng tốt | Mỗi module được thêm làm tăng phạm vi bootstrap và có thể làm test chậm, phụ thuộc môi trường |
+| `sharedModules` creates a new module from the named package | The module must be discovered in the module arrangement; the attribute only marks an existing module as shared |
+| Shared modules are only loaded when the module under test directly depends on them | Shared modules are included in every application module integration test, regardless of bootstrap mode |
+| `STANDALONE` always loads strictly one module | It loads the current module along with any declared shared modules |
+| `sharedModules` and `extraIncludes` are the same | One configuration applies globally; the other applies only to a specific test class |
+| Shared modules are exempt from module verification | They remain application modules and still have API/internal boundaries |
+| Marking a module as shared opens all internal packages | Shared affects bootstrap and allowed dependencies; it does not automatically make the module `OPEN` |
+| Every test in the project loads shared modules | The rule applies to application module integration tests, not automatically to every unit test or `@SpringBootTest` |
+| The more shared modules, the better | Each added module increases bootstrap scope and can make tests slower and more environment-dependent |
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-`@Modulithic(sharedModules = { ... })` khai báo các application module dùng chung. Spring Modulith luôn đưa chúng vào bootstrap của mọi `@ApplicationModuleTest`, không phụ thuộc `STANDALONE`, `DIRECT_DEPENDENCIES` hay `ALL_DEPENDENCIES`. Shared module cũng được tính là dependency được phép khi Spring Modulith xây dựng allowed dependencies.
+`@Modulithic(sharedModules = { ... })` declares shared application modules. Spring Modulith always includes them when bootstrapping any `@ApplicationModuleTest`, independent of `STANDALONE`, `DIRECT_DEPENDENCIES`, or `ALL_DEPENDENCIES`. Shared modules are also counted as permitted dependencies when Spring Modulith constructs allowed dependencies.
 
-Hãy dùng shared module cho cấu hình Spring và component nền tảng thật sự cần trong mọi module test. Dùng `extraIncludes` khi chỉ một test cần thêm module; dùng bootstrap mode khi muốn mở rộng theo dependency trực tiếp hoặc bắc cầu. Shared module vẫn là application module và vẫn tuân thủ API boundary, Named Interface cùng các quy tắc kiến trúc thông thường. Giữ danh sách shared nhỏ để tránh làm mọi test khởi động quá nhiều hạ tầng.
+Use shared modules for Spring configuration and foundational components genuinely needed in every module test. Use `extraIncludes` when only a single test needs an extra module; use bootstrap modes when you want to expand along direct or transitive dependencies. A shared module remains an application module and still follows API boundaries, Named Interfaces, and standard architectural rules. Keep the shared list small to avoid making every test start too much infrastructure.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith 2.2 — Fundamentals: Customizing the Application Modules Arrangement](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith 2.2 — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)

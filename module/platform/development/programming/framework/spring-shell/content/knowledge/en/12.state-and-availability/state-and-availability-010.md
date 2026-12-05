@@ -1,38 +1,38 @@
-# Availability không thay thế kiểm tra quyền truy cập nghiệp vụ
+# Availability Does Not Replace Business Authorization Checks
 
-Trong một ứng dụng Spring Shell, có những command chỉ hợp lý khi ứng dụng đang ở một trạng thái nhất định. Ví dụ, `download` chỉ có thể chạy sau khi kết nối đến máy chủ từ xa; `deploy` chỉ có thể chạy khi môi trường đã được chọn; hoặc `report-export` chỉ có thể chạy khi dữ liệu báo cáo đã sẵn sàng. Spring Shell cung cấp **command availability** để biểu thị trạng thái này và giải thích vì sao command hiện chưa thể chạy.
+In a Spring Shell application, some commands only make sense when the application is in a specific state. For example, `download` can only run after connecting to a remote server; `deploy` can only run when an environment has been selected; or `report-export` can only run when report data is ready. Spring Shell provides **command availability** to indicate this status and explain why a command cannot currently run.
 
-Tuy nhiên, một command khả dụng không có nghĩa người dùng hiện tại được phép thực hiện nghiệp vụ. Availability mô tả điều kiện vận hành hoặc ngữ cảnh; authorization xác định chủ thể nào được phép thực hiện hành động nào trên tài nguyên nào. Bài viết làm rõ hai khái niệm, cách khai báo `AvailabilityProvider` trong Spring Shell 4.x, cách bảo vệ service bằng Spring Security và cách kiểm thử cả hai lớp.
+However, an available command does not mean the current user is permitted to perform the business operation. Availability describes operational preconditions or context; authorization determines which principal is allowed to perform which action on which resource. This article clarifies both concepts, shows how to declare `AvailabilityProvider` in Spring Shell 4.x, how to protect services with Spring Security, and how to test both layers.
 
-## 1. Phân biệt availability và authorization
+## 1. Distinguishing availability from authorization
 
-Hãy xét một CLI quản lý tài liệu từ xa. Command `download` chỉ có ý nghĩa khi đã kết nối máy chủ. Sau khi kết nối, một người dùng có quyền `document:read` có thể tải tài liệu; người khác có thể không có quyền với tài liệu đó.
+Consider a CLI for managing remote documents. The `download` command only makes sense once connected to the server. After connecting, a user with the `document:read` permission can download a document; another user might lack permission for that document.
 
-Hai câu hỏi cần được trả lời riêng:
+Two separate questions must be answered:
 
-- **Availability:** ứng dụng có đang ở trạng thái cho phép thực hiện command vào lúc này không? Ví dụ: đã kết nối máy chủ chưa, cấu hình đã được nạp chưa, dịch vụ từ xa có sẵn sàng không?
-- **Authorization:** người dùng đã xác thực có quyền thực hiện hành động này trên tài nguyên được yêu cầu không? Ví dụ: có authority `document:download` không, tài liệu có thuộc phạm vi truy cập của người dùng không?
+- **Availability:** is the application currently in a state that allows executing the command right now? For example: is it connected to the server, has configuration been loaded, is the remote service ready?
+- **Authorization:** does the authenticated user have permission to perform this action on the requested resource? For example: do they have the `document:download` authority, and does the document belong to the user's access scope?
 
-| Khái niệm | Câu hỏi | Ví dụ | Thành phần phù hợp |
+| Concept | Question | Example | Appropriate component |
 |---|---|---|---|
-| Authentication | Ai đang gọi? | Người dùng đã đăng nhập bằng tài khoản nào? | Cơ chế đăng nhập và `SecurityContext` |
-| Availability | Command có thể chạy trong trạng thái hiện tại không? | Chưa kết nối máy chủ nên chưa thể tải file | Spring Shell `AvailabilityProvider` |
-| Authorization | Chủ thể này có quyền làm việc đó không? | Người dùng không có quyền tải tài liệu A | Spring Security hoặc policy nghiệp vụ ở service |
-| Validation | Đầu vào có hợp lệ không? | Mã tài liệu rỗng hoặc định dạng sai | Binding, Bean Validation và quy tắc nghiệp vụ |
-| Feature flag | Tính năng có được bật cho bản phát hành/nhóm người dùng này không? | Chức năng export đang tắt trong đợt triển khai | Feature-flag/configuration service |
+| Authentication | Who is calling? | Which account is the user signed in with? | Login mechanism and `SecurityContext` |
+| Availability | Can the command run in the current state? | Not connected to server so file cannot be downloaded yet | Spring Shell `AvailabilityProvider` |
+| Authorization | Does this principal have permission to do that? | User lacks permission to download document A | Spring Security or business policy in the service |
+| Validation | Is the input valid? | Empty document ID or malformed format | Binding, Bean Validation, and business rules |
+| Feature flag | Is the feature enabled for this release/user group? | Export feature is turned off during rollout | Feature-flag/configuration service |
 
-Một command có thể khả dụng nhưng người dùng vẫn bị từ chối vì thiếu quyền. Ngược lại, người dùng có quyền tải tài liệu nhưng command chưa khả dụng vì phiên kết nối chưa được thiết lập. Hai trạng thái không thay thế cho nhau.
+A command can be available yet the user is still denied due to missing permissions. Conversely, a user may have permission to download a document yet the command is unavailable because no connection session is established. The two statuses do not substitute for one another.
 
-## 2. Spring Shell biểu diễn availability như thế nào?
+## 2. How does Spring Shell represent availability?
 
-Spring Shell 4 dùng `Availability` để biểu diễn trạng thái của command:
+Spring Shell 4 uses `Availability` to represent command status:
 
-- `Availability.available()` cho biết command hiện khả dụng.
-- `Availability.unavailable(reason)` cho biết command hiện chưa khả dụng và cung cấp lý do.
+- `Availability.available()` indicates the command is currently available.
+- `Availability.unavailable(reason)` indicates the command is currently unavailable and supplies a reason.
 
-`AvailabilityProvider` là một functional interface kế thừa `Supplier<Availability>`. Vì vậy, có thể triển khai bằng lambda hoặc method reference. Với command khai báo bằng annotation, thuộc tính `availabilityProvider` của `@Command` nhận tên bean cung cấp trạng thái.
+`AvailabilityProvider` is a functional interface extending `Supplier<Availability>`. Therefore, it can be implemented with a lambda or method reference. For commands declared with annotations, the `availabilityProvider` attribute of `@Command` takes the name of the bean providing the status.
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ```java
 import org.springframework.shell.core.command.availability.Availability;
@@ -44,18 +44,18 @@ AvailabilityProvider downloadAvailability = () ->
                 : Availability.unavailable("you are not connected to the remote server");
 ```
 
-Nếu command chưa khả dụng, Spring Shell vẫn biết command tồn tại và có thể giải thích lý do. Ví dụ thông báo:
+If the command is unavailable, Spring Shell still knows the command exists and can explain why. Example message:
 
 ```text
 shell:>download
 Command 'download' exists but is not currently available because you are not connected to the remote server
 ```
 
-Phần `reason` được nối sau từ “because”. Vì vậy, tài liệu Spring Shell khuyến nghị viết lý do bằng chữ thường và không thêm dấu chấm cuối câu, ví dụ `you are not connected`.
+The `reason` part is appended after the word “because”. Therefore, the Spring Shell documentation recommends writing the reason in lowercase without a trailing period, such as `you are not connected`.
 
-## 3. Khai báo availability cho command bằng annotation
+## 3. Declaring availability for annotation-based commands
 
-Ví dụ ứng dụng có một trạng thái kết nối dùng chung:
+Suppose an application has a shared connection state:
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -81,7 +81,7 @@ public class RemoteConnectionState {
 }
 ```
 
-Command `connect` cập nhật trạng thái; command `download` tham chiếu provider bằng tên bean:
+The `connect` command updates state; the `download` command references the provider by bean name:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -117,7 +117,7 @@ public class RemoteCommands {
 }
 ```
 
-Đăng ký provider:
+Registering the provider:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -137,48 +137,48 @@ public class CommandAvailabilityConfiguration {
 }
 ```
 
-Tên bean mặc định của method `downloadAvailability` là `downloadAvailability`, khớp với thuộc tính `availabilityProvider` trên `@Command`. Khi kết nối thành công, `RemoteConnectionState` chuyển sang connected và command có thể được sử dụng. Khi disconnect, provider trả về lý do không khả dụng.
+The default bean name of the `downloadAvailability` method is `downloadAvailability`, matching the `availabilityProvider` attribute on `@Command`. When connecting succeeds, `RemoteConnectionState` becomes connected and the command can be used. On disconnect, the provider returns the unavailability reason.
 
-Trong ví dụ thực tế, `RemoteConnectionService.connect()` và `disconnect()` phải cập nhật cùng một nguồn trạng thái mà provider đọc. Nếu có nhiều loại kết nối hoặc nhiều tài khoản, hãy lưu trạng thái theo đúng session/connection thay vì dùng một biến Boolean toàn cục cho tất cả người dùng.
+In a real application, `RemoteConnectionService.connect()` and `disconnect()` must update the exact same state source that the provider reads. If there are multiple connection types or multiple accounts, store state per session/connection rather than using a single global Boolean for all users.
 
-## 4. Availability provider nên kiểm tra điều gì?
+## 4. What should an availability provider check?
 
-Provider phù hợp để kiểm tra các điều kiện vận hành hoặc ngữ cảnh cần thiết để command có ý nghĩa tại thời điểm hiện tại.
+Providers are suited for checking operational preconditions or context needed for the command to make sense right now.
 
-| Điều kiện | Ví dụ lý do unavailable |
+| Condition | Example unavailable reason |
 |---|---|
-| Chưa kết nối | `you are not connected to the remote server` |
-| Chưa chọn môi trường | `you have not selected a deployment environment` |
-| Cấu hình chưa được nạp | `the application configuration has not been loaded` |
-| Tác vụ nền đang chạy | `another import operation is still running` |
-| Dịch vụ phụ thuộc đang bảo trì | `the reporting service is under maintenance` |
-| Phiên làm việc đã hết hạn | `your remote session has expired` |
+| Not connected | `you are not connected to the remote server` |
+| No environment selected | `you have not selected a deployment environment` |
+| Configuration not loaded | `the application configuration has not been loaded` |
+| Background task running | `another import operation is still running` |
+| Dependent service under maintenance | `the reporting service is under maintenance` |
+| Session expired | `your remote session has expired` |
 
-Provider thường được gọi để xác định trạng thái command trong shell. Vì vậy, nên giữ logic kiểm tra nhanh, có thể lặp lại và không tạo side effect. Tránh tải toàn bộ dữ liệu, ghi file, thay đổi trạng thái kết nối hoặc chạy một nghiệp vụ dài bên trong provider.
+Providers are frequently invoked to determine command status in the shell. Therefore, keep check logic fast, repeatable, and side-effect-free. Avoid loading full datasets, writing files, changing connection state, or running lengthy business logic inside a provider.
 
-Lý do unavailable nên ngắn gọn, hướng tới hành động tiếp theo của người dùng. Ví dụ `you need to connect first` giúp người dùng biết phải làm gì; thông báo `state=false` không giải thích được vấn đề.
+The unavailability reason should be short and point toward the user's next action. For instance, `you need to connect first` tells the user what to do; a message like `state=false` does not explain the problem.
 
-## 5. Availability không phải là kiểm soát quyền truy cập
+## 5. Availability is not access control
 
-Giả sử command `download` chỉ khả dụng sau khi kết nối. Provider có thể trả về `Availability.available()` cho mọi người dùng khi kết nối đã sẵn sàng. Điều đó chỉ nói rằng hạ tầng cho phép thử tải file; nó không xác nhận người dùng có quyền tải tài liệu được yêu cầu.
+Suppose the `download` command is only available after connecting. The provider can return `Availability.available()` for every user once the connection is ready. That only indicates the infrastructure allows attempting to download files; it does not confirm the user is authorized to download the requested document.
 
-Không nên dùng các cách sau làm cơ chế bảo vệ nghiệp vụ:
+Avoid using the following as business protection mechanisms:
 
-- Chỉ đánh dấu command unavailable khi người dùng thiếu role.
-- Đặt `hidden = true` trên `@Command` rồi coi command là được bảo vệ.
-- Ẩn option hoặc không gợi ý command trong help để ngăn người dùng gọi.
-- Kiểm tra quyền trong availability provider nhưng bỏ qua kiểm tra ở service.
-- Dựa vào việc command không xuất hiện trong danh sách gợi ý để tin rằng người dùng không thể gọi nghiệp vụ.
+- Merely marking a command unavailable when a user lacks a role.
+- Setting `hidden = true` on `@Command` and treating the command as protected.
+- Hiding options or omitting commands from help to stop users from invoking them.
+- Checking permissions in the availability provider while skipping checks in the service.
+- Relying on a command not appearing in suggestion lists to assume users cannot invoke the business logic.
 
-`@Command(hidden = true)` điều khiển việc hiển thị command trong trợ giúp. Nó không tạo authorization policy. Availability giúp Spring Shell thông báo và ngăn gọi command khi điều kiện vận hành không đạt trong shell; nó không bảo vệ các đường gọi khác tới service hoặc dữ liệu.
+`@Command(hidden = true)` controls command visibility in help. It does not create an authorization policy. Availability lets Spring Shell notify and block command invocation when operational conditions are unmet in the shell; it does not guard other entry points to services or data.
 
-Một người dùng có thể gọi cùng service từ command khác, scheduler, REST endpoint, test, hoặc một bean khác. Vì vậy, quyền phải được kiểm tra tại ranh giới thực thi nghiệp vụ, nơi mọi đường gọi đều đi qua.
+A user might invoke the same service from another command, a scheduler, a REST endpoint, a test, or another bean. Therefore, permissions must be checked at the business execution boundary, through which every call path passes.
 
-## 6. Bảo vệ service bằng Spring Security Method Security
+## 6. Protecting services with Spring Security Method Security
 
-Spring Security hỗ trợ kiểm tra quyền ở cấp method. Với Spring Boot, thêm dependency Spring Security phù hợp, bật method security bằng `@EnableMethodSecurity`, rồi đặt `@PreAuthorize` trên service method.
+Spring Security supports method-level permission checks. With Spring Boot, add the appropriate Spring Security dependency, enable method security with `@EnableMethodSecurity`, and place `@PreAuthorize` on service methods.
 
-Cấu hình:
+Configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -190,7 +190,7 @@ public class MethodSecurityConfiguration {
 }
 ```
 
-Service thực hiện nghiệp vụ:
+Service executing business logic:
 
 ```java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -207,17 +207,17 @@ public class DocumentDownloadService {
 }
 ```
 
-Khi method security được bật, Spring Security kiểm tra authority trước khi method service được thực thi. Nếu chủ thể không có `document:download`, Spring Security từ chối invocation bằng `AccessDeniedException`.
+When method security is enabled, Spring Security checks the authority before executing the service method. If the principal lacks `document:download`, Spring Security rejects the invocation with `AccessDeniedException`.
 
-Lưu ý: `spring-boot-starter-security` không tự bật method-level authorization. Cần khai báo `@EnableMethodSecurity` hoặc cấu hình XML tương ứng. Các annotation `@PreAuthorize`, `@PostAuthorize`, `@PreFilter` và `@PostFilter` được kích hoạt bởi cấu hình method security mặc định.
+Note: `spring-boot-starter-security` does not enable method-level authorization automatically. You must declare `@EnableMethodSecurity` or the corresponding XML configuration. `@PreAuthorize`, `@PostAuthorize`, `@PreFilter`, and `@PostFilter` are enabled by the default method security configuration.
 
-Nếu quyền phụ thuộc vào tài nguyên, kiểm tra thêm quyền trên đúng đối tượng. Ví dụ người dùng có thể có quyền tải tài liệu nói chung nhưng chỉ được tải tài liệu thuộc nhóm của mình. Có thể dùng một bean policy trong biểu thức `@PreAuthorize` hoặc gọi một `AuthorizationService` từ service trước khi đọc dữ liệu.
+If permissions depend on the resource, also check permissions on the specific target object. For example, a user may have permission to download documents in general yet only be allowed to download documents belonging to their group. You can use a policy bean inside `@PreAuthorize` expressions or call an `AuthorizationService` from the service before reading data.
 
-## 7. Authentication trong CLI và SecurityContext
+## 7. Authentication in a CLI and SecurityContext
 
-Authorization cần biết chủ thể đang thực hiện lệnh. Trong ứng dụng CLI, không có HTTP request mặc định để tạo `SecurityContext` như ứng dụng web. Ứng dụng cần có quy trình xác thực phù hợp, chẳng hạn đăng nhập vào dịch vụ identity, dùng token hoặc xác thực qua một credential provider.
+Authorization needs to know which principal is executing the command. In a CLI application, there is no default HTTP request to populate `SecurityContext` as in a web app. The application needs an appropriate authentication flow, such as logging into an identity service, using tokens, or authenticating via a credential provider.
 
-Sau khi xác thực thành công, Spring Security cần có `Authentication` trong `SecurityContextHolder` để `@PreAuthorize` đánh giá authority:
+After authentication succeeds, Spring Security needs an `Authentication` in `SecurityContextHolder` so `@PreAuthorize` can evaluate authorities:
 
 ```java
 import org.springframework.security.authentication.AuthenticationManager;
@@ -252,157 +252,157 @@ public class CliLoginService {
 }
 ```
 
-Đoạn code minh họa bước đặt `Authentication` sau khi `AuthenticationManager` xác thực thành công; cấu hình `AuthenticationManager` và provider tùy thuộc hệ thống danh tính của ứng dụng. Trong ứng dụng tương tác nhiều người dùng hoặc xử lý command song song, cần quản lý context theo đúng vòng đời session và thread, tránh chia sẻ `SecurityContext` giữa các người dùng.
+This snippet illustrates setting `Authentication` after `AuthenticationManager` authenticates successfully; configuring `AuthenticationManager` and providers depends on your application's identity system. In multi-user interactive apps or concurrent command execution, manage context according to session and thread lifecycles, avoiding sharing a `SecurityContext` across users.
 
-Không dùng một cờ `loggedIn = true` làm bằng chứng rằng người dùng có quyền. Cờ đó có thể giúp availability provider biết phiên đã đăng nhập để hiển thị command; quyền thực tế vẫn lấy từ `Authentication` và policy được thực thi ở service.
+Do not use a `loggedIn = true` flag as proof that the user has permissions. That flag can let an availability provider know the session is signed in so it can expose the command; actual permissions still come from `Authentication` and policies enforced in the service.
 
-## 8. Kết hợp availability và authorization trong cùng luồng
+## 8. Combining availability and authorization in the same flow
 
-Luồng thực thi hợp lý cho command tải tài liệu có thể diễn ra như sau:
+A well-structured execution flow for the document download command can look like this:
 
 ```text
-Người dùng gọi `download --document-id=...`
+User invokes `download --document-id=...`
                  |
                  v
-Spring Shell hỏi AvailabilityProvider
+Spring Shell queries AvailabilityProvider
                  |
           +------+------+
           |             |
       unavailable     available
           |             |
-    Hiển thị lý do      v
-    và dừng lệnh   Gọi command method
+    Display reason      v
+    and stop cmd   Invoke command method
                         |
                         v
-                Gọi DocumentDownloadService
+                Call DocumentDownloadService
                         |
                         v
-                Spring Security kiểm tra quyền
+                Spring Security checks permissions
                         |
                  +------+------+
                  |             |
                denied        granted
                  |             |
-           AccessDenied       v
-             Exception   Thực hiện tải file
+           AccessDenied        v
+             Exception   Download the file
 ```
 
-Hai bước có vai trò riêng:
+Both steps play distinct roles:
 
-1. Availability kiểm tra điều kiện vận hành như kết nối, môi trường hoặc trạng thái dịch vụ.
-2. Authorization kiểm tra danh tính và quyền của chủ thể ngay tại lời gọi nghiệp vụ.
+1. Availability checks operational preconditions such as connection, environment, or service status.
+2. Authorization checks the principal's identity and permissions right at the business call.
 
-Ví dụ ma trận kết quả:
+Example outcome matrix:
 
-| Đã kết nối? | Có quyền `document:download`? | Kết quả |
+| Connected? | Has `document:download` authority? | Outcome |
 |---|---|---|
-| Không | Không | Command unavailable vì chưa kết nối |
-| Không | Có | Command unavailable vì chưa kết nối |
-| Có | Không | Command chạy đến service nhưng bị authorization từ chối |
-| Có | Có | Service được phép thực hiện nghiệp vụ, nếu các điều kiện khác hợp lệ |
+| No | No | Command unavailable because not connected |
+| No | Yes | Command unavailable because not connected |
+| Yes | No | Command reaches service but is rejected by authorization |
+| Yes | Yes | Service is permitted to execute business logic, provided other conditions are valid |
 
-Nếu provider cũng kiểm tra quyền để cải thiện trải nghiệm help, vẫn phải giữ kiểm tra ở service. Provider có thể phản ánh quyền để người dùng hiểu trạng thái, nhưng kết quả đó không phải quyết định bảo mật cuối cùng.
+If a provider also checks permissions to improve the help experience, keep the check in the service as well. A provider may reflect permissions so users understand the state, but that result is never the final security decision.
 
-## 9. Kiểm tra lại trạng thái khi thực thi để tránh race condition
+## 9. Re-checking state at execution time to avoid race conditions
 
-Availability thường được đọc trước thời điểm command method chạy. Trạng thái có thể thay đổi giữa hai thời điểm: kết nối bị ngắt, token hết hạn, quyền bị thu hồi hoặc tài nguyên chuyển sang trạng thái khóa.
+Availability is usually read before the command method runs. State can change between those two moments: connection drops, token expires, permission is revoked, or a resource becomes locked.
 
-Ví dụ:
+Example:
 
-1. Provider kiểm tra kết nối và trả `available`.
-2. Kết nối bị ngắt ngay sau đó.
-3. Command bắt đầu gọi service.
+1. The provider checks connection and returns `available`.
+2. The connection drops immediately afterward.
+3. The command proceeds to call the service.
 
-Nếu service giả định kết nối vẫn còn chỉ vì provider đã trả `available`, command có thể thất bại không rõ nguyên nhân hoặc thực hiện một phần tác vụ. Vì vậy, service cần kiểm tra lại điều kiện vận hành bắt buộc tại thời điểm sử dụng tài nguyên. Với thao tác cập nhật dữ liệu, kiểm tra trạng thái và ghi dữ liệu nên được bảo vệ bằng transaction, khóa hoặc cơ chế đồng bộ phù hợp.
+If the service assumes the connection is still active just because the provider returned `available`, the command may fail obscurely or partially complete work. Therefore, the service must re-verify mandatory operational preconditions when using the resource. For data-mutating operations, state checks and writes should be guarded by transactions, locks, or appropriate synchronization mechanisms.
 
-Authorization cũng cần được kiểm tra trong cùng luồng thực thi thực tế. Không kiểm tra quyền một lần trong availability provider rồi dùng kết quả cũ cho thao tác sau. Nếu quyền trên tài nguyên có thể thay đổi đồng thời, thiết kế policy và transaction cần bảo đảm thao tác không dựa trên quyết định đã lỗi thời.
+Authorization must also be evaluated within the actual execution flow. Never check permissions once in an availability provider and rely on the stale result for later operations. If resource permissions can change concurrently, policy and transaction design must ensure operations never rely on outdated decisions.
 
-## 10. Phân biệt availability với feature flag và trạng thái nghiệp vụ
+## 10. Distinguishing availability from feature flags and business state
 
-Một số điều kiện có thể được đưa vào availability để giúp người dùng biết command hiện có dùng được hay không. Tuy nhiên, cần xác định nguồn chịu trách nhiệm cho từng quy tắc:
+Some conditions can be surfaced in availability to help users see whether a command is currently usable. However, identify the authoritative owner for each rule:
 
-| Điều kiện | Nơi thể hiện phù hợp | Nơi phải kiểm tra khi thực thi |
+| Condition | Appropriate place to surface | Where it must be checked at execution |
 |---|---|---|
-| Chưa kết nối server | Availability provider | Service/client kiểm tra kết nối trước khi dùng |
-| Chưa chọn môi trường | Availability provider | Use case xác nhận môi trường hợp lệ |
-| Feature flag tắt chức năng | Availability có thể phản ánh để cải thiện UX | Service/use case kiểm tra flag nếu flag là điều kiện bắt buộc |
-| Người dùng thiếu quyền | Có thể phản ánh trong UI/help nếu phù hợp | Authorization ở service hoặc policy nghiệp vụ |
-| Tài liệu đã bị khóa | Availability chỉ phù hợp nếu đó là trạng thái chung của command | Kiểm tra trạng thái tài liệu ngay trước thao tác |
-| Dữ liệu option sai định dạng | Parser/conversion/validation | Chặn trước khi vào nghiệp vụ |
+| Not connected to server | Availability provider | Service/client verifies connection before use |
+| No environment selected | Availability provider | Use case confirms valid environment |
+| Feature flag turns off feature | Availability can reflect it to improve UX | Service/use case checks flag if mandatory |
+| User lacks permission | Can be reflected in UI/help if appropriate | Authorization in service or business policy |
+| Document is locked | Availability only suits if it is a command-wide state | Check document status right before the operation |
+| Option data has invalid format | Parser/conversion/validation | Block before entering business logic |
 
-Feature flag thường điều khiển rollout, cấu hình hoặc license của tính năng. Nó có thể ảnh hưởng availability để command không gây bất ngờ cho người dùng, nhưng nếu việc bật/tắt là ràng buộc bắt buộc thì use case cũng phải thực thi quy tắc đó. Authorization vẫn là quyết định dựa trên chủ thể và quyền, không phải một cờ tính năng.
+Feature flags typically control feature rollout, configuration, or licensing. They can influence availability so commands do not surprise users, but if the toggle is a mandatory constraint, the use case must enforce that rule too. Authorization remains a decision based on principal and permissions, not a feature toggle.
 
-## 11. Xử lý lỗi authorization trong ứng dụng CLI
+## 11. Handling authorization errors in a CLI application
 
-Trong ứng dụng web, `ExceptionTranslationFilter` có thể chuyển một số `AccessDeniedException` thành HTTP 403. Khi service được gọi từ command line, thường không có HTTP request để filter này xử lý. Tài liệu Spring Security lưu ý rằng các invocation ngoài HTTP có thể cần tự xử lý `AccessDeniedException`.
+In web applications, `ExceptionTranslationFilter` can translate certain `AccessDeniedException` instances into HTTP 403. When a service is called from the command line, there is usually no HTTP request for this filter to handle. The Spring Security documentation notes that non-HTTP invocations may need to handle `AccessDeniedException` themselves.
 
-Ở biên command, ứng dụng nên:
+At the command boundary, the application should:
 
-- Hiển thị thông báo ngắn gọn như `you do not have permission to download this document`.
-- Không hiển thị token, mật khẩu, policy nội bộ hoặc chi tiết nhạy cảm trong thông báo.
-- Chuyển lỗi sang trạng thái/mã thoát phù hợp để script và CI nhận biết thao tác bị từ chối.
-- Giữ nguyên exception gốc trong log bảo mật có kiểm soát nếu cần điều tra.
+- Display a concise message such as `you do not have permission to download this document`.
+- Never display tokens, passwords, internal policies, or sensitive details in the message.
+- Map the error to an appropriate status/exit code so scripts and CI know the operation was denied.
+- Preserve the original exception in controlled security logs if investigation is needed.
 
-Không biến `AccessDeniedException` thành kết quả thành công chỉ để tránh hiện stack trace. Một automation cần biết rõ thao tác đã bị từ chối để không tiếp tục các bước phụ thuộc.
+Do not turn an `AccessDeniedException` into a success result just to avoid showing a stack trace. Automation needs to know clearly that the operation was denied so it does not proceed with dependent steps.
 
-## 12. Kiểm thử availability và authorization độc lập
+## 12. Testing availability and authorization independently
 
-Kiểm thử hai cơ chế riêng giúp phát hiện trường hợp provider hoạt động đúng nhưng service chưa được bảo vệ, hoặc service có bảo vệ nhưng trải nghiệm command không giải thích được trạng thái.
+Testing the two mechanisms separately reveals cases where the provider works properly yet the service is unprotected, or where the service is protected yet the command experience fails to explain the state.
 
-| Ca kiểm thử | Trạng thái kết nối | Authentication/authority | Kỳ vọng |
+| Test case | Connection state | Authentication/authority | Expectation |
 |---|---|---|---|
-| 1 | Chưa kết nối | Chưa đăng nhập | `download` unavailable với lý do phù hợp |
-| 2 | Đã kết nối | Có `document:download` | Service cho phép tải tài liệu được phép |
-| 3 | Đã kết nối | Không có authority | Service ném `AccessDeniedException`; không tải file |
-| 4 | Đã kết nối | Có authority nhưng không có quyền trên tài liệu cụ thể | Policy tài nguyên từ chối; không trả dữ liệu |
-| 5 | Provider trả available, sau đó kết nối bị ngắt | Có authority | Service/client phát hiện trạng thái mới và dừng an toàn |
-| 6 | Command bị ẩn khỏi help | Không có authority | Gọi trực tiếp service vẫn bị từ chối |
-| 7 | Logout | SecurityContext đã được xóa | Invocation tiếp theo không còn dùng Authentication cũ |
+| 1 | Disconnected | Not logged in | `download` unavailable with appropriate reason |
+| 2 | Connected | Has `document:download` | Service permits downloading allowed documents |
+| 3 | Connected | Lacks authority | Service throws `AccessDeniedException`; no file downloaded |
+| 4 | Connected | Has authority but lacks permission on specific document | Resource policy denies; no data returned |
+| 5 | Provider returns available, then connection drops | Has authority | Service/client detects new state and stops safely |
+| 6 | Command is hidden from help | Lacks authority | Calling service directly is still denied |
+| 7 | Logout | SecurityContext cleared | Subsequent invocation no longer uses old Authentication |
 
-Các kiểm tra nên bao gồm:
+Tests should include:
 
-1. Unit test `AvailabilityProvider` cho cả `available()` và `unavailable(reason)`.
-2. Test command để xác nhận lệnh unavailable không chạy method command và lý do hiển thị đúng.
-3. Unit/integration test service với `@WithMockUser` hoặc thiết lập `SecurityContext` phù hợp để kiểm tra authority.
-4. Test truy cập tài nguyên để bảo đảm người dùng không thể tải đối tượng ngoài phạm vi được phép.
-5. Test service trực tiếp, không thông qua Spring Shell, để chứng minh authorization được đặt ở đúng ranh giới.
-6. Test race condition bằng cách thay đổi trạng thái kết nối hoặc quyền giữa lúc provider trả kết quả và lúc service thực thi.
+1. Unit tests of `AvailabilityProvider` for both `available()` and `unavailable(reason)`.
+2. Command tests confirming an unavailable command does not execute the command method and displays the right reason.
+3. Unit/integration tests of the service using `@WithMockUser` or appropriate `SecurityContext` setup to verify authorities.
+4. Resource access tests ensuring users cannot download objects outside their permitted scope.
+5. Direct service tests—bypassing Spring Shell—proving authorization is enforced at the proper boundary.
+6. Race condition tests changing connection state or permissions between when the provider returns and when the service executes.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Dùng availability để kiểm tra role duy nhất | Service có thể bị gọi từ đường khác mà không qua provider | Bảo vệ service bằng authorization policy |
-| Dùng `hidden = true` để che command nhạy cảm | Ẩn khỏi help nhưng không bảo vệ nghiệp vụ | Dùng method security hoặc policy ở service |
-| Chỉ kiểm tra quyền trong command method | Một caller khác có thể gọi thẳng service | Đặt kiểm tra tại service/use-case boundary |
-| Cho rằng `spring-boot-starter-security` tự bật `@PreAuthorize` | Method security có thể chưa được kích hoạt | Khai báo `@EnableMethodSecurity` |
-| Dùng Boolean `connected` chung cho nhiều người dùng | Một session có thể ảnh hưởng availability của session khác | Lưu trạng thái theo đúng session/principal |
-| Provider gọi API hoặc truy vấn nặng mỗi lần kiểm tra | Help/completion/command invocation chậm | Giữ provider nhanh, đọc trạng thái đã được quản lý |
-| Không kiểm tra lại kết nối trong service | Trạng thái có thể đổi sau khi provider trả available | Kiểm tra điều kiện vận hành ngay trước thao tác |
-| Xử lý `AccessDeniedException` như thành công | Script tiếp tục dù thao tác bị từ chối | Trả trạng thái lỗi và mã thoát phù hợp |
-| Không xóa SecurityContext khi logout | Lệnh sau có thể giữ danh tính cũ | Gọi `SecurityContextHolder.clearContext()` |
+| Using availability as the sole role check | Service can be invoked via another path bypassing the provider | Protect the service with an authorization policy |
+| Using `hidden = true` to hide sensitive commands | Hidden from help but business logic remains unprotected | Use method security or policy in the service |
+| Checking permissions only in the command method | Another caller can call the service directly | Place checks at the service/use-case boundary |
+| Assuming `spring-boot-starter-security` enables `@PreAuthorize` automatically | Method security may remain inactive | Declare `@EnableMethodSecurity` |
+| Sharing a Boolean `connected` across multiple users | One session affects another session's availability | Store state per session/principal |
+| Provider calls APIs or heavy queries on every check | Help/completion/command invocation becomes slow | Keep providers fast, reading managed state |
+| Failing to re-check connection in the service | State can change after provider returns available | Verify operational preconditions right before the operation |
+| Treating `AccessDeniedException` as success | Scripts continue even though the action was denied | Return an error state and proper exit code |
+| Not clearing SecurityContext on logout | Subsequent commands retain the old identity | Call `SecurityContextHolder.clearContext()` |
 
-## 14. Checklist thiết kế command an toàn
+## 14. Secure command design checklist
 
-- [ ] Đã xác định điều kiện vận hành nào quyết định command availability.
-- [ ] Availability provider trả `Availability.available()` hoặc `Availability.unavailable(reason)` đúng trạng thái.
-- [ ] Lý do unavailable ngắn, dễ hành động và phù hợp cách Spring Shell hiển thị.
-- [ ] Provider không thực hiện nghiệp vụ hoặc side effect.
-- [ ] Không dùng `hidden` hoặc availability làm cơ chế authorization.
-- [ ] Người dùng được xác thực và `SecurityContext` được quản lý theo session phù hợp.
-- [ ] Method security đã được bật bằng `@EnableMethodSecurity` nếu dùng `@PreAuthorize`.
-- [ ] Quyền được kiểm tra tại service/use-case boundary, kể cả quyền trên tài nguyên cụ thể.
-- [ ] Service kiểm tra lại các điều kiện vận hành có thể thay đổi trước khi dùng tài nguyên.
-- [ ] `AccessDeniedException` được xử lý phù hợp với môi trường CLI, không phụ thuộc HTTP filter.
-- [ ] Có kiểm thử riêng cho unavailable, authorization denied và trường hợp thành công.
-- [ ] Script/CI nhận được trạng thái thất bại khi người dùng không có quyền.
+- [ ] Identified which operational preconditions govern command availability.
+- [ ] Availability provider returns `Availability.available()` or `Availability.unavailable(reason)` matching state.
+- [ ] Unavailability reason is short, actionable, and suited to how Spring Shell renders it.
+- [ ] Provider performs no business operations or side effects.
+- [ ] Neither `hidden` nor availability is used as an authorization mechanism.
+- [ ] Users are authenticated and `SecurityContext` is managed appropriately per session.
+- [ ] Method security is enabled via `@EnableMethodSecurity` when using `@PreAuthorize`.
+- [ ] Permissions are checked at the service/use-case boundary, including per-resource permissions.
+- [ ] Service re-verifies mutable operational preconditions before using resources.
+- [ ] `AccessDeniedException` is handled appropriately for a CLI environment without relying on HTTP filters.
+- [ ] Separate tests exist for unavailable, authorization denied, and success cases.
+- [ ] Scripts/CI receive a failure status when the user lacks permission.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Shell 4 – Command Availability](https://docs.spring.io/spring-shell/reference/commands/availability.html) – `Availability`, `AvailabilityProvider` và khai báo `availabilityProvider` cho command.
-2. [Spring Shell 4 – `@Command` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html) – thuộc tính `availabilityProvider` và `hidden`.
-3. [Spring Shell 4 – `Availability` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/availability/Availability.html) và [`AvailabilityProvider` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/availability/AvailabilityProvider.html) – kiểu dữ liệu và functional interface.
-4. [Spring Security 7 – Method Security](https://docs.spring.io/spring-security/reference/7.0/servlet/authorization/method-security.html) – `@EnableMethodSecurity`, `@PreAuthorize`, và bảo vệ method ở service layer.
-5. [Spring Shell – v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) – cách cấu hình availability bằng thuộc tính `availabilityProvider` của `@Command` trong Spring Shell 4.
+1. [Spring Shell 4 – Command Availability](https://docs.spring.io/spring-shell/reference/commands/availability.html) – `Availability`, `AvailabilityProvider`, and declaring `availabilityProvider` for commands.
+2. [Spring Shell 4 – `@Command` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html) – `availabilityProvider` and `hidden` attributes.
+3. [Spring Shell 4 – `Availability` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/availability/Availability.html) and [`AvailabilityProvider` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/availability/AvailabilityProvider.html) – data type and functional interface.
+4. [Spring Security 7 – Method Security](https://docs.spring.io/spring-security/reference/7.0/servlet/authorization/method-security.html) – `@EnableMethodSecurity`, `@PreAuthorize`, and protecting methods at the service layer.
+5. [Spring Shell – v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) – configuring availability via `@Command`'s `availabilityProvider` attribute in Spring Shell 4.
 
-Availability giúp CLI giải thích khi nào một command có thể chạy trong trạng thái hiện tại. Authorization bảo vệ nghiệp vụ bằng cách xác minh chủ thể có quyền thực hiện hành động trên tài nguyên. Hãy dùng availability để cải thiện trải nghiệm command và đặt quyết định quyền tại service/use-case boundary để mọi đường gọi đều tuân theo cùng một chính sách.
+Availability lets a CLI explain when a command can run in the current state. Authorization protects business logic by verifying that the principal has permission to perform the action on the resource. Use availability to improve the command experience and enforce permission decisions at the service/use-case boundary so every call path follows the same policy.

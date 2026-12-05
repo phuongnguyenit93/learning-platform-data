@@ -1,82 +1,82 @@
-# Tách các application module
+# Separating Application Modules
 
-Bài thực hành này chuyển một ứng dụng Spring Boot dạng monolith thành một **modular monolith** có các application module rõ ràng bằng Spring Modulith. Ứng dụng vẫn chạy trong một tiến trình và có thể dùng chung database, nhưng mỗi module sở hữu một phần nghiệp vụ, công bố API có kiểm soát và giao tiếp qua contract thay vì truy cập tùy ý vào package nội bộ của module khác.
+This hands-on exercise turns a monolithic Spring Boot application into a **modular monolith** with clear application modules using Spring Modulith. The application still runs in a single process and may share a database, but each module owns a slice of business capability, exposes a controlled API, and communicates through contracts rather than arbitrarily accessing internal packages of other modules.
 
-Bối cảnh là một ứng dụng bán hàng đang có các chức năng đặt hàng, tra cứu sản phẩm, giữ tồn kho và gửi thông báo. Ban đầu, các lớp nằm trong những package chung như controller, service, repository và entity. Các service gọi trực tiếp repository hoặc entity của nhau, khiến thay đổi ở một chức năng có thể ảnh hưởng nhiều nơi.
+The context is an e-commerce application that currently handles ordering, product lookup, inventory reservation, and notifications. Initially, classes reside in shared packages such as controller, service, repository, and entity. Services directly call one another's repositories or entities, causing changes in one feature to impact multiple places.
 
-Mục tiêu là tách các ranh giới nghiệp vụ thành application module **catalog**, **order**, **inventory** và **notification**; xác định phần API được phép sử dụng; chuyển giao tiếp phù hợp sang application events; sau đó dùng Spring Modulith để kiểm tra kiến trúc và kiểm thử từng module. Phạm vi vẫn là một ứng dụng Spring Modulith: tách module không đồng nghĩa phải tách thành microservice.
+The goal is to separate business boundaries into the **catalog**, **order**, **inventory**, and **notification** application modules; define the permitted API surface; move appropriate communication to application events; and then use Spring Modulith to verify the architecture and test each module. The scope remains a single Spring Modulith application: separating modules does not mean splitting into microservices.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau bài thực hành, cấu trúc ứng dụng cần đáp ứng các yêu cầu:
+After this hands-on exercise, the application structure should meet the following requirements:
 
-- Mỗi application module đại diện cho một năng lực nghiệp vụ có trách nhiệm rõ ràng.
-- Domain model, repository và service nội bộ nằm trong module sở hữu chúng.
-- Module khác chỉ truy cập API hoặc named interface được công bố.
-- Không có dependency cycle giữa các application module.
-- Giao tiếp bất đồng bộ dùng event contract có chủ sở hữu rõ ràng.
-- Không chia sẻ entity JPA hoặc repository nội bộ giữa các module.
-- Có kiểm thử xác minh cấu trúc module và hành vi quan trọng.
-- Có thể tiếp tục phát triển từng module mà không cần hiểu toàn bộ codebase.
+- Each application module represents a business capability with a clear responsibility.
+- Domain models, repositories, and internal services reside inside the module that owns them.
+- Other modules only access published APIs or named interfaces.
+- There are no dependency cycles between application modules.
+- Asynchronous communication uses event contracts with clear ownership.
+- JPA entities and internal repositories are not shared across modules.
+- Tests verify both module structure and critical behavior.
+- Each module can continue evolving without needing to understand the entire codebase.
 
-Một cấu trúc tốt không chỉ đổi tên package. Nó làm rõ ai sở hữu dữ liệu, ai quyết định quy tắc nghiệp vụ và module nào được phép phụ thuộc vào contract nào.
+A good structure is not just renaming packages. It clarifies who owns the data, who enforces business rules, and which modules are allowed to depend on which contracts.
 
-## 2. Hiểu application module trong Spring Modulith
+## 2. Understanding Application Modules in Spring Modulith
 
-Spring Modulith xem các package cấp cao bên dưới package gốc của ứng dụng là các application module. Ví dụ nếu lớp main nằm trong package gốc **com.acme.shop**, các package trực tiếp như **com.acme.shop.order**, **com.acme.shop.catalog** và **com.acme.shop.inventory** có thể trở thành các module.
+Spring Modulith treats top-level packages directly under the application's root package as application modules. For example, if the main class is in the root package **com.acme.shop**, direct subpackages such as **com.acme.shop.order**, **com.acme.shop.catalog**, and **com.acme.shop.inventory** can become modules.
 
-Package con bên trong một module thường là implementation detail. Module khác không nên truy cập tùy ý vào các package con đó. Khi cần công bố một phần API, có thể đánh dấu package bằng **@NamedInterface** và khai báo dependency được phép.
+Subpackages inside a module are generally implementation details. Other modules should not arbitrarily access those subpackages. When part of an API needs to be exposed, the package can be annotated with **@NamedInterface** and allowed dependencies can be declared.
 
-Cần phân biệt ba khái niệm:
+Distinguish these three concepts:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Java package | Nhóm lớp và kiểm soát phạm vi truy cập ở cấp Java |
-| Spring Modulith application module | Ranh giới nghiệp vụ và dependency được kiểm tra trong ứng dụng |
-| Java module / microservice | Ranh giới triển khai hoặc runtime riêng, có thể có lifecycle và hạ tầng riêng |
+| Java package | Grouping classes and controlling access scope at the Java level |
+| Spring Modulith application module | Verified business and dependency boundary within an application |
+| Java module / microservice | Separate deployment or runtime boundary, potentially with its own lifecycle and infrastructure |
 
-Application module không bắt buộc phải có database riêng, process riêng hay deployment riêng. Một modular monolith vẫn có thể triển khai như một Spring Boot application duy nhất.
+Application modules do not require separate databases, processes, or deployments. A modular monolith can still be deployed as a single Spring Boot application.
 
-## 3. Khảo sát monolith trước khi di chuyển code
+## 3. Auditing the Monolith Before Moving Code
 
-Trước khi đổi package, hãy lập bản đồ luồng nghiệp vụ hiện tại. Với ứng dụng bán hàng, có thể bắt đầu bằng các câu hỏi:
+Before changing packages, map out the current business flows. For the sales application, start with questions like:
 
-- Đơn hàng được tạo ở đâu và ai sở hữu trạng thái đơn?
-- Giá sản phẩm và thông tin bán hàng do chức năng nào quản lý?
-- Tồn kho được cập nhật ở đâu?
-- Ai gửi email hoặc thông báo sau khi đơn được tạo?
-- Repository và entity nào đang bị nhiều service sử dụng trực tiếp?
-- Có service nào vừa xử lý nghiệp vụ vừa điều phối nhiều chức năng?
+- Where are orders created, and who owns order state?
+- Which feature manages product prices and sellability?
+- Where is inventory updated?
+- Who sends emails or notifications after an order is created?
+- Which repositories and entities are directly used by multiple services?
+- Are there services that both execute business logic and orchestrate multiple capabilities?
 
-Một bảng dependency ban đầu giúp thấy coupling:
+An initial dependency table reveals coupling:
 
-| Thành phần hiện tại | Đang sử dụng | Vấn đề thường gặp |
+| Current Component | Currently Uses | Common Issue |
 |---|---|---|
-| OrderService | ProductRepository, InventoryRepository, OrderRepository | Đơn hàng biết chi tiết lưu trữ của module khác |
-| InventoryService | OrderEntity, InventoryRepository | Kho phụ thuộc entity của đơn hàng |
-| NotificationService | OrderRepository, CustomerRepository | Thông báo đọc trực tiếp dữ liệu nội bộ |
-| ProductService | ProductRepository | Ranh giới chưa rõ giữa catalog và order |
+| OrderService | ProductRepository, InventoryRepository, OrderRepository | Ordering knows persistence details of other modules |
+| InventoryService | OrderEntity, InventoryRepository | Inventory depends on the order entity |
+| NotificationService | OrderRepository, CustomerRepository | Notification directly reads internal data |
+| ProductService | ProductRepository | Unclear boundary between catalog and order |
 
-Không di chuyển tất cả lớp cùng lúc. Trước hết xác định năng lực nghiệp vụ và dữ liệu mà mỗi năng lực sở hữu. Một lớp nên thuộc module quyết định quy tắc và trạng thái của nó, không phải module nào đang gọi lớp đó nhiều nhất.
+Do not move all classes at once. First identify each business capability and the data it owns. A class should belong to the module that decides its rules and state, not the module that calls it most often.
 
-## 4. Chọn ranh giới nghiệp vụ
+## 4. Choosing Business Boundaries
 
-Với bài toán này, chọn bốn application module:
+For this problem, choose four application modules:
 
-| Module | Trách nhiệm | Dữ liệu sở hữu |
+| Module | Responsibility | Owned Data |
 |---|---|---|
-| catalog | Quản lý sản phẩm, giá và khả năng bán | Product, Price |
-| order | Tạo đơn và quản lý vòng đời đơn | Order, OrderLine |
-| inventory | Quản lý số lượng khả dụng và reservation | StockItem, Reservation |
-| notification | Tạo và gửi thông báo | Notification, DeliveryAttempt |
+| catalog | Manage products, pricing, and sellability | Product, Price |
+| order | Create orders and manage order lifecycle | Order, OrderLine |
+| inventory | Manage available quantities and reservations | StockItem, Reservation |
+| notification | Create and send notifications | Notification, DeliveryAttempt |
 
-Các module cần có lý do nghiệp vụ để thay đổi độc lập. Không tạo module chỉ vì một package đang có nhiều lớp. Ngược lại, không để một module quá lớn chỉ vì các chức năng dùng chung một database.
+Modules need a business reason to change independently. Do not create a module just because a package has many classes. Conversely, do not let a module grow too large just because features share a database.
 
-Một câu hỏi hữu ích để xác định ownership: “Nếu quy tắc của chức năng này thay đổi, nhóm nào chịu trách nhiệm và dữ liệu nào phải thay đổi cùng nó?” Câu trả lời thường chỉ ra module sở hữu aggregate và business rule.
+A helpful question for determining ownership: "If the rules for this capability change, which team is responsible and what data must change with it?" The answer usually points to the module owning the aggregate and business rules.
 
-## 5. Tổ chức package đích
+## 5. Target Package Organization
 
-Sau khi xác định module, tổ chức package theo năng lực nghiệp vụ thay vì theo loại kỹ thuật ở cấp toàn ứng dụng.
+Once modules are identified, organize packages by business capability rather than by application-wide technical layers.
 
 ~~~text
 com.acme.shop
@@ -115,15 +115,15 @@ com.acme.shop
         └── listener
 ~~~
 
-Cấu trúc trên là một cách tổ chức tham khảo. Có thể dùng tên **application**, **domain**, **infrastructure** bên trong từng module nếu phù hợp với convention của dự án. Điều quan trọng là các package nội bộ vẫn nằm dưới package module sở hữu chúng.
+The structure above is a reference layout. You can use **application**, **domain**, and **infrastructure** inside each module if that fits project conventions. What matters is that internal packages remain under the owning module's package.
 
-Tránh tạo các package cấp gốc như **com.acme.shop.services** hoặc **com.acme.shop.repositories** chứa lớp của mọi nghiệp vụ. Cách tổ chức đó khiến module boundary khó nhìn thấy và dependency tiếp tục lan qua các lớp dùng chung.
+Avoid top-level packages such as **com.acme.shop.services** or **com.acme.shop.repositories** containing classes from every business area. That organization obscures module boundaries and lets dependencies spread through shared layers.
 
-## 6. Đánh dấu module và named interface
+## 6. Declaring Modules and Named Interfaces
 
-Có thể dùng **package-info.java** để đặt metadata cho application module.
+You can use **package-info.java** to attach metadata to an application module.
 
-Ví dụ module Catalog:
+Example for the Catalog module:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -132,14 +132,14 @@ Ví dụ module Catalog:
 package com.acme.shop.catalog;
 ~~~
 
-Package API được công bố dưới tên **api**:
+The API package is exposed under the name **api**:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.catalog.api;
 ~~~
 
-Module Order cần dùng API định giá của Catalog có thể khai báo dependency được phép:
+The Order module, which needs Catalog's pricing API, can declare its allowed dependency:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -149,15 +149,15 @@ Module Order cần dùng API định giá của Catalog có thể khai báo depe
 package com.acme.shop.order;
 ~~~
 
-Cú pháp **module::namedInterface** chỉ rõ Order phụ thuộc vào named interface **api** của module Catalog. Nếu module khác import package nội bộ của Catalog, kiểm tra kiến trúc có thể phát hiện dependency không được công bố.
+The **module::namedInterface** syntax specifies that Order depends on the **api** named interface of the Catalog module. If another module imports an internal package of Catalog, architecture verification can catch the undeclared dependency.
 
-Một package có thể được công bố như named interface khi thật sự là contract ổn định cho module khác. Không đánh dấu mọi package là API để làm cho kiểm tra kiến trúc pass; việc đó làm mất ý nghĩa của ranh giới.
+A package should be exposed as a named interface only when it is genuinely a stable contract for other modules. Do not mark every package as an API just to make architecture checks pass; doing so defeats the purpose of boundaries.
 
-## 7. Công bố API nhỏ cho truy vấn đồng bộ
+## 7. Exposing a Small API for Synchronous Queries
 
-Một module có thể cung cấp API đồng bộ khi caller cần kết quả ngay trong cùng use case. Ví dụ Order cần biết giá và trạng thái bán của sản phẩm trước khi tạo đơn.
+A module can provide a synchronous API when a caller needs a result immediately within the same use case. For example, Order needs the product price and sellable status before creating an order.
 
-API Catalog:
+Catalog API:
 
 ~~~java
 package com.acme.shop.catalog.api;
@@ -168,7 +168,7 @@ public interface CatalogPricing {
 }
 ~~~
 
-DTO trả về:
+Returned DTO:
 
 ~~~java
 package com.acme.shop.catalog.api;
@@ -183,7 +183,7 @@ public record PriceQuote(
 ) {}
 ~~~
 
-Implementation nằm trong package nội bộ của Catalog:
+The implementation lives in Catalog's internal package:
 
 ~~~java
 package com.acme.shop.catalog.internal.service;
@@ -216,22 +216,22 @@ class CatalogPricingService implements CatalogPricing {
 }
 ~~~
 
-Order chỉ biết **CatalogPricing** và **PriceQuote**. Nó không import **Product**, **ProductRepository** hoặc entity JPA của Catalog. DTO công bố cần chứa dữ liệu đủ cho use case nhưng không làm lộ cấu trúc persistence.
+Order only knows **CatalogPricing** and **PriceQuote**. It does not import **Product**, **ProductRepository**, or Catalog's JPA entities. Exposed DTOs should contain enough data for the use case without leaking persistence structure.
 
-Nếu API chỉ được dùng trong một module, không cần tạo named interface công khai. Giữ API nhỏ giúp tránh biến mọi lớp thành contract lâu dài.
+If an API is used only within a single module, do not create a public named interface for it. Keeping APIs small prevents turning every class into a long-lived contract.
 
-## 8. Chọn event cho giao tiếp không cần kết quả tức thời
+## 8. Choosing Events for Communication Without Immediate Results
 
-Sau khi đơn được tạo, nhiều module có thể cần phản ứng: Inventory ghi nhận yêu cầu giữ hàng và Notification tạo thông báo xác nhận đã nhận đơn. Order không cần gọi trực tiếp service nội bộ của các module này.
+After an order is created, multiple modules may need to react: Inventory records a reservation request and Notification creates an order-received confirmation. Order does not need to call internal services of those modules directly.
 
-Đặt event contract ở package được công bố:
+Place the event contract in an exposed package:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.order.events;
 ~~~
 
-Event bất biến:
+Immutable event:
 
 ~~~java
 package com.acme.shop.order.events;
@@ -248,9 +248,9 @@ public record OrderPlaced(
 ) {}
 ~~~
 
-Inventory và Notification có thể khai báo phụ thuộc vào **order::events** vì chúng cần đọc contract **OrderPlaced**. Dependency hướng từ consumer tới event contract của producer; Order không cần phụ thuộc ngược vào implementation của Inventory hoặc Notification.
+Inventory and Notification can declare a dependency on **order::events** because they need to read the **OrderPlaced** contract. The dependency points from consumer to the producer's event contract; Order does not depend back on Inventory or Notification implementations.
 
-Ví dụ metadata module Inventory:
+Example Inventory module metadata:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -260,7 +260,7 @@ Ví dụ metadata module Inventory:
 package com.acme.shop.inventory;
 ~~~
 
-Notification có thể dùng cùng named interface:
+Notification can use the same named interface:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -270,11 +270,11 @@ Notification có thể dùng cùng named interface:
 package com.acme.shop.notification;
 ~~~
 
-Nếu quy trình cần phản hồi nhiều chiều hoặc có nhiều bước phối hợp, hãy cân nhắc một process manager/orchestration module hoặc một module contract được thiết kế rõ. Không tạo dependency vòng giữa Order và Inventory bằng cách để mỗi bên import event nội bộ của bên kia.
+If a workflow requires bidirectional feedback or multi-step coordination, consider a process manager/orchestration module or a well-designed module contract. Do not create a cyclic dependency between Order and Inventory by having each import internal events from the other.
 
-## 9. Phát event từ module Order
+## 9. Publishing Events from the Order Module
 
-Application service của Order dùng API Catalog để xác thực giá, lưu đơn trong transaction và publish event mô tả sự kiện nghiệp vụ đã xảy ra.
+Order's application service uses the Catalog API to validate pricing, saves the order within a transaction, and publishes an event describing the business fact that occurred.
 
 ~~~java
 package com.acme.shop.order.internal.service;
@@ -343,13 +343,13 @@ class PlaceOrderService {
 }
 ~~~
 
-Ví dụ dùng **ApplicationEventPublisher** để phát application event. Event được tạo từ dữ liệu đã được xác nhận trong use case; không gửi entity JPA hoặc repository qua event.
+The example uses **ApplicationEventPublisher** to publish an application event. The event is built from validated data inside the use case; do not send JPA entities or repositories via events.
 
-Vì event được publish bên trong transaction, listener cần có semantics phù hợp với transaction. Với listener dùng **@ApplicationModuleListener**, Spring Modulith hỗ trợ xử lý listener theo cơ chế module listener, thường được dùng cho công việc bất đồng bộ sau khi transaction phát event commit. Hãy kiểm tra cấu hình và phiên bản đang dùng để hiểu chính xác executor, transaction phase và xử lý lỗi.
+Because the event is published inside a transaction, listeners need semantics appropriate for transactions. With listeners annotated with **@ApplicationModuleListener**, Spring Modulith supports module listener handling, commonly used for asynchronous work after the publishing transaction commits. Check the configuration and version in use to verify exact executor, transaction phase, and error-handling behavior.
 
-## 10. Tiếp nhận event ở Inventory và Notification
+## 10. Consuming Events in Inventory and Notification
 
-Inventory nhận **OrderPlaced** và gọi service nội bộ để tạo reservation. Listener chỉ làm nhiệm vụ tiếp nhận contract rồi chuyển cho nghiệp vụ của module.
+Inventory receives **OrderPlaced** and delegates to an internal service to create a reservation. The listener simply receives the contract and hands off to the module's business logic.
 
 ~~~java
 package com.acme.shop.inventory.internal.listener;
@@ -380,7 +380,7 @@ class OrderPlacedInventoryListener {
 }
 ~~~
 
-Notification cũng có thể nhận cùng event để tạo thông báo phù hợp:
+Notification can also listen to the same event to create an appropriate notification:
 
 ~~~java
 package com.acme.shop.notification.internal.listener;
@@ -409,63 +409,63 @@ class OrderPlacedNotificationListener {
 }
 ~~~
 
-Hai listener phụ thuộc vào contract event công bố bởi Order, không phụ thuộc implementation của nhau. Mỗi module tự quyết định cách lưu trạng thái, retry và idempotency cho side effect thuộc quyền sở hữu của mình.
+Both listeners depend on the event contract exposed by Order, not on each other's implementations. Each module decides how to store state, retry, and handle idempotency for the side effects it owns.
 
-Trong production, event có thể được giao lại khi listener lỗi hoặc publication được phục hồi. Inventory và Notification cần xử lý duplicate an toàn bằng event ID/business key và unique constraint phù hợp.
+In production, events may be redelivered when a listener fails or a publication is recovered. Inventory and Notification must handle duplicates safely using event IDs/business keys and appropriate unique constraints.
 
-## 11. Phân biệt gọi API và publish event
+## 11. Choosing Between API Calls and Publishing Events
 
-Không phải mọi lời gọi liên module đều nên trở thành event. Chọn cơ chế dựa trên yêu cầu nghiệp vụ:
+Not every cross-module call should become an event. Choose the mechanism based on business requirements:
 
-| Nhu cầu | Cách giao tiếp phù hợp |
+| Need | Appropriate Communication |
 |---|---|
-| Cần giá sản phẩm ngay để tạo đơn | Gọi Catalog API đồng bộ |
-| Nhiều module phản ứng sau khi đơn được tạo | Publish OrderPlaced |
-| Cần truy vấn trạng thái reservation ngay trong request | API truy vấn rõ ràng hoặc use case đồng bộ |
-| Một quy trình có nhiều bước, chờ nhiều kết quả | Process manager/orchestration |
-| Cần thông báo cho hệ thống ngoài tiến trình | Externalization adapter hoặc broker integration |
+| Product price needed immediately to create an order | Synchronous Catalog API call |
+| Multiple modules react after an order is created | Publish OrderPlaced |
+| Reservation status needed immediately within the request | Explicit query API or synchronous use case |
+| Multi-step process waiting on multiple outcomes | Process manager/orchestration |
+| Notify an out-of-process external system | Externalization adapter or broker integration |
 
-Event giúp giảm phụ thuộc thời gian chạy nhưng làm luồng nghiệp vụ bất đồng bộ và khó quan sát hơn. Không dùng event chỉ để che giấu một lời gọi cần kết quả ngay lập tức.
+Events reduce runtime coupling but make business flows asynchronous and harder to observe. Do not use events just to disguise a call that requires an immediate result.
 
-Ngược lại, không gọi trực tiếp implementation nội bộ chỉ vì việc đó dễ viết hơn. Hãy dùng API được công bố nếu cần giao tiếp đồng bộ.
+Conversely, do not call internal implementations directly simply because it is easier to write. Use an exposed API when synchronous communication is needed.
 
-## 12. Giữ domain và persistence bên trong module
+## 12. Keeping Domain and Persistence Inside the Module
 
-Mỗi module nên sở hữu entity, repository và business rule của nó. Ví dụ **OrderRepository** nằm trong **order.internal.persistence**; **InventoryRepository** nằm trong **inventory.internal.persistence**.
+Each module should own its entities, repositories, and business rules. For example, **OrderRepository** resides in **order.internal.persistence**; **InventoryRepository** resides in **inventory.internal.persistence**.
 
-Không để module Order gọi:
+Do not let the Order module call:
 
 ~~~java
 inventoryRepository.decreaseAvailableStock(sku, quantity);
 ~~~
 
-vì cách này khiến Order biết chi tiết lưu trữ và transaction của Inventory. Thay vào đó, Order phát event **OrderPlaced**; Inventory tự quyết định cách giữ hàng.
+because this makes Order aware of Inventory's persistence and transaction details. Instead, Order publishes **OrderPlaced**; Inventory decides how to reserve stock.
 
-Cũng không trả **Product** entity từ Catalog API. Entity JPA có lifecycle, lazy association và cấu trúc persistence riêng. API nên trả DTO/record chỉ chứa dữ liệu contract cần thiết.
+Likewise, do not return a **Product** entity from the Catalog API. JPA entities carry lifecycle state, lazy associations, and persistence structure. APIs should return DTOs/records containing only the required contract data.
 
-Nếu hai module thực sự cần dùng một khái niệm chung, hãy đánh giá ownership trước. Có thể đó là một value object thuần, một API contract hoặc một module nền tảng nhỏ. Tránh tạo **common** package chứa entity, repository và service của mọi nghiệp vụ.
+If two modules genuinely need a shared concept, evaluate ownership first. It might be a pure value object, an API contract, or a small foundational module. Avoid creating a **common** package containing entities, repositories, and services from every business area.
 
-## 13. Di chuyển code theo từng bước nhỏ
+## 13. Migrating Code in Small Steps
 
-Không cần tái cấu trúc toàn bộ monolith trong một lần. Một lộ trình có thể thực hiện theo từng lát cắt:
+You do not need to refactor the entire monolith in one pass. A migration roadmap can proceed slice by slice:
 
-1. Chọn một năng lực nghiệp vụ có ranh giới tương đối rõ, ví dụ Catalog.
-2. Di chuyển domain, repository và service liên quan vào package **catalog**.
-3. Tạo API nhỏ cho các module cần gọi Catalog.
-4. Thay import trực tiếp entity/repository bằng API DTO.
-5. Chạy kiểm tra module dependency và sửa các vi phạm.
-6. Chuyển sang module Order, sau đó Inventory và Notification.
-7. Thay các lời gọi thông báo trực tiếp bằng event ở nơi phù hợp.
-8. Thêm module tests và integration tests cho luồng quan trọng.
-9. Xóa package cũ và lớp facade tạm sau khi không còn caller.
+1. Pick a business capability with a relatively clear boundary, such as Catalog.
+2. Move related domain models, repositories, and services into the **catalog** package.
+3. Create a small API for modules that need to call Catalog.
+4. Replace direct entity/repository imports with API DTOs.
+5. Run module dependency verification and fix violations.
+6. Move to the Order module, then Inventory and Notification.
+7. Replace direct notification calls with events where appropriate.
+8. Add module tests and integration tests for critical flows.
+9. Remove old packages and temporary facades once no callers remain.
 
-Trong giai đoạn di chuyển, có thể giữ adapter hoặc facade tạm để tránh thay đổi quá nhiều caller cùng lúc. Tuy nhiên, facade phải có kế hoạch loại bỏ và không trở thành một lớp trung gian vĩnh viễn che giấu dependency cũ.
+During migration, temporary adapters or facades can avoid changing too many callers at once. However, facades must have a removal plan and not become a permanent indirection layer hiding old dependencies.
 
-Sau mỗi lát cắt, build và test của dự án cần được chạy trong quy trình phát triển thông thường. Việc di chuyển package mà không thay đổi hành vi giúp dễ xác định lỗi kiến trúc so với lỗi nghiệp vụ.
+After each slice, the project's build and tests should run as part of the normal development workflow. Moving packages without changing behavior makes it easier to distinguish architectural issues from business logic bugs.
 
-## 14. Kiểm tra dependency bằng Spring Modulith
+## 14. Verifying Dependencies with Spring Modulith
 
-Spring Modulith cung cấp API **ApplicationModules** để phát hiện module và xác minh quy tắc kiến trúc. Có thể thêm một test ở cấp ứng dụng:
+Spring Modulith provides the **ApplicationModules** API to detect modules and verify architectural rules. You can add an application-level test:
 
 ~~~java
 package com.acme.shop;
@@ -482,23 +482,23 @@ class ApplicationModuleStructureTests {
 }
 ~~~
 
-Test này giúp phát hiện dependency vi phạm ranh giới, truy cập package nội bộ không được phép và các vấn đề cấu trúc mà Spring Modulith có thể xác minh.
+This test catches boundary-violating dependencies, disallowed internal package imports, and structural issues verifiable by Spring Modulith.
 
-Khi test fail, hãy xem module nào phụ thuộc module nào và lớp nào tạo dependency. Các hướng xử lý thường là:
+When the test fails, inspect which module depends on which module and which class introduces the dependency. Common resolutions include:
 
-- Chuyển lớp về đúng module sở hữu nghiệp vụ.
-- Công bố một API/named interface nhỏ nếu dependency là hợp lệ.
-- Dùng application event nếu caller chỉ cần thông báo một sự kiện đã xảy ra.
-- Đưa orchestration vào một module điều phối nếu đang có dependency vòng.
-- Tách contract ổn định khỏi implementation nội bộ.
+- Moving the class to the module that owns the business capability.
+- Exposing a small API/named interface if the dependency is valid.
+- Using an application event if the caller only needs to announce that an event happened.
+- Moving orchestration into a coordinating module if there is a cyclic dependency.
+- Separating stable contracts from internal implementations.
 
-Không thêm named interface cho toàn bộ package chỉ để làm test pass. Mục tiêu là giữ dependency có chủ đích, không phải loại bỏ cảnh báo bằng cách công bố tất cả implementation.
+Do not add named interfaces to every package just to make the test pass. The goal is intentional dependencies, not silencing warnings by exposing all implementations.
 
-## 15. Kiểm thử từng application module
+## 15. Testing Individual Application Modules
 
-Ngoài kiểm tra dependency, cần kiểm thử hành vi trong phạm vi module. Spring Modulith cung cấp **@ApplicationModuleTest** để khởi tạo module đang kiểm thử cùng các thành phần cần thiết theo cấu hình test.
+In addition to dependency verification, behavior must be tested within each module's scope. Spring Modulith provides **@ApplicationModuleTest** to bootstrap the module under test along with required components according to test configuration.
 
-Ví dụ kiểm thử module Order:
+Example test for the Order module:
 
 ~~~java
 package com.acme.shop.order;
@@ -517,30 +517,30 @@ class OrderModuleTests {
 
     @Test
     void createsOrderAndPublishesOrderPlaced() {
-        // Arrange: chuẩn bị Catalog API và repository test.
-        // Act: gọi use case đặt hàng.
-        // Assert: đơn được lưu và event có contract đúng.
+        // Arrange: prepare Catalog API and test repository.
+        // Act: invoke the place order use case.
+        // Assert: order is saved and event matches the expected contract.
     }
 }
 ~~~
 
-Phần Arrange/Act/Assert cần được hoàn thiện theo test fixture và database của dự án. Khi kiểm thử event listener bất đồng bộ, dùng cơ chế chờ event/state có timeout phù hợp thay vì **Thread.sleep()**.
+The Arrange/Act/Assert sections should be completed using the project's test fixtures and database. When testing asynchronous event listeners, use event/state waiting mechanisms with appropriate timeouts instead of **Thread.sleep()**.
 
-Một bộ test hữu ích gồm:
+A useful test suite covers:
 
-- Catalog API trả quote đúng và từ chối sản phẩm không bán.
-- Order tạo đơn và publish event đúng dữ liệu.
-- Inventory nhận event và giữ đúng số lượng.
-- Notification nhận event và tạo yêu cầu thông báo.
-- Listener không tạo side effect trùng khi cùng event được giao lại.
-- Event không được xử lý theo after-commit nếu transaction phát event rollback, khi đó là semantics đã chọn.
-- Module không truy cập package nội bộ của module khác.
+- Catalog API returns accurate quotes and rejects unsellable products.
+- Order creates the order and publishes an event with accurate data.
+- Inventory handles the event and reserves the right quantity.
+- Notification handles the event and creates a notification request.
+- Listeners do not create duplicate side effects when the same event is redelivered.
+- Events are not handled under after-commit semantics if the publishing transaction rolls back, when that is the chosen semantics.
+- Modules do not access internal packages of other modules.
 
-## 16. Kiểm tra sơ đồ module và tài liệu kiến trúc
+## 16. Checking Module Diagrams and Architecture Documentation
 
-Khi module đã được nhận diện, có thể dùng Spring Modulith để tạo tài liệu/sơ đồ kiến trúc. Sơ đồ giúp review dependency và giải thích ranh giới cho người mới tham gia dự án.
+Once modules are recognized, Spring Modulith can generate architecture documentation/diagrams. Diagrams help review dependencies and explain boundaries to new team members.
 
-Một sơ đồ dependency mong đợi cho ví dụ:
+An expected dependency diagram for the example:
 
 ~~~mermaid
 flowchart LR
@@ -549,79 +549,78 @@ flowchart LR
     N["Notification"] -->|"order::events"| O
 ~~~
 
-Mũi tên thể hiện dependency compile-time tới API hoặc event contract. Khi chạy, Order publish event và Inventory/Notification phản ứng; điều đó không có nghĩa Order gọi trực tiếp implementation của chúng.
+Arrows represent compile-time dependencies on APIs or event contracts. At runtime, Order publishes events and Inventory/Notification react; that does not mean Order directly calls their implementations.
 
-Sơ đồ cũng giúp phát hiện dependency vòng. Nếu thấy **Order** phụ thuộc **Inventory** và **Inventory** phụ thuộc **Order**, hãy xác định contract nào tạo vòng. Có thể chuyển một phần điều phối sang module thứ ba hoặc thay một chiều giao tiếp bằng event contract có ownership rõ.
+Diagrams also help spot cyclic dependencies. If **Order** depends on **Inventory** and **Inventory** depends on **Order**, identify which contract creates the cycle. You can move part of the orchestration to a third module or replace one direction of communication with an event contract with clear ownership.
 
-## 17. Những lỗi thường gặp khi tách module
+## 17. Common Pitfalls When Separating Modules
 
-**Chỉ đổi tên package.** Nếu service vẫn truy cập repository và entity nội bộ của module khác, coupling chưa được xử lý. Hãy xác định API và ownership.
+**Only renaming packages.** If services still access internal repositories and entities of other modules, coupling has not been addressed. Define APIs and ownership.
 
-**Tách theo technical layer.** Các package controller/service/repository toàn cục không thể hiện năng lực nghiệp vụ. Hãy gom code theo module sở hữu use case và dữ liệu.
+**Splitting by technical layer.** Global controller/service/repository packages do not express business capabilities. Group code by the module owning the use cases and data.
 
-**Công bố toàn bộ package nội bộ.** Named interface trở thành lối thoát để dependency cũ tiếp tục tồn tại. Chỉ công bố contract cần thiết.
+**Exposing all internal packages.** Named interfaces become an escape hatch allowing old dependencies to persist. Only expose necessary contracts.
 
-**Chia sẻ JPA entity.** Module nhận biết cấu trúc persistence của module khác và có thể làm thay đổi schema ngoài dự kiến. Hãy dùng DTO hoặc event record.
+**Sharing JPA entities.** Modules become aware of other modules' persistence structures and can trigger unexpected schema changes. Use DTOs or event records.
 
-**Tạo dependency vòng qua event.** Nếu hai module import event contract của nhau, đồ thị dependency vẫn có thể bị vòng. Hãy dùng một hướng event hoặc module điều phối/contract phù hợp.
+**Creating cyclic dependencies via events.** If two modules import each other's event contracts, the dependency graph still has a cycle. Use one-way events or an appropriate orchestration/contract module.
 
-**Dùng event cho truy vấn cần kết quả ngay.** Caller phải chờ và quản lý trạng thái phức tạp không cần thiết. Dùng API đồng bộ cho truy vấn có contract rõ.
+**Using events for queries needing immediate results.** Callers end up waiting and managing unnecessary state complexity. Use synchronous APIs for queries with clear contracts.
 
-**Dùng API đồng bộ cho mọi thông báo.** Producer bị phụ thuộc vào consumer và có thể phải biết tất cả module nhận. Event phù hợp khi nhiều module phản ứng độc lập.
+**Using synchronous APIs for all notifications.** Producers become coupled to consumers and may need to know every receiving module. Events fit better when multiple modules react independently.
 
-**Giả định application module là microservice.** Application module vẫn có thể dùng chung tiến trình và database. Chỉ tách deployment khi có yêu cầu và thiết kế vận hành riêng.
+**Assuming application modules are microservices.** Application modules can still share a process and database. Only split deployments when warranted by requirements and operational design.
 
-**Bỏ qua duplicate và transaction.** Listener có thể được gọi lại. Hãy thiết kế idempotency và kiểm thử failure path.
+**Ignoring duplicates and transactions.** Listeners can be invoked more than once. Design idempotency and test failure paths.
 
-**Chỉ chạy test nghiệp vụ, không kiểm tra kiến trúc.** Test có thể pass dù module phụ thuộc package nội bộ. Hãy giữ **ApplicationModules.verify()** trong test suite.
+**Running only business tests without architecture checks.** Functional tests can pass even when modules depend on internal packages. Keep **ApplicationModules.verify()** in the test suite.
 
-## 18. Bài tập mở rộng
+## 18. Extension Exercises
 
-Sau khi hoàn thành bốn module cơ bản, có thể mở rộng dự án theo các yêu cầu:
+After completing the four core modules, you can extend the project with these tasks:
 
-1. Thêm module **payment** sở hữu payment transaction và phát PaymentAuthorized hoặc PaymentDeclined.
-2. Tạo module điều phối **checkout** hoặc **order-fulfillment** để quản lý luồng giữ hàng và thanh toán nhiều bước mà không tạo dependency vòng.
-3. Thêm inbox table để Inventory và Notification xử lý OrderPlaced idempotent.
-4. Tạo integration test xác minh event chỉ được xử lý sau khi transaction Order commit.
-5. Externalize một event ra broker và kiểm tra serialization, retry, dead-letter.
-6. Thêm metric cho handler duration, event age và publication incomplete.
-7. Tạo tài liệu dependency diagram và review các named interface đã công bố.
-8. Viết một ADR giải thích vì sao một giao tiếp dùng API đồng bộ và giao tiếp khác dùng event.
+1. Add a **payment** module owning payment transactions and publishing PaymentAuthorized or PaymentDeclined.
+2. Create an orchestration module **checkout** or **order-fulfillment** to manage multi-step stock reservation and payment flows without cyclic dependencies.
+3. Add an inbox table so Inventory and Notification handle OrderPlaced idempotently.
+4. Write an integration test verifying that events are processed only after the Order transaction commits.
+5. Externalize an event to a broker and test serialization, retries, and dead-letter handling.
+6. Add metrics for handler duration, event age, and incomplete publications.
+7. Generate dependency diagrams and review published named interfaces.
+8. Write an ADR explaining why one interaction uses a synchronous API and another uses an event.
 
-Với mỗi thay đổi, ghi rõ module sở hữu dữ liệu, dependency được thêm, contract công bố và cách kiểm thử. Không tạo module mới chỉ để chia nhỏ package; phải có ranh giới nghiệp vụ đủ rõ.
+For each change, document which module owns the data, what dependencies are added, what contracts are exposed, and how it is tested. Do not create new modules just to split packages; there must be a sufficiently clear business boundary.
 
-## 19. Tiêu chí nghiệm thu dự án
+## 19. Project Acceptance Criteria
 
-Dự án được xem là hoàn thành về mặt kiến trúc khi đáp ứng các tiêu chí sau:
+The project is considered architecturally complete when it satisfies these criteria:
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 |---|---|
-| Module được nhận diện rõ | Spring Modulith phát hiện Catalog, Order, Inventory, Notification |
-| Ownership rõ | Entity và repository nằm trong module sở hữu |
-| API được kiểm soát | Order chỉ dùng catalog::api |
-| Event contract rõ | OrderPlaced nằm trong named interface được công bố |
-| Dependency có hướng | Inventory và Notification phụ thuộc event contract của Order |
-| Không có dependency vòng | ApplicationModules.verify() pass |
-| Không truy cập implementation | Module không import repository/entity nội bộ của module khác |
-| Event behavior được kiểm thử | Order publish; Inventory/Notification xử lý đúng |
-| Duplicate an toàn | Listener có idempotency phù hợp với side effect |
-| Tài liệu dễ review | Có package map và sơ đồ dependency |
-| Migration có kiểm soát | Các package cũ và facade tạm được loại bỏ theo từng bước |
+| Modules clearly identified | Spring Modulith detects Catalog, Order, Inventory, Notification |
+| Clear ownership | Entities and repositories live inside their owning module |
+| Controlled APIs | Order only uses catalog::api |
+| Clear event contracts | OrderPlaced lives in an exposed named interface |
+| Directed dependencies | Inventory and Notification depend on Order's event contract |
+| No cyclic dependencies | ApplicationModules.verify() passes |
+| No implementation access | Modules do not import internal repositories/entities of other modules |
+| Event behavior tested | Order publishes; Inventory/Notification process accurately |
+| Duplicate safe | Listeners implement idempotency suitable for their side effects |
+| Reviewable documentation | Package map and dependency diagram exist |
+| Controlled migration | Old packages and temporary facades are removed incrementally |
 
-Có thể dùng checklist sau khi review pull request:
+You can use this checklist when reviewing pull requests:
 
-- [ ] Mỗi module có một trách nhiệm nghiệp vụ dễ mô tả.
-- [ ] Package nội bộ không được import từ module khác.
-- [ ] Named interface chỉ chứa contract ổn định.
-- [ ] DTO/event không làm lộ entity persistence.
-- [ ] Không có dependency cycle.
-- [ ] Giao tiếp đồng bộ và event được chọn theo nhu cầu use case.
-- [ ] Listener có transaction và idempotency phù hợp.
-- [ ] Architecture test và module tests được duy trì.
+- [ ] Each module has an easily describable business responsibility.
+- [ ] Internal packages are not imported from other modules.
+- [ ] Named interfaces contain only stable contracts.
+- [ ] DTOs/events do not leak persistence entities.
+- [ ] There are no dependency cycles.
+- [ ] Synchronous calls and events are chosen according to use-case needs.
+- [ ] Listeners have appropriate transaction and idempotency handling.
+- [ ] Architecture tests and module tests are maintained.
 
-## Kết luận
+## Conclusion
 
-Tách các application module là quá trình xác định ownership và kiểm soát dependency trong một ứng dụng Spring Boot. Bắt đầu bằng việc gom code theo năng lực nghiệp vụ, giữ domain và persistence bên trong module, rồi công bố API hoặc event contract đủ nhỏ cho các module khác sử dụng.
+Separating application modules is the process of defining ownership and controlling dependencies within a Spring Boot application. Start by grouping code by business capability, keeping domain and persistence inside each module, and exposing minimal APIs or event contracts for other modules to consume.
 
-Spring Modulith giúp biến các ranh giới đó thành quy tắc có thể kiểm tra bằng **ApplicationModules.verify()** và **@ApplicationModuleTest**. Kết hợp package structure rõ ràng, named interface, application events, idempotency và kiểm thử theo module giúp modular monolith dễ thay đổi, dễ review và có nền tảng tốt nếu sau này cần tách một module thành service độc lập.
-
+Spring Modulith turns those boundaries into verifiable rules with **ApplicationModules.verify()** and **@ApplicationModuleTest**. Combining clear package structures, named interfaces, application events, idempotency, and module-level testing makes a modular monolith easier to change, easier to review, and well-positioned if a module ever needs to be extracted into an independent service.

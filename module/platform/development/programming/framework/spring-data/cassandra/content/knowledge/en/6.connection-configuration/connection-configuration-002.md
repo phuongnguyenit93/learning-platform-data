@@ -1,10 +1,10 @@
-# Cấu hình nhóm thuộc tính `spring.cassandra`
+# Configuring the `spring.cassandra` property group
 
-## 1. Vai trò của cấu hình kết nối trong Spring Data Cassandra
+## 1. Role of connection configuration in Spring Data Cassandra
 
-Ứng dụng sử dụng **Spring Data Cassandra** để ánh xạ entity, khai báo repository, truy vấn bằng `CassandraTemplate` hoặc trực tiếp thực thi CQL qua Java Driver. Trước khi những tầng đó hoạt động, ứng dụng cần biết **kết nối đến cụm Cassandra nào, dùng datacenter nào, truy cập keyspace nào, xác thực ra sao và mỗi yêu cầu đọc/ghi nên có chính sách mặc định gì**.
+An application uses **Spring Data Cassandra** to map entities, declare repositories, query with `CassandraTemplate`, or execute CQL directly via the Java Driver. Before those layers can operate, the application needs to know **which Cassandra cluster to connect to, which datacenter to use, which keyspace to access, how to authenticate, and what default policies each read/write request should follow**.
 
-Với các thế hệ **Spring Boot 3.x và 4.x**, phần lớn cấu hình này đặt trong nhóm thuộc tính `spring.cassandra.*` của `application.yml` hoặc `application.properties`. Spring Boot liên kết (bind) các thuộc tính vào cấu hình của Cassandra Java Driver và tự tạo các bean cần thiết khi dependency Spring Data Cassandra phù hợp xuất hiện trên classpath.
+In **Spring Boot 3.x and 4.x** generations, most of this configuration resides under the `spring.cassandra.*` property group in `application.yml` or `application.properties`. Spring Boot binds these properties to the Cassandra Java Driver configuration and automatically creates the required beans when the matching Spring Data Cassandra dependency is present on the classpath.
 
 ```mermaid
 flowchart LR
@@ -17,13 +17,13 @@ flowchart LR
     F --> G
 ```
 
-Các thuộc tính `spring.cassandra` là **cấu hình phía ứng dụng**, không thay thế việc tạo keyspace, định nghĩa replication, tạo bảng, lựa chọn partition key hay cấu hình chính sách bảo mật ở Cassandra Server. Một kết nối hoạt động cũng chưa đủ chứng minh một truy vấn CQL có hiệu năng tốt: cách thiết kế bảng theo truy vấn, nhất quán, paging và phân bố tải vẫn cần được kiểm tra riêng.
+The `spring.cassandra` properties are **application-side configuration**; they do not replace creating the keyspace, defining replication, creating tables, choosing partition keys, or configuring security policies on the Cassandra server. A working connection also does not prove that a CQL query performs well: query-driven table design, consistency, paging, and load distribution still need to be verified separately.
 
-> **Phạm vi phiên bản:** Với những ứng dụng Spring Boot **2.x cũ**, tài liệu có thể dùng prefix `spring.data.cassandra.*`. Khi làm việc với Boot 3.x/4.x, dùng `spring.cassandra.*`; không trộn hai prefix hoặc sao chép ví dụ của phiên bản Boot khác mà không đối chiếu metadata cấu hình của đúng bản đang chạy.
+> **Version scope:** For older **Spring Boot 2.x** applications, documentation may use the `spring.data.cassandra.*` prefix. When working with Boot 3.x/4.x, use `spring.cassandra.*`; do not mix the two prefixes or copy examples from another Boot version without checking the configuration metadata of the exact version you are running.
 
-## 2. Cấu hình tối thiểu để chạy local
+## 2. Minimal configuration for local runs
 
-Giả sử Cassandra đang chạy ở `127.0.0.1:9042`, datacenter có tên `datacenter1`, keyspace `learning_app` đã tồn tại.
+Suppose Cassandra is running at `127.0.0.1:9042`, the datacenter is named `datacenter1`, and the `learning_app` keyspace already exists.
 
 ```yaml
 # src/main/resources/application.yml
@@ -35,7 +35,7 @@ spring:
     schema-action: none
 ```
 
-Tương đương với `application.properties`:
+Equivalent in `application.properties`:
 
 ```properties
 spring.cassandra.contact-points=127.0.0.1:9042
@@ -44,18 +44,18 @@ spring.cassandra.keyspace-name=learning_app
 spring.cassandra.schema-action=none
 ```
 
-Ý nghĩa từng thuộc tính:
+Meaning of each property:
 
-| Thuộc tính | Chức năng | Lưu ý thực tế |
+| Property | Function | Practical notes |
 | --- | --- | --- |
-| `spring.cassandra.contact-points` | Một hoặc nhiều địa chỉ liên hệ ban đầu để driver khám phá topology | Địa chỉ phải được **tiến trình ứng dụng** truy cập; không nhất thiết là danh sách mọi node |
-| `spring.cassandra.local-datacenter` | Datacenter mà driver coi là local để chọn node và định tuyến yêu cầu | Phải khớp **chính xác** tên DC mà Cassandra báo cáo |
-| `spring.cassandra.keyspace-name` | Keyspace mặc định cho các thao tác và tên bảng không có tiền tố keyspace | Keyspace thường phải được tạo trước khi ứng dụng khởi động |
-| `spring.cassandra.schema-action` | Chính sách để Spring Data Cassandra xử lý schema dựa trên entity khi khởi động | Dùng `none` trong môi trường quản lý schema bằng migration/CQL riêng |
+| `spring.cassandra.contact-points` | One or more initial contact addresses for the driver to discover topology | Addresses must be reachable by the **application process**; it does not have to list every node |
+| `spring.cassandra.local-datacenter` | Datacenter that the driver treats as local for node selection and request routing | Must **exactly** match the DC name reported by Cassandra |
+| `spring.cassandra.keyspace-name` | Default keyspace for operations and table names without a keyspace prefix | The keyspace usually must be created before the application starts |
+| `spring.cassandra.schema-action` | Policy for how Spring Data Cassandra handles schema based on entities at startup | Use `none` in environments where schema is managed via dedicated migrations/CQL |
 
-**`contact-points` là địa chỉ bootstrap, không phải danh sách cố định tất cả node sẽ nhận truy vấn.** Sau khi kết nối, driver lấy metadata và topology từ cụm, rồi định tuyến đến các node phù hợp. Trong cụm thật, khai báo một vài contact point ổn định; tránh phụ thuộc vào một địa chỉ duy nhất nếu có thể.
+**`contact-points` are bootstrap addresses, not a fixed list of all nodes that will serve queries.** After connecting, the driver fetches metadata and topology from the cluster, then routes requests to the appropriate nodes. In a real cluster, declare a few stable contact points; avoid depending on a single address when possible.
 
-Ví dụ có nhiều contact point:
+Example with multiple contact points:
 
 ```yaml
 spring:
@@ -68,11 +68,11 @@ spring:
     schema-action: none
 ```
 
-Tên `dc1` chỉ là ví dụ: phải kiểm tra thực tế bằng CQL hoặc công cụ quản trị. Giá trị `127.0.0.1` chỉ hợp lệ nếu Cassandra thực sự có thể truy cập từ **chính nơi tiến trình Spring Boot đang chạy**. Khi API và Cassandra nằm trong hai container khác nhau, `localhost` bên trong container API không phải container database.
+The name `dc1` is just an example: check the actual value using CQL or an administration tool. The value `127.0.0.1` is only valid if Cassandra is genuinely reachable from **the exact host where the Spring Boot process runs**. When the API and Cassandra run in two separate containers, `localhost` inside the API container is not the database container.
 
-### `port` và địa chỉ `host:port`
+### `port` and `host:port` addresses
 
-Trong các phiên bản Boot hỗ trợ `spring.cassandra.port`, đây là cổng native transport mặc định khi contact point chỉ gồm hostname; cổng phổ biến của Cassandra là `9042`. Một số cấu hình khai báo thẳng `host:9042` trong từng contact point. Hãy chọn **một quy ước rõ ràng**, đồng nhất giữa các môi trường; không nhầm cổng `9042` với cổng internode hay HTTP.
+In Boot versions that support `spring.cassandra.port`, this is the default native transport port when contact points contain only hostnames; Cassandra's standard port is `9042`. Some configurations specify `host:9042` directly in each contact point. Pick **one clear convention** consistently across environments; do not confuse port `9042` with internode or HTTP ports.
 
 ```yaml
 spring:
@@ -82,24 +82,24 @@ spring:
     local-datacenter: dc1
 ```
 
-## 3. Xác định đúng datacenter và keyspace
+## 3. Identifying the right datacenter and keyspace
 
-### Local datacenter: nguyên nhân thường gặp của lỗi khởi tạo
+### Local datacenter: a common cause of startup failures
 
-Driver sử dụng thông tin datacenter để chọn node gần ứng dụng và tránh định tuyến không mong muốn qua nhiều DC. Nếu `local-datacenter` ghi `dc1` nhưng cụm thực tế dùng `datacenter1`, session có thể không khởi tạo được hoặc không tìm thấy node phù hợp với chính sách load balancing.
+The driver uses datacenter information to pick nodes close to the application and avoid unintended cross-DC routing. If `local-datacenter` says `dc1` while the actual cluster uses `datacenter1`, the session may fail to initialize or fail to find any node matching the load-balancing policy.
 
-Trong `cqlsh`, kiểm tra:
+In `cqlsh`, check:
 
 ```sql
 SELECT data_center, release_version
 FROM system.local;
 ```
 
-Giá trị `data_center` nhận được mới là căn cứ thiết lập `spring.cassandra.local-datacenter`, không phải tên tự đặt trong file YAML. Với các cụm nhiều datacenter, lựa chọn local DC còn liên quan đến nơi ứng dụng được triển khai và cấu hình replication của keyspace.
+The returned `data_center` value is the authoritative basis for setting `spring.cassandra.local-datacenter`, not an arbitrary name written in a YAML file. In multi-datacenter clusters, choosing the local DC also relates to where the application is deployed and how the keyspace is replicated.
 
-### Keyspace và replication
+### Keyspace and replication
 
-Ví dụ tạo keyspace cho một cụm thực hành **đơn node**:
+Example of creating a keyspace for a **single-node** practice cluster:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS learning_app
@@ -114,13 +114,13 @@ CREATE TABLE IF NOT EXISTS learning_app.notes_by_id (
 );
 ```
 
-Lưu ý `SimpleStrategy` và replication factor 1 ở đây chỉ dùng cho học tập đơn node. Với cụm nhiều node/DC, cân nhắc `NetworkTopologyStrategy` và replication factor theo từng datacenter. Property `keyspace-name` chỉ chọn keyspace để truy cập; **nó không định nghĩa replication hay tự bảo đảm keyspace tồn tại**.
+Note that `SimpleStrategy` and replication factor 1 here are only for single-node learning. For multi-node/multi-DC clusters, consider `NetworkTopologyStrategy` with per-datacenter replication factors. The `keyspace-name` property only selects which keyspace to access; **it does not define replication or guarantee that the keyspace exists**.
 
-Nếu keyspace sai hoặc thiếu, ứng dụng có thể lỗi ngay khi khởi tạo session hoặc khi chạy câu lệnh, tùy cách cấu hình và thời điểm truy cập. Không sửa lỗi bằng cách cho ứng dụng tự tạo toàn bộ schema trên production.
+If the keyspace is wrong or missing, the application may fail immediately during session initialization or when running statements, depending on configuration and access timing. Do not work around this by letting the application auto-create the entire schema in production.
 
-## 4. Xác thực và quản lý thông tin nhạy cảm
+## 4. Authentication and managing sensitive credentials
 
-Cassandra có thể được cấu hình authentication/authorization; nếu cụm yêu cầu đăng nhập, cung cấp username/password cho driver:
+Cassandra can be configured with authentication/authorization; if the cluster requires login, provide a username/password to the driver:
 
 ```yaml
 spring:
@@ -133,22 +133,22 @@ spring:
     schema-action: none
 ```
 
-`${CASSANDRA_USERNAME}` và `${CASSANDRA_PASSWORD}` là cách Spring Boot đọc giá trị từ môi trường hoặc nguồn cấu hình đã tích hợp. Không commit password thật vào Git, không đưa credential vào log và tránh in toàn bộ Spring Environment khi xử lý sự cố.
+`${CASSANDRA_USERNAME}` and `${CASSANDRA_PASSWORD}` tell Spring Boot to read values from the environment or integrated configuration sources. Never commit real passwords to Git, never log credentials, and avoid printing the entire Spring Environment when troubleshooting.
 
-Một số nguyên tắc:
+Several principles:
 
-1. Dùng tài khoản Cassandra có quyền phù hợp với các thao tác thực tế; API chỉ đọc không cần quyền thay đổi schema.
-2. Đặt secret trong secret manager, environment do hệ thống triển khai cung cấp hoặc cơ chế quản lý cấu hình an toàn của tổ chức.
-3. Tách tài khoản migration/schema khỏi tài khoản chạy API khi vận hành production.
-4. Nếu cần thay đổi credential, phải hiểu vòng đời session/connection và cơ chế triển khai để ứng dụng nhận credential mới.
+1. Use a Cassandra account with permissions scoped to actual operations; a read-only API does not need schema-altering privileges.
+2. Store secrets in a secret manager, deployment-provided environment variables, or your organization's secure configuration mechanism.
+3. Separate the migration/schema account from the runtime API account in production operations.
+4. If credentials need to be rotated, understand session/connection lifecycles and the deployment rollout mechanism so the application picks up new credentials.
 
-Các biến môi trường như `CASSANDRA_PASSWORD` chỉ tự được map khi **được tham chiếu** trong YAML như trên. Một cách khác là sử dụng tên env theo quy tắc relaxed binding, ví dụ `SPRING_CASSANDRA_USERNAME`; khi đó cần chắc chắn giá trị được cấp từ môi trường chạy ứng dụng.
+Environment variables like `CASSANDRA_PASSWORD` are only mapped when **referenced** in YAML as shown above. Another approach is using env names following relaxed binding rules, such as `SPRING_CASSANDRA_USERNAME`; when doing so, make sure the value is supplied by the application runtime environment.
 
-## 5. Kết nối mã hóa: TLS và SSL bundle
+## 5. Encrypted connections: TLS and SSL bundles
 
-Nếu Cassandra yêu cầu client-to-node TLS, client phải bật TLS và tin cậy certificate của máy chủ. Không thể giải quyết handshake TLS bằng cách thay đổi consistency level hoặc timeout.
+If Cassandra requires client-to-node TLS, the client must enable TLS and trust the server's certificate. You cannot resolve a TLS handshake failure by tweaking consistency levels or timeouts.
 
-Trong các phiên bản Spring Boot hỗ trợ **SSL bundle** cho Cassandra, có thể tách cấu hình truststore khỏi property kết nối:
+In Spring Boot versions that support **SSL bundles** for Cassandra, you can separate truststore configuration from connection properties:
 
 ```yaml
 spring:
@@ -170,13 +170,13 @@ spring:
       bundle: cassandra-client
 ```
 
-Trong một số bản Boot có thuộc tính `spring.cassandra.ssl.enabled`; cách cấu hình và mức hỗ trợ `ssl.bundle` cần được kiểm tra từ metadata/tài liệu **của phiên bản Boot đang dùng**. Không dùng tùy chọn tắt kiểm tra chứng chỉ làm giải pháp lâu dài cho lỗi kết nối. Tên DNS trên chứng chỉ, trust chain, hạn dùng certificate và chính sách TLS của server cần đúng với môi trường.
+Some Boot releases provide a `spring.cassandra.ssl.enabled` property; exact configuration and `ssl.bundle` support must be checked in the metadata/documentation **of the Boot version you are using**. Do not disable certificate validation as a long-term fix for connection errors. DNS names on the certificate, the trust chain, certificate expiration, and server TLS policies must match the environment.
 
-Khi chạy local Cassandra không bật TLS, **không thêm cấu hình TLS chỉ để cho “đầy đủ”**: client bật TLS trong khi server chỉ nói native protocol không mã hóa cũng sẽ thất bại.
+When running local Cassandra without TLS enabled, **do not add TLS configuration just to be "complete"**: a client speaking TLS against a server configured for unencrypted native protocol will also fail.
 
-## 6. Timeout và chính sách request mặc định
+## 6. Timeouts and default request policies
 
-`spring.cassandra.request.*` và `spring.cassandra.connection.*` ảnh hưởng tới hành vi client. Chúng không thay đổi độ hiệu quả của partition key hay giải quyết query phải quét lượng dữ liệu lớn.
+`spring.cassandra.request.*` and `spring.cassandra.connection.*` control client-side behavior. They do not improve partition key effectiveness or fix queries that scan large volumes of data.
 
 ```yaml
 spring:
@@ -190,19 +190,19 @@ spring:
       connect-timeout: 5s
 ```
 
-| Thuộc tính | Ý nghĩa | Cách đánh giá |
+| Property | Meaning | How to evaluate |
 | --- | --- | --- |
-| `spring.cassandra.request.timeout` | Thời gian chờ mặc định cho một request CQL | Cân đối SLO API, độ trễ cụm và chính sách retry; không tăng vô hạn |
-| `spring.cassandra.connection.connect-timeout` | Thời gian chờ khi thiết lập kết nối đến node | Phải phù hợp network và môi trường deploy |
-| `spring.cassandra.request.page-size` | Số hàng mục tiêu cho mỗi page/fetch của driver | Không phải số hàng toàn API hay thay thế `LIMIT` |
-| `spring.cassandra.request.consistency` | Consistency level mặc định cho read/write | Chọn theo replication factor, topology và cam kết nghiệp vụ |
-| `spring.cassandra.request.serial-consistency` | Serial consistency dùng cho lightweight transaction (LWT) | Chỉ có ý nghĩa cho các thao tác điều kiện tương ứng |
+| `spring.cassandra.request.timeout` | Default wait time for a CQL request | Balance against API SLOs, cluster latency, and retry policy; do not raise unboundedly |
+| `spring.cassandra.connection.connect-timeout` | Wait time when establishing a connection to a node | Must suit the network and deployment environment |
+| `spring.cassandra.request.page-size` | Target number of rows per driver page/fetch | Not the total API row count and not a replacement for `LIMIT` |
+| `spring.cassandra.request.consistency` | Default consistency level for reads/writes | Choose based on replication factor, topology, and business guarantees |
+| `spring.cassandra.request.serial-consistency` | Serial consistency used for lightweight transactions (LWT) | Only applies to conditional operations using LWT |
 
-**Tách rõ timeout và giới hạn dữ liệu:** `request.timeout: 3s` không có nghĩa CQL sẽ dừng đọc đúng sau ba giây ở mọi thành phần; ứng dụng vẫn phải định nghĩa timeout tổng của endpoint, retry budget và giới hạn số partition/tài nguyên được phép sử dụng.
+**Distinguish timeouts from data limits:** `request.timeout: 3s` does not mean CQL stops reading across all components at exactly three seconds; the application must still define overall endpoint timeouts, retry budgets, and bounds on how many partitions/resources may be touched.
 
-### `page-size` khác `LIMIT` như thế nào?
+### How does `page-size` differ from `LIMIT`?
 
-Với CQL:
+Consider this CQL:
 
 ```sql
 SELECT id, title
@@ -210,32 +210,32 @@ FROM learning_app.notes_by_id
 LIMIT 20;
 ```
 
-`LIMIT 20` giới hạn số hàng tối đa mà câu query sẽ trả về; `page-size`/fetch size điều khiển lượng hàng driver dự kiến lấy ở mỗi lần truy xuất trang từ server, **không bảo đảm tổng số hàng của truy vấn là 20**. Nếu muốn API phân trang theo cursor, service còn phải quản lý paging state và quyền truy cập của người dùng.
+`LIMIT 20` caps the maximum number of rows the query will return; `page-size`/fetch size controls how many rows the driver expects to fetch per page from the server, **without guaranteeing that the query's total row count is 20**. If an API needs cursor-based pagination, the service must also manage the paging state and user authorization.
 
-Trong Spring Data Cassandra, kết quả dạng `Slice` hoặc những API paging phù hợp giúp đọc dần; paging state gắn với **câu query cụ thể**, không phải offset tùy ý. Không nhúng state thô vào URL công khai khi chưa có cơ chế đóng gói, kiểm tra tham số và xác thực.
+In Spring Data Cassandra, `Slice` results or appropriate paging APIs help read data incrementally; the paging state is bound to **a specific query**, not an arbitrary offset. Do not embed raw paging state into public URLs without wrapping, parameter validation, and authentication checks.
 
-### Consistency level: hiểu đúng phạm vi
+### Consistency level: understanding the scope
 
-`LOCAL_QUORUM` phù hợp với nhiều use case triển khai replication trong một datacenter khi muốn cân đối nhất quán/khả dụng, nhưng **không phải lựa chọn đúng cho mọi workload**. `LOCAL_ONE` có thể giảm độ trễ và tăng khả năng đáp ứng ở một số tình huống, đổi lại có thể quan sát dữ liệu cũ sau ghi. Nếu các replica ở nhiều DC, `LOCAL_*` liên quan đến DC local đã khai báo; cần cấu hình replication đúng.
+`LOCAL_QUORUM` suits many single-datacenter replication use cases when balancing consistency and availability, though **it is not the right choice for every workload**. `LOCAL_ONE` can lower latency and improve responsiveness in some scenarios, at the cost of potentially reading stale data after a write. When replicas span multiple DCs, `LOCAL_*` applies to the declared local DC; replication must be configured properly.
 
-Với `LOCAL_SERIAL`, phân biệt serial consistency (giai đoạn điều kiện của LWT) với consistency read/write thường. Khai báo mặc định không làm các truy vấn không có `IF` trở thành LWT. Tính nhất quán của **nhiều bảng phi chuẩn hóa** cũng không được bảo đảm chỉ bằng việc thay một property mặc định.
+With `LOCAL_SERIAL`, distinguish serial consistency (the conditional phase of an LWT) from normal read/write consistency. Setting a default does not turn queries without `IF` into LWTs. Nor is consistency across **multiple denormalized tables** guaranteed simply by changing a default property.
 
-## 7. Các thuộc tính mở rộng và file cấu hình driver
+## 7. Extended properties and driver configuration files
 
-Spring Boot cung cấp các thuộc tính thường dùng, nhưng Java Driver còn có nhiều tùy chỉnh nâng cao: telemetry/metrics, load balancing, speculative execution, request throttling, reconnection, metadata, TLS phức tạp, v.v.
+Spring Boot exposes commonly used properties, while the Java Driver offers many advanced settings: telemetry/metrics, load balancing, speculative execution, request throttling, reconnection, metadata, complex TLS, and more.
 
-Những nhóm cần biết ở mức định hướng:
+Key areas to know at a high level:
 
-| Nhóm | Ví dụ thuộc tính Spring Boot | Nên dùng khi |
+| Group | Example Spring Boot properties | When to use |
 | --- | --- | --- |
-| Kết nối | `spring.cassandra.connection.connect-timeout` | Node ở xa, mạng có biến động |
-| Yêu cầu | `spring.cassandra.request.timeout`, `page-size` | Có SLO và giới hạn tải rõ ràng |
-| Throttling | `spring.cassandra.request.throttler.*` (nếu bản Boot hỗ trợ) | Cần giới hạn request đồng thời/queue phía client |
-| Pool | `spring.cassandra.pool.*` (nếu bản Boot hỗ trợ) | Cần điều chỉnh sau khi quan sát số kết nối |
-| Schema | `spring.cassandra.schema-action` | Phân tách phát triển local và production |
-| Driver config | `spring.cassandra.config` | Tùy chọn driver nâng cao không được expose trực tiếp |
+| Connection | `spring.cassandra.connection.connect-timeout` | Remote nodes, variable network conditions |
+| Request | `spring.cassandra.request.timeout`, `page-size` | When clear SLOs and load bounds exist |
+| Throttling | `spring.cassandra.request.throttler.*` (if supported by your Boot version) | Need to bound concurrent/queued requests on the client |
+| Pool | `spring.cassandra.pool.*` (if supported by your Boot version) | Need tuning after observing connection counts |
+| Schema | `spring.cassandra.schema-action` | Separating local development from production |
+| Driver config | `spring.cassandra.config` | Advanced driver options not exposed directly |
 
-Ví dụ cách khai báo file cấu hình driver ở những bản Boot có property `spring.cassandra.config`:
+Example declaring a driver configuration file in Boot versions that support `spring.cassandra.config`:
 
 ```yaml
 spring:
@@ -243,7 +243,7 @@ spring:
     config: classpath:application-driver.conf
 ```
 
-Nội dung HOCON minh họa của `application-driver.conf`:
+Illustrative HOCON contents of `application-driver.conf`:
 
 ```hocon
 datastax-java-driver {
@@ -255,15 +255,15 @@ datastax-java-driver {
 }
 ```
 
-Nếu một thiết lập có cả trong `spring.cassandra.*` và file cấu hình driver, cần đối chiếu **quy tắc ưu tiên của phiên bản Spring Boot/Driver đang dùng** và kiểm tra giá trị có hiệu lực. Nên giữ một nguồn khai báo chính cho mỗi tùy chọn để giảm rủi ro cấu hình chồng lấn.
+If a setting appears in both `spring.cassandra.*` and the driver config file, check the **precedence rules of your Spring Boot/Driver version** and verify the effective value at runtime. Keep a single primary source of declaration per option to minimize overlapping configuration risks.
 
-**Không tự tăng pool size, timeout hoặc bật speculative execution để che các truy vấn kém hiệu quả.** Các tính năng này có thể tăng tải lên cụm. Trước khi điều chỉnh, kiểm tra CQL có partition key phù hợp không, bao nhiêu partition được đọc, request có paging/`LIMIT` hợp lý không, tombstone và p95/p99 thay đổi ra sao.
+**Do not blindly raise pool sizes, timeouts, or enable speculative execution to mask inefficient queries.** Those settings can increase load on the cluster. Before tuning them, check whether the CQL uses a proper partition key, how many partitions are read, whether requests have sensible paging/`LIMIT`, and how tombstones and p95/p99 latency behave.
 
-## 8. Quản lý cấu hình theo môi trường
+## 8. Managing configuration across environments
 
-Một ứng dụng thường có môi trường dev local, staging và production. Thay vì copy/paste rồi sửa thủ công các endpoint trong source code, có thể sử dụng **Spring profiles** và biến môi trường.
+An application typically has local dev, staging, and production environments. Instead of copying, pasting, and manually editing endpoints in source code, use **Spring profiles** and environment variables.
 
-Ví dụ cấu hình mặc định:
+Default configuration example:
 
 ```yaml
 # application.yml
@@ -278,7 +278,7 @@ spring:
       page-size: 200
 ```
 
-Ví dụ cấu hình chỉ áp dụng cho profile `prod`:
+Configuration example applied only to the `prod` profile:
 
 ```yaml
 # application-prod.yml
@@ -296,24 +296,24 @@ spring:
       consistency: LOCAL_QUORUM
 ```
 
-Lưu ý cấu hình mẫu cố ý để các biến production **không có fallback**, giúp phát hiện việc thiếu thông số triển khai. Chính sách TLS, truststore, consistency level và timeout phải được xác định theo cụm thật. Không nên đưa những giá trị mặc định local như `127.0.0.1` vào production nếu thực tế không có Cassandra tại loopback.
+Note that the sample intentionally leaves production variables **without fallbacks**, so missing deployment parameters fail fast. TLS policy, truststores, consistency level, and timeouts must be determined for the real cluster. Do not carry local defaults like `127.0.0.1` into production when no Cassandra instance exists on loopback.
 
-Spring Boot có nhiều nguồn property (file cấu hình, environment, command-line, secret/config integration, v.v.) và có quy tắc ưu tiên. Khi một giá trị không như mong đợi, xem giá trị đang được bind và nguồn cấu hình tương ứng bằng công cụ vận hành được bảo vệ; **không công khai mật khẩu, token hoặc toàn bộ environment** trong actuator/log.
+Spring Boot supports multiple property sources (config files, environment, command-line, secret/config integrations, etc.) with defined precedence rules. When a value is unexpected, inspect the bound value and its property source using protected operational tooling; **never expose passwords, tokens, or the full environment** in actuator endpoints or logs.
 
-### Vài trường hợp networking dễ nhầm
+### Common networking pitfalls
 
-| Ứng dụng chạy ở đâu? | Cassandra chạy ở đâu? | Contact point thường dùng |
+| Where does the app run? | Where does Cassandra run? | Typical contact point |
 | --- | --- | --- |
-| Cùng máy với Cassandra local | Native port expose tại loopback | `127.0.0.1:9042` |
-| Container khác trong cùng Docker network | Container dịch vụ Cassandra | DNS service name, ví dụ `cassandra:9042` |
-| Pod trong Kubernetes | Service/địa chỉ Cassandra reachable | DNS của service hoặc endpoint được driver hỗ trợ |
-| Máy chủ/cloud khác | Cluster Cassandra private | DNS/IP nội bộ, TLS và thông tin xác thực phù hợp |
+| Same machine as local Cassandra | Native port exposed on loopback | `127.0.0.1:9042` |
+| Another container on the same Docker network | Cassandra service container | Service DNS name, e.g., `cassandra:9042` |
+| Pod in Kubernetes | Reachable Cassandra service/address | Service DNS or driver-supported endpoint |
+| Separate server/cloud | Private Cassandra cluster | Internal DNS/IP, appropriate TLS and credentials |
 
-Đối với cluster nhiều node, cần kiểm tra **địa chỉ các node mà driver khám phá được có thể đi tới từ vị trí ứng dụng**. Việc chỉ truy cập được bootstrap contact point nhưng không định tuyến được đến các node được quảng bá vẫn có thể gây lỗi sau khi session đã khởi tạo.
+For multi-node clusters, verify that **the node addresses discovered by the driver are reachable from the application's location**. Being able to reach only the bootstrap contact point while failing to route to advertised nodes can still cause failures after the session initializes.
 
-## 9. Kết nối `CqlSession` với repository, template và CQL
+## 9. Connecting `CqlSession` to repositories, templates, and CQL
 
-Với dependency Spring Data Cassandra do Boot quản lý:
+With a Boot-managed Spring Data Cassandra dependency:
 
 ```xml
 <dependency>
@@ -322,9 +322,9 @@ Với dependency Spring Data Cassandra do Boot quản lý:
 </dependency>
 ```
 
-Spring Boot thường tự cấu hình `CqlSession` khi có các dependency tương ứng và điều kiện auto-configuration được thỏa mãn. Spring Data Cassandra sử dụng kết nối đó cho repository và `CassandraTemplate`. Không nên tạo một `CqlSession` mới cho **mỗi HTTP request**; session của driver được thiết kế để tái sử dụng và quản lý tài nguyên kết nối.
+Spring Boot normally auto-configures `CqlSession` when the matching dependencies are present and auto-configuration conditions are met. Spring Data Cassandra uses that connection for repositories and `CassandraTemplate`. Do not create a new `CqlSession` for **each HTTP request**; the driver session is designed to be reused and manages connection resources.
 
-Ví dụ smoke check đường CQL cơ bản:
+Example basic CQL smoke check:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -338,7 +338,7 @@ public final class CassandraConnectionCheck {
         ).one();
 
         if (row == null) {
-            throw new IllegalStateException("Không đọc được system.local");
+            throw new IllegalStateException("Unable to read system.local");
         }
 
         return row.getString("release_version");
@@ -346,9 +346,9 @@ public final class CassandraConnectionCheck {
 }
 ```
 
-Đoạn mã trên minh họa cách **kiểm tra session được inject từ Spring Boot**, không phải hướng dẫn tạo một session thứ hai. Câu CQL đọc `system.local` có mục đích quan sát môi trường; khi kiểm thử nghiệp vụ, dùng một truy vấn theo **partition key thật** của bảng ứng dụng.
+The snippet above demonstrates **testing the session injected by Spring Boot**, not creating a second session. The CQL query reading `system.local` is for environment observation; for business verification, run a query using a **real partition key** of an application table.
 
-Ví dụ sau thể hiện đường đọc theo ID và yêu cầu mapping:
+The following example illustrates reading by ID and mapping requirements:
 
 ```sql
 SELECT id, title
@@ -356,60 +356,60 @@ FROM learning_app.notes_by_id
 WHERE id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Sau khi kết nối thành công, nên kiểm tra tiếp:
+Once connected successfully, verify next:
 
-- Entity `@Table` có ánh xạ đúng tên bảng và keyspace?
-- Repository hoặc `CassandraTemplate` có đọc/ghi được dữ liệu thật?
-- Truy vấn CQL có biết partition key, không dựa vào `ALLOW FILTERING` vô tội vạ?
-- Các lựa chọn `request.page-size`, timeout và consistency có phù hợp với kiểu truy vấn?
-- API duyệt nhiều trang có xử lý paging state, giới hạn số partition và dữ liệu thay đổi đồng thời?
+- Does the `@Table` entity map to the right table name and keyspace?
+- Can the repository or `CassandraTemplate` read and write real data?
+- Do CQL queries specify the partition key without indiscriminately relying on `ALLOW FILTERING`?
+- Do `request.page-size`, timeout, and consistency settings fit the query pattern?
+- Do multi-page APIs handle paging state, partition bounds, and concurrent data changes?
 
-**Kết nối là điều kiện cần, nhưng thiết kế dữ liệu theo truy vấn mới quyết định khả năng duy trì hiệu năng** trong Cassandra phân tán.
+**Connectivity is a prerequisite, but query-driven data modeling determines whether performance holds up** in distributed Cassandra.
 
-## 10. Chẩn đoán lỗi cấu hình theo triệu chứng
+## 10. Diagnosing configuration errors by symptom
 
-| Triệu chứng | Khả năng cần kiểm tra đầu tiên | Hướng xử lý |
+| Symptom | First possibility to check | Resolution direction |
 | --- | --- | --- |
-| Không kết nối được bất kỳ contact point nào | DNS, IP, port 9042, firewall, Cassandra chưa sẵn sàng | Kiểm tra network từ nơi Spring Boot đang chạy |
-| Báo local datacenter không phù hợp | `local-datacenter` khác `system.local.data_center` | Đối chiếu tên DC thực tế, cả topology |
-| Authentication failed | Sai credential/quyền hoặc server có cấu hình auth khác | Kiểm tra role và cơ chế authentication, không ghi secret ra log |
-| TLS handshake failed | Server không bật TLS, sai truststore/CA, hostname không khớp | Kiểm tra chính sách TLS hai phía |
-| Keyspace không tồn tại | `keyspace-name` sai hoặc chưa tạo | Tạo keyspace bằng migration/CQL phù hợp |
-| App khởi động, repository query báo bảng không tồn tại | Sai tên bảng, keyspace, mapping hoặc schema chưa triển khai | Kiểm tra schema và `@Table` |
-| Request timeout hoặc p99 cao | Truy vấn tốn tài nguyên, hot partition, chờ network/coordinator | Đo CQL, partition, tombstone và tải; chỉnh timeout sau khi hiểu nguyên nhân |
-| Phân trang thiếu/trùng dữ liệu | Dùng offset giả, tái sử dụng paging state sai query, dữ liệu bị thay đổi | Dùng cursor theo query, kiểm soát thứ tự và ranh giới |
-| Driver hoạt động ở local nhưng lỗi trong container | `localhost` trỏ sai, DNS container chưa giải quyết | Dùng endpoint reachable từ container ứng dụng |
+| Cannot connect to any contact point | DNS, IP, port 9042, firewall, Cassandra not ready | Test network connectivity from where Spring Boot runs |
+| Reports local datacenter mismatch | `local-datacenter` differs from `system.local.data_center` | Cross-check actual DC name and topology |
+| Authentication failed | Wrong credentials/permissions or different server auth config | Check role and authentication mechanism without logging secrets |
+| TLS handshake failed | Server lacks TLS, wrong truststore/CA, hostname mismatch | Inspect TLS policies on both sides |
+| Keyspace does not exist | Wrong `keyspace-name` or not created yet | Create keyspace via appropriate migration/CQL |
+| App starts, repository query reports missing table | Wrong table name, keyspace, mapping, or schema not deployed | Check schema and `@Table` |
+| Request timeout or high p99 | Expensive query, hot partition, network/coordinator wait | Measure CQL, partitions, tombstones, and load; adjust timeout after understanding cause |
+| Paging missing/duplicate data | Fake offsets, reusing paging state on wrong query, concurrent edits | Use query-scoped cursors, control ordering and boundaries |
+| Driver works locally but fails in container | `localhost` misdirected, container DNS unresolved | Use an endpoint reachable from the application container |
 
-Đừng suy ra mọi lỗi liên quan Cassandra đều do `spring.cassandra.*`. Ví dụ một câu truy vấn cần lọc trên cột không có trong đường truy cập của partition không được sửa bằng cách tăng `request.timeout`.
+Do not assume every Cassandra-related error stems from `spring.cassandra.*`. For example, a query filtering on a column outside the partition access path cannot be fixed by raising `request.timeout`.
 
-### Quy trình xác minh trước khi đưa lên staging/production
+### Pre-staging/production verification checklist
 
-1. **Xác nhận phiên bản:** Java, Spring Boot, Spring Data Cassandra, Java Driver và Cassandra Server có bộ version tương thích; xem dependency tree thay vì chỉ đọc `pom.xml`.
-2. **Xác nhận mạng:** từ runtime của API, contact points reachable; các node mà driver khám phá cũng truy cập được.
-3. **Xác nhận topology:** tên DC và keyspace đúng; keyspace có replication phù hợp.
-4. **Xác nhận bảo mật:** account, quyền, TLS/truststore đúng; secret được cấp an toàn.
-5. **Xác nhận đường dữ liệu:** chạy `INSERT/SELECT` bằng CQL, entity mapping, repository và `CassandraTemplate`.
-6. **Xác nhận vận hành:** đo timeout, số request, p95/p99, read/write throughput; kiểm thử paging và consistency khi nhiều node hoặc sự cố replica.
+1. **Verify versions:** Java, Spring Boot, Spring Data Cassandra, Java Driver, and Cassandra Server form a compatible matrix; inspect the dependency tree rather than just reading `pom.xml`.
+2. **Verify networking:** From the API runtime, contact points are reachable, and nodes discovered by the driver are also reachable.
+3. **Verify topology:** DC name and keyspace are right; the keyspace has appropriate replication.
+4. **Verify security:** Account, permissions, and TLS/truststore are right; secrets are provisioned securely.
+5. **Verify data path:** Run `INSERT/SELECT` via CQL, entity mapping, repositories, and `CassandraTemplate`.
+6. **Verify operations:** Measure timeouts, request counts, p95/p99, and read/write throughput; test paging and consistency across multiple nodes or replica failures.
 
-## 11. Bài tập thực hành
+## 11. Practice exercises
 
-**Bài 1 – Local sang Docker:** API chạy trên máy host và Cassandra chạy trong container có publish port `9042`. Viết YAML cần thiết. Sau đó chuyển API vào một container khác cùng Docker network: thuộc tính nào phải đổi, thuộc tính nào có thể giữ nguyên và cần xác minh DC bằng câu CQL nào?
+**Exercise 1 – Local to Docker:** The API runs on the host machine and Cassandra runs in a container publishing port `9042`. Write the required YAML. Then move the API into another container on the same Docker network: which properties must change, which can stay the same, and which CQL statement verifies the DC?
 
-**Bài 2 – Chọn consistency:** Một keyspace có `NetworkTopologyStrategy` và replication factor 3 trong DC local. Hãy so sánh `LOCAL_ONE` với `LOCAL_QUORUM` cho API đọc đơn hàng ngay sau ghi; nêu ảnh hưởng đến nhất quán, độ trễ và yêu cầu availability. Khi có bảng phi chuẩn hóa, vì sao consistency của một truy vấn không đủ chứng minh tất cả bảng đã được đồng bộ?
+**Exercise 2 – Choosing consistency:** A keyspace uses `NetworkTopologyStrategy` with replication factor 3 in the local DC. Compare `LOCAL_ONE` and `LOCAL_QUORUM` for an API that reads orders immediately after writing; explain the impact on consistency, latency, and availability requirements. When denormalized tables exist, why is one query's consistency insufficient to prove all tables are synchronized?
 
-**Bài 3 – Phân trang:** Repository lấy lịch sử sự kiện theo `tenant_id`. Nếu cấu hình `page-size: 200` nhưng API đặt `limit=50`, hai con số có ý nghĩa gì? Vì sao tăng `page-size` lên 20.000 có thể tăng bộ nhớ/độ trễ thay vì làm truy vấn nhanh hơn?
+**Exercise 3 – Paging:** A repository fetches event history by `tenant_id`. If `page-size: 200` is configured while the API sets `limit=50`, what do the two numbers mean? Why might increasing `page-size` to 20,000 increase memory/latency instead of making the query faster?
 
-**Bài 4 – Điều tra lỗi:** Ứng dụng ghi `local-datacenter: dc1`, Cassandra báo `datacenter1`, và `spring.cassandra.contact-points=127.0.0.1:9042` được dùng bên trong container API khác container Cassandra. Xác định hai vấn đề riêng biệt, cách sửa và phép kiểm sau khi sửa.
+**Exercise 4 – Troubleshooting:** An application sets `local-datacenter: dc1`, Cassandra reports `datacenter1`, and `spring.cassandra.contact-points=127.0.0.1:9042` is used inside an API container separate from the Cassandra container. Identify the two distinct problems, how to fix them, and how to verify after fixing.
 
-**Tự kiểm tra:**
+**Self-check:**
 
-1. Những thuộc tính nào là tối thiểu để Spring Boot biết kết nối Cassandra ở đâu và dùng keyspace nào?
-2. `contact-points` có yêu cầu liệt kê toàn bộ node trong cluster không?
-3. `schema-action: none` có tự tạo bảng không? Ai chịu trách nhiệm quản lý schema?
-4. `request.page-size` khác `LIMIT` và giới hạn số kết quả API ra sao?
-5. Khi nào cần đặt `username`, `password`, SSL bundle và làm thế nào để tránh lộ secret?
-6. Vì sao `local-datacenter` phải đúng với topology thực tế?
+1. Which minimal properties tell Spring Boot where to connect to Cassandra and which keyspace to use?
+2. Does `contact-points` require listing every node in the cluster?
+3. Does `schema-action: none` create tables automatically? Who is responsible for managing schemas?
+4. How does `request.page-size` differ from `LIMIT` and API result limits?
+5. When should `username`, `password`, and SSL bundles be set, and how do you avoid leaking secrets?
+6. Why must `local-datacenter` match the actual topology?
 
-## Kết luận
+## Conclusion
 
-Nhóm thuộc tính **`spring.cassandra`** xác định điểm kết nối, datacenter, keyspace, xác thực/TLS, chính sách request và một số điều chỉnh kết nối cho Spring Data Cassandra. Bắt đầu với cấu hình tối thiểu, chỉ bổ sung timeout/consistency/paging và tùy chọn driver khi đã hiểu nhu cầu truy vấn, topology và SLO. Dùng Spring profiles hoặc secret manager để quản lý giá trị theo môi trường. Sau khi kết nối thành công, luôn xác minh entity mapping, repository, `CassandraTemplate`, CQL theo partition key và hành vi phân trang/nhất quán trên cụm thực tế.
+The **`spring.cassandra`** property group defines connection endpoints, datacenter, keyspace, authentication/TLS, request policies, and connection tuning for Spring Data Cassandra. Start with minimal configuration, and only add timeouts/consistency/paging and driver options once you understand your query needs, topology, and SLOs. Use Spring profiles or a secret manager to manage environment-specific values. After connecting successfully, always verify entity mapping, repositories, `CassandraTemplate`, partition-key-based CQL, and paging/consistency behavior on a real cluster.

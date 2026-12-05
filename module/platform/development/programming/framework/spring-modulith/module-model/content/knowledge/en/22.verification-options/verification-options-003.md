@@ -1,12 +1,12 @@
-# Tắt hoặc thay đổi verification tích hợp
+# Disabling or Changing Built-in Verification
 
-Spring Modulith cung cấp cơ chế kiểm tra mô hình mô-đun thông qua `ApplicationModules`. Lệnh `verify()` kiểm tra các quy tắc kiến trúc cốt lõi: module graph không có chu trình, mô-đun chỉ truy cập package API của mô-đun khác và các dependency phải nằm trong allow-list nếu mô-đun khai báo danh sách đó. Nếu jMolecules ArchUnit có trên classpath, Spring Modulith còn có thể chạy các verification bổ sung của thư viện này.
+Spring Modulith provides module model checking through `ApplicationModules`. Calling `verify()` checks core architectural rules: the module graph has no cycles, modules only access API packages of other modules, and dependencies must be in the allow-list if a module declares one. If jMolecules ArchUnit is on the classpath, Spring Modulith can also run additional verifications from that library.
 
-Khi cần thay đổi cách xác minh, hãy phân biệt quy tắc cốt lõi của Spring Modulith với nhóm verification bổ sung. `VerificationOptions` điều chỉnh nhóm bổ sung; API `detectViolations()` cho phép xử lý có chọn lọc các vi phạm. Các cơ chế này có phạm vi khác nhau và không phải cách để biến một module graph có chu trình thành hợp lệ.
+When you need to change how verification works, distinguish Spring Modulith's core rules from the group of additional verifications. `VerificationOptions` adjusts the additional group; the `detectViolations()` API allows selectively handling violations. These mechanisms have different scopes and are not ways to make a cyclic module graph valid.
 
-## 1. Verification mặc định được kích hoạt tường minh
+## 1. Default Verification Is Invoked Explicitly
 
-Một bài kiểm tra kiến trúc thường có dạng:
+An architecture test typically looks like this:
 
 ```java
 package com.acme.shop;
@@ -23,13 +23,13 @@ class ModularityTests {
 }
 ```
 
-`ApplicationModules.of(ShopApplication.class)` tạo mô hình từ package gốc của ứng dụng. `verify()` thực hiện các kiểm tra tích hợp và ném lỗi nếu phát hiện vi phạm. Khi test thất bại, thông tin vi phạm giúp xác định mô-đun nguồn, mô-đun đích và quan hệ gây lỗi.
+`ApplicationModules.of(ShopApplication.class)` builds the model from the application's root package. `verify()` executes the built-in checks and throws an error if violations are detected. When the test fails, violation details help identify the source module, target module, and offending relationship.
 
-Nên đặt bài kiểm tra này trong source set test và chạy nó trong CI. Khi đó, thay đổi làm phát sinh dependency không hợp lệ sẽ bị phát hiện trong quá trình kiểm tra mã nguồn, trước khi artifact được phát hành.
+You should place this test in the test source set and run it in CI. That way, changes introducing invalid dependencies are caught during source checks before artifacts are released.
 
-## 2. Tạm thời không chạy verification
+## 2. Temporarily Not Running Verification
 
-Vì verification được gọi tường minh, một test không gọi `verify()` sẽ không thực hiện các kiểm tra tích hợp của Spring Modulith:
+Because verification is invoked explicitly, a test that does not call `verify()` will not execute Spring Modulith's built-in checks:
 
 ```java
 package com.acme.shop;
@@ -43,18 +43,18 @@ class ModuleInspectionTests {
     void inspectsModulesWithoutRunningVerification() {
         ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 
-        // Cố ý không gọi modules.verify().
+        // Intentionally do not call modules.verify().
     }
 }
 ```
 
-Đây là khác biệt giữa tạo mô hình và xác minh mô hình. `ApplicationModules.of(…)` giúp tạo mô hình mô-đun; `verify()` mới thực thi bộ quy tắc tích hợp. Nếu bỏ `verify()`, test trên không còn bảo đảm module graph tuân thủ các quy tắc kiến trúc. Việc bỏ lời gọi chỉ ảnh hưởng tới lần test đó; nếu dự án có một cơ chế xác minh khác, chẳng hạn kiểm tra trong runtime support hoặc một test riêng, cơ chế đó vẫn có thể chạy.
+This is the difference between building the model and verifying the model. `ApplicationModules.of(…)` builds the module model; `verify()` is what executes the built-in rule set. If you omit `verify()`, the test above no longer guarantees the module graph complies with architectural rules. Omitting the call only affects that test; if the project has another verification mechanism, such as checks in runtime support or a separate test, that mechanism can still run.
 
-Trong một số tình huống, nhóm có thể cần tạm ngừng chạy architecture test để điều tra lỗi hoặc thực hiện một bước chuyển đổi lớn. Hãy quản lý việc đó ở cấp test runner hoặc CI, ghi rõ lý do và thời điểm bật lại. Không nên xóa test hoặc bỏ lời gọi `verify()` âm thầm vì các thay đổi tiếp theo sẽ không còn được bảo vệ.
+In some situations, a team may need to pause running architecture tests to investigate an issue or perform a major refactoring. Manage that at the test runner or CI level, documenting the reason and when it will be re-enabled. Do not silently delete the test or remove the `verify()` call because subsequent changes will lose protection.
 
-## 3. Truyền VerificationOptions khi gọi verify
+## 3. Passing VerificationOptions When Calling verify
 
-Spring Modulith cung cấp `VerificationOptions` để biểu diễn các tùy chọn dùng trong quá trình xác minh. Có thể truyền options tường minh vào `verify(…)`:
+Spring Modulith provides `VerificationOptions` to represent options used during verification. You can pass options explicitly into `verify(…)`:
 
 ```java
 package com.acme.shop;
@@ -74,7 +74,7 @@ class ModularityTests {
 }
 ```
 
-`VerificationOptions.defaults()` tạo options mặc định. Từ Spring Modulith 1.4, API cung cấp các phương thức để thay đổi nhóm verification bổ sung:
+`VerificationOptions.defaults()` creates the default options. Since Spring Modulith 1.4, the API provides methods to change the additional verifications group:
 
 ```java
 var options = VerificationOptions.defaults()
@@ -83,9 +83,9 @@ var options = VerificationOptions.defaults()
 ApplicationModules.of(ShopApplication.class).verify(options);
 ```
 
-`withoutAdditionalVerifications()` tắt các verification bổ sung được đăng ký mặc định, ví dụ các quy tắc jMolecules khi thư viện đó có trên classpath. Phương thức này không tắt ba quy tắc cốt lõi của Spring Modulith: kiểm tra chu trình, truy cập API và dependency được cho phép.
+`withoutAdditionalVerifications()` disables the additional verifications registered by default, such as jMolecules rules when that library is on the classpath. This method does not disable Spring Modulith's three core rules: cycle checking, API access, and allowed dependencies.
 
-Nếu muốn thay nhóm verification bổ sung mặc định bằng một nhóm riêng, dùng `withAdditionalVerifications(…)`. Nếu muốn giữ nhóm mặc định và thêm quy tắc mới, dùng `andAdditionalVerifications(…)`:
+If you want to replace the default additional verifications group with a custom group, use `withAdditionalVerifications(…)`. If you want to keep the default group and add new rules, use `andAdditionalVerifications(…)`:
 
 ```java
 var hexagonal = JMoleculesArchitectureRules.ensureHexagonal(VerificationDepth.STRICT);
@@ -100,13 +100,13 @@ ApplicationModules.of(ShopApplication.class).verify(replaceDefaults);
 ApplicationModules.of(ShopApplication.class).verify(extendDefaults);
 ```
 
-Ví dụ jMolecules yêu cầu dependency tương ứng của jMolecules ArchUnit và các import `JMoleculesArchitectureRules`, `VerificationDepth` từ thư viện đó. Nếu thư viện không có trên classpath, các verification jMolecules mặc định cũng không được kích hoạt. `withAdditionalVerifications(…)` thay thế nhóm bổ sung mặc định; `andAdditionalVerifications(…)` cộng thêm quy tắc vào nhóm đó.
+The jMolecules example requires the corresponding jMolecules ArchUnit dependency and the `JMoleculesArchitectureRules`, `VerificationDepth` imports from that library. If the library is not on the classpath, the default jMolecules verifications are not activated either. `withAdditionalVerifications(…)` replaces the default additional group; `andAdditionalVerifications(…)` appends rules to that group.
 
-Không nên tự đặt tên system property hoặc giả định có một cờ chung như `verification.enabled=false`. `VerificationOptions` điều khiển nhóm verification bổ sung; để điều chỉnh quy tắc module cốt lõi, hãy sửa metadata mô-đun hoặc hợp đồng kiến trúc tương ứng.
+Do not invent system property names or assume there is a global flag like `verification.enabled=false`. `VerificationOptions` controls the additional verifications group; to adjust core module rules, edit the corresponding module metadata or architectural contract.
 
-## 4. Lọc vi phạm có chủ đích bằng detectViolations
+## 4. Intentionally Filtering Violations with detectViolations
 
-Thông thường, `verify()` ném exception khi có bất kỳ vi phạm kiến trúc nào. Nếu cần xử lý hoặc bỏ qua một số vi phạm cụ thể trong một giai đoạn chuyển tiếp, dùng `detectViolations()` để lấy tập vi phạm, lọc rồi mới quyết định có ném lỗi hay không:
+Normally, `verify()` throws an exception when any architectural violation exists. If you need to handle or ignore certain specific violations during a transition period, use `detectViolations()` to retrieve the violation set, filter it, and only then decide whether to throw an error:
 
 ```java
 var violations = ApplicationModules.of(ShopApplication.class)
@@ -116,15 +116,15 @@ var violations = ApplicationModules.of(ShopApplication.class)
 violations.throwIfPresent();
 ```
 
-`shouldFailBuild(…)` ở đây là predicate do dự án định nghĩa: trả về `true` cho vi phạm cần tiếp tục làm test thất bại. Hãy giới hạn ngoại lệ theo đúng vi phạm đã biết, kèm lý do và thời hạn loại bỏ. Không lọc theo chuỗi thông báo quá rộng vì một thay đổi wording có thể khiến quy tắc bỏ qua hoạt động ngoài dự kiến.
+`shouldFailBuild(…)` here is a project-defined predicate: it returns `true` for violations that should still fail the test. Restrict exemptions to exact known violations, accompanied by a reason and removal deadline. Do not filter on overly broad message substrings because a wording change could cause the ignore rule to behave unexpectedly.
 
-Có thể truyền `VerificationOptions` vào `detectViolations(…)` giống như với `verify(…)`. Cách này hữu ích khi muốn kiểm soát verification bổ sung và đồng thời xử lý kết quả vi phạm theo chính sách của dự án.
+You can pass `VerificationOptions` into `detectViolations(…)` just like with `verify(…)`. This is useful when you want to control additional verifications while also processing violation results according to project policy.
 
-## 5. Thay đổi quy tắc kiến trúc thay vì che lỗi
+## 5. Changing Architectural Rules Instead of Hiding Errors
 
-Nhiều trường hợp tưởng như cần tắt verification thực ra là do mô hình mô-đun chưa mô tả đúng ý định kiến trúc. Khi đó, hãy sửa metadata hoặc hợp đồng của mô-đun để quy tắc phản ánh đúng thiết kế.
+Many cases that look like they need verification disabled actually happen because the module model does not yet accurately describe the architectural intent. In those cases, update the module's metadata or contract so the rules accurately reflect the design.
 
-**Cho phép một dependency có chủ đích.** Nếu `orders` thực sự cần API của `inventory`, khai báo dependency trong `package-info.java` của `orders`:
+**Allow an intentional dependency.** If `orders` truly needs the API of `inventory`, declare the dependency in `package-info.java` of `orders`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -133,34 +133,34 @@ Nhiều trường hợp tưởng như cần tắt verification thực ra là do 
 package com.acme.shop.orders;
 ```
 
-Nếu chỉ cần một Named Interface, hãy khai báo đúng tên, ví dụ `inventory::api`. Việc này làm rõ quan hệ được cho phép thay vì bỏ kiểm tra dependency.
+If only a Named Interface is needed, declare the exact name, for example `inventory::api`. This clarifies the allowed relationship instead of skipping dependency checks.
 
-**Công khai hợp đồng cần chia sẻ.** Nếu mô-đun khác cần một package con, đánh dấu package đó bằng `@NamedInterface` và chỉ cho phép consumer phụ thuộc vào named interface phù hợp. Không mở toàn bộ package nội bộ chỉ để làm cho test qua.
+**Expose the contract that needs to be shared.** If another module needs a sub-package, mark that package with `@NamedInterface` and only allow consumers to depend on the appropriate named interface. Do not open all internal packages just to make the test pass.
 
-**Điều chỉnh module detection khi cấu trúc package khác quy ước mặc định.** Nếu package gốc của các mô-đun không được tổ chức theo cấu trúc mặc định, hãy cung cấp `ApplicationModuleDetectionStrategy` phù hợp. Detection strategy thay đổi cách Spring Modulith nhận diện mô-đun; nó không phải công tắc bỏ qua verification.
+**Adjust module detection when package structure differs from default conventions.** If the modules' root packages are not organized according to the default structure, provide an appropriate `ApplicationModuleDetectionStrategy`. A detection strategy changes how Spring Modulith recognizes modules; it is not a switch to skip verification.
 
-**Loại trừ đúng phần mã nằm ngoài phạm vi kiến trúc.** Nếu một số lớp kỹ thuật thực sự không thuộc mô hình cần kiểm tra, có thể dùng predicate exclusion khi tạo `ApplicationModules`. Chọn pattern package đủ hẹp để không bỏ sót lớp nghiệp vụ. Exclusion làm các lớp khớp predicate nằm ngoài phạm vi inspection, vì vậy cần ghi rõ lý do.
+**Exclude only code outside the architectural scope.** If certain technical classes truly do not belong to the model under verification, you can use an exclusion predicate when creating `ApplicationModules`. Choose a narrow enough package pattern so business classes are not missed. Exclusion keeps matching classes outside the inspection scope, so document the reason clearly.
 
-## 6. Phân biệt VerificationOptions, metadata mô-đun và exclusion
+## 6. Distinguishing VerificationOptions, Module Metadata, and Exclusion
 
-Các cơ chế này giải quyết những vấn đề khác nhau:
+These mechanisms solve different problems:
 
-| Cơ chế | Vai trò | Khi sử dụng |
+| Mechanism | Role | When to Use |
 |---|---|---|
-| `VerificationOptions` | Thay thế, mở rộng hoặc tắt nhóm verification bổ sung | Khi cần điều chỉnh các quy tắc bổ sung, ví dụ tích hợp jMolecules |
-| `detectViolations()` | Trả về tập vi phạm để lọc trước khi ném lỗi | Khi cần miễn trừ một số vi phạm đã xác định trong giai đoạn chuyển tiếp |
-| `@ApplicationModule` và `allowedDependencies` | Mô tả quan hệ phụ thuộc được kiến trúc cho phép | Khi một dependency giữa hai mô-đun là chủ đích và cần được khai báo |
-| `@NamedInterface` | Xác định package con nào là API được công khai | Khi consumer chỉ nên sử dụng một nhóm hợp đồng cụ thể |
-| `ApplicationModuleDetectionStrategy` | Xác định package nào được nhận diện là mô-đun | Khi cấu trúc package không phù hợp với detection mặc định |
-| Predicate exclusion | Loại lớp khớp điều kiện khỏi phạm vi inspection | Khi mã kỹ thuật cụ thể nằm ngoài phạm vi cần kiểm tra |
+| `VerificationOptions` | Replaces, extends, or disables the additional verifications group | When you need to adjust additional rules, e.g., jMolecules integration |
+| `detectViolations()` | Returns the violation set for filtering before throwing | When you need to exempt specific identified violations during a transition period |
+| `@ApplicationModule` and `allowedDependencies` | Describes architecturally allowed dependency relationships | When a dependency between two modules is intentional and must be declared |
+| `@NamedInterface` | Specifies which sub-package is exposed API | When consumers should only use a specific group of contracts |
+| `ApplicationModuleDetectionStrategy` | Determines which packages are recognized as modules | When the package structure does not match default detection |
+| Exclusion predicate | Excludes matching classes from inspection scope | When specific technical code falls outside the scope to verify |
 
-Không nên dùng một cơ chế thay cho cơ chế khác. Ví dụ, `allowedDependencies` không làm một package nội bộ trở thành public API; `@NamedInterface` không cho phép một dependency chưa được khai báo; exclusion không sửa quan hệ phụ thuộc sai.
+Do not use one mechanism in place of another. For example, `allowedDependencies` does not turn an internal package into public API; `@NamedInterface` does not permit an undeclared dependency; exclusion does not fix an incorrect dependency relationship.
 
-## 7. Giữ architecture test có giá trị trong CI
+## 7. Keeping the Architecture Test Valuable in CI
 
-Khi thay đổi verification options hoặc điều chỉnh cách chạy test, hãy bảo đảm CI vẫn thực hiện kiểm tra kiến trúc trên đúng source set và artifact cần phát hành.
+When changing verification options or adjusting how tests run, ensure CI still runs architecture checks on the right source set and artifacts to be released.
 
-Một cấu hình test tối thiểu có thể giữ lời gọi `verify()` trong một lớp test riêng:
+A minimal test configuration can keep the `verify()` call in a dedicated test class:
 
 ```java
 package com.acme.shop;
@@ -177,39 +177,39 @@ class ModuleArchitectureTests {
 }
 ```
 
-Đặt tên test thể hiện rõ đây là architecture gate. Nếu CI có nhiều nhóm test, có thể gắn tag hoặc phân nhóm để chạy riêng, nhưng pipeline bảo vệ nhánh chính vẫn phải thực thi nhóm test này. Khi một bước tạm thời bỏ qua test, hãy theo dõi việc bật lại và không coi build đó là đã xác minh đầy đủ kiến trúc.
+Name the test to make clear it is an architecture gate. If CI has multiple test groups, you can tag or group it to run separately, but the pipeline protecting the main branch must still execute this test group. When a step temporarily skips tests, track re-enabling it and do not treat that build as fully verified architecturally.
 
-Khi test thất bại, hãy ưu tiên sửa nguyên nhân: điều chỉnh API, Named Interface, allow-list, chiều dependency hoặc detection strategy. Chỉ thay đổi tùy chọn verification khi có lý do cụ thể và đã hiểu phần kiểm tra nào bị ảnh hưởng.
+When the test fails, prioritize fixing the root cause: adjust the API, Named Interface, allow-list, dependency direction, or detection strategy. Only change verification options when there is a specific reason and you understand which checks are affected.
 
-## 8. Quy trình lựa chọn cách điều chỉnh
+## 8. Process for Choosing How to Adjust
 
-Khi một architecture test thất bại, hãy làm theo trình tự:
+When an architecture test fails, follow this sequence:
 
-1. Đọc toàn bộ thông báo vi phạm và xác định rule đang thất bại.
-2. Kiểm tra dependency hoặc package gây vi phạm có đúng với ý định kiến trúc không.
-3. Nếu dependency là hợp lệ, khai báo nó bằng `allowedDependencies` và công khai đúng API bằng package gốc hoặc Named Interface.
-4. Nếu Spring nhận diện sai module base package, điều chỉnh detection strategy.
-5. Nếu một nhóm lớp thật sự nằm ngoài phạm vi kiểm tra, cân nhắc predicate exclusion có phạm vi hẹp.
-6. Chỉ thay đổi `VerificationOptions` khi cần tùy chỉnh lần verification và đã xác nhận API trong phiên bản đang dùng.
-7. Chạy lại architecture test và các test liên quan; xác nhận CI vẫn thực hiện kiểm tra này.
+1. Read the full violation message and identify the failing rule.
+2. Check whether the offending dependency or package matches architectural intent.
+3. If the dependency is valid, declare it with `allowedDependencies` and expose the proper API via the root package or a Named Interface.
+4. If Spring detects the module base package incorrectly, adjust the detection strategy.
+5. If a group of classes truly lies outside the verification scope, consider a narrowly scoped exclusion predicate.
+6. Only change `VerificationOptions` when customizing the verification run is needed and you have confirmed the API in your version.
+7. Re-run the architecture test and related tests; confirm CI still executes this check.
 
-Không nên bỏ toàn bộ verification chỉ vì một dependency chưa được mô tả đúng. Việc tắt kiểm tra có thể khiến chu trình, truy cập package nội bộ hoặc dependency ngoài dự kiến tồn tại lâu dài mà không bị phát hiện.
+Do not drop all verification just because one dependency has not been described properly. Disabling checks can allow cycles, internal package access, or unintended dependencies to persist unnoticed over the long term.
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercise
 
-Với ứng dụng `com.acme.shop`, hãy chọn cơ chế phù hợp cho từng trường hợp:
+For the `com.acme.shop` application, choose the appropriate mechanism for each case:
 
-| Tình huống | Cơ chế nên xem xét | Lý do |
+| Scenario | Mechanism to Consider | Reason |
 |---|---|---|
-| Muốn kiểm tra các quy tắc kiến trúc mặc định trong CI | `ApplicationModules.verify()` | Kích hoạt bộ verification tích hợp |
-| Muốn tắt verification bổ sung mặc định từ classpath | `VerificationOptions.defaults().withoutAdditionalVerifications()` | Giữ nguyên các quy tắc cốt lõi của Spring Modulith |
-| Muốn thay verification bổ sung mặc định bằng quy tắc riêng | `withAdditionalVerifications(…)` | Thay thế nhóm bổ sung mặc định |
-| Muốn thêm quy tắc vào nhóm verification bổ sung mặc định | `andAdditionalVerifications(…)` | Giữ nhóm mặc định và mở rộng kiểm tra |
-| Muốn lọc một số vi phạm cụ thể trước khi làm test thất bại | `detectViolations().filter(…).throwIfPresent()` | Chỉ miễn trừ các vi phạm được predicate xác định |
-| Một dependency tới `inventory` là hợp lệ và cần được ghi rõ | `allowedDependencies` | Mô tả dependency được phép |
-| Consumer chỉ cần package `inventory.api` | `@NamedInterface` và allow-list tương ứng | Công khai hợp đồng có phạm vi cụ thể |
-| Package nghiệp vụ không được nhận diện theo cấu trúc mặc định | `ApplicationModuleDetectionStrategy` | Điều chỉnh cách phát hiện module |
-| Một package kỹ thuật cụ thể nằm ngoài phạm vi inspection | Predicate exclusion | Bỏ qua đúng các lớp được chọn |
-| Muốn tạm ngừng chạy architecture test trong một lần điều tra | Cấu hình test runner/CI có kiểm soát | Verification là lời gọi tường minh trong test |
+| Want to verify default architectural rules in CI | `ApplicationModules.verify()` | Activates the built-in verification suite |
+| Want to disable default additional verifications from the classpath | `VerificationOptions.defaults().withoutAdditionalVerifications()` | Preserves Spring Modulith's core rules |
+| Want to replace default additional verifications with custom rules | `withAdditionalVerifications(…)` | Replaces the default additional group |
+| Want to add rules to the default additional verifications group | `andAdditionalVerifications(…)` | Keeps the default group and extends verification |
+| Want to filter specific violations before failing the test | `detectViolations().filter(…).throwIfPresent()` | Only exempts violations identified by the predicate |
+| A dependency on `inventory` is valid and should be explicitly noted | `allowedDependencies` | Describes allowed dependencies |
+| Consumer only needs the `inventory.api` package | `@NamedInterface` and corresponding allow-list | Exposes a narrowly scoped contract |
+| Business package is not detected under default structure | `ApplicationModuleDetectionStrategy` | Adjusts how modules are detected |
+| A specific technical package is outside inspection scope | Exclusion predicate | Skips only the selected classes |
+| Want to pause running the architecture test during an investigation | Controlled test runner/CI configuration | Verification is an explicit call in the test |
 
-Hãy tạo một architecture test gọi `verify()`, sau đó thử thay đổi một dependency có chủ đích bằng `allowedDependencies`. Quan sát sự khác biệt giữa việc khai báo đúng quan hệ và việc bỏ qua verification. Cuối cùng, kiểm tra lại pipeline để chắc chắn architecture test vẫn chạy trong luồng CI thông thường.
+Create an architecture test that calls `verify()`, then try changing an intentional dependency using `allowedDependencies`. Observe the difference between properly declaring the relationship and skipping verification. Finally, check the pipeline again to make sure the architecture test still runs in the regular CI flow.

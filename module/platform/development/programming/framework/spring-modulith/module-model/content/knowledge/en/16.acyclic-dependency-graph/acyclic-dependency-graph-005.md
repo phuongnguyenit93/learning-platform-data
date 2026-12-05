@@ -1,14 +1,14 @@
-# Chu kỳ do interface dùng chung
+# Cycles Caused by Shared Interfaces
 
-Một interface được nhiều application module sử dụng có thể trở thành điểm tạo coupling nếu nó được đặt trong module không phù hợp. Bản thân việc hai module cùng dùng một interface không tự động tạo ra chu kỳ. Chu kỳ xuất hiện khi vị trí sở hữu interface tạo một hướng phụ thuộc, trong khi module sở hữu lại phụ thuộc ngược vào service hoặc kiểu dữ liệu của consumer. Khi đó, đồ thị module có thể hình thành đường đi khép kín như `orders → billing → orders`.
+An interface used by multiple application modules can become a point of coupling if it is placed in the wrong module. The mere fact that two modules use the same interface does not automatically create a cycle. A cycle occurs when the interface's owning location creates one dependency direction, while the owning module depends back on a consumer's service or data types. In that case, the module graph can form a closed path such as `orders → billing → orders`.
 
-Spring Modulith yêu cầu dependency giữa các application module tạo thành directed acyclic graph (DAG). Vì vậy, khi `ApplicationModules.verify()` báo cycle, cần xem xét cả vị trí của hợp đồng dùng chung và hướng phụ thuộc nghiệp vụ. Một cách xử lý thường gặp là đưa hợp đồng ổn định, tối thiểu vào module trung lập mà các module cùng phụ thuộc; cách khác là đổi giao tiếp trực tiếp thành event nếu nghiệp vụ cho phép xử lý bất đồng bộ.
+Spring Modulith requires dependencies between application modules to form a directed acyclic graph (DAG). Therefore, when `ApplicationModules.verify()` reports a cycle, you should examine both the location of the shared contract and the business dependency direction. A common fix is to place a minimal, stable contract into a neutral module that the modules both depend on; another option is to convert direct calls into events if the business domain allows asynchronous processing.
 
-Trong phạm vi **SPRING_MODULITH_MODULE_MODEL**, bài học này tập trung vào việc nhận diện chu kỳ do interface dùng chung, xác định module thực sự sở hữu hợp đồng và tái cấu trúc dependency để bảo vệ ranh giới API trong modular monolith.
+Within the scope of **SPRING_MODULITH_MODULE_MODEL**, this lesson focuses on identifying cycles caused by shared interfaces, determining which module truly owns the contract, and refactoring dependencies to protect API boundaries in a modular monolith.
 
-## 1. Interface dùng chung không tự động là chu kỳ
+## 1. A Shared Interface Is Not Automatically a Cycle
 
-Một interface có thể được nhiều module tham chiếu mà đồ thị vẫn không có chu kỳ. Ví dụ, hai module cùng phụ thuộc vào một module hợp đồng:
+An interface can be referenced by multiple modules while keeping the graph acyclic. For example, two modules both depend on a contracts module:
 
 ```text
 orders ──────────┐
@@ -16,19 +16,19 @@ orders ──────────┐
 billing ─────────┘
 ```
 
-Đây là đồ thị có hướng không chu trình nếu `contracts` không phụ thuộc ngược vào `orders` hoặc `billing`. Vấn đề không nằm ở số lượng module sử dụng interface, mà nằm ở vị trí đặt interface và các dependency khác xung quanh nó.
+This is a directed acyclic graph if `contracts` does not depend back on `orders` or `billing`. The problem is not how many modules use the interface, but where the interface is placed and what other dependencies surround it.
 
-Một interface dùng chung trở thành nguồn gây chu kỳ khi:
+A shared interface becomes a source of cycles when:
 
-- Interface được đặt trong module `orders` vì ban đầu chỉ `orders` cần nó.
-- Module `billing` bắt đầu sử dụng interface đó, tạo dependency `billing → orders`.
-- Sau đó `orders` gọi API hoặc inject service của `billing`, tạo dependency `orders → billing`.
+- The interface is placed in the `orders` module because initially only `orders` needed it.
+- The `billing` module begins using that interface, creating the dependency `billing → orders`.
+- Later, `orders` calls an API or injects a service from `billing`, creating the dependency `orders → billing`.
 
-Hai cạnh tạo thành chu kỳ trực tiếp. Với hệ thống lớn, chu kỳ cũng có thể gián tiếp qua nhiều module, chẳng hạn `orders → billing → customers → orders`.
+The two edges form a direct cycle. In larger systems, the cycle can also be indirect across multiple modules, such as `orders → billing → customers → orders`.
 
-## 2. Ví dụ chu kỳ do hợp đồng đặt sai module
+## 2. Example: A Cycle Caused by a Misplaced Contract
 
-Giả sử `orders` và `billing` cùng cần biết định danh khách hàng. Nhóm ban đầu đặt interface `CustomerIdentity` trong module `orders`:
+Suppose both `orders` and `billing` need to know the customer identifier. The team initially places the `CustomerIdentity` interface in the `orders` module:
 
 ```java
 package com.acme.shop.orders;
@@ -41,7 +41,7 @@ public interface CustomerIdentity {
 }
 ```
 
-Module `billing` sử dụng interface đó trong hợp đồng tính phí:
+The `billing` module uses that interface in its charging contract:
 
 ```java
 package com.acme.shop.billing;
@@ -55,9 +55,9 @@ public interface BillingService {
 }
 ```
 
-Điều này tạo dependency `billing → orders`, vì code trong `billing` tham chiếu kiểu thuộc module `orders`.
+This creates the dependency `billing → orders`, because code in `billing` references a type belonging to the `orders` module.
 
-Sau đó, `OrderPlacement` trong `orders` inject `BillingService` để thực hiện thanh toán:
+Next, `OrderPlacement` in `orders` injects `BillingService` to perform payment:
 
 ```java
 package com.acme.shop.orders;
@@ -76,7 +76,7 @@ public class OrderPlacement {
 }
 ```
 
-Lúc này `orders` phụ thuộc vào `billing`. Đồ thị module trở thành:
+At this point `orders` depends on `billing`. The module graph becomes:
 
 ```mermaid
 flowchart LR
@@ -86,13 +86,13 @@ flowchart LR
     style B fill:#fee2e2,stroke:#b91c1c,color:#7f1d1d
 ```
 
-`CustomerIdentity` là một hợp đồng dùng chung nhưng lại nằm trong module `orders`. Module `billing` phải phụ thuộc vào module `orders` đang sở hữu kiểu đó. Trong khi đó, `orders` cần `billing` để hoàn tất use case. Hai hướng phụ thuộc tạo thành chu kỳ.
+`CustomerIdentity` is a shared contract, yet it resides in the `orders` module. The `billing` module has to depend on `orders`, which owns that type. Meanwhile, `orders` needs `billing` to complete its use case. The two dependency directions form a cycle.
 
-Một interface dùng chung chỉ tạo ra một cạnh theo hướng tới module sở hữu. Để có chu kỳ, phải tồn tại thêm đường phụ thuộc ngược, trực tiếp hoặc gián tiếp. Phân biệt hai điều này giúp tránh kết luận rằng cứ chia sẻ interface là sai.
+A shared interface only creates one edge pointing toward the owning module. For a cycle to exist, there must be an additional reverse dependency path, either direct or indirect. Distinguishing these two facts helps avoid concluding that sharing an interface is inherently wrong.
 
-## 3. Đọc lỗi verification để tìm đường đi khép kín
+## 3. Reading Verification Errors to Find the Closed Path
 
-Đưa kiểm tra cấu trúc vào test:
+Add structural verification to a test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -107,15 +107,15 @@ class ModularityTests {
 }
 ```
 
-Khi có chu kỳ, `verify()` báo vi phạm kiến trúc. Thông báo cụ thể có thể liệt kê các module và dependency tạo thành vòng. Hãy đọc toàn bộ đường đi thay vì chỉ nhìn cạnh cuối cùng:
+When a cycle exists, `verify()` reports an architectural violation. The specific message can list the modules and dependencies forming the loop. Read the entire path rather than looking only at the final edge:
 
-1. Xác định module bắt đầu và module kết thúc của chu kỳ.
-2. Tìm type, interface, Spring bean hoặc event listener tạo ra từng cạnh.
-3. Xác định module nào đang sở hữu hợp đồng được nhiều bên sử dụng.
-4. Kiểm tra module sở hữu hợp đồng có thực sự cần phụ thuộc vào một consumer hay không.
-5. Xem xét chuyển hợp đồng sang module trung lập, đổi chiều phụ thuộc hoặc dùng event.
+1. Identify the start and end modules of the cycle.
+2. Locate the type, interface, Spring bean, or event listener creating each edge.
+3. Identify which module currently owns the contract used by multiple parties.
+4. Check whether the module owning the contract genuinely needs to depend on a consumer.
+5. Consider moving the contract to a neutral module, inverting the dependency, or using events.
 
-Có thể lấy các vi phạm để hiển thị hoặc xử lý riêng bằng `detectViolations()`:
+You can retrieve violations to inspect or handle separately with `detectViolations()`:
 
 ```java
 var violations = ApplicationModules.of(ShopApplication.class)
@@ -124,11 +124,11 @@ var violations = ApplicationModules.of(ShopApplication.class)
 System.out.println(violations);
 ```
 
-`detectViolations()` giúp quan sát các vấn đề trước khi gọi `throwIfPresent()` hoặc trước khi quyết định cách xử lý. Trong kiểm thử kiến trúc chính thức, vẫn nên để các vi phạm không được chấp nhận làm test thất bại.
+`detectViolations()` lets you observe issues before calling `throwIfPresent()` or before deciding how to proceed. In formal architecture tests, unacceptable violations should still fail the test.
 
-## 4. Cách sửa phổ biến: tách hợp đồng vào module trung lập
+## 4. Common Fix: Extract the Contract into a Neutral Module
 
-Nếu `CustomerIdentity` là một khái niệm ổn định mà nhiều module cần sử dụng, hãy chuyển nó ra một module hợp đồng riêng, ví dụ `contracts`:
+If `CustomerIdentity` is a stable concept that multiple modules need to use, move it to a dedicated contract module, such as `contracts`:
 
 ```text
 com.acme.shop
@@ -143,7 +143,7 @@ com.acme.shop
     └── BillingService.java
 ```
 
-Interface được chuyển sang package của `contracts`:
+The interface is moved to the `contracts` package:
 
 ```java
 package com.acme.shop.contracts.api;
@@ -156,7 +156,7 @@ public interface CustomerIdentity {
 }
 ```
 
-Module `billing` tham chiếu hợp đồng trung lập:
+The `billing` module references the neutral contract:
 
 ```java
 package com.acme.shop.billing;
@@ -170,7 +170,7 @@ public interface BillingService {
 }
 ```
 
-Module `orders` cũng dùng cùng hợp đồng và gọi API của `billing`:
+The `orders` module also uses the same contract and calls `billing`'s API:
 
 ```java
 package com.acme.shop.orders;
@@ -195,7 +195,7 @@ public class OrderPlacement {
 }
 ```
 
-Sau khi chuyển hợp đồng, `billing` không còn tham chiếu package `orders`. Đồ thị trở thành:
+After moving the contract, `billing` no longer references the `orders` package. The graph becomes:
 
 ```mermaid
 flowchart TD
@@ -204,18 +204,18 @@ flowchart TD
     B --> C
 ```
 
-Đồ thị này không có chu kỳ: `orders` phụ thuộc vào `billing` và `contracts`; `billing` phụ thuộc vào `contracts`; `contracts` không phụ thuộc vào hai module còn lại.
+This graph is acyclic: `orders` depends on `billing` and `contracts`; `billing` depends on `contracts`; `contracts` depends on neither of the other two modules.
 
-## 5. Khai báo API và allowedDependencies sau khi tách
+## 5. Declaring APIs and allowedDependencies After Extraction
 
-Nếu `contracts` chỉ công khai interface ở package gốc, các module consumer có thể phụ thuộc vào module đó. Nếu muốn tạo named interface riêng, đánh dấu package API:
+If `contracts` only exposes interfaces in its root package, consumer modules can depend on that module. If you want to create a dedicated named interface, annotate the API package:
 
 ```java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.contracts.api;
 ```
 
-Khi đó, khai báo dependency tường minh trong package metadata của `orders`:
+Then, declare dependencies explicitly in the package metadata of `orders`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -227,7 +227,7 @@ Khi đó, khai báo dependency tường minh trong package metadata của `order
 package com.acme.shop.orders;
 ```
 
-Và trong `billing`:
+And in `billing`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -236,27 +236,27 @@ Và trong `billing`:
 package com.acme.shop.billing;
 ```
 
-Ví dụ giả định `BillingService` được công khai qua named interface `api` của `billing`, còn `CustomerIdentity` nằm trong `contracts.api`. Hãy thay tên module và interface theo cấu trúc thực tế. `allowedDependencies` giới hạn các dependency hợp lệ; nó không tự sửa chu kỳ. Đồ thị phải được tái cấu trúc trước khi quy tắc allowlist có thể xác nhận nó.
+The example assumes `BillingService` is exposed via a `billing` API (or root package), while `CustomerIdentity` resides in `contracts.api`. Replace module and interface names to match your actual structure. `allowedDependencies` restricts valid dependencies; it does not fix a cycle on its own. The graph must be refactored before the allowlist rule can validate it.
 
-## 6. Chọn đúng nơi sở hữu interface dùng chung
+## 6. Choosing the Right Owner for a Shared Interface
 
-Không nên chuyển mọi interface vào một package `common` hoặc module `shared` chỉ để làm verification pass. Hãy xác định ý nghĩa của hợp đồng và chọn nơi sở hữu phù hợp:
+Do not move every interface into a `common` package or `shared` module just to make verification pass. Identify the meaning of the contract and choose an appropriate owner:
 
-| Loại hợp đồng | Nơi nên cân nhắc đặt | Lý do |
+| Contract kind | Where to consider placing it | Reason |
 |---|---|---|
-| Value type hoặc identifier được nhiều module dùng | Module `contracts`/`shared-kernel` có phạm vi nhỏ | Không phụ thuộc vào một module consumer cụ thể |
-| API truy vấn hoặc thao tác của một năng lực nghiệp vụ | Module sở hữu năng lực đó | Bảo vệ quyền sở hữu quy tắc và dữ liệu |
-| Interface chỉ là chi tiết triển khai của một module | Package nội bộ của module đó | Không tạo hợp đồng công khai ngoài ý muốn |
-| Port mô tả khả năng mà module gọi cần | Có thể đặt ở phía consumer hoặc module contract trung lập | Giúp đảo chiều phụ thuộc về abstraction |
-| Event mô tả điều đã xảy ra trong một module | Module phát event sở hữu event type | Consumer phụ thuộc vào event contract của producer |
+| Value type or identifier used by multiple modules | Small-scoped `contracts`/`shared-kernel` module | Avoids depending on a specific consumer module |
+| Query or operation API of a business capability | The module owning that capability | Protects ownership of rules and data |
+| Interface that is purely an implementation detail of one module | Internal package of that module | Avoids creating an unintended public contract |
+| Port describing a capability needed by the calling module | On the consumer side or in a neutral contract module | Enables inverting dependencies toward an abstraction |
+| Event describing something that happened in a module | The event-publishing module owns the event type | Consumers depend on the producer's event contract |
 
-Một module `contracts` nên chứa những hợp đồng nhỏ, ổn định và ít thay đổi. Tránh đưa service implementation, repository, entity persistence hoặc helper tiện ích chung vào đó. Nếu `contracts` bắt đầu phụ thuộc vào `orders` hoặc `billing`, chu kỳ có thể xuất hiện trở lại.
+A `contracts` module should contain small, stable, infrequently changing contracts. Avoid placing service implementations, repositories, persistence entities, or general utility helpers inside it. If `contracts` begins depending on `orders` or `billing`, cycles can reappear.
 
-## 7. Lựa chọn khác: đảo chiều phụ thuộc bằng port
+## 7. Another Option: Invert the Dependency with a Port
 
-Trong một số thiết kế, module gọi không cần biết module triển khai cụ thể. Nó chỉ cần một port mô tả khả năng cần dùng. Interface có thể được đặt trong module hợp đồng hoặc phía module gọi, còn adapter của module cung cấp triển khai interface đó.
+In some designs, the calling module does not need to know the concrete implementing module. It only needs a port describing the required capability. The interface can live in a contract module or on the caller's side, while the providing module's adapter implements that interface.
 
-Ví dụ, một module `orders` cần gửi yêu cầu thanh toán nhưng không cần phụ thuộc trực tiếp vào `billing`:
+For example, an `orders` module needs to send a payment request without depending directly on `billing`:
 
 ```java
 package com.acme.shop.contracts;
@@ -269,7 +269,7 @@ public interface PaymentPort {
 }
 ```
 
-Đặt hai kiểu dữ liệu được trao đổi trong các file riêng cùng package `contracts`:
+Place the two exchanged data types in separate files in the same `contracts` package:
 
 ```java
 public record PaymentRequest(String orderId, BigDecimal amount) {}
@@ -279,7 +279,7 @@ public record PaymentRequest(String orderId, BigDecimal amount) {}
 public record PaymentResult(boolean accepted) {}
 ```
 
-Module `billing` triển khai port:
+The `billing` module implements the port:
 
 ```java
 package com.acme.shop.billing.internal;
@@ -294,13 +294,13 @@ class BillingPaymentAdapter implements PaymentPort {
 
     @Override
     public PaymentResult charge(PaymentRequest request) {
-        // Thực hiện quy trình thanh toán của module billing.
+        // Execute the billing module's payment workflow.
         return new PaymentResult(true);
     }
 }
 ```
 
-Module `orders` chỉ phụ thuộc vào `PaymentPort` trong `contracts`. Module `billing` cũng phụ thuộc vào `contracts` để triển khai port. Đồ thị kiến trúc thể hiện các phụ thuộc mã nguồn hướng về abstraction chung:
+The `orders` module only depends on `PaymentPort` in `contracts`. The `billing` module also depends on `contracts` to implement the port. The architectural graph shows source-code dependencies pointing toward the shared abstraction:
 
 ```mermaid
 flowchart TD
@@ -308,9 +308,9 @@ flowchart TD
     B[billing] --> C
 ```
 
-Spring dependency injection có thể nối `PaymentPort` với bean triển khai ở runtime. Điều đó không đòi hỏi source code của `orders` tham chiếu trực tiếp class `BillingPaymentAdapter`. Hãy giữ implementation ở package nội bộ và kiểm tra đồ thị thực tế bằng Spring Modulith sau khi cấu hình bean.
+Spring dependency injection can wire `PaymentPort` to the implementation bean at runtime. That does not require `orders`'s source code to directly reference the `BillingPaymentAdapter` class. Keep the implementation in an internal package and verify the resulting graph with Spring Modulith after configuring the beans.
 
-Trong `orders`, consumer chỉ inject port:
+In `orders`, the consumer only injects the port:
 
 ```java
 package com.acme.shop.orders;
@@ -336,13 +336,13 @@ class OrderPayment {
 }
 ```
 
-Port phù hợp khi module gọi cần một khả năng trừu tượng và muốn tránh biết module triển khai. Nếu consumer cần nhiều chức năng cụ thể của `billing`, một dependency một chiều tới API công khai của `billing` có thể đơn giản và dễ hiểu hơn. Không cần tạo abstraction cho mọi lời gọi.
+A port is appropriate when the calling module needs an abstract capability and wants to avoid knowing the implementing module. If the consumer needs many specific functions of `billing`, a one-way dependency on `billing`'s public API may be simpler and easier to understand. There is no need to create an abstraction for every call.
 
-## 8. Lựa chọn khác: dùng application event để bỏ dependency gọi trực tiếp
+## 8. Another Option: Use Application Events to Remove Direct Call Dependencies
 
-Nếu module phát không cần kết quả đồng bộ từ module nhận, event có thể làm giảm dependency trực tiếp. Ví dụ, `orders` phát `OrderPlaced`; `billing` lắng nghe event để bắt đầu quy trình lập hóa đơn hoặc thanh toán.
+If the publishing module does not need a synchronous result from the receiving module, events can reduce direct dependencies. For example, `orders` emits `OrderPlaced`; `billing` listens to the event to start invoicing or payment processing.
 
-Event type thuộc module phát:
+The event type belongs to the publishing module:
 
 ```java
 package com.acme.shop.orders;
@@ -357,7 +357,7 @@ public record OrderPlaced(
 ) {}
 ```
 
-Module `orders` công bố event sau khi đơn được tạo:
+The `orders` module publishes the event after the order is created:
 
 ```java
 import org.springframework.context.ApplicationEventPublisher;
@@ -378,7 +378,7 @@ class OrderService {
 }
 ```
 
-Module `billing` lắng nghe event:
+The `billing` module listens to the event:
 
 ```java
 package com.acme.shop.billing;
@@ -392,24 +392,24 @@ class OrderPlacedHandler {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Tạo yêu cầu thanh toán hoặc hóa đơn.
+        // Create a payment request or invoice.
     }
 }
 ```
 
-Đồ thị phụ thuộc là:
+The dependency graph is:
 
 ```text
 billing ───────> orders
 ```
 
-Module `billing` phụ thuộc vào event contract do `orders` phát. Module `orders` không cần phụ thuộc vào `billing` chỉ để thông báo rằng đơn đã được tạo. Không còn cạnh `orders → billing`, nên chu kỳ được phá vỡ.
+The `billing` module depends on the event contract emitted by `orders`. The `orders` module does not need to depend on `billing` just to announce that an order was created. There is no longer an `orders → billing` edge, so the cycle is broken.
 
-Event không phải giải pháp thay thế cho mọi lời gọi. Nếu `orders` phải nhận kết quả thanh toán ngay để quyết định có xác nhận đơn hay không, cần thiết kế API/port đồng bộ hoặc một quy trình điều phối phù hợp. Với event bất đồng bộ, phải làm rõ xử lý lỗi, retry, idempotency, transaction và trạng thái nghiệp vụ trung gian.
+Events are not a substitute for every call. If `orders` must receive a payment result immediately to decide whether to confirm the order, design a synchronous API/port or a suitable orchestrating workflow. With asynchronous events, you must clarify error handling, retries, idempotency, transactions, and intermediate business states.
 
-## 9. Kiểm chứng đồ thị sau khi tái cấu trúc
+## 9. Verifying the Graph After Refactoring
 
-Sau khi di chuyển interface, đổi API hoặc chuyển sang event, tạo lại mô hình và chạy verification:
+After moving interfaces, changing APIs, or switching to events, rebuild the model and run verification:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -424,7 +424,7 @@ class ModularityTests {
 }
 ```
 
-Ngoài việc để `verify()` chạy qua, nên ghi lại các dependency trực tiếp của những module liên quan để xác nhận hướng đi đã đúng:
+Beyond letting `verify()` pass, log or inspect the direct dependencies of the involved modules to confirm the direction is right:
 
 ```java
 import org.springframework.modulith.core.ApplicationModule;
@@ -439,9 +439,9 @@ orders.getDirectDependencies(modules)
     .forEach(module -> System.out.println(module.getIdentifier()));
 ```
 
-`getDirectDependencies(modules)` trả về các dependency trực tiếp dưới dạng `ApplicationModuleDependencies`; `uniqueModules()` chuyển chúng thành stream các module đích không trùng lặp. Mục tiêu của kiểm tra là xác nhận `orders` không còn phụ thuộc ngược vào một module chỉ vì hợp đồng dùng chung bị đặt sai chỗ.
+`getDirectDependencies(modules)` returns the direct dependencies as `ApplicationModuleDependencies`; `uniqueModules()` converts them into a stream of unique target modules. The goal of this check is to confirm `orders` no longer depends back on a module merely because of a misplaced shared contract.
 
-Nên bổ sung assertion cho các hợp đồng đã di chuyển, chẳng hạn:
+Add assertions for the relocated contracts as well, for example:
 
 ```java
 assertThat(modules.getModuleByName("contracts")).isPresent();
@@ -449,38 +449,38 @@ assertThat(modules.getModuleByName("orders")).isPresent();
 assertThat(modules.getModuleByName("billing")).isPresent();
 ```
 
-Các assertion này chỉ xác nhận module tồn tại. `verify()` mới kiểm tra dependency graph, quyền truy cập API và các ràng buộc kiến trúc được bật.
+These assertions only confirm that the modules exist. `verify()` is what checks the dependency graph, API access rules, and enabled architectural constraints.
 
-## 10. Quy trình xử lý chu kỳ do interface dùng chung
+## 10. Process for Resolving Cycles Caused by Shared Interfaces
 
-Khi phát hiện chu kỳ, hãy thực hiện theo thứ tự:
+When a cycle is detected, proceed in order:
 
-1. **Đọc toàn bộ chu kỳ.** Ghi lại các module và dependency tạo thành vòng, bao gồm cả dependency gián tiếp.
-2. **Tìm interface chung.** Xác định kiểu nào được nhiều module sử dụng và module nào đang sở hữu nó.
-3. **Xác định trách nhiệm của hợp đồng.** Phân biệt value type, port, API nghiệp vụ, persistence type và event contract.
-4. **Chọn hướng phụ thuộc.** Đưa hợp đồng ổn định vào module trung lập, đảo chiều qua port hoặc dùng event nếu phù hợp với nghiệp vụ.
-5. **Giữ module hợp đồng độc lập.** Không để module trung lập tham chiếu ngược tới consumer hoặc implementation.
-6. **Cập nhật package và API.** Di chuyển type, sửa import, named interface và `allowedDependencies`.
-7. **Chuyển consumer.** Thay tham chiếu tới type cũ bằng hợp đồng mới; loại bỏ dependency ngược không còn cần thiết.
-8. **Kiểm thử hành vi.** Xác nhận Spring bean wiring, transaction và event flow vẫn hoạt động.
-9. **Chạy `ApplicationModules.verify()`.** Xác nhận đồ thị mới là DAG và không có truy cập package nội bộ trái phép.
-10. **Rà soát module trung lập.** Đảm bảo `contracts` hoặc `shared-kernel` chỉ chứa abstraction ổn định, không trở thành nơi gom mọi class dùng chung.
+1. **Read the entire cycle.** Record the modules and dependencies forming the loop, including indirect dependencies.
+2. **Find the shared interface.** Identify which type is used by multiple modules and which module currently owns it.
+3. **Determine the contract's responsibility.** Distinguish between value types, ports, business APIs, persistence types, and event contracts.
+4. **Choose the dependency direction.** Move stable contracts to a neutral module, invert via a port, or use events if appropriate for the domain.
+5. **Keep the contract module independent.** Do not allow the neutral module to reference back to consumers or implementations.
+6. **Update packages and APIs.** Move types, fix imports, named interfaces, and `allowedDependencies`.
+7. **Migrate consumers.** Replace references to old types with the new contract; remove reverse dependencies that are no longer needed.
+8. **Test behavior.** Verify that Spring bean wiring, transactions, and event flows still work.
+9. **Run `ApplicationModules.verify()`.** Confirm the new graph is a DAG and has no unauthorized internal package access.
+10. **Review the neutral module.** Ensure `contracts` or `shared-kernel` contains only stable abstractions and does not become a dumping ground for every shared class.
 
-## 11. Những ngộ nhận thường gặp
+## 11. Common Misconceptions
 
-- **“Một interface được hai module dùng là tự tạo cycle.”** Không đúng. Cycle chỉ tồn tại khi có đường phụ thuộc khép kín; hai module cùng phụ thuộc vào module thứ ba vẫn tạo DAG.
-- **“Chuyển interface sang shared là luôn đúng.”** Chỉ chuyển hợp đồng thật sự trung lập và ổn định; không chuyển implementation hoặc domain object chỉ để né verification.
-- **“Thêm `allowedDependencies` sẽ xóa cycle.”** Allowlist chỉ giới hạn dependency được phép; nó không thay đổi hướng dependency đã có.
-- **“Đổi tên package là đủ.”** Nếu module ownership và dependency không đổi, chu kỳ vẫn tồn tại.
-- **“Event luôn tốt hơn interface.”** Event giảm phụ thuộc gọi trực tiếp nhưng thêm yêu cầu về nhất quán, retry và xử lý bất đồng bộ.
-- **“Có thể bỏ qua lỗi cycle nếu ứng dụng vẫn chạy.”** Code có thể chạy nhờ Spring wiring, nhưng cấu trúc module không còn là DAG và khó kiểm soát thay đổi hoặc thứ tự khởi tạo theo dependency.
-- **“Module contracts có thể phụ thuộc vào các module nghiệp vụ.”** Khi module hợp đồng phụ thuộc ngược, nó có thể tạo chu kỳ mới và mất vai trò trung lập.
+- **"An interface used by two modules automatically creates a cycle."** Incorrect. A cycle only exists when there is a closed dependency path; two modules both depending on a third module still form a DAG.
+- **"Moving an interface to shared is always right."** Only move genuinely neutral and stable contracts; do not move implementations or domain objects just to bypass verification.
+- **"Adding `allowedDependencies` will remove the cycle."** An allowlist only restricts permitted dependencies; it does not change existing dependency directions.
+- **"Renaming the package is enough."** If module ownership and dependencies do not change, the cycle remains.
+- **"Events are always better than interfaces."** Events reduce direct call dependencies but add requirements for consistency, retries, and asynchronous handling.
+- **"Cycle errors can be ignored if the application still runs."** Code may run thanks to Spring wiring, but the module structure is no longer a DAG and becomes harder to reason about for changes or dependency-ordered initialization.
+- **"The contracts module can depend on business modules."** Once the contract module depends back, it can create new cycles and loses its neutral role.
 
-## Kết luận
+## Conclusion
 
-Chu kỳ do interface dùng chung thường xuất hiện khi hợp đồng được đặt trong một module consumer, khiến module khác phụ thuộc vào nó, trong khi module ban đầu lại gọi ngược service của consumer. Hãy xác định module sở hữu đúng của abstraction, tách hợp đồng ổn định vào module trung lập hoặc đảo chiều dependency bằng port; dùng event khi nghiệp vụ cho phép giao tiếp bất đồng bộ. Sau khi tái cấu trúc, cập nhật API và `allowedDependencies`, kiểm thử wiring/hành vi rồi chạy `ApplicationModules.verify()` để bảo đảm dependency graph trở lại dạng DAG.
+Cycles caused by shared interfaces typically appear when a contract is placed inside one consumer module, forcing another module to depend on it while the original module calls back into the consumer's services. Identify the rightful owner of the abstraction, extract stable contracts into a neutral module or invert the dependency using a port, and use events when the domain allows asynchronous communication. After refactoring, update APIs and `allowedDependencies`, test wiring and behavior, and run `ApplicationModules.verify()` to ensure the dependency graph is a DAG again.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith — Fundamentals: Application Modules and Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

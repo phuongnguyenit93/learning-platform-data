@@ -1,14 +1,14 @@
-# Đã kiểm tra restartability trước khi đưa Spring Batch lên production
+# Restartability Verified Before Deploying Spring Batch to Production
 
-Một job xử lý hàng triệu bản ghi có thể chạy hàng giờ và gặp lỗi sau khi phần lớn dữ liệu đã được ghi. Điều kiện để vận hành an toàn là **job có thể tiếp tục từ trạng thái hợp lệ sau lỗi**, không bỏ sót bản ghi, không tạo tác động nghiệp vụ trùng lặp và không phải xóa dữ liệu để chạy lại. Checklist này tập trung vào cách **chứng minh restartability bằng cấu hình, thử nghiệm gây lỗi và bằng chứng đối soát**, đặc biệt khi Spring Batch dùng multi-threaded step, parallel steps, partitioning hoặc worker phân tán.
+A job processing millions of records can run for hours and fail after most of the data has already been written. Safe operations require that **the job can resume from a valid state after failure**, without dropping records, creating duplicate business effects, or forcing you to delete data to run again. This checklist focuses on how to **prove restartability through configuration, fault-injection testing, and reconciliation evidence**, especially when Spring Batch uses multi-threaded steps, parallel steps, partitioning, or distributed workers.
 
-**Kết quả cần đạt:** trước khi bật lịch chạy production, đội phát triển và vận hành có thể trả lời bằng bằng chứng: job nào được phép restart, dùng tham số và snapshot dữ liệu nào, checkpoint nằm ở đâu, thao tác ghi có an toàn khi chạy lại không, xử lý ra sao khi tiến trình chết đột ngột, và đầu ra sau restart có đúng như một lần chạy thành công hay không.
+**Target outcome:** before enabling production schedules, development and operations teams can answer with evidence: which jobs are restartable, which parameters and data snapshot they use, where checkpoints live, whether writes are safe on re-execution, how sudden process deaths are handled, and whether post-restart output matches a single clean run.
 
-## 1. Hiểu đúng đối tượng được restart
+## 1. Understand Exactly What Is Being Restarted
 
-Trong Spring Batch, **JobInstance** được xác định bởi tên job và tập **identifying JobParameters**. Mỗi lần thực thi cùng instance tạo một **JobExecution** mới; mỗi step có **StepExecution** riêng với trạng thái, bộ đếm và **ExecutionContext** lưu tiến độ. **JobRepository** lưu các metadata đó bền vững để framework có căn cứ khôi phục công việc.
+In Spring Batch, a **JobInstance** is identified by the job name and the set of **identifying JobParameters**. Each execution of the same instance creates a new **JobExecution**; each step has its own **StepExecution** with status, counters, and an **ExecutionContext** storing progress. **JobRepository** persists this metadata durably so the framework has a basis for resuming work.
 
-Ví dụ job nhập hóa đơn có tham số định danh:
+Example of an invoice import job with identifying parameters:
 
 ~~~text
 Job name              = importInvoices
@@ -19,91 +19,91 @@ identifying parameters:
 JobInstance #117
   JobExecution #501: FAILED
     validateInput: COMPLETED
-    importInvoices: FAILED       (đã commit tới checkpoint)
-    reconcile: chưa chạy
+    importInvoices: FAILED       (committed up to checkpoint)
+    reconcile: not run yet
 
-  JobExecution #508: COMPLETED   (restart cùng JobInstance #117)
-    validateInput: được bỏ qua vì đã COMPLETED
-    importInvoices: tiếp tục từ checkpoint hợp lệ
-    reconcile: chạy và hoàn tất
+  JobExecution #508: COMPLETED   (restarted same JobInstance #117)
+    validateInput: skipped because already COMPLETED
+    importInvoices: resumed from valid checkpoint
+    reconcile: executed and completed
 ~~~
 
-Spring Batch thường bỏ qua step đã **COMPLETED** khi restart cùng JobInstance; step chưa hoàn tất được chạy lại theo cấu hình và state đã lưu. Tính chất này **không tự bảo đảm exactly-once cho nghiệp vụ**: một API bên ngoài, email, message hoặc tác dụng phụ đã xảy ra trước khi checkpoint được xác nhận vẫn có thể bị thực hiện lại.
+Spring Batch normally skips steps that are already **COMPLETED** when restarting the same `JobInstance`; incomplete steps re-run according to configuration and saved state. This behavior **does not automatically guarantee business-level exactly-once semantics**: an external API call, email, message, or side effect executed before the checkpoint was committed can still be re-executed.
 
-| Tình huống | Ý nghĩa | Cách vận hành |
+| Term | Meaning | Operational Practice |
 |---|---|---|
-| **Restart** | Chạy JobExecution tiếp theo cho **cùng JobInstance**, dùng metadata để khôi phục | Giữ nguyên identifying parameters, kiểm tra trạng thái và checkpoint |
-| **Retry** | Thử lại một thao tác lỗi trong quá trình xử lý, có giới hạn | Dùng cho lỗi tạm thời; vẫn phải xét idempotency |
-| **Rerun** | Tạo **JobInstance mới** với identifying parameters mới | Dành cho đợt xử lý mới hoặc chủ động xử lý lại, cần chính sách chống trùng |
-| **Replay** | Phát lại dữ liệu / message từ nguồn | Chỉ an toàn khi xác định phạm vi và có cơ chế idempotent hoặc bù trừ |
+| **Restart** | Run a subsequent `JobExecution` for the **same `JobInstance`**, using metadata to recover | Keep identifying parameters unchanged, verify status and checkpoint |
+| **Retry** | Re-attempt a failed operation during processing, within a cap | Used for transient errors; idempotency still required |
+| **Rerun** | Create a **new `JobInstance`** with new identifying parameters | Used for a new batch or intentional reprocessing; needs duplicate protection |
+| **Replay** | Re-emit data/messages from the source | Safe only with bounded scope and idempotency or compensation |
 
-Không tăng **run.id** hoặc đổi ngày xử lý để “restart” một instance cũ: nếu giá trị đổi là identifying parameter, framework xem đó là **instance mới**, có thể đọc lại từ đầu và bỏ qua checkpoint cũ. Ngược lại, instance đã **COMPLETED** không được khởi chạy lại theo cách restart thông thường. Với instance đang **STARTED**, **UNKNOWN** hoặc **ABANDONED**, phải xác minh trạng thái và xử lý theo quy trình phục hồi phù hợp; không giả định cứ gọi restart là được.
+Never increment **run.id** or change the processing date to "restart" an old instance: if the altered value is an identifying parameter, the framework treats it as a **new instance**, reading from the beginning and ignoring old checkpoints. Conversely, a **COMPLETED** instance cannot be launched via a normal restart. For instances in **STARTED**, **UNKNOWN**, or **ABANDONED**, verify status and follow the proper recovery procedure; never assume simply triggering restart will work.
 
-## 2. Những điều kiện phải chứng minh trước khi thử restart
+## 2. Prerequisites to Prove Before Testing Restart
 
-### 2.1. JobRepository và metadata sống qua sự cố
+### 2.1. JobRepository and Metadata Survive Failures
 
-JobRepository phải dùng kho lưu trữ bền vững, được backup, có cấu trúc schema đúng phiên bản Spring Batch, kết nối ổn định và không bị dọn dẹp metadata trong thời gian còn cần restart. Một job có thể ghi dữ liệu thành công nhưng không khôi phục được nếu mất **BATCH_JOB_INSTANCE**, **BATCH_JOB_EXECUTION**, **BATCH_STEP_EXECUTION** hoặc execution context tương ứng.
+`JobRepository` must use durable storage with backups, a schema matching your Spring Batch version, reliable connectivity, and retention that does not purge metadata while restarts may still be needed. A job can write business data successfully yet fail to recover if **BATCH_JOB_INSTANCE**, **BATCH_JOB_EXECUTION**, **BATCH_STEP_EXECUTION**, or execution contexts are lost.
 
-- Xác nhận ứng dụng restart truy cập **đúng JobRepository** của lần chạy lỗi, kể cả sau khi thay pod, máy chủ hoặc worker.
-- Xác nhận quyền đọc/ghi metadata, transaction manager, datasource, connection pool, thời gian chờ và cấu hình isolation đáp ứng tải đồng thời.
-- Xác nhận serialization của **ExecutionContext** tương thích giữa bản đang chạy và bản sẽ dùng để restart. Không tự ý đổi lớp, khóa state, định dạng serializer hoặc schema trong lúc còn instance dang dở.
-- Có chính sách backup, retention và kiểm tra phục hồi cho metadata; không xóa execution lỗi để làm dashboard “sạch”.
+- Confirm the restarting application connects to the **exact same `JobRepository`** as the failed run, even after pod, host, or worker replacement.
+- Confirm metadata read/write permissions, transaction manager, datasource, connection pool, timeouts, and isolation settings handle concurrent load.
+- Confirm **ExecutionContext** serialization compatibility between the running version and the version used for restart. Never arbitrarily rename classes, state keys, serializer formats, or schemas while incomplete instances exist.
+- Maintain backup, retention, and restore verification policies for metadata; never delete failed executions just to make dashboards look "clean".
 
-### 2.2. Identifying JobParameters và dữ liệu đầu vào bất biến
+### 2.2. Identifying JobParameters and Immutable Inputs
 
-Restart phải xử lý **cùng tập dữ liệu logic**, không phải “dữ liệu mới nhất tại thời điểm khởi động lại”.
+A restart must process **the same logical dataset**, not "the latest data at restart time".
 
-- Với file: lưu **snapshot ID**, đường dẫn bất biến, checksum, encoding và phiên bản schema; không thay nội dung tại cùng đường dẫn giữa hai execution.
-- Với database: chốt watermark, khoảng khóa hoặc phiên bản snapshot bằng identifying parameters / bảng manifest. Tránh query phụ thuộc **NOW()**, trạng thái thay đổi liên tục hay phân trang không có thứ tự ổn định.
-- Với API/queue: lưu cursor, offset, idempotency key hoặc manifest theo hợp đồng nguồn; tính lại giới hạn và offset một cách tùy tiện có thể gây mất/trùng.
-- Nếu thao tác nghiệp vụ phụ thuộc code, bảng cấu hình hay schema tham chiếu, phải kiểm tra tính tương thích khi restart sau deploy.
+- For files: store a **snapshot ID**, immutable path, checksum, encoding, and schema version; never overwrite contents at the same path between executions.
+- For databases: lock watermarks, key ranges, or snapshot versions via identifying parameters or a manifest table. Avoid queries depending on **NOW()**, continuously mutating status flags, or unstable pagination ordering.
+- For APIs/queues: persist cursors, offsets, idempotency keys, or manifests per the source contract; arbitrarily recomputing bounds or offsets can drop or duplicate items.
+- If business logic depends on code, config tables, or reference schemas, verify compatibility when restarting across deployments.
 
-Ví dụ chọn **businessDate=2026-11-25** và **inputSnapshotId=invoices-20261125-v1** làm identifying parameters. Đường dẫn vật lý có thể là thuộc tính không định danh nếu bất biến và ánh xạ ổn định, nhưng checksum/snapshot phải được kiểm chứng trước khi mở lại reader.
+For example, choose **businessDate=2026-11-25** and **inputSnapshotId=invoices-20261125-v1** as identifying parameters. The physical file path may be a non-identifying parameter if immutable and stably mapped, provided its checksum/snapshot is verified before reopening the reader.
 
-### 2.3. Reader có checkpoint đáng tin cậy
+### 2.3. Readers Have Reliable Checkpoints
 
-Reader có trạng thái phải thực hiện đúng vòng đời **ItemStream.open(ExecutionContext)**, **ItemStream.update(ExecutionContext)** và **ItemStream.close()** (nếu sử dụng ItemStream), đồng thời có tên state duy nhất trong step. Checkpoint phải chỉ đến **vị trí đã commit an toàn**; cấu hình **saveState(true)** chỉ hữu ích khi reader thực sự quản lý trạng thái và được gọi theo vòng đời chuẩn.
+Stateful readers must properly implement **ItemStream.open(ExecutionContext)**, **ItemStream.update(ExecutionContext)**, and **ItemStream.close()** (when using `ItemStream`), with a unique state name within the step. Checkpoints must point to a **safely committed position**; **saveState(true)** is only useful when the reader actually manages state and runs under the standard lifecycle.
 
-Với file reader một luồng, framework có thể lưu tiến độ đọc để tiếp tục từ dòng phù hợp sau rollback. Với reader database, cần khóa sắp xếp ổn định, tránh offset trên tập dữ liệu đang biến động, và xác định bản ghi đầu/cuối của khoảng xử lý. Nếu dùng custom reader, phải thử lỗi ở giữa chunk, không chỉ thử chạy thành công từ đầu.
+With a single-threaded file reader, the framework can persist read progress to resume at the right line after a rollback. With database readers, require a deterministic sort key, avoid offset paging on mutating datasets, and bound the read window. For custom readers, test failures mid-chunk—not just happy-path runs from start to finish.
 
-**Lưu ý:** **saveState(false)** loại bỏ cơ chế ghi checkpoint của reader tương ứng; nó không “sửa” vấn đề thread safety. Khi cố ý dùng lại dữ liệu từ đầu, chỉ được làm vậy nếu toàn bộ đường ghi và kiểm soát số lượng chịu được replay và đã có bài test chứng minh.
+**Note:** **saveState(false)** disables checkpoint persistence for that reader; it does not "fix" thread safety. Intentionally re-reading from the start is acceptable only when the entire write path and reconciliation tolerate full replay and tests prove it.
 
-### 2.4. Writer và tác động phụ phải idempotent hoặc được giao dịch hóa
+### 2.4. Writers and Side Effects Are Idempotent or Transactional
 
-Chunk-oriented step thường xử lý và commit theo từng chunk. Khi reader, dữ liệu đích và metadata dùng **cùng ranh giới giao dịch phù hợp**, rollback/commit có thể được phối hợp. Tuy nhiên, ghi qua **API HTTP, email, Kafka, storage hoặc datasource khác** không mặc nhiên nằm trong cùng một transaction với JobRepository.
+Chunk-oriented steps normally process and commit per chunk. When the reader, target data, and metadata share **compatible transaction boundaries**, commits and rollbacks can be coordinated. However, writes via **HTTP APIs, email, Kafka, object storage, or a different datasource** do not automatically share a transaction with `JobRepository`.
 
-Tình huống nguy hiểm:
+Dangerous scenario:
 
 ~~~text
-1. Worker gửi yêu cầu thanh toán sang dịch vụ ngoài -> dịch vụ đã xử lý.
-2. Worker chết trước khi ghi nhận checkpoint / xác nhận message.
-3. Job restart hoặc broker redeliver -> gửi lại yêu cầu thanh toán.
-4. Dịch vụ ngoài ghi nhận hai giao dịch nếu không có idempotency key.
+1. Worker sends a payment request to an external service -> service processes it.
+2. Worker crashes before saving checkpoint / acknowledging message.
+3. Job restarts or broker redelivers -> payment request is sent again.
+4. External service records two transactions if there is no idempotency key.
 ~~~
 
-Các biện pháp cần chọn theo nghiệp vụ: unique constraint cho **business key**, thao tác **UPSERT** có ý nghĩa idempotent, **idempotency key** ổn định giữa các lần thử, bảng **outbox/inbox**, deduplication, hoặc quy trình bù trừ có audit. Không hứa “exactly once” chỉ vì cấu hình Spring Batch bật restart.
+Select safeguards matching the business domain: unique constraints on **business keys**, idempotent **UPSERT** operations, stable **idempotency keys** across attempts, **outbox/inbox** tables, deduplication, or audited compensation workflows. Never promise "exactly once" merely because Spring Batch restart is enabled.
 
-## 3. Ví dụ: nhập file hóa đơn có thể restart
+## 3. Example: Restartable Invoice File Import
 
-Giả sử phải nhập snapshot CSV gồm 100.000 dòng, mỗi dòng có **invoice_id** và **amount**. Bảng đích có ràng buộc **UNIQUE(invoice_id)**; tất cả lần thử của cùng JobInstance sử dụng đúng một snapshot đã xác minh checksum.
+Suppose we must import a CSV snapshot of 100,000 rows, each containing **invoice_id** and **amount**. The target table has a **UNIQUE(invoice_id)** constraint; every attempt of the same `JobInstance` reads the exact same checksum-verified snapshot.
 
 ~~~sql
--- Ví dụ PostgreSQL: khóa nghiệp vụ ngăn tạo hai hóa đơn cùng ID.
+-- PostgreSQL example: business key prevents creating two invoices with the same ID.
 CREATE TABLE invoice_import (
     invoice_id BIGINT PRIMARY KEY,
     amount NUMERIC(18, 2) NOT NULL
 );
 
--- Với cùng snapshot dữ liệu, thao tác ghi lặp không thêm bản ghi trùng.
+-- With the same data snapshot, repeated writes do not insert duplicate rows.
 INSERT INTO invoice_import (invoice_id, amount)
 VALUES (:invoice_id, :amount)
 ON CONFLICT (invoice_id) DO NOTHING;
 ~~~
 
-Trong mô hình thực tế cần thêm định danh batch/tenant nếu **invoice_id** chỉ duy nhất trong một phạm vi; đồng thời phát hiện trường hợp cùng key nhưng nội dung khác, không âm thầm bỏ qua xung đột. **ON CONFLICT** ở ví dụ là cú pháp PostgreSQL, không phải SQL chạy trên mọi hệ quản trị.
+In real models, add a batch/tenant identifier if **invoice_id** is only unique within a scope; also detect same-key conflicts with differing contents rather than silently ignoring them. **ON CONFLICT** here is PostgreSQL syntax, not portable SQL across every RDBMS.
 
-Một cấu hình Spring Batch 5 theo API builder minh họa reader có checkpoint và writer idempotent:
+A Spring Batch 5 builder-style configuration illustrating a checkpointed reader and an idempotent writer:
 
 ~~~java
 @Configuration
@@ -116,7 +116,7 @@ class InvoiceImportConfiguration {
     FlatFileItemReader<InvoiceLine> invoiceReader(
             @Value("#{jobParameters['inputFile']}") String inputFile) {
         return new FlatFileItemReaderBuilder<InvoiceLine>()
-                .name("invoiceFileReader") // Khóa state ổn định trong ExecutionContext
+                .name("invoiceFileReader") // Stable state key in ExecutionContext
                 .resource(new FileSystemResource(inputFile))
                 .linesToSkip(1)
                 .delimited()
@@ -165,68 +165,68 @@ class InvoiceImportConfiguration {
 }
 ~~~
 
-Các import Java được lược bỏ để tập trung vào cơ chế. Reader trên là **stateful và dùng trong step một luồng**. Đừng gắn TaskExecutor để nhiều thread chia sẻ reader này mà chưa giải quyết thread safety và checkpoint. Giải pháp cho tải lớn thường là partition theo file/range độc lập, mỗi worker nhận reader và state riêng, sau đó đo lại throughput và độ chính xác.
+Java imports are omitted to focus on the mechanism. The reader above is **stateful and meant for a single-threaded step**. Do not attach a `TaskExecutor` to share this reader across multiple threads without solving thread safety and checkpointing. For high volume, the usual solution is partitioning into independent files/ranges so each worker gets its own reader and state, then re-measuring throughput and accuracy.
 
-Trước khi start job, cần có một bước kiểm tra **inputFile trỏ đến snapshot đúng**, checksum khớp manifest và dữ liệu không bị thay thế. Ví dụ chỉ cho thấy cách lưu offset và chặn bản ghi trùng; nó chưa bao gồm validate input, xử lý dữ liệu lỗi, quyền truy cập file hay đối soát cuối job.
+Before starting the job, include a validation step verifying that **inputFile points to the right snapshot**, the checksum matches the manifest, and data has not been swapped. This example only shows offset persistence and duplicate-row prevention; it does not cover input validation, bad-record handling, file permissions, or end-of-job reconciliation.
 
-## 4. Restartability thay đổi thế nào khi scale?
+## 4. How Does Restartability Change When Scaling?
 
-| Mô hình | Rủi ro khi restart | Kiểm tra bắt buộc |
+| Model | Restart Risks | Mandatory Verification |
 |---|---|---|
-| **Một step, một luồng** | Checkpoint sai, nguồn dữ liệu thay đổi, ghi trùng | Gây lỗi giữa chunk; đối chiếu kết quả sau restart với baseline |
-| **Multi-threaded step** | Reader/writer/state dùng chung không an toàn; thứ tự hoàn tất khác thứ tự đọc | Xác minh thread safety, state độc lập hoặc cơ chế replay idempotent; không tin vào một offset dùng chung |
-| **Parallel steps** | Step đã COMPLETED bị chạy lại do cấu hình hoặc tác động chéo giữa các step | Xác minh phụ thuộc luồng, key và phạm vi ghi; kiểm tra step được bỏ qua đúng khi restart |
-| **Local partitioning** | Trùng/gãy khoảng chia, partition name đổi giữa hai execution | Giữ ổn định partition key, giới hạn và tên step; phục hồi riêng partition lỗi |
-| **Remote partitioning** | Worker chết, kết quả đến trễ, job quản lý hiểu sai trạng thái | Metadata chung nhất quán; worker idempotent; chỉ điều phối restart khi biết worker cũ không còn ghi |
-| **Remote chunking / messaging** | Message xử lý xong nhưng ACK thất bại, message gửi lại | Dedup theo business key / message ID; thử redelivery, timeout, duplicate reply và thứ tự bất định |
+| **Single step, single thread** | Corrupt checkpoint, mutating source data, duplicate writes | Inject failure mid-chunk; reconcile post-restart output with baseline |
+| **Multi-threaded step** | Unsafe shared reader/writer/state; commit order differs from read order | Verify thread safety, isolated state, or idempotent replay; do not trust a single shared offset |
+| **Parallel steps** | Already-COMPLETED step re-runs due to config or cross-step side effects | Verify flow dependencies, keys, and write scopes; verify completed steps are skipped on restart |
+| **Local partitioning** | Overlapping/broken ranges, partition names changing between executions | Keep partition keys, bounds, and step names stable; recover failed partitions individually |
+| **Remote partitioning** | Worker dies, stale results arrive, manager misreads state | Consistent shared metadata; idempotent workers; trigger restart only after confirming old worker stopped writing |
+| **Remote chunking / messaging** | Message processed but ACK lost, message redelivered | Deduplicate by business key / message ID; test redelivery, timeouts, duplicate replies, and out-of-order arrivals |
 
-**Partitioning:** mỗi partition cần ranh giới rõ (ví dụ **id từ 1 đến 10.000**, **10.001 đến 20.000**), **ExecutionContext** riêng và tên partition ổn định để framework nhận diện step execution đã hoàn thành. Nếu dữ liệu phân hoạch lại khi restart, chỉ thay **gridSize** hoặc thuật toán chia range cũng có thể làm metadata không tương ứng, gây vùng dữ liệu chồng lấn hoặc bị bỏ sót. Việc có thể thay đổi số worker **đang xử lý các partition cố định** khác với việc tái chia partition.
+**Partitioning:** each partition needs clear boundaries (e.g., **id 1 to 10,000**, **10,001 to 20,000**), its own **ExecutionContext**, and a stable partition name so the framework recognizes completed worker step executions. If data is re-partitioned on restart, merely changing **gridSize** or the range-splitting algorithm can mismatch metadata, creating overlaps or missed ranges. Changing the number of workers **processing fixed partitions** is distinct from re-splitting partitions.
 
-**Remote chunking:** cần nắm rõ đường đi của request, response, ACK và transaction của consumer. Hãy giả định message có thể bị phát lại hoặc phản hồi về muộn, rồi chứng minh bằng kiểm thử rằng output cuối cùng vẫn chính xác.
+**Remote chunking:** trace the full path of requests, responses, ACKs, and consumer transactions. Assume messages can be replayed or replies can arrive late, and prove via tests that final output stays exact.
 
-**Multi-threaded step:** một singleton reader có trạng thái không tự an toàn khi nhiều thread cùng gọi. Ngay cả khi có đồng bộ, thứ tự các chunk commit khác nhau vẫn có thể khiến checkpoint một chiều không biểu diễn được tất cả phần việc đã hoàn tất. Phương án khả thi hơn là chia nguồn theo partition có checkpoint độc lập hoặc thiết kế replay và dedup có chủ đích; phải đo throughput sau khi tăng độ an toàn.
+**Multi-threaded step:** a stateful singleton reader is not automatically safe under concurrent calls. Even with synchronization, out-of-order chunk commits can prevent a monotonic checkpoint from representing all completed work. More reliable options are partitioning the source with independent checkpoints or designing explicit replay and deduplication; always re-measure throughput after adding safety controls.
 
-## 5. Ma trận kiểm thử lỗi bắt buộc
+## 5. Mandatory Fault-Injection Test Matrix
 
-Chuẩn bị **snapshot dữ liệu cố định** có N bản ghi hợp lệ, K bản ghi bị từ chối theo quy tắc đã biết và checksum của đầu ra kỳ vọng. Chạy baseline đến COMPLETED, chụp lại số lượng, tổng tiền, danh sách khóa nghiệp vụ và số step/partition. Mỗi kịch bản dưới đây nên chạy với **JobInstance kiểm thử riêng**, nhưng mọi lần restart bên trong kịch bản phải giữ nguyên identifying parameters.
+Prepare a **fixed data snapshot** with N valid records, K records rejected under known rules, and an expected output checksum. Run a baseline to `COMPLETED`, capturing counts, monetary totals, business key lists, and step/partition counts. Run each scenario below with **its own test `JobInstance`**, while keeping identifying parameters identical across all restarts inside that scenario.
 
-| Kịch bản gây lỗi | Kỳ vọng cần quan sát | Tiêu chí PASS |
+| Fault Scenario | Expected Observation | PASS Criterion |
 |---|---|---|
-| Throw exception **trước commit chunk** | Chunk lỗi bị rollback; restart đọc lại phần chưa commit | Không thiếu/nhân đôi dữ liệu; state đi tiếp từ checkpoint commit trước |
-| Lỗi **sau vài chunk đã commit** | Các chunk cũ còn nguyên; chỉ phần chưa hoàn tất được làm tiếp | Kết quả cuối khớp baseline, không có side effect trùng |
-| **Stop có kiểm soát**, sau đó restart | Execution chuyển sang STOPPED và lưu state hợp lệ | Restart được, các step hoàn thành được bỏ qua như thiết kế |
-| **SIGKILL / OOM / mất máy** | Metadata có thể vẫn là STARTED, worker/broker có thể còn công việc | Quy trình nhận diện execution mồ côi, xác minh worker đã dừng, khôi phục trạng thái theo hướng dẫn vận hành và restart thành công |
-| **Timeout sau khi dịch vụ ngoài xử lý thành công** | Request có thể gửi lại | Idempotency key hoặc inbox/outbox ngăn tác dụng phụ lần hai |
-| Worker của **một partition** lỗi | Các partition thành công được giữ, phần lỗi được phục hồi | Mỗi khóa nguồn đúng một kết quả logic; không thay ranh giới partition |
-| **Redelivery** cùng message | Consumer có thể xử lý hai lần | Bản ghi/trạng thái nghiệp vụ chỉ có một hiệu lực |
-| Restart sau **deploy thay đổi code/schema** | Reader, serializer hoặc query có thể không tương thích | Có chiến lược tương thích, drain hoặc migration; không làm mất state |
-| Gọi lại instance đã **COMPLETED** | Framework chặn chạy lại cùng JobInstance | Không tự tạo kết quả trùng bằng cách thay run.id |
-| **Hai operator** cùng yêu cầu restart | Có cạnh tranh vận hành | Chỉ một execution hợp lệ tiến hành; khóa/phân quyền/giám sát ngăn chạy chồng |
+| Throw exception **before chunk commit** | Failing chunk rolls back; restart re-reads uncommitted items | No missing/duplicate data; state resumes from prior committed checkpoint |
+| Failure **after several committed chunks** | Earlier chunks remain intact; only remaining work executes | Final output matches baseline, zero duplicate side effects |
+| **Controlled stop**, then restart | Execution transitions to `STOPPED` with valid state saved | Restarts cleanly, completed steps skipped as designed |
+| **SIGKILL / OOM / host loss** | Metadata may remain `STARTED`, worker/broker may still hold work | Procedure detects orphaned execution, confirms worker stopped, recovers metadata per runbook, and restarts cleanly |
+| **Timeout after external service succeeds** | Request may be re-sent | Idempotency key or inbox/outbox prevents second side effect |
+| Worker for **one partition** fails | Successful partitions are preserved; failed partition recovers | Exactly one logical result per source key; partition bounds unchanged |
+| **Redelivery** of same message | Consumer may process twice | Business record/state reflects only one effective application |
+| Restart after **code/schema deploy** | Reader, serializer, or query may be incompatible | Compatibility, drain, or migration strategy exists; no lost state |
+| Re-launch **COMPLETED** instance | Framework blocks re-running the same `JobInstance` | No forced duplicate run created by altering `run.id` |
+| **Two operators** trigger restart simultaneously | Operational race condition | Only one valid execution proceeds; locks/RBAC/monitoring prevent overlap |
 
-Khi thử crash thật, **không kỳ vọng Spring Batch tự chuyển STARTED thành FAILED** sau khi JVM bị kill: status lưu ở repository có thể chưa cập nhật. Cần quy trình recovery đã được kiểm chứng cho đúng phiên bản đang triển khai. Không tự chỉnh các bảng **BATCH_*** để vượt chặn restart nếu chưa xác minh trạng thái worker và chưa có quy trình được phê duyệt, backup, audit.
+In real crash tests, **do not expect Spring Batch to automatically turn `STARTED` into `FAILED`** after a JVM kill: repository status may remain stale. Have a verified recovery procedure for your exact deployed version. Never manually edit **BATCH_*** tables to bypass restart guards without verifying worker status and following an approved, backed-up, audited procedure.
 
-### Cách thực hiện một vòng thử minh họa
+### How to Execute a Sample Test Cycle
 
-1. Tạo snapshot 10.000 hóa đơn, checksum nguồn, manifest business keys; lưu tên job và identifying parameters. Khởi chạy job với chunk size 200.
-2. Chờ tối thiểu vài chunk commit, chủ động phát sinh lỗi tại một điểm xác định; lưu **JobExecution ID**, **StepExecution ID**, commit count, read/write count, log và trace ID.
-3. Xác nhận execution thất bại hoặc dừng đúng kỳ vọng; nếu giả lập kill, thực hiện quy trình reconciliation của execution mồ côi trước khi restart.
-4. Khởi chạy **restart cùng JobInstance**, không đổi identifying parameters hay snapshot; ghi lại JobExecution ID mới và các step được chạy/bỏ qua.
-5. Đối soát đầu ra với baseline: số lượng unique keys, tổng amount, tập khóa, checksum nếu có, số lần side effect bên ngoài và trạng thái các partition.
-6. Lặp lại tại ranh giới trước/sau commit, sau API side effect và tại worker riêng lẻ. Thử lại khi tăng worker count **mà không đổi partition manifest**.
+1. Create a 10,000-invoice snapshot, source checksum, and business-key manifest; record job name and identifying parameters. Launch the job with chunk size 200.
+2. Wait for at least a few chunks to commit, then inject a failure at a defined point; record **JobExecution ID**, **StepExecution ID**, commit count, read/write counts, logs, and trace IDs.
+3. Confirm the execution failed or stopped as expected; if simulating a kill, run the orphaned-execution reconciliation procedure before restarting.
+4. Trigger a **restart of the same `JobInstance`**, keeping identifying parameters and snapshot unchanged; record the new `JobExecution ID` and which steps executed vs. skipped.
+5. Reconcile output against the baseline: unique key count, total amount, key set, checksums if available, external side-effect counts, and partition statuses.
+6. Repeat at pre-commit and post-commit boundaries, after external API side effects, and on individual workers. Re-test after scaling worker count **without changing the partition manifest**.
 
-## 6. Bằng chứng và truy vấn đối soát
+## 6. Evidence and Reconciliation Queries
 
-Không đánh giá restart chỉ bằng **ExitStatus=COMPLETED**. Một execution hoàn tất vẫn có thể để lại bản ghi trùng, thiếu dữ liệu hoặc gọi API ngoài nhiều lần.
+Never judge restartability solely by **ExitStatus=COMPLETED**. A completed execution can still leave duplicate rows, missing records, or repeated external API calls.
 
 ~~~sql
--- Ví dụ PostgreSQL; chỉ dùng trên dataset thử nghiệm đã cô lập.
+-- PostgreSQL example; run only against an isolated test dataset.
 SELECT
     COUNT(*) AS total_rows,
     COUNT(DISTINCT invoice_id) AS unique_invoices,
     COALESCE(SUM(amount), 0) AS total_amount
 FROM invoice_import;
 
--- Theo dõi lịch sử tất cả execution của cùng một JobInstance.
+-- Track full execution history for a single JobInstance.
 SELECT
     j.JOB_INSTANCE_ID,
     e.JOB_EXECUTION_ID,
@@ -244,89 +244,89 @@ WHERE j.JOB_INSTANCE_ID = :job_instance_id
 ORDER BY e.JOB_EXECUTION_ID, s.STEP_EXECUTION_ID;
 ~~~
 
-Tùy database và phiên bản schema, cần điều chỉnh cú pháp truy vấn, kiểu bind parameter và tên schema. Các bộ đếm trong **một StepExecution** mô tả execution đó; khi restart cần xem **cả lịch sử execution** và đối soát dữ liệu nghiệp vụ, không suy số record cuối cùng chỉ từ một read_count hoặc phép cộng write_count. Nếu writer sử dụng **ON CONFLICT DO NOTHING**, số item Spring Batch chuyển vào writer cũng không nhất thiết bằng số row SQL mới được thêm.
+Adjust query syntax, bind-parameter format, and schema names for your database and schema version. Counters in **one `StepExecution`** describe only that attempt; across restarts, examine the **entire execution history** and reconcile business data rather than inferring final record counts from a single `read_count` or summing `write_count`. When a writer uses **ON CONFLICT DO NOTHING**, the number of items passed to the writer by Spring Batch does not necessarily equal the number of new SQL rows inserted.
 
-Hồ sơ kiểm thử cần lưu tối thiểu: bản Spring Batch/Boot và commit ứng dụng, snapshot/hash đầu vào, identifying parameters, cấu hình chunk/worker/partition, tập kịch bản lỗi, JobExecution ID trước/sau restart, thông tin status/checkpoint, số liệu đối soát và chữ ký xác nhận của chủ sở hữu nghiệp vụ/vận hành.
+Test records must retain at minimum: Spring Batch/Boot versions and app commit, input snapshot/hash, identifying parameters, chunk/worker/partition config, fault scenarios tested, pre/post-restart `JobExecution` IDs, status/checkpoint details, reconciliation figures, and sign-off from business/operations owners.
 
-### Chỉ số giám sát khi restart ở production
+### Production Monitoring Metrics for Restarts
 
-- **Lag và tiến độ**: thời gian từ checkpoint gần nhất, số item/chunk đã commit, số partition đang chạy/failed, độ lệch so với baseline throughput.
-- **Độ ổn định**: số lần restart trên một JobInstance, lỗi rollback/retry/skip, JobRepository deadlock hoặc timeout, worker mất heartbeat.
-- **Tính toàn vẹn**: duplicate business keys, missing keys, chênh lệch aggregate, số message redelivery, số lần gọi API trùng idempotency key.
-- **Giới hạn vận hành**: thời gian tối đa execution ở STARTED khi không còn heartbeat, số lần recovery cho phép, điều kiện cảnh báo hoặc chuyển sang xử lý thủ công.
+- **Lag and progress**: time since last checkpoint, committed items/chunks, running/failed partitions, deviation from baseline throughput.
+- **Stability**: restarts per `JobInstance`, rollback/retry/skip errors, `JobRepository` deadlocks or timeouts, worker heartbeat loss.
+- **Integrity**: duplicate business keys, missing keys, aggregate discrepancies, message redeliveries, API calls reusing idempotency keys.
+- **Operational thresholds**: max duration an execution stays `STARTED` without heartbeat, max permitted recovery attempts, alert triggers, or escalation to manual intervention.
 
-## 7. Runbook khi job production bị gián đoạn
+## 7. Runbook When a Production Job Is Interrupted
 
 ~~~mermaid
 flowchart TD
-    A[Phát hiện job gián đoạn] --> B[Thu thập JobInstance và JobExecution ID]
-    B --> C{Có worker hoặc message in-flight?}
-    C -->|Có| D[Dừng hoặc cô lập công việc cũ, xác minh side effect]
-    C -->|Không| E[Kiểm tra JobRepository và checkpoint]
+    A[Detect interrupted job] --> B[Collect JobInstance and JobExecution IDs]
+    B --> C{Any workers or messages in-flight?}
+    C -->|Yes| D[Stop or isolate stale work, verify side effects]
+    C -->|No| E[Inspect JobRepository and checkpoints]
     D --> E
-    E --> F{Input snapshot và code còn tương thích?}
-    F -->|Không| G[Escalate: khôi phục snapshot hoặc lập kế hoạch migration]
-    F -->|Có| H{Trạng thái có cho phép restart?}
-    H -->|Không| I[Recovery metadata theo quy trình được phê duyệt]
-    H -->|Có| J[Restart cùng JobInstance]
+    E --> F{Input snapshot and code still compatible?}
+    F -->|No| G[Escalate: restore snapshot or plan migration]
+    F -->|Yes| H{Does status allow restart?}
+    H -->|No| I[Recover metadata per approved procedure]
+    H -->|Yes| J[Restart same JobInstance]
     I --> J
-    J --> K[Giám sát step, partition, retry và side effect]
-    K --> L[Đối soát kết quả nghiệp vụ và lưu bằng chứng]
+    J --> K[Monitor steps, partitions, retries, and side effects]
+    K --> L[Reconcile business results and store evidence]
 ~~~
 
-Trước thao tác restart, operator cần kiểm tra lần lượt: **(1)** phạm vi dữ liệu và identifying parameters, **(2)** execution/step đang ở trạng thái nào, **(3)** worker cũ đã ngừng ghi hay chưa, **(4)** metadata và checkpoint còn nguyên, **(5)** code/schema/input còn tương thích, **(6)** writer và API ngoài có bảo vệ khi retry hay không.
+Before restarting, an operator must check in order: **(1)** data scope and identifying parameters, **(2)** current execution/step status, **(3)** whether old workers have stopped writing, **(4)** whether metadata and checkpoints are intact, **(5)** whether code/schema/inputs remain compatible, and **(6)** whether the writer and external APIs protect against retries.
 
-Khi metadata cho phép restart, thực hiện qua **JobOperator** hoặc hệ thống điều phối đã tích hợp Spring Batch; chẳng hạn ở các phiên bản hỗ trợ API tương ứng, **JobOperator.restart(failedExecutionId)** tạo execution mới cho instance cũ. Không gọi một job mới với tham số định danh tùy ý chỉ để vượt lỗi. Nếu xuất hiện **UNKNOWN**, **ABANDONED**, execution mồ côi hoặc worker chưa xác định trạng thái, thực hiện recovery được phê duyệt trước.
+When metadata allows restarting, trigger it via **JobOperator** or your integrated batch orchestrator; for example, in versions supporting it, **JobOperator.restart(failedExecutionId)** creates a new execution for the existing instance. Never launch a new job with arbitrary identifying parameters just to bypass a failure. If **UNKNOWN**, **ABANDONED**, orphaned executions, or workers of unknown state appear, run the approved recovery procedure first.
 
-Sau restart, giám sát cho tới trạng thái kết thúc, sau đó đối soát dữ liệu và tác động phụ độc lập với status của framework. Nếu sai lệch, đưa instance vào quy trình xử lý sự cố, không liên tục restart để thử may rủi.
+After restart, monitor through terminal completion, then reconcile data and side effects independently of framework status. If discrepancies appear, route the instance into incident response rather than repeatedly restarting on luck.
 
-## 8. Checklist ký duyệt production
+## 8. Production Sign-Off Checklist
 
-Chỉ đánh dấu **Đạt** khi có bằng chứng, test case hoặc tài liệu vận hành gắn với từng mục.
+Mark **Passed** only when verifiable evidence, test cases, or operational runbooks are attached to each item.
 
-| Hạng mục kiểm tra | Bằng chứng tối thiểu | Đạt khi |
+| Verification Item | Minimum Evidence | Passed When |
 |---|---|---|
-| **[ ] Instance identity** | Danh sách identifying JobParameters và quy tắc đặt batch/snapshot ID | Restart giữ nguyên instance; rerun có quy trình riêng |
-| **[ ] Input reproducibility** | Manifest, checksum, watermark và quy tắc đóng băng đầu vào | Hai execution đọc cùng dữ liệu logic |
-| **[ ] Metadata durability** | Test mất pod/host, backup/restore JobRepository, retention | Metadata và ExecutionContext vẫn truy cập được |
-| **[ ] Checkpoint correctness** | Test lỗi trước và sau commit, log và state trước/sau restart | Không bỏ sót hay xử lý sai vùng đã commit |
-| **[ ] Step lifecycle** | Lịch sử JobExecution/StepExecution của test restart | Step COMPLETED được bỏ qua; step lỗi tiếp tục đúng |
-| **[ ] Reader safety** | Review ItemStream, state key, sort/range và thread safety | Không chia sẻ state sai giữa các thread |
-| **[ ] Writer idempotency** | Unique constraints, upsert/dedup hoặc outbox, test duplicate request | Chạy lại không tạo hiệu lực nghiệp vụ thứ hai |
-| **[ ] Partition stability** | Manifest partition key/range và test worker failure | Không đổi partition identity khi restart |
-| **[ ] Distributed recovery** | Test worker crash, message redelivery, timeout, reply đến muộn | Không có worker cũ và mới ghi chồng ngoài kiểm soát |
-| **[ ] Deploy compatibility** | Test restart qua bản phát hành hoặc quy trình drain/migrate | Serializer, schema và code tương thích |
-| **[ ] Stale execution recovery** | Runbook xử lý STARTED mồ côi, người chịu trách nhiệm, audit | Có thể phục hồi an toàn khi crash đột ngột |
-| **[ ] Data reconciliation** | SQL/checksum/tổng tiền/unique business keys so với baseline | Không thiếu/trùng/sai giá trị và side effect |
-| **[ ] Observability** | Dashboard, alert, trace ID, Execution ID và cảnh báo SLA | Nhận biết được stuck execution và sai lệch sớm |
-| **[ ] Operator drill** | Biên bản diễn tập restart, thời gian phục hồi và kết quả | Người trực triển khai đúng runbook và đạt RTO/RPO đã thống nhất |
+| **[ ] Instance identity** | List of identifying `JobParameters` and batch/snapshot ID naming rules | Restarts preserve the instance; reruns follow a separate procedure |
+| **[ ] Input reproducibility** | Manifests, checksums, watermarks, and input-freezing rules | Two executions read the exact same logical dataset |
+| **[ ] Metadata durability** | Pod/host loss test, `JobRepository` backup/restore, retention policy | Metadata and `ExecutionContext` remain accessible |
+| **[ ] Checkpoint correctness** | Pre/post-commit failure tests, pre/post-restart logs and states | Committed regions are neither skipped nor misprocessed |
+| **[ ] Step lifecycle** | `JobExecution`/`StepExecution` history from restart tests | `COMPLETED` steps are skipped; failed steps resume cleanly |
+| **[ ] Reader safety** | Review of `ItemStream`, state keys, sort/range, and thread safety | No unsafe state sharing across threads |
+| **[ ] Writer idempotency** | Unique constraints, upsert/dedup or outbox, duplicate-request tests | Re-execution produces no second business effect |
+| **[ ] Partition stability** | Partition key/range manifest and worker failure tests | Partition identities stay unchanged on restart |
+| **[ ] Distributed recovery** | Worker crash, message redelivery, timeout, and late-reply tests | Old and new workers cannot overlap writes uncontrolled |
+| **[ ] Deploy compatibility** | Cross-release restart test or drain/migrate procedure | Serializers, schemas, and code remain compatible |
+| **[ ] Stale execution recovery** | Runbook for orphaned `STARTED` executions, owner, audit trail | Safe recovery possible after abrupt crashes |
+| **[ ] Data reconciliation** | SQL/checksum/totals/unique business keys vs. baseline | Zero missing/duplicate/corrupted values or side effects |
+| **[ ] Observability** | Dashboards, alerts, trace IDs, Execution IDs, and SLA alerts | Stuck executions and data drift are detected early |
+| **[ ] Operator drill** | Restart drill log, recovery duration, and outcomes | On-call follows runbook accurately within agreed RTO/RPO |
 
-**Điều kiện chặn phát hành:** chưa có test crash và restart thành công; dữ liệu nguồn có thể thay đổi mà không có snapshot/watermark; writer gây side effect lặp không được kiểm soát; reader không an toàn khi tăng concurrency; không có cách xử lý execution STARTED mồ côi; hoặc thiếu phép đối soát nghiệp vụ sau restart.
+**Release blockers:** no successful crash-and-restart test; source data can mutate without a snapshot/watermark; writer creates uncontrolled duplicate side effects; reader is unsafe under higher concurrency; no procedure exists for orphaned `STARTED` executions; or post-restart business reconciliation is missing.
 
-## 9. Những ngộ nhận hay gặp
+## 9. Common Misconceptions
 
-**“Job có JobRepository nên chắc chắn restart được.”** Repository lưu metadata, nhưng không bảo đảm input bất biến, reader khôi phục đúng, hoặc external side effect không lặp. Cần test đầu cuối.
+**"The job uses `JobRepository`, so it is guaranteed restartable."** The repository stores metadata, but does not guarantee immutable inputs, accurate reader recovery, or non-duplicating external side effects. End-to-end testing is mandatory.
 
-**“Có retry rồi thì không cần restart.”** Retry giải quyết lỗi trong execution đang chạy. Crash tiến trình, mất host hoặc stop có kiểm soát là tình huống phục hồi JobInstance sau đó.
+**"We have retry configured, so we don't need restart."** Retry handles errors inside an active execution. Process crashes, host loss, or controlled stops require recovering the `JobInstance` afterward.
 
-**“Chỉ cần tăng run.id và chạy lại.”** Nếu run.id là identifying parameter, đó là JobInstance mới, checkpoint cũ không được sử dụng. Hậu quả có thể là replay toàn bộ đầu vào.
+**"Just increment `run.id` and run again."** If `run.id` is an identifying parameter, that creates a brand-new `JobInstance` and ignores old checkpoints, potentially replaying the entire input.
 
-**“Mọi step sẽ tự chạy lại từ đầu.”** Với restart thông thường, step đã COMPLETED được bỏ qua. Cấu hình **allowStartIfComplete(true)** thay đổi hành vi và cần mục đích rõ ràng; **startLimit** có thể chặn số lần chạy step. Ở cấp job, cấu hình không cho restart như **preventRestart()** cũng phải được xem xét.
+**"Every step will automatically restart from the beginning."** In a normal restart, `COMPLETED` steps are skipped. **allowStartIfComplete(true)** changes this behavior and requires an explicit reason; **startLimit** can cap step attempts. At the job level, settings disabling restarts such as **preventRestart()** must also be checked.
 
-**“Đặt saveState(false) là xử lý được parallelism.”** Cách này không cho reader lưu checkpoint; chỉ chấp nhận khi replay được thiết kế, có khóa nghiệp vụ và đối soát toàn bộ.
+**"Setting `saveState(false)` solves parallelism."** That disables reader checkpoints; it is acceptable only when full replay is intentionally designed with business keys and complete reconciliation.
 
-**“Step COMPLETED nghĩa là nghiệp vụ exactly-once.”** Framework có thể đã hoàn thành xử lý chunk nhưng ngoại tác qua API hoặc message có ngữ nghĩa at-least-once. Hãy kiểm tra bằng business key và idempotency key.
+**"Step `COMPLETED` means business exactly-once."** The framework may have finished chunk processing while external APIs or messages follow at-least-once semantics. Verify using business keys and idempotency keys.
 
-## 10. Bài thực hành tự kiểm tra
+## 10. Self-Check Practice Exercise
 
-Chọn một job thực tế đang chạy lâu hoặc có partition. Lập bảng ba cột **failure point – checkpoint kỳ vọng – bằng chứng không trùng/mất dữ liệu** cho ít nhất bốn thời điểm: trước commit, sau commit, worker mất kết nối và trước ACK message. Dùng snapshot cố định để chạy thử, lưu lại hai JobExecution cùng JobInstance và đối chiếu tập business keys với baseline.
+Choose an actual long-running or partitioned job. Build a three-column table—**failure point – expected checkpoint – proof of zero duplicates/data loss**—for at least four moments: pre-commit, post-commit, worker disconnect, and pre-message-ACK. Test with a fixed snapshot, capture two `JobExecution` runs under the same `JobInstance`, and reconcile the business-key set against the baseline.
 
-Tự trả lời các câu hỏi sau trước khi đánh dấu hoàn thành checklist:
+Answer these questions yourself before checking off the checklist item:
 
-1. Nếu worker bị kill ngay sau khi API ngoài nhận request thành công, thao tác nào ngăn gọi lặp có tác dụng nghiệp vụ?
-2. Nếu deployment thay reader hoặc serializer trong khi còn execution lỗi, làm thế nào biết ExecutionContext cũ có đọc được?
-3. Nếu tăng số worker từ 4 lên 8, partition key/range nào phải giữ cố định để restart không mất hoặc trùng dữ liệu?
-4. Nếu JobRepository ghi **STARTED** nhưng không còn process, operator xác minh điều gì trước khi recovery?
-5. Số liệu nào chứng minh đầu ra đúng, kể cả khi **read_count** và **write_count** giữa các lần thực thi khác nhau?
+1. If a worker is killed right after an external API accepts a request, what prevents a retry from triggering a second business effect?
+2. If a deployment alters a reader or serializer while failed executions still exist, how do you verify old `ExecutionContext` entries remain readable?
+3. If worker count scales from 4 to 8, which partition keys/ranges must remain fixed so restarts neither drop nor duplicate data?
+4. If `JobRepository` shows **STARTED** with no live process remaining, what must the operator verify before recovery?
+5. Which metrics prove output correctness even when **read_count** and **write_count** differ across executions?
 
-**Tiêu chuẩn hoàn thành bài học:** người học trình bày được khác biệt restart/retry/rerun, giải thích cơ chế checkpoint của JobRepository và ItemStream, thực hiện được test crash có kiểm soát, restart đúng instance và cung cấp bằng chứng nghiệp vụ không thiếu/trùng dữ liệu trong kiến trúc scale đã chọn. Chỉ khi đáp ứng các điều đó, mục **“Đã kiểm tra restartability”** trong checklist production mới thực sự được xác nhận.
+**Lesson completion standard:** the learner can explain the differences among restart/retry/rerun, describe the checkpoint mechanism of `JobRepository` and `ItemStream`, execute a controlled crash test, restart the exact instance, and provide business evidence of zero missing or duplicate data under the chosen scaling architecture. Only when these criteria are met is **"Restartability verified"** on the production checklist truly confirmed.

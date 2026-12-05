@@ -1,47 +1,47 @@
-# Kiểu trả về Optional, danh sách và kết quả không tồn tại
+# Return Types: Optional, Lists, and Missing Results
 
-Trong chương **Repository** của **SPRING_DATA_COUCHBASE**, sau khi định nghĩa entity và các phương thức truy cập Couchbase, một câu hỏi quan trọng là: **phương thức sẽ trả về gì nếu không tìm thấy document nào?** Tầng repository cần biểu diễn đúng trường hợp này để service, API và giao diện người dùng xử lý nhất quán.
+In the **Repository** chapter of **SPRING_DATA_COUCHBASE**, after defining entities and Couchbase access methods, an important question arises: **what should a method return when no document is found?** The repository layer must represent this case accurately so services, APIs, and user interfaces handle it consistently.
 
-Spring Data Couchbase có thể đọc một document bằng khóa thông qua **KV API**, hoặc tìm nhiều document dựa trên trường JSON thông qua **SQL++**. Vì vậy, kiểu trả về không chỉ ảnh hưởng cú pháp Java, mà còn thể hiện **số lượng kết quả mong đợi**, ngữ nghĩa “không tồn tại”, cách xử lý lỗi và khả năng phân trang.
+Spring Data Couchbase can read a single document by key via the **KV API**, or search for multiple documents by JSON fields via **SQL++**. Consequently, the return type affects not only Java syntax, but also **expected result cardinality**, "not found" semantics, error handling, and pagination capabilities.
 
-Bài này tập trung vào `Optional<T>`, các kiểu kết quả tập hợp như `List<T>`, `Iterable<T>`, `Page<T>` và trường hợp không tìm thấy; đồng thời liên hệ với thiết kế document key, bucket/scope/collection, chỉ mục SQL++, TTL, CAS và API reactive trong tầng truy cập dữ liệu.
+This lesson focuses on `Optional<T>`, collection result types such as `List<T>`, `Iterable<T>`, `Page<T>`, and missing-result cases, while connecting them to document key design, bucket/scope/collection, SQL++ indexes, TTL, CAS, and reactive APIs in the data access layer.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Dùng `Optional<Customer>` để biểu diễn **có hoặc không có một document** được tìm theo ID.
-- Dùng `List<Customer>` để biểu diễn **0 đến nhiều kết quả** của một truy vấn.
-- Phân biệt `Optional.empty()`, `List.of()` và **lỗi thực thi** như timeout, thiếu index hoặc xung đột ánh xạ.
-- Nhận biết khi nào phương thức query khai báo `Optional<T>` có thể gặp **nhiều hơn một kết quả**, và vì sao `Optional` không tạo ràng buộc duy nhất trong dữ liệu.
-- Thiết kế service/API xử lý không tìm thấy, danh sách rỗng và lỗi kết nối khác nhau.
-- Hiểu phiên bản tương đương trong reactive repository: `Mono<T>`, `Flux<T>`, `Mono.empty()` và `Flux.empty()`.
+- Use `Optional<Customer>` to represent **presence or absence of a single document** looked up by ID.
+- Use `List<Customer>` to represent **0 to many results** from a query.
+- Distinguish `Optional.empty()`, `List.of()`, and **execution errors** such as timeouts, missing indexes, or mapping conflicts.
+- Recognize when a query method declaring `Optional<T>` may encounter **more than one result**, and why `Optional` does not enforce uniqueness in data.
+- Design services/APIs that handle not-found, empty lists, and connection errors differently.
+- Understand the reactive repository equivalents: `Mono<T>`, `Flux<T>`, `Mono.empty()`, and `Flux.empty()`.
 
-## 2. Trước tiên, xác định truy vấn mong đợi bao nhiêu kết quả
+## 2. First, Determine How Many Results the Query Expects
 
-Kiểu trả về nên được lựa chọn theo **ngữ nghĩa dữ liệu** chứ không chỉ theo cách muốn hiển thị màn hình.
+The return type should be chosen based on **data semantics**, not solely on how a UI screen renders data.
 
-| Câu hỏi của ứng dụng | Phương thức ví dụ | Kiểu trả về phù hợp | Nếu không có kết quả |
+| Application question | Example method | Suitable return type | If no results exist |
 | --- | --- | --- | --- |
-| Document có key chính xác `customer::tenant-a::C102` là gì? | `findById(id)` | `Optional<Customer>` | `Optional.empty()` |
-| Có đúng một customer cho cặp tenant và mã khách hàng? | `findByTenantIdAndCustomerCode(...)` | `Optional<Customer>` khi dữ liệu bảo đảm tối đa một hàng | `Optional.empty()` |
-| Tenant A có những customer ACTIVE nào? | `findByTenantIdAndStatus(...)` | `List<Customer>` | Danh sách rỗng |
-| Lấy tập document theo các ID được chọn | `findAllById(ids)` | `Iterable<Customer>` theo giao diện CRUD | Iterable không có phần tử |
-| Duyệt danh sách lớn theo trang | `findByTenantId(..., Pageable)` | `Page<Customer>` hoặc kiểu phân trang được hỗ trợ | Trang không có phần tử |
-| Kiểm tra có document mang key không | `existsById(id)` | `boolean` | `false` |
-| Đếm những document phù hợp điều kiện | `countByTenantId(...)` | `long` | `0` |
+| What is the document with exact key `customer::tenant-a::C102`? | `findById(id)` | `Optional<Customer>` | `Optional.empty()` |
+| Is there exactly one customer for a tenant and customer code pair? | `findByTenantIdAndCustomerCode(...)` | `Optional<Customer>` when data guarantees at most one row | `Optional.empty()` |
+| Which ACTIVE customers does tenant A have? | `findByTenantIdAndStatus(...)` | `List<Customer>` | Empty list |
+| Fetch a set of documents for selected IDs | `findAllById(ids)` | `Iterable<Customer>` per CRUD contract | Empty Iterable |
+| Browse a large list page by page | `findByTenantId(..., Pageable)` | `Page<Customer>` or supported pagination type | Empty page |
+| Check whether a document with the key exists | `existsById(id)` | `boolean` | `false` |
+| Count documents matching criteria | `countByTenantId(...)` | `long` | `0` |
 
-Cần nhớ **ba trường hợp khác nhau**:
+Remember **three distinct situations**:
 
-1. **Không tìm thấy nhưng thao tác hợp lệ:** là kết quả bình thường; trả `Optional.empty()`, tập hợp rỗng, `false` hoặc `0`.
-2. **Có nhiều kết quả ngoài dự kiến:** nếu ứng dụng yêu cầu tối đa một document mà query khớp nhiều document, đây là vấn đề về **cardinality** hoặc dữ liệu không nhất quán, không nên âm thầm chọn hàng đầu tiên.
-3. **Không thể thực thi thao tác:** kết nối bị lỗi, timeout, thiếu index, không đủ quyền hoặc mapping sai. Đây là **lỗi**, không phải kết quả rỗng.
+1. **Not found, valid operation:** a normal result; return `Optional.empty()`, an empty collection, `false`, or `0`.
+2. **Unexpectedly multiple results:** if the application expects at most one document yet the query matches multiple documents, this is a **cardinality** or data-inconsistency issue, and should not silently pick the first row.
+3. **Operation could not execute:** connection failure, timeout, missing index, insufficient permissions, or mapping error. This is an **error**, not an empty result.
 
-Không nên bắt mọi exception rồi trả `Optional.empty()` vì hành vi đó biến sự cố hệ thống thành thông báo sai rằng document không tồn tại.
+Never catch all exceptions and return `Optional.empty()`, because doing so turns system failures into a false claim that the document does not exist.
 
-## 3. Mô hình ví dụ: document key và trường JSON
+## 3. Example Model: Document Key and JSON Fields
 
-Giả sử ứng dụng dùng:
+Suppose the application uses:
 
 ```text
 Bucket:      appdata
@@ -49,7 +49,7 @@ Scope:       sales
 Collection:  customers
 ```
 
-Document khách hàng thứ nhất:
+First customer document:
 
 ```text
 Document key: customer::tenant-a::C102
@@ -64,7 +64,7 @@ Document key: customer::tenant-a::C102
 }
 ```
 
-Document thứ hai:
+Second document:
 
 ```text
 Document key: customer::tenant-a::C103
@@ -79,13 +79,13 @@ Document key: customer::tenant-a::C103
 }
 ```
 
-Couchbase có **document key** riêng với phần JSON. Spring Data dùng `@Id` để ánh xạ key. Trường `customerCode` chỉ là dữ liệu nghiệp vụ; không mặc nhiên trở thành khóa tra cứu của `findById`.
+Couchbase keeps the **document key** separate from the JSON payload. Spring Data uses `@Id` to map the key. The `customerCode` field is merely business data; it does not automatically become the lookup key for `findById`.
 
-Ví dụ `repository.findById("C102")` **không** truy cập document có key `customer::tenant-a::C102`. Cần cung cấp key chính xác hoặc dùng truy vấn theo thuộc tính `customerCode`.
+For example, `repository.findById("C102")` does **not** access the document with key `customer::tenant-a::C102`. You must supply the exact key or query by the `customerCode` property.
 
-## 4. Khai báo entity và repository
+## 4. Declaring Entity and Repository
 
-### 4.1. Entity `Customer`
+### 4.1. The `Customer` Entity
 
 ```java
 package com.example.customer;
@@ -186,14 +186,14 @@ public class Customer {
 }
 ```
 
-- `@Document` cho biết đây là entity Couchbase.
-- `@Id String id` chứa **document key**, độc lập với giá trị `customerCode` bên trong JSON.
-- `@Scope` và `@Collection` chọn nơi ánh xạ document; bucket lấy từ cấu hình kết nối.
-- `@Version` hỗ trợ optimistic locking bằng CAS trong các thao tác ghi, **không quyết định** `findById` trả `Optional` hay danh sách.
+- `@Document` marks this as a Couchbase entity.
+- `@Id String id` holds the **document key**, independent of the `customerCode` value inside the JSON.
+- `@Scope` and `@Collection` choose where documents map; the bucket comes from connection configuration.
+- `@Version` supports CAS optimistic locking on writes; it **does not decide** whether `findById` returns `Optional` or a list.
 
-Giả định bucket, scope, collection và quyền truy cập đã được cấu hình. Việc thêm annotation không tự tạo keyspace trên server.
+Assume the bucket, scope, collection, and permissions are already configured. Adding annotations does not automatically create the keyspace on the server.
 
-### 4.2. Repository khai báo theo số kết quả mong đợi
+### 4.2. Repository Declared by Expected Cardinality
 
 ```java
 package com.example.customer;
@@ -205,43 +205,43 @@ import org.springframework.data.couchbase.repository.CouchbaseRepository;
 public interface CustomerRepository
         extends CouchbaseRepository<Customer, String> {
 
-    // Tìm tối đa một customer theo định danh nghiệp vụ:
+    // Find at most one customer by business identifier:
     Optional<Customer> findByTenantIdAndCustomerCode(
             String tenantId, String customerCode);
 
-    // Trả 0..n customer thuộc tenant và trạng thái:
+    // Return 0..n customers for tenant and status:
     List<Customer> findByTenantIdAndStatus(
             String tenantId, String status);
 
-    // Trả 0..n customer thuộc tenant:
+    // Return 0..n customers for tenant:
     List<Customer> findByTenantId(String tenantId);
 
-    // Đếm customer thuộc một tenant:
+    // Count customers belonging to a tenant:
     long countByTenantId(String tenantId);
 }
 ```
 
-Các phương thức kế thừa như `findById`, `existsById` và `findAllById` hoạt động theo document key. Các phương thức `findByTenantId...` là **derived queries**, thường thực thi bằng SQL++ và cần index phù hợp.
+Inherited methods like `findById`, `existsById`, and `findAllById` operate by document key. Methods like `findByTenantId...` are **derived queries**, typically executed via SQL++ and requiring appropriate indexes.
 
-Khai báo `Optional<Customer> findByTenantIdAndCustomerCode(...)` thể hiện **kỳ vọng tối đa một kết quả ở tầng Java**, nhưng không tự tạo unique index/ràng buộc duy nhất cho bộ hai trường JSON. Độ duy nhất phải được bảo vệ bằng quy ước document key và thiết kế nghiệp vụ phù hợp.
+Declaring `Optional<Customer> findByTenantIdAndCustomerCode(...)` expresses **an expectation of at most one result at the Java layer**, but does not create a unique index/constraint on those two JSON fields. Uniqueness must be enforced through document key conventions and appropriate business design.
 
-## 5. `Optional<T>`: một document có thể không tồn tại
+## 5. `Optional<T>`: A Single Document That May Not Exist
 
-### 5.1. `findById` trả về `Optional<Customer>`
+### 5.1. `findById` Returns `Optional<Customer>`
 
 ```java
 String key = "customer::tenant-a::C102";
 Optional<Customer> found = repository.findById(key);
 ```
 
-Hai trường hợp hợp lệ:
+Two valid cases:
 
-- Key tồn tại và document ánh xạ được: `found.isPresent() == true`.
-- Key không tồn tại trong collection được repository chọn: `found.isEmpty() == true`.
+- Key exists and document maps cleanly: `found.isPresent() == true`.
+- Key does not exist in the collection selected by the repository: `found.isEmpty() == true`.
 
-`Optional<Customer>` là **đối tượng bao**; chính kết quả Optional không nên là `null`. `Optional.empty()` biểu thị không có đối tượng `Customer`, không phải một `Customer` có mọi trường bằng `null`.
+`Optional<Customer>` is a **wrapper object**; the Optional result itself should never be `null`. `Optional.empty()` indicates no `Customer` object exists, not a `Customer` whose fields are all `null`.
 
-Đọc an toàn:
+Safe reading:
 
 ```java
 Optional<Customer> found =
@@ -251,85 +251,85 @@ found.ifPresent(customer ->
         System.out.println(customer.getDisplayName()));
 ```
 
-Hoặc chuyển thành kết quả nghiệp vụ bắt buộc phải tồn tại:
+Or convert into a business-required result:
 
 ```java
 Customer customer = repository.findById(
         "customer::tenant-a::C102")
     .orElseThrow(() ->
         new CustomerNotFoundException(
-            "Không tìm thấy customer"));
+            "Customer not found"));
 ```
 
-Trong ví dụ trên, `CustomerNotFoundException` là exception do ứng dụng tự định nghĩa; mã triển khai sẽ có trong phần service.
+In the example above, `CustomerNotFoundException` is an application-defined exception; its implementation appears in the service section.
 
-### 5.2. Không gọi `get()` khi chưa kiểm tra
+### 5.2. Do Not Call `get()` Without Checking
 
-Cách viết dễ lỗi:
+Error-prone style:
 
 ```java
-// Có thể ném NoSuchElementException khi key không tồn tại:
+// May throw NoSuchElementException when the key does not exist:
 Customer customer = repository.findById(key).get();
 ```
 
-Thay bằng một trong các lựa chọn:
+Replace with one of these options:
 
 ```java
-// Trường hợp không tìm thấy là bình thường:
+// When not found is normal:
 repository.findById(key)
         .ifPresent(this::processCustomer);
 
-// Trường hợp bắt buộc phải tồn tại:
+// When existence is required:
 Customer customer = repository.findById(key)
         .orElseThrow(() -> new CustomerNotFoundException(key));
 
-// Trường hợp cần chuyển đổi dữ liệu nếu có:
+// When transforming data if present:
 Optional<String> displayName = repository.findById(key)
         .map(Customer::getDisplayName);
 ```
 
-Đoạn `this::processCustomer` chỉ minh họa trong một lớp có phương thức `processCustomer(Customer)`. Nếu không có phương thức đó, dùng lambda trực tiếp như ví dụ trước.
+`this::processCustomer` is only illustrative inside a class defining a `processCustomer(Customer)` method. Without such a method, pass a lambda directly as in the previous example.
 
-### 5.3. `orElse` khác `orElseGet`
+### 5.3. `orElse` Differs from `orElseGet`
 
 ```java
 Customer fallback = new Customer(
-        key, "tenant-a", "C102", "Chưa xác định", "UNKNOWN");
+        key, "tenant-a", "C102", "Unidentified", "UNKNOWN");
 
-// fallback được tạo trước khi orElse chạy:
+// fallback is constructed before orElse runs:
 Customer first = repository.findById(key)
         .orElse(fallback);
 
-// Supplier chỉ được gọi khi Optional rỗng:
+// Supplier is invoked only when Optional is empty:
 Customer second = repository.findById(key)
         .orElseGet(() -> new Customer(
                 key, "tenant-a", "C102",
-                "Chưa xác định", "UNKNOWN"));
+                "Unidentified", "UNKNOWN"));
 ```
 
-`orElse(...)` đánh giá đối số trước khi quyết định dùng hay không; `orElseGet(...)` chỉ gọi supplier khi không có giá trị. Tuy nhiên, trong tầng truy cập dữ liệu, **không nên tự tạo một customer giả** nếu nghiệp vụ thực sự cần biết rằng document không tồn tại. Dữ liệu fallback có thể phù hợp cho hiển thị, nhưng cần phân biệt với entity thực sự lưu trong Couchbase.
+`orElse(...)` evaluates its argument before deciding whether to use it; `orElseGet(...)` invokes the supplier only when no value is present. However, in the data access layer, **do not fabricate a fake customer** when business logic genuinely needs to know the document does not exist. Fallback data may suit display logic, but must be kept distinct from entities actually stored in Couchbase.
 
-### 5.4. `Optional.empty()` không chứng minh customer không tồn tại ở mọi nơi
+### 5.4. `Optional.empty()` Does Not Prove a Customer Exists Nowhere
 
-Một `findById(key)` trả Optional rỗng cho biết không tìm được document theo **key và collection hiện tại** tại thời điểm thao tác. Cần kiểm tra thêm khi kết quả bất ngờ:
+A `findById(key)` returning an empty Optional means no document was found for **the current key and collection** at the time of the operation. Check further when the result is unexpected:
 
-- Key có đúng tiền tố và quy tắc chữ hoa/chữ thường không?
-- Repository có đang ánh xạ đúng bucket, scope và collection không?
-- Document có bị xóa hoặc hết hạn TTL không?
-- Dữ liệu có nằm ở collection khác không?
+- Does the key follow the exact prefix and casing rules?
+- Is the repository mapped to the right bucket, scope, and collection?
+- Was the document deleted or expired via TTL?
+- Does the data reside in another collection?
 
-Kết quả rỗng là thông tin đúng trong phạm vi truy cập cụ thể, không phải kết luận toàn cục rằng mã khách hàng chưa từng được lưu.
+An empty result is an accurate fact within a specific access scope, not a global proof that the customer code was never saved.
 
-## 6. `List<T>`: truy vấn có thể trả 0 đến nhiều document
+## 6. `List<T>`: Queries That May Return 0 to Many Documents
 
-Một danh sách trả về cho phép biểu diễn cả không kết quả, một kết quả và nhiều kết quả mà không cần phân biệt kiểu.
+Returning a list represents zero results, one result, and many results uniformly without changing the return type.
 
 ```java
 List<Customer> active = repository
         .findByTenantIdAndStatus("tenant-a", "ACTIVE");
 
 if (active.isEmpty()) {
-    System.out.println("Không có customer ACTIVE");
+    System.out.println("No ACTIVE customers");
 } else {
     for (Customer customer : active) {
         System.out.println(customer.getCustomerCode());
@@ -337,37 +337,37 @@ if (active.isEmpty()) {
 }
 ```
 
-Trong giao diện repository Spring Data, phương thức khai báo trả collection thường trả về **collection rỗng** khi không có phần tử, thay vì trả `null`. Vì vậy, cách xử lý tự nhiên là `isEmpty()` và `size()`.
+In Spring Data repository contracts, methods declared to return a collection normally return an **empty collection** when no items match, rather than returning `null`. Thus, `isEmpty()` and `size()` are the natural handling style.
 
-| Kết quả thực tế | Giá trị của `List<Customer>` | Hành vi phù hợp |
+| Actual result | Value of `List<Customer>` | Appropriate behavior |
 | --- | --- | --- |
-| Không có customer khớp điều kiện | `[]` | Hiển thị “Chưa có kết quả”, API trả `[]` |
-| Có đúng một customer | `[customerA]` | Duyệt một phần tử |
-| Có ba customer | `[customerA, customerB, customerC]` | Duyệt ba phần tử, phân trang nếu cần |
-| SQL++ timeout/thiếu index | Exception | Xử lý lỗi hệ thống, **không** trả `[]` giả |
+| No customer matches criteria | `[]` | Show "No results yet"; API returns `[]` |
+| Exactly one customer | `[customerA]` | Iterate one element |
+| Three customers | `[customerA, customerB, customerC]` | Iterate three elements; paginate if needed |
+| SQL++ timeout/missing index | Exception | Handle system error; **do not** return a fake `[]` |
 
-### Không biến danh sách rỗng thành “không có tenant”
+### Do Not Turn an Empty List into "Tenant Does Not Exist"
 
-Ví dụ `findByTenantIdAndStatus("tenant-a", "INACTIVE")` trả danh sách rỗng không chứng minh tenant A không tồn tại. Nó chỉ có nghĩa không tìm được customer thỏa cả **hai điều kiện** trong phạm vi và consistency của truy vấn.
+For example, `findByTenantIdAndStatus("tenant-a", "INACTIVE")` returning an empty list does not prove tenant A does not exist. It only means no customer matched **both predicates** within the query's scope and consistency.
 
-Nếu API cần trả `404` khi **tenant** không tồn tại, đó là một quyết định nghiệp vụ cần có nguồn xác minh tenant riêng, không suy từ danh sách khách hàng.
+If an API must return `404` when a **tenant** does not exist, that is a business decision requiring a dedicated tenant verification source, not inferred from the customer list.
 
-### Danh sách không có thứ tự mặc định
+### Lists Have No Guaranteed Default Order
 
-`List` giữ thứ tự **của kết quả nhận được**, nhưng kết quả SQL++ không có `ORDER BY` không được bảo đảm ổn định. Nếu người dùng mong danh sách theo tên hoặc ngày tạo, phải sắp xếp rõ ràng trong truy vấn/repository; không dựa vào thứ tự tình cờ của index.
+`List` preserves the order **of received results**, but SQL++ results without `ORDER BY` are not guaranteed stable. If users expect results ordered by name or creation date, specify sorting explicitly in the query/repository; do not rely on incidental index order.
 
-## 7. `Optional<T>` trong derived query: đừng bỏ qua ràng buộc số lượng
+## 7. `Optional<T>` in Derived Queries: Do Not Ignore Cardinality Constraints
 
-Khác với `findById` vốn nhắm đến **một key duy nhất**, derived query tìm theo trường JSON có thể khớp nhiều document.
+Unlike `findById`, which targets **a single unique key**, a derived query searching by JSON fields can match multiple documents.
 
-Giả sử có hai document:
+Suppose there are two documents:
 
 ```text
 customer::tenant-a::C102
 imported-customer::tenant-a::C102
 ```
 
-Cả hai đều chứa:
+Both contain:
 
 ```json
 {
@@ -376,7 +376,7 @@ Cả hai đều chứa:
 }
 ```
 
-Khi gọi:
+When calling:
 
 ```java
 Optional<Customer> result =
@@ -384,20 +384,20 @@ Optional<Customer> result =
                 "tenant-a", "C102");
 ```
 
-một phương thức được khai báo trả **tối đa một entity** có thể gặp lỗi do thực tế có **nhiều hàng khớp** (ví dụ nhóm lỗi `IncorrectResultSizeDataAccessException` tùy phiên bản/đường thực thi). Nó không nên tự động chọn document bất kỳ rồi xem là duy nhất.
+a method declared to return **at most one entity** can fail because **multiple rows actually match** (for example, an `IncorrectResultSizeDataAccessException`-family error depending on version/execution path). It should not silently pick an arbitrary document and treat it as unique.
 
-**Không dùng `Optional` để tạo ràng buộc duy nhất.** Cách bảo đảm phù hợp thường là:
+**Do not use `Optional` to enforce uniqueness.** Proper ways to ensure uniqueness typically include:
 
-1. Xác định document key dựa trên cặp `tenantId` và `customerCode`, ví dụ `customer::tenant-a::C102`.
-2. Khi yêu cầu chỉ tạo mới, dùng thao tác insert-only nguyên tử để từ chối key trùng.
-3. Nếu chỉ cần một document đã biết key, truy cập bằng `findById(key)`.
-4. Nếu phải tìm theo trường JSON, xây dựng quy tắc kiểm soát uniqueness và xử lý dữ liệu vi phạm; có thể dùng `List` khi nhiều kết quả là hợp lệ.
+1. Derive the document key from the `tenantId` and `customerCode` pair, e.g., `customer::tenant-a::C102`.
+2. When creation must be unique, use an atomic insert-only operation to reject duplicate keys.
+3. If you only need a single document whose key is known, access it via `findById(key)`.
+4. If querying by JSON fields is necessary, establish uniqueness controls and handle violations; use `List` when multiple results are valid.
 
-Trong một số API truy vấn, việc giới hạn `LIMIT 1` có thể làm kết quả chỉ còn một hàng. Nhưng điều đó **không chứng minh tính duy nhất** và không phù hợp khi nghiệp vụ yêu cầu phát hiện dữ liệu trùng.
+In some query APIs, adding `LIMIT 1` restricts the output to one row. However, that **does not prove uniqueness** and is unsuitable when business rules require detecting duplicate data.
 
-## 8. `Iterable<T>` và truy cập nhiều ID
+## 8. `Iterable<T>` and Accessing Multiple IDs
 
-Các phương thức CRUD như `findAllById(Iterable<ID>)` có thể trả `Iterable<Customer>` theo hợp đồng giao diện:
+CRUD methods such as `findAllById(Iterable<ID>)` may return `Iterable<Customer>` per the interface contract:
 
 ```java
 List<String> keys = List.of(
@@ -412,11 +412,11 @@ for (Customer item : found) {
 }
 ```
 
-Nếu key `C999` không tồn tại, không có nghĩa toàn bộ lời gọi phải thất bại: tập kết quả thường chỉ chứa những document tìm thấy. Không nên mặc định thứ tự đầu ra khớp thứ tự các key đầu vào, cũng không giả định trả về một phần tử `null` tại vị trí key thiếu.
+If key `C999` does not exist, the entire call does not fail: the returned set normally contains only the documents that were found. Do not assume output order matches the input key order, and do not assume a `null` placeholder element is returned for missing keys.
 
-Nếu cần hiển thị đúng thứ tự yêu cầu hoặc báo ID nào không tìm thấy, hãy tạo ánh xạ từ kết quả theo `getId()` rồi đối chiếu với danh sách key đã nhập. Đối với số lượng lớn, đánh giá giới hạn batch và tài nguyên; `findAllById` không đồng nghĩa với một truy vấn SQL++ phân trang.
+If you need to preserve request order or report which IDs were missing, map results by `getId()` and reconcile against the input key list. For large counts, evaluate batch and resource limits; `findAllById` is not equivalent to a paginated SQL++ query.
 
-Ví dụ đối chiếu:
+Reconciliation example:
 
 ```java
 import java.util.HashSet;
@@ -433,11 +433,11 @@ List<String> missingKeys = keys.stream()
         .toList();
 ```
 
-`missingKeys` cho biết những key trong yêu cầu **không có trong kết quả trả về**. Nếu cần đảm bảo mọi key phải tồn tại tại một mốc nhất quán, ứng dụng phải xem xét thao tác đồng thời, TTL và chính sách truy cập dữ liệu; danh sách đối chiếu đơn thuần không tạo snapshot giao dịch.
+`missingKeys` identifies which requested keys **were absent from the returned results**. If all keys must exist at a consistent point in time, the application must account for concurrent operations, TTL, and data access policies; a plain reconciliation list does not create a transactional snapshot.
 
-## 9. `Page<T>`: trả về danh sách có metadata phân trang
+## 9. `Page<T>`: Returning Lists with Pagination Metadata
 
-Một repository tìm theo JSON có thể trả trang dữ liệu:
+A repository querying by JSON fields can return a page of data:
 
 ```java
 package com.example.customer;
@@ -454,7 +454,7 @@ public interface CustomerPageRepository
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -474,15 +474,15 @@ long total = page.getTotalElements();
 int totalPages = page.getTotalPages();
 ```
 
-`Page<Customer>` biểu diễn **một phần của tập kết quả**, đồng thời cung cấp thông tin như số phần tử trong trang và tổng số phần tử theo hợp đồng `Page`. Việc lấy tổng số bản ghi có thể yêu cầu thao tác đếm bổ sung, tùy query và implementation; cần cân nhắc chi phí với collection lớn.
+`Page<Customer>` represents **a slice of the result set**, while also providing metadata such as page element count and total elements per the `Page` contract. Obtaining the total record count may require an extra count query depending on the query and implementation; weigh the cost on large collections.
 
-**Trang rỗng** không nhất thiết có nghĩa toàn bộ tập dữ liệu rỗng: trang được yêu cầu có thể vượt quá trang cuối. Kiểm tra `page.getNumber()`, `page.getTotalElements()` và bộ lọc. Với dữ liệu biến động liên tục, tổng số và nội dung trang có thể được tính qua các bước không cùng một snapshot nếu không có cơ chế nhất quán phù hợp.
+**An empty page** does not necessarily mean the entire dataset is empty: the requested page number may be past the last page. Inspect `page.getNumber()`, `page.getTotalElements()`, and filters. With continuously changing data, the total count and page contents may be computed across steps without a shared snapshot unless an appropriate consistency mechanism is in place.
 
-Với nhu cầu chỉ biết còn trang sau hay không, có thể cân nhắc `Slice<T>` ở những phương thức và phiên bản Spring Data Couchbase hỗ trợ; `Slice` thường tránh đòi hỏi tổng số kết quả. Đừng khai báo kiểu phân trang tùy ý trước khi xác minh implementation hỗ trợ.
+When you only need to know whether a next page exists, consider `Slice<T>` in methods and Spring Data Couchbase versions that support it; `Slice` generally avoids requiring a total count. Do not declare pagination return types arbitrarily without verifying implementation support.
 
-### Chỉ mục phục vụ kết quả danh sách
+### Index Serving List Results
 
-Một index phục vụ lọc theo tenant, trạng thái và sắp xếp theo tên có thể được thiết kế như sau:
+An index serving filtering by tenant, status, and sorting by name can be designed as follows:
 
 ```sql
 CREATE INDEX ix_customers_tenant_status_name
@@ -493,51 +493,51 @@ ON `appdata`.`sales`.`customers`(
 );
 ```
 
-Đây là chỉ mục minh họa cho workload cụ thể. Cần kiểm tra SQL++ query được sinh, điều kiện phân biệt kiểu entity và `EXPLAIN` để xác nhận index được optimizer sử dụng. `findById` theo key không cần secondary index này.
+This is an illustrative index for a specific workload. Inspect the generated SQL++ query, entity type discrimination filters, and `EXPLAIN` to verify the optimizer uses the index. `findById` by key does not need this secondary index.
 
-## 10. Không tìm thấy khác lỗi query hoặc lỗi hạ tầng
+## 10. Not Found Differs from Query or Infrastructure Errors
 
-Các thao tác repository có thể gặp nhiều tình huống:
+Repository operations can encounter several distinct cases:
 
-| Tình huống | Ví dụ | Cách hiểu và xử lý |
+| Situation | Example | Understanding and handling |
 | --- | --- | --- |
-| Key không tồn tại | `findById("customer::tenant-a::C999")` | `Optional.empty()` là kết quả hợp lệ |
-| Không có bản ghi thỏa bộ lọc | `findByTenantIdAndStatus("tenant-a", "PAUSED")` | `List` rỗng là kết quả hợp lệ |
-| Có nhiều bản ghi trong query chỉ mong một | `findByTenantIdAndCustomerCode(...)` khớp 2 document | Xử lý vi phạm cardinality; không che bằng `Optional.empty()` |
-| SQL++ thiếu index | Derived query trên collection chưa có index thích hợp | Exception; kiểm tra index, query plan và quyền |
-| Query timeout hoặc kết nối bị gián đoạn | Query Service/KV không trả lời kịp | Exception; xem timeout, tải, retry phù hợp |
-| Không đủ quyền collection | Tài khoản không có quyền đọc | Exception phân quyền; không xem là không tồn tại |
-| Mapping không đọc được JSON | Giá trị hoặc cấu trúc không ánh xạ được vào entity | Exception dữ liệu/mapping; cần sửa schema hoặc converter |
-| Document hết hạn TTL | Document đã tồn tại nhưng tự hết hạn | Sau khi hết hạn, truy cập theo key có thể trả rỗng |
-| Query chưa thấy document vừa ghi | Index SQL++ chưa bắt kịp | Xem scan consistency; chưa thể kết luận key không tồn tại |
+| Key does not exist | `findById("customer::tenant-a::C999")` | `Optional.empty()` is a valid outcome |
+| No record matches filter | `findByTenantIdAndStatus("tenant-a", "PAUSED")` | Empty `List` is a valid outcome |
+| Multiple records when query expects one | `findByTenantIdAndCustomerCode(...)` matches 2 documents | Handle cardinality violation; do not mask with `Optional.empty()` |
+| SQL++ missing index | Derived query on a collection lacking a suitable index | Exception; inspect indexes, query plan, and permissions |
+| Query timeout or interrupted connection | Query Service/KV does not respond in time | Exception; examine timeout, load, and safe retries |
+| Insufficient collection permissions | Account lacks read permission | Authorization exception; do not treat as not found |
+| Mapping cannot read JSON | Value or structure cannot map to entity | Data/mapping exception; fix schema or converters |
+| Document TTL expired | Document existed previously but expired | After expiration, key lookups can return empty |
+| Query has not yet seen newly written document | SQL++ index has not caught up | Check scan consistency; cannot conclude key does not exist |
 
-### SQL++ scan consistency ảnh hưởng trường hợp “không có hàng”
+### SQL++ Scan Consistency Affects "No Rows" Cases
 
-Truy vấn theo thuộc tính thường dùng SQL++ và index. Couchbase có thể cập nhật index bất đồng bộ với thao tác KV ghi document. Với chế độ query **`NOT_BOUNDED`**, kết quả có thể chưa bao gồm mutation mới nhất.
+Attribute-based queries normally use SQL++ and indexes. Couchbase can update indexes asynchronously relative to KV document writes. Under **`NOT_BOUNDED`** query mode, results may not yet include the latest mutations.
 
-Khi cần kết quả query phản ánh các thay đổi trước yêu cầu, có thể cân nhắc **`REQUEST_PLUS`** hoặc mức nhất quán theo mutation state phù hợp phiên bản SDK/Spring Data. Đổi consistency có thể làm query chậm hơn, nên cân nhắc theo nhu cầu nghiệp vụ.
+When query results must reflect changes prior to the request, consider **`REQUEST_PLUS`** or mutation-state consistency supported by your SDK/Spring Data version. Changing consistency can increase query latency, so evaluate against business needs.
 
-Ví dụ sau có thể cho hai kết quả quan sát khác nhau ngay sau khi ghi:
+The following snippet can produce two different observations right after a write:
 
 ```java
 Customer stored = repository.save(customer);
 
-// Truy cập KV theo key:
+// KV access by key:
 Optional<Customer> direct =
         repository.findById(stored.getId());
 
-// Truy vấn SQL++ theo trường JSON:
+// SQL++ query by JSON field:
 List<Customer> byTenant =
         repository.findByTenantId(stored.getTenantId());
 ```
 
-Nếu `direct` có giá trị nhưng `byTenant` chưa có phần tử tương ứng, hãy kiểm tra index/consistency trước khi khẳng định thao tác lưu không thành công.
+If `direct` has a value while `byTenant` does not yet contain the corresponding item, check indexes and scan consistency before assuming the save failed.
 
-## 11. Ánh xạ kết quả repository sang service và HTTP API
+## 11. Mapping Repository Results to Service and HTTP API
 
-Tầng repository thể hiện sự tồn tại của **dữ liệu**; tầng service/controller quyết định cách trả lời **nghiệp vụ và HTTP**.
+The repository layer expresses the existence of **data**; the service/controller layer decides how to answer **business logic and HTTP**.
 
-### 11.1. Service trả `Optional` và `List` đúng ngữ nghĩa
+### 11.1. Service Returning `Optional` and `List` Semantically
 
 ```java
 package com.example.customer;
@@ -585,70 +585,70 @@ public class CustomerService {
         if (value == null || value.isBlank()
                 || value.contains("::")) {
             throw new IllegalArgumentException(
-                    name + " không hợp lệ");
+                    name + " is invalid");
         }
     }
 }
 ```
 
-Exception nghiệp vụ:
+Business exception:
 
 ```java
 package com.example.customer;
 
 public class CustomerNotFoundException extends RuntimeException {
     public CustomerNotFoundException(String id) {
-        super("Không tìm thấy customer theo key: " + id);
+        super("Customer not found for key: " + id);
     }
 }
 ```
 
-Ở môi trường thật, cân nhắc không đưa key có dữ liệu nhạy cảm vào phản hồi public hoặc log. Với nhiều tenant, phải kiểm tra quyền truy cập của người dùng vào tenant được yêu cầu trước khi gọi repository; prefix tenant trong key không tự cung cấp phân quyền.
+In production environments, consider omitting keys containing sensitive data from public responses or logs. In multi-tenant systems, always verify the user's authorization for the requested tenant before calling the repository; a tenant prefix in the key does not provide authorization on its own.
 
-### 11.2. HTTP: một tài nguyên và một danh sách có ý nghĩa khác nhau
+### 11.2. HTTP: Single Resource vs. List Have Different Meanings
 
-Một API REST thường có thể chọn:
+A REST API may commonly choose:
 
-| Endpoint minh họa | Trường hợp | Phản hồi phù hợp |
+| Illustrative endpoint | Scenario | Appropriate response |
 | --- | --- | --- |
-| `GET /customers/C102` (tenant lấy từ ngữ cảnh đã xác thực) | Tìm được | `200 OK` với JSON của customer |
-| `GET /customers/C999` | Không tồn tại | `404 Not Found` |
-| `GET /customers?status=ACTIVE` | Có kết quả | `200 OK` với mảng các customer |
-| `GET /customers?status=ACTIVE` | Không có kết quả | `200 OK` với `[]` |
-| Bất kỳ endpoint nào | Lỗi truy cập dữ liệu | Mã lỗi phù hợp, thường nhóm `5xx`, không trá hình thành `404` hay `[]` |
+| `GET /customers/C102` (tenant taken from authenticated context) | Found | `200 OK` with customer JSON |
+| `GET /customers/C999` | Does not exist | `404 Not Found` |
+| `GET /customers?status=ACTIVE` | Has results | `200 OK` with array of customers |
+| `GET /customers?status=ACTIVE` | No results | `200 OK` with `[]` |
+| Any endpoint | Data access failure | Appropriate error code, typically `5xx`, not disguised as `404` or `[]` |
 
-Đây là **chính sách thiết kế API thường gặp**, không phải hành vi tự động của Spring Data Couchbase. Repository trả kiểu Java; controller quyết định HTTP status, cấu trúc phản hồi và cách ghi log. Không nhất thiết trả `404` cho một truy vấn danh sách rỗng.
+These are **common API design policies**, not automatic behavior of Spring Data Couchbase. The repository returns Java types; the controller decides HTTP status, response shape, and logging. You do not necessarily return `404` for an empty list query.
 
-### 11.3. Tránh che giấu exception
+### 11.3. Avoid Swallowing Exceptions
 
-Không nên:
+Do not do this:
 
 ```java
 public Optional<Customer> unsafeFind(String id) {
     try {
         return repository.findById(id);
     } catch (Exception error) {
-        return Optional.empty(); // Che giấu mọi lỗi thành "không có"!
+        return Optional.empty(); // Hides all errors as "not found"!
     }
 }
 ```
 
-Với cách này, timeout, lỗi xác thực hoặc lỗi ánh xạ đều được báo như “customer chưa tồn tại”, gây khó điều tra và có thể khiến nghiệp vụ tạo trùng dữ liệu khi thử lại.
+With this pattern, timeouts, authentication failures, or mapping errors are reported as "customer does not exist", hindering investigation and potentially causing duplicate data creation upon retries.
 
-Hãy để exception được xử lý ở tầng error handler có phân loại, ghi nhận ngữ cảnh vận hành phù hợp và quyết định retry chỉ với lỗi có thể retry an toàn.
+Let exceptions flow to a categorized error handler, log appropriate operational context, and retry only errors that are safe to retry.
 
-## 12. Reactive: `Mono<T>` và `Flux<T>` biểu diễn sự vắng mặt
+## 12. Reactive: `Mono<T>` and `Flux<T>` Representing Absence
 
-Khi chọn API reactive để tránh chặn thread trong ứng dụng WebFlux, Spring Data Couchbase có `ReactiveCouchbaseRepository`. Cách biểu diễn số kết quả thay đổi:
+When choosing reactive APIs to avoid blocking threads in a WebFlux application, Spring Data Couchbase provides `ReactiveCouchbaseRepository`. Cardinality representation changes:
 
-| Đồng bộ | Reactive | Không có phần tử |
+| Synchronous | Reactive | When empty |
 | --- | --- | --- |
-| `Optional<Customer>` | `Mono<Customer>` | `Mono.empty()` — hoàn tất không phát giá trị |
-| `List<Customer>` | `Flux<Customer>` | `Flux.empty()` — không phát phần tử |
-| `List<Customer>` sau khi gom dữ liệu | `Mono<List<Customer>>` từ `collectList()` | Phát **một danh sách rỗng** |
-| Lỗi truy vấn | Publisher phát tín hiệu `onError` | Không phải `empty()` |
+| `Optional<Customer>` | `Mono<Customer>` | `Mono.empty()` — completes without emitting a value |
+| `List<Customer>` | `Flux<Customer>` | `Flux.empty()` — emits no elements |
+| `List<Customer>` after collecting | `Mono<List<Customer>>` from `collectList()` | Emits **a single empty list** |
+| Query error | Publisher emits `onError` signal | Not `empty()` |
 
-Repository minh họa:
+Illustrative repository:
 
 ```java
 package com.example.customer;
@@ -668,7 +668,7 @@ public interface ReactiveCustomerRepository
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 Mono<Customer> one = reactiveRepository.findById(
@@ -677,59 +677,59 @@ Mono<Customer> one = reactiveRepository.findById(
 Flux<Customer> active = reactiveRepository
         .findByTenantIdAndStatus("tenant-a", "ACTIVE");
 
-// Khi không có kết quả, Mono<List<Customer>>
-// vẫn phát ra một danh sách rỗng:
+// When there are no results, Mono<List<Customer>>
+// still emits an empty list:
 Mono<List<Customer>> activeAsList = active.collectList();
 
-// Chuyển Mono.empty thành một lỗi nghiệp vụ:
+// Convert Mono.empty into a business error:
 Mono<Customer> required = one.switchIfEmpty(
         Mono.error(new CustomerNotFoundException(
                 "customer::tenant-a::C102")));
 ```
 
-**Phân biệt tín hiệu:**
+**Distinguishing signals:**
 
 ```text
-Mono<Customer> có dữ liệu:
+Mono<Customer> with data:
     onNext(customer) → onComplete
 
-Mono<Customer> không có dữ liệu:
+Mono<Customer> without data:
     onComplete
 
-Mono<Customer> lỗi:
+Mono<Customer> error:
     onError(exception)
 
-Flux<Customer> không có dữ liệu:
+Flux<Customer> without data:
     onComplete
 
-Flux<Customer>.collectList() khi rỗng:
+Flux<Customer>.collectList() when empty:
     onNext([]) → onComplete
 ```
 
-Trong Reactor, `Mono.empty()` và `Flux.empty()` là publisher hoàn thành hợp lệ; không tương đương với lỗi `onError`. Cần xử lý lỗi qua toán tử thích hợp như `onErrorResume` khi có chính sách nghiệp vụ rõ ràng, tránh `onErrorReturn` một giá trị giả cho mọi lỗi.
+In Reactor, `Mono.empty()` and `Flux.empty()` are valid completing publishers; they are not equivalent to an `onError` signal. Handle errors via appropriate operators such as `onErrorResume` when a clear business policy exists, and avoid `onErrorReturn` with a fake value for all errors.
 
-Tránh gọi `block()` bên trong request pipeline reactive. Đặc tính KV, SQL++, index, consistency, CAS và TTL vẫn áp dụng; reactive thay đổi cách phối hợp bất đồng bộ, không làm query tự nhanh hay tự nhất quán.
+Avoid calling `block()` inside a reactive request pipeline. KV, SQL++, index, consistency, CAS, and TTL characteristics still apply; reactive changes asynchronous coordination, without making queries automatically faster or automatically consistent.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Cách làm | Vấn đề | Cách khắc phục |
+| Anti-pattern | Problem | Fix |
 | --- | --- | --- |
-| `repository.findById(id).get()` ngay lập tức | `NoSuchElementException` khi không có dữ liệu | Dùng `map`, `ifPresent`, `orElseThrow` phù hợp |
-| Tìm danh sách rồi trả `null` khi rỗng | Client luôn phải kiểm tra thêm null | Trả tập hợp rỗng theo hợp đồng |
-| Bắt tất cả exception rồi trả `Optional.empty()` | Che lỗi hạ tầng thành "không tồn tại" | Phân loại exception riêng |
-| Dùng `Optional<Customer>` cho query có thể khớp nhiều bản ghi | Không rõ cardinality và dữ liệu trùng | Dùng `List` hoặc bảo đảm uniqueness |
-| Dùng `findById("C102")` khi key thực tế có prefix | Không tìm đúng document | Tạo document key thống nhất |
-| Giả định `List` có thứ tự mặc định | Kết quả không ổn định | Khai báo ORDER BY hoặc Sort |
-| `findAll()` rồi lọc hàng triệu document trong Java | Tốn tải dữ liệu và bộ nhớ | SQL++ WHERE + index + phân trang |
-| SQL++ trả rỗng ngay sau ghi, kết luận dữ liệu đã mất | Chưa xét độ trễ cập nhật index | Kiểm tra KV và scan consistency |
-| Xem `404` là kết quả bắt buộc cho mọi danh sách rỗng | Nhầm giữa truy vấn tập hợp và tài nguyên đơn | Thiết kế API phản hồi `[]` rõ ràng |
-| Reactive `switchIfEmpty` trên `Mono<List<T>>` mà list rỗng | `Mono` vẫn có giá trị là `[]` | Kiểm tra `list.isEmpty()` sau `collectList()` |
-| Thấy `Optional.empty()` sau một thời gian và kết luận chưa từng tồn tại | Document có thể đã bị xóa hoặc hết hạn TTL | Kiểm tra lịch sử và expiration |
-| Xử lý `Optional` đúng nhưng cập nhật bằng bản cũ | Không tránh được lost update | Dùng `@Version`/CAS trong thao tác ghi |
+| Calling `repository.findById(id).get()` immediately | `NoSuchElementException` when data is absent | Use `map`, `ifPresent`, or `orElseThrow` appropriately |
+| Returning `null` when a list query is empty | Callers must always check for null too | Return an empty collection per contract |
+| Catching all exceptions and returning `Optional.empty()` | Masks infrastructure errors as "not found" | Classify exceptions explicitly |
+| Using `Optional<Customer>` for a query that can match multiple rows | Unclear cardinality and duplicate data | Use `List` or enforce uniqueness |
+| Calling `findById("C102")` when actual key has prefixes | Fails to find the document | Build document keys consistently |
+| Assuming `List` has a default sort order | Unstable result ordering | Declare ORDER BY or Sort |
+| Calling `findAll()` and filtering millions of documents in Java | Heavy data transfer and memory overhead | SQL++ WHERE + index + pagination |
+| SQL++ returns empty right after a write, concluding data was lost | Overlooks index update latency | Check KV and scan consistency |
+| Treating `404` as mandatory for every empty list | Confuses collection queries with single resources | Design API to return `[]` clearly |
+| Reactive `switchIfEmpty` on `Mono<List<T>>` expecting empty list trigger | `Mono` still emits `[]` | Check `list.isEmpty()` after `collectList()` |
+| Seeing `Optional.empty()` later and concluding it never existed | Document may have been deleted or expired via TTL | Check history and expiration |
+| Handling `Optional` properly but updating with a stale copy | Does not prevent lost updates | Use `@Version`/CAS on write operations |
 
-## 14. Bài thực hành
+## 14. Practice Exercise
 
-Trong Couchbase thử nghiệm, chuẩn bị bucket `appdata`, scope `sales` và collection `customers` với các document sau:
+In a test Couchbase instance, prepare bucket `appdata`, scope `sales`, and collection `customers` with the following documents:
 
 | Document key | tenantId | customerCode | status |
 | --- | --- | --- | --- |
@@ -738,32 +738,32 @@ Trong Couchbase thử nghiệm, chuẩn bị bucket `appdata`, scope `sales` và
 | `customer::tenant-a::C103` | tenant-a | C103 | INACTIVE |
 | `customer::tenant-b::C102` | tenant-b | C102 | ACTIVE |
 
-Thực hiện:
+Perform:
 
-1. Gọi `findById("customer::tenant-a::C102")` và kiểm tra `Optional.isPresent()`.
-2. Gọi `findById("customer::tenant-a::C999")`; xác nhận `Optional.empty()`, rồi thử `orElseThrow` với exception nghiệp vụ.
-3. Gọi `findByTenantIdAndStatus("tenant-a", "ACTIVE")`; xác nhận trả hai customer. Sau đó gọi với `"PAUSED"` và kiểm tra danh sách rỗng.
-4. Kiểm tra `findAllById` với ba key, trong đó có một key chưa tồn tại; đối chiếu các ID trả về và key bị thiếu.
-5. Thử `Page<Customer>` khi trang số 0 có dữ liệu và một trang vượt quá giới hạn; phân biệt `page.isEmpty()` với tổng số kết quả.
-6. Quan sát derived query khi index SQL++ chưa có hoặc không phù hợp, và xác nhận lỗi không bị chuyển thành danh sách rỗng.
-7. Trong reactive repository, so sánh `Mono.empty()` với `Flux.empty().collectList()` và sự khác biệt giữa `onComplete` và `onError`.
+1. Call `findById("customer::tenant-a::C102")` and verify `Optional.isPresent()`.
+2. Call `findById("customer::tenant-a::C999")`; confirm `Optional.empty()`, then try `orElseThrow` with a business exception.
+3. Call `findByTenantIdAndStatus("tenant-a", "ACTIVE")`; verify two customers are returned. Then call with `"PAUSED"` and verify an empty list.
+4. Test `findAllById` with three keys, one of which does not exist yet; reconcile returned IDs and missing keys.
+5. Test `Page<Customer>` on page 0 with data and a page beyond the end; distinguish `page.isEmpty()` from total result count.
+6. Observe the derived query when a SQL++ index is missing or unsuitable, and confirm the error is not converted into an empty list.
+7. In a reactive repository, compare `Mono.empty()` with `Flux.empty().collectList()` and the difference between `onComplete` and `onError`.
 
-Mở rộng: tạo hai document có key khác nhau nhưng cùng `tenantId` và `customerCode`, gọi phương thức mong đợi một kết quả. Quan sát hành vi khi query khớp nhiều hàng, sau đó thiết kế lại quy tắc định danh/uniqueness để tránh dữ liệu mơ hồ. Thực hành này chỉ nên dùng dữ liệu thử nghiệm.
+Extension: create two documents with different keys but the same `tenantId` and `customerCode`, then call a method expecting one result. Observe behavior when the query matches multiple rows, then redesign identification/uniqueness rules to prevent ambiguous data. Use test data only for this practice.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. `Optional.empty()` khác `null` và khác exception như thế nào?
-2. Vì sao `findById` với document key thường phù hợp với `Optional<Customer>`?
-3. Vì sao `Optional<Customer> findByTenantIdAndCustomerCode(...)` không đảm bảo cặp trường JSON duy nhất?
-4. `List<Customer>` rỗng có nghĩa là tenant không tồn tại hay chỉ không có bản ghi thỏa điều kiện?
-5. Vì sao query SQL++ có thể trả rỗng ngay sau khi document vừa được lưu thành công?
-6. Khi dùng `Page<Customer>`, một trang rỗng có nhất thiết đồng nghĩa tổng số customer là 0 không?
-7. Trong Reactor, khác biệt giữa `Mono.empty()` và `Mono.just(List.of())` là gì?
-8. Với API REST, khi nào nên dùng `404` và khi nào nên trả `200` cùng mảng rỗng?
-9. Vì sao không nên bắt mọi exception từ Couchbase và thay bằng `Optional.empty()`?
+1. How does `Optional.empty()` differ from `null` and from an exception?
+2. Why is `findById` with a document key usually well suited to `Optional<Customer>`?
+3. Why does `Optional<Customer> findByTenantIdAndCustomerCode(...)` not guarantee uniqueness of the JSON field pair?
+4. Does an empty `List<Customer>` mean the tenant does not exist, or simply that no records matched the criteria?
+5. Why can a SQL++ query return empty right after a document was just saved successfully?
+6. When using `Page<Customer>`, does an empty page necessarily mean the total number of customers is 0?
+7. In Reactor, what is the difference between `Mono.empty()` and `Mono.just(List.of())`?
+8. In a REST API, when should you return `404` and when should you return `200` with an empty array?
+9. Why should you not catch all Couchbase exceptions and replace them with `Optional.empty()`?
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**`Optional<T>` phù hợp khi mong tối đa một kết quả; `List<T>` và các kiểu tập hợp phù hợp khi có thể có nhiều kết quả; `Page<T>` dùng khi cần phân trang và metadata.** Khi không có document, trả kiểu rỗng tương ứng với hợp đồng phương thức, không đánh đồng với lỗi hạ tầng hoặc vi phạm cardinality.
+**`Optional<T>` fits when at most one result is expected; `List<T>` and collection types fit when multiple results are possible; `Page<T>` is used when pagination and metadata are needed.** When no document exists, return the empty type matching the method contract rather than conflating it with infrastructure errors or cardinality violations.
 
-Trong Spring Data Couchbase, `findById` theo **document key** có ngữ nghĩa khác derived query theo **trường JSON** qua SQL++. Vì vậy, kết quả rỗng còn cần được hiểu trong bối cảnh bucket/scope/collection, TTL, chỉ mục và scan consistency. Khi mở rộng sang reactive, `Mono.empty()`/`Flux.empty()` tiếp tục biểu diễn **không có phần tử**, còn lỗi phải đi theo luồng `onError`. Những nguyên tắc này giúp tầng repository, service và API giao tiếp rõ ràng, nhất quán và dễ vận hành.
+In Spring Data Couchbase, `findById` by **document key** has different semantics from derived queries by **JSON fields** via SQL++. Empty results must therefore also be understood in the context of bucket/scope/collection, TTL, indexes, and scan consistency. When moving to reactive, `Mono.empty()`/`Flux.empty()` continue to represent **absence of elements**, while errors must flow through `onError`. These principles keep the repository, service, and API layers clear, consistent, and operable.

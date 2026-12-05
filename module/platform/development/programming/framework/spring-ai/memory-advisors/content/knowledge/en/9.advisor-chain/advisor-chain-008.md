@@ -1,180 +1,180 @@
-# Phân biệt tham số ngữ cảnh Advisor với biến mẫu prompt
+# Distinguishing Advisor Context Parameters from Prompt Template Variables
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong Spring AI, cả hai đoạn code sau đều có phương thức tên `param`:
+In Spring AI, both of the following snippets call a method named `param`:
 
 ~~~java
-.user(u -> u.text("Giải thích {topic}").param("topic", "ChatMemory"))
+.user(u -> u.text("Explain {topic}").param("topic", "ChatMemory"))
 ~~~
 
 ~~~java
 .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
 ~~~
 
-Chúng **không làm cùng một việc**. Đoạn đầu cung cấp giá trị cho **biến mẫu prompt** (prompt template variable) để tạo nội dung gửi tới mô hình. Đoạn sau truyền **tham số ngữ cảnh Advisor** (advisor context parameter) để thành phần trong chuỗi Advisor biết phải xử lý yêu cầu như thế nào, chẳng hạn truy xuất bộ nhớ của cuộc trò chuyện nào.
+They **do not do the same thing**. The first supplies a value for a **prompt template variable** to generate text sent to the model. The second passes an **advisor context parameter** so a component in the Advisor chain knows how to handle the request, such as which conversation's memory to retrieve.
 
-Nhầm hai cơ chế này có thể khiến mô hình không nhận được thông tin mong muốn, Advisor không tìm thấy conversation ID, truy vấn Vector Store thiếu bộ lọc hoặc rò rỉ dữ liệu giữa các cuộc trò chuyện.
+Confusing these two mechanisms can prevent the model from receiving intended text, prevent an Advisor from finding the conversation ID, omit Vector Store filters, or leak data across conversations.
 
-Bài thuộc chương **Chuỗi Advisor** của module **SPRING_AI_MEMORY_ADVISORS**, trong đó ứng dụng sử dụng `ChatMemory`, `ChatMemoryRepository` và Advisor gắn với `ChatClient` để duy trì ngữ cảnh. Sau bài học, bạn có thể:
+This lesson belongs to the **Advisor Chain** chapter of the **SPRING_AI_MEMORY_ADVISORS** module, where applications use `ChatMemory`, `ChatMemoryRepository`, and Advisors attached to `ChatClient` to maintain context. After this lesson, you will be able to:
 
-- Phân biệt dữ liệu được **render vào user/system prompt** với dữ liệu được **truyền cho Advisor xử lý**.
-- Dùng chính xác `.user(... .param(...))`, `.system(... .param(...))` và `.advisors(a -> a.param(...))`.
-- Cấu hình `ChatMemory.CONVERSATION_ID` trong request dùng `MessageChatMemoryAdvisor`.
-- Hiểu cách nhiều Advisor chia sẻ ngữ cảnh, thứ tự thực thi và mối quan hệ với RAG/Vector Store.
-- Phát hiện lỗi thường gặp về key, scope, quyền riêng tư và chi phí khi đưa dữ liệu vào prompt.
+- Distinguish data **rendered into user/system prompts** from data **passed to Advisors for processing**.
+- Correctly use `.user(... .param(...))`, `.system(... .param(...))`, and `.advisors(a -> a.param(...))`.
+- Configure `ChatMemory.CONVERSATION_ID` in requests using `MessageChatMemoryAdvisor`.
+- Understand how multiple Advisors share context, execution order, and interactions with RAG/Vector Store.
+- Catch common errors involving keys, scope, privacy, and cost when injecting data into prompts.
 
-> **Lưu ý phiên bản:** Các ví dụ chính sử dụng `ChatClient`, `MessageChatMemoryAdvisor` và `ChatMemory` trong **Spring AI 1.1.x / nhánh API chat memory truyền thống**. Trên Spring AI **2.1.0**, `ChatMemory` và `MessageChatMemoryAdvisor` đã được đánh dấu deprecated, hướng thay thế là **Session Memory**. Cơ chế truyền tham số cho Advisor vẫn có ý nghĩa; với Session Memory dùng `MemoryAdvisor.CONVERSATION_ID` hoặc helper `SessionAdvisors.session(id)` theo tài liệu tương ứng.
+> **Version note:** Primary examples use `ChatClient`, `MessageChatMemoryAdvisor`, and `ChatMemory` in **Spring AI 1.1.x / the traditional chat memory API branch**. In Spring AI **2.1.0**, `ChatMemory` and `MessageChatMemoryAdvisor` are marked deprecated in favor of **Session Memory**. The Advisor parameter-passing mechanism remains relevant; with Session Memory, use `MemoryAdvisor.CONVERSATION_ID` or the `SessionAdvisors.session(id)` helper per the corresponding docs.
 
-## 2. Hai "không gian dữ liệu" trong ChatClient
+## 2. Two "Data Spaces" in ChatClient
 
-Khi xây dựng một lần gọi ChatClient, có thể hình dung hai đường riêng biệt:
+When constructing a `ChatClient` call, picture two separate paths:
 
 ~~~mermaid
 flowchart TD
-    APP["Ứng dụng Spring Boot"] --> TM["Biến mẫu prompt<br/>user/system .param(...)"]
-    APP --> AC["Tham số Advisor<br/>.advisors(a -> a.param(...))"]
-    TM --> REN["TemplateRenderer<br/>thay {topic}, {language}..."]
-    REN --> PROMPT["UserMessage / SystemMessage đã render"]
+    APP["Spring Boot Application"] --> TM["Prompt template variables<br/>user/system .param(...)"]
+    APP --> AC["Advisor parameters<br/>.advisors(a -> a.param(...))"]
+    TM --> REN["TemplateRenderer<br/>replaces {topic}, {language}..."]
+    REN --> PROMPT["Rendered UserMessage / SystemMessage"]
     AC --> CTX["Advisor context<br/>Map&lt;String, Object&gt;"]
-    PROMPT --> CHAIN["Chuỗi Advisor"]
+    PROMPT --> CHAIN["Advisor Chain"]
     CTX --> CHAIN
-    CHAIN --> MEMORY["Memory Advisor<br/>dùng conversationId"]
-    CHAIN --> RAG["RAG Advisor<br/>dùng filter, tùy cấu hình"]
-    MEMORY --> FINAL["Prompt cuối cùng"]
+    CHAIN --> MEMORY["Memory Advisor<br/>uses conversationId"]
+    CHAIN --> RAG["RAG Advisor<br/>uses filter, per config"]
+    MEMORY --> FINAL["Final Prompt"]
     RAG --> FINAL
     FINAL --> MODEL["Chat Model"]
 ~~~
 
-Trong sơ đồ, **TemplateRenderer** biến chuỗi có placeholder thành văn bản hoàn chỉnh. **Advisor context** là tập tham số để các Advisor đọc và trao đổi trạng thái khi xử lý một lời gọi. Advisor có thể quyết định sửa prompt, chèn lịch sử hoặc tài liệu truy xuất, nhưng **chỉ đặt một key vào advisor context không tự thêm key/value đó vào tin nhắn gửi cho mô hình**.
+In the diagram, **TemplateRenderer** turns strings containing placeholders into finished text. **Advisor context** is the parameter map Advisors read and share state through while processing a single call. An Advisor may decide to modify the prompt, inject history, or add retrieved documents, yet **merely placing a key into advisor context does not automatically insert that key/value into messages sent to the model**.
 
-| Câu hỏi | Biến mẫu prompt | Tham số Advisor |
+| Question | Prompt template variable | Advisor parameter |
 |---|---|---|
-| Đường cấu hình | `.user(u -> u.text(...).param(...))` hoặc `.system(s -> s.text(...).param(...))` | `.advisors(a -> a.param(key, value))` hoặc `.advisors(a -> a.params(map))` |
-| Nơi dữ liệu được dùng trước tiên | `TemplateRenderer` của nội dung user/system | `AdvisorSpec` và request context |
-| Mục đích | Thay placeholder thành văn bản prompt | Điều khiển hành vi của Advisor hoặc chia sẻ trạng thái giữa các Advisor |
-| Kiểu dữ liệu phổ biến | Giá trị render thành chuỗi trong template | Giá trị `Object`, có thể là ID, bộ lọc hoặc cấu hình |
-| Mô hình có thấy trực tiếp không? | Có, **nếu** phần prompt đó được gửi đến mô hình | Không tự động; chỉ có khi một Advisor chủ động chuyển thông tin vào prompt |
-| Có tự lưu qua lần gọi tiếp theo không? | Không | Không; phải gửi lại hoặc có cơ chế lưu trạng thái riêng |
-| Ví dụ | `topic = "Spring AI"` | `ChatMemory.CONVERSATION_ID = "chat-001"` |
+| Configuration path | `.user(u -> u.text(...).param(...))` or `.system(s -> s.text(...).param(...))` | `.advisors(a -> a.param(key, value))` or `.advisors(a -> a.params(map))` |
+| Where data is first consumed | `TemplateRenderer` for user/system content | `AdvisorSpec` and request context |
+| Purpose | Replace placeholders with prompt text | Control Advisor behavior or share state across Advisors |
+| Common data type | Values rendered as strings in templates | `Object` values such as IDs, filters, or configuration |
+| Does the model see it directly? | Yes, **if** that prompt section is sent to the model | Not automatically; only if an Advisor explicitly injects information into the prompt |
+| Automatically persisted across calls? | No | No; must be re-sent or stored via a separate state mechanism |
+| Example | `topic = "Spring AI"` | `ChatMemory.CONVERSATION_ID = "chat-001"` |
 
-Điểm quan trọng là **hai cách gọi `param` thuộc hai API khác nhau**, dù tên method giống nhau.
+The key takeaway is that **the two `param` calls belong to two distinct APIs**, even though the method name is identical.
 
-## 3. Biến mẫu prompt: tạo ra nội dung mà mô hình sẽ đọc
+## 3. Prompt Template Variables: Building Content the Model Reads
 
-### 3.1. Biến trong user prompt
+### 3.1. Variables in the User Prompt
 
 ~~~java
 ChatClient chatClient = ChatClient.create(chatModel);
 
 String answer = chatClient.prompt()
     .user(u -> u
-        .text("Giải thích {topic} bằng {language}, có một ví dụ Java.")
+        .text("Explain {topic} in {language}, with one Java example.")
         .param("topic", "ChatMemory")
-        .param("language", "tiếng Việt"))
+        .param("language", "English"))
     .call()
     .content();
 ~~~
 
-Với renderer mặc định, phần văn bản user được render tương đương:
+With the default renderer, the rendered user text becomes equivalent to:
 
 ~~~text
-Giải thích ChatMemory bằng tiếng Việt, có một ví dụ Java.
+Explain ChatMemory in English, with one Java example.
 ~~~
 
-Ở đây, `topic` và `language` là tên biến mẫu, còn các giá trị được đưa vào **nội dung câu hỏi**. Mô hình có thể sử dụng trực tiếp văn bản sau khi render để tạo câu trả lời.
+Here, `topic` and `language` are template variable names, and their values go into the **question text**. The model uses the rendered text directly to generate an answer.
 
-Spring AI sử dụng cơ chế `PromptTemplate` và mặc định dùng `StTemplateRenderer` dựa trên StringTemplate, thường nhận diện placeholder bằng dấu `{...}`. Khi ứng dụng cần chèn JSON hoặc cú pháp chứa nhiều dấu ngoặc nhọn, nên chủ động chọn renderer hoặc delimiter phù hợp để tránh xung đột.
+Spring AI uses `PromptTemplate` and defaults to `StTemplateRenderer` based on StringTemplate, which typically recognizes `{...}` placeholders. When an application needs to embed JSON or syntax with many curly braces, choose an appropriate renderer or delimiter intentionally to avoid conflicts.
 
-### 3.2. Biến trong system prompt
+### 3.2. Variables in the System Prompt
 
 ~~~java
 String answer = chatClient.prompt()
     .system(s -> s
-        .text("Bạn là trợ lý dạy {subject}. Luôn trả lời bằng {language}.")
+        .text("You are a {subject} tutor. Always answer in {language}.")
         .param("subject", "Spring AI")
-        .param("language", "tiếng Việt"))
-    .user("ChatMemoryRepository dùng để làm gì?")
+        .param("language", "English"))
+    .user("What is ChatMemoryRepository used for?")
     .call()
     .content();
 ~~~
 
-Trong ví dụ này, `subject` và `language` được thay trong **SystemMessage**, còn nội dung user là câu hỏi. Không cần đưa hai giá trị này vào Advisor context nếu không có Advisor nào sử dụng chúng.
+In this example, `subject` and `language` are substituted into the **SystemMessage**, while the user content is the question. There is no need to put those two values into Advisor context if no Advisor consumes them.
 
-Có thể khai báo system template mặc định ở `ChatClient.Builder`:
+You can also declare a default system template on `ChatClient.Builder`:
 
 ~~~java
 ChatClient client = ChatClient.builder(chatModel)
-    .defaultSystem("Bạn là giảng viên {subject}.")
+    .defaultSystem("You are a {subject} instructor.")
     .build();
 
 String answer = client.prompt()
     .system(s -> s.param("subject", "Spring AI"))
-    .user("Giải thích vòng đời của một conversation.")
+    .user("Explain the lifecycle of a conversation.")
     .call()
     .content();
 ~~~
 
-Template rendering thuộc luồng chuẩn bị prompt. Nếu placeholder được dùng mà không cung cấp dữ liệu tương ứng, có thể gặp lỗi render hoặc văn bản không đúng mong đợi tùy renderer và cấu hình. Cần kiểm tra kết quả render thay vì hy vọng Advisor sẽ tự tìm các biến thiếu.
+Template rendering belongs to prompt preparation. If a placeholder is used without supplying the corresponding variable, you may hit a rendering error or unexpected text depending on the renderer and configuration. Verify rendered output rather than expecting an Advisor to locate missing variables automatically.
 
-### 3.3. Tham số template không phải là bộ nhớ
+### 3.3. Template Parameters Are Not Memory
 
 ~~~java
 chatClient.prompt()
-    .user(u -> u.text("Tên tôi là {name}.").param("name", "Lan"))
+    .user(u -> u.text("My name is {name}.").param("name", "Lan"))
     .call()
     .content();
 ~~~
 
-Nếu lời gọi kế tiếp chỉ là:
+If the next call is simply:
 
 ~~~java
 chatClient.prompt()
-    .user("Tên tôi là gì?")
+    .user("What is my name?")
     .call()
     .content();
 ~~~
 
-thì việc đã dùng `.param("name", "Lan")` **không giúp mô hình tự nhớ Lan ở request mới**. Để duy trì ngữ cảnh giữa nhiều lượt, ứng dụng phải gửi lại lịch sử hoặc cấu hình bộ nhớ và định danh cuộc trò chuyện nhất quán.
+then having used `.param("name", "Lan")` **does not make the model remember Lan on a new request**. To preserve context across turns, the application must resend history or configure memory with a consistent conversation identifier.
 
-## 4. Tham số Advisor: cung cấp dữ kiện điều khiển cho chuỗi xử lý
+## 4. Advisor Parameters: Supplying Control Data to the Chain
 
-### 4.1. Cách truyền một hoặc nhiều tham số
+### 4.1. Passing One or Multiple Parameters
 
-`AdvisorSpec` hỗ trợ hai cách đặt context parameter:
+`AdvisorSpec` supports two ways to set context parameters:
 
 ~~~java
-// Một tham số:
+// Single parameter:
 .advisors(a -> a.param("app.mode", "study"))
 
-// Nhiều tham số:
+// Multiple parameters:
 .advisors(a -> a.params(Map.of(
     "app.mode", "study",
     "app.requestTag", "lesson-001"
 )))
 ~~~
 
-`Map` có kiểu khóa `String` và giá trị `Object`. Đây là dữ liệu **đầu vào cho Advisor**; tự nó không trở thành `{app.mode}` hoặc một đoạn văn bản trong user prompt.
+The `Map` uses `String` keys and `Object` values. This is **input data for Advisors**; by itself it does not become `{app.mode}` or text in the user prompt.
 
-Nên dùng các key có ý nghĩa rõ ràng; với Advisor tích hợp, dùng **hằng số key do thư viện cung cấp** thay cho chuỗi tự đoán. Ví dụ `ChatMemory.CONVERSATION_ID` là key mà Memory Advisor đọc để định vị lịch sử.
+Use clear, descriptive keys; for built-in Advisors, use **library-provided key constants** instead of guessing raw strings. For instance, `ChatMemory.CONVERSATION_ID` is the key read by Memory Advisors to locate history.
 
-### 4.2. Vì sao Advisor cần context?
+### 4.2. Why Do Advisors Need Context?
 
-Một Advisor có thể dùng context để:
+An Advisor can use context to:
 
-1. Chọn lịch sử từ `ChatMemory` dựa trên conversation ID.
-2. Lọc tài liệu từ `VectorStore` theo nhóm/ngữ cảnh, nếu Advisor truy xuất hỗ trợ key đó.
-3. Chọn chính sách xử lý hoặc metadata của một lần gọi.
-4. Truyền dữ liệu phát sinh giữa các Advisor trong cùng chuỗi.
-5. Đính kèm thông tin truy vết do ứng dụng quản lý, miễn tuân thủ chính sách bảo mật.
+1. Select history from `ChatMemory` by conversation ID.
+2. Filter documents from `VectorStore` by group/context, if the retrieval Advisor supports that key.
+3. Choose a processing policy or per-call metadata.
+4. Pass derived data between Advisors within the same chain.
+5. Attach application-managed tracing metadata, provided security policies are respected.
 
-Advisor có thể thêm văn bản truy xuất được vào prompt, nhưng **đó là hành vi lập trình của Advisor**, không phải tính năng template rendering tự động của `AdvisorSpec.param`.
+An Advisor may inject retrieved text into the prompt, yet **that is programmed Advisor behavior**, not an automatic template-rendering feature of `AdvisorSpec.param`.
 
-## 5. Trường hợp điển hình: conversation ID của MessageChatMemoryAdvisor
+## 5. Classic Case: Conversation ID for MessageChatMemoryAdvisor
 
-### 5.1. Cấu hình ChatMemory và Advisor
+### 5.1. Configuring ChatMemory and the Advisor
 
-Đoạn mã sau sử dụng Spring AI chat memory truyền thống:
+The following code uses traditional Spring AI chat memory:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -194,142 +194,142 @@ ChatClient chatClient = ChatClient.builder(chatModel)
     .build();
 ~~~
 
-`MessageWindowChatMemory` quản lý lịch sử với giới hạn `maxMessages`, còn `MessageChatMemoryAdvisor` đọc/ghi bộ nhớ quanh lần gọi ChatClient. `ChatMemoryRepository` là tầng lưu trữ bên dưới `ChatMemory`; muốn lưu qua restart phải chọn repository bền vững phù hợp, thay vì mặc định lưu RAM.
+`MessageWindowChatMemory` manages history with a `maxMessages` limit, while `MessageChatMemoryAdvisor` reads/writes memory around `ChatClient` calls. `ChatMemoryRepository` is the storage layer beneath `ChatMemory`; to survive restarts, configure a persistent repository rather than the default in-memory one.
 
-### 5.2. Gửi conversation ID vào đúng không gian Advisor
+### 5.2. Passing Conversation ID into the Advisor Space
 
 ~~~java
 String conversationId = "user-42:java-study-001";
 
-// Lượt 1:
+// Turn 1:
 String first = chatClient.prompt()
     .user(u -> u
-        .text("Tôi muốn học {topic} trong 40 phút mỗi tối.")
+        .text("I want to study {topic} for 40 minutes every evening.")
         .param("topic", "Spring AI"))
     .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
     .call()
     .content();
 
-// Lượt 2, cùng conversation ID:
+// Turn 2, same conversation ID:
 String second = chatClient.prompt()
-    .user("Tôi đã nói sẽ học bao nhiêu phút mỗi tối?")
+    .user("How many minutes did I say I would study each evening?")
     .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
     .call()
     .content();
 ~~~
 
-Ở lượt 1:
+In Turn 1:
 
-- Biến `topic` được render thành **Spring AI** trong nội dung `UserMessage`.
-- `ChatMemory.CONVERSATION_ID` được đưa vào **advisor context** với giá trị `user-42:java-study-001`.
-- Memory Advisor dùng key này để truy xuất và cập nhật lịch sử cho đúng cuộc trò chuyện.
+- Variable `topic` renders as **Spring AI** inside `UserMessage`.
+- `ChatMemory.CONVERSATION_ID` is placed into **advisor context** with value `user-42:java-study-001`.
+- The Memory Advisor uses this key to retrieve and update history for the right conversation.
 
-Ở lượt 2, không cần thêm biến template nào, nhưng **vẫn cần cung cấp conversation ID** để Advisor lấy đúng lịch sử. Mô hình có thể trả lời **40 phút** nếu dữ kiện ở lượt 1 còn được lưu và được đưa vào context.
+In Turn 2, no template variable is needed, yet **you still must pass the conversation ID** so the Advisor loads the right history. The model can answer **40 minutes** if Turn 1's fact remains saved and enters context.
 
-Với các phiên bản Spring AI hiện hành sử dụng memory advisor, **thiếu conversation ID gây lỗi `IllegalArgumentException` tại runtime**; không tồn tại một conversation ID mặc định để các request cùng chia sẻ. Điều này giúp tránh vô tình trộn lịch sử giữa người dùng.
+In current Spring AI versions using memory advisors, **omitting the conversation ID throws `IllegalArgumentException` at runtime**; there is no shared default conversation ID across requests. This prevents accidentally mixing history across users.
 
-### 5.3. Sai: chỉ đặt conversation ID vào biến prompt
+### 5.3. Wrong: Putting Conversation ID Only in a Prompt Variable
 
 ~~~java
-// Không có conversation ID trong advisor context:
+// Missing conversation ID in advisor context:
 chatClient.prompt()
     .user(u -> u
-        .text("Tôi đang dùng cuộc trò chuyện {conversationId}.")
+        .text("I am using conversation {conversationId}.")
         .param("conversationId", conversationId))
     .call()
     .content();
 ~~~
 
-Văn bản gửi mô hình có thể chứa ID, nhưng `MessageChatMemoryAdvisor` **không lấy conversation ID từ câu văn đó**. Nếu Memory Advisor yêu cầu tham số nhưng chưa có key tương ứng trong context, request có thể bị từ chối tại runtime.
+The text sent to the model may contain the ID, yet `MessageChatMemoryAdvisor` **does not extract conversation IDs from prompt prose**. If the Memory Advisor requires the parameter and the key is absent from context, the request can be rejected at runtime.
 
-### 5.4. Sai: chỉ đặt biến topic vào Advisor context
+### 5.4. Wrong: Putting `topic` Only in Advisor Context
 
 ~~~java
-// Đoạn này chỉ đặt topic vào advisor context.
+// This snippet only puts topic into advisor context.
 chatClient.prompt()
-    .user(u -> u.text("Hãy giải thích {topic}."))
+    .user(u -> u.text("Explain {topic}."))
     .advisors(a -> a.param("topic", "Spring AI"))
     .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
     .call()
     .content();
 ~~~
 
-`"topic"` trong advisor context **không tự lấp placeholder `{topic}`** của user prompt. Để render user text, phải gọi thêm `.user(u -> u.text(...).param("topic", "Spring AI"))`. Nếu có cả hai key trùng tên ở hai nơi, chúng vẫn là **hai nguồn dữ liệu riêng**.
+`"topic"` in advisor context **does not fill the `{topic}` placeholder** in the user prompt. To render user text, you must also call `.user(u -> u.text(...).param("topic", "Spring AI"))`. Even if both spaces contain a key with the same name, they remain **two separate data sources**.
 
-## 6. Một lần gọi vừa dùng template, vừa dùng nhiều tham số Advisor
+## 6. Combining Templates and Multiple Advisor Parameters in One Call
 
-Trong ứng dụng thật, bạn thường cần cả biến template lẫn tham số cho Memory/RAG Advisor.
+In real applications, you often need both template variables and parameters for Memory/RAG Advisors.
 
-Ví dụ:
+Example:
 
 ~~~java
 String conversationId = "user-42:java-study-001";
 String topic = "ChatMemory";
-String language = "tiếng Việt";
+String language = "English";
 
 String answer = chatClient.prompt()
     .system(s -> s
-        .text("Bạn dạy về {subject}. Trả lời bằng {language}.")
+        .text("You teach {subject}. Answer in {language}.")
         .param("subject", "Spring AI")
         .param("language", language))
     .user(u -> u
-        .text("Hãy giải thích {topic} qua ví dụ về phiên trò chuyện.")
+        .text("Explain {topic} with an example of a chat session.")
         .param("topic", topic))
     .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
     .call()
     .content();
 ~~~
 
-Bảng theo dõi:
+Tracking table:
 
-| Tên | Giá trị | Được đặt ở đâu? | Được ai sử dụng? |
+| Name | Value | Where placed? | Used by whom? |
 |---|---|---|---|
-| `subject` | `Spring AI` | System template | `TemplateRenderer` để tạo SystemMessage |
-| `language` | `tiếng Việt` | System template | `TemplateRenderer` |
-| `topic` | `ChatMemory` | User template | `TemplateRenderer` để tạo UserMessage |
+| `subject` | `Spring AI` | System template | `TemplateRenderer` to build `SystemMessage` |
+| `language` | `English` | System template | `TemplateRenderer` |
+| `topic` | `ChatMemory` | User template | `TemplateRenderer` to build `UserMessage` |
 | `ChatMemory.CONVERSATION_ID` | `user-42:java-study-001` | Advisor context | Memory Advisor |
 
-**Conversation ID không cần xuất hiện trong văn bản prompt**. Đưa ID nội bộ vào system/user message thường không giúp mô hình thực hiện nhiệm vụ và còn tăng token hoặc lộ metadata không cần thiết.
+**Conversation ID does not need to appear in prompt text.** Putting internal IDs into system/user messages usually does not help the model perform its task and wastes tokens or exposes unnecessary metadata.
 
-Nếu người dùng cần thấy tên cuộc trò chuyện trong câu trả lời, ứng dụng có thể truyền tên hiển thị đã kiểm soát bằng một biến mẫu riêng; **tên hiển thị không thay thế ID dùng để phân vùng dữ liệu**.
+If users need to see a conversation title in the answer, the application can pass a sanitized display title through a separate template variable; **display titles never replace the ID used for data partitioning**.
 
-## 7. Trong chuỗi nhiều Advisor, context đi theo đường nào?
+## 7. How Does Context Flow Across Multiple Advisors?
 
-`ChatClient` cho phép đăng ký nhiều Advisor như Memory Advisor, RAG Advisor và Advisor tùy biến. Về ý nghĩa:
+`ChatClient` allows registering multiple Advisors such as Memory Advisors, RAG Advisors, and custom Advisors. Conceptually:
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant CC as ChatClient
     participant A1 as Memory Advisor
     participant A2 as RAG Advisor
     participant M as Chat Model
     App->>CC: User/System prompt + advisor params
-    CC->>CC: Render biến mẫu prompt
+    CC->>CC: Render prompt template variables
     CC->>A1: Request + advisor context
-    A1->>A1: Lấy lịch sử theo conversationId
-    A1->>A2: Prompt bổ sung lịch sử + context
-    A2->>A2: Truy xuất tài liệu liên quan
-    A2->>M: Prompt đã bổ sung dữ liệu
-    M-->>A2: Phản hồi
-    A2-->>A1: Phản hồi + context
-    A1-->>CC: Phản hồi và cập nhật bộ nhớ
-    CC-->>App: Kết quả
+    A1->>A1: Fetch history by conversationId
+    A1->>A2: History-augmented prompt + context
+    A2->>A2: Retrieve relevant documents
+    A2->>M: Data-augmented prompt
+    M-->>A2: Response
+    A2-->>A1: Response + context
+    A1-->>CC: Response and memory update
+    CC-->>App: Result
 ~~~
 
-Sơ đồ mô tả luồng khái niệm; hành vi cụ thể phụ thuộc loại Advisor và thứ tự thực thi. Những nguyên tắc quan trọng:
+The diagram shows the conceptual flow; exact behavior depends on Advisor types and execution order. Important principles:
 
-- **Request và response có context** giúp chia sẻ dữ liệu giữa Advisor trong **cùng lần gọi**.
-- `CallAdvisor` thực thi đồng bộ; `StreamAdvisor` xử lý luồng phản hồi streaming.
-- Giá trị `getOrder()` **nhỏ hơn được xử lý trước ở chiều request**; ở chiều response, thứ tự đi ngược lại như một stack.
-- Thứ tự Advisor có thể ảnh hưởng nội dung được tìm kiếm: nếu Memory Advisor bổ sung lịch sử trước RAG Advisor, bộ truy xuất có thể nhận câu hỏi kèm thêm ngữ cảnh, tùy logic Advisor.
-- Context không tự được ghi vào `ChatMemoryRepository`. Muốn nhớ thông tin giữa các lần gọi, cần cơ chế ghi/đọc lâu dài do ứng dụng thiết kế.
+- **Requests and responses carry context** to share data between Advisors during **the same invocation**.
+- `CallAdvisor` executes synchronously; `StreamAdvisor` handles streaming response flows.
+- Smaller `getOrder()` values **run earlier on the request path**; on the response path, order reverses like a stack.
+- Advisor order can affect search input: if the Memory Advisor injects history before the RAG Advisor, retrieval may receive a question accompanied by extra context, depending on the Advisor's logic.
+- Context is not automatically saved into `ChatMemoryRepository`. To remember information across calls, use durable read/write mechanisms designed by the application.
 
-Spring AI thường khuyến nghị đăng ký Advisor ở thời điểm xây `ChatClient` với `defaultAdvisors(...)`, rồi truyền các **giá trị thay đổi theo request** như conversation ID qua `.advisors(a -> a.param(...))`.
+Spring AI generally recommends registering Advisors when building `ChatClient` with `defaultAdvisors(...)`, then supplying **per-request changing values** like conversation ID via `.advisors(a -> a.param(...))`.
 
-## 8. Ví dụ đọc tham số trong Advisor tùy biến
+## 8. Example: Reading a Parameter in a Custom Advisor
 
-Một Advisor tùy biến có thể đọc context mà request đã cung cấp. Ví dụ một `CallAdvisor` chỉ kiểm tra giá trị `app.requestCategory`, sau đó chuyển tiếp request; không tự sửa prompt:
+A custom Advisor can inspect context supplied on the request. For example, a `CallAdvisor` that validates `app.requestCategory` and forwards the request without altering the prompt:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClientRequest;
@@ -361,14 +361,14 @@ public final class RequestCategoryAdvisor implements CallAdvisor {
             );
         }
 
-        // Sử dụng category nếu cần quyết định cách xử lý của Advisor.
-        // Không tự thêm category vào prompt khi chỉ đọc context.
+        // Use category if needed to steer Advisor behavior.
+        // Do not inject category into the prompt when only reading context.
         return chain.nextCall(request);
     }
 }
 ~~~
 
-Gắn Advisor và tham số khi gọi:
+Attaching the Advisor and passing the parameter at call time:
 
 ~~~java
 ChatClient client = ChatClient.builder(chatModel)
@@ -377,31 +377,31 @@ ChatClient client = ChatClient.builder(chatModel)
 
 String output = client.prompt()
     .user(u -> u
-        .text("Giải thích {topic}.")
+        .text("Explain {topic}.")
         .param("topic", "Advisor"))
     .advisors(a -> a.param("app.requestCategory", "education"))
     .call()
     .content();
 ~~~
 
-Ở đây:
+Here:
 
-- `category` được đọc từ `request.context()`; đoạn code **không** đưa `education` vào prompt.
-- `topic` được thay thành `Advisor` trong user message.
-- Nếu ứng dụng cần bổ sung thông tin category vào prompt, phải tự viết logic tạo prompt mới trong Advisor, hoặc đưa một biến mẫu tương ứng vào user/system template.
+- `category` is read from `request.context()`; the code **does not** insert `education` into the prompt.
+- `topic` is rendered as `Advisor` inside the user message.
+- If the application wants to include category information in the prompt, you must explicitly build an updated prompt in the Advisor or put a corresponding template variable into the user/system template.
 
-Tên lớp và phương thức `ChatClientRequest.context()` trong ví dụ dựa trên API Spring AI **1.1.x**. Với API ở phiên bản khác, hãy đối chiếu JavaDoc trước khi triển khai Advisor tùy biến.
+Class names and `ChatClientRequest.context()` in this example are based on Spring AI **1.1.x**. For other versions, verify the exact Javadoc before implementing custom Advisors.
 
-## 9. Ví dụ RAG: lọc Vector Store bằng context, đặt chủ đề bằng template
+## 9. RAG Example: Filtering Vector Store via Context, Setting Topic via Template
 
-Trong RAG, ứng dụng có thể dùng câu hỏi đã render để tìm tài liệu; đồng thời cần một tham số khác để giới hạn kết quả. Spring AI cung cấp `VectorStoreDocumentRetriever.FILTER_EXPRESSION` dành cho trường hợp filter metadata theo request khi dùng `RetrievalAugmentationAdvisor`.
+In RAG, an application can use the rendered question to search documents while needing another parameter to restrict results. Spring AI provides `VectorStoreDocumentRetriever.FILTER_EXPRESSION` for per-request metadata filtering when using `RetrievalAugmentationAdvisor`.
 
-Giả sử `retrievalAugmentationAdvisor` đã được cấu hình với một `VectorStore` hỗ trợ metadata filter:
+Suppose `retrievalAugmentationAdvisor` is configured with a `VectorStore` that supports metadata filters:
 
 ~~~java
 String answer = chatClient.prompt()
     .user(u -> u
-        .text("Hãy giải thích {topic} dựa trên tài liệu đã được phép truy xuất.")
+        .text("Explain {topic} based on authorized retrieved documents.")
         .param("topic", "ChatMemoryRepository"))
     .advisors(retrievalAugmentationAdvisor)
     .advisors(a -> a.param(
@@ -412,115 +412,114 @@ String answer = chatClient.prompt()
     .content();
 ~~~
 
-Ở đây:
+Here:
 
-| Phần dữ liệu | Vai trò |
+| Data element | Role |
 |---|---|
-| `topic = ChatMemoryRepository` | Render thành câu hỏi; mô hình và bước retrieval có thể dùng câu hỏi sau khi render |
-| `FILTER_EXPRESSION = "category == 'spring-ai'"` | Tham số để bộ truy xuất quyết định chọn tài liệu theo metadata |
-| `retrievalAugmentationAdvisor` | Tổ chức bước retrieval/augmentation rồi đưa tài liệu liên quan vào prompt |
+| `topic = ChatMemoryRepository` | Rendered into the question; model and retrieval step can use the rendered question |
+| `FILTER_EXPRESSION = "category == 'spring-ai'"` | Parameter instructing the retriever how to select documents by metadata |
+| `retrievalAugmentationAdvisor` | Orchestrates retrieval/augmentation and injects relevant documents into the prompt |
 
-Đây là ví dụ **bộ lọc nội dung**. Khi ứng dụng phục vụ nhiều người dùng, filter về tenant hay phân quyền phải được **suy ra từ danh tính đã xác thực phía máy chủ**, không cho người dùng tự cấp tùy ý. Không dùng câu lệnh trong prompt "chỉ xem dữ liệu của tôi" làm biện pháp kiểm soát truy cập tới Vector Store.
+This illustrates a **content filter**. In multi-user applications, tenant or authorization filters must be **derived from server-authenticated identity**, never accepted arbitrarily from users. Never rely on a prompt sentence like `"only show my data"` as an access control boundary for a Vector Store.
 
-Trong cấu hình phức tạp, tên key và kiểu dữ liệu của filter có thể khác nhau tùy Advisor/bộ truy xuất và phiên bản thư viện. Chỉ dùng hằng số và hợp đồng chính thức của thành phần đang được cài đặt.
+In complex setups, filter key names and value types can differ across Advisors/retrievers and library versions. Always use the official constants and contracts of the installed components.
 
-### Template của Advisor cũng là một phạm vi riêng
+### An Advisor's Internal Template Is Also a Separate Scope
 
-Một số Advisor RAG có `PromptTemplate` **nội bộ** để quyết định cách ghép tài liệu đã truy xuất vào prompt. Template này không nhất thiết dùng cùng `TemplateRenderer` được cấu hình cho `ChatClient.user()` hay `ChatClient.system()`.
+Some RAG Advisors have an **internal** `PromptTemplate` governing how retrieved documents are merged into the prompt. This template does not necessarily share the `TemplateRenderer` configured for `ChatClient.user()` or `ChatClient.system()`.
 
-Vì vậy, ba khái niệm cần phân biệt:
+Thus, distinguish three concepts:
 
-1. **Biến mẫu user/system** do `ChatClient` render.
-2. **Tham số advisor context** do Advisor tiêu thụ để điều khiển hoạt động.
-3. **Biến mẫu nội bộ Advisor** dùng khi bản thân Advisor dựng phần prompt bổ sung.
+1. **User/system template variables** rendered by `ChatClient`.
+2. **Advisor context parameters** consumed by an Advisor to steer execution.
+3. **Internal Advisor template variables** used when the Advisor itself formats augmented prompt sections.
 
-Ví dụ, tùy biến template nội bộ của VectorStoreChatMemoryAdvisor cần dùng builder/template dành riêng cho Advisor đó; đặt `.user(... .param(...))` không tự thay placeholder bên trong template nội bộ.
+For example, customizing the internal template of `VectorStoreChatMemoryAdvisor` requires that Advisor's own builder/template settings; passing `.user(... .param(...))` does not substitute placeholders inside an Advisor's internal template.
 
-## 10. Lỗi thường gặp và cách chẩn đoán
+## 10. Common Errors and Diagnostics
 
-| Dấu hiệu | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Memory Advisor báo thiếu conversation ID | ID được đặt trong `.user().param()` hoặc không gửi ở request hiện tại | Đặt `.advisors(a -> a.param(ChatMemory.CONVERSATION_ID, id))` trong mọi lần gọi dùng memory advisor |
-| User prompt vẫn còn `{topic}` hoặc render lỗi | Truyền `topic` trong advisor context, quên user template param | Đưa `topic` vào `.user(u -> u.text(...).param(...))` |
-| RAG tìm tài liệu ngoài phạm vi | Filter không đúng key, Advisor không nhận filter hoặc filter chưa đủ chặt | Kiểm tra đúng hằng số context, metadata, quyền và kết quả retrieval |
-| Trộn lịch sử giữa người dùng | Dùng chung ID cố định; tin tưởng ID từ client | Server sinh/kiểm tra ID theo user/tenant và quyền truy cập |
-| Advisor tùy biến không thấy giá trị | Key viết sai, truyền giá trị vào nhầm không gian hoặc sai loại | Kiểm tra key/kiểu trong `request.context()` |
-| Một Advisor chạy với prompt thiếu ngữ cảnh do Advisor khác thêm | Thứ tự chain không phù hợp | Kiểm tra `getOrder()` và tác động ở chiều request |
-| Log chứa nội dung nhạy cảm | Ghi toàn bộ prompt, memory hoặc context map | Chỉ log metadata an toàn và số liệu, che ID/secret khi cần |
-| Đã cung cấp advisor param ở lượt trước nhưng lượt mới không thấy | Context tồn tại theo lần xử lý, không tự lưu xuyên request | Truyền lại key ở mỗi lần gọi hoặc dùng repository/cơ chế state phù hợp |
+| Memory Advisor reports missing conversation ID | ID was put in `.user().param()` or omitted from current request | Pass `.advisors(a -> a.param(ChatMemory.CONVERSATION_ID, id))` on every memory-enabled call |
+| User prompt still shows `{topic}` or fails to render | `topic` passed in advisor context instead of user template param | Put `topic` in `.user(u -> u.text(...).param(...))` |
+| RAG retrieves out-of-scope documents | Wrong filter key, Advisor ignores filter, or filter too permissive | Verify official context constant, metadata, permissions, and retrieval output |
+| History mixes across users | Fixed shared ID; trusting client-supplied ID | Generate/verify ID server-side per user/tenant and access rights |
+| Custom Advisor cannot find value | Misspelled key, passed to wrong space, or wrong value type | Check exact key/type in `request.context()` |
+| Advisor runs on prompt missing context from another Advisor | Wrong chain order | Check `getOrder()` and request-path mutations |
+| Logs contain sensitive content | Logging entire prompt, memory, or context map | Log only safe metadata and counts; mask IDs/secrets where needed |
+| Advisor param passed on previous turn missing on new turn | Context lives per invocation, does not persist across requests | Pass key on every call or use a repository/state mechanism |
 
-### Sai lầm đặc biệt: trùng tên key giữa hai không gian
+### Special Pitfall: Same Key Name in Both Spaces
 
 ~~~java
 chatClient.prompt()
-    .user(u -> u.text("Tôi học {topic}.")
+    .user(u -> u.text("I am learning {topic}.")
         .param("topic", "Java"))
     .advisors(a -> a.param("topic", "Spring AI"))
     .call()
     .content();
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-- UserMessage sẽ chứa **"Tôi học Java."** nhờ template variable `topic`.
-- Advisor tùy biến đọc `request.context().get("topic")` sẽ nhận giá trị **Spring AI**.
-- Việc cùng tên `topic` không đồng nghĩa hai giá trị ghi đè nhau. Tuy vậy, cách đặt tên này dễ gây nhầm; nên dùng key có namespace như `app.requestTopic` trong Advisor context nếu hai giá trị có mục đích khác nhau.
+- `UserMessage` will contain **"I am learning Java."** via template variable `topic`.
+- A custom Advisor reading `request.context().get("topic")` will get **Spring AI**.
+- Sharing the name `topic` does not mean the two values overwrite one another. Still, reusing the same name invites confusion; prefer namespaced keys like `app.requestTopic` in Advisor context when the two values serve different roles.
 
-Nếu Memory Advisor được bật trong request minh họa này, vẫn phải gửi `ChatMemory.CONVERSATION_ID`; code trên chỉ tập trung vào xung đột tên key và giả sử ChatClient không dùng Memory Advisor.
+If a Memory Advisor were enabled in this snippet, you would still need to supply `ChatMemory.CONVERSATION_ID`; the code above focuses solely on key-name collision and assumes no Memory Advisor is active.
 
-## 11. Quyền riêng tư, chi phí và tính nhất quán
+## 11. Privacy, Cost, and Consistency
 
-**Quyền riêng tư.** Advisor context có thể chứa ID nội bộ, bộ lọc tenant, dấu truy vết và metadata. Không tự biến tất cả thành prompt; không log tràn lan cả context map. Kiểm tra quyền trước khi truy vấn lịch sử từ `ChatMemoryRepository` hoặc tài liệu từ Vector Store. ID của một cuộc trò chuyện không phải là giấy phép truy cập dữ liệu của cuộc trò chuyện đó.
+**Privacy.** Advisor context may carry internal IDs, tenant filters, trace markers, and metadata. Never dump all of it into prompts or indiscriminately log the whole context map. Enforce permissions before querying history from `ChatMemoryRepository` or documents from `VectorStore`. A conversation ID is not an authorization credential for reading that conversation's data.
 
-**Chi phí.** Đưa thông tin vào biến template sẽ góp phần tạo văn bản prompt, có thể làm tăng số token. Đặt metadata trong advisor context đơn thuần không nhất thiết tăng token, nhưng nếu Advisor sử dụng giá trị để kéo hàng chục message hoặc nhiều tài liệu RAG rồi đưa vào prompt, chi phí và độ trễ vẫn tăng. Theo dõi số message, token thực tế, khối lượng retrieval và thời gian xử lý.
+**Cost.** Putting data into template variables contributes to prompt text, which can raise token counts. Putting metadata in advisor context alone does not automatically add tokens, yet if an Advisor uses that value to pull dozens of messages or many RAG documents into the prompt, cost and latency still rise. Track message counts, actual tokens, retrieval volume, and processing latency.
 
-**Tính nhất quán.** `conversationId` cần ổn định giữa các lượt cùng hội thoại nhưng khác nhau khi người dùng tạo chat mới. `ChatMemory` chịu chính sách giữ message; `ChatMemoryRepository` lưu/đọc dữ liệu. Nếu muốn ghi nhớ một sở thích lâu dài và truy xuất lại nhiều tháng sau, cần thiết kế lưu trữ bền vững hoặc bộ nhớ ngữ nghĩa; **Advisor context của một request không phải nơi lưu dài hạn**.
+**Consistency.** `conversationId` should stay stable across turns of the same conversation and change when a user starts a new chat. `ChatMemory` applies message retention policy; `ChatMemoryRepository` reads/writes data. If you need to remember a long-term preference and retrieve it months later, design durable storage or semantic memory; **per-request Advisor context is not long-term storage**.
 
-**An toàn dữ liệu đầu vào.** Một prompt template variable có thể chứa văn bản chưa đáng tin cậy từ người dùng. Thay placeholder không làm văn bản đó trở thành chỉ dẫn hệ thống có độ tin cậy cao. Tương tự, nội dung truy xuất từ Vector Store phải được xử lý như dữ liệu, tránh để đoạn văn ngoài kiểm soát điều khiển logic phân quyền hoặc thao tác công cụ.
+**Input safety.** A prompt template variable can contain untrusted user text. Substituting placeholders does not turn that text into trusted system instructions. Likewise, content retrieved from `VectorStore` must be treated as data so uncontrolled prose never steers authorization checks or tool invocations.
 
-## 12. Bài thực hành: sửa lỗi truyền tham số
+## 12. Practice Lab: Fixing Parameter Passing Bugs
 
-### Bài A — Render prompt và giữ cùng conversation ID
+### Exercise A — Render Prompt and Keep Consistent Conversation ID
 
-Tạo `MessageWindowChatMemory` với `maxMessages(8)`, gắn `MessageChatMemoryAdvisor` vào ChatClient. Gọi hai lượt:
+Create a `MessageWindowChatMemory` with `maxMessages(8)` and attach `MessageChatMemoryAdvisor` to `ChatClient`. Run two turns:
 
-- Lượt 1: user template `"Tôi học {subject} trong 25 phút mỗi tối."`, truyền `subject = "Spring AI"`, gắn conversation ID do ứng dụng sinh.
-- Lượt 2: `"Tôi có bao nhiêu phút học mỗi tối?"`, tiếp tục gắn **cùng** conversation ID.
+- Turn 1: user template `"I study {subject} for 25 minutes every evening."`, pass `subject = "Spring AI"`, and attach an application-generated conversation ID.
+- Turn 2: `"How many minutes do I study each evening?"`, passing the **same** conversation ID.
 
-Kiểm tra user text được render đúng, lịch sử có thông điệp của lượt 1 và câu trả lời ở lượt 2 có cơ sở để dùng dữ kiện **25 phút**. Phân biệt câu trả lời mô hình với dữ liệu thực có trong memory để tránh xem một lần đoán đúng là bằng chứng.
+Verify that user text renders accurately, history contains Turn 1's messages, and Turn 2's answer has the **25 minutes** fact available in context. Distinguish model output from actual memory state so you never mistake a lucky guess for proof.
 
-### Bài B — Tạo lỗi có chủ đích
+### Exercise B — Introduce Bugs Intentionally
 
-Thử chuyển `conversationId` từ `.advisors(a -> a.param(...))` sang `.user(u -> u.text(...).param(...))`; quan sát phản ứng của Memory Advisor. Tiếp theo, thử chuyển `subject` từ user template sang Advisor context, giữ nguyên placeholder `{subject}`; ghi nhận lỗi hoặc nội dung không được render.
+Move `conversationId` from `.advisors(a -> a.param(...))` to `.user(u -> u.text(...).param(...))` and observe how the Memory Advisor reacts. Next, move `subject` from the user template to Advisor context while keeping `{subject}` in the text; observe the rendering failure or unrendered placeholder.
 
-**Tiêu chí đạt:** bạn giải thích rõ **thành phần nào** cần dữ liệu, **đường API nào** phải truyền dữ liệu và **tại sao hai không gian không thay thế cho nhau**.
+**Passing criteria:** clearly explain **which component** needs each piece of data, **which API path** must deliver it, and **why the two spaces are not interchangeable**.
 
-### Bài C — Context và thứ tự Advisor
+### Exercise C — Context and Advisor Order
 
-Thêm `RequestCategoryAdvisor` ở mục 8 và truyền `app.requestCategory = "education"`; kiểm tra Advisor đọc được giá trị mà không cần đưa vào prompt. Kết hợp với một RAG Advisor dùng filter để quan sát vai trò của context trong truy xuất tài liệu. Điều chỉnh thứ tự Advisor theo mục tiêu thực tế và quan sát request/response một cách an toàn.
+Add `RequestCategoryAdvisor` from Section 8 and pass `app.requestCategory = "education"`; verify the Advisor reads the value without injecting it into the prompt. Combine with a filter-enabled RAG Advisor to observe context's role in document retrieval. Adjust Advisor orders for realistic goals and inspect request/response safely.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Trong `.user(u -> u.text("Học {topic}").param("topic", "Java"))`, ai thay `{topic}`?
-2. `.advisors(a -> a.param("topic", "Java"))` có tự thay `{topic}` trong user prompt không?
-3. Vì sao `ChatMemory.CONVERSATION_ID` phải được đặt trong advisor context của từng request?
-4. Một lần gọi có thể dùng đồng thời biến template và tham số Advisor không? Hãy đưa ví dụ.
-5. Khi nhiều Advisor cùng tham gia chain, `getOrder()` ảnh hưởng thế nào tới nội dung request và response?
-6. Tại sao bộ lọc tenant không nên được truyền từ lời văn người dùng rồi tin tưởng ngay?
-7. Dữ liệu truyền vào Advisor context có tự trở thành bộ nhớ bền vững không?
-8. Vì sao chỉnh `ChatClient.templateRenderer()` không có nghĩa đã chỉnh template nội bộ của mọi Advisor?
+1. In `.user(u -> u.text("Study {topic}").param("topic", "Java"))`, what substitutes `{topic}`?
+2. Does `.advisors(a -> a.param("topic", "Java"))` automatically substitute `{topic}` in the user prompt?
+3. Why must `ChatMemory.CONVERSATION_ID` be placed in each request's advisor context?
+4. Can a single call use both template variables and Advisor parameters? Give an example.
+5. When multiple Advisors join the chain, how does `getOrder()` affect request and response contents?
+6. Why should tenant filters never be taken from user prose and trusted directly?
+7. Does data passed into Advisor context automatically become persistent memory?
+8. Why does customizing `ChatClient.templateRenderer()` not automatically alter every Advisor's internal template?
 
-## 13. Tổng kết
+## 13. Summary
 
-**Biến mẫu prompt** là dữ liệu để `TemplateRenderer` thay placeholder và tạo nội dung `UserMessage` hoặc `SystemMessage`. **Tham số ngữ cảnh Advisor** là dữ liệu cấu hình/điều phối đi theo chuỗi Advisor, giúp Memory Advisor tìm đúng conversation ID, giúp RAG Advisor áp dụng bộ lọc hoặc hỗ trợ Advisor tùy biến trao đổi trạng thái. Chúng có thể cùng tên và cùng được truyền bằng method `param`, nhưng **không cùng phạm vi sử dụng**.
+**Prompt template variables** supply data for `TemplateRenderer` to substitute placeholders and generate `UserMessage` or `SystemMessage` content. **Advisor context parameters** supply configuration/orchestration data along the Advisor chain—helping Memory Advisors locate the right conversation ID, helping RAG Advisors apply filters, or letting custom Advisors exchange state. Both may share key names and use a method called `param`, yet **they operate in completely different scopes**.
 
-Trong Spring AI, `ChatMemory` và `ChatMemoryRepository` quản lý việc lưu và truy xuất lịch sử; `MessageChatMemoryAdvisor` đưa lịch sử phù hợp vào ChatClient. Luôn gắn conversation ID đúng chỗ và kiểm tra quyền truy cập trước khi đọc dữ liệu. Với dự án mới trên Spring AI 2.1+, cần theo dõi sự chuyển đổi sang **Session Memory** mà vẫn giữ nguyên nguyên tắc tách biệt **template variables** và **advisor context parameters**.
+In Spring AI, `ChatMemory` and `ChatMemoryRepository` manage history storage and retrieval, while `MessageChatMemoryAdvisor` injects appropriate history into `ChatClient`. Always place conversation IDs in the proper space and enforce access checks before reading data. For new projects on Spring AI 2.1+, follow the transition toward **Session Memory** while preserving the strict separation between **template variables** and **advisor context parameters**.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI Reference — Chat Client: Prompt Templates và Advisor Configuration](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `.user/.system` với template params, `AdvisorSpec.param/params` và cách cấu hình Advisor.
-- [Spring AI Reference — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): `ChatClientRequest`, context, thứ tự thực thi và ví dụ Advisor tùy biến.
-- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageChatMemoryAdvisor`, conversation ID và migration sang Session Memory.
-- [Spring AI Reference — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): `VectorStoreDocumentRetriever.FILTER_EXPRESSION` trong advisor context.
-- [Spring AI Java API 1.1.8 — ChatClientRequest](https://docs.spring.io/spring-ai/docs/1.1.8/api/org/springframework/ai/chat/client/ChatClientRequest.html): phương thức `context()` để đọc map trong Advisor.
-
+- [Spring AI Reference — Chat Client: Prompt Templates and Advisor Configuration](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `.user/.system` with template params, `AdvisorSpec.param/params`, and Advisor configuration.
+- [Spring AI Reference — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): `ChatClientRequest`, context, execution ordering, and custom Advisor examples.
+- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageChatMemoryAdvisor`, conversation ID, and migration to Session Memory.
+- [Spring AI Reference — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): `VectorStoreDocumentRetriever.FILTER_EXPRESSION` in advisor context.
+- [Spring AI Java API 1.1.8 — ChatClientRequest](https://docs.spring.io/spring-ai/docs/1.1.8/api/org/springframework/ai/chat/client/ChatClientRequest.html): `context()` method for reading the map inside Advisors.

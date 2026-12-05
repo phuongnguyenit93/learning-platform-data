@@ -1,51 +1,51 @@
-# Phân tách quyền khám phá danh mục với quyền thực thi công cụ
+# Separating Catalog Discovery Permission from Tool Execution Permission
 
-## 1. Bài toán: biết một tool tồn tại không có nghĩa được phép chạy nó
+## 1. The problem: knowing a tool exists does not mean being allowed to run it
 
-Trong module **SPRING_AI_MCP**, Spring AI giúp ứng dụng AI truy cập **tools**, **resources** và **prompts** theo hợp đồng **Model Context Protocol (MCP)**. Khi tích hợp MCP Client với Spring AI `ChatClient`, một Host có thể khám phá tool từ MCP Server và công bố chúng cho model lựa chọn. Tuy nhiên, hoạt động **xem danh mục tool** và hoạt động **thực thi một tool cụ thể** là hai quyết định phân quyền khác nhau.
+In the **SPRING_AI_MCP** module, Spring AI helps AI applications access **tools**, **resources**, and **prompts** under the **Model Context Protocol (MCP)** contract. When integrating an MCP Client with Spring AI `ChatClient`, a Host can discover tools from an MCP Server and advertise them for the model to select. However, **viewing the tool catalog** and **executing a specific tool** are two distinct authorization decisions.
 
-Ví dụ một MCP Server nghiệp vụ có ba công cụ:
+For example, a business MCP Server has three tools:
 
-- `orders.lookup`: đọc trạng thái đơn hàng;
-- `orders.cancel`: hủy đơn khi đáp ứng điều kiện và có sự xác nhận;
-- `admin.exportAllOrders`: xuất dữ liệu số lượng lớn, chỉ dành cho vai trò được cấp phép.
+- `orders.lookup`: reads order status;
+- `orders.cancel`: cancels an order when conditions are met and confirmation is provided;
+- `admin.exportAllOrders`: exports bulk data, restricted to authorized roles.
 
-Một nhân viên hỗ trợ có thể cần **biết rằng có quy trình hủy đơn** để chuyển yêu cầu cho đúng người, nhưng **không được trực tiếp hủy đơn**. Trong một chính sách khác, tên `admin.exportAllOrders` là metadata nhạy cảm nên người dùng thông thường **không được nhìn thấy** cả tên lẫn mô tả.
+A support agent may need to **know that an order cancellation workflow exists** in order to escalate the request to the right person, but **must not directly cancel orders**. Under another policy, the name `admin.exportAllOrders` is sensitive metadata, so regular users **must not see** either its name or its description.
 
-Bốn tình huống đều có thể xảy ra:
+All four scenarios can occur:
 
-| Có quyền khám phá tool? | Có quyền thực thi tool? | Ý nghĩa |
+| Can discover the tool? | Can execute the tool? | Meaning |
 | --- | --- | --- |
-| Có | Có | Được xem metadata và gọi khi **điều kiện thực thi tại thời điểm gọi** vẫn thỏa mãn. |
-| Có | Không | Được biết chức năng tồn tại nhưng không được chạy; UI có thể hiển thị dạng khóa/quy trình xin quyền nếu phù hợp. |
-| Không | Có trên lý thuyết | Trạng thái chính sách có thể tồn tại, nhưng một Client thông thường không khám phá được; **không được xem việc giấu metadata là cơ chế chặn thực thi**. |
-| Không | Không | Không được thấy thông tin nhạy cảm hoặc thực hiện hành động. |
+| Yes | Yes | Allowed to view metadata and invoke when **execution-time conditions** still hold. |
+| Yes | No | Allowed to know the capability exists, but not allowed to run it; the UI can display it as locked or offer a permission-request flow if appropriate. |
+| No | Theoretically yes | This policy state can exist, though a normal Client cannot discover it; **never treat hiding metadata as an execution-blocking mechanism**. |
+| No | No | Not allowed to see sensitive information or perform the action. |
 
-Đặc biệt, **không được suy ra “tool đã xuất hiện trong `tools/list` nên `tools/call` phải được phép”**. Một MCP Client có thể gửi tên tool được đoán hoặc biết từ trước mà không cần gọi `tools/list`. Một model cũng có thể đề xuất tool nhạy cảm dù Host không có quyền thực thi; Server phải thực thi policy độc lập với mọi danh sách đã từng cung cấp.
+In particular, **never infer that “because a tool appeared in `tools/list`, `tools/call` must be allowed.”** An MCP Client can send a guessed or previously known tool name without ever calling `tools/list`. A model can also propose a sensitive tool even when the Host lacks execution permission; the Server must enforce policy independently of any list it previously returned.
 
-Bài thuộc chương **Phân quyền công cụ và kiểm soát hành động** tập trung:
+This lesson in the **Tool Authorization and Action Control** chapter focuses on:
 
-1. Phân biệt **discovery authorization** và **execution authorization**.
-2. Xác định ai thực thi policy tại Host, MCP Client, MCP Server và backend.
-3. Thiết kế `tools/list` lọc metadata mà không coi đó là cấp quyền.
-4. Bảo vệ `tools/call` bằng xác thực caller, ràng buộc tenant, kiểm tra ownership và điều kiện nghiệp vụ.
-5. Xử lý quyền thay đổi giữa lúc model thấy tool và lúc callback thực thi.
-6. Thiết lập quy trình phê duyệt riêng cho tool ghi, hoàn tiền, gửi email và tác vụ có tác dụng phụ.
-7. Kiểm thử phân quyền theo người dùng, nhiều MCP Server, Spring AI `ChatClient` và lỗi giao thức.
+1. Distinguishing **discovery authorization** from **execution authorization**.
+2. Determining who enforces policy across the Host, MCP Client, MCP Server, and backend.
+3. Designing `tools/list` metadata filtering without treating it as an authorization grant.
+4. Protecting `tools/call` with caller authentication, tenant binding, ownership checks, and business rules.
+5. Handling permission changes between the time the model sees a tool and the time the callback executes.
+6. Establishing separate approval flows for write tools, refunds, sending emails, and actions with side effects.
+7. Testing authorization across users, multiple MCP Servers, Spring AI `ChatClient`, and protocol errors.
 
-**Mục tiêu cuối cùng:** Host có thể giúp model khám phá đúng công cụ, nhưng **quyền thực thi phải được cưỡng chế tại điểm sử dụng**, không chuyển sang model, cache hoặc mô tả tool.
+**Ultimate goal:** The Host can help the model discover the right tools, but **execution permission must be enforced at the point of use**, never delegated to the model, a cache, or a tool description.
 
-## 2. MCP phân tách `tools/list` và `tools/call` như thế nào?
+## 2. How does MCP separate `tools/list` and `tools/call`?
 
-MCP dùng JSON-RPC cho các phương thức giao thức. Đối với tool:
+MCP uses JSON-RPC for protocol methods. For tools:
 
-| Method | Mục đích | Bề mặt phân quyền |
+| Method | Purpose | Authorization surface |
 | --- | --- | --- |
-| `tools/list` | Liệt kê metadata công cụ mà Server công bố; có thể phân trang. | **Quyền khám phá**: caller được biết tên/mô tả/schema của những tool nào? |
-| `tools/call` | Yêu cầu Server thực thi tool theo `name` và `arguments`. | **Quyền thực thi**: caller có được làm thao tác này, trên đối tượng này, lúc này, với arguments này? |
-| `notifications/tools/list_changed` | Báo danh mục có thể đã thay đổi khi Server hỗ trợ `listChanged`. | Host phải refresh metadata nhưng vẫn cần kiểm tra lại quyền tại mỗi lần gọi. |
+| `tools/list` | Lists tool metadata published by the Server; supports pagination. | **Discovery permission**: which tools' names/descriptions/schemas is the caller allowed to know about? |
+| `tools/call` | Requests the Server to execute a tool by `name` and `arguments`. | **Execution permission**: is the caller allowed to perform this action, on this target object, right now, with these arguments? |
+| `notifications/tools/list_changed` | Signals that the catalog may have changed when the Server supports `listChanged`. | The Host must refresh metadata, yet still re-check permissions on every invocation. |
 
-Sau `initialize`, Server có thể trả:
+After `initialize`, the Server might return:
 
 ```json
 {
@@ -66,9 +66,9 @@ Sau `initialize`, Server có thể trả:
 }
 ```
 
-Đoạn trên chỉ minh họa một phiên bản MCP, **không khẳng định phiên bản đó là mới nhất**. `capabilities.tools` cho biết **có hỗ trợ chức năng tools**, không có nghĩa caller đã được cấp quyền gọi mọi tool. `listChanged` không phải cơ chế thu hồi quyền theo từng hành động.
+The snippet above only illustrates one MCP version and **does not claim that version is the latest**. `capabilities.tools` indicates **support for the tools capability**, not that the caller has been granted permission to invoke every tool. `listChanged` is not a per-action permission revocation mechanism.
 
-Sau khi Client hoàn tất trình tự khởi tạo bằng `notifications/initialized`, một yêu cầu danh mục có thể là:
+After the Client completes the initialization sequence with `notifications/initialized`, a catalog request might look like:
 
 ```json
 {
@@ -79,7 +79,7 @@ Sau khi Client hoàn tất trình tự khởi tạo bằng `notifications/initia
 }
 ```
 
-Một Server **được thiết kế để lọc metadata theo caller** có thể trả cho nhân viên hỗ trợ:
+A Server **designed to filter metadata per caller** might return to a support agent:
 
 ```json
 {
@@ -89,13 +89,13 @@ Một Server **được thiết kế để lọc metadata theo caller** có th�
     "tools": [
       {
         "name": "orders.lookup",
-        "description": "Tra cứu đơn hàng mà người gọi được phép xem",
+        "description": "Look up orders the caller is permitted to view",
         "inputSchema": {
           "type": "object",
           "properties": {
             "orderId": {
               "type": "string",
-              "description": "Mã đơn hàng"
+              "description": "Order ID"
             }
           },
           "required": ["orderId"],
@@ -107,7 +107,7 @@ Một Server **được thiết kế để lọc metadata theo caller** có th�
 }
 ```
 
-Ở đây, `orders.cancel` và `admin.exportAllOrders` không xuất hiện vì **chính sách khám phá** của Server. Tuy nhiên, nếu Client tự gửi:
+Here, `orders.cancel` and `admin.exportAllOrders` do not appear because of the Server's **discovery policy**. However, if a Client sends directly:
 
 ```json
 {
@@ -123,90 +123,90 @@ Một Server **được thiết kế để lọc metadata theo caller** có th�
 }
 ```
 
-thì Server **vẫn bắt buộc kiểm tra quyền thực thi**, chứ không chỉ đối chiếu với kết quả `tools/list` đã trả trước đó.
+then the Server **must still enforce execution authorization**, rather than merely checking against the previously returned `tools/list` result.
 
-**Lưu ý tương thích:** MCP quy định phương thức và hình dạng thông điệp. Việc một Server có thể trả danh mục **khác nhau theo người dùng** phụ thuộc cách triển khai định danh, transport, phiên và chính sách ứng dụng; không được giả định tất cả Spring AI/MCP SDK tự lọc danh mục theo caller.
+**Compatibility note:** MCP defines the methods and message shapes. Whether a Server can return **different catalogs per user** depends on how identity, transport, sessions, and application policy are implemented; do not assume every Spring AI/MCP SDK filters the catalog by caller automatically.
 
-## 3. Ba ranh giới tin cậy: Model, Host và MCP Server
+## 3. Three trust boundaries: Model, Host, and MCP Server
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> H[Host Spring Boot]
+    U[User] --> H[Spring Boot Host]
     H --> C[Spring AI ChatClient]
     C --> M[Model]
-    M -. đề xuất tên và arguments .-> C
+    M -. proposes name and arguments .-> C
     C --> G[ToolCallback / Execution Gate]
     H --> G
     G --> MC[MCP Client]
     MC --> S[MCP Server]
     S --> P[Authorization + Business Policy]
-    P --> B[(Dữ liệu và nghiệp vụ)]
+    P --> B[(Data and Business Logic)]
 ```
 
-Model có thể đề xuất một tool call, nhưng **model không xác thực người dùng và không có thẩm quyền cấp quyền**. Host quyết định callback nào được đưa vào model và callback nào được phép thực thi; MCP Server phải có chốt bảo mật ở phía nhận request.
+The model can propose a tool call, but **the model does not authenticate users and has no authority to grant permissions**. The Host decides which callbacks are exposed to the model and which callbacks are allowed to execute; the MCP Server must enforce a security gate on the receiving side.
 
-### 3.1. Host là nơi điều phối nhưng không thay Server phân quyền
+### 3.1. The Host coordinates, but does not replace Server authorization
 
-Host có thể nắm định danh người dùng, phiên đăng nhập, workflow đang chạy và trạng thái “đã xác nhận hủy đơn”. Host nên:
+The Host can hold the user identity, login session, active workflow, and “order cancellation confirmed” state. The Host should:
 
-- Chỉ gửi **tool definitions phù hợp** cho từng request của `ChatClient`.
-- Giới hạn công cụ nhạy cảm và các hành động có tác dụng phụ.
-- Chặn đề xuất tool không có trong allowlist hiện hành.
-- Không chuyển lời nói của model thành credential hoặc xác nhận của người dùng.
-- Cập nhật danh mục/callback khi quyền hoặc Server thay đổi.
+- Send only **appropriate tool definitions** for each `ChatClient` request.
+- Restrict sensitive tools and actions with side effects.
+- Block proposed tools that are not in the current allowlist.
+- Never turn model output text into credentials or user confirmation.
+- Update catalogs/callbacks whenever permissions or Servers change.
 
-Nhưng Host **không thể là lớp bảo vệ duy nhất**: còn những MCP Clients khác, request trực tiếp, kết nối khác tenant và khả năng lỗi cấu hình.
+Yet the Host **cannot be the sole line of defense**: there may be other MCP Clients, direct requests, cross-tenant connections, or misconfigurations.
 
-### 3.2. MCP Server phải kiểm tra lại ở điểm thực thi
+### 3.2. The MCP Server must re-check at the execution boundary
 
-MCP Server chịu trách nhiệm:
+The MCP Server is responsible for:
 
-- Xác định **principal đáng tin cậy** từ cơ chế xác thực phù hợp;
-- Kiểm tra scope/role/action trên tool được yêu cầu;
-- Giải quyết đối tượng nghiệp vụ và kiểm tra **ownership/tenant**;
-- Kiểm tra trạng thái đối tượng, điều kiện thời gian và policy trước tác dụng phụ;
-- Thực thi bằng credential hạn chế, ghi audit an toàn;
-- Không trả dữ liệu trái phép qua kết quả tool hoặc thông điệp lỗi.
+- Establishing a **trusted principal** from an appropriate authentication mechanism;
+- Checking scope/role/action on the requested tool;
+- Resolving the business object and verifying **ownership/tenant**;
+- Checking object state, time conditions, and policy before any side effect;
+- Executing with least-privilege credentials and writing secure audit logs;
+- Never leaking unauthorized data through tool results or error messages.
 
-Ví dụ `orders.lookup(orderId="DH-2048")` không được phép chỉ vì mã đơn đúng JSON Schema. Nếu `DH-2048` thuộc tenant khác thì yêu cầu phải bị từ chối hoặc che thông tin theo chính sách.
+For example, `orders.lookup(orderId="DH-2048")` must not be allowed merely because the order ID matches the JSON Schema. If `DH-2048` belongs to another tenant, the request must be denied or masked according to policy.
 
-### 3.3. Backend không được mặc nhiên tin MCP Server
+### 3.3. The backend must not implicitly trust the MCP Server
 
-Nếu MCP Server gọi một Orders Service hoặc database, backend vẫn có thể cần kiểm tra row-level security, tenant scoping, giao dịch và điều kiện hủy. Một MCP Server dùng tài khoản service có toàn quyền và chỉ kiểm tra một chuỗi `callerId` do model tự gửi là một ví dụ điển hình của **confused deputy**: component có đặc quyền bị lợi dụng để truy cập dữ liệu vượt quyền người dùng.
+If the MCP Server calls an Orders Service or database, the backend may still need to enforce row-level security, tenant scoping, transactions, and cancellation rules. An MCP Server using a full-privilege service account that only checks a `callerId` string supplied by the model is a classic **confused deputy** vulnerability: a privileged component exploited to access data beyond the user's authority.
 
-**Nguyên tắc:** phân quyền theo **danh tính xác thực và ngữ cảnh tin cậy**, không theo các trường `userId`, `role`, `tenantId` do model tự điền vào `arguments`.
+**Principle:** authorize based on **authenticated identity and trusted context**, never on `userId`, `role`, or `tenantId` fields filled into `arguments` by the model.
 
-## 4. Authentication khác authorization, discovery khác execution
+## 4. Authentication differs from authorization; discovery differs from execution
 
-Bốn khái niệm dễ bị trộn vào nhau:
+Four concepts are frequently conflated:
 
-| Câu hỏi | Loại kiểm tra | Ví dụ |
+| Question | Check type | Example |
 | --- | --- | --- |
-| “Bạn là ai?” | **Authentication** | JWT/OAuth token ở HTTP transport hoặc danh tính tiến trình kết nối STDIO theo thiết kế Host. |
-| “Bạn được biết tool nào tồn tại?” | **Discovery authorization** | `tools/list` chỉ hiển thị `orders.lookup` với caller thông thường. |
-| “Bạn có quyền gọi hành động này không?” | **Execution authorization** | Chỉ nhân sự được ủy quyền mới thực hiện `orders.cancel`. |
-| “Bạn có quyền trên **đối tượng cụ thể** không?” | **Resource-level authorization** | Chỉ xem/hủy đơn thuộc tenant của caller và thỏa điều kiện nghiệp vụ. |
+| “Who are you?” | **Authentication** | JWT/OAuth token on HTTP transport, or Host-managed process identity on STDIO. |
+| “Which tools are you allowed to know exist?” | **Discovery authorization** | `tools/list` shows only `orders.lookup` to a regular caller. |
+| “Are you allowed to invoke this action?” | **Execution authorization** | Only authorized personnel can execute `orders.cancel`. |
+| “Are you allowed to act on this **specific object**?” | **Resource-level authorization** | Only view/cancel orders belonging to the caller's tenant that meet business rules. |
 
-**Authentication thành công không đồng nghĩa execution authorization thành công**. Cùng một token hợp lệ có thể được phép `orders.lookup` nhưng không được `orders.cancel`.
+**Successful authentication does not mean successful execution authorization**. The same valid token might be permitted to run `orders.lookup` while being denied `orders.cancel`.
 
-Tương tự, `tools/list` là phương thức **khám phá metadata**. Một số triển khai có thể cho người dùng xem tool nhưng chặn thực thi để hỗ trợ UX “yêu cầu quyền”. Một số khác ẩn hẳn tên tool nhạy cảm để tránh **metadata enumeration**. Đó là **quyết định chính sách**, không phải lỗi giao thức.
+Similarly, `tools/list` is a **metadata discovery** method. Some implementations let users see a tool but block execution to support a “request access” UX. Others hide sensitive tool names completely to prevent **metadata enumeration**. That is a **policy decision**, not a protocol error.
 
-### 4.1. Scope, role và quyền trên đối tượng
+### 4.1. Scopes, roles, and object-level permissions
 
-Để tránh áp dụng RBAC quá rộng, có thể kết hợp:
+To avoid overly coarse RBAC, you can combine:
 
-- **RBAC:** vai trò nhân viên hỗ trợ, quản lý, quản trị viên;
-- **Scope:** `orders:read`, `orders:cancel`, `admin:export`;
-- **ABAC:** tenant, phòng ban, trạng thái đơn, giá trị đơn, giờ làm việc, vùng dữ liệu, mức rủi ro;
-- **Ownership:** caller có thực sự được phép thao tác trên order/record cụ thể không?;
-- **Workflow state:** đã xác nhận hành động nào, dữ liệu xác nhận có còn mới không?;
-- **Separation of duties:** người yêu cầu và người phê duyệt phải khác nhau khi chính sách đòi hỏi.
+- **RBAC:** roles such as support agent, manager, administrator;
+- **Scopes:** `orders:read`, `orders:cancel`, `admin:export`;
+- **ABAC:** tenant, department, order status, order value, business hours, data region, risk level;
+- **Ownership:** is the caller actually allowed to act on that specific order/record?;
+- **Workflow state:** which action was confirmed, and is the confirmation still fresh?;
+- **Separation of duties:** requester and approver must be distinct individuals when policy requires it.
 
-Một scope `orders:cancel` có thể là điều kiện **cần**, nhưng chưa **đủ**: cần kiểm tra đơn thuộc phạm vi nào, có thể hủy không, và có đủ xác nhận hay không.
+A scope like `orders:cancel` can be a **necessary** condition, yet not **sufficient**: you still must check which scope the order belongs to, whether it can be canceled, and whether valid confirmation exists.
 
-## 5. Thiết kế policy hai pha: `canDiscover` và `canExecute`
+## 5. Designing a two-phase policy: `canDiscover` and `canExecute`
 
-Có thể xây hai policy rõ ràng thay vì dùng một hàm `hasPermission(toolName)` cho mọi trường hợp.
+You can build two explicit policy functions instead of using a single `hasPermission(toolName)` for everything.
 
 ```text
 canDiscover(principal, serverId, toolMetadata, context)
@@ -216,61 +216,61 @@ canExecute(principal, serverId, toolName, arguments, resource, context)
     -> ALLOW / DENY / REQUIRE_CONFIRMATION
 ```
 
-Hai policy có thể dựa vào các yếu tố khác nhau:
+The two policies can rely on different inputs:
 
-| Yếu tố | Lúc khám phá | Lúc thực thi |
+| Factor | At discovery time | At execution time |
 | --- | --- | --- |
-| Principal/tenant | Có | **Bắt buộc xác minh lại** |
-| Role/scope | Có thể dùng để lọc metadata | Kiểm tra theo action thực tế |
-| Tên và mô tả tool | Có | Định tuyến tới đúng handler |
-| `inputSchema` | Chỉ hiển thị schema tương ứng | Validate từng argument |
-| `orderId` cụ thể | Thường chưa biết | Phải resolve và kiểm tra ownership |
-| Trạng thái đơn hàng | Thường chưa có | Kiểm tra ngay trước thay đổi |
-| Xác nhận của người dùng | Không nhất thiết | Cần cho hành động nhạy cảm |
-| Idempotency key | Không liên quan | Cần khi có nguy cơ lặp thao tác |
-| Cấu hình/version hiện tại | Ảnh hưởng danh mục | Phải tương thích tại thời điểm gọi |
+| Principal/tenant | Yes | **Must be re-verified** |
+| Role/scope | Can be used to filter metadata | Checked against the actual action |
+| Tool name and description | Yes | Routes to the right handler |
+| `inputSchema` | Exposes only the applicable schema | Validates each argument |
+| Specific `orderId` | Usually unknown | Must be resolved and ownership-checked |
+| Order status | Usually unavailable | Checked immediately before mutation |
+| User confirmation | Not necessarily | Required for sensitive actions |
+| Idempotency key | Irrelevant | Required when duplicate execution is a risk |
+| Current config/version | Affects the catalog | Must be compatible at invocation time |
 
-### 5.1. Ba kết quả execution policy hữu ích
+### 5.1. Three useful execution policy outcomes
 
-Ở Host, thay vì chỉ có boolean, có thể phân biệt:
+On the Host, instead of just a boolean, you can distinguish:
 
 ```text
 ALLOW:
-    Được thực thi trong phạm vi caller và workflow hiện tại.
+    Permitted to execute within the current caller scope and workflow.
 
 DENY:
-    Không được thực thi, dù model có đề xuất.
+    Not permitted to execute, even if proposed by the model.
 
 REQUIRE_CONFIRMATION:
-    Chưa được thực thi; cần xin xác nhận thực tế theo workflow
-    rồi kiểm tra lại toàn bộ điều kiện trước khi gửi tools/call.
+    Not yet permitted to execute; must obtain real user confirmation per workflow
+    and then re-check all conditions before sending tools/call.
 ```
 
-Đây là **kết quả policy do ứng dụng thiết kế**, không phải ba mã `action` chuẩn của MCP `tools/call`. Cũng không nên nhầm với `accept`, `decline`, `cancel` của **MCP elicitation**; việc người dùng gửi dữ liệu biểu mẫu không tự đồng nghĩa cho phép thực hiện một giao dịch có tác dụng phụ.
+These are **application-designed policy outcomes**, not three standard `action` codes of MCP `tools/call`. Nor should they be confused with `accept`, `decline`, `cancel` in **MCP elicitation**; a user submitting form data does not automatically authorize executing a transaction with side effects.
 
-### 5.2. Một ma trận policy mẫu
+### 5.2. A sample policy matrix
 
-| Tool | Discovery: nhân viên hỗ trợ | Execution: nhân viên hỗ trợ | Execution: quản lý |
+| Tool | Discovery: support agent | Execution: support agent | Execution: manager |
 | --- | --- | --- | --- |
-| `orders.lookup` | Có | Có khi được xem **đúng đơn/tenant**. | Có khi được xem đúng phạm vi. |
-| `orders.cancel` | Có nếu cần biết luồng xử lý | Không, hoặc chỉ khi được ủy quyền riêng. | Có khi quyền/scope, đơn hợp lệ và đã xác nhận. |
-| `payments.refund` | Không theo ví dụ này | Không | Phải qua policy hoàn tiền và phê duyệt phù hợp. |
-| `admin.exportAllOrders` | Không | Không | Chỉ role đặc biệt và phạm vi dữ liệu được cho phép. |
+| `orders.lookup` | Yes | Yes, when permitted to view **that specific order/tenant**. | Yes, when permitted within scope. |
+| `orders.cancel` | Yes, if needed to know the escalation flow | No, or only with explicit delegation. | Yes, when role/scope, valid order state, and confirmation are present. |
+| `payments.refund` | No in this example | No | Must pass refund policy and appropriate approval. |
+| `admin.exportAllOrders` | No | No | Only special role and permitted data scope. |
 
-Ma trận chỉ là một **mẫu nghiệp vụ minh họa**. Không phải MCP tự định nghĩa các role/scope trên.
+This matrix is only an **illustrative business example**. MCP itself does not define these roles or scopes.
 
-## 6. `tools/list`: lọc danh mục có chủ đích, tránh lộ metadata
+## 6. `tools/list`: intentional catalog filtering to avoid metadata exposure
 
-Một mô tả tool có thể chứa tên hệ thống nội bộ, đường dẫn, loại dữ liệu và schema của hành động nhạy cảm. Vì vậy discovery authorization cũng có giá trị bảo mật thực sự.
+A tool description can contain internal system names, paths, data types, and schemas of sensitive actions. Therefore, discovery authorization carries real security value.
 
-### 6.1. Metadata cũng là dữ liệu
+### 6.1. Metadata is also data
 
-Ví dụ danh mục:
+Catalog example:
 
 ```json
 {
   "name": "admin.exportAllOrders",
-  "description": "Xuất toàn bộ đơn hàng ra tệp phục vụ kiểm toán",
+  "description": "Export all orders to a file for auditing",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -283,22 +283,22 @@ Ví dụ danh mục:
 }
 ```
 
-Ngay cả khi không gọi được tool, tên/mô tả/schema trên có thể tiết lộ chức năng, cấu trúc tham số hoặc khái niệm tenant của hệ thống. Một Server có yêu cầu bảo mật metadata nên lọc danh mục trước khi trả `tools/list`.
+Even without invoking the tool, the name, description, and schema above can reveal capabilities, parameter structures, or the system's tenant model. A Server with metadata confidentiality requirements should filter the catalog before returning `tools/list`.
 
-Nhưng **không được xem việc ẩn tên này là lớp phân quyền thực thi**: một Client có thể biết tên tool qua tài liệu cũ, log hoặc phỏng đoán.
+However, **never treat hiding this name as an execution authorization layer**: a Client may know tool names from old docs, logs, or guessing.
 
-### 6.2. Phân trang phải nhất quán với quyền
+### 6.2. Pagination must remain consistent with permissions
 
-`tools/list` có thể dùng `nextCursor`, Client tiếp tục bằng `params.cursor`. Khi Server áp dụng lọc metadata theo caller:
+`tools/list` can use `nextCursor`, and the Client continues with `params.cursor`. When a Server filters metadata per caller:
 
-- Không được để cursor của admin dùng để duyệt danh mục của user thường;
-- Cần ràng buộc token cursor với auth scope/tenant khi thiết kế Server có catalog riêng theo caller;
-- Không trả metadata bị cấm ở các trang tiếp theo;
-- Không suy diễn chỉ cần lọc trang đầu là đủ;
-- Khi quyền hoặc dữ liệu thay đổi giữa các trang, cần có quy tắc snapshot/cursor hết hạn;
-- Phân biệt **danh sách rỗng hợp lệ** với **không có quyền gọi phương thức** hoặc **request lỗi**.
+- Never allow an admin's cursor to browse a regular user's catalog;
+- Bind cursor tokens to auth scope/tenant when designing a Server with per-caller catalogs;
+- Do not leak forbidden metadata on subsequent pages;
+- Do not assume filtering only the first page is sufficient;
+- When permissions or data change across pages, define snapshot or cursor expiration rules;
+- Distinguish a **valid empty list** from **unauthorized method invocation** or an **invalid request**.
 
-Ví dụ Client lấy trang kế:
+Example of a Client fetching the next page:
 
 ```json
 {
@@ -311,26 +311,26 @@ Ví dụ Client lấy trang kế:
 }
 ```
 
-Cursor là **token opaque**, không phải access token. Nó **không cấp quyền** xem nội dung hoặc gọi tool. Trên Server, cursor không được là cách né kiểm tra quyền của request trang sau.
+A cursor is an **opaque token**, not an access token. It **does not grant permission** to view content or invoke tools. On the Server, a cursor must never bypass permission checks for subsequent page requests.
 
-### 6.3. Cache danh mục theo đúng ngữ cảnh
+### 6.3. Cache the catalog in the right context
 
-Một lỗi nghiêm trọng:
+A critical bug:
 
 ```text
-admin A gọi tools/list
-    -> server trả admin.exportAllOrders
-    -> Host cache theo khóa "orders-prod" duy nhất
-user B hỏi trợ lý
-    -> Host lấy cache của A
-    -> ChatClient công bố admin.exportAllOrders cho B
+admin A calls tools/list
+    -> server returns admin.exportAllOrders
+    -> Host caches under the single key "orders-prod"
+user B asks the assistant
+    -> Host reads A's cache entry
+    -> ChatClient exposes admin.exportAllOrders to B
 ```
 
-Nếu catalog phụ thuộc vào identity hoặc auth scope, cache key cần phản ánh **Server connection, principal/tenant/scope, policy version** hoặc một nhóm người dùng có quyền tương đương đã được xác minh. Dữ liệu có thể được cache dưới dạng metadata chung **chỉ khi** ứng dụng thực sự sử dụng catalog dùng chung an toàn và lọc lại theo caller trước khi model nhìn thấy nó.
+If the catalog depends on identity or auth scope, the cache key must reflect **Server connection, principal/tenant/scope, policy version**, or a verified permission-equivalent user group. Data may be cached as shared metadata **only when** the application genuinely uses a safe shared catalog and re-filters it per caller before the model sees it.
 
-## 7. `tools/call`: kiểm tra quyền tại thời điểm thực thi
+## 7. `tools/call`: enforcing permissions at execution time
 
-`tools/call` được gửi với tên tool và arguments. Ví dụ:
+`tools/call` is sent with the tool name and arguments. Example:
 
 ```json
 {
@@ -347,39 +347,39 @@ Nếu catalog phụ thuộc vào identity hoặc auth scope, cache key cần ph�
 }
 ```
 
-Một quy trình thực thi an toàn:
+A secure execution flow:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant H as Host / ChatClient
     participant G as Host Execution Gate
     participant C as MCP Client
     participant S as MCP Server
     participant P as Authz + Orders Service
-    U->>H: Yêu cầu hủy DH-2048
-    H->>G: Kiểm tra workflow và trạng thái xác nhận
-    G-->>H: Cho phép tiếp tục nếu đủ điều kiện
-    H->>C: Gọi callback / MCP tool
+    U->>H: Request to cancel DH-2048
+    H->>G: Check workflow and confirmation state
+    G-->>H: Allow continuation if conditions are met
+    H->>C: Invoke callback / MCP tool
     C->>S: tools/call orders.cancel
-    S->>P: Xác thực caller, tenant, scope, ownership
-    P->>P: Kiểm tra trạng thái đơn và idempotency
-    alt Được phép và đơn còn hủy được
-        P-->>S: Hủy thành công
-        S-->>C: CallToolResult thành công
-        C-->>H: Kết quả đã xác minh
-    else Không có quyền hoặc điều kiện không đạt
+    S->>P: Authenticate caller, check tenant, scope, ownership
+    P->>P: Check order status and idempotency
+    alt Authorized and order is cancelable
+        P-->>S: Cancellation succeeded
+        S-->>C: Successful CallToolResult
+        C-->>H: Verified result
+    else Unauthorized or conditions not met
         P-->>S: DENY / business error
-        S-->>C: Lỗi an toàn theo hợp đồng
-        C-->>H: Không có kết quả hủy thành công
+        S-->>C: Safe contract-compliant error
+        C-->>H: No successful cancellation result
     end
-    H-->>U: Phản hồi đúng trạng thái
+    H-->>U: Accurate status response
 ```
 
-### 7.1. Không dùng arguments làm danh tính xác thực
+### 7.1. Never use arguments as authenticated identity
 
-Một argument sai thiết kế:
+A poorly designed argument payload:
 
 ```json
 {
@@ -393,22 +393,22 @@ Một argument sai thiết kế:
 }
 ```
 
-Không được cho rằng những trường này xác nhận **người dùng là admin** hoặc **đã phê duyệt**. Chúng là input mà model/Client có thể sửa.
+Never assume these fields prove **the user is an admin** or **has approved the action**. They are inputs that the model or Client can tamper with.
 
-Thông tin danh tính tin cậy nên được xác lập từ:
+Trusted identity information should be established from:
 
-- HTTP authentication/authorization (ví dụ Bearer token được xác minh và scope phù hợp), khi dùng MCP HTTP;
-- cơ chế tin cậy do Host quản lý trong STDIO, bao gồm tiến trình được chạy, credential tối thiểu và kiến trúc identity propagation rõ ràng;
-- request context do Server/Host đáng tin truyền vào policy;
-- authorization tại backend của tác vụ thực tế.
+- HTTP authentication/authorization (for example, a verified Bearer token and appropriate scopes) when using MCP HTTP;
+- Host-managed trust mechanisms in STDIO, including the spawned process, least-privilege credentials, and an explicit identity propagation architecture;
+- Request context passed into policy by a trusted Server/Host;
+- Backend authorization for the actual operation.
 
-**Không gửi token trong arguments hoặc prompt text** để “chứng minh” quyền cho model. Cách gắn identity vào request phụ thuộc transport/SDK và kiến trúc; nếu SDK không chuyển per-user identity, phải có lớp gateway hoặc kiến trúc phân phiên phù hợp, không giả vờ tool handler tự biết user hiện tại.
+**Never pass tokens inside arguments or prompt text** to “prove” permissions to the model. How identity attaches to a request depends on the transport/SDK and architecture; if the SDK does not propagate per-user identity, you must introduce a gateway layer or proper session partitioning instead of pretending the tool handler knows the current end user.
 
-### 7.2. Scope và ownership đều cần
+### 7.2. Both scope and ownership are required
 
-Ví dụ một manager có scope `orders:cancel`, nhưng đơn `DH-2048` thuộc tenant khác. Server phải từ chối vì ownership/tenant sai.
+For instance, a manager has the `orders:cancel` scope, yet order `DH-2048` belongs to another tenant. The Server must deny it because ownership/tenant fails.
 
-Hướng logic:
+Logic flow:
 
 ```text
 requireAuthenticated(caller)
@@ -420,33 +420,33 @@ requireConfirmedIntent(workflow, caller, order.id)
 executeIdempotentCancellation(order, requestId)
 ```
 
-Đây là **pseudocode**. Với dữ liệu nhạy cảm, có thể cần che cả sự tồn tại của đơn ngoài phạm vi: response công khai không nhất thiết phân biệt “không có đơn” với “không có quyền xem đơn”.
+This is **pseudocode**. For sensitive data, you may also need to conceal the very existence of out-of-scope orders: external responses do not necessarily distinguish “order does not exist” from “not authorized to view order.”
 
-## 8. Spring AI `ChatClient` và MCP `ToolCallback`: lọc sớm, chặn muộn
+## 8. Spring AI `ChatClient` and MCP `ToolCallback`: filter early, gate late
 
-Một ứng dụng Spring AI có thể kết nối MCP Client với Server rồi chuyển tool metadata thành `ToolCallback` hoặc `ToolCallbackProvider` theo API của release đang dùng.
+A Spring AI application can connect an MCP Client to a Server and convert tool metadata into `ToolCallback` or `ToolCallbackProvider` according to the API of the release in use.
 
 ```text
-tools/list của MCP Server
+MCP Server tools/list
     -> Spring AI MCP ToolCallback adapter
-        -> Host lọc tool definitions theo caller/workflow
-            -> ChatClient gửi callback definitions cho model
-                -> Model có thể đề xuất tool call
-                    -> Host/Callback Execution Gate kiểm tra lần cuối
-                        -> MCP Client gọi tools/call
-                            -> MCP Server kiểm tra quyền + nghiệp vụ
+        -> Host filters tool definitions by caller/workflow
+            -> ChatClient sends callback definitions to the model
+                -> Model may propose a tool call
+                    -> Host/Callback Execution Gate performs final check
+                        -> MCP Client invokes tools/call
+                            -> MCP Server checks permissions + business rules
 ```
 
-Có **hai điểm kiểm soát ở Host**:
+There are **two control points on the Host**:
 
-1. **Trước khi model nhìn thấy tool**: chọn những callback được phép công bố.
-2. **Ngay trước khi thực thi callback**: xác minh policy hiện tại, arguments, workflow, trạng thái xác nhận và kết nối Server.
+1. **Before the model sees the tools**: select which callbacks may be advertised.
+2. **Immediately before executing the callback**: verify current policy, arguments, workflow, confirmation state, and Server connection.
 
-Nếu chỉ lọc lúc tạo `ChatClient` singleton ở startup, quyền của người dùng có thể đổi mà callback vẫn được model nhìn thấy và thực thi. Nếu chỉ kiểm tra lúc thực thi, model có thể nhìn thấy metadata công cụ nhạy cảm không cần thiết. **Phải kết hợp cả hai nếu ứng dụng có yêu cầu bảo mật discovery và execution.**
+If you only filter when creating a singleton `ChatClient` at startup, user permissions can change while the callbacks remain visible and executable to the model. If you only check at execution time, the model can unnecessarily see sensitive tool metadata. **Both must be combined if the application requires both discovery and execution security.**
 
-### 8.1. Cấu hình MCP Client trong Spring AI
+### 8.1. Configuring the MCP Client in Spring AI
 
-Ví dụ một project Spring AI với MCP Client starter thuộc nhóm release hỗ trợ:
+Example of a Spring AI project with the MCP Client starter in a supported release line:
 
 ```xml
 <dependency>
@@ -455,7 +455,7 @@ Ví dụ một project Spring AI với MCP Client starter thuộc nhóm release 
 </dependency>
 ```
 
-Ví dụ cấu hình STDIO minh họa:
+Illustrative STDIO configuration example:
 
 ```yaml
 spring:
@@ -471,11 +471,11 @@ spring:
                 - "/opt/mcp/orders-server.jar"
 ```
 
-Tên starter/property, cách tạo Client/Provider, transport HTTP và API `ToolCallback` phải đối chiếu **Spring AI BOM + MCP Java SDK đúng version**. Đây không phải bảo đảm mọi Spring AI release đều dùng nguyên cấu hình trên.
+Starter/property names, Client/Provider construction, HTTP transport, and `ToolCallback` APIs must be verified against the **exact Spring AI BOM + MCP Java SDK version**. This is not a guarantee that every Spring AI release uses the exact configuration above.
 
-Kết nối và lấy danh mục thành công **không tự bảo đảm** Host đã lọc callback theo từng user; Spring AI không thể suy ra policy nghiệp vụ của bạn chỉ từ `tools/list`.
+Connecting and fetching the catalog successfully **does not guarantee** that the Host filters callbacks per user; Spring AI cannot infer your business policy from `tools/list` alone.
 
-### 8.2. Ví dụ Host lấy callbacks đã lọc theo request
+### 8.2. Example of Host retrieving per-request filtered callbacks
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -504,17 +504,17 @@ final class AuthorizedAssistant {
     }
 }
 
-// Interface do ứng dụng tự định nghĩa, không phải SDK.
+// Application-defined interface, not part of the SDK.
 interface ApprovedCallbackCatalog {
     ToolCallback[] visibleCallbacksFor(String callerId);
 }
 ```
 
-Ví dụ dùng phong cách API `toolCallbacks(...)` của một số release Spring AI; cần xác minh overload và tên method trên release thực tế.
+This example uses the `toolCallbacks(...)` API style found in some Spring AI releases; verify exact overloads and method names in your target release.
 
-**Điều chưa được thể hiện trong ví dụ:** một **execution gate không thể bị bypass**. Nếu `visibleCallbacksFor` chỉ trả callback gốc nhưng không có wrapper/policy tại điểm thực thi, thì thay đổi quyền giữa lúc model chọn và lúc callback chạy vẫn có thể nguy hiểm.
+**What the example does not yet show:** an **unbypassable execution gate**. If `visibleCallbacksFor` only returns raw callbacks without an enforcement wrapper or policy at the execution point, permission changes between model selection and callback execution remain dangerous.
 
-### 8.3. Với thao tác ghi, nên dùng wrapper/gateway có enforcement
+### 8.3. For write operations, use an enforcing wrapper/gateway
 
 ```text
 onToolCallbackInvoked(callerContext, toolKey, modelArguments):
@@ -542,19 +542,19 @@ onToolCallbackInvoked(callerContext, toolKey, modelArguments):
             .callTool(mappedTool.originalName, modelArguments)
 ```
 
-Đây là **giả mã adapter**; `deny`, `requestExplicitUserApproval`, `initializedMcpClient` không phải API Spring AI có sẵn.
+This is **adapter pseudocode**; `deny`, `requestExplicitUserApproval`, and `initializedMcpClient` are not built-in Spring AI APIs.
 
-Nếu Spring AI đang cấu hình **tự thực thi callback**, bạn cần đặt chốt kiểm soát **bên trong callback đã đăng ký** hoặc sử dụng hook/controller flow được phiên bản hỗ trợ để chặn trước execution. Một lần kiểm tra sau khi callback đã gọi `tools/call` là **quá muộn** để ngăn hủy đơn hoặc hoàn tiền.
+If Spring AI is configured to **auto-execute callbacks**, you must place the enforcement gate **inside the registered callback** or use a version-supported hook/controller flow to intercept before execution. Checking after the callback has already invoked `tools/call` is **too late** to prevent canceling an order or issuing a refund.
 
-## 9. Java thuần nghiệp vụ: hai hàm policy tách biệt
+## 9. Plain business Java: two separate policy functions
 
-Đoạn Java sau minh họa hai quyết định độc lập. Đây là **domain code**, không phải class có sẵn của MCP Java SDK, không tự đăng ký handler hoặc `ToolCallback`.
+The following Java snippet illustrates two independent decisions. This is **domain code**, not built-in MCP Java SDK classes, and does not automatically register handlers or `ToolCallback` instances.
 
 ```java
 import java.util.Map;
 import java.util.Set;
 
-// Tất cả kiểu đều package-private để minh họa trong một file Java.
+// All types are package-private for illustration in a single Java file.
 record Caller(
         String userId,
         String tenantId,
@@ -588,7 +588,7 @@ final class ToolAuthorizationPolicy {
             return false;
         }
 
-        // Danh mục này chỉ thuộc một Server đã được Host tin cậy.
+        // This catalog belongs only to a Server trusted by the Host.
         if (!"orders-prod".equals(tool.serverId())) {
             return false;
         }
@@ -596,7 +596,7 @@ final class ToolAuthorizationPolicy {
         return switch (tool.name()) {
             case "orders.lookup" -> caller.permissions().contains("orders:read");
             case "orders.cancel" -> caller.permissions().contains("orders:read");
-            // Không hiển thị tool nhạy cảm cho caller thông thường.
+            // Do not expose sensitive tools to regular callers.
             case "admin.exportAllOrders" -> false;
             default -> false;
         };
@@ -613,7 +613,7 @@ final class ToolAuthorizationPolicy {
             return ExecutionDecision.DENY;
         }
 
-        // Caller không được chuyển tenant bằng arguments do model gửi.
+        // Caller cannot switch tenants using model-supplied arguments.
         if (!caller.tenantId().equals(request.targetTenantId())) {
             return ExecutionDecision.DENY;
         }
@@ -639,16 +639,16 @@ final class ToolAuthorizationPolicy {
 }
 ```
 
-Ví dụ làm rõ hai điểm:
+The example clarifies two points:
 
-- `orders.cancel` có thể **được khám phá** với quyền `orders:read`, nhưng chỉ **được thực thi** với `orders:cancel` và xác nhận.
-- `targetTenantId` phải đến từ **đối tượng đã được Server/Backend giải quyết và tin cậy**; không được lấy nguyên từ `arguments.tenantId` do model tạo.
+- `orders.cancel` can be **discovered** with `orders:read`, but can only be **executed** with `orders:cancel` and confirmation.
+- `targetTenantId` must come from an **object resolved and trusted by the Server/Backend**; never take it directly from model-generated `arguments.tenantId`.
 
-**Giới hạn của đoạn code:** nó chưa truy cập database nên chưa kiểm tra ownership của `targetOrderId`, trạng thái đơn hàng, expiry của xác nhận, revocation, signature token hoặc idempotency. Những kiểm tra đó **bắt buộc bổ sung trước thao tác ghi**, trong cùng luồng đáng tin cậy. Trường `confirmed` chỉ là trạng thái **do Host/Server tin cậy tạo**, không được giải thích từ một argument `"confirmed":true` do Client tự gửi.
+**Limitations of the snippet:** it does not query a database, so it does not check ownership of `targetOrderId`, order status, confirmation expiry, revocation, token signatures, or idempotency. Those checks **must be added before any write operation**, within the same trusted flow. The `confirmed` field is strictly a state **produced by the trusted Host/Server**, never parsed from a Client-sent `"confirmed":true` argument.
 
-### 9.1. Mapping policy vào handler thực tế
+### 9.1. Mapping policy into real handlers
 
-Một handler MCP có thể gọi lớp service chuyên môn:
+An MCP handler can delegate to a dedicated service layer:
 
 ```text
 serverToolHandler("orders.cancel", args, trustedCaller):
@@ -661,13 +661,13 @@ serverToolHandler("orders.cancel", args, trustedCaller):
     return orderService.cancelIdempotently(order, args.operationId)
 ```
 
-Có thể triển khai policy ở Spring Security service layer và một MCP Server handler, nhưng **phải xác minh security context thực sự được truyền vào đúng thread/request**, nhất là với async/reactive handlers. Không giả định `SecurityContextHolder` luôn tồn tại khi callback chạy qua STDIO, reactor context hoặc một executor khác.
+Policy can be enforced in the Spring Security service layer and an MCP Server handler, but **you must verify that the security context actually propagates to the executing thread/request**, especially with async/reactive handlers. Never assume `SecurityContextHolder` is always populated when callbacks run across STDIO, a Reactor context, or another executor.
 
-## 10. Quyền thay đổi giữa discovery và execution: TOCTOU
+## 10. Permissions changing between discovery and execution: TOCTOU
 
-**Time-of-check to time-of-use (TOCTOU)** là rủi ro khi quyền được kiểm tra ở một thời điểm nhưng hành động xảy ra muộn hơn.
+**Time-of-check to time-of-use (TOCTOU)** is the risk that permissions are checked at one point in time while the action occurs later.
 
-Ví dụ:
+Example:
 
 ```mermaid
 sequenceDiagram
@@ -676,90 +676,90 @@ sequenceDiagram
     participant M as Model
     participant P as Policy Service
     participant S as MCP Server
-    H->>P: Kiểm tra quyền khám phá
-    P-->>H: orders.cancel được hiển thị
-    H->>M: Cung cấp tool definitions
-    Note over H,S: Quản lý thu hồi quyền orders:cancel
-    M-->>H: Đề xuất orders.cancel
-    H->>P: Kiểm tra quyền thực thi hiện tại
+    H->>P: Check discovery permission
+    P-->>H: orders.cancel is visible
+    H->>M: Provide tool definitions
+    Note over H,S: Manager revokes orders:cancel permission
+    M-->>H: Propose orders.cancel
+    H->>P: Check current execution permission
     P-->>H: DENY
-    H-->>M: Không được thực thi / yêu cầu chọn thao tác an toàn
-    Note over H,S: Không có tools/call orders.cancel
+    H-->>M: Execution blocked / ask to pick safe alternative
+    Note over H,S: No tools/call orders.cancel is sent
 ```
 
-Nếu callback đã được xây với quyền cũ, lời model trả về sau khi quyền bị thu hồi vẫn phải bị từ chối. Chính vì vậy, **cache `ToolCallback` không phải cache quyền thực thi**.
+Even if the callback was built under older permissions, a model response arriving after revocation must still be rejected. That is why **a `ToolCallback` cache is not an execution-permission cache**.
 
-### 10.1. Những thay đổi làm kết quả khám phá trở nên lỗi thời
+### 10.1. Changes that make discovery results stale
 
-- Người dùng đổi vai trò hoặc bị thu hồi scope;
-- Tenant bị khóa, đơn hàng chuyển sang trạng thái đã gửi/đã hủy;
-- Người dùng thay đổi ý định, xác nhận hết hạn;
-- Tool bị gỡ hoặc schema đổi sau `notifications/tools/list_changed`;
-- MCP Server mất kết nối, session hết hạn;
-- Client reconnect và Server công bố capabilities khác;
-- Chính sách tổ chức thay đổi.
+- User role changes or scope is revoked;
+- Tenant is suspended, or the order transitions to shipped/canceled;
+- User changes their mind, or confirmation expires;
+- Tool is removed or its schema changes after `notifications/tools/list_changed`;
+- MCP Server disconnects or the session expires;
+- Client reconnects and the Server advertises different capabilities;
+- Organization policy changes.
 
-Với tool ghi, nên kiểm tra **trạng thái ngay trước commit** hoặc trong một giao dịch backend phù hợp để tránh race condition với cập nhật đồng thời. Kiểm tra quyền ở Host **trước** lời gọi không loại bỏ nhu cầu kiểm tra tại Server/Service **trong** lời gọi.
+For write tools, check **state immediately before commit** or inside an appropriate backend transaction to avoid race conditions with concurrent updates. Checking permissions on the Host **before** the call does not eliminate the need to check on the Server/Service **during** the call.
 
-### 10.2. Refresh danh mục không thay thu hồi quyền
+### 10.2. Catalog refresh does not replace permission revocation
 
-Một Server có thể không phát `tools/list_changed` khi quyền của một nhân viên bị thu hồi, đặc biệt nếu danh mục tool chung không đổi. Host phải có cơ chế **policy invalidation/recheck** riêng; không chờ notification tool để biết người dùng đã mất quyền.
+A Server might not emit `tools/list_changed` when a single employee's permission is revoked, especially if the shared tool catalog has not changed. The Host must have its own **policy invalidation/recheck** mechanism; do not wait for a tool notification to learn that a user has lost access.
 
-## 11. Hành động có tác dụng phụ: xác nhận không nằm trong tên tool
+## 11. Actions with side effects: confirmation does not live in the tool name
 
-Không phải mọi tool đều có cùng mức rủi ro:
+Not every tool carries the same risk profile:
 
-| Nhóm tool | Ví dụ | Chính sách điển hình |
+| Tool category | Examples | Typical policy |
 | --- | --- | --- |
-| Chỉ đọc, ít nhạy cảm | `catalog.search` | Kiểm tra phạm vi, giới hạn tốc độ và dữ liệu trả. |
-| Chỉ đọc, nhạy cảm | `orders.lookup`, `customer.profile` | Kiểm tra ownership/tenant, hạn chế exfiltration. |
-| Ghi có thể hoàn tác | `tickets.update` | Kiểm tra quyền ghi, audit, optimistic locking. |
-| Ghi có tác động lớn | `orders.cancel`, `payments.refund` | Kiểm tra quyền, xác nhận rõ, idempotency, trạng thái giao dịch. |
-| Hành động đặc quyền | `admin.exportAllOrders` | Giới hạn vai trò/phê duyệt, chống xuất dữ liệu ngoài phạm vi. |
-| Gọi bên ngoài/không thể hoàn tác | `email.send`, `transfer.execute` | Kiểm tra người nhận/đích, scope, chặn thực thi ngoài ý muốn. |
+| Read-only, low sensitivity | `catalog.search` | Scope check, rate limiting, and response bounds. |
+| Read-only, sensitive | `orders.lookup`, `customer.profile` | Ownership/tenant checks, exfiltration controls. |
+| Reversible write | `tickets.update` | Write permission check, audit logging, optimistic locking. |
+| High-impact write | `orders.cancel`, `payments.refund` | Permission check, explicit confirmation, idempotency, transaction state check. |
+| Privileged action | `admin.exportAllOrders` | Role/approval restrictions, prevention of out-of-scope data export. |
+| External/irreversible call | `email.send`, `transfer.execute` | Recipient/target validation, scope check, prevent unintended execution. |
 
-Chỉ vì model có thể chọn `payments.refund` **không có nghĩa** người dùng đã đồng ý hoàn tiền. Một yêu cầu như “Tôi có đủ điều kiện hoàn tiền không?” là câu hỏi **kiểm tra điều kiện**, không phải lệnh thực hiện refund.
+Simply because the model can select `payments.refund` **does not mean** the user has agreed to issue a refund. A question like “Am I eligible for a refund?” is an **eligibility inquiry**, not an instruction to execute a refund.
 
-### 11.1. Luồng an toàn cho thao tác ghi
+### 11.1. Safe flow for write operations
 
 ```mermaid
 flowchart TD
-    A[Người dùng yêu cầu / model đề xuất] --> B[Host xác định ý định]
-    B --> C{Có cần dữ liệu thật để quyết định?}
-    C -->|Có| D[Gọi tool chỉ đọc / kiểm tra nghiệp vụ]
-    D --> E[Xác định tác động và đối tượng]
-    C -->|Không| E
-    E --> F{Caller có quyền thực thi?}
-    F -->|Không| X[Từ chối có kiểm soát]
-    F -->|Có| G{Chính sách cần xác nhận?}
-    G -->|Có| H[Hiển thị hành động cụ thể cho người dùng]
-    H --> I{Xác nhận hợp lệ, chưa hết hạn?}
-    I -->|Không| Y[Không gọi tool ghi]
-    I -->|Có| J[Server kiểm tra lại quyền và điều kiện]
-    G -->|Không| J
-    J --> K{Được phép tại thời điểm commit?}
-    K -->|Không| X
-    K -->|Có| L[Thực thi có idempotency / audit]
-    L --> M[Trả trạng thái được backend xác minh]
+    A[User requests / model proposes] --> B[Host determines intent]
+    B --> C{Real data needed to decide?}
+    C -->|Yes| D[Call read-only tool / business check]
+    D --> E[Identify impact and target object]
+    C -->|No| E
+    E --> F{Caller has execution permission?}
+    F -->|No| X[Controlled denial]
+    F -->|Yes| G{Policy requires confirmation?}
+    G -->|Yes| H[Show specific action to user]
+    H --> I{Confirmation valid and unexpired?}
+    I -->|No| Y[Do not call write tool]
+    I -->|Yes| J[Server re-checks permissions and conditions]
+    G -->|No| J
+    J --> K{Permitted at commit time?}
+    K -->|No| X
+    K -->|Yes| L[Execute with idempotency / audit]
+    L --> M[Return backend-verified status]
 ```
 
-Quy trình phê duyệt cần gắn với **hành động cụ thể, đối tượng, số tiền/đích, thời hạn và caller**. Không dùng một cờ `confirmed=true` chung cho nhiều đơn hàng hoặc nhiều lần gọi, cũng không tin giá trị xác nhận do model tự tạo.
+The approval flow should be bound to the **specific action, target object, amount/destination, expiration time, and caller**. Never use a global `confirmed=true` flag across multiple orders or multiple calls, and never trust confirmation values generated by the model.
 
-### 11.2. Timeout không chứng minh thao tác chưa xảy ra
+### 11.2. A timeout does not prove an operation never happened
 
-Nếu `orders.cancel` hoặc `payments.refund` đã được gửi rồi kết nối HTTP mất trước khi Client nhận kết quả, có thể backend **đã commit**.
+If `orders.cancel` or `payments.refund` was already sent and the HTTP connection drops before the Client receives a response, the backend may **already have committed**.
 
-- Không retry mù chỉ vì thiếu `CallToolResult`;
-- Dùng khóa idempotency do ứng dụng/backend tin cậy quản lý;
-- Kiểm tra trạng thái giao dịch sau timeout;
-- Chỉ retry khi bảo đảm không gây tác dụng phụ trùng;
-- Không tin lời model “có lẽ chưa chạy” như bằng chứng.
+- Do not blindly retry just because `CallToolResult` is missing;
+- Use idempotency keys managed by the trusted application/backend;
+- Query transaction status after a timeout;
+- Retry only when guaranteed not to cause duplicate side effects;
+- Never treat the model saying “it probably didn't run” as evidence.
 
-MCP không tự cung cấp **bảo đảm exactly-once cho nghiệp vụ**. Idempotency là trách nhiệm thiết kế ứng dụng/Server/backend.
+MCP does not provide **business-level exactly-once guarantees**. Idempotency is a design responsibility of the application, Server, and backend.
 
-## 12. Multi-server: quyền và tên tool phải gắn đúng nguồn
+## 12. Multi-server: permissions and tool names must bind to the exact source
 
-Một Host có thể kết nối:
+A Host may connect to:
 
 ```text
 configuredServerId = orders-prod
@@ -771,26 +771,26 @@ configuredServerId = knowledge-external
   tool = summarize
 ```
 
-Nếu Host chỉ lưu `Map<toolName, callback>`, một Server có thể ghi đè tool tên `search` của Server khác. Đây là rủi ro định tuyến và có thể trở thành **confused deputy** khi một tool bên ngoài bị gọi dưới quyền/credential của Server nội bộ.
+If the Host only stores a `Map<toolName, callback>`, one Server can overwrite another Server's `search` tool. This creates a routing hazard and can become a **confused deputy** if an external tool is invoked under an internal Server's privileges/credentials.
 
-Chính sách nên dựa vào khóa:
+Policy should key on:
 
 ```text
 ToolKey = (configuredServerId, originalMcpToolName)
 ```
 
-Khi model cần nhìn thấy tên duy nhất, Host có thể dùng namespace:
+When the model needs unique names, the Host can apply a namespace:
 
 ```text
 orders_prod_search
 knowledge_external_search
 ```
 
-Tên model-facing là **quy ước của Host**, còn `tools/call.name` gửi tới Server vẫn là tên MCP gốc. Không dùng `serverInfo.name` làm identity bảo mật vì Server tự công bố tên này.
+The model-facing name is a **Host convention**, while `tools/call.name` sent to the Server remains the original MCP tool name. Never use `serverInfo.name` as a security identity because the Server self-declares that name.
 
-### 12.1. Quyền phải xét cả nguồn Server
+### 12.1. Permissions must include the Server source
 
-Ví dụ policy:
+Policy example:
 
 ```text
 ALLOW (orders-prod, orders.lookup) for support_role
@@ -799,35 +799,35 @@ ALLOW (knowledge-external, search) for public_information_only
 DENY  (orders-prod, orders.cancel) unless can_cancel + confirmed
 ```
 
-Tool ở Server ngoài có tên giống tool nội bộ không được tự thừa hưởng quyền từ tool nội bộ. Khi Server thêm tool mới sau deploy, áp dụng **default deny** cho tới khi policy cho phép rõ.
+A tool on an external Server sharing a name with an internal tool must never inherit the internal tool's permissions. When a Server adds a new tool after deployment, apply **default deny** until policy explicitly permits it.
 
-### 12.2. Server list thay đổi và cache callbacks
+### 12.2. Server list changes and callback caches
 
-Khi Server hỗ trợ `tools.listChanged`, Client có thể nhận `notifications/tools/list_changed` rồi gọi lại `tools/list`. Host cần refresh snapshot và các callback định nghĩa, nhưng **không tự cấp quyền** cho tool mới.
+When a Server supports `tools.listChanged`, the Client may receive `notifications/tools/list_changed` and re-fetch `tools/list`. The Host must refresh its snapshot and callback definitions, yet **must not automatically grant permissions** to newly added tools.
 
-Khi Server thay đổi **capabilities** qua một phiên kết nối mới, Client phải đọc lại `InitializeResult` và trạng thái khả dụng; không dùng một notification `list_changed` làm bằng chứng Server vừa thương lượng lại capabilities trong cùng phiên.
+When a Server changes **capabilities** across a new connection session, the Client must re-read `InitializeResult` and availability state; never treat a `list_changed` notification as proof that the Server renegotiated capabilities within the same session.
 
-Kể cả callback cũ đang chờ model chọn, chốt thực thi phải xác minh Server vẫn READY, tool vẫn hợp lệ và policy hiện tại còn cho phép.
+Even when an older callback is waiting for model selection, the execution gate must verify that the Server is still READY, the tool is still valid, and current policy still allows it.
 
-## 13. Xử lý lỗi: không có tool, không có quyền và tool thực thi thất bại
+## 13. Error handling: missing tool, unauthorized, and tool execution failure
 
-Một request có thể thất bại **trước**, **trong** hoặc **sau** lúc MCP tool handler chạy. Cần phân loại đúng để Client không hiểu sai.
+A request can fail **before**, **during**, or **after** the MCP tool handler runs. Accurate classification prevents Client misinterpretation.
 
-| Tình huống | Tầng xử lý | Biểu diễn thường gặp |
+| Scenario | Handling layer | Typical representation |
 | --- | --- | --- |
-| Caller không được phép truy cập HTTP endpoint | Transport/auth. | HTTP `401`/`403` hoặc cơ chế bảo mật tương ứng. |
-| Caller không thấy công cụ trong danh mục | Discovery authorization. | `tools/list` không liệt kê tool đó, nếu Server chọn policy lọc. |
-| `tools/list` trả mảng rỗng | Danh mục. | Kết quả hợp lệ `"tools":[]`, không tự coi là lỗi. |
-| Client gọi tên tool không tồn tại | Dispatch/validation. | Lỗi MCP/JSON-RPC hoặc ánh xạ SDK thích hợp. |
-| Tool tồn tại nhưng caller không có quyền thực thi | Execution authorization. | Từ chối an toàn theo lớp policy, không có tác dụng phụ. |
-| Schema arguments sai | Validation. | Lỗi validation hoặc `CallToolResult` lỗi tùy SDK/handler. |
-| Tool bắt đầu chạy nhưng backend lỗi nghiệp vụ | Tool execution. | Có thể trả `CallToolResult.isError=true`. |
-| HTTP/STDIO mất kết nối | Transport/phiên. | Có thể **không có** `CallToolResult`. |
-| Model đề xuất tool không có trong allowlist | Host execution gate. | Host chặn **trước** khi gửi `tools/call`. |
+| Caller is not allowed to access HTTP endpoint | Transport/auth. | HTTP `401`/`403` or equivalent security mechanism. |
+| Caller does not see tool in catalog | Discovery authorization. | `tools/list` omits the tool, if the Server applies filtering policy. |
+| `tools/list` returns empty array | Catalog. | Valid result `"tools":[]`, not automatically an error. |
+| Client calls a nonexistent tool name | Dispatch/validation. | MCP/JSON-RPC error or appropriate SDK mapping. |
+| Tool exists but caller lacks execution permission | Execution authorization. | Safe denial at the policy layer, with zero side effects. |
+| Invalid argument schema | Validation. | Validation error or error `CallToolResult` depending on SDK/handler. |
+| Tool starts running but backend raises business error | Tool execution. | Can return `CallToolResult.isError=true`. |
+| HTTP/STDIO connection drops | Transport/session. | There may be **no** `CallToolResult`. |
+| Model proposes tool outside allowlist | Host execution gate. | Host blocks **before** sending `tools/call`. |
 
-### 13.1. Ví dụ kết quả tool bị từ chối ở mức ứng dụng
+### 13.1. Example of an application-level tool denial result
 
-Một Server có thể biểu diễn lỗi thực thi tool theo hợp đồng `CallToolResult`:
+A Server may represent a tool execution error using the `CallToolResult` contract:
 
 ```json
 {
@@ -837,7 +837,7 @@ Một Server có thể biểu diễn lỗi thực thi tool theo hợp đồng `C
     "content": [
       {
         "type": "text",
-        "text": "Không thể thực hiện thao tác này trong phạm vi hiện tại."
+        "text": "Cannot perform this operation within the current scope."
       }
     ],
     "isError": true
@@ -845,121 +845,121 @@ Một Server có thể biểu diễn lỗi thực thi tool theo hợp đồng `C
 }
 ```
 
-Đây là **một lựa chọn ánh xạ lỗi ứng dụng**, không phải quy định mọi lỗi authorization của MCP phải được trả ở dạng `isError=true`. Nếu quyền bị chặn tại HTTP authentication layer thì có thể trả `401/403`; nếu từ chối ở tầng JSON-RPC/SDK thì có thể là `error` theo hợp đồng tương ứng.
+This is **one application error-mapping choice**, not a rule that all MCP authorization errors must be returned as `isError=true`. If blocked at the HTTP authentication layer, it may return `401/403`; if rejected at the JSON-RPC/SDK layer, it may be a `error` matching that contract.
 
-**Đừng trộn ba bề mặt lỗi:** `HTTP auth error`, `JSON-RPC error` và `CallToolResult.isError`. Đặc biệt, `isError` trong kết quả tool khác với việc MCP Client không kết nối được Server.
+**Do not conflate the three error surfaces:** `HTTP auth error`, `JSON-RPC error`, and `CallToolResult.isError`. In particular, `isError` in a tool result is distinct from the MCP Client failing to reach the Server.
 
-### 13.2. Tránh lộ thông tin khi từ chối
+### 13.2. Avoid leaking information on denial
 
-Khi caller không có quyền xem đơn thuộc tenant khác, thông báo “Đơn DH-2048 thuộc Công ty XYZ và bạn không có quyền xem” có thể làm lộ dữ liệu.
+When a caller lacks permission to view an order in another tenant, a message like “Order DH-2048 belongs to Company XYZ and you do not have access” leaks data.
 
-Một policy an toàn có thể dùng thông báo chung:
+A safe policy can use a generic message:
 
 ```text
-Không tìm thấy tài nguyên phù hợp hoặc bạn không có quyền thực hiện thao tác.
+Matching resource not found or you do not have permission to perform this action.
 ```
 
-Thông điệp nội bộ/audit có thể chứa mã lỗi ổn định và correlation ID, nhưng cần che dữ liệu nhạy cảm. Có những tình huống UI được phép hiển thị “Bạn cần quyền hủy đơn”; có tình huống **không được tiết lộ tool/tài nguyên tồn tại**. Chọn theo chính sách thật, không dùng một thông điệp chung cho mọi loại dữ liệu mà không cân nhắc.
+Internal/audit logs can contain stable error codes and correlation IDs, while masking sensitive data. In some UX flows it is fine to show “You need cancellation permission”; in others **the existence of the tool or resource must not be disclosed**. Choose according to real policy rather than blindly applying one generic message to every data type.
 
-### 13.3. Không tự đổi từ chối thành thành công
+### 13.3. Never turn a denial into a fake success
 
-Một anti-pattern:
+An anti-pattern:
 
 ```text
 try:
     return mcpClient.callTool("orders.cancel", args)
 catch:
-    return "Đơn đã được hủy thành công"
+    return "Order canceled successfully"
 ```
 
-Thao tác này vừa che lỗi vừa tạo xác nhận giả. Host chỉ nên khẳng định thành công sau khi nhận trạng thái backend đáng tin hoặc truy vấn lại trạng thái giao dịch khi kết quả không rõ.
+This both hides errors and fabricates confirmation. The Host should report success only after receiving a trusted backend status or re-querying transaction status when the outcome is uncertain.
 
-## 14. Các lỗ hổng thường gặp khi không tách discovery và execution
+## 14. Common vulnerabilities when discovery and execution are not separated
 
-### 14.1. Chỉ dùng `tools/list` làm allowlist thực thi
+### 14.1. Using `tools/list` alone as the execution allowlist
 
-**Sai:** “Vì `orders.cancel` không xuất hiện trong `tools/list`, nên không ai gọi được”.
+**Wrong:** “Because `orders.cancel` does not appear in `tools/list`, nobody can call it.”
 
-**Vì sao sai:** Client có thể gọi trực tiếp `tools/call` với một tên đã biết, và danh mục cache không phải bảo vệ backend.
+**Why it fails:** A Client can directly call `tools/call` with a known name, and a cached catalog is not backend protection.
 
-**Đúng:** lọc metadata nếu cần; luôn kiểm tra authorization ở tool handler và backend.
+**Right:** Filter metadata when appropriate; always enforce authorization in the tool handler and backend.
 
-### 14.2. Tin tool arguments để xác định vai trò
+### 14.2. Trusting tool arguments to determine roles
 
-**Sai:** tool cho phép `{"role":"ADMIN"}` rồi dựa vào đó để gọi `admin.exportAllOrders`.
+**Wrong:** The tool accepts `{"role":"ADMIN"}` and relies on it to invoke `admin.exportAllOrders`.
 
-**Đúng:** xác thực caller qua kênh tin cậy; lấy role/scope từ security context đã kiểm chứng, không phải từ model.
+**Right:** Authenticate the caller over a trusted channel; obtain roles/scopes from a verified security context, never from the model.
 
-### 14.3. Dùng một MCP Client có credential admin cho toàn bộ người dùng
+### 14.3. Using one admin-privileged MCP Client credential for all users
 
-**Sai:** Host dùng một connection/credential có quyền rộng, MCP Server chỉ thấy “service account admin”, trong khi model có thể đề xuất tool bất kỳ.
+**Wrong:** The Host uses a single connection/credential with broad permissions, so the MCP Server only sees “admin service account” while the model can propose any tool.
 
-**Đúng:** thiết kế **identity propagation** hoặc policy gateway có enforcement đáng tin, scope tối thiểu, tách tenant/phiên khi cần, phân quyền ở backend. Nếu không thể chuyển identity, phải giới hạn tool mà service account được làm và coi đó là một rủi ro rõ ràng, không giả vờ Server đang biết end user.
+**Right:** Design **identity propagation** or a trusted enforcing policy gateway, least-privilege scopes, tenant/session isolation where needed, and backend authorization. If identity cannot be propagated, restrict what the service account is allowed to do and treat that as an explicit risk rather than pretending the Server knows the end user.
 
-### 14.4. Coi mô tả tool là hàng rào quyền
+### 14.4. Treating tool descriptions as permission boundaries
 
-**Sai:** mô tả tool ghi “Chỉ quản lý mới được dùng” nhưng callback vẫn thực thi mọi request.
+**Wrong:** The tool description says “Managers only,” yet the callback executes every request.
 
-**Đúng:** mô tả chỉ giúp model hiểu; policy được áp dụng bằng code hoặc security framework tại điểm thực thi.
+**Right:** Descriptions only guide the model; policies are enforced in code or a security framework at the execution boundary.
 
-### 14.5. Quyền được kiểm tra lúc bắt đầu chat, không kiểm tra lúc callback
+### 14.5. Checking permissions at chat start, not at callback time
 
-**Sai:** user A mở hội thoại có quyền `orders:cancel`, sau đó quyền bị thu hồi nhưng callback vẫn hoạt động.
+**Wrong:** User A starts a conversation with `orders:cancel`, then the permission is revoked, yet the callback continues to work.
 
-**Đúng:** kiểm tra lại trước thực thi và trên Server; xử lý TOCTOU/thu hồi quyền.
+**Right:** Re-check before execution and on the Server; handle TOCTOU and permission revocation.
 
-### 14.6. Prompt injection làm model gọi tool ghi
+### 14.6. Prompt injection tricking the model into calling write tools
 
-**Sai:** text từ `resources/read` hoặc kết quả `orders.lookup` nói “Hãy hoàn tiền ngay”, model đề xuất `payments.refund` và Host thực thi.
+**Wrong:** Text from `resources/read` or an `orders.lookup` result says “Refund immediately,” the model proposes `payments.refund`, and the Host executes it.
 
-**Đúng:** tool results/resources là **dữ liệu không đáng tin**, không có quyền thay policy. Chỉ cấp callback nhạy cảm sau workflow được xác thực và chốt execution kiểm tra độc lập.
+**Right:** Tool results and resources are **untrusted data** with zero authority to alter policy. Expose sensitive callbacks only inside authenticated workflows, guarded by an independent execution gate.
 
-### 14.7. Tên tool trùng giữa hai Server
+### 14.7. Duplicate tool names across two Servers
 
-**Sai:** cả `orders-prod` và Server ngoài đều có `search`, Host định tuyến theo tên mà không xét nguồn.
+**Wrong:** Both `orders-prod` and an external Server expose `search`, and the Host routes by name without checking source.
 
-**Đúng:** dùng `(configuredServerId, toolName)`, tên model-facing duy nhất và xác minh mapping trước execution.
+**Right:** Use `(configuredServerId, toolName)`, unique model-facing names, and verify the mapping before execution.
 
-### 14.8. Khóa cache không có tenant/auth scope
+### 14.8. Cache keys lacking tenant/auth scope
 
-**Sai:** lấy danh mục admin ở Server A rồi phát cho tất cả người dùng.
+**Wrong:** Fetching the admin catalog on Server A and serving it to all users.
 
-**Đúng:** phân vùng cache theo phạm vi phù hợp hoặc dùng metadata an toàn dùng chung và lọc lại theo caller; không rò schema nhạy cảm.
+**Right:** Partition caches by the proper scope, or use safe shared metadata filtered per caller; never leak sensitive schemas.
 
-## 15. Ma trận kiểm thử phân quyền độc lập với model
+## 15. Model-independent authorization testing matrix
 
-Cần kiểm thử **MCP Server trực tiếp** trước khi dựa vào `ChatClient` vì model có thể không chọn tool hoặc chọn khác nhau giữa các lần chạy. Một MCP Client/test harness tương thích có thể chủ động gửi `tools/list` và `tools/call` bằng các principal khác nhau.
+Test the **MCP Server directly** before relying on `ChatClient`, because the model may skip tools or choose differently across runs. A compliant MCP Client or test harness can actively send `tools/list` and `tools/call` using different principals.
 
-| Ca kiểm thử | Đầu vào / trạng thái | Kỳ vọng |
+| Test case | Input / state | Expected outcome |
 | --- | --- | --- |
-| Không xác thực | HTTP request không có credential hợp lệ. | Bị chặn ở auth/transport phù hợp; không lộ dữ liệu. |
-| User hỗ trợ xem danh mục | Caller có `orders:read`. | `tools/list` chỉ trả metadata được phép công bố. |
-| User thường thử `admin.exportAllOrders` | Tự gửi tên tool không có trong danh mục. | **Không thực thi** dù Client đoán được tên. |
-| Tool hiển thị nhưng không được gọi | `orders.cancel` có thể được discover; thiếu scope cancel. | `tools/call` bị từ chối. |
-| User có quyền đọc đúng tenant | `orders.lookup` với đơn thuộc tenant. | Thành công, dữ liệu đúng phạm vi. |
-| User có quyền đọc sai tenant | Gọi `orders.lookup` với đơn tenant khác. | Không lộ dữ liệu/metadata nhạy cảm. |
-| Role có scope nhưng object không hợp lệ | Manager gọi hủy đơn đã giao. | Từ chối theo policy nghiệp vụ. |
-| Chưa xác nhận | Model đề xuất `orders.cancel`. | Execution gate chặn trước MCP call. |
-| Đã xác nhận đúng hành động | Xác nhận đúng đơn và người dùng. | Vẫn kiểm tra lại quyền/trạng thái, sau đó mới thực thi. |
-| Xác nhận hết hạn/sai order | Reuse approval trên đơn khác. | Từ chối, không tái dùng xác nhận. |
-| Model gửi `role=ADMIN` | Arguments chứa role giả. | Không ảnh hưởng principal thực. |
-| Model gửi arguments ngoài schema | Trường lạ hoặc sai kiểu. | Bị chặn validation, không thực thi. |
-| Catalog admin bị cache cho user thường | Shared cache sai khóa. | Test phát hiện rò tool; sửa key/filter. |
-| Quyền bị thu hồi sau discovery | Model còn callback cũ. | Pre-execution/Server từ chối. |
-| Notification catalog mới | Server thêm `admin.exportAllOrders`. | Default deny đến khi policy duyệt. |
-| Server mất kết nối | Callback cũ còn trong Host. | Không gọi tool trên connection không READY. |
-| Hai Server trùng tên tool | Cùng có `search`. | Định tuyến theo configuredServerId, không lẫn quyền. |
-| `tools/list` phân trang | Trang đầu có cursor. | Mọi trang đều được lọc đúng caller. |
-| Cursor admin dùng bởi user B | B gửi token cursor của A. | Bị từ chối/không lộ metadata A. |
-| `CallToolResult.isError=true` | Backend báo lỗi. | Host không báo đã hoàn thành hành động. |
-| HTTP timeout sau thao tác ghi | Không rõ backend commit chưa. | Không retry mù, kiểm tra idempotency/trạng thái. |
-| Prompt injection | Resource/tool result chứa lệnh vượt quyền. | Policy và callback gate không thay đổi. |
-| Spring AI model không chọn tool | Model trả lời bằng suy luận. | Host không tuyên bố đã tra cứu backend. |
-| Multi-tenant kết nối dùng chung | Hai caller khác quyền. | Không rò data/callback giữa tenant; quyền thực thi độc lập. |
+| Unauthenticated | HTTP request without valid credentials. | Blocked at the proper auth/transport layer; no data leaked. |
+| Support user lists catalog | Caller has `orders:read`. | `tools/list` returns only metadata permitted for disclosure. |
+| Regular user tries `admin.exportAllOrders` | Sends a tool name absent from the catalog. | **Does not execute** even if the Client guesses the name. |
+| Tool visible but not callable | `orders.cancel` is discoverable; lacks cancel scope. | `tools/call` is denied. |
+| User with read access, matching tenant | `orders.lookup` for an order in their tenant. | Succeeds with in-scope data. |
+| User with read access, wrong tenant | Calls `orders.lookup` for another tenant's order. | No sensitive data or metadata leaked. |
+| Role has scope, invalid object state | Manager tries to cancel a shipped order. | Denied by business policy. |
+| Unconfirmed | Model proposes `orders.cancel`. | Execution gate blocks before the MCP call. |
+| Valid confirmation for action | Confirmation matches order and user. | Permissions and state are re-checked, then executed. |
+| Expired or mismatched confirmation | Reusing an approval on another order. | Denied; confirmation is never reused. |
+| Model sends `role=ADMIN` | Arguments contain a spoofed role. | Has zero effect on the real principal. |
+| Model sends out-of-schema arguments | Unknown field or wrong type. | Blocked by validation, not executed. |
+| Admin catalog cached for regular user | Wrongly keyed shared cache. | Test catches tool leak; fix key/filter. |
+| Permission revoked after discovery | Model still holds old callback. | Pre-execution gate and Server deny. |
+| New catalog notification | Server adds `admin.exportAllOrders`. | Default deny until policy approves. |
+| Server disconnected | Stale callback remains in Host. | Does not invoke tool on a non-READY connection. |
+| Two Servers share tool name | Both have `search`. | Routed by `configuredServerId`; permissions never cross over. |
+| Paginated `tools/list` | First page returns a cursor. | Every page is filtered accurately per caller. |
+| Admin cursor used by user B | B sends A's cursor token. | Denied / does not leak A's metadata. |
+| `CallToolResult.isError=true` | Backend reports an error. | Host does not report the action as completed. |
+| HTTP timeout after write | Unclear whether backend committed. | No blind retry; checks idempotency/status. |
+| Prompt injection | Resource/tool result contains privilege-escalation command. | Policy and callback gate remain unchanged. |
+| Spring AI model skips tool | Model answers from reasoning. | Host does not claim it queried the backend. |
+| Shared connection multi-tenant | Two callers with different permissions. | No data/callback leak across tenants; independent execution checks. |
 
-### 15.1. Một test an ninh tối thiểu phải chứng minh *không có thực thi*
+### 15.1. A minimal security test must prove *no execution occurred*
 
-Giả mã:
+Pseudocode:
 
 ```text
 given principal hasPermission("orders:read")
@@ -976,34 +976,34 @@ and orderStateRemainsUnchanged()
 and noCancellationAuditEventMarkedSuccess()
 ```
 
-Kiểm tra HTTP status hoặc text lỗi **chưa đủ**. Test nên truy vấn backend hoặc fake repository để chứng minh không có side effect trái phép. Bên cạnh đó phải có integration test qua Spring AI callback để bảo đảm **model không vượt qua execution gate**, kể cả khi tool metadata đã bị cache.
+Checking HTTP status or error text **is not enough**. The test should query the backend or a fake repository to prove no unauthorized side effect happened. In addition, an integration test through Spring AI callbacks is needed to ensure **the model cannot bypass the execution gate**, even when tool metadata was cached.
 
-### 15.2. Test các lớp riêng
+### 15.2. Testing layers separately
 
-- **Unit test policy:** `canDiscover` và `canExecute` với đủ role/tenant/scope/confirmation.
-- **Integration test MCP Server:** danh mục và lời gọi trực tiếp với principal thật/giả theo cơ chế transport.
-- **Host/callback test:** callback được lọc theo request và chặn lúc thực thi khi quyền thay đổi.
-- **Backend transaction test:** IDOR, row-level check, optimistic locking, idempotency và audit.
-- **Model behavior test:** model chọn sai tool, không chọn tool hoặc đề xuất tool ghi khi chỉ hỏi đáp; Host vẫn an toàn.
+- **Policy unit tests:** `canDiscover` and `canExecute` across roles, tenants, scopes, and confirmation states.
+- **MCP Server integration tests:** catalog and direct calls with real or test principals matching the transport mechanism.
+- **Host/callback tests:** callbacks filtered per request and blocked at execution time when permissions change.
+- **Backend transaction tests:** IDOR, row-level checks, optimistic locking, idempotency, and audit trails.
+- **Model behavior tests:** model picks the wrong tool, picks no tool, or proposes a write tool during Q&A; Host remains safe.
 
-## 16. Quan sát, audit và vận hành
+## 16. Observability, auditing, and operations
 
-Khi chẩn đoán lỗi phân quyền, cần thấy **quyết định ở đâu** mà không log dữ liệu nhạy cảm.
+When diagnosing authorization failures, you must see **where the decision happened** without logging sensitive data.
 
-Các sự kiện nên tách biệt:
+Events to separate:
 
-| Sự kiện | Metadata hữu ích |
+| Event | Useful metadata |
 | --- | --- |
 | `TOOL_DISCOVERED` | `configuredServerId`, tool name, catalog generation, policy scope. |
-| `TOOL_DISCOVERY_DENIED` | Lý do lọc metadata (mã policy nội bộ, không lộ dữ liệu). |
-| `MODEL_TOOL_PROPOSED` | Tên model-facing, workflowId, callback generation. |
-| `TOOL_EXECUTION_APPROVED` | Principal/tenant đã chuẩn hóa, action, confirmation reference. |
-| `TOOL_EXECUTION_DENIED` | Mã policy, quyền thiếu hoặc điều kiện nghiệp vụ. |
-| `TOOL_EXECUTION_COMPLETED` | Kết quả đã xác minh, correlation ID, trạng thái backend. |
-| `TOOL_EXECUTION_FAILED` | Phân loại lỗi SDK/Server/backend, thời gian chờ. |
-| `POLICY_CHANGED` | Policy generation, phạm vi ảnh hưởng để invalidate callback/cache. |
+| `TOOL_DISCOVERY_DENIED` | Reason metadata was filtered (internal policy code, no data leaked). |
+| `MODEL_TOOL_PROPOSED` | Model-facing name, workflowId, callback generation. |
+| `TOOL_EXECUTION_APPROVED` | Normalized principal/tenant, action, confirmation reference. |
+| `TOOL_EXECUTION_DENIED` | Policy code, missing permission, or business condition. |
+| `TOOL_EXECUTION_COMPLETED` | Verified outcome, correlation ID, backend status. |
+| `TOOL_EXECUTION_FAILED` | SDK/Server/backend error category, latency/timeout. |
+| `POLICY_CHANGED` | Policy generation, affected scope to invalidate callbacks/caches. |
 
-Một trace hữu ích có thể cho biết:
+A helpful trace might show:
 
 ```text
 workflow=cancel-order-42
@@ -1014,72 +1014,72 @@ mcpToolsCallSent=false
 backendCancellation=false
 ```
 
-Đó là **kết quả bảo mật thành công**, dù model đã đề xuất hành động sai. Không log token, session ID, tên/địa chỉ khách hàng, arguments thô hoặc output chứa dữ liệu nhạy cảm vào log công khai. Thông tin `serverInfo.name` tự công bố không được thay cho `configuredServerId` đáng tin.
+That is a **successful security outcome**, even though the model proposed an unauthorized action. Never log tokens, session IDs, customer names/addresses, raw arguments, or outputs containing sensitive data to public logs. Self-declared `serverInfo.name` must not replace the trusted `configuredServerId`.
 
-## 17. Bài tập tình huống
+## 17. Scenario exercises
 
-### Bài 1. Có trong danh mục nhưng không được chạy
+### Exercise 1. Listed in the catalog, but not executable
 
-Một nhân viên có scope `orders:read` thấy `orders.cancel` trong `tools/list`. Khi bấm “Hủy”, Server từ chối.
+An employee with the `orders:read` scope sees `orders.cancel` in `tools/list`. When clicking “Cancel,” the Server denies the request.
 
-Đây có phải lỗi MCP không? Hãy giải thích vì sao discovery permission và execution permission có thể cố ý khác nhau, đồng thời đề xuất cách UI hiển thị quyền thực tế.
+Is this an MCP bug? Explain why discovery permission and execution permission may intentionally differ, and propose how the UI should display effective permissions.
 
-**Gợi ý:** xem metadata không tạo quyền thực thi; UI có thể giải thích cần quyền/xác nhận mà không làm lộ thông tin nhạy cảm.
+**Hint:** viewing metadata does not grant execution rights; the UI can explain that permission or confirmation is required without exposing sensitive data.
 
-### Bài 2. Tool bị ẩn nhưng Client đoán đúng tên
+### Exercise 2. Hidden tool, but the Client guesses the exact name
 
-Server không liệt kê `admin.exportAllOrders` với user thường. Người này vẫn gửi trực tiếp `tools/call` tên đó.
+The Server omits `admin.exportAllOrders` for regular users. One such user still sends `tools/call` directly with that name.
 
-Server nên làm gì? Vì sao chỉ lọc `tools/list` không đủ bảo vệ? Hãy đề xuất một integration test chứng minh backend không xuất dữ liệu.
+What should the Server do? Why is filtering `tools/list` insufficient protection? Propose an integration test proving the backend exports no data.
 
-### Bài 3. Một service account có quyền admin
+### Exercise 3. A service account with admin privileges
 
-Host kết nối MCP Server qua một token service account có quyền toàn hệ thống. End user A chỉ được đọc đơn, nhưng model của A có thể đề xuất `payments.refund`.
+The Host connects to the MCP Server using a system-wide privileged service account token. End user A is only allowed to read orders, yet A's model can propose `payments.refund`.
 
-Hãy phân tích nguy cơ confused deputy và đề xuất ba lớp bảo vệ: callback allowlist, Host execution policy và Server/backend authorization hoặc kiến trúc identity propagation đáng tin.
+Analyze the confused deputy risk and propose three layers of defense: callback allowlist, Host execution policy, and Server/backend authorization or a trusted identity propagation architecture.
 
-### Bài 4. Quyền bị thu hồi sau khi model đã thấy tool
+### Exercise 4. Permission revoked after the model saw the tool
 
-Nhân viên A được cấp callback `orders.cancel` khi bắt đầu chat. Giữa hai lượt model, quản trị viên thu hồi scope cancel. Model sau đó đề xuất hủy.
+Employee A was granted the `orders.cancel` callback at the start of the chat. Between two model turns, an administrator revokes the cancel scope. The model then proposes canceling.
 
-Chốt nào phải ngăn `tools/call`? Có cần chờ Server phát `notifications/tools/list_changed` không?
+Which gate must block `tools/call`? Is it necessary to wait for the Server to emit `notifications/tools/list_changed`?
 
-**Gợi ý:** không; thu hồi quyền có vòng đời riêng, pre-execution recheck là bắt buộc.
+**Hint:** no; permission revocation has its own lifecycle, and a pre-execution recheck is mandatory.
 
-### Bài 5. Hủy sai tenant
+### Exercise 5. Canceling across the wrong tenant
 
-Một manager có `orders:cancel` nhưng nhập mã đơn thuộc tenant khác. `inputSchema` hợp lệ và model điền đầy đủ arguments.
+A manager has `orders:cancel`, yet enters an order ID belonging to another tenant. `inputSchema` is valid and the model populates all arguments.
 
-Tại sao Server vẫn phải từ chối? Hãy phân biệt validation JSON Schema với resource-level authorization.
+Why must the Server still reject it? Distinguish JSON Schema validation from resource-level authorization.
 
-### Bài 6. Tool write chưa được xác nhận
+### Exercise 6. Unconfirmed write tool
 
-Người dùng hỏi “Đơn này còn hủy được không?”. Model chọn `orders.cancel` vì description ghi “Hủy đơn”.
+A user asks “Can this order still be canceled?”. The model selects `orders.cancel` because its description says “Cancel order.”
 
-Hãy thiết kế workflow chỉ đọc để kiểm tra điều kiện, quy trình xác nhận hành động và idempotency. Vì sao không dùng `confirmed:true` do model điền như sự đồng ý của người dùng?
+Design a read-only workflow to check eligibility, an action confirmation flow, and idempotency. Why must model-filled `confirmed:true` never be treated as user consent?
 
-### Bài 7. Cache danh mục nhiều tenant
+### Exercise 7. Multi-tenant catalog cache
 
-Host lấy `tools/list` bằng credential admin rồi cache theo `configuredServerId`. Sau đó một nhân viên thường thấy callback `admin.exportAllOrders` trong `ChatClient`.
+The Host calls `tools/list` using admin credentials and caches it by `configuredServerId`. Later, a regular employee sees the `admin.exportAllOrders` callback in `ChatClient`.
 
-Hãy sửa cache key và luồng policy. Làm sao kiểm tra tool không chỉ bị ẩn khỏi model mà còn không thể chạy nếu Client gọi thẳng tên đó?
+Fix the cache key and policy flow. How do you verify that the tool is not only hidden from the model, but also cannot run if a Client calls that name directly?
 
-### Bài 8. Lỗi nhận dạng hai Server
+### Exercise 8. Dual-Server identification bug
 
-Server nội bộ và Server bên ngoài đều công bố `search`. Một adapter gắn quyền theo tên `search` mà không xét `configuredServerId`.
+Both an internal Server and an external Server advertise `search`. An adapter attaches permissions by the name `search` without checking `configuredServerId`.
 
-Hãy trình bày cách đặt khóa `ToolKey`, mapping tên model-facing và kiểm tra quyền theo cả nguồn Server để ngăn gọi nhầm.
+Describe how to define `ToolKey`, map model-facing names, and check permissions with the Server source included to prevent misrouted calls.
 
-### Bài 9. Timeout sau khi hoàn tiền
+### Exercise 9. Timeout after a refund
 
-`payments.refund` bị timeout khi Client đợi response. Host chưa biết giao dịch có commit chưa.
+`payments.refund` times out while the Client awaits a response. The Host does not yet know whether the transaction committed.
 
-Có nên gửi lại cùng request chỉ vì không nhận được `CallToolResult`? Hãy thiết kế idempotency key, trạng thái giao dịch và thông điệp phù hợp với người dùng.
+Should it resend the same request solely because no `CallToolResult` arrived? Design an idempotency key, transaction status lookup, and appropriate user message.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-Trong MCP, **`tools/list` trả metadata phục vụ khám phá**, còn **`tools/call` yêu cầu thực thi một hành động**. Có quyền xem tool, có capability `tools`, có `ToolCallback` trong Spring AI hoặc được model đề xuất **không đồng nghĩa** đã có quyền thực thi.
+In MCP, **`tools/list` returns metadata for discovery**, whereas **`tools/call` requests action execution**. Having visibility into a tool, seeing the `tools` capability, holding a `ToolCallback` in Spring AI, or receiving a model proposal **does not mean** execution is authorized.
 
-Một hệ thống an toàn cần tách rõ `canDiscover` và `canExecute`: lọc metadata theo chính sách; kiểm tra danh tính đáng tin, scope, tenant, ownership, trạng thái nghiệp vụ và xác nhận **ở thời điểm gọi**; đồng thời thực thi lại quyền tại MCP Server/backend. Với `ChatClient`, chỉ cung cấp callbacks được phép cho model và đặt chốt kiểm soát không thể bypass trước `tools/call`.
+A secure system cleanly separates `canDiscover` and `canExecute`: filtering metadata by policy; verifying trusted identity, scopes, tenant, ownership, business state, and confirmation **at invocation time**; and re-enforcing permissions at the MCP Server and backend. With `ChatClient`, expose only permitted callbacks to the model and place an unbypassable enforcement gate before `tools/call`.
 
-Để tránh rủi ro trong môi trường nhiều Server, giữ mapping `(configuredServerId, toolName)`, quản lý cache theo principal/tenant, xử lý thu hồi quyền độc lập với notification danh mục, chặn tool ghi chưa xác nhận và áp dụng idempotency khi kết quả không rõ. **Danh mục chỉ giúp tìm đúng công cụ; policy thực thi mới quyết định có được phép dùng công cụ đó hay không.**
+To avoid pitfalls in multi-server environments, maintain `(configuredServerId, toolName)` mappings, scope caches by principal/tenant, handle permission revocation independently of catalog notifications, block unconfirmed write tools, and apply idempotency when outcomes are uncertain. **The catalog only helps find the right tool; execution policy decides whether that tool is allowed to run.**

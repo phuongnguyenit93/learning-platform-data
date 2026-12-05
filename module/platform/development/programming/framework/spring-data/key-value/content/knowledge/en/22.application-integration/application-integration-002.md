@@ -1,18 +1,18 @@
-# Thiết kế DTO và kiểm tra hợp lệ trước khi truy cập dữ liệu
+# Designing DTOs and Validating Before Accessing Data
 
-## Bối cảnh
+## Context
 
-Trong ứng dụng Spring Boot dùng Spring Data KeyValue, dữ liệu thường đi từ HTTP request qua controller và service rồi mới tới `KeyValueTemplate`, repository và adapter. Nếu nhận trực tiếp entity từ request, client có thể gửi những field mà API không định cho phép thay đổi, bỏ qua quy tắc nghiệp vụ hoặc đưa dữ liệu sai định dạng vào store.
+In a Spring Boot application using Spring Data KeyValue, data typically flows from an HTTP request through the controller and service before reaching `KeyValueTemplate`, the repository, and the adapter. If you accept an entity directly from the request, clients may send fields that the API did not intend to allow them to modify, bypass business rules, or introduce malformed data into the store.
 
-DTO (Data Transfer Object) tạo một hợp đồng rõ ràng giữa API và tầng ứng dụng. Bean Validation giúp kiểm tra hợp đồng đó trước khi service thực hiện thao tác đọc/ghi. Với Map adapter, store trong bộ nhớ không tự áp đặt schema hay ràng buộc dữ liệu như một số database; vì vậy, validation ở ranh giới ứng dụng đặc biệt quan trọng.
+A DTO (Data Transfer Object) establishes a clear contract between the API and the application layer. Bean Validation checks that contract before the service performs read/write operations. With the Map adapter, the in-memory store does not automatically enforce a schema or data constraints the way some databases do; therefore, validation at the application boundary is especially important.
 
-Module `SPRING_DATA_KEY_VALUE` tập trung vào entity, keyspace, `KeyValueTemplate`, repository, lưu trữ Map, truy vấn và tích hợp ứng dụng. Bài này hướng dẫn thiết kế request/command/response DTO, kiểm tra dữ liệu ở controller và service, xử lý validation lồng nhau và liên trường, giới hạn truy vấn đầu vào, ánh xạ lỗi và kiểm thử để bảo đảm request không hợp lệ bị chặn trước khi truy cập dữ liệu.
+The `SPRING_DATA_KEY_VALUE` module focuses on entities, keyspaces, `KeyValueTemplate`, repositories, Map storage, querying, and application integration. This lesson guides you through designing request/command/response DTOs, validating data in controllers and services, handling nested and cross-field validation, bounding query inputs, mapping errors, and writing tests to ensure invalid requests are blocked before accessing data.
 
-## 1. Vì sao không nhận entity trực tiếp từ request?
+## 1. Why Not Accept Entities Directly from Requests?
 
-Entity là mô hình lưu trữ và mapping của Spring Data. DTO là mô hình trao đổi dữ liệu qua API. Hai mô hình có thể chứa một số field giống nhau nhưng phục vụ mục đích khác nhau.
+An entity is Spring Data's persistence and mapping model. A DTO is the data exchange model over the API. The two models may share several field names, yet they serve different purposes.
 
-Giả sử entity có các thuộc tính:
+Suppose an entity has the following properties:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -30,11 +30,11 @@ public class Customer {
     private boolean active;
     private String internalNote;
 
-    // Constructor, getter và setter được lược bớt.
+    // Constructor, getters, and setters omitted.
 }
 ```
 
-Nếu controller nhận thẳng `Customer`:
+If the controller accepts `Customer` directly:
 
 ```java
 @PostMapping("/customers")
@@ -43,27 +43,27 @@ public Customer create(@RequestBody Customer customer) {
 }
 ```
 
-client có thể gửi `id`, `active` hoặc `internalNote` dù API tạo khách hàng không nên cho phép client tự quyết định các field đó. Đây là rủi ro mass assignment: dữ liệu đầu vào có thể ghi đè trạng thái nội bộ nếu object được bind trực tiếp.
+a client could send `id`, `active`, or `internalNote` even though the customer creation API should not allow clients to dictate those fields. This is a mass assignment risk: input data can overwrite internal state if the object is bound directly.
 
-DTO giúp khai báo đúng các field được phép nhận, ví dụ chỉ nhận tên, email và tuổi. Service tự tạo ID, trạng thái mặc định và các field nội bộ. Entity vì thế vẫn thuộc quyền kiểm soát của ứng dụng.
+DTOs let you declare only the fields permitted as input—for example, accepting only name, email, and age. The service generates the ID, default status, and internal fields itself. The entity thus remains under the application's control.
 
-## 2. Phân biệt request DTO, command và response DTO
+## 2. Distinguishing Request DTOs, Commands, and Response DTOs
 
-Các DTO có thể được tổ chức theo mục đích:
+DTOs can be organized by purpose:
 
-| Loại | Hướng dữ liệu | Mục đích |
+| Type | Data Direction | Purpose |
 | --- | --- | --- |
-| Request DTO | Client → Controller | Mô tả payload và validation của HTTP API |
-| Command | Controller → Service | Thể hiện ý định nghiệp vụ cần thực hiện |
-| Response DTO | Service → Client | Chỉ trả các field API cho phép công khai |
+| Request DTO | Client → Controller | Describes the payload and validation of the HTTP API |
+| Command | Controller → Service | Expresses the business intent to be executed |
+| Response DTO | Service → Client | Returns only the fields the API allows to be public |
 
-Trong ứng dụng nhỏ, request DTO và command có thể dùng chung một kiểu. Khi quy tắc API khác với quy tắc nghiệp vụ hoặc có nhiều adapter/API, tách hai kiểu giúp tránh để annotation HTTP chi phối tầng service.
+In small applications, the request DTO and command may share a single type. When API rules differ from business rules or when multiple adapters/APIs exist, separating the two types avoids letting HTTP annotations dictate the service layer.
 
-Response DTO cũng không nên trả entity trực tiếp. Việc ánh xạ riêng giúp ứng dụng kiểm soát field nào được công khai, tránh lộ internal note, version nội bộ hoặc metadata của store.
+Response DTOs should also not return the entity directly. Dedicated mapping helps the application control which fields are exposed publicly, avoiding leaking internal notes, internal versions, or store metadata.
 
-## 3. Khai báo DTO với Bean Validation
+## 3. Declaring DTOs with Bean Validation
 
-Với Spring Boot 3 và Jakarta Validation, có thể dùng record để định nghĩa request bất biến:
+With Spring Boot 3 and Jakarta Validation, you can use records to define immutable requests:
 
 ```java
 import jakarta.validation.constraints.Email;
@@ -73,41 +73,41 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 public record CreateCustomerRequest(
-        @NotBlank(message = "Tên khách hàng không được để trống")
-        @Size(max = 120, message = "Tên khách hàng tối đa 120 ký tự")
+        @NotBlank(message = "Customer name must not be blank")
+        @Size(max = 120, message = "Customer name must be at most 120 characters")
         String fullName,
 
-        @NotBlank(message = "Email là bắt buộc")
-        @Email(message = "Email không đúng định dạng")
-        @Size(max = 254, message = "Email quá dài")
+        @NotBlank(message = "Email is required")
+        @Email(message = "Email format is invalid")
+        @Size(max = 254, message = "Email is too long")
         String email,
 
-        @Min(value = 18, message = "Khách hàng phải từ 18 tuổi")
-        @Max(value = 120, message = "Tuổi vượt giới hạn")
+        @Min(value = 18, message = "Customer must be at least 18 years old")
+        @Max(value = 120, message = "Age exceeds limit")
         int age) {
 }
 ```
 
-Các annotation mô tả quy tắc ngay cạnh field:
+The annotations declare rules right next to each field:
 
-- `@NotNull`: giá trị không được là null.
-- `@NotBlank`: chuỗi không được null, rỗng hoặc chỉ chứa khoảng trắng.
-- `@NotEmpty`: chuỗi, collection hoặc map không được null/rỗng.
-- `@Size`: giới hạn độ dài chuỗi hoặc kích thước collection.
-- `@Email`: kiểm tra hình dạng địa chỉ email theo validator.
-- `@Min`, `@Max`: giới hạn giá trị số.
-- `@Positive`, `@PositiveOrZero`: ràng buộc dấu của số.
-- `@Pattern`: giới hạn chuỗi theo regular expression.
+- `@NotNull`: the value must not be null.
+- `@NotBlank`: the string must not be null, empty, or consist only of whitespace.
+- `@NotEmpty`: the string, collection, or map must not be null or empty.
+- `@Size`: bounds string length or collection size.
+- `@Email`: checks email address syntax according to the validator.
+- `@Min`, `@Max`: bounds numeric values.
+- `@Positive`, `@PositiveOrZero`: constrains the sign of a number.
+- `@Pattern`: constrains a string against a regular expression.
 
-`@Email` kiểm tra hình dạng chuỗi theo validator; nó không xác nhận mailbox có thật, có thể nhận thư hoặc thuộc về người dùng. Nếu email là định danh nghiệp vụ, cần thêm quy trình xác minh riêng.
+`@Email` validates the string's format according to the validator; it does not confirm that the mailbox exists, can receive mail, or belongs to the user. If email serves as a business identifier, add a separate verification workflow.
 
-Với field bắt buộc kiểu số hoặc boolean, cân nhắc dùng wrapper như `Integer` hoặc `Boolean` nếu cần phân biệt “client không gửi field” với giá trị `0` hoặc `false`. Primitive không thể biểu diễn null; khi deserialize, field bị thiếu thường nhận giá trị mặc định của primitive.
+For required numeric or boolean fields, consider using wrapper types such as `Integer` or `Boolean` if you need to distinguish "client omitted the field" from `0` or `false`. Primitives cannot represent null; during deserialization, a missing field typically receives the primitive's default value.
 
-Spring Boot 2 thường dùng namespace `javax.validation.*`; Spring Boot 3 trở lên dùng `jakarta.validation.*`. Chọn import đúng với major version của ứng dụng và không trộn hai namespace trong cùng một DTO.
+Spring Boot 2 typically uses the `javax.validation.*` namespace; Spring Boot 3 and later use `jakarta.validation.*`. Choose imports matching your application's major version and do not mix both namespaces in the same DTO.
 
-## 4. Kích hoạt validation tại controller
+## 4. Activating Validation in the Controller
 
-Đặt `@Valid` trên request body để Spring MVC chạy Bean Validation trước khi gọi method controller:
+Place `@Valid` on the request body so Spring MVC runs Bean Validation before invoking the controller method:
 
 ```java
 import jakarta.validation.Valid;
@@ -135,9 +135,9 @@ class CustomerController {
 }
 ```
 
-Nếu request không thỏa ràng buộc, Spring MVC tạo lỗi validation và không gọi phần thân method controller theo luồng binding/validation thông thường. Do đó, service không được gọi và repository/KeyValueTemplate chưa bị truy cập.
+If the request violates constraints, Spring MVC raises a validation error and does not invoke the controller method body under the normal binding/validation flow. Consequently, the service is not called and the repository/`KeyValueTemplate` is never accessed.
 
-Để Bean Validation hoạt động, project cần có implementation provider, thường được đưa vào bằng starter validation của Spring Boot:
+For Bean Validation to work, the project needs an implementation provider, typically included via Spring Boot's validation starter:
 
 ```xml
 <dependency>
@@ -146,11 +146,11 @@ Nếu request không thỏa ràng buộc, Spring MVC tạo lỗi validation và 
 </dependency>
 ```
 
-Nếu thiếu provider, annotation vẫn biên dịch khi API có mặt nhưng validation runtime có thể không được kích hoạt như mong đợi. Kiểm tra dependency graph và integration test của endpoint.
+If the provider is missing, annotations still compile when the API is on the classpath, but runtime validation may not trigger as expected. Check the dependency graph and write endpoint integration tests.
 
-## 5. Tách mapping DTO khỏi entity
+## 5. Separating DTO Mapping from the Entity
 
-Service nhận dữ liệu đã được kiểm tra, sau đó ánh xạ sang entity. Ví dụ:
+The service receives validated data and then maps it to the entity. For example:
 
 ```java
 import java.util.UUID;
@@ -188,7 +188,7 @@ public class CustomerService {
 }
 ```
 
-`operations.insert(id, customer)` thể hiện ý định tạo mới và tránh phụ thuộc vào việc `save` phân loại entity mới theo ID hay version. Với Map adapter, `insert` báo duplicate nếu key đã tồn tại. Trong trường hợp ID là UUID mới, xung đột rất hiếm nhưng vẫn nên để adapter xử lý đúng contract.
+`operations.insert(id, customer)` expresses creation intent and avoids relying on `save` classifying a new entity by ID or version. With the Map adapter, `insert` reports a duplicate if the key already exists. When the ID is a newly generated UUID, collisions are very rare, but it is still good practice to let the adapter enforce the proper contract.
 
 Response DTO:
 
@@ -202,27 +202,27 @@ public record CustomerResponse(
 }
 ```
 
-Ví dụ giả định entity có constructor và getter tương ứng. Mapping được thực hiện rõ ràng để service quyết định ID, trạng thái mặc định và chuẩn hóa email trước khi ghi.
+This example assumes the entity has a corresponding constructor and getters. Mapping is performed explicitly so the service determines the ID, default status, and email normalization before writing.
 
-## 6. Validation phải phù hợp với chuẩn hóa dữ liệu
+## 6. Validation Must Align with Data Normalization
 
-Nhiều ứng dụng chuẩn hóa dữ liệu trước khi lưu, chẳng hạn trim khoảng trắng hoặc chuyển email về chữ thường. Quy tắc validation phải nhất quán với chính sách chuẩn hóa.
+Many applications normalize data before saving, such as trimming whitespace or lowercasing emails. Validation rules must be consistent with the normalization policy.
 
-Một pipeline có thể gồm:
+A pipeline may consist of:
 
-1. Kiểm tra payload có đúng cấu trúc và kiểu dữ liệu không.
-2. Kiểm tra các ràng buộc cơ bản như required, length và format.
-3. Chuẩn hóa theo quy tắc đã công bố.
-4. Kiểm tra các ràng buộc nghiệp vụ trên giá trị chuẩn hóa.
-5. Chuyển thành entity và thực hiện thao tác dữ liệu.
+1. Checking whether the payload has the expected structure and data types.
+2. Checking basic constraints such as required, length, and format.
+3. Normalizing according to published rules.
+4. Checking business constraints on the normalized values.
+5. Converting to an entity and executing the data operation.
 
-Ví dụ, nếu email được chuẩn hóa bằng trim và lowercase, uniqueness check phải dùng giá trị đã chuẩn hóa. Nếu validation `@Email` chạy trước khi trim, email có khoảng trắng ở hai đầu có thể bị từ chối; đây có thể là chính sách đúng hoặc cần một bước canonicalization rõ ràng trước validation. Không nên âm thầm thay đổi input theo cách client không dự đoán được.
+For example, if an email is normalized by trimming and lowercasing, uniqueness checks must use the normalized value. If `@Email` validation runs before trimming, an email with leading or trailing spaces may be rejected; that may be the intended policy, or you may need an explicit canonicalization step before validation. Do not silently alter input in ways clients cannot predict.
 
-Một cách an toàn là quy định API yêu cầu email không có khoảng trắng đầu/cuối, validate trực tiếp rồi canonicalize trước khi lưu. Nếu muốn tự động trim trước khi validation, hãy triển khai bước binding/normalization có kiểm thử và bảo đảm thông báo lỗi phản ánh đúng giá trị được xử lý.
+A safe approach is for the API specification to require emails without leading or trailing whitespace, validate directly, and then canonicalize before storing. If you want automatic trimming prior to validation, implement a tested binding/normalization step and ensure error messages reflect the processed value accurately.
 
-## 7. Validation cho DTO lồng nhau và collection
+## 7. Validation for Nested DTOs and Collections
 
-Nếu request chứa địa chỉ hoặc danh sách tag, dùng `@Valid` để kích hoạt validation lồng nhau:
+If a request contains an address or a list of tags, use `@Valid` to trigger nested validation:
 
 ```java
 import jakarta.validation.Valid;
@@ -250,15 +250,15 @@ public record CreateCustomerWithAddressRequest(
 }
 ```
 
-`@Valid` trên `address` yêu cầu validator đi sâu vào object con. Type-use constraints trên phần tử list kiểm tra từng tag, trong khi `@Size(max = 20)` giới hạn số lượng phần tử.
+`@Valid` on `address` instructs the validator to recurse into the child object. Type-use constraints on list elements validate each tag, while `@Size(max = 20)` bounds the number of elements.
 
-Nếu địa chỉ là bắt buộc, thêm `@NotNull` bên cạnh `@Valid`. `@Valid` tự nó không có nghĩa object phải tồn tại; nó chỉ yêu cầu cascade validation khi object khác null.
+If the address is required, add `@NotNull` alongside `@Valid`. `@Valid` by itself does not mean the object must be present; it only requests cascading validation when the object is non-null.
 
-Không nên nhận collection không giới hạn từ client. Một payload chứa hàng trăm nghìn phần tử có thể tiêu tốn bộ nhớ trước khi service truy cập store. Giới hạn số phần tử, kích thước chuỗi và tổng request body ở cả DTO lẫn cấu hình HTTP phù hợp.
+Do not accept unbounded collections from clients. A payload containing hundreds of thousands of elements can exhaust memory before the service ever touches the store. Bound element counts, string sizes, and total request body size both in DTOs and in appropriate HTTP configurations.
 
-## 8. Validation liên trường
+## 8. Cross-Field Validation
 
-Một số quy tắc phụ thuộc nhiều field, ví dụ `startDate` phải trước `endDate`, hoặc ít nhất một trong `email` và `phone` phải được cung cấp. Có thể dùng class-level constraint với validator riêng.
+Some rules depend on multiple fields—for example, `startDate` must precede `endDate`, or at least one of `email` and `phone` must be provided. You can use a class-level constraint with a custom validator.
 
 Annotation:
 
@@ -277,7 +277,7 @@ import static java.lang.annotation.RetentionPolicy.RUNTIME;
 @Retention(RUNTIME)
 @Constraint(validatedBy = DateRangeValidator.class)
 public @interface ValidDateRange {
-    String message() default "Ngày bắt đầu phải trước ngày kết thúc";
+    String message() default "Start date must be before end date";
     Class<?>[] groups() default {};
     Class<? extends Payload>[] payload() default {};
 }
@@ -319,13 +319,13 @@ public record DateRangeRequest(
 }
 ```
 
-Validator trả `true` khi một trong hai field null để các constraint `@NotNull` báo lỗi riêng. Nhờ vậy, lỗi “thiếu ngày” không bị che bởi lỗi so sánh ngày. Với quy tắc phức tạp hơn, có thể gắn violation vào một property cụ thể bằng `ConstraintValidatorContext`.
+The validator returns `true` when either field is null so that `@NotNull` constraints report their own errors separately. That way, a "missing date" error is not masked by a date comparison error. For more complex rules, you can attach the violation to a specific property using `ConstraintValidatorContext`.
 
-## 9. Validation ở service boundary
+## 9. Validation at the Service Boundary
 
-Controller validation bảo vệ HTTP endpoint, nhưng service có thể được gọi từ message consumer, scheduled job, command line hoặc service khác. Nếu quy tắc phải đúng với mọi caller, hãy bảo vệ thêm tại service boundary.
+Controller validation protects HTTP endpoints, but a service may also be invoked by message consumers, scheduled jobs, command-line runners, or other services. If a rule must hold for every caller, enforce it at the service boundary as well.
 
-Spring method validation có thể được bật bằng `@Validated` trên bean và Bean Validation provider:
+Spring method validation can be enabled with `@Validated` on the bean together with a Bean Validation provider:
 
 ```java
 import jakarta.validation.Valid;
@@ -340,12 +340,12 @@ public class CustomerApplicationService {
     public void updateEmail(
             @NotBlank String customerId,
             @Valid UpdateCustomerEmailCommand command) {
-        // Chỉ truy cập repository sau khi method validation thành công.
+        // Only access the repository after method validation succeeds.
     }
 }
 ```
 
-Ví dụ command:
+Example command:
 
 ```java
 import jakarta.validation.constraints.Email;
@@ -356,13 +356,13 @@ public record UpdateCustomerEmailCommand(
 }
 ```
 
-Method validation dựa trên proxy của Spring; lời gọi nội bộ từ method này sang method khác trong cùng object (self-invocation) có thể không đi qua proxy và không kích hoạt validation. Nếu validation là invariant bắt buộc, có thể gọi validator rõ ràng trong service hoặc tổ chức bean boundary để tránh phụ thuộc vào self-invocation.
+Method validation relies on Spring proxies; internal calls from one method to another within the same object (self-invocation) may bypass the proxy and fail to trigger validation. When validation is a mandatory invariant, invoke the validator explicitly inside the service or structure bean boundaries to avoid relying on self-invocation.
 
-Không phải mọi validation đều có thể hoàn tất trước mọi truy cập dữ liệu. Kiểm tra cú pháp, định dạng, miền giá trị và quan hệ giữa field có thể làm trước khi đọc store. Nhưng kiểm tra phụ thuộc trạng thái hiện tại, như “email đã được dùng chưa?” hoặc “khách hàng có tồn tại không?”, cần đọc store. Hãy phân biệt validation đầu vào với kiểm tra nghiệp vụ phụ thuộc dữ liệu.
+Not all validation can complete prior to any data access. Syntax, format, value range, and cross-field checks can run before reading the store. However, checks that depend on current state—such as "is this email already taken?" or "does this customer exist?"—require reading the store. Distinguish pure input validation from data-dependent business checks.
 
-## 10. Kiểm tra ID trước khi truy cập KeyValue store
+## 10. Validating IDs Before Accessing the KeyValue Store
 
-ID từ path variable hoặc request cần được kiểm tra trước khi gọi repository/template:
+IDs from path variables or requests should be validated before calling the repository or template:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -375,7 +375,7 @@ public record CustomerIdRequest(
 }
 ```
 
-Với endpoint dùng path variable, có thể dùng constraint trên tham số controller khi method validation được bật:
+For endpoints using path variables, you can place constraints on controller parameters when method validation is enabled:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -403,13 +403,13 @@ public class CustomerLookupController {
 }
 ```
 
-Quy tắc pattern phải phản ánh định dạng ID thật. Nếu ID là UUID, dùng parser UUID và trả lỗi rõ ràng thay vì dùng regex quá rộng. Không dùng ID null/rỗng để biểu diễn “không tìm thấy”; ID hợp lệ nhưng không có value là một trường hợp khác, thường được ánh xạ thành 404.
+Pattern rules should reflect the real ID format. If IDs are UUIDs, use a UUID parser and return a clear error rather than using an overly broad regex. Do not use a null or blank ID to represent "not found"; a syntactically valid ID with no stored value is a distinct case, typically mapped to 404.
 
-Snippet dùng class-level `@Validated` để minh họa proxy-based method validation. Với Spring Framework 6.1 trở lên, nếu muốn dùng built-in MVC method validation và nhận `HandlerMethodValidationException`, bỏ `@Validated` ở controller; các constraint trên tham số handler sẽ được MVC xử lý. Nếu giữ `@Validated`, proxy method validation có thể xử lý trước và exception sẽ theo cơ chế method validation của proxy.
+The snippet uses class-level `@Validated` to illustrate proxy-based method validation. In Spring Framework 6.1 and later, if you prefer built-in MVC method validation and receiving `HandlerMethodValidationException`, omit `@Validated` from the controller; constraints on handler parameters will be handled by MVC. If you keep `@Validated`, proxy method validation may take precedence and exceptions will follow the proxy's method validation mechanism.
 
-## 11. Giới hạn filter, sort và paging
+## 11. Bounding Filters, Sorting, and Paging
 
-Request tìm kiếm cũng cần DTO và validation. Ví dụ:
+Search requests also need DTOs and validation. For example:
 
 ```java
 import jakarta.validation.constraints.Max;
@@ -435,20 +435,20 @@ enum SortDirection {
 }
 ```
 
-Enum giới hạn các giá trị sort field và direction mà API chấp nhận. Khi tạo `Sort` hoặc Querydsl `OrderSpecifier`, service ánh xạ enum sang property/path cố định. Không truyền trực tiếp tên property do client cung cấp vào query expression.
+Enums constrain which sort fields and directions the API accepts. When constructing a `Sort` or Querydsl `OrderSpecifier`, the service maps the enum to fixed properties or paths. Never pass client-supplied property names directly into query expressions.
 
-Giới hạn page size giúp tránh request vô tình đọc toàn bộ keyspace. Với Map adapter, filter/sort/page có thể được xử lý trong bộ nhớ; page size nhỏ không nhất thiết có nghĩa adapter chỉ duyệt đúng số phần tử tương ứng. Nếu cần hiệu năng ổn định ở tập dữ liệu lớn, hãy đánh giá backend có index và paging phía server.
+Bounding page size helps prevent requests from accidentally reading the entire keyspace. With the Map adapter, filtering, sorting, and paging may be processed in memory; a small page size does not necessarily mean the adapter scans only that many entries. If you need predictable performance on large datasets, evaluate a backend with server-side indexing and paging.
 
-## 12. Kiểm tra nghiệp vụ cần truy cập store
+## 12. Business Checks That Require Accessing the Store
 
-Một số quy tắc chỉ có thể xác nhận bằng cách đọc dữ liệu hiện tại:
+Some rules can only be verified by reading current data:
 
-- Email đã tồn tại trong keyspace `customers` chưa?
-- Entity có ID đó có tồn tại để cập nhật không?
-- Trạng thái hiện tại có cho phép chuyển sang trạng thái mới không?
-- Số lượng bản ghi đã đạt quota chưa?
+- Does the email already exist in the `customers` keyspace?
+- Does the entity with that ID exist for updating?
+- Does the current status permit transitioning to the new status?
+- Has the record count reached the quota?
 
-Hãy thực hiện validation thuần dữ liệu trước, rồi mới đọc store để kiểm tra các quy tắc phụ thuộc trạng thái. Ví dụ:
+Perform pure data validation first, then read the store to check state-dependent rules. For example:
 
 ```java
 public CustomerResponse updateEmail(String id, UpdateCustomerEmailCommand command) {
@@ -469,11 +469,11 @@ public CustomerResponse updateEmail(String id, UpdateCustomerEmailCommand comman
 }
 ```
 
-`validateId` và `validateEmail` cần chạy trước `findById`, nên request sai định dạng không tạo truy cập store. Việc xác nhận customer tồn tại cần đọc store. Nếu kiểm tra uniqueness rồi ghi, vẫn có race condition khi nhiều request cùng tạo/cập nhật một email; cần cơ chế unique/atomic của backend hoặc đồng bộ phù hợp nếu nghiệp vụ yêu cầu bảo đảm tuyệt đối.
+`validateId` and `validateEmail` should run before `findById` so malformed requests do not trigger store access. Confirming that the customer exists requires reading the store. If you check uniqueness and then write, a race condition still exists when concurrent requests create or update the same email; you need a backend unique/atomic mechanism or appropriate synchronization if strict guarantees are required.
 
-## 13. Ánh xạ lỗi validation thành HTTP response
+## 13. Mapping Validation Errors to HTTP Responses
 
-Không nên trả stack trace hoặc exception nội bộ cho client. Dùng `@RestControllerAdvice` để chuẩn hóa lỗi:
+Do not return stack traces or internal exceptions to clients. Use `@RestControllerAdvice` to standardize errors:
 
 ```java
 import java.util.Map;
@@ -507,25 +507,25 @@ class ApiExceptionHandler {
 }
 ```
 
-Đây là ví dụ cho lỗi binding/validation request body. Với Spring Framework 6.1 trở lên, method validation ở controller có thể được biểu diễn bằng `HandlerMethodValidationException`; service method validation có thể phát `ConstraintViolationException`. Hãy xử lý các loại exception phù hợp với phiên bản và cơ chế validation thực tế của ứng dụng.
+This is an example for request body binding/validation errors. In Spring Framework 6.1 and later, controller method validation may be represented by `HandlerMethodValidationException`; service method validation may throw `ConstraintViolationException`. Handle the exception types appropriate to your application's version and actual validation mechanism.
 
-Quy ước HTTP thường dùng:
+Common HTTP conventions:
 
-| Tình huống | HTTP status gợi ý | Mã lỗi ứng dụng |
+| Scenario | Suggested HTTP Status | Application Error Code |
 | --- | --- | --- |
-| Payload sai định dạng hoặc thiếu field bắt buộc | 400 Bad Request | `VALIDATION_FAILED` |
-| ID hợp lệ nhưng entity không tồn tại | 404 Not Found | `CUSTOMER_NOT_FOUND` |
-| Tạo entity với key đã tồn tại | 409 Conflict | `DUPLICATE_CUSTOMER` |
-| Caller không có quyền thao tác | 403 Forbidden | `ACCESS_DENIED` |
-| Store tạm thời không khả dụng | 503 Service Unavailable | `STORE_UNAVAILABLE` |
+| Malformed payload or missing required field | 400 Bad Request | `VALIDATION_FAILED` |
+| Valid ID but entity does not exist | 404 Not Found | `CUSTOMER_NOT_FOUND` |
+| Creating an entity with an existing key | 409 Conflict | `DUPLICATE_CUSTOMER` |
+| Caller lacks permission to perform operation | 403 Forbidden | `ACCESS_DENIED` |
+| Store temporarily unavailable | 503 Service Unavailable | `STORE_UNAVAILABLE` |
 
-Không dùng HTTP 400 cho mọi lỗi backend. Validation đầu vào, duplicate key, not found và lỗi hạ tầng có nguyên nhân khác nhau nên cần phản hồi khác nhau.
+Do not return HTTP 400 for every backend failure. Input validation, duplicate keys, not found, and infrastructure failures have different causes and require distinct responses.
 
-## 14. Validation group khi có nhiều use case
+## 14. Validation Groups for Multiple Use Cases
 
-Một entity hoặc DTO có thể được dùng trong nhiều luồng, nhưng không nên gom tất cả quy tắc vào một nhóm annotation nếu create và update có yêu cầu khác nhau. Bean Validation hỗ trợ groups để áp dụng các constraint theo use case.
+An entity or DTO might be used across multiple flows, but you should not lump all rules into one annotation set when create and update have different requirements. Bean Validation supports groups to apply constraints by use case.
 
-Ví dụ khai báo marker interface:
+Example marker interface declarations:
 
 ```java
 import jakarta.validation.groups.Default;
@@ -555,13 +555,13 @@ public record CustomerMutationRequest(
 }
 ```
 
-Khi dùng groups, cần chọn group khi gọi validation bằng `@Validated(CreateOperation.class)` hoặc `@Validated(UpdateOperation.class)`. Các constraint không khai báo group tường minh thuộc `Default`; nếu chỉ kích hoạt một group tùy chỉnh, các constraint `Default` không tự động được áp dụng trừ khi group sequence/kế thừa được thiết kế tương ứng. Với API rõ ràng, hai DTO riêng cho create và update thường dễ hiểu hơn một DTO có nhiều group.
+When using groups, select the group when invoking validation via `@Validated(CreateOperation.class)` or `@Validated(UpdateOperation.class)`. Constraints without an explicit group belong to `Default`; if only a custom group is activated, `Default` constraints are not automatically applied unless a group sequence or inheritance is designed accordingly. For clear APIs, two separate DTOs for create and update are often easier to understand than one DTO with multiple groups.
 
-## 15. Kiểm thử để bảo đảm validation xảy ra trước truy cập dữ liệu
+## 15. Testing to Ensure Validation Happens Before Data Access
 
-Không chỉ kiểm tra response 400; cần xác nhận repository hoặc `KeyValueOperations` không bị gọi khi input không hợp lệ.
+Do not only assert a 400 response; verify that the repository or `KeyValueOperations` is not invoked when input is invalid.
 
-Ví dụ unit test controller/service với mock:
+Example controller/service unit test with mocks:
 
 ```java
 import static org.mockito.Mockito.never;
@@ -604,62 +604,62 @@ class CustomerControllerValidationTest {
 }
 ```
 
-Ví dụ dùng text block nên cần Java 15 trở lên. Với Spring Boot 3.4 trở lên, `@MockBean` đã bị deprecated để chuyển sang cơ chế bean override mới; dùng annotation phù hợp với phiên bản project. Test slice cũng cần import cấu hình MVC/validation cần thiết.
+The example uses text blocks and therefore requires Java 15 or later. In Spring Boot 3.4 and later, `@MockBean` has been deprecated in favor of the new bean override mechanism; use the annotation appropriate for your project version. Test slices must also import the necessary MVC/validation configuration.
 
-Nên có thêm test cho:
+Additional tests to include:
 
-- Field bắt buộc null, rỗng và chỉ chứa khoảng trắng.
-- Chuỗi vượt `@Size`.
-- Giá trị số ngoài miền cho phép.
-- Nested DTO và từng phần tử collection.
-- Quy tắc liên trường.
-- ID sai định dạng bị chặn trước `findById`.
-- Page size vượt giới hạn bị từ chối trước truy vấn.
-- Email chuẩn hóa nhất quán khi kiểm tra uniqueness và lưu.
-- Lỗi duplicate/not found được ánh xạ khác lỗi validation.
+- Required fields that are null, empty, and whitespace-only.
+- Strings exceeding `@Size`.
+- Numeric values outside permitted ranges.
+- Nested DTOs and individual collection elements.
+- Cross-field rules.
+- Malformed IDs blocked before `findById`.
+- Oversized page sizes rejected before querying.
+- Consistent email normalization during uniqueness checks and persistence.
+- Duplicate/not-found errors mapped differently from validation errors.
 
-## 16. Các lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nhận entity trực tiếp từ request | Client có thể ghi field nội bộ hoặc ID | Dùng request DTO với allowlist field |
-| Có annotation nhưng thiếu `@Valid` | Constraint trên request body không được chạy tại boundary | Đặt `@Valid` và kiểm thử endpoint |
-| Chỉ validate ở controller | Caller khác có thể bỏ qua validation | Bảo vệ invariant ở service boundary khi cần |
-| Nghĩ `@Valid` đồng nghĩa bắt buộc | Object null có thể không cascade validation | Kết hợp `@NotNull` và `@Valid` |
-| Dùng primitive cho field tùy chọn | Không phân biệt thiếu field với 0/false | Dùng wrapper type và constraint phù hợp |
-| Cho phép filter/sort/paging không giới hạn | Tốn heap và CPU, đặc biệt với Map adapter | Allowlist và giới hạn page/filter size |
-| Tự ghép property vào query từ request | Có thể tạo query expression ngoài dự kiến | Ánh xạ enum sang property/path cố định |
-| Chỉ kiểm tra email đã tồn tại trước khi ghi | Race condition giữa check và write | Dùng unique/atomic primitive nếu backend hỗ trợ |
-| Trả entity trực tiếp | Lộ field nội bộ và coupling với mapping | Dùng response DTO |
-| Cho rằng Map adapter tự validate schema | Dữ liệu sai có thể đi thẳng vào store | Validate ở application boundary và service |
+| Accepting entities directly from requests | Clients can overwrite internal fields or IDs | Use request DTOs with a field allowlist |
+| Adding annotations without `@Valid` | Request body constraints do not execute at the boundary | Add `@Valid` and test the endpoint |
+| Validating only in the controller | Other callers can bypass validation | Enforce invariants at the service boundary when needed |
+| Assuming `@Valid` means required | Null objects skip cascading validation | Combine `@NotNull` with `@Valid` |
+| Using primitives for optional fields | Cannot distinguish missing field from 0/false | Use wrapper types and appropriate constraints |
+| Allowing unbounded filters/sorting/paging | Wastes heap and CPU, especially with Map adapter | Allowlist fields and cap page/filter sizes |
+| Concatenating request properties into queries | Can produce unintended query expressions | Map enums to fixed properties/paths |
+| Checking email existence only before writing | Race condition between check and write | Use unique/atomic primitives if the backend supports them |
+| Returning entities directly | Leaks internal fields and couples API to mapping | Use response DTOs |
+| Assuming Map adapter validates schema | Invalid data can go straight into the store | Validate at the application boundary and in the service |
 
-## 17. Quy trình tích hợp đề xuất
+## 17. Recommended Integration Flow
 
 ```mermaid
 flowchart TD
     A[HTTP request] --> B[Deserialize request DTO]
     B --> C[Bean Validation]
-    C -->|Không hợp lệ| D[400 Validation response]
-    C -->|Hợp lệ| E[Map DTO thành command]
-    E --> F[Service validation và authorization]
-    F -->|Sai quy tắc thuần dữ liệu| G[Business validation error]
-    F -->|Cần kiểm tra trạng thái| H[Đọc KeyValue repository/store]
-    H --> I[Áp dụng quy tắc nghiệp vụ]
-    I --> J[Map command thành entity]
+    C -->|Invalid| D[400 Validation response]
+    C -->|Valid| E[Map DTO to command]
+    E --> F[Service validation and authorization]
+    F -->|Violates pure data rules| G[Business validation error]
+    F -->|Needs state check| H[Read KeyValue repository/store]
+    H --> I[Apply business rules]
+    I --> J[Map command to entity]
     J --> K[KeyValueTemplate / Repository]
-    K --> L[Map entity thành response DTO]
+    K --> L[Map entity to response DTO]
     L --> M[HTTP response]
 ```
 
-Luồng này giúp phân biệt validation có thể thực hiện trước khi truy cập store với kiểm tra nghiệp vụ cần trạng thái hiện tại. Các constraint thuần dữ liệu nên chạy càng sớm càng tốt; việc đọc store chỉ diễn ra sau khi request vượt qua validation cơ bản.
+This flow separates validation that can run prior to accessing the store from business checks that depend on current state. Pure data constraints should run as early as possible; reading the store happens only after the request passes basic validation.
 
-## Kết luận
+## Conclusion
 
-DTO xác định chính xác dữ liệu API được phép nhận và trả về. Bean Validation giúp kiểm tra cấu trúc, định dạng, miền giá trị, object lồng nhau và quan hệ giữa các field trước khi service truy cập repository hoặc `KeyValueTemplate`. Service tiếp tục bảo vệ các invariant nghiệp vụ cho những caller không đi qua HTTP controller.
+DTOs define precisely what data an API is allowed to accept and return. Bean Validation checks structure, format, value ranges, nested objects, and cross-field relationships before the service accesses the repository or `KeyValueTemplate`. The service continues to guard business invariants for callers that do not go through an HTTP controller.
 
-Với Spring Data KeyValue và Map adapter, không nên trông chờ store tự áp đặt schema. Hãy tách request/command/response khỏi entity, giới hạn filter/sort/page, chuẩn hóa dữ liệu theo chính sách rõ ràng và kiểm tra ID trước khi đọc/ghi. Các quy tắc phụ thuộc trạng thái hiện tại như uniqueness vẫn cần truy cập store và phải tính đến race condition. Kiểm thử cần chứng minh input không hợp lệ bị chặn trước repository, đồng thời phân biệt lỗi validation với not found, duplicate và lỗi hạ tầng.
+With Spring Data KeyValue and the Map adapter, do not expect the store to enforce a schema automatically. Separate requests, commands, and responses from entities, bound filters/sorting/paging, normalize data under a clear policy, and validate IDs before reads and writes. Rules that depend on current state, such as uniqueness, still require accessing the store and must account for race conditions. Tests should prove that invalid input is blocked before reaching the repository while distinguishing validation errors from not-found, duplicate, and infrastructure failures.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework — Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html)
 - [Spring Boot — Validation](https://docs.spring.io/spring-boot/reference/io/validation.html)

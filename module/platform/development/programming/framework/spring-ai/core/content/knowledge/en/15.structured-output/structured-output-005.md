@@ -1,75 +1,75 @@
-# Phân biệt JSON mode, JSON Schema và chỉ dẫn định dạng
+# Distinguishing JSON Mode, JSON Schema, and Format Instructions
 
-Khi ứng dụng Spring Boot cần nhận dữ liệu từ mô hình dưới dạng JSON, có ba cách thường được nhắc đến: yêu cầu bằng prompt, bật JSON mode của provider và dùng JSON Schema để mô tả cấu trúc đầu ra. Chúng có mức ràng buộc khác nhau. Chỉ dẫn định dạng bằng ngôn ngữ tự nhiên hướng dẫn mô hình; JSON mode tập trung buộc đầu ra có cú pháp JSON hợp lệ theo khả năng của provider; JSON Schema mô tả các trường, kiểu dữ liệu và điều kiện cấu trúc mà đầu ra cần tuân theo.
+When a Spring Boot application needs to receive data from a model as JSON, three approaches are commonly discussed: requesting via the prompt, enabling the provider's JSON mode, and using JSON Schema to describe the output structure. They offer different levels of constraint. Natural-language format instructions guide the model; JSON mode focuses on forcing syntactically valid JSON according to the provider's capability; JSON Schema describes the fields, data types, and structural constraints the output must follow.
 
-Spring AI cung cấp `StructuredOutputConverter` và các API như `ChatClient.call().entity(...)` để chuyển nội dung mô hình thành kiểu Java. Cơ chế chuyển đổi này giúp ứng dụng làm việc thuận tiện với object, nhưng cần phân biệt nó với chế độ structured output được provider cưỡng chế ở tầng API. Dù dùng cách nào, backend vẫn phải kiểm tra dữ liệu và quy tắc nghiệp vụ trước khi sử dụng kết quả.
+Spring AI provides `StructuredOutputConverter` and APIs such as `ChatClient.call().entity(...)` to convert model content into Java types. This conversion mechanism makes it convenient for applications to work with objects, but it should not be confused with structured output modes enforced by the provider at the API layer. Regardless of which approach is used, the backend must still validate data and business rules before using the result.
 
-## 1. Vì sao cần phân biệt ba cách?
+## 1. Why Distinguish Between the Three Approaches?
 
-Giả sử một ứng dụng phân loại yêu cầu hỗ trợ thành JSON:
+Suppose an application classifies support requests into JSON:
 
 ```json
 {
-  "summary": "Khách hàng hỏi về thời gian giao hàng.",
+  "summary": "The customer asked about delivery time.",
   "category": "DELIVERY",
   "priority": "NORMAL"
 }
 ```
 
-Ứng dụng cần parse kết quả và đưa các trường vào luồng xử lý ticket. Có ba câu hỏi riêng:
+The application needs to parse the result and feed the fields into a ticket processing flow. There are three separate questions:
 
-1. Mô hình có tạo ra văn bản mang cú pháp JSON hợp lệ không?
-2. JSON có đúng cấu trúc mong đợi, gồm đúng tên trường và kiểu dữ liệu không?
-3. Giá trị có đúng với dữ liệu nguồn và quy tắc nghiệp vụ không?
+1. Does the model generate text with valid JSON syntax?
+2. Does the JSON match the expected structure, including exact field names and data types?
+3. Are the values accurate with respect to the source data and business rules?
 
-Một prompt có thể yêu cầu cả ba, nhưng chỉ là hướng dẫn. JSON mode chủ yếu giải quyết câu hỏi đầu tiên. JSON Schema có thể ràng buộc câu hỏi thứ hai ở mức cấu trúc nếu model và provider hỗ trợ. Câu hỏi thứ ba luôn cần được đánh giá hoặc xác thực ở ứng dụng.
+A prompt can ask for all three, but it is only guidance. JSON mode primarily addresses the first question. JSON Schema can constrain the second question structurally if the model and provider support it. The third question always requires evaluation or verification in the application.
 
-## 2. Chỉ dẫn định dạng bằng prompt
+## 2. Prompt Format Instructions
 
-Đây là cách đơn giản nhất: mô tả cấu trúc cần trả về trong system hoặc user message.
+This is the simplest approach: describe the desired return structure in the system or user message.
 
 ```text
-Hãy phân loại yêu cầu hỗ trợ sau.
+Classify the following support request.
 
-Chỉ trả về một JSON object với ba trường:
-- summary: string, tóm tắt bằng tiếng Việt.
-- category: một trong BILLING, DELIVERY, PRODUCT, OTHER.
-- priority: một trong LOW, NORMAL, HIGH.
+Return only a single JSON object with three fields:
+- summary: string, summary in English.
+- category: one of BILLING, DELIVERY, PRODUCT, OTHER.
+- priority: one of LOW, NORMAL, HIGH.
 
-Không thêm Markdown, code fence hoặc văn bản bên ngoài JSON.
-Nếu thiếu dữ liệu, chọn category OTHER và nêu điều còn thiếu trong summary.
+Do not add Markdown, code fences, or text outside the JSON.
+If data is missing, choose category OTHER and state what is missing in summary.
 ```
 
-Trong Spring AI, chỉ dẫn có thể được đặt trong `ChatClient`:
+In Spring AI, instructions can be placed in `ChatClient`:
 
 ```java
 String content = chatClient.prompt()
     .system("""
-        Phân loại yêu cầu hỗ trợ.
-        Chỉ trả về một JSON object hợp lệ, không thêm Markdown.
-        category chỉ nhận BILLING, DELIVERY, PRODUCT hoặc OTHER.
-        priority chỉ nhận LOW, NORMAL hoặc HIGH.
+        Classify the support request.
+        Return only a single valid JSON object without Markdown.
+        category may only be BILLING, DELIVERY, PRODUCT, or OTHER.
+        priority may only be LOW, NORMAL, or HIGH.
         """)
     .user(customerMessage)
     .call()
     .content();
 ```
 
-Ưu điểm của cách này là dễ viết, linh hoạt và dùng được với hầu hết model hội thoại. Tuy nhiên, mô hình vẫn có thể:
+The advantage of this approach is that it is easy to write, flexible, and works with most conversational models. However, the model may still:
 
-- Thêm lời dẫn hoặc code fence quanh JSON.
-- Dùng sai tên trường hoặc sai kiểu dữ liệu.
-- Trả enum ngoài danh sách.
-- Bỏ trường bắt buộc hoặc thêm trường không mong muốn.
-- Tạo JSON không hợp lệ khi câu trả lời bị cắt hoặc prompt mâu thuẫn.
+- Add introductory text or code fences around the JSON.
+- Use wrong field names or wrong data types.
+- Return an enum value outside the allowed list.
+- Omit required fields or add unwanted ones.
+- Produce invalid JSON when the response is truncated or the prompt is contradictory.
 
-Do đó, prompt-only phù hợp với đầu ra dùng để đọc hoặc thử nghiệm nhanh. Nếu backend cần parse, phải dùng parser và validation; không được coi lời nhắc “chỉ trả JSON” là bảo đảm định dạng.
+Therefore, prompt-only fits human-readable outputs or quick experiments. If the backend needs to parse the result, a parser and validation are required; never treat a "return JSON only" instruction as a formatting guarantee.
 
-## 3. JSON mode là gì?
+## 3. What Is JSON Mode?
 
-JSON mode là chế độ đầu ra do một số API của provider cung cấp. Ứng dụng gửi yêu cầu ở chế độ JSON, provider cấu hình model để trả về nội dung có cú pháp JSON hợp lệ theo hợp đồng của API đó.
+JSON mode is an output mode offered by some provider APIs. The application sends a request with JSON mode enabled, and the provider configures the model to return content with valid JSON syntax under that API's contract.
 
-Một payload request ở dạng khái niệm có thể giống như sau:
+A conceptual request payload might look like this:
 
 ```json
 {
@@ -79,36 +79,36 @@ Một payload request ở dạng khái niệm có thể giống như sau:
 }
 ```
 
-Đây là minh họa cho một dạng API provider, không phải cấu hình Java dùng chung cho mọi Spring AI integration. Tên property, kiểu options và cách bật chế độ JSON phụ thuộc provider, model và phiên bản starter.
+This illustrates a provider API shape, not a shared Java configuration across all Spring AI integrations. Property names, option types, and how to enable JSON mode depend on the provider, model, and starter version.
 
-JSON mode giúp giảm lỗi cú pháp như dấu phẩy thừa hoặc văn bản giải thích nằm ngoài object. Tuy nhiên, nó thường không định nghĩa một schema cố định. JSON vẫn có thể:
+JSON mode reduces syntax errors such as trailing commas or explanatory prose outside the object. However, it typically does not define a fixed schema. The JSON can still:
 
-- Thiếu `category` hoặc `priority`.
-- Dùng `priority` dưới dạng số thay vì chuỗi.
-- Có trường bổ sung mà ứng dụng không biết xử lý.
-- Chứa giá trị enum không được nghiệp vụ cho phép.
-- Có cú pháp hợp lệ nhưng nội dung sai.
+- Omit `category` or `priority`.
+- Return `priority` as a number instead of a string.
+- Include extra fields the application does not know how to handle.
+- Contain enum values disallowed by business rules.
+- Be syntactically valid while having wrong content.
 
-Vì vậy, JSON mode không đồng nghĩa với JSON Schema. Prompt vẫn nên mô tả các trường mong đợi để model hiểu ý nghĩa dữ liệu; backend vẫn phải parse và kiểm tra kết quả.
+Thus, JSON mode is not equivalent to JSON Schema. Prompts should still describe expected fields so the model understands data semantics; the backend must still parse and validate the output.
 
-### 3.1. Khi nào nên dùng JSON mode?
+### 3.1. When Should JSON Mode Be Used?
 
-JSON mode hữu ích khi provider hỗ trợ nó và ứng dụng cần JSON có cú pháp hợp lệ nhưng chưa cần schema được cưỡng chế ở tầng API. Ví dụ, một tác vụ nội bộ tạo object linh hoạt với số trường thay đổi, hoặc một bước trung gian mà backend vẫn có logic kiểm tra riêng.
+JSON mode is useful when the provider supports it and the application needs syntactically valid JSON without yet needing API-enforced schemas. For example, an internal task generating flexible objects with varying fields, or an intermediate step where the backend still applies its own validation logic.
 
-Trước khi bật, cần xác minh model cụ thể có hỗ trợ JSON mode. Một số provider chỉ hỗ trợ trên một số model hoặc endpoint. Một số API còn yêu cầu prompt phải nêu rõ nội dung JSON; nếu không, request có thể bị từ chối hoặc model không tạo được kết quả hữu ích.
+Before enabling it, verify that the specific model supports JSON mode. Some providers only support it on certain models or endpoints. Some APIs also require the prompt to explicitly mention JSON; otherwise, the request may be rejected or the model may fail to produce useful output.
 
-## 4. JSON Schema là gì?
+## 4. What Is JSON Schema?
 
-JSON Schema là một ngôn ngữ mô tả cấu trúc dữ liệu JSON. Schema có thể định nghĩa:
+JSON Schema is a language for describing JSON data structures. A schema can define:
 
-- Kiểu gốc của kết quả, ví dụ `object`, `array`, `string`, `number` hoặc `boolean`.
-- Các trường được phép và kiểu của từng trường.
-- Trường bắt buộc qua `required`.
-- Tập giá trị cho phép bằng `enum`.
-- Giới hạn số, độ dài chuỗi, số phần tử và cấu trúc lồng nhau.
-- Có cho phép trường bổ sung hay không bằng `additionalProperties`.
+- The root type of the output, such as `object`, `array`, `string`, `number`, or `boolean`.
+- Allowed fields and each field's type.
+- Required fields via `required`.
+- Allowed value sets via `enum`.
+- Numeric bounds, string lengths, element counts, and nested structures.
+- Whether extra fields are allowed via `additionalProperties`.
 
-Ví dụ schema cho kết quả phân loại ticket:
+Example schema for ticket classification results:
 
 ```json
 {
@@ -131,28 +131,28 @@ Ví dụ schema cho kết quả phân loại ticket:
 }
 ```
 
-Schema này mô tả cấu trúc mà ứng dụng mong muốn. Một số provider có chế độ structured output/JSON Schema native, có thể dùng schema để ràng buộc đầu ra ngay trong quá trình sinh. Mức hỗ trợ có thể chỉ bao gồm một tập con của JSON Schema; cần kiểm tra giới hạn về kiểu dữ liệu, trường lồng nhau, union, optional field, enum và các keyword được hỗ trợ.
+This schema describes the structure the application expects. Some providers offer native structured output/JSON Schema modes that use the schema to constrain output directly during generation. Support may cover only a subset of JSON Schema; check limits on data types, nested fields, unions, optional fields, enums, and supported keywords.
 
-JSON Schema kiểm tra cấu trúc. Nó không chứng minh rằng `summary` phản ánh đúng câu hỏi hoặc `priority` là quyết định nghiệp vụ chính xác. Ví dụ, giá trị `priority: "LOW"` hoàn toàn hợp lệ theo schema nhưng có thể sai nếu khách hàng báo mất hàng có giá trị cao.
+JSON Schema validates structure. It does not prove that `summary` accurately reflects the question or that `priority` is the right business decision. For instance, `priority: "LOW"` is completely valid under the schema yet wrong if a customer reports losing a high-value shipment.
 
-## 5. So sánh ba phương pháp
+## 5. Comparing the Three Approaches
 
-| Tiêu chí | Chỉ dẫn định dạng trong prompt | JSON mode | JSON Schema / native structured output |
+| Criterion | Prompt Format Instructions | JSON Mode | JSON Schema / Native Structured Output |
 |---|---|---|---|
-| Cách hoạt động | Hướng dẫn mô hình bằng văn bản | Bật chế độ JSON của provider | Gửi schema để provider/model ràng buộc cấu trúc nếu được hỗ trợ |
-| Cú pháp JSON hợp lệ | Không bảo đảm | Thường được API bảo đảm trong điều kiện hỗ trợ | Thường được ràng buộc cùng schema |
-| Tên và kiểu trường | Chỉ hướng dẫn | Không nhất thiết được ràng buộc | Có thể mô tả rõ trong schema |
-| Enum và trường bắt buộc | Chỉ hướng dẫn | Không nhất thiết được ràng buộc | Có thể ràng buộc theo tập schema được hỗ trợ |
-| Khả năng tương thích | Rộng | Phụ thuộc provider/model | Phụ thuộc provider/model và tập con schema |
-| Validation nghiệp vụ | Ứng dụng phải làm | Ứng dụng phải làm | Ứng dụng vẫn phải làm |
+| How it works | Guides the model with text | Enables the provider's JSON mode | Sends a schema for the provider/model to constrain structure if supported |
+| Valid JSON syntax | Not guaranteed | Usually guaranteed by the API when supported | Usually constrained together with the schema |
+| Field names and types | Guidance only | Not necessarily constrained | Explicitly defined in the schema |
+| Enums and required fields | Guidance only | Not necessarily constrained | Constrainable within the supported schema subset |
+| Compatibility | Broad | Provider/model-dependent | Depends on provider/model and schema subset |
+| Business validation | Application must do it | Application must do it | Application must still do it |
 
-Không có phương pháp nào loại bỏ hoàn toàn việc kiểm tra đầu ra. Chọn mức ràng buộc theo hậu quả nếu dữ liệu sai, năng lực của provider và chi phí tích hợp.
+None of the approaches completely removes output verification. Choose the constraint level based on the impact of bad data, provider capabilities, and integration cost.
 
-## 6. Dùng StructuredOutputConverter trong Spring AI
+## 6. Using StructuredOutputConverter in Spring AI
 
-Spring AI có abstraction `StructuredOutputConverter<T>` để chuyển văn bản do model tạo thành một kiểu Java. `BeanOutputConverter<T>` có thể tạo chỉ dẫn định dạng từ một lớp Java và parse nội dung phản hồi thành object.
+Spring AI provides the `StructuredOutputConverter<T>` abstraction to turn model-generated text into a Java type. `BeanOutputConverter<T>` can generate format instructions from a Java class and parse response content into an object.
 
-Ví dụ định nghĩa kiểu kết quả:
+Example result type definition:
 
 ```java
 public record TicketClassification(
@@ -170,7 +170,7 @@ public record TicketClassification(
 }
 ```
 
-Với `ChatClient`, có thể yêu cầu chuyển kết quả trực tiếp thành kiểu Java:
+With `ChatClient`, you can request direct conversion to a Java type:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -188,10 +188,10 @@ public class TicketClassificationService {
     public TicketClassification classify(String customerMessage) {
         return chatClient.prompt()
             .system("""
-                Phân loại yêu cầu hỗ trợ khách hàng.
-                Viết summary bằng tiếng Việt.
-                Chọn category và priority theo các enum trong kiểu kết quả.
-                Không tự thêm dữ kiện không có trong yêu cầu.
+                Classify the customer support request.
+                Write summary in English.
+                Choose category and priority from the enums in the result type.
+                Do not add facts that are not in the request.
                 """)
             .user(customerMessage)
             .call()
@@ -200,9 +200,9 @@ public class TicketClassificationService {
 }
 ```
 
-`.entity(TicketClassification.class)` sử dụng cơ chế structured output conversion để hướng dẫn và chuyển đổi phản hồi thành object. Cơ chế này không nên bị nhầm với việc mọi provider đều đang bật native JSON Schema mode. Tùy converter và integration, định dạng có thể được hướng dẫn qua prompt rồi parse ở phía ứng dụng.
+`.entity(TicketClassification.class)` uses the structured output conversion mechanism to guide and convert the response into an object. This mechanism should not be mistaken for every provider automatically enabling native JSON Schema mode. Depending on the converter and integration, formatting may be guided via prompt instructions and parsed on the application side.
 
-Nếu muốn điều khiển converter trực tiếp, có thể dùng `BeanOutputConverter`:
+If you want to drive the converter directly, you can use `BeanOutputConverter`:
 
 ```java
 import org.springframework.ai.converter.BeanOutputConverter;
@@ -214,7 +214,7 @@ String formatInstructions = converter.getFormat();
 
 String content = chatClient.prompt()
     .user(user -> user.text("""
-        Phân loại yêu cầu sau:
+        Classify the following request:
         {customerMessage}
 
         {formatInstructions}
@@ -227,13 +227,13 @@ String content = chatClient.prompt()
 TicketClassification result = converter.convert(content);
 ```
 
-`getFormat()` cung cấp chỉ dẫn định dạng do converter tạo ra; `convert(...)` parse văn bản thành kiểu Java. Nếu nội dung không phù hợp, quá trình chuyển đổi có thể thất bại. Ứng dụng cần bắt lỗi ở ranh giới service và trả trạng thái phù hợp, không giả định converter sẽ sửa được mọi đầu ra sai.
+`getFormat()` returns the format instructions generated by the converter; `convert(...)` parses text into the Java type. If the content does not conform, conversion can fail. The application must catch errors at the service boundary and return an appropriate status rather than assuming the converter can repair every malformed output.
 
-## 7. JSON Schema native và Spring AI
+## 7. Native JSON Schema and Spring AI
 
-Khi provider hỗ trợ JSON Schema native, ứng dụng có thể gửi response format hoặc structured output options đặc thù của provider. Trong Spring AI, những tùy chọn này thường được biểu diễn bằng options của integration tương ứng, thay vì một cấu hình Java đồng nhất cho mọi provider.
+When a provider supports native JSON Schema, the application can pass provider-specific response format or structured output options. In Spring AI, these options are typically expressed through the corresponding integration's options types rather than a single uniform Java configuration across all providers.
 
-Ví dụ khái niệm của request schema-constrained:
+Conceptual example of a schema-constrained request:
 
 ```json
 {
@@ -263,41 +263,41 @@ Ví dụ khái niệm của request schema-constrained:
 }
 ```
 
-Payload này minh họa cấu trúc của một API hỗ trợ JSON Schema response format; không phải mọi provider đều dùng đúng tên trường hoặc cùng cấu trúc. Trong mã Java, hãy sử dụng response-format/options type do starter provider hiện tại cung cấp và kiểm tra tài liệu phiên bản tương ứng. Đừng truyền JSON Schema vào `ChatOptions` chung rồi kỳ vọng mọi adapter hiểu nó giống nhau.
+This payload illustrates the structure of an API supporting JSON Schema response formats; not every provider uses the exact same field names or structure. In Java code, use the response-format/options types provided by the active provider starter and check the documentation for that version. Do not pass JSON Schema into generic `ChatOptions` expecting every adapter to interpret it identically.
 
-Khi dùng native schema, cần kiểm tra:
+When using native schemas, verify:
 
-1. Model ID có hỗ trợ structured output hay không.
-2. Provider hỗ trợ những keyword JSON Schema nào.
-3. Có yêu cầu schema strict, tên schema hoặc trường bắt buộc nào không.
-4. Cách provider trả về refusal, lỗi schema hoặc nội dung bị giới hạn token.
-5. Spring AI version đang dùng có ánh xạ đầy đủ response format của provider hay không.
+1. Whether the model ID supports structured output.
+2. Which JSON Schema keywords the provider supports.
+3. Whether strict mode, schema name, or required fields have specific constraints.
+4. How the provider returns refusals, schema errors, or token-truncated content.
+5. Whether the Spring AI version in use fully maps the provider's response format.
 
-Native JSON Schema thường phù hợp với luồng backend phụ thuộc mạnh vào cấu trúc, đặc biệt khi sai tên trường hoặc sai kiểu dữ liệu sẽ làm hỏng bước xử lý sau. Dù vậy, nó vẫn không thay thế validation nghiệp vụ.
+Native JSON Schema usually fits backend flows that heavily depend on structure, especially when wrong field names or types would break downstream steps. Even so, it still does not replace business validation.
 
-## 8. Chọn phương pháp theo yêu cầu
+## 8. Choosing an Approach by Requirement
 
-| Tình huống | Lựa chọn khởi đầu | Lý do |
+| Scenario | Starting Choice | Reason |
 |---|---|---|
-| Thử nghiệm prompt hoặc tạo JSON để con người đọc | Chỉ dẫn định dạng | Ít cấu hình, dễ thay đổi |
-| Cần cú pháp JSON hợp lệ và provider có hỗ trợ | JSON mode | Giảm lỗi cú pháp mà không cần schema đầy đủ |
-| Backend parse object có trường, enum và kiểu rõ ràng | JSON Schema native nếu khả dụng | Ràng buộc cấu trúc tốt hơn |
-| Muốn chuyển văn bản model thành Java object trong Spring AI | `BeanOutputConverter` hoặc `.entity(Class)` | Tích hợp thuận tiện với kiểu dữ liệu ứng dụng |
-| Provider không hỗ trợ JSON mode/schema | Prompt + converter + validation | Giữ khả năng tương thích, nhưng cần xử lý lỗi parse |
+| Prompt experimentation or human-readable JSON | Format instructions | Minimal setup, easy to iterate |
+| Need valid JSON syntax and provider supports it | JSON mode | Reduces syntax errors without a full schema |
+| Backend parses objects with explicit fields, enums, and types | Native JSON Schema if available | Stronger structural constraints |
+| Want to map model text to Java objects in Spring AI | `BeanOutputConverter` or `.entity(Class)` | Convenient integration with application types |
+| Provider does not support JSON mode/schema | Prompt + converter + validation | Maintains compatibility, though parse errors must be handled |
 
-Có thể kết hợp các phương pháp. Ví dụ, dùng native JSON Schema để ràng buộc response, `ChatClient.entity(...)` hoặc converter để chuyển thành object, sau đó validate nghiệp vụ ở backend. Cần tránh tạo nhiều schema khác nhau cho cùng một DTO khiến hợp đồng giữa prompt, provider và code bị lệch.
+Approaches can be combined. For example, use native JSON Schema to constrain the response, `ChatClient.entity(...)` or a converter to convert it to an object, and then run business validation on the backend. Avoid defining multiple divergent schemas for the same DTO that could drift the contract between prompt, provider, and code.
 
-## 9. Validation sau khi parse
+## 9. Post-Parse Validation
 
-Sau khi nhận object, ứng dụng vẫn phải kiểm tra các điều kiện mà schema không thể chứng minh:
+After receiving the object, the application must still check conditions a schema cannot prove:
 
-- `summary` có phản ánh đúng nội dung yêu cầu không?
-- `category` có phù hợp với dữ liệu nguồn và taxonomy của sản phẩm không?
-- `priority` có đúng quy tắc xử lý ticket không?
-- Có dữ liệu nhạy cảm hoặc nội dung ngoài phạm vi được phép không?
-- Kết quả có đủ căn cứ để kích hoạt hành động tiếp theo không?
+- Does `summary` accurately reflect the request content?
+- Does `category` align with the source data and product taxonomy?
+- Does `priority` follow ticket handling policies?
+- Is there sensitive data or out-of-scope content?
+- Is the result sufficiently grounded to trigger the next action?
 
-Ví dụ dùng Bean Validation cho các ràng buộc cơ bản:
+Example using Bean Validation for baseline constraints:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -320,54 +320,54 @@ public record TicketClassification(
 }
 ```
 
-Ứng dụng có thể gọi validator sau khi chuyển đổi. Với record hoặc DTO được tạo bên ngoài Spring MVC, không nên giả định annotation tự chạy; cần gọi Bean Validation API hoặc validate qua một thành phần đã được cấu hình. Kiểm tra quan hệ nghiệp vụ, quyền và nguồn dữ liệu cần được viết riêng.
+The application can invoke the validator after conversion. For records or DTOs instantiated outside Spring MVC, do not assume annotations execute automatically; call the Bean Validation API explicitly or validate via a configured component. Checks for business relationships, permissions, and data provenance must be written separately.
 
-Không thực thi thanh toán, hủy đơn hoặc thay đổi dữ liệu chỉ vì JSON parse thành công. Đầu ra model vẫn là dữ liệu không đáng tin cậy và phải đi qua cùng kiểm tra quyền, xác nhận và quy tắc nghiệp vụ như dữ liệu đầu vào khác.
+Never execute payments, order cancellations, or data mutations solely because JSON parsing succeeded. Model output remains untrusted data and must pass through the same authorization, confirmation, and business-rule checks as any other input.
 
-## 10. Xử lý lỗi và trường hợp đầu ra không hoàn chỉnh
+## 10. Handling Errors and Incomplete Outputs
 
-Các lỗi thường gặp gồm:
+Common failure modes include:
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Mitigation |
 |---|---|---|
-| JSON parse thất bại | Prompt-only không tuân thủ hoặc response bị cắt | Kiểm tra finish reason, giới hạn token và converter; retry có giới hạn nếu phù hợp |
-| JSON hợp lệ nhưng thiếu trường | JSON mode không ràng buộc schema | Dùng schema phù hợp và kiểm tra trường bắt buộc |
-| Enum không hợp lệ | Chỉ dẫn không rõ hoặc model/provider không hỗ trợ ràng buộc | Dùng enum trong schema và validate sau parse |
-| Schema bị provider từ chối | Keyword hoặc cấu trúc không được hỗ trợ | Đối chiếu subset schema, model ID và API version |
-| `.entity(...)` ném lỗi chuyển đổi | Văn bản không thể chuyển thành kiểu Java | Ghi nhận lỗi an toàn, kiểm tra nội dung và không sử dụng object một phần |
-| Object hợp lệ nhưng sai nghiệp vụ | Schema chỉ ràng buộc cấu trúc | Kiểm tra dữ liệu nguồn và quy tắc nghiệp vụ |
+| JSON parse failure | Prompt-only non-compliance or truncated response | Inspect finish reason, token limits, and converter; retry with limits if appropriate |
+| Valid JSON but missing fields | JSON mode does not enforce a schema | Use an appropriate schema and validate required fields |
+| Invalid enum | Unclear instructions or provider/model lacks constraint support | Define enums in the schema and validate after parsing |
+| Schema rejected by provider | Unsupported keyword or structure | Check schema subset, model ID, and API version |
+| `.entity(...)` throws conversion error | Text cannot be converted into the Java type | Log error safely, inspect content, and discard partial objects |
+| Valid object but business-wrong | Schema only constrains structure | Verify source data and business rules |
 
-Retry chỉ nên thực hiện có giới hạn và khi lỗi có khả năng khắc phục bằng cách sinh lại. Không retry vô hạn hoặc tự sửa JSON bằng thao tác chuỗi đơn giản như xóa code fence, dấu phẩy hoặc cắt phần văn bản tùy tiện; việc sửa có thể làm thay đổi ý nghĩa dữ liệu. Nếu phải phục hồi, hãy parse theo một quy trình có kiểm soát, ghi nhận rằng kết quả đã được sửa và vẫn chạy validation đầy đủ.
+Retries should be bounded and used only when regeneration can realistically recover from the error. Do not retry indefinitely or fix JSON with naive string manipulation like stripping code fences, trailing commas, or trimming arbitrary text; altering text can change data meaning. If recovery is necessary, parse through a controlled pipeline, record that the result was repaired, and still run full validation.
 
-## 11. Bảo mật và ranh giới tin cậy
+## 11. Security and Trust Boundaries
 
-Schema không phải cơ chế phân quyền. Một JSON object có trường `accountId` hợp lệ không có nghĩa người dùng được phép truy cập tài khoản đó. Backend phải xác thực danh tính và quyền trước khi truy vấn hoặc thực hiện hành động.
+A schema is not an authorization mechanism. A JSON object containing a valid `accountId` field does not mean the user is allowed to access that account. The backend must authenticate identity and check permissions before querying or taking action.
 
-Các nguyên tắc cần giữ:
+Principles to maintain:
 
-1. Không để model quyết định quyền truy cập hoặc tenant hiện tại.
-2. Không thực thi SQL, shell command, URL hoặc tool arguments chỉ vì chúng xuất hiện trong JSON hợp lệ.
-3. Chỉ đưa dữ liệu người dùng được phép xem vào prompt.
-4. Không yêu cầu model trả API key, token hoặc dữ liệu nhạy cảm không cần thiết.
-5. Kiểm tra nội dung và các giá trị trước khi ghi database hoặc kích hoạt workflow.
-6. Redact prompt, response và tool result khi ghi log.
+1. Never let the model decide access permissions or the active tenant.
+2. Never execute SQL, shell commands, URLs, or tool arguments just because they appear in valid JSON.
+3. Only include data in the prompt that the user is authorized to see.
+4. Never ask the model to return API keys, tokens, or unnecessary sensitive data.
+5. Validate content and values before writing to a database or triggering workflows.
+6. Redact prompts, responses, and tool results when logging.
 
-JSON mode và JSON Schema có thể giảm lỗi định dạng, nhưng không loại bỏ prompt injection, hallucination hoặc lỗi nghiệp vụ.
+JSON mode and JSON Schema can reduce formatting bugs, but they do not eliminate prompt injection, hallucination, or business logic errors.
 
-## 12. Kiểm thử từng tầng
+## 12. Layer-by-Layer Testing
 
-Nên tách kiểm thử để biết lỗi xuất phát từ đâu:
+Separate tests so you know where failures originate:
 
-| Tầng | Nội dung kiểm tra | Cách kiểm thử |
+| Layer | What Is Tested | Testing Approach |
 |---|---|---|
-| Prompt | Mô hình nhận đúng yêu cầu và schema/hướng dẫn | Unit test prompt builder hoặc template variables |
-| JSON mode/schema | Provider chấp nhận response format | Integration test riêng theo model/provider |
-| Converter | Văn bản JSON chuyển thành đúng Java type | Unit test với JSON mẫu hợp lệ và không hợp lệ |
-| Bean Validation | Trường bắt buộc, độ dài và enum | Unit test validator |
-| Nghiệp vụ | Phân loại, quyền và điều kiện hành động | Unit test service với dữ liệu giả |
-| Model quality | Nội dung có đúng và bám dữ liệu không | Evaluation trên tập input đại diện, chạy nhiều lần |
+| Prompt | Model receives the expected request and schema/instructions | Unit test prompt builder or template variables |
+| JSON mode/schema | Provider accepts the response format | Dedicated integration tests per model/provider |
+| Converter | JSON text maps to the right Java type | Unit tests with valid and invalid JSON fixtures |
+| Bean Validation | Required fields, lengths, and enums | Validator unit tests |
+| Business logic | Classification, permissions, and action preconditions | Service unit tests with mock data |
+| Model quality | Whether content is accurate and grounded in input | Evaluation on representative inputs over multiple runs |
 
-Ví dụ test converter độc lập với provider:
+Example converter test independent of any provider:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -383,7 +383,7 @@ class TicketClassificationConverterTest {
 
         TicketClassification result = converter.convert("""
             {
-              "summary": "Khách hỏi thời gian giao hàng.",
+              "summary": "Customer asked about delivery time.",
               "category": "DELIVERY",
               "priority": "NORMAL"
             }
@@ -397,18 +397,18 @@ class TicketClassificationConverterTest {
 }
 ```
 
-Test này kiểm tra khả năng chuyển đổi JSON mẫu thành kiểu Java. Nó không chứng minh provider thật sẽ luôn tạo JSON đúng hoặc nội dung phân loại chính xác. Integration test và quality evaluation cần được chạy riêng, với model ID và cấu hình được ghi nhận.
+This test verifies converting sample JSON into a Java type. It does not prove a real provider will always produce valid JSON or accurate classification content. Integration tests and quality evaluations must be run separately with the model ID and configuration recorded.
 
-## 13. Checklist lựa chọn
+## 13. Selection Checklist
 
-- [ ] Xác định đầu ra dùng cho người đọc hay được backend parse.
-- [ ] Nếu chỉ cần hướng dẫn định dạng, mô tả rõ cấu trúc và vẫn parse/validate.
-- [ ] Nếu cần cú pháp JSON hợp lệ, kiểm tra JSON mode của provider và model.
-- [ ] Nếu cần ràng buộc trường, kiểu, enum và required, kiểm tra JSON Schema native.
-- [ ] Nếu muốn object Java, chọn converter hoặc `.entity(Class)` và hiểu cơ chế chuyển đổi đang dùng.
-- [ ] Xác thực cấu trúc và quy tắc nghiệp vụ sau khi parse.
-- [ ] Xử lý refusal, output rỗng, response bị cắt và lỗi converter.
-- [ ] Kiểm thử riêng prompt, provider format, converter và nghiệp vụ.
-- [ ] Không coi JSON hợp lệ là bằng chứng dữ liệu đúng hoặc được phép thực thi.
+- [ ] Determine whether the output is for human readers or backend parsing.
+- [ ] If using format instructions only, describe the structure clearly and still parse/validate.
+- [ ] If valid JSON syntax is required, check the provider's and model's JSON mode.
+- [ ] If fields, types, enums, and required constraints must be enforced, check native JSON Schema support.
+- [ ] If Java objects are needed, choose a converter or `.entity(Class)` and understand the conversion mechanism in use.
+- [ ] Validate structure and business rules after parsing.
+- [ ] Handle refusals, empty output, truncated responses, and converter errors.
+- [ ] Test prompt, provider format, converter, and business logic separately.
+- [ ] Never treat valid JSON as proof of accurate or authorized data.
 
-JSON mode, JSON Schema và chỉ dẫn định dạng giải quyết các mức vấn đề khác nhau. Prompt mô tả mong muốn; JSON mode tập trung vào cú pháp; JSON Schema ràng buộc cấu trúc theo khả năng của provider; Spring AI converter giúp chuyển kết quả thành kiểu Java. Kết hợp đúng các lớp này và luôn validate ở backend sẽ tạo ra luồng structured output dễ kiểm thử, an toàn và phù hợp với yêu cầu của ứng dụng Spring Boot.
+JSON mode, JSON Schema, and format instructions solve different levels of the problem. Prompts describe intent; JSON mode focuses on syntax; JSON Schema constrains structure according to provider capability; Spring AI converters turn results into Java types. Combining these layers properly and always validating on the backend produces a structured output pipeline that is testable, safe, and aligned with Spring Boot application requirements.

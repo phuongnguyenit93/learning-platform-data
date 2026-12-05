@@ -1,69 +1,69 @@
-# Giao diện đặc thù store như JpaRepository hoặc MongoRepository
+# Store-Specific Interfaces Such as JpaRepository or MongoRepository
 
-Spring Data Commons cung cấp các hợp đồng chung như `Repository`, các thao tác CRUD, phân trang, sắp xếp và mô hình hỗ trợ truy vấn. Khi làm việc với một công nghệ lưu trữ cụ thể, ứng dụng thường sử dụng interface do module tích hợp cung cấp, chẳng hạn `JpaRepository` của Spring Data JPA hoặc `MongoRepository` của Spring Data MongoDB.
+Spring Data Commons provides shared contracts such as `Repository`, CRUD operations, pagination, sorting, and query support models. When working with a specific storage technology, applications often use interfaces provided by the integration module, such as `JpaRepository` from Spring Data JPA or `MongoRepository` from Spring Data MongoDB.
 
-Những interface này vừa tái sử dụng các abstraction chung vừa thể hiện khả năng và semantics của store. Cùng nhìn thấy một phương thức `save` không có nghĩa hai repository dùng cùng vòng đời đối tượng, cùng cách cập nhật hay cùng cơ chế giao dịch.
+These interfaces both reuse common abstractions and expose store capabilities and semantics. Seeing a `save` method in two places does not mean both repositories share the same object lifecycle, update behavior, or transaction mechanism.
 
-Bài học thuộc chương **Giao diện repository**, tập trung vào cách chọn interface theo công nghệ, đọc đúng các khả năng đặc thù và giữ ranh giới rõ ràng giữa phần nghiệp vụ với phần tích hợp dữ liệu.
+This lesson belongs to the **Repository Interfaces** chapter, focusing on choosing interfaces by technology, reading store-specific capabilities accurately, and keeping clear boundaries between business logic and data integration.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt interface trong Commons với interface của module store.
-- Giải thích vai trò của `JpaRepository` và `MongoRepository`.
-- Nhận ra khác biệt giữa lưu entity JPA, lưu document MongoDB, flush và insert.
-- Chọn mapping, kiểu ID và annotation theo module đang sử dụng.
-- Biết khi nào nên sử dụng trực tiếp interface đặc thù, khi nào nên đưa một hợp đồng hẹp hơn ra cho bên gọi.
-- Tổ chức repository khi ứng dụng dùng nhiều store và xác định phần cần kiểm tra tích hợp.
+- Distinguish Commons interfaces from store-module interfaces.
+- Explain the roles of `JpaRepository` and `MongoRepository`.
+- Recognize differences among saving a JPA entity, saving a MongoDB document, flushing, and inserting.
+- Choose mappings, ID types, and annotations according to the module in use.
+- Know when to use a store-specific interface directly and when to expose a narrower contract to callers.
+- Organize repositories when an application uses multiple stores and identify what requires integration testing.
 
-## 2. Interface chung và interface đặc thù nằm ở đâu?
+## 2. Where Do Common Interfaces and Store-Specific Interfaces Fit?
 
-| Nhóm | Vai trò | Ví dụ |
+| Group | Role | Example |
 | --- | --- | --- |
-| Định danh repository | Mô tả kiểu miền và kiểu ID để hạ tầng repository xử lý | `Repository<T, ID>` |
-| Hợp đồng thao tác chung | Diễn đạt lưu, đọc, xóa, phân trang hoặc sắp xếp | Các interface CRUD và sorting của Commons |
-| Hợp đồng truy vấn bổ sung | Cung cấp một cách biểu đạt hoặc thực thi truy vấn khi module hỗ trợ | Query by Example, Querydsl executor tương ứng |
-| Interface của store | Kết hợp API chung với khả năng theo công nghệ | `JpaRepository`, `MongoRepository` |
-| Interface của ứng dụng | Diễn đạt nhu cầu sử dụng dữ liệu của nghiệp vụ | `CustomerLookup`, `CustomerRegistration` |
+| Repository identifier | Describes domain type and ID type for repository infrastructure processing | `Repository<T, ID>` |
+| Common operation contracts | Expresses saving, reading, deleting, pagination, or sorting | Commons CRUD and sorting interfaces |
+| Additional query contracts | Provides a way to express or execute queries when supported by the module | Query by Example, corresponding Querydsl executors |
+| Store interfaces | Combines shared APIs with technology-specific capabilities | `JpaRepository`, `MongoRepository` |
+| Application interfaces | Expresses business data usage needs | `CustomerLookup`, `CustomerRegistration` |
 
-Interface đặc thù được repository factory của module tương ứng xử lý. Implementation phía sau có thể dùng `EntityManager`, thao tác MongoDB hoặc hạ tầng khác của module.
+A store-specific interface is processed by the corresponding module's repository factory. The underlying implementation may use `EntityManager`, MongoDB operations, or other module infrastructure.
 
 ```text
-Interface repository của ứng dụng
+Application repository interface
         |
         +-- JpaRepository
-        |       -> repository factory của JPA
+        |       -> JPA repository factory
         |       -> EntityManager / JPA provider
-        |       -> cơ sở dữ liệu quan hệ
+        |       -> relational database
         |
         +-- MongoRepository
-                -> repository factory của MongoDB
-                -> thao tác và driver MongoDB
+                -> MongoDB repository factory
+                -> MongoDB operations and driver
                 -> MongoDB
 ```
 
-Sơ đồ biểu diễn hai lựa chọn, không phải một repository đồng thời kế thừa cả hai. Một interface ghép mọi store không tự tạo được một implementation có semantics thống nhất.
+The diagram represents two alternatives, not a single repository extending both at once. An interface combining every store cannot synthesize a single implementation with uniform semantics.
 
-Quan hệ kế thừa chi tiết, kiểu trả về và phương thức bổ sung có thể thay đổi theo dòng phiên bản. Khi cần dùng một phương thức cụ thể, hãy đối chiếu API của bộ dependency thực tế, thay vì dựa vào sơ đồ kế thừa của một phiên bản khác.
+Exact inheritance relationships, return types, and additional methods can change across version lines. When using a specific method, verify against the API of your actual dependencies rather than relying on an inheritance diagram from another version.
 
-## 3. `JpaRepository`: repository gắn với mô hình JPA
+## 3. `JpaRepository`: Repository Tied to the JPA Model
 
-`JpaRepository<T, ID>` thuộc package `org.springframework.data.jpa.repository`. Nó dành cho thực thể được mapping theo JPA và cần hạ tầng JPA phù hợp.
+`JpaRepository<T, ID>` belongs to package `org.springframework.data.jpa.repository`. It is meant for JPA-mapped entities and requires matching JPA infrastructure.
 
-Các khái niệm quan trọng phía sau repository gồm:
+Key concepts behind the repository include:
 
-- Entity và metadata mapping quan hệ.
-- `EntityManager` và persistence context.
-- Trạng thái thực thể, chẳng hạn đang được quản lý hoặc detached.
-- Cơ chế persist, merge, dirty checking và flush.
-- Giao dịch và các ràng buộc của cơ sở dữ liệu quan hệ.
+- Entities and relational mapping metadata.
+- `EntityManager` and the persistence context.
+- Entity states, such as managed or detached.
+- `persist`, `merge`, dirty checking, and `flush` mechanisms.
+- Relational database transactions and constraints.
 
-Không phải tất cả những khái niệm này được định nghĩa bởi Commons. Chúng giải thích vì sao interface JPA có những phương thức hoặc hành vi không có ý nghĩa tương đương trên một document store.
+Not all of these concepts are defined by Commons. They explain why the JPA interface includes methods or behaviors that have no equivalent meaning on a document store.
 
-### 3.1. Ví dụ mô hình JPA
+### 3.1. JPA Model Example
 
-Các ví dụ tiếp theo dùng chung enum nghiệp vụ:
+The following examples share a business enum:
 
 ```java
 package example.customer.model;
@@ -74,7 +74,7 @@ public enum CustomerStatus {
 }
 ```
 
-Ví dụ JPA sử dụng namespace Jakarta Persistence, phù hợp với một bộ thư viện hỗ trợ namespace đó. Mỗi kiểu public đặt trong file riêng.
+The JPA example uses the Jakarta Persistence namespace, suitable for a library set supporting that namespace. Place each public type in its own file.
 
 ```java
 package example.customer.jpa;
@@ -137,9 +137,9 @@ public class JpaCustomer {
 }
 ```
 
-`@GeneratedValue` trong ví dụ để provider lựa chọn chiến lược theo cấu hình mặc định tương ứng. Trong dự án thực, chiến lược ID, schema và migration cần được quyết định phù hợp với hệ quản trị. Đoạn mapping này không tự cung cấp datasource hoặc khởi tạo cơ sở dữ liệu.
+`@GeneratedValue` in this example leaves strategy selection to the provider's default configuration. In real projects, ID strategy, schema, and migrations must be chosen appropriately for the database engine. This mapping snippet does not provide a datasource or initialize the database itself.
 
-Repository có thể khai báo:
+The repository can declare:
 
 ```java
 package example.customer.jpa;
@@ -162,85 +162,85 @@ public interface JpaCustomerRepository
 }
 ```
 
-Generic `Long` phù hợp ID trong mô hình mẫu. JPA không bị giới hạn ở `Long`; kiểu ID phải phù hợp mapping thực tế.
+The `Long` generic matches the ID in the sample model. JPA is not restricted to `Long`; the ID type must match the actual mapping.
 
-`Optional` diễn đạt kỳ vọng truy vấn đơn kết quả hoặc không có kết quả. Nó không tự tạo unique constraint cho email. Nếu nghiệp vụ yêu cầu email duy nhất, cần thiết kế và triển khai ràng buộc riêng.
+`Optional` expresses an expectation of zero or one result. It does not create a unique constraint on `email` by itself. If business rules require unique emails, design and enforce that constraint separately.
 
-### 3.2. `save` liên quan đến persist hoặc merge
+### 3.2. `save` Involves `persist` or `merge`
 
-Trong implementation JPA thông thường của Spring Data, `save` lựa chọn persist hoặc merge dựa vào việc xác định thực thể mới. Cách xác định có thể sử dụng metadata phiên bản, ID hoặc cơ chế được cấu hình phù hợp.
+In Spring Data's standard JPA implementation, `save` chooses `persist` or `merge` based on new-entity detection. Detection may inspect version metadata, ID, or a configured mechanism.
 
-Không nên mô tả `save` đơn giản thành “cứ có ID là chạy SQL update”. Trạng thái entity, metadata và hành vi JPA provider đều có vai trò.
+Do not oversimplify `save` to "if ID is present, run SQL update." Entity state, metadata, and JPA provider behavior all play a role.
 
-Với entity detached, merge có thể trả về một instance được quản lý khác với instance đầu vào. Vì thế, cách dùng cần giữ đúng hợp đồng:
+With a detached entity, `merge` can return a managed instance different from the input instance. Therefore, usage should follow the contract:
 
 ```java
 JpaCustomer persisted = repository.save(customer);
 ```
 
-Việc dùng giá trị trả về cũng là thói quen phù hợp với hợp đồng lưu chung, kể cả khi một trường hợp cụ thể có thể cập nhật trực tiếp instance đầu vào.
+Using the returned value is also a good habit under the general save contract, even when a particular case may mutate the input instance directly.
 
-### 3.3. Dirty checking không phải khả năng chung của mọi repository
+### 3.3. Dirty Checking Is Not a Universal Capability of Every Repository
 
-Nếu entity đang được quản lý trong persistence context và ranh giới giao dịch phù hợp, thay đổi thuộc tính có thể được ghi qua dirty checking. Không phải mọi thay đổi đều cần một lời gọi `save` trực tiếp để JPA nhận biết.
+If an entity is managed in a persistence context within an appropriate transaction boundary, property changes can be persisted via dirty checking. Not every modification requires a direct `save` call for JPA to notice it.
 
-Điều này không có nghĩa cứ gọi setter ở bất kỳ đâu cũng ghi xuống cơ sở dữ liệu. Phải xem entity còn được quản lý không, giao dịch đang diễn ra thế nào và khi nào có flush.
+This does not mean calling a setter anywhere automatically writes to the database. You must consider whether the entity is still managed, how the transaction is active, and when flushing occurs.
 
-Cũng không thể mang giả định này sang `MongoRepository`. Hai store có vòng đời đối tượng khác nhau.
+Nor can you carry this assumption over to `MongoRepository`. The two stores have different object lifecycles.
 
-## 4. Flush, commit và thao tác batch của JPA
+## 4. Flush, Commit, and JPA Batch Operations
 
-### 4.1. `flush` đồng bộ thay đổi, không tự là commit
+### 4.1. `flush` Synchronizes Changes, It Is Not Commit
 
-Các phương thức như `flush` hoặc `saveAndFlush` gắn với cơ chế JPA. Về ý tưởng:
+Methods such as `flush` or `saveAndFlush` are tied to JPA mechanics. Conceptually:
 
 ```java
 JpaCustomer persisted = repository.saveAndFlush(customer);
 ```
 
-Lời gọi yêu cầu lưu thực thể rồi flush các thay đổi liên quan trong ngữ cảnh persistence. Việc flush không có nghĩa giao dịch đã commit.
+The call asks to save the entity and then flush pending changes in the persistence context. Flushing does not mean the transaction has committed.
 
 ```text
-Thay đổi trạng thái entity
-        -> flush: đồng bộ thay đổi theo cơ chế JPA
-        -> commit: hoàn tất giao dịch nếu thành công
+Entity state changes
+        -> flush: synchronize changes via JPA mechanism
+        -> commit: finalize transaction if successful
 ```
 
-Một giao dịch vẫn có thể rollback sau flush. Thời điểm câu lệnh được phát còn phụ thuộc provider và thao tác; không nên hiểu hình vẽ là mọi câu lệnh luôn đợi đến một điểm duy nhất.
+A transaction can still roll back after a flush. When statements are emitted also depends on the provider and operation; do not read the diagram as meaning every statement always waits for one single point.
 
-Flush có thể làm một số lỗi ràng buộc xuất hiện sớm hơn, nhưng không bảo đảm mọi lỗi chỉ có thể xảy ra ở thời điểm flush. Việc dữ liệu đã nhìn thấy ở giao dịch khác còn phụ thuộc commit, isolation và hệ quản trị.
+Flushing can cause some constraint errors to surface earlier, but it does not guarantee every error can only occur at flush time. Whether data is visible to other transactions still depends on commit, isolation level, and the database system.
 
-Vì vậy, `saveAndFlush` không phải biến thể “an toàn hơn cho mọi tình huống” hoặc luôn nhanh hơn `save`. Gọi flush quá thường xuyên có thể làm giảm khả năng tối ưu và tăng số lần đồng bộ không cần thiết.
+Therefore, `saveAndFlush` is not a "safer for every scenario" or universally faster variant of `save`. Calling flush too frequently can hinder optimization and increase unnecessary synchronization round-trips.
 
-### 4.2. Batch ở tên phương thức cần được đọc đúng semantics
+### 4.2. "Batch" in Method Names Requires Accurate Semantic Reading
 
-Các phương thức xóa bulk như `deleteAllInBatch` có hành vi khác với việc tải từng entity rồi xóa từng phần tử. Khi sử dụng cần xem:
+Bulk delete methods such as `deleteAllInBatch` behave differently from loading each entity and deleting one by one. When using them, examine:
 
-- Phạm vi dữ liệu bị tác động.
-- Entity lifecycle callback có được thực hiện như đường xóa từng entity không.
-- Cascade ở cấp JPA và ràng buộc hoặc trigger ở database khác nhau ra sao.
-- Persistence context có còn giữ entity không phản ánh trạng thái database không.
-- Việc flush, làm mới hoặc clear context cần được xử lý như thế nào trong luồng đó.
+- The scope of data affected.
+- Whether entity lifecycle callbacks run the way single-entity deletes do.
+- How JPA-level cascades and database constraints or triggers differ.
+- Whether the persistence context still holds entities out of sync with database state.
+- How flushing, refreshing, or clearing the context should be handled in that flow.
 
-Đặc biệt, không dùng xóa bulk rồi mặc định mọi entity callback và JPA cascade đều diễn ra như thao tác xóa riêng lẻ. Database vẫn có cơ chế ràng buộc của nó; hai tầng không được đánh đồng.
+In particular, do not invoke bulk deletes and assume every entity callback and JPA cascade runs just like individual deletes. The database also has its own constraints; the two layers must not be conflated.
 
-`saveAll` theo hợp đồng chung cũng không tự hứa một câu lệnh SQL batch duy nhất. Khả năng batch thực tế còn phụ thuộc provider, chiến lược ID và cấu hình.
+`saveAll` under the shared contract also does not promise a single batch SQL statement. Actual batching still depends on the provider, ID strategy, and configuration.
 
-## 5. `MongoRepository`: repository gắn với document MongoDB
+## 5. `MongoRepository`: Repository Tied to MongoDB Documents
 
-`MongoRepository<T, ID>` thuộc package `org.springframework.data.mongodb.repository`. Nó sử dụng mô hình document, mapping và hạ tầng MongoDB của module.
+`MongoRepository<T, ID>` belongs to package `org.springframework.data.mongodb.repository`. It uses the document model, mapping, and MongoDB infrastructure of the module.
 
-Các khái niệm cần quan tâm gồm:
+Key concepts include:
 
-- Document và collection.
-- Mapping thuộc tính Java sang field lưu trữ.
-- Định danh `_id` và cách chuyển đổi kiểu.
-- Lưu document, insert và cập nhật theo field.
-- Chỉ mục, write concern và các yêu cầu triển khai liên quan.
+- Documents and collections.
+- Mapping Java properties to stored fields.
+- The `_id` identifier and type conversions.
+- Document saving, inserting, and field-level updates.
+- Indexes, write concerns, and related deployment requirements.
 
-Những khái niệm này không phải bản sao đổi tên của bảng, entity và persistence context trong JPA.
+These concepts are not renamed copies of tables, entities, and persistence contexts in JPA.
 
-### 5.1. Ví dụ mô hình MongoDB riêng
+### 5.1. Dedicated MongoDB Model Example
 
 ```java
 package example.customer.mongo;
@@ -293,9 +293,9 @@ public class MongoCustomer {
 }
 ```
 
-ID kiểu `String` là lựa chọn của ví dụ MongoDB này, không phải quy tắc bắt buộc cho mọi document. Cách phát sinh, chuyển đổi và lưu ID phải được xem cùng mapping của module.
+A `String` ID is a choice of this MongoDB example, not a mandatory rule for all documents. ID generation, conversion, and storage must be examined alongside module mapping.
 
-Repository tương ứng:
+Matching repository:
 
 ```java
 package example.customer.mongo;
@@ -318,99 +318,99 @@ public interface MongoCustomerRepository
 }
 ```
 
-Hai repository mẫu diễn đạt các truy vấn tương tự ở mức nhu cầu. Chúng dùng hai mô hình persistence và kiểu ID khác nhau để thể hiện rõ lựa chọn của từng adapter.
+Both sample repositories express similar queries at the requirement level. They use two different persistence models and ID types to make each adapter's choices clear.
 
-### 5.2. `insert` thể hiện ý định thêm mới
+### 5.2. `insert` Expresses the Intent to Create New
 
-`MongoRepository` có các phương thức `insert` gắn với ý định thêm document mới. Ví dụ:
+`MongoRepository` has `insert` methods tied to the intent of inserting new documents. Example:
 
 ```java
 MongoCustomer inserted = repository.insert(
         new MongoCustomer("an@example.test"));
 ```
 
-Nếu thao tác đụng một giá trị định danh đã tồn tại hoặc ràng buộc duy nhất khác, nó không được hiểu như yêu cầu cập nhật document đó. Ứng dụng cần xử lý lỗi theo hợp đồng và ràng buộc thực tế.
+If the operation collides with an existing identifier value or another unique constraint, it is not interpreted as a request to update that document. The application must handle errors according to the contract and actual constraints.
 
-`save` có ý nghĩa lưu thực thể theo cơ chế của module, trong đó trạng thái mới/cũ và metadata có thể ảnh hưởng cách thực thi. Không nên thay mọi `insert` bằng `save`, hoặc ngược lại, chỉ vì cả hai đều có thể lưu một document mới trong một tình huống đơn giản.
+`save` carries save semantics per the module's mechanism, where new/existing state and metadata can affect execution. Do not replace every `insert` with `save`, or vice versa, merely because both can store a new document in a simple case.
 
-Chọn API theo ý định nghiệp vụ và semantics mong muốn: bắt buộc tạo mới, lưu trạng thái hay cập nhật một số field có điều kiện.
+Choose the API according to business intent and desired semantics: strict creation, state persistence, or conditional field updates.
 
-### 5.3. Lưu document không phải dirty checking của JPA
+### 5.3. Saving Documents Is Not JPA Dirty Checking
 
-Sau khi đọc một document về thành đối tượng Java, việc thay đổi thuộc tính không tự tạo một persistence context theo mô hình JPA để ghi thay đổi ở cuối giao dịch.
+After reading a document into a Java object, modifying properties does not create a JPA-style persistence context to persist changes at transaction end.
 
-Ứng dụng cần gọi thao tác lưu hoặc cập nhật thích hợp. Với cập nhật theo field, thao tác nguyên tử hoặc điều kiện phiên bản, có thể cần API thao tác dữ liệu của module, chẳng hạn `MongoTemplate`, hoặc một fragment phù hợp.
+The application must invoke an appropriate save or update operation. For field-level updates, atomic operations, or versioned conditions, you may need the module's data-operation API, such as `MongoTemplate`, or a suitable fragment.
 
-Không mặc định `save` là patch chỉ những field vừa được setter thay đổi. Nó lưu dữ liệu theo mapping và semantics của đường thao tác đó. Nếu nghiệp vụ chỉ được sửa một vài trường, cần chọn cơ chế cập nhật rõ phạm vi thay vì dựa vào giả định về object trong bộ nhớ.
+Do not assume `save` patches only the fields touched by setters. It saves data according to the mapping and semantics of that execution path. If business rules should modify only a few fields, pick a clearly scoped update mechanism rather than relying on assumptions about in-memory objects.
 
-### 5.4. Không có một `flush` MongoDB tương đương persistence context JPA
+### 5.4. MongoDB Has No `flush` Equivalent to a JPA Persistence Context
 
-Nếu code nghiệp vụ phụ thuộc `flush`, cần xem nó thật sự muốn điều gì: phát hiện lỗi sớm, chờ xác nhận ghi, kiểm tra ràng buộc hay bảo đảm một ranh giới giao dịch.
+If business code depends on `flush`, identify what it actually wants: early error detection, write acknowledgment, constraint checking, or ensuring a transaction boundary.
 
-Khi chuyển sang MongoDB, phải ánh xạ nhu cầu đó sang cơ chế thích hợp của MongoDB. Thêm một phương thức `flush` rỗng vào adapter không làm hợp đồng cũ được giữ nguyên.
+When moving to MongoDB, map that need to the appropriate MongoDB mechanism. Adding an empty `flush` method to an adapter does not preserve the original contract.
 
-## 6. So sánh các khả năng theo đúng tầng
+## 6. Comparing Capabilities at the Right Layers
 
-| Khía cạnh | `JpaRepository` | `MongoRepository` |
+| Aspect | `JpaRepository` | `MongoRepository` |
 | --- | --- | --- |
-| Module cung cấp | Spring Data JPA | Spring Data MongoDB |
-| Mô hình lưu trữ | Entity được mapping theo JPA | Document được mapping theo MongoDB |
-| Hạ tầng thao tác | `EntityManager`, provider và cơ sở dữ liệu quan hệ | Hạ tầng thao tác MongoDB và driver |
-| Metadata mẫu | `@Entity`, annotation ID/version của JPA | `@Document`, annotation ID/version của Spring Data |
-| Vòng đời đối tượng | Có persistence context và trạng thái managed/detached | Không có cùng cơ chế dirty checking managed entity của JPA |
-| Thao tác đặc thù dễ gặp | Flush, lưu kèm flush, xóa bulk theo API | Insert document và các tích hợp theo mô hình MongoDB |
-| Cập nhật chi tiết | Phụ thuộc JPA, truy vấn cập nhật hoặc implementation đặc thù | Có thể dùng thao tác update theo field của MongoDB |
-| Truy vấn khai báo | JPQL hoặc native SQL theo cấu hình | Biểu thức và toán tử theo MongoDB |
-| Giao dịch | Cần hạ tầng transaction JPA phù hợp | Cần hỗ trợ MongoDB, cấu hình và môi trường triển khai phù hợp |
-| Chỉ mục và tính duy nhất | Schema, constraint, migration và hệ quản trị | Index, cấu hình tạo index và quy trình vận hành |
+| Providing module | Spring Data JPA | Spring Data MongoDB |
+| Storage model | JPA-mapped entities | MongoDB-mapped documents |
+| Operational infrastructure | `EntityManager`, provider, and relational database | MongoDB operational infrastructure and driver |
+| Sample metadata | `@Entity`, JPA ID/version annotations | `@Document`, Spring Data ID/version annotations |
+| Object lifecycle | Persistence context and managed/detached states | No equivalent JPA managed-entity dirty checking mechanism |
+| Typical store-specific operations | Flush, save-and-flush, API bulk deletes | Document insert and MongoDB-model integrations |
+| Fine-grained updates | Depends on JPA, update queries, or custom implementation | Can use MongoDB field-level update operations |
+| Declared queries | JPQL or native SQL per configuration | MongoDB expressions and operators |
+| Transactions | Requires compatible JPA transaction infrastructure | Requires MongoDB support, configuration, and compatible deployment topology |
+| Indexes and uniqueness | Schemas, constraints, migrations, and RDBMS | Indexes, index-creation configuration, and operational procedures |
 
-Bảng không xếp hạng khả năng của hai store. Nó chỉ ra nơi phải xem xét khi API có tên giống nhau nhưng đường thực thi khác nhau.
+This table does not rank the capabilities of the two stores. It highlights where to inspect when APIs share names yet execute differently.
 
-## 7. Annotation cùng tên không có nghĩa cùng loại
+## 7. Annotations with the Same Name Do Not Mean the Same Type
 
-Ví dụ `@Id` và `@Version` xuất hiện ở cả hai mô hình nhưng import khác package:
+For example, `@Id` and `@Version` appear in both models but are imported from different packages:
 
-| Ý nghĩa | Ví dụ JPA dùng Jakarta Persistence | Ví dụ MongoDB |
+| Meaning | JPA example using Jakarta Persistence | MongoDB example |
 | --- | --- | --- |
-| Định danh | `jakarta.persistence.Id` | `org.springframework.data.annotation.Id` |
-| Phiên bản | `jakarta.persistence.Version` | `org.springframework.data.annotation.Version` |
-| Kiểu persistence | `jakarta.persistence.Entity` | `org.springframework.data.mongodb.core.mapping.Document` |
+| Identifier | `jakarta.persistence.Id` | `org.springframework.data.annotation.Id` |
+| Version | `jakarta.persistence.Version` | `org.springframework.data.annotation.Version` |
+| Persistence type | `jakarta.persistence.Entity` | `org.springframework.data.mongodb.core.mapping.Document` |
 
-Cần đọc import khi xem mã, không chỉ đọc tên annotation. Nếu dự án thuộc thế hệ dùng namespace khác, phải đồng bộ entity, provider và module theo đúng bộ đó.
+Read imports when inspecting code, not just annotation names. If a project belongs to a generation using a different namespace, align entities, provider, and module to that exact set.
 
-Việc có trường `version` hoặc annotation trong mô hình cũng chưa chứng minh mọi đường ghi đều kiểm soát cạnh tranh. API cập nhật trực tiếp, thao tác bulk hoặc lệnh từ hệ thống khác có thể có cơ chế khác; cần xác định những đường ghi nào tham gia quy tắc phiên bản.
+Having a `version` field or annotation on a model also does not prove every write path enforces concurrency control. Direct update APIs, bulk operations, or commands from external systems may behave differently; identify which write paths participate in versioning rules.
 
-Tương tự, các trường auditing cần cấu hình và cơ chế thực thi của module. Chỉ kế thừa `JpaRepository` hoặc `MongoRepository` chưa tự bật việc điền người tạo, người sửa hoặc thời điểm thay đổi.
+Similarly, auditing fields require module configuration and execution hooks. Merely extending `JpaRepository` or `MongoRepository` does not automatically populate creator, modifier, or timestamps.
 
-## 8. Tên derived query giống nhau, truy vấn thực tế khác nhau
+## 8. Same Derived Query Names, Different Actual Queries
 
-Hai phương thức mẫu `findByStatus` đều dựa vào thuộc tính Java và các quy ước chung của Spring Data. Module sẽ chuyển điều kiện đó sang thao tác mà store hỗ trợ.
+The two sample `findByStatus` methods both rely on Java properties and Spring Data conventions. Each module translates that condition into an operation the store supports.
 
-Không thể suy ra từ tên phương thức rằng:
+You cannot infer from a method name that:
 
-- Mọi toán tử đều khả dụng ở cả hai module.
-- Chuỗi được so sánh giống nhau về chữ hoa, dấu hoặc collation.
-- Đường dẫn lồng nhau có cùng chi phí hay cùng cơ chế join.
-- `null` và dữ liệu thiếu field luôn có cùng ý nghĩa.
-- Truy vấn sẽ dùng chỉ mục tương đương.
+- Every operator is available in both modules.
+- Strings are compared identically regarding case, accents, or collation.
+- Nested paths have identical cost or join mechanics.
+- `null` and missing fields always carry the same meaning.
+- Queries will use equivalent indexes.
 
-### 8.1. Annotation truy vấn thuộc module
+### 8.1. Query Annotations Belong to the Module
 
-Khi dùng `@Query`, phải xác định đúng annotation và ngôn ngữ của nó. Một biểu thức JPQL không thể được chép sang annotation truy vấn MongoDB rồi mặc định sẽ chạy.
+When using `@Query`, verify the exact annotation and its query language. A JPQL expression cannot be copied into a MongoDB query annotation and expected to run.
 
-Tên lớp entity và thuộc tính trong JPQL cũng khác với tên bảng/cột của SQL native. Tương tự, truy vấn MongoDB cần được hiểu cùng mapping field và khả năng chuyển đổi giá trị của module.
+Entity class and property names in JPQL also differ from native SQL table/column names. Likewise, MongoDB queries must be understood alongside field mapping and the module's value conversion capabilities.
 
-### 8.2. Interface đặc thù không tự có mọi extension
+### 8.2. Store-Specific Interfaces Do Not Automatically Include All Extensions
 
-Chọn `JpaRepository` không có nghĩa mọi khả năng trong Spring Data JPA đều đã được công khai. Chẳng hạn, khi cần specification, thường phải khai báo thêm hợp đồng như `JpaSpecificationExecutor` theo nhu cầu và phiên bản hỗ trợ.
+Choosing `JpaRepository` does not mean every capability in Spring Data JPA is already exposed. For instance, when specifications are needed, you typically add a contract such as `JpaSpecificationExecutor` according to needs and version support.
 
-Querydsl cũng cần các dependency, kiểu truy vấn được sinh và tích hợp của module tương ứng. Không coi nó là một tính năng tự xuất hiện chỉ vì repository đã là interface đặc thù store.
+Querydsl also requires dependencies, generated query types, and integration from the corresponding module. Do not treat it as an automatic feature simply because the repository is a store-specific interface.
 
-Query by Example, projection và các loại kết quả khác cần được đánh giá theo API của module đang dùng. Việc có một abstraction chung là điểm xuất phát để tái sử dụng cách diễn đạt, không phải lời hứa mọi store có tập tính năng hoàn toàn giống nhau.
+Query by Example, projections, and other return types must be evaluated against the API of the module in use. Having a shared abstraction is a starting point for reusing expression styles, not a promise that every store shares an identical feature set.
 
-## 9. Phân trang và projection vẫn cần xem khả năng thực thi
+## 9. Pagination and Projections Still Require Checking Execution Capability
 
-Hai repository có thể cùng nhận một yêu cầu:
+Both repositories can accept the same request:
 
 ```java
 Pageable request = PageRequest.of(
@@ -419,47 +419,47 @@ Pageable request = PageRequest.of(
         Sort.by("email").ascending());
 ```
 
-Ví dụ cần import `Pageable`, `PageRequest` và `Sort` từ `org.springframework.data.domain`. Thuộc tính `email` phải được mapping và hỗ trợ sắp xếp trong mô hình tương ứng.
+The example requires importing `Pageable`, `PageRequest`, and `Sort` from `org.springframework.data.domain`. The `email` property must be mapped and sortable in the corresponding model.
 
-Điều dùng chung là cách mô tả trang và thứ tự. Chi phí lấy trang, lấy tổng số, xử lý offset lớn và dùng chỉ mục cần được đánh giá trên store thật.
+What is shared is how pages and ordering are described. The cost of fetching pages, counting totals, handling large offsets, and utilizing indexes must be evaluated on the real store.
 
-Nếu nhiều bản ghi có cùng email và ứng dụng cần thứ tự xác định, có thể thêm một tiêu chí phân định như ID theo mô hình. Tuy nhiên, thứ tự xác định chưa tạo ảnh chụp dữ liệu ổn định qua nhiều request khi có cập nhật đồng thời.
+If multiple records share the same email and the application needs deterministic ordering, add a tie-breaker criterion such as ID per the model. However, deterministic ordering still does not create a consistent data snapshot across multiple requests during concurrent updates.
 
-Với projection, kiểu trả về có thể chỉ chứa ID và email. Cần kiểm tra cách module tạo projection và truy vấn thực tế trước khi kết luận chỉ những field đó được đọc từ store.
+With projections, the return type may contain only ID and email. Check how the module constructs projections and actual queries before concluding only those fields are read from the store.
 
-## 10. Khi nào nên dùng trực tiếp interface đặc thù?
+## 10. When Should You Use a Store-Specific Interface Directly?
 
-### 10.1. Khi công nghệ là một lựa chọn rõ ràng của ứng dụng
+### 10.1. When the Technology Is an Explicit Application Choice
 
-Nếu ứng dụng đã chọn JPA và cần flush hoặc hành vi JPA cụ thể, phụ thuộc `JpaRepository` tại tầng persistence là lựa chọn rõ ràng. Người bảo trì thấy ngay API và tài liệu nào liên quan.
+If an application has chosen JPA and needs flush or JPA-specific behavior, depending on `JpaRepository` in the persistence layer is an explicit choice. Maintainers immediately see which APIs and documentation apply.
 
-Tương tự, nếu ứng dụng lưu document và cần ý định insert rõ ràng, `MongoRepository` có thể thể hiện nhu cầu tốt hơn một interface tự tạo che mọi chi tiết nhưng không mô tả semantics.
+Similarly, if an application stores documents and needs explicit insert intent, `MongoRepository` can express that need better than a custom interface hiding all details without conveying semantics.
 
-Không cần che tên công nghệ ở mọi nơi bằng nhiều lớp chỉ để repository trông tổng quát. Ranh giới bổ sung có giá trị khi nó bảo vệ hợp đồng nghiệp vụ, giảm phụ thuộc cho bên dùng hoặc tạo nơi chuyển đổi có ý nghĩa.
+There is no need to hide technology names everywhere behind multiple layers just to make repositories look generic. An extra boundary has value when it protects a business contract, reduces dependencies for callers, or creates a meaningful translation seam.
 
-### 10.2. Khi chỉ cần một phần nhỏ API
+### 10.2. When Only a Small Slice of the API Is Needed
 
-Kế thừa interface store cũng công khai tập phương thức của nó. Nếu một bên dùng chỉ cần tra cứu, có thể:
+Extending a store interface also exposes its entire method set. If a caller only needs lookups, you can:
 
-- Đưa một service tra cứu hoặc interface ứng dụng hẹp ra phía ngoài.
-- Chọn lọc phương thức trên interface dựa vào `Repository`, nếu phù hợp cơ chế module và cấu hình.
-- Giữ repository rộng ở tầng persistence, chỉ cho các thành phần có nhu cầu phù hợp sử dụng.
+- Expose a lookup service or narrow application interface outward.
+- Selectively declare methods on an interface based on `Repository`, if suitable for module mechanics and configuration.
+- Keep the broad repository in the persistence layer, used only by components that legitimately need it.
 
-Không đặt tên interface là “chỉ đọc” rồi vẫn kế thừa đầy đủ thao tác ghi, xóa mà không xem xét tác động. Tên không làm mất phương thức được kế thừa.
+Do not name an interface "read-only" while still inheriting full write and delete operations without examining the impact. Names do not remove inherited methods.
 
-### 10.3. Khi cần đổi store trong tương lai
+### 10.3. When You Might Switch Stores in the Future
 
-Hãy mô tả hành vi nghiệp vụ phải giữ nguyên trước. Ví dụ, “tra cứu khách hàng theo email chuẩn hóa trong một tổ chức” cụ thể hơn “có một repository chung”.
+Describe the business behavior that must remain invariant first. For example, "look up a customer by normalized email within an organization" is more concrete than "have a generic repository."
 
-Sau đó adapter JPA và adapter MongoDB có thể dùng repository riêng để đáp ứng hợp đồng. ID, mapping, query và ràng buộc dữ liệu được xử lý theo từng store.
+Then a JPA adapter and a MongoDB adapter can each use their own repository to satisfy that contract. IDs, mappings, queries, and data constraints are handled per store.
 
-Việc thay `extends JpaRepository` thành `extends MongoRepository` không tự chuyển schema, quan hệ, chỉ mục, callback, transaction và dữ liệu đã có. Đây là thay đổi mô hình tích hợp, không chỉ là thay import.
+Replacing `extends JpaRepository` with `extends MongoRepository` does not automatically migrate schemas, relationships, indexes, callbacks, transactions, or existing data. That is an integration-model change, not just an import swap.
 
-## 11. Tổ chức ứng dụng có nhiều store
+## 11. Organizing an Application with Multiple Stores
 
-Một ứng dụng có thể dùng JPA cho dữ liệu nghiệp vụ và MongoDB cho một phần dữ liệu document. Trong trường hợp đó, cần xác định repository nào do module nào quản lý.
+An application may use JPA for transactional business data and MongoDB for certain document data. In that case, define clearly which module manages which repository.
 
-Một cấu trúc package có thể là:
+A possible package layout:
 
 ```text
 example.customer.model
@@ -474,9 +474,9 @@ example.customer.mongo
     MongoCustomerRepository
 ```
 
-Kế thừa interface đặc thù giúp thể hiện module đích. Mapping của domain và phạm vi quét repository cũng là những căn cứ quan trọng khi có nhiều module trên classpath.
+Extending a store-specific interface helps indicate the target module. Domain mappings and repository scanning scopes are also critical signals when multiple modules sit on the classpath.
 
-Nếu cấu hình quét tường minh, có thể giới hạn theo lớp đại diện:
+With explicit scanning configuration, you can scope by marker classes:
 
 ```java
 @Configuration
@@ -492,113 +492,113 @@ class MongoRepositoryConfiguration {
 }
 ```
 
-Các annotation tương ứng thuộc `org.springframework.context.annotation`, `org.springframework.data.jpa.repository.config` và `org.springframework.data.mongodb.repository.config`.
+The respective annotations belong to `org.springframework.context.annotation`, `org.springframework.data.jpa.repository.config`, and `org.springframework.data.mongodb.repository.config`.
 
-Đây chỉ là minh họa giới hạn phạm vi repository scan. JPA vẫn cần entity mapping và `EntityManagerFactory` phù hợp; MongoDB vẫn cần client, database và hạ tầng thao tác thích hợp. Nếu có nhiều nguồn kết nối, còn cần gắn repository với đúng bean hạ tầng theo cấu hình module.
+This only illustrates scoping repository scanning. JPA still needs entity mappings and a suitable `EntityManagerFactory`; MongoDB still needs a client, database, and operational infrastructure. When multiple connection sources exist, repositories must also be bound to the right infrastructure beans per module configuration.
 
-Không dùng một domain gắn lẫn mọi annotation rồi mặc định việc nhận diện store luôn rõ ràng. Khi repository chỉ dựa trên interface chung hoặc metadata có nhiều dấu hiệu tích hợp, cần kiểm tra cách module phân loại repository và tránh quét chồng ngoài ý muốn.
+Do not put mixed annotations from multiple stores on one domain and assume store detection will stay unambiguous. When a repository relies only on generic interfaces or metadata with multiple integration cues, verify how modules classify repositories and avoid unintended overlapping scans.
 
-## 12. Giao dịch qua hai loại repository cần quyết định riêng
+## 12. Transactions Across Two Repository Types Require Separate Decisions
 
-Hai lời gọi sau không tự tạo một giao dịch nguyên tử bao trùm hai store:
+These two calls do not automatically form an atomic transaction spanning both stores:
 
 ```text
-Lưu khách hàng qua JpaRepository
+Save customer via JpaRepository
         |
         v
-Lưu document bổ sung qua MongoRepository
+Save supplementary document via MongoRepository
 ```
 
-Nếu bước thứ hai thất bại, ứng dụng phải có quyết định về trạng thái bước thứ nhất. Cần xác định transaction manager nào tham gia, tài nguyên nào được quản lý và chiến lược nhất quán của nghiệp vụ.
+If the second step fails, the application must decide how to handle the first step's state. You must identify which transaction manager participates, which resources are managed, and the business consistency strategy.
 
-Một annotation giao dịch không mặc định phối hợp mọi datasource và mọi loại store thành một tài nguyên duy nhất. Với MongoDB, hỗ trợ giao dịch còn phụ thuộc cấu hình và môi trường triển khai đáp ứng yêu cầu tương ứng.
+A single transaction annotation does not automatically coordinate every datasource and store type into one resource. For MongoDB, transaction support also depends on configuration and a deployment topology meeting its requirements.
 
-Nếu nghiệp vụ trải qua nhiều store, có thể cần thiết kế xử lý bù, sự kiện hoặc cơ chế đồng bộ thích hợp. Chọn giải pháp theo yêu cầu nguyên tử và khả năng vận hành, không theo việc cả hai repository cùng nằm trong hệ sinh thái Spring Data.
+If a business flow spans multiple stores, you may need compensating actions, events, or appropriate synchronization mechanisms. Choose the solution based on atomicity requirements and operational realities, not simply because both repositories live in the Spring Data ecosystem.
 
-Hai interface trong bài là các API theo hướng imperative. Nếu chuyển sang reactive, cần các interface, module, driver và cơ chế giao dịch tương ứng; không chỉ thay kiểu trả về bằng publisher.
+Both interfaces in this lesson are imperative APIs. If moving to reactive, you need the corresponding reactive interfaces, modules, drivers, and transaction mechanisms—not merely replacing return types with publishers.
 
-## 13. Kiểm tra tích hợp theo khác biệt quan trọng
+## 13. Integration Testing Around Key Differences
 
-Một kiểm thử dùng mock `JpaRepository` hoặc `MongoRepository` có thể hữu ích cho logic điều phối của service. Nó không chứng minh mapping, query generation hoặc semantics lưu của store.
+Tests mocking `JpaRepository` or `MongoRepository` can be useful for service orchestration logic. They do not prove mapping, query generation, or store persistence semantics.
 
-| Phần kiểm tra | Ví dụ với JPA | Ví dụ với MongoDB |
+| Area to verify | JPA example | MongoDB example |
 | --- | --- | --- |
-| Khởi tạo repository | Entity được nhận diện, provider và repository factory hoạt động | Document mapping và repository factory hoạt động |
-| Lưu mới | ID, version và trạng thái sau lưu đúng dự kiến | ID, version và document sau lưu đúng dự kiến |
-| Cập nhật | Managed/detached và merge được xử lý phù hợp | Đường save/update thay đổi đúng phạm vi field |
-| Thao tác đặc thù | Flush, rollback sau flush hoặc xóa bulk theo nhu cầu | Insert mới, xử lý trùng khóa hoặc update có điều kiện |
-| Truy vấn | Derived query, JPQL/native query và projection | Derived query, biểu thức MongoDB và projection |
-| Phân trang | Nội dung, tổng số, thứ tự và chi phí phù hợp | Nội dung, tổng số, thứ tự và chỉ mục phù hợp |
-| Cạnh tranh | Version, khóa hoặc ràng buộc được dùng đúng đường ghi | Version, cập nhật nguyên tử hoặc ràng buộc được dùng đúng đường ghi |
-| Auditing | Cấu hình và callback thực sự đi qua đường ghi | Cấu hình và callback thực sự đi qua đường ghi |
+| Repository initialization | Entities recognized, provider and repository factory active | Document mapping and repository factory active |
+| Creating new records | ID, version, and post-save state match expectations | ID, version, and post-save document match expectations |
+| Updating | Managed/detached and merge handled properly | Save/update path modifies exact intended fields |
+| Store-specific operations | Flush, rollback after flush, or bulk deletes as needed | Strict insert, duplicate-key handling, or conditional updates |
+| Queries | Derived queries, JPQL/native queries, and projections | Derived queries, MongoDB expressions, and projections |
+| Pagination | Content, totals, ordering, and acceptable cost | Content, totals, ordering, and suitable indexes |
+| Concurrency | Version, locks, or constraints used on write paths | Version, atomic updates, or constraints used on write paths |
+| Auditing | Configuration and callbacks actually fire on write paths | Configuration and callbacks actually fire on write paths |
 
-Chọn các tình huống ứng dụng thật sự sử dụng. Không cần kiểm tra lại mọi phương thức framework, nhưng phải có bằng chứng cho những giả định đặc thù mà nghiệp vụ dựa vào.
+Pick scenarios the application actually uses. You do not need to re-test every framework method, yet you must have evidence for the store-specific assumptions your business logic depends on.
 
-Khi gặp lỗi, phân biệt các tầng: dependency không tương thích, repository scan sai, mapping sai, truy vấn không hỗ trợ, cấu hình kết nối hoặc ràng buộc dữ liệu. Thêm một interface kế thừa mới không tự sửa được lỗi ở các tầng khác.
+When debugging errors, separate the layers: incompatible dependencies, wrong repository scanning, wrong mapping, unsupported queries, connection configuration, or data constraints. Adding a new parent interface cannot fix errors in those other layers.
 
-## 14. Tình huống thực hành: chuyển chức năng đăng ký khách hàng
+## 14. Practice Scenario: Migrating a Customer Registration Feature
 
-Một service hiện dùng JPA, gọi `saveAndFlush` rồi trả ID khách hàng. Nhóm muốn chuyển chức năng sang MongoDB và đề xuất đổi repository sang `MongoRepository`.
+A service currently uses JPA, calls `saveAndFlush`, and returns the customer ID. The team wants to move the feature to MongoDB and proposes changing the repository to `MongoRepository`.
 
-Cần phân tích ít nhất các điểm sau:
+Analyze at least the following points:
 
-1. **ID:** API có đang công bố ID kiểu `Long` không? Nếu mô hình mới chọn kiểu khác, hợp đồng bên ngoài thay đổi thế nào?
-2. **Tính duy nhất:** Email được chuẩn hóa và ràng buộc ở đâu? Chỉ khai báo `findByEmail` chưa đủ chống hai yêu cầu tạo đồng thời.
-3. **Mục đích flush:** Service dùng nó để quan sát điều gì? Cần ánh xạ nhu cầu đó sang cơ chế phù hợp, không tạo phương thức rỗng cho qua.
-4. **Ý định tạo mới:** Đường MongoDB nên dùng insert hay save theo hợp đồng đăng ký?
-5. **Giao dịch:** Có thao tác khác phải thành công cùng việc tạo khách hàng không?
-6. **Auditing và version:** Cơ chế mới có được bật và bao phủ những đường ghi cần thiết không?
-7. **Dữ liệu hiện có:** Mapping và quy trình chuyển dữ liệu có giữ được quy tắc nghiệp vụ không?
+1. **ID:** Does the API expose a `Long` ID? If the new model chooses another type, how does the external contract change?
+2. **Uniqueness:** Where is email normalized and constrained? Declaring `findByEmail` alone is not enough to prevent two concurrent creation requests.
+3. **Purpose of flush:** What was the service using it to observe? Map that need to an appropriate mechanism rather than stubbing an empty method.
+4. **Creation intent:** Should the MongoDB path use `insert` or `save` according to the registration contract?
+5. **Transactions:** Must other operations succeed atomically alongside creating the customer?
+6. **Auditing and versioning:** Is the new mechanism enabled and covering all required write paths?
+7. **Existing data:** Do the mapping and data migration process preserve business rules?
 
-Một hợp đồng ứng dụng như `registerCustomer` có thể được giữ ổn định nếu các adapter đáp ứng cùng hành vi đã xác định. Repository bên trong adapter vẫn được lựa chọn theo store, không cần ép các thao tác đặc thù thành những tên phương thức chung thiếu ý nghĩa.
+An application contract like `registerCustomer` can stay stable if adapters fulfill the same defined behavior. The repository inside each adapter is still chosen per store, without forcing store-specific operations into meaningless generic method names.
 
-## 15. Những suy luận dễ sai
+## 15. Common Misconceptions
 
-| Suy luận | Cách hiểu chính xác hơn |
+| Misconception | More accurate understanding |
 | --- | --- |
-| “Cùng có `save` nên cách cập nhật giống nhau.” | Hợp đồng lưu có phần chung; vòng đời entity/document và cách thực thi phụ thuộc module. |
-| “`saveAndFlush` nghĩa là đã commit.” | Flush không thay thế commit; giao dịch vẫn có thể rollback hoặc lỗi về sau. |
-| “MongoDB tự ghi thay đổi khi sửa object đã đọc.” | Không có cùng persistence context và dirty checking của JPA; cần thao tác lưu/update thích hợp. |
-| “`insert` là tên khác của `save`.” | Insert thể hiện ý định thêm mới; cần phân biệt với lưu hoặc cập nhật. |
-| “Cùng tên `@Id` thì import nào cũng được.” | Package annotation quyết định metadata mà công nghệ tích hợp hiểu. |
-| “Kế thừa `JpaRepository` là đã có mọi extension JPA.” | Một số khả năng cần hợp đồng và dependency bổ sung theo nhu cầu. |
-| “Chỉ đổi interface là chuyển xong store.” | Còn mapping, ID, query, index, giao dịch, dữ liệu và hành vi nghiệp vụ. |
-| “Hai repository trong một service tự chung giao dịch.” | Phải xác định tài nguyên, transaction manager và cơ chế nhất quán thực tế. |
+| "Since both have `save`, updates work the same way." | The save contract has shared parts; entity/document lifecycle and execution depend on the module. |
+| "`saveAndFlush` means already committed." | Flush does not replace commit; the transaction can still roll back or fail later. |
+| "MongoDB auto-saves changes when mutating a read object." | There is no JPA-style persistence context and dirty checking; call an appropriate save/update operation. |
+| "`insert` is just another name for `save`." | Insert expresses creation-only intent; distinguish it from saving or updating. |
+| "Since both are named `@Id`, either import works." | The annotation package determines which metadata the integration technology recognizes. |
+| "Extending `JpaRepository` gives every JPA extension." | Certain capabilities require additional contracts and dependencies as needed. |
+| "Changing only the interface finishes switching stores." | Mappings, IDs, queries, indexes, transactions, data, and business behavior remain. |
+| "Two repositories in one service automatically share a transaction." | You must identify resources, transaction managers, and the actual consistency mechanism. |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-### Câu 1
+### Question 1
 
-Vì sao `JpaRepository` có thao tác flush mà không nên tự thêm một flush rỗng vào adapter MongoDB?
+Why does `JpaRepository` have a flush operation, and why shouldn't you add an empty flush to a MongoDB adapter?
 
-**Gợi ý trả lời:** Flush gắn với cơ chế persistence context JPA. Một hàm rỗng không bảo đảm nhu cầu ban đầu của ứng dụng; phải xác định và thực hiện hành vi tương ứng theo store mới.
+**Suggested answer:** Flush is tied to JPA's persistence context mechanism. An empty method does not satisfy the application's original need; identify and implement the corresponding behavior for the new store.
 
-### Câu 2
+### Question 2
 
-Một entity JPA detached được lưu bằng `save`. Vì sao nên giữ giá trị trả về?
+A detached JPA entity is saved using `save`. Why should you keep the returned value?
 
-**Gợi ý trả lời:** Đường merge có thể trả về một instance được quản lý khác instance đầu vào. Cần sử dụng kết quả theo hợp đồng lưu thay vì mặc định đầu vào luôn chứa trạng thái cuối cùng.
+**Suggested answer:** The `merge` path can return a managed instance different from the input instance. Use the returned result per the save contract rather than assuming the input always holds the final state.
 
-### Câu 3
+### Question 3
 
-Hai repository đều có `findByStatus(CustomerStatus, Pageable)`. Có đủ căn cứ kết luận hiệu năng, collation và truy vấn đếm giống nhau không?
+Both repositories declare `findByStatus(CustomerStatus, Pageable)`. Is that enough basis to conclude performance, collation, and count queries are identical?
 
-**Gợi ý trả lời:** Không. Phần mô tả điều kiện và trang có thể tương tự; mapping, ngôn ngữ truy vấn, chỉ mục và kế hoạch thực thi phụ thuộc store.
+**Suggested answer:** No. Condition and page descriptions may look similar; mapping, query language, indexes, and execution plans depend on the store.
 
-### Câu 4
+### Question 4
 
-Có `@Version` trong hai mô hình có đủ chứng minh mọi cập nhật trực tiếp đều chống ghi đè không?
+Is having `@Version` on both models enough to prove all direct updates prevent lost overwrites?
 
-**Gợi ý trả lời:** Chưa đủ. Phải xác định đường thao tác có tham gia cơ chế kiểm tra phiên bản hay không và xử lý xung đột theo hợp đồng ứng dụng.
+**Suggested answer:** Not enough. Verify whether each operation path participates in version checking and handle conflicts per the application contract.
 
-### Câu 5
+### Question 5
 
-Khi ứng dụng chỉ có một loại store và thật sự cần API đặc thù, có bắt buộc che nó sau nhiều lớp interface chung không?
+When an application uses only one store type and genuinely needs store-specific APIs, is it mandatory to hide them behind multiple generic interface layers?
 
-**Gợi ý trả lời:** Không. Có thể dùng interface đặc thù ở ranh giới phù hợp. Lớp bổ sung có giá trị khi bảo vệ hợp đồng nghiệp vụ hoặc giảm phụ thuộc có ý nghĩa cho bên dùng.
+**Suggested answer:** No. You can use store-specific interfaces at an appropriate boundary. Extra layers add value when they protect a business contract or meaningfully reduce caller coupling.
 
-### Câu 6
+### Question 6
 
-Một ứng dụng có JPA và MongoDB cần làm rõ những gì ngoài số phiên bản dependency?
+What must an application using both JPA and MongoDB clarify besides dependency versions?
 
-**Gợi ý trả lời:** Mapping, phạm vi quét repository, bean hạ tầng gắn với từng module, giao dịch, chỉ mục và các quy tắc dữ liệu. Tập JAR phù hợp chưa thay thế cấu hình và kiểm tra hành vi trên store.
+**Suggested answer:** Mappings, repository scanning scopes, infrastructure beans bound to each module, transactions, indexes, and data rules. Having matching JARs does not replace configuration and verifying behavior against the store.

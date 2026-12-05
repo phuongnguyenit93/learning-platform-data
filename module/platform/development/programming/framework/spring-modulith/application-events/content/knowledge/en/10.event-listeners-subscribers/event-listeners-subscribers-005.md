@@ -1,63 +1,63 @@
-# Một event nhiều listener
+# One Event, Multiple Listeners
 
-## 1. Tại sao một event có thể có nhiều listener?
+## 1. Why can one event have multiple listeners?
 
-Trong **modular monolith**, nhiều module cùng chạy trong một ứng dụng Spring Boot nhưng phải giữ được ranh giới nghiệp vụ độc lập. Ví dụ, khi đơn hàng đã được xác nhận, hệ thống thường cần làm nhiều việc:
+In a **modular monolith**, multiple modules run inside a single Spring Boot application while keeping independent business boundaries. For example, once an order is confirmed, the system often needs to do several things:
 
-- Module `notifications` gửi thông báo xác nhận.
-- Module `reporting` cập nhật dữ liệu phục vụ báo cáo.
-- Module `loyalty` ghi nhận điều kiện cộng điểm.
-- Module `audit` lưu dấu nghiệp vụ để điều tra sự cố.
+- The `notifications` module sends a confirmation notification.
+- The `reporting` module updates reporting data.
+- The `loyalty` module records eligibility to award points.
+- The `audit` module saves a business audit trail for incident investigation.
 
-Nếu `orders` lần lượt gọi bốn service bên trên, mỗi lần bổ sung một tác vụ phụ sẽ phải sửa module sở hữu đơn hàng. `orders` cũng phải biết trực tiếp các module nhận, khiến đồ thị phụ thuộc dễ phình to và phát sinh vòng phụ thuộc.
+If `orders` calls those four services one by one, adding every new side task requires modifying the module that owns orders. `orders` also has to know about the receiving modules directly, causing the dependency graph to bloat and risking dependency cycles.
 
-Với **Spring Application Events**, `orders` chỉ phát một sự thật nghiệp vụ: `OrderConfirmed`. Mỗi module quan tâm tự đăng ký listener cho kiểu event đó. **Một lần publish có thể kích hoạt nhiều listener** mà publisher không cần biết tên, số lượng hoặc thứ tự của chúng.
+With **Spring Application Events**, `orders` simply publishes one business fact: `OrderConfirmed`. Each interested module registers its own listener for that event type. **One publish can trigger multiple listeners** without the publisher needing to know their names, count, or order.
 
 ~~~mermaid
 flowchart LR
-    C["Yêu cầu xác nhận đơn"] --> O["orders"]
+    C["Confirm order request"] --> O["orders"]
     O -->|"publishEvent"| E(["OrderConfirmed"])
-    E --> N["notifications<br/>Gửi email"]
-    E --> R["reporting<br/>Cập nhật projection"]
-    E --> L["loyalty<br/>Ghi nhận điểm"]
-    E --> A["audit<br/>Lưu dấu"]
+    E --> N["notifications<br/>Send email"]
+    E --> R["reporting<br/>Update projection"]
+    E --> L["loyalty<br/>Record points"]
+    E --> A["audit<br/>Save audit trail"]
 ~~~
 
-Đây là mô hình **fan-out**: một thông tin đầu vào được phân phối tới nhiều consumer có trách nhiệm riêng. Đối với module `SPRING_MODULITH_APPLICATION_EVENTS`, fan-out giúp giảm phụ thuộc giữa các module và làm rõ trách nhiệm của publisher, listener, transaction, Event Publication Registry, retry và giám sát giao sự kiện.
+This is the **fan-out** pattern: a single input event is distributed to multiple consumers with separate responsibilities. For the `SPRING_MODULITH_APPLICATION_EVENTS` module, fan-out reduces coupling between modules and clarifies the responsibilities of publishers, listeners, transactions, the Event Publication Registry, retries, and event delivery monitoring.
 
-Sau bài này, bạn cần giải thích được vì sao một event có nhiều listener, phân biệt thứ tự và thời điểm thực thi theo từng annotation, triển khai listener cho các module độc lập, cũng như kiểm thử tình huống một listener thành công trong khi listener khác thất bại.
+After this lesson, you should be able to explain why one event can have multiple listeners, distinguish execution order and timing per annotation, implement listeners for independent modules, and test scenarios where one listener succeeds while another fails.
 
-## 2. Publisher và subscriber liên kết bằng kiểu event
+## 2. Publisher and subscribers link via event type
 
-Spring cung cấp interface `ApplicationEventPublisher` để công bố sự kiện. Các listener đăng ký một kiểu event mà Spring có thể chuyển đến cho chúng; mỗi listener có thể là một bean khác nhau, đặt ở module khác nhau.
+Spring provides the `ApplicationEventPublisher` interface to publish events. Listeners subscribe to an event type that Spring can route to them; each listener can be a separate bean residing in a different module.
 
-**Publisher không gọi trực tiếp từng listener.** Khi gọi:
+**The publisher does not call each listener directly.** When it calls:
 
 ~~~java
 publisher.publishEvent(new OrderConfirmed(
         eventId, correlationId, orderId, occurredAt));
 ~~~
 
-Spring chuyển event tới các listener phù hợp với **kiểu event** và điều kiện đăng ký của chúng. Không cần gọi `notificationListener.on(event)`, `reportListener.on(event)` hay `loyaltyListener.on(event)` ở module `orders`.
+Spring dispatches the event to listeners matching the **event type** and their registration conditions. There is no need to call `notificationListener.on(event)`, `reportListener.on(event)`, or `loyaltyListener.on(event)` from the `orders` module.
 
-Tuy nhiên, hướng giao event khi chạy khác với **hướng phụ thuộc mã nguồn**:
+However, runtime event delivery direction differs from **source-code dependency direction**:
 
 ~~~mermaid
 flowchart TB
-    N["notifications"] -->|"import OrderConfirmed"| O["orders (API event)"]
-    R["reporting"] -->|"import OrderConfirmed"| O
-    L["loyalty"] -->|"import OrderConfirmed"| O
+    N["notifications"] -->|"imports OrderConfirmed"| O["orders (event API)"]
+    R["reporting"] -->|"imports OrderConfirmed"| O
+    L["loyalty"] -->|"imports OrderConfirmed"| O
 ~~~
 
-Mỗi consumer **phụ thuộc vào hợp đồng event công khai** của `orders`; `orders` không cần import bất kỳ service hay listener nào của consumer. Sự phân tách này giúp bổ sung một consumer mới mà không chỉnh sửa hành vi xác nhận đơn, miễn hợp đồng event đã đủ thông tin.
+Each consumer **depends on the public event contract** of `orders`; `orders` does not need to import any consumer service or listener. This separation lets you add a new consumer without modifying order confirmation behavior, provided the event contract already carries sufficient information.
 
-Một event có nhiều listener **không** có nghĩa những listener đó đều phải sửa cùng bảng dữ liệu hoặc có cùng trách nhiệm. Mỗi consumer nên sở hữu dữ liệu, transaction và xử lý lỗi của chính nó. `notifications` có thể lưu trạng thái gửi email; `reporting` lưu projection; `loyalty` lưu sổ điểm. Không cho chúng cập nhật tùy tiện entity/repository nội bộ của `orders`.
+Multiple listeners for one event does **not** mean those listeners all modify the same database table or share the same responsibility. Each consumer should own its own data, transactions, and error handling. `notifications` can store email delivery state; `reporting` stores projections; `loyalty` stores a points ledger. Do not allow them to arbitrarily mutate `orders`'s internal entities or repositories.
 
-## 3. Thiết kế một event cho nhiều người nhận
+## 3. Designing one event for multiple receivers
 
-Khi nhiều consumer cùng đọc một event, **hợp đồng phải ổn định và không lệ thuộc vào một listener cụ thể**. Tên event diễn tả sự thật nghiệp vụ, không phải thao tác của consumer.
+When multiple consumers read the same event, **the contract must stay stable and independent of any single listener**. Event names express a business fact, not a consumer action.
 
-Đúng nghĩa:
+Good meaning:
 
 ~~~text
 OrderConfirmed
@@ -67,9 +67,9 @@ OrderConfirmed
     occurredAt
 ~~~
 
-Không nên đặt tên event `SendOrderEmail` nếu nó còn được dùng cho reporting và loyalty: tên ấy mô tả command gửi email, không diễn tả kết quả xác nhận đơn.
+Do not name the event `SendOrderEmail` if reporting and loyalty also consume it: that name describes an email command rather than the outcome of confirming an order.
 
-Ví dụ record thuộc API công khai của module `orders`:
+Example record in the `orders` module's public API:
 
 ~~~java
 // com/example/shop/orders/OrderConfirmed.java
@@ -94,25 +94,25 @@ public record OrderConfirmed(
 }
 ~~~
 
-Một số quy tắc quan trọng:
+Key rules:
 
-1. **Các listener nhận cùng một event logic:** `eventId` là định danh của `OrderConfirmed` và không thay đổi chỉ vì có thêm subscriber.
-2. **`correlationId` dùng để liên kết quy trình:** những event tiếp theo do các listener phát ra có thể kế thừa ID này, nhưng có `eventId` riêng.
-3. **Không truyền JPA entity:** listener chạy sau commit có thể không còn persistence context nguồn; entity cũng làm lộ implementation của module phát.
-4. **Không nhồi dữ liệu riêng của từng consumer vào event:** khi cần thêm field, kiểm tra nó có thực sự thuộc hợp đồng công khai hay chỉ phục vụ một báo cáo riêng.
-5. **Bảo vệ khả năng đọc event cũ:** nếu event được lưu bền để phục hồi, đổi cấu trúc record/enum phải xét đến cách serialize và deserialize publication chưa hoàn tất.
+1. **Listeners receive the same logical event:** `eventId` identifies this `OrderConfirmed` and does not change just because more subscribers exist.
+2. **`correlationId` links a workflow:** follow-up events emitted by listeners can inherit this ID while having their own `eventId`.
+3. **Do not pass JPA entities:** post-commit listeners may no longer have the source persistence context; entities also leak the publisher's implementation.
+4. **Do not cram consumer-specific data into the event:** before adding a field, verify it truly belongs in the public contract rather than serving just one custom report.
+5. **Preserve backward readability:** if events are persisted for recovery, changing record/enum shapes must consider how incomplete publications are serialized and deserialized.
 
-Một record chỉ chứa các giá trị bất biến giúp tránh việc consumer này thay đổi event trong bộ nhớ trước khi consumer khác nhận. Nếu payload chứa đối tượng mutable, cần thiết kế sao cho chúng không bị chia sẻ để chỉnh sửa tùy ý.
+A record holding only immutable values prevents one consumer from mutating the event in memory before another consumer receives it. If a payload contains mutable objects, design them so they cannot be shared for arbitrary modification.
 
-## 4. Cấu trúc ví dụ với ba module nhận event
+## 4. Example layout with three event-receiving modules
 
-Giả sử Spring Modulith khám phá các package con trực tiếp dưới `com.example.shop` thành application modules:
+Suppose Spring Modulith discovers direct subpackages under `com.example.shop` as application modules:
 
 ~~~text
 com.example.shop/
 ├── ShopApplication.java
 ├── orders/
-│   ├── OrderConfirmed.java            # API event công khai
+│   ├── OrderConfirmed.java            # Public event API
 │   └── internal/
 │       ├── OrderEntity.java
 │       ├── OrderRepository.java
@@ -131,7 +131,7 @@ com.example.shop/
         └── LoyaltyService.java
 ~~~
 
-Module `orders` sở hữu thao tác xác nhận đơn. Publisher chỉ gọi Spring API:
+The `orders` module owns order confirmation. The publisher calls only the Spring API:
 
 ~~~java
 // com/example/shop/orders/internal/OrderService.java
@@ -164,10 +164,10 @@ public class OrderService {
         OrderEntity order = orders.findById(orderId).orElseThrow();
 
         if (order.isConfirmed()) {
-            return; // Trạng thái không đổi: không phát event mới.
+            return; // State unchanged: do not publish a new event.
         }
 
-        order.confirm(); // Kiểm tra quy tắc nghiệp vụ thuộc orders.
+        order.confirm(); // Checks business rules owned by orders.
 
         events.publishEvent(new OrderConfirmed(
                 UUID.randomUUID(),
@@ -178,15 +178,15 @@ public class OrderService {
 }
 ~~~
 
-`OrderEntity`, `OrderRepository` và bean `Clock` là các thành phần minh họa cần được hiện thực/cấu hình. Trong hệ thống thật, kiểm tra trạng thái và chuyển trạng thái phải an toàn khi có nhiều request đồng thời (ví dụ optimistic locking).
+`OrderEntity`, `OrderRepository`, and the `Clock` bean are illustrative components to be implemented and configured. In a real system, state checks and transitions must be concurrency-safe under simultaneous requests (for example, via optimistic locking).
 
-**Điểm đáng chú ý:** Trong toàn bộ `OrderService` không có import từ `notifications`, `reporting` hay `loyalty`. Một lần gọi `publishEvent(...)` có thể phục vụ mọi consumer đã được đăng ký.
+**Notable point:** Nowhere in `OrderService` is there an import from `notifications`, `reporting`, or `loyalty`. A single `publishEvent(...)` call serves every registered consumer.
 
-## 5. Ba listener độc lập cho cùng OrderConfirmed
+## 5. Three independent listeners for the same OrderConfirmed
 
-Với tác vụ phụ chỉ nên bắt đầu sau khi đơn đã commit, Spring Modulith cung cấp `@ApplicationModuleListener`. Annotation này kết hợp xử lý sau commit, bất đồng bộ (`@Async`) và transaction mới (`REQUIRES_NEW`); ứng dụng cần cấu hình hạ tầng async và executor phù hợp.
+For secondary tasks that should only start after the order commits, Spring Modulith provides `@ApplicationModuleListener`. This annotation combines post-commit processing, asynchronous execution (`@Async`), and a new transaction (`REQUIRES_NEW`); the application must configure appropriate async infrastructure and executors.
 
-### 5.1. notifications gửi xác nhận
+### 5.1. notifications sends confirmation
 
 ~~~java
 // com/example/shop/notifications/internal/ConfirmationListener.java
@@ -212,9 +212,9 @@ class ConfirmationListener {
 }
 ~~~
 
-`sendConfirmationOnce(...)` là hợp đồng nghiệp vụ minh họa. Implementation cần cơ chế chống gửi trùng phù hợp; tên phương thức **không tự tạo bảo đảm exactly-once**.
+`sendConfirmationOnce(...)` is an illustrative business contract. The implementation requires a proper duplicate-prevention mechanism; the method name **does not create an exactly-once guarantee on its own**.
 
-### 5.2. reporting ghi projection
+### 5.2. reporting writes a projection
 
 ~~~java
 // com/example/shop/reporting/internal/OrderReportListener.java
@@ -240,9 +240,9 @@ class OrderReportListener {
 }
 ~~~
 
-`OrderReportService` ghi bảng đọc hoặc tổng hợp do `reporting` sở hữu. Không cần sửa bảng `orders` để cập nhật báo cáo. Vì listener chạy sau commit và có thể chậm, projection có thể **nhất quán sau** so với dữ liệu đơn gốc.
+`OrderReportService` writes to read or summary tables owned by `reporting`. There is no need to modify the `orders` table to update reports. Because the listener runs after commit and can lag, the projection may be **eventually consistent** relative to the source order data.
 
-### 5.3. loyalty ghi nhận điều kiện thưởng
+### 5.3. loyalty records reward eligibility
 
 ~~~java
 // com/example/shop/loyalty/internal/LoyaltyListener.java
@@ -268,30 +268,30 @@ class LoyaltyListener {
 }
 ~~~
 
-`LoyaltyService` phải tự quản lý quy tắc ghi sổ, transaction, idempotency và khả năng nhiều event cùng cập nhật số dư. Nếu cùng một đơn chỉ được thưởng một lần, ràng buộc unique theo `(orderId, rewardType)` thường phù hợp hơn việc phụ thuộc hoàn toàn vào `eventId`.
+`LoyaltyService` must manage its own ledger rules, transactions, idempotency, and concurrent updates to balances. If the same order may only be rewarded once, a unique constraint on `(orderId, rewardType)` is usually more suitable than relying solely on `eventId`.
 
-**Cả ba listener nhận kiểu `OrderConfirmed`**, nhưng không chia sẻ repository, bảng trạng thái hay trách nhiệm nghiệp vụ. Các implementation của consumer cũng không cần được công bố cho `orders`.
+**All three listeners receive `OrderConfirmed`**, yet share no repositories, state tables, or business responsibilities. Consumer implementations do not need to be exposed to `orders`.
 
-## 6. Listener nào thực thi trước? Có chạy song song không?
+## 6. Which listener runs first? Do they run in parallel?
 
-Một event có nhiều listener **không mặc định tạo một chuỗi xử lý theo thứ tự nghiệp vụ**. Cần phân biệt các cơ chế:
+Having multiple listeners for one event **does not automatically create a business-ordered processing chain**. Distinguish the mechanisms:
 
-| Cách khai báo | Thời điểm thường gặp | Quan hệ với publisher | Thứ tự/đồng thời |
+| Declaration style | Typical execution timing | Relationship to publisher | Ordering / concurrency |
 | --- | --- | --- | --- |
-| `@EventListener` | Ngay khi publish, theo cấu hình multicaster mặc định | Đồng bộ, có thể cùng transaction | Có thể dùng `@Order` cho listener đồng bộ, nhưng không biến thành orchestration nghiệp vụ |
-| `@TransactionalEventListener` | Mặc định `AFTER_COMMIT` | Sau khi transaction nguồn commit | Không tự async; thứ tự callback không nên được dùng để tạo phụ thuộc dữ liệu |
-| `@ApplicationModuleListener` | Sau commit | Bất đồng bộ, transaction mới | Các listener có thể chạy ở thread khác nhau, hoàn tất không theo thứ tự cố định |
+| `@EventListener` | Immediately on publish under default multicaster config | Synchronous, potentially same transaction | `@Order` can be used for sync listeners, but do not turn it into business orchestration |
+| `@TransactionalEventListener` | Defaults to `AFTER_COMMIT` | After the source transaction commits | Not automatically async; callback order must not create data dependencies |
+| `@ApplicationModuleListener` | After commit | Asynchronous, new transaction | Listeners can run on different threads and finish in no fixed order |
 
-Ví dụ `notifications` có thể hoàn tất trước `reporting`, hoặc `reporting` thành công trong khi `loyalty` đang retry. Hệ thống không được giả định:
+For instance, `notifications` might finish before `reporting`, or `reporting` might succeed while `loyalty` is retrying. The system must not assume:
 
 ~~~text
 OrderConfirmed
-  -> notifications xong
-  -> reporting xong
-  -> loyalty xong
+  -> notifications done
+  -> reporting done
+  -> loyalty done
 ~~~
 
-Trong thực tế, fan-out thường biểu diễn ba phản ứng **độc lập**:
+In practice, fan-out usually expresses three **independent** reactions:
 
 ~~~mermaid
 sequenceDiagram
@@ -300,58 +300,58 @@ sequenceDiagram
     participant N as notifications
     participant R as reporting
     participant L as loyalty
-    O->>DB: Xác nhận đơn (transaction A)
+    O->>DB: Confirm order (transaction A)
     O->>DB: COMMIT A
-    par Các consumer sau commit
+    par Post-commit consumers
         DB-->>N: OrderConfirmed
-        N->>N: Gửi xác nhận
+        N->>N: Send confirmation
     and
         DB-->>R: OrderConfirmed
-        R->>R: Ghi projection
+        R->>R: Write projection
     and
         DB-->>L: OrderConfirmed
-        L->>L: Cộng điểm
+        L->>L: Award points
     end
 ~~~
 
-Sơ đồ mô tả các nhánh **có thể chạy độc lập** chứ không cam kết cả ba nhất định xử lý song song: độ đồng thời còn phụ thuộc executor, số thread, transaction manager và cấu hình thực tế. Đừng dựa vào `@Order` để ép thứ tự hoàn tất của các listener async.
+The diagram depicts branches that **can run independently**, not a promise that all three necessarily execute concurrently: actual concurrency depends on the executor, thread count, transaction manager, and runtime setup. Never rely on `@Order` to force completion order among async listeners.
 
-Nếu `notifications` **bắt buộc cần** kết quả cộng điểm trước khi gửi email, quan hệ giữa hai bước đã là một phần quy trình nghiệp vụ. Khi đó có thể để `loyalty` phát `PointsGranted` sau khi ghi điểm thành công, rồi `notifications` lắng nghe `PointsGranted`. Không nên để `ConfirmationListener` tự giả định `LoyaltyListener` luôn chạy trước.
+If `notifications` **must wait for** the points-awarding result before sending an email, the relationship between those two steps is part of the business workflow. In that case, have `loyalty` publish `PointsGranted` after persisting the points, and have `notifications` listen to `PointsGranted`. Do not let `ConfirmationListener` assume `LoyaltyListener` always runs first.
 
-## 7. Transaction nguồn và ba kết quả của consumer
+## 7. Source transaction and the three consumer outcomes
 
-Khi `OrderService.confirm(...)` publish event trong transaction, có hai thời điểm khác nhau: **publish** và **commit**. Với `@ApplicationModuleListener`, listener nhận event sau khi transaction nguồn commit thành công.
+When `OrderService.confirm(...)` publishes an event inside a transaction, there are two distinct moments: **publish** and **commit**. With `@ApplicationModuleListener`, listeners receive the event after the source transaction commits successfully.
 
-Ví dụ kết quả:
+Example outcomes:
 
-| Trạng thái nguồn | notifications | reporting | loyalty | Ý nghĩa |
+| Source status | notifications | reporting | loyalty | Meaning |
 | --- | --- | --- | --- | --- |
-| Transaction `orders` rollback | Không thực thi sau commit | Không thực thi sau commit | Không thực thi sau commit | Đơn chưa xác nhận thành công |
-| Transaction `orders` commit | Thành công | Thành công | Thành công | Cả ba tác động đã hoàn tất |
-| Transaction `orders` commit | Thành công | Thất bại | Thành công | Đơn đã xác nhận; chỉ reporting cần được phục hồi |
-| Transaction `orders` commit | Thất bại | Thành công | Thất bại | Đơn đã xác nhận; hai consumer cần xử lý lỗi |
+| `orders` transaction rolls back | Does not run after commit | Does not run after commit | Does not run after commit | Order was not confirmed successfully |
+| `orders` transaction commits | Succeeds | Succeeds | Succeeds | All three effects completed |
+| `orders` transaction commits | Succeeds | Fails | Succeeds | Order confirmed; only reporting needs recovery |
+| `orders` transaction commits | Fails | Succeeds | Fails | Order confirmed; two consumers need error recovery |
 
-Một consumer thất bại **không thể rollback transaction của `orders` đã commit**. Với các listener bất đồng bộ trong transaction riêng, lỗi của `reporting` không nên buộc `notifications` phải thực hiện lại công việc đã hoàn tất.
+One consumer failing **cannot roll back the committed `orders` transaction**. With asynchronous listeners in separate transactions, a `reporting` error should not force `notifications` to redo work that already succeeded.
 
-Nếu dùng `@EventListener` **đồng bộ**, tình hình khác: exception từ listener có thể lan về `publishEvent(...)` và làm rollback transaction nguồn. Nếu consumer gửi email trước khi một listener khác ném lỗi, email đã gửi không thể tự động được database rollback. Vì vậy cần chọn annotation theo quy tắc nghiệp vụ và tính nhất quán mong muốn.
+With a **synchronous `@EventListener`**, the situation differs: an exception from a listener can propagate back to `publishEvent(...)` and roll back the source transaction. If one consumer sends an email before another listener throws an error, the sent email cannot be automatically rolled back by the database. Therefore, choose annotations according to business rules and desired consistency.
 
-`@TransactionalEventListener(AFTER_COMMIT)` mặc định **không chạy** khi event được publish ngoài transaction đang hoạt động, trừ khi đặt `fallbackExecution = true`. `@ApplicationModuleListener` cũng dựa trên ngữ nghĩa transaction sau commit; publisher phải có transaction hợp lệ nếu muốn những listener này nhận event theo quy tắc đã thiết kế.
+`@TransactionalEventListener(AFTER_COMMIT)` by default **does not execute** when an event is published outside an active transaction, unless `fallbackExecution = true` is set. `@ApplicationModuleListener` also builds on post-commit transaction semantics; the publisher must have a valid transaction if these listeners are expected to receive events as designed.
 
-## 8. Event Publication Registry theo dõi từng listener
+## 8. Event Publication Registry tracks each listener
 
-Spring Application Events cơ bản phân phối trong bộ nhớ. Nếu JVM dừng sau khi đơn đã commit nhưng trước khi listener async kịp thực thi, công việc phụ có nguy cơ bị bỏ lỡ.
+Basic Spring Application Events dispatch in memory. If the JVM stops after the order commits but before an async listener executes, downstream work risks being lost.
 
-**Event Publication Registry** của Spring Modulith giúp lưu dấu việc giao event tới các transactional listener được theo dõi. Với backend lưu trữ bền vững phù hợp, **một event có nhiều listener có thể tương ứng với nhiều bản ghi publication**: mỗi bản ghi biểu diễn việc giao **event đó cho một listener đích**.
+Spring Modulith's **Event Publication Registry** records event delivery to tracked transactional listeners. With an appropriate persistent storage backend, **one event with multiple listeners can correspond to multiple publication records**: each record represents delivering **that event to one target listener**.
 
-Ví dụ mô hình khái niệm khi `orders` phát `OrderConfirmed(E-100)`:
+Conceptual model when `orders` publishes `OrderConfirmed(E-100)`:
 
-| Event logic | Listener đích | Trạng thái publication |
+| Logical event | Target listener | Publication status |
 | --- | --- | --- |
-| `E-100` | `ConfirmationListener` | Hoàn tất |
-| `E-100` | `OrderReportListener` | Chưa hoàn tất do lỗi |
-| `E-100` | `LoyaltyListener` | Hoàn tất |
+| `E-100` | `ConfirmationListener` | Completed |
+| `E-100` | `OrderReportListener` | Incomplete due to failure |
+| `E-100` | `LoyaltyListener` | Completed |
 
-`E-100` là **cùng một event**, không phải ba event mới. Registry ghi nhận tiến độ giao nhận theo consumer để hệ thống biết chính xác **bản ghi nào cần được xem xét hoặc phát lại**.
+`E-100` is **the same event**, not three new events. The registry tracks delivery progress per consumer so the system knows exactly **which record needs inspection or republication**.
 
 ~~~mermaid
 flowchart TB
@@ -362,47 +362,47 @@ flowchart TB
     N --> NS["COMPLETED"]
     R --> RF["INCOMPLETE / FAILED"]
     L --> LS["COMPLETED"]
-    RF --> REC["Khôi phục reporting"]
+    RF --> REC["Recover reporting"]
 ~~~
 
-Để sử dụng registry bền vững, ứng dụng phải cấu hình implementation lưu trữ phù hợp, chẳng hạn JDBC/JPA, database/schema và transaction manager. **Chỉ có `@ApplicationModuleListener` không tự bảo đảm đã có kho publication bền vững**. Những `@EventListener` đồng bộ thông thường cũng không nên được coi là consumer được registry bảo đảm theo cùng cơ chế transactional publication.
+To use a durable registry, the application must configure an appropriate storage implementation—such as JDBC/JPA, database/schema, and transaction manager. **Merely adding `@ApplicationModuleListener` does not guarantee a persistent publication store is configured.** Plain synchronous `@EventListener` methods should also not be assumed to receive the same transactional publication guarantees from the registry.
 
-Thông thường, publication được đăng ký trong transaction nguồn khi event được publish, rồi được đánh dấu hoàn tất sau khi listener xử lý thành công. Chi tiết trạng thái, cách lưu và cách resubmit phụ thuộc phiên bản Spring Modulith và implementation đã cấu hình.
+Typically, publications are registered in the source transaction when the event is published, then marked complete after the listener finishes successfully. Exact statuses, storage schema, and resubmission mechanisms depend on the Spring Modulith version and configured implementation.
 
-**Không giả định tất cả publication lỗi sẽ tự retry vô hạn.** Cần cấu hình/kích hoạt cơ chế khôi phục theo phiên bản đang dùng, hoặc vận hành tác vụ resubmit phù hợp. Registry giúp nhận diện việc chưa hoàn tất; nó không tự sửa logic sai trong listener.
+**Do not assume all failed publications automatically retry forever.** Configure or enable the recovery mechanism appropriate for your version, or operate a suitable resubmission job. The registry helps identify incomplete work; it does not fix broken listener logic on its own.
 
-## 9. Khi một listener lỗi, hai listener còn lại ra sao?
+## 9. When one listener fails, what happens to the other two?
 
-Giả sử `OrderConfirmed(E-100)` đã được commit. `notifications` đã gửi email, `loyalty` đã cộng điểm, nhưng `reporting` thất bại do database tạm thời không kết nối được.
+Suppose `OrderConfirmed(E-100)` has committed. `notifications` sent the email and `loyalty` awarded points, while `reporting` failed due to a temporary database outage.
 
-Với fan-out sau commit:
+With post-commit fan-out:
 
-1. Đơn hàng vẫn ở trạng thái đã xác nhận.
-2. Email và điểm thưởng đã thành công **không được coi là chưa xảy ra** chỉ vì reporting lỗi.
-3. Publication dành cho `OrderReportListener` cần được theo dõi; khi hệ thống phục hồi, đường resubmit có thể xử lý lại **đúng event E-100**.
-4. Những consumer đã hoàn tất không cần bị chạy lại chỉ vì một consumer khác thất bại, nếu cơ chế phục hồi hỗ trợ nhắm đúng publication.
-5. Nếu một consumer bị gọi lại vì crash trước thời điểm ghi completion, consumer vẫn phải **idempotent**.
+1. The order remains in the confirmed state.
+2. The email and reward points that succeeded are **not undone** simply because reporting failed.
+3. The publication for `OrderReportListener` must be tracked; once recovered, the resubmission path can reprocess **that same event E-100**.
+4. Consumers that already completed do not need to rerun just because another consumer failed, provided the recovery mechanism targets specific publications.
+5. If a consumer is re-invoked due to a crash before completion was recorded, that consumer must still be **idempotent**.
 
-Quan trọng: Event Publication Registry **không tạo cam kết exactly-once cho side effect**. Ví dụ email có thể đã gửi, rồi JVM dừng trước khi registry kịp đánh dấu publication của `notifications` hoàn tất. Khi phục hồi, listener có thể nhận lại `E-100` dù việc gửi thực tế đã diễn ra.
+Important: the Event Publication Registry **does not create an exactly-once guarantee for side effects**. For example, the email may be sent and the JVM stops before the registry marks `notifications`'s publication complete. On recovery, the listener may receive `E-100` again even though sending already occurred.
 
-Đối với mỗi consumer, nên thiết kế khóa idempotency phù hợp:
+Design an appropriate idempotency key for each consumer:
 
-| Consumer | Tác động | Khóa chống trùng thường gặp |
+| Consumer | Effect | Common deduplication key |
 | --- | --- | --- |
-| `notifications` | Một thông báo xác nhận cho mỗi đơn | `(orderId, notificationType)` |
-| `reporting` | Một lần ghi nhận từng event vào projection | `(eventId, projectionName)` |
-| `loyalty` | Một khoản thưởng cho mỗi đơn theo chính sách | `(orderId, rewardType)` |
+| `notifications` | One confirmation notification per order | `(orderId, notificationType)` |
+| `reporting` | One record of each event in the projection | `(eventId, projectionName)` |
+| `loyalty` | One reward per order under policy | `(orderId, rewardType)` |
 
-Các khóa này chỉ là mẫu; nếu nghiệp vụ cho phép gửi nhiều lần xác nhận hoặc cộng nhiều loại điểm cho cùng đơn, khóa phải được thiết kế theo **ý nghĩa từng tác động**, không áp dụng máy móc.
+These keys are only patterns; if business rules allow sending multiple confirmations or granting multiple reward types for the same order, design keys around the **meaning of each side effect** rather than applying them mechanically.
 
-Không dùng mỗi `correlationId` để chống trùng: nhiều event hợp lệ trong cùng quy trình có thể chia sẻ correlation ID. `eventId` xác định event logic; còn business key quyết định tác động nào thực sự chỉ được thực hiện một lần.
+Do not use `correlationId` alone for deduplication: multiple valid events in the same workflow can share a correlation ID. `eventId` identifies the logical event, while a business key determines which effect may truly happen only once.
 
-## 10. Ví dụ ghi idempotency với database
+## 10. Example: enforcing idempotency with a database
 
-Giả sử `reporting` phải ghi nhận mỗi event xác nhận đúng một lần. Nó có thể sở hữu một bảng projection/log riêng:
+Suppose `reporting` must record each confirmation event exactly once. It can own its own projection/log table:
 
 ~~~sql
--- Ví dụ PostgreSQL, thuộc schema do reporting sở hữu.
+-- PostgreSQL example, inside a schema owned by reporting.
 CREATE TABLE reporting.confirmed_order_events (
     event_id     UUID PRIMARY KEY,
     order_id     UUID NOT NULL,
@@ -416,54 +416,54 @@ VALUES
 ON CONFLICT (event_id) DO NOTHING;
 ~~~
 
-Nếu câu lệnh `INSERT` thực sự tạo một bản ghi mới thì mới cập nhật số liệu tổng hợp. **Thao tác ghi dấu event và tăng aggregate phải cùng transaction**, tránh trường hợp ghi đã xử lý rồi nhưng aggregate chưa được cập nhật (hoặc ngược lại).
+Only update aggregated metrics if that `INSERT` actually created a new row. **Marking the event and incrementing the aggregate must happen in the same transaction**, avoiding a state where the event is marked processed without updating the aggregate (or vice versa).
 
-Nếu projection chỉ lưu một bản ghi cho mỗi đơn đã xác nhận, unique key trên `orderId` cũng có thể hợp lý hơn. Phải quyết định dựa trên khả năng một đơn có nhiều lần xác nhận hợp lệ hay không.
+If the projection only stores one row per confirmed order, a unique key on `orderId` may make more sense. Decide based on whether an order can have multiple valid confirmations.
 
-Khi nhiều listener cùng nhận event, **mỗi listener phải có idempotency riêng cho tác động của mình**. Không nên tạo một cờ `event_processed` dùng chung toàn ứng dụng rồi cho consumer đầu tiên đánh dấu; nếu làm vậy, consumer thứ hai có thể nhầm rằng chính nó đã hoàn thành và bỏ qua xử lý.
+When multiple listeners receive an event, **each listener must manage idempotency independently for its own effect**. Never create a single application-wide `event_processed` flag marked by the first consumer; otherwise, the second consumer may falsely think it already finished and skip processing.
 
-## 11. Một event không bảo đảm thứ tự giữa các event khác
+## 11. One event does not guarantee ordering across different events
 
-Hai request có thể lần lượt tạo `OrderConfirmed(E1)` và `OrderCancelled(E2)`. Các listener sau commit có thể được lên lịch khác nhau. Một projection xử lý E2 trước E1 có nguy cơ quay về trạng thái đã xác nhận sau khi đơn thực tế bị hủy.
+Two requests might consecutively produce `OrderConfirmed(E1)` and `OrderCancelled(E2)`. Post-commit listeners may be scheduled differently. A projection processing E2 before E1 risks reverting to a confirmed state after the order was actually cancelled.
 
-Vì vậy, với listener cần duy trì **trạng thái mới nhất**, ngoài idempotency cần có chiến lược xử lý thứ tự:
+Therefore, listeners maintaining **latest state** need an ordering strategy in addition to idempotency:
 
-- Mang `aggregateVersion` hoặc một sequence tăng theo từng aggregate trong event, được cấp ở thời điểm thay đổi dữ liệu nguồn.
-- Khi cập nhật projection, chỉ nhận version mới hơn version đang lưu, dùng phép cập nhật nguyên tử hoặc optimistic locking.
-- Nếu cần chính xác từng chuyển trạng thái theo thứ tự, tổ chức xử lý tuần tự theo khóa aggregate hoặc dùng cơ chế lưu/replay có kiểm soát.
-- Không dựa vào timestamp hoặc thứ tự listener hoàn tất để suy luận thứ tự nghiệp vụ chắc chắn.
+- Carry `aggregateVersion` or a per-aggregate increasing sequence in the event, assigned when source data changes.
+- When updating projections, accept only versions newer than the stored version using an atomic update or optimistic locking.
+- If exact transition order is required, process sequentially per aggregate key or use controlled persistence/replay mechanisms.
+- Do not rely on timestamps or listener completion order to infer guaranteed business order.
 
 ~~~text
 Event E1: orderId=O-42, aggregateVersion=2, status=CONFIRMED
 Event E2: orderId=O-42, aggregateVersion=3, status=CANCELLED
 
-Projection đang ở version 3:
-    nhận lại E1 (version 2) -> bỏ qua
-    nhận E2 (version 3)     -> không đổi
+Projection is at version 3:
+    receives E1 (version 2) -> ignore
+    receives E2 (version 3) -> no change
 ~~~
 
-Một event nhiều listener và nhiều event cho cùng một aggregate là **hai vấn đề khác nhau**: vấn đề thứ nhất là fan-out độc lập; vấn đề thứ hai là thứ tự xử lý theo thời gian và version.
+One event with multiple listeners and multiple events for the same aggregate are **two different problems**: the first is independent fan-out; the second is temporal and version ordering.
 
-## 12. Khi nào không nên dùng fan-out độc lập?
+## 12. When should you NOT use independent fan-out?
 
-Một event nhiều listener phù hợp với các tác vụ phụ có thể xử lý độc lập. Nhưng có những quy trình đòi hỏi quyết định chung:
+One event with multiple listeners fits secondary tasks that can execute independently. However, some workflows require a joint decision:
 
-| Nhu cầu | Cách tổ chức gợi ý | Vì sao |
+| Need | Suggested structure | Why |
 | --- | --- | --- |
-| Gửi email và cập nhật báo cáo sau khi đơn được xác nhận | Hai listener nhận `OrderConfirmed` | Hai tác động độc lập, có thể chấp nhận xử lý muộn |
-| Gửi email sau khi điểm thưởng đã được cộng thành công | `loyalty` phát `PointsGranted`; `notifications` nghe event đó | Phản ánh đúng điều kiện tiên quyết |
-| Xác nhận đơn chỉ khi đủ hàng và thanh toán được chấp thuận | API đồng bộ hoặc quy trình trạng thái có điều phối rõ | Publisher cần kết quả để quyết định nghiệp vụ |
-| Gửi thông báo chỉ sau khi tất cả ba tác vụ phụ hoàn thành | Workflow coordinator theo dõi các kết quả riêng | Fan-out tự nó không có barrier “tất cả xong” |
+| Send email and update reports after order confirmation | Two listeners receiving `OrderConfirmed` | Two independent effects that tolerate deferred processing |
+| Send email only after reward points are successfully granted | `loyalty` publishes `PointsGranted`; `notifications` listens to it | Accurately reflects the prerequisite |
+| Confirm an order only when stock is sufficient and payment is approved | Synchronous API or explicitly orchestrated state workflow | Publisher needs results to make a business decision |
+| Send a notification only after all three side tasks complete | Workflow coordinator tracking individual outcomes | Fan-out itself has no "all done" barrier |
 
-Nếu cần biết **mọi listener đã hoàn thành**, không lấy kết luận đó từ việc `publishEvent(...)` trả về. Với xử lý async, publisher thường hoàn tất trước consumer. Registry có thể cung cấp thông tin publication, nhưng một quy trình nghiệp vụ cần barrier, timeout hoặc bù trừ phải được thiết kế rõ ràng; registry không tự biến fan-out thành một workflow engine.
+If you need to know **all listeners finished**, never infer that from `publishEvent(...)` returning. Under async execution, the publisher typically finishes before consumers. The registry provides publication visibility, while a business workflow needing a barrier, timeout, or compensation must be explicitly designed; the registry does not turn fan-out into a workflow engine.
 
-## 13. Kiểm thử một event nhiều listener
+## 13. Testing one event with multiple listeners
 
-Cần kiểm tra riêng **publisher**, **mỗi listener** và **tính độc lập khi delivery lỗi**.
+Test **the publisher**, **each listener**, and **independence under delivery failures** separately.
 
-### 13.1. Test đơn vị của publisher
+### 13.1. Unit testing the publisher
 
-Trong unit test, dùng mock `ApplicationEventPublisher` và capture payload:
+In a unit test, mock `ApplicationEventPublisher` and capture the payload:
 
 ~~~java
 package com.example.shop.orders.internal;
@@ -511,22 +511,22 @@ class OrderServiceTest {
 }
 ~~~
 
-Unit test này chỉ khẳng định publisher **phát một event** với dữ liệu đúng. Nó không chứng minh có ba listener nhận được, vì mock publisher không dispatch.
+This unit test only confirms the publisher **emits one event** with the expected data. It does not prove three listeners received it, because a mocked publisher does not dispatch events.
 
-### 13.2. Test tích hợp nhiều listener
+### 13.2. Integration testing multiple listeners
 
-Với Spring context và database kiểm thử phù hợp, xây dựng tình huống:
+With a real Spring context and test database, cover these scenarios:
 
-1. **Commit thành công:** gọi `orders.confirm(...)` qua Spring bean, commit transaction nguồn, chờ ba consumer với timeout; xác minh thông báo, báo cáo và điểm thưởng.
-2. **Rollback nguồn:** cho `orders` ném lỗi trước commit. Cả ba listener `AFTER_COMMIT` không được thực thi như thể đơn đã được xác nhận.
-3. **Một consumer lỗi:** cho reporting ném exception, để notification và loyalty hoàn tất. Kiểm tra đúng publication của reporting vẫn chưa hoàn tất theo registry cấu hình.
-4. **Khôi phục reporting:** sửa lỗi, kích hoạt cơ chế recovery/resubmit của phiên bản đang dùng; chỉ kiểm tra reporting xử lý lại `OrderConfirmed` gốc, không yêu cầu publisher tạo event mới.
-5. **Crash sau tác động:** mô phỏng nhận lại cùng event tại notifications; xác minh idempotency ngăn thông báo trùng.
-6. **Hai event ngược thứ tự:** cho projection nhận `OrderCancelled` trước `OrderConfirmed`, kiểm tra phiên bản aggregate ngăn trạng thái bị ghi lùi nếu nghiệp vụ hỗ trợ version.
+1. **Successful commit:** invoke `orders.confirm(...)` via the Spring bean, commit the source transaction, wait for all three consumers with a timeout, and assert notification, report, and loyalty points.
+2. **Source rollback:** force `orders` to throw before commit. None of the three `AFTER_COMMIT` listeners may execute as if the order were confirmed.
+3. **One consumer fails:** make reporting throw an exception while notifications and loyalty succeed. Verify that only reporting's publication remains incomplete in the configured registry.
+4. **Recover reporting:** fix the failure and trigger your version's recovery/resubmit mechanism; verify only reporting reprocesses the original `OrderConfirmed`, without asking the publisher to emit a new event.
+5. **Crash after side effect:** simulate redelivering the same event to notifications; verify idempotency prevents duplicate notifications.
+6. **Out-of-order events:** feed `OrderCancelled` before `OrderConfirmed` to the projection and verify aggregate versioning prevents stale state overwrites if supported.
 
-Chú ý test có `@Transactional` tự rollback ở cuối thường **không kích hoạt `AFTER_COMMIT`**. Cần bố trí test thực sự commit transaction nguồn, và vì `@ApplicationModuleListener` bất đồng bộ, hãy chờ kết quả theo điều kiện với timeout thay vì assert tức thời.
+Note that tests annotated with `@Transactional` automatically roll back at the end and typically **do not trigger `AFTER_COMMIT`**. Structure tests so the source transaction genuinely commits, and because `@ApplicationModuleListener` is asynchronous, wait on conditions with a timeout rather than asserting immediately.
 
-### 13.3. Kiểm tra ranh giới module
+### 13.3. Checking module boundaries
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -541,30 +541,30 @@ class ModuleArchitectureTest {
 }
 ~~~
 
-`verify()` giúp phát hiện phụ thuộc module không hợp lệ, vòng phụ thuộc và việc tham chiếu API nội bộ trong phạm vi Spring Modulith phân tích. Nó không thay thế test publication, transaction, idempotency hoặc SQL truy cập dữ liệu chéo.
+`verify()` catches invalid module dependencies, dependency cycles, and internal API references within Spring Modulith's analysis scope. It does not replace publication, transaction, idempotency, or cross-schema SQL access tests.
 
-## 14. Quan sát fan-out trong vận hành
+## 14. Observing fan-out in production
 
-Khi một event có ba listener, câu hỏi “**event đã thành công chưa?**” không thể trả lời chỉ bằng một boolean của publisher. Nên quan sát ít nhất ba nhóm thông tin:
+When an event has three listeners, the question "**did the event succeed?**" cannot be answered with a single boolean from the publisher. Observe at least three groups of signals:
 
-| Thông tin | Mục đích |
+| Information | Purpose |
 | --- | --- |
-| `eventId` và `correlationId` | Tìm event gốc, log publisher và các lần retry |
-| Tên listener/consumer cùng trạng thái publication | Biết subscriber nào đã hoàn tất, subscriber nào còn lỗi |
-| Thời gian xử lý, số lần retry, lỗi và độ tuổi publication | Phát hiện consumer chậm, lỗi kéo dài hoặc executor nghẽn |
+| `eventId` and `correlationId` | Locate the source event, publisher logs, and retry attempts |
+| Listener/consumer name and publication status | See which subscribers finished and which are still failing |
+| Processing duration, retry count, error, and publication age | Spot slow consumers, persistent failures, or congested executors |
 
-Ví dụ log consumer:
+Example consumer log:
 
 ~~~java
 log.info("Processing OrderConfirmed eventId={} correlationId={} listener={}",
         event.eventId(), event.correlationId(), "reporting");
 ~~~
 
-Với listener async, `MDC` hay `ThreadLocal` từ HTTP thread gốc không tự nhiên được đảm bảo tồn tại trong thread mới. Muốn liên kết log sau commit và sau restart, cần đặt ID trong event và thiết lập lại logging context trong listener hoặc dùng propagation/instrumentation phù hợp.
+With async listeners, `MDC` or `ThreadLocal` values from the original HTTP thread are not guaranteed to carry over to the new thread. To correlate logs after commit and after restarts, put IDs inside the event and re-populate logging context in listeners or use appropriate propagation/instrumentation.
 
-Không dùng UUID `eventId` hay `correlationId` làm metric labels cho từng time series, vì cardinality sẽ tăng rất lớn. Dùng tên event, listener, trạng thái và loại lỗi làm metric tags; tra cứu ID chi tiết trong log hoặc trace.
+Do not use UUIDs like `eventId` or `correlationId` as metric labels for time series, as cardinality will explode. Use event name, listener name, status, and error category as metric tags, and look up specific IDs in logs or traces.
 
-Một cách trình bày trạng thái vận hành có ích:
+A helpful operational status view:
 
 ~~~text
 OrderConfirmed eventId=E-100, orderId=O-42
@@ -572,41 +572,41 @@ OrderConfirmed eventId=E-100, orderId=O-42
   reporting:     INCOMPLETE (database timeout)
   loyalty:       COMPLETED
 
-Action: kiểm tra lỗi reporting và resubmit publication của reporting
+Action: inspect reporting error and resubmit reporting publication
 ~~~
 
-Đây là bảng trạng thái **minh họa**; không phải lược đồ bảng hoặc tên enum chính thức mà mọi backend Event Publication Registry đều sử dụng.
+This status summary is **illustrative**; it is not an official table schema or enum naming used by all Event Publication Registry backends.
 
-## 15. Bài thực hành: thêm consumer mà không sửa orders
+## 15. Practice exercise: adding a consumer without modifying orders
 
-Tạo hệ thống Spring Modulith gồm `orders`, `notifications`, `reporting` và `loyalty`. Một lần xác nhận đơn phát đúng một `OrderConfirmed`.
+Create a Spring Modulith system with `orders`, `notifications`, `reporting`, and `loyalty`. Confirming an order emits exactly one `OrderConfirmed`.
 
-Yêu cầu:
+Requirements:
 
-1. Viết record `OrderConfirmed` trong API của `orders`, có `eventId`, `correlationId`, `orderId` và `occurredAt`.
-2. Viết `OrderService.confirm(...)` với `@Transactional`; kiểm tra chuyển trạng thái hợp lệ trước khi publish.
-3. Tạo ba bean listener `@ApplicationModuleListener` trong ba module nhận, tất cả dùng cùng event nhưng ghi các dữ liệu riêng.
-4. Chọn idempotency key cho mỗi consumer; giải thích vì sao không dùng một cờ `processed` chung cho cả ba.
-5. Cấu hình Event Publication Registry bền vững và quan sát ba publication của một event khi dùng các listener được registry theo dõi.
-6. Chủ động làm `reporting` thất bại, kiểm tra hai consumer còn lại vẫn thành công và đơn vẫn đã xác nhận.
-7. Phục hồi reporting qua đường retry/resubmit đã cấu hình, giữ nguyên `eventId` gốc và đảm bảo projection không ghi trùng.
-8. Chạy kiểm tra cấu trúc `ApplicationModules.verify()`, xác nhận `orders` không import implementation của consumer.
+1. Write the `OrderConfirmed` record in `orders`'s API with `eventId`, `correlationId`, `orderId`, and `occurredAt`.
+2. Write `OrderService.confirm(...)` with `@Transactional`; validate the state transition before publishing.
+3. Create three `@ApplicationModuleListener` beans in the three receiving modules, all consuming the same event while writing to their own data stores.
+4. Choose an idempotency key for each consumer; explain why a single shared `processed` flag must not be used for all three.
+5. Configure a persistent Event Publication Registry and observe three publications for one event when using tracked listeners.
+6. Intentionally fail `reporting`, verify the other two consumers still succeed and the order remains confirmed.
+7. Recover reporting through the configured retry/resubmit path, preserving the original `eventId` and ensuring the projection does not record duplicates.
+8. Run `ApplicationModules.verify()` and confirm `orders` imports no consumer implementations.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-- Một `OrderConfirmed` được ba listener nhận có phải là ba event khác nhau không?
-- Nếu reporting lỗi sau commit, có nên gọi lại `OrderService.confirm(...)` để phát event mới không?
-- Vì sao `@Order` không nên được dùng làm cơ chế bảo đảm thứ tự hoàn tất của các listener async?
-- Nếu notifications đã gửi email rồi JVM dừng trước khi ghi completion, điều gì ngăn việc gửi lại email khi resubmit?
-- Nếu cần notification chỉ chạy sau khi loyalty cộng điểm thành công, nên thay đổi loại event hoặc thiết kế quy trình thế nào?
+- Are three listeners receiving a single `OrderConfirmed` receiving three different events?
+- If reporting fails after commit, should you re-invoke `OrderService.confirm(...)` to emit a new event?
+- Why should `@Order` not be used to guarantee completion order of async listeners?
+- If notifications sends an email and the JVM stops before marking completion, what prevents sending the email again on resubmission?
+- If notification may only run after loyalty succeeds in awarding points, how should you change event types or workflow design?
 
-## 16. Ghi nhớ
+## 16. Key takeaways
 
-**Một event nhiều listener** là cách fan-out một sự thật nghiệp vụ tới nhiều module độc lập. Publisher chỉ biết `ApplicationEventPublisher` và event thuộc API công khai; consumer biết kiểu event nhưng tự sở hữu dữ liệu và hành vi. Số consumer có thể tăng mà không phải thêm các lời gọi trực tiếp từ module phát.
+**One event, multiple listeners** is the pattern for fanning out a business fact to multiple independent modules. The publisher only knows `ApplicationEventPublisher` and events in its public API; consumers know the event type while owning their own data and behavior. The number of consumers can grow without adding direct calls from the publishing module.
 
-Trong Spring Modulith, `@ApplicationModuleListener` phù hợp với tác vụ phụ sau commit vì chạy bất đồng bộ trong transaction mới. Tuy nhiên, nhiều listener **không tạo thứ tự hoàn tất cố định hoặc bảo đảm tất cả cùng thành công**. Khi cần độ tin cậy, phải cấu hình Event Publication Registry bền vững, quan sát publication theo từng consumer, thiết kế retry có kiểm soát và idempotency riêng của mỗi listener. Khi cần phụ thuộc kết quả giữa các bước, dùng event nối tiếp hoặc một quy trình điều phối có trạng thái rõ ràng.
+In Spring Modulith, `@ApplicationModuleListener` fits post-commit side tasks because it runs asynchronously in a new transaction. However, multiple listeners **do not create a fixed completion order or guarantee all succeed together**. When reliability matters, configure a persistent Event Publication Registry, monitor publications per consumer, and design controlled retries and per-listener idempotency. When steps depend on each other's outcomes, use chained events or an explicit stateful orchestration workflow.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
 - [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Framework — Application Events](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html#context-functionality-events)

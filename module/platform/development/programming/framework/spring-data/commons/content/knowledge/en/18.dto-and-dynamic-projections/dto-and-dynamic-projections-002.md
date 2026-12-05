@@ -1,25 +1,25 @@
-# Java record cho mô hình đọc bất biến
+# Java Records for Immutable Read Models
 
-Trong chương **DTO và projection động** của Spring Data Commons (`SPRING_DATA_COMMONS`), Java record là một cách khai báo kiểu dữ liệu đọc có cấu trúc rõ ràng. Một record có thể biểu diễn vài trường cần cho màn hình, một dòng báo cáo hoặc kết quả query, thay vì đưa toàn bộ aggregate cho caller.
+In the **DTOs and Dynamic Projections** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`), a Java record is a way to declare a read data type with a clear structure. A record can represent a few fields needed for a screen, a report row, or a query result, instead of exposing the entire aggregate to the caller.
 
-Điểm quan trọng là **record giữ cố định các component của chính nó, nhưng không tự làm mọi đối tượng được tham chiếu trở thành bất biến**. Để có một mô hình đọc ổn định, cần chọn kiểu component, constructor và cách truy vấn phù hợp.
+The key point is that **a record keeps its own components fixed, but it does not automatically make every referenced object immutable**. To achieve a stable read model, you need to choose appropriate component types, constructors, and querying approaches.
 
-Ví dụ trong bài dùng Java 17. Các query JPA được ghi rõ là ví dụ của Spring Data JPA; Commons cung cấp abstraction projection, còn việc chọn trường và tạo kết quả phụ thuộc module store.
+The examples in this lesson use Java 17. The JPA queries are explicitly noted as Spring Data JPA examples; Commons provides the projection abstraction, while field selection and result creation depend on the store module.
 
-## 1. Mô hình đọc nên biểu diễn nhu cầu sử dụng
+## 1. A read model should reflect usage needs
 
-Giả sử một hệ thống có aggregate `PurchaseOrder` với:
+Suppose a system has a `PurchaseOrder` aggregate with:
 
-| Thuộc tính | Kiểu Java | Vai trò |
+| Property | Java type | Role |
 | --- | --- | --- |
-| `id` | `Long` | Định danh đơn. |
-| `tenantId` | `String` | Phạm vi tenant. |
-| `orderNumber` | `String` | Số đơn hiển thị. |
-| `total` | `BigDecimal` | Tổng tiền. |
-| `createdAt` | `Instant` | Thời điểm tạo. |
-| Các quan hệ và dữ liệu khác | Tùy domain | Phục vụ xử lý nghiệp vụ. |
+| `id` | `Long` | Order identifier. |
+| `tenantId` | `String` | Tenant scope. |
+| `orderNumber` | `String` | Display order number. |
+| `total` | `BigDecimal` | Total amount. |
+| `createdAt` | `Instant` | Creation timestamp. |
+| Other relationships and data | Domain-dependent | Used for business processing. |
 
-Màn hình danh sách chỉ cần ID, số đơn, tổng tiền và thời điểm tạo. Một mô hình đọc có thể khai báo:
+A list screen only needs the ID, order number, total amount, and creation timestamp. A read model can be declared as:
 
 ```java
 package example.order.read;
@@ -35,36 +35,36 @@ public record OrderSummary(
 ) {}
 ```
 
-Record không cần giữ tenant, collection dòng hàng hoặc entity khách hàng nếu caller không cần đọc chúng. Điều kiện tenant vẫn thuộc query; việc bỏ component tenant khỏi DTO không thay thế điều kiện chọn dữ liệu.
+The record does not need to hold the tenant, line-item collections, or customer entity if the caller does not need to read them. The tenant filter still belongs to the query; omitting the tenant component from the DTO does not replace the data selection predicate.
 
-Có thể hình dung đường đọc:
+You can visualize the read path as:
 
 ```text
 Store
-  -> query chọn dữ liệu cho use case
-  -> constructor OrderSummary
-  -> caller đọc giá trị đã nhận
+  -> query selects data for the use case
+  -> OrderSummary constructor
+  -> caller reads the received values
 ```
 
-Đường ghi có thể dùng aggregate và các quy tắc nghiệp vụ riêng. Cùng một ID không có nghĩa hai kiểu dữ liệu phải có cùng cấu trúc hay trách nhiệm.
+The write path can use the aggregate and its own business rules. Sharing the same ID does not mean the two data types must have the same structure or responsibilities.
 
-## 2. Record cung cấp sẵn những gì?
+## 2. What does a record provide out of the box?
 
-Với khai báo trên, Java cung cấp các thành phần tiêu biểu:
+With the declaration above, Java provides these standard members:
 
-| Thành phần | Ví dụ |
+| Member | Example |
 | --- | --- |
-| Field `private final` cho mỗi component | Field lưu `orderNumber`. |
+| `private final` field for each component | Field storing `orderNumber`. |
 | Canonical constructor | `new OrderSummary(id, number, total, createdAt)`. |
-| Accessor theo tên component | `summary.orderNumber()`. |
-| So sánh và mã băm theo component | `equals(...)`, `hashCode()`. |
-| Biểu diễn chuỗi chứa tên và giá trị component | `toString()`. |
+| Accessors named after components | `summary.orderNumber()`. |
+| Component-based equality and hash code | `equals(...)`, `hashCode()`. |
+| String representation containing component names and values | `toString()`. |
 
-Record class là final. Accessor được sinh có tên `id()`, `total()`, không phải `getId()` hay `getTotal()` theo kiểu JavaBean.
+A record class is final. The generated accessors are named `id()`, `total()`, not JavaBean-style `getId()` or `getTotal()`.
 
-Những quy tắc ngôn ngữ này được trình bày trong [Java 17: Record Classes](https://docs.oracle.com/en/java/javase/17/language/records.html).
+These language rules are covered in [Java 17: Record Classes](https://docs.oracle.com/en/java/javase/17/language/records.html).
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 OrderSummary summary = new OrderSummary(
@@ -78,15 +78,15 @@ System.out.println(summary.orderNumber());
 System.out.println(summary.total());
 ```
 
-Không có setter do compiler sinh ra. Nếu cần một kết quả khác, ứng dụng tạo instance mới theo hợp đồng của mô hình đọc; record không tự cung cấp method `withTotal(...)` hoặc cơ chế cập nhật store.
+No setters are generated by the compiler. If a different result is needed, the application creates a new instance according to the read model's contract; a record does not automatically provide a `withTotal(...)` method or a mechanism to update the store.
 
-Một method thuần tính toán có thể đặt trong record nếu nó chỉ dựa vào các component. Tuy nhiên, không nên biến DTO đọc thành nơi điều phối repository hoặc các tác động nghiệp vụ.
+A purely computational method can be placed in a record if it depends only on its components. However, a read DTO should not be turned into a place that orchestrates repositories or business side effects.
 
-## 3. Bất biến nông khác với bất biến của toàn bộ object graph
+## 3. Shallow immutability differs from immutability of the entire object graph
 
-[API java.lang.Record](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Record.html) mô tả record là một kiểu chứa dữ liệu bất biến nông. Field final ngăn thay tham chiếu sau khi instance được tạo; nó không ngăn đối tượng mà field trỏ tới thay đổi.
+The [java.lang.Record API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Record.html) describes a record as a shallowly immutable data carrier. Final fields prevent reassigning references after the instance is created; they do not prevent the objects those fields point to from mutating.
 
-Ví dụ chưa đạt mục tiêu:
+An example that falls short of the goal:
 
 ```java
 import java.util.ArrayList;
@@ -104,28 +104,28 @@ input.add("manual-review");
 System.out.println(tags.tags().size()); // 2
 ```
 
-Không có setter nào được gọi trên `OrderTags`, nhưng trạng thái quan sát được vẫn đổi vì record và caller cùng giữ một list có thể sửa.
+No setter was called on `OrderTags`, yet the observable state still changed because the record and the caller share the same mutable list.
 
-Caller còn có thể sửa trực tiếp qua accessor:
+The caller can also mutate it directly through the accessor:
 
 ```java
 tags.tags().clear();
 ```
 
-Với mô hình đọc bất biến, cần xét cả các thành phần lồng bên trong:
+For an immutable read model, nested members must also be considered:
 
-| Kiểu component | Điều cần xác định |
+| Component type | What to check |
 | --- | --- |
-| `String`, `Long`, `Instant`, `BigDecimal` | Là các kiểu giá trị phù hợp cho ví dụ bất biến này. |
-| `List<T>`, `Map<K, V>` | Có cần snapshot collection và hạn chế sửa không? Phần tử có mutable không? |
-| `byte[]` hoặc một mảng khác | Caller có thể sửa nội dung; final chỉ giữ nguyên tham chiếu mảng. |
-| Entity hoặc đối tượng domain có trạng thái thay đổi | Record có thể vẫn phụ thuộc object graph đang sống và quan hệ lazy. |
+| `String`, `Long`, `Instant`, `BigDecimal` | Value types suitable for this immutability example. |
+| `List<T>`, `Map<K, V>` | Do we need a collection snapshot and unmodifiability? Are the elements mutable? |
+| `byte[]` or another array | Callers can mutate contents; `final` only keeps the array reference constant. |
+| Entity or domain object with mutable state | The record may still depend on a live object graph and lazy relationships. |
 
-Vì vậy, record chứa toàn bộ entity không có cùng tính chất với record chứa các scalar đã được đọc đầy đủ.
+Therefore, a record holding an entire entity does not share the same properties as a record holding fully materialized scalars.
 
-## 4. Bảo vệ collection bằng compact constructor
+## 4. Protecting collections with a compact constructor
 
-Có thể sửa hợp đồng của `OrderTags` để constructor giữ một snapshot không cho sửa collection:
+You can tighten the `OrderTags` contract so the constructor keeps an unmodifiable snapshot of the collection:
 
 ```java
 import java.util.List;
@@ -145,11 +145,11 @@ public record OrderTags(
 }
 ```
 
-Đây là phiên bản thay thế cho record đơn giản ở phần trước. Trong compact constructor, Java tự gán các tham số component vào field sau khi phần thân hoàn tất. Dòng `tags = ...` thay giá trị tham số sẽ được gán; không cần viết `this.tags = ...`.
+This is an alternative version of the simple record from the previous section. In a compact constructor, Java automatically assigns the component parameters to fields after the body finishes. The line `tags = ...` reassigns the parameter value that will be stored; there is no need to write `this.tags = ...`.
 
-Theo hợp đồng [List.copyOf](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)), list kết quả không cho thêm, xóa hoặc thay phần tử và không phản ánh các thay đổi sau đó của collection đầu vào. Method này không nhận phần tử null.
+Under the [List.copyOf](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)) contract, the resulting list does not allow adding, removing, or replacing elements and does not reflect subsequent changes to the input collection. This method does not accept null elements.
 
-Với bản thay thế:
+With the updated version:
 
 ```java
 List<String> input = new ArrayList<>();
@@ -161,15 +161,15 @@ input.clear();
 
 System.out.println(snapshot.tags().size()); // 1
 
-// Ném UnsupportedOperationException:
+// Throws UnsupportedOperationException:
 // snapshot.tags().add("new-tag");
 ```
 
-Không cần giả định `copyOf` luôn cấp phát một list mới; điều cần dựa vào là hợp đồng snapshot và không cho sửa.
+There is no need to assume `copyOf` always allocates a new list; what matters is the unmodifiable snapshot contract.
 
-Đây vẫn là sao chép nông các phần tử. Nếu `T` là một đối tượng mutable, việc sửa một phần tử có thể tiếp tục làm dữ liệu quan sát được thay đổi.
+This is still a shallow copy of the elements. If `T` is a mutable object, mutating an element can still alter the observable data.
 
-Một mô hình đọc có collection nên chọn cả phần tử theo hướng giá trị:
+A read model with a collection should also choose value-oriented elements:
 
 ```java
 import java.math.BigDecimal;
@@ -199,17 +199,17 @@ public record OrderLines(
 }
 ```
 
-Trong thiết kế này, `LineRow` chỉ chứa giá trị không đổi, còn collection được bảo vệ tại constructor. Nếu sau đó thêm một component mutable vào `LineRow`, cần đánh giá lại giả định bất biến của toàn bộ mô hình.
+In this design, `LineRow` holds only immutable values, while the collection is guarded in the constructor. If a mutable component is later added to `LineRow`, the immutability assumptions of the entire model must be re-evaluated.
 
-## 5. Constructor diễn đạt hợp đồng null và dữ liệu hợp lệ
+## 5. Constructors express nullability and validity contracts
 
-Record đơn giản không tự cấm null. Có thể viết:
+A plain record does not automatically forbid nulls. You can write:
 
 ```java
 new OrderSummary(null, null, null, null);
 ```
 
-Nếu đó không phải một kết quả hợp lệ cho use case, constructor cần diễn đạt rõ. Phiên bản sau thay cho `OrderSummary` ban đầu, với giả định bốn giá trị là bắt buộc:
+If that is not a valid result for the use case, the constructor needs to state that explicitly. The following version replaces the initial `OrderSummary`, assuming all four values are required:
 
 ```java
 package example.order.read;
@@ -240,24 +240,24 @@ public record OrderSummary(
 }
 ```
 
-Compact constructor vẫn là canonical constructor theo cùng danh sách component; không phải một constructor rỗng cần được framework gọi trước rồi mới điền field.
+A compact constructor is still the canonical constructor with the same component list; it is not an empty constructor for a framework to invoke first and populate fields later.
 
-Quy tắc này cần khớp query:
+These rules must match the query:
 
-- Nếu query dùng left join và giá trị có thể thiếu, component hoặc mô hình kết quả phải cho phép tình huống đó.
-- Nếu một scalar nullable được map vào primitive như `long`, primitive không biểu diễn được null.
-- Không tự đổi null thành số không nếu nghiệp vụ phân biệt “không có dữ liệu” với “giá trị bằng không”.
-- Nếu constructor từ chối dữ liệu, việc tạo DTO từ kết quả query có thể thất bại.
+- If a query uses a left join and a value may be missing, the component or result model must allow for that case.
+- If a nullable scalar is mapped to a primitive such as `long`, the primitive cannot represent null.
+- Do not silently turn null into zero if the domain distinguishes between "no data" and "value is zero".
+- If the constructor rejects the data, constructing the DTO from the query result can fail.
 
-Constructor của DTO bảo vệ hợp đồng kết quả đọc. Nó không thay thế validation đầy đủ của một lệnh tạo hoặc sửa aggregate.
+A DTO's constructor protects the read-result contract. It does not replace full validation for a command that creates or modifies an aggregate.
 
-Cũng cần thận trọng với chuẩn hóa dữ liệu trong constructor. Việc tự cắt chuỗi hoặc đổi scale có thể làm mô hình không còn phản ánh chính xác giá trị query; chỉ làm khi đó là quy tắc đã chọn cho use case.
+Also be careful with data normalization inside the constructor. Implicitly trimming strings or changing scale can cause the model to no longer reflect the exact query values; only do so when that is a deliberate rule for the use case.
 
-## 6. Record phù hợp với class-based projection của Spring Data
+## 6. Records fit Spring Data's class-based projections
 
-Class-based projection nhận dữ liệu bằng constructor, thay vì tạo proxy triển khai interface đọc. Record thường thuận tiện vì khai báo component cung cấp một canonical constructor và ngữ nghĩa giá trị rõ ràng.
+Class-based projections receive data via a constructor instead of generating a proxy that implements a read interface. Records are often convenient because declaring components provides a canonical constructor and clear value semantics.
 
-Ví dụ repository, trong module có hỗ trợ class-based projection tương ứng:
+Repository example, in a module that supports the corresponding class-based projection:
 
 ```java
 import java.util.List;
@@ -273,19 +273,19 @@ public interface OrderReadRepository
 }
 ```
 
-Ví dụ giả định `OrderSummary` được import từ `example.order.read`; các component `id`, `orderNumber`, `total`, `createdAt` khớp thuộc tính root của `PurchaseOrder`.
+The example assumes `OrderSummary` is imported from `example.order.read`; the components `id`, `orderNumber`, `total`, and `createdAt` match root properties of `PurchaseOrder`.
 
-Tên và kiểu đầu vào constructor có vai trò trong việc xác định dữ liệu projection. Đổi tên component thành `displayNumber` trong khi entity chỉ có `orderNumber` không tự tạo một phép đổi tên cho derived query.
+Constructor input names and types play a role in determining projection data. Renaming a component to `displayNumber` when the entity only has `orderNumber` does not automatically create a property alias for derived queries.
 
-Cơ chế class-based projection và cách chọn trường theo constructor được mô tả trong [Spring Data Commons: Class-based Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.dtos).
+The class-based projection mechanism and constructor-based field selection are described in [Spring Data Commons: Class-based Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.dtos).
 
-Với ví dụ đơn giản, không cần thêm constructor không tham số hoặc setter để “giúp framework điền DTO”. Giữ đường tạo dữ liệu rõ ràng bằng constructor phù hợp.
+For simple cases, there is no need to add a no-arg constructor or setters to "help the framework populate the DTO". Keep the instantiation path clear with an appropriate constructor.
 
-Nếu sử dụng nhiều constructor, factory hoặc cơ chế mapping tùy biến, phải kiểm tra quy tắc chọn constructor ở module và đường query cụ thể. Không thêm `@PersistenceCreator` theo thói quen mà chưa xác định nó cần giải quyết điều gì.
+If using multiple constructors, factories, or custom mapping mechanisms, you must check the constructor-selection rules for the specific module and query path. Do not add `@PersistenceCreator` out of habit without identifying what problem it is meant to solve.
 
-## 7. Ví dụ JPA với selection và constructor tường minh
+## 7. JPA example with explicit selection and constructor
 
-Trong JPA, có thể viết JPQL constructor expression để chỉ rõ dữ liệu tạo record:
+In JPA, you can write a JPQL constructor expression to explicitly specify the data used to create the record:
 
 ```java
 import java.util.List;
@@ -316,9 +316,9 @@ public interface JpaOrderReadRepository
 }
 ```
 
-Entity name của ví dụ là `PurchaseOrder`. Constructor expression dùng tên đầy đủ của record và thứ tự tham số đúng với canonical constructor. Kiểu của các biểu thức select cần tương thích với kiểu tham số.
+The entity name in the example is `PurchaseOrder`. The constructor expression uses the record's fully qualified name and parameter order matching the canonical constructor. The types of the select expressions must be compatible with the parameter types.
 
-Một lời gọi lấy phần kết quả có giới hạn:
+A call fetching a bounded slice of results:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -329,33 +329,33 @@ List<OrderSummary> rows = repository.findRows(
 );
 ```
 
-Danh sách trả về không mang metadata tổng số như `Page`. Ví dụ dùng thứ tự trong JPQL và một `PageRequest` không bổ sung sort.
+The returned list does not carry total-count metadata like `Page`. The example uses ordering inside JPQL and a `PageRequest` without additional sorting.
 
-Không thêm alias `as ...` vào từng đối số bên trong constructor expression để kỳ vọng nó đổi tên component. Các cân nhắc cho constructor expression và DTO projection được trình bày tại [Spring Data JPA: Projections](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html#projections.jpa).
+Do not add `as ...` aliases to individual arguments inside a constructor expression expecting it to rename components. Considerations for constructor expressions and DTO projections are covered in [Spring Data JPA: Projections](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html#projections.jpa).
 
-Record là đối tượng kết quả Java. Nó không tự sửa kiểu trả về của một biểu thức aggregate, không làm mọi native query có thể map tùy ý và không tự biến tên cột thành tên component trong mọi cơ chế mapping.
+A record is a Java result object. It does not automatically fix the return type of an aggregate expression, make every native query arbitrarily mappable, or turn column names into component names across every mapping mechanism.
 
-Nếu thay JPQL bằng native SQL hoặc query của store khác, cần xác định lại thứ tự, kiểu, tên trường và cách module tạo DTO.
+If replacing JPQL with native SQL or a query for another store, you must re-verify the order, types, field names, and how the module constructs the DTO.
 
-## 8. Projection trực tiếp khác với map entity thành record
+## 8. Direct projection differs from mapping entities to records
 
-Hai đường sau có thể cho cùng dữ liệu cuối nhưng khác lượng dữ liệu phải tải:
+The following two paths can yield the same final data while loading different amounts of data:
 
 ```text
-Đường A:
-query trả đúng các giá trị cần
-  -> tạo OrderSummary
+Path A:
+query returns only the needed values
+  -> construct OrderSummary
 
-Đường B:
-query trả entity
-  -> có thể tải thêm trạng thái hoặc quan hệ
-  -> ứng dụng đọc getter
+Path B:
+query returns entity
+  -> may load extra state or relationships
+  -> application reads getters
   -> new OrderSummary(...)
 ```
 
-Chuyển một entity đã tải đầy đủ thành record ở cuối không làm query trước đó nhỏ lại.
+Converting an already fully loaded entity into a record at the end does not shrink the preceding query.
 
-Khi cần lắp mô hình đọc từ entity, hãy lấy các giá trị cần thiết trong phạm vi tài nguyên phù hợp. Ví dụ một hàm chuyển đổi:
+When you need to assemble a read model from an entity, extract the required values within the appropriate resource scope. Example of a conversion helper:
 
 ```java
 private OrderSummary toSummary(PurchaseOrder order) {
@@ -368,15 +368,15 @@ private OrderSummary toSummary(PurchaseOrder order) {
 }
 ```
 
-Nếu thay các scalar bằng `Customer` entity hoặc một collection lazy, kết quả record vẫn có thể phụ thuộc persistence context. Muốn một kết quả đọc tự chứa, nên chuyển dữ liệu liên quan thành các giá trị hoặc record con đã tạo đầy đủ.
+If scalars are replaced with a `Customer` entity or a lazy collection, the resulting record can still depend on the persistence context. To obtain a self-contained read result, convert related data into plain values or fully constructed child records.
 
-Trong JPA, có thể đặt đơn vị công việc đọc tại service có giao dịch phù hợp rồi trả kết quả giá trị. Cách xác định phạm vi service được giải thích trong [Spring Data JPA: Transactionality](https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html).
+In JPA, a read unit of work can be placed in a service with an appropriate transaction and return value results. How to scope services is explained in [Spring Data JPA: Transactionality](https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html).
 
-Bản thân từ khóa `record` không mở giao dịch và không giải quyết việc getter entity cần thêm truy vấn.
+The `record` keyword itself does not open a transaction and does not prevent entity getters from triggering additional queries.
 
-## 9. Record lồng nhau cần cách tạo dữ liệu rõ ràng
+## 9. Nested records require an explicit construction approach
 
-Có thể khai báo mô hình đọc Java gồm record con:
+You can declare a Java read model composed of nested records:
 
 ```java
 public record CustomerLabel(
@@ -393,9 +393,9 @@ public record OrderCard(
 ) {}
 ```
 
-Đây là cấu trúc Java hợp lệ. Tuy nhiên, không suy ra repository tự dựng `CustomerLabel` theo cùng cơ chế proxy đệ quy của interface projection.
+This is valid Java structure. However, do not infer that a repository will automatically assemble `CustomerLabel` using the same recursive proxy mechanism as interface projections.
 
-Ứng dụng có thể truy vấn một kết quả phẳng rồi tạo cây giá trị:
+An application can query a flat result and then build the value tree:
 
 ```java
 CustomerLabel customer = customerId == null
@@ -409,13 +409,13 @@ OrderCard card = new OrderCard(
 );
 ```
 
-Các biến trong ví dụ đại diện cho scalar đã được query hoặc mapping lấy ra. Nếu dữ liệu khách hàng là tùy chọn, quy tắc phân biệt “không có khách hàng” cần được thiết kế, chẳng hạn dựa vào ID.
+The variables in the example represent scalars already extracted by a query or mapping. If customer data is optional, the rule for distinguishing "no customer" must be designed explicitly, such as checking the ID.
 
-Một record con không chứa entity giúp hợp đồng dữ liệu rõ hơn, nhưng số lượng root và phần tử collection vẫn cần giới hạn theo use case. Tính bất biến không phải giới hạn số byte hoặc số phần tử trong kết quả.
+A child record free of entities makes the data contract clearer, yet the number of root rows and collection elements still must be bounded per use case. Immutability is not a bound on byte size or element count in the result.
 
-## 10. Equality của record là equality của toàn bộ component
+## 10. Record equality is equality of all components
 
-Record không mặc định so sánh chỉ theo ID nghiệp vụ. Với cùng một ID, hai snapshot có giá trị khác vẫn là hai giá trị khác nhau:
+A record does not default to comparing only by business ID. With the same ID, two snapshots with different values are still two distinct values:
 
 ```java
 Instant createdAt = Instant.parse("2026-01-10T09:00:00Z");
@@ -437,19 +437,19 @@ OrderSummary after = new OrderSummary(
 System.out.println(before.equals(after)); // false
 ```
 
-Điều đó phù hợp với nhiều mô hình đọc: kết quả thay đổi khi một component thay đổi. Nếu cần lập bảng theo định danh, có thể dùng ID làm key thay vì coi toàn bộ record là identity của aggregate.
+That fits many read models: the result changes when a component changes. If you need to index by identifier, use the ID as the key rather than treating the entire record as aggregate identity.
 
-Với `BigDecimal`, `equals` còn xét scale. Chẳng hạn `10.0` và `10.00` so sánh bằng nhau về giá trị số qua `compareTo`, nhưng `equals` trả false. Quy tắc này được nêu trong [API BigDecimal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/math/BigDecimal.html).
+With `BigDecimal`, `equals` also considers scale. For example, `10.0` and `10.00` compare as numerically equal via `compareTo`, yet `equals` returns false. This rule is documented in the [BigDecimal API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/math/BigDecimal.html).
 
-Vì equality của record dựa trên component, hai record chứa hai giá trị tiền đó cũng có thể khác nhau. Nếu nghiệp vụ muốn một dạng tiền chuẩn, hãy xác định cách chuẩn hóa nhất quán thay vì giả định record tự bỏ qua scale.
+Because record equality is component-based, two records holding those two monetary values can also differ. If the domain expects a canonical monetary form, define a consistent normalization rule instead of assuming records ignore scale.
 
-Collection mutable còn có thể làm nội dung tham gia `equals` và `hashCode` thay đổi sau khi instance được đưa vào map hoặc set. Với mảng, equality mặc định của component cũng không tự trở thành phép so sánh sâu nội dung mảng.
+Mutable collections can also cause contents participating in `equals` and `hashCode` to change after an instance is placed in a map or set. For arrays, default component equality also does not become deep array-content comparison.
 
-Những điểm đó là lý do chọn component bất biến và hợp đồng giá trị rõ ràng ngay từ đầu.
+These points are why immutable components and clear value contracts should be chosen from the start.
 
-## 11. Record cũng có thể làm kiểu đích của projection động
+## 11. Records can also serve as targets for dynamic projections
 
-Một method có thể cho caller chọn kiểu đọc, nếu module hỗ trợ dynamic projection cho query đó:
+A method can let callers choose the read type if the module supports dynamic projections for that query:
 
 ```java
 import java.util.List;
@@ -466,7 +466,7 @@ public interface DynamicOrderReadRepository
 }
 ```
 
-Caller chọn record:
+The caller selects the record:
 
 ```java
 List<OrderSummary> summaries = repository.findByTenantId(
@@ -475,70 +475,70 @@ List<OrderSummary> summaries = repository.findByTenantId(
 );
 ```
 
-Chọn kiểu đích không thay đổi điều kiện tenant của query và không cho phép yêu cầu một record tùy ý có component không khớp dữ liệu nguồn.
+Choosing the target type does not alter the query's tenant filter and does not allow requesting an arbitrary record whose components do not match the source data.
 
-Phần generic `T` và `Class<T>` nối kiểu trả về với kiểu đích. Không truyền raw `Class` rồi ép kiểu collection để che một hợp đồng mapping không phù hợp.
+The generic `T` and `Class<T>` tie the return type to the target type. Do not pass a raw `Class` and cast the collection to mask an incompatible mapping contract.
 
-Dynamic projection chỉ là cách lựa chọn mô hình đọc khi gọi repository. Một service vẫn có thể công bố một phương thức có kiểu trả về cố định `List<OrderSummary>` cho use case cụ thể.
+Dynamic projections are just a way to select the read model when invoking the repository. A service can still expose a method with a fixed `List<OrderSummary>` return type for a specific use case.
 
-## 12. Phân biệt DTO record với kiểu persistent của từng store
+## 12. Distinguishing DTO records from store-specific persistent types
 
-Trong các ví dụ JPA, `OrderSummary` là DTO kết quả query; `PurchaseOrder` là kiểu persistent riêng. Sửa dữ liệu bằng cách tạo một record mới không tự cập nhật entity hoặc database.
+In the JPA examples, `OrderSummary` is a query-result DTO; `PurchaseOrder` is a separate persistent type. Modifying data by creating a new record does not automatically update the entity or database.
 
-Nếu caller muốn đổi tổng tiền của đơn, đó là một lệnh nghiệp vụ: xác định aggregate, quyền thao tác, quy tắc tính tiền và yêu cầu đồng thời. DTO đọc có thể cung cấp ID cho bước tiếp theo nhưng không thay thế giao thức ghi.
+If a caller wants to change an order's total, that is a business command: identify the aggregate, permissions, pricing rules, and concurrency requirements. A read DTO can supply the ID for the next step, but it does not replace the write protocol.
 
-Ở các module tự thực hiện object mapping, Spring Data có quy tắc nhận diện canonical constructor của record. Tuy nhiên, tài liệu [Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/object-mapping.html) nêu rõ phạm vi đó khác với JPA, nơi mapping được giao cho provider.
+In modules that perform their own object mapping, Spring Data has rules to recognize a record's canonical constructor. However, the [Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/object-mapping.html) documentation states clearly that this scope differs from JPA, where mapping is delegated to the provider.
 
-Vì vậy, cần tách hai câu hỏi:
+Therefore, two questions must be kept separate:
 
-| Câu hỏi | Nội dung cần kiểm tra |
+| Question | What to verify |
 | --- | --- |
-| Record có thể làm DTO projection cho query này không? | Cơ chế projection và tạo kết quả của module. |
-| Record có thể làm kiểu domain được lưu trong store này không? | Quy tắc mapping, ID, quan hệ và cập nhật của module. |
+| Can a record serve as a DTO projection for this query? | The module's projection and result-instantiation mechanism. |
+| Can a record serve as a domain type stored in this store? | The module's mapping, ID, relationship, and update rules. |
 
-Không lấy việc record hoạt động tốt làm DTO JPA để kết luận nó thay trực tiếp mọi entity. Cũng không áp các giới hạn của một ORM cho tất cả document store hoặc module khác.
+Do not take the fact that a record works well as a JPA DTO to conclude it directly replaces every entity. Nor should you apply one ORM's limitations to all document stores or other modules.
 
-Một DTO bất biến còn chỉ phản ánh dữ liệu được đọc tại một lần thực hiện query. Nó không bảo đảm các lần đọc sau giống hệt, không tự tạo snapshot transaction cho nhiều query và không chứa cơ chế phát hiện cập nhật đồng thời nếu hợp đồng chưa có thông tin đó.
+An immutable DTO also reflects only the data read during a single query execution. It does not guarantee subsequent reads will be identical, does not automatically create a snapshot transaction across multiple queries, and carries no concurrent-update detection mechanism unless the contract includes that information.
 
-## 13. Thay component là thay hợp đồng của mô hình đọc
+## 13. Changing components changes the read model's contract
 
-Một record công khai có nhiều điểm phụ thuộc vào danh sách component:
+A public record has many points depending on its component list:
 
-- Constructor và các nơi tạo instance.
-- Accessor mà caller sử dụng.
-- Query dùng constructor expression hoặc suy luận trường.
-- Equality, hash code và biểu diễn chuỗi được sinh.
-- Mapping hoặc định dạng trao đổi mà ứng dụng đã cấu hình.
+- Constructors and instantiation sites.
+- Accessors used by callers.
+- Queries using constructor expressions or field inference.
+- Generated equality, hash code, and string representations.
+- Mappings or exchange formats configured by the application.
 
-Ví dụ đổi `total` thành `displayTotal` không chỉ đổi nhãn hiển thị. Nó có thể làm derived projection không còn khớp thuộc tính entity và làm caller không còn gọi được `total()`.
+For example, renaming `total` to `displayTotal` does not merely change a display label. It can cause derived projections to stop matching the entity property and break callers calling `total()`.
 
-Thêm một component cũng không tự có dữ liệu trong một JPQL constructor expression cũ. Cần cập nhật đường tạo record tương ứng.
+Adding a component also does not automatically populate data in an existing JPQL constructor expression. The corresponding record instantiation path must be updated.
 
-`toString()` hữu ích cho quan sát khi phát triển, nhưng không nên được coi là định dạng lưu trữ hoặc giao thức trao đổi ổn định của use case. Nó còn đưa giá trị component vào biểu diễn chuỗi, nên chỉ đưa vào mô hình đọc những trường thực sự thuộc hợp đồng cần công bố.
+`toString()` is useful for inspection during development, yet it should not be treated as a storage format or a stable exchange protocol for the use case. It also includes component values in the string representation, so only include in the read model the fields that genuinely belong to the exposed contract.
 
-Không thêm setter hoặc framework annotation không liên quan chỉ để làm record giống một JavaBean mutable. Nếu use case cần thay đổi từng phần của một đối tượng lâu sống, hãy đánh giá lại kiểu mô hình thay vì làm mờ hợp đồng dữ liệu.
+Do not add setters or unrelated framework annotations just to make a record resemble a mutable JavaBean. If a use case requires partial mutation of a long-lived object, re-evaluate the model type rather than blurring the data contract.
 
-## 14. Thực hành kiểm tra hợp đồng của record đọc
+## 14. Practice: verifying the read record's contract
 
-Bắt đầu bằng `OrderSummary` và `OrderTags` có constructor bảo vệ dữ liệu:
+Start with `OrderSummary` and `OrderTags` having data-guarding constructors:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Tạo hai `OrderSummary` cùng component | Equality theo giá trị cho cùng kiểu record. |
-| Giữ ID, đổi total | Hai snapshot không còn bằng nhau. |
-| Đổi total từ `10.0` sang `10.00` | Xét tác động của equality `BigDecimal`. |
-| Truyền null vào component bắt buộc | Constructor từ chối theo hợp đồng đã khai báo. |
-| Sửa list đầu vào sau khi tạo `OrderTags` | Snapshot collection giữ nội dung ban đầu. |
-| Sửa collection lấy qua accessor | Bị từ chối với list đã bảo vệ. |
-| Thay phần tử String bằng đối tượng mutable | Cần đánh giá lại bất biến sâu của mô hình. |
+| Create two `OrderSummary` instances with identical components | Value-based equality for the same record type. |
+| Keep ID, change total | The two snapshots are no longer equal. |
+| Change total from `10.0` to `10.00` | Consider the effect of `BigDecimal` equality. |
+| Pass null into a required component | The constructor rejects it per the declared contract. |
+| Modify input list after creating `OrderTags` | The collection snapshot retains the original contents. |
+| Modify collection obtained via accessor | Rejected on the guarded list. |
+| Replace `String` elements with mutable objects | Re-evaluate deep immutability of the model. |
 
-Với repository trong một môi trường tích hợp có store thật, xác định thêm:
+With a repository in an integration environment backed by a real store, also check:
 
-1. Tên component có khớp thuộc tính hoặc đường mapping của query không?
-2. Constructor nhận đúng số lượng, thứ tự và kiểu giá trị không?
-3. Giá trị nullable từ query có khớp hợp đồng constructor không?
-4. Kết quả là các giá trị tự chứa hay còn giữ entity và quan hệ lazy?
-5. Query lấy trường cần thiết trực tiếp hay ứng dụng chỉ chuyển entity thành record sau khi đã tải?
-6. Số dòng đầu ra và kích thước collection có được giới hạn theo use case không?
+1. Do component names match the query's properties or mapping paths?
+2. Does the constructor receive the exact count, order, and types of values?
+3. Do nullable values from the query align with the constructor contract?
+4. Is the result self-contained values, or does it still hold entities and lazy relationships?
+5. Does the query fetch only needed fields directly, or is the application converting entities into records after loading them?
+6. Are output row counts and collection sizes bounded according to the use case?
 
-Một record đọc hữu ích khi nó thể hiện được dữ liệu caller cần, đường tạo instance và mức bất biến thực tế. Kết hợp các component giá trị, constructor rõ ràng và query phù hợp giúp mô hình đọc dễ sử dụng mà vẫn tôn trọng khả năng của từng module Spring Data.
+A read record is useful when it clearly expresses the data callers need, its instantiation path, and its actual level of immutability. Combining value components, explicit constructors, and suitable queries makes read models easy to use while respecting the capabilities of each Spring Data module.

@@ -1,103 +1,103 @@
-# Event và Command trong Spring Modulith
+# Events and Commands in Spring Modulith
 
-Trong một ứng dụng được chia thành nhiều module, câu hỏi quan trọng không chỉ là **module nào gọi module nào**, mà còn là **module đang yêu cầu một hành động hay đang thông báo một sự thật đã xảy ra**. Hai ý nghĩa này tương ứng với **command** (mệnh lệnh/yêu cầu thực hiện) và **event** (sự kiện). Phân biệt đúng giúp thiết kế ranh giới nghiệp vụ rõ ràng, giảm phụ thuộc giữa các module và chọn chính xác thời điểm xử lý giao dịch.
+In an application split into multiple modules, the critical question is not only **which module calls which module**, but also **whether a module is requesting an action or announcing a fact that has occurred**. These two meanings correspond to a **command** (an instruction/request to act) and an **event**. Distinguishing them properly helps design clear business boundaries, reduce coupling between modules, and pick the right transaction timing.
 
-Bài này sử dụng ví dụ cửa hàng trực tuyến có các module `orders` (đặt hàng), `inventory` (tồn kho), `invoicing` (hóa đơn) và `notifications` (thông báo). Các ví dụ Java dựa trên Spring Framework và cách Spring Modulith tích hợp các module bằng application events.
+This lesson uses an online store example with `orders`, `inventory`, `invoicing`, and `notifications` modules. The Java examples are based on Spring Framework and how Spring Modulith integrates modules via application events.
 
-## 1. Command là yêu cầu, Event là sự thật
+## 1. A Command Is a Request; an Event Is a Fact
 
-### Command: “Hãy thực hiện việc này”
+### Command: "Please do this"
 
-**Command** thể hiện **ý định làm thay đổi hệ thống**. Nó được gửi đến một thành phần có trách nhiệm xử lý nghiệp vụ, kiểm tra điều kiện và quyết định chấp nhận hay từ chối yêu cầu.
+A **Command** expresses **intent to change the system**. It is sent to a component responsible for handling business logic, validating preconditions, and deciding whether to accept or reject the request.
 
-Ví dụ:
+Examples:
 
-- `PlaceOrder`: hãy tạo một đơn hàng.
-- `ReserveStock`: hãy giữ một lượng hàng trong kho.
-- `CancelOrder`: hãy hủy đơn hàng này nếu còn được phép.
-- `IssueInvoice`: hãy phát hành hóa đơn cho đơn hàng.
+- `PlaceOrder`: please create an order.
+- `ReserveStock`: please reserve a quantity of inventory.
+- `CancelOrder`: please cancel this order if still allowed.
+- `IssueInvoice`: please issue an invoice for the order.
 
-Command thường được đặt tên theo động từ ở dạng yêu cầu. **Command được gửi đi không có nghĩa là thao tác đã thành công**: `ReserveStock` có thể bị từ chối khi hết hàng; `CancelOrder` có thể thất bại nếu đơn đã giao.
+Commands are usually named with imperative verbs. **Sending a command does not mean the operation succeeded**: `ReserveStock` can be rejected when out of stock; `CancelOrder` can fail if the order has already shipped.
 
-Một command thường có **đích chịu trách nhiệm rõ ràng**, có thể cần kết quả trả về, lỗi hoặc xác nhận. Trong Spring Modulith, command không bắt buộc phải đi qua một “command bus”; một lời gọi phương thức công khai của application service cũng là cách truyền đạt command.
+A command usually has a **single clear responsible target**, and may return a result, error, or confirmation. In Spring Modulith, commands do not have to pass through a "command bus"; calling a public method on an application service is also a way to convey a command.
 
-### Event: “Việc này đã xảy ra”
+### Event: "This has happened"
 
-**Event** ghi nhận **một sự thật nghiệp vụ đã phát sinh** sau khi thành phần sở hữu nghiệp vụ thực hiện chuyển trạng thái.
+An **Event** records **a business fact that has occurred** after the owning component performs a state transition.
 
-Ví dụ:
+Examples:
 
-- `OrderPlaced`: đơn hàng đã được đặt.
-- `StockReserved`: hàng đã được giữ thành công.
-- `OrderCancelled`: đơn hàng đã bị hủy.
-- `InvoiceIssued`: hóa đơn đã được phát hành.
+- `OrderPlaced`: the order has been placed.
+- `StockReserved`: inventory has been successfully reserved.
+- `OrderCancelled`: the order has been cancelled.
+- `InvoiceIssued`: the invoice has been issued.
 
-Event thường được đặt tên ở dạng **quá khứ**. Một module phát event **không chỉ định** module nào phải nghe và cũng không yêu cầu các listener trả về kết quả để xác nhận hành động ban đầu. Có thể không có listener, hoặc có nhiều listener độc lập.
+Events are usually named in the **past tense**. A module publishing an event **does not specify** which modules must listen and does not require listeners to return results to confirm the initial action. There may be zero listeners, or many independent listeners.
 
-Chẳng hạn, sau khi `orders` hoàn tất việc đặt hàng và phát `OrderPlaced`, cả `invoicing` và `notifications` đều có thể quan tâm đến sự kiện đó. Khi thêm một listener mới, mã của `orders` không nhất thiết phải thay đổi.
+For example, after `orders` finishes placing an order and publishes `OrderPlaced`, both `invoicing` and `notifications` can care about that event. When a new listener is added, `orders` code does not need to change.
 
-> **Quy tắc đọc tên:** “Hãy đặt hàng” là command `PlaceOrder`; “Đơn hàng đã được đặt” là event `OrderPlaced`. Tên gọi phải phản ánh đúng thời điểm và ý nghĩa nghiệp vụ thực tế.
+> **Naming rule of thumb:** "Please place an order" is the command `PlaceOrder`; "An order has been placed" is the event `OrderPlaced`. Naming must reflect the actual business timing and meaning.
 
-## 2. So sánh Event và Command
+## 2. Comparing Events and Commands
 
-| Tiêu chí | Command | Event |
+| Criterion | Command | Event |
 | --- | --- | --- |
-| Ý nghĩa | Ý định hoặc yêu cầu thực hiện | Sự thật đã xảy ra |
-| Cách đặt tên | Động từ yêu cầu: `PlaceOrder`, `ReserveStock` | Quá khứ: `OrderPlaced`, `StockReserved` |
-| Ai chịu trách nhiệm? | Thường một handler hoặc application service cụ thể | Module phát sở hữu sự thật; không áp đặt người nhận |
-| Kết quả mong đợi | Có thể có kết quả, xác nhận hoặc lỗi | Publisher không chờ kết quả nghiệp vụ từ tất cả subscriber |
-| Số người nhận | Thường một nơi thực thi chính | 0, 1 hoặc nhiều listener |
-| Khi nào tạo? | Trước hành động, để đề nghị thực hiện | Sau khi nghiệp vụ tạo ra sự kiện |
-| Nếu xử lý thất bại | Yêu cầu có thể bị từ chối, caller cần biết | Listener có thể thất bại sau khi sự kiện đã phát sinh |
-| Mức độ kết nối | Caller biết API của nơi thực thi | Publisher chỉ biết kiểu event mà mình công bố |
+| Meaning | Intent or request to perform work | Fact that has already happened |
+| Naming | Imperative verb: `PlaceOrder`, `ReserveStock` | Past tense: `OrderPlaced`, `StockReserved` |
+| Who is responsible? | Typically a specific handler or application service | Publishing module owns the fact; imposes no receivers |
+| Expected outcome | May return a result, confirmation, or error | Publisher does not wait for business outcomes from all subscribers |
+| Number of receivers | Usually one primary executor | 0, 1, or many listeners |
+| When created? | Before the action, proposing execution | After business logic produces the occurrence |
+| On failure | Request may be rejected; caller needs to know | A listener can fail after the event has already occurred |
+| Coupling level | Caller knows the executor's API | Publisher only knows the event type it publishes |
 
-Hai khái niệm **không tự quyết định đồng bộ hay bất đồng bộ**. Command có thể được đưa vào hàng đợi, còn event trong Spring mặc định có thể được phân phối đồng bộ. Muốn biết khi nào và trong transaction nào xử lý, cần xem cơ chế dispatch và loại listener.
+These two concepts **do not by themselves decide synchronous vs. asynchronous execution**. A command can be queued, and an event in Spring is dispatched synchronously by default. To know when and in which transaction handling runs, inspect the dispatch mechanism and listener type.
 
-### Ví dụ quyết định nhanh
+### Quick decision examples
 
-| Tình huống | Nên dùng | Lý do |
+| Scenario | Recommended | Reason |
 | --- | --- | --- |
-| Người dùng nhấn “Đặt hàng” | `PlaceOrder` (command) | Hệ thống phải xác thực, tạo đơn và trả kết quả |
-| Đơn đã được lưu hợp lệ | `OrderPlaced` (event) | Các module khác có thể thực hiện tác vụ tiếp theo |
-| Phải giữ hàng **trước khi** xác nhận đơn thành công | `ReserveStock` (command) | Luồng chính cần biết giữ hàng có thành công không |
-| Gửi thư cảm ơn sau khi đơn được đặt | Nghe `OrderPlaced` (event) | Thất bại gửi thư không nên làm đảo ngược đơn đã đặt |
-| Người dùng yêu cầu hủy đơn | `CancelOrder` (command) | Có điều kiện nghiệp vụ và có thể bị từ chối |
-| Đơn đã hủy thành công | `OrderCancelled` (event) | Kho, kế toán, thông báo có thể phản ứng độc lập |
+| User clicks "Place Order" | `PlaceOrder` (command) | System must validate, create the order, and return a result |
+| Order has been validly persisted | `OrderPlaced` (event) | Other modules can perform follow-up work |
+| Must reserve inventory **before** confirming order success | `ReserveStock` (command) | Main flow needs to know whether reservation succeeded |
+| Send a thank-you email after an order is placed | Listen to `OrderPlaced` (event) | Email failure must not undo the placed order |
+| User requests order cancellation | `CancelOrder` (command) | Subject to business rules and may be rejected |
+| Order was cancelled successfully | `OrderCancelled` (event) | Inventory, accounting, and notifications can react independently |
 
-## 3. Luồng nghiệp vụ: Command tạo thay đổi, Event thông báo thay đổi
+## 3. Business Flow: Commands Create Change, Events Announce Change
 
-Xét nghiệp vụ đặt hàng:
+Consider the order placement flow:
 
-1. API nhận yêu cầu HTTP và chuyển dữ liệu thành `PlaceOrder`.
-2. `orders` kiểm tra đầu vào, thực thi quy tắc nghiệp vụ và lưu đơn.
-3. `orders` phát `OrderPlaced` khi đã xác lập trạng thái “đã đặt” trong luồng nghiệp vụ.
-4. Sau khi transaction đặt hàng commit thành công, listener của `invoicing` có thể tạo hóa đơn, listener của `notifications` có thể gửi thông báo.
+1. The API receives an HTTP request and maps data into `PlaceOrder`.
+2. `orders` validates input, enforces business rules, and saves the order.
+3. `orders` publishes `OrderPlaced` once the "placed" state is established in the business flow.
+4. After the order-placement transaction commits successfully, `invoicing`'s listener can create an invoice and `notifications`'s listener can send a notification.
 
 ```mermaid
 sequenceDiagram
-    actor Customer as Khách hàng
+    actor Customer as Customer
     participant Orders as Module orders
-    participant DB as CSDL đơn hàng
+    participant DB as Order DB
     participant Events as ApplicationEventPublisher
     participant Invoice as Module invoicing
 
     Customer->>Orders: PlaceOrder (command)
-    Orders->>Orders: Kiểm tra quy tắc
-    Orders->>DB: Lưu đơn hàng
+    Orders->>Orders: Validate rules
+    Orders->>DB: Save order
     Orders->>Events: publishEvent(OrderPlaced)
-    Orders-->>Customer: Trả về orderId
-    Note over Orders,Events: Transaction đặt hàng commit thành công
-    Events-->>Invoice: OrderPlaced (listener sau commit)
-    Invoice->>Invoice: Tạo hóa đơn nếu chưa tồn tại
+    Orders-->>Customer: Return orderId
+    Note over Orders,Events: Order transaction commits successfully
+    Events-->>Invoice: OrderPlaced (post-commit listener)
+    Invoice->>Invoice: Create invoice if absent
 ```
 
-Sơ đồ trên minh họa listener xử lý **sau commit**; hành vi này cần cấu hình listener phù hợp, ví dụ `@ApplicationModuleListener`. Với `@EventListener` đồng bộ thông thường, listener được gọi ngay khi publish, trước khi transaction của publisher kết thúc.
+The diagram illustrates a listener running **post-commit**; this behavior requires an appropriate listener configuration, such as `@ApplicationModuleListener`. With a plain synchronous `@EventListener`, the listener is invoked right upon publishing, before the publisher's transaction finishes.
 
-**Điểm cần hiểu:** “Event đã được publish” trong mã nguồn **không đồng nghĩa** rằng transaction đã commit. Một event được phát trong transaction vẫn có thể nằm trong một transaction cuối cùng bị rollback. Listener chỉ nên khẳng định nghiệp vụ đã commit khi dùng cơ chế xử lý sau commit phù hợp.
+**Key insight:** "The event was published" in code **does not mean** the transaction committed. An event published inside a transaction can still belong to a transaction that ultimately rolls back. Listeners should only assume the business action committed when using an appropriate post-commit mechanism.
 
-## 4. Ví dụ Java: Command để đặt hàng
+## 4. Java Example: Command to Place an Order
 
-### 4.1. Biểu diễn command bằng `record`
+### 4.1. Representing a command with a `record`
 
 ```java
 // com.example.shop.orders.PlaceOrder.java
@@ -120,9 +120,9 @@ public record PlaceOrder(UUID customerId, String sku, int quantity) {
 }
 ```
 
-`PlaceOrder` mang dữ liệu để thực hiện một hành động, không hứa rằng đơn hàng đã được tạo. Dùng `record` giúp cấu trúc dữ liệu đơn giản, các field của record không thể bị gán lại sau khi khởi tạo.
+`PlaceOrder` carries data to perform an action without promising that the order has already been created. Using a `record` keeps the structure simple, and record fields cannot be reassigned after construction.
 
-### 4.2. Application service tiếp nhận command và phát event
+### 4.2. Application service handles the command and publishes the event
 
 ```java
 // com.example.shop.orders.OrderApplicationService.java
@@ -150,7 +150,7 @@ public class OrderApplicationService {
 
     @Transactional
     public UUID handle(PlaceOrder command) {
-        // Order và OrderRepository thuộc phần domain/persistence của module.
+        // Order and OrderRepository belong to the module's domain/persistence layer.
         Order order = Order.place(
                 command.customerId(),
                 command.sku(),
@@ -170,14 +170,14 @@ public class OrderApplicationService {
 }
 ```
 
-Trong ví dụ này, `Order` và `OrderRepository` là các thành phần nghiệp vụ/lưu trữ cần được cài đặt riêng; mã tập trung thể hiện ranh giới command → xử lý → event.
+In this example, `Order` and `OrderRepository` are domain/persistence components implemented separately; the code focuses on showing the boundary command → processing → event.
 
-- `handle(PlaceOrder)` là điểm thực hiện **command**.
-- `@Transactional` đặt việc lưu đơn và phát event trong ngữ cảnh transaction của nghiệp vụ.
-- `publishEvent(...)` công bố **event** cho hệ thống application event của Spring.
-- `OrderApplicationService` không phải inject `InvoiceService` hay `NotificationService` chỉ để gọi các tác vụ theo sau.
+- `handle(PlaceOrder)` is the execution entry point for the **command**.
+- `@Transactional` places saving the order and publishing the event within the business transaction context.
+- `publishEvent(...)` announces the **event** to Spring's application event system.
+- `OrderApplicationService` does not need to inject `InvoiceService` or `NotificationService` just to trigger downstream tasks.
 
-### 4.3. Event là thông điệp ổn định, tối thiểu
+### 4.3. Events are stable, minimal messages
 
 ```java
 // com.example.shop.orders.OrderPlaced.java
@@ -193,13 +193,13 @@ public record OrderPlaced(
 ) {}
 ```
 
-Event chứa ID sự kiện để phục vụ theo dõi và chống xử lý lặp, ID đơn hàng để listener tra cứu dữ liệu theo quyền của mình, cùng thời điểm sự kiện phát sinh. Trong hệ thống thực, có thể thêm phiên bản schema hoặc dữ liệu cần thiết khác theo hợp đồng công khai của module.
+The event contains an event ID for tracking and deduplication, the order ID so listeners can look up data within their permissions, and the occurrence timestamp. In a real system, a schema version or other required data may be added according to the module's public contract.
 
-Ưu tiên event **bất biến**; tránh đưa nguyên một JPA entity mutable/lazy-loaded sang module khác. Để `invoicing` nghe được `OrderPlaced`, kiểu event cần được đặt trong API công khai của module `orders` (chẳng hạn package gốc được export), tránh để listener truy cập class nội bộ của module phát.
+Prefer **immutable** events; avoid passing a mutable/lazy-loaded JPA entity to another module. For `invoicing` to listen to `OrderPlaced`, the event type must reside in the `orders` module's public API (such as an exported root package), avoiding having listeners access internal classes of the publishing module.
 
-## 5. Listener tiếp nhận Event trong Spring Modulith
+## 5. Listeners Receiving Events in Spring Modulith
 
-Một listener ở module `invoicing` có thể xử lý `OrderPlaced` mà `orders` không biết đến `invoicing`:
+A listener in the `invoicing` module can handle `OrderPlaced` without `orders` knowing about `invoicing`:
 
 ```java
 // com.example.shop.invoicing.InvoiceOnOrderPlaced.java
@@ -225,31 +225,31 @@ class InvoiceOnOrderPlaced {
 }
 ```
 
-`InvoiceService.createIfAbsent(...)` là thao tác minh họa của module hóa đơn: cùng một `orderId` được xử lý nhiều lần vẫn chỉ có một hóa đơn. Cần thực thi tính duy nhất ở dữ liệu, ví dụ unique constraint trên `order_id`, vì kiểm tra “đã có chưa?” đơn thuần có thể bị race condition.
+`InvoiceService.createIfAbsent(...)` is an illustrative invoicing operation: processing the same `orderId` multiple times still results in only one invoice. Uniqueness must be enforced at the data layer—for instance, a unique constraint on `order_id`—because a simple "does it exist yet?" check is vulnerable to race conditions.
 
-`@ApplicationModuleListener` của Spring Modulith kết hợp ý tưởng:
+Spring Modulith's `@ApplicationModuleListener` combines the concepts of:
 
-- `@TransactionalEventListener`: xử lý khi transaction phát event commit thành công (mặc định phase `AFTER_COMMIT`).
-- `@Async`: thực hiện listener bất đồng bộ, tách khỏi lời gọi nghiệp vụ chính.
-- `@Transactional(propagation = REQUIRES_NEW)`: thực thi listener trong transaction riêng.
+- `@TransactionalEventListener`: executes when the event-publishing transaction commits successfully (`AFTER_COMMIT` phase by default).
+- `@Async`: runs the listener asynchronously, decoupled from the main business call.
+- `@Transactional(propagation = REQUIRES_NEW)`: runs the listener in its own transaction.
 
-Vì thế, lỗi lập hóa đơn xảy ra **sau commit** không làm tự động rollback đơn hàng đã lưu. Đây là lựa chọn phù hợp cho các tác vụ có thể hoàn tất sau và chấp nhận **nhất quán cuối cùng** (eventual consistency).
+Because of this, an invoicing error occurring **after commit** does not automatically roll back the saved order. This fits tasks that can complete later and accept **eventual consistency**.
 
-### Lưu ý về các annotation
+### Notes on the annotations
 
-| Kiểu listener | Thời điểm điển hình | Tác động tới transaction nguồn |
+| Listener type | Typical timing | Impact on source transaction |
 | --- | --- | --- |
-| `@EventListener` (mặc định) | Chạy ngay khi `publishEvent` gọi, thường cùng thread | Exception có thể truyền ngược về publisher và gây rollback |
-| `@TransactionalEventListener` | Mặc định sau commit thành công; không tự bất đồng bộ | Source transaction đã commit; cần quản lý transaction khi ghi dữ liệu mới |
-| `@ApplicationModuleListener` | Sau commit, bất đồng bộ và dùng transaction mới | Thích hợp để tách xử lý giữa các module |
+| `@EventListener` (default) | Runs immediately when `publishEvent` is called, usually on the same thread | Exceptions can propagate back to the publisher and trigger rollback |
+| `@TransactionalEventListener` | After successful commit by default; not async on its own | Source transaction already committed; manage a new transaction when writing data |
+| `@ApplicationModuleListener` | Post-commit, asynchronous, and uses a new transaction | Well suited for decoupling processing across modules |
 
-`@TransactionalEventListener` mặc định cần một transaction đang hoạt động để nhận event; event phát ngoài transaction thường không được xử lý, trừ khi cấu hình rõ `fallbackExecution`. Ngược lại, `@EventListener` thông thường không yêu cầu transaction.
+`@TransactionalEventListener` requires an active transaction by default to receive events; events published outside a transaction are normally not delivered unless `fallbackExecution` is explicitly configured. Conversely, a plain `@EventListener` does not require a transaction.
 
-**Không dùng event để né trách nhiệm trả kết quả:** nếu yêu cầu đặt hàng bắt buộc phải giữ được tồn kho trước khi báo thành công, luồng `orders` cần thực hiện command đồng bộ tới API `inventory`, hoặc tổ chức một quy trình điều phối nghiệp vụ có trạng thái. Để listener bất đồng bộ giữ hàng rồi trả “đặt hàng thành công ngay” sẽ làm sai hợp đồng nếu hệ thống hứa hàng đã được giữ chắc chắn.
+**Do not use events to dodge returning a result:** if placing an order strictly requires reserving stock before reporting success, the `orders` flow needs a synchronous command call to `inventory`'s API or a stateful orchestration workflow. Having an async listener reserve stock while immediately returning "order placed successfully" violates the contract if the system promises stock is already secured.
 
-## 6. Khi nào nên gọi API Command của module khác?
+## 6. When Should You Call Another Module's Command API?
 
-Giả sử module `inventory` cung cấp hợp đồng:
+Suppose the `inventory` module provides a contract:
 
 ```java
 // com.example.shop.inventory.ReserveStock.java
@@ -267,135 +267,135 @@ public interface InventoryOperations {
 }
 ```
 
-`ReservationResult` là kết quả nghiệp vụ cần được định nghĩa trong API của `inventory` (chẳng hạn: đã giữ hàng thành công hay bị từ chối do hết tồn kho).
+`ReservationResult` is a business result defined in `inventory`'s API (for example: stock reserved successfully or rejected due to insufficient stock).
 
-Nếu `orders` phải **biết ngay kết quả** để quyết định tạo đơn hay từ chối, lời gọi `inventoryOperations.reserve(command)` là hợp lý. Đây là phụ thuộc có chủ đích vào **API công khai** của một module. Nếu phụ thuộc này dẫn đến vòng phụ thuộc, cần xem lại hướng gọi hoặc tạo module điều phối.
+If `orders` must **know the outcome immediately** to decide whether to create or reject the order, calling `inventoryOperations.reserve(command)` makes sense. This is an intentional dependency on a module's **public API**. If this dependency creates a dependency cycle, revisit the call direction or introduce an orchestrating module.
 
-Ngược lại, nếu `orders` chỉ muốn báo “đơn đã đặt” để các module tự thực hiện những việc phụ trợ, sự kiện `OrderPlaced` thích hợp hơn.
+Conversely, if `orders` only wants to announce "an order was placed" so other modules can handle auxiliary work on their own, the `OrderPlaced` event is more appropriate.
 
-Cùng một nghiệp vụ có thể dùng cả hai:
+A single business flow can use both:
 
 ```text
 HTTP request
-   -> PlaceOrder (command tới orders)
-       -> ReserveStock (command tới inventory, cần kết quả)
-       -> Lưu Order thành công
+   -> PlaceOrder (command to orders)
+       -> ReserveStock (command to inventory, result required)
+       -> Order saved successfully
        -> OrderPlaced (event)
-           -> invoicing tạo hóa đơn
-           -> notifications gửi thông báo
+           -> invoicing creates invoice
+           -> notifications sends notification
 ```
 
-**Command và event không đối lập.** Command khởi tạo và điều khiển hành động có người chịu trách nhiệm; event diễn tả kết quả đã phát sinh và cho phép nhiều module phản ứng theo nhu cầu riêng.
+**Commands and events are not opposites.** Commands initiate and direct actions with an accountable handler; events express resulting facts and allow multiple modules to react as needed.
 
-## 7. Transaction, lỗi và độ tin cậy
+## 7. Transactions, Errors, and Reliability
 
-Event và command mô tả **ngữ nghĩa**; cách phát và nhận quyết định đặc tính kỹ thuật của thông điệp.
+Events and commands describe **semantics**; how they are dispatched and received determines technical characteristics.
 
-### 7.1. Event đồng bộ không mặc nhiên làm giảm phụ thuộc lúc chạy
+### 7.1. Synchronous events do not automatically reduce runtime coupling
 
-Khi dùng `@EventListener` đồng bộ, publisher không import listener nhưng vẫn có thể **chịu lỗi và thời gian chạy** của listener. Nếu listener ném exception trong cùng transaction, thao tác nghiệp vụ gốc có thể rollback. Do đó, “đã dùng event” không tự động có nghĩa là giao tiếp độc lập về transaction.
+When using a synchronous `@EventListener`, the publisher does not import the listener, yet it can still **suffer the listener's errors and runtime latency**. If a listener throws an exception inside the same transaction, the originating business operation can roll back. Therefore, "using events" does not automatically mean transactionally independent communication.
 
-### 7.2. Listener sau commit tạo ranh giới thất bại riêng
+### 7.2. Post-commit listeners create a separate failure boundary
 
-Với `@ApplicationModuleListener`, một đơn hàng có thể đã commit trong khi việc phát hành hóa đơn vẫn chờ xử lý hoặc đang lỗi. API và giao diện người dùng nên phản ánh trạng thái thực tế: “đơn đã được đặt” không mặc nhiên là “hóa đơn đã được phát hành”.
+With `@ApplicationModuleListener`, an order can already be committed while invoice creation is still pending or failing. APIs and user interfaces should reflect reality: "order placed" does not automatically imply "invoice issued."
 
-Nếu tiến trình bị tắt ngay sau commit, event bất đồng bộ **có nguy cơ chưa tới listener** khi chỉ dùng callback trong bộ nhớ.
+If the process shuts down right after commit, an async event **risks not reaching the listener** when relying solely on in-memory callbacks.
 
-### 7.3. Event Publication Registry và cơ chế retry
+### 7.3. Event Publication Registry and retry mechanisms
 
-Spring Modulith cung cấp **Event Publication Registry** để lưu thông tin event cần giao đến từng transactional listener khi dùng starter lưu trữ phù hợp (JDBC, JPA hoặc MongoDB). Khi listener hoàn thành thành công, publication được đánh dấu hoàn thành theo cấu hình. Nếu lỗi, publication được giữ/tracking để có thể resubmit theo chính sách ứng dụng. Cần cấu hình nền tảng lưu trữ, theo dõi và recovery phù hợp; chỉ gắn `@ApplicationModuleListener` không có nghĩa là đã bật cơ chế lưu bền vững.
+Spring Modulith provides the **Event Publication Registry** to persist records of events to be delivered to each transactional listener when an appropriate storage starter (JDBC, JPA, or MongoDB) is used. When a listener completes successfully, the publication is marked complete per configuration. On failure, the publication is retained/tracked so it can be resubmitted according to application policy. Configure the storage backend, monitoring, and recovery appropriately; merely adding `@ApplicationModuleListener` does not mean durable storage is enabled.
 
-Ý nghĩa thực tế:
+Practical implications:
 
-- Nếu listener lỗi hoặc ứng dụng gặp sự cố, có thể cần **phát lại** publication chưa hoàn thành hoặc thất bại.
-- Listener phải **idempotent** vì cùng event có thể được xử lý nhiều lần qua retry, crash recovery hoặc cạnh tranh.
-- Registry hỗ trợ theo dõi và phục hồi việc giao event trong ứng dụng; nó **không tự biến event nội bộ thành message trên Kafka/RabbitMQ**. Gửi sự kiện ra broker là bài toán externalization riêng.
-- Không giả định event giữa nhiều listener được xử lý theo một thứ tự toàn cục, cũng không giả định khả năng giao chính xác một lần (exactly once).
+- If a listener fails or the application crashes, incomplete or failed publications may need to be **replayed**.
+- Listeners must be **idempotent** because the same event can be processed multiple times via retries, crash recovery, or concurrency.
+- The registry supports tracking and recovering event delivery within the application; it **does not automatically turn internal events into Kafka/RabbitMQ messages**. Sending events to a broker is a separate externalization concern.
+- Do not assume events across multiple listeners are processed in a global order, nor assume exactly-once delivery.
 
-Ví dụ: `InvoiceOnOrderPlaced` nên tạo hóa đơn bằng khóa nghiệp vụ `orderId` với ràng buộc duy nhất, thay vì “mỗi lần nghe event thì luôn insert một hóa đơn mới”.
+For example, `InvoiceOnOrderPlaced` should create an invoice using the business key `orderId` with a unique constraint, rather than "always inserting a new invoice whenever the event arrives."
 
-## 8. Thiết kế hợp đồng tốt giữa các module
+## 8. Designing Clean Contracts Between Modules
 
-### 8.1. Ai sở hữu event?
+### 8.1. Who owns an event?
 
-Module tạo ra sự thật nghiệp vụ nên sở hữu kiểu event của nó. `orders` phát `OrderPlaced` vì `orders` có quyền xác nhận đơn đã đặt; `invoicing` không được tự phát `OrderPlaced` chỉ vì đã tạo hóa đơn.
+The module that produces the business fact should own its event type. `orders` publishes `OrderPlaced` because `orders` has the authority to confirm an order was placed; `invoicing` must not emit `OrderPlaced` just because it created an invoice.
 
-Event công khai nên ổn định, chứa thông tin tối thiểu đủ hữu ích, và có tên rõ nghĩa. Khi hợp đồng thay đổi, đánh giá ảnh hưởng tới tất cả subscriber; giảm phụ thuộc lúc compile không có nghĩa là event schema không cần quản trị.
+Public events should be stable, carry minimal useful information, and have clear names. When a contract changes, assess the impact on all subscribers; reducing compile-time dependencies does not mean event schemas need no governance.
 
-### 8.2. Phân biệt sự thật nghiệp vụ với ý định kỹ thuật
+### 8.2. Distinguish business facts from technical intent
 
-Cân nhắc hai câu:
+Consider two statements:
 
-- “Đơn hàng đã được thanh toán” → `OrderPaid` là **event**, hữu ích cho kế toán, vận chuyển, chăm sóc khách hàng.
-- “Gửi email thanh toán cho khách” → `SendPaymentEmail` là **command**, hướng tới một công việc cụ thể do dịch vụ thông báo chịu trách nhiệm.
+- "The order has been paid" → `OrderPaid` is an **event**, useful to accounting, shipping, and customer support.
+- "Send payment email to customer" → `SendPaymentEmail` is a **command**, targeting a specific job owned by the notification service.
 
-Đặt tên event `SendPaymentEmailEvent` chỉ để kích hoạt một handler thường che giấu một command bên trong event. Tuy vậy, một sự kiện `PaymentEmailRequested` cũng có thể hợp lệ nếu “yêu cầu email đã được ghi nhận” thực sự là **sự thật của miền nghiệp vụ**. Xác định theo ý nghĩa, không chỉ theo hậu tố `Event`.
+Naming an event `SendPaymentEmailEvent` just to trigger a handler often disguises a command as an event. Still, an event like `PaymentEmailRequested` can be valid if "an email request was recorded" is genuinely a **domain business fact**. Decide by meaning, not by an `Event` suffix.
 
-### 8.3. Tránh công bố event quá sớm
+### 8.3. Avoid publishing events prematurely
 
-Sai ngữ nghĩa:
+Incorrect semantics:
 
 ```java
-// Không nên gọi sự kiện OrderPlaced trước khi xác nhận đặt hàng thành công.
+// Do not publish OrderPlaced before confirming order placement succeeds.
 events.publishEvent(new OrderPlaced(eventId, orderId, occurredAt));
 validatePaymentAndPlaceOrder();
 ```
 
-Hợp lý hơn là kiểm tra điều kiện, tạo trạng thái nghiệp vụ thành công, lưu dữ liệu rồi phát event trong cùng transaction; listener sau commit chỉ chạy khi transaction commit thành công. Nếu nghiệp vụ thực sự cần thông báo rằng *đã nhận yêu cầu*, hãy tạo event đúng nghĩa như `OrderPlacementRequested` với hợp đồng trạng thái riêng.
+It is much sounder to validate preconditions, establish valid business state, persist data, and then publish the event within the same transaction; post-commit listeners only run when the transaction commits successfully. If the business genuinely needs to announce that *a request was received*, create an accurately named event like `OrderPlacementRequested` with its own state contract.
 
-### 8.4. Không chia sẻ đối tượng domain nội bộ
+### 8.4. Do not share internal domain objects
 
-Không nên đưa toàn bộ entity `Order` có quan hệ JPA và logic nội bộ sang event để mọi subscriber truy cập trực tiếp. Module nhận sẽ phụ thuộc cấu trúc bên trong `orders`, dễ gặp lỗi lazy loading sau commit và khó nâng cấp schema.
+Do not pass an entire `Order` entity with JPA relationships and internal behavior in an event for every subscriber to access directly. Receiving modules become coupled to `orders`'s internal structure, risk post-commit lazy-loading failures, and make schema upgrades harder.
 
-Nên phát dữ liệu nhỏ, bất biến (ID, thời điểm, các giá trị quan trọng theo hợp đồng) và chỉ mở API công khai khi cần tra cứu thêm.
+Publish small, immutable data (IDs, timestamps, contract-critical values) and expose explicit public APIs only when extra lookups are needed.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-| Sai lầm | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Dùng event `ReserveStockRequested` để mô phỏng lệnh cần kết quả ngay | Caller báo thành công trước khi biết hàng còn hay hết | Dùng command qua API rõ ràng hoặc thiết kế workflow có trạng thái |
-| Dùng `@EventListener` đồng bộ cho tác vụ phụ lâu | Kéo dài transaction, lỗi phụ làm hỏng nghiệp vụ chính | Cân nhắc listener sau commit, bất đồng bộ |
-| Dùng `@ApplicationModuleListener` nhưng tin rằng mọi event luôn được phục hồi | Mất tác vụ khi crash nếu chưa có registry bền vững và recovery | Cấu hình Event Publication Registry và chính sách resubmit |
-| Listener cứ nhận lại event là tạo thêm hóa đơn | Trùng dữ liệu khi retry | Dùng khóa idempotency và unique constraint |
-| Publish event trước khi xác nhận trạng thái | Subscriber nhìn thấy “đã xảy ra” khi sự thật chưa đúng | Phát event tại điểm chuyển trạng thái hợp lệ |
-| Event chứa JPA entity hoặc private model | Rò rỉ ranh giới module, coupling tới persistence | Tạo event DTO/record công khai, bất biến |
-| Event `DoSomethingEvent` mơ hồ | Khó hiểu hợp đồng và ai chịu trách nhiệm | Đặt theo sự thật có ý nghĩa nghiệp vụ |
-| Cho rằng application events đồng nghĩa message broker | Thiết kế nhầm về hạ tầng và độ bền | Phân biệt in-process application events với broker externalization |
+| Using a `ReserveStockRequested` event to mimic a command needing an immediate answer | Caller reports success before knowing whether stock is available | Use a command via an explicit API or design a stateful workflow |
+| Using synchronous `@EventListener` for slow auxiliary tasks | Extends transaction duration; auxiliary failure breaks main flow | Consider post-commit, asynchronous listeners |
+| Using `@ApplicationModuleListener` and assuming every event is always recovered | Tasks lost on crash if durable registry and recovery are unconfigured | Configure the Event Publication Registry and resubmission policy |
+| Listener unconditionally inserts another invoice every time it receives the event | Duplicate data on retries | Use idempotency keys and unique constraints |
+| Publishing an event before validating state | Subscribers see "already happened" when the fact is not yet true | Publish events at valid state-transition points |
+| Event carries a JPA entity or private model | Leaks module boundaries, couples to persistence | Create public, immutable event DTOs/records |
+| Vague `DoSomethingEvent` | Contract and ownership become unclear | Name after meaningful business facts |
+| Assuming application events equal a message broker | Wrong assumptions about infrastructure and durability | Distinguish in-process application events from broker externalization |
 
-## 10. Luyện tập phân biệt
+## 10. Practice: Distinguishing Commands and Events
 
-Phân loại các phát biểu sau là command hay event trước khi xem đáp án:
+Classify the following statements as commands or events before checking the answers:
 
-1. “Hãy hủy đơn số 42 nếu khách vẫn có quyền hủy.”
-2. “Đơn số 42 đã được hủy.”
-3. “Hãy hoàn tiền cho giao dịch số 7.”
-4. “Kho đã ghi nhận 3 sản phẩm được giữ.”
-5. “Hãy xuất hóa đơn PDF cho đơn 42.”
-6. “Hóa đơn số 99 đã được xuất.”
+1. "Cancel order #42 if the customer is still allowed to cancel."
+2. "Order #42 has been cancelled."
+3. "Refund transaction #7."
+4. "Inventory has reserved 3 items."
+5. "Generate a PDF invoice for order #42."
+6. "Invoice #99 has been issued."
 
 <details>
-<summary>Đáp án và lý do</summary>
+<summary>Answers and rationale</summary>
 
-1. **Command** `CancelOrder`: yêu cầu có thể thất bại theo điều kiện nghiệp vụ.
-2. **Event** `OrderCancelled`: sự thật đã phát sinh.
-3. **Command** `RefundPayment`: yêu cầu hệ thống thanh toán thực thi và phản hồi kết quả.
-4. **Event** `StockReserved`: kết quả giữ kho đã xảy ra.
-5. **Command** `GenerateInvoicePdf`: yêu cầu một công việc cụ thể.
-6. **Event** `InvoiceIssued`: thông báo kết quả đã hoàn thành.
+1. **Command** `CancelOrder`: a request that can fail based on business rules.
+2. **Event** `OrderCancelled`: a fact that has occurred.
+3. **Command** `RefundPayment`: instructs the payment system to execute and report the outcome.
+4. **Event** `StockReserved`: the stock-reservation outcome has occurred.
+5. **Command** `GenerateInvoicePdf`: requests a specific piece of work.
+6. **Event** `InvoiceIssued`: announces a completed outcome.
 
 </details>
 
-**Bài tập triển khai:** Trong ứng dụng Spring Modulith có `orders`, `invoicing` và `notifications`, hãy tạo `PlaceOrder` và `OrderPlaced`; publish event sau khi lưu đơn thành công; viết hai listener riêng nhận `OrderPlaced`. Tự kiểm tra ba tình huống: đơn rollback thì listener sau commit không chạy; gửi email lỗi thì đơn vẫn tồn tại; phát lại cùng event thì không tạo hóa đơn trùng. Đây là các tiêu chí tốt để kiểm tra quyết định chọn command/event và lựa chọn ranh giới transaction.
+**Implementation exercise:** In a Spring Modulith application with `orders`, `invoicing`, and `notifications`, create `PlaceOrder` and `OrderPlaced`; publish the event after saving the order successfully; write two separate listeners for `OrderPlaced`. Verify three scenarios yourself: when the order rolls back, post-commit listeners do not run; when sending an email fails, the order still exists; when replaying the same event, no duplicate invoice is created. These are strong criteria for validating command/event choices and transaction boundaries.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Command** yêu cầu một hành động: “Hãy làm X”, có trách nhiệm xử lý và có thể trả về lỗi/kết quả.
-- **Event** nêu một sự thật: “X đã xảy ra”, có thể được nhiều module quan sát độc lập.
-- Trong Spring Modulith, `ApplicationEventPublisher` phát event; `@ApplicationModuleListener` hỗ trợ xử lý sau commit, bất đồng bộ, transaction riêng.
-- Khi sự kiện cần giao đáng tin cậy, phải xét Event Publication Registry, chính sách retry và tính idempotent của listener.
-- Chọn command nếu luồng chính **cần kết quả để quyết định có thành công hay không**; chọn event để thông báo trạng thái nghiệp vụ cho các bên quan tâm.
+- A **Command** requests an action: "Do X", has an accountable handler, and may return an error or result.
+- An **Event** states a fact: "X happened", and can be observed independently by multiple modules.
+- In Spring Modulith, `ApplicationEventPublisher` publishes events; `@ApplicationModuleListener` supports post-commit, asynchronous execution in a separate transaction.
+- When events require reliable delivery, account for the Event Publication Registry, retry policies, and listener idempotency.
+- Choose a command when the main flow **needs the result to decide success or failure**; choose an event to announce business state transitions to interested parties.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
 - [Spring Modulith – Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith – ApplicationModuleListener API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/ApplicationModuleListener.html)

@@ -1,23 +1,23 @@
-# Khi nào dùng Cypher-DSL thay vì nối chuỗi truy vấn?
+# When to Use Cypher-DSL Instead of Query String Concatenation?
 
-Trong ứng dụng Spring Data Neo4j (SDN), truy vấn Cypher có thể được viết trực tiếp bằng chuỗi, khai báo cố định qua `@Query`, hoặc xây dựng bằng Neo4j Cypher-DSL. Mỗi cách phù hợp với một mức độ linh hoạt khác nhau. Một câu truy vấn cố định thường dễ đọc nhất khi viết bằng Cypher có tham số. Khi cấu trúc truy vấn thay đổi theo nhiều điều kiện tùy chọn, Cypher-DSL giúp ghép các phần truy vấn có cấu trúc, giảm lỗi cú pháp do nối chuỗi và quản lý tham số có hệ thống.
+In a Spring Data Neo4j (SDN) application, Cypher queries can be written directly as strings, declared statically via `@Query`, or built using Neo4j Cypher-DSL. Each approach suits a different level of flexibility. A static query is usually easiest to read when written in parameterized Cypher. When the query structure changes based on multiple optional conditions, Cypher-DSL helps compose structured query parts, reduces syntax errors caused by string concatenation, and manages parameters systematically.
 
-Cypher-DSL không làm truy vấn tự động nhanh hơn và cũng không thay thế việc hiểu Cypher. Nó cung cấp API Java dạng builder để tạo một cây cú pháp (AST), sau đó kết xuất AST thành Cypher hoặc chuyển trực tiếp `Statement` cho `Neo4jTemplate`. Vì vậy, quyết định dùng DSL nên dựa trên độ động và độ phức tạp của cấu trúc truy vấn, khả năng kiểm thử và cách nhóm phát triển muốn bảo trì truy vấn.
+Cypher-DSL does not automatically make queries faster, nor does it replace understanding Cypher. It provides a Java builder API to construct an Abstract Syntax Tree (AST), which is then rendered into Cypher or passed directly as a `Statement` to `Neo4jTemplate`. Therefore, the decision to use the DSL should be based on how dynamic and complex the query structure is, testability, and how the development team prefers to maintain queries.
 
-## 1. Ba cách viết truy vấn thường gặp
+## 1. Three Common Ways to Write Queries
 
-Giả sử ứng dụng quản lý phim cần tìm node `Movie` theo trạng thái và năm phát hành.
+Suppose a movie management application needs to find `Movie` nodes by status and release year.
 
-**Cách 1: Nối chuỗi trực tiếp**
+**Approach 1: Direct string concatenation**
 
 ```java
 String cypher = "MATCH (m:Movie) WHERE m.status = '" + status
         + "' AND m.releaseYear >= " + minYear + " RETURN m";
 ```
 
-Cách này nhanh để thử nghiệm, nhưng nguy hiểm khi đưa dữ liệu đầu vào vào chuỗi truy vấn. Dấu nháy, ký tự đặc biệt hoặc nội dung do người dùng kiểm soát có thể làm thay đổi cấu trúc câu lệnh. Khi có nhiều nhánh `if`, chuỗi còn khó đọc, khó kiểm tra dấu cách, dấu ngoặc và thứ tự mệnh đề.
+This approach is quick for prototyping, but dangerous when inserting input data directly into the query string. Quotes, special characters, or user-controlled content can alter the statement structure. When there are many `if` branches, the string also becomes hard to read and difficult to verify for spaces, parentheses, and clause ordering.
 
-**Cách 2: Chuỗi Cypher có tham số**
+**Approach 2: Parameterized Cypher string**
 
 ```java
 @Query("""
@@ -31,9 +31,9 @@ List<Movie> findMovies(
         @Param("minYear") Integer minYear);
 ```
 
-Đây là lựa chọn rõ ràng cho truy vấn có cấu trúc cố định. Các giá trị thay đổi được truyền bằng tham số `$status` và `$minYear`, nên không cần ghép giá trị vào chuỗi.
+This is a clear choice for queries with a fixed structure. Varying values are passed via the `$status` and `$minYear` parameters, so there is no need to concatenate values into the string.
 
-**Cách 3: Xây dựng truy vấn bằng Cypher-DSL**
+**Approach 3: Building queries with Cypher-DSL**
 
 ```java
 var movie = Cypher.node("Movie").named("m");
@@ -44,59 +44,59 @@ var statement = Cypher.match(movie)
         .build();
 ```
 
-DSL phù hợp khi cần tạo cấu trúc truy vấn theo từng phần. Ví dụ, điều kiện lọc theo năm chỉ xuất hiện khi request có truyền `minYear`; điều kiện theo thể loại chỉ xuất hiện khi request chọn thể loại. Thay vì ghép đoạn chuỗi `WHERE`, `AND`, `MATCH` bằng tay, ta ghép các đối tượng biểu diễn điều kiện.
+The DSL fits well when you need to construct the query structure incrementally. For example, a release year filter only appears when the request provides `minYear`; a genre condition only appears when the request selects a genre. Instead of manually concatenating `WHERE`, `AND`, and `MATCH` string fragments, you compose objects representing conditions.
 
-## 2. Cypher-DSL là gì?
+## 2. What Is Cypher-DSL?
 
-Neo4j Cypher-DSL là thư viện Java cung cấp API builder để mô tả các cấu trúc của Cypher như node, relationship, pattern, điều kiện, biểu thức, `MATCH`, `WITH`, `UNWIND`, `RETURN` và các mệnh đề khác.
+Neo4j Cypher-DSL is a Java library providing a builder API to describe Cypher constructs such as nodes, relationships, patterns, conditions, expressions, `MATCH`, `WITH`, `UNWIND`, `RETURN`, and other clauses.
 
-Khi hoàn tất việc xây dựng, DSL tạo một `org.neo4j.cypherdsl.core.Statement`. Đối tượng này biểu diễn cây cú pháp của truy vấn. Có thể:
+Once building is complete, the DSL produces an `org.neo4j.cypherdsl.core.Statement`. This object represents the query's syntax tree. You can:
 
-- Kết xuất `Statement` thành chuỗi Cypher bằng renderer hoặc `statement.getCypher()`.
-- Đọc tên tham số và các giá trị đã gắn vào statement.
-- Truyền `Statement` trực tiếp cho `Neo4jTemplate` hoặc `ReactiveNeo4jTemplate` trong các phiên bản SDN hỗ trợ.
-- Dùng statement trong custom repository fragment hoặc thực thi qua API phù hợp.
+- Render the `Statement` into a Cypher string using a renderer or `statement.getCypher()`.
+- Read parameter names and values attached to the statement.
+- Pass the `Statement` directly to `Neo4jTemplate` or `ReactiveNeo4jTemplate` in supported SDN versions.
+- Use the statement in a custom repository fragment or execute it via the appropriate API.
 
 ```mermaid
 flowchart LR
-    A["Yêu cầu tìm kiếm"] --> B["Java builder<br/>Cypher-DSL"]
+    A["Search request"] --> B["Java builder<br/>Cypher-DSL"]
     B --> C["Statement / AST"]
     C --> D["Renderer"]
     C --> E["Neo4jTemplate"]
-    D --> F["Chuỗi Cypher"]
+    D --> F["Cypher string"]
     F --> G["Neo4jClient / Driver"]
     E --> H["SDN mapping"]
     G --> I["Neo4j"]
     H --> I
 ```
 
-DSL tạo ra Cypher; database vẫn thực thi Cypher. Việc sử dụng DSL không làm thay đổi mô hình node, label, relationship hoặc property trong Neo4j.
+The DSL generates Cypher; the database still executes Cypher. Using the DSL does not change the node, label, relationship, or property model in Neo4j.
 
-## 3. Khi nào nên chọn Cypher-DSL?
+## 3. When Should You Choose Cypher-DSL?
 
-Cypher-DSL có giá trị nhất khi **cấu trúc truy vấn thay đổi theo dữ liệu hoặc lựa chọn của người gọi**.
+Cypher-DSL is most valuable when **the query structure changes according to input data or caller choices**.
 
-| Tình huống | Lựa chọn phù hợp | Lý do |
+| Scenario | Suitable choice | Reason |
 |---|---|---|
-| Một câu `MATCH` cố định, một vài tham số | `@Query` hoặc chuỗi có tham số | Ngắn, trực tiếp và dễ review |
-| Có nhiều bộ lọc tùy chọn | Cypher-DSL | Ghép điều kiện chỉ khi cần, không phải quản lý nhiều mảnh chuỗi |
-| Có nhiều pattern hoặc nhánh `MATCH` được tái sử dụng | Cypher-DSL | Có thể xây dựng và kết hợp các thành phần truy vấn |
-| Truy vấn đường đi, `WITH`, `UNWIND`, subquery hoặc biểu thức phức tạp | Cypher-DSL hoặc Cypher viết tay có tham số | DSL giúp tổ chức cấu trúc bằng API; Cypher viết tay vẫn phù hợp nếu dễ đọc hơn |
-| Một truy vấn đơn giản nhưng chỉ thay đổi giá trị | Chuỗi có tham số | Thay đổi giá trị không đòi hỏi tạo cấu trúc truy vấn động |
-| Truy vấn cần cú pháp đặc thù chưa được DSL hỗ trợ | Cypher viết tay có tham số hoặc kết hợp phần raw có kiểm soát | Không nên ép mọi cú pháp vào builder |
+| A fixed `MATCH` statement, a few parameters | `@Query` or parameterized string | Short, direct, and easy to review |
+| Many optional filters | Cypher-DSL | Compose conditions only when needed, without managing multiple string fragments |
+| Multiple reusable patterns or `MATCH` branches | Cypher-DSL | Query components can be built and combined |
+| Path queries, `WITH`, `UNWIND`, subqueries, or complex expressions | Cypher-DSL or handwritten parameterized Cypher | The DSL helps organize structure via API; handwritten Cypher remains suitable if more readable |
+| A simple query where only values change | Parameterized string | Changing values does not require dynamic query structure generation |
+| Queries needing specialized syntax not yet supported by the DSL | Handwritten parameterized Cypher or controlled raw segments | Should not force every syntax into the builder |
 
-Ví dụ, màn hình tìm phim có thể cho phép lọc theo trạng thái, năm phát hành tối thiểu và tiêu đề. Người dùng có thể chỉ truyền một trong ba điều kiện, hoặc truyền cả ba. Đây là trường hợp có cấu trúc động tự nhiên.
+For example, a movie search screen might allow filtering by status, minimum release year, and title. The user might provide only one of the three conditions, or all three. This is a naturally dynamic structural case.
 
-## 4. Vì sao không nên nối chuỗi Cypher bằng dữ liệu đầu vào?
+## 4. Why Should You Avoid Concatenating Input Data into Cypher Strings?
 
-Nối giá trị đầu vào trực tiếp vào Cypher có thể làm hỏng câu lệnh và tạo lỗ hổng Cypher injection:
+Concatenating input values directly into Cypher can break the statement and create Cypher injection vulnerabilities:
 
 ```java
 String cypher = "MATCH (m:Movie) WHERE m.title = '"
         + requestTitle + "' RETURN m";
 ```
 
-Nếu `requestTitle` chứa dấu nháy hoặc một đoạn Cypher, nội dung có thể thoát khỏi literal dự kiến và làm thay đổi truy vấn. Cách sửa đúng cho truy vấn cố định là dùng parameter:
+If `requestTitle` contains quotes or a Cypher snippet, its content can escape the intended literal and alter the query. The proper fix for a fixed query is to use parameters:
 
 ```java
 neo4jClient.query("""
@@ -110,13 +110,13 @@ neo4jClient.query("""
     .all();
 ```
 
-Ví dụ chỉ lấy tiêu đề để làm rõ việc bind tham số. Với `@Query`, SDN tự bind các tham số được khai báo trong chữ ký phương thức.
+This example only retrieves the title to clarify parameter binding. With `@Query`, SDN automatically binds parameters declared in the method signature.
 
-**Điểm quan trọng:** Cypher-DSL không phải điều kiện bắt buộc để tránh injection. Chuỗi Cypher cố định có parameter vẫn an toàn và thường đơn giản hơn. Khi dùng DSL, cũng nên biểu diễn giá trị thay đổi bằng `Cypher.parameter(...)` thay vì chèn literal từ request vào câu truy vấn. Tránh đưa dữ liệu người dùng vào `Cypher.raw(...)`.
+**Key point:** Cypher-DSL is not a prerequisite for avoiding injection. A fixed parameterized Cypher string is still safe and often simpler. When using the DSL, you should also represent varying values with `Cypher.parameter(...)` instead of embedding literals from requests into the query. Avoid passing user data into `Cypher.raw(...)`.
 
-## 5. Ví dụ: xây dựng bộ lọc tùy chọn bằng Cypher-DSL
+## 5. Example: Building Optional Filters with Cypher-DSL
 
-Entity mẫu:
+Sample entity:
 
 ```java
 @Node("Movie")
@@ -133,7 +133,7 @@ public class Movie {
 }
 ```
 
-Giả sử service cần tìm phim theo `status` bắt buộc, `minYear` tùy chọn. Có thể tạo điều kiện ban đầu, rồi thêm điều kiện năm khi tham số được truyền:
+Suppose a service needs to search for movies by a required `status` and an optional `minYear`. You can create an initial condition, then append the year condition when the parameter is provided:
 
 ```java
 import java.util.HashMap;
@@ -181,22 +181,22 @@ public class MovieSearch {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `node("Movie").named("m")` tạo biểu thức node mang label `Movie` và symbolic name `m`.
-- `property("status")` tham chiếu property trên node.
-- `parameter("status")` tạo placeholder `$status`.
-- `Condition` biểu diễn điều kiện có thể ghép bằng `and(...)`.
-- Nhánh `if` chỉ thêm điều kiện năm và tham số `minYear` khi có giá trị.
-- `Neo4jTemplate.findAll(statement, parameters, Movie.class)` thực thi statement và ánh xạ node kết quả thành `Movie`.
+- `node("Movie").named("m")` creates a node expression with label `Movie` and symbolic name `m`.
+- `property("status")` references a property on the node.
+- `parameter("status")` creates the placeholder `$status`.
+- `Condition` represents a condition that can be combined using `and(...)`.
+- The `if` branch only adds the year condition and the `minYear` parameter when a value is present.
+- `Neo4jTemplate.findAll(statement, parameters, Movie.class)` executes the statement and maps the resulting nodes to `Movie`.
 
-Nếu `minYear` là `null`, truy vấn chỉ lọc theo status. Nếu có `minYear`, điều kiện `releaseYear >= $minYear` được thêm vào. Cấu trúc query được tạo từ các thành phần có kiểu, còn dữ liệu thực tế được bind riêng.
+If `minYear` is `null`, the query filters only by status. If `minYear` is provided, the condition `releaseYear >= $minYear` is added. The query structure is built from typed components, while the actual data is bound separately.
 
-Đây là ví dụ custom repository fragment ở dạng lớp Java để làm rõ cách dùng template. Trong dự án, nên đặt phương thức này trong repository fragment như `MovieSearch` và triển khai bằng `MovieSearchImpl`, sau đó cho `MovieRepository` kế thừa fragment đó. Như vậy, truy vấn động vẫn nằm trong tầng repository thay vì làm service chứa chi tiết truy cập dữ liệu.
+This example is a custom repository fragment shown as a standalone Java class to clarify how to use the template. In a project, you should place this method in a repository fragment such as `MovieSearch` implemented by `MovieSearchImpl`, and have `MovieRepository` extend that fragment. That way, dynamic queries stay in the repository layer instead of leaking data access details into the service.
 
-## 6. Dùng Statement trực tiếp với Neo4jTemplate
+## 6. Using Statement Directly with Neo4jTemplate
 
-`Neo4jTemplate` hiểu entity metadata của SDN. Khi trả về entity domain, template có thể ánh xạ kết quả theo mapping của lớp `@Node`:
+`Neo4jTemplate` understands SDN entity metadata. When returning domain entities, the template can map results according to the `@Node` class mapping:
 
 ```java
 var movie = Cypher.node("Movie").named("m");
@@ -214,15 +214,15 @@ List<Movie> movies = neo4jTemplate.findAll(
         Movie.class);
 ```
 
-Không cần render thành chuỗi trước khi truyền statement cho template. Nếu cần log hoặc kiểm tra câu Cypher, có thể gọi `statement.getCypher()`; để kết xuất theo cấu hình renderer cụ thể, dùng `Renderer`.
+There is no need to render to a string before passing a statement to the template. If you need to log or inspect the Cypher query, you can call `statement.getCypher()`; to render with a specific renderer configuration, use `Renderer`.
 
-Với ứng dụng reactive, có thể sử dụng `ReactiveNeo4jTemplate` và API trả về publisher tương ứng. Hãy giữ thao tác trong pipeline reactive, không gọi `.block()` chỉ để lấy kết quả.
+For reactive applications, you can use `ReactiveNeo4jTemplate` and the corresponding publisher-returning APIs. Keep operations within the reactive pipeline and avoid calling `.block()` just to retrieve results.
 
-### Phụ thuộc và dialect
+### Dependencies and Dialect
 
-Spring Data Neo4j sử dụng Cypher-DSL trong hạ tầng tạo truy vấn. Với Spring Boot starter, dependency có thể đã được kéo theo. Nếu dự án khai báo thư viện trực tiếp hoặc quản lý dependency riêng, artifact là `org.neo4j:neo4j-cypher-dsl`; hãy dùng dependency management/BOM tương thích với phiên bản SDN, thay vì tự chọn một version rời rạc.
+Spring Data Neo4j uses Cypher-DSL in its query-building infrastructure. With a Spring Boot starter, the dependency may already be pulled in transitively. If the project declares the library directly or manages dependencies separately, the artifact is `org.neo4j:neo4j-cypher-dsl`; use dependency management/BOM compatible with your SDN version rather than picking an isolated version yourself.
 
-Dialect điều khiển cách renderer tạo một số cú pháp theo phiên bản Neo4j. Ví dụ cấu hình cho môi trường dùng Neo4j 5:
+The dialect controls how the renderer generates certain syntax according to the Neo4j version. Example configuration for an environment using Neo4j 5:
 
 ```java
 @Bean
@@ -233,13 +233,13 @@ Configuration cypherDslConfiguration() {
 }
 ```
 
-Nếu hệ thống dùng Neo4j 4, chọn dialect Neo4j 4 nếu phiên bản Cypher-DSL đi kèm hỗ trợ. Tên enum và dialect khả dụng thay đổi theo phiên bản thư viện; đối chiếu tài liệu tương ứng với dependency thực tế. Cấu hình dialect phù hợp giúp tránh kết xuất cú pháp không tương thích hoặc bỏ lỡ cách biểu diễn tối ưu cho server.
+If the system uses Neo4j 4, choose a Neo4j 4 dialect if supported by the included Cypher-DSL version. Enum names and available dialects vary by library version; consult the documentation corresponding to the actual dependency. Configuring the appropriate dialect helps avoid rendering incompatible syntax or missing optimal representations for the server.
 
-## 7. Tích hợp Cypher-DSL vào repository
+## 7. Integrating Cypher-DSL into Repositories
 
-SDN cung cấp các mixin dành cho truy vấn DSL như `CypherdslStatementExecutor` và `ReactiveCypherdslStatementExecutor`. Chúng hữu ích khi muốn thêm khả năng thực thi statement được xây dựng động vào repository.
+SDN provides mixins for DSL queries such as `CypherdslStatementExecutor` and `ReactiveCypherdslStatementExecutor`. These are useful when you want to add the ability to execute dynamically built statements directly to a repository.
 
-Một lựa chọn linh hoạt khác là custom repository fragment:
+Another flexible option is a custom repository fragment:
 
 ```java
 public interface MovieSearch {
@@ -253,27 +253,27 @@ public interface MovieRepository
 }
 ```
 
-Lớp triển khai fragment có tên theo quy ước, ví dụ `MovieSearchImpl`, và nhận `Neo4jTemplate` qua constructor. Phần tạo `Statement` được đặt trong phương thức `search` như ví dụ ở phần trước.
+The fragment implementation class is named by convention, e.g., `MovieSearchImpl`, and receives `Neo4jTemplate` via its constructor. The `Statement` construction logic is placed inside the `search` method as in the previous section's example.
 
-Chọn fragment khi truy vấn cần nhiều logic tạo câu lệnh, có nhiều phương thức liên quan hoặc cần custom mapping. Nếu truy vấn chỉ là một câu Cypher cố định, `@Query` thường gọn hơn. Nếu cần custom result không phải entity, `Neo4jClient` cung cấp API bind tham số và ánh xạ record phù hợp.
+Choose a fragment when a query requires significant statement-building logic, involves multiple related methods, or needs custom mapping. If a query is just a fixed Cypher statement, `@Query` is usually more concise. If you need custom non-entity results, `Neo4jClient` provides an appropriate parameter-binding and record-mapping API.
 
-## 8. Cypher-DSL an toàn kiểu đến đâu?
+## 8. How Type-Safe Is Cypher-DSL?
 
-DSL cung cấp API có kiểu để xây dựng các cấu trúc Cypher hợp lệ. Các bước builder giới hạn cách nối mệnh đề, và nhiều lỗi về thứ tự hoặc cấu trúc có thể được phát hiện ngay khi biên dịch Java.
+The DSL provides a typed API for constructing valid Cypher structures. Builder steps constrain how clauses can be chained, and many ordering or structural errors can be caught at Java compile time.
 
-Tuy nhiên, cần hiểu đúng giới hạn:
+However, it is important to understand its limits:
 
-- `node("Movie")` và `property("title")` vẫn nhận tên label/property dưới dạng chuỗi.
-- DSL không tự đọc schema Neo4j để bảo đảm label, relationship type hoặc property thật sự tồn tại.
-- Một truy vấn có thể hợp lệ về cú pháp nhưng sai logic nghiệp vụ.
-- Một số cú pháp Cypher có thể chưa được DSL hỗ trợ ở phiên bản đang dùng.
-- `Cypher.raw(...)` cho phép chèn biểu thức Cypher tự do và làm giảm lợi ích kiểm tra cấu trúc của DSL.
+- `node("Movie")` and `property("title")` still take label and property names as strings.
+- The DSL does not inspect the Neo4j schema to guarantee that labels, relationship types, or properties actually exist.
+- A query can be syntactically valid yet wrong in business logic.
+- Some Cypher syntax might not yet be supported in the DSL version being used.
+- `Cypher.raw(...)` allows inserting arbitrary Cypher expressions and reduces the structural checking benefits of the DSL.
 
-Do đó, DSL không thay thế kiểm thử trên Neo4j. Nếu label, relationship type hoặc property name được chọn động, hãy lấy chúng từ allowlist do ứng dụng kiểm soát. Không truyền trực tiếp tên cấu trúc từ request bên ngoài vào builder.
+Therefore, the DSL does not replace testing against Neo4j. If labels, relationship types, or property names are chosen dynamically, take them from an application-controlled allowlist. Never pass structural names directly from external requests into the builder.
 
-## 9. Quản lý tham số và renderer
+## 9. Parameter Management and Renderer
 
-Cypher-DSL hỗ trợ tạo parameter placeholder:
+Cypher-DSL supports creating parameter placeholders:
 
 ```java
 var movie = Cypher.node("Movie").named("m");
@@ -284,34 +284,34 @@ var statement = Cypher.match(movie)
         .build();
 ```
 
-Các placeholder xuất hiện trong Cypher dưới dạng `$title`. Có thể cung cấp map tham số riêng cho `Neo4jTemplate`, hoặc gắn giá trị vào parameter khi xây statement bằng API `withValue(...)` nếu phù hợp. Không trộn hai nguồn giá trị cho cùng một tên tham số với các giá trị xung đột.
+Placeholders appear in Cypher as `$title`. You can provide a separate parameter map to `Neo4jTemplate`, or attach values to parameters while building the statement using the `withValue(...)` API if appropriate. Do not mix two value sources for the same parameter name with conflicting values.
 
-`Renderer` chuyển AST thành chuỗi Cypher. Có thể dùng renderer mặc định:
+`Renderer` converts the AST into a Cypher string. You can use the default renderer:
 
 ```java
 String cypher = Renderer.getDefaultRenderer().render(statement);
 ```
 
-Hoặc dùng `statement.getCypher()` khi chỉ cần chuỗi Cypher mặc định. Renderer có thể cấu hình dialect và pretty printing. Hãy chọn dialect tương thích với phiên bản Neo4j của môi trường chạy; cấu hình dialect có thể ảnh hưởng cách kết xuất một số hàm và cú pháp.
+Or use `statement.getCypher()` when you only need the default Cypher string. The renderer can be configured with a dialect and pretty printing. Choose a dialect compatible with the Neo4j version of the runtime environment; dialect configuration can affect how certain functions and syntax are rendered.
 
-## 10. Cypher-DSL không tự làm truy vấn nhanh hơn
+## 10. Cypher-DSL Does Not Automatically Make Queries Faster
 
-Hiệu năng truy vấn chủ yếu phụ thuộc vào Cypher cuối cùng, index, cardinality của dữ liệu, kế hoạch thực thi, số node/relationship phải duyệt và lượng dữ liệu trả về. DSL là công cụ tạo câu truy vấn, không phải một bộ tối ưu hóa thay thế Neo4j query planner.
+Query performance mainly depends on the final Cypher, indexes, data cardinality, execution plan, number of nodes/relationships traversed, and amount of data returned. The DSL is a query-building tool, not an optimizer that replaces the Neo4j query planner.
 
-Parameter có lợi cho việc tái sử dụng query plan vì cấu trúc câu truy vấn được giữ ổn định giữa các lần gọi. Điều này đúng với cả Cypher viết tay có tham số và Cypher-DSL. Vì vậy, không nên chọn DSL với kỳ vọng tự động nhanh hơn nối chuỗi; hãy chọn vì khả năng tổ chức và kiểm tra cấu trúc động.
+Parameters help with query plan reuse because the query structure remains stable across calls. This holds true for both handwritten parameterized Cypher and Cypher-DSL. Therefore, do not choose the DSL expecting it to automatically run faster than string concatenation; choose it for organizing and checking dynamic structures.
 
-Khi cần đánh giá truy vấn:
+When evaluating a query:
 
-1. Render statement để xem Cypher thực tế.
-2. Kiểm tra map tham số có đủ key và đúng kiểu.
-3. Chạy truy vấn với dữ liệu đại diện.
-4. Dùng `EXPLAIN` để xem kế hoạch hoặc `PROFILE` để quan sát truy vấn thực thi.
-5. Kiểm tra index, số hàng qua từng operator và lượng dữ liệu trả về.
-6. So sánh với truy vấn Cypher có tham số tương đương nếu nghi ngờ builder tạo ra cấu trúc không tối ưu.
+1. Render the statement to inspect the actual Cypher.
+2. Verify that the parameter map has all required keys and proper types.
+3. Run the query against representative data.
+4. Use `EXPLAIN` to view the plan or `PROFILE` to observe query execution.
+5. Check indexes, row counts across operators, and the volume of returned data.
+6. Compare against an equivalent parameterized Cypher query if you suspect the builder generated a suboptimal structure.
 
-## 11. Khi nào nên tránh Cypher-DSL?
+## 11. When Should You Avoid Cypher-DSL?
 
-Không cần dùng DSL cho mọi câu truy vấn. Một truy vấn cố định ngắn như:
+You do not need the DSL for every query. A short fixed query such as:
 
 ```java
 @Query("""
@@ -321,58 +321,58 @@ Không cần dùng DSL cho mọi câu truy vấn. Một truy vấn cố định 
 Optional<Movie> findMovie(String id);
 ```
 
-đã rõ ràng, dễ đọc và dễ kiểm tra. Chuyển nó thành nhiều dòng builder có thể làm code dài hơn mà không đem lại lợi ích tương xứng.
+is already clear, readable, and easy to inspect. Converting it into many lines of builder calls can make the code longer without commensurate benefit.
 
-Nên cân nhắc viết Cypher trực tiếp có tham số khi:
+Consider writing parameterized Cypher directly when:
 
-- Truy vấn có cấu trúc cố định và dễ đọc dưới dạng Cypher.
-- Cú pháp cần dùng chưa được DSL hỗ trợ tốt.
-- Người review cần đối chiếu trực tiếp với Cypher trong Neo4j Browser.
-- Một truy vấn chuyên biệt chỉ được dùng một lần và không có phần cấu trúc cần tái sử dụng.
+- The query has a fixed structure and is readable as Cypher.
+- Required syntax is not yet well supported by the DSL.
+- Reviewers need to cross-check directly against Cypher in Neo4j Browser.
+- A specialized query is used only once and has no reusable structural parts.
 
-Nếu dùng chuỗi, hãy dùng text block Java hoặc `@Query` để trình bày Cypher thành nhiều dòng, bind tham số riêng và không ghép dữ liệu người dùng vào câu lệnh.
+When using strings, use Java text blocks or `@Query` to format multi-line Cypher cleanly, bind parameters separately, and never concatenate user data into the command.
 
-## 12. So sánh nhanh
+## 12. Quick Comparison
 
-| Tiêu chí | Nối chuỗi trực tiếp | Cypher string có tham số | Cypher-DSL |
+| Criterion | Direct string concatenation | Parameterized Cypher string | Cypher-DSL |
 |---|---|---|---|
-| Dễ viết truy vấn cố định | Trung bình | Tốt | Có thể dài hơn cần thiết |
-| Quản lý giá trị đầu vào | Rủi ro nếu ghép literal | Tốt khi bind đúng | Tốt khi dùng parameter |
-| Cấu trúc truy vấn động | Khó bảo trì khi nhiều nhánh | Có thể làm được nhưng cần quản lý mảnh chuỗi | Mạnh về ghép điều kiện và pattern |
-| Kiểm tra cấu trúc ở compile time | Không | Không | Có ở mức API/builder |
-| Kiểm tra schema database | Không | Không | Không tự động |
-| Đọc Cypher trực tiếp | Có | Có | Cần render để xem |
-| Tái sử dụng thành phần query | Thường phải tự tổ chức | Thường phải tự tổ chức | Thuận tiện qua AST và biểu thức |
-| Phù hợp nhất | Không nên dùng với dữ liệu đầu vào | Query tĩnh, đơn giản | Query động, nhiều thành phần |
+| Ease of writing fixed queries | Moderate | Good | Can be more verbose than necessary |
+| Input value management | Risky if concatenating literals | Good when bound properly | Good when using parameters |
+| Dynamic query structure | Hard to maintain with many branches | Possible but requires managing string fragments | Strong at composing conditions and patterns |
+| Compile-time structural checks | No | No | Yes at the API/builder level |
+| Database schema checks | No | No | Not automatic |
+| Reading Cypher directly | Yes | Yes | Requires rendering to view |
+| Reusing query components | Usually must be organized manually | Usually must be organized manually | Convenient via AST and expressions |
+| Best suited for | Should not be used with input data | Static, simple queries | Dynamic, multi-component queries |
 
-## 13. Checklist trước khi chọn cách viết
+## 13. Checklist Before Choosing an Approach
 
-1. Cấu trúc query có thực sự thay đổi theo điều kiện đầu vào hay chỉ thay đổi giá trị?
-2. Một câu `@Query` hoặc chuỗi Cypher có tham số đã đủ rõ chưa?
-3. Có nhiều nhánh `MATCH`, `WHERE`, `WITH`, `UNWIND` hoặc pattern cần ghép động không?
-4. Giá trị đầu vào đã được bind bằng parameter thay vì nối chuỗi chưa?
-5. Label, relationship type và property name động có được giới hạn bằng allowlist không?
-6. Statement có trả về đúng cấu trúc để SDN ánh xạ entity hoặc projection không?
-7. Đã render và review Cypher cuối cùng chưa?
-8. Dialect của DSL có phù hợp phiên bản Neo4j không?
-9. Đã kiểm thử logic và đo kế hoạch thực thi trên dữ liệu đại diện chưa?
+1. Does the query structure actually change based on input conditions, or only the values?
+2. Is a `@Query` or parameterized Cypher string already clear enough?
+3. Are there multiple `MATCH`, `WHERE`, `WITH`, `UNWIND` branches or patterns to compose dynamically?
+4. Are input values bound as parameters instead of concatenated into strings?
+5. Are dynamic labels, relationship types, and property names constrained by an allowlist?
+6. Does the statement return the right structure for SDN to map entities or projections?
+7. Has the final Cypher been rendered and reviewed?
+8. Does the DSL dialect match the Neo4j version?
+9. Have you tested the logic and measured the execution plan on representative data?
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. Cypher-DSL tạo ra đối tượng trung gian nào trước khi thực thi?
-2. Vì sao chuỗi Cypher cố định có tham số thường là lựa chọn tốt hơn nối chuỗi hoặc DSL?
-3. Khi nào cấu trúc truy vấn động khiến Cypher-DSL có lợi thế rõ ràng?
-4. Dùng `Cypher.parameter("status")` khác gì đưa giá trị `status` trực tiếp vào chuỗi?
-5. Cypher-DSL có tự kiểm tra label và property có tồn tại trong database không?
-6. Vì sao không nên đưa dữ liệu người dùng vào `Cypher.raw(...)` hoặc tên label/property tùy ý?
-7. `Neo4jTemplate` giúp ích gì khi nhận một `Statement`?
-8. Vì sao dùng Cypher-DSL không đồng nghĩa truy vấn sẽ chạy nhanh hơn?
+1. What intermediate object does Cypher-DSL produce before execution?
+2. Why is a fixed parameterized Cypher string usually a better choice than string concatenation or the DSL?
+3. When does a dynamic query structure give Cypher-DSL a clear advantage?
+4. How does using `Cypher.parameter("status")` differ from putting the `status` value directly into the string?
+5. Does Cypher-DSL automatically check whether labels and properties exist in the database?
+6. Why should you avoid passing user data into `Cypher.raw(...)` or arbitrary label/property names?
+7. How does `Neo4jTemplate` help when receiving a `Statement`?
+8. Why does using Cypher-DSL not automatically mean queries will run faster?
 
-Khi biết phân biệt truy vấn tĩnh với truy vấn có cấu trúc động, người học có thể chọn `@Query`, Cypher string có tham số hoặc Cypher-DSL đúng hoàn cảnh. Mục tiêu là tạo truy vấn dễ đọc, an toàn, kiểm thử được và phù hợp với cách SDN ánh xạ dữ liệu đồ thị.
+By knowing how to distinguish static queries from structurally dynamic queries, learners can choose `@Query`, parameterized Cypher strings, or Cypher-DSL for the right situation. The goal is to produce queries that are readable, safe, testable, and aligned with how SDN maps graph data.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Neo4j — Getting started và cấu hình Cypher-DSL](https://docs.spring.io/spring-data/neo4j/reference/getting-started.html)
-- [Spring Data Neo4j — FAQ: CypherdslStatementExecutor và custom repository fragments](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
+- [Spring Data Neo4j — Getting started and Cypher-DSL configuration](https://docs.spring.io/spring-data/neo4j/reference/getting-started.html)
+- [Spring Data Neo4j — FAQ: CypherdslStatementExecutor and custom repository fragments](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Neo4j Cypher-DSL — Manual](https://neo4j.github.io/cypher-dsl/)
 - [Neo4j Cypher Manual — Parameters](https://neo4j.com/docs/cypher-manual/current/syntax/parameters/)

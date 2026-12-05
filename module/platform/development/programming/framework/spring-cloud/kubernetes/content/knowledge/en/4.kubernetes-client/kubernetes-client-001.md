@@ -1,25 +1,25 @@
-# Fabric8 Kubernetes Client và Kubernetes Java Client
+# Fabric8 Kubernetes Client and Kubernetes Java Client
 
-Ứng dụng Spring chạy trong Kubernetes đôi khi cần đọc ConfigMap, theo dõi Secret, khám phá Service, kiểm tra Pod hoặc thực hiện một tác vụ quản trị có kiểm soát. Để làm việc với Kubernetes API từ Java, hai lựa chọn thường gặp là **Fabric8 Kubernetes Client** và **Kubernetes Java Client** do Kubernetes duy trì. Cả hai đều là thư viện client; chúng không thay thế API server, RBAC hay cơ chế mạng của cluster.
+A Spring application running in Kubernetes sometimes needs to read a ConfigMap, watch a Secret, discover Services, inspect Pods, or perform a controlled administrative task. To interact with the Kubernetes API from Java, two common options are **Fabric8 Kubernetes Client** and the Kubernetes-maintained **Kubernetes Java Client**. Both are client libraries; they do not replace the API server, RBAC, or cluster networking.
 
-Bài học thuộc chương **Kubernetes client** của module **Spring Cloud Kubernetes** (`SPRING_CLOUD_KUBERNETES`). Module học tích hợp ứng dụng Spring với Kubernetes qua `DiscoveryClient`, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher, đồng thời thực hành RBAC và theo dõi sức khỏe Pod. Hiểu sự khác nhau giữa hai client giúp chọn đúng thư viện cho từng đường đi thay vì thêm cả hai vào project theo thói quen.
+This lesson belongs to the **Kubernetes client** chapter of the **Spring Cloud Kubernetes** (`SPRING_CLOUD_KUBERNETES`) module. The module covers integrating Spring applications with Kubernetes via `DiscoveryClient`, ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher, while also practicing RBAC and Pod health monitoring. Understanding the difference between the two clients helps you pick the right library for each path instead of adding both to a project out of habit.
 
-Mục tiêu của bài là:
+The objectives of this lesson are:
 
-- phân biệt mô hình API và phong cách lập trình của Fabric8 với Kubernetes Java Client;
-- hiểu client lấy danh tính, namespace và endpoint API như thế nào;
-- thiết kế quyền RBAC tối thiểu cho đọc, list và watch;
-- chọn client theo nhu cầu của ứng dụng Spring;
-- tránh các lỗi như block event-loop, watch không đóng, retry vô hạn hoặc dùng client quản trị quá rộng trong request path.
+- distinguish the API model and programming style of Fabric8 from Kubernetes Java Client;
+- understand how a client obtains its identity, namespace, and API endpoint;
+- design least-privilege RBAC permissions for get, list, and watch;
+- choose a client based on the Spring application's needs;
+- avoid pitfalls such as blocking the event loop, leaving watches unclosed, retrying infinitely, or using an overly broad admin client on the request path.
 
-## 1. Client Java đứng ở đâu trong kiến trúc?
+## 1. Where Does the Java Client Sit in the Architecture?
 
-Một request từ ứng dụng tới Kubernetes thường đi qua các lớp sau:
+A request from an application to Kubernetes typically passes through the following layers:
 
 ```mermaid
 flowchart LR
-    A[Spring bean hoặc Spring Cloud Kubernetes] --> C[Java client]
-    C --> T[HTTP transport và serialization]
+    A[Spring bean or Spring Cloud Kubernetes] --> C[Java client]
+    C --> T[HTTP transport and serialization]
     T --> API[Kubernetes API server]
     API --> AUTH[Authentication]
     API --> RBAC[Authorization / RBAC]
@@ -29,23 +29,23 @@ flowchart LR
     C --> A
 ```
 
-Client chịu trách nhiệm tạo request, mã hóa/giải mã model, xử lý kết nối và cung cấp API Java. API server xác thực danh tính và kiểm tra quyền. Nếu ServiceAccount không được phép đọc ConfigMap, đổi từ Fabric8 sang Kubernetes Java Client không tự sửa lỗi `Forbidden`.
+The client is responsible for building requests, encoding/decoding models, managing connections, and exposing a Java API. The API server authenticates the identity and checks permissions. If the ServiceAccount is not permitted to read a ConfigMap, switching from Fabric8 to Kubernetes Java Client will not automatically fix the `Forbidden` error.
 
-Ứng dụng Spring thường gặp ba loại đường đi:
+Spring applications commonly encounter three types of paths:
 
-| Đường đi | Dữ liệu | Client có thể tham gia ở đâu |
+| Path | Data | Where the client may be involved |
 |---|---|---|
-| Cấu hình | ConfigMap, Secret | Thành phần nạp cấu hình đọc API hoặc dùng cơ chế mount |
-| Khám phá | Service, Endpoints, EndpointSlice | `DiscoveryClient` lấy dữ liệu và tạo `ServiceInstance` |
-| Theo dõi | Watch resource, sự kiện thay đổi | Configuration Watcher hoặc bean theo dõi riêng |
+| Configuration | ConfigMap, Secret | Configuration loader reads the API or uses volume mounts |
+| Discovery | Service, Endpoints, EndpointSlice | `DiscoveryClient` fetches data and creates `ServiceInstance` objects |
+| Watching | Resource watches, change events | Configuration Watcher or a custom watching bean |
 
-Nếu Kubernetes đã mount ConfigMap thành file và ứng dụng chỉ đọc file, không cần thêm Java client để đọc cùng ConfigMap qua API. Client chỉ nên xuất hiện khi ứng dụng thật sự cần giao tiếp với API server.
+If Kubernetes already mounts a ConfigMap as a file and the application only reads that file, there is no need to add a Java client to read the same ConfigMap over the API. A client should only be introduced when the application genuinely needs to communicate with the API server.
 
-## 2. Fabric8 Kubernetes Client là gì?
+## 2. What Is Fabric8 Kubernetes Client?
 
-Fabric8 cung cấp một client Java với API fluent cho tài nguyên Kubernetes. Một object client thường là điểm vào để thao tác với nhiều loại resource, chọn namespace, gọi CRUD hoặc thiết lập watch.
+Fabric8 provides a Java client with a fluent API for Kubernetes resources. A single client object typically serves as the entry point to operate on many resource types, select a namespace, invoke CRUD operations, or establish watches.
 
-Ví dụ đọc ConfigMap trong một namespace:
+Example of reading a ConfigMap in a namespace:
 
 ```java
 try (KubernetesClient client = new KubernetesClientBuilder().build()) {
@@ -56,28 +56,28 @@ try (KubernetesClient client = new KubernetesClientBuilder().build()) {
 
     if (configMap != null) {
         String yaml = configMap.getData().get("application.yaml");
-        // Chuyển yaml thành nguồn thuộc tính theo thiết kế ứng dụng.
+        // Convert yaml into a property source according to the application design.
     }
 }
 ```
 
-Tên package, builder và model có thể thay đổi theo major version; ví dụ minh họa tập trung vào ý tưởng fluent API. Cách đọc thường có dạng chọn resource → chọn namespace → chọn tên → thực hiện thao tác.
+Package names, builders, and models may change across major versions; this illustrative example focuses on the fluent API concept. Reading typically follows the pattern: select resource -> select namespace -> select name -> perform operation.
 
-### Đặc điểm thường thấy
+### Common Characteristics
 
-- API fluent mô tả khá gần với cấu trúc resource của Kubernetes.
-- Hỗ trợ nhiều loại resource và custom resource theo cách thống nhất.
-- Có cơ chế watch và các tiện ích làm việc với event hoặc resource lifecycle.
-- Có thể cấu hình từ kubeconfig, biến môi trường hoặc thông tin in-cluster tùy runtime.
-- Phù hợp với các ứng dụng cần thao tác nhiều resource mà muốn tránh tự ghép từng API class.
+- Fluent API that closely mirrors Kubernetes resource structure.
+- Supports many resource types and custom resources in a uniform way.
+- Provides watch mechanisms and utilities for working with events or resource lifecycles.
+- Can be configured from kubeconfig, environment variables, or in-cluster information depending on the runtime.
+- Suitable for applications that need to work with multiple resources without manually wiring individual API classes.
 
-Fluent API dễ đọc nhưng không có nghĩa request là đồng bộ hay bất đồng bộ trong mọi trường hợp. Một lời gọi `.get()` có thể chờ HTTP response. Trong ứng dụng reactive, cần biết rõ API đang dùng có block hay không và cô lập nó nếu cần.
+A fluent API is easy to read, but that does not mean requests are synchronous or asynchronous in all cases. A `.get()` call may wait on an HTTP response. In a reactive application, you must know whether the API being called blocks and isolate it if necessary.
 
-## 3. Kubernetes Java Client là gì?
+## 3. What Is Kubernetes Java Client?
 
-Kubernetes Java Client là client Java sinh từ API Kubernetes/OpenAPI và các thành phần hỗ trợ của dự án Kubernetes. Client cung cấp các API Java theo nhóm tài nguyên, chẳng hạn API cho Core V1, Apps V1 hoặc Discovery V1. Mô hình này làm lộ rõ hơn operation và model tương ứng với Kubernetes API.
+Kubernetes Java Client is the Java client generated from the Kubernetes/OpenAPI specification along with supporting components maintained by the Kubernetes project. The client exposes Java APIs organized by resource group, such as APIs for Core V1, Apps V1, or Discovery V1. This model surfaces the operations and models corresponding to the Kubernetes API more explicitly.
 
-Ví dụ khái quát đọc ConfigMap:
+High-level example of reading a ConfigMap:
 
 ```java
 ApiClient apiClient = ClientBuilder.cluster().build();
@@ -94,76 +94,76 @@ if (configMap != null && configMap.getData() != null) {
 }
 ```
 
-Chữ ký operation và cách gọi có thể thay đổi theo phiên bản client. Điểm cần nhận diện là ứng dụng chọn API class và operation rõ ràng, sau đó gọi API server thông qua `ApiClient`.
+Operation signatures and invocation styles may vary by client version. The key takeaway is that the application explicitly chooses an API class and operation, then calls the API server through `ApiClient`.
 
-### Đặc điểm thường thấy
+### Common Characteristics
 
-- API bám sát nhóm endpoint và model của Kubernetes.
-- Dễ đối chiếu một operation Java với tài liệu API tương ứng.
-- Hữu ích khi cần kiểm soát chi tiết request, model hoặc version API.
-- Có thể tạo client cho các API Kubernetes và custom resource theo cơ chế được thư viện hỗ trợ.
-- Cần quản lý rõ lifecycle của `ApiClient`, transport và cơ chế watch.
+- API closely follows Kubernetes endpoint groups and models.
+- Easy to map a Java operation directly to the corresponding API documentation.
+- Useful when fine-grained control over requests, models, or API versions is required.
+- Can generate or build clients for Kubernetes APIs and custom resources via mechanisms supported by the library.
+- Requires explicit management of the `ApiClient`, transport, and watch lifecycles.
 
-Kubernetes Java Client không phải một server embedded. Nó cũng không tự cấp quyền. Khi chạy trong Pod, nó thường dùng token và CA được cung cấp bởi ServiceAccount hoặc một cơ chế credential do môi trường thiết lập.
+Kubernetes Java Client is not an embedded server, nor does it grant permissions on its own. When running inside a Pod, it typically uses the token and CA provided by the ServiceAccount or a credential mechanism configured by the environment.
 
-## 4. So sánh nhanh hai lựa chọn
+## 4. Quick Comparison of the Two Options
 
-| Tiêu chí | Fabric8 Kubernetes Client | Kubernetes Java Client |
+| Criterion | Fabric8 Kubernetes Client | Kubernetes Java Client |
 |---|---|---|
-| Phong cách | Fluent, chọn resource rồi thao tác | API class/operation theo nhóm endpoint |
-| Mức trừu tượng | Tiện ích thao tác resource cao hơn | Gần API/model Kubernetes hơn |
-| Đọc code CRUD | Thường ngắn và trực quan | Thường tường minh về API và operation |
-| Watch | Có API fluent và tiện ích lifecycle | Có API watch theo client/model của dự án |
-| Custom Resource | Có mô hình và DSL hỗ trợ tùy cách dùng | Có thể dùng model/API cơ chế tương ứng |
-| Kiểm soát request | Trừu tượng hóa nhiều hơn | Có thể rõ hơn ở lớp API client |
-| Tích hợp hiện hữu | Phù hợp khi hệ sinh thái dự án đã dùng Fabric8 | Phù hợp khi dự án chuẩn hóa client Kubernetes chính thức |
-| Rủi ro chính | DSL che khuất request thực tế nếu thiếu hiểu biết nền tảng | Boilerplate và lifecycle phức tạp hơn nếu chỉ cần CRUD nhỏ |
+| Style | Fluent: select resource, then perform operation | API class/operation organized by endpoint group |
+| Abstraction level | Higher-level utilities for working with resources | Closer to raw Kubernetes API/models |
+| CRUD code readability | Usually concise and intuitive | Usually explicit about the API and operation |
+| Watch | Provides a fluent API and lifecycle utilities | Provides watch APIs aligned with the project's client/models |
+| Custom Resources | Has supporting models and DSL depending on usage | Can use corresponding model/API mechanisms |
+| Request control | More abstracted | Can be clearer at the API client layer |
+| Existing integration | Fits well when the project ecosystem already uses Fabric8 | Fits well when the project standardizes on the official Kubernetes client |
+| Main risk | DSL can obscure actual requests without foundational understanding | More boilerplate and lifecycle management if only small CRUD is needed |
 
-Không có cột “tốt hơn tuyệt đối”. Quyết định nên dựa vào thư viện Spring Cloud Kubernetes đang dùng, nhu cầu API, cách nhóm muốn xử lý watch, yêu cầu tương thích và chi phí vận hành.
+Neither column is "strictly better." The decision should be based on the Spring Cloud Kubernetes library in use, API requirements, how the team wants to handle watches, compatibility requirements, and operational overhead.
 
-## 5. Cấu hình client trong và ngoài cluster
+## 5. Configuring the Client Inside and Outside the Cluster
 
-### Chạy trong cluster
+### Running Inside the Cluster
 
-Khi Pod gọi API server, client thường cần:
+When a Pod calls the API server, the client typically needs:
 
-1. endpoint API server hoặc thông tin cluster do client tự phát hiện;
-2. CA để xác thực TLS;
-3. token hoặc credential của ServiceAccount;
-4. namespace và quyền RBAC;
-5. timeout, retry và connection pool.
+1. the API server endpoint or cluster details auto-detected by the client;
+2. a CA certificate to verify TLS;
+3. the ServiceAccount token or credentials;
+4. the namespace and RBAC permissions;
+5. timeouts, retries, and a connection pool.
 
-Luồng khái quát:
-
-```text
-ServiceAccount của Pod
-  → credential/CA và endpoint cluster
-  → Java client
-  → HTTPS tới Kubernetes API server
-  → authentication + RBAC
-  → resource hoặc lỗi
-```
-
-Client có thể có cơ chế tự cấu hình in-cluster, nhưng ứng dụng vẫn cần kiểm tra namespace và ServiceAccount mà Deployment thực sự sử dụng. Không giả định Pod luôn chạy dưới ServiceAccount mặc định có đủ quyền.
-
-### Chạy ngoài cluster
-
-Khi chạy local hoặc trong CI, client thường dùng kubeconfig, context và credential của môi trường đó. Không đưa token thật vào image hoặc commit vào repository. Nên cấp một identity giới hạn cho tác vụ kiểm thử và dọn credential sau khi dùng.
-
-Một ứng dụng có thể dùng cùng mã Java nhưng hai nguồn cấu hình khác nhau:
+High-level flow:
 
 ```text
-local/CI → kubeconfig và context được chọn
-cluster → ServiceAccount của Pod
+Pod's ServiceAccount
+  -> credentials/CA and cluster endpoint
+  -> Java client
+  -> HTTPS to Kubernetes API server
+  -> authentication + RBAC
+  -> resource or error
 ```
 
-Đây là lý do lỗi local không luôn tái hiện lỗi trong cluster. Quyền, namespace, network route và CA có thể khác.
+The client may support automatic in-cluster configuration, but the application still needs to verify the namespace and ServiceAccount that the Deployment actually uses. Never assume a Pod always runs under a default ServiceAccount with sufficient permissions.
 
-## 6. Mô hình đưa client vào ứng dụng Spring
+### Running Outside the Cluster
 
-Không nên tạo client mới cho từng HTTP request. Hãy tạo client như một bean có lifecycle phù hợp, tái sử dụng connection pool và đóng khi application context dừng.
+When running locally or in CI, the client typically uses the kubeconfig, context, and credentials of that environment. Never bake real tokens into container images or commit them to a repository. Provision a scoped identity for testing tasks and clean up credentials after use.
 
-Ví dụ khái quát với Fabric8:
+An application can run the exact same Java code with two different configuration sources:
+
+```text
+local/CI -> kubeconfig and selected context
+cluster -> Pod's ServiceAccount
+```
+
+This is why local errors do not always reproduce cluster errors. Permissions, namespaces, network routes, and CAs can differ.
+
+## 6. Patterns for Integrating the Client into a Spring Application
+
+Do not create a new client for every HTTP request. Create the client as a bean with an appropriate lifecycle so it reuses its connection pool and closes when the application context shuts down.
+
+High-level example with Fabric8:
 
 ```java
 @Configuration
@@ -176,7 +176,7 @@ class KubernetesClientConfiguration {
 }
 ```
 
-Ví dụ khái quát với Kubernetes Java Client:
+High-level example with Kubernetes Java Client:
 
 ```java
 @Configuration
@@ -194,9 +194,9 @@ class OfficialClientConfiguration {
 }
 ```
 
-Builder và destroy method cần khớp version thực tế. Nếu client có transport hoặc executor riêng, phải xác định bean nào sở hữu và đóng tài nguyên khi context dừng.
+Builders and destroy methods must match the actual library version. If the client maintains its own transport or executor, you must identify which bean owns it and ensure resources are closed when the context stops.
 
-Một service nghiệp vụ nên phụ thuộc vào interface nhỏ thay vì rải client Kubernetes khắp controller:
+A business service should depend on a small interface rather than scattering the Kubernetes client across controllers:
 
 ```java
 interface CatalogSettingsReader {
@@ -222,13 +222,13 @@ class KubernetesCatalogSettingsReader implements CatalogSettingsReader {
 }
 ```
 
-Lớp adapter này giúp test nghiệp vụ mà không cần gọi API server và giúp thay client khi yêu cầu thay đổi. Đừng để controller biết chi tiết namespace, resource name và retry policy.
+This adapter layer makes it possible to test business logic without calling an API server and makes swapping clients easier if requirements change. Do not let controllers know details about namespaces, resource names, or retry policies.
 
-## 7. Đọc ConfigMap và Secret đúng cách
+## 7. Reading ConfigMaps and Secrets Properly
 
 ### ConfigMap
 
-ConfigMap có thể chứa khóa đơn hoặc chuỗi file:
+A ConfigMap can contain simple keys or file-style strings:
 
 ```yaml
 data:
@@ -238,60 +238,60 @@ data:
         page-size: 20
 ```
 
-Java client trả về object resource; ứng dụng vẫn phải quyết định cách parse `application.yaml` và hợp nhất thuộc tính. Lấy được object từ API chưa có nghĩa giá trị đã xuất hiện trong Spring `Environment`.
+The Java client returns a resource object; the application still has to decide how to parse `application.yaml` and merge properties. Fetching an object from the API does not automatically mean its values appear in the Spring `Environment`.
 
 ### Secret
 
-Secret cần quyền riêng. Quyền đọc ConfigMap không tự bao gồm quyền đọc Secret. Nếu client đọc Secret qua API, RBAC phải chỉ rõ resource và namespace cần thiết.
+Secrets require separate permissions. Permission to read ConfigMaps does not implicitly grant permission to read Secrets. If the client reads Secrets via the API, RBAC must explicitly specify the required resources and namespaces.
 
-Không ghi toàn bộ object Secret vào log. Một số model có thể chứa trường dữ liệu nhạy cảm sau decode hoặc serialization. Nếu cần chẩn đoán, chỉ log tên resource, thời điểm hoặc một fingerprint không thể đảo ngược theo chính sách của hệ thống.
+Never log an entire Secret object. Some models may contain sensitive fields after decoding or serialization. If diagnostics are needed, only log the resource name, timestamp, or an irreversible fingerprint in accordance with system policy.
 
-### Cache và thời điểm đọc
+### Caching and Read Timing
 
-Có ba cách tổ chức thường gặp:
+There are three common ways to organize reads:
 
-| Cách đọc | Ưu điểm | Điều phải xử lý |
+| Read Strategy | Advantages | What Must Be Handled |
 |---|---|---|
-| Đọc lúc khởi động | Dễ hiểu, ít request API | Cần rollout khi cấu hình đổi |
-| Đọc theo request | Luôn gần trạng thái mới | Tăng latency và tải API, cần cache |
-| Watch rồi cập nhật cache | Phản ứng nhanh, giảm đọc lặp | Lifecycle watch, reconnect và đồng bộ cache |
+| Read at startup | Easy to understand, few API requests | Requires a rollout when configuration changes |
+| Read per request | Always close to the latest state | Increases latency and API load; requires caching |
+| Watch and update cache | Fast reaction, reduces repeated reads | Watch lifecycle, reconnects, and cache synchronization |
 
-Không chọn watch chỉ để tránh một lần đọc config. Watch có trạng thái, event, lỗi kết nối và yêu cầu quyền riêng. Nếu dùng cache, cần định nghĩa giá trị ban đầu, thời gian stale có thể chấp nhận và hành vi khi watch mất kết nối.
+Do not choose watch just to avoid a single config read. Watches carry state, events, connection failures, and dedicated permission requirements. If using a cache, define initial values, acceptable staleness duration, and behavior when the watch disconnects.
 
-## 8. Watch resource và lifecycle
+## 8. Resource Watches and Lifecycle
 
-Watch cho phép client nhận sự kiện khi resource thay đổi. Một luồng tổng quát:
+Watch lets the client receive events when resources change. A general flow looks like this:
 
 ```mermaid
 sequenceDiagram
     participant C as Java client
     participant A as API server
-    participant K as Cache ứng dụng
-    participant B as Bean/client nghiệp vụ
-    C->>A: Mở watch ConfigMap
+    participant K as Application cache
+    participant B as Business bean/client
+    C->>A: Open ConfigMap watch
     A-->>C: ADDED/MODIFIED/DELETED
-    C->>K: Cập nhật trạng thái đã đọc
-    K->>B: Publish/refresh theo chính sách
-    A-->>C: Kết nối lỗi hoặc hết phiên
-    C->>A: Reconnect và lấy lại trạng thái hiện tại
+    C->>K: Update read state
+    K->>B: Publish/refresh per policy
+    A-->>C: Connection error or session expired
+    C->>A: Reconnect and re-fetch current state
 ```
 
-Watch không phải là một giao dịch đồng bộ. Event có thể bị trễ, kết nối có thể đóng và ứng dụng phải có cách khởi tạo lại từ trạng thái hiện tại. Khi reconnect, không nên chỉ tiếp tục từ cache cũ mà không kiểm tra resource version hoặc cơ chế resync mà client hỗ trợ.
+A watch is not a synchronous transaction. Events can be delayed, connections can drop, and the application must have a way to re-initialize from the current state. On reconnect, do not simply resume from stale cache without checking the resource version or resync mechanism supported by the client.
 
-Các quy tắc lifecycle quan trọng:
+Important lifecycle rules:
 
-- đăng ký watch một lần theo lifecycle của bean, không đăng ký mỗi request;
-- đóng watch khi application context dừng;
-- xử lý event lỗi và reconnect có backoff;
-- giới hạn số watch mở để tránh cạn connection;
-- cập nhật cache theo thứ tự và xử lý trường hợp resource bị xóa;
-- không coi event đã nhận là bằng chứng mọi replica đã áp dụng giá trị.
+- register a watch once per bean lifecycle, never per request;
+- close the watch when the application context stops;
+- handle error events and reconnect with backoff;
+- limit the number of open watches to avoid exhausting connections;
+- update the cache in order and handle the case where a resource is deleted;
+- do not treat a received event as proof that every replica has applied the value.
 
-Fabric8 và Kubernetes Java Client có API watch khác nhau. Hãy đọc kỹ cách mỗi version biểu diễn event, close và exception; không sao chép lifecycle của một thư viện sang thư viện kia.
+Fabric8 and Kubernetes Java Client have different watch APIs. Carefully review how each version models events, closing, and exceptions; do not copy one library's lifecycle directly to the other.
 
-## 9. RBAC tối thiểu cho client
+## 9. Least-Privilege RBAC for the Client
 
-Nếu ứng dụng cần đọc và watch ConfigMap trong namespace `shop`, một Role có thể bắt đầu như sau:
+If an application needs to read and watch ConfigMaps in the `shop` namespace, a Role might start like this:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -305,7 +305,7 @@ rules:
     verbs: ["get", "list", "watch"]
 ```
 
-Gắn Role cho đúng ServiceAccount:
+Bind the Role to the right ServiceAccount:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -323,37 +323,37 @@ roleRef:
   name: catalog-settings-reader
 ```
 
-Deployment phải sử dụng `catalog-app`. Nếu client đọc Secret, thêm quyền `secrets` một cách có chủ đích. Nếu client khám phá Service và EndpointSlice, cần các resource và verb tương ứng với chế độ discovery.
+The Deployment must specify `catalog-app`. If the client reads Secrets, deliberately add `secrets` permission. If the client discovers Services and EndpointSlices, grant the resources and verbs corresponding to the discovery mode.
 
-`get`, `list` và `watch` không phải ba tên thay thế cho nhau:
+`get`, `list`, and `watch` are not interchangeable aliases:
 
-- `get` đọc một resource cụ thể;
-- `list` lấy tập resource hoặc trạng thái ban đầu;
-- `watch` nhận thay đổi sau đó.
+- `get` reads a specific resource;
+- `list` retrieves a collection of resources or the initial state;
+- `watch` receives subsequent changes.
 
-Một client chỉ cần `get` một ConfigMap cụ thể có thể không cần `list`/`watch`. Một cơ chế informer hoặc discovery thường cần chuỗi thao tác rộng hơn. Hãy xem request thực tế và cấp quyền theo đó.
+A client that only needs to `get` a specific ConfigMap may not need `list`/`watch`. An informer or discovery mechanism typically needs a broader set of verbs. Inspect the actual requests made and grant permissions accordingly.
 
-## 10. Synchronous và reactive trong Java client
+## 10. Synchronous vs. Reactive in the Java Client
 
-Phần lớn lỗi hiệu năng không đến từ tên thư viện mà từ việc gọi thao tác blocking trong sai runtime.
+Most performance issues do not come from which library is chosen, but from calling blocking operations in the wrong runtime.
 
-### Với Spring MVC
+### With Spring MVC
 
-Client blocking thường phù hợp vì request đã có servlet thread. Vẫn cần timeout và giới hạn connection pool:
+Blocking clients are usually appropriate because each request already has a servlet thread. Timeouts and connection pool limits are still necessary:
 
 ```text
 servlet thread
-  → client.get()
-  → chờ API response trong timeout
-  → xử lý resource
-  → trả HTTP response
+  -> client.get()
+  -> wait for API response within timeout
+  -> process resource
+  -> return HTTP response
 ```
 
-Không để một request giữ thread vô thời hạn khi API server chậm.
+Never let a request hold a thread indefinitely when the API server is slow.
 
-### Với Spring WebFlux
+### With Spring WebFlux
 
-Nếu client operation blocking, không gọi trực tiếp trên event-loop. Có thể dùng scheduler cô lập khi chưa có API reactive thay thế:
+If a client operation is blocking, do not call it directly on the event loop. You can use an isolated scheduler when no reactive alternative is available:
 
 ```java
 Mono<ConfigMap> readConfig() {
@@ -366,107 +366,107 @@ Mono<ConfigMap> readConfig() {
 }
 ```
 
-Đây chỉ là adapter cho thao tác blocking. Cần đặt giới hạn concurrency, theo dõi scheduler và cân nhắc MVC nếu phần lớn hệ thống vẫn blocking. Không gọi `.block()` trong request path reactive để né thiết kế pipeline.
+This is only an adapter for blocking operations. Set concurrency limits, monitor the scheduler, and consider MVC if most of the system remains blocking. Do not call `.block()` on a reactive request path just to bypass pipeline design.
 
-## 11. Fabric8 trong Spring Cloud Kubernetes và client chính thức
+## 11. Fabric8 in Spring Cloud Kubernetes and the Official Client
 
-Spring Cloud Kubernetes có thể cung cấp các module tích hợp dùng một client hoặc transport nhất định tùy dòng phiên bản và lựa chọn dependency. Khi dự án đã dùng module tích hợp Fabric8, thêm Kubernetes Java Client cho cùng nhiệm vụ có thể tạo hai stack kết nối, hai cách cấu hình credential và hai bộ model.
+Spring Cloud Kubernetes can provide integration modules backed by a specific client or transport depending on the release train and dependency choice. When a project already uses the Fabric8 integration module, adding Kubernetes Java Client for the same job can create two connection stacks, two ways of configuring credentials, and two sets of models.
 
-Trước khi thêm client thứ hai, hãy trả lời:
+Before adding a second client, answer these questions:
 
-1. Module Spring Cloud Kubernetes hiện tại dùng client nào trong bộ phiên bản của dự án?
-2. Tác vụ mới có thể dùng abstraction hiện hữu không?
-3. Có yêu cầu API/model mà abstraction hiện hữu không hỗ trợ không?
-4. Ai sở hữu cấu hình endpoint, CA, token, timeout và lifecycle?
-5. Hai client có cùng namespace, ServiceAccount và policy retry không?
+1. Which client does the current Spring Cloud Kubernetes module use in the project's version BOM?
+2. Can the new task use an existing abstraction?
+3. Does it require an API/model that existing abstractions do not support?
+4. Who owns endpoint, CA, token, timeout, and lifecycle configuration?
+5. Do both clients share the same namespace, ServiceAccount, and retry policy?
 
-Nếu chỉ cần `DiscoveryClient`, hãy ưu tiên abstraction đã được Spring Cloud Kubernetes cung cấp thay vì viết thêm code đọc Service/EndpointSlice. Nếu cần một API Kubernetes đặc thù mà abstraction không expose, tạo adapter riêng và ghi rõ lý do dùng client trực tiếp.
+If you only need `DiscoveryClient`, prefer the abstraction already provided by Spring Cloud Kubernetes instead of writing extra code to read Service/EndpointSlice resources. If you need a specialized Kubernetes API that the abstraction does not expose, create a dedicated adapter and document why the direct client is used.
 
-Không trộn model của hai thư viện trong domain model. Chuyển đổi về DTO nội bộ ngay tại adapter:
+Do not mix models from both libraries in your domain model. Convert to internal DTOs right at the adapter boundary:
 
 ```text
-Fabric8 model hoặc official model
-  → adapter của ứng dụng
-  → CatalogSettings / DiscoveredTarget nội bộ
-  → service nghiệp vụ
+Fabric8 model or official model
+  -> application adapter
+  -> internal CatalogSettings / DiscoveredTarget
+  -> business service
 ```
 
-Điều này giảm coupling và giúp test không phụ thuộc object có metadata, annotation hoặc method signature của một client cụ thể.
+This reduces coupling and prevents tests from depending on objects with metadata, annotations, or method signatures tied to a specific client.
 
-## 12. Xử lý lỗi và retry
+## 12. Error Handling and Retries
 
-Lỗi client cần được phân loại:
+Client errors should be categorized:
 
-| Loại lỗi | Ví dụ | Cách xử lý |
+| Error Category | Example | Handling |
 |---|---|---|
-| Cấu hình | Thiếu endpoint, CA hoặc kubeconfig | Fail fast khi cấu hình bắt buộc |
-| Authentication | Token hết hạn hoặc sai credential | Sửa identity/credential, không retry vô hạn |
-| Authorization | `Forbidden` | Sửa Role/RoleBinding theo resource cần dùng |
-| Tìm resource | `NotFound` | Xác định đây là lỗi hay trạng thái hợp lệ |
-| Kết nối | Timeout, reset, DNS API server | Timeout, backoff và kiểm tra network |
-| Phiên bản API | Resource/field không được hỗ trợ | Kiểm tra version và API group |
-| Dữ liệu | Model thiếu key hoặc YAML sai | Validate trước khi đưa vào bean |
+| Configuration | Missing endpoint, CA, or kubeconfig | Fail fast when required configuration is missing |
+| Authentication | Expired token or invalid credentials | Fix identity/credentials; do not retry infinitely |
+| Authorization | `Forbidden` | Fix Role/RoleBinding for the required resources |
+| Resource lookup | `NotFound` | Determine whether this is an error or a valid state |
+| Connectivity | Timeout, reset, API server DNS | Timeouts, backoff, and network checks |
+| API version | Unsupported resource or field | Check API version and API group |
+| Data | Model missing keys or invalid YAML | Validate before injecting into beans |
 
-Retry chỉ phù hợp với lỗi tạm thời. `Forbidden`, tên resource sai và YAML không hợp lệ không trở nên đúng sau mười lần retry. Với watch, reconnect có thể cần backoff; với request người dùng, timeout và fallback phải phù hợp SLO.
+Retries are only appropriate for transient errors. `Forbidden`, a wrong resource name, and invalid YAML will not become valid after ten retries. For watches, reconnects may require backoff; for user requests, timeouts and fallbacks must align with SLOs.
 
-## 13. Kiểm thử client mà không cần cluster thật
+## 13. Testing the Client Without a Real Cluster
 
-Tách adapter Kubernetes khỏi logic nghiệp vụ giúp có hai tầng kiểm thử:
+Separating the Kubernetes adapter from business logic enables two levels of testing:
 
-### Unit test
+### Unit Tests
 
-Mock interface nội bộ như `CatalogSettingsReader`, `ServiceEndpointReader` hoặc `SecretProvider`. Kiểm tra controller và service xử lý giá trị, lỗi và fallback.
+Mock internal interfaces such as `CatalogSettingsReader`, `ServiceEndpointReader`, or `SecretProvider`. Verify how controllers and services handle values, errors, and fallbacks.
 
-### Integration test
+### Integration Tests
 
-Dùng một API server giả lập, môi trường test Kubernetes hoặc công cụ phù hợp với client đã chọn. Kiểm tra:
+Use a mock API server, a test Kubernetes environment, or tooling suited to the chosen client. Verify:
 
-- serialization và deserialization model;
-- namespace và resource name;
+- model serialization and deserialization;
+- namespace and resource name;
 - `get`, `list`, `watch`;
-- lỗi `Forbidden`, `NotFound`, timeout;
-- reconnect sau khi watch đóng;
-- Secret không xuất hiện trong log;
-- client đóng đúng khi context dừng.
+- `Forbidden`, `NotFound`, and timeout errors;
+- reconnecting after a watch closes;
+- Secrets do not appear in logs;
+- the client closes properly when the context stops.
 
-Không nên biến mọi unit test thành test phụ thuộc cluster dùng chung. Cluster dùng chung có thể thay đổi resource hoặc RBAC giữa các lần chạy. Nếu cần test thật, tạo namespace và identity riêng với cleanup rõ ràng.
+Do not turn every unit test into a test that depends on a shared cluster. A shared cluster can have its resources or RBAC modified between runs. If real cluster tests are needed, create a dedicated namespace and identity with explicit cleanup.
 
-## 14. Chọn client theo kịch bản
+## 14. Choosing a Client by Scenario
 
-| Kịch bản | Hướng lựa chọn ban đầu |
+| Scenario | Initial Direction |
 |---|---|
-| Ứng dụng đã tích hợp Spring Cloud Kubernetes theo Fabric8 | Dùng abstraction/bean hiện hữu; dùng Fabric8 trực tiếp nếu thật sự cần |
-| Cần CRUD nhiều resource với API fluent | Đánh giá Fabric8 |
-| Cần bám sát operation và model Kubernetes API | Đánh giá Kubernetes Java Client |
-| Chỉ cần đọc cấu hình từ volume | Không thêm Java client |
-| Chỉ cần gọi Service nội bộ qua DNS | Không cần client discovery trực tiếp |
-| Cần discovery trong Spring | Ưu tiên `DiscoveryClient` tương thích với bộ dependency |
-| Cần custom resource đặc thù | So sánh model, watch, codegen và ecosystem của hai client |
-| Ứng dụng WebFlux nhưng client blocking | Cô lập blocking hoặc cân nhắc lại runtime |
+| App already integrates Spring Cloud Kubernetes via Fabric8 | Use existing abstractions/beans; use Fabric8 directly only if truly needed |
+| Need CRUD on many resources with a fluent API | Evaluate Fabric8 |
+| Need close alignment with Kubernetes API operations and models | Evaluate Kubernetes Java Client |
+| Only need to read configuration from volumes | Do not add a Java client |
+| Only need to call internal Services via DNS | Do not add a discovery client directly |
+| Need discovery in Spring | Prefer `DiscoveryClient` compatible with the dependency set |
+| Need specialized Custom Resources | Compare models, watch, codegen, and ecosystem of both clients |
+| WebFlux app with a blocking client | Isolate blocking calls or reconsider the runtime |
 
-Đây là ma trận định hướng, không thay thế kiểm tra version. Một lựa chọn phù hợp về API nhưng không phù hợp về dependency graph, CVE policy, JDK hoặc lifecycle vẫn là lựa chọn chưa hoàn chỉnh.
+This is a directional matrix, not a substitute for version verification. A choice that fits at the API level but fails dependency graph, CVE policy, JDK, or lifecycle checks is still an incomplete choice.
 
-## 15. Checklist trước khi đưa vào production
+## 15. Production Readiness Checklist
 
-Trước khi merge phần code dùng Kubernetes client, hãy xác nhận:
+Before merging code that uses a Kubernetes client, confirm:
 
-- [ ] Chỉ dùng một client cho một nhiệm vụ nếu không có lý do rõ ràng để dùng nhiều client.
-- [ ] Version của client khớp BOM và JDK của ứng dụng.
-- [ ] Client là bean tái sử dụng, không tạo mới trong từng request.
-- [ ] Endpoint, CA, credential và namespace lấy từ nguồn phù hợp với môi trường.
-- [ ] ServiceAccount của Pod được chỉ định rõ.
-- [ ] Role chỉ cấp resource và verb cần thiết.
-- [ ] Timeout, retry và backoff có giới hạn.
-- [ ] Watch được đóng, reconnect và resync đúng lifecycle.
-- [ ] Không log token, Secret hoặc toàn bộ resource nhạy cảm.
-- [ ] Blocking call không chạy trên event-loop reactive.
-- [ ] Metric/log/trace phân biệt lỗi API, RBAC, DNS, network và dữ liệu.
-- [ ] Có test cho NotFound, Forbidden, timeout và watch reconnect.
+- [ ] Only one client is used per responsibility unless there is a clear reason to use multiple.
+- [ ] The client version matches the application's BOM and JDK.
+- [ ] The client is a reusable bean, not instantiated per request.
+- [ ] Endpoint, CA, credentials, and namespace come from environment-appropriate sources.
+- [ ] The Pod's ServiceAccount is explicitly specified.
+- [ ] The Role grants only the necessary resources and verbs.
+- [ ] Timeouts, retries, and backoff are bounded.
+- [ ] Watches are closed, reconnected, and resynced properly across their lifecycle.
+- [ ] Tokens, Secrets, or entire sensitive resources are never logged.
+- [ ] Blocking calls do not run on the reactive event loop.
+- [ ] Metrics/logs/traces distinguish API, RBAC, DNS, network, and data errors.
+- [ ] Tests cover NotFound, Forbidden, timeouts, and watch reconnects.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Fabric8 Kubernetes Client và Kubernetes Java Client đều có thể giúp ứng dụng Java gọi Kubernetes API, nhưng chúng mang phong cách và mức trừu tượng khác nhau. Fabric8 thường thuận tiện khi muốn thao tác resource bằng fluent API và đã ở trong hệ sinh thái Spring Cloud Kubernetes tương ứng. Kubernetes Java Client phù hợp khi cần đối chiếu trực tiếp với operation và model của Kubernetes API hoặc dự án đã chuẩn hóa client đó.
+Both Fabric8 Kubernetes Client and Kubernetes Java Client enable Java applications to call the Kubernetes API, though they bring different styles and abstraction levels. Fabric8 is often convenient when you want to work with resources via a fluent API and are already in the matching Spring Cloud Kubernetes ecosystem. Kubernetes Java Client fits when you need direct alignment with Kubernetes API operations and models or when a project has standardized on that client.
 
-Quyết định đúng bắt đầu từ nhu cầu: đọc ConfigMap, đọc Secret, discovery, watch hay quản trị resource. Sau đó mới chọn client, thiết kế bean lifecycle, cấp RBAC tối thiểu và kiểm tra mô hình blocking/reactive. Nếu DNS hoặc volume đã giải quyết bài toán, không thêm Java client chỉ để tăng số dependency.
+The right decision starts with the requirement: reading ConfigMaps, reading Secrets, discovery, watching, or managing resources. Only then should you pick a client, design bean lifecycles, grant least-privilege RBAC, and verify blocking/reactive behavior. If DNS or volumes already solve the problem, do not add a Java client just to increase dependency count.
 
-Một client tốt không bù được quyền sai, namespace sai, timeout thiếu hoặc watch không có cơ chế resync. Hãy giữ client trong adapter rõ ràng, chuyển model về kiểu nội bộ, quan sát từng chặng và để Spring Cloud Kubernetes đảm nhiệm abstraction đã có sẵn khi nó đáp ứng đúng yêu cầu.
+A good client cannot compensate for wrong permissions, wrong namespaces, missing timeouts, or watches without a resync mechanism. Keep the client behind a clean adapter, convert models to internal types, observe every stage, and let Spring Cloud Kubernetes handle existing abstractions whenever they meet your requirements.

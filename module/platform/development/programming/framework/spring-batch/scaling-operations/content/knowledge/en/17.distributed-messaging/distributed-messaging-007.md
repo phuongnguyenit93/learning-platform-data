@@ -1,138 +1,138 @@
-# Header chứa job và step identity trong Spring Batch distributed messaging
+# Headers Carrying Job and Step Identity in Spring Batch Distributed Messaging
 
-Trong hệ thống Spring Batch chạy phân tán, một manager có thể gửi hàng nghìn yêu cầu đến nhiều worker qua Kafka, RabbitMQ hoặc một middleware khác. Khi có lỗi, operator cần biết: **message này thuộc JobInstance nào, lần chạy JobExecution nào, StepExecution nào, partition hay chunk nào, đã được gửi lại bao nhiêu lần và kết quả nào đã commit?**
+In a distributed Spring Batch system, a manager may send thousands of requests to multiple workers via Kafka, RabbitMQ, or another middleware. When an error occurs, operators need to know: **which `JobInstance`, which `JobExecution` run, which `StepExecution`, which partition or chunk does this message belong to, how many times has it been resent, and which results committed?**
 
-Những thông tin đó thường được đặt trong **message header**, hoặc một phần nằm trong **payload giao thức** như `ChunkRequest` và `StepExecutionRequest`. Nhưng chỉ gắn một ID bất kỳ lên message là chưa đủ: Spring Batch có nhiều cấp định danh, chúng không có cùng vòng đời. `JobExecutionId` thay đổi khi restart; `StepExecutionId` cũng có thể thay đổi; ngược lại, **khóa công việc nghiệp vụ dùng chống xử lý lặp phải ổn định theo contract**.
+Those details are commonly placed in **message headers**, or partly inside **protocol payloads** such as `ChunkRequest` and `StepExecutionRequest`. Yet sticking an arbitrary ID onto a message is not enough: Spring Batch has multiple identity levels with different lifecycles. `JobExecutionId` changes on restart; `StepExecutionId` can also change; conversely, **the business work key used to prevent duplicate processing must remain stable per contract**.
 
-Bài thuộc chương **Thông điệp phân tán** trong module **SPRING_BATCH_SCALING_OPERATIONS**, chuyên mở rộng Spring Batch qua multi-threaded step, parallel steps, partitioning và mô hình phân tán, đồng thời bảo đảm thread safety, retry/restart, quan sát bottleneck và vận hành an toàn.
+This lesson belongs to the **Distributed Messaging** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, covering scaling Spring Batch through multi-threaded steps, parallel steps, partitioning, and distributed models, while ensuring thread safety, retry/restart, bottleneck observability, and safe operations.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Phân biệt `JobInstance`, `JobExecution`, `StepExecution`, tên Step và partition identity.
-- Xác định trường nào là **header ứng dụng**, trường nào thuộc payload/framework, trường nào chỉ là metadata broker.
-- Thiết kế hợp đồng header tương thích với remote chunking và remote partitioning.
-- Bảo toàn identity qua request/reply, retry, redelivery, consumer threads và restart.
-- Tách **execution correlation** khỏi **business idempotency**, không nhân đôi dữ liệu hoặc số đếm.
-- Kiểm tra header, bảo mật multi-tenant, observability và đối soát sau sự cố.
+- Distinguish `JobInstance`, `JobExecution`, `StepExecution`, Step names, and partition identities.
+- Identify which fields belong in **application headers**, which belong to payloads/framework, and which are purely broker metadata.
+- Design a header contract compatible with remote chunking and remote partitioning.
+- Preserve identity across request/reply, retry, redelivery, consumer threads, and restarts.
+- Separate **execution correlation** from **business idempotency** without duplicating data or counts.
+- Verify headers, multi-tenant security, observability, and post-incident reconciliation.
 
-## 1. Bốn lớp định danh không được đánh đồng
+## 1. Four Identity Layers That Must Not Be Equated
 
-Spring Batch quản lý các cấp danh tính sau:
+Spring Batch manages the following identity levels:
 
-| Khái niệm | Đại diện cho | Ổn định khi restart cùng JobInstance? | Dùng làm gì? |
+| Concept | Represents | Stable Across Restarts of Same `JobInstance`? | Purpose |
 | --- | --- | --- | --- |
-| **`JobInstanceId`** | Một JobInstance logic, được xác định bởi job name và các identifying JobParameters theo cơ chế repository | **Có**, khi thực sự restart cùng instance | Nhóm mọi lần chạy của một công việc logic |
-| **`JobExecutionId`** | Một lần cố gắng thực thi JobInstance | **Không**: restart tạo JobExecution mới | Truy vết lần chạy, log, JobRepository, điều phối |
-| **`StepExecutionId`** | Một lần thực thi Step trong một JobExecution | **Không mặc định**: lần chạy lại thường có StepExecution mới | Theo dõi status, checkpoint, count, exception của Step |
-| **`StepName` / partition name** | Tên Step và phần việc logic, ví dụ `workerStep:range-003` | **Phải giữ ổn định** nếu contract restart phụ thuộc mapping | Định tuyến, đối chiếu partition, giám sát |
+| **`JobInstanceId`** | A logical `JobInstance`, identified by job name and identifying `JobParameters` per repository rules | **Yes**, when genuinely restarting the same instance | Groups all runs of one logical job |
+| **`JobExecutionId`** | A single attempt to execute a `JobInstance` | **No**: restarts create a new `JobExecution` | Tracing runs, logs, `JobRepository`, orchestration |
+| **`StepExecutionId`** | A single execution of a Step inside a `JobExecution` | **Not by default**: reruns typically create a new `StepExecution` | Tracking Step status, checkpoints, counts, exceptions |
+| **`StepName` / partition name** | Step name and logical slice, e.g. `workerStep:range-003` | **Must remain stable** if restart contracts rely on mapping | Routing, partition reconciliation, monitoring |
 
-Ngoài ra còn **`JobParameters`** và `ExecutionContext`:
+There are also **`JobParameters`** and `ExecutionContext`:
 
-- `JobParameters` chứa đầu vào của Job, trong đó **identifying parameters** tham gia nhận diện JobInstance. Đừng coi tất cả parameter đều có cùng vai trò nhận diện.
-- `ExecutionContext` chứa trạng thái hoặc metadata làm việc được persist ở cấp JobExecution/StepExecution, chẳng hạn khoảng ID, bucket hoặc checkpoint reader.
-- Một tên partition `range-003` không tự là một StepExecutionId. Nó là định danh **phần việc logic** được framework gắn vào tên worker StepExecution theo cách tạo partition.
-- Một thread name, consumer ID hoặc Kubernetes pod name cũng **không phải** Step identity. Worker có thể thay thread/host khi retry.
+- `JobParameters` holds job inputs, where **identifying parameters** participate in identifying the `JobInstance`. Never assume every parameter plays the same identifying role.
+- `ExecutionContext` stores working state or metadata persisted at `JobExecution`/`StepExecution` level, such as ID ranges, buckets, or reader checkpoints.
+- A partition name `range-003` is not itself a `StepExecutionId`. It is a **logical slice** identifier appended by the framework to the worker `StepExecution` name according to the partitioning strategy.
+- A thread name, consumer ID, or Kubernetes pod name is **not** Step identity either. Workers can change threads/hosts on retry.
 
-### Ví dụ cùng một JobInstance, hai lần chạy
+### Example: One `JobInstance`, Two Runs
 
 ```text
 JobName: importOrders
 JobParameters (identifying): batchId=B2026-11
 
 JobInstanceId = 41
-  JobExecutionId = 1501  (lần đầu; FAILED)
+  JobExecutionId = 1501  (first run; FAILED)
     managerStep, StepExecutionId = 7001
     workerStep:range-000, StepExecutionId = 7002, COMPLETED
     workerStep:range-001, StepExecutionId = 7003, FAILED
 
-  JobExecutionId = 1510  (restart cùng JobInstance)
+  JobExecutionId = 1510  (restart of same JobInstance)
     managerStep, StepExecutionId = 7050
     workerStep:range-001, StepExecutionId = 7051, COMPLETED
 ```
 
-Đây là ví dụ minh họa, không phải chuỗi ID framework sẽ cấp thật. Điểm mấu chốt: **`JobInstanceId` không đổi, nhưng `JobExecutionId`/`StepExecutionId` của lần chạy mới thay đổi**. Phần việc `range-001` cần giữ mapping dữ liệu tương ứng, dù execution ID mới.
+This is an illustrative example, not exact ID sequences assigned by the framework. The key point: **`JobInstanceId` stays constant, while `JobExecutionId`/`StepExecutionId` change on the new run**. The `range-001` slice must retain its corresponding data mapping despite new execution IDs.
 
-Vì vậy, không dùng riêng `JobExecutionId` hoặc `StepExecutionId` làm **idempotency key duy nhất** của thao tác nghiệp vụ phải chống trùng xuyên restart. Những ID này vẫn rất hữu ích cho **truy vết và chẩn đoán**.
+Therefore, never use `JobExecutionId` or `StepExecutionId` alone as the **sole idempotency key** for a business operation that must deduplicate across restarts. Those IDs remain highly valuable for **tracing and diagnostics**.
 
-## 2. Header có chức năng gì trong distributed messaging?
+## 2. What Purpose Do Headers Serve in Distributed Messaging?
 
-Một message thường có **payload** và **headers**:
+A message typically has a **payload** and **headers**:
 
-- **Payload**: nội dung công việc thực, ví dụ `ChunkRequest` chứa item hoặc `StepExecutionRequest` định danh worker Step.
-- **Headers**: metadata phục vụ correlation, routing, schema version, tracing, deadline, security context và xử lý retry.
-- **Broker metadata**: offset, delivery tag, partition number, message ID do transport cấp; không nhất thiết bền vững qua mọi kiểu republish.
+- **Payload**: actual work content, such as a `ChunkRequest` containing items or a `StepExecutionRequest` identifying the worker Step.
+- **Headers**: metadata for correlation, routing, schema versioning, tracing, deadlines, security context, and retry handling.
+- **Broker metadata**: offsets, delivery tags, partition numbers, transport-assigned message IDs; not necessarily preserved across all types of republishing.
 
 ```mermaid
 flowchart LR
     M["Manager / Request producer"] --> E["Envelope"]
     subgraph E["Message"]
       H["Headers:\njobExecutionId\nstepExecutionId\ncorrelationId\noperationId"]
-      P["Payload:\nChunkRequest hoặc\nStepExecutionRequest"]
+      P["Payload:\nChunkRequest or\nStepExecutionRequest"]
     end
     E --> B[("Broker")]
     B --> W["Worker consumer"]
     W --> DB[("Database / JobRepository")]
-    W --> R["Reply với correlation"]
+    W --> R["Reply with correlation"]
     R --> M
 ```
 
-Sơ đồ thể hiện ý tưởng, không áp đặt mọi thông tin phải xuất hiện **cả trong header và payload**. Nếu payload framework đã chứa một ID, việc sao chép ra header là **thiết kế bổ sung của ứng dụng/transport**, cần tránh mâu thuẫn giữa hai bản.
+The diagram conveys the concept—it does not mandate duplicating every detail **in both headers and payload**. If a framework payload already carries an ID, copying it into a header is an **additional application/transport design choice**, and you must prevent conflicts between the two copies.
 
-### Không giả định Spring tự tạo mọi header
+### Never Assume Spring Auto-Generates Every Header
 
-Các tên như `x-batch-job-execution-id` hoặc `x-batch-step-execution-id` bên dưới là **đề xuất contract do ứng dụng tự đặt**, **không phải tên header chuẩn bắt buộc của Spring Batch**.
+Names like `x-batch-job-execution-id` or `x-batch-step-execution-id` below are **application-defined contract suggestions**, **not mandatory standard Spring Batch header names**.
 
-Spring Messaging có các header nền tảng như `id`, `timestamp`; Spring Integration và các broker adapter có thể gắn thêm correlation/reply/transport headers theo loại message. **Tên thực tế và việc header được chuyển qua broker** phụ thuộc message converter/header mapper/adapter. Đừng đọc một header ứng dụng tự đặt rồi kết luận framework luôn cung cấp nó.
+Spring Messaging provides foundational headers such as `id` and `timestamp`; Spring Integration and broker adapters may attach correlation/reply/transport headers depending on message type. **Exact names and whether headers survive transit across the broker** depend on message converters, header mappers, and adapters. Never inspect a custom application header and assume the framework always supplies it.
 
-## 3. Hợp đồng header đề xuất
+## 3. Proposed Header Contract
 
-Một contract tối thiểu nên đủ để liên kết log và kết quả với Spring Batch metadata, nhưng không khiến message quá lớn hoặc rò rỉ thông tin nhạy cảm.
+A minimal contract should be enough to link logs and results to Spring Batch metadata without bloating messages or leaking sensitive details.
 
-| Header ứng dụng (ví dụ) | Kiểu wire được chuẩn hóa | Bắt buộc? | Ý nghĩa |
+| Application Header (Example) | Standardized Wire Type | Required? | Meaning |
 | --- | --- | --- | --- |
-| `x-batch-schema-version` | Integer hoặc string phiên bản | Có | Phiên bản schema của envelope/headers |
-| `x-batch-job-instance-id` | Long/string số | Khi có metadata manager | Nhóm các lần chạy cùng JobInstance |
-| `x-batch-job-execution-id` | Long/string số | Khi có Step/JobExecution | Định danh lần chạy |
-| `x-batch-step-execution-id` | Long/string số | Khi có StepExecution tương ứng | Định danh execution của Step, **nguồn gốc phải được ghi rõ** |
-| `x-batch-step-name` | String | Khuyến nghị | Tên Step phát request hoặc worker Step theo contract |
-| `x-batch-partition-key` | String | Với partitioning | Tên partition logic, ví dụ `range-003` |
-| `x-batch-operation-id` | String | Khi cần dedupe | Khóa thao tác **ổn định theo nghiệp vụ** |
-| `x-batch-snapshot-id` | String | Nếu input versioned | Snapshot/batch dữ liệu được chốt |
-| `x-batch-correlation-id` | String | Với request/reply | Liên kết request và reply |
-| `x-batch-attempt` | Integer | Tùy policy | Lần gửi **theo ứng dụng**, không nhất thiết bằng broker redelivery |
-| `x-batch-sent-at` | ISO-8601 string | Tùy nhu cầu | Mốc phát message phục vụ latency/TTL |
-| `traceparent` | String theo W3C Trace Context | Nếu có tracing | Phân tán trace/span, **khác transaction identity** |
+| `x-batch-schema-version` | Integer or version string | Yes | Schema version of envelope/headers |
+| `x-batch-job-instance-id` | Long/numeric string | When manager metadata exists | Groups runs of the same `JobInstance` |
+| `x-batch-job-execution-id` | Long/numeric string | When Step/JobExecution exists | Identifies the run |
+| `x-batch-step-execution-id` | Long/numeric string | When corresponding StepExecution exists | Identifies the Step execution; **origin must be documented explicitly** |
+| `x-batch-step-name` | String | Recommended | Request-emitting Step or worker Step name per contract |
+| `x-batch-partition-key` | String | With partitioning | Logical partition name, e.g., `range-003` |
+| `x-batch-operation-id` | String | When deduplication needed | **Business-stable** operation key |
+| `x-batch-snapshot-id` | String | If input is versioned | Pinned data snapshot/batch |
+| `x-batch-correlation-id` | String | With request/reply | Links request and reply |
+| `x-batch-attempt` | Integer | Policy-dependent | **Application-level** send attempt, not necessarily equal to broker redelivery |
+| `x-batch-sent-at` | ISO-8601 string | Optional | Publish timestamp for latency/TTL tracking |
+| `traceparent` | W3C Trace Context string | If tracing enabled | Distributed trace/span, **distinct from transaction identity** |
 
-**Nên giữ namespace nhất quán** như `x-batch-*` cho thông tin ứng dụng và công bố rõ cách serialize, giới hạn độ dài, schema version và khả năng thiếu header. Không sử dụng header để chứa token đăng nhập, password, số giấy tờ cá nhân hay payload nghiệp vụ lớn.
+**Maintain a consistent namespace** like `x-batch-*` for application fields and explicitly publish serialization rules, length limits, schema versions, and missing-header handling. Never use headers to hold login tokens, passwords, national ID numbers, or large business payloads.
 
-### Nguồn gốc của `stepExecutionId` đặc biệt quan trọng
+### Origin of `stepExecutionId` Is Especially Critical
 
-Trong **remote chunking**, manager thường sở hữu `StepExecution` của remote-chunk manager Step; worker xử lý `ChunkRequest` qua handler và không mặc định có worker StepExecution riêng. Do đó, `x-batch-step-execution-id` do manager gửi trong mô hình này thường là **ID của manager StepExecution**, không phải một worker StepExecution giả định.
+In **remote chunking**, the manager owns the `StepExecution` of the remote-chunk manager Step; workers process `ChunkRequest`s via a handler and do not have their own `StepExecution` by default. Hence, `x-batch-step-execution-id` sent by the manager in this model is usually the **manager `StepExecution` ID**, not a hypothetical worker `StepExecution`.
 
-Trong **remote partitioning**, một `StepExecutionRequest` định danh worker Step cần chạy; ID worker StepExecution là thành phần trọng yếu để worker lấy metadata/checkpoint và thực thi đúng phần việc. Header `x-batch-step-execution-id` nếu dùng có thể phản ánh **worker StepExecution** được giao, nhưng phải xác minh khớp với payload và JobRepository.
+In **remote partitioning**, a `StepExecutionRequest` identifies the worker Step to run; the worker `StepExecution` ID is essential for the worker to load metadata/checkpoints and execute the right slice. If used, `x-batch-step-execution-id` may reflect the assigned **worker `StepExecution`**, yet it must be validated against the payload and `JobRepository`.
 
-Một header tên giống nhau nhưng mang hai ý nghĩa khác nhau giữa hai mô hình là nguồn gốc của nhiều lỗi routing và điều tra. Có thể đặt thêm `x-batch-execution-role=manager|partition-worker` hoặc mô tả chặt trong schema nếu cả hai luồng dùng chung middleware.
+Using the same header name with two different meanings across both models causes routing and diagnostic mistakes. You can add `x-batch-execution-role=manager|partition-worker` or define strict schema rules if both flows share middleware.
 
-## 4. Phân biệt identity, correlation, routing và idempotency
+## 4. Separating Identity, Correlation, Routing, and Idempotency
 
-Đừng dùng một chuỗi duy nhất cho tất cả trách nhiệm.
+Never overload a single string with all responsibilities.
 
-| Nhóm | Ví dụ | Câu hỏi được trả lời | Có nhất thiết ổn định sau restart? |
+| Group | Examples | Question Answered | Necessarily Stable After Restart? |
 | --- | --- | --- | --- |
-| **Execution identity** | JobExecutionId, StepExecutionId | Lỗi thuộc lần chạy nào? | Không |
-| **Logical work identity** | batchId, partition key, snapshot ID | Phần dữ liệu nào phải được xử lý? | **Có**, nếu muốn tái hiện cùng công việc |
-| **Message correlation** | correlation ID, request sequence | Reply nào tương ứng với request nào? | Chỉ theo hợp đồng giao thức; có thể thay khi republish |
-| **Delivery attempt** | broker redelivered flag, attempt count | Đây có phải lần giao lại? | Không phải business identity |
-| **Business idempotency** | batchId + orderId + operation version | Cùng hiệu ứng nghiệp vụ đã commit chưa? | **Phải ổn định** trong các lần retry/restart cần dedupe |
-| **Observability trace** | trace ID, span ID | Lệnh này chạy qua những dịch vụ nào? | Theo một trace; không phải dữ liệu checkpoint |
+| **Execution identity** | `JobExecutionId`, `StepExecutionId` | Which run failed? | No |
+| **Logical work identity** | `batchId`, partition key, snapshot ID | Which slice of data must be processed? | **Yes**, to reproduce the same work |
+| **Message correlation** | Correlation ID, request sequence | Which reply matches which request? | Only per protocol contract; may change on republish |
+| **Delivery attempt** | Broker redelivered flag, attempt count | Is this a redelivery? | Not a business identity |
+| **Business idempotency** | `batchId` + `orderId` + operation version | Has this exact business effect already committed? | **Must stay stable** across retries/restarts needing dedup |
+| **Observability trace** | Trace ID, span ID | Which services did this flow traverse? | Per trace; not checkpoint data |
 
-Ví dụ: worker ghi `order-101`, DB commit thành công rồi reply bị mất. Sau restart, manager có thể sinh JobExecutionId và request correlation mới; nếu writer dedupe dựa vào `JobExecutionId`, cùng `order-101` có thể bị ghi lại sai. Ngược lại, khóa `(batchId, orderId, ruleVersion)` vẫn nhận diện cùng hiệu ứng nghiệp vụ.
+Example: a worker writes `order-101`, commits the DB, and the reply is lost. After restart, the manager may mint a new `JobExecutionId` and request correlation; if the writer deduplicates by `JobExecutionId`, `order-101` could be erroneously rewritten. Conversely, key `(batchId, orderId, ruleVersion)` still identifies the exact same business effect.
 
-**Correlation ID không phải là “exactly-once key”.** Nó giúp tìm request/reply cùng nhau; một công việc nghiệp vụ có thể có nhiều request qua các lần thử khác nhau.
+**Correlation ID is not an "exactly-once key."** It pairs requests with replies; one business operation can span multiple requests across different attempts.
 
-## 5. Remote chunking: nhận diện request và manager Step
+## 5. Remote Chunking: Identifying Requests and Manager Steps
 
-Remote chunking thường dùng `RemoteChunkingManagerStepBuilder` tại manager và `RemoteChunkingWorkerBuilder` tại worker. Manager đọc item và gửi `ChunkRequest`, worker process/write rồi gửi `ChunkResponse`.
+Remote chunking typically uses `RemoteChunkingManagerStepBuilder` on the manager and `RemoteChunkingWorkerBuilder` on the worker. The manager reads items and sends `ChunkRequest`, while the worker processes/writes and returns `ChunkResponse`.
 
 ```mermaid
 sequenceDiagram
@@ -144,28 +144,28 @@ sequenceDiagram
     M->>Q: ChunkRequest + execution/correlation headers
     Q->>W: Deliver request
     W->>W: Validate headers/payload
-    W->>DB: Process/write + commit theo worker transaction
+    W->>DB: Process/write + commit per worker transaction
     W->>R: ChunkResponse + matching correlation
     R->>M: Receive reply
-    M->>M: Ghép kết quả vào StepExecution
+    M->>M: Merge result into StepExecution
 ```
 
-Các API `ChunkRequest` và `ChunkResponse` trong Spring Batch Integration 5.x có thông tin giao thức như `jobId`, `sequence` và `StepContribution`. Cần hiểu đúng:
+The `ChunkRequest` and `ChunkResponse` APIs in Spring Batch Integration 5.x carry protocol fields such as `jobId`, `sequence`, and `StepContribution`. Keep this straight:
 
-- `ChunkRequest.getJobId()` là trường giao thức của remote chunking. **Không tự suy rằng nó bằng một header `x-batch-job-instance-id` hoặc `x-batch-job-execution-id` do ứng dụng định nghĩa** nếu chưa xác minh mapping của phiên bản và cách build request.
-- `sequence` dùng ghép/truy dõi request/response trong lần điều phối tương ứng, **không tự là khóa nghiệp vụ ổn định** sau restart.
-- `ChunkResponse` cần giữ quan hệ tương ứng request mà manager đang đợi; một reply bị trộn Job/Step identity không được cộng nhầm `StepContribution`.
-- Broker có thể truyền header `correlationId`, `replyChannel`, `errorChannel` hoặc ID riêng theo adapter. Phải kiểm tra mapping qua từng channel, không nghĩ các header Java object luôn đi nguyên vẹn qua mạng.
+- `ChunkRequest.getJobId()` is a remote chunking protocol field. **Do not assume it equals an application-defined `x-batch-job-instance-id` or `x-batch-job-execution-id` header** without verifying your version's mapping and request builder.
+- `sequence` pairs/tracks requests and responses within that orchestration pass; it **is not automatically a stable business key** across restarts.
+- `ChunkResponse` must preserve correspondence with the request the manager awaits; a reply mixing Job/Step identities must never falsely increment `StepContribution`.
+- Brokers may carry `correlationId`, `replyChannel`, `errorChannel`, or adapter-specific IDs. Verify mapping across every channel rather than assuming Java object headers cross the wire intact.
 
-### Một điều không được làm
+### One Thing Never to Do
 
-Không thay payload `ChunkRequest` bằng một DTO tùy ý để nhét identity nếu vẫn muốn dùng nguyên `RemoteChunkingWorkerBuilder`/framework handler. Nếu cần thêm header, hãy **enrich message nhưng giữ payload và contract gốc**; nếu thay đổi payload, phải viết converter/adapter rõ ràng và kiểm thử tương thích với builder.
+Never replace the `ChunkRequest` payload with an arbitrary DTO just to stuff identity fields in if you still rely on `RemoteChunkingWorkerBuilder`/framework handlers. To add headers, **enrich the message while keeping the original payload and contract**; if you alter payloads, write explicit converters/adapters and test builder compatibility.
 
-### Ví dụ request identity
+### Request Identity Example
 
 ```text
 payload:
-  ChunkRequest: jobId=<theo giao thức>, sequence=42, items=100
+  ChunkRequest: jobId=<per protocol>, sequence=42, items=100
 
 application headers:
   x-batch-schema-version: 1
@@ -181,21 +181,21 @@ worker:
   validate -> process/write -> reply with preserved correlation
 ```
 
-`operationId` ở ví dụ chỉ hợp lệ nếu các item 101–200 thực sự là **tập công việc ổn định** khi retry/restart. Nếu chunk được chia theo thứ tự đọc có thể thay đổi, sử dụng range giả định để dedupe sẽ không an toàn. Khi đó nên ưu tiên idempotency **theo item/business key**.
+`operationId` in that example is only valid if items 101–200 truly form a **stable slice of work** across retries/restarts. If chunks are sliced by a read order that can shift, deduplicating by an assumed range is unsafe. In that case, prefer **per-item/business-key** idempotency.
 
-## 6. Remote partitioning: worker StepExecution identity nằm trong payload
+## 6. Remote Partitioning: Worker `StepExecution` Identity Lives in the Payload
 
-Trong remote partitioning, manager tạo nhiều `StepExecution` cho các partition. Worker nhận yêu cầu chạy Step tương ứng (ví dụ `StepExecutionRequest`), tải/khôi phục metadata và thực thi Step với reader/processor/writer.
+In remote partitioning, the manager creates multiple `StepExecution` records for partitions. Workers receive requests to run the corresponding Step (e.g., `StepExecutionRequest`), load/restore metadata, and execute the Step with their reader/processor/writer.
 
 ```mermaid
 flowchart TD
-    M["Manager PartitionStep"] --> P["Splitter/Partitioner\nExecutionContext riêng"]
+    M["Manager PartitionStep"] --> P["Splitter/Partitioner\ndedicated ExecutionContext"]
     P --> A["StepExecutionRequest P0\nworkerStep:range-000"]
     P --> B["StepExecutionRequest P1\nworkerStep:range-001"]
     A --> Q[("Request broker")]
     B --> Q
-    Q --> WA["Worker JVM: load StepExecution\nthực thi P0"]
-    Q --> WB["Worker JVM: load StepExecution\nthực thi P1"]
+    Q --> WA["Worker JVM: load StepExecution\nexecute P0"]
+    Q --> WB["Worker JVM: load StepExecution\nexecute P1"]
     WA --> JR["JobRepository / checkpoint"]
     WB --> JR
     WA --> RES["Reply StepExecution / status"]
@@ -203,17 +203,17 @@ flowchart TD
     RES --> M
 ```
 
-`StepExecutionRequest` trong mô hình thông dụng mang thông tin định danh Step, JobExecution và StepExecution để worker tìm đúng metadata. Đối với mỗi message:
+In standard usage, `StepExecutionRequest` carries Step, `JobExecution`, and `StepExecution` identifiers so the worker locates the right metadata. For every message:
 
-- **Payload request** chứa định danh execution mà worker cần xử lý; đây là nguồn sự thật trong giao thức.
-- **Header ứng dụng** có thể sao chép các ID để routing/log dễ hơn nhưng phải **khớp payload**.
-- **Partition name/ExecutionContext** xác định vùng input logic; cần giữ ổn định giữa các lần restart của cùng JobInstance.
-- Worker không được dùng `x-batch-step-execution-id` do bên ngoài đặt để chạy một StepExecution khác với ID đã xác thực trong request.
+- The **request payload** holds the execution identity the worker must process; that is the source of truth in the protocol.
+- **Application headers** may mirror IDs for easier routing/logging, yet must **match the payload**.
+- **Partition name/`ExecutionContext`** defines the logical input slice; keep it stable across restarts of the same `JobInstance`.
+- Workers must never trust an external `x-batch-step-execution-id` header to run a `StepExecution` different from the ID validated in the request.
 
-### Ví dụ hai lần chạy
+### Example: Two Runs
 
 ```text
-Lần đầu:
+First run:
   JobInstanceId=41, JobExecutionId=1501
   workerStep:range-001 -> StepExecutionId=7003 (FAILED)
 
@@ -223,16 +223,16 @@ Restart:
 
 Logical work:
   snapshot=B2026-11, partition=range-001
-  Giữ mapping input như ban đầu, dù execution IDs khác
+  Keep original input mapping despite new execution IDs
 ```
 
-Do đó, **StepExecutionId là execution identity**, còn `snapshot + partition key` là một phần của **work identity**. Một worker mới ở host khác có thể tiếp tục partition đó; không gắn partition identity với thread hoặc địa chỉ IP của worker cũ.
+Hence, **`StepExecutionId` is execution identity**, while `snapshot + partition key` is part of **work identity**. A new worker on another host can resume that partition; never bind partition identity to an old worker's thread or IP address.
 
-## 7. Thiết kế model identity và hàm enrich header bằng Java
+## 7. Designing an Identity Model and Header Enrichment in Java
 
-Ví dụ sau dùng Spring Messaging ở phía producer. Mục tiêu là **giữ payload và các header framework đã có**, sau đó bổ sung nhóm header ứng dụng có schema rõ.
+The example below uses Spring Messaging on the producer side. The goal is to **preserve existing framework payloads and headers**, then attach an application header group with an explicit schema.
 
-### 7.1. Model bất biến
+### 7.1. Immutable Model
 
 ```java
 public record BatchExecutionIdentity(
@@ -255,9 +255,9 @@ public record BatchExecutionIdentity(
 }
 ```
 
-`BatchExecutionIdentity` là DTO nội bộ cho **execution đang chạy**, không phải idempotency key. Nó có thể được tạo khi manager StepExecution đã được persist và ID sẵn có. `snapshotId` là giá trị nghiệp vụ được chốt bởi ứng dụng, không phải field có sẵn của `StepExecution`.
+`BatchExecutionIdentity` is an internal DTO for the **currently running execution**, not an idempotency key. It can be constructed once the manager `StepExecution` is persisted and IDs are assigned. `snapshotId` is a business value pinned by the application, not a built-in field on `StepExecution`.
 
-### 7.2. Lấy ID từ StepExecution thực
+### 7.2. Extracting IDs from a Real `StepExecution`
 
 ```java
 import org.springframework.batch.core.JobExecution;
@@ -292,11 +292,11 @@ public final class BatchExecutionIdentityFactory {
 }
 ```
 
-Code này sử dụng **StepExecution đang hoạt động ở đúng phía manager/worker**, không lấy IDs bằng static global hoặc “Job mới nhất” từ repository. Khi chạy remote chunking ở manager, nó phản ánh **manager StepExecution**; khi chạy một worker Step trong remote partitioning, nó phản ánh **worker StepExecution** nếu factory được gọi tại worker.
+This code reads from the **active `StepExecution` on the appropriate manager/worker side**, rather than pulling IDs from static globals or querying "latest Job" from the repository. In manager-side remote chunking, it reflects the **manager `StepExecution`**; inside a worker Step in remote partitioning, it reflects the **worker `StepExecution`** if called on the worker.
 
-Chỉ tạo identity khi ID thực sự đã có. Không tạo giả `StepExecutionId` bằng số thread hay một counter ngẫu nhiên rồi dùng để cập nhật JobRepository.
+Only construct this identity once real IDs exist. Never fabricate a fake `StepExecutionId` from a thread number or random counter and use it to update `JobRepository`.
 
-### 7.3. Enrich Spring Message mà không thay payload
+### 7.3. Enriching a Spring Message Without Replacing Payload
 
 ```java
 import org.springframework.messaging.Message;
@@ -335,13 +335,13 @@ public final class BatchHeaderEnricher {
 }
 ```
 
-`MessageBuilder.fromMessage(original)` giữ payload và sao chép các header không bị ghi đè trong builder. Tuy nhiên **việc gửi qua broker có giữ lại toàn bộ các header này hay không** còn phụ thuộc Spring Integration adapter, converter và header mapper. Đây là helper nghiệp vụ, **chưa phải một remote chunking flow hoàn chỉnh**.
+`MessageBuilder.fromMessage(original)` preserves the payload and copies headers not overridden in the builder. However, **whether sending through the broker preserves all of these headers** depends on Spring Integration adapters, converters, and header mappers. This is a business helper, **not a complete remote chunking flow**.
 
-**Nơi đặt helper:** ở điểm chuyển tiếp **sau khi framework tạo request message nhưng trước outbound broker adapter**, hoặc trong một adapter có quyền truy cập identity của StepExecution hiện tại. Không thay thế payload `ChunkRequest` bằng envelope tùy ý nếu vẫn dựa vào handler chuẩn.
+**Where to place the helper:** at a handoff point **after the framework creates the request message but before the outbound broker adapter**, or inside an adapter with access to the active `StepExecution` identity. Never swap the `ChunkRequest` payload for a custom envelope if still relying on standard handlers.
 
-### 7.4. Không lấy operation ID từ JobExecutionId một cách máy móc
+### 7.4. Never Mechanically Derive Operation IDs from `JobExecutionId`
 
-Một operation ID ổn định có thể được cấp bởi bảng công việc:
+A stable operation ID can be assigned from a work table:
 
 ```text
 operationId = "B2026-11:normalize-order:101:rule-v3"
@@ -349,13 +349,13 @@ snapshotId  = "B2026-11"
 businessKey = ("B2026-11", orderId=101, ruleVersion=3)
 ```
 
-Khi manager restart với JobExecutionId khác, **operationId của đơn hàng 101 vẫn giữ nguyên**, vì nó định danh cùng hiệu ứng nghiệp vụ. Một `ChunkRequest` có thể chứa nhiều item, nên **idempotency theo item** thường an toàn hơn một ID theo “chunk thứ N” nếu cách đóng chunk có thể thay đổi.
+When the manager restarts under a new `JobExecutionId`, **order 101's `operationId` stays the same**, identifying the exact same business effect. Because one `ChunkRequest` can carry many items, **per-item idempotency** is generally safer than an ID tied to "chunk #N" if chunk grouping can shift.
 
-## 8. Validate header trước khi xử lý công việc
+## 8. Validating Headers Before Processing Work
 
-Bên worker, header phải được xem là **input từ biên giao tiếp**: có thể thiếu, sai kiểu, quá dài hoặc mâu thuẫn với payload. Không dùng header không được xác thực để tự động nạp bất kỳ StepExecution nào trong repository hoặc truy cập dữ liệu tenant khác.
+On the worker, headers must be treated as **boundary input**: they can be missing, wrong type, oversized, or contradictory to the payload. Never use unvalidated headers to automatically load arbitrary `StepExecution`s from the repository or access another tenant's data.
 
-Một hàm kiểm tra sơ bộ đối với contract tự định nghĩa:
+A preliminary validator for a custom contract:
 
 ```java
 import org.springframework.messaging.Message;
@@ -388,82 +388,82 @@ public final class BatchHeaderValidator {
 }
 ```
 
-Đoạn này chỉ hoạt động khi converter **giữ nguyên kiểu** `Integer`/`Long` trong `MessageHeaders`. Nếu broker chuyển toàn bộ thành string hoặc byte array, hãy đặt **bước parse và validate schema** trước khi gọi helper, không ép kiểu tùy tiện. Một số transport không cho phép header object phức tạp, vì vậy dùng primitive/string và contract rõ ràng.
+This only works if the converter **preserves `Integer`/`Long` types** inside `MessageHeaders`. If the broker turns everything into strings or byte arrays, add a **schema parsing and validation step** before calling the helper rather than casting blindly. Some transports disallow complex header objects, so stick to primitives/strings and explicit contracts.
 
-**Validate sâu hơn khi xử lý:**
+**Deeper validation during processing:**
 
-1. Xác định message đến từ producer/queue/topic được phép.
-2. Kiểm tra schema version, bắt buộc/optional headers và giới hạn kích thước.
-3. Đối chiếu JobExecutionId/StepExecutionId **với payload và JobRepository nếu kiến trúc yêu cầu và worker có quyền truy cập**.
-4. Kiểm tra `snapshotId` và logical work key phù hợp với dữ liệu item/partition.
-5. Không cho header `tenantId` đơn độc quyết định quyền truy cập; phải xác thực/ủy quyền tenant tại backend.
-6. Giữ log correlation đầy đủ nhưng không log credential hoặc payload nhạy cảm.
+1. Confirm the message arrived from an authorized producer/queue/topic.
+2. Check schema version, required/optional headers, and size limits.
+3. Cross-check `JobExecutionId`/`StepExecutionId` **against payload and `JobRepository` when required by the architecture and accessible to workers**.
+4. Verify `snapshotId` and logical work key align with item/partition data.
+5. Never let a `tenantId` header alone grant access; authenticate/authorize tenants on the backend.
+6. Keep logs rich with correlation yet strip credentials or sensitive payloads.
 
-Lưu ý: **remote chunking worker có thể không truy cập JobRepository** của manager. Trong trường hợp đó, validate contract và danh tính nguồn gửi, dựa vào business identity ở payload/DB; đừng tạo một dependency repository mới chỉ vì muốn log StepExecutionId.
+Note: **remote chunking workers may have no access to the manager's `JobRepository`**. In that case, validate the contract and sender identity, relying on business identity in the payload/DB; never introduce a repository dependency just to log `StepExecutionId`.
 
-## 9. Request/reply phải bảo toàn correlation như thế nào?
+## 9. How Must Request/Reply Preserve Correlation?
 
-Một reply cần được gắn đúng request, đặc biệt khi nhiều JobExecution, StepExecution hoặc partition hoạt động đồng thời. Có ba trường hợp nguy hiểm:
+A reply must attach to the exact right request, especially when multiple `JobExecution`s, `StepExecution`s, or partitions run concurrently. Three dangerous failure modes exist:
 
-- **Reply lạc Job:** response của JobExecution 1501 bị nhầm vào JobExecution 1510.
-- **Reply lạc Step:** cùng một manager phục vụ nhiều Step, reply thuộc Step A được cộng vào Step B.
-- **Reply trùng:** cùng response được broker giao lại hoặc worker phát lại, khiến contribution bị đếm hai lần.
+- **Reply hits wrong Job:** a response for `JobExecution` 1501 is misapplied to `JobExecution` 1510.
+- **Reply hits wrong Step:** one manager serves multiple Steps, and a reply from Step A adds to Step B.
+- **Duplicate reply:** the same response is broker-redelivered or worker-re-emitted, counting its contribution twice.
 
 ```mermaid
 sequenceDiagram
     participant M as Manager
     participant Q as Broker
     participant W as Worker
-    participant DB as DB đích
+    participant DB as Target DB
     M->>Q: Request A (corr=abc, exec=1501/7001)
     Q->>W: Request A
     W->>DB: Commit output
     W->>Q: Response A (corr=abc)
     Q->>M: Response A
-    Note over M: Xác nhận đúng request/Step
+    Note over M: Verify matching request/Step
     Q->>M: Response A redelivered
-    Note over M: Không được cộng StepContribution hai lần
+    Note over M: Never add StepContribution twice
 ```
 
-**Cần hai lớp phòng vệ:**
+**Two layers of defense are needed:**
 
-1. **Response correlation/dedupe** tại manager/integration flow để tránh ghi nhận lặp kết quả của cùng request.
-2. **Business idempotency** ở worker/database để tránh lặp hiệu ứng dữ liệu khi request được thực thi lại.
+1. **Response correlation/dedup** in the manager/integration flow to avoid counting the same request's result twice.
+2. **Business idempotency** in the worker/database to avoid repeating data effects when requests execute again.
 
-Đừng coi một `correlationId` là bảo đảm exactly-once. Đừng suy ra rằng broker đã gửi reply một lần thì manager sẽ luôn nhận đúng một lần.
+Never treat a `correlationId` as an exactly-once guarantee. Never assume that because the broker sent a reply once, the manager will always receive it once.
 
-### Khi header và payload không khớp
+### When Headers and Payload Disagree
 
-Ví dụ header `x-batch-job-execution-id=1510` nhưng payload `ChunkRequest` tương ứng luồng JobExecution 1501. **Không âm thầm chọn giá trị nào thuận tiện hơn**. Hãy từ chối message hoặc đưa qua error/DLQ theo policy, ghi log có kiểm soát và xác minh tại producer/adapter.
+For example, header `x-batch-job-execution-id=1510` arrives alongside a `ChunkRequest` payload belonging to `JobExecution` 1501. **Never silently pick whichever value looks convenient.** Reject the message or route it to error/DLQ per policy, log safely, and investigate at the producer/adapter.
 
-Một nguy cơ khác là worker đã commit DB rồi mới phát hiện header reply thiếu correlation. Khi đó manager timeout, retry có thể làm chạy lại công việc. Do vậy validation header/identity nên diễn ra **trước** phần ghi dữ liệu có side effect.
+Another hazard is a worker committing the DB only to discover later that the reply header lacks correlation. When the manager times out, retries can rerun the work. Hence, header/identity validation should run **before** writing any side effects.
 
-## 10. Headers và retry/restart: giá trị nào được phép đổi?
+## 10. Headers and Retry/Restart: Which Values May Change?
 
-| Thuộc tính | Khi broker redeliver **cùng message** | Khi manager republish sau restart | Hướng dẫn |
+| Attribute | When Broker Redelivers **Same Message** | When Manager Republishes After Restart | Guidance |
 | --- | --- | --- | --- |
-| JobInstanceId | Thường giữ nguyên | Giữ nguyên nếu cùng JobInstance | Dùng nhóm lịch sử |
-| JobExecutionId | Nếu cùng payload thường giữ | **Đổi** sang execution mới | Không là dedupe business key |
-| StepExecutionId | Nếu cùng payload thường giữ | **Có thể đổi** | Phân biệt nguồn ID là manager hay worker |
-| Partition key | Giữ nguyên | **Giữ nguyên mapping** khi restart | Không tái chia dữ liệu tùy tiện |
-| Chunk/request sequence | Có thể giữ nếu redelivery nguyên message | **Có thể khác** | Chỉ dùng theo contract correlation |
-| Message ID / delivery tag | Có thể đổi theo broker/republish | Thường đổi | Không dùng làm khóa nghiệp vụ |
-| Attempt count | Có thể tăng tùy tầng retry | Thường reset/theo policy mới | Metric, không phải identity |
-| Trace ID | Có thể giữ hoặc tạo trace mới | Có thể khác | Không là business key |
-| **Operation ID/business key** | **Giữ ổn định** | **Giữ ổn định** cho cùng hiệu ứng | Cơ sở idempotency |
+| `JobInstanceId` | Usually unchanged | Unchanged if same `JobInstance` | Used to group run history |
+| `JobExecutionId` | Usually unchanged for identical payload | **Changes** to new execution | Not a business dedup key |
+| `StepExecutionId` | Usually unchanged for identical payload | **May change** | Distinguish manager vs. worker ID origin |
+| Partition key | Unchanged | **Keep mapping intact** on restart | Never arbitrarily re-slice data |
+| Chunk/request sequence | May stay unchanged on raw redelivery | **May differ** | Use only per correlation contract |
+| Message ID / delivery tag | May change per broker/republish | Usually changes | Never use as business key |
+| Attempt count | May increment per retry tier | Usually resets/follows new policy | Metric, not identity |
+| Trace ID | May persist or start new trace | May differ | Not a business key |
+| **Operation ID / business key** | **Keep stable** | **Keep stable** for same effect | Basis for idempotency |
 
-Điểm thường bị bỏ sót: **một request cũ có thể được redeliver sau khi manager đã restart**. Header JobExecutionId của request cũ vẫn trỏ về lần chạy cũ. Worker cần chính sách xử lý công việc muộn:
+Often overlooked: **an old request can redeliver after the manager has restarted**. The old request's `JobExecutionId` header still points to the old run. Workers need a policy for stale work:
 
-- Có được tiếp tục ghi cùng business output không?
-- Có thể tạo duplicate khi request mới cùng business key đang chạy không?
-- Reply muộn của JobExecution cũ có được gửi vào luồng manager mới không?
-- Worker có cần kiểm tra TTL/lease, batch status hoặc snapshot version không?
+- May it still write the same business output?
+- Could it create duplicates while a new request with the same business key is running?
+- Could a late reply from the old `JobExecution` enter the new manager's flow?
+- Must the worker verify TTL/lease, batch status, or snapshot version?
 
-Không dùng một điều kiện đơn giản “JobExecutionId cũ nên bỏ qua” nếu request cũ **chưa từng commit** và không có cơ chế chắc chắn để chạy lại. Hãy thiết kế ở cấp logical operation + idempotency + trạng thái nguồn sự thật.
+Never use a simplistic rule like "old `JobExecutionId`, so drop it" if the old request **never committed** and no reliable rerun mechanism exists. Design around logical operations + idempotency + source-of-truth status.
 
-## 11. Dedupe đúng: execution ID không thay thế business key
+## 11. Proper Deduplication: Execution IDs Do Not Replace Business Keys
 
-Giả sử worker ghi bảng `normalized_orders`:
+Suppose workers write to table `normalized_orders`:
 
 ```sql
 CREATE TABLE normalized_orders (
@@ -475,10 +475,10 @@ CREATE TABLE normalized_orders (
 );
 ```
 
-Khóa `(batch_id, order_id, rule_version)` là ví dụ cho **idempotency theo item** nếu nghiệp vụ xác định một output ứng với mỗi bộ này.
+Key `(batch_id, order_id, rule_version)` illustrates **per-item idempotency** when business rules define one output per tuple.
 
 ```sql
--- Ví dụ PostgreSQL, xử lý lại cùng dữ liệu không tạo duplicate key.
+-- PostgreSQL example: reprocessing same data creates no duplicate key.
 INSERT INTO normalized_orders
     (batch_id, order_id, normalized_amount, rule_version)
 VALUES (:batchId, :orderId, :amount, :ruleVersion)
@@ -486,16 +486,16 @@ ON CONFLICT (batch_id, order_id, rule_version)
 DO UPDATE SET normalized_amount = EXCLUDED.normalized_amount;
 ```
 
-**Không đồng nhất upsert với đúng nghiệp vụ trong mọi trường hợp:**
+**Do not equate upsert with business correctness in all cases:**
 
-- Nếu hai message cùng key nhưng `amount` khác do input đã biến động, last writer wins có thể làm sai trạng thái.
-- Nếu nghiệp vụ là append-only ledger hay `balance = balance + delta`, cần operation ID và unique constraint phù hợp, không chỉ upsert một “current value”.
-- Nếu worker gọi API thanh toán, unique constraint ở bảng kết quả không tự bảo đảm API chỉ được thực hiện một lần.
-- Nếu version xử lý khác nhau, phải kiểm soát thứ tự và cơ chế publish output theo version/snapshot.
+- If two messages share a key yet carry different `amount`s because input mutated, last-writer-wins corrupts state.
+- For append-only ledgers or `balance = balance + delta`, use an explicit operation ID and unique constraint rather than upserting a "current value."
+- If a worker calls a payment API, a unique constraint on a result table does not guarantee the API runs only once.
+- If processing versions differ, enforce ordering and versioned/snapshot publishing.
 
-### Request-level dedupe khi cần
+### Request-Level Deduplication When Needed
 
-Một bảng bền vững có thể lưu:
+A durable table can store:
 
 ```sql
 CREATE TABLE processed_batch_operations (
@@ -505,69 +505,69 @@ CREATE TABLE processed_batch_operations (
 );
 ```
 
-Worker chỉ coi operation `DONE` khi marker và business output **đã commit trong cùng transaction**. Khi có hai worker xử lý duplicate đồng thời, phải dựa trên unique constraint/locking/UPSERT có kiểm soát. Kiểu “`SELECT exists` rồi `INSERT`” không có khóa nguyên tử không an toàn.
+Workers consider an operation `DONE` only when both marker and business output **committed in the same transaction**. When two workers process a duplicate concurrently, rely on unique constraints, locking, or controlled UPSERT. Patterns like "`SELECT exists` then `INSERT`" without atomic locks are unsafe.
 
-**Marker dedupe không nhất thiết bằng JobExecutionId hoặc StepExecutionId.** Nó nhận diện **cùng công việc nghiệp vụ**, dù chạy trong execution khác. Nếu cần mã operation từ chunk, phải bảo đảm cùng tập item luôn nhận cùng ID; nếu không, dedupe theo từng item thường đơn giản hơn.
+**Dedup markers do not need to equal `JobExecutionId` or `StepExecutionId`.** They identify **the same business work**, even across different executions. If building an operation ID from a chunk, ensure identical item sets always yield the same ID; otherwise, per-item deduplication is usually simpler.
 
-## 12. Header không làm transaction vượt qua broker
+## 12. Headers Do Not Span Transactions Across a Broker
 
-Ngay cả khi message có đầy đủ job/step identity, transaction JDBC của manager **không lan sang worker JVM**.
+Even when messages carry complete job/step identities, the manager's JDBC transaction **never spans into the worker JVM**.
 
 ```mermaid
 flowchart TD
-    M["Manager: JobExecutionId, StepExecutionId"] --> Q["Gửi message + headers"]
-    Q --> W["Worker nhận message"]
-    W --> T["Worker TransactionManager\nBegin/commit/rollback DB local"]
-    T --> DB["DB output"]
-    W --> A["Broker ack/reply độc lập"]
-    A --> R["Manager tổng hợp trạng thái"]
+    M["Manager: JobExecutionId, StepExecutionId"] --> Q["Send message + headers"]
+    Q --> W["Worker receives message"]
+    W --> T["Worker TransactionManager\nBegin/commit/rollback local DB"]
+    T --> DB["Output DB"]
+    W --> A["Independent broker ack/reply"]
+    A --> R["Manager aggregates status"]
 ```
 
-Các identity header chỉ hỗ trợ **routing, correlation, logging và policy**. Worker vẫn phải mở transaction của chính mình nếu muốn ghi dữ liệu nguyên tử. Và DB commit, broker ack, reply cùng JobRepository không tự là một transaction toàn cục.
+Identity headers only support **routing, correlation, logging, and policies**. Workers must still open their own transactions for atomic writes. DB commits, broker ACKs, replies, and `JobRepository` do not form one global transaction automatically.
 
-### Cửa sổ lỗi tiêu biểu
+### Classic Failure Window
 
-1. Worker nhận request có `JobExecutionId=1501`, `operationId=B2026-11:order-101:v3`.
-2. Worker ghi output và commit DB.
-3. Worker crash trước khi gửi reply hoặc ack request.
-4. Broker redeliver request; manager có thể đã restart sang JobExecutionId 1510.
-5. Worker mới nhìn thấy **cùng operationId**, tránh hiệu ứng DB lặp.
-6. Manager cần correlate phản hồi vào **đúng execution/request hiện hành**, không nhầm response cũ vào JobExecution 1510.
+1. Worker receives request with `JobExecutionId=1501`, `operationId=B2026-11:order-101:v3`.
+2. Worker writes output and commits DB.
+3. Worker crashes before sending reply or ACKing request.
+4. Broker redelivers request; manager may already have restarted as `JobExecutionId` 1510.
+5. New worker sees **the same `operationId`**, avoiding duplicate DB effects.
+6. Manager must correlate replies into **the right active execution/request**, without misattributing an old response to `JobExecution` 1510.
 
-Nếu một hệ thống quyết định republish cùng công việc dưới execution mới, giao thức cần quy tắc rõ về reply cũ/muộn và cách đánh dấu output đã hoàn thành. Không thể giải bài toán này bằng cách chỉ “sao chép tất cả header từ request sang reply”.
+If a system republishes the same work under a new execution, the protocol needs clear rules for stale/late replies and marking completed outputs. You cannot solve this merely by "copying every header from request to reply."
 
-### Ack trước/ sau DB commit
+### Ack Before vs. After DB Commit
 
-Ack request trước khi DB commit có thể làm mất công việc nếu worker crash. Ack sau commit cho khả năng redelivery và phải chống trùng. Transactional outbox có thể bảo đảm business event được ghi cùng DB, nhưng không tự cung cấp exactly-once delivery. Identity header hỗ trợ tìm đối tượng trong sự cố; **idempotency là cơ chế bảo vệ kết quả**.
+ACKing a request before DB commit risks losing work if the worker crashes. ACKing after commit allows redelivery and requires deduplication. A transactional outbox ensures business events persist alongside the DB, yet does not provide exactly-once delivery on its own. Identity headers help locate entities during incidents; **idempotency protects the actual outcome**.
 
-## 13. Mapping header khi đi qua Spring Integration và broker
+## 13. Header Mapping Through Spring Integration and Brokers
 
-Trong nội bộ JVM, `Message<?>` có `MessageHeaders` chứa các giá trị Java typed. Khi qua Kafka/RabbitMQ hoặc transport khác, adapter có thể:
+Inside a JVM, `Message<?>` has `MessageHeaders` holding typed Java values. Crossing Kafka/RabbitMQ or other transports, adapters may:
 
-- Chuyển header `Long` sang byte array/string.
-- Chỉ map một tập header theo allowlist.
-- Đặt thêm transport-specific ID, offset, routing key, partition hoặc delivery tag.
-- Bỏ những header không được hỗ trợ hoặc không serializable.
-- Tạo `MessageHeaders.ID`/timestamp mới khi message được xây lại.
-- Gắn correlation/reply headers riêng.
+- Convert `Long` headers into byte arrays/strings.
+- Map only an allowlisted subset of headers.
+- Attach transport-specific IDs, offsets, routing keys, partitions, or delivery tags.
+- Drop unsupported or non-serializable headers.
+- Generate fresh `MessageHeaders.ID`/timestamps when reconstructing messages.
+- Attach separate correlation/reply headers.
 
-**Vì thế phải test đường đi thực tế**, không chỉ assert một `Message` được tạo trong unit test. Một contract có thể quy định toàn bộ identity số được serialize thành **decimal UTF-8 string** trên wire, rồi parse sang `long` ở receiver; hoặc dùng native long header nếu toàn bộ adapter versions hỗ trợ. Điều quan trọng là **thống nhất và kiểm tra kiểu**.
+**Hence you must test the real path**, not just assert a `Message` built in a unit test. A contract might standardize all numeric identities as **UTF-8 decimal strings** on the wire, parsed back to `long` at the receiver; or use native long headers if every adapter version supports them. What matters is **agreeing on and validating types**.
 
-### Các bước test mapping
+### Mapping Verification Steps
 
-1. Producer xây request với tất cả required headers và payload đúng giao thức.
-2. Gửi qua outbound adapter, broker, inbound adapter mà production sử dụng.
-3. Worker log (không log secrets) các key, kiểu và giá trị được parse.
-4. Reply đi ngược lại; manager kiểm tra correlation và execution identity.
-5. Thử thiếu một header, đổi case, header null, quá dài, giá trị số ngoài range, version không hỗ trợ.
-6. Thử broker redelivery và republish: header nào giữ nguyên, header nào bị tạo mới?
-7. Thử mixed versions của producer/consumer trong rolling deployment.
+1. Producer builds a request with all required headers and protocol-compliant payload.
+2. Send through the exact outbound adapter, broker, and inbound adapter used in production.
+3. Worker logs (without secrets) parsed keys, types, and values.
+4. Reply returns; manager verifies correlation and execution identity.
+5. Test missing headers, altered casing, null/oversized values, out-of-range numbers, and unsupported versions.
+6. Test broker redelivery and republish: which headers persist, and which get regenerated?
+7. Test mixed producer/consumer versions during rolling deployments.
 
-Không phụ thuộc vào header `replyChannel` dưới dạng Java object khi gửi qua process khác nếu adapter không biết cách serialize; thường cần reply destination/routing theo transport và một correlation ID ổn định theo giao thức.
+Never rely on the `replyChannel` header as a Java object across separate processes if adapters cannot serialize it; normally you need transport-level reply destinations/routing plus a protocol-stable correlation ID.
 
-## 14. Bảo mật: identity header không phải chứng thực
+## 14. Security: Identity Headers Are Not Authentication
 
-Một message từ nguồn không đáng tin có thể tự đặt:
+A message from an untrusted source can forge:
 
 ```text
 x-batch-job-execution-id: 9999
@@ -575,36 +575,36 @@ x-batch-step-execution-id: 8888
 x-batch-partition-key: tenant-admin
 ```
 
-Nếu worker tin header này để tải StepExecution hoặc truy cập tenant khác, dữ liệu có thể bị đọc/ghi sai phạm vi.
+If a worker trusts these headers to load a `StepExecution` or access another tenant, data can be read/written out of scope.
 
-Các lớp phòng vệ:
+Defense layers:
 
-- Broker có authentication và authorization cho producer/consumer; queue/topic được phân quyền.
-- Worker kiểm tra payload và header khớp, không chấp nhận identity lạc context.
-- Nếu worker có quyền truy cập JobRepository, chỉ tải StepExecution hợp lệ cho message đã được xác thực và được phép xử lý.
-- Tenant identity phải được xác minh theo chính sách tenant/data ownership; không chỉ dựa vào một header tự khai báo.
-- Tránh đưa credentials, access tokens, PII, thông tin tài khoản vào headers/log.
-- Nếu cần tính toàn vẹn end-to-end qua thành phần trung gian không đáng tin, dùng cơ chế ký/xác minh message theo threat model chứ không dựa vào correlation ID.
-- Header có thể chứa log injection/control chars; validate định dạng, kích thước và log theo structured fields.
+- Broker enforces authentication and authorization for producers/consumers; queues/topics have strict ACLs.
+- Worker checks payload and headers agree, rejecting out-of-context identities.
+- If workers access `JobRepository`, load only valid `StepExecution`s for authenticated, authorized messages.
+- Tenant identity must be verified against tenant/data ownership policies, never solely from a self-declared header.
+- Keep credentials, access tokens, PII, and account details out of headers and logs.
+- If end-to-end integrity across untrusted hops is needed, use message signing/verification per threat model rather than relying on correlation IDs.
+- Headers can carry log-injection/control characters; validate format, size, and log via structured fields.
 
-**Đừng dùng `JobExecutionId` như bearer token.** Đây là một số định danh nội bộ, không phải bằng chứng người gửi được phép vận hành Job đó.
+**Never treat `JobExecutionId` like a bearer token.** It is an internal identifier, not proof the sender is authorized to operate that Job.
 
-## 15. Observability: dùng ID để điều tra, không làm metric nổ cardinality
+## 15. Observability: Use IDs for Investigation Without Metric Cardinality Explosion
 
-Với hàng nghìn JobExecution và hàng trăm nghìn request, cần phân biệt **log fields** và **metric labels**.
+With thousands of `JobExecution`s and hundreds of thousands of requests, separate **log fields** from **metric labels**.
 
-| Trường | Log/tracing chi tiết | Metric dimension? |
+| Field | Detailed Logs / Tracing | Metric Dimension? |
 | --- | --- | --- |
-| `jobExecutionId` | Rất hữu ích để điều tra một lần chạy | Tránh gắn vào mọi timer/counter vì cardinality cao |
-| `stepExecutionId` | Hữu ích để truy một worker execution | Thường tránh trong metric liên tục |
-| `stepName` | Hữu ích | Có thể dùng nếu tập tên ổn định/được giới hạn |
-| `partitionKey` | Hữu ích khi phân tích skew/timeout | Cân nhắc cardinality; dùng report theo batch |
-| `correlationId` | Hữu ích để tìm request/reply | Không gắn làm metric label |
-| `operationId` | Hữu ích để tra dedupe | Không gắn vào mọi metric |
-| `resultClass` | Success/retry/failed/timeout/rejected | Phù hợp label cardinality thấp |
-| `workerPool` | Năng lực consumer | Phù hợp nếu số pool hữu hạn |
+| `jobExecutionId` | Very helpful investigating a specific run | Avoid attaching to every timer/counter due to high cardinality |
+| `stepExecutionId` | Useful tracing a worker execution | Usually avoid in continuous metrics |
+| `stepName` | Useful | Usable if the name set is stable/bounded |
+| `partitionKey` | Useful analyzing skew/timeouts | Watch cardinality; use per-batch reports |
+| `correlationId` | Useful pairing request/reply | Do not attach as metric label |
+| `operationId` | Useful checking dedup | Do not attach to every metric |
+| `resultClass` | Success/retry/failed/timeout/rejected | Good low-cardinality label |
+| `workerPool` | Consumer capacity | Good when pool count is bounded |
 
-Một log có thể có dạng:
+A log entry might look like:
 
 ```text
 event=remote_chunk_processed
@@ -616,22 +616,22 @@ worker=worker-pool-2 status=COMMITTED
 items=100 dbCommitMs=180 requestAgeMs=650
 ```
 
-Khi tracing, có thể dùng W3C `traceparent` để nối span manager → broker → worker, và đặt job/step identity thành attributes. **Trace context không phải transaction context**: nó không chuyển một JDBC transaction từ manager sang worker và không thay `JobRepository`.
+For tracing, use W3C `traceparent` to link spans manager → broker → worker, setting job/step identities as span attributes. **Trace context is not transaction context**: it never propagates a JDBC transaction from manager to worker and never replaces `JobRepository`.
 
-### Bộ metric nên đo
+### Recommended Metric Suite
 
-- Request gửi/nhận, reply hoàn thành, timeout, duplicate response.
-- Broker backlog, in-flight/unacked, redelivery, DLQ.
-- Worker active consumers, queue wait, duration process/write, DB commit latency.
+- Requests sent/received, completed replies, timeouts, duplicate responses.
+- Broker backlog, in-flight/unacked counts, redeliveries, DLQs.
+- Active worker consumers, queue wait, process/write duration, DB commit latency.
 - Step `readCount`, `writeCount`, `commitCount`, `rollbackCount`, `skipCount`.
-- CPU, memory, GC, DB connection pool, lock wait.
-- Business reconciliation: số khóa thiếu/thừa, checksum và giá trị cuối cùng.
+- CPU, memory, GC, DB connection pool, lock waits.
+- Business reconciliation: missing/extra key counts, checksums, and final totals.
 
-**Không đếm số message đã nhận là số item đã commit.** Retry/redelivery có thể làm số lần callback lớn hơn số kết quả hợp lệ.
+**Never count received messages as committed items.** Retries/redeliveries can make callback counts exceed valid committed outcomes.
 
-## 16. Đối chiếu ID với JobRepository
+## 16. Reconciling IDs Against `JobRepository`
 
-Nếu JobRepository dùng schema quan hệ tiêu chuẩn, có thể truy vấn để kiểm tra execution identity:
+If `JobRepository` uses a standard relational schema, query it to inspect execution identities:
 
 ```sql
 SELECT
@@ -651,14 +651,14 @@ WHERE je.JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY se.STEP_EXECUTION_ID;
 ```
 
-Đây là truy vấn **đọc** cho schema JDBC JobRepository thường gặp; tên bảng/cột và prefix có thể khác theo cấu hình/version. Với remote chunking, thường nhìn thấy **manager StepExecution** trong repository manager; worker handler không nhất thiết có StepExecution riêng. Với remote partitioning, các worker StepExecution cần được quan sát trong repository theo kiến trúc của hệ thống.
+This is a **read-only** query for the typical JDBC `JobRepository` schema; table/column names and prefixes vary by config/version. In remote chunking, you normally see the **manager `StepExecution`** in the manager repository; worker handlers do not necessarily have separate `StepExecution`s. In remote partitioning, worker `StepExecution`s appear in the repository per architecture.
 
-Một trường hợp cần điều tra: header `stepExecutionId=7001` nhưng JobRepository không thấy ID đó thuộc `jobExecutionId=1501`. Có thể là header cũ, converter sai, message bị replay từ execution khác hoặc một producer không đáng tin. **Không tự gán lại ID** để request “chạy tiếp”; xác minh nguồn và trạng thái công việc trước.
+A case to investigate: header says `stepExecutionId=7001`, yet `JobRepository` shows no such ID under `jobExecutionId=1501`. Possible causes include stale headers, converter bugs, messages replayed from another execution, or an untrusted producer. **Never reassign IDs manually** just to let a request "keep going"; verify origin and work state first.
 
-### Đối soát business output
+### Reconciling Business Output
 
 ```sql
--- Chỉ dùng nếu mỗi input trong snapshot phải tạo đúng một output.
+-- Use only when every input in the snapshot must yield exactly one output.
 SELECT s.order_id
 FROM staging_orders s
 LEFT JOIN normalized_orders o
@@ -673,30 +673,30 @@ FROM normalized_orders
 WHERE batch_id = :batchId;
 ```
 
-Nếu pipeline có filter/skip/aggregate thì phải điều chỉnh phép kiểm đúng hợp đồng nghiệp vụ. Một Job `COMPLETED` và header hoàn chỉnh **không chứng minh** output đủ, đúng và không có side effect lặp.
+If the pipeline filters, skips, or aggregates, adjust checks to match business contracts. A `COMPLETED` Job with intact headers **does not prove** output is complete, accurate, and free of duplicate side effects.
 
-## 17. Fault injection: chứng minh header sống sót và có ý nghĩa
+## 17. Fault Injection: Proving Headers Survive and Mean Something
 
-Bộ kiểm thử cần đi từ unit test contract đến integration test với **broker adapter thật** và JobRepository/data output gần production.
+Your test suite should span contract unit tests through integration tests with **real broker adapters** and production-like `JobRepository`/output data.
 
-| Kịch bản | Tạo lỗi như thế nào | Kỳ vọng |
+| Scenario | How to Inject Fault | Expectation |
 | --- | --- | --- |
-| Header schema thiếu | Xóa `x-batch-schema-version` | Fail validation; không ghi business output |
-| Header sai kiểu | Truyền ID như byte array khi validator đòi `Long` | Parse/validate có kiểm soát, không ClassCastException âm thầm |
-| Header và payload mâu thuẫn | JobExecutionId khác trong request | Reject/DLQ; không chạy sai Step |
-| Reply thiếu correlation | Bỏ header hoặc mapping không giữ | Manager không cộng nhầm StepContribution |
-| Reply bị redeliver | Gửi cùng reply hai lần | Không double count ở manager |
-| Request bị redeliver | Giao cùng message đến worker khác | Business output idempotent |
-| Restart cùng JobInstance | JobExecutionId và StepExecutionId thay đổi | Work key/snapshot/partition mapping vẫn ổn định |
-| Request cũ đến sau restart | Delay một request của execution cũ | Không ghi sai dữ liệu hoặc ghép reply cũ vào execution mới |
-| Partition name đổi mapping | Thay hàm hash/bucket count khi restart | Phát hiện vi phạm kế hoạch, không âm thầm xử lý |
-| Worker mất DB connection sau commit | Ngắt kết nối ở biên commit | Không khẳng định rollback chắc chắn; đối soát DB |
-| Broker bỏ custom header | Dùng converter/header mapper thiếu allowlist | Test fail rõ, sửa mapping |
-| Producer giả mạo execution ID | Gửi message từ nguồn không được phép | Bị chặn bởi authz/validation |
-| Hỗn hợp producer v1/worker v2 | Rolling deployment | Schema version được xử lý hoặc reject rõ |
-| Tăng tải gấp đôi | Nhiều request cùng Job/Step | Log correlation không trộn; DB/CPU/pool trong giới hạn |
+| Missing schema header | Strip `x-batch-schema-version` | Fails validation; writes zero business output |
+| Wrong header type | Pass ID as byte array when validator expects `Long` | Controlled parse/validation, no silent `ClassCastException` |
+| Header and payload conflict | Different `JobExecutionId` in request | Rejects/DLQs; never runs wrong Step |
+| Reply missing correlation | Drop header or unmapped | Manager never mis-adds `StepContribution` |
+| Redelivered reply | Send identical reply twice | No double-counting on manager |
+| Redelivered request | Deliver same message to another worker | Business output remains idempotent |
+| Restart same `JobInstance` | `JobExecutionId` and `StepExecutionId` change | Work key/snapshot/partition mapping stays stable |
+| Old request arrives post-restart | Delay a request from prior execution | Never writes stale data or attaches old reply to new execution |
+| Partition name remaps | Alter hash function/bucket count on restart | Detects plan violation rather than silently processing |
+| Worker loses DB connection post-commit | Drop connection at commit boundary | Never blindly assume rollback; reconcile DB |
+| Broker strips custom header | Use converter/header mapper lacking allowlist | Test fails clearly; fix mapping |
+| Producer spoofs execution ID | Send message from unauthorized source | Blocked by authz/validation |
+| Mixed v1 producer / v2 worker | Rolling deployment | Schema version handled or cleanly rejected |
+| Double load | Many concurrent requests on same Job/Step | Correlation logs stay isolated; DB/CPU/pools within bounds |
 
-### Unit test đơn giản cho helper header
+### Simple Unit Test for Header Helpers
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -752,81 +752,81 @@ class BatchHeaderEnricherTest {
 }
 ```
 
-Unit test này xác nhận helper trong bộ nhớ. **Nó không chứng minh** message vẫn giữ các header sau Kafka/RabbitMQ, không chứng minh middleware trả reply đúng hay việc worker xử lý DB atomic. Phải viết integration test theo đúng adapter/version và làm fault injection.
+This unit test verifies the in-memory helper. **It does not prove** messages retain headers across Kafka/RabbitMQ, that middleware returns replies properly, or that worker DB writes are atomic. Write integration tests for your exact adapters/versions and perform fault injection.
 
-## 18. Runbook khi không tìm được Job/Step của một message
+## 18. Runbook When a Message's Job/Step Cannot Be Found
 
-1. **Ghi nhận an toàn thông tin gốc:** broker destination, timestamp, correlation ID, message ID và nhóm `x-batch-*` đã parse (không lộ payload nhạy cảm).
-2. **Đọc đúng schema version**, kiểm tra kiểu/format sau header mapper; nếu không tương thích, đưa vào error/DLQ theo policy.
-3. **So sánh payload với headers**: request jobId/sequence hoặc StepExecutionRequest IDs; không tự đổi identity để qua validation.
-4. **Tra JobRepository** theo JobExecutionId/StepExecutionId, xác định JobInstance, Step name và status thực tế.
-5. **Tìm restart chain**: có JobExecution mới của cùng JobInstance không? Có request cũ tới muộn không?
-6. **Tra business key/snapshot** trong output DB và marker dedupe; xác định đã commit, chưa commit hoặc chưa chắc chắn.
-7. **Kiểm tra broker**: unacked, redelivery, reply queue, DLQ, consumer lag và adapter errors.
-8. **Phân loại nguyên nhân**: thiếu header, sai mapping, producer cũ, deployment schema mismatch, request không hợp lệ hay correlation logic lỗi.
-9. **Sửa producer/mapper/policy** và replay chỉ khi business idempotency cùng trạng thái dữ liệu đã được xác minh.
-10. **Đối soát toàn batch** trước khi cho bước publish downstream tiếp tục.
+1. **Safely capture raw metadata:** broker destination, timestamp, correlation ID, message ID, and parsed `x-batch-*` fields (without exposing sensitive payloads).
+2. **Inspect schema version** and check types/formats after the header mapper; if incompatible, route to error/DLQ per policy.
+3. **Compare payload against headers:** request `jobId`/`sequence` or `StepExecutionRequest` IDs; never alter identities just to pass validation.
+4. **Query `JobRepository`** by `JobExecutionId`/`StepExecutionId` to locate `JobInstance`, Step name, and actual status.
+5. **Check restart chain:** is there a newer `JobExecution` for the same `JobInstance`? Did an old request arrive late?
+6. **Check business key/snapshot** in output DB and dedup markers; determine whether committed, uncommitted, or uncertain.
+7. **Inspect broker:** unacked counts, redeliveries, reply queue, DLQ, consumer lag, and adapter errors.
+8. **Classify root cause:** missing header, bad mapping, stale producer, deployment schema mismatch, invalid request, or broken correlation logic.
+9. **Fix producer/mapper/policy** and replay only after verifying business idempotency and data state.
+10. **Reconcile the full batch** before letting downstream publishing steps proceed.
 
-Không dùng `JobExecutionId` của message cũ để tạo thủ công một `StepExecution` giả hoặc sửa `BATCH_STEP_EXECUTION` bằng SQL nhằm ép status đẹp. Việc can thiệp trực tiếp có thể phá logic restart của Spring Batch.
+Never use an old message's `JobExecutionId` to manually insert a fake `StepExecution` or patch `BATCH_STEP_EXECUTION` via SQL just to make statuses look clean. Direct tampering breaks Spring Batch restart logic.
 
-## 19. Những anti-pattern thường gặp
+## 19. Common Anti-Patterns
 
-| Sai lầm | Hậu quả | Cách đúng hơn |
+| Mistake | Consequence | Better Approach |
 | --- | --- | --- |
-| Dùng JobExecutionId làm khóa chống trùng xuyên restart | JobExecutionId đổi, business operation bị chạy lặp | Logical work key/business idempotency |
-| Coi StepExecutionId = tên partition | Restart mất mapping hoặc dùng sai worker | Phân biệt execution ID và partition name |
-| Coi `ChunkRequest.sequence` là business identity | Republish/chunk boundary đổi khiến dedupe sai | ID nghiệp vụ ổn định |
-| Dùng broker message ID để dedupe output | Republish tạo ID mới | Khóa nghiệp vụ/operation ID |
-| Giả định header `x-batch-*` là chuẩn của Spring | Worker không thấy header như mong đợi | Công bố contract và cấu hình mapper |
-| Thay payload framework bằng custom envelope tùy tiện | Handler không hiểu request | Giữ payload hoặc viết adapter rõ |
-| Tin header mà không kiểm tra payload/nguồn | Xử lý sai tenant/StepExecution | Validate/authenticate/authorize |
-| Sao chép toàn bộ headers sang reply không chọn lọc | Header stale/không serializable/nhạy cảm | Contract reply và mapper rõ ràng |
-| Header thiếu vẫn cho xử lý DB | Commit output không có correlation | Validate trước side effect |
-| Dùng StepScope của remote partitioning ở remote chunk handler | Không có Step context hợp lệ | Truyền metadata qua payload/header |
-| Dùng trace ID làm transaction identity | Truy vết được nhưng không rollback xuyên JVM | Worker transaction riêng |
-| Gắn item/correlation ID vào mọi metric label | Cardinality và chi phí metrics tăng mạnh | Log có cấu trúc, metric label thấp |
-| Xem reply đến là DB chắc chắn đúng | Có thể lỗi commit, dedupe hoặc side effect | Kiểm tra commit và reconciliation |
-| Chỉ test MessageBuilder trong JVM | Header bị broker adapter đổi/bỏ | Integration test end-to-end |
-| Replay request cũ không kiểm tra restart | Trộn kết quả hai JobExecution | Correlation theo execution + idempotency |
+| Using `JobExecutionId` as dedup key across restarts | `JobExecutionId` changes; business ops rerun | Logical work key / business idempotency |
+| Treating `StepExecutionId` as partition name | Restarts lose mapping or pick wrong worker | Separate execution ID from partition name |
+| Treating `ChunkRequest.sequence` as business identity | Republishing/chunk boundary shifts break dedup | Stable business ID |
+| Using broker message ID to dedup output | Republishing mints a new ID | Business key / operation ID |
+| Assuming `x-batch-*` headers are Spring defaults | Workers never see expected headers | Publish explicit contract and configure mappers |
+| Replacing framework payloads with arbitrary envelopes | Handlers fail to recognize requests | Preserve payloads or build explicit adapters |
+| Trusting headers without checking payload/origin | Wrong tenant/StepExecution processed | Validate/authenticate/authorize |
+| Blindly copying all headers onto replies | Stale/non-serializable/sensitive headers leak | Explicit reply contract and mapper |
+| Allowing DB writes when headers are missing | Commits output without correlation | Validate before side effects |
+| Using remote partitioning `@StepScope` in remote chunk handlers | No valid Step context exists | Pass metadata via payload/headers |
+| Using trace ID as transaction identity | Traces flow yet never rolls back across JVMs | Dedicated worker transactions |
+| Putting item/correlation IDs on all metric labels | Metric cardinality and costs explode | Structured logs, low-cardinality metric labels |
+| Assuming reply arrival proves DB correctness | Commit, dedup, or side-effect bugs go unnoticed | Verify commits and run reconciliation |
+| Testing `MessageBuilder` only inside JVM | Broker adapters alter/drop headers | End-to-end integration tests |
+| Replaying old requests without checking restarts | Mixes outcomes across two `JobExecution`s | Execution-aware correlation + idempotency |
 
-## 20. Checklist production: job và step identity trong message header
+## 20. Production Checklist: Job and Step Identity in Message Headers
 
-- [ ] Đã phân biệt JobInstanceId, JobExecutionId, StepExecutionId, StepName và partition key.
-- [ ] Contract mô tả **nguồn ID**: manager StepExecution hay remote worker StepExecution.
-- [ ] Đã phân biệt remote chunking với remote partitioning về payload và trách nhiệm reader/worker.
-- [ ] Custom header names được công bố rõ, không nhầm với header mặc định của Spring Batch.
-- [ ] Payload framework như `ChunkRequest`/`StepExecutionRequest` được giữ đúng contract.
-- [ ] Có schema version, kiểu dữ liệu wire, allowlist mapper và cách xử lý thiếu header.
-- [ ] Request/reply có correlation ID ổn định theo giao thức và không ghép nhầm execution.
-- [ ] Không cộng `StepContribution` hai lần khi reply bị giao lại.
-- [ ] Logical work key/batch snapshot/partition plan giữ ổn định khi restart.
-- [ ] Business idempotency không dựa đơn độc vào JobExecutionId, StepExecutionId, sequence hoặc message ID.
-- [ ] Worker validate header, payload và nguồn message trước khi tạo side effect.
-- [ ] Broker authentication/authorization không dùng JobExecutionId như secret/token.
-- [ ] Tenant/routing information được kiểm tra quyền, không chỉ tin header.
-- [ ] Không lưu payload lớn, credential hoặc thông tin nhạy cảm trong headers/log.
-- [ ] Tracing ID tách biệt transaction context và idempotency key.
-- [ ] Đã kiểm thử header mapper qua broker thực, cả request và reply.
-- [ ] Đã thử duplicate, out-of-order, reply muộn sau restart và message từ execution cũ.
-- [ ] Có logging structured job/step/correlation và metrics với cardinality kiểm soát.
-- [ ] Có truy vấn JobRepository để tra ngược StepExecution và business DB để đối soát.
-- [ ] Có runbook cho unknown JobExecutionId, header mismatch, DLQ và replay an toàn.
+- [ ] `JobInstanceId`, `JobExecutionId`, `StepExecutionId`, `StepName`, and partition key are clearly distinguished.
+- [ ] Contract documents **ID origin**: manager `StepExecution` vs. remote worker `StepExecution`.
+- [ ] Remote chunking and remote partitioning are clearly separated in payloads and reader/worker responsibilities.
+- [ ] Custom header names are explicitly published and not confused with Spring Batch built-in headers.
+- [ ] Framework payloads like `ChunkRequest`/`StepExecutionRequest` follow protocol contracts intact.
+- [ ] Schema versioning, wire data types, mapper allowlists, and missing-header handling are defined.
+- [ ] Requests/replies carry protocol-stable correlation IDs without mis-matching executions.
+- [ ] `StepContribution` is never double-counted when replies redeliver.
+- [ ] Logical work keys/batch snapshots/partition plans remain stable across restarts.
+- [ ] Business idempotency never relies solely on `JobExecutionId`, `StepExecutionId`, sequence, or message IDs.
+- [ ] Workers validate headers, payloads, and message origin before producing side effects.
+- [ ] Broker authN/authZ never treats `JobExecutionId` as a secret/token.
+- [ ] Tenant/routing info is authorization-checked rather than blindly trusted from headers.
+- [ ] Large payloads, credentials, and sensitive data are kept out of headers/logs.
+- [ ] Tracing IDs remain distinct from transaction contexts and idempotency keys.
+- [ ] Header mappers tested across real brokers in both request and reply directions.
+- [ ] Tested against duplicates, out-of-order replies, post-restart late replies, and stale execution messages.
+- [ ] Structured job/step/correlation logging and cardinality-bounded metrics are in place.
+- [ ] Queries exist to trace `JobRepository` `StepExecution`s and reconcile business DBs.
+- [ ] Runbooks exist for unknown `JobExecutionId`, header mismatches, DLQs, and safe replays.
 
-## 21. Câu hỏi và bài tập thực hành
+## 21. Questions and Hands-On Exercises
 
-1. Giải thích sự khác nhau giữa `JobInstanceId` và `JobExecutionId` khi restart cùng một JobInstance.
-2. Tại sao `StepExecutionId` có thể đổi khi một partition thất bại được chạy lại, trong khi `partitionKey` phải giữ đúng vùng dữ liệu?
-3. Remote chunking worker có mặc định một `StepExecution` riêng để so với `x-batch-step-execution-id` không? Khác remote partitioning ra sao?
-4. Khi manager dùng `ChunkRequest.getSequence()` để ghép reply, có nên dùng sequence đó làm business idempotency key xuyên restart không?
-5. Nếu header `jobExecutionId` khác identity bên trong payload, worker nên làm gì?
-6. Vì sao `MessageHeaders.ID` của Spring không phải khóa nghiệp vụ chống lặp đáng tin qua republish?
-7. Một request đã commit ở worker nhưng reply bị mất; sau restart có JobExecutionId mới. Hãy trình bày cách phân biệt reply cũ và cùng operation đã ghi.
-8. Khi gửi `Message<ChunkRequest<T>>` qua Kafka, làm sao kiểm chứng `Long`/`Integer` headers được chuyển đúng loại?
-9. Nếu `x-batch-tenant-id` do producer cung cấp, điều kiện bảo mật nào phải được kiểm tra trước khi truy cập DB?
-10. Vẽ luồng request → worker DB commit → reply → manager và đánh dấu nơi correlation, execution identity, business key có vai trò khác nhau.
-11. Khi có 100.000 correlation IDs mỗi phút, vì sao không nên dùng chúng làm label cho một Prometheus timer?
-12. Thiết kế một integration test có hai JobExecution của cùng JobInstance, reply muộn từ lần cũ và duplicate delivery để chứng minh không ghi sai dữ liệu hay đếm sai contribution.
+1. Explain the difference between `JobInstanceId` and `JobExecutionId` when restarting the same `JobInstance`.
+2. Why can `StepExecutionId` change when a failed partition reruns, while `partitionKey` must stay mapped to the exact same data slice?
+3. Does a remote chunking worker have its own `StepExecution` by default to compare against `x-batch-step-execution-id`? How does that differ from remote partitioning?
+4. When the manager uses `ChunkRequest.getSequence()` to match replies, should that sequence serve as the business idempotency key across restarts?
+5. If header `jobExecutionId` disagrees with the identity inside the payload, what should the worker do?
+6. Why is Spring's `MessageHeaders.ID` not a reliable business deduplication key across republishes?
+7. A request committed on the worker yet its reply was lost; after restart, a new `JobExecutionId` exists. Explain how to distinguish the stale reply while keeping the already-written operation deduped.
+8. When sending `Message<ChunkRequest<T>>` over Kafka, how do you verify `Long`/`Integer` headers arrive with the right types?
+9. If `x-batch-tenant-id` is supplied by a producer, what security checks must run before accessing the DB?
+10. Diagram the flow request → worker DB commit → reply → manager and mark where correlation, execution identity, and business keys each play distinct roles.
+11. At 100,000 correlation IDs per minute, why shouldn't you attach them as labels on a Prometheus timer?
+12. Design an integration test with two `JobExecution`s of the same `JobInstance`, a late reply from the old run, and duplicate deliveries proving no corrupted writes or double-counted contributions occur.
 
-## Kết luận
+## Conclusion
 
-**Header chứa job và step identity giúp định tuyến, truy vết và tương quan thông điệp phân tán, nhưng không thay thế transaction, checkpoint hoặc idempotency.** `JobInstanceId` định danh công việc logic; `JobExecutionId` và `StepExecutionId` định danh một lần thực thi; partition key và business operation ID giúp nhận diện phần việc cần xử lý lại an toàn. Trong remote chunking, StepExecutionId thường thuộc phía manager; trong remote partitioning, worker StepExecution được xác định tường minh. Khi thiết kế header, hãy làm rõ contract, bảo toàn payload framework, validate qua broker, tránh nhầm correlation với dedup và thử redelivery/restart bằng đối soát dữ liệu cuối cùng.
+**Headers carrying job and step identity enable routing, tracing, and correlation in distributed messaging, yet never replace transactions, checkpoints, or idempotency.** `JobInstanceId` identifies logical work; `JobExecutionId` and `StepExecutionId` identify a specific execution attempt; partition keys and business operation IDs identify work slices to reprocess safely. In remote chunking, `StepExecutionId` typically belongs to the manager; in remote partitioning, the worker `StepExecution` is identified explicitly. When designing headers, document the contract clearly, preserve framework payloads, validate across real brokers, never confuse correlation with deduplication, and test redelivery/restart with final data reconciliation.

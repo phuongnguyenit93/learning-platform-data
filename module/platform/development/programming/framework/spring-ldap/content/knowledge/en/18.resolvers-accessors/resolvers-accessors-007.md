@@ -1,32 +1,32 @@
-# Giới hạn quyền đọc hoặc ghi của accessor
+# Restricting Read or Write Access of an Accessor
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong ứng dụng **SPRING_LDAP**, dữ liệu từ LDAP thường được đọc qua `LdapTemplate`/`LdapClient`, sau đó chuyển thành object Java để biểu thức, mapper, form hoặc API sử dụng. Một **accessor** có thể quyết định thành phần nào của object được phép **đọc**, thành phần nào được phép **ghi**. Nếu mở quyền quá rộng, một biểu thức hay một phép binding có thể nhìn thấy thông tin nội bộ hoặc sửa những trường không thuộc hợp đồng. Ngược lại, nếu ngăn mọi thao tác, ứng dụng không còn thực hiện được các phép cập nhật hợp lệ.
+In a **SPRING_LDAP** application, data from LDAP is typically read through `LdapTemplate`/`LdapClient` and then mapped into Java objects for expressions, mappers, forms, or APIs to consume. An **accessor** can decide which parts of an object are allowed to be **read** and which parts are allowed to be **written**. If permissions are too broad, an expression or binding step could expose internal information or modify fields outside the contract. Conversely, if everything is blocked, the application can no longer perform valid updates.
 
-Bài thuộc chương **Resolver và accessor**, tập trung vào việc **giới hạn quyền đọc/ghi của accessor** trong ứng dụng Spring làm việc với thư mục LDAP. Bài liên hệ các thành phần:
+This lesson belongs to the **Resolvers and Accessors** chapter and focuses on **restricting read/write access of an accessor** in a Spring application working with an LDAP directory. It connects the following components:
 
-- `PropertyAccessor` trong **Spring Expression Language (SpEL)**: các method `canRead()`, `read()`, `canWrite()`, `write()` quyết định thao tác truy cập property **trong một evaluation context**.
-- `SimpleEvaluationContext`: lựa chọn context cho biểu thức đã được ứng dụng tin cậy, với mức hỗ trợ property read-only hoặc read/write và custom accessor.
-- `DirContextOperations`/`DirContextAdapter`: các method đọc/sửa attribute **trong đối tượng context LDAP**.
-- `AttributesMapper`, `ContextMapper` và LDAP ODM: cách ánh xạ dữ liệu LDAP thành object Java; `@Attribute(readonly=true)` của ODM quyết định một trường mapping không được ghi trở lại.
-- **LDAP ACL**, quyền ứng dụng và kết nối qua `ContextSource`: ranh giới **bảo mật thực sự** của thao tác lên directory server.
+- `PropertyAccessor` in **Spring Expression Language (SpEL)**: the `canRead()`, `read()`, `canWrite()`, and `write()` methods govern property access **within an evaluation context**.
+- `SimpleEvaluationContext`: a context choice for application-trusted expressions, offering read-only or read/write property support and custom accessors.
+- `DirContextOperations`/`DirContextAdapter`: methods that read/modify attributes **inside an LDAP context object**.
+- `AttributesMapper`, `ContextMapper`, and LDAP ODM: how LDAP data is mapped into Java objects; ODM's `@Attribute(readonly=true)` specifies that a mapped field must not be persisted back.
+- **LDAP ACLs**, application authorization, and connections via `ContextSource`: the **actual security boundary** for operations against the directory server.
 
-**Phạm vi cần nhớ:** `PropertyAccessor` thuộc **Spring Framework Expression**, không phải giao diện của `org.springframework.ldap`. “Resolver/accessor” trong bài mô tả lớp hỗ trợ truy cập dữ liệu và biểu thức xung quanh Spring LDAP; **không có một ACL LDAP mặc định được sinh ra chỉ vì đăng ký custom accessor**. Khả năng trả dữ liệu của accessor và quyền LDAP trên server phải được bảo vệ **độc lập**.
+**Scope to remember:** `PropertyAccessor` belongs to **Spring Framework Expression**, not an interface in `org.springframework.ldap`. “Resolver/accessor” in this lesson refers to the layer supporting data and expression access around Spring LDAP; **no default LDAP ACL is ever created simply by registering a custom accessor**. What an accessor can return and what LDAP permissions exist on the server must be protected **independently**.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **đọc Java property**, **đọc LDAP attribute**, **ghi vào object Java** và **ghi LDAP bằng Modify**.
-2. Cài `PropertyAccessor` chỉ đọc những property thuộc allowlist và không hỗ trợ ghi.
-3. Thiết kế accessor chỉ cho ghi một số trường vào **bản nháp cập nhật**, không ghi thẳng LDAP.
-4. Chọn `SimpleEvaluationContext` và hiểu giới hạn an toàn của SpEL, đặc biệt với biểu thức do người dùng cung cấp.
-5. Phân biệt `@Attribute(readonly=true)` trong ODM với `canWrite()==false` và với **ACL** của LDAP server.
-6. Kết nối các quy tắc từ HTTP authorization, projection, mapper, accessor đến LDAP schema/ACL, TLS và error handling.
-7. Viết unit test và integration test kiểm chứng cả hành vi được phép lẫn hành vi bị từ chối.
+1. Distinguish **reading a Java property**, **reading an LDAP attribute**, **writing to a Java object**, and **writing to LDAP via Modify**.
+2. Implement a `PropertyAccessor` that reads only allowlisted properties and disallows writes.
+3. Design an accessor that permits writing only specific fields into an **update draft**, without writing directly to LDAP.
+4. Choose `SimpleEvaluationContext` and understand SpEL's safety limits, especially regarding user-supplied expressions.
+5. Distinguish `@Attribute(readonly=true)` in ODM from `canWrite()==false` and from LDAP server **ACLs**.
+6. Connect rules across HTTP authorization, projection, mappers, accessors, LDAP schemas/ACLs, TLS, and error handling.
+7. Write unit tests and integration tests verifying both allowed and rejected behaviors.
 
-## 1. Một hồ sơ LDAP, nhiều loại “quyền”
+## 1. One LDAP Profile, Multiple Kinds of “Permissions”
 
-Giả sử directory thử nghiệm có entry:
+Suppose a test directory contains the entry:
 
 ```ldif
 dn: uid=lan,ou=People,dc=example,dc=org
@@ -39,58 +39,58 @@ cn: Lan Nguyen
 sn: Nguyen
 mail: lan@example.org
 telephoneNumber: +84 28 5555 0101
-description: Nhân viên bộ phận kỹ thuật
+description: Engineering department employee
 ```
 
-Ứng dụng có hai vai trò giả định:
+The application has two hypothetical roles:
 
-- **Nhân viên** chỉ được xem tên và email công việc của những người thuộc phạm vi được cấp quyền.
-- **Quản lý hồ sơ** được xem thêm số điện thoại và cập nhật `description` của những entry cụ thể mà họ được phân công.
+- **Employee** may only view the name and work email of people within their granted scope.
+- **Profile Manager** may additionally view phone numbers and update `description` on specific entries assigned to them.
 
-Các yêu cầu đó có ít nhất **bốn tầng bảo vệ**:
+Those requirements involve at least **four defense layers**:
 
-| Tầng | Câu hỏi cần trả lời | Ví dụ |
+| Layer | Question to Answer | Example |
 | --- | --- | --- |
-| HTTP/Application authorization | Caller có quyền xem/sửa **entry nào** và **field nào**? | Người quản lý chỉ sửa mô tả của nhân viên thuộc đơn vị |
-| LDAP bind identity và server ACL | Account kết nối có được đọc/ghi **DN/attribute** đó? | `svc-reader` chỉ đọc `cn,mail` |
-| Query/projection và mapper | Những attribute nào thực sự được yêu cầu và đưa vào object Java? | Search chỉ yêu cầu `uid,cn,mail` |
-| Java property accessor | Biểu thức được đọc/ghi những **property Java** nào? | Có thể đọc `displayName`, nhưng không được truy cập object LDAP thô |
+| HTTP/Application authorization | Which **entries** and **fields** is the caller allowed to view/edit? | A manager may only edit descriptions of employees in their unit |
+| LDAP bind identity and server ACLs | Which **DNs/attributes** can the connection account read/write? | `svc-reader` only reads `cn,mail` |
+| Query/projection and mapper | Which attributes are actually requested and placed into Java objects? | Search only requests `uid,cn,mail` |
+| Java property accessor | Which **Java properties** may an expression read/write? | Can read `displayName`, but cannot access raw LDAP objects |
 
-**Một tầng cho phép không suy ra các tầng khác cho phép.** Nếu `canRead("email")==true`, điều đó chỉ nói custom accessor hỗ trợ đọc một property của target object; nó **không chứng minh** caller có quyền đọc email trên LDAP. Nếu server ACL cho phép service account sửa email, điều đó cũng **không cho phép** mọi người gọi API sửa email.
+**One layer allowing access does not imply other layers allow it.** If `canRead("email")==true`, that only means the custom accessor supports reading a property on the target object; it does **not prove** the caller is allowed to read email in LDAP. Likewise, if server ACLs allow a service account to edit email, that does **not allow** every user to call an email-editing API.
 
 ```mermaid
 flowchart TD
-    A["HTTP caller"] --> B["AuthN + AuthZ ứng dụng"]
-    B --> C["Directory query với base/scope/filter/attributes"]
+    A["HTTP caller"] --> B["Application AuthN + AuthZ"]
+    B --> C["Directory query with base/scope/filter/attributes"]
     C --> D["ContextSource + LDAP identity + TLS"]
-    D --> E["LDAP server kiểm tra ACL và schema"]
-    E --> F["Mapper -> DTO giới hạn field"]
+    D --> E["LDAP server checks ACLs and schema"]
+    E --> F["Mapper -> field-restricted DTO"]
     F --> G["EvaluationContext + PropertyAccessor"]
-    G --> H["Chỉ đọc/ghi property được phép của DTO/draft"]
-    H --> I["Service ghi kiểm tra policy lần nữa"]
-    I --> J["LdapTemplate.modifyAttributes hoặc LdapClient modify"]
+    G --> H["Read/write only allowed DTO/draft properties"]
+    H --> I["Write service re-verifies policy"]
+    I --> J["LdapTemplate.modifyAttributes or LdapClient modify"]
     J --> E
 ```
 
-## 2. PropertyAccessor của Spring Expression là gì?
+## 2. What Is Spring Expression's PropertyAccessor?
 
-Giao diện `org.springframework.expression.PropertyAccessor` cho phép SpEL giải quyết truy cập **property** của object. Contract cốt lõi:
+The `org.springframework.expression.PropertyAccessor` interface enables SpEL to resolve **property** access on objects. Core contract:
 
-| Method | Trả lời | Ý nghĩa |
+| Method | Answers | Meaning |
 | --- | --- | --- |
-| `getSpecificTargetClasses()` | Accessor ưu tiên loại target nào? | Có thể giới hạn chỉ object thuộc một lớp nhất định |
-| `canRead(context, target, name)` | Có hỗ trợ đọc property này không? | Nên trả `false` cho field ngoài allowlist |
-| `read(context, target, name)` | Đọc giá trị hợp lệ | Trả `TypedValue` hoặc báo `AccessException` |
-| `canWrite(context, target, name)` | Có hỗ trợ ghi property này không? | `false` khi read-only hoặc field không được sửa |
-| `write(context, target, name, newValue)` | Áp việc ghi được phép | Chỉ sửa **đối tượng Java mục tiêu** nếu được thiết kế như vậy |
+| `getSpecificTargetClasses()` | Which target types does the accessor prioritize? | Can restrict to objects of a specific class |
+| `canRead(context, target, name)` | Is reading this property supported? | Should return `false` for fields outside the allowlist |
+| `read(context, target, name)` | Reads a valid value | Returns `TypedValue` or throws `AccessException` |
+| `canWrite(context, target, name)` | Is writing this property supported? | `false` when read-only or when the field is not editable |
+| `write(context, target, name, newValue)` | Applies an allowed write | Modifies only the **target Java object** if designed to do so |
 
-Một số phiên bản Spring Framework kế thừa `getSpecificTargetClasses()` từ `TargetedAccessor`, nhưng nó vẫn là một phần của hợp đồng accessor. SpEL có thể sử dụng nhiều accessor/resolver theo thứ tự ưu tiên. Nếu một accessor trả `false` nhưng evaluation context còn đăng ký **một accessor khác có khả năng đọc/ghi rộng hơn**, truy cập có thể vẫn thực hiện qua accessor đó.
+Some Spring Framework versions inherit `getSpecificTargetClasses()` from `TargetedAccessor`, yet it remains part of the accessor contract. SpEL can consult multiple accessors/resolvers in priority order. If one accessor returns `false` while the evaluation context still registers **another accessor with broader read/write capabilities**, access may still succeed via that other accessor.
 
-Vì vậy, **viết một accessor từ chối là chưa đủ**: phải kiểm soát **toàn bộ các accessor/resolver** có mặt trong `EvaluationContext`.
+Therefore, **writing a restrictive accessor is not enough**: you must control **every accessor/resolver** present in the `EvaluationContext`.
 
-### 2.1. Accessor không tự kiểm tra LDAP ACL
+### 2.1. Accessors Do Not Automatically Check LDAP ACLs
 
-`canRead()` và `canWrite()` là những method mà **ứng dụng bạn cài đặt**. Mặc định chúng không gọi LDAP server, không kiểm tra `ContextSource` và không tạo LDAP Modify. Một accessor có thể đơn giản trả:
+`canRead()` and `canWrite()` are methods that **your application implements**. By default they do not call the LDAP server, check `ContextSource`, or generate LDAP Modify requests. An accessor might simply return:
 
 ```java
 @Override
@@ -100,20 +100,20 @@ public boolean canWrite(
 }
 ```
 
-Điều đó khiến **đường ghi thông qua accessor này** bị chặn, nhưng Java code khác vẫn có thể gọi setter, repository khác vẫn có thể chạy `ldapTemplate.modifyAttributes()`, và LDAP server vẫn có ACL riêng. Không gọi một accessor “read-only” là “đảm bảo account này chỉ có quyền đọc LDAP”.
+That blocks **the write path through this accessor**, yet other Java code can still call setters, other repositories can still run `ldapTemplate.modifyAttributes()`, and the LDAP server still enforces its own ACLs. Never treat a “read-only” accessor as “guaranteeing this account only has read-only LDAP permissions.”
 
-### 2.2. Getter không nhất thiết vô hại
+### 2.2. Getters Are Not Necessarily Harmless
 
-Một method không có tham số và trả giá trị có thể được hệ thống biểu thức nhận như getter/property accessor. Tuy nhiên, cú pháp giống getter **không bảo đảm không có side effect**. Ví dụ một method có tên giống thao tác đọc nhưng lại chạy network hoặc thay đổi state.
+A zero-argument method returning a value can be recognized by an expression engine as a getter/property accessor. However, getter-like syntax **does not guarantee freedom from side effects**. For example, a method named like a read operation might perform network calls or mutate state.
 
-Vì thế, nên tạo DTO chỉ chứa dữ liệu được phép và **không đưa thẳng** `DirContextOperations`, repository, file, connection, service thực thi lệnh hoặc entity có method nguy hiểm làm root object cho SpEL. Kể cả context **read-only** cũng không chứng minh rằng mọi getter có thể được gọi đều an toàn.
+For that reason, create DTOs containing only permitted data and **never pass** `DirContextOperations`, repositories, files, connections, command-executing services, or entities with dangerous methods as the SpEL root object. Even a **read-only** context does not prove that every reachable getter is safe.
 
-## 3. Thiết kế DTO nhỏ trước khi áp accessor
+## 3. Designing a Small DTO Before Applying an Accessor
 
-Thay vì để SpEL khám phá toàn bộ `DirContextAdapter` của một entry, tầng repository có thể chỉ tạo:
+Instead of letting SpEL inspect the entire `DirContextAdapter` of an entry, the repository layer can create only:
 
 ```java
-// Java 17+: view bất biến cho màn hình danh bạ.
+// Java 17+: immutable view for the directory screen.
 public record DirectoryPersonCard(
         String uid,
         String displayName,
@@ -121,7 +121,7 @@ public record DirectoryPersonCard(
 ) {}
 ```
 
-Repository có thể tạo DTO bằng `AttributesMapper` hoặc `ContextMapper`:
+The repository can construct the DTO using `AttributesMapper` or `ContextMapper`:
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -144,15 +144,15 @@ public List<DirectoryPersonCard> findCards(LdapTemplate ldapTemplate) {
 }
 ```
 
-Đây là một phép mapping **minh họa** với giả định `uid` và `cn` thực sự được trả và có kiểu `String`. Trong hệ thống thật, kiểm tra null/schema/ACL, không coi trường bị thiếu là bằng chứng entry không tồn tại. Với dữ liệu người dùng không được phép xem `mail`, tầng policy phải tạo DTO khác hoặc không yêu cầu `mail` ngay từ LDAP.
+This is an **illustrative** mapping assuming `uid` and `cn` are actually returned and typed as `String`. In a real system, validate nulls/schema/ACLs and do not treat a missing field as proof an entry does not exist. For data where users are not permitted to view `mail`, the policy layer should produce a different DTO or avoid requesting `mail` from LDAP in the first place.
 
-**Quan trọng:** DTO hẹp giúp giới hạn **bề mặt Java**, nhưng riêng DTO **không giảm dữ liệu đã truyền từ server** nếu query vẫn yêu cầu mọi attribute. Hạn chế trường **ngay tại LDAP search projection**, rồi kiểm soát việc trả DTO ở service.
+**Important:** A narrow DTO limits the **Java surface**, but the DTO alone **does not reduce data transferred from the server** if the query still requests every attribute. Restrict fields **directly in the LDAP search projection**, then control DTO output in the service.
 
-## 4. Accessor chỉ đọc với allowlist property
+## 4. Read-Only Accessor with a Property Allowlist
 
-Giả sử một biểu thức **do developer cấu hình** chỉ được phép xem `uid` và `displayName` của `DirectoryPersonCard`. Email, dù có trong DTO, không được phép truy cập qua **đường biểu thức này**.
+Suppose a **developer-configured** expression is only permitted to read `uid` and `displayName` on `DirectoryPersonCard`. Email, even though present on the DTO, must not be accessible through **this expression path**.
 
-### 4.1. Cài đặt PropertyAccessor
+### 4.1. Implementing PropertyAccessor
 
 ```java
 import org.springframework.expression.AccessException;
@@ -208,17 +208,17 @@ public final class PublicPersonPropertyAccessor
 }
 ```
 
-Ở đây:
+Here:
 
-1. `getSpecificTargetClasses()` giới hạn loại target mà accessor xử lý.
-2. `canRead()` kiểm tra **đúng target và đúng tên property**. Không trả `true` cho mọi name rồi thử đọc tùy ý.
-3. `read()` **kiểm tra lại** hợp đồng. Không tin rằng mọi caller đều đã gọi `canRead()`.
-4. `canWrite()` luôn `false`; `write()` từ chối rõ, không sửa object Java.
-5. Method không giữ LDAP context, không thực hiện search, không lưu mutable state, không log giá trị nhạy cảm.
+1. `getSpecificTargetClasses()` restricts the target types handled by the accessor.
+2. `canRead()` checks **both target type and property name**. Never return `true` for arbitrary names and attempt to read dynamically.
+3. `read()` **re-validates** the contract. Do not assume every caller has already called `canRead()`.
+4. `canWrite()` is always `false`; `write()` explicitly rejects writes without modifying the Java object.
+5. Methods hold no LDAP context, perform no searches, store no mutable state, and log no sensitive values.
 
-**Không phải một LDAP security rule:** Nếu ứng dụng dùng một accessor khác có quyền rộng hơn trên cùng object, hoặc trực tiếp gọi `person.email()`, kết quả vẫn có thể đọc được ngoài con đường vừa giới hạn. Giới hạn của accessor phải đi cùng thiết kế DTO, evaluation context và authorization.
+**Not an LDAP security rule:** If the application uses another broader accessor on the same object, or directly calls `person.email()`, the value can still be read outside this restricted path. Accessor limits must go hand-in-hand with DTO design, evaluation context setup, and authorization.
 
-### 4.2. Đăng ký đúng evaluation context
+### 4.2. Registering on the Right Evaluation Context
 
 ```java
 import org.springframework.expression.ExpressionParser;
@@ -228,41 +228,41 @@ import org.springframework.expression.spel.support.SimpleEvaluationContext;
 DirectoryPersonCard card = new DirectoryPersonCard(
         "lan", "Lan Nguyen", "lan@example.org");
 
-// Chỉ đăng ký accessor chủ động giới hạn trường.
+// Register only the accessor that explicitly restricts fields.
 SimpleEvaluationContext eval =
         SimpleEvaluationContext.forPropertyAccessors(
                 new PublicPersonPropertyAccessor()).build();
 
 ExpressionParser parser = new SpelExpressionParser();
 
-// Biểu thức là hằng do developer kiểm soát, KHÔNG lấy từ HTTP.
+// Expression is a developer-controlled constant, NOT taken from HTTP.
 String shownName = parser.parseExpression("displayName")
         .getValue(eval, card, String.class);
 ```
 
-Kết quả `shownName` là `"Lan Nguyen"`. Property `email` không được custom accessor này công bố và context vừa xây không chủ ý đăng ký một accessor fallback rộng hơn.
+The result `shownName` is `"Lan Nguyen"`. The `email` property is not exposed by this custom accessor, and the constructed context intentionally omits any broader fallback accessor.
 
-Nếu developer thay `SimpleEvaluationContext` bằng `StandardEvaluationContext` hoặc thêm một `ReflectivePropertyAccessor` tổng quát, những property khác có thể lại được truy cập. Do đó cần **xét toàn bộ cấu hình context**, không chỉ xem một lớp accessor riêng lẻ.
+If a developer swaps `SimpleEvaluationContext` for `StandardEvaluationContext` or adds a general-purpose `ReflectivePropertyAccessor`, other properties become accessible again. Therefore, inspect **the entire context configuration**, not just a single accessor class in isolation.
 
-### 4.3. Read-only context không làm biểu thức không tin cậy trở nên an toàn
+### 4.3. A Read-Only Context Does Not Make Untrusted Expressions Safe
 
-Spring Framework khuyến nghị **không đánh giá biểu thức SpEL không đáng tin cậy**. `SimpleEvaluationContext` giới hạn một phần ngữ pháp; nó **không phải sandbox bảo mật hoàn chỉnh**. Ngay cả một accessor “đọc” cũng có thể gọi method có side effect nếu object đưa vào expression chứa method kiểu getter nhưng lại thực hiện hành động.
+Spring Framework recommends **never evaluating untrusted SpEL expressions**. `SimpleEvaluationContext` restricts part of the grammar; it is **not a complete security sandbox**. Even a “read” accessor can invoke side-effecting methods if an object exposed to the expression contains getter-shaped methods that perform actions.
 
-**Tuyệt đối không làm:**
+**Never do this:**
 
 ```java
-// Không an toàn: expression thô do user/HTTP cung cấp.
+// Unsafe: raw expression supplied by a user/HTTP.
 String rawExpression = request.getParameter("expression");
 Object result = new SpelExpressionParser()
         .parseExpression(rawExpression)
         .getValue(standardEvaluationContext, rootObject);
 ```
 
-Thiết kế tốt hơn là nhận một **tên field từ allowlist** như `"displayName"` rồi dùng getter/mapper tường minh, **không dùng tên field đó như một biểu thức tự do**. Đối với SpEL do developer viết, kiểm tra source của biểu thức, root object, property/method accessors, type conversion, bean resolver, variables và khả năng điều hướng sang object con.
+A better design is accepting an **allowlisted field name** such as `"displayName"` and using an explicit getter/mapper, **without treating that field name as a free-form expression**. For developer-authored SpEL, inspect the expression source, root object, property/method accessors, type conversions, bean resolvers, variables, and traversal into nested child objects.
 
-### 4.4. Khi không cần custom accessor
+### 4.4. When a Custom Accessor Is Unnecessary
 
-Nếu chỉ cần binding thông thường vào **DTO/JavaBean do ứng dụng kiểm soát**, Spring có:
+If you only need standard binding onto **application-controlled DTOs/JavaBeans**, Spring provides:
 
 ```java
 SimpleEvaluationContext readOnly =
@@ -272,13 +272,13 @@ SimpleEvaluationContext readWrite =
         SimpleEvaluationContext.forReadWriteDataBinding().build();
 ```
 
-`forReadOnlyDataBinding()` hạn chế **ghi property qua context này**; `forReadWriteDataBinding()` cho phép đọc/ghi theo khả năng data binding của target. Nếu phải **chặn một số field cụ thể**, không nên mặc định read-only mode có sẵn sẽ tự chặn mọi field bạn không muốn lộ: cần **DTO hẹp**, custom accessor đúng cách hoặc một cơ chế binding/allowlist phù hợp.
+`forReadOnlyDataBinding()` restricts **writing properties via this context**; `forReadWriteDataBinding()` allows reads/writes according to the target's data-binding capabilities. If you must **hide specific fields**, do not assume the built-in read-only mode blocks fields you do not want exposed: use a **narrow DTO**, a proper custom accessor, or an explicit binding/allowlist mechanism.
 
-Đối với object không đáng tin cậy, ngay cả `forReadOnlyDataBinding()` cũng không bảo đảm các getter là side-effect-free. Tránh đưa các service, connection, `DirContextOperations` hoặc aggregate có method nguy hiểm vào evaluation context.
+For untrusted objects, even `forReadOnlyDataBinding()` does not guarantee getters are side-effect-free. Avoid exposing services, connections, `DirContextOperations`, or aggregates with dangerous methods into an evaluation context.
 
-## 5. Giới hạn ghi: chỉ sửa bản nháp, không ghi LDAP trực tiếp
+## 5. Restricting Writes: Edit Only a Draft, Never Write Directly to LDAP
 
-Nghiệp vụ giả định cho quản lý hồ sơ chỉ sửa `description`. Để thể hiện chính sách này, có thể dùng **bản nháp** nhận field đã được kiểm tra; không cấp khả năng truy cập tùy ý tới `DirContextAdapter` hoặc `LdapTemplate`.
+Our hypothetical business rule allows profile managers to edit only `description`. To model this policy, use a **draft object** receiving validated fields; do not grant arbitrary access to `DirContextAdapter` or `LdapTemplate`.
 
 ```java
 public final class ProfileDraft {
@@ -298,7 +298,7 @@ public final class ProfileDraft {
 }
 ```
 
-Một accessor có **read/write allowlist** đúng một field:
+An accessor with a single-field **read/write allowlist**:
 
 ```java
 import org.springframework.expression.AccessException;
@@ -354,36 +354,36 @@ public final class DescriptionDraftAccessor
 }
 ```
 
-Ví dụ sử dụng (expression vẫn do developer kiểm soát):
+Usage example (expression remains developer-controlled):
 
 ```java
 var ctx = SimpleEvaluationContext.forPropertyAccessors(
         new DescriptionDraftAccessor()).build();
 var parser = new SpelExpressionParser();
 
-ProfileDraft draft = new ProfileDraft("Mô tả cũ");
+ProfileDraft draft = new ProfileDraft("Old description");
 parser.parseExpression("description")
-        .setValue(ctx, draft, "Mô tả mới");
+        .setValue(ctx, draft, "New description");
 
-// Chỉ draft.description thay đổi trong Java.
-// Chưa có LDAP Modify, chưa chứng minh quyền sửa entry.
+// Only draft.description changed in Java.
+// No LDAP Modify yet, no proof of entry-modification permission.
 ```
 
-**Tại sao dùng draft?** Accessor chỉ điều khiển thao tác **trong bộ nhớ của ứng dụng**. Khi cần lưu thật, service phải:
+**Why use a draft?** The accessor only governs operations **in application memory**. When actually persisting changes, the service must:
 
-- Xác thực actor và **kiểm tra quyền sửa entry/field** theo nghiệp vụ.
-- Xác định DN từ định danh đáng tin cậy, kiểm tra base/OU được phép.
-- Kiểm tra schema của `description`, độ dài và quy tắc nghiệp vụ.
-- Gửi đúng `ModificationItem` tới LDAP bằng `LdapTemplate`/`LdapClient`, để **server LDAP ACL** kiểm soát cuối cùng.
-- Kiểm tra kết quả, xử lý timeout và đối soát nếu không chắc server đã ghi hay chưa.
+- Authenticate the actor and **verify entry/field write permissions** per business rules.
+- Resolve the DN from a trusted identifier and validate the permitted base/OU.
+- Validate `description` schema constraints, length, and business rules.
+- Send the exact `ModificationItem` to LDAP via `LdapTemplate`/`LdapClient`, letting **LDAP server ACLs** enforce the final check.
+- Inspect the result, handle timeouts, and reconcile if uncertain whether the server applied the write.
 
-**Không trả** `canWrite()==true` chỉ vì Java object có setter. Điều kiện đó không nói caller có quyền đổi hồ sơ. Ngay cả với accessor bị giới hạn, service vẫn phải kiểm tra authorization **tại thời điểm ghi**; quyền có thể đã thay đổi giữa lúc tạo draft và lúc commit.
+**Do not return** `canWrite()==true` merely because a Java object has a setter. That condition says nothing about whether the caller is permitted to modify the profile. Even with a restricted accessor, the service must check authorization **at write time**; permissions may have changed between draft creation and commit.
 
-## 6. Đường ghi LDAP có quyền riêng
+## 6. The LDAP Write Path Has Its Own Permissions
 
-Sau khi đã có bản nháp hợp lệ, một service chuyên trách thực hiện cập nhật. `DirContextAdapter` cung cấp các accessor LDAP như `getStringAttribute()`, `setAttributeValue()` và `getModificationItems()`, nhưng chúng cũng **không phải bộ kiểm tra quyền LDAP ACL**.
+Once a valid draft exists, a dedicated service performs the update. `DirContextAdapter` provides LDAP accessors such as `getStringAttribute()`, `setAttributeValue()`, and `getModificationItems()`, yet these are **not an LDAP ACL checker** either.
 
-Ví dụ cập nhật `description` (sử dụng các abstraction của ứng dụng):
+Example of updating `description` (using application abstractions):
 
 ```java
 import javax.naming.Name;
@@ -391,7 +391,7 @@ import org.springframework.ldap.core.DirContextOperations;
 import org.springframework.ldap.core.LdapTemplate;
 
 interface PersonDnResolver {
-    // Phải trả đúng DN tương đối của một entry trong vùng được phép.
+    // Must return the exact relative DN of an entry within the allowed scope.
     Name resolveByStablePersonId(String personId);
 }
 
@@ -425,7 +425,7 @@ final class DescriptionUpdateService {
         policy.requireCanWrite(actorId, personId, "description");
         Name dn = resolver.resolveByStablePersonId(personId);
 
-        // LDAP lookup rồi thay đúng attribute được phép.
+        // LDAP lookup then modify only the allowed attribute.
         DirContextOperations ctx = ldap.lookupContext(dn);
         ctx.setAttributeValue(
                 "description", draft.getDescription());
@@ -434,9 +434,9 @@ final class DescriptionUpdateService {
 }
 ```
 
-`actorId` phải lấy từ **security context đã xác thực** ở tầng controller/filter, không tin một giá trị actor tự khai trong JSON. `resolveByStablePersonId()` phải xác minh **một entry duy nhất**, đúng nhánh/tenant. Ví dụ này cố tình không tự nối DN từ user input.
+`actorId` must come from the **authenticated security context** at the controller/filter layer; never trust a self-asserted actor value in JSON. `resolveByStablePersonId()` must verify **a single unique entry** in the correct branch/tenant. This example deliberately avoids assembling a DN from user input.
 
-Đường chạy:
+Execution flow:
 
 ```mermaid
 sequenceDiagram
@@ -447,32 +447,32 @@ sequenceDiagram
     Caller->>S: PATCH description
     S->>Policy: requireCanWrite(actor, person, field)
     Policy-->>S: Allowed
-    S->>LDAP: Lookup DN bằng service account
+    S->>LDAP: Lookup DN with service account
     LDAP-->>S: Entry attributes
     S->>S: ctx.setAttributeValue("description", value)
     S->>LDAP: modifyAttributes(ctx)
-    LDAP-->>S: Success hoặc ACL/schema/error
-    S-->>Caller: Response phù hợp với kết quả
+    LDAP-->>S: Success or ACL/schema/error
+    S-->>Caller: Response matching the outcome
 ```
 
-**Đừng dùng `bind()` hoặc `rebind()` để sửa một field.** `bind` trong `LdapTemplate` thường là thao tác tạo entry, không phải LDAP authentication; `rebind` có ngữ nghĩa thay thế binding/entry, dễ ảnh hưởng những attribute không được khai báo lại. Với partial update, `lookupContext()` rồi `modifyAttributes()` là cách điển hình khi adapter có snapshot cần thiết.
+**Do not use `bind()` or `rebind()` to edit a single field.** `bind` in `LdapTemplate` is typically an entry-creation operation, not LDAP authentication; `rebind` replaces a binding/entry and can affect attributes not re-declared. For partial updates, `lookupContext()` followed by `modifyAttributes()` is the typical pattern when the adapter holds the needed snapshot.
 
-### 6.1. Bốn loại “read-only” dễ nhầm
+### 6.1. Four Easily Confused Types of “Read-Only”
 
-| Cơ chế | Nó thực sự giới hạn gì? | **Không** bảo đảm điều gì? |
+| Mechanism | What It Actually Restricts | What It Does **Not** Guarantee |
 | --- | --- | --- |
-| `PropertyAccessor.canWrite()==false` | Không ghi qua **accessor này** | Java code khác không sửa object/LDAP |
-| `SimpleEvaluationContext.forReadOnlyDataBinding()` | Không binding assignment qua context này | Không có getter gây side effect; không lộ field khác |
-| LDAP ODM `@Attribute(readonly=true)` | Field được đọc vào entity nhưng không persist ngược **qua đường ODM mapping tương ứng** | Server từ chối mọi LDAP client sửa attribute ấy |
-| LDAP server **ACL read-only** cho service identity | Server từ chối quyền ghi không được cấp | HTTP caller tự động có quyền đọc mọi entry/attribute |
+| `PropertyAccessor.canWrite()==false` | No writes through **this accessor** | Other Java code cannot modify the object/LDAP |
+| `SimpleEvaluationContext.forReadOnlyDataBinding()` | No assignment binding through this context | No side-effecting getters; no exposure of other fields |
+| LDAP ODM `@Attribute(readonly=true)` | Field is read into the entity but not persisted back **via that ODM mapping path** | The server rejects every LDAP client modifying that attribute |
+| LDAP server **read-only ACL** for service identity | Server rejects ungranted write operations | HTTP callers automatically have permission to read every entry/attribute |
 
-**Nhớ:** Chỉ **LDAP server ACL** mới cưỡng chế quyền của các thao tác LDAP trên mọi đường đi tới server, trong phạm vi policy của directory. Authorization ứng dụng vẫn cần kiểm tra **caller cụ thể**, và accessor/mapping phải giảm dữ liệu/phương thức được đưa ra cho những caller ấy.
+**Remember:** Only **LDAP server ACLs** enforce permissions on LDAP operations across every path to the server, within directory policy. Application authorization must still check the **specific caller**, and accessors/mappings must minimize the data and methods exposed to those callers.
 
-### 6.2. Read-only ở tầng LDAP Object-Directory Mapping
+### 6.2. Read-Only at the LDAP Object-Directory Mapping Layer
 
-Trong Spring LDAP ODM, annotation `org.springframework.ldap.odm.annotations.Attribute` có tham số `readonly`. Javadoc mô tả trường này có thể được đọc khi mapping entity nhưng không được persist ngược, đặc biệt hữu ích với các attribute server tự quản lý.
+In Spring LDAP ODM, the `org.springframework.ldap.odm.annotations.Attribute` annotation has a `readonly` parameter. Javadoc notes that this field can be read when mapping an entity but is not persisted back, which is especially useful for server-managed attributes.
 
-Ví dụ **mang tính cấu trúc**:
+**Structural** example:
 
 ```java
 import javax.naming.Name;
@@ -493,129 +493,129 @@ public class PersonEntry {
     @Attribute(name = "modifyTimestamp", readonly = true)
     private String modifiedAt;
 
-    // Getters/setters do ứng dụng định nghĩa tùy mô hình.
+    // Getters/setters defined by the application per model.
 }
 ```
 
-**Ý nghĩa chính xác:** `readonly=true` là **cấu hình mapping/persistence** của ODM, không phải một LDAP server ACL. Nếu tài khoản LDAP thực sự có quyền, một `LdapTemplate.modifyAttributes()` trực tiếp vẫn có thể sửa một attribute không bị server đánh dấu NO-USER-MODIFICATION. Ngược lại, attribute operational do server quản lý có thể bị server từ chối sửa **dù client không bật readonly trong ODM**.
+**Exact meaning:** `readonly=true` is an ODM **mapping/persistence setting**, not an LDAP server ACL. If the LDAP account actually has permission, a direct `LdapTemplate.modifyAttributes()` call can still edit an attribute not marked NO-USER-MODIFICATION by the server. Conversely, server-managed operational attributes can be rejected by the server **even if the client did not enable `readonly` in ODM**.
 
-Không tự suy rằng `modifyTimestamp` luôn được server trả về trong mọi phép search: operational attributes thường cần yêu cầu tường minh và quyền đọc thích hợp. Việc mapping/convert thời gian còn phụ thuộc syntax, server và cấu hình phiên bản.
+Do not assume `modifyTimestamp` is always returned by the server in every search: operational attributes usually require explicit request and appropriate read permissions. Mapping/converting timestamps also depends on syntax, server, and version configuration.
 
-### 6.3. Attribute có giá trị nhưng account không có quyền đọc
+### 6.3. Attribute Exists, Yet Account Lacks Read Permission
 
-Ví dụ `mail` có trên server nhưng bị ACL ẩn với `svc-reader`. `DirContextOperations.getStringAttribute("mail")` có thể trả `null` như thể không có dữ liệu. Một accessor trên DTO có `email=null` **không xác minh được lý do**.
+For instance, `mail` exists on the server but is hidden by an ACL from `svc-reader`. `DirContextOperations.getStringAttribute("mail")` may return `null` as though no data existed. An accessor on a DTO with `email=null` **cannot verify the reason**.
 
-Hãy phân biệt:
+Distinguish among:
 
-- **Không được yêu cầu** trong `LdapQueryBuilder.attributes(...)`.
-- **Không có trong entry** theo schema/dữ liệu.
-- **Không được trả vì quyền** hoặc server policy.
-- **Không đúng kiểu dữ liệu** khi mapping, ví dụ binary attribute.
+- **Not requested** in `LdapQueryBuilder.attributes(...)`.
+- **Absent from the entry** per schema/data.
+- **Withheld due to permissions** or server policy.
+- **Wrong data type** during mapping, such as a binary attribute.
 
-Với một trường bắt buộc của API, hãy trả một lỗi mapping/dữ liệu thích hợp; không tự điền giá trị giả hoặc mở rộng quyền LDAP để “đọc bằng được”.
+For a required API field, return an appropriate mapping/data error; never fabricate dummy values or escalate LDAP permissions just to “manage to read it.”
 
-### 6.4. Operational attribute và snapshot của DirContextAdapter
+### 6.4. Operational Attributes and DirContextAdapter Snapshots
 
-Spring LDAP FAQ lưu ý rằng operational attributes thường không được trả mặc định, vì thế `DirContextAdapter` có thể không biết chúng tồn tại; `removeAttributeValue()` khi không thấy giá trị có thể không phát sinh modification.
+The Spring LDAP FAQ notes that operational attributes are generally not returned by default, so `DirContextAdapter` may be unaware they exist; `removeAttributeValue()` when no value is visible may emit no modification.
 
-Nếu nhiệm vụ được phép yêu cầu đọc/sửa một attribute đặc biệt, cần dùng phép `lookup()` có danh sách returning attributes phù hợp hoặc `ModificationItem[]` tường minh theo contract, và **vẫn phải tuân thủ schema, ACL và server policy**. Không nên lạm dụng đường tường minh để vượt cơ chế kiểm soát.
+If an authorized task requires reading/modifying a special attribute, use a `lookup()` with an appropriate returning attributes list or explicit `ModificationItem[]` per contract, and **still respect schema, ACLs, and server policies**. Never abuse explicit paths to bypass controls.
 
-## 7. Phân biệt giới hạn đọc và giới hạn ghi tại biên HTTP
+## 7. Distinguishing Read Limits and Write Limits at the HTTP Boundary
 
-Một ứng dụng có thể có hai API:
+An application might expose two APIs:
 
 ```http
 GET /api/people/{personId}
 PATCH /api/people/{personId}/description
 ```
 
-Các hợp đồng có thể khác nhau:
+Their contracts differ:
 
-| Thuộc tính | API đọc danh bạ | API cập nhật mô tả |
+| Attribute | Directory Read API | Description Update API |
 | --- | --- | --- |
-| `uid` | Có thể đọc để hiển thị định danh | **Không được sửa** |
-| `cn` | Đọc cho phép hiển thị tên | **Không được sửa** qua endpoint này |
-| `mail` | Đọc nếu actor có quyền | **Không được sửa** qua endpoint này |
-| `description` | Có thể đọc theo quyền | Được sửa nếu actor có quyền với entry |
-| `userPassword` | Không đưa vào DTO/dữ liệu công khai | Không được gửi hoặc ghi bằng endpoint |
-| Operational attributes | Không mặc định gửi về caller | Không tùy tiện sửa |
+| `uid` | Readable to display identifier | **Must not be modified** |
+| `cn` | Readable to display name | **Must not be modified** via this endpoint |
+| `mail` | Readable if actor has permission | **Must not be modified** via this endpoint |
+| `description` | Readable per permissions | Editable if actor has permission on the entry |
+| `userPassword` | Excluded from DTO/public data | Must not be sent or written via endpoint |
+| Operational attributes | Not sent to callers by default | Must not be modified arbitrarily |
 
-**Quan trọng với PATCH:** “field không xuất hiện” thường có nghĩa **không thay đổi field ấy**, không phải “xóa attribute”. Một POJO chỉ có `String mail=null` có thể không đủ phân biệt **vắng mặt**, **yêu cầu xóa** và **đặt null** nếu không có thiết kế JSON/binding rõ ràng.
+**Important for PATCH:** “field omitted” typically means **leave that field unchanged**, not “delete the attribute.” A POJO having only `String mail=null` cannot distinguish **absent**, **request deletion**, and **set null** without a clear JSON/binding design.
 
-Không tự gán mọi trường từ một DTO (có thể thiếu field) vào `DirContextAdapter`, vì có thể tạo thao tác xóa/đổi attribute không thuộc yêu cầu. Chỉ cập nhật những thuộc tính **đã được allowlist và được caller yêu cầu**.
+Never copy all fields from a potentially partial DTO into `DirContextAdapter`, as doing so may generate unintended attribute deletions or changes. Update only attributes **on the allowlist and explicitly requested by the caller**.
 
-### 7.1. Một phép ghi local không phải LDAP Modify
+### 7.1. A Local Write Is Not an LDAP Modify
 
 ```text
-SpEL write vào ProfileDraft.description
+SpEL write to ProfileDraft.description
    ≠ DirContextAdapter.setAttributeValue("description", value)
    ≠ LdapTemplate.modifyAttributes(context)
-   ≠ Server LDAP đã xác nhận thay đổi
+   ≠ LDAP server confirmed the change
 ```
 
-Bốn bước này có thể xảy ra tuần tự, nhưng mỗi bước có **ý nghĩa khác nhau**. `setAttributeValue()` chỉ ghi vào adapter; phải gọi `modifyAttributes()` mới gửi LDAP Modify, và server vẫn phải kiểm tra ACL/schema. Sau timeout, không mặc định server chưa áp dụng vì phản hồi có thể đã mất.
+These four steps may happen sequentially, yet each has a **different meaning**. `setAttributeValue()` only writes to the adapter; `modifyAttributes()` must be called to send an LDAP Modify, and the server still validates ACLs/schema. After a timeout, do not assume the server did not apply the change, because the response may have been lost.
 
-### 7.2. Cấu hình reader/writer với quyền tối thiểu
+### 7.2. Configuring Reader/Writer with Least Privilege
 
-Một thiết kế có thể tách hai `ContextSource` hoặc hai bộ `LdapTemplate` có credential riêng:
+A design can separate two `ContextSource` beans or two `LdapTemplate` beans with distinct credentials:
 
 ```text
 Read service:
   ContextSource -> svc-directory-reader
-  ACL -> đọc được nhánh/attribute danh bạ được cho phép
-  Không có quyền Modify
+  ACL -> allowed to read permitted directory branches/attributes
+  No Modify permissions
 
 Update service:
   ContextSource -> svc-profile-editor
-  ACL -> chỉ Modify description trong nhánh được cấp phép
-  Không có quyền sửa group hoặc nhánh quản trị
+  ACL -> only allowed to Modify description within permitted branch
+  No permission to edit groups or administrative branches
 ```
 
-Việc dùng hai bean không **tự sinh ra** ACL. Administrator phải cấu hình quyền ở directory server; ứng dụng phải áp authorization theo actor/tenant và kiểm tra identity của kết nối đúng ngữ cảnh. Không dùng account quản trị rộng cho mọi truy vấn chỉ vì thuận tiện.
+Using two beans does **not automatically create** ACLs. Administrators must configure permissions on the directory server; the application must enforce actor/tenant authorization and use the right connection identity for the context. Never use a broad administrative account for every query merely for convenience.
 
-## 8. Resolver, EvaluationContext và những đường đi ngoài ý muốn
+## 8. Resolvers, EvaluationContext, and Unintended Paths
 
-Trong SpEL, `PropertyAccessor` chỉ giải quyết **truy cập property**. Một evaluation context có thể còn chứa:
+In SpEL, `PropertyAccessor` only handles **property access**. An evaluation context can also contain:
 
-| Thành phần | Tác dụng | Điều phải kiểm soát |
+| Component | Effect | What to Control |
 | --- | --- | --- |
-| `PropertyAccessor` | Đọc/ghi property | Target class, property allowlist, khả năng fallback |
-| `MethodResolver` | Giải quyết method call | Không cho biểu thức gọi thao tác nguy hiểm |
-| `BeanResolver` | Tìm bean theo tên | Không lộ bean có thể gửi LDAP Modify, truy cập secret |
-| Type locator / constructor resolver | Truy cập type hoặc tạo object trong SpEL toàn phần | Không cho dữ liệu không tin cậy truy cập |
-| Variables/functions | Giá trị/phương thức bổ sung được đặt trong context | Không cung cấp trực tiếp service hoặc credential |
-| Type converter | Chuyển đổi kiểu dữ liệu trong biểu thức | Tránh converter có side effect hoặc thực thi tùy ý |
+| `PropertyAccessor` | Reads/writes properties | Target class, property allowlist, fallback possibilities |
+| `MethodResolver` | Resolves method calls | Prevent expressions from invoking dangerous operations |
+| `BeanResolver` | Looks up beans by name | Never expose beans capable of LDAP Modify or secret access |
+| Type locator / constructor resolver | Accesses types or instantiates objects in full SpEL | Keep inaccessible to untrusted data |
+| Variables/functions | Extra values/methods placed in context | Never directly supply services or credentials |
+| Type converter | Converts data types during expression evaluation | Avoid converters with side effects or arbitrary execution |
 
-**Giới hạn của một accessor không phải giới hạn toàn bộ khả năng của SpEL.** Nếu một expression có thể lấy một object từ property được phép đọc rồi tiếp tục đi sâu vào object con, các property/method của object đó cũng trở thành bề mặt cần đánh giá.
+**Limiting one accessor does not limit all of SpEL's capabilities.** If an expression can fetch an object from a readable property and traverse into nested child objects, those objects' properties and methods also become part of the attack surface.
 
-### 8.1. Không đăng ký accessor rộng chỉ để sửa một lỗi mapping
+### 8.1. Do Not Register a Broad Accessor Just to Fix a Mapping Error
 
-Ví dụ accessor chỉ đọc `displayName` nhưng developer nhận lỗi khi đọc `email`. Cách “sửa nhanh” không đúng là thay bằng `ReflectivePropertyAccessor` tổng quát hoặc `StandardEvaluationContext` mà không xem lại chính sách.
+Suppose an accessor only reads `displayName`, and a developer hits an error reading `email`. The wrong “quick fix” is swapping in a general-purpose `ReflectivePropertyAccessor` or `StandardEvaluationContext` without reviewing policy.
 
-Nếu email thật sự cần được đọc, hãy cập nhật **hợp đồng dữ liệu, quyền ứng dụng, projection LDAP và allowlist**, kèm test. Nếu không được phép, lỗi đọc phải được coi là hành vi đúng của hệ thống.
+If `email` genuinely needs to be readable, update the **data contract, application permissions, LDAP projection, and allowlist**, along with tests. If it is not permitted, the read failure should be treated as correct system behavior.
 
-### 8.2. Không chia sẻ một Expression giữa các mức quyền khác nhau
+### 8.2. Do Not Share One Expression Across Different Privilege Levels
 
-Spring Framework lưu ý parsed `Expression` có thể **cache** accessor/resolver được chọn để tăng hiệu năng. Vì vậy, không nên evaluate **chính cùng một instance Expression** trước trong context có quyền rộng rồi tái sử dụng với context hạn chế hơn, trông đợi context sau luôn áp dụng đúng giới hạn.
+Spring Framework notes that a parsed `Expression` can **cache** the selected accessor/resolver for performance. Therefore, never evaluate **the exact same `Expression` instance** first in a high-privilege context and then reuse it in a more restricted context expecting the latter's limits to always hold.
 
-Một chính sách an toàn:
+A safe policy:
 
-- Expression **do developer kiểm soát**, phân loại theo mục đích và độ tin cậy.
-- Parse/cache riêng theo một **hồ sơ quyền/evaluation context tương đương**.
-- Không sử dụng cùng parsed instance cho các security profiles khác nhau.
-- Nếu dùng expression engine như một phần của tính năng bên ngoài, có review/test dành riêng cho khả năng truy cập và side effect.
-- Đơn giản hơn, với tên field do HTTP caller chọn, dùng **switch/allowlist trong Java** thay vì parse expression động.
+- **Developer-controlled** expressions categorized by purpose and trust level.
+- Parse/cache separately per **equivalent privilege profile/evaluation context**.
+- Never share the same parsed instance across different security profiles.
+- If using an expression engine as part of an external feature, conduct dedicated reviews/tests for reachability and side effects.
+- Even simpler: for field names chosen by an HTTP caller, use a **Java switch/allowlist** instead of parsing dynamic expressions.
 
-Không coi vấn đề caching này được giải quyết chỉ bằng cách reset root object. Việc một expression từng được evaluate trong context đặc quyền hơn có thể ảnh hưởng đường truy cập cached.
+Do not assume this caching issue is solved merely by resetting the root object. Having previously evaluated an expression in a higher-privilege context can affect cached access paths.
 
-### 8.3. PropertyAccessor không phải cơ chế kiểm tra nghiệp vụ theo từng bản ghi
+### 8.3. PropertyAccessor Is Not a Per-Record Business Authorization Check
 
-Một `PropertyAccessor` có thể đọc field của `DirectoryPersonCard` với mọi target cùng class. Nó **không tự biết** người gọi hiện tại được phép đọc bản ghi A nhưng không được đọc bản ghi B. Cần authorization trước khi load/expose DTO hoặc trong một service đã được kiểm soát chặt; nếu chính sách phụ thuộc caller, đừng giữ một accessor singleton chứa mutable state theo request.
+A `PropertyAccessor` can read fields on `DirectoryPersonCard` for any target of that class. It **does not know** whether the current caller is permitted to read record A but forbidden from reading record B. Perform authorization before loading/exposing DTOs or inside a tightly controlled service; if policy depends on the caller, never store per-request mutable state inside a singleton accessor.
 
-Ví dụ không nên:
+Bad example:
 
 ```java
-// KHÔNG NÊN: bean dùng chung ghi actor hiện tại vào field mutable.
+// AVOID: shared bean storing the current actor in a mutable field.
 class UnsafeSharedAccessor {
     private String currentActorId;
 
@@ -625,13 +625,13 @@ class UnsafeSharedAccessor {
 }
 ```
 
-Hai request đồng thời có thể dùng nhầm actor. Thay vào đó, truyền bối cảnh đã xác thực qua service/context có vòng đời hợp lệ, hoặc tạo một DTO mà quyền truy cập đã được áp dụng. Một accessor an toàn nên càng **stateless** càng tốt.
+Two concurrent requests can mix up actors. Instead, pass authenticated context through services/contexts with proper lifecycles, or build DTOs after access checks have already been applied. A safe accessor should be as **stateless** as possible.
 
-## 9. Unit test cho đường đọc và đường ghi bị giới hạn
+## 9. Unit Tests for Restricted Read and Write Paths
 
-Unit test có thể chạy hoàn toàn trong JVM, không cần LDAP server. Các class ở các ví dụ được đặt đúng package/import và Java 17+.
+Unit tests can run entirely inside the JVM without an LDAP server. The classes in these examples assume proper packages/imports and Java 17+.
 
-### 9.1. Test accessor chỉ đọc
+### 9.1. Testing the Read-Only Accessor
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -670,7 +670,7 @@ class PublicPersonPropertyAccessorTest {
 
         assertThrows(EvaluationException.class,
                 () -> parser.parseExpression("displayName")
-                        .setValue(context, person, "Tên mới"));
+                        .setValue(context, person, "New name"));
     }
 
     @Test
@@ -685,9 +685,9 @@ class PublicPersonPropertyAccessorTest {
 }
 ```
 
-Đây là test **đường qua custom accessor và evaluation context đã định cấu hình**. Nó không chứng minh controller khác không vô tình trả trực tiếp `person.email()` trong JSON. Cần thêm test authorization và API response cho các ranh giới đó.
+This tests **the path through the custom accessor and configured evaluation context**. It does not prove another controller cannot accidentally serialize `person.email()` directly into JSON. Add authorization and API-response tests for those boundaries.
 
-### 9.2. Test write chỉ vào bản nháp
+### 9.2. Testing Writes Restricted to the Draft
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -706,17 +706,17 @@ class DescriptionDraftAccessorTest {
 
     @Test
     void writesAllowedFieldLocally() {
-        ProfileDraft draft = new ProfileDraft("Mô tả cũ");
+        ProfileDraft draft = new ProfileDraft("Old description");
 
         parser.parseExpression("description")
-                .setValue(context, draft, "Mô tả mới");
+                .setValue(context, draft, "New description");
 
-        assertEquals("Mô tả mới", draft.getDescription());
+        assertEquals("New description", draft.getDescription());
     }
 
     @Test
     void rejectsUnknownFieldAndInvalidValue() {
-        ProfileDraft draft = new ProfileDraft("Mô tả cũ");
+        ProfileDraft draft = new ProfileDraft("Old description");
 
         assertThrows(EvaluationException.class,
                 () -> parser.parseExpression("email")
@@ -724,16 +724,16 @@ class DescriptionDraftAccessorTest {
         assertThrows(EvaluationException.class,
                 () -> parser.parseExpression("description")
                         .setValue(context, draft, " "));
-        assertEquals("Mô tả cũ", draft.getDescription());
+        assertEquals("Old description", draft.getDescription());
     }
 }
 ```
 
-Những test này chứng minh **quy tắc field và type/value validation của accessor**. Không có LDAP server, không có thao tác `modifyAttributes()`. Vì vậy, chúng **không kiểm tra được** LDAP ACL, schema, TLS, kết quả ghi hoặc trạng thái entry thật.
+These tests verify the **accessor's field rules and type/value validation**. There is no LDAP server and no `modifyAttributes()` call. Hence, they **cannot test** LDAP ACLs, schema, TLS, write outcomes, or real entry state.
 
-### 9.3. Test service không gọi LDAP khi actor không có quyền
+### 9.3. Testing That the Service Never Calls LDAP When the Actor Lacks Permission
 
-Với JUnit 5/Mockito, kiểm tra tầng service:
+With JUnit 5/Mockito, test the service layer:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -757,61 +757,61 @@ class DescriptionUpdateServiceTest {
         assertThrows(SecurityException.class,
                 () -> service.updateDescription(
                         "actor-1", "person-742",
-                        new ProfileDraft("Mô tả mới")));
+                        new ProfileDraft("New description")));
 
         verifyNoInteractions(ldap, resolver);
     }
 }
 ```
 
-Với test được phê duyệt, service không được chạm tới LDAP nếu policy đã từ chối. Tuy nhiên, test chỉ mô phỏng behavior của `PersonFieldPolicy`; cần test **chính policy thật** cùng role/tenant/ownership và test server ACL độc lập.
+With an approved test, the service must never touch LDAP when the policy denies the call. However, this test only stubs `PersonFieldPolicy`; also test **the real policy** across roles/tenants/ownership and test server ACLs independently.
 
-### 9.4. Kiểm thử “từ chối” có quan trọng không?
+### 9.4. Are “Rejection” Tests Important?
 
-Có. Một bộ test chỉ chứa `canRead()==true` hoặc update thành công không xác minh được giới hạn:
+Yes. A test suite containing only `canRead()==true` or successful updates does not verify restrictions:
 
-| Kiểm tra cần có | Vì sao |
+| Required Check | Why |
 | --- | --- |
-| Field ngoài allowlist bị chặn | Ngăn đọc/ghi nhầm `email`, `userPassword`, v.v. |
-| Target sai type bị chặn | Không để accessor áp dụng trên object khác |
-| Context không có fallback accessor rộng | Tránh bypass qua reflective accessor |
-| Object read-only bị từ chối assignment | Phân biệt `getValue` với `setValue` |
-| Biểu thức untrusted không được parse | Không biến API thành cổng thực thi SpEL |
-| HTTP caller không có role không được sửa | Accessor local không thay authorization |
-| Service account read-only không thể Modify | Chứng minh ACL trên server |
+| Non-allowlisted fields are blocked | Prevents accidental reading/writing of `email`, `userPassword`, etc. |
+| Wrong target types are blocked | Prevents the accessor from applying to other objects |
+| Context has no broad fallback accessor | Prevents bypass via reflective accessors |
+| Read-only object rejects assignment | Distinguishes `getValue` from `setValue` |
+| Untrusted expressions are not parsed | Prevents turning an API into a SpEL execution gateway |
+| HTTP caller without role cannot modify | Local accessors do not replace authorization |
+| Read-only service account cannot Modify | Proves server-side ACLs |
 
-## 10. Integration test trên LDAP server và HTTP API
+## 10. Integration Tests on the LDAP Server and HTTP API
 
-Chuẩn bị directory test, fixture có `uid=lan,ou=People,dc=example,dc=org`, account `svc-reader` chỉ đọc và `svc-profile-editor` chỉ được sửa `description` trong nhánh kiểm thử. Dùng TLS có truststore và certificate hợp lệ, không sửa dữ liệu production.
+Prepare a test directory with fixture `uid=lan,ou=People,dc=example,dc=org`, a read-only `svc-reader` account, and `svc-profile-editor` permitted only to modify `description` in the test branch. Use TLS with a valid truststore and certificate, and never modify production data.
 
-| Ca | Kịch bản | Kết quả cần xác minh |
+| Case | Scenario | Outcome to Verify |
 | --- | --- | --- |
-| **ACC-01** | Đọc `uid`, `cn` qua account reader | DTO chỉ có trường được phép |
-| **ACC-02** | Account reader không có quyền đọc `mail` | Không lộ email, mapper xử lý thiếu theo hợp đồng |
-| **ACC-03** | Query chỉ yêu cầu `uid,cn` | Server không gửi `mail` trong projection thông thường |
-| **ACC-04** | Biểu thức developer chỉ đọc `displayName` | `getValue` trả đúng tên |
-| **ACC-05** | Cố đọc `email` qua accessor hạn chế | Bị từ chối |
-| **ACC-06** | Cố ghi `uid` qua accessor | Bị từ chối |
-| **ACC-07** | Ghi `description` vào `ProfileDraft` | Chỉ bản nháp thay đổi, LDAP chưa đổi |
-| **ACC-08** | Caller không có quyền sửa nhưng gửi PATCH | Tầng policy từ chối trước LDAP |
-| **ACC-09** | Caller hợp lệ và LDAP writer được cấp quyền | Chỉ `description` bị sửa trên server |
-| **ACC-10** | Dùng account reader để gửi Modify | LDAP server từ chối theo ACL |
-| **ACC-11** | Writer cố sửa `cn` nhưng ACL chỉ cho `description` | Server từ chối |
-| **ACC-12** | Dữ liệu PATCH không có field `mail` | `mail` được giữ nguyên |
-| **ACC-13** | LDAP server trả lỗi schema | Không biến thành “không tìm thấy” |
-| **ACC-14** | LDAP connection timeout sau Modify | Không tuyên bố chắc chắn chưa ghi; đối soát |
-| **ACC-15** | LDAPS certificate không đáng tin cậy | Kết nối bị từ chối, không downgrade |
-| **ACC-16** | Cấu hình thêm reflective accessor | Review/test phát hiện đường đọc vượt allowlist |
-| **ACC-17** | Hai HTTP request đồng thời | Không lẫn actor/request context giữa hai luồng |
-| **ACC-18** | ODM `@Attribute(readonly=true)` | Mapping không persist field đó theo đường ODM; ACL test riêng |
-| **ACC-19** | Operational attribute không có trong snapshot | Không tự kết luận field không tồn tại/không thể đọc |
-| **ACC-20** | Request có filter input chứa `*` | Filter builder biểu diễn giá trị literal đúng, không mở rộng tùy ý |
+| **ACC-01** | Read `uid`, `cn` via reader account | DTO contains only permitted fields |
+| **ACC-02** | Reader account lacks permission to read `mail` | Email not leaked; mapper handles missing value per contract |
+| **ACC-03** | Query requests only `uid,cn` | Server does not send `mail` in standard projection |
+| **ACC-04** | Developer expression reads only `displayName` | `getValue` returns the right name |
+| **ACC-05** | Attempt to read `email` via restricted accessor | Rejected |
+| **ACC-06** | Attempt to write `uid` via accessor | Rejected |
+| **ACC-07** | Write `description` to `ProfileDraft` | Only draft changes; LDAP is unchanged |
+| **ACC-08** | Unauthorized caller sends PATCH | Policy layer rejects before LDAP |
+| **ACC-09** | Authorized caller and permitted LDAP writer | Only `description` is modified on the server |
+| **ACC-10** | Reader account used to send Modify | LDAP server rejects per ACL |
+| **ACC-11** | Writer tries to edit `cn` while ACL allows only `description` | Server rejects |
+| **ACC-12** | PATCH payload omits `mail` field | `mail` remains unchanged |
+| **ACC-13** | LDAP server returns schema error | Not turned into “not found” |
+| **ACC-14** | LDAP connection timeout after Modify | Do not claim write definitely failed; reconcile |
+| **ACC-15** | Untrusted LDAPS certificate | Connection fails; no downgrade |
+| **ACC-16** | Broad reflective accessor added to config | Review/test catches read path bypassing allowlist |
+| **ACC-17** | Two concurrent HTTP requests | No actor/request context mix-up between threads |
+| **ACC-18** | ODM `@Attribute(readonly=true)` | Mapping does not persist that field via ODM; test ACLs separately |
+| **ACC-19** | Operational attribute missing from snapshot | Do not assume field does not exist or is unreadable |
+| **ACC-20** | Request has filter input containing `*` | Filter builder represents literal value safely without arbitrary expansion |
 
-Các ca cần thay ACL/schema nên chạy trên **LDAP server thử nghiệm có quyền cấu hình**. Không mở rộng quyền account sản xuất chỉ để làm cho test “dễ PASS”.
+Cases requiring ACL/schema changes should run against a **configurable test LDAP server**. Never broaden production account permissions just to make tests “pass easily.”
 
-### 10.1. Đối chiếu thuộc tính trên server
+### 10.1. Cross-Checking Attributes on the Server
 
-Kiểm tra trước và sau một cập nhật hợp lệ:
+Inspect before and after a valid update:
 
 ```bash
 ldapsearch -LLL -x \
@@ -822,189 +822,189 @@ ldapsearch -LLL -x \
   uid cn mail description
 ```
 
-`-W` nhập mật khẩu qua prompt, không đưa secret lên dòng lệnh. Đối chiếu **đúng DN, cùng server/replica và cùng điều kiện đọc**; nếu LDAP ACL che `mail`, kết quả thiếu không chứng minh email đã bị xóa. Dùng một cơ chế đối soát được quản trị viên cho phép khi cần xác minh những trường mà account thông thường không đọc được.
+`-W` prompts for the password rather than passing secrets on the command line. Compare **the exact DN, same server/replica, and same read conditions**; if an LDAP ACL hides `mail`, an omitted attribute does not prove the email was deleted. Use an administrator-authorized reconciliation mechanism when verifying fields that standard accounts cannot read.
 
-### 10.2. Timeout, pooling và dữ liệu chưa xác định
+### 10.2. Timeouts, Pooling, and Uncertain State
 
-Spring LDAP xử lý truy cập LDAP qua `ContextSource`, nhưng ứng dụng phải cấu hình và giám sát connect/read timeout phù hợp, cùng pooling tương thích với TLS và danh tính bind. Không giữ một context LDAP trong `PropertyAccessor` singleton hoặc chuyển kết nối giữa các request.
+Spring LDAP handles directory access through `ContextSource`, while the application must configure and monitor appropriate connect/read timeouts and pooling compatible with TLS and bind identities. Never hold an LDAP context inside a singleton `PropertyAccessor` or pass connections across requests.
 
-Nếu Modify đã gửi nhưng phản hồi mất, server **có thể đã áp dụng**. Đọc lại entry theo quy trình được cấp quyền và kiểm tra tính nhất quán trước khi retry. Việc accessor ghi thành công vào `ProfileDraft` không cung cấp bất kỳ bằng chứng nào về LDAP persistence.
+If a Modify was sent and the response was lost, the server **may have applied it**. Re-read the entry through an authorized workflow and check consistency before retrying. A successful accessor write to `ProfileDraft` provides zero evidence of LDAP persistence.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-| Cách hiểu/cách làm sai | Vấn đề | Cách khắc phục |
+| Misconception / Wrong Practice | Problem | How to Fix |
 | --- | --- | --- |
-| `canWrite()==false` nghĩa là LDAP account read-only | Accessor chỉ chặn một đường Java, không thay đổi LDAP ACL | Kiểm tra quyền trên server bằng service identity thực |
-| `canRead()==true` chứng minh actor được xem entry | Custom accessor không tự biết tenant/ownership | Authorization trước khi load/trả DTO |
-| Trả `false` ở một accessor là đủ | Context có thể còn accessor/resolver khác cho phép | Giới hạn toàn bộ evaluation context |
-| Dùng `StandardEvaluationContext` cho SpEL từ HTTP | Có bề mặt truy cập method/type/bean rất rộng | Không parse expression không đáng tin cậy |
-| Nghĩ `SimpleEvaluationContext` là sandbox tuyệt đối | Getter có thể có side effect, object lồng nhau có thể nguy hiểm | Chỉ dùng biểu thức tin cậy, DTO hẹp, review mọi method đạt được |
-| Dùng một `Expression` cache giữa context admin và user | Accessor/resolver cached có thể không phù hợp ranh giới quyền | Parse/cache riêng theo security profile |
-| Đưa `DirContextAdapter` làm SpEL root cho API | Lộ cấu trúc LDAP và nhiều method không cần thiết | Map sang DTO/JavaBean chỉ có field được duyệt |
-| Coi `@Attribute(readonly=true)` là quy tắc ACL LDAP | Annotation chỉ kiểm soát ODM mapping | Server ACL + application authorization |
-| Coi `getStringAttribute("mail")==null` là không có mail | Có thể do projection/ACL/schema | Kiểm tra query và quyền; không suy đoán |
-| `setAttributeValue()` là đã lưu LDAP | Chỉ sửa trạng thái adapter | `LdapTemplate.modifyAttributes()` và kiểm tra kết quả |
-| Form không gửi field nhưng setter vẫn gán `null` | Có thể xóa field không chủ ý | Phân biệt absent/set/clear, chỉ ghi field đã cho phép |
-| Gọi `rebind()` để sửa mô tả | Có thể thay entry và ảnh hưởng attribute khác | Ghi từng attribute bằng Modify |
-| Custom accessor giữ actorId trong field singleton | Dễ lẫn quyền giữa request đồng thời | Stateless, context có vòng đời thích hợp |
-| Đọc mọi LDAP attribute rồi bỏ bớt tại serializer | Mạng/server đã truyền dữ liệu không cần thiết | Giới hạn `attributes(...)` và LDAP ACL |
-| Trả lỗi LDAP thành `List.of()` | Làm “lỗi đọc” giống “không có entry” | Phân loại kết quả rỗng, ACL, schema, network |
-| Một accessor tự gọi LDAP search mỗi lần đọc property | Tạo network side effects, N+1 queries, khó kiểm soát timeout | Mapper lấy dữ liệu trước, accessor đọc DTO thuần |
+| `canWrite()==false` means the LDAP account is read-only | Accessor only blocks one Java path; does not alter LDAP ACLs | Verify server permissions with the real service identity |
+| `canRead()==true` proves the actor may view the entry | Custom accessor does not inherently know tenant/ownership | Authorize before loading/returning DTOs |
+| Returning `false` in one accessor is enough | Context may still have other permissive accessors/resolvers | Lock down the entire evaluation context |
+| Using `StandardEvaluationContext` for SpEL from HTTP | Exposes wide method/type/bean access surface | Never parse untrusted expressions |
+| Thinking `SimpleEvaluationContext` is an absolute sandbox | Getters can have side effects; nested objects can be risky | Use trusted expressions only, narrow DTOs, review all reachable methods |
+| Sharing one `Expression` cache between admin and user contexts | Cached accessors/resolvers can violate privilege boundaries | Parse/cache separately per security profile |
+| Using `DirContextAdapter` as API SpEL root | Leaks LDAP structure and unnecessary methods | Map to a DTO/JavaBean containing only approved fields |
+| Treating `@Attribute(readonly=true)` as an LDAP ACL rule | Annotation only controls ODM mapping | Enforce server ACLs + application authorization |
+| Assuming `getStringAttribute("mail")==null` means no mail | Could be projection/ACL/schema | Check query and permissions; do not guess |
+| Assuming `setAttributeValue()` saved to LDAP | Only modifies adapter state | Call `LdapTemplate.modifyAttributes()` and verify outcome |
+| Form omits field, yet setter writes `null` | May unintentionally delete the field | Distinguish absent/set/clear; write only allowed fields |
+| Calling `rebind()` to edit description | Can replace the entry and affect other attributes | Write individual attributes via Modify |
+| Custom accessor stores actorId in a singleton field | Risks mixing permissions across concurrent requests | Keep stateless; use properly scoped contexts |
+| Reading every LDAP attribute and trimming at serializer | Network/server already transferred unnecessary data | Restrict `attributes(...)` and LDAP ACLs |
+| Converting LDAP errors into `List.of()` | Makes “read error” look like “no entries” | Classify empty results, ACLs, schema, and network errors |
+| An accessor calls LDAP search on every property read | Creates network side effects, N+1 queries, hard-to-control timeouts | Mapper fetches data up front; accessor reads pure DTOs |
 
-## 12. Bài tập tổng hợp: phân quyền đọc/ghi trường hồ sơ
+## 12. Capstone Exercise: Read/Write Access Control on Profile Fields
 
-**Bối cảnh:** Ứng dụng Spring LDAP quản lý danh bạ nhân viên trong nhánh `ou=People,dc=example,dc=org`. Có ba vai trò:
+**Context:** A Spring LDAP application manages an employee directory in `ou=People,dc=example,dc=org`. There are three roles:
 
-| Vai trò | Được đọc | Được sửa qua API |
+| Role | Can Read | Can Edit via API |
 | --- | --- | --- |
-| `viewer` | `uid`, `cn` của những entry được cấp quyền | Không |
-| `profile-editor` | Thêm `description` của những entry được quản lý | Chỉ `description` |
-| `directory-admin` | Theo quyền quản trị đã được phê duyệt | Qua endpoint/quy trình riêng, có audit |
+| `viewer` | `uid`, `cn` of authorized entries | Nothing |
+| `profile-editor` | Additionally `description` of managed entries | Only `description` |
+| `directory-admin` | Per approved administrative privileges | Via dedicated endpoint/workflow with auditing |
 
-### Nhiệm vụ 1: tách hai kiểu dữ liệu
+### Task 1: Separate Two Data Types
 
-Tạo `DirectoryPersonCard(uid, displayName, email)` cho màn hình và `ProfileDraft(description)` cho endpoint cập nhật. Giải thích vì sao không nên truyền `DirContextOperations`/LDAP context trực tiếp ra controller hoặc để SpEL đánh giá trên bean có quyền Modify.
+Create `DirectoryPersonCard(uid, displayName, email)` for display and `ProfileDraft(description)` for the update endpoint. Explain why `DirContextOperations`/LDAP contexts must not be passed directly to controllers or evaluated by SpEL on beans with Modify privileges.
 
-Thiết kế hai search projection khác nhau tùy quyền:
+Design two different search projections by role:
 
 ```text
 Viewer:
   base: ou=People
-  filter: theo phạm vi/điều kiện được quyền
+  filter: per permitted scope/conditions
   returning attributes: uid, cn
 
 Profile editor:
   base: ou=People
-  filter: theo phạm vi/điều kiện được quyền
+  filter: per permitted scope/conditions
   returning attributes: uid, cn, description
 ```
 
-Mọi giá trị động đưa vào filter dùng `LdapQueryBuilder`/filter builder; DN động dùng `LdapNameBuilder`.
+Any dynamic values placed into filters must use `LdapQueryBuilder`/filter builders; dynamic DNs must use `LdapNameBuilder`.
 
-### Nhiệm vụ 2: cài accessor hạn chế
+### Task 2: Implement a Restricted Accessor
 
-Viết `PublicPersonPropertyAccessor` trả `true` với `canRead` cho `uid`, `displayName` và trả `false` với `canWrite` cho tất cả field. Với biểu thức do developer cấu hình, đăng ký accessor trong `SimpleEvaluationContext`.
+Write `PublicPersonPropertyAccessor` returning `true` from `canRead` for `uid` and `displayName`, and `false` from `canWrite` for all fields. For developer-configured expressions, register the accessor in `SimpleEvaluationContext`.
 
-Chứng minh:
+Demonstrate:
 
-1. Đọc `displayName` thành công.
-2. Đọc `email` qua context hạn chế bị từ chối.
-3. Ghi `displayName` bị từ chối.
-4. Một object target không phải `DirectoryPersonCard` cũng không được accessor xử lý.
+1. Reading `displayName` succeeds.
+2. Reading `email` through the restricted context is rejected.
+3. Writing `displayName` is rejected.
+4. A target object other than `DirectoryPersonCard` is not handled by the accessor.
 
-### Nhiệm vụ 3: chỉ cho sửa một field
+### Task 3: Allow Editing Only One Field
 
-Viết `DescriptionDraftAccessor` cho phép đọc/ghi **chỉ** `description` trên `ProfileDraft`. Thử ghi giá trị hợp lệ và giá trị rỗng/độ dài vượt policy. Lưu ý: sau khi accessor ghi draft, LDAP chưa được thay đổi.
+Write `DescriptionDraftAccessor` allowing reading/writing **only** `description` on `ProfileDraft`. Test writing a valid value as well as blank/over-length values. Note: after the accessor writes to the draft, LDAP has not yet changed.
 
-Tạo `DescriptionUpdateService` với `PersonFieldPolicy`/`PersonDnResolver`, gọi `lookupContext()` và `modifyAttributes()` sau khi quyền được kiểm tra. Không cho client chọn arbitrary LDAP attribute name hoặc DN.
+Create `DescriptionUpdateService` with `PersonFieldPolicy`/`PersonDnResolver`, calling `lookupContext()` and `modifyAttributes()` after verifying permissions. Never allow clients to pick arbitrary LDAP attribute names or DNs.
 
-### Nhiệm vụ 4: kiểm thử bảo mật hai tầng
+### Task 4: Test Two-Layer Security
 
-Chuẩn bị hai LDAP identities:
+Prepare two LDAP identities:
 
-- **Reader** không có quyền Modify.
-- **Editor** chỉ có quyền Modify `description` trong fixture test.
+- **Reader** without Modify permission.
+- **Editor** permitted only to Modify `description` in the test fixture.
 
-Kiểm tra trên server:
+Verify against the server:
 
-1. Reader không thể Modify dù Java có setter/accessor viết được.
-2. Editor chỉ sửa được đúng field/nhánh đã cấp quyền.
-3. User HTTP không có role bị từ chối trước khi kết nối write.
-4. Nếu LDAP schema/ACL từ chối, không che lỗi thành “đã lưu”.
-5. Field không nằm trong PATCH không bị thay đổi.
-6. LDAPS với chứng chỉ sai phải thất bại; không dùng credential qua kết nối không bảo vệ.
+1. Reader cannot Modify even if Java has writable setters/accessors.
+2. Editor can modify only the granted field/branch.
+3. An HTTP user lacking the role is rejected before opening a write connection.
+4. If LDAP schema/ACL rejects the write, never mask the error as “saved.”
+5. Fields omitted from PATCH remain unchanged.
+6. LDAPS with an invalid certificate fails; never transmit credentials over unencrypted connections.
 
-### Nhiệm vụ 5: mở rộng ODM và kiểm soát dữ liệu
+### Task 5: Extend ODM and Data Controls
 
-Thử một entity ODM có `@Attribute(readonly=true)` cho operational attribute, rồi phân biệt:
+Test an ODM entity with `@Attribute(readonly=true)` for an operational attribute, then distinguish:
 
-- Trường này được map từ LDAP về Java khi server trả về và có quyền đọc.
-- ODM không persist ngược field theo mapping đã khai báo.
-- Java code khác hoặc LDAP client khác vẫn phải chịu **server ACL/schema** độc lập.
+- The field is mapped from LDAP into Java when returned by the server and permitted for reading.
+- ODM does not persist the field back per the declared mapping.
+- Other Java code or other LDAP clients remain independently governed by **server ACLs/schema**.
 
-Đảm bảo không đưa operational attribute, password, token hoặc object nhạy cảm vào DTO công khai. Dùng read-back kiểm tra kết quả nhưng không tự nâng quyền server để hoàn thành test.
+Ensure no operational attributes, passwords, tokens, or sensitive objects enter public DTOs. Use read-back to verify outcomes without escalating server privileges to pass tests.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| **Đúng tầng** | Accessor chỉ thao tác trên Java object, không nhầm với LDAP ACL |
-| **Đúng quyền đọc** | Field ngoài allowlist không đọc được qua evaluation context đã chọn |
-| **Đúng quyền ghi** | Draft chỉ sửa `description`, các field khác bị từ chối |
-| **Không bypass** | Không có generic accessor/resolver mở lại property bị chặn |
-| **Không untrusted SpEL** | Không parse biểu thức thô do HTTP user cung cấp |
-| **Policy nghiệp vụ** | Actor/tenant/personId/field được kiểm tra trước update |
-| **LDAP ACL** | Từ chối quyền ghi trên server với account không được cấp |
-| **Projection** | Không yêu cầu thuộc tính không cần thiết ngay từ SearchRequest |
-| **Độ bền dữ liệu** | Modify thật thành công, read-back phù hợp hoặc báo lỗi rõ |
-| **Kiểm thử** | Unit test SpEL và integration test quyền/schema/TLS |
+| **Right layer** | Accessor only operates on Java objects, never confused with LDAP ACLs |
+| **Proper read control** | Fields outside the allowlist cannot be read via the chosen evaluation context |
+| **Proper write control** | Draft only modifies `description`; other fields are rejected |
+| **No bypass** | No generic accessor/resolver reopens blocked properties |
+| **No untrusted SpEL** | Raw expressions supplied by HTTP users are never parsed |
+| **Business policy** | Actor/tenant/personId/field verified prior to update |
+| **LDAP ACL** | Server rejects write attempts by unprivileged accounts |
+| **Projection** | Unnecessary attributes are not requested in SearchRequest |
+| **Data integrity** | Real Modify succeeds, read-back matches, or clear error is reported |
+| **Testing** | SpEL unit tests and permission/schema/TLS integration tests |
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Knowledge Self-Check
 
-**1. `PropertyAccessor.canWrite()==false` có tự làm tài khoản LDAP chỉ đọc không?**
+**1. Does `PropertyAccessor.canWrite()==false` automatically make the LDAP account read-only?**
 
-Không. Nó chỉ từ chối ghi property qua accessor đó. Quyền đọc/ghi LDAP do identity của kết nối và ACL server quyết định.
+No. It only rejects property writes through that accessor. LDAP read/write rights are governed by the connection identity and server ACLs.
 
-**2. Nếu `canRead("email")==false`, email đã an toàn tuyệt đối chưa?**
+**2. If `canRead("email")==false`, is email completely safe?**
 
-Chưa. Context có thể chứa accessor khác, Java code có thể gọi getter trực tiếp hoặc serializer có thể đưa email vào response. Cần DTO, context và authorization phù hợp.
+Not yet. The context may hold another accessor, Java code may call the getter directly, or a serializer may include email in responses. Proper DTOs, contexts, and authorization are required.
 
-**3. Vì sao nên dùng `SimpleEvaluationContext` thay vì `StandardEvaluationContext` cho biểu thức bị giới hạn?**
+**3. Why prefer `SimpleEvaluationContext` over `StandardEvaluationContext` for restricted expressions?**
 
-`SimpleEvaluationContext` cung cấp một tập tính năng SpEL hẹp hơn và các lựa chọn read-only/read-write binding rõ ràng. Nhưng **không phải sandbox tuyệt đối**; không đánh giá biểu thức không tin cậy.
+`SimpleEvaluationContext` offers a narrower SpEL feature set and explicit read-only/read-write data-binding options. However, it is **not an absolute sandbox**; never evaluate untrusted expressions.
 
-**4. Accessor read-only có bảo đảm mọi getter không gây side effect không?**
+**4. Does a read-only accessor guarantee that no getter causes side effects?**
 
-Không. Hình dạng method trả giá trị không chứng minh nó không thực hiện hành động. Phải review root object và toàn bộ object có thể tiếp cận.
+No. A method's value-returning signature does not prove it performs no actions. You must review the root object and every reachable object.
 
-**5. Vì sao cần tách `ProfileDraft` khỏi `DirContextOperations`?**
+**5. Why separate `ProfileDraft` from `DirContextOperations`?**
 
-Để bản nháp chỉ chứa những field ứng dụng dự định cho cập nhật, không lộ các method thao tác LDAP và không nhầm ghi local với ghi server.
+So the draft holds only the fields intended for update, avoids exposing LDAP manipulation methods, and avoids confusing local writes with server writes.
 
-**6. `@Attribute(readonly=true)` có nghĩa server từ chối mọi Modify với attribute không?**
+**6. Does `@Attribute(readonly=true)` mean the server rejects every Modify on that attribute?**
 
-Không. Nó điều khiển việc mapping/persist qua LDAP ODM. Server vẫn sử dụng schema/ACL để quyết định các thao tác LDAP.
+No. It controls mapping/persistence through LDAP ODM. The server still uses schema and ACLs to govern LDAP operations.
 
-**7. `DirContextOperations.setAttributeValue()` đã lưu vào LDAP chưa?**
+**7. Does `DirContextOperations.setAttributeValue()` save to LDAP?**
 
-Chưa. Adapter chỉ ghi thay đổi dự định trong bộ nhớ. Phải gửi `modifyAttributes()` và nhận/đối soát kết quả thích hợp.
+No. The adapter only records the intended change in memory. You must call `modifyAttributes()` and inspect/reconcile the outcome.
 
-**8. Tại sao chỉ có một accessor whitelist là chưa đủ?**
+**8. Why is a single allowlist accessor not enough?**
 
-Vì các accessor/resolver khác của evaluation context vẫn có thể truy cập property bị chặn nếu được cấu hình. Cần kiểm soát toàn bộ context.
+Because other accessors/resolvers in the evaluation context could still access blocked properties if configured. You must control the entire context.
 
-**9. Vì sao không tái sử dụng cùng một parsed SpEL Expression giữa context admin và viewer?**
+**9. Why not reuse the same parsed SpEL Expression between admin and viewer contexts?**
 
-Spring có thể cache accessor/resolver cho biểu thức đã parse; dùng một instance giữa các context khác mức quyền có thể làm hỏng giả định kiểm soát truy cập. Cần parse/cache riêng theo security profile.
+Spring can cache accessors/resolvers for parsed expressions; sharing one instance across contexts with different privilege levels can break access-control assumptions. Parse/cache separately per security profile.
 
-**10. Query chỉ trả `uid,cn` nhưng mapper đọc `mail` thấy null. Có chắc server không lưu mail không?**
+**10. A query requests only `uid,cn`, and the mapper sees `null` for `mail`. Does that prove the server stores no mail?**
 
-Không. Client đã không yêu cầu `mail`; cũng có thể do ACL hoặc entry thực sự thiếu. Không suy ra từ một giá trị null.
+No. The client did not request `mail`; it could also be hidden by an ACL or genuinely missing. Never infer from a single `null`.
 
-**11. Tại sao không cho HTTP caller truyền tên attribute bất kỳ vào lệnh cập nhật?**
+**11. Why not let HTTP callers pass arbitrary attribute names to an update command?**
 
-Vì caller có thể chọn thuộc tính nhạy cảm hoặc thuộc tính quản trị ngoài nghiệp vụ. Cần field allowlist, kiểm tra quyền và schema trước khi gửi LDAP Modify.
+Because callers could target sensitive or administrative attributes outside business scope. Enforce a field allowlist, permission checks, and schema validation before sending an LDAP Modify.
 
-**12. Một unit test SpEL PASS có chứng minh quyền thực tế trên LDAP không?**
+**12. Does a passing SpEL unit test prove real LDAP permissions?**
 
-Không. Unit test chỉ kiểm tra logic Java/context. Phải có integration test với account LDAP đúng quyền, schema, TLS, ACL và API authorization.
+No. Unit tests only verify Java/context logic. You need integration tests with properly scoped LDAP accounts, schemas, TLS, ACLs, and API authorization.
 
-## Tổng kết
+## Summary
 
-**Giới hạn quyền đọc hoặc ghi của accessor** giúp kiểm soát những property Java nào mà một đường biểu thức/binding có thể sử dụng. Với Spring SpEL, `PropertyAccessor.canRead()`/`canWrite()` kết hợp `read()`/`write()` tạo cơ chế allowlist rõ ràng. `SimpleEvaluationContext` hỗ trợ lựa chọn read-only, read/write hoặc custom accessor, nhưng không cho phép đánh giá biểu thức không đáng tin cậy như thể đó là sandbox.
+**Restricting read or write access of an accessor** controls which Java properties an expression or binding path may use. In Spring SpEL, `PropertyAccessor.canRead()`/`canWrite()` paired with `read()`/`write()` establishes a clear allowlist mechanism. `SimpleEvaluationContext` supports read-only, read/write, or custom accessor choices, yet does not make evaluating untrusted expressions safe like a sandbox.
 
-Trong **SPRING_LDAP**, phải phân biệt ranh giới này với **LDAP ACL** và khả năng persistence của `DirContextAdapter`/ODM. Một accessor Java có thể đọc hoặc sửa object trong bộ nhớ; để đọc/ghi directory thật, ứng dụng còn cần `ContextSource` có identity hợp lệ, query/projection, quyền ứng dụng, schema, TLS và thao tác `LdapTemplate`/`LdapClient` phù hợp. Hãy chọn DTO hẹp, service cập nhật riêng và kiểm thử cả **đường bị từ chối**, không chỉ đường thành công.
+In **SPRING_LDAP**, distinguish this boundary from **LDAP ACLs** and the persistence behavior of `DirContextAdapter`/ODM. A Java accessor can read or edit objects in memory; to read/write the real directory, an application also needs a properly authenticated `ContextSource`, query projections, application authorization, schema compliance, TLS, and appropriate `LdapTemplate`/`LdapClient` operations. Use narrow DTOs, dedicated update services, and test **rejection paths** as well as success paths.
 
-### Tài liệu tham khảo
+### References
 
-- **Spring Framework — Evaluation / EvaluationContext và Security Considerations (SpEL)**: https://docs.spring.io/spring-framework/reference/core/expressions/evaluation.html.
+- **Spring Framework — Evaluation / EvaluationContext and Security Considerations (SpEL)**: https://docs.spring.io/spring-framework/reference/core/expressions/evaluation.html.
 - **Spring Framework Javadoc — PropertyAccessor**: https://docs.spring.io/spring-framework/docs/6.2.14/javadoc-api/org/springframework/expression/PropertyAccessor.html.
 - **Spring LDAP Reference — Basic Usage (LdapClient, AttributesMapper)**: https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html.
 - **Spring LDAP Reference — Simplifying Attribute Access and Manipulation with DirContextAdapter**: https://docs.spring.io/spring-ldap/reference/dirobjectfactory.html.
 - **Spring LDAP Reference — Object-Directory Mapping (ODM)**: https://docs.spring.io/spring-ldap/reference/odm.html.
-- **Spring LDAP Javadoc — ODM Attribute annotation và readonly**: https://docs.spring.io/spring-ldap/docs/3.3.x/api/org/springframework/ldap/odm/annotations/Attribute.html.
+- **Spring LDAP Javadoc — ODM Attribute annotation and readonly**: https://docs.spring.io/spring-ldap/docs/3.3.x/api/org/springframework/ldap/odm/annotations/Attribute.html.
 - **Spring LDAP Reference — Operational Attributes FAQ**: https://docs.spring.io/spring-ldap/reference/faq.html.
 - **Spring LDAP Reference — Advanced LDAP Queries**: https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html.
 - **RFC 4511 — LDAP: The Protocol**: https://www.rfc-editor.org/rfc/rfc4511.
 - **RFC 4512 — LDAP: Directory Information Models (schema, attribute types)**: https://www.rfc-editor.org/rfc/rfc4512.
-- **RFC 4514 / RFC 4515 — DN và Search Filters**: https://www.rfc-editor.org/rfc/rfc4514 và https://www.rfc-editor.org/rfc/rfc4515.
+- **RFC 4514 / RFC 4515 — DNs and Search Filters**: https://www.rfc-editor.org/rfc/rfc4514 and https://www.rfc-editor.org/rfc/rfc4515.

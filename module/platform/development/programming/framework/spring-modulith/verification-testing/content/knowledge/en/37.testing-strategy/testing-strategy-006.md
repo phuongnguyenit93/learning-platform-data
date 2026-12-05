@@ -1,103 +1,103 @@
-# Chọn contract test cho public module API
+# Choosing Contract Tests for Public Module APIs
 
-Một nhóm sửa module `inventory` trong ứng dụng Spring Modulith. Interface `AvailabilityApi` vẫn tồn tại, `ApplicationModules.verify()` vẫn PASS, nhưng sau refactor, phương thức kiểm tra hàng tồn từ chối yêu cầu **bằng đúng số lượng đang có**. Module `checkout` không còn cho khách hoàn tất đơn dù dependency graph hoàn toàn hợp lệ.
+A team modifies the `inventory` module in a Spring Modulith application. The `AvailabilityApi` interface still exists and `ApplicationModules.verify()` still PASSES, yet after the refactor, the stock check method rejects requests **equal to the exact available quantity**. The `checkout` module can no longer let customers complete orders even though the dependency graph is completely valid.
 
-Đây là hồi quy của **public module API contract**: không chỉ chữ ký Java, mà còn là **ngữ nghĩa mà module tiêu thụ được quyền dựa vào**. Một test chỉ xác nhận Spring tạo được bean hoặc service không ném exception không đủ bảo vệ hợp đồng đó. Ngược lại, một test chỉ dùng mock `AvailabilityApi` có thể bảo vệ logic của checkout, nhưng không chứng minh **implementation thật của inventory** còn thực hiện đúng lời hứa.
+This is a regression of a **public module API contract**: not merely Java signatures, but also **the semantics that consuming modules are entitled to rely on**. A test that only checks Spring creates the bean or that the service throws no exception does not protect that contract. Conversely, a test using only a mocked `AvailabilityApi` protects checkout's logic without proving **the real `inventory` implementation** still honors its promise.
 
-Với chủ đề **“Chọn contract test cho public module API”** thuộc chương **Chọn chiến lược** của **SPRING_MODULITH_VERIFICATION_TESTING**, chúng ta sẽ thiết kế một giao diện công khai qua `@NamedInterface`, viết contract test **từ phía provider**, kiểm tra cách **consumer** sử dụng implementation thật, tách **hành vi API** khỏi **luật kiến trúc**, rồi chọn phạm vi kiểm thử và quality gate CI phù hợp. Trọng tâm là những trường hợp một thay đổi có thể **biên dịch thành công nhưng phá hành vi người dùng API đang trông đợi**.
+In this **"Choosing Contract Tests for Public Module APIs"** lesson of the **Choosing a Testing Strategy** chapter in **SPRING_MODULITH_VERIFICATION_TESTING**, we will design an exposed interface via `@NamedInterface`, write **provider-side** contract tests, test how a **consumer** works with the real implementation, separate **API behavior** from **architectural rules**, and choose appropriate test scopes and CI quality gates. The emphasis is on changes that **compile cleanly yet break the behavior API consumers depend on**.
 
-> **Quy tắc lựa chọn:** Dùng **contract test** khi câu khẳng định là **“mọi implementation được cung cấp qua public module API phải giữ những đầu vào, đầu ra và semantics đã cam kết”**. Dùng `ApplicationModules.verify()` để xác nhận **module nào được phép tham chiếu API nào**. Nếu contract còn bao gồm commit database, giao event hoặc tác dụng phụ xuyên module, cần test tích hợp cho các mốc đó — một test facade đơn giản không thể chứng minh tất cả.
+> **Selection rule:** Use **contract tests** when the claim is **"every implementation provided through the public module API must preserve its committed inputs, outputs, and semantics."** Use `ApplicationModules.verify()` to confirm **which module may reference which API**. If the contract also includes database commits, event delivery, or cross-module side effects, integration tests are required for those milestones — a simple facade test cannot prove all of them.
 
-## 1. Khi nào nên chọn contract test cho public module API?
+## 1. When Should You Choose Contract Tests for Public Module APIs?
 
-Trong một modular monolith, “public module API” là phần module **chủ động công bố** cho các application module khác sử dụng. Nó có thể là các lớp ở package gốc (API mặc định), một **named interface**, một facade/service, query API hoặc event contract. Điều được kiểm tra ở đây là **khả năng sử dụng và semantics của hợp đồng**, không nhất thiết là HTTP API hay một service chạy trên mạng.
+In a modular monolith, a "public module API" is the surface a module **deliberately exposes** for other application modules to consume. It can be root-package types (the default API), a **named interface**, a facade/service, a query API, or an event contract. What is tested here is **usability and contract semantics**, not necessarily an HTTP API or networked service.
 
-Hãy đối chiếu mục tiêu trước khi chọn công cụ:
+Match the goal before selecting the tool:
 
-| Claim trong pull request | Nguồn bằng chứng chính | Vì sao |
+| Claim in pull request | Primary evidence source | Why |
 | --- | --- | --- |
-| `checkout` chỉ dùng `inventory::availability` | `ApplicationModules.verify()` | Luật về phụ thuộc tĩnh và API được công bố |
-| `AvailabilityApi.check` trả đúng quyết định khi tồn kho **bằng** nhu cầu | **Provider contract test** | Rule giá trị biên của public API |
-| SKU không tồn tại được biểu diễn bằng tồn kho `0` | **Provider contract test** | Semantics mà consumer dựa vào |
-| Input `quantity <= 0` bị từ chối theo kiểu lỗi đã cam kết | **Provider contract test** | Quy tắc validation công khai |
-| `checkout` vẫn phối hợp với implementation `inventory` thật | **Consumer integration/contract test** | Bắt lỗi wiring và tương thích hành vi thực |
-| `checkout` xử lý đúng khi inventory báo thiếu hàng | Consumer unit test với fake **hoặc** module integration | Kiểm tra logic consumer; fake không chứng minh provider |
-| Event `StockReserved` được publish đúng payload | Event contract test bằng `ApplicationEvents` / `Scenario` | API event có semantics riêng |
-| Reservation commit thật trong database | Module/DB integration test sau commit | Phép đo persistence, không phải chỉ DTO |
-| Không còn event publication pending | Registry/backend test khi được cấu hình | Trạng thái bền vững khác với lời gọi facade |
-| Binary Java API tương thích với artifact phiên bản trước | Binary-compatibility check chuyên biệt | Test source trong cùng một build không tự phát hiện mọi breakage binary |
+| `checkout` uses only `inventory::availability` | `ApplicationModules.verify()` | Rule on static dependencies and exposed APIs |
+| `AvailabilityApi.check` returns right decision when stock **equals** demand | **Provider contract test** | Boundary-value rule of the public API |
+| Unknown SKU is represented by stock `0` | **Provider contract test** | Semantics that consumers rely on |
+| Input `quantity <= 0` is rejected with documented error type | **Provider contract test** | Public validation rule |
+| `checkout` still collaborates with the real `inventory` implementation | **Consumer integration/contract test** | Catches wiring errors and real behavioral compatibility |
+| `checkout` behaves right when inventory reports shortage | Consumer unit test with fake **or** module integration | Checks consumer logic; fakes do not prove the provider |
+| `StockReserved` event published with right payload | Event contract test using `ApplicationEvents` / `Scenario` | Event APIs have their own semantics |
+| Reservation genuinely commits to database | Module/DB integration test post-commit | Measures persistence, not just DTOs |
+| No pending event publications remain | Registry/backend test when configured | Persistent state differs from facade calls |
+| Binary Java API compatible with prior artifact version | Dedicated binary-compatibility check | Single-build source tests do not catch all binary breaks |
 
-Một contract test tốt nên có **tên claim**, **fixture/tình huống**, **assertion công khai** và **thay đổi sai khiến nó FAIL**. Nếu method test chỉ gọi `assertThat(api).isNotNull()`, nó là smoke/wiring test, chưa bảo vệ semantics.
+A good contract test has a **claim name**, **fixture/scenario**, **public assertions**, and **a broken mutation that makes it FAIL**. If a test method merely calls `assertThat(api).isNotNull()`, it is a smoke/wiring test, not semantic protection.
 
-### Contract test khác unit test implementation ở đâu?
+### How do contract tests differ from implementation unit tests?
 
-Giả sử inventory dùng `HashMap` hôm nay và JPA repository ngày mai. Contract test nên tiếp tục gọi:
+Suppose inventory uses a `HashMap` today and a JPA repository tomorrow. Contract tests should continue calling:
 
 ```java
 StockQuote result = api.check(
         new StockRequest("SKU-101", 5));
 ```
 
-Nó **không** nên yêu cầu internal service có method tên `findStockBySku()`, repository dùng một câu SQL cụ thể hoặc cache có bao nhiêu phần tử. Những chi tiết có thể đổi mà **ngữ nghĩa công bố** vẫn giữ nguyên.
+They should **not** require an internal service to have a method named `findStockBySku()`, a repository to run a specific SQL string, or a cache to hold a certain entry count. Those details can change while **the exposed semantics** stay intact.
 
-Điều này không có nghĩa không bao giờ kiểm thử internal code; chỉ là **contract suite có mục tiêu khác**: bảo vệ điều mà consumer được phép thấy, qua cùng public API consumer sẽ sử dụng.
+This does not mean internal code is never tested; rather, **a contract suite has a distinct goal**: protecting what consumers are permitted to see, through the exact public API consumers use.
 
-## 2. Viết hợp đồng bằng bảng ví dụ và invariants trước khi viết Java
+## 2. Writing Contracts with Example Tables and Invariants Before Writing Java
 
-Ví dụ, nhóm thiết kế `inventory::availability` với API **chỉ đọc tồn kho**, phục vụ quyết định có thể xử lý yêu cầu tại thời điểm kiểm tra. Chúng ta **chủ động chọn** semantics cho bài:
+For example, the team designs `inventory::availability` as a **read-only stock lookup** API to decide whether a request can be fulfilled at check time. We **explicitly define** the semantics for this lesson:
 
-- Đầu vào là `StockRequest(sku, requested)` với SKU không rỗng và `requested > 0`.
-- Đầu ra là `StockQuote(sku, requested, available, canFulfill)`.
-- `canFulfill` đúng khi `available >= requested`, bao gồm **biên bằng nhau**.
-- SKU chưa biết trả `available = 0` và `canFulfill = false`.
-- Đầu vào không hợp lệ bị từ chối bằng `IllegalArgumentException`.
-- Phép đọc không giữ hàng, không thay đổi tồn kho và **không cam kết checkout sẽ thành công dưới cạnh tranh**.
+- Input is `StockRequest(sku, requested)` with non-blank SKU and `requested > 0`.
+- Output is `StockQuote(sku, requested, available, canFulfill)`.
+- `canFulfill` is true when `available >= requested`, including the **equality boundary**.
+- Unknown SKUs return `available = 0` and `canFulfill = false`.
+- Invalid inputs are rejected with `IllegalArgumentException`.
+- Reads do not reserve inventory, mutate stock, or **guarantee checkout will succeed under concurrency**.
 
-Một **bảng contract** dùng làm đặc tả test:
+A **contract table** serving as test specification:
 
-| Input / điều kiện | Kết quả được cam kết | Điều đang bảo vệ |
+| Input / condition | Committed result | What is protected |
 | --- | --- | --- |
-| `SKU-101` có 5, yêu cầu 3 | Quote: `available=5`, `canFulfill=true` | Nhánh còn hàng |
-| `SKU-101` có 5, yêu cầu **5** | Quote: `canFulfill=true` | Boundary `>=` thay vì `>` |
-| `SKU-101` có 5, yêu cầu 6 | Quote: `canFulfill=false` | Không chấp nhận vượt tồn |
-| SKU chưa biết, yêu cầu 1 | Quote: `available=0`, `canFulfill=false` | Quy ước unknown SKU |
-| SKU trắng hoặc null | `IllegalArgumentException` | Input validation |
-| `requested=0` hoặc âm | `IllegalArgumentException` | Đơn vị số lượng hợp lệ |
-| `check(null)` | `IllegalArgumentException` | Quy tắc null input của API |
-| Gọi cùng request hai lần với snapshot không đổi | Hai quote bằng nhau | Tính chất read-only/deterministic của fixture |
+| `SKU-101` has 5, requests 3 | Quote: `available=5`, `canFulfill=true` | In-stock branch |
+| `SKU-101` has 5, requests **5** | Quote: `canFulfill=true` | Boundary `>=` rather than `>` |
+| `SKU-101` has 5, requests 6 | Quote: `canFulfill=false` | Rejects exceeding stock |
+| Unknown SKU, requests 1 | Quote: `available=0`, `canFulfill=false` | Unknown-SKU convention |
+| Blank or null SKU | `IllegalArgumentException` | Input validation |
+| `requested=0` or negative | `IllegalArgumentException` | Valid quantity domain |
+| `check(null)` | `IllegalArgumentException` | API null-input rule |
+| Same request called twice on unchanged snapshot | Equal quotes | Read-only/deterministic fixture behavior |
 
-**Điều quan trọng:** quy ước “SKU không tồn tại → available=0” là **lựa chọn API của ví dụ**, không phải luật chung của quản lý kho. Một hệ thống khác có thể trả `UNKNOWN_PRODUCT` hoặc exception có kiểu. Contract test phải bảo vệ **quy tắc thực sự được công bố**, không suy diễn chuẩn chung cho mọi doanh nghiệp.
+**Key point:** the convention "unknown SKU → available=0" is **this example's API choice**, not a universal warehouse rule. Another system might return `UNKNOWN_PRODUCT` or a typed exception. Contract tests must protect **the rules actually exposed**, not guess generic domain defaults.
 
-### Tiêu chí để contract sống được qua refactor
+### Criteria for a contract that survives refactoring
 
-Một contract ổn định thường xác định:
+A stable contract typically specifies:
 
-1. **Kiểu public** mà consumer được dùng.
-2. **Giới hạn đầu vào** và chuẩn lỗi.
-3. **Ý nghĩa từng trường kết quả**, kể cả trường hợp biên.
-4. **Trạng thái hay tác dụng phụ** nếu API là command.
-5. **Thời điểm quan sát và transaction** nếu API bất đồng bộ hoặc truy cập database.
-6. **Những điều không được hứa**, ví dụ quote tồn kho không phải lệnh giữ hàng.
+1. **Public types** consumers may use.
+2. **Input constraints** and error conventions.
+3. **Meaning of each output field**, including boundary cases.
+4. **State or side effects** if the API is a command.
+5. **Observation timing and transactions** if the API is asynchronous or touches a database.
+6. **Non-promises**, e.g., a stock quote is not a reservation lock.
 
-Nếu không ghi mục (6), consumer có thể hiểu lầm một API đọc trạng thái là một API đảm bảo khả dụng tại thời điểm checkout. Khi đó hai nhóm có thể viết test “đúng” theo hai cách hiểu khác nhau.
+Without (6), consumers may mistake a state-reading API for a guarantee of availability at checkout time. Two teams could then write "passing" tests under incompatible assumptions.
 
-## 3. Công bố hợp đồng bằng named interface thay vì làm public cả module
+## 3. Exposing Contracts via Named Interfaces Instead of Making the Whole Module Public
 
-Mô hình có hai application module:
+The model has two application modules:
 
 ```text
 com.example.shop
 ├── ShopApplication.java
-├── inventory/                                ← module cung cấp API
+├── inventory/                                ← API provider module
 │   ├── availability/
 │   │   ├── package-info.java                ← @NamedInterface("availability")
 │   │   ├── AvailabilityApi.java
 │   │   ├── StockRequest.java
 │   │   └── StockQuote.java
 │   └── internal/
-│       ├── DemoStockLevels.java             ← dữ liệu demo
+│       ├── DemoStockLevels.java             ← demo data
 │       └── InventoryAvailabilityService.java
-└── checkout/                                 ← module tiêu thụ
+└── checkout/                                 ← consumer module
     ├── package-info.java                    ← inventory::availability
     ├── CheckoutDecision.java
     └── CheckoutDecisionService.java
@@ -120,9 +120,9 @@ flowchart LR
     CS -->|"allowed: inventory::availability"| API
 ```
 
-Đồ thị trên thể hiện **phụ thuộc mã Java**: checkout chỉ biết contract `AvailabilityApi` và DTO thuộc named interface. Nó không import `DemoStockLevels` hoặc `InventoryAvailabilityService`. Đây là cách tổ chức có chủ đích, không đơn thuần là dấu `public` của Java.
+The diagram shows **Java code dependencies**: checkout knows only the `AvailabilityApi` contract and DTOs inside the named interface. It never imports `DemoStockLevels` or `InventoryAvailabilityService`. This is intentional modular structure, not just Java's `public` keyword.
 
-Lớp Spring Boot gốc:
+Root Spring Boot class:
 
 ```java
 // src/main/java/com/example/shop/ShopApplication.java
@@ -144,8 +144,8 @@ File `inventory/availability/package-info.java`:
 
 ```java
 /**
- * API đọc khả dụng của tồn kho cho các application module khác.
- * Không đưa entity, repository hoặc implementation ra giao diện này.
+ * Read-only stock availability API for other application modules.
+ * Do not expose entities, repositories, or implementations on this interface.
  */
 @org.springframework.modulith.NamedInterface("availability")
 package com.example.shop.inventory.availability;
@@ -160,9 +160,9 @@ File `checkout/package-info.java`:
 package com.example.shop.checkout;
 ```
 
-**Ý nghĩa của `allowedDependencies`:** ngay cả khi inventory có một API mặc định tại root package, checkout **chỉ được phụ thuộc** vào named interface `inventory::availability` theo hợp đồng đã chọn. Muốn checkout dùng phần API khác, đội phải **review và cấp quyền cụ thể** thay vì tự động nới toàn bộ module.
+**Meaning of `allowedDependencies`:** even if inventory has a default API in its root package, checkout **may only depend** on the `inventory::availability` named interface per the chosen contract. To let checkout use another API, the team must **review and explicitly grant permission** instead of opening the entire module.
 
-### Định nghĩa kiểu input và output trong chính API công bố
+### Defining input and output types inside the exposed API itself
 
 ```java
 // inventory/availability/StockRequest.java
@@ -204,13 +204,13 @@ public interface AvailabilityApi {
 }
 ```
 
-Không có chữ ký nào của public API trên trả về `inventory.internal.StockEntity` hoặc nhận một repository nội bộ làm tham số. **API contract dùng các kiểu mà consumer được phép import**, và record giữ kết quả tường minh thay vì trả một boolean khó giải thích.
+No signature in this public API returns `inventory.internal.StockEntity` or accepts an internal repository as a parameter. **The API contract uses types consumers are permitted to import**, and records keep outputs explicit rather than returning an opaque boolean.
 
-Một lưu ý thiết kế: record `StockQuote` ở ví dụ là immutable về các trường thành phần và phù hợp cho dữ liệu đơn giản. Khi thay đổi record components hoặc canonical constructor, cần review **source/binary compatibility** với consumer, không chỉ business test.
+Design note: the `StockQuote` record here has immutable components and fits simple data. When changing record components or canonical constructors, review **source/binary compatibility** with consumers, not just business tests.
 
-## 4. Implementation làm nền cho provider contract test
+## 4. Provider Implementation Backing the Contract Test
 
-Để ví dụ tập trung vào **API behavior**, module inventory dùng một nguồn dữ liệu cố định trong JVM. Đây là fixture minh họa cho học tập, **không phải repository tồn kho production**.
+To keep the example focused on **API behavior**, the inventory module uses a fixed in-JVM data source. This is an educational fixture, **not a production inventory repository**.
 
 ```java
 // inventory/internal/DemoStockLevels.java
@@ -233,7 +233,7 @@ public class DemoStockLevels {
 }
 ```
 
-Provider thực thi contract qua interface công khai:
+The provider implements the contract via the public interface:
 
 ```java
 // inventory/internal/InventoryAvailabilityService.java
@@ -274,19 +274,19 @@ public class InventoryAvailabilityService
 }
 ```
 
-Đây là **provider implementation**. Bên ngoài module chỉ biết `AvailabilityApi`; dù các class internal là `public` theo Java để dùng thuận tiện trong Spring, chúng vẫn nằm ngoài named interface `availability`.
+This is the **provider implementation**. Outside the module, callers know only `AvailabilityApi`; even though internal classes are Java `public` for convenient Spring usage, they still sit outside the `availability` named interface.
 
-**Hợp đồng đã chọn được hiện thực hóa trực tiếp:** ở biên bằng nhau, `5 >= 5` là true; SKU không biết có `available=0`; `null request` bị từ chối. Test không phải nhìn vào `DemoStockLevels.levels` hoặc tên class implementation để kiểm chứng.
+**The chosen contract is directly realized:** at the equality boundary, `5 >= 5` is true; unknown SKUs have `available=0`; `null request` is rejected. Tests need not inspect `DemoStockLevels.levels` or implementation class names to verify behavior.
 
-### Thay `DemoStockLevels` bằng JPA thì sao?
+### What if `DemoStockLevels` is replaced by JPA?
 
-Trong ứng dụng thật, module inventory có thể dùng `StockRepository`, cache hoặc service tồn kho riêng. Khi đổi implementation, giữ public API và điều kiện nghiệp vụ tương tự, **contract test về response/validation vẫn có giá trị**. Nhưng fixture phải được chuẩn bị qua test datasource, migration hoặc test fixture interface **nằm trong test scope**; không nên thêm setter debug vào public API production chỉ vì test cần seed database.
+In a real application, inventory might use a `StockRepository`, cache, or dedicated stock service. When swapping implementations while preserving the public API and business conditions, **response/validation contract tests remain valid**. However, fixtures must be prepared via a test datasource, migrations, or a **test-scoped fixture interface**; never add debug setters to the production public API just so tests can seed the database.
 
-Nếu API yêu cầu dữ liệu đọc được sau commit, test provider có thể vẫn chạy bằng `@ApplicationModuleTest` nhưng cần database và transaction phù hợp. **Không suy luận tính nhất quán transaction production** từ dữ liệu `Map.of` của ví dụ.
+If the API requires post-commit reads, provider tests can still run under `@ApplicationModuleTest` with a database and proper transactions. **Never infer production transaction consistency** from the `Map.of` fixture in this example.
 
-## 5. Provider contract test: chạy qua public API thật trong module test
+## 5. Provider Contract Test: Running Through the Real Public API in a Module Test
 
-Đây là bài test **trọng tâm**. Nó được đặt ở package `com.example.shop.inventory` để chọn đúng application module, dùng `@ApplicationModuleTest(STANDALONE)` và **chỉ inject `AvailabilityApi`** — không inject implementation internal.
+This is the **centerpiece** test. It resides in `com.example.shop.inventory` to select the right application module, uses `@ApplicationModuleTest(STANDALONE)`, and **injects only `AvailabilityApi`** — never the internal implementation.
 
 ```java
 // src/test/java/com/example/shop/inventory/
@@ -388,45 +388,45 @@ class InventoryAvailabilityContractTest {
 }
 ```
 
-### Bài test này kiểm tra đúng điều gì?
+### What exactly does this test verify?
 
-- Bean thực thi `AvailabilityApi` **được đăng ký trong module inventory** và inject được bằng interface.
-- Với một tập dữ liệu chủ động, **mọi rule đã công bố ở phần 2** đều có assertion.
-- Tình huống **bằng đúng tồn kho** phân biệt `>=` với `>`.
-- Consumer có thể dựa vào `StockQuote` đã mô tả, không cần tìm một dòng log.
-- Input lỗi được từ chối bằng **kiểu exception được tài liệu hóa**, không phụ thuộc thông điệp tiếng Anh có thể thay đổi.
+- A bean implementing `AvailabilityApi` **is registered in the inventory module** and injectable by interface.
+- Against intentional fixtures, **every rule published in section 2** has an assertion.
+- The **exact-stock** case distinguishes `>=` from `>`.
+- Consumers can rely on the documented `StockQuote` without parsing log lines.
+- Invalid inputs are rejected with **the documented exception type**, independent of mutable error messages.
 
-### Giới hạn phải ghi rõ
+### Limitations to state explicitly
 
-**Thứ nhất**, `@ApplicationModuleTest` có thể khởi tạo Spring Boot/test infrastructure ngoài module tùy cấu hình, nhưng **phạm vi application modules** vẫn được giới hạn. Một test PASS không có nghĩa mọi collaborator ở production đều có sẵn.
+**First**, `@ApplicationModuleTest` may spin up out-of-module Spring Boot/test infrastructure depending on configuration, yet **application module scope** remains narrowed. A passing test does not mean every production collaborator is present.
 
-**Thứ hai**, đây là contract của **provider chạy với DemoStockLevels**. Nó không chứng minh query SQL, transaction isolation hoặc tích hợp với warehouse thực. Khi storage thay đổi, vẫn dùng cùng ý nghĩa contract nhưng phải thay fixture/hạ tầng test cho đúng backend.
+**Second**, this is the contract of the **provider backed by `DemoStockLevels`**. It does not prove SQL queries, transaction isolation, or real warehouse integration. When storage changes, keep the same contract semantics while replacing test fixtures/infrastructure for the real backend.
 
-**Thứ ba**, `repeatedReadOfUnchangedFixtureIsStable` chỉ bảo vệ **fixture không thay đổi giữa hai lời gọi**, không cam kết tồn kho thật không thay đổi khi có checkout song song. API đọc khả dụng **không phải cơ chế giữ hàng**.
+**Third**, `repeatedReadOfUnchangedFixtureIsStable` only guards **an unchanged fixture between two calls**, never guaranteeing real inventory stays unchanged during concurrent checkouts. A read-only availability API **is not a reservation mechanism**.
 
-### Vì sao không assert logger hay implementation class?
+### Why not assert logger output or implementation class names?
 
-Những cách sau là sai mục tiêu:
+The following checks miss the mark:
 
 ```java
-// Yếu: chỉ biết có một bean.
+// Weak: only shows some bean exists.
 assertThat(api).isNotNull();
 
-// Giòn: bắt consumer phụ thuộc tên implementation.
+// Brittle: couples consumers to implementation names.
 assertThat(api.getClass().getSimpleName())
         .contains("InventoryAvailabilityService");
 
-// Sai nguồn bằng chứng: log có thể xuất hiện trước kết quả thật.
+// Wrong evidence source: log can fire before real output.
 assertThat(capturedOutput).contains("Stock available");
 ```
 
-Contract test phải thất bại khi **public semantics sai**, nhưng tiếp tục PASS khi nhóm đổi cache, repository, logger hoặc tên implementation mà vẫn giữ lời hứa.
+Contract tests must fail when **public semantics break**, yet continue PASSING when the team swaps caches, repositories, loggers, or implementation names while honoring the promise.
 
-## 6. Consumer-driven contract: kiểm tra checkout với provider thật
+## 6. Consumer-Driven Contract: Testing Checkout Against the Real Provider
 
-Provider contract bảo vệ những lời hứa tổng quát của `AvailabilityApi`. Bước kế tiếp kiểm tra **đường sử dụng quan trọng mà checkout đang phụ thuộc**. Nó tránh một tình trạng thường gặp: mỗi nhóm test riêng với fake của mình, nhưng tích hợp thật lại sai.
+Provider contracts protect `AvailabilityApi`'s general promises. The next step checks **critical usage paths checkout relies on**. This avoids a common failure mode: each team passes tests with its own fake, yet real integration breaks.
 
-Consumer chỉ import kiểu trong named interface:
+The consumer imports only types from the named interface:
 
 ```java
 // checkout/CheckoutDecision.java
@@ -471,11 +471,11 @@ public class CheckoutDecisionService {
 }
 ```
 
-Đây là facade hành vi của checkout. Nó **không giữ hàng** và không tạo thanh toán; nó chỉ chuyển kết quả contract availability thành quyết định xét đơn. Không nên mở rộng kết luận của test sang thanh toán hoặc transaction đặt hàng.
+This is checkout's behavioral facade. It **does not reserve inventory** and creates no payment; it translates the availability contract result into an order-eligibility decision. Never stretch test conclusions to cover payments or order transactions.
 
-### JUnit với `DIRECT_DEPENDENCIES`
+### JUnit with `DIRECT_DEPENDENCIES`
 
-Test đặt trong package `com.example.shop.checkout`:
+Test placed in `com.example.shop.checkout`:
 
 ```java
 // src/test/java/com/example/shop/checkout/
@@ -529,13 +529,13 @@ class CheckoutAvailabilityIntegrationTest {
 }
 ```
 
-**Vì sao `DIRECT_DEPENDENCIES`?** Checkout phụ thuộc trực tiếp vào `inventory::availability`. Test bootstrap **checkout và dependency inventory thực**, inject `InventoryAvailabilityService` qua `AvailabilityApi` và chứng minh integration của consumer với provider không bị sai lệch.
+**Why `DIRECT_DEPENDENCIES`?** Checkout directly depends on `inventory::availability`. The test bootstraps **checkout and its real inventory dependency**, injects `InventoryAvailabilityService` as `AvailabilityApi`, and verifies consumer-provider integration does not drift.
 
-Test này là **consumer-driven integration check** cho những điều checkout trông đợi ở public API. Nó không buộc checkout biết class nội bộ inventory và không dùng mock để thay chính provider đang kiểm tra.
+This is a **consumer-driven integration check** for what checkout expects from the public API. It neither forces checkout to know inventory's internal classes nor mocks away the provider under verification.
 
-### Khi consumer unit test với fake vẫn hữu ích
+### When consumer unit tests with fakes remain useful
 
-Nếu cần test **nhiều nhánh riêng của checkout**, có thể tạo fake `AvailabilityApi` trả một `StockQuote` theo kịch bản để unit test nhanh:
+When testing **many internal branches of checkout**, create a fake `AvailabilityApi` returning a scripted `StockQuote` for fast unit tests:
 
 ```java
 AvailabilityApi fake = request -> new StockQuote(
@@ -543,88 +543,88 @@ AvailabilityApi fake = request -> new StockQuote(
 );
 ```
 
-Fake giúp trả lời câu hỏi “checkout làm gì khi provider nói hết hàng?”. Nhưng **nó không chứng minh provider thật trả đúng** khi tồn kho bằng nhu cầu hoặc SKU không tồn tại. Hãy giữ **provider contract tests** và ít nhất một **consumer integration test** ở CI để ngăn hai module drift về semantics.
+Fakes answer "what does checkout do when the provider says out of stock?" However, **they do not prove the real provider behaves right** when stock equals demand or an SKU is unknown. Keep **provider contract tests** and at least one **consumer integration test** in CI to prevent semantic drift between modules.
 
-Trong hệ thống nhiều consumer, có thể gom các ví dụ contract quan trọng thành một **bộ test dùng chung** (ví dụ JUnit interface với default test methods hoặc test fixture module) để mỗi implementation/provider được kiểm chứng nhất quán. Chỉ chia sẻ **nghĩa của hợp đồng**, không chia sẻ internal repository hoặc ép các provider có cùng cấu trúc lưu trữ.
+In systems with multiple consumers, shared contract expectations can be grouped into a **shared test suite** (e.g., a JUnit interface with default test methods or a test-fixture module) so every provider implementation is checked consistently. Share only **contract meaning**, never internal repositories or forced storage structures across providers.
 
-## 7. Dùng negative mutations để chứng minh contract suite có sức bảo vệ
+## 7. Using Negative Mutations to Prove the Contract Suite Protects
 
-Một contract test PASS trên baseline chưa đủ. Hãy cố ý làm sai một quy tắc, chạy test phù hợp rồi **hoàn nguyên**. Đây là cách kiểm chứng rằng câu chữ của contract đã thực sự trở thành assertion.
+A contract test passing on baseline is not enough. Intentionally break one rule, run the matching tests, and **revert**. This verifies that contract prose has genuinely become executable assertions.
 
-| Mutation có kiểm soát | Kỳ vọng provider contract | Kỳ vọng consumer integration | Điều được chứng minh |
+| Controlled mutation | Provider contract expectation | Consumer integration expectation | What is proven |
 | --- | --- | --- | --- |
-| Đổi `available >= requested` thành `available > requested` | **FAIL** tại quantity = 5 | **FAIL** tại quantity = 5 | Test có boundary value |
-| Luôn trả `canFulfill = true` | **FAIL** khi yêu cầu 6/unknown SKU | **FAIL** khi yêu cầu 6 | Có negative branch |
-| SKU unknown bị ném exception thay vì quote `0` | **FAIL** | Chỉ FAIL nếu consumer test case đó | Semantics unknown được bảo vệ |
-| Bỏ check `request == null` | **FAIL** theo exception type (NPE thay IAE) | Có thể không ảnh hưởng | Contract lỗi có type ổn định |
-| Đổi tên internal implementation | **PASS** nếu API behavior giữ nguyên | **PASS** | Test không khóa internals |
-| Thay `DemoStockLevels` bằng JPA có cùng fixture/kết quả | **PASS** khi test hạ tầng phù hợp | **PASS** | Contract tồn tại độc lập storage |
-| Checkout import trực tiếp `inventory.internal.DemoStockLevels` | Provider test có thể PASS | Có thể PASS nếu vẫn đúng data | **Architecture gate** phải chặn |
-| Bỏ `@NamedInterface("availability")` | Có thể vẫn compile trong module | Context/hợp đồng model có thể lỗi | Named interface là architectural API |
-| Thay kiểu trả về `StockQuote` | Test/source consumer có thể **không compile** | Có thể không compile | Compiler cũng là một gate |
-| Chỉ đổi format log hoặc thông điệp `INFO` | **PASS** | **PASS** | Log không phải contract ở đây |
+| Change `available >= requested` to `available > requested` | **FAIL** at quantity = 5 | **FAIL** at quantity = 5 | Tests cover boundary values |
+| Always return `canFulfill = true` | **FAIL** at request 6 / unknown SKU | **FAIL** at request 6 | Negative branch covered |
+| Unknown SKU throws exception instead of quote `0` | **FAIL** | FAILS only if consumer tests that case | Unknown-SKU semantics protected |
+| Remove `request == null` check | **FAIL** on exception type (NPE instead of IAE) | May be unaffected | Error contract has stable type |
+| Rename internal implementation class | **PASS** if API behavior stays intact | **PASS** | Tests do not lock down internals |
+| Replace `DemoStockLevels` with JPA holding same data/outcomes | **PASS** with matching test infrastructure | **PASS** | Contract survives storage changes |
+| Checkout imports `inventory.internal.DemoStockLevels` directly | Provider test may PASS | May PASS if data still matches | **Architecture gate** must block |
+| Remove `@NamedInterface("availability")` | May compile within module | Context/model contract may fail | Named interface is an architectural API |
+| Change `StockQuote` return type | Consumer source/tests may **fail to compile** | May fail to compile | Compiler is also a gate |
+| Change only log format or `INFO` message | **PASS** | **PASS** | Logs are not part of the contract here |
 
-Bảng nêu **kỳ vọng để thực hành**, không phải báo cáo đã chạy test trong workspace.
+The table lists **practice expectations**, not workspace test runs.
 
-### Mutation đúng mục tiêu phải có thể chạy
+### Targeted mutations must be runnable
 
-Nếu thử làm sai architecture bằng class `package-private` thuộc internal, Java có thể không compile và verifier không có cơ hội đánh giá. Để cô lập luật của Modulith, dùng một kiểu `public` nằm trong `inventory.internal` rồi cho checkout tham chiếu thật qua field/chữ ký. Java có thể compile, nhưng `ApplicationModules.verify()` phải FAIL nếu rule closed-module/named-interface áp dụng.
+If you break architecture using a `package-private` internal class, Java fails to compile and the verifier never evaluates it. To isolate Modulith rules, put a `public` type in `inventory.internal` and give checkout a real field/signature reference to it. Java compiles, while `ApplicationModules.verify()` must FAIL under closed-module/named-interface rules.
 
-Ngược lại, khi phá **ngữ nghĩa** bằng `>=` thành `>`, không cần sửa package/metadata; module graph không thay đổi, vì vậy `verify()` **có thể vẫn PASS**. Đó chính là lý do cần contract test riêng.
+Conversely, breaking **semantics** by turning `>=` into `>` touches no packages or metadata; the module graph stays identical, so `verify()` **may still PASS**. That is precisely why separate contract tests are needed.
 
-### Không coi test đếm phương thức là contract
+### Do not treat method-call-counting tests as contracts
 
-Một test dùng Mockito `verify(availability).check(...)` chỉ chứng minh **consumer gọi dependency**, không xác nhận **provider thực trả dữ liệu đúng**. Nó có thể hữu ích cho interaction unit test khi thật sự muốn bảo vệ một tương tác, nhưng không thay cho **provider semantics contract**.
+A test using Mockito `verify(availability).check(...)` only proves **the consumer called the dependency**, not that **the real provider returns accurate data**. It can help in interaction unit tests when genuinely guarding an interaction, but never replaces a **provider semantics contract**.
 
-## 8. Giữ hợp đồng ổn định khi thay đổi public Java types
+## 8. Keeping Contracts Stable When Changing Public Java Types
 
-Public module API trong cùng một repository vẫn là API: thay đổi nó có thể gây lỗi compile hoặc hồi quy semantics ở module tiêu thụ. Contract test nên được review cùng những thay đổi này.
+A public module API within the same repository is still an API: changing it can cause compile failures or semantic regressions in consuming modules. Contract tests should be reviewed alongside these changes.
 
-### 8.1. Source compatibility và behavioral compatibility khác nhau
+### 8.1. Source compatibility and behavioral compatibility differ
 
-| Thay đổi | Lỗi compile có bắt được không? | Có cần contract test/review? |
+| Change | Caught by compile errors? | Needs contract test/review? |
 | --- | --- | --- |
-| Đổi tên `AvailabilityApi.check` | Consumer source thường không compile | Có, vì caller phải được chuyển đổi có chủ đích |
-| Đổi kiểu tham số `StockRequest` | Source consumer có thể không compile | Có, xem nghĩa input và migration |
-| Thêm component vào Java record `StockQuote` | Callers dùng constructor cũ có thể không compile; binary shape thay đổi | Có, đặc biệt consumers dựng record trực tiếp |
-| Giữ chữ ký nhưng đổi `>=` thành `>` | **Không nhất thiết** | **Bắt buộc**, đây là behavior break |
-| Giữ signature nhưng unknown SKU bắt đầu ném exception | **Không** | Có, vì caller có thể chưa xử lý lỗi mới |
-| Đổi internal repository hoặc JPA entity | Thường không làm consumer compile lỗi | Contract vẫn phải PASS; test DB riêng khi cần |
-| Bổ sung default method vào interface | Có thể source compatible tùy thiết kế | Có, xem semantics mới và versioning |
-| Chuyển API từ đồng bộ sang async | Consumer có thể không compile hoặc semantics timing thay đổi | Có, phải thiết kế contract chờ/timeouts |
+| Rename `AvailabilityApi.check` | Consumer source usually fails to compile | Yes, callers must migrate intentionally |
+| Change `StockRequest` parameter types | Consumer source may fail to compile | Yes, review input semantics and migration |
+| Add component to Java record `StockQuote` | Callers using old constructor fail to compile; binary shape changes | Yes, especially consumers constructing records directly |
+| Keep signature, change `>=` to `>` | **Not necessarily** | **Mandatory**, this is a behavioral break |
+| Keep signature, unknown SKU starts throwing | **No** | Yes, callers may not handle the new error |
+| Change internal repository or JPA entity | Usually does not break consumer compilation | Contract must still PASS; DB tests as needed |
+| Add default method to interface | May be source-compatible depending on design | Yes, review new semantics and versioning |
+| Switch API from synchronous to async | Consumer may fail to compile or timing semantics shift | Yes, waiting/timeout contracts must be designed |
 
-Với **Java record**, đổi record components không chỉ là thêm một field “vô hại”: canonical constructor, equality, accessor và đôi khi các thư viện serialization cũng có thể bị ảnh hưởng. Tránh thêm thuộc tính vào public record mà không xem consumer đang khởi tạo hoặc lưu/serialize kiểu đó ra sao.
+For **Java records**, modifying record components is not a "harmless" field addition: canonical constructors, equality, accessors, and sometimes serialization libraries are affected. Never add components to public records without reviewing how consumers construct or serialize them.
 
-### 8.2. Test của cùng một build chưa đủ cho binary compatibility
+### 8.2. Single-build tests are insufficient for binary compatibility
 
-Trong modular monolith cùng một repo, compiler sẽ bắt nhiều thay đổi chữ ký khi checkout và inventory cùng được biên dịch. Nhưng nếu module API còn được **xuất thành thư viện/binary** cho hệ thống khác, một build mới thành công **không chứng minh binary cũ vẫn chạy được**.
+In a single-repo modular monolith, the compiler catches many signature changes when checkout and inventory build together. However, if a module API is **published as a library/binary** for external systems, a green fresh build **does not prove older binaries still run**.
 
-Khi có external consumers, bổ sung kiểm tra compatibility artifact (ví dụ Revapi hoặc japicmp theo toolchain), version policy, contract suite giữa phiên bản và migration plan. Không coi `ApplicationModules.verify()` là công cụ kiểm chứng binary ABI.
+When external consumers exist, add artifact compatibility checks (e.g., Revapi or japicmp per toolchain), versioning policies, cross-version contract suites, and migration plans. Do not treat `ApplicationModules.verify()` as a binary ABI verifier.
 
-### 8.3. Không để internal types lọt vào public signatures
+### 8.3. Do not let internal types leak into public signatures
 
-Phản ví dụ về thiết kế:
+Design counterexample:
 
 ```java
-// KHÔNG NÊN: public module API trả một kiểu internal.
+// AVOID: public module API returns an internal type.
 public interface LeakyAvailabilityApi {
     com.example.shop.inventory.internal.StockRow check(String sku);
 }
 ```
 
-Đoạn này chỉ minh họa **rủi ro API leakage** và giả định `StockRow` có visibility Java cho phép tham chiếu; nó **không phải class đã được triển khai** trong ví dụ. Consumer muốn dùng return type sẽ phải biết chi tiết internal, làm tăng coupling.
+This snippet illustrates **API leakage risk** and assumes `StockRow` has Java visibility permitting reference; it is **not an implemented class** in the example. Consumers trying to use the return type become coupled to internal details.
 
-Sửa bằng DTO công bố như `StockQuote`. `ApplicationModules.verify()` bảo vệ **dependency từ consumer sang package không công bố**; nó không phải một bảo đảm tuyệt đối tự động phát hiện **mọi kiểu internal ẩn trong mọi chữ ký public chưa được consumer sử dụng**. Với API leakage quan trọng, cần code review và có thể thêm ArchUnit/reflection rule kiểm tra public signatures, kể cả generic type arguments, theo policy của tổ chức.
+Fix it with an exposed DTO like `StockQuote`. `ApplicationModules.verify()` guards **dependencies from consumers into unexposed packages**; it is not an absolute guarantee that automatically catches **every internal type hidden inside public signatures not yet used by consumers**. For critical API leakage prevention, rely on code review and consider ArchUnit/reflection rules checking public signatures, including generic type arguments, per organizational policy.
 
-**Contract behavior và module API surface là hai mặt cùng cần bảo vệ:** suite JUnit xác nhận API **làm đúng**, còn module verifier và API review kiểm soát **ai được dùng gì**.
+**Contract behavior and module API surface are two sides needing protection:** JUnit suites verify the API **works right**, while the module verifier and API reviews govern **who may use what**.
 
-## 9. Kết hợp contract test với kiến trúc, event và database một cách có mục tiêu
+## 9. Purposefully Combining Contract Tests with Architecture, Events, and Databases
 
-Không nên biến provider contract test thành một `@SpringBootTest` chạy toàn ứng dụng khi claim chỉ là `AvailabilityApi.check` trả kết quả đúng. Nhưng khi public module API có side effect hoặc event, phạm vi phải mở rộng theo **lời hứa đã công bố**.
+Do not turn a provider contract test into a full-app `@SpringBootTest` when the claim is simply that `AvailabilityApi.check` returns right quotes. Yet when a public module API produces side effects or events, widen scope to match **its published promises**.
 
-### 9.1. Architecture gate cho quyền sử dụng API
+### 9.1. Architecture gate for API usage permissions
 
-Một JUnit test tĩnh chạy bên cạnh provider/consumer tests:
+A static JUnit test running alongside provider/consumer tests:
 
 ```java
 // src/test/java/com/example/shop/ModulithArchitectureTest.java
@@ -642,65 +642,65 @@ class ModulithArchitectureTest {
 }
 ```
 
-Test này bảo vệ quan hệ `checkout → inventory::availability`, nhưng **không xác nhận** stock 5 có cho phép request 5. Provider contract suite làm việc đó. Nếu architecture test PASS nhưng contract FAIL, phải sửa semantics provider; không giải quyết bằng cách nới `allowedDependencies`.
+This test guards the `checkout → inventory::availability` relationship, yet **does not confirm** stock 5 accepts a request for 5. The provider contract suite handles that. If the architecture test PASSES while the contract FAILS, fix provider semantics; never solve it by widening `allowedDependencies`.
 
-### 9.2. API command có transaction phải test trạng thái sau commit
+### 9.2. Transactional command APIs must test post-commit state
 
-Nếu API công khai chuyển thành `reserve(ReserveCommand)` và cam kết giữ hàng bền vững, cần assert:
+If a public API becomes `reserve(ReserveCommand)` promising durable stock reservation, assert:
 
-- Command validation và kết quả trả về theo contract.
-- Repository/DB state **sau commit** và việc rollback khi lỗi.
-- Concurrency và unique/optimistic locking nếu nhiều request có thể tranh cùng tồn kho.
-- Idempotency nếu client có thể retry cùng operation key.
+- Command validation and return values per contract.
+- Repository/DB state **after commit** and rollback on error.
+- Concurrency and unique/optimistic locking when multiple requests contend for stock.
+- Idempotency if clients may retry the same operation key.
 
-Một test chỉ mock repository và assert returned DTO **không chứng minh commit**. Có thể dùng `@ApplicationModuleTest` với test DB thật trong phạm vi module provider hoặc `@SpringBootTest` nếu side effect trải qua nhiều module.
+A test mocking the repository and asserting a returned DTO **does not prove commit**. Use `@ApplicationModuleTest` with a real test DB inside provider scope, or `@SpringBootTest` if side effects span multiple modules.
 
-### 9.3. API công bố event cần event contract riêng
+### 9.3. Event-exposing APIs need separate event contracts
 
-Nếu inventory hoặc checkout publish event, chọn `@RecordApplicationEvents` / `ApplicationEvents` hoặc `Scenario` theo claim, lọc bằng `correlationId`/aggregate ID để tránh nhận nhầm event khác. Hãy phân biệt:
+If inventory or checkout emits events, pick `@RecordApplicationEvents` / `ApplicationEvents` or `Scenario` based on the claim, filtering by `correlationId`/aggregate ID to avoid picking up unrelated events. Distinguish:
 
-| Mốc | Assertion phù hợp |
+| Milestone | Appropriate assertion |
 | --- | --- |
-| Event đúng loại và payload đã publish | `ApplicationEvents` hoặc `Scenario` |
-| Producer transaction đã commit | DB/transaction test |
-| Consumer module khác xử lý thành công | Integration test + trạng thái consumer |
-| Publication được registry đánh dấu completed | Registry/backend test tương ứng |
+| Event of right type and payload published | `ApplicationEvents` or `Scenario` |
+| Producer transaction committed | DB/transaction test |
+| Another consumer module processed it | Integration test + consumer state |
+| Publication marked completed in registry | Matching registry/backend test |
 
-**Chỉ thấy event không chứng minh consumer đã cập nhật DB.** Event Publication Registry (nếu dùng) có lifecycle riêng và cần backend phù hợp; đừng suy registry completed từ test recorder.
+**Seeing an event alone does not prove a consumer updated its DB.** The Event Publication Registry (if used) has its own lifecycle and backend requirements; never infer registry completion from the test recorder.
 
-### 9.4. Đừng lẫn “contract test” với HTTP API contract
+### 9.4. Do not confuse "contract test" with HTTP API contracts
 
-`AvailabilityApi` ở đây là **Java API trong modular monolith**. Nếu sản phẩm còn có HTTP endpoint, OpenAPI schema và consumer REST, cần test HTTP contract ở boundary tương ứng (status, media type, JSON fields, error code). Không tự mặc định contract test Java đã bao phủ serialization, authentication hoặc wire compatibility.
+`AvailabilityApi` here is a **Java API inside a modular monolith**. If the product also exposes HTTP endpoints, OpenAPI schemas, and REST consumers, write HTTP contract tests at that boundary (status codes, media types, JSON fields, error codes). Never assume Java contract tests cover serialization, authentication, or wire compatibility.
 
-## 10. Đưa public module contract vào CI quality gate
+## 10. Integrating Public Module Contracts into CI Quality Gates
 
-Một PR đổi inventory có thể phá **semantics** mà không thay dependency graph. Vì vậy CI tối thiểu cần **hai loại gate**, và có thể cần thêm test consumer:
+A PR modifying inventory can break **semantics** without changing the dependency graph. Therefore, CI needs at least **two kinds of gates**, plus consumer tests as needed:
 
-| Gate | Bài kiểm tra | Hồi quy bị chặn |
+| Gate | Test | Regression blocked |
 | --- | --- | --- |
-| **Structural** | `ModulithArchitectureTest` | Import trái named interface, vòng phụ thuộc, allowedDependencies sai |
-| **Provider contract** | `InventoryAvailabilityContractTest` | Sai boundary/validation/quote của public API |
-| **Consumer integration** | `CheckoutAvailabilityIntegrationTest` | Checkout không còn phối hợp với implementation thật |
-| **Persistence/event integration** (nếu có) | DB/Event tests trong suite riêng | Commit, listener, retry, side effect |
-| **Compatibility** (nếu API được publish binary) | Build/ABI compatibility check | Binary contract bị phá |
-| **Diagnostic artifacts** | JUnit reports, stack trace | Hỗ trợ điều tra, không thay assertions |
+| **Structural** | `ModulithArchitectureTest` | Named-interface violations, dependency cycles, bad `allowedDependencies` |
+| **Provider contract** | `InventoryAvailabilityContractTest` | Broken public API boundary/validation/quoting |
+| **Consumer integration** | `CheckoutAvailabilityIntegrationTest` | Checkout no longer collaborates with real implementation |
+| **Persistence/event integration** (if present) | DB/Event tests in dedicated suite | Commits, listeners, retries, side effects |
+| **Compatibility** (if API published as binary) | Build/ABI compatibility check | Broken binary contract |
+| **Diagnostic artifacts** | JUnit reports, stack traces | Aids triage; does not replace assertions |
 
-Lệnh Gradle/JUnit 5:
+Gradle/JUnit 5 commands:
 
 ```bash
-# Chạy riêng provider contract trong lúc sửa inventory:
+# Run provider contract alone while modifying inventory:
 ./gradlew test --tests 'com.example.shop.inventory.InventoryAvailabilityContractTest'
 
-# Kiểm tra consumer cùng implementation thật:
+# Verify consumer with real implementation:
 ./gradlew test --tests 'com.example.shop.checkout.CheckoutAvailabilityIntegrationTest'
 
-# Chạy architecture và các suite trong task test:
+# Run architecture and suites in the test task:
 ./gradlew test
 ```
 
-Các lệnh trên **giả định** dự án dùng Gradle wrapper, JUnit 5 và đã cấu hình test discovery. Nếu integration tests đặt trong Gradle `integrationTest` hoặc Maven Failsafe, `test` không tự chạy các suite đó.
+These commands **assume** the project uses the Gradle wrapper, JUnit 5, and configured test discovery. If integration tests live in Gradle `integrationTest` or Maven Failsafe, `test` does not automatically execute those suites.
 
-### Workflow GitHub Actions minh họa
+### Illustrative GitHub Actions workflow
 
 ```yaml
 name: Modulith public API contract gate
@@ -727,7 +727,7 @@ jobs:
       - name: Architecture and public module API contracts
         run: bash ./gradlew --no-daemon test
 
-      # Bật nếu repository định nghĩa integrationTest và DB test:
+      # Enable if repository defines integrationTest and DB tests:
       # - name: Persistence and event integration
       #   run: bash ./gradlew --no-daemon integrationTest
 
@@ -742,75 +742,75 @@ jobs:
           if-no-files-found: warn
 ```
 
-**Đây là YAML minh họa**, chưa được thực thi trong repository bài học. Nó yêu cầu Gradle wrapper, JDK, Spring Boot/Spring Modulith dependencies tương thích và test source sets phù hợp. Muốn chặn merge, repository phải cấu hình **branch protection/ruleset yêu cầu job `verify-public-module-api` thành công**.
+**This is illustrative YAML**, not executed against the lesson repository. It requires a Gradle wrapper, compatible JDK, Spring Boot/Spring Modulith dependencies, and matching test source sets. To block merges, configure **branch protection/rulesets requiring `verify-public-module-api` to pass**.
 
-`if: always()` chỉ giữ reports khi bài test FAIL; nó **không chuyển FAIL thành PASS**. Không bỏ `InventoryAvailabilityContractTest` khỏi test suite, bỏ test bằng filter hoặc bắt exception rồi chỉ ghi warning.
+`if: always()` only preserves reports when tests FAIL; it **does not turn FAIL into PASS**. Never drop `InventoryAvailabilityContractTest` from the suite, exclude tests via filters, or catch exceptions and merely log warnings.
 
-### Khi một gate FAIL, đọc lỗi theo đúng loại
+### When a gate FAILS, read errors by category
 
-- **Compile FAIL:** chữ ký API, access modifier hoặc dependency bị thay đổi; kiểm tra consumer source và API contract.
-- **Architecture FAIL:** checkout đang dùng một kiểu/package không công bố hoặc quan hệ không được cho phép; sửa ranh giới.
-- **Provider contract FAIL:** input/output/validation sai; đối chiếu bảng contract ở phần 2.
-- **Consumer integration FAIL:** bean thật không bootstrap, wiring sai hoặc semantics giữa hai module lệch nhau.
-- **DB/event test FAIL:** transaction, listener, persistence, retry hoặc fixture cần điều tra; đừng nới architecture rules để chữa hành vi.
+- **Compile FAIL:** API signatures, access modifiers, or dependencies changed; inspect consumer source and API contract.
+- **Architecture FAIL:** checkout uses an unexposed type/package or disallowed relationship; fix the boundary.
+- **Provider contract FAIL:** invalid input/output/validation; check the contract table in section 2.
+- **Consumer integration FAIL:** real bean failed to bootstrap, bad wiring, or semantic mismatch between modules.
+- **DB/event test FAIL:** transactions, listeners, persistence, retries, or fixtures need investigation; never loosen architecture rules to fix behavior.
 
-Log giúp tìm nguyên nhân, nhưng **JUnit assertions, compiler exit status và CI required checks** mới quyết định kết quả gate.
+Logs help locate causes, yet **JUnit assertions, compiler exit status, and CI required checks** decide the gate outcome.
 
-## 11. Bài thực hành ngắn và checklist lựa chọn
+## 11. Short Hands-On Exercise and Selection Checklist
 
-### Bối cảnh
+### Context
 
-Module `inventory` đã có API `AvailabilityApi.check`. Trong một PR, developer đổi cách tính `canFulfill` và muốn đưa `DemoStockLevels` ra package công khai để checkout đọc nhanh hơn. Reviewer cần chứng minh (a) behavior của public API không hồi quy và (b) module tiêu thụ không vượt qua boundary đã công bố.
+The `inventory` module already exposes `AvailabilityApi.check`. In a PR, a developer changes how `canFulfill` is calculated and wants to make `DemoStockLevels` public so checkout can read faster. Reviewers need proof that (a) public API behavior has not regressed and (b) consuming modules do not cross exposed boundaries.
 
-### Bài tập
+### Exercise
 
-1. **Định nghĩa contract** theo phần 2: ba nhánh còn hàng/thiếu hàng/unknown SKU, biên bằng nhau và invalid request.
-2. Tạo `inventory.availability`, `@NamedInterface("availability")`, `AvailabilityApi`, `StockRequest`, `StockQuote`.
-3. Giữ `InventoryAvailabilityService` và `DemoStockLevels` trong `inventory.internal`. Consumer không import internal.
-4. Viết `InventoryAvailabilityContractTest` với `@ApplicationModuleTest(STANDALONE)` và **chỉ inject interface `AvailabilityApi`**.
-5. Assert đầy đủ quote ở quantity 3, **5**, 6, unknown SKU; test invalid/`null` request qua exception type.
-6. Viết `CheckoutDecisionService` dùng public API và `CheckoutAvailabilityIntegrationTest` với `DIRECT_DEPENDENCIES`; so sánh kết quả thật ở quantity 5/6.
-7. **Mutation A:** đổi `>=` thành `>`. Provider contract và consumer integration phải **FAIL ở biên bằng nhau**, trong khi architecture test có thể PASS.
-8. **Mutation B:** unknown SKU bắt đầu ném exception. Provider contract unknown SKU phải FAIL; ghi nhận đây là thay đổi semantics chứ không chỉ refactor.
-9. **Mutation C:** checkout dùng field kiểu `inventory.internal.DemoStockLevels`. Java có thể compile, nhưng `ApplicationModules.verify()` phải FAIL do vi phạm named interface.
-10. **Mutation D:** đổi tên implementation internal nhưng giữ API/behavior. Contract tests **vẫn PASS**, chứng minh chúng không khóa chi tiết implementation.
-11. Kiểm tra diff của `package-info.java` và public Java records. Đừng làm rộng `allowedDependencies` hoặc API để né lỗi khi chưa có quyết định thiết kế.
-12. Chạy Gradle/JUnit suites trong CI, xem JUnit XML để chắc test thực sự được thực thi, rồi **hoàn nguyên mọi mutation** trước khi merge.
+1. **Define the contract** per section 2: in-stock/out-of-stock/unknown-SKU branches, equality boundary, and invalid requests.
+2. Create `inventory.availability`, `@NamedInterface("availability")`, `AvailabilityApi`, `StockRequest`, and `StockQuote`.
+3. Keep `InventoryAvailabilityService` and `DemoStockLevels` inside `inventory.internal`. Consumers do not import internals.
+4. Write `InventoryAvailabilityContractTest` with `@ApplicationModuleTest(STANDALONE)` and **inject only the `AvailabilityApi` interface**.
+5. Assert full quotes at quantities 3, **5**, 6, and unknown SKU; test invalid/`null` requests by exception type.
+6. Write `CheckoutDecisionService` using the public API and `CheckoutAvailabilityIntegrationTest` with `DIRECT_DEPENDENCIES`; check real results at quantities 5/6.
+7. **Mutation A:** change `>=` to `>`. Both provider contract and consumer integration must **FAIL at the equality boundary**, while the architecture test may PASS.
+8. **Mutation B:** unknown SKU starts throwing an exception. The unknown-SKU provider contract test must FAIL; note this as a semantic change, not a refactor.
+9. **Mutation C:** checkout holds a field of type `inventory.internal.DemoStockLevels`. Java may compile, yet `ApplicationModules.verify()` must FAIL for violating the named interface.
+10. **Mutation D:** rename the internal implementation while preserving API/behavior. Contract tests **still PASS**, proving they do not lock down internal details.
+11. Review diffs of `package-info.java` and public Java records. Never widen `allowedDependencies` or APIs just to dodge errors without a design decision.
+12. Run Gradle/JUnit suites in CI, verify in JUnit XML that tests actually ran, then **revert every mutation** before merging.
 
-### Ma trận kết quả kỳ vọng
+### Expected outcome matrix
 
-| Thay đổi | Provider contract | Consumer integration | Architecture gate |
+| Change | Provider contract | Consumer integration | Architecture gate |
 | --- | --- | --- | --- |
-| Baseline hợp lệ | PASS | PASS | PASS |
-| Đổi `>=` thành `>` | **FAIL** ở stock=5/request=5 | **FAIL** ở boundary | Có thể PASS |
-| Unknown SKU không còn trả quote 0 | **FAIL** | Có thể PASS nếu không test unknown | Có thể PASS |
-| Provider trả `canFulfill=true` mọi trường hợp | **FAIL** khi thiếu hàng | **FAIL** ở request 6 | Có thể PASS |
-| Đổi tên implementation internal | PASS | PASS | PASS nếu graph giữ nguyên |
-| Checkout import `inventory.internal` | Có thể PASS | Có thể PASS | **FAIL** |
-| Xóa `@NamedInterface("availability")` | Module test có thể vẫn chạy | Model/dependency config không còn như cũ | **FAIL/lỗi model** |
-| Public API đổi signature | Có thể không compile | Có thể không compile | Không cần đợi runtime mới phát hiện |
+| Valid baseline | PASS | PASS | PASS |
+| Change `>=` to `>` | **FAIL** at stock=5/request=5 | **FAIL** at boundary | May PASS |
+| Unknown SKU stops returning quote 0 | **FAIL** | May PASS if unknown untested | May PASS |
+| Provider returns `canFulfill=true` always | **FAIL** on insufficient stock | **FAIL** at request 6 | May PASS |
+| Rename internal implementation | PASS | PASS | PASS if graph unchanged |
+| Checkout imports `inventory.internal` | May PASS | May PASS | **FAIL** |
+| Remove `@NamedInterface("availability")` | Module test may still run | Model/dependency config breaks | **FAIL / model error** |
+| Public API signature changes | May fail to compile | May fail to compile | Caught before runtime |
 
-Bảng trên là **kỳ vọng thiết kế của bài tập**, không phải kết quả đã chạy trên workspace.
+The table states **exercise design expectations**, not results executed in the workspace.
 
-### Checklist review public module API contract
+### Public module API contract review checklist
 
-- [ ] Public module API được **công bố có chủ đích**, dùng default API hoặc `@NamedInterface` phù hợp.
-- [ ] DTO/exception trong chữ ký public không làm lộ entity/repository/internal types.
-- [ ] Contract mô tả **giá trị biên, lỗi, unknown input và semantics kết quả** thay vì chỉ có happy path.
-- [ ] Provider contract test inject/call **giao diện công khai**, không phụ thuộc tên implementation.
-- [ ] Test có ít nhất một case **khi biên bằng nhau** hoặc trường hợp phân biệt rõ hai implementation khả dĩ.
-- [ ] Consumer integration test dùng **provider thật** ở luồng quan trọng; fake chỉ để cô lập logic consumer.
-- [ ] `ApplicationModules.verify()` chạy riêng để chặn dependency trái phép vào internal.
-- [ ] Nếu contract cam kết database/event/transaction, có test tích hợp cho **mốc tương ứng**.
-- [ ] Thay đổi public record/chữ ký và binary compatibility được review theo cách phân phối module.
-- [ ] CI phát hiện và chạy đủ suite, báo lỗi thật, giữ JUnit reports, không chỉ grep log.
-- [ ] Các mutation thực hành đã được hoàn nguyên; những giả định chưa kiểm tra được nêu rõ.
+- [ ] Public module API is **deliberately exposed**, using default API or appropriate `@NamedInterface`.
+- [ ] DTOs/exceptions in public signatures leak no entities, repositories, or internal types.
+- [ ] Contract documents **boundary values, errors, unknown inputs, and output semantics** rather than happy paths alone.
+- [ ] Provider contract tests inject/call **the public interface**, independent of implementation names.
+- [ ] Tests include at least one **equality-boundary** case or case clearly distinguishing plausible wrong implementations.
+- [ ] Consumer integration tests use **the real provider** on key flows; fakes only isolate consumer logic.
+- [ ] `ApplicationModules.verify()` runs separately to block unauthorized internal imports.
+- [ ] When contracts promise databases/events/transactions, integration tests cover **the corresponding milestones**.
+- [ ] Public record/signature changes and binary compatibility are reviewed according to how the module is distributed.
+- [ ] CI discovers and runs all suites, fails loudly, keeps JUnit reports, and does not rely on grepping logs.
+- [ ] Practice mutations are reverted; untested assumptions are explicitly stated.
 
-### Ghi nhớ
+### Key Takeaways
 
-**Chọn contract test khi điều bạn muốn bảo vệ là lời hứa của một public module API đối với consumer**: loại đầu vào, dữ liệu đầu ra, lỗi và ngữ nghĩa ở các trường hợp biên. Với Spring Modulith, đặt API vào package công bố hoặc `@NamedInterface`, kiểm tra provider thật bằng `@ApplicationModuleTest` và assert qua interface; dùng `DIRECT_DEPENDENCIES` để kiểm chứng luồng consumer với provider thật khi cần. Duy trì **`ApplicationModules.verify()`** như một gate cấu trúc độc lập — một dependency graph hợp lệ không chứng minh API trả kết quả đúng, và một contract test PASS không cho phép consumer import internals. Khi API có event/persistence, mở rộng bằng những integration tests tương ứng. Trong CI, mỗi claim phải có **phép kiểm tra có thể FAIL khi contract bị phá**.
+**Choose contract tests when protecting the promise of a public module API to its consumers:** accepted inputs, output data, errors, and boundary semantics. With Spring Modulith, place the API in an exposed package or `@NamedInterface`, test the real provider using `@ApplicationModuleTest` through its interface, and use `DIRECT_DEPENDENCIES` to verify consumer flows with the real provider when needed. Keep **`ApplicationModules.verify()`** as an independent structural gate — a valid dependency graph does not prove the API returns right results, and passing contract tests do not permit consumers to import internals. When APIs involve events or persistence, extend coverage with matching integration tests. In CI, every claim needs **a check capable of FAILING when the contract breaks**.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith Reference — Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

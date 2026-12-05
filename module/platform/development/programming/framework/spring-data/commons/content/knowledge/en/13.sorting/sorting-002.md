@@ -1,22 +1,22 @@
-# Thứ tự nhiều thuộc tính và cách kết hợp Sort
+# Multi-property Ordering and Combining Sort
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một kết quả truy vấn thường cần nhiều tiêu chí sắp xếp: nhóm theo loại sản phẩm, trong mỗi loại ưu tiên giá cao hơn, rồi dùng tên và định danh để phân biệt các phần tử còn bằng nhau. Spring Data Commons biểu diễn yêu cầu đó bằng một `Sort` chứa các `Sort.Order` theo thứ tự ưu tiên.
+A query result often requires multiple sorting criteria: group by product category, prioritize higher prices within each category, and then use name and identifier to distinguish tied elements. Spring Data Commons represents that requirement using a `Sort` containing `Sort.Order` instances in priority order.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc thứ tự nhiều thuộc tính theo nguyên tắc ưu tiên từ trái sang phải.
-- Tạo `Sort` có nhiều hướng tăng/giảm khác nhau.
-- Kết hợp các `Sort` mà vẫn giữ đúng chính sách ưu tiên.
-- Phân biệt nối tiêu chí, chọn mặc định và ghi đè tiêu chí.
-- Xử lý thuộc tính trùng, thêm khóa phụ và áp dụng vào truy vấn có phân trang.
+- Read multi-property ordering using the left-to-right priority principle.
+- Create `Sort` instances with mixed ascending/descending directions.
+- Combine `Sort` instances while preserving the intended priority policy.
+- Distinguish between appending criteria, choosing defaults, and overriding criteria.
+- Handle duplicate properties, add secondary tie-breaker keys, and apply sorting to paginated queries.
 
-Ví dụ sử dụng abstraction của Commons. Việc store hỗ trợ sắp xếp trên một thuộc tính, một biểu thức hoặc một kiểu truy vấn vẫn cần được xác nhận với module lưu trữ cụ thể.
+Examples use the Commons abstraction. Whether a store supports sorting on a given property, expression, or query type must still be confirmed with the specific storage module.
 
-## 1. Một Sort là một danh sách tiêu chí có thứ tự
+## 1. A Sort is an ordered list of criteria
 
-Giả sử domain sản phẩm có các thuộc tính:
+Suppose the product domain has the following properties:
 
 ```text
 Product
@@ -29,31 +29,31 @@ Product
 └── active: boolean
 ```
 
-Yêu cầu của màn hình:
+The screen requirement:
 
 ```text
-category tăng dần
-    ↓ nếu category bằng nhau
-price giảm dần
-    ↓ nếu price cũng bằng nhau
-name tăng dần
-    ↓ nếu name cũng bằng nhau
-id tăng dần
+category ascending
+    ↓ if category is equal
+price descending
+    ↓ if price is also equal
+name ascending
+    ↓ if name is also equal
+id ascending
 ```
 
-Mỗi tiêu chí chỉ được dùng khi các tiêu chí đứng trước chưa phân biệt được hai phần tử. Đây là cách so sánh theo thứ tự từ điển, không phải cộng điểm các thuộc tính hoặc sắp xếp lại độc lập nhiều lần.
+Each criterion is used only when preceding criteria have not distinguished two elements. This is lexicographical comparison, not summing property scores or independently re-sorting multiple times.
 
-Có thể viết ý định dưới dạng:
+You can write the intent as:
 
 ```text
 (category ASC, price DESC, name ASC, id ASC)
 ```
 
-Đối với một store quan hệ có mapping tương ứng, ý định có thể được chuyển thành một mệnh đề `ORDER BY` nhiều biểu thức. Với document store, module tạo cấu trúc sort phù hợp với backend. `Sort` mô tả yêu cầu, không tự thực thi sắp xếp bằng Java comparator.
+For a relational store with appropriate mapping, this intent may be translated into a multi-expression `ORDER BY` clause. For a document store, the module builds the appropriate backend sort structure. `Sort` describes the requirement; it does not execute sorting via a Java comparator.
 
-## 2. Ví dụ dữ liệu: tiêu chí đầu tiên luôn được ưu tiên
+## 2. Data example: the first criterion always takes priority
 
-Dữ liệu minh họa:
+Illustrative data:
 
 | id | category | price | name |
 | --- | --- | --- | --- |
@@ -65,31 +65,31 @@ Dữ liệu minh họa:
 | 202 | TOOL | 150 | Profiler |
 | 203 | TOOL | 150 | Debugger |
 
-Giả sử các chuỗi được so sánh theo thứ tự minh họa `BOOK` trước `TOOL`, và `Data` trước `Spring`. Áp dụng:
+Assume strings compare in the illustrative order `BOOK` before `TOOL`, and `Data` before `Spring`. Applying:
 
 ```text
 category ASC, price DESC, name ASC, id ASC
 ```
 
-thu được:
+yields:
 
-| Vị trí | id | category | price | name | Lý do chính |
+| Position | id | category | price | name | Primary reason |
 | --- | --- | --- | --- | --- | --- |
-| 1 | 103 | BOOK | 120 | Data | Trong BOOK, giá 120 đứng trước 100; Data trước Spring |
-| 2 | 104 | BOOK | 120 | Data | Bằng ba tiêu chí đầu với 103, nên so id |
-| 3 | 102 | BOOK | 120 | Spring | Cùng nhóm và giá, tên đứng sau Data |
-| 4 | 101 | BOOK | 100 | Java | Giá thấp hơn các sản phẩm BOOK còn lại |
-| 5 | 203 | TOOL | 150 | Debugger | Sau toàn bộ BOOK; trong TOOL ưu tiên giá 150 |
-| 6 | 202 | TOOL | 150 | Profiler | Cùng giá với 203, tên đứng sau Debugger |
-| 7 | 201 | TOOL | 90 | IDE | Giá thấp hơn trong nhóm TOOL |
+| 1 | 103 | BOOK | 120 | Data | Within BOOK, price 120 comes before 100; Data before Spring |
+| 2 | 104 | BOOK | 120 | Data | Tied on first three criteria with 103, so compare id |
+| 3 | 102 | BOOK | 120 | Spring | Same category and price, name comes after Data |
+| 4 | 101 | BOOK | 100 | Java | Lower price than remaining BOOK products |
+| 5 | 203 | TOOL | 150 | Debugger | After all BOOKs; within TOOL, price 150 is prioritized |
+| 6 | 202 | TOOL | 150 | Profiler | Same price as 203, name comes after Debugger |
+| 7 | 201 | TOOL | 90 | IDE | Lower price within the TOOL group |
 
-Sản phẩm TOOL giá 150 không vượt lên trên BOOK giá 100, vì category là tiêu chí chính. Nếu muốn giá quyết định trước, phải đưa `price` lên trước `category`.
+The TOOL product priced at 150 does not jump ahead of the BOOK product priced at 100, because category is the primary criterion. If you want price to decide first, `price` must be placed before `category`.
 
-Quy tắc collation, phân biệt hoa thường và giá trị null có thể làm thứ tự chuỗi thực tế khác ví dụ. Cần phân biệt nguyên tắc ưu tiên tiêu chí với quy tắc so sánh một giá trị của backend.
+Collation rules, case sensitivity, and null values can make actual string ordering differ from the example. Distinguish the criterion priority principle from the backend's value comparison rules.
 
-## 3. Tạo Sort với nhiều thuộc tính
+## 3. Creating Sort with multiple properties
 
-### 3.1. Dùng cùng một hướng cho nhiều thuộc tính
+### 3.1. Using the same direction for multiple properties
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -97,13 +97,13 @@ import org.springframework.data.domain.Sort;
 Sort alphabetical = Sort.by("category", "name", "id");
 ```
 
-Các thuộc tính trong dạng này có hướng mặc định tăng dần:
+Properties in this form default to ascending direction:
 
 ```text
 category ASC, name ASC, id ASC
 ```
 
-Khi muốn cùng một hướng giảm dần:
+When you want the same descending direction:
 
 ```java
 Sort newest = Sort.by(
@@ -113,15 +113,15 @@ Sort newest = Sort.by(
 );
 ```
 
-Ý định là:
+The intent is:
 
 ```text
 updatedAt DESC, id DESC
 ```
 
-Thứ tự chuỗi thuộc tính trong lời gọi là thứ tự ưu tiên, không phải một tập không có thứ tự.
+The order of property strings in the call is the priority order, not an unordered set.
 
-### 3.2. Dùng hướng riêng cho từng thuộc tính
+### 3.2. Using individual directions for each property
 
 ```java
 Sort catalog = Sort.by(
@@ -132,19 +132,19 @@ Sort catalog = Sort.by(
 );
 ```
 
-Dạng này biểu đạt trực tiếp yêu cầu hỗn hợp tăng/giảm. Mỗi `Order` giữ thuộc tính, hướng và những metadata liên quan của tiêu chí đó.
+This form directly expresses mixed ascending/descending requirements. Each `Order` holds the property, direction, and related metadata for that criterion.
 
-Nếu các tiêu chí được xây dựng thành một `List<Sort.Order>`, có thể dùng overload `Sort.by(listOfOrders)` tương ứng. Danh sách đầu vào vẫn phải có thứ tự đúng với chính sách mong muốn.
+If the criteria are built as a `List<Sort.Order>`, you can use the corresponding `Sort.by(listOfOrders)` overload. The input list must still match the desired priority order.
 
-### 3.3. Tên thuộc tính thuộc mô hình domain
+### 3.3. Property names belong to the domain model
 
-Trong ví dụ, `updatedAt` là tên thuộc tính domain. Nếu JPA mapping nó sang cột `updated_at`, người gọi `Sort` thông thường vẫn dùng thuộc tính domain theo hợp đồng của module.
+In the example, `updatedAt` is a domain property name. Even if JPA maps it to column `updated_at`, callers of `Sort` normally still use the domain property according to the module's contract.
 
-Không tự thay tên thuộc tính bằng tên cột, chuỗi SQL hoặc biểu thức backend rồi kỳ vọng mọi store hiểu. Đường dẫn lồng nhau, alias và biểu thức sắp xếp có quy tắc riêng theo module và loại query.
+Do not substitute column names, SQL strings, or backend expressions and expect every store to understand them. Nested paths, aliases, and sort expressions follow rules specific to each module and query type.
 
-## 4. Kết hợp bằng `.and()` là nối tiêu chí
+## 4. Combining with `.and()` appends criteria
 
-Có thể chia thứ tự thành các phần có tên:
+You can break ordering into named parts:
 
 ```java
 Sort grouping = Sort.by(Sort.Order.asc("category"));
@@ -159,71 +159,71 @@ Sort tieBreaker = Sort.by(Sort.Order.asc("id"));
 Sort finalSort = grouping.and(ranking).and(tieBreaker);
 ```
 
-Kết quả có ý nghĩa:
+The resulting meaning is:
 
 ```text
 category ASC, price DESC, name ASC, id ASC
 ```
 
-`.and()` bổ sung các tiêu chí của đối số sau những tiêu chí hiện có. Nó không làm cho hai nhóm tiêu chí có cùng độ ưu tiên, cũng không yêu cầu store tự chọn nhóm nào quan trọng hơn.
+`.and()` appends the argument's criteria after the existing criteria. It does not give both groups equal priority, nor does it ask the store to choose which group is more important.
 
-### 4.1. Phép kết hợp không giao hoán
+### 4.1. Combination is not commutative
 
 ```java
 Sort first = grouping.and(ranking);
 Sort second = ranking.and(grouping);
 ```
 
-Hai yêu cầu khác nhau:
+These are two different requests:
 
-| Biểu thức | Thứ tự |
+| Expression | Order |
 | --- | --- |
 | `grouping.and(ranking)` | `category ASC, price DESC, name ASC` |
 | `ranking.and(grouping)` | `price DESC, name ASC, category ASC` |
 
-Ở biểu thức thứ hai, mọi khác biệt về giá đã quyết định trước khi category được xét. Không thể đổi chỗ hai `Sort` chỉ vì chúng cùng chứa các thuộc tính đó.
+In the second expression, any difference in price decides before category is considered. You cannot swap two `Sort` instances simply because they contain the same set of properties.
 
-### 4.2. Có thể chia nhóm mà vẫn giữ thứ tự nối
+### 4.2. You can group while keeping concatenation order
 
-Khi cùng giữ thứ tự tiêu chí, cách đặt ngoặc để chia các nhóm không thay đổi ý định:
+As long as criterion order is preserved, parenthesization for grouping does not change the intent:
 
 ```java
 Sort a = grouping.and(ranking).and(tieBreaker);
 Sort b = grouping.and(ranking.and(tieBreaker));
 ```
 
-Điểm cần kiểm tra là thứ tự phần tử được nối, không phải hình thức có nhiều biến hay nhiều ngoặc hơn.
+What to verify is the order of concatenated elements, not whether there are more variables or parentheses.
 
-## 5. Sort có tính bất biến: cần giữ kết quả trả về
+## 5. Sort is immutable: keep the return value
 
-Các thao tác tạo hoặc điều chỉnh `Sort` trả về một giá trị biểu diễn thứ tự mới; không nên sử dụng chúng như lệnh thay đổi đối tượng tại chỗ.
+Operations that create or adjust a `Sort` return a value representing the new order; do not use them as in-place mutation commands.
 
-Ví dụ dễ sai:
+An easy mistake:
 
 ```java
 Sort sort = Sort.by("category");
 sort.and(Sort.by(Sort.Order.desc("price")));
 
-// sort vẫn chỉ biểu đạt category ASC.
+// sort still only represents category ASC.
 ```
 
-Cách dùng đúng:
+Correct usage:
 
 ```java
 Sort sort = Sort.by("category");
 sort = sort.and(Sort.by(Sort.Order.desc("price")));
 ```
 
-Hoặc tạo kết quả cuối trong một biểu thức:
+Or produce the final result in one expression:
 
 ```java
 Sort sort = Sort.by("category")
         .and(Sort.by(Sort.Order.desc("price")));
 ```
 
-Tính bất biến giúp các phần như `grouping` và `tieBreaker` được tái sử dụng mà không bị một nơi gọi thay đổi nội dung ngầm. Tuy vậy, bạn vẫn phải giữ lại hoặc trả về `Sort` mới để yêu cầu mới có hiệu lực.
+Immutability allows parts like `grouping` and `tieBreaker` to be reused without a caller silently altering their contents. However, you must retain or return the new `Sort` for the new request to take effect.
 
-### 5.1. `.ascending()` và `.descending()` tác động lên cả Sort
+### 5.1. `.ascending()` and `.descending()` affect the entire Sort
 
 ```java
 Sort mixed = Sort.by(
@@ -234,19 +234,19 @@ Sort mixed = Sort.by(
 Sort allDescending = mixed.descending();
 ```
 
-`allDescending` có ý nghĩa:
+`allDescending` means:
 
 ```text
 category DESC, price DESC
 ```
 
-Nó không chỉ thay hướng của thuộc tính cuối và cũng không có nghĩa là đảo từng hướng của thứ tự hỗn hợp. Nếu muốn giữ các hướng khác nhau, hãy tạo hoặc điều chỉnh các `Order` tương ứng có chủ đích.
+It does not change only the last property's direction, nor does it invert each direction of a mixed order. If you want to keep differing directions, intentionally create or adjust the corresponding `Order` objects.
 
-Hướng và các hint như null handling là những metadata khác nhau. Đừng mặc định đổi hướng sẽ tự thiết kế lại toàn bộ chính sách đặt null hoặc so sánh chuỗi.
+Direction and hints like null handling are separate metadata. Do not assume changing direction automatically redesigns the entire null-placement or string-comparison policy.
 
-## 6. `Sort.unsorted()` và lựa chọn mặc định
+## 6. `Sort.unsorted()` and choosing defaults
 
-`Sort.unsorted()` biểu đạt không có tiêu chí sắp xếp được yêu cầu qua đối tượng đó.
+`Sort.unsorted()` expresses that no sorting criteria are requested through that object.
 
 ```java
 Sort noPreference = Sort.unsorted();
@@ -254,11 +254,11 @@ Sort noPreference = Sort.unsorted();
 Sort byName = noPreference.and(Sort.by("name"));
 ```
 
-Ý định của `byName` là `name ASC`. Nối với một `Sort` không có tiêu chí không thêm một mức ưu tiên mới.
+The intent of `byName` is `name ASC`. Combining with a `Sort` that has no criteria adds no new priority level.
 
-`unsorted` không yêu cầu backend xáo trộn ngẫu nhiên và cũng không bảo đảm thứ tự tự nhiên ổn định. Nếu query còn có thứ tự tĩnh hoặc cơ chế khác, đối tượng unsorted không tự xóa những phần đó.
+`unsorted` does not instruct the backend to shuffle randomly, nor does it guarantee a stable natural order. If the query also has static ordering or another mechanism, an unsorted object does not automatically remove those parts.
 
-### 6.1. Mặc định khi người gọi chưa chọn thứ tự
+### 6.1. Defaulting when the caller has not chosen an order
 
 ```java
 Sort defaults = Sort.by(
@@ -269,29 +269,29 @@ Sort defaults = Sort.by(
 Sort selected = requested.isSorted() ? requested : defaults;
 ```
 
-Ở đây `requested` được giả định khác null. Khi người gọi đã chọn thứ tự, dùng lựa chọn đó; khi chưa chọn, dùng mặc định.
+Here `requested` is assumed non-null. When the caller has chosen an order, use that selection; when not chosen, use the default.
 
-Điều này khác với:
+This differs from:
 
 ```java
 Sort selected = defaults.and(requested);
 ```
 
-Biểu thức thứ hai luôn đặt `updatedAt` và `id` lên trước. Vì `id` đã phân biệt các sản phẩm trong phạm vi truy vấn, các tiêu chí người gọi thêm phía sau có thể không còn cơ hội ảnh hưởng kết quả.
+The second expression always puts `updatedAt` and `id` first. Because `id` already distinguishes products within the query scope, criteria appended afterwards by the caller may never have a chance to affect the outcome.
 
-### 6.2. Mặc định hay khóa phụ là hai chính sách khác nhau
+### 6.2. Default vs. secondary key are two distinct policies
 
-| Chính sách | Cách biểu đạt khái niệm |
+| Policy | How to express the concept |
 | --- | --- |
-| Chỉ dùng mặc định khi không có lựa chọn | Chọn `requested` hoặc `defaults` |
-| Luôn nhóm theo category rồi mới theo lựa chọn | `grouping.and(requested)` |
-| Ưu tiên lựa chọn, sau đó phân biệt các phần tử còn bằng nhau | `requested.and(tieBreaker)` |
+| Use default only when there is no selection | Choose `requested` or `defaults` |
+| Always group by category first, then apply selection | `grouping.and(requested)` |
+| Prioritize selection, then distinguish remaining ties | `requested.and(tieBreaker)` |
 
-Trước khi gọi `.and()`, cần biết bạn đang nối tiêu chí bắt buộc, tiêu chí do người gọi chọn hay một fallback thay thế. Tên biến rõ giúp tránh lẫn ba mục đích này.
+Before calling `.and()`, know whether you are appending mandatory criteria, caller-selected criteria, or a fallback replacement. Clear variable names help avoid mixing up these three purposes.
 
-## 7. Thuộc tính trùng không được ghi đè tự động
+## 7. Duplicate properties are not automatically overridden
 
-Xét:
+Consider:
 
 ```java
 Sort defaults = Sort.by(Sort.Order.asc("price"));
@@ -300,38 +300,38 @@ Sort requested = Sort.by(Sort.Order.desc("price"));
 Sort combined = defaults.and(requested);
 ```
 
-Không nên hiểu `combined` là “price giảm dần vì cấu hình sau ghi đè cấu hình trước”. `Sort.and()` nối các tiêu chí; nó không phải thao tác cập nhật một map theo tên thuộc tính.
+Do not interpret `combined` as "price descending because the later configuration overrides the earlier one." `Sort.and()` appends criteria; it is not a map update by property name.
 
-Ý định được biểu diễn có thể chứa:
+The represented intent can contain:
 
 ```text
 price ASC, price DESC
 ```
 
-Với cùng biểu thức so sánh thông thường, tiêu chí sau không đảo được quyết định của tiêu chí trước. Một store có thể có cách xử lý hoặc giới hạn riêng với tiêu chí trùng; không dựa vào đó để triển khai quy tắc ghi đè.
+With the same standard comparison expression, the later criterion cannot reverse the decision made by the earlier one. A store may have its own handling or restrictions for duplicate criteria; do not rely on that to implement override rules.
 
-### 7.1. Chọn chính sách xung đột trước
+### 7.1. Choose a conflict policy upfront
 
-Ứng dụng có thể chọn một trong những chính sách:
+The application can choose one of these policies:
 
-- Từ chối thuộc tính trùng để yêu cầu luôn rõ ràng.
-- Giữ lần xuất hiện đầu tiên.
-- Giữ cấu hình sau nhưng xác định rõ nó sẽ đứng ở vị trí ưu tiên nào.
-- Hạn chế các thuộc tính do người gọi chọn để không xung đột với tiêu chí bắt buộc.
+- Reject duplicate properties so requests remain unambiguous.
+- Keep the first occurrence.
+- Keep the later configuration, while clearly specifying which priority position it takes.
+- Restrict caller-selectable properties so they do not conflict with mandatory criteria.
 
-Đây là chính sách của ứng dụng. Commons không tự quyết định rằng lựa chọn giao diện luôn được ưu tiên hơn mặc định.
+This is an application policy. Commons does not automatically decide that UI selections always override defaults.
 
-Khi chuẩn hóa, cần giữ cả metadata của `Order` nếu muốn bảo toàn hướng, ignore-case và null handling. Chuyển mọi tiêu chí về một danh sách tên thuộc tính rồi gọi `Sort.by(names)` sẽ làm mất các hướng hỗn hợp và những metadata đã chọn.
+When normalizing, preserve the full `Order` metadata if you want to retain direction, ignore-case, and null handling. Converting all criteria to a list of property names and calling `Sort.by(names)` loses mixed directions and chosen metadata.
 
-## 8. Ví dụ chuẩn hóa Sort tại biên ứng dụng
+## 8. Example of normalizing Sort at the application boundary
 
-Chính sách minh họa:
+Illustrative policy:
 
-1. Chấp nhận một tập thuộc tính đã biết.
-2. Nếu chưa có lựa chọn, dùng `updatedAt DESC`.
-3. Từ chối thuộc tính trùng.
-4. Thêm `id ASC` khi chưa có `id`, để phân biệt các phần tử còn bằng nhau.
-5. Giữ nguyên ưu tiên và metadata của các tiêu chí hợp lệ.
+1. Accept a known set of properties.
+2. If no selection is provided, use `updatedAt DESC`.
+3. Reject duplicate properties.
+4. Add `id ASC` when `id` is not yet present, to distinguish tied elements.
+5. Preserve the priority and metadata of valid criteria.
 
 ```java
 import java.util.ArrayList;
@@ -364,12 +364,12 @@ final class ProductSortPolicy {
 
             if (!ALLOWED.contains(property)) {
                 throw new IllegalArgumentException(
-                        "Thuộc tính sắp xếp không được hỗ trợ: " + property);
+                        "Unsupported sort property: " + property);
             }
 
             if (orders.putIfAbsent(property, order) != null) {
                 throw new IllegalArgumentException(
-                        "Thuộc tính sắp xếp bị lặp: " + property);
+                        "Duplicate sort property: " + property);
             }
         }
 
@@ -380,49 +380,49 @@ final class ProductSortPolicy {
 }
 ```
 
-`LinkedHashMap` giữ thứ tự chèn, nên các `Order` hợp lệ giữ nguyên ưu tiên. `putIfAbsent` cuối cùng chỉ bổ sung `id` khi chưa xuất hiện.
+`LinkedHashMap` preserves insertion order, so valid `Order` instances retain their priority. The final `putIfAbsent` only adds `id` when it is not already present.
 
-Nếu người gọi chủ động đưa `id` lên đầu, chính sách này giữ lựa chọn đó. Khi `id` đã là duy nhất trong phạm vi kết quả, các tiêu chí sau nó thường không còn phân biệt thêm được gì. Nếu sản phẩm muốn `id` luôn chỉ là khóa phụ cuối cùng, cần định nghĩa và triển khai một chính sách khác.
+If the caller explicitly places `id` first, this policy preserves that choice. Once `id` is unique within the result scope, subsequent criteria usually cannot differentiate anything further. If the product requires `id` to always be only the final secondary key, define and implement a different policy.
 
-Danh sách cho phép là một ví dụ về hợp đồng API, không phải danh sách thuộc tính bắt buộc của Spring Data. Khi API bên ngoài dùng các tên như `moi-nhat` hoặc `gia`, có thể ánh xạ chúng sang thuộc tính domain trước khi tạo `Sort`.
+The allowed list is an example of an API contract, not a mandatory list of Spring Data properties. When an external API uses names like `newest` or `price`, map them to domain properties before constructing `Sort`.
 
-Phương thức trên chuẩn hóa thứ tự. Nó không kiểm tra rằng backend hỗ trợ mọi hint có trong `Order`; phần đó còn phải phù hợp với module và kiểu query.
+The method above normalizes ordering. It does not check whether the backend supports every hint inside `Order`; that still depends on the module and query type.
 
-## 9. Khóa phụ giúp thứ tự xác định khi phân trang
+## 9. Secondary keys make ordering deterministic during pagination
 
-Giả sử mười sản phẩm có cùng `updatedAt`. Chỉ dùng:
+Suppose ten products have the same `updatedAt`. Using only:
 
 ```text
 updatedAt DESC
 ```
 
-thì query chưa quy định thứ tự giữa mười sản phẩm đó. Backend không bắt buộc trả cùng một cách sắp xếp giữa chúng trong mọi lần thực thi.
+leaves the order among those ten products unspecified. The backend is not required to return the same ordering among them on every execution.
 
-Bổ sung một thuộc tính duy nhất trong phạm vi truy vấn:
+Adding a property that is unique within the query scope:
 
 ```text
 updatedAt DESC, id ASC
 ```
 
-giúp xác định thứ tự giữa những phần tử trùng thời điểm.
+determines the order among elements with equal timestamps.
 
-### 9.1. Khóa phụ phải đủ phân biệt trong phạm vi kết quả
+### 9.1. The secondary key must be sufficiently distinct within the result scope
 
-Nếu truy vấn đã giới hạn một tenant và `id` duy nhất trong tenant, `id` có thể đủ làm khóa phụ. Nếu truy vấn gồm nhiều tenant và `id` chỉ duy nhất nội bộ từng tenant, cần một tổ hợp khóa đủ phân biệt, chẳng hạn thêm tenant vào phần khóa phù hợp.
+If a query is already scoped to one tenant and `id` is unique within a tenant, `id` can suffice as a secondary key. If a query spans multiple tenants and `id` is only unique per tenant, you need a sufficiently distinct key combination, such as including the tenant in the appropriate key part.
 
-Không nhất thiết mọi domain đều dùng một field tên `id`. Cần chọn thuộc tính hoặc tổ hợp thuộc tính theo mô hình định danh thực tế.
+Not every domain uses a field named `id`. Choose the property or combination of properties according to the actual identity model.
 
-### 9.2. Thứ tự xác định không tạo snapshot dữ liệu
+### 9.2. Deterministic ordering does not create a data snapshot
 
-Ngay cả khi có khóa phụ duy nhất, dữ liệu thêm mới, bị xóa hoặc thay đổi giá trị sắp xếp giữa hai lần đọc vẫn có thể ảnh hưởng việc phân trang theo offset.
+Even with a unique secondary key, newly inserted, deleted, or modified data whose sort values change between two reads can still affect offset pagination.
 
-`Sort` xác định cách so sánh dữ liệu được nhìn thấy tại một lần đọc. Nó không tự giữ một snapshot xuyên nhiều request, khóa dữ liệu hoặc chuyển offset pagination thành keyset scrolling.
+`Sort` defines how to compare data visible during a single read. It does not maintain a snapshot across multiple requests, lock data, or turn offset pagination into keyset scrolling.
 
-Nếu cần tính nhất quán hoặc hiệu năng đặc biệt, hãy chọn chiến lược phân trang/scroll và khả năng transaction của store phù hợp. Khóa phụ vẫn là thành phần quan trọng của thứ tự, nhưng không giải quyết mọi vấn đề đồng thời.
+If you need special consistency or performance, choose the appropriate pagination/scroll strategy and store transaction capabilities. A secondary key remains an important part of ordering, but it does not solve all concurrency issues.
 
-## 10. Dùng với repository và Pageable
+## 10. Using with repositories and Pageable
 
-Ví dụ repository, khi store hỗ trợ:
+Repository example, when supported by the store:
 
 ```java
 import java.util.List;
@@ -442,7 +442,7 @@ interface ProductRepository extends Repository<Product, Long> {
 }
 ```
 
-Lấy danh sách:
+Fetching a list:
 
 ```java
 Sort requested = Sort.by(
@@ -456,13 +456,13 @@ List<Product> products = repository.findByTenantIdAndActiveTrue(
         tenantId, sort);
 ```
 
-Với chính sách minh họa, thứ tự cuối là:
+With the illustrative policy, the final order is:
 
 ```text
 category ASC, price DESC, id ASC
 ```
 
-Lấy một trang:
+Fetching a page:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -473,19 +473,19 @@ Page<Product> page = repository.findByTenantIdAndActiveTrue(
         tenantId, pageable);
 ```
 
-Chỉ số trang bắt đầu từ `0`; kích thước trang là `20`. `Pageable` đã mang thông tin sort nên không cần thêm một tham số `Sort` riêng vào cùng phương thức để mô tả lại thứ tự đó.
+Page index starts at `0`; page size is `20`. `Pageable` already carries sort information, so do not add a separate `Sort` parameter to the same method to repeat that order.
 
-`tenantId` và `active` là điều kiện truy vấn. `Sort` không lọc tenant, không thay thế kiểm tra quyền và không làm thay đổi phạm vi dữ liệu được phép đọc.
+`tenantId` and `active` are query predicates. `Sort` does not filter tenants, does not replace authorization checks, and does not change the scope of readable data.
 
-### Thứ tự tĩnh và thứ tự động
+### Static ordering and dynamic ordering
 
-Nếu tên derived query đã có `OrderBy...`, hoặc một truy vấn khai báo có thứ tự riêng, cần xem quy tắc kết hợp của module đang dùng. Không mặc định rằng một `Sort` truyền vào sẽ xóa hoặc ghi đè thứ tự đã có.
+If a derived query name already has `OrderBy...`, or a declared query has its own ordering, check the combination rules of the module in use. Do not assume passing a `Sort` will remove or override existing ordering.
 
-Với các yêu cầu động, tập trung chính sách ưu tiên ở một nơi thường giúp dễ đọc hơn việc rải tiêu chí trong tên phương thức, service và tham số đầu vào mà chưa xác định thứ tự cuối cùng.
+For dynamic requirements, centralizing priority policy in one place is usually easier to read than scattering criteria across method names, services, and input parameters without establishing the final order.
 
-## 11. Hướng, null handling và ignore-case thuộc từng Order
+## 11. Direction, null handling, and ignore-case belong to each Order
 
-Một `Order` có thể mang thêm yêu cầu:
+An `Order` can carry additional requests:
 
 ```java
 Sort sort = Sort.by(
@@ -495,90 +495,90 @@ Sort sort = Sort.by(
 );
 ```
 
-Các metadata không tự áp dụng đồng loạt cho mọi thuộc tính:
+Metadata does not automatically apply uniformly to every property:
 
-- Ignore-case và nulls-last trong ví dụ gắn với `name`.
-- `updatedAt` giữ hướng giảm dần và các thiết lập riêng của nó.
-- `id` là tiêu chí tăng dần cuối cùng.
+- Ignore-case and nulls-last in the example attach to `name`.
+- `updatedAt` keeps its descending direction and its own settings.
+- `id` is the final ascending criterion.
 
-Null handling là hint đối với datastore; mức hỗ trợ có thể khác nhau hoặc bị giới hạn theo loại query. Ignore-case cũng cần kiểu thuộc tính và khả năng store phù hợp. `Sort` không tự chuẩn hóa toàn bộ dữ liệu hoặc bỏ dấu tiếng Việt.
+Null handling is a hint to the datastore; support levels may vary or be restricted by query type. Ignore-case also requires suitable property types and store capabilities. `Sort` does not automatically normalize all data or remove Vietnamese diacritics.
 
-Nếu chính sách phân trang dựa vào thuộc tính nullable hoặc collation đặc biệt, cần xác minh cả dữ liệu sát biên trang. Thêm `id` không tự làm quy tắc so sánh chuỗi của hai backend trở nên giống nhau.
+If pagination policy relies on a nullable property or special collation, also verify data near page boundaries. Adding `id` does not automatically make string comparison rules identical across two backends.
 
-## 12. Hiệu năng và những tình huống cần xác minh
+## 12. Performance and scenarios to verify
 
-Thứ tự nhiều thuộc tính có thể ảnh hưởng index, công đoạn sort và lượng dữ liệu backend cần xử lý. Một index hữu ích thường cần được cân nhắc cùng điều kiện lọc, thứ tự ưu tiên và hướng của các thuộc tính, theo khả năng của store.
+Multi-property ordering can affect indexes, sort stages, and the amount of data the backend needs to process. A useful index usually needs to be evaluated alongside filter predicates, priority order, and property directions, depending on store capabilities.
 
-Không thể kết luận truy vấn nhanh chỉ vì `Sort` có một dòng code. Cũng không nên tạo index cho mọi tổ hợp sắp xếp mà chưa biết các đường truy vấn quan trọng.
+You cannot conclude a query is fast just because `Sort` is one line of code. Nor should you create indexes for every sort combination before knowing the critical query paths.
 
-Các ca dữ liệu có ích:
+Helpful data cases:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Khác tiêu chí đầu, tiêu chí sau có vẻ thuận lợi hơn | Tiêu chí đầu vẫn quyết định |
-| Bằng tiêu chí đầu | Tiêu chí thứ hai được dùng đúng hướng |
-| Bằng mọi tiêu chí nghiệp vụ | Khóa phụ phân biệt các phần tử |
-| Thuộc tính xuất hiện hai lần | Chính sách chuẩn hóa xử lý đúng |
-| Người gọi không chọn thứ tự | Fallback được chọn, không bị nối sai ưu tiên |
-| Người gọi đã chọn thứ tự | Tiêu chí mặc định không vô tình chiếm vị trí chính |
-| Có null hoặc khác hoa thường | Hành vi backend đúng hợp đồng |
-| Dữ liệu nằm sát ranh giới hai trang | Thứ tự giữa phần tử trùng giá trị được quy định |
-| Có thay đổi dữ liệu giữa các lần đọc | Đánh giá riêng giới hạn nhất quán của cách phân trang |
+| Different first criterion, later criterion looks more favorable | First criterion still decides |
+| Equal on first criterion | Second criterion is applied in the right direction |
+| Equal on all business criteria | Secondary key distinguishes elements |
+| Property appears twice | Normalization policy handles it properly |
+| Caller chose no order | Fallback is selected, not appended with wrong priority |
+| Caller chose an order | Default criteria do not accidentally take primary position |
+| Null values or differing letter cases exist | Backend behavior matches the contract |
+| Data sits near a boundary between two pages | Ordering among tied elements is well-defined |
+| Data changes between reads | Separately evaluate consistency limits of the pagination approach |
 
-Các kiểm tra này tập trung vào ý nghĩa thứ tự. Việc parser hoặc repository chấp nhận tên thuộc tính mới chỉ là một phần của hợp đồng.
+These checks focus on ordering semantics. Whether the parser or repository accepts property names is only part of the contract.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-check exercises
 
-### Bài 1: Ưu tiên từ trái sang phải
+### Exercise 1: Left-to-right priority
 
-Với `category ASC, price DESC`, sản phẩm TOOL giá 150 có chắc đứng trước BOOK giá 100 không?
+With `category ASC, price DESC`, does a TOOL product priced at 150 definitely appear before a BOOK product priced at 100?
 
-**Gợi ý đáp án:** Không. Khi category khác nhau, tiêu chí category quyết định trước. Giá chỉ được dùng khi category bằng nhau.
+**Answer hint:** No. When categories differ, the category criterion decides first. Price is only used when categories are equal.
 
-### Bài 2: Nối có phải ghi đè không?
+### Exercise 2: Is appending an override?
 
 ```java
 Sort sort = Sort.by(Sort.Order.asc("price"))
         .and(Sort.by(Sort.Order.desc("price")));
 ```
 
-Có nên coi kết quả là `price DESC` vì tiêu chí sau mới hơn không?
+Should the result be treated as `price DESC` because the later criterion is newer?
 
-**Gợi ý đáp án:** Không. `.and()` nối tiêu chí, không ghi đè theo thuộc tính. Ứng dụng cần một chính sách xung đột rõ ràng.
+**Answer hint:** No. `.and()` appends criteria; it does not override by property. The application needs an explicit conflict policy.
 
-### Bài 3: Bỏ qua kết quả trả về
+### Exercise 3: Ignoring the return value
 
 ```java
 Sort sort = Sort.by("name");
 sort.and(Sort.by("id"));
 ```
 
-Biến `sort` đã chứa thêm `id` chưa?
+Does the `sort` variable now include `id`?
 
-**Gợi ý đáp án:** Chưa. Cần giữ kết quả trả về, chẳng hạn `sort = sort.and(Sort.by("id"))`.
+**Answer hint:** Not yet. You must keep the return value, such as `sort = sort.and(Sort.by("id"))`.
 
-### Bài 4: Mặc định và lựa chọn người dùng
+### Exercise 4: Default and user selection
 
-Mặc định là `updatedAt DESC, id ASC`; người dùng chọn `price ASC`. Nếu mục tiêu là người dùng được ưu tiên và chỉ dùng mặc định khi chưa có lựa chọn, có nên dùng `defaults.and(requested)` không?
+The default is `updatedAt DESC, id ASC`; the user chooses `price ASC`. If the goal is to prioritize the user's choice and only use the default when no selection exists, should you use `defaults.and(requested)`?
 
-**Gợi ý đáp án:** Không. Cần chọn requested khi có tiêu chí, nếu không mới chọn defaults. Sau đó bổ sung khóa phụ theo chính sách và tránh thuộc tính trùng.
+**Answer hint:** No. Choose `requested` when it has criteria, otherwise choose `defaults`. Then append the secondary key according to policy and avoid duplicate properties.
 
-### Bài 5: Thứ tự hỗn hợp
+### Exercise 5: Mixed ordering
 
-Một `Sort` là `category ASC, price DESC`. Gọi `.descending()` có tạo ra `category DESC, price ASC` không?
+A `Sort` is `category ASC, price DESC`. Does calling `.descending()` produce `category DESC, price ASC`?
 
-**Gợi ý đáp án:** Không. `.descending()` đặt hướng giảm dần cho các tiêu chí, nên kết quả là `category DESC, price DESC`.
+**Answer hint:** No. `.descending()` sets descending direction for all criteria, so the result is `category DESC, price DESC`.
 
-### Bài 6: Khóa phụ và dữ liệu thay đổi
+### Exercise 6: Secondary keys and changing data
 
-Đã thêm `id` duy nhất sau `updatedAt`. Có thể kết luận mọi request phân trang sẽ nhìn thấy cùng một snapshot dù có sản phẩm được cập nhật không?
+A unique `id` has been added after `updatedAt`. Can you conclude every paginated request will see the same snapshot even if products are updated?
 
-**Gợi ý đáp án:** Không. Khóa phụ quy định thứ tự giữa phần tử trùng giá trị. Snapshot và thay đổi đồng thời thuộc hợp đồng transaction/cách phân trang của store.
+**Answer hint:** No. A secondary key defines ordering among elements with equal values. Snapshots and concurrent changes belong to the store's transaction/pagination contract.
 
-## Những điểm cần nhớ
+## Key Takeaways
 
-- `Sort` chứa một danh sách tiêu chí có ưu tiên: tiêu chí bên trái được xét trước.
-- `.and()` nối thứ tự và trả một giá trị Sort; nó không ghi đè thuộc tính hoặc sửa đối tượng tại chỗ.
-- Chọn fallback, nối tiêu chí bắt buộc và thêm khóa phụ là ba chính sách cần phân biệt.
-- Giữ nguyên các `Order` khi cần bảo toàn hướng và metadata; xử lý thuộc tính trùng ở tầng chính sách ứng dụng.
-- Khóa phụ duy nhất giúp thứ tự xác định, còn hiệu năng, null handling và tính nhất quán qua nhiều trang vẫn phụ thuộc store cùng cách truy vấn.
+- `Sort` holds a prioritized list of criteria: leftmost criteria are evaluated first.
+- `.and()` appends ordering and returns a Sort value; it does not override properties or mutate objects in place.
+- Choosing a fallback, appending mandatory criteria, and adding a secondary key are three distinct policies to keep separate.
+- Preserve `Order` instances when directions and metadata must be retained; handle duplicate properties at the application policy layer.
+- A unique secondary key makes ordering deterministic, while performance, null handling, and cross-page consistency still depend on the store and query method.

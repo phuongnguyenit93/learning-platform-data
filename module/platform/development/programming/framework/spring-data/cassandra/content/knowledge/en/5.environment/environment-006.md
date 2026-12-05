@@ -1,53 +1,53 @@
-# Địa chỉ kết nối, cổng và local datacenter trong Spring Data Cassandra
+# Contact Points, Port, and Local Datacenter in Spring Data Cassandra
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Goals
 
-Để dùng **Spring Data Cassandra** truy cập Apache Cassandra bằng entity mapping, repository, `CassandraTemplate` hoặc truy vấn CQL, ứng dụng phải kết nối được tới cluster trước tiên. Ba thông tin thường gây nhầm lẫn nhất là **địa chỉ kết nối (contact points)**, **cổng native transport** và **local datacenter**. Chúng liên quan với nhau nhưng đảm nhiệm các vai trò khác nhau:
+To use **Spring Data Cassandra** to access Apache Cassandra via entity mapping, repositories, `CassandraTemplate`, or CQL queries, the application must first connect to the cluster. The three most commonly confused settings are **contact points**, **native transport port**, and **local datacenter**. They are related but play distinct roles:
 
-- **Contact points:** những địa chỉ node Cassandra mà Java driver có thể liên hệ khi khởi tạo và khám phá cluster.
-- **Port:** cổng mạng mà dịch vụ **CQL native protocol** lắng nghe, thường là **9042** theo cấu hình mặc định.
-- **Local datacenter:** tên datacenter của Cassandra mà driver sử dụng làm khu vực ưu tiên để gửi yêu cầu theo chính sách định tuyến phù hợp.
+- **Contact points:** the Cassandra node addresses the Java driver can reach during initialization and cluster discovery.
+- **Port:** the network port where the **CQL native protocol** service listens, typically **9042** by default.
+- **Local datacenter:** the Cassandra datacenter name the driver uses as its preferred region for routing requests under its load-balancing policy.
 
-Bài này hướng dẫn xác định ba giá trị từ môi trường thực tế, khai báo trong ứng dụng Spring Boot, phân biệt địa chỉ giữa máy host, container và máy chủ từ xa, đồng thời xử lý các lỗi kết nối phổ biến. Sau bài học, bạn nên tự giải thích được vì sao ứng dụng có thể ping một node nhưng vẫn không truy cập Cassandra thành công, hoặc vì sao đổi địa chỉ kết nối không giải quyết được lỗi khai báo local datacenter.
+This lesson guides you through finding these three values from the real environment, declaring them in a Spring Boot application, distinguishing addresses across host machines, containers, and remote servers, and troubleshooting common connection failures. After this lesson, you should be able to explain why an application can ping a node yet still fail to access Cassandra, or why changing the contact point address does not fix a misconfigured local datacenter.
 
-## 2. Một yêu cầu CQL đi từ ứng dụng tới Cassandra như thế nào?
+## 2. How Does a CQL Request Travel from the Application to Cassandra?
 
-Ứng dụng Spring Data Cassandra sử dụng **Java driver** để tạo phiên làm việc tới cluster. Khi khởi tạo, driver liên hệ một hoặc vài contact points, tìm hiểu metadata và những node khác, sau đó chọn node phù hợp làm **coordinator** cho từng yêu cầu.
+A Spring Data Cassandra application uses the **Java driver** to create a session to the cluster. Upon initialization, the driver contacts one or more contact points, learns cluster metadata and other nodes, and then picks an appropriate node as the **coordinator** for each request.
 
 ~~~mermaid
 flowchart LR
     A[Spring Boot: repository / CassandraTemplate] --> B[Java driver: CqlSession]
-    B -->|Kết nối khởi tạo| C[Contact point: Node A, TCP 9042]
-    C -.->|Metadata cluster| B
-    B -->|Truy vấn về sau| D[Node B: coordinator]
-    B -->|Truy vấn về sau| E[Node C: coordinator]
-    D --> F[Replica dữ liệu theo partition key]
+    B -->|Initial connection| C[Contact point: Node A, TCP 9042]
+    C -.->|Cluster metadata| B
+    B -->|Subsequent queries| D[Node B: coordinator]
+    B -->|Subsequent queries| E[Node C: coordinator]
+    D --> F[Data replicas by partition key]
     E --> F
 ~~~
 
-Sơ đồ mang tính khái niệm: contact point ban đầu cũng có thể trở thành coordinator, và node thực tế được chọn phụ thuộc driver, topology, trạng thái kết nối cùng cấu hình. Driver có thể gửi các truy vấn kế tiếp đến node **không nằm trong danh sách contact points**, miễn là node đó đã được khám phá và ứng dụng có thể kết nối tới địa chỉ node được quảng bá.
+The diagram is conceptual: an initial contact point can also serve as a coordinator, and the actual chosen node depends on the driver, topology, connection state, and configuration. The driver can send subsequent queries to nodes **not listed in contact points**, as long as those nodes were discovered and the application can reach their advertised addresses.
 
-**Điểm mấu chốt:** contact points dùng để **đi vào cluster và tìm hiểu topology**, không phải danh sách cố định của những node duy nhất được phép nhận truy vấn, và cũng không phải cấu hình xác định partition key hay replica.
+**Key takeaway:** contact points are used to **enter the cluster and discover topology**, not as an exclusive allowlist of the only nodes permitted to handle queries, nor as a setting that determines partition keys or replicas.
 
-## 3. Contact points: nên khai báo địa chỉ nào?
+## 3. Contact Points: Which Addresses Should You Declare?
 
-### 3.1. Một contact point là gì?
+### 3.1. What Is a Contact Point?
 
-Contact point là **hostname hoặc địa chỉ IP** của node Cassandra mà tiến trình ứng dụng thực sự có thể kết nối qua giao thức CQL. Ví dụ:
+A contact point is a **hostname or IP address** of a Cassandra node that the application process can actually reach over the CQL protocol. Examples:
 
-| Nơi chạy Spring Boot | Địa chỉ có thể phù hợp | Điều kiện |
+| Where Spring Boot Runs | Suitable Address | Conditions |
 | --- | --- | --- |
-| Ứng dụng chạy trực tiếp trên máy có Cassandra local | `127.0.0.1` | Cassandra mở native transport trên interface/port phù hợp với kết nối loopback |
-| Spring Boot chạy trên host, Cassandra chạy trong container | `127.0.0.1` với port đã publish ra host | Container phải publish cổng 9042 (hoặc cổng host tương ứng) |
-| Spring Boot và Cassandra chạy trong cùng mạng Docker Compose | Tên service, ví dụ `cassandra` | Hai container phải phân giải tên nhau và có kết nối mạng tới cổng container |
-| Spring Boot chạy ở máy khác trong mạng nội bộ | DNS/IP có thể định tuyến, ví dụ `cassandra-a.internal` | Firewall, DNS, địa chỉ node được quảng bá và chính sách truy cập phải đúng |
-| Ứng dụng chạy trong Kubernetes | Địa chỉ service/headless service hoặc endpoint theo cấu hình driver/operator | Các node Cassandra mà driver khám phá phải tiếp tục kết nối được từ Pod ứng dụng |
+| App runs directly on the machine hosting local Cassandra | `127.0.0.1` | Cassandra listens for native transport on an interface/port accepting loopback connections |
+| Spring Boot runs on host, Cassandra runs in a container | `127.0.0.1` with host-published port | Container must publish port 9042 (or the mapped host port) |
+| Spring Boot and Cassandra run on the same Docker Compose network | Service name, e.g., `cassandra` | Both containers must resolve each other's names and have network connectivity to the container port |
+| Spring Boot runs on another machine on an internal network | Routable DNS/IP, e.g., `cassandra-a.internal` | Firewall, DNS, advertised node addresses, and access policies must be valid |
+| App runs in Kubernetes | Service/headless service address or endpoint per driver/operator config | Cassandra nodes discovered by the driver must also be reachable from the application Pod |
 
-**`localhost` luôn chỉ máy hoặc network namespace của chính tiến trình ứng dụng.** Nếu Spring Boot chạy trong container riêng, `127.0.0.1` chỉ container Spring Boot, không phải container Cassandra. Đây là một trong những nguyên nhân phổ biến của lỗi “chạy CQL trên host được nhưng ứng dụng không kết nối”.
+**`localhost` always refers to the machine or network namespace of the application process itself.** If Spring Boot runs in its own container, `127.0.0.1` points to the Spring Boot container, not the Cassandra container. This is a common cause of "CQL works on the host, but the application cannot connect."
 
-### 3.2. Tại sao nên có nhiều contact points?
+### 3.2. Why Include Multiple Contact Points?
 
-Trong cluster nhiều node, danh sách nhiều contact points giúp driver vẫn có cơ hội khám phá cluster khi một node ban đầu bị lỗi:
+In a multi-node cluster, listing multiple contact points gives the driver a way to discover the cluster even if one initial node is down:
 
 ~~~yaml
 spring:
@@ -61,87 +61,87 @@ spring:
     keyspace-name: app_ks
 ~~~
 
-Ví dụ sử dụng nhóm thuộc tính **`spring.cassandra`** trong các thế hệ Spring Boot hiện đại. Tên miền, datacenter và keyspace đều là ví dụ minh họa, không phải giá trị mặc định phải dùng.
+This example uses the **`spring.cassandra`** property group in modern Spring Boot generations. Domain names, datacenter, and keyspace are illustrative examples, not mandatory defaults.
 
-Ba contact points **không** có nghĩa mỗi truy vấn sẽ được gửi đến cả ba node. Java driver lựa chọn coordinator theo chính sách định tuyến và metadata. Cũng không cần liệt kê mọi node trong một cluster lớn: cần đủ endpoint tin cậy, có thể tiếp cận, phù hợp với cách driver khám phá topology.
+Three contact points do **not** mean every query is sent to all three nodes. The Java driver selects a coordinator according to routing policies and metadata. Nor do you need to list every node in a large cluster: provide enough reliable, reachable endpoints suited to how the driver discovers topology.
 
-### 3.3. Contact points khác seed nodes và coordinator
+### 3.3. Contact Points vs. Seed Nodes and Coordinators
 
-| Khái niệm | Ai sử dụng? | Vai trò |
+| Concept | Used By | Role |
 | --- | --- | --- |
-| **Contact points** | Java driver ở phía ứng dụng | Liên lạc ban đầu để khám phá cluster |
-| **Seeds** | Các tiến trình Cassandra | Giúp các node tìm nhau thông qua Gossip khi tham gia cluster |
-| **Coordinator** | Cassandra xử lý từng request | Nhận và điều phối một yêu cầu đọc/ghi tới các replica |
-| **Replica** | Cassandra lưu dữ liệu | Chứa bản sao partition theo replication strategy |
+| **Contact points** | Application-side Java driver | Initial contact to discover the cluster |
+| **Seeds** | Cassandra processes | Help nodes find each other via Gossip when joining the cluster |
+| **Coordinator** | Cassandra handling each request | Receives and coordinates a read/write request across replicas |
+| **Replica** | Cassandra storing data | Holds a partition copy according to the replication strategy |
 
-Contact point **không phải seed bắt buộc**, cũng không nhất thiết là coordinator cho mọi truy vấn. Thay contact points của ứng dụng không tự thay topology hay replication factor của Cassandra.
+A contact point is **not required to be a seed node**, nor is it necessarily the coordinator for every query. Changing the application's contact points does not alter Cassandra's topology or replication factor.
 
-## 4. Cổng kết nối: native transport và những cổng khác
+## 4. Port: Native Transport vs. Other Ports
 
-Cassandra hỗ trợ giao thức **CQL native transport** để client gửi các truy vấn. Cổng thông dụng là **9042/TCP**, nhưng giá trị thực tế có thể được thay đổi trong cấu hình server hoặc được ánh xạ sang cổng khác qua container, proxy hay dịch vụ hạ tầng.
+Cassandra exposes the **CQL native transport** protocol for clients to send queries. The standard port is **9042/TCP**, though the actual value may be customized in server configuration or mapped to another port through containers, proxies, or infrastructure services.
 
-| Cổng thường gặp | Mục đích | Spring Data Cassandra có dùng làm cổng CQL không? |
+| Common Port | Purpose | Does Spring Data Cassandra Use It as the CQL Port? |
 | --- | --- | --- |
-| **9042/TCP** | Native transport/CQL client | **Có**, nếu server đang lắng nghe tại đây |
-| **7000/TCP** | Giao tiếp giữa các node Cassandra trong những cấu hình phổ biến | **Không** |
-| **7001/TCP** | Giao tiếp internode có mã hóa ở một số cấu hình/phiên bản | **Không** |
-| **7199/TCP** | JMX, thường dùng cho công cụ quản trị như `nodetool` | **Không** |
+| **9042/TCP** | Native transport / CQL clients | **Yes**, if the server is listening here |
+| **7000/TCP** | Internode communication between Cassandra nodes in common configs | **No** |
+| **7001/TCP** | Encrypted internode communication in certain configs/versions | **No** |
+| **7199/TCP** | JMX, commonly used by admin tools like `nodetool` | **No** |
 
-Không nên tự chuyển `spring.cassandra.port` sang 7000 hoặc 7199 khi gặp lỗi kết nối; các cổng đó phục vụ những giao thức khác. Khi dùng TLS cho kết nối CQL, cổng thực tế **phụ thuộc cấu hình máy chủ hoặc dịch vụ được quản lý**; không có một cổng TLS chung bắt buộc cho mọi môi trường.
+Do not switch `spring.cassandra.port` to 7000 or 7199 when hitting connection errors; those ports serve different protocols. When using TLS for CQL connections, the actual port **depends on server or managed-service configuration**; there is no single universal TLS port across all environments.
 
-### 4.1. Phân biệt cổng bên ngoài và bên trong container
+### 4.1. Distinguishing External vs. Internal Container Ports
 
-Giả sử chạy Cassandra với ánh xạ cổng:
+Suppose Cassandra runs with port mapping:
 
 ~~~bash
 docker run --name cassandra-lab -p 19042:9042 -d cassandra
 ~~~
 
-Khi container đã khởi động và Cassandra sẵn sàng:
+Once the container is up and Cassandra is ready:
 
-- Ứng dụng chạy **trên máy host** có thể kết nối tới `127.0.0.1:19042`.
-- Ứng dụng chạy **cùng mạng Docker với Cassandra** thường dùng địa chỉ container/service và **cổng container 9042**; không dùng `19042` nếu đang kết nối nội bộ trực tiếp.
-- Ánh xạ `19042:9042` chỉ chuyển tiếp kết nối ở ranh giới host/container, không thay đổi cổng native transport lắng nghe bên trong Cassandra.
+- Applications running **on the host machine** can connect to `127.0.0.1:19042`.
+- Applications running on the **same Docker network as Cassandra** typically use the container/service address and **container port 9042**; do not use `19042` when connecting directly over the internal network.
+- Mapping `19042:9042` only forwards traffic at the host/container boundary; it does not change the native transport port listening inside Cassandra.
 
-Lệnh minh họa không cấu hình tên datacenter hay keyspace. Cần kiểm tra các giá trị đó trước khi đặt chúng vào ứng dụng.
+The illustrative command does not configure datacenter or keyspace names. Verify those values before placing them into the application.
 
-### 4.2. Kiểm tra tầng mạng trước khi điều tra CQL
+### 4.2. Checking the Network Layer Before Investigating CQL
 
-Trên máy có thể truy cập endpoint:
+On a machine with access to the endpoint:
 
 ~~~bash
-# Nếu có cqlsh và máy chủ cho phép kết nối không yêu cầu TLS đặc biệt:
+# If cqlsh is available and the server allows connections without special TLS:
 cqlsh cassandra-a.internal 9042
 
-# Linux/macOS: chỉ kiểm tra TCP socket có thể tiếp cận
+# Linux/macOS: test only whether the TCP socket is reachable
 nc -vz cassandra-a.internal 9042
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Test-NetConnection cassandra-a.internal -Port 9042
 ~~~
 
-**TCP mở không đồng nghĩa truy vấn CQL đã chạy thành công.** Các bước sau vẫn có thể thất bại do TLS, xác thực, tương thích giao thức hoặc chọn sai local datacenter. Ngược lại, `cqlsh` từ máy host thành công không chứng minh container chạy ứng dụng có cùng khả năng định tuyến tới mọi node.
+**An open TCP port does not mean CQL queries will succeed.** Subsequent steps can still fail due to TLS, authentication, protocol compatibility, or choosing the wrong local datacenter. Conversely, `cqlsh` working from the host does not prove an application container has the same network reachability to all nodes.
 
-## 5. Local datacenter: tên gì và lấy ở đâu?
+## 5. Local Datacenter: What Is Its Name and Where Do You Get It?
 
-### 5.1. Datacenter là khái niệm logic của Cassandra
+### 5.1. Datacenter Is a Cassandra Logical Concept
 
-Một Cassandra cluster có thể gồm một hoặc nhiều **datacenter** (DC). Tên DC được xác định theo cấu hình topology/snitch của các node; đây là thông tin cluster, **không phải chuỗi do ứng dụng tự đặt**. Ví dụ một cluster có hai DC tên `dc1` và `dc2`; cluster khác có thể đặt `datacenter1` hoặc `hcm-prod`. Tên thực tế phải được xác minh.
+A Cassandra cluster can span one or more **datacenters** (DCs). DC names are determined by the nodes' topology/snitch configuration; this is cluster metadata, **not an arbitrary string chosen by the application**. For example, one cluster may have two DCs named `dc1` and `dc2`; another may use `datacenter1` or `hcm-prod`. Always verify the actual name.
 
-**Local datacenter** của Java driver là DC mà ứng dụng ưu tiên sử dụng theo chính sách định tuyến có nhận thức DC. Nó thường được chọn cùng vùng mạng/khu vực triển khai với ứng dụng nhằm giảm truy cập liên vùng và phù hợp kế hoạch replica/consistency. Chữ “local” **không tự có nghĩa là localhost**, và việc đổi nó **không di chuyển dữ liệu hay đổi DC của Cassandra**.
+The Java driver's **local datacenter** is the DC the application prefers under a DC-aware routing policy. It is usually chosen to match the network zone/deployment region of the application to minimize cross-region hops and align with replica/consistency plans. The word "local" **does not automatically mean localhost**, and changing it **does not move data or change Cassandra's DC**.
 
-### 5.2. Cách tìm local datacenter thực tế
+### 5.2. How to Find the Actual Local Datacenter
 
-Nếu có quyền trên một node Cassandra:
+If you have access to a Cassandra node:
 
 ~~~bash
 nodetool status
 ~~~
 
-Đầu ra có thể chứa đoạn tương tự:
+Output may contain a section like:
 
 ~~~text
 Datacenter: dc1
@@ -153,26 +153,26 @@ UN  10.0.0.11    ...        ...     ...    ...      rack1
 UN  10.0.0.12    ...        ...     ...    ...      rack2
 ~~~
 
-Hoặc từ phiên `cqlsh` đang kết nối đến một node:
+Or from a `cqlsh` session connected to a node:
 
 ~~~sql
 SELECT data_center, rack FROM system.local;
 ~~~
 
-Truy vấn `system.local` trả về DC/rack của **node đang phục vụ phần thông tin cục bộ đó**, không tự cho biết datacenter thích hợp nhất cho mọi ứng dụng nếu cluster có nhiều DC. Phải đối chiếu với topology thực tế và vùng triển khai của ứng dụng.
+Querying `system.local` returns the DC/rack of **the specific node serving that local info**, which does not by itself tell you the best datacenter for every application in a multi-DC cluster. Cross-check against full cluster topology and where the application is deployed.
 
-**Ví dụ:** nếu `nodetool status` cho thấy nhóm node ứng dụng cần dùng thuộc `Datacenter: dc1` thì cấu hình driver chọn `local-datacenter: dc1`. Đừng đoán bằng tên keyspace, địa chỉ IP, host name hay tên region của cloud; các giá trị có thể không giống tên DC thực tế.
+**Example:** if `nodetool status` shows the node group the application needs belongs to `Datacenter: dc1`, configure the driver with `local-datacenter: dc1`. Do not guess from keyspace names, IP addresses, hostnames, or cloud region names; those values may not match the actual DC name.
 
-### 5.3. Local DC, replication và consistency level
+### 5.3. Local DC, Replication, and Consistency Level
 
-Giả sử một cluster có hai datacenter:
+Suppose a cluster has two datacenters:
 
-| DC | Số node | Replication factor của `app_ks` | Ứng dụng |
+| DC | Node Count | Replication Factor of `app_ks` | Application |
 | --- | ---: | ---: | --- |
-| `dc1` | 3 | 3 | API chạy gần các node ở `dc1` |
-| `dc2` | 3 | 3 | API dự phòng chạy gần các node ở `dc2` |
+| `dc1` | 3 | 3 | API running near nodes in `dc1` |
+| `dc2` | 3 | 3 | Standby API running near nodes in `dc2` |
 
-Với keyspace dùng `NetworkTopologyStrategy`:
+With a keyspace using `NetworkTopologyStrategy`:
 
 ~~~sql
 CREATE KEYSPACE app_ks
@@ -183,17 +183,17 @@ WITH replication = {
 };
 ~~~
 
-Nếu ứng dụng chủ yếu hoạt động tại `dc1`, local datacenter thường được chọn là `dc1`. Khi chọn consistency level `LOCAL_QUORUM`, Cassandra đánh giá quorum **trong DC local của coordinator/operation theo quy tắc consistency**, thay vì yêu cầu quorum trên tổng số replica của cả hai datacenter. Với RF = 3 tại DC đó, local quorum cần **2 replica** phản hồi phù hợp.
+If the application operates primarily in `dc1`, local datacenter is typically set to `dc1`. When using consistency level `LOCAL_QUORUM`, Cassandra evaluates quorum **within the local DC of the coordinator/operation per consistency rules**, rather than requiring quorum across total replicas in both datacenters. With RF = 3 in that DC, local quorum requires **2 replicas** to respond appropriately.
 
-**Hai cấu hình có trách nhiệm riêng:** `spring.cassandra.local-datacenter` hướng dẫn **client** chọn node theo DC, còn replication factor trong keyspace hướng dẫn **Cassandra** lưu các bản sao dữ liệu ở đâu. Việc chọn local DC không tự tăng/giảm RF và không tự bảo đảm độ nhất quán mạnh của mọi truy vấn.
+**Two configurations have separate responsibilities:** `spring.cassandra.local-datacenter` instructs the **client** which DC's nodes to prefer, whereas the keyspace's replication factor instructs **Cassandra** where to store data copies. Setting a local DC does not automatically raise/lower RF or guarantee strong consistency for all queries.
 
-Nếu nhập sai DC, tùy driver và topology, ứng dụng có thể không khởi tạo được phiên, không chọn được node phù hợp hoặc gặp lỗi liên quan metadata/định tuyến. Khi đó cần xác minh tên DC thực tế và khả năng truy cập các node, thay vì tăng timeout ngay lập tức.
+If you enter the wrong DC, depending on the driver and topology, the application may fail to initialize a session, find no eligible nodes, or hit metadata/routing errors. Verify the actual DC name and node reachability rather than immediately increasing timeouts.
 
-## 6. Cấu hình trong Spring Boot và Java driver
+## 6. Configuration in Spring Boot and the Java Driver
 
-### 6.1. Spring Boot: một node local để học
+### 6.1. Spring Boot: Single Local Node for Learning
 
-Ví dụ với Cassandra local có DC tên **`datacenter1`** và keyspace `lab_ks` đã được tạo:
+Example with local Cassandra having DC **`datacenter1`** and keyspace `lab_ks` already created:
 
 ~~~yaml
 spring:
@@ -205,20 +205,20 @@ spring:
     keyspace-name: lab_ks
 ~~~
 
-Các giá trị ở đây **chỉ là ví dụ**. Một môi trường Cassandra khác có thể dùng `dc1`; cần kiểm tra bằng `nodetool`/`system.local`. Keyspace là không gian lưu trữ các bảng CQL, khác với tên DC và không quyết định địa chỉ mạng.
+The values here are **examples only**. Another Cassandra environment might use `dc1`; verify with `nodetool`/`system.local`. A keyspace is the storage namespace for CQL tables, distinct from the DC name, and does not determine network addresses.
 
-Ứng dụng Spring Boot thường thêm dependency `spring-boot-starter-data-cassandra` và để auto-configuration tạo kết nối phù hợp với properties. Repository và `CassandraTemplate` sử dụng hạ tầng kết nối đã cấu hình; không cần tự tạo mỗi API một kết nối riêng.
+A Spring Boot application typically adds the `spring-boot-starter-data-cassandra` dependency and lets auto-configuration create the connection from properties. Repositories and `CassandraTemplate` share this configured connection infrastructure; you do not create a separate connection per API.
 
-### 6.2. Các thế hệ Spring Boot có tên property khác nhau
+### 6.2. Different Spring Boot Generations Use Different Property Prefixes
 
-| Môi trường | Nhóm property phổ biến | Lưu ý |
+| Environment | Common Property Group | Notes |
 | --- | --- | --- |
-| **Spring Boot 3.x** | `spring.cassandra.*` | Các ví dụ trong bài dùng nhóm này |
-| **Spring Boot 2.x, gồm nhiều ứng dụng 2.7** | `spring.data.cassandra.*` | Chuyển prefix theo phiên bản đang chạy; tránh trộn hai nhóm |
-| **Java driver sử dụng trực tiếp** | `CqlSession.builder()` hoặc cấu hình driver riêng | Cần khai báo contact points và local DC theo API/version của driver |
-| **Cassandra dịch vụ được quản lý** | Phụ thuộc provider: bundle, endpoint, TLS/authentication | Hướng dẫn của provider có thể thay cách khai báo contact points |
+| **Spring Boot 3.x** | `spring.cassandra.*` | Examples in this article use this group |
+| **Spring Boot 2.x, including many 2.7 apps** | `spring.data.cassandra.*` | Match the prefix to the running version; avoid mixing the two groups |
+| **Java driver used directly** | `CqlSession.builder()` or driver config file | Must supply contact points and local DC per driver API/version |
+| **Managed Cassandra services** | Depends on provider: bundle, endpoint, TLS/authentication | Provider guides may change how contact points are supplied |
 
-Ví dụ dùng **Java driver 4.x** trực tiếp ở một ứng dụng không dựa vào auto-configuration:
+Example using **Java driver 4.x** directly in an application not relying on auto-configuration:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -237,11 +237,11 @@ public class ConnectionExample {
 }
 ~~~
 
-Đây là **ví dụ Java driver độc lập**, không phải cấu hình đồng thời với Spring Boot ở trên. Trong Spring Boot, ưu tiên để auto-configuration quản lý `CqlSession` và vòng đời tài nguyên trừ khi có yêu cầu rõ ràng phải tự tạo bean. API và thư viện driver cụ thể có thể khác theo tổ hợp phiên bản.
+This is a **standalone Java driver example**, not meant to be configured simultaneously alongside the Spring Boot setup above. In Spring Boot, prefer letting auto-configuration manage `CqlSession` and resource lifecycles unless there is an explicit need to build the bean yourself. Specific driver APIs and libraries can vary by version combination.
 
-### 6.3. Biến môi trường và triển khai
+### 6.3. Environment Variables and Deployment
 
-Trong cấu hình Spring Boot hỗ trợ relaxed binding, có thể cấp giá trị qua môi trường triển khai, chẳng hạn:
+In Spring Boot configurations supporting relaxed binding, values can be supplied via deployment environment variables, for example:
 
 ~~~text
 SPRING_CASSANDRA_CONTACT_POINTS=cassandra-a.internal,cassandra-b.internal
@@ -250,13 +250,13 @@ SPRING_CASSANDRA_LOCAL_DATACENTER=dc1
 SPRING_CASSANDRA_KEYSPACE_NAME=app_ks
 ~~~
 
-Các biến trên chỉ chứa **thông tin endpoint** và keyspace. Khi cluster bật xác thực hoặc TLS, cấu hình bổ sung thông tin đăng nhập, chứng chỉ CA/truststore và lựa chọn mã hóa theo driver/phiên bản; không ghi mật khẩu hoặc khóa bí mật trực tiếp vào Git. Đừng tắt kiểm tra chứng chỉ chỉ để bỏ qua lỗi hostname hay CA chưa tin cậy.
+These variables contain only **endpoint information** and keyspace. When a cluster enables authentication or TLS, additionally configure credentials, CA certificates/truststores, and cipher choices per driver/version; never commit passwords or private keys directly to Git. Do not disable certificate verification just to bypass hostname mismatches or untrusted CAs.
 
-## 7. Khi kết nối qua Docker, Kubernetes và môi trường từ xa
+## 7. Connecting Across Docker, Kubernetes, and Remote Environments
 
-### 7.1. Docker Compose: dùng tên service bên trong network
+### 7.1. Docker Compose: Using Service Names Inside the Network
 
-Giả sử service ứng dụng và Cassandra đều nằm trong cùng Docker Compose network. Một cấu hình có thể dùng:
+Suppose both the application service and Cassandra sit on the same Docker Compose network. A usable configuration is:
 
 ~~~yaml
 spring:
@@ -268,114 +268,114 @@ spring:
     keyspace-name: lab_ks
 ~~~
 
-Trong ví dụ, `cassandra` là tên service có thể phân giải DNS trong network. Tên DC `dc1` phải đúng với Cassandra thực tế: việc đặt tên service `cassandra` **không tự đặt tên DC**. Đồng thời, cần có chiến lược readiness: container khởi động chưa có nghĩa native transport đã sẵn sàng nhận phiên CQL.
+In this example, `cassandra` is a DNS-resolvable service name on the network. The DC name `dc1` must match the actual Cassandra instance: naming the service `cassandra` **does not set the DC name**. Also ensure a readiness strategy: container startup does not mean native transport is ready to accept CQL sessions.
 
-### 7.2. Kubernetes: service đầu vào chưa đủ
+### 7.2. Kubernetes: An Entry Service Alone Is Not Enough
 
-Với Cassandra chạy trong Kubernetes, client có thể kết nối qua DNS của service hoặc headless service phù hợp với operator/driver. Nhưng driver thường **khám phá các endpoint node từ metadata cluster**, nên các địa chỉ được quảng bá sau discovery cũng phải có thể kết nối từ Pod ứng dụng.
+With Cassandra running in Kubernetes, clients can connect via a Service DNS or headless Service appropriate to the operator/driver. However, the driver normally **discovers node endpoints from cluster metadata**, so the advertised addresses discovered later must also be reachable from the application Pod.
 
-Nếu driver khởi tạo được phiên tại một endpoint nhưng mất kết nối khi gửi truy vấn tới các node khác, hãy kiểm tra:
+If the driver initializes a session against one endpoint yet loses connectivity when sending queries to other nodes, check:
 
-1. Tên DNS có được phân giải từ Pod ứng dụng không?
-2. Service/port có chuyển tiếp đúng giao thức CQL không?
-3. Các địa chỉ node Cassandra quảng bá ra có định tuyến được từ Pod đó không?
-4. NetworkPolicy, firewall, TLS và xác thực có cho phép kết nối tới các endpoint đã khám phá không?
-5. Local datacenter đã chọn có khớp DC của các node mà driver có thể truy cập không?
+1. Does the DNS name resolve from inside the application Pod?
+2. Does the Service/port forward the CQL protocol properly?
+3. Are the addresses Cassandra nodes advertise routable from that Pod?
+4. Do NetworkPolicies, firewalls, TLS, and authentication allow connections to the discovered endpoints?
+5. Does the configured local datacenter match the DC of nodes the driver can reach?
 
-Không tự giả định rằng một load balancer TCP duy nhất giải quyết hoàn toàn discovery hoặc định tuyến trong cluster nhiều node; các yêu cầu cụ thể tùy driver và mô hình triển khai.
+Do not assume a single TCP load balancer completely solves discovery or routing in a multi-node cluster; exact requirements depend on the driver and deployment model.
 
-### 7.3. Máy chủ từ xa: địa chỉ lắng nghe và quảng bá
+### 7.3. Remote Servers: Listening vs. Advertised Addresses
 
-Máy chủ Cassandra có thể **lắng nghe** trên một địa chỉ/interface và **quảng bá** địa chỉ khác để client liên lạc. Tùy phiên bản Cassandra, các cài đặt native transport/broadcast cho client có thể liên quan đến `rpc_address`, `broadcast_rpc_address` và `native_transport_port`. Phân biệt với địa chỉ/port trao đổi **giữa các node**.
+A Cassandra server can **listen** on one address/interface and **advertise** another address for clients to contact. Depending on the Cassandra version, native transport/broadcast client settings may involve `rpc_address`, `broadcast_rpc_address`, and `native_transport_port`. Distinguish these from **internode** communication addresses/ports.
 
-Ví dụ một node nghe CQL trên interface nội bộ, nhưng driver ở mạng khác chỉ biết địa chỉ riêng không thể truy cập. Lúc này việc mở cổng trên một contact point có thể chưa đủ: các địa chỉ peer mà driver khám phá cũng cần hợp lệ. Điều chỉnh cấu hình server cần phù hợp topology, networking, bảo mật và hướng dẫn vận hành của phiên bản; không thay tùy tiện trên cluster đang hoạt động.
+For example, a node listens for CQL on an internal interface, while a driver on another network only learns an unreachable private address. Opening a port on one contact point alone may be insufficient: peer addresses discovered by the driver must also be valid. Server configuration adjustments must follow topology, networking, security, and version operations guides; do not change them arbitrarily on a live cluster.
 
-## 8. Chẩn đoán theo từng lớp khi ứng dụng không kết nối được
+## 8. Layer-by-Layer Diagnosis When the Application Cannot Connect
 
-**Quy trình ưu tiên:** phân giải DNS → mở TCP tới cổng native → thương lượng CQL/TLS → xác thực → khám phá topology → chọn local DC → truy cập keyspace/bảng → thực hiện truy vấn nghiệp vụ.
+**Priority sequence:** DNS resolution → open TCP to native port → CQL/TLS negotiation → authentication → topology discovery → local DC selection → keyspace/table access → business query execution.
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra ưu tiên |
+| Symptom | Common Cause | Priority Check |
 | --- | --- | --- |
-| `Connection refused` | Không có tiến trình nghe trên địa chỉ/cổng đó, hoặc port publish sai | Kiểm tra native transport và port ánh xạ từ chính nơi chạy ứng dụng |
-| Kết nối hết thời gian chờ | Firewall, routing, DNS/IP không thể tới | Dùng `nc`/`Test-NetConnection` từ đúng môi trường của ứng dụng |
-| Kết nối contact point được nhưng các node khác thất bại | Node quảng bá endpoint không thể tiếp cận | Kiểm tra metadata driver, địa chỉ broadcast và network policy |
-| Driver báo local DC không hợp lệ/không tìm thấy node phù hợp | Tên DC sai hoặc cấu hình DC không tương thích topology | Xem `nodetool status`, `system.local` và cấu hình driver |
-| TLS handshake/SSL lỗi | Server/client không thống nhất TLS, chứng chỉ không được tin cậy, tên máy không khớp | Kiểm tra SSL config, truststore và chứng chỉ theo chuẩn môi trường |
-| Lỗi xác thực | Username/password hoặc cơ chế authentication sai | Kiểm tra user/quyền, secret injection và cấu hình driver |
-| Kết nối thành công nhưng CQL lỗi `unconfigured keyspace` | Keyspace chưa tạo hoặc tên khai báo sai | Kiểm tra tên keyspace và quyền truy cập |
-| Query chậm hoặc timeout dù kết nối thành công | Hot partition, replica chậm, consistency, tải cluster, mạng | Đo latency, xem truy vấn CQL/partition key và trạng thái replica |
+| `Connection refused` | No process listening on that address/port, or wrong published port | Check native transport and port mapping from where the app actually runs |
+| Connection timed out | Firewall, routing, unreachable DNS/IP | Run `nc`/`Test-NetConnection` from the app's exact environment |
+| Connects to contact point, but other nodes fail | Nodes advertise unreachable endpoints | Inspect driver metadata, broadcast addresses, and network policies |
+| Driver reports invalid local DC / no suitable nodes | Wrong DC name or DC config incompatible with topology | Check `nodetool status`, `system.local`, and driver config |
+| TLS handshake/SSL error | Server/client TLS mismatch, untrusted certificate, hostname mismatch | Check SSL config, truststore, and certificates per environment standards |
+| Authentication error | Wrong username/password or auth mechanism | Check user/permissions, secret injection, and driver config |
+| Connection succeeds, but CQL fails with `unconfigured keyspace` | Keyspace not created or misspelled name | Check keyspace name and permissions |
+| Query is slow or times out despite connecting | Hot partition, slow replica, consistency, cluster load, network | Measure latency, inspect CQL query/partition key, and check replica health |
 
-### 8.1. Quy trình thực tế từng bước
+### 8.1. Practical Step-by-Step Procedure
 
-1. **Đọc cấu hình đang được áp dụng** của Spring Boot: contact points, port, local datacenter, keyspace, TLS/auth. Tránh chỉ nhìn file `application.yml` nếu deployment có environment variables hoặc cấu hình ưu tiên khác.
-2. **Xác minh địa chỉ từ nơi chạy ứng dụng.** Trên máy host và trong container có thể cho kết quả DNS/loopback khác nhau.
-3. **Kiểm tra cổng TCP.** Nếu không mở được socket, tập trung vào routing, service, firewall, port publish và trạng thái server.
-4. **Thử giao thức CQL** bằng `cqlsh` hoặc công cụ client tương thích từ cùng vùng mạng, với chính sách TLS/auth tương ứng.
-5. **Kiểm tra DC từ Cassandra** thay vì đoán: `nodetool status` hoặc `SELECT data_center FROM system.local;`.
-6. **Xác minh driver khám phá được các node.** Các endpoint được quảng bá phải truy cập được; khi cần xem log metadata/topology của driver ở mức phù hợp, tránh log thông tin nhạy cảm.
-7. **Kiểm tra keyspace và quyền**, sau đó mới chạy câu CQL theo partition key của ứng dụng.
-8. **Đo kết quả thực tế** khi mất node hoặc đang streaming, vì kết nối khởi tạo thành công không đảm bảo mỗi truy vấn luôn thành công.
+1. **Read the effective configuration** of Spring Boot: contact points, port, local datacenter, keyspace, TLS/auth. Avoid looking solely at `application.yml` if deployment injects environment variables or higher-precedence config.
+2. **Verify addresses from where the app runs.** Host machines and containers can yield different DNS/loopback behavior.
+3. **Test the TCP port.** If the socket cannot open, focus on routing, services, firewalls, port publishing, and server state.
+4. **Test the CQL protocol** using `cqlsh` or a compatible client from the same network zone, with matching TLS/auth settings.
+5. **Check the DC from Cassandra** instead of guessing: `nodetool status` or `SELECT data_center FROM system.local;`.
+6. **Confirm the driver discovers nodes.** Advertised endpoints must be reachable; when needed, inspect driver metadata/topology logs at an appropriate log level while avoiding logging sensitive data.
+7. **Check keyspace and permissions** before running application partition-key CQL queries.
+8. **Measure real outcomes** during node loss or streaming, because successful initial connection does not guarantee every query will always succeed.
 
-Không nên dùng `ALLOW FILTERING`, tăng timeout vô hạn hoặc chỉnh consistency level một cách tùy tiện để che lỗi network/topology. Nếu một request trả `WriteTimeout`, thao tác ghi có thể đã đến một phần replica; ứng dụng cần chính sách retry/idempotency thích hợp thay vì kết luận dữ liệu chưa được ghi.
+Do not use `ALLOW FILTERING`, raise timeouts indefinitely, or arbitrarily tweak consistency levels to mask network/topology problems. If a request returns `WriteTimeout`, the write may already have reached a subset of replicas; the application needs an appropriate retry/idempotency policy rather than concluding no data was written.
 
-## 9. Ba bài thực hành ngắn
+## 9. Three Short Hands-On Exercises
 
-### Thực hành A — Kết nối từ máy host
+### Exercise A — Connecting from the Host Machine
 
-**Giả định:** Cassandra local đang lắng nghe CQL ở `127.0.0.1:9042`.
+**Assumption:** local Cassandra listens for CQL at `127.0.0.1:9042`.
 
-1. Chạy `cqlsh 127.0.0.1 9042`; nếu chưa kết nối được, kiểm tra server và cổng trước.
-2. Thực thi `SELECT data_center, rack FROM system.local;`, ghi lại **tên DC thực tế**.
-3. Đặt `spring.cassandra.contact-points`, `port`, `local-datacenter` vào Spring Boot theo kết quả vừa kiểm tra.
-4. Kiểm tra khởi tạo kết nối rồi đọc một bảng thử nghiệm với repository hoặc `CassandraTemplate`. Nếu chưa có keyspace, tạo trong môi trường thử nghiệm hoặc dùng keyspace đã chuẩn bị.
-5. Ghi lại host, port, DC và thông báo lỗi nếu không thành công.
+1. Run `cqlsh 127.0.0.1 9042`; if it fails to connect, check the server and port first.
+2. Execute `SELECT data_center, rack FROM system.local;`, and note the **actual DC name**.
+3. Configure `spring.cassandra.contact-points`, `port`, and `local-datacenter` in Spring Boot based on what you just observed.
+4. Test connection initialization, then read a test table via repository or `CassandraTemplate`. If no keyspace exists yet, create one in the test environment or use a prepared keyspace.
+5. Record the host, port, DC, and any error message if unsuccessful.
 
-### Thực hành B — Chuyển ứng dụng từ host vào container
+### Exercise B — Moving the Application from Host into a Container
 
-**Giả định:** Spring Boot và Cassandra chuyển sang cùng mạng Docker.
+**Assumption:** Spring Boot and Cassandra move onto the same Docker network.
 
-1. Giải thích vì sao `127.0.0.1` trong container ứng dụng không còn là Cassandra.
-2. Đổi contact point sang hostname của service Cassandra trong network, ví dụ `cassandra`, với port **9042 nội bộ**.
-3. Giữ local DC đúng như node Cassandra đã khai báo; không đổi nó theo tên service.
-4. Kiểm tra DNS, kết nối TCP và CQL từ container ứng dụng.
-5. Nếu cluster có nhiều node, xác minh các địa chỉ được driver khám phá cũng kết nối được.
+1. Explain why `127.0.0.1` inside the application container no longer points to Cassandra.
+2. Change the contact point to the Cassandra service hostname on the network, such as `cassandra`, with **internal port 9042**.
+3. Keep the local DC identical to what the Cassandra node declares; do not change it to match the service name.
+4. Verify DNS, TCP connectivity, and CQL from inside the application container.
+5. If the cluster has multiple nodes, verify that addresses discovered by the driver are also reachable.
 
-### Thực hành C — Chẩn đoán cấu hình sai local DC
+### Exercise C — Diagnosing a Misconfigured Local DC
 
-**Giả định:** `nodetool status` hiển thị `Datacenter: dc1` nhưng cấu hình Spring Boot đang ghi `local-datacenter: prod`.
+**Assumption:** `nodetool status` displays `Datacenter: dc1`, but Spring Boot configuration specifies `local-datacenter: prod`.
 
-1. Dự đoán tác động đến khởi tạo `CqlSession`/lựa chọn node.
-2. Xác minh lại bằng `nodetool status` hoặc `system.local`.
-3. Sửa local DC thành `dc1`, chạy lại ứng dụng và kiểm tra kết quả.
-4. Giải thích vì sao thay đổi này không thay đổi datacenter của node, token range hoặc replication factor.
+1. Predict the impact on `CqlSession` initialization / node selection.
+2. Re-verify with `nodetool status` or `system.local`.
+3. Fix local DC to `dc1`, restart the application, and observe the result.
+4. Explain why this change does not alter the node's datacenter, token ranges, or replication factor.
 
-**Tiêu chí hoàn thành:** người học có thể giải thích và kiểm chứng từng giá trị **contact point / cổng native / local DC** từ môi trường thực tế; phân biệt được lỗi kết nối cơ bản với lỗi CQL/consistency; biết vì sao ứng dụng phải truy cập được cả những node được driver khám phá.
+**Completion criteria:** learners can explain and verify each value—**contact point / native port / local DC**—against the real environment; distinguish basic connection failures from CQL/consistency errors; and explain why the application must also be able to reach nodes discovered by the driver.
 
-## 10. Những hiểu nhầm phổ biến
+## 10. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “localhost luôn là node Cassandra đầu tiên.” | `localhost` trỏ tới chính nơi chạy tiến trình Spring Boot |
-| “9042 là cổng của mọi dịch vụ trong Cassandra.” | 9042 thường dành cho CQL client; internode và JMX dùng cổng/giao thức khác |
-| “Khai báo một contact point nghĩa là mọi query chạy trên node đó.” | Driver khám phá cluster và chọn coordinator theo chính sách |
-| “Contact points phải trùng Cassandra seed nodes.” | Hai cấu hình phục vụ client và giao tiếp nội bộ khác nhau |
-| “Đặt local-datacenter thành tên vùng cloud là đủ.” | Phải dùng **tên DC thực tế** Cassandra quảng bá |
-| “Đổi local DC sẽ tự chuyển replica sang DC gần ứng dụng.” | Replication strategy/keyspace của Cassandra quyết định vị trí replica |
-| “TCP mở là CQL chắc chắn hoạt động.” | Còn TLS, auth, driver compatibility, metadata và quyền keyspace |
-| “Một contact point truy cập được là cả cluster ổn.” | Các địa chỉ node driver khám phá cũng phải có thể kết nối |
-| “Repository hoặc CassandraTemplate tự khắc phục mọi vấn đề network.” | Cả hai phụ thuộc `CqlSession` và cluster; cần cấu hình, kiểm thử, quan sát lỗi |
+| "localhost is always the first Cassandra node." | `localhost` points to wherever the Spring Boot process itself is running |
+| "9042 is the port for every service in Cassandra." | 9042 is typically for CQL clients; internode and JMX use other ports/protocols |
+| "Specifying one contact point means every query runs on that node." | The driver discovers the cluster and picks coordinators based on routing policy |
+| "Contact points must equal Cassandra seed nodes." | The two settings serve client discovery and internal cluster gossip respectively |
+| "Setting local-datacenter to the cloud region name is enough." | Must use the **exact DC name** advertised by Cassandra |
+| "Changing local DC automatically moves replicas to the DC near the app." | Cassandra's keyspace replication strategy determines replica placement |
+| "Open TCP guarantees CQL works." | TLS, auth, driver compatibility, metadata, and keyspace permissions also matter |
+| "One reachable contact point means the entire cluster is reachable." | Node addresses discovered by the driver must also be reachable |
+| "Repositories or CassandraTemplate automatically fix network issues." | Both depend on `CqlSession` and the cluster; proper config, testing, and error monitoring are required |
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Contact points được dùng ở giai đoạn nào? Vì sao driver có thể gửi truy vấn tới node không có trong danh sách ban đầu?
-2. Khác biệt giữa contact point, seed node, coordinator và replica là gì?
-3. Cassandra native transport thường dùng cổng nào? Vì sao 7000 và 7199 không phải lựa chọn mặc định cho CQL?
-4. Khi Spring Boot chuyển vào container, địa chỉ `127.0.0.1` có còn trỏ tới Cassandra trên máy host không?
-5. Tên local datacenter lấy từ đâu và vì sao không nên đoán bằng tên vùng địa lý hoặc tên ứng dụng?
-6. Với keyspace RF = 3 ở `dc1` và `dc2`, cách hiểu `LOCAL_QUORUM` khác gì việc đếm replica trên toàn cluster?
-7. Spring Boot 2.x và 3.x có thể dùng cùng prefix cấu hình Cassandra không?
-8. Tại sao ứng dụng có thể bắt tay thành công với contact point nhưng thất bại khi driver chọn một node khác?
-9. Nếu kiểm tra TCP thành công nhưng CQL không chạy, nên kiểm tra những lớp nào tiếp theo?
-10. Khi một truy vấn bị timeout, tại sao chưa nên kết luận là sai contact point hay dữ liệu chắc chắn chưa ghi?
+1. At which stage are contact points used? Why can the driver send queries to nodes not in the initial list?
+2. What is the difference between a contact point, a seed node, a coordinator, and a replica?
+3. Which port does Cassandra native transport typically use? Why aren't 7000 and 7199 default choices for CQL?
+4. When Spring Boot moves into a container, does `127.0.0.1` still point to Cassandra on the host machine?
+5. Where does the local datacenter name come from, and why shouldn't you guess it from geographical region names or application names?
+6. With a keyspace having RF = 3 in `dc1` and `dc2`, how does `LOCAL_QUORUM` differ from counting replicas across the entire cluster?
+7. Do Spring Boot 2.x and 3.x share the exact same Cassandra configuration prefix?
+8. Why can an application complete a handshake with a contact point yet fail when the driver selects another node?
+9. If a TCP check passes yet CQL fails to run, which layers should be checked next?
+10. When a query times out, why shouldn't you immediately conclude the contact point is wrong or that data was definitely not written?
 
-**Ghi nhớ:** cấu hình kết nối đúng bắt đầu từ **địa chỉ node ứng dụng thực sự tiếp cận được**, **cổng CQL native đang mở** và **tên datacenter chính xác của Cassandra**. Sau khi kết nối và discovery thành công, thiết kế partition key, consistency, paging và truy vấn CQL vẫn quyết định tính đúng đắn và hiệu năng của ứng dụng Spring Data Cassandra.
+**Remember:** proper connection configuration starts with **node addresses the application can actually reach**, **the open CQL native port**, and **Cassandra's exact datacenter name**. Once connection and discovery succeed, partition key design, consistency, paging, and CQL queries continue to determine correctness and performance in a Spring Data Cassandra application.

@@ -1,214 +1,214 @@
-# Đo độ trễ p95, p99 và thông lượng dưới tải thực tế
+# Measuring p95, p99 Latency and Throughput Under Realistic Load
 
-Một hệ thống Spring AI tìm kiếm vector có thể phản hồi nhanh khi chỉ có vài truy vấn, nhưng chậm rõ rệt khi nhiều người dùng tìm kiếm đồng thời hoặc ingestion đang nạp một lượng lớn chunk. Để đánh giá đúng, cần đo **độ trễ ở phần đuôi phân bố** như p95 và p99, **thông lượng hoàn tất** như request/giây, tỷ lệ lỗi và mức sử dụng tài nguyên trong một workload gần với production.
+A Spring AI vector search system may respond quickly when serving only a handful of queries, yet slow down noticeably when many users search concurrently or when ingestion loads large volumes of chunks. To evaluate it accurately, measure **tail latency** such as p95 and p99, **completion throughput** such as requests/second, error rates, and resource utilization under a production-like workload.
 
-Với module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, thời gian phản hồi không chỉ nằm ở `VectorStore.similaritySearch`. Một request có thể đi qua xác thực, tạo query embedding, kết nối database, lọc metadata, tìm vector, rerank và đọc lại nguồn. Vì vậy, hãy đo cả end-to-end latency lẫn từng stage, đồng thời tạo tải với tốc độ và phân bố dữ liệu phù hợp với cách ứng dụng thực sự được sử dụng.
+For the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, response time does not reside solely inside `VectorStore.similaritySearch`. A single request may pass through authentication, query embedding generation, database connections, metadata filtering, vector search, reranking, and source lookups. Therefore, measure both end-to-end latency and individual stages while generating load at rates and data distributions matching how the application is actually used.
 
-## 1. Vì sao cần đo p95 và p99?
+## 1. Why Measure p95 and p99?
 
-Độ trễ trung bình có thể che giấu những request rất chậm. Ví dụ, 95 request mất 100 ms nhưng 5 request mất 2 giây sẽ cho average khoảng 195 ms. Average không cho biết trải nghiệm của nhóm request chậm.
+Average latency can hide very slow requests. For instance, 95 requests taking 100 ms and 5 requests taking 2 seconds yield an average of roughly 195 ms. The average reveals nothing about the experience of that slow group.
 
-Percentile mô tả vị trí của một quan sát trong phân bố độ trễ đã đo:
+Percentiles describe the position of an observation within a measured latency distribution:
 
-- **p50 (median):** 50% request hoàn tất trong thời gian bằng hoặc thấp hơn giá trị này.
-- **p95:** 95% request hoàn tất trong thời gian bằng hoặc thấp hơn giá trị này; 5% chậm hơn.
-- **p99:** 99% request hoàn tất trong thời gian bằng hoặc thấp hơn giá trị này; 1% chậm hơn.
-- **max:** request chậm nhất trong cửa sổ đo; rất nhạy với một outlier và số lượng mẫu.
+- **p50 (median):** 50% of requests complete at or below this duration.
+- **p95:** 95% of requests complete at or below this duration; 5% are slower.
+- **p99:** 99% of requests complete at or below this duration; 1% are slower.
+- **max:** the slowest request in the measurement window; highly sensitive to single outliers and sample count.
 
-Ví dụ một đợt đo có 10.000 request:
+Example from a measurement run of 10,000 requests:
 
-| Chỉ số | Kết quả minh họa | Cách đọc |
+| Metric | Illustrative Result | How to Read It |
 |---|---:|---|
-| p50 | 120 ms | Một nửa request nhanh hơn hoặc bằng 120 ms. |
-| p95 | 420 ms | 95% request không vượt 420 ms. |
-| p99 | 1.100 ms | 1% request chậm hơn 1.100 ms. |
-| max | 3.800 ms | Có ít nhất một request mất 3,8 giây. |
+| p50 | 120 ms | Half of requests are faster than or equal to 120 ms. |
+| p95 | 420 ms | 95% of requests do not exceed 420 ms. |
+| p99 | 1,100 ms | 1% of requests are slower than 1,100 ms. |
+| max | 3,800 ms | At least one request took 3.8 seconds. |
 
-Trong ví dụ này, phần lớn request khá nhanh nhưng có một nhóm nhỏ chậm hơn nhiều. p95 giúp đánh giá trải nghiệm của đa số người dùng; p99 làm lộ các vấn đề hiếm nhưng có thể ảnh hưởng đến timeout, retry và chuỗi gọi dịch vụ phía trên.
+In this example, most requests are fast while a small subset is much slower. p95 helps evaluate the experience of the vast majority of users; p99 exposes rare issues that can still trigger timeouts, retries, and cascading delays in upstream services.
 
-Không có ngưỡng p95/p99 đúng cho mọi ứng dụng. Hãy xác định SLO từ yêu cầu sản phẩm, timeout của các dependency và trải nghiệm cần đạt. Những giá trị trong bài chỉ là ví dụ để minh họa cách đo.
+No single p95/p99 threshold fits every application. Define SLOs from product requirements, dependency timeouts, and target user experience. The values in this lesson are illustrative examples demonstrating measurement methodology.
 
-## 2. Phân biệt latency, throughput và error rate
+## 2. Distinguishing Latency, Throughput, and Error Rate
 
-Ba nhóm chỉ số này cần được đọc cùng nhau:
+These three metric groups must be interpreted together:
 
-| Chỉ số | Định nghĩa | Câu hỏi trả lời |
+| Metric | Definition | Question Answered |
 |---|---|---|
-| Latency | Thời gian từ lúc request bắt đầu đến khi nhận kết quả theo ranh giới đo đã chọn. | Người dùng phải chờ bao lâu? |
-| Throughput | Số request hoàn tất trong một đơn vị thời gian. Nên báo cáo riêng throughput thành công và tổng request hoàn tất. | Hệ thống xử lý được bao nhiêu công việc mỗi giây? |
-| Error rate | Tỷ lệ request thất bại trên tổng request đã xử lý. | Hệ thống có duy trì được độ tin cậy dưới tải không? |
-| Saturation | Mức sử dụng hoặc hàng đợi của tài nguyên đang giới hạn hệ thống. | Tài nguyên nào đang gần hết khả năng phục vụ? |
+| Latency | Elapsed time from request start to response receipt at the chosen measurement boundary. | How long does the user wait? |
+| Throughput | Requests completed per unit of time. Report successful throughput separately from total completed requests. | How much work does the system complete per second? |
+| Error rate | Failed requests divided by total processed requests. | Does the system remain reliable under load? |
+| Saturation | Utilization or queue depth of the resource constraining the system. | Which resource is nearing capacity? |
 
-Throughput cần phân biệt **offered load** và **achieved throughput**:
+For throughput, distinguish **offered load** from **achieved throughput**:
 
-- Offered load là tốc độ mà công cụ kiểm thử cố gắng gửi request, ví dụ 50 request/giây.
-- Achieved throughput là số request thực sự hoàn tất mỗi giây, bao gồm cả response thành công và thất bại; có thể tách riêng successful throughput để đánh giá năng lực xử lý hữu ích.
-- Nếu công cụ phát 50 request/giây nhưng hệ thống chỉ hoàn tất 32 request/giây, 18 request/giây còn lại có thể đang chờ, bị bỏ lỡ hoặc chưa hoàn tất trong cửa sổ đo.
+- Offered load is the rate the load generator attempts to send requests, such as 50 requests/second.
+- Achieved throughput is the number of requests actually completed per second, including both successful and failed responses; isolate successful throughput to evaluate useful processing capacity.
+- If the generator sends 50 requests/second while the system completes only 32 requests/second, the remaining 18 requests/second may be queued, dropped, or still in flight at window end.
 
-Một hệ thống có thể giữ p50 thấp nhưng throughput không tăng khi tải tiếp tục tăng. Đó là dấu hiệu cần xem concurrency, queue, pool kết nối và tài nguyên bão hòa.
+A system can keep p50 low while throughput plateaus as load keeps climbing. That indicates you need to examine concurrency, queues, connection pools, and saturated resources.
 
-## 3. Đọc p95 và p99 bằng ví dụ
+## 3. Reading p95 and p99 with an Example
 
-Giả sử API `/api/search` trả kết quả tìm kiếm ngữ nghĩa. Một đợt đo có 1.000 request và p95 bằng 600 ms, p99 bằng 1.800 ms.
+Suppose the `/api/search` API returns semantic search results. A measurement window of 1,000 requests yields p95 = 600 ms and p99 = 1,800 ms.
 
-- Ít nhất 950 request hoàn tất trong 600 ms.
-- Khoảng 50 request nằm trên mốc p95.
-- Khoảng 10 request nằm trên mốc p99.
-- Không thể suy ra request chậm nhất chỉ từ p99; cần xem max hoặc trace của các request chậm.
+- At least 950 requests completed within 600 ms.
+- About 50 requests exceeded the p95 mark.
+- About 10 requests exceeded the p99 mark.
+- You cannot infer the slowest request from p99 alone; inspect max and traces of slow requests.
 
-Nếu p50 gần như không đổi nhưng p95 và p99 tăng nhanh khi tăng tải, thường có hiện tượng xếp hàng ở một thành phần như embedding provider, connection pool hoặc database. Nếu cả p50, p95 và p99 cùng tăng, hệ thống có thể đã thiếu tài nguyên trên diện rộng.
+If p50 stays nearly flat while p95 and p99 climb rapidly under higher load, queueing is usually occurring at a component such as the embedding provider, connection pool, or database. If p50, p95, and p99 all climb together, the system may be broadly resource-constrained.
 
-Percentile là thống kê của một tập mẫu trong một khoảng thời gian. Cần đủ mẫu để p99 có ý nghĩa. Nếu chỉ có 100 request, phần 1% cuối tương đương khoảng một quan sát; p99 lúc này rất nhạy với outlier. Hãy tăng số mẫu và thời gian đo trước khi đưa ra kết luận.
+Percentiles summarize a sample set over a time window. Ensure enough samples so p99 is meaningful. With only 100 requests, the top 1% represents roughly a single observation; p99 becomes overly sensitive to outliers. Increase sample counts and test duration before drawing conclusions.
 
-## 4. Đo đúng ranh giới latency
+## 4. Measuring the Right Latency Boundaries
 
-Trước khi so sánh kết quả, hãy xác định điểm bắt đầu và kết thúc của phép đo. Client latency và server stage latency không giống nhau.
+Before comparing results, define the exact start and end points of every measurement. Client latency and server stage latency are not the same thing.
 
 ```mermaid
 flowchart LR
-    A["Client gửi request"] --> B["Gateway / HTTP server"]
+    A["Client sends request"] --> B["Gateway / HTTP server"]
     B --> C["Authentication + validation"]
     C --> D["Query embedding"]
     D --> E["VectorStore query"]
     E --> F["Rerank / source lookup"]
     F --> G["Serialize response"]
-    G --> H["Client nhận response"]
+    G --> H["Client receives response"]
 ```
 
-**End-to-end latency** nên đo từ lúc load generator gửi request đến khi nhận đủ response. Đây là chỉ số gần trải nghiệm người dùng nhất.
+**End-to-end latency** should be measured from when the load generator sends the request until the full response arrives. This metric sits closest to user experience.
 
-**Stage latency** đo riêng từng công đoạn để xác định bottleneck:
+**Stage latency** measures each stage independently to pinpoint bottlenecks:
 
-- HTTP server: thời gian xử lý request tại ứng dụng.
-- Embedding: thời gian gọi `EmbeddingModel` để tạo query vector.
-- Vector search: thời gian `VectorStore` truy vấn database.
-- Reranking/source lookup: thời gian sắp xếp lại và đọc dữ liệu nguồn nếu có.
-- Queue wait: thời gian request/job chờ trước khi worker hoặc executor bắt đầu xử lý.
+- HTTP server: request processing time inside the application.
+- Embedding: time spent calling `EmbeddingModel` to generate the query vector.
+- Vector search: time spent by `VectorStore` querying the database.
+- Reranking/source lookup: time spent reranking and reading source records if applicable.
+- Queue wait: time a request/job waits before a worker or executor begins processing it.
 
-Không cộng p95 của từng stage để suy ra p95 end-to-end. Percentile của tổng thời gian phụ thuộc phân bố và tương quan giữa các stage. Hãy đo end-to-end trực tiếp, dùng stage metrics và distributed trace để giải thích vì sao request chậm.
+Do not add stage p95s together to derive end-to-end p95. The percentile of a sum depends on distributions and correlations across stages. Measure end-to-end directly, and use stage metrics plus distributed traces to explain why requests are slow.
 
-## 5. Định luật Little và mối quan hệ giữa tải, thời gian và concurrency
+## 5. Little's Law and the Relationship Between Load, Duration, and Concurrency
 
-Định luật Little mô tả quan hệ giữa số công việc trung bình đang ở trong hệ thống, throughput và thời gian lưu lại:
+Little's Law relates average work inside a system, throughput, and residence time:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- \(L\): số request trung bình đang được xử lý hoặc chờ trong hệ thống.
-- \(\lambda\): throughput trung bình, tính bằng request/giây.
-- \(W\): thời gian trung bình một request ở trong hệ thống, tính bằng giây.
+- \(L\): average number of requests being processed or waiting in the system.
+- \(\lambda\): average throughput, in requests/second.
+- \(W\): average time a request spends in the system, in seconds.
 
-Ví dụ, nếu hệ thống hoàn tất trung bình 40 request/giây và mỗi request mất trung bình 0,5 giây, số request đang in-flight trung bình xấp xỉ 20:
+For example, if the system completes an average of 40 requests/second and each request takes an average of 0.5 seconds, average in-flight requests are approximately 20:
 
 \[
 L = 40 \times 0.5 = 20
 \]
 
-Khi latency tăng mà throughput không tăng, số request in-flight và queue có thể phình lên. Điều này làm tăng memory, timeout và retry, khiến tình trạng quá tải nặng hơn.
+When latency rises without throughput rising, in-flight requests and queues can swell. This increases memory consumption, timeouts, and retries, worsening overload.
 
-Little's Law dùng giá trị trung bình trong một hệ thống ổn định; không thay `p95` hoặc `p99` vào công thức để tính concurrency trung bình. Dùng nó để hiểu quan hệ tải và queue, sau đó đo phân bố latency riêng.
+Little's Law uses averages in a steady-state system; do not plug `p95` or `p99` into the formula to calculate average concurrency. Use it to understand load-and-queue dynamics, then measure latency distributions separately.
 
-## 6. Closed workload và open workload
+## 6. Closed Workloads vs. Open Workloads
 
-Cách load generator tạo request ảnh hưởng trực tiếp đến kết quả benchmark.
+How the load generator issues requests directly shapes benchmark outcomes.
 
-### 6.1. Closed model: số virtual users cố định
+### 6.1. Closed Model: Fixed Virtual Users
 
-Trong closed model, mỗi virtual user gửi request, chờ response, có thể nghỉ một khoảng think time rồi mới gửi request tiếp theo. Khi hệ thống chậm, chính virtual user đó cũng gửi request chậm hơn. Offered load vì vậy giảm theo tốc độ phản hồi của hệ thống.
+In a closed model, each virtual user sends a request, waits for the response, optionally pauses for think time, and only then sends the next request. When the server slows down, that virtual user automatically sends fewer requests. Offered load drops alongside system responsiveness.
 
-Mô hình này phù hợp khi muốn mô phỏng một nhóm người dùng có hành vi chờ response rồi mới thao tác tiếp. Tuy nhiên, nó có thể che giấu việc hệ thống không đáp ứng được một tốc độ request cố định.
+This model fits simulating a fixed group of users who wait for each response before taking the next action. However, it can mask a system's inability to sustain a fixed incoming request rate.
 
-### 6.2. Open model: tốc độ request độc lập với response
+### 6.2. Open Model: Request Rate Independent of Response
 
-Trong open model, load generator cố gắng bắt đầu request theo một arrival rate định trước, bất kể request trước hoàn tất nhanh hay chậm. Mô hình này phù hợp để kiểm tra một API cần chịu một mức RPS dự kiến.
+In an open model, the load generator attempts to start requests at a predetermined arrival rate regardless of whether prior requests finish quickly or slowly. This model fits testing whether an API can sustain an expected RPS.
 
-Với k6, executor `constant-arrival-rate` tạo iteration theo tốc độ cố định trong `timeUnit`. Nó cần đủ virtual users để duy trì tốc độ đó; nếu không đủ VU, k6 có thể ghi nhận `dropped_iterations`.
+In k6, the `constant-arrival-rate` executor starts iterations at a steady pace per `timeUnit`. It requires enough virtual users to sustain that pace; if VUs run out, k6 reports `dropped_iterations`.
 
-| Tiêu chí | Closed model | Open model |
+| Criterion | Closed Model | Open Model |
 |---|---|---|
-| Điều khiển tải | Số VU đồng thời. | Tốc độ bắt đầu iteration/request. |
-| Khi server chậm | VU chờ lâu hơn, offered load thường giảm. | Tiếp tục phát theo arrival rate nếu còn VU. |
-| Phù hợp | Mô phỏng phiên người dùng tuần tự. | Kiểm tra RPS mục tiêu và khả năng chịu tải ổn định. |
-| Cần theo dõi | VU, iteration rate, response time. | Arrival rate, completed throughput, dropped iterations và VU sử dụng. |
+| Load control | Concurrent VU count. | Request/iteration arrival rate. |
+| When server slows | VUs wait longer; offered load usually drops. | Continues issuing at arrival rate while VUs remain. |
+| Best suited for | Simulating sequential user sessions. | Testing target RPS and sustained capacity. |
+| What to monitor | VUs, iteration rate, response time. | Arrival rate, completed throughput, dropped iterations, and active VUs. |
 
-Không có model nào đúng cho mọi bài test. Chọn theo hành vi thực tế của workload và ghi rõ trong báo cáo để người đọc hiểu cách tải được tạo.
+Neither model is universally right for every test. Choose according to real workload behavior and state the model clearly in reports so readers know how load was generated.
 
-## 7. Chuẩn bị workload gần với production
+## 7. Preparing a Production-Like Workload
 
-Một benchmark có thể cho kết quả đẹp nhưng không đại diện nếu dữ liệu và hành vi quá đơn giản. Với hệ thống embedding/vector store, cần chuẩn bị các yếu tố sau.
+A benchmark can look impressive yet remain unrepresentative if data and behavior are overly simplistic. For embedding/vector store systems, prepare the following dimensions.
 
-| Thành phần | Cần mô phỏng |
+| Component | What to Simulate |
 |---|---|
-| Kích thước corpus | Số tài liệu/chunk gần quy mô hiện tại hoặc quy mô mục tiêu. |
-| Phân bố chunk | Chunk ngắn/dài, tài liệu nhiều/ít chunk và nội dung đa dạng. |
-| Query | Câu hỏi ngắn/dài, ngôn ngữ, thuật ngữ và độ phổ biến khác nhau. |
-| Metadata filter | Tenant, category, trạng thái, quyền truy cập và mức độ chọn lọc. |
-| Search parameters | `topK`, threshold, metric và chế độ ANN thực tế. |
-| Embedding model | Cùng provider, model, dimension và cấu hình với môi trường mục tiêu. |
-| Cache | Phân biệt cache nóng, cache lạnh và phân bố query lặp lại. |
-| Concurrency | Số request đồng thời và arrival rate theo giờ cao điểm. |
-| Ingestion nền | Có hoặc không có chunking, embedding và ghi vector đồng thời với query. |
-| Dependency | Mạng, database, provider quota/rate limit và connection pool. |
+| Corpus size | Document/chunk count close to current or target scale. |
+| Chunk distribution | Short/long chunks, documents with many/few chunks, and varied content. |
+| Queries | Short/long questions, varied languages, terminology, and popularity skew. |
+| Metadata filters | Tenant, category, status, access permissions, and varying selectivity. |
+| Search parameters | Realistic `topK`, threshold, metric, and ANN search mode. |
+| Embedding model | Same provider, model, dimensions, and configuration as the target environment. |
+| Cache | Distinguish warm cache, cold cache, and realistic query repetition distribution. |
+| Concurrency | Peak-hour concurrent requests and arrival rates. |
+| Background ingestion | With and without concurrent chunking, embedding, and vector writes alongside queries. |
+| Dependencies | Network, database, provider quotas/rate limits, and connection pools. |
 
-Nếu production có ingestion chạy song song với truy vấn, cần có một kịch bản đo query khi ingestion hoạt động. Ingestion có thể cạnh tranh CPU, I/O, connection pool và quota embedding provider. Một bài test chỉ có query sẽ không phát hiện được sự cạnh tranh đó.
+If production runs ingestion concurrently with queries, include a scenario measuring queries while ingestion is active. Ingestion competes for CPU, I/O, connection pools, and embedding provider quotas. A query-only test misses that contention.
 
-Không dùng một query lặp lại liên tục nếu production có nhiều loại câu hỏi. Query lặp có thể làm cache nóng bất thường và khiến kết quả tốt hơn workload thật.
+Do not repeat a single query endlessly if production sees diverse questions. Repeating one query keeps caches artificially hot and makes numbers look better than real workloads.
 
-## 8. Các loại bài kiểm thử hiệu năng
+## 8. Types of Performance Tests
 
-Nên tách các mục tiêu kiểm thử để kết quả dễ diễn giải:
+Separate test goals so results remain easy to interpret:
 
-| Loại test | Mục tiêu | Cách chạy |
+| Test Type | Objective | How to Run |
 |---|---|---|
-| Smoke | Xác nhận hệ thống và script hoạt động. | Tải rất thấp, ít request. |
-| Baseline | Đo hành vi khi tải bình thường. | Arrival rate gần tải trung bình dự kiến. |
-| Load | Kiểm tra mức tải mục tiêu. | Tăng dần đến peak RPS dự kiến và giữ ổn định. |
-| Stress/breakpoint | Tìm giới hạn chịu tải. | Tăng tải từng nấc đến khi SLO hoặc error rate không đạt. |
-| Spike | Kiểm tra phản ứng với đợt tải tăng đột ngột. | Tăng nhanh từ tải thấp lên peak. |
-| Soak | Phát hiện vấn đề tích lũy. | Giữ tải ổn định trong thời gian dài để quan sát memory, pool và queue. |
+| Smoke | Confirm system and scripts work. | Very low load, few requests. |
+| Baseline | Measure behavior under normal traffic. | Arrival rate near expected average load. |
+| Load | Validate target load capacity. | Ramp up to expected peak RPS and hold steady. |
+| Stress/breakpoint | Find capacity limits. | Step up load until SLOs or error rates fail. |
+| Spike | Verify reaction to sudden bursts. | Jump rapidly from low load to peak. |
+| Soak | Detect cumulative issues. | Hold steady load over a long window to watch memory, pools, and queues. |
 
-Không gộp tất cả mục tiêu vào một bài test duy nhất. Smoke test thất bại cần sửa chức năng trước; stress test có thể chủ động đẩy hệ thống vượt giới hạn và không đại diện cho SLO vận hành bình thường.
+Do not cram every objective into a single test run. A failed smoke test requires fixing functionality first; a stress test intentionally pushes past limits and does not represent normal operating SLOs.
 
-## 9. Quy trình thực hiện một bài load test có thể lặp lại
+## 9. Repeatable Load-Testing Process
 
-Một quy trình cơ bản:
+A foundational workflow:
 
-1. **Chốt câu hỏi:** ví dụ “API tìm kiếm đáp ứng 40 RPS với p95 dưới 700 ms và error rate dưới 1% không?”.
-2. **Cố định môi trường:** ghi lại CPU/RAM, số replica, JVM, PostgreSQL/PGvector, index, embedding provider và network.
-3. **Chuẩn bị dữ liệu:** nạp corpus đại diện, xác nhận số vector, metadata và index đã sẵn sàng.
-4. **Warm-up:** gửi tải thấp để khởi động JVM/JIT, connection pool, model client và cache.
-5. **Ramp-up:** tăng dần arrival rate để quan sát điểm bắt đầu tăng latency.
-6. **Steady state:** giữ tải mục tiêu đủ lâu để có đủ mẫu p95/p99.
-7. **Ramp-down:** giảm tải có kiểm soát và để request đang chạy hoàn tất.
-8. **Đối chiếu:** so sánh client metrics, application metrics, database metrics và trace.
-9. **Lặp lại:** chạy lại cùng workload sau khi thay đổi cấu hình để kiểm tra kết quả có ổn định không.
+1. **Frame the question:** e.g., "Can the search API sustain 40 RPS with p95 under 700 ms and error rate under 1%?".
+2. **Fix the environment:** record CPU/RAM, replica counts, JVM settings, PostgreSQL/PGvector settings, indexes, embedding provider, and network topology.
+3. **Prepare data:** load a representative corpus and verify vector counts, metadata, and indexes are ready.
+4. **Warm-up:** send light traffic to warm JVM/JIT, connection pools, model clients, and caches.
+5. **Ramp-up:** gradually increase arrival rate to observe where latency starts climbing.
+6. **Steady state:** hold target load long enough to gather sufficient p95/p99 samples.
+7. **Ramp-down:** reduce load smoothly and let in-flight requests complete.
+8. **Correlate:** compare client metrics, application metrics, database metrics, and traces.
+9. **Repeat:** rerun the exact same workload after configuration changes to confirm stability.
 
-Ghi lại version ứng dụng, commit/build, model, index settings, dataset revision và script load test. Nếu thay đổi một trong các yếu tố này, đánh dấu kết quả thành một lần benchmark khác.
+Record application version, commit/build, model, index settings, dataset revision, and load test scripts. Changing any of those factors marks a separate benchmark run.
 
-## 10. Đo các stage trong Spring AI
+## 10. Measuring Stages in Spring AI
 
-Spring AI 2.1 cung cấp observability qua Micrometer cho các thành phần như `EmbeddingModel` và `VectorStore`. Các observation giúp đo thời gian thao tác và truyền trace context. Ở phiên bản tài liệu hiện hành, instrumentation của `EmbeddingModel` mới được hỗ trợ cho các implementation từ Mistral AI, Ollama và OpenAI; provider khác có thể chưa phát ra observation này. Các implementation `VectorStore` đều có instrumentation cho thao tác store.
+Spring AI 2.1 provides Micrometer observability for components such as `EmbeddingModel` and `VectorStore`. Observations measure operation durations and propagate trace context. In the current documentation version, `EmbeddingModel` instrumentation is supported for Mistral AI, Ollama, and OpenAI implementations; other providers may not emit this observation yet. `VectorStore` implementations all include store operation instrumentation.
 
-Một số metric chính:
+Key metrics:
 
-| Meter/metric | Phạm vi | Dùng để điều tra |
+| Meter/Metric | Scope | Used to Investigate |
 |---|---|---|
-| `http.server.requests` | Request HTTP tại Spring Boot. | End-to-end phía server theo route/status. |
-| `gen_ai.client.operation` | Các thao tác model được instrument. | Độ trễ gọi embedding/model và số thao tác hoàn tất. |
-| `db.vector.client.operation` | `VectorStore` query/add/upsert/delete. | Thời gian truy vấn hoặc ghi vector store. |
-| `jvm.memory.*`, `jvm.gc.*` | Heap, non-heap và garbage collection. | Áp lực bộ nhớ, GC pause và allocation. |
-| `executor.*`, `tomcat.*` | Executor/thread pool và web server nếu được bật. | Queue, số thread bận và khả năng tiếp nhận request. |
+| `http.server.requests` | HTTP requests in Spring Boot. | Server-side end-to-end latency by route/status. |
+| `gen_ai.client.operation` | Instrumented model operations. | Embedding/model call latency and completed operations. |
+| `db.vector.client.operation` | `VectorStore` query/add/upsert/delete. | Vector store query or write duration. |
+| `jvm.memory.*`, `jvm.gc.*` | Heap, non-heap, and garbage collection. | Memory pressure, GC pauses, and allocations. |
+| `executor.*`, `tomcat.*` | Executor/thread pools and web server when enabled. | Queue depth, busy threads, and request admission capacity. |
 
-Spring AI dùng metric name dạng Micrometer. Khi export Prometheus, timer được chuyển thành các series như `_seconds_count`, `_seconds_sum`, `_seconds_max` và `_active_count`; histogram buckets xuất hiện khi được cấu hình. Metric vector store có tag operation (`query`, `add`, `upsert`, `delete`) và hệ thống backend (`pg_vector`, `qdrant`, `milvus`, ...).
+Spring AI uses Micrometer naming conventions. When exported to Prometheus, timers become series such as `_seconds_count`, `_seconds_sum`, `_seconds_max`, and `_active_count`; histogram buckets appear when enabled. Vector store metrics carry tags for operation (`query`, `add`, `upsert`, `delete`) and backend system (`pg_vector`, `qdrant`, `milvus`, ...).
 
-Lưu ý: timer mặc định cho biết count, sum, max và active count; để truy vấn p95/p99 có thể tổng hợp qua nhiều instance, cần bật histogram phù hợp. Không suy ra p95 từ `seconds_sum / seconds_count`; phép chia đó chỉ cho average. Nếu provider embedding chưa được instrument, thêm một `Timer` quanh lời gọi `EmbeddingModel` hoặc dùng HTTP client metrics/tracing để đo dependency.
+Note: default timers report count, sum, max, and active count; to query aggregatable p95/p99 across multiple instances, enable appropriate histograms. Never derive p95 from `seconds_sum / seconds_count`; that division only produces the average. If an embedding provider is not yet instrumented, wrap the `EmbeddingModel` call with a `Timer` or use HTTP client metrics/tracing to measure the dependency.
 
-## 11. Bật metrics và histogram bằng Spring Boot Actuator
+## 11. Enabling Metrics and Histograms with Spring Boot Actuator
 
-Thêm Actuator và registry Prometheus theo dependency management của Spring Boot:
+Add Actuator and the Prometheus registry using Spring Boot dependency management:
 
 ```xml
 <dependency>
@@ -222,7 +222,7 @@ Thêm Actuator và registry Prometheus theo dependency management của Spring B
 </dependency>
 ```
 
-Cấu hình ví dụ:
+Example configuration:
 
 ```yaml
 management:
@@ -240,15 +240,15 @@ management:
         http.server.requests: 100ms,250ms,500ms,1s,2s
 ```
 
-`percentiles-histogram` bật histogram có thể tổng hợp để tính percentile ở hệ thống metrics. `slo` định nghĩa các bucket theo ngưỡng dịch vụ cần theo dõi. Chọn bucket quanh SLO thực tế; không cần tạo hàng trăm bucket không có ý nghĩa.
+`percentiles-histogram` enables aggregatable histograms so the metrics backend can compute percentiles. `slo` defines bucket boundaries matching service thresholds to track. Pick buckets around realistic SLOs; avoid generating hundreds of meaningless buckets.
 
-Endpoint Prometheus là `/actuator/prometheus`. Endpoint metrics hỗ trợ kiểm tra meter tại `/actuator/metrics`. Chỉ expose các endpoint cần thiết và bảo vệ chúng bằng network policy hoặc Spring Security; không public metrics endpoint ra Internet nếu không có kiểm soát.
+The Prometheus endpoint is `/actuator/prometheus`. The metrics endpoint supports inspecting meters at `/actuator/metrics`. Expose only necessary endpoints and protect them with network policies or Spring Security; never expose metrics endpoints publicly to the Internet without controls.
 
-Tên meter, tag và property có thể thay đổi theo phiên bản Spring Boot/Spring AI. Kiểm tra `/actuator/metrics` và nội dung scrape thực tế trước khi viết dashboard hoặc PromQL cố định.
+Meter names, tags, and properties can change across Spring Boot/Spring AI versions. Inspect `/actuator/metrics` and actual scrape output before writing fixed dashboards or PromQL queries.
 
-## 12. Tạo timer riêng cho stage nghiệp vụ
+## 12. Creating Custom Timers for Business Stages
 
-Metric có sẵn giúp quan sát embedding model và vector store. Nếu cần tách thời gian chuẩn hóa query, authorization hoặc source lookup, có thể thêm `Timer` bằng `MeterRegistry`.
+Built-in metrics provide visibility into the embedding model and vector store. To isolate query normalization, authorization, or source lookup duration, add a `Timer` using `MeterRegistry`.
 
 ```java
 import java.util.List;
@@ -283,15 +283,15 @@ public class MeasuredSearchService {
 }
 ```
 
-Đây là ví dụ thêm timer ở service. Nếu Spring AI đã đo `VectorStore` operation, timer này bao quanh thêm phần gọi ở tầng service; đừng cộng hai metric như thể chúng là hai khoảng thời gian độc lập. Chọn tên và ranh giới sao cho dashboard phân biệt được stage tổng và operation bên trong.
+This is an example of adding a service-level timer. If Spring AI already instruments the `VectorStore` operation, this timer wraps the service-layer invocation around it; do not add both metrics together as if they were two independent intervals. Choose names and boundaries so dashboards clearly distinguish the outer stage from the inner operation.
 
-Chỉ dùng tag có số lượng giá trị giới hạn như `stage`, `operation`, `backend` hoặc `result`. Không gắn query text, user ID, source ID, request ID hoặc tenant ID không giới hạn vào metric tag vì sẽ tạo cardinality lớn và có thể làm lộ thông tin. Dùng trace/span cho dữ liệu cần truy vết từng request.
+Use only bounded-cardinality tags such as `stage`, `operation`, `backend`, or `result`. Never attach query text, user ID, source ID, request ID, or unbounded tenant IDs as metric tags, because doing so explodes cardinality and risks leaking sensitive data. Use traces/spans for per-request investigation data.
 
-## 13. Đọc histogram bằng PromQL
+## 13. Querying Histograms with PromQL
 
-Khi histogram đã được bật và Prometheus scrape đúng endpoint, có thể tính percentile bằng `histogram_quantile`.
+Once histograms are enabled and Prometheus scrapes the endpoint, calculate percentiles using `histogram_quantile`.
 
-Ví dụ p95 của HTTP search endpoint:
+Example p95 of the HTTP search endpoint:
 
 ```promql
 histogram_quantile(
@@ -302,7 +302,7 @@ histogram_quantile(
 )
 ```
 
-p99 của thao tác vector store, giữ phân tách theo operation:
+p99 of vector store operations, broken down by operation:
 
 ```promql
 histogram_quantile(
@@ -313,7 +313,7 @@ histogram_quantile(
 )
 ```
 
-Throughput HTTP request/giây:
+HTTP throughput in requests/second:
 
 ```promql
 sum(
@@ -321,7 +321,7 @@ sum(
 )
 ```
 
-Tỷ lệ HTTP 5xx:
+HTTP 5xx error ratio:
 
 ```promql
 sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
@@ -329,11 +329,11 @@ sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
 sum(rate(http_server_requests_seconds_count[5m]))
 ```
 
-Tên label cụ thể phụ thuộc convention và phiên bản. Hãy kiểm tra series thực tế trong Prometheus trước khi dùng query này. Nếu không có `_bucket`, histogram chưa được export hoặc registry không hỗ trợ cấu hình đó.
+Exact label names depend on conventions and versions. Inspect actual series in Prometheus before adopting these queries. If `_bucket` series are missing, histograms are not enabled or the registry does not support that configuration.
 
-## 14. Load test API bằng k6
+## 14. Load Testing APIs with k6
 
-Ví dụ sau dùng open model với `constant-arrival-rate`: bắt đầu 30 iteration mỗi giây trong 5 phút, kiểm tra p95/p99, error rate và iteration bị bỏ lỡ.
+The following example uses an open model with `constant-arrival-rate`: starting 30 iterations per second for 5 minutes and checking p95/p99, error rate, and dropped iterations.
 
 ```javascript
 import http from 'k6/http';
@@ -358,9 +358,9 @@ export const options = {
 };
 
 const queries = [
-  'Làm thế nào để tạo embedding cho tài liệu?',
-  'Cách lọc kết quả vector theo tenant và trạng thái?',
-  'Khi nào nên dùng HNSW thay cho exact search?',
+  'How do I generate embeddings for documents?',
+  'How do I filter vector results by tenant and status?',
+  'When should I use HNSW instead of exact search?',
 ];
 
 export default function () {
@@ -388,79 +388,79 @@ export default function () {
 }
 ```
 
-Chạy ví dụ:
+Run the example:
 
 ```bash
 k6 run -e BASE_URL=https://test.example.internal -e ACCESS_TOKEN=YOUR_TEST_TOKEN search-load-test.js
 ```
 
-Các ngưỡng 800 ms, 1.500 ms và 1% lỗi chỉ là ví dụ. Thay bằng SLO đã thống nhất. `preAllocatedVUs` và `maxVUs` cần đủ để duy trì arrival rate; nếu không, `dropped_iterations` tăng và bài test không còn tạo được offered load mong muốn. Không thêm `sleep()` vào iteration của `constant-arrival-rate` vì executor đã điều tiết tốc độ bắt đầu.
+Thresholds of 800 ms, 1,500 ms, and 1% errors are illustrative. Replace them with your agreed SLOs. `preAllocatedVUs` and `maxVUs` must be large enough to sustain the arrival rate; otherwise `dropped_iterations` rises and the test fails to deliver the desired offered load. Do not add `sleep()` inside `constant-arrival-rate` iterations because the executor already regulates dispatch pace.
 
-Script cần dùng tài khoản test và dữ liệu không nhạy cảm. Hãy thay endpoint, payload, filter và token theo API thực tế. Nếu muốn đo API có nhiều tenant, cần tạo danh tính test tương ứng và không để load generator bỏ qua authorization.
+The script must use test accounts and non-sensitive data. Adapt the endpoint, payload, filters, and token to your actual API. If measuring a multi-tenant API, provision corresponding test identities and never let the load generator bypass authorization.
 
-## 15. Thiết kế kịch bản tải theo hành vi ứng dụng
+## 15. Designing Load Scenarios Based on Application Behavior
 
-Một kịch bản tìm kiếm vector có thể gồm nhiều loại request:
+A vector search scenario may combine multiple request categories:
 
-| Nhóm request | Tỷ trọng ví dụ | Đặc điểm cần giữ |
+| Request Group | Example Share | Characteristics to Preserve |
 |---|---:|---|
-| Query phổ biến | 50% | Query lặp có kiểm soát để phản ánh cache thực tế. |
-| Query mới/ít gặp | 25% | Giảm lợi thế cache và kiểm tra nhiều vùng dữ liệu. |
-| Query có metadata filter | 15% | Filter tenant/category/status với selectivity khác nhau. |
-| Query Top K lớn | 10% | Đánh giá chi phí khi cần nhiều candidate. |
+| Popular queries | 50% | Controlled repetition reflecting realistic caching. |
+| New/rare queries | 25% | Reduce cache advantage and exercise broader data regions. |
+| Metadata-filtered queries | 15% | Tenant/category/status filters with varying selectivity. |
+| Large Top K queries | 10% | Evaluate cost when fetching many candidates. |
 
-Tỷ trọng trên chỉ là ví dụ. Lấy tỷ lệ từ log/telemetry đã ẩn danh hoặc giả lập theo hành vi sản phẩm. Nếu production có cả ingestion và search, chạy thêm kịch bản có worker nạp dữ liệu nền ở tốc độ thực tế.
+The shares above are examples. Derive proportions from anonymized logs/telemetry or simulate product behavior. If production runs both ingestion and search, include a scenario with background ingestion workers running at realistic rates.
 
-Nên có các kịch bản riêng:
+Maintain separate scenarios:
 
-1. Search-only để đo baseline của query path.
-2. Search với embedding provider thực để thấy latency và rate limit từ xa.
-3. Search với database warm cache và cold cache.
-4. Search đồng thời với ingestion batch để quan sát cạnh tranh tài nguyên.
-5. Search theo nhiều filter selectivity và Top K khác nhau.
+1. Search-only to measure the query path baseline.
+2. Search with a live embedding provider to observe remote latency and rate limits.
+3. Search with warm database cache and cold database cache.
+4. Search concurrent with batch ingestion to observe resource contention.
+5. Search across varying filter selectivities and Top K values.
 
-## 16. Đọc kết quả và tìm bottleneck
+## 16. Interpreting Results and Locating Bottlenecks
 
-Không nhìn riêng p95 rồi tăng tài nguyên ngay. Hãy đối chiếu latency, throughput, error rate, active calls, queue và resource metrics.
+Do not look solely at p95 and immediately scale up resources. Cross-reference latency, throughput, error rate, active calls, queues, and resource metrics.
 
-| Quan sát | Nguyên nhân có thể | Bước điều tra |
+| Observation | Possible Cause | Investigation Steps |
 |---|---|---|
-| p50 ổn định, p95/p99 tăng mạnh | Queueing, một nhóm query nặng, provider throttling hoặc pool chạm giới hạn. | Xem trace chậm, active calls, queue và phân bố query. |
-| Embedding latency tăng, vector query ổn định | Provider chậm, rate limit, network hoặc embedding concurrency. | Xem `gen_ai.client.operation`, HTTP client metrics và provider response. |
-| Vector store latency tăng | DB CPU/I/O, index, connection pool hoặc filter/query plan. | Xem `db.vector.client.operation`, PostgreSQL metrics và `EXPLAIN`. |
-| Throughput đứng yên dù tăng VU | Bottleneck đã bão hòa hoặc load generator không đủ năng lực. | Kiểm tra CPU, pool, DB connections, VU và dropped iterations. |
-| Error rate tăng cùng p99 | Timeout, rate limit, pool exhaustion hoặc retry storm. | Phân nhóm lỗi theo status/exception và trace. |
-| Heap tăng dần trong soak test | Retained objects, cache không giới hạn hoặc buffer/queue tăng. | Theo dõi heap, GC, queue size và heap dump khi cần. |
-| Query chậm khi ingestion chạy | Hai luồng tranh CPU, I/O, DB connections hoặc provider quota. | Đo riêng concurrency, batch size và resource budget của từng luồng. |
-| Client latency cao nhưng server timer thấp | Network, gateway, TLS, client queue hoặc thời gian nhận response. | So sánh client timing, server timing và distributed trace. |
+| Stable p50, sharp rise in p95/p99 | Queueing, heavy query subset, provider throttling, or pool hitting limits. | Inspect slow traces, active calls, queues, and query distribution. |
+| Embedding latency rises, vector query stable | Slow provider, rate limits, network, or embedding concurrency. | Check `gen_ai.client.operation`, HTTP client metrics, and provider responses. |
+| Vector store latency rises | DB CPU/I/O, indexes, connection pool, or filter/query plan. | Check `db.vector.client.operation`, PostgreSQL metrics, and `EXPLAIN`. |
+| Throughput stalls despite adding VUs | Bottleneck saturated or load generator under-provisioned. | Inspect CPU, pools, DB connections, VUs, and dropped iterations. |
+| Error rate rises with p99 | Timeouts, rate limits, pool exhaustion, or retry storms. | Group errors by status/exception and inspect traces. |
+| Heap climbs steadily during soak test | Retained objects, unbounded caches, or growing buffers/queues. | Monitor heap, GC, queue sizes, and capture heap dumps if needed. |
+| Queries slow down during ingestion | Contention for CPU, I/O, DB connections, or provider quotas. | Measure concurrency, batch size, and resource budgets per flow. |
+| High client latency but low server timers | Network, gateway, TLS, client queueing, or response transfer time. | Compare client timings, server timings, and distributed traces. |
 
-Một trace chậm giúp xác định request cụ thể đã tiêu tốn thời gian ở stage nào. Metric cho biết xu hướng tổng thể; trace giải thích đường đi của một request. Dùng cả hai để khoanh vùng nguyên nhân.
+A slow trace identifies which stage consumed time for a specific request. Metrics show overall trends; traces explain an individual request's path. Use both to isolate root causes.
 
-## 17. Histogram, percentile và giới hạn khi tổng hợp
+## 17. Histograms, Percentiles, and Aggregation Limits
 
-Khi đo nhiều instance, histogram buckets có thể được cộng gộp rồi tính percentile ở hệ thống giám sát. Percentile tính riêng trong từng instance rồi lấy trung bình không tạo ra percentile toàn hệ thống.
+Across multiple instances, histogram buckets can be summed and percentiles computed in the monitoring system. Computing percentiles separately per instance and averaging them does not produce a system-wide percentile.
 
-Ví dụ, không tính p95 cluster bằng cách lấy trung bình p95 của Pod A và p95 của Pod B. Hãy tổng hợp bucket counts theo `le` rồi dùng `histogram_quantile`.
+For example, do not compute cluster p95 by averaging Pod A's p95 and Pod B's p95. Aggregate bucket counts by `le` first and then apply `histogram_quantile`.
 
-Histogram có chi phí lưu trữ và cardinality. Chỉ bật histogram cho các meter cần SLO hoặc phân tích latency; chọn bucket range và SLO boundaries có ích. Nếu dùng application-side percentile không có histogram, hiểu rằng percentile có thể không tổng hợp được qua nhiều instance.
+Histograms carry storage and cardinality costs. Enable histograms only on meters needed for SLOs or latency analysis; pick useful bucket ranges and SLO boundaries. If using client/application-side percentiles without histograms, understand that percentiles cannot be aggregated across multiple instances.
 
-Đối với p99, cần đủ số mẫu trong cửa sổ đo. Cửa sổ quá ngắn, scrape interval quá dài hoặc traffic quá thấp có thể làm percentile dao động. Có thể mở rộng cửa sổ PromQL hoặc thu thập mẫu trong một đợt load test dài hơn.
+For p99, ensure sufficient samples inside the measurement window. Too short a window, too long a scrape interval, or low traffic causes percentiles to fluctuate noisily. Widen the PromQL range or collect samples over a longer load test run.
 
-## 18. Đặt SLO và ngưỡng pass/fail
+## 18. Setting SLOs and Pass/Fail Thresholds
 
-SLO nên mô tả cả độ trễ và khả năng xử lý tải. Ví dụ cho một API tìm kiếm nội bộ:
+SLOs should capture both latency and load capacity. Example for an internal search API:
 
-| SLI | SLO minh họa |
+| SLI | Illustrative SLO |
 |---|---|
-| End-to-end latency | p95 dưới 800 ms ở 30 RPS. |
-| Tail latency | p99 dưới 1.500 ms ở 30 RPS. |
-| Availability | Tỷ lệ request lỗi dưới 1%. |
-| Throughput | Hoàn tất ít nhất 30 request/giây trong steady state. |
-| Correctness | Tất cả response thành công có schema hợp lệ và kết quả tuân thủ quyền truy cập. |
+| End-to-end latency | p95 under 800 ms at 30 RPS. |
+| Tail latency | p99 under 1,500 ms at 30 RPS. |
+| Availability | Error rate under 1%. |
+| Throughput | Complete at least 30 requests/second in steady state. |
+| Correctness | All successful responses match valid schema and enforce access permissions. |
 
-Một hệ thống chỉ đạt latency khi tải thấp chưa chứng minh đạt SLO ở tải mục tiêu. Ghi rõ SLO gắn với arrival rate, thời lượng, dataset và môi trường nào.
+Achieving target latency only at low load does not prove SLO compliance at target load. Document the exact arrival rate, duration, dataset, and environment attached to every SLO.
 
-Trong k6, `thresholds` có thể biến SLO thành điều kiện pass/fail. Ví dụ:
+In k6, `thresholds` convert SLOs into automated pass/fail criteria. For example:
 
 ```javascript
 thresholds: {
@@ -470,47 +470,47 @@ thresholds: {
 }
 ```
 
-Đây là ngưỡng mẫu; một test pass chỉ có nghĩa các metric được cấu hình đã đạt trong lần chạy đó. Nó không chứng minh hệ thống sẽ giữ kết quả dưới mọi loại tải hoặc sau mọi thay đổi dữ liệu.
+These are sample thresholds; a passing test only proves the configured metrics met targets during that run. It does not prove the system will hold those numbers under every workload shape or after future data changes.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-- **Chỉ báo cáo average:** average che giấu request chậm. Báo cáo p50, p95, p99, max và số mẫu.
-- **Nhầm p99 là request chậm nhất:** p99 là ngưỡng của 99% mẫu, vẫn có thể có request chậm hơn. Theo dõi max và trace.
-- **Không xác định ranh giới latency:** so sánh client latency với vector-store latency như cùng một chỉ số. Ghi rõ điểm bắt đầu/kết thúc.
-- **Dùng closed model cho mục tiêu RPS cố định:** tải giảm khi hệ thống chậm và có thể che giấu overload. Chọn open model khi cần giữ arrival rate.
-- **Không kiểm tra dropped iterations:** load generator không tạo đủ tải nhưng báo cáo latency có vẻ tốt. Đặt threshold cho dropped iterations.
-- **Test với corpus quá nhỏ:** cache và index nóng bất thường. Dùng kích thước và phân bố dữ liệu gần production.
-- **Chỉ dùng một query lặp:** cache làm kết quả đẹp hơn thực tế. Dùng phân bố query và filter đa dạng.
-- **Không warm-up hoặc trộn warm-up vào kết quả:** JIT, connection pool và cache làm số đo dao động. Tách giai đoạn warm-up.
-- **Không đo khi ingestion hoạt động:** bỏ qua cạnh tranh tài nguyên giữa indexing và query. Chạy thêm workload kết hợp.
-- **Lấy average của p95 nhiều Pod:** percentile không thể tổng hợp bằng phép trung bình đơn giản. Dùng histogram buckets.
-- **Cộng p95 từng stage:** percentile của tổng không bằng tổng percentile stage. Đo end-to-end riêng.
-- **Bật quá nhiều metric tag:** query/user/source ID làm cardinality và nguy cơ lộ dữ liệu tăng. Chỉ dùng low-cardinality tags.
-- **Không kiểm tra sức tải của load generator:** CPU/network phía generator có thể trở thành bottleneck. Theo dõi tài nguyên máy chạy k6.
-- **Tăng VU nhưng không tăng throughput:** có thể đã bão hòa hoặc đang tạo queue. Tìm tài nguyên giới hạn trước khi scale thêm.
-- **Không ghi lại cấu hình:** kết quả không thể tái lập. Lưu version, dataset, model, index settings và load profile.
+- **Reporting only the average:** averages mask slow requests. Report p50, p95, p99, max, and sample counts.
+- **Confusing p99 with the slowest request:** p99 marks the 99% boundary; slower requests can still exist. Track max and traces.
+- **Leaving latency boundaries undefined:** comparing client latency with vector-store latency as the same number. Explicitly state start and end points.
+- **Using a closed model for fixed-RPS targets:** offered load shrinks when the server slows, masking overload. Use an open model when maintaining arrival rate matters.
+- **Ignoring dropped iterations:** the load generator fails to issue full load while reported latency looks healthy. Add thresholds on dropped iterations.
+- **Testing with an overly small corpus:** caches and indexes stay unrealistically hot. Use corpus sizes and distributions close to production.
+- **Repeating a single query:** caching makes results look far better than reality. Use diverse queries and filters.
+- **Skipping warm-up or mixing warm-up into results:** JIT, connection pools, and caches skew early numbers. Separate the warm-up phase.
+- **Not testing while ingestion runs:** overlooks resource contention between indexing and querying. Run combined workloads as well.
+- **Averaging p95 across multiple Pods:** percentiles cannot be aggregated by simple averaging. Aggregate histogram buckets instead.
+- **Summing stage p95s:** the percentile of a total is not the sum of stage percentiles. Measure end-to-end separately.
+- **Adding too many metric tags:** query/user/source IDs explode cardinality and leak data. Use low-cardinality tags only.
+- **Ignoring load generator capacity:** generator CPU/network can become the bottleneck. Monitor resource usage on the k6 host.
+- **Adding VUs without gaining throughput:** indicates saturation or queueing. Find the limiting resource before scaling further.
+- **Failing to record configuration:** results cannot be reproduced. Save versions, dataset, model, index settings, and load profile.
 
-## 20. Checklist đo hiệu năng
+## 20. Performance Measurement Checklist
 
-- [ ] Xác định SLO cho p95, p99, error rate và throughput.
-- [ ] Phân biệt offered load với achieved throughput.
-- [ ] Chọn open/closed workload phù hợp hành vi người dùng.
-- [ ] Đo end-to-end latency từ client và stage latency trong ứng dụng.
-- [ ] Chuẩn bị corpus, query, filter, Top K và tỷ lệ ingestion gần thực tế.
-- [ ] Tách warm-up, ramp-up, steady state và ramp-down.
-- [ ] Thu thập đủ mẫu và ghi rõ cửa sổ đo.
-- [ ] Bật Micrometer/Actuator và histogram cho các meter cần percentile.
-- [ ] Theo dõi Spring AI `EmbeddingModel` và `VectorStore` observations.
-- [ ] Theo dõi HTTP, JVM, GC, executor, connection pool, PostgreSQL và provider quota.
-- [ ] Kiểm tra `dropped_iterations` và tài nguyên load generator.
-- [ ] Dùng trace để điều tra request có tail latency cao.
-- [ ] Đo search-only và search khi ingestion đang chạy.
-- [ ] So sánh p50/p95/p99, throughput, errors và resource saturation sau mỗi thay đổi.
-- [ ] Lưu cấu hình benchmark để có thể chạy lại và so sánh.
+- [ ] Defined SLOs for p95, p99, error rate, and throughput.
+- [ ] Distinguished offered load from achieved throughput.
+- [ ] Selected open or closed workload matching real user behavior.
+- [ ] Measured client-side end-to-end latency and in-app stage latency.
+- [ ] Prepared realistic corpus, queries, filters, Top K, and ingestion rates.
+- [ ] Separated warm-up, ramp-up, steady state, and ramp-down phases.
+- [ ] Collected sufficient samples and recorded the measurement window.
+- [ ] Enabled Micrometer/Actuator and histograms for meters requiring percentiles.
+- [ ] Monitored Spring AI `EmbeddingModel` and `VectorStore` observations.
+- [ ] Monitored HTTP, JVM, GC, executors, connection pools, PostgreSQL, and provider quotas.
+- [ ] Checked `dropped_iterations` and load generator resources.
+- [ ] Used traces to investigate requests with high tail latency.
+- [ ] Measured both search-only and search alongside active ingestion.
+- [ ] Compared p50/p95/p99, throughput, errors, and resource saturation after every change.
+- [ ] Saved benchmark configurations so runs can be repeated and compared.
 
-Đo hiệu năng có giá trị khi kết quả trả lời được câu hỏi vận hành cụ thể: hệ thống chịu được bao nhiêu request mỗi giây, bao nhiêu phần trăm request nằm dưới SLO, phần đuôi chậm xuất hiện ở stage nào và tài nguyên nào đang giới hạn throughput. Kết hợp p95/p99, throughput, error rate, histogram và trace sẽ giúp bạn tối ưu `EmbeddingModel`, `VectorStore` và PostgreSQL dựa trên workload thực tế.
+Performance testing is valuable when results answer concrete operational questions: how many requests per second the system can sustain, what percentage stay under SLO, which stage causes tail latency, and which resource caps throughput. Combining p95/p99, throughput, error rates, histograms, and traces enables tuning `EmbeddingModel`, `VectorStore`, and PostgreSQL based on realistic workloads.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference: Observability](https://docs.spring.io/spring-ai/reference/observability/index.html)
 - [Spring Boot Reference: Metrics and Micrometer](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)

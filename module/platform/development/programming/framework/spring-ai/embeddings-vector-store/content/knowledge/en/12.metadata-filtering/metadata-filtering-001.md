@@ -1,24 +1,24 @@
-# Vai trò của metadata filter trong việc giới hạn tập tài liệu được tìm
+# The Role of Metadata Filters in Scoping the Searchable Document Set
 
-Vector search tìm những `Document` có embedding gần với embedding của câu hỏi. Tuy nhiên, mức tương đồng ngữ nghĩa không cho biết tài liệu có thuộc đúng khách hàng, ngôn ngữ, loại nội dung, trạng thái hiệu lực hay phạm vi quyền truy cập mà người dùng đang cần hay không. Nếu tìm trên toàn bộ index, kết quả có thể rất giống về ý nghĩa nhưng sai phạm vi nghiệp vụ.
+Vector search finds `Document`s whose embeddings are close to the query embedding. However, semantic similarity does not indicate whether a document belongs to the right customer, language, content type, effective status, or access scope that the user needs. If you search across the entire index, results may be semantically similar yet fall outside the intended business scope.
 
-Metadata filter giải quyết vấn đề đó bằng cách thêm điều kiện trên các thuộc tính có cấu trúc của `Document` vào truy vấn. Trong Spring AI, filter được truyền qua `SearchRequest` và được chuyển đổi bởi từng `VectorStore` implementation sang cách lọc mà backend hỗ trợ. Nhờ vậy, ứng dụng có thể giới hạn tập tài liệu đủ điều kiện tham gia truy xuất trước khi dùng kết quả làm context cho RAG.
+Metadata filters solve this problem by adding conditions on structured attributes of `Document` to the query. In Spring AI, filters are passed through `SearchRequest` and translated by each `VectorStore` implementation into the filtering mechanism supported by its backend. As a result, the application can restrict the eligible document set participating in retrieval before using the results as context for RAG.
 
-Với `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, metadata filter là phần nối giữa thiết kế metadata ở ingestion và logic retrieval ở query time. Để filter có tác dụng, các trường như `tenant_id`, `language`, `document_type`, `status` và `document_version` phải được gắn nhất quán vào mọi chunk ngay khi lập chỉ mục.
+With `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, metadata filters bridge metadata design at ingestion time and retrieval logic at query time. For filters to work, fields such as `tenant_id`, `language`, `document_type`, `status`, and `document_version` must be consistently attached to every chunk right at indexing time.
 
-## 1. Vì sao tìm kiếm tương đồng cần metadata filter?
+## 1. Why Does Similarity Search Need Metadata Filters?
 
-Giả sử vector store dùng chung lưu tài liệu của nhiều khách hàng. Một người dùng hỏi: “Quy trình hoàn tiền được áp dụng như thế nào?”. Trong index có thể tồn tại:
+Suppose a shared vector store holds documents from multiple customers. A user asks: "How is the refund process applied?". The index might contain:
 
-- Chính sách hoàn tiền của tenant A.
-- Chính sách hoàn tiền của tenant B.
-- Bản chính sách cũ đã hết hiệu lực.
-- Tài liệu hướng dẫn nội bộ chỉ dành cho nhân viên.
-- Bản dịch tiếng Anh và tiếng Việt của cùng một chính sách.
+- Tenant A's refund policy.
+- Tenant B's refund policy.
+- An old, expired policy version.
+- Internal guidance documents meant only for employees.
+- English and Vietnamese translations of the same policy.
 
-Embedding search có thể xếp các tài liệu trên gần nhau vì nội dung nói về cùng chủ đề. Nhưng người dùng tenant A chỉ được xem tài liệu tenant A, và có thể chỉ cần bản tiếng Việt đang hiệu lực. Similarity score không tự biểu diễn các điều kiện đó.
+Embedding search can rank these documents close together because their content discusses the same topic. However, a Tenant A user must only view Tenant A's documents, and may only need the currently active Vietnamese version. Similarity score does not express those conditions on its own.
 
-Metadata filter giới hạn tập kết quả theo thuộc tính nghiệp vụ, ví dụ:
+A metadata filter restricts the result set by business attributes, for example:
 
 ```text
 tenant_id == 'tenant-a'
@@ -27,58 +27,58 @@ AND status == 'published'
 AND is_current == true
 ```
 
-Truy vấn vector khi đó tìm tài liệu tương đồng trong phạm vi phù hợp với các điều kiện metadata. Filter giúp:
+The vector query then searches for similar documents within the scope matching the metadata conditions. Filters help with:
 
-1. **Phân vùng dữ liệu logic:** chọn tài liệu của tenant, dự án hoặc knowledge base cụ thể trong một index dùng chung.
-2. **Giới hạn theo trạng thái:** loại bản nháp, bản đã thu hồi hoặc phiên bản không còn hiệu lực.
-3. **Giới hạn theo ngữ cảnh:** chọn ngôn ngữ, loại tài liệu, bộ phận, sản phẩm hoặc thời gian phát hành.
-4. **Giảm nhiễu truy xuất:** loại các tài liệu không đủ điều kiện nghiệp vụ dù chúng có nội dung gần với câu hỏi.
-5. **Quản lý vòng đời:** dùng cùng điều kiện để tìm hoặc xóa các chunk thuộc một nguồn hay phiên bản.
+1. **Logical data partitioning:** selecting documents for a specific tenant, project, or knowledge base inside a shared index.
+2. **Status-based scoping:** excluding drafts, retracted documents, or expired versions.
+3. **Context-based scoping:** selecting language, document type, department, product, or release time.
+4. **Reducing retrieval noise:** filtering out documents that do not meet business criteria even when their content is close to the question.
+5. **Lifecycle management:** using the same conditions to find or delete chunks belonging to a source or version.
 
-Metadata filter không thay đổi embedding của tài liệu. Nó bổ sung điều kiện trên metadata đã lưu để xác định tài liệu nào được xét trong truy vấn.
+A metadata filter does not change the document's embedding. It adds conditions on stored metadata to determine which documents are considered in the query.
 
-## 2. Filter nằm ở đâu trong quá trình similarity search?
+## 2. Where Does Filtering Fit in Similarity Search?
 
-Một truy vấn RAG điển hình có thể mô tả như sau:
+A typical RAG query can be described as follows:
 
 ```mermaid
 flowchart TD
-    A[Câu hỏi người dùng] --> B[Xác thực và lấy ngữ cảnh truy cập]
-    B --> C[Tạo query embedding]
+    A[User question] --> B[Authenticate and retrieve access context]
+    B --> C[Generate query embedding]
     C --> D[SearchRequest: query + metadata filter + topK + threshold]
     D --> E[VectorStore / backend]
-    E --> F[Tập Document thỏa filter và phù hợp theo vector]
-    F --> G[Kiểm tra quyền và trạng thái nguồn]
-    G --> H[Context cho RAG hoặc kết quả tìm kiếm]
+    E --> F[Documents matching filter and vector similarity]
+    F --> G[Verify permissions and source status]
+    G --> H[Context for RAG or search results]
 ```
 
-Ở tầng API Spring AI, ứng dụng gửi query, filter, `topK` và `similarityThreshold` trong một `SearchRequest`. Backend chuyển biểu thức filter thành truy vấn tương ứng với vector store cụ thể. Ví dụ, PGvector chuyển filter portable thành biểu thức PostgreSQL JSON path; Qdrant chuyển thành filter riêng của Qdrant.
+At the Spring AI API layer, the application sends the query, filter, `topK`, and `similarityThreshold` in a single `SearchRequest`. The backend translates the filter expression into the corresponding query for the specific vector store. For example, PGvector translates portable filters into PostgreSQL JSON path expressions; Qdrant translates them into Qdrant's native filter.
 
-Về mặt nghiệp vụ, filter xác định phạm vi tài liệu đủ điều kiện; vector similarity xếp hạng tài liệu trong phạm vi đó. Cách backend thực thi kết hợp filter và nearest-neighbor search có thể khác nhau. Với hệ thống có yêu cầu hiệu năng hoặc recall nghiêm ngặt, cần kiểm tra tài liệu và kế hoạch truy vấn của backend đang dùng thay vì giả định mọi vector database có cùng chiến lược thực thi.
+From a business perspective, the filter defines the scope of eligible documents; vector similarity ranks documents within that scope. How a backend executes the combination of filtering and nearest-neighbor search can vary. For systems with strict performance or recall requirements, check the documentation and query plans of the backend in use rather than assuming every vector database uses the same execution strategy.
 
-## 3. Phân biệt metadata filter, topK và similarity threshold
+## 3. Distinguishing Metadata Filter, topK, and Similarity Threshold
 
-Ba tham số này thường xuất hiện cùng nhau nhưng giải quyết các câu hỏi khác nhau:
+These three parameters often appear together but answer different questions:
 
-| Thành phần | Câu hỏi mà nó trả lời | Ví dụ |
+| Component | Question it answers | Example |
 |---|---|---|
-| Metadata filter | Tài liệu nào được phép nằm trong phạm vi tìm kiếm? | Chỉ tài liệu `tenant_id == 'tenant-a'` và `status == 'published'` |
-| `topK` | Tối đa bao nhiêu kết quả sẽ được trả về? | Lấy tối đa 8 tài liệu |
-| `similarityThreshold` | Mức tương đồng tối thiểu nào được chấp nhận? | Loại kết quả dưới ngưỡng đã cấu hình |
+| Metadata filter | Which documents are allowed within the search scope? | Only documents with `tenant_id == 'tenant-a'` and `status == 'published'` |
+| `topK` | What is the maximum number of results to return? | Retrieve at most 8 documents |
+| `similarityThreshold` | What is the minimum similarity level accepted? | Discard results below the configured threshold |
 
-Ví dụ, filter có thể chọn 2.000 tài liệu thuộc tenant A và trạng thái published. Vector search xếp hạng những tài liệu trong phạm vi này, `topK(8)` giới hạn tối đa 8 kết quả, còn threshold loại những kết quả không đạt mức tương đồng yêu cầu.
+For example, a filter might select 2,000 documents belonging to tenant A with published status. Vector search ranks the documents within this scope, `topK(8)` caps the results at 8, and the threshold drops results that do not meet the required similarity level.
 
-Không nên dùng `topK` để thay thế filter. Nếu chỉ lấy 8 kết quả toàn cục rồi lọc tenant ở tầng ứng dụng, cả 8 kết quả có thể thuộc tenant khác; ứng dụng có thể trả về rỗng dù index vẫn có nhiều tài liệu hợp lệ của tenant hiện tại. Việc hậu lọc sau topK còn làm giảm số kết quả hữu ích và có thể khiến dữ liệu ngoài phạm vi đã được tải vào process ứng dụng.
+You should not use `topK` as a substitute for a filter. If you simply fetch the global top 8 results and filter by tenant in the application layer, all 8 results might belong to another tenant; the application could return empty results even when the index still holds many valid documents for the current tenant. Post-filtering after `topK` also reduces the number of useful results and may pull out-of-scope data into the application process.
 
-Threshold cũng không thay thế filter. Một tài liệu thuộc tenant khác vẫn có thể có similarity score rất cao. Ngược lại, tài liệu đúng tenant nhưng score thấp vẫn có thể bị threshold loại. Hai điều kiện kiểm soát hai khía cạnh độc lập: phạm vi dữ liệu và độ phù hợp ngữ nghĩa.
+Threshold does not replace a filter either. A document belonging to another tenant can still have a very high similarity score. Conversely, a document from the right tenant with a lower score can still be dropped by the threshold. The two conditions control two independent dimensions: data scope and semantic relevance.
 
-Similarity score không phải xác suất tài liệu đúng. Giá trị threshold cần được đánh giá theo model embedding, metric và backend thực tế.
+Similarity score is not the probability that a document is correct. Threshold values must be evaluated against the actual embedding model, metric, and backend.
 
-## 4. Metadata phải được chuẩn bị ở bước ingestion
+## 4. Metadata Must Be Prepared at the Ingestion Step
 
-Filter chỉ hoạt động khi metadata đã được lưu trên `Document`. Khi tạo chunk, ứng dụng cần gắn các thuộc tính sẽ dùng trong truy vấn vào từng chunk, không chỉ lưu ở bản ghi tài liệu cha.
+Filters only work when metadata is already stored on the `Document`. When creating chunks, the application must attach the attributes used in queries to every chunk, not just store them on the parent document record.
 
-Ví dụ một chunk của chính sách hoàn tiền:
+Example of a refund policy chunk:
 
 ```java
 import java.util.Map;
@@ -86,7 +86,7 @@ import java.util.Map;
 import org.springframework.ai.document.Document;
 
 Document chunk = new Document(
-    "Khách hàng có thể yêu cầu hoàn tiền trong vòng 30 ngày kể từ ngày thanh toán...",
+    "Customers can request a refund within 30 days from the payment date...",
     Map.of(
         "tenant_id", "tenant-a",
         "source_id", "refund-policy-2026",
@@ -101,31 +101,31 @@ Document chunk = new Document(
 vectorStore.add(java.util.List.of(chunk));
 ```
 
-Mỗi chunk của tài liệu cần mang các trường dùng để giới hạn truy vấn, ví dụ `tenant_id`, `status`, `language` và `document_version`. Nếu chỉ chunk đầu tiên có `tenant_id`, các chunk còn lại không thể được chọn theo cùng filter.
+Every chunk of a document must carry the fields used to scope queries, such as `tenant_id`, `status`, `language`, and `document_version`. If only the first chunk has `tenant_id`, the remaining chunks cannot be selected by the same filter.
 
-### Chọn kiểu dữ liệu và tên khóa ổn định
+### Choosing Consistent Data Types and Key Names
 
-| Metadata key | Kiểu dữ liệu nên dùng | Mục đích |
+| Metadata key | Recommended data type | Purpose |
 |---|---|---|
-| `tenant_id` | String | Phân vùng theo khách hàng |
-| `knowledge_base_id` | String | Phân vùng theo kho tri thức |
-| `language` | String | Lọc theo mã ngôn ngữ như `vi`, `en` |
-| `document_type` | String | Lọc theo `policy`, `manual`, `faq`... |
-| `status` | String | Lọc `published`, `draft`, `archived`... |
-| `is_current` | Boolean | Chọn phiên bản hiện hành |
-| `published_year` | Integer | Lọc theo năm |
-| `source_id` | String | Chọn tài liệu nguồn |
-| `document_version` | String | Chọn phiên bản cụ thể |
+| `tenant_id` | String | Partition by customer |
+| `knowledge_base_id` | String | Partition by knowledge base |
+| `language` | String | Filter by language code such as `vi`, `en` |
+| `document_type` | String | Filter by `policy`, `manual`, `faq`, etc. |
+| `status` | String | Filter `published`, `draft`, `archived`, etc. |
+| `is_current` | Boolean | Select the current active version |
+| `published_year` | Integer | Filter by year |
+| `source_id` | String | Select the source document |
+| `document_version` | String | Select a specific version |
 
-Giữ kiểu dữ liệu của cùng một khóa nhất quán trên toàn index. Không lưu lúc `published_year` là số 2026, lúc là chuỗi `"2026"`; không dùng các giá trị `true`, `"true"` và `1` lẫn nhau cho cùng một cờ. Các phép so sánh và chuyển đổi filter phụ thuộc backend, nên dữ liệu có kiểu không đồng nhất sẽ tạo kết quả khó dự đoán.
+Keep the data type of the same key consistent across the entire index. Do not store `published_year` sometimes as the number `2026` and sometimes as the string `"2026"`; do not mix `true`, `"true"`, and `1` for the same flag. Comparisons and filter translations depend on the backend, so inconsistently typed data produces unpredictable results.
 
-Nếu một metadata key không tồn tại trên một số document, điều kiện filter trên key đó có thể không khớp theo cách backend xử lý trường thiếu. Không nên dựa vào hành vi mặc định với null/missing để biểu diễn trạng thái nghiệp vụ quan trọng; hãy chuẩn hóa schema và ghi rõ trạng thái cần lọc.
+If a metadata key does not exist on some documents, a filter condition on that key may fail to match depending on how the backend handles missing fields. You should not rely on default null/missing behavior to represent critical business states; standardize the schema and explicitly record the states you need to filter on.
 
-## 5. Tạo filter bằng FilterExpressionBuilder
+## 5. Building Filters with FilterExpressionBuilder
 
-Spring AI cung cấp `FilterExpressionBuilder` để tạo `Filter.Expression` theo kiểu fluent API. Cách này phù hợp khi filter được xây dựng từ các giá trị lấy từ security context hoặc logic nghiệp vụ của ứng dụng.
+Spring AI provides `FilterExpressionBuilder` to construct `Filter.Expression` via a fluent API. This approach is well-suited when filters are built from values taken from the security context or application business logic.
 
-Ví dụ tìm tài liệu đã phát hành, đang hiệu lực, thuộc tenant hiện tại và có ngôn ngữ tiếng Việt hoặc tiếng Anh:
+Example of searching for published, currently active documents belonging to the current tenant in Vietnamese or English:
 
 ```java
 import java.util.List;
@@ -168,17 +168,17 @@ public class PolicySearchService {
 }
 ```
 
-`UserContext` là kiểu dữ liệu minh họa của ứng dụng. `tenantId()` phải lấy từ danh tính đã xác thực ở server, chẳng hạn principal hoặc security context. Không lấy tenant ID từ query parameter hoặc body do client tự khai báo rồi dùng nó làm ranh giới phân quyền.
+`UserContext` is an illustrative application type. `tenantId()` must come from the server-authenticated identity, such as a principal or security context. Do not take a tenant ID from a client-supplied query parameter or body and use it as an authorization boundary.
 
-`FilterExpressionBuilder` cung cấp các phép so sánh và tổ hợp biểu thức. Các phép `and` được lồng để thể hiện rằng tất cả điều kiện tenant, trạng thái, phiên bản và ngôn ngữ phải cùng đúng.
+`FilterExpressionBuilder` provides comparison operations and expression combinators. The `and` calls are nested to express that all tenant, status, version, and language conditions must hold simultaneously.
 
-## 6. Viết filter bằng biểu thức String
+## 6. Writing Filters with String Expressions
 
-Spring AI cũng cho phép truyền filter dưới dạng chuỗi theo cú pháp gần giống SQL:
+Spring AI also allows passing filters as strings using a SQL-like syntax:
 
 ```java
 SearchRequest request = SearchRequest.builder()
-    .query("Điều kiện hoàn tiền là gì?")
+    .query("What are the refund conditions?")
     .topK(8)
     .filterExpression(
         "tenant_id == 'tenant-a' && status == 'published' " +
@@ -190,21 +190,21 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ```
 
-Một số cú pháp thường dùng:
+Common syntax elements:
 
-| Nhóm | Toán tử | Ví dụ |
+| Group | Operators | Example |
 |---|---|---|
-| So sánh bằng/khác | `==`, `!=` | `status == 'published'` |
-| So sánh số | `>`, `>=`, `<`, `<=` | `published_year >= 2024` |
-| Thành viên danh sách | `in`, `nin` hoặc `not in` | `language in ['vi', 'en']` |
-| Kết hợp điều kiện | `&&`, `and`, `||`, `or` | `status == 'published' && language == 'vi'` |
-| Phủ định | `not` | `not (status == 'archived')` |
-| Nhóm biểu thức | `(...)` | `(language == 'vi' || language == 'en') && is_current == true` |
-| Kiểm tra null | `is null`, `is not null` | `author is not null` |
+| Equality / inequality | `==`, `!=` | `status == 'published'` |
+| Numeric comparison | `>`, `>=`, `<`, `<=` | `published_year >= 2024` |
+| List membership | `in`, `nin` or `not in` | `language in ['vi', 'en']` |
+| Combining conditions | `&&`, `and`, `||`, `or` | `status == 'published' && language == 'vi'` |
+| Negation | `not` | `not (status == 'archived')` |
+| Expression grouping | `(...)` | `(language == 'vi' || language == 'en') && is_current == true` |
+| Null check | `is null`, `is not null` | `author is not null` |
 
-Các phép so sánh, `IN`/`NIN`, `AND`/`OR` và `NOT` là những toán tử phổ biến trong filter abstraction. `IS NULL` và `IS NOT NULL` chưa được mọi vector store triển khai; cần kiểm tra backend cụ thể trước khi dùng. Cú pháp được parser chấp nhận không đồng nghĩa mọi adapter đều hỗ trợ đầy đủ cùng một tập toán tử.
+Comparison operators, `IN`/`NIN`, `AND`/`OR`, and `NOT` are standard across the filter abstraction. `IS NULL` and `IS NOT NULL` are not implemented by every vector store; check your specific backend before using them. Syntax accepted by the parser does not guarantee that every adapter supports the same full set of operators.
 
-Khi filter có nhiều nhánh `AND` và `OR`, hãy dùng ngoặc để thể hiện rõ thứ tự logic. Ví dụ:
+When a filter has multiple `AND` and `OR` branches, use parentheses to make logical precedence explicit. For example:
 
 ```text
 tenant_id == 'tenant-a'
@@ -213,25 +213,25 @@ tenant_id == 'tenant-a'
 && (document_type == 'policy' || document_type == 'manual')
 ```
 
-### Khi nào chọn DSL và khi nào chọn String?
+### When to Choose DSL vs. String?
 
-- `FilterExpressionBuilder` phù hợp khi filter được tạo từ biến runtime, nhiều điều kiện hoặc logic phân quyền. Cấu trúc biểu thức rõ ràng hơn và giảm việc tự ghép chuỗi.
-- String expression phù hợp với filter cố định, cấu hình đơn giản hoặc khi muốn diễn đạt trực tiếp một biểu thức đã được kiểm soát.
-- Không nên nhận nguyên filter DSL từ người dùng cuối. Client chỉ nên gửi các lựa chọn nghiệp vụ được phép; server kiểm tra và chuyển chúng thành expression.
+- `FilterExpressionBuilder` fits when filters are constructed from runtime variables, multiple conditions, or authorization logic. The expression structure is clearer and reduces manual string concatenation.
+- String expressions fit fixed filters, simple configurations, or when you want to directly express a controlled expression.
+- Do not accept raw filter DSL from end users. Clients should only send allowed business selections; the server validates and translates them into expressions.
 
-## 7. Filter theo tenant và phân vùng một shared index
+## 7. Filtering by Tenant and Partitioning a Shared Index
 
-Một vector store có thể chứa dữ liệu của nhiều khách hàng, dự án hoặc knowledge base. Metadata filter cho phép dùng chung một index nhưng chỉ tìm trong nhóm tài liệu tương ứng.
+A vector store can hold data for multiple customers, projects, or knowledge bases. Metadata filters allow sharing a single index while searching only within the corresponding document group.
 
-Quy trình cần được thực hiện nhất quán ở cả ghi và đọc:
+The workflow must be applied consistently on both writes and reads:
 
-1. Khi ingestion, lấy tenant hoặc group ID từ nguồn dữ liệu đáng tin cậy.
-2. Gắn metadata đó vào mọi chunk trước khi gọi `vectorStore.add(...)`.
-3. Khi query, lấy tenant/group từ danh tính đã xác thực.
-4. Xây dựng filter server-side và truyền vào `SearchRequest`.
-5. Khi xóa tài liệu theo nhóm, dùng cùng phạm vi tenant/group và điều kiện nguồn/phiên bản cần xóa.
+1. During ingestion, obtain the tenant or group ID from a trusted data source.
+2. Attach that metadata to every chunk before calling `vectorStore.add(...)`.
+3. During query, obtain the tenant/group from the authenticated identity.
+4. Build the filter server-side and pass it into `SearchRequest`.
+5. When deleting documents by group, use the same tenant/group scope along with the source/version condition to delete.
 
-Ví dụ xóa một phiên bản tài liệu cụ thể:
+Example of deleting a specific document version:
 
 ```java
 import org.springframework.ai.vectorstore.VectorStore;
@@ -260,29 +260,29 @@ public class DocumentVersionService {
 }
 ```
 
-Đây là thao tác có tính phá hủy dữ liệu. `tenantId`, `sourceId` và `version` phải được xác minh từ ngữ cảnh nghiệp vụ đã được cấp quyền; không cho phép client tự gửi một biểu thức xóa tùy ý. Với tác vụ xóa lớn, nên ghi audit log, đếm trước phạm vi mục tiêu và thực hiện theo quy trình có thể theo dõi.
+This is a destructive operation. `tenantId`, `sourceId`, and `version` must be verified against an authorized business context; never allow clients to submit an arbitrary delete expression. For large deletions, record audit logs, count the target scope beforehand, and execute through a trackable workflow.
 
-## 8. Metadata filter không thay thế authorization
+## 8. Metadata Filters Do Not Replace Authorization
 
-Filter là điều kiện truy vấn trên metadata. Nó không tự xác thực người dùng và không tự xác định người dùng được phép truy cập tài liệu nào. Nếu ứng dụng lấy `tenant_id` từ request body mà không kiểm tra, người dùng có thể thay giá trị để thử truy cập dữ liệu tenant khác.
+A filter is a query condition on metadata. It does not authenticate users and does not independently determine which documents a user is allowed to access. If an application reads `tenant_id` from the request body without validation, a user can alter the value to attempt accessing another tenant's data.
 
-Một thiết kế an toàn cần:
+A secure design requires:
 
-- Lấy tenant, user ID, role và quyền từ principal/security context đã xác thực.
-- Xây dựng filter ở server, không nhận chuỗi filter hoàn chỉnh từ client.
-- Gắn metadata tenant/access scope từ nguồn đáng tin cậy trong ingestion.
-- Bảo đảm mọi chunk đều có metadata cần thiết; chunk thiếu `tenant_id` không được âm thầm trở thành dữ liệu dùng chung.
-- Áp dụng filter nhất quán cho search và delete.
-- Kiểm tra quyền hiện tại trên nguồn chuẩn trước khi trả nội dung nhạy cảm hoặc gửi chunk vào LLM, đặc biệt khi quyền có thể thay đổi sau lúc lập chỉ mục.
-- Có kiểm thử tenant isolation và audit cho các thao tác xóa theo filter.
+- Obtaining tenant, user ID, roles, and permissions from the authenticated principal/security context.
+- Building filters on the server, never accepting complete filter strings from the client.
+- Attaching tenant/access scope metadata from a trusted source during ingestion.
+- Ensuring every chunk has the required metadata; a chunk missing `tenant_id` must never silently become shared data.
+- Applying filters consistently to both search and delete.
+- Verifying current permissions against the source of truth before returning sensitive content or sending chunks to an LLM, especially when permissions can change after indexing.
+- Having tenant isolation tests and auditing for filter-based deletions.
 
-Filter tại vector store giúp thu hẹp truy vấn ở tầng dữ liệu và tránh hậu lọc topK trong ứng dụng. Tuy nhiên, nếu ACL phức tạp hoặc thay đổi thường xuyên, metadata filter chỉ là một lớp trong thiết kế phân quyền; có thể cần dịch vụ policy chuyên biệt hoặc kiểm tra lại quyền theo nguồn chuẩn.
+Filtering at the vector store narrows queries at the data layer and avoids topK post-filtering in the application. However, if ACLs are complex or change frequently, metadata filtering is only one layer in the authorization design; a dedicated policy service or re-checking permissions against the source of truth may be needed.
 
-## 9. Metadata filter với PGvector
+## 9. Metadata Filtering with PGvector
 
-`PgVectorStore` hỗ trợ metadata filter portable của Spring AI. Metadata được lưu trong cột metadata của bảng vector store; filter abstraction được chuyển thành biểu thức PostgreSQL JSON path để lọc trên metadata.
+`PgVectorStore` supports Spring AI's portable metadata filters. Metadata is stored in the metadata column of the vector store table; the filter abstraction is translated into PostgreSQL JSON path expressions to filter on metadata.
 
-Ví dụ:
+Example:
 
 ```java
 FilterExpressionBuilder b = new FilterExpressionBuilder();
@@ -301,95 +301,95 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ```
 
-Filter portable giúp service dùng cùng một biểu thức ở mức Spring AI, còn adapter chuyển nó sang biểu thức backend. Với PGvector, tài liệu Spring AI mô tả việc chuyển thành PostgreSQL JSON path predicate. Với Qdrant, biểu thức được chuyển sang filter riêng của Qdrant.
+Portable filters allow services to use the same expression at the Spring AI level while the adapter translates it into a backend expression. For PGvector, the Spring AI documentation describes translating it into a PostgreSQL JSON path predicate. For Qdrant, the expression is translated into Qdrant's native filter.
 
-Điều đó không có nghĩa mọi filter có cùng hiệu năng trên mọi backend. Với PostgreSQL, cần đánh giá kế hoạch truy vấn và index metadata trên dữ liệu thực. Với backend khác, kiểm tra khả năng lọc scalar, list, nested field và null của adapter. Nếu một filter rất chọn lọc nhưng truy vấn vẫn chậm, hãy xem execution plan, cardinality và index thay vì chỉ tăng `topK`.
+That does not mean every filter has the same performance across every backend. For PostgreSQL, evaluate query plans and metadata indexes on real data. For other backends, check the adapter's support for scalar, list, nested field, and null filtering. If a highly selective filter still runs slowly, examine the execution plan, cardinality, and indexes instead of merely increasing `topK`.
 
-## 10. Hiểu giới hạn và tác động của filter đến kết quả
+## 10. Understanding Filter Limitations and Impact on Results
 
-### Filter quá chặt
+### Overly Restrictive Filters
 
-Nếu điều kiện kết hợp quá nhiều, tập tài liệu hợp lệ có thể rất nhỏ hoặc rỗng. Ví dụ, filter `language == 'vi' && status == 'published' && is_current == true` sẽ không trả kết quả nếu metadata bị thiếu, status chưa được cập nhật hoặc tài liệu chỉ có bản tiếng Anh.
+If too many conditions are combined, the eligible document set can become very small or empty. For example, the filter `language == 'vi' && status == 'published' && is_current == true` will return no results if metadata is missing, status has not been updated, or the document only exists in English.
 
-Khi không có kết quả, cần phân biệt:
+When no results are returned, distinguish between:
 
-- Không có tài liệu nào thỏa filter.
-- Có tài liệu thỏa filter nhưng similarity score dưới threshold.
-- Tài liệu chưa được ingestion hoặc index chưa cập nhật.
-- Metadata được ghi sai kiểu hoặc sai tên khóa.
-- Backend không hỗ trợ một toán tử/đường dẫn metadata cụ thể.
+- No documents match the filter.
+- Documents match the filter, but their similarity scores are below the threshold.
+- Documents have not been ingested yet or the index has not updated.
+- Metadata was written with the wrong type or wrong key name.
+- The backend does not support a specific operator or metadata path.
 
-Không nên tự động bỏ filter tenant hoặc access scope khi kết quả rỗng. Có thể thử nới các điều kiện nghiệp vụ ít quan trọng như ngôn ngữ hoặc loại tài liệu nếu chính sách cho phép, nhưng không được nới điều kiện phân quyền.
+Do not automatically drop tenant or access scope filters when results are empty. You may try relaxing secondary business conditions such as language or document type if policy allows, but never relax security boundary conditions.
 
-### Filter quá rộng
+### Overly Broad Filters
 
-Nếu chỉ lọc `status == 'published'` trong một index nhiều tenant, dữ liệu của nhiều tenant vẫn có thể được đưa vào tập tìm kiếm. Filter cần phản ánh đầy đủ các ranh giới dữ liệu bắt buộc như tenant và knowledge base.
+If you only filter `status == 'published'` in a multi-tenant index, data from multiple tenants can still enter the search set. Filters must fully reflect mandatory data boundaries such as tenant and knowledge base.
 
-### Filter và topK
+### Filter and topK
 
-`topK` giới hạn số kết quả tối đa. Nếu filter thu hẹp tập dữ liệu còn ít hơn `topK`, số kết quả trả về sẽ ít hơn yêu cầu. Nếu filter không được áp dụng ở tầng vector store mà chỉ hậu lọc trong ứng dụng, kết quả sau lọc có thể ít hơn nhiều vì các ứng viên tốt nhất toàn cục đã chiếm hết topK.
+`topK` limits the maximum number of results. If a filter narrows the dataset to fewer than `topK`, fewer results than requested will be returned. If the filter is not applied at the vector store layer and is only post-filtered in the application, post-filtered results can be much fewer because the globally top-scoring candidates already filled `topK`.
 
-### Filter và similarity threshold
+### Filter and Similarity Threshold
 
-Filter có thể chọn đúng phạm vi nhưng không bảo đảm nội dung liên quan. Threshold có thể loại một kết quả hợp lệ nếu ngưỡng quá cao. Cần đánh giá cả hai cùng tập truy vấn thực tế và theo dõi empty-result rate.
+A filter can select the right scope but does not guarantee relevant content. A threshold can exclude a valid result if set too high. Evaluate both together against realistic queries and monitor the empty-result rate.
 
-## 11. Những lỗi thường gặp khi triển khai metadata filter
+## 11. Common Mistakes When Implementing Metadata Filters
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Không gắn metadata cho mọi chunk | Một phần tài liệu không thể được filter hoặc bị bỏ lọt | Kế thừa metadata nguồn và kiểm tra completeness sau chunking |
-| Dùng tên key khác nhau giữa ingestion và query | Filter không khớp dữ liệu | Chuẩn hóa schema metadata và hằng số key |
-| Trộn String, Number và Boolean trong cùng key | So sánh không nhất quán giữa backend | Quy định kiểu dữ liệu và validate trước khi ghi |
-| Lấy tenant ID từ client | Người dùng có thể thử truy cập tenant khác | Lấy tenant từ security context ở server |
-| Ghép trực tiếp input vào filter string | Sai cú pháp hoặc filter injection | Dùng `FilterExpressionBuilder` và allowlist các giá trị |
-| Chỉ hậu lọc sau khi lấy topK | Kết quả thiếu và ứng viên ngoài phạm vi đã được tải về | Truyền filter trong `SearchRequest` để backend xử lý |
-| Dùng null filter mà không kiểm tra backend | Adapter có thể không hỗ trợ toán tử null | Kiểm tra compatibility của vector store hoặc chuẩn hóa metadata |
-| Chỉ filter khi search, không filter khi delete | Có thể xóa nhầm dữ liệu nhóm khác | Dùng phạm vi tenant/source/version nhất quán khi xóa |
-| Nới filter khi không có kết quả | Có nguy cơ mở rộng dữ liệu vượt quyền | Chỉ nới điều kiện nghiệp vụ được phép, giữ nguyên ranh giới bảo mật |
-| Giả định filter portable có hiệu năng giống nhau | Truy vấn có thể chậm khi đổi backend | Benchmark và kiểm tra query plan trên backend thực tế |
+| Not attaching metadata to every chunk | Part of the document cannot be filtered or leaks through | Inherit source metadata and check completeness after chunking |
+| Using different key names between ingestion and query | Filter fails to match data | Standardize the metadata schema and key constants |
+| Mixing String, Number, and Boolean in the same key | Inconsistent comparisons across backends | Enforce data types and validate before writing |
+| Taking tenant ID from the client | Users can attempt to access another tenant's data | Obtain tenant from the server-side security context |
+| Concatenating user input directly into filter strings | Syntax errors or filter injection | Use `FilterExpressionBuilder` and allowlist values |
+| Post-filtering only after fetching topK | Missing results and out-of-scope candidates already loaded | Pass the filter in `SearchRequest` for the backend to execute |
+| Using null filters without checking backend support | Adapter may not support null operators | Check vector store compatibility or normalize metadata |
+| Filtering only on search, not on delete | Risk of accidentally deleting another group's data | Use consistent tenant/source/version scope when deleting |
+| Relaxing filters when results are empty | Risk of expanding data beyond authorized scope | Relax only allowed business conditions, keep security boundaries intact |
+| Assuming portable filters perform identically | Queries may slow down when switching backends | Benchmark and inspect query plans on the actual backend |
 
-## 12. Kiểm thử metadata filter
+## 12. Testing Metadata Filters
 
-Nên tạo bộ dữ liệu kiểm thử có nhiều tenant, ngôn ngữ, trạng thái và phiên bản để xác nhận cả trường hợp khớp lẫn không khớp.
+Create a test dataset with multiple tenants, languages, statuses, and versions to verify both matching and non-matching cases.
 
-| Ca kiểm thử | Dữ liệu mẫu | Kết quả mong đợi |
+| Test case | Sample data | Expected result |
 |---|---|---|
-| Đúng tenant | Chunk A thuộc tenant A, chunk B thuộc tenant B | Truy vấn tenant A không trả chunk B |
-| Khác ngôn ngữ | Một policy có bản `vi` và `en` | Filter `language == 'vi'` chỉ trả bản tiếng Việt |
-| Bản cũ | Cùng source có version 1 và version 2, `is_current` khác nhau | Filter `is_current == true` chỉ trả version hiện hành |
-| Nhiều loại tài liệu | `policy`, `faq`, `manual` | Filter `document_type in [...]` chỉ trả loại được chọn |
-| Kết hợp AND/OR | Nhiều status và language | Kết quả đúng với nhóm ngoặc đã định nghĩa |
-| Metadata thiếu | Một chunk không có `tenant_id` | Không được coi chunk thiếu tenant là dữ liệu công khai |
-| Filter rỗng | Không có document nào khớp điều kiện | Service trả trạng thái không có kết quả, không tự bỏ filter bảo mật |
-| Xóa theo filter | Hai tenant có cùng source ID | Xóa đúng tenant/source/version mục tiêu |
-| Null operator | Document có và không có trường metadata | Hành vi đúng với backend đã chọn hoặc bị từ chối rõ ràng nếu không hỗ trợ |
+| Correct tenant | Chunk A belongs to tenant A, chunk B belongs to tenant B | Query for tenant A does not return chunk B |
+| Different language | One policy has `vi` and `en` versions | Filter `language == 'vi'` returns only the Vietnamese version |
+| Old version | Same source has version 1 and version 2, differing `is_current` | Filter `is_current == true` returns only the current version |
+| Multiple document types | `policy`, `faq`, `manual` | Filter `document_type in [...]` returns only the selected types |
+| Combining AND/OR | Multiple statuses and languages | Results match the defined parenthesized grouping |
+| Missing metadata | A chunk lacks `tenant_id` | A chunk missing a tenant must not be treated as public data |
+| Empty filter result | No document matches the condition | Service returns a no-results state without dropping security filters |
+| Filter-based deletion | Two tenants share the same source ID | Deletes only the target tenant/source/version |
+| Null operator | Documents with and without a metadata field | Behaves properly for the chosen backend or fails explicitly if unsupported |
 
-Ngoài unit test cho logic xây dựng filter, cần integration test với vector store thật. Test backend thật giúp phát hiện sự khác biệt về toán tử, kiểu dữ liệu, nested metadata, null và cách converter thực thi filter.
+In addition to unit tests for filter-building logic, add integration tests with a real vector store. Testing against a real backend uncovers differences in operators, data types, nested metadata, null handling, and how converters execute filters.
 
-Các chỉ số nên theo dõi gồm tỷ lệ truy vấn không có kết quả, số ứng viên sau filter nếu backend cung cấp, latency search, số kết quả sau threshold và tỷ lệ kết quả bị loại ở bước kiểm tra quyền cuối cùng. Khi một truy vấn trả rỗng, log filter theo dạng cấu trúc hoặc mã điều kiện đã chuẩn hóa để điều tra mà không ghi thông tin nhạy cảm.
+Metrics to monitor include the empty-query rate, candidate count after filtering if exposed by the backend, search latency, result count after threshold, and the rate of results dropped during the final permission check. When a query returns empty, log the filter in a structured form or normalized condition code for investigation without logging sensitive information.
 
-## 13. Checklist trước khi đưa metadata filter vào production
+## 13. Production Readiness Checklist for Metadata Filtering
 
-- [ ] Schema metadata có tên key và kiểu dữ liệu nhất quán.
-- [ ] Mọi chunk đều mang tenant/group và các thuộc tính cần filter.
-- [ ] Tenant và access scope được lấy từ nguồn tin cậy ở server.
-- [ ] Query filter được tạo bằng DSL hoặc chuỗi cố định đã kiểm soát.
-- [ ] Filter được truyền trong `SearchRequest`, không chỉ hậu lọc sau topK.
-- [ ] Đã phân biệt vai trò của filter, `topK` và `similarityThreshold`.
-- [ ] Các toán tử dùng trong biểu thức được backend hỗ trợ.
-- [ ] Các biểu thức AND/OR phức tạp có grouping rõ ràng.
-- [ ] Search và delete dùng cùng quy tắc phân vùng dữ liệu.
-- [ ] Đã kiểm thử tenant isolation, version isolation và trường metadata bị thiếu.
-- [ ] Đã kiểm tra query plan/latency với dữ liệu có quy mô thực tế.
-- [ ] Có cách điều tra empty-result mà không bỏ điều kiện bảo mật.
-- [ ] Có kiểm tra quyền hiện tại trước khi trả dữ liệu nhạy cảm hoặc gửi context vào LLM.
+- [ ] Metadata schema has consistent key names and data types.
+- [ ] Every chunk carries tenant/group and required filter attributes.
+- [ ] Tenant and access scope are obtained from a trusted server-side source.
+- [ ] Query filters are built using the DSL or controlled static strings.
+- [ ] Filters are passed in `SearchRequest`, not merely post-filtered after topK.
+- [ ] Roles of filter, `topK`, and `similarityThreshold` are clearly distinguished.
+- [ ] Operators used in expressions are supported by the backend.
+- [ ] Complex AND/OR expressions have explicit grouping.
+- [ ] Search and delete use the same data partitioning rules.
+- [ ] Tenant isolation, version isolation, and missing metadata fields are tested.
+- [ ] Query plan/latency is checked with production-scale data.
+- [ ] Empty-result investigation mechanisms exist without dropping security conditions.
+- [ ] Current permissions are verified before returning sensitive data or sending context to an LLM.
 
-Metadata filter giúp Spring AI giới hạn phạm vi tài liệu theo thuộc tính nghiệp vụ trước khi ứng dụng sử dụng kết quả similarity search. Khi metadata được thiết kế và ghi nhất quán, filter có thể phân vùng shared index, chọn đúng ngôn ngữ/phiên bản/trạng thái và giảm nhiễu truy xuất. Hiệu quả thực tế phụ thuộc vào schema metadata, toán tử backend hỗ trợ, cách xây dựng điều kiện và kiểm thử với dữ liệu production-like.
+Metadata filters help Spring AI scope documents by business attributes before the application consumes similarity search results. When metadata is designed and recorded consistently, filters can partition a shared index, select the right language/version/status, and reduce retrieval noise. Real-world effectiveness depends on the metadata schema, backend-supported operators, how conditions are constructed, and testing with production-like data.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [Spring AI — Vector Databases: Metadata Filters và SearchRequest](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): cú pháp filter, `Filter.Expression`, `FilterExpressionBuilder`, `topK` và `similarityThreshold`.
-- [Spring AI — PGvector Metadata Filtering](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html): filter portable và chuyển đổi sang PostgreSQL JSON path.
-- [Spring AI — Qdrant Metadata Filtering](https://docs.spring.io/spring-ai/reference/api/vectordbs/qdrant.html): chuyển filter portable sang biểu thức native của Qdrant.
-- [Spring AI — FilterExpressionBuilder API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/vectorstore/filter/FilterExpressionBuilder.html): DSL xây dựng biểu thức metadata filter.
-- [Spring AI — Filter API 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/filter/Filter.html): các loại biểu thức, toán tử và cấu trúc grouping.
+- [Spring AI — Vector Databases: Metadata Filters and SearchRequest](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): filter syntax, `Filter.Expression`, `FilterExpressionBuilder`, `topK`, and `similarityThreshold`.
+- [Spring AI — PGvector Metadata Filtering](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html): portable filters and translation to PostgreSQL JSON path.
+- [Spring AI — Qdrant Metadata Filtering](https://docs.spring.io/spring-ai/reference/api/vectordbs/qdrant.html): translating portable filters to Qdrant native expressions.
+- [Spring AI — FilterExpressionBuilder API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/vectorstore/filter/FilterExpressionBuilder.html): DSL for building metadata filter expressions.
+- [Spring AI — Filter API 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/filter/Filter.html): expression types, operators, and grouping structures.

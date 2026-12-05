@@ -1,35 +1,35 @@
-# Log synchronous và event asynchronous
+# Synchronous Logs and Asynchronous Events
 
-## 1. Vì sao log thay đổi khi chuyển event sang asynchronous?
+## 1. Why Do Logs Change When Switching Events to Asynchronous?
 
-Một ứng dụng Spring Boot dùng **Spring Modulith** có thể chia thành các application module như **ordering**, **inventory** và **notification**. Khi đơn hàng được xác nhận, module ordering công bố event **OrderPlaced** để các module liên quan xử lý.
+A Spring Boot application using **Spring Modulith** can be divided into application modules such as **ordering**, **inventory**, and **notification**. When an order is confirmed, the ordering module publishes an **OrderPlaced** event for interested modules to process.
 
-Có hai kiểu luồng phổ biến:
+There are two common execution patterns:
 
-- **Synchronous event:** listener được gọi ngay trong luồng publish. Publisher và listener thường ghi log trên cùng thread, theo thứ tự thực thi của lời gọi.
-- **Asynchronous event:** publisher gửi event để listener xử lý ở thread/executor khác. Publisher có thể tiếp tục hoặc hoàn tất request trước khi listener ghi log. Log giữa các module có thể xen kẽ và không còn theo thứ tự tuyến tính.
+- **Synchronous event:** the listener is invoked immediately during the publish call. Publisher and listener typically log on the same thread, following the invocation order.
+- **Asynchronous event:** the publisher dispatches the event for a listener to process on another thread/executor. The publisher may proceed or finish the request before the listener writes any log. Logs across modules may interleave and no longer follow a linear order.
 
-Vì vậy, khi đổi listener từ đồng bộ sang bất đồng bộ, việc đọc log cũng phải thay đổi. Không thể chỉ nhìn thứ tự dòng log để kết luận event đã hoàn tất, cũng không thể giả định MDC hoặc trace ID luôn tự đi theo sang thread khác.
+Therefore, when changing a listener from synchronous to asynchronous, the way you read logs must also change. You cannot look solely at log line order to conclude an event has completed, nor assume MDC or trace ID will always travel automatically to another thread.
 
-**Mục tiêu bài học:** phân biệt log của publisher và listener, hiểu thời điểm xử lý của **@EventListener**, **@TransactionalEventListener** và **@ApplicationModuleListener**, thiết kế log có thể tương quan bằng event ID/trace ID, đồng thời biết cách giữ correlation context qua executor.
+**Lesson objectives:** distinguish publisher logs from listener logs, understand the execution timing of **@EventListener**, **@TransactionalEventListener**, and **@ApplicationModuleListener**, design logs correlatable via event ID/trace ID, and preserve correlation context across executors.
 
-> **Phân biệt quan trọng:** log ứng dụng (SLF4J/Logback) là bản ghi thông điệp do code phát ra; Event Publication Registry của Spring Modulith là **log trạng thái publication được lưu trữ bền vững**. Hai cơ chế hỗ trợ nhau nhưng không thay thế nhau.
+> **Important distinction:** application logs (SLF4J/Logback) are messages emitted by code; Spring Modulith's Event Publication Registry is a **durably persisted publication status log**. The two mechanisms complement each other and do not replace one another.
 
-## 2. Synchronous event: publisher và listener chạy cùng luồng
+## 2. Synchronous Events: Publisher and Listener Run on the Same Flow
 
-### 2.1. Mặc định của Spring application events
+### 2.1. Default Behavior of Spring Application Events
 
-Khi gọi phương thức **ApplicationEventPublisher.publishEvent(...)**, Spring gửi event đến các listener đã đăng ký. **Mặc định**, event publication và xử lý **@EventListener** diễn ra đồng bộ trên thread gọi publisher. Do đó:
+When calling **ApplicationEventPublisher.publishEvent(...)**, Spring dispatches the event to registered listeners. **By default**, event publication and **@EventListener** execution happen synchronously on the publisher's calling thread. Therefore:
 
-1. Publisher bắt đầu ghi log.
-2. Publisher gọi publishEvent(...).
-3. Listener được gọi ngay trong quá trình publish.
-4. Listener ghi log và trả về.
-5. publishEvent(...) trả về, publisher tiếp tục ghi log.
+1. The publisher logs its start.
+2. The publisher calls publishEvent(...).
+3. The listener is invoked immediately during publication.
+4. The listener logs and returns.
+5. publishEvent(...) returns, and the publisher continues logging.
 
-Đây là hành vi mặc định. Nếu ứng dụng cấu hình một **ApplicationEventMulticaster** dùng executor, hoặc listener được đánh dấu async, event processing có thể chạy trên thread khác; khi đó cần kiểm tra executor và context propagation.
+This is the default behavior. If the application configures an **ApplicationEventMulticaster** backed by an executor, or marks a listener as async, event processing can run on another thread; in that case, check the executor and context propagation.
 
-Một event minh họa:
+An illustrative event:
 
 ```java
 package com.example.shop.ordering;
@@ -75,7 +75,7 @@ class OrderManagement {
 }
 ```
 
-Listener đồng bộ:
+Synchronous listener:
 
 ```java
 package com.example.shop.inventory;
@@ -98,14 +98,14 @@ class InventoryManagement {
         log.info("inventory.event-received eventId={} orderId={}",
                 event.eventId(), event.orderId());
 
-        // Xử lý giữ hàng đồng bộ.
+        // Handle inventory reservation synchronously.
 
         log.info("inventory.event-handled eventId={}", event.eventId());
     }
 }
 ```
 
-Log minh họa có thể xuất hiện theo thứ tự:
+Illustrative logs may appear in this order:
 
 ```text
 order.accepted eventId=evt-101 orderId=ord-501
@@ -114,26 +114,26 @@ inventory.event-handled eventId=evt-101
 order.publish-returned eventId=evt-101
 ```
 
-Các dòng này cùng thuộc một call stack đồng bộ. Nếu listener ném exception không được xử lý, exception có thể truyền ngược qua publishEvent(...) và ảnh hưởng luồng publisher.
+These lines share one synchronous call stack. If the listener throws an unhandled exception, the exception can propagate back through publishEvent(...) and affect the publisher's flow.
 
-### 2.2. Ý nghĩa của log trong luồng đồng bộ
+### 2.2. Meaning of Logs in a Synchronous Flow
 
-| Log point | Có thể kết luận gì? |
+| Log Point | What Can Be Concluded? |
 | --- | --- |
-| order.accepted | Publisher đã bắt đầu xử lý yêu cầu |
-| inventory.event-received | Listener đã được gọi |
-| inventory.event-handled | Code listener đã chạy đến điểm ghi log này |
-| order.publish-returned | Lời gọi publish đã trả về; với listener đồng bộ thông thường, listener đã kết thúc trước đó |
+| order.accepted | The publisher began processing the request |
+| inventory.event-received | The listener was invoked |
+| inventory.event-handled | Listener code reached this logging statement |
+| order.publish-returned | The publish call returned; with a normal synchronous listener, the listener already finished beforehand |
 
-Thông điệp publish-returned **không phải** bằng chứng về trạng thái bền vững của event publication. Nó chỉ phản ánh lời gọi publish đã hoàn tất theo semantics của Spring event multicaster đang dùng.
+The publish-returned message is **not** proof of durable event publication state. It only reflects that the publish call completed according to the semantics of the Spring event multicaster in use.
 
-### 2.3. Trường hợp @TransactionalEventListener
+### 2.3. The @TransactionalEventListener Case
 
-**@TransactionalEventListener** mặc định gắn listener vào phase **AFTER_COMMIT**. Nếu không thêm **@Async**, listener vẫn xử lý đồng bộ ở thời điểm transaction completion; log thường xuất hiện trong thread hoàn tất transaction.
+**@TransactionalEventListener** binds the listener to the **AFTER_COMMIT** phase by default. Without adding **@Async**, the listener still runs synchronously at transaction completion time; logs typically appear on the thread completing the transaction.
 
-Event phải được publish trong một transaction đang hoạt động để listener chạy ở phase này. Ví dụ publisher ở mục 2.1 đã dùng @Transactional. Nếu không có transaction, listener mặc định không được gọi trừ khi bật fallbackExecution.
+The event must be published inside an active transaction for the listener to run in this phase. In section 2.1, the publisher used @Transactional. Without a transaction, the listener is not invoked by default unless fallbackExecution is enabled.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.shop.inventory;
@@ -158,29 +158,29 @@ class InventoryManagement {
 }
 ```
 
-Khác biệt cần nhớ:
+Key distinctions to remember:
 
-- **@EventListener:** xử lý ngay khi event được dispatch.
-- **@TransactionalEventListener:** xử lý theo transaction phase, mặc định AFTER_COMMIT; nếu không có transaction thì mặc định không thực thi, trừ khi bật fallbackExecution.
-- **@TransactionalEventListener** không tự động có nghĩa là asynchronous. Muốn chạy ở thread khác cần cấu hình async riêng.
+- **@EventListener:** processes immediately when the event is dispatched.
+- **@TransactionalEventListener:** processes according to transaction phase, defaulting to AFTER_COMMIT; without a transaction it does not execute by default unless fallbackExecution is enabled.
+- **@TransactionalEventListener** does not automatically imply asynchronous execution. Running on another thread requires separate async configuration.
 
-Với transaction được quản lý bởi Spring, callback AFTER_COMMIT thường chạy trong thread hoàn tất transaction. Do đó, MDC/ThreadLocal hiện hành vẫn có thể được nhìn thấy trong listener đồng bộ này.
+With Spring-managed transactions, AFTER_COMMIT callbacks usually run on the thread completing the transaction. Therefore, current MDC/ThreadLocal values can still be visible in this synchronous listener.
 
-## 3. Asynchronous event: publisher và listener có vòng đời log riêng
+## 3. Asynchronous Events: Publisher and Listener Have Separate Log Lifecycles
 
-### 3.1. @ApplicationModuleListener của Spring Modulith
+### 3.1. Spring Modulith's @ApplicationModuleListener
 
-Spring Modulith cung cấp **@ApplicationModuleListener** cho integration listener giữa các application module. Annotation này kết hợp:
+Spring Modulith provides **@ApplicationModuleListener** for integration listeners between application modules. This annotation combines:
 
-- **@Async:** thực thi listener thông qua Spring task executor.
-- **@TransactionalEventListener:** gắn xử lý với transaction phase.
-- **@Transactional(propagation = REQUIRES_NEW):** listener chạy trong transaction riêng.
+- **@Async:** executes the listener via a Spring task executor.
+- **@TransactionalEventListener:** binds processing to a transaction phase.
+- **@Transactional(propagation = REQUIRES_NEW):** runs the listener in a separate transaction.
 
-Vì vậy, listener thường được kích hoạt sau khi transaction publish event commit thành công, sau đó thực thi ở thread executor và transaction riêng. Điều này giúp tách phần xử lý phụ khỏi transaction nghiệp vụ ban đầu.
+Thus, the listener is typically triggered after the event-publishing transaction commits successfully, then executes on an executor thread in its own transaction. This decouples secondary processing from the original business transaction.
 
-Ở đây, asynchronous nói về **cách listener được thực thi trong cùng ứng dụng**, không có nghĩa event đã được gửi qua Kafka/RabbitMQ hoặc một broker bên ngoài. Nếu cần giao tiếp qua tiến trình khác, phải có cơ chế messaging riêng.
+Here, asynchronous describes **how the listener executes within the same application**; it does not mean the event was sent over Kafka/RabbitMQ or an external broker. Cross-process communication requires a dedicated messaging mechanism.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.shop.inventory;
@@ -204,7 +204,7 @@ class InventoryManagement {
                 event.eventId(), event.orderId());
 
         try {
-            // Xử lý giữ hàng trong transaction riêng.
+            // Handle inventory reservation in a separate transaction.
             reserve(event.orderId());
 
             log.info("inventory.async-completed eventId={}", event.eventId());
@@ -216,18 +216,18 @@ class InventoryManagement {
     }
 
     private void reserve(String orderId) {
-        // Gọi repository hoặc domain service để giữ hàng.
+        // Call a repository or domain service to reserve stock.
     }
 }
 ```
 
-**Hãy để exception đi ra khỏi listener nếu muốn publication được đánh dấu thất bại.** Nếu catch rồi nuốt exception, framework có thể coi listener đã trả về bình thường; Event Publication Registry không thể suy ra lỗi đã bị code che đi.
+**Let exceptions escape the listener if you want the publication marked as failed.** If you catch and swallow an exception, the framework may treat the listener as returning normally; the Event Publication Registry cannot infer an error that code suppressed.
 
-### 3.2. Thứ tự log không còn tuyến tính
+### 3.2. Log Order Is No Longer Linear
 
-Publisher có thể ghi log sau khi publish/commit, trong khi listener đã được đưa vào executor. Listener có thể bắt đầu gần như ngay lập tức hoặc sau một khoảng chờ. Vì vậy, không có một thứ tự tổng thể cố định giữa log publisher và log listener.
+The publisher may log after publishing/committing while the listener has already been submitted to the executor. The listener may start almost immediately or after a delay. Consequently, there is no fixed global ordering between publisher logs and listener logs.
 
-Một lần chạy có thể trông như:
+One run might look like:
 
 ```text
 order.accepted eventId=evt-101 orderId=ord-501
@@ -236,7 +236,7 @@ inventory.async-started eventId=evt-101 orderId=ord-501
 inventory.async-completed eventId=evt-101
 ```
 
-Một lần chạy khác có thể thấy listener bắt đầu trước khi publisher ghi log tiếp theo, tùy thời điểm commit và executor scheduling:
+Another run might show the listener starting before the publisher logs its next line, depending on commit timing and executor scheduling:
 
 ```text
 order.accepted eventId=evt-102 orderId=ord-502
@@ -245,57 +245,57 @@ order.publish-returned eventId=evt-102
 inventory.async-completed eventId=evt-102
 ```
 
-Đây là hai lịch thực thi minh họa. **Không dùng thứ tự dòng log để kết luận quan hệ nhân quả** trong hệ thống bất đồng bộ; hãy dùng eventId, traceId, timestamp và publication status.
+These are two illustrative execution schedules. **Do not use log line order to infer causality** in asynchronous systems; rely on eventId, traceId, timestamps, and publication status.
 
-### 3.3. So sánh nhanh
+### 3.3. Quick Comparison
 
-| Tiêu chí | Synchronous @EventListener | Asynchronous @ApplicationModuleListener |
+| Criterion | Synchronous @EventListener | Asynchronous @ApplicationModuleListener |
 | --- | --- | --- |
-| Thread | Thường là thread publisher | Thread executor |
-| Thời điểm xử lý | Trong lúc dispatch event | Sau transaction phase phù hợp, qua async executor |
-| Transaction | Thường tham gia luồng gọi hiện tại nếu không có thiết lập riêng | Transaction riêng REQUIRES_NEW theo mặc định |
-| Publisher có chờ listener hoàn tất? | Có | Không |
-| Thứ tự log | Có thể đọc theo call flow | Có thể xen kẽ giữa các thread |
-| Exception listener | Có thể truyền về publisher | Không truyền đồng bộ về caller; cần theo dõi listener/registry |
-| Correlation context | Thường cùng thread nên MDC/ThreadLocal còn hiện diện | Cần xác minh propagation qua executor |
-| Khả năng mất event khi listener lỗi/crash | Nằm trong cùng luồng/transaction tùy thiết kế | Nên dùng Event Publication Registry để lưu và phục hồi publication |
+| Thread | Usually the publisher thread | Executor thread |
+| Execution timing | During event dispatch | After the appropriate transaction phase, via async executor |
+| Transaction | Usually participates in current call flow unless configured otherwise | Separate REQUIRES_NEW transaction by default |
+| Does publisher wait for listener completion? | Yes | No |
+| Log ordering | Readable following call flow | May interleave across threads |
+| Listener exception | Can propagate back to publisher | Does not propagate synchronously to caller; monitor listener/registry |
+| Correlation context | Usually same thread so MDC/ThreadLocal remains present | Must verify propagation across executor |
+| Risk of losing event on listener failure/crash | Part of same flow/transaction depending on design | Should use Event Publication Registry to persist and recover publications |
 
-## 4. Ba loại “log” không được nhầm lẫn
+## 4. Three Types of "Logs" Not to Confuse
 
-Trong ứng dụng có event asynchronous, từ “log” có thể chỉ ba thứ:
+In an application with asynchronous events, the word "log" can refer to three distinct things:
 
-| Loại | Ví dụ | Dùng để trả lời |
+| Type | Example | Used to Answer |
 | --- | --- | --- |
-| **Application log** | SLF4J/Logback log.info(...), log.error(...) | Code đã ghi nhận bước nào, lỗi gì, ở module nào? |
-| **Event Publication Registry** | Bản ghi publication cho từng transactional listener | Publication đang chờ, đang xử lý, hoàn tất hay thất bại? |
-| **Trace/span** | Module entry span, listener span, HTTP span | Một luồng thực thi đi qua đâu, thời lượng và quan hệ cha-con thế nào? |
+| **Application log** | SLF4J/Logback log.info(...), log.error(...) | Which steps did code record, what error occurred, and in which module? |
+| **Event Publication Registry** | Publication records per transactional listener | Is the publication pending, processing, completed, or failed? |
+| **Trace/span** | Module entry span, listener span, HTTP span | Where did an execution flow travel, what were durations and parent-child links? |
 
-Spring Modulith Event Publication Registry tích hợp vào cơ chế transactional event listener. Khi event được publish, registry ghi các publication entries trong transaction nghiệp vụ gốc; listener được bao quanh để đánh dấu completion khi xử lý thành công. Khi listener thất bại, entry vẫn còn để cơ chế recovery có thể xem xét.
+The Spring Modulith Event Publication Registry integrates with transactional event listeners. When an event is published, the registry records publication entries within the original business transaction; the listener is wrapped to mark completion upon success. When a listener fails, the entry remains so recovery mechanisms can act on it.
 
-Trong các phiên bản Spring Modulith mới, lifecycle publication còn phân biệt các trạng thái như PUBLISHED, PROCESSING, COMPLETED, FAILED và các trạng thái resubmission/abandonment tùy phiên bản. Các trạng thái này là **dữ liệu publication được quản lý**, không phải dòng text trong Logback.
+In recent Spring Modulith versions, the publication lifecycle also distinguishes states such as PUBLISHED, PROCESSING, COMPLETED, FAILED, and resubmission/abandonment states depending on version. These states are **managed publication data**, not text lines in Logback.
 
-### 4.1. Vì sao application log không thay thế publication registry?
+### 4.1. Why Application Logs Do Not Replace the Publication Registry
 
-Giả sử listener ghi:
+Suppose a listener logs:
 
 ```text
 inventory.async-started eventId=evt-101
 ```
 
-Sau đó process bị dừng đột ngột trước khi ghi inventory.async-completed. Chỉ từ hai dòng application log, ta không biết listener đã:
+Then the process terminates abruptly before logging inventory.async-completed. From application logs alone, you cannot tell whether the listener:
 
-- Chưa bắt đầu xử lý.
-- Đã xử lý một phần rồi crash.
-- Đã commit dữ liệu nhưng crash trước khi ghi log cuối.
-- Đã thất bại và cần retry.
+- Never started processing.
+- Partially processed and crashed.
+- Committed data and crashed before writing the final log.
+- Failed and needs a retry.
 
-Publication registry có thể lưu trạng thái theo transactional lifecycle và hỗ trợ recovery. Application log cung cấp ngữ cảnh chẩn đoán chi tiết. **Cần dùng cả hai khi yêu cầu vận hành đòi hỏi biết cả trạng thái lẫn nguyên nhân.**
+The publication registry persists state aligned with the transactional lifecycle and supports recovery. Application logs provide detailed diagnostic context. **Use both when operations require knowing both status and root cause.**
 
-### 4.2. Dùng Event Publication Registry
+### 4.2. Using the Event Publication Registry
 
-Spring Modulith khuyến nghị dùng Event Publication Registry cùng các integration listeners như **@ApplicationModuleListener** để publication không bị mất khi ứng dụng hoặc listener gặp lỗi.
+Spring Modulith recommends using the Event Publication Registry with integration listeners such as **@ApplicationModuleListener** so publications are not lost when the application or listener fails.
 
-Các starter persistence phổ biến gồm JDBC, JPA và MongoDB. Ví dụ với JDBC, ứng dụng thêm starter tương ứng theo dependency management Spring Modulith:
+Common persistence starters include JDBC, JPA, and MongoDB. For example, with JDBC, an application adds the corresponding starter managed by Spring Modulith dependency management:
 
 ```kotlin
 dependencies {
@@ -303,32 +303,32 @@ dependencies {
 }
 ```
 
-Đây là ví dụ dependency; cần có datasource và transaction manager phù hợp. Không dùng starter persistence chỉ để thay thế SLF4J logging.
+This is a dependency example; an appropriate datasource and transaction manager are required. Do not add a persistence starter merely to replace SLF4J logging.
 
-Khi listener ném exception, registry có thể giữ publication ở trạng thái chưa hoàn tất/failed theo phiên bản và cấu hình. Nhóm vận hành có thể kiểm tra publication, quyết định resubmit hoặc xử lý thủ công theo chính sách. **Đừng tự retry bằng cách publish một event mới** nếu chưa xem trạng thái publication cũ, vì có thể tạo xử lý trùng.
+When a listener throws an exception, the registry can keep the publication in an incomplete/failed state depending on version and configuration. Operations teams can inspect publications and decide to resubmit or handle manually per policy. **Do not retry by publishing a brand-new event** without checking the old publication's status, as that can cause duplicate processing.
 
-## 5. Thiết kế log có thể tương quan giữa modules
+## 5. Designing Correlatable Logs Across Modules
 
-### 5.1. Luôn ghi một correlation key ổn định
+### 5.1. Always Log a Stable Correlation Key
 
-Đối với event asynchronous, nên có một mã định danh ổn định xuyên publisher và listener, ví dụ **eventId**. Nếu event được phát sinh từ một nghiệp vụ có ID an toàn để log, có thể ghi thêm **orderId** hoặc mã tham chiếu tương ứng theo chính sách dữ liệu.
+For asynchronous events, maintain a stable identifier across publisher and listener, such as **eventId**. If the event originates from a business operation with an ID safe to log, you can also log **orderId** or an equivalent reference per data policy.
 
-Một bộ field hữu ích:
+A useful set of fields:
 
-| Field | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| eventId | Tương quan cùng một publication qua nhiều module |
-| eventType | Nhận biết loại event |
-| module | Xác định module phát log |
-| listener | Xác định handler đang xử lý |
+| eventId | Correlate the same publication across multiple modules |
+| eventType | Identify the event type |
+| module | Identify the logging module |
+| listener | Identify the handler processing the event |
 | phase | published, started, completed, failed |
-| attempt | Lần xử lý/resubmission nếu ứng dụng có dữ liệu này |
-| traceId / spanId | Liên hệ log với trace khi tracing context có mặt |
-| durationMs | Thời gian xử lý của listener |
+| attempt | Processing/resubmission attempt if the application tracks it |
+| traceId / spanId | Link logs to traces when tracing context is present |
+| durationMs | Listener processing duration |
 
-Không phải field nào cũng cần ghi trong mọi dòng log. Hãy chọn những field giúp truy vấn được luồng và tránh log toàn bộ event payload.
+Not every field needs to appear in every log line. Choose fields that support querying the flow and avoid logging entire event payloads.
 
-### 5.2. Ví dụ log publisher và listener
+### 5.2. Publisher and Listener Logging Examples
 
 Publisher:
 
@@ -361,44 +361,44 @@ try {
 }
 ```
 
-System.nanoTime() phù hợp đo elapsed duration trong cùng JVM; không dùng timestamp wall-clock để trừ thời gian thực thi vì đồng hồ hệ thống có thể thay đổi. Nếu cần duration chuẩn hóa cho observability, ưu tiên Micrometer Observation/Timer hoặc span thay vì tự tính ở mọi listener.
+System.nanoTime() is suitable for measuring elapsed duration within the same JVM; do not subtract wall-clock timestamps to measure execution time because system clocks can jump. When standardized durations are needed for observability, prefer Micrometer Observation/Timer or spans rather than computing timings manually in every listener.
 
-Log event.published nên được hiểu là publisher đã phát event vào Spring event mechanism. Với event gắn transaction, dòng log này chưa chứng minh transaction đã commit hoặc listener đã hoàn tất.
+The event.published log should be interpreted as the publisher having emitted the event into Spring's event mechanism. For transactional events, this log line does not yet prove the transaction committed or that listeners completed.
 
-### 5.3. Không ghi toàn bộ payload
+### 5.3. Do Not Log Entire Payloads
 
-Event có thể chứa email, số điện thoại, địa chỉ, thông tin thanh toán hoặc dữ liệu khách hàng. Log toàn bộ payload có thể:
+Events may contain emails, phone numbers, addresses, payment details, or customer data. Logging full payloads can:
 
-- Làm lộ thông tin cá nhân/bí mật trong hệ thống log.
-- Tăng dung lượng và chi phí ingest.
-- Làm truy vấn chậm, khó tìm lỗi thật.
-- Gây khó khăn khi tuân thủ retention và quyền truy cập dữ liệu.
+- Expose personal data/secrets in logging systems.
+- Increase storage volume and ingestion costs.
+- Slow down queries and obscure real errors.
+- Complicate compliance with data retention and access policies.
 
-Chỉ log những field cần cho chẩn đoán. Dùng event ID hoặc mã tham chiếu đã được phê duyệt để truy ngược dữ liệu nghiệp vụ qua hệ thống có quyền truy cập phù hợp.
+Log only the fields needed for diagnosis. Use event IDs or approved reference IDs to look up authoritative business data in systems with proper access control.
 
-## 6. Correlation ID và MDC trong Spring Boot
+## 6. Correlation ID and MDC in Spring Boot
 
-### 6.1. Spring Boot tích hợp Micrometer Tracing
+### 6.1. Spring Boot Integration with Micrometer Tracing
 
-Khi ứng dụng dùng **Micrometer Tracing**, Spring Boot mặc định đưa **traceId** và **spanId** vào **MDC** để tạo correlation ID trong log. Ví dụ:
+When an application uses **Micrometer Tracing**, Spring Boot automatically puts **traceId** and **spanId** into **MDC** to build correlation IDs in logs. Example:
 
 ```text
 [803B448A0489F84084905D3093480352-3425F23BB2432450]
 INFO  [ordering] order.accepted eventId=evt-101
 ```
 
-Giá trị trong ví dụ là minh họa. Correlation ID mặc định được tạo từ MDC traceId và spanId. Khi log có các ID này, ta có thể:
+The values above are illustrative. The default correlation ID is built from MDC traceId and spanId. When logs include these IDs, you can:
 
-1. Tìm các dòng log cùng trace.
-2. Mở trace tương ứng trong backend tracing.
-3. Xem span của từng module để biết thời gian và quan hệ thực thi.
-4. Đối chiếu với publication registry khi listener lỗi.
+1. Find all log lines sharing the same trace.
+2. Open the corresponding trace in the tracing backend.
+3. Inspect each module's spans to see timing and execution relationships.
+4. Cross-reference the publication registry when a listener fails.
 
-Nếu không có Micrometer Tracing hoặc không có active span, correlation ID có thể trống. Log vẫn được ghi bình thường.
+If Micrometer Tracing is absent or there is no active span, the correlation ID may be blank. Logs are still written normally.
 
-### 6.2. Tùy chỉnh format correlation
+### 6.2. Customizing the Correlation Format
 
-Ví dụ application.yml với Logback:
+Example application.yml with Logback:
 
 ```yaml
 logging:
@@ -406,7 +406,7 @@ logging:
     correlation: "[%X{traceId:-},%X{spanId:-}] "
 ```
 
-Spring Boot cũng cho phép đổi MDC key names qua:
+Spring Boot also allows renaming MDC keys via:
 
 ```yaml
 management:
@@ -416,24 +416,24 @@ management:
       span-id-key: spanId
 ```
 
-Chỉ thay key names khi có nhu cầu tương thích hệ thống log ingest. Nếu đổi, pattern correlation tùy chỉnh cần tham chiếu đúng key names.
+Only rename keys if required for log ingestion compatibility. If changed, custom correlation patterns must reference the matching key names.
 
-### 6.3. Log đồng bộ và MDC
+### 6.3. Synchronous Logs and MDC
 
-Trong synchronous event flow, listener mặc định chạy trên cùng thread. MDC/ThreadLocal của publisher vì thế thường vẫn có mặt trong listener. Điều này giúp log của publisher và listener dùng cùng trace ID, nhưng span ID có thể khác nếu có child span/observation được tạo.
+In a synchronous event flow, the listener runs on the same thread by default. The publisher's MDC/ThreadLocal therefore usually remains present in the listener. This lets publisher and listener logs share the same trace ID, though span ID can differ if a child span/observation is created.
 
-Đừng mặc định mọi dòng log phải có cùng spanId; cùng trace ID là mối tương quan cấp trace, còn span ID nhận diện từng operation.
+Do not assume every log line must share the same spanId; sharing a trace ID represents trace-level correlation, while span ID identifies individual operations.
 
-## 7. Vì sao log asynchronous có thể mất correlation ID?
+## 7. Why Can Asynchronous Logs Lose Their Correlation ID?
 
-MDC và nhiều tracing context dựa trên ThreadLocal. Khi listener được gửi sang thread pool:
+MDC and many tracing contexts rely on ThreadLocal. When a listener is dispatched to a thread pool:
 
-- Thread xử lý listener có thể là thread khác với publisher.
-- ThreadLocal không tự động được sao chép sang thread đó.
-- MDC có thể rỗng hoặc chứa context của task trước nếu wrapper không restore đúng.
-- Trace/span của listener có thể tách khỏi trace ban đầu.
+- The thread executing the listener may differ from the publisher's thread.
+- ThreadLocal is not automatically copied to that thread.
+- MDC may be empty or hold a previous task's context if wrappers do not restore it properly.
+- The listener's trace/span may become disconnected from the original trace.
 
-Đây là lý do log async đôi khi không có correlation ID dù log publisher có đầy đủ.
+This is why async logs sometimes lack correlation IDs even when publisher logs have complete IDs.
 
 ```mermaid
 sequenceDiagram
@@ -442,22 +442,22 @@ sequenceDiagram
     participant L as Listener thread
     P->>P: MDC traceId=A
     P->>E: Submit event task
-    Note over E,L: Thread khác, ThreadLocal độc lập
-    E->>L: Chạy listener
-    alt Không propagation
-        L->>L: MDC trống hoặc context khác
-        L->>L: Log thiếu correlation ID
-    else Có context propagation
+    Note over E,L: Different thread, independent ThreadLocal
+    E->>L: Run listener
+    alt Without propagation
+        L->>L: Empty MDC or stale context
+        L->>L: Log missing correlation ID
+    else With context propagation
         E->>L: Restore context A
-        L->>L: Log có traceId=A
+        L->>L: Log has traceId=A
     end
 ```
 
-## 8. Propagate logging/tracing context qua executor
+## 8. Propagating Logging/Tracing Context Across Executors
 
-### 8.1. Dùng ContextPropagatingTaskDecorator
+### 8.1. Using ContextPropagatingTaskDecorator
 
-Spring Framework cung cấp **ContextPropagatingTaskDecorator** để capture context khi task được submit và restore context trong lúc task chạy. Ví dụ cấu hình:
+Spring Framework provides **ContextPropagatingTaskDecorator** to capture context when a task is submitted and restore it while the task runs. Configuration example:
 
 ```java
 package com.example.shop.config;
@@ -486,11 +486,11 @@ class AsyncConfiguration {
 }
 ```
 
-Điều cần xác minh là **executor thực sự được @Async dùng**. Nếu ứng dụng có AsyncConfigurer, executor riêng hoặc cấu hình nhiều task executor, decorator phải được gắn đúng nơi. Chỉ khai báo một bean TaskDecorator không bảo đảm mọi executor đều tự sử dụng nó.
+What must be verified is **which executor @Async actually uses**. If the application has an AsyncConfigurer, a separate executor, or multiple task executors configured, the decorator must be attached in the right place. Declaring a TaskDecorator bean alone does not guarantee every executor uses it automatically.
 
-### 8.2. Cấu hình Spring Boot 4
+### 8.2. Spring Boot 4 Configuration
 
-Spring Boot 4 cung cấp property cho auto-configured task executor:
+Spring Boot 4 provides a property for the auto-configured task executor:
 
 ```yaml
 spring:
@@ -499,27 +499,27 @@ spring:
       propagate-context: true
 ```
 
-Property này bật propagation context cho task executions qua executor do Spring Boot auto-configure. Nếu ứng dụng tự tạo executor hoặc dùng cấu hình async riêng, cần xác nhận executor đó có được áp dụng propagation hay không; có thể gắn ContextPropagatingTaskDecorator trực tiếp.
+This property enables context propagation for task executions through Spring Boot's auto-configured executor. If the application creates its own executor or uses custom async configuration, confirm whether propagation applies to that executor; you can attach ContextPropagatingTaskDecorator directly.
 
-**Lưu ý phiên bản:** không copy property này vào Spring Boot 3.5 mà chưa kiểm tra reference của đúng phiên bản. Trong nhánh 3.5, có thể cấu hình decorator trực tiếp trên ThreadPoolTaskExecutor.
+**Version note:** do not copy this property into Spring Boot 3.5 without checking that version's reference docs. On the 3.5 line, you can configure the decorator directly on ThreadPoolTaskExecutor.
 
-### 8.3. Với @ApplicationModuleListener
+### 8.3. With @ApplicationModuleListener
 
-**@ApplicationModuleListener** có **@Async** nhưng không có thuộc tính executor qualifier riêng. Executor được chọn theo cơ chế async của Spring, ví dụ AsyncConfigurer hoặc executor mặc định phù hợp trong application context. Do đó:
+**@ApplicationModuleListener** includes **@Async** but has no dedicated executor qualifier attribute. The executor is selected via Spring's async mechanism, such as AsyncConfigurer or the matching default executor in the application context. Therefore:
 
-1. Xác định executor mà async infrastructure đang chọn.
-2. Đặt ContextPropagatingTaskDecorator trên executor đó, hoặc bật property Boot phù hợp nếu đang dùng auto-configured executor.
-3. Tạo một event trong request có trace.
-4. Kiểm tra log trong listener có cùng traceId với publisher.
-5. Xác nhận task tiếp theo không bị rò MDC từ task trước.
+1. Identify which executor the async infrastructure selects.
+2. Set ContextPropagatingTaskDecorator on that executor, or enable the appropriate Boot property if using the auto-configured executor.
+3. Trigger an event inside a traced request.
+4. Verify listener logs share the same traceId as the publisher.
+5. Verify the subsequent task does not inherit leaked MDC from the previous task.
 
-Propagation giữ **observability context**, không chuyển transaction của publisher sang listener. @ApplicationModuleListener vẫn chạy transaction riêng theo semantics của annotation.
+Propagation preserves **observability context**; it does not transfer the publisher's transaction to the listener. @ApplicationModuleListener still runs in its own transaction per the annotation's semantics.
 
-## 9. Ví dụ cấu hình log có cấu trúc
+## 9. Example Structured Logging Configuration
 
-Khi log được gửi vào hệ thống tập trung, log có cấu trúc giúp lọc theo event, module, listener và kết quả. Spring Boot hỗ trợ structured logging ở các phiên bản có tính năng này.
+When logs are shipped to a centralized system, structured logging makes it easy to filter by event, module, listener, and outcome. Spring Boot supports structured logging in versions that provide this feature.
 
-Ví dụ bật định dạng Logstash JSON cho console:
+Example enabling Logstash JSON format for the console:
 
 ```yaml
 logging:
@@ -528,9 +528,9 @@ logging:
       console: logstash
 ```
 
-Các phiên bản Spring Boot khác nhau có thể hỗ trợ các định dạng structured logging và tùy chỉnh khác nhau. Khi cần JSON logs, kiểm tra tài liệu logging của đúng phiên bản ứng dụng.
+Different Spring Boot versions may support different structured logging formats and customizations. When JSON logs are needed, consult the logging documentation for your application's exact version.
 
-Một bản ghi JSON minh họa:
+An illustrative JSON record:
 
 ```json
 {
@@ -547,35 +547,35 @@ Một bản ghi JSON minh họa:
 }
 ```
 
-Đây là ví dụ cấu trúc mong muốn, không phải output bảo đảm giống hệt mọi logging backend. Nếu dùng structured logging customizer hoặc key-value logging, cần xác nhận field names ở log thực tế.
+This illustrates a target structure, not guaranteed identical output across every logging backend. When using structured logging customizers or key-value logging, verify field names in actual logs.
 
-## 10. Quy tắc log cho synchronous và asynchronous event
+## 10. Logging Rules for Synchronous and Asynchronous Events
 
-| Quy tắc | Synchronous flow | Asynchronous flow |
+| Rule | Synchronous Flow | Asynchronous Flow |
 | --- | --- | --- |
-| Ghi event được publish | Ghi tại publisher sau khi tạo event | Ghi tại publisher, không gọi là listener completed |
-| Ghi listener start/end | Có thể đọc theo thứ tự call flow | Ghi rõ started và completed theo event ID |
-| Log lỗi | Có thể nổi lên publisher | Ghi stack trace tại listener rồi ném lại exception |
-| Correlation | MDC thường còn trên cùng thread | Cần context propagation qua executor |
-| Thứ tự dòng log | Thường tuyến tính | Có thể xen kẽ, dùng timestamp và IDs |
-| Xác nhận hoàn tất | Có thể dựa vào listener return trong luồng đồng bộ | Dựa vào listener result/publication status |
-| Recovery | Theo transaction/call flow | Dùng Event Publication Registry và chính sách retry |
+| Logging published events | Log at publisher after creating event | Log at publisher; do not call it listener completed |
+| Logging listener start/end | Readable in call-flow order | Explicitly log started and completed with event ID |
+| Error logging | May bubble up to publisher | Log stack trace in listener then rethrow exception |
+| Correlation | MDC usually remains on same thread | Requires context propagation across executor |
+| Log line order | Usually linear | May interleave; rely on timestamps and IDs |
+| Confirming completion | Can rely on listener return in sync flow | Rely on listener result/publication status |
+| Recovery | Follows transaction/call flow | Use Event Publication Registry and retry policy |
 
-Một số nguyên tắc áp dụng cho cả hai:
+Principles applying to both:
 
-- Dùng một eventId ổn định từ publisher đến listener.
-- Log event type và module để tìm kiếm xuyên module.
-- Không log toàn bộ payload hoặc dữ liệu nhạy cảm.
-- Dùng WARN cho tình huống cần chú ý nhưng có thể phục hồi; ERROR cho lần xử lý thực sự thất bại.
-- Đừng ghi cùng một stack trace ở nhiều tầng nếu không thêm ngữ cảnh mới.
-- Không ghi log completed trước khi nghiệp vụ và transaction của listener thực sự hoàn tất.
-- Không dùng application log làm bằng chứng duy nhất rằng publication đã được lưu hoặc listener đã commit.
+- Use a stable eventId from publisher through listener.
+- Log event type and module for cross-module search.
+- Do not log full payloads or sensitive data.
+- Use WARN for recoverable situations needing attention; ERROR for genuinely failed executions.
+- Avoid logging the same stack trace at multiple layers unless adding new context.
+- Never log completed before listener business logic and transaction have actually finished.
+- Never use application logs as the sole proof that a publication was persisted or a listener committed.
 
-## 11. Kiểm thử log đồng bộ và bất đồng bộ
+## 11. Testing Synchronous and Asynchronous Logs
 
-### 11.1. Test synchronous listener
+### 11.1. Testing Synchronous Listeners
 
-Với @EventListener, có thể publish event và xác minh listener được gọi trước khi phương thức publish tiếp tục. Dùng appender test hoặc spy để kiểm tra các thông điệp:
+With @EventListener, you can publish an event and verify the listener ran before the publish method resumed. Use a test appender or spy to check messages:
 
 ```text
 order.accepted
@@ -584,86 +584,86 @@ inventory.event-handled
 order.publish-returned
 ```
 
-Thứ tự trên phù hợp với listener đồng bộ thông thường. Nếu listener dùng @TransactionalEventListener, hãy tính đến transaction phase như AFTER_COMMIT.
+This order matches a standard synchronous listener. If the listener uses @TransactionalEventListener, account for the transaction phase such as AFTER_COMMIT.
 
-### 11.2. Test asynchronous listener
+### 11.2. Testing Asynchronous Listeners
 
-Với @ApplicationModuleListener, không kiểm tra thứ tự log bằng một list cứng. Thay vào đó:
+With @ApplicationModuleListener, do not assert log order against a rigid list. Instead:
 
-1. Publish event trong transaction có commit.
-2. Chờ listener hoàn tất bằng CountDownLatch, BlockingQueue hoặc Awaitility với timeout.
-3. Xác minh log publisher có eventId.
-4. Xác minh log listener started và completed có cùng eventId.
-5. Nếu tracing được bật, xác minh traceId được propagation theo cấu hình.
-6. Nếu listener lỗi, xác minh có log failed và exception được ném ra để publication registry nhận biết.
+1. Publish the event inside a committing transaction.
+2. Wait for the listener to finish using CountDownLatch, BlockingQueue, or Awaitility with a timeout.
+3. Assert publisher logs contain eventId.
+4. Assert listener started and completed logs contain the same eventId.
+5. If tracing is enabled, assert traceId propagated per configuration.
+6. If the listener fails, assert a failed log is written and the exception is thrown so the publication registry observes it.
 
-Không dùng Thread.sleep() để đoán listener đã chạy. Chờ theo tín hiệu hoàn tất giúp test ổn định hơn.
+Do not use Thread.sleep() to guess when the listener finished. Waiting on a completion signal makes tests far more reliable.
 
-### 11.3. Test context không bị rò qua thread pool
+### 11.3. Testing Against Context Leaks Across a Thread Pool
 
-Cho hai task chạy lần lượt trên cùng executor:
+Run two tasks sequentially on the same executor:
 
-- Task A có trace ID A.
-- Task B có trace ID B.
+- Task A has trace ID A.
+- Task B has trace ID B.
 
-Xác nhận log task B có trace ID B, không mang trace ID A. Đây là kiểm tra quan trọng vì thread pool tái sử dụng worker threads.
+Verify Task B's logs have trace ID B and do not carry trace ID A. This is a critical check because thread pools reuse worker threads.
 
-## 12. Các lỗi thường gặp
+## 12. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Log listener xuất hiện trước log publish-returned | Listener chạy async và executor bắt đầu task rất nhanh | Không dựa vào thứ tự log; tương quan bằng event ID và trace ID |
-| Log listener không có trace ID | Executor không propagate context hoặc không có tracing handler | Kiểm tra ContextPropagatingTaskDecorator, Boot property và tracer |
-| Log listener có trace ID nhưng trace tree thiếu span | Logging context được truyền nhưng span instrumentation/exporter chưa đúng | Kiểm tra Micrometer Tracing, module instrumentation và exporter |
-| Publisher log published nhưng listener thất bại | Publish thành công không có nghĩa listener hoàn tất | Xem log listener và Event Publication Registry |
-| Listener lỗi nhưng registry báo completed | Code bắt exception rồi nuốt, listener trả về bình thường | Log lỗi rồi ném exception tiếp để registry đánh dấu thất bại |
-| Không có log listener | Listener không được kích hoạt, transaction chưa commit, hoặc async executor lỗi | Kiểm tra event type, transaction phase, listener bean và executor |
-| Listener @TransactionalEventListener không chạy khi không có transaction | Mặc định listener yêu cầu transaction | Publish trong transaction hoặc cân nhắc fallbackExecution nếu semantics cho phép |
-| MDC task mới mang trace ID task cũ | Context scope không được restore/clear đúng | Kiểm tra decorator và test thread reuse |
-| Log quá nhiều dữ liệu event | Ghi toàn payload trong mỗi module | Chỉ log ID và metadata cần thiết; áp dụng chính sách bảo vệ dữ liệu |
-| Có nhiều log stack trace giống nhau | Publisher, listener và tầng trên cùng đều log cùng exception | Chọn một tầng ghi stack trace, tầng khác bổ sung ngữ cảnh ngắn |
-| Có log completed nhưng dữ liệu chưa commit | Ghi log trước khi transaction kết thúc hoặc dùng sai phase | Đặt log sau thao tác nghiệp vụ phù hợp và dựa vào publication status |
+| Listener log appears before publish-returned log | Listener runs async and executor starts the task very quickly | Do not rely on log order; correlate by event ID and trace ID |
+| Listener log lacks trace ID | Executor does not propagate context or missing tracing handler | Check ContextPropagatingTaskDecorator, Boot property, and tracer |
+| Listener log has trace ID but trace tree lacks span | Logging context propagated, but span instrumentation/exporter misconfigured | Check Micrometer Tracing, module instrumentation, and exporter |
+| Publisher logged published but listener failed | Successful publish does not mean listener completed | Check listener logs and Event Publication Registry |
+| Listener threw error but registry reports completed | Code caught and swallowed exception, listener returned normally | Log the error then rethrow so the registry marks it failed |
+| No listener logs at all | Listener never triggered, transaction never committed, or async executor failed | Check event type, transaction phase, listener bean, and executor |
+| @TransactionalEventListener does not run without a transaction | By default the listener requires a transaction | Publish inside a transaction or consider fallbackExecution if semantics allow |
+| New task's MDC carries old task's trace ID | Context scope not restored/cleared properly | Check decorator and test thread reuse |
+| Logs contain excessive event data | Logging full payloads in every module | Log only IDs and essential metadata; enforce data protection policy |
+| Duplicate identical stack traces in logs | Publisher, listener, and top layer all log the same exception | Log the stack trace at one layer; add concise context at others |
+| Completed logged but data not committed | Logged before transaction ended or wrong phase used | Place log after the proper business step and rely on publication status |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Bài tập 1.** @EventListener đồng bộ xử lý event. Publisher ghi before publish, listener ghi handled, rồi publisher ghi after publish. Thứ tự mong đợi là gì?
+**Exercise 1.** A synchronous @EventListener handles an event. The publisher logs before publish, the listener logs handled, and the publisher logs after publish. What is the expected order?
 
-**Gợi ý:** before publish → handled → after publish, vì listener mặc định chạy ngay trong quá trình dispatch trên cùng thread.
+**Hint:** before publish → handled → after publish, because by default the listener runs immediately during dispatch on the same thread.
 
-**Bài tập 2.** Listener đổi sang @ApplicationModuleListener. Có thể khẳng định log handled luôn đứng sau after publish không?
+**Exercise 2.** The listener is switched to @ApplicationModuleListener. Can you guarantee the handled log always appears after after publish?
 
-**Gợi ý:** Không. Listener chạy async sau transaction phase phù hợp; log có thể xen kẽ tùy lịch executor.
+**Hint:** No. The listener runs asynchronously after the matching transaction phase; logs may interleave depending on executor scheduling.
 
-**Bài tập 3.** Log publisher có traceId, listener async không có. Nên kiểm tra gì?
+**Exercise 3.** Publisher logs have a traceId, but async listener logs do not. What should you inspect?
 
-**Gợi ý:** Executor thực tế, ContextPropagatingTaskDecorator, property Boot phù hợp phiên bản và tracing integration. Cùng thread không phải yêu cầu; điều cần giữ là context đã capture/restore đúng.
+**Hint:** The actual executor, ContextPropagatingTaskDecorator, the Boot property for your version, and tracing integration. Running on the same thread is not required; what matters is capturing/restoring context properly.
 
-**Bài tập 4.** Listener ghi log failed rồi catch exception mà không ném lại. Registry có biết listener thất bại không?
+**Exercise 4.** A listener logs failed and catches the exception without rethrowing. Will the registry know the listener failed?
 
-**Gợi ý:** Không nhất thiết. Nếu listener trả về bình thường, interceptor có thể đánh dấu publication hoàn tất. Ném exception ra ngoài sau khi log để framework nhận biết lỗi.
+**Hint:** Not necessarily. If the listener returns normally, the interceptor may mark the publication completed. Rethrow the exception after logging so the framework detects the failure.
 
-**Bài tập 5.** Log order.publish-returned xuất hiện. Có thể kết luận inventory đã commit giữ hàng không?
+**Exercise 5.** The order.publish-returned log appears. Can you conclude inventory committed its stock reservation?
 
-**Gợi ý:** Không với asynchronous listener. Cần kiểm tra publication completion hoặc trạng thái nghiệp vụ ở module inventory.
+**Hint:** Not for an asynchronous listener. Check publication completion or authoritative business state in the inventory module.
 
-## 14. Tổng kết
+## 14. Summary
 
-Log trong luồng synchronous và asynchronous phản ánh hai mô hình thực thi khác nhau:
+Logs in synchronous and asynchronous flows reflect two distinct execution models:
 
-- **Synchronous event:** listener thường chạy ngay trong thread publisher; log có thể đọc theo thứ tự call flow và exception có thể ảnh hưởng trực tiếp publisher.
-- **Asynchronous event:** listener chạy trên executor, thường sau transaction commit với @ApplicationModuleListener; log có thể xen kẽ và publisher không chờ listener hoàn tất.
-- **Correlation:** eventId giúp nối các dòng log cùng publication; Micrometer Tracing cung cấp traceId/spanId trong MDC khi tracing được bật.
-- **Context propagation:** cần cấu hình executor phù hợp để giữ MDC/tracing context khi chuyển thread.
-- **Độ tin cậy:** application log giúp điều tra; Event Publication Registry lưu trạng thái publication và hỗ trợ phục hồi; trace cho biết hành trình thực thi.
+- **Synchronous event:** the listener typically runs immediately on the publisher thread; logs follow call-flow order and exceptions can directly impact the publisher.
+- **Asynchronous event:** the listener runs on an executor, usually after transaction commit with @ApplicationModuleListener; logs may interleave and the publisher does not wait for listener completion.
+- **Correlation:** eventId links logs belonging to the same publication; Micrometer Tracing provides traceId/spanId in MDC when tracing is enabled.
+- **Context propagation:** the executor must be properly configured to preserve MDC/tracing context across thread switches.
+- **Reliability:** application logs aid investigation; the Event Publication Registry stores publication state and supports recovery; traces show the execution journey.
 
-Khi kết hợp đúng các cơ chế này, đội phát triển có thể theo dõi event qua ordering, inventory và notification, hiểu rõ listener đã bắt đầu hay hoàn tất, đồng thời liên kết log với module spans mà không phụ thuộc vào thứ tự dòng log.
+When combining these mechanisms properly, development teams can follow events across ordering, inventory, and notification, clearly tell whether a listener started or finished, and link logs to module spans without relying on log line order.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): synchronous event publication, asynchronous transactional listener và Event Publication Registry.
-- [Spring Modulith — ApplicationModuleListener API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/ApplicationModuleListener.html): meta-annotations @Async, @TransactionalEventListener, REQUIRES_NEW và khuyến nghị dùng registry.
-- [Spring Framework — Observability Support, Application Events](https://docs.spring.io/spring-framework/reference/integration/observability.html): event listener mặc định synchronous và context propagation khi chuyển thread.
-- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): TaskExecutor, @Async và TaskDecorator.
-- [Spring Boot — Tracing, Logging Correlation IDs](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): traceId, spanId, MDC và logging.pattern.correlation.
-- [Spring Boot — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html): logging levels, structured logging và JSON customization.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): synchronous event publication, asynchronous transactional listeners, and the Event Publication Registry.
+- [Spring Modulith — ApplicationModuleListener API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/ApplicationModuleListener.html): @Async, @TransactionalEventListener, REQUIRES_NEW meta-annotations, and registry recommendations.
+- [Spring Framework — Observability Support, Application Events](https://docs.spring.io/spring-framework/reference/integration/observability.html): default synchronous event listeners and context propagation across threads.
+- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): TaskExecutor, @Async, and TaskDecorator.
+- [Spring Boot — Tracing, Logging Correlation IDs](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): traceId, spanId, MDC, and logging.pattern.correlation.
+- [Spring Boot — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html): logging levels, structured logging, and JSON customization.
 - [Spring Boot 4.0 — Common Application Properties](https://docs.spring.io/spring-boot/4.0/appendix/application-properties.html): spring.task.execution.propagate-context.

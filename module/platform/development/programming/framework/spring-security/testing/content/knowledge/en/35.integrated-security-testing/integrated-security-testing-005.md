@@ -1,14 +1,14 @@
-# Xây bộ ca CSRF đủ token hợp lệ, thiếu và không hợp lệ
+# Building a Complete CSRF Test Suite: Valid, Missing, and Invalid Tokens
 
-Một endpoint thay đổi dữ liệu có thể được bảo vệ đúng bằng `authenticated()` hoặc `hasAuthority(...)` nhưng vẫn chưa an toàn trước **Cross-Site Request Forgery (CSRF)** khi browser tự động đính kèm credential (chẳng hạn cookie phiên). Kẻ tấn công không nhất thiết biết mật khẩu hoặc cookie: trong một số ngữ cảnh, họ chỉ cần khiến browser của người dùng đã đăng nhập gửi một request ghi dữ liệu tới ứng dụng. Nếu server chỉ dựa vào cookie để xác nhận người gửi và thiếu một cơ chế chống CSRF phù hợp, request đó có thể được thực hiện ngoài ý muốn của người dùng.
+A state-changing endpoint can be properly guarded with `authenticated()` or `hasAuthority(...)` and still remain vulnerable to **Cross-Site Request Forgery (CSRF)** when a browser automatically attaches credentials (such as a session cookie). An attacker does not necessarily need to know the password or cookie: in certain contexts, they only need to trick a logged-in user's browser into sending a state-changing request to the application. If the server relies solely on cookies to identify the sender and lacks suitable anti-CSRF protection, that request can execute unintended actions.
 
-Trong chương **Thực hành tổng hợp** của module **SPRING_SECURITY_TESTING**, bài học này hướng dẫn dựng một bộ kiểm thử **đủ ba trạng thái: token CSRF hợp lệ, thiếu token và token không hợp lệ**. Ta kiểm cả đường **Servlet + MockMvc** và **Reactive + WebTestClient**, xác minh các nhánh được phép/bị từ chối, `SecurityContext`, `@WithMockUser` và các helper JWT/OAuth2/OIDC giả lập khi cần. Đích đến không phải chỉ có một test trả 403, mà là bằng chứng rằng **request đủ quyền và có token hợp lệ thực hiện đúng một lần; các request thiếu/sai token không lọt đến nghiệp vụ**.
+In the **Integrated Practice** chapter of the **SPRING_SECURITY_TESTING** module, this lesson guides you through building a test suite covering **all three states: valid CSRF token, missing token, and invalid token**. We test both **Servlet + MockMvc** and **Reactive + WebTestClient**, verify allow/deny branches, `SecurityContext`, `@WithMockUser`, and mock JWT/OAuth2/OIDC helpers where appropriate. The goal is not merely a test returning 403, but proof that **an authorized request with a valid token executes exactly once, while requests with missing or invalid tokens never reach business logic**.
 
-Các ví dụ sử dụng Java 17+, Spring Security 6.x theo phong cách DSL hiện đại, Spring Security Test và JUnit Jupiter. Những class/bean ứng dụng minh họa được trình bày để người đọc hiểu cách ghép thành fixture. Một số annotation test mock bean phụ thuộc phiên bản Spring Boot/Spring Framework; bài sẽ nêu lựa chọn thay thế tương ứng. Không cần tắt security hoặc chạy qua IdP thật để kiểm riêng behavior CSRF.
+The examples use Java 17+, Spring Security 6.x in modern DSL style, Spring Security Test, and JUnit Jupiter. Sample application classes and beans are shown so learners see how to assemble a fixture. Certain mock-bean test annotations depend on the Spring Boot/Spring Framework version; alternatives are noted accordingly. There is no need to disable security or hit a real IdP to test CSRF behavior in isolation.
 
-## 1. CSRF là một lớp kiểm tra khác authentication và authorization
+## 1. CSRF Is a Distinct Check from Authentication and Authorization
 
-Giả sử ứng dụng có form chuyển tiền hoặc API thanh toán:
+Suppose an application has a money-transfer form or payment API:
 
 ```text
 POST /api/payments
@@ -18,83 +18,83 @@ Content-Type: application/json
 {"recipient":"vendor-01","amountCents":129900}
 ```
 
-Browser có thể tự đính kèm cookie xác thực theo chính sách cookie và ngữ cảnh request. Spring Security cần xác định:
+Browsers may automatically attach authentication cookies based on cookie policy and request context. Spring Security needs to determine:
 
-1. **Authentication:** request đại diện cho người dùng nào?
-2. **Authorization:** người dùng có authority để tạo thanh toán không?
-3. **CSRF:** request thay đổi dữ liệu có đưa bằng chứng chống yêu cầu giả mạo theo cơ chế đã cấu hình không?
-4. **Business validation:** payload và trạng thái giao dịch có hợp lệ không?
+1. **Authentication:** which user does the request represent?
+2. **Authorization:** does the user hold the authority to create a payment?
+3. **CSRF:** does the state-changing request provide anti-forgery proof per the configured mechanism?
+4. **Business validation:** are the payload and transaction state valid?
 
 ```mermaid
 flowchart TD
-    A["POST /api/payments"] --> B{"CSRF protection áp dụng?"}
-    B -->|"Có"| C{"Token CSRF khớp với expected token?"}
-    C -->|"Thiếu / sai"| D["403 Forbidden (fixture mặc định)"]
-    C -->|"Đúng"| E["Authentication + authorization"]
-    B -->|"Không"| E
-    E -->|"Chưa xác thực"| F["401 hoặc login redirect"]
-    E -->|"Thiếu quyền"| G["403 Forbidden"]
-    E -->|"Đủ quyền"| H["Controller / service ghi dữ liệu"]
+    A["POST /api/payments"] --> B{"CSRF protection applies?"}
+    B -->|"Yes"| C{"CSRF token matches expected token?"}
+    C -->|"Missing / invalid"| D["403 Forbidden (default fixture)"]
+    C -->|"Valid"| E["Authentication + authorization"]
+    B -->|"No"| E
+    E -->|"Unauthenticated"| F["401 or login redirect"]
+    E -->|"Insufficient authority"| G["403 Forbidden"]
+    E -->|"Authorized"| H["Controller / service persists data"]
 ```
 
-Đây là **sơ đồ khái niệm**: thứ tự thực tế của các filter, exception handler và response code phụ thuộc stack/cấu hình. Với test muốn chẩn đoán **CSRF**, hãy cấp một Authentication **đã xác thực, đủ quyền**. Nếu thiếu cả token và credential, response có thể là 403 từ CSRF thay vì 401 từ authentication; không thể chỉ nhìn status để xác định duy nhất nguyên nhân.
+This is a **conceptual diagram**: the actual order of filters, exception handlers, and status codes depends on the stack and configuration. For tests meant to diagnose **CSRF**, supply an **authenticated, fully authorized** `Authentication`. When both token and credentials are missing, the response may be 403 from CSRF instead of 401 from authentication; status alone cannot uniquely pinpoint the cause.
 
-### Token CSRF không phải access token
+### A CSRF Token Is Not an Access Token
 
-| Thành phần | Trả lời câu hỏi | Có thể test bằng |
+| Component | Answers the Question | Can Be Tested With |
 |---|---|---|
-| Session cookie | Request thuộc phiên browser nào? | HTTP session/WebSession test |
-| `Authentication`/authorities | User là ai, được làm gì? | `user()`, `mockUser()`, `jwt()`, `mockJwt()` |
-| CSRF token | Request ghi dữ liệu có token hợp lệ theo CSRF repository/handler? | Servlet `csrf()` hoặc Reactive `csrf()` |
-| OAuth2 `state` | Callback login có khớp authorization request ban đầu? | OAuth2 redirect/callback integration |
-| OIDC `nonce` | ID token gắn với authentication request dự kiến? | OIDC login/ID token validation |
-| Bearer JWT | API nhận token truy cập có hợp lệ? | Decoder/JWKS/HTTP Bearer tests |
+| Session cookie | Which browser session does this request belong to? | HTTP session/WebSession tests |
+| `Authentication`/authorities | Who is the user and what can they do? | `user()`, `mockUser()`, `jwt()`, `mockJwt()` |
+| CSRF token | Does the write request carry a valid token per the CSRF repository/handler? | Servlet `csrf()` or Reactive `csrf()` |
+| OAuth2 `state` | Does the login callback match the initial authorization request? | OAuth2 redirect/callback integration |
+| OIDC `nonce` | Is the ID token bound to the expected authentication request? | OIDC login/ID token validation |
+| Bearer JWT | Is the API access token valid? | Decoder/JWKS/HTTP Bearer tests |
 
-Không dùng `@WithMockUser`, `mockJwt()` hay `oidcLogin()` làm bằng chứng CSRF đã được kiểm. Chúng tạo một danh tính giả; **CSRF là điều kiện độc lập**. Ngược lại, một token CSRF hợp lệ không cấp thêm quyền cho user thiếu authority.
+Do not use `@WithMockUser`, `mockJwt()`, or `oidcLogin()` as proof that CSRF was tested. They only supply a mock identity; **CSRF is an independent requirement**. Conversely, a valid CSRF token grants no extra privileges to a user lacking authority.
 
-## 2. Mặc định Spring Security bảo vệ những HTTP method nào?
+## 2. Which HTTP Methods Does Spring Security Protect by Default?
 
-Với chính sách CSRF thông dụng của Spring Security, những phương thức được coi là **safe** không cần token CSRF, còn phương thức không thuộc nhóm safe cần kiểm. Khi không tùy chỉnh request matcher, quy ước thường là:
+Under Spring Security's standard CSRF policy, methods deemed **safe** do not require a CSRF token, whereas unsafe methods do. Without a custom request matcher, the usual convention is:
 
-| HTTP method | CSRF protection mặc định | Ghi chú |
+| HTTP Method | Default CSRF Protection | Notes |
 |---|---|---|
-| `GET` | Không yêu cầu | Không được tạo side effect nghiệp vụ |
-| `HEAD` | Không yêu cầu | Ngữ nghĩa tương tự GET về tính an toàn |
-| `OPTIONS` | Không yêu cầu | Preflight CORS là một trường hợp thường gặp |
-| `TRACE` | Không yêu cầu | Nhiều hệ thống tắt TRACE vì lý do khác |
-| `POST` | Yêu cầu | Tạo/cập nhật dữ liệu |
-| `PUT` | Yêu cầu | Ghi đè/cập nhật |
-| `PATCH` | Yêu cầu | Thay đổi một phần |
-| `DELETE` | Yêu cầu | Xóa dữ liệu |
+| `GET` | Not required | Must not cause business state side effects |
+| `HEAD` | Not required | Same safety semantics as GET |
+| `OPTIONS` | Not required | CORS preflight is a common case |
+| `TRACE` | Not required | Many systems disable TRACE for other reasons |
+| `POST` | Required | Create/update data |
+| `PUT` | Required | Overwrite/update |
+| `PATCH` | Required | Partial modification |
+| `DELETE` | Required | Delete data |
 
-Nếu hệ thống có `requireCsrfProtectionMatcher(...)`, bỏ qua đường dẫn, hoặc `csrf().disable()` theo policy riêng, kỳ vọng phải được thay đổi có chủ đích. Đừng viết test yêu cầu 403 cho một endpoint đã được loại khỏi CSRF protection rồi nhận định framework lỗi.
+If a system configures `requireCsrfProtectionMatcher(...)`, ignores paths, or calls `csrf().disable()` by deliberate policy, test expectations must reflect that design. Do not write a test expecting 403 on an endpoint intentionally exempted from CSRF protection and blame the framework.
 
-**Ràng buộc thiết kế:** GET/HEAD phải không gây thay đổi trạng thái quan trọng. CSRF protection bỏ qua các phương thức safe theo tiền đề đó; một endpoint `GET /delete-account` thực sự xóa account là vấn đề thiết kế API, không được chữa bằng cách đặt token ngầm rồi vẫn gọi GET.
+**Design constraint:** GET/HEAD must never trigger significant state changes. CSRF protection skips safe methods on that premise; an endpoint like `GET /delete-account` that actually deletes an account is an API design flaw, not something to patch by attaching a hidden token to a GET request.
 
-## 3. Ma trận tối thiểu: token đúng, thiếu và sai
+## 3. Minimum Matrix: Valid, Missing, and Invalid Tokens
 
-Trước khi viết code, cố định **cùng principal, cùng authority và cùng payload**; chỉ thay điều kiện CSRF:
+Before writing code, hold **the same principal, same authority, and same payload** fixed, varying only the CSRF condition:
 
-| Ca | User/authority | CSRF | Kỳ vọng HTTP | Nghiệp vụ có được gọi? |
+| Case | User/Authority | CSRF | HTTP Expected | Business Logic Called? |
 |---|---|---|---|---|
-| V1 — Hợp lệ | Alice, `PAYMENTS_WRITE` | Có, khớp repository/handler | 2xx theo endpoint | **Đúng 1 lần** |
-| V2 — Thiếu | Alice, `PAYMENTS_WRITE` | Không có header/parameter được chấp nhận | 403 | **0 lần** |
-| V3 — Sai | Alice, `PAYMENTS_WRITE` | Có nhưng không khớp | 403 | **0 lần** |
-| A1 — Anonymous | Không có | Có token hợp lệ | 401/302 theo entry point | 0 lần |
-| A2 — Thiếu quyền | Bob, `PAYMENTS_READ` | Có token hợp lệ | 403 | 0 lần |
-| S1 — Safe method | User phù hợp với rule GET | Không có | Theo authorization của GET | Không ghi dữ liệu |
+| V1 — Valid | Alice, `PAYMENTS_WRITE` | Present, matches repository/handler | 2xx per endpoint | **Exactly 1 time** |
+| V2 — Missing | Alice, `PAYMENTS_WRITE` | No accepted header/parameter | 403 | **0 times** |
+| V3 — Invalid | Alice, `PAYMENTS_WRITE` | Present but mismatched | 403 | **0 times** |
+| A1 — Anonymous | None | Valid token present | 401/302 per entry point | 0 times |
+| A2 — Insufficient role | Bob, `PAYMENTS_READ` | Valid token present | 403 | 0 times |
+| S1 — Safe method | User allowed by GET rule | Absent | Per GET authorization | No data written |
 
-Các mã 403 ở V2/V3 là kỳ vọng với cấu hình Spring Security CSRF mặc định của những ví dụ tiếp theo. Nếu ứng dụng có custom `AccessDeniedHandler`, response body, content type hoặc status có thể được chuẩn hóa khác; phải kiểm theo contract của chính ứng dụng.
+The 403 codes in V2/V3 reflect the default Spring Security CSRF configuration used in the examples below. If an application defines a custom `AccessDeniedHandler`, the response body, content type, or status may be formatted differently; assert against your application's contract.
 
-Điểm quan trọng: **V2 và V3 là hai nhánh riêng**. Một hệ thống có thể từ chối header thiếu nhưng vô tình chấp nhận chuỗi bất kỳ (hoặc ngược lại); chỉ test một trong hai chưa đủ.
+Crucially: **V2 and V3 are two distinct branches**. An implementation might reject missing headers while accidentally accepting any arbitrary string (or vice versa); testing only one is insufficient.
 
-### Vì sao cần kiểm số lần service được gọi?
+### Why Assert the Service Invocation Count?
 
-Giả sử response cuối là 403 nhưng code vẫn kịp ghi thanh toán trước khi phát lỗi. Một assertion chỉ kiểm `status().isForbidden()` có thể **xanh giả**. Cần `verifyNoInteractions(paymentService)` hoặc kiểm số bản ghi/side effect không tăng. Với ca V1, kiểm service nhận đúng principal và payload **một lần**.
+Suppose the final response is 403, yet the code already persisted the payment before throwing an error. An assertion checking only `status().isForbidden()` would **pass falsely**. Add `verifyNoInteractions(paymentService)` or assert record counts/side effects did not increase. For V1, verify the service received the expected principal and payload **once**.
 
-## 4. Servlet: bảo vệ endpoint bằng SecurityFilterChain
+## 4. Servlet: Protecting the Endpoint with SecurityFilterChain
 
-Xét một REST endpoint mẫu. Để có response không phụ thuộc business database, controller gọi một interface service được mock trong test:
+Consider a sample REST endpoint. To keep responses independent of a business database, the controller delegates to a service interface mocked in tests:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -128,7 +128,7 @@ class PaymentController {
 }
 ```
 
-Ví dụ security configuration cho **Servlet**:
+Example **Servlet** security configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -159,13 +159,13 @@ class PaymentServletSecurity {
 }
 ```
 
-`csrf(Customizer.withDefaults())` thể hiện chủ đích bật CSRF. Với một ứng dụng không tùy chỉnh, CSRF thường đã được bật mặc định; viết tường minh trong fixture giúp người đọc không phụ thuộc giả định. `PAYMENTS_WRITE` là một `GrantedAuthority` chính xác, không phải role `ROLE_PAYMENTS_WRITE`.
+`csrf(Customizer.withDefaults())` explicitly expresses the intent to keep CSRF enabled. In an uncustomized application, CSRF is usually enabled by default; writing it explicitly in the fixture keeps readers from relying on assumptions. `PAYMENTS_WRITE` is an exact `GrantedAuthority`, not the role `ROLE_PAYMENTS_WRITE`.
 
-> **Ranh giới test:** Cấu hình này minh họa một API dùng session/browser hoặc cơ chế tự động gửi credential, nơi CSRF được giữ để bảo vệ request ghi dữ liệu. Đối với API chỉ nhận Bearer token trong `Authorization` header và không dùng credential browser tự gắn, threat model khác; không tự động copy policy này hoặc vô hiệu CSRF mà không xét bề mặt tấn công thật.
+> **Test boundary:** This configuration illustrates an API using sessions/browsers or auto-sent credentials, where CSRF protects state-changing requests. For an API accepting only Bearer tokens in the `Authorization` header with no browser-attached credentials, the threat model differs; do not blindly copy this policy or disable CSRF without evaluating the real attack surface.
 
-## 5. MockMvc: bộ ba test đầy đủ
+## 5. MockMvc: The Complete Trio of Tests
 
-Trong Servlet, helper CSRF đến từ **đúng package**:
+In Servlet tests, the CSRF helper comes from the **exact package**:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -174,7 +174,7 @@ import static org.springframework.security.test.web.servlet.request
         .SecurityMockMvcRequestPostProcessors.user;
 ```
 
-Test slice dưới đây giả định Spring Boot test có sẵn `spring-security-test`, Mockito, JUnit Jupiter và các class application ở mục 4:
+The test slice below assumes Spring Boot tests have `spring-security-test`, Mockito, JUnit Jupiter, and the application classes from section 4:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -250,35 +250,35 @@ class PaymentCsrfMvcTest {
 }
 ```
 
-`@MockitoBean` thuộc các phiên bản Spring Framework hỗ trợ annotation bean override (ví dụ Spring Framework 6.2+/Spring Boot tương thích). Dự án Spring Boot cũ có thể dùng `@MockBean` của Spring Boot thay cho nó. Import tương ứng với dự án, ví dụ `org.springframework.test.context.bean.override.mockito.MockitoBean`. Không khai báo cả hai cho cùng bean chỉ để “chắc ăn”.
+`@MockitoBean` belongs to Spring Framework versions supporting bean-override annotations (e.g., Spring Framework 6.2+ / compatible Spring Boot). Older Spring Boot projects can use Spring Boot's `@MockBean` instead. Import the matching class for your project, e.g., `org.springframework.test.context.bean.override.mockito.MockitoBean`. Do not declare both on the same bean "just in case".
 
-**Cách test hoạt động:**
+**How the tests work:**
 
-- `.with(operator())` đưa một principal đã xác thực có `PAYMENTS_WRITE` vào request.
-- `.with(csrf())` dùng Servlet CSRF request post-processor để chuẩn bị token được test infrastructure chấp nhận.
-- Không thêm `csrf()` là nhánh **thiếu token**.
-- `.with(csrf().useInvalidToken())` gửi token cố ý không hợp lệ cho nhánh **sai token**.
-- `verifyNoInteractions(service)` kiểm controller/service không bị gọi khi CSRF filter chặn request.
+- `.with(operator())` attaches an authenticated principal with `PAYMENTS_WRITE` to the request.
+- `.with(csrf())` uses the Servlet CSRF request post-processor to supply a token accepted by the test infrastructure.
+- Omitting `csrf()` tests the **missing token** branch.
+- `.with(csrf().useInvalidToken())` submits an intentionally invalid token for the **invalid token** branch.
+- `verifyNoInteractions(service)` confirms the controller/service was not invoked when the CSRF filter blocked the request.
 
-Đây là kiểm thử **CSRF validation trong security filter chain**, không phải bằng chứng browser ngoài đời đã lưu/gửi cookie đúng policy. Các helper đã chuẩn bị token hợp lệ ở lớp test; để kiểm session/cookie đời thực cần vòng HTTP khác ở những mục sau.
+This verifies **CSRF validation inside the security filter chain**, not proof that a real browser stores and sends cookies per policy. The helpers synthesize a valid token at the test layer; testing real-world sessions/cookies requires an HTTP round trip covered in later sections.
 
-### Không “fix” test sai token bằng cách vô hiệu CSRF
+### Do Not "Fix" Token Failures by Disabling CSRF
 
-Đoạn sau khiến cả hai ca từ chối mất ý nghĩa:
+The following makes both denial cases meaningless:
 
 ```java
-// Không dùng làm cách sửa test đơn thuần:
+// Do not use as a quick test fix:
 http.csrf(csrf -> csrf.disable());
 ```
 
-Nếu một nhóm endpoint thực sự được loại khỏi CSRF, cần nêu rõ threat model và viết các ca tương ứng. Không vì thiếu token trong test mà tắt CSRF cho toàn bộ ứng dụng, đặc biệt khi browser gửi session cookie tự động.
+If a group of endpoints is genuinely exempted from CSRF, document the threat model and write matching tests. Never disable CSRF application-wide simply because a test lacked a token, especially when browsers send session cookies automatically.
 
-## 6. Đọc đúng các helper Servlet: parameter và header
+## 6. Understanding Servlet Helpers: Parameter vs. Header
 
-Với `SecurityMockMvcRequestPostProcessors.csrf()`:
+With `SecurityMockMvcRequestPostProcessors.csrf()`:
 
 ```java
-// Token hợp lệ dưới dạng request parameter (tùy repository/handler).
+// Valid token as a request parameter (depending on repository/handler).
 mvc.perform(post("/api/payments")
         .with(operator())
         .with(csrf())
@@ -286,7 +286,7 @@ mvc.perform(post("/api/payments")
         .content(JSON))
     .andExpect(status().isNoContent());
 
-// Token hợp lệ dưới dạng HTTP header mà CSRF repository kỳ vọng.
+// Valid token as the HTTP header expected by the CSRF repository.
 mvc.perform(post("/api/payments")
         .with(operator())
         .with(csrf().asHeader())
@@ -294,7 +294,7 @@ mvc.perform(post("/api/payments")
         .content(JSON))
     .andExpect(status().isNoContent());
 
-// Token cố ý sai: vẫn phải bị từ chối.
+// Intentionally invalid token: must still be rejected.
 mvc.perform(post("/api/payments")
         .with(operator())
         .with(csrf().asHeader().useInvalidToken())
@@ -303,13 +303,13 @@ mvc.perform(post("/api/payments")
     .andExpect(status().isForbidden());
 ```
 
-Việc ghép `asHeader()` và `useInvalidToken()` là API của Servlet test post-processor. Tên header và parameter cuối cùng phụ thuộc `CsrfTokenRepository` của ứng dụng. Thông thường Spring Security hỗ trợ `_csrf` như request parameter và `X-CSRF-TOKEN` như header cho repository mặc định; cấu hình `CookieCsrfTokenRepository` hay handler tùy chỉnh có thể sử dụng quy ước `X-XSRF-TOKEN`.
+Combining `asHeader()` and `useInvalidToken()` is part of the Servlet test post-processor API. The exact header and parameter names depend on the application's `CsrfTokenRepository`. Spring Security typically supports `_csrf` as a request parameter and `X-CSRF-TOKEN` as a header for the default repository; `CookieCsrfTokenRepository` or custom handlers may use `X-XSRF-TOKEN`.
 
-**Không thêm đồng thời** một token hợp lệ từ `csrf()` và một header “sai” rồi mặc định header sai phải thắng. Nếu request chứa **hai vị trí token**, handler có thể ưu tiên một vị trí nhất định; test phải biết thứ tự giải quyết token của cấu hình. Để kiểm sai token, hãy đảm bảo request **chỉ có một nguồn token đang được thử** hoặc dùng API `useInvalidToken()` của helper thích hợp.
+**Never add both** a valid token from `csrf()` and a "wrong" header expecting the wrong header to win. When a request supplies **two token locations**, the handler may prioritize one over the other; tests must account for the configured token resolution order. To test an invalid token, ensure the request has **only the single token source under test** or use the helper's `useInvalidToken()` API.
 
-## 7. Bổ sung negative cases: role và anonymous
+## 7. Adding Negative Cases: Role and Anonymous
 
-Khi bộ ba CSRF đã chạy, thêm ca tách **authorization** và **authentication**. Cả hai ca đều dùng **token CSRF hợp lệ**, để request đi qua CSRF filter trước:
+Once the CSRF trio passes, add cases isolating **authorization** and **authentication**. Both cases include a **valid CSRF token** so the request passes the CSRF filter first:
 
 ```java
 @Test
@@ -339,23 +339,23 @@ void anonymousWithValidCsrfIsNotAuthenticated()
 }
 ```
 
-Đây là các method **bổ sung vào class `PaymentCsrfMvcTest`**. Vì fixture bật `httpBasic()`, anonymous với CSRF hợp lệ thường bị trả `401 Unauthorized`. Nếu app dùng form/OIDC login, anonymous có thể được redirect 302. Không viết test anonymous **thiếu CSRF** rồi khẳng định 401 là chắc chắn: nó có thể bị CSRF filter từ chối 403 trước authentication entry point.
+These methods are **added to `PaymentCsrfMvcTest`**. Because the fixture enables `httpBasic()`, anonymous with valid CSRF typically returns `401 Unauthorized`. If an app uses form/OIDC login, anonymous may get a 302 redirect. Do not write an anonymous test **without CSRF** and assert 401 unconditionally: the CSRF filter may reject it with 403 before the authentication entry point runs.
 
-Như vậy, cùng một HTTP status 403 có thể có **hai nguyên nhân độc lập**:
+Thus, the same HTTP 403 status can stem from **two independent causes**:
 
-- `PAYMENTS_WRITE` hợp lệ nhưng token CSRF thiếu/sai ⇒ **CSRF rejection**.
-- Token CSRF hợp lệ nhưng chỉ có `PAYMENTS_READ` ⇒ **authorization rejection**.
+- Valid `PAYMENTS_WRITE` but missing/invalid CSRF token ⇒ **CSRF rejection**.
+- Valid CSRF token but only `PAYMENTS_READ` ⇒ **authorization rejection**.
 
-Test giữ mọi điều kiện khác cố định giúp phân biệt hai nguyên nhân và tránh sửa sai chính sách.
+Keeping all other conditions constant helps distinguish the two causes and prevents misdirected policy edits.
 
-## 8. Kiểm tải dữ liệu và ngăn tác dụng phụ
+## 8. Verifying Payloads and Preventing Side Effects
 
-Khi controller dùng @RequestBody, việc gửi body JSON hợp lệ có hai lợi ích:
+When a controller uses `@RequestBody`, sending a valid JSON body provides two benefits:
 
-1. Ca token hợp lệ không bị thất bại vì 400 do JSON binding hoặc validation, khiến người học nhầm đó là lỗi CSRF.
-2. Các ca token thiếu/sai đi qua cùng input business và có thể chứng minh **CSRF chặn trước khi controller gọi service**.
+1. The valid-token case will not fail with 400 from JSON binding or validation, avoiding confusion with CSRF errors.
+2. The missing/invalid token cases pass through the same business input and prove **CSRF blocks before the controller calls the service**.
 
-Với mock service, có thể assert payload:
+With a mocked service, you can assert the captured payload:
 
 ```java
 ArgumentCaptor<PaymentCommand> command =
@@ -368,13 +368,13 @@ assertThat(command.getValue().amountCents())
         .isEqualTo(129_900L);
 ```
 
-Đây là assertion thay/bổ sung cho ca hợp lệ, không phải test thứ hai chạy tiếp trên mock đã có interactions mà không reset. Nếu service thật lưu database hoặc phát event, hãy kiểm số records/messages thay đổi đúng một lần ở ca hợp lệ, và **không thay đổi** ở ca bị từ chối.
+This assertion augments/replaces the check in the valid case, not a second test running on a mock with prior unreset interactions. If the real service writes to a database or emits events, verify records/messages change once in the valid case and **remain unchanged** in denied cases.
 
-**Tránh shared mutable state trong CI:** Mockito mock bean có thể được Spring TestContext cache cùng ApplicationContext. Nếu nhiều test cùng reset/stub/verify một mock singleton đang chạy song song, kết quả có thể lẫn nhau. Dùng test context/fixture độc lập hoặc chạy class có chung mock tuần tự; tránh thay đổi mock toàn cục giữa các execution.
+**Avoid shared mutable state in CI:** Mockito mock beans may be cached by Spring TestContext alongside the `ApplicationContext`. If multiple parallel tests reset, stub, or verify the same singleton mock, results can interfere. Isolate test contexts/fixtures or run classes sharing a mock sequentially; avoid mutating global mocks across executions.
 
-## 9. Reactive: CSRF filter trong SecurityWebFilterChain
+## 9. Reactive: CSRF Filter in SecurityWebFilterChain
 
-Trên WebFlux, Spring Security dùng `ServerHttpSecurity` và `SecurityWebFilterChain`, **không** dùng Servlet `HttpSecurity` hoặc `CsrfFilter`. Một cấu hình tương đương với API ở mục 4:
+In WebFlux, Spring Security uses `ServerHttpSecurity` and `SecurityWebFilterChain`, **not** Servlet `HttpSecurity` or `CsrfFilter`. An equivalent configuration to section 4:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -404,7 +404,7 @@ class PaymentReactiveSecurity {
 }
 ```
 
-Tại tầng Reactive, business service trả publisher. Giữ toàn bộ xử lý trong cùng chain để kết quả hoàn tất, lỗi và context được truyền đúng:
+At the Reactive layer, business services return publishers. Keep the entire pipeline in one chain so completion signals, errors, and context propagate properly:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -440,11 +440,11 @@ class ReactivePaymentController {
 }
 ```
 
-`PaymentCommand` là record đã định nghĩa ở mục 4; các mẫu Servlet/Reactive được xem như **hai cấu hình ứng dụng test độc lập**, không yêu cầu đưa cả hai controller trùng path vào cùng context. Controller reactive không gọi `subscribe()` hoặc `block()`; WebFlux subscribe vào `Mono<Void>`, và `ReactiveSecurityContextHolder` đọc Authentication từ Reactor Context của request.
+`PaymentCommand` is the record defined in section 4; the Servlet and Reactive samples represent **two independent test application configurations**, not both controllers sharing the same path inside one context. The reactive controller neither calls `subscribe()` nor `block()`; WebFlux subscribes to `Mono<Void>`, and `ReactiveSecurityContextHolder` reads `Authentication` from the request's Reactor Context.
 
-## 10. WebTestClient: bộ ba valid/missing/invalid
+## 10. WebTestClient: The Valid/Missing/Invalid Trio
 
-Helper Reactive `csrf()` là configurer của **`SecurityMockServerConfigurers`**, không phải `SecurityMockMvcRequestPostProcessors`:
+The Reactive `csrf()` helper comes from **`SecurityMockServerConfigurers`**, not `SecurityMockMvcRequestPostProcessors`:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -453,7 +453,7 @@ import static org.springframework.security.test.web.reactive.server
         .SecurityMockServerConfigurers.mockUser;
 ```
 
-Trong WebFlux test slice có `SecurityWebFilterChain`:
+In a WebFlux test slice with `SecurityWebFilterChain`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -533,13 +533,13 @@ class PaymentCsrfWebFluxTest {
 }
 ```
 
-Tương tự Servlet, `@MockitoBean` cần Spring Framework có hỗ trợ bean override; dự án Spring Boot cũ có thể dùng `@MockBean` và imports phù hợp. Không cần chia sẻ mock service giữa hai test classes chạy đồng thời.
+Just like Servlet, `@MockitoBean` requires Spring Framework bean-override support; older Spring Boot projects can use `@MockBean` with the matching imports. Avoid sharing a mock service across test classes running concurrently.
 
-**Tại sao test invalid không gọi `mutateWith(csrf())`?** Trong fixture mặc định, `csrf()` tạo token hợp lệ cho exchange. Nếu vừa gắn token hợp lệ bằng helper vừa thêm header cố ý sai, request có thể mang nhiều dạng token và handler chọn một nguồn khác dự kiến. Ở đây ta chỉ gửi một header CSRF sai và để WebFlux CSRF filter/repository xác định token được kỳ vọng.
+**Why does the invalid test omit `mutateWith(csrf())`?** In the default fixture, `csrf()` populates a valid token for the exchange. Calling the helper while also attaching an intentionally wrong header can place multiple token forms on the request, causing the handler to pick an unexpected source. Here we send only an invalid CSRF header and let the WebFlux CSRF filter/repository enforce the expected token.
 
-Với WebFlux CSRF repository/handler đã tùy chỉnh, header được chấp nhận **có thể không phải `X-CSRF-TOKEN`**. Khi đó thay header theo cấu hình và bảo đảm token thử sai thực sự được handler đọc. Để chứng minh một token *không khớp token đã phát cho phiên*, có thể thêm bài kiểm tra session-bound ở mục 15.
+With a customized WebFlux CSRF repository/handler, the accepted header **may not be `X-CSRF-TOKEN`**. Adjust the header name to match the configuration and make sure the handler actually reads the tested invalid token. To prove that a token *mismatches a session-issued token*, add the session-bound tests in section 13.
 
-### Bổ sung hai điều kiện authentication và authority
+### Adding Authentication and Authority Conditions
 
 ```java
 @Test
@@ -570,24 +570,24 @@ void validCsrfWithoutAuthenticationIsUnauthorized() {
 }
 ```
 
-Đặt hai method này trong class Reactive ở trên. Với `httpBasic()` trong fixture, anonymous có token CSRF hợp lệ thường trả 401. Nếu Spring Security cấu hình form login, OAuth2/OIDC login hoặc entry point riêng, có thể là redirect 302 hoặc error response khác. Dù thế nào, request **không được kích hoạt thanh toán**.
+Place these two methods in the Reactive test class above. With `httpBasic()` in the fixture, anonymous with a valid CSRF token typically returns 401. If Spring Security configures form login, OAuth2/OIDC login, or a custom entry point, it may return a 302 redirect or another error response. Either way, the request **must not trigger a payment**.
 
-## 11. Phân biệt helper của hai stack
+## 11. Comparing Helpers Across Both Stacks
 
-| Bài test | Servlet / MockMvc | Reactive / WebTestClient |
+| Test Aspect | Servlet / MockMvc | Reactive / WebTestClient |
 |---|---|---|
-| Gắn user giả | `.with(user("alice"))` | `.mutateWith(mockUser("alice"))` |
-| Gắn token CSRF hợp lệ | `.with(csrf())` | `.mutateWith(csrf())` |
-| Token CSRF sai | `.with(csrf().useInvalidToken())` | Gửi token sai theo repository/handler; không giả định API Servlet tồn tại |
-| Gửi token dưới dạng header | `.with(csrf().asHeader())` | Cấu hình exchange/helper hoặc gửi header theo policy |
+| Attach mock user | `.with(user("alice"))` | `.mutateWith(mockUser("alice"))` |
+| Attach valid CSRF token | `.with(csrf())` | `.mutateWith(csrf())` |
+| Invalid CSRF token | `.with(csrf().useInvalidToken())` | Send invalid token per repository/handler; do not assume Servlet API exists |
+| Send token as header | `.with(csrf().asHeader())` | Configure exchange/helper or send header per policy |
 | Security configuration | `HttpSecurity` / `SecurityFilterChain` | `ServerHttpSecurity` / `SecurityWebFilterChain` |
 | Session | `MockHttpSession` | `WebSession`/cookie exchange |
-| Principal trong code | `SecurityContextHolder`/request Authentication | `ReactiveSecurityContextHolder`/Reactor Context |
-| Test HTTP response | `.andExpect(status()...)` | `.expectStatus()...` |
+| Principal in code | `SecurityContextHolder`/request Authentication | `ReactiveSecurityContextHolder`/Reactor Context |
+| Assert HTTP response | `.andExpect(status()...)` | `.expectStatus()...` |
 
-Hai phương thức `csrf()` có tên giống nhau nhưng **khác package và kiểu trả về**. Đừng import `SecurityMockMvcRequestPostProcessors.csrf` rồi cố truyền vào `WebTestClient.mutateWith(...)`. Tương tự, đừng dùng `.with(mockUser())` trong Servlet.
+The two `csrf()` methods share a name yet **belong to different packages and return different types**. Do not import `SecurityMockMvcRequestPostProcessors.csrf` and try passing it to `WebTestClient.mutateWith(...)`. Likewise, do not use `.with(mockUser())` in Servlet tests.
 
-Nếu tự dựng client, cần tích hợp đúng security:
+When building clients manually, integrate security properly:
 
 ```java
 // Servlet:
@@ -603,71 +603,71 @@ WebTestClient client = WebTestClient
     .build();
 ```
 
-`springSecurity()` ở hai dòng là hai static methods **thuộc hai package test khác nhau**. Khi dùng `@AutoConfigureMockMvc` hoặc WebTestClient đã được Spring Boot cấu hình đúng, có thể không cần tự dựng lại. Client bind thẳng controller nhưng bỏ qua security filters **không thể chứng minh CSRF đã được thực thi**.
+`springSecurity()` on these two lines are static methods from **two distinct test packages**. When using `@AutoConfigureMockMvc` or Spring Boot's auto-configured `WebTestClient`, manual setup is usually unnecessary. A client bound straight to a controller without security filters **cannot prove CSRF was enforced**.
 
-## 12. Không được lẫn CSRF token với body validation hoặc authentication failure
+## 12. Do Not Confuse CSRF Tokens with Body Validation or Authentication Failures
 
-Khi xem một failure, lần lượt kiểm:
+When investigating a failure, check in order:
 
-| HTTP result | Nguyên nhân có thể | Cách tách nguyên nhân |
+| HTTP Result | Possible Cause | How to Isolate Cause |
 |---|---|---|
-| 204 | Request đã qua policy và service trả thành công | Verify service được gọi với payload |
-| 403 | CSRF thiếu hoặc sai | Gửi đủ authentication/authority rồi thay riêng token |
-| 403 | Authority không đủ | Gắn CSRF hợp lệ, thay riêng authority |
-| 401 / 302 | Chưa xác thực | Gắn CSRF hợp lệ rồi gửi request anonymous |
-| 400 | JSON binding/validation thất bại | Đối chứng payload JSON hợp lệ với CSRF hợp lệ |
-| 404 | Đường dẫn hoặc handler sai | Kiểm route, tránh coi là CSRF rejection |
-| 405 | HTTP method không được map | Kiểm @PostMapping và method gửi |
-| 500 | Service hoặc exception handler lỗi | Quan sát stack trace, không quy mặc định cho CSRF |
+| 204 | Request passed policy and service succeeded | Verify service called with expected payload |
+| 403 | Missing or invalid CSRF | Supply valid authentication/authority and vary only the token |
+| 403 | Insufficient authority | Attach valid CSRF and vary only the authority |
+| 401 / 302 | Unauthenticated | Attach valid CSRF and send anonymous request |
+| 400 | JSON binding/validation failed | Compare valid JSON payload with valid CSRF |
+| 404 | Wrong path or handler | Verify route; avoid blaming CSRF rejection |
+| 405 | HTTP method not mapped | Verify `@PostMapping` and request method |
+| 500 | Service or exception handler error | Inspect stack trace; do not assume CSRF |
 
-Nhiều test bị đỏ vì:
+Many tests fail unexpectedly because of:
 
 ```java
-// Không đủ: thiếu authentication và CSRF cùng lúc.
+// Insufficient: missing both authentication and CSRF at the same time.
 mvc.perform(post("/api/payments")
     .contentType(MediaType.APPLICATION_JSON)
     .content(JSON))
     .andExpect(status().isUnauthorized());
 ```
 
-Nếu CSRF filter chặn trước authentication, request này có thể nhận 403; vì vậy test **anonymous** phải có token CSRF hợp lệ khi muốn cô lập authentication failure. Ngược lại, test **thiếu CSRF** phải có principal đủ quyền để cô lập đúng vấn đề token.
+If the CSRF filter blocks before authentication runs, this request can return 403; therefore, **anonymous** tests must carry a valid CSRF token when isolating authentication failures. Conversely, **missing-CSRF** tests must carry an authorized principal to isolate the token issue.
 
-Trong môi trường trình duyệt, response 403 cũng có thể đến từ rule CORS/CSRF custom hoặc gateway. Test cần chạy đúng SecurityFilterChain/WebFilterChain và quan sát side effect để xác nhận nguyên nhân.
+In browser environments, 403 responses can also come from custom CORS/CSRF rules or gateways. Tests should execute the real `SecurityFilterChain`/`WebFilterChain` and observe side effects to confirm the cause.
 
-## 13. Bước tiếp theo: test token thực được phát và gắn với session
+## 13. Next Step: Testing Real Tokens Issued and Bound to a Session
 
-`.with(csrf())` và `.mutateWith(csrf())` rất hiệu quả để kiểm authorization/CSRF filter, nhưng chúng không chứng minh **browser lấy được token, lưu cookie/session và gửi lại token đúng cách**.
+`.with(csrf())` and `.mutateWith(csrf())` are great for verifying authorization and the CSRF filter, yet they do not prove **a browser can fetch a token, retain the cookie/session, and submit the token back properly**.
 
-Với một ứng dụng dùng `HttpSessionCsrfTokenRepository` (Servlet) hoặc `WebSessionServerCsrfTokenRepository` (WebFlux) theo chính sách session-based, một bài test gần thực tế phải mô phỏng:
+For an application using `HttpSessionCsrfTokenRepository` (Servlet) or `WebSessionServerCsrfTokenRepository` (WebFlux) under a session-based policy, a realistic test simulates:
 
-1. Browser gửi `GET` tới một form hoặc endpoint hợp lệ để ứng dụng có thể tạo và phát CSRF token.
-2. Test giữ lại session cookie/HTTP session **cùng với token được phát**.
-3. Test gửi `POST` với cùng session và token đó ⇒ được phép nếu Authentication/authority cũng hợp lệ.
-4. Test gửi `POST` với cùng session nhưng **thiếu token** ⇒ từ chối.
-5. Test gửi `POST` với cùng session và **token khác** ⇒ từ chối.
-6. Test gửi token của **session A** cùng cookie của **session B** ⇒ từ chối.
+1. The browser sends a `GET` to a form or valid endpoint so the app can generate and issue a CSRF token.
+2. The test retains the session cookie/HTTP session **together with the issued token**.
+3. The test sends a `POST` with that same session and token ⇒ allowed if authentication/authority are valid.
+4. The test sends a `POST` with that same session but **missing token** ⇒ denied.
+5. The test sends a `POST` with that same session and a **different token** ⇒ denied.
+6. The test sends **session A's** token with **session B's** cookie ⇒ denied.
 
 ```mermaid
 sequenceDiagram
     actor Browser
     participant App as Spring Security
     Browser->>App: GET /payment-form
-    App-->>Browser: Form có CSRF token + Set-Cookie session
+    App-->>Browser: Form with CSRF token + Set-Cookie session
     Browser->>App: POST /api/payments + cookie A + token A
-    App-->>Browser: 204, nghiệp vụ thực thi
-    Browser->>App: POST /api/payments + cookie A (thiếu token)
-    App-->>Browser: 403, không ghi dữ liệu
-    Browser->>App: POST /api/payments + cookie A + token sai
-    App-->>Browser: 403, không ghi dữ liệu
+    App-->>Browser: 204, business logic runs
+    Browser->>App: POST /api/payments + cookie A (missing token)
+    App-->>Browser: 403, no data written
+    Browser->>App: POST /api/payments + cookie A + wrong token
+    App-->>Browser: 403, no data written
     Browser->>App: POST /api/payments + cookie B + token A
-    App-->>Browser: 403, không ghi dữ liệu
+    App-->>Browser: 403, no data written
 ```
 
-**Điều kiện:** application của test phải có đường render form hoặc endpoint cấp token hợp lệ. Trong Spring Security 6, CSRF token có thể được **deferred/lazy loaded** và **masked** để giảm nguy cơ BREACH. Một GET bất kỳ trả 200 **không bảo đảm** session đã được tạo hoặc token đã được materialize. Cần khiến tầng render/template hoặc endpoint test **truy cập giá trị CSRF token** một cách chủ đích.
+**Precondition:** the test application must expose a form-rendering route or a valid token-issuing endpoint. In Spring Security 6, CSRF tokens may be **deferred/lazy loaded** and **masked** to mitigate BREACH. Any arbitrary GET returning 200 **does not guarantee** a session was created or the token was materialized. The rendering layer or test endpoint must **deliberately access the CSRF token value**.
 
-### Endpoint CSRF chỉ dành cho fixture/trusted UI
+### CSRF Endpoint Only for Fixtures / Trusted UI
 
-Trong một ứng dụng Servlet thử nghiệm, có thể dùng endpoint nhỏ để trả thông tin token đã được security filter tạo:
+In a test Servlet application, a small endpoint can return the token created by the security filter:
 
 ```java
 import java.util.Map;
@@ -690,18 +690,18 @@ class CsrfFixtureController {
 }
 ```
 
-Để endpoint này chạy, test security configuration cần cho phép `GET /csrf` với Authentication phù hợp, chẳng hạn khai báo trước `anyRequest().denyAll()`:
+For this endpoint to work, the test security configuration must allow `GET /csrf` with appropriate authentication, e.g., declared before `anyRequest().denyAll()`:
 
 ```java
 .requestMatchers(HttpMethod.GET, "/csrf")
     .authenticated()
 ```
 
-Đây là **fixture minh họa**, không phải yêu cầu mở một endpoint trả token cho mọi client trên production. Nếu application có cơ chế render CSRF hidden field trong Thymeleaf/JSP hoặc cấp token cho SPA, nên kiểm chính cơ chế đó. Endpoint cung cấp token phải tuân thủ same-origin/CORS policy và không bị cache công khai; CSRF token không phải thông tin cho website tùy ý đọc.
+This is an **illustrative fixture**, not a requirement to expose a token-issuing endpoint to arbitrary clients in production. If the application renders hidden CSRF fields in Thymeleaf/JSP or provides tokens to an SPA, test that exact mechanism. Any token-providing endpoint must respect same-origin/CORS policies and never be publicly cached; CSRF tokens are not public data for arbitrary websites to read.
 
-### MockMvc sử dụng token do repository sinh
+### MockMvc Using a Repository-Generated Token
 
-Với endpoint `/csrf` và `PaymentController` ở trên, test có thể đọc JSON token cùng session:
+With `/csrf` and `PaymentController` above, a test can read the JSON token under the same session:
 
 ```java
 @Test
@@ -734,107 +734,107 @@ void tokenFromSameSessionIsAccepted() throws Exception {
 }
 ```
 
-Đây là một method **bổ sung cho integration fixture** có `CsrfFixtureController`, `ObjectMapper objectMapper` được inject, và cấu hình `GET /csrf` được phép. Các import thêm gồm `com.fasterxml.jackson.databind.JsonNode`, `MockHttpSession` và `MvcResult`. Để test chạy được, test slice phải include fixture controller hoặc dùng `@SpringBootTest` với cấu hình tương ứng.
+This method is **added to an integration fixture** containing `CsrfFixtureController`, an injected `ObjectMapper objectMapper`, and configuration permitting `GET /csrf`. Additional imports include `com.fasterxml.jackson.databind.JsonNode`, `MockHttpSession`, and `MvcResult`. To run it, the test slice must include the fixture controller or use `@SpringBootTest` with the matching configuration.
 
-Đoạn test khác với `.with(csrf())`: token được **lấy từ response của một request trước** rồi dùng trong request sau với **cùng session**. Nếu CSRF token được mask theo request, giá trị phát ra phải được gửi lại qua đúng header/parameter và request handler đã cấu hình; đừng lấy raw token trong repository rồi thay thế một cách tùy tiện.
+Unlike `.with(csrf())`, the token is **extracted from an earlier request's response** and re-sent in a later request under the **same session**. If the CSRF token is masked per request, send the exact emitted value via the configured header/parameter and request handler; never pull raw tokens from the repository and substitute them arbitrarily.
 
-### Kiểm token thuộc session khác
+### Testing a Token from Another Session
 
-Sau khi dựng hai session độc lập, cố ý kết hợp **token từ A** với **cookie/session B** và assert 403, không có side effect. Mỗi session nên được tạo qua cùng đường phát token, không chỉ tạo một `MockHttpSession` rỗng rồi gắn một header bất kỳ; bằng cách đó ta thực sự kiểm **mismatch giữa hai token đã được cấp hợp lệ**.
+After establishing two independent sessions, intentionally combine **token from A** with **cookie/session B** and assert 403 with no side effects. Create each session through the same token-issuing flow rather than constructing an empty `MockHttpSession` with a random header; that way you genuinely test a **mismatch between two legitimately issued tokens**.
 
-Chú ý `csrf()` của Spring Security Test có thể tự chuẩn bị token phù hợp với request và làm bài test mất khả năng phát hiện cross-session mismatch. Trong các phép thử token từ session A sang B, hãy dùng **giá trị token thật được đọc từ bước cấp token** và không gọi `.with(csrf())` ở request bị cố ý giả mạo.
+Note that Spring Security Test's `csrf()` can synthesize a valid token for the request and defeat cross-session mismatch detection. In tests sending session A's token to session B, use the **actual token read from the issuing step** and never call `.with(csrf())` on the intentionally forged request.
 
-## 14. CookieCsrfTokenRepository và ứng dụng SPA
+## 14. CookieCsrfTokenRepository and SPA Applications
 
-Một SPA thường lấy CSRF token từ HTML bootstrap, endpoint token hoặc một cookie do ứng dụng phát. Spring Security có `CookieCsrfTokenRepository` trên Servlet và cơ chế repository cookie tương ứng cho Reactive để hỗ trợ mô hình lấy token từ cookie rồi gửi lại trong HTTP header.
+An SPA typically obtains its CSRF token from HTML bootstrap, a token endpoint, or an application-issued cookie. Spring Security offers `CookieCsrfTokenRepository` on Servlet and an equivalent cookie repository mechanism on Reactive to support reading the token from a cookie and returning it in an HTTP header.
 
-Ví dụ luồng ở browser:
+Example browser flow:
 
 ```text
-Response từ ứng dụng:
+Response from application:
   Set-Cookie: XSRF-TOKEN=<test-token>; Path=/; Secure; SameSite=Lax
 
-JavaScript cùng origin đọc token theo chính sách của ứng dụng
-và gửi trong request thay đổi dữ liệu:
-  X-XSRF-TOKEN: <giá trị token đúng định dạng mà handler chấp nhận>
+Same-origin JavaScript reads the token per application policy
+and sends it on state-changing requests:
+  X-XSRF-TOKEN: <token value formatted as accepted by the handler>
 
-Browser đồng thời gửi các cookie được policy cho phép.
+The browser also attaches cookies permitted by policy.
 ```
 
-Đây là **mô hình khái niệm**: cookie name, header name, `HttpOnly`, `SameSite`, cách mã hóa/mask token và request handler **phải khớp cấu hình triển khai**. Không dùng một đoạn JavaScript giả định token cookie thô luôn tương đương token request attribute đã được XOR-mask.
+This is a **conceptual model**: cookie name, header name, `HttpOnly`, `SameSite`, token encoding/masking, and request handler **must match the deployment configuration**. Never write JavaScript assuming a raw cookie token always equals an XOR-masked request attribute token.
 
-### Cookie CSRF khác session cookie
+### CSRF Cookie Differs from Session Cookie
 
-| Cookie | Dùng để | Thuộc tính cần chú ý |
+| Cookie | Purpose | Attributes to Watch |
 |---|---|---|
-| `JSESSIONID`/`SESSION` | Nhận dạng phiên, có thể liên kết Authentication | Thường `HttpOnly; Secure`, phạm vi host/path chặt |
-| `XSRF-TOKEN` | Cung cấp CSRF token cho client theo cấu hình | Một số SPA phải đọc bằng JavaScript, nên `HttpOnly` có thể khác |
+| `JSESSIONID`/`SESSION` | Identifies the session, may bind Authentication | Typically `HttpOnly; Secure`, tight host/path scope |
+| `XSRF-TOKEN` | Delivers CSRF token to client per config | Some SPAs read it via JavaScript, so `HttpOnly` may differ |
 
-**Không bỏ `HttpOnly` khỏi cookie phiên chỉ vì SPA cần đọc CSRF token**. Cũng không cho phép JavaScript từ origin không tin cậy đọc token CSRF thông qua CORS misconfiguration.
+**Never remove `HttpOnly` from the session cookie just because the SPA needs to read the CSRF token**. Also never allow untrusted-origin JavaScript to read CSRF tokens through a CORS misconfiguration.
 
-Với Spring Security 6, cơ chế **deferred CSRF token** và **BREACH protection** có thể dùng XOR/masked token cho giá trị đưa vào HTML. Nếu SPA đọc **raw CSRF token từ cookie** và gửi vào header, handler cần được cấu hình hỗ trợ cách resolve đó một cách có chủ đích. Đừng tự tắt bảo vệ CSRF hoặc thay cookie/session token bằng chuỗi cố định vì gặp lỗi 403 khi nâng phiên bản Spring Security.
+In Spring Security 6, **deferred CSRF tokens** and **BREACH protection** may apply XOR/masking to values embedded in HTML. If an SPA reads a **raw CSRF token from a cookie** and sends it in a header, the handler must be intentionally configured to support that resolution mode. Never disable CSRF protection or replace cookie/session tokens with fixed strings just because a Spring Security upgrade triggered 403s.
 
-### Bộ ca SPA phải có
+### Required SPA Test Cases
 
-| Ca | Cookie/session | Header CSRF | Kỳ vọng |
+| Case | Cookie/Session | CSRF Header | Expected |
 |---|---|---|---|
-| Client khởi tạo đúng | Cookie do server cấp | Header đúng format, đúng token | 2xx nếu đủ quyền |
-| Thiếu header | Cookie còn hợp lệ | Không có | 403 |
-| Header sai | Cookie còn hợp lệ | Token sai | 403 |
-| Cookie thiếu (nếu repository phụ thuộc cookie) | Không có token/session như policy yêu cầu | Header từ phiên cũ | Từ chối |
-| Đăng nhập mới | Session/token có thể được rotate | Header/token cũ | Từ chối nếu repository/strategy đã làm token cũ mất hiệu lực |
-| Đúng token, thiếu role | Session đã xác thực | Header đúng | 403 do authorization |
-| Khác origin | Browser tuân SameSite/CORS | Header không được script độc hại tự do đọc | Không cấp quyền/không lộ dữ liệu |
+| Proper client init | Server-issued cookie | Valid format, matching token | 2xx if authorized |
+| Missing header | Valid cookie | Absent | 403 |
+| Invalid header | Valid cookie | Wrong token | 403 |
+| Missing cookie (if repository relies on cookie) | No token/session per policy | Header from old session | Denied |
+| Fresh login | Session/token may rotate | Old header/token | Denied if repository/strategy invalidated old token |
+| Valid token, missing role | Authenticated session | Valid header | 403 from authorization |
+| Cross-origin | Browser enforces SameSite/CORS | Malicious script cannot read header freely | No unauthorized action or data leak |
 
-Một test HTTP client tự gắn cookie và header đúng vẫn có thể vượt qua các kiểm tra mà **browser sẽ không thực hiện được vì SameSite, Secure, Path hoặc Domain**. Do đó, với SPA/browser thật cần kiểm thêm cookie policies và nguồn gốc request, không chỉ MockMvc/WebTestClient.
+An HTTP client test that manually attaches cookies and headers can pass checks that a **real browser would block due to SameSite, Secure, Path, or Domain**. Therefore, real SPA/browser apps also need cookie-policy and origin testing beyond MockMvc/WebTestClient.
 
-## 15. Token rotation sau login/logout và session fixation
+## 15. Token Rotation After Login/Logout and Session Fixation
 
-Một số cấu hình Spring Security có thể **xóa hoặc thay token CSRF** khi xác thực thành công hoặc logout, để hạn chế tái sử dụng token cũ. Session ID cũng có thể thay đổi vì session fixation protection. Không xây một test giả định mãi mãi cùng token/session nếu chính sách triển khai đã thay đổi chúng.
+Some Spring Security configurations **clear or rotate CSRF tokens** upon successful authentication or logout to limit token reuse. Session IDs may also change for session fixation protection. Do not write tests assuming the exact same token/session persists forever if deployment policy rotates them.
 
-Một regression flow hữu ích:
+A useful regression flow:
 
-1. Khởi tạo phiên chưa login và nhận token A từ form/CSRF endpoint.
-2. Thực hiện login qua filter thật và quan sát session cookie mới (nếu policy đổi).
-3. Lấy token B từ request sau login, bằng cơ chế ứng dụng thực cung cấp.
-4. Gửi POST với token B và session hiện tại ⇒ được phép nếu đủ quyền.
-5. Gửi token A cũ ⇒ phải bị từ chối **nếu cơ chế rotate/invalidate của ứng dụng quy định token A không còn hợp lệ**.
-6. Logout; thử POST hoặc truy cập dữ liệu với cookie/token trước logout ⇒ không được coi là phiên xác thực hợp lệ.
+1. Start an unauthenticated session and obtain token A from a form/CSRF endpoint.
+2. Perform a real login through the filter and observe the new session cookie (if rotated by policy).
+3. Fetch token B from a post-login request using the mechanism provided by the real application.
+4. Send POST with token B and the current session ⇒ allowed if authorized.
+5. Send old token A ⇒ must be rejected **if the application's rotation/invalidation strategy invalidates token A**.
+6. Logout; attempt POST or data access with pre-logout cookies/tokens ⇒ must not be treated as a valid authenticated session.
 
-Trong Spring Security hiện đại, CSRF token có thể được xóa khi authentication hoặc logout theo các strategy/handlers đã được cấu hình; token mới có thể chỉ được phát **khi client truy cập nó** do deferred loading. Vì vậy sau login, một SPA có thể cần **refresh token** trước request ghi dữ liệu tiếp theo.
+In modern Spring Security, CSRF tokens may be cleared upon authentication or logout according to configured strategies/handlers, and new tokens may only be issued **when the client accesses them** due to deferred loading. Consequently, after login, an SPA may need to **refresh its token** before the next write request.
 
-Không gán nhầm một 403 vì token cũ sau login thành “user không có quyền”. Hãy lấy token mới, giữ cùng Authentication/authority và kiểm lại. Đừng dùng `@WithMockUser` để khẳng định rotation đã xảy ra: annotation không thực hiện đầy đủ login lifecycle hoặc session fixation behavior.
+Do not misattribute a 403 caused by a stale post-login token to "user lacks permission". Fetch the new token, keep the same `Authentication`/authority, and re-verify. Do not use `@WithMockUser` to claim rotation works: the annotation does not run the full login lifecycle or session fixation behavior.
 
-## 16. Bearer JWT, OAuth2/OIDC và lựa chọn chính sách CSRF
+## 16. Bearer JWT, OAuth2/OIDC, and Choosing a CSRF Policy
 
-Trong module SPRING_SECURITY_TESTING, người học cũng dùng `jwt()`, `mockJwt()`, `oauth2Login()` và `mockOidcLogin()`. Các helper này **không quyết định tự động** endpoint có cần CSRF hay không.
+In the SPRING_SECURITY_TESTING module, learners also use `jwt()`, `mockJwt()`, `oauth2Login()`, and `mockOidcLogin()`. These helpers **do not automatically decide** whether an endpoint requires CSRF.
 
-| Kiểu ứng dụng | Credential browser tự gửi? | Cách đánh giá CSRF |
+| Application Type | Auto-Sent Browser Credentials? | How to Evaluate CSRF |
 |---|---|---|
-| MVC form login + session cookie | Có | CSRF protection thường rất quan trọng |
-| WebFlux browser login + WebSession cookie | Có | Cần kiểm các phương thức unsafe |
-| OIDC Login browser + session | Có ở request ứng dụng sau login | Không bỏ CSRF chỉ vì dùng OIDC |
-| API nhận Bearer token trong `Authorization` do client chủ động gắn | Thường không tự động | Có thể có chính sách CSRF khác nếu không dùng cookie/Basic auth tự động |
-| JWT nằm trong cookie tự động gửi | Có | Vẫn có CSRF risk dù token là JWT |
-| HTTP Basic dùng credential browser lưu | Có thể tự động gửi | Đánh giá CSRF, không mặc định “Basic là stateless nên an toàn” |
-| API trộn cookie session và Bearer | Có ít nhất một đường tự động | Cần xác định matcher/entrypoint và bảo vệ đường cookie phù hợp |
+| MVC form login + session cookie | Yes | CSRF protection is usually critical |
+| WebFlux browser login + WebSession cookie | Yes | Test unsafe methods |
+| Browser OIDC Login + session | Yes on post-login app requests | Do not disable CSRF simply for using OIDC |
+| API accepting Bearer token explicitly set in `Authorization` | Usually not auto-sent | May use a different CSRF policy if no auto-sent cookies/Basic auth are accepted |
+| JWT stored in an auto-sent cookie | Yes | CSRF risk remains even though the token is a JWT |
+| HTTP Basic with browser-cached credentials | May be auto-sent | Evaluate CSRF rather than assuming "Basic is stateless so safe" |
+| Mixed cookie session and Bearer API | At least one auto-sent path | Verify matchers/entry points and protect the cookie path properly |
 
-Với **stateless Bearer-only API** có threat model rõ, team có thể chủ động bỏ yêu cầu CSRF cho những endpoint nhất định. Khi đó **không** ép test token thiếu phải nhận 403 nếu cấu hình đã quyết định không yêu cầu CSRF; ngược lại hãy test policy được áp dụng **đúng phạm vi** và credential cookie không vô tình trở thành đường vào bỏ qua CSRF.
+For a **stateless Bearer-only API** with a documented threat model, a team may intentionally exempt certain endpoints from CSRF. In that case, **do not** force missing-token tests to expect 403 when the configuration deliberately omits CSRF; instead, test that the exemption is scoped **strictly** and that cookie credentials cannot accidentally bypass CSRF.
 
-Ví dụ một ứng dụng có UI session và API token:
+Example of an app mixing UI sessions and API tokens:
 
 ```text
 POST /web/profile       -> cookie session, CSRF required
-POST /api/public-events -> Bearer-only policy, CSRF decision riêng
+POST /api/public-events -> Bearer-only policy, separate CSRF decision
 POST /admin/settings    -> role + session + CSRF required
 ```
 
-Không khuyến nghị một `csrf().disable()` toàn cục khi app vừa phục vụ trang browser login vừa có API Bearer. Nếu tách thành nhiều security filter chains, hãy test **mỗi chain và endpoint matcher**: một request không nên rơi vào chain “Bearer-only” có policy rộng rồi bỏ qua CSRF cho đường dùng cookie.
+Global `csrf().disable()` is not recommended when an app serves both browser login pages and Bearer APIs. When splitting into multiple security filter chains, test **every chain and endpoint matcher**: requests must never fall into a broad "Bearer-only" chain that bypasses CSRF for cookie-authenticated routes.
 
-### JWT/OIDC helpers có ích ở đâu?
+### Where Are JWT/OIDC Helpers Useful?
 
 ```java
-// Servlet: kiểm authorization với principal JWT giả.
+// Servlet: test authorization with a mock JWT principal.
 mockMvc.perform(post("/api/payments")
         .with(jwt().authorities(
             new SimpleGrantedAuthority("PAYMENTS_WRITE")))
@@ -844,68 +844,68 @@ mockMvc.perform(post("/api/payments")
     .andExpect(status().isNoContent());
 ```
 
-Nếu SecurityFilterChain trong test chỉ yêu cầu authority `PAYMENTS_WRITE` và CSRF bật, helper JWT giả này có thể dùng để kiểm các lớp **authorization + CSRF**. Nhưng nó **không kiểm chữ ký JWT/JWKS**. Với OAuth2/OIDC browser login, `oidcLogin()`/`mockOidcLogin()` giả principal sau đăng nhập, không thử redirect, token endpoint, cookie session hoặc việc phát CSRF token thật.
+If the `SecurityFilterChain` in tests requires only `PAYMENTS_WRITE` and keeps CSRF enabled, this mock JWT helper can verify **authorization + CSRF**. However, it **does not verify JWT/JWKS signatures**. For browser OAuth2/OIDC login, `oidcLogin()`/`mockOidcLogin()` mocks a post-login principal without exercising redirects, token endpoints, session cookies, or real CSRF token issuance.
 
-## 17. Kiểm tra behavior qua HTTP/browser thay vì chỉ helper
+## 17. Testing Behavior Over HTTP/Browser Instead of Helpers Alone
 
-Trong ứng dụng browser session thực, một bài test end-to-end có thể chia thành hai giai đoạn:
+In a real browser-session application, an end-to-end test can be split into two stages:
 
-**Giai đoạn cấp token:** browser truy cập trang form cùng origin, nhận session cookie và một CSRF token mà ứng dụng phát qua hidden field, response JSON hợp lệ hoặc cookie theo cấu hình.
+**Token-issuing stage:** the browser visits a same-origin form page, receives a session cookie and a CSRF token delivered via a hidden field, valid JSON response, or cookie per configuration.
 
-**Giai đoạn gửi yêu cầu:** browser gửi POST với body và **đúng session cookie**; bộ test gửi ba request riêng biệt:
+**Request-submission stage:** the browser sends a POST with body and the **matching session cookie**; the test suite issues three distinct requests:
 
 ```text
 Case 1 — valid:
-  Cookie: <cookie của session A>
-  X-CSRF-TOKEN: <token hợp lệ được cấp cho session A>
-  Expected: 2xx nếu đã xác thực và đủ quyền
+  Cookie: <session A cookie>
+  X-CSRF-TOKEN: <valid token issued for session A>
+  Expected: 2xx if authenticated and authorized
 
 Case 2 — missing:
-  Cookie: <cookie của session A>
-  Không có CSRF request header/parameter
-  Expected: 403, không có tác dụng phụ
+  Cookie: <session A cookie>
+  No CSRF request header/parameter
+  Expected: 403, no side effects
 
 Case 3 — invalid:
-  Cookie: <cookie của session A>
+  Cookie: <session A cookie>
   X-CSRF-TOKEN: definitely-invalid
-  Expected: 403, không có tác dụng phụ
+  Expected: 403, no side effects
 ```
 
-Tên header trong ví dụ giả định CSRF repository/handler chấp nhận `X-CSRF-TOKEN`. Với SPA dùng `X-XSRF-TOKEN`, thay đúng tên. Không copy session ID hoặc CSRF token thật vào source code hay log CI.
+Header names in this example assume the CSRF repository/handler accepts `X-CSRF-TOKEN`. For SPAs using `X-XSRF-TOKEN`, substitute the configured name. Never commit real session IDs or CSRF tokens to source code or print them in CI logs.
 
-Khi dùng một HTTP client không phải browser, **đừng tự giả định nó tuân SameSite**. Nó có thể gửi cookie trong cross-site POST dù browser thật không gửi. Cần thêm browser automation nếu mục tiêu là kiểm tra chính sách cookie qua OAuth2/OIDC redirect hoặc form POST từ origin khác.
+When using a non-browser HTTP client, **do not assume it enforces SameSite**. It may attach cookies on cross-site POSTs where a real browser would withhold them. Add browser automation when testing cookie behavior across OAuth2/OIDC redirects or cross-origin form POSTs.
 
-### Tối thiểu cần ghi nhận từ mỗi request
+### Minimum Information to Record Per Request
 
-| Thông tin | Có thể log? | Mục đích |
+| Field | Safe to Log? | Purpose |
 |---|---|---|
-| HTTP method/path | Có, nếu không chứa thông tin nhạy cảm | Xác định rule áp dụng |
-| Security chain/CSRF matcher | Có thể ghi nhãn trong test report | Biết có yêu cầu CSRF không |
-| Authentication có/không | Có thể ghi trạng thái, không ghi credential | Tách lỗi authentication |
-| Authority được test | Có thể ghi tên authority giả | Tách lỗi authorization |
-| Token có/không, valid/invalid | Chỉ ghi trạng thái, không ghi giá trị thật | Tách lỗi CSRF |
-| Session ID, CSRF token, OAuth2 code | **Không** log nguyên văn | Tránh lộ dữ liệu phiên |
-| HTTP status và số lần service gọi | Có | Chứng minh hành vi và side effect |
+| HTTP method/path | Yes, if free of sensitive data | Identify applied rule |
+| Security chain/CSRF matcher | Can label in test reports | Know whether CSRF applies |
+| Authentication present/absent | Log boolean state, not credentials | Isolate authentication failures |
+| Tested authority | Can log mock authority name | Isolate authorization failures |
+| Token present/missing, valid/invalid | Log status only, never raw value | Isolate CSRF failures |
+| Session ID, CSRF token, OAuth2 code | **Never** log verbatim | Prevent session data leaks |
+| HTTP status and service call count | Yes | Prove behavior and side effects |
 
-Nếu cần tìm vì sao một POST được đánh dấu invalid, hãy đối chiếu **cookie/session có đúng không, token được lấy từ request nào, header name nào được chấp nhận**, thay vì in thẳng full `Cookie` và token ra console.
+When investigating why a POST was marked invalid, check **whether the cookie/session matched, which request issued the token, and which header name is accepted** instead of dumping full `Cookie` headers and tokens to the console.
 
-## 18. CSRF và CORS/SameSite: ba lớp khác nhau
+## 18. CSRF, CORS, and SameSite: Three Distinct Layers
 
-Lỗi browser liên quan cross-site thường bị gộp thành “lỗi CSRF”, nhưng có ít nhất ba cơ chế cần phân biệt:
+Cross-site browser errors are often lumped together as "CSRF errors", yet at least three mechanisms must be distinguished:
 
-| Cơ chế | Bảo vệ/quy định điều gì? | Test cần gì? |
+| Mechanism | Protects / Governs What? | What Tests Need |
 |---|---|---|
-| CSRF token validation | Request unsafe có bằng chứng phù hợp với token repository không? | Ba ca valid/missing/invalid, side effects |
-| CORS | Script ở origin khác có được đọc/gửi các cross-origin requests theo policy browser không? | Preflight, allowed/denied origins, credentials |
-| SameSite cookie | Browser có gửi cookie theo site và ngữ cảnh navigation/request không? | Browser test GET/POST, cookie attributes |
+| CSRF token validation | Does an unsafe request carry proof matching the token repository? | Valid/missing/invalid trio, side effects |
+| CORS | May scripts on another origin read/send cross-origin requests per browser policy? | Preflight, allowed/denied origins, credentials |
+| SameSite cookie | Does the browser attach cookies based on site and navigation/request context? | Browser GET/POST tests, cookie attributes |
 
-**CORS không phải giải pháp thay thế CSRF**. Một cross-site HTML form POST có thể gây tác dụng phụ ngay cả khi JavaScript của origin lạ không đọc được response, vì browser đã gửi request. Ngược lại, một CORS preflight bị chặn có thể xảy ra **trước khi endpoint nhận POST** và không chứng minh CSRF filter hoạt động.
+**CORS is not a replacement for CSRF**. A cross-site HTML form POST can still trigger side effects even if foreign-origin JavaScript cannot read the response, because the browser already sent the request. Conversely, a blocked CORS preflight can fail **before the endpoint receives the POST** and does not prove the CSRF filter works.
 
-**SameSite không thay thế hoàn toàn CSRF token** cho mọi threat model. Site và origin là hai khái niệm khác nhau; cookie có thể được gửi trong những ngữ cảnh trình duyệt cho phép, kể cả khi đó không phải hành động có chủ đích. Khi cần bảo vệ ứng dụng browser session, hãy xét các lớp bảo vệ kết hợp.
+**SameSite does not completely replace CSRF tokens** for every threat model. Site and origin are distinct concepts; browsers may still send cookies in certain permitted contexts even for unintended actions. When protecting browser-session applications, evaluate layered defenses.
 
-### Preflight OPTIONS không phải “POST thiếu CSRF”
+### Preflight OPTIONS Is Not a "POST Missing CSRF"
 
-Browser có thể gửi:
+Browsers may send:
 
 ```http
 OPTIONS /api/payments HTTP/1.1
@@ -914,115 +914,115 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ```
 
-Theo CSRF matcher mặc định, `OPTIONS` là safe và thường không cần token CSRF. Nếu server trả lỗi ở bước này, kiểm cấu hình CORS/filter order thay vì cố nhét `csrf()` vào OPTIONS. Khi preflight thành công, **POST thật sau đó** vẫn phải đi qua CSRF validation nếu endpoint cần.
+Under the default CSRF matcher, `OPTIONS` is safe and normally needs no CSRF token. If the server fails at this step, inspect CORS configuration and filter ordering rather than trying to inject `csrf()` onto OPTIONS. Once preflight succeeds, the **subsequent real POST** must still pass CSRF validation if required by the endpoint.
 
-## 19. Chiến lược test không flaky khi chạy song song
+## 19. Non-Flaky Parallel Test Strategies
 
-CSRF thường liên quan session/token repository, nên test chạy song song dễ lẫn state hơn một test controller không có session. Trong CI cần:
+Because CSRF often involves sessions and token repositories, parallel tests share state hazards more readily than stateless controller tests. In CI:
 
-- Tạo **session mới cho từng case** hoặc dùng một session có kiểm soát **bên trong cùng case** khi kiểm replay/mismatch.
-- Không chia sẻ `MockHttpSession`, WebSession cookie jar hoặc value CSRF token qua biến `static` cho nhiều tests.
-- Không mutate singleton CSRF repository/handler để thay đổi behavior trong lúc test khác đang chạy.
-- Khi dùng `@MockitoBean`/`@MockBean`, tránh hai tests cùng stubbing/reset một mock bean ở cached ApplicationContext; tách context hoặc chạy class theo chế độ thích hợp.
-- Với integration test dùng database, cleanup theo bản ghi của chính ca, không `deleteAll()` khi ca khác đang chạy.
-- Với browser E2E, mỗi browser profile/user test cần cookie storage độc lập; không giả định login từ một test có thể được test kế tiếp dùng lại.
-- Nếu đang dùng `RANDOM_PORT` cho server, lấy cổng thực từ Spring Boot; không cố bind cổng cố định cho hai forks/CI jobs.
+- Create a **fresh session per case**, or reuse one controlled session **within the same case** when testing replay/mismatch.
+- Never share `MockHttpSession`, `WebSession` cookie jars, or CSRF token values via `static` fields across tests.
+- Never mutate a singleton CSRF repository or handler while other tests are running.
+- When using `@MockitoBean`/`@MockBean`, avoid having two parallel tests stub/reset the same mock bean in a cached `ApplicationContext`; isolate contexts or run mock-sharing classes sequentially.
+- For database integration tests, clean up only records owned by the current case; never `deleteAll()` while sibling cases run.
+- For browser E2E, each test profile/user needs isolated cookie storage; never assume a login from one test carries over to the next.
+- When using `RANDOM_PORT`, read the assigned port from Spring Boot; never hardcode fixed ports across parallel forks or CI jobs.
 
-Một ca test token thiếu/sai mà trả 403 **không đủ**, nếu service chưa từng được gọi vì database không tìm thấy bản ghi hoặc vì user đã bị logout từ test khác. Hãy xác minh cả đối chứng token hợp lệ và dữ liệu nghiệp vụ để giữ ý nghĩa của kết quả.
+A missing/invalid token test returning 403 **is insufficient** if the service never ran only because a record was missing from the database or another test logged the user out. Verify both the valid-token control case and domain data to preserve test validity.
 
-### Chạy theo ma trận thay vì chỉ một happy path
+### Running a Matrix Rather Than a Single Happy Path
 
-Các tình huống nên có trong test suite:
+Scenarios to include in a test suite:
 
-| Nhóm | Case | Cần xác minh |
+| Group | Case | Verify |
 |---|---|---|
-| CSRF cơ bản | POST hợp lệ | 2xx + service đúng một lần |
-| CSRF cơ bản | POST thiếu token | 403 + service 0 lần |
-| CSRF cơ bản | POST token sai | 403 + service 0 lần |
-| CSRF truyền tải | Token dạng parameter | Được chấp nhận nếu policy cho phép |
-| CSRF truyền tải | Token dạng header | Được chấp nhận nếu policy cho phép |
-| CSRF session | Token phiên A + session B | Từ chối |
-| HTTP methods | GET thiếu CSRF | Không bị CSRF từ chối; vẫn kiểm auth |
-| HTTP methods | PUT/PATCH/DELETE thiếu CSRF | Bị từ chối nếu cùng matcher |
-| Authentication | Anonymous + token CSRF đúng | 401 hoặc redirect theo entry point |
-| Authorization | Thiếu authority + token CSRF đúng | 403, không side effect |
-| SPA/browser | Raw cookie token và handler config | Chỉ nhận token đúng định dạng theo cấu hình |
-| Lifecycle | Sau login/logout | Token/session cũ bị xử lý theo strategy |
-| Scope | Endpoint CSRF-exempt có chủ đích | Không bị chặn bởi CSRF, nhưng auth đúng |
-| Security policy | JSON body không hợp lệ + CSRF đúng | Lỗi binding/validation, không bị nhầm CSRF |
+| Core CSRF | Valid POST | 2xx + service called exactly once |
+| Core CSRF | POST missing token | 403 + service called 0 times |
+| Core CSRF | POST invalid token | 403 + service called 0 times |
+| CSRF transport | Token as parameter | Accepted if policy allows |
+| CSRF transport | Token as header | Accepted if policy allows |
+| CSRF session | Session A token + session B | Denied |
+| HTTP methods | GET without CSRF | Not rejected by CSRF; auth still enforced |
+| HTTP methods | PUT/PATCH/DELETE without CSRF | Denied if under same matcher |
+| Authentication | Anonymous + valid CSRF | 401 or redirect per entry point |
+| Authorization | Missing authority + valid CSRF | 403, no side effects |
+| SPA/browser | Raw cookie token and handler config | Accepts only properly formatted token per config |
+| Lifecycle | Post-login/logout | Old token/session handled per strategy |
+| Scope | Intentionally CSRF-exempt endpoint | Not blocked by CSRF, yet auth enforced |
+| Security policy | Invalid JSON body + valid CSRF | Binding/validation error, not confused with CSRF |
 
-Không phải ứng dụng nào cũng cần mọi dòng trong cùng test class. Hãy chọn các dòng phù hợp với các request matchers, CSRF repository và login mechanism **thực tế** của dự án.
+Not every application needs every row in one test class. Select the rows matching your project's **actual** request matchers, CSRF repository, and login mechanisms.
 
-## 20. Checklist debug khi request vẫn bị 403
+## 20. Debugging Checklist When Requests Still Return 403
 
-Khi một test có CSRF token mà vẫn trả 403, kiểm theo thứ tự:
+When a test supplies a CSRF token and still gets 403, check in order:
 
-1. **Security filters đã thực sự chạy chưa?** Với MockMvc có Spring Security filter chain; với WebTestClient có SecurityWebFilterChain và đúng configurer.
-2. **Endpoint có yêu cầu CSRF không?** Method unsafe, request matcher/ignore rules, filter chain phù hợp.
-3. **Authentication đã được cấp chưa?** Có principal đúng kiểu và user đã được coi là authenticated trong request?
-4. **Authority có đúng chính xác không?** `PAYMENTS_WRITE` khác `ROLE_PAYMENTS_WRITE` và `SCOPE_payments.write`.
-5. **Token nằm ở đâu?** Header/parameter name có khớp repository và handler không?
-6. **Token thuộc session nào?** Có dùng cookie/session cùng lượt phát token không?
-7. **Token raw hay masked?** Với Spring Security 6, kiểm CSRF request handler/BREACH policy; không trộn giá trị cookie thô với field masked một cách tùy tiện.
-8. **Token đã bị rotate/clear chưa?** Sau login/logout, có cần fetch token mới không?
-9. **Có đồng thời token hợp lệ và sai không?** Nếu test gửi cả hai, handler có thể đọc nguồn không như kỳ vọng.
-10. **Phản hồi thực sự do CSRF tạo?** Role/access-denied handler, authentication, validation hoặc reverse proxy cũng có thể trả lỗi.
-11. **Service có được gọi không?** Tránh assertion status che tác dụng phụ hoặc che routing sai.
-12. **Có lỗi chỉ khi chạy cùng suite không?** Kiểm session/mock/cache/DB shared state trước khi tăng timeout.
+1. **Did security filters actually run?** MockMvc needs the Spring Security filter chain; WebTestClient needs `SecurityWebFilterChain` and the matching configurer.
+2. **Does the endpoint require CSRF?** Check unsafe method, request matchers/ignore rules, and active filter chain.
+3. **Was Authentication supplied?** Is the principal the right type and marked authenticated on the request?
+4. **Is the authority exact?** `PAYMENTS_WRITE` differs from `ROLE_PAYMENTS_WRITE` and `SCOPE_payments.write`.
+5. **Where is the token placed?** Do header/parameter names match the repository and handler?
+6. **Which session owns the token?** Is the request using the same cookie/session that issued the token?
+7. **Raw or masked token?** In Spring Security 6, verify the CSRF request handler/BREACH policy; do not mix raw cookie values with masked fields arbitrarily.
+8. **Was the token rotated/cleared?** After login/logout, do you need to fetch a fresh token?
+9. **Are both valid and invalid tokens present?** If a test sends both, the handler may read the unintended source.
+10. **Did CSRF actually produce the 403?** Role/access-denied handlers, authentication, validation, or reverse proxies can also return errors.
+11. **Did the service execute?** Do not let status-only assertions hide side effects or routing mismatches.
+12. **Does it fail only in the full suite?** Check shared session/mock/cache/DB state before increasing timeouts.
 
-### Bảng phản chứng
+### Diagnostic Reference Table
 
-| Hiện tượng | Chẩn đoán sơ bộ | Cách tái hiện gọn |
+| Symptom | Initial Diagnosis | Minimal Repro Check |
 |---|---|---|
-| Missing token được chấp nhận | CSRF bị disable, ignore matcher quá rộng hoặc test bypass filters | Kiểm POST không helper + config chain |
-| Invalid token được chấp nhận | Handler đọc token hợp lệ từ nguồn thứ hai hoặc repository custom sai | Chỉ gửi một token sai, kiểm source resolution |
-| Token đúng vẫn 403 | Role thiếu, session mismatch, masking/handler sai | Giữ role đủ quyền, dùng token thật cùng session |
-| GET không token bị 403 | Authorization/route/custom matcher, không mặc định CSRF | Gắn auth đủ quyền rồi kiểm matcher |
-| POST anonymous thiếu token trả 403 thay vì 401 | CSRF chặn trước authentication | Thử POST anonymous với CSRF hợp lệ |
-| POST thiếu token trả 302 | Security entry point/form flow xử lý trước hoặc CSRF matcher bỏ qua | Kiểm filter order/config/Location |
-| SPA login xong POST đầu tiên 403 | Token cũ bị clear/deferred, cookie/token chưa refresh | Fetch CSRF token sau login rồi gửi lại |
-| WebFlux `csrf().useInvalidToken()` không biên dịch | Đang áp API Servlet vào Reactive | Dùng token sai theo cấu hình WebFlux, không copy post-processor |
-| Token từ test A làm test B pass | Shared session/cookie hoặc mock config gây lẫn | Tạo hai sessions độc lập, thử cross-session mismatch |
+| Missing token accepted | CSRF disabled, overly broad ignore matcher, or test bypasses filters | Send POST without helper + check chain config |
+| Invalid token accepted | Handler reads valid token from a second source or broken custom repository | Send only one invalid token and check source resolution |
+| Valid token still gets 403 | Missing role, session mismatch, or masking/handler mismatch | Keep full authority, use real token from same session |
+| GET without token gets 403 | Authorization/route/custom matcher, not default CSRF | Attach full auth and inspect matcher |
+| Anonymous POST without token returns 403 instead of 401 | CSRF blocked before authentication | Retry anonymous POST with valid CSRF |
+| POST without token returns 302 | Entry point/form flow ran first or CSRF matcher skipped it | Check filter order, config, and `Location` |
+| First SPA POST after login gets 403 | Old token cleared/deferred; cookie/token not refreshed | Fetch CSRF token after login and retry |
+| WebFlux `csrf().useInvalidToken()` fails to compile | Applying Servlet API to Reactive | Send invalid token per WebFlux config instead of copying post-processor |
+| Token from test A makes test B pass | Shared session/cookie or mock config leak | Create two independent sessions and test cross-session mismatch |
 
-## 21. Bài thực hành tổng hợp
+## 21. Integrated Hands-On Exercise
 
-Hãy xây một API quản lý chuyển tiền với hai đường triển khai thử nghiệm **Servlet** và **Reactive**. Endpoint `POST /api/payments` yêu cầu `PAYMENTS_WRITE`, nhận JSON `PaymentCommand(recipient, amountCents)`, trả 204 khi thành công và gọi `PaymentService.submit(...)` đúng một lần. Bật CSRF ở security chain trong những bài test này.
+Build a payment transfer API across both **Servlet** and **Reactive** test implementations. Endpoint `POST /api/payments` requires `PAYMENTS_WRITE`, accepts JSON `PaymentCommand(recipient, amountCents)`, returns 204 on success, and invokes `PaymentService.submit(...)` exactly once. Keep CSRF enabled in the security chain for these tests.
 
-Thực hiện:
+Steps:
 
-1. **Viết security config Servlet** với `HttpSecurity`, `SecurityFilterChain`, `hasAuthority("PAYMENTS_WRITE")` và CSRF bật tường minh.
-2. **Viết ba MockMvc tests** có cùng payload, cùng principal Alice đủ quyền: `csrf()` ⇒ 204, thiếu token ⇒ 403, `csrf().useInvalidToken()` ⇒ 403. Assert service 1/0/0 lần.
-3. **Thêm header cases:** `csrf().asHeader()` hợp lệ và `csrf().asHeader().useInvalidToken()` sai. Không chèn token hợp lệ khác vào request sai.
-4. **Đối chứng authentication:** anonymous nhưng CSRF hợp lệ phải bị từ chối theo entry point (401 hoặc redirect); ghi nhận nguyên nhân.
-5. **Đối chứng authorization:** Bob có `PAYMENTS_READ` nhưng CSRF hợp lệ vẫn phải nhận 403; service 0 lần.
-6. **Viết security config Reactive** bằng `ServerHttpSecurity`/`SecurityWebFilterChain` với cùng rule.
-7. **Viết ba WebTestClient tests**: `mutateWith(csrf())` hợp lệ, không helper là thiếu, header token sai theo handler là invalid. Kiểm `ReactivePaymentService` không chạy ở nhánh từ chối.
-8. **Kiểm token qua session:** bổ sung một form/endpoint fixture phát token, giữ cùng cookie/session, POST valid; thử token A trong session B để xác nhận bị từ chối.
-9. **Thử token lifecycle:** đăng nhập và logout thật qua filter phù hợp; xác định khi nào token cũ bị clear, khi nào cần lấy token mới.
-10. **Thử SPA cookie policy:** nếu ứng dụng dùng `CookieCsrfTokenRepository`, kiểm đúng header `X-XSRF-TOKEN` và sự phù hợp giữa raw/masked token theo handler.
-11. **Kiểm safe method:** GET không token phải vẫn có thể đi qua CSRF (nhưng phải tuân authentication/authorization riêng).
-12. **Chạy cả suite trong CI:** các test có session/mock/fixtures riêng, không ghi token/session ID vào report, không reset shared beans khi class khác chạy song song.
+1. **Write the Servlet security config** using `HttpSecurity`, `SecurityFilterChain`, `hasAuthority("PAYMENTS_WRITE")`, and explicit CSRF enabled.
+2. **Write three MockMvc tests** with identical payload and authorized principal Alice: `csrf()` ⇒ 204, missing token ⇒ 403, `csrf().useInvalidToken()` ⇒ 403. Assert service invocation counts 1/0/0.
+3. **Add header cases:** valid `csrf().asHeader()` and invalid `csrf().asHeader().useInvalidToken()`. Never mix another valid token into the invalid request.
+4. **Authentication control:** anonymous with valid CSRF must be rejected per entry point (401 or redirect); document the cause.
+5. **Authorization control:** Bob with `PAYMENTS_READ` and valid CSRF must receive 403; service called 0 times.
+6. **Write the Reactive security config** using `ServerHttpSecurity`/`SecurityWebFilterChain` with the same rule.
+7. **Write three WebTestClient tests:** valid `mutateWith(csrf())`, missing without helper, and invalid header token per handler. Verify `ReactivePaymentService` does not run in denied branches.
+8. **Session-bound token verification:** add a fixture form/endpoint issuing tokens, retain the cookie/session, POST valid; try token A inside session B to confirm rejection.
+9. **Test token lifecycle:** perform real login and logout through the appropriate filters; determine when old tokens are cleared and when new tokens must be fetched.
+10. **Test SPA cookie policy:** if using `CookieCsrfTokenRepository`, verify `X-XSRF-TOKEN` and raw/masked token handling per handler.
+11. **Test safe method:** GET without a token must still pass CSRF (while respecting its own authentication/authorization rules).
+12. **Run the full suite in CI:** ensure each test isolates sessions/mocks/fixtures, logs no tokens or session IDs, and never resets shared beans while parallel classes run.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** Vì sao POST thiếu cả CSRF token lẫn authentication có thể nhận 403 thay vì 401?
+**Q1.** Why might a POST missing both CSRF token and authentication return 403 instead of 401?
 
-**Trả lời:** CSRF protection có thể từ chối request unsafe trước khi authentication entry point xử lý. Muốn kiểm anonymous 401/redirect, phải gửi CSRF token hợp lệ để cô lập điều kiện authentication.
+**Answer:** CSRF protection can reject unsafe requests before the authentication entry point runs. To verify anonymous 401/redirect, supply a valid CSRF token so the authentication condition is isolated.
 
-**Câu 2.** Vì sao phải có cả test thiếu token và sai token?
+**Q2.** Why are both missing-token and invalid-token tests needed?
 
-**Trả lời:** Đó là hai nhánh khác nhau của CSRF validation. Một implementation có thể vô tình chấp nhận chuỗi bất kỳ nhưng vẫn chặn giá trị thiếu, hoặc ngược lại. Bộ ca phải phát hiện cả hai.
+**Answer:** They test two distinct validation branches. An implementation might accidentally accept arbitrary strings while blocking missing values, or vice versa. The suite must catch both bugs.
 
-**Câu 3.** Khi `mockMvc.perform(...).with(csrf())` trả 204, có chứng minh browser thật gửi cookie đúng SameSite không?
+**Q3.** When `mockMvc.perform(...).with(csrf())` returns 204, does that prove a real browser sends cookies according to SameSite?
 
-**Trả lời:** Không. Helper chuẩn bị token cho test exchange; browser cookie policy, session persistence và token được phát qua UI/API cần integration/browser tests riêng.
+**Answer:** No. The helper prepares a valid token for the test exchange; browser cookie policies, session persistence, and UI/API token delivery require separate integration or browser tests.
 
-**Câu 4.** JWT Bearer API có mặc định phải bật CSRF cho mọi request không?
+**Q4.** Must a Bearer JWT API enable CSRF for every request by default?
 
-**Trả lời:** Quyết định phụ thuộc threat model, đặc biệt credential có được browser tự gắn hay không. Bearer token đặt thủ công trong Authorization header thường khác session cookie tự động; nhưng nếu JWT đặt trong cookie, vẫn có CSRF risk.
+**Answer:** The decision depends on the threat model, specifically whether browsers attach credentials automatically. Manually attached Authorization Bearer headers differ from auto-sent session cookies; however, if JWTs are stored in cookies, CSRF risk still applies.
 
-**Câu 5.** Nếu test token hợp lệ vẫn trả 403, có nên gọi `csrf().disable()`?
+**Q5.** If a test with a valid token still returns 403, should you call `csrf().disable()`?
 
-**Trả lời:** Không. Kiểm security chain, authorities, session, header name, repository, request handler raw/masked token và token rotation trước. Tắt CSRF để chữa test có thể làm mất bảo vệ ứng dụng.
+**Answer:** No. Check the security chain, authorities, session, header name, repository, raw/masked request handler, and token rotation first. Disabling CSRF to fix a test can strip protection from the application.
 
-**Tiêu chí hoàn thành:** Có bộ ca **valid/missing/invalid** trên Servlet và Reactive, cùng principal đủ quyền và payload xác định; ca hợp lệ thực hiện đúng một tác dụng nghiệp vụ, hai ca còn lại thực hiện **0** tác dụng và bị từ chối theo policy. Test còn tách riêng lỗi authentication/authorization, biết giới hạn của `spring-security-test` helpers và kiểm session/cookie/token thật ở tầng tích hợp khi yêu cầu bảo vệ trình duyệt.
+**Completion criteria:** You have a **valid/missing/invalid** suite on both Servlet and Reactive stacks with an authorized principal and fixed payload; the valid case executes exactly one business action, while the other two execute **zero** actions and are rejected per policy. Tests also isolate authentication/authorization failures, respect the limits of `spring-security-test` helpers, and verify real sessions/cookies/tokens at the integration layer when browser protection is required.

@@ -1,38 +1,38 @@
-# Giữ dữ liệu giả lập giống hợp đồng mà runtime thực sự sử dụng
+# Keeping Mock Data Aligned with the Actual Runtime Contract
 
-> **Chương:** Dữ liệu và cô lập  
+> **Chapter:** Data and Isolation  
 > **Module:** `SPRING_SECURITY_TESTING`  
-> **Mục tiêu:** Kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên Servlet và Reactive. Bài học tập trung vào cách thiết kế fixture, principal, JWT/OAuth2/OIDC, kho dữ liệu và mock dependency **giữ đúng hợp đồng của ứng dụng lúc chạy thật**, để các phép thử cho phép/bị từ chối không xanh giả và không che giấu lỗi truy cập chéo người dùng hoặc tenant.
+> **Goal:** Verify authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications. This lesson focuses on designing fixtures, principals, JWT/OAuth2/OIDC payloads, data stores, and mock dependencies that **preserve the application's actual runtime contract**, so allow/deny checks never pass falsely or mask cross-user or cross-tenant access bugs.
 
-## 1. Vì sao mock “dễ dùng” vẫn có thể khiến kiểm thử bảo mật sai?
+## 1. Why Can "Easy-to-Use" Mocks Still Break Security Tests?
 
-Giả sử production nhận Bearer JWT có `sub = "alice"` và `scope = "invoices:read"`. Resource server ánh xạ scope thành authority `SCOPE_invoices:read`. Controller dùng `Authentication.getName()` để giới hạn truy vấn theo chủ sở hữu. Một test vội vàng tạo user với `roles = "ADMIN"`, mock repository trả bất kỳ hóa đơn nào và chỉ assert HTTP `200`. Test đó không phản ánh đối tượng thực sự đi qua ứng dụng:
+Suppose production receives a Bearer JWT with `sub = "alice"` and `scope = "invoices:read"`. The resource server maps the scope to the `SCOPE_invoices:read` authority. The controller uses `Authentication.getName()` to restrict queries by owner. A hasty test creates a user with `roles = "ADMIN"`, mocks the repository to return any invoice, and asserts only HTTP `200`. That test does not reflect what actually flows through the application at runtime:
 
-- Quyền trong test là `ROLE_ADMIN`, trong khi runtime dùng `SCOPE_invoices:read`.
-- Repository mock bỏ qua điều kiện chủ sở hữu hoặc tenant.
-- `@WithMockUser` cung cấp principal sẵn có, không chạy Bearer filter hay JWT decoder.
-- Dữ liệu trả về có thể thuộc user khác, nhưng test không kiểm tra.
+- The test grants `ROLE_ADMIN`, whereas runtime uses `SCOPE_invoices:read`.
+- The mock repository ignores owner or tenant conditions.
+- `@WithMockUser` supplies a pre-built principal without running the Bearer filter or JWT decoder.
+- The returned data could belong to another user, yet the test never checks it.
 
-Kết quả là test xanh dù chính sách thực có thể hỏng. **Một test double hữu ích phải tương thích với hợp đồng ở ranh giới đang kiểm chứng**, chứ không đơn giản là đưa vào dữ liệu vừa đủ để không bị `NullPointerException`.
+As a result, the test passes even when the real policy may be broken. **A useful test double must match the contract at the boundary being verified**, rather than merely supplying just enough data to avoid a `NullPointerException`.
 
-### 1.1. Hợp đồng không chỉ là tên phương thức
+### 1.1. A Contract Is More Than Method Signatures
 
-| Phần của hợp đồng | Ví dụ runtime | Fixture dễ tạo lỗi | Điều cần khớp |
+| Part of the Contract | Runtime Example | Error-Prone Fixture | What Must Match |
 | --- | --- | --- | --- |
-| Danh tính | `sub` từ JWT hoặc cặp `iss + sub` từ OIDC | Dùng email/display name làm user ID | Khóa định danh ổn định đúng nguồn |
-| Kiểu principal | `Jwt`, `OidcUser`, `OAuth2User`, custom principal | Luôn dùng `@WithMockUser` mặc định | Test đúng kiểu khi code cần cast/claim |
-| Authority | `SCOPE_invoices:read` | `roles = "invoices:read"` tạo `ROLE_invoices:read` | Giá trị sau mapping giống runtime |
-| Claims | `aud` là danh sách, `exp` là thời điểm, `tenant_id` là chuỗi | Mọi claim đều là chuỗi hoặc `Map<String, String>` | Kiểu, tên và ngữ nghĩa của claim |
-| Dữ liệu | Invoice thuộc `tenant-a` và `alice` | Repository trả invoice `tenant-b` bất kể filter | Khóa liên kết và điều kiện query |
-| Token | Access token có expiry, scope, registration | Token bất biến không bao giờ hết hạn | Thời gian và nơi lưu token đúng |
-| HTTP | Session cookie, CSRF, Bearer header, status | Gọi thẳng controller, bỏ filters | Giữ chain và request shape cần kiểm tra |
-| Reactive | `Mono/Flux`, Reactor Context theo subscription | `Mono.just` chung và `SecurityContextHolder` ThreadLocal | Publisher, propagation, trạng thái từng subscription |
+| Identity | `sub` from JWT or `iss + sub` pair from OIDC | Using email/display name as user ID | Stable identifier key from the exact source |
+| Principal type | `Jwt`, `OidcUser`, `OAuth2User`, custom principal | Always using default `@WithMockUser` | Exact type when code casts or reads claims |
+| Authority | `SCOPE_invoices:read` | `roles = "invoices:read"` creates `ROLE_invoices:read` | Post-mapping value matching runtime |
+| Claims | `aud` is a list, `exp` is an instant, `tenant_id` is a string | Making every claim a string or `Map<String, String>` | Claim types, names, and semantics |
+| Data | Invoice belonging to `tenant-a` and `alice` | Repository returns `tenant-b` invoice regardless of filter | Association keys and query predicates |
+| Token | Access token with expiry, scope, registration | Immortal token that never expires | Accurate timestamps and storage location |
+| HTTP | Session cookie, CSRF, Bearer header, status | Calling controller directly, skipping filters | Preserve the filter chain and request shape under test |
+| Reactive | `Mono/Flux`, per-subscription Reactor Context | Shared `Mono.just` and `ThreadLocal` `SecurityContextHolder` | Publisher, propagation, per-subscription state |
 
-**Tính chân thực của fixture có phạm vi.** Nếu đang test một biểu thức `hasAuthority(...)` thì có thể cấp `Authentication` giả với đúng authority; không nhất thiết khởi động IdP thật. Nhưng nếu test quy tắc chuyển claim thành authority, không được tạo authority sẵn rồi tuyên bố converter đã chạy.
+**Fixture realism has a scope.** If you are testing a `hasAuthority(...)` expression, you can supply a mock `Authentication` with the right authority; you do not necessarily need to boot a real IdP. But if you are testing the rule that converts claims into authorities, do not pre-populate authorities and claim the converter ran.
 
-## 2. Chọn ranh giới test để biết điều gì thật, điều gì giả
+## 2. Choosing Test Boundaries to Know What Is Real and What Is Mocked
 
-Trong `SPRING_SECURITY_TESTING`, bộ test có thể sử dụng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và các helper JWT/OAuth2/OIDC. Hãy chọn rõ phần đang kiểm chứng trước khi mock.
+In `SPRING_SECURITY_TESTING`, the test suite can use `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and mock JWT/OAuth2/OIDC helpers. Decide clearly what is being verified before mocking.
 
 ```mermaid
 flowchart LR
@@ -45,46 +45,46 @@ flowchart LR
     G --> H["Data: user, tenant, owner"]
 ```
 
-| Mục tiêu chính | Có thể giả lập | Nên giữ thật |
+| Primary Goal | Can Be Mocked | Should Remain Real |
 | --- | --- | --- |
-| Controller dùng đúng principal | Principal đã xác thực bằng `@WithMockUser`, `jwt()`, `oidcLogin()` | Argument resolution, controller và HTTP security chain |
-| HTTP authorization | Identity với đúng authorities | Request matcher, `SecurityFilterChain`/`SecurityWebFilterChain` |
-| Ánh xạ JWT claims → authorities | JWT claims theo hợp đồng | Converter đang được test |
-| Xác minh JWT, `kid` và JWKS | IdP/JWKS HTTP server của test, private key test | Bearer filter và `JwtDecoder`/`ReactiveJwtDecoder` |
-| OIDC account mapping | Responses IdP hoặc delegate `OidcUserService` | Service ánh xạ cặp issuer–subject và local roles |
-| Tenant isolation của query | Database chứa các tenant được seed | Query/criteria và ràng buộc dữ liệu trong repository |
-| Cách service truyền tenant/owner xuống repository | Repository mock với argument matching chặt | Controller, service, principal extraction |
-| Reactive identity propagation | Principal đưa vào Reactor Context cho test | Pipeline `Mono/Flux`, security context access, business logic |
+| Controller uses the right principal | Authenticated principal via `@WithMockUser`, `jwt()`, `oidcLogin()` | Argument resolution, controller, and HTTP security chain |
+| HTTP authorization | Identity with exact authorities | Request matchers, `SecurityFilterChain`/`SecurityWebFilterChain` |
+| Mapping JWT claims → authorities | JWT claims matching the contract | The converter under test |
+| Verifying JWT, `kid`, and JWKS | Test IdP/JWKS HTTP server, test private key | Bearer filter and `JwtDecoder`/`ReactiveJwtDecoder` |
+| OIDC account mapping | IdP responses or `OidcUserService` delegate | Service mapping issuer–subject pair and local roles |
+| Query tenant isolation | Database seeded with multiple tenants | Query/criteria and data constraints in repository |
+| How service passes tenant/owner to repository | Mock repository with strict argument matching | Controller, service, principal extraction |
+| Reactive identity propagation | Principal placed into Reactor Context for test | `Mono/Flux` pipeline, security context access, business logic |
 
-Không nên mock đúng thành phần mà test đang muốn chứng minh. Nếu muốn kiểm tra `JwtAuthenticationConverter`, đừng dùng `jwt().authorities(...)` làm bằng chứng cho converter. Nếu muốn kiểm tra query cô lập tenant, đừng mock repository bằng `thenReturn(invoice)` bất kể đầu vào.
+Do not mock the exact component the test intends to prove. To test `JwtAuthenticationConverter`, do not use `jwt().authorities(...)` as proof of the converter. To test a tenant-isolated query, do not mock the repository with `thenReturn(invoice)` regardless of inputs.
 
-## 3. Tách identity, quyền và dữ liệu sở hữu
+## 3. Separating Identity, Permissions, and Data Ownership
 
-Một thiết kế đơn giản cho API hóa đơn:
+A straightforward design for an invoice API:
 
-- JWT có `sub = alice` và scope `invoices:read`.
-- Kho người dùng hoặc ánh xạ claims cho biết `tenantId = tenant-a`.
-- Hóa đơn `inv-a` thuộc `tenant-a` và owner `alice`; `inv-b` thuộc `tenant-b` và owner `bob`.
-- Người dùng chỉ được đọc hóa đơn nếu đã xác thực, có quyền cần thiết và dữ liệu thuộc phạm vi được phép.
+- JWT has `sub = alice` and scope `invoices:read`.
+- User store or claims mapping provides `tenantId = tenant-a`.
+- Invoice `inv-a` belongs to `tenant-a` and owner `alice`; `inv-b` belongs to `tenant-b` and owner `bob`.
+- A user may only read an invoice if authenticated, holding the required permission, and the data lies within their allowed scope.
 
-Đừng gộp ba câu hỏi thành một: **đúng người**, **đúng quyền** và **đúng bản ghi**.
+Do not collapse three questions into one: **right user**, **right permission**, and **right record**.
 
 ```mermaid
 flowchart TD
-    A["GET /api/invoices/inv-a"] --> B{"Authentication hợp lệ?"}
-    B -->|Không| C["401 hoặc redirect"]
-    B -->|Có| D{"Có SCOPE_invoices:read?"}
-    D -->|Không| E["403 Forbidden"]
-    D -->|Có| F{"Bản ghi đúng tenant và owner?"}
-    F -->|Không| G["404 Not Found<br/>hoặc policy 403"]
-    F -->|Có| H["200 OK + invoice được phép"]
+    A["GET /api/invoices/inv-a"] --> B{"Valid Authentication?"}
+    B -->|No| C["401 or redirect"]
+    B -->|Yes| D{"Has SCOPE_invoices:read?"}
+    D -->|No| E["403 Forbidden"]
+    D -->|Yes| F{"Record matches tenant and owner?"}
+    F -->|No| G["404 Not Found<br/>or 403 policy"]
+    F -->|Yes| H["200 OK + permitted invoice"]
 ```
 
-Việc trả `404` cho bản ghi ngoài phạm vi giúp giảm nguy cơ tiết lộ sự tồn tại của ID; một số ứng dụng chọn `403` theo hợp đồng API. Chọn một chính sách, ghi rõ và test nhất quán. Tuyệt đối không cho phép test trả dữ liệu chéo tenant rồi bỏ qua vì status là `200`.
+Returning `404` for out-of-scope records reduces the risk of disclosing ID existence; some applications choose `403` per their API contract. Pick one policy, document it clearly, and test consistently. Never allow a test to return cross-tenant data and ignore it just because the status is `200`.
 
-## 4. Ví dụ Servlet: MockMvc và repository mock giữ nguyên điều kiện truy vấn
+## 4. Servlet Example: MockMvc and Repository Mocks Preserving Query Predicates
 
-### 4.1. Mô hình và hợp đồng truy vấn
+### 4.1. Model and Query Contract
 
 ```java
 public record Invoice(
@@ -100,9 +100,9 @@ public interface InvoiceStore {
 }
 ```
 
-Hợp đồng của `findVisible(...)` là **trả invoice chỉ nếu đồng thời khớp ID, tenant và owner**. Để kiểm tra code gọi service, có thể mock interface này; nhưng để chứng minh câu SQL/criteria thật thi hành đúng, cần một repository integration test riêng trên dữ liệu có các bản ghi đối nghịch.
+The contract of `findVisible(...)` is to **return an invoice only if ID, tenant, and owner all match**. To test code calling the service, you can mock this interface; however, to prove the real SQL/criteria executes accurately, you need a separate repository integration test over data with contrasting records.
 
-Thiết kế dịch vụ:
+Service design:
 
 ```java
 @Service
@@ -120,7 +120,7 @@ public class InvoiceService {
 }
 ```
 
-Để tránh suy diễn sai về JWT, giả sử ứng dụng dùng một tầng xác minh tenant:
+To avoid wrong assumptions about JWTs, suppose the app uses a tenant verification layer:
 
 ```java
 public interface TenantResolver {
@@ -151,9 +151,9 @@ class InvoiceController {
 }
 ```
 
-Điểm quan trọng: `TenantResolver` là **thành phần đáng tin cậy của ứng dụng**, không được lấy tenant tùy ý từ header do client kiểm soát nếu chưa kiểm tra membership. Ví dụ mã chỉ cho thấy chỗ kiểm chứng; implementation của resolver có thể dùng claim JWT đã xác minh kết hợp membership DB hoặc session đã xác thực.
+Key point: `TenantResolver` is a **trusted application component**, and must not arbitrarily take the tenant from a client-controlled header without checking membership. The code example shows the verification point; the resolver implementation may combine a verified JWT claim with DB membership or an authenticated session.
 
-### 4.2. SecurityFilterChain cho GET
+### 4.2. SecurityFilterChain for GET
 
 ```java
 @Configuration
@@ -174,9 +174,9 @@ class InvoiceApiSecurity {
 }
 ```
 
-Các ví dụ chỉ dùng GET để tránh lẫn CSRF với quyền đọc. Khi thêm POST/PATCH/DELETE, hãy kiểm tra CSRF theo cơ chế xác thực thật (session cookie hay Bearer-only API) và chính sách cấu hình của ứng dụng, không tắt CSRF chỉ để test pass.
+These examples use only `GET` to avoid mixing CSRF checks with read permissions. When adding `POST`/`PATCH`/`DELETE`, test CSRF according to the real authentication mechanism (session cookie vs. Bearer-only API) and the application's configured policy—never disable CSRF just to make tests pass.
 
-### 4.3. MockMvc với principal và dữ liệu có liên hệ thực tế
+### 4.3. MockMvc with Realistic Principal and Data Relationships
 
 ```java
 @SpringBootTest
@@ -230,31 +230,31 @@ class InvoiceSecurityMvcIT {
 }
 ```
 
-`@MockitoBean` có từ Spring Framework 6.2+; phiên bản Spring Boot cũ hơn có thể dùng `@MockBean`. Các static import gồm `SecurityMockMvcRequestPostProcessors.jwt`, `MockMvcRequestBuilders.get`, `MockMvcResultMatchers.status/jsonPath` và Mockito `when/verify/any`.
+`@MockitoBean` is available from Spring Framework 6.2+; older Spring Boot versions can use `@MockBean`. Static imports include `SecurityMockMvcRequestPostProcessors.jwt`, `MockMvcRequestBuilders.get`, `MockMvcResultMatchers.status/jsonPath`, and Mockito `when/verify/any`.
 
-Hai ca trên giữ filter chain thật và kiểm tra controller truyền đúng `invoiceId`, `tenantId`, `ownerId`. **Chúng chưa kiểm tra implementation của `TenantResolver` hay `InvoiceStore`** vì hai bean đó được mock. Mỗi hợp đồng cần thêm test riêng nếu đây là chỗ nguy cơ rò rỉ dữ liệu.
+Both cases above keep the real filter chain and verify the controller passes the right `invoiceId`, `tenantId`, and `ownerId`. **They do not test the implementations of `TenantResolver` or `InvoiceStore`** because both beans are mocked. Each contract needs separate tests if those are data-leakage risk points.
 
-Tránh cách sau:
+Avoid the following pattern:
 
 ```java
-// Nguy hiểm trong test cô lập dữ liệu:
+// Dangerous in data isolation tests:
 when(store.findVisible(anyString(), anyString(), anyString()))
     .thenReturn(Optional.of(
         new Invoice("inv-b", "tenant-b", "bob", 9000)));
 ```
 
-Fixture này bỏ qua mọi điều kiện truy vấn và có thể làm sai ý nghĩa của test authorization. Một mock dùng `anyString()` có ích khi các tham số không liên quan mục tiêu test; nhưng khi kiểm chứng isolation, **argument chính là một phần của chính sách** nên phải match chặt.
+This fixture ignores all query conditions and can distort the meaning of an authorization test. A mock using `anyString()` is fine when parameters are irrelevant to the test goal; when verifying isolation, **arguments are part of the policy** and must match strictly.
 
-## 5. Test riêng dữ liệu lưu trữ: đừng mock cả điều kiện cô lập
+## 5. Testing Persistence Separately: Do Not Mock Away Isolation Predicates
 
-Unit test ở mục 4 chứng minh controller truyền đúng tham số. Nó không biết repository có thật sự lọc tenant/owner không. Để kiểm tra persistence:
+The unit-style test in section 4 proves the controller passes the right parameters. It does not know whether the repository actually filters by tenant/owner. To test persistence:
 
-1. Seed tối thiểu các bản ghi: `inv-a` của Alice/tenant-a, `inv-b` của Bob/tenant-a và `inv-c` của Bob/tenant-b.
-2. Gọi repository với cùng invoice ID nhưng sai owner hoặc sai tenant.
-3. Assert chỉ bản ghi đủ điều kiện mới trả về.
-4. Kiểm tra query được áp dụng trong DB, không chỉ trong controller sau khi đã fetch tất cả bản ghi.
+1. Seed at least contrasting records: `inv-a` for Alice/`tenant-a`, `inv-b` for Bob/`tenant-a`, and `inv-c` for Bob/`tenant-b`.
+2. Call the repository with the same invoice ID but wrong owner or wrong tenant.
+3. Assert only the qualifying record is returned.
+4. Verify the query applies in the DB, not merely in the controller after fetching every record.
 
-Giả sử ứng dụng có Spring Data JPA repository và bảng `invoices`:
+Suppose the app has a Spring Data JPA repository and an `invoices` table:
 
 ```java
 public interface JpaInvoiceRepository
@@ -265,7 +265,7 @@ public interface JpaInvoiceRepository
 }
 ```
 
-Ví dụ repository test (giả định entity có constructor/getter tương ứng):
+Example repository test (assuming the entity has matching constructors/getters):
 
 ```java
 @DataJpaTest
@@ -295,27 +295,27 @@ class InvoiceRepositoryIsolationIT {
 }
 ```
 
-Đoạn mã repository là **minh họa bổ trợ**: ứng dụng cần entity `InvoiceEntity`, schema và dependency JPA nếu sử dụng nó. Nếu production dùng R2DBC hoặc MongoDB Reactive, thay bằng test repository tương ứng trên engine dữ liệu phù hợp; không dùng JPA slice để suy ra behavior của reactive query.
+The repository snippet is an **auxiliary illustration**: the app needs an `InvoiceEntity`, schema, and JPA dependencies if used. If production uses R2DBC or Reactive MongoDB, replace it with the matching repository test on the right data engine; do not use a JPA slice to infer reactive query behavior.
 
-Test repository trên database thật hoặc container test giúp phát hiện query thiếu tenant criterion. H2 in-memory có thể khác PostgreSQL/MySQL về kiểu dữ liệu, collation, constraint, row-level security và câu SQL. Khi bảo mật dựa vào tính năng database cụ thể, nên chạy một test với engine tương thích production.
+Repository tests against a real database or test container catch queries missing a tenant criterion. In-memory H2 can differ from PostgreSQL/MySQL on data types, collation, constraints, row-level security, and SQL syntax. When security depends on database-specific features, run a test on a production-compatible engine.
 
-### 5.1. Mã hóa dữ liệu và quy tắc tenant
+### 5.1. Data Modeling and Tenant Rules
 
-Nếu hệ thống dùng row-level security, tenant filter, soft-delete hoặc unique constraint ghép `(tenant_id, external_id)`, fixture phải seed đủ những trường này. Chỉ tạo một bản ghi hợp lệ không thể phát hiện query bị thiếu tenant filter; cần ít nhất một bản ghi **đối nghịch có cùng các trường còn lại**.
+If the system uses row-level security, tenant filters, soft deletes, or composite unique constraints `(tenant_id, external_id)`, fixtures must seed all those fields. Creating just one valid record cannot detect a query missing a tenant filter; you need at least one **contrasting record matching all other fields**.
 
-Nên kiểm tra cả trường hợp bản ghi đã xóa mềm, tài khoản bị vô hiệu hóa, quyền membership hết hiệu lực và ràng buộc owner thay đổi. Các điều kiện này là một phần của hợp đồng bảo mật dữ liệu, không phải chi tiết trang trí của fixture.
+Also test soft-deleted records, disabled accounts, expired memberships, and ownership transfers. Those conditions are part of the data security contract, not decorative fixture details.
 
-## 6. Dữ liệu authentication: role không phải scope
+## 6. Authentication Data: Roles Are Not Scopes
 
-`@WithMockUser(roles = "READER")` tạo authority `ROLE_READER`, còn:
+`@WithMockUser(roles = "READER")` creates the authority `ROLE_READER`, whereas:
 
 ```java
 @WithMockUser(authorities = "SCOPE_invoices:read")
 ```
 
-đặt chính xác authority `SCOPE_invoices:read`. Nếu ứng dụng bảo vệ endpoint bằng `hasAuthority("SCOPE_invoices:read")`, hai thiết lập không tương đương.
+sets the exact authority `SCOPE_invoices:read`. If the app protects an endpoint with `hasAuthority("SCOPE_invoices:read")`, the two setups are not equivalent.
 
-Trong MockMvc:
+In MockMvc:
 
 ```java
 @Test
@@ -326,7 +326,7 @@ void scopeIsRequiredNotArbitraryRole() throws Exception {
 }
 ```
 
-Trong WebFlux:
+In WebFlux:
 
 ```java
 client.mutateWith(
@@ -338,18 +338,18 @@ client.mutateWith(
     .expectStatus().isForbidden();
 ```
 
-Các đoạn trên giả định endpoint thật yêu cầu `SCOPE_invoices:read` và filter chain thực được áp dụng. Chúng kiểm tra **quy tắc authorization**, không kiểm tra nguồn gốc scope.
+These snippets assume a real endpoint requiring `SCOPE_invoices:read` and an active filter chain. They test the **authorization rule**, not the origin of the scope.
 
-### 6.1. JWT claims và authority converter là hai hợp đồng khác nhau
+### 6.1. JWT Claims and Authority Converters Are Two Separate Contracts
 
-Trong nhiều cấu hình Spring Security Resource Server, `JwtGrantedAuthoritiesConverter` ánh xạ claim `scope` hoặc `scp` thành các authority có prefix `SCOPE_`. Kiểu claim, dấu phân cách và prefix có thể được cấu hình. Đừng giả định:
+In many Spring Security Resource Server setups, `JwtGrantedAuthoritiesConverter` maps the `scope` or `scp` claim into authorities prefixed with `SCOPE_`. Claim names, delimiters, and prefixes are configurable. Never assume:
 
-- Claim `roles=["ADMIN"]` tự tạo `ROLE_ADMIN` nếu không có converter tương ứng.
-- Claim `scope="invoices:read"` tự trở thành `ROLE_READER`.
-- Test đặt `.authorities(...)` đã chứng minh được code đọc scope thật.
-- JWT có `tenant_id` tự được kiểm tra membership.
+- Claim `roles=["ADMIN"]` automatically produces `ROLE_ADMIN` without a matching converter.
+- Claim `scope="invoices:read"` automatically becomes `ROLE_READER`.
+- A test calling `.authorities(...)` proved the code reads real scopes.
+- A JWT containing `tenant_id` automatically checks membership.
 
-Ví dụ test converter trực tiếp:
+Example testing the converter directly:
 
 ```java
 @Test
@@ -375,26 +375,26 @@ void convertsScopeClaimToExpectedAuthority() {
 }
 ```
 
-Ở đây `Jwt` được tạo trong bộ test; nó **không được ký hay giải mã**. Test chứng minh behavior của converter với claim đã cho. Với converter tùy chỉnh của ứng dụng, hãy inject/test **chính converter ấy** thay vì tạo lại một đối tượng mặc định khác.
+Here `Jwt` is built in the test; it is **not signed or decoded**. The test verifies the converter's behavior for the given claim. For an app's custom converter, inject and test **that exact converter** instead of instantiating another default object.
 
-## 7. JWT/OAuth2/OIDC fixture phải đúng kiểu dữ liệu và cấu trúc
+## 7. JWT/OAuth2/OIDC Fixtures Must Match Data Types and Structure
 
-Một mock claim đúng tên nhưng sai kiểu có thể xanh ở controller test và vỡ ở runtime. Dưới đây là những dữ liệu cần giữ theo hợp đồng của provider và thư viện.
+A mock claim with the right name but wrong type can pass controller tests and break at runtime. Below are fields to keep aligned with the provider and library contract.
 
-| Dữ liệu | Kiểu/ngữ nghĩa cần cân nhắc | Test dễ sai |
+| Data | Types / Semantics to Watch | Common Test Mistakes |
 | --- | --- | --- |
-| `sub` | Chuỗi định danh subject ổn định trong phạm vi issuer | Dùng email/display name để thay |
-| `iss` | Issuer chính xác của nhà cung cấp | Dùng host staging thay production mà bỏ qua validation |
-| `aud` | Audience có thể là danh sách giá trị | Đặt một chuỗi ngẫu nhiên rồi không kiểm tra audience |
-| `iat`, `exp`, `nbf` | Thời điểm có timezone và clock skew | Viết timestamp như chuỗi ngày giờ địa phương |
-| `scope` hoặc `scp` | Chuỗi phân tách bằng khoảng trắng hoặc danh sách, tùy provider | Test gắn role trực tiếp, bỏ qua parsing |
-| `tenant_id` | Có thể là claim tùy chỉnh, chưa đủ chứng minh membership | Tin header/claim mà không qua policy của ứng dụng |
-| OIDC `id_token` | Claims đã xác minh, có subject/issuer và dữ liệu ID Token | Chỉ tạo `OAuth2User` thiếu `OidcUser` |
-| OIDC UserInfo | Có thể không được trả về; có chính sách claim riêng | Giả định `getUserInfo()` luôn không null |
-| OAuth2 authorized client | Registration ID, principal name, access token, refresh token có thể null, thời hạn | Dùng cùng token cho mọi user hoặc registration |
-| Principal trong `SecurityContext` | `UserDetails`/`Jwt`/`OidcUser`/custom, tùy authentication | Controller ép kiểu từ `@WithMockUser` mặc định |
+| `sub` | Stable subject identifier string scoped to the issuer | Substituting email or display name |
+| `iss` | Exact provider issuer | Using staging host instead of production while skipping validation |
+| `aud` | Audience may be a list of values | Putting a random string and skipping audience checks |
+| `iat`, `exp`, `nbf` | Instants with timezone and clock skew | Writing timestamps as local date-time strings |
+| `scope` or `scp` | Space-delimited string or list, depending on provider | Attaching roles directly in tests, skipping parsing |
+| `tenant_id` | May be a custom claim, not proof of membership by itself | Trusting headers/claims without running app policy |
+| OIDC `id_token` | Verified claims with subject/issuer and ID Token data | Creating only `OAuth2User` without `OidcUser` |
+| OIDC UserInfo | May not be returned; has separate claim policies | Assuming `getUserInfo()` is always non-null |
+| OAuth2 authorized client | Registration ID, principal name, access token, nullable refresh token, expiry | Using the same token for every user or registration |
+| Principal in `SecurityContext` | `UserDetails`/`Jwt`/`OidcUser`/custom depending on auth | Controller casting from default `@WithMockUser` |
 
-### 7.1. Test JWT cho phép/không cho phép ở tầng HTTP
+### 7.1. Testing HTTP-Layer Allow/Deny with JWTs
 
 ```java
 @Test
@@ -412,20 +412,20 @@ void jwtSubjectAndScopeMustMatchExpectedContract()
 }
 ```
 
-Ca minh họa trên cần setup repository/tenant resolver như mục 4 để trả dữ liệu hợp lệ. Phần `.authorities(...)` **chủ động cấp authority**, không gọi converter. Cách này phù hợp nếu mục tiêu test là controller/authorization với principal JWT đã xác thực; nó không chứng minh `JwtDecoder`, claim-to-authority mapping hay tenant membership.
+This illustrative case needs the repository/tenant resolver setup from section 4 to return valid data. `.authorities(...)` **explicitly grants the authority** and does not invoke the converter. This works well when testing controller/authorization logic with an already-authenticated JWT principal; it does not prove `JwtDecoder`, claim-to-authority mapping, or tenant membership.
 
-Muốn kiểm tra Bearer JWT thật, tạo token được ký bằng private key test, xuất public JWKS tại stub IdP và gửi:
+To test real Bearer JWTs, sign a token with a test private key, expose public JWKS on a stub IdP, and send:
 
 ```http
 GET /api/invoices/inv-a HTTP/1.1
 Authorization: Bearer <test-signed-jwt>
 ```
 
-Khi ấy, giữ filter chain, decoder và validator của ứng dụng. Assert `401` cho chữ ký sai, issuer/audience/time sai theo chính sách, `403` cho token xác thực thành công nhưng thiếu scope, và `200` chỉ khi dữ liệu cũng thuộc phạm vi cho phép. Tránh gọi `jwt()` rồi kết luận chữ ký token đã được kiểm tra.
+Keep the app's filter chain, decoder, and validators active. Assert `401` for invalid signatures or invalid issuer/audience/timestamps per policy, `403` for authenticated tokens lacking scope, and `200` only when the data is also within allowed scope. Avoid calling `jwt()` and concluding token signatures were verified.
 
-### 7.2. OIDC fixture: subject có issuer, role có nguồn
+### 7.2. OIDC Fixtures: Subjects Have Issuers, Roles Have Sources
 
-Trong OIDC Login, `OidcUser` có `getIdToken()`, `getUserInfo()`, `getSubject()` và `getAuthorities()`. Nếu ứng dụng ánh xạ tài khoản nội bộ, khóa liên kết nên là **cặp `issuer + subject`**, không phải email hiển thị. Một builder test tối thiểu có thể tạo ID Token:
+In OIDC Login, `OidcUser` exposes `getIdToken()`, `getUserInfo()`, `getSubject()`, and `getAuthorities()`. If the app maps to internal accounts, the linking key should be the **`issuer + subject` pair**, not a display email. A minimal test builder can produce an ID Token:
 
 ```java
 static OidcIdToken testOidcToken(
@@ -444,66 +444,66 @@ static OidcIdToken testOidcToken(
 }
 ```
 
-Đây là fixture cho test **sau bước xác thực**, không phải ID Token ký thật. Có thể đưa `OidcUser` tạo từ token này vào `oidcLogin().oidcUser(...)` trên MockMvc hoặc `mockOidcLogin().oidcUser(...)` trên WebTestClient. Nếu controller đòi một custom principal có `localUserId`, phải dùng đúng kiểu custom principal và có test riêng cho service ánh xạ.
+This is a fixture for **post-authentication** tests, not a real signed ID Token. You can pass an `OidcUser` built from this token to `oidcLogin().oidcUser(...)` in MockMvc or `mockOidcLogin().oidcUser(...)` in WebTestClient. If a controller expects a custom principal with `localUserId`, use that exact custom principal type and write separate tests for the mapping service.
 
-Nên seed hai provider có cùng `sub = "42"` nhưng khác `iss` và kiểm tra chúng không ánh xạ vào một local account. Cần thêm ca email đổi nhưng liên kết không bị mất, user bị vô hiệu hóa, role nội bộ bị thu hồi và provider không trả UserInfo.
+Seed two providers sharing `sub = "42"` with different `iss` values and verify they do not map to the same local account. Add cases where email changes without breaking the link, the internal user is disabled, internal roles are revoked, and the provider returns no UserInfo.
 
-### 7.3. OAuth2 client/token fixture phải theo registration
+### 7.3. OAuth2 Client/Token Fixtures Must Track Registration
 
-Khi ứng dụng là OAuth2 client gọi API khác, `OAuth2AuthorizedClient` thường được lưu theo `registrationId` và `principalName`. Fixture chỉ đặt một access token vào singleton rồi gắn cho mọi request có thể che lỗi cross-user. Với `authorization_code`, refresh token có thể tồn tại; với `client_credentials`, thường lấy lại access token bằng grant chứ không dựa vào refresh token.
+When the app acts as an OAuth2 client calling downstream APIs, `OAuth2AuthorizedClient` is typically stored by `registrationId` and `principalName`. A fixture putting one access token in a singleton and attaching it to every request can hide cross-user bugs. With `authorization_code`, a refresh token may exist; with `client_credentials`, a fresh access token is usually re-acquired via the grant rather than relying on a refresh token.
 
-Các ca test cần tạo:
+Test cases to cover:
 
-- Hai người dùng cùng registration nhưng token khác nhau, xác nhận không dùng nhầm token.
-- Cùng người dùng nhưng hai registration/scopes khác nhau, xác nhận token được chọn đúng nguồn.
-- Token sắp hết hạn/hết hạn, xác nhận manager áp dụng clock skew/provider và cập nhật storage.
-- Refresh token không có hoặc bị thu hồi, xác nhận failure handling và không gửi token hết hạn tới downstream.
+- Two users sharing the same registration with different tokens, verifying tokens are never mixed.
+- Same user across two registrations/scopes, verifying the token is picked from the right source.
+- Expiring/expired token, verifying the manager applies clock skew/provider refresh and updates storage.
+- Missing or revoked refresh token, verifying failure handling and that expired tokens are not sent downstream.
 
-Nếu mục tiêu là logic refresh, giữ `OAuth2AuthorizedClientManager` thật và stub token endpoint thay vì mock luôn manager. Principal fixture phải khớp tên dùng để lookup authorized client.
+If the goal is refresh logic, keep the real `OAuth2AuthorizedClientManager` and stub the token endpoint rather than mocking away the manager. The principal fixture must match the name used to look up the authorized client.
 
-## 8. Cô lập test data giữa các lần chạy
+## 8. Isolating Test Data Across Runs
 
-Ngay cả khi dữ liệu từng fixture hợp đồng đúng, test có thể chập chờn hoặc rò dữ liệu nếu các test dùng chung trạng thái:
+Even when individual fixtures match the contract, tests can flake or leak data if they share state:
 
-| Trạng thái chia sẻ | Rủi ro | Cách cô lập |
+| Shared State | Risk | Isolation Strategy |
 | --- | --- | --- |
-| Repository in-memory static | Test B thấy bản ghi test A | Tạo instance riêng hoặc reset rõ ràng |
-| Database chung | Bản ghi/tenant từ ca trước còn tồn tại | Transaction rollback khi phù hợp, truncate/dọn fixture hoặc schema riêng |
-| `SecurityContextHolder` | Worker ThreadLocal giữ principal cũ | Dọn trong `finally`, dùng framework propagation đúng |
-| Reactor Context | Tự tách subscription mang sai context | Compose publisher, context theo subscription |
-| OAuth2AuthorizedClientService | Token của user/registration trước còn lưu | Store riêng hoặc clear theo key đúng |
-| MockWebServer/IdP stub | Queue responses lệch giữa test | Khởi tạo stub per-test, reset dispatcher và request count |
-| JWKS decoder cache | Test thay key nhưng decoder còn key cũ | Cô lập decoder/cache hoặc test chính sách TTL rõ ràng |
-| Mock bean | Stubbing/interaction của test trước ảnh hưởng test sau | Reset theo lifecycle hoặc mock riêng |
-| Clock, UUID, random fixture | Case không tái lập được | Dùng clock/test ID ổn định có kiểm soát |
+| Static in-memory repository | Test B sees Test A's records | Instantiate separately or reset explicitly |
+| Shared database | Records/tenants from prior case remain | Transaction rollback when appropriate, truncate/clean fixtures, or separate schema |
+| `SecurityContextHolder` | Worker `ThreadLocal` retains old principal | Clean up in `finally`, use proper framework propagation |
+| Reactor Context | Detached subscriptions carry wrong context | Compose publishers, scope context per subscription |
+| `OAuth2AuthorizedClientService` | Previous user/registration token stays stored | Dedicated store or clear by exact key |
+| MockWebServer / IdP stub | Queued responses drift across tests | Instantiate stub per test, reset dispatcher and request count |
+| JWKS decoder cache | Test rotates key yet decoder holds old key | Isolate decoder/cache or explicitly test TTL policy |
+| Mock beans | Prior test's stubbing/interactions affect next test | Reset per lifecycle or use dedicated mocks |
+| Clock, UUID, random fixtures | Cases are not reproducible | Use controlled deterministic clocks and stable test IDs |
 
-### 8.1. Đừng lạm dụng @Transactional như một nút reset vạn năng
+### 8.1. Do Not Overuse `@Transactional` as a Universal Reset Button
 
-Với nhiều JPA slice test đồng bộ, `@Transactional` và rollback sau test có thể giúp cô lập DB. Nhưng không nên mặc định rollback bao trùm tác vụ `@Async`, transaction riêng trên thread khác, HTTP server thật hay reactive subscription có transaction lifecycle khác. Với R2DBC, dùng cơ chế transaction và test cleanup phù hợp hệ Reactive.
+For many synchronous JPA slice tests, `@Transactional` with post-test rollback isolates the DB. However, do not assume rollback covers `@Async` tasks, transactions on separate threads, real HTTP servers, or reactive subscriptions with different transaction lifecycles. For R2DBC, use transaction mechanics and cleanup suited to the Reactive stack.
 
-Nếu test dùng ứng dụng chạy HTTP server ở port ngẫu nhiên, test transaction bên JUnit thread thường không phải cùng transaction của request xử lý ở server thread. Kiểm chứng rõ việc dọn dữ liệu sau mỗi ca. Với DB sử dụng row-level security, cần reset session variable/tenant context của kết nối pool, không chỉ xóa dữ liệu.
+When a test runs an HTTP server on a random port, the test transaction on the JUnit thread is usually not the same transaction serving requests on server threads. Explicitly verify cleanup after each case. With DB row-level security, reset connection-pool session variables/tenant context as well, not just row data.
 
-### 8.2. Mỗi test cần dữ liệu đối nghịch
+### 8.2. Every Test Needs Contrasting Data
 
-Một fixture cô lập tốt không có chỉ một người dùng và một invoice. Tối thiểu nên có:
+A well-isolated fixture never has just one user and one invoice. At a minimum, include:
 
 ```text
 tenant-a:
-  alice -> inv-a (được phép)
-  bob   -> inv-b (cùng tenant nhưng khác owner)
+  alice -> inv-a (allowed)
+  bob   -> inv-b (same tenant, different owner)
 
 tenant-b:
-  alice -> inv-c (cùng username nhưng khác tenant)
-  carol -> inv-d (khác tenant và khác owner)
+  alice -> inv-c (same username, different tenant)
+  carol -> inv-d (different tenant and different owner)
 ```
 
-Các cặp đối nghịch giúp phát hiện việc chỉ kiểm tra `ownerId` mà quên tenant, chỉ kiểm tra tenant mà quên owner, hoặc dùng nhầm `Authentication.getName()` của request khác. Trong hệ thống cho phép nhiều user cùng tên hiển thị, test cũng nên dùng subject/local ID không phụ thuộc display name.
+Contrasting pairs catch checks that enforce `ownerId` while forgetting tenant, enforce tenant while forgetting owner, or read the wrong request's `Authentication.getName()`. In systems allowing duplicate display names across users, tests should also use subject/local IDs independent of display names.
 
-## 9. Reactive: fixture phải đi cùng Reactor Context và publisher thật
+## 9. Reactive: Fixtures Must Travel with Reactor Context and Real Publishers
 
-WebFlux xử lý `SecurityContext` trong Reactor Context, không thể áp dụng nguyên xi kiểm thử dựa vào `SecurityContextHolder` ThreadLocal. Test với `Mono` không subscribe sẽ không phát hiện data access xảy ra trong lúc subscription.
+WebFlux stores `SecurityContext` in Reactor Context, so tests relying on `ThreadLocal` `SecurityContextHolder` cannot be ported verbatim. Tests on a `Mono` that never subscribe will not observe data access occurring at subscription time.
 
-Ví dụ service được bảo vệ:
+Example secured service:
 
 ```java
 public interface ReactiveInvoiceStore {
@@ -540,9 +540,9 @@ public interface TenantDirectory {
 }
 ```
 
-Để `@PreAuthorize` áp dụng, cần `@EnableReactiveMethodSecurity` và gọi service qua bean Spring được intercept. Lời gọi nội bộ `this.read(...)` hoặc tự tạo instance bằng `new` có thể không đi qua proxy. Cần kiểm tra cả phương thức service và HTTP chain khi mục tiêu là end-to-end.
+For `@PreAuthorize` to apply, `@EnableReactiveMethodSecurity` is required and the service must be invoked through the intercepted Spring bean. Internal `this.read(...)` calls or manual `new` instantiation bypass the proxy. Test both service methods and the HTTP chain when the goal is end-to-end verification.
 
-### 9.1. StepVerifier kiểm tra đúng owner/tenant
+### 9.1. StepVerifier Checking Exact Owner and Tenant
 
 ```java
 @SpringBootTest
@@ -584,9 +584,9 @@ class ReactiveInvoiceIsolationIT {
 }
 ```
 
-Ví dụ giả định ứng dụng đã bật `@EnableReactiveMethodSecurity` và có Spring TestContext/Reactor Context integration. Trong test method security, `@WithMockUser` là đủ để xác nhận role/authority ở service; nó không phải JWT/OIDC được xác minh thật. Quan trọng là dùng `StepVerifier` để **subscribe** và assert `onNext/onError/onComplete`.
+This example assumes `@EnableReactiveMethodSecurity` is enabled with Spring TestContext/Reactor Context integration. In method security tests, `@WithMockUser` suffices to verify roles/authorities at the service layer; it is not a real verified JWT/OIDC token. Critically, use `StepVerifier` to **subscribe** and assert `onNext`/`onError`/`onComplete`.
 
-### 9.2. WebTestClient: test request HTTP và danh tính theo từng subscription
+### 9.2. WebTestClient: Testing HTTP Requests and Per-Subscription Identity
 
 ```java
 WebTestClient client = WebTestClient
@@ -596,7 +596,7 @@ WebTestClient client = WebTestClient
     .build();
 ```
 
-Với handler GET bảo vệ hóa đơn, một request giả lập JWT:
+With a GET handler protecting invoices, a mock JWT request:
 
 ```java
 client.mutateWith(
@@ -613,55 +613,55 @@ client.mutateWith(
     .expectStatus().isOk();
 ```
 
-Đoạn này là **mảnh test**: cần handler WebFlux, `SecurityWebFilterChain`, service và fixture store/tenant directory phù hợp, như các ví dụ trước. `mockJwt()` cung cấp principal và authority giả, không chạy `ReactiveJwtDecoder`. Nếu muốn kiểm chứng claim-to-authority conversion hay chữ ký JWT, phải thêm bài test với converter/decoder thật.
+This is a **test fragment**: it requires the WebFlux handler, `SecurityWebFilterChain`, service, and matching fixture store/tenant directory as in prior examples. `mockJwt()` supplies a mock principal and authorities without running `ReactiveJwtDecoder`. To verify claim-to-authority conversion or JWT signatures, add tests with the real converter/decoder.
 
-Kiểm tra isolation với các request Alice/Bob/anonymous có thể dùng `mockUser()` hoặc `mockJwt()` khác nhau theo từng request. Tránh ghi một `Authentication` mutable vào static field rồi tái sử dụng cho mọi subscription. Khi có scheduler dùng lại worker, Reactor Context mới phải là nguồn danh tính; không lấy thông tin từ ThreadLocal còn sót.
+Testing isolation across Alice/Bob/anonymous requests can use distinct `mockUser()` or `mockJwt()` mutators per request. Avoid writing a mutable `Authentication` into a static field and reusing it across subscriptions. When a scheduler reuses worker threads, the fresh Reactor Context must be the source of identity—never leftover `ThreadLocal` state.
 
-## 10. Test data chuẩn không đồng nghĩa chỉ test happy path
+## 10. Realistic Test Data Does Not Mean Testing Only the Happy Path
 
-Một fixture “giống production” cần có cả các biến thể bất thường mà hệ thống thực tế có thể gặp:
+A "production-like" fixture needs the edge and failure variants the real system encounters:
 
-- JWT thiếu claim tenant hoặc sai kiểu, subject không khớp local account.
-- Authority đủ nhưng tenant membership không còn hiệu lực.
-- OIDC ID Token có subject hợp lệ nhưng user nội bộ bị khóa.
-- Repository trả empty vì bản ghi thuộc owner khác dù ID có tồn tại.
-- OAuth2 client có access token hết hạn hoặc refresh token bị từ chối.
-- Đăng nhập hợp lệ nhưng POST thiếu CSRF khi ứng dụng dùng cookie/session.
-- Principal thay đổi qua hai request liên tiếp trên cùng worker/scheduler.
-- JSON request thiếu thuộc tính bắt buộc, giá trị null, giá trị ngoài phạm vi mà runtime validator phải chặn.
-- Dữ liệu phân trang hoặc danh sách có item của nhiều tenant, không chỉ một bản ghi.
+- JWT missing tenant claim or with the wrong type, or subject not matching a local account.
+- Sufficient authority yet expired or revoked tenant membership.
+- OIDC ID Token with valid subject yet disabled local user.
+- Repository returning empty because the record belongs to another owner even though the ID exists.
+- OAuth2 client with expired access token or rejected refresh token.
+- Valid login yet `POST` missing CSRF when the app uses cookies/sessions.
+- Principal changing across two consecutive requests on the same worker/scheduler.
+- JSON requests missing required attributes, null values, or out-of-range values that runtime validators must reject.
+- Paginated or list responses containing items across multiple tenants, not just a single record.
 
-### 10.1. Ma trận tối thiểu cho test HTTP
+### 10.1. Minimum Matrix for HTTP Tests
 
-| Authentication | Authority | Dữ liệu | Điều kiện bổ sung | Kết quả điển hình |
+| Authentication | Authority | Data | Additional Condition | Typical Outcome |
 | --- | --- | --- | --- | --- |
-| Thiếu | — | Bất kỳ | GET cần login | `401` hoặc redirect theo entry point |
-| Có | Thiếu `SCOPE_invoices:read` | Bất kỳ | GET | `403` |
-| Có | Đúng scope | Owner và tenant khớp | GET | `200` + đúng ID/owner |
-| Có | Đúng scope | Owner khác | GET | `404` hoặc `403` theo hợp đồng |
-| Có | Đúng scope | Tenant khác | GET | Không trả dữ liệu chéo tenant |
-| Có | Đúng role ghi | Đúng record | POST thiếu CSRF ở ứng dụng session-based | `403`, không side effect |
-| Có | Sai role ghi | Đúng record | POST với CSRF hợp lệ | `403`, không side effect |
-| Có | Đúng role ghi | Đúng record | POST với CSRF hợp lệ | `2xx`, side effect đúng phạm vi |
-| JWT không hợp lệ | Có thể tự công bố scope | Bất kỳ | Decoder/validator thật | `401` |
+| Missing | — | Any | GET requiring login | `401` or redirect per entry point |
+| Present | Missing `SCOPE_invoices:read` | Any | GET | `403` |
+| Present | Valid scope | Matching owner and tenant | GET | `200` + exact ID/owner |
+| Present | Valid scope | Different owner | GET | `404` or `403` per contract |
+| Present | Valid scope | Different tenant | GET | Never returns cross-tenant data |
+| Present | Valid write role | Valid record | POST missing CSRF in session-based app | `403`, no side effects |
+| Present | Wrong write role | Valid record | POST with valid CSRF | `403`, no side effects |
+| Present | Valid write role | Valid record | POST with valid CSRF | `2xx`, scoped side effects |
+| Invalid JWT | May self-declare scope | Any | Real decoder/validator | `401` |
 
-Các status có thể phụ thuộc loại entry point và hợp đồng API; đừng hardcode `401` cho mọi ứng dụng dùng OAuth2 login có chuyển hướng. Điều cần chứng minh là **không có dữ liệu hoặc side effect trái phép**.
+Status codes can depend on entry-point type and API contract; do not hardcode `401` for OAuth2 login apps that redirect. What must be proven is **no unauthorized data exposure or side effects**.
 
-### 10.2. Assertion quan trọng hơn việc test chạy không ném exception
+### 10.2. Assertions Matter More Than Running Without Exceptions
 
-Đừng chỉ assert `status().isOk()`. Với test cô lập dữ liệu, cần thêm:
+Never assert only `status().isOk()`. For data isolation tests, also verify:
 
-1. Response không chứa record của user/tenant khác.
-2. Repository/query được gọi với đúng tenant và owner, hoặc DB thật trả rỗng với record sai phạm vi.
-3. Không có side effect khi bị từ chối (`verifyNoInteractions(...)` hoặc kiểm tra DB/event).
-4. Không có token/cookie/claim nhạy cảm được trả về trong DTO.
-5. Test sau hoặc concurrent request không nhận danh tính/trạng thái của test trước.
+1. Response contains no records belonging to another user/tenant.
+2. Repository/query was invoked with the right tenant and owner, or the real DB returns empty for out-of-scope records.
+3. No side effects occur on denial (`verifyNoInteractions(...)` or inspecting DB/events).
+4. No sensitive tokens, cookies, or claims leak in returned DTOs.
+5. Subsequent tests or concurrent requests never inherit the previous test's identity or state.
 
-Những assertion này đóng vai trò **kiểm tra bất biến bảo mật** (security invariants) chứ không chỉ kiểm tra tính tiện dụng của API.
+These assertions act as **security invariant checks** rather than mere API smoke checks.
 
-## 11. Thiết kế fixture builder có tính chuẩn hóa, tránh dữ liệu tuỳ hứng
+## 11. Designing Standardized Fixture Builders to Avoid Arbitrary Data
 
-Thay vì rải `Map.of(...)` không nhất quán khắp test, có thể tạo một factory kiểm soát kiểu dữ liệu và tên trường:
+Instead of scattering inconsistent `Map.of(...)` literals across tests, create a factory controlling types and field names:
 
 ```java
 final class IdentityFixtures {
@@ -683,36 +683,36 @@ final class IdentityFixtures {
 }
 ```
 
-Factory làm nhất quán shape JWT trong bài test **sau xác thực**. Nó không ký token; không nên gửi chuỗi `unit-test-token` trong Bearer header rồi kỳ vọng decoder thật chấp nhận. Nếu cần test chữ ký, tạo một factory khác phát hành JWS thực bằng khóa riêng cho test.
+The factory keeps JWT shape consistent in **post-authentication** tests. It does not sign tokens; never send the string `unit-test-token` in a Bearer header expecting a real decoder to accept it. When you need signature testing, create a separate factory issuing real JWS tokens signed with a test-only key.
 
-Để tăng độ tin cậy:
+To increase reliability:
 
-- Đặt tên fixture theo **vai trò và trạng thái**, ví dụ `aliceReaderTenantA()`, `bobViewerTenantB()`, thay vì `validUser()`.
-- Cung cấp override có kiểm soát cho ca âm tính, ví dụ `expiredJwt()`, `missingTenantClaim()`.
-- Giữ các mối quan hệ nhất quán giữa user, membership, invoice và authorized client.
-- Dùng `Clock` cố định hoặc có thể điều khiển khi cần test ranh giới thời gian, thay vì tính giờ bất định khắp bộ test.
-- Tách fixture giả lập principal với fixture JWS được ký thật; tên helper phải phản ánh mức độ bảo đảm.
-- Không đặt token, secret hoặc private key production vào source/test snapshot.
+- Name fixtures after **role and state**, such as `aliceReaderTenantA()`, `bobViewerTenantB()`, rather than `validUser()`.
+- Provide controlled overrides for negative cases, such as `expiredJwt()`, `missingTenantClaim()`.
+- Keep relationships consistent across users, memberships, invoices, and authorized clients.
+- Use a fixed or controllable `Clock` when testing time boundaries instead of computing non-deterministic times throughout the suite.
+- Separate mock-principal fixtures from real signed JWS fixtures; helper names should reflect the level of assurance.
+- Never embed production tokens, secrets, or private keys in source files or test snapshots.
 
-### 11.1. Khi nào dùng strict mocking?
+### 11.1. When to Use Strict Mocking?
 
-Mockito strict stubs có thể phát hiện stubbing thừa hoặc lời gọi khác với dự định, nhưng **không tự bảo vệ** chính sách dữ liệu. Trong test security cần assert rõ argument và kết quả. Tránh `lenient()` bừa bãi ở mock store/tenant resolver nếu nó khiến sai ranh giới không bị phát hiện.
+Mockito strict stubbing catches unused stubs or unexpected calls, but **does not automatically enforce** data policies. Security tests need explicit assertions on arguments and results. Avoid slapping `lenient()` onto mock stores/tenant resolvers if doing so masks boundary violations.
 
-Với dữ liệu thật, test fixture builder không thay thế unique constraint, foreign key, row-level security và transaction semantics. Cần có các integration test tương ứng.
+With real data, test fixture builders do not replace unique constraints, foreign keys, row-level security, and transaction semantics. Add matching integration tests.
 
-## 12. Bài thực hành
+## 12. Lab Exercise
 
-Xây dựng API hóa đơn có `GET /api/invoices/{id}` yêu cầu `SCOPE_invoices:read`, có tenant và owner. Thực hiện các cấp kiểm thử:
+Build an invoice API where `GET /api/invoices/{id}` requires `SCOPE_invoices:read`, with tenant and owner enforcement. Implement the following test levels:
 
-1. **Controller/HTTP Servlet:** Giữ `SecurityFilterChain`, dùng `MockMvc.with(jwt())` với subject/authority khớp. Mock `InvoiceStore` bằng argument chính xác; kiểm tra `200`, `403` và không lộ invoice của người khác.
-2. **Converter:** Tạo JWT claims có kiểu đúng và kiểm tra `JwtGrantedAuthoritiesConverter` hoặc converter thực của ứng dụng tạo authority mong muốn. Không dùng `authorities(...)` để thay kết quả converter.
-3. **Data:** Seed Alice/Bob trên cùng tenant và cùng username trên tenant khác. Kiểm tra repository thật giới hạn cả owner và tenant, kể cả khi biết chính xác invoice ID.
-4. **OIDC:** Seed hai issuer có cùng subject; ánh xạ đến hai local accounts độc lập. Kiểm tra custom `OidcUser` có ID Token/UserInfo đúng hợp đồng và role nội bộ đúng nguồn.
-5. **Reactive:** Dùng `@EnableReactiveMethodSecurity`, `StepVerifier` và `WebTestClient.apply(springSecurity())`. Kiểm tra publisher thật, `ReactiveSecurityContextHolder` và no-side-effect khi thiếu quyền.
-6. **HTTP thực:** Gửi JWT ký thật qua Bearer header tới decoder/JWKS test; kiểm tra token sai chữ ký, hết hạn hoặc sai issuer và token hợp lệ.
-7. **State isolation:** Chạy hai người dùng kế tiếp và song song, reset repository/mock/token store; kiểm tra không rò principal, token, tenant hoặc dữ liệu giữa các test.
-8. **Negative fixtures:** Thử thiếu `tenant_id`, scope sai kiểu, authorized client hết hạn, user bị khóa, invoice soft-deleted và POST thiếu CSRF theo cấu hình ứng dụng.
+1. **Controller / Servlet HTTP:** Keep `SecurityFilterChain`, use `MockMvc.with(jwt())` with matching subject/authority. Mock `InvoiceStore` with exact arguments; verify `200`, `403`, and that another user's invoice is never exposed.
+2. **Converter:** Create properly typed JWT claims and verify `JwtGrantedAuthoritiesConverter` or the app's real converter produces the expected authorities. Do not use `authorities(...)` to substitute for converter output.
+3. **Data:** Seed Alice/Bob in the same tenant and the same username in another tenant. Verify the real repository restricts both owner and tenant, even when the exact invoice ID is known.
+4. **OIDC:** Seed two issuers sharing the same subject; map them to two independent local accounts. Verify a custom `OidcUser` has contract-compliant ID Token/UserInfo and local roles from the right source.
+5. **Reactive:** Use `@EnableReactiveMethodSecurity`, `StepVerifier`, and `WebTestClient.apply(springSecurity())`. Verify real publishers, `ReactiveSecurityContextHolder`, and zero side effects when lacking permissions.
+6. **Real HTTP:** Send a real signed JWT in the Bearer header to a test decoder/JWKS; verify invalid signature, expired, or wrong-issuer tokens alongside valid tokens.
+7. **State isolation:** Run two users sequentially and concurrently, resetting repositories/mocks/token stores; verify no principal, token, tenant, or data leaks between tests.
+8. **Negative fixtures:** Try missing `tenant_id`, wrong scope type, expired authorized client, locked user, soft-deleted invoice, and POST missing CSRF per app configuration.
 
-**Tiêu chí đạt:** Người học có thể trả lời cho từng test: **dữ liệu nào giả, hợp đồng nào vẫn phải giữ, thành phần nào chạy thật và bất biến bảo mật nào đang được chứng minh**. Bộ test phải có dữ liệu đối nghịch và assertion về tenant/owner, không chỉ có test thành công với một user và một bản ghi.
+**Acceptance criteria:** for each test, the learner can explain **which data is mocked, which contract is preserved, which component runs for real, and which security invariant is being proven**. The test suite must contain contrasting data and tenant/owner assertions, not just passing tests with one user and one record.
 
-**Ghi nhớ:** Mock không cần sao chép toàn bộ production, nhưng **phần giao tiếp qua ranh giới đang test phải giữ đúng kiểu, trạng thái và ngữ nghĩa của runtime**. Hãy giả lập vừa đủ để cô lập lỗi, đồng thời giữ thật bộ lọc/phân quyền/query/mapper mà test muốn kiểm chứng. Dữ liệu test đúng hợp đồng, có các trường hợp chéo user/tenant và được dọn sạch sau mỗi ca sẽ tạo bằng chứng đáng tin cậy hơn nhiều so với một loạt test `200 OK` không kiểm tra dữ liệu trả về.
+**Key takeaway:** Mocks do not need to replicate all of production, but **interactions crossing the boundary under test must preserve runtime types, states, and semantics**. Mock just enough to isolate the unit under test while keeping real the filters, authorization rules, queries, and mappers being verified. Contract-faithful test data with cross-user/cross-tenant cases and clean per-test teardown provides far stronger evidence than a suite of `200 OK` tests that never inspect returned data.

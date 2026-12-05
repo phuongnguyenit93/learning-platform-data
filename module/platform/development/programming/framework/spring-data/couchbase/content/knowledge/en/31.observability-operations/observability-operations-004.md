@@ -1,25 +1,25 @@
-# Đo độ trễ Key-Value, truy vấn, lỗi và số thao tác đang chờ
+# Measuring Key-Value Latency, Query Latency, Errors, and Pending Operations
 
-## 1. Vì sao ứng dụng đã có health check vẫn cần đo latency, lỗi và hàng đợi?
+## 1. Why Does an Application with Health Checks Still Need Latency, Error, and Queue Metrics?
 
-Dịch vụ Spring Boot có `/actuator/health` trả `UP`, Couchbase SDK kết nối được và `findById` thành công. Nhưng người dùng báo màn hình lịch sử đơn hàng mất nhiều giây; ở giờ cao điểm một số request timeout, trong khi CPU của ứng dụng không quá cao. Chỉ nhìn trạng thái health không đủ để biết hệ thống đang gặp **nút thắt nào**.
+A Spring Boot service reports `UP` on `/actuator/health`, the Couchbase SDK connects, and `findById` succeeds. Yet users report that the order history screen takes several seconds; during peak hours some requests time out even though application CPU is not very high. Looking only at health status is not enough to know **where the bottleneck sits**.
 
-Để vận hành đúng tầng truy cập **SPRING_DATA_COUCHBASE**, cần phân biệt bốn tín hiệu:
+To properly operate the **SPRING_DATA_COUCHBASE** data access layer, distinguish four signals:
 
-1. **Độ trễ (latency):** một thao tác Key–Value (KV), SQL++ hoặc request HTTP mất bao lâu?
-2. **Tỷ lệ lỗi (error rate):** bao nhiêu thao tác thất bại, thất bại vì nguyên nhân nào?
-3. **Số thao tác đang thực thi (in-flight):** hiện có bao nhiêu yêu cầu đã bắt đầu nhưng chưa kết thúc?
-4. **Số thao tác đang chờ (queued/pending):** có bao nhiêu yêu cầu đang đợi chỗ trong pool/semaphore, đợi SDK gửi đi, hoặc đợi Query/Index Service xử lý?
+1. **Latency:** how long does a Key–Value (KV) operation, SQL++ query, or HTTP request take?
+2. **Error rate:** how many operations fail, and for what reason?
+3. **In-flight operations:** how many requests have started but not yet finished?
+4. **Queued/pending operations:** how many requests are waiting for a pool/semaphore slot, waiting for SDK dispatch, or waiting for the Query/Index Service to process them?
 
-Bài học nằm trong chương **Quan sát và vận hành** của module **SPRING_DATA_COUCHBASE**: tầng truy cập Spring Data với document mapping, Repository, `CouchbaseTemplate` và SQL++; có liên hệ tới bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch, lựa chọn API reactive, nhất quán và hiệu năng.
+This lesson belongs to the **Observability and Operations** chapter of the **SPRING_DATA_COUCHBASE** module: the Spring Data access layer with document mapping, Repositories, `CouchbaseTemplate`, and SQL++; with links to buckets/scopes/collections, indexes, TTL, CAS, transactions, reactive API choices, consistency, and performance.
 
-**Kết quả cần đạt:** Bạn sẽ biết thiết kế bộ đo không làm thay đổi business semantics, instrument code Java/Spring với Micrometer, sử dụng counter–gauge–histogram đúng loại, hiểu queueing và Little's Law trong giới hạn hợp lệ, dựng dashboard/SLO, phân tích p95/p99 và thực hiện benchmark có kiểm soát.
+**Expected outcomes:** You will learn how to design measurements that do not alter business semantics, instrument Java/Spring code with Micrometer, use counters–gauges–histograms appropriately, apply queueing and Little's Law within valid bounds, build dashboards/SLOs, analyze p95/p99, and run controlled benchmarks.
 
-> Nguyên tắc: Một con số “Couchbase latency = 100 ms” chỉ có ý nghĩa khi chỉ ra **thao tác**, **ranh giới thời gian**, **nguồn đo**, **thời điểm** và **workload**.
+> Principle: A figure like “Couchbase latency = 100 ms” is only meaningful when you specify the **operation**, **time boundaries**, **measurement source**, **timestamp**, and **workload**.
 
-## 2. Ví dụ xuyên suốt: Orders API
+## 2. Running Example: Orders API
 
-Ứng dụng Spring Data Couchbase sử dụng:
+The Spring Data Couchbase application uses:
 
 ~~~text
 Bucket       : shop
@@ -28,7 +28,7 @@ Collection   : orders
 Document ID  : order::o-1001
 ~~~
 
-Body minh họa:
+Illustrative body:
 
 ~~~json
 {
@@ -39,20 +39,20 @@ Body minh họa:
 }
 ~~~
 
-Các đường đọc/ghi:
+Read/write paths:
 
-| Endpoint | Đường tầng dữ liệu | Đặc điểm chính |
+| Endpoint | Data-Layer Path | Key Characteristics |
 | --- | --- | --- |
-| `GET /orders/{id}` | Repository `findById` → KV get | Biết document ID, thường không cần GSI |
-| `POST /orders` | `save` / SDK KV mutation | Cần biết ACK, durability và lỗi ambiguous |
-| `GET /customers/{id}/orders` | Derived query/Template → SQL++ | Phụ thuộc Query Service, thường cả GSI |
-| `GET /orders/search` | Search nếu ứng dụng có | API/index và latency riêng |
-| `GET /orders/{id}` có cache | Có thể cache hit mà không gọi Couchbase | Phải đo hit/miss riêng |
-| Transaction nhiều Order/Inventory | Nhiều KV/query/transaction steps | Không bằng thời gian một operation đơn lẻ |
+| `GET /orders/{id}` | Repository `findById` → KV get | Document ID known, usually no GSI needed |
+| `POST /orders` | `save` / SDK KV mutation | Needs ACK, durability, and ambiguous-error handling |
+| `GET /customers/{id}/orders` | Derived query/Template → SQL++ | Depends on Query Service and usually GSI |
+| `GET /orders/search` | Search if used by app | Separate API/index and latency |
+| `GET /orders/{id}` with cache | May cache-hit without calling Couchbase | Must measure hit/miss separately |
+| Multi-document Order/Inventory transaction | Multiple KV/query/transaction steps | Not equal to a single operation's duration |
 
-Một metric duy nhất cho tất cả các đường trên có thể che mất việc KV rất nhanh nhưng SQL++ p99 quá chậm. Ít nhất nên gắn thẻ **service=kv/query** và **operation=get/insert/query** với số lượng giá trị thấp.
+One metric for all these paths can mask that KV is very fast while SQL++ p99 is far too slow. At minimum, tag **service=kv/query** and **operation=get/insert/query** with low-cardinality values.
 
-## 3. Bản đồ đo: từ browser tới Data, Query và Index Service
+## 3. Measurement Map: From Browser to Data, Query, and Index Services
 
 ~~~mermaid
 flowchart TD
@@ -60,8 +60,8 @@ flowchart TD
     H --> G["App queue / concurrency gate"]
     G --> S["Service + Repository / Template"]
     S --> CACHE{"Cache hit?"}
-    CACHE -->|Có| RESP["Response từ cache"]
-    CACHE -->|Không| SDK["Java SDK: dispatch, retry, transport"]
+    CACHE -->|Yes| RESP["Response from cache"]
+    CACHE -->|No| SDK["Java SDK: dispatch, retry, transport"]
     SDK --> KV[("Data Service: KV")]
     SDK --> Q[("Query Service: SQL++")]
     Q --> IDX[("Index Service: GSI")]
@@ -74,35 +74,35 @@ flowchart TD
     H --> C
 ~~~
 
-**Các lớp có thể đo riêng:**
+**Layers that can be measured separately:**
 
-- HTTP end-to-end: từ khi server nhận request tới lúc trả response theo instrumentation.
-- Service method: authorization, mapping, cache, SDK call, xử lý kết quả.
-- SDK/client operation: thời gian SDK nhìn thấy, có thể gồm queueing, retries/network tùy meter/phiên bản.
-- KV server-side: thời gian phục vụ thao tác KV theo metric Couchbase.
+- HTTP end-to-end: from when the server receives the request until it returns the response per instrumentation.
+- Service method: authorization, mapping, caching, SDK calls, result processing.
+- SDK/client operation: duration observed by the SDK, possibly including queueing, retries/network depending on meter/version.
+- KV server-side: time spent serving the KV operation per Couchbase metrics.
 - SQL++: admission/queue, planning, index scan, fetch, sort/aggregate, response.
-- Index Service: tốc độ update/scan, backlog, CPU/memory và các chờ liên quan.
-- Cache/transport: cache hit/miss, pool/network/TLS và thời gian phản hồi.
+- Index Service: update/scan rate, backlog, CPU/memory, and related waits.
+- Cache/transport: cache hit/miss, pool/network/TLS, and response times.
 
-**Không cộng bừa các số đo**: chúng có thể chồng lấn. Nếu HTTP timer đã bao gồm SDK timer thì cộng hai giá trị sẽ tính hai lần một phần thời gian.
+**Do not blindly add measurements together**: they may overlap. If an HTTP timer already wraps the SDK timer, adding the two double-counts part of the duration.
 
-## 4. Ranh giới đo latency: phải đặt điểm bắt đầu và điểm kết thúc
+## 4. Latency Measurement Boundaries: Define Start and End Points
 
-Xét một request đọc lịch sử Orders:
+Consider a request reading Order history:
 
 ~~~text
-t0  HTTP request đến server
-t1  Service bắt đầu xử lý
-t2  Bắt đầu chờ application concurrency permit
-t3  Có permit, gọi Repository/SDK
-t4  SDK gửi operation tới network
-t5  Server tiếp nhận/xử lý và trả dữ liệu
-t6  SDK đã nhận/parsing kết quả ở mức API
-t7  Application mapping và chuẩn bị response xong
-t8  HTTP response được ghi hoàn tất theo metric server
+t0  HTTP request arrives at server
+t1  Service starts processing
+t2  Starts waiting for application concurrency permit
+t3  Permit acquired, calls Repository/SDK
+t4  SDK sends operation onto the network
+t5  Server receives/processes and returns data
+t6  SDK receives/parses result at API level
+t7  Application finishes mapping and response preparation
+t8  HTTP response write completes per server metric
 ~~~
 
-Một số thời gian:
+Several durations:
 
 \[
 L_{\text{http}} = t_8-t_0
@@ -120,11 +120,11 @@ L_{\text{app-db-call}}=t_6-t_3
 L_{\text{app-postprocess}}=t_7-t_6
 \]
 
-**Quan trọng:** Thời điểm network send/receive và server execution thường không quan sát đầy đủ bằng một `System.nanoTime()` bọc Repository. Những mốc `t4`, `t5` cần SDK tracing/server metrics tương ứng. Một SQL++ operation có thể có streaming hoặc parsing deferred tùy API/phiên bản; phải xác định timer đã bao gồm **materialization/mapping** hay chưa.
+**Important:** Network send/receive and server execution timestamps are usually not fully observable with a `System.nanoTime()` wrapping a Repository. Landmarks `t4` and `t5` require corresponding SDK tracing/server metrics. A SQL++ operation may stream or defer parsing depending on API/version; verify whether the timer includes **materialization/mapping**.
 
-### 4.1. Dùng monotonic clock cho duration
+### 4.1. Use a Monotonic Clock for Durations
 
-Trong Java, `System.nanoTime()` dùng để đo khoảng thời gian trong một process; không lấy chênh lệch `LocalDateTime.now()` vì đồng hồ wall-clock có thể bị điều chỉnh.
+In Java, `System.nanoTime()` measures elapsed time within one process; do not subtract `LocalDateTime.now()` because wall-clock time can jump.
 
 ~~~java
 long startNs = System.nanoTime();
@@ -132,94 +132,94 @@ try {
     return repository.findById(documentId).orElseThrow();
 } finally {
     long elapsedNs = System.nanoTime() - startNs;
-    // Ghi elapsedNs vào Timer/histogram, không log body.
+    // Record elapsedNs into a Timer/histogram, do not log body.
 }
 ~~~
 
-Nếu muốn nối các event giữa nhiều pod, dùng timestamp UTC và trace ID; tính duration cục bộ bằng monotonic clock.
+To correlate events across pods, use UTC timestamps and trace IDs; compute local durations with a monotonic clock.
 
-### 4.2. Không đo “lần đầu” chung với kết quả warm-up
+### 4.2. Do Not Mix Cold “First Calls” with Warmed Results
 
-Lần request đầu có thể gồm bootstrap, TLS, JVM JIT, connection warm-up hoặc prepared query plan. Hãy ghi và phân tích **cold-start latency** riêng so với **steady-state latency**, thay vì trộn mọi mẫu và suy nguyên nhân sai.
+The first request may include bootstrap, TLS, JVM JIT, connection warm-up, or prepared query plans. Record and analyze **cold-start latency** separately from **steady-state latency**, rather than mixing all samples and misdiagnosing the cause.
 
-## 5. KV latency khác SQL++ latency
+## 5. KV Latency Differs from SQL++ Latency
 
-| Thuộc tính | KV get theo ID | SQL++ query theo field |
+| Property | KV Get by ID | SQL++ Query by Field |
 | --- | --- | --- |
-| Đầu vào chính | Document key | Query text + parameters |
-| Dịch vụ liên quan | Data/KV | Query; thường GSI Index và đôi khi Data fetch |
-| Kích thước kết quả | Một document | Từ 0 tới nhiều rows |
-| Nguồn biến thiên | Key partition, network, payload, contention | Plan/index, selectivity, scan/fetch, sort, consistency, row count |
-| Rủi ro SLO | Timeout hoặc retry của KV | Queue, scan chậm, Index lag, result lớn |
-| Cách kiểm chứng | SDK KV operation metrics | SDK Query + Query/Index metrics + `EXPLAIN` |
+| Primary input | Document key | Query text + parameters |
+| Services involved | Data/KV | Query; usually GSI Index and sometimes Data fetch |
+| Result size | One document | Zero to many rows |
+| Sources of variance | Key partition, network, payload, contention | Plan/index, selectivity, scan/fetch, sort, consistency, row count |
+| SLO risks | KV timeouts or retries | Queues, slow scans, Index lag, large results |
+| Verification | SDK KV operation metrics | SDK Query + Query/Index metrics + `EXPLAIN` |
 
-Một query SQL++ `SELECT RAW 1` có thể nhanh dù query theo `customerId` chậm. Nó kiểm tra Query Engine cơ bản, **không** đo Index Service path của nghiệp vụ.
+A SQL++ `SELECT RAW 1` query can be fast even when queries by `customerId` are slow. It tests the basic Query Engine, **not** the business Index Service path.
 
-### 5.1. Keyspace và query plan là một phần benchmark
+### 5.1. Keyspace and Query Plan Are Part of the Benchmark
 
-Khi đo SQL++, ghi bucket/scope/collection, index, query shape và `EXPLAIN`. Nếu plan chuyển sang primary index/scan lớn, p99 thay đổi có thể do query plan thay vì chỉ do số client đang chờ.
+When measuring SQL++, record bucket/scope/collection, index, query shape, and `EXPLAIN`. If the plan falls back to a primary index or large scan, p99 changes may come from the query plan rather than just waiting clients.
 
-### 5.2. Result size làm thay đổi latency
+### 5.2. Result Size Changes Latency
 
-Query trả 10 rows và query trả 100.000 rows không nên gộp chung vào một histogram rồi kết luận “Query Service thất thường”. Cần pagination, projection, query shape tags và phân tách workload.
+A query returning 10 rows and a query returning 100,000 rows must not be lumped into one histogram and blamed on “an erratic Query Service”. Use pagination, projections, query-shape tags, and workload separation.
 
-## 6. Tỷ lệ lỗi: không chỉ có timeout
+## 6. Error Rates: Not Just Timeouts
 
-Các nhóm kết quả hữu ích:
+Useful outcome groups:
 
-| Nhóm | Ví dụ | Ý nghĩa |
+| Group | Example | Meaning |
 | --- | --- | --- |
-| **Success** | KV get trả document, SQL++ hoàn thành | Operation được thực hiện thành công |
-| **Not found / empty** | KV không có key; SQL++ 0 rows | Có thể là kết quả nghiệp vụ hợp lệ |
-| **Validation/query error** | Query syntax/parameter sai | Lỗi code/schema, không hẳn outage |
-| **Authentication/authorization** | Sai credential hoặc thiếu RBAC | Cần sửa cấu hình/quyền |
-| **Timeout** | KV/SQL++ không hoàn tất trong deadline | Cần xem service, queue, retry, capacity |
-| **Ambiguous mutation** | Write timeout, không biết mutation đã áp dụng chưa | Bảo vệ idempotency, xác minh source |
-| **CAS conflict** | Hai update cạnh tranh | Tùy nghiệp vụ là conflict dự kiến hay lỗi |
-| **Durability failure** | Không đạt mức durable acknowledgement | Không tự gộp vào latency/Index |
-| **Service/network failure** | Endpoint unavailable/TLS | Phân tích đường kết nối và retry |
-| **Cancellation** | Client hủy request/stream | Không tự coi là success hoặc server error |
+| **Success** | KV get returns document, SQL++ completes | Operation executed successfully |
+| **Not found / empty** | Key absent in KV; SQL++ 0 rows | May be a valid business outcome |
+| **Validation/query error** | Bad query syntax/parameters | Code/schema bug, not necessarily an outage |
+| **Authentication/authorization** | Wrong credentials or missing RBAC | Requires config/permission fix |
+| **Timeout** | KV/SQL++ did not finish within deadline | Inspect service, queues, retries, capacity |
+| **Ambiguous mutation** | Write timed out, unclear if applied | Protect idempotency, verify at source |
+| **CAS conflict** | Two concurrent updates collided | Expected conflict or error per domain |
+| **Durability failure** | Did not reach durable acknowledgment | Do not lump into latency/Index |
+| **Service/network failure** | Endpoint unavailable/TLS | Analyze network path and retries |
+| **Cancellation** | Client canceled request/stream | Do not automatically treat as success or server error |
 
-### 6.1. Tỷ lệ lỗi phải có mẫu số rõ
+### 6.1. Error Rates Need a Clear Denominator
 
-Nếu trong cửa sổ có `N_total` operation đã hoàn thành theo định nghĩa, `N_failed` thất bại:
+If `N_total` completed operations (as defined) occur in a window and `N_failed` fail:
 
 \[
 \text{errorRate}=\frac{N_{\mathrm{failed}}}{N_{\mathrm{total}}}
 \]
 
-Nhưng phải thống nhất cách tính `not_found`, CAS conflict, cancellation và ambiguous write. Với `findById`, không tìm thấy key có thể trở thành HTTP 404 hợp lệ; với một API đòi key chắc chắn có, nó có thể là lỗi nghiệp vụ. Đừng gán mọi 404 vào “Couchbase outage”.
+You must agree on how to count `not_found`, CAS conflicts, cancellations, and ambiguous writes. With `findById`, a missing key may legitimately become HTTP 404; for an API expecting a key that must exist, it may be a business error. Do not classify every 404 as a “Couchbase outage”.
 
-### 6.2. Chia nhỏ theo operation và outcome
+### 6.2. Break Down by Operation and Outcome
 
-Một đường KV get có thể đạt 99,99% success trong khi SQL++ query chỉ đạt 93%. Một global error rate trung bình có thể che điểm nóng. Dashboard nên có series theo **route template, operation, service, outcome** với cardinality được kiểm soát.
+A KV get path might achieve 99.99% success while a SQL++ query sits at 93%. One global average error rate hides hotspots. Dashboards should slice by **route template, operation, service, and outcome** with controlled cardinality.
 
-## 7. Timer, Counter, Gauge và histogram: chọn đúng dụng cụ
+## 7. Timer, Counter, Gauge, and Histogram: Pick the Right Tool
 
-| Micrometer meter | Phản ánh | Không dùng để |
+| Micrometer Meter | Represents | Do Not Use To |
 | --- | --- | --- |
-| **Timer** | Số lần và phân phối duration | Đếm hiện tại đang chờ |
-| **Counter** | Số sự kiện tăng dần | Mô tả instant queue depth |
-| **Gauge** | Snapshot giá trị biến đổi, có thể tăng/giảm | Thay cho histogram latency |
-| **Distribution summary** | Phân phối đại lượng không phải duration, ví dụ bytes | Đo số request in-flight trực tiếp |
-| **Long task timer** | Duration/đếm tác vụ dài còn chạy theo API phù hợp | Thay tự động mọi metrics SDK |
-| **Server/SDK metrics** | Đường service, retry, queue, backlog tùy version | Khẳng định chỉ số không được expose |
+| **Timer** | Count and duration distribution | Count currently waiting tasks |
+| **Counter** | Monotonically increasing event count | Represent instant queue depth |
+| **Gauge** | Snapshot of a value that can rise/fall | Replace latency histograms |
+| **Distribution summary** | Distribution of non-duration values, e.g., bytes | Measure in-flight requests directly |
+| **Long task timer** | Duration/count of still-running long tasks per API | Automatically replace all SDK metrics |
+| **Server/SDK metrics** | Service path, retries, queues, backlog per version | Claim metrics that are not exposed |
 
-### 7.1. Counter là số tích lũy, không phải tốc độ
+### 7.1. A Counter Is Cumulative, Not a Rate
 
-Counter `app.couchbase.operations.total` liên tục tăng. Để tính operations/sec trong dashboard, lấy **rate** trên một cửa sổ thời gian. Counter có thể reset khi pod restart, nên không dùng trực tiếp chênh lệch tổng qua reset mà không xử lý.
+Counter `app.couchbase.operations.total` increases continuously. To compute operations/sec on a dashboard, take its **rate** over a time window. Counters reset on pod restarts, so never subtract raw totals across resets without rate/reset handling.
 
-### 7.2. Histogram khác percentile đã tính sẵn
+### 7.2. Histograms Differ from Pre-Computed Percentiles
 
-Histogram buckets cho phép tổng hợp qua nhiều instance trong giới hạn thiết kế. Percentile tính trực tiếp trên một JVM/series **không thể lấy trung bình** để có p95/p99 toàn hệ thống. Nếu dùng Prometheus, thường cần histogram buckets cùng `histogram_quantile` thay vì average các p95 của pod.
+Histogram buckets can be aggregated across instances within design limits. Pre-computed percentiles from a single JVM/series **cannot be averaged** to obtain system-wide p95/p99. In Prometheus, you typically need histogram buckets with `histogram_quantile` rather than averaging per-pod p95s.
 
-### 7.3. Gauge in-flight là ảnh chụp
+### 7.3. An In-Flight Gauge Is a Snapshot
 
-Một Gauge `inflight=42` nói tại thời điểm scrape có 42 operation ở phạm vi instrument đó. Nó không cho biết bao nhiêu operation đang *đợi permit*, *đợi SDK dispatch* hay *đang chạy trên server* trừ khi đã được định nghĩa rõ.
+A gauge `inflight=42` says that at scrape time 42 operations were inside that instrumented scope. It does not tell you how many operations are *waiting for a permit*, *waiting for SDK dispatch*, or *running on the server* unless explicitly defined that way.
 
-## 8. Những gì Micrometer/Actuator có thể cung cấp
+## 8. What Micrometer/Actuator Can Provide
 
-Một ứng dụng Spring Boot thường dùng Actuator và Micrometer:
+A Spring Boot app typically uses Actuator and Micrometer:
 
 ~~~groovy
 dependencies {
@@ -230,7 +230,7 @@ dependencies {
 }
 ~~~
 
-Cấu hình ví dụ:
+Example configuration:
 
 ~~~yaml
 management:
@@ -243,23 +243,23 @@ management:
       application: orders-api
 ~~~
 
-Tên dependency/thuộc tính hợp lệ phụ thuộc Spring Boot/Micrometer version; thêm registry phù hợp hệ thống quan sát đang dùng. **Đừng công khai `/actuator/prometheus` cho Internet**; giới hạn truy cập từ monitoring network và RBAC/security policy.
+Valid dependency names and properties depend on your Spring Boot/Micrometer version; add the registry matching your observability stack. **Never expose `/actuator/prometheus` to the public Internet**; restrict access to the monitoring network and RBAC/security policies.
 
-### 8.1. Có phải tự động có đầy đủ metric Couchbase?
+### 8.1. Are Full Couchbase Metrics Available Automatically?
 
-Không nên mặc định. Spring Boot, Couchbase Java SDK và Micrometer có các điểm tích hợp/auto-configuration phụ thuộc phiên bản. Trước khi xây dashboard:
+Do not assume so. Spring Boot, the Couchbase Java SDK, and Micrometer have integration points/auto-configuration that depend on versions. Before building dashboards:
 
-1. Xem meter/trace nào thật sự tồn tại từ SDK.
-2. Kiểm tra meter names, tags, units và version.
-3. Tìm cách tích hợp SDK request metrics/tracing đúng API hiện tại nếu cần.
-4. Bổ sung **application-level metrics** cho nghiệp vụ, không trùng tên/khái niệm với SDK metrics.
-5. Đo overhead của histogram/tracing/sampling.
+1. Check which meters/traces are actually emitted by the SDK.
+2. Verify meter names, tags, units, and versions.
+3. Check how to wire SDK request metrics/tracing using the current API if needed.
+4. Add **application-level metrics** for business operations without colliding with SDK metric names/concepts.
+5. Measure histogram/tracing/sampling overhead.
 
-Không tự bịa tên metric SDK/Server rồi tạo alert dựa trên tên đó.
+Never invent SDK/Server metric names and build alerts on them.
 
-## 9. Cấu trúc tên metric và nhãn an toàn
+## 9. Metric Naming Structure and Safe Labels
 
-Ví dụ **metric của chính ứng dụng**, không phải tên mặc định SDK:
+Examples of **application-owned metrics**, not SDK defaults:
 
 ~~~text
 app.couchbase.operation.duration
@@ -269,7 +269,7 @@ app.couchbase.admission.waiting
 app.couchbase.admission.rejected
 ~~~
 
-Nhãn gợi ý có số lượng giá trị hữu hạn:
+Suggested bounded-cardinality labels:
 
 ~~~text
 service   = kv | query
@@ -278,19 +278,19 @@ outcome   = success | error | cancelled
 query     = orders_by_customer | order_summary
 ~~~
 
-**Không đưa các giá trị sau vào metric labels:**
+**Never put the following into metric labels:**
 
-- `documentId`, `customerId`, UUID/order key cụ thể.
-- Raw SQL++ statement hoặc query parameters.
-- URL thật chứa email/user ID.
-- Error message đầy đủ có cardinality cao.
-- Host tạm thời liên tục sinh mới nếu không có nhu cầu và kiểm soát.
+- `documentId`, `customerId`, specific UUIDs/order keys.
+- Raw SQL++ statements or query parameters.
+- Real URLs containing emails/user IDs.
+- Full high-cardinality error messages.
+- Continuously churned ephemeral hosts unless needed and controlled.
 
-Nhãn `query` nên là **tên template cố định**, không phải query string. Vì số series bằng tổ hợp các nhãn, tăng cardinality có thể làm Prometheus/storage quá tải.
+The `query` label should be a **fixed template name**, not the query string. Since series count multiplies across label combinations, unbounded cardinality can overload Prometheus/storage.
 
-## 10. Ví dụ đo sync Repository và SDK bằng Micrometer
+## 10. Example Instrumenting Sync Repository and SDK with Micrometer
 
-Tạo một wrapper dùng lại cho KV và Query. Ví dụ sau theo API Micrometer thông dụng; tùy framework version hãy xác minh imports và registry setup.
+Create a reusable wrapper for KV and Query. The following uses common Micrometer APIs; verify imports and registry setup for your framework version.
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -323,7 +323,7 @@ public final class CouchbaseOperationMetrics {
             String operation,
             Supplier<T> work) {
 
-        // service/operation do code chọn từ tập nhãn cố định.
+        // service/operation are chosen by code from a fixed label set.
         String outcome = "success";
         Timer.Sample sample = Timer.start(registry);
         inFlight.incrementAndGet();
@@ -358,17 +358,17 @@ public final class CouchbaseOperationMetrics {
 }
 ~~~
 
-**Các lưu ý kỹ thuật:**
+**Technical notes:**
 
-- `finally` ghi duration và giảm in-flight cả khi operation throw, tránh gauge bị kẹt.
-- Meter chỉ có nhãn cố định; đừng truyền ID/user input vào `service`/`operation`.
-- Wrapper **đo thời gian mà caller đồng bộ chờ `work.get()`**, không thay thế server-side latency.
-- Gauge này đếm **số operation đang nằm trong wrapper**, bao gồm có thể có client-side wait, không phải “SDK request queue depth”.
-- Histogram có overhead/bucket memory; cấu hình histogram/SLO buckets theo số series và monitoring backend.
-- Ví dụ chỉ bắt `RuntimeException`; production cần policy nhất quán về Error/fatal exceptions và event-loop. Không xử lý `Error` như lỗi nghiệp vụ.
-- Timer và Counter cùng theo outcome có thể trùng phần đếm; giữ cả hai nếu dashboard/alert cần, hoặc bỏ Counter riêng vì Timer đã có count.
+- `finally` records duration and decrements in-flight even when the operation throws, preventing gauge leaks.
+- Meters use fixed tags only; never pass IDs or user input into `service`/`operation`.
+- The wrapper **measures how long the synchronous caller waits on `work.get()`**; it does not replace server-side latency.
+- This gauge counts **operations currently inside the wrapper**, which may include client-side waiting, not “SDK request queue depth”.
+- Histograms incur bucket memory overhead; configure histogram/SLO buckets according to series count and monitoring backend.
+- The example only catches `RuntimeException`; production needs a consistent policy for `Error`/fatal exceptions and event loops. Never treat `Error` as a business error.
+- Having both Timer and Counter tagged with `outcome` duplicates count tracking; keep both if dashboards/alerts require them, or omit the separate Counter since `Timer` already tracks count.
 
-### 10.1. Dùng wrapper cho Repository KV
+### 10.1. Using the Wrapper for Repository KV
 
 ~~~java
 import java.util.NoSuchElementException;
@@ -394,9 +394,9 @@ public class OrderReadService {
 }
 ~~~
 
-Lỗi `NoSuchElementException` trong wrapper này được tính `error` theo ví dụ. Nếu business API xem 404 là outcome hợp lệ, hãy mở rộng classification thay vì gộp 404 với connection failures.
+`NoSuchElementException` in this wrapper is counted as `error` in the example. If the business API treats 404 as a valid outcome, expand the classification rather than lumping 404s together with connection failures.
 
-### 10.2. Dùng wrapper cho SQL++ query
+### 10.2. Using the Wrapper for SQL++ Queries
 
 ~~~java
 public List<OrderDocument> customerHistory(String customerId) {
@@ -405,13 +405,13 @@ public List<OrderDocument> customerHistory(String customerId) {
 }
 ~~~
 
-Nếu Repository method trả `List` hoàn chỉnh, wrapper này gồm phần xử lý trong lời gọi method. Nếu API dùng streaming/reactive, timer phải bám vào terminal signal thay vì lúc tạo Publisher.
+If the Repository method returns a materialized `List`, this wrapper covers execution within the method call. If the API uses streaming/reactive calls, attach the timer to terminal signals rather than Publisher creation.
 
-## 11. Tránh ghi nhãn lỗi tùy tiện khi timeout và CAS conflict
+## 11. Avoid Arbitrary Error Labeling on Timeouts and CAS Conflicts
 
-Trong code mẫu, mọi `RuntimeException` được gắn `outcome=error`. Đó là **điểm bắt đầu**, chưa đủ cho phân tích root cause.
+In the sample code, every `RuntimeException` gets `outcome=error`. That is a **starting point**, insufficient for root-cause analysis.
 
-Một policy phân loại thực tế có thể là:
+A practical classification policy might look like:
 
 ~~~text
 outcome:
@@ -425,47 +425,47 @@ outcome:
   other_error
 ~~~
 
-Cách phân loại:
+How to classify:
 
-1. Xem exception type/cause **thực** từ SDK/Spring Data và HTTP mapping.
-2. Không lấy raw exception message thành tag.
-3. Viết hàm map vào **tập enum/nhãn hữu hạn** và unit test.
-4. Phân biệt timeout write outcome ambiguous với timeout đọc.
-5. Lưu exception context/redacted trace riêng cho điều tra, không đưa vào metric label.
-6. Giữ semantics nhất quán: 404 có tính là lỗi trong API SLO hay không phải do contract quyết định.
+1. Inspect the **actual** exception type/cause from the SDK/Spring Data and HTTP mapping.
+2. Never turn raw exception messages into tags.
+3. Write a mapper to a **finite enum/label set** and unit-test it.
+4. Separate ambiguous write timeouts from read timeouts.
+5. Keep exception contexts/redacted traces separately for investigation; never put them in metric labels.
+6. Keep semantics consistent: the service contract decides whether 404 counts as an error in API SLOs.
 
-### 11.1. Timeout không có nghĩa dữ liệu đã mất
+### 11.1. A Timeout Does Not Mean Data Was Lost
 
-Một KV write có thể đã được server xử lý nhưng client không nhận ACK. Không vì thấy counter `timeout` mà tự động retry với ID mới. Cần idempotency key, CAS/conditional write và phương án xác minh mutation khi outcome chưa rõ.
+A KV write may have been processed by the server even though the client missed the ACK. Do not automatically retry with a new ID just because the `timeout` counter rises. You need idempotency keys, CAS/conditional writes, and mutation verification when outcomes are unclear.
 
-## 12. In-flight và pending: hai đại lượng khác nhau
+## 12. In-Flight and Pending: Two Different Quantities
 
-Một trong những lỗi dashboard phổ biến nhất là gắn nhãn `pending_requests` cho mọi operation chưa hoàn thành.
+One of the most common dashboard mistakes is labeling every unfinished operation `pending_requests`.
 
-**Định nghĩa rõ các trạng thái:**
+**Define states clearly:**
 
-| Trạng thái | Có bao gồm khi đo in-flight app wrapper? | Có phải queue đang chờ? |
+| State | Included in App-Wrapper In-Flight? | Is It a Waiting Queue? |
 | --- | --- | --- |
-| HTTP request vừa vào nhưng chưa tới DB | Không, nếu wrapper chỉ bọc DB call | Có thể nằm trong app admission queue |
-| Thread đang đợi semaphore permit | Có thể, tùy đặt wrapper ở đâu | **Có**, nếu gauge đo đúng gate này |
-| DB call đã được chấp nhận vào SDK, chưa hoàn tất | Có | Không nhất thiết đang queue |
-| SDK đã gửi request và chờ server | Có | Không phải client admission queue |
-| SQL++ query đang đợi index theo REQUEST_PLUS | Có trong E2E duration | Là server/index wait, không phải app queue |
-| Response đã về, app đang serialize | Không, nếu wrapper kết thúc ở DB result | Không phải DB queue |
+| HTTP request arrived, not yet at DB call | No, if wrapper wraps only DB call | May be in an app admission queue |
+| Thread waiting on semaphore permit | Possibly, depending on wrapper placement | **Yes**, if gauge instruments that gate |
+| DB call accepted into SDK, unfinished | Yes | Not necessarily queued |
+| SDK sent request and waiting on server | Yes | Not a client admission queue |
+| SQL++ query waiting on index per `REQUEST_PLUS` | Included in E2E duration | Server/index wait, not app queue |
+| Response back, app serializing | No, if wrapper stops at DB result | Not a DB queue |
 
-Vì vậy cần đặt tên:
+Name metrics accordingly:
 
-- `app.couchbase.operations.inflight`: số thao tác đang ở trong wrapper.
-- `app.couchbase.admission.waiting`: số thread/task đang chờ permit của **gate do ứng dụng quản lý**.
-- `sdk.*.pending`: chỉ dùng nếu SDK phiên bản hiện tại thực sự expose metric với định nghĩa rõ.
-- `query.server.queue`: metric phía Query Service nếu hệ thống cung cấp.
-- `index.mutation.backlog`: cập nhật GSI chưa xử lý, **không phải** số query đang chờ.
+- `app.couchbase.operations.inflight`: operations currently inside the wrapper.
+- `app.couchbase.admission.waiting`: threads/tasks waiting for a permit in an **application-managed gate**.
+- `sdk.*.pending`: use only if your SDK version actually exposes a well-defined metric.
+- `query.server.queue`: Query Service-side metric if provided.
+- `index.mutation.backlog`: unprocessed GSI updates, **not** queued queries.
 
-Không quy đổi một metric thành metric khác chỉ vì chúng đều có ý nghĩa “chờ”.
+Never convert one metric into another merely because they both sound like “waiting”.
 
-## 13. Đo queue của chính ứng dụng bằng semaphore có giới hạn
+## 13. Measuring Your Application Queue with a Bounded Semaphore
 
-Ví dụ đơn giản một admission gate đồng bộ để kiểm soát concurrency. Đây là cơ chế **ứng dụng tự xây**, không phải một queue SDK có sẵn.
+Simple synchronous admission gate example to bound concurrency. This is an **application-built mechanism**, not a built-in SDK queue.
 
 ~~~java
 import java.util.concurrent.Semaphore;
@@ -523,52 +523,52 @@ public final class BoundedDbAdmission {
 }
 ~~~
 
-**Những giới hạn phải hiểu:**
+**Limitations you must understand:**
 
-- `waiting` chỉ đếm callers **sau khi không lấy được permit ngay**, không phải tất cả operations active.
-- `32` permits và `150ms` chỉ để minh họa; cần đo workload và SLO để chọn.
-- Bài mẫu là code đồng bộ; không dùng semaphore blocking như vậy trên WebFlux event loop.
-- `tryAcquire` có thể bị interrupt; `finally` vẫn giảm gauge/ghi wait sample.
-- Không “ẩn” admission timeout thành query trả danh sách rỗng. Map thành lỗi overload/degraded phù hợp.
-- Một gate mới phải được dùng nhất quán ở những code paths cần giới hạn; nếu còn đường trực tiếp bypass, gauge không phản ánh toàn bộ tải DB.
+- `waiting` only counts callers **after failing to get a permit immediately**, not all active operations.
+- `32` permits and `150ms` are illustrative only; size them from workload measurements and SLOs.
+- This sample is synchronous code; never use a blocking semaphore like this on a WebFlux event loop.
+- `tryAcquire` can be interrupted; `finally` still decrements the gauge and records the wait sample.
+- Do not “hide” an admission timeout as a query returning an empty list. Map it to an appropriate overload/degraded error.
+- Any new gate must be applied consistently across the code paths you want bounded; if direct calls bypass it, the gauge undercounts total DB load.
 
-### 13.1. Tách accepted, rejected và waiting
+### 13.1. Separate Accepted, Rejected, and Waiting
 
-Nếu muốn dashboard đầy đủ, thêm counters `accepted`/`rejected` và một gauge in-flight sau khi có permit. Khi tất cả permits bị dùng, **waiting có thể bằng 0** nếu thiết kế dùng tryAcquire non-blocking và từ chối ngay; điều đó không có nghĩa hệ thống không bị saturation.
+For a complete dashboard, add `accepted`/`rejected` counters and an in-flight gauge after permit acquisition. When all permits are busy, **waiting can be 0** if the design uses non-blocking `tryAcquire` and rejects immediately; that does not mean the system is unsaturated.
 
-## 14. Little's Law: liên hệ throughput, thời gian và số tác vụ trung bình
+## 14. Little's Law: Relating Throughput, Duration, and Average Concurrency
 
-Trong một hệ thống tương đối ổn định, với cùng ranh giới quan sát:
+In a relatively stable system, over the same observation boundary:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- \(L\): số công việc trung bình **đang ở trong hệ thống**.
-- \(\lambda\): throughput đã hoàn tất trung bình (operations/second).
-- \(W\): thời gian một công việc ở trong hệ thống trung bình (second).
+- \(L\): average number of work items **inside the system**.
+- \(\lambda\): average completed throughput (operations/second).
+- \(W\): average time one work item spends inside the system (seconds).
 
-**Ví dụ lý thuyết**, không phải kết quả Couchbase đo được:
+**Theoretical example**, not a measured Couchbase result:
 
-- Nếu throughput duy trì 200 operations/s.
-- Thời gian trung bình trong phạm vi được đo là 0,05 s.
-- Khi điều kiện ổn định và định nghĩa khớp, số operation trung bình trong hệ thống xấp xỉ \(200 \times 0{,}05=10\).
+- Suppose steady throughput is 200 operations/s.
+- Average duration inside the measured boundary is 0.05 s.
+- Under stable conditions and matching definitions, average in-system operations is approximately \(200 \times 0.05=10\).
 
-### 14.1. Những sai lầm khi áp dụng công thức
+### 14.1. Mistakes When Applying the Formula
 
-- Không dùng `p99 latency` thay `W` trung bình.
-- Không trộn throughput toàn HTTP với duration chỉ của KV call rồi suy queue depth SDK.
-- Không áp dụng trực tiếp trong lúc traffic đang tăng đột ngột, timeout hàng loạt hoặc hệ thống chưa ổn định mà không thảo luận giới hạn.
-- Không kết luận số pending từ số in-flight khi thiếu dữ liệu về queue/service stages.
-- Không coi `L` là toàn bộ Index mutation backlog; backlog ấy là một loại công việc khác.
+- Do not plug `p99 latency` in place of mean \(W\).
+- Do not mix whole-HTTP throughput with KV-only duration to infer SDK queue depth.
+- Do not apply it directly during traffic spikes, mass timeouts, or unstable transients without noting the violation of steady-state assumptions.
+- Do not infer pending counts from in-flight counts without data on queue/service stages.
+- Do not treat \(L\) as the entire Index mutation backlog; that backlog is a different unit of work.
 
-Little's Law hữu ích để **kiểm tra tính hợp lý** của metrics, nhưng không thay queue gauge/tracing và không tự xác định nơi nghẽn.
+Little's Law is useful for **sanity-checking metrics**, but does not replace queue gauges/tracing and does not pinpoint bottlenecks by itself.
 
-## 15. SQL++ latency: chi phí của plan, scan, consistency và kết quả
+## 15. SQL++ Latency: Costs of Plan, Scan, Consistency, and Results
 
-Một truy vấn lịch sử:
+A history query:
 
 ~~~sql
 SELECT META(o).id AS documentId,
@@ -579,61 +579,61 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ~~~
 
-Index minh họa:
+Illustrative index:
 
 ~~~sql
 CREATE INDEX ix_orders_customer_date
 ON `shop`.`sales`.`orders`(customerId, createdAt DESC);
 ~~~
 
-Cần thu:
+Collect:
 
-1. **Generated SQL++** thực tế từ Repository/`CouchbaseTemplate`, có thể có type discriminator.
-2. `EXPLAIN`/query plan để biết index, covering/non-covering, scan/fetch/sort.
-3. Số rows và payload size.
-4. Query consistency mode `NOT_BOUNDED`, `REQUEST_PLUS` hoặc mutation-based nếu dùng.
-5. Query latency ở SDK, Query Service và HTTP E2E nếu có.
-6. Query error/timeout/cancellation/retry rate.
-7. Index Service update backlog và scan pressure ở cùng thời điểm.
+1. Actual **generated SQL++** from Repository/`CouchbaseTemplate`, which may include a type discriminator.
+2. `EXPLAIN`/query plan showing index, covering vs. non-covering, scan/fetch/sort.
+3. Row count and payload size.
+4. Query consistency mode: `NOT_BOUNDED`, `REQUEST_PLUS`, or mutation-based if used.
+5. Query latency at SDK, Query Service, and HTTP E2E if available.
+6. Query error/timeout/cancellation/retry rates.
+7. Index Service update backlog and scan pressure at the same timestamp.
 
-### 15.1. QUERY REQUEST_PLUS chậm không nhất thiết là Query Engine DOWN
+### 15.1. Slow `REQUEST_PLUS` Queries Do Not Necessarily Mean Query Engine DOWN
 
-`REQUEST_PLUS` có thể yêu cầu GSI theo kịp mutation trước scan. Khi Index backlog tăng, query latency có thể tăng mà Data Service vẫn phục vụ KV tốt. `NOT_BOUNDED` có thể nhanh hơn nhưng cho phép index chưa mới; không thay mode để “cứu p99” nếu nghiệp vụ bắt buộc read-after-write.
+`REQUEST_PLUS` may require the GSI to catch up with mutations before scanning. As Index backlog grows, query latency rises even while the Data Service serves KV fine. `NOT_BOUNDED` may be faster while allowing stale indexes; do not switch modes just to “save p99” if the business requires read-after-write.
 
-### 15.2. Không dùng Query Engine ping thay benchmark index
+### 15.2. Do Not Use a Query Engine Ping as an Index Benchmark
 
-`SELECT RAW 1` kiểm tra một câu SQL++ đơn giản, không đi qua named GSI của Orders. Benchmark thật phải dùng query shape đại diện và ghi plan/index rõ ràng.
+`SELECT RAW 1` exercises a trivial SQL++ statement and skips Orders' named GSI. Real benchmarks must use representative query shapes and record plan/index explicitly.
 
-### 15.3. Index lag và Query queue không phải một metric
+### 15.3. Index Lag and Query Queue Are Not the Same Metric
 
-GSI mutation backlog là các cập nhật chỉ mục chưa được áp dụng; Query Service queued requests là yêu cầu query chờ xử lý; SDK pending là thao tác phía client đang chờ theo định nghĩa SDK. Ba đại lượng cần có ba nguồn số liệu/nhãn khác nhau.
+GSI mutation backlog is unapplied index updates; Query Service queued requests are queries waiting to execute; SDK pending is client-side operations waiting per SDK definition. These three quantities need three distinct metric sources/labels.
 
-## 16. Tạo dashboard bốn lớp trước khi phân tích
+## 16. Build a Four-Layer Dashboard Before Analyzing
 
-Một dashboard tối thiểu có thể tổ chức:
+A minimal dashboard can be organized as:
 
-| Lớp | Biểu đồ/câu hỏi |
+| Layer | Charts / Questions |
 | --- | --- |
-| **User/HTTP** | Request rate, 5xx, p95/p99 theo route; phản ánh user impact |
+| **User/HTTP** | Request rate, 5xx, p95/p99 by route; reflects user impact |
 | **Application** | Cache hit/miss, DB wrapper latency, admission waiting, in-flight, rejected |
-| **SDK** | KV/query operation latency, retries, timeouts, endpoints nếu SDK metrics expose |
+| **SDK** | KV/query operation latency, retries, timeouts, endpoints if exposed by SDK metrics |
 | **Couchbase Server** | KV latency/throughput, Query latency/errors, Index update backlog/scan, CPU/memory/I/O |
 
-Không dựng dashboard bằng cách chỉ hiển thị `/health UP` và một đồ thị CPU. **Latency, errors, traffic và saturation** là những chiều bổ sung, và một sự cố có thể chỉ biểu hiện ở p99 hoặc hàng đợi.
+Never build a dashboard showing only `/health UP` and a CPU chart. **Latency, errors, traffic, and saturation** are complementary dimensions, and an incident may show up only in p99 or queues.
 
-### 16.1. Một dashboard có thể có hai đường latency trông khác nhau
+### 16.1. A Dashboard May Show Two Diverging Latency Curves
 
-Ví dụ thời gian SDK client đo lớn hơn thời gian thực thi query trên server do network, chờ kết quả, retry hoặc parsing. Khoảng chênh cần được phân tích bằng tracing/endpoint metrics, **không** tự quy toàn bộ là “mạng”.
+For instance, SDK client-measured time exceeds server query execution time due to network, result waiting, retries, or parsing. Analyze that gap with tracing and endpoint metrics—**do not** blindly blame “the network” for all of it.
 
-### 16.2. Dashboard phải ghi đơn vị
+### 16.2. Dashboards Must State Units
 
-Timer trong Micrometer thường dùng thời gian với unit phụ thuộc backend exporter; một hệ thống có thể biểu diễn seconds trong Prometheus và milliseconds ở bảng ứng dụng. Nếu nhầm đơn vị, p99 0,25 s có thể bị đọc thành 0,25 ms hoặc 250 s.
+Micrometer Timers export durations in units dictated by the exporter backend; one system may export seconds to Prometheus while displaying milliseconds in application tables. Mixing up units can turn a 0.25 s p99 into 0.25 ms or 250 s.
 
-## 17. Prometheus: ví dụ đọc histogram, error rate và in-flight
+## 17. Prometheus: Example Queries for Histograms, Error Rate, and In-Flight
 
-Giả sử metric **do ứng dụng tự đăng ký** ở mục 10 được xuất qua Micrometer Prometheus registry. Tên thực tế và suffix có thể khác theo version/naming conventions; hãy kiểm tra `/actuator/prometheus` trong môi trường được cấp quyền trước khi copy câu truy vấn.
+Suppose the **application-registered metrics** from section 10 are exported via the Micrometer Prometheus registry. Actual names and suffixes can vary by version/naming conventions; inspect `/actuator/prometheus` in an authorized environment before copying queries.
 
-Ví dụ **có điều kiện** nếu exporter sinh:
+**Conditional** example if the exporter emits:
 
 ~~~text
 app_couchbase_operation_duration_seconds_bucket
@@ -643,7 +643,7 @@ app_couchbase_operations_inflight
 app_couchbase_admission_waiting
 ~~~
 
-### 17.1. Đếm throughput từ Timer count
+### 17.1. Counting Throughput from Timer Count
 
 ~~~promql
 sum by (service, operation) (
@@ -651,9 +651,9 @@ sum by (service, operation) (
 )
 ~~~
 
-Kết quả có đơn vị **operations/second** theo các sample đã được record. Nếu số lượng request thấp, rate và percentile có thể biến động nhiều.
+The result is in **operations/second** across recorded samples. At low request volume, rates and percentiles fluctuate widely.
 
-### 17.2. p95 từ histogram buckets
+### 17.2. p95 from Histogram Buckets
 
 ~~~promql
 histogram_quantile(
@@ -664,9 +664,9 @@ histogram_quantile(
 )
 ~~~
 
-Với histogram mang nhãn `outcome`, câu truy vấn trên gộp mọi outcome. Nếu SLO chỉ xét success requests, cần filter có chủ đích, **đồng thời** theo dõi error rate riêng để tránh báo latency đẹp vì nhiều request timeout.
+When the histogram carries an `outcome` label, this query aggregates across all outcomes. If your SLO targets only successful requests, filter intentionally **while also** monitoring error rate separately so timeouts do not make latency look artificially good.
 
-### 17.3. p99 cho một Query template
+### 17.3. p99 for One Query Template
 
 ~~~promql
 histogram_quantile(
@@ -680,9 +680,9 @@ histogram_quantile(
 )
 ~~~
 
-Đây là p99 **ước lượng theo các bucket** và phạm vi instrument của wrapper, không phải p99 của server Query Service.
+This is an **estimated p99 across buckets** within the wrapper's instrumentation scope, not server-side Query Service p99.
 
-### 17.4. Error rate theo outcome
+### 17.4. Error Rate by Outcome
 
 ~~~promql
 sum(rate(app_couchbase_operation_result_total{
@@ -695,61 +695,61 @@ clamp_min(
 )
 ~~~
 
-Đây là lỗi **theo nhãn `outcome=error` trong code mẫu**, chưa phân biệt not-found, conflict, timeout, cancellation. Khi business SLO yêu cầu phân loại sâu, phải cập nhật classification trước khi áp alert.
+This tracks **the sample code's `outcome=error` label**, without yet separating not-found, conflict, timeout, and cancellation. When business SLOs require finer breakdown, update classification before configuring alerts.
 
-### 17.5. Gauges hiện tại
+### 17.5. Current Gauges
 
 ~~~promql
 sum(app_couchbase_operations_inflight)
 sum(app_couchbase_admission_waiting)
 ~~~
 
-Gauge là ảnh chụp vào thời điểm scrape. **Không gọi hai câu trên là SDK queue size** vì chúng đo các biến `AtomicInteger` của ứng dụng. Dùng thêm `max_over_time` khi cần xem spike ngắn:
+Gauges are point-in-time snapshots at scrape time. **Do not call those two queries “SDK queue size”** because they measure the application's `AtomicInteger` variables. Use `max_over_time` when checking for short spikes:
 
 ~~~promql
 max_over_time(app_couchbase_admission_waiting[5m])
 ~~~
 
-Nếu scraper lấy mẫu quá thưa, spike rất ngắn có thể bị bỏ lỡ. Đây là giới hạn của cơ chế quan sát, không phải chứng cứ không có đợi.
+If the scraper polls too infrequently, very brief spikes may be missed. That is an observation limitation, not proof that zero waiting occurred.
 
-## 18. Percentile và thống kê dưới tải: cách diễn giải có trách nhiệm
+## 18. Percentiles and Load Statistics: Responsible Interpretation
 
-Giả sử có một thí nghiệm với 10.000 requests và histogram có độ phân giải phù hợp. p95 biểu diễn ngưỡng mà xấp xỉ 95% các **mẫu được xem xét** có duration không lớn hơn ngưỡng đó; p99 tương tự ở khoảng 99%.
+Suppose an experiment records 10,000 requests with an adequately fine-grained histogram. p95 represents the threshold below which roughly 95% of **observed samples** fall; p99 similarly corresponds to about 99%.
 
-**Những chú ý:**
+**Cautions:**
 
-- p99 **không phải** max latency.
-- p99 của 10 request rất thiếu ổn định; cần đủ mẫu trong cửa sổ.
-- p99 là đặc điểm của một phân phối theo thời điểm/workload, không phải đặc tính cố định vĩnh viễn của Couchbase.
-- Histogram bucket quá thô khiến estimate p99 thiếu chính xác.
-- Bỏ timeout/error khỏi mẫu latency có thể che sự cố.
-- Tính trung bình p99 theo từng pod không cho p99 toàn fleet.
-- Một error diễn ra ở client sau deadline có thể không nằm trong server-side latency histogram.
-- Cần so p99 **đúng cùng workload/query shape** khi đánh giá trước/sau tối ưu.
+- p99 is **not** max latency.
+- p99 over 10 requests is highly unstable; ensure sufficient sample counts in the window.
+- p99 is a property of a distribution at a given time/workload, not a permanent fixed property of Couchbase.
+- Overly coarse histogram buckets degrade p99 estimation accuracy.
+- Dropping timeouts/errors from latency samples can mask incidents.
+- Averaging per-pod p99 values does not produce fleet-wide p99.
+- A client-side error firing after a deadline may be absent from server-side latency histograms.
+- Compare p99 across **the exact same workload/query shape** when evaluating before vs. after optimization.
 
-### 18.1. Không tự đặt số liệu Couchbase làm benchmark
+### 18.1. Do Not Fabricate Couchbase Benchmark Numbers
 
-Trong tài liệu và dashboard thiết kế, có thể dùng ngưỡng ví dụ để giải thích; **không công bố một con số mẫu như kết quả đo thực**. Kết luận latency phải dựa trên thí nghiệm, topology, tài nguyên, payload, consistency mode và query plan thực tế.
+Design docs and dashboards may use illustrative thresholds for explanation; **never publish sample numbers as real measurements**. Latency conclusions must come from experiments with actual topology, resources, payloads, consistency modes, and query plans.
 
-### 18.2. Dùng phân phối và error rate cùng lúc
+### 18.2. Always Pair Distributions with Error Rates
 
-Một dashboard nên hiển thị p50, p95, p99, sample count, error rate và queue depth. Nếu timeout tăng nhưng histogram latency thành công không tăng, hệ thống vẫn có vấn đề. Đừng “lọc bỏ các request lỗi” rồi công bố SLO xanh.
+Dashboards should display p50, p95, p99, sample count, error rate, and queue depth together. If timeouts climb while successful-request latency histograms stay flat, the system still has an incident. Never “filter out failed requests” and declare SLOs green.
 
-## 19. SDK request metrics và tracing: phân biệt với wrapper ứng dụng
+## 19. SDK Request Metrics and Tracing: Distinguish from App Wrappers
 
-Couchbase Java SDK có cơ chế thu thập request metrics/tracing và cấu hình theo `ClusterEnvironment`/SDK APIs tùy phiên bản. Spring Boot/Micrometer có thể auto-configure một phần instrumentation khi dependency và version tương thích.
+The Couchbase Java SDK supports request metrics/tracing collection and configuration via `ClusterEnvironment`/SDK APIs depending on version. Spring Boot/Micrometer may auto-configure partial instrumentation when dependencies and versions align.
 
-**Trước khi bật thêm:**
+**Before enabling more:**
 
-1. Xem tên và nghĩa của metrics SDK thực sự xuất ra.
-2. Kiểm tra SDK tính thời gian từ lúc operation được lên lịch, gửi mạng hay tới khi result hoàn thành.
-3. Xác định retry, dispatch và server execution có span/metric riêng không.
-4. Xác minh context propagation từ HTTP → Spring Data → SDK.
-5. Chọn sampling để giảm tracing overhead và high-cardinality.
-6. Không mặc định metrics SDK đo đúng **application admission queue** tự xây.
-7. Đảm bảo không double-count khi cùng request có nhiều wrapper, retry hoặc nested calls.
+1. Check the exact names and meanings of metrics the SDK actually emits.
+2. Check whether SDK timing starts at operation scheduling, network dispatch, or ends at result completion.
+3. Determine whether retries, dispatch, and server execution have separate spans/metrics.
+4. Verify context propagation from HTTP → Spring Data → SDK.
+5. Choose sampling to reduce tracing overhead and high cardinality.
+6. Do not assume SDK metrics automatically measure your custom **application admission queue**.
+7. Ensure you do not double-count when one request crosses multiple wrappers, retries, or nested calls.
 
-### 19.1. Phân tầng một trace có ý nghĩa
+### 19.1. Layering a Meaningful Trace
 
 ~~~mermaid
 sequenceDiagram
@@ -769,17 +769,17 @@ sequenceDiagram
     SVC-->>HTTP: response
 ~~~
 
-Cần gắn query template name/operation, không gắn raw customerId/document body vào spans. Không khẳng định tất cả các span trên tự động xuất hiện: **phải kiểm chứng instrumentation trên phiên bản đang chạy**.
+Attach query template name/operation, not raw `customerId`/document bodies, to spans. Do not claim all spans above appear automatically: **verify instrumentation on your running version**.
 
-### 19.2. Metric SDK và metric server có thể khác
+### 19.2. SDK Metrics and Server Metrics Can Differ
 
-Client nhìn tổng thời gian từ góc SDK, còn Query Service có metrics xử lý tại server; Index Service đo quét/cập nhật GSI. Nếu client latency lớn nhưng server execution ngắn, phân tích queue/network/retry/response size. Không tự lấy chênh lệch hai số khác clock/ranh giới làm network time chính xác.
+The client sees total duration from the SDK's viewpoint, whereas Query Service has server-side execution metrics and Index Service measures GSI scans/updates. If client latency is high while server execution is short, analyze queues/network/retries/response size. Never subtract two numbers with different clocks/boundaries and call the difference exact network time.
 
-## 20. Reactive: đo từ subscribe tới terminal signal
+## 20. Reactive: Measure from Subscribe to Terminal Signal
 
-Với Spring WebFlux hoặc SDK reactive, **thời điểm tạo Publisher khác thời điểm thực thi**. Đo đoạn code trả `Mono` mà không subscribe có thể ghi latency gần 0 dù request chưa đi tới Couchbase.
+With Spring WebFlux or the reactive SDK, **Publisher creation time differs from execution time**. Measuring a method returning a `Mono` without subscribing can record near-zero latency before any request ever reaches Couchbase.
 
-Một wrapper minh họa cho `ReactiveCollection.get`:
+Illustrative wrapper for `ReactiveCollection.get`:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -831,41 +831,41 @@ public class ReactiveOrderKvMetrics {
 }
 ~~~
 
-**Cách đọc ví dụ:**
+**How to read this example:**
 
-- `Mono.defer` tạo sample/inFlight **mỗi subscription**, không phải lúc service method được gọi.
-- `doFinally` chạy khi complete, error hoặc cancel và giảm gauge để tránh leak.
-- `doOnError` đánh dấu error trước terminal cleanup; `doOnCancel` đánh dấu cancel.
-- Chưa có Gauge đăng ký cho `inFlight` trong snippet; nếu cần quan sát, đăng ký như mục 10.
-- `ReactiveCollection` có thể được lấy từ collection SDK reactive theo API phiên bản; phải cấu hình bean/context phù hợp.
-- Timeout và retry operator của Reactor có thể thay đổi vị trí/semantics của instrumentation; đặt wrapper **ở đúng ranh giới** muốn đo.
-- Nếu cache phát kết quả trước khi gọi SDK, metric này không tăng — đó là hành vi đúng của phép đo SDK path.
+- `Mono.defer` initializes sample/inFlight **per subscription**, not when the service method is called.
+- `doFinally` runs on complete, error, or cancel and decrements the gauge to avoid leaks.
+- `doOnError` marks `error` before terminal cleanup; `doOnCancel` marks `cancelled`.
+- No Gauge is registered for `inFlight` in the snippet yet; register one as in section 10 if needed.
+- `ReactiveCollection` can be obtained from a reactive SDK collection per version API; configure beans/contexts properly.
+- Reactor `timeout` and `retry` operators change instrumentation placement/semantics; place the wrapper **at the exact boundary** you want to measure.
+- If a cache serves the result before calling the SDK, this metric does not increment — which is expected behavior when measuring the SDK path.
 
-### 20.1. Không block event loop để đo latency
+### 20.1. Never Block the Event Loop to Measure Latency
 
-Sai:
+Wrong:
 
 ~~~java
-// Không dùng trong WebFlux request event loop.
+// Do not use on a WebFlux request event loop.
 GetResult result = reactiveOrders.get(id).block();
 ~~~
 
-Dùng non-blocking Publisher, `StepVerifier` trong test và timeouts/backpressure phù hợp. Việc `subscribe()` thủ công bên trong service để “khởi động đo” có thể làm sai thứ tự, mất propagation và che lỗi.
+Use non-blocking Publishers, `StepVerifier` in tests, and proper timeouts/backpressure. Manually calling `subscribe()` inside a service “to start timing” breaks ordering, drops propagation, and hides errors.
 
-### 20.2. Flux streaming cần định nghĩa kết thúc
+### 20.2. Flux Streaming Needs Completion Definitions
 
-Nếu SQL++/reactive API trả `Flux<Row>`, có thể đo:
+When a SQL++/reactive API returns `Flux<Row>`, you can measure:
 
-- **Time to first row**: từ subscribe đến `onNext` đầu tiên.
-- **Total stream duration**: đến `onComplete` hoặc `onError`.
-- **Rows consumed**: có thể ít hơn rows ở server nếu client cancel.
-- **Cancellation rate**: số stream bị hủy giữa chừng.
+- **Time to first row**: from subscribe to first `onNext`.
+- **Total stream duration**: until `onComplete` or `onError`.
+- **Rows consumed**: may be fewer than server rows if the client cancels.
+- **Cancellation rate**: streams canceled mid-flight.
 
-Các metric này khác nhau. Một Flux có first row rất nhanh nhưng tổng duration lâu do client tiêu thụ chậm.
+These metrics differ. A `Flux` can have a fast time-to-first-row yet long total duration due to a slow consumer.
 
-## 21. Hàng đợi ở các tầng: cách tìm nơi saturation bắt đầu
+## 21. Queues Across Layers: Finding Where Saturation Starts
 
-Hãy xem một thời điểm traffic tăng từ 100 lên 1.000 requests/s (chỉ là **tình huống giả định**, không phải benchmark Couchbase).
+Consider a moment when traffic jumps from 100 to 1,000 requests/s (a **hypothetical scenario**, not a Couchbase benchmark).
 
 ~~~text
 HTTP inbound
@@ -885,98 +885,98 @@ HTTP inbound
          mutation backlog / scan load
 ~~~
 
-Chỉ số cần phân biệt:
+Metrics to distinguish:
 
-| Khi thấy tăng | Có thể giải thích | Kiểm tra tiếp |
+| Rising Signal | Possible Explanation | Next Check |
 | --- | --- | --- |
-| App `admission.waiting` | Không lấy được permit đủ nhanh | Tải vào, permit capacity, DB response time |
-| App `operations.inflight` | Nhiều DB calls chưa xong | p95/p99 và concurrency limit |
-| SDK pending (nếu có metric) | Client-side request chưa hoàn tất/được dispatch theo định nghĩa | SDK queue/timeout/retry/network |
-| Server Query queued | Query Service chưa xử lý kịp request | Query concurrency/capacity/plan |
-| GSI mutation backlog | Index update không theo kịp write | Index resource, mutation rate |
-| HTTP 5xx + no pending increase | Có thể fail-fast, RBAC hoặc lỗi mapping | Error categories và trace |
-| Query latency tăng nhưng KV tốt | Query/Index path có nút thắt | `EXPLAIN`, Query/Index metrics |
+| App `admission.waiting` | Cannot acquire permits fast enough | Inbound rate, permit capacity, DB response time |
+| App `operations.inflight` | Many DB calls still running | p95/p99 and concurrency limits |
+| SDK pending (if exposed) | Client-side operations unfinished/queued per definition | SDK queues/timeouts/retries/network |
+| Server Query queued | Query Service cannot keep up with requests | Query concurrency/capacity/plans |
+| GSI mutation backlog | Index updates lag behind writes | Index resources, mutation rate |
+| HTTP 5xx + no pending rise | Possibly fail-fast, RBAC, or mapping error | Error categories and traces |
+| Query latency up while KV healthy | Bottleneck on Query/Index path | `EXPLAIN`, Query/Index metrics |
 
-**Không đồng nhất** mutation backlog với Query request queue; hai loại công việc khác nhau. Cũng không suy “queue=0” nghĩa không saturation nếu hệ thống đã chuyển sang từ chối ngay.
+**Do not equate** mutation backlog with Query request queue; they are different work types. Nor should you infer “queue=0” means no saturation if the system has switched to immediate rejection.
 
-## 22. Thiết kế cảnh báo theo SLO, không theo một ngưỡng ngẫu nhiên
+## 22. Designing Alerts Around SLOs, Not Arbitrary Thresholds
 
-Một SLO cần định nghĩa **người dùng, endpoint, thời gian và cách tính**. Ví dụ hợp đồng *mẫu*:
+An SLO must define **users, endpoints, time windows, and calculation**. *Sample* contract:
 
 ~~~text
 GET /orders/{id}
-  - Read path theo KV
-  - Latency objective: p95 dưới ngưỡng do nhóm thống nhất
-  - Availability objective: success rate theo HTTP/API policy
-  - Time window: rolling 5m và 1h, tránh alert nhiễu
+  - KV read path
+  - Latency objective: p95 under team-agreed threshold
+  - Availability objective: success rate per HTTP/API policy
+  - Time window: rolling 5m and 1h to avoid noisy alerts
 
 GET /customers/{id}/orders
-  - SQL++ + GSI, có giới hạn LIMIT/page
-  - Query latency và timeout SLO riêng
-  - Nếu read-after-write bắt buộc, ghi consistency mode
+  - SQL++ + GSI, bounded by LIMIT/page
+  - Separate Query latency and timeout SLO
+  - Specify consistency mode if read-after-write is mandatory
 ~~~
 
-Không áp một mục tiêu p99 cho mọi operation khi query shapes và result sizes khác nhau.
+Do not apply a single p99 target to every operation when query shapes and result sizes differ.
 
-### 22.1. Điều kiện cảnh báo nên kết hợp nhiều tín hiệu
+### 22.1. Alert Conditions Should Combine Multiple Signals
 
-Ví dụ:
+For example:
 
-- HTTP 5xx hoặc DB timeout tăng **và** KV/query p99 tăng.
-- App admission waiting cao kéo dài **và** throughput không tăng.
-- Query queued requests cao kéo dài **và** Index/Query CPU hoặc backlog tăng.
-- Index mutation backlog tăng trong nhiều cửa sổ **và** REQUEST_PLUS latency tăng.
-- Tỷ lệ rejected admissions tăng do concurrency limit đạt.
+- HTTP 5xx or DB timeouts rise **and** KV/query p99 rises.
+- App admission waiting stays elevated **and** throughput stops growing.
+- Query queued requests stay high **and** Index/Query CPU or backlog increases.
+- Index mutation backlog grows across multiple windows **and** `REQUEST_PLUS` latency climbs.
+- Admission rejection rate increases because the concurrency limit is reached.
 
-Những điều kiện này gợi ý root cause, chưa thay xác minh trực tiếp.
+These combinations suggest root causes, though they do not replace direct verification.
 
-### 22.2. Tránh báo động từ một mẫu lẻ
+### 22.2. Avoid Alerting on a Single Outlier Sample
 
-Ở traffic thấp, percentile một phút rất biến thiên. Dùng đủ sample count, cửa sổ phù hợp, nhiều chu kỳ vi phạm hoặc error-budget burn-rate policy theo mức độ ưu tiên. Alert phải gắn runbook/hậu quả cụ thể, không chỉ “p99 vượt 100ms”.
+At low traffic, one-minute percentiles fluctuate heavily. Require minimum sample counts, appropriate windows, multi-window violations, or error-budget burn-rate policies matching severity. Alerts must link to a runbook and clear impact—not just “p99 > 100ms”.
 
-### 22.3. Bảo vệ dữ liệu riêng tư trong alert
+### 22.3. Protect Private Data in Alerts
 
-Không đưa full SQL++ query chứa parameter, document key hoặc error message có token vào thông báo alert. Dùng query template name, service, operation, stacktrace/traces đã kiểm soát quyền.
+Do not include full SQL++ queries with parameters, document keys, or token-bearing error messages in alert notifications. Use query template names, services, operations, and access-controlled traces/stack traces.
 
-## 23. Kịch bản benchmark có kiểm soát
+## 23. Controlled Benchmarking Scenario
 
-Đừng chạy benchmark tự phát trên production. Trên cluster lab/test cùng phiên bản và topology gần môi trường mục tiêu:
+Never run ad-hoc benchmarks in production. On a lab/test cluster matching target version and topology closely:
 
-1. Xác nhận bucket/scope/collection, secondary indexes online.
-2. Ghi versions: Spring Boot, Spring Data Couchbase, Java SDK, Couchbase Server, Micrometer.
-3. Chuẩn bị dữ liệu có số lượng và kích thước đại diện, phân bố `customerId` thực tế.
-4. Chọn query templates và index plan cố định.
-5. Warm-up riêng, xác định có đo cold-start hay không.
-6. Tăng concurrency/rate theo các bậc **có giới hạn**, không dùng retry vô hạn.
-7. Tách KV read, KV write, SQL++ read và mixed workload.
-8. Đo p50/p95/p99, error rate, in-flight, queue wait, rejection, SDK/Server metrics.
-9. Thử `NOT_BOUNDED` và `REQUEST_PLUS` trong kịch bản có mục tiêu rõ, không đánh đổi freshness vô ý.
-10. Hạ tải, quan sát backlog và latency phục hồi.
-11. Lặp lại đủ vòng để tránh kết luận từ một đợt nhiễu.
+1. Verify bucket/scope/collection and online secondary indexes.
+2. Record versions: Spring Boot, Spring Data Couchbase, Java SDK, Couchbase Server, Micrometer.
+3. Prepare representative document counts, sizes, and realistic `customerId` distributions.
+4. Fix query templates and index plans.
+5. Warm up separately; decide explicitly whether cold-start is measured.
+6. Ramp concurrency/rate in **bounded** steps, with no infinite retries.
+7. Separate KV reads, KV writes, SQL++ reads, and mixed workloads.
+8. Measure p50/p95/p99, error rate, in-flight, queue wait, rejections, and SDK/Server metrics.
+9. Test `NOT_BOUNDED` and `REQUEST_PLUS` in targeted scenarios without accidentally trading away freshness.
+10. Ramp load down and observe backlog drain and latency recovery.
+11. Repeat enough runs to avoid drawing conclusions from a noisy burst.
 
-### 23.1. Ma trận thử nghiệm mẫu
+### 23.1. Sample Test Matrix
 
-| Giai đoạn | Workload | Điều cần kiểm chứng |
+| Phase | Workload | What to Verify |
 | --- | --- | --- |
-| KV baseline | KV get theo ID ở tải thấp | Latency floor, SDK startup đã ấm |
+| KV baseline | KV get by ID at low load | Latency floor, warmed SDK startup |
 | KV mixed | Get + upsert/replace | Write latency, CAS conflicts, durability cost |
-| Query baseline | SQL++ theo customerId, đúng GSI | Query plan, result size, p95/p99 |
-| Index pressure | Mutation rate tăng có kiểm soát | Index backlog, consistency wait |
-| Burst | Tăng request rate ngắn | Queue wait, in-flight, rejection |
-| Recovery | Giảm rate về baseline | Queue/backlog có xả và p99 hồi phục |
-| Failure test | Chỉ trong cluster lab được phép | Timeout/retry/circuit breaker và health behavior |
+| Query baseline | SQL++ by `customerId`, right GSI | Query plan, result size, p95/p99 |
+| Index pressure | Controlled mutation-rate increase | Index backlog, consistency wait |
+| Burst | Short request-rate spike | Queue wait, in-flight, rejections |
+| Recovery | Return rate to baseline | Queue/backlog drain and p99 recovery |
+| Failure test | Only in authorized lab clusters | Timeout/retry/circuit breaker and health behavior |
 
-### 23.2. Các mẫu bị lỗi cũng là kết quả
+### 23.2. Failed Samples Are Also Results
 
-Nếu query timeout/rejected trong lúc tải cao, đừng loại chúng khỏi báo cáo rồi tuyên bố throughput/latency tốt. Cần tổng số attempts, completions, failures, cancellations, pending-at-end và thỏa điều kiện shutdown.
+If queries time out or get rejected under high load, do not drop them from reports and claim high throughput/low latency. Report total attempts, completions, failures, cancellations, pending-at-end, and shutdown conditions.
 
-### 23.3. Coordinated omission
+### 23.3. Coordinated Omission
 
-Một load generator **chỉ gửi request mới sau khi request trước hoàn thành** có thể làm số request giảm đúng lúc server chậm, khiến histogram không thể hiện đầy đủ trải nghiệm ở mức request arrival rate đặt trước. Khi performance study nghiêm túc, xem cơ chế **open-loop vs closed-loop**, expected arrival schedule, coordinated omission và sampling bias. Không biến một bài smoke test thành capacity claim.
+A load generator that **only sends the next request after the previous response finishes** slows down its sending rate precisely when the server slows down, preventing histograms from capturing user experience under an intended arrival rate. For serious performance studies, distinguish **open-loop vs. closed-loop** generators, intended arrival schedules, coordinated omission, and sampling bias. Never turn a smoke test into a capacity claim.
 
-## 24. Kiểm thử các metric của wrapper không cần cluster thật
+## 24. Testing Wrapper Metrics Without a Real Cluster
 
-Dùng `SimpleMeterRegistry` để kiểm chứng bộ đếm/gauge của ứng dụng. Đây là **unit test instrumentation**, không chứng minh Couchbase latency ngoài đời.
+Use `SimpleMeterRegistry` to verify application counters/gauges. This is an **instrumentation unit test**, not proof of real-world Couchbase latency.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1034,11 +1034,11 @@ class CouchbaseOperationMetricsTest {
 }
 ~~~
 
-Trong test thực, thêm assertion cho Timer count và không tạo metric tags mới từ giá trị dữ liệu người dùng. Cần bảo đảm registry lifecycle phù hợp cấu hình Spring; nếu meter không tồn tại, kiểm tra code path có thật sự được gọi không.
+In real tests, add assertions for Timer count and avoid creating metric tags from user data. Ensure registry lifecycle matches Spring configuration; if a meter is missing, check whether the code path was actually invoked.
 
-## 25. Integration test: so latency KV và Query trên fixture riêng
+## 25. Integration Test: Comparing KV and Query Latency on Dedicated Fixtures
 
-Unit test ở mục 24 không chạy Couchbase. Để có benchmark/diagnostic thực, dùng **test cluster** và thao tác SDK rõ ràng:
+Unit tests in section 24 do not run Couchbase. For real diagnostics/measurements, use a **test cluster** and explicit SDK operations:
 
 ~~~java
 import java.time.Duration;
@@ -1095,8 +1095,8 @@ public final class ControlledCouchbaseSample {
             long queryElapsedNs =
                     System.nanoTime() - queryStart;
 
-            // Xuất qua metrics/fixture reporter, không
-            // tự coi 1 sample là benchmark có ý nghĩa.
+            // Emit via metrics/fixture reporter; do not treat
+            // a single sample as a meaningful benchmark.
         } finally {
             if (inserted) {
                 orders.remove(id);
@@ -1106,254 +1106,254 @@ public final class ControlledCouchbaseSample {
 }
 ~~~
 
-**Lưu ý về snippet:**
+**Notes on the snippet:**
 
-- Chỉ chạy trên môi trường lab có bucket/scope/collection và GSI online.
-- SQL++ dùng `REQUEST_PLUS` để kiểm tra đường query phản ánh insert đã ACK; nó có thể tốn thêm thời gian đợi index.
-- Đo Query bao gồm `rowsAsString()` nên không hoàn toàn tương đương một SDK query call không materialize results.
-- Các biến `kvElapsedNs`/`queryElapsedNs` phải đưa vào reporter/Timer trong fixture thực; snippet minh họa ranh giới đo, không tự xuất một con số benchmark.
-- Nếu insert đã được server xử lý nhưng ACK bị mất, cờ `inserted` có thể false; suite hoàn chỉnh cần cleanup các write ambiguous bằng ID/prefix.
-- `finally` cleanup cũng có thể thất bại; test runner nên báo lỗi này, không bỏ qua. Không chạy trên production hoặc tạo lượng fixture lớn vô hạn.
+- Run only in a lab environment with the bucket/scope/collection and online GSI.
+- SQL++ uses `REQUEST_PLUS` to verify the query path sees the ACKed insert; it may spend extra time waiting on the index.
+- Query timing includes `rowsAsString()`, so it is not strictly identical to an SDK query call without result materialization.
+- Feed `kvElapsedNs`/`queryElapsedNs` into a reporter/Timer in real fixtures; the snippet illustrates boundaries rather than outputting benchmark claims itself.
+- If the insert was processed by the server yet the ACK was lost, `inserted` may remain `false`; a complete suite cleans up ambiguous writes by ID/prefix.
+- Cleanup in `finally` can also fail; the test runner should surface that error rather than ignoring it. Never run on production or generate unbounded fixtures.
 
-### 25.1. Không assert NOT_BOUNDED phải thấy dữ liệu cũ
+### 25.1. Do Not Assert That `NOT_BOUNDED` Must Return Stale Data
 
-`NOT_BOUNDED` chỉ không yêu cầu GSI chờ mutation mới, không bắt buộc query phải stale. Correctness test read-after-write nên dùng `REQUEST_PLUS` hoặc `MutationState/consistentWith` với điều kiện query/index hợp lệ.
+`NOT_BOUNDED` merely avoids forcing GSI to wait for recent mutations; it does not guarantee queries are stale. Read-after-write correctness tests should use `REQUEST_PLUS` or `MutationState/consistentWith` with valid query/index conditions.
 
-## 26. Kiểm thử reactive in-flight, error và cancellation
+## 26. Testing Reactive In-Flight, Errors, and Cancellation
 
-Với wrapper `Mono.defer(...)` ở mục 20, các tình huống cần kiểm thử bằng `StepVerifier` và publisher fake:
+For the `Mono.defer(...)` wrapper in section 20, test these cases with `StepVerifier` and fake publishers:
 
-| Tình huống | Điều nên assert |
+| Scenario | What to Assert |
 | --- | --- |
-| Mono được tạo nhưng chưa subscribe | In-flight không tăng |
-| Subscribe và success | Timer có sample, in-flight về 0 |
-| Subscribe và error | Outcome error, in-flight về 0 |
-| Subscription cancel | Outcome cancelled, in-flight về 0 |
-| Timeout operator phía ngoài wrapper | Quy định scope đo nào bao gồm timeout/cancel |
-| Retry operator tạo lại subscription | Có thể có nhiều samples; giải thích tên metric là attempts hay logical operations |
-| Flux được cancel sau một vài rows | Đo stream duration tới cancel, không coi toàn bộ rows đã được xử lý |
+| `Mono` created but not subscribed | In-flight does not increase |
+| Subscribe and succeed | Timer has sample, in-flight returns to 0 |
+| Subscribe and error | Outcome is error, in-flight returns to 0 |
+| Subscription canceled | Outcome is cancelled, in-flight returns to 0 |
+| Timeout operator outside wrapper | Define which scope captures timeout/cancel |
+| Retry operator re-subscribes | Multiple samples may occur; clarify metric name as attempts vs. logical operations |
+| `Flux` canceled after a few rows | Measure stream duration until cancel; do not count all rows as processed |
 
-**Cảnh báo:** Nếu instrumentation nằm **bên trong `retryWhen`**, mỗi retry subscription có thể được đếm thành một attempt; nếu đặt **bên ngoài**, timer có thể bao gồm cả chuỗi retry. Hai thiết kế đều có ích nhưng khác nghĩa. Đặt tên `attempt_duration` và `logical_operation_duration` riêng khi cần.
+**Warning:** Placing instrumentation **inside `retryWhen`** counts each retry subscription as an attempt; placing it **outside** captures the whole retry chain in one timer. Both designs are useful with different meanings—name `attempt_duration` and `logical_operation_duration` separately when needed.
 
-Trong WebFlux, không dùng blocking semaphore ở event loop để đo queue. Dùng backpressure/concurrency operators với cơ chế non-blocking và instrument queue/gate đúng vị trí.
+In WebFlux, never use a blocking semaphore on the event loop to measure queues. Use non-blocking backpressure/concurrency operators and instrument queues/gates at the proper boundary.
 
-## 27. Phân tích một incident: KV ổn, Query chậm và pending tăng
+## 27. Analyzing an Incident: KV Healthy, Query Slow, and Pending Rising
 
-Tình huống **giả định để luyện cách suy luận**:
+A **hypothetical scenario to practice reasoning**:
 
 ~~~text
-10:00  HTTP rate tăng tại endpoint lịch sử Orders
-10:01  app.couchbase.operations.inflight tăng
-10:02  Query p99 tăng, KV p99 gần baseline
-10:03  Query request timeout tăng
-10:04  app.couchbase.admission.waiting tăng
-10:05  Index mutation backlog cũng tăng
+10:00  HTTP rate rises on Orders history endpoint
+10:01  app.couchbase.operations.inflight rises
+10:02  Query p99 rises, KV p99 stays near baseline
+10:03  Query request timeouts increase
+10:04  app.couchbase.admission.waiting rises
+10:05  Index mutation backlog also rises
 ~~~
 
-Bằng chứng trên cho thấy nút thắt có thể nằm ở **đường Query/Index** nhưng chưa chứng minh một nguyên nhân duy nhất.
+This evidence points toward a bottleneck on the **Query/Index path**, though it does not yet isolate a single root cause.
 
-**Trình tự điều tra:**
+**Investigation sequence:**
 
-1. Kiểm tra route/operation/query template đang tăng tải.
-2. Xem `EXPLAIN` của query thật, đúng collection/index.
-3. Phân biệt query time do scan/fetch/sort với consistency wait do `REQUEST_PLUS`.
-4. Kiểm tra Index backlog, Query Service CPU/memory, Query queue.
-5. So thời điểm app waiting tăng với DB latency và limit permits.
-6. Xác định cache hit ratio/result-size có thay đổi không.
-7. Phân tích timeout/retry, liệu retries đang khuếch đại load không.
-8. Giảm/constrain concurrency hoặc tối ưu query/index theo bằng chứng.
-9. Đo recovery và xác nhận business freshness SLO vẫn đáp ứng.
+1. Check which route/operation/query template gained traffic.
+2. Inspect `EXPLAIN` for the real query on the real collection/index.
+3. Separate query execution time (scan/fetch/sort) from consistency wait (`REQUEST_PLUS`).
+4. Check Index backlog, Query Service CPU/memory, and Query queues.
+5. Correlate when app waiting rose against DB latency and permit limits.
+6. Check whether cache hit ratio or result size changed.
+7. Analyze timeouts/retries to see if retries are amplifying load.
+8. Bound/constrain concurrency or optimize query/index based on evidence.
+9. Measure recovery and verify business freshness SLOs are still met.
 
-Không đổi tất cả query sang `NOT_BOUNDED` chỉ để giảm latency nếu endpoint bắt buộc đọc sau ghi. Không tăng concurrency permit liên tục vì thấy waiting cao: nếu server đang saturation, điều đó có thể làm lỗi nặng hơn.
+Do not switch all queries to `NOT_BOUNDED` solely to lower latency if the endpoint requires read-after-write. Do not keep raising concurrency permits just because waiting is high: if the server is saturated, that can worsen failures.
 
-## 28. Runbook: đọc thứ tự Traffic → Errors → Latency → Saturation
+## 28. Runbook: Read in Order Traffic → Errors → Latency → Saturation
 
 ~~~mermaid
 flowchart TD
-    A["Couchbase API chậm hoặc timeout"] --> B["Đo traffic/rate theo KV và Query"]
-    B --> C{"Error rate tăng?"}
-    C -->|Có| D["Phân loại timeout, RBAC, CAS, network, query error"]
-    C -->|Không| E["Xem p95/p99 và count"]
+    A["Couchbase API slow or timing out"] --> B["Measure traffic/rate across KV and Query"]
+    B --> C{"Error rate rising?"}
+    C -->|Yes| D["Classify timeouts, RBAC, CAS, network, query errors"]
+    C -->|No| E["Check p95/p99 and counts"]
     D --> E
-    E --> F{"App admission waiting/inflight tăng?"}
-    F -->|Có| G["Kiểm tra gate, SDK latency và retry"]
-    F -->|Không| H["Kiểm tra Query/Index/SDK/server timeline"]
-    G --> I["Tách server queued requests và Index backlog"]
+    E --> F{"App admission waiting/inflight rising?"}
+    F -->|Yes| G["Inspect gate, SDK latency, and retries"]
+    F -->|No| H["Inspect Query/Index/SDK/server timeline"]
+    G --> I["Separate server queued requests and Index backlog"]
     H --> I
-    I --> J["Đối chiếu EXPLAIN, cache, consistency, payload"]
-    J --> K["Khắc phục nguyên nhân và đo recovery"]
+    I --> J["Check EXPLAIN, cache, consistency, payload"]
+    J --> K["Fix root cause and measure recovery"]
 ~~~
 
-**Runbook thực tế:**
+**Practical runbook:**
 
-1. Xác định phạm vi: chỉ một route, một pod, một operation hay toàn cluster?
-2. Đặt cùng time window cho HTTP latency, application Timers, SDK/client và server metrics.
-3. So request rate và error rate; không chỉ nhìn p99.
-4. Với lỗi, phân loại not-found, timeout, CAS conflict, RBAC, unavailable, cancellation.
-5. Với latency KV, xem Data/transport/SDK retries và payload.
-6. Với SQL++, xem query shape, plan, GSI, result size, consistency và server queue.
-7. Đọc in-flight và **waiting** theo đúng ranh giới ứng dụng instrument.
-8. Đọc SDK pending và Query queued chỉ khi version/metrics thực sự có, không tự suy từ app gauge.
-9. Tách Index mutation backlog khỏi Query request backlog.
-10. Kiểm tra retry storm, client cancellation và queueing ở app.
-11. Đánh giá circuit breaker, load shedding, concurrency limit và pagination.
-12. Sau thay đổi, đo lại throughput, p95/p99, error rate, queue depth và freshness SLO.
-13. Lưu query plan/topology/version và các giới hạn kết luận.
-14. Tắt logging DEBUG/TRACE nếu đã bật để điều tra.
+1. Scope the incident: one route, one pod, one operation, or the whole cluster?
+2. Align the time window across HTTP latency, app Timers, SDK/client, and server metrics.
+3. Compare request rate and error rate; never look only at p99.
+4. For errors, classify not-found, timeout, CAS conflict, RBAC, unavailable, cancellation.
+5. For KV latency, check Data/transport/SDK retries and payload size.
+6. For SQL++, check query shape, plan, GSI, result size, consistency, and server queues.
+7. Read in-flight and **waiting** strictly according to the boundaries your app instrumented.
+8. Read SDK pending and Query queued only if your version/metrics truly provide them; never extrapolate them from app gauges.
+9. Separate Index mutation backlog from Query request backlog.
+10. Check retry storms, client cancellations, and app-level queueing.
+11. Evaluate circuit breakers, load shedding, concurrency limits, and pagination.
+12. After changes, re-measure throughput, p95/p99, error rate, queue depth, and freshness SLOs.
+13. Document query plans/topology/versions and conclusion boundaries.
+14. Disable DEBUG/TRACE logging if enabled during investigation.
 
-## 29. Liên hệ CAS, durability, TTL và transaction
+## 29. Interaction with CAS, Durability, TTL, and Transactions
 
-Đây là các yếu tố làm thay đổi cách diễn giải metrics, nhưng **không phải cùng một phép đo**.
+These factors alter how metrics should be interpreted, even though they are **not the same measurement**.
 
-### 29.1. CAS conflict có thể làm latency/app retries tăng
+### 29.1. CAS Conflicts Can Raise Latency and App Retries
 
-`@Version` trong Spring Data Couchbase dùng optimistic locking theo CAS. Nếu nhiều writer cạnh tranh, `save` có thể gặp conflict. Retry ở ứng dụng (khi hợp lý) làm nhiều KV attempts hơn số logical business requests. Đo **attempt count** và **logical request latency** riêng để không nhầm lưu lượng.
+`@Version` in Spring Data Couchbase uses CAS optimistic locking. When multiple writers contend, `save` can hit conflicts. Application retries (when appropriate) generate more KV attempts than logical business requests. Measure **attempt count** and **logical request latency** separately so traffic is not misread.
 
-### 29.2. Durability làm thay đổi write acknowledgement
+### 29.2. Durability Changes Write Acknowledgment
 
-KV mutation dùng durability level khác nhau có thể có latency profile khác. So sánh benchmark chỉ có ý nghĩa khi ghi rõ durability options; write timeout ambiguous không tự được xem là “mutation chưa chạy”.
+KV mutations with different durability levels exhibit different latency profiles. Benchmark comparisons are only meaningful when durability options are stated; an ambiguous write timeout cannot automatically be treated as “mutation did not run”.
 
-### 29.3. TTL/expiry ảnh hưởng data availability
+### 29.3. TTL/Expiry Affects Data Availability
 
-Document expired có thể trả not-found dù cluster khỏe. Phân loại missing key theo domain; không biến hàng nghìn expiry hợp lệ thành availability outage.
+Expired documents return not-found even when the cluster is healthy. Classify missing keys by domain; do not turn thousands of legitimate expirations into an availability outage.
 
-### 29.4. Transaction là nhiều hoạt động liên quan
+### 29.4. Transactions Span Multiple Coordinated Operations
 
-Một transaction có thể gồm reads/writes/retries, commit và cleanup. Latency transaction khác latency một KV operation, và transaction retry có thể tăng số SDK calls. Cần spans/counters ở mức logical transaction, không chỉ per-KV Timer.
+A transaction may involve reads/writes/retries, commit, and cleanup. Transaction latency differs from single-KV operation latency, and transaction retries can multiply SDK calls. Track spans/counters at the logical transaction level, not only per-KV Timers.
 
-### 29.5. Secondary index freshness không đồng nghĩa health
+### 29.5. Secondary Index Freshness Does Not Equal Health
 
-Một GSI online có thể còn backlog và query NOT_BOUNDED trả danh sách chưa mới. `REQUEST_PLUS` có thể chờ index và ảnh hưởng p99; đó là đánh đổi giữa freshness và latency cần đo rõ.
+An online GSI can still have a backlog, causing `NOT_BOUNDED` queries to return stale lists. `REQUEST_PLUS` may wait on the index and affect p99; that is a freshness-vs-latency trade-off that must be measured explicitly.
 
-## 30. Lỗi thiết kế metrics thường gặp
+## 30. Common Metric Design Mistakes
 
-1. Đo mọi thao tác bằng một histogram Couchbase chung, che khác biệt KV và SQL++.
-2. Đặt cùng tên `latency` cho HTTP, SDK và server mà không ghi ranh giới.
-3. Ghi `System.currentTimeMillis()` cho duration ngắn rồi bị ảnh hưởng clock shifts.
-4. Bật percentiles mà không xét đủ sample count/histogram bucket resolution.
-5. Lấy trung bình p99 từ nhiều pod.
-6. Loại timeout khỏi latency report nhưng không báo error rate.
-7. Coi empty SQL++ rows là một lỗi DB.
-8. Coi KV not-found do TTL là Data Service DOWN.
-9. Gộp CAS conflict hợp lệ với transport error.
-10. Coi mọi write timeout nghĩa server chưa ghi.
-11. Gắn documentId/customerId/raw SQL++ vào tags.
-12. Gọi in-flight là pending SDK, dù wrapper đếm cả active operations.
-13. Coi Index mutation backlog là số Query requests đang đợi.
-14. Không đo application admission waiting/rejected dù có concurrency limit.
-15. Dùng rate từ Gauge như Counter hoặc đọc Counter thô thành QPS.
-16. Gắn `REQUEST_PLUS` vào mọi health query rồi than Query p99 cao.
-17. So query có LIMIT 20 với query trả 50.000 rows.
-18. Không warm-up SDK rồi suy cold-start latency là steady-state.
-19. Tự tạo hàng nghìn probes và làm Query/Index Service quá tải.
-20. Không phân biệt nested instrumentation làm đếm hai lần.
-21. Không xác minh tên metrics SDK thực sự tồn tại trong version.
-22. Tạo manual metrics nhưng không kiểm thử error/cancellation cleanup.
-23. Dùng blocking code trong Reactor event loop để “đo cho đơn giản”.
-24. Không ghi index plan, dataset, topology, concurrency và timeout budget.
-25. Bật tracing/logging quá sâu không có sampling, tăng overhead benchmark.
-26. Đặt alerts trên một mẫu p99 rất ít requests.
-27. Không đo recovery khi giảm tải.
-28. Trả 200/danh sách rỗng sau timeout khiến error metric sai lệch.
+1. Measuring every operation with one generic Couchbase histogram, hiding KV vs. SQL++ differences.
+2. Naming HTTP, SDK, and server durations all `latency` without stating boundaries.
+3. Using `System.currentTimeMillis()` for short durations, suffering from clock shifts.
+4. Enabling percentiles without sufficient sample counts or histogram bucket resolution.
+5. Averaging p99 across multiple pods.
+6. Dropping timeouts from latency reports while omitting error rates.
+7. Treating empty SQL++ row sets as DB errors.
+8. Treating TTL-induced KV not-found as Data Service DOWN.
+9. Mixing valid CAS conflicts with transport errors.
+10. Assuming every write timeout means the server did not write.
+11. Putting `documentId`/`customerId`/raw SQL++ into tags.
+12. Calling wrapper in-flight “SDK pending”, even though it counts active operations.
+13. Treating Index mutation backlog as queued Query requests.
+14. Failing to measure app admission waiting/rejected despite having concurrency limits.
+15. Applying `rate()` to a Gauge like a Counter, or reading raw Counters as QPS.
+16. Putting `REQUEST_PLUS` on every health query and complaining about high Query p99.
+17. Comparing a `LIMIT 20` query against a query returning 50,000 rows.
+18. Skipping SDK warm-up and treating cold-start latency as steady-state.
+19. Spawning thousands of probes and overloading Query/Index Service.
+20. Overlooking nested instrumentation that double-counts operations.
+21. Assuming SDK metric names exist without checking the exact version.
+22. Creating manual metrics without testing error/cancellation cleanup.
+23. Calling blocking code on the Reactor event loop “to keep measurement simple”.
+24. Omitting index plans, dataset details, topology, concurrency, and timeout budgets.
+25. Enabling deep tracing/logging without sampling, skewing benchmark overhead.
+26. Alerting on p99 computed from a tiny handful of requests.
+27. Not measuring recovery after load drops.
+28. Returning 200 / empty list after timeouts, distorting error metrics.
 
-## 31. Bài tập tình huống
+## 31. Case Exercises
 
-### A. In-flight tăng nhưng waiting bằng 0
+### A. In-Flight Rises While Waiting Stays at 0
 
-Có thể đã đạt saturation không?
+Can the system still be saturated?
 
-**Gợi ý:** Có thể. Queue có thể không tồn tại, gate đã cho phép mọi operation vào SDK hoặc đang fail-fast. Kiểm tra concurrency, rejected counter, SDK latency và server load.
+**Hint:** Yes. There may be no queue, the gate may have admitted everything into the SDK, or it may be failing fast. Check concurrency, rejected counters, SDK latency, and server load.
 
-### B. SQL++ p99 tăng còn KV p99 ổn
+### B. SQL++ p99 Rises While KV p99 Stays Flat
 
-Có thể kết luận Couchbase cluster toàn bộ down?
+Can you conclude the whole Couchbase cluster is down?
 
-**Gợi ý:** Không. Kiểm tra Query Service, GSI, query plan, result size và consistency wait. Data Service KV có thể còn hoạt động.
+**Hint:** No. Check Query Service, GSI, query plans, result sizes, and consistency waits. Data Service KV may still be working fine.
 
-### C. Histogram success đẹp nhưng timeout rate tăng
+### C. Success Histogram Looks Good Yet Timeout Rate Climbs
 
-SLO có thể được coi là đạt?
+Can the SLO be considered met?
 
-**Gợi ý:** Chưa. Latency report trên success samples không loại trừ lỗi lớn. Phải báo tỷ lệ timeout/error và scope của mẫu.
+**Hint:** No. Latency reported on successful samples does not excuse widespread errors. Always report timeout/error rates and sample scope.
 
-### D. GSI mutation backlog cao
+### D. GSI Mutation Backlog Is High
 
-Đây có phải Query request queue đang dài?
+Does that mean the Query request queue is long?
 
-**Gợi ý:** Không. Backlog index là mutation updates chờ áp dụng; Query queue là query requests đang chờ xử lý. Đo riêng.
+**Hint:** No. Index backlog is pending mutation updates; Query queue is waiting query requests. Measure separately.
 
-### E. Sử dụng `@Version` thấy nhiều conflict
+### E. Using `@Version` Shows Many Conflicts
 
-Conflict có phải luôn là Data Service unavailable?
+Are conflicts always Data Service unavailability?
 
-**Gợi ý:** Không. Có thể do cạnh tranh cập nhật và là expected control flow. Phân loại để phân tích contentions/business policy.
+**Hint:** No. They can stem from concurrent write contention and be expected control flow. Classify them to analyze contention/business policies.
 
-### F. Reactive `Mono` tạo trước 500 ms mới subscribe
+### F. Reactive `Mono` Created 500 ms Before Subscription
 
-Đo latency từ lúc tạo `Mono` có đúng SDK operation duration?
+Does measuring from `Mono` creation give accurate SDK operation duration?
 
-**Gợi ý:** Không. Đặt sample tại subscription/`defer`; xác định first-row/terminal time và cancellation.
+**Hint:** No. Start the sample at subscription/`defer`; define first-row/terminal time and cancellation.
 
-### G. Hai instance có p99 khác nhau
+### G. Two Instances Have Different p99s
 
-Có thể lấy average hai p99 thành fleet p99?
+Can you average the two p99 values to get fleet p99?
 
-**Gợi ý:** Không. Hãy tổng hợp histogram buckets nếu có, với label/window/bucket tương thích; không lấy trung bình quantiles.
+**Hint:** No. Aggregate compatible histogram buckets if available (matching labels/windows/buckets); never average quantiles.
 
-### H. Metadata labels có mỗi Order UUID
+### H. Metric Labels Include Every Order UUID
 
-Điều gì xảy ra?
+What happens?
 
-**Gợi ý:** High cardinality làm metric series bùng nổ, tăng chi phí và nguy cơ lộ dữ liệu. Dùng service/operation/query-shape hữu hạn.
+**Hint:** High cardinality explodes metric series, raises costs, and risks data exposure. Use finite service/operation/query-shape labels.
 
-### I. Mỗi request lịch sử gọi `REQUEST_PLUS`
+### I. Every History Request Uses `REQUEST_PLUS`
 
-Tại sao latency có thể tăng khi write rate cao?
+Why can latency jump when write rates rise?
 
-**Gợi ý:** Query có thể chờ GSI bắt kịp mutation. Đo backlog, consistency wait và business freshness SLO trước khi thay policy.
+**Hint:** Queries may wait for the GSI to catch up with mutations. Measure backlog, consistency wait, and business freshness SLOs before changing policy.
 
-### J. Benchmark tải tăng, generator gửi request mới chỉ sau response
+### J. Load Test Ramps Up, Generator Sends Next Request Only After Response
 
-Có thể đánh giá latency ở arrival rate cố định không?
+Can this evaluate latency at a fixed arrival rate?
 
-**Gợi ý:** Có nguy cơ coordinated omission; cần hiểu open-loop/closed-loop và ghi actual throughput, pending, errors, latency theo workload.
+**Hint:** There is a risk of coordinated omission; understand open-loop vs. closed-loop models and record actual throughput, pending work, errors, and latency per workload.
 
-## 32. Checklist trước khi triển khai production
+## 32. Production Deployment Checklist
 
-- [ ] Đã định nghĩa rõ ranh giới đo HTTP, app service, SDK và Couchbase Server?
-- [ ] KV get/insert/replace và SQL++ query có meter riêng theo operation?
-- [ ] Query shapes và index plan được ghi trong benchmark?
-- [ ] Timer dùng monotonic duration, có count và histogram hợp lý?
-- [ ] p95/p99 có sample count, window, bucket resolution rõ?
-- [ ] Không tính trung bình percentiles của từng pod?
-- [ ] Error rate có mẫu số và policy not-found/conflict/cancel rõ?
-- [ ] Write timeout ambiguous được ghi và xử lý idempotency?
-- [ ] Counter được tính rate, Gauge được xem là snapshot?
-- [ ] In-flight và waiting được đặt tên theo đúng vị trí instrument?
-- [ ] Không nhầm app queue, SDK pending, Query queue, Index backlog?
-- [ ] Admission gate có metrics waiting, accepted/rejected và bounded timeout?
-- [ ] Không truyền document ID/customer ID/raw query vào metric tags?
-- [ ] Đã kiểm tra Micrometer/SDK meters thực sự tồn tại theo phiên bản?
-- [ ] Prometheus endpoint được bảo vệ đúng network/RBAC?
-- [ ] Query consistency mode và result size được gắn với từng nhóm workload?
-- [ ] HTTP/SDK/server metrics đồng bộ time window và thời gian quan sát?
-- [ ] Có trace/correlation xuyên Controller → Repository/Template → SDK?
-- [ ] Reactive instrumentation bắt đầu tại subscription, kết thúc ở terminal signal?
-- [ ] Reactive cancellation/retry có scope và status được định nghĩa?
-- [ ] Không block Reactor event loop hoặc gây overload bằng load generator?
-- [ ] Dashboard có traffic, errors, latency, saturation và freshness?
-- [ ] Alerts yêu cầu đủ samples/vi phạm kéo dài, không chỉ một spike?
-- [ ] Có cảnh báo Query Index backlog riêng với Query queue?
-- [ ] Benchmark có warm-up, workload matrix, recovery và limits?
-- [ ] Unit tests có success/error/in-flight cleanup?
-- [ ] Integration test dùng cluster lab, fixture riêng, cleanup có kế hoạch?
-- [ ] CAS, durability, TTL, transaction được tính đúng khi diễn giải metrics?
-- [ ] Runbook nêu rõ trách nhiệm on-call và phương án khôi phục?
+- [ ] Clearly defined measurement boundaries for HTTP, app service, SDK, and Couchbase Server?
+- [ ] Separate operation-tagged meters for KV get/insert/replace and SQL++ queries?
+- [ ] Query shapes and index plans documented in benchmarks?
+- [ ] Timers use monotonic duration with sensible counts and histograms?
+- [ ] p95/p99 include clear sample counts, windows, and bucket resolution?
+- [ ] Avoided averaging per-pod percentiles?
+- [ ] Error rates have clear denominators and not-found/conflict/cancel policies?
+- [ ] Ambiguous write timeouts logged with idempotency handling?
+- [ ] Counters evaluated with rates, and Gauges treated as snapshots?
+- [ ] In-flight and waiting named strictly for the instrumented boundary?
+- [ ] Avoided confusing app queues, SDK pending, Query queues, and Index backlogs?
+- [ ] Admission gates expose waiting, accepted/rejected metrics, and bounded timeouts?
+- [ ] Excluded document IDs, customer IDs, and raw queries from metric tags?
+- [ ] Verified which Micrometer/SDK meters actually exist in your version?
+- [ ] Prometheus endpoints secured by network policies and RBAC?
+- [ ] Query consistency modes and result sizes tracked per workload group?
+- [ ] Time windows and clocks aligned across HTTP/SDK/server metrics?
+- [ ] Trace/correlation spans Controller → Repository/Template → SDK?
+- [ ] Reactive instrumentation starts on subscription and ends on terminal signals?
+- [ ] Reactive cancellations/retries have defined scopes and outcomes?
+- [ ] Avoided blocking the Reactor event loop or overloading via load generators?
+- [ ] Dashboards include traffic, errors, latency, saturation, and freshness?
+- [ ] Alerts require sufficient samples/sustained violations rather than single spikes?
+- [ ] Separate alerts for Query Index backlog vs. Query queues?
+- [ ] Benchmarks cover warm-up, workload matrix, recovery, and limits?
+- [ ] Unit tests cover success/error/in-flight cleanup?
+- [ ] Integration tests use a lab cluster, isolated fixtures, and planned cleanup?
+- [ ] CAS, durability, TTL, and transactions accounted for when interpreting metrics?
+- [ ] Runbooks clearly specify on-call responsibilities and recovery procedures?
 
-## 33. Kết luận
+## 33. Conclusion
 
-**Đo độ trễ Key-Value, truy vấn, lỗi và số thao tác đang chờ là bài toán định nghĩa phạm vi trước khi chọn công cụ.** Một Timer quanh Repository, một histogram trong SDK, một chỉ số Query Service và một queue gauge của ứng dụng có thể cùng nói về một HTTP request nhưng không mô tả cùng ranh giới. Nếu không tách rõ, việc tối ưu rất dễ đi sai hướng: tăng permits khi server đã nghẽn, đổi `REQUEST_PLUS` chỉ để giảm p99 mà làm sai freshness contract, hoặc restart pod vì GSI đang backlog.
+**Measuring Key-Value latency, query latency, errors, and pending operations starts with defining boundaries before picking tools.** A Timer around a Repository, an SDK histogram, a Query Service counter, and an application queue gauge may all describe the same HTTP request while measuring different boundaries. Without clear separation, optimization easily goes wrong: raising permits when the server is saturated, dropping `REQUEST_PLUS` solely to lower p99 at the expense of freshness contracts, or restarting pods because a GSI has backlog.
 
-Trong **Spring Data Couchbase**, hãy đo **KV và SQL++ riêng**, gắn **operation/query-shape/outcome** bằng labels hữu hạn, dùng **Timer/histogram cho latency, Counter cho events, Gauge cho in-flight/waiting**, và kết hợp SDK/server metrics với tracing để biết thời gian ở đâu. Phân biệt **application admission queue, SDK pending requests, Query Service queued requests và Index mutation backlog**; đo cả p95/p99 lẫn timeout, retry, cancellation, CAS conflict và recovery.
+In **Spring Data Couchbase**, measure **KV and SQL++ separately**, attach bounded **operation/query-shape/outcome** labels, use **Timers/histograms for latency, Counters for events, and Gauges for in-flight/waiting**, and combine SDK/server metrics with tracing to see where time goes. Distinguish **application admission queues, SDK pending requests, Query Service queued requests, and Index mutation backlogs**; track p95/p99 alongside timeouts, retries, cancellations, CAS conflicts, and recovery.
 
-Một dashboard tốt không chỉ cho thấy hệ thống “đang chậm”, mà giúp trả lời **đường nào chậm, có bao nhiêu thao tác bị ảnh hưởng, đang chờ ở tầng nào, tại sao và hành động nào cải thiện SLO mà vẫn giữ tính đúng đắn**.
+A great dashboard does more than show the system is “slow”—it tells you **which path is slow, how many operations are affected, which layer they are waiting in, why, and which action improves SLOs while preserving correctness**.

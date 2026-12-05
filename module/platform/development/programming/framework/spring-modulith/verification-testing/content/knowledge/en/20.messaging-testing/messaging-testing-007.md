@@ -1,37 +1,37 @@
-# Kiểm tra retry, error channel và dead letter trong Spring Modulith
+# Testing Retries, Error Channels, and Dead Letters in Spring Modulith
 
-## 1. Mục tiêu: kiểm chứng cả đường thành công lẫn đường lỗi của messaging
+## 1. Goal: Verify Both the Happy Path and Error Paths of Messaging
 
-Trong chương **Messaging testing** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`, một module có thể phát domain event, một adapter chuyển event sang Kafka hoặc RabbitMQ, rồi consumer của module khác xử lý message. Luồng bình thường có thể chạy đúng nhưng hệ thống vẫn mất dữ liệu, xử lý trùng hoặc mắc kẹt khi gặp một message lỗi.
+In the **Messaging testing** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` course, a module may publish a domain event, an adapter translates it to Kafka or RabbitMQ, and another module's consumer processes the message. The normal flow may work cleanly while the system still loses data, processes duplicates, or gets stuck when encountering a bad message.
 
-Ví dụ: module `ordering` phát yêu cầu giữ tồn kho; module `inventory` nhận message và gọi `ReservationService`. Lúc database tạm không sẵn sàng, consumer cần thử lại theo chính sách. Nếu message chứa số lượng không hợp lệ, thử mãi cũng không có ích; message nên được từ chối và chuyển tới nơi có thể điều tra. Trong một hệ thống sử dụng Spring Integration, lỗi có thể còn được chuyển thành `ErrorMessage` trên một **error channel**.
+For example: the `ordering` module publishes an inventory reservation request; the `inventory` module receives the message and calls `ReservationService`. When the database is temporarily unavailable, the consumer must retry per policy. If the message carries an invalid quantity, retrying forever does no good; the message should be rejected and routed where it can be investigated. In a system using Spring Integration, errors may also be routed as an `ErrorMessage` onto an **error channel**.
 
-**Câu hỏi cần trả lời bằng test không chỉ là “consumer nhận được message chưa?”, mà còn là:**
+**Questions tests must answer are not just “did the consumer receive the message?”, but also:**
 
-- Khi xử lý thất bại tạm thời, có thực sự **retry** đúng số lần/backoff không?
-- Khi lỗi là vĩnh viễn, có tránh retry vô ích không?
-- Khi không thể xử lý, message có tới **dead-letter destination** với dữ liệu và thông tin lỗi đủ để điều tra không?
-- Khi một bước dùng **error channel**, lỗi có được định tuyến tới kênh đã khai báo, thay vì chỉ được ghi log?
-- Sau retry hoặc redelivery, tác động nghiệp vụ có bị thực hiện **hai lần** không?
-- Các bài test lỗi có chạy trong CI và làm required check thất bại khi hành vi sai không?
+- When processing fails transiently, does it genuinely **retry** the right number of times with the right backoff?
+- When an error is permanent, does it avoid pointless retries?
+- When unprocessable, does the message reach the **dead-letter destination** with enough payload and error metadata to investigate?
+- When a step uses an **error channel**, are errors routed to the declared channel instead of merely logged?
+- After retries or redelivery, is the business effect executed **twice**?
+- Do error tests run in CI and fail required checks when behavior is wrong?
 
-Bài này kết hợp kiểm chứng ranh giới tĩnh bằng `ApplicationModules.verify()`, kiểm thử module bằng `@ApplicationModuleTest`, kiểm thử sự kiện, database và tích hợp broker. **`verify()` bảo vệ kiến trúc; các test retry/error/dead letter bảo vệ hành vi lỗi tại runtime.**
+This lesson combines static boundary verification via `ApplicationModules.verify()`, module testing via `@ApplicationModuleTest`, event testing, database testing, and broker integration testing. **`verify()` protects architecture; retry/error/dead-letter tests protect runtime error behavior.**
 
-## 2. Ba khái niệm phải phân biệt
+## 2. Three Concepts to Distinguish
 
-| Cơ chế | Mục đích | Khi nào sử dụng | Điều cần assert |
+| Mechanism | Purpose | When Used | What to Assert |
 | --- | --- | --- | --- |
-| **Retry** | Thử xử lý lại sau lỗi có thể khắc phục | Database timeout, dịch vụ ngoài tạm lỗi, lock contention | Số lần thử, backoff, kết quả cuối, không gây tác dụng phụ trùng |
-| **Error channel** | Chuyển lỗi thành một message theo kênh xử lý lỗi của integration flow | Spring Integration hoặc framework messaging có cơ chế error channel được cấu hình | `ErrorMessage` tới đúng channel/handler, giữ được nguyên nhân và context |
-| **Dead letter (DLT/DLQ)** | Cô lập record không xử lý được để điều tra hoặc xử lý lại có kiểm soát | Dữ liệu vi phạm contract, lỗi vượt số lần retry, message độc hại | Record tới đúng dead-letter destination, payload/headers/correlation đúng |
+| **Retry** | Re-attempt processing after recoverable errors | Database timeout, temporary external outage, lock contention | Attempt count, backoff, final outcome, no duplicate side effects |
+| **Error channel** | Route an error as a message onto an integration flow's error-handling channel | Spring Integration or messaging framework with configured error channel | `ErrorMessage` reaches the right channel/handler with cause and context preserved |
+| **Dead letter (DLT/DLQ)** | Isolate unprocessable records for investigation or controlled replay | Contract-violating data, retries exhausted, poison messages | Record arrives at dead-letter destination with right payload/headers/correlation |
 
-Trong Spring Kafka, cơ chế thường dùng cho consumer lỗi là `DefaultErrorHandler` và `DeadLetterPublishingRecoverer`. **Điều đó không tự tạo một Spring Integration `errorChannel`**. Ngược lại, một `MessageChannel` nhận lỗi **không mặc nhiên làm Kafka record được publish sang DLT**.
+In Spring Kafka, the common mechanism for consumer errors is `DefaultErrorHandler` and `DeadLetterPublishingRecoverer`. **That does not automatically create a Spring Integration `errorChannel`**. Conversely, a `MessageChannel` receiving errors **does not automatically publish Kafka records to a DLT**.
 
-**Dead-letter topic** (Kafka) và **dead-letter queue** (RabbitMQ) cùng phục vụ mục tiêu cô lập lỗi nhưng có semantics, cách định tuyến và cơ chế acknowledgment khác nhau. Không nên gọi tất cả là “error channel”.
+A **dead-letter topic** (Kafka) and **dead-letter queue** (RabbitMQ) share the goal of isolating errors, yet have different semantics, routing, and acknowledgment mechanisms. Never lump them all together as an “error channel”.
 
-## 3. Thiết kế luồng lỗi theo boundary
+## 3. Designing Error Flows by Boundary
 
-Giả sử ứng dụng có các module:
+Suppose the application has these modules:
 
 ```text
 com.acme.shop
@@ -48,31 +48,31 @@ com.acme.shop
         └── ReservationKafkaErrorConfiguration.java
 ```
 
-Một message đi từ Kafka vào module `inventory`:
+A message flows from Kafka into the `inventory` module:
 
 ```mermaid
 flowchart TD
-    PRODUCER["Producer gửi InventoryReservationRequested"] --> BROKER[("Kafka: inventory.reserve.v1")]
-    BROKER --> LISTENER["Kafka listener thuộc inventory"]
-    LISTENER --> PROCESS{"Xử lý thành công?"}
-    PROCESS -->|"Có"| DONE["Tác động nghiệp vụ hoàn tất"]
-    PROCESS -->|"Không"| CLASSIFY{"Lỗi có nên retry?"}
-    CLASSIFY -->|"Tạm thời"| RETRY["Retry có backoff và giới hạn"]
+    PRODUCER["Producer sends InventoryReservationRequested"] --> BROKER[("Kafka: inventory.reserve.v1")]
+    BROKER --> LISTENER["inventory Kafka listener"]
+    LISTENER --> PROCESS{"Processing succeeded?"}
+    PROCESS -->|"Yes"| DONE["Business effect completed"]
+    PROCESS -->|"No"| CLASSIFY{"Should error be retried?"}
+    CLASSIFY -->|"Transient"| RETRY["Retry with backoff and limit"]
     RETRY --> LISTENER
-    CLASSIFY -->|"Không retry / hết lượt"| RECOVER["DeadLetterPublishingRecoverer"]
+    CLASSIFY -->|"Non-retryable / exhausted"| RECOVER["DeadLetterPublishingRecoverer"]
     RECOVER --> DLT[("Kafka: inventory.reserve.v1.DLT")]
-    DLT --> OPERATE["Điều tra, sửa, replay có kiểm soát"]
+    DLT --> OPERATE["Investigate, fix, controlled replay"]
 ```
 
-Đây là một **chính sách mẫu**, không phải hành vi mặc định bất biến của mọi ứng dụng Spring Kafka. Một số cấu hình dùng retry topic riêng, retry trong container, retry tại use case hoặc kết hợp nhiều tầng. Phải xác định chính xác **ai retry, retry cái gì, và khi nào coi record đã được xử lý hoặc recover**.
+This is a **sample policy**, not an immutable default for every Spring Kafka application. Some setups use dedicated retry topics, container retries, use-case retries, or a combination across layers. Explicitly define **who retries, what gets retried, and when a record counts as processed or recovered**.
 
-### Phân biệt đường event nội bộ và đường broker
+### Distinguishing Internal Event Paths from Broker Paths
 
-`ordering` có thể dùng `ApplicationEventPublisher` để phát `OrderConfirmed`. Adapter externalization đẩy một transport message lên Kafka. `@ApplicationModuleTest` và `Scenario` có thể kiểm tra event nội bộ, nhưng **không chứng minh Kafka consumer đã retry hoặc ghi DLT**. Những hành vi ấy đòi hỏi test đúng error handler/broker.
+`ordering` can use `ApplicationEventPublisher` to emit `OrderConfirmed`. An externalization adapter pushes a transport message onto Kafka. `@ApplicationModuleTest` and `Scenario` can test internal events, but **do not prove the Kafka consumer retried or wrote to the DLT**. Those behaviors require testing the real error handler/broker.
 
-## 4. Định nghĩa hợp đồng message và lỗi nghiệp vụ
+## 4. Defining Message Contracts and Business Errors
 
-Ví dụ public transport contract trong `messaging`:
+Example public transport contract in `messaging`:
 
 ```java
 // messaging/InventoryReservationRequested.java
@@ -89,9 +89,9 @@ public record InventoryReservationRequested(
 }
 ```
 
-Mỗi event mang `eventId` riêng để hỗ trợ truy vết và idempotency. `orderId` liên kết message với đơn hàng; `sku` và `quantity` mô tả nghiệp vụ giữ tồn kho.
+Each event carries a distinct `eventId` to support tracing and idempotency. `orderId` links the message to the order; `sku` and `quantity` describe inventory reservation.
 
-Lỗi đầu vào **không thể được sửa bằng retry**:
+An input error that **cannot be fixed by retrying**:
 
 ```java
 // inventory/internal/InvalidReservationMessageException.java
@@ -106,19 +106,19 @@ class InvalidReservationMessageException
 }
 ```
 
-Lỗi tạm thời, ví dụ kết nối database bị gián đoạn, nên được thể hiện bằng exception có semantics rõ hoặc được phân loại theo exception do driver/framework phát sinh. Trong ví dụ test, `IllegalStateException` dùng để mô phỏng lỗi tạm thời **chỉ vì error handler sẽ retry nhóm lỗi này**. Hệ thống thật nên dùng exception taxonomy có chủ đích thay vì coi mọi `IllegalStateException` đều transient.
+Transient failures, such as an interrupted database connection, should be represented by exceptions with clear semantics or classified from driver/framework exceptions. In the test example, `IllegalStateException` simulates a transient error **only because the error handler will retry this group of exceptions**. Real systems should use an intentional exception taxonomy instead of treating every `IllegalStateException` as transient.
 
-### Hợp đồng nên nói rõ điều gì?
+### What Should the Contract Specify?
 
-- Payload không chứa thông tin bí mật không cần thiết.
-- `quantity` phải là số dương và `sku` không được rỗng.
-- `eventId` phải ổn định khi **cùng sự kiện được retry/redeliver**.
-- Retry không được tự sinh một payment hoặc reservation mới không tương ứng.
-- Dead-letter record phải có đủ thông tin để xác định **message gốc và nguyên nhân lỗi**, không chỉ có một dòng log.
+- Payloads contain no unnecessary secrets.
+- `quantity` must be positive and `sku` must not be blank.
+- `eventId` must remain stable when **the same event is retried/redelivered**.
+- Retries must never generate a new unmatched payment or reservation.
+- Dead-letter records must contain enough context to identify **the original message and error cause**, not merely a log line.
 
-## 5. Consumer phân biệt message sai và lỗi xử lý tạm thời
+## 5. Consumer Distinguishing Bad Messages from Transient Processing Errors
 
-Listener bên trong module `inventory`:
+Listener inside the `inventory` module:
 
 ```java
 // inventory/internal/ReservationMessageConsumer.java
@@ -162,7 +162,7 @@ class ReservationMessageConsumer {
 }
 ```
 
-Use case thuộc cùng module:
+Use case in the same module:
 
 ```java
 // inventory/internal/ReservationService.java
@@ -176,19 +176,19 @@ class ReservationService {
 
     void reserve(UUID eventId, UUID orderId,
                  String sku, int quantity) {
-        // Ví dụ rút gọn: kiểm tra duplicate eventId,
-        // cập nhật tồn kho và commit transaction.
+        // Simplified example: check duplicate eventId,
+        // update inventory, and commit transaction.
     }
 }
 ```
 
-**Lưu ý:** `ReservationService` ở trên là khung minh họa. Nó chưa thực sự ghi database hoặc chống trùng. Test Mockito với service bị mock chỉ chứng minh listener gọi đúng use case, không chứng minh reservation được lưu bền vững.
+**Note:** `ReservationService` above is an illustrative skeleton. It does not yet persist to a database or deduplicate. Mockito tests with a mocked service only prove the listener invokes the right use case, not that reservations are durably saved.
 
-`@KafkaListener` nhận message **sau bước deserialize**. Nếu JSON/Avro bị hỏng trước khi tạo được `InventoryReservationRequested`, lỗi có thể phát sinh ngay tại tầng deserializer; cần cấu hình error handling thích hợp, không mong `on(...)` được gọi với object sai.
+`@KafkaListener` receives messages **after deserialization**. If JSON/Avro is corrupted before an `InventoryReservationRequested` can be constructed, the error occurs at the deserializer layer; configure appropriate error handling rather than expecting `on(...)` to be called with a malformed object.
 
-## 6. Cấu hình retry và DLT bằng Spring Kafka
+## 6. Configuring Retries and DLT with Spring Kafka
 
-Ví dụ policy: lỗi không được đánh dấu là permanent sẽ có **lần xử lý đầu tiên và tối đa hai lần retry**, cách nhau 200 ms theo fixed backoff. `InvalidReservationMessageException` không được retry mà chuyển sang recoverer.
+Example policy: errors not marked permanent receive **an initial attempt and up to two retries**, spaced 200 ms apart via fixed backoff. `InvalidReservationMessageException` is not retried and goes straight to the recoverer.
 
 ```java
 // inventory/internal/ReservationKafkaErrorConfiguration.java
@@ -232,20 +232,20 @@ class ReservationKafkaErrorConfiguration {
 }
 ```
 
-Ở các cấu hình Spring Boot/Spring Kafka thông dụng, một bean `CommonErrorHandler` có thể được cấu hình vào listener container factory theo cơ chế auto-configuration. **Phải kiểm tra thực tế factory nào đang được `@KafkaListener` sử dụng**: nếu dự án tự khai báo nhiều `ConcurrentKafkaListenerContainerFactory`, cần gắn error handler vào **đúng factory**. Việc có bean nhưng không được factory dùng sẽ làm test không phản ánh policy mong muốn.
+In common Spring Boot/Spring Kafka setups, a `CommonErrorHandler` bean can be wired into the listener container factory by auto-configuration. **Verify which factory `@KafkaListener` actually uses**: if the project defines multiple `ConcurrentKafkaListenerContainerFactory` beans, attach the error handler to **the exact factory**. Having the bean exist without being attached to the factory causes tests not to reflect the desired policy.
 
-### Ý nghĩa `FixedBackOff(200L, 2L)`
+### Meaning of `FixedBackOff(200L, 2L)`
 
-- `200L`: độ trễ giữa các lần retry (ms) theo cấu hình backoff.
-- `2L`: **hai lần retry sau lần thử đầu tiên** đối với record đủ điều kiện retry.
-- Tối đa ba lần gọi listener trong kịch bản không có cơ chế khác thay đổi luồng.
-- Nếu tất cả lần thử vẫn lỗi, recoverer cố gửi record tới DLT.
+- `200L`: delay between retries (ms) per backoff config.
+- `2L`: **two retries after the first attempt** for retry-eligible records.
+- Up to three listener invocations when no other mechanism alters the flow.
+- If all attempts still fail, the recoverer attempts to send the record to the DLT.
 
-Không nên mô tả “2L nghĩa là chạy đúng hai lần tổng cộng”. Cũng không được coi việc gọi recoverer là bảo đảm DLT đã ghi thành công trong mọi trường hợp: producer DLT vẫn có thể lỗi, và hành vi retry/seek/ack sau recovery phụ thuộc cấu hình, phiên bản và container.
+Do not describe “2L means running twice in total”. Nor assume calling the recoverer guarantees the DLT write always succeeded: the DLT producer itself can fail, and post-recovery retry/seek/ack behavior depends on configuration, version, and container.
 
-### Chuẩn bị dead-letter topic
+### Preparing the Dead-Letter Topic
 
-Với naming ở trên, topic gốc là `inventory.reserve.v1`, DLT là `inventory.reserve.v1.DLT`. Recoverer dùng partition gốc, nên DLT phải có đủ partition tương ứng. Để ví dụ dễ kiểm chứng, cả hai topic có thể có **một partition** trong integration test.
+With the naming above, the source topic is `inventory.reserve.v1`, and the DLT is `inventory.reserve.v1.DLT`. The recoverer preserves the source partition, so the DLT must have enough matching partitions. To keep the example easy to verify, both topics can have **one partition** in integration tests.
 
 ```java
 @Bean
@@ -261,32 +261,32 @@ NewTopic reservationDltTopic() {
 }
 ```
 
-Đoạn minh họa trên cần imports `org.apache.kafka.clients.admin.NewTopic`, `org.springframework.kafka.config.TopicBuilder` và `org.springframework.context.annotation.Bean`; đặt trong một `@Configuration` hoặc `@TestConfiguration` phù hợp.
+The snippet above requires imports `org.apache.kafka.clients.admin.NewTopic`, `org.springframework.kafka.config.TopicBuilder`, and `org.springframework.context.annotation.Bean`; place them in an appropriate `@Configuration` or `@TestConfiguration`.
 
-**Spring Kafka không mặc nhiên đảm bảo tự tạo DLT topic.** Việc provision topic/queue phải do ứng dụng, hạ tầng hoặc môi trường test chịu trách nhiệm rõ ràng.
+**Spring Kafka does not automatically guarantee DLT topic creation.** Topic/queue provisioning must be explicitly handled by the application, infrastructure, or test environment.
 
-## 7. Retry khác với redelivery, và không tự bảo đảm an toàn nghiệp vụ
+## 7. Retries Differ from Redelivery, and Neither Guarantees Business Safety Alone
 
-Hai tình huống có thể khiến cùng một event được xử lý nhiều lần:
+Two situations can cause the same event to be processed multiple times:
 
-1. **Retry trong consumer error handler:** cùng record được thử xử lý lại sau exception theo backoff.
-2. **Redelivery sau restart/rebalance/ack không hoàn tất:** broker đưa lại record dù tác động nghiệp vụ có thể đã được commit.
+1. **Retries inside the consumer error handler:** the same record is retried after an exception per backoff.
+2. **Redelivery after restart/rebalance/incomplete ack:** the broker redelivers a record even though the business effect may already have committed.
 
-Từ góc nhìn nghiệp vụ, cả hai đều tạo khả năng **thực hiện tác dụng phụ nhiều lần**. Với việc giữ tồn kho hoặc thanh toán, chỉ kiểm tra số lần method được gọi không đủ.
+From a business perspective, both create the risk of **executing side effects multiple times**. For inventory reservation or payments, merely checking how many times a method was called is not enough.
 
-| Mức kiểm tra | Assertion phù hợp | Giới hạn |
+| Check Level | Suitable Assertion | Limitation |
 | --- | --- | --- |
-| Listener unit test | Input được validate, chuyển đúng tham số vào use case | Không kiểm tra error handler |
-| Retry integration | Lỗi tạm thời dẫn đến các lần gọi lại và cuối cùng thành công | Có thể mock persistence |
-| Idempotency integration | Cùng `eventId` xuất hiện nhiều lần nhưng chỉ một tác động bền vững | Cần service/database thật |
-| Recovery integration | Record lỗi đến DLT đúng định dạng và context | Không chứng minh đã replay an toàn |
-| Operation/replay test | Sửa nguyên nhân rồi đưa record trở lại luồng xử lý thành công | Cần runbook và correlation ID |
+| Listener unit test | Input validated, right arguments passed to use case | Does not test error handler |
+| Retry integration | Transient errors lead to retries and eventual success | Can mock persistence |
+| Idempotency integration | Same `eventId` arrives multiple times with only one durable effect | Requires real service/database |
+| Recovery integration | Failing record reaches DLT with right format and context | Does not prove safe replay |
+| Operation/replay test | Fix root cause and re-inject record into flow successfully | Needs runbook and correlation ID |
 
-Một consumer “retry thành công” vẫn có thể làm hệ thống sai nếu lần thử đầu tiên đã thực hiện nửa tác động bên ngoài rồi mới ném exception. Vì vậy cần xem ranh giới transaction và idempotency, không chỉ số lần retry.
+A consumer that “retries successfully” can still corrupt the system if the first attempt performed half an external side effect before throwing an exception. Therefore, inspect transaction boundaries and idempotency, not just retry counts.
 
-## 8. Unit test consumer: kiểm chứng phân loại đầu vào
+## 8. Consumer Unit Test: Verifying Input Classification
 
-Unit test không chạy Kafka container hoặc error handler. Nó tập trung vào **quy tắc validation** bên trong listener:
+Unit tests do not run a Kafka container or error handler. They focus on **validation rules** inside the listener:
 
 ```java
 // src/test/java/com/acme/shop/inventory/internal/
@@ -337,24 +337,24 @@ class ReservationMessageConsumerUnitTests {
 }
 ```
 
-Bài test chứng minh **message lỗi bị từ chối tại boundary và use case không bị gọi**. Nó **không** chứng minh Spring Kafka sẽ không retry exception này hoặc sẽ publish DLT. Đó là trách nhiệm của integration test sử dụng error handler thật.
+The test proves **invalid messages are rejected at the boundary and the use case is not called**. It **does not** prove Spring Kafka will skip retrying this exception or publish to the DLT. That is the job of integration tests using the real error handler.
 
-Không nên viết unit test kiểu gọi `consumer.on(...)` ba lần rồi tuyên bố đã kiểm thử Kafka retry: đó chỉ là ba lần gọi method bằng tay, không kiểm tra backoff, acknowledge hoặc recoverer.
+Do not write a unit test calling `consumer.on(...)` three times and claim you tested Kafka retries: that is just three manual method calls, checking neither backoff, acknowledgments, nor the recoverer.
 
-## 9. Integration test retry: lỗi tạm thời rồi phục hồi
+## 9. Retry Integration Test: Transient Failure Followed by Recovery
 
-Mục tiêu là kiểm chứng **container listener + error handler thật**. Dùng Kafka Testcontainers cho transport, nhưng mock `ReservationService` để kiểm soát chính xác lần thất bại.
+The goal is verifying the **real listener container + error handler**. Use Kafka Testcontainers for transport, while mocking `ReservationService` to deterministically control failure counts.
 
-Giả sử test đã cấu hình:
+Assume the test configures:
 
-- Spring Boot/JUnit Jupiter với `@SpringBootTest`.
-- Kafka Testcontainers, topic gốc và DLT.
-- `KafkaTemplate<Object, Object>` có JSON serializer, consumer có JSON deserializer tương thích.
-- `ReservationKafkaErrorConfiguration` được nạp và kết nối đúng `CommonErrorHandler`.
-- Một `@MockitoBean ReservationService` để điều khiển lần gọi.
-- Broker/consumer readiness phù hợp với môi trường test.
+- Spring Boot/JUnit Jupiter with `@SpringBootTest`.
+- Kafka Testcontainers, source topic, and DLT.
+- `KafkaTemplate<Object, Object>` with JSON serializer, consumer with compatible JSON deserializer.
+- `ReservationKafkaErrorConfiguration` loaded and wired as `CommonErrorHandler`.
+- A `@MockitoBean ReservationService` to script invocations.
+- Broker/consumer readiness suited to the test environment.
 
-Bài test tập trung vào đường xử lý:
+The test focuses on the processing path:
 
 ```java
 @Test
@@ -383,7 +383,7 @@ void transientFailureIsRetriedThenSucceeds() throws Exception {
 }
 ```
 
-Các import test liên quan:
+Relevant test imports:
 
 ```java
 import static org.mockito.Mockito.doNothing;
@@ -397,28 +397,28 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 ```
 
-Với `FixedBackOff(200L, 2L)` và exception được retry, ta kỳ vọng **lần đầu + hai retry**, lần thứ ba thành công. Hãy bảo đảm test không có một retry layer khác bên trong service làm số lần gọi thay đổi.
+With `FixedBackOff(200L, 2L)` and a retried exception, we expect **initial attempt + two retries**, succeeding on the third attempt. Ensure the test does not have another retry layer inside the service altering call counts.
 
-**Giới hạn quan trọng:** `verify(..., times(3))` giúp quan sát invocation, nhưng không kiểm tra database commit hay idempotency. Một test service/database thật cần khẳng định tác động nghiệp vụ cuối chỉ xảy ra một lần, đặc biệt khi lỗi được ném **sau** một phần tác động.
+**Important limitation:** `verify(..., times(3))` observes invocations, but does not check database commits or idempotency. A test with the real service/database must confirm the final business effect occurred only once, especially when exceptions can be thrown **after** partial effects.
 
-### Vì sao cần Awaitility?
+### Why Is Awaitility Needed?
 
-Kafka consumer thực thi trong listener thread, không phải thread JUnit. Phương thức `kafka.send(...).get(...)` chờ kết quả producer, **chưa chờ consumer xử lý xong**. Awaitility chờ điều kiện quan sát được với deadline, thay vì dùng `Thread.sleep(...)` tùy tiện.
+The Kafka consumer runs on a listener thread, not the JUnit thread. `kafka.send(...).get(...)` waits for the producer result, **not for the consumer to finish processing**. Awaitility waits for an observable condition with a deadline instead of arbitrary `Thread.sleep(...)` calls.
 
-## 10. Integration test dead letter: record vi phạm contract
+## 10. Dead-Letter Integration Test: Contract-Violating Records
 
-Với `InvalidReservationMessageException` được phân loại không retry, một message có `quantity = 0` nên được gửi sang DLT thay vì thử lại hai lần.
+With `InvalidReservationMessageException` classified as non-retryable, a message with `quantity = 0` should be routed to the DLT rather than retried twice.
 
-Cách kiểm chứng đáng tin:
+Reliable verification steps:
 
-1. Khởi động Kafka cùng **topic gốc và topic DLT**.
-2. Dùng một producer test gửi message sai nhưng **vẫn deserialize được**.
-3. Dùng consumer observer riêng subscribe `inventory.reserve.v1.DLT`.
-4. Đợi record có đúng `eventId`/`orderId`.
-5. Assert payload/headers và xác nhận service nghiệp vụ không bị gọi.
-6. Đảm bảo message DLT không bị một test khác tiêu thụ trước khi observer đọc.
+1. Start Kafka with both **source topic and DLT topic**.
+2. Use a test producer to send an invalid message that is **still deserializable**.
+3. Use a dedicated observer consumer subscribed to `inventory.reserve.v1.DLT`.
+4. Wait for the record with matching `eventId`/`orderId`.
+5. Assert payload/headers and confirm the business service was never invoked.
+6. Ensure DLT messages are not consumed by another test before the observer reads them.
 
-Ví dụ test body, giả định helper `dltProbe` đã subscribe DLT và có phương thức `awaitRecordFor(eventId)`:
+Example test body, assuming a helper `dltProbe` is subscribed to the DLT and provides `awaitRecordFor(eventId)`:
 
 ```java
 @Test
@@ -442,25 +442,25 @@ void permanentValidationFailureIsDeadLettered() throws Exception {
 }
 ```
 
-**`dltProbe.awaitRecordFor` là helper test minh họa, không phải API của Spring Kafka.** Có thể hiện thực bằng `KafkaConsumer.poll(Duration)` hoặc tiện ích test tương đương, với group riêng, timeout và cơ chế chờ partition assignment. Không được sao chép snippet rồi kỳ vọng helper tự tồn tại.
+**`dltProbe.awaitRecordFor` is an illustrative test helper, not a Spring Kafka API.** It can be implemented with `KafkaConsumer.poll(Duration)` or an equivalent test utility, using a dedicated group, timeout, and partition assignment wait mechanism. Never copy the snippet expecting the helper to exist automatically.
 
-Bài test đủ sức xác nhận **broker thực sự chứa record DLT**, mạnh hơn kiểm tra mock `DeadLetterPublishingRecoverer.accept(...)` được gọi.
+This test is strong enough to prove **the broker genuinely holds the DLT record**, stronger than verifying a mocked `DeadLetterPublishingRecoverer.accept(...)` call.
 
-### Kiểm tra metadata DLT
+### Checking DLT Metadata
 
-Ngoài payload, nên kiểm tra các header phù hợp mà recoverer đã ghi, ví dụ:
+Beyond payload, verify relevant headers written by the recoverer, such as:
 
-- Topic và partition nguồn.
-- Offset gốc nếu có.
-- Loại exception và thông tin lỗi.
-- Correlation/event ID ở payload hoặc header nghiệp vụ.
-- Timestamp, trace ID, tenant nếu hệ thống dùng.
+- Source topic and partition.
+- Original offset if present.
+- Exception type and error message.
+- Correlation/event ID in payload or business headers.
+- Timestamp, trace ID, tenant if used by the system.
 
-Tên và định dạng các header của Spring Kafka có thể phụ thuộc phiên bản/cấu hình. Ví dụ các hằng `KafkaHeaders.DLT_ORIGINAL_TOPIC` và `KafkaHeaders.DLT_EXCEPTION_FQCN` hữu ích khi framework có cung cấp; test nên đọc header thông qua API của phiên bản thực tế, thay vì so sánh nguyên một thông báo exception cố định.
+Spring Kafka header names and formats may depend on version/configuration. Constants like `KafkaHeaders.DLT_ORIGINAL_TOPIC` and `KafkaHeaders.DLT_EXCEPTION_FQCN` are helpful when provided by the framework; tests should read headers via the actual version's API rather than asserting an exact fixed exception message string.
 
-## 11. Một khung integration test Kafka có thể tái sử dụng
+## 11. A Reusable Kafka Integration Test Skeleton
 
-Ví dụ khung class giúp gắn test retry và DLT vào hạ tầng:
+Example skeleton class wiring retry and DLT tests to infrastructure:
 
 ```java
 // src/test/java/com/acme/shop/inventory/internal/
@@ -519,26 +519,26 @@ class ReservationFailureKafkaIT {
         }
     }
 
-    // Đặt các phương thức @Test tại đây.
+    // Place @Test methods here.
 }
 ```
 
-**Giới hạn của khung:**
+**Skeleton limitations:**
 
-- Cần Spring Kafka, Testcontainers, JUnit Jupiter và Kafka serializer/deserializer đã cấu hình; đoạn này không tự tạo đủ dependency hoặc JSON serde.
-- `@MockitoBean` phù hợp với Spring Framework 6.2+; trên phiên bản cũ hơn, dùng cơ chế thay bean tương ứng.
-- `KafkaContainer` trong package `org.testcontainers.kafka` thuộc các bản Testcontainers mới; cần đồng bộ version/image theo BOM dự án.
-- Nếu test dùng tên hậu tố `IT`, Maven Surefire có thể **không** tự chạy; cấu hình Failsafe hoặc test runner tương ứng.
-- DLT probe vẫn phải được khai báo riêng; chỉ tạo DLT topic **chưa đủ** để quan sát bản ghi.
-- Trong bài test độc lập, cần chắc chắn `@TestConfiguration` thực sự được import/nạp; có thể dùng `@Import(ReservationFailureKafkaIT.Topics.class)` theo cấu trúc test của dự án.
+- Requires configured Spring Kafka, Testcontainers, JUnit Jupiter, and Kafka serializer/deserializer; this snippet does not supply dependencies or JSON serde on its own.
+- `@MockitoBean` fits Spring Framework 6.2+; on older versions, use the matching bean-replacement mechanism.
+- `KafkaContainer` in `org.testcontainers.kafka` belongs to newer Testcontainers releases; align versions/images with your project's BOM.
+- If the test uses the `IT` suffix, Maven Surefire may **not** run it automatically; configure Failsafe or the appropriate test runner.
+- The DLT probe must still be declared separately; merely creating the DLT topic is **not enough** to observe records.
+- In standalone tests, ensure `@TestConfiguration` is actually imported/loaded; you may use `@Import(ReservationFailureKafkaIT.Topics.class)` per project structure.
 
-Khi reviewer thấy một integration test, phải kiểm tra **nó chạy thật trong CI**, không chỉ biên dịch thành công hoặc nằm trong `src/test/java`.
+When reviewers see an integration test, verify **it actually runs in CI**, not just that it compiles or sits in `src/test/java`.
 
-## 12. Lỗi deserialization xảy ra trước listener
+## 12. Deserialization Errors Occur Before the Listener
 
-Một message JSON có format sai có thể không tạo được object `InventoryReservationRequested`. Do lỗi phát sinh trước khi listener method nhận payload, một unit test gọi `on(...)` với object không hợp lệ **không đủ**.
+A malformed JSON message may fail to construct an `InventoryReservationRequested` object. Because the error happens before the listener method receives a payload, a unit test calling `on(...)` with an invalid object **is not enough**.
 
-Trong Spring Kafka, có thể dùng `ErrorHandlingDeserializer` bọc deserializer thật để đưa thông tin lỗi qua cơ chế container:
+In Spring Kafka, `ErrorHandlingDeserializer` can wrap the real deserializer to surface error metadata through container mechanisms:
 
 ```yaml
 spring:
@@ -552,24 +552,24 @@ spring:
         spring.json.trusted.packages: com.acme.shop.messaging
 ```
 
-Đây là cấu hình minh họa dành cho consumer JSON; các option type header, trusted packages và serializer khác cần được thống nhất với producer thực tế.
+This is an illustrative JSON consumer config; type headers, trusted packages, and other serializer options must match the real producer.
 
-**Không tự động suy ra message bytes hỏng sẽ tới DLT bằng cùng một `KafkaTemplate<Object,Object>` JSON serializer.** Recoverer có thể cần một Kafka producer hỗ trợ **raw byte[]** cho record lỗi deserialization, hoặc cấu hình phân nhánh serializer phù hợp. Cần integration test **gửi bytes sai thật** và assert DLT có payload/headers kỳ vọng.
+**Do not automatically assume malformed message bytes will reach the DLT through the same JSON-serializing `KafkaTemplate<Object,Object>`.** The recoverer may require a Kafka producer supporting **raw `byte[]`** for deserialization-failed records, or a branched serializer configuration. Integration tests must **send actual malformed bytes** and assert the DLT has the expected payload/headers.
 
-### Một test nên bao phủ hai nhóm lỗi riêng
+### Tests Should Cover Both Error Groups Separately
 
-| Nhóm lỗi | Ví dụ | Vị trí lỗi | Điểm quan sát |
+| Error Group | Example | Error Location | Observation Point |
 | --- | --- | --- | --- |
-| Payload hợp lệ về JSON, sai nghiệp vụ | `quantity = 0` | Trong `ReservationMessageConsumer.on` | `InvalidReservationMessageException` → DLT, không retry |
-| JSON/Avro hỏng | Bytes không đọc được thành contract | Tầng deserializer | Error handler/recoverer có thể xử lý qua `ErrorHandlingDeserializer` và serializer DLT tương ứng |
+| Valid JSON payload, invalid business input | `quantity = 0` | Inside `ReservationMessageConsumer.on` | `InvalidReservationMessageException` → DLT, no retry |
+| Corrupted JSON/Avro | Bytes unreadable into contract | Deserializer layer | Error handler/recoverer handles via `ErrorHandlingDeserializer` and matching DLT serializer |
 
-Đừng dùng kết quả test “quantity 0 đi DLT” để khẳng định “JSON bất kỳ bị hỏng đều đi DLT”. Hai nhánh hoạt động ở những lớp khác nhau.
+Never use a passing “quantity 0 goes to DLT” test to claim “any malformed JSON goes to DLT”. Those two branches execute at different layers.
 
-## 13. Error channel trong Spring Integration là khái niệm khác
+## 13. Error Channels in Spring Integration Are a Different Concept
 
-**Error channel** thường gặp trong Spring Integration là một `MessageChannel` nhận `ErrorMessage`. Khi một integration flow/gateway/endpoint được cấu hình định tuyến lỗi tới channel đó, handler có thể nhận thông tin exception và ngữ cảnh của message thất bại.
+An **error channel** commonly seen in Spring Integration is a `MessageChannel` receiving `ErrorMessage`. When an integration flow/gateway/endpoint is configured to route errors to that channel, a handler receives exception details and failed message context.
 
-Ví dụ một channel và handler:
+Example channel and handler:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -595,30 +595,30 @@ class ReservationErrorObserver {
     @ServiceActivator(inputChannel = "reservationErrors")
     public void observe(ErrorMessage error) {
         Throwable cause = error.getPayload();
-        // Ví dụ: chuyển sang observability/recovery service.
-        // Không chỉ log rồi giả định đã xử lý thành công.
+        // Example: forward to an observability/recovery service.
+        // Do not merely log and assume error handling succeeded.
     }
 }
 ```
 
-**Cảnh báo quan trọng:** khai báo bean tên `reservationErrors` **không tự buộc lỗi từ `@KafkaListener` xuất hiện ở đó**. Phải cấu hình **integration flow/gateway/endpoint** hoặc adapter tương ứng gửi lỗi tới channel này. `@KafkaListener` thuần túy thường sử dụng `CommonErrorHandler` và cơ chế recoverer của Spring Kafka.
+**Important warning:** declaring a bean named `reservationErrors` **does not automatically route errors from `@KafkaListener` there**. You must configure an **integration flow/gateway/endpoint** or matching adapter that sends errors to this channel. Plain `@KafkaListener` typically uses Spring Kafka's `CommonErrorHandler` and recoverer mechanisms.
 
-### Kiểm thử error channel đúng hai mức
+### Testing Error Channels at Two Levels
 
-**Mức 1 — handler nhận được `ErrorMessage`:** gửi một `ErrorMessage` mẫu vào channel đã cấu hình và xác nhận side effect của `ReservationErrorObserver`. Mức này chứng minh **wiring/logic handler**, chưa chứng minh lỗi thật từ inbound adapter được định tuyến.
+**Level 1 — handler receives `ErrorMessage`:** send a sample `ErrorMessage` to the configured channel and verify `ReservationErrorObserver`'s side effect. This level proves **handler wiring/logic**, not that real errors from an inbound adapter are routed there.
 
-**Mức 2 — integration flow định tuyến lỗi thật:** kích hoạt một bước xử lý cố ý lỗi, kiểm tra:
+**Level 2 — integration flow routes real errors:** trigger an intentionally failing processing step and verify:
 
-1. Lỗi được biểu diễn bởi `ErrorMessage` trên **đúng channel**.
-2. Cause và thông tin original message/correlation được giữ đủ.
-3. Channel consumer/handler áp dụng chính sách quan sát hoặc recovery.
-4. Lỗi không bị “xử lý” bằng cách im lặng nuốt đi, nếu contract yêu cầu caller/broker biết failure.
+1. The error is represented as an `ErrorMessage` on the **right channel**.
+2. The cause and original message/correlation details are preserved.
+3. The channel consumer/handler applies the observability or recovery policy.
+4. Errors are not “handled” by silently swallowing them when the contract requires the caller/broker to know about the failure.
 
-Spring Cloud Stream hoặc các binder khác có cơ chế error channel tương ứng theo phiên bản và cấu hình. Không nên đồng nhất semantics của các framework chỉ vì cùng có chữ `errorChannel`.
+Spring Cloud Stream or other binders have their own error channel mechanisms depending on version and configuration. Do not equate framework semantics merely because both use the name `errorChannel`.
 
-## 14. Unit test cho error channel: tránh nhầm “đã gửi lỗi” với “đã xử lý lỗi”
+## 14. Unit Testing Error Channels: Do Not Confuse “Sent Error” with “Handled Error”
 
-Một handler lỗi có thể ủy quyền sang một cổng giám sát:
+An error handler may delegate to a monitoring port:
 
 ```java
 package com.acme.shop.messaging.internal;
@@ -647,7 +647,7 @@ interface ErrorNoticeSink {
 }
 ```
 
-Unit test thuần Java:
+Plain Java unit test:
 
 ```java
 @Test
@@ -662,63 +662,63 @@ void errorHandlerReportsCause() {
 }
 ```
 
-**Test này chỉ chứng minh logic của method**, không chứng minh channel route hoặc Kafka recovery. Một bài Spring Integration test phải có `reservationErrors` channel, cấu hình endpoint gửi lỗi đến channel, rồi quan sát invocation do **flow thật** tạo ra.
+**This test only proves method logic**, not channel routing or Kafka recovery. A Spring Integration test must include the `reservationErrors` channel, configure the endpoint sending errors to that channel, and observe invocations generated by the **real flow**.
 
-Cũng cần xác định gửi thông tin lỗi tới error channel có phải hành động cuối cùng không, hay cần **DLQ**, cảnh báo hoặc retry khác. Logging/capture lỗi không tự tạo một chính sách phục hồi.
+Also clarify whether sending error details to an error channel is the final action, or whether a **DLQ**, alert, or another retry is required. Logging/capturing an error does not by itself constitute a recovery policy.
 
-## 15. Retry tại consumer khác retry tại producer
+## 15. Consumer Retries Differ from Producer Retries
 
-Hai phía có thể có retry riêng:
+Both sides can have independent retries:
 
-| Nơi phát sinh lỗi | Cơ chế liên quan | Test cần làm rõ |
+| Where Failure Occurs | Relevant Mechanism | What Tests Must Clarify |
 | --- | --- | --- |
-| Producer không gửi được do broker unavailable | Producer send future/callback, publication registry, outbox hoặc retry ở producer | Message cuối cùng được gửi hoặc lỗi được ghi nhận/khôi phục đúng |
-| Broker đã có record, listener ném exception | `DefaultErrorHandler`/container retry, retry topic hoặc recoverer | Số lần listener thử, backoff, DLT |
-| Consumer gọi HTTP/DB rồi timeout | Retry trong use case, circuit breaker hoặc retry ở listener | Không vô tình **nhân số retry** giữa các tầng |
-| Listener trả về nhưng side effect chưa commit | Transaction/ack boundary | Offset/ack không được coi là hoàn tất sai |
-| Consumer không thể deserialize | `ErrorHandlingDeserializer`/error handler | DLT hoặc nhánh recovery của bytes lỗi |
+| Producer fails to send because broker is unavailable | Producer send future/callback, publication registry, outbox, or producer retries | Message is eventually sent or failure is properly recorded/recovered |
+| Broker holds record, listener throws exception | `DefaultErrorHandler`/container retry, retry topics, or recoverer | Listener attempt count, backoff, DLT |
+| Consumer calls HTTP/DB and times out | Use-case retries, circuit breaker, or listener retries | Never accidentally **multiply retries** across layers |
+| Listener returns before side effects commit | Transaction/ack boundary | Offsets/acks never mark incomplete work as done |
+| Consumer cannot deserialize | `ErrorHandlingDeserializer`/error handler | DLT or malformed-bytes recovery branch |
 
-Một bẫy thường gặp là có **ba lần retry ở HTTP client** và **ba lần retry trong Kafka error handler**. Kết quả có thể thành nhiều lần gọi hạ tầng ngoài hơn dự tính, gây quá tải hoặc chi phí không mong muốn. Trong test hãy xác nhận **retry owner** và tổng số lần tác động thực sự.
+A common trap is having **three retries in the HTTP client** and **three retries in the Kafka error handler**. The result can be far more external infrastructure calls than intended, causing overload or unwanted cost. In tests, verify the **retry owner** and total actual side-effect invocations.
 
-`DefaultErrorHandler` xử lý thất bại của listener Kafka, **không xử lý trực tiếp một producer send future thất bại trước đó**. Đừng cố chứng minh producer recovery bằng bài test consumer retry.
+`DefaultErrorHandler` handles Kafka listener failures, **not an earlier failed producer send future**. Do not try to prove producer recovery with a consumer retry test.
 
-## 16. Dead letter không phải thùng rác: cần quy trình xử lý lại
+## 16. Dead Letters Are Not Trash Bins: Define a Reprocessing Workflow
 
-Đưa một record lỗi sang DLT/DLQ chỉ hoàn tất giai đoạn **cô lập**, chưa sửa nguyên nhân.
+Moving a failing record to a DLT/DLQ only finishes the **isolation** stage, without fixing the root cause.
 
-Một quy trình vận hành nên nêu:
+An operational workflow should define:
 
-1. **Nhận diện:** record nào ở DLT, từ topic/partition/offset nào và lỗi gì.
-2. **Phân loại:** sai schema, dữ liệu nghiệp vụ không hợp lệ, dependency outage hay bug trong code.
-3. **Khắc phục:** sửa dữ liệu, sửa consumer, cập nhật contract hoặc phục hồi dịch vụ.
-4. **Replay có kiểm soát:** chỉ gửi lại khi nguyên nhân được xử lý; giữ `eventId` và correlation phù hợp.
-5. **Idempotency:** record đã từng gây tác dụng phụ chưa? Replay có thể nhân đôi kết quả không?
-6. **Quan sát:** có metric/cảnh báo DLT backlog, retry exhausted và recovery failures.
-7. **Bảo mật:** retention, quyền đọc và dữ liệu nhạy cảm trong payload/error headers.
+1. **Identification:** which record is in the DLT, from which topic/partition/offset, and with what error.
+2. **Triage:** bad schema, invalid business data, dependency outage, or code bug.
+3. **Remediation:** fix data, fix consumer, update contract, or restore service.
+4. **Controlled replay:** re-inject only after the cause is resolved; preserve `eventId` and proper correlation.
+5. **Idempotency:** did the record already cause partial side effects? Could replay duplicate outcomes?
+6. **Observability:** metrics/alerts for DLT backlog, retries exhausted, and recovery failures.
+7. **Security:** retention, read permissions, and sensitive data inside payloads/error headers.
 
 ```mermaid
 flowchart LR
-    DLT[("Dead-letter topic / queue")] --> TRIAGE["Phân loại lỗi"]
-    TRIAGE --> FIX["Sửa dữ liệu, contract hoặc consumer"]
-    FIX --> REPLAY{"Đủ điều kiện replay?"}
-    REPLAY -->|"Có"| INPUT[("Topic/queue xử lý chính")]
-    REPLAY -->|"Chưa"| HOLD["Giữ và cảnh báo"]
-    INPUT --> IDEMP["Consumer kiểm tra idempotency"]
+    DLT[("Dead-letter topic / queue")] --> TRIAGE["Triage error"]
+    TRIAGE --> FIX["Fix data, contract, or consumer"]
+    FIX --> REPLAY{"Eligible for replay?"}
+    REPLAY -->|"Yes"| INPUT[("Main processing topic/queue")]
+    REPLAY -->|"Not yet"| HOLD["Hold and alert"]
+    INPUT --> IDEMP["Consumer checks idempotency"]
 ```
 
-**Không nên auto-replay vô hạn** mọi record từ DLT về topic chính: message không hợp lệ có thể tạo một vòng lặp gây quá tải. Test replay nên xác nhận **chỉ message đã được khắc phục** được xử lý lại và không tạo tác động trùng.
+**Never infinitely auto-replay** every record from DLT back to the main topic: an invalid message will form an overload loop. Replay tests should confirm **only fixed messages** are reprocessed and do not duplicate effects.
 
-## 17. Idempotency và ranh giới transaction khi retry
+## 17. Idempotency and Transaction Boundaries During Retries
 
-Giả sử consumer thực hiện:
+Suppose the consumer executes:
 
-1. Ghi giảm tồn kho.
-2. Gọi một dịch vụ bên ngoài.
-3. Ném exception do timeout trước khi acknowledgment.
+1. Decrement inventory.
+2. Call an external service.
+3. Throw a timeout exception before acknowledgment.
 
-Khi Kafka retry, consumer có thể chạy lại cả ba bước. **Có bao nhiêu lần gọi listener không trả lời được có bao nhiêu tác động cuối đã xảy ra.**
+When Kafka retries, the consumer may re-run all three steps. **How many times the listener was called does not tell you how many final effects occurred.**
 
-Một mô hình bảo vệ thường dùng:
+A common protective pattern:
 
 ```text
 BEGIN TRANSACTION
@@ -727,89 +727,89 @@ BEGIN TRANSACTION
 COMMIT
 ```
 
-Đây là **pseudocode**, không phải SQL dùng nguyên xi cho mọi database. Việc ghi marker `processed_event` và business effect nên nằm trong cùng transaction khi phù hợp. Đối với tác động **bên ngoài transaction** như payment gateway, cần idempotency key/contract với đối tác và chính sách bù trừ nếu cần.
+This is **pseudocode**, not verbatim SQL for every database. Recording the `processed_event` marker and executing the business effect should share the same transaction where appropriate. For effects **outside the transaction** such as a payment gateway, use idempotency keys/contracts with the partner and compensation policies if needed.
 
-Những test cần có:
+Tests to include:
 
-- **Retry lỗi trước commit:** kết quả sau cùng đúng.
-- **Redelivery sau commit:** cùng `eventId` không tạo thêm reservation.
-- **Hai consumer cạnh tranh:** ràng buộc unique/transaction bảo vệ khỏi xử lý trùng song song.
-- **Lỗi ngay sau side effect ngoài:** retry không tạo thêm tác động không được phép.
-- **DLT rồi replay:** sau khi sửa nguyên nhân, record được xử lý một cách idempotent.
+- **Retry failing before commit:** final outcome is accurate.
+- **Redelivery after commit:** same `eventId` does not create another reservation.
+- **Two competing consumers:** unique constraint/transaction prevents parallel duplicate processing.
+- **Failure right after external side effect:** retry does not trigger another unauthorized effect.
+- **DLT then replay:** after fixing the cause, the record is processed idempotently.
 
-`@ApplicationModuleTest` và `Scenario` hữu ích cho hành vi trong Spring context, nhưng các bảo đảm database/broker này cần integration test với hạ tầng phù hợp.
+`@ApplicationModuleTest` and `Scenario` are helpful for behavior inside the Spring context, while these database/broker guarantees require integration tests against real infrastructure.
 
-## 18. RabbitMQ: dead-letter queue và cơ chế nack khác Kafka
+## 18. RabbitMQ: Dead-Letter Queues and Nack Semantics Differ from Kafka
 
-Trong RabbitMQ, message có thể được định tuyến từ queue chính sang **dead-letter exchange (DLX)** rồi tới **DLQ**, tùy queue arguments, policy và binding. Consumer có thể ack/nack/reject, chọn requeue hay không và dùng retry mechanism riêng.
+In RabbitMQ, messages can be routed from a main queue to a **dead-letter exchange (DLX)** and then to a **DLQ**, depending on queue arguments, policies, and bindings. Consumers can ack/nack/reject, choose whether to requeue, and use separate retry mechanisms.
 
-| Khía cạnh | Kafka | RabbitMQ |
+| Aspect | Kafka | RabbitMQ |
 | --- | --- | --- |
-| Destination xử lý chính | Topic/partition | Exchange → queue/binding |
-| Cơ chế báo tiến độ | Offset/consumer group | Ack/nack/reject, queue delivery |
-| Nhánh dead letter | Thường là DLT với recoverer theo cấu hình | DLX/DLQ qua policy hoặc queue arguments |
-| Retry | Error handler/backoff, retry topics hoặc chiến lược khác | Requeue, retry queue/TTL hoặc advice/error handler |
-| Điều cần test | Topic, partition, DLT headers, offset và side effect | Routing key/binding, ack/nack, DLX, side effect |
-| Cảnh báo | DLT producer có thể thất bại | Requeue liên tục có thể tạo vòng lặp nóng |
+| Primary destination | Topic/partition | Exchange → queue/binding |
+| Progress tracking | Offset/consumer group | Ack/nack/reject, queue delivery |
+| Dead-letter branch | Usually DLT via configured recoverer | DLX/DLQ via policy or queue arguments |
+| Retries | Error handler/backoff, retry topics, or other strategies | Requeue, retry queue/TTL, or advice/error handler |
+| What to test | Topic, partition, DLT headers, offset, and side effects | Routing key/binding, ack/nack, DLX, side effects |
+| Warning | DLT producer can fail | Continuous requeue can create a hot loop |
 
-Không áp dụng nguyên xi `DefaultErrorHandler` của Spring Kafka cho `@RabbitListener`. Để kiểm tra RabbitMQ, sử dụng cấu hình Spring AMQP phù hợp và broker integration test (chẳng hạn Testcontainers RabbitMQ), với test observer cho DLQ và assertion sau khi consumer xử lý.
+Do not blindly apply Spring Kafka's `DefaultErrorHandler` to `@RabbitListener`. To test RabbitMQ, use appropriate Spring AMQP configuration and broker integration tests (such as Testcontainers RabbitMQ), with a test observer for the DLQ and assertions after consumer processing.
 
-**Một message xuất hiện trong DLQ chưa chắc đã được giải quyết**; cần chính sách triage/replay tương tự DLT.
+**A message appearing in the DLQ does not mean the problem is solved**; establish a triage/replay policy similar to DLT.
 
-## 19. Ma trận test cho toàn bộ đường lỗi
+## 19. Test Matrix for the Entire Error Path
 
-| Kịch bản | Unit test | Module/contract test | Broker/DB integration | Kết quả mong đợi |
+| Scenario | Unit Test | Module/Contract Test | Broker/DB Integration | Expected Outcome |
 | --- | --- | --- | --- | --- |
-| Message hợp lệ | Listener mapping | Event/wire contract | Consumer + DB | Xử lý một lần theo nghiệp vụ |
-| Input vĩnh viễn sai | Validation | Schema test | DLT/DLQ | Không retry vô ích; record được cô lập |
-| DB timeout một lần | Service fault simulation | Có thể test collaborator | Error handler retry | Thử lại và cuối cùng thành công |
-| DB timeout kéo dài | Service fault simulation | — | Retry exhausted → DLT | Không retry vô hạn |
-| JSON không deserialize | — | Serializer/fixture test | Raw bytes + error handler | Recovery đúng, không làm container chết mãi |
-| Lỗi trong Spring Integration flow | Handler unit | Error channel integration | Nếu flow nối broker thì thêm broker test | `ErrorMessage` tới đúng channel |
-| DLT publish thất bại | Recoverer/error policy unit | — | Broker fault test | Không im lặng mất record |
-| Message bị giao lại | Idempotency unit | — | DB + consumer duplicate test | Một business effect hữu hiệu |
-| DLT replay | — | Contract sau sửa lỗi | Replay end-to-end | Không loop hoặc nhân đôi |
-| Thay đổi ranh giới module | `ApplicationModules.verify()` | `@ApplicationModuleTest` | Regression tests | Không phụ thuộc nội bộ/chu kỳ |
+| Valid message | Listener mapping | Event/wire contract | Consumer + DB | Processed once per business rules |
+| Permanently invalid input | Validation | Schema test | DLT/DLQ | No pointless retries; record isolated |
+| Single DB timeout | Service fault simulation | Can test collaborator | Error handler retry | Retried and eventually succeeds |
+| Prolonged DB timeout | Service fault simulation | — | Retries exhausted → DLT | Does not retry indefinitely |
+| Undeserializable JSON | — | Serializer/fixture test | Raw bytes + error handler | Proper recovery, container stays healthy |
+| Error in Spring Integration flow | Handler unit | Error channel integration | Add broker test if flow connects to broker | `ErrorMessage` reaches right channel |
+| DLT publish fails | Recoverer/error policy unit | — | Broker fault test | Does not silently drop record |
+| Redelivered message | Idempotency unit | — | DB + consumer duplicate test | One effective business change |
+| DLT replay | — | Post-fix contract | End-to-end replay | No loops or duplicates |
+| Module boundary change | `ApplicationModules.verify()` | `@ApplicationModuleTest` | Regression tests | No internal dependencies/cycles |
 
-Mỗi test phải xác định **điểm kích hoạt**, **tầng lỗi**, **observable** và **điều kiện kết thúc**. Nếu một bài test chỉ thấy exception trong mock nhưng không thấy record DLT, nó mới kiểm tra một phần của đường phục hồi.
+Every test must clearly specify its **trigger point**, **fault layer**, **observable**, and **termination condition**. If a test only observes an exception in a mock without observing a DLT record, it only tests part of the recovery path.
 
-## 20. Chẩn đoán khi retry hoặc DLT không hoạt động
+## 20. Diagnosing When Retries or DLT Fail to Work
 
-Khi message lỗi không tới DLT, hãy kiểm tra có thứ tự:
+When a failing message does not reach the DLT, check in order:
 
-1. **Message có đến Kafka listener không?** Topic, group, partition assignment, serializer và container startup.
-2. **Exception xảy ra ở đâu?** Trước listener (deserialize), trong listener, trong service hay ở producer?
-3. **Có đúng error handler không?** `CommonErrorHandler` đã gắn vào đúng listener container factory chưa?
-4. **Exception có bị nuốt không?** Nếu listener bắt lỗi rồi log và return, container có thể coi record thành công.
-5. **Classification đúng không?** Exception vĩnh viễn có được khai báo `notRetryable`? Lỗi transient có bị coi nhầm là permanent?
-6. **Backoff đúng không?** Số lần retry có cộng với retry trong use case/HTTP client không?
-7. **DLT tồn tại không?** Topic/partition và quyền publish của producer.
-8. **DLT serializer đúng không?** Payload object hợp lệ khác với raw bytes lỗi deserialization.
-9. **Có record thật trong DLT không?** Test observer dùng group riêng, có chờ assignment và correlation ID không?
-10. **Recovery có hoàn tất không?** DLT producer có thể lỗi; xử lý offset/ack phụ thuộc policy.
-11. **Test bị interference không?** Hai test cùng topic/group có thể chia partition và nhận nhầm record.
-12. **Thông tin lỗi có đủ không?** Headers, trace ID, original topic, exception và metrics.
+1. **Did the message reach the Kafka listener?** Topic, group, partition assignment, serializer, and container startup.
+2. **Where did the exception happen?** Before listener (deserialization), inside listener, inside service, or in producer?
+3. **Is the right error handler wired?** Is `CommonErrorHandler` attached to the exact listener container factory?
+4. **Was the exception swallowed?** If the listener catches, logs, and returns, the container treats the record as succeeded.
+5. **Is classification right?** Are permanent exceptions listed in `notRetryable`? Are transient errors misclassified as permanent?
+6. **Is backoff right?** Do retry counts compound with retries inside the use case/HTTP client?
+7. **Does the DLT exist?** Topic/partitions and producer write permissions.
+8. **Is the DLT serializer right?** Valid payload objects differ from raw bytes that failed deserialization.
+9. **Is there a real record in the DLT?** Is the test observer using a dedicated group, waiting for assignment, and filtering by correlation ID?
+10. **Did recovery complete?** The DLT producer itself can fail; offset/ack handling depends on policy.
+11. **Is there test interference?** Two tests sharing a topic/group can split partitions and steal records.
+12. **Is error metadata sufficient?** Headers, trace ID, original topic, exception, and metrics.
 
 ```mermaid
 flowchart TD
-    START["Message lỗi không xuất hiện ở DLT"] --> ERR{"Lỗi xảy ra trước listener?"}
-    ERR -->|"Có"| DESER["Kiểm tra ErrorHandlingDeserializer / raw-byte serde"]
-    ERR -->|"Không"| HANDLER{"Exception đã tới Kafka error handler?"}
-    HANDLER -->|"Không"| CATCH["Kiểm tra catch/log/return và factory"]
-    HANDLER -->|"Có"| POLICY{"Retry/classification đúng?"}
-    POLICY -->|"Không"| FIXPOLICY["Sửa backoff và not-retryable rules"]
-    POLICY -->|"Có"| TOPIC{"DLT và producer có hoạt động?"}
-    TOPIC -->|"Không"| INFRA["Topic, partition, ACL, serializer"]
-    TOPIC -->|"Có"| PROBE["Kiểm tra test observer, group, correlation"]
+    START["Failing message not appearing in DLT"] --> ERR{"Did error happen before listener?"}
+    ERR -->|"Yes"| DESER["Check ErrorHandlingDeserializer / raw-byte serde"]
+    ERR -->|"No"| HANDLER{"Did exception reach Kafka error handler?"}
+    HANDLER -->|"No"| CATCH["Check catch/log/return and factory"]
+    HANDLER -->|"Yes"| POLICY{"Retry/classification right?"}
+    POLICY -->|"No"| FIXPOLICY["Fix backoff and not-retryable rules"]
+    POLICY -->|"Yes"| TOPIC{"Are DLT and producer working?"}
+    TOPIC -->|"No"| INFRA["Topic, partition, ACL, serializer"]
+    TOPIC -->|"Yes"| PROBE["Check test observer, group, correlation"]
 ```
 
-**Đừng sửa lỗi bằng cách chỉ tăng timeout hoặc retry count.** Một DLT topic chưa được provision hoặc deserializer sai sẽ không hoạt động chỉ vì đợi lâu hơn.
+**Do not fix failures merely by raising timeouts or retry counts.** An unprovisioned DLT topic or misconfigured deserializer will not start working just because you wait longer.
 
-## 21. Kết hợp với kiểm chứng kiến trúc Spring Modulith
+## 21. Combining with Spring Modulith Architecture Verification
 
-Trong ví dụ, consumer nội bộ của `inventory` sử dụng `messaging.InventoryReservationRequested`. Theo mô hình package mặc định, đó là cạnh tĩnh **`inventory → messaging`**.
+In the example, `inventory`'s internal consumer uses `messaging.InventoryReservationRequested`. Under the default package model, that is the static edge **`inventory → messaging`**.
 
-Một JUnit test kiến trúc:
+A JUnit architecture test:
 
 ```java
 // src/test/java/com/acme/shop/ModuleArchitectureTests.java
@@ -827,26 +827,26 @@ class ModuleArchitectureTests {
 }
 ```
 
-`verify()` giúp phát hiện việc sử dụng package nội bộ của module khác, chu kỳ và phụ thuộc trái `allowedDependencies`. Nó **không** thực thi listener để chứng minh retry count, DLT, error channel hoặc idempotency. Đây là lý do cần giữ các test song song:
+`verify()` detects usage of another module's internal packages, cycles, and dependencies violating `allowedDependencies`. It **does not** execute listeners to prove retry counts, DLT, error channels, or idempotency. That is why these tests belong side by side:
 
-- `ApplicationModules.verify()`: cấu trúc phụ thuộc.
-- `@ApplicationModuleTest` và `Scenario`: event/logic trong phạm vi module.
-- Unit test listener/error policy: validation, mapping và phân loại lỗi.
-- Broker integration test: error handler, DLT/DLQ, serializer, retry.
-- Database integration test: transaction, duplicate, business effect.
-- CI required checks: các bài kiểm chứng được thực thi và chặn hồi quy.
+- `ApplicationModules.verify()`: dependency structure.
+- `@ApplicationModuleTest` and `Scenario`: in-module events/logic.
+- Listener/error policy unit tests: validation, mapping, and error classification.
+- Broker integration tests: error handlers, DLT/DLQ, serializers, retries.
+- Database integration tests: transactions, duplicates, business effects.
+- CI required checks: verification tests execute and block regressions.
 
-Một module test xanh không chứng minh DLT thật có record; một DLT integration test xanh không chứng minh hướng phụ thuộc giữa các module đã đúng.
+A green module test does not prove the real DLT contains records; a green DLT integration test does not prove inter-module dependency directions are valid.
 
-## 22. Chất lượng CI: đừng để đường lỗi chỉ được test ở local
+## 22. CI Quality: Do Not Leave Error Paths Tested Only Locally
 
-Ví dụ quy trình CI:
+Example CI pipeline:
 
 ```mermaid
 flowchart TD
     PR["Pull request"] --> ARCH["ApplicationModules.verify()"]
-    ARCH -->|"Fail"| STOP["Required check đỏ"]
-    ARCH -->|"Pass"| UNIT["Unit tests: listener và error policy"]
+    ARCH -->|"Fail"| STOP["Required check red"]
+    ARCH -->|"Pass"| UNIT["Unit tests: listener and error policy"]
     UNIT -->|"Fail"| STOP
     UNIT -->|"Pass"| CONTRACT["Contract/serialization tests"]
     CONTRACT -->|"Fail"| STOP
@@ -854,84 +854,84 @@ flowchart TD
     BROKER -->|"Fail"| STOP
     BROKER -->|"Pass"| DB["DB + idempotency/replay tests"]
     DB -->|"Fail"| STOP
-    DB -->|"Pass"| PASS["Các required checks đạt"]
+    DB -->|"Pass"| PASS["Required checks passed"]
 ```
 
-Lệnh build phụ thuộc cấu hình dự án:
+Build commands depend on project configuration:
 
 ```bash
-# Unit/module tests thông dụng
+# Common unit/module tests
 ./mvnw test
 ./gradlew test
 
-# Maven lifecycle có thể chạy integration tests nếu đã cấu hình Failsafe
+# Maven lifecycle can run integration tests if Failsafe is configured
 ./mvnw verify
 
-# Gradle check chạy các verification task mà project đã khai báo
+# Gradle check runs verification tasks declared by the project
 ./gradlew check
 ```
 
-**Không được mặc định** `ReservationFailureKafkaIT` chạy trong `mvn test`: tên `*IT` thường thuộc cấu hình Maven Failsafe, không phải mẫu mặc định của Surefire. Nếu nhóm dùng một task Gradle integrationTest riêng, phải kiểm tra nó đã được liên kết với CI.
+**Never assume** `ReservationFailureKafkaIT` runs during `mvn test`: `*IT` names typically belong to Maven Failsafe config, not Surefire's default pattern. If the team uses a separate Gradle `integrationTest` task, confirm it is wired into CI.
 
-Hạ tầng Testcontainers cần runner có Docker và image truy cập được. Hãy cô lập topic/group test, dùng `eventId` riêng, chờ theo điều kiện với deadline và thu thập log/error handler khi test timeout.
+Testcontainers infrastructure requires runners with Docker and accessible images. Isolate test topics/groups, use dedicated `eventId` values, wait conditionally with deadlines, and collect logs/error handler output on timeout.
 
-**Tuyệt đối không biến lỗi thành build xanh bằng `@Disabled`, `-DskipTests`, `-x test`, `continue-on-error: true` hoặc `catch` rồi chỉ log.** Job test quan trọng phải nằm trong ruleset/branch protection như một required check.
+**Never turn errors into a green build via `@Disabled`, `-DskipTests`, `-x test`, `continue-on-error: true`, or `catch`-and-log.** Critical test jobs must be listed as required checks in rulesets/branch protection.
 
-## 23. Bài tập tự kiểm tra
+## 23. Self-Check Exercises
 
-**Câu 1.** Một listener nhận message sai và ném `InvalidReservationMessageException`. Unit test xác nhận exception. Có chứng minh record tới DLT chưa?
+**Question 1.** A listener receives a bad message and throws `InvalidReservationMessageException`. A unit test asserts the exception. Has it proven the record reaches the DLT?
 
-**Đáp án:** Chưa. Unit test không chạy Kafka error handler/recoverer. Cần broker integration test quan sát record thật trong DLT.
+**Answer:** No. Unit tests do not run the Kafka error handler/recoverer. A broker integration test observing a real record in the DLT is required.
 
-**Câu 2.** `FixedBackOff(200L, 2L)` thường cho phép bao nhiêu lần xử lý tổng cộng trước khi recover?
+**Question 2.** `FixedBackOff(200L, 2L)` typically allows how many total processing attempts before recovery?
 
-**Đáp án:** Một lần đầu và hai lần retry, tức tối đa **ba lần gọi listener** với lỗi retryable trong policy minh họa.
+**Answer:** One initial attempt and two retries, i.e., at most **three listener invocations** for retryable errors under the illustrative policy.
 
-**Câu 3.** Vì sao một `ErrorMessage` xuất hiện trên Spring Integration error channel không đồng nghĩa một Kafka record đã được gửi DLT?
+**Question 3.** Why does an `ErrorMessage` appearing on a Spring Integration error channel not mean a Kafka record was sent to the DLT?
 
-**Đáp án:** Đây là hai cơ chế thuộc hai luồng cấu hình khác nhau. Error channel là `MessageChannel` trong integration flow; Kafka DLT cần recoverer/producer và topic phù hợp.
+**Answer:** They are two mechanisms from different configuration flows. An error channel is a `MessageChannel` in an integration flow; a Kafka DLT requires a matching recoverer/producer and topic.
 
-**Câu 4.** Consumer bắt mọi exception, log rồi return. Error handler có biết phải retry không?
+**Question 4.** A consumer catches all exceptions, logs them, and returns. Will the error handler know to retry?
 
-**Đáp án:** Thường không. Nếu listener return bình thường, container có thể coi processing thành công. Cần để exception phù hợp truyền tới error handler, hoặc thực hiện một protocol lỗi rõ ràng.
+**Answer:** Usually not. If the listener returns normally, the container treats processing as succeeded. Let appropriate exceptions propagate to the error handler, or implement an explicit error protocol.
 
-**Câu 5.** Message sai JSON gây lỗi trước khi listener nhận object. Test quantity bằng 0 đã chứng minh nhánh này chưa?
+**Question 5.** Malformed JSON fails before the listener receives an object. Does testing `quantity = 0` cover this branch?
 
-**Đáp án:** Chưa. Cần test raw bytes/deserialization và `ErrorHandlingDeserializer`/DLT serializer phù hợp.
+**Answer:** No. You need raw-bytes/deserialization tests and matching `ErrorHandlingDeserializer`/DLT serializer configurations.
 
-**Câu 6.** Khi retry sau timeout, `ReservationService` bị gọi ba lần. Đã chứng minh tồn kho chỉ giảm một lần chưa?
+**Question 6.** When retrying after a timeout, `ReservationService` is called three times. Have you proven inventory only decreased once?
 
-**Đáp án:** Chưa. Cần integration test với service/database thật và cơ chế idempotency, nhất là khi exception có thể xảy ra sau một phần side effect.
+**Answer:** No. You need an integration test with the real service/database and an idempotency mechanism, especially when exceptions can occur after partial side effects.
 
-**Câu 7.** Topic DLT có tên đúng nhưng thiếu partition tương ứng. Chỉ tăng Awaitility timeout có giúp không?
+**Question 7.** The DLT topic has the right name but lacks matching partitions. Will increasing the Awaitility timeout help?
 
-**Đáp án:** Không. Cần provision DLT và destination resolver/partition phù hợp; timeout không tạo partition.
+**Answer:** No. You must provision the DLT and matching destination resolver/partitions; timeouts do not create partitions.
 
-**Câu 8.** Một message đã vào DLT được tự động replay vô hạn mà vẫn sai schema. Rủi ro?
+**Question 8.** A message already in the DLT is automatically replayed forever while its schema is still invalid. What is the risk?
 
-**Đáp án:** Tạo vòng lặp xử lý lỗi, quá tải và làm khó quan sát. Cần triage, sửa nguyên nhân và replay có kiểm soát.
+**Answer:** Creates an error-processing loop, overloads the system, and hinders observability. Triage, fix the root cause, and replay under control.
 
-**Câu 9.** `ApplicationModules.verify()` đạt nhưng lỗi deserializer làm Kafka consumer không nhận được message. Có mâu thuẫn không?
+**Question 9.** `ApplicationModules.verify()` passes, yet a deserializer bug stops the Kafka consumer from receiving messages. Is there a contradiction?
 
-**Đáp án:** Không. `verify()` kiểm tra quan hệ kiểu tĩnh; lỗi transport/runtime phải được phát hiện bằng contract và broker integration test.
+**Answer:** No. `verify()` checks static type relationships; transport/runtime errors must be caught by contract and broker integration tests.
 
-**Câu 10.** Một bài test hậu tố `*IT` không có trong báo cáo CI, dù `mvn test` báo xanh. Cần làm gì?
+**Question 10.** An `*IT` test is absent from CI reports even though `mvn test` passes. What should you do?
 
-**Đáp án:** Kiểm tra cấu hình Maven Failsafe/Surefire hoặc test runner thích hợp, bảo đảm integration test được chạy trong job bắt buộc và thất bại được phản ánh.
+**Answer:** Inspect Maven Failsafe/Surefire or test runner configuration, ensure integration tests run in a mandatory job, and verify failures are surfaced.
 
-## 24. Checklist trước khi merge thay đổi liên quan retry/DLT
+## 24. Checklist Before Merging Retry/DLT Changes
 
-- **Phân loại lỗi:** transient và permanent được xác định theo semantics nghiệp vụ, không dựa ngẫu nhiên vào mọi exception.
-- **Retry owner:** biết rõ tầng nào retry; không cộng dồn vô ý giữa Kafka, HTTP và service.
-- **Backoff hữu hạn:** có giới hạn lần thử/thời gian, không kẹt vô hạn.
-- **Error channel:** nếu dùng Spring Integration, flow thật sự route `ErrorMessage` tới channel được cấu hình.
-- **DLT/DLQ:** destination đã provision, có thể publish/consume, lưu payload và metadata cần thiết.
-- **Deserialize errors:** có test bytes lỗi trước listener và serializer DLT phù hợp.
-- **Idempotency:** retry, restart và replay không tạo tác dụng phụ không được phép.
-- **Transaction:** commit/ack và publication/recovery phản ánh đúng đơn vị công việc.
-- **Test isolation:** có correlation/event ID riêng, group riêng và polling với deadline.
-- **Architecture:** `ApplicationModules.verify()` vẫn bảo vệ public API, hướng phụ thuộc và không chu kỳ.
-- **Module/integration:** `@ApplicationModuleTest`, event, database và broker tests có vai trò riêng.
-- **CI:** test lỗi thực sự chạy, thất bại không bị nuốt và các job quan trọng là required checks.
+- **Error classification:** transient vs. permanent errors are defined by business semantics, not arbitrarily across all exceptions.
+- **Retry owner:** clear which layer retries; no accidental stacking across Kafka, HTTP, and services.
+- **Bounded backoff:** limited attempt counts/duration, never stuck forever.
+- **Error channels:** if using Spring Integration, flows genuinely route `ErrorMessage` to configured channels.
+- **DLT/DLQ:** destinations are provisioned, publishable/consumable, storing required payloads and metadata.
+- **Deserialization errors:** pre-listener malformed-bytes tests and matching DLT serializers exist.
+- **Idempotency:** retries, restarts, and replays produce no unauthorized side effects.
+- **Transactions:** commit/ack and publication/recovery reflect the right unit of work.
+- **Test isolation:** dedicated correlation/event IDs, dedicated groups, and deadline-bounded polling.
+- **Architecture:** `ApplicationModules.verify()` still protects public APIs, dependency directions, and acyclicity.
+- **Module/integration:** `@ApplicationModuleTest`, event, database, and broker tests each fulfill their distinct roles.
+- **CI:** error tests genuinely run, failures are never swallowed, and critical jobs are required checks.
 
-**Ghi nhớ:** Retry xử lý lỗi có khả năng phục hồi, error channel chuyển thông tin lỗi trong một integration flow có cấu hình, còn dead letter cô lập những message chưa thể xử lý. Chỉ xác nhận listener ném exception hoặc ghi log **chưa đủ**: hãy kiểm thử đúng **đường retry, route lỗi, record DLT/DLQ và tác động nghiệp vụ sau recovery**. Kết hợp các bài test đó với `ApplicationModules.verify()`, `@ApplicationModuleTest`, kiểm thử database/integration và quality gate CI để giữ kiến trúc Spring Modulith đúng và hệ thống messaging an toàn khi gặp lỗi.
+**Key takeaway:** Retries handle recoverable errors, error channels route error information inside a configured integration flow, and dead letters isolate unprocessable messages. Merely asserting a listener throws an exception or logs **is not enough**: explicitly test **retry paths, error routing, DLT/DLQ records, and post-recovery business effects**. Combine those tests with `ApplicationModules.verify()`, `@ApplicationModuleTest`, database/integration tests, and CI quality gates to keep Spring Modulith architecture sound and messaging safe under failure.

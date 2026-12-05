@@ -1,12 +1,12 @@
-# Đổi tên và di chuyển entry an toàn
+# Safely Renaming and Moving Entries
 
-Trong **Spring LDAP**, đổi tên một entry hoặc chuyển nó sang đơn vị tổ chức (OU) khác không đơn thuần là sửa một chuỗi DN. DN là địa chỉ của entry trong **Directory Information Tree (DIT)**; thay đổi DN có thể tác động đến đăng nhập, tìm kiếm theo base/scope, tham chiếu thành viên nhóm, cache, phân quyền và các hệ thống phụ thuộc. Nếu chỉ gọi `LdapTemplate.rename(...)` rồi trả thông báo thành công, ứng dụng có nguy cơ để lại **tham chiếu cũ** hoặc không phát hiện một thao tác đã hoàn tất một phần.
+In **Spring LDAP**, renaming an entry or moving it to another organizational unit (OU) is not merely editing a DN string. The DN is the entry's address in the **Directory Information Tree (DIT)**; changing a DN can affect logins, base/scope searches, group membership references, caches, authorization, and downstream systems. Simply calling `LdapTemplate.rename(...)` and returning success risks leaving behind **stale references** or missing a partially completed operation.
 
-Bài **thực hành tổng hợp** của module **SPRING_LDAP** hướng dẫn xây dựng một quy trình có kiểm soát để **đổi RDN** trong cùng OU và **di chuyển entry** giữa các OU, kết hợp `LdapTemplate`, `LdapContextSource`, DN/RDN, schema, filter, kiểm tra quyền, xử lý lỗi và integration test. Ví dụ dùng **Java 17+, Spring LDAP Core, JUnit 5 và UnboundID In-Memory Directory Server**. Những kiểm thử về TLS, pooling, ACL hoặc hành vi riêng của LDAP server sản xuất cần môi trường tương thích riêng.
+This **integrated practice** lab in the **SPRING_LDAP** module walks you through building a controlled workflow to **change an RDN** within the same OU and **move an entry** between OUs, combining `LdapTemplate`, `LdapContextSource`, DNs/RDNs, schemas, filters, permission checks, error handling, and integration tests. The examples use **Java 17+, Spring LDAP Core, JUnit 5, and UnboundID In-Memory Directory Server**. Testing TLS, pooling, ACLs, or production LDAP server-specific behavior requires a compatible environment.
 
-## 1. Bối cảnh và yêu cầu bài thực hành
+## 1. Context and Practice Requirements
 
-Một tổ chức có người dùng `uid=an` trong nhánh nhân sự đang hoạt động:
+An organization has user `uid=an` in the active employees branch:
 
 ```text
 dc=example,dc=org
@@ -18,73 +18,73 @@ dc=example,dc=org
         member: uid=an,ou=people,dc=example,dc=org
 ```
 
-Hệ thống phải hỗ trợ hai nghiệp vụ:
+The system must support two business operations:
 
-1. **Đổi tên định danh:** từ `uid=an,ou=people,...` thành `uid=an-new,ou=people,...`.
-2. **Di chuyển người dùng:** từ `uid=an,ou=people,...` sang `uid=an,ou=alumni,...` khi người dùng rời nhóm nhân sự đang hoạt động.
+1. **Identity rename:** from `uid=an,ou=people,...` to `uid=an-new,ou=people,...`.
+2. **User move:** from `uid=an,ou=people,...` to `uid=an,ou=alumni,...` when the user leaves the active employee branch.
 
-Ở cả hai nghiệp vụ, cần bảo toàn dữ liệu hợp lệ như `cn`, `sn`, `mail`, xử lý DN đích đã tồn tại, và nhận biết tham chiếu nhóm `member` dùng **DN đầy đủ** có thể cần cập nhật.
+In both operations, valid data such as `cn`, `sn`, and `mail` must be preserved, existing target DNs must be handled, and group `member` references storing **full DNs** must be recognized as potentially needing updates.
 
-**Hợp đồng an toàn:**
+**Safety contract:**
 
-- Không tự ý di chuyển entry tới OU bất kỳ do client cung cấp.
-- Kiểm tra DN nguồn, OU đích, quyền truy cập và va chạm trước khi thực hiện.
-- Dựng DN bằng parser/builder để escape RDN đúng chuẩn.
-- Không ghi đè entry đích nếu DN đã tồn tại.
-- Sau khi đổi DN, kiểm tra entry dưới DN mới và xác nhận DN cũ không còn.
-- Xem xét tất cả tham chiếu trỏ vào DN cũ; không giả định server sẽ cập nhật chúng.
-- Xử lý được tình huống rename thành công nhưng một bước cập nhật tham chiếu thất bại.
-- Có audit trail và kế hoạch đối soát/khôi phục theo mức độ rủi ro của hệ thống.
+- Never arbitrarily move an entry to an OU supplied directly by a client.
+- Verify the source DN, target OU, access permissions, and collisions before executing.
+- Construct DNs with a parser/builder to escape RDNs properly.
+- Never overwrite the target entry if the target DN already exists.
+- After changing the DN, verify the entry under the new DN and confirm the old DN is gone.
+- Review all references pointing to the old DN; do not assume the server updates them automatically.
+- Handle cases where the rename succeeds but a reference update step fails.
+- Maintain an audit trail and a reconciliation/recovery plan commensurate with system risk.
 
-## 2. Phân biệt rename, move và modify attribute
+## 2. Distinguishing Rename, Move, and Attribute Modification
 
-Trong LDAP, thao tác **Modify DN** cho phép thay đổi RDN và, nếu server hỗ trợ, thay đổi parent DN (*newSuperior*). Với Spring LDAP/JNDI, API thường dùng là:
+In LDAP, the **Modify DN** operation changes an entry's RDN and, if supported by the server, its parent DN (*newSuperior*). In Spring LDAP/JNDI, the typical API is:
 
 ```java
 ldapTemplate.rename(oldRelativeDn, newRelativeDn);
 ```
 
-| Nghiệp vụ | DN trước | DN sau | Ý nghĩa |
+| Operation | DN Before | DN After | Meaning |
 | --- | --- | --- | --- |
-| Đổi RDN | `uid=an,ou=people,...` | `uid=an-new,ou=people,...` | Thay RDN, giữ nguyên parent |
-| Di chuyển OU | `uid=an,ou=people,...` | `uid=an,ou=alumni,...` | Giữ RDN, đổi parent |
-| Đổi RDN và di chuyển | `uid=an,ou=people,...` | `uid=an-new,ou=alumni,...` | Thay cả RDN và parent |
-| Đổi tên hiển thị | `cn=An Nguyen` thành `cn=An N.` | DN không đổi nếu RDN là `uid` | Sử dụng `modifyAttributes(...)`, không cần Modify DN |
+| Rename RDN | `uid=an,ou=people,...` | `uid=an-new,ou=people,...` | Change RDN, keep the same parent |
+| Move OU | `uid=an,ou=people,...` | `uid=an,ou=alumni,...` | Keep RDN, change parent |
+| Rename RDN and move | `uid=an,ou=people,...` | `uid=an-new,ou=alumni,...` | Change both RDN and parent |
+| Change display name | `cn=An Nguyen` to `cn=An N.` | DN unchanged if RDN is `uid` | Use `modifyAttributes(...)`, no Modify DN needed |
 
-Cần phân biệt **`LdapTemplate.rename(...)`** với **`modifyAttributes(...)`**. Sửa thuộc tính `cn` không có nghĩa entry sẽ tự chuyển DN. Ngược lại, đổi RDN `uid` có thể làm thay đổi giá trị attribute `uid` theo quy tắc *deleteOldRDN* và hành vi implementation. Hãy kiểm tra sau thao tác; không mặc định mọi server xử lý RDN attribute giống nhau.
+Distinguish **`LdapTemplate.rename(...)`** from **`modifyAttributes(...)`**. Editing the `cn` attribute does not move the entry's DN. Conversely, changing the `uid` RDN may alter the `uid` attribute value depending on *deleteOldRDN* rules and implementation behavior. Verify after the operation; do not assume every server handles RDN attributes identically.
 
-**Giới hạn của server:** di chuyển giữa các OU trong cùng naming context thường khả thi khi server và ACL cho phép, nhưng di chuyển giữa các naming context hoặc qua referral/DSA khác có thể không được hỗ trợ. Không suy ra rằng việc `rename` hoạt động trên UnboundID có nghĩa Active Directory hoặc OpenLDAP đã được cấu hình hỗ trợ mọi kiểu move.
+**Server limitations:** moving between OUs within the same naming context is usually possible when the server and ACLs allow it, but moving across naming contexts or via referrals/other DSAs may not be supported. Do not infer from `rename` working on UnboundID that Active Directory or OpenLDAP is configured to allow every move type.
 
-## 3. DN tương đối, DN đầy đủ và quy tắc escape
+## 3. Relative DNs, Full DNs, and Escaping Rules
 
-Giả sử `ContextSource` có cấu hình:
+Suppose `ContextSource` is configured as:
 
 ```java
 LdapContextSource source = new LdapContextSource();
 source.setBase("dc=example,dc=org");
 ```
 
-Khi đó:
+Then:
 
-| Mục đích | DN |
+| Purpose | DN |
 | --- | --- |
-| Nạp entry trực tiếp vào UnboundID hoặc LDIF | `uid=an,ou=people,dc=example,dc=org` |
-| Truy vấn hoặc rename qua `LdapTemplate` với base trên | `uid=an,ou=people` |
-| DN đích khi di chuyển tới alumni | `uid=an,ou=alumni` |
-| Tham chiếu nhóm `member` trong dữ liệu LDAP | `uid=an,ou=people,dc=example,dc=org` (DN đầy đủ) |
+| Loading entries directly into UnboundID or LDIF | `uid=an,ou=people,dc=example,dc=org` |
+| Querying or renaming via `LdapTemplate` with the above base | `uid=an,ou=people` |
+| Target DN when moving to alumni | `uid=an,ou=alumni` |
+| Group `member` reference in LDAP data | `uid=an,ou=people,dc=example,dc=org` (full DN) |
 
-Nếu truyền **DN đầy đủ** vào API đã làm việc tương đối với base của `ContextSource`, suffix có nguy cơ bị gắn lặp, tạo đường dẫn không tồn tại. Ngược lại, giá trị thuộc tính `member` của nhóm thường lưu **DN đầy đủ**, không phải tên tương đối của `LdapTemplate`.
+If you pass a **full DN** to an API expecting DNs relative to the `ContextSource` base, the suffix risks being appended twice, forming a non-existent path. Conversely, a group's `member` attribute typically stores **full DNs**, not `LdapTemplate`-relative names.
 
-### Dựng DN bằng LdapNameBuilder
+### Constructing DNs with LdapNameBuilder
 
-Không ghép input trực tiếp:
+Do not concatenate raw input directly:
 
 ```java
-// Không an toàn: uid có thể chứa dấu phẩy, dấu cộng hoặc ký tự DN.
+// Unsafe: uid may contain commas, plus signs, or DN characters.
 String dn = "uid=" + uidFromRequest + ",ou=people";
 ```
 
-Dùng builder để escape giá trị RDN:
+Use the builder to escape RDN values:
 
 ```java
 import javax.naming.Name;
@@ -94,85 +94,85 @@ Name oldDn = LdapNameBuilder.newInstance("ou=people")
         .add("uid", "doe, jane")
         .build();
 
-// DN tương đối hợp lệ, RDN chứa dấu phẩy đã được escape.
+// Valid relative DN; RDN containing comma has been escaped.
 Name newDn = LdapNameBuilder.newInstance("ou=alumni")
         .add("uid", "doe, jane")
         .build();
 ```
 
-Builder giải quyết **cú pháp DN**. Nó không tự kiểm tra rằng người gọi được quyền chọn OU nào. Cần giữ danh sách OU đích cho phép ở **tầng nghiệp vụ**, áp dụng authorization và kiểm soát giá trị đầu vào độc lập với thao tác escape.
+The builder handles **DN syntax**. It does not check which OU a caller is authorized to pick. Keep the list of permitted target OUs at the **business layer**, enforcing authorization and input validation independently of escaping.
 
-Đừng dùng escape filter LDAP (ví dụ `\2a`) để escape DN; cú pháp filter và cú pháp DN là hai chuẩn khác nhau. Nếu cần tìm các nhóm chứa DN cũ, tạo filter bằng `LdapQueryBuilder.where("member").is(oldFullDn)` để xử lý filter value an toàn.
+Never use LDAP filter escaping (such as `\2a`) to escape a DN; filter syntax and DN syntax are two separate standards. If you need to search for groups containing the old DN, build the filter with `LdapQueryBuilder.where("member").is(oldFullDn)` so the filter value is escaped safely.
 
-## 4. Thiết kế quy trình an toàn trước, trong và sau khi move
+## 4. Designing a Safe Before, During, and After Move Workflow
 
-Một workflow đủ dùng cho bài thực hành:
+A sufficient workflow for this practice lab:
 
 ```text
-Yêu cầu đổi DN
+DN change request
       │
       ▼
-Xác thực người gọi + kiểm tra quyền nghiệp vụ
+Authenticate caller + check business authorization
       │
       ▼
-Tính oldDn / newDn bằng DN builder, kiểm tra OU đích
+Compute oldDn / newDn via DN builder, validate target OU
       │
       ▼
-Preflight: nguồn còn tồn tại? parent đích tồn tại?
-           đích đã chiếm? schema/ACL có cho phép?
+Preflight: source exists? target parent exists?
+           target occupied? schema/ACL permitted?
       │
       ▼
-Ghi nhận snapshot tối thiểu của entry + tham chiếu liên quan
+Record minimal snapshot of entry + related references
       │
       ▼
 LDAP Modify DN: LdapTemplate.rename(oldDn, newDn)
       │
-      ├── Lỗi → phân loại nguyên nhân, đọc lại trạng thái khi cần
+      ├── Error → classify root cause, re-read state if needed
       │
       ▼
-Kiểm tra entry mới + absence của entry cũ
+Verify new entry + absence of old entry
       │
       ▼
-Cập nhật các tham chiếu chứa DN cũ (group member, metadata...)
+Update references holding old DN (group member, metadata...)
       │
-      ├── Lỗi → ghi nhận trạng thái chưa đồng bộ, đối soát / bù trừ
-      │
-      ▼
-Xác minh search, mapping, group membership và quyền sau di chuyển
+      ├── Error → record out-of-sync state, reconcile / compensate
       │
       ▼
-Audit thay đổi + kết quả
+Verify search, mapping, group membership, and permissions after move
+      │
+      ▼
+Audit changes + outcome
 ```
 
-| Bước | Kiểm tra bắt buộc | Vì sao |
+| Step | Required Check | Why |
 | --- | --- | --- |
-| Authorization | Người gọi được đổi danh tính/OU đó không? | Tránh vượt quyền chỉ vì service account có quyền LDAP rộng |
-| Đích cho phép | Parent DN nằm trong OU được phê duyệt | Ngăn di chuyển vào nhánh hệ thống hoặc nơi khác |
-| Nguồn hợp lệ | Entry tồn tại, objectClass phù hợp | Tránh rename nhầm nhóm, máy hoặc OU |
-| Parent đích | OU tồn tại và server cho phép move | Tránh lỗi `noSuchObject` |
-| DN đích | Chưa tồn tại trong lần kiểm tra hiện tại | Giảm khả năng va chạm; bước này không loại bỏ race |
-| Tham chiếu | Nhóm hoặc hệ thống nào dùng DN cũ? | Không tự giả định server cập nhật `member` |
-| Hậu điều kiện | DN mới đọc được, DN cũ không còn | Phân biệt thành công thực tế với lời gọi vừa gửi |
-| Đồng bộ | Tham chiếu đã trỏ đến DN mới và chính sách mới áp dụng | Rename có thể chỉ là một phần nghiệp vụ |
+| Authorization | Is the caller allowed to change that identity/OU? | Prevents privilege escalation when the service account has broad LDAP permissions |
+| Permitted target | Target parent DN is within an approved OU | Prevents moving entries into system branches or unintended places |
+| Valid source | Entry exists and has the expected `objectClass` | Avoids accidentally renaming a group, computer, or OU |
+| Target parent | OU exists and server permits the move | Avoids `noSuchObject` errors |
+| Target DN | Not occupied at the time of the check | Reduces collision likelihood; does not eliminate races |
+| References | Which groups or systems reference the old DN? | Never assume the server updates `member` automatically |
+| Postcondition | New DN is readable, old DN is absent | Distinguishes actual completion from merely sending the call |
+| Synchronization | References point to the new DN and new policies apply | Rename may be only one part of the business operation |
 
-**Lưu ý cạnh tranh:** preflight “đích chưa tồn tại” và lệnh rename không phải một transaction duy nhất. Một tác nhân khác có thể tạo entry đích ở giữa hai bước (*time-of-check/time-of-use*). Phải **xử lý lỗi của chính lệnh rename** và đọc lại trạng thái khi cần, không chỉ dựa vào kiểm tra trước.
+**Concurrency note:** the preflight "target does not exist" check and the `rename` call are not a single transaction. Another actor can create the target entry between the two steps (*time-of-check/time-of-use*). You must **handle errors from the rename operation itself** and re-read state when necessary rather than relying solely on pre-checks.
 
-### Transaction và rollback có giới hạn
+### Transactions and Bounded Rollback
 
-Modify DN là **một thao tác LDAP**, nhưng cập nhật group, cache hoặc hệ thống bên ngoài thường là **những thao tác riêng**. Không có lý do để giả định chúng nằm trong cùng một transaction phân tán. Nếu rename thành công, cập nhật `member` thất bại thì entry đã có DN mới nhưng tham chiếu có thể vẫn trỏ DN cũ.
+Modify DN is **one LDAP operation**, whereas updating groups, caches, or external systems are **separate operations**. There is no reason to assume they participate in a single distributed transaction. If the rename succeeds and updating `member` fails, the entry already has its new DN while references may still point to the old DN.
 
-Các lựa chọn xử lý lỗi:
+Error handling options:
 
-- Đánh dấu trạng thái **cần đồng bộ** và có tác vụ retry/đối soát idempotent.
-- Với phạm vi hẹp và điều kiện an toàn, thực hiện **compensating rename** về DN cũ; trước đó phải xác minh DN cũ chưa bị chiếm và entry đích vẫn là entry dự kiến.
-- Nếu có hệ thống quản trị danh tính khác là nguồn dữ liệu chuẩn, thực hiện lại quy trình theo snapshot/version đã ghi nhận, không tự ý ghi đè dữ liệu mới.
-- Ghi audit đủ để xác định thao tác nào đã thành công và thao tác nào chưa, tránh retry toàn bộ một cách mù quáng.
+- Mark the state as **sync pending** and run an idempotent retry/reconciliation job.
+- Within a narrow scope and safe preconditions, perform a **compensating rename** back to the old DN; first verify the old DN has not been claimed and the target entry is still the expected one.
+- If another identity management system is the source of truth, replay the workflow from the recorded snapshot/version without arbitrarily overwriting newer data.
+- Write audit logs detailed enough to tell which steps succeeded and which did not, avoiding blind full retries.
 
-**Không khẳng định rollback tự động:** `LdapTemplate.rename(...)` không tự rollback cập nhật group thuộc một LDAP Modify riêng hay thao tác ở ứng dụng khác.
+**Do not claim automatic rollback:** `LdapTemplate.rename(...)` does not automatically roll back group updates from a separate LDAP Modify or actions in another application.
 
-## 5. Viết lớp nghiệp vụ giới hạn đích và xây DN an toàn
+## 5. Writing a Business Service That Restricts Targets and Builds Safe DNs
 
-Tạo `src/main/java/com/example/ldap/EntryRelocationService.java`. Ví dụ này chỉ cho phép hai thao tác được định nghĩa rõ, không nhận tùy ý một chuỗi DN đích do client gửi. Quyền nghiệp vụ phải được kiểm tra ở lớp gọi dịch vụ này hoặc qua cơ chế authorization riêng của ứng dụng.
+Create `src/main/java/com/example/ldap/EntryRelocationService.java`. This example permits only two well-defined operations rather than accepting an arbitrary target DN string from a client. Business authorization must be checked by callers of this service or via the application's authorization layer.
 
 ```java
 package com.example.ldap;
@@ -198,14 +198,14 @@ public final class EntryRelocationService {
                 .build();
     }
 
-    // Đổi uid, nhưng không đổi OU.
+    // Change uid, keeping the same OU.
     public void renameWithinPeople(String oldUid, String newUid) {
         Name oldDn = userDn("ou=people", oldUid);
         Name newDn = userDn("ou=people", newUid);
         ldap.rename(oldDn, newDn);
     }
 
-    // Chỉ cho phép chuyển từ people sang alumni.
+    // Only allow moving from people to alumni.
     public void moveToAlumni(String uid) {
         Name oldDn = userDn("ou=people", uid);
         Name newDn = userDn("ou=alumni", uid);
@@ -214,13 +214,13 @@ public final class EntryRelocationService {
 }
 ```
 
-**Vì sao dịch vụ có ít tham số?** Người gọi chỉ định `uid`, còn đích hợp lệ được chọn từ phương thức nghiệp vụ. Cách này tránh nhận `newDn` hoàn toàn do client điều khiển. Nếu ứng dụng phải hỗ trợ nhiều OU, nên ánh xạ một enum/định danh đã được phê duyệt sang DN cấu hình cố định và kiểm tra authorization tương ứng.
+**Why does the service take so few parameters?** Callers supply only `uid`, while the valid target is fixed by the business method. This prevents accepting a `newDn` completely controlled by the client. If an application must support multiple OUs, map an approved enum or identifier to fixed configured DNs and check authorization accordingly.
 
-**Giới hạn cố ý của ví dụ:** đây là lõi gọi Modify DN, chưa gồm preflight, audit, tham chiếu và bù trừ. Trong hệ thống thật, hãy bọc nó trong một workflow ứng dụng tuân thủ mục 4. Việc dùng service account có quyền sửa toàn bộ cây không thay thế authorization ở tầng nghiệp vụ.
+**Intentional scope limitation:** this is the core Modify DN call, omitting preflight, auditing, reference updates, and compensation. In a real system, wrap it inside an application workflow following Section 4. Using a service account with tree-wide write access never replaces business-layer authorization.
 
-## 6. Chuẩn bị môi trường thực hành UnboundID + JUnit 5
+## 6. Setting Up the UnboundID + JUnit 5 Practice Environment
 
-Bài tích hợp dùng **server LDAP nhúng hoạt động qua TCP thật**, không mock `ContextSource`. Dữ liệu khởi tạo:
+The integration tests use an **embedded LDAP server communicating over real TCP**, without mocking `ContextSource`. Initial data:
 
 ```text
 dc=example,dc=org
@@ -232,9 +232,9 @@ dc=example,dc=org
     └── cn=reviewers                 member=uid=an,ou=people,dc=example,dc=org
 ```
 
-Entry `uid=taken` là đích đã tồn tại để kiểm thử va chạm. Nhóm `cn=reviewers` chỉ có **một member**, giúp minh họa việc cập nhật giá trị bằng `REPLACE_ATTRIBUTE` mà không làm mất thành viên khác.
+Entry `uid=taken` is an already-occupied target for testing collisions. Group `cn=reviewers` has **exactly one member**, allowing a clear demonstration of updating via `REPLACE_ATTRIBUTE` without wiping other members.
 
-Dependency gợi ý cho dự án Gradle đã có BOM/dependency management:
+Suggested Gradle dependencies for a project with BOM/dependency management:
 
 ```groovy
 dependencies {
@@ -248,9 +248,9 @@ tasks.named('test') {
 }
 ```
 
-Nếu chưa quản lý version, cần khai báo phiên bản tương thích. Các lớp `javax.naming.*` là API JNDI của JDK. Dùng Java 17+ và JUnit Jupiter; đặt test tại `src/test/java/com/example/ldap/EntryRelocationIntegrationTest.java`.
+If version management is not active, declare compatible versions explicitly. `javax.naming.*` classes come from the JDK's JNDI API. Use Java 17+ and JUnit Jupiter; place the test at `src/test/java/com/example/ldap/EntryRelocationIntegrationTest.java`.
 
-### Bộ kiểm thử tích hợp đầy đủ
+### Complete Integration Test Suite
 
 ```java
 package com.example.ldap;
@@ -328,7 +328,7 @@ class EntryRelocationIntegrationTest {
         try {
             server.startListening();
 
-            // Nạp cha trước con; mọi DN của UnboundID đều đầy đủ.
+            // Load parents before children; all UnboundID DNs are full DNs.
             server.addEntries(
                     new Entry(BASE,
                             new Attribute("objectClass", "top", "domain"),
@@ -432,15 +432,15 @@ class EntryRelocationIntegrationTest {
                 () -> ldap.lookup(oldDn)
         );
 
-        // Move không tự cam kết cập nhật member ở entry khác.
+        // Move does not guarantee updating member attributes on other entries.
         assertEquals(OLD_MEMBER_DN, groupMember());
 
         Name groupDn = LdapNameBuilder.newInstance("ou=groups")
                 .add("cn", "reviewers")
                 .build();
 
-        // Fixture này có đúng một member. Với nhiều member,
-        // không thay cả attribute bằng một giá trị đơn.
+        // This fixture has exactly one member. With multiple members,
+        // do not replace the entire attribute with a single value.
         ldap.modifyAttributes(groupDn, new ModificationItem[] {
                 new ModificationItem(
                         DirContext.REPLACE_ATTRIBUTE,
@@ -472,7 +472,7 @@ class EntryRelocationIntegrationTest {
         Name oldDn = userDn("ou=people", uid);
         Name newDn = userDn("ou=alumni", uid);
 
-        // Thêm fixture với DN đầy đủ được dựng từ RDN đã escape.
+        // Add fixture with a full DN built from the escaped RDN.
         server.add(person(
                 oldDn + "," + BASE, uid, "Jane Doe", "Doe"));
 
@@ -503,21 +503,21 @@ class EntryRelocationIntegrationTest {
 }
 ```
 
-### Phân tích kết quả kỳ vọng
+### Analyzing Expected Results
 
-| Test | Điều được chứng minh | Tại sao quan trọng |
+| Test | What It Proves | Why It Matters |
 | --- | --- | --- |
-| `renamesRdnWithinSameOu` | DN mới đọc được, DN cũ không còn, `cn` giữ nguyên | Đổi RDN khác với cập nhật tên hiển thị |
-| `movesToAlumniButReferencesNeedSeparateUpdate` | Move thành công, `member` vẫn mang DN cũ cho đến khi sửa riêng | Không có giao dịch tự động bao gồm tất cả tham chiếu |
-| `rejectsCollisionWithoutOverwritingTarget` | Đích đã tồn tại → server từ chối và cả hai entry vẫn còn | Tránh mất dữ liệu khi va chạm DN |
-| `escapesSpecialCharactersInRdn` | UID chứa dấu phẩy vẫn tạo được DN và di chuyển đúng | Không phân tách DN bằng chuỗi |
-| `rejectsMoveWhenSourceDoesNotExist` | Move lỗi, không tạo ra entry mới | Phát hiện thiếu nguồn thay vì báo thành công giả |
+| `renamesRdnWithinSameOu` | New DN is readable, old DN is gone, `cn` is preserved | Changing RDN differs from updating display name |
+| `movesToAlumniButReferencesNeedSeparateUpdate` | Move succeeds, `member` still holds old DN until updated separately | There is no automatic transaction covering all references |
+| `rejectsCollisionWithoutOverwritingTarget` | Target already exists → server rejects and both entries remain intact | Prevents data loss on DN collisions |
+| `escapesSpecialCharactersInRdn` | UID containing a comma builds a valid DN and moves cleanly | Avoids splitting DNs via string operations |
+| `rejectsMoveWhenSourceDoesNotExist` | Move fails and no new entry is created | Detects missing source instead of falsely succeeding |
 
-Bài test dùng UnboundID nên kết quả phản ánh server này. Với Active Directory, OpenLDAP có ACL, referral hoặc schema tùy chỉnh, cần xác minh cả thao tác move và chính sách trên **LDAP server tương thích với môi trường đích**. Bài tập không chạy thử trên thư mục dùng chung.
+Because these tests run on UnboundID, results reflect that server's behavior. For Active Directory, OpenLDAP with ACLs, referrals, or custom schemas, verify both move operations and policies against an **LDAP server compatible with the target environment**. Never run practice exercises against a shared directory.
 
-## 7. Tham chiếu nhóm và tính nhất quán sau khi đổi DN
+## 7. Group References and Consistency After Changing a DN
 
-Một entry nhóm có thể lưu:
+A group entry may store:
 
 ```ldif
 dn: cn=reviewers,ou=groups,dc=example,dc=org
@@ -527,13 +527,13 @@ cn: reviewers
 member: uid=an,ou=people,dc=example,dc=org
 ```
 
-Nếu `uid=an` chuyển sang `ou=alumni`, giá trị `member` có thể vẫn chứa DN cũ. Việc server có tự cập nhật hay không phụ thuộc tính năng tham chiếu/refint, overlay/plugin, cấu hình và cơ chế nhóm. Không coi `memberOf` là thuộc tính luôn được tính sẵn hay tự sửa trong mọi server.
+When `uid=an` moves to `ou=alumni`, the `member` value may still contain the old DN. Whether the server updates it automatically depends on referential integrity/refint features, overlays/plugins, configuration, and group mechanics. Never assume `memberOf` is always precomputed or auto-fixed on every server.
 
-### Với nhóm có nhiều thành viên
+### For Groups with Multiple Members
 
-**Không dùng `REPLACE_ATTRIBUTE` với một giá trị** nếu nhóm đang có nhiều `member`; làm vậy có thể xóa các thành viên khác. Thay vào đó, cần tìm mọi nhóm có member bằng DN cũ, rồi cập nhật từng nhóm một cách có kiểm soát.
+**Do not use `REPLACE_ATTRIBUTE` with a single value** when a group has multiple `member` values; doing so overwrites all other members. Instead, search for every group referencing the old DN and update each group in a controlled manner.
 
-Ví dụ một LDAP Modify request để thêm DN mới và loại bỏ DN cũ trên một nhóm đã xác định:
+Example of a single LDAP Modify request adding the new DN and removing the old DN on an identified group:
 
 ```java
 ModificationItem[] changes = {
@@ -548,88 +548,87 @@ ModificationItem[] changes = {
 ldapTemplate.modifyAttributes(relativeGroupDn, changes);
 ```
 
-Với LDAP server tuân thủ thao tác Modify, các modification của **một request trên một entry** được áp dụng nguyên khối hoặc bị từ chối theo điều kiện của server. Nhưng đó **không** tạo transaction chung với thao tác rename đã xảy ra trước đó, cũng không bảo đảm cập nhật hàng loạt nhiều nhóm là atomic.
+On an LDAP server conforming to the Modify operation, modifications within **a single request on a single entry** are applied atomically or rejected together per server rules. However, that **does not** form a shared transaction with the earlier rename operation, nor does it make updating multiple groups atomic.
 
-Khi nhóm đã chứa sẵn DN mới, ADD có thể bị từ chối vì giá trị trùng; khi nhóm không còn DN cũ, REMOVE có thể thất bại. Workflow đối soát nên đọc trạng thái hiện tại và chỉ thực hiện thay đổi còn thiếu, rồi xác minh lại. Với ACL hạn chế, phải bảo đảm danh tính được dùng có quyền đọc/ghi member của đúng nhóm, không tự chuyển sang quyền quản trị cao hơn.
+If the group already contains the new DN, `ADD` may be rejected for duplicate value; if the group no longer has the old DN, `REMOVE` may fail. A reconciliation workflow should read current state, apply only the missing changes, and re-verify. Under restrictive ACLs, ensure the bind identity has read/write permission on `member` for the specific group rather than escalating to administrative privileges.
 
-### Những nguồn tham chiếu khác
+### Other Sources of References
 
-Bên cạnh `groupOfNames.member`, có thể có:
+Besides `groupOfNames.member`, there may be:
 
-- Nhóm hoặc role lưu DN dưới tên thuộc tính khác theo schema.
-- Ứng dụng lưu DN trong database, cache hoặc token/claim.
-- Mapping ODM tham chiếu DN trong đối tượng Java.
-- Danh sách kiểm soát truy cập, rule hoặc provisioning workflow phụ thuộc OU.
-- Dịch vụ dùng `memberOf` hoặc quan hệ nhóm do server tự duy trì.
+- Groups or roles storing DNs under different schema attribute names.
+- Applications storing DNs in databases, caches, or tokens/claims.
+- ODM mappings referencing DNs in Java objects.
+- Access control lists, rules, or provisioning workflows depending on OU.
+- Services relying on `memberOf` or server-maintained group relationships.
 
-Vì vậy, cần **kiểm kê tham chiếu** trước khi quyết định rằng chỉ cập nhật một nhóm là đủ. Không log toàn bộ dữ liệu người dùng khi đối soát; sử dụng request ID, DN được bảo vệ theo chính sách và trạng thái từng bước.
+Therefore, **inventory references** before assuming updating a single group is enough. Do not log full user data during reconciliation; log request IDs, policy-protected DNs, and per-step status.
 
-## 8. Lỗi thường gặp khi rename và move
+## 8. Common Errors When Renaming and Moving
 
-| Biểu hiện | Nguyên nhân có thể | Hành động chẩn đoán |
+| Symptom | Possible Cause | Diagnostic Action |
 | --- | --- | --- |
-| `NameNotFoundException` | Nguồn/parent đích không tồn tại, DN bị gắn lặp suffix | So sánh DN tương đối với `ContextSource.setBase(...)`; xác nhận OU |
-| `NameAlreadyBoundException` | DN đích đã tồn tại | Không ghi đè; xác định collision/race và xử lý theo nghiệp vụ |
-| `InvalidNameException` | RDN chưa escape hoặc DN sai cấu trúc | Dùng `LdapNameBuilder`/`LdapName` thay vì ghép chuỗi |
-| `NoPermissionException` | Account bind không được rename hoặc di chuyển giữa OU | Kiểm tra ACL nguồn, đích và quyền Modify DN trên server đích |
-| Rename thành công nhưng user không nằm trong group | `member` vẫn trỏ DN cũ, hoặc server không bật refint | Tìm tham chiếu theo DN cũ và cập nhật có kiểm soát |
-| Rename xong mà ứng dụng vẫn tìm theo OU cũ | Repository search base/scope hoặc cache chưa cập nhật | Kiểm tra query base, scope, cache invalidation |
-| RDN attribute có kết quả khác kỳ vọng | Chính sách *deleteOldRDN*, schema hoặc implementation | Đọc lại `uid` sau rename; đặt contract rõ ràng |
-| Di chuyển giữa subtree thất bại | Server không hỗ trợ cross-naming-context move/referral | Kiểm tra phạm vi DSA và tài liệu server mục tiêu |
-| Rename trả timeout/mất kết nối | Chưa rõ server đã hoàn tất thao tác hay chưa | Đọc lại DN nguồn/đích trước khi quyết định retry |
-| Test chạy riêng đạt nhưng chạy suite lỗi | Entry/nhóm còn sót hoặc DN trùng giữa test | Server/namespace riêng, cleanup và seed lại fixture |
+| `NameNotFoundException` | Missing source/target parent, or DN suffix duplicated | Compare relative DN with `ContextSource.setBase(...)`; verify OU |
+| `NameAlreadyBoundException` | Target DN already exists | Do not overwrite; treat as collision/race per business rules |
+| `InvalidNameException` | Unescaped RDN or malformed DN | Use `LdapNameBuilder`/`LdapName` instead of string concatenation |
+| `NoPermissionException` | Bind account lacks rename or cross-OU move permission | Check source ACLs, target ACLs, and Modify DN rights on target server |
+| Rename succeeds but user disappears from group | `member` still points to old DN, or server lacks refint | Search references by old DN and update cleanly |
+| After rename, app still searches old OU | Repository search base/scope or cache not updated | Check query base, scope, and cache invalidation |
+| RDN attribute differs from expected | *deleteOldRDN* policy, schema, or server implementation | Re-read `uid` after rename; establish clear contract |
+| Cross-subtree move fails | Server does not support cross-naming-context moves/referrals | Check DSA boundaries and target server documentation |
+| Rename times out / connection drops | Unclear whether server completed the operation | Re-read both source and target DNs before deciding to retry |
+| Single test passes but suite fails | Leftover entries/groups or duplicate DNs across tests | Use isolated server/namespace, cleanup, and fixture re-seeding |
 
-### Retry không mù quáng
+### Do Not Retry Blindly
 
-Một lệnh Modify DN có thể đã được server xử lý trước khi client mất kết nối. Nếu retry ngay `rename(oldDn,newDn)`, DN nguồn có thể đã biến mất và nhận lỗi `noSuchObject`. Hãy truy vấn lại **cả DN cũ lẫn DN mới** bằng một kết nối mới, đối chiếu danh tính/thuộc tính hoặc ID ổn định, rồi quyết định khôi phục, tiếp tục cập nhật tham chiếu hay đưa vào hàng đợi xử lý thủ công. Tình huống “old không thấy, new thấy” không đủ nếu new có thể do tác nhân khác tạo; cần xác minh đúng entry theo dấu định danh tin cậy.
+A Modify DN command may have been processed by the server right before the client lost the connection. Immediately retrying `rename(oldDn,newDn)` can fail with `noSuchObject` because the source DN is already gone. Re-query **both the old DN and the new DN** over a fresh connection, verify identity/attributes or a stable ID, and then decide whether to recover, continue updating references, or queue for manual intervention. Seeing "old absent, new present" is insufficient if another actor could have created the target DN; verify it is the exact expected entry via a trusted identifier.
 
-### Đặc biệt thận trọng khi move một OU
+### Be Extra Careful When Moving an OU
 
-Di chuyển một OU có nhiều entry con có thể ảnh hưởng **toàn bộ DN của hậu duệ** và lượng lớn tham chiếu. Bài thực hành này cố ý dùng **một entry lá** để giảm rủi ro. Với move subtree, cần công cụ kiểm kê, kiểm tra ACL/referral/schema, kế hoạch downtime hoặc đồng bộ, giám sát và rollback được phê duyệt. Không sao chép đoạn code bài tập để chạy trên OU production.
+Moving an OU with many child entries affects **the DNs of every descendant** and potentially a huge number of references. This lab intentionally moves **a single leaf entry** to minimize risk. Subtree moves require an inventory tool, ACL/referral/schema checks, a downtime or synchronization plan, monitoring, and an approved rollback procedure. Never copy exercise code to run against a production OU.
 
-## 9. Bảo mật và kiểm thử ngoài UnboundID
+## 9. Security and Testing Beyond UnboundID
 
-Các test trong bài dùng `ldap://127.0.0.1` và credential giả. Chúng kiểm chứng luồng cơ bản của giao thức LDAP với UnboundID, nhưng không chứng minh:
+The tests here use `ldap://127.0.0.1` and dummy credentials. They verify basic LDAP protocol flows against UnboundID, but they do not prove:
 
-- **LDAPS/StartTLS:** chứng chỉ hợp lệ, hostname verification, truststore, lỗi handshake.
-- **ACL production:** tài khoản thực tế có đủ quyền rename ở OU cũ và OU đích hoặc sửa nhóm.
-- **Pooling:** context được tái sử dụng đúng danh tính, tài nguyên được đóng/trả về pool.
-- **Server-specific behavior:** referential integrity overlay, group membership, password policy, matching rule, referral.
-- **Business authorization:** user A có được phép tự di chuyển entry của user B hay không.
+- **LDAPS/StartTLS:** valid certificates, hostname verification, truststore configuration, handshake failures.
+- **Production ACLs:** whether the real account has permission to rename in the old OU, move into the target OU, or update groups.
+- **Pooling:** whether contexts are reused under the right identity and closed/returned to the pool properly.
+- **Server-specific behavior:** referential integrity overlays, group membership, password policies, matching rules, referrals.
+- **Business authorization:** whether user A is allowed to move user B's entry.
 
-Cần kết hợp:
+Combine four layers of testing:
 
-1. **Unit test:** validator, danh sách OU cho phép, quyền nghiệp vụ, quyết định retry/compensation.
-2. **Integration test UnboundID:** DN, schema cơ bản, rename/move, collision, hậu điều kiện, thao tác modify nhóm.
-3. **Integration test với LDAP cùng loại production:** ACL, TLS, refint, move giữa các nhánh thực tế, failure modes.
-4. **Operational rehearsal:** audit, quan sát, đối soát dữ liệu và kế hoạch bù trừ trên môi trường test cô lập.
+1. **Unit tests:** validators, permitted OU list, business authorization, retry/compensation decisions.
+2. **UnboundID integration tests:** DNs, basic schema, rename/move, collisions, postconditions, group modify calls.
+3. **Production-like LDAP integration tests:** ACLs, TLS, refint, moves across real branches, failure modes.
+4. **Operational rehearsal:** auditing, observability, data reconciliation, and compensation plans in an isolated test environment.
 
-Chỉ dùng tài khoản test với quyền tối thiểu tương ứng từng kịch bản. Không thử move trên thư mục công ty khi chưa có môi trường và quyền cho phép. Không tắt kiểm tra certificate để làm test TLS thành công; không dùng log chứa mật khẩu hoặc thuộc tính nhạy cảm.
+Use test accounts with least privilege matching each scenario. Never test moves on a corporate directory without explicit authorization and an isolated test environment. Never disable certificate verification to force TLS tests to pass; never write passwords or sensitive attributes to logs.
 
-## 10. Bài tập mở rộng theo mức độ khó
+## 10. Extension Exercises by Difficulty
 
-1. **Đổi RDN:** tạo `uid=binh` trong `ou=people`, đổi thành `uid=binh-2`; kiểm tra DN mới, DN cũ, `cn`, `sn` và thuộc tính `uid` sau rename.
-2. **Di chuyển có giới hạn:** bổ sung `ou=contractors` và whitelist các đích được phép. Viết unit test từ chối OU không có trong whitelist trước khi gọi LDAP.
-3. **RDN đặc biệt:** dùng UID chứa dấu phẩy, dấu cộng và khoảng trắng theo quy tắc DN; xác minh `LdapNameBuilder` dựng DN hợp lệ và move thành công.
-4. **Đích đã tồn tại:** cố di chuyển một entry vào DN đang có dữ liệu; khẳng định không entry nào bị ghi đè.
-5. **Tham chiếu nhiều giá trị:** nhóm có ba `member`; đổi một người sang OU khác rồi cập nhật đúng một giá trị, bảo toàn hai thành viên còn lại.
-6. **Thất bại sau rename:** giả lập một exception ở bước cập nhật nhóm, thiết kế trạng thái `PENDING_REFERENCE_UPDATE` và một tác vụ đối soát idempotent.
-7. **Quyền ACL:** chạy cùng thao tác với tài khoản chỉ đọc và tài khoản có quyền Modify DN trên server có ACL thật; xác nhận lỗi và dữ liệu sau thao tác.
-8. **Audit:** thiết kế event gồm ID yêu cầu, actor, DN cũ/mới, bước đã hoàn tất, kết quả và mã lỗi đã được che dữ liệu nhạy cảm.
-9. **Khả năng phục hồi:** mô phỏng mất kết nối sau khi gửi rename; viết logic đọc lại nguồn/đích và xác minh ID ổn định trước khi retry.
+1. **Rename RDN:** create `uid=binh` in `ou=people` and rename to `uid=binh-2`; check the new DN, old DN, `cn`, `sn`, and `uid` attribute after rename.
+2. **Restricted move:** add `ou=contractors` and whitelist allowed destinations. Write a unit test rejecting any non-whitelisted OU before calling LDAP.
+3. **Special RDNs:** use a UID containing commas, plus signs, and spaces per DN rules; verify `LdapNameBuilder` builds a valid DN and the move succeeds.
+4. **Occupied target:** attempt to move an entry onto an already-occupied DN; confirm neither entry is overwritten.
+5. **Multi-valued references:** give a group three `member` entries; move one user to another OU and update only that one value while preserving the other two members.
+6. **Failure after rename:** simulate an exception during the group update step, design a `PENDING_REFERENCE_UPDATE` state, and build an idempotent reconciliation task.
+7. **ACL enforcement:** run the same operation with a read-only account and an account with Modify DN permission on a server with real ACLs; verify errors and post-operation state.
+8. **Auditing:** design an audit event containing request ID, actor, old/new DN, completed step, outcome, and redacted error code.
+9. **Resilience:** simulate a connection drop after sending rename; write logic that re-reads source/target and verifies a stable ID before retrying.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Tính đúng DN nguồn/đích từ base của `ContextSource`; không gắn lặp suffix.
-- [ ] Escape RDN bằng builder, không ghép giá trị chưa tin cậy.
-- [ ] OU đích được giới hạn và actor đã được kiểm tra quyền nghiệp vụ.
-- [ ] Nguồn/parent đích hợp lệ và collision được xử lý.
-- [ ] Lệnh Modify DN chạy trên LDAP server test, DN mới tra cứu được.
-- [ ] DN cũ không còn; các thuộc tính được giữ theo contract.
-- [ ] Tham chiếu nhóm và các hệ thống phụ thuộc được rà soát/cập nhật.
-- [ ] Có cách ghi nhận tình trạng cập nhật dở dang và đối soát/compensation.
-- [ ] Test độc lập, dữ liệu giả, cleanup và logging an toàn.
-- [ ] Những hành vi phụ thuộc ACL/TLS/referral/overlay được kiểm chứng trên server phù hợp.
+- [ ] Compute source/target DNs accurately from the `ContextSource` base without duplicating the suffix.
+- [ ] Escape RDNs using a builder; never concatenate untrusted values.
+- [ ] Restrict target OUs and enforce actor business authorization.
+- [ ] Validate source/target parent and handle collisions.
+- [ ] Execute Modify DN on a test LDAP server and verify the new DN is readable.
+- [ ] Confirm old DN is gone and attributes are preserved per contract.
+- [ ] Inventory and update group references and dependent systems.
+- [ ] Record partial-update states and support reconciliation/compensation.
+- [ ] Ensure isolated tests, synthetic fixtures, cleanup, and safe logging.
+- [ ] Verify ACL/TLS/referral/overlay behavior on an environment-appropriate LDAP server.
 
-**Tiêu chí hoàn thành:** người học giải thích được khác biệt giữa đổi RDN, di chuyển entry và sửa thuộc tính; triển khai được `LdapTemplate.rename(...)` với DN tương đối xây an toàn; xác minh trạng thái trước/sau trên LDAP test server; xử lý DN đích đã tồn tại, tham chiếu nhóm và lỗi cập nhật dở dang; đồng thời biết ranh giới giữa integration test UnboundID và các yêu cầu phải kiểm tra trên LDAP server của môi trường vận hành.
-
+**Completion criteria:** learners can explain the difference between renaming an RDN, moving an entry, and modifying attributes; implement `LdapTemplate.rename(...)` with safely constructed relative DNs; verify before/after state on a test LDAP server; handle occupied targets, group references, and partial update failures; and recognize the boundary between UnboundID integration tests and production LDAP requirements.

@@ -1,65 +1,65 @@
-# Kiểm tra CORS chặn đọc phản hồi cùng hành vi gửi yêu cầu
+# Testing CORS Response Read Blocking Together with Request Sending Behavior
 
-Khi một trang gọi API ở **origin khác**, hai câu hỏi tưởng giống nhau thực ra hoàn toàn khác: **“Browser có gửi request tới server không?”** và **“JavaScript của trang có được đọc response không?”**. Một request cross-origin đơn giản có thể đã đi tới Spring Boot, controller đã chạy và server trả `200`, nhưng `fetch()` vẫn thất bại với `TypeError` do response không có header CORS phù hợp. Ngược lại, một request dùng header tùy chỉnh có thể thất bại ngay ở **CORS preflight**, khiến browser **không gửi actual POST**. Đây là khác biệt phải kiểm chứng bằng DevTools, dấu vết server và trạng thái dữ liệu, thay vì đoán từ thông báo Console.
+When a page calls an API on a **different origin**, two questions that seem similar are actually completely different: **"Does the browser send the request to the server?"** and **"Is the page's JavaScript allowed to read the response?"**. A simple cross-origin request can reach Spring Boot, run the controller, and return `200`, yet `fetch()` still fails with a `TypeError` because the response lacks matching CORS headers. Conversely, a request using custom headers can fail right at the **CORS preflight**, preventing the browser from **sending the actual POST**. That distinction must be verified through DevTools, server traces, and data state rather than guessed from Console messages.
 
-Bài nằm trong chương **Kiểm thử trình duyệt** của module **SPRING_SECURITY_HTTP_PROTECTION**. Module hướng tới việc áp dụng phòng vệ HTTP/trình duyệt trong Spring Security — CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session — cho cả Servlet lẫn Reactive, đồng thời kiểm thử tình huống tấn công web và chẩn đoán xung đột triển khai. Phần thực hành dùng **Spring Security Servlet 6.x** với trang thử ở hai origin; tư duy và tiêu chí browser-level cũng áp dụng cho WebFlux.
+This lesson belongs to the **Browser Testing** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module. The module focuses on applying HTTP and browser defense layers in Spring Security—CSRF, CORS, security headers, CSP, HSTS, the HTTP firewall, and session protection—for both Servlet and Reactive stacks, alongside testing web attack scenarios and diagnosing deployment conflicts. The hands-on lab uses **Spring Security Servlet 6.x** with test pages on two origins; the browser-level mindset and criteria apply equally to WebFlux.
 
-**Sau bài học bạn có thể:** phân biệt việc browser gửi request với việc script đọc response; giải thích CORS simple request, preflight và response filtering; tạo lab mà GET thực sự tới controller dù script bị chặn đọc; chứng minh JSON POST có preflight thất bại thì actual POST không đi; so sánh route được cấp CORS với route không được cấp; kiểm tra CSRF/cookie/session độc lập với CORS; và viết kiểm thử DevTools, MockMvc, Playwright có đối chứng dương/âm.
+**After this lesson, you will be able to:** separate browser request transmission from script response reading; explain CORS simple requests, preflight, and response filtering; build a lab where a GET actually reaches the controller even though script is blocked from reading it; prove that a JSON POST whose preflight fails never sends the actual POST; compare CORS-enabled routes with unconfigured routes; test CSRF/cookies/sessions independently of CORS; and write DevTools, MockMvc, and Playwright checks with positive and negative controls.
 
-## 1. Một response bị browser giấu không có nghĩa request chưa xảy ra
+## 1. A browser-hidden response does not mean the request never happened
 
-Giả sử một trang chạy tại:
+Suppose a page runs at:
 
 ```text
 http://localhost:8081/cross.html
 ```
 
-và gọi:
+and calls:
 
 ```javascript
 const response = await fetch("http://localhost:8080/lab/no-cors/ping");
 ```
 
-Hai URL khác **port** nên là **cross-origin**. Nếu backend xử lý GET và trả `200` nhưng **không có `Access-Control-Allow-Origin`**, JavaScript thông thường **không nhận được `Response` object để đọc**; Promise của `fetch()` có thể bị reject với `TypeError`. Tuy nhiên backend **có thể đã nhận GET và trả response**.
+The two URLs differ by **port**, so they are **cross-origin**. If the backend handles the GET and returns `200` **without `Access-Control-Allow-Origin`**, normal JavaScript **does not receive a readable `Response` object**; the `fetch()` Promise rejects with a `TypeError`. Yet the backend **may already have received the GET and returned a response**.
 
-Ba quan sát dễ bị nhầm:
+Three easily confused observations:
 
-| Nơi quan sát | Có thể thấy | Không được suy ra |
+| Where you look | What you may see | What you must NOT infer |
 | --- | --- | --- |
-| Server log/diagnostics | Controller đã xử lý GET | JavaScript chắc chắn đọc được response |
-| DevTools → Network | Actual GET, có thể thấy status HTTP và headers | Trang nguồn có quyền đọc body/status bằng `fetch()` |
-| JavaScript `catch` | `TypeError` hoặc “Failed to fetch” | Request chắc chắn chưa tới server |
+| Server logs/diagnostics | Controller processed the GET | JavaScript could read the response |
+| DevTools → Network | Actual GET, often showing HTTP status and headers | Source page had permission to read body/status via `fetch()` |
+| JavaScript `catch` | `TypeError` or "Failed to fetch" | The request never reached the server |
 
-Nếu request thay đổi trạng thái — chẳng hạn một POST gửi form từ site khác — việc script **không đọc được kết quả** không tự khiến side effect biến mất. **CORS không phải CSRF protection**. Ứng dụng dùng browser cookie để xác thực vẫn phải bảo vệ unsafe methods bằng CSRF token, authorization và các cơ chế thích hợp.
+If a request mutates state—such as a cross-site form POST—the fact that script **cannot read the outcome** does not undo the side effect. **CORS is not CSRF protection.** Applications using browser cookies for authentication must still protect unsafe methods with CSRF tokens, authorization, and appropriate controls.
 
-### Hai câu hỏi độc lập
+### Two independent questions
 
-1. **Send decision:** Browser có phát **actual request** hay không? Có bước `OPTIONS` preflight thất bại ngăn nó không? CSP, mixed content, DNS, TLS hoặc cookie policy có can thiệp không?
-2. **Read decision:** Nếu actual request đã được gửi và response quay về, browser có cho **JavaScript của origin nguồn** đọc status/headers/body không? CORS response headers có hợp lệ không?
+1. **Send decision:** Does the browser dispatch the **actual request**? Does a failed `OPTIONS` preflight block it? Do CSP, mixed content, DNS, TLS, or cookie policies intervene?
+2. **Read decision:** Once the actual request is sent and a response returns, does the browser let **JavaScript on the source origin** read its status, headers, and body? Are the CORS response headers valid?
 
-Ngoài ra cần câu hỏi thứ ba: **Server có cho phép thao tác nghiệp vụ không?** `CsrfFilter` hoặc authorization có thể từ chối actual POST dù CORS cho browser đọc response. Ba quyết định này không được gộp thành một.
+A third question also applies: **Does the server permit the business operation?** `CsrfFilter` or authorization can reject an actual POST even when CORS lets the browser read the response. Never collapse these three decisions into one.
 
-## 2. Same-origin, cross-origin và same-site không giống nhau
+## 2. Same-origin, cross-origin, and same-site are not the same
 
-**Origin** được xác định bởi **scheme + hostname + port**; chỉ cần khác một thành phần là cross-origin.
+**Origin** is defined by **scheme + hostname + port**; differing in any single component makes two URLs cross-origin.
 
-| Trang nguồn | API đích | Quan hệ origin | Quan hệ site thường gặp |
+| Source page | Target API | Origin relationship | Typical site relationship |
 | --- | --- | --- | --- |
 | `http://localhost:8080` | `http://localhost:8080` | Same-origin | Same-site |
-| `http://localhost:8081` | `http://localhost:8080` | **Cross-origin** vì khác port | **Same-site** vì cùng scheme và hostname |
-| `http://127.0.0.1:8081` | `http://localhost:8080` | Cross-origin vì khác hostname/port | Thường được xét **cross-site** |
-| `https://app.example.test` | `https://api.example.test` | Cross-origin vì khác hostname | Thường same-site |
-| `https://app.example.test` | `http://api.example.test` | Cross-origin vì khác scheme/hostname | Schemeful site khác |
+| `http://localhost:8081` | `http://localhost:8080` | **Cross-origin** due to port | **Same-site** due to same scheme and hostname |
+| `http://127.0.0.1:8081` | `http://localhost:8080` | Cross-origin due to hostname/port | Typically treated as **cross-site** |
+| `https://app.example.test` | `https://api.example.test` | Cross-origin due to hostname | Typically same-site |
+| `https://app.example.test` | `http://api.example.test` | Cross-origin due to scheme/hostname | Different schemeful site |
 
-Site thường được tính theo scheme và registrable domain; với host đặc biệt như `localhost`/IP, browser áp dụng quy tắc riêng. **CORS dùng origin**, trong khi cookie `SameSite` chủ yếu dùng **site**. Vì vậy hai port `localhost` có thể cần CORS để JavaScript đọc response nhưng vẫn có thể gửi cookie `SameSite=Lax`, nếu `fetch` chọn chế độ credentials phù hợp.
+Site is typically determined by scheme and registrable domain; for special hosts like `localhost` or IP addresses, browsers apply specific rules. **CORS evaluates origin**, whereas cookie `SameSite` primarily evaluates **site**. Thus two `localhost` ports need CORS for JavaScript to read responses yet can still transmit `SameSite=Lax` cookies when `fetch` uses the right credentials mode.
 
-Cookie cũng **không được phân vùng theo port**. Một dịch vụ không tin cậy cùng hostname nhưng khác port không phải một ranh giới cô lập cookie đáng tin cậy. Lab chỉ dùng dữ liệu giả và cả hai server đều do người học kiểm soát.
+Cookies are also **not partitioned by port**. Hosting an untrusted service on the same hostname and a different port does not provide a reliable cookie isolation boundary. This lab uses dummy data only and both servers are controlled by the learner.
 
-## 3. CORS là chính sách browser kiểm soát quyền đọc, không phải authentication
+## 3. CORS is a browser read-control policy, not authentication
 
-**Cross-Origin Resource Sharing (CORS)** là cơ chế HTTP headers cho phép server công bố origin, method, headers và credential mode mà browser có thể dùng khi truy cập từ mã của một origin khác.
+**Cross-Origin Resource Sharing (CORS)** is an HTTP header mechanism allowing servers to declare which origins, methods, headers, and credential modes browsers may allow when code on another origin calls them.
 
-Ví dụ response cho origin được phép:
+Example response for an allowed origin:
 
 ```http
 HTTP/1.1 200 OK
@@ -70,111 +70,111 @@ Content-Type: application/json
 {"message":"allowed"}
 ```
 
-Nếu frontend dùng `credentials: "include"`, browser cần một `Access-Control-Allow-Origin` **cụ thể, phù hợp** và `Access-Control-Allow-Credentials: true` để cho script đọc response. `Access-Control-Allow-Origin: *` **không hợp lệ với credentialed CORS response**.
+If the frontend uses `credentials: "include"`, the browser requires a **specific, matching `Access-Control-Allow-Origin`** and `Access-Control-Allow-Credentials: true` before letting script read the response. `Access-Control-Allow-Origin: *` **is invalid for credentialed CORS responses**.
 
-Cần phân biệt:
+Keep these distinctions clear:
 
-- **CORS không xác thực người dùng.** Một origin được cho phép đọc response không tự có quyền cập nhật dữ liệu.
-- **CORS không thay CSRF token.** Một HTML form hoặc một số simple requests vẫn có thể được gửi cross-origin mà không cần preflight.
-- **CORS không phải firewall dành cho mọi client.** `curl`, server-to-server client hoặc script ngoài browser không thực thi SOP/CORS như trình duyệt.
-- **CORS response không tự mở quyền đọc mọi header.** Cross-origin JavaScript chỉ thấy các safelisted response headers và header được expose; `Set-Cookie` bị cấm lộ qua Fetch API.
-- **Server-side CORS filter có thể từ chối request sớm.** Một CORS policy không cho origin nào có thể trả `403` trước controller; khi đó request đã tới server nhưng **chưa chạy nghiệp vụ**.
+- **CORS does not authenticate users.** Allowing an origin to read a response does not grant that user permission to update data.
+- **CORS does not replace CSRF tokens.** HTML forms and certain simple requests can still be sent cross-origin without preflight.
+- **CORS is not a firewall for all clients.** `curl`, server-to-server clients, and non-browser scripts do not enforce SOP/CORS like a browser.
+- **A CORS response does not expose every header.** Cross-origin JavaScript sees only safelisted response headers plus explicitly exposed headers; `Set-Cookie` is forbidden from Fetch API exposure.
+- **A server-side CORS filter can reject requests early.** A CORS policy disallowing an origin can return `403` before the controller; the request reached the server, yet **business logic never ran**.
 
-Trong lab, ta sẽ cố ý tạo **hai vùng route** để thấy cả trường hợp backend xử lý xong nhưng response bị browser giấu, và trường hợp một filter CORS từ chối request.
+In the lab, we intentionally create **two route zones** to observe both the case where the backend finishes processing while the browser hides the response, and the case where a CORS policy rejects the request.
 
-## 4. Simple request và preflight: khi nào actual request đi tới server?
+## 4. Simple requests vs. preflight: when does the actual request reach the server?
 
-Theo mô hình Fetch/CORS, một số request có method/header safelisted có thể gửi **trực tiếp**, không cần CORS preflight. Ví dụ `GET` thông thường hoặc `POST` với body `URLSearchParams` và content type phù hợp. “Simple request” là tên gọi dễ nhớ; tiêu chí thực tế phụ thuộc **CORS-safelisted method, request headers và content type**.
+Under the Fetch/CORS model, certain requests using safelisted methods/headers can be sent **directly** without a CORS preflight—for example, a plain `GET`, or a `POST` with a `URLSearchParams` body and matching content type. "Simple request" is a convenient shorthand; exact rules depend on **CORS-safelisted methods, request headers, and content types**.
 
-Một số ví dụ:
+Examples:
 
-| JavaScript/browser thao tác | Thường có preflight? | Kết quả cần theo dõi |
+| JavaScript / browser action | Usually triggers preflight? | What to observe |
 | --- | --- | --- |
-| `fetch(url)` GET không có custom header | **Không** | GET có thể chạy, script có thể bị chặn đọc response |
-| `fetch(url,{method:"POST",body:new URLSearchParams(...)})` | Thường **không** | Actual POST có thể chạy dù response không đọc được |
-| `fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"})` | Thường **có** | Nếu OPTIONS không được CORS cho phép, **POST không được gửi** |
-| `fetch(url,{method:"POST",headers:{"X-CSRF-TOKEN":"..."}})` | Thường **có** | Preflight hỏi tên header, không gửi giá trị token |
-| HTML `<form method="post" action="...">` navigation | **Không cần CORS preflight** cho form chuẩn | Browser có thể gửi POST; SOP giới hạn trang nguồn đọc response |
-| `fetch(url,{mode:"no-cors"})` | Cơ chế riêng, giới hạn request | Response opaque, không đọc được status/body thực |
+| `fetch(url)` GET with no custom headers | **No** | GET may run; script may be blocked from reading response |
+| `fetch(url,{method:"POST",body:new URLSearchParams(...)})` | Usually **no** | Actual POST may run even if response is unreadable |
+| `fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"})` | Usually **yes** | If OPTIONS is not allowed by CORS, **POST is not sent** |
+| `fetch(url,{method:"POST",headers:{"X-CSRF-TOKEN":"..."}})` | Usually **yes** | Preflight asks the header name, not the token value |
+| HTML `<form method="post" action="...">` navigation | **No standard CORS preflight** for plain forms | Browser may send POST; SOP restricts source page from reading response |
+| `fetch(url,{mode:"no-cors"})` | Separate restricted mode | Opaque response; true status/body cannot be read |
 
 ```mermaid
 flowchart TD
-    A["Trang origin A bắt đầu request đến origin B"] --> B{"Browser yêu cầu CORS preflight?"}
-    B -- "Không" --> C["Gửi actual GET/POST"]
-    B -- "Có" --> P["Gửi OPTIONS với Origin và Access-Control-Request-*"]
-    P --> Q{"Preflight response cho phép?"}
-    Q -- "Không" --> X["Browser không gửi actual request"]
-    Q -- "Có" --> C
+    A["Page on origin A initiates request to origin B"] --> B{"Does browser require CORS preflight?"}
+    B -- "No" --> C["Send actual GET/POST"]
+    B -- "Yes" --> P["Send OPTIONS with Origin and Access-Control-Request-*"]
+    P --> Q{"Preflight response allows it?"}
+    Q -- "No" --> X["Browser does not send actual request"]
+    Q -- "Yes" --> C
     C --> S["Spring Security: CORS / CSRF / auth / controller"]
-    S --> R["Response tới browser"]
-    R --> T{"CORS cho trang A đọc response?"}
-    T -- "Có" --> U["fetch resolve với Response đọc được"]
-    T -- "Không" --> V["fetch reject TypeError / response bị giấu"]
+    S --> R["Response reaches browser"]
+    R --> T{"Does CORS allow page A to read response?"}
+    T -- "Yes" --> U["fetch resolves with readable Response"]
+    T -- "No" --> V["fetch rejects TypeError / response hidden"]
 ```
 
-**Một cảnh báo về sơ đồ:** ngay ở bước `S`, server có thể từ chối request vì CORS policy, CSRF, authorization hoặc firewall; status HTTP có thể là `403`. Đây là **server response**. Ngược lại, bước `V` là browser không cho JavaScript truy cập response; nó không tạo một HTTP status mới như `0` hay `403`. Nếu `fetch()` reject, JavaScript **không thể đọc `response.status`** của request đó.
+**A warning about the diagram:** right at step `S`, the server may reject the request due to CORS policy, CSRF, authorization, or the firewall; the HTTP status may be `403`. That is a **server response**. By contrast, step `V` is the browser withholding response access from JavaScript; it does not invent a new HTTP status like `0` or `403`. When `fetch()` rejects, JavaScript **cannot read `response.status`** for that request.
 
-### Preflight thông thường không mang cookie
+### Standard preflights carry no cookies
 
-Browser gửi CORS preflight mà không mang credentials của request actual. `Access-Control-Request-Method` và `Access-Control-Request-Headers` cho biết browser định gửi method và **tên header** nào; chúng không mang CSRF token thật. Vì thế không nên yêu cầu phiên đăng nhập hoặc CSRF token trên `OPTIONS` preflight. Trong Spring Security, tích hợp CORS trước các filter đòi cookie/authentication là quan trọng.
+Browsers send CORS preflights without the actual request's credentials. `Access-Control-Request-Method` and `Access-Control-Request-Headers` announce which method and **header names** the browser intends to send; they never carry the live CSRF token. Therefore, never require an authenticated session or CSRF token on `OPTIONS` preflights. In Spring Security, ordering CORS integration ahead of cookie/authentication filters is essential.
 
-## 5. Mục tiêu lab: ba kết luận riêng biệt
+## 5. Lab goals: three distinct conclusions
 
-Ta triển khai hai server cục bộ:
+We run two local servers:
 
-| Thành phần | URL | Mục đích |
+| Component | URL | Purpose |
 | --- | --- | --- |
-| Spring Boot Servlet | `http://localhost:8080` | API và trang kiểm tra cùng origin |
-| Trang cùng origin | `http://localhost:8080/same.html` | Đọc thống kê backend không bị CORS chặn |
-| Static server ngoài origin | `http://localhost:8081/cross.html` | Tạo các request cross-origin được phép/bị chặn |
-| Static server dưới tên khác | `http://127.0.0.1:8081/cross.html` | Thử origin **không có trong allow-list** |
+| Spring Boot Servlet | `http://localhost:8080` | API and same-origin inspector page |
+| Same-origin page | `http://localhost:8080/same.html` | Reads backend telemetry without CORS blocking |
+| Cross-origin static server | `http://localhost:8081/cross.html` | Triggers allowed and blocked cross-origin requests |
+| Alternate-hostname static server | `http://127.0.0.1:8081/cross.html` | Tests an origin **not on the allow-list** |
 
-Backend có hai nhóm route:
+The backend exposes two route groups:
 
-| Route | CORS policy | Chủ đích kiểm thử |
+| Route | CORS policy | Test objective |
 | --- | --- | --- |
-| `/lab/no-cors/ping` | **Không có CORS config** cho path này | Cross-origin GET **tới controller** nhưng JS không đọc được |
-| `/lab/no-cors/change` | **Không có CORS config** cho path này | Simple POST có thể tới security chain rồi bị CSRF từ chối; preflight JSON bị từ chối |
-| `/lab/allowed/ping` | Chỉ cho `http://localhost:8081` | Script từ origin hợp lệ **đọc được** response |
-| `/lab/allowed/csrf` | Chỉ cho origin hợp lệ | Bootstrap CSRF token theo session, kiểm tra cookies |
-| `/lab/allowed/change` | Chỉ cho origin hợp lệ | CORS qua preflight **chưa đủ**, token CSRF vẫn phải đúng |
-| `/lab/inspect` | Không cấp CORS cho trang 8081 | Trang **cùng origin** xem counters để chứng minh request đã tới controller |
+| `/lab/no-cors/ping` | **No CORS config** for this path | Cross-origin GET **reaches controller** yet JS cannot read it |
+| `/lab/no-cors/change` | **No CORS config** for this path | Simple POST reaches security chain then gets rejected by CSRF; JSON preflight is rejected |
+| `/lab/allowed/ping` | Allows only `http://localhost:8081` | Script from allowed origin **can read** response |
+| `/lab/allowed/csrf` | Allows only allowed origin | Bootstraps session-backed CSRF token and tests cookies |
+| `/lab/allowed/change` | Allows only allowed origin | Passing CORS preflight is **not enough**; CSRF token must still be valid |
+| `/lab/inspect` | No CORS granted to port 8081 | **Same-origin** page reads counters to prove which requests reached the controller |
 
 ```mermaid
 flowchart TD
     L["cross.html: localhost:8081"] --> N["GET /lab/no-cors/ping"]
-    N --> NB["Server nhận GET, ghi telemetry"]
-    NB --> NC["Response không ACAO -> JS không đọc"]
+    N --> NB["Server receives GET, increments telemetry"]
+    NB --> NC["Response lacks ACAO -> JS cannot read"]
     L --> A["GET /lab/allowed/ping"]
-    A --> AB["CORS cho origin -> JS đọc 200 JSON"]
+    A --> AB["CORS allows origin -> JS reads 200 JSON"]
     L --> P["POST JSON /lab/no-cors/change"]
-    P --> PB["OPTIONS thiếu CORS config -> browser không gửi POST"]
-    L --> T["POST token hợp lệ /lab/allowed/change"]
-    T --> TB["OPTIONS hợp lệ -> POST -> CsrfFilter -> controller"]
-    NB --> I["same.html đọc /lab/inspect: GET đã đến"]
+    P --> PB["OPTIONS lacks CORS config -> browser skips POST"]
+    L --> T["POST valid token /lab/allowed/change"]
+    T --> TB["Valid OPTIONS -> POST -> CsrfFilter -> controller"]
+    NB --> I["same.html reads /lab/inspect: GET arrived"]
 ```
 
-**Cam kết an toàn:** toàn bộ ví dụ chỉ dùng loopback và counters giả, không lấy cookie của hệ thống khác, không dùng credentials thật, không vô hiệu hóa CSRF để tạo kết quả và không công khai cổng server lên mạng. Bộ đếm quan sát request GET trong lab là **telemetry**, không phải một nghiệp vụ ghi dữ liệu qua GET.
+**Safety commitment:** all examples use loopback addresses and dummy counters only, never capture external cookies, never use real credentials, never disable CSRF to fabricate passing tests, and never expose ports publicly. The GET arrival counter in this lab is **telemetry**, not a pattern for mutating business state via GET.
 
-## 6. Chuẩn bị công cụ và tiêu chí quan sát
+## 6. Tools and observation criteria
 
-Các ví dụ dùng Java 17+, Spring Boot 3.x / Spring Security Servlet 6.x với dependency `spring-boot-starter-web`, `spring-boot-starter-security`. Kiểm thử Java cần `spring-boot-starter-test` và `spring-security-test`; kiểm thử browser dùng Node.js/Playwright trong **dự án lab riêng**. Không cần tài khoản, database hay dịch vụ cloud.
+Examples use Java 17+, Spring Boot 3.x / Spring Security Servlet 6.x with `spring-boot-starter-web` and `spring-boot-starter-security`. Java tests require `spring-boot-starter-test` and `spring-security-test`; browser tests use Node.js/Playwright in a **separate lab project**. No accounts, database, or cloud services are required.
 
-Trong DevTools của browser:
+In browser DevTools:
 
-1. Mở **Network**, bật **Preserve log** và khi cần bật **Disable cache**.
-2. Chọn **All** để thấy `OPTIONS`, `GET`, `POST`, redirect và navigation; không chỉ xem filter Fetch/XHR.
-3. Ghi **URL, method, Origin, status, Access-Control-Allow-Origin, Access-Control-Allow-Credentials**.
-4. Phân biệt rõ **OPTIONS preflight** và **actual request**.
-5. Xem **Console** và kết quả `fetch()` trong UI: Promise resolve hay reject; nếu reject thì script **không đọc được status/body**.
-6. Xem `Cookie` trên **actual POST**, không dùng cookie của OPTIONS làm bằng chứng; xem `Set-Cookie` trong response/Storage chứ không qua JS.
-7. Mở trang cùng origin và đọc `/lab/inspect` để xác minh counters trước/sau.
+1. Open **Network**, enable **Preserve log**, and enable **Disable cache** when needed.
+2. Select **All** so `OPTIONS`, `GET`, `POST`, redirects, and navigations all appear—not just Fetch/XHR.
+3. Record **URL, method, Origin, status, Access-Control-Allow-Origin, Access-Control-Allow-Credentials**.
+4. Clearly separate **OPTIONS preflight** from **actual request**.
+5. Check **Console** and the UI's `fetch()` outcome: did the Promise resolve or reject? If it rejected, script **could not read status/body**.
+6. Inspect `Cookie` on the **actual POST**, never using OPTIONS cookies as proof; inspect `Set-Cookie` in responses/Storage, never via JS.
+7. Open the same-origin page and read `/lab/inspect` to compare counters before and after.
 
-Một phép thử PASS cần trả lời đủ: **Có OPTIONS không? Có actual request không? Controller có chạy không? JavaScript có đọc response không? Dữ liệu/counter có đổi không?**
+A passing investigation must answer all five questions: **Was there an OPTIONS? Was there an actual request? Did the controller run? Could JavaScript read the response? Did data/counters change?**
 
-## 7. Cấu hình Spring Security Servlet: route có và không có CORS config
+## 7. Spring Security Servlet configuration: routes with and without CORS config
 
-Tạo `LabSecurityConfiguration.java` trong ứng dụng Spring Boot 3.x:
+Create `LabSecurityConfiguration.java` in the Spring Boot 3.x application:
 
 ```java
 import java.util.List;
@@ -229,17 +229,17 @@ public class LabSecurityConfiguration {
         UrlBasedCorsConfigurationSource source =
             new UrlBasedCorsConfigurationSource();
 
-        // CORS policy chỉ áp dụng cho vùng này.
+        // CORS policy applies ONLY to this path space.
         source.registerCorsConfiguration(
             "/lab/allowed/**", allowed);
 
-        // KHÔNG đăng ký CORS config cho /lab/no-cors/**.
+        // Intentionally register NO CORS config for /lab/no-cors/**.
         return source;
     }
 }
 ```
 
-`application.properties` cho lab:
+`application.properties` for the lab:
 
 ```properties
 server.port=8080
@@ -247,28 +247,28 @@ server.servlet.session.cookie.http-only=true
 server.servlet.session.cookie.same-site=lax
 ```
 
-**Phân tích cấu hình:**
+**Configuration breakdown:**
 
-1. `permitAll()` loại yếu tố authentication/authorization khỏi lab, nhưng **không vô hiệu hóa CSRF**. `POST /lab/allowed/change` và `/lab/no-cors/change` vẫn cần CSRF token.
-2. `.cors(...)` tích hợp CORS với Spring Security **trước các bước cần authentication/CSRF**, để preflight được xử lý đúng.
-3. Với `/lab/allowed/**`, chỉ `Origin: http://localhost:8081` được phép; header `X-CSRF-TOKEN` và content type JSON cũng được cho phép ở preflight.
-4. Với `/lab/no-cors/**`, `CorsConfigurationSource` trả **`null`**. Trong `DefaultCorsProcessor` thông dụng, **actual simple CORS request** không có policy sẽ được cho qua ở tầng xử lý CORS nhưng response **không có ACAO**; **preflight** không có policy bị từ chối.
-5. Với `/lab/allowed/**` và `Origin: http://127.0.0.1:8081`, CORS config **có tồn tại** nhưng origin **không được phép**, nên server có thể từ chối request ngay tại CORS filter. Đừng mặc định controller đã chạy.
-6. `HttpSessionCsrfTokenRepository` giữ expected raw token trong session; `XorCsrfTokenRequestAttributeHandler` công bố masked token để client gửi qua header hoặc form.
+1. `permitAll()` removes authentication/authorization from the lab **without disabling CSRF**. `POST /lab/allowed/change` and `/lab/no-cors/change` still require a CSRF token.
+2. `.cors(...)` integrates CORS into Spring Security **before authentication/CSRF steps**, allowing preflights to be handled properly.
+3. Under `/lab/allowed/**`, only `Origin: http://localhost:8081` is permitted; `X-CSRF-TOKEN` and JSON content type are also allowed on preflight.
+4. Under `/lab/no-cors/**`, `CorsConfigurationSource` returns **`null`**. In standard `DefaultCorsProcessor`, an **actual simple CORS request** with no matching policy is allowed past the CORS filter while the response **carries no ACAO**; a **preflight** with no matching policy is rejected.
+5. Under `/lab/allowed/**` with `Origin: http://127.0.0.1:8081`, a CORS config **exists** yet the origin is **disallowed**, so the server can reject the request right at the CORS filter. Never assume the controller ran.
+6. `HttpSessionCsrfTokenRepository` stores the expected raw token in the session; `XorCsrfTokenRequestAttributeHandler` exposes a masked token for clients to send via header or form.
 
-Mục 4 là **lựa chọn cố ý cho lab** để tách trường hợp *backend xử lý GET xong nhưng browser không cho đọc* khỏi trường hợp *preflight không cho gửi*. Không khuyến nghị triển khai các route không cấu hình CORS để xử lý dữ liệu nhạy cảm của production. Trong ứng dụng thật, cần chính sách CORS rõ ràng cho từng API, CSRF/authorization nghiêm ngặt và các lớp phòng vệ tương ứng.
+Item 4 is an **intentional lab choice** to separate *backend processed the GET yet browser blocked reading* from *preflight prevented sending*. Leaving production endpoints carrying sensitive data without explicit CORS policies is not recommended. In real applications, define explicit CORS rules per API alongside strict CSRF/authorization and supporting defenses.
 
-### Không để `@CrossOrigin` vô tình đổi kết quả lab
+### Avoid letting `@CrossOrigin` alter lab behavior accidentally
 
-Các controller mẫu bên dưới **không** gắn `@CrossOrigin`. Nếu có CORS mapping bổ sung trong MVC, proxy hoặc filter tự viết, `/lab/no-cors/**` có thể phát ACAO hoặc bị từ chối theo cơ chế khác, làm sai mục tiêu kiểm thử. Giữ môi trường lab tối giản, chỉ dùng `CorsConfigurationSource` ở ví dụ này.
+The sample controllers below **do not** use `@CrossOrigin`. Additional MVC CORS mappings, proxies, or custom filters could cause `/lab/no-cors/**` to emit ACAO or fail via another path, skewing the lab. Keep the lab setup minimal using only `CorsConfigurationSource`.
 
-### Một số khác biệt cần lưu ý giữa các bản thư viện
+### Library version nuances to keep in mind
 
-Ví dụ dành cho Spring Security Servlet 6.x với Spring Framework CORS integration phổ biến. Nếu đổi phiên bản hoặc thêm gateway, **hãy kiểm tra thực tế**: request no-policy có được chuyển tiếp hay không, preflight trả status gì, và browser thấy header gì. Không dựa vào một status duy nhất như `403` để kết luận CORS đã ngăn controller.
+This example targets Spring Security Servlet 6.x with standard Spring Framework CORS integration. If you change versions or introduce a gateway, **test the actual behavior**: whether no-policy requests pass through, what status preflights return, and which headers the browser receives. Never rely on a single status code like `403` to infer that CORS blocked the controller.
 
-## 8. Controller: tách telemetry “GET đã đến” khỏi nghiệp vụ POST
+## 8. Controller: separating "GET arrived" telemetry from POST mutations
 
-Tạo `BrowserCorsLabController.java`:
+Create `BrowserCorsLabController.java`:
 
 ```java
 import java.util.Map;
@@ -286,7 +286,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/lab")
 public class BrowserCorsLabController {
 
-    // Đây là COUNTER QUAN SÁT request tới controller, không phải nghiệp vụ.
+    // OBSERVATION COUNTER for requests reaching controller, not business state.
     private final AtomicInteger noCorsGetSeen = new AtomicInteger();
 
     private final RequestArrivalProbeFilter arrivalProbe;
@@ -295,7 +295,7 @@ public class BrowserCorsLabController {
         this.arrivalProbe = arrivalProbe;
     }
 
-    // Hai counter nghiệp vụ giả, chỉ cập nhật bởi POST.
+    // Two dummy business counters, updated only by POST.
     private final AtomicInteger allowedChanges = new AtomicInteger();
     private final AtomicInteger noCorsChanges = new AtomicInteger();
 
@@ -321,7 +321,7 @@ public class BrowserCorsLabController {
     @GetMapping("/allowed/csrf")
     ResponseEntity<CsrfPayload> csrf(
             @RequestAttribute("_csrf") CsrfToken csrfToken) {
-        // getToken() materialize deferred token và có thể tạo session.
+        // getToken() materializes deferred token and may create a session.
         CsrfPayload payload = new CsrfPayload(
             csrfToken.getHeaderName(),
             csrfToken.getParameterName(),
@@ -362,35 +362,35 @@ public class BrowserCorsLabController {
 }
 ```
 
-**Một chi tiết có chủ ý:** `GET /lab/no-cors/ping` tăng `noCorsGetSeen` — **chỉ là telemetry thử nghiệm**, tương tự đếm số lượt truy cập trong server log. Nó không thay đổi email, số dư hay dữ liệu người dùng và không phải khuyến nghị thiết kế GET thực hiện thay đổi nghiệp vụ. Bằng cách đọc `/lab/inspect` từ trang **cùng origin**, ta chứng minh GET **đã tới controller** dù browser ở origin khác không cho JavaScript đọc JSON của GET đó.
+**An intentional detail:** `GET /lab/no-cors/ping` increments `noCorsGetSeen`—**purely test telemetry**, akin to counting hits in server logs. It modifies no email, balance, or user data and is not a recommendation to mutate business state over GET. By reading `/lab/inspect` from the **same-origin** page, we prove the GET **reached the controller** even though the cross-origin browser prevented JavaScript from reading its JSON response.
 
-`POST /lab/no-cors/change` giữ CSRF bật. Simple cross-origin POST **không có token** có thể được gửi đến filter nhưng `CsrfFilter` chặn trước khi controller chạy, nên `noCorsChanges` không tăng. Nếu preflight bị chặn, actual POST **không hề được gửi**. Phân biệt hai đường đi này là mục tiêu chính của bài.
+`POST /lab/no-cors/change` keeps CSRF active. A simple cross-origin POST **missing a token** reaches the filter, where `CsrfFilter` stops it before the controller, leaving `noCorsChanges` unchanged. If preflight is blocked, the actual POST **never gets sent**. Distinguishing those two paths is the main objective of this lesson.
 
-### Vì sao dùng một `HttpSessionCsrfTokenRepository` trong chain?
+### Why use `HttpSessionCsrfTokenRepository` in the chain?
 
-Khi browser GET `/lab/allowed/csrf`, repository sinh/lưu expected raw token theo session nếu chưa có; request handler XOR công bố masked token. Frontend gửi **masked token đúng như nhận được** qua header trong request POST và dùng cùng cookie session. `HttpOnly` của `JSESSIONID` không ngăn browser gửi cookie, chỉ ngăn JavaScript đọc giá trị qua `document.cookie`.
+When the browser calls `GET /lab/allowed/csrf`, the repository generates/saves an expected raw token in the session if absent; the XOR request handler exposes a masked token. The frontend returns that **exact masked token** in the POST request header alongside the session cookie. `HttpOnly` on `JSESSIONID` does not stop the browser from sending the cookie—it only prevents JavaScript from reading it via `document.cookie`.
 
-### Tại sao không gửi lại token trong response lỗi?
+### Why not re-issue the token inside error responses?
 
-Một response `403` có thể đến từ CSRF, authorization hoặc CORS filter. Không nên tiết lộ raw token kỳ vọng qua response lỗi. Luồng cấp token hợp lệ được tách vào `GET /lab/allowed/csrf`, có `Cache-Control: no-store`, giúp người học thấy rõ thời điểm bootstrap và thời điểm thực hiện unsafe request.
+A `403` response can come from CSRF, authorization, or a CORS filter. Never leak expected raw tokens inside error responses. Token issuance is cleanly isolated in `GET /lab/allowed/csrf` with `Cache-Control: no-store`, making the bootstrap step and the unsafe request step unmistakable.
 
-## 9. Trang same-origin: quan sát counters server bằng Fetch bình thường
+## 9. Same-origin page: inspecting server counters with regular Fetch
 
-Tạo file `src/main/resources/static/same.html`:
+Create `src/main/resources/static/same.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <title>Lab — Same-origin inspector</title>
 </head>
 <body>
   <h1>Same-origin inspector: localhost:8080</h1>
-  <p>Đây là trang giám sát lab, chỉ chạy trong môi trường local.</p>
-  <button id="inspect">Đọc thống kê server</button>
-  <button id="same-get">GET no-CORS endpoint cùng origin</button>
-  <pre id="result" aria-live="polite">Chưa thử.</pre>
+  <p>This is the lab monitor page, local environment only.</p>
+  <button id="inspect">Read server stats</button>
+  <button id="same-get">GET no-CORS endpoint same-origin</button>
+  <pre id="result" aria-live="polite">Not run yet.</pre>
 
   <script>
     const output = document.querySelector("#result");
@@ -422,36 +422,36 @@ Tạo file `src/main/resources/static/same.html`:
 </html>
 ```
 
-Mở `http://localhost:8080/same.html` ở tab thứ nhất. Bấm “Đọc thống kê server” trước thử nghiệm để ghi `noCorsGetSeen`, `allowedChanges`, `noCorsChanges` hiện tại. Sau khi thử từ trang khác origin, quay lại tab này và bấm lại để kiểm tra request nào thực sự vào controller.
+Open `http://localhost:8080/same.html` in the first tab. Click "Read server stats" beforehand to note initial `noCorsGetSeen`, `allowedChanges`, and `noCorsChanges`. After triggering actions on the cross-origin page, switch back to this tab and click again to see which requests actually reached the controller.
 
-**Vì sao trang này đọc được `/lab/no-cors/ping`?** Vì URL của trang và URL API cùng origin. CORS không phải cơ chế cần thiết để JavaScript cùng origin đọc response của server đó. Tên route `no-cors` ở đây nghĩa là **không công bố quyền đọc cho origin khác**, không phải chặn mọi request từ mọi nơi.
+**Why can this page read `/lab/no-cors/ping`?** Because the page URL and API URL are same-origin. CORS is not needed for same-origin JavaScript to read responses from its own server. Here `no-cors` means **not granting read access to other origins**, not blocking requests everywhere.
 
-## 10. Trang cross-origin: phát từng loại request
+## 10. Cross-origin page: firing each request type
 
-Tạo `cross.html` cho static server ở `http://localhost:8081`. Tất cả call đích dùng **URL tuyệt đối** tới `http://localhost:8080`; nếu script dùng `/lab/...` tương đối, request sẽ đi nhầm vào Node static server thay vì API Spring Boot.
+Create `cross.html` for the static server at `http://localhost:8081`. All API calls use **absolute URLs** pointing to `http://localhost:8080`; relative `/lab/...` paths would hit the Node static server instead of Spring Boot.
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <title>Lab — CORS send versus read</title>
 </head>
 <body>
-  <h1>CORS: request đã gửi hay response được đọc?</h1>
-  <p>Trang nguồn: <output id="origin"></output></p>
+  <h1>CORS: was the request sent or the response readable?</h1>
+  <p>Source page: <output id="origin"></output></p>
   <p>API: <code>http://localhost:8080</code></p>
 
-  <button id="blocked-get">GET no-CORS (server có nhận?)</button>
+  <button id="blocked-get">GET no-CORS (did server receive?)</button>
   <button id="opaque-get">GET mode=no-cors (opaque)</button>
   <button id="allowed-get">GET allowed-CORS</button>
-  <button id="get-token">GET cấp token qua CORS</button>
-  <button id="simple-post">POST form-encoded tới no-CORS</button>
-  <button id="preflight-post">POST JSON tới no-CORS</button>
-  <button id="invalid-post">POST JSON allowed, không CSRF</button>
-  <button id="valid-post">POST JSON allowed, có CSRF</button>
+  <button id="get-token">GET issue token via CORS</button>
+  <button id="simple-post">POST form-encoded to no-CORS</button>
+  <button id="preflight-post">POST JSON to no-CORS</button>
+  <button id="invalid-post">POST JSON allowed, no CSRF</button>
+  <button id="valid-post">POST JSON allowed, with CSRF</button>
 
-  <pre id="result" aria-live="polite">Chưa thử.</pre>
+  <pre id="result" aria-live="polite">Not run yet.</pre>
 
   <script>
     const API = "http://localhost:8080";
@@ -466,7 +466,7 @@ Tạo `cross.html` cho static server ở `http://localhost:8081`. Tất cả cal
         try {
           await task();
         } catch (error) {
-          // Không có Response.status trong nhánh fetch bị CORS chặn.
+          // No Response.status exists when fetch is blocked by CORS.
           show(`Fetch rejected: ${String(error)}`);
         }
       });
@@ -474,7 +474,7 @@ Tạo `cross.html` cho static server ở `http://localhost:8081`. Tất cả cal
 
     async function showResponse(response) {
       const content = (await response.text()).slice(0, 300);
-      show(`Response JS đọc được: HTTP ${response.status}\n`
+      show(`JS readable response: HTTP ${response.status}\n`
         + `X-Lab-Visible: ${response.headers.get("X-Lab-Visible")}\n`
         + `X-Lab-Hidden: ${response.headers.get("X-Lab-Hidden")}\n`
         + content);
@@ -491,9 +491,9 @@ Tạo `cross.html` cho static server ở `http://localhost:8081`. Tất cả cal
         throw new Error(`CSRF bootstrap: HTTP ${response.status}`);
       }
       csrf = await response.json();
-      show(`Token đã cấp; header=${csrf.headerName}; `
-        + `độ dài biểu diễn=${csrf.token.length}`);
-      // Không hiển thị raw/masked token hoặc session ID.
+      show(`Token issued; header=${csrf.headerName}; `
+        + `representation length=${csrf.token.length}`);
+      // Never print raw/masked token or session ID.
     }
 
     bind("#blocked-get", async () => {
@@ -502,7 +502,7 @@ Tạo `cross.html` cho static server ở `http://localhost:8081`. Tất cả cal
         credentials: "include",
         cache: "no-store"
       });
-      await showResponse(response); // Thường không tới đây.
+      await showResponse(response); // Normally not reached.
     });
 
     bind("#opaque-get", async () => {
@@ -512,7 +512,7 @@ Tạo `cross.html` cho static server ở `http://localhost:8081`. Tất cả cal
         cache: "no-store"
       });
       show(`type=${response.type}; status=${response.status}`);
-      // Opaque thường có status=0, không phải HTTP status thật.
+      // Opaque normally has status=0, not a real HTTP status.
     });
 
     bind("#allowed-get", async () => {
@@ -529,10 +529,10 @@ Tạo `cross.html` cho static server ở `http://localhost:8081`. Tất cả cal
         method: "POST",
         mode: "cors",
         credentials: "include",
-        // URLSearchParams có safelisted Content-Type cho CORS.
+        // URLSearchParams carries a CORS-safelisted Content-Type.
         body: new URLSearchParams({ operation: "lab-only" })
       });
-      await showResponse(response); // Thường bị CORS giấu.
+      await showResponse(response); // Normally hidden by CORS.
     });
 
     bind("#preflight-post", async () => {
@@ -543,7 +543,7 @@ Tạo `cross.html` cho static server ở `http://localhost:8081`. Tất cả cal
         headers: { "Content-Type": "application/json" },
         body: '{"operation":"lab-only"}'
       });
-      await showResponse(response); // Preflight thường chặn trước.
+      await showResponse(response); // Preflight normally blocks beforehand.
     });
 
     bind("#invalid-post", async () => {
@@ -555,7 +555,7 @@ Tạo `cross.html` cho static server ở `http://localhost:8081`. Tất cả cal
         headers: { "Content-Type": "application/json" },
         body: "{}"
       });
-      await showResponse(response); // HTTP 403 nhìn thấy qua CORS.
+      await showResponse(response); // HTTP 403 readable via CORS.
     });
 
     bind("#valid-post", async () => {
@@ -570,22 +570,22 @@ Tạo `cross.html` cho static server ở `http://localhost:8081`. Tất cả cal
         },
         body: "{}"
       });
-      await showResponse(response); // HTTP 200, allowedChanges tăng.
+      await showResponse(response); // HTTP 200, allowedChanges increments.
     });
   </script>
 </body>
 </html>
 ```
 
-Trang này cố ý **không in CSRF token, cookie hoặc Authorization header**. Nó chỉ hiển thị tình trạng `fetch` resolve/reject và các header không nhạy cảm. Sử dụng `textContent` thay vì chèn response vào `innerHTML`.
+This page intentionally **never prints CSRF tokens, cookies, or `Authorization` headers**. It displays only `fetch` resolve/reject outcomes and non-sensitive headers, using `textContent` instead of injecting responses into `innerHTML`.
 
-**Quan trọng:** `#simple-post` và `#preflight-post` **không** có token CSRF. `CsrfFilter` vẫn bật; mục đích là quan sát request có tới filter hay không, không phải tạo một endpoint không bảo vệ. `#valid-post` lấy token từ endpoint CORS được phép và sử dụng lại **đúng cookie session** (`credentials:"include"`).
+**Important:** `#simple-post` and `#preflight-post` carry **no** CSRF token. `CsrfFilter` stays active; the goal is observing whether the request reaches the filter, not exposing an unprotected endpoint. `#valid-post` fetches a token from the CORS-allowed endpoint and reuses **the same session cookie** (`credentials:"include"`).
 
-## 11. Bộ lọc chỉ quan sát: phân biệt OPTIONS tới server và actual POST tới server
+## 11. Observation-only filter: separating OPTIONS arrivals from actual POST arrivals
 
-Để chứng minh một request **đã tới Servlet container**, không chỉ dựa vào Network panel, ta thêm một filter quan sát rất nhỏ được thực thi **trước Spring Security**. Filter này **không ghi body, không đọc token và không thay đổi response**; nó chỉ đếm actual POST và preflight OPTIONS đến `/lab/no-cors/change`.
+To prove a request **reached the Servlet container** rather than relying solely on the Network panel, we add a tiny observation filter executing **before Spring Security**. This filter **never reads the body, never reads tokens, and never alters responses**; it simply counts actual POSTs and OPTIONS preflights arriving at `/lab/no-cors/change`.
 
-Tạo class `RequestArrivalProbeFilter.java`:
+Create `RequestArrivalProbeFilter.java`:
 
 ```java
 import jakarta.servlet.FilterChain;
@@ -626,7 +626,7 @@ public class RequestArrivalProbeFilter
             }
         }
 
-        // Không chặn, không xác thực, không bỏ qua SecurityFilterChain.
+        // Never block, authenticate, or bypass SecurityFilterChain.
         chain.doFilter(request, response);
     }
 
@@ -640,7 +640,7 @@ public class RequestArrivalProbeFilter
 }
 ```
 
-Controller ở mục 8 **inject `RequestArrivalProbeFilter` qua constructor** và trả thêm `noCorsPostArrivals`, `noCorsPreflightArrivals` trong `/lab/inspect`. Do đó:
+The controller in Section 8 **constructor-injects `RequestArrivalProbeFilter`** and exposes `noCorsPostArrivals` and `noCorsPreflightArrivals` in `/lab/inspect`. Thus:
 
 ```json
 {
@@ -652,25 +652,25 @@ Controller ở mục 8 **inject `RequestArrivalProbeFilter` qua constructor** v�
 }
 ```
 
-Đây chỉ là ví dụ counters ngay sau khi khởi động; các giá trị thực phụ thuộc request đã chạy. Với môi trường có context path, custom servlet mapping hoặc proxy rewrite, cần chỉnh điều kiện `getServletPath()` phù hợp. Filter `@Order(HIGHEST_PRECEDENCE)` được đặt trước security filters cho lab để nhận biết **request vào server** kể cả khi CORS/CSRF xử lý và trả lỗi sớm.
+These are example counter values right after startup; real values reflect executed requests. In environments with a context path, custom servlet mapping, or proxy rewrites, adjust the `getServletPath()` check accordingly. `@Order(HIGHEST_PRECEDENCE)` places the lab filter ahead of security filters so it observes **requests entering the server** even when CORS/CSRF rejects them early.
 
-**Khác biệt ba con số:**
+**Meaning of the three numbers:**
 
-- `noCorsPreflightArrivals` tăng nghĩa là **OPTIONS preflight đã tới Servlet filter**.
-- `noCorsPostArrivals` tăng nghĩa là **actual POST đã tới Servlet filter**, không có nghĩa nó được chấp thuận.
-- `noCorsChanges` tăng nghĩa là **controller unsafe endpoint đã chạy**, tức POST vượt qua CSRF và các filter cần thiết.
+- `noCorsPreflightArrivals` increments when an **OPTIONS preflight reached the Servlet filter**.
+- `noCorsPostArrivals` increments when an **actual POST reached the Servlet filter**, regardless of whether it was accepted.
+- `noCorsChanges` increments when the **unsafe controller endpoint ran**, meaning the POST passed CSRF and all required filters.
 
-Một POST không token có thể làm `noCorsPostArrivals` tăng nhưng **không** làm `noCorsChanges` tăng. Một JSON POST bị CORS preflight chặn có thể làm `noCorsPreflightArrivals` tăng trong khi **`noCorsPostArrivals` không tăng**. Đây là bằng chứng rõ ràng hơn chỉ nhìn một `TypeError` trong JavaScript.
+A tokenless POST can increment `noCorsPostArrivals` **without** incrementing `noCorsChanges`. A JSON POST blocked at CORS preflight can increment `noCorsPreflightArrivals` while **`noCorsPostArrivals` stays flat**. That is much clearer evidence than reading a single JavaScript `TypeError`.
 
-### Vì sao không dùng filter đếm request làm cơ chế chống CSRF?
+### Why not use a request-counting filter as CSRF defense?
 
-Filter chỉ ghi telemetry: **nó không phải hàng rào bảo mật**, không cho phép thay thế `CsrfFilter`, authorization hoặc HTTP firewall. Không log hoặc lưu `Cookie`, `Authorization`, CSRF token, URL query string và request body. Khi triển khai production, nên dùng telemetry đã có và kiểm soát cardinality thay vì thêm bộ lọc lab để ghi counters mọi request.
+The filter is pure telemetry: **it is not a security barrier** and must never replace `CsrfFilter`, authorization, or the HTTP firewall. Never log or store `Cookie`, `Authorization`, CSRF tokens, query strings, or request bodies. In production, use existing telemetry with bounded cardinality rather than adding lab filters counting every request.
 
-## 12. Static server thứ hai ở port 8081
+## 12. Second static server on port 8081
 
-Không mở `cross.html` qua `file://` vì file local có thể có origin đặc biệt như `null`; điều đó làm kết quả CORS không phản ánh website HTTP bình thường. Dùng HTTP server Node.js trên loopback, **không cần cài thêm package**.
+Do not open `cross.html` via `file://`, because local files can have a special origin such as `null` that distorts CORS behavior away from normal HTTP sites. Use a Node.js loopback HTTP server **requiring zero extra packages**.
 
-Trong một thư mục thực hành riêng:
+In a dedicated lab directory:
 
 ```text
 cors-send-read-lab/
@@ -708,42 +708,42 @@ http.createServer((request, response) => {
 });
 ```
 
-Chạy trong thư mục chứa hai file:
+Run inside the directory holding both files:
 
 ```bash
 node static-server.mjs
 ```
 
-Mở:
+Open:
 
 ```text
 http://localhost:8081/cross.html
 http://127.0.0.1:8081/cross.html
 ```
 
-Node server ở đây chỉ bind IPv4 `127.0.0.1`, còn một số máy ưu tiên IPv6 `::1` cho `localhost`. Nếu `localhost:8081` không kết nối được, hãy cấu hình loopback listener/DNS phù hợp; **không** bind công khai `0.0.0.0` để lab “dễ truy cập”.
+This Node server binds only IPv4 `127.0.0.1`, whereas some systems prefer IPv6 `::1` for `localhost`. If `localhost:8081` fails to connect, configure your loopback listener/DNS appropriately; **never** bind publicly to `0.0.0.0` just for convenience.
 
-**Lưu ý cô lập cookie:** cookie host-only cho `localhost` có thể được gửi tới cả port 8080 và port 8081 nếu `Path`/policy phù hợp, vì cookie không phân biệt port. Node server là server **của chính bạn**; không log request cookies. Không đặt một trang “attacker” thực sự không đáng tin trên cùng hostname khác port với ứng dụng production.
+**Cookie isolation note:** a host-only cookie for `localhost` can be sent to both port 8080 and port 8081 if `Path`/policy allows, because cookies ignore ports. Here the Node server is **your own server** and logs no request cookies. Never host a genuinely untrusted "attacker" site on the same hostname and a different port alongside a production app.
 
-## 13. Thử nghiệm A: simple GET đã tới backend nhưng `fetch` không đọc được
+## 13. Experiment A: simple GET reaches backend, yet `fetch` cannot read it
 
-Trước khi thử, mở trang inspector:
+Before testing, open the inspector page:
 
 ```text
 http://localhost:8080/same.html
 ```
 
-Bấm **Đọc thống kê server**, ghi `noCorsGetSeen = N` tại thời điểm bắt đầu. Sau đó mở:
+Click **Read server stats** and note the starting `noCorsGetSeen = N`. Then open:
 
 ```text
 http://localhost:8081/cross.html
 ```
 
-Bấm **GET no-CORS (server có nhận?)**.
+Click **GET no-CORS (did server receive?)**.
 
-### Điều cần nhìn trong DevTools
+### What to look for in DevTools
 
-Ở Network thường có **actual GET**:
+In Network, you will see the **actual GET**:
 
 ```http
 GET /lab/no-cors/ping HTTP/1.1
@@ -751,7 +751,7 @@ Host: localhost:8080
 Origin: http://localhost:8081
 ```
 
-Response backend có thể là:
+The backend response may look like:
 
 ```http
 HTTP/1.1 200 OK
@@ -761,24 +761,24 @@ Cache-Control: no-store
 {"message":"server-handled-get","observedRequests":1}
 ```
 
-Điểm quan trọng: **không có `Access-Control-Allow-Origin` phù hợp**. Trong Console, browser có thể báo “blocked by CORS policy”. JavaScript chạy trong nút thử đi vào `catch` và hiển thị lỗi kiểu `TypeError`; nó không được đọc status `200`/body trên, dù DevTools hoặc server-side instrumentation có thể thấy response đã xảy ra.
+Key observation: **there is no matching `Access-Control-Allow-Origin`**. In Console, the browser reports "blocked by CORS policy." The button handler enters `catch` and displays a `TypeError`; script cannot read the `200` status or body above, even though DevTools and server instrumentation show the response occurred.
 
-Quay lại trang same-origin, bấm **Đọc thống kê server**. Nếu GET đã tới controller, `noCorsGetSeen` sẽ tăng từ `N` lên `N+1` (giả định không có tab/test nào khác gọi endpoint). Đây là phép chứng minh:
+Switch back to the same-origin page and click **Read server stats**. Because the GET reached the controller, `noCorsGetSeen` increases from `N` to `N+1` (assuming no other tab/test called the endpoint). This proves:
 
 ```text
-Actual GET được gửi:             CÓ
-Controller xử lý GET:            CÓ
-Backend trả HTTP response:       CÓ
-JavaScript ở origin khác đọc:    KHÔNG
+Actual GET sent:                 YES
+Controller processed GET:        YES
+Backend returned HTTP response:  YES
+Cross-origin JavaScript read it: NO
 ```
 
-**Kết luận:** CORS đã ngăn **quyền đọc response của JavaScript**, **không ngăn actual GET được gửi và xử lý** trong case này. Không được biến kết luận ấy thành quy tắc mọi CORS failure đều cho request đi qua: preflight và CORS filter có thể chặn sớm ở những trường hợp khác.
+**Conclusion:** CORS blocked **JavaScript's read access**, **not the dispatch and processing of the actual GET** in this case. Never generalize that into "every CORS failure lets the request through": preflight and CORS filters can reject early in other scenarios.
 
-## 14. Thử nghiệm B: `mode: "no-cors"` không cấp quyền đọc response
+## 14. Experiment B: `mode: "no-cors"` does not grant response read access
 
-Ở `cross.html`, bấm **GET mode=no-cors (opaque)**.
+On `cross.html`, click **GET mode=no-cors (opaque)**.
 
-Trong JavaScript, request:
+In JavaScript, the request runs as:
 
 ```javascript
 const response = await fetch(
@@ -787,16 +787,16 @@ const response = await fetch(
 );
 
 console.log(response.type, response.status);
-// Thường: "opaque", 0
+// Typically: "opaque", 0
 ```
 
-Một **opaque response** không cho JavaScript xem status/body hoặc các headers HTTP thật. Giá trị `status === 0` **không phải** HTTP status mà server trả; server có thể đã trả `200`. Quay lại inspector, `noCorsGetSeen` có thể lại tăng thêm một đơn vị.
+An **opaque response** prevents JavaScript from seeing the real HTTP status, body, or headers. `status === 0` is **not** an HTTP status returned by the server; the server may well have returned `200`. Checking the inspector again shows `noCorsGetSeen` incremented by one more.
 
-`no-cors` còn **giới hạn method/header** mà script có thể gửi, nên không thể dùng như một mẹo vượt CORS để đọc JSON API hoặc tùy ý đính kèm custom CSRF header. Kết quả opaque chỉ chứng minh browser giữ response ngoài tầm script, không chứng minh endpoint an toàn trước request thay đổi trạng thái.
+`no-cors` also **restricts methods and headers** script may send, so it cannot bypass CORS to read a JSON API or attach custom CSRF headers arbitrarily. An opaque result only proves the browser kept the response away from script—not that the endpoint is safe against state-changing requests.
 
-## 15. Thử nghiệm C: origin được CORS cấp phép đọc response
+## 15. Experiment C: CORS-allowed origin reads the response
 
-Ở trang `http://localhost:8081/cross.html`, bấm **GET allowed-CORS**.
+On `http://localhost:8081/cross.html`, click **GET allowed-CORS**.
 
 Request:
 
@@ -806,7 +806,7 @@ Host: localhost:8080
 Origin: http://localhost:8081
 ```
 
-Server có thể trả:
+The server may reply:
 
 ```http
 HTTP/1.1 200 OK
@@ -820,30 +820,30 @@ Content-Type: application/json
 {"message":"cors-readable"}
 ```
 
-JavaScript đọc được:
+JavaScript reads:
 
 ```text
-Response JS đọc được: HTTP 200
+JS readable response: HTTP 200
 X-Lab-Visible: exposed
 X-Lab-Hidden: null
 {"message":"cors-readable"}
 ```
 
-Header `X-Lab-Hidden` **có trong response server** nhưng không nằm trong `Access-Control-Expose-Headers`, nên không đọc được qua Fetch ở origin khác. `Access-Control-Expose-Headers` không thể làm cho JavaScript đọc `Set-Cookie` vì đó là **forbidden response-header name**.
+`X-Lab-Hidden` **was present on the server response**, yet because it is absent from `Access-Control-Expose-Headers`, Fetch hides it on cross-origin calls. `Access-Control-Expose-Headers` can never make JavaScript read `Set-Cookie` because it is a **forbidden response-header name**.
 
-Đây là đối chứng dương: cùng browser và API đích, nhưng route **có CORS policy phù hợp** nên JavaScript nhận được `Response` với status/body thật.
+This serves as the positive control: same browser and target API, yet this route **has a matching CORS policy**, so JavaScript receives a `Response` with real status and body.
 
-### Thử từ origin không có trong allow-list
+### Testing from an origin not on the allow-list
 
-Mở `http://127.0.0.1:8081/cross.html`, bấm **GET allowed-CORS**. Trong trường hợp này origin nguồn **không trùng** `http://localhost:8081`. Khác với route `/lab/no-cors/ping`, route `/lab/allowed/ping` có policy nhưng **origin không được cho phép**, nên `CorsFilter` có thể trả `403` **trước khi controller chạy**; browser cũng không cho script đọc response.
+Open `http://127.0.0.1:8081/cross.html` and click **GET allowed-CORS**. Here the source origin **does not match** `http://localhost:8081`. Unlike `/lab/no-cors/ping`, `/lab/allowed/ping` has a policy yet **forbids that origin**, so `CorsFilter` can return `403` **before the controller runs**; the browser also bars script from reading the response.
 
-Không nói “CORS chỉ chặn đọc chứ server vẫn xử lý controller” trong ca này. Cần phân biệt hai triển khai **server bỏ qua actual request thiếu policy** và **server chủ động từ chối request do policy**.
+Do not claim "CORS only blocks reading while the server still runs the controller" in this case. Distinguish **a server passing through policy-less actual requests** from **a server actively rejecting requests under a policy**.
 
-## 16. Thử nghiệm D: simple POST được gửi nhưng không đọc được phản hồi
+## 16. Experiment D: simple POST is sent yet response is unreadable
 
-Ở trang `http://localhost:8081/cross.html`, bấm **POST form-encoded tới no-CORS**.
+On `http://localhost:8081/cross.html`, click **POST form-encoded to no-CORS**.
 
-JavaScript đã gửi một POST kiểu CORS-safelisted:
+JavaScript sent a CORS-safelisted POST:
 
 ```javascript
 await fetch("http://localhost:8080/lab/no-cors/change", {
@@ -854,53 +854,53 @@ await fetch("http://localhost:8080/lab/no-cors/change", {
 });
 ```
 
-Với các điều kiện của lab, `URLSearchParams` làm body có content type `application/x-www-form-urlencoded;charset=UTF-8`, thường **không cần CORS preflight**. Browser có thể gửi actual POST ngay. Request tới Servlet filter quan sát:
+Under lab conditions, `URLSearchParams` sets `Content-Type: application/x-www-form-urlencoded;charset=UTF-8`, which normally **needs no CORS preflight**. The browser dispatches the actual POST immediately. The Servlet observation filter sees:
 
 ```http
 POST /lab/no-cors/change HTTP/1.1
 Host: localhost:8080
 Origin: http://localhost:8081
 Content-Type: application/x-www-form-urlencoded;charset=UTF-8
-Cookie: JSESSIONID=<neu-browser-cho-phep>
+Cookie: JSESSIONID=<if-browser-allows>
 
 operation=lab-only
 ```
 
-POST **không có CSRF token hợp lệ**, nên `CsrfFilter` từ chối trước controller. Backend thường trả HTTP `403`, và route không có CORS policy, nên JavaScript origin 8081 có thể chỉ thấy `TypeError` thay vì đọc được `403`. Đó là **hai hiện tượng khác nhau xảy ra trong cùng request**:
+The POST **lacks a valid CSRF token**, so `CsrfFilter` rejects it before the controller. The backend returns HTTP `403`, and because the route lacks a CORS policy, JavaScript on port 8081 sees only a `TypeError` instead of reading `403`. That reflects **two separate events during the same call**:
 
-1. **Browser đã gửi actual POST.**
-2. **Server từ chối POST do CSRF.**
-3. **Browser chặn JavaScript đọc response vì thiếu ACAO.**
+1. **The browser sent the actual POST.**
+2. **The server rejected the POST via CSRF.**
+3. **The browser blocked JavaScript from reading the response for lacking ACAO.**
 
-Sau thao tác, ở inspector same-origin:
+Afterward, on the same-origin inspector:
 
 ```text
-noCorsPostArrivals:     tăng 1
-noCorsPreflightArrivals: không tăng vì simple POST này
-noCorsChanges:          không tăng
+noCorsPostArrivals:      increments by 1
+noCorsPreflightArrivals: unchanged for this simple POST
+noCorsChanges:           unchanged
 ```
 
-Sự tăng của `noCorsPostArrivals` chứng minh **actual POST tới server**, trong khi `noCorsChanges` không tăng chứng minh **controller chưa thực hiện thay đổi trạng thái**. Đừng kết luận một request đã thực hiện side effect chỉ vì nó được gửi.
+`noCorsPostArrivals` incrementing proves **the actual POST reached the server**, while `noCorsChanges` staying flat proves **the controller never mutated state**. Never infer a request caused side effects solely because it was transmitted.
 
-### Nếu đổi sang HTML form thật thì sao?
+### What if we switch to a real HTML form?
 
-Một form HTML `method="post"` với `action` là URL cross-origin cũng có thể gửi navigation POST mà không cần CORS preflight thông thường. SOP không cấp cho trang nguồn quyền đọc DOM của trang đích. Nếu cookie xác thực được browser tự gửi, cần CSRF protection tại backend để ngăn thao tác sai ý định của user.
+A `<form method="post">` targeting a cross-origin URL also sends a navigation POST without a standard CORS preflight. SOP denies the source page read access to the target DOM. Whenever the browser attaches authentication cookies automatically, backend CSRF protection is required to prevent unintended user actions.
 
-Ví dụ **chỉ cho lab**:
+**Lab-only** example:
 
 ```html
 <form action="http://localhost:8080/lab/no-cors/change"
       method="post" target="_blank">
   <input type="hidden" name="operation" value="lab-only">
-  <button type="submit">Gửi form POST không CSRF token</button>
+  <button type="submit">Submit form POST without CSRF token</button>
 </form>
 ```
 
-Form này vẫn bị `CsrfFilter` chặn. Không dùng form thử nghiệm đối với tài khoản hoặc trang thuộc tổ chức/website không do bạn kiểm soát.
+This form is still blocked by `CsrfFilter`. Never point test forms at accounts or sites you do not own or control.
 
-## 17. Thử nghiệm E: preflight thất bại nên actual POST không được gửi
+## 17. Experiment E: preflight fails so the actual POST is never sent
 
-Tiếp theo bấm **POST JSON tới no-CORS**. Mã gửi:
+Next click **POST JSON to no-CORS**. The script sends:
 
 ```javascript
 await fetch("http://localhost:8080/lab/no-cors/change", {
@@ -912,7 +912,7 @@ await fetch("http://localhost:8080/lab/no-cors/change", {
 });
 ```
 
-Vì `application/json` **không thuộc nhóm CORS-safelisted Content-Type**, browser thường cần preflight:
+Because `application/json` **is not a CORS-safelisted Content-Type**, the browser normally requires a preflight:
 
 ```http
 OPTIONS /lab/no-cors/change HTTP/1.1
@@ -922,31 +922,31 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type
 ```
 
-Trong cấu hình lab, `/lab/no-cors/**` **không có CORS configuration**, nên `CorsFilter` thường từ chối preflight. Browser không có quyền tiếp tục gửi actual POST.
+In the lab config, `/lab/no-cors/**` **has no CORS configuration**, so `CorsFilter` rejects the preflight. The browser has no permission to proceed with the actual POST.
 
-Kiểm tra `/lab/inspect` từ trang same-origin:
+Checking `/lab/inspect` from the same-origin page:
 
 ```text
-noCorsPreflightArrivals: tăng 1
-noCorsPostArrivals:      không tăng bởi thao tác này
-noCorsChanges:          không tăng
+noCorsPreflightArrivals: increments by 1
+noCorsPostArrivals:      unchanged by this action
+noCorsChanges:           unchanged
 ```
 
-Đây là trường hợp **CORS ảnh hưởng việc gửi actual request**, khác hẳn simple GET/POST ở mục 13 và 16. JavaScript có thể vẫn chỉ báo `TypeError`, nên **chỉ đọc lỗi Console không thể phân biệt hai tình huống**.
+Here **CORS stopped the actual request from ever being sent**, completely unlike the simple GET/POST in Sections 13 and 16. JavaScript may still report only `TypeError`, so **Console error text alone cannot distinguish the two cases**.
 
-### Nếu browser không phát một OPTIONS mới?
+### What if the browser does not send a new OPTIONS request?
 
-Browser có thể lưu **CORS preflight cache** theo origin/URL/method/header và điều kiện bảo mật. Để quan sát rõ, dùng browser context mới và không có kết quả preflight cũ. Lab không cấp CORS cho route này nên preflight thường thất bại; vì thế không tạo quyền gửi actual POST. Tuy vậy khi triển khai thật, proxy, service worker hoặc CORS config khác có thể làm diễn biến thay đổi — ưu tiên chứng cứ actual request/counters thay vì mặc định mỗi lần click phải có một OPTIONS.
+Browsers can store a **CORS preflight cache** keyed by origin/URL/method/headers and security state. For clear observation, use a fresh browser context free of cached preflight results. Since the lab grants no CORS on this route, preflight fails and never authorizes sending the actual POST. In real deployments, proxies, service workers, or differing CORS configs can alter behavior—prioritize actual request/counter evidence over assuming every click emits an OPTIONS.
 
-### Chỗ dễ nhầm: `OPTIONS 403` không phải `POST 403`
+### Common confusion: `OPTIONS 403` is not `POST 403`
 
-Preflight có thể nhận `403` từ CORS filter trong backend, **nhưng POST chưa từng được gửi**. Đây không phải bằng chứng `CsrfFilter` đã từ chối **actual POST**, càng không phải bằng chứng controller đã chạy. Phải xem **method của request bị từ chối**, không chỉ số status.
+Preflight can receive `403` from the backend CORS filter while **the POST was never sent**. That is neither proof that `CsrfFilter` rejected the **actual POST** nor proof that the controller ran. Always inspect the **method of the rejected request**, not just its status code.
 
-## 18. Thử nghiệm F: CORS cho phép POST nhưng CSRF vẫn từ chối
+## 18. Experiment F: CORS allows the POST, yet CSRF still rejects it
 
-Ở trang `http://localhost:8081/cross.html`, bấm **POST JSON allowed, không CSRF**. Trang trước tiên GET `/lab/allowed/csrf` để browser có token kỳ vọng lưu trong session; sau đó cố ý gửi POST JSON **không gắn header token**.
+On `http://localhost:8081/cross.html`, click **POST JSON allowed, no CSRF**. The page first calls `GET /lab/allowed/csrf` so the browser stores an expected token in the session, then intentionally sends a JSON POST **without attaching the token header**.
 
-Preflight thường hỏi:
+Preflight asks:
 
 ```http
 OPTIONS /lab/allowed/change HTTP/1.1
@@ -955,38 +955,38 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type
 ```
 
-Vì origin, method, header được cho phép, preflight thành công. Actual POST tới `CsrfFilter`:
+Because origin, method, and header are permitted, preflight succeeds. The actual POST reaches `CsrfFilter`:
 
 ```http
 POST /lab/allowed/change HTTP/1.1
 Origin: http://localhost:8081
-Cookie: JSESSIONID=<an>
+Cookie: JSESSIONID=<hidden>
 Content-Type: application/json
 
 {}
 ```
 
-Repository đã có expected token nhưng actual token thiếu. `CsrfFilter` thường trả HTTP `403`; CORS filter đã áp dụng headers phù hợp nên **JavaScript được phép đọc status `403`** và có thể hiển thị response/body lỗi nếu body hợp lệ.
+The repository holds an expected token while the actual token is missing. `CsrfFilter` returns HTTP `403`; because the CORS filter applied matching headers, **JavaScript is allowed to read status `403`** and display any valid error body.
 
-Kết quả điển hình:
+Typical outcome:
 
 ```text
 CORS preflight:        PASS
 Actual POST sent:      YES
 JavaScript can read:   YES (status 403)
 CSRF validation:       FAIL
-allowedChanges:        không tăng
+allowedChanges:        unchanged
 ```
 
-**CORS PASS không đồng nghĩa thao tác được cho phép.** Người dùng có thể không được xác thực, thiếu quyền, thiếu CSRF token hoặc vi phạm validation ngay cả khi frontend được CORS cho phép đọc response.
+**Passing CORS does not mean the operation is permitted.** A user may still be unauthenticated, unauthorized, missing a CSRF token, or failing validation even when CORS allows the frontend to read the response.
 
-### Vì sao test phải bootstrap expected token trước?
+### Why must the test bootstrap an expected token first?
 
-Nếu request POST là lần đầu tiên và repository chưa có expected token, Spring Security có thể vừa sinh token mới khi kiểm tra vừa trả lỗi. Khi GET `/lab/allowed/csrf` trước, ta chứng minh rõ trạng thái **expected token đã tồn tại nhưng client quên gửi actual token**. Đây là một kịch bản `InvalidCsrfTokenException` phổ biến trong Servlet, nhưng không lấy tên exception làm dữ liệu công khai bắt buộc của API.
+If a POST arrives first when the repository holds no expected token, Spring Security may generate a new token during validation while returning an error. Calling `GET /lab/allowed/csrf` first clearly demonstrates the state where **an expected token already exists yet the client failed to send the actual token**. That is a common `InvalidCsrfTokenException` scenario in Servlet, though exception class names should not be relied upon as public API output.
 
-## 19. Thử nghiệm G: preflight hợp lệ + token CSRF đúng → controller chạy
+## 19. Experiment G: valid preflight + valid CSRF token → controller runs
 
-Bấm **POST JSON allowed, có CSRF**. Trang lấy token mới qua `GET /lab/allowed/csrf`, rồi gửi token masked dưới tên header mà server công bố:
+Click **POST JSON allowed, with CSRF**. The page fetches a fresh token via `GET /lab/allowed/csrf`, then sends the masked token under the server-advertised header name:
 
 ```javascript
 const csrfResponse = await fetch(
@@ -1010,7 +1010,7 @@ const result = await fetch(
 );
 ```
 
-Browser hỏi preflight với các header được yêu cầu:
+The browser sends a preflight requesting those headers:
 
 ```http
 OPTIONS /lab/allowed/change HTTP/1.1
@@ -1019,53 +1019,53 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ```
 
-CORS cho phép, browser gửi POST kèm cookie phiên và masked token. `XorCsrfTokenRequestAttributeHandler` giải quyết token về raw token để `CsrfFilter` so sánh với raw token kỳ vọng trong session. Nếu session/cookie khớp, controller `allowedChange()` chạy:
+CORS grants permission, and the browser sends the POST carrying the session cookie and masked token. `XorCsrfTokenRequestAttributeHandler` resolves it back to the raw token so `CsrfFilter` can match it against the expected raw token in the session. When session and cookie align, `allowedChange()` runs:
 
 ```json
 {"allowedChanges":1}
 ```
 
-Giá trị `1` chỉ là ví dụ lần đầu sau khởi động; các lần sau có số lớn hơn. JavaScript **đọc được** status `200` và body JSON nhờ CORS.
+`1` is just an example on the first call after startup; subsequent calls return higher numbers. JavaScript **can read** status `200` and the JSON body thanks to CORS.
 
-**Điểm học được:** để một browser request cross-origin có side effect thành công trong lab, phải thỏa **cả hai**: quyền tương tác/trả response theo CORS **và** điều kiện an ninh riêng của server như CSRF, session, authentication/authorization (nếu được bật).
+**Lesson takeaway:** for a state-changing cross-origin browser request to succeed in the lab, **both** must hold: CORS interaction/response-read permission **and** server-side security requirements such as CSRF, session, and authentication/authorization (if enabled).
 
-### Lỗi cookie có thể bị nhầm là lỗi token
+### Cookie failures can look like token failures
 
-Nếu client GET CSRF bằng `credentials:"include"` nhưng POST dùng `credentials:"omit"` hoặc `"same-origin"` trong bối cảnh **cross-origin**, browser có thể không gửi `JSESSIONID`. Server không tìm được expected token của session đã cấp và trả `403` dù header vẫn chứa token cũ. Cần kiểm tra request **Cookie** ở actual POST, không suy từ việc client đã có `csrf.token` trong bộ nhớ.
+If the client fetches CSRF with `credentials:"include"` yet sends the POST with `credentials:"omit"` or `"same-origin"` in a **cross-origin** context, the browser withholds `JSESSIONID`. The server cannot find the prior session's expected token and returns `403` even though the header carries the old token. Always inspect the **`Cookie` header on the actual POST**, rather than assuming `csrf.token` in JS memory is enough.
 
-## 20. Ma trận kết quả cần ghi lại
+## 20. Results matrix to record
 
-| Nguồn và hành động | Actual request đến server? | JS đọc được response? | Kết quả nghiệp vụ |
+| Source and action | Did actual request reach server? | Could JS read response? | Business outcome |
 | --- | --- | --- | --- |
-| `localhost:8080` → GET `/lab/no-cors/ping` | Có | **Có** vì same-origin | Telemetry GET tăng |
-| `localhost:8081` → GET `/lab/no-cors/ping` | **Có** | **Không** do thiếu ACAO | Telemetry GET tăng |
-| `localhost:8081` → GET `/lab/no-cors/ping`, `mode:no-cors` | **Có** | **Không** (opaque response) | Telemetry GET tăng |
-| `localhost:8081` → GET `/lab/allowed/ping` | Có | **Có** | Không đổi nghiệp vụ |
-| `127.0.0.1:8081` → GET `/lab/allowed/ping` | Tới CORS filter; controller có thể **không** chạy | **Không** | Không đổi nghiệp vụ |
-| `localhost:8081` → simple POST `/lab/no-cors/change` không token | **Có** | **Không** do CORS | CSRF `403`, không tăng `noCorsChanges` |
-| `localhost:8081` → POST JSON `/lab/no-cors/change` | **OPTIONS có**, **POST không** nếu preflight bị chặn | **Không** | Không đổi nghiệp vụ |
-| `localhost:8081` → POST JSON `/lab/allowed/change` thiếu token | **Có** sau preflight đạt | **Có** (thấy `403`) | Không tăng `allowedChanges` |
-| `localhost:8081` → POST JSON `/lab/allowed/change` có token | **Có** sau preflight đạt | **Có** (thấy `200`) | `allowedChanges` tăng |
+| `localhost:8080` → GET `/lab/no-cors/ping` | Yes | **Yes**, same-origin | GET telemetry increments |
+| `localhost:8081` → GET `/lab/no-cors/ping` | **Yes** | **No**, missing ACAO | GET telemetry increments |
+| `localhost:8081` → GET `/lab/no-cors/ping`, `mode:no-cors` | **Yes** | **No** (opaque response) | GET telemetry increments |
+| `localhost:8081` → GET `/lab/allowed/ping` | Yes | **Yes** | No business change |
+| `127.0.0.1:8081` → GET `/lab/allowed/ping` | Reaches CORS filter; controller may **not** run | **No** | No business change |
+| `localhost:8081` → simple POST `/lab/no-cors/change` without token | **Yes** | **No**, due to CORS | CSRF `403`, `noCorsChanges` flat |
+| `localhost:8081` → POST JSON `/lab/no-cors/change` | **OPTIONS yes**, **POST no** if preflight blocked | **No** | No business change |
+| `localhost:8081` → POST JSON `/lab/allowed/change` missing token | **Yes** after passing preflight | **Yes** (sees `403`) | `allowedChanges` flat |
+| `localhost:8081` → POST JSON `/lab/allowed/change` with token | **Yes** after passing preflight | **Yes** (sees `200`) | `allowedChanges` increments |
 
-Kết quả “có” và “không” trong bảng áp dụng **với cấu hình lab này** và điều kiện browser hỗ trợ đúng chính sách. Các proxy, security chains, extensions, service workers, TLS hoặc cookie settings khác có thể thay đổi đường đi. **Không dùng bảng như một cam kết cho mọi ứng dụng Spring Security.**
+The "yes" and "no" entries in this table apply **to this lab configuration** when the browser enforces policies normally. Different proxies, security chains, extensions, service workers, TLS, or cookie settings can alter paths. **Never treat this table as a universal guarantee for every Spring Security app.**
 
-### Thống kê server phân biệt rõ ba ca POST
+### Server counters cleanly separate the three POST cases
 
-Giả sử vừa khởi động lab và không có request khác:
+Assuming a fresh startup with no other traffic:
 
-| Ca POST | `noCorsPreflightArrivals` | `noCorsPostArrivals` | `noCorsChanges` |
+| POST scenario | `noCorsPreflightArrivals` | `noCorsPostArrivals` | `noCorsChanges` |
 | --- | ---: | ---: | ---: |
-| Trước thử | 0 | 0 | 0 |
-| Simple POST không token | 0 | 1 | 0 |
-| JSON POST sau preflight bị chặn | 1 | 1 | 0 |
+| Before testing | 0 | 0 | 0 |
+| Simple POST without token | 0 | 1 | 0 |
+| JSON POST after blocked preflight | 1 | 1 | 0 |
 
-Lần thứ hai, `noCorsPostArrivals` **không tăng thêm** vì actual JSON POST chưa được gửi. Nếu dùng thêm tab hoặc chạy test song song, hãy so sánh **delta trước/sau mỗi thao tác**, không yêu cầu counters luôn bắt đầu từ 0.
+On the second action, `noCorsPostArrivals` **does not increment further** because the actual JSON POST was never sent. If extra tabs or parallel tests are running, compare **before/after deltas for each operation** rather than expecting counters to start at 0.
 
-## 21. MockMvc: xác minh server tạo response và security filters thực sự hoạt động
+## 21. MockMvc: verifying server responses and active security filters
 
-`MockMvc` rất hữu ích để kiểm tra **server-side** status, CORS response headers, `CsrfFilter` và controller. Nhưng MockMvc **không thực thi Fetch/SOP của browser**, nên nó **không** chứng minh JavaScript cross-origin đọc được hay bị chặn; phần đó phải dùng browser test.
+`MockMvc` is ideal for verifying **server-side** status codes, CORS response headers, `CsrfFilter`, and controllers. However, MockMvc **does not run browser Fetch/SOP**, so it **cannot** prove cross-origin JavaScript can or cannot read responses; browser tests handle that.
 
-Với `spring-boot-starter-test` và `spring-security-test`, tạo class `CorsSendReadMvcTest.java`:
+With `spring-boot-starter-test` and `spring-security-test`, create `CorsSendReadMvcTest.java`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1165,11 +1165,11 @@ class CorsSendReadMvcTest {
 }
 ```
 
-**Ý nghĩa:** test GET `no-cors` chứng minh backend controller đã chạy và response không có ACAO; test OPTIONS `no-cors` chứng minh server từ chối preflight; test allowed route chứng minh server phát CORS headers; test `POST` chứng minh CSRF vẫn bảo vệ unsafe request. **Không** có test nào trong số này chứng minh browser đã gửi cookie hoặc script được đọc response.
+**Significance:** the `no-cors` GET test proves the backend controller ran and emitted no ACAO; the `no-cors` OPTIONS test proves the server rejects preflight; the allowed-route tests prove the server emits CORS headers; and the `POST` test proves CSRF still protects unsafe requests. **None** of these tests prove the browser sent cookies or let scripts read responses.
 
-### Test CORS thành công nhưng CSRF chưa hợp lệ
+### Testing CORS passing while CSRF fails
 
-Thêm method vào cùng class:
+Add a method to the same class:
 
 ```java
 @Test
@@ -1184,11 +1184,11 @@ void allowedCorsDoesNotBypassCsrf() throws Exception {
 }
 ```
 
-`403` trên actual POST ở đây là từ CSRF khi request không có token hợp lệ, mặc dù CORS headers có mặt. Điều này trái với ca **preflight `403`** ở `/lab/no-cors/change`, nơi actual POST có thể chưa được gửi.
+Here, `403` on the actual POST comes from CSRF when a valid token is missing, even though CORS headers are present. Contrast that with **preflight `403`** on `/lab/no-cors/change`, where the actual POST was never sent.
 
-### Test dương: masked token từ GET cùng session đi qua CSRF
+### Positive test: masked token from GET in the same session passes CSRF
 
-Thêm một method nữa:
+Add one more method:
 
 ```java
 @Test
@@ -1220,22 +1220,22 @@ void validMaskedTokenAndSessionCanChangeState()
 }
 ```
 
-Test dương dùng **token mà `CsrfTokenRequestHandler` công bố trên GET**, không hard-code raw token trong session, tránh nhầm raw/masked khi dùng XOR handler. Các `import` đã nằm ở đầu class mẫu. Đường `@RequestAttribute("_csrf")` trong GET controller đã materialize token và có thể tạo session.
+The positive test uses the **token exposed by `CsrfTokenRequestHandler` on GET** rather than hard-coding the session's raw token, avoiding raw/masked mismatches with the XOR handler. Required `import` statements are already at the top of the sample class. Accessing `@RequestAttribute("_csrf")` in the GET controller materialized the token and may have created the session.
 
-**Lưu ý cô lập test:** Counter của controller tồn tại trong một Spring application context, nên không assert `allowedChanges` luôn bằng `1` nếu chạy nhiều test hay có request khác; kiểm tra giá trị là số, hoặc thiết kế state reset/cô lập theo test ID khi cần assert chính xác.
+**Test isolation note:** the controller's counter lives across the Spring application context, so do not assert `allowedChanges` always equals `1` if multiple tests or requests run; check that it is numeric, or reset/isolate state per test ID when exact values are needed.
 
-## 22. Playwright: chứng minh browser không đọc được dù server đã xử lý GET
+## 22. Playwright: proving the browser cannot read responses even after the server ran the GET
 
-Để kiểm tra Fetch/CORS và cookies của **trình duyệt thật**, dùng Playwright. Trong một dự án kiểm thử **riêng** đã có Node.js, có thể chuẩn bị:
+To verify **real-browser** Fetch/CORS and cookies, use Playwright. In a **separate** test project with Node.js, prepare:
 
 ```bash
 npm install --save-dev @playwright/test
 npx playwright install chromium
 ```
 
-Giả định backend Spring Boot ở port 8080, static server ở port 8081, và các trang ở mục 9–10 đã được tạo.
+Assuming Spring Boot is on port 8080, the static server is on port 8081, and the pages from Sections 9–10 exist.
 
-Tạo `tests/cors-send-read.spec.ts`:
+Create `tests/cors-send-read.spec.ts`:
 
 ```typescript
 import { test, expect, Page } from "@playwright/test";
@@ -1264,7 +1264,7 @@ async function inspectFromSameOrigin(page: Page): Promise<Counters> {
   });
 }
 
-test("CORS có thể chặn đọc dù actual GET đã chạy",
+test("CORS can block reading even when actual GET ran",
   async ({ context }) => {
     const inspector = await context.newPage();
     await inspector.goto(SAME);
@@ -1281,7 +1281,7 @@ test("CORS có thể chặn đọc dù actual GET đã chạy",
   }
 );
 
-test("simple POST đã tới server nhưng CSRF chặn side effect",
+test("simple POST reached server yet CSRF blocked side effects",
   async ({ context }) => {
     const inspector = await context.newPage();
     await inspector.goto(SAME);
@@ -1300,7 +1300,7 @@ test("simple POST đã tới server nhưng CSRF chặn side effect",
   }
 );
 
-test("preflight bị từ chối: OPTIONS tới server, actual POST không tới",
+test("preflight rejected: OPTIONS reached server, actual POST did not",
   async ({ context }) => {
     const inspector = await context.newPage();
     await inspector.goto(SAME);
@@ -1321,12 +1321,12 @@ test("preflight bị từ chối: OPTIONS tới server, actual POST không tới
   }
 );
 
-test("route được CORS cho đọc, gồm một header được expose",
+test("CORS-enabled route is readable, including one exposed header",
   async ({ page }) => {
     await page.goto(CROSS);
     await page.locator("#allowed-get").click();
     await expect(page.locator("#result"))
-      .toContainText("Response JS đọc được: HTTP 200");
+      .toContainText("JS readable response: HTTP 200");
     await expect(page.locator("#result"))
       .toContainText("X-Lab-Visible: exposed");
     await expect(page.locator("#result"))
@@ -1335,48 +1335,48 @@ test("route được CORS cho đọc, gồm một header được expose",
 );
 ```
 
-Test này có **đối chứng dùng `fetch()` trong trang same-origin** để đọc counters, không dùng một HTTP client Node giả lập để nói về quyền đọc của JavaScript. `BrowserContext` chứa nhiều tab chia sẻ cookie jar, gần với thao tác người dùng thực.
+This test uses a **same-origin `fetch()` control** to read counters rather than relying on a Node HTTP client to talk about JavaScript readability. A `BrowserContext` holds multiple tabs sharing a cookie jar, closely matching real user interaction.
 
-### Vì sao không chỉ dựa vào `page.on("request")`?
+### Why not rely solely on `page.on("request")`?
 
-Browser automation có thể thấy nhiều sự kiện ở các tầng khác nhau, kể cả request được khởi tạo rồi bị chặn trước khi truyền trên mạng. Tùy browser/protocol, việc xuất hiện một event trong automation **không luôn đủ** để kết luận actual POST đã tới Servlet container. Bộ lọc `RequestArrivalProbeFilter` và counters phía server kiểm tra chính điều đó.
+Browser automation surfaces events at several layers, including requests initiated and then aborted before hitting the wire. Depending on browser and protocol, seeing an automation event **is not always enough** to prove an actual POST reached the Servlet container. `RequestArrivalProbeFilter` and the server-side counters measure that directly.
 
-### Tránh test flaky do counters dùng chung
+### Avoiding flakiness from shared counters
 
-Các test trên dùng **delta trước/sau một action**, nhưng bộ đếm là state chung của một ứng dụng test. Nếu chạy nhiều test đồng thời, request từ test khác có thể chen vào giữa hai lần đọc. Chạy tuần tự:
+The tests above use **before/after deltas per action**, yet the counters remain shared state within a single test app. Under parallel execution, requests from another test can interleave between reads. Run sequentially:
 
 ```bash
 npx playwright test tests/cors-send-read.spec.ts --workers=1
 ```
 
-Nếu chạy các suite khác đồng thời, cần cô lập backend/counters theo test ID thay vì dùng một global counter. Không thiết kế logic nghiệp vụ GET thay đổi dữ liệu thật chỉ để có số đo trong bài kiểm thử.
+If running other suites concurrently, isolate backend/counters by test ID rather than sharing a single global counter. Never design GET business logic to mutate real data just to gather test metrics.
 
-## 23. Playwright: đối chứng CORS được phép nhưng CSRF vẫn bắt buộc
+## 23. Playwright: verifying CORS permission still enforces CSRF
 
-Thêm các test dưới đây vào **cùng file** `tests/cors-send-read.spec.ts` đã có import `test`, `expect` và hằng `CROSS` ở mục 22:
+Add the tests below to the **same** `tests/cors-send-read.spec.ts` file that already imports `test`, `expect`, and `CROSS` from Section 22:
 
 ```typescript
-test("CORS cho phép đọc HTTP 403 khi CSRF thiếu",
+test("CORS allows reading HTTP 403 when CSRF is missing",
   async ({ page }) => {
     await page.goto(CROSS);
     await page.locator("#invalid-post").click();
     await expect(page.locator("#result"))
-      .toContainText("Response JS đọc được: HTTP 403");
+      .toContainText("JS readable response: HTTP 403");
   }
 );
 
-test("CORS và CSRF đều đạt: controller trả HTTP 200",
+test("CORS and CSRF both pass: controller returns HTTP 200",
   async ({ page }) => {
     await page.goto(CROSS);
     await page.locator("#valid-post").click();
     await expect(page.locator("#result"))
-      .toContainText("Response JS đọc được: HTTP 200");
+      .toContainText("JS readable response: HTTP 200");
     await expect(page.locator("#result"))
       .toContainText("allowedChanges");
   }
 );
 
-test("origin không nằm trong allow-list bị CORS từ chối",
+test("origin not in allow-list is rejected by CORS",
   async ({ page }) => {
     await page.goto("http://127.0.0.1:8081/cross.html");
     await page.locator("#allowed-get").click();
@@ -1385,7 +1385,7 @@ test("origin không nằm trong allow-list bị CORS từ chối",
   }
 );
 
-test("no-cors trả opaque Response, không trả HTTP 0",
+test("no-cors returns an opaque Response, not HTTP 0",
   async ({ page, context }) => {
     const inspector = await context.newPage();
     await inspector.goto(SAME);
@@ -1402,155 +1402,155 @@ test("no-cors trả opaque Response, không trả HTTP 0",
 );
 ```
 
-**Phân biệt rõ hai chữ `403`:**
+**Clearly distinguish the two `403`s:**
 
-- `POST /lab/no-cors/change` **preflight thất bại**: status `403` có thể thuộc **OPTIONS**, không có actual POST.
-- `POST /lab/allowed/change` **thiếu CSRF**: OPTIONS đạt, actual **POST** đến `CsrfFilter` và bị từ chối; nhờ CORS hợp lệ, JavaScript **đọc được** status `403`.
+- `POST /lab/no-cors/change` **failed preflight**: the `403` status may belong to **OPTIONS**, with zero actual POST.
+- `POST /lab/allowed/change` **missing CSRF**: OPTIONS succeeded, the actual **POST** reached `CsrfFilter` and was rejected; thanks to valid CORS, JavaScript **could read** status `403`.
 
-Vì vậy frontend nên xử lý **response HTTP `403` đã được đọc** theo mã lỗi ứng dụng, nhưng khi `fetch()` **reject `TypeError`** thì chưa đủ dữ kiện để gán đó là lỗi CSRF. Cần phân tích network, preflight, CSP, cookie và server log.
+Therefore, frontend code should handle a **readable HTTP `403` response** by application error code, whereas when `fetch()` **rejects with `TypeError`**, you lack enough evidence to blame CSRF. Analyze network activity, preflights, CSP, cookies, and server logs.
 
-### `Page` và Node API không có cùng quyền
+### `Page` and Node APIs do not share the same permissions
 
-Trong Playwright, `page.evaluate(...)` chạy mã JavaScript bên trong browser với các giới hạn SOP/CORS. Ngược lại, `context.request`/`page.request` có thể tạo HTTP requests từ automation runtime và đọc response **không đi qua cơ chế JavaScript Fetch ở page**. Nếu dùng API đó để gọi một endpoint không có ACAO rồi thấy JSON, bạn chỉ chứng minh HTTP client đọc được; **không** chứng minh frontend cross-origin đọc được.
+In Playwright, `page.evaluate(...)` executes JavaScript inside the browser subject to SOP/CORS restrictions. By contrast, `context.request`/`page.request` issues HTTP requests directly from the automation runtime and reads responses **bypassing page JavaScript Fetch rules**. Using that API to call an endpoint without ACAO and observing JSON only proves an HTTP client can read it—**not** that a cross-origin frontend can.
 
-## 24. Chẩn đoán lỗi: bản chất khác nhau của các `TypeError`
+## 24. Troubleshooting: the different root causes behind `TypeError`
 
-`TypeError: Failed to fetch`, `NetworkError when attempting to fetch resource` hoặc các thông điệp tương đương **không cho biết chính xác** tầng lỗi. Tùy browser, cùng kiểu reject có thể xuất phát từ CORS, DNS/TLS, mixed content, CSP hoặc request bị hủy.
+`TypeError: Failed to fetch`, `NetworkError when attempting to fetch resource`, and similar messages **do not pinpoint** which layer failed. Across browsers, the same rejection can originate from CORS, DNS/TLS, mixed content, CSP, or an aborted request.
 
-| Hiện tượng | Khả năng cần kiểm tra | Bằng chứng nên tìm |
+| Symptom | Possibilities to check | Evidence to look for |
 | --- | --- | --- |
-| GET no-CORS trả `200` trên Network, JS báo TypeError | Response không có ACAO | `noCorsGetSeen` tăng, thiếu ACAO |
-| POST JSON báo TypeError, chỉ có OPTIONS | Preflight thất bại | `noCorsPreflightArrivals` tăng, `noCorsPostArrivals` không |
-| Simple POST báo TypeError nhưng server có POST `403` | Actual POST được gửi, CSRF chặn, response không đọc được | `noCorsPostArrivals` tăng, `noCorsChanges` không |
-| Allowed GET trả HTTP `403`, JS TypeError từ origin `127.0.0.1` | CORS filter chủ động từ chối origin | Xem origin allow-list, controller không chạy |
-| Allowed POST thiếu token trả HTTP `403` **đọc được** | CORS hợp lệ nhưng CSRF không hợp lệ | ACAO phù hợp, request có POST, thiếu CSRF header |
-| Allowed POST có token và cookie nhưng vẫn `403` | Raw/masked sai, session không khớp hoặc authorization | Kiểm tra expected token, header, `Cookie` của actual POST |
-| Browser không gửi request nào | CSP `connect-src`, mixed content, TLS/DNS hoặc script lỗi | Console, Network, source code |
-| Response có ACAO nhưng JS không đọc được khi credentials include | ACAO là `*`, ACAC thiếu hoặc origin không khớp | Response actual, `Access-Control-Allow-Credentials` |
-| Không thấy OPTIONS ở mỗi lần POST | Preflight cache hoặc request không cần preflight | Xem `Access-Control-Max-Age`, method/headers và request actual |
-| `response.status === 0` với `no-cors` | Opaque response | Kiểm tra `response.type`, không gọi đó là HTTP 0 |
-| Cookie hiển thị trong Application nhưng actual POST không có | `credentials`/SameSite/Path/Domain/Secure policy | Request Cookies và blocked reason |
-| GET/POST hoạt động qua curl nhưng browser thất bại | curl không thực thi SOP/CORS/CSP như browser | Dùng DevTools/Playwright page để đối chứng |
+| GET no-CORS shows `200` in Network, JS sees TypeError | Response lacks ACAO | `noCorsGetSeen` increments, ACAO missing |
+| POST JSON throws TypeError, only OPTIONS seen | Preflight failed | `noCorsPreflightArrivals` increments, `noCorsPostArrivals` does not |
+| Simple POST throws TypeError yet server logged POST `403` | Actual POST sent, CSRF blocked, response unreadable | `noCorsPostArrivals` increments, `noCorsChanges` does not |
+| Allowed GET returns HTTP `403`, JS TypeError from `127.0.0.1` | CORS filter actively rejected origin | Check origin allow-list; controller did not run |
+| Allowed POST missing token returns **readable** HTTP `403` | CORS valid, CSRF invalid | Matching ACAO, POST present, missing CSRF header |
+| Allowed POST has token and cookie yet still `403` | Raw/masked mismatch, session mismatch, or authorization | Check expected token, header, and `Cookie` on actual POST |
+| Browser sends no request at all | CSP `connect-src`, mixed content, TLS/DNS, or script bug | Console, Network, caller code |
+| Response has ACAO yet JS cannot read with credentials include | ACAO is `*`, ACAC missing, or origin mismatch | Actual response, `Access-Control-Allow-Credentials` |
+| OPTIONS not seen on every POST | Preflight cache or preflightless request | Check `Access-Control-Max-Age`, method/headers, actual request |
+| `response.status === 0` with `no-cors` | Opaque response | Check `response.type`; never call it HTTP 0 |
+| Cookie shown in Application yet absent on actual POST | `credentials`/SameSite/Path/Domain/Secure policy | Request Cookies and blocked reason |
+| GET/POST works via curl yet fails in browser | curl does not enforce SOP/CORS/CSP like a browser | Verify via DevTools/Playwright page |
 
-### Quy trình điều tra 8 bước
+### Eight-step investigation workflow
 
-1. **Xác định origin nguồn và đích:** so scheme, hostname, port; đừng bỏ qua khác port.
-2. **Xác định loại request:** simple GET/POST, form navigation hay JSON/custom-header fetch?
-3. **Tìm preflight `OPTIONS`:** có không, response cho phép đúng origin/method/headers không? Đã cache kết quả chưa?
-4. **Tìm actual request:** GET/POST có thực sự tới server không? Bộ đếm ở đầu security chain có tăng không?
-5. **Xem status phía server:** là lỗi từ `CorsFilter`, `CsrfFilter`, authorization hay controller?
-6. **Xem response CORS headers:** ACAO, ACAC, expose headers và `Vary: Origin` trên **actual response**, không chỉ OPTIONS.
-7. **Xem cookie/CSRF:** browser có gửi session cookie trong actual POST không? Token header hoặc form có đúng tên và biểu diễn không?
-8. **Đối chiếu side effect:** controller có làm thay đổi trạng thái hay không? Không dựa vào một thông báo Console.
+1. **Identify source and target origins:** compare scheme, hostname, and port; never overlook port differences.
+2. **Classify the request:** simple GET/POST, form navigation, or JSON/custom-header fetch?
+3. **Look for `OPTIONS` preflight:** was one sent, did its response allow the right origin/method/headers, or was it cached?
+4. **Look for the actual request:** did GET/POST reach the server? Did the pre-security arrival counter increment?
+5. **Inspect server status:** did rejection come from `CorsFilter`, `CsrfFilter`, authorization, or the controller?
+6. **Inspect CORS response headers:** ACAO, ACAC, exposed headers, and `Vary: Origin` on the **actual response**, not only OPTIONS.
+7. **Inspect cookies and CSRF:** did the browser send the session cookie on the actual POST? Do the token header/form name and representation match?
+8. **Verify side effects:** did the controller mutate state? Never rely solely on a Console error string.
 
-Khi thao tác có side effect được gửi đến server, **lỗi CORS ở browser không có nghĩa server đã rollback giao dịch**. Nếu response không đọc được sau một POST, frontend không nên tự động gửi lại vô hạn một hành động không idempotent; hãy dùng endpoint kiểm tra trạng thái hoặc cơ chế idempotency phù hợp trong sản phẩm thật.
+When a state-changing request reaches the server, **a CORS error in the browser does not mean the server rolled back the transaction**. If a response is unreadable after a POST, frontends must not blindly retry non-idempotent operations; use state-check endpoints or idempotency keys in real applications.
 
-## 25. `Cookie`, `SameSite` và `credentials` không bị CORS điều khiển thay
+## 25. `Cookie`, `SameSite`, and `credentials` are not governed by CORS
 
-Một token CSRF hợp lệ ở JavaScript không tự bảo đảm cookie session được đính kèm trong cross-origin fetch. Với `fetch`:
+Having a valid CSRF token in JavaScript does not guarantee the session cookie is attached to a cross-origin fetch. With `fetch`:
 
-| `credentials` | Khi trang `localhost:8081` gọi API `localhost:8080` |
+| `credentials` | When `localhost:8081` calls `localhost:8080` |
 | --- | --- |
-| `"omit"` | Không gửi cookie/HTTP credentials, không nhận cookie theo Fetch credential policy |
-| `"same-origin"` | Không gửi cookie cho API vì **khác origin**, dù cùng site |
-| `"include"` | Cho phép gửi/nhận cookie cross-origin, **vẫn phụ thuộc** SameSite, Secure, host/path, third-party policies |
+| `"omit"` | Sends no cookies/HTTP credentials; stores no cookies per Fetch credential policy |
+| `"same-origin"` | Sends no cookies to the API because it is **cross-origin**, even though same-site |
+| `"include"` | Allows cross-origin cookie sending/receiving, **still governed by** SameSite, Secure, host/path, and third-party policies |
 
-Trong lab, `JSESSIONID` có `SameSite=Lax`, `HttpOnly` và host `localhost`. Giữa hai port cùng scheme/host, browser có thể gửi cookie khi `credentials:"include"`. Nhưng từ trang `127.0.0.1:8081`, nguồn có thể được xét **cross-site**, khiến cookie Lax không được gửi trên một số request. Việc cookie không được gửi và việc JavaScript bị CORS chặn đọc là **hai quyết định độc lập**.
+In the lab, `JSESSIONID` has `SameSite=Lax`, `HttpOnly`, and host `localhost`. Across two ports sharing scheme/host, the browser can send the cookie with `credentials:"include"`. From `127.0.0.1:8081`, however, the source can be treated as **cross-site**, causing Lax cookies to be withheld on certain requests. Whether cookies are sent and whether CORS lets JavaScript read responses are **two independent decisions**.
 
-**`HttpOnly` không ngăn CSRF:** nó chỉ ngăn script đọc cookie qua `document.cookie`. Browser vẫn có thể tự gửi cookie vào request phù hợp. Đây là lý do các hệ thống dùng session/JWT trong cookie vẫn cần đánh giá CSRF bên cạnh CORS.
+**`HttpOnly` does not prevent CSRF:** it only stops scripts from reading the cookie via `document.cookie`. The browser still attaches the cookie automatically to eligible requests. That is why cookie-authenticated session/JWT apps still need CSRF evaluation alongside CORS.
 
-### Cookie vừa được tạo trên GET bootstrap
+### Cookies newly issued on the bootstrap GET
 
-`GET /lab/allowed/csrf` có thể gây `Set-Cookie: JSESSIONID=...` khi repository tạo session để lưu expected token. Cookie **được phát trên response** của request đó; browser có thể gửi nó **ở request tiếp theo**. Không tìm `JSESSIONID` trong Request Headers của **lần GET đầu tiên** rồi kết luận bootstrap lỗi. Kiểm tra:
+`GET /lab/allowed/csrf` can emit `Set-Cookie: JSESSIONID=...` when the repository creates a session to store the expected token. The cookie **is issued on that response**; the browser can send it **on the next request**. Do not look for `JSESSIONID` in the Request Headers of the **first GET** and conclude bootstrap failed. Check:
 
 ```text
 GET /lab/allowed/csrf
-  Request Cookie: có thể chưa có session
-  Response Set-Cookie: session mới được tạo
+  Request Cookie: may not have a session yet
+  Response Set-Cookie: new session created
 
 POST /lab/allowed/change
-  Request Cookie: session của GET trước, nếu browser đã lưu và gửi
-  Request X-CSRF-TOKEN: masked token do GET trước cấp
+  Request Cookie: session from prior GET, if stored and sent by browser
+  Request X-CSRF-TOKEN: masked token issued by prior GET
 ```
 
-JavaScript không thể đọc `Set-Cookie` qua `response.headers.get("set-cookie")`, kể cả CORS cho phép; dùng DevTools Application/Network để quan sát metadata cookie, không in cookie value ra báo cáo.
+JavaScript cannot read `Set-Cookie` via `response.headers.get("set-cookie")`, even when CORS allows the request; use DevTools Application/Network to inspect cookie metadata, without printing cookie values into reports.
 
-## 26. CORS trong mối quan hệ với CSRF, CSP, HSTS và HTTP firewall
+## 26. CORS in relation to CSRF, CSP, HSTS, and the HTTP firewall
 
-| Cơ chế | Có thể ngăn actual request được gửi? | Có thể giới hạn JavaScript đọc response? | Vai trò |
+| Mechanism | Can it prevent sending the actual request? | Can it restrict JS reading the response? | Role |
 | --- | --- | --- | --- |
-| **CORS preflight** | Có, nếu preflight không được cấp phép | Có | Browser kiểm tra trước với non-safelisted cross-origin request |
-| **CORS actual response check** | Không quay ngược request đã gửi; server CORS filter có thể tự từ chối sớm | **Có** | Browser quyết định script được đọc response không |
-| **`CsrfFilter`** | Server nhận request rồi từ chối trước controller | Không phải SOP/CORS | Bảo vệ unsafe request mang credentials tự gửi |
-| **Authentication/Authorization** | Server có thể từ chối sau khi request đến | Không thay CORS | Kiểm tra danh tính và quyền |
-| **Cookie `SameSite`** | Thường điều chỉnh **cookie được gửi**, không nhất thiết chặn cả request | Không trực tiếp | Giảm một số trường hợp gửi credentials cross-site |
-| **CSP `connect-src`** | Có thể chặn fetch trước network | Có theo policy trang nguồn | Chỉ định nơi script được kết nối |
-| **CSP `form-action`** | Có thể chặn form navigation | Không phải quyền đọc Fetch | Giới hạn đích submit của form |
-| **Mixed content / TLS / HSTS** | Có thể chặn hoặc chuyển scheme request | Có thể dẫn tới lỗi network | Bảo vệ tính an toàn kết nối |
-| **HTTP firewall** | Có thể từ chối request tại server rất sớm | Không thay SOP | Chuẩn hóa/từ chối URL và header bất thường |
+| **CORS preflight** | Yes, if preflight is disallowed | Yes | Browser pre-check for non-safelisted cross-origin requests |
+| **CORS actual response check** | Cannot un-send an already-sent request; server CORS filter can reject early | **Yes** | Browser decides whether script may read response |
+| **`CsrfFilter`** | Server receives request then rejects before controller | Not SOP/CORS | Protects unsafe requests carrying ambient credentials |
+| **Authentication/Authorization** | Server can reject after arrival | Does not replace CORS | Verifies identity and permissions |
+| **Cookie `SameSite`** | Controls **which cookies are sent**, not necessarily blocking the request itself | Not directly | Reduces certain cross-site credential transmissions |
+| **CSP `connect-src`** | Can block fetch before hitting the network | Yes, per source page policy | Restricts where scripts may connect |
+| **CSP `form-action`** | Can block form navigation | Not Fetch readability | Restricts form submission targets |
+| **Mixed content / TLS / HSTS** | Can block or upgrade request scheme | Can cause network errors | Protects transport security |
+| **HTTP firewall** | Can reject requests very early on server | Does not replace SOP | Normalizes/blocks malformed URLs and headers |
 
-### CSP `connect-src` có thể giả dạng lỗi CORS
+### CSP `connect-src` can masquerade as a CORS error
 
-Nếu trang `cross.html` được server static trả:
+If `cross.html` is served by the static server with:
 
 ```http
 Content-Security-Policy: default-src 'self'; connect-src 'self'
 ```
 
-thì `fetch()` tới `localhost:8080` có thể bị **CSP của chính trang nguồn** chặn trước khi request tới backend. Bản demo có inline script nên để test CSP thực tế cần dùng script external cùng origin hoặc CSP nonce/hash phù hợp; không khuyến nghị `script-src 'unsafe-inline'` trong production.
+then `fetch()` to `localhost:8080` can be blocked by **the source page's own CSP** before reaching the backend. Because the demo uses inline script, real CSP testing should use a same-origin external script or matching CSP nonce/hash; `script-src 'unsafe-inline'` is not recommended in production.
 
-Nếu không có actual request và Console ghi lỗi `connect-src`, **đừng sửa ACAO của backend**: request chưa đi tới CORS filter để nhận header.
+If no actual request appears and Console reports a `connect-src` violation, **do not tweak backend ACAO**: the request never reached the CORS filter to receive headers.
 
-### HTTPS, HSTS và mixed content
+### HTTPS, HSTS, and mixed content
 
-Nếu một trang nguồn chạy `https://app.example.test` nhưng cố gọi `http://api.example.test`, browser có thể chặn mixed content hoặc nâng cấp scheme theo policy. Lúc này lỗi mạng xảy ra trước/khác CORS và CSRF. HSTS thường chỉ được thiết lập từ HTTPS response hợp lệ; lab `http://localhost` không dùng để kết luận HSTS production.
+If a source page runs on `https://app.example.test` and tries calling `http://api.example.test`, the browser may block mixed content or upgrade the scheme per policy. That network failure happens ahead of and separately from CORS and CSRF. HSTS is typically established only from valid HTTPS responses; a local `http://localhost` lab cannot establish production HSTS conclusions.
 
-Không tắt TLS validation, HSTS hoặc CSP chỉ để làm một phép thử CORS chạy được. Hãy dùng hostname test và chứng chỉ HTTPS phù hợp khi kiểm tra lớp này.
+Never disable TLS validation, HSTS, or CSP just to make a CORS check pass. Use dedicated test hostnames and proper HTTPS certificates when testing those layers.
 
-### CORS response có thể khác do reverse proxy
+### Reverse proxies can alter CORS responses
 
-Gateway/load balancer có thể thêm hoặc ghi đè `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials`, `Vary: Origin` hay `Set-Cookie`. Browser chỉ áp dụng **response cuối cùng nó nhận**. Khi thấy behavior khác MockMvc, kiểm tra proxy, cache và error dispatch; không coi output controller đơn lẻ là nguồn chân lý browser.
+A gateway or load balancer can add or overwrite `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials`, `Vary: Origin`, or `Set-Cookie`. Browsers enforce only **the final response they receive**. When browser behavior diverges from MockMvc, inspect proxies, caches, and error dispatches; never treat isolated controller output as browser ground truth.
 
-Với allow-list nhiều origin, `Vary: Origin` giúp cache phân biệt những response tùy theo Origin. Không phản chiếu Origin client gửi một cách vô điều kiện, không dùng wildcard ACAO cho credentialed requests, và không coi một header `Origin` tự đặt bằng curl là bằng chứng danh tính đáng tin.
+With multi-origin allow-lists, `Vary: Origin` lets caches key responses properly by Origin. Never blindly reflect arbitrary client-supplied `Origin` headers, never use wildcard ACAO for credentialed requests, and never treat a `curl`-supplied `Origin` header as trustworthy identity proof.
 
-## 27. Curl, MockMvc và Playwright chứng minh những điều khác nhau
+## 27. Curl, MockMvc, and Playwright prove different things
 
-Một lỗi phổ biến là dùng `curl` hoặc MockMvc để kết luận browser có thể đọc response cross-origin. Cần phân biệt **server response** với **browser security enforcement**.
+A common mistake is using `curl` or MockMvc to conclude a browser can read a cross-origin response. Separate **server responses** from **browser security enforcement**.
 
-| Công cụ | Xác minh tốt nhất | Giới hạn |
+| Tool | Best at verifying | Limitations |
 | --- | --- | --- |
-| `curl`/HTTP client | Server nhận request gì, trả status/headers/body ra sao | Không tự thực thi SOP/CORS, CSP, `SameSite` như browser |
-| MockMvc | `CorsFilter`, `CsrfFilter`, controller, filter chain, response headers | Không mô phỏng cookie jar, Fetch API/preflight cache, trình duyệt thật |
-| DevTools Network | Actual request, OPTIONS, request/response headers, cookie decisions | Có thể hiện response mà JavaScript trang nguồn không đọc được |
-| JavaScript `fetch` trong trang | Quyền đọc status/headers/body thực tế của script ở origin đó | Khi Promise reject không có `Response.status` để kết luận status backend |
-| Playwright `page.evaluate` và tương tác UI | Thực thi policy browser giống người dùng | Phụ thuộc browser context, cookies, cache và môi trường test |
-| Playwright `context.request` | HTTP client tiện lợi để kiểm tra backend | Có thể đọc cross-origin data ngoài giới hạn Fetch của page |
-| Telemetry/filter server | Request có thực sự tới filter/controller hay không | Không tự chứng minh browser cho JS đọc response |
+| `curl` / HTTP client | What request the server received and what status/headers/body it returned | Does not enforce browser SOP/CORS, CSP, or `SameSite` |
+| MockMvc | `CorsFilter`, `CsrfFilter`, controllers, filter chains, response headers | Does not simulate cookie jars, Fetch API/preflight caching, or real browsers |
+| DevTools Network | Actual requests, OPTIONS, request/response headers, cookie decisions | May display responses that source-page JavaScript cannot read |
+| Page JavaScript `fetch` | Real status/headers/body readability for scripts on that origin | On Promise rejection, provides no `Response.status` to identify backend status |
+| Playwright `page.evaluate` and UI actions | Enforces browser policies like a real user | Depends on browser context, cookies, caches, and test environment |
+| Playwright `context.request` | Convenient HTTP client for backend verification | Can read cross-origin data outside page Fetch restrictions |
+| Server telemetry/filters | Whether requests truly reached filters/controllers | Does not prove the browser let JS read responses |
 
-Ví dụ gửi một GET với header `Origin` bằng curl:
+Example GET with an `Origin` header using curl:
 
 ```bash
 curl -i -H "Origin: http://localhost:8081" \
   http://localhost:8080/lab/no-cors/ping
 ```
 
-Lệnh này có thể hiển thị JSON và `HTTP/1.1 200 OK` vì curl **không từ chối đọc response** chỉ do thiếu ACAO. Ngược lại, `fetch()` từ trang browser tại `http://localhost:8081` có thể reject. Hai kết quả **không mâu thuẫn**: chính sách trình duyệt và khả năng HTTP client là khác nhau.
+This prints JSON and `HTTP/1.1 200 OK` because curl **does not refuse to read responses** lacking ACAO. Conversely, `fetch()` from a browser page at `http://localhost:8081` rejects. The two results **do not contradict each other**: browser policies and raw HTTP client capabilities are different.
 
-### Không giả mạo header cấm trong mã frontend
+### Do not spoof forbidden headers in frontend code
 
-JavaScript không được tự do đặt một số header do browser quản lý như `Origin`, `Cookie`, `Host`, `Sec-Fetch-*`. Sử dụng `fetch.credentials`, chính sách cookie và CORS config thay vì cố nhét `headers: {Cookie:"..."}`. Server-to-server client có thể tự đặt `Origin`, vì vậy CORS **không thể là phương thức authentication**.
+JavaScript cannot arbitrarily set browser-managed headers such as `Origin`, `Cookie`, `Host`, and `Sec-Fetch-*`. Use `fetch.credentials`, cookie policies, and CORS configuration instead of trying to pass `headers: {Cookie:"..."}`. Server-to-server clients can set arbitrary `Origin` headers, which is why CORS **can never serve as authentication**.
 
-### Đừng xuất HAR chưa che
+### Never export unredacted HARs
 
-DevTools “Copy as cURL” và export HAR có thể mang `Cookie`, bearer token, CSRF token và payload cá nhân. Với báo cáo lab, chỉ cần lưu method, route, origin, **có/không có** cookie/header, preflight hay actual, status, counters và kết luận. Nếu cần ảnh chụp màn hình, che toàn bộ giá trị nhạy cảm.
+DevTools "Copy as cURL" and HAR exports can capture `Cookie`, bearer tokens, CSRF tokens, and personal payloads. For lab reports, record only method, route, origin, cookie/header **presence**, preflight vs. actual, status, counters, and conclusions. Redact all sensitive values in screenshots.
 
-## 28. Áp dụng cùng ma trận cho Spring Security Reactive
+## 28. Applying the same matrix to Spring Security Reactive
 
-Trình duyệt thực thi SOP/CORS, CSP và cookie policy **không phụ thuộc backend dùng Servlet hay Reactive**. Vì vậy cùng trang `same.html`/`cross.html` và các phép thử GET, simple POST, preflight, token/side effect vẫn dùng được khi API được thay bằng WebFlux.
+Browsers enforce SOP/CORS, CSP, and cookie policies **regardless of whether the backend is Servlet or Reactive**. Therefore, the same `same.html`/`cross.html` pages and GET, simple POST, preflight, and token/side-effect tests remain valid when migrating the API to WebFlux.
 
-Tuy nhiên phải chuyển đổi những API phía server:
+However, the server-side APIs must change:
 
-| Spring Security Servlet trong lab | Tương ứng Spring Security WebFlux |
+| Spring Security Servlet in lab | Spring Security WebFlux equivalent |
 | --- | --- |
 | `HttpSecurity` | `ServerHttpSecurity` |
 | `SecurityFilterChain` | `SecurityWebFilterChain` |
@@ -1562,133 +1562,133 @@ Tuy nhiên phải chuyển đổi những API phía server:
 | `HttpServletRequest` | `ServerWebExchange` |
 | `MockMvc` | `WebTestClient` |
 
-Ở WebFlux, filter observation cần được thiết kế theo **`WebFilter`/`ServerWebExchange`**, không sao chép nguyên `OncePerRequestFilter` hoặc `@Order` trong Servlet. Bộ đếm arrival có thể được cập nhật tại một điểm phù hợp trong reactive web filter chain, trước security web filters, nhưng phải xác minh ordering thật của cấu hình.
+In WebFlux, the observation filter must be built with **`WebFilter`/`ServerWebExchange`** rather than copying Servlet's `OncePerRequestFilter` or `@Order` verbatim. Arrival counters can update at an appropriate point in the reactive web filter chain ahead of security web filters, after verifying actual filter ordering.
 
-Một controller reactive trả CSRF token thường xử lý `Mono<CsrfToken>`/deferred token theo WebFlux, không dùng nguyên `@RequestAttribute("_csrf") CsrfToken` như Servlet. Nếu chuyển stack, hãy kiểm tra token thực sự materialize và cookie/session được xử lý đúng trong browser.
+A reactive controller issuing CSRF tokens typically handles `Mono<CsrfToken>` / deferred tokens per WebFlux conventions rather than Servlet's `@RequestAttribute("_csrf") CsrfToken`. When switching stacks, verify the token actually materializes and cookies/sessions work properly in the browser.
 
-**Những câu hỏi browser-level giữ nguyên:**
+**The browser-level questions remain unchanged:**
 
-- Preflight OPTIONS đã được gửi? Actual POST có được gửi?
-- Controller hoặc server filter có nhận request?
-- Nếu response không có CORS permission, JavaScript có đọc được status/body không?
-- Browser có gửi cookie/session phù hợp?
-- Unsafe request có token hợp lệ không và dữ liệu có thay đổi không?
+- Was an OPTIONS preflight sent? Was an actual POST sent?
+- Did the controller or server filter receive the request?
+- Without CORS permission on the response, could JavaScript read status/body?
+- Did the browser send the matching cookie/session?
+- Did the unsafe request carry a valid token, and did data change?
 
-Việc hai stack có những class khác nhau **không thay đổi ngữ nghĩa** của CORS: chặn quyền đọc response khác với chặn actual request tại preflight, và cả hai khác với CSRF/authorization.
+Different class names across the two stacks **do not change CORS semantics**: blocking response reads differs from blocking actual requests at preflight, and both differ from CSRF/authorization.
 
-## 29. Bài tập thực hành có tiêu chí PASS rõ ràng
+## 29. Hands-on exercises with clear PASS criteria
 
-### Bài A — GET được server xử lý nhưng JavaScript bị chặn đọc
+### Exercise A — GET processed by server yet blocked from JavaScript
 
-Từ `localhost:8081`, bấm GET `/lab/no-cors/ping` và đo `noCorsGetSeen` trước/sau bằng trang same-origin.
+From `localhost:8081`, click GET `/lab/no-cors/ping` and measure `noCorsGetSeen` before/after on the same-origin page.
 
-**PASS:** actual GET có trong Network, counter tăng, `fetch()` reject và response không có ACAO cho origin nguồn. Giải thích vì sao `TypeError` không phải HTTP status.
+**PASS:** the actual GET appears in Network, the counter increments, `fetch()` rejects, and the response lacks ACAO for the source origin. Explain why `TypeError` is not an HTTP status.
 
-### Bài B — Đổi sang `mode:"no-cors"`
+### Exercise B — Switch to `mode:"no-cors"`
 
-Gọi cùng endpoint nhưng đặt `mode:"no-cors"`. Quan sát `response.type` và `response.status`.
+Call the same endpoint with `mode:"no-cors"`. Inspect `response.type` and `response.status`.
 
-**PASS:** response thường `opaque`, JavaScript không đọc body/status thật, server vẫn ghi nhận GET. Giải thích vì sao `status:0` không phải HTTP 0 và không được dùng `no-cors` để “chữa” lỗi đọc JSON.
+**PASS:** the response is `opaque`, JavaScript cannot read real body/status, and the server still counts the GET. Explain why `status:0` is not HTTP 0 and why `no-cors` cannot "fix" reading JSON.
 
-### Bài C — Simple POST khác preflight POST
+### Exercise C — Simple POST vs. preflight POST
 
-Từ trang cùng origin inspector ghi counters; ở trang cross-origin thử POST `URLSearchParams` và POST JSON tới `/lab/no-cors/change`.
+Check initial counters from the same-origin inspector; from the cross-origin page, send a `URLSearchParams` POST and a JSON POST to `/lab/no-cors/change`.
 
-**PASS:** simple POST tăng `noCorsPostArrivals` mà không tăng `noCorsChanges`; JSON POST làm preflight được quan sát, actual POST không tăng nếu bị CORS chặn. Không quy simple POST `403` cho CORS preflight vì nó không có bước đó.
+**PASS:** the simple POST increments `noCorsPostArrivals` without incrementing `noCorsChanges`; the JSON POST records a preflight while actual POST arrivals stay flat if blocked by CORS. Do not blame CORS preflight for a simple POST's `403`, since simple POSTs have no preflight.
 
-### Bài D — Một `403` có thể được đọc, một `403` khác không
+### Exercise D — One `403` is readable, another `403` is not
 
-Thử `/lab/allowed/change` với JSON và **không** token, rồi `/lab/no-cors/change` với simple POST.
+Test `/lab/allowed/change` with JSON and **no** token, then `/lab/no-cors/change` with a simple POST.
 
-**PASS:** actual POST ở route allowed bị `CsrfFilter` từ chối với status `403` mà frontend đọc được; ở route no-CORS, browser có thể reject và không cho script đọc status mặc dù server đã trả `403`.
+**PASS:** the actual POST on the allowed route is rejected by `CsrfFilter` with a `403` status readable by the frontend; on the no-CORS route, the browser rejects and hides the status from script even though the server returned `403`.
 
-### Bài E — Token hợp lệ chưa có nghĩa CORS được phép
+### Exercise E — Valid token does not grant CORS permission
 
-Trong môi trường lab, bootstrap CSRF token qua origin được phép rồi thử gửi token phù hợp đến endpoint no-CORS bằng request cần preflight.
+In the lab, bootstrap a CSRF token via the allowed origin, then send that token to the no-CORS endpoint using a request requiring preflight.
 
-**PASS:** nhận ra token hợp lệ **không cho browser vượt qua CORS preflight** ở một route không cấp CORS. Không được dùng CSRF token làm cơ chế cho phép origin tùy ý đọc response.
+**PASS:** recognize that a valid token **does not let the browser bypass CORS preflight** on a route without CORS config. Never treat CSRF tokens as a mechanism for granting arbitrary origins read access.
 
-### Bài F — CORS được phép chưa có nghĩa được làm nghiệp vụ
+### Exercise F — Allowed CORS does not grant business authorization
 
-Từ `localhost:8081`, bootstrap token, thử POST thiếu token, rồi POST có token kèm cookie/session.
+From `localhost:8081`, bootstrap a token, try a tokenless POST, then try a POST with token and cookie/session.
 
-**PASS:** trường hợp thiếu token trả `403` có thể đọc được; trường hợp token đúng đi qua CSRF và `allowedChanges` tăng. Thảo luận thêm việc production vẫn cần authentication/authorization.
+**PASS:** the tokenless call returns a readable `403`; the valid token passes CSRF and increments `allowedChanges`. Also note why production still requires authentication and authorization.
 
-### Bài G — Origin không trong allow-list
+### Exercise G — Origin not on the allow-list
 
-Mở `127.0.0.1:8081/cross.html`, gọi GET `/lab/allowed/ping`; so với GET `/lab/no-cors/ping` từ cùng trang.
+Open `127.0.0.1:8081/cross.html` and call GET `/lab/allowed/ping`; compare against GET `/lab/no-cors/ping` from the same page.
 
-**PASS:** nhận biết ở route allowed, origin bị CORS filter từ chối **trước controller**; còn route no-policy simple GET có thể tới controller nhưng không được browser đọc. Không gộp hai hiện tượng thành “CORS luôn chỉ chặn đọc”.
+**PASS:** recognize that on the allowed route, the disallowed origin is rejected by the CORS filter **before the controller**; on the no-policy route, the simple GET reaches the controller yet the browser blocks reading. Never conflate the two into "CORS always only blocks reading."
 
-### Bài H — Cookie `SameSite` và `credentials`
+### Exercise H — Cookie `SameSite` and `credentials`
 
-Lấy token trên origin cho phép bằng `include`, rồi đổi POST thành `omit` và `same-origin` trong bối cảnh cross-origin.
+Fetch a token on an allowed origin using `include`, then switch the POST to `omit` and `same-origin` in a cross-origin call.
 
-**PASS:** thấy request không gửi session cookie khi credential mode không cho phép, có thể bị CSRF từ chối dù client giữ token. Phân biệt lỗi cookie với lỗi ACAO.
+**PASS:** observe that omitting credentials prevents sending the session cookie, causing CSRF rejection even though the client holds the token. Distinguish cookie errors from ACAO errors.
 
-### Bài I — CSP chặn trước mọi CORS check
+### Exercise I — CSP blocks before any CORS check
 
-Trên một bản sao trang thử, thêm CSP `connect-src 'self'` với script source hợp lệ; gọi API khác origin.
+On a separate copy of the test page, add CSP `connect-src 'self'` with a valid script source, then call the cross-origin API.
 
-**PASS:** Console báo CSP, backend không thấy actual request của thao tác bị CSP chặn. Khác với GET no-CORS đã tới backend nhưng browser giấu response.
+**PASS:** Console logs a CSP violation, and the backend sees no actual request for the blocked call—unlike the no-CORS GET that reached the backend while the browser hid the response.
 
-### Bài J — Tái hiện bằng HTTP client
+### Exercise J — Reproducing with an HTTP client
 
-Gửi curl GET với `Origin` tùy chọn và quan sát HTTP 200/JSON từ endpoint không có ACAO.
+Send a curl GET with an arbitrary `Origin` and observe HTTP 200/JSON from the ACAO-less endpoint.
 
-**PASS:** giải thích curl đọc được JSON không chứng minh JavaScript trên cross-origin page đọc được; dùng page-level Fetch để kiểm tra SOP/CORS.
+**PASS:** explain why curl reading JSON does not prove JavaScript on a cross-origin page can read it; use page-level Fetch to test SOP/CORS.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-check questions
 
-1. Nếu `fetch()` reject `TypeError`, có thể khẳng định server chưa nhận request hay không?
-2. Một simple cross-origin GET khác preflight JSON POST ở quyết định gửi actual request như thế nào?
-3. Vì sao không thể dùng `response.status` trong nhánh `catch` của một `fetch()` bị CORS chặn?
-4. HTTP `403` ở OPTIONS và HTTP `403` ở actual POST khác gì về việc controller có cơ hội chạy?
-5. Tại sao `Access-Control-Allow-Origin` trên **actual response** vẫn quan trọng sau một preflight thành công?
-6. CORS cho phép `credentials:"include"` cần gì ngoài ACAO đúng origin?
-7. Tại sao `Access-Control-Allow-Origin: *` không phù hợp với request dùng credentials?
-8. Vì sao `mode:"no-cors"` thường trả opaque response với status bằng `0`?
-9. `Access-Control-Expose-Headers` có thể khiến JS đọc `Set-Cookie` không?
-10. Trong lab, `noCorsGetSeen` chứng minh điều gì khác với `noCorsPostArrivals`?
-11. Khi `noCorsPreflightArrivals` tăng nhưng `noCorsPostArrivals` đứng yên, kết luận hợp lý là gì?
-12. Simple POST không token tới server nhưng JavaScript không đọc được response có nghĩa controller đã thay đổi state không?
-13. Vì sao `CsrfFilter` vẫn quan trọng khi CORS đã có allow-list?
-14. Tại sao `SameSite=Lax` và `credentials:"include"` không đồng nghĩa với cùng origin?
-15. Token đã được cấp trên GET nhưng POST vẫn 403: cần kiểm tra cookie và raw/masked token thế nào?
-16. Có thể dùng MockMvc để xác minh Fetch API của browser bị SOP chặn đọc hay không?
-17. Tại sao Playwright `context.request` đọc được response không chứng minh JavaScript trong page cũng đọc được?
-18. Một origin không được allow-list trên route có cấu hình CORS có thể bị từ chối ở bước nào?
-19. Vì sao CSP `connect-src` có thể tạo `TypeError` dù server CORS config đúng?
-20. Những khác biệt nào phải xử lý khi chuyển lab Servlet sang WebFlux?
-21. Vì sao không nên tự động retry một POST không idempotent sau khi browser không đọc được response?
-22. Những bằng chứng nào đủ để kết luận một simple POST đã được gửi nhưng không tạo side effect?
+1. If `fetch()` rejects with `TypeError`, can you conclude the server never received the request?
+2. How does a simple cross-origin GET differ from a preflighted JSON POST in deciding whether the actual request is sent?
+3. Why can't you read `response.status` inside the `catch` block of a CORS-blocked `fetch()`?
+4. How does HTTP `403` on OPTIONS differ from HTTP `403` on the actual POST regarding whether the controller could run?
+5. Why is `Access-Control-Allow-Origin` on the **actual response** still essential after a passing preflight?
+6. Besides a matching ACAO origin, what else does CORS need for `credentials:"include"`?
+7. Why is `Access-Control-Allow-Origin: *` incompatible with credentialed requests?
+8. Why does `mode:"no-cors"` typically return an opaque response with status `0`?
+9. Can `Access-Control-Expose-Headers` allow JS to read `Set-Cookie`?
+10. In this lab, what does `noCorsGetSeen` prove differently from `noCorsPostArrivals`?
+11. When `noCorsPreflightArrivals` rises while `noCorsPostArrivals` stays flat, what is the valid conclusion?
+12. If a tokenless simple POST reaches the server yet JavaScript cannot read the response, did the controller change state?
+13. Why does `CsrfFilter` remain vital even when CORS enforces an origin allow-list?
+14. Why do `SameSite=Lax` and `credentials:"include"` not make two origins same-origin?
+15. A token was issued on GET yet POST still returns `403`: how do you check cookies and raw/masked tokens?
+16. Can MockMvc prove a browser's Fetch API is blocked from reading by SOP?
+17. Why does Playwright `context.request` reading a response not prove page JavaScript can read it too?
+18. At which step can an origin omitted from a route's CORS allow-list be rejected?
+19. Why can CSP `connect-src` trigger a `TypeError` even when server CORS config is right?
+20. Which adjustments are required when porting the Servlet lab to WebFlux?
+21. Why shouldn't a client automatically retry a non-idempotent POST after the browser fails to read the response?
+22. What evidence suffices to prove a simple POST was sent yet produced zero side effects?
 
-## 31. Checklist nghiệm thu bài kiểm thử CORS gửi/đọc
+## 31. Acceptance checklist for CORS send/read testing
 
-| Tiêu chí | Điều kiện đạt |
+| Criterion | Passing condition |
 | --- | --- |
-| Môi trường | Chỉ dùng local/HTTPS test cô lập, không gửi request tới hệ thống ngoài quyền sở hữu |
-| Origin nguồn/đích | Đã ghi rõ scheme, hostname, port |
-| Same-site | Không nhầm khác port với khác site hoặc cookie scope |
-| Phân loại request | Phân biệt simple GET, simple POST, JSON/custom-header POST, HTML form |
-| Network | Xem đúng OPTIONS và actual GET/POST, bao gồm redirect/cache nếu có |
-| CORS preflight | Kiểm tra Origin, requested method/headers và preflight response |
-| Actual request | Có bằng chứng server-side arrivals, không chỉ suy từ Console |
-| CORS actual response | ACAO, ACAC, exposed headers đúng và không trùng lặp/sai origin |
-| Browser read access | Kiểm tra bằng `fetch()` chạy trong trang ở origin tương ứng |
-| Opaque response | Không gọi `status:0` là HTTP status thật |
-| No-CORS GET | Controller đã chạy nhưng script khác origin không đọc được |
-| No-CORS simple POST | Actual POST tới server, CSRF chặn, side effect không xảy ra |
-| No-CORS JSON POST | OPTIONS thất bại thì actual POST không tới |
-| Allowed POST thiếu token | CORS thành công, HTTP 403 CSRF vẫn hiện rõ |
-| Allowed POST có token | CSRF và session hợp lệ, controller chạy |
-| Cookie | Kiểm tra session cookie ở actual POST; không log giá trị |
-| CSP/TLS | Không nhầm CSP/mixed content/HSTS với CORS |
-| Authorization | Không suy CORS success có nghĩa user được quyền thao tác |
-| Reverse proxy | Phân biệt header ở app nội bộ với response cuối browser nhận |
-| Test tự động | MockMvc cho server, Playwright page cho browser, counters đo arrival |
-| Tính lặp lại | Browser context sạch, hạn chế preflight cache và test chạy song song |
-| Báo cáo an toàn | Không chia sẻ token, session ID, Authorization hay HAR chưa redact |
-| Reactive | Nếu dùng WebFlux, giữ tiêu chí HTTP/browser và đổi đúng API server |
+| Environment | Isolated local/HTTPS test only; never target unowned systems |
+| Source/target origins | Scheme, hostname, and port recorded explicitly |
+| Same-site | Port differences not confused with cross-site or cookie scope |
+| Request classification | Simple GET, simple POST, JSON/custom-header POST, and HTML form distinguished |
+| Network | Correct OPTIONS and actual GET/POST inspected, accounting for redirects/cache |
+| CORS preflight | Origin, requested method/headers, and preflight response verified |
+| Actual request | Server-side arrival evidence collected, not guessed from Console |
+| CORS actual response | ACAO, ACAC, exposed headers valid and free of duplicates/mismatches |
+| Browser read access | Tested via `fetch()` inside a page on the target origin |
+| Opaque responses | `status:0` never misreported as a real HTTP status |
+| No-CORS GET | Controller ran while cross-origin script was blocked from reading |
+| No-CORS simple POST | Actual POST reached server, CSRF blocked it, no side effect occurred |
+| No-CORS JSON POST | Failed OPTIONS prevented actual POST from arriving |
+| Allowed POST missing token | CORS succeeded, HTTP 403 CSRF clearly visible |
+| Allowed POST with token | Valid CSRF and session; controller executed |
+| Cookies | Session cookie verified on actual POST; values never logged |
+| CSP/TLS | CSP, mixed content, and HSTS not confused with CORS |
+| Authorization | Passing CORS never equated with user authorization |
+| Reverse proxy | Internal app headers distinguished from final browser-received response |
+| Automated tests | MockMvc for server, Playwright page for browser, counters for arrivals |
+| Repeatability | Clean browser context; preflight cache and parallel counter races controlled |
+| Safe reporting | No tokens, session IDs, Authorization, or unredacted HARs shared |
+| Reactive | Under WebFlux, browser/HTTP criteria preserved while using Reactive server APIs |
 
-**Ghi nhớ:** **CORS có hai tác động phải kiểm tra riêng: preflight có thể ngăn browser gửi actual request, còn kiểm tra CORS trên response có thể ngăn JavaScript đọc kết quả của một request đã được gửi.** Một simple GET/POST cross-origin có thể đã tới Spring Security dù `fetch()` báo `TypeError`; ngược lại JSON POST có preflight thất bại có thể chưa bao giờ gửi actual POST. Hãy đối chiếu **OPTIONS → actual request → CORS/CSRF filters → response headers → quyền đọc của JavaScript → counters/side effect**. Chỉ từ chuỗi bằng chứng đó mới kết luận chính xác nguyên nhân và giữ đúng các phòng vệ CSRF, CORS, cookie, CSP, HSTS và session.
+**Remember:** **CORS has two separate effects to test: preflight can stop the browser from sending the actual request, whereas CORS checks on the response can stop JavaScript from reading an already-sent request's result.** A simple cross-origin GET or POST can reach Spring Security even when `fetch()` throws `TypeError`; conversely, a JSON POST with a failed preflight may never send an actual POST at all. Trace **OPTIONS → actual request → CORS/CSRF filters → response headers → JavaScript readability → counters/side effects**. Only that full evidence chain supports accurate diagnosis while preserving CSRF, CORS, cookie, CSP, HSTS, and session defenses.

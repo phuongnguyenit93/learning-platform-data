@@ -1,23 +1,23 @@
-# Đóng gói broker và quản lý cấu hình theo môi trường
+# Packaging the Broker and Managing Environment Configuration
 
-Service broker theo Open Service Broker API (OSB API) là một ứng dụng chạy lâu dài, nhận request từ platform, lưu trạng thái operation và gọi các resource provider để tạo hoặc quản lý tài nguyên. Vì vậy, triển khai broker cần bảo đảm ba điều: artifact có thể tái tạo, cấu hình phù hợp với từng môi trường và trạng thái nghiệp vụ được lưu bền vững khi ứng dụng restart hoặc chạy nhiều replica.
+A service broker based on the Open Service Broker API (OSB API) is a long-running application that receives requests from the platform, persists operation state, and calls resource providers to create or manage resources. Therefore, broker deployment must ensure three things: reproducible artifacts, environment-appropriate configuration, and durable business state when the application restarts or runs multiple replicas.
 
-Một bản build nên tạo ra cùng một artifact có thể đưa qua development, staging và production. Mỗi môi trường cung cấp endpoint, database, provider credentials, giới hạn tài nguyên và chính sách vận hành riêng thông qua externalized configuration. Không đóng gói secret hoặc cấu hình phụ thuộc môi trường vào JAR hay container image.
+A single build should produce the same artifact that can be promoted through development, staging, and production. Each environment supplies its own endpoints, databases, provider credentials, resource limits, and operational policies through externalized configuration. Do not package secrets or environment-dependent configuration into the JAR or container image.
 
-Bài học này đi từ executable JAR đến OCI container image, sau đó triển khai trên Kubernetes hoặc Cloud Foundry. Các ví dụ Spring Cloud Open Service Broker dùng Spring Boot và giả định ứng dụng đã có service implementation, catalog, database và provider adapter phù hợp.
+This lesson walks from an executable JAR to an OCI container image, and then to deployment on Kubernetes or Cloud Foundry. The Spring Cloud Open Service Broker examples use Spring Boot and assume the application already has the appropriate service implementation, catalog, database, and provider adapters.
 
-## 1. Kiến trúc triển khai của một service broker
+## 1. Deployment Architecture of a Service Broker
 
-Trong production, broker thường gồm nhiều thành phần:
+In production, a broker typically consists of multiple components:
 
-| Thành phần | Trách nhiệm | Yêu cầu triển khai |
+| Component | Responsibility | Deployment Requirements |
 |---|---|---|
-| Broker API | Nhận catalog, provision, update, bind, unbind, deprovision và polling request | Có HTTPS, route ổn định và khả năng scale |
-| Broker database | Lưu service instance, binding, provider resource ID và tenant mapping | Bền vững, backup, migration và connection pool |
-| Operation store/queue | Theo dõi thao tác đồng bộ hoặc bất đồng bộ | Bền vững, retry có kiểm soát và xử lý trùng |
-| Provider API | Database, storage, Kubernetes hoặc SaaS | Egress network, credential và timeout phù hợp |
-| Secret manager | Lưu provider credential và binding secret | Phân quyền, rotation và audit |
-| Telemetry | Log, metrics, trace và health endpoint | Không làm lộ credentials hoặc dữ liệu nhạy cảm |
+| Broker API | Receives catalog, provision, update, bind, unbind, deprovision, and polling requests | HTTPS, stable route, and scaling capability |
+| Broker database | Stores service instances, bindings, provider resource IDs, and tenant mappings | Durability, backups, migrations, and connection pooling |
+| Operation store/queue | Tracks synchronous or asynchronous operations | Durability, controlled retries, and deduplication |
+| Provider API | Database, storage, Kubernetes, or SaaS | Network egress, credentials, and appropriate timeouts |
+| Secret manager | Stores provider credentials and binding secrets | Access control, rotation, and auditing |
+| Telemetry | Logs, metrics, traces, and health endpoints | Must not expose credentials or sensitive data |
 
 ```mermaid
 flowchart TD
@@ -38,31 +38,31 @@ flowchart TD
     BROKER --> OBS
 ```
 
-Broker API có thể chạy nhiều replica, nhưng tất cả replica phải dùng chung database và operation store. Không lưu trạng thái duy nhất trong memory hoặc filesystem tạm của container. Nếu một pod bị thay thế, request retry và worker khác vẫn phải tìm thấy service instance và operation cũ.
+The Broker API can run multiple replicas, but all replicas must share the same database and operation store. Never store unique state in memory or in a container's ephemeral filesystem. If a pod is replaced, retry requests and other workers must still be able to find existing service instances and operations.
 
-## 2. Chọn cách đóng gói ứng dụng
+## 2. Choosing an Application Packaging Format
 
-Có hai artifact phổ biến:
+There are two common artifact formats:
 
-| Cách đóng gói | Mô tả | Khi phù hợp |
+| Packaging Format | Description | When Appropriate |
 |---|---|---|
-| Executable JAR | Spring Boot đóng gói ứng dụng và dependency thành một JAR chạy bằng Java | Cloud Foundry buildpack, VM hoặc môi trường đã có Java runtime |
-| OCI container image | JAR và runtime được đóng gói thành image có thể chạy trên container platform | Kubernetes, container platform hoặc Cloud Foundry hỗ trợ image |
+| Executable JAR | Spring Boot packages the application and its dependencies into a single JAR run with Java | Cloud Foundry buildpack, VM, or an environment with an existing Java runtime |
+| OCI container image | The JAR and runtime are packaged into an image that can run on container platforms | Kubernetes, container platforms, or Cloud Foundry with image support |
 
-Với Spring Boot, JAR có thể được chạy trực tiếp:
+With Spring Boot, the JAR can be run directly:
 
 ```bash
 ./mvnw clean package
 java -jar target/service-broker.jar
 ```
 
-Tên file trong ví dụ cần khớp `finalName` hoặc version artifact thực tế của project. Không đưa file cấu hình production hoặc secret vào JAR. JAR nên giống nhau giữa các môi trường; runtime cung cấp cấu hình tương ứng.
+The filename in the example should match the project's actual `finalName` or artifact version. Do not include production configuration files or secrets in the JAR. The JAR should be identical across environments; the runtime provides the corresponding configuration.
 
-### 2.1. Chọn Java runtime và dependency
+### 2.1. Choosing the Java Runtime and Dependencies
 
-Chọn Java runtime tương thích với Spring Boot và Spring Cloud Open Service Broker đang sử dụng. Nếu ứng dụng dùng Spring Cloud Open Service Broker 4.4.1, hãy kiểm tra BOM/dependency management của project và ma trận tương thích Spring Boot/Java trước khi nâng runtime.
+Choose a Java runtime compatible with the versions of Spring Boot and Spring Cloud Open Service Broker in use. If the application uses Spring Cloud Open Service Broker 4.4.1, check the project's BOM/dependency management and the Spring Boot/Java compatibility matrix before upgrading the runtime.
 
-Dependency thường gồm:
+Typical dependencies include:
 
 ```groovy
 dependencies {
@@ -70,17 +70,17 @@ dependencies {
     implementation "org.springframework.boot:spring-boot-starter-actuator"
     implementation "org.springframework.boot:spring-boot-starter-validation"
 
-    // Chọn đúng web stack của ứng dụng:
+    // Choose the right web stack for the application:
     implementation "org.springframework.boot:spring-boot-starter-webflux"
-    // Hoặc dùng spring-boot-starter-web nếu ứng dụng chạy Spring MVC.
+    // Or use spring-boot-starter-web if the application runs Spring MVC.
 }
 ```
 
-Phiên bản dependency nên được quản lý bằng Spring Boot/Spring Cloud BOM tương ứng thay vì khai báo rời rạc mỗi thư viện. Không thêm đồng thời MVC và WebFlux nếu không có chủ đích rõ ràng; chọn web stack mà ứng dụng đã kiểm thử.
+Dependency versions should be managed by the corresponding Spring Boot/Spring Cloud BOM rather than declared individually per library. Do not include both MVC and WebFlux at the same time unless explicitly intended; choose the web stack that the application has been tested with.
 
-### 2.2. Đóng gói executable JAR
+### 2.2. Packaging an Executable JAR
 
-Với Maven, Spring Boot Maven Plugin tạo executable archive:
+With Maven, the Spring Boot Maven Plugin creates an executable archive:
 
 ```xml
 <build>
@@ -93,38 +93,38 @@ Với Maven, Spring Boot Maven Plugin tạo executable archive:
 </build>
 ```
 
-Build artifact:
+Build the artifact:
 
 ```bash
 ./mvnw clean verify
 ```
 
-Trước khi phát hành, cần kiểm tra:
+Before releasing, verify:
 
-- JAR có `Main-Class` và Spring Boot launcher phù hợp.
-- Dependency runtime có đủ web server, database driver và provider client cần thiết.
-- Không đóng gói local configuration, private key hoặc file `.env`.
-- Version artifact được gắn với commit/build number để truy vết.
-- Unit/integration test và kiểm tra dependency hoàn tất trong CI.
+- The JAR has the proper `Main-Class` and Spring Boot launcher.
+- Runtime dependencies include the required web server, database driver, and provider clients.
+- Local configuration, private keys, or `.env` files are not packaged.
+- The artifact version is tied to a commit/build number for traceability.
+- Unit/integration tests and dependency checks pass in CI.
 
-## 3. Đóng gói thành OCI container image
+## 3. Packaging as an OCI Container Image
 
-Container image nên chứa runtime và application artifact, không chứa secret hoặc dữ liệu runtime. Có thể dùng Spring Boot buildpacks hoặc Dockerfile multi-stage.
+A container image should contain the runtime and the application artifact, not secrets or runtime data. You can use Spring Boot buildpacks or a multi-stage Dockerfile.
 
-### 3.1. Build image bằng Spring Boot buildpacks
+### 3.1. Building an Image with Spring Boot Buildpacks
 
-Spring Boot Maven Plugin hỗ trợ tạo image thông qua Cloud Native Buildpacks:
+The Spring Boot Maven Plugin supports creating images via Cloud Native Buildpacks:
 
 ```bash
 ./mvnw spring-boot:build-image \
   -Dspring-boot.build-image.imageName=registry.example.com/platform/service-broker:1.0.0
 ```
 
-Buildpack chọn base image và đóng gói ứng dụng theo quy trình chuẩn. Trong CI, nên cấu hình builder/run image phù hợp với chính sách runtime, quét image và push image đã tạo lên registry nội bộ.
+The buildpack selects a base image and packages the application using a standard workflow. In CI, configure a builder/run image aligned with your runtime policy, scan the image, and push the resulting image to an internal registry.
 
-### 3.2. Dockerfile multi-stage
+### 3.2. Multi-stage Dockerfile
 
-Nếu tổ chức cần kiểm soát build/runtime image, có thể dùng multi-stage Dockerfile:
+If the organization needs control over the build/runtime image, a multi-stage Dockerfile can be used:
 
 ```dockerfile
 FROM maven:3.9-eclipse-temurin-21 AS build
@@ -152,48 +152,48 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-jar", "/app/app.jar"]
 ```
 
-Điều chỉnh tên JAR, phiên bản Maven/Java và lệnh build theo project. Nếu build cần private Maven repository, truyền credential qua secret mount hoặc cơ chế secret của CI; không đưa token vào `ARG`, `ENV` hoặc layer image.
+Adjust the JAR name, Maven/Java versions, and build command for your project. If the build requires a private Maven repository, pass credentials through a secret mount or your CI secret mechanism; never put tokens in `ARG`, `ENV`, or image layers.
 
-Multi-stage giúp loại bỏ Maven và source code khỏi runtime image. Chạy process bằng user không phải root, giới hạn quyền ghi filesystem và chỉ mở port cần thiết.
+A multi-stage build excludes Maven and source code from the runtime image. Run the process as a non-root user, restrict filesystem write permissions, and expose only the necessary ports.
 
-### 3.3. Image tag và chuỗi cung ứng phần mềm
+### 3.3. Image Tags and the Software Supply Chain
 
-Không dùng tag `latest` làm định danh triển khai production. Một image nên được gắn tag bất biến, ví dụ:
+Do not use the `latest` tag as a production deployment identifier. An image should be given an immutable tag, for example:
 
 ```text
 registry.example.com/platform/service-broker:1.4.2
 registry.example.com/platform/service-broker:git-a81f2c9
 ```
 
-Sau khi build:
+After building:
 
-1. Ghi lại commit SHA, version, builder/runtime base image và dependency lock/BOM.
-2. Tạo SBOM và quét lỗ hổng dependency/base image.
-3. Ký image hoặc xác minh provenance theo chính sách tổ chức.
-4. Push image lên registry đã được bảo vệ.
-5. Triển khai theo digest hoặc immutable tag để các replica chạy cùng artifact.
+1. Record the commit SHA, version, builder/runtime base image, and dependency lock/BOM.
+2. Generate an SBOM and scan dependencies/base images for vulnerabilities.
+3. Sign the image or verify provenance according to organizational policy.
+4. Push the image to a secured registry.
+5. Deploy by digest or immutable tag so that all replicas run the exact same artifact.
 
-Không rebuild cùng version riêng cho từng môi trường. Nếu build lại có thể kéo base image hoặc dependency khác, artifact thực tế sẽ không còn giống nhau.
+Do not rebuild the same version separately for each environment. If a rebuild pulls a different base image or dependency, the actual artifacts will no longer be identical.
 
-## 4. Nguyên tắc quản lý cấu hình theo môi trường
+## 4. Principles of Environment-Specific Configuration Management
 
-Externalized configuration là cấu hình được cung cấp khi chạy ứng dụng thay vì ghi cố định vào source code hoặc artifact. Mỗi môi trường có thể thay đổi endpoint, database, provider account, timeout, concurrency và security policy mà không cần build lại JAR/image.
+Externalized configuration is configuration supplied at application runtime rather than hardcoded in source code or the artifact. Each environment can change endpoints, databases, provider accounts, timeouts, concurrency, and security policies without rebuilding the JAR/image.
 
-Phân loại cấu hình:
+Configuration categories:
 
-| Loại | Ví dụ | Cách quản lý |
+| Category | Examples | How to Manage |
 |---|---|---|
-| Application defaults | Port mặc định, tên application, timeout mặc định | `application.yml` |
-| Environment settings | Provider endpoint, database URL, public broker URL | Profile hoặc ConfigMap/platform environment |
-| Secret | Password, API token, private key | Secret manager, Kubernetes Secret hoặc platform binding |
-| Operational tuning | Worker concurrency, connection pool, retry limit | Externalized property có validation |
-| Feature/capability | Provider adapter, catalog feature, async support | Cấu hình được kiểm soát và kiểm thử trước deploy |
+| Application defaults | Default port, application name, default timeouts | `application.yml` |
+| Environment settings | Provider endpoint, database URL, public broker URL | Profile or ConfigMap/platform environment |
+| Secret | Password, API token, private key | Secret manager, Kubernetes Secret, or platform binding |
+| Operational tuning | Worker concurrency, connection pool, retry limits | Externalized properties with validation |
+| Feature/capability | Provider adapter, catalog features, async support | Controlled configuration tested before deployment |
 
-Không đưa secret vào `application-prod.yml`, manifest, Dockerfile hoặc Git. Profile chỉ chọn nhóm cấu hình; profile không phải secret store.
+Do not put secrets into `application-prod.yml`, manifests, Dockerfiles, or Git. A profile only selects a configuration group; a profile is not a secret store.
 
-## 5. Cấu trúc application.yml và Spring profiles
+## 5. Structure of application.yml and Spring Profiles
 
-Một cấu hình mặc định có thể chứa giá trị không nhạy cảm:
+A default configuration can hold non-sensitive values:
 
 ```yaml
 spring:
@@ -224,13 +224,13 @@ broker:
     max-concurrency: 8
 ```
 
-Nếu bật `prometheus` trong danh sách endpoint exposure, thêm Micrometer Prometheus registry tương ứng vào dependency. Chỉ expose endpoint này trên mạng monitoring nội bộ.
+If `prometheus` is enabled in the endpoint exposure list, add the corresponding Micrometer Prometheus registry to dependencies. Expose this endpoint only on an internal monitoring network.
 
-`PORT` thường được platform như Cloud Foundry cấp. Trên Kubernetes, có thể dùng port mặc định hoặc đặt `SERVER_PORT`. `BROKER_PUBLIC_BASE_URL` phải là URL mà platform gọi được qua HTTPS trong môi trường triển khai; không để giá trị localhost ở production.
+`PORT` is typically provided by platforms like Cloud Foundry. On Kubernetes, you can use the default port or set `SERVER_PORT`. `BROKER_PUBLIC_BASE_URL` must be a URL reachable by the platform over HTTPS in the deployment environment; do not leave a localhost value in production.
 
-### 5.1. Profile cho từng môi trường
+### 5.1. Environment-Specific Profiles
 
-Ví dụ `application-staging.yml`:
+Example `application-staging.yml`:
 
 ```yaml
 broker:
@@ -241,7 +241,7 @@ broker:
     max-concurrency: 4
 ```
 
-Ví dụ `application-prod.yml`:
+Example `application-prod.yml`:
 
 ```yaml
 broker:
@@ -252,23 +252,23 @@ broker:
     max-concurrency: 16
 ```
 
-Kích hoạt profile:
+Activate a profile:
 
 ```bash
 SPRING_PROFILES_ACTIVE=staging java -jar app.jar
 ```
 
-Trong Kubernetes hoặc Cloud Foundry, đặt `SPRING_PROFILES_ACTIVE` qua deployment environment. Không tạo profile chứa password hoặc token. Những giá trị đó phải đến từ secret source riêng.
+In Kubernetes or Cloud Foundry, set `SPRING_PROFILES_ACTIVE` via the deployment environment. Do not create profiles containing passwords or tokens. Those values must come from a separate secret source.
 
-### 5.2. Thứ tự ưu tiên property
+### 5.2. Property Precedence Order
 
-Spring Boot hỗ trợ nhiều nguồn cấu hình. Với các nguồn thường gặp, command-line arguments và environment variables có thể ghi đè cấu hình trong file; profile-specific config được áp dụng trên cấu hình mặc định. Cần tham khảo thứ tự property source của đúng phiên bản Spring Boot khi có nhiều nguồn cùng khai báo một key.
+Spring Boot supports multiple configuration sources. Among common sources, command-line arguments and environment variables can override file-based configuration; profile-specific configuration is applied on top of default configuration. Consult the property source precedence order for your exact Spring Boot version when multiple sources define the same key.
 
-Ví dụ, `broker.operations.max-concurrency` trong environment variable `BROKER_OPERATIONS_MAX_CONCURRENCY` có thể ghi đè giá trị trong YAML. Cần thống nhất một nguồn cấu hình authoritative cho mỗi môi trường để tránh khó xác định giá trị runtime thực tế.
+For example, `broker.operations.max-concurrency` in the environment variable `BROKER_OPERATIONS_MAX_CONCURRENCY` can override the value in YAML. Standardize on one authoritative configuration source per environment to avoid difficulty determining the actual runtime value.
 
-## 6. Định nghĩa cấu hình có kiểu và validation
+## 6. Defining Typed Configuration and Validation
 
-Không nên đọc mọi property bằng `@Value` rải rác trong service. Gom cấu hình nghiệp vụ vào `@ConfigurationProperties`, dùng kiểu dữ liệu rõ ràng và validation để fail fast khi thiếu hoặc sai giá trị.
+Avoid reading properties with `@Value` scattered across services. Group business configuration into `@ConfigurationProperties`, using explicit types and validation to fail fast when values are missing or invalid.
 
 ```java
 @ConfigurationProperties(prefix = "broker")
@@ -291,7 +291,7 @@ public record BrokerProperties(
 }
 ```
 
-Đăng ký properties bằng một trong hai cách:
+Register properties using either approach:
 
 ```java
 @Configuration
@@ -300,9 +300,9 @@ public class BrokerConfiguration {
 }
 ```
 
-Hoặc bật `@ConfigurationPropertiesScan` trên application class. Không cần dùng cả hai cho cùng một class.
+Or enable `@ConfigurationPropertiesScan` on the application class. You do not need both for the same class.
 
-Ví dụ YAML tương ứng:
+Corresponding YAML example:
 
 ```yaml
 broker:
@@ -316,33 +316,33 @@ broker:
     operation-timeout: 15m
 ```
 
-Validation nên kiểm tra:
+Validation should check:
 
-- URL có scheme và hostname phù hợp; production không dùng HTTP cho endpoint công khai.
-- Timeout và retry count nằm trong giới hạn vận hành.
-- Worker concurrency và connection pool không vượt khả năng provider/database.
-- Public base URL khớp route platform đã đăng ký.
-- Provider type có adapter tương ứng.
-- Catalog feature được bật phải có service implementation hỗ trợ.
+- URLs have an appropriate scheme and hostname; production must not use HTTP for public endpoints.
+- Timeouts and retry counts are within operational bounds.
+- Worker concurrency and connection pools do not exceed provider/database capacity.
+- The public base URL matches the platform-registered route.
+- The provider type has a matching adapter.
+- Enabled catalog features have supporting service implementations.
 
-Không log toàn bộ `BrokerProperties` nếu nó có thể chứa secret hoặc endpoint nội bộ.
+Do not log the entire `BrokerProperties` if it could contain secrets or internal endpoints.
 
-## 7. Quản lý secret và cấu hình nhạy cảm
+## 7. Managing Secrets and Sensitive Configuration
 
-Secret bao gồm platform-to-broker credential, broker-to-provider API key, database password, binding credentials, TLS private key và encryption key. Không lưu chúng trong Git, source code, Docker image hoặc log.
+Secrets include platform-to-broker credentials, broker-to-provider API keys, database passwords, binding credentials, TLS private keys, and encryption keys. Do not store them in Git, source code, Docker images, or logs.
 
-Nguồn secret thường dùng:
+Common secret sources:
 
-| Nền tảng | Cơ chế |
+| Platform | Mechanism |
 |---|---|
-| Kubernetes | Secret volume, `secretKeyRef`, external secret operator hoặc secret manager CSI driver |
-| Cloud Foundry | Service binding, CredHub hoặc cơ chế credential injection do foundation cấu hình |
-| VM/container runtime | Secret manager hoặc mounted file có quyền truy cập giới hạn |
-| CI/CD | Secret store của pipeline, chỉ cấp trong job cần thiết |
+| Kubernetes | Secret volume, `secretKeyRef`, external secrets operator, or secret manager CSI driver |
+| Cloud Foundry | Service binding, CredHub, or credential injection mechanism configured by the foundation |
+| VM/container runtime | Secret manager or mounted file with restricted access permissions |
+| CI/CD | Pipeline secret store, granted only to the jobs that need it |
 
-### 7.1. Đọc secret từ environment variable
+### 7.1. Reading Secrets from Environment Variables
 
-Ví dụ application property tham chiếu environment variable:
+Example application property referencing an environment variable:
 
 ```yaml
 broker:
@@ -350,11 +350,11 @@ broker:
     api-token: ${BROKER_PROVIDER_API_TOKEN}
 ```
 
-Runtime phải cung cấp `BROKER_PROVIDER_API_TOKEN`. Không đặt giá trị token trong YAML. Nếu property bắt buộc mà không có giá trị, ứng dụng nên fail fast thay vì âm thầm chạy với credential rỗng.
+The runtime must supply `BROKER_PROVIDER_API_TOKEN`. Do not place the token value in YAML. If a required property has no value, the application should fail fast rather than silently running with an empty credential.
 
-### 7.2. Đọc secret từ mounted file bằng configtree
+### 7.2. Reading Secrets from Mounted Files with configtree
 
-Spring Boot hỗ trợ config tree import, phù hợp với secret được mount thành file:
+Spring Boot supports config tree imports, which is well-suited for secrets mounted as files:
 
 ```yaml
 spring:
@@ -362,7 +362,7 @@ spring:
     import: "optional:configtree:/run/secrets/"
 ```
 
-Ví dụ file trong thư mục mount:
+Example files in the mount directory:
 
 ```text
 /run/secrets/
@@ -370,26 +370,26 @@ Ví dụ file trong thư mục mount:
   spring.datasource.password
 ```
 
-Tên file được ánh xạ thành property key; nội dung file là giá trị. Có thể cấu hình `BROKER_PROVIDER_API_TOKEN` hoặc import configtree tùy platform. Chọn một cách rõ ràng và kiểm thử trên runtime thực tế.
+The filename maps to the property key; the file content is the value. You can configure `BROKER_PROVIDER_API_TOKEN` or use configtree import depending on the platform. Choose one clear approach and test it on the actual runtime.
 
-### 7.3. Rotation và thu hồi
+### 7.3. Rotation and Revocation
 
-Secret có vòng đời riêng:
+Secrets have their own lifecycle:
 
-1. Cấp credential với quyền tối thiểu.
-2. Lưu vào secret manager và inject vào broker khi khởi động hoặc refresh theo cơ chế đã cấu hình.
-3. Theo dõi expiry và cảnh báo trước khi credential hết hạn.
-4. Rotate theo quy trình cho phép credential cũ và mới cùng tồn tại trong giai đoạn chuyển tiếp nếu provider hỗ trợ.
-5. Xác nhận broker đã sử dụng credential mới.
-6. Revoke credential cũ và ghi audit.
+1. Provision credentials with least privilege.
+2. Store them in a secret manager and inject them into the broker at startup or refresh them via a configured mechanism.
+3. Monitor expiration and alert before credentials expire.
+4. Rotate using a process that allows old and new credentials to coexist during a transition period if the provider supports it.
+5. Verify that the broker is using the new credentials.
+6. Revoke the old credentials and record an audit trail.
 
-Không giả định mọi property được refresh tự động khi secret file hoặc environment variable thay đổi. Nếu ứng dụng không có cơ chế refresh rõ ràng, cần restart/rollout có kiểm soát để nạp secret mới.
+Do not assume every property refreshes automatically when a secret file or environment variable changes. If the application has no explicit refresh mechanism, perform a controlled restart/rollout to pick up the new secret.
 
-## 8. Cấu hình database và trạng thái bền vững
+## 8. Database Configuration and Durable State
 
-Broker lưu service instance, binding, provider resource ID, idempotency key và operation state. Những dữ liệu này phải nằm trong database hoặc store bền vững, không nằm trong writable layer của container.
+The broker stores service instances, bindings, provider resource IDs, idempotency keys, and operation state. This data must reside in a database or durable store, not in the container's writable layer.
 
-Ví dụ cấu hình datasource qua environment:
+Example datasource configuration via environment variables:
 
 ```yaml
 spring:
@@ -402,25 +402,25 @@ spring:
       connection-timeout: 3000
 ```
 
-Các điểm cần tính:
+Points to account for:
 
-- Tổng connection pool phải phù hợp số replica: `replicas × pool size` không vượt giới hạn database.
-- Connection timeout ngắn hơn request/operation deadline phù hợp.
-- Dùng TLS và xác minh certificate database khi môi trường hỗ trợ.
-- Chạy schema migration theo pipeline có kiểm soát; không để mọi replica đồng thời chạy migration nguy hiểm.
-- Backup và kiểm tra restore định kỳ.
-- Không xóa operation/tombstone cần thiết cho retry và deprovision.
-- Dùng transaction và optimistic locking để bảo vệ request đồng thời.
+- Total connection pool size must fit the replica count: `replicas × pool size` must not exceed the database limit.
+- Connection timeout should be shorter than the relevant request/operation deadline.
+- Use TLS and verify database certificates when the environment supports it.
+- Run schema migrations through a controlled pipeline; do not let every replica run risky migrations concurrently.
+- Back up and test restores regularly.
+- Do not delete operations/tombstones needed for retries and deprovisioning.
+- Use transactions and optimistic locking to protect concurrent requests.
 
-Nếu dùng Flyway hoặc Liquibase, quản lý migration như một bước release riêng. Migration nên tương thích với phiên bản ứng dụng cũ trong thời gian rolling deployment; ưu tiên expand-and-contract thay đổi schema.
+If using Flyway or Liquibase, manage migrations as a separate release step. Migrations should be compatible with the older application version during a rolling deployment; prefer expand-and-contract schema changes.
 
-## 9. Triển khai trên Kubernetes
+## 9. Deploying on Kubernetes
 
-Kubernetes chạy broker dưới dạng Deployment, cung cấp Service nội bộ và Ingress/Gateway HTTPS. ConfigMap dùng cho cấu hình không nhạy cảm; Secret hoặc external secret integration dùng cho credential.
+Kubernetes runs the broker as a Deployment, exposing an internal Service and an HTTPS Ingress/Gateway. ConfigMaps hold non-sensitive configuration; Secrets or external secret integrations hold credentials.
 
-### 9.1. Deployment mẫu
+### 9.1. Sample Deployment
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```yaml
 apiVersion: apps/v1
@@ -496,35 +496,35 @@ spec:
             secretName: service-broker-runtime
 ```
 
-Manifest này giả định image chạy được với root filesystem read-only, Actuator health endpoints đã được bật và secret volume đã được tạo bởi quy trình bảo mật của cluster. Nếu ứng dụng cần ghi file tạm, mount một `emptyDir` riêng với quyền phù hợp; không mở writable root filesystem chỉ để giải quyết một thư mục tạm.
+This manifest assumes the image can run with a read-only root filesystem, Actuator health endpoints are enabled, and the secret volume has been provisioned by the cluster's security workflow. If the application needs to write temporary files, mount a dedicated `emptyDir` with appropriate permissions; do not make the root filesystem writable just to accommodate a temporary directory.
 
-Nếu broker cần gọi Kubernetes API để quản lý resource, `automountServiceAccountToken: false` phải được thay đổi theo thiết kế workload identity. Tạo ServiceAccount và Role/RoleBinding giới hạn trong namespace/resource cần thiết; không cấp `cluster-admin` mặc định.
+If the broker needs to call the Kubernetes API to manage resources, `automountServiceAccountToken: false` must be changed according to the workload identity design. Create a ServiceAccount and Role/RoleBinding scoped to the required namespace/resources; do not grant `cluster-admin` by default.
 
-### 9.2. ConfigMap và Secret
+### 9.2. ConfigMap and Secret
 
-ConfigMap chứa giá trị không nhạy cảm như public base URL, provider endpoint, worker concurrency hoặc feature flag. Secret chứa credential và private material. Quyền đọc Secret phải giới hạn theo namespace và service account; bật encryption at rest cho datastore của cluster nếu chính sách yêu cầu.
+ConfigMaps hold non-sensitive values such as the public base URL, provider endpoint, worker concurrency, or feature flags. Secrets hold credentials and private material. Secret read permissions must be restricted by namespace and service account; enable encryption at rest for the cluster datastore if required by policy.
 
-Không commit manifest chứa giá trị secret đã encode Base64. Base64 không phải encryption. Dùng external secret manager hoặc quy trình tạo Secret bảo mật trong pipeline.
+Do not commit manifests containing Base64-encoded secret values. Base64 is not encryption. Use an external secret manager or a secure Secret creation process in the pipeline.
 
-### 9.3. Readiness, liveness và startup probe
+### 9.3. Readiness, Liveness, and Startup Probes
 
-Ba probe có mục đích khác nhau:
+The three probes serve different purposes:
 
-| Probe | Câu hỏi | Hành vi khi thất bại |
+| Probe | Question | Behavior on Failure |
 |---|---|---|
-| Startup | Ứng dụng đã khởi động xong chưa? | Kubernetes tiếp tục chờ trong ngưỡng cấu hình; chưa chạy liveness/readiness |
-| Liveness | Process có còn hoạt động và có thể tự phục hồi không? | Kubernetes restart container |
-| Readiness | Instance có thể nhận request OSB không? | Kubernetes bỏ pod khỏi Service endpoint |
+| Startup | Has the application finished starting up? | Kubernetes keeps waiting within the configured threshold; liveness/readiness do not run yet |
+| Liveness | Is the process still alive and able to recover? | Kubernetes restarts the container |
+| Readiness | Can this instance accept OSB requests? | Kubernetes removes the pod from Service endpoints |
 
-Không đưa mọi provider API vào liveness probe. Provider tạm thời mất kết nối không có nghĩa process broker bị dead; nếu liveness phụ thuộc provider, sự cố provider có thể làm toàn bộ pod restart liên tục.
+Do not include every provider API in the liveness probe. A transient provider disconnect does not mean the broker process is dead; if liveness depends on the provider, a provider outage can cause all pods to restart continuously.
 
-Readiness có thể kiểm tra dependency thiết yếu như broker database nếu request không thể xử lý khi database mất. Cần quyết định rõ: broker vẫn có thể trả catalog khi provider tạm unavailable hay không, và có nên nhận provision mới trong thời gian provider outage hay không.
+Readiness can check essential dependencies such as the broker database if requests cannot be processed when the database is down. Make an explicit policy decision: whether the broker should still serve the catalog while a provider is temporarily unavailable, and whether new provision requests should be accepted during a provider outage.
 
-Spring Boot Actuator có thể cung cấp liveness/readiness health group khi bật probe support. Chỉ expose endpoint health cần thiết qua mạng nội bộ hoặc ingress được bảo vệ; không public toàn bộ Actuator.
+Spring Boot Actuator can expose liveness/readiness health groups when probe support is enabled. Expose only the necessary health endpoints over an internal network or protected ingress; do not expose all of Actuator publicly.
 
-### 9.4. Service và ingress
+### 9.4. Service and Ingress
 
-Service nội bộ:
+Internal Service:
 
 ```yaml
 apiVersion: v1
@@ -541,13 +541,13 @@ spec:
       targetPort: http
 ```
 
-Ingress/Gateway kết thúc TLS hoặc chuyển TLS đến broker theo kiến trúc mạng. Platform phải gọi được một URL ổn định, ví dụ `https://broker.example.com`. Cấu hình `broker.public-base-url` phải khớp URL đăng ký với platform, đặc biệt nếu broker trả callback URL hoặc endpoint operation trong response.
+The Ingress/Gateway terminates TLS or forwards TLS to the broker depending on the network architecture. The platform must be able to reach a stable URL, such as `https://broker.example.com`. The `broker.public-base-url` setting must match the URL registered with the platform, especially if the broker returns callback URLs or operation endpoints in responses.
 
-## 10. Triển khai trên Cloud Foundry
+## 10. Deploying on Cloud Foundry
 
-Cloud Foundry có thể chạy broker dưới dạng ứng dụng buildpack hoặc container image. Với buildpack Java, platform cung cấp runtime phù hợp và inject biến môi trường như `PORT`.
+Cloud Foundry can run the broker as a buildpack application or a container image. With the Java buildpack, the platform provides a suitable runtime and injects environment variables such as `PORT`.
 
-### 10.1. Manifest mẫu
+### 10.1. Sample Manifest
 
 ```yaml
 applications:
@@ -567,7 +567,7 @@ applications:
       - broker-database
 ```
 
-Tên buildpack, route, service binding và health check cần điều chỉnh theo foundation. Không đặt broker username/password hoặc provider token trong manifest được commit vào Git.
+Buildpack names, routes, service bindings, and health checks must be adjusted for your foundation. Do not put the broker username/password or provider tokens into a manifest committed to Git.
 
 Deploy:
 
@@ -577,21 +577,21 @@ cf app service-broker
 cf logs service-broker --recent
 ```
 
-Nếu thay đổi environment variable bằng `cf set-env`, cần restart hoặc restage ứng dụng theo loại thay đổi và buildpack/runtime đang dùng để process nạp giá trị mới. Không giả định mọi thay đổi environment tự động cập nhật vào process đang chạy.
+If you change environment variables with `cf set-env`, restart or restage the application depending on the type of change and the buildpack/runtime in use so the process loads the new values. Do not assume environment changes automatically take effect in a running process.
 
-Cloud Foundry cung cấp service binding qua environment, thường gồm `VCAP_SERVICES`. Ứng dụng cần có cơ chế đọc binding tương ứng (ví dụ Spring Cloud Connectors hoặc adapter/configuration riêng) để ánh xạ credentials của `broker-database` sang datasource; chỉ khai báo tên service trong manifest không tự bảo đảm datasource đã được cấu hình.
+Cloud Foundry provides service bindings through environment variables, typically including `VCAP_SERVICES`. The application needs a mechanism to read the corresponding binding (such as Spring Cloud Connectors or a custom adapter/configuration) to map `broker-database` credentials to the datasource; merely declaring the service name in the manifest does not automatically guarantee the datasource is configured.
 
-### 10.2. Đăng ký broker với Cloud Foundry
+### 10.2. Registering the Broker with Cloud Foundry
 
-Sau khi app có route HTTPS và endpoint `/v2/catalog` hoạt động, Admin đăng ký broker với Cloud Controller:
+Once the app has an HTTPS route and a working `/v2/catalog` endpoint, an Admin registers the broker with Cloud Controller:
 
 ```bash
 cf create-service-broker orders-broker <broker-username> <broker-password> https://service-broker.apps.example.com
 ```
 
-Username/password trong lệnh là credential mà Cloud Controller dùng để gọi broker. Chúng phải khớp cấu hình authentication của broker và được quản lý như secret. Tránh lưu command đã điền credential thật vào shell history, ticket hoặc pipeline log.
+The username/password in this command are the credentials Cloud Controller uses to call the broker. They must match the broker's authentication configuration and be managed as secrets. Avoid leaving commands filled with real credentials in shell history, tickets, or pipeline logs.
 
-Kiểm tra broker và catalog:
+Verify the broker and catalog:
 
 ```bash
 cf service-brokers
@@ -599,140 +599,140 @@ cf service-access
 cf marketplace
 ```
 
-Nếu broker đã đăng ký nhưng catalog không tải được, kiểm tra route, TLS trust, authentication, API version và log broker. Nếu catalog hợp lệ nhưng plan chưa hiển thị, kiểm tra service plan access và trạng thái plan trong Cloud Foundry.
+If the broker is registered but the catalog fails to load, inspect the route, TLS trust, authentication, API version, and broker logs. If the catalog is valid but plans do not appear, check service plan access and plan status in Cloud Foundry.
 
-## 11. Cấu hình khác nhau giữa các môi trường
+## 11. Configuration Differences Across Environments
 
-Không nên chỉ dựa vào tên profile. Cần quản lý một ma trận cấu hình có owner và nguồn rõ ràng:
+Do not rely solely on profile names. Maintain a configuration matrix with clear owners and sources:
 
-| Cấu hình | Development | Staging | Production |
+| Setting | Development | Staging | Production |
 |---|---|---|---|
 | Public broker URL | localhost/dev route | staging HTTPS route | production HTTPS route |
 | Provider endpoint | sandbox/mock | provider staging | provider production |
 | Database | local/test database | staging database | HA/managed database |
 | Provider credential | test credential | staging secret | production secret manager |
-| Worker concurrency | thấp | gần production | theo quota và tải provider |
-| Operation timeout | ngắn cho test | theo SLA | theo SLA và provider behavior |
-| Log level | DEBUG có kiểm soát | INFO | INFO/WARN, không log secret |
+| Worker concurrency | low | near production | sized to provider quota and load |
+| Operation timeout | short for testing | per SLA | per SLA and provider behavior |
+| Log level | controlled DEBUG | INFO | INFO/WARN, no secret logging |
 | Actuator | local access | internal | internal/secured |
-| Catalog | test offering | staging offering | offering đã phê duyệt |
+| Catalog | test offerings | staging offerings | approved offerings |
 
-Các nguyên tắc:
+Principles:
 
-- Không trỏ staging vào production provider/database trừ khi có lý do và quyền được phê duyệt.
-- Dùng catalog/service plan ID ổn định giữa môi trường nếu platform integration yêu cầu cùng offering.
-- Không để development flag hoặc mock provider bật ở production.
-- Cấu hình quota, rate limit và worker concurrency theo capacity provider.
-- Dùng cùng image digest cho các môi trường khi promote cùng một release.
-- Ghi nhận config version để biết deployment đang chạy với bộ cấu hình nào.
+- Do not point staging at production providers/databases unless there is a justified reason and approved access.
+- Use stable catalog/service plan IDs across environments if platform integrations expect the same offerings.
+- Do not leave development flags or mock providers enabled in production.
+- Configure quotas, rate limits, and worker concurrency according to provider capacity.
+- Use the same image digest across environments when promoting a release.
+- Record the config version so you know which configuration set a deployment is running.
 
-## 12. Quản lý thay đổi cấu hình và rollout
+## 12. Managing Configuration Changes and Rollouts
 
-Spring Boot thường đọc externalized configuration khi application context khởi tạo. Environment variable, ConfigMap hoặc Secret thay đổi không đảm bảo bean đang chạy tự cập nhật. Có ba cách phổ biến:
+Spring Boot typically reads externalized configuration when the application context initializes. Changes to environment variables, ConfigMaps, or Secrets do not guarantee that running beans will update automatically. There are three common approaches:
 
-1. **Restart/rollout:** thay đổi config, sau đó tạo process/pod mới để nạp cấu hình. Đây là cách đơn giản và dễ kiểm soát.
-2. **Refresh mechanism:** dùng Spring Cloud Config/refresh infrastructure nếu ứng dụng đã được thiết kế và kiểm thử cho dynamic refresh.
-3. **Provider/client credential refresh:** một số client hỗ trợ reload token hoặc credential riêng; cần dùng API chính thức của client.
+1. **Restart/rollout:** update the configuration, then create new processes/pods to load it. This is simple and easy to control.
+2. **Refresh mechanism:** use Spring Cloud Config/refresh infrastructure if the application has been designed and tested for dynamic refresh.
+3. **Provider/client credential refresh:** some clients support reloading tokens or credentials on their own; use the client's official API.
 
-Không tự giả định `@ConfigurationProperties` sẽ tự cập nhật khi file thay đổi. Nếu dùng dynamic refresh, cần xác định bean nào được refresh, bean nào giữ connection pool/client cũ và cách rollback khi cấu hình mới không hợp lệ.
+Do not assume `@ConfigurationProperties` will automatically update when a file changes. If using dynamic refresh, identify which beans get refreshed, which beans hold onto old connection pools/clients, and how to roll back if the new configuration is invalid.
 
-### 12.1. Rolling deployment nhiều replica
+### 12.1. Multi-Replica Rolling Deployments
 
-Với Kubernetes, Deployment có thể rollout lần lượt pod mới. Cần bảo đảm:
+With Kubernetes, a Deployment can roll out new pods incrementally. Ensure:
 
-- Readiness chỉ thành công khi pod có thể nhận request an toàn.
-- Pod cũ có thời gian graceful shutdown để hoàn thành request đang xử lý.
-- Worker không mất operation khi pod bị terminate; operation state phải bền vững.
-- Không chạy hai migration không tương thích đồng thời.
-- Phiên bản mới và cũ cùng đọc/ghi schema trong giai đoạn rollout.
-- Scheduler hoặc background job có distributed lock/leader election nếu chỉ một worker được chạy một lần.
+- Readiness succeeds only when the pod can safely handle requests.
+- Old pods have a graceful shutdown period to finish in-flight requests.
+- Workers do not lose operations when a pod is terminated; operation state must be durable.
+- Two incompatible migrations do not run concurrently.
+- Old and new versions can read/write the schema simultaneously during the rollout window.
+- Schedulers or background jobs use distributed locks/leader election if only one worker should run at a time.
 
-Với broker chạy nhiều replica, tránh lưu idempotency state, catalog state hoặc operation status chỉ trong memory. Retry request có thể đến replica khác.
+When a broker runs multiple replicas, avoid storing idempotency state, catalog state, or operation status in memory only. Retry requests may arrive at a different replica.
 
-### 12.2. Graceful shutdown và xử lý operation
+### 12.2. Graceful Shutdown and Operation Handling
 
-Khi nhận tín hiệu terminate, ứng dụng nên ngừng nhận request mới, cho request đang xử lý thời gian hoàn tất và dừng worker an toàn. Spring Boot hỗ trợ graceful shutdown qua `server.shutdown=graceful` và `spring.lifecycle.timeout-per-shutdown-phase`.
+Upon receiving a termination signal, the application should stop accepting new requests, give in-flight requests time to complete, and shut down workers safely. Spring Boot supports graceful shutdown via `server.shutdown=graceful` and `spring.lifecycle.timeout-per-shutdown-phase`.
 
-Không thể dựa vào graceful shutdown để bảo đảm một operation dài luôn hoàn tất. Worker cần checkpoint trạng thái, lưu provider operation ID và cho phép replica khác tiếp tục sau restart. Với async operation, platform tiếp tục polling last operation; broker phải trả trạng thái từ store bền vững.
+You cannot rely on graceful shutdown to guarantee that a long-running operation always finishes. Workers must checkpoint state, persist the provider operation ID, and allow another replica to resume after a restart. For async operations, the platform continues polling last operation; the broker must return the status from a durable store.
 
-## 13. Health, metrics, logging và tracing
+## 13. Health, Metrics, Logging, and Tracing
 
-Triển khai production cần quan sát được cả API và side effect provider.
+Production deployments require observability across both the API and provider side effects.
 
-### 13.1. Health indicator
+### 13.1. Health Indicators
 
-Actuator health có thể báo trạng thái:
+Actuator health can report status for:
 
-- Liveness: process và application context còn hoạt động.
-- Readiness: broker có thể nhận request theo policy.
-- Dependency health: database, queue hoặc provider API nếu cần hiển thị riêng.
+- Liveness: the process and application context are still healthy.
+- Readiness: the broker can accept requests according to policy.
+- Dependency health: database, queue, or provider APIs if surfaced separately.
 
-Không để health check gọi thao tác tạo/xóa tài nguyên. Health endpoint phải nhẹ, có timeout và không tạo side effect.
+Do not let health checks trigger resource creation/deletion operations. Health endpoints must be lightweight, have timeouts, and produce no side effects.
 
 ### 13.2. Metrics
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Request count/latency theo endpoint | Theo dõi `/v2/catalog`, provision, update, bind, delete và last operation |
-| Operation state count | Số operation `IN_PROGRESS`, `SUCCEEDED`, `FAILED`, `UNKNOWN` |
-| Provider latency/error | Phát hiện provider chậm hoặc lỗi |
-| Database pool utilization | Phát hiện cạn connection |
-| Worker queue depth | Phát hiện operation tồn đọng |
-| Idempotency replay/conflict | Phát hiện retry và request xung đột |
-| Reconciliation drift | Theo dõi resource lệch trạng thái |
+| Request count/latency by endpoint | Tracks `/v2/catalog`, provision, update, bind, delete, and last operation |
+| Operation state count | Counts of `IN_PROGRESS`, `SUCCEEDED`, `FAILED`, and `UNKNOWN` operations |
+| Provider latency/error | Detects slow or failing providers |
+| Database pool utilization | Detects connection exhaustion |
+| Worker queue depth | Detects operation backlogs |
+| Idempotency replay/conflict | Tracks retries and conflicting requests |
+| Reconciliation drift | Tracks resources whose state has drifted |
 
-Không dùng `service_instance_id`, `binding_id`, username hoặc tenant ID làm metric label nếu số lượng có thể tăng không giới hạn. Dùng log/trace để truy vết từng resource; metric label nên có cardinality thấp như operation type, result và provider type.
+Do not use `service_instance_id`, `binding_id`, username, or tenant ID as metric labels if their cardinality can grow without bound. Use logs/traces to track individual resources; metric labels should have low cardinality such as operation type, result, and provider type.
 
-### 13.3. Logging và tracing
+### 13.3. Logging and Tracing
 
-Log cần có correlation ID, operation ID, service instance ID và provider request ID ở dạng phù hợp chính sách. Không log:
+Logs should include the correlation ID, operation ID, service instance ID, and provider request ID in a policy-compliant form. Do not log:
 
-- `Authorization` header hoặc broker password.
-- Binding credentials, database password hoặc provider token.
-- Raw request body có parameters nhạy cảm.
-- Secret trong exception message hoặc JDBC URL.
+- `Authorization` headers or broker passwords.
+- Binding credentials, database passwords, or provider tokens.
+- Raw request bodies containing sensitive parameters.
+- Secrets in exception messages or JDBC URLs.
 
-Tracing nên nối OSB request với provider call và async worker qua trace/correlation context đã lưu. Với worker chạy sau khi HTTP request kết thúc, lưu correlation ID trong operation record/outbox để tiếp tục trace.
+Tracing should connect the OSB request with provider calls and async workers via the persisted trace/correlation context. For workers that run after the HTTP request finishes, store the correlation ID in the operation record/outbox to continue the trace.
 
-## 14. Network và TLS khi triển khai
+## 14. Networking and TLS in Deployment
 
-Broker cần hai hướng network:
+The broker requires two network directions:
 
-- Inbound: platform hoặc marketplace gọi broker API.
-- Outbound: broker gọi database, provider API, secret manager, telemetry backend và queue.
+- Inbound: the platform or marketplace calls the broker API.
+- Outbound: the broker calls the database, provider APIs, secret manager, telemetry backend, and queue.
 
-Kiểm tra:
+Verify:
 
-1. DNS và route public của broker ổn định.
-2. TLS certificate hợp lệ, hostname khớp và có kế hoạch gia hạn.
-3. Ingress/gateway chuyển tiếp đúng scheme/host nếu broker tạo URL tuyệt đối.
-4. Outbound egress chỉ mở tới provider endpoint cần thiết.
-5. Network policy không chặn callback hoặc webhook hợp lệ.
-6. Timeout ở load balancer, ingress, application và provider client không mâu thuẫn.
-7. API version header `X-Broker-API-Version` được platform gửi và broker kiểm tra theo cấu hình.
+1. The broker's DNS and public route are stable.
+2. TLS certificates are valid, hostnames match, and a renewal plan is in place.
+3. The ingress/gateway forwards the correct scheme/host if the broker constructs absolute URLs.
+4. Outbound egress is restricted to only the required provider endpoints.
+5. Network policies do not block legitimate callbacks or webhooks.
+6. Timeouts at the load balancer, ingress, application, and provider clients do not conflict.
+7. The API version header `X-Broker-API-Version` is sent by the platform and validated by the broker as configured.
 
-Nếu broker nằm sau reverse proxy, chỉ tin forwarded headers từ proxy được cấu hình. Không dùng `X-Forwarded-Host` tùy ý từ internet để tạo public callback URL hoặc redirect.
+If the broker sits behind a reverse proxy, trust forwarded headers only from configured proxies. Do not use arbitrary `X-Forwarded-Host` values from the internet to build public callback URLs or redirects.
 
-## 15. Migration và tương thích phiên bản
+## 15. Migrations and Version Compatibility
 
-Service broker có state lâu dài. Một bản release mới có thể thay schema database, catalog, provider adapter hoặc operation format. Cần lập kế hoạch nâng cấp tương thích.
+A service broker holds long-lived state. A new release may change the database schema, catalog, provider adapters, or operation format. Plan for backward-compatible upgrades.
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. Kiểm tra schema hiện tại và dữ liệu production.
-2. Tạo migration mở rộng: thêm cột nullable, bảng mới hoặc index tương thích.
-3. Deploy phiên bản có thể đọc cả schema cũ và mới.
-4. Backfill dữ liệu theo batch và quan sát lỗi.
-5. Chuyển code sang schema mới.
-6. Chỉ xóa cột/field cũ trong release sau khi mọi replica và consumer không còn sử dụng.
+1. Inspect the current schema and production data.
+2. Create an additive migration: add nullable columns, new tables, or compatible indexes.
+3. Deploy a version that can read both the old and new schemas.
+4. Backfill data in batches and monitor for errors.
+5. Switch the code to the new schema.
+6. Drop old columns/fields only in a subsequent release after no replica or consumer uses them anymore.
 
-Catalog cũng là contract với platform. Không xóa service ID hoặc plan ID đang có instance tồn tại nếu chưa có migration/deprecation plan. Thay đổi `bindable`, updateability hoặc async behavior có thể ảnh hưởng platform operation; cần kiểm thử trước khi refresh catalog production.
+The catalog is also a contract with the platform. Do not remove a service ID or plan ID that still has existing instances without a migration/deprecation plan. Changes to `bindable`, updateability, or async behavior can affect platform operations; test before refreshing the production catalog.
 
-## 16. CI/CD và quy trình phát hành
+## 16. CI/CD and Release Workflow
 
-Một pipeline có thể gồm:
+A pipeline may include:
 
 ```mermaid
 flowchart LR
@@ -752,81 +752,81 @@ flowchart LR
     PUSH --> STAGING --> VERIFY --> APPROVE --> PROD
 ```
 
-Các bước nên tự động hóa:
+Steps that should be automated:
 
-- Kiểm tra format, compile và test.
-- Kiểm tra dependency vulnerability và license theo policy.
-- Build JAR/image một lần và gắn commit SHA.
-- Tạo SBOM, scan và ký image nếu quy trình yêu cầu.
-- Deploy staging với secret/config staging.
-- Chạy smoke test catalog, provision/bind giả lập hoặc integration test an toàn.
-- Promote cùng image digest sang production.
-- Theo dõi readiness, error rate, provider latency và operation queue sau rollout.
-- Có rollback image và config version; migration phải hỗ trợ rollback hoặc forward-fix.
+- Formatting, compilation, and test checks.
+- Dependency vulnerability and license checks per policy.
+- Building the JAR/image once and tagging with the commit SHA.
+- Generating an SBOM, scanning, and signing the image if required by process.
+- Deploying to staging with staging secrets/config.
+- Running catalog smoke tests, simulated provision/bind, or safe integration tests.
+- Promoting the exact same image digest to production.
+- Monitoring readiness, error rates, provider latency, and operation queues after rollout.
+- Maintaining image and config version rollbacks; migrations must support rollback or forward-fix.
 
-Không chạy destructive provision/deprovision test trên provider production trong smoke test nếu không có sandbox và cleanup được kiểm soát.
+Do not run destructive provision/deprovision tests against production providers in smoke tests without a controlled sandbox and cleanup.
 
-## 17. Kiểm thử trước và sau deploy
+## 17. Pre- and Post-Deployment Testing
 
-| Giai đoạn | Kiểm tra | Kết quả mong đợi |
+| Stage | Verification | Expected Outcome |
 |---|---|---|
-| Build | JAR, dependency, main class | Artifact chạy được với runtime đã chọn |
-| Image | User, filesystem, base image, port | Image non-root, không chứa secret, có thể khởi động |
-| Config | Required property, profile, secret mount | Thiếu config bắt buộc thì fail fast |
-| Startup | Application context, database, migration | Pod/app khởi động và readiness đúng |
-| Catalog | `GET /v2/catalog` với authentication | Catalog hợp lệ và plan ID ổn định |
-| Provision | Request mới và retry | Không tạo tài nguyên trùng; state được lưu bền vững |
-| Async | `202 Accepted` và polling | Operation ID tồn tại qua restart |
-| Binding | Tạo/xóa binding | Credentials đúng scope và được revoke khi unbind |
-| Provider outage | Timeout/5xx/rate limit | Broker xử lý lỗi có kiểm soát, không restart storm |
-| Scale | Nhiều replica nhận request | Shared state và idempotency hoạt động |
-| Shutdown | Terminate pod/app trong operation | Operation có thể tiếp tục hoặc được reconcile |
-| Rollback | Deploy phiên bản cũ tương thích schema | API tiếp tục phục vụ và không mất state |
+| Build | JAR, dependencies, main class | Artifact runs on the chosen runtime |
+| Image | User, filesystem, base image, ports | Non-root image, contains no secrets, starts cleanly |
+| Config | Required properties, profiles, secret mounts | Fails fast if required configuration is missing |
+| Startup | Application context, database, migrations | Pod/app starts and reports accurate readiness |
+| Catalog | `GET /v2/catalog` with authentication | Valid catalog and stable plan IDs |
+| Provision | New requests and retries | No duplicate resources created; state persisted durably |
+| Async | `202 Accepted` and polling | Operation ID survives restarts |
+| Binding | Create/delete bindings | Credentials properly scoped and revoked on unbind |
+| Provider outage | Timeouts/5xx/rate limits | Broker handles errors gracefully without restart storms |
+| Scale | Multiple replicas handling requests | Shared state and idempotency work properly |
+| Shutdown | Terminate pod/app mid-operation | Operation can resume or be reconciled |
+| Rollback | Deploy schema-compatible older version | API keeps serving without state loss |
 
-Sau deploy, kiểm tra route HTTPS từ phía platform, xác thực broker, catalog response, API version, health endpoints và log. Không chỉ kiểm tra rằng pod ở trạng thái `Running`; cần xác minh readiness và một request OSB thực tế.
+After deployment, verify the HTTPS route from the platform side, broker authentication, catalog response, API version, health endpoints, and logs. Do not check only that the pod is `Running`; verify readiness and execute an actual OSB request.
 
-## 18. Lỗi triển khai thường gặp
+## 18. Common Deployment Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Mitigation |
 |---|---|---|
-| Build JAR riêng cho mỗi môi trường | Artifact không đồng nhất | Build một lần, externalize config |
-| Đưa secret vào Dockerfile hoặc Git | Secret tồn tại trong image/history | Secret manager hoặc mounted secret |
-| Dùng tag `latest` | Khó xác định image đang chạy | Immutable tag hoặc digest |
-| Chạy container bằng root | Tăng tác động khi process bị compromise | Non-root user và security context |
-| Lưu operation trong memory | Mất trạng thái khi restart/scale | Database hoặc durable queue |
-| Dùng SQLite/local filesystem cho production nhiều replica | State không chia sẻ và dễ mất | Managed database/shared persistent store |
-| Không giới hạn connection pool | Database quá tải khi scale replica | Tính tổng pool theo số replica |
-| Liveness phụ thuộc provider API | Provider outage gây restart liên tục | Liveness chỉ kiểm tra process; readiness theo policy |
-| Readiness luôn pass khi DB mất | Request lỗi hàng loạt sau khi vào pod | Kiểm tra dependency thiết yếu trong readiness |
-| ConfigMap/Secret đổi nhưng không rollout | Process tiếp tục dùng config cũ | Restart/rollout hoặc refresh mechanism đã kiểm thử |
-| Mọi replica chạy migration cùng lúc | Lock contention hoặc schema race | Migration job/leader và expand-contract |
-| Không có graceful shutdown | Request đang xử lý bị cắt | Graceful shutdown và durable operation state |
-| Mở toàn bộ Actuator public | Lộ thông tin runtime | Chỉ expose endpoint cần thiết và bảo vệ mạng |
-| Broker URL khác public base URL | Platform không gọi được callback/endpoint | Đồng bộ route, forwarded header và public URL |
+| Building a separate JAR per environment | Inconsistent artifacts | Build once, externalize configuration |
+| Putting secrets in a Dockerfile or Git | Secrets persist in image/history | Use a secret manager or mounted secrets |
+| Using the `latest` tag | Hard to identify the running image | Use immutable tags or digests |
+| Running containers as root | Larger blast radius if process is compromised | Non-root user and security context |
+| Storing operations in memory | State lost on restart/scale | Database or durable queue |
+| Using SQLite/local filesystem for multi-replica production | State is unshared and easily lost | Managed database/shared persistent store |
+| Unbounded connection pools | Database overloaded when scaling replicas | Size total pool across replica count |
+| Liveness probe depending on provider APIs | Provider outage causes restart loops | Liveness checks only the process; readiness follows policy |
+| Readiness passing when DB is down | Bulk request failures routed to pod | Check essential dependencies in readiness |
+| ConfigMap/Secret updated without rollout | Processes continue using old config | Restart/rollout or tested refresh mechanism |
+| All replicas running migrations simultaneously | Lock contention or schema races | Migration job/leader and expand-and-contract |
+| No graceful shutdown | In-flight requests cut off | Graceful shutdown and durable operation state |
+| Exposing all of Actuator publicly | Runtime internals leaked | Expose only necessary endpoints and protect network |
+| Broker URL differs from public base URL | Platform cannot reach callbacks/endpoints | Align routes, forwarded headers, and public URL |
 
-## 19. Checklist triển khai
+## 19. Deployment Checklist
 
-- [ ] Build executable JAR có version và commit reference.
-- [ ] Chọn Java runtime tương thích Spring Boot/Spring Cloud Open Service Broker.
-- [ ] Build OCI image multi-stage hoặc buildpack; chạy non-root.
-- [ ] Không chứa secret, production config hoặc dữ liệu runtime trong artifact/image.
-- [ ] Dùng immutable image tag/digest, scan và SBOM theo policy.
-- [ ] Tách application defaults, environment config và secret.
-- [ ] Dùng Spring profiles cho nhóm cấu hình, không dùng profile làm secret store.
-- [ ] Gom cấu hình nghiệp vụ vào `@ConfigurationProperties` và validate.
-- [ ] Inject secret qua secret manager, mounted file hoặc platform binding.
-- [ ] Dùng database bền vững cho instance, binding và operation state.
-- [ ] Tính connection pool theo tổng số replica.
-- [ ] Triển khai readiness/liveness/startup probe phù hợp.
-- [ ] Không đưa provider outage vào liveness probe.
-- [ ] Cấu hình TLS, ingress, DNS và outbound egress.
-- [ ] Thiết lập graceful shutdown, durable worker và retry recovery.
-- [ ] Quản lý migration tương thích rolling deployment.
-- [ ] Bảo vệ Actuator và log/metrics không chứa secret.
-- [ ] Kiểm thử catalog, provision, binding, async polling, retry và multi-replica.
-- [ ] Có rollback image/config và quan sát sau deploy.
+- [ ] Build an executable JAR with version and commit reference.
+- [ ] Select a Java runtime compatible with Spring Boot/Spring Cloud Open Service Broker.
+- [ ] Build a multi-stage or buildpack OCI image; run as non-root.
+- [ ] Exclude secrets, production config, and runtime data from the artifact/image.
+- [ ] Use immutable image tags/digests, scanning, and SBOM per policy.
+- [ ] Separate application defaults, environment config, and secrets.
+- [ ] Use Spring profiles for configuration groups, not as a secret store.
+- [ ] Group business configuration into `@ConfigurationProperties` and validate it.
+- [ ] Inject secrets via a secret manager, mounted files, or platform bindings.
+- [ ] Use a durable database for instances, bindings, and operation state.
+- [ ] Size connection pools for the total replica count.
+- [ ] Configure appropriate readiness/liveness/startup probes.
+- [ ] Keep provider outages out of the liveness probe.
+- [ ] Configure TLS, ingress, DNS, and outbound egress.
+- [ ] Set up graceful shutdown, durable workers, and retry recovery.
+- [ ] Manage migrations compatible with rolling deployments.
+- [ ] Secure Actuator and ensure logs/metrics contain no secrets.
+- [ ] Test catalog, provision, binding, async polling, retries, and multi-replica behavior.
+- [ ] Prepare image/config rollbacks and post-deploy observability.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
 - [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html)
 - [Spring Boot — Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html)
@@ -841,4 +841,4 @@ Sau deploy, kiểm tra route HTTPS từ phía platform, xác thực broker, cata
 - [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/)
 - [Kubernetes — Container Security Context](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/)
 
-Các manifest và lệnh trong bài là ví dụ triển khai. Cần điều chỉnh image name, runtime version, buildpack, namespace, secret integration, database driver, health path và resource limits theo phiên bản Spring Boot, Cloud Foundry foundation hoặc Kubernetes cluster thực tế.
+The manifests and commands in this lesson are deployment examples. Adjust image names, runtime versions, buildpacks, namespaces, secret integrations, database drivers, health paths, and resource limits according to your actual Spring Boot version, Cloud Foundry foundation, or Kubernetes cluster.

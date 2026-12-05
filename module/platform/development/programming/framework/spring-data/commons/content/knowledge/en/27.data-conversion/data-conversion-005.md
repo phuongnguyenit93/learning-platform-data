@@ -1,57 +1,57 @@
-# Đăng ký converter qua cơ chế cấu hình của store
+# Registering Converters Through Store Configuration Mechanisms
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong chương **Chuyển đổi dữ liệu** của module **Spring Data Commons**, bài này giải quyết một việc cụ thể: đưa converter do ứng dụng viết vào đúng hạ tầng ánh xạ dữ liệu của kho lưu trữ.
+In the **Data Conversion** chapter of the **Spring Data Commons** module, this lesson addresses a specific task: placing application-authored converters into the right data mapping infrastructure of the data store.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt converter tồn tại trong Spring container với converter đã được mapper của store sử dụng.
-- Đăng ký chiều đọc và chiều ghi tại điểm mở rộng của MongoDB, JDBC hoặc R2DBC.
-- Giải thích vì sao cấu hình chuyển đổi còn liên quan đến metadata kiểu dữ liệu.
-- Kiểm tra biểu diễn đã lưu, dữ liệu đọc lại và tham số truy vấn đi qua đúng đường ánh xạ.
-- Chọn cơ chế riêng của store khi cùng một domain model được sử dụng với nhiều công nghệ.
+- Distinguish a converter existing in the Spring container from a converter actually used by the store's mapper.
+- Register the read and write directions at the extension point of MongoDB, JDBC, or R2DBC.
+- Explain why conversion configuration also relates to data type metadata.
+- Verify the persisted representation, read-back data, and query parameters passing through the right mapping path.
+- Choose the store-specific mechanism when the same domain model is used across multiple technologies.
 
-Repository, CRUD và derived query cung cấp giao diện thao tác quen thuộc. Tuy nhiên, việc biến một thuộc tính Java thành BSON, giá trị cột hay kiểu mà driver nhận được thuộc về module store. Một converter dùng được với một mapper không tự động được mọi repository trong ứng dụng sử dụng.
+Repositories, CRUD, and derived queries provide a familiar operational interface. However, turning a Java property into BSON, a column value, or a type accepted by a driver belongs to the store module. A converter that works with one mapper is not automatically used by every repository in the application.
 
-Các ví dụ dùng Java 17 trở lên để biểu diễn value object bằng record. Ba cấu hình store là **những phương án thay thế cho các ứng dụng tương ứng**; mỗi ví dụ giả định đã có dependency, kết nối và phần khởi tạo repository cần thiết của store đó. Khi áp dụng, đối chiếu chữ ký API với phiên bản Spring Data do dự án quản lý.
+The examples use Java 17 or later to represent value objects with records. The three store configurations are **alternative options for their corresponding applications**; each example assumes the necessary dependencies, connection, and repository initialization for that store are already present. When applying them, verify API signatures against the Spring Data version managed by your project.
 
-## 2. Đăng ký converter gồm những mắt xích nào?
+## 2. What Links Make Up Converter Registration?
 
-Xét một thuộc tính `CustomerCode` trong domain model, nhưng kho dữ liệu lưu nó thành chuỗi:
+Consider a `CustomerCode` property in the domain model, while the data store persists it as a string:
 
 ```text
-Chiều ghi:
+Write direction:
 CustomerCode("CUS-0042")
-    -> converter ghi
+    -> write converter
     -> "CUS-0042"
-    -> mapper và driver
-    -> giá trị trong kho
+    -> mapper and driver
+    -> value in store
 
-Chiều đọc:
-giá trị trong kho
-    -> driver trả về String
-    -> converter đọc
+Read direction:
+value in store
+    -> driver returns String
+    -> read converter
     -> CustomerCode("CUS-0042")
 ```
 
-Một cấu hình hoàn chỉnh cần nối được ba phần:
+A complete configuration needs to connect three parts:
 
-1. **Logic chuyển đổi:** triển khai `Converter<S, T>` với cặp kiểu rõ ràng.
-2. **Tập chuyển đổi của store:** converter được đưa vào cấu hình mà store sử dụng.
-3. **Mapper thực tế:** repository hoặc template phải dùng mapper được tạo từ cấu hình đó.
+1. **Conversion logic:** implementing `Converter<S, T>` with an explicit type pair.
+2. **Store's conversion set:** the converter is added to the configuration used by the store.
+3. **Actual mapper:** the repository or template must use the mapper built from that configuration.
 
-Chỉ tạo `new CustomerCodeWriteConverter()` trong một service mới hoàn thành phần thứ nhất. Đăng ký nó vào một `DefaultConversionService` riêng cũng chỉ tác động đến nơi sử dụng instance conversion service đó.
+Merely creating `new CustomerCodeWriteConverter()` inside a service only completes the first part. Registering it in an isolated `DefaultConversionService` also only affects places using that conversion service instance.
 
-Trong Spring Data Commons, `CustomConversions` lưu thông tin chuyển đổi, hỗ trợ truy vấn cặp kiểu và cung cấp `SimpleTypeHolder`. Các store dùng những biến thể như `MongoCustomConversions`, `JdbcCustomConversions` và `R2dbcCustomConversions`. Tập kiểu đơn giản giúp mapper biết kiểu nào có thể xử lý như một giá trị thay vì tiếp tục phân tích các thuộc tính bên trong. Xem [API CustomConversions](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/convert/CustomConversions.html).
+In Spring Data Commons, `CustomConversions` stores conversion metadata, supports querying type pairs, and provides `SimpleTypeHolder`. Stores use variants such as `MongoCustomConversions`, `JdbcCustomConversions`, and `R2dbcCustomConversions`. The simple type set helps the mapper know which types can be treated as a single value instead of continuing to inspect internal properties. See [CustomConversions API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/convert/CustomConversions.html).
 
-Đó là lý do đăng ký ở cấu hình store thường có ý nghĩa rộng hơn việc thêm một hàm vào conversion service bất kỳ.
+That is why registering in the store configuration usually carries broader significance than adding a function to an arbitrary conversion service.
 
-## 3. Thiết kế một cặp converter có phạm vi hẹp
+## 3. Designing a Narrowly Scoped Converter Pair
 
-### 3.1. Value object và hợp đồng lưu trữ
+### 3.1. Value Object and Storage Contract
 
-Giả sử mã khách hàng có định dạng ba chữ cái in hoa, dấu gạch ngang và bốn chữ số. Ứng dụng muốn lưu đúng chuỗi này, giữ cả các số 0 ở đầu.
+Suppose a customer code has the format of three uppercase letters, a hyphen, and four digits. The application wants to store this exact string, preserving leading zeros.
 
 ```java
 package com.example.data;
@@ -71,22 +71,22 @@ public record CustomerCode(String value) {
 }
 ```
 
-Biểu diễn lưu trữ được chọn là `String`. Với MongoDB, đó là giá trị chuỗi trong document; với cơ sở dữ liệu quan hệ, đó có thể là cột `VARCHAR(8)`. Thiết kế này khác với chuyển mã thành số vì số sẽ làm mất các số 0 đầu chuỗi.
+The chosen storage representation is `String`. For MongoDB, that is a string value in a document; for a relational database, that might be a `VARCHAR(8)` column. This design differs from converting the code into a number because numbers drop leading zeros.
 
-Trước khi viết converter, cần xác định:
+Before writing converters, determine:
 
-| Quyết định | Hợp đồng của ví dụ |
+| Decision | Example's contract |
 | --- | --- |
-| Kiểu domain | `CustomerCode` |
-| Kiểu lưu trữ trung gian | `String` |
-| Định dạng | `AAA-0000` |
-| Chuẩn hóa khi ghi | Không tự đổi hoa/thường hoặc cắt khoảng trắng |
-| Dữ liệu sai định dạng khi đọc | Báo lỗi thay vì âm thầm thay thế |
-| Giá trị thiếu hoặc null | Do hợp đồng thuộc tính và mapping xử lý riêng |
+| Domain type | `CustomerCode` |
+| Intermediate storage type | `String` |
+| Format | `AAA-0000` |
+| Normalization on write | Do not automatically change case or trim whitespace |
+| Malformed data on read | Throw an error instead of silently substituting |
+| Missing or null value | Handled separately by property and mapping contract |
 
-Các quyết định này thuộc thiết kế dữ liệu của ứng dụng. Việc đăng ký converter chỉ khiến mapper áp dụng chúng.
+These decisions belong to the application's data design. Registering converters merely causes the mapper to enforce them.
 
-### 3.2. Converter ghi
+### 3.2. Writing Converter
 
 ```java
 package com.example.data;
@@ -105,7 +105,7 @@ public final class CustomerCodeWriteConverter
 }
 ```
 
-### 3.3. Converter đọc
+### 3.3. Reading Converter
 
 ```java
 package com.example.data;
@@ -124,21 +124,21 @@ public final class CustomerCodeReadConverter
 }
 ```
 
-`@WritingConverter` đánh dấu hướng domain sang kiểu lưu trữ; `@ReadingConverter` đánh dấu hướng ngược lại. Các annotation này giúp phân biệt hướng, đặc biệt khi cả kiểu nguồn và đích đều là kiểu store hỗ trợ. **Chúng không tự thực hiện việc đăng ký converter.** Tài liệu MongoDB mô tả rõ yêu cầu đăng ký tường minh và cách phân biệt hướng tại [Custom Conversions](https://docs.spring.io/spring-data/mongodb/reference/mongodb/mapping/custom-conversions.html).
+`@WritingConverter` marks the domain-to-storage-type direction; `@ReadingConverter` marks the opposite direction. These annotations help distinguish direction, especially when both source and target types are supported by the store. **They do not perform converter registration themselves.** The MongoDB documentation clearly describes the explicit registration requirement and direction distinction at [Custom Conversions](https://docs.spring.io/spring-data/mongodb/reference/mongodb/mapping/custom-conversions.html).
 
-Converter ở đây áp dụng theo **cặp kiểu**, không theo tên thuộc tính. Nó không có nghĩa “chỉ đổi trường tên code”. Nếu một mapper sử dụng cặp chuyển đổi này, những thuộc tính `CustomerCode` phù hợp khác cũng có thể được xử lý tương tự.
+Converters here apply by **type pair**, not by property name. It does not mean "only convert the field named code." If a mapper uses this conversion pair, other matching `CustomerCode` properties can also be processed similarly.
 
-Dùng một value object giúp tránh tạo converter `String -> String` rồi vô tình thay đổi nhiều chuỗi không liên quan. Khi hai thuộc tính cùng kiểu Java cần hai định dạng lưu khác nhau, hãy xem xét tách kiểu domain hoặc dùng khả năng chuyển đổi theo thuộc tính mà store và phiên bản đó thực sự hỗ trợ.
+Using a value object avoids creating a `String -> String` converter and accidentally altering many unrelated strings. When two properties of the same Java type need two different storage formats, consider separating domain types or using property-level conversion capabilities actually supported by that store and version.
 
-Theo hợp đồng của Spring `Converter`, khi được gọi qua hạ tầng chuyển đổi, nguồn truyền vào `convert` không null và implementation cần an toàn khi dùng đồng thời. Hai converter trên không giữ trạng thái thay đổi. Xem [Spring Type Conversion](https://docs.spring.io/spring-framework/reference/core/validation/convert.html).
+By Spring `Converter` contract, when invoked through the conversion infrastructure, the source passed to `convert` is non-null and the implementation must be thread-safe. The two converters above hold no mutable state. See [Spring Type Conversion](https://docs.spring.io/spring-framework/reference/core/validation/convert.html).
 
-Không dựa vào converter này để bắt mọi trường hợp thuộc tính bị thiếu: mapper có thể xử lý null hoặc giá trị vắng mặt trước khi có lời gọi chuyển đổi.
+Do not rely on this converter to catch every missing property case: the mapper may handle null or absent values before any conversion call occurs.
 
-## 4. MongoDB: đăng ký qua configureConverters
+## 4. MongoDB: Registering via configureConverters
 
-### 4.1. Cấu hình Java của store
+### 4.1. Store Java Configuration
 
-Với cấu hình kế thừa `AbstractMongoClientConfiguration`, điểm mở rộng là `configureConverters`. Ví dụ dưới đây giả định các lớp nằm trong package `com.example.data`.
+For a configuration extending `AbstractMongoClientConfiguration`, the extension point is `configureConverters`. The example below assumes classes reside in the `com.example.data` package.
 
 ```java
 package com.example.data;
@@ -168,13 +168,13 @@ public class MongoDataConfig extends AbstractMongoClientConfiguration {
 }
 ```
 
-Điểm mở rộng này tham gia quá trình tạo `MongoCustomConversions` của cấu hình cơ sở. Nó phù hợp khi ứng dụng đã chọn cách quản lý hạ tầng MongoDB bằng lớp cấu hình nói trên. Xem [MongoConfigurationSupport.configureConverters](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/config/MongoConfigurationSupport.html).
+This extension point participates in the base configuration's creation of `MongoCustomConversions`. It fits when the application has chosen to manage MongoDB infrastructure via that configuration class. See [MongoConfigurationSupport.configureConverters](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/config/MongoConfigurationSupport.html).
 
-Phương thức `registerConverter` nhận một implementation của Spring `Converter`; có thể đăng ký từng instance như ví dụ. Xem [MongoConverterConfigurationAdapter](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/convert/MongoCustomConversions.MongoConverterConfigurationAdapter.html).
+The `registerConverter` method accepts a Spring `Converter` implementation; individual instances can be registered as shown in the example. See [MongoConverterConfigurationAdapter](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/convert/MongoCustomConversions.MongoConverterConfigurationAdapter.html).
 
-Ví dụ chỉ tập trung vào đăng ký converter; cấu hình kết nối MongoDB cần được cung cấp theo môi trường triển khai. Không sao chép lớp cấu hình này vào một ứng dụng đang có mapper tùy biến mà chưa xác định mapper nào repository thực sự sử dụng.
+The example focuses only on converter registration; MongoDB connection configuration must be provided according to the deployment environment. Do not copy this configuration class into an application that already has a custom mapper without verifying which mapper the repository actually uses.
 
-### 4.2. Entity và repository minh họa
+### 4.2. Illustrative Entity and Repository
 
 ```java
 package com.example.data;
@@ -202,38 +202,38 @@ public interface CustomerRepository extends MongoRepository<Customer, String> {
 }
 ```
 
-Lưu bằng repository:
+Saving through the repository:
 
 ```java
 Customer saved = repository.save(
         new Customer(
                 null,
                 new CustomerCode("CUS-0042"),
-                "Khách hàng minh họa"));
+                "Sample customer"));
 ```
 
-Kết quả mong muốn ở phần dữ liệu nghiệp vụ của document:
+Expected result in the business data portion of the document:
 
 ```json
 {
   "code": "CUS-0042",
-  "displayName": "Khách hàng minh họa"
+  "displayName": "Sample customer"
 }
 ```
 
-Đây là phần trích minh họa; document thực tế còn có `_id` và có thể có metadata khác theo cấu hình. Điều cần quan sát là `code` có kiểu chuỗi, thay vì trở thành một document lồng có trường `value`.
+This is an illustrative excerpt; the actual document also has `_id` and may have other metadata depending on configuration. What to observe is that `code` has a string type, rather than becoming a nested document with a `value` field.
 
-Khi đọc lại bằng `findById(saved.id())`, thuộc tính `code` cần được dựng thành `CustomerCode`. Với `findByCode`, kiểm tra riêng việc ánh xạ giá trị tham số sang biểu diễn lưu trữ; khả năng truy vấn phụ thuộc đường thực thi mà module store cung cấp.
+When reading back with `findById(saved.id())`, the `code` property needs to be reconstructed as `CustomerCode`. For `findByCode`, separately verify mapping of the parameter value to the storage representation; query capability depends on the execution path provided by the store module.
 
-### 4.3. Converter cần dependency thì sao?
+### 4.3. What If a Converter Needs Dependencies?
 
-Nếu converter cần một đối tượng chính sách định dạng bất biến, hãy để Spring tạo đối tượng đó rồi truyền vào converter khi đăng ký. Không dùng `new` nếu cách đó bỏ qua dependency bắt buộc.
+If a converter needs an immutable formatting policy object, let Spring create that object and pass it into the converter during registration. Do not use `new` if doing so skips required dependencies.
 
-Dù được tạo bằng constructor hay bean, converter vẫn cần xuất hiện trong tập converter mà cấu hình store sử dụng. Đồng thời, nên giữ chuyển đổi là một thao tác xác định được từ dữ liệu đầu vào. Các việc như gọi HTTP để tra cứu khách hàng hoặc truy vấn repository khác cần được thiết kế ở tầng nghiệp vụ, thay vì biến mỗi lần đọc thuộc tính thành một luồng I/O khó dự đoán.
+Whether created via constructor or bean, the converter still must appear in the converter set used by the store configuration. At the same time, keep conversion as a deterministic operation based on input data. Tasks such as making HTTP calls to look up customers or querying another repository should be designed at the business layer, rather than turning every property read into an unpredictable I/O flow.
 
-## 5. JDBC: thêm converter qua userConverters
+## 5. JDBC: Adding Converters via userConverters
 
-Trong ứng dụng dùng `AbstractJdbcConfiguration`, có thể cung cấp converter của ứng dụng bằng `userConverters()`:
+In an application using `AbstractJdbcConfiguration`, application converters can be supplied via `userConverters()`:
 
 ```java
 package com.example.data;
@@ -254,24 +254,24 @@ public class JdbcDataConfig extends AbstractJdbcConfiguration {
 }
 ```
 
-Đây là phần mở rộng chuyển đổi; ứng dụng vẫn cần hạ tầng JDBC như `DataSource` và các bean truy cập dữ liệu theo cách khởi tạo đã chọn.
+This is the conversion extension; the application still needs JDBC infrastructure such as `DataSource` and data access beans according to the chosen initialization approach.
 
-Trong cách cấu hình này, ưu tiên hook `userConverters()`. Tài liệu JDBC giải thích rằng ghi đè toàn bộ `jdbcCustomConversions()` có thể làm mất phần chuyển đổi được dialect đóng góp nếu ứng dụng tự dựng lại tập conversions không đầy đủ. Xem [JDBC Custom Conversions](https://docs.spring.io/spring-data/relational/reference/jdbc/mapping.html#jdbc.custom-converters).
+In this configuration style, prefer the `userConverters()` hook. The JDBC documentation explains that overriding `jdbcCustomConversions()` entirely can lose conversions contributed by the dialect if the application reconstructs the conversions set incompletely. See [JDBC Custom Conversions](https://docs.spring.io/spring-data/relational/reference/jdbc/mapping.html#jdbc.custom-converters).
 
-Với ví dụ `CustomerCode`, hãy thiết kế cột lưu mã dưới dạng chuỗi phù hợp. Đăng ký converter không tự tạo hoặc thay đổi schema:
+For the `CustomerCode` example, design the column storing the code as an appropriate string type. Registering a converter does not create or alter the schema automatically:
 
 ```sql
--- Minh họa riêng cột lưu mã, không phải DDL đầy đủ của bảng.
+-- Illustrates the code column only, not full table DDL.
 code VARCHAR(8) NOT NULL
 ```
 
-Nếu cần ràng buộc duy nhất hoặc chỉ mục cho mã khách hàng, các yêu cầu đó vẫn phải được thể hiện trong thiết kế database và migration.
+If unique constraints or indexes are needed for the customer code, those requirements must still be expressed in database design and migrations.
 
-Một lỗi thiết kế thường gặp là converter ghi trả về kiểu driver không nhận được, rồi cho rằng việc đăng ký đã đủ để khắc phục. Cần kiểm tra toàn bộ đường đi: kiểu Java đầu ra, kiểu SQL của cột và khả năng binding của driver. Một kiểu driver riêng của JDBC không tự trở thành kiểu hợp lệ của R2DBC.
+A common design mistake is having a writing converter return a type that the driver does not accept, and assuming registration alone is enough to fix it. You must check the entire path: output Java type, column SQL type, and driver binding capability. A JDBC-specific driver type does not automatically become a valid R2DBC type.
 
-## 6. R2DBC: thêm converter qua getCustomConverters
+## 6. R2DBC: Adding Converters via getCustomConverters
 
-Với `AbstractR2dbcConfiguration`, hook tương ứng là `getCustomConverters()`. Ví dụ giả định đã có driver R2DBC phù hợp và biến môi trường `DEMO_R2DBC_URL` chứa URL kết nối.
+With `AbstractR2dbcConfiguration`, the corresponding hook is `getCustomConverters()`. The example assumes an appropriate R2DBC driver is present and the `DEMO_R2DBC_URL` environment variable holds the connection URL.
 
 ```java
 package com.example.data;
@@ -306,71 +306,71 @@ public class R2dbcDataConfig extends AbstractR2dbcConfiguration {
 }
 ```
 
-Đây là hook được tài liệu [R2DBC Mapping Configuration](https://docs.spring.io/spring-data/relational/reference/r2dbc/mapping.html#r2dbc.mapping.configuration) mô tả. Phần cấu hình cơ sở tạo `R2dbcCustomConversions` để dùng với mapper và mapping context; xem thêm [AbstractR2dbcConfiguration](https://docs.spring.io/spring-data/r2dbc/docs/current/api/org/springframework/data/r2dbc/config/AbstractR2dbcConfiguration.html).
+This is the hook described by the [R2DBC Mapping Configuration](https://docs.spring.io/spring-data/relational/reference/r2dbc/mapping.html#r2dbc.mapping.configuration) documentation. The base configuration creates `R2dbcCustomConversions` for use with the mapper and mapping context; also see [AbstractR2dbcConfiguration](https://docs.spring.io/spring-data/r2dbc/docs/current/api/org/springframework/data/r2dbc/config/AbstractR2dbcConfiguration.html).
 
-Trong ví dụ này, đầu ra `String` được chọn vì phù hợp với cột chuỗi và giúp dùng lại logic chuyển đổi. Với kiểu riêng như JSON hoặc kiểu hình học do driver cung cấp, cần thiết kế lại cặp kiểu dựa trên driver và dialect thực tế.
+In this example, `String` output is chosen because it fits a string column and allows reusing conversion logic. For custom types such as JSON or geometry types provided by a driver, redesign the type pair based on the actual driver and dialect.
 
-Converter vẫn là thao tác đồng bộ được mapper gọi trong pipeline reactive. Không trả `Mono<String>` từ một converter được kỳ vọng tạo giá trị cột `String`, và không gọi `block()` để hoàn thành I/O bên trong converter. Việc cần xử lý bất đồng bộ nên diễn ra trong pipeline nghiệp vụ trước thao tác lưu hoặc sau thao tác đọc.
+A converter remains a synchronous operation called by the mapper within the reactive pipeline. Do not return `Mono<String>` from a converter expected to produce a `String` column value, and do not call `block()` to complete I/O inside a converter. Any asynchronous processing needed should occur in the business pipeline before the save operation or after the read operation.
 
-JDBC và R2DBC có thể cùng lưu vào một schema nhưng sử dụng các mapper và driver khác nhau. Cấu hình converter cho JDBC không đăng ký thay cho R2DBC.
+JDBC and R2DBC can persist to the same schema yet use different mappers and drivers. Configuring converters for JDBC does not register them for R2DBC.
 
-## 7. Chọn đúng cơ chế và phạm vi cấu hình
+## 7. Choosing the Right Mechanism and Configuration Scope
 
-### 7.1. Các điểm mở rộng không thay thế lẫn nhau
+### 7.1. Extension Points Do Not Replace Each Other
 
-| Nơi cần chuyển đổi | Cơ chế cần xem xét | Điều cần xác minh |
+| Where conversion is needed | Mechanism to consider | What to verify |
 | --- | --- | --- |
-| Request parameter hoặc dữ liệu web | ConversionService của tầng web | Controller đang dùng cấu hình nào |
-| JSON request/response | Cấu hình Jackson | Serializer/deserializer được ObjectMapper nào dùng |
-| MongoDB document | MongoCustomConversions và mapper MongoDB | Template/repository trỏ đến mapper đã cấu hình |
-| Dữ liệu Spring Data JDBC | JdbcCustomConversions | Giữ phần chuyển đổi của dialect và driver |
-| Dữ liệu Spring Data R2DBC | R2dbcCustomConversions | Đúng dialect, ConnectionFactory và mapper |
-| Thuộc tính entity JPA | Jakarta Persistence AttributeConverter | Quy tắc áp dụng của persistence provider |
+| Request parameters or web data | Web layer `ConversionService` | Which configuration the controller is using |
+| JSON request/response | Jackson configuration | Which `ObjectMapper` uses the serializer/deserializer |
+| MongoDB document | `MongoCustomConversions` and MongoDB mapper | Template/repository points to the configured mapper |
+| Spring Data JDBC data | `JdbcCustomConversions` | Dialect and driver conversions are preserved |
+| Spring Data R2DBC data | `R2dbcCustomConversions` | Correct dialect, `ConnectionFactory`, and mapper |
+| JPA entity property | Jakarta Persistence `AttributeConverter` | Persistence provider application rules |
 
-Hàng JPA cần được hiểu riêng: `jakarta.persistence.AttributeConverter<X, Y>` chuyển đổi thuộc tính entity và giá trị cơ bản biểu diễn cột. Cách áp dụng liên quan đến `@Converter`, `@Convert` hoặc mapping descriptor của Jakarta Persistence. Nó khác với Spring `Converter<S, T>` và không sử dụng các hook MongoDB/JDBC/R2DBC ở trên. Xem [Jakarta Persistence AttributeConverter](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/AttributeConverter.html).
+The JPA row must be understood separately: `jakarta.persistence.AttributeConverter<X, Y>` converts entity attributes and underlying column representation values. How it applies involves `@Converter`, `@Convert`, or Jakarta Persistence mapping descriptors. It differs from Spring `Converter<S, T>` and does not use the MongoDB/JDBC/R2DBC hooks above. See [Jakarta Persistence AttributeConverter](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/AttributeConverter.html).
 
-Một ứng dụng có thể cần chuyển đổi cùng một value object ở cả HTTP, JSON và persistence. Khi đó có thể dùng chung quy tắc parse/format trong một thành phần domain thích hợp, còn việc tích hợp phải thực hiện tại từng hạ tầng.
+An application might need to convert the same value object across HTTP, JSON, and persistence. In that case, parsing/formatting rules can be shared in an appropriate domain component, while integration must be performed in each infrastructure layer.
 
-### 7.2. Phối hợp với Spring Boot
+### 7.2. Coordinating with Spring Boot
 
-Trước khi thêm cấu hình, xác định ứng dụng đang:
+Before adding configuration, identify whether the application is currently:
 
-1. Kế thừa lớp cấu hình cơ sở của store.
-2. Dựa vào Spring Boot auto-configuration.
-3. Tự tạo template, mapping context hoặc mapper.
-4. Kết hợp nhiều kết nối hoặc nhiều store.
+1. Extending the store's base configuration class.
+2. Relying on Spring Boot auto-configuration.
+3. Manually creating templates, mapping contexts, or mappers.
+4. Combining multiple connections or multiple stores.
 
-Các ví dụ trong bài ưu tiên trường hợp thứ nhất. Với Spring Boot, việc công bố bean conversions có thể là điểm tùy biến được hỗ trợ tùy store và phiên bản; cần đối chiếu tài liệu auto-configuration của phiên bản đang dùng.
+The examples in this lesson favor the first case. With Spring Boot, exposing a conversions bean can be a supported customization point depending on the store and version; check the auto-configuration documentation for the version in use.
 
-Tránh thêm đồng thời lớp cấu hình cơ sở, một bean conversions riêng và một mapper tự tạo chỉ để thử xem cách nào có hiệu lực. Hãy chọn một luồng khởi tạo rõ ràng rồi xác minh instance sử dụng ở cuối luồng đó.
+Avoid adding a base configuration class, a separate conversions bean, and a manually created mapper all at once just to see which one takes effect. Choose one clear initialization flow and verify the instance used at the end of that flow.
 
-Nếu tự tạo mapper, cần cấu hình conversions và metadata kiểu dữ liệu theo đúng lifecycle của store trước khi sử dụng. Đưa converter vào một conversion service mà mapper không tham chiếu đến sẽ không thay đổi thao tác repository.
+If manually creating a mapper, configure conversions and data type metadata according to the store's lifecycle before use. Placing a converter into a conversion service that the mapper does not reference will not change repository operations.
 
-### 7.3. Nhiều store và nhiều mapper
+### 7.3. Multiple Stores and Multiple Mappers
 
-Giả sử `CustomerCode` được lưu thành chuỗi ở cả MongoDB và PostgreSQL:
+Suppose `CustomerCode` is stored as a string in both MongoDB and PostgreSQL:
 
-- Có thể dùng lại hai lớp converter vì hợp đồng đầu vào/đầu ra giống nhau.
-- Cần đăng ký độc lập vào từng cấu hình store.
-- Cần kiểm tra độc lập từng mapper, kết nối và định dạng lưu trữ.
+- The two converter classes can be reused because the input/output contract is identical.
+- They must be registered independently in each store configuration.
+- Each mapper, connection, and storage format must be tested independently.
 
-Nếu MongoDB dùng chuỗi nhưng một store khác cần cấu trúc nhiều trường, chỉ dùng lại phần quy tắc domain thực sự chung. Việc chia sẻ interface repository hoặc kiểu entity không tạo ra cùng một chiến lược ánh xạ.
+If MongoDB uses a string while another store requires a multi-field structure, only reuse the domain rules that are genuinely shared. Sharing a repository interface or entity type does not produce the same mapping strategy.
 
-Một converter theo kiểu thường có phạm vi áp dụng rộng trong mapper được cấu hình. Nếu hai template phải lưu cùng kiểu domain theo hai định dạng khác nhau, cần tách rõ cấu hình và kiểm tra template nào sử dụng tập conversions nào.
+A type-based converter generally has broad scope within the configured mapper. If two templates must persist the same domain type in two different formats, clearly separate their configurations and verify which template uses which set of conversions.
 
-## 8. Xác minh converter đã có hiệu lực
+## 8. Verifying That Converters Have Taken Effect
 
-Mục tiêu xác minh là chứng minh đường đi từ cấu hình đến dữ liệu, thay vì chỉ chứng minh phương thức `convert` trả đúng kết quả.
+The goal of verification is to prove the path from configuration to data, rather than merely proving the `convert` method returns the expected result.
 
-### 8.1. Ba mức bằng chứng
+### 8.1. Three Levels of Evidence
 
-| Mức | Cách kiểm tra | Điều chứng minh được |
+| Level | How to test | What it proves |
 | --- | --- | --- |
-| Logic | Gọi trực tiếp converter với dữ liệu đại diện | Hợp đồng parse/format |
-| Hạ tầng | Kiểm tra conversions gắn với mapper thực tế | Cặp kiểu đã được cấu hình ở đúng nơi |
-| Tích hợp | Lưu, quan sát dữ liệu thô, đọc lại và truy vấn | Đường persistence cụ thể sử dụng cấu hình mong đợi |
+| Logic | Call the converter directly with representative data | Parse/format contract |
+| Infrastructure | Inspect conversions attached to the actual mapper | The type pair is configured in the right place |
+| Integration | Save, inspect raw data, read back, and query | The specific persistence path uses the expected configuration |
 
-Ví dụ kiểm tra logic, giả định sử dụng JUnit Jupiter:
+Logic test example, assuming JUnit Jupiter:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -400,78 +400,78 @@ class CustomerCodeConvertersTest {
 }
 ```
 
-Đây là ví dụ để người học thực hành; nó chưa chứng minh cấu hình store đã được nối đúng.
+This is an example for learners to practice; it does not yet prove the store configuration is wired properly.
 
-Ở mức hạ tầng, các API như `hasCustomWriteTarget(CustomerCode.class, String.class)` và `hasCustomReadTarget(String.class, CustomerCode.class)` có thể hỗ trợ kiểm tra tập conversions. Cần lấy **instance gắn với mapper đang sử dụng**, vì tạo một tập conversions mới trong bài kiểm tra chỉ chứng minh đối tượng mới đó có converter.
+At the infrastructure level, APIs such as `hasCustomWriteTarget(CustomerCode.class, String.class)` and `hasCustomReadTarget(String.class, CustomerCode.class)` can assist in checking the conversions set. Be sure to retrieve **the instance attached to the active mapper**, because creating a new conversions set inside a test only proves that the new object has the converter.
 
-### 8.2. Kịch bản tích hợp tối thiểu
+### 8.2. Minimal Integration Scenario
 
-Với cấu hình MongoDB đã chọn, có thể tổ chức kiểm tra như sau:
+With the chosen MongoDB configuration, testing can be organized as follows:
 
-1. Lưu một khách hàng mới có mã `CUS-0042` qua repository.
-2. Dùng collection thô của driver để đọc document theo định danh vừa lưu.
-3. Kiểm tra trường `code` có kiểu BSON chuỗi và giá trị chính xác.
-4. Đọc lại bằng `findById`, kiểm tra `CustomerCode` được khôi phục.
-5. Gọi `findByCode(new CustomerCode("CUS-0042"))` và kiểm tra kết quả.
-6. Nạp một bản ghi thô có mã sai định dạng, quan sát lỗi khi đọc qua mapper.
+1. Save a new customer with code `CUS-0042` through the repository.
+2. Use the driver's raw collection to read the document by the newly saved identifier.
+3. Verify the `code` field has a BSON string type and the exact value.
+4. Read back with `findById`, verifying `CustomerCode` is restored.
+5. Call `findByCode(new CustomerCode("CUS-0042"))` and verify the result.
+6. Insert a raw record with a malformed code and observe the error when reading through the mapper.
 
-Dùng driver thô ở bước 2 giúp tránh việc đọc dữ liệu đã được mapper chuyển đổi ngược, vốn có thể che mất định dạng thực sự trong kho.
+Using the raw driver in step 2 avoids reading data already converted back by the mapper, which could mask the actual format in the store.
 
-Đối với JDBC hoặc R2DBC, thay bước quan sát document bằng đọc giá trị cột trực tiếp. Mỗi kịch bản cần chạy trên hạ tầng tương ứng; kết quả MongoDB không xác nhận hành vi của JDBC hoặc R2DBC.
+For JDBC or R2DBC, replace the document inspection step with reading column values directly. Each scenario must run on its corresponding infrastructure; MongoDB results do not confirm JDBC or R2DBC behavior.
 
-Đừng suy rộng từ `save` và `findById` sang mọi loại query. Derived query, truy vấn khai báo, thao tác template, SQL tự bind và driver API có thể đi qua những đường xử lý khác nhau. Đặc biệt, khi tự bind tham số bằng driver hoặc tự viết row mapper, hãy xác định phần chuyển đổi nào bạn đang tự chịu trách nhiệm.
+Do not generalize from `save` and `findById` to every query type. Derived queries, declared queries, template operations, manual SQL binding, and driver APIs may follow different processing paths. In particular, when binding parameters manually with the driver or writing custom row mappers, identify which conversions you are personally responsible for.
 
-## 9. Chẩn đoán các lỗi thường gặp
+## 9. Diagnosing Common Errors
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Direction to resolve |
 | --- | --- | --- |
-| Gọi trực tiếp converter đúng, repository vẫn lỗi | Converter chưa nằm trong cấu hình store được dùng | Kiểm tra luồng tạo conversions và mapper |
-| Value object thành cấu trúc lồng | Mapper chưa nhận custom write target hoặc đang dùng mapper khác | Xác minh cặp kiểu và mapper thực tế |
-| Ghi được nhưng đọc lỗi | Thiếu converter đọc, sai kiểu nguồn hoặc dữ liệu cũ khác định dạng | Kiểm tra kiểu driver trả về và hợp đồng đọc |
-| Đọc bằng định danh được nhưng tìm theo mã không ra | Tham số query chưa có biểu diễn phù hợp | Kiểm tra riêng đường ánh xạ query |
-| Nhiều thuộc tính bị đổi ngoài dự kiến | Converter có cặp kiểu quá rộng | Dùng value object hoặc cơ chế theo thuộc tính phù hợp |
-| Chuyển đổi kiểu đặc thù bị hỏng sau tùy biến | Tập conversions mới bỏ mất phần của store/dialect | Dùng hook bổ sung hoặc bảo toàn cấu hình nền |
-| Chỉ một template hoạt động | Các template dùng mapper khác nhau | Đăng ký ở đúng mapper của từng template |
-| Dữ liệu mới đọc được, dữ liệu cũ đọc lỗi | Hợp đồng lưu trữ đã thay đổi | Thiết kế tương thích đọc hoặc migration dữ liệu |
+| Direct converter call works, repository still fails | Converter is not in the active store configuration | Inspect the conversions and mapper creation flow |
+| Value object becomes nested structure | Mapper has not recognized custom write target or uses another mapper | Verify the type pair and actual mapper |
+| Write works but reading fails | Missing read converter, wrong source type, or legacy data has different format | Check type returned by driver and read contract |
+| Reading by identifier works, finding by code returns nothing | Query parameter lacks appropriate representation | Inspect the query mapping path separately |
+| Multiple properties changed unexpectedly | Converter has an overly broad type pair | Use a value object or an appropriate property-level mechanism |
+| Specialized type conversion breaks after customization | New conversions set dropped store/dialect contributions | Use additive hook or preserve foundational configuration |
+| Only one template works | Templates use different mappers | Register in the right mapper for each template |
+| New data reads fine, legacy data fails | Storage contract has changed | Design read compatibility or data migration |
 
-Thứ tự điều tra thực tế nên đi từ store/repository đang sử dụng, đến mapper của nó, tập conversions, cặp kiểu và cuối cùng là giá trị thật do driver trả về. Cách này giúp tránh sửa converter trong khi nguyên nhân nằm ở wiring cấu hình.
+A practical investigation order should proceed from the store/repository in use, to its mapper, conversions set, type pairs, and finally the actual value returned by the driver. This approach avoids editing the converter when the root cause lies in configuration wiring.
 
-## 10. Thay đổi converter là thay đổi hợp đồng dữ liệu
+## 10. Changing a Converter Is Changing a Data Contract
 
-Đăng ký converter mới không tự chuyển đổi các bản ghi đã tồn tại.
+Registering a new converter does not automatically convert existing records.
 
-Ví dụ, trước đây mã khách hàng được lưu thành `{ "value": "CUS-0042" }` trong một document lồng; nay converter ghi tạo chuỗi `"CUS-0042"`. Hai biểu diễn có kiểu dữ liệu khác nhau. Converter đọc `String -> CustomerCode` không tự đọc được document lồng.
+For example, previously a customer code was stored as `{ "value": "CUS-0042" }` in a nested document; now the writing converter produces the string `"CUS-0042"`. The two representations have different data types. A `String -> CustomerCode` reading converter cannot automatically read the nested document.
 
-Trước khi đổi biểu diễn, hãy quyết định:
+Before changing representations, decide:
 
-- Có cần đọc cả định dạng cũ và mới trong giai đoạn chuyển tiếp không?
-- Có migration để đưa dữ liệu cũ về cùng biểu diễn không?
-- Query và index hiện tại có còn khớp kiểu dữ liệu mới không?
-- Những ứng dụng khác đọc cùng dữ liệu đã hỗ trợ định dạng mới chưa?
-- Tiêu chí nào xác nhận chuyển đổi dữ liệu đã hoàn tất?
+- Does both the old and new format need to be read during a transition period?
+- Is there a migration to bring legacy data to the same representation?
+- Do existing queries and indexes still match the new data type?
+- Do other applications reading the same data already support the new format?
+- What criteria confirm that the data migration is complete?
 
-Với ví dụ trong bài, hợp đồng mong muốn là:
+For the example in this lesson, the desired contract is:
 
 ```text
 read(write(CustomerCode("CUS-0042")))
     == CustomerCode("CUS-0042")
 
 stored type
-    == chuỗi theo khả năng của store
+    == string according to store capabilities
 ```
 
-Điều kiện đầu kiểm tra sự nhất quán của hai chiều. Điều kiện thứ hai kiểm tra quyết định ánh xạ thực sự được áp dụng. Nếu converter có chủ đích chuẩn hóa dữ liệu, cần diễn đạt lại điều kiện bằng giá trị chuẩn hóa và kiểm tra cả tác động đến query.
+The first condition verifies two-way consistency. The second condition verifies the mapping decision actually applied. If a converter intentionally normalizes data, restate the condition using the normalized value and check the impact on queries as well.
 
-## 11. Bài thực hành
+## 11. Practice Exercise
 
-Chọn **một** store bạn đang học và thực hiện tuần tự:
+Choose **one** store you are learning and perform the steps sequentially:
 
-1. Tạo `CustomerCode` cùng cặp converter đọc/ghi ở trên.
-2. Đăng ký bằng đúng hook của store đã chọn.
-3. Tạo entity và repository phù hợp với store; thêm truy vấn tìm theo mã.
-4. Lưu dữ liệu, quan sát trực tiếp biểu diễn trong kho rồi đọc lại qua repository.
-5. Kiểm tra mã có số 0 đầu, dữ liệu sai định dạng và thuộc tính bị thiếu theo hợp đồng ứng dụng.
-6. Bỏ đăng ký một chiều trong môi trường thực hành, ghi nhận lỗi rồi khôi phục cấu hình.
-7. Giải thích converter thuộc mapper nào và tại sao một converter của tầng web không thay thế cấu hình đó.
+1. Create `CustomerCode` along with the read/write converter pair above.
+2. Register them using the exact hook of the chosen store.
+3. Create an entity and repository suited to the store; add a query to find by code.
+4. Save data, directly observe the representation in the store, and then read back via the repository.
+5. Test codes with leading zeros, malformed data, and missing properties according to the application contract.
+6. Unregister one direction in the practice environment, note the error, and then restore the configuration.
+7. Explain which mapper the converters belong to and why a web-layer converter cannot replace that configuration.
 
-Bài thực hành đạt yêu cầu khi bạn chỉ ra được **nơi đăng ký**, **mapper sử dụng**, **biểu diễn lưu trữ** và **bằng chứng đọc/ghi qua repository**. Đây là nền tảng để mở rộng hành vi repository mà vẫn tôn trọng khả năng và cơ chế ánh xạ riêng của từng kho dữ liệu.
+The practice exercise is complete when you can point out **the registration point**, **the active mapper**, **the stored representation**, and **evidence of reading/writing through the repository**. This is the foundation for extending repository behavior while respecting the capabilities and specific mapping mechanisms of each data store.

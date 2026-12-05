@@ -1,80 +1,80 @@
-# Nguyên tắc chọn giải pháp đơn giản trước khi scaling Spring Batch
+# The Principle of Choosing the Simplest Solution Before Scaling Spring Batch
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một job Spring Batch chạy chậm chưa đủ để kết luận rằng hệ thống cần thêm thread, message broker hay nhiều worker JVM. Nút thắt có thể là một câu SQL thiếu index, writer ghi từng bản ghi, kích thước chunk không phù hợp hoặc một API ngoài bị giới hạn tốc độ. Nếu chuyển sang kiến trúc phân tán trước khi đo nguyên nhân, nhóm phát triển sẽ phải vận hành thêm nhiều thành phần nhưng tốc độ hoàn thành có thể không cải thiện.
+A slow Spring Batch job is not enough reason to conclude that the system needs more threads, a message broker, or multiple worker JVMs. The bottleneck might be a SQL query missing an index, a writer inserting record by record, an unsuitable chunk size, or a rate-limited external API. Moving to a distributed architecture before measuring the root cause forces the team to operate extra components while completion time may not improve at all.
 
-Bài thuộc chương **Tổng quan scaling** của module **SPRING_BATCH_SCALING_OPERATIONS**. Nguyên tắc trung tâm là **chọn kiến trúc ít phức tạp nhất đã được kiểm chứng là đáp ứng yêu cầu**, rồi chỉ tăng mức song song khi có bằng chứng về lợi ích. Điều đó áp dụng cho multi-threaded step, parallel steps, local partitioning, remote chunking và remote partitioning, đồng thời bao gồm thread safety, retry/restart và năng lực vận hành.
+This lesson belongs to the **Scaling Overview** chapter in the **SPRING_BATCH_SCALING_OPERATIONS** module. Its central principle is **choosing the least complex architecture proven to meet requirements**, and increasing parallelism only when backed by evidence of benefit. This applies across multi-threaded steps, parallel steps, local partitioning, remote chunking, and remote partitioning, alongside thread safety, retry/restart behavior, and operational capability.
 
-Học xong bài này, bạn có thể:
+After finishing this lesson, you will be able to:
 
-- Giải thích vì sao cần đo và tối ưu bước xử lý tuần tự trước khi mở rộng bằng concurrency.
-- Phân biệt giải pháp **đơn giản về cấu hình** với giải pháp **đơn giản để xử lý lỗi, restart và vận hành**.
-- Xây dựng lộ trình tăng cấp kiến trúc từ baseline đến xử lý phân tán dựa trên bottleneck thực tế.
-- Đặt tiêu chí dừng: khi nào throughput đã đủ, khi nào tăng worker gây phản tác dụng.
-- Phác thảo các phép thử về thread safety, tính đúng dữ liệu, idempotency và khôi phục trước khi mở rộng.
-- Giải thích lựa chọn kiến trúc bằng số đo SLA, ngân sách tài nguyên và chi phí bảo trì.
+- Explain why you must measure and optimize sequential execution before scaling out with concurrency.
+- Distinguish solutions that are **simple in configuration** from solutions that are **simple to recover, restart, and operate**.
+- Build an architectural escalation roadmap from a baseline to distributed processing grounded in actual bottlenecks.
+- Set stopping criteria: when throughput is good enough, and when adding workers turns counterproductive.
+- Outline verification tests for thread safety, data correctness, idempotency, and recovery before scaling.
+- Justify architectural choices using SLA metrics, resource budgets, and maintenance costs.
 
-## 1. “Đơn giản trước” nghĩa là gì?
+## 1. What Does “Simplicity First” Mean?
 
-“Đơn giản trước” là nguyên tắc thiết kế và kiểm chứng, không phải yêu cầu rằng mọi job đều phải chạy một luồng mãi mãi.
+“Simplicity first” is a design and verification principle—not a mandate that every job must stay single-threaded forever.
 
-Một giải pháp đơn giản **phù hợp với bối cảnh** có những đặc điểm:
+A **context-appropriate** simple solution has these traits:
 
-1. **Đáp ứng mục tiêu đo được:** hoàn thành dữ liệu đúng hạn, đúng kết quả và trong giới hạn tài nguyên.
-2. **Ít cơ chế cần điều phối:** số thread, partition, JVM, queue và trạng thái phân tán vừa đủ.
-3. **Ranh giới dữ liệu rõ ràng:** biết chính xác phần dữ liệu nào được đọc, xử lý và ghi.
-4. **Lỗi dễ phục hồi:** trạng thái checkpoint, retry và restart có thể kiểm tra được.
-5. **Dễ vận hành:** log, metric, cảnh báo, rollback cấu hình và quy trình xử lý sự cố nằm trong năng lực nhóm.
+1. **Meets measurable goals:** completes data on time, accurately, and within resource limits.
+2. **Minimal coordination mechanisms:** just enough threads, partitions, JVMs, queues, and distributed state.
+3. **Clear data boundaries:** knows exactly which slice of data is read, processed, and written.
+4. **Recoverable failures:** checkpointing, retry, and restart states are verifiable.
+5. **Operable:** logs, metrics, alerts, config rollbacks, and incident runbooks stay within the team's capacity.
 
-Ví dụ, nếu một step tuần tự xử lý 5 triệu item trong 6 phút, trong khi SLA là 15 phút, thì thêm tám worker chưa chắc đem lại giá trị. Hệ thống có thể phải trả thêm chi phí triển khai, giám sát và điều tra dữ liệu lỗi để đổi lấy một phần thời gian không cần thiết.
+For instance, if a sequential step processes 5 million items in 6 minutes while the SLA is 15 minutes, adding eight workers likely adds no real value. The system would pay extra deployment, monitoring, and data-debugging costs for unneeded time savings.
 
-Ngược lại, nếu SLA chỉ 2 phút, một JVM đã dùng gần hết CPU và dữ liệu có thể chia theo khoảng ID độc lập, partitioning có thể là **giải pháp đơn giản nhất đáp ứng yêu cầu**, dù cấu hình nhiều hơn step tuần tự.
+Conversely, if the SLA is only 2 minutes, one JVM is nearly CPU-saturated, and the data splits cleanly by independent ID ranges, partitioning may be the **simplest solution that meets requirements**, even with more configuration than a sequential step.
 
-### Đơn giản ở nhiều chiều
+### Simplicity Across Multiple Dimensions
 
-| Chiều đánh giá | Biểu hiện đơn giản | Chi phí thường phát sinh khi tăng mức song song |
+| Evaluation Dimension | Sign of Simplicity | Typical Cost Added When Increasing Parallelism |
 | --- | --- | --- |
-| **Cấu hình** | Ít bean, executor, channel và handler | Thêm TaskExecutor, Partitioner, broker, worker |
-| **Dữ liệu** | Một luồng xử lý với checkpoint rõ | Chia vùng dữ liệu, đối soát partition, tránh ghi trùng |
-| **Trạng thái** | Ít StepExecution và trạng thái đồng thời | Nhiều checkpoint, worker đang chạy/lỗi/chờ |
-| **Tài nguyên** | Dễ đặt giới hạn CPU, heap và connection | Nhiều transaction, contention, pool trên nhiều JVM |
-| **Khôi phục** | Một điểm dừng và luồng restart rõ | Timeout, phần việc chạy lại, message đến trễ |
-| **Vận hành** | Log và metric tương đối tập trung | Correlation ID, hàng đợi, nhiều container, alert |
+| **Configuration** | Few beans, executors, channels, and handlers | Adding `TaskExecutor`, `Partitioner`, broker, workers |
+| **Data** | Single stream with clear checkpoints | Splitting data ranges, reconciling partitions, preventing duplicates |
+| **State** | Fewer `StepExecution`s and concurrent states | Multiple checkpoints, running/failed/pending workers |
+| **Resources** | Easy to bound CPU, heap, and connections | Multiple transactions, contention, pools across JVMs |
+| **Recovery** | One stop point and clear restart flow | Timeouts, reprocessed slices, late messages |
+| **Operations** | Relatively centralized logs and metrics | Correlation IDs, queues, multiple containers, alerts |
 
-Một thay đổi ít dòng code chưa chắc là một thay đổi đơn giản đối với hệ thống. Chẳng hạn thêm **.taskExecutor(...)** có thể rất ngắn, nhưng nếu ItemReader có con trỏ mutable, chi phí bảo đảm không bỏ sót dữ liệu khi restart có thể lớn hơn việc thiết kế local partitioning rõ ràng ngay từ đầu.
+A change with fewer lines of code is not necessarily simpler for the system. For example, adding **`.taskExecutor(...)`** is very short, yet if the `ItemReader` holds a mutable cursor, the effort to guarantee zero missed items on restart may exceed designing clean local partitioning from the start.
 
-## 2. Đừng bắt đầu bằng số worker: bắt đầu bằng yêu cầu nghiệp vụ
+## 2. Do Not Start with Worker Count: Start with Business Requirements
 
-Trước khi chọn mô hình, cần biết **“đủ nhanh”** nghĩa là gì.
+Before picking a model, define what **“fast enough”** means.
 
-Với một batch xử lý \(N\) item trong thời hạn \(D\) giây, tốc độ đầu vào trung bình tối thiểu là:
+For a batch processing \(N\) items within a deadline of \(D\) seconds, the minimum average input rate is:
 
 \[
 R_{\mathrm{required}}=\frac{N}{D}
 \]
 
-Ví dụ cần xử lý **9.000.000 item** trong **30 phút**:
+For example, processing **9,000,000 items** within **30 minutes**:
 
 \[
-R_{\mathrm{required}}=\frac{9.000.000}{30\times60}
-=5.000\ \mathrm{item/s}
+R_{\mathrm{required}}=\frac{9\,000\,000}{30\times60}
+=5\,000\ \mathrm{items/s}
 \]
 
-Con số 5.000 item/s chỉ là mức lý tưởng nếu toàn bộ cửa sổ dùng cho xử lý. Thực tế còn khởi tạo job, kết nối, các step phụ thuộc, đối soát, lưu kết quả và dự phòng lỗi. Do đó cần xác định thêm:
+5,000 items/s is only the ideal floor if the entire window goes purely to processing. In reality, you also have job startup, connections, dependent steps, reconciliation, output storage, and failure headroom. Therefore, also specify:
 
-- **SLA hoàn thành:** giờ chốt đầu vào, giờ kết thúc bắt buộc, cách tính ngày/tenant.
-- **Dữ liệu hợp lệ:** số input, tỷ lệ filter/skip và số output dự kiến.
-- **Tính nhất quán:** có cần snapshot không, có yêu cầu xử lý đúng thứ tự không?
-- **Độ tin cậy:** số lần retry cho phép, thời gian restart tối đa, chính sách xử lý record lỗi.
-- **Ngân sách:** CPU, RAM, connection DB, quota API, chi phí message broker và số người trực vận hành.
-- **Độ tăng trưởng:** dữ liệu hiện tại và mức dự báo có thể kiểm chứng cho những kỳ sau.
+- **Completion SLA:** input cutoff time, hard finish deadline, and date/tenant boundaries.
+- **Valid data volume:** input counts, filter/skip ratios, and expected output counts.
+- **Consistency:** is a snapshot needed, and is strict ordering required?
+- **Reliability:** allowed retry counts, maximum restart window, and bad-record handling policy.
+- **Budget:** CPU, RAM, DB connections, API quotas, message broker cost, and on-call staffing.
+- **Growth:** current volume and verifiable projections for upcoming cycles.
 
-Nếu chỉ có câu “job phải nhanh hơn”, việc tăng concurrency không có tiêu chí thành công hay tiêu chí dừng.
+If the requirement is only “make the job faster,” raising concurrency lacks both a success criterion and a stopping criterion.
 
-### Đánh giá theo kết quả đầu ra
+### Evaluating by Output Results
 
-Một job có processor lọc 30% đầu vào có **read throughput** và **write throughput** khác nhau. Hãy định nghĩa rõ chỉ số:
+A job whose processor filters 30% of inputs has different **read throughput** and **write throughput**. Define metrics clearly:
 
 \[
 R_{\mathrm{read}}=\frac{\mathrm{readCount}}{T_{\mathrm{step}}},
@@ -82,50 +82,50 @@ R_{\mathrm{read}}=\frac{\mathrm{readCount}}{T_{\mathrm{step}}},
 R_{\mathrm{write}}=\frac{\mathrm{writeCount}}{T_{\mathrm{step}}}
 \]
 
-Khi so sánh các phương án, phải dùng cùng tập dữ liệu và quy tắc filter/skip. Throughput tăng nhưng số bản ghi ghi thiếu, trùng hoặc bị skip ngoài dự kiến không được xem là thành công.
+When comparing options, use the same dataset and identical filter/skip rules. Higher throughput with missing, duplicate, or unexpectedly skipped records does not count as success.
 
-## 3. Bước đầu tiên: lấy baseline đo được
+## 3. Step One: Capture a Measurable Baseline
 
-Một baseline hữu ích có thể là một **chunk-oriented step tuần tự** với nguồn dữ liệu và writer hiện có, chạy trên tập dữ liệu đủ đại diện.
+A useful baseline can be a **sequential chunk-oriented step** using your existing data source and writer, run on a sufficiently representative dataset.
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn dữ liệu"] --> B["Reader"]
+    A["Data source"] --> B["Reader"]
     B --> C["Processor"]
     C --> D["Writer"]
     D --> E["Commit chunk"]
-    E -. "Tiếp tục" .-> B
+    E -. "Continue" .-> B
 ~~~
 
-Cần ghi tối thiểu:
+Record at minimum:
 
-| Nhóm | Dữ liệu cần thu thập | Câu hỏi được trả lời |
+| Category | Data to Collect | Question Answered |
 | --- | --- | --- |
-| **Kết quả batch** | readCount, writeCount, filterCount, skipCount | Bao nhiêu item đã thực sự xử lý đúng? |
-| **Thời gian** | Job/Step elapsed, chunk duration | Thời gian tiêu vào đâu? |
-| **Reader** | Query latency, rows scanned, fetch/page time | Đọc có phải bottleneck? |
-| **Processor** | CPU, allocation, thời gian xử lý/item | Có thiếu khả năng tính toán không? |
-| **Writer** | Batch write latency, commit duration | Ghi chậm vì lệnh SQL hay transaction? |
-| **Database** | Active connections, lock wait, I/O, log pressure | DB còn chịu được tải tăng không? |
-| **Ứng dụng** | CPU, heap, GC pause, active threads | Một JVM đã tới giới hạn chưa? |
-| **Độ tin cậy** | rollbackCount, retry, lỗi, thời gian restart | Cấu hình hiện tại có đáng tin cậy không? |
+| **Batch results** | `readCount`, `writeCount`, `filterCount`, `skipCount` | How many items were truly processed accurately? |
+| **Timing** | Job/Step elapsed time, chunk duration | Where is time being spent? |
+| **Reader** | Query latency, rows scanned, fetch/page time | Is reading the bottleneck? |
+| **Processor** | CPU, allocations, processing time/item | Are we compute-constrained? |
+| **Writer** | Batch write latency, commit duration | Are writes slow due to SQL or transactions? |
+| **Database** | Active connections, lock waits, I/O, log pressure | Can the DB absorb additional load? |
+| **Application** | CPU, heap, GC pauses, active threads | Has a single JVM reached its limit? |
+| **Reliability** | `rollbackCount`, retries, errors, restart duration | Is the current configuration reliable? |
 
-Không cần triển khai toàn bộ hệ thống tracing phân tán để có baseline đầu tiên. StepExecution, log có thời gian, JDBC metrics và số liệu giám sát DB thường đã cung cấp nhiều thông tin có ích.
+You do not need a full distributed tracing platform to establish your first baseline. `StepExecution` records, timestamped logs, JDBC metrics, and DB monitoring telemetry already provide plenty of actionable data.
 
-### Đọc số liệu đúng
+### Reading Metrics Correctly
 
-- **CPU thấp và DB lock wait cao:** tăng thread có thể tăng lock, cần xem SQL và transaction.
-- **CPU một JVM gần giới hạn, DB còn nhàn:** có lý do kiểm tra song song hóa hoặc thêm JVM.
-- **Reader chiếm phần lớn thời gian:** thử query/index/paging trước khi tăng worker xử lý.
-- **Writer gửi từng record:** kiểm tra batch writer và commit interval.
-- **GC tăng khi tăng chunk:** chunk có thể quá lớn hoặc object allocation chưa được tối ưu.
-- **Job nhanh lúc ít dữ liệu nhưng chậm mạnh khi dữ liệu lớn:** cần xem query plan, phân phối dữ liệu, tài nguyên I/O, cache và độ tăng của transaction.
+- **Low CPU and high DB lock waits:** adding threads may increase locking; inspect SQL and transactions.
+- **Single-JVM CPU near limit while DB is idle:** good reason to test parallelization or additional JVMs.
+- **Reader dominates runtime:** tune queries/indexes/paging before adding processing workers.
+- **Writer sends one record at a time:** check batch writers and commit intervals.
+- **GC rises as chunk grows:** chunks may be too large or object allocations need tuning.
+- **Job is fast on small data but collapses on large data:** check query plans, data distribution, I/O resources, caches, and transaction scaling.
 
-**Baseline phải đúng dữ liệu.** Một lượt chạy báo COMPLETED nhưng ghi trùng hoặc bỏ sót item không thể dùng làm mốc tốc độ đáng tin cậy.
+**A baseline must be data-accurate.** A run reporting `COMPLETED` while duplicating or dropping items cannot serve as a trustworthy speed benchmark.
 
-## 4. Ví dụ step tuần tự làm mốc kiểm thử
+## 4. Example Sequential Step as a Benchmark Anchor
 
-Cấu hình Java dưới đây minh họa một step Spring Batch 5.x với commit interval cố định. Đây là điểm bắt đầu dễ quan sát trước khi chuyển sang multi-threaded step hoặc partitioning.
+The Java configuration below illustrates a Spring Batch 5.x step with a fixed commit interval. It is an easily observable starting point before moving to a multi-threaded step or partitioning.
 
 ~~~java
 import org.springframework.batch.core.Step;
@@ -162,17 +162,17 @@ public class ImportJobSteps {
 }
 ~~~
 
-Ví dụ giả định ứng dụng đã cung cấp các bean reader/processor/writer tương ứng và quản lý JobRepository/transactionManager. Mã trên mô tả cấu trúc step, **không phải ứng dụng hoàn chỉnh**. Giá trị chunk **250** là một mốc thử, không phải cấu hình mặc định tối ưu.
+This example assumes the application provides the corresponding reader/processor/writer beans and manages `JobRepository`/`transactionManager`. The code illustrates step structure, **not a complete application**. The chunk size **250** is a starting test anchor, not a universally optimal default.
 
-Trước khi tăng concurrency, kiểm tra reader có truy vấn nguồn hiệu quả, writer có batch phù hợp, và checkpoint hoạt động đúng sau một lần dừng giữa chừng. Bước tối ưu này thường ít tác động kiến trúc hơn việc thêm worker.
+Before adding concurrency, verify that the reader queries the source efficiently, the writer batches properly, and checkpoints behave accurately after a mid-run stop. These optimizations generally carry far less architectural impact than adding workers.
 
-## 5. Tối ưu nội bộ trước khi mở rộng song song
+## 5. Optimize Internally Before Scaling Out in Parallel
 
-Khi baseline còn nghẽn một thao tác cụ thể, hãy sửa chính thao tác đó.
+When the baseline bottlenecks on one specific operation, fix that operation directly.
 
-### 5.1. Tối ưu reader
+### 5.1. Optimize the Reader
 
-Một query chưa có index phù hợp có thể buộc DB đọc lượng dữ liệu lớn hơn nhiều so với số record cần xử lý. Ví dụ:
+A query lacking a suitable index can force the DB to scan far more data than the records needed. Example:
 
 ~~~sql
 SELECT id, customer_id, amount_cents
@@ -183,22 +183,22 @@ ORDER BY id
 LIMIT :pageSize;
 ~~~
 
-Đây là truy vấn minh họa keyset pagination; cú pháp và cách thực thi khác nhau giữa DB. Cần kiểm tra **EXPLAIN/EXPLAIN ANALYZE**, index, số hàng quét và thời gian thực tế. Với điều kiện lọc theo business_date và sắp xếp id, có thể đánh giá một index ghép phù hợp, nhưng không có một index đúng cho mọi workload.
+This query illustrates keyset pagination; exact syntax and execution vary across DB engines. Inspect **EXPLAIN/EXPLAIN ANALYZE**, indexes, rows scanned, and actual timings. With a filter on `business_date` and sorting on `id`, a composite index may be worth evaluating, though no single index fits all workloads.
 
-Các cải thiện có thể thử:
+Improvements to try:
 
-- Chỉ lấy cột thực sự cần và tránh mapping object quá nặng.
-- Xác định rõ thứ tự đọc ổn định, đặc biệt khi restart.
-- So sánh cursor và paging reader dựa trên driver/DB đang dùng.
-- Điều chỉnh fetch size/page size độc lập với chunk size.
-- Tránh gọi API hoặc truy vấn phụ riêng cho mỗi item nếu có thể batch.
-- Khi dữ liệu nguồn thay đổi trong lúc job chạy, xác định snapshot/high-watermark.
+- Select only needed columns and avoid overly heavy object mapping.
+- Define a deterministic read order, especially for restarts.
+- Compare cursor vs. paging readers for your specific driver/DB.
+- Tune fetch size/page size independently of chunk size.
+- Avoid per-item API calls or auxiliary lookups when batching is possible.
+- Lock a snapshot/high-watermark when source data mutates during job execution.
 
-Nếu reader đang thực hiện full table scan tốn 30 giây mỗi lần lấy một trang, tạo tám reader có thể chỉ tăng áp lực DB lên nhiều lần.
+If a reader runs a 30-second full table scan per page, spawning eight readers may simply multiply DB pressure severalfold.
 
-### 5.2. Tối ưu writer
+### 5.2. Optimize the Writer
 
-Với dữ liệu ghi vào DB, writer gửi SQL theo batch có thể giảm overhead round trip so với gửi một lệnh riêng cho từng item. Ví dụ Spring Batch có **JdbcBatchItemWriter**; hiệu quả còn phụ thuộc driver, DB, SQL và index.
+When writing to a DB, a writer issuing batched SQL reduces round-trip overhead compared to single-row statements per item. Spring Batch offers **`JdbcBatchItemWriter`**; actual gains still depend on driver, DB, SQL, and indexes.
 
 ~~~java
 @Bean
@@ -219,78 +219,78 @@ public JdbcBatchItemWriter<TargetOrder> orderWriter(DataSource dataSource) {
 }
 ~~~
 
-Ví dụ dùng cú pháp **PostgreSQL** và giả định record TargetOrder ở ví dụ trước, các import và bean hạ tầng đã được khai báo. Bảng đích phải có ràng buộc UNIQUE/PRIMARY KEY trên order_id để dùng ON CONFLICT. Upsert như trên chỉ phù hợp khi nghiệp vụ cho phép ghi lại giá trị theo cùng khóa; với cộng dồn hoặc side effect ngoài DB phải thiết kế idempotency riêng.
+This example uses **PostgreSQL** syntax and assumes the `TargetOrder` record from the earlier snippet, with imports and infrastructure beans declared. The target table requires a `UNIQUE`/`PRIMARY KEY` constraint on `order_id` for `ON CONFLICT`. Such an upsert is only valid when business logic permits overwriting values for the same key; cumulative updates or external side effects require dedicated idempotency.
 
-### 5.3. Thử commit interval có kiểm soát
+### 5.3. Test Commit Intervals in a Controlled Way
 
-**Commit interval** xác định số item đầu vào mục tiêu trong một chunk. Chọn quá nhỏ tạo nhiều transaction và checkpoint; quá lớn có thể giữ bộ nhớ, lock và transaction lâu hơn, làm tăng lượng việc phải làm lại khi lỗi.
+**Commit interval** sets the target input items per chunk. Too small creates excessive transactions and checkpoints; too large holds memory, locks, and transactions longer, inflating rework on failure.
 
-| Thử nghiệm | Điều nên đo | Dấu hiệu cần chú ý |
+| Test | What to Measure | Warning Signs |
 | --- | --- | --- |
-| Chunk 50 | Throughput, commitCount, latency | Overhead commit có chiếm ưu thế? |
-| Chunk 100 | Write latency, DB I/O | Batch có hiệu quả hơn không? |
-| Chunk 250 | Throughput, heap, rollback | Mức cân bằng ra sao? |
-| Chunk 500 | Transaction duration, lock wait | Giao dịch có kéo dài quá mức? |
-| Chunk 1.000 | Peak heap, retry cost | Tăng chunk còn cải thiện tốc độ không? |
+| Chunk 50 | Throughput, `commitCount`, latency | Is commit overhead dominating? |
+| Chunk 100 | Write latency, DB I/O | Does batching become more effective? |
+| Chunk 250 | Throughput, heap, rollbacks | How does the balance look? |
+| Chunk 500 | Transaction duration, lock waits | Are transactions stretching too long? |
+| Chunk 1,000 | Peak heap, retry cost | Does raising chunk size still help speed? |
 
-Các con số là **mốc minh họa**, không phải giá trị chuẩn cho mọi hệ thống. Page size, fetch size và JDBC batch size là những thông số khác; đừng coi chúng đồng nghĩa với commit interval.
+These figures are **illustrative checkpoints**, not standard defaults for every system. Page size, fetch size, and JDBC batch size are distinct settings; never treat them as synonymous with commit interval.
 
-### 5.4. Đặt điểm dừng
+### 5.4. Set a Stopping Point
 
-Nếu sau khi tối ưu SQL, batch writer và chunk size, job đã hoàn thành đúng hạn với dự phòng tải và có thể restart an toàn, đó có thể là **điểm dừng hợp lý**. Không cần thêm hệ thống messaging chỉ vì nó có thể chạy song song.
+If optimizing SQL, batch writers, and chunk size already gets the job done on time with load headroom and reliable restarts, that may be a **sensible stopping point**. There is no need to introduce messaging infrastructure merely because parallel execution is possible.
 
-## 6. Lộ trình tăng mức song song theo bằng chứng
+## 6. Evidence-Based Parallelism Escalation Roadmap
 
-Một lộ trình thường có các lựa chọn sau; đây là **các nhánh để chọn**, không phải một chuỗi bắt buộc phải triển khai đủ từng mức.
+A typical roadmap offers these options; these are **branches to choose from**, not a mandatory ladder where every tier must be built.
 
 ~~~mermaid
 flowchart TD
-    A["Đo baseline tuần tự"] --> B{"Đạt SLA và yêu cầu phục hồi?"}
-    B -->|Có| C["Giữ kiến trúc hiện tại<br/>theo dõi tăng trưởng"]
-    B -->|Chưa| D["Tối ưu reader, writer,<br/>chunk, SQL và DB"]
-    D --> E{"Đã đạt yêu cầu?"}
-    E -->|Có| C
-    E -->|Chưa| F{"Công việc độc lập theo cách nào?"}
-    F -->|"Nhiều flow độc lập"| G["Parallel steps"]
-    F -->|"Chunk độc lập, component thread-safe"| H["Multi-threaded step"]
-    F -->|"Dữ liệu chia được theo key/range"| I["Local partitioning"]
-    G --> J["Benchmark + lỗi/restart"]
+    A["Measure sequential baseline"] --> B{"Meets SLA and recovery requirements?"}
+    B -->|Yes| C["Keep current architecture<br/>monitor growth"]
+    B -->|No| D["Optimize reader, writer,<br/>chunk, SQL, and DB"]
+    D --> E{"Meets requirements now?"}
+    E -->|Yes| C
+    E -->|No| F{"How is the work independent?"}
+    F -->|"Multiple independent flows"| G["Parallel steps"]
+    F -->|"Independent chunks, thread-safe components"| H["Multi-threaded step"]
+    F -->|"Data splittable by key/range"| I["Local partitioning"]
+    G --> J["Benchmark + failure/restart"]
     H --> J
     I --> J
-    J --> K{"Một JVM là giới hạn thực tế?"}
-    K -->|Không| L["Giữ mô hình local đáp ứng SLA"]
-    K -->|Có| M{"Worker tự đọc dữ liệu được không?"}
-    M -->|Có| N["Remote partitioning"]
-    M -->|"Manager đọc đủ nhanh, payload phù hợp"| O["Remote chunking"]
-    N --> P["Benchmark + fault injection + vận hành"]
+    J --> K{"Is one JVM a real limit?"}
+    K -->|No| L["Keep local model meeting SLA"]
+    K -->|Yes| M{"Can workers read data directly?"}
+    M -->|Yes| N["Remote partitioning"]
+    M -->|"Manager reads fast enough, payload fits"| O["Remote chunking"]
+    N --> P["Benchmark + fault injection + operations"]
     O --> P
 ~~~
 
-Mỗi lần tăng mức song song nên trả lời được ba câu hỏi: **nút thắt trước đó là gì, thay đổi này giải quyết nút thắt ấy bằng cơ chế nào, và bằng chứng nào chứng minh kết quả tốt hơn**.
+Every escalation in parallelism should answer three questions: **what was the prior bottleneck, by what mechanism does this change relieve it, and what evidence proves the outcome is better?**
 
-## 7. Parallel steps khi công việc vốn đã độc lập
+## 7. Parallel Steps When Work Is Already Independent
 
-Nếu job có các nhánh nghiệp vụ không phụ thuộc nhau, ví dụ tổng hợp doanh thu, tính chỉ số tồn kho và phân loại khách hàng, **parallel steps** thường dễ suy luận hơn việc chia một step thành nhiều partition.
+If a job has independent business branches—such as revenue aggregation, inventory metrics, and customer segmentation—**parallel steps** are often simpler to reason about than partitioning a single step.
 
 ~~~mermaid
 flowchart TB
-    J["Job bắt đầu"] --> S["Split"]
-    S --> A["Flow A: tổng hợp bán hàng"]
-    S --> B["Flow B: tổng hợp tồn kho"]
-    A --> C["Tiếp tục khi các flow<br/>đạt điều kiện hoàn tất"]
+    J["Job start"] --> S["Split"]
+    S --> A["Flow A: sales aggregation"]
+    S --> B["Flow B: inventory aggregation"]
+    A --> C["Continue when flows<br/>meet completion conditions"]
     B --> C
-    C --> D["Step xuất báo cáo"]
+    C --> D["Report export step"]
 ~~~
 
-Nếu Flow A mất 9 phút và Flow B mất 3 phút, thời gian lý tưởng tới điểm join gần **9 phút**, thay vì 12 phút tuần tự, cộng overhead và tranh chấp hạ tầng. Chạy song song không tự làm Flow A nhanh hơn.
+If Flow A takes 9 minutes and Flow B takes 3 minutes, ideal time to the join point is close to **9 minutes** instead of 12 minutes sequentially, plus overhead and infrastructure contention. Running in parallel does not make Flow A faster on its own.
 
-**Nên dùng khi** các flow có input/output độc lập và quy tắc join/restart rõ ràng. **Chưa phù hợp khi** Flow B dùng dữ liệu chưa hoàn thành từ Flow A, hoặc các flow cùng cập nhật một trạng thái không được đồng bộ.
+**Use when** flows have independent inputs/outputs and clear join/restart rules. **Avoid when** Flow B consumes unfinished data from Flow A, or flows update shared state without synchronization.
 
-Thêm parallel steps không cần phân tán qua nhiều JVM. Nếu một process đủ CPU/RAM, giữ một JVM giúp giảm số tiến trình phải triển khai và quan sát.
+Adding parallel steps does not require distributing across multiple JVMs. If one process has enough CPU/RAM, keeping a single JVM reduces the number of processes to deploy and monitor.
 
-## 8. Multi-threaded step khi chunk có thể chạy đồng thời
+## 8. Multi-Threaded Step When Chunks Can Run Concurrently
 
-Một **multi-threaded step** gắn TaskExecutor vào step để nhiều chunk được xử lý đồng thời trong **một JVM**. Đây là cách mở rộng tương đối gần cấu trúc step tuần tự, nhưng chỉ đơn giản về mặt triển khai nếu các component dùng chung an toàn luồng.
+A **multi-threaded step** attaches a `TaskExecutor` to a step so multiple chunks run concurrently within **one JVM**. It stays relatively close to sequential step structure, yet is only simple in practice when shared components are thread-safe.
 
 ~~~java
 @Bean
@@ -323,24 +323,24 @@ public Step concurrentImportStep(
 }
 ~~~
 
-Các đoạn code giả định đã khai báo những import, DTO và bean được tham chiếu; API minh họa Spring Batch 5.x. Chỉ dùng cấu hình này sau khi kiểm chứng reader, processor, writer và cơ chế restart. Tên bean hay sự hiện diện của TaskExecutor **không** bảo đảm thread safety.
+These snippets assume referenced imports, DTOs, and beans are declared; API style reflects Spring Batch 5.x. Use this configuration only after verifying reader, processor, writer, and restart mechanics. Bean names or the presence of a `TaskExecutor` do **not** guarantee thread safety.
 
-### Cần xác minh trước khi tăng thread
+### Verify Before Adding Threads
 
-- **Reader có state dùng chung?** Cursor, vị trí file hoặc biến đếm mutable có thể gây trùng/mất item.
-- **Processor có state?** Cache và buffer mutable cần thread safety hoặc scope phù hợp.
-- **Writer có state?** Buffer, session, kết nối và batch writer cần kiểm tra khi dùng đồng thời.
-- **Thứ tự quan trọng không?** Chunk có thể hoàn tất không theo thứ tự đọc.
-- **Checkpoint an toàn không?** Đồng bộ hóa read không tự bảo đảm restart chính xác khi các chunk commit lệch thứ tự.
-- **DB chịu được không?** Nhiều chunk đồng thời tạo thêm giao dịch, connection và lock.
+- **Does the reader hold shared state?** Mutable cursors, file offsets, or counters can duplicate or drop items.
+- **Does the processor hold state?** Mutable caches and buffers need thread safety or proper scoping.
+- **Does the writer hold state?** Buffers, sessions, connections, and batch writers must be checked under concurrent use.
+- **Does order matter?** Chunks may complete out of read order.
+- **Are checkpoints safe?** Synchronizing reads does not automatically guarantee accurate restarts under out-of-order commits.
+- **Can the DB absorb it?** Concurrent chunks create more concurrent transactions, connections, and locks.
 
-Nếu cấu hình 2 thread đã đạt SLA, thêm lên 16 chỉ làm tăng contention, nên chọn mức nhỏ hơn. Đo throughput, rollback và data reconciliation sau mỗi lần thay.
+If 2 threads already meet the SLA, scaling to 16 only raises contention—choose the smaller level. Measure throughput, rollbacks, and data reconciliation after every change.
 
-## 9. Local partitioning khi dữ liệu có ranh giới rõ ràng
+## 9. Local Partitioning When Data Has Clear Boundaries
 
-Khi ItemReader khó chia sẻ an toàn nhưng dữ liệu chia được theo ID, ngày, tenant hoặc file, **local partitioning** có thể dễ kiểm soát hơn multi-threaded step.
+When an `ItemReader` is hard to share safely yet data splits cleanly by ID, date, tenant, or file, **local partitioning** can be easier to control than a multi-threaded step.
 
-**Partitioner** tạo ánh xạ tên partition → ExecutionContext; mỗi worker StepExecution đọc phạm vi riêng qua reader theo StepScope.
+A **`Partitioner`** produces a mapping of partition name → `ExecutionContext`; each worker `StepExecution` reads its own slice through a step-scoped reader.
 
 ~~~mermaid
 flowchart TB
@@ -351,12 +351,12 @@ flowchart TB
     A --> W1["Worker Step 0"]
     B --> W2["Worker Step 1"]
     C --> W3["Worker Step 2"]
-    W1 --> DB[("Nguồn/đích chung")]
+    W1 --> DB[("Shared source/destination")]
     W2 --> DB
     W3 --> DB
 ~~~
 
-Ví dụ input logic:
+Illustrative logical input:
 
 ~~~yaml
 partitionName: partition-1
@@ -364,7 +364,7 @@ minIdInclusive: 100001
 maxIdExclusive: 200001
 ~~~
 
-Ví dụ trên mô tả **nội dung logic**, không phải tệp cấu hình Spring Boot. Partitioner thực tế tạo các giá trị bằng ExecutionContext, ví dụ:
+This illustrates **logical payload**, not a Spring Boot configuration file. An actual `Partitioner` populates `ExecutionContext` entries, e.g.:
 
 ~~~java
 ExecutionContext input = new ExecutionContext();
@@ -372,7 +372,7 @@ input.putLong("minIdInclusive", 100_001L);
 input.putLong("maxIdExclusive", 200_001L);
 ~~~
 
-Worker nhận bằng biểu thức dạng:
+Workers receive them via expressions such as:
 
 ~~~java
 @StepScope
@@ -408,93 +408,93 @@ public ItemReader<SourceOrder> partitionReader(
 }
 ~~~
 
-Đây là mã minh họa cấu hình theo Spring Batch 5.x, với các import/DTO/bean hạ tầng cần bổ sung khi tích hợp. **@StepScope** cho phép tạo reader gắn với StepExecution của partition, nhưng không thay thế kiểm tra tính nhất quán đầu vào.
+This sample follows Spring Batch 5.x configuration style, assuming imports, DTOs, and infrastructure beans are supplied when integrating. **`@StepScope`** binds reader instances to each partition's `StepExecution`, though it does not replace verifying input consistency.
 
-Local partitioning yêu cầu thêm Partitioner, worker step và metadata, song có các lợi ích:
+Local partitioning requires adding a `Partitioner`, worker step, and metadata, yet brings clear benefits:
 
-- Ranh giới sở hữu dữ liệu tường minh, dễ đối soát.
-- Mỗi worker step có ExecutionContext và checkpoint riêng.
-- Giảm nhu cầu chia sẻ một reader mutable giữa nhiều thread.
-- Có thể chia **nhiều partition hơn số thread** để giảm mất cân bằng tải.
+- Explicit data ownership boundaries, easy to reconcile.
+- Each worker step keeps its own `ExecutionContext` and checkpoint.
+- Eliminates sharing one mutable reader across threads.
+- Can create **more partitions than threads** to smooth out load imbalance.
 
-**Đổi lại**, phải giữ tên/range partition ổn định qua restart và kiểm tra rằng nhiều reader đồng thời không làm DB nguồn chậm đi. Nếu DB đã bão hòa, local partitioning không giải quyết được bottleneck.
+**In return**, keep partition names/ranges stable across restarts and verify concurrent readers do not slow down the source DB. If the DB is already saturated, local partitioning will not resolve the bottleneck.
 
-## 10. Khi nào tăng cấp sang nhiều process?
+## 10. When Should You Escalate to Multiple Processes?
 
-Một JVM thường đủ cho các job vừa và lớn nếu CPU, RAM, I/O và DB còn dung lượng. Chỉ cân nhắc multi-process khi có bằng chứng rằng **ranh giới của một tiến trình/host** đang giới hạn mục tiêu hoặc cần cô lập/triển khai worker theo yêu cầu hạ tầng.
+One JVM usually suffices for medium and large jobs if CPU, RAM, I/O, and DB have capacity. Consider multi-process only with evidence that **single-process/single-host limits** block the goal, or when infrastructure requires isolated worker deployments.
 
-Hai mô hình Spring Batch thường gặp:
+Two common Spring Batch patterns:
 
-| Tiêu chí | Remote chunking | Remote partitioning |
+| Criterion | Remote Chunking | Remote Partitioning |
 | --- | --- | --- |
-| **Ai đọc dữ liệu?** | Manager đọc, tạo chunk | Worker tự đọc phạm vi của mình |
-| **Đơn vị gửi** | Item/chunk qua message | Yêu cầu/mô tả partition và trạng thái liên quan |
-| **Phù hợp nhất** | Process/write nặng, reader trung tâm đủ nhanh | Dữ liệu chia theo range/key, nhiều reader được phép |
-| **Nút thắt mới** | Manager, serialization, broker, kích thước message | Nguồn DB, JobRepository, chia partition, worker lifecycle |
-| **Yêu cầu vận hành** | Queue, ack, retry, compatibility payload | Manager/worker, metadata, điều phối, restart partition |
-| **Rủi ro dữ liệu** | Gửi lại chunk sau khi đã ghi | Partition trùng/thiếu, worker thực thi lại |
+| **Who reads data?** | Manager reads, builds chunks | Each worker reads its own slice |
+| **Unit transmitted** | Items/chunks via messages | Partition requests/descriptors and related state |
+| **Best fit** | Heavy process/write, fast central reader | Data splittable by range/key, multiple readers allowed |
+| **New bottlenecks** | Manager, serialization, broker, message size | Source DB, `JobRepository`, partition splitting, worker lifecycle |
+| **Operational needs** | Queues, acks, retries, payload compatibility | Manager/workers, metadata, coordination, partition restarts |
+| **Data risks** | Chunk redelivered after write commit | Overlapping/missing partitions, worker re-execution |
 
-### Remote chunking
+### Remote Chunking
 
 ~~~mermaid
 flowchart LR
-    S[("Nguồn")] --> M["Manager JVM: read + chunk"]
+    S[("Source")] --> M["Manager JVM: read + chunk"]
     M --> Q[["Broker"]]
     Q --> W1["Worker JVM A: process/write"]
     Q --> W2["Worker JVM B: process/write"]
-    W1 --> D[("Đích")]
+    W1 --> D[("Destination")]
     W2 --> D
-    W1 -. "Phản hồi" .-> M
-    W2 -. "Phản hồi" .-> M
+    W1 -. "Reply" .-> M
+    W2 -. "Reply" .-> M
 ~~~
 
-Mô hình hợp lý khi manager đọc nhanh, item không quá lớn để serialize và phần xử lý/ghi mới là bottleneck. Nếu reader của manager chỉ đạt 5.000 item/s, thêm 10 worker có tổng năng lực 50.000 item/s không làm nguồn tự đọc nhanh hơn.
+Sensible when the manager reads fast, items are not too large to serialize, and processing/writing is the bottleneck. If the manager's reader tops out at 5,000 items/s, adding 10 workers with 50,000 items/s combined capacity will not make the source read any faster.
 
-### Remote partitioning
+### Remote Partitioning
 
 ~~~mermaid
 flowchart TB
-    M["Manager JVM: phân vùng"] --> Q[["Kênh điều phối"]]
+    M["Manager JVM: partition"] --> Q[["Coordination channel"]]
     Q --> W1["Worker JVM A: range A"]
     Q --> W2["Worker JVM B: range B"]
-    W1 --> D[("Nguồn và đích dữ liệu")]
+    W1 --> D[("Data source and destination")]
     W2 --> D
-    R[("JobRepository bền vững")] --- M
+    R[("Persistent JobRepository")] --- M
     R --- W1
     R --- W2
 ~~~
 
-Mô hình hợp lý khi một JVM thiếu tài nguyên và nguồn hỗ trợ nhiều worker tự đọc theo phạm vi độc lập. Manager không cần chuyển toàn bộ item qua broker, nhưng nhiều worker có thể đẩy tổng tải DB nguồn/đích lên cao.
+Sensible when one JVM lacks resources and the source supports multiple workers reading independent slices. The manager avoids shipping all items through a broker, though many workers can drive total source/target DB load high.
 
-**Chi phí cần dự toán:** triển khai nhiều JVM/pod, network, broker/channels, serializer, cập nhật JobRepository, timeout, logging phân tán, retry/ack và quản lý cấu hình giữa các phiên bản.
+**Costs to budget:** deploying multiple JVMs/pods, networking, brokers/channels, serializers, `JobRepository` updates, timeouts, distributed logging, retries/acks, and cross-version configuration alignment.
 
-Chọn multi-process khi lợi ích và nhu cầu cô lập/scale đủ rõ để bù chi phí này, không chỉ vì nó “mạnh” hơn single-process.
+Choose multi-process when its benefits and isolation/scaling needs clearly outweigh these costs—not simply because it feels “more powerful” than single-process.
 
-## 11. Một ma trận quyết định thực dụng
+## 11. A Pragmatic Decision Matrix
 
-| Bằng chứng quan sát | Hướng xử lý trước | Khi nào cân nhắc mô hình cao hơn? |
+| Observed Evidence | First Action | When to Consider a Higher-Complexity Model? |
 | --- | --- | --- |
-| Query nguồn chậm, rows scanned cao | Tối ưu SQL, index, kế hoạch đọc | Sau khi query hiệu quả và DB chịu được nhiều reader |
-| Writer gửi từng item, commit quá thường | JDBC batch writer, chunk tuning | Khi đích còn dư và writer vẫn thiếu throughput |
-| CPU một JVM cao, dữ liệu độc lập | Thử thread hoặc local partitioning | Khi host/JVM đã đạt giới hạn thật |
-| Các flow nghiệp vụ độc lập | Parallel steps | Khi cần tách triển khai hoặc tài nguyên theo flow |
-| Reader có con trỏ mutable khó chia sẻ | Local partition với reader riêng | Khi JVM không đủ CPU/RAM |
-| Manager đọc nhanh, process/write nặng | Thử tối ưu worker; remote chunking nếu cần scale out | Khi broker và payload đáp ứng được |
-| Dữ liệu có key/range ổn định, nguồn cho phép nhiều reader | Local partitioning trước | Remote partitioning khi resource local bị giới hạn |
-| DB/API đích đã đạt quota/saturation | Tối ưu đích, backpressure, giới hạn concurrency | Khi đã mở rộng được năng lực tài nguyên đích |
-| Chạy tuần tự đạt SLA với dự phòng | Giữ thiết kế hiện tại và quan sát | Khi khối lượng tăng/điều kiện thay đổi được đo |
+| Slow source query, high rows scanned | Tune SQL, indexes, read plan | Once queries are efficient and DB tolerates multiple readers |
+| Writer sends single items, commits too often | JDBC batch writer, chunk tuning | When target still has headroom and writer lacks throughput |
+| Single-JVM CPU high, data independent | Try threads or local partitioning | When host/JVM hits a genuine limit |
+| Independent business flows | Parallel steps | When deployments or resources must isolate per flow |
+| Reader holds hard-to-share mutable cursor | Local partitioning with separate readers | When one JVM lacks CPU/RAM |
+| Manager reads fast, process/write heavy | Optimize workers; remote chunking if scale-out needed | When broker and payload limits are viable |
+| Stable keys/ranges, source allows multiple readers | Local partitioning first | Remote partitioning once local resources cap out |
+| Target DB/API at quota/saturation | Optimize target, backpressure, concurrency cap | Once destination capacity has been expanded |
+| Sequential run meets SLA with headroom | Keep current design and monitor | When measured volume growth or conditions change |
 
-**Không chọn bằng số dòng dữ liệu đơn lẻ.** Có job 100 triệu item nhỏ vẫn phù hợp một JVM nếu cửa sổ chạy đủ dài và I/O hiệu quả; cũng có job vài trăm nghìn item cần phân phối vì CPU cho mỗi item rất nặng hoặc hạn hoàn thành nghiêm ngặt.
+**Never choose based on row count alone.** A 100-million-small-item job can still fit one JVM if the window is ample and I/O is efficient; conversely, a few hundred thousand items may need distribution if per-item CPU is heavy or deadlines are tight.
 
-## 12. Cách tính speedup và nhận biết điểm bão hòa
+## 12. Calculating Speedup and Spotting Saturation
 
-Với cùng dataset và nghiệp vụ, có thể dùng:
+With identical datasets and business logic, use:
 
 \[
 \mathrm{Speedup}(p)=\frac{T_1}{T_p}
 \]
 
-Trong đó \(T_1\) là thời gian baseline, \(T_p\) là thời gian sau khi tăng lên \(p\) đơn vị xử lý. Khi các lần chạy xử lý cùng lượng công việc hợp lệ và cùng định nghĩa output, có thể tham khảo tỷ số throughput.
+where \(T_1\) is baseline duration and \(T_p\) is duration after scaling to \(p\) processing units. When runs process identical valid work with identical output definitions, throughput ratios can also be used.
 
 **Parallel efficiency**:
 
@@ -502,267 +502,267 @@ Trong đó \(T_1\) là thời gian baseline, \(T_p\) là thời gian sau khi tă
 E(p)=\frac{\mathrm{Speedup}(p)}{p}
 \]
 
-Efficiency là chỉ báo, không phải tiêu chí duy nhất. Ví dụ tăng từ 4 lên 8 worker làm job nhanh hơn 4% có thể không đáng chi phí nếu cả hai đều đạt SLA với dự phòng.
+Efficiency is an indicator, not the sole criterion. For instance, scaling from 4 to 8 workers for a 4% gain may not justify its cost if 4 workers already meet the SLA with headroom.
 
-### Định luật Amdahl
+### Amdahl's Law
 
-Nếu tỷ lệ \(s\) công việc bắt buộc tuần tự, speedup lý tưởng bị giới hạn bởi:
+If fraction \(s\) of work must stay sequential, ideal speedup is bounded by:
 
 \[
 S(p)\leq\frac{1}{s+(1-s)/p}
 \]
 
-Ví dụ 15% thời gian vẫn tuần tự, dù dùng 8 worker:
+For example, with 15% sequential time, even using 8 workers:
 
 \[
-S(8)\leq\frac{1}{0{,}15+0{,}85/8}
-\approx3{,}90
+S(8)\leq\frac{1}{0.15+0.85/8}
+\approx3.90
 \]
 
-Công thức chưa tính network, JobRepository, DB contention, retry và dữ liệu lệch tải; trên hệ thống thật tốc độ có thể thấp hơn. Nếu phần tuần tự là một reader duy nhất, remote chunking vẫn có thể bị giới hạn tại manager.
+The formula omits networking, `JobRepository`, DB contention, retries, and skewed data; real systems may see lower speedup. If the sequential portion is a single reader, remote chunking can still remain capped at the manager.
 
-### Ví dụ benchmark giả định
+### Hypothetical Benchmark Example
 
-| Mô hình | Thời gian job | Speedup so baseline | Mức phức tạp tăng thêm |
+| Model | Job Duration | Speedup vs. Baseline | Added Complexity |
 | --- | ---: | ---: | --- |
-| Một step tuần tự | 60 phút | 1,00× | Baseline |
-| Tối ưu query + JDBC batch (vẫn tuần tự) | 34 phút | 1,76× | Thấp |
-| Local partition, 2 worker | 23 phút | 2,61× | Trung bình |
-| Local partition, 4 worker | 19 phút | 3,16× | Trung bình |
-| Local partition, 8 worker | 18,5 phút | 3,24× | Tăng contention |
-| Remote partition, 8 worker | 18 phút | 3,33× | Cao |
+| One sequential step | 60 min | 1.00× | Baseline |
+| Query tuning + JDBC batch (still sequential) | 34 min | 1.76× | Low |
+| Local partitioning, 2 workers | 23 min | 2.61× | Medium |
+| Local partitioning, 4 workers | 19 min | 3.16× | Medium |
+| Local partitioning, 8 workers | 18.5 min | 3.24× | Rising contention |
+| Remote partitioning, 8 workers | 18 min | 3.33× | High |
 
-Đây chỉ là số liệu minh họa. Nếu SLA là **25 phút**, hai worker local đã có thể đạt yêu cầu, nhưng cần kiểm tra ngân sách dự phòng khi lỗi và dữ liệu tăng. Nếu SLA là **20 phút**, bốn worker local có thể đủ; remote partitioning chỉ tiết kiệm thêm một phút so với bốn worker trong ví dụ và có chi phí vận hành cao hơn.
+These are purely illustrative numbers. If the SLA is **25 minutes**, two local workers might already pass, though you should check failure and growth headroom. If the SLA is **20 minutes**, four local workers may suffice; remote partitioning saves only one extra minute over four workers in this example while carrying much higher operational cost.
 
-**Đừng chỉ tính speedup; hãy tính lợi ích còn lại so với yêu cầu thật.**
+**Do not look only at speedup; measure remaining margin against actual requirements.**
 
-## 13. Thực nghiệm một biến mỗi lần
+## 13. Experiment One Variable at a Time
 
-Để biết một thay đổi có giá trị, cần quy trình thử nghiệm có thể lặp lại:
+To know whether a change delivers real value, follow a repeatable test process:
 
-1. **Chốt dataset và cách xác nhận output.** Cùng số business key, phân bố kích thước và tỷ lệ filter/skip.
-2. **Đo baseline.** Ghi thời gian, throughput, CPU, DB, lock, heap/GC và số lần lỗi.
-3. **Tối ưu đúng bottleneck.** Một thay đổi query/index hoặc writer một lần, đo lại.
-4. **Chọn một mức concurrency nhỏ.** Thử 2 rồi 4 thread/worker nếu có bằng chứng cần tăng.
-5. **Giữ những biến khác ổn định.** Không cùng lúc thay chunk size, DB pool, partition strategy và worker count rồi kết luận nguyên nhân.
-6. **Lặp lại đủ lần.** Quan sát cache, JIT, GC và tải DB biến động; so cùng điều kiện.
-7. **Thử lỗi có chủ đích.** Kill worker giữa chunk, mất kết nối, rollback và restart.
-8. **Đối soát output.** Kiểm tra business key thiếu/trùng và tác dụng ngoài DB.
-9. **Chỉ chọn cấu hình đạt tiêu chí.** SLA, độ tin cậy, ngân sách tài nguyên và khả năng vận hành.
+1. **Lock the dataset and output validation.** Same business keys, size distribution, and filter/skip ratios.
+2. **Capture the baseline.** Record duration, throughput, CPU, DB, locks, heap/GC, and errors.
+3. **Optimize the actual bottleneck.** Make one query/index or writer change at a time, then re-measure.
+4. **Pick a modest concurrency step.** Try 2 then 4 threads/workers when evidence justifies scaling.
+5. **Hold other variables steady.** Never change chunk size, DB pool, partition strategy, and worker count simultaneously and claim causality.
+6. **Repeat enough runs.** Observe cache, JIT, GC, and DB variance under identical conditions.
+7. **Run deliberate failure tests.** Kill workers mid-chunk, drop connections, trigger rollbacks, and restart.
+8. **Reconcile output.** Check missing/duplicate business keys and external side effects.
+9. **Adopt only configurations meeting all criteria:** SLA, reliability, resource budget, and operability.
 
-### Các cột tối thiểu nên lưu trong kết quả thử
+### Minimum Columns to Record per Experiment
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 | --- | --- |
-| Phiên bản code/config | Biết kết quả thuộc thay đổi nào |
-| Dataset và business date | Tránh so sánh dữ liệu khác nhau |
-| Chunk size, thread count, partition count | Biết biến được thử |
-| Active connections, pool wait | Phát hiện nghẽn kết nối |
-| CPU, heap, GC | Phát hiện giới hạn JVM |
-| Read/write count, elapsed time | Tính throughput đầu-cuối |
-| Rollback/retry/skip | Kiểm tra thời gian và độ tin cậy |
-| JobRepository/broker latency | Chẩn đoán overhead điều phối |
-| Kết quả đối soát business key | Chứng minh dữ liệu đúng |
+| Code/config version | Know which change produced the result |
+| Dataset and business date | Avoid comparing mismatched inputs |
+| Chunk size, thread count, partition count | Record variables under test |
+| Active connections, pool waits | Detect connection bottlenecks |
+| CPU, heap, GC | Detect JVM limits |
+| Read/write counts, elapsed time | Compute end-to-end throughput |
+| Rollbacks/retries/skips | Track stability and error overhead |
+| `JobRepository`/broker latency | Diagnose coordination overhead |
+| Business key reconciliation result | Prove data correctness |
 
-## 14. Tài nguyên thực tế quyết định mức phức tạp hợp lý
+## 14. Real Resources Determine Sensible Complexity
 
-Việc tăng worker thường dùng chung một số giới hạn vật lý:
+Adding workers usually shares underlying physical constraints:
 
-- **Database:** số connection, CPU, I/O, transaction log, index, lock.
-- **Dịch vụ ngoài:** quota API, rate limit, đồng thời tối đa và thời gian đáp ứng.
-- **Một JVM:** CPU core, heap, GC, thread pool, file descriptor.
-- **Nhiều JVM:** tổng RAM/CPU trên cluster, băng thông, broker và metadata store.
-- **Con người:** năng lực on-call, log/tracing, quản lý phiên bản và kịch bản disaster recovery.
+- **Database:** connections, CPU, I/O, transaction logs, indexes, locks.
+- **External services:** API quotas, rate limits, max concurrency, and response latency.
+- **Single JVM:** CPU cores, heap, GC, thread pools, file descriptors.
+- **Multiple JVMs:** cluster-wide RAM/CPU, network bandwidth, brokers, and metadata stores.
+- **People:** on-call capacity, logging/tracing, version alignment, and disaster recovery runbooks.
 
-Ví dụ sáu worker JVM, mỗi worker có pool tối đa 10 connection và manager tối đa 8 connection: **tổng ngân sách cấu hình có thể là 68 connection**, chưa tính dịch vụ khác. Đây không phải số connection chắc chắn đang sử dụng; phải đo active/waiting và giới hạn DB thực tế.
+Example: six worker JVMs each with a max pool of 10 connections and a manager with 8: **total configured budget could reach 68 connections**, excluding other services. That is not necessarily active open connections; measure active/waiting counts against actual DB capacity.
 
-Nếu DB chỉ xử lý hiệu quả 25 transaction đồng thời cho workload này, việc cấp 68 connection không tạo ra năng lực tương ứng. Nó có thể chỉ tăng chờ lock, context switching và timeout.
+If the DB handles only 25 concurrent transactions efficiently for this workload, provisioning 68 connections will not create equivalent capacity—it may only raise lock waits, context switching, and timeouts.
 
-### Đừng nhầm thêm queue với tăng năng lực
+### Do Not Mistake Growing Queues for Higher Capacity
 
-Khi producer gửi nhanh hơn consumer, queue tăng nhưng số item ghi bền vững không tự tăng. Với remote chunking, cần backpressure: giới hạn inflight chunk, message age, worker concurrency và retry. Với step chunk-oriented đồng bộ không có queue ngoài, chu trình read/process/write thường tự hạn chế tốc độ đọc theo khả năng writer.
+When producers outpace consumers, queues grow without increasing sustainable writes. In remote chunking, enforce backpressure: cap in-flight chunks, message age, worker concurrency, and retries. In synchronous chunk-oriented steps without external queues, the read/process/write loop naturally throttles reads to writer pace.
 
-## 15. Tính đúng dữ liệu là điều kiện của “giải pháp đủ tốt”
+## 15. Data Correctness Is a Condition of a “Good Enough Solution”
 
-Một hệ thống nhanh nhưng bỏ sót hoặc ghi trùng dữ liệu là không đạt mục tiêu. Mỗi lần tăng concurrency cần đánh giá ít nhất bốn vấn đề.
+A fast system that drops or duplicates data fails the goal. Every concurrency increase requires checking at least four areas.
 
-### 15.1. Thread safety
+### 15.1. Thread Safety
 
-Multi-threaded step có thể chia sẻ reader/processor/writer. Nhiều reader có mutable state không mặc định thread-safe. Một wrapper đồng bộ hóa read có thể tránh một số race condition nhưng không giải quyết toàn bộ vấn đề thứ tự commit và restart.
+Multi-threaded steps may share readers/processors/writers. Many stateful readers are not thread-safe by default. A synchronized read wrapper can avoid certain race conditions yet does not solve commit ordering or restart issues.
 
-Partitioning với reader riêng theo StepExecution giảm state chia sẻ nhưng **không tự** làm thread-safe các singleton còn lại hoặc tài nguyên ngoài.
+Partitioning with per-`StepExecution` readers reduces shared state, though it does **not automatically** make remaining singletons or external resources thread-safe.
 
-### 15.2. Ranh giới dữ liệu
+### 15.2. Data Boundaries
 
-Mỗi partition phải sở hữu vùng dữ liệu tường minh, không chồng lấn và không bỏ sót. Ví dụ các khoảng **[1, 100001)** và **[100001, 200001)** sử dụng cận dưới bao gồm/cận trên loại trừ.
+Every partition must own an explicit, non-overlapping, gap-free data slice. For example, intervals **`[1, 100001)`** and **`[100001, 200001)`** use inclusive lower bounds and exclusive upper bounds.
 
-Tên partition và snapshot/high-watermark cần ổn định qua restart. Nếu một worker lấy MAX(id) mới khi chạy lại, phạm vi đầu vào có thể khác với checkpoint đã lưu.
+Partition names and snapshots/high-watermarks must stay stable across restarts. If a worker fetches a fresh `MAX(id)` on rerun, input boundaries may drift from saved checkpoints.
 
-### 15.3. Transaction, retry và idempotency
+### 15.3. Transactions, Retries, and Idempotency
 
-Một worker có thể commit DB nhưng chết trước khi phản hồi manager. Tùy mô hình, phần việc có thể được thực hiện lại. Vì vậy cần:
+A worker may commit to the DB and crash before replying to the manager. Depending on the model, work may be re-executed. Therefore you need:
 
-- Unique business key hoặc upsert đúng ngữ nghĩa.
-- Idempotency key với API ngoài khi được hỗ trợ.
-- Cơ chế outbox nếu cần phối hợp DB với message.
-- Retry có giới hạn/backoff, phân biệt lỗi tạm thời và lỗi dữ liệu.
-- Đối soát số record và khóa nghiệp vụ sau restart.
+- Unique business keys or semantically valid upserts.
+- Idempotency keys for external APIs when supported.
+- Outbox patterns when coordinating DB writes and messages.
+- Bounded retries/backoff, separating transient failures from bad data.
+- Post-restart reconciliation of record counts and business keys.
 
-JobRepository hỗ trợ quản lý trạng thái, nhưng không tự bảo đảm mọi side effect qua DB, broker và HTTP xảy ra **exactly once**.
+`JobRepository` manages execution state, yet does not automatically make side effects across DBs, brokers, and HTTP happen **exactly once**.
 
-### 15.4. Restart
+### 15.4. Restarts
 
-Không coi việc cấu hình một reader với **saveState(true)** là bằng chứng đầy đủ rằng job restart chính xác. Còn phải kiểm tra query có thứ tự ổn định, đầu vào có thay đổi, checkpoint được lưu đúng và writer có thể chạy lại an toàn.
+Do not treat configuring **`saveState(true)`** on a reader as full proof that a job restarts cleanly. Verify deterministic query ordering, input stability, accurate checkpoint persistence, and safe writer re-execution.
 
-**Một giải pháp đơn giản nhưng không restart được khi sự cố thường không phải giải pháp tốt** cho workload lớn với SLA nghiêm ngặt.
+**A simple solution that cannot restart cleanly after failure is rarely a good solution** for large workloads with strict SLAs.
 
-## 16. Tình huống minh họa: mười hai triệu hóa đơn cuối ngày
+## 16. Illustrative Scenario: Twelve Million End-of-Day Invoices
 
-Một doanh nghiệp phải tính và lưu kết quả cho **12.000.000 hóa đơn** trong **30 phút** sau khi đóng cửa sổ dữ liệu.
+An enterprise must calculate and store results for **12,000,000 invoices** within **30 minutes** after data cutoff.
 
-Mục tiêu lý tưởng:
+Ideal target:
 
 \[
-12.000.000 / (30\times60)\approx6.667\ \mathrm{item/s}
+12\,000\,000 / (30\times60)\approx6\,667\ \mathrm{items/s}
 \]
 
-Giả sử các phép đo sau cùng sử dụng tập dữ liệu như nhau và writer ghi một kết quả trên mỗi item; toàn bộ số liệu là **giả định**, không phải benchmark của Spring Batch.
+Assume all runs below use the identical dataset and the writer emits one result per item; all figures are **hypothetical**, not a Spring Batch benchmark.
 
-| Bước thử | Cấu hình | Throughput hoàn tất | Thời gian xấp xỉ |
+| Test Step | Configuration | Completion Throughput | Approx. Time |
 | --- | --- | ---: | ---: |
-| A | Một step tuần tự, SQL/writer ban đầu | 3.200 item/s | 62,5 phút |
-| B | Vẫn tuần tự, tối ưu index và JDBC batch | 6.300 item/s | 31,7 phút |
-| C | Local partitioning, 2 worker | 7.400 item/s | 27,0 phút |
-| D | Local partitioning, 4 worker | 8.400 item/s | 23,8 phút |
-| E | Remote partitioning, 4 worker JVM | 8.700 item/s | 23,0 phút |
+| A | One sequential step, initial SQL/writer | 3,200 items/s | 62.5 min |
+| B | Still sequential, tuned indexes and JDBC batching | 6,300 items/s | 31.7 min |
+| C | Local partitioning, 2 workers | 7,400 items/s | 27.0 min |
+| D | Local partitioning, 4 workers | 8,400 items/s | 23.8 min |
+| E | Remote partitioning, 4 worker JVMs | 8,700 items/s | 23.0 min |
 
-### Diễn giải quyết định
+### Decision Interpretation
 
-**Bước A → B:** chỉ sửa query/index và writer đã gần gấp đôi throughput mà không cần điều phối thêm worker. Dù chưa đạt SLA, nhóm đã giảm rất nhiều công việc phải phân phối.
+**Step A → B:** fixing queries/indexes and the writer nearly doubled throughput without adding worker coordination. Although still short of the SLA, the team drastically reduced how much work needed distribution.
 
-**Bước B → C:** chia dữ liệu theo ID và chạy hai worker local. SLA 30 phút được đáp ứng **trong phép đo giả định**, nhưng 27 phút có thể thiếu dư địa cho retry hoặc tăng trưởng. Vì vậy không dừng ngay nếu yêu cầu dự phòng chưa đạt.
+**Step B → C:** splitting by ID and running two local workers meets the 30-minute SLA **in these hypothetical numbers**, yet 27 minutes leaves little margin for retries or data growth. Do not stop prematurely if headroom requirements are unmet.
 
-**Bước C → D:** bốn worker local hoàn thành sau 23,8 phút, tạo khoảng **6,2 phút dư địa** theo số đo giả định. Nếu CPU/RAM/DB còn nằm trong ngân sách và thử restart thành công, đây có thể là lựa chọn hợp lý.
+**Step C → D:** four local workers finish in 23.8 minutes, leaving roughly **6.2 minutes of headroom** in this hypothetical dataset. If CPU/RAM/DB stay within budget and restart tests pass, this may be a sound stopping point.
 
-**Bước D → E:** remote partitioning giảm từ 23,8 xuống 23,0 phút, tức tiết kiệm chưa tới một phút, nhưng cần thêm điều phối giữa JVM, network, worker deployment và giám sát. Với dữ liệu và SLA giả định, lợi ích này chưa rõ ràng để bù chi phí. Nếu điều kiện tài nguyên khác đi hoặc cần cô lập worker theo host, kết luận có thể thay đổi.
+**Step D → E:** remote partitioning trims 23.8 down to 23.0 minutes—saving under a minute—while requiring cross-JVM coordination, networking, worker deployment, and monitoring. Given the hypothetical data and SLA, that gain hardly justifies the cost. If resource constraints differed or host-level worker isolation were required, the conclusion could change.
 
-### Các phép thử phải vượt qua
+### Verification Tests Required to Pass
 
-- Job xử lý đúng 12 triệu business key cần thiết; không có trùng/thiếu ngoài chính sách.
-- Dừng một worker giữa chunk rồi restart, kết quả vẫn đúng.
-- DB connection wait, lock, rollback và heap nằm trong giới hạn.
-- Đã thử tải cao hơn baseline để có dự phòng tăng trưởng.
-- Thời gian hoàn thành toàn job, gồm khởi tạo và bước đối soát, đáp ứng cửa sổ 30 phút.
+- The job processes all 12 million required business keys with zero policy-violating duplicates or omissions.
+- Killing a worker mid-chunk and restarting still produces accurate output.
+- DB connection waits, locks, rollbacks, and heap remain within limits.
+- Tested higher-than-baseline load to verify growth headroom.
+- Full end-to-end job runtime, including initialization and reconciliation, fits inside the 30-minute window.
 
-Trường hợp này minh họa cách chọn **độ phức tạp tối thiểu để đáp ứng SLA có dự phòng**, không nhất thiết chọn benchmark có thời gian thấp nhất.
+This scenario illustrates choosing **the minimum complexity that satisfies the SLA with headroom**, rather than automatically picking the benchmark with the lowest runtime.
 
-## 17. Lúc nào không nên đi từ tuần tự theo từng nấc?
+## 17. When Should You Not Step Up from Sequential One Tier at a Time?
 
-Nguyên tắc đơn giản trước **không bắt buộc** phải triển khai mọi bước trong một “thang scaling”. Có những điều kiện khiến mô hình phân tán hoặc partitioning rõ ràng là điểm xuất phát phù hợp:
+Simplicity first **does not force** implementing every rung of a “scaling ladder.” Certain conditions make partitioning or distributed models the obvious starting point:
 
-- Dữ liệu đã nằm tại các shard/region độc lập; chuyển toàn bộ về một reader trung tâm tạo chi phí mạng lớn.
-- Một job có SLA ngắn hơn rõ rệt khả năng vật lý của một JVM; baseline đo hoặc capacity test đã chứng minh điều đó.
-- Do yêu cầu độ tin cậy, các worker phải có vòng đời và tài nguyên tách biệt.
-- Có giới hạn bảo mật hoặc dữ liệu không được rời một miền xử lý nhất định.
-- Workload vốn là nhiều flow độc lập và có thể chạy parallel steps đơn giản hơn việc gộp lại rồi chia lại.
+- Data already resides in independent shards/regions; funneling everything through one central reader adds heavy network cost.
+- A job's SLA is clearly shorter than the physical capacity of a single JVM, proven by baseline metrics or capacity tests.
+- Reliability policies mandate isolated worker lifecycles and resources.
+- Security or residency rules forbid moving data out of a specific processing boundary.
+- The workload naturally consists of independent flows where parallel steps are simpler than merging and re-splitting.
 
-Ngay cả trong những trường hợp này, vẫn nên chọn **kiến trúc đơn giản nhất trong nhóm khả thi** và đo hiệu năng theo tập dữ liệu đại diện. Đừng phân tán chỉ để “chuẩn bị cho tương lai” mà chưa có dự báo hoặc nhu cầu cụ thể.
+Even in these cases, choose **the simplest architecture among viable options** and benchmark on representative data. Never distribute solely to “future-proof” without concrete projections or needs.
 
-## 18. Triển khai thay đổi theo cách có thể quay về
+## 18. Roll Out Changes in a Reversible Way
 
-Khi một cấu hình concurrency hoặc partitioning mới được chứng minh có ích, đừng chuyển toàn bộ workload mà không có cách kiểm soát.
+Once a new concurrency or partitioning setup proves beneficial, do not switch the entire workload without guardrails.
 
-Một quy trình triển khai phù hợp:
+A sound rollout process:
 
-1. **Chốt cấu hình baseline** và kết quả đối soát làm mốc.
-2. **Bổ sung metric/log** theo JobExecution, StepExecution, partition và worker.
-3. **Chạy dữ liệu thử đại diện** với số worker nhỏ, tăng dần theo ngân sách.
-4. **Thử lỗi/restart** trước khi áp dụng dữ liệu sản xuất.
-5. **Ghi lại điều kiện quyết định:** SLA, throughput, p95 chunk duration, rollback, DB saturation.
-6. **Có phương án quay về cấu hình đã kiểm chứng** nếu tải DB, lỗi hoặc thời gian hoàn thành xấu đi.
+1. **Lock the baseline config** and reconciliation output as a reference anchor.
+2. **Add metrics/logs** tagged by `JobExecution`, `StepExecution`, partition, and worker.
+3. **Run on representative test data** with a small worker count, scaling up within budget.
+4. **Test failures/restarts** before applying to production data.
+5. **Document decision criteria:** SLA, throughput, p95 chunk duration, rollbacks, DB saturation.
+6. **Keep a rollback path to a verified configuration** if DB load, errors, or runtimes degrade.
 
-Cần lưu ý việc giảm worker hoặc thay chiến lược phân vùng trong khi **cùng JobInstance đang restart** có thể ảnh hưởng đến checkpoint và định danh partition. “Rollback cấu hình” chỉ đơn giản khi đã xác định rõ phiên bản, trạng thái job và dữ liệu được phép chạy lại; không đổi tùy tiện ranh giới partition đang có state.
+Keep in mind that lowering worker counts or altering partitioning schemes while **restarting the same `JobInstance`** can affect checkpoints and partition identifiers. “Config rollback” is only simple when version boundaries, job state, and replayable data scopes are clearly defined; never arbitrarily change partition boundaries that already hold saved state.
 
-### Tiêu chí dừng mở rộng
+### Criteria to Stop Scaling
 
-Có thể dừng tăng độ phức tạp khi:
+Stop adding complexity when:
 
-- Job đáp ứng SLA với dự phòng được thống nhất.
-- Đã qua kiểm thử restart và đối soát dữ liệu.
-- Tài nguyên DB/JVM/broker còn trong giới hạn an toàn.
-- Chi phí thêm worker lớn hơn lợi ích biên về thời gian.
-- Hệ thống đủ dễ hiểu để đội ngũ điều tra và xử lý lỗi.
+- The job meets its SLA with agreed headroom.
+- Restart and data reconciliation tests pass.
+- DB/JVM/broker resources stay within safe bounds.
+- The cost of more workers outweighs marginal time savings.
+- The system stays simple enough for the team to debug and operate.
 
-Điều kiện dừng cần được xem lại khi dữ liệu, schema, hạ tầng, dịch vụ ngoài hoặc SLA thay đổi.
+Revisit stopping criteria whenever data volume, schemas, infrastructure, external services, or SLAs change.
 
-## 19. Những nhầm lẫn thường gặp
+## 19. Common Misconceptions
 
-| Nhận định | Điều cần hiểu |
+| Claim | What to Understand |
 | --- | --- |
-| “Càng nhiều worker càng nhanh.” | Nút thắt chung, coordination, contention và retry có thể làm throughput giảm. |
-| “Một step tuần tự là không hiện đại.” | Nếu đúng dữ liệu và đạt SLA, tuần tự có thể là thiết kế phù hợp nhất. |
-| “Chỉ cần thêm TaskExecutor là an toàn.” | Reader/processor/writer dùng chung cần thread safety và kiểm tra restart. |
-| “Không đạt SLA thì phải lập tức dùng remote partitioning.” | Trước hết đo SQL, writer, commit interval, CPU và năng lực DB. |
-| “Local partitioning luôn phức tạp hơn multi-threaded step.” | Tùy reader stateful; ranh giới partition riêng có thể dễ kiểm soát hơn một reader mutable dùng chung. |
-| “Parallel steps và partitioning giống nhau.” | Parallel steps tận dụng flow độc lập; partitioning chia một worker step thành phạm vi dữ liệu riêng. |
-| “Remote chunking tự phân tán đọc DB.” | Manager thường đọc và gửi item/chunk; reader trung tâm có thể là bottleneck. |
-| “Remote partitioning giúp giảm tải DB nguồn.” | Nhiều worker tự đọc có thể làm **tăng** tổng tải DB nguồn. |
-| “Grid size phải bằng số thread.” | Số partition và mức concurrency thực tế là hai khái niệm khác nhau. |
-| “Đạt tốc độ là đủ.” | Cần tính đúng, idempotency, retry/restart, chi phí và khả năng vận hành. |
-| “Upsert giải quyết mọi tác dụng phụ lặp lại.” | Upsert chỉ phù hợp một số thao tác DB; email, API và cộng dồn cần chiến lược riêng. |
-| “Chọn giải pháp đơn giản trước tức luôn chỉ chạy một thread.” | Đơn giản nhất là **giải pháp ít phức tạp nhất đã chứng minh đáp ứng đầy đủ yêu cầu**. |
+| “More workers always means faster.” | Shared bottlenecks, coordination, contention, and retries can reduce throughput. |
+| “A sequential step is outdated.” | If data is accurate and the SLA is met, sequential may be the best design. |
+| “Simply adding a `TaskExecutor` is safe.” | Shared readers/processors/writers require thread safety and restart verification. |
+| “Missing the SLA means jumping straight to remote partitioning.” | First measure SQL, writers, commit intervals, CPU, and DB capacity. |
+| “Local partitioning is always more complex than a multi-threaded step.” | Depends on stateful readers; isolated partition boundaries can be easier to control than a shared mutable reader. |
+| “Parallel steps and partitioning are the same.” | Parallel steps leverage independent flows; partitioning splits one worker step into isolated data slices. |
+| “Remote chunking distributes DB reading automatically.” | Typically the manager reads and sends items/chunks; the central reader can become the bottleneck. |
+| “Remote partitioning reduces source DB load.” | Multiple workers reading independently can **increase** aggregate source DB load. |
+| “Grid size must equal thread count.” | Partition count and actual concurrency are separate concepts. |
+| “Meeting speed targets is enough.” | You also need correctness, idempotency, retry/restart, cost control, and operability. |
+| “Upserts solve every duplicate side effect.” | Upserts fit only certain DB operations; emails, APIs, and accumulations need dedicated strategies. |
+| “Simplicity first means always running one thread.” | Simplest means **the least complex solution proven to meet every requirement**. |
 
-## 20. Checklist trước khi chọn kiến trúc
+## 20. Pre-Architecture-Selection Checklist
 
-- [ ] SLA, khối lượng dữ liệu và dự phòng tăng trưởng được xác định rõ.
-- [ ] Đã đo baseline với read/write count và đối soát business key.
-- [ ] Đã đo đúng bottleneck reader, processor, writer và hạ tầng.
-- [ ] Đã thử tối ưu SQL/index, batch writer và commit interval trước khi tăng concurrency.
-- [ ] Nếu parallel steps, các flow thực sự độc lập và điểm join hợp lệ.
-- [ ] Nếu multi-threaded step, các component dùng chung được đánh giá thread safety.
-- [ ] Nếu partitioning, vùng dữ liệu không chồng lấn, định danh và snapshot ổn định.
-- [ ] Nếu multi-process, có lý do về tài nguyên hoặc yêu cầu cách ly được kiểm chứng.
-- [ ] Đã tính tổng connection pool, DB quota, broker/queue capacity và giới hạn host.
-- [ ] Có backpressure, retry có giới hạn, idempotency và thủ tục restart.
-- [ ] Đã thử worker chết giữa chunk và xác nhận không mất/trùng dữ liệu.
-- [ ] Có benchmark cùng dataset và ghi lại biến thay đổi cho mỗi lần thử.
-- [ ] Đã xác định điểm dừng tăng concurrency theo SLA, chi phí và độ tin cậy.
-- [ ] Có phương án vận hành và quay về cấu hình đã kiểm chứng.
+- [ ] SLA, data volume, and growth headroom clearly defined.
+- [ ] Baseline measured with read/write counts and business-key reconciliation.
+- [ ] Reader, processor, writer, and infrastructure bottlenecks accurately measured.
+- [ ] Tuned SQL/indexes, batch writers, and commit intervals before raising concurrency.
+- [ ] If using parallel steps, flows are genuinely independent and join conditions valid.
+- [ ] If using a multi-threaded step, shared components audited for thread safety.
+- [ ] If using partitioning, data slices are non-overlapping with stable identifiers and snapshots.
+- [ ] If using multi-process, justified by verified resource limits or isolation requirements.
+- [ ] Accounted for total connection pools, DB quotas, broker/queue capacity, and host limits.
+- [ ] Backpressure, bounded retries, idempotency, and restart procedures in place.
+- [ ] Tested killing a worker mid-chunk and verified zero lost or duplicate records.
+- [ ] Benchmarked on identical datasets while recording the single changed variable per test.
+- [ ] Defined stopping point for concurrency scaling based on SLA, cost, and reliability.
+- [ ] Documented operations runbook and rollback path to a verified configuration.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**1. Một job chạy 8 phút và SLA là 20 phút. Có nên lập tức triển khai remote partitioning?**
+**1. A job takes 8 minutes against a 20-minute SLA. Should you immediately implement remote partitioning?**
 
-Chưa có lý do chỉ từ tốc độ. Cần xem tải tăng trưởng, khả năng restart và yêu cầu vận hành; nếu các điều kiện đều đạt, giữ kiến trúc hiện tại có thể tốt hơn.
+Not based on speed alone. Check growth projections, restart behavior, and operational requirements; if all are satisfied, keeping the current architecture may be best.
 
-**2. Vì sao một reader chậm do query thiếu index khó được cứu bằng thêm thread?**
+**2. Why is a reader slowed by missing indexes unlikely to be rescued by adding threads?**
 
-Nhiều thread có thể tạo thêm các truy vấn tốn scan, làm DB bão hòa hơn. Tối ưu kế hoạch truy vấn và giảm I/O không cần thiết trước khi nhân truy vấn thường hữu ích hơn.
+More threads issue more expensive table-scan queries, saturating the DB further. Tuning query plans and eliminating unnecessary I/O before multiplying queries usually helps far more.
 
-**3. Khi nào multi-threaded step có thể kém đơn giản hơn local partitioning?**
+**3. When can a multi-threaded step be less simple than local partitioning?**
 
-Khi reader giữ cursor/state mutable và checkpoint phụ thuộc thứ tự đọc. Partitioning với reader riêng theo khoảng dữ liệu ổn định có thể giúp suy luận và restart rõ ràng hơn.
+When the reader holds a mutable cursor/state and checkpoints depend on read order. Partitioning with dedicated readers per stable range often makes reasoning and restarts clearer.
 
-**4. Một job có ba flow độc lập nhưng không có tập dữ liệu chung cần chia; mô hình nào dễ phù hợp?**
+**4. A job has three independent flows without a shared dataset to split; which model fits naturally?**
 
-Parallel steps là ứng viên trực tiếp. Cần xác nhận không có phụ thuộc dữ liệu ngoài ý muốn và hạ tầng chịu được chạy đồng thời.
+Parallel steps are the direct candidate. Confirm there are no hidden data dependencies and that infrastructure handles concurrent runs.
 
-**5. Khi nào remote chunking có lợi so với remote partitioning?**
+**5. When does remote chunking have an advantage over remote partitioning?**
 
-Khi manager đọc đủ nhanh, item chuyển qua mạng có kích thước phù hợp và phần process/write là bottleneck; remote partitioning phù hợp hơn khi worker có thể tự đọc các phạm vi dữ liệu độc lập.
+When the manager reads fast enough, network-serialized items are moderately sized, and processing/writing is the bottleneck; remote partitioning fits better when workers can read independent slices themselves.
 
-**6. Vì sao phải thử kill worker và restart trước khi đưa cấu hình nhanh hơn vào production?**
+**6. Why must you test killing a worker and restarting before shipping a faster configuration to production?**
 
-Vì concurrency và phân tán làm tăng các tình huống xử lý lại; nếu writer không idempotent hoặc checkpoint sai, job có thể trùng hoặc mất dữ liệu. Tốc độ không thể bù đắp kết quả sai.
+Because concurrency and distribution increase replay scenarios; if writers lack idempotency or checkpoints are wrong, the job can duplicate or lose data. Speed never compensates for wrong output.
 
-**7. Sau khi tăng từ bốn lên tám worker, job chỉ nhanh hơn 2%, connection wait và rollback tăng. Quyết định hợp lý là gì?**
+**7. After scaling from four to eight workers, the job is only 2% faster while connection waits and rollbacks rise. What is the sensible decision?**
 
-Thường nên giữ hoặc quay lại cấu hình ít worker hơn, điều tra bottleneck DB và chỉ tăng tiếp khi có cải thiện đã đo được. Phải xét yêu cầu SLA và ngân sách tài nguyên.
+Typically keep or revert to fewer workers, investigate the DB bottleneck, and scale further only after measurable improvements. Always weigh SLA compliance and resource budgets.
 
-**8. Nguyên tắc “đơn giản trước” có cấm bắt đầu với mô hình phân tán không?**
+**8. Does the “simplicity first” principle forbid starting with a distributed model?**
 
-Không. Nếu dữ liệu đã chia shard, yêu cầu cô lập worker hoặc giới hạn vật lý của một JVM được chứng minh, mô hình phân tán có thể là cách đơn giản nhất để đáp ứng mục tiêu. Quyết định vẫn cần số đo và kiểm thử tính đúng.
+No. If data is already sharded, worker isolation is mandated, or single-JVM physical limits are proven, a distributed model may be the simplest way to meet the goal. Decisions still require measurements and correctness tests.
 
 ---
 
-**Ghi nhớ:** Trong Spring Batch, mở rộng quy mô là một chuỗi **quyết định dựa trên bằng chứng**: đo baseline, sửa bottleneck đơn giản, kiểm tra độ độc lập của công việc, tăng concurrency từng nấc và chỉ mở rộng qua nhiều JVM khi thực sự cần. Kiến trúc tốt nhất là kiến trúc **ít phức tạp nhất có thể đáp ứng SLA, bảo vệ dữ liệu và khôi phục được khi lỗi**, với chi phí tài nguyên và vận hành phù hợp.
+**Key takeaway:** In Spring Batch, scaling is a series of **evidence-based decisions**: measure a baseline, fix simple bottlenecks, check work independence, increase concurrency incrementally, and expand across multiple JVMs only when genuinely needed. The best architecture is **the least complex one that meets the SLA, protects data, and recovers cleanly on failure** at sustainable resource and operational cost.

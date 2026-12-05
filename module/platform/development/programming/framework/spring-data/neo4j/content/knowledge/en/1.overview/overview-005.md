@@ -1,39 +1,39 @@
-# So sánh mô hình đồ thị với mô hình quan hệ và tài liệu
+# Comparing the Graph Model with Relational and Document Models
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả cách mô hình đồ thị, mô hình quan hệ và mô hình tài liệu biểu diễn cùng một miền nghiệp vụ.
-- Giải thích sự khác nhau giữa phép nối bảng, duyệt quan hệ và truy vấn tài liệu lồng nhau.
-- Nhận biết khi nào dữ liệu có nhiều liên kết khiến mô hình đồ thị trở thành lựa chọn phù hợp.
-- Hiểu Spring Data Neo4j ánh xạ node và relationship vào đối tượng Java như thế nào.
+- Describe how the graph model, relational model, and document model represent the same business domain.
+- Explain the differences between table joins, relationship traversal, and nested document queries.
+- Recognize when highly connected data makes the graph model an appropriate choice.
+- Understand how Spring Data Neo4j maps nodes and relationships to Java objects.
 
-Spring Data Neo4j là lớp hỗ trợ làm việc với Neo4j trong ứng dụng Spring. Để sử dụng nó hiệu quả, trước hết cần hiểu mô hình property graph của Neo4j khác gì với hai cách tổ chức dữ liệu phổ biến khác: mô hình quan hệ và mô hình tài liệu.
+Spring Data Neo4j is the support layer for working with Neo4j in Spring applications. To use it effectively, you first need to understand how Neo4j's property graph model differs from two other common ways of organizing data: the relational model and the document model.
 
-## 1. Cùng một miền nghiệp vụ, ba cách biểu diễn
+## 1. One Business Domain, Three Representations
 
-Giả sử ứng dụng quản lý phim cần lưu diễn viên, phim và vai diễn. Một diễn viên có thể tham gia nhiều phim; một phim có thể có nhiều diễn viên; mỗi lần tham gia có thể mang tên vai diễn khác nhau. Ta muốn trả lời những câu hỏi như:
+Suppose a movie management application needs to store actors, movies, and roles. An actor can appear in many movies; a movie can have many actors; each appearance can have a different role name. We want to answer questions such as:
 
-- Diễn viên An đã tham gia những phim nào?
-- Những diễn viên nào từng cùng đóng phim với An?
-- Có thể đi từ An đến Bình qua một hoặc nhiều phim hay không?
+- Which movies has actor An appeared in?
+- Which actors have acted in a movie together with An?
+- Can you reach Binh from An through one or more movies?
 
-Ba mô hình đều có thể lưu dữ liệu này, nhưng cấu trúc lưu trữ và cách truy vấn sẽ khác nhau.
+All three models can store this data, but their storage structures and query patterns will differ.
 
-### Mô hình quan hệ
+### Relational Model
 
-Mô hình quan hệ tổ chức dữ liệu thành bảng. Mỗi bảng mô tả một loại thực thể hoặc một quan hệ nghiệp vụ; hàng biểu diễn bản ghi và cột biểu diễn thuộc tính. Khóa chính định danh bản ghi, còn khóa ngoại liên kết các bảng.
+The relational model organizes data into tables. Each table describes an entity type or a business relationship; rows represent records and columns represent attributes. Primary keys identify records, while foreign keys link tables together.
 
-Ví dụ, miền phim có thể được biểu diễn bằng ba bảng:
+For example, the movie domain can be represented by three tables:
 
-| Bảng | Một số cột | Ý nghĩa |
+| Table | Sample Columns | Meaning |
 |---|---|---|
-| `person` | `id`, `name` | Thông tin diễn viên |
-| `movie` | `id`, `title` | Thông tin phim |
-| `acted_in` | `person_id`, `movie_id`, `role` | Quan hệ diễn viên tham gia phim và vai diễn |
+| `person` | `id`, `name` | Actor information |
+| `movie` | `id`, `title` | Movie information |
+| `acted_in` | `person_id`, `movie_id`, `role` | Actor-in-movie participation and role |
 
-`acted_in.person_id` tham chiếu `person.id`, còn `acted_in.movie_id` tham chiếu `movie.id`. Quan hệ nhiều-nhiều được biểu diễn qua bảng liên kết. Để tìm phim của một diễn viên, cơ sở dữ liệu kết hợp các bảng bằng phép `JOIN`:
+`acted_in.person_id` references `person.id`, and `acted_in.movie_id` references `movie.id`. A many-to-many relationship is represented via a join table. To find a given actor's movies, the database combines tables using `JOIN` operations:
 
 ~~~sql
 SELECT m.title
@@ -44,15 +44,15 @@ WHERE p.name = 'An'
 ORDER BY m.title;
 ~~~
 
-Mô hình quan hệ phù hợp khi dữ liệu có cấu trúc rõ, các quy tắc toàn vẹn cần được thể hiện chặt chẽ bằng khóa và ràng buộc, và ứng dụng thường truy vấn theo tập bản ghi hoặc tổng hợp trên nhiều bảng. SQL cung cấp hệ sinh thái phong phú cho báo cáo, thống kê và giao dịch.
+The relational model works well when data has a clear structure, integrity rules need to be strictly enforced via keys and constraints, and the application frequently queries sets of records or aggregates across multiple tables. SQL offers a rich ecosystem for reporting, analytics, and transactions.
 
-Khi câu hỏi cần đi qua nhiều tầng liên kết, truy vấn thường phải nối thêm bảng. Điều này không có nghĩa `JOIN` luôn chậm; hệ quản trị quan hệ có thể tối ưu phép nối rất tốt. Tuy nhiên, câu truy vấn và cấu trúc bảng có thể trở nên khó đọc, khó thay đổi khi đường đi qua dữ liệu ngày càng đa dạng hoặc có độ sâu thay đổi.
+When a question requires traversing multiple layers of links, queries often have to join additional tables. This does not mean `JOIN` is always slow; relational database engines can optimize joins very well. However, queries and table schemas can become hard to read and evolve as traversal paths become more varied or change in depth.
 
-### Mô hình tài liệu
+### Document Model
 
-Mô hình tài liệu lưu mỗi đối tượng dưới dạng một tài liệu, thường có cấu trúc gần với JSON. Các trường có thể chứa giá trị đơn, mảng hoặc tài liệu con. Thay vì chuẩn hóa mọi phần thành bảng riêng, ta có thể gom dữ liệu thường được đọc cùng nhau vào một tài liệu.
+The document model stores each object as a document, typically with a JSON-like structure. Fields can hold scalar values, arrays, or nested subdocuments. Rather than normalizing every part into separate tables, you can group data frequently read together into a single document.
 
-Ví dụ một tài liệu diễn viên có thể chứa danh sách vai diễn:
+For example, an actor document might embed a list of roles:
 
 ~~~json
 {
@@ -73,28 +73,28 @@ Ví dụ một tài liệu diễn viên có thể chứa danh sách vai diễn:
 }
 ~~~
 
-Nếu màn hình hồ sơ diễn viên thường hiển thị toàn bộ vai diễn, việc nhúng `actingCredits` vào tài liệu `person` có thể giúp đọc dữ liệu trong một lần truy vấn. Nhưng nếu thông tin phim được lưu lặp lại trong nhiều tài liệu diễn viên, khi tên phim thay đổi ứng dụng phải cập nhật nhiều nơi. Ta có thể thay phần nhúng bằng `movieId` tham chiếu đến tài liệu phim, nhưng khi đó việc lấy đầy đủ thông tin phim cần thêm một bước tra cứu hoặc phép kết hợp mà hệ quản trị tài liệu hỗ trợ.
+If an actor profile screen usually displays all acting roles, embedding `actingCredits` inside the `person` document can allow reading the data in a single query. However, if movie information is duplicated across many actor documents, changing a movie's title requires updating many places. You can replace the embedded data with a `movieId` referencing the movie document, but fetching complete movie details then requires an extra lookup or join operation supported by the document database.
 
-Vì vậy, mô hình tài liệu thường phát huy hiệu quả khi dữ liệu được truy cập theo từng aggregate hoặc tài liệu tương đối độc lập, cấu trúc thuộc tính có thể linh hoạt và các trường lồng nhau thường được đọc, ghi cùng nhau. Việc nhúng hay tham chiếu cần dựa trên cách ứng dụng truy cập dữ liệu, kích thước tài liệu và yêu cầu cập nhật.
+Therefore, the document model tends to shine when data is accessed by relatively independent aggregates or documents, attribute structures can vary, and nested fields are usually read and written together. Deciding between embedding and referencing should be based on application access patterns, document size, and update requirements.
 
-### Mô hình đồ thị
+### Graph Model
 
-Neo4j sử dụng mô hình property graph. Mô hình này có ba thành phần chính:
+Neo4j uses the property graph model. This model has three core components:
 
-- **Node** biểu diễn thực thể, chẳng hạn `Person` hoặc `Movie`.
-- **Relationship** biểu diễn liên kết có hướng và có kiểu giữa hai node, chẳng hạn `ACTED_IN`.
-- **Property** là các cặp tên và giá trị gắn trên node hoặc relationship.
+- **Node** represents an entity, such as `Person` or `Movie`.
+- **Relationship** represents a directed, typed link between two nodes, such as `ACTED_IN`.
+- **Property** consists of name-value pairs attached to a node or relationship.
 
-Cùng dữ liệu ví dụ trên có thể biểu diễn như sau:
+The same sample data above can be represented as follows:
 
 ~~~text
 (An:Person)-[:ACTED_IN {role: "Neo"}]->(TheMatrix:Movie)
 (An:Person)-[:ACTED_IN {role: "John Wick"}]->(JohnWick:Movie)
 ~~~
 
-`ACTED_IN` là một relationship thực sự trong đồ thị, không phải một cột chứa mã tham chiếu. Nó có kiểu, hướng và có thể mang thuộc tính như `role`. Nếu Bình cũng tham gia `The Matrix`, ta thêm một relationship từ node Bình đến node phim. Hai diễn viên có thể được xác định là từng cộng tác bằng cách tìm các đường đi qua node phim chung.
+`ACTED_IN` is an actual relationship in the graph, not a column holding a reference ID. It has a type, a direction, and can carry properties such as `role`. If Binh also acted in `The Matrix`, we add a relationship from Binh's node to the movie node. Two actors can be identified as having collaborated by finding paths through shared movie nodes.
 
-Truy vấn Cypher tìm phim của An có thể viết ngắn gọn theo mẫu đồ thị:
+A Cypher query to find An's movies can be written concisely following the graph pattern:
 
 ~~~cypher
 MATCH (p:Person {name: 'An'})-[:ACTED_IN]->(m:Movie)
@@ -102,7 +102,7 @@ RETURN m.title AS title
 ORDER BY title
 ~~~
 
-Cypher mô tả mẫu node và relationship cần khớp. Khi cần tìm người từng đóng chung với An, ta tiếp tục đi qua node phim:
+Cypher describes the pattern of nodes and relationships to match. When we need to find co-actors who worked with An, we continue traversing through the movie node:
 
 ~~~cypher
 MATCH (an:Person {name: 'An'})-[:ACTED_IN]->(m:Movie)<-[:ACTED_IN]-(colleague:Person)
@@ -111,46 +111,46 @@ RETURN DISTINCT colleague.name AS name
 ORDER BY name
 ~~~
 
-Đường đi trong truy vấn phản ánh trực tiếp ý nghĩa nghiệp vụ: An tham gia một phim, và một diễn viên khác cũng tham gia phim đó. Khi số bước quan hệ thay đổi, Cypher có thể biểu diễn việc duyệt nhiều bước bằng các mẫu đường đi phù hợp.
+The path in the query directly reflects the business meaning: An acted in a movie, and another actor also acted in that movie. When the number of relationship hops varies, Cypher can express multi-hop traversal using appropriate path patterns.
 
-## 2. Khác biệt cốt lõi giữa ba mô hình
+## 2. Core Differences Across the Three Models
 
-| Khía cạnh | Quan hệ | Tài liệu | Đồ thị |
+| Aspect | Relational | Document | Graph |
 |---|---|---|---|
-| Đơn vị lưu trữ chính | Hàng trong bảng | Tài liệu | Node và relationship |
-| Cách biểu diễn liên kết | Khóa ngoại và bảng liên kết | Nhúng tài liệu con hoặc lưu tham chiếu | Relationship có kiểu và hướng |
-| Truy vấn liên kết | `JOIN` giữa các bảng | Đọc trường lồng nhau, tra cứu hoặc kết hợp tài liệu | Khớp mẫu và duyệt đường đi |
-| Cấu trúc dữ liệu | Thường có schema rõ ràng | Linh hoạt theo từng tài liệu | Nhãn, kiểu relationship và property |
-| Trường hợp thường phù hợp | Giao dịch có cấu trúc, báo cáo, tổng hợp | Aggregate độc lập, dữ liệu lồng nhau, cấu trúc thay đổi | Quan hệ dày đặc, truy vấn nhiều bước, phân tích kết nối |
+| Primary storage unit | Row in a table | Document | Node and relationship |
+| Link representation | Foreign keys and join tables | Embedded subdocuments or stored references | Typed and directed relationships |
+| Querying links | `JOIN` across tables | Reading nested fields, lookups, or document joins | Pattern matching and path traversal |
+| Data structure | Usually explicit schema | Flexible per document | Labels, relationship types, and properties |
+| Typical best-fit use cases | Structured transactions, reporting, aggregations | Independent aggregates, nested data, evolving schemas | Dense relationships, multi-hop queries, connectivity analysis |
 
-Điểm khác biệt quan trọng nhất của đồ thị là relationship được lưu và xử lý như thành phần hạng nhất. Trong mô hình quan hệ, liên kết được thể hiện gián tiếp qua giá trị khóa và phép nối. Trong mô hình tài liệu, liên kết thường được thể hiện bằng cấu trúc nhúng hoặc tham chiếu. Trong mô hình đồ thị, đường nối giữa các thực thể là một phần trực tiếp của cấu trúc dữ liệu.
+The most important difference of a graph database is that relationships are stored and processed as first-class citizens. In the relational model, links are expressed indirectly through key values and joins. In the document model, links are typically expressed via embedded structures or references. In the graph model, connections between entities are a direct part of the data structure.
 
-Điều đó không làm cho đồ thị tự động nhanh hơn trong mọi tình huống. Một truy vấn lọc đơn giản trên một bảng có thể rất tự nhiên trong cơ sở dữ liệu quan hệ; đọc một tài liệu đã gom sẵn dữ liệu có thể rất hiệu quả trong cơ sở dữ liệu tài liệu. Lợi thế của đồ thị thường xuất hiện khi câu hỏi nghiệp vụ tập trung vào việc khám phá các mối liên hệ và đường đi qua nhiều thực thể.
+That does not make graphs automatically faster in every situation. A simple filter query on a single table can be very natural in a relational database; reading a pre-assembled document can be very efficient in a document database. The graph advantage typically appears when business questions focus on exploring relationships and paths across multiple entities.
 
-## 3. Chọn mô hình theo cách ứng dụng sử dụng dữ liệu
+## 3. Choosing a Model Based on How the Application Uses Data
 
-Không nên chọn cơ sở dữ liệu chỉ vì cấu trúc dữ liệu trông giống một sơ đồ. Hãy bắt đầu từ các thao tác đọc, ghi và quy tắc nghiệp vụ quan trọng nhất.
+Do not choose a database merely because the data structure looks like a diagram. Start from the most critical read operations, write operations, and business rules.
 
-**Chọn mô hình quan hệ khi** dữ liệu có cấu trúc ổn định, quan hệ và ràng buộc cần kiểm soát chặt, nhiều thao tác cập nhật cần giao dịch nhất quán, hoặc hệ thống thường chạy báo cáo và tổng hợp theo các chiều dữ liệu. Ví dụ điển hình là quản lý hóa đơn, thanh toán, tồn kho và các nghiệp vụ kế toán.
+**Choose the relational model when** data has a stable structure, relationships and constraints need strict enforcement, many update operations require consistent transactions, or the system frequently runs reports and aggregations across dimensions. Typical examples are invoicing, payments, inventory, and accounting workflows.
 
-**Chọn mô hình tài liệu khi** ứng dụng thường tải hoặc cập nhật một đối tượng cùng các phần dữ liệu con của nó; cấu trúc giữa các đối tượng có thể khác nhau; và các truy vấn chủ yếu tập trung trong phạm vi một tài liệu hoặc aggregate. Ví dụ có thể là hồ sơ cấu hình, nội dung bài viết, hoặc dữ liệu sản phẩm có thuộc tính thay đổi theo nhóm hàng.
+**Choose the document model when** the application routinely loads or updates an object along with its child data; structure can vary across objects; and queries focus mostly within the boundary of a single document or aggregate. Examples include configuration profiles, article content, or product catalog data whose attributes vary by category.
 
-**Chọn mô hình đồ thị khi** mối quan hệ giữa các thực thể là trọng tâm của nghiệp vụ, và ứng dụng thường xuyên hỏi về kết nối trực tiếp, kết nối gián tiếp, đường đi hoặc các cụm liên kết. Ví dụ gồm mạng xã hội, gợi ý sản phẩm dựa trên hành vi và quan hệ, quản lý mạng lưới cung ứng, phát hiện gian lận qua các tài khoản liên quan, hoặc quản lý phụ thuộc giữa dịch vụ.
+**Choose the graph model when** relationships between entities are central to the business, and the application frequently asks about direct connections, indirect connections, paths, or clusters of links. Examples include social networks, recommendations based on behavior and relationships, supply network management, fraud detection across connected accounts, or service dependency management.
 
-Một số câu hỏi giúp nhận diện bài toán có tính đồ thị:
+Several questions help identify whether a problem is graph-oriented:
 
-1. Người dùng có thường hỏi “A liên quan đến ai/cái gì?” thay vì chỉ hỏi “bản ghi A có giá trị nào?” không?
-2. Một kết quả có phụ thuộc vào nhiều bước liên kết, và số bước có thay đổi theo yêu cầu không?
-3. Relationship có ý nghĩa nghiệp vụ riêng, có thuộc tính, loại hoặc hướng cần truy vấn không?
-4. Những truy vấn quan trọng có thường xuyên tìm các thực thể chung, đường đi hoặc nhóm liên kết không?
+1. Do users frequently ask “Who/what is A connected to?” rather than only “What value does record A have?”
+2. Does a result depend on multiple hops of links, and does the number of hops vary by request?
+3. Do relationships carry their own business meaning, with properties, types, or directions that need to be queried?
+4. Do critical queries frequently look for shared entities, paths, or connected clusters?
 
-Nếu phần lớn câu trả lời là có, mô hình đồ thị đáng được đánh giá. Nếu quan hệ chỉ là vài khóa ngoại đơn giản và truy vấn chủ yếu đọc từng thực thể, mô hình quan hệ có thể đáp ứng gọn hơn. Nếu dữ liệu thường được đọc theo từng tài liệu độc lập, mô hình tài liệu có thể phù hợp hơn.
+If most answers are yes, the graph model is worth evaluating. If relationships are only a few simple foreign keys and queries mainly read individual entities, the relational model may be cleaner. If data is typically read as standalone documents, the document model may be a better fit.
 
-## 4. Spring Data Neo4j ánh xạ mô hình đồ thị vào Java
+## 4. Spring Data Neo4j Maps the Graph Model to Java
 
-Khi đã chọn Neo4j, Spring Data Neo4j (SDN) giúp ánh xạ node và relationship sang các lớp Java, đồng thời cung cấp repository và khả năng chạy Cypher. SDN không biến đồ thị thành các bảng quan hệ; các annotation mô tả cách đối tượng Java tương ứng với cấu trúc đồ thị.
+Once Neo4j is chosen, Spring Data Neo4j (SDN) helps map nodes and relationships to Java classes while providing repositories and Cypher execution capabilities. SDN does not turn the graph into relational tables; annotations describe how Java objects correspond to the graph structure.
 
-Ví dụ, một diễn viên có thể tham gia nhiều phim. Ta biểu diễn `Person` và `Movie` bằng node, còn `ActingCredit` là lớp mô tả relationship `ACTED_IN` có thêm thuộc tính `role`:
+For example, an actor can appear in many movies. We represent `Person` and `Movie` as nodes, while `ActingCredit` is a class describing the `ACTED_IN` relationship with an added `role` property:
 
 ~~~java
 @Node("Person")
@@ -186,18 +186,18 @@ public class ActingCredit {
 }
 ~~~
 
-Các annotation chính có ý nghĩa như sau:
+The main annotations mean:
 
-- `@Node` đánh dấu lớp được ánh xạ thành node; giá trị trong annotation là nhãn node.
-- `@Id` xác định trường định danh của entity; `@GeneratedValue` yêu cầu SDN tạo giá trị định danh theo cơ chế được cấu hình.
-- `@Relationship` khai báo kiểu và hướng relationship được ánh xạ vào thuộc tính của node.
-- `@RelationshipProperties` đánh dấu lớp mô tả relationship có thuộc tính riêng.
-- `@TargetNode` chỉ node ở đầu đích của relationship được mô tả.
-- `@RelationshipId` là định danh nội bộ mà SDN dùng để nhận diện relationship entity.
+- `@Node` marks a class mapped to a node; the value in the annotation is the node label.
+- `@Id` identifies the entity's identifier field; `@GeneratedValue` instructs SDN to generate identifier values using the configured mechanism.
+- `@Relationship` declares the relationship type and direction mapped to a field on the node.
+- `@RelationshipProperties` marks a class describing a relationship that carries its own properties.
+- `@TargetNode` points to the node at the target end of the described relationship.
+- `@RelationshipId` is the internal identifier SDN uses to recognize the relationship entity.
 
-Ví dụ trên tập trung minh họa cấu trúc ánh xạ; trong ứng dụng thực tế cần bổ sung constructor, getter/setter hoặc cơ chế truy cập phù hợp với cách tổ chức mã nguồn. Với định danh cần ổn định qua nhiều hệ thống hoặc lần xuất/nhập dữ liệu, hãy cân nhắc dùng mã định danh nghiệp vụ do ứng dụng quản lý thay vì phụ thuộc vào định danh nội bộ của cơ sở dữ liệu.
+The example above focuses on illustrating mapping structure; in real applications, add constructors, getters/setters, or accessors matching your codebase conventions. For identifiers that must remain stable across multiple systems or data exports/imports, consider using application-managed business identifiers rather than relying on database internal identifiers.
 
-Repository cho phép thực hiện các thao tác phổ biến và khai báo truy vấn Cypher khi cần mô tả rõ đường đi trong đồ thị:
+Repositories allow performing common operations and declaring Cypher queries when explicit graph path descriptions are needed:
 
 ~~~java
 public interface PersonRepository extends Neo4jRepository<Person, Long> {
@@ -212,9 +212,9 @@ public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ~~~
 
-Phương thức dẫn xuất như `findOneByName` phù hợp với truy vấn đơn giản theo thuộc tính. `@Query` hữu ích khi truy vấn phụ thuộc vào một mẫu relationship cụ thể, cần nhiều bước duyệt hoặc cần kiểm soát hình dạng kết quả. Tham số `$name` được truyền từ phương thức repository, giúp tách dữ liệu đầu vào khỏi chuỗi truy vấn.
+Derived methods such as `findOneByName` work well for simple property queries. `@Query` is useful when a query depends on a specific relationship pattern, requires multiple traversal hops, or needs control over the result shape. The `$name` parameter is passed from the repository method, keeping input data separate from the query string.
 
-Ở tầng dịch vụ, có thể gom nhiều thao tác đọc/ghi cần tính nhất quán vào một giao dịch Spring:
+At the service layer, multiple read/write operations requiring consistency can be grouped into a Spring transaction:
 
 ~~~java
 @Service
@@ -232,23 +232,23 @@ public class FilmographyService {
 }
 ~~~
 
-`@Transactional` cho phép Spring quản lý ranh giới giao dịch theo cấu hình Neo4j của ứng dụng. Khi một nghiệp vụ gồm nhiều thao tác cần thành công hoặc thất bại cùng nhau, hãy đặt ranh giới giao dịch ở tầng dịch vụ để thể hiện trọn vẹn nghiệp vụ. Với truy vấn chỉ đọc, có thể đánh dấu `readOnly = true` khi phù hợp với cấu hình và mục đích của thao tác.
+`@Transactional` lets Spring manage transaction boundaries according to the application's Neo4j configuration. When a business flow comprises multiple operations that must succeed or fail together, place the transaction boundary at the service layer to capture the full business operation. For read-only queries, `readOnly = true` can be specified when consistent with the configuration and intent of the operation.
 
-## 5. Lưu ý về hiệu năng và tính nhất quán
+## 5. Performance and Consistency Considerations
 
-Mô hình đồ thị giúp diễn đạt các đường đi tự nhiên, nhưng hiệu năng vẫn phụ thuộc vào cách thiết kế và truy vấn. Một số nguyên tắc thực tế:
+The graph model makes paths natural to express, yet performance still depends on how the model and queries are designed. Several practical guidelines:
 
-- **Định danh điểm bắt đầu hiệu quả.** Tạo index hoặc constraint cho các thuộc tính thường dùng để tìm node bắt đầu, chẳng hạn mã diễn viên hoặc email. Sau khi tìm được node bắt đầu, Neo4j có thể duyệt các relationship liên quan.
-- **Giới hạn phạm vi duyệt.** Chỉ khớp các kiểu relationship, nhãn và độ sâu cần thiết. Tránh truy vấn đường đi không giới hạn trên đồ thị lớn nếu nghiệp vụ không yêu cầu.
-- **Chú ý node có bậc kết nối rất cao.** Một node có hàng triệu relationship có thể làm truy vấn mở rộng quá nhiều nhánh. Hãy xem xét bộ lọc, hướng relationship, giới hạn độ sâu và cách chia nhỏ truy vấn.
-- **Chỉ tải dữ liệu cần dùng.** Ánh xạ một entity cùng nhiều relationship có thể tạo đồ thị đối tượng lớn. Với màn hình hoặc API chỉ cần vài trường, cân nhắc projection hoặc truy vấn Cypher trả về đúng dữ liệu cần thiết.
-- **Kiểm tra kế hoạch thực thi.** Dùng `EXPLAIN` để xem kế hoạch và `PROFILE` để đo các thao tác thực tế trên dữ liệu đại diện. Đánh giá bằng số lượng node/relationship được duyệt và thời gian thực thi, không chỉ bằng độ ngắn của câu Cypher.
-- **Đặt quy tắc toàn vẹn ở đúng nơi.** Dùng constraint của Neo4j cho các yêu cầu như tính duy nhất của mã nghiệp vụ; kiểm tra quy tắc nhiều thực thể hoặc quy tắc phức tạp ở tầng nghiệp vụ khi constraint không diễn đạt được.
+- **Identify starting points efficiently.** Create indexes or constraints for properties frequently used to look up start nodes, such as actor codes or emails. Once start nodes are found, Neo4j can traverse related relationships.
+- **Limit traversal scope.** Match only the relationship types, labels, and depths needed. Avoid unbounded path queries on large graphs unless the business logic requires them.
+- **Watch out for supernodes with very high degree.** A node with millions of relationships can cause a query to expand too many branches. Consider filters, relationship directions, depth limits, and breaking queries into smaller steps.
+- **Load only needed data.** Mapping an entity along with many relationships can build a large object graph. For screens or APIs that only need a few fields, consider projections or Cypher queries returning just the required data.
+- **Inspect execution plans.** Use `EXPLAIN` to view the plan and `PROFILE` to measure actual operations on representative data. Evaluate based on the number of nodes/relationships traversed and execution time, not just how short the Cypher query looks.
+- **Place integrity rules in the right layer.** Use Neo4j constraints for requirements such as business code uniqueness; validate multi-entity rules or complex rules in the business layer when constraints cannot express them.
 
-Trong hệ thống thực tế, các mô hình có thể cùng tồn tại. Một dịch vụ có thể dùng cơ sở dữ liệu quan hệ cho giao dịch tài chính, cơ sở dữ liệu tài liệu cho nội dung linh hoạt và Neo4j cho các truy vấn quan hệ nhiều bước. Cách kết hợp này làm tăng yêu cầu đồng bộ và vận hành dữ liệu, vì vậy chỉ nên áp dụng khi lợi ích truy vấn hoặc mô hình nghiệp vụ đủ rõ.
+In real systems, multiple models can coexist. One service might use a relational database for financial transactions, a document database for flexible content, and Neo4j for multi-hop relationship queries. This combination increases data synchronization and operational overhead, so it should only be adopted when the querying or domain-modeling benefits are sufficiently clear.
 
-## 6. Kết luận
+## 6. Conclusion
 
-Mô hình quan hệ tổ chức dữ liệu quanh bảng và khóa; mô hình tài liệu tổ chức dữ liệu quanh tài liệu hoặc aggregate; mô hình đồ thị tổ chức dữ liệu quanh node và relationship. Mỗi mô hình giải quyết tốt một nhóm kiểu truy cập khác nhau.
+The relational model organizes data around tables and keys; the document model organizes data around documents or aggregates; the graph model organizes data around nodes and relationships. Each model excels at solving a distinct group of access patterns.
 
-Với Spring Data Neo4j, hãy bắt đầu bằng việc xác định thực thể nào là node, mối liên kết nào cần trở thành relationship và thuộc tính nào thuộc về node hay relationship. Sau đó chọn repository cho thao tác đơn giản, dùng Cypher cho truy vấn đường đi cụ thể, quản lý giao dịch ở tầng dịch vụ và đo kế hoạch thực thi trên dữ liệu gần với thực tế. Cách tiếp cận này giúp mô hình đồ thị phản ánh đúng nghiệp vụ thay vì chỉ chuyển nguyên cấu trúc bảng hoặc tài liệu sang Neo4j.
+With Spring Data Neo4j, begin by identifying which entities are nodes, which connections should become relationships, and which attributes belong on nodes versus relationships. Then choose repositories for simple operations, use Cypher for explicit path queries, manage transactions at the service layer, and measure execution plans on realistic data. This approach ensures the graph model accurately reflects the business domain rather than simply copying a table or document structure verbatim into Neo4j.

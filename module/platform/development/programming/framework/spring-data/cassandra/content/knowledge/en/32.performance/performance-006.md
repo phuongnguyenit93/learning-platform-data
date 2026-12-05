@@ -1,19 +1,19 @@
-# Tái sử dụng prepared statement và kiểm tra thông tin định tuyến
+# Reusing Prepared Statements and Inspecting Routing Information
 
-Trong **SPRING_DATA_CASSANDRA**, chúng ta truy cập Apache Cassandra bằng entity mapping, repository, `CassandraTemplate` và truy vấn CQL. Để ứng dụng đạt hiệu năng tốt trên dữ liệu phân tán, tối ưu câu lệnh thôi chưa đủ: còn cần **tái sử dụng prepared statement**, **gắn đúng giá trị partition key**, để driver có thể **định tuyến truy vấn đến replica thích hợp**, đồng thời quan sát độ trễ và phân bố tải thực tế.
+In **SPRING_DATA_CASSANDRA**, we access Apache Cassandra through entity mapping, repositories, `CassandraTemplate`, and CQL queries. For an application to achieve strong performance on distributed data, optimizing statements alone is not enough: you must also **reuse prepared statements** and **bind complete partition key values** so the driver can **route queries to appropriate replicas**, while observing actual latency and load distribution.
 
-Bài học thuộc chương **Hiệu năng**, giải quyết hai câu hỏi thường bị xem nhẹ:
+This lesson belongs to the **Performance** chapter and addresses two frequently overlooked questions:
 
-1. Vì sao không nên tạo hàng nghìn biến thể CQL rồi `prepare` lại theo từng request?
-2. Làm thế nào xác định statement đã có đủ **thông tin định tuyến** (keyspace, routing key/token), thay vì chỉ thấy truy vấn trả kết quả đúng?
+1. Why should you avoid generating thousands of CQL variants and re-preparing them on every request?
+2. How can you verify that a statement actually carries sufficient **routing information** (keyspace, routing key/token), instead of assuming so just because the query returns correct results?
 
-Nội dung dùng **Spring Data Cassandra với Java Driver 4.x** làm nền, kết hợp thiết kế bảng theo truy vấn, partition key, consistency level và paging. Hành vi cụ thể có thể khác theo phiên bản Spring Data, Java driver và Apache Cassandra, nên cần đối chiếu với dependency đang chạy.
+The material uses **Spring Data Cassandra with Java Driver 4.x** as its foundation, combining query-driven table design, partition keys, consistency levels, and paging. Specific behavior can vary across Spring Data, Java Driver, and Apache Cassandra versions, so cross-check against your active dependencies.
 
-## 1. Tình huống thực tế: truy vấn đúng nhưng chậm không ổn định
+## 1. Realistic Scenario: A Correct Query with Unstable Latency
 
-Giả sử một hệ thống giám sát nhận nhiều bản ghi cảm biến mỗi giây. Trang chi tiết thiết bị thường xuyên hiển thị 100 phép đo mới nhất của một thiết bị trong một ngày.
+Suppose a monitoring system ingests many sensor readings per second. A device detail page frequently displays the 100 newest measurements for a device on a given day.
 
-Một cách viết dễ gặp:
+A common anti-pattern:
 
 ```java
 public List<Row> load(String tenantId, String sensorId, String day) {
@@ -26,26 +26,26 @@ public List<Row> load(String tenantId, String sensorId, String day) {
 }
 ```
 
-Đây là **ví dụ phản diện**: nó ghép dữ liệu đầu vào trực tiếp vào CQL, có rủi ro injection/lỗi quoting, tạo chuỗi truy vấn khác nhau và đọc không giới hạn số hàng. Nếu dữ liệu của mỗi partition tăng nhanh, `all()` còn có thể âm thầm kéo nhiều trang dữ liệu về bộ nhớ.
+This is an **anti-pattern**: it concatenates input directly into CQL, introduces injection/quoting risks, produces distinct query strings, and reads an unbounded number of rows. If data per partition grows quickly, `all()` can also silently pull many pages into memory.
 
-Cách tốt hơn là:
+A better approach is to:
 
-- Thiết kế bảng theo truy vấn cần phục vụ và giới hạn kích thước partition.
-- Viết CQL có **bind markers** (`?`), prepare ở nơi có vòng đời dài.
-- Mỗi request tạo `BoundStatement` mới, chỉ bind giá trị; đặt timeout, consistency level, page size theo yêu cầu.
-- Kiểm tra statement có routing key/token và keyspace phù hợp; xem phân bố coordinator, latency và số lần prepare ở cluster.
+- Design tables around the target query and bound partition sizes.
+- Write CQL with **bind markers** (`?`) and prepare it in a long-lived component.
+- Create a fresh `BoundStatement` per request, binding only values and setting timeouts, consistency levels, and page sizes as needed.
+- Verify the statement has a routing key/token and the right keyspace; inspect coordinator distribution, latency, and prepare counts on the cluster.
 
-Prepared statement và token-aware routing là **hai lớp tối ưu khác nhau nhưng phối hợp với nhau**: prepared giúp giảm công việc phân tích câu lệnh lặp lại, còn thông tin partition key giúp driver chọn coordinator phù hợp hơn.
+Prepared statements and token-aware routing are **two distinct optimization layers that complement each other**: prepared statements reduce repeated statement parsing work, while partition key metadata helps the driver pick a better coordinator.
 
-## 2. Ba khái niệm phải phân biệt
+## 2. Three Concepts to Distinguish
 
-| Khái niệm | Vai trò | Vòng đời nên dùng |
+| Concept | Role | Recommended Lifecycle |
 | --- | --- | --- |
-| `CqlSession` | Quản lý kết nối, metadata topology, load balancing và việc thực thi CQL. | Thường là bean singleton của ứng dụng, tái sử dụng xuyên request. |
-| `PreparedStatement` | Dạng đã được chuẩn bị của một **mẫu CQL cố định**, gồm metadata biến bind và kết quả cần thiết. | Prepare một lần cho mỗi mẫu truy vấn ổn định rồi dùng lại qua nhiều request. |
-| `BoundStatement` | Một lần sử dụng mẫu prepared với các **giá trị bind cụ thể** và execution options. | Tạo mới cho mỗi thao tác logic; có thể chia sẻ mẫu prepared, không chia sẻ giá trị giữa request. |
+| `CqlSession` | Manages connections, topology metadata, load balancing, and CQL execution. | Usually an application singleton bean reused across requests. |
+| `PreparedStatement` | Pre-processed representation of a **fixed CQL template**, holding bind-variable and result metadata. | Prepare once per stable query template and reuse across requests. |
+| `BoundStatement` | A single execution instance of a prepared template with **specific bound values** and execution options. | Create fresh per logical operation; share the prepared template, never share bound request values across requests. |
 
-Ví dụ hai truy vấn có mẫu giống nhau:
+Example of two queries sharing one template:
 
 ```sql
 SELECT measured_at, event_id, value
@@ -57,57 +57,57 @@ WHERE tenant_id = ?
 LIMIT ?;
 ```
 
-Request A bind `tenant_id=A`, `sensor_id=S1`; request B bind `tenant_id=A`, `sensor_id=S2`. **Cùng một `PreparedStatement`** có thể được dùng để tạo hai `BoundStatement` khác nhau.
+Request A binds `tenant_id=A`, `sensor_id=S1`; Request B binds `tenant_id=A`, `sensor_id=S2`. **The exact same `PreparedStatement`** creates two separate `BoundStatement` instances.
 
 ```mermaid
 flowchart TD
-    A[Khởi động ứng dụng / khởi tạo DAO] --> B[Session.prepare: CQL có bind markers]
-    B --> C[(PreparedStatement dùng chung)]
+    A[App startup / DAO initialization] --> B[Session.prepare: CQL with bind markers]
+    B --> C[(Shared PreparedStatement)]
     C --> D[Request 1: bind tenant A + sensor 1]
     C --> E[Request 2: bind tenant A + sensor 2]
     D --> F[BoundStatement 1]
     E --> G[BoundStatement 2]
-    F --> H[Driver tính routing key/token]
+    F --> H[Driver computes routing key/token]
     G --> H
     H --> I[Token-aware load balancing]
-    I --> J[(Replica Cassandra / coordinator)]
+    I --> J[(Cassandra replica / coordinator)]
 ```
 
-**Không hiểu nhầm:** `PreparedStatement` là object và metadata để thực thi CQL, không phải kết quả truy vấn được cache. Query A và B vẫn phải đọc dữ liệu Cassandra. Một statement được prepare thành công cũng **không** chứng minh cách đặt partition key hoặc truy vấn là hiệu quả.
+**Do not misunderstand:** A `PreparedStatement` is an execution handle and metadata object for CQL—not a cached query result. Queries A and B still read data from Cassandra. Successfully preparing a statement also **does not** prove your partition key choice or query design is efficient.
 
-## 3. Tại sao tái sử dụng prepared statement?
+## 3. Why Reuse Prepared Statements?
 
-### 3.1. Chi phí chuẩn bị câu lệnh
+### 3.1. Statement Preparation Overhead
 
-Khi chuẩn bị một CQL statement, driver và server xử lý mẫu truy vấn, kiểu bind variables, metadata bảng/cột và nhận diện các thông tin có thể dùng cho định tuyến. Cassandra quản lý các prepared statement phía server theo cơ chế và giới hạn của nó.
+When preparing a CQL statement, driver and server process the query template, bind-variable types, table/column metadata, and identify metadata usable for routing. Cassandra manages prepared statements server-side under its own cache mechanisms and limits.
 
-Nếu ứng dụng liên tục tạo mẫu CQL khác nhau hoặc cố prepare cùng một mẫu trong luồng request, ta có thể gặp:
+If an application keeps generating different CQL templates or repeatedly tries to prepare the same template on the request path, you may encounter:
 
-- Overhead khi tra cứu/chuẩn bị statement trong driver.
-- Traffic và CPU do các đợt `PREPARE` trên server, nhất là lúc cache lạnh, node mới xuất hiện hoặc statement bị evict.
-- Nhiều prepared statement khác nhau chỉ vì CQL gắn giá trị literal, không dùng bind markers.
-- Áp lực metadata/cache và thời gian khởi động sau khi cluster/restart hồi phục.
-- Độ trễ spike trên đường xử lý request nếu việc prepare chưa hoàn tất.
+- Driver-side lookup/preparation overhead.
+- Network traffic and CPU spikes from server-side `PREPARE` bursts, especially on cold caches, new nodes, or statement evictions.
+- Explosion of distinct prepared statements solely because literals were embedded instead of bind markers.
+- Metadata/cache pressure and slower warmup after cluster restarts or node recoveries.
+- Latency spikes on the request path when preparation has not finished.
 
-Java Driver 4 có cơ chế cache prepared statement và hỗ trợ tự prepare lại khi server báo chưa biết statement, với các chi tiết phụ thuộc cấu hình và phiên bản. Tuy nhiên, việc **quản lý số lượng mẫu CQL** và **tránh gọi `prepare` lặp không cần thiết trong code nghiệp vụ** vẫn là nguyên tắc tốt. Không nên khẳng định mọi lần gọi `session.prepare(...)` đều gửi thêm một request mạng: có thể gặp cache hit.
+Java Driver 4 caches prepared statements and supports automatic re-preparation if a server reports an unknown statement, with details depending on configuration and version. Even so, **bounding the number of CQL templates** and **avoiding redundant `prepare` calls in business code** remains good discipline. Never claim every `session.prepare(...)` call sends an extra network round-trip: a cache hit may occur.
 
-### 3.2. So sánh cách dùng
+### 3.2. Usage Pattern Comparison
 
-| Cách dùng | Vấn đề | Khuyến nghị |
+| Usage Pattern | Problem | Recommendation |
 | --- | --- | --- |
-| Ghép `WHERE id = 'giá trị'` thành CQL mới cho mỗi request | Mẫu truy vấn biến thiên, rủi ro injection, khó tận dụng prepared statement. | Dùng marker `?` và bind theo kiểu dữ liệu. |
-| Gọi `session.prepare(cql)` trong mỗi hàm xử lý request | Có thể có cache hit nhưng vẫn tăng đường đi xử lý và khó kiểm soát số mẫu. | Đặt `PreparedStatement` trong DAO/repository adapter có vòng đời dài. |
-| Tạo `CqlSession` cho từng request | Tốn tài nguyên kết nối, metadata và thread; phá khả năng tái sử dụng. | Dùng `CqlSession` được Spring quản lý. |
-| Giữ một `BoundStatement` rồi thay giá trị cho nhiều request | Dễ gây nhầm dữ liệu request và execution option; không đúng mô hình chia sẻ. | Chia sẻ `PreparedStatement`, tạo `BoundStatement` theo từng lần dùng. |
-| Tạo CQL thay đổi theo thứ tự cột, whitespace, `IN` list hay số lượng marker | Số mẫu/metadata tăng, cache hit giảm. | Chuẩn hóa các mẫu thực sự dùng, chỉ biến thiên dữ liệu bind. |
+| Building `WHERE id = 'value'` as fresh CQL per request | Variable query strings, injection risk, cannot reuse prepared statements effectively. | Use `?` markers and typed bindings. |
+| Calling `session.prepare(cql)` inside every request handler | May hit cache yet adds path overhead and obscures template growth. | Keep `PreparedStatement` fields inside long-lived DAOs/repository adapters. |
+| Creating a `CqlSession` per request | Wastes connections, metadata, and threads; breaks reuse. | Use the Spring-managed `CqlSession`. |
+| Keeping one `BoundStatement` and mutating values across requests | Risks mixing request data and execution options; violates sharing model. | Share `PreparedStatement`; create a `BoundStatement` per use. |
+| Varying CQL by column order, whitespace, `IN` list length, or marker count | Increases template/metadata count and lowers cache hit rate. | Standardize active templates so only bound values vary. |
 
-Prepared statement không khắc phục **hot partition**, bảng không đúng query pattern, full scan, tombstone nặng hay query xuyên nhiều partition. Những vấn đề đó phải giải quyết ở schema, truy vấn, TTL/compaction và phân phối khóa.
+Prepared statements do not cure **hot partitions**, tables misaligned with query patterns, full scans, heavy tombstones, or cross-partition scatter queries. Those must be fixed in schema, queries, TTL/compaction, and key distribution.
 
-## 4. Thiết kế bảng làm tiền đề cho routing
+## 4. Table Design as the Prerequisite for Routing
 
-Token-aware routing bắt đầu từ **partition key**, không phải từ tên repository hay loại annotation.
+Token-aware routing begins with the **partition key**, not with a repository name or annotation type.
 
-Giả sử hệ thống lưu phép đo theo tenant, sensor và ngày. Chọn phân vùng theo ba thuộc tính để các request cần xem cùng sensor/ngày vào cùng partition nhưng không để một sensor lưu toàn bộ lịch sử trong một partition vô hạn:
+Suppose a system stores measurements by tenant, sensor, and day. Partitioning by these three attributes routes queries for the same sensor/day to one partition while preventing a sensor from accumulating infinite history inside a single partition:
 
 ```sql
 CREATE TABLE measurements_by_sensor_day (
@@ -121,14 +121,14 @@ CREATE TABLE measurements_by_sensor_day (
 ) WITH CLUSTERING ORDER BY (measured_at DESC, event_id DESC);
 ```
 
-Cách đọc cấu trúc khóa:
+Reading the key structure:
 
-- **Partition key** là bộ ba `(tenant_id, sensor_id, event_day)`. Cùng một bộ ba giá trị đưa dữ liệu vào cùng partition logic.
-- **Clustering key** là `(measured_at, event_id)`, xác định thứ tự và tính duy nhất của hàng trong partition.
-- Truy vấn danh sách phép đo theo ngày cần cung cấp **đủ ba thành phần partition key**.
-- `event_day` là bucket giới hạn quy mô partition, nhưng nếu tốc độ ghi quá lớn trong ngày thì vẫn phải đánh giá chia nhỏ hơn theo giờ/shard phù hợp. Không được chia shard tùy tiện làm mất khả năng truy vấn mong muốn.
+- The **partition key** is the triple `(tenant_id, sensor_id, event_day)`. Any matching triple lands in the same logical partition.
+- The **clustering key** is `(measured_at, event_id)`, defining row ordering and uniqueness within that partition.
+- Queries listing daily measurements must supply **all three partition key components**.
+- `event_day` is a bucket bounding partition size, though if daily write rate grows too high you must evaluate finer bucketing by hour or sharding. Never shard arbitrarily in ways that break required query access.
 
-Truy vấn hợp với bảng:
+A matching query:
 
 ```sql
 SELECT measured_at, event_id, value
@@ -140,21 +140,21 @@ WHERE tenant_id = ?
 LIMIT ?;
 ```
 
-Các dấu `?` ở ba điều kiện đầu là **các giá trị partition key** mà driver có thể sử dụng để tính routing key. Giá trị `measured_at` và `LIMIT` là điều kiện/lựa chọn trong partition, **không quyết định token**. Thay thời gian hoặc limit không có nghĩa là di chuyển truy vấn sang một partition khác.
+The `?` markers in the first three predicates are the **partition key values** the driver can use to compute the routing key. `measured_at` and `LIMIT` filter or cap rows inside the partition—**they do not affect the token**. Changing the timestamp bound or limit does not move the query to a different partition.
 
-Ngược lại, nếu dùng truy vấn chỉ theo `sensor_id` khi bảng có partition key ba phần, truy vấn đó không còn phù hợp với cấu trúc khóa. Cassandra có thể từ chối CQL, hoặc truy vấn đòi hỏi cơ chế index/filtering không phù hợp mục tiêu. **Đừng thêm `ALLOW FILTERING` chỉ để câu lệnh chạy được:** routing key của bảng gốc vẫn không tự xuất hiện khi không biết đủ khóa.
+Conversely, querying by `sensor_id` alone against a three-part partition key no longer matches the key structure. Cassandra will either reject the CQL or require indexing/filtering incompatible with the goal. **Do not add `ALLOW FILTERING` just to force the statement to run:** a single-table routing key will not magically appear when part of the partition key is missing.
 
-### 4.1. Partition key khác với routing key
+### 4.1. Partition Key vs. Routing Key
 
-- **Partition key** là giá trị ở mức mô hình dữ liệu, ví dụ ba trường UUID–UUID–date.
-- **Routing key** là dạng byte được mã hóa theo quy tắc protocol/codec của partition key. Với khóa ghép, driver phải mã hóa từng thành phần theo đúng thứ tự và định dạng.
-- **Token** là giá trị sinh từ routing key qua partitioner của Cassandra; driver kết hợp token với metadata ring để xác định replica của partition.
+- **Partition key:** the logical data-model values, e.g., three fields (UUID, UUID, date).
+- **Routing key:** the byte buffer encoded according to the protocol/codec rules of the partition key. For composite keys, the driver encodes each component in exact schema order and format.
+- **Token:** the hash value derived from the routing key by Cassandra's partitioner; the driver combines the token with ring metadata to find the partition's replicas.
 
-Không nên tự nối chuỗi `tenantId + sensorId + date` rồi coi đó là routing key. Phép nối như vậy không tương đương cách codec Cassandra mã hóa khóa ghép.
+Never concatenate strings like `tenantId + sensorId + date` and treat that as a routing key. String concatenation does not match how Cassandra's codec encodes composite keys.
 
-## 5. Mẫu Java: prepare một lần, bind mỗi request
+## 5. Java Pattern: Prepare Once, Bind Per Request
 
-Ví dụ dưới dùng **Java 17, Java Driver 4.x**, `CqlSession` do Spring Boot/Spring Data Cassandra quản lý. Để tập trung vào việc kiểm tra routing metadata, lớp DAO dùng driver trực tiếp. Lớp này có thể sống cạnh `CassandraRepository` và `CassandraTemplate` trong cùng một ứng dụng.
+The example below uses **Java 17, Java Driver 4.x**, and a `CqlSession` managed by Spring Boot/Spring Data Cassandra. To focus on inspecting routing metadata, the DAO calls the driver directly. This class can coexist alongside `CassandraRepository` and `CassandraTemplate` in the same application.
 
 ```java
 package example.telemetry;
@@ -204,25 +204,25 @@ public class MeasurementReadDao {
         if (tenantId == null || sensorId == null
                 || eventDay == null || before == null) {
             throw new IllegalArgumentException(
-                    "Partition key và thời điểm lọc không được null");
+                    "Partition key and filter timestamp must not be null");
         }
         if (requestedLimit < 1 || requestedLimit > MAX_RESULTS) {
-            throw new IllegalArgumentException("Limit phải từ 1 đến 100");
+            throw new IllegalArgumentException("Limit must be between 1 and 100");
         }
 
-        // Mỗi request tạo BoundStatement riêng từ mẫu đã prepare.
+        // Each request creates its own BoundStatement from the prepared template.
         BoundStatement statement = selectMeasurements.bind(
                         tenantId, sensorId, eventDay, before, requestedLimit)
                 .setConsistencyLevel(DefaultConsistencyLevel.LOCAL_QUORUM)
                 .setPageSize(MAX_RESULTS)
                 .setIdempotent(true);
 
-        // Kiểm tra thông tin có thể phục vụ token-aware routing.
+        // Inspect metadata usable for token-aware routing.
         if (statement.getRoutingKey() == null) {
-            // Trong hệ thống thật, ghi metric/cảnh báo có kiểm soát;
-            // đừng log toàn bộ dữ liệu khóa chứa thông tin nhạy cảm.
+            // In a real system, record controlled metrics/alerts;
+            // do not log full key values containing sensitive data.
             throw new IllegalStateException(
-                    "Không suy ra được routing key cho truy vấn theo partition");
+                    "Could not derive routing key for partition-scoped query");
         }
 
         ResultSet resultSet = session.execute(statement);
@@ -243,141 +243,141 @@ public class MeasurementReadDao {
 }
 ```
 
-**Những điều ví dụ muốn chứng minh:**
+**What this example demonstrates:**
 
-1. `selectMeasurements` chỉ được prepare khi tạo DAO, không lặp trong `findBefore`.
-2. `PreparedStatement` là mẫu dùng chung; `bind(...)` tạo câu lệnh mang giá trị riêng của request.
-3. Thứ tự giá trị bind trùng với thứ tự `?` trong CQL: `tenant_id`, `sensor_id`, `event_day`, `measured_at`, `LIMIT`.
-4. Query đã ràng buộc đủ partition key, nên `getRoutingKey()` thường trả thông tin định tuyến hữu ích.
-5. `LOCAL_QUORUM` là ví dụ consistency cho một local data center đã được cấu hình đúng RF/topology. Nó không phải lựa chọn bắt buộc cho mọi sản phẩm.
-6. `setIdempotent(true)` chỉ phù hợp vì ví dụ là một truy vấn `SELECT` không có tác dụng phụ. **Không gắn cờ idempotent cho một mutation có thể tạo tác dụng phụ lặp** nếu chưa chứng minh an toàn retry.
-7. `LIMIT` tối đa 100 hạn chế kết quả. Trong ví dụ này, `ResultSet` được lặp hết vì số hàng đã giới hạn; ở truy vấn lớn cần phân trang chủ động để không kéo mọi trang vào bộ nhớ.
+1. `selectMeasurements` is prepared only when the DAO is constructed, never repeatedly inside `findBefore`.
+2. `PreparedStatement` is the shared template; `bind(...)` creates a statement carrying request-specific values.
+3. Bind parameter order matches `?` order in CQL: `tenant_id`, `sensor_id`, `event_day`, `measured_at`, `LIMIT`.
+4. The query constrains the full partition key, so `getRoutingKey()` normally yields valid routing information.
+5. `LOCAL_QUORUM` is a consistency example for a local datacenter configured with suitable RF/topology. It is not a mandatory choice for every product.
+6. `setIdempotent(true)` fits only because this example is a side-effect-free `SELECT` query. **Never mark a mutation as idempotent if retries could cause duplicate side effects** unless retry safety has been proven.
+7. `LIMIT` of at most 100 bounds results. Here iterating `ResultSet` is safe because row count is capped; for large queries, paginate explicitly instead of pulling all pages into memory.
 
-**Điều kiện triển khai:** Keyspace và table phải tồn tại trước khi constructor chạy `session.prepare`. Nếu schema chỉ được tạo sau khi context khởi động, hãy thay đổi thứ tự migration/khởi tạo bean; không giải quyết bằng cách âm thầm tạo table trong mỗi request. Nếu dùng hơn một keyspace hoặc tên bảng fully qualified, cũng phải bảo đảm metadata keyspace khớp query đang prepare.
+**Deployment prerequisite:** Keyspace and table must exist before the constructor calls `session.prepare`. If schema is created only after application context startup, adjust migration/bean initialization order; never work around it by silently creating tables on every request. When using multiple keyspaces or fully qualified table names, also ensure keyspace metadata matches the query being prepared.
 
-### 5.1. Vì sao không dùng `BoundStatement` dạng singleton?
+### 5.1. Why Not Use a Singleton `BoundStatement`?
 
-Ở Java Driver 4, statement API cung cấp các thao tác trả về statement đã cấu hình mới; cách an toàn và dễ suy luận là tạo một `BoundStatement` cho mỗi thao tác, áp dụng giá trị và options, rồi gọi `session.execute`. Không đưa `BoundStatement` chứa dữ liệu request A vào biến field để request B tiếp tục dùng.
+In Java Driver 4, statement APIs return configured statement instances; the safe and predictable pattern is creating a `BoundStatement` per operation, applying values and options, and passing it to `session.execute`. Never store a `BoundStatement` holding Request A's values in a field for Request B to reuse.
 
 ```java
-// Nên làm: cùng một PreparedStatement, các lần bind độc lập.
+// Recommended: one PreparedStatement, independent bind calls.
 BoundStatement a = prepared.bind(tenantA, sensorA, day, beforeA, 50);
 BoundStatement b = prepared.bind(tenantB, sensorB, day, beforeB, 50);
 
-// Không nên: giữ một bound statement ở field rồi tái sử dụng
-// với các giá trị logic khác nhau xuyên nhiều request.
+// Not recommended: storing a BoundStatement in a field and reusing it
+// with different logical values across multiple requests.
 ```
 
-Việc prepare ở constructor minh họa vòng đời. Trong ứng dụng có migration dài hoặc container lifecycle phức tạp, có thể prepare ở một giai đoạn khởi tạo có kiểm soát sau khi schema sẵn sàng; vẫn phải tránh khởi tạo lặp theo request.
+Preparing in the constructor illustrates lifecycle scoping. In apps with lengthy migrations or complex container lifecycles, prepare in a controlled initialization phase after schema readiness; still avoid per-request preparation.
 
-## 6. Kiểm tra thông tin định tuyến: cần nhìn những gì?
+## 6. Inspecting Routing Information: What to Look For
 
-**Token-aware load balancing** là một khả năng của Java driver: khi biết routing key/token, driver có thể ưu tiên replica thích hợp làm coordinator cho truy vấn, kết hợp với load-balancing policy và trạng thái các node. Driver **không gửi lệnh CQL thẳng vào một hàng cụ thể**; Cassandra vẫn xử lý request qua coordinator.
+**Token-aware load balancing** is a Java Driver capability: when the routing key/token is known, the driver can prioritize appropriate replicas as the query coordinator, working alongside the load-balancing policy and node health. The driver **does not bypass coordinators to read a row directly from disk**; Cassandra still processes requests via a coordinator.
 
-| Thông tin | Để làm gì? | Kiểm tra ra sao? |
+| Information | Why Check It? | How to Verify? |
 | --- | --- | --- |
-| Keyspace của statement | Chọn đúng replication metadata và token map. | Xác nhận keyspace được cấu hình và query không bị thực thi nhầm keyspace. |
-| Routing key | Xác định partition logic từ giá trị bind. | Kiểm tra `BoundStatement.getRoutingKey()` khác `null` khi truy vấn được kỳ vọng là single-partition. |
-| Routing token | Xác định vị trí khóa trên token ring. | Dùng API/token metadata phù hợp với phiên bản driver; tránh tự băm chuỗi khóa. |
-| Local data center | Chọn node theo chính sách locality. | Kiểm tra `basic.load-balancing-policy.local-datacenter` / cách Boot cấp cấu hình tương đương. |
-| Query plan / coordinator | Biết request thực tế được giao cho node nào. | Kết hợp driver metrics, request tracing hoặc observability đang triển khai. |
-| Partition key đầy đủ | Cho phép driver suy ra routing key với prepared statement. | Đối chiếu schema, marker và các giá trị bind. |
-| Consistency và paging | Quy định replica phản hồi và số lượng row lấy mỗi page. | Kiểm tra execution options và đặc tính workload, không suy luận từ routing key. |
+| Statement keyspace | Selects the right replication metadata and token map. | Confirm configured keyspace and verify queries do not execute against the wrong keyspace. |
+| Routing key | Identifies the logical partition from bound values. | Assert `BoundStatement.getRoutingKey()` is non-null for queries expected to hit a single partition. |
+| Routing token | Locates the key on the token ring. | Use version-appropriate driver token/metadata APIs; avoid hashing key strings yourself. |
+| Local datacenter | Picks nodes according to locality policy. | Check `basic.load-balancing-policy.local-datacenter` / equivalent Spring Boot properties. |
+| Query plan / coordinator | Shows which node actually coordinates requests. | Combine driver metrics, request tracing, or active observability. |
+| Complete partition key | Enables the driver to derive routing keys on prepared statements. | Cross-check schema, markers, and bound values. |
+| Consistency and paging | Governs replica acknowledgment and rows fetched per page. | Check execution options and workload traits rather than inferring from routing keys. |
 
-### 6.1. Cách driver biết partition key của prepared query
+### 6.1. How the Driver Knows the Partition Key of a Prepared Query
 
-Với prepared CQL, server cung cấp metadata của các bind markers. Khi câu lệnh có các marker xác định partition key, driver có thể tính routing key từ chính các giá trị đã bind.
+For prepared CQL, the server returns metadata describing bind markers. When the statement includes markers for every partition key column, the driver can compute the routing key directly from the bound values.
 
-Trong truy vấn ví dụ:
+In our example query:
 
 ```text
 WHERE tenant_id = ?     -- partition key component 1
   AND sensor_id = ?     -- partition key component 2
   AND event_day = ?     -- partition key component 3
-  AND measured_at < ?   -- clustering range; không tham gia token
-LIMIT ?                 -- giới hạn số hàng; không tham gia token
+  AND measured_at < ?   -- clustering range; does not contribute to token
+LIMIT ?                 -- row limit; does not contribute to token
 ```
 
-Nếu điều kiện không cung cấp đủ partition key, hoặc CQL/metadata không cho phép driver xác định một partition duy nhất, driver có thể **không suy ra routing key**. Khi đó load-balancing policy thường chọn coordinator theo các tiêu chí chung thay vì ưu tiên replica dựa trên token.
+If predicates omit part of the partition key, or CQL/metadata prevents resolving a single partition, the driver may **fail to derive a routing key**. Load-balancing policy then falls back to general node selection instead of token-based replica preference.
 
-**Không đồng nhất “không có routing key” với “CQL nhất định sai”.** Có những request đọc metadata hoặc truy vấn nhiều partition vốn không có một routing key duy nhất. Điều đáng cảnh báo là **mất routing key ở một truy vấn vốn được thiết kế để truy cập một partition**.
+**Do not equate "no routing key" with "invalid CQL."** Metadata reads or multi-partition queries naturally have no single routing key. What warrants investigation is **losing the routing key on a query designed to hit a single partition**.
 
-### 6.2. Routing key có thể xuất hiện nhưng truy vấn vẫn chậm
+### 6.2. A Query Can Have a Routing Key and Still Be Slow
 
-Routing key giúp chọn coordinator tốt hơn, song nó không làm biến mất các nguyên nhân sau:
+A routing key improves coordinator selection, yet it cannot eliminate these bottlenecks:
 
-- Một partition quá lớn hoặc trở thành **hot partition**.
-- Tồn tại nhiều tombstone do TTL/xóa dữ liệu, khiến đọc tốn công.
-- Query buộc lọc nhiều hàng trong partition trước khi trả kết quả.
-- Consistency level đòi hỏi nhiều replica chậm; node gặp GC, disk I/O hoặc network congestion.
-- Ứng dụng kéo nhiều trang hoặc tất cả hàng qua `all()`.
-- Contention do lightweight transaction (LWT) hoặc số request đồng thời vượt khả năng cluster.
-- Bảng bị thiết kế khác với query pattern thực tế.
+- An oversized partition or **hot partition**.
+- Heavy tombstones from TTLs/deletes inflating read scans.
+- Queries filtering out many rows within a partition before returning results.
+- High consistency levels waiting on slow replicas; nodes suffering GC, disk I/O, or network congestion.
+- Code pulling many pages or draining everything via `all()`.
+- Contention from lightweight transactions (LWT) or concurrency exceeding cluster capacity.
+- Table schemas mismatched with real query patterns.
 
-Đừng coi “`getRoutingKey() != null`” là một KPI hiệu năng đầy đủ. Đó là **điều kiện hữu ích để điều tra routing**, còn hiệu năng phải đo trên tải và topology thực.
+Never treat "`getRoutingKey() != null`" as a complete performance KPI. It is a **useful routing diagnostic**, whereas real performance must be measured under realistic load and topology.
 
-### 6.3. Token-aware không bảo đảm coordinator luôn là replica
+### 6.3. Token Awareness Does Not Guarantee the Coordinator Is Always a Replica
 
-Chính sách load balancing còn xét data center, trạng thái node, khả năng kết nối, các request đang chờ, failover/retry và phiên bản driver. Khi replica không phù hợp hoặc không sẵn sàng, driver có thể chọn coordinator khác. Một request thực tế có thể đi đến node không phải replica gần nhất; vì thế việc kiểm tra một lần không đủ để kết luận tất cả request đều được local-token routing.
+Load-balancing policies also weigh datacenter locality, node health, connection availability, in-flight queues, failovers/retries, and driver version. When preferred replicas are unhealthy or unavailable, the driver picks another coordinator. A real request may land on a non-replica coordinator; checking a single request does not prove all traffic uses local-token routing.
 
-Thực hành tốt là đo **phân bố coordinator và độ trễ theo node** cùng với token/routing metadata ở môi trường có topology gần production. Nếu token awareness hoạt động mà hầu hết request vẫn dồn vào một node, có thể dữ liệu thật có hot partition hoặc policy/cluster topology có vấn đề.
+Best practice is measuring **per-node coordinator distribution and latency** alongside token/routing metadata in a near-production topology. If token awareness is active yet most requests still funnel into one node, suspect a hot partition in real data or a policy/cluster topology issue.
 
-## 7. Những nguyên nhân thường làm mất hoặc sai thông tin định tuyến
+## 7. Common Causes of Missing or Incorrect Routing Info
 
-### 7.1. Không bind đủ thành phần partition key
+### 7.1. Failing to Bind All Partition Key Components
 
-Với bảng:
+For the table:
 
 ```sql
 PRIMARY KEY ((tenant_id, sensor_id, event_day), measured_at, event_id)
 ```
 
-Chỉ `tenant_id` và `sensor_id` không xác định được partition. Driver không thể suy ra routing key đơn nhất từ hai giá trị này, và nhiều CQL thiếu khóa sẽ bị Cassandra từ chối. Hãy thiết kế bảng truy vấn khác nếu cần tra cứu toàn bộ ngày của một sensor.
+Supplying only `tenant_id` and `sensor_id` does not identify a partition. The driver cannot derive a unique routing key from two fields, and Cassandra rejects most CQL missing key components. Design a separate query table if you need to query across all days for a sensor.
 
-### 7.2. Query thay đổi liên tục
+### 7.2. Constantly Changing Query Shapes
 
-Một số đội phát triển xây dựng CQL bằng cách nối điều kiện tuỳ ý:
+Some teams build CQL dynamically by concatenating arbitrary clauses:
 
 ```java
-// Ví dụ phản diện: mỗi tổ hợp điều kiện/sắp xếp có thể tạo mẫu khác nhau.
+// Anti-pattern: every filter/sort combination can create a distinct template.
 String cql = "SELECT * FROM measurements_by_sensor_day WHERE "
         + dynamicWhere + " ORDER BY " + dynamicOrder;
 PreparedStatement ps = session.prepare(cql);
 ```
 
-Bind markers chỉ thay được **giá trị**, không thay tên bảng, cột hoặc cấu trúc `ORDER BY`. Nếu ứng dụng thực sự có nhiều hình dạng query, hãy thiết kế số lượng mẫu hữu hạn phù hợp query pattern và tránh tạo CQL từ chuỗi không kiểm soát. Với Cassandra, mỗi query pattern mới đôi khi cần một **bảng chuyên cho truy vấn**, chứ không chỉ một chuỗi `WHERE` dài hơn.
+Bind markers replace **values**, not table names, column names, or `ORDER BY` structure. If an application genuinely needs several query shapes, define a bounded set of templates matching valid access patterns instead of assembling uncontrolled CQL strings. In Cassandra, a new query pattern often calls for a **query-specific table**, not a longer dynamic `WHERE` clause.
 
-### 7.3. Nhiều partition trong một request
+### 7.3. Multiple Partitions in One Request
 
-Truy vấn dùng `IN` trên partition key hoặc thực hiện thao tác qua nhiều partition không thể được xem như một query đơn partition. Khả năng suy ra routing token và hiệu quả token-aware routing có thể khác theo hình dạng truy vấn và phiên bản driver. Không ép gán một token của phần tử đầu rồi giả định điều đó tối ưu cho toàn bộ kết quả.
+Queries using `IN` on a partition key or spanning multiple partitions cannot be treated as single-partition queries. Routing-token derivation and token-aware routing effectiveness vary by query shape and driver version. Never bind only the first element's token and assume it optimizes the entire result.
 
-Khi cần đọc nhiều partition, cân nhắc nhiều truy vấn có giới hạn concurrency, chia batch nghiệp vụ, hoặc thiết kế bảng tổng hợp theo query pattern. Đo số partition truy cập và tổng dữ liệu thực tế, không chỉ thời gian CPU tạo statement.
+When reading multiple partitions is required, consider bounded-concurrency individual queries, business batching, or a dedicated summary table tailored to the query pattern. Measure partitions touched and total bytes transferred—not just CPU spent building statements.
 
-### 7.4. Nhầm keyspace
+### 7.4. Keyspace Mismatch
 
-Chuỗi `SELECT ... FROM measurements_by_sensor_day` phụ thuộc keyspace mặc định của session hoặc ngữ cảnh thực thi. Nếu query được prepare trên keyspace khác với keyspace ứng dụng kỳ vọng, metadata/routing có thể không khớp với bảng thực. Khi có nhiều keyspace, dùng định danh fully qualified hoặc cấu hình session/keyspace một cách nhất quán; không dựa vào `USE` thay đổi ngữ cảnh dùng chung giữa request.
+A query like `SELECT ... FROM measurements_by_sensor_day` relies on the session's default keyspace or execution context. If prepared against a different keyspace than expected, metadata and routing may not align with the real table. When working across multiple keyspaces, use fully qualified identifiers or consistent session/keyspace configuration; never rely on `USE` mutating shared session state across concurrent requests.
 
-### 7.5. Bind sai kiểu hoặc vị trí
+### 7.5. Wrong Bind Type or Parameter Position
 
-`tenant_id` kiểu UUID, `event_day` kiểu `date`. Bind chuỗi text vào vị trí UUID hoặc đảo `tenant_id` với `sensor_id` đều có thể gây lỗi hoặc truy vấn sai. Trường hợp hai cột cùng UUID đặc biệt nguy hiểm vì mã vẫn chạy được.
+`tenant_id` is a UUID and `event_day` is a `date`. Binding a text string into a UUID slot or swapping `tenant_id` and `sensor_id` causes errors or wrong results. Swapping two UUID columns is particularly dangerous because the code still executes cleanly.
 
-Việc đặt tên marker (`:tenantId` trong cú pháp CQL hỗ trợ) và bind theo tên có thể giảm rủi ro nhầm vị trí trong một số mẫu truy vấn; bất kể cách bind nào, cần kiểm thử rằng giá trị đầu vào được gắn đúng cột. Không tự dựa vào thứ tự field trong entity Java để suy thứ tự bind của một câu CQL riêng.
+Named bind markers (`:tenantId` in supported CQL syntax) and bind-by-name can reduce positional mix-ups in some templates; regardless of binding style, write tests verifying inputs map to the intended columns. Never infer bind order of a custom CQL query from Java entity field order.
 
-## 8. Tích hợp với Spring Data Cassandra: repository và template
+## 8. Integrating with Spring Data Cassandra: Repositories and Templates
 
-Ứng dụng thường không viết trực tiếp DAO bằng driver cho mọi truy vấn. Spring Data Cassandra cung cấp ba cấp độ làm việc:
+Applications rarely write direct driver DAOs for every query. Spring Data Cassandra offers three layers:
 
-| API | Dùng khi nào | Điều nên kiểm tra |
+| API | When to Use | What to Verify |
 | --- | --- | --- |
-| `CassandraRepository` | CRUD, query method và `@Query` theo mô hình entity. | CQL cuối cùng có dùng khóa đúng không, phân trang hợp lý không, framework có đang prepare/cache theo đường này không. |
-| `CassandraTemplate` | Thao tác với entity, Criteria/Query và dữ liệu động trong phạm vi Spring Data. | CQL được sinh ra, keyspace, conversion, query options, số request. |
-| `CqlSession` + `PreparedStatement` | Cần kiểm soát một mẫu CQL cụ thể, execution options và quan sát routing metadata ở tầng driver. | Vòng đời prepared, bind variables, routing key/token, retry, CL, page size. |
+| `CassandraRepository` | CRUD, derived query methods, and `@Query` on entities. | Whether generated CQL uses full keys, paginates sensibly, and prepares/caches along that path. |
+| `CassandraTemplate` | Entity operations, Criteria/Query, and dynamic operations within Spring Data. | Generated CQL, keyspace, conversion cost, query options, and request count. |
+| `CqlSession` + `PreparedStatement` | Fine-grained control over a specific CQL template, execution options, and driver routing metadata. | Prepared lifecycle, bind variables, routing key/token, retries, CL, and page size. |
 
-Đừng giả định mọi thao tác của repository/template luôn dùng một `PreparedStatement` giống nhau qua mọi phiên bản Spring Data. Đường thực thi và khả năng dùng prepared statement tùy API, cấu hình và version; hãy quan sát/kiểm tra trên dependency thực. Cũng không cần thay mọi repository bằng `CqlSession` chỉ vì lo hiệu năng: nên bắt đầu từ query nóng đã được đo.
+Do not assume every repository/template operation uses an identical `PreparedStatement` flow across all Spring Data versions. Execution paths and statement preparation depend on API, configuration, and version; verify against your actual dependencies. Nor do you need to rewrite every repository using `CqlSession` out of premature performance fear: start with measured hot queries.
 
-### 8.1. Repository theo khóa truy vấn
+### 8.1. Partition-Aligned Repository Entity
 
-Ví dụ entity có composite key đúng với partition:
+Example entity with a composite key matching the partition:
 
 ```java
 @Table("measurements_by_sensor_day")
@@ -432,100 +432,100 @@ public interface MeasurementRepository
 }
 ```
 
-Đây là bản rút gọn để thấy rõ annotation mapping; import từ `org.springframework.data.cassandra.core.mapping` và các kiểu Java tương ứng, cùng `CassandraRepository`. Trong dự án thật phải cấu hình constructor, `equals/hashCode` và mapping phù hợp với thư viện/version. Đặc biệt, nếu clustering order vật lý được tạo bằng CQL, đảm bảo entity key metadata và schema nhất quán.
+This is abbreviated to highlight mapping annotations; add imports from `org.springframework.data.cassandra.core.mapping`, standard Java types, and `CassandraRepository`. In real projects, define constructors, `equals/hashCode`, and version-appropriate mapping. In particular, if physical clustering order is defined in CQL, keep entity key metadata aligned with the schema.
 
-Một repository có thể cho cảm giác “mọi thứ đều là object”, nhưng CQL và partition key không mất đi. Với dữ liệu lớn, một truy vấn thiếu partition key vẫn bị Cassandra xử lý theo khả năng thật của cluster.
+A repository makes everything look like Java objects, yet CQL and partition keys still govern execution underneath. At scale, a query missing its partition key still hits Cassandra's real cluster limits.
 
-### 8.2. Đo hiệu năng ở tầng driver ngay cả khi gọi qua Spring Data
+### 8.2. Measuring at the Driver Layer Even Through Spring Data
 
-Nếu dùng repository/template, hãy bật observability phù hợp và so sánh:
+When using repositories/templates, enable suitable observability and track:
 
-- Số lệnh `PREPARE` phát sinh theo thời gian.
-- Thời gian khởi tạo session và thời điểm query bắt đầu chạy.
-- Mức sử dụng connection và số request đồng thời.
-- Request latency p50/p95/p99 theo query pattern.
-- Phân bố coordinator, host errors, retries, timeouts và speculative executions.
-- Request rate theo partition key/nhóm partition key sau khi ẩn hoặc tổng hợp thông tin nhạy cảm.
+- `PREPARE` operations over time.
+- Session initialization duration and when queries begin running.
+- Connection utilization and concurrent in-flight requests.
+- `p50/p95/p99` request latency per query shape.
+- Coordinator distribution, host errors, retries, timeouts, and speculative executions.
+- Request rate by partition key or key group after anonymizing or aggregating sensitive identifiers.
 
-Log mọi bind value ở production có thể gây lộ định danh tenant/user và tạo lượng log rất lớn. Ưu tiên **query shape**, metric tổng hợp và sampling có giới hạn.
+Logging every bound value in production risks exposing tenant/user identifiers and floods log volume. Prefer **query shapes**, aggregated metrics, and bounded sampling.
 
-## 9. Prepared statement, retry, schema và vòng đời cluster
+## 9. Prepared Statements, Retries, Schema, and Cluster Lifecycle
 
-### 9.1. Node mới, restart và lỗi `UNPREPARED`
+### 9.1. New Nodes, Restarts, and `UNPREPARED` Errors
 
-Prepared metadata tồn tại ở cả client và server theo cơ chế cache/chuẩn bị. Khi node được khởi động lại, statement chưa tồn tại trên server đó hoặc metadata đã bị thay đổi. Java Driver thường có khả năng tự reprepare theo cấu hình/phiên bản.
+Prepared metadata lives in caches on both client and server. When a node restarts, that server no longer has the prepared statement or metadata may have changed. The Java Driver generally handles automatic re-preparation depending on configuration and version.
 
-Điều này dẫn đến hai hệ quả:
+Two consequences follow:
 
-1. Một đối tượng `PreparedStatement` ở ứng dụng vẫn có thể được tái sử dụng trong suốt vòng đời session; nhưng một node mới có thể phải chuẩn bị lại phía server.
-2. Sau failover, deploy hoặc thay đổi schema, latency tạm thời và số lần prepare có thể tăng. Cần theo dõi thay vì kết luận “đã cache từ lúc khởi động nên sẽ không bao giờ prepare nữa”.
+1. An application-side `PreparedStatement` instance remains reusable throughout the session lifecycle, while a freshly started node may need to re-prepare it server-side.
+2. After failovers, deployments, or schema changes, latency and prepare counts can spike temporarily. Monitor them instead of assuming "it was cached at startup so it will never prepare again."
 
-Không đưa hàng nghìn `prepare` đồng loạt vào startup nếu không cần thiết. Với các query nóng, có thể warm up có kiểm soát, nhưng phải cân bằng thời gian khởi động, bộ nhớ/cache và tần suất sử dụng thực tế.
+Avoid flooding startup with thousands of unnecessary `prepare` calls. For hot queries, controlled warm-up can help, balanced against startup time, cache memory, and real usage frequency.
 
-### 9.2. Thay đổi schema có thể làm metadata cũ không còn phù hợp
+### 9.2. Schema Changes Can Invalidate Older Metadata
 
-Khi đổi tên cột, kiểu dữ liệu, partition key hoặc bảng, một prepared statement được tạo trên schema cũ có thể bị từ chối hoặc không còn đúng với metadata mới. Quy trình deploy cần quản lý migration, version tương thích và thời điểm khởi tạo prepared statements.
+Renaming columns, changing data types, altering partition keys, or modifying tables can make previously prepared statements fail or go stale against new metadata. Deployment pipelines must manage migrations, compatible versions, and when prepared statements are initialized.
 
-Không dùng “reprepare tự động” để che giấu migration phá vỡ hợp đồng giữa code và schema. Hãy test CQL và mapping với đúng schema của phiên bản đang triển khai.
+Do not rely on "automatic re-prepare" to mask breaking schema-to-code migrations. Test CQL and mappings against the exact schema of the release being deployed.
 
-### 9.3. Đừng tạo ra quá nhiều mẫu truy vấn
+### 9.3. Do Not Create Too Many Query Templates
 
-Một câu query chuẩn bị cho mọi `tenant_id` và `sensor_id` tốt hơn hàng nghìn câu với literal khác nhau. Nhưng cũng không nên biến toàn bộ ứng dụng thành hàng vạn prepared statements “đề phòng sẽ dùng”.
+One prepared query parameterized for all `tenant_id` and `sensor_id` values is far better than thousands of queries with embedded literals. Yet you should not pre-register tens of thousands of prepared statements "just in case."
 
-Nên có **bộ mẫu CQL có giới hạn** theo use case. Xem lại nếu số mẫu tăng nhanh khi thêm bộ lọc động, bucket, bảng theo tháng hoặc các biến thể `IN`. Số lượng prepared statement và chi phí bộ nhớ không phải vô hạn.
+Maintain a **bounded set of CQL templates** per use case. Re-examine your design if template counts grow rapidly from dynamic filters, buckets, monthly tables, or varying `IN` lists. Prepared statement caches and memory are finite.
 
-## 10. Prepared statement không thay consistency level và paging
+## 10. Prepared Statements Do Not Replace Consistency Level and Paging
 
-### 10.1. Consistency level
+### 10.1. Consistency Level
 
-Prepared statement quyết định cách driver/server xử lý một **mẫu CQL**, còn consistency level quyết định điều kiện phản hồi replica.
+A prepared statement governs how driver and server handle a **CQL template**, whereas consistency level governs replica response requirements.
 
-Ví dụ query đọc dùng:
+Example read query setting consistency:
 
 ```java
 BoundStatement statement = prepared.bind(tenantId, sensorId, day, before, 100)
         .setConsistencyLevel(DefaultConsistencyLevel.LOCAL_QUORUM);
 ```
 
-`LOCAL_QUORUM` có thể phù hợp với replica factor và yêu cầu đọc ở local DC nhất định, nhưng tăng yêu cầu số replica phản hồi so với `LOCAL_ONE`. Nếu câu query nóng bị chậm, không nên tự giảm CL để “tăng tốc” trước khi hiểu yêu cầu nhất quán của sản phẩm. Ngược lại, tăng CL không biến một thao tác thành transaction hoặc sửa được hot partition.
+`LOCAL_QUORUM` may suit a given local-DC replication factor and read guarantee, though it requires more replica responses than `LOCAL_ONE`. When a hot query slows down, never downgrade consistency arbitrarily just to "speed it up" without verifying product consistency requirements. Conversely, raising consistency does not turn an operation into a transaction or fix a hot partition.
 
-### 10.2. Page size không phải tổng số kết quả
+### 10.2. Page Size Is Not Total Result Count
 
-`setPageSize(100)` chỉ điều khiển **số hàng mục tiêu trong mỗi page** của driver/protocol; nó không tương đương tổng số hàng trả về. Ngược lại, `LIMIT 100` trong truy vấn ví dụ giới hạn tối đa số hàng của toàn bộ kết quả CQL.
+`setPageSize(100)` only sets the **target row count per driver/protocol page**; it is not the total rows returned. By contrast, `LIMIT 100` in our query caps total rows across the entire CQL result.
 
-Nếu query cần 10.000 kết quả:
+If a query needs 10,000 results:
 
-- Dùng API paging của driver/Spring Data để lấy từng page.
-- Truyền paging state theo cơ chế được hỗ trợ, tránh tự dựng `OFFSET` kiểu SQL quan hệ.
-- Giữ query shape, bind values và consistency phù hợp giữa các page; paging state liên quan đến chính truy vấn.
-- Chấp nhận rằng paging trên Cassandra không tự tạo snapshot ACID của dữ liệu thay đổi đồng thời.
+- Use driver or Spring Data paging APIs to consume page by page.
+- Pass paging state using supported mechanisms rather than mimicking relational `OFFSET`.
+- Keep query shape, bind values, and consistency aligned across pages; paging state is bound to that query.
+- Accept that paging in Cassandra does not create an ACID snapshot across concurrent writes.
 
-**Cảnh báo:** Gọi `resultSet.all()` hoặc duyệt mọi row có thể khiến client tải tiếp nhiều page. Prepared statement không làm kết quả vô hạn trở nên rẻ.
+**Warning:** Calling `resultSet.all()` or iterating every row can force the client to fetch multiple pages automatically. Prepared statements do not make unbounded results cheap.
 
-### 10.3. Keyset và phân trang theo thời gian
+### 10.3. Keyset Pagination and Time-Ordered Paging
 
-Truy vấn `measured_at < ?` giúp lấy bản ghi trước một thời điểm, nhưng nếu nhiều hàng cùng `measured_at`, chỉ lưu cursor dạng timestamp có thể bỏ sót một số hàng ở biên. Với clustering key ghép, phải thiết kế cursor bao gồm đủ thành phần phân thứ tự, hoặc dùng paging state do driver cung cấp theo đúng API.
+`measured_at < ?` retrieves records older than a timestamp, yet if multiple rows share the same `measured_at`, storing only a timestamp cursor can skip boundary rows. With composite clustering keys, include all tie-breaking ordering columns in your cursor, or use the driver's paging state API properly.
 
-Thiết kế này không thuộc trách nhiệm của `prepare`: cùng một mẫu CQL được prepare có thể chạy nhanh nhưng trả thiếu dữ liệu nếu business logic phân trang không đúng.
+This design sits outside `prepare`: the exact same prepared CQL template can run fast yet drop rows if application pagination logic is flawed.
 
-## 11. Cách kiểm chứng trong kiểm thử và vận hành
+## 11. Verification in Testing and Operations
 
-### 11.1. Kiểm tra CQL và giá trị bind trên Cassandra thật
+### 11.1. Verify CQL and Bind Values Against Real Cassandra
 
-Đối với query mẫu, cần có test dữ liệu xác thực:
+For representative queries, write data-backed tests that:
 
-1. Tạo schema với composite partition key như thiết kế.
-2. Ghi các bản ghi thuộc ít nhất hai tenant, hai sensor và hai ngày.
-3. Prepare mẫu CQL rồi bind đúng từng khóa.
-4. Kiểm tra kết quả chỉ thuộc partition mong muốn và đúng thứ tự thời gian.
-5. Kiểm tra `getRoutingKey() != null` cho query đơn partition (nếu API/version hỗ trợ).
-6. Bind nhầm vị trí hoặc thiếu thành phần khóa trong một test tiêu cực để chắc chắn không có sự phụ thuộc ngầm vào một partition khác.
+1. Create the schema with the designed composite partition key.
+2. Insert records spanning at least two tenants, two sensors, and two days.
+3. Prepare the CQL template and bind each key component properly.
+4. Assert results belong strictly to the target partition and follow expected timestamp ordering.
+5. Assert `getRoutingKey() != null` for single-partition queries (where supported by API/version).
+6. Bind swapped positions or missing key components in negative tests to ensure no accidental reliance on another partition.
 
-**Không đủ:** unit test mock `CqlSession` chỉ xác minh `prepare` được gọi đúng một lần nhưng không thể xác nhận Cassandra phân tích câu lệnh, metadata partition key hay routing thực tế. Bài test này nên dùng Cassandra test thực như Testcontainers hoặc cluster test.
+**Insufficient:** unit tests mocking `CqlSession` only confirm `prepare` was called once, without proving Cassandra parses the CQL, resolves partition key metadata, or routes properly. Run these tests against real Cassandra via Testcontainers or a test cluster.
 
-### 11.2. Kiểm tra metadata và phối hợp với driver
+### 11.2. Inspecting Metadata and Driver Integration
 
-Ở tầng Java Driver 4, có thể kiểm tra trực tiếp:
+At the Java Driver 4 layer, you can check directly:
 
 ```java
 PreparedStatement ps = session.prepare("""
@@ -541,78 +541,78 @@ BoundStatement bound = ps.bind(
 assert bound.getRoutingKey() != null;
 ```
 
-Đây là phép kiểm tra **khả năng suy ra routing key**, không phải chứng minh coordinator cuối cùng chính là replica hay latency đã tối ưu. Trong test JUnit, dùng assertion có thông báo rõ thay vì dựa vào Java `assert` vì JVM thường không bật assertion khi chạy thông thường.
+This checks **routing-key derivation**, not whether the chosen coordinator ends up being a replica or whether latency is optimal. In JUnit tests, use explicit assertions with clear messages instead of Java `assert`, since standard JVM runs typically disable assertions.
 
-Đối với token/ring và các node replica, có thể quan sát metadata của driver (ví dụ metadata token map và node map) theo API của phiên bản đang chạy. Khả năng tính token chịu ảnh hưởng partitioner, keyspace và metadata của cluster; không tự viết một hàm hash rồi kết luận giống Cassandra nếu không xác minh đầy đủ.
+For token rings and replicas, inspect driver metadata (such as token map and node map APIs) according to your driver version. Token calculation depends on partitioner, keyspace, and cluster metadata; never hand-roll a hash function and assume it matches Cassandra without full verification.
 
-### 11.3. Theo dõi điều gì ở production?
+### 11.3. What to Monitor in Production?
 
-| Tín hiệu | Diễn giải | Hướng điều tra |
+| Signal | Interpretation | Where to Investigate |
 | --- | --- | --- |
-| Latency p95/p99 của một query shape tăng | Có thể là data size, replica, network, CL, tombstone hoặc prepare/reprepare spike. | So sánh metrics theo query, host và khoảng thời gian. |
-| `PREPARE` request tăng đột ngột | Có thể xuất hiện query shape mới, node restart hoặc cache churn. | Kiểm tra deploy, schema migration, cache và số mẫu CQL. |
-| Nhiều request cùng một coordinator | Có thể do hot partition hoặc load balancing/topology không cân. | Phân tích routing key group, node health, token ownership. |
-| Một số read query không có routing key | Có thể thiếu partition key, dùng query nhiều partition hoặc metadata không đủ. | Kiểm tra CQL và bind marker theo schema. |
-| Throughput cao nhưng queue/in-flight tăng | Hệ thống bị bão hòa, có thể là quá nhiều truy vấn đồng thời. | Throttle/concurrency limit, điều chỉnh partitioning và query cost. |
-| Số row/page tăng liên tục | Truy vấn bị “kéo hết dữ liệu”, paging không được xử lý đúng. | Giới hạn query, phân trang, bỏ `all()` không kiểm soát. |
-| Timeout sau failover | Node mới có thể chưa có prepared metadata; replica/connection chưa ổn định. | Kiểm tra reprepare, retries, request tracing và node recovery. |
+| `p95/p99` latency of a query shape rises | Data size, replicas, network, CL, tombstones, or prepare/re-prepare spikes. | Compare metrics by query shape, host, and time window. |
+| Sudden spike in `PREPARE` requests | New query shapes, node restarts, or cache churn. | Inspect deployments, schema migrations, caches, and template count. |
+| Traffic concentrated on one coordinator | Hot partition or unbalanced load balancing/topology. | Analyze routing key groups, node health, and token ownership. |
+| Read queries missing routing keys | Incomplete partition keys, multi-partition queries, or missing metadata. | Check CQL and bind markers against schema. |
+| High throughput with growing queues/in-flight | System saturation, likely too many concurrent queries. | Apply throttling/concurrency caps; tune partitioning and query cost. |
+| Rising rows/pages per query | Queries draining full results; broken pagination. | Cap queries, paginate cleanly, eliminate unchecked `all()`. |
+| Timeouts after failover | Restarted node lacks prepared metadata; replicas/connections stabilizing. | Inspect re-prepares, retries, request traces, and node recovery. |
 
-Tên metric cụ thể của driver và cách xuất qua Micrometer/Actuator thay đổi theo phiên bản. Nên bắt đầu từ một bộ chỉ số có nghĩa vận hành, gắn nhãn **query shape** thay vì toàn bộ CQL có literal hoặc dữ liệu cá nhân.
+Exact driver metric names and Micrometer/Actuator export wiring vary by version. Start with an operationally meaningful metric set tagged by **query shape** rather than full CQL containing literals or personal data.
 
-## 12. Thực nghiệm đo ảnh hưởng của việc tái sử dụng
+## 12. Experiment to Measure the Impact of Reuse
 
-Một benchmark nhỏ có thể giúp tránh tối ưu theo cảm giác. Chuẩn bị hai biến thể ứng dụng trên cùng schema và tập dữ liệu:
+A small benchmark prevents guessing. Prepare two application variants on identical schema and data:
 
-- **A — mẫu chuẩn:** Một `PreparedStatement` ổn định cho query nóng, chỉ tạo `BoundStatement` mỗi request.
-- **B — mẫu gây biến thiên:** Nhiều query shape/literal hoặc prepare lại theo một đường code không có cache hiệu quả.
+- **A — standard pattern:** One stable `PreparedStatement` for the hot query, creating only a `BoundStatement` per request.
+- **B — high-variance pattern:** Multiple query shapes/literals or repeated preparation via an uncached path.
 
-Không biến thể B thành cách viết chứa injection trong production. Chỉ dùng benchmark cô lập để thấy chi phí query cardinality và cache churn; kiểm soát kích thước mẫu và công cụ tạo tải.
+Never turn variant B into injection-prone code in production. Use an isolated benchmark solely to observe query-cardinality and cache-churn costs, controlling sample sizes and load generation.
 
-Trong cả hai phép đo, giữ cố định:
+Hold constant across both runs:
 
-- Phiên bản Java Driver, Spring Data Cassandra và Cassandra.
-- Cùng keyspace, RF, schema, data size, phân bố hot/cold partition.
-- Cùng consistency level, page size, request concurrency, timeout và số replica.
-- Cùng thời gian warm-up, kịch bản node ổn định hoặc failover.
-- Cùng giới hạn tải và số hàng trả về.
+- Java Driver, Spring Data Cassandra, and Cassandra versions.
+- Keyspace, RF, schema, dataset size, and hot/cold partition distribution.
+- Consistency level, page size, request concurrency, timeouts, and replica count.
+- Warm-up duration and steady vs. failover node state.
+- Load ceiling and returned row counts.
 
-Đo **p50/p95/p99 latency**, throughput, lỗi/timeouts, số lần prepare, coordinator distribution, CPU/GC, lượng request đang chờ và lượng network. Nếu B có cache hit hoàn toàn và cùng mẫu CQL, khác biệt có thể rất nhỏ; bài benchmark lúc ấy xác nhận rằng cache driver đang làm việc. Khi kết quả không cải thiện, hãy xem hot partition, truy vấn thiếu khóa hoặc paging trước khi tinh chỉnh thêm prepared statement.
+Measure **`p50/p95/p99` latency**, throughput, errors/timeouts, prepare counts, coordinator distribution, CPU/GC, in-flight requests, and network traffic. If B gets full cache hits on identical CQL templates, differences may be tiny—confirming the driver cache works. When latency does not improve, inspect hot partitions, missing keys, or pagination before further tweaking prepared statements.
 
-### Ví dụ bảng ghi kết quả thực nghiệm
+### Sample Experiment Result Table
 
-| Chỉ số | A: reuse | B: biến thể nhiều mẫu | Kết luận cần kiểm chứng |
+| Metric | A: reuse | B: multi-template variance | Finding to Verify |
 | --- | --- | --- | --- |
-| Số mẫu CQL khác nhau | Đếm thực tế | Đếm thực tế | B có tăng cardinality không? |
-| `PREPARE` / phút | Đo thực tế | Đo thực tế | Có cache churn hoặc node warm-up không? |
-| Latency p95/p99 | Đo thực tế | Đo thực tế | Khác biệt có vượt biến thiên môi trường không? |
-| Request/s thành công | Đo thực tế | Đo thực tế | Có cải thiện throughput dưới cùng tải không? |
-| Coordinator/host distribution | Đo thực tế | Đo thực tế | Query có bị tập trung vào một node không? |
-| Error/timeout rate | Đo thực tế | Đo thực tế | Tối ưu có đổi mức ổn định không? |
+| Distinct CQL templates | Actual count | Actual count | Does B increase template cardinality? |
+| `PREPARE` / minute | Actual rate | Actual rate | Is there cache churn or node warm-up? |
+| `p95/p99` latency | Actual ms | Actual ms | Does difference exceed environment noise? |
+| Successful requests/s | Actual throughput | Actual throughput | Does reuse improve throughput under equal load? |
+| Coordinator/host distribution | Actual spread | Actual spread | Are queries funneling onto one node? |
+| Error/timeout rate | Actual % | Actual % | Did the change affect stability? |
 
-Bảng này để **điền số liệu**, không mặc định A luôn nhanh hơn mọi cách gọi CQL. Hiệu quả thực tế phụ thuộc workload và khả năng caching của driver.
+This table is a **template for real numbers**—do not assume A always beats every other CQL invocation pattern. Actual gains depend on workload and driver caching behavior.
 
-## 13. Checklist áp dụng vào dự án
+## 13. Project Application Checklist
 
-Khi kiểm tra một query Cassandra đang chậm, thực hiện theo thứ tự:
+When diagnosing a slow Cassandra query, proceed in order:
 
-1. **Xác định mẫu truy vấn.** Viết lại CQL với bind markers; đếm số mẫu khác nhau từ cùng use case.
-2. **Đọc primary key trong schema.** Cột nào là partition key, cột nào là clustering key, các giá trị được bind có đủ không?
-3. **Kiểm tra vòng đời.** `CqlSession` là bean sống dài; `PreparedStatement` được quản lý theo mẫu; `BoundStatement` là object theo request.
-4. **Xác minh routing.** Kiểm tra keyspace, routing key/token và local data center; đối chiếu phân bố coordinator thực tế.
-5. **Soát execution options.** Consistency, retry, idempotence, timeout, page size và tổng số row.
-6. **Kiểm tra đặc tính dữ liệu.** Kích thước partition, số tombstone, tỷ lệ hot key, tỷ lệ đọc chéo partition.
-7. **Đo với tải đại diện.** Chạy benchmark có warm-up và so sánh p95/p99, throughput, errors cùng chi phí prepare.
-8. **Giải quyết đúng nút thắt.** Nếu prepared cache đã tốt, ưu tiên sửa query pattern hoặc partitioning trước khi thêm tối ưu phức tạp.
+1. **Identify the query template.** Rewrite CQL with bind markers; count distinct templates coming from the use case.
+2. **Check the schema primary key.** Which columns form the partition key, which are clustering keys, and are all partition key values bound?
+3. **Verify object lifecycles.** `CqlSession` is a long-lived bean; `PreparedStatement` is managed per template; `BoundStatement` is per request.
+4. **Verify routing metadata.** Check keyspace, routing key/token, and local datacenter; compare against observed coordinator distribution.
+5. **Review execution options.** Consistency, retries, idempotence, timeouts, page size, and total row limits.
+6. **Inspect data characteristics.** Partition sizes, tombstone counts, hot key ratios, and cross-partition read rates.
+7. **Benchmark under representative load.** Run warmed-up tests comparing `p95/p99`, throughput, errors, and prepare cost.
+8. **Fix the real bottleneck.** If prepared statement caching is already healthy, prioritize query patterns or partitioning before adding complex micro-optimizations.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `PreparedStatement` khác gì `BoundStatement`? Object nào nên được dùng chung giữa nhiều request?
-2. Tại sao hai query khác literal nhưng giống cấu trúc logic có thể gây lãng phí khi không dùng bind markers?
-3. Với khóa `((tenant_id, sensor_id, event_day), measured_at, event_id)`, những biến bind nào đóng góp vào routing key?
-4. Vì sao `getRoutingKey() != null` chưa chứng minh request thực tế đi đến replica mong muốn?
-5. Điều gì xảy ra khi node Cassandra mới khởi động và chưa biết một prepared statement mà client đã cache?
-6. Vì sao `LIMIT 100` và `setPageSize(100)` mang ý nghĩa khác nhau?
-7. Nếu repository query chạy chậm dù driver có routing key, nên kiểm tra những nguyên nhân nào tiếp theo?
-8. Vì sao kiểm thử bằng mock session không đủ chứng minh token-aware routing và hiệu quả truy vấn trên cluster?
+1. How does `PreparedStatement` differ from `BoundStatement`? Which one should be shared across requests?
+2. Why can two queries with different literals but identical logic waste resources without bind markers?
+3. Given primary key `((tenant_id, sensor_id, event_day), measured_at, event_id)`, which bind variables contribute to the routing key?
+4. Why does `getRoutingKey() != null` not guarantee the request actually lands on a preferred replica?
+5. What happens when a freshly restarted Cassandra node receives a prepared statement cached by the client?
+6. Why do `LIMIT 100` and `setPageSize(100)` mean different things?
+7. If a repository query runs slowly even though the driver has a routing key, what root causes should you check next?
+8. Why is mocking `CqlSession` in unit tests insufficient to prove token-aware routing and cluster performance?
 
-**Điểm cần nắm:** Trong Spring Data Cassandra, hiệu năng đến từ việc **giữ mẫu CQL ổn định, chuẩn bị và tái sử dụng hợp lý, bind đủ partition key, xác minh routing metadata và đo hành vi cluster thực tế**. Prepared statement giúp giảm công việc chuẩn bị lặp lại; token-aware routing giúp chọn coordinator phù hợp hơn; cả hai vẫn cần một mô hình bảng theo truy vấn, consistency level đúng mục tiêu và phân trang có giới hạn.
+**Key takeaway:** In Spring Data Cassandra, performance comes from **keeping CQL templates stable, preparing and reusing them cleanly, binding full partition keys, verifying routing metadata, and measuring real cluster behavior**. Prepared statements cut repeated parsing work; token-aware routing helps choose better coordinators; both still depend on query-driven table design, target-aligned consistency levels, and bounded pagination.

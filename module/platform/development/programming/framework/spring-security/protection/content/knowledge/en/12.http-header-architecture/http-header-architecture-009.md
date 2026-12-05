@@ -1,18 +1,18 @@
-# Header có sẵn từ controller, container hoặc proxy
+# Headers Already Set by Controllers, Containers, or Proxies
 
-## 1. Vì sao nhìn thấy một header không đủ để biết ai đã gửi nó?
+## 1. Why Seeing a Header Is Not Enough to Know Who Sent It
 
-Trong chương **Kiến trúc HTTP header** của module `SPRING_SECURITY_HTTP_PROTECTION`, ứng dụng phối hợp nhiều lớp phòng vệ: CSRF, CORS, security headers, Content Security Policy (CSP), HTTP Strict Transport Security (HSTS), HTTP firewall và bảo vệ session. Một HTTP response gửi đến trình duyệt có thể được xử lý bởi **nhiều thành phần** trước khi người dùng nhìn thấy kết quả:
+In the **HTTP Header Architecture** chapter of the `SPRING_SECURITY_HTTP_PROTECTION` module, an application coordinates multiple defense layers: CSRF, CORS, security headers, Content Security Policy (CSP), HTTP Strict Transport Security (HSTS), the HTTP firewall, and session protection. An HTTP response sent to a browser can be processed by **multiple components** before the user sees the result:
 
-- **Controller/handler của ứng dụng:** chọn `Content-Type`, caching cho nội dung, `Content-Disposition` khi tải file, hoặc thêm header nghiệp vụ.
-- **Spring Security:** bổ sung security response headers khi request đi qua security chain phù hợp.
-- **Servlet container hoặc Reactive HTTP server:** xử lý status, truyền body, connection, compression, một số metadata giao thức; có thể tạo response lỗi trước khi vào ứng dụng.
-- **Reverse proxy, API gateway, ingress hoặc CDN:** có thể thêm, xóa, thay thế hoặc gửi response từ cache mà **không gọi backend**.
-- **Trình duyệt:** nhận và áp dụng header được hỗ trợ; nó không nhất thiết cho biết nguồn gốc từng header.
+- **Application controller/handler:** chooses `Content-Type`, content caching, `Content-Disposition` for file downloads, or adds business headers.
+- **Spring Security:** adds security response headers when the request passes through the matching security chain.
+- **Servlet container or Reactive HTTP server:** handles status, body transmission, connections, compression, and protocol metadata; may generate error responses before entering the application.
+- **Reverse proxy, API gateway, ingress, or CDN:** may add, delete, replace, or serve cached responses **without calling the backend**.
+- **Browser:** receives and enforces supported headers; it does not necessarily indicate which layer originated each header.
 
-Do đó, câu hỏi **“Header có sẵn từ controller, container hoặc proxy”** không chỉ là xác định một class Java; đây là bài toán **truy nguồn và hòa giải chính sách giữa các tầng**. Nếu chỉ sửa `HttpSecurity.headers(...)` mà header thực tế do CDN phát, kết quả ở browser có thể không thay đổi. Nếu controller đã đặt một `Cache-Control` có chủ đích cho asset, không nên vô tình ép nó trở lại `no-store` chỉ vì muốn “khớp mặc định”.
+Therefore, the question **"Headers Already Set by Controllers, Containers, or Proxies"** is not merely about identifying a Java class; it is a problem of **tracing origins and reconciling policies across layers**. If you only edit `HttpSecurity.headers(...)` while the CDN actually emits the header, the result in the browser may not change. If a controller intentionally sets `Cache-Control` for an asset, you should not accidentally force it back to `no-store` just to "match defaults."
 
-Ví dụ hai response cùng đi từ backend Spring Security 6.x, nhưng có thể có caching khác nhau:
+Consider two responses both coming from a Spring Security 6.x backend, yet having different caching:
 
 ```http
 HTTP/1.1 200 OK
@@ -30,63 +30,63 @@ X-Content-Type-Options: nosniff
 X-Frame-Options: DENY
 ```
 
-Response thứ hai minh họa một **asset đã được version hóa** có thể được controller, resource handler hoặc proxy cấu hình cache riêng. Không nên kết luận `X-Content-Type-Options` và `Cache-Control` bắt buộc phải do cùng một thành phần tạo ra.
+The second response illustrates a **versioned asset** that may have custom caching configured by a controller, resource handler, or proxy. Do not assume `X-Content-Type-Options` and `Cache-Control` must originate from the same component.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Lập sơ đồ các nguồn phát HTTP response header trên Servlet và Reactive/WebFlux.
-2. Phân biệt header **do handler đặt**, **do security writer thêm**, **do HTTP server/container sinh** và **do edge/proxy thay đổi**.
-3. Hiểu rằng hành vi khi trùng tên header phụ thuộc **API `set/add`, writer, thời điểm commit và cấu hình proxy**, không có thứ tự ưu tiên toàn cục.
-4. Thiết kế caching khác nhau cho response nhạy cảm và asset công khai, trong khi giữ các security header cần thiết.
-5. Dùng HTTP client, MockMvc, WebTestClient, Network/Console của browser để xác định tầng làm mất hoặc làm trùng header.
-6. Chẩn đoán xung đột CSP, frame policy, HSTS, CORS, cookie/session và response lỗi qua gateway.
+1. Map out the sources emitting HTTP response headers on Servlet and Reactive/WebFlux.
+2. Distinguish headers **set by handlers**, **added by security writers**, **generated by the HTTP server/container**, and **altered by the edge/proxy**.
+3. Understand that behavior on duplicate header names depends on **`set/add` APIs, writers, commit timing, and proxy configuration**, with no universal precedence order.
+4. Design distinct caching for sensitive responses and public assets while preserving required security headers.
+5. Use HTTP clients, MockMvc, WebTestClient, and browser Network/Console to pinpoint which layer drops or duplicates a header.
+6. Diagnose conflicts involving CSP, frame policy, HSTS, CORS, cookies/sessions, and gateway error responses.
 
-## 2. Sơ đồ đường đi của response và các nơi có thể phát header
+## 2. Diagram of the Response Path and Possible Header Emitters
 
 ```mermaid
 flowchart LR
     A[Browser request] --> B[CDN / gateway / reverse proxy]
-    B --> C[Container hoặc Reactive HTTP server]
+    B --> C[Container or Reactive HTTP server]
     C --> D[Spring Security chain]
     D --> E[Controller / resource handler]
     E --> F[Backend response]
     D --> F
     C --> F
-    F --> G[Proxy / CDN thêm, bỏ hoặc đổi header]
-    G --> H[Browser thấy response cuối cùng]
-    B --> I[CDN cache hit / proxy tự phát lỗi]
+    F --> G[Proxy / CDN adds, strips, or alters headers]
+    G --> H[Browser sees final response]
+    B --> I[CDN cache hit / proxy-generated error]
     I --> H
 ```
 
-Sơ đồ diễn tả **những thành phần có thể ảnh hưởng đến response**. Trong thực tế, các filter/writer có thể ghi header trước khi controller gửi body, trước lúc commit hoặc ở đường xử lý lỗi. Không nên đọc sơ đồ như thứ tự chính xác của từng lời gọi Java.
+The diagram illustrates **the components that can affect a response**. In practice, filters/writers may write headers before the controller writes the body, right before commit, or along error-handling paths. Do not read the diagram as the exact chronological sequence of Java calls.
 
-### 2.1. Bảng “nguồn sở hữu” theo nhóm header
+### 2.1. "Ownership Source" Table by Header Group
 
-| Header hoặc nhóm | Nguồn phát thường gặp | Cần kiểm tra gì? |
+| Header or group | Common emitters | What to check? |
 | --- | --- | --- |
-| `Content-Type` | MVC/WebFlux message converter, handler, static resource server | Loại nội dung thực có khớp MIME không? `nosniff` có thể khiến JS/CSS MIME sai bị chặn. |
-| `Content-Length`, `Transfer-Encoding` | HTTP server/container, proxy | Có nén/chunking không? HTTP/1.1 khác HTTP/2/3; không tự đặt hai giá trị mâu thuẫn. |
-| `Date`, `Server` | HTTP server, gateway hoặc CDN | Thông tin nhìn thấy ngoài có thể không phản ánh backend. Không suy version thực chỉ từ `Server`. |
-| `Content-Encoding`, `Vary: Accept-Encoding` | Server/compression middleware, proxy/CDN | Nén có làm thay đổi body và bộ cache không? |
-| `Cache-Control`, `Pragma`, `Expires` | Spring Security mặc định, controller/resource handler, gateway/CDN | Content nhạy cảm hay asset công khai? Có giá trị riêng được bảo toàn không? |
-| `ETag`, `Last-Modified`, `Age` | Resource handler, server, CDN/cache | Revalidation/cache hit có đúng biến thể tài nguyên không? |
-| `X-Content-Type-Options` | Spring Security hoặc edge policy | `nosniff` hiện diện ở những response/script/style cần thiết? |
-| `X-Frame-Options` | Spring Security, custom header writer hoặc gateway | Có trùng giá trị? Có mâu thuẫn với CSP `frame-ancestors`? |
-| `Content-Security-Policy` | Spring Security tùy chỉnh, ứng dụng, reverse proxy | Policy được định nghĩa ở đâu? Có nhiều policy cưỡng chế trên cùng response không? |
-| `Strict-Transport-Security` | Spring Security trên HTTPS, reverse proxy TLS, CDN | Browser nhận qua HTTPS hợp lệ? Ai chịu trách nhiệm cho `max-age` và subdomain? |
-| `Referrer-Policy`, `Permissions-Policy` | Security DSL, custom writer, gateway | Giá trị phù hợp nguồn tài nguyên, tính năng browser và route không? |
-| `Access-Control-Allow-*` | CORS filter/framework, gateway | Có xét `Origin`, method, preflight, credentials và `Vary` chưa? |
-| `Set-Cookie` | Session/auth framework, controller, gateway | `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path`; nhiều cookie có được giữ nguyên? |
-| `Location` | Controller/redirect handler, auth entry point, gateway | Redirect sang host nào; có phát sinh open redirect hoặc mất scheme HTTPS? |
-| `WWW-Authenticate` | Authentication entry point, gateway | `401` do tầng nào phát? Có đúng scheme và challenge không? |
+| `Content-Type` | MVC/WebFlux message converter, handler, static resource server | Does the MIME match actual content? `nosniff` can block JS/CSS with wrong MIME. |
+| `Content-Length`, `Transfer-Encoding` | HTTP server/container, proxy | Is compression/chunking used? HTTP/1.1 differs from HTTP/2/3; never set conflicting values manually. |
+| `Date`, `Server` | HTTP server, gateway, or CDN | External values may not reflect the backend. Never infer exact versions solely from `Server`. |
+| `Content-Encoding`, `Vary: Accept-Encoding` | Server/compression middleware, proxy/CDN | Does compression alter the body and cache variants? |
+| `Cache-Control`, `Pragma`, `Expires` | Spring Security defaults, controller/resource handler, gateway/CDN | Sensitive content or public asset? Are intentional values preserved? |
+| `ETag`, `Last-Modified`, `Age` | Resource handler, server, CDN/cache | Does revalidation/cache hit serve the right resource variant? |
+| `X-Content-Type-Options` | Spring Security or edge policy | Is `nosniff` present on necessary responses/scripts/styles? |
+| `X-Frame-Options` | Spring Security, custom header writer, or gateway | Are there duplicate values? Does it conflict with CSP `frame-ancestors`? |
+| `Content-Security-Policy` | Custom Spring Security, application, reverse proxy | Where is the policy defined? Are multiple enforcing policies on the same response? |
+| `Strict-Transport-Security` | Spring Security on HTTPS, TLS reverse proxy, CDN | Does the browser receive it over valid HTTPS? Who owns `max-age` and subdomains? |
+| `Referrer-Policy`, `Permissions-Policy` | Security DSL, custom writer, gateway | Do values fit resource origins, browser features, and routes? |
+| `Access-Control-Allow-*` | CORS filter/framework, gateway | Are `Origin`, methods, preflight, credentials, and `Vary` accounted for? |
+| `Set-Cookie` | Session/auth framework, controller, gateway | `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path`; are multiple cookies preserved intact? |
+| `Location` | Controller/redirect handler, auth entry point, gateway | Which host does it redirect to; any open redirect or HTTPS scheme loss? |
+| `WWW-Authenticate` | Authentication entry point, gateway | Which layer emitted `401`? Are the scheme and challenge accurate? |
 
-**Không có “chủ sở hữu mặc định duy nhất” cho mọi header.** Cần xác định rõ policy cuối cùng của ứng dụng và tầng thực thi nó, nhất là sau khi có ingress, gateway hoặc CDN.
+**There is no "single default owner" for every header.** Clearly define the application's final policy and which layer enforces it, especially behind an ingress, gateway, or CDN.
 
-## 3. Spring Security thường thêm header gì, và khi nào không nên ép mặc định?
+## 3. What Headers Does Spring Security Usually Add, and When Should Defaults Not Be Forced?
 
-Spring Security có một tập security response header mặc định nhằm bảo vệ trình duyệt. Trong nhiều bản Spring Security 6.x, khi request đi qua security chain phù hợp, tập tham khảo thường gồm:
+Spring Security includes a default set of security response headers to protect browsers. In many Spring Security 6.x releases, when a request passes through an appropriate security chain, the reference set typically includes:
 
 ```http
 Cache-Control: no-cache, no-store, max-age=0, must-revalidate
@@ -98,41 +98,41 @@ X-XSS-Protection: 0
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-**Lưu ý:** HSTS mặc định được viết khi Spring Security nhận diện request là **HTTPS/secure**; `X-XSS-Protection` có lịch sử thay đổi qua các phiên bản và không thay thế output encoding hoặc CSP. Mỗi dự án phải xác định version `spring-security-web`/`spring-security-config` thực đang chạy trước khi dùng bảng trên làm baseline.
+**Note:** HSTS by default is written when Spring Security recognizes the request as **HTTPS/secure**; `X-XSS-Protection` has changed across version history and does not replace output encoding or CSP. Each project must verify the actual `spring-security-web`/`spring-security-config` versions running before treating the table above as a baseline.
 
-Điểm quan trọng nhất cho bài học này là **cache headers mặc định có cơ chế nhường chỗ khi ứng dụng chủ động đặt caching riêng**. Tài liệu Spring Security hướng dẫn cho phép MVC/WebFlux thiết lập `Cache-Control` phù hợp với CSS, JS và ảnh muốn cache; Spring Security không được hiểu là một bộ phận bắt buộc ghi đè mọi caching do controller cấu hình.
+The most important takeaway for this lesson is that **default cache headers have a mechanism to yield when the application explicitly sets custom caching**. Spring Security documentation explains that MVC/WebFlux can set appropriate `Cache-Control` for CSS, JS, and images meant to be cached; Spring Security should not be viewed as forcing an override over every controller-configured cache directive.
 
-### 3.1. Vì sao bảo vệ thông tin cá nhân thường cần `no-store`?
+### 3.1. Why Does Protecting Personal Data Often Require `no-store`?
 
-Một trang `/account` chứa dữ liệu người dùng hoặc response API có thông tin nhạy cảm cần tránh bị cache trên thiết bị chia sẻ và cache trung gian ngoài dự kiến. Ví dụ:
+An `/account` page containing user data or an API response carrying sensitive info must avoid being stored on shared devices and unintended intermediate caches. For example:
 
 ```http
 Cache-Control: no-store
 ```
 
-`no-store` hướng dẫn các cache không lưu response; `private` hạn chế lưu ở shared cache nhưng **không đồng nghĩa với `no-store`**. Một số browser còn có các hành vi history/bfcache và quản lý session riêng, vì thế không xem cache header là thay thế logout/session invalidation hoặc phòng chống truy cập trái phép.
+`no-store` instructs caches not to store the response; `private` restricts shared caches but **is not equivalent to `no-store`**. Some browsers also have history/bfcache behaviors and separate session handling, so never treat cache headers as a substitute for logout/session invalidation or access control.
 
-### 3.2. Vì sao asset có tên hash lại phù hợp cache dài hạn?
+### 3.2. Why Do Hash-Named Assets Fit Long-Term Caching?
 
-Nếu file có tên chứa fingerprint nội dung như `app.7f3a2b.js`, URL thay đổi khi nội dung đổi. Ta có thể cân nhắc:
+If a file name contains a content fingerprint like `app.7f3a2b.js`, the URL changes whenever content changes. You can consider:
 
 ```http
 Cache-Control: public, max-age=31536000, immutable
 ```
 
-Mức cache này **không phù hợp** với `/account`, tài nguyên chưa được version hóa hoặc nội dung trả riêng cho mỗi user. Cần bảo đảm CDN không cache response mang cookie/session hoặc dữ liệu cá nhân bằng một policy `public` vô tình.
+This caching level is **unsuitable** for `/account`, unversioned resources, or per-user responses. Ensure a CDN does not accidentally cache responses carrying cookies/sessions or personal data under a careless `public` policy.
 
-### 3.3. Spring Security không tự đoán CSP/CORS của bạn
+### 3.3. Spring Security Does Not Guess Your CSP/CORS
 
-CSP cần biết nguồn script, style, font, API và iframe hợp lệ; CORS cần chính sách theo origin/method/credentials. Spring Security cung cấp cấu hình, nhưng không thể tự suy ra policy phù hợp từ `Content-Type` hoặc tên route.
+CSP needs to know valid script, style, font, API, and iframe sources; CORS needs policies by origin/method/credentials. Spring Security provides configuration hooks, but it cannot infer the right policy from `Content-Type` or route names.
 
-Vì thế, khi thấy response thiếu `Content-Security-Policy`, điều đầu tiên nên kiểm tra là **ứng dụng có khai báo CSP không**, không phải mặc định kết luận filter bị lỗi. Khi thấy `Access-Control-Allow-Origin` khác nhau giữa các request, có thể đó là xử lý CORS có chủ đích, không phải lỗi thứ tự header writer.
+Hence, when a response lacks `Content-Security-Policy`, the first thing to check is **whether the application actually declared CSP**, rather than jumping to the conclusion that the filter is broken. When `Access-Control-Allow-Origin` varies across requests, that may be intentional CORS processing rather than a header-writer ordering bug.
 
-## 4. Controller/handler có thể viết header như thế nào?
+## 4. How Can Controllers/Handlers Write Headers?
 
-### 4.1. Servlet Spring MVC: `ResponseEntity` đặt cache riêng
+### 4.1. Servlet Spring MVC: `ResponseEntity` Setting Custom Caching
 
-Giả sử `/public/catalog` là dữ liệu công khai có thể cache năm phút. Controller:
+Suppose `/public/catalog` is public data safe to cache for five minutes. Controller:
 
 ```java
 import java.time.Duration;
@@ -149,17 +149,17 @@ class CatalogController {
         return ResponseEntity.ok()
             .cacheControl(CacheControl.maxAge(Duration.ofMinutes(5))
                 .cachePublic())
-            .body("Danh mục công khai");
+            .body("Public catalog");
     }
 
     @GetMapping("/account/profile")
     String profile() {
-        return "Thông tin tài khoản trong ví dụ học tập";
+        return "Account information in the learning example";
     }
 }
 ```
 
-Đây là ví dụ minh họa; **không dùng dữ liệu cá nhân thật trong response ví dụ**. Khi được Spring MVC xử lý, response `/public/catalog` có thể có:
+This is an illustrative example; **never use real personal data in example responses**. When processed by Spring MVC, the `/public/catalog` response may look like:
 
 ```http
 Cache-Control: max-age=300, public
@@ -167,11 +167,11 @@ X-Content-Type-Options: nosniff
 X-Frame-Options: DENY
 ```
 
-Còn response `/account/profile` nếu đi qua security chain mặc định và không có caching riêng thường nhận hướng dẫn không cache của Spring Security. **Tại sao `nosniff` vẫn có?** Vì caching có thể được điều chỉnh riêng; việc controller đặt `Cache-Control` không có nghĩa phải tắt toàn bộ security headers.
+Meanwhile, `/account/profile`, when passing through the default security chain without custom caching, typically receives Spring Security's no-cache directives. **Why is `nosniff` still present?** Because caching can be adjusted individually; a controller setting `Cache-Control` does not require disabling all security headers.
 
-Trong dự án thực, authorization cho `/account/profile` vẫn phải được thiết lập bằng security rules, không suy ra từ đường dẫn `/account`. Ví dụ code không chủ ý giải quyết xác thực hoặc session.
+In a real project, authorization for `/account/profile` must still be enforced with security rules rather than inferred from the `/account` path. The code example intentionally leaves out authentication and session configuration.
 
-### 4.2. Controller đặt nhiều header qua `ResponseEntity.headers(...)`
+### 4.2. Controller Setting Multiple Headers via `ResponseEntity.headers(...)`
 
 ```java
 import org.springframework.http.HttpHeaders;
@@ -190,21 +190,21 @@ ResponseEntity<String> csv() {
 }
 ```
 
-Đoạn trên là method minh họa đặt trong một `@RestController` có import `@GetMapping`. `Content-Disposition: attachment` hướng dẫn browser xem file như nội dung tải xuống trong ngữ cảnh hỗ trợ; nó không tự kiểm soát ai có quyền lấy file. `X-Content-Source` là header quan sát minh họa, không phải security header tiêu chuẩn; nên bỏ trong production nếu không có nghiệp vụ dùng.
+The snippet above is an illustrative method inside a `@RestController` with `@GetMapping` imported. `Content-Disposition: attachment` instructs supporting browsers to treat the file as a download; it does not control who is allowed to fetch the file. `X-Content-Source` is an illustrative observation header, not a standard security header; remove it in production if it serves no business purpose.
 
-Controller cũng có thể trả `ResponseEntity.status(302).header(HttpHeaders.LOCATION, "/login")...` hoặc dùng redirect framework. Một redirect là **response riêng**, có header riêng và có thể đi qua security chain khác với trang đích.
+A controller can also return `ResponseEntity.status(302).header(HttpHeaders.LOCATION, "/login")...` or use framework redirects. A redirect is a **separate response**, with its own headers, and may pass through a different security chain from the destination page.
 
-### 4.3. `setHeader`, `addHeader` và Spring `HttpHeaders`
+### 4.3. `setHeader`, `addHeader`, and Spring `HttpHeaders`
 
-Trong Servlet:
+In Servlet:
 
 ```java
 response.setHeader("X-Lab", "first");
-response.setHeader("X-Lab", "second"); // thay danh sách giá trị cùng tên
-response.addHeader("X-Lab", "third");  // thêm một giá trị
+response.setHeader("X-Lab", "second"); // replaces the value list for the same name
+response.addHeader("X-Lab", "third");  // appends a value
 ```
 
-Trong Spring WebFlux:
+In Spring WebFlux:
 
 ```java
 var headers = exchange.getResponse().getHeaders();
@@ -212,19 +212,19 @@ headers.set("X-Lab", "second");
 headers.add("X-Lab", "third");
 ```
 
-Tuy nhiên, **không nên coi thứ tự gọi `set`/`add` là một cơ chế ưu tiên bảo mật đã được quy định toàn cục**. Một writer có thể chỉ đặt header khi chưa có, controller có thể chạy ở giai đoạn khác, container có thể chỉnh header khi commit và proxy có thể thay đổi response đã nhận từ backend. Hãy kiểm tra implementation của header writer đúng version nếu cần xác định chính xác điều kiện ghi.
+However, **do not treat `set`/`add` call ordering as a globally defined security precedence mechanism**. A writer might only set a header if absent, a controller may run at a different phase, a container may adjust headers at commit, and a proxy may modify the backend's response. Inspect the exact header writer implementation for your version if you need to know exact write conditions.
 
-### 4.4. `Content-Type` không phải từ Spring Security `nosniff`
+### 4.4. `Content-Type` Does Not Come from Spring Security `nosniff`
 
-Khi controller trả JSON, HTML, CSS hay JavaScript, Spring MVC/WebFlux có thể đặt `Content-Type` thông qua content negotiation, annotation hoặc converter. Spring Security `X-Content-Type-Options: nosniff` **không** tự sửa MIME type sai. Một file JS bị trả `text/plain` có thể bị trình duyệt từ chối thực thi khi `nosniff` có hiệu lực.
+When a controller returns JSON, HTML, CSS, or JavaScript, Spring MVC/WebFlux may set `Content-Type` via content negotiation, annotations, or converters. Spring Security's `X-Content-Type-Options: nosniff` does **not** fix an incorrect MIME type. A JS file served as `text/plain` can be refused execution by the browser when `nosniff` is active.
 
-Cách xử lý đúng: sửa `Content-Type`/resource handler hoặc static server gửi file, **không tắt `nosniff` chỉ để làm file MIME sai chạy được**.
+The proper fix: fix `Content-Type`/resource handlers or the static file server, **never disable `nosniff` just to make a mis-typed file run**.
 
-## 5. Reactive/WebFlux: response headers từ handler và security web filter
+## 5. Reactive/WebFlux: Response Headers from Handlers and Security Web Filters
 
-Ứng dụng WebFlux dùng `ServerHttpResponse` và `ServerWebExchange` thay cho `HttpServletResponse`. Security headers được điều phối bởi `HttpHeaderWriterWebFilter` và các `ServerHttpHeadersWriter` trong `SecurityWebFilterChain`.
+WebFlux applications use `ServerHttpResponse` and `ServerWebExchange` instead of `HttpServletResponse`. Security headers are coordinated by `HttpHeaderWriterWebFilter` and `ServerHttpHeadersWriter` implementations inside `SecurityWebFilterChain`.
 
-### 5.1. WebFlux controller cũng có thể dùng `ResponseEntity`
+### 5.1. WebFlux Controllers Can Also Use `ResponseEntity`
 
 ```java
 import java.time.Duration;
@@ -242,14 +242,14 @@ class ReactiveCatalogController {
         return Mono.just(ResponseEntity.ok()
             .cacheControl(CacheControl.maxAge(Duration.ofMinutes(5))
                 .cachePublic())
-            .body("Danh mục công khai"));
+            .body("Public catalog"));
     }
 }
 ```
 
-Controller có `Mono<ResponseEntity<String>>` để minh họa cách tích hợp publisher. Caching được chọn cho response công khai; các security header khác vẫn được framework và security chain xử lý. **Đừng đồng nhất kết quả với Servlet một cách máy móc**: WebFlux có lifecycle khác và header writer Reactive trả `Mono<Void>`.
+The controller returns `Mono<ResponseEntity<String>>` to show publisher integration. Caching is chosen for the public response; other security headers remain handled by the framework and security chain. **Do not mechanically equate behavior with Servlet**: WebFlux has a different lifecycle and Reactive header writers return `Mono<Void>`.
 
-### 5.2. Đặt header trực tiếp vào `ServerHttpResponse`
+### 5.2. Setting Headers Directly on `ServerHttpResponse`
 
 ```java
 import org.springframework.http.HttpHeaders;
@@ -263,11 +263,11 @@ Mono<Void> someHandler(ServerWebExchange exchange) {
 }
 ```
 
-Đây là minh họa logic của một handler nhận exchange, không phải mapping hoàn chỉnh. `setComplete()` đánh dấu response hoàn tất trong Reactive lifecycle; header cần được đặt **trước khi response commit**. Khi body streaming đã bắt đầu, việc sửa `HttpHeaders` có thể không còn đến client.
+This illustrates handler logic taking an exchange, not a complete endpoint mapping. `setComplete()` completes the response in the Reactive lifecycle; headers must be set **before the response commits**. Once body streaming starts, edits to `HttpHeaders` may no longer reach the client.
 
-### 5.3. `beforeCommit` và writer: tránh ghi quá muộn
+### 5.3. `beforeCommit` and Writers: Avoiding Writing Too Late
 
-`ServerHttpResponse.beforeCommit(...)` cho phép đăng ký công việc chạy trước commit. Ví dụ WebFilter:
+`ServerHttpResponse.beforeCommit(...)` lets you register work to run prior to commit. WebFilter example:
 
 ```java
 import org.springframework.web.server.ServerWebExchange;
@@ -287,55 +287,55 @@ final class LabResponseHeaderWebFilter implements WebFilter {
 }
 ```
 
-`X-Layer-Lab` chỉ để quan sát trong môi trường học tập. Nếu muốn cấu hình **security response headers chuẩn**, ưu tiên `ServerHttpSecurity.headers(...)`; không đăng ký WebFilter tùy ý ghi đè policy và không gọi `subscribe()` trong writer. Sau khi HTTP response được commit, header mới không thể được gửi ngược lại client.
+`X-Layer-Lab` is strictly for observation in a learning environment. To configure **standard security response headers**, prefer `ServerHttpSecurity.headers(...)`; do not register arbitrary WebFilters that overwrite policies, and never call `subscribe()` in a writer. Once an HTTP response is committed, new headers cannot be pushed back to the client.
 
-## 6. Container hoặc HTTP server sinh header nào?
+## 6. Which Headers Does the Container or HTTP Server Generate?
 
-**Servlet container** như Tomcat/Jetty và **HTTP server Reactive** như Reactor Netty có thể quản lý một phần chi tiết giao thức mà controller không trực tiếp viết:
+**Servlet containers** such as Tomcat/Jetty and **Reactive HTTP servers** such as Reactor Netty manage protocol-level details that controllers do not write directly:
 
-- Xác định thời điểm gửi status và headers trước body.
-- Quản lý kết nối HTTP/1.1 keep-alive, chunking hoặc HTTP/2 stream.
-- Thực hiện compression, có thể thay đổi `Content-Encoding`, `Content-Length` hoặc `Vary`.
-- Tạo `Date` hoặc `Server` tùy sản phẩm, phiên bản và cấu hình.
-- Tạo error response cho request không hợp lệ quá sớm, không đi qua application handler.
-- Phối hợp session/cookie qua web framework hoặc container trong các trường hợp ứng dụng dùng session.
+- Deciding when to transmit status and headers before the body.
+- Managing HTTP/1.1 keep-alive connections, chunking, or HTTP/2 streams.
+- Performing compression, which may alter `Content-Encoding`, `Content-Length`, or `Vary`.
+- Generating `Date` or `Server` depending on product, version, and configuration.
+- Generating early error responses for malformed requests without entering application handlers.
+- Coordinating sessions/cookies via the web framework or container when the app uses sessions.
 
-Không nên khẳng định **mọi container luôn phát cùng một tập**. Ví dụ, HTTP/2 không sử dụng `Transfer-Encoding: chunked` theo cách HTTP/1.1 sử dụng; `Content-Length` có thể không tồn tại nếu body được gửi theo stream. `Server` có thể bị gateway thay đổi hoặc cố ý tắt để giảm lộ thông tin sản phẩm.
+Never claim **every container always emits the exact same set**. For instance, HTTP/2 does not use `Transfer-Encoding: chunked` the way HTTP/1.1 does; `Content-Length` may be absent on streamed bodies. `Server` may be modified by a gateway or intentionally suppressed to reduce product fingerprinting.
 
-### 6.1. Header sinh bởi server trước security chain
+### 6.1. Server-Generated Headers Before the Security Chain
 
-Một client gửi request quá lớn hoặc request-line sai có thể bị container từ chối trước khi servlet filter hoặc Reactive security web filter chạy. Lúc đó response lỗi có thể **không** có `X-Frame-Options` hay CSP từ Spring Security. Không dùng một request bị HTTP firewall/container từ chối để suy ra mọi response thường đều thiếu security header.
+A client sending an oversized request or malformed request line may be rejected by the container before Servlet filters or Reactive security web filters run. That error response may **lack** `X-Frame-Options` or CSP from Spring Security. Never use a request rejected early by the HTTP firewall/container to conclude that normal responses lack security headers.
 
-Tương tự, một lỗi ở HTTP parser hoặc TLS handshake còn có thể xảy ra **trước khi hình thành HTTP response hợp lệ**. Khi TLS handshake thất bại, không có HTTP response để đọc CSP/HSTS.
+Likewise, an HTTP parser or TLS handshake failure can occur **before a valid HTTP response is ever formed**. When TLS handshake fails, there is no HTTP response to inspect for CSP/HSTS.
 
-### 6.2. Session cookie không phải security response header writer thông thường
+### 6.2. Session Cookies Are Not Typical Security Response Header Writers
 
-Một response đăng nhập có thể chứa:
+A login response may contain:
 
 ```http
 Set-Cookie: SESSION=opaque-example; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Đây là giá trị minh họa, không phải session token thật. Cookie có thể được tạo bởi Servlet session, Spring Session, authentication logic hoặc edge session service. `Secure`, `HttpOnly` và `SameSite` phải được quản lý theo hệ thống session/cookie cụ thể.
+This is an illustrative value, not a real session token. Cookies may be generated by Servlet sessions, Spring Session, authentication logic, or an edge session service. `Secure`, `HttpOnly`, and `SameSite` must be managed according to the specific session/cookie system.
 
-**Nhiều `Set-Cookie` phải được xử lý như các field riêng**, không gộp tùy ý thành một chuỗi phân cách bằng dấu phẩy. Ví dụ ứng dụng có cookie session và cookie CSRF thì proxy không được làm hỏng một trong hai. Frontend JS cũng không được phép đọc trực tiếp `Set-Cookie` từ `fetch` response headers vì đây là forbidden response-header name ở browser.
+**Multiple `Set-Cookie` headers must be kept as separate fields**, never arbitrarily folded into a single comma-separated string. For instance, if an app sets both a session cookie and a CSRF cookie, a proxy must not corrupt either one. Frontend JS is also disallowed from reading `Set-Cookie` directly from `fetch` response headers because it is a forbidden response-header name in browsers.
 
-### 6.3. Container compression và `Vary`
+### 6.3. Container Compression and `Vary`
 
-Nếu backend hoặc proxy có thể trả `gzip`, `br` hoặc body không nén tùy `Accept-Encoding`, response có thể cần `Vary: Accept-Encoding` để các cache phân biệt biến thể. Một CDN cache sai biến thể có thể gây lỗi giải mã hoặc header/body không khớp.
+If a backend or proxy returns `gzip`, `br`, or uncompressed bodies depending on `Accept-Encoding`, responses may need `Vary: Accept-Encoding` so caches distinguish variants. A CDN caching the wrong variant can cause decoding failures or header/body mismatches.
 
-Đừng tự ép `Content-Length` khi compression hoặc streaming do server/proxy quản lý; hãy để tầng sở hữu việc đóng gói HTTP xác định metadata tương ứng.
+Do not force `Content-Length` manually when compression or streaming is managed by the server/proxy; let the layer owning HTTP framing compute the corresponding metadata.
 
-## 7. Reverse proxy, gateway và CDN có thể làm gì với response?
+## 7. What Can a Reverse Proxy, Gateway, and CDN Do to a Response?
 
-Một reverse proxy không chỉ chuyển tiếp dữ liệu. Tùy cấu hình, nó có thể:
+A reverse proxy does more than forward bytes. Depending on configuration, it can:
 
-1. **Thêm** header mới, ví dụ `Strict-Transport-Security` tại điểm terminate TLS.
-2. **Ghi đè/ẩn** header upstream, ví dụ thay `X-Frame-Options` cho tất cả public routes.
-3. **Giữ nguyên** một số header từ backend.
-4. **Phát response từ cache** mà không gọi backend.
-5. **Tự trả response lỗi** `502`, `503` hoặc redirect HTTP → HTTPS.
-6. **Nén, đổi protocol, đặt cache metadata** hoặc chuẩn hóa header khi gửi tới client.
+1. **Add** new headers, e.g., `Strict-Transport-Security` at the TLS termination point.
+2. **Overwrite/hide** upstream headers, e.g., replacing `X-Frame-Options` across all public routes.
+3. **Pass through** certain headers from the backend untouched.
+4. **Serve cached responses** without calling the backend.
+5. **Generate its own error responses** (`502`, `503`) or HTTP → HTTPS redirects.
+6. **Compress, switch protocols, attach cache metadata**, or normalize headers before sending to the client.
 
 ```mermaid
 sequenceDiagram
@@ -345,43 +345,43 @@ sequenceDiagram
     participant H as Handler
     B->>E: GET https://app.example.test/public/catalog
     alt Cache miss
-        E->>S: Chuyển request đến backend
-        S->>H: Request qua security chain
+        E->>S: Forward request to backend
+        S->>H: Request through security chain
         H-->>S: 200 + Cache-Control
         S-->>E: Response + security headers
-        Note over E: Có thể thêm/ẩn/đổi header
-    else Cache hit hoặc lỗi tại edge
-        Note over E: Không nhất thiết gửi request đến backend
+        Note over E: May add/hide/alter headers
+    else Cache hit or edge error
+        Note over E: Not guaranteed to contact backend
     end
-    E-->>B: Response cuối cùng
+    E-->>B: Final response
 ```
 
-Vì vậy backend log “đã thêm header” **không chứng minh** browser đã nhận giá trị đó. Ngược lại, thấy CSP ở DevTools **không chứng minh** backend đã cấu hình CSP: gateway có thể là nơi phát.
+Therefore, a backend log saying "added header" **does not prove** the browser received that value. Conversely, seeing CSP in DevTools **does not prove** the backend configured CSP: the gateway may have emitted it.
 
-### 7.1. NGINX: khác biệt giữa thêm header response và chuyển tiếp request header
+### 7.1. NGINX: Difference Between Adding Response Headers and Setting Upstream Request Headers
 
-Ví dụ cấu hình NGINX **minh họa**, chỉ áp dụng khi NGINX là tầng thực tế đang quản lý chính sách:
+**Illustrative** NGINX configuration example, applicable only when NGINX is the layer actually managing the policy:
 
 ```nginx
-# Fragment bên trong server/location đang được cấu hình hợp lệ.
+# Fragment inside a properly configured server/location block.
 location / {
     proxy_pass http://app_backend;
 
-    # Thêm header trên response theo chính sách tại edge.
+    # Add response header per edge policy.
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 }
 ```
 
-`add_header` liên quan **response header** gửi tới client. Trong khi đó `proxy_set_header` liên quan **request header** được gửi về upstream, nên dùng `proxy_set_header` không giải quyết yêu cầu “thêm CSP vào response”.
+`add_header` affects **response headers** sent to the client. By contrast, `proxy_set_header` affects **request headers** forwarded upstream, so using `proxy_set_header` does not solve "add CSP to the response."
 
-Với NGINX, `add_header` **không có `always`** chỉ áp cho những status code nhất định; sử dụng `always` để thêm ngay cả trên status khác như `500`/`503` nếu policy thực sự phù hợp. Quy tắc kế thừa `add_header` giữa `http`, `server` và `location` cũng phụ thuộc cách cấu hình và phiên bản NGINX; việc thêm một `add_header` tại scope con có thể làm các header ở scope cha không còn được kế thừa như dự kiến. Vì vậy **kiểm tra toàn bộ cấu hình hiệu lực**, không chỉ một dòng.
+In NGINX, `add_header` **without `always`** applies only to certain status codes; use `always` to include statuses such as `500`/`503` when appropriate for the policy. `add_header` inheritance across `http`, `server`, and `location` also depends on configuration and NGINX version; adding an `add_header` in an inner scope can stop parent-scope headers from being inherited as expected. Always **inspect the full effective configuration**, not just a single line.
 
-### 7.2. NGINX: chọn một nơi sở hữu một header
+### 7.2. NGINX: Choosing One Owner for a Header
 
-Nếu backend và edge cùng phát `X-Frame-Options`, có thể xuất hiện giá trị trùng hoặc mâu thuẫn. Một cách tiếp cận khi quyết định edge là **chủ sở hữu duy nhất** của `X-Frame-Options`:
+If both the backend and edge emit `X-Frame-Options`, duplicate or conflicting values can appear. One approach when deciding the edge is the **sole owner** of `X-Frame-Options`:
 
 ```nginx
-# Chỉ là ví dụ về cơ chế, không phải cấu hình production hoàn chỉnh.
+# Illustrative mechanism example only, not a complete production config.
 location / {
     proxy_pass http://app_backend;
 
@@ -390,75 +390,75 @@ location / {
 }
 ```
 
-`proxy_hide_header` ngăn chuyển một header tương ứng từ upstream về client qua proxy trong phạm vi áp dụng; `add_header` đặt policy ở edge. **Trước khi triển khai**, cần xác minh vị trí, inheritance, các route khác, error responses, CDN phía trước và nhu cầu iframe. Nếu ứng dụng có `frame-ancestors 'self'` để cho nhúng same-origin, `DENY` ở edge có thể mâu thuẫn với mục tiêu tích hợp.
+`proxy_hide_header` prevents forwarding that upstream header to the client across its scope; `add_header` sets the edge policy. **Before deploying**, check placement, inheritance, other routes, error responses, upstream CDNs, and iframe needs. If the app uses `frame-ancestors 'self'` for same-origin embedding, `DENY` at the edge may conflict with integration goals.
 
-Một lựa chọn khác là **để Spring Security sở hữu** `X-Frame-Options` và bảo đảm proxy không thêm header trùng. Không có lựa chọn đúng cho mọi hệ thống; điều quan trọng là ownership rõ ràng và response cuối được kiểm thử.
+Another option is **letting Spring Security own** `X-Frame-Options` and ensuring the proxy does not add duplicates. There is no universal right choice for every system; what matters is clear ownership and testing the final response.
 
-### 7.3. HSTS ở nơi terminate TLS
+### 7.3. HSTS Where TLS Terminates
 
-Sơ đồ phổ biến:
+Common topology:
 
 ```text
-Browser -- HTTPS --> Gateway / CDN -- HTTP nội bộ --> Spring backend
+Browser -- HTTPS --> Gateway / CDN -- Internal HTTP --> Spring backend
 ```
 
-Nếu backend nhận diện request là HTTP, writer HSTS mặc định có thể **không** phát HSTS vì điều kiện secure request không được thỏa mãn. Có hai chiến lược thường gặp:
+If the backend sees plain HTTP, the default HSTS writer may **not** emit HSTS because the secure-request condition is not satisfied. Two common strategies exist:
 
-- **Gateway phát HSTS trên public HTTPS**: phù hợp khi gateway sở hữu toàn bộ TLS/public hostname và có quy trình quản trị policy.
-- **Backend phát HSTS với forwarding headers đáng tin cậy**: cần cấu hình chính xác trust boundary giữa gateway và backend, không tin `X-Forwarded-Proto` tùy ý từ client.
+- **Gateway emits HSTS on public HTTPS**: fits when the gateway owns all TLS/public hostnames and policy governance.
+- **Backend emits HSTS using trusted forwarding headers**: requires accurately configuring the trust boundary between gateway and backend—never trust arbitrary client-sent `X-Forwarded-Proto`.
 
-Không tùy tiện bật `includeSubDomains` hoặc `preload` khi các subdomain chưa có HTTPS hợp lệ. Browser chỉ chấp nhận HSTS nhận qua HTTPS bảo đảm; gửi HSTS trên HTTP không làm browser tin host đó.
+Do not enable `includeSubDomains` or `preload` carelessly when subdomains lack valid HTTPS. Browsers only accept HSTS received over valid HTTPS; sending HSTS over HTTP does not make browsers trust that host.
 
-### 7.4. CDN và cache hit
+### 7.4. CDNs and Cache Hits
 
-Khi CDN trả response từ cache, request có thể không đi vào Spring Security. Các dấu hiệu như `Age`, `Via` hoặc header cache theo nhà cung cấp **có thể** hỗ trợ chẩn đoán, nhưng không phải mọi CDN đều phát chúng hoặc bảo đảm cách diễn giải giống nhau.
+When a CDN serves from cache, requests may never reach Spring Security. Indicators such as `Age`, `Via`, or vendor-specific cache headers **can** help diagnose hits, though not all CDNs emit them or share identical semantics.
 
-Quan trọng hơn: chính sách cache phải tách **dữ liệu công khai** khỏi **dữ liệu có người dùng/session**. Không cấu hình CDN cache công khai một `/account/profile` chỉ vì controller có một header `max-age`. Đồng thời, việc một CDN từng cache response với CSP cũ có thể khiến browser nhìn thấy policy khác phiên bản backend mới đang chạy.
+More importantly: cache policies must separate **public data** from **user/session data**. Never let a CDN publicly cache `/account/profile` just because a controller set a `max-age` header. Likewise, a CDN caching an older response with an old CSP can cause browsers to see a different policy from the newly deployed backend.
 
-## 8. Nếu trùng tên, header nào “thắng”?
+## 8. If Header Names Collide, Which Header "Wins"?
 
-Không có quy tắc chung như “controller luôn thắng Spring Security”, “Spring Security luôn thắng controller” hay “proxy luôn thắng backend” cho **mọi header và mọi cấu hình**. Kết quả phụ thuộc:
+There is no universal rule like "controllers always beat Spring Security," "Spring Security always beats controllers," or "proxies always beat backends" for **every header and every configuration**. Outcomes depend on:
 
-- API ghi `setHeader`/`addHeader`, thứ tự code và thời điểm response commit.
-- Writer có kiểm tra header đã tồn tại hay không.
-- Controller/framework có overwrite giá trị trước commit hay không.
-- Container/web server có chỉnh metadata khi gửi body/compression hay không.
-- Proxy dùng thêm, thay, ẩn hay hợp nhất header upstream như thế nào.
-- Header cụ thể có cho phép nhiều giá trị hay không; browser hỗ trợ/chấp hành cách nào.
+- `setHeader`/`addHeader` APIs, code order, and response commit timing.
+- Whether a writer checks if the header already exists.
+- Whether a controller/framework overwrites the value before commit.
+- Whether the container/web server modifies metadata during body transfer/compression.
+- How the proxy adds, replaces, hides, or merges upstream headers.
+- Whether the specific header allows multiple values and how browsers interpret/enforce them.
 
-### 8.1. Một số header không được hợp nhất tùy ý
+### 8.1. Some Headers Cannot Be Merged Arbitrarily
 
-| Header | Trùng lặp có thể gây gì? | Hướng xử lý |
+| Header | What duplication can cause | Resolution |
 | --- | --- | --- |
-| `Content-Security-Policy` | Các chính sách cưỡng chế có thể cùng hiệu lực, làm response **bị hạn chế thêm**, không phải “policy cuối thay policy đầu”. | Truy nguồn, thiết kế chính sách nhất quán, kiểm thử Console/browser. |
-| `X-Frame-Options` | Hai giá trị mâu thuẫn khó dự đoán, phụ thuộc browser. | Chọn một policy và một chủ sở hữu; đồng bộ CSP `frame-ancestors`. |
-| `Strict-Transport-Security` | Giá trị `max-age`/`includeSubDomains` khác nhau tạo kết quả không đáng tin cậy. | Chọn nguồn phát HSTS rõ ràng trên HTTPS public. |
-| `Cache-Control` | Nhiều chỉ thị có thể mâu thuẫn, ví dụ `public` và `no-store`. | Thiết kế caching theo loại response và tầng cache. |
-| `Access-Control-Allow-Origin` | Nhiều origin/giá trị wildcard không phù hợp với CORS credential browser. | Dùng CORS processor và allowlist, không chồng header tùy tiện. |
-| `Set-Cookie` | Nếu proxy gộp cookie thành chuỗi comma-separated, cookie có thể bị lỗi. | Giữ riêng các field `Set-Cookie`. |
-| `Vary` | Thiếu hoặc sai biến thể có thể khiến shared cache trả nhầm dữ liệu. | Hợp nhất đúng các request fields mà response thực sự phụ thuộc. |
+| `Content-Security-Policy` | Enforcing policies can apply cumulatively, making the response **more restricted**, not "last policy replaces first." | Trace emitters, design one consistent policy, test Browser/Console. |
+| `X-Frame-Options` | Conflicting values yield unpredictable browser-dependent results. | Pick one policy and one owner; align CSP `frame-ancestors`. |
+| `Strict-Transport-Security` | Differing `max-age`/`includeSubDomains` values create unreliable state. | Pick one clear HSTS emitter on public HTTPS. |
+| `Cache-Control` | Conflicting directives, e.g., `public` and `no-store`. | Design caching per response type and cache tier. |
+| `Access-Control-Allow-Origin` | Multiple origins/wildcards break credentialed CORS in browsers. | Use the CORS processor and allowlist; never stack headers blindly. |
+| `Set-Cookie` | If a proxy folds cookies into comma-separated strings, cookies can break. | Keep `Set-Cookie` fields separate. |
+| `Vary` | Missing or wrong variants can make shared caches return wrong data. | Merge the exact request fields the response truly depends on. |
 
-**Không suy nghĩa bảo mật từ thứ tự header trong output `curl`.** HTTP header field names là không phân biệt hoa/thường; HTTP/2 có thể biểu diễn tên ở dạng chữ thường. Thứ tự các trường tên khác nhau không phải thứ tự quyền lực.
+**Do not infer security precedence from header order in `curl` output.** HTTP header field names are case-insensitive; HTTP/2 can represent names in lowercase. Ordering among different field names is not an order of authority.
 
-### 8.2. Tình huống CSP
+### 8.2. CSP Scenario
 
-Backend phát:
+Backend emits:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'; connect-src 'none'
 ```
 
-Gateway thêm:
+Gateway adds:
 
 ```http
 Content-Security-Policy: default-src 'self'; connect-src https://api.example.test
 ```
 
-Dù policy thứ hai cho phép API, browser có thể vẫn chặn kết nối vì policy thứ nhất yêu cầu `connect-src 'none'`; nhiều CSP cưỡng chế có thể cùng áp dụng. Để cho phép API đã duyệt, phải sửa chính sách hạn chế ở nguồn phát và kiểm thử cả response cuối.
+Even though the second policy allows the API, the browser may still block the connection because the first policy mandates `connect-src 'none'`; multiple enforcing CSPs can apply concurrently. To allow the approved API, fix the restrictive policy at its emitter and test the final response.
 
-Đây là lý do không thể “nới CSP” đơn giản bằng cách **thêm một CSP thứ hai** tại gateway.
+That is why you cannot "relax CSP" simply by **appending a second CSP** at the gateway.
 
-### 8.3. Tình huống frame policy
+### 8.3. Frame Policy Scenario
 
 Backend:
 
@@ -473,13 +473,13 @@ Gateway:
 X-Frame-Options: DENY
 ```
 
-Kết quả có thể gây xung đột hoặc chặn iframe hợp lệ trong browser. Cần quyết định rõ trang được nhúng từ origin nào và đặt cả `X-Frame-Options` lẫn `frame-ancestors` nhất quán. Không tắt tất cả security headers để chữa một xung đột iframe.
+The result can conflict or break legitimate iframes in browsers. Explicitly decide which origins may embed the page and configure both `X-Frame-Options` and `frame-ancestors` consistently. Never disable all security headers to fix a framing conflict.
 
-## 9. Kiểm thử Servlet: controller cache riêng nhưng bảo vệ mặc định còn
+## 9. Testing Servlet: Controller Sets Custom Caching While Default Protections Remain
 
-### 9.1. Cấu hình bảo vệ trong `SecurityFilterChain`
+### 9.1. Protection Configuration in `SecurityFilterChain`
 
-Một ứng dụng Servlet có thể dùng cấu hình tương tự:
+A Servlet application may use a configuration like:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -500,9 +500,9 @@ class ServletSecurityConfig {
 }
 ```
 
-Đây là ví dụ Spring Security 6.x. Nếu ứng dụng đã có chain production, **không tạo một chain khác chồng lấn**; chỉ bảo đảm endpoint đang kiểm thử đi qua chain đúng. Các chính sách CSRF, CORS, session và authentication cần giữ theo yêu cầu thực tế.
+This is a Spring Security 6.x example. If the app already has a production chain, **do not create an overlapping chain**; just ensure the tested endpoints traverse the right chain. Preserve CSRF, CORS, session, and authentication policies per real requirements.
 
-### 9.2. MockMvc so sánh hai loại response
+### 9.2. MockMvc Comparing Two Response Types
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -549,19 +549,19 @@ class ControllerAndSecurityHeadersServletTest {
 }
 ```
 
-Test trên giả định controller ở mục 4.1 hoạt động và security chain chứa header writers mặc định. Hãy đối chiếu kỳ vọng với **Spring Security version thực dùng** và cache policy đã được duyệt. `@WithMockUser` cần `spring-security-test`. Package test auto-configuration cũng có thể thay đổi giữa các đời Spring Boot.
+The tests above assume the controller from section 4.1 is active and the security chain includes default header writers. Compare expectations against your **actual Spring Security version** and approved cache policy. `@WithMockUser` requires `spring-security-test`. Test auto-configuration packages can also vary across Spring Boot releases.
 
-**Phạm vi chứng cứ:** MockMvc kiểm tra ứng dụng Servlet mô phỏng; không có CDN/NGINX/TLS thật nên không chứng minh header client public nhận sẽ giống hệt.
+**Scope of evidence:** MockMvc tests a simulated Servlet app; there is no real CDN/NGINX/TLS, so it does not prove public client headers will match identically.
 
-### 9.3. Kiểm tra một response redirect hoặc error
+### 9.3. Checking a Redirect or Error Response
 
-Nên bổ sung test cho `302` hoặc `401`/`403` của chính security chain, ví dụ `GET /account/profile` khi chưa đăng nhập. Cần dự đoán status theo authentication entry point thực dùng (redirect sang login hoặc `401` cho API), không cứng nhắc coi tất cả ứng dụng đều trả `302`.
+Add tests for `302` or `401`/`403` from the same security chain—for example, unauthenticated `GET /account/profile`. Predict the status according to your actual authentication entry point (login redirect or `401` for APIs) rather than assuming every app returns `302`.
 
-Một response do HTTP firewall hoặc Servlet container chặn quá sớm có thể không đi qua writer thông thường; không dùng nó làm đối chứng duy nhất khi kiểm tra headers mặc định.
+Responses rejected early by the HTTP firewall or Servlet container may bypass normal writers; never use them as your sole reference when checking default headers.
 
-## 10. Kiểm thử WebFlux: response controller và security writer cùng tồn tại
+## 10. Testing WebFlux: Controller Responses and Security Writers Coexisting
 
-### 10.1. WebFlux security chain minh họa
+### 10.1. Illustrative WebFlux Security Chain
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -578,7 +578,7 @@ SecurityWebFilterChain webFluxChain(ServerHttpSecurity http) {
 }
 ```
 
-Đoạn này nằm trong class `@Configuration` của ứng dụng WebFlux; không dùng `HttpSecurity` Servlet. Ứng dụng thực có thể có nhiều chain/matcher và cấu hình CSRF/CORS riêng. Không dùng code mẫu để ghi đè production configuration.
+This snippet lives inside a WebFlux `@Configuration` class; do not use Servlet `HttpSecurity`. Real apps may have multiple chains/matchers and custom CSRF/CORS rules. Do not overwrite production configurations with sample code.
 
 ### 10.2. WebTestClient
 
@@ -607,212 +607,212 @@ class ControllerAndSecurityHeadersReactiveTest {
 }
 ```
 
-Ví dụ giả định controller ở mục 5.1 và security chain có header writers. Nếu test còn cần xác minh `no-store` trên một endpoint private, hãy tạo handler thích hợp và identity test tương ứng. `WebTestClient` không thay thế được thử nghiệm response từ CDN hoặc TLS public.
+This example assumes the controller from section 5.1 and a security chain with header writers. If tests also need to verify `no-store` on a private endpoint, create the appropriate handler and test identity. `WebTestClient` does not replace testing responses from CDNs or public TLS.
 
-### 10.3. Kiểm thử “không ghi đè” không có nghĩa luôn nguyên xi byte-for-byte
+### 10.3. Testing "Not Overwritten" Does Not Mean Byte-for-Byte Identical
 
-Response headers có thể được chuẩn hóa tên, thứ tự, hoặc diễn giải dưới protocol khác nhau. Test nên dựa trên **header semantics**:
+Response headers can undergo case normalization, reordering, or different framing across protocols. Tests should verify **header semantics**:
 
-- `Cache-Control` có đúng chỉ thị caching mong muốn không?
-- Có `X-Content-Type-Options: nosniff` không?
-- CSP còn những directive đã phê duyệt không, có nhiều policy không?
-- HSTS có mặt trên public HTTPS khi yêu cầu, không kết luận từ localhost HTTP?
-- Header có bị mất riêng trên redirect/error/static resource không?
+- Does `Cache-Control` contain the intended caching directives?
+- Is `X-Content-Type-Options: nosniff` present?
+- Does CSP retain approved directives without unintended multiple policies?
+- Is HSTS present on public HTTPS when required, without drawing conclusions from localhost HTTP?
+- Are headers missing specifically on redirects/errors/static resources?
 
-Không khóa test quá chặt vào **thứ tự các header** trong HTTP response trừ khi kiểm tra một đặc tính giao thức thật sự yêu cầu thứ tự.
+Do not couple tests tightly to **header ordering** in HTTP responses unless testing a protocol property that strictly requires ordering.
 
-## 11. Truy nguồn bằng cách so sánh từng hop
+## 11. Tracing Origins by Comparing Hop by Hop
 
-Khi có quyền truy cập cả backend và URL public, hãy so sánh:
+When you have access to both the backend and the public URL, compare:
 
 ```bash
-# URL public qua reverse proxy/CDN.
+# Public URL via reverse proxy/CDN.
 curl -sS -D - -o /dev/null https://app.example.test/public/catalog
 
-# Backend trực tiếp (chỉ khi được phép và đúng môi trường).
+# Direct backend (only when permitted and in the right environment).
 curl -sS -D - -o /dev/null http://127.0.0.1:8080/public/catalog
 ```
 
-Trên Windows PowerShell, dùng `curl.exe` và `-o NUL` thay cho `/dev/null`. Dùng môi trường thử nghiệm thay cho domain minh họa. Nếu backend chỉ có mạng nội bộ, không mở cổng hoặc tiết lộ endpoint bảo mật để thực hiện bài thử.
+On Windows PowerShell, use `curl.exe` and `-o NUL` instead of `/dev/null`. Use your test environment instead of the illustrative domain. If the backend is internal-only, never open ports or expose secure endpoints just to run this check.
 
-**Đừng đưa token, cookie hay header Authorization thật vào lệnh được chia sẻ.** Nếu cần kiểm tra response cần đăng nhập, dùng tài khoản test và cơ chế cung cấp credential an toàn. Tránh đưa `Cookie: SESSION=...` vào ảnh chụp/log công khai.
+**Never place real tokens, cookies, or Authorization headers into shared commands.** If testing an authenticated response, use a test account and a safe credential mechanism. Avoid pasting `Cookie: SESSION=...` into public logs/screenshots.
 
-### 11.1. Ma trận so sánh thực tế
+### 11.1. Practical Comparison Matrix
 
-| Điểm quan sát | Status | `Cache-Control` | `CSP` | `HSTS` | Kết luận có thể rút ra |
+| Observation point | Status | `Cache-Control` | `CSP` | `HSTS` | Conclusion you can draw |
 | --- | --- | --- | --- | --- | --- |
-| MockMvc/WebTestClient | Theo handler | Theo ứng dụng + security chain | Theo config test | Có thể thiếu nếu HTTP mock | Cấu hình app trong test. |
-| Backend trực tiếp HTTP | Theo backend | Header từ backend | Theo backend | Thường không phát HSTS mặc định | Tập header trước proxy, không đại diện public HTTPS. |
-| URL public HTTPS | Có thể khác backend | Có thể thêm/sửa bởi CDN | Có thể thêm/sửa bởi gateway | Do edge hoặc backend nhận diện HTTPS | Những gì browser thực sự được gửi. |
-| Browser DevTools Network | Theo network/cache | Giá trị response browser thấy | Giá trị response/browser thấy | HTTPS/HSTS tùy kết nối | Quan sát response và kiểm tra hành vi. |
+| MockMvc/WebTestClient | Per handler | Per app + security chain | Per test config | May be absent in HTTP mock | App config under test. |
+| Direct HTTP backend | Per backend | Headers from backend | Per backend | Usually no HSTS by default | Pre-proxy header set; not representative of public HTTPS. |
+| Public HTTPS URL | May differ from backend | May be added/edited by CDN | May be added/edited by gateway | From edge or HTTPS-aware backend | What the browser actually gets sent. |
+| Browser DevTools Network | Per network/cache | Response value browser sees | Value seen by browser | HTTPS/HSTS per connection | Observe response and verify behavior. |
 
-Với browser, xem thông tin **from disk cache/from memory cache** nếu có; một response được tái sử dụng từ cache có thể không phải response mới của backend sau deploy. Đối với policy mới, làm mới cache đúng cách trên môi trường test và kiểm tra response thật thay vì chỉ một bản cũ.
+In browsers, check for **from disk cache/from memory cache** when shown; a cached response may not be the fresh backend response after deployment. For new policies, clear/refresh caches properly in the test environment and inspect a live response rather than an old cached copy.
 
-### 11.2. Từng bước phát hiện lớp làm thay đổi header
+### 11.2. Step-by-Step Guide to Spot Which Layer Alters Headers
 
-1. **Xác định chính xác request:** URL, method, status, scheme, host và thời điểm; redirect và error response phải tách riêng.
-2. **Xác nhận chain:** Servlet `SecurityFilterChain` hoặc Reactive `SecurityWebFilterChain` nào khớp URL; route có được `permitAll` hay bỏ hẳn chain không.
-3. **Xem handler/resource configuration:** controller có `ResponseEntity`, `CacheControl`, `Content-Type`, `Set-Cookie` hay redirect riêng không.
-4. **Kiểm tra response từ backend trực tiếp:** đọc tất cả header **sau khi backend commit**, chưa qua public proxy.
-5. **Kiểm tra public response:** so sánh sau ingress/gateway/CDN; xác minh cache hit/miss, status lỗi tại edge và các header được thêm/ẩn/ghi đè.
-6. **Kiểm tra browser:** Network thể hiện response đã nhận; Console và hành vi iframe/script/CORS cho biết chính sách được thực thi.
-7. **Quyết định owner và sửa đúng lớp**, rồi chạy lại test trên nhiều URL/status.
+1. **Identify the exact request:** URL, method, status, scheme, host, and timestamp; separate redirects and error responses.
+2. **Confirm the chain:** which Servlet `SecurityFilterChain` or Reactive `SecurityWebFilterChain` matches the URL; whether the route uses `permitAll` or bypasses the chain entirely.
+3. **Check handler/resource configuration:** whether a controller sets `ResponseEntity`, `CacheControl`, `Content-Type`, `Set-Cookie`, or redirects.
+4. **Inspect the direct backend response:** read all headers **after backend commit**, before any public proxy.
+5. **Inspect the public response:** compare downstream of ingress/gateway/CDN; check cache hit/miss, edge error statuses, and added/hidden/overwritten headers.
+6. **Inspect in the browser:** Network shows received responses; Console and iframe/script/CORS behavior show enforced policies.
+7. **Decide the owner and fix the right layer**, then re-run tests across multiple URLs/statuses.
 
-### 11.3. Nhiều security chain và đường dẫn bị rewrite
+### 11.3. Multiple Security Chains and Rewritten Paths
 
-Ví dụ:
+Example:
 
 ```text
 Public URL /portal/api/orders  -> gateway rewrite -> backend /api/orders
 Public URL /portal/home        -> gateway rewrite -> backend /home
 ```
 
-Matcher của Spring Security thường xem URL **theo dạng backend thực nhận**, không nhất thiết trùng public URL. Một Servlet chain dành cho `/api/**` và một chain cho `/**` có thể có header khác nhau. Nếu chỉnh matcher sai, bạn có thể thấy “thiếu header” chỉ ở một route và tưởng proxy đã xóa nó.
+Spring Security matchers generally inspect the URL **as actually received by the backend**, which does not always match the public URL. A Servlet chain for `/api/**` and a chain for `/**` can emit different headers. If matchers are misconfigured, you may see "missing headers" on a single route and blame the proxy for stripping them.
 
-Kiểm tra đúng thứ tự `@Order`, `securityMatcher`, application context path và gateway rewrite. Đừng tạo một static writer chung cho mọi chain chỉ để che sai lệch routing.
+Check `@Order`, `securityMatcher`, application context path, and gateway rewrites carefully. Never create a global static writer across all chains merely to mask routing mismatches.
 
-## 12. Những lỗi điển hình về CSP, HSTS, CORS và cookie khi có proxy
+## 12. Typical CSP, HSTS, CORS, and Cookie Bugs with Proxies
 
-### 12.1. CSP được phát từ cả backend và edge
+### 12.1. CSP Emitted by Both Backend and Edge
 
-**Triệu chứng:** SPA sau deploy không gọi được API mặc dù gateway đã thêm CSP cho phép API đó.
+**Symptom:** after deployment, an SPA fails to call an API even though the gateway added a CSP permitting that API.
 
-**Khả năng:** backend còn CSP khác nghiêm ngặt hơn, hoặc CSP thứ hai bị thêm chứ không thay thế. Trong browser, nhiều CSP cưỡng chế có thể cùng có hiệu lực. Đọc **tất cả** `Content-Security-Policy` trên response HTML, không chỉ dòng bạn vừa thêm.
+**Possibility:** the backend still emits another stricter CSP, or the second CSP was appended rather than replacing the first. In browsers, multiple enforcing CSPs can take effect together. Read **all** `Content-Security-Policy` headers on the HTML response, not just the line you added.
 
-**Xử lý:** chọn nguồn quản trị policy rõ ràng, hoặc hợp nhất thành một bộ directive thống nhất. Nếu cần rollout, sử dụng `Content-Security-Policy-Report-Only` để thu thập vi phạm trước khi cưỡng chế. Không tự cho phép `'unsafe-inline'`/mọi nguồn vô hạn để khỏi lỗi.
+**Resolution:** pick one clear policy owner, or consolidate into one unified directive set. For rollout, use `Content-Security-Policy-Report-Only` to gather violations before enforcing. Never add `'unsafe-inline'` or unrestricted wildcards just to silence errors.
 
-### 12.2. HSTS không thấy ở backend HTTP
+### 12.2. HSTS Not Visible on HTTP Backend
 
-**Triệu chứng:** `curl http://127.0.0.1:8080` không có HSTS, nhưng public HTTPS có.
+**Symptom:** `curl http://127.0.0.1:8080` lacks HSTS, while public HTTPS has it.
 
-**Khả năng:** backend nhận HTTP nội bộ, còn gateway gửi HSTS hoặc chuyển forwarding scheme đáng tin cậy. Điều này **có thể hoàn toàn đúng** nếu browser public nhận HSTS qua HTTPS hợp lệ.
+**Possibility:** the backend receives internal HTTP while the gateway sends HSTS or passes trusted scheme forwarding. This **may be completely correct** if public browsers receive HSTS over valid HTTPS.
 
-**Xử lý:** kiểm tra public host, certificate, nơi terminate TLS, `max-age`/`includeSubDomains`, forwarding headers đáng tin cậy. Không dùng `curl -k` làm bằng chứng browser sẽ tin HSTS.
+**Resolution:** verify the public host, certificate, TLS termination point, `max-age`/`includeSubDomains`, and trusted forwarding headers. Never use `curl -k` as proof that browsers will trust HSTS.
 
-### 12.3. CORS thất bại dù các security headers vẫn có
+### 12.3. CORS Fails Despite Security Headers Being Present
 
-**Triệu chứng:** API `200` có `nosniff` và CSP, nhưng frontend khác origin báo CORS error.
+**Symptom:** a `200` API response has `nosniff` and CSP, yet a cross-origin frontend reports a CORS error.
 
-**Khả năng:** `Access-Control-Allow-Origin` thiếu/sai; preflight `OPTIONS` bị gateway hoặc auth chặn; credentials không tương thích wildcard; thiếu `Access-Control-Allow-Headers` cho request headers.
+**Possibility:** missing/wrong `Access-Control-Allow-Origin`; `OPTIONS` preflight blocked by gateway or auth; credentials incompatible with wildcard; missing `Access-Control-Allow-Headers` for request headers.
 
-**Xử lý:** cấu hình CORS theo origin/method/headers/credentials bằng thành phần phù hợp. Test **request preflight và actual request**. CSP không thay CORS; CORS không tự xác thực người dùng hoặc chống CSRF.
+**Resolution:** configure CORS by origin/method/headers/credentials in the proper component. Test **both preflight and actual requests**. CSP does not replace CORS; CORS does not authenticate users or prevent CSRF.
 
-### 12.4. Cookie mất sau gateway
+### 12.4. Cookies Lost Behind a Gateway
 
-**Triệu chứng:** đăng nhập thành công ở backend, nhưng browser không giữ session.
+**Symptom:** login succeeds on the backend, but the browser fails to retain the session.
 
-**Khả năng:** `Set-Cookie` bị proxy thay đổi, thiếu `Secure` khi yêu cầu HTTPS, `SameSite` không phù hợp luồng cross-site, `Domain`/`Path` sai sau rewrite, hoặc browser chặn cookie theo chính sách.
+**Possibility:** `Set-Cookie` was altered by the proxy, lacks `Secure` when HTTPS is required, has a `SameSite` incompatible with cross-site flows, has wrong `Domain`/`Path` after rewrites, or is blocked by browser cookie policy.
 
-**Xử lý:** đọc **từng `Set-Cookie`** trên response thực, trong DevTools Application/Cookies và Network. Không dùng static header writer để chèn session token hoặc gộp các cookie thành một chuỗi.
+**Resolution:** inspect **each `Set-Cookie`** on the real response in DevTools Application/Cookies and Network. Never use a static header writer to inject session tokens or fold cookies into one string.
 
-### 12.5. `X-Frame-Options` bị ghi đè
+### 12.5. `X-Frame-Options` Overwritten
 
-**Triệu chứng:** backend phát `SAMEORIGIN` để cho phép iframe nội bộ, nhưng browser nhìn thấy `DENY`.
+**Symptom:** the backend emits `SAMEORIGIN` to permit internal iframes, yet the browser sees `DENY`.
 
-**Khả năng:** proxy có policy `DENY` chung hoặc static writer khác đã thêm trùng tên.
+**Possibility:** the proxy enforces a global `DENY` policy, or another static writer added a duplicate header.
 
-**Xử lý:** xác định yêu cầu nhúng, quyết định nguồn sở hữu frame policy, kiểm tra CSP `frame-ancestors`, sau đó test iframe từ origin hợp lệ và origin không được phép.
+**Resolution:** clarify embedding needs, pick a single frame-policy owner, verify CSP `frame-ancestors`, and test iframes from both allowed and disallowed origins.
 
-## 13. Bảng chẩn đoán nhanh
+## 13. Quick Diagnostic Table
 
-| Hiện tượng | Cần kiểm tra | Hướng xử lý |
+| Symptom | What to check | Resolution |
 | --- | --- | --- |
-| Một endpoint thiếu `nosniff` | Route có bypass chain, container phục vụ trực tiếp hay CDN cache hit? | Đưa qua chain phù hợp hoặc phát policy ở tầng sở hữu tài nguyên. |
-| Controller đặt `Cache-Control` khác mặc định | Response public hay nhạy cảm? Writer cache có nhường giá trị không? | Giữ policy có chủ đích, test `no-store` cho nội dung private. |
-| `Cache-Control: public` trên dữ liệu tài khoản | Controller/resource config hoặc CDN đã override? | Sửa caching theo phân loại dữ liệu, không chỉ theo route name. |
-| `Server` cho thấy tên CDN | HTTP server edge có thay header backend? | Không suy version Spring hoặc container từ header ngoài. |
-| `X-Frame-Options` có hai giá trị | Spring writer, controller, NGINX cùng ghi? | Chọn nguồn phát và policy duy nhất, đồng bộ CSP. |
-| CSP đã “nới” nhưng script vẫn bị chặn | Nhiều policy cưỡng chế cùng có hiệu lực. | Đọc mọi CSP và Console; sửa policy hạn chế tại nguồn. |
-| HSTS chỉ có trên HTTPS public | TLS kết thúc tại proxy? | Có thể đúng; xác minh public HTTPS thực. |
-| HSTS không có trên response `503` | NGINX `add_header` thiếu `always`, hoặc edge error path khác. | Kiểm tra config hiệu lực và thử response lỗi. |
-| Backend có header, browser không có | Proxy ẩn/ghi đè, CDN cache, redirect khác. | So hai điểm qua cùng URL/status và từng hop. |
-| Header chỉ mất sau khi mở SPA | HTML document tải từ URL khác API; cached response. | Kiểm tra response HTML thật, clear cache test đúng cách. |
-| CORS error dù CSP đúng | Preflight hoặc allowlist sai. | Sửa CORS/credentials và `Vary`. |
-| Session cookie mất | Nhiều `Set-Cookie` bị gộp/loại, attributes sai. | Kiểm tra cookie trong Network/Application và policy edge. |
-| `403` POST nhưng đầy đủ security headers | CSRF token hoặc authorization. | Chẩn đoán CSRF/auth/session, không tắt header. |
-| Response lỗi parser thiếu CSP | Bị container/firewall chặn trước security chain. | Phân biệt lỗi trước HTTP handler với response ứng dụng. |
-| Header khác sau nâng version | Spring Security/Boot, container hoặc ingress đổi behavior. | Ghi dependency runtime, test baseline và diff từng lớp. |
+| One endpoint lacks `nosniff` | Does the route bypass the chain, serve directly from container, or hit CDN cache? | Route through the right chain or emit the policy at the resource-owning layer. |
+| Controller sets custom `Cache-Control` differing from defaults | Is the response public or sensitive? Did the cache writer yield? | Keep intentional policies; test `no-store` for private content. |
+| `Cache-Control: public` on account data | Did controller/resource config or CDN override it? | Fix caching by data classification, not just route name. |
+| `Server` reveals CDN name | Did the edge HTTP server replace backend headers? | Never infer Spring or container versions from external headers. |
+| `X-Frame-Options` has two values | Did Spring writer, controller, and NGINX all write it? | Choose one emitter and policy; align CSP. |
+| "Relaxed" CSP still blocks scripts | Multiple enforcing policies active concurrently. | Read all CSPs and Console; fix the restrictive policy at its source. |
+| HSTS appears only on public HTTPS | Does TLS terminate at the proxy? | May be right; verify live public HTTPS. |
+| HSTS absent on `503` responses | NGINX `add_header` lacks `always`, or a different edge error path. | Inspect effective config and test error responses. |
+| Backend has header, browser lacks it | Proxy hiding/overwriting, CDN cache, or different redirect. | Compare both points across the same URL/status hop by hop. |
+| Header disappears only after opening SPA | HTML document loads from a different URL than API; cached response. | Check the real HTML response and clear test caches properly. |
+| CORS error despite valid CSP | Wrong preflight or allowlist. | Fix CORS/credentials and `Vary`. |
+| Session cookie lost | Multiple `Set-Cookie` folded/dropped, wrong attributes. | Check cookies in Network/Application and edge policies. |
+| POST `403` with full security headers | CSRF token or authorization. | Diagnose CSRF/auth/session; do not disable headers. |
+| Parser error response lacks CSP | Rejected by container/firewall before security chain. | Distinguish pre-handler errors from app responses. |
+| Headers changed after version upgrade | Spring Security/Boot, container, or ingress behavior changed. | Record runtime dependencies, test baseline, and diff per layer. |
 
-## 14. Bài tập tình huống
+## 14. Scenario Exercises
 
-### Bài 1 — Cache công khai nhưng vẫn cần `nosniff`
+### Exercise 1 — Public Caching While Keeping `nosniff`
 
-Một endpoint `/public/catalog` trả `Cache-Control: max-age=300, public`; `/account/profile` trả `no-store`. Cả hai đều có `X-Content-Type-Options: nosniff`.
+`/public/catalog` returns `Cache-Control: max-age=300, public`; `/account/profile` returns `no-store`. Both carry `X-Content-Type-Options: nosniff`.
 
-**Câu hỏi:** Có phải Spring Security đã bị tắt một phần? **Định hướng:** không nhất thiết. Controller có thể đặt cache riêng cho nội dung công khai trong khi writer security headers khác vẫn hoạt động. Cần kiểm tra đúng dữ liệu và owner từng header.
+**Question:** Was Spring Security partially disabled? **Guidance:** not necessarily. A controller can set custom caching for public content while other security header writers continue running. Check the exact data and owner of each header.
 
-### Bài 2 — Response khác nhau ở backend và CDN
+### Exercise 2 — Responses Differ Between Backend and CDN
 
-Backend trả `Content-Security-Policy: script-src 'self'`; response public có thêm CSP `script-src 'self' https://cdn.example.test`. Script CDN vẫn bị browser chặn.
+The backend returns `Content-Security-Policy: script-src 'self'`; the public response adds CSP `script-src 'self' https://cdn.example.test`. Browser still blocks the CDN script.
 
-**Định hướng:** nhiều CSP cưỡng chế có thể cùng áp. Cần sửa policy đang hạn chế và xác định nguồn phát, không thêm một policy “rộng hơn” để hy vọng ghi đè.
+**Guidance:** multiple enforcing CSPs can apply together. Fix the restrictive policy and identify emitters rather than adding a "broader" policy hoping to override it.
 
-### Bài 3 — HTTPS tại edge
+### Exercise 3 — HTTPS at the Edge
 
-Browser gọi public HTTPS nhưng backend nhận HTTP. HSTS chỉ thấy trên response public, không thấy ở backend.
+Browsers call public HTTPS, while the backend receives HTTP. HSTS appears only on public responses, not on the backend.
 
-**Định hướng:** xác minh TLS endpoint, certificate, HSTS do edge phát và phạm vi subdomain. Điều này có thể đúng theo kiến trúc; không ép HSTS vào HTTP nội bộ chỉ để bảng header đồng nhất.
+**Guidance:** verify TLS endpoints, certificates, edge-emitted HSTS, and subdomain scope. This can be architecturally valid; do not force HSTS onto internal HTTP just to make header tables look uniform.
 
-### Bài 4 — NGINX error page
+### Exercise 4 — NGINX Error Page
 
-Một policy `Referrer-Policy` có trên `200` nhưng không có trên `500` do NGINX tạo.
+`Referrer-Policy` appears on `200` but not on NGINX-generated `500` responses.
 
-**Định hướng:** kiểm tra `add_header`, tham số `always`, phạm vi kế thừa `http/server/location` và nơi response lỗi được sinh ra. Không thể sửa chỉ bằng Spring Security nếu request chưa đến backend.
+**Guidance:** check `add_header`, the `always` parameter, `http/server/location` inheritance scope, and where the error response originates. Spring Security alone cannot fix errors when requests never reach the backend.
 
-### Bài 5 — Session cookie qua proxy
+### Exercise 5 — Session Cookies Through a Proxy
 
-Backend trả hai `Set-Cookie`, proxy gộp chúng thành một giá trị có dấu phẩy khiến browser không lưu đúng.
+The backend returns two `Set-Cookie` headers; the proxy merges them into one comma-separated value, preventing browsers from storing them properly.
 
-**Định hướng:** `Set-Cookie` là trường hợp cần giữ các field riêng; kiểm tra từng dòng raw HTTP ở backend/public và cấu hình proxy xử lý cookie.
+**Guidance:** `Set-Cookie` must remain separate fields; inspect raw HTTP lines at both backend and public hops and check proxy cookie-handling configuration.
 
-### Bài 6 — Browser báo MIME error
+### Exercise 6 — Browser Reports MIME Error
 
-`app.js` trả `Content-Type: text/plain` và `X-Content-Type-Options: nosniff`. JavaScript không chạy.
+`app.js` returns `Content-Type: text/plain` and `X-Content-Type-Options: nosniff`. JavaScript does not execute.
 
-**Định hướng:** sửa MIME của static resource/server, không tắt `nosniff` để che lỗi cấu hình.
+**Guidance:** fix the static resource/server MIME type; never disable `nosniff` to hide a configuration bug.
 
-### Bài 7 — CORS preflight
+### Exercise 7 — CORS Preflight
 
-API có `X-Frame-Options: DENY`, `Content-Security-Policy` và `nosniff` nhưng `OPTIONS` trả `401`.
+An API carries `X-Frame-Options: DENY`, `Content-Security-Policy`, and `nosniff`, yet `OPTIONS` returns `401`.
 
-**Định hướng:** header security không tạo CORS policy; phải kiểm tra CORS preflight, thứ tự xử lý với auth và allowlist origin. Phân biệt response preflight với actual response.
+**Guidance:** security headers do not establish CORS policies; check CORS preflight, ordering relative to authentication, and origin allowlists. Distinguish preflight responses from actual responses.
 
-### Bài 8 — Lỗi do container
+### Exercise 8 — Container-Generated Error
 
-Một HTTP request malformed bị container trả `400` không có CSP; request `GET /health` hợp lệ có CSP.
+A malformed HTTP request gets a container-generated `400` without CSP; a valid `GET /health` has CSP.
 
-**Định hướng:** request malformed có thể không đi qua security chain. Cần xác định tầng tạo response; không suy rằng `HeaderWriterFilter` hỏng trên mọi request.
+**Guidance:** malformed requests may never reach the security chain. Identify which layer generated the response; do not assume `HeaderWriterFilter` is broken for all requests.
 
-### Bài 9 — Hai security chains
+### Exercise 9 — Two Security Chains
 
-`/api/**` và `/web/**` thuộc hai chain khác nhau. Một header chỉ có ở web; nhóm phát triển đổ lỗi cho gateway.
+`/api/**` and `/web/**` belong to two different chains. One header appears only on web; the dev team blames the gateway.
 
-**Định hướng:** xem `securityMatcher`, thứ tự chain và chính sách khác biệt có chủ đích trước khi điều tra proxy. So backend ở từng route.
+**Guidance:** inspect `securityMatcher`, chain ordering, and intentional policy differences before investigating the proxy. Compare the backend directly per route.
 
-### Bài 10 — Bản cache cũ sau deploy
+### Exercise 10 — Stale Cache After Deployment
 
-Backend mới phát `Referrer-Policy: strict-origin-when-cross-origin`, nhưng một số client vẫn thấy policy cũ.
+The new backend emits `Referrer-Policy: strict-origin-when-cross-origin`, yet some clients still see the old policy.
 
-**Định hướng:** có thể CDN/browser cache, rolling deployment hoặc nhiều backend version. Thu thập response qua từng hop, thời điểm/hostname và cache metadata; không chỉ restart Spring Security.
+**Guidance:** possible CDN/browser caching, rolling deployments, or mixed backend versions. Capture responses hop by hop with timestamps/hostnames and cache metadata; do not just restart Spring Security.
 
-## 15. Checklist thiết kế và vận hành
+## 15. Design and Operations Checklist
 
-1. **Ghi nhận source of truth:** ai sở hữu `CSP`, `HSTS`, `X-Frame-Options`, cache, CORS và cookie ở production.
-2. **Không giả định một lớp luôn thắng:** kiểm tra cách ghi header theo API, writer, commit và proxy.
-3. **Tách private/public caching:** `no-store` cho response nhạy cảm, cache hợp lý cho asset công khai đã version hóa.
-4. **Đối chiếu stack thực:** Servlet `HttpSecurity`/`HeaderWriterFilter` khác Reactive `ServerHttpSecurity`/`HttpHeaderWriterWebFilter`.
-5. **Không phát nhiều CSP/HSTS/frame policy mâu thuẫn:** xác định owner, kiểm tra browser behavior.
-6. **Cẩn trọng với NGINX `add_header`:** xem `always`, inheritance, response lỗi, và phân biệt response `add_header` với upstream request `proxy_set_header`.
-7. **Giữ cookie đúng cấu trúc:** nhiều `Set-Cookie` riêng, các thuộc tính `Secure`, `HttpOnly`, `SameSite`, `Domain` và `Path` phù hợp.
-8. **Kiểm thử theo từng hop:** MockMvc/WebTestClient → backend trực tiếp → public HTTPS → browser Network/Console.
-9. **Thử cả response lỗi và redirect:** `200` không đại diện cho `302`, `401`/`403`, `404`/`500` và response do edge phát.
-10. **Giữ trách nhiệm của các lớp khác:** CORS, CSRF, authorization, session và HTTP firewall không được thay bằng một security header.
+1. **Document the source of truth:** who owns `CSP`, `HSTS`, `X-Frame-Options`, caching, CORS, and cookies in production.
+2. **Never assume one layer always wins:** inspect header writing via APIs, writers, commits, and proxies.
+3. **Separate private vs. public caching:** `no-store` for sensitive responses, sensible caching for versioned public assets.
+4. **Match the real stack:** Servlet `HttpSecurity`/`HeaderWriterFilter` differs from Reactive `ServerHttpSecurity`/`HttpHeaderWriterWebFilter`.
+5. **Avoid emitting conflicting CSP/HSTS/frame policies:** designate an owner and verify browser behavior.
+6. **Be careful with NGINX `add_header`:** check `always`, inheritance, error responses, and distinguish response `add_header` from upstream request `proxy_set_header`.
+7. **Keep cookies properly structured:** separate `Set-Cookie` fields with appropriate `Secure`, `HttpOnly`, `SameSite`, `Domain`, and `Path` attributes.
+8. **Test hop by hop:** MockMvc/WebTestClient → direct backend → public HTTPS → browser Network/Console.
+9. **Test error and redirect responses too:** `200` does not represent `302`, `401`/`403`, `404`/`500`, or edge-generated responses.
+10. **Keep other defense layers in their roles:** CORS, CSRF, authorization, sessions, and the HTTP firewall cannot be replaced by a security header.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security Reference 6.5 — Servlet: Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/headers.html)
 - [Spring Security Reference 6.5 — Reactive: Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/6.5/reactive/exploits/headers.html)
-- [Spring Security Reference — HTTP Response Headers tổng quan](https://docs.spring.io/spring-security/reference/features/exploits/headers.html)
+- [Spring Security Reference — HTTP Response Headers Overview](https://docs.spring.io/spring-security/reference/features/exploits/headers.html)
 - [Spring Framework Reference — Web MVC HTTP Caching](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html)
 - [Spring Framework Reference — WebFlux](https://docs.spring.io/spring-framework/reference/web/webflux.html)
 - [NGINX — ngx_http_headers_module: add_header / always / inheritance](https://nginx.org/en/docs/http/ngx_http_headers_module.html)
@@ -820,4 +820,3 @@ Backend mới phát `Referrer-Policy: strict-origin-when-cross-origin`, nhưng m
 - [MDN — Content-Security-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy)
 - [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie)
 - [MDN — HTTP Caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching)
-

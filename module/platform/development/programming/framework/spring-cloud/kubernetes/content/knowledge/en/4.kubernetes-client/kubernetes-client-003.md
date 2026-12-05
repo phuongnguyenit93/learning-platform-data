@@ -1,114 +1,114 @@
-# Chọn starter nhất quán và tránh đưa nhiều client không cần thiết
+# Choosing a Consistent Starter and Avoiding Unnecessary Clients
 
-## 1. Vì sao starter cần được chọn có chủ đích?
+## 1. Why Must a Starter Be Chosen Deliberately?
 
-Trong `SPRING_CLOUD_KUBERNETES`, starter là điểm vào để đưa một nhóm auto-configuration và dependency vào ứng dụng Spring. Một starter phù hợp có thể giúp ứng dụng đọc ConfigMap, Secret, khám phá Service hoặc dùng Spring Cloud LoadBalancer. Một starter thừa có thể kéo thêm Kubernetes client, bean, quyền RBAC và đường cấu hình mà ứng dụng không cần.
+In `SPRING_CLOUD_KUBERNETES`, a starter is the entry point for bringing a set of auto-configurations and dependencies into a Spring application. The right starter helps the application read ConfigMaps, Secrets, discover Services, or use Spring Cloud LoadBalancer. An unnecessary starter can pull in an extra Kubernetes client, extra beans, RBAC permissions, and configuration paths the application does not need.
 
-Điều quan trọng không phải là thêm nhiều tính năng nhất, mà là giữ một đường tích hợp rõ ràng từ ứng dụng tới Kubernetes API. Code cần biết mình đang dùng implementation nào, dependency graph cần có một bộ client nhất quán và ServiceAccount cần đúng quyền cho đường đó.
+What matters is not adding the most features, but keeping a clear integration path from the application to the Kubernetes API. The code needs to know which implementation it uses, the dependency graph needs a single consistent client stack, and the ServiceAccount needs exact permissions for that path.
 
 ```mermaid
 flowchart TD
-    Need[Nhu cầu ứng dụng] --> Starter[Starter phù hợp]
+    Need[Application need] --> Starter[Appropriate starter]
     Starter --> Auto[Auto-configuration]
     Auto --> Client[Kubernetes client implementation]
     Client --> API[Kubernetes API]
-    API --> RBAC[ServiceAccount và RBAC]
-    Extra[Starter/client dư thừa] --> Conflict[Bean, version, quyền và cấu hình khó đoán]
+    API --> RBAC[ServiceAccount and RBAC]
+    Extra[Extra starter/client] --> Conflict[Unpredictable beans, versions, permissions, and config]
 ```
 
-Spring Cloud Kubernetes cung cấp các tích hợp liên quan DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher. Mỗi nhu cầu có thể cần module khác nhau. Không nên thêm toàn bộ starter chỉ vì module đang chạy trên Kubernetes.
+Spring Cloud Kubernetes provides integrations related to DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher. Each need may require a different module. Do not add every starter simply because the module runs on Kubernetes.
 
-## 2. Phân biệt starter, module và client
+## 2. Distinguishing Starter, Module, and Client
 
 ### Starter
 
-Starter là dependency thuận tiện để đưa tập dependency và auto-configuration vào ứng dụng. Tên starter cho biết ý định tích hợp, nhưng cần đọc tài liệu của dòng Spring Boot và Spring Cloud đang dùng để biết chính xác nó kéo gì.
+A starter is a convenience dependency that brings a bundle of dependencies and auto-configurations into an application. The starter's name signals intent, but you must read the documentation for your Spring Boot and Spring Cloud versions to see exactly what it pulls in.
 
-### Module tích hợp
+### Integration Module
 
-Module Spring Cloud Kubernetes thực hiện một vai trò cụ thể như discovery hoặc config. Có module dành cho client Kubernetes, có module dành cho tính năng Spring Cloud. Không phải mọi module đều cần trong cùng một process.
+A Spring Cloud Kubernetes module fulfills a specific role such as discovery or config. Some modules target the Kubernetes client, while others target Spring Cloud features. Not every module needs to run inside the same process.
 
-### Kubernetes client
+### Kubernetes Client
 
-Client là thư viện Java giao tiếp với Kubernetes API. Một starter có thể kéo implementation client và các dependency nền. Khi ứng dụng đưa hai implementation không cần thiết vào cùng classpath, auto-configuration hoặc cách xác thực có thể trở nên khó đoán.
+The client is the Java library that communicates with the Kubernetes API. A starter may pull in a client implementation and underlying dependencies. When an application puts two unnecessary implementations on the same classpath, auto-configuration or authentication behavior can become unpredictable.
 
 ```text
-Ứng dụng Spring
+Spring application
     ↓ starter
 Spring Cloud Kubernetes integration
-    ↓ implementation được chọn
+    ↓ selected implementation
 Kubernetes Java client
     ↓ HTTP/TLS/authentication
 Kubernetes API server
 ```
 
-Ranh giới này giúp phân tích lỗi: lỗi thiếu bean có thể thuộc starter hoặc auto-configuration; lỗi `403` thuộc RBAC; lỗi TLS thuộc client và certificate; lỗi discovery rỗng có thể thuộc namespace, selector hoặc quyền API.
+This boundary helps triage errors: missing-bean errors often point to a starter or auto-configuration; `403` errors belong to RBAC; TLS errors belong to the client and certificates; empty discovery results may point to namespace, selector, or API permissions.
 
-## 3. Bắt đầu từ nhu cầu nhỏ nhất
+## 3. Start from the Minimal Requirement
 
-Trước khi thêm dependency, viết một câu trả lời cho nhu cầu:
+Before adding a dependency, write a one-line answer for the requirement:
 
-| Nhu cầu | Câu hỏi quyết định |
+| Requirement | Decision Question |
 | --- | --- |
-| Gọi Service nội bộ | DNS Service đã đủ chưa? |
-| DiscoveryClient | Ứng dụng có cần abstraction discovery không? |
-| LoadBalancer | Có cần chọn instance phía client không? |
-| ConfigMap/Secret | Có cần đọc Kubernetes API hay env/volume đã đủ? |
-| Configuration Watcher | Cấu hình có cần áp dụng lúc chạy không? |
-| Health | Actuator và probe đã đáp ứng chưa? |
+| Calling an internal Service | Is Kubernetes Service DNS already enough? |
+| DiscoveryClient | Does the application need a discovery abstraction? |
+| LoadBalancer | Is client-side instance selection needed? |
+| ConfigMap/Secret | Must the Kubernetes API be queried, or are env/volumes enough? |
+| Configuration Watcher | Does configuration need to take effect at runtime? |
+| Health | Do Actuator and probes already cover this? |
 
-Nếu ứng dụng chỉ gọi `http://inventory-service:8080`, Kubernetes Service và DNS có thể đã đủ. Thêm discovery client khi không có yêu cầu rõ ràng làm tăng dependency, quyền và số điểm cần quan sát.
+If the application only calls `http://inventory-service:8080`, a Kubernetes Service and DNS may already be enough. Adding a discovery client without a clear need increases dependencies, permissions, and observability surface.
 
-Nếu Deployment đưa ConfigMap vào biến môi trường, ứng dụng không cần đọc ConfigMap qua API chỉ để lấy cùng giá trị. Nếu yêu cầu là refresh lúc chạy, mới xem xét cơ chế tích hợp và watcher phù hợp.
+If the Deployment exposes a ConfigMap via environment variables, the application does not need to read the ConfigMap over the API just to get the same values. Only consider the corresponding integration and watcher when runtime refresh is required.
 
-## 4. Chọn một họ client
+## 4. Pick One Client Family
 
-Trong một ứng dụng, nên chọn một hướng client được starter và dòng Spring Cloud Kubernetes hỗ trợ. Không ghép tùy tiện các starter có hậu tố client khác nhau hoặc thêm trực tiếp nhiều thư viện client để thử.
+Within a single application, pick one client direction supported by the starter and Spring Cloud Kubernetes release line. Do not arbitrarily combine starters with different client suffixes or add multiple client libraries directly just to experiment.
 
-Khi đọc tài liệu của dependency, cần xác định:
+When reading a dependency's documentation, verify:
 
-- Starter đó dùng implementation client nào.
-- Module nào tạo bean client và bean discovery/config.
-- Tên property và cơ chế xác thực.
-- Có cần ServiceAccount token trong Pod không.
-- Quyền `get`, `list`, `watch` trên loại tài nguyên nào.
-- Client có hỗ trợ namespace và timeout theo nhu cầu không.
-- Cách xử lý khi Kubernetes API không sẵn sàng.
+- Which client implementation the starter uses.
+- Which module creates the client bean and discovery/config beans.
+- Property names and authentication mechanism.
+- Whether a Pod ServiceAccount token is required.
+- `get`, `list`, `watch` permissions on which resource types.
+- Whether the client supports namespaces and timeouts as required.
+- How unavailability of the Kubernetes API is handled.
 
-Không suy luận từ tên artifact rằng hai starter có thể chạy đồng thời. Hai starter có thể cùng cung cấp một bean, cùng cấu hình một API hoặc kéo hai bộ model khác nhau. Nếu tài liệu yêu cầu một lựa chọn, coi đó là ràng buộc thiết kế.
+Do not assume from artifact names that two starters can run side by side. Two starters might provide the same bean, configure the same API, or pull in two different model sets. If the documentation requires choosing one, treat that as a design constraint.
 
-## 5. Mô hình dependency nhất quán
+## 5. A Consistent Dependency Model
 
-Một dependency graph dễ vận hành có các đặc điểm:
+An operationally clean dependency graph has these characteristics:
 
-1. Spring Boot và Spring Cloud Release Train nằm trong ma trận tương thích.
-2. Spring Cloud Kubernetes cùng dòng hỗ trợ Boot và Cloud đã chọn.
-3. Starter được chọn cho đúng tính năng.
-4. Kubernetes client do starter quản lý, không bị override tùy tiện.
-5. Không có hai implementation cùng auto-configure một vai trò.
-6. Version được quản lý bởi BOM hoặc một nguồn duy nhất.
-7. Dependency test và runtime được phân biệt rõ.
+1. Spring Boot and the Spring Cloud Release Train sit within the compatibility matrix.
+2. Spring Cloud Kubernetes matches the chosen Boot and Cloud line.
+3. Starters are chosen for the exact required features.
+4. The Kubernetes client is managed by the starter, not overridden ad hoc.
+5. No two implementations auto-configure the same role.
+6. Versions are managed by a BOM or a single source of truth.
+7. Test and runtime dependencies are clearly separated.
 
 ```mermaid
 flowchart LR
     Boot[Spring Boot] --> BOM[Dependency management]
     BOM --> Cloud[Spring Cloud]
     Cloud --> SK[Spring Cloud Kubernetes]
-    SK --> One[Client implementation được chọn]
+    SK --> One[Selected client implementation]
     One --> API[Kubernetes API]
 ```
 
-Version tương thích không bảo đảm mọi use case đúng, nhưng version bị trộn chắc chắn làm việc chẩn đoán khó hơn. Sau khi chọn starter, xem dependency tree để phát hiện version transitively bị kéo thêm.
+Compatible versions do not guarantee every use case is bug-free, but mixed versions definitely make diagnostics harder. After selecting a starter, inspect the dependency tree to catch transitively pulled versions.
 
-## 6. Ví dụ khai báo theo nhu cầu
+## 6. Declaration Examples by Requirement
 
-Giả sử `order-service` chỉ cần Actuator và gọi `inventory-service` bằng DNS. Dependency tối thiểu có thể chỉ gồm Boot Web, Actuator và client HTTP mà ứng dụng chọn. Không cần starter discovery hoặc Kubernetes client.
+Suppose `order-service` only needs Actuator and calls `inventory-service` via DNS. Minimal dependencies might consist only of Boot Web, Actuator, and the application's chosen HTTP client. Neither a discovery starter nor a Kubernetes client is needed.
 
-Khi `order-service` cần DiscoveryClient, thêm đúng module discovery được dòng Spring Cloud Kubernetes hỗ trợ. Khi cần chọn instance phía client, thêm Spring Cloud LoadBalancer và kiểm tra discovery implementation cung cấp service instance theo mô hình mà LoadBalancer hiểu.
+When `order-service` needs DiscoveryClient, add the exact discovery module supported by the Spring Cloud Kubernetes line. When client-side instance selection is needed, add Spring Cloud LoadBalancer and verify that the discovery implementation provides service instances in a model LoadBalancer understands.
 
-Khi cần đọc ConfigMap hoặc Secret qua Kubernetes API, thêm module cấu hình tương ứng và cấp quyền tối thiểu. Nếu chỉ cần env hoặc volume, giữ đường triển khai đơn giản và bỏ module API khỏi process.
+When ConfigMaps or Secrets must be read via the Kubernetes API, add the corresponding config module and grant least-privilege permissions. If env vars or volumes suffice, keep the deployment path simple and leave the API module out of the process.
 
-Ví dụ Maven minh họa, version chỉ là placeholder phải thay bằng BOM đã được xác nhận:
+Illustrative Maven example—versions are placeholders that must be replaced by a verified BOM:
 
 ```xml
 <dependencyManagement>
@@ -130,50 +130,50 @@ Ví dụ Maven minh họa, version chỉ là placeholder phải thay bằng BOM 
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-actuator</artifactId>
     </dependency>
-    <!-- Chỉ thêm starter Kubernetes nếu một tính năng yêu cầu -->
+    <!-- Only add a Kubernetes starter if a feature requires it -->
 </dependencies>
 ```
 
-Không sao chép danh sách starter từ một dự án khác mà không đối chiếu version, client implementation và nhu cầu thực tế.
+Do not copy a starter list from another project without verifying versions, client implementation, and actual needs.
 
-## 7. Auto-configuration và điều kiện kích hoạt
+## 7. Auto-configuration and Activation Conditions
 
-Spring Boot auto-configuration thường được kích hoạt bởi classpath, property và bean có sẵn. Khi thêm starter, classpath thay đổi và ứng dụng có thể tạo bean mới dù code không gọi trực tiếp.
+Spring Boot auto-configuration is typically triggered by classpath entries, properties, and existing beans. Adding a starter changes the classpath, and the application may instantiate new beans even if your code never calls them directly.
 
-Những câu hỏi cần đặt ra:
+Questions to ask:
 
-- Starter có tạo `DiscoveryClient` bean không?
-- Có tạo client Kubernetes khi ứng dụng chạy local không?
-- Có yêu cầu ServiceAccount token hoặc namespace không?
-- Property mặc định có bật watcher, discovery hoặc reload không?
-- Có bean nào trùng với HTTP client hoặc load balancer đang dùng không?
-- Có endpoint hoặc health indicator mới cần bảo vệ không?
+- Does the starter create a `DiscoveryClient` bean?
+- Does it instantiate a Kubernetes client when running locally?
+- Does it require a ServiceAccount token or namespace?
+- Do default properties enable watcher, discovery, or reload?
+- Do any beans collide with the existing HTTP client or load balancer?
+- Are new endpoints or health indicators exposed that need protection?
 
-Nếu ứng dụng local khởi động thất bại vì cố kết nối Kubernetes API, có thể starter đã bật integration ngoài ý muốn. Cách xử lý nên là cấu hình profile hoặc chọn dependency phù hợp, không phải tắt ngẫu nhiên các bean cho tới khi ứng dụng chạy.
+If the local application fails to start because it tries to connect to the Kubernetes API, the starter may have enabled an integration unintentionally. The fix is proper profile configuration or choosing the right dependencies, not randomly disabling beans until the app boots.
 
-Actuator có thể giúp quan sát condition và health trong môi trường kiểm thử, nhưng không nên mở endpoint nhạy cảm ra ngoài. Log startup cần được kiểm tra để biết auto-configuration nào được bật.
+Actuator can help inspect conditions and health in test environments, though sensitive endpoints must not be exposed externally. Startup logs should be reviewed to see which auto-configurations were enabled.
 
-## 8. Discovery và client Kubernetes
+## 8. Discovery and the Kubernetes Client
 
-DiscoveryClient có thể giúp ứng dụng truy vấn dịch vụ theo abstraction Spring Cloud. Khi dùng tích hợp Kubernetes, implementation cần lấy dữ liệu từ API server hoặc cơ chế đã cấu hình. Quyền và phạm vi discovery phụ thuộc loại resource mà implementation đọc.
+DiscoveryClient helps the application query services via the Spring Cloud abstraction. With Kubernetes integration, the implementation fetches data from the API server or a configured mechanism. Permissions and discovery scope depend on the resource types the implementation reads.
 
-Đường đi cần được vẽ rõ:
+Draw the path clearly:
 
 ```text
-HTTP client → DiscoveryClient → Kubernetes client → API server
+HTTP client -> DiscoveryClient -> Kubernetes client -> API server
                                       ↓
                               Service/Pod metadata
 ```
 
-Không nên khẳng định mọi discovery implementation đều trả địa chỉ Pod, Service hoặc cùng một loại instance. Cần kiểm tra behavior mà ứng dụng dựa vào. Nếu LoadBalancer chọn instance trực tiếp, readiness, port và network policy có thể ảnh hưởng khác với trường hợp client chỉ gọi Service DNS.
+Do not assume every discovery implementation returns Pod addresses, Service addresses, or the same kind of instance. Verify the behavior the application relies on. If LoadBalancer picks instances directly, readiness, ports, and network policies can behave differently than when the client simply calls Service DNS.
 
-Nếu Kubernetes API không truy cập được, discovery có thể trả lỗi, dữ liệu cũ hoặc danh sách rỗng tùy cấu hình. Timeout và fallback cần được test; không để mỗi request đồng bộ chờ API server vô hạn.
+If the Kubernetes API is unreachable, discovery may return an error, stale data, or an empty list depending on configuration. Timeouts and fallbacks must be tested; do not let synchronous requests wait on the API server indefinitely.
 
-## 9. ConfigMap, Secret và quyền tối thiểu
+## 9. ConfigMap, Secret, and Least Privilege
 
-Đọc ConfigMap hoặc Secret qua env/volume và đọc qua API là hai đường khác nhau. Đường env/volume do kubelet và Pod spec phân phối; ứng dụng không cần quyền API chỉ để đọc giá trị đã được mount.
+Reading ConfigMaps or Secrets via env/volumes and reading via the API are two separate paths. The env/volume path is populated by kubelet and the Pod spec; the application needs no API permissions just to read mounted values.
 
-Nếu starter đọc API, ServiceAccount cần Role phù hợp:
+If the starter reads the API, the ServiceAccount needs an appropriate Role:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -188,49 +188,49 @@ rules:
     verbs: ["get"]
 ```
 
-Watcher thường cần theo dõi hoặc nhận event, nên có thể cần `watch` và phạm vi resource khác với lần đọc ban đầu. Không thêm `list` hoặc quyền cluster nếu tính năng chỉ đọc một resource namespaced.
+A watcher usually monitors or receives events, so it may require `watch` and a different resource scope than a single initial read. Do not add `list` or cluster-wide permissions if the feature only reads a single namespaced resource.
 
-Secret không nên được in vào log, annotation hoặc error message. Một starter làm ứng dụng đọc Secret qua API không biến dữ liệu đó thành an toàn tự động; RBAC, mã hóa lưu trữ và cách xử lý trong ứng dụng vẫn cần thiết.
+Secrets must never be printed to logs, annotations, or error messages. A starter that reads Secrets over the API does not make that data secure automatically; RBAC, encryption at rest, and careful in-app handling remain essential.
 
-## 10. Không trộn client trực tiếp với starter
+## 10. Do Not Mix Direct Clients with Starters
 
-Thêm trực tiếp một Kubernetes client để gọi API trong khi starter đã kéo client khác có thể tạo hai cách xác thực, hai model resource và hai bộ timeout. Nếu code nghiệp vụ thực sự cần gọi API trực tiếp, cần đánh giá xem có nên dùng abstraction mà integration đã cung cấp hay tách rõ module.
+Adding a Kubernetes client directly to call the API while a starter already pulls in another client can create two authentication setups, two resource models, and two timeout configurations. If business code genuinely needs direct API calls, evaluate whether the integration's existing abstractions suffice or isolate it into a clear module.
 
-Trường hợp phải dùng thư viện trực tiếp, nên:
+When a direct library must be used:
 
-- Ghi rõ lý do không dùng abstraction đã có.
-- Chọn version nằm trong dependency management.
-- Định nghĩa bean client một lần và kiểm soát auto-configuration liên quan.
-- Không để hai client cùng đọc một token hoặc cùng watch một resource.
-- Test timeout, retry, TLS và cleanup watcher.
-- Cấp RBAC theo thao tác thực tế.
+- Document why existing abstractions do not suffice.
+- Choose a version managed in dependency management.
+- Define the client bean once and control related auto-configurations.
+- Avoid having two clients read the same token or watch the same resource concurrently.
+- Test timeouts, retries, TLS, and watcher cleanup.
+- Grant RBAC strictly for the actual operations.
 
-Đừng dùng exclusion như một phép thử mù. Exclude một transitive dependency có thể làm starter thiếu class ở runtime. Mỗi exclusion cần được kiểm tra bằng dependency tree và test khởi động.
+Do not use exclusions as blind trial-and-error. Excluding a transitive dependency can leave a starter missing classes at runtime. Every exclusion must be verified via the dependency tree and startup tests.
 
-## 11. Kiểm tra dependency tree
+## 11. Inspecting the Dependency Tree
 
-Trong Maven, có thể dùng dependency tree để xem nguồn kéo dependency. Trong Gradle, xem dependency insight hoặc dependencies task theo quy ước của dự án. Bài này không chạy các lệnh build; mục tiêu là nêu cách kiểm tra sau khi người phát triển chọn starter.
+In Maven, you can use the dependency tree to see where dependencies originate. In Gradle, inspect dependency insight or the dependencies task per project conventions. This lesson does not execute build commands; the goal is explaining how to verify after choosing a starter.
 
 ```text
 Maven:  mvn dependency:tree
 Gradle: ./gradlew dependencies
 ```
 
-Tìm các dấu hiệu:
+Look for these warning signs:
 
-| Dấu hiệu | Ý nghĩa cần điều tra |
+| Sign | Meaning to Investigate |
 | --- | --- |
-| Hai version Spring Framework | BOM bị override hoặc train bị trộn |
-| Hai Kubernetes client | Starter hoặc dependency trực tiếp chồng lấn |
-| Hai `DiscoveryClient` implementation | Auto-configuration có thể mơ hồ |
-| Client không dùng trong runtime | Image và surface quyền tăng không cần thiết |
-| Version không được BOM quản lý | Rủi ro lệch compatibility |
+| Two Spring Framework versions | BOM overridden or release trains mixed |
+| Two Kubernetes clients | Overlapping starters or direct dependencies |
+| Two `DiscoveryClient` implementations | Auto-configuration may be ambiguous |
+| Client unused at runtime | Unnecessary image size and permission surface |
+| Unmanaged version outside BOM | Risk of compatibility drift |
 
-Dependency tree cần được xem cùng file build, profile và artifact runtime. Một dependency chỉ có trong test scope không tạo hành vi trong Pod; ngược lại, dependency runtime có thể kích hoạt auto-configuration ngay khi ứng dụng khởi động.
+The dependency tree should be reviewed alongside build files, profiles, and runtime artifacts. A test-scoped dependency produces no runtime behavior in a Pod; conversely, a runtime dependency can trigger auto-configuration immediately on startup.
 
-## 12. Local profile và test profile
+## 12. Local Profiles and Test Profiles
 
-Ứng dụng local có thể không có ServiceAccount hoặc Kubernetes API. Nếu starter Kubernetes nằm trong runtime classpath, cấu hình profile cần kiểm soát việc bật integration theo mục tiêu. Local test discovery nên là test riêng, không để mọi unit test vô tình gọi cluster.
+A local application may lack a ServiceAccount or Kubernetes API. If a Kubernetes starter is on the runtime classpath, profile configuration must control targeted integration activation. Local discovery tests should be isolated so unit tests do not accidentally call a cluster.
 
 ```yaml
 # application-local.yml
@@ -240,134 +240,133 @@ spring:
       enabled: false
 ```
 
-Tên property thực tế phải đối chiếu tài liệu của version đã chọn; không copy nguyên xi giữa các dòng release. Ý tưởng chính là phân biệt classpath với việc bật tính năng, đồng thời kiểm tra auto-configuration trong profile local.
+Exact property names must be verified against the documentation for the chosen version; do not copy verbatim across release trains. The core idea is separating classpath presence from feature activation while inspecting auto-configuration in the local profile.
 
-Ở profile cluster, bật đúng module và cấu hình namespace, authentication, timeout. Không đặt token thủ công trong file local để giả lập Pod. Test dùng Kubernetes thật nên cấp ServiceAccount và Role riêng trong namespace test.
+In the cluster profile, enable the right modules and configure namespace, authentication, and timeouts. Never place manual tokens in local files to impersonate a Pod. Tests using real Kubernetes should provision a dedicated ServiceAccount and Role in a test namespace.
 
-## 13. Configuration Watcher không phải client dùng cho mọi app
+## 13. Configuration Watcher Is Not for Every App
 
-Configuration Watcher có thể phù hợp khi thay đổi ConfigMap hoặc Secret cần được phát hiện và truyền tới ứng dụng. Tuy nhiên, nó làm tăng thành phần vận hành, quyền `watch`, đường truyền sự kiện và yêu cầu refresh bean.
+Configuration Watcher can be useful when ConfigMap or Secret changes must be detected and propagated to the application. However, it adds operational components, `watch` permissions, event delivery paths, and bean refresh requirements.
 
-Nếu chỉ cần đổi cấu hình theo release, rollout Deployment tạo Pod mới có thể dễ đoán hơn. Nếu cần refresh nóng, kiểm tra ba bước:
+If configuration only changes on releases, a Deployment rollout creating new Pods can be more predictable. If hot refresh is needed, verify three steps:
 
-1. Watcher đọc được đúng resource trong namespace.
-2. Thông báo tới đúng ứng dụng và không lộ dữ liệu nhạy cảm.
-3. Bean hoặc connection pool thực sự áp dụng giá trị mới.
+1. The watcher reads the right resource in the right namespace.
+2. Notifications reach the intended application without leaking sensitive data.
+3. Beans or connection pools actually apply the new values.
 
-Không thêm watcher chỉ vì ConfigMap tồn tại. ConfigMap qua biến môi trường, volume hoặc API là các đường khác nhau; starter cần được chọn theo đường mà ứng dụng thực sự dùng.
+Do not add a watcher just because a ConfigMap exists. ConfigMaps consumed via environment variables, volumes, or API calls are distinct paths; choose starters according to the path the application actually uses.
 
-## 14. Starter và RBAC phải được thiết kế cùng nhau
+## 14. Starters and RBAC Must Be Designed Together
 
-Dependency quyết định hành vi client; RBAC quyết định hành vi đó có được phép hay không. Mỗi starter Kubernetes cần một bảng quyền:
+Dependencies determine client behavior; RBAC determines whether that behavior is permitted. Every Kubernetes starter needs a permission table:
 
-| Tính năng | Resource có thể đọc | Verb có thể cần | Phạm vi nên xét |
+| Feature | Resources Possibly Read | Verbs Possibly Needed | Scope to Consider |
 | --- | --- | --- | --- |
-| Discovery Service | services, endpoints hoặc resource tương ứng | get, list, watch | Namespace ứng dụng |
-| Đọc ConfigMap | configmaps | get | Tên resource hoặc namespace |
-| Đọc Secret | secrets | get | Tên resource hoặc namespace |
-| Watch cấu hình | configmaps/secrets | get, watch | Namespace test/ứng dụng |
+| Service discovery | services, endpoints, or corresponding resource | get, list, watch | Application namespace |
+| Read ConfigMap | configmaps | get | Resource name or namespace |
+| Read Secret | secrets | get | Resource name or namespace |
+| Watch configuration | configmaps/secrets | get, watch | Test/application namespace |
 
-Bảng trên là khung phân tích, không thay thế tài liệu của implementation. Quyền chính xác phụ thuộc starter, client và cách cấu hình. Không cấp quyền rộng hơn chỉ vì chưa biết implementation đọc gì; hãy xem log, tài liệu và test `can-i` trong namespace test.
+The table above is an analysis framework, not a substitute for implementation documentation. Exact permissions depend on the starter, client, and configuration. Do not grant broader permissions simply because you do not know what an implementation reads; check logs, documentation, and `can-i` tests in a test namespace.
 
-## 15. Xử lý lỗi và quan sát
+## 15. Error Handling and Observability
 
-Thêm starter có thể làm thay đổi startup time, log và health indicators. Khi kiểm thử, ghi nhận:
+Adding a starter can alter startup time, logs, and health indicators. During testing, verify:
 
-- Ứng dụng khởi động khi API server chậm hoặc không có.
-- Lỗi `403` được phân biệt với lỗi DNS, TLS và timeout.
-- Discovery không trả dữ liệu có làm request fail nhanh không.
-- ConfigMap/Secret lỗi có làm ứng dụng fail fast hay dùng default.
-- Watcher dừng có được phát hiện không.
-- Log có chứa token, Secret hoặc header nhạy cảm không.
+- Application startup when the API server is slow or unavailable.
+- `403` errors are distinguished from DNS, TLS, and timeout errors.
+- Empty discovery responses cause requests to fail fast when appropriate.
+- Whether ConfigMap/Secret failures cause fail-fast startup or fall back to defaults.
+- Whether a stopped watcher is detected.
+- Whether logs contain tokens, Secrets, or sensitive headers.
 
 ```mermaid
 flowchart TD
-    Start[Ứng dụng khởi động] --> Auto[Auto-configuration]
-    Auto --> Check{Client/API cần thiết?}
-    Check -- Không --> Boot[Chạy với cấu hình local hoặc env]
-    Check -- Có --> Auth[ServiceAccount và RBAC]
+    Start[Application starts] --> Auto[Auto-configuration]
+    Auto --> Check{Client/API needed?}
+    Check -- No --> Boot[Run with local or env config]
+    Check -- Yes --> Auth[ServiceAccount and RBAC]
     Auth --> API[Kubernetes API]
-    API --> Result{Kết quả}
-    Result -- Thành công --> Ready[Ready]
-    Result -- 403/timeout --> Diagnose[Log an toàn và fail rõ ràng]
+    API --> Result{Outcome}
+    Result -- Success --> Ready[Ready]
+    Result -- 403/timeout --> Diagnose[Log safely and fail clearly]
 ```
 
-Health endpoint nên phản ánh mục tiêu vận hành. Discovery API không sẵn sàng có nhất thiết làm liveness fail không? Câu trả lời phụ thuộc ứng dụng; tránh biến lỗi tạm thời của API server thành restart hàng loạt nếu readiness hoặc fallback phù hợp hơn.
+Health endpoints should reflect operational goals. Should an unavailable Discovery API necessarily fail liveness? The answer depends on the application; avoid turning transient API server errors into mass Pod restarts when readiness or fallbacks are more appropriate.
 
-## 16. Nâng cấp client và starter
+## 16. Upgrading Clients and Starters
 
-Khi nâng phiên bản, không chỉ đổi version artifact. Kiểm tra release notes, tên starter, property, client implementation, model resource, behavior của watch và yêu cầu RBAC.
+When upgrading versions, do not just bump artifact versions. Check release notes, starter names, properties, client implementations, resource models, watch behavior, and RBAC requirements.
 
-Quy trình nâng cấp:
+Upgrade workflow:
 
-1. Ghi lại starter, BOM, Spring Boot, Spring Cloud và client hiện tại.
-2. Chọn đích trong ma trận tương thích.
-3. Xem module nào deprecated hoặc đổi implementation.
-4. Cập nhật BOM trước, tránh pin riêng từng transitive dependency.
-5. Kiểm tra dependency tree và startup condition.
-6. Chạy test local không có cluster.
-7. Chạy integration test trong namespace riêng.
-8. Kiểm tra RBAC, timeout, discovery và config refresh.
-9. Rollout image thật và quan sát readiness.
-10. Chuẩn bị rollback cả artifact lẫn cấu hình.
+1. Record current starters, BOM, Spring Boot, Spring Cloud, and client versions.
+2. Pick a target inside the compatibility matrix.
+3. Identify modules that are deprecated or changed implementation.
+4. Update the BOM first; avoid pinning individual transitive dependencies.
+5. Inspect the dependency tree and startup conditions.
+6. Run local tests without a cluster.
+7. Run integration tests in an isolated namespace.
+8. Verify RBAC, timeouts, discovery, and config refresh.
+9. Roll out a real image and observe readiness.
+10. Prepare rollback for both artifacts and configuration.
 
-Không nâng đồng thời JDK, Boot, Cloud train, client và manifest nếu không cần. Nhiều trục thay đổi làm khó xác định lỗi. Rollback image cũng có thể không đủ nếu version mới đã thay đổi schema hoặc format cấu hình.
+Do not upgrade the JDK, Boot, Cloud train, client, and manifests all at once unless necessary. Changing too many axes makes root-cause analysis hard. Image rollback alone may not suffice if the new version altered schemas or config formats.
 
-## 17. Các lỗi thường gặp
+## 17. Common Mistakes
 
-### Thêm cả hai starter client
+### Adding Both Client Starters
 
-Có thể tạo bean trùng, dependency xung đột hoặc hành vi auto-configuration không rõ. Chọn một implementation được tài liệu hỗ trợ.
+Can create duplicate beans, conflicting dependencies, or unclear auto-configuration behavior. Choose one documented implementation.
 
-### Dùng discovery chỉ vì chạy trong Kubernetes
+### Using Discovery Just Because It Runs in Kubernetes
 
-Service DNS có thể đã đủ. Discovery API thêm quyền, dependency và failure mode.
+Service DNS may already be enough. Discovery APIs add permissions, dependencies, and failure modes.
 
-### Cấp `cluster-admin` để sửa `403`
+### Granting `cluster-admin` to Fix `403`
 
-Đây là cách che lỗi. Xác định resource, verb, namespace và ServiceAccount rồi cấp quyền tối thiểu.
+That merely hides the issue. Identify the resource, verb, namespace, and ServiceAccount, then grant least privilege.
 
-### Pin version từng client
+### Pinning Individual Client Versions
 
-Pin riêng có thể phá BOM và compatibility của train. Chỉ làm khi có lý do, test và tài liệu.
+Individual pins can break the BOM and release train compatibility. Do so only with clear justification, tests, and documentation.
 
-### Exclude dependency mà không xem graph
+### Excluding Dependencies Without Checking the Graph
 
-Exclude mù có thể làm thiếu class hoặc đổi auto-configuration. Kiểm tra graph trước và sau thay đổi.
+Blind exclusions can cause missing classes or alter auto-configuration. Inspect the graph before and after changes.
 
-### Dùng watcher cho mọi ConfigMap
+### Using a Watcher for Every ConfigMap
 
-Watcher phù hợp khi có nhu cầu refresh được thiết kế. Nếu không, rollout là đường đơn giản và dễ quan sát hơn.
+A watcher fits when runtime refresh is intentionally designed. Otherwise, rollouts are simpler and easier to observe.
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-### Starter có phải chỉ là thư viện tiện ích không?
+### Is a starter just a utility library?
 
-Không. Starter có thể kéo dependency và kích hoạt auto-configuration, từ đó tạo bean, mở đường gọi Kubernetes API và tạo yêu cầu RBAC.
+No. A starter pulls in dependencies and triggers auto-configuration, creating beans, opening Kubernetes API paths, and introducing RBAC requirements.
 
-### Vì sao không thêm nhiều client để dự phòng?
+### Why shouldn't you add multiple clients as a fallback?
 
-Nhiều client làm dependency graph, xác thực, bean và model resource khó đoán. Một implementation rõ ràng giúp vận hành và chẩn đoán dễ hơn.
+Multiple clients make the dependency graph, authentication, beans, and resource models unpredictable. A single clear implementation simplifies operations and diagnostics.
 
-### Ứng dụng gọi Service bằng DNS có cần Kubernetes client không?
+### Does an application calling a Service via DNS need a Kubernetes client?
 
-Không nhất thiết. Nếu Service DNS đáp ứng nhu cầu, HTTP client thông thường có thể đủ.
+Not necessarily. If Service DNS meets the requirement, a standard HTTP client may suffice.
 
-### ConfigMap qua env có cần quyền get API không?
+### Does a ConfigMap exposed via env need API get permission?
 
-Không với tiến trình chỉ dùng biến môi trường đã được Pod spec tham chiếu. Quyền API chỉ cần khi ứng dụng hoặc thành phần tích hợp tự đọc resource.
+No, not for a process that only reads environment variables populated by the Pod spec. API permissions are only needed when the application or an integration reads the resource directly.
 
-### Discovery cần những quyền nào?
+### What permissions does Discovery need?
 
-Phụ thuộc implementation và resource được đọc. Có thể là `get`, `list` hoặc `watch` trên resource namespaced. Phải xác minh theo starter và cấu hình thật.
+It depends on the implementation and the resources read. It may require `get`, `list`, or `watch` on namespaced resources. Verify against the actual starter and configuration.
 
-### Làm sao biết starter nào đang hoạt động?
+### How can you tell which starter is active?
 
-Xem dependency tree, log startup, condition evaluation trong môi trường kiểm thử và bean/health được tạo. Sau đó đối chiếu với resource và quyền mà ứng dụng sử dụng.
+Check the dependency tree, startup logs, condition evaluation reports in test environments, and created beans/health indicators. Then cross-reference them with the resources and permissions the application uses.
 
-## Kết luận
+## Conclusion
 
-Chọn starter Spring Cloud Kubernetes từ nhu cầu cụ thể, giữ một client implementation nhất quán và để BOM quản lý mặt bằng version. Discovery, ConfigMap, Secret, LoadBalancer và Configuration Watcher là các khả năng riêng; không nên đưa tất cả vào mọi ứng dụng.
+Choose a Spring Cloud Kubernetes starter from concrete requirements, keep one consistent client implementation, and let the BOM manage version alignment. Discovery, ConfigMap, Secret, LoadBalancer, and Configuration Watcher are distinct capabilities; do not bundle all of them into every application.
 
-Đánh giá starter cùng auto-configuration, dependency tree, ServiceAccount và RBAC. Kiểm thử cả local không có cluster lẫn integration trong namespace riêng, quan sát startup, timeout, `403`, readiness và refresh. Một dependency graph nhỏ và rõ giúp ứng dụng Spring trên Kubernetes dễ bảo mật, nâng cấp và vận hành hơn.
-
+Evaluate starters together with auto-configuration, the dependency tree, ServiceAccounts, and RBAC. Test both locally without a cluster and via integration tests in a dedicated namespace, observing startup, timeouts, `403` errors, readiness, and refresh behavior. A small, transparent dependency graph makes Spring applications on Kubernetes easier to secure, upgrade, and operate.

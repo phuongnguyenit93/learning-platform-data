@@ -1,41 +1,41 @@
-# Xây dựng công cụ chỉ đọc với đầu vào và kết quả đơn giản
+# Building a Read-Only Tool with Simple Input and Output
 
-Một cách dễ tiếp cận tool calling là bắt đầu bằng một công cụ chỉ đọc: nhận một mã định danh, tra cứu dữ liệu nghiệp vụ và trả về một kết quả ngắn. Ví dụ trong bài này là công cụ tra cứu sản phẩm theo mã SKU. Người dùng hỏi giá hoặc tình trạng còn hàng; mô hình có thể chọn công cụ, gửi mã SKU, nhận thông tin sản phẩm rồi diễn đạt câu trả lời.
+An approachable way to get started with tool calling is to begin with a read-only tool: receive an identifier, look up business data, and return a short result. The example in this lesson is a tool that looks up a product by SKU. The user asks about price or stock availability; the model can choose the tool, send the SKU, receive the product information, and then formulate the answer.
 
-Trong Spring AI, ta có thể đánh dấu một phương thức Java bằng **@Tool**, mô tả tham số bằng **@ToolParam** và cung cấp đối tượng chứa phương thức đó cho **ChatClient**. Spring AI công bố định nghĩa công cụ cho mô hình, nhận yêu cầu gọi và điều phối việc thực thi phương thức. Phần mã Java vẫn gọi dịch vụ nghiệp vụ hiện có để đọc dữ liệu.
+In Spring AI, we can mark a Java method with **@Tool**, describe its parameters with **@ToolParam**, and provide the object containing that method to **ChatClient**. Spring AI publishes the tool definition to the model, receives the call request, and orchestrates method execution. The Java code still calls the existing business service to read the data.
 
-## 1. Kết quả cần đạt
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định một thao tác nghiệp vụ phù hợp để làm tool chỉ đọc.
-- Viết phương thức Java nhận một tham số đơn giản và trả về kết quả dễ hiểu.
-- Dùng **@Tool** để đặt tên, mô tả mục đích và công bố phương thức.
-- Dùng **@ToolParam** để mô tả dữ liệu mô hình cần cung cấp.
-- Đưa đối tượng tool vào yêu cầu **ChatClient** và hiểu đường đi của kết quả.
-- Kiểm tra đầu vào, quyền truy cập và dữ liệu trả về ở phía ứng dụng.
+- Identify a business operation suitable for a read-only tool.
+- Write a Java method that accepts a simple parameter and returns an easy-to-understand result.
+- Use **@Tool** to name the tool, describe its purpose, and expose the method.
+- Use **@ToolParam** to describe the data the model needs to provide.
+- Pass the tool object into a **ChatClient** request and understand how the result flows.
+- Validate inputs, access permissions, and returned data on the application side.
 
-Ví dụ dùng một dịch vụ danh mục sản phẩm đã có sẵn. Công cụ chỉ tra cứu sản phẩm theo SKU; nó không tạo đơn hàng, cập nhật giá hay thay đổi số lượng tồn kho.
+The example uses an existing product catalog service. The tool only looks up a product by SKU; it does not create orders, update prices, or change inventory counts.
 
-## 2. Chọn một thao tác đọc rõ ràng
+## 2. Choose a Clear Read Operation
 
-Một tool đầu tiên nên có phạm vi nhỏ và kết quả có thể kiểm tra bằng mắt. Ta chọn thao tác:
+A first tool should have a small scope and results that can be inspected visually. We choose the following operation:
 
-| Thành phần | Giá trị của ví dụ |
+| Component | Example Value |
 | --- | --- |
-| Tên tool | **lookup_product** |
-| Mục đích | Tra cứu một sản phẩm theo SKU |
-| Đầu vào | Một chuỗi **sku** |
-| Kết quả | Mã, tên, giá và tình trạng còn hàng |
-| Tác động dữ liệu | Chỉ đọc |
+| Tool name | **lookup_product** |
+| Purpose | Look up a product by SKU |
+| Input | A **sku** string |
+| Output | Code, name, price, and stock availability |
+| Data impact | Read-only |
 
-Mô hình không cần biết cách ứng dụng truy vấn cơ sở dữ liệu, gọi repository hay dùng cache. Mô hình chỉ cần hiểu rằng có thể yêu cầu tra cứu một sản phẩm bằng SKU. Phương thức Java chịu trách nhiệm gọi dịch vụ nghiệp vụ và trả lại dữ liệu cần thiết.
+The model does not need to know how the application queries the database, calls a repository, or uses a cache. The model only needs to understand that it can request a product lookup by SKU. The Java method is responsible for calling the business service and returning the required data.
 
-Không nên bắt đầu bằng một tool có nhiều tham số tùy chọn, nhiều nhánh nghiệp vụ hoặc thao tác ghi dữ liệu. Một công cụ đọc nhỏ giúp kiểm tra riêng từng mắt xích: mô hình có chọn đúng công cụ không, đối số có đúng không, mã Java có đọc đúng dữ liệu không và kết quả có đủ rõ để mô hình trả lời không.
+Do not start with a tool that has many optional parameters, complex business branches, or data write operations. A small read tool makes it easier to verify each link in the chain individually: whether the model chooses the right tool, whether the arguments are right, whether the Java code reads the right data, and whether the result is clear enough for the model to answer.
 
-## 3. Chuẩn bị dữ liệu nghiệp vụ
+## 3. Prepare the Business Data
 
-Giả sử ứng dụng đã có dịch vụ tra cứu sản phẩm. Hợp đồng tối thiểu có thể là:
+Suppose the application already has a product lookup service. A minimal contract could be:
 
 ~~~java
 import java.math.BigDecimal;
@@ -53,15 +53,15 @@ public interface ProductCatalogService {
 }
 ~~~
 
-Trong dự án Java, đặt **Product** và **ProductCatalogService** ở hai file riêng tương ứng với tên kiểu. Đoạn mã trên trình bày hai hợp đồng liên quan trong cùng một ví dụ để dễ theo dõi.
+In a Java project, place **Product** and **ProductCatalogService** in two separate files matching their type names. The snippet above presents the two related contracts in the same example for easy reading.
 
-Trong ứng dụng thực tế, phương thức **findBySku** có thể gọi repository hoặc một dịch vụ danh mục khác. Bài học này tập trung vào lớp tool nên không phụ thuộc vào cách lưu trữ cụ thể.
+In a real application, the **findBySku** method might call a repository or another catalog service. This lesson focuses on the tool layer, so it does not depend on a specific storage mechanism.
 
-Điểm quan trọng là tool gọi dịch vụ nghiệp vụ thay vì tự nhúng truy vấn dữ liệu vào lớp tích hợp AI. Cách tách này giúp cùng một quy tắc tra cứu được dùng từ REST API, giao diện người dùng, tác vụ nền và tool của mô hình. Dịch vụ nghiệp vụ cũng là nơi thích hợp để áp dụng phạm vi dữ liệu, kiểm tra quyền và các quy tắc của hệ thống.
+The key point is that the tool calls the business service rather than embedding data queries directly into the AI integration layer. This separation allows the same lookup rules to be reused across REST APIs, user interfaces, background jobs, and model tools. The business service is also the right place to enforce data scoping, permission checks, and system rules.
 
-## 4. Viết phương thức tool đầu tiên
+## 4. Write the First Tool Method
 
-Tạo một lớp Spring bean chứa phương thức cần công bố cho mô hình. Ví dụ sau dùng một tham số chuỗi và trả về chuỗi mô tả ngắn:
+Create a Spring bean class containing the method to expose to the model. The following example accepts a string parameter and returns a short descriptive string:
 
 ~~~java
 import org.springframework.ai.tool.annotation.Tool;
@@ -80,46 +80,46 @@ public class ProductLookupTools {
     @Tool(
         name = "lookup_product",
         description = """
-            Tra cứu thông tin cơ bản của một sản phẩm theo mã SKU.
-            Dùng khi người dùng hỏi tên, giá hoặc tình trạng còn hàng
-            của sản phẩm. Công cụ chỉ đọc dữ liệu, không tạo đơn hàng
-            và không cập nhật thông tin sản phẩm.
+            Look up basic information for a product by SKU.
+            Use when the user asks for a product's name, price, or stock
+            availability. This tool is read-only; it does not create orders
+            or update product information.
             """
     )
     public String lookupProduct(
             @ToolParam(
-                description = "Mã SKU của sản phẩm, ví dụ SKU-100"
+                description = "Product SKU code, for example SKU-100"
             ) String sku) {
 
         return productCatalogService.findBySku(sku)
             .map(product ->
                 "SKU: " + product.sku()
-                    + "\nTên: " + product.name()
-                    + "\nGiá: " + product.priceVnd().toPlainString() + " VND"
-                    + "\nCòn hàng: " + (product.inStock() ? "Có" : "Không")
+                    + "\nName: " + product.name()
+                    + "\nPrice: " + product.priceVnd().toPlainString() + " VND"
+                    + "\nIn stock: " + (product.inStock() ? "Yes" : "No")
             )
-            .orElse("Không tìm thấy sản phẩm có SKU " + sku + ".");
+            .orElse("No product found with SKU " + sku + ".");
     }
 }
 ~~~
 
-Có ba phần cần chú ý:
+There are three parts to note:
 
-1. **@Tool** đánh dấu phương thức là một công cụ có thể được mô hình yêu cầu gọi. Thuộc tính **name** là định danh ổn định; **description** giải thích khi nào công cụ phù hợp và nó có tác động gì.
-2. **@ToolParam** mô tả tham số đầu vào. Trong ví dụ, mô hình cần cung cấp một chuỗi SKU. Spring AI dùng chữ ký phương thức và annotation để tạo schema đầu vào cho tool.
-3. Thân phương thức gọi **ProductCatalogService** và chuyển kết quả thành thông tin ngắn. Nó không tự quyết định câu trả lời cuối cùng cho người dùng; mô hình sẽ nhận kết quả tool rồi tạo câu trả lời.
+1. **@Tool** marks the method as a tool that the model can request to call. The **name** attribute is a stable identifier; **description** explains when the tool is appropriate and what side effects it has.
+2. **@ToolParam** describes the input parameter. In the example, the model needs to provide an SKU string. Spring AI uses the method signature and annotations to generate the tool's input schema.
+3. The method body calls **ProductCatalogService** and converts the result into concise information. It does not decide the final answer for the user itself; the model will receive the tool result and generate the response.
 
-Tên tham số và mô tả nên nói đúng dữ liệu cần gửi. Nếu tham số là mã SKU, đừng mô tả chung chung là “thông tin sản phẩm”. Ví dụ định dạng như **SKU-100** giúp mô hình hiểu hình dạng của giá trị cần tạo.
+Parameter names and descriptions should state exactly what data is required. If the parameter is an SKU code, do not describe it vaguely as “product information”. Format examples like **SKU-100** help the model understand the shape of the value it needs to generate.
 
-### Vì sao chọn kết quả dạng String?
+### Why Choose a String Result?
 
-Một chuỗi là kiểu trả về dễ quan sát trong bài đầu tiên. Nó cho phép ta kiểm tra trực tiếp thông tin mà công cụ gửi lại cho mô hình. Với dữ liệu có cấu trúc lớn hơn, có thể trả về một DTO hoặc record để Spring AI chuyển đổi kết quả theo cấu hình converter của ứng dụng. Dù dùng kiểu nào, chỉ nên trả các trường cần thiết cho yêu cầu hiện tại.
+A string is an easy return type to inspect in a first lesson. It lets us directly observe the information that the tool sends back to the model. For larger structured data, you can return a DTO or record so that Spring AI converts the result according to the application's converter configuration. Whichever type you use, only return the fields needed for the current request.
 
-Ví dụ trên định dạng giá bằng **toPlainString()** để giữ biểu diễn số thập phân và ghi rõ đơn vị VND. Nó cũng trả về thông báo rõ ràng khi không tìm thấy SKU. Trong hệ thống thật, cần thống nhất định dạng tiền tệ, ngôn ngữ và cách biểu diễn lỗi với các tool khác.
+The example above formats the price with **toPlainString()** to preserve the decimal representation and explicitly specifies the VND unit. It also returns a clear message when the SKU is not found. In a real system, currency formatting, language, and error representation should be consistent across other tools.
 
-## 5. Đưa tool vào yêu cầu ChatClient
+## 5. Pass the Tool into a ChatClient Request
 
-Có phương thức được đánh dấu **@Tool** chưa có nghĩa là mọi yêu cầu chat đều tự động nhìn thấy nó. Ứng dụng cần cung cấp đối tượng chứa tool cho yêu cầu hiện tại. Với **ChatClient**, có thể dùng phương thức **tools(...)**:
+Having a method annotated with **@Tool** does not mean every chat request automatically sees it. The application needs to supply the tool object to the current request. With **ChatClient**, you can use the **tools(...)** method:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -148,9 +148,9 @@ public class ProductAssistant {
 }
 ~~~
 
-Khi người dùng hỏi “Sản phẩm SKU-100 giá bao nhiêu và còn hàng không?”, ứng dụng gọi **answer(...)**. Đối tượng **productLookupTools** được đính kèm vào prompt nên Spring AI có thể công bố tool definition tương ứng trong yêu cầu gửi đến mô hình.
+When a user asks “How much is product SKU-100 and is it in stock?”, the application calls **answer(...)**. The **productLookupTools** object is attached to the prompt so Spring AI can publish the corresponding tool definition in the request sent to the model.
 
-Nếu mô hình thấy câu hỏi phù hợp với mô tả của **lookup_product**, nó có thể tạo tool call với đối số tương tự:
+If the model sees that the question matches the description of **lookup_product**, it can generate a tool call with arguments similar to:
 
 ~~~json
 {
@@ -158,145 +158,145 @@ Nếu mô hình thấy câu hỏi phù hợp với mô tả của **lookup_produ
 }
 ~~~
 
-Đây là dữ liệu minh họa cho lời gọi. Trong ứng dụng, Spring AI xử lý việc chuyển đối số sang tham số phương thức. Mô hình không gửi một đoạn Java để chạy; nó gửi tên tool và dữ liệu đầu vào theo schema đã công bố.
+This is illustrative data for the call. In the application, Spring AI handles mapping the arguments to the method parameters. The model does not send a Java snippet to execute; it sends the tool name and input data according to the published schema.
 
-## 6. Theo dõi một lượt gọi từ đầu đến cuối
+## 6. Trace an End-to-End Call
 
-Luồng cơ bản của ví dụ có thể mô tả như sau:
+The basic flow of the example can be described as follows:
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant App as Ứng dụng / ChatClient
-    participant Model as Mô hình
+    actor User as User
+    participant App as Application / ChatClient
+    participant Model as Model
     participant Tool as ProductLookupTools
     participant Service as ProductCatalogService
 
-    User->>App: Hỏi giá và tình trạng SKU-100
-    App->>Model: Prompt kèm tool definition
+    User->>App: Ask for price and stock status of SKU-100
+    App->>Model: Prompt with tool definition
     Model-->>App: Tool call lookup_product(sku)
-    App->>Tool: Thực thi phương thức với SKU
+    App->>Tool: Execute method with SKU
     Tool->>Service: findBySku(sku)
-    Service-->>Tool: Product hoặc không tìm thấy
-    Tool-->>App: Kết quả dạng String
-    App->>Model: Gửi kết quả tool trở lại
-    Model-->>App: Câu trả lời cho người dùng
-    App-->>User: Hiển thị nội dung trả lời
+    Service-->>Tool: Product or not found
+    Tool-->>App: String result
+    App->>Model: Send tool result back
+    Model-->>App: Answer for the user
+    App-->>User: Display response content
 ~~~
 
-Hãy phân biệt hai phản hồi:
+Distinguish between the two responses:
 
-- **Tool result** là dữ liệu do phương thức Java trả về, ví dụ tên sản phẩm, giá và tình trạng còn hàng.
-- **Final answer** là nội dung mô hình tạo ra sau khi nhận tool result, ví dụ “Sản phẩm SKU-100 đang có hàng và có giá 125000 VND.”
+- **Tool result** is the data returned by the Java method, such as the product name, price, and stock availability.
+- **Final answer** is the content generated by the model after receiving the tool result, such as “Product SKU-100 is currently in stock and costs 125000 VND.”
 
-Một yêu cầu chat có thể kết thúc mà không gọi tool nếu mô hình đánh giá công cụ không phù hợp hoặc không cần thiết. Việc mô hình có gọi tool hay không phụ thuộc vào nội dung câu hỏi, mô tả tool, cấu hình lựa chọn tool và khả năng tool calling của model đang dùng. Nếu cần bắt buộc một tool trong tình huống cụ thể, hãy tìm hiểu cơ chế tool choice của model và API Spring AI tương ứng với phiên bản dự án.
+A chat request can finish without calling a tool if the model judges the tool to be unsuitable or unnecessary. Whether the model calls a tool depends on the question content, tool description, tool choice configuration, and the tool calling capability of the model being used. If you need to force a tool in a specific situation, look up the model's tool choice mechanism and the corresponding Spring AI API for your project version.
 
-Trong luồng do **ChatClient** điều phối, ứng dụng nhận nội dung cuối cùng qua **.call().content()**. Ở mức tích hợp thấp hơn, nếu tự xử lý message và tool call, ứng dụng cần tự thực hiện chu trình nhận yêu cầu, gọi callback, đưa tool result trở lại hội thoại và tiếp tục yêu cầu mô hình.
+In the flow orchestrated by **ChatClient**, the application receives the final content via **.call().content()**. At a lower integration level, if handling messages and tool calls manually, the application must implement the loop itself: receiving the request, invoking the callback, putting the tool result back into the conversation, and continuing the model request.
 
-## 7. Kiểm tra đầu vào và giới hạn quyền đọc
+## 7. Validate Inputs and Limit Read Permissions
 
-JSON Schema giúp mô hình tạo đối số theo cấu trúc mong đợi. Nó không bảo đảm dữ liệu đúng với nghiệp vụ. Phương thức và dịch vụ vẫn phải kiểm tra đầu vào trước khi truy vấn.
+JSON Schema helps the model produce arguments in the expected structure. It does not guarantee that the data is valid for the business domain. The method and service must still validate inputs before querying.
 
-Với SKU, ứng dụng có thể xác minh:
+For an SKU, the application can verify:
 
-- Giá trị không rỗng và không chỉ chứa khoảng trắng.
-- Độ dài và định dạng đúng quy ước SKU của hệ thống.
-- Sản phẩm thuộc phạm vi dữ liệu mà người dùng hiện tại được phép xem.
-- Dịch vụ xử lý trường hợp SKU không tồn tại một cách nhất quán.
+- The value is non-empty and does not contain only whitespace.
+- The length and format match the system's SKU conventions.
+- The product falls within the data scope that the current user is permitted to view.
+- The service handles non-existent SKUs consistently.
 
-Ví dụ, nếu SKU có định dạng cố định, có thể kiểm tra bằng Bean Validation ở lớp biên hoặc bằng quy tắc trong dịch vụ nghiệp vụ. Không nên dựa vào **@ToolParam** như một bộ xác thực dữ liệu hoàn chỉnh. Annotation chủ yếu giúp mô tả schema cho mô hình; kiểm tra ở server vẫn là bắt buộc.
+For example, if the SKU has a fixed format, it can be validated using Bean Validation at the boundary layer or through rules in the business service. Do not rely on **@ToolParam** as a complete data validator. The annotation mainly helps describe the schema to the model; server-side validation remains mandatory.
 
-Đối với dữ liệu nhiều tenant hoặc dữ liệu riêng tư, dịch vụ cần xác định người dùng hiện tại và phạm vi được phép truy cập. Nếu cần truyền thông tin ngữ cảnh như tenant ID, user ID hoặc vai trò đã xác thực, hãy lấy từ security context hoặc cơ chế ngữ cảnh do ứng dụng kiểm soát, chẳng hạn **ToolContext**. Không yêu cầu mô hình tự chọn một tenant hay user ID để quyết định quyền truy cập.
+For multi-tenant or private data, the service needs to identify the current user and the permitted access scope. If contextual information such as tenant ID, user ID, or authenticated roles must be passed, retrieve it from the security context or an application-controlled context mechanism such as **ToolContext**. Do not ask the model to choose a tenant or user ID to make access control decisions.
 
-Tool chỉ đọc vẫn có thể làm lộ dữ liệu. Vì vậy:
+A read-only tool can still leak data. Therefore:
 
-1. Chỉ cung cấp tool cho những yêu cầu mà người dùng có quyền thực hiện.
-2. Kiểm tra quyền trên tài nguyên ở tầng dịch vụ hoặc tầng bảo mật.
-3. Trả về các trường cần thiết, không trả toàn bộ entity hoặc thông tin nhạy cảm.
-4. Không đưa thông tin xác thực, token, stack trace hay truy vấn nội bộ vào tool result.
-5. Ghi log đủ để truy vết việc tra cứu, nhưng không ghi dữ liệu nhạy cảm không cần thiết.
+1. Only expose the tool to requests that the user is authorized to perform.
+2. Check resource permissions at the service layer or security layer.
+3. Return only the required fields, not the entire entity or sensitive information.
+4. Do not include credentials, tokens, stack traces, or internal queries in the tool result.
+5. Log enough to trace lookups, without logging unnecessary sensitive data.
 
-## 8. Xử lý các trường hợp thường gặp
+## 8. Handle Common Cases
 
-| Tình huống | Cách xử lý |
+| Situation | How to Handle |
 | --- | --- |
-| Không tìm thấy SKU | Trả kết quả rõ ràng rằng không có sản phẩm phù hợp; không tự tạo dữ liệu thay thế |
-| SKU rỗng hoặc sai định dạng | Từ chối đầu vào tại lớp ứng dụng và trả lỗi có thể hiểu được |
-| Người dùng không có quyền xem sản phẩm | Từ chối theo chính sách truy cập; không tiết lộ dữ liệu ngoài phạm vi |
-| Dịch vụ danh mục tạm thời lỗi | Dùng cơ chế xử lý lỗi của ứng dụng; không giả vờ rằng sản phẩm không tồn tại |
-| Mô hình không gọi tool | Kiểm tra tool có được đính kèm vào prompt, mô tả có rõ và model có hỗ trợ tool calling không |
-| Mô hình gửi đối số không đúng | Cải thiện mô tả tham số và schema, đồng thời giữ bước kiểm tra đầu vào ở server |
+| SKU not found | Return a clear result stating there is no matching product; do not fabricate replacement data |
+| Empty or malformed SKU | Reject the input at the application layer and return an understandable error |
+| User lacks permission to view the product | Deny according to access policy; do not disclose out-of-scope data |
+| Catalog service temporarily fails | Use the application's error-handling mechanism; do not pretend the product does not exist |
+| Model does not call the tool | Verify the tool is attached to the prompt, the description is clear, and the model supports tool calling |
+| Model sends incorrect arguments | Improve parameter descriptions and schema while keeping server-side input validation |
 
-Không nên biến mọi lỗi hệ thống thành chuỗi “không tìm thấy”. Hai tình huống đó có ý nghĩa khác nhau: SKU không tồn tại là kết quả nghiệp vụ hợp lệ; database không truy cập được là lỗi vận hành cần được ghi nhận và xử lý theo chính sách của ứng dụng.
+Do not turn every system error into a “not found” string. Those two situations mean different things: a non-existent SKU is a valid business outcome; an unreachable database is an operational error that must be recorded and handled according to application policy.
 
-## 9. Kiểm tra tool trước khi kết nối mô hình
+## 9. Test the Tool Before Connecting the Model
 
-Có thể kiểm tra phương thức tool trực tiếp như một phương thức Java bình thường. Điều này giúp xác nhận phần nghiệp vụ hoạt động trước khi thêm yếu tố lựa chọn công cụ của mô hình.
+You can test the tool method directly like an ordinary Java method. This verifies that the business logic works before introducing the model's tool selection factor.
 
-Một bộ kiểm tra tối thiểu nên bao gồm:
+A minimal test suite should include:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| SKU hợp lệ và tồn tại | Trả đúng SKU, tên, giá và tình trạng còn hàng |
-| SKU hợp lệ nhưng không tồn tại | Trả thông báo không tìm thấy |
-| SKU rỗng | Bị từ chối theo quy tắc kiểm tra đầu vào |
-| Người dùng ngoài phạm vi | Không trả dữ liệu sản phẩm |
-| Dịch vụ danh mục phát sinh lỗi | Lỗi được xử lý theo chính sách của ứng dụng, không bị giả thành kết quả tra cứu |
+| Valid and existing SKU | Returns the right SKU, name, price, and stock status |
+| Valid but non-existent SKU | Returns a not-found message |
+| Empty SKU | Rejected according to input validation rules |
+| Out-of-scope user | Returns no product data |
+| Catalog service throws an error | Error is handled per application policy, not disguised as a lookup result |
 
-Sau đó kiểm tra tích hợp với một model hỗ trợ tool calling:
+Next, test integration with a model that supports tool calling:
 
-- Đặt câu hỏi có SKU rõ ràng và nội dung phù hợp với mô tả tool.
-- Quan sát log hoặc trace để xác nhận model yêu cầu **lookup_product**.
-- Kiểm tra đối số được gửi xuống có đúng SKU không.
-- Xác nhận phương thức chỉ gọi thao tác đọc.
-- Xác nhận model dùng dữ liệu tool result trong câu trả lời cuối.
+- Ask a question with a clear SKU and content matching the tool description.
+- Inspect logs or traces to confirm the model requests **lookup_product**.
+- Check that the arguments passed down contain the right SKU.
+- Confirm the method performs only a read operation.
+- Confirm the model uses the tool result data in its final answer.
 
-Không nên chỉ kiểm tra câu trả lời cuối cùng bằng một chuỗi cố định, vì cách diễn đạt của mô hình có thể thay đổi. Hãy kiểm tra các dữ kiện quan trọng và quan sát việc thực thi tool ở phía ứng dụng.
+Do not check the final answer solely against a fixed string, as the model's phrasing can vary. Verify key facts and observe tool execution on the application side.
 
-## 10. Các lỗi thiết kế dễ gặp
+## 10. Common Design Mistakes
 
-**Mô tả quá chung chung.** Nếu description chỉ ghi “Tìm sản phẩm”, mô hình khó phân biệt tool này với công cụ tìm kiếm theo tên, danh mục hoặc từ khóa. Hãy nói rõ tool tra cứu theo SKU và trả về những trường nào.
+**Descriptions that are too vague.** If the description only says “Find product”, the model has trouble distinguishing this tool from tools that search by name, category, or keyword. State clearly that the tool looks up by SKU and which fields it returns.
 
-**Đưa quá nhiều tham số vào tool đầu tiên.** Một tool tra cứu SKU không cần nhận cả tên khách hàng, địa chỉ giao hàng, mã đơn và tùy chọn thanh toán. Mỗi tham số nên phục vụ trực tiếp mục đích tra cứu.
+**Putting too many parameters into the first tool.** An SKU lookup tool does not need to accept customer name, shipping address, order ID, and payment options. Every parameter should directly serve the lookup purpose.
 
-**Để tool trả toàn bộ entity.** Entity có thể chứa dữ liệu nội bộ hoặc quan hệ không cần thiết. Hãy chuyển thành kết quả gọn chỉ gồm trường cần dùng.
+**Letting the tool return the entire entity.** Entities can contain internal data or unnecessary relationships. Convert them into a compact result containing only the needed fields.
 
-**Đặt quy tắc nghiệp vụ trong prompt.** Prompt và description giúp mô hình chọn tool; chúng không thay thế validation, phân quyền và quy tắc ở backend.
+**Putting business rules in the prompt.** Prompts and descriptions help the model choose tools; they do not replace backend validation, authorization, and business rules.
 
-**Nhầm lẫn tool call với câu trả lời.** Khi mô hình gửi tool call, ứng dụng phải thực thi callback và trả kết quả về đúng luồng hội thoại. Tool call chưa phải là câu trả lời cuối cùng cho người dùng.
+**Confusing a tool call with an answer.** When the model sends a tool call, the application must execute the callback and return the result into the conversation flow. A tool call is not yet the final answer for the user.
 
-## 11. Mở rộng sau công cụ đầu tiên
+## 11. Expand After the First Tool
 
-Sau khi công cụ tra cứu SKU hoạt động ổn định, có thể mở rộng theo từng bước:
+Once the SKU lookup tool works reliably, you can expand step by step:
 
-1. Thêm tham số tùy chọn như **includeDescription**, đồng thời mô tả rõ mặc định.
-2. Trả về một DTO nhỏ thay cho chuỗi khi ứng dụng cần kết quả có cấu trúc.
-3. Bổ sung phân trang hoặc bộ lọc nếu nghiệp vụ thực sự cần.
-4. Truyền ngữ cảnh tenant và người dùng đã xác thực bằng cơ chế do ứng dụng kiểm soát.
-5. Tạo tool thứ hai có mục đích khác và kiểm tra mô hình chọn đúng công cụ.
+1. Add optional parameters like **includeDescription**, while clearly describing the default.
+2. Return a small DTO instead of a string when the application needs structured results.
+3. Add pagination or filters if the business case genuinely requires them.
+4. Pass authenticated tenant and user context using an application-controlled mechanism.
+5. Create a second tool with a different purpose and verify the model selects the right tool.
 
-Chỉ thêm độ phức tạp khi có yêu cầu cụ thể. Mỗi tool nên có một mục đích dễ giải thích, đầu vào tối thiểu và kết quả rõ ràng.
+Only add complexity when there is a concrete requirement. Each tool should have one easily explainable purpose, minimal inputs, and clear output.
 
-## 12. Bài thực hành
+## 12. Practice Exercise
 
-Hãy tạo một tool chỉ đọc khác có tên **lookup_book**, nhận một mã ISBN và trả về tên sách, tác giả cùng tình trạng còn trong kho.
+Create another read-only tool named **lookup_book** that takes an ISBN and returns the book title, author, and stock availability.
 
-Yêu cầu:
+Requirements:
 
-- Khai báo phương thức bằng **@Tool** với tên và mô tả cụ thể.
-- Dùng **@ToolParam** mô tả ISBN và ví dụ định dạng hợp lệ.
-- Gọi một dịch vụ tra cứu sách có sẵn.
-- Trả kết quả rõ ràng khi tìm thấy và khi không tìm thấy.
-- Đưa đối tượng tool vào prompt bằng **ChatClient.tools(...)**.
-- Kiểm tra đầu vào sai, sách không tồn tại và quyền đọc dữ liệu.
+- Declare the method with **@Tool** using a specific name and description.
+- Use **@ToolParam** to describe the ISBN and provide a valid format example.
+- Call an existing book lookup service.
+- Return a clear result both when found and when not found.
+- Pass the tool object into the prompt using **ChatClient.tools(...)**.
+- Test invalid input, non-existent books, and data read permissions.
 
-Khi hoàn thành, hãy tự trả lời: mô hình cần biết điều gì để chọn tool; ứng dụng chịu trách nhiệm điều gì khi thực thi; dữ liệu nào được phép đưa trở lại mô hình?
+When finished, answer for yourself: what does the model need to know to select the tool; what is the application responsible for during execution; and what data is allowed to be returned to the model?
 
-## Ghi nhớ
+## Key Takeaways
 
-Một tool chỉ đọc đầu tiên có thể chỉ cần một phương thức Java, một tham số chuỗi và một kết quả ngắn. **@Tool** công bố mục đích công cụ; **@ToolParam** mô tả đầu vào; **ChatClient.tools(...)** đưa đối tượng tool vào yêu cầu hiện tại. Spring AI điều phối yêu cầu gọi đến phương thức, còn ứng dụng vẫn chịu trách nhiệm đọc dữ liệu, xác thực quyền, kiểm tra đầu vào và giới hạn kết quả trả về.
+A first read-only tool can require just one Java method, one string parameter, and one short result. **@Tool** publishes the tool's purpose; **@ToolParam** describes the input; **ChatClient.tools(...)** supplies the tool object to the current request. Spring AI orchestrates the call to the method, while the application remains responsible for reading data, authorizing access, validating inputs, and restricting returned results.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI Reference — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html)

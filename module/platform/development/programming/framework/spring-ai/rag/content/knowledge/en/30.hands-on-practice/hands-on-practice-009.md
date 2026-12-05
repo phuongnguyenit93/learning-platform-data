@@ -1,96 +1,96 @@
-# Cập nhật hoặc xóa tài liệu rồi xác minh chỉ mục cùng cache
+# Updating or Deleting Documents and Verifying Indexes and Caches
 
-Trong một ứng dụng Retrieval-Augmented Generation (RAG), cập nhật file nguồn chưa có nghĩa là dữ liệu trong vector store đã được cập nhật. Các chunk và embedding cũ có thể vẫn tồn tại; retrieval cache có thể trả danh sách chunk trước lần cập nhật; answer cache có thể trả câu trả lời dựa trên phiên bản chính sách đã bị thay thế. Khi xóa một tài liệu, các bản sao trong index và cache cũng cần được xử lý theo đúng phạm vi tenant và quyền truy cập.
+In a Retrieval-Augmented Generation (RAG) application, updating a source file does not automatically update the data inside the vector store. Old chunks and embeddings may still remain; the retrieval cache may return pre-update chunk lists; and the answer cache may serve responses based on a superseded policy version. When deleting a document, copies across the index and caches must also be handled according to tenant scope and access permissions.
 
-Bài thực hành này xây dựng quy trình cập nhật phiên bản tài liệu và xóa tài liệu trong một ứng dụng Spring AI. Bạn sẽ tạo chunk có ID và metadata ổn định, ghi phiên bản mới vào vector store, xác minh dữ liệu mới, chuyển phiên bản đang hoạt động trong source catalog, xóa phiên bản cũ, tăng generation để vô hiệu hóa retrieval/answer cache và chạy kiểm thử sau cùng.
+This hands-on lab builds a document versioning and deletion workflow in a Spring AI application. You will create chunks with deterministic IDs and metadata, write the new version to the vector store, verify the new data, switch the active version in the source catalog, delete the old version, bump the generation to invalidate retrieval/answer caches, and run final verification tests.
 
-Quy trình sử dụng `VectorStore`, `Document`, `SearchRequest` và `FilterExpressionBuilder` của Spring AI. Các thành phần `SourceCatalog`, `IndexGenerationRepository`, `CacheInvalidator` và `DocumentIngestionService` là service do ứng dụng định nghĩa; chúng đại diện cho nơi lưu trạng thái nguồn, phiên bản đang hoạt động và chính sách cache.
+The workflow uses Spring AI's `VectorStore`, `Document`, `SearchRequest`, and `FilterExpressionBuilder`. `SourceCatalog`, `IndexGenerationRepository`, `CacheInvalidator`, and `DocumentIngestionService` are application-defined services representing source state storage, active versions, and caching policies.
 
-## 1. Mục tiêu và kết quả cần đạt
+## 1. Objectives and Expected Outcomes
 
-Sau bài thực hành, bạn có thể:
+After this lab, you will be able to:
 
-1. Phân biệt cập nhật file nguồn với cập nhật vector index và cache.
-2. Tạo `Document` có `tenantId`, `sourceId`, `sourceVersion`, `chunkId` và `contentHash`.
-3. Cập nhật một nguồn tài liệu bằng version mới mà không làm mất bản đang hoạt động khi ingestion thất bại.
-4. Xóa một nguồn theo ID hoặc metadata filter có tenant scope.
-5. Xác minh index chứa đúng chunk/version mới và không còn version đã bị thu hồi.
-6. Vô hiệu hóa retrieval cache và answer cache sau thay đổi.
-7. Kiểm tra embedding cache có thể tái sử dụng hoặc phải xóa theo yêu cầu dữ liệu.
-8. Kiểm thử tenant isolation, idempotency, partial failure và cache stale.
+1. Distinguish updating a source file from updating the vector index and caches.
+2. Build `Document`s with `tenantId`, `sourceId`, `sourceVersion`, `chunkId`, and `contentHash`.
+3. Update a document source to a new version without losing the active version if ingestion fails.
+4. Delete a source by ID or by a tenant-scoped metadata filter.
+5. Verify that the index contains the new chunks/version and no revoked version remains.
+6. Invalidate retrieval and answer caches after mutations.
+7. Check whether the embedding cache can be reused or must be purged per data policy.
+8. Test tenant isolation, idempotency, partial failures, and stale cache prevention.
 
-<text color="secondary" size="sm">Thời lượng tham khảo: 90–120 phút. Các đoạn code là phần triển khai mẫu cho một service Spring Boot có sẵn bean `VectorStore`, `CacheManager` và repository của ứng dụng.</text>
+<text color="secondary" size="sm">Estimated duration: 90–120 minutes. Code snippets illustrate a Spring Boot service implementation assuming existing `VectorStore`, `CacheManager`, and application repository beans.</text>
 
-## 2. Kịch bản thực hành
+## 2. Practice Scenario
 
-Giả sử knowledge base có một tài liệu chính sách:
+Suppose the knowledge base holds a policy document:
 
-| Thuộc tính | Giá trị ban đầu |
+| Property | Initial Value |
 |---|---|
 | Tenant | `tenant-a` |
 | Source ID | `POL-ACCESS-001` |
 | Source version | `v1` |
-| Nội dung | Yêu cầu cấp quyền production phải được phê duyệt trong 2 ngày làm việc |
-| Số chunk | 2 |
+| Content | Production access requests must be approved within 2 business days |
+| Chunk count | 2 |
 
-Chính sách được cập nhật thành `v2`: yêu cầu cấp quyền production phải được phê duyệt trong 1 ngày làm việc. Sau đó, một tài liệu khác `POL-LEGACY-009` bị xóa vì đã hết hiệu lực.
+The policy is updated to `v2`: production access requests must be approved within 1 business day. Afterward, another document `POL-LEGACY-009` is deleted because it has expired.
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- Request mới chỉ sử dụng phiên bản `v2` của `POL-ACCESS-001`.
-- Chunk `v1` không còn được truy xuất hoặc được rehydrate thành context.
-- Retrieval cache và answer cache cũ không được tái sử dụng.
-- Embedding của chunk không thay đổi có thể được tái sử dụng nếu model, preprocessing và policy cho phép.
-- Tài liệu `POL-LEGACY-009` không còn xuất hiện trong retrieval và answer cache.
-- Dữ liệu của tenant khác không bị thay đổi.
+- New requests use only version `v2` of `POL-ACCESS-001`.
+- `v1` chunks are no longer retrieved or rehydrated into context.
+- Stale retrieval and answer caches are never reused.
+- Embeddings for unchanged chunks can be reused if model, preprocessing, and policy allow.
+- Document `POL-LEGACY-009` no longer appears in retrieval or answer caches.
+- Data belonging to other tenants remains untouched.
 
-## 3. Kiến trúc và luồng cập nhật
+## 3. Architecture and Update Flow
 
 ```mermaid
 flowchart TD
     A[Source file / event] --> B[Ingestion service]
-    B --> C[Parse và chunk]
+    B --> C[Parse and chunk]
     C --> D[Document IDs + metadata]
     D --> E[Write staged version]
     E --> F[Verify index]
-    F --> G{Index đủ và hợp lệ?}
-    G -->|Không| H[Giữ version cũ active]
+    F --> G{Index complete and valid?}
+    G -->|No| H[Keep old version active]
     H --> I[Cleanup staged IDs / retry]
-    G -->|Có| J[Commit active version + generation]
+    G -->|Yes| J[Commit active version + generation]
     J --> K[Invalidate retrieval / answer cache]
     K --> L[Delete old version IDs]
     L --> M[Verify old version absent]
-    M --> N[Smoke test retrieval và citations]
+    M --> N[Smoke test retrieval and citations]
 ```
 
-Luồng này dùng source catalog làm nguồn có thẩm quyền về phiên bản đang hoạt động. Version mới được ghi và kiểm tra trước khi catalog chuyển sang version mới. Khi commit thành công, retrieval layer chỉ chấp nhận version đang active. Nếu thao tác xóa version cũ thất bại, dữ liệu cũ vẫn bị loại khi rehydrate vì catalog đã đổi version; job cleanup có thể chạy lại sau.
+This flow treats the source catalog as the authoritative record of the active version. The new version is written and verified before the catalog switches over to it. Once committed, the retrieval layer accepts only the active version. If deleting the old version fails, stale data is still excluded during rehydration because the catalog version has already flipped; a cleanup job can retry later.
 
-Đối với thao tác xóa, hãy đánh dấu source là tombstoned trong catalog trước. Từ thời điểm đó, retrieval và answer cache phải từ chối source này dù vector store hoặc cache vật lý chưa xóa xong.
+For deletions, mark the source as tombstoned in the catalog first. From that moment onward, retrieval and answer caches must reject the source even if physical deletion in the vector store or caches has not yet finished.
 
-## 4. Chuẩn bị metadata và ID cho chunk
+## 4. Preparing Metadata and IDs for Chunks
 
-Mọi chunk cần có metadata đủ để tìm, xác minh, xóa và kiểm tra quyền:
+Every chunk needs sufficient metadata to search, verify, delete, and check permissions:
 
-| Field | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 |---|---|---|
-| `tenantId` | `tenant-a` | Phân vùng dữ liệu và kiểm soát quyền |
-| `sourceId` | `POL-ACCESS-001` | Nhận diện tài liệu nguồn |
-| `sourceVersion` | `v2` | Nhận diện phiên bản nội dung |
-| `chunkId` | `section-approval-01` | Nhận diện chunk logic |
-| `chunkIndex` | `0` | Thứ tự chunk |
-| `contentHash` | SHA-256 | Phát hiện nội dung thay đổi |
-| `ingestionRunId` | `run-2026-11-28-01` | Truy vết lần ingest |
-| `documentStatus` | `ACTIVE` | Trạng thái nghiệp vụ nếu cần filter |
+| `tenantId` | `tenant-a` | Data partitioning and access control |
+| `sourceId` | `POL-ACCESS-001` | Identify the source document |
+| `sourceVersion` | `v2` | Identify the content version |
+| `chunkId` | `section-approval-01` | Identify the logical chunk |
+| `chunkIndex` | `0` | Chunk ordinal |
+| `contentHash` | SHA-256 | Detect content changes |
+| `ingestionRunId` | `run-2026-11-28-01` | Trace the ingestion run |
+| `documentStatus` | `ACTIVE` | Business status for filtering if needed |
 
-ID vector store nên xác định được tenant, source, version và chunk. Ví dụ:
+Vector store IDs should encode tenant, source, version, and chunk. Example:
 
 ```text
 tenant-a:POL-ACCESS-001:v2:section-approval-01
 ```
 
-Không dùng ID ngẫu nhiên nếu quy trình cần xóa theo manifest hoặc retry idempotent. Nếu chunking thay đổi, chunk ID cần phản ánh identity mới; không tái sử dụng ID cũ cho nội dung khác trừ khi backend hỗ trợ replace-by-ID và quy trình đã được kiểm chứng.
+Do not use random IDs if your workflow relies on manifest-based deletion or idempotent retries. If chunking changes, the chunk ID must reflect the new identity; never reuse an old ID for different content unless the backend supports replace-by-ID and that flow has been verified.
 
-Ví dụ model của ứng dụng:
+Example application domain models:
 
 ```java
 import java.util.List;
@@ -115,11 +115,11 @@ public record SourceManifest(
 ) {}
 ```
 
-Các record trên thuộc application domain. Manifest phải được lưu trong database có transaction và backup; không lấy danh sách ID từ cache để quyết định xóa.
+These records belong to the application domain. Manifests must be stored in a transactional, backed-up database; never read ID lists from a cache to decide what to delete.
 
-## 5. Chuyển SourceChunk thành Spring AI Document
+## 5. Converting SourceChunk to a Spring AI Document
 
-Spring AI `Document` chứa ID, text và metadata. Có thể tạo ID tường minh bằng constructor hoặc builder. Dùng builder giúp thể hiện rõ ID và metadata:
+A Spring AI `Document` holds an ID, text, and metadata. You can set an explicit ID via constructor or builder. Using the builder clearly presents both ID and metadata:
 
 ```java
 import java.util.Map;
@@ -152,11 +152,11 @@ static Document toDocument(SourceChunk chunk, String ingestionRunId) {
 }
 ```
 
-Metadata bảo mật như `tenantId` phải do server gán từ authenticated context hoặc source catalog. Không tin tenant, owner hoặc ACL do file upload tự khai báo. `contentHash` nên được tính trên nội dung canonical được embed, kèm preprocessing version trong manifest hoặc metadata nếu pipeline có nhiều cách chuẩn hóa.
+Security metadata such as `tenantId` must be assigned server-side from an authenticated context or source catalog. Never trust tenant, owner, or ACL claims inside uploaded files. `contentHash` should be computed over the canonical text sent to embedding, paired with a preprocessing version in the manifest or metadata if the pipeline supports multiple normalizers.
 
-## 6. Tạo dữ liệu ban đầu và xác minh baseline
+## 6. Seeding Initial Data and Verifying the Baseline
 
-Giả sử `VectorStore` đã được cấu hình bằng một backend phù hợp và có bean `vectorStore`. Tạo hai chunk cho phiên bản đầu:
+Assume `VectorStore` is configured with an appropriate backend and exposed as a `vectorStore` bean. Create two chunks for the initial version:
 
 ```java
 import java.util.List;
@@ -165,13 +165,13 @@ List<SourceChunk> v1Chunks = List.of(
     new SourceChunk(
         "tenant-a", "POL-ACCESS-001", "v1",
         "section-approval-01", 0,
-        "Yêu cầu cấp quyền production phải được phê duyệt trong 2 ngày làm việc.",
+        "Production access requests must be approved within 2 business days.",
         "hash-v1-a"
     ),
     new SourceChunk(
         "tenant-a", "POL-ACCESS-001", "v1",
         "section-review-02", 1,
-        "Người phê duyệt phải là quản lý hệ thống hoặc người được ủy quyền.",
+        "Approvers must be a system manager or an authorized delegate.",
         "hash-v1-b"
     )
 );
@@ -183,9 +183,9 @@ List<Document> v1Documents = v1Chunks.stream()
 vectorStore.add(v1Documents);
 ```
 
-`VectorStore.add(List<Document>)` ghi danh sách document vào vector store. Hành vi với ID đã tồn tại có thể phụ thuộc backend; không mặc định `add` luôn là upsert. Ghi manifest `v1` và danh sách `Document.getId()` vào source catalog sau khi xác minh index thành công.
+`VectorStore.add(List<Document>)` writes the documents to the vector store. Behavior on existing IDs varies by backend; do not assume `add` is always an upsert. Save the `v1` manifest and list of `Document.getId()` values in the source catalog after verifying index ingestion succeeded.
 
-Chạy truy vấn baseline với filter tenant và source:
+Run a baseline query filtered by tenant and source:
 
 ```java
 import java.util.List;
@@ -203,7 +203,7 @@ Filter.Expression sourceScope = b.and(
 
 List<Document> baseline = vectorStore.similaritySearch(
     SearchRequest.builder()
-        .query("Thời hạn phê duyệt quyền production là bao lâu?")
+        .query("How long is the approval window for production access?")
         .topK(10)
         .similarityThresholdAll()
         .filterExpression(sourceScope)
@@ -211,13 +211,13 @@ List<Document> baseline = vectorStore.similaritySearch(
 );
 ```
 
-Ghi lại ID, `sourceVersion`, `chunkId` và score của kết quả. Baseline xác nhận tài liệu cũ đã được index và query có thể tìm thấy nội dung 2 ngày làm việc.
+Record the resulting IDs, `sourceVersion`, `chunkId`, and scores. The baseline confirms the initial document is indexed and queries match the "2 business days" rule.
 
-## 7. Thực hành cập nhật tài liệu từ v1 sang v2
+## 7. Practicing Document Update from v1 to v2
 
-### Bước 1: Đọc manifest hiện tại
+### Step 1: Read the Current Manifest
 
-Lấy manifest bằng khóa `(tenantId, sourceId)` từ source catalog:
+Fetch the manifest by key `(tenantId, sourceId)` from the source catalog:
 
 ```java
 SourceManifest current = sourceCatalog.requireActive(
@@ -230,11 +230,11 @@ if (current.deleted()) {
 }
 ```
 
-Không lấy tenant từ tham số client. `authenticatedTenantId` phải được xác định từ principal đã xác thực. Kiểm tra optimistic version hoặc lock để hai job không đồng thời cập nhật cùng một source.
+Do not take the tenant from client parameters. `authenticatedTenantId` must come from the authenticated principal. Enforce optimistic versioning or locking so two jobs cannot update the same source concurrently.
 
-### Bước 2: Ingest version mới vào vùng staged
+### Step 2: Ingest the New Version into Staging
 
-Tạo `v2` với ID khác `v1`. Ở giai đoạn này, version mới chưa được coi là active trong source catalog:
+Create `v2` with IDs distinct from `v1`. At this stage, the new version is not yet marked active in the source catalog:
 
 ```java
 import java.util.List;
@@ -243,13 +243,13 @@ List<SourceChunk> v2Chunks = List.of(
     new SourceChunk(
         "tenant-a", "POL-ACCESS-001", "v2",
         "section-approval-01", 0,
-        "Yêu cầu cấp quyền production phải được phê duyệt trong 1 ngày làm việc.",
+        "Production access requests must be approved within 1 business day.",
         "hash-v2-a"
     ),
     new SourceChunk(
         "tenant-a", "POL-ACCESS-001", "v2",
         "section-review-02", 1,
-        "Người phê duyệt phải là quản lý hệ thống hoặc người được ủy quyền.",
+        "Approvers must be a system manager or an authorized delegate.",
         "hash-v1-b"
     )
 );
@@ -262,13 +262,13 @@ List<Document> v2Documents = v2Chunks.stream()
 vectorStore.add(v2Documents);
 ```
 
-Chunk thứ hai có cùng nội dung nên có cùng content hash, nhưng ID vẫn thuộc version `v2`. Có thể tái sử dụng embedding đã cache nếu model, dimensions, preprocessing và quyền lưu trữ phù hợp. Việc tái sử dụng vector không có nghĩa được tái sử dụng metadata/ID của version cũ.
+The second chunk has identical content and therefore the same content hash, yet its ID still belongs to version `v2`. You can reuse cached embeddings if model, dimensions, preprocessing, and storage permissions match. Reusing a vector never means reusing the old version's metadata or ID.
 
-Nếu backend hỗ trợ `VectorStore.upsert(List<EmbeddedDocument>)` trong Spring AI 2.1.0, có thể dùng nó với embedding đã tính sẵn và ID ổn định. `upsert` replace-by-ID giúp retry idempotent hơn, nhưng implementation của từng vector store có thể không hỗ trợ; mặc định interface có thể ném `UnsupportedOperationException`. Kiểm tra adapter đang dùng trước khi chọn cách ghi này.
+If your backend supports `VectorStore.upsert(List<EmbeddedDocument>)` in Spring AI 2.1.0, you can use it with pre-computed embeddings and stable IDs. Replace-by-ID `upsert` makes retries more idempotent, though individual vector store implementations may not support it; the default interface method may throw `UnsupportedOperationException`. Check your adapter before adopting this write path.
 
-### Bước 3: Xác minh version mới đã được ghi
+### Step 3: Verify the New Version Was Written
 
-Tạo filter chỉ nhắm đúng tenant, source và version:
+Build a filter targeting only the tenant, source, and version:
 
 ```java
 import java.util.List;
@@ -293,7 +293,7 @@ Filter.Expression v2Scope = b.and(
 
 List<Document> v2Results = vectorStore.similaritySearch(
     SearchRequest.builder()
-        .query("Thời hạn phê duyệt quyền production là bao lâu?")
+        .query("How long is the approval window for production access?")
         .topK(v2Documents.size())
         .similarityThresholdAll()
         .filterExpression(v2Scope)
@@ -302,7 +302,7 @@ List<Document> v2Results = vectorStore.similaritySearch(
 
 assertThat(v2Results)
     .anySatisfy(document -> assertThat(document.getText())
-        .contains("1 ngày làm việc"));
+        .contains("1 business day"));
 
 // Backend-specific inventory adapter; VectorStore has no generic scan-all method.
 Set<String> foundIds = indexInventory.findIds(v2Scope);
@@ -314,9 +314,9 @@ Set<String> expectedIds = v2Documents.stream()
 assertThat(foundIds).containsExactlyInAnyOrderElementsOf(expectedIds);
 ```
 
-`indexInventory` là adapter ứng dụng triển khai bằng API inventory/query của vector store cụ thể. Spring AI `VectorStore` không định nghĩa một phương thức scan toàn bộ index dùng chung cho mọi backend. Vì vậy, dùng `similaritySearch` làm smoke test nội dung mới, còn đối chiếu toàn bộ ID bằng inventory adapter hoặc manifest/index reconciliation job. Không diễn giải kết quả similarity search rỗng là bằng chứng duy nhất rằng dữ liệu đã bị xóa.
+`indexInventory` is an application adapter implemented using the specific vector store's inventory/query API. Spring AI `VectorStore` does not define a generic full-index scan method across backends. Therefore, use `similaritySearch` as a content smoke test, and verify the full ID set via an inventory adapter or manifest/index reconciliation job. Never treat an empty similarity search result as sole proof that data was deleted.
 
-Ở retrieval path production, sau khi lấy kết quả từ vector store, hãy rehydrate qua source catalog và loại mọi chunk có source tombstoned hoặc `sourceVersion` khác active version. Chỉ sau đó mới chuyển `Document` sang reranker/context augmenter. Đây là hàng rào bảo vệ trong khoảng thời gian version mới đã được ghi nhưng chưa active, hoặc version cũ đã tombstone nhưng backend chưa xóa xong.
+On the production retrieval path, after receiving hits from the vector store, rehydrate against the source catalog and drop any chunk whose source is tombstoned or whose `sourceVersion` differs from the active version. Only then pass `Document`s to the reranker or context augmenter. This guards the window while a new version is staged but not yet active, or while an old version is tombstoned before backend deletion finishes.
 
 ```java
 import java.util.List;
@@ -336,13 +336,13 @@ List<Document> authorizedCurrentVersion = retrieved.stream()
     .toList();
 ```
 
-`sourceCatalog.isActiveVersion` và `authorizationService.canRead` là API ứng dụng minh họa. Nếu source catalog hoặc ACL service không xác minh được trạng thái, request cần fail closed thay vì trả nguyên danh sách chưa kiểm tra.
+`sourceCatalog.isActiveVersion` and `authorizationService.canRead` are illustrative application APIs. If the source catalog or ACL service cannot verify status, the request must fail closed rather than returning the unchecked list.
 
-Trong production, tránh gọi source catalog một lần cho mỗi chunk. Gom `sourceId` duy nhất trong kết quả, tải active version/tombstone theo batch, rồi lọc trong bộ nhớ; ACL cũng nên có API batch. Nếu không thể xác minh một source, loại source đó hoặc fail request theo mức độ nhạy cảm của knowledge base.
+In production, avoid calling the source catalog once per chunk. Collect unique `sourceId`s in the result, batch-load active versions and tombstones, and filter in memory; the ACL service should also expose a batch API. If a source cannot be verified, drop that source or fail the request depending on the sensitivity of the knowledge base.
 
-### Bước 4: Commit version mới làm active
+### Step 4: Commit the New Version as Active
 
-Chỉ sau khi xác minh version mới, cập nhật source catalog trong một transaction:
+Only after verifying the new version, update the source catalog within a transaction:
 
 ```java
 long newGeneration = sourceCatalog.activateVersionAndBumpGeneration(
@@ -354,19 +354,19 @@ long newGeneration = sourceCatalog.activateVersionAndBumpGeneration(
 );
 ```
 
-`activateVersionAndBumpGeneration` là API ứng dụng minh họa. Nó cần kiểm tra `activeVersion` hiện tại vẫn bằng version mà job đã đọc, rồi ghi `v2`, danh sách chunk IDs mới và tăng `indexGeneration` trong cùng transaction. Nếu catalog commit thất bại, không xóa `v1`; nó vẫn là version đang hoạt động. Có thể dọn `v2` staged rồi retry.
+`activateVersionAndBumpGeneration` is an illustrative application API. It must verify that the current `activeVersion` still matches what the job originally read, then persist `v2`, the new chunk ID list, and increment `indexGeneration` in the same transaction. If the catalog commit fails, do not delete `v1`; it remains the active version. You can clean up staged `v2` chunks and retry.
 
-Trong production, ghi sự kiện `SOURCE_VERSION_ACTIVATED` vào transactional outbox cùng transaction với catalog. Consumer dùng generation đã commit để invalidation cache và lên lịch xóa version cũ. Điều này tránh trường hợp catalog đã commit nhưng event invalidation bị mất.
+In production, write a `SOURCE_VERSION_ACTIVATED` event to a transactional outbox in the same transaction as the catalog update. Consumers use the committed generation to invalidate caches and schedule old-version deletion. This avoids scenarios where the catalog commits while the invalidation event is lost.
 
-### Bước 5: Xóa version cũ
+### Step 5: Delete the Old Version
 
-Sau khi `v2` active, xóa các ID thuộc manifest `v1`:
+Once `v2` is active, delete the IDs belonging to the `v1` manifest:
 
 ```java
 vectorStore.delete(current.activeChunkIds());
 ```
 
-Xóa theo ID thường phù hợp khi manifest giữ danh sách chunk chính xác. Nếu manifest không có danh sách ID, có thể xóa bằng metadata filter đã scope:
+Deleting by ID works best when the manifest holds the exact chunk list. If the manifest lacks an ID list, delete using a scoped metadata filter:
 
 ```java
 import org.springframework.ai.vectorstore.filter.Filter;
@@ -384,11 +384,11 @@ Filter.Expression oldVersionScope = b.and(
 vectorStore.delete(oldVersionScope);
 ```
 
-Không xóa chỉ theo `sourceId` trong shared index nếu thiếu `tenantId`; cũng không dùng raw filter do client cung cấp. Nếu delete lỗi hoặc timeout, trạng thái kết quả có thể chưa rõ. Giữ version cũ ở trạng thái không active trong catalog và retry cleanup bằng manifest. Retrieval phải kiểm tra active version trước khi đưa chunk vào prompt.
+Never delete solely by `sourceId` in a shared index without `tenantId`; nor use a raw filter supplied by a client. If deletion fails or times out, the backend state may be uncertain. Keep the old version marked inactive in the catalog and retry cleanup using the manifest. Retrieval must verify the active version before placing chunks into prompts.
 
-### Bước 6: Vô hiệu hóa cache theo generation mới
+### Step 6: Invalidate Caches Under the New Generation
 
-Generation mới đã được tăng cùng transaction với việc activate version ở bước 4. Dùng generation đó để đổi namespace cache và loại bỏ entry cũ:
+The new generation was incremented in the same transaction that activated the version in Step 4. Use that generation to rotate the cache namespace and evict stale entries:
 
 ```java
 cacheInvalidator.invalidateTenantGeneration(
@@ -397,21 +397,21 @@ cacheInvalidator.invalidateTenantGeneration(
 );
 ```
 
-Retrieval cache key phải có generation. Answer cache key phải có generation hoặc evidence fingerprint chứa source version. Request mới sẽ không dùng key được tạo trước lần cập nhật. Generation theo tenant dễ triển khai và an toàn nhưng làm mất cache hit của các truy vấn khác trong cùng tenant; nếu cần invalidation hẹp hơn, có thể quản lý generation theo knowledge base/source và đưa tập generation liên quan vào key.
+Retrieval cache keys must include the generation. Answer cache keys must include the generation or an evidence fingerprint containing source versions. New requests will no longer match keys created before the update. Per-tenant generations are simple and safe, though they invalidate cache hits for unrelated queries in that tenant; if finer-grained invalidation is needed, track generations per knowledge base or source and include the relevant generations in the key.
 
-## 8. Cập nhật cache đúng cách
+## 8. Updating Caches Properly
 
-Ba tầng cache không có cùng quy tắc invalidation:
+The three cache layers do not share identical invalidation rules:
 
-| Cache | Khi update source | Khi delete source |
+| Cache | On Source Update | On Source Delete |
 |---|---|---|
-| Embedding cache | Có thể giữ vector cho text/model/preprocessing không đổi; text thay đổi cần key mới | Xóa nếu retention/deletion policy yêu cầu xóa cả dữ liệu dẫn xuất |
-| Retrieval cache | Invalidate key của tenant/index generation hoặc source liên quan | Invalidate ngay; không trả reference đến source đã tombstone |
-| Answer cache | Invalidate response dựa trên evidence version cũ | Invalidate response/citation có chứa source đã xóa |
+| Embedding cache | Can keep vectors for unchanged text/model/preprocessing; changed text needs a new key | Delete if retention/deletion policy requires purging derived data |
+| Retrieval cache | Invalidate keys for the affected tenant/index generation or source | Invalidate immediately; never return references to a tombstoned source |
+| Answer cache | Invalidate responses built on old evidence versions | Invalidate responses/citations containing the deleted source |
 
-Embedding cache chỉ lưu vector theo nội dung và model. Nếu một chunk trong `v2` có text giống `v1`, có thể tái sử dụng vector theo key `(textHash, modelVersion, dimensions, preprocessingVersion)` khi policy cho phép. Nhưng nếu người dùng yêu cầu xóa dữ liệu hoàn toàn, embedding dẫn xuất cũng có thể phải xóa; kiểm tra data retention policy.
+The embedding cache stores vectors by content and model. If a chunk in `v2` has identical text to `v1`, its vector can be reused via key `(textHash, modelVersion, dimensions, preprocessingVersion)` when policy allows. However, if a user requests complete data deletion, derived embeddings may also require removal; check your data retention policy.
 
-### 8.1. Version retrieval cache key
+### 8.1. Versioning the Retrieval Cache Key
 
 ```java
 public record RetrievalCacheKey(
@@ -426,9 +426,9 @@ public record RetrievalCacheKey(
 ) {}
 ```
 
-Tạo key từ tenant và generation lấy ở server, cùng query/filter đã canonicalize. Không dùng tenant hoặc raw filter string từ client để quyết định security scope. Nếu có reranker, hybrid weights hoặc query transformer, thêm version tương ứng.
+Build the key from server-side tenant and generation values, along with the canonicalized query and filter. Never derive security scope from a client-supplied tenant or raw filter string. If using a reranker, hybrid weights, or query transformer, include their corresponding versions.
 
-### 8.2. Version answer cache key
+### 8.2. Versioning the Answer Cache Key
 
 ```java
 public record AnswerCacheKey(
@@ -444,11 +444,11 @@ public record AnswerCacheKey(
 ) {}
 ```
 
-`evidenceHash` nên được tạo từ danh sách source ID, source version, chunk ID và content hash theo thứ tự context assembly. Nếu câu trả lời phụ thuộc conversation/topic state, phải đưa state fingerprint vào key. Khi nguồn thay đổi hoặc bị xóa, generation và evidence hash thay đổi.
+`evidenceHash` should be computed from the ordered list of source IDs, source versions, chunk IDs, and content hashes used in context assembly. If the answer depends on conversation or topic state, include a state fingerprint in the key. Whenever a source changes or is deleted, both the generation and evidence hash change.
 
-### 8.3. Invalidation khi generation thay đổi
+### 8.3. Invalidation When Generation Changes
 
-Ví dụ application service:
+Example application service:
 
 ```java
 public void onSourceVersionChanged(String tenantId, long newGeneration) {
@@ -458,13 +458,13 @@ public void onSourceVersionChanged(String tenantId, long newGeneration) {
 }
 ```
 
-Các interface `CacheGenerationRegistry` và `CacheInvalidator` là thành phần ứng dụng. Nếu cache backend không hỗ trợ tag eviction, có thể dùng versioned keys để entry cũ không còn được đọc và để TTL dọn dẹp sau. Nếu dữ liệu nhạy cảm cần xóa vật lý ngay, duy trì reverse index từ source/tenant tới cache keys hoặc dùng cache namespace riêng có thể xóa được.
+`CacheGenerationRegistry` and `CacheInvalidator` are application components. If your cache backend lacks tag eviction, versioned keys make old entries unreachable while TTL expires them later. If sensitive data requires immediate physical erasure, maintain a reverse index from source/tenant to cache keys or use a dedicated evictable cache namespace.
 
-Không dựa vào `Cache.clear()` trên cache dùng chung giữa nhiều tenant nếu không có chủ đích xóa toàn bộ. Invalidation phải giới hạn đúng tenant/source, và việc xóa cache không thay thế authorization check khi cache hit.
+Never rely on `Cache.clear()` on a multi-tenant shared cache unless wiping everything is intentional. Invalidation must be scoped to the target tenant/source, and cache eviction does not replace authorization checks on cache hits.
 
-## 9. Thực hành xóa một tài liệu
+## 9. Practicing Document Deletion
 
-Xóa tài liệu cần ngăn retrieval ngay cả khi vector store delete hoặc cache eviction chưa hoàn tất. Bắt đầu bằng source catalog:
+Deleting a document must block retrieval even if vector store deletion or cache eviction is still in flight. Start with the source catalog:
 
 ```java
 SourceManifest legacy = sourceCatalog.requireActive(
@@ -481,13 +481,13 @@ long generation = sourceCatalog.tombstoneAndBumpGeneration(
 cacheInvalidator.invalidateTenantGeneration(legacy.tenantId(), generation);
 ```
 
-Sau commit, mọi retrieval rehydrate phải từ chối source tombstoned. Generation mới làm retrieval/answer cache cũ không còn được dùng. Sau đó xóa vector IDs:
+After commit, every retrieval rehydration must reject the tombstoned source. The bumped generation invalidates old retrieval and answer cache entries. Next, delete the vector IDs:
 
 ```java
 vectorStore.delete(legacy.activeChunkIds());
 ```
 
-Nếu cần xóa theo filter:
+If deleting by filter:
 
 ```java
 import org.springframework.ai.vectorstore.filter.Filter;
@@ -502,25 +502,25 @@ Filter.Expression legacyScope = b.and(
 vectorStore.delete(legacyScope);
 ```
 
-Filter xóa theo source phải luôn bao gồm tenant scope trong shared index. Nếu một source có nhiều version, filter source có thể xóa tất cả version thuộc source đó; xác nhận đây là ý định trước khi chạy.
+Deletion filters by source must always include the tenant scope in a shared index. If a source spans multiple versions, a source-level filter deletes every version of that source; confirm that is intended before running it.
 
-Tiếp theo, phát sự kiện `SOURCE_DELETED`, xóa retrieval/answer cache liên quan và áp dụng retention policy cho embedding cache, bản file gốc, bản sao lưu và log. Xóa vector index không tự động xóa file trong object storage hoặc mọi bản sao khác.
+Next, emit a `SOURCE_DELETED` event, evict related retrieval/answer caches, and apply retention policies to the embedding cache, original source files, backups, and logs. Deleting from the vector index does not automatically erase files in object storage or other replicas.
 
-## 10. Xác minh vector index sau update/delete
+## 10. Verifying the Vector Index After Update/Delete
 
-Không chỉ kiểm tra thao tác ghi/xóa không ném exception. Cần xác minh theo nhiều góc độ:
+Do not check only that writes and deletes threw no exceptions. Verify from multiple angles:
 
-| Kiểm tra | Cách thực hiện | Điều cần chứng minh |
+| Check | How to Perform | What Must Be Proven |
 |---|---|---|
-| Manifest | So sánh active version và expected chunk IDs | Source catalog ghi đúng version |
-| Inventory | Dùng API inventory/count của backend hoặc reconciliation job | Số ID và metadata trong index khớp manifest |
-| Positive retrieval | Query nội dung mới với filter tenant/source/version | Chunk mới có thể được tìm thấy |
-| Negative retrieval | Query nội dung cũ với filter source và kiểm tra version | Version cũ không còn là kết quả hợp lệ |
-| Metadata | Kiểm tra mọi kết quả theo tenant/source/version | Không có dữ liệu sai phạm vi |
-| Citation | Resolve source version và locator | Citation trỏ đúng file/section hiện tại |
-| Cache | So sánh generation/key trước và sau mutation | Entry cũ không còn được sử dụng |
+| Manifest | Compare active version and expected chunk IDs | Source catalog records the right version |
+| Inventory | Use backend inventory/count API or reconciliation job | IDs and metadata in the index match the manifest |
+| Positive retrieval | Query new content with tenant/source/version filter | New chunks can be retrieved |
+| Negative retrieval | Query old content with source filter and inspect version | Old version no longer appears as a valid hit |
+| Metadata | Inspect all results for tenant/source/version | Zero out-of-scope data |
+| Citation | Resolve source version and locator | Citations point to the current file/section |
+| Cache | Compare generations/keys before and after mutation | Old entries are no longer used |
 
-### 10.1. Positive retrieval sau update
+### 10.1. Positive Retrieval After Update
 
 ```java
 import java.util.List;
@@ -543,7 +543,7 @@ Filter.Expression v2Scope = b.and(
 
 List<Document> updatedResults = vectorStore.similaritySearch(
     SearchRequest.builder()
-        .query("Thời hạn phê duyệt quyền production là bao lâu?")
+        .query("How long is the approval window for production access?")
         .topK(10)
         .similarityThresholdAll()
         .filterExpression(v2Scope)
@@ -554,23 +554,23 @@ assertThat(updatedResults)
     .anySatisfy(document -> {
         assertThat(document.getMetadata().get("tenantId")).isEqualTo("tenant-a");
         assertThat(document.getMetadata().get("sourceVersion")).isEqualTo("v2");
-        assertThat(document.getText()).contains("1 ngày làm việc");
+        assertThat(document.getText()).contains("1 business day");
     });
 ```
 
-### 10.2. Kiểm tra version cũ
+### 10.2. Checking the Old Version
 
-Truy vấn có filter `sourceVersion == 'v1'` sau khi cleanup. Kết quả kỳ vọng là rỗng. Tuy nhiên, vì similarity search chỉ trả top K theo query và backend có thể có tính nhất quán cuối cùng, hãy kết hợp với inventory API hoặc native query để xác nhận không còn ID `v1`.
+Query with filter `sourceVersion == 'v1'` after cleanup. The expected result is empty. However, since similarity search returns only top K for a query and backends may be eventually consistent, combine it with an inventory API or native query to confirm zero `v1` IDs remain.
 
-Nếu backend là eventually consistent, dùng bounded retry với deadline và backoff ở integration test; không dùng vòng lặp vô hạn. Trong thời gian chờ, source catalog vẫn phải ngăn version cũ đi vào context.
+If the backend is eventually consistent, use bounded retries with a deadline and backoff in integration tests; never use an infinite loop. Meanwhile, the source catalog must still prevent the old version from entering context.
 
-### 10.3. Kiểm tra xóa
+### 10.3. Verifying Deletion
 
-Sau delete, dùng backend inventory/filter query để kiểm tra ID của `POL-LEGACY-009` không còn. Đồng thời thử retrieval với query đặc trưng của tài liệu và xác nhận không có kết quả mang source ID đó. Kiểm tra cả tenant khác vẫn còn tài liệu hợp lệ.
+After deletion, use a backend inventory/filter query to verify no IDs for `POL-LEGACY-009` remain. Also run retrieval with a query characteristic of that document and confirm zero hits carry that source ID. Verify that other tenants' valid documents remain intact.
 
-## 11. Xây dựng workflow update có thể retry
+## 11. Building a Retryable Update Workflow
 
-Một workflow cập nhật nên có trạng thái rõ ràng:
+An update workflow should track explicit states:
 
 ```text
 DISCOVERED
@@ -582,9 +582,9 @@ DISCOVERED
   -> OLD_VERSION_CLEANED
 ```
 
-Nếu thất bại trước `ACTIVE`, version cũ tiếp tục là nguồn chính. Nếu thất bại sau `ACTIVE` nhưng trước `OLD_VERSION_CLEANED`, retrieval chỉ chấp nhận active version mới; cleanup job tiếp tục xóa version cũ. Trạng thái này giúp retry không phải đoán thao tác trước đó đã thành công đến đâu.
+If failure occurs before `ACTIVE`, the old version remains authoritative. If failure occurs after `ACTIVE` but before `OLD_VERSION_CLEANED`, retrieval accepts only the new active version while a cleanup job finishes removing the old version. Explicit state makes retries deterministic without guessing how far a prior run progressed.
 
-Ví dụ orchestration ở mức application service:
+Application-service orchestration example:
 
 ```java
 public UpdateResult updateSource(
@@ -632,27 +632,27 @@ public UpdateResult updateSource(
 }
 ```
 
-Đây là skeleton cần bổ sung transaction, optimistic locking, outbox và error mapping theo database/backend thực tế. `cleanupIdsBestEffort` không được nuốt lỗi mà không ghi trạng thái retry. Nếu backend hỗ trợ `upsert` và đã kiểm thử semantics, có thể dùng cho ghi version staged có ID xác định. Không giả định `add` có cùng semantics trên mọi provider.
+This skeleton needs transactions, optimistic locking, an outbox, and error mapping tailored to your database/backend. `cleanupIdsBestEffort` must never swallow failures without recording retry state. If your backend supports `upsert` with tested semantics, you can use it when writing deterministic staged IDs. Never assume `add` behaves identically across providers.
 
-## 12. Kiểm thử idempotency và partial failure
+## 12. Testing Idempotency and Partial Failures
 
-Tình huống cần kiểm tra:
+Scenarios to test:
 
-1. Chạy cùng một ingestion run hai lần không tạo duplicate chunk.
-2. Retry sau khi vector store đã ghi một phần không làm active version thay đổi sai.
-3. Lỗi verify giữ version cũ active.
-4. Lỗi catalog commit không kích hoạt version mới.
-5. Lỗi delete version cũ không làm version mới biến mất.
-6. Cleanup chạy lại nhiều lần vẫn an toàn.
-7. Hai update đồng thời cùng source không ghi đè active version của nhau.
+1. Running the same ingestion run twice produces no duplicate chunks.
+2. Retrying after partial vector store writes does not corrupt the active version.
+3. Verification failure keeps the old version active.
+4. Catalog commit failure does not activate the new version.
+5. Old-version deletion failure does not make the new version disappear.
+6. Re-running cleanup multiple times remains safe.
+7. Two concurrent updates to the same source do not overwrite each other's active version.
 
-Với backend hỗ trợ upsert, dùng `Document` ID ổn định và `EmbeddedDocument` có embedding đã tính để retry replace-by-ID. Tài liệu Spring AI 2.1.0 mô tả `upsert` có semantics replace-by-ID, nhưng implementation vector store có thể chưa hỗ trợ; kiểm tra trước và có fallback được thiết kế rõ.
+For backends supporting upsert, use stable `Document` IDs and `EmbeddedDocument` with pre-computed embeddings for replace-by-ID retries. Spring AI 2.1.0 docs specify replace-by-ID semantics for `upsert`, though individual vector store implementations may not support it yet; verify beforehand and design an explicit fallback.
 
-Nếu chỉ dùng `add`, hãy quản lý danh sách staged IDs trong manifest và dọn các ID đã ghi trước khi retry hoặc dùng version ID mới cho mỗi run. Không dùng ID ngẫu nhiên rồi hy vọng cleanup có thể tìm hết dữ liệu dở dang.
+When using `add` alone, track staged IDs in the manifest and clean up previously written IDs before retrying, or assign a fresh version ID per run. Never use random IDs and hope cleanup can locate every orphaned record.
 
-## 13. Integration test với VectorStore
+## 13. Integration Testing with VectorStore
 
-Một test tích hợp nên chạy với vector store thật của môi trường test hoặc Testcontainers nếu backend có image phù hợp. Ví dụ skeleton:
+Integration tests should run against a real test-environment vector store or Testcontainers if an image is available for your backend. Skeleton example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -687,7 +687,7 @@ class SourceLifecycleIntegrationTest {
             .isEqualTo("v2");
 
         List<Document> results = lifecycleService.search(
-            "tenant-a", "POL-ACCESS-001", "Thời hạn phê duyệt quyền production?"
+            "tenant-a", "POL-ACCESS-001", "Production access approval window?"
         );
 
         assertThat(results).isNotEmpty();
@@ -695,14 +695,14 @@ class SourceLifecycleIntegrationTest {
             assertThat(document.getMetadata().get("sourceVersion")).isEqualTo("v2")
         );
         assertThat(results.stream().map(Document::getText).toList())
-            .anyMatch(text -> text.contains("1 ngày làm việc"));
+            .anyMatch(text -> text.contains("1 business day"));
     }
 }
 ```
 
-`SourceLifecycleService` là service của bài thực hành. Trong test thực tế, cần cleanup namespace/tenant test trước và sau mỗi case. Không dùng shared production index cho test destructive.
+`SourceLifecycleService` is the lab's practice service. In real tests, clean up the test namespace/tenant before and after each case. Never run destructive tests against a shared production index.
 
-Test xóa tài liệu:
+Document deletion test:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -718,16 +718,16 @@ void deleteTombstonesSourceAndRemovesItsChunks() {
     assertThat(lifecycleService.isDeleted("tenant-a", "POL-LEGACY-009"))
         .isTrue();
     assertThat(lifecycleService.search(
-        "tenant-a", "POL-LEGACY-009", "nội dung đặc trưng của tài liệu legacy"
+        "tenant-a", "POL-LEGACY-009", "characteristic content of legacy document"
     )).isEmpty();
 }
 ```
 
-Nếu vector store có eventual consistency, phần assert index vật lý cần polling có deadline; phần assert source tombstone và authorization phải có hiệu lực ngay sau transaction commit theo thiết kế của ứng dụng.
+If the vector store is eventually consistent, physical index assertions require bounded polling with a deadline; source tombstone and authorization assertions must take effect immediately upon transaction commit by design.
 
-## 14. Kiểm thử cache stale
+## 14. Testing for Stale Caches
 
-Cache test phải chứng minh request mới không dùng entry trước mutation:
+Cache tests must prove new requests never consume pre-mutation entries:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -755,37 +755,37 @@ void indexGenerationMakesOldRetrievalAndAnswerKeysUnreachable() {
 }
 ```
 
-Ví dụ kiểm tra versioned key: entry cũ có thể còn vật lý trong cache cho đến khi TTL hoặc cleanup chạy, nhưng request mới không thể dùng nó vì generation đã thay đổi. Nếu policy yêu cầu xóa vật lý ngay, test thêm `CacheInvalidator` để xác nhận các key liên quan được evict.
+This example checks versioned keys: old entries may physically linger in the cache until TTL or cleanup runs, yet new requests cannot read them because the generation changed. If policy requires immediate physical deletion, also test `CacheInvalidator` to confirm related keys are evicted.
 
-Thêm test quyền khi cache hit: tạo retrieval/answer entry lúc user có quyền, revoke quyền, rồi gửi lại request. Kết quả phải bị từ chối hoặc được tạo lại từ evidence hiện tại. Không chấp nhận trả response chỉ vì cache key còn tồn tại.
+Add an authorization test on cache hits: populate retrieval/answer entries while the user holds permission, revoke permission, and resend the request. The request must be rejected or recomputed from current permissions. Never serve a response merely because a cache key exists.
 
-## 15. Xác minh embedding cache sau update/delete
+## 15. Verifying Embedding Cache After Update/Delete
 
-Embedding cache có thể giữ vector của chunk không đổi nếu:
+The embedding cache may retain vectors for unchanged chunks if:
 
-- `contentHash` không đổi.
-- Embedding provider/model/revision không đổi.
-- Dimensions và preprocessing version không đổi.
-- Policy retention cho phép giữ vector dẫn xuất.
+- `contentHash` has not changed.
+- Embedding provider/model/revision has not changed.
+- Dimensions and preprocessing version have not changed.
+- Retention policy permits retaining derived vectors.
 
-Chunk có nội dung thay đổi phải có hash/key mới. Nếu heading prefix, OCR output, normalization hoặc chunk boundary thay đổi, text đưa vào embedding có thể đã đổi dù body nhìn gần giống. Kiểm tra embedding input canonical, không chỉ source file.
+Chunks whose content changed must receive a new hash/key. If a heading prefix, OCR output, normalization rule, or chunk boundary changes, the text fed into embedding may differ even when the body looks similar. Hash the canonical embedding input, not merely the raw source file.
 
-Khi xóa source, quyết định xóa embedding cache theo policy dữ liệu. Nếu yêu cầu xóa cả dữ liệu dẫn xuất, cần map source/chunk tới embedding cache keys hoặc dùng namespace có thể xóa. Không thể xóa một entry chỉ bằng `sourceId` nếu cache key chỉ chứa text hash và model; đây là lý do nên duy trì mapping hoặc metadata lineage.
+When deleting a source, handle the embedding cache according to data policy. If derived data must also be purged, maintain a mapping from source/chunk to embedding cache keys or use an evictable namespace. You cannot delete an entry by `sourceId` alone if the cache key only contains text hash and model; that is why maintaining a mapping or metadata lineage matters.
 
-## 16. Bảo vệ tenant và tránh xóa nhầm
+## 16. Protecting Tenants and Preventing Accidental Deletion
 
-Thao tác delete có rủi ro lớn vì filter sai có thể xóa dữ liệu của tenant khác. Các quy tắc bắt buộc:
+Delete operations carry high risk because a faulty filter can wipe another tenant's data. Mandatory rules:
 
-- Lấy `tenantId` từ principal hoặc service identity phía server.
-- Khi delete theo metadata filter trong shared index, ghép `tenantId AND sourceId`.
-- Ưu tiên delete theo danh sách ID lấy từ manifest đã xác thực.
-- Không nhận raw filter expression từ client.
-- Kiểm tra số lượng ID dự kiến xóa và source/version trước thao tác.
-- Audit actor, tenant, source, version, run ID và kết quả.
-- Không log nội dung tài liệu hoặc token nhạy cảm.
-- Với yêu cầu xóa toàn hệ thống, dùng service principal và quy trình riêng có phê duyệt.
+- Derive `tenantId` from the server-side principal or service identity.
+- When deleting by metadata filter in a shared index, combine `tenantId AND sourceId`.
+- Prefer deleting by an explicit ID list from a verified manifest.
+- Never accept raw filter expressions from clients.
+- Verify the expected ID count and source/version before executing deletion.
+- Audit actor, tenant, source, version, run ID, and outcome.
+- Never log document content or sensitive tokens.
+- For system-wide purges, use a dedicated service principal and an approval-gated procedure.
 
-Ví dụ tạo filter bằng builder thay vì nối chuỗi:
+Example building a filter safely instead of string concatenation:
 
 ```java
 import org.springframework.ai.vectorstore.filter.Filter;
@@ -800,86 +800,86 @@ Filter.Expression scopedDelete = builder.and(
 vectorStore.delete(scopedDelete);
 ```
 
-Builder tránh lỗi quote/escape khi giá trị có ký tự đặc biệt. Tuy nhiên, kiểm tra quyền vẫn phải diễn ra trước khi tạo biểu thức; builder không tự xác thực tenant hoặc quyền sở hữu.
+The builder prevents quoting and escaping bugs when values contain special characters. Still, authorization checks must happen before constructing the expression; the builder does not validate tenant identity or ownership.
 
-## 17. Quan sát và vận hành cleanup
+## 17. Observing and Operating Cleanup
 
-Theo dõi các metric sau theo tenant tier hoặc môi trường, tránh gắn raw tenant/user vào metric label có cardinality cao:
+Track these metrics by tenant tier or environment, avoiding high-cardinality labels like raw tenant or user IDs:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| `ingestion_update_total` | Số lần update source |
-| `ingestion_update_failed_total` | Số update thất bại trước/sau activation |
-| `vector_documents_staged` | Số chunk đã ghi ở staged version |
-| `vector_documents_deleted` | Số chunk đã xóa |
-| `vector_cleanup_pending` | Số source/version chờ cleanup |
-| `index_verification_failure_total` | Số lần manifest không khớp index |
-| `index_generation` | Generation hiện tại theo tenant/knowledge base |
-| `retrieval_cache_hit_rate` | Tỷ lệ hit retrieval cache |
-| `answer_cache_hit_rate` | Tỷ lệ hit answer cache |
-| `cache_stale_rejected_total` | Entry stale bị từ chối |
-| `source_tombstone_total` | Số source đã tombstone |
-| `source_version_reconcile_lag` | Độ trễ giữa catalog và index |
+| `ingestion_update_total` | Source update count |
+| `ingestion_update_failed_total` | Update failures before/after activation |
+| `vector_documents_staged` | Chunks written in staged version |
+| `vector_documents_deleted` | Deleted chunk count |
+| `vector_cleanup_pending` | Sources/versions awaiting cleanup |
+| `index_verification_failure_total` | Manifest-to-index mismatches |
+| `index_generation` | Current generation per tenant/knowledge base |
+| `retrieval_cache_hit_rate` | Retrieval cache hit rate |
+| `answer_cache_hit_rate` | Answer cache hit rate |
+| `cache_stale_rejected_total` | Stale entries rejected |
+| `source_tombstone_total` | Tombstoned sources |
+| `source_version_reconcile_lag` | Lag between catalog and index |
 
-Dashboard nên phân biệt:
+Dashboards should distinguish:
 
-- Catalog active version đã đổi nhưng index cleanup còn pending.
-- Cache generation đã tăng nhưng physical cache eviction còn pending.
-- Vector store delete đã gửi nhưng backend chưa xác nhận nhất quán.
-- Source đã tombstone nhưng bản sao ở object storage/backup còn theo retention.
+- Catalog active version updated while index cleanup is still pending.
+- Cache generation incremented while physical cache eviction is still pending.
+- Vector store delete sent while backend consistency confirmation is pending.
+- Source tombstoned while object storage/backup copies remain under retention.
 
-Job reconciliation định kỳ so sánh manifest với vector index inventory, phát hiện chunk mồ côi, chunk thiếu, version không active và source tombstoned còn trong index. Job phải chạy theo tenant scope và có dry-run trước khi xóa số lượng lớn.
+A periodic reconciliation job compares manifests against vector index inventory to detect orphaned chunks, missing chunks, inactive versions, and tombstoned sources lingering in the index. The job must run per tenant scope and support dry-run mode before bulk deletions.
 
-## 18. Lỗi thường gặp và cách xử lý
+## 18. Common Issues and Troubleshooting
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Mitigation |
 |---|---|---|
-| Query vẫn trả nội dung cũ sau update | Version cũ còn trong index hoặc retrieval cache chưa invalidated | Kiểm tra active version, index generation và cache key |
-| Kết quả mới và cũ xuất hiện cùng lúc | Cả hai version vẫn được coi là active | Rehydrate theo source catalog; chỉ chấp nhận active version |
-| Update retry tạo duplicate | Dùng ID ngẫu nhiên hoặc giả định `add` là upsert | ID xác định theo version/chunk; dùng upsert nếu backend hỗ trợ |
-| Delete xóa nhầm tenant | Filter thiếu tenant clause | Delete theo manifest IDs hoặc filter `tenantId AND sourceId` |
-| Delete thành công nhưng câu trả lời cũ vẫn xuất hiện | Answer cache không có evidence/version/generation | Version hóa answer key, revalidate citations và evict entry liên quan |
-| Index query không thấy chunk vừa ghi | Backend eventual consistency hoặc filter/metadata sai | Kiểm tra inventory, đợi bounded retry và đối chiếu metadata |
-| Similarity search rỗng bị hiểu là đã xóa sạch | Search topK không phải scan toàn index | Dùng native inventory/count hoặc reconciliation API |
-| Cleanup cũ thất bại sau activation | Delete backend timeout hoặc partial failure | Giữ tombstone/version state và retry cleanup idempotent |
-| Embedding cache còn dữ liệu sau delete | Cache không lưu lineage source/chunk | Duy trì reverse mapping hoặc namespace có thể xóa theo policy |
-| Tenant generation tăng nhưng cache cũ còn chiếm RAM | Versioned key chỉ làm entry cũ unreachable | TTL/eviction hoặc physical eviction qua key registry |
+| Queries still return old content after update | Old version remains in index or retrieval cache not invalidated | Check active version, index generation, and cache keys |
+| Both new and old results appear together | Both versions still treated as active | Rehydrate against source catalog; accept only active version |
+| Update retries create duplicates | Using random IDs or assuming `add` is upsert | Use deterministic version/chunk IDs; use `upsert` if supported |
+| Delete wipes wrong tenant | Filter missing tenant clause | Delete by manifest IDs or `tenantId AND sourceId` filter |
+| Delete succeeds yet old answers still appear | Answer cache lacks evidence/version/generation | Version answer keys, revalidate citations, and evict related entries |
+| Index query misses newly written chunks | Backend eventual consistency or wrong filter/metadata | Check inventory, wait with bounded retry, and verify metadata |
+| Empty similarity search mistaken for complete deletion | Top-K search is not a full-index scan | Use native inventory/count or reconciliation APIs |
+| Old cleanup fails after activation | Backend delete timeout or partial failure | Keep tombstone/version state and run idempotent cleanup retries |
+| Embedding cache retains data after deletion | Cache lacks source/chunk lineage | Maintain reverse mapping or policy-evictable namespaces |
+| Tenant generation bumps yet old cache consumes RAM | Versioned keys only make old entries unreachable | Configure TTL/eviction or physical eviction via key registry |
 
-## 19. Bài tập mở rộng
+## 19. Extension Exercises
 
-Sau khi hoàn thành luồng cơ bản, hãy tự triển khai các trường hợp sau:
+After completing the core flow, implement these scenarios on your own:
 
-1. Update chỉ một section trong tài liệu 20 section và chỉ re-embed các chunk thay đổi.
-2. Thay đổi heading nhưng giữ nguyên body; xác minh heading prefix và embedding cache key thay đổi theo preprocessing policy.
-3. Xóa một source có nhiều phiên bản cũ còn sót trong index.
-4. Giả lập vector store timeout sau khi đã ghi một phần batch.
-5. Giả lập cache backend unavailable trong lúc source version được activate.
-6. Chạy hai update đồng thời cho cùng source và xác minh optimistic locking.
-7. Kiểm thử tenant A xóa source không ảnh hưởng source có cùng `sourceId` ở tenant B.
-8. Thêm transactional outbox và worker cleanup có retry/backoff.
-9. Đo retrieval cache hit rate và answer cache hit rate trước/sau khi tăng generation.
-10. Thêm dry-run mode cho delete filter và reconciliation report.
+1. Update a single section in a 20-section document and re-embed only changed chunks.
+2. Edit a heading while leaving the body unchanged; verify how heading prefixes and embedding cache keys change under your preprocessing policy.
+3. Delete a source that still has multiple old versions lingering in the index.
+4. Simulate a vector store timeout after writing part of a batch.
+5. Simulate the cache backend being unavailable during source version activation.
+6. Run two concurrent updates on the same source and verify optimistic locking.
+7. Test that Tenant A deleting a source does not affect a source with the same `sourceId` in Tenant B.
+8. Add a transactional outbox and a cleanup worker with retry/backoff.
+9. Measure retrieval cache hit rate and answer cache hit rate before and after bumping generation.
+10. Add a dry-run mode for delete filters and reconciliation reports.
 
-## 20. Tiêu chí hoàn thành
+## 20. Completion Criteria
 
-- [ ] Có source manifest với active version và chunk IDs.
-- [ ] Chunk có deterministic/versioned ID cùng metadata tenant/source/version.
-- [ ] Đã index baseline và ghi nhận kết quả truy xuất ban đầu.
-- [ ] Version mới được ghi và xác minh trước khi activate.
-- [ ] Update thất bại không làm mất version đang active.
-- [ ] Active version được commit cùng index generation.
-- [ ] Version cũ được xóa theo ID hoặc filter có tenant scope.
-- [ ] Source delete được tombstone trước khi cleanup index.
-- [ ] Retrieval chỉ rehydrate tài liệu thuộc active version và ACL hiện tại.
-- [ ] Retrieval/answer cache cũ không được sử dụng sau mutation.
-- [ ] Embedding cache được xử lý theo content/model key và retention policy.
-- [ ] Positive, negative và inventory verification đều có kết quả.
-- [ ] Có test idempotency, partial failure, tenant isolation và cache stale.
-- [ ] Có audit, metrics và job reconciliation cho cleanup pending.
+- [ ] Have a source manifest with active version and chunk IDs.
+- [ ] Chunks have deterministic/versioned IDs plus tenant/source/version metadata.
+- [ ] Baseline indexed and initial retrieval results recorded.
+- [ ] New version written and verified before activation.
+- [ ] Failed updates leave the active version intact.
+- [ ] Active version committed alongside index generation.
+- [ ] Old version deleted by ID or tenant-scoped filter.
+- [ ] Deleted sources are tombstoned prior to index cleanup.
+- [ ] Retrieval rehydrates only documents belonging to the active version and current ACL.
+- [ ] Stale retrieval/answer caches are never used after mutations.
+- [ ] Embedding cache is handled per content/model key and retention policy.
+- [ ] Positive, negative, and inventory verifications all have recorded results.
+- [ ] Tests cover idempotency, partial failures, tenant isolation, and stale caches.
+- [ ] Auditing, metrics, and reconciliation jobs exist for pending cleanup.
 
-Quy trình cập nhật hoặc xóa tài liệu RAG cần đồng bộ ba lớp: source catalog, vector index và cache. Hãy ghi version mới trước, xác minh dữ liệu, commit active version cùng generation, rồi cleanup version cũ. Khi xóa, tombstone source trước để retrieval không còn chấp nhận tài liệu ngay cả khi backend cleanup đang chờ. Spring AI cung cấp `VectorStore.add`, `delete` theo ID hoặc metadata filter và `similaritySearch(SearchRequest)`; ứng dụng phải quản lý manifest, version, cache invalidation, quyền truy cập và reconciliation. Một thao tác được xem là hoàn tất khi index, cache và trạng thái nguồn đều nhất quán theo cùng một version và tenant scope.
+Updating or deleting RAG documents requires synchronizing three layers: the source catalog, vector index, and caches. Write the new version first, verify the data, commit the active version alongside the generation, and then clean up the old version. On deletion, tombstone the source first so retrieval rejects the document immediately even while backend cleanup is pending. Spring AI provides `VectorStore.add`, `delete` by ID or metadata filter, and `similaritySearch(SearchRequest)`; the application must manage manifests, versioning, cache invalidation, access control, and reconciliation. An operation is complete only when the index, caches, and source state agree on the exact same version and tenant scope.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.x API — VectorStore](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/VectorStore.html)
 - [Spring AI 2.1.x API — Document](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/document/Document.html)

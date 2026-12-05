@@ -1,29 +1,29 @@
-# Chỉ mục phục vụ điều kiện JOIN trong Spring Data Couchbase
+# Indexes Serving JOIN Conditions in Spring Data Couchbase
 
-Trong Couchbase, một truy vấn SQL++ có thể kết hợp các document từ nhiều collection bằng `JOIN`. Nhưng việc truy vấn chạy nhanh hay chậm không chỉ do đã viết `JOIN ... ON` đúng cú pháp. Query Service cần **tìm được tập document đầu vào**, **xác định những document liên quan ở phía còn lại** và đôi khi còn phải **lọc, sắp xếp, đọc JSON gốc hoặc tổng hợp kết quả**. Chỉ mục tốt là chỉ mục phục vụ chính những bước này, trên **đúng collection** và **đúng mẫu truy vấn**.
+In Couchbase, a SQL++ query can combine documents from multiple collections using `JOIN`. Yet whether that query runs fast or slow depends on far more than valid `JOIN ... ON` syntax. The Query Service must **locate the input document set**, **resolve matching documents on the other side**, and sometimes **filter, sort, fetch source JSON, or aggregate results**. A good index serves those exact steps, on the **exact collection** and for the **exact query pattern**.
 
-Một hiểu lầm phổ biến là “đã JOIN thì tạo index trên mọi field được nhắc tới”, hoặc “thấy `JOIN` thì chỉ cần một index trên khóa liên kết”. Cách nghĩ ấy bỏ qua thứ tự khóa ghép, phía nào được lọc trước, cardinality, `ORDER BY`, loại `JOIN`, tính duy nhất nghiệp vụ, chi phí `Fetch` và sự khác biệt giữa **ANSI JOIN theo field** với **lookup JOIN theo document ID**.
+A common misconception is "for a JOIN, index every field mentioned," or "see `JOIN`, create one index on the link key." That mindset ignores composite key ordering, which side is filtered first, cardinality, `ORDER BY`, `JOIN` type, business uniqueness, `Fetch` cost, and the difference between **field-based ANSI JOIN** and **document-ID lookup JOIN**.
 
-Bài thuộc chương **Quan hệ và JOIN** của module **SPRING_DATA_COUCHBASE**. Mục tiêu phù hợp với phạm vi dịch vụ: xây dựng tầng truy cập Couchbase bằng document mapping, repository, `CouchbaseTemplate` và SQL++; thiết kế bucket/scope/collection, index, TTL, CAS, giao dịch và API reactive nhằm bảo đảm hiệu năng, tính nhất quán và vận hành ổn định.
+This lesson belongs to the **Relationships and JOINs** chapter of the **SPRING_DATA_COUCHBASE** module. Its scope matches building a Couchbase data access layer with document mapping, repositories, `CouchbaseTemplate`, and SQL++; designing buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs for performance, consistency, and operational stability.
 
-Các câu DDL và SQL++ dưới đây là **ứng viên thiết kế**. Optimizer quyết định kế hoạch thực tế dựa trên phiên bản Couchbase, thống kê, dữ liệu, điều kiện truy vấn và chỉ mục hiện có. Không có tên index hay thứ tự khóa nào bảo đảm nhanh trong mọi workload: phải dùng `EXPLAIN`, Query Profile và đo đạc trên dữ liệu đại diện.
+The DDL and SQL++ statements below are **design candidates**. The optimizer chooses the actual execution plan based on Couchbase version, statistics, data distribution, query predicates, and available indexes. No index name or key order guarantees speed across every workload: always use `EXPLAIN`, Query Profile, and measurements on representative data.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt chỉ mục trên **phía khởi đầu của truy vấn** với chỉ mục trên **phía được join**, thay vì chỉ nhìn vào khóa liên kết.
-2. Thiết kế composite index phục vụ đồng thời `WHERE`, các điều kiện `ON`, `ORDER BY` và projection được sử dụng thường xuyên.
-3. Phân biệt **ANSI `JOIN ... ON`** với **lookup `JOIN ... ON KEYS`**, xác định khi nào một phía được tra theo document ID và không cần secondary index cho ID đó.
-4. Phân tích cardinality của quan hệ 1:1/1:N, join fan-out, kết quả sau `LIMIT` và chi phí `Fetch`/`Sort`.
-5. Hiểu phạm vi sử dụng của partial, covering và array index, điều kiện tương thích giữa predicate SQL++ với định nghĩa chỉ mục.
-6. Đọc `system:indexes`, `EXPLAIN` và Query Profile để kiểm chứng index được chọn, dải `spans` và các operator join.
-7. Đối chiếu SQL++ sinh từ Spring Data repository, `@Query` và `@N1qlJoin` với SQL++ viết tay, tránh dùng index hint khi chưa có bằng chứng.
-8. Lập quy trình DDL, readiness, canary và rollback; cân bằng chi phí đọc với chi phí duy trì index khi ghi.
+1. Distinguish indexes on the **query entry side** from indexes on the **joined side**, rather than looking only at link keys.
+2. Design composite indexes serving `WHERE`, `ON` predicates, `ORDER BY`, and frequent projections together.
+3. Distinguish **ANSI `JOIN ... ON`** from **lookup `JOIN ... ON KEYS`**, identifying when one side is looked up by document ID and needs no secondary index for that ID.
+4. Analyze 1:1/1:N cardinality, join fan-out, post-`LIMIT` outputs, and `Fetch`/`Sort` costs.
+5. Understand when partial, covering, and array indexes apply, including compatibility between SQL++ predicates and index definitions.
+6. Read `system:indexes`, `EXPLAIN`, and Query Profile to verify chosen indexes, `spans`, and join operators.
+7. Compare SQL++ generated by Spring Data repositories, `@Query`, and `@N1qlJoin` against hand-written SQL++, avoiding unverified index hints.
+8. Establish DDL, readiness, canary, and rollback workflows while balancing read speed against write-time index maintenance cost.
 
-## 2. Mô hình dữ liệu xuyên suốt
+## 2. Running Data Model
 
-Giả sử hệ thống có bucket `commerce` và các collection:
+Suppose the system uses the `commerce` bucket and these collections:
 
 ```text
 commerce
@@ -35,9 +35,9 @@ commerce
     └── collection order_events
 ```
 
-### 2.1. Document Order
+### 2.1. Order Document
 
-ID `order::TENANT-A::1001` ở `commerce.sales.orders`:
+ID `order::TENANT-A::1001` in `commerce.sales.orders`:
 
 ```json
 {
@@ -53,11 +53,11 @@ ID `order::TENANT-A::1001` ở `commerce.sales.orders`:
 }
 ```
 
-`customerCode` là **business key**; `customerId` là **document ID tham chiếu**. Hai cách liên kết này sẽ được so sánh riêng: dữ liệu có cả hai field để phục vụ bài học, nhưng một ứng dụng thật không nhất thiết phải lưu cả hai.
+`customerCode` is the **business key**; `customerId` is the **referenced document ID**. Both linking approaches are compared below: the sample includes both fields for teaching, though a production application need not store both.
 
-### 2.2. Document Customer
+### 2.2. Customer Document
 
-ID `customer::TENANT-A::42` ở `commerce.crm.customers`:
+ID `customer::TENANT-A::42` in `commerce.crm.customers`:
 
 ```json
 {
@@ -70,11 +70,11 @@ ID `customer::TENANT-A::42` ở `commerce.crm.customers`:
 }
 ```
 
-Ứng dụng kỳ vọng cặp `(tenantId, customerCode)` xác định **tối đa một Customer**. Đó là một **bất biến nghiệp vụ**; secondary index thông thường không biến cặp field thành unique constraint.
+The application expects the pair `(tenantId, customerCode)` to identify **at most one Customer**. That is a **business invariant**; a regular secondary index does not turn a field pair into a unique constraint.
 
-### 2.3. Document Shipment
+### 2.3. Shipment Documents
 
-Hai Shipment có thể cùng trỏ đến `ORD-1001` qua field `orderNumber`, ở `commerce.sales.shipments`:
+Two Shipments may both point to `ORD-1001` via `orderNumber`, in `commerce.sales.shipments`:
 
 ```json
 {
@@ -98,21 +98,21 @@ Hai Shipment có thể cùng trỏ đến `ORD-1001` qua field `orderNumber`, �
 }
 ```
 
-Quan hệ Order → Shipment là **1:N**. Một Order có hai Shipment có thể tạo **hai hàng sau ANSI JOIN**; chỉ mục không tự làm kết quả trở thành một hàng trên mỗi Order.
+Order → Shipment is **1:N**. An Order with two Shipments can produce **two rows after an ANSI JOIN**; indexes do not collapse results back into one row per Order.
 
-### 2.4. Ba yêu cầu API khác nhau
+### 2.4. Three Different API Requirements
 
-| API | Mẫu đọc | Khóa liên kết | Chi phí cần chú ý |
+| API | Read Pattern | Link Key | Cost Factors to Watch |
 | --- | --- | --- | --- |
-| Danh sách 20 Order `PAID` mới nhất kèm tên Customer | Lọc/sắp xếp Order, ghép Customer | `tenantId + customerCode` | Scan Order, lookup/scan Customer, sort và Fetch |
-| Chi tiết một Order bằng document ID kèm Customer | KV theo ID, đọc Customer | `customerId` | Có thể chỉ cần hai KV reads |
-| Danh sách Shipment của một Order | Tìm nhiều Shipment theo mã đơn | `tenantId + orderNumber` | Index trên Shipment và phân trang theo thời gian |
+| List 20 newest `PAID` Orders with Customer names | Filter/sort Orders, join Customer | `tenantId + customerCode` | Order scan, Customer lookup/scan, sort, and Fetch |
+| Detail of one Order by document ID with Customer | KV by ID, read Customer | `customerId` | May need only two KV reads |
+| List Shipments of an Order | Find multiple Shipments by order number | `tenantId + orderNumber` | Index on Shipments and time-based pagination |
 
-Một thiết kế index tối ưu cho API thứ nhất chưa chắc phù hợp API thứ ba. Hãy luôn bắt đầu từ **truy vấn thật** chứ không phải chỉ từ sơ đồ quan hệ.
+An index design optimized for the first API may not fit the third. Always start from **real queries**, not just relationship diagrams.
 
-## 3. Hai phía của JOIN: phía lọc đầu vào và phía tìm bản ghi khớp
+## 3. Both Sides of a JOIN: Input Filtering Side and Match Lookup Side
 
-Xét truy vấn:
+Consider the query:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -129,12 +129,12 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Có hai nhu cầu index mang tính logic:
+There are two logical indexing needs:
 
-1. **Tìm Order đầu vào:** lọc `tenantId` và `status`, có thể tận dụng thứ tự `createdAt DESC` để lấy nhóm Order phù hợp.
-2. **Tìm Customer khớp:** với mỗi Order hoặc tập Order đã chọn, xác định Customer có cùng `tenantId` và `customerCode`.
+1. **Finding input Orders:** filtering `tenantId` and `status`, potentially leveraging `createdAt DESC` order to pick matching Orders.
+2. **Finding matching Customers:** for each Order or selected Order set, resolving the Customer sharing `tenantId` and `customerCode`.
 
-Một cặp index ứng viên:
+A candidate pair of indexes:
 
 ```sql
 CREATE INDEX ix_orders_tenant_status_created
@@ -151,27 +151,27 @@ ON `commerce`.`crm`.`customers`(
 );
 ```
 
-Index thứ nhất đặt trên **orders**, index thứ hai đặt trên **customers**. Query Service có thể chọn index scan, index join, hash join hoặc một phương án thực thi khác tùy phiên bản, thống kê và dữ liệu. Đây là **hai đường truy cập khả dĩ**, không phải chỉ dẫn bắt buộc optimizer phải thực hiện “đọc Order rồi lookup Customer” theo đúng thứ tự hình dung.
+The first index resides on **orders**, the second on **customers**. The Query Service may select index scan, index join, hash join, or another execution strategy depending on version, statistics, and data. These are **two candidate access paths**, not a mandate forcing the optimizer to execute "read Order then look up Customer" in one fixed order.
 
 ```mermaid
 flowchart TD
-    A["SQL++: lọc Order + JOIN Customer"] --> B["Tập Order theo tenant/status/time"]
-    A --> C["Bản ghi Customer khớp tenant/code"]
-    B --> D["Phương án index/scan phía Orders"]
-    C --> E["Phương án index/scan hoặc join khác phía Customers"]
-    D --> F["JOIN operator do optimizer chọn"]
+    A["SQL++: filter Order + JOIN Customer"] --> B["Order set by tenant/status/time"]
+    A --> C["Customer records matching tenant/code"]
+    B --> D["Index/scan path on Orders side"]
+    C --> E["Index/scan or other join path on Customers side"]
+    D --> F["JOIN operator chosen by optimizer"]
     E --> F
     F --> G["Projection, sort, limit"]
     G --> H["DTO/API response"]
 ```
 
-Sơ đồ mô tả **phạm vi trách nhiệm của index**, không cam kết operator hoặc thứ tự thực thi cụ thể của một plan.
+This diagram illustrates **the scope of index responsibility**, not a guarantee of specific operators or execution order in a plan.
 
-## 4. Đọc `ON` và `WHERE` để suy ra index hữu ích
+## 4. Reading `ON` and `WHERE` to Derive Useful Indexes
 
-### 4.1. Điều kiện `WHERE` chọn tập gốc
+### 4.1. `WHERE` Predicates Select the Root Set
 
-Truy vấn Order list:
+The Order list predicates:
 
 ```sql
 WHERE o.tenantId = "TENANT-A"
@@ -179,7 +179,7 @@ WHERE o.tenantId = "TENANT-A"
 ORDER BY o.createdAt DESC
 ```
 
-gợi ý index bắt đầu bằng các field equality, sau đó là khóa sắp xếp:
+suggest an index starting with equality fields followed by the sort key:
 
 ```sql
 CREATE INDEX ix_orders_tenant_status_created
@@ -188,16 +188,16 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Khi `tenantId` và `status` được ràng buộc bằng equality, tập chỉ mục tương ứng có thể được quét theo `createdAt` với phạm vi hẹp hơn. Nhưng query có thể còn cần `Fetch` để lấy `customerCode` và `orderNumber`, vì những field này không nằm trong key index.
+When `tenantId` and `status` are equality-bound, index entries can be scanned in `createdAt` order over a narrower range. However, the query may still need `Fetch` to read `customerCode` and `orderNumber` because those fields are not in the index keys.
 
-### 4.2. Điều kiện `ON` giúp tìm phía được join
+### 4.2. `ON` Predicates Locate the Joined Side
 
 ```sql
 ON o.tenantId = c.tenantId
 AND o.customerCode = c.customerCode
 ```
 
-gợi ý composite index ở Customer:
+suggests a composite index on Customer:
 
 ```sql
 CREATE INDEX ix_customers_tenant_code
@@ -206,11 +206,11 @@ ON `commerce`.`crm`.`customers`(
 );
 ```
 
-Khi optimizer có thể tạo lookup theo hai equality, một index như vậy giúp truy tìm Customer theo cặp khóa. Nếu Customer rất nhỏ, optimizer có thể chọn cách đọc/build khác thay vì index lookup; vì thế cần `EXPLAIN`.
+When the optimizer plans a lookup on both equalities, this index helps locate Customers by the key pair. If Customers is tiny, the optimizer may choose a different scan/build plan rather than an index lookup; hence `EXPLAIN` is essential.
 
-### 4.3. `ON` có điều kiện khác equality
+### 4.3. `ON` with Additional Non-Key Conditions
 
-Không phải mọi JOIN đều là phép bằng đơn giản:
+Not every JOIN is a simple key equality:
 
 ```sql
 SELECT META(o).id AS orderId, c.displayName
@@ -222,7 +222,7 @@ JOIN `commerce`.`crm`.`customers` AS c
 WHERE o.tenantId = "TENANT-A";
 ```
 
-Ở đây `accountStatus` là một điều kiện bổ sung trên Customer. Có thể cân nhắc index:
+Here `accountStatus` is an extra predicate on Customer. You could consider:
 
 ```sql
 CREATE INDEX ix_customers_tenant_code_status
@@ -231,11 +231,11 @@ ON `commerce`.`crm`.`customers`(
 );
 ```
 
-Nhưng thêm `accountStatus` không mặc định tốt hơn index hai khóa. Nếu mỗi cặp tenant/code vốn chỉ có một Customer, `accountStatus` chủ yếu là phép lọc sau khi tìm được một bản ghi. Việc tăng index key có thể chỉ thêm chi phí ghi/lưu trữ. Đo `Fetch`, số record khớp và chi phí thực để quyết định.
+Yet adding `accountStatus` is not automatically better than the two-key index. If each tenant/code pair already matches at most one Customer, `accountStatus` mainly filters after locating that single record. Widening the index key may just add write and storage cost. Measure `Fetch`, matched rows, and actual cost to decide.
 
-### 4.4. `LEFT JOIN`: predicate phía phải ảnh hưởng ngữ nghĩa
+### 4.4. `LEFT JOIN`: Right-Side Predicates Affect Semantics
 
-Giữ mọi Order nhưng chỉ lấy Customer đang `ACTIVE`:
+Keep every Order while only matching `ACTIVE` Customers:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -248,36 +248,36 @@ LEFT JOIN `commerce`.`crm`.`customers` AS c
 WHERE o.tenantId = "TENANT-A";
 ```
 
-Điều kiện `c.accountStatus = "ACTIVE"` nằm ở `ON` nhằm xác định **Customer match hợp lệ**, vẫn giữ Order không match. Nếu chuyển nó xuống `WHERE`:
+Placing `c.accountStatus = "ACTIVE"` inside `ON` defines **what counts as a valid Customer match** while preserving unmatched Orders. Moving it down to `WHERE`:
 
 ```sql
 WHERE o.tenantId = "TENANT-A"
   AND c.accountStatus = "ACTIVE"
 ```
 
-thì Order không có Customer phù hợp có thể bị loại; bản chất outer join đổi đi. **Chỉ mục không sửa được lỗi ngữ nghĩa này.** Hãy xác định kết quả đúng trước khi tối ưu index.
+can drop Orders without matching Customers, changing outer-join semantics. **No index fixes that semantic bug.** Lock down correct output before tuning indexes.
 
-## 5. Thứ tự trường của composite index cho JOIN
+## 5. Key Ordering in Composite Indexes for JOINs
 
-### 5.1. Equality prefix và field dẫn đầu
+### 5.1. Equality Prefixes and Leading Fields
 
-Giả sử hai query chính:
+Suppose two main queries exist:
 
 ```sql
--- A: tìm Customer theo tenant và mã.
+-- A: find Customer by tenant and code.
 SELECT META(c).id, c.displayName
 FROM `commerce`.`crm`.`customers` AS c
 WHERE c.tenantId = "TENANT-A"
   AND c.customerCode = "C-42";
 
--- B: liệt kê Customer đang ACTIVE của một tenant.
+-- B: list ACTIVE Customers of a tenant.
 SELECT META(c).id, c.displayName
 FROM `commerce`.`crm`.`customers` AS c
 WHERE c.tenantId = "TENANT-A"
   AND c.accountStatus = "ACTIVE";
 ```
 
-Index `(tenantId,customerCode)` rất phù hợp với A nhưng không nhất thiết tối ưu cho B vì `accountStatus` không có trong key. Index `(tenantId,accountStatus)` phù hợp hơn cho B. Một index “thêm mọi field”:
+Index `(tenantId,customerCode)` fits A well but is not optimal for B since `accountStatus` is missing from the keys. Index `(tenantId,accountStatus)` fits B better. An "include every field" index:
 
 ```sql
 CREATE INDEX ix_customers_everything
@@ -287,22 +287,22 @@ ON `commerce`.`crm`.`customers`(
 );
 ```
 
-không tự động tối ưu cho tất cả các mẫu truy vấn, đồng thời làm tăng dung lượng index và bản sao của thông tin cá nhân. Không áp dụng phương án này máy móc.
+does not automatically optimize all query patterns, while bloating index size and duplicating personal data. Never apply that pattern mechanically.
 
-### 5.2. Khi cả hai vế JOIN dùng equality
+### 5.2. When Both JOIN Conditions Are Equalities
 
-Giữa:
+Between:
 
 ```text
 (tenantId, customerCode)
 (customerCode, tenantId)
 ```
 
-cả hai đều có thể có ích khi query ràng buộc cả hai field; khác biệt quan trọng xuất hiện ở **những query chỉ ràng buộc một field**, độ chọn lọc, khả năng index scan và thống kê. Với hệ multi-tenant, `tenantId` ở đầu thường mang lại mẫu truy cập dễ kiểm soát và phù hợp các truy vấn khác, nhưng không phải luật tuyệt đối.
+both can help queries constraining both fields; the major difference appears in **queries filtering only one field**, selectivity, index-scan behavior, and statistics. In multi-tenant systems, leading with `tenantId` usually produces more predictable access patterns and aligns with other queries, though it is not an absolute law.
 
-### 5.3. Khi kết hợp lọc, sort và join
+### 5.3. Combining Filtering, Sorting, and Joining
 
-Index Order:
+Order index:
 
 ```sql
 CREATE INDEX ix_orders_tenant_status_created_code
@@ -314,7 +314,7 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-đặt `customerCode` sau phần lọc/sắp xếp. Nó có thể giúp lấy field join từ index khi plan và projection cho phép, nhưng không biến `customerCode` thành một điều kiện tìm kiếm dẫn đầu trong index. Nếu query nóng lại là “tất cả Order của Customer C-42”, hãy thử index khác:
+places `customerCode` after the filter/sort keys. It can supply the join field from the index when plans and projections allow, without making `customerCode` a leading search key. If the hot query is instead "all Orders for Customer C-42," test a different index:
 
 ```sql
 CREATE INDEX ix_orders_tenant_customer_created
@@ -325,17 +325,17 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Không giữ cả hai index chỉ vì chúng xuất hiện trong ví dụ. Chọn theo endpoint quan trọng, kết quả benchmark và chi phí mỗi mutation Order.
+Do not keep both indexes just because both appear in examples. Choose based on critical endpoints, benchmarks, and per-Order mutation cost.
 
-### 5.4. Một trường trong `ON` không bắt buộc xuất hiện ở cả hai index
+### 5.4. An `ON` Field Does Not Have to Appear in Both Indexes
 
-Với một kế hoạch lấy Order trước rồi index join Customer, điều kiện `o.customerCode = c.customerCode` cần giá trị `o.customerCode`. Nếu index phía Order không có field đó, Query Service có thể `Fetch` Order rồi đọc field từ JSON. Có thể thêm field vào index phía Order nếu giảm `Fetch` đáng kể; không bắt buộc tạo một index thứ hai ở Orders chỉ để “có customerCode”.
+Under a plan that reads Orders first and index-joins Customers, `o.customerCode = c.customerCode` needs the value of `o.customerCode`. If the Order index lacks that field, the Query Service can `Fetch` the Order and read it from JSON. You may include it in the Order index if doing so cuts `Fetch` significantly; there is no rule forcing a second index on Orders merely to "have customerCode."
 
-Ngược lại, nếu optimizer chọn phía Customer trước, vai trò các đường truy cập có thể thay đổi. Vì vậy **đọc plan** quan trọng hơn việc gắn nhãn cố định “left index/right index” trong mọi trường hợp.
+Conversely, if the optimizer starts on Customers, access roles flip. That is why **reading the plan** matters far more than rigidly labeling "left index/right index" in every case.
 
-## 6. Phân biệt ANSI JOIN theo field và lookup `ON KEYS`
+## 6. Distinguishing Field-Based ANSI JOIN from `ON KEYS` Lookup
 
-### 6.1. ANSI JOIN theo business key
+### 6.1. Business-Key ANSI JOIN
 
 ```sql
 SELECT META(o).id AS orderId, c.displayName
@@ -346,9 +346,9 @@ JOIN `commerce`.`crm`.`customers` AS c
 WHERE o.tenantId = "TENANT-A";
 ```
 
-`customerCode` là field bình thường trong JSON Customer. Khi dùng indexed nested-loop join, một index như `ix_customers_tenant_code` có thể hỗ trợ tìm bản ghi phía Customer. Kế hoạch khác, chẳng hạn hash join, có thể sử dụng đường quét/build khác tùy optimizer.
+`customerCode` is an ordinary field inside Customer JSON. Under an indexed nested-loop join, an index like `ix_customers_tenant_code` helps locate Customer records. Other plans, such as hash join, may use different scan/build paths depending on the optimizer.
 
-### 6.2. Lookup JOIN khi Order giữ document ID Customer
+### 6.2. Lookup JOIN When Order Holds Customer's Document ID
 
 ```sql
 SELECT META(o).id AS orderId, c.displayName
@@ -358,16 +358,16 @@ JOIN `commerce`.`crm`.`customers` AS c
 WHERE o.tenantId = "TENANT-A";
 ```
 
-Ở đây `o.customerId` chứa **document ID** của Customer. Key lookup phía `customers` không yêu cầu một secondary index `(tenantId,customerCode)` chỉ để định vị ID. Đây là khác biệt quan trọng giữa:
+Here `o.customerId` holds the Customer's **document ID**. Key lookup on `customers` does not need a `(tenantId,customerCode)` secondary index just to resolve the ID. This is the crucial distinction between:
 
-- Truy cập **theo thuộc tính JSON** `customerCode`: có thể cần secondary index.
-- Truy cập **theo document ID**: dùng cơ chế KV/key lookup.
+- Access **by JSON attribute** `customerCode`: may require a secondary index.
+- Access **by document ID**: uses KV/key lookup mechanics.
 
-Tuy vậy, phía Orders vẫn cần scan phù hợp nếu `WHERE o.tenantId = ?` phải tìm nhiều Order. Không thể nói “`ON KEYS` thì cả query không cần index”.
+Even so, the Orders side still needs a scan path if `WHERE o.tenantId = ?` must locate many Orders. Never claim "`ON KEYS` means the whole query needs no indexes."
 
-### 6.3. Nếu chỉ đọc một Order theo ID
+### 6.3. Reading One Order by ID
 
-Một endpoint `GET /orders/{id}` đã biết `order::TENANT-A::1001` có thể:
+An endpoint `GET /orders/{id}` already knowing `order::TENANT-A::1001` can run:
 
 ```text
 KV GET order::TENANT-A::1001
@@ -377,22 +377,22 @@ KV GET order::TENANT-A::1001
                   +-- KV GET customer::TENANT-A::42
 ```
 
-Hai KV lookup có thể đơn giản hơn một câu SQL++ join nếu UI chỉ cần đúng hai document. Nhưng API list 100 Order có thể phát sinh N+1 reads nếu service đọc Customer tuần tự cho từng Order. Khi đó cân nhắc batch, lookup join hoặc read model.
+Two KV lookups can be simpler than a SQL++ join when the UI needs just those two documents. However, a 100-Order list API can trigger N+1 reads if the service fetches Customers sequentially per Order. In that case, consider batching, lookup joins, or a read model.
 
-### 6.4. Những rủi ro vẫn còn khi dùng key lookup
+### 6.4. Risks Remaining with Key Lookups
 
-Document ID tham chiếu có thể:
+A referenced document ID can:
 
-- Không tồn tại hoặc đã hết TTL.
-- Trỏ nhầm collection hoặc tenant.
-- Được ghi trước khi document đích được tạo.
-- Bị thay đổi trong một migration chưa đồng bộ.
+- Not exist or have expired via TTL.
+- Point to the wrong collection or tenant.
+- Be written before the target document is created.
+- Change during an uncoordinated migration.
 
-`JOIN ... ON KEYS` không tạo foreign key constraint và không tự kiểm tra quyền nghiệp vụ. Phải xác minh tenant/authorization trước khi trả dữ liệu nhạy cảm.
+`JOIN ... ON KEYS` creates no foreign-key constraint and does not verify business permissions. Always validate tenant/authorization before returning sensitive fields.
 
-## 7. Index cho quan hệ 1:N và join fan-out
+## 7. Indexes for 1:N Relationships and Join Fan-Out
 
-### 7.1. Order có nhiều Shipment
+### 7.1. Order with Multiple Shipments
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -407,7 +407,7 @@ WHERE o.tenantId = "TENANT-A"
   AND o.status = "PAID";
 ```
 
-Index ứng viên trên Shipments:
+Candidate index on Shipments:
 
 ```sql
 CREATE INDEX ix_shipments_tenant_order_time
@@ -418,22 +418,22 @@ ON `commerce`.`sales`.`shipments`(
 );
 ```
 
-Giúp tìm những Shipment có cùng cặp tenant/orderNumber; phần `shippedAt` hữu ích nếu workload còn có query phân trang Shipment theo thời gian. Nhưng nếu query luôn chỉ join và không sắp xếp theo `shippedAt`, một index hai field có thể đủ và rẻ hơn. Không tạo index thứ ba theo thời gian khi chưa có nhu cầu thực.
+This finds Shipments sharing the tenant/orderNumber pair; `shippedAt` helps if the workload also paginates Shipments chronologically. Yet if queries only ever join without sorting by `shippedAt`, a two-field index can be sufficient and cheaper. Never add the third time key without a real query need.
 
-### 7.2. Index không giới hạn số hàng sau join
+### 7.2. Indexes Do Not Bound Post-Join Row Counts
 
-Nếu có 100 Order và trung bình mỗi Order có 3 Shipment, join có thể tạo khoảng 300 hàng. Đây là minh họa cardinality, không phải số liệu cluster. Nếu mỗi Order có 100 Shipment, số hàng trung gian còn lớn hơn.
+With 100 Orders averaging 3 Shipments each, a join emits roughly 300 rows (illustrative cardinality, not cluster data). If each Order has 100 Shipments, intermediate row counts grow even larger.
 
-Vì vậy:
+Therefore:
 
-- `LIMIT 20` ở cuối join chỉ giới hạn **20 hàng kết quả**, không phải 20 Order duy nhất.
-- `SUM(o.total)` sau join 1:N có thể nhân doanh thu theo số Shipment.
-- `COUNT(*)` sau outer join có thể tính cả hàng giữ phía trái khi không có Shipment.
-- `DISTINCT` chỉ dùng khi ngữ nghĩa thực sự yêu cầu loại trùng; nó không sửa dữ liệu tham chiếu sai và có thể tăng chi phí.
+- `LIMIT 20` at the end of a join caps **20 output rows**, not 20 distinct Orders.
+- `SUM(o.total)` after a 1:N join multiplies revenue by Shipment count.
+- `COUNT(*)` after an outer join counts preserved left-side rows even with zero Shipments.
+- Use `DISTINCT` only when semantics genuinely require deduplication; it neither fixes bad reference data nor comes free.
 
-### 7.3. Đếm Shipment an toàn theo mục đích
+### 7.3. Counting Shipments Safely for the Intended Goal
 
-Một câu query tổng hợp:
+An aggregation query:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -446,23 +446,23 @@ WHERE o.tenantId = "TENANT-A"
 GROUP BY META(o).id;
 ```
 
-`COUNT(s.trackingNumber)` đếm những giá trị trackingNumber hiện diện. Nếu Shipment hợp lệ có thể thiếu field này, cần dùng một định danh thích hợp hơn hoặc cơ chế đếm khác, rồi kiểm thử kết quả 0. `COUNT(*)` trên outer join không tự có nghĩa “số child”.
+`COUNT(s.trackingNumber)` counts present tracking numbers. If a valid Shipment could lack that field, count a guaranteed non-null identifier or use another mechanism, and test zero-shipment cases. `COUNT(*)` over an outer join does not mean "child count."
 
-### 7.4. Khi muốn phân trang đúng theo Order
+### 7.4. When You Need True Order-Level Pagination
 
-Có thể tách thành:
+Split the flow into:
 
-1. Chọn **trang 20 Order** theo `tenantId/status/createdAt`.
-2. Lấy Customer hoặc Shipment liên quan cho đúng 20 Order.
-3. Trả DTO có đơn vị pagination là Order.
+1. Select a **page of 20 Orders** by `tenantId/status/createdAt`.
+2. Fetch associated Customers or Shipments for those exact 20 Orders.
+3. Return a DTO paginated at the Order level.
 
-Đối với child có rất nhiều document, hãy cung cấp endpoint phân trang theo `orderNumber`. Một JOIN với index tốt vẫn có thể trả một tập child quá lớn; lúc đó cần **đổi hợp đồng API**, không chỉ tăng số index.
+For very large child sets, expose a paginated endpoint keyed by `orderNumber`. A well-indexed JOIN can still return an unmanageably huge child set; at that point, **change the API contract** rather than adding more indexes.
 
-## 8. Partial index cho JOIN có điều kiện
+## 8. Partial Indexes for Conditional JOINs
 
-### 8.1. Giới hạn tập index bằng discriminator
+### 8.1. Narrowing Index Scope with a Discriminator
 
-Nếu collection Customers chứa nhiều loại document hoặc một số record không liên quan, có thể dùng partial index:
+If the Customers collection holds multiple document types or inactive records that queries exclude, consider a partial index:
 
 ```sql
 CREATE INDEX ix_customers_active_by_code
@@ -474,13 +474,13 @@ WHERE `_class` = "customer"
   AND `accountStatus` = "ACTIVE";
 ```
 
-Index chỉ chứa những document thỏa điều kiện `WHERE` của định nghĩa index. Query phải có predicate **hàm ý** điều kiện đó thì optimizer mới có cơ sở sử dụng index mà vẫn trả kết quả đầy đủ.
+This index contains only documents matching its `WHERE` clause. A query must carry predicates that **imply** that index condition for the optimizer to safely use it and still return complete results.
 
-Một query chỉ join theo `tenantId/customerCode` và cần cả Customer inactive **không** thể coi index chỉ có ACTIVE là index đầy đủ cho mọi Customer.
+A query joining on `tenantId/customerCode` that also needs inactive Customers **cannot** treat an `ACTIVE`-only index as complete coverage for all Customers.
 
-### 8.2. `LEFT JOIN` và điều kiện active
+### 8.2. `LEFT JOIN` and Active Filters
 
-Đúng với yêu cầu “giữ Order nhưng chỉ ghép Customer ACTIVE”:
+To satisfy "keep all Orders, join only ACTIVE Customers":
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -494,26 +494,26 @@ LEFT JOIN `commerce`.`crm`.`customers` AS c
 WHERE o.tenantId = "TENANT-A";
 ```
 
-Việc predicate nằm trong `ON` giúp xác định phía Customer nào được coi là match. Tuy nhiên, khả năng optimizer sử dụng partial index cho **outer join** và cách chứng minh predicate tùy phiên bản/plan. Không hứa rằng chỉ cần thêm `ON ... accountStatus` thì `ix_customers_active_by_code` chắc chắn được chọn. Hãy kiểm tra `EXPLAIN`.
+Keeping the predicates in `ON` defines which Customers qualify as matches. However, whether the optimizer uses a partial index inside an **outer join** and proves predicate implication depends on version and plan. Never promise that adding `ON ... accountStatus` guarantees `ix_customers_active_by_code` gets picked. Check `EXPLAIN`.
 
-### 8.3. `@TypeAlias` và discriminator phải khớp
+### 8.3. `@TypeAlias` and Discriminators Must Match
 
-Spring Data Couchbase có thể lưu hoặc dùng field kiểu `_class` cho mapping polymorphic. Nếu entity `@TypeAlias("customer")`, JSON mới có thể chứa `_class = "customer"` theo mapping đang sử dụng, nhưng dữ liệu legacy có thể chứa tên class đầy đủ.
+Spring Data Couchbase can persist and filter `_class` for polymorphic mapping. With `@TypeAlias("customer")`, new JSON documents may hold `_class = "customer"` under active mapping, while legacy documents may hold fully qualified class names.
 
-Nếu partial index dùng `WHERE _class = "customer"`, hãy:
+When using a partial index with `WHERE _class = "customer"`:
 
-- Đọc JSON thực của các document mẫu trong collection được phép.
-- Xem SQL++ thực do repository/`@N1qlJoin` sinh ra.
-- Kiểm tra predicate loại entity ở cả phía root và phía được join.
-- Không tạo index loại trừ dữ liệu legacy mà API vẫn cần.
+- Inspect real JSON on sample documents in the target collection.
+- Capture actual SQL++ generated by repositories/`@N1qlJoin`.
+- Check entity-type predicates on both root and joined sides.
+- Never build an index that excludes legacy records the API still needs.
 
-### 8.4. Partial index là quyết định độ đúng trước tiên
+### 8.4. Partial Indexing Is First a Correctness Decision
 
-Giảm số entry index có thể tiết kiệm dung lượng, nhưng chỉ khi tập query được giới hạn đúng. Nếu cần both active/inactive Customer, hãy dùng index đủ bao phủ hoặc tổ chức hai query/index theo workload; không gắn hint ép dùng partial index rồi làm mất bản ghi hợp lệ.
+Shrinking index entries saves space only when query scopes truly align. If both active and inactive Customers are needed, use a complete index or split queries/indexes by workload; never force a partial index via hints and silently drop valid records.
 
-## 9. Covering index, projection và chi phí `Fetch`
+## 9. Covering Indexes, Projections, and `Fetch` Cost
 
-### 9.1. Index tìm key khác index trả đủ dữ liệu
+### 9.1. Key-Lookup Index vs. Covering Index
 
 Index:
 
@@ -524,9 +524,9 @@ ON `commerce`.`crm`.`customers`(
 );
 ```
 
-giúp tìm Customer theo business key, nhưng nếu query cần `c.displayName` thì Query Service có thể phải **Fetch document JSON** để lấy field đó.
+locates Customers by business key, yet if the query asks for `c.displayName`, the Query Service may need to **Fetch the JSON document** to read that field.
 
-Một ứng viên covering:
+A covering candidate:
 
 ```sql
 CREATE INDEX ix_customers_tenant_code_name
@@ -537,20 +537,20 @@ ON `commerce`.`crm`.`customers`(
 );
 ```
 
-có thể cung cấp `displayName` trực tiếp từ index với những query/plan tương thích. Tuy nhiên, khi projection còn đọc `email` hoặc nhiều field khác, index có thể không còn cover đầy đủ. `META(c).id` có thể được lấy từ metadata/index theo cách optimizer hỗ trợ; vẫn phải kiểm tra plan, không suy diễn.
+can supply `displayName` directly from the index for compatible queries and plans. Once the projection also reads `email` or additional fields, the index ceases to cover fully. `META(c).id` may be resolved from index metadata as supported by the optimizer; still inspect the plan rather than assuming.
 
-### 9.2. Không mở rộng index chỉ để loại một `Fetch` rẻ
+### 9.2. Do Not Bloat Indexes Just to Eliminate a Cheap `Fetch`
 
-Thêm `displayName`, `email` hoặc các field projection khác vào GSI khiến:
+Adding `displayName`, `email`, or extra projected fields into a GSI causes:
 
-- Entry index có thể lớn hơn và tốn storage/memory.
-- Mỗi lần sửa những field đó có thể phát sinh thêm công việc cho Index Service.
-- Các giá trị có thể xuất hiện ở nhiều cấu trúc index, tăng phạm vi quản trị dữ liệu nhạy cảm.
-- Thời gian build/rebalance/backup và chi phí vận hành có thể tăng.
+- Larger index entries and higher storage/memory usage.
+- Extra Index Service work whenever any of those fields change.
+- Sensitive values duplicated across more index structures, broadening governance scope.
+- Longer build, rebalance, and backup times plus higher operational cost.
 
-Nếu mỗi truy vấn sau lọc chỉ Fetch 20 Customer, lợi ích covering có thể nhỏ. Nếu một dashboard chạy rất thường xuyên và Fetch hàng nghìn Customer, covering có thể đáng thử. Quyết định phải dựa vào **số Fetch, response bytes và đo latency**.
+If a filtered query only Fetches 20 Customers, covering gains may be negligible. If a high-frequency dashboard Fetches thousands of Customers, covering may pay off. Decide from **Fetch counts, response bytes, and latency benchmarks**.
 
-### 9.3. Projection entity khác projection DTO
+### 9.3. Entity Projections Differ from DTO Projections
 
 SQL++:
 
@@ -562,13 +562,13 @@ WHERE c.tenantId = "TENANT-A"
   AND c.customerCode = "C-42";
 ```
 
-chỉ cần một vài field. Nhưng repository trả đầy đủ entity `Customer` có thể chọn thêm `_class`, metadata và những field khác, khiến index tưởng như covering ở SQL++ viết tay không cover được query thực.
+requests only two fields. A repository returning the full `Customer` entity may select `_class`, metadata, and additional fields, causing an index that covered the hand-written demo query to fail covering the real query.
 
-Không tối ưu theo một câu demo chỉ chọn hai field nếu ứng dụng đang chạy câu query trả toàn entity. Thu thập **generated SQL++ thực** và kiểm tra `Fetch`.
+Never tune against a two-field demo query when production code requests full entities. Capture **actual generated SQL++** and check `Fetch`.
 
-## 10. Array index, `UNNEST` và JOIN trên dữ liệu lồng
+## 10. Array Indexes, `UNNEST`, and JOINs on Nested Data
 
-Không phải mọi “liên kết” xuất hiện trong SQL++ đều là join giữa hai collection. Nếu Order có mảng:
+Not every "link" in SQL++ is a join across two collections. If an Order embeds an array:
 
 ```json
 {
@@ -580,9 +580,9 @@ Không phải mọi “liên kết” xuất hiện trong SQL++ đều là join 
 }
 ```
 
-thì `items` là một field nested của **document Order**.
+then `items` is a nested field of the **Order document**.
 
-### 10.1. `ANY` tìm Order có item phù hợp
+### 10.1. `ANY` Finds Orders Containing a Matching Item
 
 ```sql
 SELECT META(o).id AS orderId
@@ -593,7 +593,7 @@ WHERE o.tenantId = "TENANT-A"
       END;
 ```
 
-Index ứng viên:
+Candidate index:
 
 ```sql
 CREATE INDEX ix_orders_tenant_item_sku
@@ -603,9 +603,9 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-`DISTINCT ARRAY` phù hợp với một số mẫu kiểm tra tồn tại; phải bảo đảm biểu thức array index tương thích với query và đọc `EXPLAIN`.
+`DISTINCT ARRAY` fits existence checks in many cases; ensure the array index expression matches the query predicate and inspect `EXPLAIN`.
 
-### 10.2. `UNNEST` mở item thành các hàng
+### 10.2. `UNNEST` Expands Items Into Rows
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -617,7 +617,7 @@ WHERE o.tenantId = "TENANT-A"
   AND i.sku = "SKU-42";
 ```
 
-Khi cần từng phần tử, index dạng `ALL ARRAY` có thể là ứng viên cho một số truy vấn:
+When individual elements are needed, an `ALL ARRAY` index may be a candidate for certain queries:
 
 ```sql
 CREATE INDEX ix_orders_tenant_all_item_sku
@@ -627,11 +627,11 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Không coi `DISTINCT ARRAY` và `ALL ARRAY` là hoán đổi hoàn toàn: chúng khác cách xử lý nhiều phần tử/giá trị trùng và sự phù hợp với từng mẫu `ANY`/`UNNEST`. Tên biến trong biểu thức, đường dẫn field, điều kiện và phiên bản đều có thể ảnh hưởng việc optimizer dùng index.
+Do not treat `DISTINCT ARRAY` and `ALL ARRAY` as interchangeable: they differ in handling repeated elements/duplicate values and in compatibility with `ANY`/`UNNEST` patterns. Variable names, field paths, predicates, and versions all affect whether the optimizer selects the index.
 
-### 10.3. UNNEST rồi ANSI JOIN sang Product
+### 10.3. UNNEST Followed by ANSI JOIN to Product
 
-Nếu item chứa SKU nhưng Product là document riêng có field `sku`:
+If items hold SKU while Product lives in a separate document with field `sku`:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -646,22 +646,22 @@ JOIN `commerce`.`catalog`.`products` AS p
 WHERE o.tenantId = "TENANT-A";
 ```
 
-Đây là **hai cơ chế** trong cùng query:
+This combines **two mechanisms** in one query:
 
-1. `UNNEST` sinh hàng từ mảng JSON Order; array index trên Orders có thể hỗ trợ các điều kiện tương thích.
-2. ANSI JOIN tìm Product theo field `tenantId/sku`; có thể cần index **riêng trên Products** khi dùng đường join qua index.
+1. `UNNEST` generates rows from the Order JSON array; an array index on Orders can support compatible predicates.
+2. ANSI JOIN looks up Products by `tenantId/sku`; a **separate index on Products** may be needed for index-based joins.
 
-Index trên Orders **không tự lập chỉ mục trên Products**. Nếu báo cáo chỉ cần giá/tên **tại thời điểm mua**, hãy dùng snapshot trong item thay vì luôn join catalog hiện tại.
+An index on Orders **does not index Products**. If a report only needs price/name **at purchase time**, use snapshots inside the item rather than always joining the live catalog.
 
-Lưu ý: ví dụ này cần collection `commerce.catalog.products` được tạo trong môi trường lab nếu muốn chạy; nó được đưa ra để minh họa tổ hợp `UNNEST` + `JOIN`, không phải collection bắt buộc của dataset Order–Customer–Shipment ở đầu bài.
+Note: this query requires the `commerce.catalog.products` collection in your lab if you wish to run it; it is shown here to illustrate combining `UNNEST` + `JOIN`, rather than being part of the core Order–Customer–Shipment dataset at the top of this lesson.
 
-### 10.4. Chi phí array index khi mảng lớn
+### 10.4. Array Index Overhead on Large Arrays
 
-Array index có thể tạo nhiều index entries cho một document, làm dung lượng và chi phí ghi tăng theo đặc tính mảng. Nếu mỗi Order có hàng chục nghìn item hoặc nhiều writer sửa mảng liên tục, cân nhắc tách item thành document con với `orderId` và index theo ID cha, thay vì tạo thêm nhiều array index trên một document khổng lồ.
+Array indexes can emit many index entries per document, increasing storage and write cost as arrays grow. If an Order holds tens of thousands of items or faces constant concurrent item edits, split items into child documents with `orderId` and index by parent ID instead of stacking array indexes on a giant document.
 
-## 11. `NEST` và nhu cầu index: đừng nhầm hình dạng với đường truy cập
+## 11. `NEST` and Indexing Needs: Do Not Confuse Output Shape with Access Path
 
-`NEST` gom các document phía phải thành mảng trong một hàng của phía trái. Ví dụ (nếu muốn Order với danh sách Shipment):
+`NEST` groups right-side documents into an array inside each left-side row. For example (to return Orders with a Shipments array):
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -674,15 +674,15 @@ LEFT NEST `commerce`.`sales`.`shipments` AS s
 WHERE o.tenantId = "TENANT-A";
 ```
 
-Với dạng ANSI NEST được phiên bản Server hỗ trợ, điều kiện liên kết vẫn dùng field `tenantId/orderNumber` và có nhu cầu lập index tương tự một ANSI JOIN thích hợp. `NEST` thay **hình dạng kết quả** chứ không tự giúp tìm Shipment không cần index.
+In ANSI NEST forms supported by your Server version, link conditions still use `tenantId/orderNumber` and carry indexing requirements similar to ANSI JOIN. `NEST` changes **result shape**—it does not eliminate the need for indexes to find Shipments.
 
-Ngược lại, nếu Order giữ mảng `shipmentIds` là **document ID** của các Shipment, một dạng lookup `NEST ... ON KEYS o.shipmentIds` có thể truy cập phía Shipment theo key và không cần GSI trên business key chỉ để tìm ID.
+Conversely, if an Order holds a `shipmentIds` array of Shipment **document IDs**, a lookup `NEST ... ON KEYS o.shipmentIds` accesses Shipments by key and needs no business-key GSI just to resolve IDs.
 
-**Giới hạn thực tế:** Nếu một Order có 100.000 Shipment và UI chỉ cần 20 Shipment mới nhất, trả cả mảng qua NEST là một hợp đồng dữ liệu không phù hợp dù index tốt. Hãy phân trang ở collection Shipment hoặc dùng read model phù hợp.
+**Practical limit:** If an Order has 100,000 Shipments and the UI needs the 20 newest, returning the entire nested array is a broken data contract regardless of how fast the index is. Paginate the Shipments collection or use an appropriate read model.
 
-## 12. Đọc `EXPLAIN` để biết optimizer đang làm gì
+## 12. Reading `EXPLAIN` to See What the Optimizer Is Doing
 
-### 12.1. Luôn giải thích câu query thực
+### 12.1. Always Explain the Real Query
 
 ```sql
 EXPLAIN
@@ -699,53 +699,53 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Không phải kết quả `EXPLAIN` nào cũng có cùng operator/tên field. Một số dấu hiệu phổ biến:
+Not every `EXPLAIN` output shares identical operator or field names. Common signals to inspect:
 
-| Thành phần kế hoạch | Điều cần tìm |
+| Plan Component | What to Look For |
 | --- | --- |
-| `IndexScan` / `IndexScan3` | Index được dùng ở keyspace nào? Có dùng ix_orders hoặc ix_customers? |
-| `spans` | Predicate tenant/status/customerCode có thu hẹp dải scan không? |
-| `Fetch` | Vì sao phải đọc document gốc? Số Fetch lớn hay nhỏ? |
-| Join operator | Kế hoạch dạng indexed nested loop, hash join hoặc cơ chế khác? |
-| `Filter` | Predicate nào còn lọc sau scan/join? |
-| `Order` | Có sort trung gian hay index đã hỗ trợ thứ tự? |
-| `Limit` | Giới hạn áp trên hàng Order hay hàng sau join? |
-| `Group` / aggregate | Có group/sum trên dữ liệu đã fan-out không? |
+| `IndexScan` / `IndexScan3` | Which keyspace and index are scanned? Is `ix_orders` or `ix_customers` picked? |
+| `spans` | Do predicates on tenant/status/customerCode narrow scan ranges? |
+| `Fetch` | Why must source documents be read? Is Fetch count large or small? |
+| Join operator | Indexed nested loop, hash join, or another mechanism? |
+| `Filter` | Which predicates remain after scanning/joining? |
+| `Order` | Is there an extra sort, or did an index satisfy ordering? |
+| `Limit` | Is limit applied to Order rows or post-join rows? |
+| `Group` / aggregate | Are groups/sums running on fanned-out rows? |
 
-Tên operator khác nhau theo phiên bản, ví dụ Query Service có thể biểu diễn một dạng indexed nested-loop join hoặc hash join bằng cấu trúc kế hoạch riêng. Tránh xây logic ứng dụng phụ thuộc tên operator trong một bản Server duy nhất.
+Operator names vary across versions—for example, the Query Service may represent indexed nested-loop or hash joins with version-specific plan structures. Avoid building application logic coupled to operator names from a single Server release.
 
-### 12.2. `EXPLAIN` không phải Query Profile
+### 12.2. `EXPLAIN` Is Not Query Profile
 
-`EXPLAIN` cho **kế hoạch dự kiến**. Để biết chi phí thật, chạy query với Query Profile/metrics phù hợp:
+`EXPLAIN` shows the **planned execution**. For real costs, run the query with Query Profile/metrics:
 
-- Số index entries được scan trên mỗi phía.
-- Số document được Fetch.
-- Số hàng vào/ra của phép JOIN.
-- Chi phí build/probe hoặc lookup, khi metrics cung cấp.
-- Số hàng trước/sau `Order`, `Group`, `Limit`.
-- Thời gian chạy, p50/p95/p99, timeout và response bytes.
-- Mức sử dụng CPU/memory/disk của Query/Index Service.
+- Index entries scanned per side.
+- Documents Fetched.
+- Rows entering and exiting JOIN operators.
+- Build/probe or lookup cost, where metrics report it.
+- Row counts before/after `Order`, `Group`, and `Limit`.
+- Elapsed time, p50/p95/p99, timeouts, and response bytes.
+- Query/Index Service CPU, memory, and disk utilization.
 
-Nếu một index mới làm `IndexScan` nhanh hơn nhưng `JOIN` tạo số hàng gấp 100 do dữ liệu trùng, endpoint vẫn có thể chậm/sai. **Độ đúng của dữ liệu và cardinality** quan trọng không kém khả năng sử dụng index.
+If a new index speeds up `IndexScan` while `JOIN` multiplies rows 100× due to duplicate keys, the endpoint remains slow and wrong. **Data correctness and cardinality** matter just as much as index selection.
 
-### 12.3. Khi index không được chọn
+### 12.3. When an Index Is Not Selected
 
-Đừng vội thêm hint. Kiểm tra lần lượt:
+Do not rush to add hints. Check in order:
 
-1. Index có đúng bucket/scope/collection không?
-2. Index đã build và có trạng thái khả dụng chưa?
-3. Predicate của query có khớp field và thứ tự key không?
-4. Nếu là partial index, query có hàm ý điều kiện partial không?
-5. Có kiểu JSON khác nhau, `MISSING`, `NULL`, biểu thức `LOWER`/`TRIM` hay converter đổi tên field không?
-6. Optimizer đang chọn hash join/scan vì cách đó rẻ hơn trên dataset này không?
-7. Thống kê dữ liệu có đại diện cho phân bố tenant/cardinality không?
-8. SQL++ runtime từ Spring Data có thêm `_class`, projection hoặc filter khác câu viết tay không?
+1. Is the index in the exact right bucket/scope/collection?
+2. Is the index built and online?
+3. Do query predicates match the index fields and leading key order?
+4. If partial, do query predicates imply the index's `WHERE` clause?
+5. Are there JSON type mismatches, `MISSING`, `NULL`, `LOWER`/`TRIM` expressions, or converter-renamed fields?
+6. Did the optimizer pick a hash join or scan because it is genuinely cheaper on this dataset?
+7. Do statistics reflect real tenant and cardinality distributions?
+8. Does Spring Data's runtime SQL++ add `_class`, wider projections, or different filters than your hand-written query?
 
-Nếu tất cả đều phù hợp nhưng plan vẫn kém, mới thử phương án index/hint thay thế trong staging và đo đối chứng.
+Only if everything aligns and the plan remains poor should you test alternative indexes or hints in staging and benchmark both.
 
-## 13. `system:indexes`, trạng thái index và readiness gate
+## 13. `system:indexes`, Index State, and Readiness Gates
 
-### 13.1. Xem danh mục index
+### 13.1. Inspecting the Index Catalog
 
 ```sql
 SELECT name, state, index_key, condition,
@@ -759,11 +759,11 @@ WHERE bucket_id = "commerce"
   );
 ```
 
-Kiểm tra **tên**, **định nghĩa key**, **partial predicate**, **collection đích** và **state**. Một index cùng tên hoặc cùng key nhưng nằm ở collection khác không đáp ứng truy vấn hiện tại.
+Verify **name**, **key definition**, **partial predicate**, **target collection**, and **state**. An index with the same name or keys on another collection does not serve the current query.
 
-### 13.2. Tạo deferred rồi build
+### 13.2. Deferred Creation Followed by Build
 
-Với index lớn, pipeline DDL có thể chủ động tạo index ở trạng thái deferred, sau đó build khi đủ capacity:
+For large indexes, DDL pipelines can create indexes deferred and build them when capacity permits:
 
 ```sql
 CREATE INDEX ix_customers_tenant_code_v2
@@ -779,25 +779,25 @@ BUILD INDEX ON `commerce`.`crm`.`customers`(
 );
 ```
 
-Không bật code mới chỉ vì `CREATE INDEX` trả về thành công. Phải kiểm tra index đã build xong và sẵn sàng cho Query Service. Không dùng vòng retry không giới hạn; nếu index không đạt trạng thái mong đợi trong giới hạn triển khai, hãy dừng rollout và báo lỗi.
+Never enable new code simply because `CREATE INDEX` succeeded. Verify the index has finished building and is ready for the Query Service. Avoid unbounded wait loops; if the index fails to reach readiness within the deployment window, halt rollout and surface an error.
 
-### 13.3. Ready khác Used
+### 13.3. Ready Is Not the Same as Used
 
-| Trạng thái | Có ý nghĩa gì? | Chưa chứng minh điều gì? |
+| State | What It Means | What It Does Not Prove |
 | --- | --- | --- |
-| DDL được chấp nhận | Định nghĩa đã được nhận xử lý | Chưa chứng minh build xong |
-| Index xuất hiện trong `system:indexes` | Catalog nhận diện index | Chưa chắc `online` |
-| Index `online` | Index có thể phục vụ các query phù hợp | Chưa chứng minh optimizer chọn index |
-| `EXPLAIN` dùng index | Kế hoạch chọn index theo query | Chưa chứng minh latency tốt dưới tải |
-| Benchmark đạt SLA | Query chạy đạt mức mục tiêu trong thử nghiệm | Chưa chứng minh sẽ mãi tốt với data growth |
+| DDL accepted | Definition accepted for processing | Does not prove build completed |
+| Index appears in `system:indexes` | Catalog knows the index | Not necessarily `online` |
+| Index `online` | Index can serve eligible queries | Does not prove optimizer picks it |
+| `EXPLAIN` uses index | Plan selects the index for that query | Does not prove good latency under load |
+| Benchmark meets SLA | Query hits target in test run | Does not guarantee performance as data grows |
 
-Đừng bỏ index cũ ngay khi index mới `online`; cần thử query/canary và có đường rollback.
+Never drop the old index the moment the new index turns `online`; run canary checks and maintain a rollback path.
 
-## 14. Spring Data Couchbase: truy vấn thực có thể khác ví dụ SQL++ viết tay
+## 14. Spring Data Couchbase: Runtime Queries Can Differ from Hand-Written SQL++
 
-### 14.1. Entity mapping và ranh giới collection
+### 14.1. Entity Mapping and Collection Boundaries
 
-Ví dụ hai entity:
+Two entity examples:
 
 ```java
 import java.time.Instant;
@@ -819,7 +819,7 @@ public class SalesOrder {
     private String status;
     private Instant createdAt;
     private String orderNumber;
-    // Constructors, getters và setters được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
@@ -840,13 +840,13 @@ public class Customer {
     private String customerCode;
     private String displayName;
     private String accountStatus;
-    // Constructors, getters và setters được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-`@Scope` và `@Collection` xác định mapping collection trong những version Spring Data Couchbase hỗ trợ. Bucket `commerce` được xác định bởi cấu hình Couchbase/operations; không tự suy từ tên class. Field JSON có thể được đổi tên bởi converter/`@Field`, vì vậy index phải theo **tên JSON được lưu**, không chỉ tên biến Java.
+`@Scope` and `@Collection` define collection mapping in supporting Spring Data Couchbase versions. The `commerce` bucket comes from Couchbase/operations configuration—never inferred from class names. JSON fields can be renamed by converters or `@Field`, so indexes must match **persisted JSON names**, not just Java variable names.
 
-### 14.2. Derived repository query
+### 14.2. Derived Repository Queries
 
 ```java
 import java.util.List;
@@ -861,9 +861,9 @@ public interface SalesOrderRepository
 }
 ```
 
-Truy vấn này có thể được dịch thành SQL++ lọc `tenantId/status` trên Orders. Nếu entity có discriminator `_class`, Spring Data có thể thêm predicate loại và projection phục vụ mapping. Index `(tenantId,status,createdAt)` là ứng viên nhưng **phải nhìn generated SQL++ thật**.
+This translates into SQL++ filtering `tenantId/status` on Orders. If the entity has a `_class` discriminator, Spring Data may add type predicates and entity projections. `(tenantId,status,createdAt)` is a candidate index, yet **you must inspect the actual generated SQL++**.
 
-### 14.3. `@Query` cho entity và hiệu ứng discriminator
+### 14.3. Entity `@Query` and Discriminator Effects
 
 ```java
 import java.util.List;
@@ -880,11 +880,11 @@ public interface SalesOrderRepository
 }
 ```
 
-Các macro `#{#n1ql.selectEntity}` / `#{#n1ql.filter}` giúp mapping entity và lọc kiểu theo khả năng của phiên bản. Nhưng projection trả toàn entity có thể cần nhiều field hơn một query báo cáo chỉ trả ID + trạng thái; điều đó ảnh hưởng covering index và `Fetch`.
+`#{#n1ql.selectEntity}` / `#{#n1ql.filter}` handle entity projection and type filtering as supported by your version. Returning the full entity demands more fields than a reporting query returning only ID + status, affecting covering indexes and `Fetch`.
 
-### 14.4. `@N1qlJoin` có `on`, `index` và `rightIndex`
+### 14.4. `@N1qlJoin` with `on`, `index`, and `rightIndex`
 
-Trong các phiên bản Spring Data Couchbase hỗ trợ, có thể khai báo quan hệ theo field:
+In supporting Spring Data Couchbase versions, field-based relationships can be declared as:
 
 ```java
 import org.springframework.data.couchbase.core.query.N1qlJoin;
@@ -896,9 +896,9 @@ import org.springframework.data.couchbase.core.query.N1qlJoin;
 private Customer customer;
 ```
 
-`lks` là keyspace của entity có field annotation (Order); `rks` là entity đích (Customer). Điều kiện này mô tả **ANSI join theo dữ liệu**, không tự tạo foreign key hay index.
+`lks` is the keyspace of the entity holding the annotation (Order); `rks` is the target entity (Customer). This condition describes a **field-based ANSI join**, without creating foreign keys or indexes.
 
-Annotation cũng có các tùy chọn như `index`/`rightIndex` trong các phiên bản hỗ trợ. Ví dụ **chỉ để minh họa khả năng hint**:
+The annotation also offers `index`/`rightIndex` options in supporting versions. Example **purely illustrating hint syntax**:
 
 ```java
 @N1qlJoin(
@@ -910,17 +910,17 @@ Annotation cũng có các tùy chọn như `index`/`rightIndex` trong các phiê
 private Customer customer;
 ```
 
-**Đừng vội áp dụng hint này.** Tên index phải đúng, annotation API/Server phải hỗ trợ, và `EXPLAIN` phải cho thấy kế hoạch tốt hơn. Hint không sửa được business key trùng, điều kiện thiếu tenant, hay việc chọn sai đường đọc.
+**Do not rush to add these hints.** Index names must match, the annotation API/Server must support them, and `EXPLAIN` must prove a better plan. Hints cannot fix duplicate business keys, missing tenant conditions, or the wrong read pattern.
 
-### 14.5. Immediate/Lazy làm thay đổi số lần sử dụng index
+### 14.5. Immediate/Lazy Changes How Often Indexes Are Hit
 
-Nếu một màn hình danh sách lấy 100 Order, mỗi Order được cấu hình tải Customer/Shipments ngay, tổng lượng query/lookup có thể vượt nhiều so với query gốc. `FetchType.LAZY` có thể trì hoãn việc này đến lúc truy cập field, nhưng nếu serializer gọi getter cho mọi Order, **N+1** vẫn có thể xảy ra.
+If a list screen loads 100 Orders each configured to eagerly load Customer/Shipments, total queries/lookups can far exceed the root query. `FetchType.LAZY` defers loading until field access, yet if a serializer calls getters on every Order, **N+1** still occurs.
 
-Tối ưu index của một truy vấn join **không giải quyết** việc service gửi cùng truy vấn liên kết 100 lần không cần thiết. Hãy đo số query mỗi request và xét DTO/projection cho endpoint list.
+Optimizing an index for one join query **does not solve** a service firing the same association query 100 redundant times. Count queries per request and consider DTOs/projections for list endpoints.
 
-## 15. Java SDK hoặc `CouchbaseTemplate`: chủ động kiểm soát projection JOIN
+## 15. Java SDK or `CouchbaseTemplate`: Explicit Control Over JOIN Projections
 
-Khi cần một DTO từ nhiều collection, dùng SQL++ có projection rõ ràng. Ví dụ Java SDK 3.x:
+When a DTO spans multiple collections, write SQL++ with explicit projections. Java SDK 3.x example:
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -974,85 +974,85 @@ public class OrderCustomerReadService {
 }
 ```
 
-Ví dụ dùng Java text block/record và Java SDK API tương ứng. Trong production cần bổ sung timeout/error handling, tracing, giới hạn result set, quyền đọc, scan consistency theo SLA, cấu hình bean `Cluster` và phân trang ổn định.
+This uses Java text blocks/records and the corresponding Java SDK API. In production, add timeout/error handling, tracing, result-set caps, read authorization, SLA-aligned scan consistency, `Cluster` bean lifecycle, and stable pagination.
 
-`CouchbaseTemplate` cũng có những khả năng truy vấn/mapping theo phiên bản, nhưng không giả định mọi API của SDK đều tồn tại nguyên vẹn trên template. Dù gọi bằng repository, template hay SDK, **index phải phục vụ SQL++ thực** và projection thực, không phải tên phương thức Java.
+`CouchbaseTemplate` also offers version-dependent query/mapping capabilities, though never assume every SDK method exists identically on the template. Whether invoked via repository, template, or SDK, **indexes must serve the real SQL++** and real projections—not Java method names.
 
-## 16. Chỉ số hiệu năng và chi phí duy trì index
+## 16. Performance Metrics and Index Maintenance Cost
 
-### 16.1. Đổi chi phí đọc lấy chi phí ghi
+### 16.1. Trading Write Cost for Read Speed
 
-Một secondary index giúp Query Service tìm document chọn lọc hơn; đổi lại:
+A secondary index lets the Query Service locate documents selectively; in return:
 
-- Mutation vào document có thể cần duy trì các index có field liên quan.
-- Chỉ mục chiếm disk, memory và tài nguyên Index Service.
-- Build/rebuild/rebalance có chi phí và có thể ảnh hưởng workload.
-- Index bao phủ hoặc partial có cấu trúc lớn/đặc biệt cần được giám sát riêng.
-- Tạo thêm nhiều index có khóa tương tự có thể làm write amplification tăng mà latency đọc không cải thiện đủ.
+- Document mutations must maintain every index referencing affected fields.
+- Indexes consume disk, memory, and Index Service resources.
+- Builds, rebuilds, and rebalances carry resource cost and can impact workloads.
+- Large or specialized covering/partial indexes require dedicated monitoring.
+- Keeping multiple indexes with overlapping keys increases write amplification without proportional read gains.
 
-Với workload có mutation rate cao, cân bằng số index so với các đường đọc thực sự quan trọng. Đừng giữ đồng thời `(tenantId,customerCode)`, `(customerCode,tenantId)`, `(tenantId,customerCode,displayName)` và nhiều index gần trùng nếu chỉ có một endpoint dùng.
+Under high mutation rates, balance index count against truly critical read paths. Never keep `(tenantId,customerCode)`, `(customerCode,tenantId)`, `(tenantId,customerCode,displayName)`, and near-duplicate indexes simultaneously if only one endpoint uses them.
 
-### 16.2. Bộ số liệu cần thu thập
+### 16.2. Metrics to Collect
 
-| Bên đọc | Bên ghi/vận hành |
+| Read Side | Write / Operational Side |
 | --- | --- |
-| p50/p95/p99 query latency, timeout | KV mutation latency, write throughput |
-| Số rows sau JOIN, số rows trả về | Dung lượng từng index |
-| Entries scanned và documents fetched | Index Service CPU/memory/disk |
+| p50/p95/p99 query latency, timeouts | KV mutation latency, write throughput |
+| Post-JOIN row count, returned row count | Storage size per index |
+| Entries scanned and documents fetched | Index Service CPU/memory/disk |
 | Sort/aggregate time, query memory | Build/rebalance duration |
-| Số query/round trip từ repository | Index update lag theo metrics hỗ trợ |
-| Response bytes, DTO serialization | Replica/partition/capacity dự phòng |
+| Queries/round trips from repository | Index update lag via supported metrics |
+| Response bytes, DTO serialization | Replicas/partitions/headroom |
 
-So sánh trước/sau DDL với cùng query, dataset và concurrency. Một benchmark trên tenant nhỏ không đủ đại diện cho tenant có hàng triệu Order hoặc Shipment.
+Compare before and after DDL using identical queries, datasets, and concurrency. A benchmark on a small tenant does not represent a tenant with millions of Orders or Shipments.
 
-### 16.3. Một index unused không miễn phí
+### 16.3. An Unused Index Is Not Free
 
-Index không xuất hiện trong `EXPLAIN` của endpoint mục tiêu vẫn có thể được duy trì khi dữ liệu thay đổi. Sau khi xác nhận không còn query/job nào sử dụng, có thể lên kế hoạch thu hồi. Không `DROP INDEX` ngay trong thời gian canary/rollback khi phiên bản ứng dụng cũ vẫn có thể phụ thuộc.
+An index absent from `EXPLAIN` of target endpoints still gets maintained whenever data mutates. Once confirmed unused by all queries and batch jobs, schedule retirement. Never `DROP INDEX` during canary/rollback windows while older application versions may still depend on it.
 
-## 17. Quyền truy cập, tính nhất quán và vòng đời dữ liệu
+## 17. Access Control, Consistency, and Data Lifecycle
 
-### 17.1. Index không phải authorization
+### 17.1. Indexes Are Not Authorization
 
-Điều kiện `o.tenantId = c.tenantId` trong `ON` là cần thiết nếu business key chỉ duy nhất trong tenant. Nhưng index `(tenantId,customerCode)` không tự bảo đảm ứng dụng chỉ đọc tenant được phép.
+`o.tenantId = c.tenantId` in `ON` is mandatory when business keys are only unique per tenant. Still, an index `(tenantId,customerCode)` does not guarantee the application only reads authorized tenants.
 
-Cần:
+You must:
 
-1. Lấy tenant từ context đã xác thực, không tin `tenantId` tự khai trong request.
-2. Ràng buộc root query đúng tenant và kiểm soát quyền đọc collection phía join.
-3. Tránh `SELECT c.*` khi chỉ cần `c.displayName`, đặc biệt với email/PII.
-4. Cấu hình RBAC theo bucket/scope/collection và tách quyền index DDL khỏi runtime.
-5. Test reference sai tenant, customer trùng mã và document bị xóa/hết TTL.
+1. Extract tenant from the authenticated context; never trust client-supplied `tenantId`.
+2. Constrain root queries by tenant and enforce read permissions on the joined collection.
+3. Avoid `SELECT c.*` when only `c.displayName` is needed, especially for emails/PII.
+4. Configure RBAC per bucket/scope/collection and separate index DDL permissions from runtime accounts.
+5. Test cross-tenant references, duplicate customer codes, and deleted/TTL-expired documents.
 
-### 17.2. Không có khóa ngoại/cascade tự động
+### 17.2. No Automatic Foreign Keys or Cascades
 
-Order có `customerCode` hoặc `customerId` không khiến Couchbase bắt buộc Customer phải tồn tại. Khi Customer bị xóa, inner JOIN có thể không trả Order; left JOIN có thể giữ Order nhưng field Customer vắng. Thiết kế fallback, snapshot lịch sử và retention phải được quyết định trước.
+Having `customerCode` or `customerId` on Order does not force Customer to exist. When Customer is deleted, inner JOIN drops the Order while left JOIN keeps the Order with absent Customer fields. Plan fallbacks, historical snapshots, and retention upfront.
 
-Secondary index chỉ tăng tốc việc tìm dữ liệu hợp lệ theo query, không sửa tính đúng của reference.
+Secondary indexes only accelerate finding valid matches; they never repair broken references.
 
-### 17.3. GSI có độ trễ cập nhật
+### 17.3. GSIs Have Update Lag
 
-Global Secondary Index được cập nhật bất đồng bộ từ KV mutations. Query SQL++ có thể tạm chưa thấy một Order/Shipment mới theo thuộc tính nếu không chờ index bắt kịp.
+Global Secondary Indexes update asynchronously from KV mutations. Attribute-based SQL++ queries may briefly miss a newly written Order or Shipment unless waiting for the index to catch up.
 
-| Chế độ | Hệ quả |
+| Mode | Consequence |
 | --- | --- |
-| `NOT_BOUNDED` | Không yêu cầu chờ index cập nhật tới các mutation hiện tại; có thể đọc dữ liệu index cũ |
-| `REQUEST_PLUS` | Yêu cầu chờ index bắt kịp thời điểm query; thường tăng độ mới nhưng có thể tăng latency |
+| `NOT_BOUNDED` | Does not wait for indexes to reflect current mutations; may read stale index state |
+| `REQUEST_PLUS` | Waits for indexes to catch up to query time; fresher data at potential latency cost |
 
-`REQUEST_PLUS` không tạo ràng buộc khóa ngoại, không bảo đảm transaction xuyên nhiều lượt đọc và không chữa được predicate JOIN sai.
+`REQUEST_PLUS` creates no foreign-key constraints, guarantees no multi-read transactions, and cannot fix flawed JOIN predicates.
 
-### 17.4. CAS và giao dịch giải quyết vấn đề ghi khác index
+### 17.4. CAS and Transactions Solve Different Write Problems Than Indexes
 
-`CAS`/`@Version` giúp tránh ghi đè document đã bị thay đổi. Nếu Order và Customer cùng thay business key, CAS trên một document không tự đồng bộ document còn lại. Giao dịch hoặc state machine/event có thể cần khi nghiệp vụ yêu cầu cập nhật nhiều document như một đơn vị nhất quán theo API Couchbase được hỗ trợ.
+`CAS`/`@Version` prevents overwriting a concurrently modified document. If both Order and Customer change a business key, CAS on one document does not sync the other. Transactions or state machines/events are needed when multiple documents must update consistently per supported Couchbase APIs.
 
-JOIN index chỉ phục vụ tìm/đọc; nó không tự đặt tính nguyên tử cho thay đổi ở nhiều collection.
+JOIN indexes only accelerate reads and lookups; they provide zero multi-collection write atomicity.
 
-### 17.5. TTL và read model
+### 17.5. TTL and Read Models
 
-Khi Customer TTL hết hạn, các Order vẫn có thể giữ `customerCode` hoặc snapshot tên. Khi Shipment hết hạn, JOIN/COUNT có thể trả số Shipment khác trước. Nếu cần lịch sử đơn hàng bất biến, phải thiết kế snapshot/retention và ghi nhận nguồn chân lý; đừng coi join tới dữ liệu hiện tại là hình ảnh lịch sử chính xác.
+When a Customer expires via TTL, Orders retain `customerCode` or name snapshots. When Shipments expire, JOIN/COUNT results change. If immutable order history is required, design snapshots/retention and track the source of truth; never treat live joins as historical ledgers.
 
-## 18. Reactive và chi phí fan-out qua repository
+## 18. Reactive Pipelines and Repository Fan-Out Cost
 
-Một pipeline reactive có thể:
+A reactive pipeline might run:
 
 ```java
 ordersFlux.flatMap(
@@ -1066,90 +1066,90 @@ ordersFlux.flatMap(
 );
 ```
 
-Đây là **mẫu minh họa**, với repository method/DTO do ứng dụng định nghĩa. Concurrency `8` chỉ là một giới hạn ví dụ, không phải cấu hình tối ưu phổ quát.
+This is an **illustrative pattern** using application-defined repository methods and DTOs. Concurrency `8` is an example bound, not a universal optimum.
 
-Với 100 Order, pipeline có thể sinh **100 lookup/query** dù mỗi query có index hiệu quả. Giảm latency từng query không đồng nghĩa loại bỏ N+1; cần:
+For 100 Orders, the pipeline can issue **100 lookups/queries** even when every query hits a fast index. Lower per-query latency does not remove N+1; consider:
 
-- Khử trùng lặp các cặp `(tenantId,customerCode)` theo trang.
-- Xem xét batch query hoặc ANSI JOIN khi có nhiều Order.
-- Giới hạn concurrency để tránh tạo tải quá lớn cho Query/Index Service.
-- Dùng projection nhỏ thay vì trả toàn Customer.
-- Chọn read model phi chuẩn hóa có chính sách đồng bộ nếu endpoint rất nóng.
+- Deduplicating `(tenantId,customerCode)` pairs per page.
+- Using batch queries or ANSI JOIN when Order counts are sizable.
+- Bounding concurrency to avoid saturating Query/Index Services.
+- Using slim projections instead of full Customers.
+- Using a denormalized read model with a sync policy for ultra-hot endpoints.
 
-Reactive chỉ điều chỉnh cách điều phối I/O và dữ liệu; **không biến một JOIN có fan-out lớn thành truy vấn miễn chi phí**.
+Reactive execution only schedules I/O and streams; **it does not turn a high-fan-out JOIN into free work**.
 
-## 19. Quy trình triển khai index phục vụ JOIN có kiểm soát
+## 19. Controlled Rollout Process for JOIN Indexes
 
-### 19.1. Chốt truy vấn và kết quả nghiệp vụ
+### 19.1. Lock Down Queries and Business Output
 
-Viết rõ:
+Document clearly:
 
-- API cần hàng theo Order, theo Shipment hay theo cặp Order–Shipment?
-- Muốn inner hay left join? Hàng thiếu Customer có được giữ không?
-- Có bao nhiêu Order/Customer/Shipment theo tenant?
-- Business key có duy nhất không? Trường hợp `NULL`/`MISSING`/khác kiểu?
-- Projection gồm những field nào, có thông tin nhạy cảm không?
-- Sắp xếp/pagination theo đơn vị nào?
+- Does the API expect rows per Order, per Shipment, or per Order–Shipment pair?
+- Inner or left join? Should rows missing Customers survive?
+- How many Orders/Customers/Shipments exist per tenant?
+- Are business keys unique? What about `NULL`/`MISSING`/type mismatches?
+- Which fields are projected, and are any sensitive?
+- What is the sort/pagination unit?
 
-Không bắt đầu bằng `CREATE INDEX` khi chưa biết kết quả JOIN nào được coi là đúng.
+Never start with `CREATE INDEX` before knowing what correct JOIN output looks like.
 
-### 19.2. Ghi nhận kế hoạch hiện tại
+### 19.2. Record the Baseline Plan
 
-Chạy `EXPLAIN` và Query Profile cho query cũ, lưu:
+Run `EXPLAIN` and Query Profile on the existing query and save:
 
 ```text
-keyspace mỗi nguồn
-index được chọn
+keyspace of each source
+selected index
 spans / operator / Fetch / Order
-rows vào/ra Join
-p95 latency và timeout
-số query gọi từ API
+rows into/out of Join
+p95 latency and timeouts
+number of queries invoked by API
 ```
 
-Nếu query cũ đang thực hiện N+1 từ Java, một index mới có thể chỉ cải thiện một phần. Cần đo toàn request.
+If legacy code runs N+1 calls from Java, a new index fixes only part of the bottleneck. Measure the full request.
 
-### 19.3. Tạo index mới mà không phá đường đọc cũ
+### 19.3. Create New Indexes Without Breaking Existing Read Paths
 
-Ví dụ thêm `ix_customers_tenant_code_v2` để thử covering. Tạo trong pipeline DDL có quyền được cấp, theo dõi Index Service, đợi index sẵn sàng. Không yêu cầu tất cả application instance tự tạo index khi khởi động.
+For example, add `ix_customers_tenant_code_v2` to test covering. Run DDL through an authorized pipeline, monitor the Index Service, and wait until ready. Never let every application instance create indexes on startup.
 
-### 19.4. Readiness và `EXPLAIN`
+### 19.4. Readiness and `EXPLAIN`
 
-Kiểm tra:
+Verify:
 
-1. Index nằm đúng `commerce.crm.customers`.
-2. `index_key`/`condition` đúng với schema và query.
-3. `state` khả dụng (thường `online`).
-4. `EXPLAIN` của SQL++ thật dùng hoặc không dùng index mới vì lý do gì.
-5. Query Profile có cải thiện entries scanned, Fetch hoặc latency không.
+1. The index resides on `commerce.crm.customers`.
+2. `index_key`/`condition` align with schema and query.
+3. `state` is ready (typically `online`).
+4. `EXPLAIN` of the real SQL++ uses the new index—or understand why it does not.
+5. Query Profile confirms improved entries scanned, Fetch, or latency.
 
-Để tránh chờ vô hạn, readiness gate cần deadline, retry có backoff và báo lỗi nếu hết hạn.
+To avoid hanging indefinitely, readiness gates need deadlines, bounded backoff retries, and failure alerts on expiration.
 
-### 19.5. Canary, quan sát, rollback
+### 19.5. Canary, Observe, Rollback
 
-Chuyển một phần lưu lượng/query qua index hoặc phiên bản code mới, theo dõi p95/p99, row count, error rate, write latency và Index Service. Nếu số hàng sai hoặc query thoái hóa, rollback query/feature trước; đừng vội xóa index mới khi các instance/job đang trong giai đoạn chuyển tiếp.
+Route a slice of traffic/queries through the new index or code version; track p95/p99, row counts, error rates, write latency, and Index Service health. If row counts break or queries regress, roll back the query/feature first; do not rush to drop the new index while instances or jobs are mid-transition.
 
-Chỉ thu hồi index cũ sau khi xác nhận toàn bộ phiên bản ứng dụng, job và báo cáo không còn dùng, có cửa sổ triển khai phù hợp và phương án khôi phục.
+Retire old indexes only after confirming zero remaining application versions, batch jobs, or reports depend on them, inside a proper change window with recovery plans.
 
-## 20. Bài thực hành: đo index trên hai phía JOIN
+## 20. Hands-On Exercise: Measuring Indexes on Both Sides of a JOIN
 
-**Môi trường:** Couchbase Server hỗ trợ scope/collection và SQL++ ANSI JOIN, có quyền tạo index trong lab. Dữ liệu bên dưới chỉ là mẫu; không chạy thử tạo duplicate/xóa trên production.
+**Environment:** Couchbase Server supporting scopes/collections and SQL++ ANSI JOIN, with lab permissions to create indexes. The data below is sample test data; never test duplicates or deletions in production.
 
-### Bước 1 — Chuẩn bị những trường hợp biên
+### Step 1 — Prepare Edge Cases
 
-Tạo các document:
+Create documents:
 
-| Collection | Dữ liệu lab | Mục đích |
+| Collection | Lab Data | Purpose |
 | --- | --- | --- |
-| `sales.orders` | Order `ORD-1001` tenant A, Customer C-42, `PAID` | Match hợp lệ |
-| `sales.orders` | Order `ORD-1002` tenant A, Customer C-99 | Customer không tồn tại |
-| `sales.orders` | Order `ORD-2001` tenant B, Customer C-42 | Mã trùng giữa tenant |
-| `crm.customers` | Customer C-42 tenant A `ACTIVE` | Match hợp lệ |
-| `crm.customers` | Customer C-42 tenant B `ACTIVE` | Phát hiện thiếu tenant |
-| `sales.shipments` | Hai Shipment cùng `ORD-1001` tenant A | Fan-out 1:N |
+| `sales.orders` | Order `ORD-1001` tenant A, Customer C-42, `PAID` | Valid match |
+| `sales.orders` | Order `ORD-1002` tenant A, Customer C-99 | Missing Customer |
+| `sales.orders` | Order `ORD-2001` tenant B, Customer C-42 | Shared code across tenants |
+| `crm.customers` | Customer C-42 tenant A `ACTIVE` | Valid match |
+| `crm.customers` | Customer C-42 tenant B `ACTIVE` | Detect missing tenant filter |
+| `sales.shipments` | Two Shipments for `ORD-1001` tenant A | 1:N fan-out |
 
-Chọn ID riêng cho từng document. Nếu thử tạo thêm Customer cùng `(tenantId,customerCode)`, hãy chỉ làm trên lab và ghi nhận hậu quả ở số hàng JOIN.
+Give each document a distinct ID. If testing duplicate Customers sharing `(tenantId,customerCode)`, do so strictly in the lab and record the effect on JOIN row counts.
 
-### Bước 2 — Chạy JOIN trước khi tối ưu
+### Step 2 — Run the JOIN Before Optimization
 
 ```sql
 EXPLAIN
@@ -1164,9 +1164,9 @@ WHERE o.tenantId = "TENANT-A"
   AND o.status = "PAID";
 ```
 
-Ghi plan hiện tại, scan path và lỗi nếu Query Service chưa có index thích hợp. Trong môi trường không có bất kỳ index phù hợp nào, optimizer có thể không lập được kế hoạch; **không giả định query chắc chắn chạy được để benchmark trước index**. Tạo index tối thiểu theo yêu cầu môi trường rồi lấy baseline trước khi thử phương án tối ưu hơn.
+Record the current plan, scan path, and any error if the Query Service lacks a qualifying index. In an environment with no usable index at all, the optimizer may reject planning; **do not assume a query will necessarily run for pre-index benchmarking**. Create minimal required indexes to capture a baseline before testing optimizations.
 
-### Bước 3 — Tạo index cho hai phía
+### Step 3 — Create Indexes on Both Sides
 
 ```sql
 CREATE INDEX ix_lab_orders_tenant_status_created
@@ -1180,11 +1180,11 @@ ON `commerce`.`crm`.`customers`(
 );
 ```
 
-Đợi index sẵn sàng, chạy `system:indexes` để xác minh đúng collection. Chạy lại `EXPLAIN` và Query Profile. Ghi index được chọn, `spans`, số `Fetch`, số hàng JOIN và latency; không điền bằng con số ước tính.
+Wait for indexes to come online, verify collections via `system:indexes`, then rerun `EXPLAIN` and Query Profile. Record selected indexes, `spans`, `Fetch` counts, JOIN rows, and latency—never fill in estimates.
 
-### Bước 4 — Thử covering trên Customer
+### Step 4 — Test Covering on Customer
 
-Trong lab, thử một index thay thế:
+In the lab, test an alternative index:
 
 ```sql
 CREATE INDEX ix_lab_customers_tenant_code_name
@@ -1193,11 +1193,11 @@ ON `commerce`.`crm`.`customers`(
 );
 ```
 
-So sánh query trả `displayName` giữa hai index bằng kế hoạch thực. Nếu optimizer không chọn index mới, không ép hint ngay: trước hết xem có predicate/projection/plan khác với kỳ vọng không. Khi benchmark xong, đánh giá dung lượng và chi phí mutation trước khi quyết định giữ index nào.
+Compare plans for the `displayName` query across both indexes. If the optimizer ignores the new index, do not force hints right away: first check whether predicates, projections, or plans differ from expectations. Once benchmarked, weigh storage and mutation cost before choosing which index to keep.
 
-### Bước 5 — Thử `JOIN ... ON KEYS`
+### Step 5 — Test `JOIN ... ON KEYS`
 
-Đảm bảo mỗi Order có `customerId` là document ID hợp lệ. Chạy:
+Ensure each Order has a valid document ID in `customerId`. Run:
 
 ```sql
 EXPLAIN
@@ -1208,16 +1208,16 @@ JOIN `commerce`.`crm`.`customers` AS c
 WHERE o.tenantId = "TENANT-A";
 ```
 
-So sánh với ANSI JOIN theo `customerCode`:
+Compare against the `customerCode` ANSI JOIN:
 
-- Phía Orders được tìm như thế nào?
-- Phía Customers có cần GSI để định vị document ID không?
-- Dữ liệu orphan/trùng business key làm hai truy vấn khác nhau thế nào?
-- Có vấn đề tenant/authorization nào khi Customer ID bị sai không?
+- How is the Orders side scanned?
+- Does the Customers side need a GSI to resolve document IDs?
+- How do orphan records or duplicate business keys affect the two queries differently?
+- What tenant/authorization risks arise if `customerId` is wrong?
 
-Không chỉ so sánh latency; phải so sánh **ngữ nghĩa và bộ kết quả**.
+Do not compare latency alone; compare **semantics and result sets**.
 
-### Bước 6 — Thử JOIN với nhiều Shipment
+### Step 6 — Test JOIN with Multiple Shipments
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -1230,11 +1230,11 @@ JOIN `commerce`.`sales`.`shipments` AS s
 WHERE o.tenantId = "TENANT-A";
 ```
 
-Tạo index `(tenantId,orderNumber)` trên Shipments nếu cần. Ghi **số Order phân biệt** so với **số hàng JOIN**, rồi giải thích vì sao `SUM(o.total)` sau JOIN có thể sai. Thêm `ORDER BY o.createdAt DESC LIMIT 20` và xem có đúng mục tiêu “20 Order” không.
+Create a `(tenantId,orderNumber)` index on Shipments if needed. Record **distinct Orders** vs. **JOIN rows**, and explain why `SUM(o.total)` after JOIN can be wrong. Add `ORDER BY o.createdAt DESC LIMIT 20` and verify whether it satisfies a "20 Orders" requirement.
 
-### Bước 7 — Thử partial index
+### Step 7 — Test a Partial Index
 
-Tạo Customer inactive và Customer `_class` khác nhau trong lab. Thử index:
+Create inactive Customers and Customers with different `_class` values in the lab. Test:
 
 ```sql
 CREATE INDEX ix_lab_active_customers_by_code
@@ -1245,70 +1245,70 @@ WHERE `_class` = "customer"
   AND `accountStatus` = "ACTIVE";
 ```
 
-So sánh `EXPLAIN` cho query chỉ cần active Customer với query cần cả active/inactive. Giải thích vì sao partial index không thể tự phục vụ đầy đủ mọi truy vấn Customer.
+Compare `EXPLAIN` for a query needing only active Customers vs. one needing both active and inactive. Explain why a partial index cannot serve every Customer query automatically.
 
-### Bước 8 — Đọc query từ Spring Data
+### Step 8 — Inspect Queries from Spring Data
 
-Tạo repository tìm Order theo tenant/status và một entity có `@N1qlJoin` tới Customer theo `tenantId/customerCode` trong phiên bản framework hỗ trợ. Ghi:
+Create a repository querying Orders by tenant/status and an entity with `@N1qlJoin` to Customer by `tenantId/customerCode` in a supporting framework version. Record:
 
-- SQL++ runtime của root query và association query, nếu có.
-- Số request khi tải 1, 20, 100 Order.
-- Ảnh hưởng `FetchType.IMMEDIATE`/`LAZY` khi truy cập getter.
-- `_class`, alias và projection trong query thực.
-- Kế hoạch sử dụng index trước/sau khi thay DTO hoặc fetch policy.
+- Runtime SQL++ for root and association queries, if emitted.
+- Request counts when loading 1, 20, and 100 Orders.
+- Effect of `FetchType.IMMEDIATE` vs. `LAZY` upon getter access.
+- `_class`, aliases, and projections in actual queries.
+- Index plans before and after changing DTOs or fetch policies.
 
-Không kết luận index đang tốt chỉ từ `EXPLAIN` của SQL++ viết tay nếu repository runtime tạo query khác.
+Never assume indexes work well solely from `EXPLAIN` on hand-written SQL++ if runtime repositories emit different queries.
 
-### Mẫu ghi số liệu
+### Measurement Log Template
 
-| Thử nghiệm | Index được chọn | Entries scanned | Fetch | Rows sau Join | p95 latency | Kết quả đúng? |
+| Test | Selected Index | Entries Scanned | Fetch | Post-Join Rows | p95 Latency | Correct Output? |
 | --- | --- | --- | --- | --- | --- | --- |
-| ANSI JOIN baseline | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Chưa kiểm |
-| Composite index hai phía | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Chưa kiểm |
-| Customer covering | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Chưa kiểm |
-| Lookup `ON KEYS` | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Chưa kiểm |
-| JOIN Shipments 1:N | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Chưa kiểm |
-| Partial index ACTIVE | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Chưa đo | Chưa kiểm |
+| ANSI JOIN baseline | Not measured | Not measured | Not measured | Not measured | Not measured | Not checked |
+| Two-sided composite index | Not measured | Not measured | Not measured | Not measured | Not measured | Not checked |
+| Customer covering | Not measured | Not measured | Not measured | Not measured | Not measured | Not checked |
+| Lookup `ON KEYS` | Not measured | Not measured | Not measured | Not measured | Not measured | Not checked |
+| JOIN Shipments 1:N | Not measured | Not measured | Not measured | Not measured | Not measured | Not checked |
+| ACTIVE partial index | Not measured | Not measured | Not measured | Not measured | Not measured | Not checked |
 
-Các ô “Chưa đo” là nơi người học điền **kết quả thực tế**. Bảng không giả định đã kết nối một cluster hoặc chạy benchmark.
+"Not measured" cells are where learners enter **actual empirical numbers**. The table does not imply a cluster is already connected or benchmarked.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao index trên phía Orders và index trên phía Customers phục vụ hai nhiệm vụ khác nhau trong ANSI JOIN?
-2. Vì sao `JOIN ... ON KEYS` có thể không cần GSI trên Customer ID nhưng vẫn có thể cần index trên Orders?
-3. Điều gì khiến một composite index `(tenantId,status,createdAt DESC)` phù hợp với một số Order list query?
-4. Vì sao `(tenantId,customerCode)` không tự là unique constraint?
-5. Tại sao chỉ thêm `accountStatus` vào index Customer chưa chắc làm JOIN nhanh hơn?
-6. `ON` và `WHERE` khác nhau thế nào với `LEFT JOIN` và filter Customer ACTIVE?
-7. Nếu một Order có 3 Shipment, vì sao `LIMIT 20` sau join không đồng nghĩa 20 Order?
-8. Vì sao `SUM(o.total)` trên hàng sau Order–Shipment JOIN có thể bị nhân?
-9. Khi nào index covering giúp giảm `Fetch`, và phải đánh đổi điều gì?
-10. Partial index dùng `WHERE _class = "customer" AND accountStatus = "ACTIVE"` có thể phục vụ query cần inactive Customer không?
-11. Index `DISTINCT ARRAY` và `ALL ARRAY` khác nhau ra sao với `ANY`/`UNNEST`?
-12. Khi `UNNEST o.items` rồi JOIN Product theo SKU, index trên Orders có đủ thay thế index Products không?
-13. Những dấu hiệu nào trong `EXPLAIN` cho biết index scan có chọn lọc hoặc bị Fetch/sort nhiều?
-14. Vì sao SQL++ do Spring Data sinh ra có thể khác câu viết tay?
-15. `@N1qlJoin` có tự tạo index, foreign key, cascade hoặc transaction không?
-16. Tại sao một index `online` chưa bảo đảm query sẽ dùng nó hoặc đạt SLA?
-17. `REQUEST_PLUS` giải quyết vấn đề nào và không thay thế CAS/transaction ra sao?
-18. Tại sao reactive pipeline vẫn có thể tạo N+1 query dù mỗi query dùng index tốt?
-19. Khi nào nên bỏ index cũ sau khi thêm index JOIN mới?
-20. Nếu JOIN trả Customer tenant khác, cần sửa logic nào trước khi tối ưu hiệu năng?
+1. Why do the Orders-side index and Customers-side index serve two distinct roles in an ANSI JOIN?
+2. Why might `JOIN ... ON KEYS` need no GSI on Customer ID while still needing an index on Orders?
+3. What makes a composite `(tenantId,status,createdAt DESC)` index fit certain Order list queries?
+4. Why is `(tenantId,customerCode)` not automatically a unique constraint?
+5. Why does simply adding `accountStatus` to the Customer index not guarantee a faster JOIN?
+6. How do `ON` and `WHERE` differ with `LEFT JOIN` and an ACTIVE Customer filter?
+7. If an Order has 3 Shipments, why does `LIMIT 20` after the join not mean 20 Orders?
+8. Why can `SUM(o.total)` over Order–Shipment JOIN rows become inflated?
+9. When do covering indexes reduce `Fetch`, and what are the trade-offs?
+10. Can a partial index with `WHERE _class = "customer" AND accountStatus = "ACTIVE"` serve queries requiring inactive Customers?
+11. How do `DISTINCT ARRAY` and `ALL ARRAY` differ for `ANY` vs. `UNNEST`?
+12. When running `UNNEST o.items` followed by a JOIN to Product by SKU, does an index on Orders substitute for an index on Products?
+13. Which signs in `EXPLAIN` indicate whether an index scan is selective or suffers heavy `Fetch`/sorting?
+14. Why can Spring Data-generated SQL++ differ from hand-written queries?
+15. Does `@N1qlJoin` automatically create indexes, foreign keys, cascades, or transactions?
+16. Why does an `online` index not guarantee the query will use it or meet SLAs?
+17. What problem does `REQUEST_PLUS` solve, and why does it not replace CAS or transactions?
+18. Why can a reactive pipeline still trigger N+1 queries even when every query uses a good index?
+19. When is it safe to drop an old index after adding a new JOIN index?
+20. If a JOIN returns a Customer from another tenant, which logic must be fixed before tuning performance?
 
-## 21. Tài liệu tham khảo và cách đối chiếu phiên bản
+## 21. References and Version Verification
 
-Khi triển khai thực tế, hãy mở đúng phiên bản tương ứng với dependency và Couchbase Server đang dùng:
+In real projects, open documentation matching your exact dependencies and Couchbase Server version:
 
-- [Couchbase Server SQL++ — JOIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/join.html): các dạng JOIN, điều kiện liên kết, đường thực thi và gợi ý optimizer.
-- [Couchbase Server SQL++ — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): cú pháp, composite/array/partial index và build options.
-- [Couchbase Server SQL++ — EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): cách quan sát kế hoạch thực thi.
-- [Spring Data Couchbase — ANSI Joins](https://docs.spring.io/spring-data/couchbase/reference/couchbase/ansijoins.html): `@N1qlJoin`, `lks`/`rks` và những tùy chọn liên quan.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): truy cập theo ID, derived query và query tường minh.
+- [Couchbase Server SQL++ — JOIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/join.html): JOIN forms, link predicates, execution paths, and optimizer hints.
+- [Couchbase Server SQL++ — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): syntax, composite/array/partial indexes, and build options.
+- [Couchbase Server SQL++ — EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): inspecting execution plans.
+- [Spring Data Couchbase — ANSI Joins](https://docs.spring.io/spring-data/couchbase/reference/couchbase/ansijoins.html): `@N1qlJoin`, `lks`/`rks`, and related options.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): ID access, derived queries, and explicit queries.
 
-Các link chỉ đóng vai trò định hướng tài liệu. **Không coi tên operator, khả năng hint, trạng thái index hoặc hành vi materialization trên một bản Couchbase là cam kết cho mọi phiên bản.** Luôn đối chiếu với dependency graph, Server edition và kết quả kiểm thử của môi trường thực.
+These links serve as starting pointers. **Never treat operator names, hint support, index states, or materialization behavior from one Couchbase release as guaranteed across all versions.** Always verify against your dependency graph, Server edition, and real environment tests.
 
-## 22. Kết luận
+## 22. Conclusion
 
-**Chỉ mục phục vụ JOIN phải xuất phát từ điều kiện truy vấn và hình dạng dữ liệu, không phải từ việc đếm số field trong `ON`.** Với ANSI JOIN theo field, một phía cần tìm tập document đầu vào từ `WHERE`/`ORDER BY`, phía còn lại cần đường tìm bản ghi khớp theo khóa liên kết. Với lookup `ON KEYS`, phía đích có thể được đọc theo document ID mà không cần GSI cho thuộc tính khóa, nhưng phía đầu vào vẫn cần đường scan phù hợp.
+**Indexes serving a JOIN must come from query predicates and data shapes, not from counting fields in `ON`.** In a field-based ANSI JOIN, one side needs to locate input documents from `WHERE`/`ORDER BY`, while the other needs a lookup path on the link keys. In an `ON KEYS` lookup, the target side can be fetched by document ID without a business-key GSI, yet the entry side still needs an appropriate scan path.
 
-Trong **Spring Data Couchbase**, hãy kiểm tra SQL++ thực của repository/`@N1qlJoin`/SDK, thiết kế composite, partial, covering hoặc array index theo workload và kiểm chứng bằng `system:indexes`, `EXPLAIN` cùng Query Profile. Luôn đánh giá fan-out, phân trang, tenant, TTL, CAS, transaction, scan consistency và chi phí duy trì index. Một thiết kế tốt phải **trả đúng document, quét đúng phạm vi và duy trì được hiệu năng khi dữ liệu cũng như hệ thống lớn lên**.
+In **Spring Data Couchbase**, inspect actual SQL++ from repositories/`@N1qlJoin`/SDKs, design composite, partial, covering, or array indexes around real workloads, and verify with `system:indexes`, `EXPLAIN`, and Query Profile. Always evaluate fan-out, pagination, tenant isolation, TTL, CAS, transactions, scan consistency, and index maintenance costs. A sound design **returns the right documents, scans the right ranges, and sustains performance as both data and traffic grow**.

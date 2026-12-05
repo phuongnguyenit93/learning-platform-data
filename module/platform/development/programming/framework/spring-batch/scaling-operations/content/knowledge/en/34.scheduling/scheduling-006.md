@@ -1,77 +1,77 @@
-# Graceful stop trước thời hạn trong Spring Batch
+# Graceful Stop Before Deadline in Spring Batch
 
-> **Chương:** Scheduling  
-> **Mục tiêu:** Thiết kế cơ chế **yêu cầu dừng sớm trước khi cửa sổ vận hành kết thúc**, bảo toàn chunk đã commit và checkpoint để restart; phân biệt `STOPPING` và `STOPPED`; xử lý tasklet, multi-threaded step, parallel flows, partitioning, remote workers và các side effect bên ngoài transaction. Ví dụ dùng **Spring Batch 5.2.x**, Java 17, Spring JDBC và một control service dành cho lịch chạy job dữ liệu lớn.
+> **Chapter:** Scheduling  
+> **Goal:** Design a mechanism to **request an early stop before the operational window closes**, preserving committed chunks and checkpoints for restart; distinguish `STOPPING` from `STOPPED`; handle tasklets, multi-threaded steps, parallel flows, partitioning, remote workers, and side effects outside transactions. Examples use **Spring Batch 5.2.x**, Java 17, Spring JDBC, and a control service designed for large-data job schedules.
 
-## 1. Vấn đề: Dừng lúc hết hạn thường là quá muộn
+## 1. The Problem: Stopping at the Deadline Is Usually Too Late
 
-Giả sử hệ thống ETL được cấp cửa sổ hoạt động từ 01:00 đến **06:00**. Đến 06:00, máy chủ phải nhường tài nguyên cho hệ thống giao dịch trực tuyến, không được tạo thêm tải ghi lớn. Job còn 10 triệu bản ghi, đang dùng 12 partition và mỗi chunk mất 40 giây ở p99.
+Suppose an ETL system is granted an operational window from 01:00 to **06:00**. At 06:00, the server must yield resources to online transaction workloads and must not generate heavy write load. The job still has 10 million records left, running across 12 partitions with p99 chunk duration at 40 seconds.
 
-Nếu scheduler đúng **06:00** mới gọi `JobOperator.stop(...)`, nhiều worker có thể vẫn:
+If the scheduler waits until **06:00** sharp to call `JobOperator.stop(...)`, many workers may still be:
 
-- thực thi `ItemWriter.write(...)` trong một chunk hiện tại;
-- chờ database lock hoặc HTTP response;
-- xử lý các request đã gửi tới remote workers;
-- chờ reply/ACK qua broker;
-- cập nhật checkpoint hoặc trạng thái `StepExecution`;
-- giữ kết nối/transaction cho tới khi thread trở về điểm kiểm tra của framework.
+- executing `ItemWriter.write(...)` inside a current chunk;
+- waiting on a database lock or HTTP response;
+- processing requests already dispatched to remote workers;
+- awaiting replies/ACKs over the broker;
+- updating checkpoints or `StepExecution` status;
+- holding connections/transactions until threads return to a framework checkpoint.
 
-Kết quả là job **không dừng đúng 06:00**, dù `stop(...)` đã trả `true`. Lệnh này là **yêu cầu dừng có tính hợp tác**, không phải thao tác kill process tức thì.
+As a result, the job **does not stop at 06:00**, even though `stop(...)` returned `true`. That call is a **cooperative stop request**, not an instantaneous process kill.
 
-**Giải pháp:** Chia cửa sổ thành hai mốc:
+**Solution:** Split the window into two milestones:
 
-1. **Soft-stop threshold** — thời điểm bắt đầu gửi tín hiệu dừng để worker có thời gian hoàn tất hoặc rollback tại điểm an toàn.
-2. **Hard operational deadline** — hạn cuối mà tổ chức cần xác minh công việc đã dừng và tài nguyên đã được giải phóng.
+1. **Soft-stop threshold** — when to issue the stop signal so workers have time to finish or roll back at a safe boundary.
+2. **Hard operational deadline** — the final cutoff by which the organization must verify work has stopped and resources are freed.
 
-Đặt thời điểm yêu cầu dừng đủ sớm, có **drain budget**, dùng `JobOperator` + polling metadata và quy trình escalation nếu vẫn chưa dừng.
+Schedule the stop request early enough with a **drain budget**, combining `JobOperator` + metadata polling and an escalation runbook if work has still not halted.
 
-## 2. Graceful stop thực sự có nghĩa gì?
+## 2. What Does Graceful Stop Truly Mean?
 
-Trong Spring Batch, graceful stop nên được hiểu là:
+In Spring Batch, graceful stop should be understood as:
 
-- **Không phát sinh chunk hoặc đơn vị công việc mới** sau khi stop signal đã được nhận tại điểm kiểm tra hợp lệ.
-- **Để transaction đang thực hiện kết thúc an toàn** theo semantics của step: commit hoặc rollback tùy trường hợp.
-- **Lưu trạng thái `StepExecution`, `ExecutionContext` và checkpoint** theo lifecycle framework khi có thể.
-- **Không xóa hoặc ghi đè các output đã commit trước đó** chỉ để nhìn thấy job dừng.
-- **Không tạo duplicate business effects** khi worker được restart hoặc message được giao lại.
-- **Cho phép quan sát và kiểm chứng `STOPPED`**, thay vì coi request stop thành công là đã dừng.
+- **No new chunks or work units started** once the stop signal is observed at a valid checkpoint.
+- **In-flight transactions conclude safely** per step semantics: committing or rolling back as appropriate.
+- **Persist `StepExecution`, `ExecutionContext`, and checkpoints** along the framework lifecycle where possible.
+- **Do not delete or overwrite previously committed outputs** merely to pretend the job stopped cleanly.
+- **Prevent duplicate business effects** when workers restart or messages are redelivered.
+- **Observe and verify `STOPPED`**, rather than treating an accepted stop request as stopped.
 
-Graceful stop **không** có nghĩa toàn job rollback về trạng thái trước khi chạy. Chunk-oriented job đã commit hàng nghìn chunk thì các chunk đó vẫn là kết quả đã áp dụng.
+Graceful stop **does not** roll back the entire job to pre-run state. For a chunk-oriented job that already committed thousands of chunks, those committed chunks remain applied.
 
-### Ba loại “dừng” dễ bị nhầm
+### Three Easily Confused Types of "Stop"
 
-| Loại | Cơ chế | Kết quả mong đợi |
+| Type | Mechanism | Expected Outcome |
 | --- | --- | --- |
-| **Cooperative runtime stop** | `JobOperator.stop(jobExecutionId)` | Job được yêu cầu dừng; framework xử lý ở điểm an toàn, trạng thái sau cùng có thể `STOPPED` |
-| **Flow stop** | Điều khiển luồng bằng `stopAndRestart(...)` | Job dừng có chủ đích tại một điểm của flow; không phải external signal giữa chunk |
-| **Process termination** | Orchestrator SIGTERM/SIGKILL, JVM stop | Process kết thúc; metadata/checkpoint có thể chưa cập nhật, cần recovery |
+| **Cooperative runtime stop** | `JobOperator.stop(jobExecutionId)` | Job is asked to stop; framework halts at safe point, final status may become `STOPPED` |
+| **Flow stop** | Flow control via `stopAndRestart(...)` | Job stops intentionally at a flow transition boundary; not an external mid-chunk signal |
+| **Process termination** | Orchestrator `SIGTERM`/`SIGKILL`, JVM exit | Process ends; metadata/checkpoints may not flush, requiring recovery |
 
-`JobOperator.abandon(...)` cũng **không phải một cách dừng mềm**. Nó đánh dấu execution không được restart theo đường thông thường; dùng không đúng lúc có thể phá recovery.
+`JobOperator.abandon(...)` is **not a graceful stop either**. It marks an execution non-restartable along normal paths; misusing it can break recovery.
 
-## 3. Sơ đồ hai mốc dừng và khoảng thời gian drain
+## 3. Two Stop Milestones and the Drain Budget
 
 ```mermaid
 flowchart LR
-    RUN["Window mở: chạy chunk/partition"] --> SOFT["Soft stop threshold<br/>gửi stop signal"]
+    RUN["Window open: run chunks/partitions"] --> SOFT["Soft stop threshold<br/>send stop signal"]
     SOFT --> DRAIN["STOPPING<br/>drain in-flight work, checkpoints"]
-    DRAIN --> DONE["STOPPED đã xác minh"]
-    DRAIN --> DEADLINE{"Đến hard deadline?"}
-    DEADLINE -->|Chưa| DRAIN
-    DEADLINE -->|Rồi nhưng vẫn chạy| ESC["Escalation: cảnh báo, cô lập tải,<br/>runbook, không giả định đã dừng"]
-    DONE --> RESTART["Cửa sổ tiếp theo:<br/>đánh giá restart cùng JobInstance"]
+    DRAIN --> DONE["STOPPED verified"]
+    DRAIN --> DEADLINE{"Hard deadline reached?"}
+    DEADLINE -->|No| DRAIN
+    DEADLINE -->|Yes, still running| ESC["Escalation: alert, isolate load,<br/>runbook, never assume stopped"]
+    DONE --> RESTART["Next window:<br/>evaluate restart of same JobInstance"]
 ```
 
-Đặt:
+Let:
 
-- `T_hard`: hạn cuối không được còn công việc có side effect.
-- `B_drain`: thời gian dự phòng để phản ứng stop và giải phóng in-flight work.
-- `T_stop`: thời điểm gửi stop signal.
+- `T_hard`: the final cutoff after which no side-effecting work may continue.
+- `B_drain`: buffer time reserved to react to stop and drain in-flight work.
+- `T_stop`: the timestamp to issue the stop signal.
 
 \[
 T_{\mathrm{stop}} = T_{\mathrm{hard}} - B_{\mathrm{drain}}
 \]
 
-Một cách ước lượng drain budget:
+One way to estimate the drain budget:
 
 \[
 B_{\mathrm{drain}} \ge
@@ -82,25 +82,25 @@ T_{\mathrm{chunk,p99}}
 +T_{\mathrm{safety}}
 \]
 
-Đây là **công thức lập kế hoạch**, không phải giới hạn chắc chắn: network bị treo, JVM pause hoặc DB lock không bounded có thể làm stop kéo dài tùy ý.
+This is a **planning formula**, not a hard guarantee: hung networks, JVM pauses, or unbounded DB locks can stretch stopping arbitrarily.
 
-### Ví dụ lập kế hoạch
+### Planning Example
 
 ```text
 Hard deadline                06:00:00
-P99 một chunk                45 giây
-Remote reply/ACK             35 giây
-Checkpoint/metadata update   20 giây
-Polling/scheduler delay      20 giây
-Safety margin                4 phút
+P99 chunk duration           45 seconds
+Remote reply/ACK             35 seconds
+Checkpoint/metadata update   20 seconds
+Polling/scheduler delay      20 seconds
+Safety margin                4 minutes
 ------------------------------------
-Drain budget                 6 phút
+Drain budget                 6 minutes
 Soft-stop threshold          05:54:00
 ```
 
-Các số trên là **giả định của ví dụ**, không phải benchmark Spring Batch. Nếu p99 chunk thực tế là 7 phút và cửa sổ drain 6 phút, cần giảm chunk duration, thêm khả năng hủy I/O có kiểm soát, hoặc bắt đầu dừng sớm hơn.
+These numbers are **illustrative assumptions**, not Spring Batch benchmarks. If real p99 chunk duration is 7 minutes while the drain budget is 6 minutes, shorten chunk duration, add bounded I/O cancellation, or trigger soft-stop earlier.
 
-## 4. JobOperator.stop trong Spring Batch 5.2
+## 4. `JobOperator.stop` in Spring Batch 5.2
 
 API:
 
@@ -110,85 +110,85 @@ boolean stop(long executionId)
                JobExecutionNotRunningException;
 ```
 
-`executionId` là **JobExecution ID**, không phải JobInstance ID, StepExecution ID hay tên job.
+`executionId` is the **`JobExecution` ID**, not `JobInstance` ID, `StepExecution` ID, or job name.
 
-Đặc điểm đã được nêu trong Javadoc Spring Batch 5.2:
+Characteristics documented in the Spring Batch 5.2 Javadoc:
 
-- `true` chỉ xác nhận **stop signal được gửi thành công**.
-- **Không** bảo đảm job đã ngừng hoặc mọi thread/worker đã kết thúc.
-- Cần **poll JobExecution status** để biết kết quả.
-- Nếu execution không tồn tại hoặc không chạy, API có thể ném exception tương ứng.
-- Tín hiệu chỉ có hiệu lực khi ứng dụng/worker còn có thể quan sát nó theo lifecycle hợp lệ.
+- `true` only confirms **the stop signal was successfully sent**.
+- Does **not** guarantee the job has stopped or that all threads/workers have finished.
+- You must **poll `JobExecution` status** to learn the outcome.
+- If the execution does not exist or is not running, the API throws the corresponding exception.
+- The signal only takes effect while the app/workers can observe it along a valid lifecycle path.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.batch.core.launch.JobOperator;
 
 boolean accepted = jobOperator.stop(9001L);
 if (accepted) {
-    // Đúng: ghi nhận STOP_REQUESTED.
-    // Sai: phát sự kiện JOB_STOPPED ngay tại đây.
+    // Right: record STOP_REQUESTED.
+    // Wrong: emit JOB_STOPPED immediately here.
 }
 ```
 
-Một control service có thể trả HTTP **202 Accepted** cho stop request; sau đó dashboard tiếp tục polling tới `STOPPED`. Đừng trả “200 OK, job đã dừng” chỉ vì boolean accepted.
+A control service can return HTTP **202 Accepted** for a stop request; dashboards then continue polling until `STOPPED`. Never return "200 OK, job stopped" solely from `accepted == true`.
 
-## 5. BatchStatus: STARTED → STOPPING → STOPPED
+## 5. `BatchStatus`: `STARTED` → `STOPPING` → `STOPPED`
 
 ```mermaid
 stateDiagram-v2
     [*] --> STARTING
     STARTING --> STARTED
     STARTED --> STOPPING: stop request
-    STOPPING --> STOPPED: framework đạt điểm dừng
-    STARTED --> COMPLETED: công việc kết thúc tự nhiên
-    STARTED --> FAILED: lỗi không phục hồi
-    STOPPING --> FAILED: lỗi trong lúc drain
-    STOPPED --> [*]: có thể restart nếu hợp lệ
-    COMPLETED --> [*]: không restart cùng instance
-    FAILED --> [*]: điều tra + restart nếu hợp lệ
+    STOPPING --> STOPPED: framework reaches stop point
+    STARTED --> COMPLETED: work finishes naturally
+    STARTED --> FAILED: unrecoverable error
+    STOPPING --> FAILED: error during drain
+    STOPPED --> [*]: restartable if valid
+    COMPLETED --> [*]: do not restart same instance
+    FAILED --> [*]: investigate + restart if valid
 ```
 
-Đây là **sơ đồ các luồng thường gặp**, không thể hiện tất cả internal transitions hoặc biến thể của job flow.
+This diagram shows **common flows** and does not depict every internal transition or job-flow variant.
 
-| Trạng thái | Ý nghĩa vận hành | Hành động |
+| Status | Operational Meaning | Action |
 | --- | --- | --- |
-| `STARTING` | JobExecution được tạo, đang khởi động | Theo dõi; phân loại nếu request stop tới rất sớm |
-| `STARTED` | Job được xem là đang thực thi | Có thể gửi stop nếu trong cửa sổ dừng |
-| `STOPPING` | Stop request đã được ghi nhận, còn công việc in-flight | Poll; đo thời gian drain, không start job trùng |
-| `STOPPED` | Framework đã hoàn tất dừng có kiểm soát | Kiểm tra checkpoint, output, eligibility để restart |
-| `COMPLETED` | Công việc hoàn tất theo flow | Quality gate và đối soát output |
-| `FAILED` | Execution thất bại | Điều tra lỗi, transaction outcome và restart |
-| `ABANDONED` | Bị đánh dấu không restart theo lifecycle thông thường | Không dùng để thay stop |
-| `UNKNOWN` | Trạng thái không đáng tin | Reconciliation/manual recovery |
+| `STARTING` | `JobExecution` created, starting up | Monitor; classify if stop arrives very early |
+| `STARTED` | Job considered actively executing | Can send stop if within stop window |
+| `STOPPING` | Stop request recorded, in-flight work remains | Poll; measure drain duration, do not start duplicate job |
+| `STOPPED` | Framework finished controlled stop | Verify checkpoints, outputs, and restart eligibility |
+| `COMPLETED` | Work finished workflow | Run quality gate and output reconciliation |
+| `FAILED` | Execution failed | Investigate error, transaction outcome, and restart |
+| `ABANDONED` | Marked non-restartable via normal lifecycle | Never use as a substitute for stop |
+| `UNKNOWN` | Unreliable status | Reconciliation / manual recovery |
 
-Trong tình huống stop và job hoàn tất tự nhiên cùng lúc, trạng thái cuối cùng có thể khác kỳ vọng của caller tại thời điểm stop. **Phải đọc metadata sau cùng**, không suy từ status cũ hay kết quả boolean.
+When a stop request races with natural job completion, the final status may differ from what the caller expected at stop time. **Always read final metadata** rather than inferring from an old status or the boolean return value.
 
-### Stop có thể phải đợi business method trả về
+### Stop May Have to Wait for Business Methods to Return
 
-Spring Batch không thể bảo đảm cưỡng chế dừng ngay lúc custom `Tasklet.execute` đang chạy trong logic người dùng hoặc khi writer bị block trong JDBC/HTTP. Framework chỉ có thể phản ứng đúng khi tiến trình trả về điểm điều khiển thích hợp; xem tài liệu [Advanced Metadata Usage — Stopping a Job](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html).
+Spring Batch cannot safely force an immediate stop while custom `Tasklet.execute` is inside user code or while a writer is blocked on JDBC/HTTP. The framework reacts properly once execution returns to an appropriate control point; see [Advanced Metadata Usage — Stopping a Job](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html).
 
-## 6. Safe point trong chunk-oriented Step
+## 6. Safe Points in a Chunk-Oriented Step
 
-Chunk step thường xử lý:
+A chunk step typically executes:
 
 ```text
 BEGIN chunk transaction
-    read đến commit interval
-    process từng item
+    read up to commit interval
+    process each item
     write chunk
-    cập nhật metadata/checkpoint phù hợp
+    update metadata/checkpoint accordingly
 COMMIT chunk transaction
 
-Framework quay về điểm điều khiển:
-    nếu có stop request → dừng, cập nhật trạng thái
-    nếu chưa có → tiếp tục chunk tiếp theo
+Framework returns to control point:
+    if stop requested → stop, update status
+    if not → proceed to next chunk
 ```
 
-Đây là **mô hình khái niệm**, không phải cam kết chính xác điểm kiểm tra trong tất cả implementations. Spring Batch có buffering và fault tolerance; transaction có thể rollback và replay nếu lỗi.
+This is a **conceptual model**, not a guarantee of exact check points across all implementations. Spring Batch includes buffering and fault tolerance; transactions can roll back and replay on errors.
 
-### Điều gì xảy ra nếu dừng khi đang write?
+### What Happens If Stop Arrives During Write?
 
 ```mermaid
 sequenceDiagram
@@ -200,52 +200,52 @@ sequenceDiagram
     W->>DB: write chunk
     S->>R: JobOperator.stop(executionId)
     R-->>S: stop accepted
-    Note over W: Chunk vẫn có thể đang thực thi
-    W->>DB: COMMIT hoặc ROLLBACK theo kết quả thật
-    W->>R: Framework nhận diện stop signal/checkpoint
-    W->>R: STOPPED khi lifecycle hoàn tất
+    Note over W: Chunk may still be executing
+    W->>DB: COMMIT or ROLLBACK per actual outcome
+    W->>R: Framework observes stop signal/checkpoint
+    W->>R: STOPPED once lifecycle completes
     S->>R: Poll JobExecution status
     R-->>S: STOPPED
 ```
 
-- Một chunk đã commit trước lúc dừng không bị tự động undo.
-- Chunk đang chạy có thể hoàn tất hoặc rollback theo điều kiện transaction; không được hứa “mọi write tại thời điểm stop đều bị rollback”.
-- Chunk cuối đang chờ external API có thể mất nhiều giây/phút nếu không có timeout.
-- `ItemStream` checkpoint phục vụ restart cần gắn với **phần dữ liệu đã commit**.
-- Nếu reader là shared mutable singleton không thread-safe, graceful stop không sửa được checkpoint race.
-- Nếu writer dùng `REQUIRES_NEW` hoặc HTTP side effect ngoài chunk TX, rollback chunk không bảo đảm hoàn tác output.
+- A chunk committed before the stop signal is never automatically undone.
+- An in-flight chunk may commit or roll back depending on transaction conditions; never promise "all writes at stop time are rolled back".
+- A final chunk waiting on an external API can take seconds or minutes if timeouts are missing.
+- `ItemStream` checkpoints for restart must correspond to **committed data**.
+- If a reader is a non-thread-safe shared mutable singleton, graceful stop will not fix checkpoint races.
+- If a writer uses `REQUIRES_NEW` or external HTTP side effects outside the chunk TX, rolling back the chunk does not guarantee output rollback.
 
-**Thiết kế tốt:** Chunk đủ nhỏ để thời gian cuối chunk được đo và bounded, writer idempotent, transaction manager đúng datasource, và stop có đủ ngân sách để step về điểm an toàn.
+**Good design:** Chunks small enough that tail chunk duration is measured and bounded, idempotent writers, transaction managers bound to the right datasource, and sufficient stop budget for the step to reach a safe point.
 
-## 7. Tuning chunk size để phản ứng dừng
+## 7. Tuning Chunk Size for Stop Responsiveness
 
-Một lựa chọn chunk size cần cân bằng:
+Choosing a chunk size balances competing trade-offs:
 
-| Chunk size | Ưu điểm | Rủi ro cho graceful stop |
+| Chunk Size | Benefit | Risk for Graceful Stop |
 | --- | --- | --- |
-| 20–50 items | Thường quay về điểm điều khiển nhanh | Overhead transaction/commit cao |
-| 100–500 items | Cân bằng cho nhiều workload | Cần đo p99 writer latency |
-| 2.000+ items | Giảm overhead nếu writer bulk hiệu quả | Chunk có thể giữ TX/lock lâu, khó dừng đúng hạn |
-| Dynamic chunk policy | Có thể thích nghi với workload | Phải test checkpoint/correctness khi đổi policy |
+| 20–50 items | Typically reaches control point fast | Higher transaction/commit overhead |
+| 100–500 items | Balanced for many workloads | Must measure p99 writer latency |
+| 2,000+ items | Lower overhead if writer bulk-writes efficiently | Chunk can hold TX/locks long, making timely stop harder |
+| Dynamic chunk policy | Adapts to workload | Must test checkpoints/correctness under policy shifts |
 
-Đây không phải khuyến nghị chunk size mặc định cho mọi hệ thống. Số item không dự báo chính xác thời gian vì item có kích thước/chi phí xử lý khác nhau. Với file lớn hoặc API đa dạng, một chunk có 20 items vẫn có thể bị block 10 phút.
+This is not a universal chunk-size recommendation. Item count alone does not predict duration because item sizes and processing costs vary. With large files or heterogeneous APIs, a 20-item chunk can still block for 10 minutes.
 
-### Nên đo những gì?
+### What Should You Measure?
 
 - `chunk_duration_seconds` p50/p95/p99.
-- `read/process/write` latency.
-- DB lock wait và connection pending.
-- Số chunks đang hoạt động tại soft-stop threshold.
+- `read/process/write` latencies.
+- DB lock waits and pending connection waits.
+- Active chunk count at the soft-stop threshold.
 - `stop_requested_at → stopped_at`.
-- Timeout/rollback/retry count.
-- Remote request in-flight/reply latency.
-- Thời gian cập nhật metadata `JobRepository`.
+- Timeout/rollback/retry counts.
+- In-flight remote request/reply latency.
+- `JobRepository` metadata update latency.
 
-**Đừng chỉ lấy average chunk duration nhân số workers.** Khi draining, thời gian thường bị quyết định bởi **chunk chậm nhất đang chạy** và những request không hủy được.
+**Never multiply average chunk duration by worker count.** When draining, duration is usually dictated by **the slowest in-flight chunk** and non-cancellable requests.
 
-## 8. Poll trạng thái qua JobExplorer, không parse summary String
+## 8. Polling Status via `JobExplorer` Instead of Parsing Summary Strings
 
-`JobOperator.getSummary(executionId)` hữu ích cho CLI, nhưng trả chuỗi mô tả. API machine-readable nên dùng `JobExplorer`:
+`JobOperator.getSummary(executionId)` is handy for CLIs, but returns a descriptive string. Machine-readable APIs should use `JobExplorer`:
 
 ```java
 package com.example.batch.scheduling;
@@ -287,15 +287,15 @@ public class BatchExecutionStatusReader {
 }
 ```
 
-Đây là **snapshot metadata**, không chứng minh mọi remote worker thực tế đã dừng. Với broker và phân tán, thêm worker heartbeat/lease, in-flight counts, output transaction confirmation và correlation.
+This is a **metadata snapshot** and does not prove every remote worker has actually stopped. In brokered/distributed setups, add worker heartbeats/leases, in-flight counters, output transaction confirmation, and correlation.
 
-### Polling interval
+### Polling Interval
 
-Nếu cần dừng trước 06:00, có thể poll `JobExplorer` mỗi 5–15 giây trong quá trình STOPPING, tùy SLO và DB capacity. Không đưa mỗi dashboard instance vào loop 100 ms trên JDBC JobRepository khi có hàng nghìn partitions.
+If you need to stop before 06:00, polling `JobExplorer` every 5–15 seconds during `STOPPING` is typical depending on SLOs and DB capacity. Do not put every dashboard instance in a 100 ms loop against JDBC `JobRepository` across thousands of partitions.
 
-## 9. DeadlineStopService: Gửi stop một lần theo soft threshold
+## 9. `DeadlineStopService`: Issuing Stop Once at the Soft Threshold
 
-Ví dụ Java 17 tập trung vào **ra quyết định**, không dùng `Thread.sleep` chặn scheduler.
+Java 17 example focused on **decision making**, without blocking schedulers via `Thread.sleep`.
 
 ```java
 package com.example.batch.scheduling;
@@ -364,29 +364,29 @@ public class DeadlineStopService {
                     ? Decision.REQUESTED
                     : Decision.REQUEST_NOT_ACCEPTED;
         } catch (JobExecutionNotRunningException ex) {
-            // Có thể race với việc job vừa kết thúc.
-            // Caller nên đọc lại trạng thái.
+            // May race with job finishing naturally.
+            // Caller should re-read status.
             return Decision.CONCURRENT_STATE_CHANGE;
         }
     }
 }
 ```
 
-Các giả định/giới hạn:
+Assumptions and limitations:
 
-1. Cần một bean `Clock` được tạo rõ ràng, ví dụ `Clock.systemUTC()`. Dùng `Instant` để so mốc thời gian, tránh nhầm timezone local.
-2. `softStopAt` phải được lấy từ **durable job control record** hoặc luật scheduling đáng tin cậy, **không tạo ngẫu nhiên lại trên mỗi lần poll**.
-3. Code cố ý chỉ gọi `stop` khi status đang `STARTED`; khi `STARTING`, cần policy riêng (đợi rồi kiểm tra lại, hoặc điều phối launch theo ngưỡng).
-4. Nếu có hai scheduler cùng gửi stop, một caller có thể nhận trạng thái đã dừng hoặc exception vì race. Không coi đó là lý do tự khởi tạo execution mới.
-5. `Decision.REQUESTED` chỉ nghĩa tín hiệu được chấp nhận. **Không** có `Decision.STOPPED` trong hàm này; muốn biết đã dừng phải gọi `JobExplorer` lần nữa.
-6. Các lỗi DB/metadata khác vẫn được ném cho tầng orchestration để alert/retry có kiểm soát. Không nuốt mọi exception rồi trả `TOO_EARLY` hoặc `TERMINAL`.
-7. Hạn chót vận hành **không** được mã hóa cứng vào StepExecution; control service phải biết kỳ lịch/manifest mà execution thuộc về.
+1. Requires an explicit `Clock` bean, e.g., `Clock.systemUTC()`. Use `Instant` for comparisons to avoid local timezone bugs.
+2. `softStopAt` must come from a **durable job control record** or reliable schedule rule—**never recomputed arbitrarily on every poll**.
+3. The code intentionally calls `stop` only when status is `STARTED`; for `STARTING`, define an explicit policy (wait and recheck, or gate launch near the threshold).
+4. If two schedulers send stop concurrently, one caller may receive a stopped status or race exception. Never treat that as a reason to start a new execution.
+5. `Decision.REQUESTED` only means the signal was accepted. There is **no** `Decision.STOPPED` in this method; call `JobExplorer` again to confirm stop completion.
+6. DB/metadata errors propagate to the orchestration layer for alerting/bounded retries. Never swallow exceptions and return `TOO_EARLY` or `TERMINAL`.
+7. Operational deadlines must **not** be hardcoded inside `StepExecution`; the control service must know which schedule period/manifest the execution belongs to.
 
-## 10. Tích hợp scheduler với durable control table
+## 10. Integrating the Scheduler with a Durable Control Table
 
-Không bắt đầu bằng một cron callback giữ bản đồ job IDs trong `HashMap`, vì khi application restart, toàn bộ thông tin lịch dừng sẽ mất.
+Do not store job stop schedules in an in-memory `HashMap`, because an application restart wipes every stop deadline.
 
-Bảng control minh họa:
+Illustrative control table:
 
 ```sql
 CREATE TABLE batch_runtime_window (
@@ -406,33 +406,33 @@ Workflow:
 
 ```text
 Job launch:
-    tạo JobExecution + control window record theo transaction/protocol phù hợp
-    persist softStopAt và hardDeadlineAt
+    create JobExecution + control window record via appropriate transaction/protocol
+    persist softStopAt and hardDeadlineAt
 
 Periodic control loop:
-    đọc control windows chưa kết thúc
-    nếu now >= softStopAt:
-        gửi stop qua JobOperator nếu cần
-        lưu stopRequestedAt/audit
-    nếu status STOPPING:
-        poll JobExplorer, kiểm tra worker/in-flight
-    nếu STOPPED:
-        lưu stoppedObservedAt và close window
-    nếu now >= hardDeadlineAt mà chưa chứng minh đã dừng:
-        alert/escalation, không báo STOPPED giả
+    read open control windows
+    if now >= softStopAt:
+        send stop via JobOperator if needed
+        persist stopRequestedAt/audit
+    if status STOPPING:
+        poll JobExplorer, check workers/in-flight work
+    if STOPPED:
+        persist stoppedObservedAt and close window
+    if now >= hardDeadlineAt without proof of stop:
+        alert/escalate, never forge STOPPED
 ```
 
-**Rủi ro lúc launch:** JobExecution có thể được tạo xong nhưng control record chưa được lưu nếu hai hệ không commit nguyên tử. Phải có reconciliation job/control scan để tìm execution thiếu window hoặc record tham chiếu execution không tồn tại.
+**Launch-time risk:** `JobExecution` might be created while the control record fails to save if the two writes are not atomic. Maintain a reconciliation scan to find executions missing control windows or control rows pointing to nonexistent executions.
 
-Nếu có nhiều control pods, nên có leader/lease/row claim tại control table, nhưng **không** dùng `SELECT pending → UPDATE pending` thiếu điều kiện nguyên tử. Để JobRepository và control record phản ánh đúng, phải kiểm tra race giữa stop request, completion tự nhiên và job restart.
+With multiple control pods, use leader election, leases, or atomic row claims on the control table—**never** `SELECT pending → UPDATE pending` without atomic conditions. To keep `JobRepository` and control records accurate, test races among stop requests, natural completion, and job restarts.
 
-### Khi scheduler bị downtime qua mốc soft-stop
+### When the Scheduler Is Down Past the Soft-Stop Threshold
 
-Nếu control service tắt từ 05:50 đến 05:58, nó phải quét các windows **đã quá `soft_stop_at`** sau khi lên lại, gửi stop ngay nếu job còn chạy và đánh dấu nguy cơ trễ. Không đợi cron 05:54 của ngày hôm sau.
+If the control service is down from 05:50 to 05:58, upon recovery it must scan windows **already past `soft_stop_at`**, issue stop immediately if the job is still running, and flag delay risk. Never wait until 05:54 the next day.
 
-## 11. Mốc thời gian: Business timezone khác clock của server
+## 11. Timestamps: Business Timezone vs. Server Clock
 
-Nếu doanh nghiệp yêu cầu “job dừng trước 06:00 theo giờ Việt Nam”, lưu `hardDeadlineAt` dưới dạng `Instant`/`TIMESTAMPTZ` sau khi quy đổi từ business timezone.
+If the business requires "job stops before 06:00 Vietnam time", store `hardDeadlineAt` as an `Instant`/`TIMESTAMPTZ` converted from the business timezone.
 
 ```java
 import java.time.Instant;
@@ -452,17 +452,17 @@ Instant hardDeadlineAt = localDeadline.toInstant();
 Instant softStopAt = hardDeadlineAt.minusSeconds(6 * 60);
 ```
 
-- Không dùng `LocalDateTime.now()` trên các JVM có timezone mặc định khác nhau.
-- Với khu vực có DST, một local time có thể không tồn tại hoặc xảy ra hai lần; quy tắc scheduler phải xử lý `ZoneRules` tương ứng.
-- Đồng hồ của host có thể lệch; dùng NTP/clock monitoring và log thời gian nguồn. Với nhiều pods, lấy threshold từ control record chung.
-- `softStopAt` không nên tính lại từ “thời điểm job bắt đầu + 5 giờ” nếu SLA thực tế dựa trên **cửa sổ cố định của ngày**.
-- Hạn chế dùng `JobParameters` để chứa dữ liệu điều khiển thay đổi liên tục; JobParameters identifying/non-identifying phải có semantics rõ. Có thể lưu window ID rồi tra control record.
+- Never use `LocalDateTime.now()` across JVMs with differing default timezones.
+- In DST-observing regions, a local time can be skipped or occur twice; scheduler rules must handle `ZoneRules` accordingly.
+- Host clocks can drift; use NTP, clock drift monitoring, and structured time logging. Across multiple pods, read thresholds from the shared control record.
+- `softStopAt` should not be computed dynamically as "job start time + 5 hours" if the real SLA is anchored to **a fixed daily window**.
+- Avoid stuffing constantly changing control fields into `JobParameters`; keep identifying/non-identifying semantics crisp. Store a window ID and look up the control record instead.
 
-## 12. StoppableTasklet: Hợp tác với stop request bên trong code dài
+## 12. `StoppableTasklet`: Cooperating with Stop Requests Inside Long Code
 
-Với custom tasklet có vòng lặp dài, Spring Batch 5.2 cung cấp `StoppableTasklet`. Theo [Javadoc StoppableTasklet 5.2](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/step/tasklet/StoppableTasklet.html), `JobOperator.stop(...)` **cố gắng** gọi `StoppableTasklet.stop()` khi tasklet đang chạy; cuộc gọi đến `stop()` diễn ra **trên thread khác** với `Tasklet.execute(...)`. Vì vậy cần thread safety và memory visibility.
+For custom tasklets with long loops, Spring Batch 5.2 provides `StoppableTasklet`. Per the [StoppableTasklet 5.2 Javadoc](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/step/tasklet/StoppableTasklet.html), `JobOperator.stop(...)` **attempts** to invoke `StoppableTasklet.stop()` while the tasklet is running; `stop()` is called **on a different thread** from `Tasklet.execute(...)`. Thread safety and memory visibility are therefore mandatory.
 
-Mẫu implementation:
+Implementation pattern:
 
 ```java
 package com.example.batch.scheduling;
@@ -488,7 +488,7 @@ public final class CooperativeImportTasklet
 
     @Override
     public void stop() {
-        // Được framework gọi từ thread khác khi có stop signal.
+        // Called by the framework from another thread when stop is signaled.
         stopRequested.set(true);
     }
 
@@ -502,8 +502,8 @@ public final class CooperativeImportTasklet
             return RepeatStatus.FINISHED;
         }
 
-        // Mỗi lần execute phải làm một đơn vị công việc bounded.
-        // TaskletStep quản lý transaction theo cấu hình step.
+        // Each execute call must perform one bounded unit of work.
+        // TaskletStep manages transactions per step configuration.
         boolean processed = work.processOneUnit();
 
         if (stopRequested.get()) {
@@ -517,29 +517,28 @@ public final class CooperativeImportTasklet
     }
 
     public interface BoundedWorkUnitService {
-        // true nếu vừa xử lý một unit; false nếu hết input.
+        // true if one unit was processed; false if input is exhausted.
         boolean processOneUnit() throws Exception;
     }
 }
 ```
 
-**Điểm cần kiểm chứng khi dùng mẫu này:**
+**Points to verify when using this pattern:**
 
-1. `AtomicBoolean` bảo đảm `stop()` từ thread khác được `execute()` nhìn thấy. Dùng boolean không đồng bộ có thể gây memory visibility issue.
-2. `setTerminateOnly()` phát tín hiệu muốn thoát cho môi trường step; code không tự `setStatus(COMPLETED)` hoặc `setStatus(STOPPED)`.
-3. Đơn vị `processOneUnit()` phải **bounded**. Nếu nó block 30 phút, AtomicBoolean không cứu được deadline.
-4. Phải cấu hình TaskletStep, transaction manager và Step/Job bean đúng phiên bản; skeleton không tự có durable checkpoint/reader.
-5. `StoppableTasklet` không bảo đảm kill external process hoặc hủy một JDBC/HTTP call đang chờ. Phải cấu hình timeout/cancellation riêng.
-6. Nếu `stopRequested` bị giữ trên singleton bean qua nhiều JobExecutions, lần chạy sau có thể đọc lại `true`. Mỗi execution cần instance/state đúng scope hoặc reset có kiểm soát. Không dùng shared mutable flag cho nhiều jobs.
-7. Gọi `RepeatStatus.FINISHED` mà **không** báo termination có thể làm tasklet được coi đã hoàn thành tự nhiên; mẫu dùng `setTerminateOnly()` để truyền rõ ý định ngắt.
-8. Không tự chạy `StoppableTasklet.stop()` ở bất kỳ thread nào rồi suy nó tương đương `JobOperator.stop` — framework còn cần cập nhật metadata/lifecycle.
+1. `AtomicBoolean` guarantees `stop()` from another thread is visible to `execute()`. A plain un-synchronized `boolean` risks memory-visibility bugs.
+2. `setTerminateOnly()` signals the step environment to halt; your code must not manually `setStatus(COMPLETED)` or `setStatus(STOPPED)`.
+3. Each `processOneUnit()` call must be **bounded**. If it blocks for 30 minutes, `AtomicBoolean` cannot save the deadline.
+4. Configure `TaskletStep`, transaction manager, and Step/Job beans properly for your version; this skeleton does not include durable checkpoints or readers.
+5. `StoppableTasklet` does not kill external processes or cancel blocking JDBC/HTTP calls. Configure timeouts and cancellation independently.
+6. If `stopRequested` lives on a singleton bean shared across `JobExecution`s, the next run could see `true`. Use proper scope/per-execution state or controlled resets—never share mutable flags across jobs.
+7. Returning `RepeatStatus.FINISHED` **without** signaling termination can make the tasklet look naturally completed; this pattern calls `setTerminateOnly()` to explicitly communicate interruption.
+8. Never call `StoppableTasklet.stop()` directly from arbitrary threads assuming it equals `JobOperator.stop`—the framework still needs to update metadata and lifecycle state.
 
+## 13. Scheduled Control Loop: Never Block Scheduler Threads Waiting
 
-## 13. Scheduled control loop: Đừng chặn thread scheduler để đợi
+An application can use Spring scheduling to inspect open windows. The scheduler **issues requests and records observations**; it does not sit in a `while` loop calling `Thread.sleep` until every worker stops.
 
-Một ứng dụng có thể dùng Spring scheduling để kiểm tra các windows chưa kết thúc. Scheduler **phát yêu cầu và lưu quan sát**, không ngồi trong một vòng `while` gọi `Thread.sleep` cho đến khi mọi worker dừng.
-
-Skeleton ứng dụng:
+Application skeleton:
 
 ```java
 package com.example.batch.scheduling;
@@ -594,7 +593,7 @@ public class DeadlineWindowMonitor {
                             != org.springframework.batch.core.BatchStatus.COMPLETED) {
                     windows.alertDeadlineRisk(
                             window.windowId(), snapshot.status().name());
-                    // Escalate, KHÔNG tự ghi status=STOPPED.
+                    // Escalate; NEVER force status=STOPPED.
                 }
 
                 var decision = stopper.requestStopIfDue(
@@ -603,7 +602,7 @@ public class DeadlineWindowMonitor {
                         window.windowId(), decision.name(), now);
 
             } catch (Exception ex) {
-                // Một record lỗi không nên che mất tất cả windows.
+                // One failing record must not hide all other windows.
                 log.error("Deadline control failed for window={}",
                         window.windowId(), ex);
                 windows.alertControlFailure(
@@ -628,52 +627,52 @@ public class DeadlineWindowMonitor {
 }
 ```
 
-**Đây là ví dụ ghép nối, không phải production-ready controller:**
+**This is a wiring illustration, not a production-ready controller:**
 
-- `WindowStore` là interface minh họa, phải có implementation lưu bền vững và **atomic update/lease** khi nhiều control pods cùng chạy.
-- Cần `@EnableScheduling` nếu ứng dụng chưa bật scheduling; `Clock` phải là bean phù hợp.
-- Logic record trạng thái phải nhận cả `FAILED`/`ABANDONED`/`UNKNOWN`, không quét mãi mà không đóng hoặc escalation. Mẫu trên giữ nhiệm vụ này cho implementation/control workflow thực.
-- Không tạo alert mới mỗi 15 giây cho cùng sự cố; có dedup/cooldown.
-- Mỗi controller gọi API có thể race với worker vừa hoàn thành; đọc lại trạng thái sau mọi `CONCURRENT_STATE_CHANGE`.
-- Dùng JobExecution ID của **đúng instance đang vận hành**, không dừng nhầm job cùng tên thuộc businessDate khác.
-- Hệ có nhiều nghìn windows cần paging/lock và batching; `findOpenWindows()` không nên scan toàn bảng vô hạn.
-- Việc gọi `stop()` xong nhưng ghi `recordDecision` thất bại sẽ dẫn đến khả năng phát lại stop request. Controller phải **idempotent** trước tình huống này.
+- `WindowStore` is an illustrative interface requiring a persistent implementation with **atomic updates/leases** when multiple control pods run.
+- Add `@EnableScheduling` if scheduling is not enabled yet; `Clock` must be a valid bean.
+- Status tracking must also close or escalate `FAILED`/`ABANDONED`/`UNKNOWN` executions instead of scanning them forever. Real control workflows must handle those terminal states.
+- Do not fire a fresh alert every 15 seconds for the same incident; implement deduplication/cooldowns.
+- Every API call can race with a worker completing; re-read status on any `CONCURRENT_STATE_CHANGE`.
+- Target the `JobExecution` ID of **the exact active run**, never accidentally stopping a same-named job for another `businessDate`.
+- Systems with thousands of windows need paging/locking/batching; `findOpenWindows()` must never perform an unbounded full-table scan.
+- Calling `stop()` successfully followed by a failure in `recordDecision` can re-issue stop requests. The controller must be **idempotent** under that failure.
 
-Một endpoint vận hành cũng có thể gọi `DeadlineStopService` bằng quyền quản trị, nhưng vẫn phải audit reason, requester, window ID, JobExecution ID và kết quả cuối được quan sát.
+An administrative endpoint can also invoke `DeadlineStopService`, provided it audits reason, requester, window ID, `JobExecution` ID, and final observed outcome.
 
-## 14. Network, JDBC và external process: Timeout phải bounded
+## 14. Network, JDBC, and External Processes: Timeouts Must Be Bounded
 
-Spring Batch không thể nhận biết stop khi một đoạn code vẫn bị block bên trong:
+Spring Batch cannot observe a stop signal while code remains blocked inside:
 
-- HTTP client chờ response không timeout;
-- JDBC query chờ lock/connection vô hạn;
-- subprocess không dừng sau SIGTERM hoặc stdio pipe bị block;
-- NFS/object storage read bị treo;
-- consumer chờ message lâu mà không kiểm tra điều kiện stop.
+- HTTP clients waiting on responses without timeouts;
+- JDBC queries waiting indefinitely on locks or connections;
+- subprocesses ignoring `SIGTERM` or blocking on stdio pipes;
+- hung NFS/object-storage reads;
+- queue consumers waiting long periods without checking stop flags.
 
-### Timeout ở các tầng
+### Timeouts Across Layers
 
-| Tầng | Cấu hình hoặc bảo vệ | Tác dụng |
+| Layer | Configuration or Safeguard | Effect |
 | --- | --- | --- |
-| HTTP connect | Connection timeout | Không treo vô hạn khi thiết lập kết nối |
-| HTTP request/read | Request timeout và cancellation protocol | Giảm thời gian worker giữ request |
-| JDBC pool | Connection acquisition timeout | Không chờ connection vô hạn |
-| JDBC query | `Statement.setQueryTimeout` / driver setting / DB statement timeout | Bounded query, kiểm tra transaction state |
-| DB lock | Lock timeout theo database | Tránh giữ transaction chờ khóa quá lâu |
-| Transaction | Timeout do PlatformTransactionManager hỗ trợ | Giới hạn thời gian transaction, **không tự bảo đảm I/O được interrupt tức thì** |
-| Queue consumer | Receive timeout/poll interval | Có cơ hội kiểm tra stop/drain |
-| External command | Process timeout, graceful termination và kill policy sau escalation | Không treo vô hạn vì child process |
+| HTTP connect | Connection timeout | Prevents infinite hang during TCP/TLS handshake |
+| HTTP request/read | Request timeout and cancellation protocol | Limits how long a worker stays blocked on a call |
+| JDBC pool | Connection acquisition timeout | Prevents waiting forever for a pooled connection |
+| JDBC query | `Statement.setQueryTimeout` / driver setting / DB statement timeout | Bounds query runtime; inspect transaction state afterward |
+| DB lock | Database lock timeout | Avoids holding transactions waiting on locks too long |
+| Transaction | Timeout supported by `PlatformTransactionManager` | Caps transaction duration; **does not guarantee immediate I/O interrupt** |
+| Queue consumer | Receive timeout / poll interval | Gives opportunities to check stop/drain state |
+| External command | Process timeout, graceful termination, kill policy after escalation | Prevents hanging forever on a child process |
 
-**Timeout không phải bằng chứng side effect chưa xảy ra.** Một HTTP POST payment có thể đã commit ở server, chỉ response mất. Khi dừng/restart, bắt buộc có stable idempotency key/status lookup/reconciliation. Không hủy request rồi lập tức gửi lại POST với ID mới.
+**A timeout is not proof that side effects did not occur.** An HTTP payment POST may have committed on the server while only the response was lost. On stop/restart, require stable idempotency keys, status lookups, and reconciliation. Never cancel and immediately resend a POST with a new ID.
 
-### Một ví dụ Java HttpClient
+### Java `HttpClient` Example
 
 ```java
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.time.Duration;
 
-// Ví dụ fragment dùng cho một GET read-only.
+// Illustrative fragment for a read-only GET.
 HttpClient client = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(2))
         .build();
@@ -686,63 +685,63 @@ HttpRequest request = HttpRequest.newBuilder()
         .build();
 ```
 
-`rates.example.invalid` là placeholder, không gọi mạng thật. Timeout 2/3 giây chỉ là minh họa. Với nhiều workers và SLA dừng, cần tối ưu đồng thời request timeout, retryLimit, backoff, circuit breaker và tổng deadline.
+`rates.example.invalid` is a placeholder, not a real network call. The 2/3-second timeouts are illustrative. With multiple workers and stop SLAs, tune request timeouts, `retryLimit`, backoff, circuit breakers, and overall deadlines together.
 
-### Tránh giữ chunk transaction khi ngủ backoff
+### Avoid Holding Chunk Transactions Open During Backoff Sleeps
 
-Nếu processor đang chờ HTTP dài trong khi chunk transaction đã mở, connection/lock có thể bị giữ lâu. Backoff trong cùng transaction còn làm tăng thời gian chiếm tài nguyên. Cần đối chiếu transaction boundary thực tế và cân nhắc:
+If a processor waits on slow HTTP calls while a chunk transaction is already open, DB connections and locks stay pinned. Sleeping for backoff inside that transaction extends resource holding even further. Review real transaction boundaries and consider:
 
-- Enrichment GET qua snapshot/cached data trước giai đoạn ghi.
-- Tách external side effect thành outbox.
-- Retry hữu hạn, backoff có jitter và deadline.
-- Giảm số worker concurrent khi downstream quá tải.
+- Performing GET enrichment against snapshots/caches before the write phase.
+- Moving external side effects into an outbox.
+- Bounded retries with jittered backoff and deadlines.
+- Lowering concurrent workers when downstream is overloaded.
 
-## 15. Graceful stop trong multi-threaded step
+## 15. Graceful Stop in a Multi-Threaded Step
 
-Với `TaskExecutor`, nhiều chunks của **một `StepExecution`** có thể chạy đồng thời. Stop request ở cấp `JobExecution` không khiến tất cả worker threads biến mất ngay.
+With a `TaskExecutor`, multiple chunks of **one `StepExecution`** run concurrently. A `JobExecution`-level stop request does not make all worker threads vanish immediately.
 
 ```mermaid
 flowchart LR
     OP["JobOperator.stop(executionId)"] --> META[("JobRepository STOPPING")]
     META --> EX["TaskExecutor / multi-threaded Step"]
-    EX --> A["Thread A: chunk đã COMMIT"]
-    EX --> B["Thread B: JDBC write đang chạy"]
+    EX --> A["Thread A: chunk COMMITTED"]
+    EX --> B["Thread B: JDBC write running"]
     EX --> C["Thread C: HTTP lookup"]
-    EX --> D["Thread D: queue task chưa bắt đầu"]
-    B --> FIN["Đến safe point"]
+    EX --> D["Thread D: queued task not started"]
+    B --> FIN["Reaches safe point"]
     C --> FIN
     D --> FIN
-    FIN --> STOPPED["Framework cập nhật STOPPED<br/>sau khi vòng đời kết thúc"]
+    FIN --> STOPPED["Framework writes STOPPED<br/>after lifecycle ends"]
 ```
 
-Những điểm cần kiểm tra:
+Items to verify:
 
-1. **In-flight chunks:** Các chunk đang xử lý có thể commit/rollback trước khi dừng. Không kỳ vọng tất cả rollback.
-2. **Pending tasks:** Executor queue có thể chứa công việc chưa bắt đầu; quy tắc không tiếp tục nhận task sau soft-stop phải được xác minh.
-3. **Reader thread safety:** Một step-scoped reader không tự thành per-thread reader trong multi-threaded step; checkpoint phải đúng khi xử lý out-of-order.
-4. **Writer thread safety:** Không dùng mutable shared buffer không khóa đúng.
-5. **Shared StepExecution:** Có thể nhiều chunks cùng cập nhật counters/context; dùng hạ tầng Batch và extension point đúng, không tự ghi metadata từ thread khác.
-6. **Stop latency:** Thường bị giới hạn bởi tail latency của chunk chậm nhất hoặc I/O bị block.
-7. **Pool sizing:** DB pool ít hơn worker concurrency làm stop chậm vì chờ connection; phải đo pool pending.
+1. **In-flight chunks:** Currently active chunks may commit or roll back before stopping. Never expect all of them to roll back.
+2. **Pending tasks:** Executor queues may hold unstarted tasks; verify that no new tasks are accepted after soft-stop.
+3. **Reader thread safety:** A step-scoped reader is not automatically per-thread in a multi-threaded step; checkpoints must remain valid under out-of-order execution.
+4. **Writer thread safety:** Never use unsynchronized shared mutable buffers.
+5. **Shared `StepExecution`:** Multiple chunks may update counters/context; rely on Batch infrastructure and proper extension points rather than mutating metadata from background threads.
+6. **Stop latency:** Usually bounded by the tail latency of the slowest chunk or blocked I/O call.
+7. **Pool sizing:** A DB pool smaller than worker concurrency slows stopping due to connection waits; monitor pending connections.
 
-Nếu cần checkpoint độc lập theo dải dữ liệu và stop theo worker rõ ràng hơn, cân nhắc **partitioning** thay vì tăng worker count của một step có shared reader/context.
+If you need independent range checkpoints and cleaner per-worker stopping, consider **partitioning** instead of scaling threads on a single step with shared reader/context.
 
-## 16. Parallel steps và partitioning: Một job, nhiều giao dịch độc lập
+## 16. Parallel Steps and Partitioning: One Job, Many Independent Transactions
 
-### Parallel flows
+### Parallel Flows
 
-Một job có `split()` cho nhiều steps chạy đồng thời. Mỗi step/flow có transaction và trạng thái riêng. Khi yêu cầu stop:
+A job uses `split()` to run multiple steps concurrently. Each step/flow has its own transactions and state. When stop is requested:
 
-- Flow A có thể đã `COMPLETED`.
-- Flow B có thể đang commit chunk.
-- Flow C có thể đang retry database deadlock.
-- Job tổng hợp trạng thái cuối theo flow lifecycle, không phải bằng cách rollback mọi flow đã hoàn thành.
+- Flow A may already be `COMPLETED`.
+- Flow B may be committing a chunk.
+- Flow C may be retrying a database deadlock.
+- The job aggregates final status along flow lifecycles—not by rolling back already-finished flows.
 
-**Không** tự set `JobExecution.status=STOPPED` từ một listener của flow A khi các flow khác còn chạy.
+**Never** manually set `JobExecution.status=STOPPED` from a listener in Flow A while other flows are still running.
 
-### Local partitioning
+### Local Partitioning
 
-Manager chia dữ liệu thành partitions. Mỗi worker partition có **StepExecution và ExecutionContext riêng**.
+The manager splits data into partitions. Each worker partition owns **its own `StepExecution` and `ExecutionContext`**.
 
 ```text
 fileManager
@@ -752,23 +751,23 @@ fileManager
     fileWorker:partition0003 → COMPLETED
 ```
 
-Khi stop được yêu cầu, manager/handler cần quan sát các workers và tổng hợp kết quả. Những partitions đã commit không bị undo chỉ vì một partition khác chưa tới checkpoint.
+When stop is requested, the manager/handler monitors workers and aggregates outcomes. Already-committed partitions are not undone simply because another partition has not reached its checkpoint yet.
 
-- Partition name/file range phải ổn định qua restart.
-- Không đổi `gridSize` rồi tái gán checkpoint cũ sang dải dữ liệu mới.
-- Một worker có thể cần dừng giữa file; `FlatFileItemReader`, `ItemStream` và `ExecutionContext` phải lưu đúng offset.
-- Writer phải idempotent vì worker có thể replay một số item sau stop/restart.
-- `DefaultStepExecutionAggregator` có thể tổng hợp counters của workers lên manager; dashboard không được cộng cả manager và workers thành hai lần throughput.
+- Partition names and file ranges must remain stable across restarts.
+- Never change `gridSize` and reassign old checkpoints onto different data ranges.
+- A worker may need to stop mid-file; `FlatFileItemReader`, `ItemStream`, and `ExecutionContext` must persist exact offsets.
+- Writers must be idempotent because workers may replay some items after stop/restart.
+- `DefaultStepExecutionAggregator` aggregates worker counters onto the manager; dashboards must not sum both manager and workers to double-count throughput.
 
-### Remote partitioning
+### Remote Partitioning
 
-Manager gửi quyền thực thi partition sang JVM khác. `JobOperator.stop(...)` ở manager **không tự kill process remote** và không thay thế cơ chế heartbeat/lease/worker cancellation.
+The manager dispatches partition executions to other JVMs. `JobOperator.stop(...)` on the manager **does not kill remote processes** and does not replace heartbeats, leases, or worker cancellation.
 
-Nếu remote worker chưa nhận tín hiệu stop, nó có thể tiếp tục ghi output sau soft-stop. Cần protocol **drain/stop** ở worker, quyền sở hữu partition, fencing và telemetry xác nhận không còn in-flight business effects.
+If a remote worker misses the stop signal, it can keep writing outputs past the soft-stop. Implement a worker **drain/stop** protocol, partition ownership, fencing, and telemetry confirming zero in-flight business effects remain.
 
-## 17. Remote chunking: Stop phải xét cả queue, reply và ACK
+## 17. Remote Chunking: Stop Must Account for Queues, Replies, and ACKs
 
-Remote chunking có manager đọc/chia chunks, phát `ChunkRequest` và chờ `ChunkResponse` từ workers qua messaging.
+In remote chunking, the manager reads/splits chunks, sends `ChunkRequest`s, and waits for `ChunkResponse`s from workers over messaging.
 
 ```mermaid
 sequenceDiagram
@@ -778,71 +777,71 @@ sequenceDiagram
     participant W as Worker
     participant DB as Business DB
     C->>M: STOP requested
-    M->>Q: ChunkRequests có thể đã gửi trước đó
+    M->>Q: ChunkRequests may already be sent
     Q->>W: Deliver in-flight request
     W->>DB: Write business data
     DB-->>W: COMMIT
-    Note over W,Q: Reply/ACK có thể trễ hoặc mất
-    W-->>Q: Reply/ACK theo transport contract
+    Note over W,Q: Reply/ACK may be delayed or lost
+    W-->>Q: Reply/ACK per transport contract
     Q-->>M: Correlated ChunkResponse
-    M->>M: Quan sát trạng thái, checkpoint
+    M->>M: Observe status, checkpoint
 ```
 
-Đây là sơ đồ nguyên lý; thứ tự ACK/reply thực tế phụ thuộc JMS/AMQP adapter, transaction và listener container.
+This is a conceptual diagram; exact ACK/reply ordering depends on JMS/AMQP adapters, transactions, and listener containers.
 
-**Graceful stop phân tán cần ít nhất:**
+**Distributed graceful stop requires at least:**
 
-1. Ngừng nhận/phân phối **công việc mới** khi đến soft threshold theo cơ chế manager/dispatcher thật.
-2. Đếm/quan sát `inFlightChunkRequests`, queue depth, replies chưa nhận.
-3. Chờ hoặc xử lý hợp lệ requests đã phát trước stop.
-4. Không ACK sớm trước khi business commit/reply protocol thỏa điều kiện.
-5. Có idempotent writer để broker redelivery không gây duplicate.
-6. Giới hạn timeouts và áp DLQ/quarantine khi poison messages.
-7. Không đánh dấu `STOPPED` về mặt vận hành chỉ vì manager status đổi nếu worker cũ vẫn có khả năng tạo side effect.
+1. Stop reading/dispatching **new work** at the soft threshold via real manager/dispatcher controls.
+2. Track/observe `inFlightChunkRequests`, queue depth, and outstanding replies.
+3. Wait for or cleanly finish requests dispatched prior to stop.
+4. Never ACK early before business commits and reply contracts are satisfied.
+5. Maintain idempotent writers so broker redelivery never causes duplicates.
+6. Bound timeouts and route poison messages to DLQs/quarantine.
+7. Never declare the job operationally `STOPPED` just because manager status changed if old workers can still produce side effects.
 
-`retryLimit` của Spring Batch Step **không** giới hạn broker redelivery; muốn hạn chế tổng thời gian drain, phải biết retry/redelivery policy của cả middleware.
+A Spring Batch step's `retryLimit` does **not** cap broker redeliveries; to bound total drain time, account for middleware retry/redelivery policies too.
 
-### Worker cũ đã commit nhưng mất reply
+### Worker Committed, Reply Lost
 
-Sau stop hoặc restart, broker có thể gửi lại cùng chunk. Unique business key/processed-event ledger và reconciliation phải ngăn ghi trùng. Không dùng `JobExecution ID` làm business idempotency key, vì restart tạo execution ID mới.
+After stop or restart, the broker may redeliver the same chunk. Unique business keys, processed-event ledgers, and reconciliation must prevent duplicate writes. Never use `JobExecution` ID as a business idempotency key, since restarts assign a new execution ID.
 
-## 18. SIGTERM, Kubernetes terminationGracePeriod và graceful stop
+## 18. `SIGTERM`, Kubernetes `terminationGracePeriod`, and Graceful Stop
 
-Khi Kubernetes/VM yêu cầu dừng process, thứ tự thường là:
+When Kubernetes or a VM asks a process to stop, the desired sequence is:
 
 ```text
-Orchestrator yêu cầu stop/drain
-→ Service ngừng nhận công việc mới
-→ Batch controller gửi JobOperator.stop(...)
-→ Framework đạt safe point, lưu checkpoint, STOPPED
-→ Service có thể hoàn tất shutdown
-→ Nếu quá termination grace period, orchestrator có thể cưỡng chế kill
+Orchestrator requests stop/drain
+→ Service stops accepting new work
+→ Batch controller calls JobOperator.stop(...)
+→ Framework reaches safe point, persists checkpoints, STOPPED
+→ Service completes shutdown cleanly
+→ If termination grace period expires, orchestrator may force kill
 ```
 
-Đây là **mô hình quy trình chủ động**, không phải kết quả tự xuất hiện khi cấu hình termination grace period.
+This is an **active workflow you must build**, not something that happens automatically just by setting a termination grace period.
 
-### Không dựa vào shutdown hook để gửi stop rồi chờ vô hạn
+### Do Not Rely on Shutdown Hooks to Stop and Wait Forever
 
-Một JVM shutdown hook có thời gian và khả năng I/O không chắc chắn, đặc biệt khi process bị `kill -9`, OOM, node mất nguồn hoặc connection pool đã bắt đầu đóng.
+JVM shutdown hooks have uncertain time and I/O reliability, especially under `kill -9`, OOM, host power loss, or connection pools already shutting down.
 
-Hướng tốt hơn:
+Better approach:
 
-- Dùng **external control plane** yêu cầu stop **trước** khi rollout/maintenance.
-- Chuyển readiness sang trạng thái không nhận launch mới.
-- Có thời gian drain được tính từ p99 chunks/remote calls.
-- Gửi stop, poll `STOPPING→STOPPED`.
-- Chỉ sau khi dừng có chứng cứ mới chủ động terminate process.
-- Nếu vượt hard deadline, escalation theo runbook, không tạo dữ liệu sai bằng cách ép metadata.
+- Use an **external control plane** to request stop **before** rollouts or maintenance.
+- Flip readiness to stop accepting new launches.
+- Reserve drain time derived from p99 chunk and remote call durations.
+- Issue stop and poll `STOPPING → STOPPED`.
+- Terminate processes proactively only after verified stop.
+- If the hard deadline passes, escalate via runbook rather than corrupting data by forcing metadata.
 
-**`terminationGracePeriodSeconds`** phải lớn hơn expected drain latency nếu ứng dụng cần cơ hội checkpoint. Nhưng một timeout vô hạn hoặc process hung không bảo đảm sẽ dừng. Cần kế hoạch trường hợp mất node.
+**`terminationGracePeriodSeconds`** must exceed expected drain latency if the app needs a chance to checkpoint. Still, an unbounded timeout or hung process is never guaranteed to finish; plan for sudden node loss as well.
 
-### JobRepository có biết worker đã chết không?
+### Does `JobRepository` Always Know When a Worker Died?
 
-Không phải lúc nào. Khi JVM bị kill trước khi metadata được cập nhật, JobRepository có thể giữ status `STARTED` dù process đã biến mất. **Đừng gọi lại `stop()` nhiều lần rồi giả định sẽ thành `STOPPED`.** Cần xác minh process thật đã chết, không còn in-flight worker, đối soát side effects và xử lý recovery theo chính sách vận hành/phiên bản đang dùng.
+No. If a JVM is killed before metadata updates flush, `JobRepository` can still show `STARTED` after the process is gone. **Never call `stop()` repeatedly assuming it will flip to `STOPPED`.** Confirm the real process is dead, verify no workers remain in flight, reconcile side effects, and run version-appropriate recovery per operational policy.
 
-## 19. stopAndRestart trong flow khác JobOperator.stop giữa runtime
+## 19. Flow `stopAndRestart` vs. Runtime `JobOperator.stop`
 
-Spring Batch 5.2 cũng có API `stopAndRestart(nextStep)` trên job flow builder:
+Spring Batch 5.2 also provides `stopAndRestart(nextStep)` on the job flow builder:
 
 ```java
 import org.springframework.batch.core.Job;
@@ -850,7 +849,7 @@ import org.springframework.batch.core.Step;
 import org.springframework.batch.core.job.builder.JobBuilder;
 import org.springframework.batch.core.repository.JobRepository;
 
-// Ví dụ minh họa điểm dừng THIẾT KẾ trong flow.
+// Illustrates a DESIGNED stop point inside a job flow.
 @Bean
 Job twoWindowJob(
         JobRepository repository,
@@ -865,29 +864,29 @@ Job twoWindowJob(
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Khi `prepareSnapshot` hoàn tất với ExitStatus thích hợp, Job **dừng theo nhánh flow đã định nghĩa**.
-- Khi restart JobInstance, flow tiếp tục từ `publishSnapshot` theo contract.
-- Đây là lựa chọn hữu ích nếu công việc có **ranh giới giai đoạn** cố định, ví dụ import dữ liệu thô đêm nay và publish sáng mai.
-- Nó **không** có nghĩa dừng đúng lúc trong `prepareSnapshot` đang xử lý chunk.
-- Nó không cần external `JobOperator.stop` để đánh dấu dừng tại flow boundary.
+- When `prepareSnapshot` finishes with the matching `ExitStatus`, the job **stops along the defined flow transition**.
+- Upon restarting the `JobInstance`, execution resumes at `publishSnapshot` per contract.
+- Useful when work has **fixed stage boundaries**, e.g., ingesting raw data tonight and publishing tomorrow morning.
+- It **does not** stop mid-chunk inside `prepareSnapshot` on a clock deadline.
+- It does not require an external `JobOperator.stop` to pause at that flow boundary.
 
-**Phân biệt:** `JobOperator.stop(executionId)` là lệnh runtime cho một JobExecution; `stopAndRestart` là quy tắc điều khiển luồng **ở lúc chuyển step**. Nếu cần dừng trước hard deadline giữa step rất dài, phải có runtime stop/drain và bounded work units.
+**Distinction:** `JobOperator.stop(executionId)` is a runtime command for an active `JobExecution`; `stopAndRestart` is a flow-control rule **between step transitions**. To stop before a hard deadline inside a long step, you need runtime stop/drain and bounded work units.
 
-## 20. Restart sau graceful stop: Không chạy lại từ đầu một cách mù quáng
+## 20. Restarting After Graceful Stop: Never Blindly Re-Run from Scratch
 
-Sau khi JobExecution chuyển `STOPPED`:
+Once `JobExecution` transitions to `STOPPED`:
 
 ```java
 long stoppedExecutionId = 9001L;
 
-// Chỉ sau khi đã xác minh worker dừng và checkpoint hợp lệ.
+// Only after verifying workers stopped and checkpoints are valid.
 long restartedExecutionId =
         jobOperator.restart(stoppedExecutionId);
 ```
 
-Thông thường, Spring Batch tạo **JobExecution mới trên cùng JobInstance** (cùng identifying JobParameters) khi restart hợp lệ.
+Normally, Spring Batch creates a **new `JobExecution` on the same `JobInstance`** (same identifying `JobParameters`) on a valid restart:
 
 ```text
 JobInstance = dailyImport(businessDate, immutableManifest)
@@ -895,66 +894,66 @@ JobInstance = dailyImport(businessDate, immutableManifest)
     JobExecution 9002 → STARTED → COMPLETED
 ```
 
-Các điều kiện phải kiểm tra trước restart:
+Preconditions to verify before restarting:
 
-1. Định nghĩa Job vẫn còn được đăng ký trong `JobRegistry` và tương thích metadata.
-2. Reader/snapshot/manifest **bất biến**, resource order ổn định.
-3. `ExecutionContext`/checkpoint đã được persist đúng cho phần đã commit.
-4. Worker cũ không còn chạy, không còn message in-flight có khả năng tạo output không được fencing.
-5. Writer idempotent với chunks có thể replay.
-6. Nếu còn payment/email/API side effect không rõ outcome, phải reconcile trước khi phát lại.
-7. Job/step restartable theo flow, không bị `COMPLETED` hoặc `ABANDONED` theo cách chặn restart.
-8. Cửa sổ xử lý tiếp theo có deadline mới, nhưng **không** tự tạo JobInstance mới bằng random `run.id`.
+1. Job definition is still registered in `JobRegistry` and compatible with metadata.
+2. Readers, snapshots, and manifests are **immutable**, with deterministic resource ordering.
+3. `ExecutionContext`/checkpoints were persisted accurately for committed work.
+4. Old workers are stopped and no unfenced in-flight messages remain.
+5. Writers are idempotent against replayed chunks.
+6. Any uncertain payment/email/API side effects are reconciled before replaying.
+7. Job/steps are restartable per flow, not `COMPLETED` or `ABANDONED` in a way that blocks restart.
+8. The next processing window receives a new deadline, **never** a fresh `JobInstance` via a random `run.id`.
 
-### Khi đã COMMITTED nhưng chưa ghi checkpoint
+### Committed Output Without a Persisted Checkpoint
 
-Nếu business output ở database khác JobRepository, process có thể chết sau khi business rows commit nhưng trước metadata checkpoint. Restart có thể đọc lại cùng input. Đó là lý do writer cần business unique key và đối soát, không chỉ tin vào `writeCount` hoặc trạng thái STOPPED.
+If business outputs reside in a separate database from `JobRepository`, the process can crash after committing business rows but before flushing the metadata checkpoint. Restart can then re-read the same inputs. That is why writers require unique business keys and reconciliation rather than trusting `writeCount` or `STOPPED` status alone.
 
-### Không dùng REQUIRES_NEW để “bảo vệ checkpoint”
+### Never Use `REQUIRES_NEW` to "Protect Checkpoints"
 
-Một writer tự mở `REQUIRES_NEW` trên từng item có thể commit output ngoài chunk transaction, khiến restart phát lại dữ liệu đã commit. Giữ transaction boundaries rõ ràng; dùng outbox/idempotency cho side effects bên ngoài DB.
+A writer opening `REQUIRES_NEW` per item can commit output outside the chunk transaction, causing restarts to replay already-committed items. Keep transaction boundaries clean; use outboxes and idempotency keys for non-DB side effects.
 
-## 21. Deadline-aware scheduling cần giới hạn việc bắt đầu mới
+## 21. Deadline-Aware Scheduling Must Gate New Launches
 
-Ngoài yêu cầu dừng job đang chạy, hệ thống phải **từ chối launch mới** khi không đủ thời gian để chạy hoặc dừng an toàn trước hard deadline.
+Beyond stopping running jobs, the system must **reject new launches** when insufficient time remains to run or stop safely before the hard deadline.
 
-Ví dụ:
+Example:
 
 ```text
 Business window       01:00 → 06:00
 Observed p95 run time  2h 10m
 Expected drain budget  6m
 
-05:40 có request chạy job mới:
-  Không thể giả định hoàn thành trước 06:00.
-  Nên từ chối/defer hoặc dùng policy xử lý tiếp kỳ sau.
+At 05:40 a new launch request arrives:
+  Cannot assume completion before 06:00.
+  Reject/defer or follow next-window catch-up policy.
 ```
 
-Một điều kiện admission control có thể là:
+An admission-control check might be:
 
 \[
 T_{\mathrm{now}} + T_{\mathrm{minimum\_useful\_work}}
   + B_{\mathrm{drain}} \le T_{\mathrm{hard}}
 \]
 
-Nhưng **minimum useful work** không phải thời gian toàn job; tùy kiến trúc, một job dài có thể được phép chạy 10 phút rồi dừng với checkpoint để restart kỳ sau. Phải định nghĩa trước:
+However, **minimum useful work** is not always full job duration; depending on architecture, a long job may be allowed to run 10 minutes and stop cleanly with a checkpoint to resume in the next window. Define upfront:
 
-- Có cho phép execution dở dang qua nhiều cửa sổ vận hành không?
-- Mỗi cửa sổ cần xử lý tối thiểu bao nhiêu item/file?
-- Có yêu cầu Step/Job COMPELETED trước business deadline không, hay chỉ cần **không còn side effect**?
-- Có chống scheduler overlap với một JobInstance đang STOPPING không?
-- Ai duy trì backlog và catch-up của kỳ lịch bị bỏ lỡ?
+- Is a single execution allowed to span multiple operational windows?
+- How many items/files must finish per window to be worthwhile?
+- Must the Step/Job reach `COMPLETED` before the business deadline, or merely guarantee **zero active side effects**?
+- Is scheduler overlap blocked while a `JobInstance` is `STOPPING`?
+- Who tracks backlogs and catch-up for skipped windows?
 
-Đừng để control plane tự sinh JobInstance mới cho cùng snapshot chỉ vì job trước chưa hoàn tất.
+Never let the control plane generate a new `JobInstance` for the same snapshot just because the prior attempt did not finish.
 
-## 22. Quan sát: Biết đã dừng, hay chỉ đã yêu cầu dừng?
+## 22. Observability: Did It Stop, or Was Stop Only Requested?
 
-Một hệ vận hành cần theo dõi **hai chuỗi thời gian khác nhau**:
+Operations must track **two distinct timelines**:
 
-- `stop_requested_at → stopped_observed_at`: độ trễ phản ứng/dừng của framework.
-- `soft_stop_at → hard_deadline_at`: ngân sách drain mà lịch vận hành dành cho job.
+- `stop_requested_at → stopped_observed_at`: framework reaction/stop latency.
+- `soft_stop_at → hard_deadline_at`: drain budget allocated by the schedule.
 
-Một ví dụ log:
+Log example:
 
 ```text
 event=BATCH_STOP_REQUESTED
@@ -973,154 +972,154 @@ unfinishedPartitions=0
 workerInFlightConfirmed=0
 ```
 
-Các trường là **mẫu structured logging**; Spring Batch không tự phát đúng event schema trên. Các số như `unfinishedPartitions=0` cần lấy từ hệ worker/orchestrator thực tế, không suy từ `JobRepository` khi remote workers chưa hợp tác.
+These fields are **illustrative structured logging examples**; Spring Batch does not emit this exact schema natively. Values like `unfinishedPartitions=0` must come from real worker/orchestrator state rather than inferring from `JobRepository` when remote workers have not acknowledged.
 
-### Metrics hữu ích
+### Useful Metrics
 
-| Metric đề xuất | Ý nghĩa |
+| Suggested Metric | Meaning |
 | --- | --- |
-| `batch_stop_request_total` | Số stop signal đã gửi/nhận |
-| `batch_stop_request_failure_total` | Lỗi DB/control API hoặc request không hợp lệ |
-| `batch_stop_latency_seconds` | Thời gian từ request tới STOPPED |
-| `batch_deadline_miss_total` | Vượt hard deadline khi chưa có chứng cứ dừng |
-| `batch_stopping_active` | Số executions trong STOPPING |
-| `batch_inflight_chunks` | Chunks đang chạy ở local workers |
-| `batch_remote_inflight_requests` | Remote chunks chưa có reply cuối |
-| `batch_checkpoint_age_seconds` | Tuổi checkpoint đã persisted |
-| `batch_transaction_rollback_total` | Rollback do lỗi/stop recovery |
-| `batch_worker_stop_ack_total` | ACK stop/drain từ worker nếu protocol có |
-| `batch_job_restart_total` | Số lần phục hồi sau stop/fail |
-| `business_reconciliation_mismatch_total` | Sai lệch source/output sau recovery |
+| `batch_stop_request_total` | Stop signals sent/received |
+| `batch_stop_request_failure_total` | DB/control API errors or invalid stop requests |
+| `batch_stop_latency_seconds` | Elapsed time from request to `STOPPED` |
+| `batch_deadline_miss_total` | Hard deadline passed without confirmed stop |
+| `batch_stopping_active` | Executions currently in `STOPPING` |
+| `batch_inflight_chunks` | Active chunks in local workers |
+| `batch_remote_inflight_requests` | Remote chunks awaiting final replies |
+| `batch_checkpoint_age_seconds` | Age of last persisted checkpoint |
+| `batch_transaction_rollback_total` | Rollbacks from errors or stop recovery |
+| `batch_worker_stop_ack_total` | Worker stop/drain ACKs if supported by protocol |
+| `batch_job_restart_total` | Restarts after stop/failure |
+| `business_reconciliation_mismatch_total` | Source/output discrepancies after recovery |
 
-Không dùng `jobExecutionId`, `stepExecutionId`, `eventId` làm nhãn Prometheus cardinality cao. Lưu chúng trong logs/traces; metrics chỉ gắn labels ổn định như jobName, stepName, status, workerRole và outcome.
+Never put `jobExecutionId`, `stepExecutionId`, or `eventId` into high-cardinality Prometheus labels. Keep those in logs/traces; keep metric labels low-cardinality such as `jobName`, `stepName`, `status`, `workerRole`, and `outcome`.
 
-### Một alert có ích hơn stopLatency đơn lẻ
+### Alerts More Useful Than `stopLatency` Alone
 
-- Đã qua `softStopAt`, Job vẫn `STARTED` và chưa có stop request.
-- `STOPPING` kéo dài hơn drain budget.
-- Qua `hardDeadlineAt` mà worker vẫn ghi output.
-- Remote reply in-flight không giảm, queue tiếp tục nhận chunk mới.
-- Job đã STOPPED nhưng checkpoint/output reconciliation chưa đạt.
-- Process chết, metadata stale `STARTED` và restart bị từ chối.
-- Nhiều control pods gửi stop request trùng mà không có audit/dedup.
+- Past `softStopAt`, job is still `STARTED` with no stop request recorded.
+- `STOPPING` exceeds the drain budget.
+- Past `hardDeadlineAt` while workers are still writing outputs.
+- Remote in-flight reply count stops dropping or queues keep admitting chunks.
+- Job reached `STOPPED`, yet checkpoint/output reconciliation fails.
+- Process died, metadata is stale `STARTED`, and restarts are rejected.
+- Multiple control pods emit duplicate stop requests without auditing/deduplication.
 
-## 23. Runbook khi job không dừng kịp
+## 23. Runbook When a Job Fails to Stop on Time
 
-| Tình huống | Bước kiểm tra | Hành động an toàn |
+| Scenario | Inspection Step | Safe Action |
 | --- | --- | --- |
-| `stop()` trả true, status vẫn STARTED | DB metadata, worker health, JobOperator wiring | Poll + alert; kiểm tra framework còn xử lý |
-| `STOPPING` > drain budget | Chunk duration, JDBC/HTTP timeout, active workers | Hạn chế nhận công việc mới, điều tra blocker |
-| Worker bị kẹt HTTP | Request timeout, request type, side effect state | Cancel theo API contract; reconcile POST outcome |
-| DB lock wait kéo dài | Lock holder, query timeout, pool saturation | Điều tra/giảm contention, không tự chỉnh metadata |
-| Remote partition không nhận stop | Worker heartbeat, broker delivery/lease | Drain/fencing hoặc cô lập worker theo runbook |
-| Broker tiếp tục redeliver chunk | ACK policy, retry/backoff, DLQ | Idempotency và kiểm soát transport |
-| Job `COMPLETED` đúng lúc stop | Lệnh stop race với completion | Đọc terminal status, không ép STOPPED |
-| Job `FAILED` trong lúc STOPPING | Exception/rollback/retry exhausted | Reconcile và cân nhắc restart |
-| Process bị kill, status còn STARTED | Process thực tế, JobRepository, side effects | Controlled recovery, không đoán metadata |
-| Deadline đã vượt nhưng DB đang commit | Business transaction state, connection owner | Escalation theo SLO; tránh kill mù nếu tạo uncertain outcome |
-| Trùng JobExecution khi mở cửa sổ mới | Identifying params/overlap | Không tự thêm run.id; chọn restart hoặc defer |
-| Sau STOPPED dữ liệu thiếu | Reader checkpoint, pending remote chunks, skip | Quality gate/recovery trước publish |
+| `stop()` returned true, status still `STARTED` | DB metadata, worker health, `JobOperator` wiring | Poll + alert; verify framework is still processing |
+| `STOPPING` exceeds drain budget | Chunk duration, JDBC/HTTP timeouts, active workers | Block new work intake; investigate blocker |
+| Worker stuck on HTTP | Request timeout, request type, side-effect state | Cancel per API contract; reconcile POST outcomes |
+| Prolonged DB lock wait | Lock holder, query timeout, pool saturation | Investigate/reduce contention; never edit metadata directly |
+| Remote partition ignores stop | Worker heartbeat, broker delivery/leases | Drain/fence or isolate worker per runbook |
+| Broker keeps redelivering chunks | ACK policy, retry/backoff, DLQ | Enforce idempotency and transport controls |
+| Job `COMPLETED` right at stop time | Stop raced with natural completion | Read terminal status; never force `STOPPED` |
+| Job `FAILED` during `STOPPING` | Exception, rollback, or exhausted retries | Reconcile and evaluate restart |
+| Process killed, status stays `STARTED` | Live process state, `JobRepository`, side effects | Controlled recovery; never guess metadata |
+| Deadline passed while DB is committing | Business TX state, connection owner | Escalate per SLO; avoid blind kills creating unknown outcomes |
+| Duplicate `JobExecution` at next window | Identifying params / overlap | Never mint `run.id`; choose restart or defer |
+| Missing data after `STOPPED` | Reader checkpoints, pending remote chunks, skips | Quality gate / recovery before publishing |
 
-### Quy trình đề xuất
+### Recommended Procedure
 
-1. **Xác định đúng JobExecution ID**, business window, job/step/partition và mốc soft/hard.
-2. Đọc `JobExplorer`, logs/metrics và control table: request đã được gửi, accepted chưa, status hiện tại là gì?
-3. Xem worker/chunk nào đang chạy, transaction và external I/O nào block.
-4. Kiểm tra stop signal có đi tới đúng JobOperator/JobRepository/schema không.
-5. Ngừng launch/inject công việc mới ở tầng scheduler và dispatcher.
-6. Đợi checkpoint/transaction hoàn tất trong giới hạn đã định, theo dõi bằng số liệu thực.
-7. Nếu quá hạn, escalation tới on-call; lựa chọn kill, fencing, hoặc tạm nới maintenance window cần **đánh giá correctness/availability**.
-8. Nếu process bị kill/crash, xác minh không còn owner cũ, kiểm tra metadata stale và business effects đã commit.
-9. Khôi phục theo chính sách phiên bản/ownership; không sửa `BATCH_JOB_EXECUTION.STATUS/VERSION` hoặc `BATCH_STEP_EXECUTION` bằng SQL tùy ý.
-10. Chỉ restart đúng JobInstance khi snapshot/checkpoint hợp lệ, writer idempotent và business reconciliation đạt.
-11. Cập nhật runbook với nguyên nhân stop latency và kế hoạch giảm p99 chunk/HTTP/DB waits.
+1. **Identify the exact `JobExecution` ID**, business window, job/step/partition, and soft/hard timestamps.
+2. Inspect `JobExplorer`, logs/metrics, and control table: was stop requested, accepted, and what is the current status?
+3. Identify which workers/chunks are running and which transactions or external I/O calls are blocking.
+4. Verify stop signals reach the right `JobOperator`/`JobRepository`/schema.
+5. Halt launching or dispatching new work at scheduler and dispatcher layers.
+6. Wait for checkpoints/transactions to settle within bounds, tracking real telemetry.
+7. If overdue, escalate to on-call; weighing process kill, fencing, or temporary window extension requires **evaluating correctness vs. availability**.
+8. After any kill/crash, confirm no old owner survives, inspect stale metadata, and check committed business effects.
+9. Recover per version/ownership policy; never arbitrarily edit `BATCH_JOB_EXECUTION.STATUS`/`VERSION` or `BATCH_STEP_EXECUTION` with ad-hoc SQL.
+10. Restart the exact `JobInstance` only when snapshots/checkpoints are valid, writers are idempotent, and business reconciliation passes.
+11. Update runbooks with root causes of stop latency and plans to reduce p99 chunk/HTTP/DB waits.
 
-**Không xem hard deadline là lý do hợp lệ để bỏ qua idempotency hoặc ép JobRepository thành COMPLETED.**
+**Never treat a hard deadline as a valid excuse to bypass idempotency or force `JobRepository` to `COMPLETED`.**
 
-## 24. Các lỗi thiết kế thường gặp
+## 24. Common Design Mistakes
 
-| Anti-pattern | Hậu quả | Sửa thế nào? |
+| Anti-Pattern | Consequence | Fix |
 | --- | --- | --- |
-| Đến đúng 06:00 mới gọi stop | Không có drain budget | Gửi stop sớm theo p99 + safety |
-| Stop accepted = đã dừng | Báo cáo SLO sai, worker vẫn chạy | Poll STOPPED + worker in-flight |
-| `Thread.stop()` hoặc kill ngay | Checkpoint/transaction không nhất quán | Cooperative stop và escalation có quy trình |
-| Custom tasklet chạy một vòng 40 phút | Không có safe point thường xuyên | Chia bounded work units, `StoppableTasklet` |
-| Boolean flag không synchronized/volatile | Stop signal không visible giữa threads | `AtomicBoolean` hoặc cơ chế thread-safe |
-| Tasklet singleton giữ stop flag giữa executions | Run sau dừng ngay/nhận nhầm stop | Scope hoặc lifecycle reset đúng |
-| `@StepScope` được hiểu là mỗi thread | Reader shared không thread-safe | Partitioning hoặc reader thread safety |
-| Worker GET timeout 30 phút | Stop latency không bounded | Request timeout, cancellation |
-| POST timeout rồi gửi lại ID mới | Duplicate external side effect | Stable idempotency key/reconcile |
-| Batch STOPPED là rollback toàn job | Sai hiểu các chunks đã commit | Checkpoint và business reconciliation |
-| Controller tạo `run.id` mới sau stop | Tạo JobInstance mới xử lý từ đầu | `restart(stoppedExecutionId)` khi hợp lệ |
-| Poll `getSummary` như JSON schema | Dễ vỡ khi update | `JobExplorer` + DTO typed |
-| Stop manager nghĩa là stop remote worker | Worker vẫn có request in-flight | Drain protocol, lease/fencing, ACK |
-| Scheduler nhiều pods đều gọi stop | Race, log và alert nhiễu | Leader/atomic control decision |
-| Skip errors để job kịp deadline | Output thiếu nhưng báo COMPLETED | Quality gate/stop theo lifecycle |
-| `abandon()` khi job còn sống | Không còn đường restart thông thường | Chỉ abandon qua runbook có kiểm chứng |
-| Sửa metadata để “dừng ngay” | Xung đột optimistic lock/restart | Không sửa thô; recovery theo phiên bản |
-| Dùng `rollbackCount` thay stop latency | Không đo được in-flight drain | Instrument thời điểm request và STOPPED |
+| Calling `stop` only at 06:00 | Zero drain budget | Issue stop early based on p99 + safety margin |
+| Treating stop accepted as stopped | False SLO reporting; workers still running | Poll `STOPPED` + track in-flight workers |
+| `Thread.stop()` or immediate kill | Inconsistent checkpoints/transactions | Cooperative stop and procedural escalation |
+| Custom tasklet running one 40-minute loop | Rare safe points | Split into bounded work units with `StoppableTasklet` |
+| Unsynchronized/non-volatile boolean flag | Stop signal invisible across threads | Use `AtomicBoolean` or thread-safe signaling |
+| Singleton tasklet retaining stop flag across runs | Next run halts immediately / false stops | Proper scope or lifecycle reset |
+| Assuming `@StepScope` means per-thread | Shared reader not thread-safe | Partitioning or thread-safe reader |
+| 30-minute worker GET timeout | Unbounded stop latency | Request timeouts and cancellation |
+| Retrying timed-out POST with a new ID | Duplicate external side effects | Stable idempotency key / reconciliation |
+| Assuming `STOPPED` rolls back entire job | Misunderstanding committed chunks | Checkpoints and business reconciliation |
+| Controller minting new `run.id` after stop | Creates new `JobInstance` reprocessing from start | `restart(stoppedExecutionId)` when eligible |
+| Parsing `getSummary` like a JSON schema | Brittle across upgrades | `JobExplorer` + typed DTOs |
+| Assuming stopping manager stops remote workers | Workers still hold in-flight requests | Drain protocol, leases/fencing, ACKs |
+| Every scheduler pod calling stop concurrently | Races, noisy logs and alerts | Leader / atomic control decisions |
+| Skipping errors to hit deadline | Missing data yet `COMPLETED` | Quality gates / lifecycle-driven stop |
+| Calling `abandon()` while job is alive | Blocks normal restart path | Abandon only via verified runbook |
+| Editing metadata to "stop immediately" | Optimistic lock / restart corruption | No manual hacks; versioned recovery |
+| Using `rollbackCount` as stop latency | Fails to measure in-flight drain | Instrument stop request and `STOPPED` timestamps |
 
-## 25. Bài thực hành và fault injection
+## 25. Hands-On Labs and Fault Injection
 
-**Bài A — Xác minh `stop()` bất đồng bộ.** Tạo một chunk step với writer chậm có kiểm soát. Gọi `JobOperator.stop(id)` khi đang chạy; ghi thời điểm phương thức trả `true` và thời điểm `JobExplorer` thấy `STOPPED`. So sánh độ trễ.
+**Lab A — Verify async `stop()`.** Build a chunk step with a deliberately slow writer. Call `JobOperator.stop(id)` mid-run; record when `true` returns vs. when `JobExplorer` observes `STOPPED`, and compare latency.
 
-**Bài B — Lập lịch hai mốc.** Đặt hard deadline 06:00, chunk p99 30 s, remote reply p99 40 s, checkpoint p99 20 s, polling 15 s, margin 3 phút. Tính `T_stop` và giải thích vì sao phải bổ sung tail-risk margin.
+**Lab B — Two-milestone planning.** Given hard deadline 06:00, p99 chunk 30 s, p99 remote reply 40 s, p99 checkpoint 20 s, polling 15 s, and 3-minute safety margin, compute `T_stop` and explain why tail-risk margin is mandatory.
 
-**Bài C — Tuning chunk size.** So sánh `chunk(50)`, `chunk(200)` và `chunk(1000)` với nguồn/băng thông giống nhau; đo throughput, p99 chunk duration và stop latency. Chọn dựa trên SLO chứ không chỉ tốc độ cao nhất.
+**Lab C — Tuning chunk size.** Compare `chunk(50)`, `chunk(200)`, and `chunk(1000)` under identical source/bandwidth; measure throughput, p99 chunk duration, and stop latency. Choose based on SLO rather than peak speed alone.
 
-**Bài D — `StoppableTasklet`.** Implement tasklet lặp 1.000 bounded work units, cờ `AtomicBoolean`. Gửi stop giữa vòng lặp; xác nhận worker nhận cờ, phát `setTerminateOnly` và không phát unit mới sau safe point.
+**Lab D — `StoppableTasklet`.** Implement a tasklet iterating 1,000 bounded work units with an `AtomicBoolean` flag. Signal stop mid-loop; confirm the worker sees the flag, calls `setTerminateOnly`, and starts no new units past the safe point.
 
-**Bài E — Singleton stop flag.** Cố dùng tasklet singleton giữ cờ `true` qua nhiều executions; thấy execution thứ hai dừng ngoài ý muốn. Đổi sang lifecycle/scope đúng rồi kiểm thử restart.
+**Lab E — Singleton stop flag bug.** Intentionally retain `true` on a singleton tasklet across executions; observe the second run stopping unexpectedly. Switch to proper scope/lifecycle and test restart.
 
-**Bài F — HTTP timeout.** Tạo mock HTTP GET có response delay 30 giây; quan sát `STOPPING`. Đặt request timeout hữu hạn và đo thời gian phản ứng; không ngầm áp cấu hình GET cho POST payment.
+**Lab F — HTTP timeout.** Mock an HTTP GET with a 30-second response delay; observe `STOPPING`. Add bounded request timeouts and measure stop latency; never blindly apply GET retry settings to payment POSTs.
 
-**Bài G — Commit gần mốc stop.** Gửi stop trong khi writer đang commit chunk. Kiểm tra transaction outcome, `writeCount`, `commitCount`, output thật và checkpoint. Không giả định mọi item trong chunk bị rollback.
+**Lab G — Commit near stop.** Issue stop while the writer is committing a chunk. Inspect transaction outcome, `writeCount`, `commitCount`, actual output, and checkpoint. Never assume every item in the chunk rolled back.
 
-**Bài H — Multi-threaded Step.** Dùng pool bốn threads, trong đó một chunk bị block ở DB. Gửi stop; đo độ trễ của chunk chậm nhất và xử lý pending executor tasks, kiểm tra reader thread safety.
+**Lab H — Multi-threaded step.** Use a 4-thread pool where one chunk stalls on the DB. Issue stop; measure latency of the slowest chunk, pending executor tasks, and reader thread safety.
 
-**Bài I — Local partitioning.** Bốn partitions, hai đã `COMPLETED`, hai đang chạy. Gửi stop, đối chiếu status/counters từng `StepExecution`, sau đó restart cùng JobInstance với manifest cố định.
+**Lab I — Local partitioning.** Four partitions: two `COMPLETED`, two running. Issue stop, inspect each `StepExecution`'s status/counters, then restart the same `JobInstance` against an immutable manifest.
 
-**Bài J — Remote partitioning.** Manager gửi stop nhưng một worker tiếp tục chạy vì không có cancel protocol. Thiết kế worker lease/drain/fencing và chứng minh output không còn effect từ stale worker.
+**Lab J — Remote partitioning.** Manager sends stop yet one worker keeps running due to a missing cancel protocol. Design worker leases/drain/fencing and prove stale workers produce zero extra effects.
 
-**Bài K — Remote chunking lost reply.** Worker commit DB nhưng reply/ACK mất. Stop/restart manager, cho broker redeliver. Writer idempotent và manager reconciliation phải tạo đúng business output một lần.
+**Lab K — Remote chunking lost reply.** Worker commits to DB and loses the reply/ACK. Stop/restart the manager and let the broker redeliver. Idempotent writers and manager reconciliation must yield exact-once business output.
 
-**Bài L — Scheduler downtime.** Tắt control service ngay trước `T_stop` rồi mở lại sau đó. Nó phải quét **quá hạn mềm**, gửi request và alert nguy cơ quá hard deadline; không đợi cron kỳ tiếp theo.
+**Lab L — Scheduler downtime.** Shut down the control service right before `T_stop` and restart it afterward. It must detect **missed soft-stops**, issue stop immediately, and alert hard-deadline risk without waiting for the next cron cycle.
 
-**Bài M — Multiple control pods.** Hai pods cùng tìm thấy JobExecution cần dừng. Chạy race và kiểm tra `JobExecutionNotRunningException` được diễn giải là state changed, không trigger restart.
+**Lab M — Multiple control pods.** Two pods both discover a `JobExecution` needing stop. Run the race and confirm `JobExecutionNotRunningException` is treated as a state transition rather than triggering a restart.
 
-**Bài N — Restart qua cửa sổ mới.** Job STOPPED lúc 05:57; 01:00 ngày sau gọi `restart(stoppedExecutionId)`. Kiểm tra JobInstance ID không đổi, JobExecution ID mới, source snapshot không đổi và output không trùng.
+**Lab N — Restart in next window.** Job reaches `STOPPED` at 05:57; at 01:00 the next day call `restart(stoppedExecutionId)`. Confirm `JobInstance` ID stays unchanged, `JobExecution` ID is new, source snapshot is unchanged, and outputs have no duplicates.
 
-**Bài O — Crash trước checkpoint.** Kill worker sau business commit nhưng trước metadata update trong môi trường test. Reconcile by business event key và restart có idempotency.
+**Lab O — Crash before checkpoint.** Kill a worker after business commit but before metadata update in a test environment. Reconcile via business event keys and restart idempotently.
 
-**Bài P — Grace period.** Mô phỏng shutdown orchestration: thời gian cho SIGTERM ngắn hơn p99 chunk duration. Quan sát metadata stale STARTED; điều chỉnh quy trình stop **trước deployment** và grace budget.
+**Lab P — Grace period.** Simulate orchestrator shutdown where `SIGTERM` grace period is shorter than p99 chunk duration. Observe stale `STARTED` metadata; move stop **earlier than deployment termination** and adjust drain budgets.
 
-**Bài Q — stopAndRestart.** Tạo flow gồm `prepare` và `publish` với `stopAndRestart(publish)`. So sánh dừng tại flow boundary với `JobOperator.stop` giữa một step còn chạy.
+**Lab Q — `stopAndRestart`.** Build a flow with `prepare` and `publish` using `stopAndRestart(publish)`. Compare stopping at a flow boundary vs. `JobOperator.stop` mid-step.
 
-**Bài R — Alarm SLA.** Xây dashboard hiển thị `stop_requested_at`, `stopped_observed_at`, outstanding workers và deadline miss. Tạo cảnh báo khi `STOPPING` vượt budget.
+**Lab R — SLA alerting.** Build a dashboard tracking `stop_requested_at`, `stopped_observed_at`, outstanding workers, and deadline misses. Alert when `STOPPING` exceeds budget.
 
-**Bài S — On-call runbook.** Nhận tình huống job `STARTED` sau kill -9 và business output đã commit 80%. Viết thứ tự kiểm tra evidence, ownership, metadata, checkpoint, idempotency và quyết định restart.
+**Lab S — On-call runbook.** Given a job left `STARTED` after `kill -9` with 80% of business outputs committed, write the step-by-step sequence for checking evidence, ownership, metadata, checkpoints, idempotency, and restart approval.
 
-**Bài T — Quality gate.** Job STOPPED với một số partitions còn in-flight. Đảm bảo hệ publish không coi output “sẵn sàng” chỉ vì đã tới 06:00; chỉ publish khi job/flow hoàn thành và business reconciliation đạt.
+**Lab T — Quality gate.** Job becomes `STOPPED` with some partitions still incomplete. Ensure downstream publishing does not treat output as "ready" merely because 06:00 arrived; publish only when the job completes and business reconciliation passes.
 
-### Checklist nghiệm thu production
+### Production Acceptance Checklist
 
-- [ ] Có soft-stop threshold **trước** hard deadline và drain budget dựa trên tail latency thật.
-- [ ] `JobOperator.stop` được gọi đúng **JobExecution ID**, không nhầm JobInstance/StepExecution.
-- [ ] Không coi boolean `true` là xác nhận job `STOPPED`.
-- [ ] Có polling `JobExplorer` và trạng thái control record bền vững.
-- [ ] Job chỉ bắt đầu mới khi phù hợp processing window/admission policy.
-- [ ] Chunk/tasklet có bounded work units và I/O timeouts.
-- [ ] `StoppableTasklet.stop()` dùng cờ thread-safe, không giữ stale state qua executions.
-- [ ] Reader/processor/writer an toàn khi dừng và restart, không có checkpoint drift.
-- [ ] Multi-threaded step, parallel flows, partitions được quan sát theo đúng granularity.
-- [ ] Remote workers/broker có drain, ACK/reply và idempotency/reconciliation riêng.
-- [ ] Không dùng kill/SIGTERM như thay thế mặc định cho cooperative stop.
-- [ ] Job stopped không đồng nghĩa business output đã sẵn sàng publish.
-- [ ] Đã test hard deadline miss, crash, stale STARTED và split-brain worker.
-- [ ] Có metrics stop latency, in-flight work, checkpoint age và quality gate.
-- [ ] Không sửa thủ công metadata để tạo trạng thái STOPPED giả.
+- [ ] Soft-stop threshold placed **before** hard deadline with drain budget grounded in real tail latency.
+- [ ] `JobOperator.stop` called with the exact **`JobExecution` ID**, never `JobInstance`/`StepExecution` IDs.
+- [ ] Boolean `true` never treated as confirmation that the job is `STOPPED`.
+- [ ] `JobExplorer` polling and durable control-window persistence implemented.
+- [ ] New jobs launched only when permitted by processing window/admission policies.
+- [ ] Chunks/tasklets use bounded work units and I/O timeouts.
+- [ ] `StoppableTasklet.stop()` uses thread-safe flags with zero stale state across executions.
+- [ ] Readers/processors/writers are safe across stop and restart without checkpoint drift.
+- [ ] Multi-threaded steps, parallel flows, and partitions observed at proper granularity.
+- [ ] Remote workers/brokers implement dedicated drain, ACK/reply handling, and idempotency/reconciliation.
+- [ ] `kill`/`SIGTERM` never used as the default substitute for cooperative stop.
+- [ ] Stopped jobs never automatically mark business outputs ready to publish.
+- [ ] Tested hard deadline misses, crashes, stale `STARTED`, and split-brain workers.
+- [ ] Metrics track stop latency, in-flight work, checkpoint age, and quality gates.
+- [ ] Metadata never manually edited to fake a `STOPPED` status.
 
-## 26. Tài liệu tham khảo chính thức
+## 26. Official References
 
 - [Spring Batch 5.2 — Advanced Meta-Data Usage / Stopping a Job](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html)
 - [Spring Batch 5.2.6 — JobOperator Javadoc](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/launch/JobOperator.html)
@@ -1137,6 +1136,6 @@ Không dùng `jobExecutionId`, `stepExecutionId`, `eventId` làm nhãn Prometheu
 - [Java 17 — HttpClient and HttpRequest timeouts](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html)
 - [Kubernetes — Pod Lifecycle and Termination](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/)
 
-> **Phạm vi phiên bản và kiểm chứng:** Các chữ ký `JobOperator.stop(long)`, `JobExplorer.getJobExecution(Long)`, `StoppableTasklet.stop()`, `StepExecution.setTerminateOnly()` và `stopAndRestart(...)` được giải thích theo **Spring Batch 5.2.x**. Spring Batch 6 có những thay đổi API, không copy các ví dụ này sang bản khác nếu chưa đối chiếu Javadoc. Ví dụ Java và SQL là skeleton thiết kế: còn cần định nghĩa Job/Step, control repository, transaction manager, metadata schema, RBAC, scheduling ownership, broker protocol và integration tests. Những duration/timeout trong bài là **giả định**, không phải benchmark đo trên production.
+> **Version scope and verification:** Signatures for `JobOperator.stop(long)`, `JobExplorer.getJobExecution(Long)`, `StoppableTasklet.stop()`, `StepExecution.setTerminateOnly()`, and `stopAndRestart(...)` are described for **Spring Batch 5.2.x**. Spring Batch 6 introduces API changes—do not copy these examples to another version without checking its Javadoc. Java and SQL snippets are design skeletons requiring complete Job/Step wiring, control repositories, transaction managers, metadata schemas, RBAC, scheduler ownership, broker protocols, and integration tests. All durations and timeouts in this lesson are **illustrative assumptions**, not production benchmarks.
 
-**Ghi nhớ:** **Graceful stop trước thời hạn** là chủ động gửi `JobOperator.stop` **trước hard deadline** đủ lâu để chunk, tasklet và remote workers về điểm dừng an toàn. `stop()` được chấp nhận **không có nghĩa job đã dừng**: phải poll tới `STOPPED` và đối chiếu in-flight effects. Chỉ dùng checkpoint/restart cùng JobInstance với nguồn dữ liệu bất biến và writer idempotent; khi có nhiều threads, partitions và remote messaging, còn phải kiểm soát queue/worker ownership, timeout và nghiệp vụ đã commit. Một cơ chế dừng tốt không cố “dừng ngay bằng mọi giá”, mà **dừng có chứng cứ, không mất hoặc nhân đôi dữ liệu và đủ thời gian để khôi phục**.
+**Key Takeaway:** **Graceful stop before deadline** means proactively issuing `JobOperator.stop` **far enough ahead of the hard deadline** so chunks, tasklets, and remote workers reach safe stopping points. An accepted `stop()` **does not mean the job stopped**: poll until `STOPPED` and reconcile in-flight effects. Only restart the same `JobInstance` with immutable inputs and idempotent writers; across multiple threads, partitions, and remote messaging, also govern queue/worker ownership, timeouts, and committed business state. A strong stop mechanism does not try to "halt instantly at any cost", but instead **stops with proof, loses or duplicates zero records, and leaves enough time to recover**.

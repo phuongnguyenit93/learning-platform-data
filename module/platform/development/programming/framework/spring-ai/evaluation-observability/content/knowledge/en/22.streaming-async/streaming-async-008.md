@@ -1,122 +1,122 @@
-# Quan sát timeout, retry và hủy luồng trong Spring AI
+# Observing Timeouts, Retries, and Stream Cancellation in Spring AI
 
-> **Chương:** Streaming và bất đồng bộ  
-> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, relevance, fact checking, kiểm thử RAG và tool calling; đồng thời theo dõi metrics, traces, token, chi phí và độ trễ để phát hiện nguyên nhân suy giảm giữa các phiên bản prompt, model và pipeline.
+> **Chapter:** Streaming and Asynchronous Processing  
+> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — evaluate Spring AI application quality using datasets, relevance, fact checking, RAG testing, and tool calling; simultaneously track metrics, traces, tokens, cost, and latency to uncover root causes of regressions across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt timeout ở kết nối, thời gian chờ chunk đầu, khoảng im lặng giữa chunks, model attempt và deadline toàn request.
-2. Giải thích vì sao Reactor timeout thường hủy upstream rồi phát `TimeoutException` xuống downstream, trong khi người dùng hủy subscription tạo `CANCEL`.
-3. Thiết kế retry có giới hạn, backoff, jitter, phân loại lỗi và ngân sách thời gian; không retry mù sau khi đã gửi nội dung cho người dùng.
-4. Phân biệt trạng thái của **request**, **model attempt**, **SDK call** và **HTTP delivery** khi complete/error/timeout/cancel.
-5. Liên kết client disconnect với API cancel của SDK, dừng timer/span đúng lúc và ghi nhận partial answer cùng usage chưa đầy đủ.
-6. Kiểm thử timeout, retry, cancel và partial output bằng `StepVerifier`, đồng hồ ảo và publisher giả lập.
-7. Dùng metrics/traces để giải thích ảnh hưởng của retry và timeout tới relevance, groundedness, completeness, token usage, cost và latency.
+1. Distinguish connection timeouts, first-content timeouts, inter-chunk idle timeouts, model attempt deadlines, and overall request deadlines.
+2. Explain why a Reactor timeout typically cancels upstream and emits `TimeoutException` downstream, whereas a user cancelling a subscription produces `CANCEL`.
+3. Design bounded retries with backoff, jitter, error classification, and time budgets; never blindly retry after sending content to the user.
+4. Distinguish the states of **request**, **model attempt**, **SDK call**, and **HTTP delivery** across complete/error/timeout/cancel.
+5. Wire client disconnects to SDK cancellation APIs, stop timers/spans promptly, and record partial answers together with incomplete usage.
+6. Test timeouts, retries, cancellations, and partial output using `StepVerifier`, virtual time, and simulated publishers.
+7. Use metrics and traces to explain how retries and timeouts affect relevance, groundedness, completeness, token usage, cost, and latency.
 
-## 1. Vì sao phải quan sát cả timeout, retry và cancel?
+## 1. Why Must You Observe Timeouts, Retries, and Cancellations Together?
 
-Một câu hỏi RAG được gửi tới Spring AI. Retriever tìm được tài liệu, model bắt đầu stream câu trả lời, nhưng provider phản hồi chậm. Người dùng đợi vài giây rồi đóng tab. Nếu chỉ đo số request lỗi, ta không biết:
+A RAG question is sent to Spring AI. The retriever finds documents, the model begins streaming an answer, and the provider slows down. The user waits a few seconds and closes the tab. If you count only failed requests, you cannot tell:
 
-- Model chưa phát chunk đầu hay đã phát được một phần câu trả lời?
-- Timeout do kết nối, do im lặng giữa hai chunks hay do vượt deadline toàn request?
-- Ứng dụng chủ động hủy do timeout hay trình duyệt đã ngắt kết nối?
-- Retry có tạo thêm model call và chi phí không?
-- Một tool call có side effect đã được thực thi trước khi retry chưa?
-- Câu trả lời partial có bị đánh giá nhầm như câu trả lời hoàn chỉnh không?
+- Did the model fail to emit a first chunk, or did it already stream a partial answer?
+- Was the timeout due to connection setup, silence between two chunks, or exceeding the overall request deadline?
+- Did the application actively cancel due to a timeout, or did the browser disconnect?
+- Did retries spawn additional model calls and incur extra cost?
+- Did a side-effecting tool call execute before a retry happened?
+- Was a partial answer mistakenly scored as a complete answer?
 
-Các tín hiệu này có ý nghĩa khác nhau. Một stream có thể bị cancel ở phía subscriber nhưng provider vẫn tiếp tục xử lý trong một khoảng thời gian. Một timeout có thể xuất hiện ở downstream dưới dạng lỗi, trong khi upstream quan sát thấy cancellation. Retry có thể biến một attempt lỗi thành request thành công, nhưng request vẫn đã tiêu tài nguyên ở attempt trước.
+Each of these signals means something different. A stream can be cancelled at the subscriber while the provider continues processing for some time. A timeout can look like an error downstream while upstream observes cancellation. A retry can turn a failed attempt into a succeeded request, even though the request already spent resources on the earlier attempt.
 
 ```mermaid
 flowchart TD
     R["Request accepted"] --> A["Model attempt 1"]
     A --> F{"First content?"}
-    F -->|Có| C["Stream chunks"]
-    F -->|Quá hạn| T["TimeoutException"]
+    F -->|Yes| C["Stream chunks"]
+    F -->|Expired| T["TimeoutException"]
     C --> I{"Idle gap / deadline?"}
-    I -->|Có| T
-    I -->|Không| D{"Client còn nhận?"}
-    D -->|Không| X["Cancel upstream"]
-    D -->|Có| E["Complete / error"]
-    T --> Q{"Retry được phép?"}
-    Q -->|Có| B["Backoff rồi attempt tiếp"]
-    Q -->|Không| Z["Request terminal"]
+    I -->|Yes| T
+    I -->|No| D{"Client still receiving?"}
+    D -->|No| X["Cancel upstream"]
+    D -->|Yes| E["Complete / error"]
+    T --> Q{"Retry allowed?"}
+    Q -->|Yes| B["Backoff then next attempt"]
+    Q -->|No| Z["Request terminal"]
     B --> A
     X --> Z
     E --> Z
 ```
 
-**Nguyên tắc:** quan sát riêng outcome của request và từng attempt; ghi rõ timeout/cancel xảy ra ở boundary nào; không biến dữ liệu chưa hoàn tất thành một kết quả thành công.
+**Principle:** Observe the request outcome and each attempt outcome separately; record the exact boundary where timeout/cancel occurred; never collapse incomplete data into a clean success.
 
-## 2. Bốn loại timeout có ý nghĩa khác nhau
+## 2. Four Kinds of Timeouts with Distinct Meanings
 
-Tên gọi “timeout 10 giây” chưa đủ để chẩn đoán. Cần chỉ rõ đồng hồ bắt đầu ở đâu và điều gì làm nó được reset.
+A label like "10-second timeout" is insufficient for diagnosis. You must state where the clock starts and what resets it.
 
-| Loại timeout | Bắt đầu khi | Điều kiện hết hạn | Câu hỏi được trả lời |
+| Timeout Kind | Starts When | Expires When | Question Answered |
 | --- | --- | --- | --- |
-| **Connect/transport timeout** | SDK bắt đầu thiết lập kết nối | Không kết nối hoặc không nhận được phản hồi transport đúng hạn | Có thiết lập được kết nối tới provider không? |
-| **First-content timeout** | Model attempt subscribe/gửi request | Chưa có nội dung hữu ích đầu tiên sau ngân sách | Người dùng phải đợi bao lâu mới thấy câu trả lời bắt đầu? |
-| **Inter-chunk idle timeout** | Nhận một chunk nội dung hợp lệ | Không có chunk tiếp theo trong khoảng cho phép | Stream có bị đứng giữa chừng không? |
-| **Attempt deadline** | Bắt đầu một model/tool attempt | Attempt chưa terminal sau tổng thời gian cho phép | Một lần gọi provider có kéo dài quá mức không? |
-| **Request deadline** | Request được nhận hoặc orchestration bắt đầu | Toàn pipeline, bao gồm retrieval, retry và backoff, vượt ngân sách | Hệ thống có hoàn thành yêu cầu trong SLA không? |
+| **Connect/transport timeout** | SDK begins opening a connection | Fails to connect or receive transport response in time | Can a connection to the provider be established? |
+| **First-content timeout** | Model attempt subscribes/dispatches | No first useful content arrives within budget | How long must the user wait to see the answer begin? |
+| **Inter-chunk idle timeout** | A valid content chunk arrives | No next chunk arrives within the allowed gap | Did the stream stall mid-generation? |
+| **Attempt deadline** | A model/tool attempt starts | Attempt has not terminated within its total budget | Is one provider invocation taking too long? |
+| **Request deadline** | Request is accepted or orchestration starts | Entire pipeline, including retrieval, retries, and backoff, exceeds budget | Did the system fulfill the request within SLA? |
 
-Connect timeout thường do HTTP client/provider SDK cấu hình. Reactor `timeout` trên publisher quan sát tín hiệu ở ranh giới của publisher; nó không nhất thiết đo TCP connect hoặc thời gian provider xử lý nội bộ.
+Connect timeouts are typically configured on the HTTP client or provider SDK. Reactor's `timeout` on a publisher watches signals at that publisher's boundary; it does not necessarily measure TCP connect time or internal provider processing time.
 
-### `Flux.timeout(Duration)` thường đo khoảng im lặng
+### `Flux.timeout(Duration)` Typically Measures Silence Gaps
 
-Với `Flux`, `timeout(Duration)` đặt giới hạn từ subscription tới tín hiệu đầu tiên và sau đó giới hạn khoảng cách giữa các tín hiệu tiếp theo. Timer được khởi động lại khi publisher phát `onNext`.
+With `Flux`, `timeout(Duration)` limits the time from subscription to the first signal and thereafter limits the gap between consecutive signals. The timer resets whenever the publisher emits `onNext`.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-- Nếu model phát một chunk mỗi giây, `timeout(3s)` có thể không bao giờ hết hạn dù tổng stream kéo dài một phút.
-- Nếu publisher phát metadata/heartbeat nhưng không có text, timer trên raw events có thể được reset dù người dùng vẫn chưa thấy nội dung.
+- If a model emits one chunk per second, `timeout(3s)` may never expire even if the total stream runs for a minute.
+- If the publisher emits metadata or heartbeats without text, a timer on raw events resets even though the user still sees no content.
 
-Nếu mục tiêu là **first visible content**, hãy đo trên luồng content sau khi lọc event không tạo nội dung hữu ích, hoặc tạo một timer riêng cho mốc first content. Nếu mục tiêu là **tổng thời gian request**, cần deadline tuyệt đối không bị reset theo từng chunk.
+If the goal is **first visible content**, measure on the content stream after filtering out non-content events, or use a dedicated first-content timer. If the goal is **total request duration**, you need an absolute deadline that does not reset on each chunk.
 
-## 3. Đặt timeout ở đúng boundary
+## 3. Placing Timeouts at the Right Boundaries
 
-Một request Spring AI có nhiều tầng: HTTP, retrieval, tool, model call, stream adapter và client delivery. Timeout ở một tầng sẽ hủy hoặc báo lỗi tại tầng đó; không nên đặt một con số chung rồi áp dụng cho mọi thao tác.
+A Spring AI request spans multiple layers: HTTP, retrieval, tools, model calls, stream adapters, and client delivery. A timeout at one layer cancels or errors at that layer; never pick a single number and apply it blindly to every operation.
 
-| Boundary | Ví dụ ngân sách | Hành vi khi hết hạn |
+| Boundary | Example Budget | Behavior on Expiration |
 | --- | ---: | --- |
-| HTTP connect | 1–3 giây | Transport báo lỗi kết nối |
-| Retrieval | 300–800 ms | Dừng truy vấn hoặc trả lỗi retrieval |
-| First content | 3 giây | Không có nội dung đầu tiên đúng hạn |
-| Inter-chunk idle | 5 giây | Stream ngừng phát content quá lâu |
-| Model attempt | 15 giây | Hủy attempt đang chạy |
-| Request end-to-end | 25 giây | Dừng cả pipeline và các retry/backoff còn lại |
+| HTTP connect | 1–3 seconds | Transport raises connection error |
+| Retrieval | 300–800 ms | Aborts query or returns retrieval error |
+| First content | 3 seconds | No initial content arrived in time |
+| Inter-chunk idle | 5 seconds | Stream stopped emitting content for too long |
+| Model attempt | 15 seconds | Cancels running attempt |
+| Request end-to-end | 25 seconds | Stops the whole pipeline and any remaining retries/backoff |
 
-Các con số chỉ là **ví dụ minh họa**, cần chọn theo SLA, provider và độ khó của dataset. Ngân sách con phải nằm trong deadline còn lại của request; không cấp mỗi tầng 25 giây rồi khiến tổng request kéo dài nhiều phút.
+These figures are **illustrative examples**; choose them based on SLA, provider, and dataset difficulty. Sub-budgets must fit within the remaining request deadline; never give each layer 25 seconds and let total request time stretch across minutes.
 
-### Timeout theo thứ tự pipeline
+### Timeouts Along the Pipeline Sequence
 
 ```text
-request deadline: 25 s (bắt đầu tại HTTP request)
-  retrieval budget:       tối đa 0.8 s
-  context assembly:       tối đa 0.2 s
-  model attempt 1:        tối đa 10 s
-  retry backoff:          tối đa 0.4 s
-  model attempt 2:        tối đa 10 s
-  response delivery:     phần thời gian còn lại
+request deadline: 25 s (starts at HTTP request)
+  retrieval budget:       max 0.8 s
+  context assembly:       max 0.2 s
+  model attempt 1:        max 10 s
+  retry backoff:          max 0.4 s
+  model attempt 2:        max 10 s
+  response delivery:      remaining budget
 ```
 
-Nếu retrieval mất 700 ms, request còn khoảng 24,3 giây. Không nên vẫn cấp nguyên 25 giây cho model attempt vì tổng pipeline sẽ vượt deadline. Một **deadline tuyệt đối** có thể được truyền xuống các bước để mỗi bước tính thời gian còn lại.
+If retrieval takes 700 ms, roughly 24.3 seconds remain for the request. Do not still grant a full 25 seconds to the model attempt, or the total pipeline will exceed the deadline. An **absolute deadline** can be passed down across steps so each step computes its remaining budget.
 
-### Phân biệt timeout server với timeout proxy/client
+### Distinguishing Server Timeouts from Proxy/Client Timeouts
 
-Gateway hoặc browser có thể đóng kết nối trước khi timeout của model attempt xảy ra. Ngược lại, server có thể hết deadline rồi mới đóng HTTP stream. Hãy ghi nhận riêng:
+A gateway or browser may close the connection before the model attempt timeout fires. Conversely, the server may hit its deadline and close the HTTP stream first. Record separately:
 
 - `server_request_deadline_exceeded`
 - `model_attempt_timeout`
 - `http_client_disconnect_observed`
 - `sdk_cancel_requested` / `sdk_cancel_observed`
 
-Không suy ra client đã hủy chỉ vì server trả `TimeoutException`; cũng không suy ra model provider đã dừng chỉ vì HTTP response đã đóng.
+Do not infer that the client cancelled just because the server threw `TimeoutException`; nor infer that the model provider stopped just because the HTTP response closed.
 
-## 4. Reactor timeout: first content và idle gap
+## 4. Reactor Timeouts: First Content and Idle Gaps
 
-Với một publisher chỉ phát text content, có thể đặt timeout cho chunk hữu ích đầu tiên và khoảng im lặng giữa các chunks:
+For a publisher emitting only text content, you can enforce separate budgets for the first useful chunk and inter-chunk silence:
 
 ```java
 import java.time.Duration;
@@ -137,17 +137,17 @@ Flux<String> contentWithIdleLimit(
 }
 ```
 
-`firstContentBudget` chỉ áp dụng trước tín hiệu content đầu tiên. Sau mỗi chunk, `interChunkIdleBudget` được dùng cho khoảng chờ tiếp theo. Khi timer phát tín hiệu, Reactor hủy upstream và downstream nhận `TimeoutException` nếu không có fallback.
+`firstContentBudget` applies only before the first content signal. After each chunk, `interChunkIdleBudget` governs the wait for the next one. When either timer fires, Reactor cancels upstream and downstream receives `TimeoutException` unless handled by a fallback.
 
-Trong ứng dụng Spring AI, raw stream có thể là `Flux<ChatResponse>` với metadata-only events. Adapter nên chuyển response thành content delta trước khi áp first-content/idle timeout nếu metric hướng tới trải nghiệm hiển thị. Nếu cần timeout cho provider event stream, đo thêm một publisher ở boundary raw event.
+In Spring AI applications, the raw stream may be `Flux<ChatResponse>` containing metadata-only events. The adapter should extract content deltas before applying first-content/idle timeouts if the metric targets display responsiveness. If you also need timeouts for raw provider events, attach a separate probe at the raw event boundary.
 
-### Timeout không đồng nghĩa với request deadline
+### Idle Timeout Is Not a Request Deadline
 
-Publisher phát đều đặn mỗi 2 giây có thể chạy rất lâu mà không vi phạm idle timeout 5 giây. Vì vậy cần một deadline tổng riêng cho request/attempt. Đừng gọi metric `request_duration` bằng duration được đo từ một timeout reset sau mỗi chunk.
+A publisher emitting one chunk every 2 seconds can run indefinitely without tripping a 5-second idle timeout. You therefore need a separate overall deadline for the request/attempt. Never label a timer backed only by a per-chunk resetting timeout as `request_duration`.
 
-## 5. Deadline tuyệt đối không reset theo chunks
+## 5. Absolute Deadlines That Do Not Reset per Chunk
 
-Một cách diễn đạt deadline là giữ thời điểm hết hạn cố định bằng đồng hồ đơn điệu. Ví dụ helper sau minh họa cách dùng `timeout(firstTimeout, nextTimeoutFactory)` để tính **thời gian còn lại** sau mỗi tín hiệu:
+One way to enforce a deadline is to keep a fixed expiration instant using a monotonic clock. The helper below illustrates using `timeout(firstTimeout, nextTimeoutFactory)` to compute **remaining time** after each signal:
 
 ```java
 import java.time.Duration;
@@ -188,13 +188,13 @@ public final class AbsoluteDeadline {
 }
 ```
 
-Mốc bắt đầu được tạo bên trong `Flux.defer`, nên mỗi subscription có deadline riêng. Sau mỗi `onNext`, helper tính thời gian còn lại từ cùng deadline; chunk mới không gia hạn tổng ngân sách. `System.nanoTime()` phù hợp để đo elapsed time trong cùng process, không dùng để ghi timestamp UTC hoặc so sánh giữa các máy.
+The deadline is initialized inside `Flux.defer`, giving each subscription its own budget. After each `onNext`, the helper computes remaining time against that same deadline; new chunks never extend the total budget. `System.nanoTime()` is suitable for elapsed time within a single process, not for UTC timestamps or cross-host comparisons.
 
-Helper là ví dụ kỹ thuật. Trong production, nên dùng một deadline object được truyền xuyên pipeline, chọn scheduler phù hợp, và xử lý rõ `TimeoutException`/cancellation ở từng boundary. Kiểm thử bằng virtual time cần tiêm clock/scheduler thay vì trộn trực tiếp đồng hồ hệ thống.
+This helper is a technical illustration. In production, pass a deadline object down the pipeline, pick an appropriate scheduler, and handle `TimeoutException`/cancellation explicitly at each boundary. Virtual-time tests must inject clocks/schedulers rather than mixing in the system clock directly.
 
-## 6. Retry: subscription mới, attempt mới
+## 6. Retry: New Subscription, New Attempt
 
-Trong Reactor, `retry`/`retryWhen` resubscribe vào publisher upstream khi nhận lỗi đủ điều kiện. Với một model call streaming, điều này thường có nghĩa **gọi provider lại** nếu publisher được tạo lazy đúng cách.
+In Reactor, `retry`/`retryWhen` re-subscribes to the upstream publisher when an eligible error occurs. For a streaming model call, this typically means **calling the provider again** if the publisher is lazily constructed.
 
 ```java
 import java.time.Duration;
@@ -211,45 +211,45 @@ Flux<String> answer = Flux.defer(
             .filter(this::isTransientFailure));
 ```
 
-`Retry.backoff(2, ...)` cho phép tối đa **hai lần retry sau attempt đầu**, tức tối đa ba attempts nếu cả hai retry đều được thực hiện. `Flux.defer` tạo publisher mới ở mỗi subscription; nếu giữ một hot publisher hoặc một response đã được tạo từ trước, retry có thể không tạo được request mới như mong muốn.
+`Retry.backoff(2, ...)` allows at most **two retries after the initial attempt**, i.e., up to three attempts total if both retries fire. `Flux.defer` creates a fresh publisher per subscription; if you hold onto a hot publisher or an already-created response, retries may not dispatch a fresh request as intended.
 
-### Lỗi nào có thể retry?
+### Which Errors Are Retryable?
 
-| Loại lỗi | Chính sách thường phù hợp |
+| Error Category | Typically Appropriate Policy |
 | --- | --- |
-| Network reset/temporary connection failure | Có thể retry nếu chưa phát nội dung và còn deadline |
-| HTTP 429/rate limit | Tôn trọng `Retry-After` nếu SDK expose; backoff và giới hạn concurrency |
-| HTTP 5xx tạm thời | Có thể retry có giới hạn |
-| Timeout trước chunk đầu | Có thể retry nếu call an toàn và còn ngân sách |
-| Invalid API key/401/403 | Không retry mù; xử lý credential/permission |
-| Invalid request/400/schema error | Không retry nếu payload không thay đổi |
-| Content policy refusal | Không retry để tìm cách vượt chính sách |
-| Tool validation/business error | Chỉ retry nếu có điều kiện khắc phục rõ |
-| Client cancellation | Không retry; request không còn subscriber |
+| Network reset / temporary connection failure | Retryable if no content was emitted and deadline remains |
+| HTTP 429 / rate limit | Honor `Retry-After` if exposed by SDK; backoff and cap concurrency |
+| Transient HTTP 5xx | Bounded retry |
+| Timeout before first chunk | Retryable if call is safe and budget remains |
+| Invalid API key / 401 / 403 | Never retry blindly; fix credentials/permissions |
+| Invalid request / 400 / schema error | Do not retry with identical payload |
+| Content policy refusal | Do not retry to bypass policy |
+| Tool validation / business error | Retry only under explicit recovery conditions |
+| Client cancellation | Do not retry; the subscriber is gone |
 
-`isTransientFailure` phải phân loại exception theo SDK/provider thật. Tránh retry mọi `RuntimeException`; điều đó có thể lặp một lỗi lập trình, lặp side effect hoặc làm tăng tải khi hệ thống đang quá tải.
+`isTransientFailure` must classify exceptions against the real SDK/provider. Avoid retrying every `RuntimeException`: that can repeat programming bugs, repeat side effects, or amplify load during an outage.
 
-### Backoff, jitter và deadline
+### Backoff, Jitter, and Deadlines
 
-Exponential backoff tăng khoảng chờ giữa các lần retry; jitter phân tán thời điểm retry để nhiều request không đồng loạt gọi lại provider. Nhưng backoff tiêu thụ request deadline. Trước mỗi lần retry, cần kiểm tra:
+Exponential backoff increases wait intervals between attempts; jitter spreads retry timing so concurrent requests do not stampede the provider simultaneously. However, backoff consumes the request deadline. Before each retry, check:
 
-- Còn đủ thời gian cho một attempt có ý nghĩa không?
-- Có còn token/cost budget không?
-- Provider có yêu cầu thời gian chờ cụ thể không?
-- Request đã phát content cho người dùng chưa?
-- Lỗi có thể khắc phục bằng retry không?
+- Is enough time left for a meaningful attempt?
+- Is token/cost budget still available?
+- Did the provider specify a required wait interval?
+- Has the request already emitted content to the user?
+- Is the failure recoverable via retry?
 
-Nếu request deadline còn 500 ms nhưng backoff tiếp theo là 2 giây, không nên lên lịch retry rồi để request treo đến lúc timeout tổng.
+If 500 ms remain in the request deadline and the next backoff is 2 seconds, do not schedule a retry only to leave the request hanging until the overall timeout fires.
 
-## 7. Không retry mù sau khi đã phát content
+## 7. Never Blindly Retry After Content Has Been Emitted
 
-Đây là quy tắc đặc biệt quan trọng với streaming. Giả sử attempt 1 đã gửi:
+This rule is especially critical for streaming. Suppose attempt 1 already sent:
 
-> “Theo chính sách, hồ sơ cần nộp trước 3 ngày làm việc…”
+> "Per the policy, the application must be submitted 3 business days in advance..."
 
-Sau đó kết nối lỗi. Nếu retry toàn bộ và nối chunks attempt 2 vào cùng response, người dùng có thể thấy câu đầu bị lặp, citation khác hoặc nội dung mâu thuẫn.
+Then the connection drops. If you retry the whole call and append attempt 2's chunks onto the same response, the user may see duplicated openings, altered citations, or contradictory statements.
 
-Một chính sách thận trọng là chỉ retry tự động **trước khi có content hữu ích đầu tiên**:
+A cautious policy is to auto-retry **only before the first useful content is emitted**:
 
 ```java
 import java.time.Duration;
@@ -260,8 +260,8 @@ import reactor.util.retry.Retry;
 
 Flux<String> retryBeforeVisibleContent(String prompt) {
     return Flux.defer(() -> {
-        // Một state cho mỗi request subscription,
-        // được giữ xuyên các attempts của request đó.
+        // Per-request-subscription state preserved across attempts
+        // belonging to that single request.
         AtomicBoolean visibleContentEmitted =
                 new AtomicBoolean(false);
 
@@ -282,17 +282,17 @@ Flux<String> retryBeforeVisibleContent(String prompt) {
 }
 ```
 
-Outer `Flux.defer` tạo cờ riêng cho mỗi request subscriber; cờ không bị reset khi `retryWhen` resubscribe. Khi đã phát content hữu ích, lỗi tiếp theo không thỏa filter và được truyền xuống downstream.
+The outer `Flux.defer` creates an isolated flag per request subscriber; the flag is not reset when `retryWhen` re-subscribes. Once useful content has been emitted, subsequent errors fail the filter and propagate downstream.
 
-Nếu sản phẩm có giao thức resume với sequence number/cursor và client hỗ trợ deduplicate, có thể thiết kế retry sau content theo contract riêng. Khi không có khả năng resume, lựa chọn an toàn thường là đánh dấu partial/error và yêu cầu một request mới thay vì nối mù output mới vào output cũ.
+If your product implements a resume protocol with sequence numbers/cursors and client-side deduplication, you can design post-content retries under that explicit contract. Without resume support, the safe option is usually to mark partial/error and request a new turn rather than blindly concatenating new output onto old output.
 
-### Metadata không phải content hiển thị
+### Metadata Is Not Displayable Content
 
-Nếu nguồn là `Flux<ChatResponse>`, event có thể chỉ chứa usage/finish metadata. Không đặt cờ `visibleContentEmitted` chỉ vì nhận được một event. Hãy đặt cờ khi adapter xác nhận có content delta không trắng hoặc một payload thực sự đã gửi cho UI.
+If the source is `Flux<ChatResponse>`, an event may carry only usage or finish metadata. Never set `visibleContentEmitted` merely because an event arrived. Set it only when the adapter confirms a non-blank content delta or payload actually sent to the UI.
 
-## 8. Timeout kết hợp retry: thứ tự operator quyết định cách đo
+## 8. Combining Timeouts with Retries: Operator Order Determines What You Measure
 
-Ví dụ một request có idle timeout cho mỗi attempt, retry có giới hạn và deadline tổng:
+Example request with per-attempt idle timeout, bounded retries, and overall deadline:
 
 ```java
 import java.time.Duration;
@@ -339,46 +339,46 @@ Flux<String> requestStream(String prompt) {
 }
 ```
 
-Ý nghĩa của vị trí operator:
+Significance of operator placement:
 
-- `doFinally` bên trong `oneAttempt` chạy cho **mỗi attempt**.
-- `timeout(first, next)` áp giới hạn chờ content đầu và idle gap cho từng lần subscribe; khi hết hạn, nó hủy upstream và báo `TimeoutException` xuống retry operator.
-- `retryWhen` có thể tạo attempt mới nếu lỗi được filter cho phép và còn ngân sách.
-- `AbsoluteDeadline` bao quanh cả retry/backoff; deadline tổng không được reset khi attempt mới bắt đầu.
-- `doFinally` ngoài cùng ghi outcome **cuối cùng của request**, sau complete/error/cancel.
+- `doFinally` inside `oneAttempt` runs for **each attempt**.
+- `timeout(first, next)` enforces first-content and idle limits for each subscription; on expiration it cancels upstream and delivers `TimeoutException` to the retry operator.
+- `retryWhen` starts a new attempt if the error passes the filter and retry budget remains.
+- `AbsoluteDeadline` wraps the entire retry/backoff chain; the total deadline never resets when a new attempt starts.
+- The outermost `doFinally` records the **final request outcome** on complete, error, or cancel.
 
-Trong ví dụ, `AbsoluteDeadline` bắt đầu khi publisher `requestStream` được subscribe. Nếu retrieval đã chạy trước đó và SLA tính từ lúc HTTP request được nhận, hãy đặt deadline ở ngoài **toàn bộ orchestration** hoặc truyền thời điểm hết hạn/ngân sách còn lại vào `requestStream`; không khởi động lại 20 giây tại model stage.
+In this example, `AbsoluteDeadline` starts when `requestStream` is subscribed. If retrieval ran earlier and the SLA starts at HTTP request receipt, place the deadline around the **entire orchestration** or pass the expiration instant / remaining budget into `requestStream` rather than restarting a fresh 20 seconds at the model stage.
 
-### Vì sao attempt có thể thấy CANCEL khi request gặp timeout?
+### Why Can an Attempt See `CANCEL` When the Request Times Out?
 
-Khi timeout operator hết hạn, nó hủy subscription upstream. Vì vậy `doFinally` ở source attempt có thể nhận `SignalType.CANCEL`, trong khi downstream của timeout nhận `TimeoutException` (`ON_ERROR`). Hai kết quả không mâu thuẫn: chúng được quan sát ở **hai boundary khác nhau**.
+When a `timeout` operator expires, it cancels its upstream subscription. Thus `doFinally` on the attempt source may receive `SignalType.CANCEL`, while downstream of `timeout` receives `TimeoutException` (`ON_ERROR`). These two outcomes do not contradict each other: they are observed at **two different boundaries**.
 
-Không phân loại mọi `CANCEL` upstream thành “người dùng đóng tab”. Muốn xác định nguyên nhân, phải liên kết nó với timeout operator, request deadline hoặc downstream cancellation ở boundary ngoài.
+Never classify every upstream `CANCEL` as "user closed tab." To identify the cause, correlate it with the timeout operator, request deadline, or downstream cancellation at the outer boundary.
 
-## 9. Phân biệt terminal signals theo từng boundary
+## 9. Distinguishing Terminal Signals by Boundary
 
-| Boundary được đo | Timeout xảy ra ở operator phía ngoài | Người dùng hủy subscription |
+| Measured Boundary | Timeout Fired at Outer Operator | User Cancelled Subscription |
 | --- | --- | --- |
-| Source/model attempt | Thường thấy `CANCEL` do timeout hủy upstream | Thường thấy `CANCEL` lan xuống |
-| Sau timeout operator | Nhận `TimeoutException`/`ON_ERROR` | Nhận `CANCEL` nếu downstream cancel |
-| Sau retry operator | Có thể complete nếu attempt sau thành công; error nếu hết retry | `CANCEL`; retry/backoff bị hủy |
-| HTTP response delivery | Có thể đóng do server timeout/error | Có thể thấy disconnect/cancel từ client |
-| Provider | Tùy SDK có gửi cancel và provider có thực thi hay không | Không thể suy từ Reactor signal rằng provider đã dừng |
+| Source / model attempt | Often sees `CANCEL` as timeout cancels upstream | Often sees `CANCEL` propagated down |
+| After timeout operator | Receives `TimeoutException` / `ON_ERROR` | Receives `CANCEL` if downstream cancels |
+| After retry operator | May complete if later attempt succeeds; errors if retries exhausted | `CANCEL`; retries/backoff aborted |
+| HTTP response delivery | May close due to server timeout/error | May observe client disconnect/cancel |
+| Provider | Depends on whether SDK sends cancel and provider honors it | Cannot infer from Reactor signal that provider stopped |
 
 ### `doOnCancel`, `doOnError`, `doFinally`
 
-- `doOnCancel` chỉ chạy khi subscription bị hủy tại vị trí operator đó.
-- `doOnError` chạy khi có lỗi đi qua boundary, ví dụ `TimeoutException`.
-- `doOnComplete` chỉ chạy khi complete bình thường.
-- `doFinally` nhận `ON_COMPLETE`, `ON_ERROR` hoặc `CANCEL`, phù hợp để dọn lifecycle tổng quát.
+- `doOnCancel` runs only when the subscription is cancelled at that operator's position.
+- `doOnError` runs when an error crosses the boundary, such as `TimeoutException`.
+- `doOnComplete` runs only on normal completion.
+- `doFinally` receives `ON_COMPLETE`, `ON_ERROR`, or `CANCEL`, making it suitable for general lifecycle cleanup.
 
-Không dùng `doOnComplete` làm nơi duy nhất stop span hoặc giải phóng tài nguyên, vì error/cancel không đi qua hook đó. Cũng không dựa riêng vào `doFinally(CANCEL)` để suy ra ai là người hủy.
+Never rely on `doOnComplete` as the sole place to stop spans or release resources, because error and cancel bypass it. Nor rely solely on `doFinally(CANCEL)` to infer who initiated the cancellation.
 
-## 10. Kết nối cancellation tới SDK và client disconnect
+## 10. Connecting Cancellation to the SDK and Client Disconnects
 
-Trong WebFlux, khi client ngắt kết nối, response publisher có thể nhận cancellation. Nhưng việc cancellation truyền tiếp tới SDK phụ thuộc adapter có nối signal đó với API cancel của SDK hay không.
+In WebFlux, when a client disconnects, the response publisher can receive a cancellation signal. Whether cancellation reaches the SDK depends on whether the adapter wires that signal to the SDK's cancel API.
 
-Ví dụ minh họa với một SDK có call handle:
+Illustrative example with an SDK call handle:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -392,71 +392,71 @@ Flux<String> streamFromSdk(SdkClient sdk, Request request) {
 }
 ```
 
-`SdkCallHandle` là interface minh họa. SDK thật có thể trả `Disposable`, `Call`, `CancellableFuture` hoặc listener registration. Cần đọc contract của SDK để biết:
+`SdkCallHandle` is an illustrative interface. Real SDKs may return `Disposable`, `Call`, `CancellableFuture`, or a listener registration. Read the SDK contract to know:
 
-1. `cancel()` chỉ hủy callback hay hủy cả network request?
-2. Cancel có thread-safe và idempotent không?
-3. SDK có phát terminal callback sau cancel không?
-4. Provider có thể đã xử lý/generate thêm tokens trước khi nhận cancel không?
-5. Usage cuối có còn được trả qua callback/billing API không?
+1. Does `cancel()` stop callbacks only, or also abort the underlying network request?
+2. Is `cancel()` thread-safe and idempotent?
+3. Can the SDK still fire a terminal callback after `cancel()`?
+4. Might the provider already have processed/generated extra tokens before receiving the cancel?
+5. Will final usage still arrive via callback or billing API?
 
-### Không biến cancel thành fallback thành công
+### Do Not Turn Cancellation Into a Successful Fallback
 
-`onErrorResume` xử lý error, không phải một signal cancellation thuần của Reactor. Đừng cố biến mọi trường hợp thành một chuỗi fallback để dashboard luôn báo completed. Nếu người dùng đã rời trang, fallback có thể không được nhận; nếu cancellation do server timeout, hãy ghi timeout và policy tương ứng.
+`onErrorResume` handles errors, not pure Reactor cancellation signals. Do not try to turn every failure into a fallback string so dashboards always report completed. If the user has left the page, a fallback cannot even be delivered; if cancellation came from a server timeout, record the timeout and policy explicitly.
 
-### Hủy nhiều tài nguyên trong một request
+### Cancelling Multiple Resources in One Request
 
-Một agent có thể đang chờ model stream, tool call và retrieval song song. Khi request bị hủy, cần dừng các công việc không còn cần thiết theo policy:
+An agent may have an active model stream, tool call, and retrieval running in parallel. When the request cancels, stop unneeded work per policy:
 
-- Hủy subscription model stream.
-- Gọi cancel cho SDK/provider nếu API hỗ trợ.
-- Hủy tool call đang chờ nếu an toàn.
-- Dừng retry/backoff timer.
-- Không hủy công việc audit bắt buộc hoặc billing reconciliation nếu chúng phải hoàn thành độc lập; chuyển chúng sang job lifecycle riêng.
+- Cancel the model stream subscription.
+- Invoke SDK/provider cancellation if the API supports it.
+- Cancel pending tool calls where safe.
+- Stop retry/backoff timers.
+- Do not cancel mandatory auditing or billing reconciliation if they must finish independently; move them to their own job lifecycle.
 
-## 11. Partial answer: lưu và đánh giá đúng
+## 11. Partial Answers: Storing and Evaluating Properly
 
-Khi timeout/cancel/error xảy ra sau một số chunks, response có thể chứa nội dung đã phát nhưng chưa hoàn chỉnh. Nên lưu trạng thái tách biệt:
+When timeout, cancel, or error occurs after several chunks, the response may contain emitted yet incomplete text. Store states separately:
 
-| Field | Giá trị ví dụ | Ý nghĩa |
+| Field | Example Values | Meaning |
 | --- | --- | --- |
-| `request_outcome` | `ERROR` / `CANCELLED` / `COMPLETED` | Kết quả ở request boundary |
-| `attempt_outcome` | `CANCELLED` / `ERROR` / `COMPLETED` | Kết quả từng model call |
-| `content_state` | `EMPTY` / `PARTIAL` / `COMPLETE` / `UNKNOWN` | Mức hoàn chỉnh của output |
-| `termination_reason` | `FIRST_CONTENT_TIMEOUT` / `IDLE_TIMEOUT` / `CLIENT_DISCONNECT` | Nguyên nhân đã quan sát |
-| `retry_count` | `1` | Số lần retry thực tế |
-| `usage_state` | `FINAL` / `PARTIAL` / `UNAVAILABLE` | Mức tin cậy của usage |
-| `evidence_manifest_ref` | `audit://...` | Context RAG thực sự đã gửi vào model |
-| `finish_reason` | `stop` / `length` / `tool_calls` / `unknown` | Lý do model kết thúc nếu có |
+| `request_outcome` | `ERROR` / `CANCELLED` / `COMPLETED` | Result at the request boundary |
+| `attempt_outcome` | `CANCELLED` / `ERROR` / `COMPLETED` | Result of each model call |
+| `content_state` | `EMPTY` / `PARTIAL` / `COMPLETE` / `UNKNOWN` | Completeness of output |
+| `termination_reason` | `FIRST_CONTENT_TIMEOUT` / `IDLE_TIMEOUT` / `CLIENT_DISCONNECT` | Observed cause |
+| `retry_count` | `1` | Actual number of retries |
+| `usage_state` | `FINAL` / `PARTIAL` / `UNAVAILABLE` | Confidence of usage data |
+| `evidence_manifest_ref` | `audit://...` | RAG context actually sent to the model |
+| `finish_reason` | `stop` / `length` / `tool_calls` / `unknown` | Provider finish reason if available |
 
-### Chấm quality trên partial output
+### Scoring Quality on Partial Output
 
-- Có thể chấm **atomic claims hoàn chỉnh đã phát** về groundedness nếu có snapshot evidence đúng attempt.
-- Claim bị cắt giữa câu cần `NOT_JUDGED`, không tự xem là factual error.
-- `full_answer_completeness` không nên chấm như response hoàn chỉnh nếu stream bị hủy hoặc timeout.
-- Nếu model đã trả đủ câu nhưng HTTP delivery bị ngắt, phân biệt provider content completion với client delivery completion.
-- Không coi `onComplete` là nội dung đầy đủ nếu provider finish reason là `length` hoặc tool handoff.
+- **Complete atomic claims already emitted** can be checked for groundedness if the exact attempt's evidence snapshot is preserved.
+- Claims cut off mid-sentence must be marked `NOT_JUDGED`, never automatically flagged as factual errors.
+- `full_answer_completeness` must not be scored like a completed response if the stream cancelled or timed out.
+- If the model emitted the full answer while HTTP delivery broke, separate provider content completion from client delivery completion.
+- Never treat `onComplete` as sufficient content if the provider finish reason is `length` or a tool handoff.
 
-Ví dụ, model đã phát “Thời hạn là 3 ngày làm việc” rồi timeout trước khi phát ngoại lệ “trừ trường hợp hồ sơ bổ sung”. Claim đầu có thể grounded, nhưng câu trả lời tổng thể vẫn thiếu điều kiện quan trọng. Chỉ số first-content latency tốt không bù được completeness suy giảm.
+For example, the model emits "The deadline is 3 business days" and then times out before emitting the exception "except in the case of supplemental filings." The first claim may be grounded, yet the overall answer misses a critical condition. Fast first-content latency cannot compensate for degraded completeness.
 
-## 12. Retry và tool side effects
+## 12. Retries and Tool Side Effects
 
-Retry model generation và retry tool execution có rủi ro khác nhau.
+Retrying model generation and retrying tool execution carry very different risks.
 
-| Hoạt động | Rủi ro khi retry | Biện pháp |
+| Operation | Risk on Retry | Safeguard |
 | --- | --- | --- |
-| Model generation thuần | Token/cost tăng, output lặp nếu đã stream | Retry trước first content; attempt ID; budget |
-| Vector retrieval | Tải tăng, kết quả có thể thay đổi theo index | Giữ index version/query, giới hạn retry |
-| Reranker | Tốn thêm compute, thứ tự có thể khác | Ghi version và input candidates |
-| Tool đọc dữ liệu | Tải tăng, snapshot có thể thay đổi | Idempotent read, version/consistency |
-| Tool ghi dữ liệu | Tạo side effect trùng | Idempotency key, deduplication, transaction/outbox |
-| Tool gửi thông báo/thanh toán | Gửi hoặc tính phí hai lần | Không retry mù; xác nhận trạng thái và idempotency |
+| Pure model generation | Extra tokens/cost, duplicated text if already streamed | Retry only before first content; attempt ID; budgets |
+| Vector retrieval | Extra load; results may drift with index updates | Pin index version/query; bound retries |
+| Reranker | Extra compute; ordering may shift | Record version and input candidates |
+| Read-only tool | Extra load; snapshot may change | Idempotent reads, version/consistency checks |
+| Write tool | Duplicate side effects | Idempotency keys, deduplication, transactions/outbox |
+| Notification/payment tool | Double send or double charge | Never retry blindly; check status and idempotency |
 
-Với tool có side effect, một timeout không chứng minh thao tác chưa thực thi. Server có thể đã xử lý nhưng response bị mất. Trước khi retry, phải tra trạng thái theo operation ID/idempotency key hoặc dùng workflow có khả năng deduplicate.
+For side-effecting tools, a timeout does not prove the action did not run. The server may have processed it while the response was lost. Before retrying, query status by operation ID / idempotency key or use a deduplicating workflow.
 
-### Request ID, call ID và attempt ID
+### Request ID, Call ID, and Attempt ID
 
-Một request có thể có nhiều model calls và mỗi call có nhiều attempts:
+One request can make multiple model calls, and each call can have multiple attempts:
 
 ```text
 request_id = req-008
@@ -469,28 +469,28 @@ request_id = req-008
     attempt_id = attempt-1   cancelled after partial content
 ```
 
-Không gộp ba model calls thành một attempt. Cost của request phải tính từ các attempts thực sự được provider thực hiện và usage/billing tương ứng; nếu một attempt thiếu usage, đánh dấu tổng cost chưa đầy đủ.
+Never collapse three model calls into a single attempt. Request cost must sum across attempts actually executed by the provider using their corresponding usage/billing records; if any attempt lacks usage, flag total cost as incomplete.
 
-## 13. Metrics và traces cho timeout/retry/cancel
+## 13. Metrics and Traces for Timeouts, Retries, and Cancellations
 
-Một dashboard hữu ích nên phân biệt số lần xảy ra và thời gian đến khi xảy ra:
+A useful dashboard separates occurrence counts from time-to-occurrence:
 
-| Metric đề xuất | Ý nghĩa | Tag nên dùng |
+| Suggested Metric | Meaning | Recommended Tags |
 | --- | --- | --- |
-| `ai.stream.timeout.total` | Tổng timeout | `scope=first_content/idle/attempt/request`, `stage` |
-| `ai.stream.retry.total` | Số retry đã thực hiện | `reason_class`, `stage` |
-| `ai.stream.retry.exhausted` | Request hết số lần retry | `stage`, `provider_family` |
-| `ai.stream.cancel.total` | Cancellation tại boundary | `boundary=attempt/request/delivery` |
-| `ai.stream.partial.total` | Request kết thúc khi đã phát một phần content | `reason` |
-| `ai.stream.time_to_timeout` | Thời gian tới timeout | `scope`, `stage` |
-| `ai.stream.backoff.duration` | Thời gian chờ giữa attempts | `provider_family` |
-| `ai.stream.attempt.duration` | Duration của từng attempt | `outcome`, `stage` |
-| `ai.stream.request.duration` | Duration end-to-end | `outcome` |
-| `ai.stream.usage.coverage` | Tỷ lệ attempts có final usage | `provider_family`, `outcome` |
+| `ai.stream.timeout.total` | Total timeouts | `scope=first_content/idle/attempt/request`, `stage` |
+| `ai.stream.retry.total` | Retries executed | `reason_class`, `stage` |
+| `ai.stream.retry.exhausted` | Requests exhausting retries | `stage`, `provider_family` |
+| `ai.stream.cancel.total` | Cancellations at boundary | `boundary=attempt/request/delivery` |
+| `ai.stream.partial.total` | Requests ending after emitting partial content | `reason` |
+| `ai.stream.time_to_timeout` | Time elapsed until timeout | `scope`, `stage` |
+| `ai.stream.backoff.duration` | Wait time between attempts | `provider_family` |
+| `ai.stream.attempt.duration` | Duration of each attempt | `outcome`, `stage` |
+| `ai.stream.request.duration` | End-to-end duration | `outcome` |
+| `ai.stream.usage.coverage` | Share of attempts with final usage | `provider_family`, `outcome` |
 
-Tên metric là ví dụ do ứng dụng định nghĩa. Không dùng `request_id`, `call_id`, `attempt_id`, prompt hoặc document ID làm metric labels vì cardinality cao và có thể lộ dữ liệu.
+These metric names are application-defined examples. Never use `request_id`, `call_id`, `attempt_id`, prompts, or document IDs as metric labels due to high cardinality and data-exposure risks.
 
-### Trace hierarchy
+### Trace Hierarchy
 
 ```text
 request span
@@ -506,21 +506,21 @@ request span
   response delivery span
 ```
 
-Mỗi attempt nên có span hoặc event rõ ràng; retry không xóa lịch sử attempt trước. Ghi exception/timeout ở boundary phát lỗi, đồng thời ghi cancellation ở upstream attempt nếu operator đã hủy nó. Không ghi hai lỗi độc lập nếu chỉ là hai góc nhìn của cùng một timeout mà không có quan hệ.
+Each attempt should have an explicit span or event; retries do not erase prior attempt history. Record the exception/timeout at the boundary where it fired, and record cancellation on the upstream attempt if an operator cancelled it. Do not record two unrelated errors when they are merely two views of a single timeout.
 
-### Usage và chi phí
+### Usage and Cost
 
-Provider có thể không gửi final usage khi stream bị cancel hoặc timeout. Vì vậy:
+Providers may omit final usage when a stream cancels or times out. Therefore:
 
-- `usage_state=FINAL` chỉ khi provider/adapter xác nhận final usage.
-- `PARTIAL` là snapshot tạm; không coi là billed final.
-- `UNAVAILABLE` không có nghĩa 0 tokens hoặc miễn phí.
-- Retry tạo thêm attempts; không cộng cumulative snapshots trong cùng attempt, nhưng không bỏ chi phí của attempts khác.
-- Khi billing reconciliation về sau có dữ liệu, cập nhật cost theo provider request ID và tránh tính trùng.
+- `usage_state=FINAL` only when the provider/adapter confirms final usage.
+- `PARTIAL` is a provisional snapshot; never treat it as final billed usage.
+- `UNAVAILABLE` does not mean 0 tokens or free.
+- Retries create additional attempts; never sum cumulative snapshots within one attempt, and never drop costs from other attempts.
+- When billing reconciliation data arrives later, update costs by provider request ID while avoiding double-counting.
 
-## 14. Spring AI: tổ chức pipeline với retry và deadline
+## 14. Spring AI: Structuring a Pipeline with Retry and Deadline
 
-Ví dụ dưới đây là skeleton theo Reactor. API `ChatClient.stream().content()` hoặc `.chatResponse()` tùy phiên bản Spring AI/provider; hãy đặt adapter đúng kiểu response của dự án:
+The skeleton below uses Reactor. Whether to call `ChatClient.stream().content()` or `.chatResponse()` depends on your Spring AI/provider version; write an adapter matching your project's response type:
 
 ```java
 import java.time.Duration;
@@ -573,22 +573,22 @@ public final class StreamingAnswerService {
     }
 
     private boolean isTransient(Throwable error) {
-        // Phân loại theo exception/status thực của provider SDK.
+        // Classify against real provider SDK exceptions/statuses.
         return error instanceof java.io.IOException
                 || error instanceof TimeoutException;
     }
 }
 ```
 
-Skeleton minh họa luồng quyết định; cần bổ sung imports, adapter, metrics recorder và exception classification thực tế. Ví dụ chỉ retry trước content hữu ích. Nếu API `content()` không giữ finish reason/usage, hãy đo metadata ở response stream riêng trong cùng một subscription hoặc dùng adapter tương ứng.
+This skeleton illustrates the decision flow; add real imports, adapters, metrics recorders, and exception classification. The example retries only before useful content arrives. If `content()` does not carry finish reasons or usage, capture metadata from the response stream inside the same subscription or use an appropriate adapter.
 
-### Điều cần chú ý khi đặt `doFinally`
+### What to Watch When Placing `doFinally`
 
-`metrics.recordAttempt` nằm trong publisher của từng attempt, nên chạy mỗi lần resubscribe. `metrics.recordRequest` nằm ngoài retry và deadline, nên ghi một outcome cuối cho request. Nếu recorder cần phân biệt timeout với client cancel, truyền thêm reason state từ operator/boundary; không suy nguyên nhân chỉ từ `SignalType.CANCEL`.
+`metrics.recordAttempt` sits inside the per-attempt publisher, so it runs on each re-subscription. `metrics.recordRequest` sits outside retry and deadline, so it records one final outcome for the request. If the recorder needs to distinguish timeouts from client cancellations, pass an explicit reason state from the operator/boundary rather than guessing from `SignalType.CANCEL` alone.
 
-## 15. Kiểm thử timeout bằng StepVerifier và virtual time
+## 15. Testing Timeouts with `StepVerifier` and Virtual Time
 
-Virtual time giúp kiểm tra timeout mà không phải chờ thật. Tạo publisher **bên trong supplier** của `withVirtualTime` để Reactor dùng scheduler ảo.
+Virtual time lets you test timeouts without real-time delays. Create the publisher **inside `withVirtualTime`'s supplier** so Reactor uses the virtual scheduler.
 
 ```java
 import java.time.Duration;
@@ -625,9 +625,9 @@ class StreamTimeoutTest {
 }
 ```
 
-Test đầu xác nhận không có tín hiệu đầu tiên trong 3 giây; test thứ hai xác nhận stream có chunk đầu nhưng im lặng quá 2 giây. Đây là test operator semantics, không mô phỏng độ trễ provider thật.
+The first test verifies expiration when no initial signal arrives within 3 seconds; the second verifies expiration when a stream emits a first chunk and then stays silent for 2 seconds. These test operator semantics, not real provider latency.
 
-### Kiểm thử retry và số attempts
+### Testing Retries and Attempt Counts
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -667,11 +667,11 @@ class StreamRetryTest {
 }
 ```
 
-`Retry.backoff(2, ...)` có hai retry tối đa, do đó test thành công ở attempt thứ ba. Test thực tế nên thêm lỗi không retryable, hết retry budget và request deadline xảy ra trong backoff.
+`Retry.backoff(2, ...)` allows at most two retries, so the test succeeds on the third attempt. Real test suites should also cover non-retryable errors, exhausted retry budgets, and request deadlines expiring during backoff.
 
-## 16. Kiểm thử cancel và không retry sau partial content
+## 16. Testing Cancellations and No-Retry After Partial Content
 
-### Cancellation phải ghi đúng signal
+### Cancellation Must Record the Right Signal
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -704,9 +704,9 @@ class StreamCancelTest {
 }
 ```
 
-Test này kiểm tra cancellation ở một boundary Reactor. Nó không chứng minh SDK/provider thật đã nhận cancel; integration test cần kiểm tra adapter gọi `handle.cancel()` hoặc API tương ứng.
+This test verifies cancellation at a single Reactor boundary. It does not prove a real SDK/provider received cancellation; integration tests must confirm the adapter calls `handle.cancel()` or the equivalent API.
 
-### Không retry sau khi đã phát một phần câu trả lời
+### No Retry After Partial Answer Emission
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -754,85 +754,85 @@ class NoRetryAfterPartialTest {
 }
 ```
 
-Ở ví dụ, cờ `visible` nằm ngoài publisher được retry nhưng bên trong `Flux.defer` của request, nên được giữ qua attempts và tách riêng giữa subscribers. Khi chunk đầu được phát, lỗi sau đó không còn đủ điều kiện retry.
+Here `visible` sits outside the retried publisher yet inside the request-level `Flux.defer`, so it persists across attempts while staying isolated across subscribers. Once the first chunk is emitted, subsequent errors are no longer eligible for retry.
 
-## 17. Checklist vận hành và regression
+## 17. Operations and Regression Checklist
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required Evidence |
 | --- | --- |
-| Timeout thuộc boundary nào? | Connect/first-content/idle/attempt/request/delivery |
-| Timer có reset theo mọi event hay chỉ content hữu ích? | Định nghĩa predicate và operator placement |
-| Có deadline tổng không? | Deadline bắt đầu ở request và bao gồm backoff |
-| Retry có phân loại lỗi? | Retryable status/exception, max attempts, jitter |
-| Source có tạo request mới khi retry? | Lazy publisher/`Flux.defer` và attempt IDs |
-| Retry sau content có gây lặp? | Visible-content gate hoặc resume/dedup protocol |
-| Tool có side effect không? | Idempotency key và trạng thái operation |
-| Timeout có hủy upstream? | Attempt `doFinally(CANCEL)` và downstream `TimeoutException` |
-| Client disconnect có tới SDK? | SDK cancel API được gọi và có integration test |
-| Span có stop trên mọi terminal? | Complete/error/cancel test |
-| Usage có final không? | `FINAL/PARTIAL/UNAVAILABLE`, billing reconciliation |
-| Partial answer có bị chấm full? | `content_state` và evaluation policy |
-| Metrics có tách request/attempt? | Outcome counters, duration và retry counts |
-| Có sampling/missing telemetry? | Coverage và số mẫu theo version |
+| Which boundary owns the timeout? | Connect/first-content/idle/attempt/request/delivery |
+| Does the timer reset on every event or only useful content? | Predicate definition and operator placement |
+| Is there an overall deadline? | Deadline starts at request and includes backoff |
+| Does retry classify errors? | Retryable statuses/exceptions, max attempts, jitter |
+| Does source create a new request on retry? | Lazy publisher/`Flux.defer` and attempt IDs |
+| Can post-content retry cause duplicates? | Visible-content gate or resume/dedup protocol |
+| Do tools have side effects? | Idempotency keys and operation state checks |
+| Does timeout cancel upstream? | Attempt `doFinally(CANCEL)` and downstream `TimeoutException` |
+| Does client disconnect reach the SDK? | SDK cancel API invoked and verified via integration test |
+| Do spans stop on every terminal path? | Complete/error/cancel tests |
+| Is final usage captured? | `FINAL/PARTIAL/UNAVAILABLE`, billing reconciliation |
+| Are partial answers scored as full? | `content_state` and evaluation policy |
+| Do metrics separate request and attempt? | Outcome counters, durations, and retry counts |
+| Is telemetry sampled or missing? | Coverage and sample counts per version |
 
-### Thí nghiệm regression giả định
+### Hypothetical Regression Experiment
 
-| Chỉ số | Pipeline A | Pipeline B |
+| Metric | Pipeline A | Pipeline B |
 | --- | ---: | ---: |
 | p95 first-content latency | 480 ms | 390 ms |
 | Request completion rate | 95% | 87% |
-| Retry attempts/request | 0,08 | 0,62 |
+| Retry attempts/request | 0.08 | 0.62 |
 | Partial response rate | 2% | 9% |
-| Usage final coverage | 97% | 71% |
-| Groundedness trên completed | 0,92 | 0,90 |
-| Full-answer completeness | 0,91 | 0,82 |
-| Cost per successful answer | 0,012 USD | 0,016 USD |
+| Final usage coverage | 97% | 71% |
+| Groundedness on completed | 0.92 | 0.90 |
+| Full-answer completeness | 0.91 | 0.82 |
+| Cost per successful answer | 0.012 USD | 0.016 USD |
 
-B có first content nhanh hơn nhưng completion thấp, retry nhiều, usage coverage giảm và cost cao hơn. Không kết luận B tốt hơn chỉ từ TTFC. Cần điều tra timeout policy, provider rate limit, cancellation propagation, retry sau partial và metadata usage trước khi phát hành.
+B achieves faster first content yet lower completion, far more retries, lower usage coverage, and higher cost. Do not conclude B is better from TTFC alone. Investigate timeout policies, provider rate limits, cancellation propagation, post-partial retries, and usage metadata before releasing.
 
-## 18. Bài thực hành
+## 18. Practice Exercise
 
-Một request hỏi về chính sách công tác có deadline tổng 20 giây. Pipeline dùng retrieval và stream model. Số liệu **giả định**:
+A travel-policy question request has a 20-second overall deadline. The pipeline uses retrieval and model streaming. **Hypothetical** data:
 
-| Mốc | Attempt 1 | Attempt 2 |
+| Milestone | Attempt 1 | Attempt 2 |
 | --- | ---: | ---: |
-| Bắt đầu attempt | 600 ms | 4.200 ms |
-| Chunk content đầu | Không có | 4.650 ms |
-| Chunk content cuối | Không có | 11.000 ms |
-| Terminal | Timeout tại 4.000 ms | Complete tại 11.300 ms |
-| Usage | Unavailable | Final: input 1.000, output 180 |
+| Attempt start | 600 ms | 4,200 ms |
+| First content chunk | None | 4,650 ms |
+| Last content chunk | None | 11,000 ms |
+| Terminal | Timeout at 4,000 ms | Complete at 11,300 ms |
+| Usage | Unavailable | Final: input 1,000, output 180 |
 
-Request được nhận tại 0 ms; retrieval/context assembly mất 600 ms trước attempt 1. Backoff giữa attempts là 200 ms. Sau khi attempt 2 hoàn tất, server gửi response và client nhận xong ở 11.500 ms. Giá giả định: input 0,50 USD/1 triệu tokens; output 2,00 USD/1 triệu tokens.
+The request is accepted at 0 ms; retrieval/context assembly takes 600 ms before attempt 1. Backoff between attempts is 200 ms. After attempt 2 finishes, the server sends the response and the client receives completion at 11,500 ms. Illustrative pricing: input 0.50 USD / 1M tokens; output 2.00 USD / 1M tokens.
 
-**Yêu cầu:**
+**Questions:**
 
-1. Attempt 1 có terminal signal nào ở source boundary nếu timeout operator hủy upstream? Downstream của timeout thấy gì?
-2. Giải thích cách timeline tạo ra thời điểm bắt đầu attempt 2 tại 4.200 ms tính từ lúc request được nhận.
-3. Tính time-to-first-content từ lúc request nhận và từ lúc attempt 2 bắt đầu.
-4. Tính request duration tới server terminal và tới client delivery complete.
-5. Có được báo usage/cost request bằng 0 vì attempt 1 thiếu usage không?
-6. Tính cost cơ bản của attempt 2 theo giá giả định.
-7. Nếu attempt 1 đã phát một chunk trước khi timeout, có nên tự động retry rồi nối attempt 2 không?
-8. Nếu client disconnect ở 8.000 ms trong attempt 2, cần ghi những outcomes nào?
+1. Which terminal signal does attempt 1 observe at the source boundary if the timeout operator cancels upstream? What does downstream of timeout see?
+2. Explain how the timeline leads to attempt 2 starting at 4,200 ms relative to request acceptance.
+3. Compute time-to-first-content from request acceptance and from attempt 2 start.
+4. Compute request duration to server terminal and to client delivery completion.
+5. Can request usage/cost be reported as 0 because attempt 1 lacked usage?
+6. Compute attempt 2's base cost using the illustrative pricing.
+7. If attempt 1 had already emitted one chunk before timing out, should the system automatically retry and append attempt 2?
+8. If the client disconnects at 8,000 ms during attempt 2, which outcomes must be recorded?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Attempt source thường thấy `CANCEL` vì timeout operator hủy upstream. Downstream sau timeout thấy `TimeoutException`/`ON_ERROR`; hai signal ở hai boundary khác nhau.
-2. Attempt 1 bắt đầu ở 600 ms sau retrieval/context assembly, timeout ở 4.000 ms, rồi backoff 200 ms; vì vậy attempt 2 bắt đầu ở 4.200 ms. Trong hệ thống thật phải đo từng mốc thay vì suy từ một số tổng.
-3. Từ request: `4.650 ms`. Từ attempt 2: `4.650 - 4.200 = 450 ms`.
-4. Server request terminal: `11.300 ms` từ lúc nhận. Client delivery complete: `11.500 ms`; hai mốc khác nhau 200 ms.
-5. Không. Attempt 1 có usage `UNAVAILABLE`; không có nghĩa 0 token hoặc miễn phí. Tổng request cost chưa đầy đủ cho tới khi có billing reconciliation hoặc usage đáng tin của attempt 1.
-6. Input: `1.000 × 0,50 / 1.000.000 = 0,00050 USD`. Output: `180 × 2,00 / 1.000.000 = 0,00036 USD`. Tổng **0,00086 USD** cho attempt 2, chưa gồm phí khác.
-7. Không retry mù. Nếu đã phát content cho client, retry có thể làm lặp hoặc mâu thuẫn. Chỉ retry nếu có giao thức resume/dedup được thiết kế và kiểm thử; nếu không, đánh dấu partial/error.
-8. Request/client boundary ghi `CANCELLED` hoặc disconnect theo tín hiệu thực tế; attempt 2 có thể thấy `CANCEL` nếu hủy lan xuống. Ghi `cancel_requested`/`cancel_observed`, partial content và usage state. Không khẳng định provider đã ngừng xử lý hay không tính phí.
+1. The attempt source typically sees `CANCEL` because the timeout operator cancels upstream. Downstream of timeout sees `TimeoutException` / `ON_ERROR`; these are two signals at two different boundaries.
+2. Attempt 1 started at 600 ms after retrieval/context assembly, timed out at 4,000 ms, and waited 200 ms backoff, placing attempt 2's start at 4,200 ms. In a real system, measure each milestone directly rather than inferring from one total.
+3. From request: `4,650 ms`. From attempt 2: `4,650 - 4,200 = 450 ms`.
+4. Server request terminal: `11,300 ms` from acceptance. Client delivery completion: `11,500 ms`; the two milestones differ by 200 ms.
+5. No. Attempt 1's usage is `UNAVAILABLE`; that does not mean 0 tokens or zero cost. Total request cost remains incomplete until billing reconciliation or reliable usage for attempt 1 arrives.
+6. Input: `1,000 × 0.50 / 1,000,000 = 0.00050 USD`. Output: `180 × 2.00 / 1,000,000 = 0.00036 USD`. Total **0.00086 USD** for attempt 2, excluding any other fees.
+7. Never retry blindly. Once content has been emitted to the client, retrying can duplicate text or create contradictions. Retry only with a designed and tested resume/dedup protocol; otherwise mark partial/error.
+8. Request/client boundary records `CANCELLED` or disconnect per the actual signal; attempt 2 may see `CANCEL` if cancellation propagates down. Record `cancel_requested`/`cancel_observed`, partial content, and usage state. Never claim the provider stopped processing or did not bill.
 
-## Ghi nhớ
+## Takeaways
 
-- **Timeout cần có boundary:** connect, first content, idle gap, attempt và request deadline trả lời những câu hỏi khác nhau.
-- **`Flux.timeout(Duration)` đo khoảng im lặng giữa tín hiệu:** nó không tự giới hạn tổng thời gian khi chunks tiếp tục tới; metadata-only events cũng có thể reset timer.
-- **Retry là subscription/attempt mới:** dùng publisher lazy, giới hạn số lần, backoff, jitter, phân loại lỗi và deadline tổng.
-- **Không retry mù sau partial content:** output có thể lặp, citation thay đổi và câu trả lời mâu thuẫn; cần resume/dedup nếu muốn tiếp tục.
-- **Timeout và cancel có signal khác nhau theo boundary:** timeout downstream thường là `TimeoutException`, upstream có thể thấy `CANCEL`; client cancel không phải một error thông thường.
-- **Nối cancellation tới SDK:** hủy subscription, gọi API cancel nếu có và ghi rõ cancel requested/observed; provider có thể vẫn phát sinh usage/chi phí.
-- **Đánh giá partial đúng cách:** chấm claims hoàn chỉnh nếu đủ evidence, không chấm full-answer completeness cho stream chưa hoàn tất.
-- **Quan sát request và attempts riêng:** metrics, spans, usage, cost, retry và evidence provenance phải gắn đúng request/call/attempt để phát hiện regression chất lượng RAG.
+- **Timeouts require explicit boundaries:** connect, first content, idle gap, attempt, and request deadlines answer different questions.
+- **`Flux.timeout(Duration)` measures silence gaps between signals:** it does not cap total duration while chunks keep arriving; metadata-only events can also reset the timer.
+- **Retry is a new subscription/attempt:** use lazy publishers, bound attempts, apply backoff and jitter, classify errors, and honor an overall deadline.
+- **Never retry blindly after partial content:** output can duplicate, citations shift, and answers contradict; use resume/dedup if continuation is required.
+- **Timeouts and cancellations yield different signals per boundary:** downstream timeouts typically surface as `TimeoutException`, while upstream may see `CANCEL`; client cancel is not an ordinary error.
+- **Wire cancellation to the SDK:** cancel the subscription, call SDK cancel APIs when available, and record cancel requested/observed separately; providers may still incur usage and cost.
+- **Evaluate partial answers properly:** score completed claims when evidence exists, and never score full-answer completeness on incomplete streams.
+- **Observe requests and attempts separately:** metrics, spans, usage, cost, retries, and evidence provenance must attach to the exact request/call/attempt to surface RAG quality regressions.

@@ -1,73 +1,73 @@
 # Given event
 
-Trong kiểm thử theo kịch bản (scenario testing), **Given event** là sự kiện đầu vào được chuẩn bị để mô phỏng một tình huống nghiệp vụ. Nó xác định điều gì đã xảy ra trước khi phần hệ thống đang kiểm thử phản ứng. Từ event này, test quan sát listener, module hoặc process manager thực hiện hành động nào và phát ra kết quả gì.
+In scenario testing, a **Given event** is an input event prepared to simulate a business situation. It establishes what has already happened before the part of the system under test reacts. From this event, the test observes what action the listener, module, or process manager performs and what outcome it produces.
 
-Ví dụ, khi kiểm thử module Kho phản ứng với **OrderPlaced**, Given event chính là một event OrderPlaced hợp lệ. Test chuẩn bị tồn kho ban đầu, phát event, chờ **InventoryReserved** hoặc **InventoryRejected**, rồi xác minh cả event kết quả lẫn trạng thái reservation.
+For example, when testing how the Inventory module reacts to **OrderPlaced**, the Given event is a valid OrderPlaced event. The test sets up initial inventory, publishes the event, waits for **InventoryReserved** or **InventoryRejected**, and then verifies both the resulting event and the reservation state.
 
-Trong Spring Modulith, application events là ranh giới giao tiếp giữa các module. Scenario testing giúp kiểm tra chuỗi phản ứng thực tế, kể cả listener bất đồng bộ. Given event cần có dữ liệu rõ ràng, định danh ổn định và trạng thái nền phù hợp để kết quả test phản ánh đúng hành vi nghiệp vụ.
+In Spring Modulith, application events form the communication boundary between modules. Scenario testing verifies the actual chain of reactions, including asynchronous listeners. A Given event needs clear data, stable identifiers, and an appropriate background state so that test results accurately reflect business behavior.
 
-## 1. Given event trong cấu trúc Given–When–Then
+## 1. Given event in the Given–When–Then structure
 
-Một scenario thường được tổ chức theo ba phần:
+A scenario is typically organized into three parts:
 
-- **Given:** chuẩn bị dữ liệu, trạng thái ban đầu và event đầu vào.
-- **When:** kích hoạt hành động hoặc phát event để bắt đầu kịch bản.
-- **Then:** chờ và xác minh event đầu ra, thay đổi trạng thái hoặc side effect mong đợi.
+- **Given:** prepare data, initial state, and input event.
+- **When:** trigger an action or publish an event to start the scenario.
+- **Then:** wait for and verify the outgoing event, state change, or expected side effects.
 
-Ví dụ với luồng đặt hàng:
+Example with an order placement flow:
 
 ~~~text
 GIVEN:
-  Kho có 5 sản phẩm SKU-42
-  Đơn hàng ORD-100 yêu cầu 2 sản phẩm
-  Event OrderPlaced có eventId và orderId xác định
+  Inventory has 5 units of SKU-42
+  Order ORD-100 requests 2 units
+  OrderPlaced event has a defined eventId and orderId
 
 WHEN:
-  Event OrderPlaced được publish
+  The OrderPlaced event is published
 
 THEN:
-  InventoryReserved được phát cho ORD-100
-  Reservation chứa đúng 2 sản phẩm
-  Số lượng có thể bán giảm từ 5 xuống 3
+  InventoryReserved is published for ORD-100
+  The reservation contains 2 units
+  Available quantity decreases from 5 to 3
 ~~~
 
-Given event mô tả đầu vào của scenario, không phải kết quả mà test đang chờ. Hãy phân biệt event khởi đầu với event kết quả để test không vô tình xác minh chính dữ liệu mà nó vừa gửi.
+The Given event describes the scenario's input, not the outcome the test is waiting for. Distinguish the initiating event from the resulting event so the test does not accidentally verify the very data it just sent.
 
-Một test tốt đọc được như một câu chuyện nghiệp vụ. Người review cần nhìn thấy trạng thái ban đầu, sự kiện kích hoạt và kết quả cần đạt mà không phải lần theo quá nhiều chi tiết mock.
+A good test reads like a business story. Reviewers should be able to see the initial state, the triggering event, and the expected outcome without tracing through excessive mock details.
 
-## 2. Chọn event đầu vào đúng với hành vi cần kiểm thử
+## 2. Choosing an input event matching the behavior under test
 
-Event được chọn làm Given phải là tín hiệu mà module thực sự có trách nhiệm tiếp nhận. Không nên phát một event bất kỳ chỉ để kích hoạt code nội bộ.
+The event chosen as Given must be a signal that the module is genuinely responsible for handling. Do not publish an arbitrary event just to trigger internal code.
 
-Ví dụ:
+For example:
 
-| Module được kiểm thử | Given event | Hành vi cần quan sát |
+| Module under test | Given event | Behavior to observe |
 |---|---|---|
-| Kho | OrderPlaced | Giữ hàng hoặc từ chối do thiếu tồn |
-| Thanh toán | InventoryReserved | Ủy quyền thanh toán |
-| Giao hàng | PaymentAuthorized | Tạo yêu cầu giao hàng |
-| Thông báo | OrderConfirmed | Tạo thông báo cho khách |
-| Process manager | PaymentDeclined | Bắt đầu nhánh hủy và compensation |
+| Inventory | OrderPlaced | Reserve stock or reject due to insufficient inventory |
+| Payment | InventoryReserved | Authorize payment |
+| Shipping | PaymentAuthorized | Create shipment request |
+| Notification | OrderConfirmed | Create customer notification |
+| Process manager | PaymentDeclined | Start cancellation and compensation branch |
 
-Event cần đúng schema và mang các trường cần thiết cho listener. Nếu listener dùng orderId, sagaId, occurredAt hoặc version để quyết định, fixture phải cung cấp giá trị có ý nghĩa cho những trường đó.
+The event must match the schema and carry the fields needed by the listener. If the listener uses orderId, sagaId, occurredAt, or version to make decisions, the fixture must supply meaningful values for those fields.
 
-Không nên dùng event giả thiếu trường rồi bổ sung mock ở sâu trong listener. Test như vậy không phản ánh hợp đồng event thật và có thể bỏ qua lỗi mapping hoặc validation.
+Avoid using a dummy event with missing fields and patching things up with mocks deep inside the listener. Such tests do not reflect the real event contract and can miss mapping or validation bugs.
 
-## 3. Chuẩn bị trạng thái nền trước Given event
+## 3. Preparing background state before the Given event
 
-Event thường chỉ có ý nghĩa trong một trạng thái nghiệp vụ cụ thể. Trước khi phát event, hãy chuẩn bị dữ liệu nền để điều kiện xử lý rõ ràng.
+An event often makes sense only within a specific business state. Before publishing the event, prepare the background data so processing conditions are explicit.
 
-Ví dụ với OrderPlaced, module Kho cần có sản phẩm và số lượng tồn phù hợp. Với PaymentAuthorized, module Giao hàng có thể cần đơn hàng ở trạng thái đã thanh toán và địa chỉ giao hàng hợp lệ.
+For example, with OrderPlaced, the Inventory module needs the product and appropriate stock levels. With PaymentAuthorized, the Shipping module may require the order to be in a paid state with a valid shipping address.
 
-Các nguyên tắc chuẩn bị:
+Preparation guidelines:
 
-- Tạo dữ liệu tối thiểu mà listener cần.
-- Dùng ID xác định trong từng test để liên kết event với dữ liệu.
-- Thiết lập rõ trạng thái ban đầu thay vì dựa vào dữ liệu còn sót từ test trước.
-- Tạo các trường hợp biên có chủ đích như tồn kho bằng 0, đơn đã hủy hoặc phiên bản event cũ.
-- Commit dữ liệu nền trước khi kích hoạt listener nếu listener chạy trong transaction khác.
+- Create the minimum data required by the listener.
+- Use deterministic IDs in each test to link events with data.
+- Explicitly set the initial state instead of relying on data left over from a previous test.
+- Intentionally construct edge cases such as zero stock, cancelled orders, or stale event versions.
+- Commit background data before triggering the listener if the listener runs in a separate transaction.
 
-Một fixture builder có thể giúp tạo event dễ đọc:
+A fixture builder can help make event creation readable:
 
 ~~~java
 final class OrderEvents {
@@ -86,7 +86,7 @@ final class OrderEvents {
 }
 ~~~
 
-Trong test, có thể dùng builder với giá trị xác định:
+In a test, you can use the builder with deterministic values:
 
 ~~~java
 UUID orderId = UUID.fromString(
@@ -101,28 +101,28 @@ OrderPlaced givenEvent =
     OrderEvents.orderPlaced(orderId, 2);
 ~~~
 
-Event ID có thể được sinh mới trong test nếu không cần so sánh cụ thể, nhưng orderId và các giá trị liên kết nên ổn định để assertion dễ hiểu. Nếu test retry hoặc idempotency, hãy cố định cả event ID để mô phỏng đúng lần giao lặp.
+The event ID can be freshly generated per test if exact comparison is not needed, but orderId and correlated values should remain stable for readable assertions. When testing retries or idempotency, fix the event ID as well to accurately simulate duplicate delivery.
 
-## 4. Phân biệt Given state và Given event
+## 4. Distinguishing Given state and Given event
 
-Không phải mọi scenario đều bắt đầu bằng một event. Có test cần Given state rồi gọi command hoặc application service; test khác dùng Given event để mô phỏng một module khác đã phát tín hiệu.
+Not every scenario starts with an event. Some tests need a Given state and then invoke a command or application service; others use a Given event to simulate a signal published by another module.
 
-| Cách chuẩn bị | Khi phù hợp | Ví dụ |
+| Preparation style | When appropriate | Example |
 |---|---|---|
-| Given state | Kiểm thử command hoặc service thay đổi trạng thái | Đơn đang ở trạng thái PENDING |
-| Given event | Kiểm thử listener phản ứng với event từ module khác | OrderPlaced được publish tới module Kho |
-| Given event history | Kiểm thử process manager ở giữa quy trình | Đã nhận InventoryReserved, đang chờ thanh toán |
-| Given external message | Kiểm thử consumer adapter hoặc deserialize | Message JSON được chuyển thành event |
+| Given state | Testing a command or service that mutates state | Order is in PENDING state |
+| Given event | Testing a listener reacting to an event from another module | OrderPlaced is published to the Inventory module |
+| Given event history | Testing a process manager mid-workflow | InventoryReserved already received, waiting for payment |
+| Given external message | Testing a consumer adapter or deserialization | JSON message is converted into an event |
 
-Nếu muốn kiểm thử listener, phát event qua cơ chế application event của Spring hoặc Scenario API thay vì gọi trực tiếp method listener. Việc gọi method trực tiếp bỏ qua event multicaster, transaction phase, async executor và một phần cấu hình mà hệ thống dùng khi chạy thật.
+If you want to test a listener, publish the event through Spring's application event mechanism or the Scenario API instead of calling the listener method directly. Calling the method directly bypasses the event multicaster, transaction phase, async executor, and parts of the configuration used at runtime.
 
-Nếu muốn kiểm thử logic thuần của service, gọi service trực tiếp là phù hợp. Hãy đặt đúng mục tiêu cho mỗi test để biết ranh giới nào đang được bảo vệ.
+If you want to test pure service logic, calling the service directly is appropriate. Set the right scope for each test so it is clear which boundary is being protected.
 
-## 5. Dùng Scenario API của Spring Modulith
+## 5. Using the Spring Modulith Scenario API
 
-Spring Modulith cung cấp Scenario trong test support để viết kịch bản dựa trên application event. API này có thể phát event đầu vào, chờ event kết quả hoặc chờ trạng thái thay đổi mà không cần tự quản lý thread và sleep.
+Spring Modulith provides Scenario in its test support for writing scenarios based on application events. This API can publish an input event, wait for a resulting event, or wait for a state change without manually managing threads and sleeps.
 
-Một ví dụ kiểm thử module Kho:
+An example testing the Inventory module:
 
 ~~~java
 @ApplicationModuleTest
@@ -163,15 +163,15 @@ class InventoryScenarioTests {
 }
 ~~~
 
-Kịch bản này chuẩn bị trạng thái kho, publish Given event và chờ event InventoryReserved có cùng orderId. Scenario API hữu ích khi listener bất đồng bộ vì test chờ kết quả theo điều kiện thay vì đoán thời gian xử lý.
+This scenario prepares inventory state, publishes the Given event, and waits for an InventoryReserved event with the matching orderId. The Scenario API is helpful when listeners are asynchronous because the test waits conditionally instead of guessing processing time.
 
-Các tên phương thức và overload cụ thể cần khớp phiên bản Spring Modulith đang dùng. Hãy dùng API từ dependency test của dự án và giữ assertion tập trung vào event contract. Không tự tạo một executor hoặc thread riêng chỉ để thay thế cơ chế chờ của Scenario.
+Specific method names and overloads must match the Spring Modulith version in use. Use the API from the project's test dependency and keep assertions focused on the event contract. Do not spin up a custom executor or thread solely to replace Scenario's waiting mechanism.
 
-## 6. Given event và event kết quả
+## 6. Given event and resulting event
 
-Một scenario thường có ít nhất một event đầu vào và một event kết quả. Assertion nên xác minh loại event, định danh liên kết và các trường quan trọng.
+A scenario typically has at least one input event and one resulting event. Assertions should verify the event type, correlation identifiers, and key fields.
 
-Ví dụ InventoryReserved:
+Example InventoryReserved:
 
 ~~~java
 public record InventoryReserved(
@@ -183,23 +183,23 @@ public record InventoryReserved(
 ) {}
 ~~~
 
-Những điều nên xác minh:
+Things to verify:
 
-- Event kết quả có đúng loại mà contract quy định.
-- orderId khớp Given event.
-- SKU và quantity phản ánh đúng yêu cầu ban đầu.
-- reservationId được tạo và không rỗng.
-- Không phát event thành công nếu điều kiện nghiệp vụ không được đáp ứng.
+- The resulting event has the exact type specified by the contract.
+- orderId matches the Given event.
+- SKU and quantity accurately reflect the original request.
+- reservationId is generated and non-empty.
+- No success event is published if business conditions are not met.
 
-Không chỉ assert rằng có một event cùng type. Một listener khác có thể phát cùng loại event cho dữ liệu khác. Luôn lọc theo business ID hoặc correlation ID của scenario.
+Do not merely assert that an event of the same type exists. Another listener might publish the same event type for different data. Always filter by the scenario's business ID or correlation ID.
 
-Nếu event có nhiều trường, ưu tiên assert các trường thuộc hợp đồng và có ý nghĩa nghiệp vụ. Không cần khóa mọi trường kỹ thuật như thứ tự JSON property nếu đó không phải contract.
+If the event has many fields, prioritize asserting contract fields that carry business meaning. You do not need to lock down every technical detail such as JSON property ordering if it is not part of the contract.
 
-## 7. Kiểm thử nhánh từ chối với Given event
+## 7. Testing rejection branches with Given events
 
-Một Given event hợp lệ không nhất thiết dẫn đến thành công. Test cần bao phủ cả nhánh từ chối hoặc thất bại nghiệp vụ.
+A valid Given event does not necessarily lead to success. Tests should also cover rejection or business failure branches.
 
-Ví dụ kho chỉ còn một sản phẩm nhưng đơn yêu cầu hai sản phẩm. Given vẫn là OrderPlaced; kết quả mong đợi là InventoryRejected.
+For example, inventory has only one unit left while the order requests two. The Given event is still OrderPlaced; the expected result is InventoryRejected.
 
 ~~~java
 @Test
@@ -232,23 +232,23 @@ void rejectsOrder_whenInventoryIsInsufficient() {
 }
 ~~~
 
-Test vừa kiểm tra event kết quả vừa kiểm tra tồn kho không bị trừ. Đây là cách phát hiện listener phát event từ chối nhưng vẫn cập nhật dữ liệu sai, hoặc cập nhật dữ liệu trước khi xác minh điều kiện.
+The test verifies both the resulting event and that stock was not deducted. This catches bugs where a listener emits a rejection event while still mutating data incorrectly, or updates data before checking preconditions.
 
-Các nhánh thường nên có:
+Common branches to include:
 
-| Given event / trạng thái nền | Kết quả mong đợi |
+| Given event / background state | Expected outcome |
 |---|---|
-| OrderPlaced, đủ tồn | InventoryReserved |
-| OrderPlaced, thiếu tồn | InventoryRejected |
-| OrderPlaced, SKU không tồn tại | Từ chối theo contract |
-| OrderPlaced, event trùng | Không tạo reservation thứ hai |
-| OrderPlaced, đơn đã hủy | Bỏ qua hoặc phát kết quả stale theo quy tắc |
+| OrderPlaced, sufficient stock | InventoryReserved |
+| OrderPlaced, insufficient stock | InventoryRejected |
+| OrderPlaced, non-existent SKU | Rejected per contract |
+| OrderPlaced, duplicate event | No second reservation created |
+| OrderPlaced, cancelled order | Ignored or stale result emitted per rules |
 
-## 8. Given event trong quy trình nhiều bước
+## 8. Given events in multi-step workflows
 
-Với process manager hoặc saga, Given event có thể biểu diễn một điểm giữa của quy trình. Test cần khởi tạo saga state tương ứng rồi phát event để kiểm tra bước tiếp theo.
+For a process manager or saga, a Given event can represent a midpoint in the workflow. The test needs to initialize the corresponding saga state and then publish the event to verify the next step.
 
-Ví dụ process manager đang chờ kết quả thanh toán sau khi đã giữ tồn kho. Given event là InventoryReserved; kết quả mong đợi là command ủy quyền thanh toán.
+For example, a process manager is awaiting payment results after reserving inventory. The Given event is InventoryReserved; the expected outcome is a payment authorization command.
 
 ~~~java
 @Test
@@ -281,21 +281,21 @@ void requestsPayment_whenInventoryWasReserved() {
 }
 ~~~
 
-Ví dụ minh họa cách dùng trạng thái saga để xác minh phản ứng. API andWaitForStateChange cần được sử dụng theo đúng kiểu trả về và overload của phiên bản Scenario đang có. Nếu lệnh tiếp theo được gửi qua outbox, có thể xác minh outbox record thay vì gọi trực tiếp participant khác.
+The example illustrates using saga state to verify the reaction. The `andWaitForStateChange` API must be used with the exact return type and overload of the available Scenario version. If the next command is sent via an outbox, you can verify the outbox record instead of calling another participant directly.
 
-Khi kiểm thử saga, hãy tạo state trước Given event và kiểm tra đúng chuyển trạng thái. Không khởi tạo saga ở trạng thái PAYMENT_PENDING rồi lại mong event InventoryReserved kích hoạt cùng một chuyển trạng thái; fixture phải phản ánh trạng thái trước khi event đến.
+When testing a saga, create the state prior to the Given event and verify the exact state transition. Do not initialize the saga in `PAYMENT_PENDING` and then expect `InventoryReserved` to trigger the same transition; the fixture must reflect the state before the event arrives.
 
-## 9. Event bất đồng bộ và chờ kết quả
+## 9. Asynchronous events and waiting for outcomes
 
-Listener bất đồng bộ có thể chạy sau khi publisher đã trả về. Test không nên dùng Thread.sleep() để đợi một khoảng thời gian tùy ý vì máy chậm có thể làm test flaky, còn máy nhanh thì test lãng phí thời gian.
+Asynchronous listeners may run after the publisher has already returned. Tests should not use `Thread.sleep()` to wait an arbitrary duration because slow machines make tests flaky, while fast machines waste time.
 
-Nên dùng cơ chế chờ theo điều kiện:
+Use conditional waiting mechanisms instead:
 
-- Spring Modulith Scenario để chờ event hoặc state change.
-- Awaitility khi test cần chờ một điều kiện bên ngoài Scenario API.
-- Đồng bộ hóa test rõ ràng nếu kiểm thử executor hoặc worker riêng.
+- Spring Modulith Scenario to wait for events or state changes.
+- Awaitility when a test needs to wait for a condition outside the Scenario API.
+- Explicit test synchronization when testing a custom executor or worker.
 
-Ví dụ dùng Awaitility để chờ state:
+Example using Awaitility to wait for state:
 
 ~~~java
 await()
@@ -306,154 +306,153 @@ await()
     );
 ~~~
 
-Timeout phải đủ cho môi trường CI nhưng không quá dài để che giấu deadlock hoặc listener bị treo. Khi timeout, assertion nên hiển thị ID của event, module và điều kiện đang chờ để việc điều tra dễ dàng.
+The timeout must be sufficient for the CI environment without being long enough to mask deadlocks or hung listeners. On timeout, assertions should display the event ID, module, and condition being waited on to simplify investigation.
 
-Scenario API có thể chờ event type cụ thể; nếu có nhiều event cùng loại, hãy match bằng orderId hoặc sagaId. Không dùng một event bất kỳ đầu tiên làm bằng chứng scenario đã hoàn tất.
+The Scenario API can wait for a specific event type; if multiple events of the same type exist, match by orderId or sagaId. Never use just any first matching event as proof that the scenario completed.
 
-## 10. Given event và transaction boundary
+## 10. Given events and transaction boundaries
 
-Event có thể được publish trong transaction nghiệp vụ nhưng listener được xử lý sau khi transaction commit. Khi kiểm thử, cần phân biệt trạng thái trước commit, sau commit và thời điểm listener thực sự chạy.
+An event may be published inside a business transaction while the listener processes it after the transaction commits. When testing, distinguish between pre-commit state, post-commit state, and when the listener actually runs.
 
-Nếu listener yêu cầu dữ liệu đã commit, test phải tạo dữ liệu nền trong transaction đã hoàn tất trước khi phát Given event. Với listener chạy trong transaction riêng, thay đổi từ listener có thể chưa nhìn thấy ngay trong transaction test của publisher.
+If the listener requires committed data, the test must create background data in a completed transaction before publishing the Given event. For listeners running in a separate transaction, changes from the listener may not be visible immediately within the publisher's test transaction.
 
-Không giả định việc publishEvent() trả về đồng nghĩa listener đã xử lý xong. Với async listener, cần chờ event kết quả hoặc state change.
+Do not assume that `publishEvent()` returning means the listener has finished processing. For async listeners, wait for the resulting event or state change.
 
-Một số điểm cần kiểm tra:
+Key things to check:
 
-- Event không được xử lý khi transaction phát event rollback nếu listener được cấu hình chạy sau commit.
-- Listener nhìn thấy dữ liệu đã commit theo đúng transaction boundary.
-- Exception trong listener không làm test hiểu nhầm transaction phát event đã rollback.
-- Publication chưa hoàn tất được giữ trạng thái phù hợp nếu listener thất bại.
-- Test cleanup không rollback hoặc xóa dữ liệu trước khi async listener dùng tới.
+- Events are not processed when the publishing transaction rolls back if the listener is configured to run after commit.
+- Listeners observe committed data according to the proper transaction boundary.
+- Exceptions in a listener do not mislead the test into thinking the publishing transaction rolled back.
+- Incomplete publications retain the proper status if a listener fails.
+- Test cleanup does not roll back or delete data before an async listener uses it.
 
-Với test dùng @Transactional, hãy kiểm tra cách transaction test được commit hoặc rollback. Một test transaction mặc định rollback khi kết thúc có thể khiến listener sau commit không được kích hoạt như mong đợi. Nếu cần kiểm tra after-commit behavior, hãy điều khiển commit rõ ràng theo cách phù hợp với test setup.
+For tests annotated with `@Transactional`, check how the test transaction commits or rolls back. A test transaction that rolls back by default upon completion may prevent after-commit listeners from triggering as expected. When testing after-commit behavior, control commits explicitly in a way suited to the test setup.
 
-## 11. Given event trùng và idempotency
+## 11. Duplicate Given events and idempotency
 
-Event có thể được giao lại do retry hoặc phục hồi. Given event trong scenario idempotency nên giữ nguyên event ID qua hai lần publish.
+Events can be redelivered due to retries or recovery. The Given event in an idempotency scenario should keep the same event ID across both publications.
 
-Ví dụ kịch bản:
+Example scenario:
 
 ~~~text
 GIVEN:
-  Kho có 5 sản phẩm SKU-42
-  Event OrderPlaced có eventId = E-100, quantity = 2
+  Inventory has 5 units of SKU-42
+  OrderPlaced event has eventId = E-100, quantity = 2
 
 WHEN:
   Publish OrderPlaced(E-100)
-  Publish lại đúng OrderPlaced(E-100)
+  Republish the exact same OrderPlaced(E-100)
 
 THEN:
-  Chỉ có một reservation cho orderId
-  Số lượng khả dụng còn 3
-  Không có reservation thứ hai
+  Only one reservation exists for orderId
+  Available quantity is 3
+  No second reservation exists
 ~~~
 
-Test cần xác minh side effect và dấu mốc inbox hoặc idempotency store nếu đó là một phần của thiết kế. Không chỉ kiểm tra listener được gọi một hay hai lần; mục tiêu là kết quả nghiệp vụ không bị nhân đôi.
+The test should verify both side effects and inbox or idempotency store markers if that is part of the design. Do not just check whether the listener was called once or twice; the goal is ensuring business outcomes are not duplicated.
 
-Nếu hai event có event ID khác nhau nhưng cùng đại diện cho một giao dịch nghiệp vụ, cần kiểm tra thêm unique constraint theo business key như paymentTransactionId hoặc orderId tùy contract. Event ID chỉ nhận diện một event, không tự loại được mọi duplicate nghiệp vụ.
+If two events have different event IDs yet represent the same business transaction, also verify unique constraints on a business key such as paymentTransactionId or orderId depending on the contract. Event ID only identifies a single event and cannot automatically eliminate all business-level duplicates.
 
-## 12. Cô lập scenario và tránh phụ thuộc giữa các test
+## 12. Isolating scenarios and avoiding inter-test dependencies
 
-Mỗi scenario nên độc lập. Một test không được phụ thuộc event hoặc dữ liệu do test khác tạo ra.
+Each scenario should be independent. A test must not depend on events or data produced by another test.
 
-Các thực hành hữu ích:
+Helpful practices:
 
-- Dùng business ID riêng cho từng test.
-- Chuẩn bị dữ liệu qua repository hoặc fixture factory.
-- Xóa dữ liệu hoặc dùng database test cô lập.
-- Không chia sẻ mutable event object giữa các test song song.
-- Không phụ thuộc thứ tự chạy test.
-- Chờ listener hoàn tất trước khi cleanup dữ liệu mà listener cần.
-- Đặt timeout rõ ràng cho các bước async.
+- Use distinct business IDs per test.
+- Prepare data via repositories or fixture factories.
+- Delete data or use an isolated test database.
+- Do not share mutable event objects across parallel tests.
+- Do not depend on test execution order.
+- Wait for listeners to finish before cleaning up data that listeners depend on.
+- Set explicit timeouts for async steps.
 
-Nếu test chạy song song, UUID ngẫu nhiên hoặc ID namespace theo test giúp tránh xung đột. Nếu test dùng một queue hoặc broker dùng chung, cần routing key/queue riêng hoặc cơ chế dọn message sau mỗi scenario.
+When tests run in parallel, random UUIDs or test-namespaced IDs help avoid collisions. If tests share a queue or broker, use dedicated routing keys/queues or a message cleanup mechanism after each scenario.
 
-Không mock toàn bộ module đang được kiểm thử. Mock các dependency ngoài ranh giới cần thiết, nhưng giữ listener, event publication và logic nghiệp vụ thật nếu mục tiêu là kiểm tra scenario phản ứng với event.
+Do not mock the entire module under test. Mock external dependencies across boundaries where needed, while keeping real listeners, event publication, and business logic intact if the goal is testing how the scenario reacts to events.
 
-## 13. Kiểm thử event không mong đợi
+## 13. Testing unexpected events
 
-Một scenario không chỉ cần xác minh event mong đợi xuất hiện mà còn có thể cần xác minh event không nên phát.
+A scenario does not only need to verify that an expected event appears; it may also need to verify that an event is not published.
 
-Ví dụ, khi tồn kho không đủ, hệ thống không được phát InventoryReserved. Nếu test chỉ đợi InventoryRejected, một lỗi phát đồng thời cả hai event có thể không bị phát hiện.
+For instance, when stock is insufficient, the system must not publish InventoryReserved. If the test only waits for InventoryRejected, a bug that emits both events simultaneously could go undetected.
 
-Có thể kiểm tra các điều kiện âm:
+Negative conditions you can verify:
 
-- Không phát event thành công khi validation thất bại.
-- Không tạo side effect lần hai khi Given event trùng.
-- Không phát command tiếp theo khi saga đã bị hủy.
-- Không phát event từ module không sở hữu hành vi đó.
-- Không phát event trước khi transaction commit nếu contract yêu cầu after-commit.
+- No success event is published when validation fails.
+- No second side effect is created when a Given event is duplicated.
+- No follow-up command is issued when a saga has already been cancelled.
+- No event is emitted from a module that does not own that behavior.
+- No event is emitted before transaction commit if the contract requires after-commit.
 
-Cách ghi nhận event phụ thuộc test API và cấu hình. Với event đồng bộ, có thể dùng công cụ ghi nhận application events của Spring Test; với async, nên dùng Scenario hoặc cơ chế chờ phù hợp để quan sát trong khoảng thời gian xác định. Không dùng assertion âm tức thời ngay sau publish nếu listener còn có thể chạy bất đồng bộ sau đó.
+How events are recorded depends on the test API and configuration. For synchronous events, Spring Test's application event recording tools can be used; for async, use Scenario or an appropriate waiting mechanism to observe over a defined window. Do not run an immediate negative assertion right after publish if an async listener might still execute afterward.
 
-## 14. Kiểm thử Given event không hợp lệ
+## 14. Testing invalid Given events
 
-Payload không hợp lệ cần có scenario riêng. Các trường hợp có thể gồm event thiếu ID, quantity bằng 0, schema version không hỗ trợ hoặc event tham chiếu entity không tồn tại.
+Invalid payloads need dedicated scenarios. Cases may include an event missing an ID, quantity equal to 0, an unsupported schema version, or an event referencing a non-existent entity.
 
-Test nên xác định rõ hệ thống xử lý thế nào:
+Tests should explicitly verify how the system handles them:
 
-- Reject hoặc dead-letter message.
-- Ghi nhận quarantine có event ID và nguyên nhân.
-- Phát event kết quả từ chối nếu contract quy định.
-- Không thay đổi dữ liệu nghiệp vụ.
-- Không retry vô hạn với lỗi dữ liệu không thể tự sửa.
+- Reject or dead-letter the message.
+- Record a quarantine entry with the event ID and reason.
+- Publish a rejection result event if required by the contract.
+- Leave business data unchanged.
+- Do not retry indefinitely on unrecoverable data errors.
 
-Không tạo Given event không hợp lệ rồi chỉ assert rằng listener ném exception. Hãy xác minh cả publication/message state hoặc kết quả quarantine nếu đó là trách nhiệm của hệ thống đang kiểm thử.
+Do not send an invalid Given event and merely assert that the listener throws an exception. Also verify the publication/message state or quarantine outcome if that is a responsibility of the system under test.
 
-Với lỗi kỹ thuật tạm thời như timeout, test cần phân biệt với lỗi payload. Lỗi tạm thời có thể được retry; payload sai thường cần cách ly hoặc xử lý thủ công.
+Distinguish transient technical errors like timeouts from payload errors. Transient errors may be retried; malformed payloads typically need isolation or manual intervention.
 
-## 15. Dữ liệu và thời gian trong Given event
+## 15. Data and time in Given events
 
-Fixture event cần xác định các trường thời gian và định danh để kết quả có thể tái lập.
+Event fixtures should define deterministic time and identifier fields so results are reproducible.
 
-- Dùng Instant cố định thay vì Instant.now() khi thời gian không phải nội dung cần kiểm thử.
-- Dùng event ID cố định khi kiểm tra duplicate, retry hoặc correlation.
-- Dùng business ID riêng cho từng scenario.
-- Đặt schema version rõ ràng nếu payload có version.
-- Tạo dữ liệu số ở biên như quantity bằng 1, tồn kho bằng 0 hoặc decimal có scale cụ thể.
+- Use a fixed Instant instead of `Instant.now()` when time is not what is being tested.
+- Use a fixed event ID when testing duplicates, retries, or correlation.
+- Use distinct business IDs for each scenario.
+- Specify an explicit schema version if the payload is versioned.
+- Supply boundary numeric values such as quantity of 1, zero stock, or decimals with a specific scale.
 
-Nếu logic phụ thuộc thời gian hiện tại, tiêm Clock vào service và dùng clock cố định trong test. Không để test phụ thuộc timezone mặc định của máy phát triển hoặc CI.
+If logic depends on the current time, inject a Clock into the service and use a fixed clock in tests. Never let tests depend on the default timezone of a developer machine or CI runner.
 
-Một Given event có dữ liệu ổn định giúp failure dễ tái hiện và làm assertion dễ đọc. Nếu dùng dữ liệu ngẫu nhiên, chỉ ngẫu nhiên những trường không ảnh hưởng điều kiện test và phải in chúng ra khi test thất bại.
+A Given event with stable data makes failures easy to reproduce and assertions easy to read. If random data is used, randomize only fields that do not affect test conditions and log them on failure.
 
-## 16. Tổ chức bộ scenario theo hành vi
+## 16. Organizing scenario suites by behavior
 
-Thay vì tạo một test rất lớn bao phủ mọi nhánh, hãy chia thành các scenario nhỏ theo kết quả nghiệp vụ:
+Instead of writing one massive test covering every branch, split into small scenarios by business outcome:
 
 | Scenario | Given | Then |
 |---|---|---|
-| Giữ hàng thành công | OrderPlaced, đủ tồn | InventoryReserved và tồn giảm |
-| Thiếu hàng | OrderPlaced, thiếu tồn | InventoryRejected, tồn không đổi |
-| Event trùng | Cùng OrderPlaced hai lần | Chỉ một reservation |
-| Đơn đã hủy | OrderPlaced cho đơn CANCELLED | Không giữ hàng |
-| Payload không hợp lệ | OrderPlaced thiếu quantity | Quarantine hoặc reject |
-| Saga tiếp tục | InventoryReserved khi saga chờ kho | Payment command được ghi nhận |
-| Event đến muộn | InventoryReserved sau khi saga đã hủy | Không khởi động lại luồng thành công |
+| Successful reservation | OrderPlaced, sufficient stock | InventoryReserved and stock decreased |
+| Insufficient stock | OrderPlaced, insufficient stock | InventoryRejected, stock unchanged |
+| Duplicate event | Same OrderPlaced twice | Only one reservation |
+| Cancelled order | OrderPlaced for a CANCELLED order | No reservation made |
+| Invalid payload | OrderPlaced missing quantity | Quarantined or rejected |
+| Saga continues | InventoryReserved while saga awaits inventory | Payment command recorded |
+| Late event | InventoryReserved after saga cancelled | Success flow does not restart |
 
-Tên test nên mô tả hành vi mong đợi, ví dụ reservesInventory_whenOrderPlacedEventArrives hoặc doesNotReserveTwice_whenOrderPlacedIsDeliveredAgain. Tránh tên chung chung như testEvent1.
+Test names should describe the expected behavior, such as `reservesInventory_whenOrderPlacedEventArrives` or `doesNotReserveTwice_whenOrderPlacedIsDeliveredAgain`. Avoid generic names like `testEvent1`.
 
-## 17. Lỗi thường gặp khi viết Given event
+## 17. Common pitfalls when writing Given events
 
-**Dùng event kết quả làm event đầu vào.** Test không còn mô tả đúng hành vi đang kiểm tra. Hãy xác định rõ module nhận event nào và event nào là kết quả.
+**Using the resulting event as the input event.** The test no longer describes the behavior under test. Clearly identify which event the module receives and which event is the outcome.
 
-**Không chuẩn bị trạng thái nền.** Kết quả phụ thuộc dữ liệu cũ hoặc test khác. Hãy tạo fixture tối thiểu trong từng scenario.
+**Failing to prepare background state.** Results depend on stale data or other tests. Create a minimal fixture within each scenario.
 
-**Gọi trực tiếp listener method.** Test bỏ qua event dispatch và transaction phase. Hãy publish qua ApplicationEventPublisher hoặc Scenario API khi mục tiêu là kiểm thử ranh giới event.
+**Calling the listener method directly.** The test bypasses event dispatch and transaction phases. Publish through `ApplicationEventPublisher` or the Scenario API when testing the event boundary.
 
-**Dùng sleep để đợi listener.** Test dễ flaky và chậm. Hãy chờ event hoặc state change bằng Scenario/Awaitility.
+**Using sleep to wait for listeners.** Tests become flaky and slow. Wait for events or state changes using Scenario or Awaitility.
 
-**Chỉ kiểm tra event type.** Một event cùng loại có thể thuộc order khác. Hãy match business ID hoặc correlation ID.
+**Checking only the event type.** Another event of the same type may belong to a different order. Match on business ID or correlation ID.
 
-**Dùng thời gian và ID ngẫu nhiên không kiểm soát.** Test khó tái hiện. Hãy dùng fixture xác định hoặc Clock có thể kiểm soát.
+**Using uncontrolled random timestamps and IDs.** Tests become hard to reproduce. Use deterministic fixtures or a controllable Clock.
 
-**Không kiểm tra nhánh từ chối.** Listener có thể phát event sai hoặc cập nhật dữ liệu ngoài ý muốn. Hãy có scenario cho thiếu tài nguyên, dữ liệu lỗi và event stale.
+**Skipping rejection branches.** A listener might emit the wrong event or mutate data unexpectedly. Include scenarios for resource shortages, malformed data, and stale events.
 
-**Coi publish thành công là xử lý xong.** Listener async có thể chưa chạy. Hãy chờ điều kiện kết quả thực sự.
+**Treating successful publish as completed processing.** Async listeners may not have run yet. Wait for the actual outcome condition.
 
-## Kết luận
+## Conclusion
 
-Given event là sự kiện đầu vào xác định bối cảnh cho một scenario kiểm thử. Nó cần đúng contract, định danh rõ ràng và trạng thái nền phù hợp. Test sau đó kích hoạt event qua ranh giới Spring, chờ listener hoặc process manager phản ứng và xác minh event kết quả cùng thay đổi nghiệp vụ.
+A Given event is the input event that establishes the context for a test scenario. It requires a valid contract, clear identifiers, and appropriate background state. The test then triggers the event across the Spring boundary, waits for the listener or process manager to react, and verifies both the resulting event and business changes.
 
-Với Spring Modulith, Scenario API giúp viết test cho event và listener bất đồng bộ theo điều kiện thay vì dùng sleep. Kết hợp fixture ổn định, transaction boundary rõ ràng, assertion theo business ID, kiểm thử duplicate và nhánh lỗi giúp scenario dễ đọc, tái lập và bảo vệ đúng hành vi giao tiếp giữa các module.
-
+With Spring Modulith, the Scenario API lets you write tests for events and asynchronous listeners using conditional waits instead of sleeps. Combining stable fixtures, explicit transaction boundaries, business-ID assertions, and duplicate/error branch testing produces scenarios that are readable, reproducible, and accurately protect inter-module communication behavior.

@@ -1,44 +1,44 @@
-# Ngày giờ dạng chuỗi hoặc số và tương thích dữ liệu từ hệ thống cũ
+# String or Numeric Date-Times and Legacy System Compatibility
 
-Ứng dụng Spring Data Neo4j (SDN) thường phải đọc graph được tạo bởi nhiều phiên bản phần mềm. Một hệ thống cũ có thể lưu thời điểm dưới dạng chuỗi ISO-8601, chuỗi ngày giờ theo định dạng riêng, số epoch milliseconds hoặc số epoch seconds. Ứng dụng mới lại muốn làm việc với Instant, ZonedDateTime, LocalDate hoặc các kiểu temporal native của Neo4j.
+Spring Data Neo4j (SDN) applications often need to read graphs created by multiple software versions. A legacy system might store timestamps as ISO-8601 strings, custom-formatted date-time strings, epoch milliseconds, or epoch seconds. The new application, on the other hand, wants to work with Instant, ZonedDateTime, LocalDate, or Neo4j's native temporal types.
 
-Để chuyển đổi an toàn, trước hết phải xác định ý nghĩa của dữ liệu cũ: đó là ngày lịch, giờ địa phương hay một thời điểm tuyệt đối; chuỗi có offset hay không; số nguyên biểu diễn giây hay mili giây. Sau đó chọn converter phù hợp, triển khai khả năng đọc tương thích và chuyển dần dữ liệu sang định dạng chuẩn.
+To convert safely, you must first determine the meaning of the legacy data: whether it is a calendar date, a local time, or an absolute point in time; whether the string includes an offset; and whether an integer represents seconds or milliseconds. Then choose an appropriate converter, implement backward-compatible reading, and gradually migrate data to the standard format.
 
-## 1. Vì sao dữ liệu ngày giờ từ hệ thống cũ khó tương thích?
+## 1. Why Is Legacy Date-Time Data Difficult to Keep Compatible?
 
-Hai giá trị nhìn giống ngày giờ có thể biểu diễn những ý nghĩa khác nhau:
+Two values that look similar to dates and times can represent completely different meanings:
 
-| Giá trị cũ | Kiểu lưu | Ý nghĩa cần xác định |
+| Legacy Value | Storage Type | Meaning to Determine |
 |---|---|---|
-| 2025-03-15T09:30:00Z | Chuỗi ISO-8601 có Z | Thời điểm UTC |
-| 2025-03-15T16:30:00+07:00 | Chuỗi ISO-8601 có offset | Cùng thời điểm với ví dụ UTC phía trên |
-| 2025-03-15T16:30:00 | Chuỗi không có offset | Giờ địa phương; cần biết múi giờ nguồn |
-| 15/03/2025 16:30:00 | Chuỗi định dạng riêng | Cần biết pattern và múi giờ |
-| 1742031000000 | Số epoch milliseconds | Số mili giây kể từ Unix epoch |
-| 1742031000 | Số epoch seconds | Số giây kể từ Unix epoch |
-| 2025-03-15 | Chuỗi ngày | Ngày lịch, không phải thời điểm |
+| 2025-03-15T09:30:00Z | ISO-8601 string with Z | UTC instant |
+| 2025-03-15T16:30:00+07:00 | ISO-8601 string with offset | Same instant as the UTC example above |
+| 2025-03-15T16:30:00 | String without offset | Local time; source timezone must be known |
+| 15/03/2025 16:30:00 | Custom-formatted string | Pattern and timezone must be known |
+| 1742031000000 | Epoch milliseconds number | Number of milliseconds since the Unix epoch |
+| 1742031000 | Epoch seconds number | Number of seconds since the Unix epoch |
+| 2025-03-15 | Date string | Calendar date, not an instant |
 
-Nếu coi tất cả các giá trị trên là cùng một kiểu String hoặc Long, ứng dụng có thể đọc sai thời điểm, lệch múi giờ hoặc sai hệ số một nghìn lần. Một lỗi phổ biến là truyền epoch seconds vào converter đang mong đợi epoch milliseconds. Giá trị số vẫn hợp lệ nhưng thời điểm kết quả nằm sai xa trên trục thời gian.
+If all of the values above are treated as the same String or Long type, the application may read the wrong instant, shift timezones, or be off by a factor of one thousand. A common mistake is passing epoch seconds into a converter expecting epoch milliseconds. The numeric value is still valid, but the resulting point in time lands far off on the timeline.
 
-Hệ thống cũ cũng có thể lưu cùng một property bằng nhiều kiểu khác nhau trong graph: một số node có chuỗi, node khác có số nguyên, node mới lại có temporal value native. Khi đó, cần một chiến lược tương thích có kiểm soát thay vì giả định toàn bộ dữ liệu đã được chuẩn hóa.
+A legacy system may also store the same property using different types across the graph: some nodes have strings, other nodes have integers, and newer nodes have native temporal values. In that case, you need a controlled compatibility strategy instead of assuming all data has already been normalized.
 
-## 2. Chọn kiểu Java theo ý nghĩa thời gian
+## 2. Choosing a Java Type Based on Temporal Semantics
 
-Trước khi viết converter, hãy chọn kiểu Java diễn đạt đúng nghiệp vụ:
+Before writing a converter, select the Java type that accurately expresses the business semantics:
 
-| Kiểu Java | Ý nghĩa | Ví dụ sử dụng |
+| Java Type | Meaning | Usage Examples |
 |---|---|---|
-| LocalDate | Ngày lịch, không có giờ và múi giờ | Ngày sinh, ngày phát hành |
-| LocalTime | Giờ trong ngày, không có ngày và múi giờ | Giờ mở cửa |
-| LocalDateTime | Ngày giờ địa phương, không có múi giờ | Giờ hẹn theo lịch tại một địa điểm |
-| OffsetDateTime | Ngày giờ kèm offset UTC | Thời điểm có offset như +07:00 |
-| ZonedDateTime | Ngày giờ gắn với múi giờ hoặc offset | Lịch cần giữ vùng Asia/Ho_Chi_Minh |
-| Instant | Một thời điểm tuyệt đối trên UTC timeline | createdAt, updatedAt, thời điểm sự kiện |
-| java.util.Date | Một thời điểm có độ chính xác mili giây | Tương thích API Java cũ |
+| LocalDate | Calendar date, without time or timezone | Birth date, release date |
+| LocalTime | Time of day, without date or timezone | Opening hours |
+| LocalDateTime | Local date and time, without timezone | Scheduled appointment time at a location |
+| OffsetDateTime | Date and time with a UTC offset | Timestamp with an offset such as +07:00 |
+| ZonedDateTime | Date and time tied to a timezone or offset | Schedules needing to preserve the Asia/Ho_Chi_Minh region |
+| Instant | An absolute point on the UTC timeline | createdAt, updatedAt, event timestamp |
+| java.util.Date | An instant with millisecond precision | Compatibility with legacy Java APIs |
 
-Không chuyển một chuỗi ngày lịch như 2025-03-15 thành Instant nếu nghiệp vụ chỉ cần ngày. Ngược lại, không dùng LocalDateTime cho thời điểm toàn cầu nếu hệ thống cần so sánh chính xác giữa nhiều múi giờ.
+Do not convert a calendar date string like 2025-03-15 into an Instant if the business logic only needs a date. Conversely, do not use LocalDateTime for a global instant if the system needs accurate comparisons across multiple timezones.
 
-Ví dụ:
+Example:
 
 ```java
 public class Event {
@@ -53,26 +53,26 @@ public class Event {
 }
 ```
 
-occurredAt phù hợp với một sự kiện đã xảy ra tại một thời điểm xác định. scheduledAtLocal chỉ có ý nghĩa khi kết hợp với quy tắc múi giờ của địa điểm hoặc người dùng. Nếu cần bảo toàn cả thời điểm lẫn tên vùng múi giờ, dùng ZonedDateTime hoặc lưu vùng múi giờ thành property riêng.
+occurredAt fits an event that happened at a specific point in time. scheduledAtLocal only makes sense when combined with the timezone rules of the venue or user. If you need to preserve both the instant and the timezone region name, use ZonedDateTime or store the timezone region as a separate property.
 
-## 3. Ưu tiên temporal type native của Neo4j
+## 3. Preferring Neo4j Native Temporal Types
 
-Neo4j hỗ trợ các kiểu temporal như DATE, LOCAL TIME, TIME, LOCAL DATETIME và ZONED DATETIME. SDN ánh xạ các kiểu Java thời gian phổ biến sang các kiểu Cypher tương ứng:
+Neo4j supports temporal types such as DATE, LOCAL TIME, TIME, LOCAL DATETIME, and ZONED DATETIME. SDN maps common Java temporal types to the corresponding Cypher types:
 
-| Kiểu Java | Kiểu temporal Neo4j thường dùng |
+| Java Type | Commonly Used Neo4j Temporal Type |
 |---|---|
 | LocalDate | DATE |
 | LocalTime | LOCAL TIME |
 | OffsetTime | TIME |
 | LocalDateTime | LOCAL DATETIME |
 | ZonedDateTime | ZONED DATETIME |
-| Instant, OffsetDateTime | Được SDN chuyển đổi sang kiểu DATETIME phù hợp |
+| Instant, OffsetDateTime | Converted by SDN to the appropriate DATETIME type |
 
-Trong mapping mặc định hiện hành, java.util.Date được lưu dưới dạng chuỗi ISO-8601 theo UTC; @DateLong thay đổi cách lưu thành epoch milliseconds, còn @DateString cho phép khai báo pattern chuỗi tường minh. Hãy kiểm tra bảng chuyển đổi của đúng phiên bản SDN trong dự án vì các quy tắc mặc định và annotation tương thích có thể khác giữa các thế hệ.
+In current default mappings, java.util.Date is stored as an ISO-8601 string in UTC; @DateLong changes storage to epoch milliseconds, while @DateString lets you declare an explicit string pattern. Check the conversion table for the exact SDN version in your project, as default rules and compatibility annotations can differ across versions.
 
-Kiểu native có lợi thế vì Neo4j hiểu ngữ nghĩa thời gian. Ứng dụng có thể so sánh, sắp xếp, lọc khoảng và trích xuất thành phần ngày giờ mà không phải parse chuỗi ở mỗi truy vấn.
+Native types have the advantage that Neo4j understands temporal semantics. The application can compare, sort, filter ranges, and extract date/time components without parsing strings in every query.
 
-Ví dụ một entity mới:
+Example of a new entity:
 
 ```java
 @Node("Event")
@@ -87,18 +87,18 @@ public class Event {
 }
 ```
 
-Với Instant, ứng dụng có thể ghi và đọc một thời điểm tuyệt đối. Với LocalDate, database lưu một ngày lịch không bị diễn giải thành nửa đêm ở một múi giờ tùy ý.
+With Instant, the application can write and read an absolute instant. With LocalDate, the database stores a calendar date without interpreting it as midnight in an arbitrary timezone.
 
-Không nên tiếp tục lưu ngày giờ dưới dạng chuỗi chỉ vì hệ thống cũ từng làm như vậy. Chuỗi vẫn có thể cần thiết cho một hợp đồng tương thích cụ thể, nhưng temporal native thường là lựa chọn tốt hơn cho dữ liệu mới cần truy vấn theo thời gian.
+Do not continue storing dates and times as strings just because a legacy system did so. Strings may still be required for a specific compatibility contract, but native temporal types are usually the better choice for new data that needs temporal querying.
 
-## 4. Hỗ trợ sẵn cho chuỗi và epoch trong SDN
+## 4. Built-In Support for Strings and Epochs in SDN
 
-SDN có các annotation tương thích với cách lưu ngày giờ cũ:
+SDN has compatibility annotations for legacy date-time storage formats:
 
-- @DateString: lưu java.util.Date hoặc Instant thành chuỗi theo pattern. Pattern mặc định là dạng ISO-8601 có offset; có thể cấu hình format và zoneId.
-- @DateLong: lưu java.util.Date hoặc Instant dưới dạng số epoch milliseconds.
+- @DateString: stores java.util.Date or Instant as a string following a pattern. The default pattern is ISO-8601 with an offset; format and zoneId can be configured.
+- @DateLong: stores java.util.Date or Instant as an epoch milliseconds number.
 
-Ví dụ dùng chuỗi ISO-8601:
+Example using an ISO-8601 string:
 
 ```java
 @Node("LegacyEvent")
@@ -112,7 +112,7 @@ public class LegacyEvent {
 }
 ```
 
-Ví dụ dùng format riêng của hệ thống cũ:
+Example using a legacy system's custom format:
 
 ```java
 @Node("ImportedEvent")
@@ -128,7 +128,7 @@ public class ImportedEvent {
 }
 ```
 
-Ví dụ dùng số epoch milliseconds:
+Example using epoch milliseconds:
 
 ```java
 @Node("LegacyEvent")
@@ -142,18 +142,18 @@ public class LegacyEvent {
 }
 ```
 
-@DateLong biểu diễn mili giây, không phải giây. Nếu nguồn cũ lưu epoch seconds, không gắn @DateLong rồi kỳ vọng SDN tự nhân một nghìn. Cần converter riêng hoặc chuyển dữ liệu về milliseconds trước khi dùng annotation.
+@DateLong represents milliseconds, not seconds. If the legacy source stores epoch seconds, do not attach @DateLong and expect SDN to automatically multiply by a thousand. You need a custom converter or must convert the data to milliseconds before using the annotation.
 
-Các annotation này hữu ích khi một property có định dạng cũ nhất quán. Nếu cùng một property chứa lẫn chuỗi ISO, chuỗi format riêng, số giây, số mili giây và temporal native, hãy dùng converter riêng có logic đọc rõ ràng hoặc chuẩn hóa dữ liệu trước.
+These annotations are useful when a property has a consistent legacy format. If the same property contains a mix of ISO strings, custom-formatted strings, seconds, milliseconds, and native temporal values, use a custom converter with explicit reading logic or normalize the data first.
 
-## 5. Phân biệt epoch seconds và epoch milliseconds
+## 5. Distinguishing Epoch Seconds and Epoch Milliseconds
 
-Unix epoch đo thời gian từ 1970-01-01T00:00:00Z. Hai đơn vị phổ biến:
+The Unix epoch measures time from 1970-01-01T00:00:00Z. Two common units are:
 
-- Epoch seconds: số giây kể từ epoch.
-- Epoch milliseconds: số mili giây kể từ epoch.
+- Epoch seconds: number of seconds since the epoch.
+- Epoch milliseconds: number of milliseconds since the epoch.
 
-Ví dụ:
+Example:
 
 ```java
 Instant fromSeconds = Instant.ofEpochSecond(1_742_031_000L);
@@ -161,36 +161,36 @@ Instant fromSeconds = Instant.ofEpochSecond(1_742_031_000L);
 Instant fromMilliseconds = Instant.ofEpochMilli(1_742_031_000_000L);
 ```
 
-Không thể thay ofEpochSecond bằng ofEpochMilli mà vẫn nhận cùng thời điểm. Giá trị mili giây thường có số chữ số lớn hơn giá trị giây khoảng ba chữ số, nhưng không nên chỉ đoán đơn vị từ độ dài số. Dữ liệu trước năm 1970 có thể âm; dữ liệu thử nghiệm hoặc timestamp ở phạm vi khác có thể phá vỡ quy tắc suy đoán.
+You cannot replace ofEpochSecond with ofEpochMilli and still get the same instant. Millisecond values typically have about three more digits than second values, but you should never guess the unit solely from digit length. Data prior to 1970 can be negative; test data or timestamps in other ranges can break heuristic guessing.
 
-Hãy lấy hợp đồng từ hệ thống nguồn hoặc tài liệu migration. Nếu không biết đơn vị, giữ nguyên giá trị, đánh dấu bản ghi cần điều tra và không tự chuyển đổi.
+Obtain the contract from the source system or migration documentation. If the unit is unknown, preserve the raw value, flag the record for investigation, and do not convert it blindly.
 
-Đối với epoch seconds:
+For epoch seconds:
 
 ```java
 Instant instant = Instant.ofEpochSecond(epochSeconds);
 ```
 
-Đối với epoch milliseconds:
+For epoch milliseconds:
 
 ```java
 Instant instant = Instant.ofEpochMilli(epochMillis);
 ```
 
-Nếu dùng @DateLong, property phải mang giá trị milliseconds theo quy ước của annotation. Nếu hệ thống cũ lưu seconds, có thể dùng Instant.ofEpochSecond(...) trong converter để đổi đúng đơn vị rồi ghi ra temporal native.
+If using @DateLong, the property must hold milliseconds according to the annotation's contract. If the legacy system stores seconds, you can use Instant.ofEpochSecond(...) inside a converter to convert the unit properly and then write a native temporal value.
 
-## 6. Converter riêng cho một property bằng @ConvertWith
+## 6. Per-Property Converter Using @ConvertWith
 
-Khi một field cụ thể có định dạng cũ đặc biệt, @ConvertWith cho phép chỉ định Neo4jPersistentPropertyConverter cho đúng property đó. Cách này tránh làm thay đổi cách chuyển đổi của tất cả field Instant trong ứng dụng.
+When a specific field has a special legacy format, @ConvertWith allows specifying a Neo4jPersistentPropertyConverter for that exact property. This avoids changing conversion behavior for all Instant fields in the application.
 
-Giả sử createdAt của hệ thống cũ có thể là:
+Suppose createdAt from a legacy system could be:
 
-- Chuỗi ISO-8601 có offset.
-- Chuỗi địa phương dạng dd/MM/yyyy HH:mm:ss, được xác định theo múi giờ Asia/Ho_Chi_Minh.
-- Số epoch milliseconds.
-- Temporal ZONED DATETIME của Neo4j sau khi dữ liệu đã được chuẩn hóa.
+- An ISO-8601 string with an offset.
+- A local string in the format dd/MM/yyyy HH:mm:ss, known to be in the Asia/Ho_Chi_Minh timezone.
+- An epoch milliseconds number.
+- A Neo4j native ZONED DATETIME after data has been normalized.
 
-Converter có thể đọc các dạng cũ và ghi dạng chuẩn mới:
+A converter can read the legacy formats and write the new standard format:
 
 ```java
 import java.time.Instant;
@@ -243,7 +243,7 @@ public final class LegacyInstantConverter
         }
 
         if (raw instanceof Number epochMillis) {
-            // Chỉ đúng khi hợp đồng dữ liệu xác nhận đơn vị là milliseconds.
+            // Only valid when the data contract confirms the unit is milliseconds.
             return Instant.ofEpochMilli(epochMillis.longValue());
         }
 
@@ -261,7 +261,7 @@ public final class LegacyInstantConverter
 }
 ```
 
-Gắn converter vào property:
+Attach the converter to the property:
 
 ```java
 @Node("Event")
@@ -275,17 +275,17 @@ public class Event {
 }
 ```
 
-Trong ví dụ, converter đọc nhiều dạng dữ liệu cũ nhưng luôn ghi ZONED DATETIME theo UTC. Sau khi một entity được lưu lại, property đó đã chuyển sang dạng chuẩn. Values.NULL được dùng khi ghi giá trị null; khi đọc, converter kiểm tra Value.isNull() trước khi chuyển kiểu.
+In this example, the converter reads multiple legacy data formats but always writes ZONED DATETIME in UTC. Once an entity is saved back, that property has transitioned to the standard format. Values.NULL is used when writing null values; when reading, the converter checks Value.isNull() before casting.
 
-Ví dụ trên giả định mọi giá trị số là epoch milliseconds. Nếu nguồn cũ dùng seconds, hãy thay nhánh số bằng Instant.ofEpochSecond(...) hoặc tạo converter riêng cho nguồn đó. Nếu cùng property trộn cả seconds và milliseconds mà không có metadata xác định đơn vị, không thể phân biệt chắc chắn chỉ từ kiểu INTEGER.
+The example above assumes all numeric values are epoch milliseconds. If the legacy source uses seconds, replace the numeric branch with Instant.ofEpochSecond(...) or create a dedicated converter for that source. If the same property mixes both seconds and milliseconds without metadata identifying the unit, you cannot distinguish them reliably from the INTEGER type alone.
 
-Converter này là ví dụ cho dữ liệu có hợp đồng đã biết. Khi chuỗi địa phương không có offset, múi giờ LEGACY_ZONE phải là múi giờ thật sự của hệ thống nguồn. Không lấy múi giờ mặc định của máy chạy ứng dụng để parse ngầm.
+This converter illustrates data with a known contract. When a local string lacks an offset, LEGACY_ZONE must be the actual timezone of the source system. Do not use the application host machine's default timezone for implicit parsing.
 
-## 7. Converter toàn cục với Neo4jConversions
+## 7. Global Converter with Neo4jConversions
 
-Nếu mọi thuộc tính thuộc một kiểu Java đều cần cùng quy tắc chuyển đổi, có thể đăng ký converter toàn cục qua bean Neo4jConversions. Một custom GenericConverter có thể khai báo cặp chuyển đổi giữa kiểu miền và org.neo4j.driver.Value.
+If every attribute of a Java type needs the same conversion rule, you can register a global converter via a Neo4jConversions bean. A custom GenericConverter can declare conversion pairs between the domain type and org.neo4j.driver.Value.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 @Configuration
@@ -300,15 +300,15 @@ public class Neo4jConversionConfiguration {
 }
 ```
 
-DomainTimestampConverter là converter do ứng dụng triển khai. Với entity property, converter toàn cục cần hỗ trợ cả chiều Java sang Driver Value và chiều Value sang Java. Nếu chỉ dùng để bind tham số cho một số custom query, có thể chỉ cần chiều ghi theo yêu cầu của query.
+DomainTimestampConverter is an application-implemented converter. For entity properties, a global converter needs to support both Java to Driver Value and Value to Java. If it is only used to bind parameters for certain custom queries, only the write direction required by the queries may be needed.
 
-Hãy thận trọng khi đăng ký converter toàn cục cho String, Long, Date hoặc Instant: nó có thể ảnh hưởng đến nhiều property không liên quan. Với một field legacy cụ thể, @ConvertWith thường an toàn và dễ hiểu hơn. Không đăng ký converter toàn cục chỉ để sửa một cột ngày giờ của một loại node.
+Be cautious when registering global converters for String, Long, Date, or Instant: it can affect many unrelated properties. For a specific legacy field, @ConvertWith is usually safer and easier to understand. Do not register a global converter just to fix a single timestamp column on one node type.
 
-## 8. Xử lý múi giờ và dữ liệu không có offset
+## 8. Handling Timezones and Offset-Less Data
 
-Chuỗi có offset như 2025-03-15T16:30:00+07:00 đã xác định được thời điểm. Chuỗi không có offset như 2025-03-15T16:30:00 chỉ cho biết giờ trên đồng hồ địa phương. Muốn chuyển thành Instant, phải biết múi giờ nguồn.
+A string with an offset like 2025-03-15T16:30:00+07:00 already pinpoints an instant. A string without an offset like 2025-03-15T16:30:00 only indicates wall-clock local time. To convert it to an Instant, you must know the source timezone.
 
-Ví dụ cùng một giờ địa phương nhưng hai vùng múi giờ khác nhau sẽ tạo ra hai thời điểm UTC khác nhau:
+For example, the same local time in two different timezones produces two different UTC instants:
 
 ```java
 LocalDateTime local =
@@ -323,13 +323,13 @@ Instant utcTime = local
         .toInstant();
 ```
 
-Không thể khôi phục tên vùng múi giờ như Asia/Ho_Chi_Minh từ một chuỗi chỉ có offset +07:00. Offset xác định độ lệch tại thời điểm đó; tên vùng còn mang quy tắc lịch sử và quy tắc thay đổi theo thời gian. Nếu nghiệp vụ cần vùng múi giờ, lưu ZoneId riêng hoặc dùng ZonedDateTime với zone ID.
+You cannot recover a timezone region name such as Asia/Ho_Chi_Minh from a string containing only the +07:00 offset. An offset specifies the displacement at that moment; a region name also carries historical rules and transition rules over time. If the business logic needs the timezone region, store ZoneId separately or use ZonedDateTime with a zone ID.
 
-Với dữ liệu ở vùng có quy tắc daylight saving time, một giờ địa phương có thể không tồn tại hoặc xuất hiện hai lần khi đồng hồ chuyển đổi. Quy trình migration cần chính sách rõ ràng cho các trường hợp này; không để LocalDateTime.atZone(...) tự quyết định mà không hiểu hành vi mặc định.
+For data in regions with daylight saving time rules, a local time may not exist or may occur twice during clock transitions. The migration process needs an explicit policy for these cases; do not let LocalDateTime.atZone(...) decide implicitly without understanding its default behavior.
 
-## 9. Khảo sát dữ liệu cũ trước khi chuyển đổi
+## 9. Auditing Legacy Data Before Conversion
 
-Trước khi cập nhật graph, cần thống kê kiểu và định dạng đang tồn tại. Nếu phiên bản Neo4j hỗ trợ hàm valueType(), có thể thống kê kiểu dữ liệu của property:
+Before updating the graph, you need to inventory existing types and formats. If your Neo4j version supports the valueType() function, you can summarize property data types:
 
 ```cypher
 MATCH (e:Event)
@@ -339,7 +339,7 @@ RETURN valueType(e.createdAt) AS storedType,
 ORDER BY records DESC;
 ```
 
-Lấy mẫu để xác định format:
+Sample records to inspect formats:
 
 ```cypher
 MATCH (e:Event)
@@ -350,26 +350,26 @@ RETURN e.id AS id,
 LIMIT 30;
 ```
 
-Không chỉ thống kê STRING hay INTEGER. Cần xem giá trị mẫu để phân biệt ISO có offset, chuỗi địa phương, chuỗi ngày, epoch seconds và epoch milliseconds. Nếu một property có nhiều định dạng chuỗi, hãy phân nhóm theo nguồn hoặc quy tắc tạo dữ liệu.
+Do not stop at counting STRING or INTEGER. Inspect sample values to distinguish ISO strings with offsets, local strings, date strings, epoch seconds, and epoch milliseconds. If a property has multiple string formats, group them by source or data generation rule.
 
-Một bảng kiểm kê hữu ích:
+A useful inventory table:
 
-| Nhóm dữ liệu | Số lượng | Định dạng | Múi giờ/đơn vị | Cách chuyển |
+| Data Group | Count | Format | Timezone/Unit | Conversion Strategy |
 |---|---:|---|---|---|
-| Chuỗi ISO có offset | Ghi nhận thực tế | ISO-8601 | Offset trong chuỗi | Parse sang temporal |
-| Chuỗi local datetime | Ghi nhận thực tế | Pattern đã biết | Zone nguồn | Parse rồi gắn zone |
-| Số nguyên milliseconds | Ghi nhận thực tế | Epoch milliseconds | UTC | datetime({epochMillis: ...}) |
-| Số nguyên seconds | Ghi nhận thực tế | Epoch seconds | UTC | datetime({epochSeconds: ...}) |
-| Ngày lịch | Ghi nhận thực tế | yyyy-MM-dd | Không có zone | Chuyển sang DATE |
-| Giá trị không hợp lệ | Ghi nhận thực tế | Không xác định | Chưa rõ | Cách ly và xử lý riêng |
+| ISO string with offset | Record actual count | ISO-8601 | Offset in string | Parse to temporal |
+| Local datetime string | Record actual count | Known pattern | Source zone | Parse then attach zone |
+| Integer milliseconds | Record actual count | Epoch milliseconds | UTC | datetime({epochMillis: ...}) |
+| Integer seconds | Record actual count | Epoch seconds | UTC | datetime({epochSeconds: ...}) |
+| Calendar date | Record actual count | yyyy-MM-dd | No zone | Convert to DATE |
+| Invalid values | Record actual count | Unknown | Unclear | Quarantine and handle separately |
 
-Nếu valueType() không có trong phiên bản Neo4j đang dùng, có thể kiểm tra dữ liệu bằng cách đọc mẫu qua ứng dụng hoặc dùng truy vấn phân loại theo nguồn và metadata đã có. Không dựa vào tên property để suy ra kiểu thực tế.
+If valueType() is unavailable in your Neo4j version, inspect the data by sampling through the application or querying groups based on existing source metadata. Do not infer the actual type from the property name.
 
-## 10. Chuyển chuỗi hoặc số sang temporal native bằng Cypher
+## 10. Converting Strings or Numbers to Native Temporal Values in Cypher
 
-Neo4j có các hàm temporal để tạo giá trị native từ chuỗi hoặc epoch. Cần chọn đúng hàm và đúng đơn vị.
+Neo4j provides temporal functions to construct native values from strings or epochs. Choose the right function and unit.
 
-**Chuỗi ISO-8601 có offset:**
+**ISO-8601 string with offset:**
 
 ```cypher
 MATCH (e:Event {id: $id})
@@ -377,7 +377,7 @@ SET e.createdAt = datetime(e.createdAt)
 RETURN e.createdAt;
 ```
 
-datetime(string) parse chuỗi biểu diễn ngày giờ hợp lệ theo định dạng temporal mà Neo4j hỗ trợ. Chuỗi có Z hoặc offset giữ đúng ý nghĩa thời điểm.
+datetime(string) parses valid date-time strings in temporal formats supported by Neo4j. Strings with Z or an offset preserve the exact instant semantics.
 
 **Epoch milliseconds:**
 
@@ -395,9 +395,9 @@ SET e.createdAt = datetime({epochSeconds: e.createdAt})
 RETURN e.createdAt;
 ```
 
-Không thay epochMillis bằng epochSeconds hoặc ngược lại. Cả hai đều nhận số nguyên nhưng kết quả cách nhau hệ số một nghìn.
+Never swap epochMillis with epochSeconds or vice versa. Both accept integers, but the results differ by a factor of one thousand.
 
-**Chuỗi chỉ có ngày:**
+**Date-only string:**
 
 ```cypher
 MATCH (e:Event {id: $id})
@@ -405,9 +405,9 @@ SET e.businessDate = date(e.businessDate)
 RETURN e.businessDate;
 ```
 
-**Chuỗi ngày giờ địa phương không có offset:**
+**Local date-time string without offset:**
 
-Nếu dữ liệu nguồn xác nhận thuộc múi giờ Asia/Ho_Chi_Minh, có thể parse thành LOCAL DATETIME rồi gắn timezone:
+If source data is confirmed to be in the Asia/Ho_Chi_Minh timezone, you can parse it as LOCAL DATETIME and then attach the timezone:
 
 ```cypher
 MATCH (e:Event {id: $id})
@@ -419,11 +419,11 @@ SET e.createdAt = datetime({
 RETURN e.createdAt;
 ```
 
-Với chuỗi có pattern riêng như dd/MM/yyyy HH:mm:ss, một số phiên bản Neo4j hỗ trợ đối số pattern cho datetime(input, pattern). Hãy kiểm tra tài liệu đúng phiên bản server trước khi dùng. Nếu server không hỗ trợ pattern đó hoặc quy tắc nguồn phức tạp, parse bằng Java converter rồi ghi temporal value đã chuẩn hóa.
+For strings with custom patterns such as dd/MM/yyyy HH:mm:ss, some Neo4j versions support a pattern argument for datetime(input, pattern). Check the documentation for your exact server version before using it. If the server does not support that pattern or source rules are complex, parse using a Java converter and write the normalized temporal value.
 
-## 11. Migration theo từng lô và có thể chạy lại
+## 11. Batched and Idempotent Migration
 
-Với graph lớn, không nên cập nhật toàn bộ node trong một transaction quá lớn. Có thể chia thành các lô nhỏ, mỗi lần xử lý một số node:
+For large graphs, do not update all nodes in a single huge transaction. Split the work into small batches, processing a limited number of nodes at a time:
 
 ```cypher
 MATCH (e:Event)
@@ -435,9 +435,9 @@ SET e.createdAt = datetime(e.createdAt)
 RETURN count(e) AS migrated;
 ```
 
-Truy vấn trên chỉ phù hợp với nhóm chuỗi ISO mà Neo4j có thể parse trực tiếp. Sau mỗi lần chạy, các node đã đổi sang temporal type không còn thỏa điều kiện kiểu chuỗi, nên có thể chạy lại để xử lý lô tiếp theo. Lặp đến khi migrated bằng 0.
+The query above only suits the group of ISO strings that Neo4j can parse directly. After each run, nodes already converted to a temporal type no longer match the string type condition, so it can be re-run to process the next batch. Repeat until migrated equals 0.
 
-Với epoch milliseconds:
+For epoch milliseconds:
 
 ```cypher
 MATCH (e:Event)
@@ -449,19 +449,19 @@ SET e.createdAt = datetime({epochMillis: e.createdAt})
 RETURN count(e) AS migrated;
 ```
 
-Chỉ dùng truy vấn thứ hai nếu toàn bộ nhóm INTEGER đã được xác nhận là milliseconds. Nếu có cả seconds và milliseconds, hãy tách chúng theo nguồn hoặc metadata xác định được. Không chạy cùng một phép chuyển đổi cho cả hai nhóm.
+Use the second query only if the entire INTEGER group is confirmed to be milliseconds. If both seconds and milliseconds exist, separate them by identifiable source or metadata. Never run the same conversion for both groups.
 
-Một migration an toàn nên có các bước:
+A safe migration should include these steps:
 
-1. Sao lưu hoặc xác nhận khả năng khôi phục dữ liệu.
-2. Thống kê kiểu, format, đơn vị và timezone của dữ liệu hiện tại.
-3. Triển khai ứng dụng có thể đọc định dạng cũ và định dạng mới.
-4. Chuyển writer mới sang ghi temporal native.
-5. Backfill dữ liệu cũ theo từng nhóm và từng lô.
-6. Đếm lại kiểu dữ liệu, kiểm tra giá trị không hợp lệ và so sánh mẫu trước/sau.
-7. Chỉ ngừng hỗ trợ định dạng cũ sau khi xác nhận không còn bản ghi cần đọc theo format đó.
+1. Back up or verify data recovery capability.
+2. Inventory types, formats, units, and timezones of existing data.
+3. Deploy an application capable of reading both old and new formats.
+4. Switch new writers to write native temporal types.
+5. Backfill legacy data by group and in batches.
+6. Re-count data types, inspect invalid values, and compare before/after samples.
+7. Only retire legacy format support after confirming no records remain that need to be read in that format.
 
-Nếu cần giữ nguyên giá trị nguồn để đối chiếu, hãy ghi sang property mới như createdAtNative thay vì ghi đè ngay:
+If you need to keep the original source value for reconciliation, write to a new property such as createdAtNative instead of overwriting immediately:
 
 ```cypher
 MATCH (e:Event)
@@ -474,26 +474,26 @@ SET e.createdAtNative =
 RETURN count(e) AS migrated;
 ```
 
-Sau khi ứng dụng mới đọc và ghi ổn định, có thể chuyển caller sang property chuẩn. Chỉ xóa property legacy khi đã qua thời gian kiểm chứng và chính sách lưu trữ cho phép.
+After the new application reads and writes stably, callers can switch to the standard property. Delete the legacy property only after a verification period and when retention policies permit.
 
-## 12. Chiến lược đọc tương thích và ghi chuẩn
+## 12. Backward-Compatible Read and Standardized Write Strategy
 
-Khi nhiều phiên bản ứng dụng cùng hoạt động trong giai đoạn triển khai, có thể áp dụng chiến lược mở rộng rồi thu hẹp:
+When multiple application versions run concurrently during rollout, you can apply an expand-and-contract strategy:
 
-| Giai đoạn | Cách đọc | Cách ghi |
+| Phase | Reading Strategy | Writing Strategy |
 |---|---|---|
-| Trước migration | Đọc định dạng cũ | Ghi định dạng cũ |
-| Ứng dụng tương thích được triển khai | Đọc cả cũ và mới | Ghi định dạng chuẩn mới |
-| Backfill đang chạy | Đọc cả cũ và mới | Ghi định dạng chuẩn mới |
-| Đã xác minh dữ liệu | Chỉ đọc định dạng chuẩn | Ghi định dạng chuẩn |
+| Before migration | Read legacy format | Write legacy format |
+| Compatible application deployed | Read both legacy and new | Write new standard format |
+| Backfill in progress | Read both legacy and new | Write new standard format |
+| Data verified | Read only standard format | Write standard format |
 
-Nếu dùng converter đọc nhiều kiểu, bảo đảm chiều ghi chỉ tạo một kiểu chuẩn. Đừng để converter tiếp tục ghi chuỗi hoặc số cũ sau khi migration bắt đầu, nếu không số lượng bản ghi legacy có thể tăng trở lại.
+If using a converter that reads multiple types, ensure the write direction produces only one standard type. Do not let converters continue writing legacy strings or numbers after migration begins, or the number of legacy records may grow again.
 
-Nếu cần chạy song song phiên bản ứng dụng cũ không hiểu temporal native, hãy cân nhắc property mới hoặc dual-write trong một giai đoạn ngắn. Dual-write cần transaction bảo đảm hai property không lệch nhau; cũng cần có ngày kết thúc để tránh duy trì hai mô hình vĩnh viễn.
+If an older application version that does not understand native temporal types must run in parallel, consider a new property or dual-write for a short period. Dual-write requires transactions ensuring the two properties do not drift out of sync; it also needs a cut-off date to avoid maintaining two models forever.
 
-## 13. Truy vấn và sắp xếp sau khi chuẩn hóa
+## 13. Querying and Sorting After Normalization
 
-Khi property đã là temporal native, có thể so sánh trực tiếp theo thời gian:
+Once the property is a native temporal type, you can compare directly by time:
 
 ```cypher
 MATCH (e:Event)
@@ -503,27 +503,27 @@ RETURN e
 ORDER BY e.createdAt;
 ```
 
-Với tham số Java, truyền temporal value phù hợp từ Driver/SDN thay vì tự format thành chuỗi rồi nối vào Cypher. Khoảng nửa mở [from, to) hữu ích khi lọc theo tháng hoặc ngày: cận dưới được lấy, cận trên không được lấy.
+With Java parameters, pass the appropriate temporal value from the Driver/SDN instead of manually formatting it into a string and concatenating into Cypher. A half-open interval [from, to) is useful when filtering by month or day: the lower bound is inclusive, and the upper bound is exclusive.
 
-Không nên dùng phép so sánh chuỗi để thay cho so sánh thời gian. Chuỗi có offset khác nhau có thể biểu diễn thứ tự thời gian khác với thứ tự ký tự; format không đồng nhất còn làm kết quả khó dự đoán. Temporal native giúp Neo4j so sánh theo ngữ nghĩa thời gian.
+Do not use string comparisons as a substitute for temporal comparisons. Strings with different offsets can represent chronological orders different from lexicographical character order; inconsistent formats also make results unpredictable. Native temporal types allow Neo4j to compare using temporal semantics.
 
-Trong giai đoạn property còn trộn STRING, INTEGER và DATETIME, tránh viết một truy vấn so sánh trực tiếp tất cả các kiểu đó như thể chúng đồng nhất. Hãy chuyển đổi dữ liệu trước hoặc tạo một property chuẩn riêng để truy vấn.
+During the period when a property still mixes STRING, INTEGER, and DATETIME, avoid writing a query that directly compares all those types as if they were uniform. Convert the data first or create a separate standardized property for querying.
 
-## 14. Kiểm thử converter và migration
+## 14. Testing Converters and Migrations
 
-Converter ngày giờ cần test cả chiều đọc và ghi. Những trường hợp quan trọng:
+Date-time converters must be tested for both read and write directions. Important cases include:
 
-- Chuỗi ISO có Z.
-- Chuỗi ISO có offset dương hoặc âm.
-- Chuỗi local datetime với múi giờ nguồn đã biết.
-- Epoch milliseconds và epoch seconds.
-- Giá trị trước năm 1970 nếu hệ thống có dữ liệu lịch sử.
-- null hoặc property không tồn tại.
-- Ngày không hợp lệ hoặc chuỗi sai pattern.
-- Giá trị temporal native sau khi backfill.
-- Độ chính xác mili giây và nano giây theo yêu cầu.
+- ISO strings with Z.
+- ISO strings with positive or negative offsets.
+- Local datetime strings with a known source timezone.
+- Epoch milliseconds and epoch seconds.
+- Pre-1970 values if the system has historical data.
+- null or missing properties.
+- Invalid dates or strings that do not match the pattern.
+- Native temporal values after backfill.
+- Millisecond and nanosecond precision as required.
 
-Ví dụ unit test cho quy tắc epoch:
+Example unit test for epoch rules:
 
 ```java
 @Test
@@ -545,61 +545,61 @@ void convertsEpochSecondsToInstant() {
 }
 ```
 
-Unit test xác nhận quy tắc Java, nhưng chưa xác minh SDN/Driver mapping. Cần integration test với Neo4j thật hoặc Testcontainers để:
+Unit tests verify Java logic, but do not verify SDN/Driver mapping. Integration tests with real Neo4j or Testcontainers are needed to:
 
-1. Ghi entity có converter.
-2. Đọc lại entity và xác nhận thời điểm bằng nhau.
-3. Kiểm tra kiểu property trong Neo4j là temporal native khi đó là định dạng ghi chuẩn.
-4. Đọc node legacy có chuỗi hoặc số và xác nhận converter tạo đúng Instant.
-5. Chạy migration hai lần để bảo đảm truy vấn không chuyển đổi lại bản ghi đã chuẩn hóa.
-6. Kiểm tra bản ghi sai format được báo lỗi hoặc đưa vào luồng xử lý riêng, không bị âm thầm thay bằng thời điểm hiện tại.
+1. Write an entity with the converter.
+2. Read the entity back and verify the instants match.
+3. Verify the property type in Neo4j is native temporal when that is the standard write format.
+4. Read legacy nodes with strings or numbers and verify the converter produces the right Instant.
+5. Run the migration twice to ensure the query does not re-convert already normalized records.
+6. Verify malformed records raise errors or are routed to separate handling rather than silently being replaced by the current timestamp.
 
-Đừng chỉ kiểm tra chuỗi hiển thị. Hãy so sánh Instant, epoch value hoặc temporal value sau khi đọc lại để xác nhận đúng thời điểm.
+Do not just check display strings. Compare Instant, epoch values, or temporal values after reloading to confirm the exact instant.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to Fix |
 |---|---|---|
-| Dùng epoch seconds với @DateLong | Thời điểm sai hệ số một nghìn | Dùng converter seconds hoặc đổi đúng sang milliseconds |
-| Coi chuỗi không có offset là UTC | Thời điểm có thể lệch so với hệ thống nguồn | Xác định timezone nguồn trước khi chuyển |
-| Dùng LocalDateTime cho một thời điểm toàn cầu | Không thể xác định một instant duy nhất | Dùng Instant, OffsetDateTime hoặc ZonedDateTime |
-| Dùng Instant cho ngày lịch | Ngày có thể đổi khi áp dụng timezone | Dùng LocalDate |
-| Dùng một DateTimeFormatter cho nhiều format khác nhau | Một số bản ghi parse lỗi hoặc sai ngày | Phân nhóm dữ liệu theo format và converter |
-| Đoán seconds/milliseconds theo số chữ số | Có thể phân loại sai dữ liệu lịch sử | Xác nhận hợp đồng nguồn hoặc metadata |
-| Converter toàn cục cho một property riêng lẻ | Ảnh hưởng các field khác cùng kiểu Java | Dùng @ConvertWith cho property cụ thể |
-| Chuyển đổi toàn bộ graph trong một transaction lớn | Tốn bộ nhớ và thời gian, khó rollback | Chia batch và theo dõi tiến độ |
-| Ghi dữ liệu mới theo format cũ trong lúc backfill | Số lượng legacy record tăng lại | Chuyển writer sang format chuẩn trước hoặc đồng bộ dual-write có kiểm soát |
-| Xóa giá trị gốc trước khi xác minh | Khó điều tra và khôi phục dữ liệu sai | Giữ raw value hoặc backup đến khi hoàn tất kiểm chứng |
+| Using epoch seconds with @DateLong | Timestamp is off by a factor of one thousand | Use a seconds converter or convert properly to milliseconds |
+| Treating strings without offsets as UTC | Timestamps may be shifted relative to the source system | Determine the source timezone before converting |
+| Using LocalDateTime for a global instant | Cannot identify a unique instant | Use Instant, OffsetDateTime, or ZonedDateTime |
+| Using Instant for a calendar date | Date may shift when a timezone is applied | Use LocalDate |
+| Using one DateTimeFormatter for multiple formats | Some records fail to parse or parse to the wrong date | Group data by format and converter |
+| Guessing seconds vs. milliseconds by digit count | May misclassify historical data | Verify the source contract or metadata |
+| Global converter for a single legacy property | Affects other fields of the same Java type | Use @ConvertWith for the specific property |
+| Converting the entire graph in one large transaction | High memory and time cost, hard to roll back | Split into batches and track progress |
+| Writing new data in legacy format during backfill | Legacy record count grows back | Switch writers to standard format first or use controlled dual-write |
+| Deleting original values before verification | Difficult to investigate and recover bad data | Retain raw values or backups until verification completes |
 
-## 16. Checklist tương thích ngày giờ
+## 16. Date-Time Compatibility Checklist
 
-1. Property biểu diễn ngày lịch, giờ địa phương hay thời điểm tuyệt đối?
-2. Dữ liệu nguồn là chuỗi ISO, chuỗi format riêng, epoch seconds hay epoch milliseconds?
-3. Chuỗi có offset hoặc zone ID không? Nếu không, timezone nguồn là gì?
-4. Có nhiều kiểu dữ liệu hoặc nhiều format trong cùng property không?
-5. Có thể dùng LocalDate, Instant hoặc ZonedDateTime native thay cho chuỗi không?
-6. @DateLong hoặc @DateString có khớp chính xác định dạng nguồn không?
-7. Nếu dùng @ConvertWith, converter có đọc đầy đủ các dạng được hỗ trợ và ghi một dạng chuẩn duy nhất không?
-8. Migration có thể chạy lại, chia batch và thống kê số bản ghi đã chuyển không?
-9. Có giữ lại giá trị nguồn và xử lý riêng các bản ghi không hợp lệ không?
-10. Integration test đã kiểm tra round-trip, timezone, đơn vị epoch và kiểu temporal trong Neo4j chưa?
+1. Does the property represent a calendar date, a local time, or an absolute instant?
+2. Is the source data an ISO string, custom-formatted string, epoch seconds, or epoch milliseconds?
+3. Does the string include an offset or zone ID? If not, what is the source timezone?
+4. Are there multiple data types or multiple formats in the same property?
+5. Can native LocalDate, Instant, or ZonedDateTime be used instead of strings?
+6. Does @DateLong or @DateString match the source format exactly?
+7. If using @ConvertWith, does the converter read all supported forms and write a single standard form?
+8. Is the migration idempotent, batched, and does it report the count of migrated records?
+9. Are source values retained and invalid records handled separately?
+10. Do integration tests verify round-trip behavior, timezones, epoch units, and temporal types in Neo4j?
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-1. Khác biệt giữa LocalDateTime, OffsetDateTime, ZonedDateTime và Instant là gì?
-2. @DateLong lưu số epoch theo đơn vị nào?
-3. Khi nào nên dùng @DateString thay vì temporal native?
-4. Vì sao một chuỗi không có offset không thể tự xác định thành Instant?
-5. @ConvertWith khác gì converter đăng ký toàn cục qua Neo4jConversions?
-6. Vì sao không thể tự động phân biệt epoch seconds và milliseconds chỉ bằng kiểu Long?
-7. Cypher chuyển ISO string sang ZONED DATETIME bằng hàm nào?
-8. Khác biệt giữa datetime({epochSeconds: value}) và datetime({epochMillis: value}) là gì?
-9. Vì sao nên chuyển dữ liệu theo batch và giữ raw value trong giai đoạn kiểm chứng?
-10. Chiến lược đọc tương thích nhưng ghi theo định dạng chuẩn mới giúp migration an toàn như thế nào?
+1. What is the difference between LocalDateTime, OffsetDateTime, ZonedDateTime, and Instant?
+2. Which unit does @DateLong store epoch numbers in?
+3. When should @DateString be used instead of a native temporal type?
+4. Why cannot a string without an offset be unambiguously resolved to an Instant?
+5. How does @ConvertWith differ from a global converter registered via Neo4jConversions?
+6. Why cannot epoch seconds and milliseconds be reliably distinguished solely by the Long type?
+7. Which Cypher function converts an ISO string to ZONED DATETIME?
+8. What is the difference between datetime({epochSeconds: value}) and datetime({epochMillis: value})?
+9. Why should data be migrated in batches and raw values kept during the verification phase?
+10. How does a backward-compatible read and standardized write strategy make migration safer?
 
-Khi hiểu ý nghĩa của từng kiểu thời gian và đơn vị lưu trữ, người học có thể cấu hình converter cho dữ liệu legacy, đọc được các định dạng cũ trong giai đoạn chuyển tiếp và chuẩn hóa graph sang temporal type native để truy vấn, sắp xếp và quản lý thời gian chính xác hơn trong Spring Data Neo4j.
+By understanding the semantics of each temporal type and storage unit, learners can configure converters for legacy data, read old formats during the transition phase, and standardize the graph onto native temporal types for more accurate querying, sorting, and time management in Spring Data Neo4j.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Conversions](https://docs.spring.io/spring-data/neo4j/reference/appendix/conversions.html)
 - [Spring Data Neo4j API — DateLong](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/support/DateLong.html)

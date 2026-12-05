@@ -1,49 +1,49 @@
-# Thu thập ngữ cảnh lỗi và chuyển thành phản hồi API phù hợp
+# Capturing Error Context and Translating It into Appropriate API Responses
 
-Trong **Spring Data Cassandra**, một lỗi từ Apache Cassandra có thể xuất hiện dưới dạng ngoại lệ ở repository, `CassandraTemplate`, driver hoặc tầng mạng. Nếu chỉ trả nội dung `exception.getMessage()` cho HTTP client, API có thể lộ CQL, tên bảng, địa chỉ node và cả giá trị dữ liệu. Ngược lại, nếu mọi lỗi đều trả `500` mà không thu thập ngữ cảnh, đội vận hành khó phân biệt truy vấn sai, cluster quá tải, lỗi kết nối hay đơn giản là bản ghi không tồn tại.
+In **Spring Data Cassandra**, an error from Apache Cassandra can surface as an exception from a repository, `CassandraTemplate`, the driver, or the network layer. Returning raw `exception.getMessage()` to HTTP clients can leak CQL statements, table names, node addresses, and even data values. Conversely, returning `500` for every error without capturing context makes it hard for operators to distinguish an invalid query, an overloaded cluster, a connection error, or simply a missing record.
 
-Bài học thuộc chương **Xử lý lỗi** của **SPRING_DATA_CASSANDRA**. Trọng tâm là thiết kế một luồng xử lý có thể truy vết, cho phép giải thích lỗi ở phía máy chủ và cung cấp cho client **mã HTTP, mã lỗi nghiệp vụ và hướng xử lý an toàn**. Các ví dụ dùng Spring Boot 3, Spring MVC, Spring Data Cassandra, entity mapping, repository/CassandraTemplate và truy vấn CQL; với ứng dụng reactive cần điều chỉnh cách lan truyền ngữ cảnh.
+This lesson belongs to the **Error Handling** chapter of **SPRING_DATA_CASSANDRA**. It focuses on designing a traceable handling pipeline that explains errors server-side while giving clients **HTTP status codes, business error codes, and safe recovery guidance**. Examples use Spring Boot 3, Spring MVC, Spring Data Cassandra, entity mapping, repositories/`CassandraTemplate`, and CQL queries; reactive applications should adapt how context propagates.
 
-## 1. Tách ba việc: phát hiện, phân loại, công bố
+## 1. Separate Three Concerns: Detection, Classification, Disclosure
 
 ```mermaid
 flowchart TD
-    A[HTTP request] --> B[Validation / nghiệp vụ]
-    B --> C[Repository hoặc CassandraTemplate]
+    A[HTTP request] --> B[Validation / business logic]
+    B --> C[Repository or CassandraTemplate]
     C --> D[Java driver / Cassandra cluster]
-    D --> E{Thành công?}
-    E -->|Có| F[Trả dữ liệu hoặc kết quả ghi]
-    E -->|Không| G[Exception / kết quả điều kiện]
-    B -->|Dữ liệu đầu vào sai| G
-    G --> H[Gắn requestId, operation, error category]
-    H --> I[Log, metric, trace nội bộ]
-    H --> J[Chuyển sang HTTP status và ProblemDetail]
-    J --> K[Phản hồi an toàn cho client]
+    D --> E{Succeeded?}
+    E -->|Yes| F[Return data or write outcome]
+    E -->|No| G[Exception / conditional result]
+    B -->|Invalid input data| G
+    G --> H[Attach requestId, operation, error category]
+    H --> I[Internal logs, metrics, traces]
+    H --> J[Map to HTTP status and ProblemDetail]
+    J --> K[Safe response to client]
 ```
 
-- **Phát hiện:** xác định lỗi xảy ra khi kiểm tra request, tạo CQL/bind giá trị, kết nối, xử lý ở Cassandra hay đọc kết quả.
-- **Phân loại:** quyết định đây là lỗi của request/nghiệp vụ, lỗi triển khai/schema, lỗi hạ tầng tạm thời hay kết quả ghi chưa xác định.
-- **Công bố:** trả về thông tin tối thiểu để client hành động. Chi tiết kỹ thuật chỉ đi vào log/trace nội bộ có kiểm soát.
+- **Detection:** identify whether the failure occurred during request validation, CQL creation/value binding, connectivity, Cassandra execution, or reading results.
+- **Classification:** decide whether this is a request/business error, implementation/schema bug, transient infrastructure fault, or indeterminate write outcome.
+- **Disclosure:** return the minimal information needed for the client to act. Technical details go only to controlled internal logs/traces.
 
-Cùng một ngoại lệ kỹ thuật có thể cần cách xử lý khác nhau tùy thao tác. Ví dụ, timeout khi **đọc** thường phù hợp với retry có giới hạn, còn timeout khi **ghi** không chứng minh ghi thất bại: Cassandra có thể đã áp dụng thay đổi dù client chưa nhận được xác nhận.
+The same technical exception may require different handling depending on the operation. For instance, a **read** timeout typically suits bounded retries, whereas a **write** timeout does not prove the write failed: Cassandra may have already applied the mutation even though the client received no acknowledgment.
 
-## 2. Thu thập ngữ cảnh đủ để điều tra
+## 2. Capturing Enough Context to Investigate
 
-### 2.1. Những trường nên ghi nhận
+### 2.1. Fields Worth Recording
 
-| Nhóm | Trường gợi ý | Mục đích |
+| Group | Suggested Fields | Purpose |
 | --- | --- | --- |
-| Theo dõi request | `requestId`, `traceId`, `spanId` nếu hệ thống tracing cung cấp | Nối log API với các span và sự kiện liên quan. |
-| Nghiệp vụ | Tên thao tác như `findOrdersByCustomer`, phương thức HTTP, route dạng mẫu | Xác định luồng gặp lỗi mà không ghi tham số nhạy cảm. |
-| Cassandra | Keyspace, bảng, tên truy vấn/statement, kiểu `SELECT`/`INSERT`/`UPDATE`/`DELETE`, consistency level | So sánh lỗi với thiết kế partition key, index và cấu hình đọc/ghi. |
-| Thời điểm/chi phí | Timestamp, elapsed time, timeout đã cấu hình, số lần thử lại | Phân biệt lỗi đến nhanh và lỗi do chờ lâu; theo dõi tác động của retry. |
-| Chẩn đoán | Exception class, root cause class, nhóm lỗi, driver error code nếu có | Điều tra mà không cần trả raw message cho client. |
-| Kết quả ghi | Loại thao tác, đã nhận xác nhận chưa, có LWT hay idempotency key không | Đánh giá khả năng kết quả ghi chưa xác định. |
-| Phạm vi | Tên môi trường, phiên bản dịch vụ, mã triển khai, thông tin node/coordinator nếu driver cung cấp | Liên hệ sự cố với triển khai hoặc trạng thái cluster. |
+| Request tracking | `requestId`, `traceId`, `spanId` if provided by tracing | Correlates API logs with related spans and events. |
+| Business | Operation name such as `findOrdersByCustomer`, HTTP method, templated route | Pinpoints the failing flow without logging sensitive parameters. |
+| Cassandra | Keyspace, table, query/statement name, `SELECT`/`INSERT`/`UPDATE`/`DELETE` kind, consistency level | Compares failures against partition key design, indexes, and read/write settings. |
+| Timing/cost | Timestamp, elapsed time, configured timeout, retry attempt count | Separates fast failures from long waits; tracks retry impact. |
+| Diagnostics | Exception class, root cause class, error category, driver error code if present | Enables investigation without returning raw messages to clients. |
+| Write outcome | Operation kind, acknowledgment received or not, presence of LWT or idempotency key | Evaluates likelihood of an indeterminate write outcome. |
+| Scope | Environment name, service version, deployment build, node/coordinator info if provided by driver | Correlates incidents with deployments or cluster state. |
 
-Không phải trường nào cũng luôn có sẵn. Chẳng hạn, coordinator/node được driver cung cấp tùy lỗi và cơ chế tracing; không tự điền giá trị giả. **Không ghi mật khẩu, token, toàn bộ payload, CQL đã nối giá trị, keyspace chứa thông tin nhạy cảm, hay giá trị khóa định danh cá nhân** nếu không có cơ sở và chính sách bảo vệ dữ liệu phù hợp. Với metrics, không dùng `requestId` hoặc UUID làm label vì sẽ gây bùng nổ cardinality.
+Not every field is always available. For example, coordinator/node details are exposed by the driver depending on error type and tracing setup; never fabricate placeholder values. **Never log passwords, tokens, full payloads, CQL with interpolated values, keyspaces carrying sensitive info, or personal identifier keys** unless justified under proper data-protection controls. For metrics, never use `requestId` or UUIDs as labels, as that causes cardinality explosion.
 
-Ví dụ bản ghi log có cấu trúc (giá trị minh họa, không chứa giá trị tham số CQL):
+Example structured log entry (illustrative values, containing no CQL bind values):
 
 ```json
 {
@@ -59,11 +59,11 @@ Ví dụ bản ghi log có cấu trúc (giá trị minh họa, không chứa gi�
 }
 ```
 
-Đây là cấu trúc gợi ý, không phải log tự động được Spring Data tạo ra. Cần chủ động lấy các trường khả dụng tại điểm truy cập database hoặc qua instrumentation; `elapsedMs` và `consistency` chỉ ghi giá trị đã đo hoặc đã cấu hình thực sự.
+This is a suggested structure, not a log automatically emitted by Spring Data. Explicitly capture available fields at the database access boundary or via instrumentation; `elapsedMs` and `consistency` must record only actually measured or configured values.
 
-### 2.2. Tạo correlation ID cho mỗi HTTP request
+### 2.2. Generating a Correlation ID for Every HTTP Request
 
-Có thể dùng `OncePerRequestFilter` để tạo một định danh do máy chủ kiểm soát, đặt vào request attribute, response header và MDC. Ví dụ cho Spring MVC/Servlet:
+You can use `OncePerRequestFilter` to generate a server-controlled identifier and place it in request attributes, response headers, and MDC. Example for Spring MVC/Servlet:
 
 ```java
 import java.io.IOException;
@@ -100,61 +100,61 @@ public class RequestIdFilter extends OncePerRequestFilter {
 }
 ```
 
-MDC giúp cấu hình log pattern hoặc JSON logger tự gắn `requestId` cho log được phát sinh **trên luồng đang mang MDC**. Cấu trúc `try-with-resources` dọn giá trị khi request kết thúc trên luồng này, tránh lẫn ID giữa các request dùng chung thread. Không giả định MDC tự đi qua `CompletableFuture`, scheduler hay Reactor: với Spring WebFlux/reactive và tác vụ bất đồng bộ cần dùng Reactor Context, Micrometer Context Propagation hoặc cơ chế truyền context của hệ thống đang triển khai.
+MDC allows log patterns or JSON loggers to attach `requestId` automatically to logs emitted **on the thread carrying the MDC**. The `try-with-resources` block clears the value when the request finishes on that thread, preventing ID leakage across pooled threads. Do not assume MDC propagates automatically across `CompletableFuture`, schedulers, or Reactor: for Spring WebFlux/reactive and async tasks, use Reactor Context, Micrometer Context Propagation, or your system's context-propagation mechanism.
 
-Nếu muốn nhận `X-Request-ID` từ client/gateway, phải kiểm tra độ dài, tập ký tự, độ tin cậy và chính sách nhận header; ví dụ trên **luôn tự tạo ID** để tránh đưa dữ liệu tùy ý từ client vào log.
+If you choose to accept `X-Request-ID` from a client or gateway, validate length, character set, trust boundary, and header acceptance policy; the example above **always generates the ID** to prevent arbitrary client input from entering logs.
 
-## 3. Đọc đúng lỗi từ Spring Data Cassandra và driver
+## 3. Interpreting Spring Data Cassandra and Driver Errors Correctly
 
-Có nhiều tầng ngoại lệ, nên phân loại dựa trên **root cause kết hợp thao tác thực tế**, không chỉ tên class ngoài cùng.
+Because multiple exception layers exist, classify based on **root cause combined with the actual operation**, not merely the outermost class name.
 
-| Nguồn/biểu hiện | Ý nghĩa thường gặp | Việc cần làm |
+| Source / Symptom | Common Meaning | Action Needed |
 | --- | --- | --- |
-| `MethodArgumentNotValidException` hoặc lỗi chuyển kiểu tham số HTTP | Body/path/query parameter từ client không hợp lệ | Trả lỗi request rõ ràng, không gọi Cassandra. |
-| Repository trả `Optional.empty()` / không có bản ghi | Truy vấn hợp lệ nhưng không tìm thấy dữ liệu | Xét ngữ nghĩa endpoint để trả `404`, danh sách rỗng hoặc kết quả khác. |
-| Driver `InvalidQueryException`, `SyntaxError` | CQL sai quy tắc key/index, không tồn tại cột, cú pháp sai… | Kiểm tra schema, câu truy vấn và triển khai; thường là lỗi phía dịch vụ. |
-| Lỗi mapping/conversion/codec | Entity hoặc giá trị Java không tương thích cột CQL | Kiểm tra `@Table`, `@PrimaryKey`, converter và kiểu dữ liệu. |
-| `QueryTimeoutException` của Spring, lỗi timeout từ driver | Không có phản hồi kịp thời trong ngưỡng chờ | Xác định thao tác đọc hay ghi và kết quả có thể chưa biết. |
-| Lỗi unavailable/overloaded/không kết nối được node | Cluster không thể phục vụ ở điều kiện hiện tại | Kiểm tra health, consistency, retry policy, công suất và kết nối. |
-| Conditional write (LWT) có `[applied] = false` | Điều kiện ghi không thỏa; đây có thể là **kết quả hợp lệ**, không phải exception | Chuyển thành phản hồi nghiệp vụ như conflict khi phù hợp. |
+| `MethodArgumentNotValidException` or HTTP parameter conversion failure | Client body/path/query parameter is invalid | Return a clear request error; do not call Cassandra. |
+| Repository returns `Optional.empty()` / no rows | Valid query found no matching data | Use endpoint semantics to return `404`, empty list, or equivalent. |
+| Driver `InvalidQueryException`, `SyntaxError` | CQL violates key/index rules, missing column, syntax error, etc. | Inspect schema, query, and deployment; usually a service-side bug. |
+| Mapping/conversion/codec error | Entity or Java value incompatible with CQL column | Inspect `@Table`, `@PrimaryKey`, converters, and data types. |
+| Spring `QueryTimeoutException`, driver timeout errors | No timely response within timeout threshold | Determine whether read or write and whether outcome may be indeterminate. |
+| Unavailable/overloaded/unreachable node errors | Cluster cannot serve under current conditions | Check cluster health, consistency, retry policy, capacity, and connectivity. |
+| Conditional write (LWT) returns `[applied] = false` | Write condition not met; may be a **valid outcome**, not an exception | Map to a business response such as conflict when appropriate. |
 
-Spring Data có thể chuyển ngoại lệ driver thành `DataAccessException` và các lớp con; driver được gọi trực tiếp có thể trả exception khác. Do phiên bản driver/Spring và cách gọi khác nhau, **không áp một mapping cố định dựa trên mọi tên class kể trên**. Kiểm tra `getCause()`, `getMostSpecificCause()` khi dùng `DataAccessException`, loại statement và ngữ cảnh thao tác.
+Spring Data may translate driver exceptions into `DataAccessException` subclasses; direct driver calls may surface different exceptions. Due to differences in driver/Spring versions and invocation paths, **do not hard-code a single rigid mapping solely across the class names listed above**. Inspect `getCause()`, `getMostSpecificCause()` on `DataAccessException`, statement type, and operation context.
 
-Lỗi **CQL không hợp lệ** do lập trình hoặc schema lệch không trở thành `400 Bad Request` chỉ vì Cassandra dùng từ “invalid”. Client có thể đã gửi request hoàn toàn hợp lệ. Tương tự, thông báo `Unauthorized` từ tài khoản kết nối Cassandra là lỗi cấu hình/quyền của **dịch vụ**, không phải lý do trả `401` cho người gọi API.
+An **invalid CQL** error caused by programming bugs or schema drift does not become `400 Bad Request` merely because Cassandra uses the word "invalid". The client may have sent an entirely valid request. Likewise, an `Unauthorized` error from Cassandra's connection credentials is a configuration/permission bug of **the service**, not a reason to return `401` to API callers.
 
-## 4. Quy tắc chuyển lỗi thành HTTP status
+## 4. Rules for Mapping Errors to HTTP Status Codes
 
-Bảng sau là **chính sách tham khảo** cho API Spring MVC gọi Cassandra. Hãy nhất quán với hợp đồng API và tình huống thực tế.
+The following table is a **reference policy** for Spring MVC APIs calling Cassandra. Stay consistent with your API contract and real scenarios.
 
-| Tình huống | HTTP | Mã lỗi công khai gợi ý | Lý do |
+| Scenario | HTTP | Suggested Public Error Code | Rationale |
 | --- | --- | --- | --- |
-| JSON sai cú pháp, UUID sai định dạng, Bean Validation không đạt | `400 Bad Request` | `INVALID_REQUEST` | Client có thể sửa input. |
-| Một tài nguyên được tìm theo ID nhưng không tồn tại | `404 Not Found` | `ORDER_NOT_FOUND` | Kết quả truy vấn thành công nhưng không có tài nguyên. |
-| Vi phạm quy tắc nghiệp vụ, đơn đã tồn tại hoặc LWT từ chối do xung đột | `409 Conflict` | `ORDER_CONFLICT` | Client cần làm mới hoặc thay đổi yêu cầu. |
-| CQL sai, mapping lỗi, keyspace/bảng chưa triển khai, lỗi lập trình | `500 Internal Server Error` | `INTERNAL_ERROR` | Sửa mã ứng dụng hoặc schema, không yêu cầu client sửa CQL. |
-| Cassandra tạm thời unavailable, quá tải hoặc lỗi kết nối đã được phân loại là tạm thời | `503 Service Unavailable` | `DATASTORE_UNAVAILABLE` | Dịch vụ tạm thời không hoàn thành yêu cầu. |
-| Hết thời gian chờ datastore; chính sách dịch vụ xem là lỗi phụ thuộc tạm thời | `503 Service Unavailable` | `DATASTORE_TIMEOUT` | Không coi mọi timeout là lỗi nhập liệu. |
-| API có giới hạn lưu lượng do **chính API** áp dụng | `429 Too Many Requests` | `RATE_LIMITED` | Chỉ dùng khi thực sự có chính sách rate limit phía API. |
+| Malformed JSON, invalid UUID format, Bean Validation failure | `400 Bad Request` | `INVALID_REQUEST` | Client can fix input. |
+| A resource looked up by ID does not exist | `404 Not Found` | `ORDER_NOT_FOUND` | Query succeeded, yet resource is absent. |
+| Business rule violation, order already exists, or LWT rejected due to conflict | `409 Conflict` | `ORDER_CONFLICT` | Client must refresh or alter the request. |
+| Invalid CQL, mapping bug, undeployed keyspace/table, programming bug | `500 Internal Server Error` | `INTERNAL_ERROR` | Fix application code or schema; do not tell clients to fix CQL. |
+| Cassandra temporarily unavailable, overloaded, or connection errors classified as transient | `503 Service Unavailable` | `DATASTORE_UNAVAILABLE` | Service is temporarily unable to fulfill the request. |
+| Datastore timeout; service policy treats it as a transient dependency failure | `503 Service Unavailable` | `DATASTORE_TIMEOUT` | Never treat timeouts as client input errors. |
+| API rate limit enforced by **the API itself** | `429 Too Many Requests` | `RATE_LIMITED` | Use only when an API-level rate limit policy actually triggered. |
 
-`504 Gateway Timeout` thường phù hợp khi dịch vụ đang thực sự làm **gateway/proxy** và hết thời gian chờ phản hồi từ upstream theo hợp đồng của hệ thống; ứng dụng nghiệp vụ gọi Cassandra không cần mặc định trả `504`. Đừng tự ánh xạ Cassandra overload thành `429` hay lỗi xác thực datastore thành `401/403`. Mã `Retry-After` chỉ nên gửi khi có chính sách/ước lượng thời gian chờ hợp lệ, không tự đặt một con số tùy ý.
+`504 Gateway Timeout` is generally suited when the service is genuinely acting as a **gateway/proxy** and times out waiting for an upstream response per system contract; business applications calling Cassandra need not return `504` by default. Do not map Cassandra overload directly to `429` or datastore auth failures to `401/403`. Send `Retry-After` only when backed by a valid policy/wait estimate, never an arbitrary number.
 
-Lưu ý về kết quả truy vấn:
+Notes on query outcomes:
 
-- `SELECT` trả **danh sách rỗng** thường là `200 OK` với `[]` (hoặc hợp đồng phân trang), không phải `404`.
-- `findById` trả không có dữ liệu có thể tương ứng `404` nếu route đại diện một tài nguyên.
-- Khi `INSERT IF NOT EXISTS` trả `[applied] = false`, quyết định `409` dựa trên quy tắc chống trùng và idempotency; driver không nhất thiết ném ngoại lệ.
-- Timeout khi ghi có thể mang trạng thái **outcome unknown**. Trước khi yêu cầu client gửi lại, cần cách kiểm tra kết quả hoặc khóa idempotency để tránh tạo hai đơn hàng/giao dịch.
+- A `SELECT` returning an **empty list** is usually `200 OK` with `[]` (or pagination envelope), not `404`.
+- `findById` returning empty corresponds to `404` when the route represents a single resource.
+- When `INSERT IF NOT EXISTS` returns `[applied] = false`, decide `409` based on deduplication and idempotency rules; the driver will not necessarily throw an exception.
+- Write timeouts may carry **outcome unknown** semantics. Before telling clients to resubmit, provide status-check or idempotency-key mechanisms so duplicate orders/transactions are avoided.
 
-## 5. Thiết kế hợp đồng phản hồi với Problem Details
+## 5. Designing Response Contracts with Problem Details
 
-Spring Framework 6 / Spring Boot 3 có `ProblemDetail` để biểu diễn phản hồi lỗi dạng Problem Details (RFC 9457). Một phản hồi an toàn nên có:
+Spring Framework 6 / Spring Boot 3 includes `ProblemDetail` to represent Problem Details error responses (RFC 9457). A safe response should contain:
 
-- `type`: định danh loại lỗi ổn định (mặc định có thể là `about:blank`).
-- `title`, `status`, `detail`: mô tả ngắn, dễ hiểu và không chứa nội tình Cassandra.
-- `code`: mã máy đọc ổn định theo hợp đồng API.
-- `requestId`: khớp header `X-Request-ID` để người dùng cung cấp khi báo lỗi.
+- `type`: stable error type identifier (can default to `about:blank`).
+- `title`, `status`, `detail`: concise, understandable description revealing no Cassandra internals.
+- `code`: stable machine-readable code defined by the API contract.
+- `requestId`: matching the `X-Request-ID` header so users can quote it when reporting issues.
 
-Ví dụ phản hồi khi không truy vấn được vì phụ thuộc tạm thời:
+Example response when queries fail due to a transient dependency outage:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -165,17 +165,17 @@ X-Request-ID: d6260c28-978a-4a2a-9f90-c74a2367028a
   "type": "about:blank",
   "title": "Service Unavailable",
   "status": 503,
-  "detail": "Dịch vụ tạm thời không xử lý được yêu cầu.",
+  "detail": "The service is temporarily unable to process the request.",
   "code": "DATASTORE_UNAVAILABLE",
   "requestId": "d6260c28-978a-4a2a-9f90-c74a2367028a"
 }
 ```
 
-Không đưa vào response những trường như `clusterHost`, CQL, stack trace, tên keyspace, tên bảng, username datastore, SQL/CQL parameters hay thông điệp gốc của driver. Dù client có gửi `debug=true`, chỉ hệ thống quan sát nội bộ có phân quyền mới được phép xem thông tin nhạy cảm.
+Never include fields such as `clusterHost`, CQL, stack traces, keyspace names, table names, datastore usernames, SQL/CQL parameters, or raw driver messages in the response. Even if the client sends `debug=true`, only authorized internal observability systems may view sensitive diagnostics.
 
-## 6. Ví dụ `@RestControllerAdvice` với Spring MVC
+## 6. `@RestControllerAdvice` Example with Spring MVC
 
-Dưới đây là ví dụ minh họa một chính sách **tối thiểu và có chủ đích**. Hai exception `OrderNotFoundException` và `OrderConflictException` là exception nghiệp vụ do ứng dụng tự định nghĩa; service phát sinh chúng sau khi xác định trạng thái, không ném chúng chỉ vì Cassandra không truy cập được.
+Below is an illustrative **minimal, intentional** policy. `OrderNotFoundException` and `OrderConflictException` are application-defined business exceptions; the service throws them after verifying domain state, never merely because Cassandra is unreachable.
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -201,7 +201,7 @@ public class ApiErrorAdvice {
     private static final Logger log =
             LoggerFactory.getLogger(ApiErrorAdvice.class);
 
-    // Chỉ những lỗi xác thực/giải mã request đã biết mới được trả 400.
+    // Only known request validation/decoding errors return 400.
     @ExceptionHandler({
         MethodArgumentNotValidException.class,
         MethodArgumentTypeMismatchException.class,
@@ -210,25 +210,25 @@ public class ApiErrorAdvice {
     public ResponseEntity<ProblemDetail> badRequest(
             Exception ex, HttpServletRequest request) {
         return respond(HttpStatus.BAD_REQUEST,
-                "INVALID_REQUEST", "Dữ liệu yêu cầu không hợp lệ.", request);
+                "INVALID_REQUEST", "Invalid request payload.", request);
     }
 
     @ExceptionHandler(OrderNotFoundException.class)
     public ResponseEntity<ProblemDetail> notFound(
             OrderNotFoundException ex, HttpServletRequest request) {
         return respond(HttpStatus.NOT_FOUND,
-                "ORDER_NOT_FOUND", "Không tìm thấy đơn hàng.", request);
+                "ORDER_NOT_FOUND", "Order not found.", request);
     }
 
     @ExceptionHandler(OrderConflictException.class)
     public ResponseEntity<ProblemDetail> conflict(
             OrderConflictException ex, HttpServletRequest request) {
         return respond(HttpStatus.CONFLICT,
-                "ORDER_CONFLICT", "Trạng thái đơn hàng không cho phép thao tác.",
+                "ORDER_CONFLICT", "Order state does not allow this operation.",
                 request);
     }
 
-    // Ví dụ này phân loại rõ QueryTimeoutException đã được Spring dịch.
+    // Explicitly classifies Spring-translated QueryTimeoutException.
     @ExceptionHandler(QueryTimeoutException.class)
     public ResponseEntity<ProblemDetail> datastoreTimeout(
             QueryTimeoutException ex, HttpServletRequest request) {
@@ -236,10 +236,10 @@ public class ApiErrorAdvice {
                 id(request), ex.getClass().getName());
         return respond(HttpStatus.SERVICE_UNAVAILABLE,
                 "DATASTORE_TIMEOUT",
-                "Dịch vụ tạm thời không xử lý được yêu cầu.", request);
+                "The service is temporarily unable to process the request.", request);
     }
 
-    // Mặc định bảo thủ: các lỗi datastore chưa phân loại là lỗi phía server.
+    // Conservative default: unclassified datastore errors are server-side errors.
     @ExceptionHandler(DataAccessException.class)
     public ResponseEntity<ProblemDetail> dataAccess(
             DataAccessException ex, HttpServletRequest request) {
@@ -248,7 +248,7 @@ public class ApiErrorAdvice {
                 id(request), ex.getClass().getName(),
                 root.getClass().getName());
         return respond(HttpStatus.INTERNAL_SERVER_ERROR,
-                "INTERNAL_ERROR", "Có lỗi nội bộ xảy ra.", request);
+                "INTERNAL_ERROR", "An internal error occurred.", request);
     }
 
     private ResponseEntity<ProblemDetail> respond(
@@ -267,19 +267,19 @@ public class ApiErrorAdvice {
 }
 ```
 
-Ví dụ trên **không cố gắng bắt tất cả** exception driver: nó xử lý những exception Spring đã dịch và hai exception nghiệp vụ. Khi hệ thống dùng driver trực tiếp, API reactive hoặc một số lỗi kết nối được bọc dưới lớp khác, hãy bổ sung adapter ở tầng dữ liệu để chuyển thành **nhóm lỗi nội bộ** rõ ràng, rồi dùng nhóm đó trong advice. Không nên bắt mọi `RuntimeException` và trả `503` vì làm che giấu lỗi lập trình.
+This example **does not attempt to catch every** driver exception directly: it handles Spring-translated exceptions and two business exceptions. When a system uses the driver directly, reactive APIs, or connection errors wrapped differently, add a data-layer adapter to translate them into explicit **internal error categories**, then map those categories in advice. Never catch every `RuntimeException` and return `503`, as that hides programming bugs.
 
-Nếu muốn trả `503` cho unavailable/overloaded, cần **nhận diện chính xác** các trạng thái đó từ driver và tầng dịch ngoại lệ phù hợp với phiên bản thư viện đang dùng. `DataAccessException` là nhóm quá rộng để mặc định coi mọi lỗi của nó là tạm thời. Ngay cả `QueryTimeoutException` cũng không cho biết một phép ghi đã được áp dụng hay chưa; quy tắc retry phải xét thao tác tương ứng.
+If you want to return `503` for unavailable/overloaded states, **accurately identify** those states from the driver and exception translator matching your library versions. `DataAccessException` is far too broad to assume all subclasses are transient. Even `QueryTimeoutException` does not tell you whether a write applied; retry rules must still evaluate the specific operation.
 
-### Khi nào log thêm stack trace?
+### When Should Stack Traces Also Be Logged?
 
-Ở ví dụ, log mặc định lưu mã lỗi và loại exception, tránh vô tình in giá trị truy vấn. Khi điều tra sự cố sâu hơn, có thể ghi stack trace và thông điệp gốc vào **kênh log nội bộ có phân quyền, lọc bí mật, giới hạn retention và sampling**. Cấu hình logger phù hợp với mức độ nhạy cảm của driver/ORM đang sử dụng; không bật log toàn bộ bound values trong môi trường thật.
+In the example, default logs record error codes and exception types, avoiding accidentally printing query values. During deeper incident investigation, stack traces and original messages can be written to an **access-controlled internal log channel with secret redaction, bounded retention, and sampling**. Tune logger levels to match the sensitivity of the driver/ORM in use; never enable logging of all bound values in production.
 
-## 7. Thu thập ngữ cảnh tại service/repository thay vì đoán ở advice
+## 7. Capture Context in Service/Repository Rather Than Guessing in Advice
 
-`@RestControllerAdvice` biết HTTP request và exception, nhưng thường không biết thao tác CQL vừa chạy, consistency level, timeout hay **ghi đã thành công hay chưa**. Những dữ liệu này nên được tạo ngay trước/sau lệnh repository hoặc `CassandraTemplate`.
+`@RestControllerAdvice` sees the HTTP request and the exception, yet usually does not know which CQL operation ran, its consistency level, its timeout, or **whether a write succeeded**. Capture those details right around repository or `CassandraTemplate` calls.
 
-Ví dụ một service chỉ đọc, đo thời gian và log ngữ cảnh có nhãn ổn định:
+Example read-only service measuring duration and logging context with stable labels:
 
 ```java
 @Service
@@ -296,7 +296,7 @@ public class OrderQueryService {
     public OrderById load(UUID orderId) {
         long started = System.nanoTime();
         try {
-            // Đọc theo partition key order_id của bảng orders_by_id.
+            // Read by partition key order_id of table orders_by_id.
             return repository.findById(orderId)
                     .orElseThrow(OrderNotFoundException::new);
         } catch (DataAccessException ex) {
@@ -306,82 +306,82 @@ public class OrderQueryService {
             log.warn("event=cassandra.operation.failed operation=findOrderById "
                     + "table=orders_by_id durationMs={} exceptionType={}",
                     elapsedMs, ex.getClass().getName());
-            throw ex; // Giữ loại lỗi để advice phân loại tiếp.
+            throw ex; // Preserve exception type for downstream advice classification.
         }
     }
 }
 ```
 
-Đoạn trên giả định `OrderByIdRepository`, `OrderById` và `OrderNotFoundException` đã được định nghĩa; entity `OrderById` ánh xạ bảng có partition key là `order_id`. Các class import không liên quan đến logic được lược bỏ cho dễ đọc.
+This snippet assumes `OrderByIdRepository`, `OrderById`, and `OrderNotFoundException` are already defined; entity `OrderById` maps a table whose partition key is `order_id`. Unrelated import statements are omitted for readability.
 
-Nếu dùng `CassandraTemplate.selectOne(Query, Entity.class)`, vị trí thu thập ngữ cảnh tương tự. Một truy vấn có `SELECT`, nhưng dùng sai partition key hoặc cần `ALLOW FILTERING`, phải sửa thiết kế query/table trước; mapping lỗi sang `503` không giải quyết nguyên nhân. Với thao tác lấy danh sách, nên theo dõi paging/fetch size và thời gian tải từng trang; không log toàn bộ kết quả.
+When using `CassandraTemplate.selectOne(Query, Entity.class)`, context capture sits at the same boundary. A `SELECT` using the wrong partition key or requiring `ALLOW FILTERING` must be fixed in query/table design first; mapping the error to `503` does not solve the cause. For list queries, track paging/fetch size and per-page load duration; never log full query results.
 
-**Đừng log cùng một exception ở mọi tầng.** Chọn điểm log chính có đủ operation + ngữ cảnh; advice có thể chỉ gắn mã phản hồi và request ID hoặc log ở mức tóm tắt. Nếu chọn log cả hai, dùng `requestId` và tên event để phát hiện và loại bỏ bản ghi trùng trong pipeline quan sát.
+**Do not log the exact same exception at every layer.** Pick one primary logging boundary that holds full operation + context; advice can attach the response code and request ID or emit a concise summary. If logging at both layers, use `requestId` and event names to deduplicate records in your observability pipeline.
 
-## 8. Timeout khi ghi và idempotency
+## 8. Write Timeouts and Idempotency
 
-Giả sử client gửi `POST /orders`, ứng dụng đã gửi `INSERT` đến Cassandra nhưng gặp timeout trước khi nhận xác nhận.
+Suppose a client sends `POST /orders`, the app issues an `INSERT` to Cassandra, and a timeout occurs before confirmation arrives.
 
-1. Không thể kết luận đơn hàng **chắc chắn chưa được tạo** chỉ dựa vào timeout. Một phần hoặc toàn bộ replica có thể đã ghi dữ liệu tùy loại timeout/consistency.
-2. Nếu client gửi lại một yêu cầu sinh ID mới, hệ thống có thể tạo **hai đơn**. Với thao tác ghi không idempotent hoặc có side effect, tự động retry là rủi ro.
-3. Nên thiết kế **idempotency key** do API quản lý hoặc định danh đơn ổn định; áp dụng kiểm tra trạng thái sau timeout và quy trình hòa giải phù hợp với nghiệp vụ.
-4. Với LWT (lightweight transaction), kiểm tra kết quả `[applied]` khi **nhận được phản hồi bình thường**. `[applied] = false` không giống timeout và không mặc định là sự cố cluster.
-5. Nếu không thể xác nhận kết quả ngay, trả thông điệp an toàn thể hiện trạng thái chưa chắc chắn theo hợp đồng API; có thể cung cấp endpoint kiểm tra theo request/idempotency key.
+1. You cannot conclude the order **was definitely not created** solely from the timeout. Partial or full replicas may have already persisted the data depending on timeout/consistency type.
+2. If the client resends a request generating a new ID, the system can create **two orders**. For non-idempotent writes or writes with side effects, automatic retries are risky.
+3. Design an API-managed **idempotency key** or stable order identifier; apply post-timeout state checks and business-appropriate reconciliation.
+4. For LWT (lightweight transactions), inspect `[applied]` when **a normal response arrives**. `[applied] = false` is not the same as a timeout and does not automatically signify a cluster outage.
+5. If an outcome cannot be confirmed immediately, return a safe response communicating indeterminate status per API contract; optionally expose a lookup endpoint keyed by request/idempotency key.
 
 ```mermaid
 flowchart TD
-    A[Client gửi POST có idempotency key] --> B[Service kiểm tra yêu cầu]
-    B --> C[Thực hiện write qua Spring Data]
-    C --> D{Có xác nhận?}
-    D -->|Thành công| E[Trả kết quả ổn định]
-    D -->|Conflict đã xác định| F[409 theo quy tắc nghiệp vụ]
-    D -->|Timeout / mất phản hồi| G[Kết quả ghi có thể chưa xác định]
-    G --> H[Ghi nhận requestId, operation, idempotency key an toàn]
-    H --> I[Tra cứu / đối soát trạng thái trước khi thử lại]
+    A[Client sends POST with idempotency key] --> B[Service validates request]
+    B --> C[Execute write via Spring Data]
+    C --> D{Confirmation received?}
+    D -->|Succeeded| E[Return stable result]
+    D -->|Confirmed conflict| F[409 per business rules]
+    D -->|Timeout / lost response| G[Write outcome may be indeterminate]
+    G --> H[Safely record requestId, operation, idempotency key]
+    H --> I[Look up / reconcile state before retrying]
 ```
 
-Idempotency key cũng có thể là dữ liệu cần bảo vệ; nếu log, tuân theo chính sách dữ liệu, cân nhắc chỉ ghi mã tham chiếu không chứa nội dung người dùng. Không giả định consistency level cao hơn sẽ xóa bỏ hoàn toàn trạng thái chưa xác định khi timeout.
+Idempotency keys themselves may be sensitive data; if logged, follow data-governance policies and consider logging only non-sensitive correlation hashes. Never assume higher consistency levels completely eliminate indeterminate states on timeouts.
 
-## 9. Vận hành: metrics, tracing và cảnh báo
+## 9. Operations: Metrics, Tracing, and Alerting
 
-Sau khi chuyển lỗi thành HTTP status, cần giám sát để phân biệt tải tăng với lỗi triển khai:
+After mapping errors to HTTP status codes, monitor them to separate traffic spikes from deployment bugs:
 
-- **Metrics:** tỉ lệ lỗi theo `operation`, `errorCategory`, `status`; latency p50/p95/p99; thời gian chờ driver; retry count; connection/pool saturation. Dùng label có tập giá trị nhỏ và ổn định.
-- **Distributed tracing:** gắn span cho request HTTP và lời gọi Cassandra qua instrumentation được cấu hình; lưu `traceId` để đối chiếu, tuyệt đối không thu thập query bind values mặc định.
-- **Alert:** cảnh báo theo tỉ lệ `5xx`, timeout, unavailable/overloaded trong khoảng thời gian có ý nghĩa; xem xét số lượng request và baseline để tránh cảnh báo nhiễu.
-- **Khả năng phục hồi:** timeout, retry/backoff có giới hạn, circuit breaker khi phù hợp. Retry cho phép đọc hay ghi phải dựa trên tính idempotent và đặc tính kết quả không xác định.
-- **Cách biệt lỗi:** kiểm tra health Cassandra và app; không đánh đồng lỗi xác thực datastore, lỗi schema và thiếu tài nguyên với lỗi hạ tầng tạm thời.
-- **Kiểm chứng môi trường:** thử mapping trên phiên bản Spring Data Cassandra + driver thực tế; đối chiếu log, response JSON, header correlation và metric cho từng loại lỗi.
+- **Metrics:** error rates by `operation`, `errorCategory`, `status`; p50/p95/p99 latency; driver wait time; retry counts; connection/pool saturation. Use labels with small, bounded value sets.
+- **Distributed tracing:** attach spans for HTTP requests and Cassandra calls via configured instrumentation; store `traceId` for correlation, and never collect query bind values by default.
+- **Alerting:** alert on `5xx`, timeout, and unavailable/overloaded rates over meaningful windows; factor in request volume and baselines to avoid noisy alerts.
+- **Resilience:** bounded timeouts, retries/backoff, and circuit breakers where appropriate. Allowing read or write retries must depend on idempotency and indeterminate-outcome semantics.
+- **Error isolation:** check Cassandra and application health separately; never equate datastore auth errors, schema mismatches, or resource exhaustion with transient infrastructure blips.
+- **Environment verification:** test mappings on your actual Spring Data Cassandra + driver versions; verify logs, JSON responses, correlation headers, and metrics for every error category.
 
-Trong dịch vụ dùng `Spring Data Cassandra`, consistency, paging và mô hình bảng theo truy vấn ảnh hưởng trực tiếp tới latency và độ ổn định. Timeout hoặc lỗi đọc nhiều trang đôi khi là tín hiệu thiết kế partition quá lớn hoặc một truy vấn chạy qua nhiều partition, chứ không chỉ là giá trị timeout quá thấp.
+In services using `Spring Data Cassandra`, consistency, paging, and query-driven table design directly shape latency and stability. Timeouts or multi-page read failures are sometimes symptoms of oversized partitions or multi-partition queries rather than merely low timeout thresholds.
 
-## 10. Tình huống thực hành và checklist
+## 10. Practice Scenarios and Checklist
 
-### Tình huống A: Truy vấn CQL do server tạo bị từ chối
+### Scenario A: Server-Generated CQL Query Rejected
 
-Một repository truy vấn `orders_by_customer` theo `status` dù bảng chỉ có partition key `customer_id` và không có đường truy cập phù hợp. Cassandra báo lỗi về filtering/điều kiện khóa.
+A repository queries `orders_by_customer` by `status` even though the table's partition key is `customer_id` and no suitable access path exists. Cassandra returns a filtering/key-constraint error.
 
-**Phân tích:** Input của client có thể hoàn toàn hợp lệ. Đây là lỗi thiết kế truy vấn hoặc schema; trả `500 INTERNAL_ERROR` với `requestId` cho client, đồng thời log tên operation, tên bảng và loại lỗi để kỹ sư sửa CQL hoặc tạo bảng phục vụ query. Không trả raw CQL cho client và không thêm `ALLOW FILTERING` như cách chữa lỗi chung.
+**Analysis:** The client's input may be completely valid. This is a query or schema design bug; return `500 INTERNAL_ERROR` with `requestId` to the client while logging operation name, table name, and error type so engineers can fix the CQL or add a query-serving table. Never return raw CQL to clients and never slap on `ALLOW FILTERING` as a blanket fix.
 
-### Tình huống B: GET hợp lệ, bản ghi không tồn tại
+### Scenario B: Valid GET, Missing Record
 
-`GET /orders/{id}` nhận UUID hợp lệ, repository tìm bằng partition key và trả `Optional.empty()`. Service ném `OrderNotFoundException` để advice trả `404 ORDER_NOT_FOUND`. Đây không phải sự cố Cassandra; không tăng metric `datastore.failure`.
+`GET /orders/{id}` receives a valid UUID, the repository queries by partition key, and returns `Optional.empty()`. The service throws `OrderNotFoundException` so advice returns `404 ORDER_NOT_FOUND`. This is not a Cassandra failure; do not increment `datastore.failure` metrics.
 
-### Tình huống C: Cassandra timeout sau khi nhận yêu cầu ghi
+### Scenario C: Cassandra Timeout After Receiving a Write Request
 
-API `POST /orders` gặp timeout. Response có thể là `503 DATASTORE_TIMEOUT` theo chính sách, nhưng client cần biết cách **kiểm tra trạng thái đơn bằng định danh/idempotency key** trước khi thử lại. Log lưu operation, request ID, kết quả đã xác nhận hay chưa; không khẳng định “ghi thất bại” khi thiếu bằng chứng.
+`POST /orders` times out. The response may be `503 DATASTORE_TIMEOUT` per policy, yet the client needs to know how to **check order status via identifier/idempotency key** before retrying. Logs record operation, request ID, and whether confirmation was received; never assert "write failed" without proof.
 
-### Checklist trước khi triển khai
+### Pre-Deployment Checklist
 
-| Câu hỏi | Kỳ vọng |
+| Question | Expectation |
 | --- | --- |
-| Có phân biệt lỗi input, not found, business conflict, lỗi CQL/schema và lỗi cluster không? | Có bảng mapping tường minh và ví dụ cho từng loại. |
-| Response có `code` ổn định, `requestId` và nội dung an toàn không? | Client biết phải sửa request, xem trạng thái, hay thử lại có kiểm soát. |
-| Log có đủ operation, loại lỗi, thời gian và tương quan request không? | Điều tra được mà không cần lộ PII/bound values. |
-| Có phân biệt đọc và ghi khi timeout không? | Không retry gây trùng dữ liệu hoặc kết quả ngoài ý muốn. |
-| Đã kiểm thử trên schema, driver và phiên bản Spring thật chưa? | Lỗi được phân loại đúng cả khi exception bị wrap/translate. |
-| Có đo ảnh hưởng của paging, partition size, consistency và retry không? | Không che lỗi mô hình dữ liệu bằng tăng timeout hoặc lọc toàn bảng. |
+| Are input errors, not-found, business conflicts, CQL/schema bugs, and cluster faults separated? | Explicit mapping table and examples exist for every category. |
+| Do responses include stable `code`, `requestId`, and safe content? | Clients know whether to fix inputs, poll status, or retry safely. |
+| Do logs capture operation, error type, duration, and request correlation? | Investigable without leaking PII or bind values. |
+| Are reads and writes distinguished on timeout? | Retries never duplicate data or cause unintended effects. |
+| Tested against real schema, driver, and Spring versions? | Errors classify accurately even when wrapped or translated. |
+| Measured impact of paging, partition size, consistency, and retries? | Data-model flaws are never masked by raising timeouts or full-table scans. |
 
-## Kết luận
+## Conclusion
 
-**Một phản hồi API tốt phải chính xác về trách nhiệm và hữu ích cho hành động tiếp theo của client; một bản ghi lỗi tốt phải đủ ngữ cảnh để kỹ sư tìm được nguyên nhân.** Với Spring Data Cassandra, hãy thu thập thông tin ở đúng tầng truy cập dữ liệu, theo dấu mỗi request, phân biệt lỗi CQL/mapping với lỗi hạ tầng và trạng thái ghi chưa xác định, rồi dùng hợp đồng Problem Details để trả thông điệp ổn định, an toàn.
+**A good API response is accurate about responsibility and helpful for the client's next step; a good error log holds enough context for engineers to pinpoint the cause.** With Spring Data Cassandra, capture details at the right data access layer, trace every request, distinguish CQL/mapping bugs from infrastructure faults and indeterminate writes, and use Problem Details contracts to return stable, safe messages.

@@ -1,45 +1,45 @@
-# Kiểm soát tên trường sắp xếp từ đầu vào ngoài ứng dụng
+# Controlling Sort Field Names from External Input
 
-Một API nhận `sort=created,desc` đang cho caller tham gia quyết định cấu trúc truy vấn. Chuỗi `created` không phải giá trị nghiệp vụ được đem so sánh với một property; nó chọn dữ liệu nào được dùng để xác định thứ tự.
+An API accepting `sort=created,desc` lets callers participate in deciding query structure. The string `created` is not a business value compared against a property; it selects which data is used to determine ordering.
 
-Vì vậy, không nên lấy một tên bất kỳ từ HTTP, cấu hình do người dùng quản lý hoặc một thông điệp bên ngoài rồi đưa thẳng vào `Sort.by`. Ứng dụng cần công bố những lựa chọn được hỗ trợ, ánh xạ chúng sang property phù hợp và kiểm tra yêu cầu trước khi gọi repository.
+Therefore, you should not take an arbitrary name from HTTP, user-managed configuration, or an external message and pass it straight into `Sort.by`. The application needs to publish supported choices, map them to appropriate properties, and validate the request before calling the repository.
 
-Trong chương **Sắp xếp** của module `SPRING_DATA_COMMONS`, bài này xây dựng một chính sách như vậy. Các abstraction `Sort`, `Sort.Order` và `Sort.Direction` dùng để biểu đạt yêu cầu đã được kiểm soát; việc chuyển chúng thành query vẫn thuộc module store.
+In the **Sorting** chapter of the `SPRING_DATA_COMMONS` module, this lesson builds such a policy. The `Sort`, `Sort.Order`, and `Sort.Direction` abstractions express the validated request; translating them into a query remains the store module's responsibility.
 
-## 1. Vì sao tên trường cần được kiểm soát riêng?
+## 1. Why do field names need dedicated control?
 
-Xét đoạn mã:
+Consider this snippet:
 
 ```java
 Sort sort = Sort.by(direction, externalField);
 ```
 
-Tạo được `Sort` chưa chứng minh rằng:
+Successfully creating `Sort` does not prove that:
 
-- Property tồn tại và được query hiện tại nhận diện.
-- Endpoint cho phép sắp xếp theo property đó.
-- Module hỗ trợ đường dẫn hoặc biểu thức tương ứng.
-- Thứ tự tạo ra phù hợp với phân trang và chi phí truy vấn dự kiến.
+- The property exists and is recognized by the current query.
+- The endpoint allows sorting by that property.
+- The module supports the corresponding path or expression.
+- The resulting order fits pagination and expected query costs.
 
-Một property có thật trong entity cũng có thể không thuộc hợp đồng public. Ví dụ, API danh sách sản phẩm chỉ cho phép tên, giá và thời điểm tạo; các property như `internalCost`, `tenantId` hoặc một đường qua `supplier` không tự trở thành lựa chọn hợp lệ chỉ vì metadata nhận diện được.
+A property that genuinely exists on an entity may still not belong to the public contract. For example, a product listing API may only allow name, price, and creation timestamp; properties like `internalCost`, `tenantId`, or a path through `supplier` do not automatically become valid choices just because metadata recognizes them.
 
-### 1.1. Không đồng nhất mọi Sort chưa kiểm tra với SQL injection
+### 1.1. Do not equate every unchecked Sort with SQL injection
 
-Nhiều đường query của Spring Data có cơ chế phân giải property và từ chối chuỗi không hợp lệ. Không thể kết luận mọi lần truyền tên ngoài vào `Sort.by` đều lập tức thực thi một đoạn SQL tùy ý.
+Many Spring Data query paths have property resolution mechanisms that reject invalid strings. You cannot conclude every external name passed to `Sort.by` immediately executes arbitrary SQL.
 
-Tuy nhiên, kiểm tra của framework không thay thế chính sách của ứng dụng. Native query, API chấp nhận biểu thức hoặc việc tự nối chuỗi còn có hợp đồng khác. Chính sách allowlist giúp kiểm soát khả năng public và giảm phụ thuộc vào chi tiết của một đường query cụ thể.
+However, framework validation does not replace application policy. Native queries, APIs accepting expressions, or manual string concatenation have different contracts. An allowlist policy controls public capabilities and reduces dependence on the internals of any single query path.
 
-### 1.2. Bind giá trị không đồng nghĩa bind tên property
+### 1.2. Binding values is not the same as binding property names
 
-Bind parameter phù hợp để truyền một giá trị như giá tiền hoặc mã sản phẩm vào điều kiện. Nó không phải cơ chế tổng quát để biến một chuỗi thành tên cột trong `ORDER BY`.
+Bind parameters are suited for passing a value like a price or product code into a predicate. They are not a general mechanism for turning a string into a column name in `ORDER BY`.
 
-Ví dụ, `ORDER BY :field` trong một query không tự có nghĩa “sắp xếp theo cột có tên bằng giá trị field”. Tùy ngôn ngữ và provider, nó có thể không hợp lệ hoặc được diễn giải như một biểu thức giá trị, không phải tham chiếu property mong muốn.
+For example, `ORDER BY :field` in a query does not automatically mean "sort by the column named by field's value." Depending on the language and provider, it may be invalid or interpreted as a value expression rather than the intended property reference.
 
-Ứng dụng cần chọn property từ một tập đã biết rồi để API query phù hợp diễn giải property đó. Không tự nối tên ngoài vào SQL để bù cho sự khác nhau này.
+The application must select properties from a known set and let the appropriate query API interpret that property. Do not manually concatenate external names into SQL to work around this difference.
 
-## 2. Thiết kế một hợp đồng đầu vào nhỏ và rõ
+## 2. Designing a small, clear input contract
 
-Giả sử danh sách sản phẩm dùng mô hình:
+Suppose the product listing uses the model:
 
 ```text
 Product
@@ -51,81 +51,81 @@ Product
   internalCost: BigDecimal
 ```
 
-Endpoint chỉ công bố ba khóa:
+The endpoint exposes only three keys:
 
-| Khóa public | Property nội bộ | Ghi chú |
+| Public key | Internal property | Notes |
 | --- | --- | --- |
-| `name` | `displayName` | Sắp xếp theo tên hiển thị |
-| `price` | `price` | Sắp xếp theo giá |
-| `created` | `createdAt` | Sắp xếp theo thời điểm tạo |
+| `name` | `displayName` | Sort by display name |
+| `price` | `price` | Sort by price |
+| `created` | `createdAt` | Sort by creation timestamp |
 
-Tên public không bắt buộc giống tên entity. Nhờ đó, đổi `displayName` trong implementation không nhất thiết buộc client đổi khóa `name`.
+Public names do not have to match entity names. As a result, renaming `displayName` in the implementation does not force clients to change the `name` key.
 
-### 2.1. Grammar của ví dụ
+### 2.1. Example grammar
 
-Mỗi giá trị của tham số `sort` chứa đúng một khóa và một chiều:
+Each value of the `sort` parameter contains strictly one key and one direction:
 
 ```text
 sort=<key>,<direction>
 ```
 
-Nhiều tiêu chí được truyền thành nhiều giá trị, giữ thứ tự xuất hiện:
+Multiple criteria are passed as multiple values, preserving order of appearance:
 
 ```text
 ?sort=created,desc&sort=name,asc
 ```
 
-**Đây là grammar riêng của ứng dụng minh họa.** Nó không mô tả toàn bộ cú pháp mà các resolver `Sort` hoặc `Pageable` chuẩn của Spring Data Web có thể nhận.
+**This is a custom grammar of the illustrative application.** It does not describe the full syntax accepted by Spring Data Web's standard `Sort` or `Pageable` resolvers.
 
-### 2.2. Chính sách được chọn
+### 2.2. Chosen policy
 
-| Trường hợp | Quy tắc của ví dụ |
+| Case | Example rule |
 | --- | --- |
-| Không có tham số sort | `createdAt DESC`, rồi `id ASC` |
-| Số tiêu chí do caller gửi | Tối đa 3 |
-| Mỗi biểu thức | Tối đa 64 ký tự trước khi trim |
-| Khóa public | Phân biệt hoa thường; chỉ nhận đúng khóa trong bảng |
-| Chiều | Chỉ ASC hoặc DESC, không phân biệt hoa thường |
-| Thiếu chiều hoặc có thêm thành phần | Báo lỗi |
-| Cùng property xuất hiện nhiều lần | Báo lỗi |
-| Tiêu chí phụ cuối cùng | Server thêm `id ASC` |
+| No sort parameter | `createdAt DESC`, then `id ASC` |
+| Number of caller-sent criteria | Maximum 3 |
+| Each expression | Maximum 64 characters before trimming |
+| Public key | Case-sensitive; accept only exact keys from the table |
+| Direction | Only ASC or DESC, case-insensitive |
+| Missing direction or extra components | Report error |
+| Same property appearing multiple times | Report error |
+| Final secondary criterion | Server appends `id ASC` |
 
-`id` là tiêu chí do server bổ sung, không phải khóa public trong ví dụ. Ba tiêu chí tối đa của caller cộng với tiêu chí phụ tạo tối đa bốn `Order`.
+`id` is a server-added criterion, not a public key in this example. Up to three caller criteria plus the secondary criterion produce at most four `Order` instances.
 
-Chính sách khác cũng có thể hợp lệ, nhưng phải được công bố và thực hiện nhất quán. Không âm thầm thay một khóa không hợp lệ bằng mặc định, vì caller có thể tưởng rằng yêu cầu của mình đã được áp dụng.
+Other policies can also be valid, provided they are documented and enforced consistently. Do not silently replace an invalid key with the default, because callers may believe their request was applied.
 
-## 3. Tách kiểm tra cú pháp, quyền chọn trường và tạo Sort
+## 3. Separating syntax checks, field authorization, and Sort creation
 
 ```mermaid
 flowchart TD
-    A["Các giá trị sort đã được tầng vận chuyển giải mã"] --> B["Giới hạn số lượng và độ dài"]
-    B --> C["Tách key và direction theo grammar"]
-    C --> D["Ánh xạ key qua allowlist của endpoint"]
-    D --> E["Kiểm tra chiều và property trùng"]
-    E --> F["Giữ thứ tự ưu tiên của caller"]
-    F --> G["Thêm tie-breaker do server quy định"]
-    G --> H["Tạo Sort và đưa vào repository hoặc Pageable"]
-    B --> X["Lỗi đầu vào có cấu trúc"]
+    A["Sort values decoded by transport layer"] --> B["Enforce count and length limits"]
+    B --> C["Split key and direction per grammar"]
+    C --> D["Map key through endpoint allowlist"]
+    D --> E["Validate direction and duplicate properties"]
+    E --> F["Preserve caller priority order"]
+    F --> G["Append server-defined tie-breaker"]
+    G --> H["Build Sort and pass to repository or Pageable"]
+    B --> X["Structured input error"]
     C --> X
     D --> X
     E --> X
 ```
 
-Ba loại kiểm tra có vai trò riêng:
+Three types of checks play distinct roles:
 
-| Loại kiểm tra | Ví dụ |
+| Check type | Example |
 | --- | --- |
-| Cú pháp | Có đúng hai thành phần `key,direction` không? |
-| Chính sách | Khóa `price` có nằm trong tập lựa chọn của endpoint không? |
-| Tương thích store/query | Property `price` có sắp xếp được trong query này không? |
+| Syntax | Are there strictly two parts `key,direction`? |
+| Policy | Is the key `price` in the endpoint's allowed selection set? |
+| Store/query compatibility | Is property `price` sortable in this query? |
 
-Regex chỉ giới hạn ký tự không thay thế allowlist. Một chuỗi chỉ gồm chữ cái như `internalCost` vẫn có thể bị cấm theo hợp đồng public.
+A character-restricting regex does not replace an allowlist. A letters-only string like `internalCost` can still be forbidden by the public contract.
 
-Ngược lại, kiểm tra property tồn tại qua reflection hoặc metadata chỉ giải quyết một phần tương thích, không chứng minh ứng dụng muốn công bố property đó cho caller.
+Conversely, checking property existence via reflection or metadata only addresses part of compatibility; it does not prove the application intends to expose that property to callers.
 
-## 4. Một implementation chính sách hoàn chỉnh
+## 4. A complete policy implementation
 
-Đoạn Java dưới đây dùng các API có trong Java 17 và những kiểu Commons cơ bản. Nó chỉ xử lý chính sách sắp xếp, không phụ thuộc SQL hoặc annotation của một store cụ thể.
+The Java snippet below uses APIs available in Java 17 and core Commons types. It handles only the sorting policy, without depending on SQL or store-specific annotations.
 
 ```java
 import java.util.ArrayList;
@@ -159,7 +159,7 @@ public final class ProductSortPolicy {
 
         if (rawValues.size() > MAX_CRITERIA) {
             throw new InvalidSortException(
-                "Chỉ được gửi tối đa 3 tiêu chí sắp xếp"
+                "At most 3 sort criteria are allowed"
             );
         }
 
@@ -170,16 +170,16 @@ public final class ProductSortPolicy {
             String raw = rawValues.get(index);
 
             if (raw == null || raw.isBlank()) {
-                throw invalid(index, "Tiêu chí không được rỗng");
+                throw invalid(index, "Criterion must not be blank");
             }
 
             if (raw.length() > MAX_EXPRESSION_LENGTH) {
-                throw invalid(index, "Tiêu chí vượt giới hạn độ dài");
+                throw invalid(index, "Criterion exceeds length limit");
             }
 
             String[] parts = raw.split(",", -1);
             if (parts.length != 2) {
-                throw invalid(index, "Cần đúng định dạng key,direction");
+                throw invalid(index, "Expected exact format key,direction");
             }
 
             String key = parts[0].trim();
@@ -187,7 +187,7 @@ public final class ProductSortPolicy {
 
             String property = PROPERTIES.get(key);
             if (property == null) {
-                throw invalid(index, "Khóa sắp xếp không được hỗ trợ");
+                throw invalid(index, "Unsupported sort key");
             }
 
             Direction direction;
@@ -196,11 +196,11 @@ public final class ProductSortPolicy {
             } else if ("desc".equalsIgnoreCase(directionText)) {
                 direction = Direction.DESC;
             } else {
-                throw invalid(index, "Chiều phải là ASC hoặc DESC");
+                throw invalid(index, "Direction must be ASC or DESC");
             }
 
             if (!seenProperties.add(property)) {
-                throw invalid(index, "Property sắp xếp bị lặp");
+                throw invalid(index, "Duplicate sort property");
             }
 
             orders.add(new Order(direction, property));
@@ -219,7 +219,7 @@ public final class ProductSortPolicy {
 
     private static InvalidSortException invalid(int index, String detail) {
         return new InvalidSortException(
-            "Tiêu chí " + (index + 1) + ": " + detail
+            "Criterion " + (index + 1) + ": " + detail
         );
     }
 
@@ -233,44 +233,44 @@ public final class ProductSortPolicy {
 }
 ```
 
-### 4.1. Những lựa chọn có chủ đích trong code
+### 4.1. Intentional choices in the code
 
-- `split(",", -1)` giữ cả thành phần trống ở cuối, để `name,` bị từ chối thay vì mất dấu hiệu thiếu chiều.
-- Khoảng trắng ở hai đầu thành phần được trim; tên khóa vẫn phải khớp chính xác allowlist.
-- `HashSet` dùng để phát hiện trùng; `List<Order>` mới là nơi giữ độ ưu tiên. Không dùng thứ tự của set/map làm thứ tự kết quả.
-- Kiểm tra trùng thực hiện trên property sau ánh xạ. Nếu sau này có hai alias cùng trỏ tới một property, chúng vẫn không tạo hai tiêu chí lặp.
-- Thông báo lỗi dùng vị trí tiêu chí và loại lỗi; không cần phản chiếu nguyên biểu thức ngoài vào thông báo.
-- Danh sách Order được tạo cục bộ và không đưa cho caller sửa tiếp; hàm trả cấu hình cuối cùng.
+- `split(",", -1)` preserves trailing empty segments so `name,` is rejected rather than losing the missing-direction indicator.
+- Leading and trailing whitespace on components is trimmed; key names must still match the allowlist strictly.
+- `HashSet` detects duplicates; `List<Order>` is what preserves priority. Do not rely on set/map iteration order for result ordering.
+- Duplicate checking runs on the mapped property. If two aliases later point to the same property, they still will not produce duplicate criteria.
+- Error messages use criterion index and error category; there is no need to echo the raw external expression back into the message.
+- The Order list is constructed locally and not exposed for callers to mutate further; the function returns the final configuration.
 
-Policy nhận null hoặc list rỗng như tình huống không có lựa chọn từ caller. Một phần tử null trong list có tiêu chí lại là lỗi. Sự khác nhau đó thuộc hợp đồng của chính hàm, không phải một quy tắc mặc định áp dụng cho mọi tham số repository.
+The policy treats null or an empty list as the case where the caller provided no choice. A null element inside a non-empty list of criteria is an error. That distinction belongs to this function's own contract, not a default rule for every repository parameter.
 
-## 5. Ví dụ hợp lệ và không hợp lệ
+## 5. Valid and invalid examples
 
-| Giá trị đưa vào `resolve` | Kết quả |
+| Input passed to `resolve` | Result |
 | --- | --- |
-| Không có list hoặc list rỗng | `createdAt DESC`, `id ASC` |
+| Null list or empty list | `createdAt DESC`, `id ASC` |
 | `["name,asc"]` | `displayName ASC`, `id ASC` |
 | `["created,DESC", "price,asc"]` | `createdAt DESC`, `price ASC`, `id ASC` |
 | `[" name , dEsC "]` | `displayName DESC`, `id ASC` |
-| `["NAME,asc"]` | Lỗi khóa: grammar chọn phân biệt hoa thường ở key |
-| `["internalCost,asc"]` | Lỗi khóa, dù property có trong entity |
-| `["id,desc"]` | Lỗi khóa: ID chưa được công bố cho caller |
-| `["supplier.email,asc"]` | Lỗi khóa: không tự mở mọi đường dẫn lồng |
-| `["length(displayName),desc"]` | Lỗi khóa: không nhận biểu thức tùy ý |
-| `["name"]` | Lỗi cú pháp vì thiếu thành phần chiều |
-| `["name,"]` | Lỗi chiều rỗng |
-| `["name,up"]` | Lỗi chiều ngoài ASC/DESC |
-| `["name,asc,ignorecase"]` | Lỗi cú pháp vì có thêm thành phần |
-| `["name,asc", "name,desc"]` | Lỗi property trùng |
-| Bốn tiêu chí bất kỳ | Lỗi vượt giới hạn số tiêu chí |
+| `["NAME,asc"]` | Key error: grammar chose case-sensitive keys |
+| `["internalCost,asc"]` | Key error, even though property exists on entity |
+| `["id,desc"]` | Key error: ID is not exposed to callers |
+| `["supplier.email,asc"]` | Key error: do not automatically open arbitrary nested paths |
+| `["length(displayName),desc"]` | Key error: do not accept arbitrary expressions |
+| `["name"]` | Syntax error due to missing direction component |
+| `["name,"]` | Empty direction error |
+| `["name,up"]` | Direction outside ASC/DESC error |
+| `["name,asc,ignorecase"]` | Syntax error due to extra component |
+| `["name,asc", "name,desc"]` | Duplicate property error |
+| Any four criteria | Exceeded criterion limit error |
 
-Các quy tắc mặc định chỉ áp dụng khi không có yêu cầu sort. Một yêu cầu có mặt nhưng sai phải được xử lý như đầu vào sai, không tự trở thành “không có yêu cầu”.
+Default rules only apply when no sort request is present. A request that is present yet invalid must be handled as invalid input, not silently treated as "no request."
 
-Thứ tự các tiêu chí hợp lệ được giữ nguyên. `created,desc` rồi `price,asc` có ý nghĩa khác với `price,asc` rồi `created,desc`.
+The order of valid criteria is preserved. `created,desc` then `price,asc` has a different meaning from `price,asc` then `created,desc`.
 
-## 6. Nối với tầng HTTP mà không đổi grammar ngoài ý định
+## 6. Connecting to the HTTP layer without unintentionally changing the grammar
 
-Ví dụ một đoạn controller Spring MVC:
+Example of a Spring MVC controller snippet:
 
 ```java
 import java.util.List;
@@ -289,15 +289,15 @@ public List<ProductSummary> list(
 }
 ```
 
-`ProductSummary` và `productService` là DTO/dependency của ứng dụng. Đoạn này minh họa vị trí policy trong đường gọi, không phải một controller và service hoàn chỉnh.
+`ProductSummary` and `productService` are application DTO/dependencies. This snippet illustrates where the policy sits in the call path, not a complete controller and service.
 
-Với `@RequestParam MultiValueMap` không chỉ định tên, ứng dụng có thể lấy danh sách giá trị của khóa `sort` sau khi tầng HTTP đã giải mã tham số. Cần giữ thứ tự những giá trị đó theo hợp đồng mà endpoint nhận.
+With `@RequestParam MultiValueMap` without specifying a name, the application can retrieve the list of values for the `sort` key after the HTTP layer decodes parameters. Preserve the order of those values per the contract the endpoint accepts.
 
-### 6.1. Kiểm tra cả bước binding
+### 6.1. Verify the binding step too
 
-Đừng mặc định mọi cách khai báo `List<String>` ở controller đều giữ nguyên từng giá trị chứa dấu phẩy. Cơ chế conversion của framework có thể xử lý dấu phẩy khi chuyển chuỗi thành collection.
+Do not assume every `List<String>` declaration on a controller preserves individual comma-containing values intact. Framework conversion mechanisms may split on commas when converting strings to collections.
 
-Nếu grammar yêu cầu mỗi tham số lặp là một biểu thức `key,direction`, cần kiểm chứng đường đi từ request thực tế đến list đưa vào policy:
+If the grammar requires each repeated parameter to be one `key,direction` expression, verify the path from an actual request to the list passed to the policy:
 
 ```text
 sort=name,asc&sort=created,desc
@@ -305,27 +305,27 @@ sort=name,asc&sort=created,desc
 ["name,asc", "created,desc"]
 ```
 
-Đó là lý do kiểm tra hàm `resolve` bằng list tự tạo chưa đủ để xác nhận tầng HTTP đang cung cấp đúng cấu trúc.
+That is why testing `resolve` with a hand-built list is not enough to confirm the HTTP layer supplies the expected structure.
 
-Policy không tự URL-decode lần nữa. Decode lại trong nhiều tầng có thể làm một chuỗi bị diễn giải khác với giá trị mà biên HTTP đã nhận diện.
+The policy does not URL-decode a second time. Re-decoding across multiple layers can cause a string to be interpreted differently from the value recognized at the HTTP boundary.
 
-### 6.2. Không coi Sort đã được framework tạo là tự động được phê duyệt
+### 6.2. Do not treat a framework-resolved Sort as automatically approved
 
-Một resolver chuẩn có thể tạo được `Sort` hoặc `Pageable` từ request. Điều đó xác nhận framework đã phân tích đầu vào theo grammar của resolver, không chứng minh endpoint cho phép mọi property trong kết quả.
+A standard resolver can construct a `Sort` or `Pageable` from a request. That confirms the framework parsed input according to the resolver's grammar, not that the endpoint permits every property in the result.
 
-Nếu chọn dùng resolver đó, vẫn cần một bước policy cho các `Order` đã nhận:
+If you choose to use that resolver, still apply a policy step to the received `Order` instances:
 
-1. Kiểm tra số tiêu chí.
-2. Ánh xạ tên public sang property được phép.
-3. Kiểm tra trùng và giữ đúng độ ưu tiên.
-4. Chỉ giữ các tùy chọn mà endpoint công bố.
-5. Dựng lại Sort cuối cùng và thêm tiêu chí phụ theo chính sách.
+1. Check criterion count.
+2. Map public names to permitted properties.
+3. Check duplicates and preserve priority order.
+4. Keep only options published by the endpoint.
+5. Rebuild the final Sort and append the secondary criterion per policy.
 
-Chỉ kiểm tra `getProperty()` rồi chuyển nguyên mọi `Order` từ ngoài vào có thể vô tình giữ các hint hoặc lựa chọn mà endpoint chưa thiết kế. Kiểu dữ liệu `Sort` không mang sẵn thông tin nguồn gốc rằng nó đã qua chính sách của ứng dụng.
+Checking only `getProperty()` and passing all external `Order` instances straight through can accidentally retain hints or options the endpoint did not intend. The `Sort` type carries no built-in provenance indicating it already passed through application policy.
 
-## 7. Đặt Sort đã kiểm soát vào Pageable
+## 7. Placing the validated Sort into Pageable
 
-Sau khi xử lý sort:
+After processing sort:
 
 ```java
 Sort approvedSort = ProductSortPolicy.resolve(rawSortValues);
@@ -342,9 +342,9 @@ Page<Product> result = productRepository.findByTenantId(
 );
 ```
 
-Đoạn này dùng `Page`, `PageRequest`, `Pageable` trong `org.springframework.data.domain`. Giả định `page` và `size` đã được kiểm tra theo giới hạn endpoint, `tenantId` được lấy từ ngữ cảnh có thẩm quyền, và module hỗ trợ query tương ứng.
+This snippet uses `Page`, `PageRequest`, and `Pageable` in `org.springframework.data.domain`. It assumes `page` and `size` have already been validated against endpoint limits, `tenantId` comes from an authorized context, and the module supports the corresponding query.
 
-Một repository đồng bộ minh họa:
+An illustrative synchronous repository:
 
 ```java
 interface ProductRepository extends Repository<Product, Long> {
@@ -353,101 +353,101 @@ interface ProductRepository extends Repository<Product, Long> {
 }
 ```
 
-Phần khai báo dùng `org.springframework.data.repository.Repository`. Domain và mapping store được cấu hình riêng; ví dụ không khẳng định mọi module đều hỗ trợ `Page` và đường truy vấn này giống nhau.
+The declaration uses `org.springframework.data.repository.Repository`. Domain and store mapping are configured separately; the example does not assert every module supports `Page` and this query path identically.
 
-### 7.1. Sort nằm trong Pageable vẫn phải đi qua policy
+### 7.1. Sort inside Pageable must still go through the policy
 
-Không kiểm tra một tham số sort riêng rồi lại dùng nguyên `Pageable` do caller tạo, vì Sort thực sự được repository nhận có thể vẫn là cấu hình khác.
+Do not validate a separate sort parameter and then reuse the caller-built `Pageable` directly, because the Sort actually received by the repository could still be a different configuration.
 
-Đối tượng truyền xuống repository phải chứa chính cấu hình cuối đã được chấp thuận. Với query method nhận `Pageable`, đưa Sort vào Pageable thay vì thêm một tham số Sort thứ hai cho cùng vai trò.
+The object passed down to the repository must contain the exact final approved configuration. For query methods accepting `Pageable`, put Sort inside Pageable rather than adding a second Sort parameter for the same role.
 
-### 7.2. Dùng chính sách theo use case
+### 7.2. Scope policies to the use case
 
-Endpoint danh sách sản phẩm, báo cáo tổng hợp và màn hình quản trị có thể hỗ trợ các khóa khác nhau. Một allowlist toàn bộ entity dễ công bố nhiều khả năng hơn từng use case thực sự cần.
+A product listing endpoint, an aggregate report, and an admin screen may support different keys. A single allowlist covering the entire entity easily exposes more capabilities than each use case truly needs.
 
-Nếu có nhiều đường vào cùng chức năng, đặt việc kiểm soát ở một tầng được các đường đó sử dụng, hoặc giữ rõ trách nhiệm của từng adapter. Một policy chỉ được gọi từ một controller không tự bảo vệ một đường import hay message handler đi thẳng vào repository.
+If there are multiple entry points to the same capability, place validation in a layer shared by those entry points, or keep each adapter's responsibilities clear. A policy called only from one controller does not protect an import pipeline or message handler that goes straight to the repository.
 
-## 8. Property lồng, biểu thức và các tùy chọn riêng
+## 8. Nested properties, expressions, and custom options
 
-### 8.1. Chỉ thêm đường dẫn lồng khi đó là khả năng được thiết kế
+### 8.1. Only add nested paths when designed as an intended capability
 
-Nếu endpoint cần khóa public `supplierName`, ứng dụng có thể cân nhắc một ánh xạ như:
+If an endpoint needs a public key `supplierName`, the application can consider a mapping such as:
 
 ```text
 supplierName -> supplier.displayName
 ```
 
-Nhưng trước khi thêm phải xác định query và store có hỗ trợ đường đó không, quan hệ có thể thiếu/null không và việc duyệt quan hệ có thay đổi số dòng hay chi phí query không.
+Before adding it, verify whether the query and store support that path, whether the association can be missing/null, and whether traversing the association alters row count or query cost.
 
-Không chấp nhận mọi chuỗi có dấu chấm chỉ bằng regex. Một đường dẫn hợp lệ về cú pháp vẫn có thể vượt phạm vi dữ liệu mà endpoint định hỗ trợ hoặc không phù hợp với query hiện tại.
+Do not accept arbitrary dotted strings using regex alone. A syntactically valid path can still exceed the data scope the endpoint intends to expose or fail with the current query.
 
-### 8.2. Không mở cơ chế biểu thức bằng một khóa bất kỳ
+### 8.2. Do not open expression mechanisms to arbitrary keys
 
-Một số API đặc thù của store cho phép sắp xếp theo biểu thức. Chẳng hạn, JPA có cơ chế như `JpaSort.unsafe` để biểu đạt những trường hợp không theo kiểm tra property path thông thường.
+Some store-specific APIs allow sorting by expressions. For example, JPA provides mechanisms like `JpaSort.unsafe` to express cases outside normal property-path validation.
 
-Đây không phải lý do đưa chuỗi ngoài chưa kiểm soát vào cơ chế đó. Nếu có một khóa công khai như `nameLength`, ứng dụng cần ánh xạ nó tới biểu thức do ứng dụng xác định và sử dụng đúng API của module.
+That is not a reason to feed unvalidated external strings into such mechanisms. If there is a public key like `nameLength`, the application must map it to an application-defined expression and use the module's proper API.
 
-Cùng một khóa public có thể cần implementation khác nhau giữa query entity, query projection và query nhóm. Tên khóa ổn định không đồng nghĩa chuỗi property/biểu thức bên trong có thể dùng nguyên cho mọi store.
+The same public key may need different implementations across entity queries, projection queries, and grouped queries. A stable key name does not mean the internal property/expression string works unchanged on every store.
 
-### 8.3. Case và null placement là một phần của hợp đồng
+### 8.3. Case sensitivity and null placement are part of the contract
 
-Grammar ví dụ không nhận một thành phần như `ignorecase` hoặc `nullsLast`. Các lựa chọn đó có thể được server quy định riêng cho từng khóa khi store hỗ trợ.
+The example grammar does not accept components like `ignorecase` or `nullsLast`. Those options can be set per key by the server when supported by the store.
 
-Nếu muốn công bố chúng cho caller, cần thiết kế thêm grammar, tập giá trị và quy tắc tương thích; không chỉ đọc một chuỗi rồi tự chuyển thành hint bất kỳ.
+If you want to expose them to callers, design additional grammar, allowed value sets, and compatibility rules; do not simply read a string and turn it into an arbitrary hint.
 
-`Order.ignoreCase()` và null placement vẫn phụ thuộc khả năng store, loại query và collation. Việc allowlist tên field không tự làm các hint đó có hiệu lực.
+`Order.ignoreCase()` and null placement still depend on store capability, query type, and collation. Allowlisting a field name does not automatically make those hints effective.
 
-## 9. Kiểm soát trường không thay cho lọc dữ liệu và giới hạn chi phí
+## 9. Controlling field names does not replace data filtering or cost limits
 
-### 9.1. Sort không quyết định phạm vi bản ghi được phép thấy
+### 9.1. Sort does not determine which records are visible
 
-Allowlist trả lời: “Caller được chọn thứ tự theo thuộc tính nào?”. Nó không trả lời: “Caller được xem những bản ghi nào?”.
+An allowlist answers: "Which properties may the caller choose for ordering?" It does not answer: "Which records may the caller see?"
 
-Trong ví dụ nhiều tenant, điều kiện tenant phải nằm trong đường truy vấn theo ngữ cảnh được xác thực và chính sách dữ liệu của ứng dụng. Không dựa vào việc cấm khóa `tenantId` trong sort để suy rằng kết quả đã được giới hạn tenant.
+In the multi-tenant example, the tenant predicate must be in the query path based on authenticated context and application data policy. Do not rely on banning the `tenantId` sort key to infer that results are tenant-scoped.
 
-Ngay cả khi một khóa sort được phép, property đó vẫn cần phù hợp với quyền và mục đích của endpoint. Thứ tự theo một thuộc tính nội bộ có thể tạo ra thông tin suy đoán dù giá trị không được trả trực tiếp trong DTO; việc công bố khóa là một lựa chọn khả năng truy vấn cần có chủ đích.
+Even when a sort key is permitted, that property must still fit the endpoint's permissions and purpose. Ordering by an internal property can leak inferable information even if its value is not returned directly in the DTO; exposing a key is a deliberate query-capability choice.
 
-### 9.2. Giới hạn số tiêu chí chỉ kiểm soát một phần shape của query
+### 9.2. Limiting criterion count controls only part of query shape
 
-Ba tiêu chí được phép không bảo đảm query rẻ. Chi phí còn phụ thuộc bộ lọc, số dòng, index, phân trang, collation, biểu thức và cấu trúc dữ liệu của store.
+Allowing three criteria does not guarantee a cheap query. Cost also depends on filters, row count, indexes, pagination, collation, expressions, and store data layout.
 
-Cần đánh giá các tổ hợp mà endpoint thực sự công bố trên dữ liệu phù hợp. Đừng lấy việc `Sort.by` tạo nhanh trong Java làm bằng chứng rằng truy vấn sắp xếp trên store sẽ nhanh.
+Evaluate the combinations the endpoint actually exposes against realistic data. Do not treat fast `Sort.by` construction in Java as proof that sorting queries on the store will be fast.
 
-Giới hạn độ dài trong code dùng `String.length()`, tức đơn vị UTF-16 của chuỗi Java. Nó không thay cho giới hạn kích thước request ở tầng vận chuyển, vì list và chuỗi đã được tạo trước khi hàm policy chạy.
+Length limits in code use `String.length()`, meaning Java UTF-16 code units. It does not replace transport-layer request size limits, because lists and strings are already allocated before the policy function runs.
 
-## 10. Mặc định và tie-breaker phải ổn định, có chủ đích
+## 10. Defaults and tie-breakers must be stable and deliberate
 
-Policy chọn mặc định:
+The policy chooses the default:
 
 ```text
 createdAt DESC, id ASC
 ```
 
-Và luôn thêm `id ASC` sau các tiêu chí hợp lệ của caller. Giả định `id` là giá trị duy nhất trong tập kết quả, không-null và có thể được store sắp xếp.
+And always appends `id ASC` after valid caller criteria. This assumes `id` is unique within the result set, non-null, and sortable by the store.
 
-Nếu nhiều sản phẩm có cùng giá và cùng thời điểm tạo, tiêu chí ID giúp phân biệt chúng. Điều này hữu ích khi lấy nhóm kết quả đầu hoặc phân trang trên dữ liệu không đổi.
+If multiple products share the same price and creation timestamp, the ID criterion distinguishes them. This helps when fetching top results or paginating over unchanging data.
 
-### 10.1. Không nhầm tie-breaker với snapshot
+### 10.1. Do not confuse tie-breakers with snapshots
 
-Một thứ tự đầy đủ không giữ nguyên tập dữ liệu giữa hai request. Nếu giá hoặc trạng thái sản phẩm thay đổi, vị trí trong kết quả vẫn có thể dịch chuyển.
+A complete ordering does not freeze the dataset across two requests. If product prices or statuses change, positions in results can still shift.
 
-Yêu cầu nhất quán qua nhiều trang cần được xét cùng phương pháp phân trang, transaction và khả năng store. Kiểm soát tên sort không tự giải quyết toàn bộ vấn đề đó.
+Cross-page consistency requirements must be evaluated together with pagination method, transactions, and store capabilities. Controlling sort names does not solve that entire problem on its own.
 
-### 10.2. Mở khóa ID về sau cần cập nhật chính sách ghép
+### 10.2. Exposing ID later requires updating the combination policy
 
-Ví dụ hiện tại không cho caller chọn ID, nên server có thể thêm `id ASC` mà không trùng với tiêu chí do caller gửi.
+The current example does not let callers pick ID, so the server can append `id ASC` without colliding with caller-sent criteria.
 
-Nếu sau này công bố khóa `id`, phải quyết định rõ có giữ chiều caller chọn hay bắt buộc một chiều ở tiêu chí cuối. Không dùng `and` với kỳ vọng tiêu chí trùng phía sau tự ghi đè phía trước; `and` kết hợp các Order, không phải một phép cập nhật theo tên property.
+If you later expose an `id` key, explicitly decide whether to keep the caller's chosen direction or enforce a fixed direction on the final criterion. Do not use `and` expecting a trailing duplicate criterion to override an earlier one; `and` combines Orders, rather than updating by property name.
 
-### 10.3. Sort.unsorted không tự là mặc định phù hợp cho mọi endpoint
+### 10.3. Sort.unsorted is not automatically the right default for every endpoint
 
-`Sort.unsorted()` biểu đạt không thêm yêu cầu thứ tự động. Nếu endpoint phân trang cần thứ tự xác định, phải chọn mặc định tương ứng thay vì dựa vào thứ tự dữ liệu tình cờ từ store.
+`Sort.unsorted()` expresses adding no dynamic ordering requirement. If a paginated endpoint needs deterministic ordering, pick an appropriate default rather than relying on incidental data ordering from the store.
 
-Nếu query đã có thứ tự tĩnh hoặc ORDER BY khai báo sẵn, cần xác định nó kết hợp với Sort động ra sao. Kiểm tra chính query được dùng; không giả định Sort của caller luôn thay thế mọi thứ tự có trước.
+If the query already has static ordering or a declared ORDER BY, define how it combines with dynamic Sort. Inspect the actual query in use; do not assume caller Sort always replaces pre-existing ordering.
 
-## 11. Trả lỗi đầu vào có cấu trúc
+## 11. Returning structured input errors
 
-Một request sai cú pháp hoặc chọn khóa ngoài hợp đồng nên được từ chối trước khi gọi repository. Ví dụ endpoint dùng HTTP 400 và một mã lỗi ổn định:
+A malformed request or a key outside the contract should be rejected before calling the repository. Example endpoint returning HTTP 400 and a stable error code:
 
 ```java
 import java.util.Map;
@@ -471,115 +471,115 @@ class SortErrorHandler {
 }
 ```
 
-Ví dụ response:
+Example response:
 
 ```json
 {
   "code": "INVALID_SORT",
-  "message": "Tiêu chí 1: Khóa sắp xếp không được hỗ trợ"
+  "message": "Criterion 1: Unsupported sort key"
 }
 ```
 
-Code lỗi giúp client xử lý ổn định; message hỗ trợ người đọc. Không cần lộ tên cột vật lý, query text hoặc stack trace để giải thích một khóa ngoài allowlist.
+Error codes help clients handle failures reliably; messages assist human readers. There is no need to expose physical column names, query text, or stack traces to explain an out-of-allowlist key.
 
-### 11.1. Không bắt mọi IllegalArgumentException làm lỗi sort
+### 11.1. Do not catch all IllegalArgumentExceptions as sort errors
 
-Policy có subtype riêng để phân biệt lỗi đầu vào đã nhận diện. Nếu bắt tất cả `IllegalArgumentException` toàn ứng dụng rồi trả `INVALID_SORT`, một lỗi lập trình hoặc lỗi ở một API khác có thể bị gán nhầm nguyên nhân.
+The policy uses a dedicated subtype to distinguish recognized input errors. If you catch every `IllegalArgumentException` application-wide and return `INVALID_SORT`, a programming bug or an error from another API could be misattributed.
 
-Tương tự, lỗi kết nối store hoặc query timeout không nên bị diễn giải thành “tên trường không hợp lệ”. Cần giữ khác biệt giữa lỗi request, lỗi cấu hình mapping và lỗi thực thi.
+Similarly, store connection errors or query timeouts should not be interpreted as "invalid field name." Keep request errors, mapping configuration errors, and execution errors distinct.
 
-### 11.2. Khóa hợp lệ nhưng mapping hỏng là vấn đề implementation
+### 11.2. Valid key with broken mapping is an implementation issue
 
-Giả sử `name` là khóa đúng hợp đồng, nhưng sau khi refactor entity, map vẫn trỏ tới property cũ. Caller đã gửi một lựa chọn hợp lệ; lỗi nằm ở implementation hoặc cấu hình policy/query.
+Suppose `name` is a valid contract key, yet after an entity refactor, the map still points to the old property. The caller sent a valid choice; the bug is in the implementation or policy/query configuration.
 
-Không dùng việc store báo “không tìm thấy property” làm cơ chế kiểm tra đầu vào chính, rồi gán mọi lỗi như vậy cho caller. Mapping của các khóa được công bố cần được xác minh cùng query mà ứng dụng thực sự chạy.
+Do not use store "property not found" failures as the primary input validation mechanism and blame all such errors on callers. Mappings for published keys must be verified against the query the application actually runs.
 
-## 12. Kịch bản kiểm chứng chính sách
+## 12. Policy verification scenarios
 
-### 12.1. Kiểm chứng riêng hàm policy
+### 12.1. Verifying the policy function in isolation
 
-Những trường hợp có giá trị phân biệt rõ:
+Cases with clear diagnostic value:
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Thiếu sort | Đúng hai Order mặc định và đúng độ ưu tiên |
-| Hai khóa hợp lệ | Giữ thứ tự caller và thêm ID sau cùng |
-| Chiều `dEsC` | Được chuẩn hóa thành DESC |
-| Khóa `NAME` | Bị từ chối theo quy tắc phân biệt hoa thường |
-| Khóa nội bộ `displayName` | Bị từ chối dù được dùng làm đích ánh xạ của `name` |
-| Khóa `internalCost` | Bị từ chối dù entity có property này |
-| Cùng khóa hai lần, khác chiều | Bị từ chối, không tự ghi đè |
-| Khóa có khoảng trắng hai đầu lặp lại | Vẫn bị phát hiện trùng sau chuẩn hóa |
-| Thiếu chiều hoặc chiều rỗng | Bị từ chối |
-| Có thành phần thứ ba | Bị từ chối theo grammar đã công bố |
-| List có phần tử null | Bị từ chối ở tiêu chí tương ứng |
-| Quá ba tiêu chí hoặc biểu thức quá dài | Bị từ chối trước khi tạo Sort cuối |
+| Missing sort | Exact two default Orders in the right priority |
+| Two valid keys | Preserves caller order and appends ID at the end |
+| Direction `dEsC` | Normalized to DESC |
+| Key `NAME` | Rejected under case-sensitive rule |
+| Internal key `displayName` | Rejected even though used as mapping target for `name` |
+| Key `internalCost` | Rejected even though entity has this property |
+| Same key twice, different directions | Rejected, not silently overridden |
+| Duplicate key with leading/trailing spaces | Still caught as duplicate after normalization |
+| Missing or blank direction | Rejected |
+| Third component present | Rejected per published grammar |
+| List containing null element | Rejected at the corresponding criterion |
+| Over three criteria or expression too long | Rejected before building final Sort |
 
-Nếu bổ sung alias public cùng trỏ tới một property, thêm tình huống hai alias xuất hiện trong một request để xác nhận kiểm tra trùng dựa trên property sau ánh xạ.
+If you add public aliases pointing to the same property, add a test where both aliases appear in one request to confirm duplicate detection uses the post-mapping property.
 
-### 12.2. Kiểm chứng biên HTTP
+### 12.2. Verifying the HTTP boundary
 
-Gửi cả request có một tham số và request có nhiều tham số lặp:
+Send both single-parameter requests and repeated-parameter requests:
 
 ```text
 ?sort=name,asc
 ?sort=created,desc&sort=name,asc
 ```
 
-Xác nhận policy nhận đúng danh sách biểu thức, theo đúng thứ tự. Một lỗi binding có thể làm list bị tách khác grammar dù bản thân hàm policy xử lý đúng đầu vào đã thiết kế.
+Confirm the policy receives the exact list of expressions in the exact order. A binding bug can split lists differently from the grammar even if the policy function handles its designed input properly.
 
-Kiểm chứng request sai nhận mã lỗi đã công bố và đường xử lý đó không tiếp tục gọi repository.
+Verify invalid requests return the published error code and that execution never reaches the repository.
 
-### 12.3. Kiểm chứng trên query của module store
+### 12.3. Verifying against the store module's query
 
-Với mỗi khóa public, xác định:
+For each public key, verify:
 
-- Property hoặc alias đích có hợp lệ trong query đang dùng không.
-- Thứ tự thực tế có đúng khi giá trị chính bằng nhau không.
-- Null, collation và các hint do server thêm có hành vi đã công bố không.
-- Bộ lọc của use case vẫn được giữ nguyên khi thay Sort.
-- Phân trang dùng đúng Sort đã kiểm soát.
+- Whether the target property or alias is valid in the query being executed.
+- Whether actual order is right when primary values tie.
+- Whether nulls, collation, and server-added hints behave as documented.
+- Whether use-case filters remain intact when changing Sort.
+- Whether pagination uses the exact validated Sort.
 
-Đây là những kịch bản thiết kế thực hành, không phải kết quả của một bộ test đã được chạy trong bài. Kiểm tra policy và kiểm tra query trả lời các câu hỏi khác nhau; không chỉ nhìn `Sort.isSorted()` để kết luận toàn bộ hành vi đã đúng.
+These are practice design scenarios, not output from a test suite run in this lesson. Policy checks and query checks answer different questions; do not look at `Sort.isSorted()` alone to conclude everything behaves properly.
 
-Nếu mục tiêu còn bao gồm hiệu năng, cần dữ liệu và cách quan sát phù hợp với store. Một kiểm tra vài bản ghi không đủ kết luận mọi tổ hợp được phép sẽ có chi phí chấp nhận được trên dữ liệu thực tế.
+If goals also include performance, use data and observation tools suited to the store. A check over a few records is not enough to conclude all permitted combinations will have acceptable cost on real data.
 
-## 13. Giữ hợp đồng public khi thay đổi mô hình hoặc store
+## 13. Keeping the public contract stable when changing models or stores
 
-Một allowlist có ánh xạ tường minh giúp tách tên API khỏi tên implementation:
+An allowlist with explicit mapping decouples API names from implementation names:
 
 ```text
-Khóa client tiếp tục dùng: name
-Đích cũ:                 displayName
-Đích sau refactor:       title
+Key clients keep using: name
+Old target:             displayName
+Post-refactor target:   title
 ```
 
-Nếu đổi đích, phải kiểm tra ngữ nghĩa mới có thực sự tương đương không, không chỉ kiểm tra property mới tồn tại. Thay từ tên hiển thị sang tên pháp lý hoặc một biểu thức khác có thể đổi thứ tự mà client quan sát được.
+If you change the target, verify that the new semantics are genuinely equivalent, not just that the new property exists. Switching from a display name to a legal name or another expression can change the ordering clients observe.
 
-Khi chuyển giữa module store, cùng một khóa public có thể cần mapping hoặc cách tạo query riêng. Commons không bảo đảm cùng một chuỗi nested path, biểu thức tính toán hay null placement được hỗ trợ y hệt ở mọi store.
+When switching between store modules, the same public key may need different mappings or query construction. Commons does not guarantee the exact same nested path string, computed expression, or null placement is supported identically across every store.
 
-Một số thay đổi có thể ảnh hưởng trực tiếp đến hành vi public:
+Changes that can directly impact public behavior:
 
-| Thay đổi | Tác động cần xem xét |
+| Change | Impact to evaluate |
 | --- | --- |
-| Đổi thứ tự mặc định | Trang đầu và vị trí bản ghi có thể đổi |
-| Đổi chiều tie-breaker | Thứ tự các phần tử bằng nhau ở tiêu chí chính đổi |
-| Bỏ một khóa | Client đang dùng khóa đó có thể nhận lỗi |
-| Thêm alias | Cần giữ kiểm tra trùng theo property đích |
-| Mở khóa nested/computed | Query và chi phí có thể thay đổi |
-| Đổi collation hoặc chính sách null | Thứ tự chuỗi và giá trị thiếu có thể đổi |
+| Changing default order | First page and record positions may shift |
+| Changing tie-breaker direction | Order of elements equal on primary criterion changes |
+| Removing a key | Clients using that key may receive errors |
+| Adding an alias | Must maintain duplicate check on target property |
+| Opening nested/computed keys | Query and execution cost may change |
+| Changing collation or null policy | String ordering and missing values may shift |
 
-Kiểm tra hợp đồng của endpoint cụ thể sẽ giúp đánh giá thay đổi rõ hơn việc duy trì một danh sách mọi field của entity rồi tự động công bố nó.
+Reviewing a specific endpoint's contract evaluates changes better than maintaining a list of every entity field and automatically exposing it.
 
-## 14. Tự kiểm tra mức độ hiểu
+## 14. Self-check questions
 
-1. Vì sao một property có thật trong entity chưa đủ để được phép nhận từ caller?
-2. Regex giới hạn ký tự và allowlist giải quyết hai câu hỏi khác nhau nào?
-3. Tại sao bind parameter cho giá trị không tự cho phép bind tên cột trong ORDER BY?
-4. Nếu resolver đã tạo được Sort, endpoint còn cần kiểm tra điều gì?
-5. Vì sao cần kiểm tra trùng sau ánh xạ, thay vì chỉ so sánh khóa public?
-6. Một policy hợp lệ có tự bảo đảm phạm vi tenant hoặc chi phí query không?
-7. Tại sao cần kiểm chứng cả request một tham số có dấu phẩy lẫn request nhiều tham số lặp?
-8. Nếu thêm khóa public ID, quy tắc thêm tie-breaker phải được xem lại như thế nào?
+1. Why is a real property existing on an entity not enough to allow receiving it from callers?
+2. Which two distinct questions do character-restricting regexes and allowlists solve?
+3. Why do bind parameters for values not automatically permit binding column names in ORDER BY?
+4. If a resolver already produced a Sort, what must the endpoint still check?
+5. Why should duplicate detection run after mapping, rather than comparing public keys alone?
+6. Does a valid policy automatically guarantee tenant scoping or query cost?
+7. Why should you test both a single comma-containing parameter request and a multi-parameter repeated request?
+8. If exposing a public ID key later, how must the tie-breaker appending rule be revisited?
 
-Với đầu vào ngoài ứng dụng, hãy coi lựa chọn sắp xếp là một phần của hợp đồng query: **công bố khóa được phép, ánh xạ tường minh, kiểm tra cấu trúc và chiều, rồi tạo Sort cuối cùng**. Sau đó giữ đúng cấu hình đó qua repository hoặc Pageable, đồng thời xác nhận khả năng thực thi trên module store của use case.
+For external input, treat sort selection as part of the query contract: **publish allowed keys, map explicitly, validate structure and direction, and build the final Sort**. Then keep that exact configuration through the repository or Pageable, while confirming execution capability on the use case's store module.

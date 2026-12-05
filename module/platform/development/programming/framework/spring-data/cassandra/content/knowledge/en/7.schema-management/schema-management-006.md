@@ -1,55 +1,55 @@
-# Khởi tạo keyspace và chạy tập lệnh CQL
+# Initializing Keyspaces and Running CQL Scripts
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong **Spring Data Cassandra**, các entity, repository và `CassandraTemplate` làm việc với bảng do **Apache Cassandra** quản lý. Trước khi ứng dụng truy cập dữ liệu, cluster phải có **keyspace** với chính sách replication phù hợp và các **bảng CQL** có partition key, clustering key đáp ứng truy vấn nghiệp vụ.
+In **Spring Data Cassandra**, entities, repositories, and `CassandraTemplate` operate on tables managed by **Apache Cassandra**. Before the application accesses data, the cluster must have a **keyspace** with an appropriate replication policy and **CQL tables** whose partition keys and clustering keys satisfy business queries.
 
-Bài này thuộc chương **Quản lý lược đồ** và hướng dẫn thiết lập schema bằng tập lệnh CQL có thể lưu trong hệ thống quản lý mã nguồn. Sau bài học, bạn sẽ biết:
+This lesson belongs to the **Schema Management** chapter and walks through setting up schemas using CQL scripts that can be stored in version control. After this lesson, you will know how to:
 
-1. Keyspace chứa gì, khác bảng như thế nào và vì sao phải khai báo replication theo data center (DC).
-2. Tạo keyspace, bảng và dữ liệu mẫu bằng CQL theo một truy vấn cụ thể.
-3. Chạy tệp `.cql` bằng `cqlsh -f`, trực tiếp hoặc từ container Docker.
-4. Kiểm tra dữ liệu, metadata của keyspace/bảng và phát hiện khi schema khác kỳ vọng.
-5. Phân biệt **khởi tạo lần đầu**, **chạy lại script** và **migration schema** khi ứng dụng đã có dữ liệu.
-6. Giữ vai trò của Spring Data Cassandra rõ ràng: ánh xạ/truy vấn dữ liệu qua repository hoặc template, không âm thầm thay đổi schema production.
+1. Understand what a keyspace holds, how it differs from a table, and why replication must be declared per data center (DC).
+2. Create a keyspace, table, and sample data using CQL tailored to a specific query.
+3. Execute `.cql` files with `cqlsh -f`, directly or inside a Docker container.
+4. Inspect data and keyspace/table metadata, and detect when a schema differs from expectations.
+5. Distinguish **initial bootstrap**, **re-running scripts**, and **schema migration** once the application already holds data.
+6. Keep Spring Data Cassandra's role clear: mapping and querying data via repositories or templates, without silently mutating production schemas.
 
-> Ví dụ dùng Cassandra **một node** trong data center `dc1` với replication factor (RF) bằng `1` để học tập. Khi chuyển sang cluster thực tế, nhóm vận hành cần thiết kế RF, node, rack và DC theo mục tiêu chịu lỗi; không sao chép nguyên cấu hình lab vào production.
+> Examples use a **single-node** Cassandra instance in data center `dc1` with replication factor (RF) `1` for learning. When moving to a real cluster, the operations team must design RF, nodes, racks, and DCs for fault-tolerance targets; never copy lab settings verbatim into production.
 
-## 2. Keyspace là gì và liên quan thế nào đến mô hình dữ liệu?
+## 2. What Is a Keyspace and How Does It Relate to the Data Model?
 
-Một **keyspace** là không gian logic chứa các bảng và các cấu trúc schema liên quan. Keyspace còn định nghĩa cách dữ liệu được **nhân bản** giữa các node bằng thuộc tính `replication`. Cách chọn **partition key** nằm ở **từng bảng**, không nằm trong khai báo keyspace.
+A **keyspace** is a logical namespace containing tables and related schema structures. A keyspace also defines how data is **replicated** across nodes via its `replication` property. Choosing the **partition key** happens at the **table** level, not in the keyspace declaration.
 
 ```mermaid
 flowchart TD
-    A["Cluster Cassandra"] --> B["Keyspace app_training"]
+    A["Cassandra Cluster"] --> B["Keyspace app_training"]
     B --> C["Replication strategy<br/>NetworkTopologyStrategy / RF"]
-    B --> D["Bảng events_by_tenant_month"]
+    B --> D["Table events_by_tenant_month"]
     D --> E["Partition key<br/>(tenant_id, bucket_yyyymm)"]
     D --> F["Clustering columns<br/>created_at, event_id"]
-    E --> G["Token và tập replica"]
+    E --> G["Token and replica set"]
     C --> G
 ```
 
-Các thuật ngữ cần phân biệt:
+Terms to distinguish:
 
-| Thuật ngữ | Quyết định gì? | Ví dụ |
+| Term | What Does It Determine? | Example |
 | --- | --- | --- |
-| **Keyspace** | Tập bảng và chính sách replication của dữ liệu. | `app_training` |
-| **Data center** | Nhóm node theo topology Cassandra; ảnh hưởng replication và định tuyến theo DC. | `dc1` |
-| **Replication strategy** | Cách Cassandra chọn replica. | `NetworkTopologyStrategy` |
-| **Replication factor (RF)** | Số bản sao mong muốn của mỗi partition trong phạm vi được cấu hình, thường theo DC. | `'dc1': 1` trong lab |
-| **Partition key** | Quyết định partition và token để tìm tập replica. | `(tenant_id, bucket_yyyymm)` |
-| **Clustering columns** | Sắp xếp, xác định các hàng **trong cùng partition**. | `created_at DESC, event_id ASC` |
-| **Consistency level (CL)** | Số phản hồi replica cần có trước khi thao tác dữ liệu thành công. | `LOCAL_ONE`, `LOCAL_QUORUM` |
+| **Keyspace** | Collection of tables and data replication policy. | `app_training` |
+| **Data center** | Group of nodes in Cassandra topology; affects replication and DC-aware routing. | `dc1` |
+| **Replication strategy** | How Cassandra chooses replicas. | `NetworkTopologyStrategy` |
+| **Replication factor (RF)** | Desired number of copies of each partition within the configured scope, typically per DC. | `'dc1': 1` in lab |
+| **Partition key** | Determines the partition and token used to locate the replica set. | `(tenant_id, bucket_yyyymm)` |
+| **Clustering columns** | Sort and identify rows **within the same partition**. | `created_at DESC, event_id ASC` |
+| **Consistency level (CL)** | Number of replica acknowledgments required before a data operation succeeds. | `LOCAL_ONE`, `LOCAL_QUORUM` |
 
-**RF khác CL:** `CREATE KEYSPACE` định nghĩa số bản sao và placement; ứng dụng/driver hoặc câu lệnh CQL khi chạy mới quyết định mức nhất quán đọc/ghi. Ví dụ, trong một DC có RF = 3, `LOCAL_QUORUM` cần hai phản hồi; trong lab chỉ có RF = 1, quorum cũng chỉ có một replica. Không thể kiểm tra khả năng chịu lỗi của cluster ba replica bằng cách đặt RF = 3 trên một node đơn lẻ.
+**RF differs from CL:** `CREATE KEYSPACE` defines replica count and placement; the application, driver, or CQL statement at runtime determines read/write consistency levels. For example, in a DC with RF = 3, `LOCAL_QUORUM` requires two responses; in a lab with RF = 1, quorum is still just one replica. You cannot test three-replica cluster fault tolerance by setting RF = 3 on a single node.
 
-### Vì sao nên dùng NetworkTopologyStrategy?
+### Why Use NetworkTopologyStrategy?
 
-Với `NetworkTopologyStrategy`, ta nêu rõ mỗi DC cần bao nhiêu replica. Đây là cách biểu diễn replication có ý nghĩa khi mở rộng sang nhiều DC. Ví dụ lý thuyết cho cụm có **đủ số node ở từng DC**:
+With `NetworkTopologyStrategy`, you specify how many replicas each DC needs. This expresses replication meaningfully when scaling to multiple DCs. Theoretical example for a cluster with **enough nodes in each DC**:
 
 ```sql
--- Minh họa topology nhiều DC, KHÔNG chạy trong lab một node.
+-- Multi-DC topology illustration; DO NOT run in a single-node lab.
 CREATE KEYSPACE example_multi_dc
 WITH replication = {
   'class': 'NetworkTopologyStrategy',
@@ -58,18 +58,18 @@ WITH replication = {
 };
 ```
 
-Ví dụ trong bài thực hành sẽ dùng `'dc1': 1`. Tên `dc1` phải khớp tên data center mà Cassandra node thực sự báo cáo. Đổi tên DC trong script mà không đổi topology cluster **không tạo ra** một DC mới.
+Examples in this lab will use `'dc1': 1`. The name `dc1` must match the data center name actually reported by the Cassandra node. Changing the DC name in a script without changing the cluster topology **does not create** a new DC.
 
-## 3. Chuẩn bị môi trường thực hành
+## 3. Preparing the Lab Environment
 
-Bạn cần:
+You will need:
 
-- Một Apache Cassandra instance có thể truy cập bằng CQL, ví dụ qua Docker Compose hoặc cluster thực hành đã có.
-- Công cụ `cqlsh` tương thích với phiên bản Cassandra đang dùng. Với Docker image chính thức, có thể gọi `cqlsh` **bên trong container**.
-- Quyền tạo keyspace và bảng trên môi trường thực hành.
-- Một trình soạn thảo văn bản để tạo các tệp `.cql` dưới dạng **UTF-8**.
+- An Apache Cassandra instance reachable via CQL, e.g., through Docker Compose or an existing lab cluster.
+- The `cqlsh` tool compatible with your Cassandra version. With the official Docker image, you can invoke `cqlsh` **inside the container**.
+- Privileges to create keyspaces and tables in the lab environment.
+- A text editor to create `.cql` files in **UTF-8**.
 
-Để bài học có thể làm lại trên máy riêng, ví dụ dùng cấu hình Compose tối giản dưới đây. Tạo một thư mục `cassandra-schema-lab` chứa tệp `compose.yaml` và thư mục `cql`.
+To make this lesson reproducible locally, the example uses the minimal Compose configuration below. Create a `cassandra-schema-lab` directory containing a `compose.yaml` file and a `cql` directory.
 
 ```text
 cassandra-schema-lab/
@@ -81,7 +81,7 @@ cassandra-schema-lab/
     └── 004-verify.cql
 ```
 
-Nội dung `compose.yaml`:
+Contents of `compose.yaml`:
 
 ```yaml
 name: cassandra-schema-lab
@@ -106,14 +106,14 @@ volumes:
   cassandra-data:
 ```
 
-Những điểm quan trọng:
+Key details:
 
-- `127.0.0.1:9042:9042` công bố cổng CQL **trên máy host**; khi `cqlsh` chạy trong container, nó dùng cổng nội bộ.
-- `./cql:/cql:ro` gắn thư mục chứa script vào container ở chế độ **chỉ đọc**. Vì vậy `cqlsh -f /cql/...` có thể mở tệp theo đường dẫn trong container.
-- `cassandra-data` là named volume giữ dữ liệu và metadata keyspace sau khi container được tạo lại.
-- Các giá trị heap chỉ là điểm khởi đầu cho máy học. Cassandra cần RAM/CPU/đĩa đủ; giá trị production phải được đánh giá riêng.
+- `127.0.0.1:9042:9042` exposes the CQL port **on the host machine**; when `cqlsh` runs inside the container, it uses the internal port.
+- `./cql:/cql:ro` mounts the script directory into the container in **read-only** mode. Thus `cqlsh -f /cql/...` can open files by their in-container paths.
+- `cassandra-data` is a named volume retaining data and keyspace metadata across container recreations.
+- The heap values are merely a starting point for a learning machine. Cassandra needs adequate RAM, CPU, and disk; production sizing must be evaluated separately.
 
-Từ thư mục chứa `compose.yaml`, chạy:
+From the directory containing `compose.yaml`, run:
 
 ```bash
 docker compose config
@@ -122,23 +122,23 @@ docker compose ps
 docker compose logs --tail=80 cassandra
 ```
 
-**Container đang Up chưa đồng nghĩa CQL sẵn sàng.** Kiểm tra:
+**Container Up does not mean CQL is ready.** Verify:
 
 ```bash
 docker compose exec cassandra nodetool status
 docker compose exec cassandra cqlsh -e "SELECT cluster_name, data_center FROM system.local;"
 ```
 
-Khi đã sẵn sàng, node thường có trạng thái `UN` (**Up/Normal**), và query trả về `schema-lab` cùng `dc1`. Nếu `cqlsh` báo không kết nối, kiểm tra log, tài nguyên Docker và thử lại sau khi server hoàn tất khởi động.
+Once ready, the node typically shows status `UN` (**Up/Normal**), and the query returns `schema-lab` and `dc1`. If `cqlsh` reports a connection failure, check logs and Docker resources, and retry after startup finishes.
 
-Nếu đã có Cassandra khác, bạn có thể **bỏ qua phần Compose** và dùng `cqlsh` trỏ đến instance đó; chỉ cần chỉnh lại tên DC, RF, endpoint và quyền của tài khoản. Các tệp CQL dưới đây vẫn minh họa cùng một quy trình.
+If you already have another Cassandra instance, you can **skip the Compose part** and point `cqlsh` at that instance; just adjust the DC name, RF, endpoint, and account permissions. The CQL files below illustrate the exact same workflow.
 
-## 4. Viết script tạo keyspace
+## 4. Writing the Keyspace Creation Script
 
-Tệp `cql/001-create-keyspace.cql`:
+File `cql/001-create-keyspace.cql`:
 
 ```sql
--- Tạo keyspace cho môi trường học tập có một node trong DC dc1.
+-- Create keyspace for a single-node learning environment in DC dc1.
 CREATE KEYSPACE IF NOT EXISTS app_training
 WITH replication = {
     'class': 'NetworkTopologyStrategy',
@@ -147,26 +147,26 @@ WITH replication = {
 AND durable_writes = true;
 ```
 
-Giải thích từng phần:
+Part-by-part explanation:
 
-| Cú pháp | Ý nghĩa |
+| Syntax | Meaning |
 | --- | --- |
-| `CREATE KEYSPACE` | Tạo không gian logic và chính sách nhân bản. |
-| `IF NOT EXISTS` | Nếu keyspace **đã tồn tại**, Cassandra không báo lỗi “already exists” cho câu lệnh này. |
-| `app_training` | Tên keyspace; tên không trích dẫn thường được chuẩn hóa về chữ thường. |
-| `'class': 'NetworkTopologyStrategy'` | Sử dụng replication dựa trên topology DC/rack. |
-| `'dc1': 1` | Mỗi partition có một replica ở DC `dc1` trong lab một node. |
-| `durable_writes = true` | Bật cơ chế ghi bền vững thông thường của keyspace; đây là giá trị mặc định trong những cấu hình phổ biến. |
+| `CREATE KEYSPACE` | Creates the logical namespace and replication policy. |
+| `IF NOT EXISTS` | If the keyspace **already exists**, Cassandra does not raise an "already exists" error for this statement. |
+| `app_training` | Keyspace name; unquoted identifiers are typically normalized to lowercase. |
+| `'class': 'NetworkTopologyStrategy'` | Uses DC/rack topology-aware replication. |
+| `'dc1': 1` | Each partition has one replica in DC `dc1` in a single-node lab. |
+| `durable_writes = true` | Enables standard durable commit-log writes for the keyspace; this is the default in common configurations. |
 
-**Điểm đặc biệt quan trọng:** `IF NOT EXISTS` chỉ giúp không lỗi khi đối tượng đã có; nó **không đối chiếu và sửa** replication strategy, RF hay những thuộc tính khác cho đúng bản script. Nếu `app_training` đã được tạo với `'dc1': 2`, chạy lại câu lệnh này sẽ không tự đổi RF thành `1`. Quy trình deploy phải có bước **kiểm tra schema thực tế**.
+**Critical point:** `IF NOT EXISTS` only suppresses errors when the object already exists; it **does not compare and fix** replication strategy, RF, or other attributes to match the script. If `app_training` was previously created with `'dc1': 2`, re-running this statement will not automatically change RF to `1`. Deployment workflows must include a step to **verify the actual schema**.
 
-Mở `cqlsh` trực tiếp để thử câu lệnh khi muốn tìm hiểu:
+Open `cqlsh` interactively to test statements while exploring:
 
 ```bash
 docker compose exec cassandra cqlsh
 ```
 
-Trong `cqlsh`, sau khi tạo keyspace có thể kiểm tra:
+Inside `cqlsh`, after creating the keyspace you can inspect:
 
 ```sql
 DESCRIBE KEYSPACE app_training;
@@ -176,16 +176,16 @@ FROM system_schema.keyspaces
 WHERE keyspace_name = 'app_training';
 ```
 
-`DESCRIBE` là **lệnh meta của `cqlsh`**, không phải một cú pháp `SELECT` CQL thông thường mà mọi Java Driver có thể thực thi. Với Spring Data/Java Driver, sử dụng metadata driver hoặc query tới system tables nếu phù hợp.
+`DESCRIBE` is a **`cqlsh` meta-command**, not a standard CQL `SELECT` syntax executable by every Java Driver call. With Spring Data or the Java Driver, use driver metadata or query system tables where appropriate.
 
-## 5. Viết script tạo bảng theo truy vấn
+## 5. Writing the Query-Driven Table Creation Script
 
-Giả sử yêu cầu là **lấy các sự kiện gần nhất của một tenant trong một tháng**. Một thiết kế sơ khởi là bảng có composite partition key `(tenant_id, bucket_yyyymm)` và clustering columns `created_at`, `event_id`.
+Suppose the requirement is **fetching the most recent events for a tenant within a given month**. An initial design is a table with composite partition key `(tenant_id, bucket_yyyymm)` and clustering columns `created_at`, `event_id`.
 
-Tệp `cql/002-create-tables.cql`:
+File `cql/002-create-tables.cql`:
 
 ```sql
--- Bảng phục vụ truy vấn sự kiện của một tenant trong một tháng.
+-- Table serving event queries for a single tenant in a single month.
 CREATE TABLE IF NOT EXISTS app_training.events_by_tenant_month (
     tenant_id uuid,
     bucket_yyyymm int,
@@ -197,7 +197,7 @@ CREATE TABLE IF NOT EXISTS app_training.events_by_tenant_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, event_id ASC);
 ```
 
-Đường đọc chính của bảng:
+Primary read path for the table:
 
 ```sql
 SELECT tenant_id, bucket_yyyymm, created_at, event_id,
@@ -208,19 +208,19 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 LIMIT 20;
 ```
 
-Ta cần hiểu:
+What to understand:
 
-1. `tenant_id` và `bucket_yyyymm` **cùng** tạo partition key. Cả hai giá trị cần được cung cấp để định tuyến thẳng tới một logical partition.
-2. `created_at DESC` làm các sự kiện mới hơn xuất hiện trước trong partition; `event_id` phân biệt các hàng có cùng timestamp.
-3. Bucketing theo tháng giảm nguy cơ một partition tăng mãi, nhưng tenant có lượng sự kiện quá lớn trong một tháng vẫn có thể gây **hot/large partition**. Khi cần, thiết kế bucket phải dựa trên khối lượng dữ liệu thực.
-4. Bảng được thiết kế cho truy vấn theo tenant/tháng, **không phải** tìm tùy ý theo `event_type` trên toàn bộ cluster. Không coi `ALLOW FILTERING` là giải pháp chung cho mẫu truy vấn chưa được thiết kế.
-5. `IF NOT EXISTS` ở `CREATE TABLE` cũng **không nâng cấp một bảng cũ** nếu cột hoặc khóa khác với CQL mong muốn. Schema drift cần được phát hiện và xử lý bằng migration cụ thể.
+1. `tenant_id` and `bucket_yyyymm` **together** form the partition key. Both values must be supplied to route directly to a logical partition.
+2. `created_at DESC` places newer events first inside the partition; `event_id` distinguishes rows sharing the same timestamp.
+3. Monthly bucketing reduces the risk of unbounded partition growth, though a tenant with huge monthly event volume can still cause a **hot/large partition**. When needed, bucket design must be based on actual data volume.
+4. The table is designed for queries by tenant and month, **not** arbitrary cluster-wide searches by `event_type`. Do not treat `ALLOW FILTERING` as a general solution for an undesigned query pattern.
+5. `IF NOT EXISTS` on `CREATE TABLE` also **does not upgrade an existing table** if columns or keys differ from the desired CQL. Schema drift must be detected and handled via explicit migrations.
 
-Tại sao không tạo bảng với mọi thuộc tính business rồi cho repository tìm mọi trường? Vì Cassandra chọn replica theo partition key, sắp xếp theo clustering columns và không có join tổng quát như cơ sở dữ liệu quan hệ. Các quyết định về bảng là **quyết định hiệu năng và tính đúng đắn**, không chỉ là cấu trúc để Java object có thể serialize.
+Why not create one table with every business attribute and let repositories search any field? Because Cassandra selects replicas by partition key, orders by clustering columns, and lacks general joins like relational databases. Table decisions are **performance and correctness decisions**, not merely shapes for Java object serialization.
 
-## 6. Dữ liệu mẫu và script xác minh
+## 6. Sample Data and Verification Script
 
-Tệp `cql/003-seed-dev.cql` chứa dữ liệu thử nghiệm có UUID ổn định để dễ chạy lại trong môi trường lab:
+File `cql/003-seed-dev.cql` contains test data with deterministic UUIDs for easy repeatability in a lab environment:
 
 ```sql
 INSERT INTO app_training.events_by_tenant_month (
@@ -232,7 +232,7 @@ INSERT INTO app_training.events_by_tenant_month (
     '2026-11-25T08:00:00Z',
     22222222-2222-2222-2222-222222222222,
     'ORDER_CREATED',
-    'Đã tạo đơn hàng'
+    'Order created'
 );
 
 INSERT INTO app_training.events_by_tenant_month (
@@ -244,24 +244,24 @@ INSERT INTO app_training.events_by_tenant_month (
     '2026-11-24T08:00:00Z',
     33333333-3333-3333-3333-333333333333,
     'ORDER_PAID',
-    'Đơn hàng đã thanh toán'
+    'Order paid'
 );
 ```
 
-Tệp `cql/004-verify.cql`:
+File `cql/004-verify.cql`:
 
 ```sql
--- 1. Kiểm tra thông tin keyspace.
+-- 1. Check keyspace details.
 SELECT keyspace_name, replication
 FROM system_schema.keyspaces
 WHERE keyspace_name = 'app_training';
 
--- 2. Kiểm tra bảng đã được đăng ký trong schema.
+-- 2. Check registered tables in the schema.
 SELECT table_name
 FROM system_schema.tables
 WHERE keyspace_name = 'app_training';
 
--- 3. Kiểm tra kết quả truy vấn theo partition key.
+-- 3. Check query results by partition key.
 SELECT tenant_id, bucket_yyyymm, created_at,
        event_id, event_type, summary
 FROM app_training.events_by_tenant_month
@@ -270,15 +270,15 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 LIMIT 20;
 ```
 
-Truy vấn cuối cần trả về hai sự kiện, với `2026-11-25` trước `2026-11-24` vì cấu hình clustering order. Dùng dữ liệu mẫu **chỉ cho dev/lab**; không tự động seed dữ liệu giả vào production.
+The final query should return two events, with `2026-11-25` appearing before `2026-11-24` due to the clustering order configuration. Use sample seed data **only for dev/lab**; never automatically seed dummy data into production.
 
-Lưu ý về việc chạy lại seed: `INSERT` của Cassandra là thao tác upsert theo primary key. Hai `INSERT` bên trên dùng cùng khóa ổn định nên không sinh thêm hàng mới mỗi lần chạy, nhưng chúng **vẫn là thao tác ghi mới** và có thể ảnh hưởng timestamp/TTL hoặc dữ liệu đã được cập nhật sau đó. Vì vậy không được suy diễn rằng script seed luôn an toàn để chạy đi chạy lại trên dữ liệu thật.
+Note on re-running seed scripts: `INSERT` in Cassandra is an upsert by primary key. The two `INSERT` statements above use fixed keys so they do not multiply rows on repeated runs, yet they **are still new writes** and can overwrite updated timestamps, TTLs, or modified data. Never assume a seed script is always safe to re-run repeatedly against real data.
 
-## 7. Thực thi tập lệnh CQL bằng cqlsh
+## 7. Executing CQL Scripts with cqlsh
 
-### 7.1. Chạy tệp bên trong container
+### 7.1. Running Files Inside the Container
 
-Vì `./cql` đã được mount vào `/cql`, các lệnh dưới đây có thể chạy lần lượt từ thư mục Compose:
+Since `./cql` is mounted at `/cql`, the commands below can be executed sequentially from the Compose directory:
 
 ```bash
 docker compose exec -T cassandra cqlsh -f /cql/001-create-keyspace.cql
@@ -287,19 +287,19 @@ docker compose exec -T cassandra cqlsh -f /cql/003-seed-dev.cql
 docker compose exec -T cassandra cqlsh -f /cql/004-verify.cql
 ```
 
-`-f` nhận **đường dẫn tệp nhìn từ môi trường chạy `cqlsh`**, tức `/cql/...` bên trong container trong ví dụ. `-T` tắt cấp phát pseudo-TTY của `docker compose exec`, phù hợp cho chạy không tương tác trong pipeline.
+`-f` accepts a **file path as seen from the environment running `cqlsh`**, which is `/cql/...` inside the container here. `-T` disables pseudo-TTY allocation in `docker compose exec`, making it suitable for non-interactive pipeline execution.
 
-Để chạy một câu lệnh kiểm tra nhanh mà không tạo script mới:
+To run a quick verification command without creating a new script file:
 
 ```bash
 docker compose exec -T cassandra cqlsh -e "DESCRIBE KEYSPACE app_training;"
 ```
 
-`-e` chạy một chuỗi lệnh được truyền từ command line. Với những thao tác DDL hoặc seed dài, tệp `.cql` thường dễ review và tái lập hơn một lệnh `-e` nhiều dòng.
+`-e` executes a command string passed on the command line. For lengthy DDL or seed operations, `.cql` files are much easier to review and reproduce than multiline `-e` commands.
 
-### 7.2. Nếu cqlsh đã được cài trên máy host
+### 7.2. If cqlsh Is Installed on the Host Machine
 
-Có thể chạy trực tiếp từ host với endpoint đã public qua port mapping:
+You can run directly from the host against the port-mapped endpoint:
 
 ```bash
 cqlsh 127.0.0.1 9042 -f cql/001-create-keyspace.cql
@@ -307,38 +307,38 @@ cqlsh 127.0.0.1 9042 -f cql/002-create-tables.cql
 cqlsh 127.0.0.1 9042 -f cql/004-verify.cql
 ```
 
-Cần cài `cqlsh` phiên bản tương thích và xác nhận quyền truy cập TCP. Việc `cqlsh` chạy được bên trong container **không chứng minh** host có thể truy cập nếu port mapping hoặc firewall sai.
+Ensure a compatible `cqlsh` version is installed and TCP access is permitted. The fact that `cqlsh` works inside the container **does not prove** the host can connect if port mappings or firewall rules are misconfigured.
 
-### 7.3. Nếu lệnh chạy qua PowerShell/CI
+### 7.3. When Running via PowerShell or CI
 
-Các lệnh `docker compose exec -T ... cqlsh -f ...` ở trên cũng có thể dùng trong PowerShell vì đường dẫn tệp là đường dẫn **bên trong container**. Tránh phụ thuộc vào shell redirection hoặc nội suy biến phức tạp khi có thể mount trực tiếp thư mục script.
+The `docker compose exec -T ... cqlsh -f ...` commands above work in PowerShell as well because the file paths are **inside the container**. Avoid relying on complex shell redirection or variable interpolation when you can mount the script directory directly.
 
-Trong automation, phải chạy **các script theo đúng thứ tự**, kiểm tra exit code, stderr/stdout và cuối cùng **xác minh schema**. Không coi `IF NOT EXISTS` là bằng chứng mọi đối tượng đang có cấu trúc mong đợi.
+In automation, always execute **scripts in exact order**, check exit codes and stderr/stdout, and finally **verify the schema**. Never treat `IF NOT EXISTS` as proof that every object matches the expected structure.
 
-Để tách riêng schema và dữ liệu thử nghiệm, pipeline production **không chạy** `003-seed-dev.cql`, và tốt nhất dùng một cơ chế migration có theo dõi phiên bản và quyền được cấp riêng.
+To separate schema setup from test data, production pipelines **must not run** `003-seed-dev.cql`, and should ideally use a migration mechanism with version tracking and dedicated privileges.
 
-### 7.4. Cách hiểu việc chạy nhiều script
+### 7.4. Understanding Multi-Script Execution
 
-`cqlsh -f` giúp gửi **nhiều câu lệnh CQL tuần tự**, nhưng bản thân danh sách DDL **không phải một transaction nguyên tử**. Ví dụ, nếu tạo keyspace thành công rồi tạo bảng thứ hai thất bại, hệ thống vẫn có thể giữ các thay đổi trước đó.
+`cqlsh -f` submits **multiple CQL statements sequentially**, but the DDL list itself **is not an atomic transaction**. For example, if creating the keyspace succeeds and creating the second table fails, the system still retains the earlier changes.
 
-Do đó quy trình đáng tin cậy nên:
+Therefore, a reliable workflow should:
 
-1. **Kiểm tra đầu vào:** phiên bản Cassandra, DC, quyền DDL, cấu hình replication và các tệp cần triển khai.
-2. **Thực thi theo thứ tự phụ thuộc:** keyspace → bảng → migration tăng dần → xác minh.
-3. **Kiểm tra lỗi:** dừng phát hành ứng dụng khi script lỗi hoặc phát hiện schema khác kỳ vọng.
-4. **Xác minh hậu triển khai:** kiểm tra keyspace, bảng, cột, primary key, chỉ mục cần thiết và metadata/schema agreement khi triển khai nhiều node.
-5. **Chỉ mở traffic cho code mới** khi schema cần thiết đã sẵn sàng trên cluster.
+1. **Validate inputs:** Cassandra version, DC, DDL privileges, replication config, and files to deploy.
+2. **Execute in dependency order:** keyspace → tables → incremental migrations → verification.
+3. **Fail fast:** halt application release if a script fails or the schema differs from expectations.
+4. **Verify post-deployment:** inspect keyspaces, tables, columns, primary keys, required indexes, and metadata/schema agreement in multi-node clusters.
+5. **Only open traffic to new code** once the required schema is ready on the cluster.
 
-## 8. Kiểm tra schema thực tế và schema agreement
+## 8. Verifying the Actual Schema and Schema Agreement
 
-Sau khi chạy script, mở `cqlsh` và dùng:
+After running the scripts, open `cqlsh` and run:
 
 ```sql
 DESCRIBE KEYSPACE app_training;
 DESCRIBE TABLE app_training.events_by_tenant_month;
 ```
 
-Đây là cách xem lại DDL mà `cqlsh` nhận diện. Để kiểm tra bằng CQL có thể dùng trong công cụ không hỗ trợ `DESCRIBE`:
+This shows the DDL as rendered by `cqlsh`. To check via CQL in tools that do not support `DESCRIBE`:
 
 ```sql
 SELECT keyspace_name, replication, durable_writes
@@ -355,23 +355,23 @@ WHERE keyspace_name = 'app_training'
   AND table_name = 'events_by_tenant_month';
 ```
 
-Trên cluster nhiều node, schema change cần được lan truyền và thống nhất. Hãy xác nhận **schema agreement** bằng công cụ/metadata của driver hoặc lệnh quản trị phù hợp trước khi rollout ứng dụng phụ thuộc schema mới. Cluster một node không thể mô phỏng độ trễ lan truyền giữa các node.
+On a multi-node cluster, schema changes must propagate and converge. Confirm **schema agreement** using driver tools/metadata or appropriate administrative commands before rolling out applications that depend on the new schema. A single-node cluster cannot simulate propagation delays across nodes.
 
-### Tại sao chỉ SELECT hai dòng mẫu là chưa đủ?
+### Why Is SELECTing Two Sample Rows Not Enough?
 
-Truy vấn chạy được chứng minh **một** luồng đọc đang hoạt động. Nó chưa chứng minh:
+A query succeeding proves **one** read path works. It does not prove:
 
-- RF/DC đúng với kỳ vọng production.
-- Primary key và clustering order đúng với **mọi** query của ứng dụng.
-- Các bảng/index khác đã được tạo đầy đủ.
-- Toàn bộ node đã đồng thuận về phiên bản schema.
-- Ứng dụng đã xử lý phân trang, timeout và consistency đúng nghiệp vụ.
+- RF/DC match production expectations.
+- Primary keys and clustering order match **all** application queries.
+- All other tables and indexes have been created completely.
+- Every node agrees on the schema version.
+- The application handles pagination, timeouts, and consistency per business requirements.
 
-Vì vậy, cần kiểm tra **cấu trúc schema** song song với **hành vi query**.
+Therefore, verify **schema structure** alongside **query behavior**.
 
-## 9. Kết nối schema đã tạo với Spring Data Cassandra
+## 9. Connecting the Created Schema to Spring Data Cassandra
 
-Khi schema có sẵn, ứng dụng **Spring Boot 3.x** có thể dùng dependency `spring-boot-starter-data-cassandra` và cấu hình:
+Once the schema exists, a **Spring Boot 3.x** application can use the `spring-boot-starter-data-cassandra` dependency and configure:
 
 ```yaml
 spring:
@@ -383,18 +383,18 @@ spring:
     schema-action: NONE
 ```
 
-Giải thích:
+Explanation:
 
-- `contact-points` và `port` chỉ đường tới CQL endpoint. Khi ứng dụng ở **cùng Docker Compose network**, tên service `cassandra` thường thay cho `127.0.0.1`; trong container, `localhost` là container đó.
-- `local-datacenter` phải phù hợp DC mà Cassandra trả về, tức `dc1` trong ví dụ. Đây là thông tin quan trọng để Java Driver định tuyến.
-- `keyspace-name` phải trỏ đến keyspace **đã được tạo**; cấu hình này **không tự tạo keyspace**.
-- `schema-action: NONE` giữ cho ứng dụng không tự tạo/đổi/xóa bảng khi startup. Với quy trình quản lý schema bằng script, đây là lựa chọn an toàn để dễ kiểm soát.
+- `contact-points` and `port` point to the CQL endpoint. When the app runs in the **same Docker Compose network**, the service name `cassandra` typically replaces `127.0.0.1`; inside a container, `localhost` refers to that container itself.
+- `local-datacenter` must match the DC reported by Cassandra, i.e., `dc1` in this example. This is essential for Java Driver routing.
+- `keyspace-name` must point to an **already created** keyspace; this property **does not create the keyspace automatically**.
+- `schema-action: NONE` prevents the application from creating, altering, or dropping tables at startup. When schemas are managed via scripts, this is the safe, controllable choice.
 
-Nếu dùng Spring Boot ở phiên bản khác, cần kiểm tra namespace thuộc tính Cassandra của chính phiên bản đó. Những snippet Spring Boot 2.x có thể dùng `spring.data.cassandra.*` thay vì `spring.cassandra.*`.
+If using another Spring Boot version, check the Cassandra property namespace for that exact version. Spring Boot 2.x snippets may use `spring.data.cassandra.*` instead of `spring.cassandra.*`.
 
-### Ánh xạ entity phải khớp với bảng CQL
+### Entity Mapping Must Match the CQL Table
 
-Ở bảng `events_by_tenant_month`, khóa gồm **hai partition key columns** và **hai clustering columns**. Một entity Spring Data dùng `@PrimaryKeyClass` và `@PrimaryKeyColumn` để mô tả khóa tổng hợp:
+In `events_by_tenant_month`, the key consists of **two partition key columns** and **two clustering columns**. A Spring Data entity uses `@PrimaryKeyClass` and `@PrimaryKeyColumn` to describe the composite key:
 
 ```java
 import java.io.Serializable;
@@ -425,18 +425,18 @@ public class EventKey implements Serializable {
         type = PrimaryKeyType.CLUSTERED, ordering = Ordering.ASCENDING)
     private UUID eventId;
 
-    // Bổ sung constructor, getters/setters, equals/hashCode
-    // theo yêu cầu của phiên bản Java/Spring Data trong dự án.
+    // Add constructors, getters/setters, and equals/hashCode
+    // as required by your project's Java and Spring Data version.
 }
 ```
 
-Class trên **minh họa cấu trúc khóa**, chưa là entity hoàn chỉnh. Trong dự án thực cần `@Table("events_by_tenant_month")`, trường `@PrimaryKey` kiểu `EventKey`, các field còn lại, constructor và phương thức truy cập cần thiết. Repository dùng đúng khóa, ví dụ `CassandraRepository<EventByTenantMonth, EventKey>`.
+The class above **illustrates the key structure**, and is not yet a complete entity. In a real project, you need `@Table("events_by_tenant_month")`, a `@PrimaryKey` field of type `EventKey`, the remaining fields, constructors, and accessors. The repository uses the exact key type, e.g., `CassandraRepository<EventByTenantMonth, EventKey>`.
 
-Đừng kỳ vọng Spring Data tự sửa bảng theo khóa Java nếu `schema-action: NONE`. Khi mapping không khớp schema, ứng dụng sẽ gặp lỗi khi ghi/đọc; đó là tín hiệu cần **đối chiếu DDL và code**.
+Do not expect Spring Data to modify the table to match Java keys when `schema-action: NONE`. When mappings mismatch the schema, the application will fail on reads/writes; that is a signal to **reconcile DDL and code**.
 
-### Dùng CassandraTemplate hoặc CqlSession cho query
+### Using CassandraTemplate or CqlSession for Queries
 
-`CassandraTemplate` hỗ trợ thao tác dữ liệu qua abstraction Spring Data; repository thuận tiện cho truy vấn rõ ràng. Khi muốn tự viết CQL hoặc kiểm tra metadata, có thể dùng `CqlSession` (Java Driver 4.x):
+`CassandraTemplate` supports data operations via the Spring Data abstraction; repositories are convenient for clear queries. When you want to write raw CQL or inspect metadata, you can use `CqlSession` (Java Driver 4.x):
 
 ```java
 import java.util.UUID;
@@ -468,101 +468,101 @@ public class EventQueryService {
 }
 ```
 
-Dùng prepared statement với đủ partition key giúp driver có thông tin định tuyến theo token, đồng thời tránh ghép các giá trị vào câu CQL bằng chuỗi. Với kết quả lớn hơn, dùng page size/paging state của driver và xem lại chiến lược bucket; `LIMIT 20` ở đây chỉ giới hạn tối đa số hàng query trả về.
+Using a prepared statement with the full partition key gives the driver token-routing information while avoiding string concatenation of values into CQL. For larger results, use the driver's page size/paging state and revisit your bucketing strategy; `LIMIT 20` here only caps the maximum rows returned by the query.
 
-**Chú ý:** `CqlSession`, repository và template được ứng dụng dùng sau khi schema tồn tại; chúng không thay thế công cụ quản lý migration. Mỗi ứng dụng không nên tự chạy lại tất cả DDL khi vừa khởi động nếu có nhiều instance triển khai cùng lúc.
+**Note:** `CqlSession`, repositories, and templates are used by the application after the schema exists; they do not replace migration tooling. Each application instance should not re-run all DDL at startup when multiple instances deploy concurrently.
 
-## 10. Khởi tạo khác migration như thế nào?
+## 10. How Does Initialization Differ from Migration?
 
-Một dự án chỉ có script `CREATE KEYSPACE IF NOT EXISTS` và `CREATE TABLE IF NOT EXISTS` chưa đủ cho vòng đời schema. Khi có dữ liệu và traffic thật, bạn sẽ cần thay đổi có phiên bản, có review, kiểm tra tương thích và kế hoạch phục hồi.
+A project with only `CREATE KEYSPACE IF NOT EXISTS` and `CREATE TABLE IF NOT EXISTS` scripts is not enough for the full schema lifecycle. Once real data and traffic exist, you need versioned changes, reviews, compatibility checks, and recovery plans.
 
-| Công việc | Ví dụ | Nguyên tắc |
+| Task | Example | Principle |
 | --- | --- | --- |
-| **Bootstrap** | Tạo keyspace/bảng trên môi trường mới. | Chạy một lần theo thứ tự; xác minh cấu trúc. |
-| **Seed dev** | Tạo vài dòng dữ liệu phục vụ kiểm thử. | Chỉ dùng ở môi trường học/dev; tránh động vào dữ liệu thật. |
-| **Migration cộng thêm** | Thêm cột thường, tạo bảng mới phục vụ query mới. | Xem xét tương thích với code cũ/mới; phát hành theo nhiều bước khi cần. |
-| **Migration có đổi đường đọc/ghi** | Chia partition mới, đổi primary key, thêm bảng theo truy vấn. | Thường phải tạo bảng mới, backfill dữ liệu, dual-write/đối soát rồi chuyển traffic. |
-| **Thay RF/topology** | Thêm DC hoặc thay số replica. | Nhóm vận hành chủ trì; không coi đây là ALTER KEYSPACE vô hại. |
-| **Thao tác phá hủy** | Xóa bảng, xóa cột/dữ liệu, đổi retention. | Có backup/restore đã kiểm chứng và quy trình phê duyệt cụ thể. |
+| **Bootstrap** | Create keyspaces/tables in a fresh environment. | Run once in order; verify structure. |
+| **Seed dev** | Insert a few sample rows for testing. | Only use in learning/dev environments; never touch real data. |
+| **Additive migration** | Add a regular column, create a new table for a new query. | Evaluate compatibility with old/new code; release in multiple steps when needed. |
+| **Access-path / key-changing migration** | Split partitions differently, change primary keys, add query-specific tables. | Typically requires creating a new table, backfilling data, dual-writing/reconciling, then cutting over traffic. |
+| **RF/topology change** | Add a DC or change replica counts. | Led by operations; do not treat as a harmless `ALTER KEYSPACE`. |
+| **Destructive operation** | Drop tables, drop columns/data, change retention. | Requires verified backups/restores and explicit approval workflows. |
 
-### Ví dụ migration thêm một cột
+### Example of an Additive Column Migration
 
-Giả sử version tiếp theo cần ghi nguồn phát sinh sự kiện. Có thể tạo một migration mới, ví dụ `005-add-source.cql`:
+Suppose the next version needs to record the event source. You can create a new migration, e.g., `005-add-source.cql`:
 
 ```sql
 ALTER TABLE app_training.events_by_tenant_month
 ADD source text;
 ```
 
-Khác với `CREATE ... IF NOT EXISTS`, **không được giả định** lệnh `ALTER TABLE ... ADD` này có thể chạy lại tùy ý trên schema đã cập nhật. Công cụ quản lý migration cần ghi nhận phiên bản đã áp dụng và từ chối chạy lại sai trạng thái; nếu chạy thủ công phải kiểm tra cột đã tồn tại hay chưa.
+Unlike `CREATE ... IF NOT EXISTS`, **never assume** this `ALTER TABLE ... ADD` statement can be re-run arbitrarily against an already updated schema. Your migration tool should track applied versions and refuse invalid re-runs; if running manually, verify whether the column already exists first.
 
-Với ứng dụng chạy nhiều instance, một chiến lược triển khai an toàn là:
+With multi-instance applications, a safe rollout strategy is:
 
-1. Tạo migration **tương thích ngược** với phiên bản ứng dụng đang chạy; kiểm tra schema được áp dụng đầy đủ.
-2. Triển khai code mới có thể chấp nhận dữ liệu cũ chưa có `source`.
-3. Backfill hoặc chuyển luồng ghi nếu nghiệp vụ yêu cầu.
-4. Chỉ xóa cấu trúc cũ sau khi code cũ không còn phụ thuộc và đã có phương án khôi phục.
+1. Create a migration **backward-compatible** with the currently running application version; verify the schema is fully applied.
+2. Deploy new code that handles historical rows lacking `source`.
+3. Backfill or update write paths if business logic requires it.
+4. Remove old structures only after old code no longer depends on them and a recovery plan exists.
 
-**Không thể thay primary key của bảng Cassandra bằng một ALTER TABLE đơn giản** để chuyển từ partition key cũ sang partition key mới. Cách phổ biến là tạo bảng mới theo query pattern mới, chuyển/đồng bộ dữ liệu và cập nhật code. Không dùng `BEGIN BATCH` như “transaction DDL” để bảo đảm toàn bộ migration tự rollback khi một câu lệnh lỗi.
+**You cannot change a Cassandra table's primary key with a simple `ALTER TABLE`** to switch from an old partition key to a new one. The standard practice is to create a new table for the new query pattern, migrate/sync data, and update code. Do not use `BEGIN BATCH` as a "DDL transaction" expecting an entire migration to auto-rollback if one statement fails.
 
-### Lưu phiên bản và kiểm tra drift
+### Version Tracking and Drift Detection
 
-Một quy trình thực tế thường cần:
+A practical workflow typically needs:
 
-- Đánh số và lưu tệp migration bất biến trong version control.
-- Chạy bằng pipeline/deploy job **duy nhất** có quyền DDL, không phải tất cả instance Spring Boot cùng chạy.
-- Ghi nhận version/checksum, thời điểm và người hoặc job triển khai bằng một công cụ/quy ước migration phù hợp Cassandra.
-- So sánh schema thực tế với DDL mong đợi; báo lỗi nếu `IF NOT EXISTS` che một định nghĩa không tương thích.
-- Tạo snapshot/backup phù hợp trước migration rủi ro và **thử restore**, thay vì tin rằng mọi thay đổi có thể rollback trực tiếp bằng DDL ngược.
+- Immutable, numbered migration files stored in version control.
+- Execution via a **single** pipeline/deploy job holding DDL privileges, rather than every Spring Boot instance running it.
+- Recording applied versions/checksums, timestamps, and executor identity using a Cassandra-aware migration tool or convention.
+- Comparing the actual schema against expected DDL; failing if `IF NOT EXISTS` masks an incompatible definition.
+- Taking snapshots/backups before risky migrations and **testing restores**, rather than assuming every change can be rolled back cleanly via reverse DDL.
 
-Cassandra **không có cơ chế rollback schema/data tự động** giống transaction DDL của một số hệ quản trị khác. Tách thay đổi thành bước nhỏ, có xác minh và kế hoạch phục hồi rõ ràng.
+Cassandra **does not have automatic schema/data rollback** like transactional DDL in some other DBMSs. Break changes into small steps with verification and explicit recovery plans.
 
-## 11. Những lỗi thường gặp
+## 11. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `cqlsh` báo `Connection refused` hoặc timeout | Cassandra chưa sẵn sàng, sai host/port hoặc Docker network. | Xem `docker compose ps`, log; chạy `SELECT data_center FROM system.local;` khi kết nối được. |
-| `CREATE KEYSPACE` thất bại vì thiếu quyền | Tài khoản không có quyền DDL. | Dùng tài khoản/deploy role được cấp quyền phù hợp; không mở quyền rộng cho runtime app. |
-| Keyspace tạo xong nhưng RF không đúng script | Keyspace đã tồn tại, `IF NOT EXISTS` bỏ qua định nghĩa mới; hoặc sai DC. | Xem `system_schema.keyspaces`, đối chiếu topology và lập migration/đổi RF có kiểm soát. |
-| Báo lỗi DC/replication | Tên DC trong map `replication` không khớp cluster hoặc cấu hình topology không phù hợp. | Xem `system.local` và trạng thái cluster; sửa cho khớp topology thực tế. |
-| `CREATE TABLE IF NOT EXISTS` chạy “thành công” nhưng entity lỗi | Bảng cũ đã có schema khác DDL mong đợi. | `DESCRIBE TABLE` và `system_schema.columns`; tạo migration chứ không dựa vào `IF NOT EXISTS`. |
-| `Unconfigured table`, `InvalidQueryException` | Chưa chạy script tạo bảng, trỏ sai keyspace hoặc query không hợp primary key. | Xem script order, keyspace/column metadata và query thực tế. |
-| Script thứ hai chạy trước script tạo keyspace | Thứ tự migration sai. | Chạy `001` rồi `002`, chỉ seed khi bảng tồn tại. |
-| `cqlsh -f` không thấy tệp | Tệp ở host nhưng `cqlsh` chạy **trong container** và chưa mount đường dẫn. | Dùng volume `./cql:/cql:ro` hoặc dùng `cqlsh` chạy từ host. |
-| Query theo `tenant_id` nhưng thiếu `bucket_yyyymm` | Composite partition key chưa đủ. | Truyền đủ khóa partition hoặc thiết kế thêm bảng cho truy vấn khác. |
-| Spring Boot startup lỗi keyspace hoặc DC | `keyspace-name` chưa tồn tại, local DC không khớp, hoặc sai endpoint. | Kiểm tra `system.local`, `DESCRIBE KEYSPACE` và cấu hình driver. |
-| Schema khác nhau giữa các node sau migration | DDL chưa lan truyền đầy đủ, node mất kết nối hoặc sự cố cluster. | Chờ/kiểm tra schema agreement; phối hợp vận hành Cassandra. |
-| Chạy script lại làm thay đổi dữ liệu thử nghiệm | Seed dùng upsert và ghi đè hàng cùng primary key. | Chỉ seed trên dev; version hóa và kiểm soát thao tác dữ liệu. |
+| `cqlsh` reports `Connection refused` or timeout | Cassandra not ready yet, wrong host/port, or Docker network issue. | Check `docker compose ps` and logs; run `SELECT data_center FROM system.local;` once reachable. |
+| `CREATE KEYSPACE` fails with unauthorized | Account lacks DDL privileges. | Use a provisioned deploy account/role; do not grant broad DDL rights to the runtime app. |
+| Keyspace created, but RF doesn't match script | Keyspace already existed, so `IF NOT EXISTS` ignored the new definition; or wrong DC. | Query `system_schema.keyspaces`, check topology, and plan a controlled RF change. |
+| DC/replication error | DC name in `replication` map mismatches cluster or topology is invalid. | Check `system.local` and cluster state; align with actual topology. |
+| `CREATE TABLE IF NOT EXISTS` "succeeds" but entity fails | Old table already had a different schema from expected DDL. | Run `DESCRIBE TABLE` and inspect `system_schema.columns`; create a migration instead of relying on `IF NOT EXISTS`. |
+| `Unconfigured table`, `InvalidQueryException` | Table creation script not run, wrong keyspace targeted, or query violates primary key rules. | Check script order, keyspace/column metadata, and actual query. |
+| Second script runs before keyspace creation script | Wrong migration order. | Run `001` then `002`, and only seed after tables exist. |
+| `cqlsh -f` cannot find file | File is on host while `cqlsh` runs **in container** without the path mounted. | Mount `./cql:/cql:ro` or run `cqlsh` from the host. |
+| Query by `tenant_id` without `bucket_yyyymm` | Incomplete composite partition key. | Provide the full partition key or design an additional table for the other query. |
+| Spring Boot fails on startup with keyspace or DC error | `keyspace-name` doesn't exist yet, local DC mismatches, or wrong endpoint. | Check `system.local`, `DESCRIBE KEYSPACE`, and driver configuration. |
+| Nodes disagree on schema after migration | DDL not fully propagated, unreachable node, or cluster issue. | Wait for/check schema agreement; coordinate with Cassandra operations. |
+| Re-running script alters test data | Seed uses upsert and overwrites rows sharing the same primary key. | Seed only in dev; version and control data operations. |
 
-### Tránh ba cách “chữa cháy” sai
+### Avoid Three Bad "Quick Fixes"
 
-- **Không bật `ALLOW FILTERING` để né lỗi mô hình dữ liệu** khi thiếu partition key; có thể gây truy vấn quét rộng khi số liệu tăng.
-- **Không tăng RF/CL tùy ý để sửa lỗi DDL**; RF cần đủ node phù hợp, CL liên quan số phản hồi đọc/ghi, không thay thế xác minh schema.
-- **Không để mọi instance ứng dụng tự chạy DDL khi startup** trong lúc rollout, đặc biệt nếu có nhiều bản ứng dụng cũ/mới cùng hoạt động.
+- **Do not enable `ALLOW FILTERING` to bypass data-model errors** when missing a partition key; it can cause wide scans as data grows.
+- **Do not increase RF/CL arbitrarily to fix DDL errors**; RF requires enough matching nodes, and CL controls read/write acknowledgments—neither replaces schema verification.
+- **Do not let every application instance run DDL on startup** during rollouts, especially when old and new application versions run side by side.
 
-## 12. Bài tập thực hành và checklist
+## 12. Hands-On Exercises and Checklist
 
-### Bài tập
+### Exercises
 
-1. Tạo keyspace `app_training` bằng `001-create-keyspace.cql`, xác nhận `replication` từ `system_schema.keyspaces`.
-2. Chạy `002-create-tables.cql`, xem lại `DESCRIBE TABLE` và các hàng `system_schema.columns`. Xác định đúng **hai partition-key columns** và thứ tự clustering.
-3. Seed hai sự kiện, chạy `004-verify.cql`. Giải thích vì sao sự kiện có `created_at` mới hơn được hiển thị trước.
-4. Chạy lại hai script `001` và `002` trên môi trường lab. Kiểm tra schema không thay đổi; giải thích vì sao điều đó **chưa chứng minh** hai script có thể nâng cấp schema cũ.
-5. Tạo một **lab riêng** có bảng đã tồn tại với cấu trúc khác, sau đó chạy `CREATE TABLE IF NOT EXISTS`. Quan sát cách script không tự đưa bảng về định nghĩa bạn mong muốn.
-6. Cấu hình Spring Data Cassandra với `schema-action: NONE`, thử repository hoặc `CqlSession` đọc theo `tenant_id` và `bucket_yyyymm`. Quan sát lỗi nếu keyspace hoặc table chưa được tạo.
-7. Lập kế hoạch cho thay đổi partition key: đề xuất bảng mới, cách backfill, đọc/ghi trong giai đoạn chuyển và tiêu chí xác minh trước khi tắt bảng cũ.
+1. Create the `app_training` keyspace using `001-create-keyspace.cql`, and verify `replication` from `system_schema.keyspaces`.
+2. Run `002-create-tables.cql`, then inspect `DESCRIBE TABLE` and the rows in `system_schema.columns`. Identify the **two partition-key columns** and clustering order accurately.
+3. Seed two events and run `004-verify.cql`. Explain why the event with the newer `created_at` appears first.
+4. Re-run scripts `001` and `002` in the lab environment. Verify the schema stays unchanged; explain why this **does not prove** these scripts can upgrade an older schema.
+5. Create a **separate lab** with an existing table of a different structure, then run `CREATE TABLE IF NOT EXISTS`. Observe how the script does not automatically convert the table to your desired definition.
+6. Configure Spring Data Cassandra with `schema-action: NONE`, and test a repository or `CqlSession` reading by `tenant_id` and `bucket_yyyymm`. Observe the error if the keyspace or table has not been created yet.
+7. Design a plan for changing the partition key: propose the new table, backfill strategy, read/write behavior during transition, and verification criteria before decommissioning the old table.
 
-### Checklist đưa vào dự án
+### Project Adoption Checklist
 
-- [ ] Môi trường CQL và tên DC đã được xác minh từ cluster, không suy đoán.
-- [ ] Keyspace dùng replication strategy, RF theo topology thực tế và yêu cầu chịu lỗi.
-- [ ] Bảng có primary key/clustering columns thiết kế theo **truy vấn cần phục vụ**.
-- [ ] Script bootstrap được lưu và review trong version control, chạy theo đúng thứ tự.
-- [ ] Có phân biệt bootstrap, seed dev và migration production.
-- [ ] Không coi `IF NOT EXISTS` là công cụ kiểm tra/migrate schema drift.
-- [ ] Đã kiểm tra schema metadata và schema agreement trước khi cho phép code mới sử dụng.
-- [ ] Spring Data Cassandra dùng đúng keyspace, local DC, entity mapping và `schema-action: NONE` khi schema do script quản lý.
-- [ ] Có kiểm tra paging, consistency level, partition size và hiệu năng query liên quan.
-- [ ] Migration có lịch sử phiên bản, backup/restore và phương án chuyển dữ liệu khi thay đổi primary key.
+- [ ] CQL environment and DC names verified directly from the cluster, not guessed.
+- [ ] Keyspace uses a replication strategy and RF matching real topology and fault-tolerance needs.
+- [ ] Tables have primary key/clustering columns designed around **the queries to serve**.
+- [ ] Bootstrap scripts are stored and reviewed in version control and executed in order.
+- [ ] Bootstrap, dev seeding, and production migrations are clearly separated.
+- [ ] `IF NOT EXISTS` is never treated as a schema-drift check or migration tool.
+- [ ] Schema metadata and schema agreement are verified before allowing new code to use the schema.
+- [ ] Spring Data Cassandra uses the right keyspace, local DC, entity mappings, and `schema-action: NONE` when scripts manage schemas.
+- [ ] Paging, consistency levels, partition sizes, and query performance have been tested.
+- [ ] Migrations have version history, tested backups/restores, and data migration plans when primary keys change.
 
-**Kết luận:** Tạo keyspace là bước **xác định replication theo topology Cassandra**; chạy tập lệnh CQL là cách **triển khai schema có thể tái lập và kiểm tra được**. Spring Data Cassandra giúp viết entity/repository/template trên schema đó, nhưng tính đúng đắn và hiệu năng vẫn bắt đầu từ partition key, mẫu truy vấn, CL và quy trình migration có kiểm soát.
+**Conclusion:** Creating a keyspace **defines replication matching the Cassandra topology**; running CQL scripts **deploys schemas reproducibly and verifiably**. Spring Data Cassandra lets you build entities, repositories, and templates on top of that schema, but correctness and performance still begin with partition keys, query patterns, CL, and controlled migration workflows.

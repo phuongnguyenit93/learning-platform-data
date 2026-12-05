@@ -1,47 +1,47 @@
-# Vì sao event cần version
+# Why Events Need Versioning
 
-Event là hợp đồng dữ liệu giữa module phát và các listener nhận sự kiện. Khi ứng dụng phát triển, payload thường thay đổi: thêm trường, đổi kiểu dữ liệu, đổi ý nghĩa nghiệp vụ hoặc tách một event thành nhiều event chuyên biệt. Nếu producer và consumer không triển khai cùng một thời điểm, hai phía có thể đọc và ghi những cấu trúc khác nhau. Version giúp nhận diện phiên bản hợp đồng, lựa chọn cách diễn giải payload và tiến hóa event có kiểm soát.
+An event is a data contract between the publishing module and the listening consumers. As an application evolves, payloads often change: adding fields, changing data types, changing business semantics, or splitting one event into multiple specialized events. If producers and consumers are not deployed at the same time, the two sides may read and write different structures. Versioning helps identify the contract version, choose how to interpret the payload, and evolve events in a controlled manner.
 
-Trong Spring Modulith, application events giúp các module giao tiếp qua hợp đồng rõ ràng, còn `@ApplicationModuleListener` và Event Publication Registry hỗ trợ giao nhận sau commit. Khi event được lưu trong publication registry, externalize qua broker, retry hoặc replay, payload cũ có thể còn tồn tại sau khi code producer đã thay đổi. Vì vậy, versioning cần được thiết kế từ lúc công bố event, không đợi đến khi consumer lỗi khi deserialize.
+In Spring Modulith, application events enable modules to communicate through explicit contracts, while `@ApplicationModuleListener` and the Event Publication Registry support post-commit delivery. When events are stored in the publication registry, externalized via a broker, retried, or replayed, old payloads can still exist after the producer code has changed. Therefore, versioning should be designed when publishing events, rather than waiting until consumers fail to deserialize them.
 
-## 1. Vì sao event cần version?
+## 1. Why Do Events Need Versioning?
 
-Một event có thể sống lâu hơn phiên bản code đã tạo ra nó. Consumer có thể được deploy muộn hơn producer; publication có thể nằm trong registry chờ retry; broker có thể giữ message theo retention; DLQ có thể được replay nhiều ngày sau. Nếu schema thay đổi mà không có chiến lược tương thích, các tình huống sau dễ xảy ra:
+An event can outlive the code version that created it. A consumer may be deployed later than the producer; a publication may remain in the registry waiting for retry; a broker may retain messages according to its retention policy; a DLQ may be replayed days later. If the schema changes without a compatibility strategy, the following situations can easily occur:
 
-- Consumer mới không đọc được payload cũ vì trường bắt buộc hoặc kiểu dữ liệu đã đổi.
-- Consumer cũ không hiểu trường mới hoặc giá trị enum mới.
-- Một trường giữ nguyên tên nhưng đổi ý nghĩa, khiến consumer vẫn deserialize được nhưng xử lý sai nghiệp vụ.
-- Retry một publication cũ sau deploy làm lỗi deserialize trước khi listener được gọi.
-- Replay message lịch sử tạo kết quả khác vì code mới diễn giải payload theo giả định mới.
-- Hai producer version cùng phát một event nhưng không thống nhất format hoặc semantics.
+- A new consumer cannot read old payloads because a required field or data type has changed.
+- An old consumer does not understand a new field or a new enum value.
+- A field keeps the same name but changes meaning, causing the consumer to still deserialize it but process the business logic incorrectly.
+- Retrying an old publication after a deploy causes a deserialization error before the listener is even invoked.
+- Replaying historical messages produces different results because new code interprets the payload under new assumptions.
+- Two producer versions publish the same event without agreeing on format or semantics.
 
-Version giúp consumer biết payload thuộc hợp đồng nào và chọn cách đọc phù hợp. Nó cũng giúp đội phát triển đặt quy tắc cho thay đổi tương thích, chuyển đổi dữ liệu và loại bỏ phiên bản cũ.
+Versioning helps consumers know which contract a payload belongs to and choose the appropriate way to read it. It also helps development teams establish rules for compatible changes, data transformations, and deprecating old versions.
 
-Version không tự làm cho event tương thích. Một trường `version: 2` không giải quyết được việc consumer không có code đọc version 2. Giá trị của version nằm ở quy trình tiến hóa schema, kiểm thử tương thích và kế hoạch rollout đi kèm.
+A version does not automatically make an event compatible. A `version: 2` field does not solve the problem if a consumer lacks the code to read version 2. The value of versioning lies in the schema evolution process, compatibility testing, and accompanying rollout plan.
 
-Không phải mọi application event nội bộ đều cần một trường version tường minh. Nếu toàn bộ module luôn được build và deploy cùng nhau, event chỉ tồn tại trong bộ nhớ và không có consumer độc lập, việc version hóa từng payload có thể tạo thêm chi phí không cần thiết. Version trở nên quan trọng khi contract được dùng bởi consumer triển khai độc lập, payload được lưu bền vững, event được externalize hoặc message có thể được retry/replay qua nhiều phiên bản ứng dụng.
+Not every internal application event needs an explicit version field. If all modules are always built and deployed together, events exist only in memory, and there are no independent consumers, versioning every payload may introduce unnecessary overhead. Versioning becomes important when a contract is used by independently deployed consumers, payloads are persisted durably, events are externalized, or messages can be retried/replayed across multiple application versions.
 
-## 2. Phân biệt các loại định danh và version
+## 2. Distinguishing Identifiers and Versions
 
-Không nên dùng một trường `version` cho nhiều mục đích. Event ID, aggregate version và schema version biểu diễn những khái niệm khác nhau.
+A single `version` field should not be overloaded for multiple purposes. Event ID, aggregate version, and schema version represent different concepts.
 
-| Trường | Trả lời câu hỏi | Ví dụ |
+| Field | Question Answered | Example |
 | --- | --- | --- |
-| `eventId` | Đây là lần phát sinh sự kiện nào? | UUID duy nhất, giữ nguyên qua retry/redelivery. |
-| `eventType` | Sự kiện thuộc loại nghiệp vụ nào? | `OrderConfirmed`. |
-| `schemaVersion` | Payload tuân theo cấu trúc hợp đồng nào? | `1`, `2`. |
-| `aggregateVersion` | Aggregate nguồn ở phiên bản trạng thái nào khi phát event? | `17`, `18`. |
-| `occurredAt` | Sự kiện xảy ra lúc nào? | Timestamp UTC. |
-| `correlationId` | Sự kiện thuộc luồng xử lý nào? | ID của request/workflow. |
-| `causationId` | Sự kiện được tạo ra bởi command/event nào? | ID của message gây ra sự kiện. |
+| `eventId` | Which event occurrence is this? | A unique UUID, preserved across retries/redeliveries. |
+| `eventType` | Which business type does this event belong to? | `OrderConfirmed`. |
+| `schemaVersion` | Which contract structure does the payload follow? | `1`, `2`. |
+| `aggregateVersion` | Which state version was the source aggregate at when emitting the event? | `17`, `18`. |
+| `occurredAt` | When did the event occur? | UTC timestamp. |
+| `correlationId` | Which processing flow does the event belong to? | Request/workflow ID. |
+| `causationId` | Which command/event caused this event? | ID of the message that triggered the event. |
 
-`schemaVersion` thay đổi khi cấu trúc hoặc cách diễn giải hợp đồng thay đổi. `aggregateVersion` thay đổi theo trạng thái aggregate và thường tăng khi aggregate được cập nhật. Một aggregate có thể phát nhiều event cùng schema version nhưng aggregate version khác nhau. Ngược lại, schema version có thể tăng dù aggregate chưa thay đổi.
+`schemaVersion` changes when the structure or interpretation of the contract changes. `aggregateVersion` changes with the aggregate state and typically increments when the aggregate is updated. An aggregate can emit multiple events with the same schema version but different aggregate versions. Conversely, the schema version can increase even when the aggregate has not changed.
 
-`eventId` phải ổn định qua retry và redelivery. Không tạo event ID mới chỉ vì chuyển payload sang schema mới trong lúc replay; nếu tạo một event nghiệp vụ mới, hãy cấp ID mới và liên kết `causationId` với event gốc.
+`eventId` must remain stable across retries and redeliveries. Do not generate a new event ID merely because a payload is transformed to a new schema during replay; if a new business event is created, assign a new ID and link `causationId` to the original event.
 
-## 3. Đặt version trong event contract
+## 3. Placing Version in the Event Contract
 
-Một event có thể mang version ngay trong payload:
+An event can carry its version directly in the payload:
 
 ```java
 public record OrderConfirmedV1(
@@ -57,7 +57,7 @@ public record OrderConfirmedV1(
 }
 ```
 
-Hoặc version có thể nằm trong envelope bao quanh payload:
+Or the version can live in an envelope wrapping the payload:
 
 ```java
 public record EventEnvelope<T>(
@@ -72,36 +72,36 @@ public record EventEnvelope<T>(
 ) {}
 ```
 
-Envelope tạo một vị trí thống nhất cho metadata dùng chung, trong khi payload chỉ chứa dữ liệu riêng của event type. Với broker, một số metadata có thể được đặt trong message header; cần thống nhất rõ version nằm ở header hay payload và bảo đảm serializer, adapter, consumer cùng đọc một quy ước.
+An envelope provides a consistent location for shared metadata, while the payload contains only data specific to the event type. With brokers, some metadata may be placed in message headers; it must be clearly agreed whether the version lives in the header or the payload, ensuring the serializer, adapter, and consumer all follow the same convention.
 
-Không nên lặp version ở nhiều vị trí mà không định nghĩa trường nào là nguồn có thẩm quyền. Nếu header ghi version 2 nhưng payload ghi version 1, consumer phải xử lý thế nào? Quy tắc nên được xác định ở contract và có test phát hiện mismatch.
+Avoid duplicating the version in multiple places without defining which field is authoritative. If the header says version 2 while the payload says version 1, how should the consumer handle it? The rule should be defined in the contract and backed by tests that detect mismatches.
 
-## 4. Khi nào cần tăng schema version?
+## 4. When Should You Increment the Schema Version?
 
-Không phải mọi thay đổi code đều cần tăng version. Version biểu diễn thay đổi hợp đồng, không phải phiên bản ứng dụng hoặc số lần build.
+Not every code change requires incrementing the version. A version represents a contract change, not an application version or build number.
 
-| Thay đổi | Thường tương thích? | Hướng xử lý |
+| Change | Usually Compatible? | Recommended Approach |
 | --- | --- | --- |
-| Thêm trường optional có default hợp lý | Thường tương thích với consumer cũ nếu serializer/consumer bỏ qua trường lạ. | Có thể giữ version nếu contract quy định rõ. |
-| Thêm trường bắt buộc không có default | Có thể phá consumer cũ hoặc dữ liệu cũ. | Tăng version hoặc triển khai giai đoạn chuyển tiếp có default. |
-| Xóa trường đang được consumer dùng | Breaking change. | Tăng version, migrate consumer rồi mới bỏ trường. |
-| Đổi tên trường | Thường breaking với consumer dựa trên tên cũ. | Thêm trường mới, hỗ trợ song song rồi loại bỏ trường cũ. |
-| Đổi kiểu dữ liệu | Có thể phá deserialize và semantics. | Dùng version mới hoặc biểu diễn tương thích rõ ràng. |
-| Thêm giá trị enum | Có thể phá consumer dùng enum strict. | Consumer phải có chính sách unknown value hoặc version mới. |
-| Đổi ý nghĩa nghiệp vụ nhưng giữ cấu trúc | Breaking về semantics dù deserialize thành công. | Tạo event type/version mới và mô tả khác biệt. |
-| Đổi tên class Java nhưng payload wire không đổi | Có thể không ảnh hưởng nếu event type wire độc lập với class name. | Kiểm tra serializer/type mapping trước khi đổi. |
+| Adding an optional field with a sensible default | Usually compatible with old consumers if the serializer/consumer ignores unknown fields. | Can keep the version if clearly specified by the contract. |
+| Adding a required field without a default | May break old consumers or old data. | Increment the version or roll out a transition phase with a default. |
+| Removing a field still used by consumers | Breaking change. | Increment the version, migrate consumers, then remove the field. |
+| Renaming a field | Usually breaking for consumers relying on the old name. | Add the new field, support both in parallel, then drop the old field. |
+| Changing a data type | Can break deserialization and semantics. | Use a new version or an explicitly compatible representation. |
+| Adding an enum value | May break consumers using strict enums. | Consumers must have an unknown-value policy or use a new version. |
+| Changing business meaning while keeping structure | Semantically breaking even if deserialization succeeds. | Create a new event type/version and document the difference. |
+| Renaming a Java class while keeping wire payload unchanged | May have no impact if the wire event type is independent of the class name. | Check the serializer/type mapping before renaming. |
 
-Quyết định tăng version cần dựa trên contract được công bố cho consumer. Đừng tăng version chỉ vì thêm một field nội bộ không xuất hiện trong payload; cũng đừng giữ version khi ý nghĩa nghiệp vụ đã thay đổi đáng kể.
+The decision to increment a version should be based on the contract published to consumers. Do not increment the version just for adding an internal field that does not appear in the payload; likewise, do not keep the same version when business semantics have changed significantly.
 
-## 5. Backward compatibility và forward compatibility
+## 5. Backward Compatibility and Forward Compatibility
 
-Tương thích cần được xem xét theo hướng deploy và replay:
+Compatibility should be evaluated along both deployment and replay directions:
 
-- **Backward compatibility:** consumer mới đọc được payload do producer cũ phát.
-- **Forward compatibility:** consumer cũ có thể tiếp tục đọc payload do producer mới phát, thường bằng cách bỏ qua field chưa biết hoặc có quy tắc xử lý giá trị mới.
-- **Full compatibility:** cả consumer cũ với producer mới và consumer mới với producer cũ đều hoạt động trong phạm vi contract đã định.
+- **Backward compatibility:** a new consumer can read payloads emitted by an old producer.
+- **Forward compatibility:** an old consumer can continue reading payloads emitted by a new producer, typically by ignoring unknown fields or having rules to handle new values.
+- **Full compatibility:** both old consumers with new producers and new consumers with old producers work within the defined contract scope.
 
-Ví dụ thêm trường `deliveryNote` optional:
+Example of adding an optional `deliveryNote` field:
 
 ```json
 {
@@ -116,41 +116,41 @@ Ví dụ thêm trường `deliveryNote` optional:
 }
 ```
 
-Nếu consumer cũ bỏ qua field không biết và consumer mới chấp nhận field bị thiếu, thay đổi có thể tương thích hai chiều. Nhưng điều đó phụ thuộc serializer, schema format và chính sách validation; không được giả định mọi consumer đều tolerant.
+If old consumers ignore unknown fields and new consumers accept missing fields, the change can be two-way compatible. However, this depends on the serializer, schema format, and validation policy; never assume every consumer is tolerant.
 
-Đối với enum, consumer nên có chiến lược xử lý giá trị chưa biết. Ví dụ, không nên để một giá trị mới làm toàn bộ listener crash nếu có thể đưa message vào trạng thái `UNSUPPORTED_VALUE` và cảnh báo. Tuy nhiên, không được tự ánh xạ giá trị lạ sang một trạng thái nghiệp vụ sai.
+For enums, consumers should have a strategy for handling unknown values. For example, a new value should not crash the entire listener if the message can be routed to an `UNSUPPORTED_VALUE` state and trigger an alert. However, an unknown value must never be silently mapped to an incorrect business state.
 
-## 6. Version cấu trúc và version semantics
+## 6. Structural Versioning and Semantic Versioning
 
-Một payload có thể giữ nguyên JSON shape nhưng thay đổi ý nghĩa. Ví dụ, `totalAmount` trước đây là tổng sau giảm giá, sau đó được đổi thành tổng trước giảm giá. Consumer vẫn đọc được số decimal nhưng tính toán sai.
+A payload can keep the exact same JSON shape while changing its meaning. For example, `totalAmount` previously meant the total after discount, and was later changed to the total before discount. Consumers still read a decimal number, yet compute the wrong result.
 
-Thay đổi semantics cần được xem như thay đổi contract. Có thể:
+A change in semantics must be treated as a contract change. Options include:
 
-- tạo event type mới như `OrderConfirmedV2`;
-- tăng `schemaVersion` và mô tả rõ cách diễn giải mới;
-- thêm field mới có tên thể hiện ý nghĩa mới, giữ field cũ trong giai đoạn chuyển tiếp;
-- chuyển đổi sang một canonical internal model trước khi consumer xử lý.
+- creating a new event type such as `OrderConfirmedV2`;
+- incrementing `schemaVersion` and clearly documenting the new interpretation;
+- adding a new field whose name reflects the new meaning while keeping the old field during the transition phase;
+- transforming into a canonical internal model before consumer processing.
 
-Không đổi ý nghĩa của field đang tồn tại mà không đổi version hoặc công bố migration. Một contract tốt mô tả không chỉ kiểu dữ liệu mà cả đơn vị, timezone, currency, nullability, semantics và quy tắc nghiệp vụ.
+Never change the meaning of an existing field without changing the version or announcing a migration. A good contract specifies not only data types, but also units, timezones, currencies, nullability, semantics, and business rules.
 
-## 7. Chiến lược đặt tên version
+## 7. Version Naming Strategies
 
-Có hai chiến lược phổ biến:
+There are two common strategies:
 
-| Chiến lược | Ví dụ | Ưu điểm | Đánh đổi |
+| Strategy | Example | Pros | Trade-offs |
 | --- | --- | --- | --- |
-| Version trong metadata | `eventType=OrderConfirmed`, `schemaVersion=2` | Giữ event type ổn định, version là metadata rõ ràng. | Consumer cần dispatch theo type và version. |
-| Version trong event type | `OrderConfirmedV2` | Dễ phân biệt contract breaking ở code và routing. | Tạo nhiều type; cần quản lý vòng đời và mapping. |
+| Version in metadata | `eventType=OrderConfirmed`, `schemaVersion=2` | Keeps event type stable; version is explicit metadata. | Consumers must dispatch by both type and version. |
+| Version in event type | `OrderConfirmedV2` | Easy to distinguish breaking contracts in code and routing. | Creates multiple types; requires lifecycle and mapping management. |
 
-Có thể kết hợp hai cách, nhưng phải tránh version mâu thuẫn. Với application event nội bộ, record/class Java có thể được version hóa bằng type riêng. Với externalized message, nên có wire event type và schema version độc lập với tên class Java để refactor package/class không làm thay đổi contract ngoài ý muốn.
+Both approaches can be combined, but conflicting versions must be avoided. For internal application events, Java records/classes can be versioned as separate types. For externalized messages, the wire event type and schema version should be independent of Java class names so package/class refactoring does not inadvertently alter the contract.
 
-Tên event nên mô tả sự kiện nghiệp vụ đã xảy ra. Hậu tố version là thông tin contract; không thay thế tên nghiệp vụ hoặc biến event thành command.
+Event names should describe the business event that occurred. A version suffix is contract information; it should not replace the business name or turn an event into a command.
 
-## 8. Consumer dispatch theo version
+## 8. Consumer Dispatch by Version
 
-Consumer cần chọn cách deserialize và xử lý dựa trên event type/schema version. Không nên deserialize mọi payload vào class mới nhất rồi giả định các trường cũ luôn có đầy đủ.
+Consumers need to choose how to deserialize and process events based on event type/schema version. Do not deserialize every payload into the latest class and assume old fields are always populated.
 
-Ví dụ dispatcher đơn giản:
+Simple dispatcher example:
 
 ```java
 public OrderConfirmed toCanonical(EventEnvelope<JsonNode> envelope) {
@@ -164,13 +164,13 @@ public OrderConfirmed toCanonical(EventEnvelope<JsonNode> envelope) {
 }
 ```
 
-`OrderConfirmed` ở đây là canonical model nội bộ mà business handler sử dụng. Mapper chuyển từng schema wire sang cùng một mô hình để phần nghiệp vụ không phải chứa điều kiện version ở mọi nơi.
+`OrderConfirmed` here is the internal canonical model used by business handlers. Mappers convert each wire schema into the same model so business logic does not need version conditionals scattered everywhere.
 
-Nếu gặp version không hỗ trợ, consumer cần quyết định rõ: từ chối và đưa vào DLQ/quarantine, chờ deploy consumer mới, hoặc dùng một compatibility adapter đã được kiểm chứng. Không âm thầm bỏ event quan trọng hoặc diễn giải payload theo version gần nhất.
+When encountering an unsupported version, the consumer needs a clear decision: reject and send to DLQ/quarantine, wait for a new consumer deployment, or use a verified compatibility adapter. Never silently drop an important event or interpret a payload using the nearest version.
 
-## 9. Upcasting và chuyển đổi event cũ
+## 9. Upcasting and Transforming Old Events
 
-Upcasting là chuyển payload phiên bản cũ sang mô hình mới hơn khi đọc, thường qua một chuỗi hàm chuyển đổi có thể kiểm thử. Ví dụ, V1 lưu `customerName`, còn V2 dùng `customerReference`:
+Upcasting is the transformation of older payload versions into a newer model at read time, typically through a testable chain of conversion functions. For example, V1 stores `customerName`, whereas V2 uses `customerReference`:
 
 ```java
 public OrderConfirmedV2 upcast(OrderConfirmedV1 oldEvent) {
@@ -185,42 +185,42 @@ public OrderConfirmedV2 upcast(OrderConfirmedV1 oldEvent) {
 }
 ```
 
-Đây là ví dụ minh họa; việc ánh xạ tên sang customer reference chỉ hợp lệ nếu có nguồn dữ liệu xác định duy nhất. Không suy đoán ID từ dữ liệu không đủ căn cứ.
+This is an illustrative example; mapping a name to a customer reference is only valid if there is a uniquely deterministic data source. Never guess IDs from insufficient data.
 
-Upcaster cần có các đặc tính:
+An upcaster should have the following properties:
 
-- Có đầu vào và đầu ra version rõ ràng.
-- Không sửa message gốc nếu hệ thống cần giữ bằng chứng lịch sử.
-- Có thể chạy lặp cho cùng payload và cho cùng kết quả.
-- Có test cho dữ liệu cũ, dữ liệu thiếu field và giá trị biên.
-- Có chính sách khi không thể chuyển đổi, ví dụ quarantine và yêu cầu can thiệp.
-- Có thể xâu chuỗi `V1 -> V2 -> V3` hoặc chuyển trực tiếp sang canonical model.
+- Explicit input and output versions.
+- Does not mutate the original message if the system needs to preserve historical evidence.
+- Repeatable on the same payload, producing the same result.
+- Tested against legacy data, missing fields, and edge cases.
+- Clear policy when transformation is not possible, such as quarantining and requiring manual intervention.
+- Can be chained as `V1 -> V2 -> V3` or mapped directly to a canonical model.
 
-Không phải mọi ứng dụng đều cần event store hay upcaster framework. Nếu publication registry chỉ lưu trạng thái giao event ngắn hạn, có thể chỉ cần serializer tương thích trong khoảng retry window. Nếu broker giữ message lâu hoặc hệ thống hỗ trợ replay lịch sử, chiến lược đọc schema cũ trở nên quan trọng hơn.
+Not every application needs an event store or an upcaster framework. If the publication registry only stores short-lived delivery state, compatible serializers within the retry window may be sufficient. If a broker retains messages for a long time or the system supports historical replay, a strategy for reading old schemas becomes much more important.
 
-## 10. Rollout producer và consumer không đồng thời
+## 10. Non-Simultaneous Producer and Consumer Rollouts
 
-Producer và consumer thường được deploy độc lập. Một rollout an toàn cần bảo đảm consumer có thể đọc cả payload cũ và mới trong khoảng chuyển tiếp.
+Producers and consumers are often deployed independently. A safe rollout must ensure consumers can read both old and new payloads during the transition period.
 
-Một trình tự triển khai thường dùng:
+A typical deployment sequence:
 
-1. **Mở rộng consumer trước:** triển khai consumer đọc được cả V1 và V2, nhưng vẫn xử lý V1 như hiện tại.
-2. **Mở rộng contract:** thêm field hoặc schema V2 theo cách tương thích, chưa loại bỏ field cũ.
-3. **Chuyển producer:** bắt đầu phát V2 hoặc phát song song theo migration plan đã xác định.
-4. **Quan sát:** đo tỷ lệ V1/V2, lỗi deserialize, DLQ và kết quả xử lý.
-5. **Chuyển consumer hoàn toàn:** xác nhận mọi consumer cần thiết đã đọc V2.
-6. **Thu hẹp contract:** ngừng phát V1 sau khi retry/replay window và consumer cũ đã được xử lý.
-7. **Loại bỏ code cũ:** chỉ xóa V1 mapper/schema khi không còn message V1 cần đọc và đã có kế hoạch rollback.
+1. **Expand the consumer first:** deploy consumers capable of reading both V1 and V2, while still processing V1 as before.
+2. **Expand the contract:** add the new field or V2 schema in a compatible way without removing old fields yet.
+3. **Switch the producer:** start emitting V2 or emit in parallel according to a defined migration plan.
+4. **Observe:** monitor V1/V2 ratios, deserialization errors, DLQ counts, and processing outcomes.
+5. **Fully switch consumers:** confirm that all required consumers are reading V2.
+6. **Contract the schema:** stop emitting V1 after the retry/replay window and legacy consumers have been addressed.
+7. **Remove legacy code:** delete V1 mappers/schemas only when no V1 messages remain to be read and a rollback plan is in place.
 
-Đây thường được gọi là expand-and-contract. Trong giai đoạn expand, producer và consumer chấp nhận cả cấu trúc cũ/mới. Trong giai đoạn contract, phiên bản cũ được loại bỏ sau khi đã xác minh không còn phụ thuộc.
+This is commonly known as expand-and-contract. During the expand phase, producers and consumers accept both old and new structures. During the contract phase, the old version is removed after verifying there are no remaining dependencies.
 
-Không dual-publish hai event type cho cùng một hành động nếu consumer không có idempotency hoặc quy tắc dedup rõ ràng; điều đó có thể tạo side effect hai lần. Nếu cần phát cả V1 và V2, phải xác định chúng là hai biểu diễn của cùng một event, giữ chung event ID/correlation và bảo đảm consumer không xử lý cả hai như hai sự kiện nghiệp vụ độc lập.
+Do not dual-publish two event types for the same action if consumers lack clear idempotency or deduplication rules; doing so can trigger duplicate side effects. If both V1 and V2 must be emitted, define them as two representations of the same event, keep the same event ID/correlation, and ensure consumers do not process both as two independent business events.
 
-## 11. Versioning với Spring Modulith
+## 11. Versioning with Spring Modulith
 
-Spring Modulith tổ chức application events giữa các module trong cùng ứng dụng. Event contract nên nằm ở API package được công bố cho consumer; module nhận không nên phụ thuộc vào package nội bộ của module nguồn.
+Spring Modulith organizes application events between modules within the same application. Event contracts should reside in an API package published for consumers; receiving modules should not depend on internal packages of the source module.
 
-Với event nội bộ, có thể dùng record riêng cho từng schema version hoặc một envelope có version. Ví dụ:
+For internal events, you can use separate records per schema version or a versioned envelope. For example:
 
 ```java
 public record OrderConfirmedV2(
@@ -234,17 +234,17 @@ public record OrderConfirmedV2(
 ) {}
 ```
 
-Nếu dùng class Java làm contract nội bộ, thay đổi tên package/class có thể ảnh hưởng serializer hoặc persistence adapter nếu chúng lưu type metadata. Cần kiểm tra cách event được serialize trong cấu hình thực tế và giữ khả năng đọc publication cũ trong thời gian chúng còn có thể được retry.
+If Java classes are used as internal contracts, changing package or class names can affect serializers or persistence adapters if they store type metadata. Inspect how events are serialized in your actual configuration and maintain the ability to read old publications for as long as they might still be retried.
 
-`@ApplicationModuleListener` nhận event theo type mà Spring đăng ký. Nếu chuyển từ `OrderConfirmedV1` sang `OrderConfirmedV2`, có thể cần listener cho cả hai type trong giai đoạn chuyển tiếp hoặc một adapter chuyển V1 sang canonical model. Đừng giả định listener nhận class mới sẽ tự động nhận record cũ có cấu trúc khác.
+`@ApplicationModuleListener` receives events according to the types registered with Spring. When migrating from `OrderConfirmedV1` to `OrderConfirmedV2`, you may need listeners for both types during the transition period or an adapter translating V1 into a canonical model. Do not assume a listener accepting the new class will automatically receive old records with a different structure.
 
-Event Publication Registry theo dõi publication đến transactional listener và có thể giữ dữ liệu event qua persistence adapter. Registry không phải event store lâu dài, nhưng publication incomplete có thể sống qua một lần deploy. Vì vậy, code mới cần đọc được event cũ còn tồn tại trong retry window hoặc có quy trình xử lý/quarantine an toàn trước khi xóa class/serializer cũ.
+The Event Publication Registry tracks publications to transactional listeners and may persist event data via a persistence adapter. The registry is not a long-term event store, yet incomplete publications can survive across deployments. Therefore, new code must be able to read old events still within the retry window or have a safe handling/quarantine procedure before removing legacy classes or serializers.
 
-## 12. Versioning khi externalize qua broker
+## 12. Versioning When Externalizing via a Broker
 
-Khi event được externalize, wire format trở thành hợp đồng giữa các process hoặc tổ chức khác nhau. Không nên để tên class Java, package hoặc chi tiết persistence nội bộ quyết định schema bên ngoài.
+When events are externalized, the wire format becomes a contract between separate processes or organizations. Do not let Java class names, packages, or internal persistence details dictate the external schema.
 
-Một message envelope có thể gồm:
+A message envelope might look like:
 
 ```json
 {
@@ -263,103 +263,103 @@ Một message envelope có thể gồm:
 }
 ```
 
-Consumer ngoài cần biết schema registry hoặc contract repository nào là nguồn chuẩn, quy tắc tương thích được chọn, cách xử lý version chưa hỗ trợ và thời gian lưu schema cũ. Nếu dùng Avro, Protobuf hoặc JSON Schema, áp dụng compatibility mode tương ứng của công cụ; không suy ra tương thích chỉ từ việc field mới có vẻ optional.
+External consumers need to know which schema registry or contract repository is the source of truth, which compatibility rules are selected, how unsupported versions are handled, and how long old schemas are retained. If using Avro, Protobuf, or JSON Schema, apply the corresponding compatibility mode of the tool; do not infer compatibility merely because a new field looks optional.
 
-Với Kafka hoặc RabbitMQ, broker thường lưu message bytes và metadata; nó không tự chuyển đổi schema cho consumer. Serializer/deserializer, schema registry và consumer adapter chịu trách nhiệm đọc đúng version. Externalization adapter của Spring Modulith cần được kiểm thử cùng wire contract thực tế.
+With Kafka or RabbitMQ, the broker typically stores message bytes and metadata; it does not automatically transform schemas for consumers. Serializers/deserializers, schema registries, and consumer adapters are responsible for reading the right version. Spring Modulith externalization adapters should be tested against the actual wire contract.
 
-## 13. Retention, retry và replay
+## 13. Retention, Retry, and Replay
 
-Version cũ cần được hỗ trợ ít nhất trong khoảng thời gian message có thể quay lại hệ thống:
+Old versions must be supported at least for as long as a message can re-enter the system:
 
-- Publication incomplete trong Event Publication Registry.
-- Retry queue hoặc delayed retry.
+- Incomplete publications in the Event Publication Registry.
+- Retry queues or delayed retries.
 - Broker topic retention.
-- Dead-letter queue.
-- Backup/export hoặc kho lưu message.
-- Quy trình replay thủ công hoặc rebuild projection.
+- Dead-letter queues.
+- Backups/exports or message archives.
+- Manual replay procedures or projection rebuilds.
 
-Trước khi xóa mapper V1, hãy xác định không còn message V1 trong các nơi trên hoặc có cách chuyển đổi đã được kiểm thử. Nếu DLQ giữ message 30 ngày, consumer có thể nhận lại V1 sau 30 ngày dù producer đã chỉ phát V2 từ lâu.
+Before removing a V1 mapper, confirm that no V1 messages remain in any of the places above or that a tested transformation path exists. If a DLQ retains messages for 30 days, a consumer might receive V1 again 30 days later even if the producer has long been emitting only V2.
 
-Khi replay, giữ nguyên `eventId` và `schemaVersion` của payload gốc nếu đang phát lại cùng sự kiện. Nếu chuyển payload sang canonical representation, ghi rõ version nguồn và version đích trong log/trace; không sửa lịch sử message gốc một cách âm thầm.
+When replaying, preserve the original `eventId` and `schemaVersion` of the payload if re-emitting the same event. If converting payloads to a canonical representation, log/trace both the source version and target version; never silently alter original message history.
 
-Event Publication Registry không nên được dùng làm nguồn lịch sử đầy đủ để replay mọi event. Nó theo dõi trạng thái publication; khả năng replay phải dựa vào broker retention, event store hoặc nguồn snapshot/history được thiết kế riêng.
+The Event Publication Registry should not be used as the complete historical source to replay all events. It tracks publication status; replay capability should rely on broker retention, an event store, or a purpose-built snapshot/history source.
 
-## 14. Schema registry và contract test
+## 14. Schema Registry and Contract Tests
 
-Với nhiều producer/consumer, schema registry hoặc contract repository giúp công bố schema có version và kiểm tra compatibility trước deploy. Quy trình có thể gồm:
+With multiple producers/consumers, a schema registry or contract repository helps publish versioned schemas and verify compatibility before deployment. A workflow can include:
 
-1. Producer đề xuất schema mới.
-2. Công cụ kiểm tra schema mới với các version đã đăng ký theo compatibility mode.
-3. Consumer contract test xác nhận có thể deserialize và diễn giải payload.
-4. Producer test xác nhận payload thực tế khớp schema đã công bố.
-5. CI từ chối thay đổi breaking nếu chưa có migration/version mới.
+1. The producer proposes a new schema.
+2. Tooling checks the new schema against registered versions according to the compatibility mode.
+3. Consumer contract tests verify it can deserialize and interpret the payload.
+4. Producer tests verify the actual payload matches the published schema.
+5. CI rejects breaking changes if no migration/new version is provided.
 
-Contract test nên kiểm tra cả cấu trúc lẫn semantics. Ví dụ, `totalAmount` cần xác định currency, scale, rounding và có bao gồm thuế/giảm giá hay không. Một schema hợp lệ về kiểu `number` vẫn có thể sai nghiệp vụ nếu producer và consumer hiểu đơn vị khác nhau.
+Contract tests should verify both structure and semantics. For example, `totalAmount` needs to specify currency, scale, rounding, and whether taxes/discounts are included. A schema valid for type `number` can still be wrong in business terms if producer and consumer assume different units.
 
-## 15. Kiểm thử tiến hóa event
+## 15. Testing Event Evolution
 
-Một bộ test versioning nên bao gồm:
+A versioning test suite should include:
 
-1. Consumer mới đọc được payload V1 còn tồn tại.
-2. Consumer mới đọc được payload V2.
-3. Consumer cũ xử lý payload mới theo chính sách forward compatibility nếu hệ thống cam kết điều đó.
-4. Field optional bị thiếu được gán default đúng.
-5. Giá trị enum chưa biết được xử lý có chủ đích, không làm sai trạng thái nghiệp vụ.
-6. Version không hỗ trợ được quarantine/DLQ và cảnh báo.
-7. Upcaster V1 sang canonical model tạo kết quả ổn định.
-8. Cùng event ID qua retry/replay không tạo side effect trùng.
-9. Producer V1 và V2 cùng hoạt động trong giai đoạn rollout mà không làm consumer xử lý hai lần.
-10. Publication cũ trong registry vẫn được deserialize hoặc được xử lý theo quy trình phục hồi đã định.
-11. Serializer và externalization adapter tạo wire payload đúng schema version.
-12. Contract test phát hiện thay đổi semantics dù JSON shape không đổi.
+1. New consumer reading surviving V1 payloads.
+2. New consumer reading V2 payloads.
+3. Old consumer handling new payloads according to the forward compatibility policy if the system commits to it.
+4. Missing optional fields receiving the right defaults.
+5. Unknown enum values being handled intentionally without corrupting business state.
+6. Unsupported versions being quarantined/sent to DLQ and triggering alerts.
+7. V1-to-canonical-model upcaster producing consistent results.
+8. Same event ID across retries/replays not creating duplicate side effects.
+9. V1 and V2 producers operating concurrently during rollout without causing consumers to process twice.
+10. Old publications in the registry still being deserialized or handled according to a defined recovery process.
+11. Serializers and externalization adapters producing wire payloads matching the right schema version.
+12. Contract tests detecting semantic changes even when JSON shape is unchanged.
 
-Lưu payload mẫu đại diện cho từng version trong test fixture hoặc contract test resources của dự án. Fixture nên là dữ liệu đã được phê duyệt, không chứa thông tin cá nhân hoặc bí mật thật.
+Store representative sample payloads for each version in test fixtures or contract test resources of the project. Fixtures should be approved data containing no real personal information or secrets.
 
-## 16. Quan sát version trong production
+## 16. Observing Versions in Production
 
-Metric và log giúp phát hiện consumer đang nhận version nào và version cũ còn tồn tại bao lâu.
+Metrics and logs help detect which versions consumers are receiving and how long old versions remain in circulation.
 
-Metric có cardinality thấp có thể dùng:
+Low-cardinality metrics to use:
 
-- số message theo `event_type` và `schema_version`;
-- số lỗi deserialize theo version;
-- số event bị quarantine do unsupported version;
-- độ trễ xử lý theo version;
-- số publication incomplete có event type/version tương ứng nếu registry/API cung cấp đủ metadata.
+- message count by `event_type` and `schema_version`;
+- deserialization error count by version;
+- events quarantined due to unsupported version;
+- processing latency by version;
+- incomplete publication count for the corresponding event type/version if the registry/API provides sufficient metadata.
 
-Không đưa `event_id`, aggregate ID hoặc customer ID làm metric label. Các định danh này phù hợp với log/trace có kiểm soát để điều tra một message cụ thể.
+Do not put `event_id`, aggregate ID, or customer ID into metric labels. These identifiers belong in controlled logs/traces for investigating a specific message.
 
-Log nên ghi event type, schema version, event ID, aggregate version, consumer name và correlation ID. Khi chuyển đổi V1 sang canonical model, ghi cả source version và target model version. Không log toàn bộ payload nếu chứa dữ liệu nhạy cảm.
+Logs should record event type, schema version, event ID, aggregate version, consumer name, and correlation ID. When converting V1 to a canonical model, log both source version and target model version. Do not log full payloads if they contain sensitive data.
 
-Một dashboard hữu ích cho thấy tỷ lệ V1/V2 theo thời gian, consumer nào còn nhận V1, lỗi deserialize và số message V1 còn trong retry/DLQ. Dữ liệu này giúp xác định thời điểm an toàn để loại bỏ code cũ.
+A useful dashboard shows the V1/V2 ratio over time, which consumers still receive V1, deserialization errors, and the number of V1 messages remaining in retry/DLQ. This data helps determine when it is safe to remove legacy code.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Dùng app version làm event schema version | Consumer không biết payload thực sự theo cấu trúc nào. | Version hóa contract độc lập với release/build. |
-| Gộp schema version và aggregate version | Consumer nhầm thay đổi dữ liệu với thay đổi cấu trúc. | Dùng hai trường riêng và định nghĩa rõ. |
-| Đổi ý nghĩa field mà không tăng version | Deserialize thành công nhưng logic sai. | Xem semantics là một phần của contract. |
-| Xóa field ngay sau khi producer ngừng phát | Consumer cũ hoặc message replay không đọc được. | Expand-and-contract và chờ hết retention/retry window. |
-| Giả định consumer bỏ qua field lạ | Consumer strict có thể lỗi deserialize. | Contract test trên serializer/consumer thực tế. |
-| Không xử lý enum mới | Listener crash khi gặp giá trị chưa biết. | Có chính sách unknown value rõ ràng. |
-| Tạo event ID mới khi retry | Inbox/idempotency không nhận ra cùng event. | Giữ event ID qua retry/redelivery. |
-| Dùng registry làm event store | Không thể replay lịch sử đầy đủ và đúng semantics. | Dùng nguồn history/event store được thiết kế riêng. |
-| Refactor class Java làm thay đổi wire type | Consumer hoặc publication cũ không deserialize được. | Tách wire contract khỏi tên class và kiểm thử serialization. |
+| Using app version as event schema version | Consumers do not know which structure the payload actually follows. | Version contracts independently of releases/builds. |
+| Merging schema version and aggregate version | Consumers confuse data changes with structural changes. | Use two separate fields and define them clearly. |
+| Changing field meaning without incrementing version | Deserialization succeeds but logic is wrong. | Treat semantics as part of the contract. |
+| Deleting a field right after the producer stops emitting it | Old consumers or replayed messages cannot read it. | Use expand-and-contract and wait out the retention/retry window. |
+| Assuming consumers ignore unknown fields | Strict consumers may fail deserialization. | Run contract tests against actual serializers/consumers. |
+| Not handling new enum values | Listener crashes upon encountering an unknown value. | Define an explicit unknown-value policy. |
+| Generating a new event ID on retry | Inbox/idempotency fails to recognize the same event. | Preserve event ID across retries/redeliveries. |
+| Using the registry as an event store | Cannot replay full history with accurate semantics. | Use a dedicated history/event store source. |
+| Refactoring Java classes causing wire type changes | Consumers or old publications fail to deserialize. | Decouple wire contracts from class names and test serialization. |
 
-## 18. Checklist trước khi thay đổi event schema
+## 18. Checklist Before Changing an Event Schema
 
-- [ ] Đã xác định thay đổi cấu trúc hay thay đổi semantics.
-- [ ] `schemaVersion` được phân biệt với `eventId` và `aggregateVersion`.
-- [ ] Contract mô tả field, kiểu, nullability, đơn vị và ý nghĩa nghiệp vụ.
-- [ ] Đã đánh giá backward/forward compatibility với mọi consumer liên quan.
-- [ ] Có quy tắc cho field mới, field bị xóa và enum chưa biết.
-- [ ] Consumer có thể dispatch version hoặc upcast về canonical model.
-- [ ] Rollout producer/consumer theo expand-and-contract.
-- [ ] Không dual-publish gây side effect trùng.
-- [ ] Retry, registry, broker retention và DLQ còn đọc được version cũ.
-- [ ] Externalized wire format không phụ thuộc ngoài ý muốn vào class/package Java.
-- [ ] Có contract test và payload fixture cho từng version.
-- [ ] Có metric/log để biết version nào còn được sử dụng trước khi loại bỏ.
+- [ ] Identified whether the change is structural or semantic.
+- [ ] `schemaVersion` is distinguished from `eventId` and `aggregateVersion`.
+- [ ] Contract describes fields, types, nullability, units, and business meaning.
+- [ ] Evaluated backward/forward compatibility with all relevant consumers.
+- [ ] Rules exist for new fields, removed fields, and unknown enum values.
+- [ ] Consumers can dispatch by version or upcast to a canonical model.
+- [ ] Producer/consumer rollout follows expand-and-contract.
+- [ ] No dual-publishing causing duplicate side effects.
+- [ ] Retry, registry, broker retention, and DLQ can still handle old versions.
+- [ ] Externalized wire format does not inadvertently depend on Java class/package names.
+- [ ] Contract tests and payload fixtures exist for each version.
+- [ ] Metrics/logs exist to track which versions are still in use before removal.
 
-Event cần version vì hợp đồng dữ liệu tồn tại qua nhiều lần deploy, retry và replay, trong khi producer và consumer không nhất thiết thay đổi cùng lúc. Trong Spring Modulith, version rõ ràng giúp module giữ hợp đồng event ổn định khi listener và publication được xử lý bất đồng bộ; với externalization, nó còn là cam kết giữa các process độc lập. Khi phân biệt schema version với event ID và aggregate version, áp dụng compatibility có chủ đích, triển khai expand-and-contract và giữ khả năng đọc message cũ trong retry/retention window, event có thể tiến hóa mà không làm gián đoạn giao tiếp giữa các module.
+Events need versioning because data contracts persist across deployments, retries, and replays, while producers and consumers do not necessarily change at the same time. In Spring Modulith, explicit versioning helps modules keep event contracts stable when listeners and publications are processed asynchronously; with externalization, it also serves as a commitment between independent processes. By distinguishing schema version from event ID and aggregate version, applying compatibility intentionally, rolling out via expand-and-contract, and preserving the ability to read old messages throughout the retry/retention window, events can evolve without disrupting inter-module communication.

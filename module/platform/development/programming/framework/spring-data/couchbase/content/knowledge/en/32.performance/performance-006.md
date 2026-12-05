@@ -1,25 +1,25 @@
-# Kiểm soát kích thước trang và truy vấn đếm tổng
+# Controlling Page Size and Total Count Queries
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn `Page<T>`, `Slice<T>`, `List<T>` với `Pageable` hoặc **cursor/keyset pagination** dựa vào nhu cầu total chính xác, hasNext và điều hướng.
-2. Áp dụng giới hạn page size, page depth/offset, sort/filter được phép, tránh cấp quá nhiều memory và làm quá tải SQL++.
-3. Hiểu vì sao endpoint trả **20 items** vẫn có thể chậm do `COUNT(*)` hoặc `OFFSET` rất lớn.
-4. Sử dụng Spring Data Couchbase repository với `Pageable`, phân biệt query count tự phát sinh và những giới hạn của inline `@Query`.
-5. Viết SQL++ có parameter, `LIMIT/OFFSET/ORDER BY`, truy vấn đếm cùng predicate và index phù hợp; dùng `EXPLAIN` kiểm chứng optimizer.
-6. Thiết kế sort **ổn định có tie-breaker**, chuyển sang keyset cho trang sâu, xử lý insert/delete khi dữ liệu biến động.
-7. Quy định consistency cho page data và count total, bảo vệ tenant/permission trước khi chạy query, không nhầm CAS với pagination snapshot.
-8. Đo latency, query count, memory, scan/fetch/sort và viết kiểm thử dữ liệu lớn, biên, phân quyền, concurrency, reactive/backpressure.
+1. Choose between `Page<T>`, `Slice<T>`, `List<T>` with `Pageable`, or **cursor/keyset pagination** based on exact-total, `hasNext`, and navigation needs.
+2. Enforce limits on page size, page depth/offset, and allowed sorts/filters to prevent excessive memory allocation and SQL++ overload.
+3. Understand why an endpoint returning **20 items** can still be slow due to `COUNT(*)` or a huge `OFFSET`.
+4. Use Spring Data Couchbase repositories with `Pageable`, distinguishing auto-generated count queries from inline `@Query` limitations.
+5. Write parameterized SQL++ with `LIMIT/OFFSET/ORDER BY`, a matching count query with identical predicates, and suitable indexes; use `EXPLAIN` to verify the optimizer.
+6. Design **deterministic sorting with tie-breakers**, transition to keyset pagination for deep pages, and handle inserts/deletes on changing data.
+7. Specify consistency for page data and total counts, enforce tenant/permission filters before executing queries, and never confuse CAS with a pagination snapshot.
+8. Measure latency, query counts, memory, and scan/fetch/sort work, and write tests covering large datasets, boundaries, authorization, concurrency, and reactive backpressure.
 
-**Bối cảnh:** Chương **Hiệu năng** thuộc module `SPRING_DATA_COUCHBASE`: xây dựng tầng truy cập Couchbase bằng document mapping, repository, `CouchbaseTemplate` và truy vấn SQL++; học bucket/scope/collection, index, TTL, CAS, transaction và reactive API. Bài này tập trung vào **chi phí truy xuất tập kết quả** và **metadata phân trang**, không xem một response nhỏ đồng nghĩa query rẻ.
+**Context:** The **Performance** chapter belongs to the `SPRING_DATA_COUCHBASE` module: building a Couchbase access layer using document mapping, repositories, `CouchbaseTemplate`, and SQL++ queries; and learning buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs. This lesson focuses on **result-set retrieval cost** and **pagination metadata**, rather than treating a small response as a cheap query.
 
-> **Nguyên tắc:** Luôn có giới hạn ở server; chỉ tính **exact total** khi có lý do nghiệp vụ. Nhiều giao diện chỉ cần `hasNext` hoặc `nextCursor`. Tăng page size, count toàn tập và truy cập trang offset rất sâu phải có giới hạn/SLO riêng.
+> **Principle:** Always enforce server-side limits; compute an **exact total** only when business requirements justify it. Many UIs only need `hasNext` or `nextCursor`. Larger page sizes, full-collection counts, and very deep offsets must have dedicated limits and SLOs.
 
-## 1. Tại sao LIMIT nhỏ chưa bảo đảm hiệu năng?
+## 1. Why Does a Small LIMIT Not Guarantee Performance?
 
-Ví dụ:
+Example:
 
 ```text
 GET /api/products?category=keyboards&page=1500&size=20
@@ -31,16 +31,16 @@ Count query:
   SELECT COUNT(1) ... WHERE tenantId=? AND categoryId=?;
 ```
 
-HTTP response chỉ có tối đa 20 rows nhưng Query Service có thể xử lý rất nhiều index entries để bỏ qua 30.000 rows và/hoặc đếm tất cả document khớp filter. Nếu ORDER BY không khớp index, có thể phát sinh sort/fetch đắt. Nếu giao diện chỉ hiển thị nút **Tải tiếp**, một COUNT toàn bộ có thể là chi phí hoàn toàn không cần.
+The HTTP response contains at most 20 rows, yet the Query Service may have to process many index entries to skip 30,000 rows and/or count every document matching the filter. If `ORDER BY` does not match an index, expensive sorting and fetching can occur. If the UI only displays a **Load More** button, running a full `COUNT` can be completely unnecessary overhead.
 
 ```mermaid
 flowchart TD
     A["HTTP page/size/filter"] --> B["Validate tenant + limits + sort"]
     B --> C["Data SQL++: ORDER BY, LIMIT, OFFSET"]
-    B --> D{"Cần exact total?"}
-    D -- "Có" --> E["COUNT SQL++ cùng filter"]
-    D -- "Không" --> F["Chỉ kiểm tra hasNext"]
-    C --> G["Items tối đa pageSize"]
+    B --> D{"Exact total required?"}
+    D -- "Yes" --> E["COUNT SQL++ with same filter"]
+    D -- "No" --> F["Only check hasNext"]
+    C --> G["At most pageSize items"]
     E --> H["totalElements/totalPages"]
     F --> I["hasNext/nextCursor"]
     G --> J["API response"]
@@ -48,34 +48,34 @@ flowchart TD
     I --> J
 ```
 
-Ba câu hỏi cần trả lời trước khi chọn contract:
+Three questions to answer before choosing the contract:
 
-- Người dùng có thật sự cần **tổng số bản ghi** và nhảy đến trang cuối không?
-- Có cần nhảy trực tiếp tới trang số 1.500 hay chỉ cần cuộn đến phần kế tiếp?
-- Tập dữ liệu có thay đổi giữa các request không? Có chấp nhận item bị trùng hoặc bị bỏ sót sau insert/delete không?
+- Do users genuinely need the **total record count** and the ability to jump to the last page?
+- Do they need to jump straight to page 1,500, or merely scroll to the next batch?
+- Does the dataset mutate between requests? Are duplicate or skipped items acceptable after inserts/deletes?
 
-Một yêu cầu “phân trang” không tự động đồng nghĩa “cần `Page<T>` và COUNT”.
+A "pagination" requirement does not automatically mean "use `Page<T>` and `COUNT`."
 
-## 2. Page, Slice, List và cursor khác nhau ở điều gì?
+## 2. How Do Page, Slice, List, and Cursor Differ?
 
-| Hợp đồng | Metadata | COUNT tổng | Phù hợp |
+| Contract | Metadata | Total COUNT | Best Fit |
 | --- | --- | --- | --- |
-| `Page<T>` + `Pageable` | `items`, `totalElements`, `totalPages`, `hasNext` | **Có thể cần COUNT query bổ sung**; implementation đôi khi suy ra total ở trường hợp đặc biệt | Màn hình quản trị yêu cầu exact total |
-| `Slice<T>` + `Pageable` | `items`, `hasNext`, số trang/kích thước | Thường **không cần COUNT**, có thể nạp `size+1` rows | Load-more theo offset |
-| `List<T>` + `Pageable` | Chỉ nội dung | Không cần count cho response | Internal listing có paging |
-| Cursor/keyset | `items`, `nextCursor`, `hasNext` | Không cần count mặc định | Feed, danh sách lớn, trang sâu |
-| Reactive `Flux<T>` giới hạn | Giá trị phát dần | Không tự có total | Pipeline read với backpressure |
+| `Page<T>` + `Pageable` | `items`, `totalElements`, `totalPages`, `hasNext` | **May require an extra COUNT query**; implementations sometimes infer totals in special cases | Admin screens requiring exact totals |
+| `Slice<T>` + `Pageable` | `items`, `hasNext`, page number/size | Usually **no COUNT needed**, may fetch `size+1` rows | Offset-based load-more |
+| `List<T>` + `Pageable` | Content only | No count needed for response | Internal paged listings |
+| Cursor/keyset | `items`, `nextCursor`, `hasNext` | No count by default | Feeds, large lists, deep pages |
+| Bounded reactive `Flux<T>` | Streamed items | No automatic total | Pipelined reads with backpressure |
 
-Theo tài liệu Spring Data Commons, `Page` thường phải biết tổng bản ghi nên có thể tạo COUNT query; `Slice` chỉ cần biết có trang sau hay không và thường lấy `size + 1` rows. Chi tiết số query phụ thuộc datastore, Spring Data Couchbase version và optimization; **không mặc định mọi Page luôn chạy đúng hai query**.
+Per Spring Data Commons documentation, `Page` generally needs to know the total record count and may trigger a COUNT query; `Slice` only needs to know whether a next page exists and typically fetches `size + 1` rows. Exact query counts depend on the datastore, Spring Data Couchbase version, and optimizations; **do not assume every `Page` call always executes exactly two queries**.
 
-### 2.1. Hai ví dụ API response
+### 2.1. Two API Response Examples
 
-Khi có exact total:
+When exact total is required:
 
 ```json
 {
   "items": [
-    {"sku": "P1001", "title": "Bàn phím cơ", "priceCents": 159900}
+    {"sku": "P1001", "title": "Mechanical Keyboard", "priceCents": 159900}
   ],
   "page": 0,
   "size": 20,
@@ -85,48 +85,48 @@ Khi có exact total:
 }
 ```
 
-Khi chỉ cần tải tiếp:
+When only load-more is needed:
 
 ```json
 {
   "items": [
-    {"sku": "P1001", "title": "Bàn phím cơ", "priceCents": 159900}
+    {"sku": "P1001", "title": "Mechanical Keyboard", "priceCents": 159900}
   ],
   "hasNext": true,
   "nextCursor": "opaque-token"
 }
 ```
 
-Các giá trị chỉ để minh họa response shape; không phải dữ liệu benchmark. Nếu không tính count, **không** gán `totalElements = items.size()` và xem đó là tổng bản ghi.
+These values illustrate response shapes only, not benchmark data. If you do not compute a count, **never** set `totalElements = items.size()` and present it as the total record count.
 
-### 2.2. Slice không giải quyết deep OFFSET
+### 2.2. Slice Does Not Solve Deep OFFSET
 
-Cả `Page` và `Slice` dùng `Pageable` có thể vẫn dựa vào `OFFSET`. Slice tiết kiệm chi phí total count, **không** biến offset=30000 thành truy xuất theo cursor. Đối với danh sách dài, cân nhắc keyset sau khi đo.
+Both `Page` and `Slice` using `Pageable` may still rely on `OFFSET`. `Slice` saves the total-count query cost; it does **not** turn `offset=30000` into a cursor seek. For long lists, evaluate keyset pagination after measuring.
 
-### 2.3. Cần total chính xác hay “có hơn N kết quả”?
+### 2.3. Exact Total vs. "More Than N Results"?
 
-Một giao diện tìm kiếm có thể chấp nhận `1000+ kết quả` thay vì exact count 5.314. Khi đó có thể dùng **bounded lookup** tối đa 1001 rows để xác định vượt ngưỡng, không yêu cầu COUNT toàn bộ. Nhãn phải ghi rõ **xấp xỉ/ngưỡng**, không tạo một đối tượng `Page` chứa fake total.
+A search UI may accept `1000+ results` instead of an exact count like 5,314. In that case, you can run a **bounded lookup** fetching at most 1,001 rows to detect exceeding the threshold without a full COUNT. The label must clearly state **approximate/threshold**—never return a `Page` containing a fabricated total.
 
-## 3. Page size và offset: giới hạn tại backend
+## 3. Page Size and Offset: Enforcing Backend Limits
 
-Tham số do client gửi không đáng tin. `size=500000` hoặc `page=Integer.MAX_VALUE` có thể làm bùng memory, query time, DTO serialization và thời gian phản hồi, ngay cả khi endpoint chỉ là “đọc dữ liệu”.
+Client-supplied parameters are untrusted. Passing `size=500000` or `page=Integer.MAX_VALUE` can blow up memory, query time, DTO serialization, and response latency, even on a read-only endpoint.
 
-### 3.1. Một policy minh họa
+### 3.1. An Illustrative Policy
 
-| Tham số | Giới hạn đề xuất để thử nghiệm | Lý do |
+| Parameter | Suggested Starting Limit | Rationale |
 | --- | --- | --- |
-| Default size | 20 | Phù hợp UI list |
-| Max size | 100 | Giới hạn bytes/DTO và chi phí source |
-| Max offset | 10.000 | Ngăn trang sâu bị scan/skip lớn |
-| Sort | `newest`, `sku` | Whitelist các query shapes có index |
-| Default order | `createdAt DESC, sku ASC` | Có tie-breaker ổn định |
-| Count mode | `none` hoặc `exact` | Exact count chỉ khi yêu cầu |
-| Timeout | Theo budget request | Không để data + count vượt SLO |
-| Export | Endpoint/job riêng có quota | Không dùng `size=100000` thay cơ chế export |
+| Default size | 20 | Fits standard UI lists |
+| Max size | 100 | Caps DTO/byte size and source cost |
+| Max offset | 10,000 | Prevents huge deep-page scans/skips |
+| Sort | `newest`, `sku` | Allowlists indexed query shapes |
+| Default order | `createdAt DESC, sku ASC` | Provides deterministic tie-breaker |
+| Count mode | `none` or `exact` | Exact count only when requested |
+| Timeout | Within request budget | Keeps data + count inside SLO |
+| Export | Dedicated endpoint/job with quota | Never use `size=100000` as an export mechanism |
 
-Đây **không phải mặc định** của Spring/Couchbase. Chọn theo QPS, row size, index plan và SLA của dự án.
+These are **not Spring or Couchbase defaults**. Choose limits based on your QPS, row sizes, index plans, and project SLAs.
 
-### 3.2. Code kiểm tra bằng Java
+### 3.2. Validation Code in Java
 
 ```java
 package com.example.catalog.pagination;
@@ -149,20 +149,20 @@ public final class PagingPolicy {
 
     public static Pageable validate(int page, int requestedSize) {
         if (page < 0) {
-            throw new IllegalArgumentException("page phải >= 0");
+            throw new IllegalArgumentException("page must be >= 0");
         }
         int size = requestedSize <= 0
                 ? DEFAULT_SIZE : requestedSize;
 
         if (size > MAX_SIZE) {
-            throw new IllegalArgumentException("size vượt " + MAX_SIZE);
+            throw new IllegalArgumentException("size exceeds " + MAX_SIZE);
         }
 
         long offset = Math.multiplyExact((long) page, size);
 
         if (offset > MAX_OFFSET) {
             throw new IllegalArgumentException(
-                    "Trang quá sâu, hãy dùng cursor");
+                    "Page is too deep, please use a cursor");
         }
 
         return PageRequest.of(page, size, STABLE_SORT);
@@ -170,18 +170,18 @@ public final class PagingPolicy {
 }
 ```
 
-Code này **mặc định size<=0 về 20**; nếu API contract yêu cầu reject 0/negative, thay điều kiện bằng `IllegalArgumentException` và test. Đừng im lặng clamp một size quá lớn khi SLA cần phản hồi lỗi. Phép nhân được thực hiện với `long` để không overflow theo kiểu `int`; nếu nhận input kiểu `long` từ JSON phải xử lý tràn số/range trước khi convert.
+This code **defaults `size <= 0` to 20**; if your API contract requires rejecting 0 or negative sizes, replace that check with `IllegalArgumentException` and test it. Do not silently clamp oversized requests when the SLA expects an explicit validation error. Multiplication uses `long` to avoid `int` overflow; if accepting `long` inputs from JSON, guard against overflow/range errors before narrowing.
 
-### 3.3. Whitelist sort để tránh SQL++ injection và query plan bất ngờ
+### 3.3. Allowlist Sort Options to Prevent SQL++ Injection and Surprise Plans
 
-Không viết:
+Never write:
 
 ```java
-// SAI: lấy một SQL expression từ raw request.
+// WRONG: concatenating a SQL expression from raw request input.
 String sql = "... ORDER BY " + requestSort;
 ```
 
-Hãy map code được phê duyệt sang một số sort templates:
+Instead, map approved codes to fixed sort templates:
 
 ```java
 public static Sort acceptedSort(String sortBy) {
@@ -191,34 +191,34 @@ public static Sort acceptedSort(String sortBy) {
                 Sort.Order.asc("sku"));
         case "sku" -> Sort.by("sku").ascending();
         default -> throw new IllegalArgumentException(
-                "Sort không được hỗ trợ");
+                "Unsupported sort");
     };
 }
 ```
 
-Với SQL++ raw, dùng **các string query đã định nghĩa trong code** cho từng ORDER BY. Query parameters thay giá trị `$tenantId`/`$limit` chứ không phải thay identifier, direction hay biểu thức tùy ý.
+With raw SQL++, select among **predefined query strings in code** for each `ORDER BY`. Query parameters bind values like `$tenantId` and `$limit`, never arbitrary identifiers, directions, or expressions.
 
-### 3.4. Quy trình phía server
+### 3.4. Server-Side Request Flow
 
 ```text
 HTTP input
   ↓
-Authentication và tenant từ server security context
+Authentication and tenant from server security context
   ↓
 Validate filter/sort/page/size/maxOffset
   ↓
-Authorization, rate limit và query budget
+Authorization, rate limiting, and query budget
   ↓
 Repository / Query Service
   ↓
-Mapping DTO, metadata và HTTP status
+DTO mapping, metadata, and HTTP status
 ```
 
-Tenant và permission filter phải xuất hiện **nhất quán** trong data query lẫn count. Không để count lộ số lượng bản ghi của tenant khác, kể cả khi API không trả nội dung.
+Tenant and permission filters must appear **consistently** in both the data query and the count query. Never let a count query leak record counts from another tenant, even when no item payloads are returned.
 
-## 4. Entity nguồn, DTO và sort ổn định
+## 4. Source Entity, DTO, and Deterministic Sorting
 
-Nguồn ví dụ: `appdata.catalog.products`.
+Example source: `appdata.catalog.products`.
 
 ```java
 package com.example.catalog;
@@ -275,7 +275,7 @@ public class ProductDocument {
 }
 ```
 
-DTO chỉ chứa field phục vụ danh sách:
+DTO containing only the fields needed for the list view:
 
 ```java
 package com.example.catalog;
@@ -286,16 +286,16 @@ public record ProductPreview(
 }
 ```
 
-Quy ước:
+Conventions:
 
-- `sku` là duy nhất **trong từng tenant** theo business contract. Nếu không, thêm `META(p).id` vào tie-breaker để phân trang có thứ tự duy nhất.
-- `createdAt` lưu UTC ISO-8601 cùng định dạng/độ chính xác, ví dụ `2026-11-25T08:30:00.000Z`; không trộn timezone/format. Có thể dùng epoch-millis numeric và index tương ứng nếu phù hợp domain.
-- `@Version` sử dụng Couchbase CAS cho optimistic locking nguồn; **CAS không phải** đồng hồ/snapshot cursor tăng đều trên toàn collection.
-- `published` phải được filter đúng security/visibility policy; một admin xem draft cần một query riêng nếu khác rule.
+- `sku` is unique **within each tenant** per business contract. If not, include `META(p).id` in the tie-breaker so pagination order is unique.
+- `createdAt` is stored as UTC ISO-8601 with consistent formatting and precision, e.g., `2026-11-25T08:30:00.000Z`; never mix timezones or formats. Numeric epoch-millis with a matching index can also be used if appropriate for the domain.
+- `@Version` uses Couchbase CAS for source optimistic locking; **CAS is not** a globally monotonic clock or collection-wide pagination cursor.
+- `published` must be filtered per security and visibility rules; an admin viewing drafts requires a separate query if rules differ.
 
-Nếu một row có hàng chục trường, hình ảnh hoặc arrays lớn, tránh `SELECT p.*` khi UI chỉ cần SKU/title/price/time. Projection giảm network, decode, memory; cân nhắc covering index dựa trên chi phí thực chứ không index cả payload nhạy cảm.
+If a document has dozens of fields, images, or large arrays, avoid `SELECT p.*` when the UI only needs SKU/title/price/timestamp. Projection reduces network, decoding, and memory overhead; weigh covering indexes based on real costs rather than indexing large sensitive payloads.
 
-## 5. Spring Data Couchbase Repository: Page và Slice
+## 5. Spring Data Couchbase Repository: Page and Slice
 
 ```java
 package com.example.catalog;
@@ -316,7 +316,7 @@ public interface ProductRepository
 }
 ```
 
-Phần `Page`/`Slice` trong method name nằm giữa `find` và `By`, là phần mô tả; predicate được derive từ `TenantIdAndPublishedTrue`. Cần **integration test với Spring Data Couchbase version được khóa** để xác nhận query và mapping thật.
+The `Page`/`Slice` segment between `find` and `By` is descriptive; the predicate is derived from `TenantIdAndPublishedTrue`. Run **integration tests against your locked Spring Data Couchbase version** to confirm the actual generated queries and mappings.
 
 ```java
 Pageable request = PagingPolicy.validate(0, 20);
@@ -328,40 +328,40 @@ Page<ProductDocument> page =
 long exactTotal = page.getTotalElements();
 int totalPages = page.getTotalPages();
 
-// Đường thay thế nếu chỉ cần "load more":
+// Alternative path when only "load more" is needed:
 Slice<ProductDocument> slice =
         repository.findSliceByTenantIdAndPublishedTrue(
                 authenticatedTenantId, request);
 boolean next = slice.hasNext();
 ```
 
-**Không gọi cả Page và Slice trong cùng request thật** chỉ để lấy metadata; ví dụ chỉ so sánh API.
+**Never call both `Page` and `Slice` in the same real request** just to get metadata; this example only compares the APIs.
 
-### 5.1. Với inline @Query và Pageable, không tự viết ORDER BY/LIMIT/OFFSET
+### 5.1. With Inline `@Query` and `Pageable`, Do Not Hardcode `ORDER BY`/`LIMIT`/`OFFSET`
 
-Tài liệu Spring Data Couchbase lưu ý: khi có `Pageable`/`Sort`, inline SQL++ không nên tự chứa `ORDER BY`, `LIMIT`, `OFFSET` vì repository sẽ thêm paging/sorting và câu query có thể bị malformed. Khi cần toàn quyền điều khiển ORDER/LIMIT, dùng SQL++ thủ công không có parameter `Pageable` cùng đường ấy.
+Spring Data Couchbase documentation notes that when `Pageable` or `Sort` is passed, inline SQL++ should not manually include `ORDER BY`, `LIMIT`, or `OFFSET` because the repository appends paging and sorting clauses, which can produce malformed queries. When you need full control over `ORDER`/`LIMIT`, use manual SQL++ without a `Pageable` parameter on that method.
 
-### 5.2. Page total không phải một snapshot miễn phí
+### 5.2. Page Total Is Not a Free Snapshot
 
-`Page` có `totalElements/totalPages` nên một COUNT có thể được thực thi thêm nếu không thể suy từ content. Khi data query và count query chạy tại hai thời điểm, writer insert/delete ở giữa có thể làm metadata khác thời điểm với items. `REQUEST_PLUS` giúp query đợi index theo consistency policy, **không tự buộc hai câu SELECT độc lập vào một snapshot atomic**.
+Because `Page` exposes `totalElements`/`totalPages`, an extra `COUNT` query may execute if the total cannot be inferred from the content. Since the data query and count query run at two separate instants, concurrent inserts or deletes in between can cause metadata to reflect a different point in time than the items. `REQUEST_PLUS` instructs queries to wait for the index per consistency policy, **it does not automatically wrap two separate `SELECT` statements in an atomic snapshot**.
 
-### 5.3. Không tạo PageImpl giả total
+### 5.3. Never Construct `PageImpl` with a Fake Total
 
 ```java
-// SAI khi còn nhiều row khác trong nguồn:
+// WRONG when more rows exist in the source:
 new org.springframework.data.domain.PageImpl<>(
         items, pageable, items.size());
 ```
 
-`items.size()` chỉ là số phần tử của trang hiện tại. Nếu không tính exact count, trả `SliceImpl<>` hoặc DTO `items+hasNext/cursor`; đừng tự gán total=0 để tránh COUNT rồi gửi như một số chính xác.
+`items.size()` is only the element count on the current page. If you do not compute an exact count, return `SliceImpl<>` or a DTO with `items + hasNext/cursor`; never hardcode `total=0` to skip `COUNT` and present it as an exact figure.
 
-### 5.4. Tránh trùng sort giữa Pageable và query
+### 5.4. Avoid Conflicting Sorts Between `Pageable` and `@Query`
 
-Nếu repository method đã có `Pageable` dùng dynamic sort, không đặt một `ORDER BY` không tương thích trong `@Query`. Nếu chọn derived query có static `OrderByCreatedAtDesc`, cần đảm bảo sort động không phá tie-breaker/semantics. Tốt nhất chỉ có một nguồn quyết định order được kiểm chứng bằng generated SQL++ và EXPLAIN.
+If a repository method accepts `Pageable` for dynamic sorting, do not embed a conflicting `ORDER BY` in `@Query`. If you use a derived query with a static `OrderByCreatedAtDesc`, ensure dynamic sorts do not break tie-breakers or semantics. Ideally, have a single source of truth for ordering, verified via generated SQL++ and `EXPLAIN`.
 
-## 6. SQL++: tách data query khỏi COUNT
+## 6. SQL++: Separating the Data Query from COUNT
 
-### 6.1. Truy vấn nội dung trang
+### 6.1. Page Content Query
 
 ```sql
 SELECT p.sku AS sku,
@@ -376,9 +376,9 @@ ORDER BY p.createdAt DESC, p.sku ASC
 LIMIT $limit OFFSET $offset;
 ```
 
-Theo tài liệu SQL++ của Couchbase, OFFSET bỏ qua số rows của kết quả sau sắp xếp, LIMIT quy định số rows tối đa trả. `LIMIT 20` **không** bảo đảm engine chỉ scan 20 index entries; một OFFSET sâu hoặc sort không được index hỗ trợ vẫn có thể đắt.
+Per Couchbase SQL++ documentation, `OFFSET` skips the specified number of rows after sorting, and `LIMIT` caps the maximum rows returned. `LIMIT 20` does **not** guarantee the engine scans only 20 index entries; a deep `OFFSET` or an unindexed sort can still be costly.
 
-### 6.2. Truy vấn đếm chính xác phải dùng cùng predicate
+### 6.2. Exact Count Query Must Share Identical Predicates
 
 ```sql
 SELECT COUNT(1) AS total
@@ -388,39 +388,39 @@ WHERE p.tenantId = $tenantId
   AND p.categoryId = $categoryId;
 ```
 
-Tất cả filter của data query phải giữ tương đương ở count: tenant, published, soft-delete, category, search/date range và permission scope. Nếu data chỉ cho xem sản phẩm công khai nhưng count đếm draft hoặc tenant khác, `totalElements` không chỉ sai mà còn có thể lộ metadata.
+Every filter in the data query must be mirrored equivalently in the count query: tenant, published flag, soft-delete flag, category, search/date ranges, and permission scope. If the data query shows only public products while the count query counts drafts or other tenants, `totalElements` will be wrong and may leak metadata.
 
-### 6.3. COUNT có nhiều semantics
+### 6.3. COUNT Has Distinct Semantics
 
-| Biểu thức | Ý nghĩa | Nguy cơ |
+| Expression | Meaning | Pitfall |
 | --- | --- | --- |
-| `COUNT(*)` hoặc `COUNT(1)` | Số rows sau WHERE/JOIN/UNNEST | JOIN có thể nhân một document thành nhiều rows |
-| `COUNT(p.someField)` | Đếm rows có biểu thức không NULL/MISSING | Field optional có thể khiến total nhỏ hơn số document |
-| `COUNT(DISTINCT p.sku)` | SKU khác nhau | Không nhất thiết là số document nếu SKU trùng |
-| `COUNT(DISTINCT META(p).id)` | Document IDs phân biệt | Có thể cần sau JOIN/UNNEST |
-| `COUNT(*) GROUP BY categoryId` | Một số đếm **mỗi group** | Không phải một scalar total chung |
+| `COUNT(*)` or `COUNT(1)` | Rows after WHERE/JOIN/UNNEST | A JOIN can multiply one document into multiple rows |
+| `COUNT(p.someField)` | Rows where expression is not NULL/MISSING | Optional fields make total smaller than document count |
+| `COUNT(DISTINCT p.sku)` | Distinct SKUs | May differ from document count if SKUs repeat |
+| `COUNT(DISTINCT META(p).id)` | Distinct document IDs | Often needed after JOIN/UNNEST |
+| `COUNT(*) GROUP BY categoryId` | One count **per group** | Not a single scalar grand total |
 
-COUNT không có GROUP BY thường trả một row `total=0` khi không có sản phẩm. COUNT có GROUP BY có thể trả **không row** khi không có group. API mapping phải xử lý đúng.
+`COUNT` without `GROUP BY` normally returns one row with `total=0` when no products match. `COUNT` with `GROUP BY` can return **zero rows** when no groups match. API mapping must handle both cases properly.
 
-### 6.4. Tại sao COUNT vẫn chậm dù kết quả là một số?
+### 6.4. Why Can COUNT Still Be Slow Even Though It Returns One Number?
 
-Một COUNT phải xử lý tập phù hợp (scan index, aggregate, có thể JOIN/fetch) dù chỉ trả một số. Optimizer có thể pushdown aggregate vào Index Service, nhưng **không mặc nhiên O(1)**. Từng query cần `EXPLAIN` và đo thời gian thật.
+A `COUNT` must evaluate the matching set (index scan, aggregation, possibly JOIN/fetch) even though it returns a single scalar. The optimizer may push aggregation down to the Index Service, yet it is **not automatically O(1)**. Every query needs `EXPLAIN` and real latency measurements.
 
 ```text
 Data LIMIT 20: 12 ms
 COUNT:         700 ms
-Page endpoint: latency bị COUNT chi phối
+Page endpoint: latency dominated by COUNT
 
-Các số là ví dụ giả định, không phải số đo production.
+Numbers are hypothetical examples, not production measurements.
 ```
 
-Nếu giao diện chỉ cần `hasNext`, COUNT đắt như vậy là mục tiêu tối ưu rõ ràng.
+If the UI only needs `hasNext`, an expensive `COUNT` like this is an obvious optimization target.
 
-## 7. Java SDK: chủ động chạy COUNT khi có yêu cầu
+## 7. Java SDK: Run COUNT Only When Explicitly Requested
 
-Có thể dùng Spring Data repositories cho CRUD và Couchbase Java SDK Query API để điều khiển SQL++ chi tiết. Lấy `Cluster` từ Spring-managed `CouchbaseClientFactory` thay vì tạo/disconnect cluster ở mỗi request.
+You can use Spring Data repositories for CRUD alongside the Couchbase Java SDK Query API for fine-grained SQL++ control. Obtain `Cluster` from the Spring-managed `CouchbaseClientFactory` rather than connecting and disconnecting per request.
 
-### 7.1. Response DTO có total tùy chọn
+### 7.1. Response DTO with Optional Total
 
 ```java
 package com.example.catalog.pagination;
@@ -437,9 +437,9 @@ public record OffsetResult(
 }
 ```
 
-`totalElements == null` có nghĩa **chưa có total** theo API contract, không phải “0 sản phẩm”. Khi count là bắt buộc, hãy trả lỗi nếu COUNT thất bại, không tự gán `total=items.size()`.
+`totalElements == null` means **no total was computed** under the API contract, not "0 products." When a count is mandatory, fail appropriately if `COUNT` fails—never substitute `total = items.size()`.
 
-### 7.2. Query adapter trả DTO, hasNext và optional total
+### 7.2. Query Adapter Returning DTO, hasNext, and Optional Total
 
 ```java
 package com.example.catalog.pagination;
@@ -532,7 +532,7 @@ public class OffsetProductQuery {
             List<JsonObject> resultRows = count.rowsAsObject();
             if (resultRows.size() != 1) {
                 throw new IllegalStateException(
-                        "COUNT không trả đúng một row");
+                        "COUNT did not return exactly one row");
             }
             total = resultRows.get(0).getLong("total");
         }
@@ -544,36 +544,36 @@ public class OffsetProductQuery {
 }
 ```
 
-Chú ý:
+Notes:
 
-- Mã dùng Java 17+ (text blocks và `Stream.toList()`).
-- `authenticatedTenantId` là tenant từ security context đáng tin; caller phải xác thực/authorize **trước** khi gọi adapter. `categoryId` phải được validate theo domain.
-- `JsonObject` chứa **named parameter values**; không nối raw tenant/category/sort vào SQL++ string.
-- `LIMIT bound+1` dùng để suy `hasNext` rồi trim còn `bound`; không phải COUNT.
-- `readonly(true)` không tạo transaction snapshot và không thay thế RBAC/query read permissions.
-- `getLong` yêu cầu JSON field phù hợp; với NULL/MISSING, mapper có thể lỗi và cần xử lý theo schema.
-- `COUNT` và data query chạy **tách biệt**, có thể thấy source tại hai thời điểm.
-- Timeout 2 giây cho từng query không đồng nghĩa toàn endpoint chỉ 2 giây; cần deadline chung và metrics riêng.
-- `CouchbaseOperations.getCouchbaseClientFactory().getCluster()` tái sử dụng cluster lifecycle do Spring quản lý.
+- Code uses Java 17+ (text blocks and `Stream.toList()`).
+- `authenticatedTenantId` comes from a trusted security context; callers must authenticate and authorize **before** calling the adapter. `categoryId` must undergo domain validation.
+- `JsonObject` carries **named parameter values**; never concatenate raw tenant, category, or sort strings into SQL++.
+- `LIMIT bound+1` infers `hasNext` and trims to `bound`; it is not a `COUNT`.
+- `readonly(true)` does not create a transactional snapshot and does not replace RBAC/query read permissions.
+- `getLong` expects a compatible JSON field; on NULL/MISSING values, the mapper may throw and must handle schema edge cases.
+- `COUNT` and the data query run **separately**, so they may observe the source at two different instants.
+- A 2-second timeout per query does not mean a 2-second end-to-end cap for the whole endpoint; maintain an overall deadline and separate metrics.
+- `CouchbaseOperations.getCouchbaseClientFactory().getCluster()` reuses the Spring-managed cluster lifecycle.
 
-### 7.3. COUNT timeout có thể degraded không?
+### 7.3. Can a COUNT Timeout Degrade Gracefully?
 
-| Tình huống | Hành vi |
+| Scenario | Behavior |
 | --- | --- |
-| UI chỉ cần hasNext | Không gọi COUNT |
-| Count trả thành công | Trả total theo kết quả query |
-| Count optional timeout | Chỉ được trả total=null/countStatus=unavailable nếu contract cho phép |
-| Count bắt buộc timeout | Trả lỗi phù hợp, không bịa total |
-| Data query timeout | Không trả items=[] như danh sách thực sự rỗng |
-| Query thiếu quyền/index lỗi | Không bỏ tenant filter để thử lại một query khác |
+| UI only needs `hasNext` | Do not run COUNT |
+| Count succeeds | Return total from query result |
+| Optional count times out | Return `total=null` / `countStatus=unavailable` only if contract permits |
+| Mandatory count times out | Return appropriate error; never fabricate a total |
+| Data query times out | Never return `items=[]` pretending the list is empty |
+| Missing query permission / index error | Never drop tenant filter to retry a different query |
 
-Không bắt mọi `RuntimeException` rồi trả 0; nó biến lỗi hạ tầng/bảo mật thành “không có sản phẩm”.
+Never catch generic `RuntimeException` and return `0`; that turns infrastructure or security failures into "no products found."
 
-## 8. Index, EXPLAIN và pagination pushdown
+## 8. Indexes, EXPLAIN, and Pagination Pushdown
 
-Couchbase Query Service có thể áp dụng một số filter/sort/limit/offset sớm ở Index Service khi index và query plan phù hợp. Khi không có pushdown, engine có thể fetch hoặc sort lượng dữ liệu lớn rồi mới phân trang.
+Couchbase Query Service can push certain filters, sorts, limits, and offsets down to the Index Service when the index and query plan align. Without pushdown, the engine may fetch or sort large intermediate sets before paginating.
 
-### 8.1. Index minh họa cho filter và sort cố định
+### 8.1. Illustrative Index for Fixed Filter and Sort
 
 ```sql
 CREATE INDEX ix_products_tenant_category_created_sku
@@ -582,16 +582,16 @@ ON `appdata`.`catalog`.`products`
 WHERE published = TRUE;
 ```
 
-Đánh giá:
+Assessment:
 
-- Equality prefixes `tenantId`, `categoryId` khớp WHERE.
-- Partial predicate `published = TRUE` khớp query công khai.
-- ORDER BY `createdAt DESC, sku ASC` khớp thứ tự khóa index khi optimizer tận dụng được.
-- Projection title/priceCents **chưa nằm trong index**, do đó query có thể phải Fetch.
-- Index cho filter/sort khác cần thiết kế riêng; một index không tối ưu mọi query.
-- Cần quản lý format/NULL/MISSING của `createdAt` để giữ ordering contract ổn định.
+- Equality prefixes `tenantId` and `categoryId` match the WHERE clause.
+- Partial predicate `published = TRUE` matches public catalog queries.
+- `ORDER BY createdAt DESC, sku ASC` aligns with the index key order when the optimizer can leverage it.
+- Projected `title` and `priceCents` are **not in the index**, so the query may still require a `Fetch`.
+- Different filters/sorts require separate index design; one index cannot optimize every query shape.
+- Enforce consistent formatting and non-NULL/MISSING handling for `createdAt` to preserve stable ordering.
 
-### 8.2. EXPLAIN cả data lẫn COUNT
+### 8.2. Run EXPLAIN on Both Data and COUNT Queries
 
 ```sql
 EXPLAIN
@@ -613,31 +613,31 @@ WHERE p.tenantId = "tenant-42"
   AND p.published = TRUE;
 ```
 
-Literal values ở đây chỉ phục vụ EXPLAIN trong test. Production dùng named parameters.
+Literal values here are solely for running `EXPLAIN` during testing. Production code must use named parameters.
 
-| Plan/profile | Cần xem |
+| Plan / Profile Item | What to Inspect |
 | --- | --- |
-| `IndexScan3`/index name, spans | Index có lọc tenant/category đủ hẹp? |
-| `covers` và `Fetch` | Có tránh fetch documents hay không? |
-| `Order` | Sort ở Query Service hay tận dụng index order? |
-| `Limit/Offset` | Có pushdown/index early pagination? |
-| `index_group_aggs` | COUNT có thể được push aggregate xuống index? |
-| KV/query scanned/fetched rows | LIMIT nhỏ nhưng scan nhiều? |
-| Execution time, CPU, bytes | Bottleneck data hay count? |
+| `IndexScan3` / index name, spans | Does the index narrow tightly on tenant/category? |
+| `covers` and `Fetch` | Are document fetches avoided? |
+| `Order` | Does Query Service re-sort, or leverage index order? |
+| `Limit/Offset` | Is pagination pushed down to the index early? |
+| `index_group_aggs` | Can COUNT aggregate be pushed down to the index? |
+| KV/query scanned/fetched rows | Does a small LIMIT still scan heavily? |
+| Execution time, CPU, bytes | Is the bottleneck the data query or count query? |
 
-JOIN, filter không push đủ, intersect scan hoặc ORDER BY khác index order có thể làm hạn chế pushdown. Đừng khẳng định chỉ cần tạo index là query đã index-only.
+JOINs, unpushed filters, intersect scans, or an `ORDER BY` mismatching index order can block pushdown. Never claim that simply creating an index guarantees an index-only query.
 
-### 8.3. COUNT dùng index vẫn không chắc O(1)
+### 8.3. Indexed COUNT Is Still Not Guaranteed O(1)
 
-Ngay cả khi COUNT được pushdown, Index Service có thể vẫn phải xử lý rất nhiều entries. Không suy từ số bytes trả về thấp mà kết luận query rẻ. So sánh latency COUNT theo cardinality thực, số tenant hot, concurrency và mức scan consistency.
+Even when `COUNT` is pushed down, the Index Service may still have to traverse many entries. Never infer a query is cheap just because it returns few bytes. Compare COUNT latency across real cardinalities, hot tenants, concurrency levels, and scan consistency modes.
 
-### 8.4. Tập test phải đủ lớn
+### 8.4. Test Dataset Must Be Sufficiently Large
 
-Test trên 20 documents không thể đại diện cho 1 triệu documents. Cần tối thiểu: tenant lớn/nhỏ, category hot/hiếm, nhiều rows cùng createdAt, soft delete, thay đổi published, missing schema fields, OFFSET gần ngưỡng và concurrency. Đo p95/p99, index scan/fetch và số query, không chỉ elapsed của một lần chạy.
+Testing on 20 documents does not represent 1 million documents. Include at least: large and small tenants, hot and rare categories, many rows sharing `createdAt`, soft deletes, `published` toggles, missing schema fields, `OFFSET` near the policy cap, and concurrent load. Measure p95/p99, index scans/fetches, and query counts—not just elapsed time from one run.
 
-## 9. OFFSET sâu và keyset pagination
+## 9. Deep OFFSET vs. Keyset Pagination
 
-### 9.1. OFFSET là vị trí tương đối trong kết quả đang biến động
+### 9.1. OFFSET Is a Relative Position in a Mutating Result Set
 
 ```sql
 SELECT p.sku, p.createdAt
@@ -649,34 +649,34 @@ ORDER BY p.createdAt DESC, p.sku ASC
 LIMIT 20 OFFSET 30000;
 ```
 
-Offset lớn có thể khiến Index/Query Service xử lý nhiều entries rồi mới bỏ qua chúng. Trước khi thêm query hint tối ưu, hãy hỏi **người dùng có thật sự cần nhảy đến trang sâu** hay chỉ “Xem thêm”.
+Large offsets can force the Index/Query Service to traverse many entries only to discard them. Before hunting for query-hint micro-optimizations, ask **whether users truly need to jump directly to deep page numbers** or just click "Load more."
 
-OFFSET còn có rủi ro logic:
+OFFSET also introduces a logical drift risk:
 
 ```text
-Page 1 tại T0:
+Page 1 at T0:
   A, B, C (LIMIT 3 OFFSET 0)
 
-T1: Một document X mới được insert ở đầu thứ tự.
+T1: A new document X is inserted at the top of the sort order.
 
-Page 2 tại T2:
+Page 2 at T2:
   C, D, E (LIMIT 3 OFFSET 3)
 
-Kết quả: C bị lặp dù ORDER BY xác định.
+Result: C appears twice despite deterministic ORDER BY.
 ```
 
-Đây là **dịch vị trí** do tập kết quả thay đổi, không phải lỗi Spring Pageable.
+This is **position shifting** caused by the changing result set, not a Spring `Pageable` bug.
 
-### 9.2. Keyset dùng giá trị cuối cùng làm vị trí tiếp tục
+### 9.2. Keyset Uses the Last Item's Values to Resume
 
-Với sort `createdAt DESC, sku ASC`, giả sử last returned row có:
+With sort `createdAt DESC, sku ASC`, suppose the last returned row has:
 
 ```text
 lastCreatedAt = 2026-11-25T08:30:00.000Z
 lastSku       = P1001
 ```
 
-Trang kế:
+Next page query:
 
 ```sql
 SELECT p.sku AS sku, p.title AS title,
@@ -697,11 +697,11 @@ ORDER BY p.createdAt DESC, p.sku ASC
 LIMIT $limit;
 ```
 
-Tại sao so sánh như vậy? Vì createdAt **giảm**, row sau có thời gian **nhỏ hơn**. Khi cùng thời gian, SKU **tăng**, row sau có SKU **lớn hơn**. Nếu đổi sort, phải đổi toán tử/keyset predicate theo. Tất cả sort fields phải có kiểu/format ổn định; NULL/MISSING khiến quy tắc so sánh và thứ tự khó dự đoán.
+Why these comparison operators? Because `createdAt` is **descending**, subsequent rows have a **smaller** timestamp. For equal timestamps, `sku` is **ascending**, so subsequent rows have a **larger** SKU. If you change the sort direction, update the keyset operators accordingly. Every sort field must have consistent types and formats; NULL/MISSING values make comparison rules and ordering unpredictable.
 
-### 9.3. Trang đầu nên có query template riêng
+### 9.3. The First Page Should Use Its Own Query Template
 
-Trang đầu:
+First page:
 
 ```sql
 SELECT p.sku, p.title, p.priceCents, p.createdAt
@@ -713,9 +713,9 @@ ORDER BY p.createdAt DESC, p.sku ASC
 LIMIT $limit;
 ```
 
-Trang sau dùng query có predicate từ cursor như 9.2. Không nhất thiết nhồi hai cases vào một `OR $hasCursor = FALSE` vì có thể khiến index spans khó tối ưu. Luôn `EXPLAIN` cả hai variants trên dataset phù hợp.
+Subsequent pages use the cursor predicate from Section 9.2. Do not force both cases into a single query with `OR $hasCursor = FALSE`, which can hinder index span optimization. Always run `EXPLAIN` on both variants against a representative dataset.
 
-### 9.4. Ví dụ tie-breaker
+### 9.4. Tie-Breaker Example
 
 ```text
 R1: createdAt=10:00:00.000Z, sku=A
@@ -723,30 +723,30 @@ R2: createdAt=10:00:00.000Z, sku=B
 R3: createdAt=09:59:59.000Z, sku=C
 R4: createdAt=09:59:59.000Z, sku=D
 
-Page1 size 2: R1, R2
+Page 1 size 2: R1, R2
 Cursor: (10:00:00.000Z, B)
-Page2: R3, R4
+Page 2: R3, R4
 ```
 
-Nếu chỉ sort theo createdAt, R1/R2 cùng timestamp có thể bị tráo thứ tự giữa queries; không có điều kiện cursor xác định để loại hai row đã đọc. Nếu `sku` không duy nhất trong tenant, dùng document ID bất biến `META(p).id` làm tie-breaker (và thiết kế index/order tương ứng).
+If you sort only by `createdAt`, R1 and R2 sharing a timestamp can swap order across queries, leaving no deterministic cursor condition to exclude already-read rows. If `sku` is not unique per tenant, use the immutable document ID `META(p).id` as the tie-breaker (with a matching index and `ORDER BY`).
 
-### 9.5. Keyset không phải snapshot bất biến
+### 9.5. Keyset Is Not an Immutable Snapshot
 
-| Khía cạnh | OFFSET | Keyset |
+| Aspect | OFFSET | Keyset |
 | --- | --- | --- |
-| Truy cập trang số 1500 trực tiếp | Có | Không thuận tiện, thường phải duyệt cursor |
-| Chi phí khi trang sâu | Có thể tăng theo offset | Có thể thấp hơn nếu index seek tốt |
-| Insert ở đầu | Có thể dịch vị trí và lặp row | Ít ảnh hưởng hơn nếu sort key bất biến |
-| Update sort field | Có thể lặp/bỏ item | **Vẫn có thể** lặp/bỏ item nếu item chuyển vị trí |
-| Exact total | Tính riêng khi cần | Tính riêng khi cần |
-| Index hỗ trợ | Quan trọng | Rất quan trọng cho predicate seek |
-| Tenant/filter | Phải áp mọi query | Phải gắn đúng trong cursor và query |
+| Direct jump to page 1,500 | Yes | Inconvenient; normally walks via cursors |
+| Deep-page cost | Can scale upward with offset | Often lower with good index seeks |
+| Inserts at the top | Can shift positions and duplicate rows | Less affected if sort keys are immutable |
+| Updating a sort field | Can duplicate/skip items | **Still can** duplicate/skip if item moves |
+| Exact total | Computed separately if needed | Computed separately if needed |
+| Index support | Important | Critical for seek predicates |
+| Tenant/filter | Applied on every query | Must be bound in both cursor and query |
 
-Nếu business cần một snapshot bất biến qua nhiều requests, keyset không tự tạo snapshot. Cần định nghĩa một tập ID/snapshot token/watermark với contract về mutation, retention và consistency; đánh giá chi phí riêng.
+If business rules require a strictly immutable snapshot across requests, keyset alone does not provide one. Design an explicit ID list, snapshot token, or watermark with defined mutation, retention, and consistency contracts, and evaluate its cost separately.
 
-## 10. Cursor token: vị trí trong truy vấn, không phải quyền truy cập
+## 10. Cursor Tokens: A Query Position, Not an Access Credential
 
-### 10.1. Payload logic của cursor
+### 10.1. Logical Cursor Payload
 
 ```json
 {
@@ -761,22 +761,22 @@ Nếu business cần một snapshot bất biến qua nhiều requests, keyset kh
 }
 ```
 
-Payload ở trên là ví dụ học tập. **Không** dùng JSON/base64 chưa ký làm token đáng tin. Có thể dùng HMAC signature (với key rotation và constant-time verification) hoặc lưu cursor state phía server với ID ngẫu nhiên có TTL. Nếu token chứa dữ liệu nhạy cảm, ký không che giấu nội dung; cần mã hóa hoặc tối thiểu hóa.
+This payload is for learning purposes only. **Never** trust unsigned JSON/base64 as a cursor token. Use an HMAC signature (with key rotation and constant-time verification) or store cursor state server-side behind an opaque random ID with TTL. If a token contains sensitive data, signing does not hide it—encrypt or minimize the payload.
 
-### 10.2. Validator phải kiểm tra gì?
+### 10.2. What Must the Validator Check?
 
-1. Token version đúng, signature hợp lệ, chưa hết hạn, giới hạn độ dài/encoding.
-2. `tenant` trùng tenant đã xác thực từ **server security context**.
-3. Category/filter/sort/schema version của cursor trùng request đang tiếp tục.
-4. `pageSize` trong giới hạn; không cho sửa size tùy ý giữa các trang nếu contract không hỗ trợ.
-5. `lastCreatedAt` đúng timezone/precision và `lastSku` theo SKU canonicalization.
-6. Sort tie-breaker thỏa uniqueness assumption.
-7. Các giá trị cursor chỉ được truyền vào **named parameters**, không ghép thành SQL++ text.
-8. Token invalid/expired phải được xử lý theo HTTP 400/401/403 hay yêu cầu bắt đầu lại đúng security policy, không chạy query không filter.
+1. Valid token version, valid signature, not expired, and within length/encoding bounds.
+2. `tenant` matches the authenticated tenant from the **server security context**.
+3. Category, filters, sort, and schema version in the cursor match the continuing request.
+4. `pageSize` is within limits; disallow arbitrary size changes mid-pagination if the contract forbids it.
+5. `lastCreatedAt` matches timezone/precision rules and `lastSku` matches SKU canonicalization.
+6. Sort tie-breaker satisfies uniqueness assumptions.
+7. Cursor values are passed strictly as **named parameters**, never interpolated into SQL++ text.
+8. Invalid or expired tokens return HTTP 400/401/403 or require restarting per security policy—never execute an unfiltered query.
 
-Cursor **không** là chứng nhận quyền: nếu client sửa tenant trong token mà server dùng tenant đó trực tiếp, pagination có thể trở thành đường đọc chéo tenant.
+A cursor is **not** an authorization grant: if a client modifies the tenant inside a token and the server trusts it directly, pagination becomes a cross-tenant data leak.
 
-### 10.3. DTO cursor trong Java
+### 10.3. Cursor DTO in Java
 
 ```java
 package com.example.catalog.pagination;
@@ -795,27 +795,27 @@ public record ProductCursor(
 }
 ```
 
-Đây chỉ là **model nội bộ**. Chưa có HMAC/expiry validation, key rotation, upper bound token bytes hoặc serializer. Đừng cho phép user sửa những trường này không qua kiểm tra chữ ký.
+This is purely an **internal model**. It does not include HMAC/expiry validation, key rotation, maximum token byte caps, or serialization. Never allow users to tamper with these fields without signature verification.
 
-### 10.4. Cách tạo nextCursor không bỏ mất một row
+### 10.4. Building `nextCursor` Without Dropping a Row
 
-Khi query `LIMIT size+1`:
+When querying `LIMIT size+1`:
 
-1. Nhận tối đa `size+1` rows.
-2. Nếu số row lớn hơn size → `hasNext=true`.
-3. Trả **chỉ size row đầu**.
-4. Next cursor lấy từ **row cuối cùng được trả**, không phải row lookahead thứ `size+1`.
-5. Nếu `hasNext=false`, trả `nextCursor=null`.
-6. Nếu không có row, `hasNext=false` và cursor thường null.
-7. Không tạo cursor từ value do caller tự khai báo thay vì row do source thực sự trả.
+1. Receive up to `size+1` rows.
+2. If row count exceeds `size` → `hasNext = true`.
+3. Return **only the first `size` rows**.
+4. Derive `nextCursor` from the **last returned row**, not the `(size+1)`-th lookahead row.
+5. If `hasNext = false`, return `nextCursor = null`.
+6. If zero rows are returned, `hasNext = false` and cursor is normally null.
+7. Never build a cursor from caller-supplied values instead of rows actually returned by the source.
 
-### 10.5. Khi UI đổi filter/sort
+### 10.5. When the UI Changes Filter or Sort
 
-Một cursor cho `category=keyboards`, `sort=newest` không được dùng lại cho `category=mice` hoặc `sort=price-asc`. Nếu người dùng đổi filter, bắt đầu **một pagination session mới** từ đầu, hoặc trả lỗi yêu cầu reset cursor.
+A cursor issued for `category=keyboards`, `sort=newest` must not be reused for `category=mice` or `sort=price-asc`. When the user changes filters, start a **fresh pagination session** from the beginning or return an error asking to reset the cursor.
 
-## 11. Slice và lookahead: cách biết hasNext mà không COUNT
+## 11. Slice and Lookahead: Knowing `hasNext` Without COUNT
 
-Có thể xây một `Slice<ProductPreview>` thủ công nếu bạn đã có rows theo `size+1`:
+You can construct a `Slice<ProductPreview>` manually once you have fetched `size+1` rows:
 
 ```java
 package com.example.catalog.pagination;
@@ -835,10 +835,10 @@ public final class SliceFactory {
             int page, int size) {
 
         if (size <= 0 || size > PagingPolicy.MAX_SIZE) {
-            throw new IllegalArgumentException("size không hợp lệ");
+            throw new IllegalArgumentException("Invalid size");
         }
 
-        // Gìn giữ giới hạn offset và sort metadata như API boundary.
+        // Preserve offset limits and sort metadata at the API boundary.
         var pageable = PagingPolicy.validate(page, size);
 
         boolean hasNext = loaded.size() > size;
@@ -854,9 +854,9 @@ public final class SliceFactory {
 }
 ```
 
-**Điều kiện:** Caller phải đưa vào `loaded` kết quả **đã giới hạn tối đa size+1** từ nguồn, với sort/filter xác định. Không load toàn bộ tập rồi cắt trong Java vì như vậy đã mất lợi ích phân trang. Helper kiểm tra lại page/offset bằng `PagingPolicy.validate`, nhưng vẫn cần validate filter/tenant và áp `LIMIT` tại query boundary.
+**Precondition:** The caller must pass `loaded` **already bounded to at most `size+1`** at the data source with deterministic sort and filters. Never load the entire collection and slice in Java—that defeats pagination entirely. The helper re-checks page/offset via `PagingPolicy.validate`, but you must still validate filters/tenant and enforce `LIMIT` at the query boundary.
 
-### 11.1. Một câu query có thể phục vụ hasNext
+### 11.1. A Single Query Can Provide `hasNext`
 
 ```sql
 SELECT p.sku, p.title, p.priceCents, p.createdAt
@@ -868,29 +868,29 @@ ORDER BY p.createdAt DESC, p.sku ASC
 LIMIT $sizePlusOne OFFSET $offset;
 ```
 
-Trả tối đa `size` rows, dùng row thêm để suy `hasNext`. Không chạy COUNT chỉ vì API đang phải trả nút Next.
+Return at most `size` rows and use the extra row to infer `hasNext`. Never run `COUNT` solely because the API needs a Next button.
 
-### 11.2. Một test khó dễ bỏ qua: đúng size không nói hết trang
+### 11.2. A Subtle Edge Case: Exact Page Size Does Not Prove Another Page Exists
 
-Ví dụ size=20, QueryResult trả đúng **20** rows:
+Suppose `size = 20` and `QueryResult` returns exactly **20** rows:
 
-- Nếu bạn chỉ query LIMIT 20, bạn **không biết chắc** có row 21 hay không.
-- Nếu query LIMIT 21 nhưng chỉ nhận 20, có thể kết luận không có row thứ 21 trong tập được quan sát của query đó.
-- Nếu query LIMIT 21 nhận 21, có next; trim còn 20.
+- If you only queried `LIMIT 20`, you **cannot be sure** whether a 21st row exists.
+- If you queried `LIMIT 21` and received 20, you can conclude no 21st row exists in that query's observed set.
+- If you queried `LIMIT 21` and received 21, `hasNext` is true; trim down to 20.
 
-Không dùng công thức `hasNext = (items.size() == size)` khi chỉ tải đúng size: với trang cuối có đúng size items, nó báo next sai.
+Never write `hasNext = (items.size() == size)` when querying exact `size`: on a final page that happens to have exactly `size` items, it falsely reports a next page.
 
-## 12. Không luôn cần exact COUNT: những chiến lược thay thế
+## 12. You Do Not Always Need an Exact COUNT: Alternative Strategies
 
-### 12.1. Count on demand
+### 12.1. Count on Demand
 
-Giao diện chỉ tải 20 rows và nút Next, trong khi người dùng có thể nhấn “Xem tổng chính xác” để kích hoạt COUNT riêng. Khi COUNT quá chậm, API trả trạng thái đang tính/failure phù hợp, không chặn danh sách ban đầu.
+The UI initially loads 20 rows and a Next button, while users can optionally click "Show exact total" to trigger a separate `COUNT`. If `COUNT` is too slow, the API returns an appropriate calculating/failure status without blocking the initial list.
 
-Phù hợp cho màn hình quản trị có thỉnh thoảng cần số tổng, không nhất thiết mỗi lần filter/scroll đều chạy count.
+This fits admin screens that occasionally need totals without executing a count on every filter or scroll.
 
-### 12.2. Bounded count và nhãn “N+”
+### 12.2. Bounded Count and the "N+" Label
 
-Nếu UI chỉ cần hiển thị `1000+`, có thể nạp tối đa 1001 IDs/rows theo cùng filter:
+If the UI only needs to show `1000+`, fetch up to 1,001 IDs/rows under the same filter:
 
 ```sql
 SELECT RAW META(p).id
@@ -901,27 +901,27 @@ WHERE p.tenantId = $tenantId
 LIMIT 1001;
 ```
 
-Khi nhận 1001 rows thì có thể trả "1000+"; khi nhận ít hơn thì biết số hiện tại của tập query đó (nếu query đã thực thi đầy đủ và không lỗi). Đây không phải exact COUNT của mọi trường hợp; vẫn cần index/fetch policy và capacity. Không dùng nó để làm giả `Page.totalElements`.
+Receiving 1,001 rows lets you return `"1000+"`; receiving fewer gives the count observed by that query (assuming full execution without errors). This is not a universal replacement for exact `COUNT`; it still requires index/fetch governance and capacity planning. Never use it to fake `Page.totalElements`.
 
-### 12.3. Một counter/summary riêng
+### 12.3. Dedicated Counter or Summary Document
 
-Một service có thể duy trì aggregate như `publishedCountByCategory` để đọc nhanh thay vì COUNT toàn bộ. Nhưng counter phải xử lý create/delete/publish/unpublish, chuyển category cũ/mới, retries, duplicates, CAS/transaction hoặc event ordering và reconciliation. Nếu cập nhật eventual, API phải ghi `countStatus=estimated`/timestamp, **không** công bố exact như dữ liệu giao dịch.
+A service can maintain an aggregate like `publishedCountByCategory` for fast reads instead of full-set `COUNT`. However, that counter must handle creates, deletes, publishes/unpublishes, category moves, retries, duplicates, CAS/transactions or event ordering, and reconciliation. If updated eventually, the API must mark `countStatus=estimated` with a timestamp—**never** publish it as transactionally exact.
 
-### 12.4. Cache COUNT theo filter
+### 12.4. Caching COUNT by Filter
 
-Nếu count đắt nhưng tương đối ổn định, cache kết quả theo **tenant + filter + visibility + schema version**, TTL ngắn và invalidation khi mutation liên quan. Rủi ro:
+If counts are expensive yet relatively stable, cache results keyed by **tenant + filter + visibility + schema version** with a short TTL and invalidation on relevant mutations. Risks:
 
-- Cached total có thể stale trong khi data page đã mới.
-- Key cardinality bùng nổ với filter tùy ý.
-- Cache stampede khi hot count hết TTL.
-- Invalidation tất cả query-count keys của một mutation có thể khó.
-- Nếu cache và source đều trên Couchbase, một cache hit vẫn tốn KV; đo lợi ích thật.
+- Cached total can go stale while the data page reflects newer writes.
+- Key cardinality explodes under arbitrary filters.
+- Cache stampede when hot counts expire.
+- Invalidating all matching query-count keys on a single mutation can be complex.
+- If both cache and source live in Couchbase, a cache hit still costs a KV read; measure actual benefit.
 
-Không dùng cache COUNT như authority cho quota, thanh toán hay quyền truy cập khi cần số chính xác theo transaction.
+Never rely on a cached COUNT as the authority for quotas, billing, or access control requiring transactional accuracy.
 
-### 12.5. Total approximate phải được gắn nhãn rõ
+### 12.5. Approximate Totals Must Be Labeled Explicitly
 
-Một response có thể thiết kế:
+A response can be structured as:
 
 ```json
 {
@@ -935,11 +935,11 @@ Một response có thể thiết kế:
 }
 ```
 
-Hoặc bỏ hoàn toàn count field khi không yêu cầu. Không đặt `value=1000` và `status=exact` nếu đã chặn count tại 1001 rows.
+Or omit the count field altogether when not requested. Never set `value=1000` and `status=exact` if counting stopped at 1,001 rows.
 
-## 13. Dữ liệu biến động và consistency của hai queries
+## 13. Mutating Data and Consistency Across Two Queries
 
-### 13.1. Data và COUNT có thể phản ánh hai thời điểm
+### 13.1. Data and COUNT Can Reflect Different Instants
 
 ```mermaid
 sequenceDiagram
@@ -950,16 +950,16 @@ sequenceDiagram
     Q-->>U: 20 items (T0)
     W->>Q: Insert product / change published
     Q-->>W: mutation/index update
-    U->>Q: COUNT cùng filter
-    Q-->>U: total mới (T1)
-    Note over U: Content và total không cùng snapshot
+    U->>Q: COUNT with same filter
+    Q-->>U: new total (T1)
+    Note over U: Content and total are not from the same snapshot
 ```
 
-Ngay cả khi cả hai câu query thành công, `totalElements` và content có thể khác thời điểm, nhất là lúc dữ liệu thay đổi hoặc index có độ trễ.
+Even when both queries succeed, `totalElements` and page content can represent different points in time, especially under active writes or index lag.
 
-### 13.2. Scan consistency trong Couchbase SQL++
+### 13.2. Scan Consistency in Couchbase SQL++
 
-Mặc định Query Service có thể dùng consistency như `NOT_BOUNDED`, ưu tiên độ trễ và có thể chưa thấy mutation mới trong index. `REQUEST_PLUS` yêu cầu query chờ index theo kịp những mutation liên quan đến thời điểm query theo contract SDK. Ví dụ:
+By default, the Query Service may use `NOT_BOUNDED`, prioritizing low latency and potentially missing very recent mutations not yet indexed. `REQUEST_PLUS` instructs the query to wait until indexes catch up to mutations at query start time per SDK contract. Example:
 
 ```java
 import com.couchbase.client.java.query.QueryScanConsistency;
@@ -972,33 +972,33 @@ var result = cluster.query(
                         QueryScanConsistency.REQUEST_PLUS));
 ```
 
-**Không kết hợp** `scanConsistency(REQUEST_PLUS)` và `consistentWith(MutationState)` trong cùng QueryOptions; chúng là các chế độ loại trừ nhau theo SDK. Khi chỉ cần read-your-own-write cụ thể, cân nhắc mutation-state/AT_PLUS nếu workflow hỗ trợ.
+**Do not combine** `scanConsistency(REQUEST_PLUS)` and `consistentWith(MutationState)` in the same `QueryOptions`; they are mutually exclusive modes per SDK docs. When you only need read-your-own-writes for specific mutations, consider mutation-state/`AT_PLUS` consistency if supported by your workflow.
 
-`REQUEST_PLUS` có thể làm query chậm hơn vì chờ index. Nó **không tạo một snapshot atomic cho hai câu COUNT + DATA** chạy độc lập.
+`REQUEST_PLUS` can slow queries while waiting on indexes. It **does not create an atomic snapshot across two independent `COUNT` + `DATA` queries**.
 
-### 13.3. Spring Transaction và CAS cũng có phạm vi riêng
+### 13.3. Spring Transactions and CAS Also Have Distinct Scopes
 
-- `@Version`/CAS trên ProductDocument phát hiện update dựa vào phiên bản cũ; **không khóa** kết quả phân trang.
-- Couchbase Transactions có context, API và giới hạn theo version; không giả định hai lệnh `cluster.query` raw đứng cạnh nhau tự nằm trong một Spring transaction.
-- Nếu một báo cáo bắt buộc là snapshot nhất quán, thiết kế snapshot/report riêng và transaction/query-consistency contract theo tài liệu thực tế, thay vì tin Page tự atomic.
-- Với UI danh sách đọc thông thường, có thể chấp nhận total mang tính nhất thời, nhưng cần nêu rõ ở API/SLA.
+- `@Version`/CAS on `ProductDocument` detects updates against stale versions; it does **not lock** paginated query results.
+- Couchbase Transactions have specific contexts, APIs, and version constraints; never assume two adjacent raw `cluster.query` calls automatically share a Spring transaction snapshot.
+- If a report strictly requires a consistent snapshot, design a dedicated snapshot/reporting flow and transaction/query-consistency contract per actual docs rather than assuming `Page` is atomic.
+- For ordinary read-only UI lists, an eventually consistent total may be acceptable, provided the API/SLA documents it clearly.
 
-### 13.4. Sort key thay đổi làm keyset dịch vị trí
+### 13.4. Changing Sort Keys Shifts Keyset Positions
 
-Keyset tránh tác động của **insert trước cursor** trong nhiều tình huống, nhưng nếu product đổi `createdAt`/sort key hoặc thay visibility, nó có thể chuyển từ sau cursor lên trước (hoặc ngược lại), tạo skip/duplicate. Cách giảm rủi ro:
+Keyset avoids **inserts ahead of the cursor** in many scenarios, yet if a product changes its `createdAt`/sort key or visibility, it can move from behind the cursor to ahead of it (or vice versa), causing skips or duplicates. Mitigations:
 
-- Sắp xếp theo key bất biến nếu product semantics cho phép.
-- Có watermark/filter phù hợp khi cần (ví dụ chỉ nhận createdAt <= snapshotTime), nhưng watermark đơn thuần không ngăn update của các row cũ.
-- Khi cần full snapshot mạnh, xây snapshot IDs/server-side state với expiry và size budget.
-- Test insert/delete/update giữa các page requests; không chỉ duyệt trên dataset tĩnh.
+- Sort by immutable keys when product semantics allow.
+- Add a watermark/filter where appropriate (e.g., `createdAt <= snapshotTime`), keeping in mind a watermark alone does not stop updates to older rows.
+- When a strict full snapshot is required, build a server-side ID list/snapshot state with an expiry and size budget.
+- Test inserts, deletes, and updates between page requests—never test only against static datasets.
 
-## 14. Reactive/streaming: không dùng backpressure thay cho LIMIT
+## 14. Reactive/Streaming: Never Use Backpressure as a Substitute for LIMIT
 
-Module này còn có `ReactiveCouchbaseOperations`, reactive repositories và Couchbase Java SDK Reactive API. Chúng giúp không block thread và xử lý rows theo dòng, **không tự giới hạn số rows mà Query Service được yêu cầu trả**.
+This module also covers `ReactiveCouchbaseOperations`, reactive repositories, and the Couchbase Java SDK Reactive API. They avoid blocking threads and stream rows incrementally, **they do not automatically cap the number of rows the Query Service is asked to produce**.
 
-### 14.1. Query phải giới hạn ở server trước
+### 14.1. Enforce Limits at the Server Query First
 
-Một pattern dùng SDK reactive:
+A pattern using the reactive SDK:
 
 ```java
 package com.example.catalog.pagination;
@@ -1074,103 +1074,103 @@ public class ReactiveOffsetProductQuery {
 }
 ```
 
-**Điều kiện:**
+**Preconditions:**
 
-- Server query đã có `LIMIT bound+1`; `Flux.take(bound+1)` ở phía client chỉ là lớp bảo vệ phụ, **không** thay thế LIMIT.
-- `Mono.defer` tạo `QueryOptions/JsonObject` mới mỗi subscribe; Javadoc SDK nhấn mạnh QueryOptions không thread-safe để chia sẻ mutably giữa concurrent calls.
-- `ReactiveQueryResult.rowsAsObject()` phát `Flux<JsonObject>`; method được xác minh trong Java SDK API. Query vẫn phải có timeout/deadline và resource policy.
-- Không gọi `block()` hoặc blocking JDBC/SDK từ WebFlux event loop.
-- Authentication/authorization và validation category/filter phải ở boundary trước khi gọi fetch; một cursor/tenant không được coi là đã được cấp quyền chỉ vì nó có trong publisher.
-- Những result rows đã được ánh xạ theo một query; không gộp count bằng `Flux.count()` trên toàn bộ kết quả **không giới hạn** rồi coi như tối ưu.
+- The server query already includes `LIMIT bound+1`; client-side `Flux.take(bound+1)` is only a secondary safeguard, **not** a replacement for `LIMIT`.
+- `Mono.defer` builds fresh `QueryOptions`/`JsonObject` instances per subscription; SDK Javadoc notes `QueryOptions` is not thread-safe for shared mutable concurrent use.
+- `ReactiveQueryResult.rowsAsObject()` emits `Flux<JsonObject>` per the Java SDK API. Queries still need timeouts/deadlines and resource policies.
+- Never call `block()` or blocking JDBC/SDK calls from the WebFlux event loop.
+- Authentication, authorization, and category/filter validation belong at the boundary before calling fetch; never treat a cursor or tenant as authorized merely because it appears inside a publisher.
+- Rows are mapped per bounded query; never run `Flux.count()` over an **unbounded** query result and treat that as an optimization.
 
-### 14.2. Flux.count() không miễn phí
+### 14.2. `Flux.count()` Is Not Free
 
-`Flux.count()` đếm số phần tử phát ra từ stream. Nếu nguồn query trả toàn bộ 1 triệu products, nó phải tiêu thụ những rows đó (hoặc lượng công việc tương đương) mới đếm xong. Với exact count, `SELECT COUNT(1) ...` có index optimization thường hợp lý hơn việc stream mọi document qua mạng rồi đếm trong Java.
+`Flux.count()` counts elements emitted by the stream. If the underlying query returns 1 million products, it must consume those rows (or perform equivalent work) to finish counting. For an exact count, an index-optimized `SELECT COUNT(1) ...` is usually far better than streaming every document over the network to count in Java.
 
-### 14.3. Bounded concurrency cho nhiều page requests
+### 14.3. Bounded Concurrency for Multiple Page Requests
 
-Ngay cả khi một query chỉ trả 20 rows, 2.000 concurrent requests vẫn có thể tạo QPS lớn. Dùng rate limiting, timeout, connection budget, circuit breaker hoặc bulkhead theo SLO; tránh vô hạn concurrent COUNT queries vì user cuộn nhanh. Backpressure giúp publisher/consumer nhưng không xóa chi phí server scan/order.
+Even if a single query returns just 20 rows, 2,000 concurrent requests still generate heavy QPS. Apply rate limiting, timeouts, connection budgets, circuit breakers, or bulkheads per SLO; avoid unbounded concurrent `COUNT` queries triggered by rapid scrolling. Backpressure regulates publisher/consumer flow without eliminating server scan and sort work.
 
-## 15. Chi phí memory, network, dữ liệu nguồn và export
+## 15. Memory, Network, Source Load, and Export Costs
 
-### 15.1. Ước lượng áp lực memory theo số row
+### 15.1. Estimating Memory Pressure by Row Count
 
-Một ước tính thô:
+A rough estimate:
 
 \[
 M_{\mathrm{raw}}\approx N_{\mathrm{concurrent}} \times
 N_{\mathrm{rows}} \times B_{\mathrm{row}}
 \]
 
-Trong đó `B_row` là bytes trung bình mỗi row JSON, chưa tính overhead Java object/list, Jackson decoder, query buffers, HTTP serialization.
+Where `B_row` is average JSON bytes per row, excluding Java object/list overhead, Jackson decoder allocations, query buffers, and HTTP serialization.
 
-Ví dụ:
+Example:
 
 ```text
-500 requests đồng thời
+500 concurrent requests
 x 100 rows / request
 x 2 KiB JSON / row
 ≈ 97.7 MiB raw row payload
 
-Thực tế heap có thể lớn hơn đáng kể vì DTO/list/buffer.
+Actual heap usage can be substantially higher due to DTOs, lists, and buffers.
 ```
 
-Vì vậy `MAX_SIZE=100` vẫn phải được đo trên row lớn nhất; nếu chứa image/base64/array thì giới hạn bằng **bytes response** và projection schema cũng quan trọng.
+Thus `MAX_SIZE=100` must still be tested against worst-case row sizes; if rows contain images, base64, or large arrays, enforcing **response byte limits** and narrow projection schemas is equally vital.
 
-### 15.2. Không đọc tất cả rồi subList trong Java
+### 15.2. Never Read Everything and `subList` in Java
 
 ```java
-// SAI: repository.findAll() có thể nạp cả collection lớn.
+// WRONG: repository.findAll() may load an entire huge collection.
 var all = repository.findAll();
 var page = all.subList(from, to);
 ```
 
-Nếu API cần 20 rows, phải áp dụng paging/limit **ngay tại query**. `LIMIT` sau khi đã kéo một triệu rows lên JVM không còn giúp giảm network/server load.
+If an API needs 20 rows, apply paging and `LIMIT` **inside the query**. Calling `LIMIT` after pulling a million rows into the JVM does nothing to reduce network or server load.
 
-### 15.3. Export là một workload khác
+### 15.3. Export Is a Different Workload
 
-Nếu user muốn xuất 2 triệu rows, không tăng `size` lên 2 triệu. Thiết kế batch/stream riêng:
+If users need to export 2 million rows, do not raise `size` to 2 million. Build a dedicated batch/stream pipeline:
 
-- Cursor/keyset hoặc chunked scans phù hợp, có resume token/checkpoint.
-- Backpressure và giới hạn bytes/memory/disk, concurrency, timeout.
-- Thời hạn dataset snapshot/consistency rõ, xử lý item bị mutate trong lúc export.
-- Tách worker/queue và rate limit để không phá SLO API thông thường.
-- RBAC, PII filtering và audit cho xuất dữ liệu.
+- Cursor/keyset or chunked scans with resume tokens/checkpoints.
+- Backpressure and bounds on bytes, memory, disk, concurrency, and timeouts.
+- Explicit snapshot/consistency window and rules for items mutated mid-export.
+- Isolated worker/queue and rate limits so regular API SLOs stay protected.
+- RBAC, PII filtering, and export auditing.
 
-### 15.4. Cảnh báo query fan-out
+### 15.4. Watch Out for Query Fan-Out
 
-Một API yêu cầu đồng thời 20 categories với Page/COUNT riêng có thể tạo **40 SQL++ queries**, chưa tính retries. Nếu frontend bắn song song nhiều requests, p99 Query Service có thể suy giảm mạnh. Tối ưu query hợp lệ, precompute aggregates hoặc batch/filter hợp lý thay vì chỉ giảm số rows trả.
+An API requesting 20 categories concurrently with separate `Page` and `COUNT` queries can trigger **40 SQL++ queries**, excluding retries. If a frontend fires parallel requests, Query Service p99 can degrade sharply. Optimize valid queries, precompute aggregates, or batch/filter sensibly rather than merely shrinking rows returned.
 
-## 16. Quan sát chi phí paging/count bằng metrics
+## 16. Observing Paging and Count Costs with Metrics
 
-Hit ratio của cache không phải trọng tâm bài này; hãy đo **data query và COUNT query riêng**.
+Cache hit ratios are not the focus here; measure **data queries and COUNT queries separately**.
 
-### 16.1. Những metric đáng có
+### 16.1. Recommended Metrics
 
-| Metric đề xuất | Phạm vi | Lý do |
+| Suggested Metric | Scope | Purpose |
 | --- | --- | --- |
-| `catalog_page_request_total{mode,outcome}` | Page/Slice/cursor | Biết traffic mix |
-| `catalog_page_size_requested` | Histogram | Xem client hay yêu cầu size tối đa |
-| `catalog_page_offset_requested` | Histogram | Phát hiện deep offsets |
-| `catalog_sqlpp_query_seconds{kind=data|count}` | p50/p95/p99 | So data vs COUNT |
-| `catalog_sqlpp_error_total{kind,reason}` | Errors | Timeout/index/RBAC/decoder |
-| `catalog_sqlpp_rows_returned{kind}` | Histogram | Phát hiện unbounded result |
-| `catalog_exact_count_requested_total` | Counter | COUNT có thật sự cần không |
-| `catalog_cursor_invalid_total{reason}` | Counter | Token sai/hết hạn/tampered |
+| `catalog_page_request_total{mode,outcome}` | Page/Slice/cursor | Track traffic mix |
+| `catalog_page_size_requested` | Histogram | See if clients frequently request max size |
+| `catalog_page_offset_requested` | Histogram | Spot deep offsets |
+| `catalog_sqlpp_query_seconds{kind=data|count}` | p50/p95/p99 | Compare data vs. COUNT |
+| `catalog_sqlpp_error_total{kind,reason}` | Errors | Timeouts/index/RBAC/decoder |
+| `catalog_sqlpp_rows_returned{kind}` | Histogram | Detect unbounded results |
+| `catalog_exact_count_requested_total` | Counter | Check whether COUNT is truly needed |
+| `catalog_cursor_invalid_total{reason}` | Counter | Malformed/expired/tampered tokens |
 | `catalog_page_consistency_mode_total` | Counter | NOT_BOUNDED/REQUEST_PLUS |
-| `catalog_page_duplicate_observed_total` | Test/sample | Dữ liệu dịch vị trí |
-| `catalog_page_response_bytes` | Histogram | Payload thực |
-| `catalog_query_index_scan_rows` | Query profile/SDK | Query dùng index có hiệu quả? |
+| `catalog_page_duplicate_observed_total` | Test/sample | Position-shift observations |
+| `catalog_page_response_bytes` | Histogram | Actual payload sizes |
+| `catalog_query_index_scan_rows` | Query profile/SDK | Is the query using indexes efficiently? |
 
-Các tên là **đề xuất custom instrumentation**; Spring Data Couchbase không tự tạo tất cả. Dùng Micrometer, tracing và Couchbase Query Service metrics. Không gắn raw tenant, SKU, SQL parameters, cursor token hay user ID làm metric label vì cardinality và bảo mật.
+These names are **custom instrumentation suggestions**; Spring Data Couchbase does not emit all of them automatically. Combine Micrometer, tracing, and Couchbase Query Service metrics. Never attach raw tenant, SKU, SQL parameters, cursor tokens, or user IDs as metric labels due to cardinality and security risks.
 
-### 16.2. Ví dụ Timer cho data/count
+### 16.2. Timer Example for Data vs. Count
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 
-// Mỗi lần gọi một SQL++ statement:
+// Around each SQL++ statement call:
 Timer.Sample sample = Timer.start(meterRegistry);
 
 try {
@@ -1182,26 +1182,26 @@ try {
 }
 ```
 
-Mã là snippet instrument trong service, không phải một method độc lập. Dùng tag `kind=data|count`, không tạo tên timer khác nhau theo raw SQL string. Khi dùng reactive query, timer phải stop lúc publisher **hoàn tất/error**, không phải lúc `Mono` được tạo.
+This is an instrumentation snippet inside a service, not a standalone method. Use a tag like `kind=data|count` rather than distinct timer names per raw SQL string. For reactive queries, stop the timer when the publisher **completes or errors**, not when the `Mono` is constructed.
 
-### 16.3. Tách count tail latency khỏi data latency
+### 16.3. Separate Count Tail Latency from Data Latency
 
-Nếu data query có p95=30ms nhưng count p95=1.2s, chuyển sang Slice có thể giảm đáng kể latency API. Ngược lại nếu data query deep offset 1.2s còn count 20ms, bỏ count không xử lý bottleneck chính — cần keyset/index.
+If the data query has p95 = 30 ms while count p95 = 1.2 s, switching to `Slice` can dramatically cut API latency. Conversely, if a deep-offset data query takes 1.2 s while count takes 20 ms, dropping count misses the primary bottleneck—you need keyset pagination and indexes.
 
-Không lấy **trung bình các p95 theo pod** làm p95 tổng thể; phải thu histogram/distribution phù hợp và aggregate đúng.
+Never **average per-pod p95 values** to report overall p95; collect mergeable histograms/distributions and aggregate properly.
 
-### 16.4. Query Profile và EXPLAIN có trách nhiệm khác nhau
+### 16.4. Query Profile and EXPLAIN Have Different Roles
 
-- `EXPLAIN`: mô tả plan optimizer chọn trước khi chạy.
-- Query Profile: cung cấp các operator/elapsed/rows thực tế (tùy cấu hình).
-- SDK query metrics: thời gian/rows/errors của request theo API hỗ trợ.
-- Micrometer: cảm nhận của service và end-to-end latency từ góc caller.
+- `EXPLAIN`: shows the plan chosen by the optimizer before execution.
+- Query Profile: reports actual runtime operators, elapsed times, and row counts (depending on settings).
+- SDK query metrics: request timing, row counts, and errors as supported by the API.
+- Micrometer: service-level perception and end-to-end latency from the caller's perspective.
 
-Kết hợp chúng để biết đắt do index scan, fetch, sort, count, network, serialization hay authorization/wait. Không bật verbose profiling cho mọi query production nếu nó tăng overhead/ghi lộ dữ liệu; dùng sampling/diagnostic có kiểm soát.
+Combine them to tell whether latency comes from index scans, fetches, sorts, counts, network, serialization, or authorization waits. Do not enable verbose profiling on every production query if it adds overhead or logs sensitive data; use controlled sampling and diagnostics.
 
-## 17. Unit tests: kiểm tra giới hạn và hasNext trước khi dùng Couchbase
+## 17. Unit Tests: Verify Limits and `hasNext` Before Touching Couchbase
 
-### 17.1. Kiểm thử policy chặn page nguy hiểm
+### 17.1. Testing Policy Enforcement Against Dangerous Pages
 
 ```java
 package com.example.catalog.pagination;
@@ -1242,9 +1242,9 @@ class PagingPolicyTest {
 }
 ```
 
-Một API khác có policy reject `size=0` thì test phải phản ánh contract đó. Không viết unit test mà giả định Spring tự giới hạn size theo một số cố định: `PageRequest.of(page,size)` không biết business max size của bạn.
+If another API's policy rejects `size=0`, tests must reflect that contract. Never write unit tests assuming Spring automatically caps page sizes to a fixed constant: `PageRequest.of(page, size)` knows nothing about your business maximum.
 
-### 17.2. Test size+1 để xác định hasNext
+### 17.2. Testing `size+1` Lookahead for `hasNext`
 
 ```java
 package com.example.catalog.pagination;
@@ -1301,72 +1301,72 @@ class SliceFactoryTest {
 }
 ```
 
-**Lưu ý test:** `exactSizeWithoutLookaheadIsLastPage` chỉ đúng vì contract của `SliceFactory.fromLookahead` là caller đã **query LIMIT size+1** và nhận đúng 20 rows. Nếu query thực chỉ LIMIT 20, không đủ bằng chứng kết luận hasNext=false. Đây là lý do phải integration test cả SQL++ statement, không chỉ DTO transformation.
+**Testing note:** `exactSizeWithoutLookaheadIsLastPage` holds only because `SliceFactory.fromLookahead`'s contract requires the caller to have **queried `LIMIT size+1`** and received exactly 20 rows. If the actual query only ran `LIMIT 20`, there is insufficient evidence to conclude `hasNext=false`. That is why you must integration-test the SQL++ statement itself, not just DTO mapping.
 
-### 17.3. Test keyset comparator theo thứ tự hỗn hợp
+### 17.3. Testing Keyset Comparators on Mixed Sort Orders
 
-Với sort `createdAt DESC, sku ASC`, xác minh:
+For sort `createdAt DESC, sku ASC`, verify:
 
 ```text
 A: 2026-11-25T10:00:00.000Z, sku=A
 B: 2026-11-25T10:00:00.000Z, sku=B
 C: 2026-11-25T09:59:59.000Z, sku=C
 
-Cursor sau B => chỉ C thuộc trang tiếp.
-Cursor sau A => B và C thuộc trang tiếp.
+Cursor after B => only C belongs on the next page.
+Cursor after A => B and C belong on the next page.
 ```
 
-Test comparator Java đối chiếu với SQL++ ORDER BY/collation bằng integration test; không tự giả định locale-aware Java Collator và raw byte collation của SQL++ cho chuỗi Unicode phức tạp cho kết quả giống nhau. SKU ASCII canonical thường đơn giản hơn.
+Cross-check Java comparators against SQL++ `ORDER BY`/collation via integration tests; never assume a locale-aware Java `Collator` and raw-byte SQL++ collation match on complex Unicode strings. Canonical ASCII SKUs are generally simpler.
 
-### 17.4. Test cursor tampered/expired/khác tenant
+### 17.4. Testing Tampered, Expired, and Cross-Tenant Cursors
 
-Với adapter cursor đã ký:
+For a signed cursor adapter:
 
-- Sửa một byte bất kỳ → signature invalid.
-- Token tenant A dùng ở caller B → bị từ chối.
-- Token category A dùng cho category B → bị từ chối.
-- Token đã quá expiresAt → phải reset.
-- Token có lastCreatedAt sai format → không tạo query.
-- Token được ký bằng key đã rotate → xử lý theo key rotation policy.
-- Token không có lastSku/tie-breaker → từ chối.
-- Không log raw token vào metrics hoặc exception message.
+- Flip any single byte → invalid signature.
+- Tenant A token presented by caller B → rejected.
+- Category A token used for category B → rejected.
+- Token past `expiresAt` → requires reset.
+- Token with malformed `lastCreatedAt` → no query executed.
+- Token signed with a rotated key → handled per key rotation policy.
+- Token missing `lastSku`/tie-breaker → rejected.
+- Never log raw tokens into metrics or exception messages.
 
-Đây là unit/security contract tests, không đòi đọc dữ liệu thật để phát hiện token sai.
+These are unit/security contract tests and do not require reading live data to reject invalid tokens.
 
-## 18. Integration tests: Page/COUNT và dữ liệu đang đổi trên Couchbase thật
+## 18. Integration Tests: Page/COUNT and Mutating Data on Real Couchbase
 
-Unit test không đủ bảo đảm optimizer, index, scan consistency hoặc Spring Data repository thực sự chạy COUNT khi nào. Dùng Couchbase **test cluster**, collection và secondary index giống cấu trúc production; mọi test data phải có tenant riêng và cleanup.
+Unit tests alone cannot prove how the optimizer, indexes, scan consistency, or Spring Data repository actually execute `COUNT`. Use a Couchbase **test cluster** with collections and secondary indexes mirroring production; isolate all test data by tenant and clean up afterward.
 
-### 18.1. Ma trận trường hợp bắt buộc
+### 18.1. Mandatory Test Case Matrix
 
-| Trường hợp | Kiểm chứng |
+| Scenario | Verification |
 | --- | --- |
-| Không có document khớp | Content rỗng; Page total=0; Slice hasNext=false |
-| Có 1–19 rows, size=20 | Một trang, không có next |
-| Có đúng 20 rows, size=20 | Không có next; lookahead chỉ trả 20 |
-| Có 21 rows, size=20 | Trang đầu 20 rows, hasNext=true; trang sau 1 row |
-| Có 40 rows, size=20 | Trang 0 có next, trang 1 không có next |
-| Hai tenant cùng SKU/category | Data lẫn COUNT đều chỉ thấy tenant được cấp quyền |
-| Published=false | Không xuất hiện trong data và không tăng total của public query |
-| Category khác | Không xuất hiện và không tăng count |
-| Query có JOIN/UNNEST | COUNT phải tính số row nghiệp vụ, không bị nhân bản |
-| Nhiều createdAt bằng nhau | Sort vẫn xác định nhờ SKU/ID tie-breaker |
-| Trang page vượt maxOffset | Bị reject trước khi gọi Query Service |
-| size vượt maxSize | Bị reject hoặc clamp theo contract rõ |
-| Count mode=none | Không phát SQL++ COUNT; response không gắn exact total |
-| Count mode=exact | Có COUNT và total khớp filter trong dataset ổn định |
-| Insert/delete trong lúc phân trang | Đo duplicate/skip theo offset, keyset |
-| Đổi createdAt/category/published | Hiểu dịch vị trí và count thay đổi |
-| Query index chưa cập nhật | So NOT_BOUNDED với REQUEST_PLUS; không nhầm rỗng thành no-document |
-| COUNT timeout | Không trả total giả; metrics/error theo contract |
-| SQL++ decode lỗi | Không thay bằng items=[] hoặc total=0 |
-| Sort/filter không hợp lệ | Chặn trước query, không có SQL injection |
-| Cursor bị sửa/khác tenant | Bị từ chối trước query |
-| Rollout DTO v1/v2 | Type mapping giữ đúng field, cursor version được kiểm soát |
+| Zero matching documents | Empty content; `Page` total=0; `Slice` hasNext=false |
+| 1–19 rows, size=20 | Single page, no next |
+| Exactly 20 rows, size=20 | No next; lookahead returns only 20 |
+| 21 rows, size=20 | Page 0 has 20 rows, hasNext=true; Page 1 has 1 row |
+| 40 rows, size=20 | Page 0 hasNext=true, Page 1 hasNext=false |
+| Two tenants sharing SKU/category | Both data and COUNT see only the authorized tenant |
+| `published=false` | Excluded from data and public query total |
+| Different category | Excluded from data and count |
+| Query with JOIN/UNNEST | COUNT reflects business entities, not multiplied rows |
+| Equal `createdAt` values | Deterministic ordering via SKU/ID tie-breaker |
+| Page exceeding `maxOffset` | Rejected before calling Query Service |
+| `size` exceeding `maxSize` | Rejected or clamped per explicit contract |
+| Count mode=`none` | No SQL++ COUNT issued; response omits exact total |
+| Count mode=`exact` | COUNT runs and matches filter on stable dataset |
+| Inserts/deletes during pagination | Measure duplicates/skips under offset vs. keyset |
+| `createdAt`/category/published updated | Observe position shifts and count changes |
+| Index lag after write | Compare `NOT_BOUNDED` vs. `REQUEST_PLUS`; don't confuse lag with empty |
+| COUNT timeout | No fake total returned; metrics/errors match contract |
+| SQL++ decode error | Never masked as `items=[]` or `total=0` |
+| Invalid sort/filter | Blocked before query; no SQL injection |
+| Tampered/cross-tenant cursor | Rejected before query |
+| DTO v1/v2 rollout | Type mappings preserve fields; cursor version checked |
 
-### 18.2. Một test COUNT/data nhất quán trên dữ liệu đã ổn định
+### 18.2. Consistent COUNT/Data Test on Stable Data
 
-Dùng SDK query trên một fixture đã được seed, đảm bảo đúng index và consistency. Ví dụ JUnit với 3 sản phẩm published cùng category và 1 draft:
+Run SDK queries against a seeded fixture ensuring proper indexes and consistency. JUnit example with 3 published products in the same category and 1 draft:
 
 ```java
 package com.example.catalog.pagination;
@@ -1389,10 +1389,10 @@ class PagingCountIntegrationTest {
 
     @Test
     void countUsesTheSameTenantAndVisibilityFilter() {
-        // Fixture trong test collection:
+        // Fixture in test collection:
         // tenant=it-tenant, category=keyboards:
         // 3 published products + 1 draft product.
-        // Seed trước test, dọn sau test.
+        // Seed before test, clean up after test.
 
         Cluster cluster = operations
                 .getCouchbaseClientFactory().getCluster();
@@ -1422,211 +1422,211 @@ class PagingCountIntegrationTest {
 }
 ```
 
-**Điều kiện để test thực sự có nghĩa:** Fixture phải được tạo/seed bởi setup được ủy quyền, đúng collection/index và tenant dùng riêng. Snippet không tự tạo fixture; nếu chạy trên collection chứa product ngoài test có cùng tenant, expected 3 sẽ không đúng. Không để test tự xóa dữ liệu thật trên production. `REQUEST_PLUS` giúp Query Service chờ index, nhưng không biến một cuộc chạy hai query cách nhau thành snapshot.
+**Conditions for a meaningful test:** The fixture must be seeded by authorized test setup in the exact test collection/index using a dedicated tenant. This snippet does not seed data itself; running against a collection containing extra products for the same tenant will break the expected count of 3. Never let tests delete real production data. `REQUEST_PLUS` makes the Query Service wait for index catch-up, but does not turn two separate queries into a single snapshot.
 
-### 18.3. Test Page/Slice của repository bằng đo số SQL++ statements
+### 18.3. Testing Repository `Page`/`Slice` by Counting SQL++ Statements
 
-Đừng chỉ assert `page.getTotalElements()==40` rồi mặc định đã chứng minh số query. Cần bật query logging/tracing hoặc instrument Query Service (giới hạn môi trường test), sau đó đo:
+Do not merely assert `page.getTotalElements() == 40` and assume you know how many queries ran. Enable query logging/tracing or instrument the Query Service (strictly in test environments), then measure:
 
-1. `repository.findPageBy…(Pageable)` phát bao nhiêu SQL++ queries?
-2. `repository.findSliceBy…(Pageable)` phát bao nhiêu?
-3. Với page đầu thiếu items, Spring Data có tránh COUNT bằng inference không?
-4. Với page đầy items và hasNext, COUNT có bị kích hoạt không?
-5. Query generated có thêm ORDER/LIMIT/OFFSET như expected không?
-6. Count query do repository tạo có giữ tenant/visibility/predicate không?
-7. Có khác biệt sau nâng Spring Data Couchbase version không?
+1. How many SQL++ queries does `repository.findPageBy…(Pageable)` emit?
+2. How many does `repository.findSliceBy…(Pageable)` emit?
+3. When the first page has fewer items than `size`, does Spring Data skip `COUNT` via inference?
+4. When the page is full and `hasNext` is true, is `COUNT` triggered?
+5. Do generated queries include expected `ORDER`/`LIMIT`/`OFFSET`?
+6. Does the repository-generated count query retain all tenant/visibility/predicate filters?
+7. Does behavior change after upgrading Spring Data Couchbase versions?
 
-Những hành vi cụ thể này phụ thuộc version và repository implementation. **Đo trên version thật**, không suy từ Spring Data Commons contract rằng số query luôn cố định.
+These exact behaviors depend on library version and repository implementation. **Measure on your real version** rather than inferring fixed query counts from general Spring Data Commons contracts.
 
-### 18.4. Kiểm thử pagination nhiều trang khi dữ liệu động
+### 18.4. Testing Multi-Page Pagination on Dynamic Data
 
-Kịch bản:
+Scenario:
 
 ```text
-T0: Seed 50 products, createdAt hợp lệ.
-T1: Client lấy page 0 (size 20), ghi lại IDs.
-T2: Writer insert một product mới ở đầu sort.
-T3: Client lấy page 1 bằng OFFSET.
-T4: Kiểm tra có ID nào trùng với page 0.
+T0: Seed 50 products with valid createdAt values.
+T1: Client fetches page 0 (size 20) and records IDs.
+T2: Writer inserts a new product at the head of the sort order.
+T3: Client fetches page 1 using OFFSET.
+T4: Check whether any IDs overlap with page 0.
 
-Lặp kịch bản với keyset cursor.
-Sau đó thử update createdAt và delete một item cũ.
+Repeat the scenario with a keyset cursor.
+Then test updating createdAt and deleting an older item.
 ```
 
-Không thiết kế test “keyset luôn không duplicate” cho mọi mutation vì update sort key có thể dịch item qua cursor. Test phải có acceptance policy: sort bất biến hay không, snapshot yêu cầu đến đâu và trường hợp nào chấp nhận sự thay đổi.
+Do not write a test asserting "keyset never duplicates" under arbitrary mutations, because updating a sort key can move an item across the cursor boundary. Tests must define an explicit acceptance policy: whether sort keys are immutable, what snapshot level is required, and when drift is acceptable.
 
-### 18.5. Kiểm thử nguồn có Index lag
+### 18.5. Testing Under Index Lag
 
-Khi insert một document bằng KV rồi query SQL++ với default consistency, row có thể chưa hiển thị ở index ngay. Một test dùng `REQUEST_PLUS` nên thấy mutation sau khi index theo kịp, đổi lại latency cao hơn. Đừng viết test phụ thuộc `Thread.sleep(100)` rồi khẳng định index phải cập nhật; dùng consistency contract hoặc polling có deadline, trace errors/timeouts.
+After inserting a document via KV and immediately querying SQL++ with default consistency, the row may not appear in the index right away. A test using `REQUEST_PLUS` should observe the mutation once the index catches up, at the cost of higher latency. Never write tests relying on `Thread.sleep(100)` assuming the index must be updated; use consistency contracts or deadline-bounded polling and trace errors/timeouts.
 
-## 19. Benchmark, tải đồng thời và ngân sách truy vấn
+## 19. Benchmarking, Concurrency, and Query Budgets
 
-### 19.1. Bảng biến thể cần so sánh
+### 19.1. Variant Matrix to Compare
 
-| Biến thể | Cái gì thay đổi | Metric cần so |
+| Variant | What Changes | Metrics to Compare |
 | --- | --- | --- |
 | Page size 20, exact count | Baseline | Data p95/p99, count p95/p99, API p99 |
-| Slice size 20 | Bỏ exact count | Giảm QPS COUNT và latency |
-| Size 100 | Payload lớn hơn | Network bytes/response, heap/GC |
-| OFFSET 0/100/1000/10000 | Tăng độ sâu | Index entries scanned, elapsed |
-| Keyset sau cursor | Seek theo sort tuple | Query plan/latency theo độ sâu |
-| Index không cover | Cần Fetch | Data Service KV fetch, Query Service CPU |
-| Covering index phù hợp | Ít Fetch hơn | Index memory/write cost, query latency |
-| COUNT với/không aggregate pushdown | Thay index/plan | Count latency/index scan |
-| REQUEST_PLUS | Tăng scan consistency | Wait/timeout/độ mới |
-| 10, 100, 500 concurrent clients | Tăng tải | QPS/query queue/errors/p99 |
-| Có mutation trong lúc phân trang | Data không tĩnh | Duplicate/skip/total drift |
-| Cache count TTL ngắn | Giảm COUNT reads | Stale count, invalidation complexity |
+| Slice size 20 | Drops exact count | Reduced COUNT QPS and latency |
+| Size 100 | Larger payload | Network bytes/response, heap/GC |
+| OFFSET 0/100/1000/10000 | Deeper pages | Index entries scanned, elapsed time |
+| Keyset after cursor | Seeks by sort tuple | Query plan/latency across depth |
+| Non-covering index | Requires Fetch | Data Service KV fetches, Query CPU |
+| Appropriate covering index | Fewer Fetches | Index memory/write cost, query latency |
+| COUNT with/without agg pushdown | Index/plan change | Count latency/index scans |
+| `REQUEST_PLUS` | Higher scan consistency | Wait time, timeouts, freshness |
+| 10, 100, 500 concurrent clients | Increasing load | QPS, query queues, errors, p99 |
+| Mutations during pagination | Dynamic data | Duplicates, skips, total drift |
+| Short-TTL cached count | Fewer COUNT queries | Stale counts, invalidation complexity |
 
-### 19.2. Quy trình benchmark công bằng
+### 19.2. Fair Benchmarking Process
 
-1. Chọn dataset có phân bố giống sản phẩm thật: tenant hot/cold, category lớn/nhỏ, tỷ lệ published, sort key ties, row bytes.
-2. Xác minh index đã ở trạng thái online và plan ổn định; ghi lại index DDL và `EXPLAIN`.
-3. Benchmark **data query** và **count query** riêng, rồi endpoint tổng.
-4. Warmup trước khi đo; ghi nhận cache/index cold start nếu nó là một use case cần thiết.
-5. So sánh cùng QPS, cùng query parameters và cùng scan consistency; không so query `NOT_BOUNDED` với `REQUEST_PLUS` rồi kết luận sai về optimizer.
-6. Tăng offset và page size theo ma trận; ghi Query Profile/scanned rows/p95/p99.
-7. Đo heap/network và số lượng concurrent queries; không chỉ nhìn số rows response.
-8. Chạy mutation nhẹ trong lúc phân trang để xác định stale/duplicate semantics.
-9. Đưa lỗi/timeout vào workload có kiểm soát để kiểm tra count optional/degraded mode.
-10. Ghi lại kết quả và giới hạn chấp nhận; nếu không đạt, thay index/contract, không chỉ tăng timeout.
+1. Use a dataset matching production distributions: hot/cold tenants, large/small categories, published ratios, sort-key ties, and realistic row byte sizes.
+2. Confirm indexes are online and plans are stable; archive index DDLs and `EXPLAIN` output.
+3. Benchmark the **data query** and **count query** separately, then the combined endpoint.
+4. Warm up before measuring; document cache/index cold starts separately if relevant.
+5. Compare at identical QPS, query parameters, and scan consistency; never pit `NOT_BOUNDED` against `REQUEST_PLUS` and draw false conclusions about the optimizer.
+6. Sweep offset and page size across the matrix; record Query Profile, scanned rows, and p95/p99.
+7. Measure heap/network and concurrent query counts—not just returned row counts.
+8. Inject light background mutations during pagination to observe stale/duplicate semantics.
+9. Inject controlled faults/timeouts to verify optional/degraded count behavior.
+10. Document results and acceptance thresholds; if targets fail, fix indexes or contracts rather than merely raising timeouts.
 
-### 19.3. Đặt ngân sách độ trễ riêng cho COUNT
+### 19.3. Set a Dedicated Latency Budget for COUNT
 
-Nếu endpoint p99 mục tiêu là 300ms, và data p99 đã 220ms, cho count riêng timeout 2 giây là mâu thuẫn với SLO. Cần một trong các quyết định:
+If the endpoint p99 target is 300 ms and the data query p99 is already 220 ms, giving `COUNT` its own 2-second timeout contradicts the SLO. Choose one of these decisions:
 
-- Không chạy COUNT trên đường latency-critical.
-- Đếm bất đồng bộ ở endpoint riêng.
-- Trả count ước lượng/ngưỡng có nhãn rõ.
-- Tối ưu count index/aggregate.
-- Chỉ exact count cho truy vấn đã được phê duyệt với query budget khác.
+- Omit `COUNT` from the latency-critical path.
+- Compute counts asynchronously via a separate endpoint.
+- Return a clearly labeled estimated/threshold count.
+- Optimize the count index and aggregate pushdown.
+- Restrict exact counts to approved queries with a separate query budget.
 
-Không trả dữ liệu chậm 3 giây chỉ để hiện “Có 15843 sản phẩm” nếu người dùng thực sự chỉ cần xem 20 sản phẩm và tải tiếp.
+Never delay responses by 3 seconds just to show "15,843 products" when users really only need to view 20 products and load more.
 
-### 19.4. Một số mục tiêu chẩn đoán hữu ích
+### 19.4. Useful Diagnostic Indicators
 
-- `pageSize_requested` thường chạm max? Xem lại UI/batch clients.
-- `maxOffset_rejected_total` tăng? Có người dùng cố truy cập trang sâu hoặc crawler.
-- `count_query_total / data_query_total` quá cao? Endpoint đang count mỗi request.
-- `COUNT p99 >> DATA p99`? Bỏ count/đổi index/đếm theo yêu cầu.
-- `IndexScan items >> returned items`? Pagination pushdown/predicate/order có vấn đề.
-- `SQL++ errors after deploy`? Query inline với Pageable sinh ORDER/LIMIT trùng, hoặc index/type thay đổi.
-- `page duplicate ID alerts`? Dataset biến động hoặc thiếu tie-breaker.
-- `query plan changed`? Index mới/optimizer stats hoặc dependency upgrade.
+- `pageSize_requested` frequently hits max? Review UI or batch clients.
+- `maxOffset_rejected_total` rising? Users or crawlers are hitting deep pages.
+- `count_query_total / data_query_total` too high? Endpoint runs counts on every request.
+- `COUNT p99 >> DATA p99`? Drop count, add an index, or count on demand.
+- `IndexScan items >> returned items`? Check pagination pushdown, predicates, or sort order.
+- `SQL++ errors after deploy`? Inline `@Query` with `Pageable` produced duplicate `ORDER`/`LIMIT`, or indexes/types changed.
+- `page duplicate ID alerts`? Dynamic dataset or missing tie-breaker.
+- `query plan changed`? New index, updated optimizer stats, or dependency upgrade.
 
-## 20. Những lỗi thường gặp và cách sửa
+## 20. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `Page` cho mọi list | COUNT không cần thiết | Slice/List/cursor khi chỉ cần hasNext |
-| Không giới hạn size | Heap/network/SQL++ quá tải | Server-side max page size và bytes budget |
-| `page*size` tính bằng int | Overflow, offset âm/sai | Dùng long + range/overflow guard |
-| Không giới hạn page depth | Deep OFFSET chậm | Max offset, cursor/keyset |
-| ORDER BY thiếu tie-breaker | Không xác định thứ tự với equal sort keys | Thêm unique ID/SKU bất biến |
-| Sort field do client nối thẳng vào SQL | Injection/expensive expression | Whitelist query templates |
-| COUNT bỏ tenant/visibility filter | Sai total/rò metadata | Shared predicate specification và tests |
-| COUNT trong query JOIN bị nhân rows | Total lớn sai | COUNT DISTINCT theo document business |
-| Dùng `items.size()` làm total | Metadata sai | Exact count hoặc bỏ total |
-| Có 20 rows liền coi hasNext=true | Sai khi trang cuối đúng 20 | Query LIMIT 21 và trim |
-| `SELECT p.*` cho list DTO nhỏ | Payload/GC cao | Projection fields cần thiết |
-| Không EXPLAIN COUNT | Không biết COUNT là bottleneck | Đo count riêng, index/aggregate |
-| Giả định `REQUEST_PLUS` là snapshot cho hai query | Metadata/content lệch thời điểm | Contract consistency/snapshot riêng |
-| Keyset không ký cursor | Tampering/tenant leak | HMAC/server-side token + auth |
-| Cursor thiếu filter/sort schema | Trộn kết quả các query | Bind cursor với tenant/filter/sort/version |
-| Dùng CAS để so thứ tự cursor | CAS không phải sequence toàn collection | Domain sort key và tie-breaker rõ |
-| `Flux.count()` sau query không giới hạn | Kéo cả dataset về JVM | COUNT SQL++ hoặc bounded policy |
-| Cache count vô hạn | Stale/invalidation/key explosion | TTL/size/correctness policy |
-| Benchmark trên vài chục rows | Kết luận index sai quy mô | Dataset và concurrency đại diện |
+| Using `Page` for every list | Unnecessary COUNT queries | Use `Slice`/List/cursor when only `hasNext` is needed |
+| Unbounded page size | Heap, network, and SQL++ overload | Server-side max page size and byte budget |
+| Computing `page * size` with `int` | Overflow, negative/wrong offsets | Use `long` + overflow/range guards |
+| Unbounded page depth | Slow deep OFFSET | Max offset cap, cursor/keyset pagination |
+| `ORDER BY` without tie-breaker | Non-deterministic order on equal keys | Append immutable unique ID/SKU |
+| Concatenating client sort strings into SQL | Injection / expensive expressions | Allowlist query templates |
+| `COUNT` missing tenant/visibility filter | Wrong totals / metadata leak | Shared predicate spec and tests |
+| `COUNT` on JOINed query multiplies rows | Inflated wrong totals | `COUNT(DISTINCT businessDocId)` |
+| Using `items.size()` as total | Incorrect metadata | Exact count or omit total |
+| Assuming 20 rows implies `hasNext=true` | Wrong on exact-20 final page | Query `LIMIT 21` and trim |
+| `SELECT p.*` for narrow list DTO | High payload and GC pressure | Project only needed fields |
+| Not running `EXPLAIN` on COUNT | Misses COUNT as bottleneck | Measure count separately; tune index/agg |
+| Assuming `REQUEST_PLUS` snapshots two queries | Metadata and content drift | Dedicated consistency/snapshot contract |
+| Unsigned keyset cursor | Tampering / tenant leak | HMAC/server-side token + auth |
+| Cursor missing filter/sort schema | Mixes results across queries | Bind cursor to tenant/filter/sort/version |
+| Using CAS to order cursor | CAS is not a collection-wide sequence | Explicit domain sort key and tie-breaker |
+| `Flux.count()` after unbounded query | Pulls entire dataset into JVM | SQL++ COUNT or bounded policy |
+| Unbounded count caching | Stale data / invalidation / key explosion | TTL, size bounds, and correctness policy |
+| Benchmarking on a few dozen rows | Misleading index conclusions | Representative dataset and concurrency |
 
-### 20.1. Checklist production
+### 20.1. Production Checklist
 
-- [ ] API có size default/max, max offset, rate limiting và query timeout hợp lý.
-- [ ] Có whitelist sort/filter, tenant/permission từ security context đáng tin.
-- [ ] Sort kết thúc bằng tie-breaker duy nhất và có format/type ổn định.
-- [ ] Page chỉ dùng khi exact total cần thật; Slice/cursor được chọn có chủ đích.
-- [ ] Data query và COUNT có cùng predicate/visibility và test tenant isolation.
-- [ ] Không dùng `PageImpl(items, pageable, items.size())` khi tổng chưa tính.
-- [ ] COUNT JOIN/UNNEST áp đúng đơn vị business, dùng DISTINCT khi cần.
-- [ ] EXPLAIN/Query Profile cho cả data và count, có index phù hợp.
-- [ ] Deep page được reject hoặc chuyển sang cursor với query templates rõ.
-- [ ] Cursor được ký/lưu server, hết hạn, gắn tenant/filter/sort/version và validate.
-- [ ] Không gắn raw cursor/SKU/tenant làm metric label hoặc log nhạy cảm.
-- [ ] Count optional/approximate có contract/status rõ, không giả là exact.
-- [ ] Consistency `NOT_BOUNDED`/`REQUEST_PLUS` được chọn theo SLA.
-- [ ] Có test insert/delete/update giữa pages, duplicates/skip và total drift.
-- [ ] Reactive query cũng có LIMIT tại server, không block event loop.
-- [ ] Memory/bytes budget, concurrent query count và p95/p99 đã benchmark.
-- [ ] Exact count thất bại không biến thành total=0 hoặc items=[].
-- [ ] Có runbook cho COUNT p99 cao, deep OFFSET và query plan regression.
+- [ ] API enforces sensible default/max size, max offset, rate limiting, and query timeouts.
+- [ ] Sorts/filters are allowlisted; tenant/permissions come from trusted security context.
+- [ ] Sorting ends with a unique tie-breaker using consistent format and data types.
+- [ ] `Page` used only when exact total is truly required; `Slice`/cursor chosen deliberately.
+- [ ] Data query and `COUNT` share identical predicates/visibility and pass tenant isolation tests.
+- [ ] Never use `PageImpl(items, pageable, items.size())` when total was not computed.
+- [ ] `COUNT` with JOIN/UNNEST counts the right business entity using `DISTINCT` where needed.
+- [ ] `EXPLAIN`/Query Profile verified for both data and count with appropriate indexes.
+- [ ] Deep pages rejected or handled via cursor with explicit query templates.
+- [ ] Cursors signed or stored server-side, expire, bind tenant/filter/sort/version, and are validated.
+- [ ] Raw cursors, SKUs, and tenants excluded from metric labels and sensitive logs.
+- [ ] Optional/approximate counts have explicit contract/status and never pose as exact.
+- [ ] `NOT_BOUNDED`/`REQUEST_PLUS` consistency selected per SLA.
+- [ ] Tested inserts/deletes/updates across pages for duplicates, skips, and total drift.
+- [ ] Reactive queries enforce server-side `LIMIT` and never block the event loop.
+- [ ] Memory/byte budgets, concurrent query counts, and p95/p99 benchmarked.
+- [ ] Failed exact counts never silently become `total=0` or `items=[]`.
+- [ ] Runbook in place for high COUNT p99, deep OFFSET, and query plan regressions.
 
-## 21. Bài thực hành và tự kiểm tra
+## 21. Practice Exercises and Self-Check
 
-### 21.1. Bài thực hành
+### 21.1. Practice Exercises
 
-Chuẩn bị Couchbase test cluster với `appdata.catalog.products`, index tương ứng và dữ liệu trong nhiều tenant; không chạy fault injection hoặc scan/export tải lớn trên production.
+Prepare a Couchbase test cluster with `appdata.catalog.products`, matching indexes, and multi-tenant test data; never run fault injection or heavy scan/export loads against production.
 
-1. **Hợp đồng:** Vẽ sự khác nhau giữa Page, Slice, List và cursor khi UI chỉ có nút Load More.
-2. **Size policy:** Dùng `PagingPolicy.validate`; test page -1, size 0, size 101, page có offset vượt 10.000.
-3. **Overflow:** Viết test cho phép nhân `page*size` và xử lý input long quá lớn mà không truncation.
-4. **Source DTO:** Tạo ProductDocument có tenant/category/published/createdAt; projection ProductPreview chỉ lấy field UI cần.
-5. **Repository:** So sánh Page và Slice trên cùng data; đếm số SQL++ queries từ logs/tracing.
-6. **Count filter:** Seed sản phẩm published/draft và hai tenant; exact count phải đúng tenant, visibility, category.
-7. **Empty edge:** Kiểm tra dataset 0, 1, 20, 21 và 40 rows với size 20.
-8. **Slice lookahead:** Trả LIMIT 21 rồi trim về 20, kiểm tra hasNext ở tất cả biên.
-9. **Trang cuối đủ size:** Chứng minh `items.size()==size` không đủ để suy ra next khi chỉ query LIMIT size.
-10. **Inline query:** Thử một `@Query` có Pageable và ORDER BY tự viết trong test riêng; sửa bằng bỏ clause hoặc chuyển sang raw SQL++.
-11. **SQL++:** Viết data query có ORDER BY/LIMIT/OFFSET, named parameters; reject raw sort text.
-12. **COUNT:** Viết count query đúng filter, đo p50/p95/p99 riêng so với data query.
-13. **JOIN/UNNEST:** Tạo trường hợp một document nhân nhiều rows; so `COUNT(*)` với `COUNT(DISTINCT META(p).id)`.
-14. **Index:** Tạo secondary index cho tenant/category/createdAt/sku; EXPLAIN filter/order/pushdown.
-15. **Covering:** Thêm projection phù hợp vào index trong test, so Fetch/network với chi phí index.
-16. **Deep offset:** Benchmark offset 0/100/1000/10000, ghi scanned rows và latency.
-17. **Keyset:** Thực hiện hai trang theo createdAt DESC, sku ASC; dùng tuple cuối làm cursor.
-18. **Tie-breaker:** Có 100 products cùng timestamp; xác minh không trùng/bỏ trong dataset tĩnh.
-19. **Signed cursor:** Thử tamper, expired, khác tenant, đổi sort/filter; không query khi token invalid.
-20. **Insert while paging:** Insert một product đầu sort giữa page 1/2; so duplicate của OFFSET/keyset.
-21. **Move sort key:** Update createdAt giữa các trang, mô tả giới hạn keyset và lựa chọn snapshot.
-22. **Count optional:** Tắt count khi chỉ dùng Load More; verify không có SQL++ COUNT.
-23. **Bounded count:** Trả “1000+” khi sample 1001 rows, không quảng cáo exact total.
-24. **Cached count:** Dùng TTL ngắn; update published/category và xem stale count cùng invalidation.
-25. **Consistency:** So NOT_BOUNDED và REQUEST_PLUS sau mutation KV, đo wait/error/độ mới.
-26. **Reactive:** Dùng ReactiveCluster với LIMIT size+1 và rowsAsObject; không `block()` trong WebFlux.
-27. **Fault injection:** Count timeout khi data thành công, kiểm tra degraded mode/error contract.
-28. **Concurrency:** 100 clients liên tiếp/đồng thời yêu cầu Page và Slice; so source QPS, memory và p99.
-29. **Multi-tenant security:** Cùng SKU ở hai tenant, mọi count/data/cursor phải cô lập đúng.
-30. **Performance review:** Lập bảng quyết định Page/Slice/cursor/approx count cho ba use cases thật.
+1. **Contracts:** Diagram the differences between `Page`, `Slice`, `List`, and cursor when the UI only has a Load More button.
+2. **Size policy:** Using `PagingPolicy.validate`, test page `-1`, size `0`, size `101`, and a page whose offset exceeds `10,000`.
+3. **Overflow:** Write a test for `page * size` multiplication and large `long` inputs without truncation.
+4. **Source DTO:** Create `ProductDocument` with tenant/category/published/createdAt; project `ProductPreview` with only UI-required fields.
+5. **Repository:** Compare `Page` and `Slice` on identical data; count emitted SQL++ queries via logs/tracing.
+6. **Count filter:** Seed published/draft products across two tenants; verify exact count respects tenant, visibility, and category.
+7. **Empty & boundary edges:** Test datasets of 0, 1, 20, 21, and 40 rows with page size 20.
+8. **Slice lookahead:** Query `LIMIT 21`, trim to 20, and verify `hasNext` across all boundaries.
+9. **Exact-size final page:** Prove `items.size() == size` is insufficient to infer `hasNext` when querying only `LIMIT size`.
+10. **Inline query:** Test an `@Query` combining `Pageable` and a hardcoded `ORDER BY` in a dedicated test; fix it by removing the clause or switching to raw SQL++.
+11. **SQL++:** Write a data query with `ORDER BY`/`LIMIT`/`OFFSET` and named parameters; reject raw sort text.
+12. **COUNT:** Write a count query with matching filters and measure its p50/p95/p99 separately from the data query.
+13. **JOIN/UNNEST:** Create a case where one document expands into multiple rows; compare `COUNT(*)` against `COUNT(DISTINCT META(p).id)`.
+14. **Index:** Create a secondary index on tenant/category/createdAt/sku; run `EXPLAIN` for filter, order, and pushdown.
+15. **Covering:** Add projected fields to a test index and weigh Fetch/network savings against index cost.
+16. **Deep offset:** Benchmark offsets 0, 100, 1,000, and 10,000, recording scanned rows and latency.
+17. **Keyset:** Paginate two pages ordered by `createdAt DESC, sku ASC` using the last tuple as the cursor.
+18. **Tie-breaker:** Seed 100 products sharing a timestamp; verify zero duplicates or skips on a static dataset.
+19. **Signed cursor:** Test tampered, expired, cross-tenant, and filter/sort-mismatched tokens; ensure no query runs when invalid.
+20. **Insert while paging:** Insert a product at the top of the sort order between pages 1 and 2; compare duplicates under OFFSET vs. keyset.
+21. **Moving sort key:** Update `createdAt` between pages; explain keyset limitations and snapshot options.
+22. **Optional count:** Disable count when using Load More; verify no SQL++ `COUNT` is issued.
+23. **Bounded count:** Return `"1000+"` when sampling 1,001 rows without advertising an exact total.
+24. **Cached count:** Use a short TTL; update `published`/category and observe stale counts and invalidation.
+25. **Consistency:** Compare `NOT_BOUNDED` vs. `REQUEST_PLUS` right after a KV mutation, measuring waits, errors, and freshness.
+26. **Reactive:** Use `ReactiveCluster` with `LIMIT size+1` and `rowsAsObject`; never call `block()` in WebFlux.
+27. **Fault injection:** Force COUNT timeout while data query succeeds; verify degraded mode / error contract.
+28. **Concurrency:** Run 100 concurrent clients requesting `Page` vs. `Slice`; compare source QPS, memory, and p99.
+29. **Multi-tenant security:** Seed identical SKUs in two tenants; verify counts, data, and cursors stay strictly isolated.
+30. **Performance review:** Build a decision table choosing `Page`, `Slice`, cursor, or approximate count for three real use cases.
 
-### 21.2. Câu hỏi tự kiểm tra
+### 21.2. Self-Check Questions
 
-1. Vì sao LIMIT 20 không đồng nghĩa query chỉ phải scan 20 rows?
-2. `Page<T>` và `Slice<T>` khác nhau thế nào về metadata và COUNT?
-3. Khi nào `List<T>` với Pageable đủ cho một internal API?
-4. Vì sao `PageImpl(items, pageable, items.size())` thường sai khi có nhiều trang?
-5. Cần kiểm tra những ràng buộc nào trước khi tạo `PageRequest`?
-6. Tại sao `page * size` nên tính bằng long thay vì int?
-7. Vì sao cần whitelist sort, không nối tên field raw vào SQL++?
-8. Một sort theo createdAt có đủ ổn định không nếu nhiều rows có timestamp bằng nhau?
-9. Tại sao COUNT phải giữ tenant/visibility filter y như data query?
-10. `COUNT(*)` khác `COUNT(p.field)` và `COUNT(DISTINCT META(p).id)`?
-11. Vì sao có index mà COUNT vẫn có thể đắt?
-12. Hãy phân biệt covering index, pagination pushdown và early pagination.
-13. Deep OFFSET có nhược điểm về performance lẫn logic khi insert/delete ra sao?
-14. Với sort createdAt DESC, sku ASC, toán tử keyset sau cursor phải là gì?
-15. Vì sao nextCursor phải lấy từ row cuối được trả, không phải lookahead row?
-16. Base64-encoded cursor có ngăn client sửa tenant/filter không?
-17. Khi nào cần exact total, bounded count hoặc “1000+”?
-18. Vì sao count cached có thể sai dù data page đã mới?
-19. REQUEST_PLUS bảo đảm điều gì và không bảo đảm điều gì cho hai query riêng?
-20. CAS của ProductDocument có tạo snapshot phân trang không?
-21. Vì sao Flux.count trên query unbounded không phải tối ưu?
-22. Cần đo metric nào để xác định COUNT chậm hơn data query?
-23. Nếu data p99=100ms nhưng COUNT p99=1.5s, bạn chọn đổi API ra sao?
-24. Một API chỉ hiển thị Load More có cần biết totalPages không?
+1. Why does `LIMIT 20` not mean the query only scans 20 rows?
+2. How do `Page<T>` and `Slice<T>` differ in metadata and `COUNT` queries?
+3. When is `List<T>` with `Pageable` sufficient for an internal API?
+4. Why is `PageImpl(items, pageable, items.size())` usually wrong when multiple pages exist?
+5. Which constraints must be validated before constructing a `PageRequest`?
+6. Why should `page * size` be computed with `long` rather than `int`?
+7. Why must sorts be allowlisted instead of concatenating raw field names into SQL++?
+8. Is sorting purely by `createdAt` deterministic if multiple rows share the same timestamp?
+9. Why must `COUNT` preserve the exact same tenant and visibility filters as the data query?
+10. How does `COUNT(*)` differ from `COUNT(p.field)` and `COUNT(DISTINCT META(p).id)`?
+11. Why can `COUNT` still be expensive even with an index?
+12. Distinguish covering index, pagination pushdown, and early pagination.
+13. What performance and correctness drawbacks does deep `OFFSET` suffer under inserts/deletes?
+14. For sort `createdAt DESC, sku ASC`, what must the keyset comparison predicate after a cursor be?
+15. Why must `nextCursor` come from the last returned row rather than the lookahead row?
+16. Does a base64-encoded cursor prevent clients from tampering with tenant or filter fields?
+17. When should you choose exact total, bounded count, or `"1000+"`?
+18. Why can a cached count be stale even when the data page is fresh?
+19. What does `REQUEST_PLUS` guarantee—and fail to guarantee—across two separate queries?
+20. Does CAS on `ProductDocument` provide a pagination snapshot?
+21. Why is `Flux.count()` on an unbounded query not an optimization?
+22. Which metrics prove `COUNT` is slower than the data query?
+23. If data p99 is 100 ms while `COUNT` p99 is 1.5 s, how would you redesign the API?
+24. Does an API displaying only a Load More button need `totalPages`?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring Data Couchbase — Query Methods: Paging, Sorting, Slice và Page](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-methods-details.html).
-- [Spring Data Couchbase — Couchbase Repositories và các lưu ý inline query/Pageable](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html).
+- [Spring Data Couchbase — Query Methods: Paging, Sorting, Slice, and Page](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-methods-details.html).
+- [Spring Data Couchbase — Couchbase Repositories and Inline Query/Pageable Notes](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html).
 - [Spring Data Couchbase — CouchbaseOperations Javadoc](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/CouchbaseOperations.html).
 - [Spring Data Commons — Defining Query Methods: Page, Slice, List, Limit](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html).
 - [Spring Data Commons — Pageable Javadoc](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Pageable.html).
@@ -1634,11 +1634,11 @@ Chuẩn bị Couchbase test cluster với `appdata.catalog.products`, index tư�
 - [Couchbase SQL++ — LIMIT clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/limit.html).
 - [Couchbase SQL++ — OFFSET clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/offset.html).
 - [Couchbase SQL++ — ORDER BY clause](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/orderby.html).
-- [Couchbase Index Pushdowns — Pagination và Aggregation](https://docs.couchbase.com/server/current/indexes/index_pushdowns.html).
+- [Couchbase Index Pushdowns — Pagination and Aggregation](https://docs.couchbase.com/server/current/indexes/index_pushdowns.html).
 - [Couchbase — Early Filters, Order and Pagination](https://docs.couchbase.com/server/current/indexes/early-filters-and-pagination.html).
 - [Couchbase Java SDK — QueryOptions Javadoc](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/query/QueryOptions.html).
 - [Couchbase Java SDK — QueryResult Javadoc](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/query/QueryResult.html).
 - [Couchbase Java SDK — ReactiveQueryResult Javadoc](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/query/ReactiveQueryResult.html).
 - [Couchbase Java SDK — SQL++ Queries and Scan Consistency](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html).
 
-> **Giới hạn và phạm vi:** Các ví dụ dựa trên Spring Data Couchbase/Spring Data Commons và Couchbase Java SDK hiện đại. Query derivation, Page COUNT optimization, index pushdown, cách decoder đọc number fields, SQL++ scan consistency và reactive APIs có thể khác theo version của dự án. Cần kiểm tra dependency/Javadoc được khóa và chạy integration/benchmark trên cluster đại diện trước production. Đây là bài Knowledge **STEP 4** đã được biên soạn; chưa chạy Gradle, Content QA **STEP 6** hoặc kiểm thử hiệu năng thực tế trong phạm vi worker.
+> **Limitations and scope:** Examples are based on modern Spring Data Couchbase / Spring Data Commons and the Couchbase Java SDK. Query derivation, `Page` `COUNT` optimizations, index pushdowns, numeric field decoding, SQL++ scan consistency, and reactive APIs may vary by project version. Verify against locked dependencies/Javadocs and run integration tests/benchmarks on a representative cluster before production. This is a compiled **STEP 4** Knowledge lesson; Gradle builds, **STEP 6** Content QA, and live performance benchmarks have not been executed within the worker scope.

@@ -1,112 +1,112 @@
-# Resequencing ở worker trong Spring Batch: khôi phục thứ tự khi xử lý song song
+# Worker-Side Resequencing in Spring Batch: Restoring Order Under Parallel Processing
 
-Khi mở rộng Spring Batch từ một Step tuần tự sang nhiều worker threads hoặc JVMs, tốc độ xử lý có thể tăng đáng kể. Nhưng một vấn đề mới xuất hiện: **chunk hoặc message được đọc theo thứ tự A, B, C không nhất thiết được xử lý, commit và trả reply theo cùng thứ tự**. Nếu writer chỉ tạo các bản ghi độc lập, điều này có thể chấp nhận. Nếu writer cập nhật trạng thái phụ thuộc lịch sử — như số dư tài khoản, phiên bản inventory, chuỗi sự kiện hoặc báo cáo cần thứ tự — kết quả có thể sai dù Step cuối cùng có trạng thái `COMPLETED`.
+When scaling Spring Batch from a sequential Step to multiple worker threads or JVMs, processing speed can increase dramatically. However, a new problem emerges: **chunks or messages read in order A, B, C are not necessarily processed, committed, and replied to in that same order**. If the writer only creates independent records, this may be acceptable. If the writer updates history-dependent state — such as account balances, inventory versions, event chains, or ordered reports — results can be wrong even when the Step ends with status `COMPLETED`.
 
-**Resequencing ở worker** là cơ chế nhận những công việc đến **không theo thứ tự** rồi giữ lại, sắp xếp và phát hành theo **một hợp đồng thứ tự đã xác định**. Vấn đề khó không nằm ở việc gọi `sort`, mà ở các câu hỏi: thứ tự do ai cấp, thiếu sequence thì làm gì, buffer có giới hạn không, ACK/commit vào lúc nào và worker crash/restart ra sao?
+**Worker-side resequencing** is the mechanism of receiving work items arriving **out of order**, holding them, sorting them, and releasing them according to **a defined ordering contract**. The hard part is not calling `sort`, but answering: who issues the sequence, what happens on a missing sequence, is the buffer bounded, when do ACK/commit happen, and how do worker crashes/restarts behave?
 
-Bài thuộc chương **Ordering**, module **SPRING_BATCH_SCALING_OPERATIONS**. Module hướng tới mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình phân tán; học cách đo nút thắt, bảo đảm thread safety, retry/restart và chọn kiến trúc theo tài nguyên thực tế.
+This lesson belongs to the **Ordering** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module focuses on scaling Spring Batch for large data workloads using multi-threaded steps, parallel steps, partitioning, and distributed models; learning how to measure bottlenecks, ensure thread safety, handle retries/restarts, and select an architecture matched to real resources.
 
-**Mục tiêu học tập:**
+**Learning Objectives:**
 
-- Phân biệt **read order**, **arrival order**, **processing order**, **output order**, **commit order** và **reply order**.
-- Xác định nên giữ **global order**, **per-key order** hay chỉ cần **deterministic final output**.
-- Thiết kế sequence contract gồm `streamId`, `sequence`, `eventId`, `snapshotVersion` và nội dung bất biến.
-- Xử lý out-of-order arrival, duplicates, gaps, late arrivals, timeout và head-of-line blocking.
-- Viết một **resequencer trong RAM để học thuật toán**, rồi nâng lên **durable inbox + cursor** để bảo đảm restart.
-- Hiểu cách áp dụng trong local/remote partitioning, multi-threaded Step và remote chunking.
-- Kết hợp resequencing với bounded queue, transactional writer, idempotency, outbox, metrics và fault-injection tests.
+- Distinguish **read order**, **arrival order**, **processing order**, **output order**, **commit order**, and **reply order**.
+- Decide whether to maintain **global order**, **per-key order**, or simply **deterministic final output**.
+- Design a sequence contract containing `streamId`, `sequence`, `eventId`, `snapshotVersion`, and immutable content.
+- Handle out-of-order arrivals, duplicates, gaps, late arrivals, timeouts, and head-of-line blocking.
+- Write an **in-RAM resequencer to learn the algorithm**, then upgrade to a **durable inbox + cursor** for restart safety.
+- Understand how this applies to local/remote partitioning, multi-threaded Steps, and remote chunking.
+- Combine resequencing with bounded queues, transactional writers, idempotency, outboxes, metrics, and fault-injection tests.
 
-## 1. Vì sao xử lý song song phá vỡ thứ tự?
+## 1. Why Does Parallel Processing Break Ordering?
 
-Trong pipeline tuần tự, reader lấy item 1, writer hoàn tất item 1, rồi mới xử lý item 2. Ở chế độ song song, thời gian xử lý mỗi item/chunk không bằng nhau:
+In a sequential pipeline, the reader fetches item 1, the writer finishes item 1, and only then is item 2 processed. In parallel mode, processing times vary per item/chunk:
 
 ```text
-Manager phát công việc:       [1] [2] [3] [4]
-Thời gian worker:             80  20  70  10 ms
+Manager dispatches work:      [1] [2] [3] [4]
+Worker durations:             80  20  70  10 ms
 
-Thứ tự nhận của worker:        1   2   3   4
-Thứ tự hoàn thành có thể là:   4   2   3   1
-Thứ tự commit có thể là:      2   4   1   3
-Thứ tự reply có thể là:       4   2   1   3
+Worker receive order:         1   2   3   4
+Possible completion order:    4   2   3   1
+Possible commit order:        2   4   1   3
+Possible reply order:         4   2   1   3
 ```
 
-Ví dụ này **minh họa**, không suy rằng mọi broker hay mọi Step đều có thể cho đúng thứ tự đó. Sự khác nhau xuất hiện vì có queue, scheduling, CPU/I/O, transaction locks, retry, network và consumer concurrency.
+This example is **illustrative**; do not assume every broker or Step produces that exact schedule. Divergence arises from queues, scheduling, CPU/I/O, transaction locks, retries, networking, and consumer concurrency.
 
-Theo Spring Batch 5.2, multi-threaded Step không bảo đảm một fixed item processing order; chunk còn có thể chứa những item không liên tiếp so với xử lý tuần tự. Vì vậy **không thể gắn `TaskExecutor` rồi mặc định thứ tự vẫn giữ nguyên**.
+Per Spring Batch 5.2, a multi-threaded Step does not guarantee a fixed item processing order; chunks can even hold non-contiguous items compared to sequential execution. Therefore, **you cannot attach a `TaskExecutor` and assume ordering stays intact**.
 
-### Một phản ví dụ nghiệp vụ
+### A Business Counterexample
 
-Tài khoản A có ba event theo thứ tự logic:
+Account A has three events in logical order:
 
-| Sequence | Nghiệp vụ | Tác động giả định |
+| Sequence | Operation | Hypothetical Impact |
 | --- | --- | --- |
-| 1 | Nạp 100 | Số dư 100 |
-| 2 | Trừ 40 | Số dư 60 |
-| 3 | Kiểm tra hạn mức/rút 80 | Bị từ chối nếu số dư chỉ có 60 |
+| 1 | Deposit 100 | Balance 100 |
+| 2 | Debit 40 | Balance 60 |
+| 3 | Limit check / withdraw 80 | Rejected if balance is only 60 |
 
-Nếu worker xử lý event 3 trước event 1 hoặc 2, quyết định có thể khác. Đối với phép cộng thuần túy, tổng cuối có thể giao hoán; nhưng **validation, phí, giới hạn, ledger và side effect** thường không giao hoán.
+If a worker processes event 3 before event 1 or 2, the decision can differ. For pure addition, final sums commute; yet **validations, fees, limits, ledgers, and side effects** generally do not commute.
 
-**Vì vậy trước hết phải hỏi: có thực sự cần giữ thứ tự không?** Không nên tự áp resequencer toàn cục lên dữ liệu độc lập vì nó sẽ làm mất lợi ích của song song hóa.
+**Therefore, ask first: does ordering genuinely need to be preserved?** Never slap a global resequencer onto independent data, as it throws away the benefits of parallelization.
 
-## 2. Có ít nhất sáu loại thứ tự
+## 2. There Are at Least Six Kinds of Order
 
-| Loại thứ tự | Phạm vi | Ví dụ | Có tự được bảo đảm khi parallel? |
+| Order Type | Scope | Example | Automatically Guaranteed Under Parallelism? |
 | --- | --- | --- | --- |
-| **Source order** | Nguồn/snapshot | ID tăng hoặc thứ tự line CSV | Chỉ khi reader/query có ordering xác định |
-| **Dispatch order** | Manager gửi việc | ChunkRequest 1 rồi 2 | Send theo thứ tự không kéo theo completion |
-| **Arrival order** | Worker/broker consumer | Worker nhận 2 trước 1 | Phụ thuộc queue, consumers, retries |
-| **Processing order** | Logic processor | Hàm processor event 2 chạy trước event 1 | Không khi có nhiều threads |
-| **Commit order** | Transaction output | DB commit event 2 trước event 1 | Không trừ khi có cơ chế tuần tự hóa |
-| **Reply/ACK order** | Middleware/manager | Response 3 về trước response 2 | Không phản ánh chắc chắn DB commit order |
+| **Source order** | Source/snapshot | Ascending ID or CSV line order | Only if the reader/query has deterministic ordering |
+| **Dispatch order** | Manager dispatching work | ChunkRequest 1 then 2 | Sending in order does not imply completion in order |
+| **Arrival order** | Worker/broker consumer | Worker receives 2 before 1 | Depends on queues, consumers, retries |
+| **Processing order** | Processor logic | Processor runs on event 2 before event 1 | No with multiple threads |
+| **Commit order** | Output transaction | DB commits event 2 before event 1 | No unless serialized explicitly |
+| **Reply/ACK order** | Middleware/manager | Response 3 arrives before response 2 | Does not reliably reflect DB commit order |
 
-**Resequencing message arrival** mới giải quyết một phần: worker nhận/giải phóng message theo thứ tự. Để bảo đảm **commit order**, worker phải giới hạn hoặc điều phối downstream execution và transaction.
+**Resequencing message arrival** solves only part of the problem: the worker receives/releases messages in order. To guarantee **commit order**, the worker must constrain or coordinate downstream execution and transactions.
 
-Ví dụ tệ:
+Bad example:
 
 ```text
-Resequencer phát message theo 1,2,3.
-Executor sau resequencer có 3 threads.
-Thread xử lý 3 xong trước 1.
-DB commit: 3,2,1.
+Resequencer emits messages as 1,2,3.
+Executor downstream has 3 threads.
+Thread handling 3 finishes before 1.
+DB commits: 3,2,1.
 
-=> Arrival đã được sắp, commit vẫn đảo thứ tự.
+=> Arrival was ordered, yet commits remain out of order.
 ```
 
-Do đó phải định nghĩa **“ordered completion” ở ranh giới nào**, không chỉ “đã sort trước writer”.
+Thus you must define **at which boundary “ordered completion” applies**, not merely “sorted before the writer”.
 
-## 3. Ba cấp độ ordering: global, per-key và final-output
+## 3. Three Ordering Levels: Global, Per-Key, and Final-Output
 
-### 3.1. Global order
+### 3.1. Global Order
 
-Tất cả events của toàn bộ batch phải được commit đúng một thứ tự tuyệt đối. Ví dụ: một ledger với quy tắc phụ thuộc các events của nhiều tài khoản.
+Every event in the entire batch must commit in a single absolute order. For example, a ledger whose rules depend on events across multiple accounts.
 
-- Rất khó scale bằng nhiều writer độc lập.
-- Một sequence bị thiếu làm cả pipeline mắc kẹt.
-- Cần một **sequencing authority** và một đường commit tuần tự hoặc một mô hình giao dịch tương đương.
-- Nếu thật sự bắt buộc, cần chứng minh throughput mục tiêu có phù hợp với serialization point không.
+- Very difficult to scale with multiple independent writers.
+- A single missing sequence stalls the entire pipeline.
+- Requires a **sequencing authority** and a serial commit path or an equivalent transactional model.
+- If truly mandatory, verify whether target throughput is feasible through a serialization point.
 
-### 3.2. Per-key order
+### 3.2. Per-Key Order
 
-Chỉ các events thuộc **cùng business key** phải theo thứ tự. Khác key có thể xử lý song song.
+Only events sharing **the same business key** must stay ordered. Distinct keys can run in parallel.
 
 ```text
-Account A: A1 → A2 → A3   (giữ thứ tự)
-Account B: B1 → B2       (giữ thứ tự)
+Account A: A1 → A2 → A3   (preserve order)
+Account B: B1 → B2       (preserve order)
 
-Có thể:
-  A1 chạy song song B1
-  A2 không commit trước A1
-  B2 không commit trước B1
+Allowed:
+  A1 runs concurrently with B1
+  A2 never commits before A1
+  B2 never commits before B1
 ```
 
-Đây thường là phương án thực tế hơn. Key có thể là `accountId`, `orderId`, `customerId`, `aggregateId` hoặc một stream nghiệp vụ khác. **Dùng key đúng dependency**, không chọn ngẫu nhiên chỉ để cân bằng tải.
+This is usually the more practical option. The key may be `accountId`, `orderId`, `customerId`, `aggregateId`, or another business stream. **Pick the key matching true dependencies**, not an arbitrary field just for load balancing.
 
-### 3.3. Chỉ cần final output có thứ tự
+### 3.3. Only Final Output Needs Ordering
 
-Nếu mỗi item được biến đổi độc lập, ta có thể **xử lý và commit song song** rồi dùng Step merge/sort sau cùng:
+If each item transforms independently, you can **process and commit in parallel**, then run a final merge/sort Step:
 
 ```text
-Workers ghi:
+Workers write:
   (sequence=3, result=C)
   (sequence=1, result=A)
   (sequence=2, result=B)
@@ -116,27 +116,27 @@ Output/export step:
   => A, B, C
 ```
 
-Phương án này thường rẻ và an toàn hơn resequence trước từng DB write khi nghiệp vụ chỉ yêu cầu **file/report cuối có thứ tự**. Không được dùng nó nếu cập nhật trạng thái khi xử lý có dependency theo thứ tự.
+This approach is usually cheaper and safer than resequencing before every DB write when the business only requires **an ordered final file/report**. Never use it when in-flight state updates depend on prior items.
 
-## 4. Chọn kiến trúc trước khi viết resequencer
+## 4. Choose the Architecture Before Writing a Resequencer
 
-| Nhu cầu | Phương án ưu tiên | Khi nào cần resequencer? |
+| Requirement | Preferred Approach | When Is a Resequencer Needed? |
 | --- | --- | --- |
-| Items hoàn toàn độc lập | Parallel workers + idempotent writer | Thường không cần |
-| Chỉ final file cần sắp xếp | Parallel writes vào staging + merge `ORDER BY` | Không cần online resequencer |
-| Per-key order, có stable routing | Partition/shard theo key, **một ordered lane cho mỗi key** | Nếu transport vẫn cho arrival lệch |
-| Per-key order, consumer cạnh tranh | Durable inbox + cursor theo key | Khi worker arrival không đều hoặc redelivery |
-| Global commit order | Serial commit gate hoặc kiến trúc khác | Resequencer không tránh được serialization point |
-| Một chuỗi message ngắn, có sequence headers | Spring Integration `Resequencer` | Có thể phù hợp |
-| Dữ liệu khổng lồ, nhiều gap và replay dài | Durable staging/index + batch ordered scan | In-memory group store thường không phù hợp |
+| Completely independent items | Parallel workers + idempotent writer | Usually unnecessary |
+| Only final file needs sorting | Parallel writes to staging + `ORDER BY` merge | No online resequencer needed |
+| Per-key order with stable routing | Partition/shard by key, **one ordered lane per key** | If transport still delivers out of order |
+| Per-key order with competing consumers | Durable inbox + per-key cursor | When worker arrivals skew or redeliveries happen |
+| Global commit order | Serial commit gate or different architecture | A resequencer cannot avoid the serialization point |
+| Short message chain with sequence headers | Spring Integration `Resequencer` | Can be a good fit |
+| Huge dataset with large gaps and long replays | Durable staging/index + batch ordered scan | In-memory group stores are usually unsuitable |
 
-**Bắt đầu bằng giải pháp ít trạng thái nhất.** Nếu chỉ cần sắp xếp cuối batch, online resequencing có thể là độ phức tạp không cần thiết.
+**Start with the least stateful solution.** If end-of-batch sorting suffices, online resequencing may be unnecessary complexity.
 
-## 5. Hợp đồng sequence phải được định nghĩa từ nguồn
+## 5. Sequence Contracts Must Be Defined at the Source
 
-Không có sequence đáng tin cậy thì resequencer không biết thứ tự “đúng” là gì.
+Without a reliable sequence, a resequencer cannot know what the “right” order is.
 
-Một event logic có thể có:
+A logical event may look like:
 
 ```json
 {
@@ -149,38 +149,38 @@ Một event logic có thể có:
 }
 ```
 
-Mỗi trường đóng vai trò khác nhau:
+Each field plays a distinct role:
 
-| Trường | Ý nghĩa | Điều cần cam kết |
+| Field | Meaning | Required Guarantee |
 | --- | --- | --- |
-| `streamId` | Phạm vi mà ordering phải giữ | Ổn định qua retry/restart |
-| `sequence` | Thứ tự trong một stream | Đơn điệu; gapless nếu thuật toán yêu cầu |
-| `eventId` | Định danh sự kiện nghiệp vụ | Giữ nguyên qua redelivery |
-| `snapshotVersion` | Phiên bản input bất biến | Không đổi trên cùng logical batch |
-| `payload`/`payloadHash` | Nội dung nghiệp vụ | Một `(streamId,sequence)` không được âm thầm đổi payload |
-| `jobExecutionId` | Lần chạy Spring Batch | Dùng vận hành/correlation, **không làm business order key** |
+| `streamId` | Scope within which ordering holds | Stable across retries/restarts |
+| `sequence` | Order within a stream | Monotonic; gapless if the algorithm demands it |
+| `eventId` | Business event identifier | Unchanged across redeliveries |
+| `snapshotVersion` | Immutable input version | Constant across the same logical batch |
+| `payload`/`payloadHash` | Business content | A `(streamId,sequence)` must never silently mutate payload |
+| `jobExecutionId` | Spring Batch run attempt | Used for operations/correlation, **never as a business order key** |
 
-**Không lấy arrival timestamp để suy ra thứ tự nghiệp vụ** nếu nhiều producer dùng clock khác nhau. Timestamp có thể trùng, đồng hồ có thể lệch, network có thể reorder.
+**Never infer business order from arrival timestamps** if multiple producers use separate clocks. Timestamps collide, clocks drift, and networks reorder.
 
-### Sequence gapless hay monotonic?
+### Gapless vs. Monotonic Sequences?
 
-- **Monotonic:** sequence tăng nhưng có thể thiếu số, ví dụ 10, 20, 30.
-- **Gapless:** mỗi stream có 1,2,3,... hoặc một quy luật successor xác định.
+- **Monotonic:** sequences increase yet may skip numbers, e.g., 10, 20, 30.
+- **Gapless:** each stream uses 1,2,3,... or a deterministic successor rule.
 
-Thuật toán “chờ `nextExpected+1`” đòi hỏi **gapless sequence hoặc một danh sách expected IDs**. Nếu nguồn chỉ cấp ID tăng có lỗ hổng (database auto-increment sau rollback chẳng hạn), không được coi mọi số thiếu là event đang đến trễ. Cần **manifest thứ tự**, watermark hoặc predecessor link đáng tin.
+A “wait for `nextExpected+1`” algorithm requires **gapless sequences or an expected ID list**. If the source only emits ascending IDs with holes (like DB auto-increment after rollbacks), never treat every missing number as a delayed event. You need an **ordering manifest**, reliable watermark, or predecessor link.
 
-## 6. Ai có quyền cấp số thứ tự?
+## 6. Who Has Authority to Issue Sequence Numbers?
 
-Khả năng đúng phụ thuộc vào *sequencing authority*:
+Correctness depends on the *sequencing authority*:
 
-1. **Nguồn sự kiện** cấp version/sequence dưới một transaction gắn với business aggregate.
-2. **Manager** đọc snapshot có thứ tự xác định và gán sequence trước dispatch.
-3. **Broker partition** bảo đảm thứ tự append trong cùng partition khi producer/consumer/ack configuration phù hợp; nhưng có thể không tương đương thứ tự nghiệp vụ nếu input bị phát sai.
-4. **Database staging** có `source_seq`/`batch_seq` được chuẩn hóa và kiểm tra unique.
+1. **Event source** assigns versions/sequences inside a transaction tied to the business aggregate.
+2. **Manager** reads a deterministically ordered snapshot and assigns sequences before dispatch.
+3. **Broker partition** preserves append order within one partition given proper producer/consumer/ack config, though this may not match business order if inputs were published out of order.
+4. **Staging database** holds normalized `source_seq`/`batch_seq` enforced as unique.
 
-**Không cho từng worker độc lập gọi `AtomicLong.incrementAndGet()` và coi đó là global business sequence.** Mỗi JVM có state riêng; số có thể reset khi restart và thứ tự cấp số phản ánh arrival, không phải thứ tự đúng của nguồn.
+**Never let independent workers call `AtomicLong.incrementAndGet()` and treat it as a global business sequence.** Each JVM holds separate state; counters reset on restart, and issuance order reflects arrival rather than canonical source order.
 
-### Tên scope cần rõ
+### Keep Scope Names Explicit
 
 ```text
 businessOrder = (snapshotId, accountId, eventVersion)
@@ -188,46 +188,46 @@ transportCorrelation = (stepExecutionId, requestSequence)
 workerExecution = (workerNodeId, workerThreadName)
 ```
 
-Ba phạm vi khác nhau. Sequence ở tầng middleware có thể hỗ trợ sắp **ChunkRequest** nhưng không tự trở thành version của account.
+Three separate scopes. Middleware-layer sequences can help sort **ChunkRequests** without becoming account versions.
 
-## 7. Vì sao không dùng ChunkRequest.getSequence() làm business sequence?
+## 7. Why Not Use `ChunkRequest.getSequence()` as the Business Sequence?
 
-Spring Batch Integration có `org.springframework.batch.integration.chunk.ChunkRequest<T>` với `getSequence()`. Nó là thông tin sequence trong protocol **remote chunking**.
+Spring Batch Integration provides `org.springframework.batch.integration.chunk.ChunkRequest<T>` with `getSequence()`. It is sequence metadata for the **remote chunking** protocol.
 
-**Có thể dùng để correlate/reorder các request hoặc reply trong phạm vi protocol tương ứng**, nhưng không được mặc định coi nó là:
+**It can be used to correlate/reorder requests or replies within that protocol**, yet must never be assumed to be:
 
-- Version duy nhất của một business aggregate.
-- Khóa dedupe nghiệp vụ ổn định qua mọi `JobExecution` restart.
-- Chuỗi gapless vĩnh viễn trên tất cả workers/JVMs.
-- Bằng chứng một chunk đã commit tại database.
-- Thứ tự các **items bên trong chunk** theo business dependency.
+- The unique version of a business aggregate.
+- A stable business deduplication key across all `JobExecution` restarts.
+- A permanently gapless series across all workers/JVMs.
+- Proof that a chunk committed to the database.
+- Dependency ordering of **items inside a chunk**.
 
-Nếu restart dùng JobExecution/StepExecution khác hoặc manager tạo lại chunk theo plan khác, request numbering/correlation có thể khác dù vẫn là cùng business item.
+If a restart creates a different `JobExecution`/`StepExecution` or the manager re-chunks under a changed plan, request numbering/correlation can change even for the exact same business item.
 
-### Ví dụ sai
+### Bad Example
 
 ```java
-// Pseudocode: SAI nếu dùng làm idempotency key nghiệp vụ.
+// Pseudocode: WRONG if used as a business idempotency key.
 String dedupeKey = stepExecutionId + ":" + chunkRequest.getSequence();
 ```
 
-Để chống double business effect, dùng `batchId + accountId + sourceEventVersion` hoặc `eventId` độc lập với lần gửi transport.
+To prevent double business effects, use `batchId + accountId + sourceEventVersion` or an `eventId` independent of transport dispatch attempts.
 
-## 8. Resequencing khác Sorting và Aggregation
+## 8. Resequencing Differs From Sorting and Aggregation
 
-| Kỹ thuật | Dữ liệu | Kết quả | Rủi ro |
+| Technique | Input | Output | Risk |
 | --- | --- | --- | --- |
-| **Sorting** | Có toàn bộ tập cần sắp | Trả tập đã sắp theo comparator | Có thể tốn RAM/I/O và phải chờ đủ tập |
-| **Resequencing** | Nhận events dần dần, không theo thứ tự | Phát các events **theo sequence** khi đủ điều kiện | Gaps, buffer growth, timeout, duplicates |
-| **Aggregation** | Gom nhiều events thành một nhóm/kết quả | Một message/summary/aggregate | Group completion, memory/state |
-| **Ordered commit gate** | Events/operations đã biết sequence | Chỉ cho business operation kế tiếp commit | Contention/head-of-line |
-| **Merge after partition** | Các kết quả từ nhiều sorted streams | Output đã merge theo total order | Merge buffer, tie-breaker, snapshot |
+| **Sorting** | Entire set to sort available | Sorted set by comparator | High RAM/I/O and must wait for full set |
+| **Resequencing** | Events arrive gradually, out of order | Emits events **in sequence** as ready | Gaps, buffer growth, timeouts, duplicates |
+| **Aggregation** | Combines multiple events into one group/result | Single message/summary/aggregate | Group completion, memory/state |
+| **Ordered commit gate** | Events/operations with known sequences | Lets only the next business op commit | Contention / head-of-line blocking |
+| **Post-partition merge** | Outputs from multiple sorted streams | Output merged into total order | Merge buffers, tie-breakers, snapshots |
 
-Spring Integration có component `Resequencer` dùng `CORRELATION_ID` để nhóm message và `SEQUENCE_NUMBER` để phát theo thứ tự. Nó **không kết hợp payload thành một output** như aggregator. Tài liệu Spring Integration cũng lưu ý resequencer phù hợp với **chuỗi tương đối ngắn và gap nhỏ**; nhiều chuỗi rời rạc/gap lớn có thể gây vấn đề hiệu năng.
+Spring Integration includes a `Resequencer` component using `CORRELATION_ID` to group messages and `SEQUENCE_NUMBER` to release them in order. Unlike an aggregator, it **does not merge payloads into one output**. Spring Integration docs also note that resequencers suit **relatively short sequences with small gaps**; many fragmented streams or large gaps can hurt performance.
 
-**Không tự biến `resequence()` thành “exactly-once committed output”**. Nó xử lý thứ tự **message release** ở kênh; transaction, message persistence, delivery, writer commit phải thiết kế riêng.
+**Do not equate `resequence()` with “exactly-once committed output”.** It handles **message release order** on a channel; transactions, message persistence, delivery, and writer commits must be designed separately.
 
-## 9. Pipeline worker resequencing
+## 9. Worker Resequencing Pipeline
 
 ```mermaid
 flowchart LR
@@ -242,51 +242,51 @@ flowchart LR
     R --> GAP["Gap monitoring\nrecovery from source"]
 ```
 
-Lưu ý: sơ đồ thể hiện một **kiến trúc ứng dụng được thiết kế thêm**, không phải một chuỗi component tự động được Spring Batch tạo ra khi chỉ bật remote chunking.
+Note: this diagram illustrates an **explicitly engineered application architecture**, not a chain of components automatically created by Spring Batch just by turning on remote chunking.
 
-### Hai bước cần tách
+### Two Steps to Separate
 
-- **Reception:** đã nhận một message vào hệ thống và lưu nó trong inbox bền vững.
-- **Application:** business effect theo thứ tự đã được commit.
+- **Reception:** a message has arrived and been persisted in a durable inbox.
+- **Application:** the ordered business effect has committed.
 
-**Reception ACK ≠ business completion ACK.** Trong một inbox consumer độc lập, broker có thể được ACK sau khi inbox đã commit, rồi drainer xử lý sau. Nhưng trong một **worker remote chunking dùng ChunkResponse để báo manager chunk đã xử lý**, trả reply thành công **chỉ vì đã staging vào inbox** sẽ vi phạm contract nếu manager hiểu reply là processor/writer đã hoàn tất.
+**Reception ACK ≠ business completion ACK.** In a standalone inbox consumer, the broker can be ACKed once the inbox transaction commits, and a drainer applies business effects later. However, in a **remote-chunking worker using `ChunkResponse` to tell the manager a chunk finished**, returning a success reply **merely upon inbox staging** violates the contract if the manager interprets the reply as processor/writer completion.
 
-## 10. Thuật toán cửa sổ resequencing đơn giản
+## 10. Simple Windowed Resequencing Algorithm
 
-Giữ state theo mỗi stream:
+Maintain state per stream:
 
 ```text
-nextExpected: sequence kế tiếp được phép phát
+nextExpected: next sequence allowed to release
 pending:      map(sequence -> event)
-window:       số sequence tương lai được chấp nhận
-maxBuffered:  số event chưa phát tối đa trong RAM
+window:       how many future sequences are accepted
+maxBuffered:  max unreleased events in RAM
 ```
 
-Khi nhận event có sequence `s`:
+Upon receiving an event with sequence `s`:
 
-1. Xác nhận `streamId`, `eventId`, sequence, snapshot và hash.
-2. Nếu `s < nextExpected`: đây là late/duplicate candidate; xác minh bằng durable history nếu cần.
-3. Nếu `s > nextExpected + window`: từ chối/defer bằng backpressure, không tích vô hạn.
-4. Nếu `s` đã có trong buffer: cùng hash có thể là duplicate; hash khác là **conflict**, không lấy event đến sau ghi đè.
-5. Lưu vào buffer.
-6. Trong lúc buffer chứa `nextExpected`, lấy event ra theo thứ tự và tăng cursor “đã phát”.
-7. Khi xử lý **bền vững**, cập nhật một cursor **“đã commit” riêng**; không dùng cursor trong RAM làm bằng chứng commit.
+1. Validate `streamId`, `eventId`, sequence, snapshot, and hash.
+2. If `s < nextExpected`: late/duplicate candidate; verify against durable history if needed.
+3. If `s > nextExpected + window`: reject/defer via backpressure; never accumulate unboundedly.
+4. If `s` is already buffered: matching hash may be a duplicate; differing hash is a **conflict** — never let the later arrival overwrite.
+5. Insert into the buffer.
+6. While the buffer contains `nextExpected`, pop events in order and advance the “released” cursor.
+7. Upon **durable** processing, update a separate **“committed” cursor**; never treat an in-RAM cursor as proof of commit.
 
-### Ví dụ arrival 3,1,4,2,5
+### Arrival Example: `3,1,4,2,5`
 
-| Message đến | Buffer sau admission | Được phát ra | nextExpected |
+| Arriving Message | Buffer After Admission | Emitted | `nextExpected` |
 | --- | --- | --- | ---: |
-| 3 | {3} | Không | 1 |
+| 3 | {3} | None | 1 |
 | 1 | {3} | 1 | 2 |
-| 4 | {3,4} | Không | 2 |
+| 4 | {3,4} | None | 2 |
 | 2 | {} | 2,3,4 | 5 |
 | 5 | {} | 5 | 6 |
 
-Điều này chỉ chứng minh **thứ tự phát theo một resequencer duy nhất**. Nếu đưa [2,3,4] vào ba executor threads khác nhau, **thứ tự commit có thể đảo**. Phải đưa tới ordered lane hoặc khóa/cursor transaction phù hợp.
+This proves only **emission order from a single resequencer**. Passing `[2,3,4]` into three separate executor threads can still **invert commit order**. Route to an ordered lane or protect with locks/cursor transactions.
 
-## 11. Java: resequencer trong RAM cho một JVM
+## 11. Java: In-RAM Resequencer for One JVM
 
-Ví dụ JDK 17+, dùng `TreeMap` để lưu events đến sớm. Nó **chỉ minh họa cách sắp lại thứ tự message**, không giải quyết durability, ack, checkpoint hay thứ tự commit của side effects.
+JDK 17+ example using `TreeMap` to buffer early events. It **only illustrates message reordering**, without solving durability, ACKs, checkpoints, or side-effect commit ordering.
 
 ```java
 package example.batch.ordering;
@@ -357,8 +357,8 @@ public final class InMemoryResequencer {
         long expected = window.nextToRelease;
 
         if (event.sequence() < expected) {
-            // CHỈ cho demo: bỏ qua late arrival theo cursor RAM.
-            // Production phải xác minh durable event ID/payload hash.
+            // Demo ONLY: skip late arrival based on in-RAM cursor.
+            // Production must verify durable event ID/payload hash.
             return List.of();
         }
 
@@ -376,8 +376,8 @@ public final class InMemoryResequencer {
             return List.of();
         }
 
-        // Nếu event đúng expected, có thể drain cả pending dù
-        // buffer đang đầy vì thiếu event expected trước đó.
+        // If event matches expected, we can drain pending even if
+        // the buffer is full due to a missing earlier expected event.
         if (window.pending.size() >= maxBufferedPerStream
                 && event.sequence() != expected) {
             throw new IllegalStateException(
@@ -407,28 +407,28 @@ public final class InMemoryResequencer {
 }
 ```
 
-### Điều code làm đúng
+### What This Code Gets Right
 
-- Một stream có **cursor phát hành riêng**.
-- Dùng sequence thay vì arrival time.
-- Không vượt `maxLookAhead` và `maxBufferedPerStream` cho pending events của một stream.
-- Kiểm tra message cùng sequence đang chờ nhưng payload/hash khác.
-- `synchronized` bảo vệ state **của instance trong một JVM**, tránh hai threads sửa TreeMap cùng lúc.
-- Khi event bị thiếu cuối cùng đến, phát được **nhiều events liên tiếp**.
+- Each stream has **its own release cursor**.
+- Uses sequence numbers rather than arrival time.
+- Enforces `maxLookAhead` and `maxBufferedPerStream` per stream's pending events.
+- Detects messages buffered at the same sequence with differing payload/hash.
+- `synchronized` protects **in-JVM instance state**, preventing two threads from mutating the `TreeMap` concurrently.
+- When a missing event finally arrives, emits **multiple contiguous events**.
 
-### Điều code không cam kết
+### What This Code Does Not Guarantee
 
-- Không lưu state bền vững; crash là mất cả map và cursor.
-- Không giới hạn **số stream IDs**, nên có thể tăng RAM vô hạn nếu nhận nhiều keys; production cần quota/eviction hoặc durable store.
-- Không chứng minh payloadHash thật tương ứng payload; cần xác thực ở ingress.
-- Không so hash của late duplicate đã được phát vì demo không giữ durable history.
-- Trả `List<OrderedEvent>` chỉ có nghĩa “đủ điều kiện **phát**”, **chưa hề commit business effects**.
-- Nếu nhiều threads nhận các lists và ghi DB song song, commit order vẫn có thể sai.
-- Không nên dùng demo này như một `ItemProcessor` độc lập rồi cho rằng Spring Batch đã hỗ trợ transactional resequencing.
+- Persists no durable state; a crash wipes the map and cursors.
+- Does not bound **the number of stream IDs**, allowing unbounded RAM growth across many keys; production needs quotas/eviction or durable storage.
+- Does not prove `payloadHash` genuinely matches the payload; validate at ingress.
+- Does not compare hashes of late duplicates already released because the demo retains no durable history.
+- Returning `List<OrderedEvent>` only means “eligible for **release**”, **not that business effects committed**.
+- If multiple threads take emitted lists and write DB concurrently, commit order can still invert.
+- Never drop this demo in as a standalone `ItemProcessor` and assume Spring Batch now provides transactional resequencing.
 
-**Đây là một công cụ học thuật toán, không phải worker component có thể deploy thẳng để đảm bảo correctness.**
+**This is an algorithmic learning tool, not a production worker component ready to deploy for correctness.**
 
-## 12. Unit test thuật toán arrival 3,1,4,2
+## 12. Unit Testing the `3,1,4,2` Arrival Algorithm
 
 ```java
 package example.batch.ordering;
@@ -496,11 +496,11 @@ class InMemoryResequencerTest {
 }
 ```
 
-Các test trên **không có Spring Batch JobRepository, database hay broker**. Chúng kiểm tra map/window và định dạng; phải có integration tests riêng cho commit/restart/ACK.
+These tests **have no Spring Batch `JobRepository`, database, or broker**. They verify map/window logic and formatting; separate integration tests are required for commits/restarts/ACKs.
 
-## 13. Vì sao phát đúng thứ tự vẫn có thể ghi sai?
+## 13. Why Can In-Order Emission Still Write Out of Order?
 
-Giả sử resequencer phát 1,2,3 vào một executor có 3 threads:
+Suppose the resequencer emits 1,2,3 into a 3-thread executor:
 
 ```mermaid
 sequenceDiagram
@@ -512,174 +512,174 @@ sequenceDiagram
     R->>W1: Event 1
     R->>W2: Event 2
     R->>W3: Event 3
-    W3->>DB: Commit event 3 (nhanh)
+    W3->>DB: Commit event 3 (fast)
     W2->>DB: Commit event 2
-    W1->>DB: Commit event 1 (chậm)
+    W1->>DB: Commit event 1 (slow)
     Note over DB: Message release order != commit order
 ```
 
-**Nếu nghiệp vụ đòi order of effects**, có hai hướng:
+**If the business requires ordered effects**, there are two directions:
 
-1. **Per-stream serial consumer/lane:** chỉ một operation cùng `streamId` được write/commit tại một thời điểm; khác streams có thể song song.
-2. **Transactional ordered cursor:** DB chỉ cho phép apply `nextSeq=lastCommitted+1` dưới row lock/CAS, rồi update business state và cursor trong cùng transaction.
+1. **Per-stream serial consumer/lane:** only one operation for a given `streamId` may write/commit at a time; distinct streams run concurrently.
+2. **Transactional ordered cursor:** the DB allows applying only `nextSeq=lastCommitted+1` under row locks/CAS, updating business state and cursor in the same transaction.
 
-Hướng thứ hai thích hợp khi nhiều worker processes có thể nhận event cùng stream mà không muốn dựa vào in-memory locks.
+The second option fits when multiple worker processes can receive events for the same stream without relying on in-memory locks.
 
-## 14. Resequencing tạo head-of-line blocking
+## 14. Resequencing Creates Head-of-Line Blocking
 
-Nếu stream nhận `1,3,4,5,6` nhưng sequence 2 biến mất, tất cả các event 3–6 phải chờ. Đây là **head-of-line (HOL) blocking**.
+If a stream receives `1,3,4,5,6` while sequence 2 disappears, events 3–6 must all wait. This is **head-of-line (HOL) blocking**.
 
 ```text
 nextExpected = 2
 buffer       = {3,4,5,6}
 event #2     = missing
 
-Nếu "không được skip sequence #2":
-    Không event nào từ 3..6 được commit.
+If "never skip sequence #2":
+    None of events 3..6 can commit.
 ```
 
-Tác động:
+Consequences:
 
-- Buffer/queue tăng, latency p99 tăng.
-- Worker có thể nhàn dù đã nhận nhiều messages.
-- Nếu một stream nóng bị kẹt, throughput toàn partition có thể giảm.
-- Retry/redelivery khiến duplicate attempts xuất hiện.
-- Nếu manager chờ reply cho một chunk bị block, **in-flight window** có thể đầy và kéo chậm producer.
+- Buffers/queues grow; p99 latency climbs.
+- Workers can sit idle despite having received many messages.
+- If a hot stream stalls, overall partition throughput can drop.
+- Retries/redeliveries trigger repeated attempts.
+- If the manager awaits replies for a blocked chunk, the **in-flight window** can fill and throttle the producer.
 
-### Không “fix” bằng cách tăng timeout vô hạn
+### Never “Fix” It by Increasing Timeouts Infinitely
 
-Một timeout dài giúp chờ late arrival nhưng tăng memory và thời gian thất bại. Timeout ngắn giúp phát hiện gap nhưng có thể tạo false alarms. Cần:
+Long timeouts wait for late arrivals at the cost of memory and delayed failure detection. Short timeouts catch gaps quickly at the risk of false alarms. You need:
 
-- Gap age metric, dựa trên thời điểm nhận event tương lai đầu tiên.
-- Giới hạn `maxBuffered`, `maxLookAhead`, in-flight requests/bytes.
-- Cơ chế lấy lại sequence thiếu từ **source/snapshot bền vững**.
-- Quy trình xác nhận một sequence đã bị hủy theo nghiệp vụ, dùng **tombstone/no-op có xác thực**.
-- Chỉ skip gap khi **business contract cho phép**, có audit và versioning rõ.
+- Gap-age metrics measured from arrival of the first future event.
+- Caps on `maxBuffered`, `maxLookAhead`, and in-flight requests/bytes.
+- Mechanisms to recover missing sequences from a **durable source/snapshot**.
+- Processes to confirm business cancellation of a sequence using an **authenticated tombstone/no-op**.
+- Skipping gaps only when **explicitly permitted by the business contract**, with auditing and versioning.
 
-## 15. Gapless vs watermark vs tombstone
+## 15. Gapless vs. Watermark vs. Tombstone
 
-### Nguồn có sequence gapless
+### Sources With Gapless Sequences
 
-Nếu nguồn đảm bảo `1,2,3,...` thì thiếu số 2 có thể là late arrival, transmission failure hoặc producer crash. Có thể chờ và retry fetch số 2.
+If the source guarantees `1,2,3,...`, a missing 2 indicates a late arrival, transmission failure, or producer crash. Wait and retry fetching 2.
 
-### Nguồn chỉ có sequence tăng
+### Sources With Only Monotonic Sequences
 
-Nếu nguồn chỉ đảm bảo `10,20,30`, thuật toán +1 sẽ chờ 11–19 mãi mãi. Cần:
+If the source only guarantees `10,20,30`, a `+1` algorithm will wait forever for 11–19. You need:
 
-- `manifest` liệt kê expected sequence IDs.
-- Thứ tự trên một snapshot đã chốt để biết next expected.
-- Sequence predecessor link/offset từ nguồn có hợp đồng rõ.
+- A `manifest` listing expected sequence IDs.
+- Ordering over a frozen snapshot to determine the next expected item.
+- Predecessor sequence links/offsets from a source with a clear contract.
 
-### Watermark
+### Watermarks
 
-Watermark chỉ có ích nếu nguồn cung cấp **cam kết về tiến độ**: “không còn event có sequence thấp hơn X có thể đến nữa” hoặc một ngữ nghĩa tương đương. Một worker tự đo “đã chờ 10 giây” **không phải watermark đáng tin**.
+A watermark helps only if the source provides a **progress guarantee**: “no event with sequence lower than X can ever arrive again” or equivalent semantics. A worker arbitrarily declaring “I waited 10 seconds” **is not a trustworthy watermark**.
 
-### Tombstone
+### Tombstones
 
-Tombstone cho `sequence=2` là một **event có version/identity rõ ràng** xác nhận nghiệp vụ đã hủy/không áp dụng số 2. Nếu domain cho phép, resequencer có thể tiến tới 3 sau khi tombstone 2 được xử lý/commit. Không tự chế tombstone vì queue bị tắc.
+A tombstone for `sequence=2` is an **explicitly versioned/identified event** confirming the business canceled/voided item 2. If the domain permits, the resequencer advances to 3 once tombstone 2 is processed/committed. Never fabricate tombstones simply because a queue is backed up.
 
-## 16. Resequencing window và backpressure
+## 16. Resequencing Windows and Backpressure
 
-Gọi:
+Let:
 
-- \(N\): số streams active.
-- \(B_k\): số events đang pending của stream \(k\).
-- \(S_k\): kích thước payload trung bình trong RAM của stream \(k\).
+- \(N\): number of active streams.
+- \(B_k\): number of pending events for stream \(k\).
+- \(S_k\): average in-RAM payload size for stream \(k\).
 
-Memory thô cho pending events:
+Raw memory for pending events:
 
 \[
 M_{\mathrm{pending}} \approx \sum_{k=1}^{N} B_k S_k
 \]
 
-Chưa tính object headers, map overhead, serializer copies, retry state, broker prefetch, database buffers, thread stacks và GC.
+This excludes object headers, map overhead, serializer copies, retry state, broker prefetch, database buffers, thread stacks, and GC.
 
-Nếu 1.000 streams, mỗi stream pending 50 events, payload 4 KiB/event:
+With 1,000 streams, 50 pending events per stream, 4 KiB payload/event:
 
 \[
 M_{\mathrm{payload}} \approx 1000 \times 50 \times 4\,\text{KiB}
 \approx 195\,\text{MiB}
 \]
 
-Đây chỉ là **payload estimate**, không phải heap thực. Nếu mỗi stream có unbounded window và một số sequence mất hẳn, memory có thể tăng không giới hạn.
+This is a **payload estimate only**, not actual heap usage. If every stream has an unbounded window and some sequences vanish permanently, memory grows without bound.
 
-### Backpressure đúng chỗ
+### Backpressure in the Right Places
 
-1. Giới hạn **bytes hoặc events** cho từng stream.
-2. Giới hạn **số streams active**/số message groups.
-3. Chặn producer/broker consumer bằng bounded admission hoặc lưu ở **durable inbox** có quota/retention.
-4. Đừng lấy một limit per JVM làm global limit khi có 20 worker pods.
-5. Khi quá ngưỡng, áp retry-after/backoff/throttle theo contract; **không discard** các sequence chưa commit một cách âm thầm.
-6. Với remote chunking, manager phải giới hạn outstanding `ChunkRequest`; worker resequencer không tự hạn chế manager publish.
+1. Cap **bytes or events** per stream.
+2. Cap **active streams** / message groups.
+3. Throttle producers/broker consumers via bounded admission or spill to a **durable inbox** with quotas/retention.
+4. Never treat a per-JVM limit as a global limit across 20 worker pods.
+5. On overload, apply contractual retry-after/backoff/throttling; **never silently discard** uncommitted sequences.
+6. In remote chunking, the manager must bound outstanding `ChunkRequest`s; worker resequencers do not automatically throttle manager publishing.
 
-**Không release broker message quá sớm nếu chưa có nơi lưu bền vững để phục hồi.**
+**Never release a broker message early unless durable recovery storage already holds it.**
 
-## 17. Đo throughput và độ trễ resequencing
+## 17. Measuring Resequencing Throughput and Latency
 
-Một số metric nên tách:
+Separate metrics such as:
 
-| Metric | Loại | Ý nghĩa |
+| Metric | Type | Meaning |
 | --- | --- | --- |
-| `resequence_received_total` | Counter | Message arrivals, gồm attempts/duplicates |
-| `resequence_duplicate_total` | Counter | Trùng sequence/event ID sau validation |
-| `resequence_conflict_total` | Counter | Cùng sequence nhưng payload/hash khác |
-| `resequence_pending_events` | Gauge | Events đang chờ gap |
-| `resequence_active_streams` | Gauge | Số streams có state |
-| `resequence_gap_age_seconds` | Gauge/histogram | Tuổi của sequence thiếu lâu nhất |
-| `resequence_release_total` | Counter | Messages đã được phát khỏi resequencer |
-| `business_applied_total` | Durable counter/ledger | Business effects đã commit |
-| `inbox_oldest_pending_age` | Gauge | Thời gian pending trong durable inbox |
-| `stream_commit_cursor_lag` | Gauge | Chênh giữa max received và last applied |
-| `stream_lock_wait_seconds` | Timer | Contention ở cursor row lock |
-| `broker_redelivery_total` | Counter | Attempts do broker giao lại |
-| `chunk_reply_timeout_total` | Counter | Manager chưa nhận reply, **chưa chắc DB rollback** |
+| `resequence_received_total` | Counter | Message arrivals, including retries/duplicates |
+| `resequence_duplicate_total` | Counter | Duplicate sequences/event IDs after validation |
+| `resequence_conflict_total` | Counter | Same sequence with differing payload/hash |
+| `resequence_pending_events` | Gauge | Events currently waiting on gaps |
+| `resequence_active_streams` | Gauge | Streams holding state |
+| `resequence_gap_age_seconds` | Gauge/histogram | Age of the oldest missing sequence |
+| `resequence_release_total` | Counter | Messages released from the resequencer |
+| `business_applied_total` | Durable counter/ledger | Committed business effects |
+| `inbox_oldest_pending_age` | Gauge | Pending dwell time in durable inbox |
+| `stream_commit_cursor_lag` | Gauge | Distance between max received and last applied |
+| `stream_lock_wait_seconds` | Timer | Contention on cursor row locks |
+| `broker_redelivery_total` | Counter | Attempts redelivered by broker |
+| `chunk_reply_timeout_total` | Counter | Manager missed reply; **does not imply DB rollback** |
 
-Những tên trên là **metric do ứng dụng tự định nghĩa**, không phải Spring Batch built-ins.
+These are **application-defined metric names**, not Spring Batch built-ins.
 
-**Release rate ≠ committed throughput.** Nếu resequencer phát 1.000 events/s nhưng ordered writer chỉ commit được 300/s, queue sau resequencer vẫn có thể tăng. Đo **arrival → durable apply** và **inbox → applied** riêng.
+**Release rate ≠ committed throughput.** If the resequencer emits 1,000 events/s while the ordered writer commits only 300/s, queues behind the resequencer still grow. Measure **arrival → durable apply** and **inbox → applied** separately.
 
-## 18. Từ bộ đệm RAM sang durable inbox và ordered cursor
+## 18. From In-RAM Buffers to Durable Inbox and Ordered Cursor
 
-Resequencer RAM có thể phù hợp để tổ chức các message ngắn khi hệ thống chịu được replay, nhưng **nếu correctness yêu cầu state không mất qua crash**, worker phải có nơi lưu bền vững và biết **sequence nào đã được apply thành công**.
+An in-RAM resequencer works for short chains when replays are acceptable, yet **if correctness demands surviving crashes without losing state**, workers need durable storage tracking **which sequences have already applied successfully**.
 
-Một cách thiết kế với PostgreSQL:
+A PostgreSQL design:
 
 ```mermaid
 flowchart TB
-    B[("Broker / nguồn")] --> IN["Inbox receiver\nvalidate + insert idempotent"]
+    B[("Broker / source")] --> IN["Inbox receiver\nvalidate + idempotent insert"]
     IN --> I[("ordered_worker_inbox\nPENDING / APPLIED")]
     I --> D["Ordered drainer\nper stream"]
     D --> LOCK["SELECT cursor FOR UPDATE"]
-    LOCK --> NEED{"Có nextSeq = lastApplied+1?"}
-    NEED -- "Không" --> GAP["Chờ gap / fetch / alert"]
-    NEED -- "Có" --> TX["Một transaction:\napply business + advance cursor"]
+    LOCK --> NEED{"Has nextSeq = lastApplied+1?"}
+    NEED -- "No" --> GAP["Wait for gap / fetch / alert"]
+    NEED -- "Yes" --> TX["Single transaction:\napply business + advance cursor"]
     TX --> OUT[("Business state DB")]
     TX --> C[("ordered_stream_cursor")]
     TX --> I
-    OUT --> NEXT["Lặp lại cho next sequence"]
+    OUT --> NEXT["Repeat for next sequence"]
 ```
 
-**Hai đối tượng bền vững khác nhau:**
+**Two distinct durable objects:**
 
-- **Inbox:** message đã được nhận, nhưng chưa chắc đã tác động nghiệp vụ.
-- **Cursor:** sequence lớn nhất đã **commit nghiệp vụ liên tục** trong stream.
+- **Inbox:** messages received, not yet necessarily applied to business state.
+- **Cursor:** highest **contiguously committed business sequence** in the stream.
 
-Ví dụ inbox có `1,2,4,5`, cursor bằng 2; không được tăng cursor lên 5 chỉ vì đã nhận message 5.
+For example, if the inbox holds `1,2,4,5`, the cursor stays at 2; never advance the cursor to 5 merely because message 5 arrived.
 
-### Những bất biến cần giữ
+### Invariants to Maintain
 
-1. `(streamId,seq)` là duy nhất và gắn với payload/event identity bất biến.
-2. Cursor không được tăng nếu chưa có business effect hợp lệ của sequence kế tiếp.
-3. Business effect và cursor update nằm trong **cùng DB transaction** khi cần exactly-once state update.
-4. Khi thiếu sequence, drainer **không tiến qua gap** nếu không có quyết định nghiệp vụ được audit.
-5. Retry/redelivery cùng message không tạo **business effect thứ hai**.
-6. Worker restart phải tái tạo state từ inbox + cursor bền vững, không từ RAM.
+1. `(streamId,seq)` is unique and bound to immutable payload/event identity.
+2. The cursor never advances without a valid business effect for the next sequence.
+3. Business effects and cursor updates share **the same DB transaction** whenever exactly-once state updates are required.
+4. On missing sequences, the drainer **never jumps across the gap** without an audited business decision.
+5. Retrying/redelivering the same message never causes a **second business effect**.
+6. Worker restarts reconstruct state from durable inbox + cursor, never from RAM.
 
-**Exactly-once effect chỉ được hiểu trong phạm vi transaction và business key đã định nghĩa**, không đồng nghĩa exactly-once transport hoặc exactly-once HTTP/email.
+**Exactly-once effect applies strictly within the defined transaction and business key scope**, not transport-level exactly-once or exactly-once HTTP/email.
 
-## 19. SQL schema tham khảo cho inbox + cursor
+## 19. Reference SQL Schema for Inbox + Cursor
 
-Ví dụ dùng stream là tài khoản trong một batch, sequence từ 1 và nghiệp vụ cập nhật số dư bằng một `delta_amount`. PostgreSQL:
+Example where a stream is an account within a batch, sequences start at 1, and business logic updates balance via `delta_amount`. PostgreSQL:
 
 ```sql
 CREATE TABLE ordered_stream_cursor (
@@ -712,30 +712,30 @@ CREATE TABLE account_balance (
 );
 ```
 
-**Giới hạn của mô hình:**
+**Model limitations:**
 
-- Dữ liệu số dư dùng phép cộng để minh họa transaction/ordering; production có thể cần currency, precision, kiểm soát âm số dư, ledger bất biến và kiểm toán.
-- `stream_id` cần bao gồm phạm vi version/snapshot nếu sequence reset qua batch; không dùng một ID tái sử dụng với lịch sử không tương thích.
-- `payload_hash` phải được tính từ payload canonical **ở biên đáng tin**, không tin header do caller có thể tự giả mạo.
-- `UNIQUE(stream_id,event_id)` ngăn cùng eventId xuất hiện ở sequence khác của một stream; collision phải xử lý như lỗi dữ liệu.
-- Nếu mỗi stream có hàng triệu inbox rows, cần index/partition/retention/vacuum thích hợp; tránh lưu object graph rất lớn trong metadata.
-- Inbox không tự phải là `ExecutionContext`; đây là **business/delivery state**, nằm ở storage được quản lý riêng.
+- Balance addition illustrates transactions/ordering; production may require currency, precision, negative-balance guards, immutable ledgers, and auditing.
+- `stream_id` must include version/snapshot scope if sequences reset across batches; never reuse an ID across incompatible histories.
+- `payload_hash` must be computed from canonical payload **at a trusted boundary**, never trusting caller-spoofable headers.
+- `UNIQUE(stream_id,event_id)` stops the same `eventId` from appearing at a different sequence in a stream; collisions must be treated as data errors.
+- If each stream accumulates millions of inbox rows, plan indexes, partitioning, retention, and vacuuming; avoid storing huge object graphs in metadata.
+- The inbox is not an `ExecutionContext`; it is **business/delivery state** stored separately.
 
-### Vì sao UNIQUE(streamId,seq) chưa đủ?
+### Why `UNIQUE(streamId,seq)` Alone Is Insufficient
 
-Hai message có cùng `(streamId,seq)` nhưng khác payload vẫn có thể được xử lý bằng `INSERT ... ON CONFLICT DO NOTHING`. Nếu bỏ qua không kiểm tra, bạn đang **che data corruption**.
+Two messages sharing `(streamId,seq)` with different payloads can silently disappear under `INSERT ... ON CONFLICT DO NOTHING`. Skipping without checking **masks data corruption**.
 
-Lúc ingest, cần:
+At ingest time:
 
-1. Chèn message với unique constraint.
-2. Nếu conflict, đọc record đã có.
-3. So `eventId`, `payloadHash`, snapshot/contract và payload canonical nếu cần.
-4. Nếu cùng identity: ghi metric duplicate, tiếp tục protocol idempotent.
-5. Nếu khác: **quarantine/alert**, không ghi đè nội dung cũ hay tự chọn message đến sau.
+1. Insert message with unique constraints.
+2. On conflict, read the existing row.
+3. Compare `eventId`, `payloadHash`, snapshot/contract, and canonical payload if needed.
+4. If identical identity: record duplicate metric, follow idempotent protocol.
+5. If different: **quarantine/alert**; never overwrite old content or blindly keep the newer arrival.
 
-## 20. Ingest: lưu vào inbox trước khi xác nhận reception
+## 20. Ingest: Persist Into Inbox Before Confirming Reception
 
-SQL nhận event:
+Event ingestion SQL:
 
 ```sql
 INSERT INTO ordered_worker_inbox (
@@ -747,35 +747,35 @@ VALUES (
 ON CONFLICT (stream_id, seq) DO NOTHING;
 ```
 
-**Không sử dụng riêng row-count trả về như đủ quyết định.**
+**Never decide solely from the returned row count.**
 
-- Nếu insert 1 row: message được chấp nhận để xử lý.
-- Nếu insert 0 row: đã có sequence. Phải so identity/hash để biết duplicate hay conflict.
-- Nếu unique constraint trên `(stream_id,event_id)` bị vi phạm: cùng eventId ở sequence khác, cần fail/quarantine.
-- Nếu DB lỗi trước commit: **không ACK reception** dựa trên thao tác `jdbc.update` chưa commit.
+- If 1 row inserted: message accepted for processing.
+- If 0 rows inserted: sequence already exists. Compare identity/hash to distinguish duplicate vs. conflict.
+- If `(stream_id,event_id)` unique constraint fails: same `eventId` at a different sequence — fail/quarantine.
+- If DB errors before commit: **do not ACK reception** based on an uncommitted `jdbc.update`.
 
-### Hai loại ACK ở hai giao thức
+### Two Kinds of ACK Across Two Protocols
 
-**Giao thức inbox consumer độc lập:** nếu broker cho at-least-once delivery, có thể ACK **broker reception** sau khi inbox insert transaction commit thành công. Sau đó một drainer riêng xử lý business effect. Broker redeliver trước ACK không sao nếu inbox có dedup.
+**Standalone inbox consumer protocol:** with an at-least-once broker, you can ACK **broker reception** after the inbox insert transaction commits cleanly. A separate drainer then applies business effects. Broker redelivery before ACK is safe thanks to inbox deduplication.
 
-**Giao thức Spring Batch remote chunking:** worker nhận `ChunkRequest`, manager mong `ChunkResponse` đại diện outcome xử lý chunk. **Không trả ChunkResponse thành công chỉ vì inbox đã lưu request**, nếu actual processor/writer chưa commit và contract tích hợp không hỗ trợ deferred completion. Muốn deferred processing phải thiết kế một **protocol khác** hoặc tích hợp lại manager/worker completion semantics.
+**Spring Batch remote chunking protocol:** the worker receives a `ChunkRequest`, and the manager expects a `ChunkResponse` representing chunk execution outcome. **Never return a success `ChunkResponse` merely because the inbox staged the request** if actual processor/writer logic has not committed and the integration contract does not support deferred completion. Deferred execution requires **a different protocol** or redesigned manager/worker completion semantics.
 
-Một request được giữ trong inbox không có nghĩa là Step manager đã có thể checkpoint reader vượt qua request đó.
+A request sitting in the inbox does not mean the Step manager can advance reader checkpoints past that request.
 
-## 21. Thuật toán ordered apply dưới một row lock
+## 21. Ordered Apply Algorithm Under a Row Lock
 
-Thay vì “sắp rồi đưa cho nhiều writers tự commit”, có thể cho mỗi stream một **cursor row** để serialize transaction theo sequence.
+Instead of “sorting and handing off to multiple writers to commit freely”, give each stream a **cursor row** to serialize transactions by sequence.
 
-Trong một transaction:
+Inside one transaction:
 
-1. `INSERT cursor row nếu chưa có`.
-2. `SELECT last_applied_seq FOR UPDATE` để khóa stream.
-3. Tính `next = last_applied_seq + 1`.
+1. `INSERT cursor row if absent`.
+2. `SELECT last_applied_seq FOR UPDATE` to lock the stream.
+3. Compute `next = last_applied_seq + 1`.
 4. `SELECT inbox[streamId,next] FOR UPDATE`.
-5. Nếu thiếu: kết thúc transaction không thay đổi cursor.
-6. Nếu có: áp business effect đúng của `next`.
-7. Cập nhật inbox `APPLIED` và cursor `last_applied_seq=next`.
-8. **COMMIT tất cả cùng nhau**.
+5. If missing: end transaction without changing cursor.
+6. If present: apply the business effect of `next`.
+7. Update inbox to `APPLIED` and cursor `last_applied_seq=next`.
+8. **COMMIT everything together**.
 
 ```mermaid
 sequenceDiagram
@@ -792,23 +792,23 @@ sequenceDiagram
     W->>I: UPDATE state=APPLIED
     W->>C: UPDATE last_applied_seq=42
     W->>DB: COMMIT
-    Note over DB,C: Event 43 chỉ có thể được apply sau transaction 42
+    Note over DB,C: Event 43 can apply only after transaction 42
 ```
 
-Nếu worker B cũng xử lý stream này, nó phải chờ cursor lock; sau khi worker A commit, worker B đọc được cursor mới. Nếu A rollback, B vẫn thấy cursor cũ và có thể apply sequence 42 lại trong transaction đúng.
+If worker B also handles this stream, it waits on the cursor lock; once worker A commits, worker B reads the updated cursor. If A rolls back, B sees the old cursor and applies sequence 42 in a clean transaction.
 
-### Điều kiện để lập luận này đúng
+### Conditions for This Reasoning to Hold
 
-- Cursor row, inbox row và output **cùng một DB transaction** (cùng datasource/transaction manager thật).
-- Mọi code path ghi cùng business state phải tuân ordered-cursor contract; không có một writer khác bỏ qua cursor.
-- Không tự mở transaction `REQUIRES_NEW` để commit business trước cursor.
-- Không gọi external HTTP/email khi đang giữ cursor lock rồi giả định rollback được external side effect.
-- Không sử dụng `READ UNCOMMITTED`/custom data flow làm vô hiệu khóa.
-- Nếu cần serial order qua **nhiều databases**, một row lock tại DB-A không tự tuần tự hóa commit DB-B; cần kiến trúc khác và reconciliation.
+- Cursor row, inbox row, and output share **one DB transaction** (same real DataSource and transaction manager).
+- Every code path writing the same business state obeys the ordered-cursor contract; no other writer bypasses the cursor.
+- Never open `REQUIRES_NEW` transactions to commit business state ahead of the cursor.
+- Never make external HTTP/email calls while holding the cursor lock and assume external side effects roll back.
+- Never use `READ UNCOMMITTED` or custom data flows that nullify locks.
+- If serial order is required across **multiple databases**, a row lock in DB-A does not serialize DB-B commits; a different architecture and reconciliation are required.
 
-## 22. Java: ordered apply service với TransactionTemplate
+## 22. Java: Ordered Apply Service With `TransactionTemplate`
 
-Mẫu Java 17+, Spring JDBC và Spring Batch 5.x; giả định `JdbcTemplate` và `TransactionTemplate` cùng quản lý **một PostgreSQL datasource** chứa inbox/cursor/business output.
+Java 17+, Spring JDBC, and Spring Batch 5.x sample; assumes `JdbcTemplate` and `TransactionTemplate` manage **one PostgreSQL DataSource** holding inbox/cursor/business output.
 
 ```java
 package example.batch.ordering;
@@ -842,7 +842,7 @@ public final class OrderedApplyService {
         }
 
         Boolean applied = transaction.execute(status -> {
-            // Idempotent initialization, không reset cursor cũ.
+            // Idempotent initialization; do not reset existing cursor.
             jdbc.update("""
                 INSERT INTO ordered_stream_cursor (
                     stream_id, last_applied_seq
@@ -877,13 +877,13 @@ public final class OrderedApplyService {
                     streamId, next);
 
             if (rows.isEmpty()) {
-                // Gap: không apply seq cao hơn để "giải phóng queue".
+                // Gap: do not apply a higher seq just to "unblock the queue".
                 return false;
             }
 
             PendingEvent event = rows.get(0);
 
-            // Tác động nghiệp vụ cùng database/transaction.
+            // Business side effect in the same database/transaction.
             jdbc.update("""
                 INSERT INTO account_balance (stream_id, balance)
                 VALUES (?, ?)
@@ -918,7 +918,7 @@ public final class OrderedApplyService {
                         "Cursor changed unexpectedly");
             }
 
-            return true; // TransactionTemplate commit sau callback
+            return true; // TransactionTemplate commits after callback
         });
 
         return Boolean.TRUE.equals(applied);
@@ -926,20 +926,20 @@ public final class OrderedApplyService {
 }
 ```
 
-### Tại sao ví dụ này chặt chẽ hơn bộ đệm RAM?
+### Why Is This Tighter Than an In-RAM Buffer?
 
-- `FOR UPDATE` trên cursor row tuần tự hóa các transaction của **cùng stream** dù worker ở JVM khác.
-- Chỉ đọc/apply `last+1`; không đi qua gap.
-- Business state, inbox status và cursor được cập nhật trong **một transaction DB**.
-- Nếu exception ném trước commit, Spring transaction rollback cả ba.
-- Nếu JVM crash **sau commit** rồi broker redeliver, cursor đã tăng; event cũ không được cộng lại.
-- Khác stream có cursor row khác nhau, có thể xử lý song song nếu DB chịu được.
+- `FOR UPDATE` on the cursor row serializes transactions for **the same stream** even across separate worker JVMs.
+- Reads/applies only `last+1`; never jumps a gap.
+- Business state, inbox status, and cursor update inside **one DB transaction**.
+- If an exception is thrown before commit, Spring transactions roll back all three.
+- If the JVM crashes **after commit** and the broker redelivers, the cursor has already advanced; the old event is not applied again.
+- Separate streams have separate cursor rows and run concurrently as DB capacity allows.
 
-**Quan trọng:** caller chỉ gọi `applyOne` sau khi inbox event đã được persist. Nếu transaction ingest chưa commit, việc apply không thấy event là đúng và cần được đánh thức lại khi event đã commit.
+**Important:** callers invoke `applyOne` only after the inbox event has persisted. While the ingest transaction has not yet committed, `applyOne` seeing no event is expected and must be re-awakened once the event commits.
 
-### Khi có nhiều events liên tiếp
+### When Many Contiguous Events Are Available
 
-Đừng dùng một transaction khổng lồ để drain 1 triệu events của một stream, vì lock giữ lâu, rollback lớn và WAL/latency tăng. Có thể lặp **ngoài transaction**:
+Never use one giant transaction to drain 1 million events for a stream, as long locks, huge rollbacks, and WAL/latency spikes hurt stability. Loop **outside the transaction**:
 
 ```java
 public int drainAvailable(
@@ -960,32 +960,32 @@ public int drainAvailable(
 }
 ```
 
-Mỗi `applyOne` có transaction riêng; điều này giúp fairness giữa nhiều streams. Khi `applyOne` trả `false` vì gap, **không busy-spin**; chờ event đến, scheduled poll hợp lý hoặc wake-up signal sau inbox commit.
+Each `applyOne` runs in its own transaction, preserving fairness across streams. When `applyOne` returns `false` on a gap, **do not busy-spin**; wait for incoming events, scheduled polling, or wake-up signals after inbox commits.
 
-Một worker crash giữa vòng lặp không mất cursor đã commit; vòng tiếp theo sẽ resume ở sequence kế.
+A worker crashing mid-loop never loses committed cursors; the next cycle resumes at the next sequence.
 
-## 23. Tính đúng đắn của ordered cursor qua các cửa sổ crash
+## 23. Ordered Cursor Correctness Across Crash Windows
 
-| Thời điểm crash | DB có gì? | Khi chạy lại |
+| Crash Point | What Is in the DB? | On Restart / Redelivery |
 | --- | --- | --- |
-| Trước inbox insert commit | Chưa có message bền vững | Broker redeliver/producer retry |
-| Sau inbox commit, trước broker ACK | Message đã nằm inbox, có thể nhận lại | Dedupe theo stream+seq+hash |
-| Sau inbox commit, trước drainer wake-up | Inbox PENDING | Sweeper/poll khôi phục |
-| Đang chờ cursor row lock | Không có business effect của transaction này | Retry/read lại cursor |
-| Sau DML balance, trước cursor update | Chưa COMMIT transaction | Rollback DML/cursor cùng nhau |
-| Sau cursor update, trước COMMIT | Transaction chưa chắc đã durable | DB commit/rollback quyết định; retry idempotent |
-| Sau COMMIT, trước reply/ACK | Business effect và cursor đã commit | Duplicate arrival không cộng lại |
-| Sau trả reply nhưng manager chưa persist state | Worker đã hoàn tất, manager có thể replay | Durable cursor/inbox bảo vệ side effect |
-| Trong upgrade schema | Context cũ và cursor còn trong DB | Dùng migration/compatibility tests |
+| Before inbox insert commit | No durable message yet | Broker redelivers / producer retries |
+| After inbox commit, before broker ACK | Message sits in inbox, may arrive again | Deduplicated by stream+seq+hash |
+| After inbox commit, before drainer wake-up | Inbox PENDING | Sweeper/poll recovers |
+| Waiting on cursor row lock | No business effect from this transaction | Retries / re-reads cursor |
+| After balance DML, before cursor update | Transaction not yet COMMITted | Both DML and cursor roll back together |
+| After cursor update, before COMMIT | Durability uncertain | DB commit/rollback decides; idempotent retry |
+| After COMMIT, before reply/ACK | Business effect and cursor committed | Duplicate arrival does not double-add |
+| After reply sent, before manager persists state | Worker finished, manager may replay | Durable cursor/inbox protects side effects |
+| During schema upgrade | Old context and cursor remain in DB | Migration/compatibility tests required |
 
-**Không có phương pháp chỉ nhìn log để biết chắc kết quả của commit khi connection mất ngay thời điểm commit.** Phải query durable DB state bằng business key/cursor và replay idempotently.
+**No method reading logs alone can know for sure whether a commit succeeded if the connection dropped right at COMMIT.** Query durable DB state by business key/cursor and replay idempotently.
 
-## 24. Kiểm tra số dư và invariant liên tục
+## 24. Continuous Balance and Invariant Verification
 
-Một cursor tốt cần được đối soát với dữ liệu đã apply.
+A healthy cursor should be reconciled against applied records.
 
 ```sql
--- Tìm inbox records được đánh dấu applied vượt quá cursor.
+-- Find inbox records marked APPLIED beyond the cursor.
 SELECT i.stream_id, i.seq, c.last_applied_seq
 FROM ordered_worker_inbox i
 JOIN ordered_stream_cursor c
@@ -993,7 +993,7 @@ JOIN ordered_stream_cursor c
 WHERE i.state = 'APPLIED'
   AND i.seq > c.last_applied_seq;
 
--- Tìm records đã đi qua cursor nhưng chưa đánh dấu APPLIED.
+-- Find records passed by cursor yet not marked APPLIED.
 SELECT i.stream_id, i.seq, c.last_applied_seq
 FROM ordered_worker_inbox i
 JOIN ordered_stream_cursor c
@@ -1001,7 +1001,7 @@ JOIN ordered_stream_cursor c
 WHERE i.state <> 'APPLIED'
   AND i.seq <= c.last_applied_seq;
 
--- Các stream có event đã nhận phía trước cursor:
+-- Streams with received events waiting ahead of the cursor:
 SELECT i.stream_id,
        c.last_applied_seq,
        MIN(i.seq) AS earliest_pending_seq,
@@ -1015,28 +1015,28 @@ GROUP BY i.stream_id, c.last_applied_seq
 ORDER BY pending_count DESC;
 ```
 
-Các query **đầu tiên** tìm inconsistency giữa trạng thái inbox và cursor theo contract. Chúng không đủ chứng minh mọi expected sequence có mặt: **sự kiện bị thiếu hoàn toàn không có row** để truy vấn.
+The **first** queries detect inconsistencies between inbox state and cursor per contract. They cannot prove all expected sequences exist: **a completely missing event has no row** to query.
 
-### Kiểm chứng gap với nguồn truth
+### Verifying Gaps Against the Source of Truth
 
-Để biết stream thiếu sequence nào, cần:
+To know which sequence a stream is missing, you need:
 
-- Manifest expected range/sequence IDs từ nguồn.
-- Producer high watermark được xác nhận có semantics rõ.
-- Durable event log/CDC offset có khả năng replay.
-- Tombstone đã được nguồn ký/ủy quyền.
+- Expected range/sequence manifest from the source.
+- Confirmed producer high watermark with clear semantics.
+- Replayable durable event log / CDC offsets.
+- Source-signed/authorized tombstones.
 
-Ví dụ `last_applied_seq=41`, inbox có `43,44`, producer đã xác nhận version 44 tồn tại ⇒ sequence 42 đang thiếu và cần điều tra. Nếu producer chỉ nói “max seen 44”, vẫn không chắc 42 đáng lẽ phải tồn tại trong một nguồn không gapless.
+For example, `last_applied_seq=41`, inbox holds `43,44`, and the producer confirms version 44 exists ⇒ sequence 42 is missing and requires investigation. If the producer merely reports “max seen 44”, it is still uncertain whether 42 ever existed in a non-gapless source.
 
-## 25. Resequencing với Spring Integration
+## 25. Resequencing With Spring Integration
 
-Spring Integration có `Resequencer`, làm việc với các message headers như:
+Spring Integration provides `Resequencer`, operating on message headers such as:
 
-- `CORRELATION_ID` để nhóm messages cùng một logical sequence.
-- `SEQUENCE_NUMBER` để sắp xếp messages trong nhóm.
-- `SEQUENCE_SIZE` khi cần biết tổng số phần của chuỗi.
+- `CORRELATION_ID` to group messages in one logical sequence.
+- `SEQUENCE_NUMBER` to order messages inside the group.
+- `SEQUENCE_SIZE` when total sequence length is known.
 
-Một ví dụ Java DSL ở mức minh họa:
+An illustrative Java DSL snippet:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -1051,57 +1051,57 @@ public IntegrationFlow workerResequenceFlow() {
 }
 ```
 
-**Đây là sơ đồ flow rất tối giản**, không phải một hệ thống bền vững/production config đầy đủ:
+**This is a minimal flow sketch**, not a full durable/production configuration:
 
-1. Producer phải cấp đúng correlation/sequence headers; không tự giả định middleware tự biết business order.
-2. Mỗi message group cần **completion/release strategy** thích hợp. Nếu `SEQUENCE_SIZE` cố định mà có missing message, group có thể không bao giờ hoàn tất.
-3. Cần chọn `MessageGroupStore` phù hợp nếu phải giữ state qua JVM crash; default in-memory không tự tạo durability.
-4. Cần expiration/timeout/release-partial policy rõ. **Release partial không tự có nghĩa “được phép bỏ qua gap” theo nghiệp vụ**.
-5. Nếu output channel phía sau dùng executor song song, **message release order ≠ DB commit order**.
-6. Tài liệu Spring Integration khuyến cáo resequencer cho **các chuỗi tương đối ngắn, gap nhỏ**, không phải vô hạn message groups.
+1. Producers must populate accurate correlation/sequence headers; never assume middleware deduces business order.
+2. Each message group needs an appropriate **completion/release strategy**. If `SEQUENCE_SIZE` is fixed and a message goes missing, the group may never finish.
+3. Select a persistent `MessageGroupStore` if state must survive JVM crashes; the default in-memory store is not durable.
+4. Define explicit expiration/timeout/partial-release policies. **Partial release does not imply “permitted to skip gaps” under business rules**.
+5. If the downstream output channel uses a parallel executor, **message release order ≠ DB commit order**.
+6. Spring Integration documentation recommends resequencers for **relatively short sequences with small gaps**, not unbounded message groups.
 
-### Khi sequence size không biết trước
+### When Sequence Size Is Unknown in Advance
 
-Nếu worker nhận các events liên tục của một account, có thể không tồn tại `SEQUENCE_SIZE` cố định. Khi đó bộ resequencer dạng group hoàn chỉnh không phải lúc nào cũng phù hợp; dùng **durable inbox + cursor liên tục** hoặc routing/partitioning theo stream có thể rõ hơn.
+If a worker consumes continuous events for an account, no fixed `SEQUENCE_SIZE` may exist. Complete-group resequencers do not always fit well here; **durable inbox + continuous cursor** or stream-keyed routing/partitioning is often clearer.
 
-### Khi có nhiều batches và reuse correlation ID
+### When Multiple Batches Reuse Correlation IDs
 
-Nếu `CORRELATION_ID=account-A` cho mọi tháng, message từ tháng trước có thể lẫn tháng sau, sequence reset sẽ conflict. Phải bao gồm scope version/snapshot hoặc giữ một cursor global thực sự cho account. **Correlation scope là một phần của tính đúng đắn.**
+If `CORRELATION_ID=account-A` every month, last month's messages can collide with next month's, and sequence resets will conflict. Include version/snapshot scope or keep one true global cursor per account. **Correlation scope is part of correctness.**
 
-## 26. Worker Spring Batch xử lý item hay chunk?
+## 26. Does the Spring Batch Worker Process Items or Chunks?
 
-Đừng nhầm hai nơi đặt resequencer:
+Do not confuse the two places to place a resequencer:
 
-### Resequencing item
+### Item Resequencing
 
-Các events trong một stream có sequence riêng:
-
-```text
-Message/chunk #17 có [A103, B9, A104]
-Message/chunk #18 có [B10, A102]
-```
-
-Nếu account A cần A102 → A103 → A104, **chỉ sắp thứ tự chunk #17, #18 chưa đủ**, vì items của cùng stream có thể nằm khác chunk và dispatch order có thể khác business sequence.
-
-### Resequencing chunk
-
-Các `ChunkRequest` có sequence do manager/protocol gán:
+Events within a stream have their own sequences:
 
 ```text
-ChunkRequest sequence 17, 18, 19
-Workers hoàn thành: 19, 17, 18
+Message/chunk #17 contains [A103, B9, A104]
+Message/chunk #18 contains [B10, A102]
 ```
 
-Một resequencer có thể giúp **quan sát/merge replies theo sequence** hoặc điều phối chunk application, nhưng chỉ đúng nghiệp vụ nếu **chunk boundaries và item order** đã được xác định theo một contract phù hợp.
+If account A requires A102 → A103 → A104, **merely ordering chunks #17 and #18 is not enough**, because items of the same stream span different chunks and dispatch order can diverge from business sequence.
 
-**Một chunk có thể chứa nhiều stream keys**. Nếu cứ chờ chunk 17 trước khi cho chunk 18 commit, bạn vô tình tuần tự hóa tất cả keys, gây head-of-line blocking. Khi business order chỉ per-key, hãy phân tuyến/routing theo key hoặc dùng inbox + per-stream cursor.
+### Chunk Resequencing
 
-## 27. Multi-threaded Step: đừng dùng ItemProcessor để sort toàn cục
+`ChunkRequest`s carry a sequence assigned by manager/protocol:
 
-Một `ItemProcessor` thường xử lý từng item, không biết toàn bộ events đến sau và không có quyền quyết định thứ tự commit của các chunk khác.
+```text
+ChunkRequest sequences 17, 18, 19
+Workers finish: 19, 17, 18
+```
+
+A resequencer can help **observe/merge replies in sequence** or coordinate chunk application, yet it is business-correct only when **chunk boundaries and item order** are already structured under a suitable contract.
+
+**A chunk can hold multiple stream keys.** Waiting for chunk 17 before committing chunk 18 inadvertently serializes all keys, causing head-of-line blocking. When business order is only per-key, route by key or use an inbox + per-stream cursor.
+
+## 27. Multi-Threaded Step: Never Use `ItemProcessor` for Global Sorting
+
+An `ItemProcessor` normally processes one item at a time without visibility into future events or control over when other chunks commit.
 
 ```java
-// Anti-pattern: không bảo đảm thứ tự commit trong Step nhiều threads.
+// Anti-pattern: does not guarantee commit order in a multi-threaded Step.
 public NormalizedOrder process(RawOrder item) {
     synchronized (someSharedLock) {
         return normalize(item);
@@ -1109,32 +1109,32 @@ public NormalizedOrder process(RawOrder item) {
 }
 ```
 
-`synchronized` chỉ bảo vệ đoạn processor, không bảo đảm **chunk writer transaction** của thread trước commit trước thread sau. Sau khi thoát lock, nhiều threads có thể ghi DB đồng thời và commit đảo.
+`synchronized` guards only the processor snippet, not ensuring that an earlier thread's **chunk writer transaction** commits before a later thread's. After leaving the lock, multiple threads can still hit the DB concurrently and commit out of order.
 
-### Biện pháp đúng hơn
+### Better Approaches
 
-- Nếu phải giữ thứ tự nghiêm ngặt, **Step tuần tự** có thể phù hợp hơn.
-- Nếu chỉ per-key order, phân chia input thành **worker Step riêng theo key/range** với một reader/writer tuần tự per lane.
-- Nếu arrival không theo thứ tự, đưa vào durable inbox và ordered drainer.
-- Nếu chỉ final output order, dùng staging + final sort/merge.
-- Đảm bảo reader stateful/`ItemStream` restart đúng khi concurrent chunks commit đảo thứ tự.
-- `@StepScope` là scope theo StepExecution, **không tự tách bean theo thread**.
+- If strict global order is required, a **sequential Step** may be more appropriate.
+- If only per-key order is needed, partition input into **separate worker Steps by key/range** with sequential reader/writer per lane.
+- If arrivals are out of order, feed into a durable inbox and ordered drainer.
+- If only final output order is needed, use staging + final sort/merge.
+- Ensure stateful/`ItemStream` readers restart cleanly when concurrent chunks commit out of order.
+- `@StepScope` scopes beans per `StepExecution`, **not per thread**.
 
-Đừng đổi concurrency mà không chạy crash/restart test: throughput tăng nhưng mất bản ghi là thất bại.
+Never alter concurrency without crash/restart testing: higher throughput with lost records is failure.
 
-## 28. Local và remote partitioning: thứ tự trong mỗi partition
+## 28. Local and Remote Partitioning: Ordering Within Each Partition
 
-Partitioning cho mỗi worker một `StepExecution` và `ExecutionContext` riêng. Các workers thường hoàn tất không theo thứ tự partition name.
+Partitioning gives each worker its own `StepExecution` and `ExecutionContext`. Workers routinely finish out of partition-name order.
 
-Ví dụ:
+Example:
 
 ```text
-range-000: rows 1..1000, hoàn tất ở t=20s
-range-001: rows 1001..2000, hoàn tất ở t=35s
-range-002: rows 2001..3000, hoàn tất ở t=10s
+range-000: rows 1..1000, finishes at t=20s
+range-001: rows 1001..2000, finishes at t=35s
+range-002: rows 2001..3000, finishes at t=10s
 ```
 
-Nếu chỉ cần file CSV cuối đúng thứ tự ID, **đừng buộc range-002 chờ range-000 trước khi ghi staging**. Sau khi mọi partition hoàn tất, một Step merge xuất:
+If only the final CSV must be sorted by ID, **do not force `range-002` to wait for `range-000` before writing staging**. Once all partitions finish, a merge Step exports:
 
 ```sql
 SELECT id, normalized_amount
@@ -1143,19 +1143,19 @@ WHERE batch_id = :batchId
 ORDER BY id;
 ```
 
-Nếu cần order của business effects, mỗi partition phải chứa dependency streams đúng. `hash(accountId) % bucketCount` thường gom các events của account vào cùng bucket, nhưng **không bảo đảm thứ tự trong bucket** nếu consumer dùng nhiều chunk threads hoặc nguồn query không sort xác định.
+If business effects require ordering, each partition must contain complete dependency streams. `hash(accountId) % bucketCount` places an account's events in one bucket, yet **does not preserve order inside the bucket** if the consumer runs multiple chunk threads or the source query lacks deterministic sorting.
 
-### Partition plan phải ổn định qua restart
+### Partition Plan Must Stay Stable Across Restarts
 
-Không thay `bucketCount`/hash version hay mapping partition name → logical data subset khi restart cùng JobInstance có StepExecutions đã completed. Nếu thay bucketCount từ 16 sang 32 rồi dùng status cũ, một phần dữ liệu có thể bị skip hoặc xử lý lại sai.
+Never alter `bucketCount`, hash version, or partition-name → logical-subset mappings when restarting a `JobInstance` that already has completed `StepExecution`s. Changing `bucketCount` from 16 to 32 while reusing old statuses can skip or misprocess data.
 
-### Remote partitioning
+### Remote Partitioning
 
-Worker JVM cần đọc đúng `StepExecutionContext` và input snapshot, tương thích `JobRepository`/serializer. Một stateful resequencer in-memory ở worker A **không tự chuyển sang worker B** khi partition được restart. Nếu ordering state phải bền vững, cần database/message store và kế hoạch lease/claim phù hợp.
+Worker JVMs must read matching `StepExecutionContext` and input snapshots compatible with the `JobRepository`/serializer. An in-memory stateful resequencer inside worker A **does not transfer automatically to worker B** when a partition restarts. If ordering state must survive, use a durable DB/message store and proper lease/claim handling.
 
-## 29. Remote chunking: điểm rủi ro lớn nhất
+## 29. Remote Chunking: Highest Risk Point
 
-Remote chunking thường có **manager reader**, gửi `ChunkRequest` qua broker, nhiều remote worker xử lý `ItemProcessor`/`ItemWriter` rồi trả `ChunkResponse`. Manager có thể gửi requests theo một thứ tự nhưng workers hoàn tất theo thứ tự khác.
+Remote chunking typically has a **manager reader** sending `ChunkRequest`s via a broker, multiple remote workers running `ItemProcessor`/`ItemWriter`, and returning `ChunkResponse`s. The manager may send requests in one order while workers finish in another.
 
 ```mermaid
 sequenceDiagram
@@ -1175,47 +1175,47 @@ sequenceDiagram
     Note over M,DB: Request sequence != commit order
 ```
 
-Nếu A3 phụ thuộc A1/A2, kết quả DB có thể sai. **Manager sắp lại các replies #10,#11 sau khi commit không sửa được tác động đã commit sai trên worker**.
+If A3 depends on A1/A2, DB state can break. **The manager reordering replies #10 and #11 post-commit cannot undo an already-corrupted commit on the worker.**
 
-### Những cách xử lý
+### Mitigation Strategies
 
-1. **Không có dependency:** cho workers xử lý song song, writer idempotent; chỉ cần correlate replies đúng.
-2. **Per-key dependency:** thiết kế chunks/routing theo key hoặc durable per-key inbox/cursor; không gửi các events phụ thuộc tới worker tự commit mà thiếu gate.
-3. **Global dependency:** chấp nhận một ordered commit bottleneck hoặc thiết kế lại business computation; cân nhắc staging và Step merge nếu chỉ final order.
-4. **Giao thức manager/worker:** nếu worker deferred apply vì gap, cần đảm bảo reply thành công chỉ khi hoàn tất đúng contract; nếu manager chờ blocking, phải tính backpressure/timeouts.
+1. **No dependencies:** let workers process concurrently with idempotent writers; simply correlate replies accurately.
+2. **Per-key dependencies:** design chunks/routing per key or use durable per-key inboxes/cursors; never send dependent events to freely committing workers without a gate.
+3. **Global dependencies:** accept an ordered commit bottleneck or redesign business logic; consider staging + merge Step if only final output order matters.
+4. **Manager/worker protocol:** if workers defer application due to gaps, ensure success replies fire only upon contractual completion; if the manager blocks waiting, account for backpressure/timeouts.
 
-### Một timeout không đồng nghĩa worker chưa commit
+### A Timeout Does Not Mean the Worker Did Not Commit
 
-Request #11 có thể đã commit DB nhưng reply mất. Manager có thể replay #11 trên restart; chỉ một durable business key/cursor/idempotency strategy mới giúp tránh double effect. Sequence field của `ChunkRequest` không thay thế eventId bền vững.
+Request #11 may have committed to the DB while its reply was lost. The manager can replay #11 on restart; only durable business keys/cursors/idempotency prevent double effects. `ChunkRequest`'s sequence field does not replace a durable `eventId`.
 
-## 30. Transaction boundary, ACK và outbox
+## 30. Transaction Boundaries, ACKs, and Outbox
 
-Cần phân biệt tối thiểu bốn thời điểm:
+Distinguish at least four points in time:
 
 ```text
-A. Broker message được worker nhận
-B. Inbox insert được DB commit
-C. Business effect + ordered cursor được DB commit
-D. Manager nhận reply / broker ACK / downstream event được gửi
+A. Broker message received by worker
+B. Inbox insert committed in DB
+C. Business effect + ordered cursor committed in DB
+D. Manager reply received / broker ACKed / downstream event emitted
 ```
 
-Các mốc này **không tự atomic với nhau**.
+These milestones **are not automatically atomic with one another**.
 
-### Durable inbox + broker ACK
+### Durable Inbox + Broker ACK
 
-Trong một inbox consumer thông thường, worker có thể:
+In a typical inbox consumer, the worker can:
 
-1. Nhận message.
-2. Insert idempotently vào inbox dưới local DB transaction.
+1. Receive message.
+2. Idempotently insert into inbox under a local DB transaction.
 3. Commit inbox.
 4. ACK broker reception.
-5. Drainer xử lý B → C sau đó.
+5. Drainer executes B → C asynchronously afterward.
 
-Nếu worker crash sau bước 3 trước bước 4, broker redeliver; inbox dedupe xử lý. Nhưng **ACK reception** chỉ chứng minh dữ liệu đã được lưu bền vững, chưa phải business apply.
+If the worker crashes between steps 3 and 4, the broker redelivers and inbox deduplication handles it. However, **ACKing reception** proves only durable staging, not business application.
 
-### Ordered business effect + outbox
+### Ordered Business Effect + Outbox
 
-Nếu sau khi xử lý event phải phát Kafka/HTTP message, hãy ghi **outbox event** trong transaction cùng business effect + cursor:
+If processing an event must emit a Kafka/HTTP message, write an **outbox event** in the same transaction as the business effect + cursor:
 
 ```sql
 CREATE TABLE ordered_outbox (
@@ -1228,45 +1228,45 @@ CREATE TABLE ordered_outbox (
 );
 ```
 
-Publisher riêng gửi outbox sau commit. Nó có thể gửi lặp khi crash sau publish trước khi đánh dấu `sent_at`; consumer phải dedupe theo `event_id` hoặc operation ID.
+A separate publisher sends outbox rows post-commit. It can double-send if crashing after publish before setting `sent_at`; consumers must deduplicate by `event_id` or operation ID.
 
-**Quan trọng:** nếu downstream cũng đòi nhận event theo thứ tự per stream, publisher phải có **ordered send/ack policy** hoặc downstream ordered cursor. Outbox trong DB tự nó chỉ bảo đảm **event tồn tại bền vững và gắn với business transaction**; một publisher chạy đa luồng vẫn có thể gửi theo thứ tự khác.
+**Important:** if downstream also requires per-stream ordered delivery, the publisher needs an **ordered send/ack policy** or downstream ordered cursor. A DB outbox by itself guarantees only **durable existence tied to the business transaction**; a multi-threaded publisher can still dispatch rows out of order.
 
-## 31. Missing sequence, poison message và DLQ
+## 31. Missing Sequences, Poison Messages, and DLQs
 
-Không phải mọi lỗi đều có cùng cách xử lý:
+Not all failures share the same remedy:
 
-| Tình huống | Trạng thái | Hướng xử lý |
+| Situation | State | Handling Strategy |
 | --- | --- | --- |
-| Event 42 chưa đến, 43 đã pending | Gap tạm thời | Chờ/fetch theo nguồn, đo gap age |
-| Event 42 bị mất trên broker | Delivery failure | Replay từ durable producer/outbox |
-| Event 42 chưa từng tồn tại trong domain | Contract gapless không đúng | Sửa sequence contract hoặc dùng manifest |
-| Event 42 malformed | Poison message | Quarantine, alert, policy tombstone nếu business cho phép |
-| Event 42 gây SQL deadlock | Transient failure | Retry hữu hạn + backoff |
-| Event 42 vi phạm validation vĩnh viễn | Permanent business error | Fail stream/compensate/tombstone theo quyết định rõ |
-| Event 42 đã APPLY nhưng broker redeliver | Duplicate delivery | So durable cursor/inbox, không apply lại |
-| Cùng seq=42, payload hash khác | Data conflict | Quarantine, không overwrite |
-| Event 41 đến muộn sau cursor=45 | Late/duplicate/corruption | So durable history; không coi tự nhiên là event mới |
+| Event 42 not arrived yet, 43 pending | Temporary gap | Wait/fetch from source; track gap age |
+| Event 42 lost on broker | Delivery failure | Replay from durable producer/outbox |
+| Event 42 never existed in domain | Faulty gapless assumption | Fix sequence contract or use a manifest |
+| Event 42 malformed | Poison message | Quarantine, alert, tombstone policy if business permits |
+| Event 42 triggers SQL deadlock | Transient failure | Bounded retry + backoff |
+| Event 42 fails validation permanently | Permanent business error | Fail stream/compensate/tombstone per explicit decision |
+| Event 42 already APPLIED, broker redelivers | Duplicate delivery | Check durable cursor/inbox; do not re-apply |
+| Same `seq=42`, different payload hash | Data conflict | Quarantine; never overwrite |
+| Event 41 arrives late when `cursor=45` | Late/duplicate/corruption | Check durable history; never treat blindly as new |
 
-**Không tự skip poison event chỉ vì đã retry 3 lần.** Nếu sequence có ý nghĩa nhân quả, bỏ event 42 có thể làm các events 43+ không còn hợp lệ. Quyết định skip phải có business owner, audit và một event trạng thái rõ.
+**Never skip a poison event merely because 3 retries failed.** If sequences carry causal meaning, skipping event 42 can invalidate events 43+. Skipping requires a business owner, audit trail, and explicit status event.
 
-### DLQ không tự giải quyết gap
+### DLQs Do Not Solve Gaps by Themselves
 
-Đưa 42 vào DLQ giúp không block broker consumer, nhưng ordered cursor vẫn phải dừng tại 41 nếu 42 là bắt buộc. Cần quy trình sửa và replay 42 hoặc xác nhận hủy theo nghiệp vụ trước khi cho stream tiếp tục.
+Moving 42 to a DLQ unblocks the broker consumer, yet the ordered cursor must stay stopped at 41 if 42 is mandatory. You need a workflow to repair and replay 42 or confirm business cancellation before the stream resumes.
 
-## 32. SLO, backpressure và head-of-line trade-off
+## 32. SLOs, Backpressure, and Head-of-Line Trade-Offs
 
-Resequencing vừa tăng correctness vừa tạo một **serialization point per stream**.
+Resequencing increases correctness while creating a **per-stream serialization point**.
 
-Giả sử:
+Suppose:
 
-- Worker có thể preprocess 1.000 events/s.
-- Một stream nóng chỉ commit tuần tự được 50 events/s.
-- 20 streams có tải cân bằng sẽ cho throughput lý thuyết gần 1.000 events/s nếu database và CPU đủ; nhưng nếu 95% traffic thuộc một stream, throughput thực bị giới hạn bởi stream nóng.
+- Workers can preprocess 1,000 events/s.
+- One hot stream can commit sequentially at only 50 events/s.
+- 20 balanced streams theoretically approach 1,000 events/s if DB and CPU suffice; yet if 95% of traffic hits one stream, effective throughput is capped by that hot stream.
 
-**Đừng cố tăng số workers vô hạn để giải quyết hot key.** Cursor row của cùng stream vẫn là điểm tuần tự hóa đúng.
+**Do not infinitely scale workers to fix a hot key.** The cursor row for that stream remains a legitimate serialization point.
 
-### Đo các thành phần latency
+### Measuring Latency Components
 
 \[
 T_{\text{end-to-end}} =
@@ -1277,22 +1277,22 @@ T_{\text{lock-wait}} +
 T_{\text{business-commit}}
 \]
 
-Đây là một phân rã khái niệm nếu các giai đoạn được instrument không chồng lấn. Không cộng p95 của từng phase để coi là p95 tổng; cần đo end-to-end trực tiếp.
+This is a conceptual decomposition assuming non-overlapping instrumented stages. Never add individual phase p95s to claim overall p95; measure end-to-end latency directly.
 
-### Tuning cần thử
+### Tuning Knobs to Benchmark
 
-- Stream key granularity (đúng dependency, không chia một aggregate sai).
-- Max pending events/bytes và max active streams.
-- Poll/wakeup frequency khi gap được lấp.
-- Drainer maxEventsPerWakeUp để bảo đảm fairness.
-- JDBC pool, index `(stream_id,seq)`, row lock contention.
-- Producer/manager outstanding window và broker prefetch.
-- Retry backoff, dead-letter policy, retention.
-- Output transaction duration và outbox publisher ordering.
+- Stream key granularity (true dependencies, never splitting one aggregate improperly).
+- Max pending events/bytes and max active streams.
+- Poll/wake-up frequency when gaps fill.
+- Drainer `maxEventsPerWakeUp` for fairness.
+- JDBC pool, `(stream_id,seq)` indexes, row lock contention.
+- Producer/manager outstanding windows and broker prefetch.
+- Retry backoffs, dead-letter policies, retention.
+- Output transaction duration and outbox publisher ordering.
 
-## 33. Micrometer + PromQL để quan sát ordering
+## 33. Micrometer + PromQL for Observing Ordering
 
-Một ví dụ bộ metric do ứng dụng tự định nghĩa:
+An example application-defined metric set:
 
 ```text
 batch_resequence_received_total{result="accepted"}
@@ -1307,17 +1307,17 @@ batch_resequence_replay_total{source="broker"}
 batch_resequence_inbox_oldest_age_seconds{pool="worker"}
 ```
 
-**Không tag mỗi `streamId`, `eventId`, `JobExecutionId` hoặc `ChunkRequest.sequence` trong tất cả time series**; cardinality có thể tăng vô hạn và lộ business metadata. Dùng tag `job_type`, `worker_pool`, `outcome`, `reason_group` hữu hạn. IDs cụ thể ở structured logs/traces phân quyền.
+**Never tag every time series with `streamId`, `eventId`, `JobExecutionId`, or `ChunkRequest.sequence`**; cardinality can explode and leak business metadata. Use bounded tags like `job_type`, `worker_pool`, `outcome`, and `reason_group`. Keep specific IDs in authorized structured logs/traces.
 
-Ví dụ PromQL (giả định exporter dùng tên như trên):
+PromQL examples (assuming exporters use these names):
 
 ```promql
-# Pending messages theo worker pool.
+# Pending messages per worker pool.
 sum by (pool) (batch_resequence_pending_events)
 ```
 
 ```promql
-# Tốc độ event đã áp dụng nghiệp vụ theo instrumentation.
+# Rate of business-applied events per instrumentation.
 sum (
   rate(batch_resequence_applied_total{result="success"}[5m])
 )
@@ -1330,47 +1330,47 @@ sum (
 )
 ```
 
-Các counters cập nhật bằng Micrometer không tự atomic với DB commit. Nếu cần **business-applied count authoritative**, truy ledger/cursor/inbox đã commit và đối soát định kỳ; metric realtime chỉ để vận hành.
+Counters updated via Micrometer are not atomic with DB commits. For **authoritative business-applied counts**, query committed ledgers/cursors/inboxes and reconcile periodically; real-time metrics are for operations.
 
-## 34. Fault injection: kiểm thử đúng thứ tự và restart
+## 34. Fault Injection: Testing Ordering and Restarts
 
-| Test | Chuỗi sự kiện giả lập | PASS khi nào? |
+| Test | Simulated Event Sequence | Pass Criteria |
 | --- | --- | --- |
-| Arrival đảo | 3,1,4,2 | Release 1,2,3,4 |
-| Duplicate pending | 3,3,1,2 | Sequence 3 chỉ được apply một lần |
-| Duplicate sau commit | 1,2,3,2 | Không apply lần hai, hash/ID nhất quán |
-| Payload conflict | Seq=3 có hai hashes | Quarantine và không overwrite |
-| Gap vĩnh viễn | 1,3,4, không có 2 | Cursor dừng ở 1, có alert/recovery |
-| Tombstone hợp lệ | 1, tombstone(2),3 | Tiến sau 2 chỉ khi policy cho phép |
-| Worker A/B tranh cursor | Hai worker muốn apply seq=2 | Lock tuần tự, chỉ một business effect |
-| Crash trước inbox commit | Message chưa bền vững | Redelivery không mất event |
-| Crash sau inbox commit | ACK chưa gửi | Dedupe inbox, worker tiếp tục |
-| Crash giữa business DML/cursor | Rollback transaction | Không có effect nửa vời |
-| Crash sau DB commit trước reply | Reply mất | Restart/replay không double apply |
-| Transaction commit uncertainty | Mất kết nối lúc COMMIT | Query cursor và business state để quyết định |
-| Worker JVM đổi | Khôi phục trên host khác | Không lệ thuộc TreeMap/AtomicLong trong RAM |
-| Source sequence gap | ID 1,3 hợp lệ, không có 2 | Detect contract mismatch, không đợi mãi |
-| Multi-threaded Step | Event 3 xử lý nhanh hơn 2 | Không commit 3 trước 2 nếu cùng stream |
-| Partition mapping thay | Đổi hash/bucket count khi restart | Chặn reuse plan sai |
-| Remote chunk reply đảo | Reply 11 trước 10 | Correlate đúng, không coi reply order là commit order |
-| Hot key | Một stream chiếm 90% traffic | Backpressure, không OOM, fairness với streams khác |
-| Outbox publisher gửi đảo | Stream seq 2 trước 1 | Downstream gate hoặc publisher ordering policy |
-| Serializer upgrade | Context/MessageGroupStore bản cũ | Khôi phục tương thích hoặc fail-safe |
-| Broker DLQ | Event 42 poison | Cursor không vượt 42 trái business policy |
+| Reordered arrival | 3,1,4,2 | Released 1,2,3,4 |
+| Pending duplicate | 3,3,1,2 | Sequence 3 applied once only |
+| Post-commit duplicate | 1,2,3,2 | Not applied twice; hash/ID match |
+| Payload conflict | Seq=3 with two hashes | Quarantined, never overwritten |
+| Permanent gap | 1,3,4 without 2 | Cursor stops at 1; alert/recovery triggered |
+| Valid tombstone | 1, tombstone(2), 3 | Advances past 2 only if policy allows |
+| Workers A/B race cursor | Two workers try applying seq=2 | Serialized lock; single business effect |
+| Crash before inbox commit | Message not yet durable | Redelivery does not lose event |
+| Crash after inbox commit | ACK not sent yet | Inbox dedupes; worker resumes |
+| Crash mid business DML/cursor | Transaction rolls back | Zero partial effects |
+| Crash after DB commit before reply | Reply lost | Restart/replay does not double-apply |
+| Transaction commit uncertainty | Connection drops at COMMIT | Queries cursor and state to resolve |
+| Worker JVM changes | Recovers on another host | No reliance on in-RAM `TreeMap`/`AtomicLong` |
+| Source sequence gap | Valid IDs 1,3 without 2 | Detects contract mismatch, does not hang forever |
+| Multi-threaded Step | Event 3 finishes faster than 2 | Never commits 3 before 2 on same stream |
+| Partition mapping changes | Hash/bucket count altered on restart | Prevents reusing invalid plan |
+| Out-of-order remote chunk reply | Reply 11 before 10 | Correlates accurately; reply order not treated as commit order |
+| Hot key | One stream carries 90% of traffic | Backpressure, no OOM, fairness across other streams |
+| Outbox publisher sends out of order | Stream seq 2 before 1 | Downstream gate or publisher ordering policy catches it |
+| Serializer upgrade | Old `ExecutionContext`/`MessageGroupStore` | Compatible recovery or fail-safe |
+| Broker DLQ | Poison event 42 | Cursor does not jump past 42 against business policy |
 
-Một test chỉ assert buffer đã sort **không đủ**. Cần kiểm output/ledger/cursor **trong database sau commit**, duplicate effects, crash/restart và recovery.
+A test asserting only that the buffer sorted items **is insufficient**. Inspect output/ledger/cursor **inside the database post-commit**, duplicate effects, crashes/restarts, and recovery.
 
-## 35. Integration test cho durable cursor
+## 35. Integration Test for a Durable Cursor
 
-Sử dụng PostgreSQL test database (hoặc Testcontainers PostgreSQL), `JdbcTemplate` và `TransactionTemplate` cùng datasource. Fixture:
+Use a PostgreSQL test database (or Testcontainers PostgreSQL), with `JdbcTemplate` and `TransactionTemplate` on the same DataSource. Fixture:
 
 ```sql
--- Trạng thái ban đầu:
+-- Initial state:
 INSERT INTO ordered_stream_cursor
     (stream_id, last_applied_seq)
 VALUES ('B2026-11:account-A', 0);
 
--- Events đến ngược thứ tự:
+-- Events arriving out of order:
 INSERT INTO ordered_worker_inbox (
     stream_id, seq, event_id, payload_hash, delta_amount
 )
@@ -1382,187 +1382,187 @@ VALUES
 Test logic:
 
 ```java
-// Pseudocode ở mức test method:
-// service.applyOne() mỗi lần thực thi một DB transaction.
+// Pseudocode at test-method level:
+// Each service.applyOne() executes one DB transaction.
 assertTrue(service.applyOne("B2026-11:account-A"));
-// Cursor = 1, balance = 100; event 3 đang PENDING.
+// Cursor = 1, balance = 100; event 3 remains PENDING.
 assertFalse(service.applyOne("B2026-11:account-A"));
-// Chưa có 2 -> không advance tới 3.
+// Event 2 missing -> does not advance to 3.
 
-// Ingest event 2 trong transaction rồi commit.
+// Ingest event 2 in a transaction and commit.
 insertEvent(2, -40.00);
 
 assertTrue(service.applyOne("B2026-11:account-A"));
 // Cursor = 2, balance = 60.
 assertTrue(service.applyOne("B2026-11:account-A"));
-// Cursor = 3, balance = -20 theo mô hình cộng/trừ đơn giản.
+// Cursor = 3, balance = -20 under simple arithmetic model.
 
 // Redeliver event 2:
 assertFalse(service.applyOne("B2026-11:account-A"));
-// Không nhân đôi delta -40.
+// Does not double-apply -40 delta.
 ```
 
-**Lưu ý về test:** `insertEvent` là helper kiểm thử phải triển khai, mỗi lời gọi `applyOne` tạo transaction riêng. Vì ví dụ chỉ cập nhật số dư số học, kết quả -20 không có validation hạn mức; bài toán tài khoản thực cần kiểm tra điều kiện giao dịch trong cùng transaction đúng sequence.
+**Test notes:** `insertEvent` is a test helper you must implement; each `applyOne` call runs its own transaction. Because the example only performs arithmetic balance updates, `-20` has no overdraft validation; real account logic must enforce business constraints inside the same sequenced transaction.
 
-### Race test với hai worker
+### Two-Worker Race Test
 
-- Tạo event seq=1,2.
-- Dùng hai threads gọi `applyOne(streamId)` đồng thời trên **hai database connections**.
-- Chờ cả hai kết thúc.
-- Verify cursor=2, inbox 1/2 đều APPLIED, balance bằng tổng đúng.
-- Lặp với inject lỗi/rollback ở worker đầu và kiểm worker sau không tiến vượt gap.
-- Chạy lại trên **hai JVMs/containers** nếu deployment thực phân tán, không chỉ threads chung một connection.
+- Seed events `seq=1,2`.
+- Use two threads calling `applyOne(streamId)` concurrently over **two separate database connections**.
+- Wait for both to finish.
+- Verify `cursor=2`, inbox 1 and 2 both `APPLIED`, and balance equals the exact sum.
+- Repeat while injecting an error/rollback on the first worker and verify the second worker never jumps a gap.
+- Run across **two separate JVMs/containers** if production deployment is distributed, not merely threads sharing one connection.
 
-**Quan trọng:** không phải mọi interleaving sẽ khiến mỗi thread apply một event; có thể một thread lấy lock rồi event khác chưa sẵn sàng. Assertion quan trọng là **không duplicate/missing và cursor monotonic**, không cố ép một thứ tự thread scheduling.
+**Important:** not every interleaving will cause each thread to apply one event; one thread may hold the lock while the next event isn't ready yet. The crucial assertion is **zero duplicates/gaps and a monotonic cursor**, never forcing a brittle thread schedule.
 
-## 36. Bảng quyết định: khi nào nên bỏ resequencer?
+## 36. Decision Table: When Should You Drop the Resequencer?
 
-| Dấu hiệu | Hướng giải quyết thường phù hợp |
+| Signal | Usually Suitable Solution |
 | --- | --- |
-| Input rows độc lập, writer UPSERT idempotent | Không cần resequencing; tăng partitioning có kiểm soát |
-| Chỉ cần CSV xuất ra sorted | Stage parallel → Step merge/sort |
-| Mỗi key có một consumer lane và ordered broker partition đã được kiểm chứng | Có thể không cần resequencer riêng; vẫn cần dedupe/restart |
-| Dữ liệu có nhiều events cùng key và arrival không theo order | Per-key durable inbox/cursor hoặc resequencer |
-| Source sequence không có semantics đáng tin | Sửa contract nguồn trước khi resequence |
-| Global order bắt buộc | Chấp nhận serial commit bottleneck hoặc thiết kế lại domain |
-| Worker đang bị thiếu sequence do upstream | Replay/gap handling, không tăng buffer vô hạn |
-| Traffic hàng triệu streams với gap lớn | Durable staging/index, tránh group store RAM unbounded |
-| Writer chỉ cần trạng thái cuối theo version | Có thể dùng version-checked update/CAS, không cần apply toàn bộ events, **nếu** domain cho phép bỏ intermediate effects |
-| Cần exactly-once external API side effect | Idempotency/outbox/consumer contract, resequencer đơn lẻ không đủ |
+| Input rows independent, idempotent UPSERT writer | No resequencing needed; scale partitioning cleanly |
+| Only final CSV output needs sorting | Parallel stage → merge/sort Step |
+| Per-key consumer lane + verified ordered broker partition | Separate resequencer may be unneeded; still keep dedupe/restart |
+| Multiple events per key arriving out of order | Per-key durable inbox/cursor or resequencer |
+| Source sequences lack reliable semantics | Fix source contract before attempting resequencing |
+| Global order mandatory | Accept serial commit bottleneck or redesign domain |
+| Workers hitting missing sequences from upstream | Replay/gap handling; never grow buffers unboundedly |
+| Traffic has millions of streams with large gaps | Durable staging/index; avoid unbounded RAM group stores |
+| Writer only needs latest state by version | Version-checked update/CAS without applying every event, **if** domain permits dropping intermediate effects |
+| Need exactly-once external API side effects | Idempotency/outbox/consumer contracts; a standalone resequencer is insufficient |
 
-**Đừng tối ưu “đảm bảo order” cao hơn mức nghiệp vụ cần.** Mức order càng rộng, độ song song có ích thường càng giảm.
+**Never over-engineer “ordering guarantees” stricter than business needs.** Wider ordering scopes almost always reduce useful parallelism.
 
-## 37. Những lỗi thiết kế phổ biến
+## 37. Common Design Mistakes
 
-| Anti-pattern | Vì sao sai | Thay thế |
+| Anti-Pattern | Why It Is Wrong | Replacement |
 | --- | --- | --- |
-| `sort(chunk.items)` rồi coi toàn Job ordered | Chunks có thể commit đảo | Ordered gate theo stream hoặc final merge |
-| Dùng timestamp nhận ở worker làm sequence | Network/scheduler reorder, clock skew | Source-issued business version |
-| Dùng `ChunkRequest.getSequence()` làm business event ID | Scope transport khác business | Stable `eventId`/stream version |
-| Dùng `AtomicLong` ở mỗi JVM làm global sequence | Không chia sẻ state, reset khi restart | Sequencing authority bền vững |
-| Cho output executor chạy song song sau resequencer | Release order khác commit order | Serial lane/per-stream cursor |
-| Chỉ bảo vệ `ItemProcessor` bằng `synchronized` | Không bảo vệ transaction commit | Ordered transaction boundary |
-| Không giới hạn message group | OOM/HOL blocking | Bounded memory + durable inbox |
-| Cứ timeout là skip gap | Bỏ event có thể phá causality | Replay/tombstone theo nghiệp vụ |
-| Cho seq=43 apply khi 42 ở DLQ | Có thể đảo tác động nghiệp vụ | Stream remains blocked + recovery |
-| `ON CONFLICT DO NOTHING` cho mọi seq trùng | Che payload conflict | Verify eventId/hash/version |
-| Cursor tăng trước khi output commit | Crash gây mất event | Same transaction cursor + output |
-| ACK broker trước khi inbox bền vững | Crash gây mất event | ACK after inbox commit theo protocol |
-| Trả `ChunkResponse` success khi chỉ staging inbox | Manager checkpoint sớm | Success after actual chunk completion |
-| Force-release semaphore khi worker timeout | Worker vẫn có thể commit | UNKNOWN state, reconciliation/idempotency |
-| Lưu toàn bộ pending events vào `ExecutionContext` | Metadata lớn và race/restart sai | Inbox bảng riêng, context chỉ giữ pointer |
-| Dùng một `HashMap` worker singleton cho mọi keys | Concurrency/Memory/tenant issues | Sharded/durable state theo stream |
-| Tăng worker khi đang hot-key | Row lock serialization vẫn bottleneck | Đo key skew và business sharding |
-| Coi outbox đảm bảo publish order | Publisher có thể gửi đảo | Ordered publisher/downstream cursor |
-| Chỉ test input 1,2,3 | Không lộ gap/duplicates/crash | Shuffle/failure injection |
-| Tin Job `COMPLETED` chứng minh order | Business effect có thể đã sai | Query ledger/cursor và side effects |
+| `sort(chunk.items)` and assuming the whole Job is ordered | Chunks can commit out of order | Per-stream ordered gate or final merge |
+| Using worker receive timestamp as sequence | Networks/schedulers reorder, clocks skew | Source-issued business version |
+| Using `ChunkRequest.getSequence()` as business event ID | Transport scope differs from business | Stable `eventId` / stream version |
+| Using per-JVM `AtomicLong` as global sequence | State is not shared; resets on restart | Durable sequencing authority |
+| Running parallel output executor after resequencer | Release order differs from commit order | Serial lane / per-stream cursor |
+| Guarding only `ItemProcessor` with `synchronized` | Does not protect transaction commits | Ordered transaction boundary |
+| Unbounded message groups | OOM / HOL blocking | Bounded memory + durable inbox |
+| Skipping gaps on every timeout | Dropping events breaks causality | Business-governed replay / tombstone |
+| Applying seq=43 while 42 sits in DLQ | Can invert business effects | Stream stays blocked + recovery |
+| `ON CONFLICT DO NOTHING` on every duplicate seq | Masks payload conflicts | Verify `eventId`/hash/version |
+| Advancing cursor before output commits | Crashes lose events | Same transaction for cursor + output |
+| ACKing broker before inbox durability | Crashes lose events | ACK after inbox commit per protocol |
+| Returning success `ChunkResponse` on inbox staging alone | Manager checkpoints prematurely | Success only after actual chunk completion |
+| Force-releasing semaphores on worker timeout | Worker might still commit | UNKNOWN state; reconciliation/idempotency |
+| Storing full pending buffers in `ExecutionContext` | Bloat metadata and break races/restarts | Separate inbox table; context holds pointers only |
+| Using a singleton worker `HashMap` for all keys | Concurrency/memory/tenant issues | Sharded/durable state per stream |
+| Adding workers during hot-key contention | Row-lock serialization remains the bottleneck | Measure key skew and business sharding |
+| Assuming an outbox guarantees publish order | Multi-threaded publishers can send out of order | Ordered publisher / downstream cursor |
+| Testing only `1,2,3` inputs | Hides gaps, duplicates, and crashes | Shuffling / fault injection |
+| Trusting `Job COMPLETED` proves ordering | Business effects may already be corrupt | Query ledgers/cursors and side effects |
 
-## 38. Runbook khi worker bị kẹt vì resequencing
+## 38. Runbook When Workers Stall Due to Resequencing
 
-1. **Xác nhận đúng scope**: global order hay `streamId`/partition per-key? Order contract do nguồn nào cấp?
-2. **Kiểm job metadata**: `JobInstanceId`, `JobExecutionId`, `StepExecutionId`, reader snapshot và phiên bản protocol.
-3. **Đọc durable cursor** cho stream bị kẹt: `last_applied_seq`, inbox pending sequences, newest receive time.
-4. **Tìm gap**: `expected=last+1` có trong inbox không? Producer đã phát chưa? Có tombstone hợp lệ không?
-5. **Xem broker/worker**: queue lag, DLQ, redelivery, prefetch, consumer concurrency, reply timeout.
-6. **Xác định lỗi infrastructure**: DB lock wait, transaction deadlock, pool pending, storage/WAL và worker restart.
-7. **Không sửa cursor thủ công** để “đẩy qua” gap; điều đó có thể làm mất event và sai số dư.
-8. **Tìm event thiếu từ source snapshot/outbox/log**, đưa lại bằng eventId/sequence **không đổi**.
-9. **Nếu event không thể phục hồi**, yêu cầu quyết định nghiệp vụ về poison/tombstone/compensation; audit quyết định.
-10. **Khôi phục drainer** và theo dõi cursor tăng theo 1, backlog/gap age giảm.
-11. **Đối soát business output**: inbox APPLIED ↔ cursor, balances/ledger, external outbox events, không double side effects.
-12. **Theo dõi lại khi scale**: giới hạn per-stream concurrency, active streams, queue window và serialization bottleneck.
-13. **Bổ sung test** đúng failure mode vừa gặp để ngăn tái diễn.
+1. **Confirm exact scope:** global order or `streamId`/partition per-key? Which source owns the ordering contract?
+2. **Check job metadata:** `JobInstanceId`, `JobExecutionId`, `StepExecutionId`, reader snapshot, and protocol version.
+3. **Read durable cursor** for the stalled stream: `last_applied_seq`, pending inbox sequences, newest receive timestamp.
+4. **Locate the gap:** is `expected=last+1` in the inbox? Did the producer emit it? Is there a valid tombstone?
+5. **Check broker/workers:** queue lag, DLQ, redeliveries, prefetch, consumer concurrency, reply timeouts.
+6. **Check infrastructure issues:** DB lock waits, transaction deadlocks, pool exhaustion, storage/WAL, and worker restarts.
+7. **Never manually edit the cursor** to “push past” a gap; doing so loses events and corrupts balances.
+8. **Recover the missing event from source snapshot/outbox/log**, re-injecting with the **unchanged** `eventId`/sequence.
+9. **If unrecoverable**, request an audited business decision for poison/tombstone/compensation.
+10. **Resume the drainer** and watch the cursor increment by 1 while backlog/gap age drops.
+11. **Reconcile business output:** inbox APPLIED ↔ cursor, balances/ledgers, external outbox events, zero duplicate side effects.
+12. **Monitor on scale-up:** bound per-stream concurrency, active streams, queue windows, and serialization bottlenecks.
+13. **Add a regression test** for the exact failure mode encountered.
 
-**Cảnh báo bảo mật:** Không log nguyên payload, private keys, access tokens hoặc toàn bộ `ExecutionContext`. Dùng allowlisted metadata, trace correlation được phân quyền và query read-only.
+**Security warning:** Never log raw payloads, private keys, access tokens, or entire `ExecutionContext`s. Use allowlisted metadata, authorized trace correlation, and read-only diagnostic queries.
 
-## 39. Checklist production cho worker resequencing
+## 39. Production Checklist for Worker Resequencing
 
-- [ ] Đã xác định rõ global, per-key hay final-output ordering.
-- [ ] Không dùng resequencer khi final sort/merge là đủ.
-- [ ] Sequence có authority đáng tin, có scope `streamId`/snapshot version.
-- [ ] Có stable `eventId` độc lập với JobExecutionId/ChunkRequest sequence.
-- [ ] Sequence là gapless hoặc có next-expected manifest/watermark contract.
-- [ ] Có validation duplicates, payload hash conflicts và late arrivals.
-- [ ] Có bounded per-stream buffer/window và giới hạn total active streams/bytes.
-- [ ] Có backpressure và chính sách overload không bỏ mất event.
-- [ ] Đã định nghĩa behavior cho gap timeout, poison message, DLQ, tombstone.
-- [ ] Message release order không bị nhầm với business commit order.
-- [ ] Nếu cần strict effects, có serial lane hoặc per-stream transaction cursor.
-- [ ] Durable inbox và cursor được lưu ở storage có khả năng restart.
-- [ ] Cursor chỉ tăng cùng transaction với business effect.
-- [ ] Thứ tự apply không bị phá bởi code path khác bỏ qua cursor.
-- [ ] Không gọi external side effect không idempotent bên trong cursor DB transaction.
-- [ ] Outbox và publisher/downstream ordered semantics được kiểm tra nếu cần.
-- [ ] Broker ACK reception và manager ChunkResponse business success được tách rõ.
-- [ ] Remote chunking worker không trả success chỉ vì đã nhận vào inbox.
-- [ ] Có idempotency cho lost reply, redelivery, retries và restart.
-- [ ] Context chỉ giữ checkpoint/snapshot/partition metadata, không giữ pending payload lớn.
-- [ ] Multi-threaded Step được kiểm reader/writer thread safety và commit order.
-- [ ] Local/remote partition plan ổn định theo JobInstance khi restart.
-- [ ] Spring Integration Resequencer/releaseStrategy/message store được cấu hình đúng nếu dùng.
-- [ ] Không dùng default in-memory store khi bắt buộc state phải survive crash.
-- [ ] Có metrics pending, gap age, duplicates, conflicts, applied cursor lag, lock waits.
-- [ ] Metrics có low-cardinality tags, không gắn từng eventId/streamId vào mọi series.
-- [ ] Có SQL reconciliation inbox/cursor/business state.
-- [ ] Có test arrival đảo, duplicate, gap, payload conflict và tombstone.
-- [ ] Có test crash trước/sau inbox commit, trước/sau business commit.
-- [ ] Có test hai worker JVM tranh cùng stream, reboot/restart, remote reply timeout.
-- [ ] Có runbook khôi phục gap bằng source snapshot mà không sửa cursor mù.
-- [ ] Chỉ coi Job hoàn tất khi business invariants và ordering evidence đều đạt.
+- [ ] Explicitly defined global, per-key, or final-output ordering.
+- [ ] Avoided a resequencer wherever a final sort/merge suffices.
+- [ ] Sequence has a trusted authority scoped by `streamId`/snapshot version.
+- [ ] Stable `eventId` exists independently of `JobExecutionId`/`ChunkRequest` sequences.
+- [ ] Sequences are gapless or governed by a next-expected manifest/watermark contract.
+- [ ] Validation catches duplicates, payload hash conflicts, and late arrivals.
+- [ ] Per-stream buffers/windows and total active streams/bytes are bounded.
+- [ ] Backpressure and overload policies exist without silently dropping events.
+- [ ] Behaviors defined for gap timeouts, poison messages, DLQs, and tombstones.
+- [ ] Message release order is never confused with business commit order.
+- [ ] When strict effects are needed, serial lanes or per-stream transactional cursors exist.
+- [ ] Durable inbox and cursors live in restart-capable storage.
+- [ ] Cursors advance strictly in the same transaction as business effects.
+- [ ] No alternate code path bypasses the cursor to mutate the same state.
+- [ ] Non-idempotent external side effects are never invoked inside the cursor DB transaction.
+- [ ] Outbox and publisher/downstream ordering semantics are verified if required.
+- [ ] Broker reception ACKs and manager `ChunkResponse` business successes are separated cleanly.
+- [ ] Remote chunking workers never return success merely for staging into an inbox.
+- [ ] Idempotency covers lost replies, redeliveries, retries, and restarts.
+- [ ] Contexts hold only checkpoint/snapshot/partition metadata, never large pending payloads.
+- [ ] Multi-threaded Steps are verified for reader/writer thread safety and commit order.
+- [ ] Local/remote partition plans stay stable per `JobInstance` across restarts.
+- [ ] Spring Integration `Resequencer`/`releaseStrategy`/`MessageGroupStore` are configured properly if used.
+- [ ] Default in-memory stores are not used when state must survive crashes.
+- [ ] Metrics track pending counts, gap age, duplicates, conflicts, cursor lag, and lock waits.
+- [ ] Metrics use low-cardinality tags rather than attaching `eventId`/`streamId` to every series.
+- [ ] SQL reconciliation covers inbox/cursor/business state.
+- [ ] Tests cover reordered arrivals, duplicates, gaps, payload conflicts, and tombstones.
+- [ ] Tests cover crashes before/after inbox commits and before/after business commits.
+- [ ] Tests cover two worker JVMs racing on the same stream, reboots/restarts, and remote reply timeouts.
+- [ ] Runbooks exist to recover gaps from source snapshots without blindly editing cursors.
+- [ ] Jobs are considered complete only when both business invariants and ordering evidence pass.
 
-## 40. Câu hỏi và bài tập tự kiểm tra
+## 40. Self-Check Questions and Exercises
 
-1. Phân biệt **arrival order**, **release order**, **processing order** và **commit order**.
-2. Nếu worker nhận 3,1,4,2, resequencer gapless bắt đầu từ 1 sẽ phát thứ tự nào?
-3. Vì sao phát message theo thứ tự 1,2,3 không tự bảo đảm DB commit theo 1,2,3?
-4. Phân biệt global ordering và per-key ordering; khi nào per-key tăng throughput?
-5. Nếu source seq là 10,20,30, có được dùng `nextExpected+1` không? Vì sao?
-6. Thứ tự theo timestamp của worker có thể sai khi nào?
-7. Vì sao `ChunkRequest.getSequence()` không phải business operation ID để dedupe qua restart?
-8. Resequencing khác sorting và aggregation ở điểm nào?
-9. Vì sao một `TreeMap` với `synchronized` vẫn không phải durable worker resequencer?
-10. Đo event #2 bị mất, #3..#100 đến đúng. Điều gì xảy ra với HOL và memory?
-11. Nêu ba metric giúp phát hiện gap kéo dài và backlog tăng.
-12. Tại sao release một gap khi timeout chưa chắc hợp lệ?
-13. Watermark cần bảo đảm gì mới có ý nghĩa để skip một sequence?
-14. Tombstone khác “tự bỏ qua seq” như thế nào?
-15. Mô tả invariant của `ordered_stream_cursor.last_applied_seq`.
-16. Vì sao phải `SELECT cursor FOR UPDATE` rồi apply `last+1`?
-17. Nếu business DML commit trước cursor update ở transaction khác, crash gây rủi ro gì?
-18. Nếu inbox insert commit nhưng broker ACK bị mất, kết quả mong muốn khi redelivery là gì?
-19. Nếu remote chunk worker chỉ lưu request vào inbox rồi trả `ChunkResponse` success, sai semantics ở đâu?
-20. Có thể dùng inbox + cursor ở hai DB khác nhau mà vẫn coi là một transaction không?
-21. Vì sao `ON CONFLICT DO NOTHING` phải đi kèm verify eventId/hash?
-22. Đối với tài khoản A và B, làm sao cho phép song song mà vẫn giữ per-account order?
-23. Nếu account A chiếm 90% traffic, tăng 100 workers có chắc tăng throughput không?
-24. Outbox có bảo đảm events được publish đúng thứ tự không? Nếu không, cần bổ sung gì?
-25. Remote partitioning có đảm bảo input sort chỉ nhờ `gridSize` không?
-26. Multi-threaded Step dùng `synchronized read()` có bảo đảm thứ tự chunk commit không?
-27. Khi Job restart trên worker JVM mới, cursor và inbox cần nằm ở đâu?
-28. Khi cursor=41 mà inbox có 43,44, những bước nào cần làm trước khi cho apply 43?
-29. Hãy thiết kế integration test hai workers cùng apply sequence 42; xác minh chỉ một business effect.
-30. Hãy thiết kế fault injection crash sau business commit trước reply và đối soát no duplicate.
-31. Khi nào nên dùng final `ORDER BY` thay vì online resequencing?
-32. Tại sao không nên lưu toàn bộ resequencing buffer trong StepExecutionContext?
-33. Đo throughput resequence release/s và business applied/s khác nhau thế nào?
-34. Nêu chính sách khi poison message mắc ở số 42 và downstream đang chờ 43+.
-35. Hãy xây dashboard hiển thị pending, gap age, applied/s, lock wait và replay rate.
+1. Distinguish **arrival order**, **release order**, **processing order**, and **commit order**.
+2. If a worker receives `3,1,4,2`, in what order will a gapless resequencer starting at 1 emit them?
+3. Why does releasing messages in order `1,2,3` not guarantee DB commits happen as `1,2,3`?
+4. Compare global ordering vs. per-key ordering; when does per-key increase throughput?
+5. If source sequences are `10,20,30`, can you use `nextExpected+1`? Why or why not?
+6. When can worker-assigned timestamps be wrong as a sequence?
+7. Why is `ChunkRequest.getSequence()` not a business operation ID for deduplication across restarts?
+8. How does resequencing differ from sorting and aggregation?
+9. Why is a `TreeMap` with `synchronized` still not a durable worker resequencer?
+10. Suppose event #2 is lost while `#3..#100` arrive properly. What happens to HOL blocking and memory?
+11. Name three metrics that reveal prolonged gaps and growing backlogs.
+12. Why isn't releasing across a gap on timeout necessarily valid?
+13. What must a watermark guarantee to be meaningful for skipping a sequence?
+14. How does a tombstone differ from “arbitrarily skipping a seq”?
+15. Describe the invariant of `ordered_stream_cursor.last_applied_seq`.
+16. Why must you `SELECT cursor FOR UPDATE` before applying `last+1`?
+17. If business DML commits before updating the cursor in another transaction, what risk does a crash create?
+18. If an inbox insert commits yet the broker ACK is lost, what is the expected outcome on redelivery?
+19. If a remote chunk worker stores a request in an inbox and immediately returns a success `ChunkResponse`, where do semantics break?
+20. Can inbox and cursor live in two separate DBs and still be treated as one transaction?
+21. Why must `ON CONFLICT DO NOTHING` be paired with `eventId`/hash verification?
+22. For accounts A and B, how do you allow parallelism while keeping per-account order?
+23. If account A represents 90% of traffic, will adding 100 workers necessarily boost throughput?
+24. Does an outbox guarantee events publish in order? If not, what else is needed?
+25. Does remote partitioning guarantee sorted input solely via `gridSize`?
+26. Does a multi-threaded Step using `synchronized read()` guarantee chunk commit order?
+27. When a Job restarts on a new worker JVM, where must cursors and inboxes reside?
+28. When `cursor=41` and inbox holds `43,44`, what steps are needed before `43` may apply?
+29. Design an integration test where two workers concurrently try applying sequence 42; verify only one business effect occurs.
+30. Design a fault-injection test crashing post-commit before reply and reconcile zero duplicates.
+31. When should you use a final `ORDER BY` instead of online resequencing?
+32. Why should you never store an entire resequencing buffer inside `StepExecutionContext`?
+33. How does measuring resequencer release/s differ from business applied/s?
+34. Describe a policy when a poison message gets stuck at 42 while downstream waits on 43+.
+35. Design a dashboard showing pending counts, gap age, applied/s, lock waits, and replay rates.
 
-## 41. Tài liệu tham khảo và ghi chú phiên bản
+## 41. References and Version Notes
 
-Bài dùng mô hình Spring Batch **5.x** để giải thích multi-threaded Step, remote partitioning và remote chunking, kết hợp khái niệm Spring Integration resequencer. Những ví dụ `OrderedEvent`, `InMemoryResequencer` và `OrderedApplyService` là **component minh họa của ứng dụng**, không phải API có sẵn của Spring Batch.
+This lesson uses Spring Batch **5.x** models to explain multi-threaded Steps, remote partitioning, and remote chunking, combined with Spring Integration resequencer concepts. `OrderedEvent`, `InMemoryResequencer`, and `OrderedApplyService` are **illustrative application components**, not built-in Spring Batch APIs.
 
-Nguồn chính thức nên đối chiếu khi triển khai:
+Official sources to consult during implementation:
 
 - [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html)
 - [Spring Integration — Resequencer](https://docs.spring.io/spring-integration/reference/resequencer.html)
-- [Spring Integration — Aggregator, ReleaseStrategy và MessageGroupStore](https://docs.spring.io/spring-integration/reference/aggregator.html)
+- [Spring Integration — Aggregator, ReleaseStrategy, and MessageGroupStore](https://docs.spring.io/spring-integration/reference/aggregator.html)
 - [Spring Batch — ChunkRequest API](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/integration/chunk/ChunkRequest.html)
 
-**Lưu ý khác biệt phiên bản:** Spring Batch 6.x có thay đổi về các mô hình mở rộng và API cấu hình; đừng sao chép một snippet 6.x vào project 5.x mà không xem migration guide. Cần pin dependency versions và kiểm integration với broker/DB thực tế.
+**Version difference note:** Spring Batch 6.x introduces changes to scaling models and configuration APIs; never copy a 6.x snippet into a 5.x project without checking migration guides. Pin dependency versions and test integrations against your real broker/DB.
 
-## Kết luận
+## Conclusion
 
-**Resequencing ở worker chỉ có giá trị khi thứ tự cần bảo vệ đã được định nghĩa chính xác và có sequence đáng tin cậy.** Với workload độc lập, có thể không cần resequencing; với yêu cầu per-key, ưu tiên stable routing và ordered lanes; với arrival không theo thứ tự, dùng bounded buffer hoặc **durable inbox + transactional cursor**. Chỉ sort message trước writer mà không kiểm soát **commit order** có thể tạo cảm giác đúng giả.
+**Worker-side resequencing is valuable only when the order to protect is precisely defined and backed by trustworthy sequences.** For independent workloads, resequencing may be unnecessary; for per-key requirements, favor stable routing and ordered lanes; for out-of-order arrivals, use bounded buffers or **a durable inbox + transactional cursor**. Sorting messages ahead of a writer without controlling **commit order** creates only an illusion of correctness.
 
-Khi mở rộng Spring Batch bằng multi-threaded steps, partitioning hoặc remote chunking, hãy tách **transport order** khỏi **business event order**, giữ state replay/idempotency bền vững, xử lý gaps và timeout có policy, đo head-of-line/backpressure, và kiểm thử crash/restart cùng business reconciliation. Một pipeline thực sự an toàn phải vừa đạt throughput mục tiêu, vừa chứng minh **không bỏ sót, không xử lý trùng và không áp dụng hiệu ứng nghiệp vụ sai thứ tự**.
+When scaling Spring Batch with multi-threaded steps, partitioning, or remote chunking, separate **transport order** from **business event order**, keep replay/idempotency state durable, handle gaps and timeouts by policy, measure head-of-line blocking and backpressure, and verify crashes/restarts alongside business reconciliation. A genuinely safe pipeline achieves target throughput while proving **zero omissions, zero duplicates, and zero out-of-order business effects**.

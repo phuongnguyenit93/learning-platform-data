@@ -1,172 +1,172 @@
-# Đổi kho vector bằng kiểm thử hợp đồng và kế hoạch chuyển dữ liệu
+# Switching Vector Stores with Contract Testing and a Data Migration Plan
 
-Khi hệ thống Spring AI phát triển, nhóm vận hành có thể cần chuyển vector store sang một backend khác để đáp ứng quy mô, chi phí, độ trễ, khả năng lọc metadata, tính sẵn sàng hoặc yêu cầu triển khai. Việc thay một bean VectorStore trong cấu hình thường không đủ. Hai backend có thể khác nhau về cách lưu ID, upsert, xóa, filter, metric, score, consistency, batch limit và hành vi khi lỗi.
+As a Spring AI system grows, operations teams may need to migrate the vector store to a different backend to meet requirements for scale, cost, latency, metadata filtering capabilities, availability, or deployment constraints. Simply swapping a `VectorStore` bean in configuration is rarely enough. Two backends can differ in how they handle IDs, upserts, deletions, filters, metrics, scores, consistency, batch limits, and error behavior.
 
-Kiểm thử hợp đồng (contract testing) định nghĩa những hành vi bắt buộc của kho vector, rồi chạy cùng một bộ kiểm thử trên backend nguồn và backend đích. Kế hoạch chuyển dữ liệu (data migration plan) bảo đảm mọi document/chunk hợp lệ được chuyển sang đích, đồng bộ thay đổi phát sinh trong lúc chuyển và có thể quay lại khi cutover gặp lỗi.
+Contract testing defines the mandatory behaviors of the vector store and runs the same test suite against both the source and target backends. A data migration plan ensures every valid document/chunk is copied to the target, concurrent changes occurring during migration stay synchronized, and you can roll back if cutover fails.
 
-Bài này tập trung vào việc thay backend vector store trong khi giữ nguyên embedding generation. Nếu đồng thời đổi embedding model, dimension hoặc preprocessing, đó là một migration embedding generation riêng và phải phối hợp hai kế hoạch.
+This article focuses on switching the vector store backend while keeping embedding generation unchanged. If you are also changing the embedding model, dimensions, or preprocessing, that constitutes a separate embedding-generation migration and both plans must be coordinated.
 
-## 1. Phân biệt đổi vector store và đổi embedding model
+## 1. Distinguishing vector store changes from embedding model changes
 
-Một pipeline retrieval có ít nhất ba thành phần:
+A retrieval pipeline has at least three layers:
 
-1. **Embedding contract:** model, revision, dimension, preprocessing, normalization và metric.
-2. **Storage contract:** cách ghi, định danh, lưu metadata, filter, xóa và truy vấn vector.
-3. **Application contract:** hành vi mà nghiệp vụ nhìn thấy, như top K, tenant isolation, thứ tự kết quả và latency.
+1. **Embedding contract:** model, revision, dimensions, preprocessing, normalization, and metric.
+2. **Storage contract:** how vectors are written, identified, stored with metadata, filtered, deleted, and queried.
+3. **Application contract:** behavior visible to the business, such as `topK`, tenant isolation, result ordering, and latency.
 
-Khi chỉ đổi vector store, mục tiêu thường là giữ nguyên embedding contract và thay storage backend. Nếu hai backend hỗ trợ cùng dimension, metric và định dạng vector, có thể chuyển vector hiện có mà không gọi lại embedding model. Cách này giảm chi phí và thời gian.
+When changing only the vector store, the goal is usually to preserve the embedding contract and swap the storage backend. If both backends support the same dimensions, metric, and vector format, existing vectors can be migrated without calling the embedding model again. This saves cost and time.
 
-Tuy nhiên, không phải lúc nào cũng có thể sao chép vector trực tiếp:
+However, direct vector copying is not always possible:
 
-- Backend đích không hỗ trợ dimension hiện tại hoặc giới hạn dimension khác.
-- Backend đích chỉ hỗ trợ một số metric/index type.
-- Schema metadata không biểu diễn được kiểu dữ liệu hoặc cấu trúc hiện tại.
-- ID, namespace, collection hoặc partition key cần ánh xạ lại.
-- Vector encoding hoặc normalization khác yêu cầu chuyển đổi.
-- Chính sách bảo mật hoặc retention yêu cầu làm sạch dữ liệu trước khi ghi đích.
+- The target backend does not support current dimensions or has different dimension limits.
+- The target backend only supports certain metrics/index types.
+- The metadata schema cannot represent existing data types or structures.
+- IDs, namespaces, collections, or partition keys need remapping.
+- Different vector encodings or normalization require transformation.
+- Security or retention policies require data sanitization before writing to the target.
 
-Nếu cần gọi model mới, đổi dimension, thay chunking hoặc thay preprocessing, phải tạo embedding generation mới. Không trộn hai loại thay đổi vào một lần cutover mà không có manifest và validation riêng.
+If you need to invoke a new model, change dimensions, or alter chunking or preprocessing, create a new embedding generation. Never mix both kinds of changes into a single cutover without dedicated manifests and validation.
 
-## 2. Vì sao cần kiểm thử hợp đồng?
+## 2. Why is contract testing needed?
 
-VectorStore trong Spring AI cung cấp abstraction chung để thêm document và tìm kiếm tương đồng. Abstraction giúp ứng dụng giảm phụ thuộc vào API của từng provider, nhưng không thể tự làm cho mọi backend có semantics hoàn toàn giống nhau.
+`VectorStore` in Spring AI provides a common abstraction for adding documents and performing similarity searches. The abstraction reduces coupling to each provider's API, yet it cannot make every backend exhibit identical semantics.
 
-Ví dụ cùng một thao tác:
+For example, for the exact same operation:
 
-- Backend A có thể upsert khi ID đã tồn tại.
-- Backend B có thể tạo bản ghi mới hoặc từ chối ID trùng.
-- Backend C có thể xóa bất đồng bộ và vẫn trả kết quả cũ trong một khoảng thời gian.
-- Một backend có thể áp dụng filter trước ANN; backend khác có thể lọc sau khi lấy candidate.
-- Hai backend có thể trả score theo quy ước khác nhau dù cùng dùng cosine distance.
+- Backend A may upsert when an ID already exists.
+- Backend B may insert a duplicate record or reject duplicate IDs.
+- Backend C may delete asynchronously and continue returning stale results for a period.
+- One backend may apply filters before ANN search; another may filter after fetching candidates.
+- Two backends may return scores using different conventions even when both use cosine distance.
 
-Nếu chỉ kiểm tra ứng dụng khởi động và một query trả về kết quả, các khác biệt này dễ lọt qua. Contract test biến kỳ vọng thành kiểm thử lặp lại được.
+If you only verify that the application starts and a single query returns results, these differences easily slip through. Contract tests turn expectations into repeatable verification.
 
-### 2.1. Các lớp hợp đồng
+### 2.1. Contract categories
 
-| Hợp đồng | Điều cần xác định |
+| Contract | What to specify |
 |---|---|
-| Write | Add, upsert, duplicate ID, batch size, metadata |
-| Read | topK, filter, similarity threshold, thứ tự và score |
-| Delete | Xóa theo ID, document, tenant; thời điểm có hiệu lực |
-| Identity | ID ổn định, namespace/collection và mapping |
-| Vector | Dimension, metric, normalization và precision |
-| Filter | Kiểu metadata, toán tử, null, nested field và ACL |
+| Write | Add, upsert, duplicate IDs, batch size, metadata |
+| Read | topK, filters, similarity threshold, ordering, and scores |
+| Delete | Delete by ID, document, tenant; time to visibility |
+| Identity | Stable IDs, namespaces/collections, and mappings |
+| Vector | Dimensions, metric, normalization, and precision |
+| Filter | Metadata types, operators, null, nested fields, and ACLs |
 | Consistency | Read-after-write, eventual consistency, visibility delay |
-| Failure | Timeout, rate limit, retry, partial batch và lỗi không retry |
-| Scale | Throughput, concurrency, payload limit, index build |
-| Security | Tenant isolation, authentication, authorization và encryption |
+| Failure | Timeouts, rate limits, retries, partial batches, and non-retryable errors |
+| Scale | Throughput, concurrency, payload limits, index builds |
+| Security | Tenant isolation, authentication, authorization, and encryption |
 
-Contract nên mô tả hành vi ứng dụng cần, không chỉ liệt kê API provider có. Ví dụ “xóa document phải khiến query của tenant đó không còn trả chunk đã xóa sau thời hạn visibility tối đa” là một yêu cầu có thể kiểm tra; “backend hỗ trợ delete API” chưa đủ.
+Contracts should describe the behavior required by the application, not just list provider APIs. For example, "deleting a document must prevent subsequent queries from that tenant from returning deleted chunks after the maximum visibility window" is a testable requirement; "backend supports delete API" is not enough.
 
-## 3. Xác định contract chuẩn cho ứng dụng
+## 3. Defining a canonical contract for the application
 
-Trước khi chọn backend đích, viết ra một contract trung lập với provider. Đây là chuẩn mà adapter nguồn và adapter đích đều phải đáp ứng.
+Before choosing a target backend, write down a provider-neutral contract. This is the baseline that both the source adapter and target adapter must satisfy.
 
-### 3.1. Hợp đồng ghi dữ liệu
+### 3.1. Write contract
 
-Xác định:
+Define:
 
-- Mỗi chunk có ID ổn định qua retry và re-ingestion.
-- Add cùng ID được xem là upsert, no-op hay lỗi.
-- Khi content thay đổi, vector và metadata cũ được thay thế theo quy tắc nào.
-- Một batch có thể chứa tối đa bao nhiêu document/vector.
-- Batch có tính nguyên tử hay có thể thành công một phần.
-- Lỗi một item có làm hỏng cả batch không.
-- Metadata có được merge hay replace hoàn toàn khi upsert.
+- Each chunk has a stable ID across retries and re-ingestion.
+- Whether `add` with an existing ID behaves as upsert, no-op, or error.
+- When content changes, by what rules old vectors and metadata are replaced.
+- Maximum number of documents/vectors a single batch can hold.
+- Whether batches are atomic or can partially succeed.
+- Whether one failing item fails the entire batch.
+- Whether metadata is merged or fully replaced on upsert.
 
-Không giả định VectorStore.add() luôn có semantics upsert giống nhau trên mọi adapter. Nếu nghiệp vụ yêu cầu upsert, cần kiểm thử hành vi của adapter cụ thể hoặc xây lớp ghi có bảo đảm idempotency.
+Never assume `VectorStore.add()` carries identical upsert semantics across all adapters. If business logic requires upsert, test the specific adapter's behavior or build a write layer that guarantees idempotency.
 
-### 3.2. Hợp đồng tìm kiếm
+### 3.2. Search contract
 
-Xác định:
+Define:
 
-- Query text được embed bằng model nào.
-- Metric và normalization nào được dùng.
-- topK là giới hạn tối đa hay cam kết số kết quả.
-- similarityThreshold có cùng semantics giữa các adapter không.
-- Filter được thực thi ở database/vector engine hay ở ứng dụng.
-- Kết quả có được sắp theo độ tương đồng hay không.
-- Cách xử lý tie tại ranh giới K.
-- Khi corpus nhỏ hơn K hoặc không có kết quả phù hợp thì trả gì.
+- Which model embeds query text.
+- Which metric and normalization are used.
+- Whether `topK` is an upper bound or a guaranteed result count.
+- Whether `similarityThreshold` shares identical semantics across adapters.
+- Whether filters execute inside the database/vector engine or in the application.
+- Whether results are sorted by similarity.
+- How ties at boundary `K` are handled.
+- What is returned when the corpus is smaller than `K` or nothing matches.
 
-Không so sánh trực tiếp raw score giữa hai provider nếu chưa xác minh quy ước. Có backend trả similarity, backend trả distance hoặc biến đổi score về thang đo riêng. Với đánh giá migration, ưu tiên so sánh ID/rank và relevance labels; nếu score quan trọng với ứng dụng, phải hiệu chỉnh và kiểm thử riêng.
+Do not compare raw scores directly between two providers without verifying conventions. One backend may return similarity while another returns distance or rescales scores to its own range. For migration evaluation, prioritize comparing IDs/ranks and relevance labels; if raw scores matter to the application, calibrate and test them separately.
 
-### 3.3. Hợp đồng filter và metadata
+### 3.3. Filter and metadata contract
 
-Liệt kê metadata key được phép và kiểu dữ liệu:
+List allowed metadata keys and data types:
 
-| Key | Kiểu | Ý nghĩa |
+| Key | Type | Meaning |
 |---|---|---|
-| tenantId | string | Phạm vi tenant |
-| documentType | string | Loại tài liệu |
-| status | string | Trạng thái hiệu lực |
-| createdAt | timestamp/string chuẩn hóa | Thời điểm tạo |
-| sourceId | string | ID nguồn nội bộ |
-| classification | string | Nhãn phân loại |
+| tenantId | string | Tenant scope |
+| documentType | string | Document type |
+| status | string | Effective status |
+| createdAt | normalized timestamp/string | Creation timestamp |
+| sourceId | string | Internal source ID |
+| classification | string | Classification label |
 
-Với mỗi key, xác định:
+For each key, specify:
 
-- Có bắt buộc hay không.
-- Có thể null hay không.
-- Có được dùng trong filter không.
-- Có cần index metadata không.
-- Có cần partition/namespace riêng không.
-- Giá trị được chuẩn hóa theo timezone, case và format nào.
+- Whether it is mandatory.
+- Whether it is nullable.
+- Whether it may be used in filters.
+- Whether a metadata index is required.
+- Whether a separate partition/namespace is required.
+- How values are normalized for timezone, casing, and format.
 
-Filter expression trong Spring AI có thể được adapter chuyển đổi sang DSL riêng. Không giả định mọi toán tử hoặc nested field đều được hỗ trợ giống nhau. Tạo bộ filter contract cho equality, conjunction, disjunction, range và trường hợp thiếu metadata theo đúng phạm vi ứng dụng thực sự sử dụng.
+Spring AI filter expressions may be translated by adapters into native DSLs. Never assume all operators or nested fields are supported equally. Build a filter contract suite covering equality, conjunction, disjunction, ranges, and missing metadata matching what your application actually uses.
 
-### 3.4. Hợp đồng xóa và retention
+### 3.4. Deletion and retention contract
 
-Xác định xóa theo:
+Specify deletion by:
 
 - Chunk ID.
 - Document ID.
-- Tenant hoặc namespace.
-- Trạng thái tombstone.
-- Yêu cầu privacy/deletion.
+- Tenant or namespace.
+- Tombstone status.
+- Privacy/deletion requirements.
 
-Phải biết delete có đồng bộ hay eventual. Nếu backend cần thời gian để xóa khỏi index, quy định visibility SLA và kiểm tra bằng query sau khi xóa. Khi xóa document, phải xử lý mọi chunk, cache, replica và generation đang được giữ trong migration window.
+Know whether deletes are synchronous or eventual. If the backend takes time to purge from the index, define a visibility SLA and verify with post-delete queries. When deleting a document, handle all chunks, caches, replicas, and active generations retained during the migration window.
 
-## 4. Lập inventory trước khi chuyển
+## 4. Building an inventory before migrating
 
-Không bắt đầu copy dữ liệu khi chưa biết corpus có gì và dữ liệu được tổ chức ra sao.
+Never start copying data without knowing what is in the corpus and how it is structured.
 
-### 4.1. Inventory dữ liệu
+### 4.1. Data inventory
 
-Thu thập:
+Gather:
 
-- Số collection/index/namespace.
-- Tổng document và chunk.
-- Số vector, dimension và metric.
-- Số tenant và phân bố vector theo tenant.
-- Kích thước metadata và các key đang dùng.
-- Số vector null/invalid nếu backend cho phép.
-- Tỷ lệ document thiếu metadata bắt buộc.
-- Số document bị xóa hoặc tombstone.
-- Tần suất cập nhật và xóa.
-- Kích thước index, storage và tốc độ tăng trưởng.
+- Number of collections/indexes/namespaces.
+- Total documents and chunks.
+- Vector counts, dimensions, and metrics.
+- Tenant counts and vector distribution per tenant.
+- Metadata sizes and active keys.
+- Null/invalid vector counts if allowed by the backend.
+- Rate of documents missing mandatory metadata.
+- Deleted or tombstoned document counts.
+- Update and deletion frequency.
+- Index sizes, storage footprint, and growth rate.
 
-Đối chiếu số liệu ở nhiều tầng: nguồn tài liệu, bảng chunk, vector store và số bản ghi có thể truy vấn. Chỉ so sánh row count có thể bỏ sót trường hợp một document có nhiều chunk hoặc một backend lưu nhiều record cho cùng logical ID.
+Reconcile counts across layers: document sources, chunk tables, the vector store, and queryable records. Comparing row counts alone can miss cases where one document spans multiple chunks or a backend stores multiple records per logical ID.
 
-### 4.2. Inventory hành vi đang được ứng dụng sử dụng
+### 4.2. Inventory of behaviors used by the application
 
-Ghi nhận các luồng thực tế:
+Document live flows:
 
-- Ingestion batch và cập nhật đơn lẻ.
-- Similarity search theo query text.
-- Search có metadata filter.
-- Search theo tenant/ACL.
-- Delete/re-ingest.
-- Job re-index và retry.
-- Luồng debug/admin hoặc export.
+- Batch ingestion and single-item updates.
+- Similarity search by query text.
+- Search with metadata filters.
+- Tenant/ACL-scoped search.
+- Delete/re-ingest flows.
+- Re-index jobs and retries.
+- Debug/admin or export flows.
 
-Không chỉ dựa vào API mà code gọi trực tiếp. Hãy ghi nhận filter expression, topK, threshold, metadata keys và các assumptions mà service đang dựa vào.
+Do not rely solely on which APIs the code calls directly. Record the filter expressions, `topK`, thresholds, metadata keys, and assumptions services depend on.
 
-### 4.3. Tạo migration manifest
+### 4.3. Creating a migration manifest
 
-Một manifest giúp ghi lại mapping và trạng thái:
+A manifest records mappings and state:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | migration_id | vectorstore-move-2026-11 |
 | source_backend | pgvector-v1 |
@@ -180,97 +180,97 @@ Một manifest giúp ghi lại mapping và trạng thái:
 | status | BACKFILLING |
 | started_at | timestamp |
 
-Không lưu API key, password hoặc connection string có credential trong manifest. Quản lý secret qua secret manager và tham chiếu bằng tên cấu hình an toàn.
+Never store API keys, passwords, or connection strings containing credentials in the manifest. Manage secrets via a secret manager and reference them using safe configuration names.
 
-## 5. Đánh giá tương thích giữa source và target
+## 5. Evaluating compatibility between source and target
 
-Trước khi viết migration worker, lập bảng mapping:
+Before writing a migration worker, build a mapping table:
 
-| Thành phần | Source | Target | Cần xử lý |
+| Component | Source | Target | Action required |
 |---|---|---|---|
-| Dimension | 1536 | 1536 | Giữ nguyên, kiểm tra giới hạn |
-| Metric | Cosine | Cosine | Xác minh operator/score semantics |
-| Logical ID | UUID | String ID | Chuyển đổi có thể đảo ngược |
-| Namespace | Schema/table | Collection | Mapping tenant/corpus |
-| Metadata | JSONB | Typed fields | Chuẩn hóa kiểu và null |
-| Filter | SQL expression | Provider DSL | Contract test từng toán tử |
-| Delete | SQL delete | API delete | Đo visibility delay |
+| Dimension | 1536 | 1536 | Keep identical, check limits |
+| Metric | Cosine | Cosine | Verify operator/score semantics |
+| Logical ID | UUID | String ID | Reversible conversion |
+| Namespace | Schema/table | Collection | Tenant/corpus mapping |
+| Metadata | JSONB | Typed fields | Normalize types and nulls |
+| Filter | SQL expression | Provider DSL | Contract test each operator |
+| Delete | SQL delete | API delete | Measure visibility delay |
 | Consistency | Transactional | Eventual | Retry/reconciliation |
-| Batch | JDBC batch | API batch limit | Chunk batch theo giới hạn |
+| Batch | JDBC batch | API batch limit | Chunk batches within limits |
 
-### 5.1. Dimension và metric
+### 5.1. Dimensions and metrics
 
-Target phải hỗ trợ dimension hiện tại. Nếu backend đích có giới hạn thấp hơn, không thể cắt vector tùy tiện rồi coi đó là migration storage. Cắt dimension là thay đổi embedding representation và cần đánh giá/re-embed theo contract của model.
+The target must support current dimensions. If the target backend has a lower limit, you cannot arbitrarily truncate vectors and call it a storage migration. Truncating dimensions alters the embedding representation and requires model-contract evaluation or re-embedding.
 
-Metric cần giữ đúng semantics. Ví dụ cosine distance, L2 distance và inner product tạo thứ tự láng giềng khác nhau trong nhiều trường hợp. Cấu hình index/operator class ở target phải khớp metric mong muốn.
+Metrics must retain identical semantics. For instance, cosine distance, L2 distance, and inner product yield different neighbor rankings in many cases. Index/operator class configuration on the target must match the intended metric.
 
 ### 5.2. Metadata mapping
 
-Các khác biệt phổ biến:
+Common differences include:
 
-- JSONB source sang typed fields ở target.
-- Timestamp source có timezone sang string hoặc epoch.
-- Number source sang string do target không giữ kiểu.
-- Nested metadata bị flatten.
-- Null, missing và empty string có semantics khác nhau.
-- Một số key bị reserved hoặc không được phép dùng làm filter.
+- Source JSONB to typed fields on target.
+- Timezone-aware timestamps on source to strings or epochs.
+- Source numbers converted to strings if target lacks numeric types.
+- Flattened nested metadata.
+- Different semantics for null, missing, and empty string values.
+- Reserved keys or keys disallowed from filtering.
 
-Tạo mapping version và kiểm thử round-trip trên tập dữ liệu mẫu. Không âm thầm chuyển mọi metadata thành string nếu ứng dụng cần so sánh số hoặc thời gian.
+Create a versioned mapping and test round-trips on representative sample data. Do not silently cast all metadata to strings if the application needs numeric or temporal comparisons.
 
-### 5.3. ID và namespace
+### 5.3. IDs and namespaces
 
-Logical document/chunk ID nên được giữ ổn định. Nếu target yêu cầu ID khác định dạng:
+Logical document/chunk IDs should stay stable. If the target requires a different ID format:
 
-- Tạo mapping source ID → target ID.
-- Giữ mapping bền vững và có unique constraint.
-- Đảm bảo retry không tạo duplicate.
-- Xác định cách xóa đúng record ở target.
-- Không nhúng tenant/email/secret vào ID nếu không cần.
+- Maintain a source ID → target ID mapping.
+- Keep the mapping durable with a unique constraint.
+- Ensure retries do not create duplicates.
+- Define how to delete exact records on the target.
+- Avoid embedding tenant/email/secrets inside IDs unnecessarily.
 
-Namespace/collection phải phản ánh đúng ranh giới dữ liệu. Nếu source dùng schema/tenant column còn target dùng collection, phải kiểm thử rằng truy vấn không thể vượt tenant boundary.
+Namespaces/collections must accurately reflect data boundaries. If the source uses schemas or tenant columns while the target uses collections, test thoroughly to confirm queries cannot cross tenant boundaries.
 
-## 6. Thiết kế contract test dùng chung
+## 6. Designing shared contract tests
 
-Một bộ contract test nên chạy được trên cả adapter nguồn và adapter đích. Mỗi backend cung cấp fixture riêng, còn các assertion về hành vi giữ nguyên.
+One contract test suite should run against both the source adapter and target adapter. Each backend supplies its own fixture while behavioral assertions remain identical.
 
-### 6.1. Tạo dữ liệu kiểm thử xác định
+### 6.1. Creating deterministic test data
 
-Dùng tập document tổng hợp có nội dung và metadata dễ phân biệt:
+Use a synthetic set of documents with clearly distinguishable content and metadata:
 
-| ID | Nội dung | tenantId | documentType |
+| ID | Content | tenantId | documentType |
 |---|---|---|---|
-| doc-a-1 | Hướng dẫn vận hành PostgreSQL | tenant-a | runbook |
-| doc-a-2 | Cách xử lý lỗi connection pool | tenant-a | incident |
-| doc-b-1 | Quy trình triển khai ứng dụng | tenant-b | runbook |
+| doc-a-1 | PostgreSQL operations guide | tenant-a | runbook |
+| doc-a-2 | How to troubleshoot connection pool errors | tenant-a | incident |
+| doc-b-1 | Application deployment procedure | tenant-b | runbook |
 
-Dữ liệu test nên:
+Test data should:
 
-- Không chứa PII hoặc secret thật.
-- Có ID cố định để kiểm tra delete/upsert.
-- Có metadata đủ để test filter.
-- Có nội dung khác nhau rõ ràng để kiểm tra retrieval.
-- Được tạo mới cho mỗi test hoặc có namespace riêng.
+- Contain no real PII or secrets.
+- Have fixed IDs for verifying delete/upsert.
+- Include metadata sufficient for filter testing.
+- Have clearly distinct text for verifying retrieval.
+- Be freshly created per test or isolated in its own namespace.
 
-### 6.2. Những test bắt buộc
+### 6.2. Mandatory tests
 
-| Test | Hành vi cần xác minh |
+| Test | Behavior to verify |
 |---|---|
-| Add and search | Document vừa thêm có thể tìm thấy |
-| TopK | Số kết quả không vượt quá K và thứ tự phù hợp |
-| Metadata filter | Query chỉ trả document thỏa filter |
-| Tenant isolation | Query tenant A không trả document tenant B |
-| Delete | Document đã xóa không còn xuất hiện sau visibility SLA |
-| Upsert | Cùng logical ID không tạo duplicate ngoài ý muốn |
-| Metadata update | Giá trị mới được thay thế/merge theo contract |
-| Empty corpus | Search trả kết quả rỗng ổn định |
-| Small corpus | K lớn hơn số record vẫn xử lý đúng |
-| Batch | Batch lớn được chia theo giới hạn backend |
-| Retry | Retry không tạo bản ghi trùng |
-| Dimension validation | Vector sai dimension bị từ chối trước khi ghi |
+| Add and search | Newly added Document can be retrieved |
+| TopK | Result count never exceeds K and ordering is appropriate |
+| Metadata filter | Query returns only Documents matching filter |
+| Tenant isolation | Query for tenant A never returns tenant B Documents |
+| Delete | Deleted Documents stop appearing after visibility SLA |
+| Upsert | Same logical ID creates no unintended duplicates |
+| Metadata update | New values replace/merge per contract |
+| Empty corpus | Search reliably returns empty results |
+| Small corpus | K larger than record count still works cleanly |
+| Batch | Large batches split within backend limits |
+| Retry | Retries create no duplicate records |
+| Dimension validation | Wrong-dimension vectors are rejected before write |
 
-### 6.3. Ví dụ bộ contract test với Spring AI
+### 6.3. Example contract test suite with Spring AI
 
-Đoạn mã sau minh họa cách tái sử dụng cùng test suite cho nhiều bean VectorStore. Fixture và filter expression cần điều chỉnh theo adapter và phiên bản Spring AI đang pin.
+The following code illustrates reusing the same test suite across multiple `VectorStore` beans. Fixtures and filter expressions should be adapted to your adapters and pinned Spring AI version.
 
 ~~~java
 import java.util.List;
@@ -347,185 +347,185 @@ abstract class VectorStoreContractTest {
 }
 ~~~
 
-Test class cụ thể cho source và target kế thừa contract suite, cung cấp VectorStore, filter expression và hàm chờ visibility. Không dùng Thread.sleep() cố định nếu backend có thể cung cấp polling hoặc consistency barrier. Nếu API backend là eventual consistency, polling cần timeout hữu hạn và báo lỗi rõ ràng.
+Concrete test classes for source and target extend the contract suite, supplying their `VectorStore`, filter expressions, and visibility wait hooks. Avoid fixed `Thread.sleep()` if the backend provides polling or a consistency barrier. If the backend API is eventually consistent, polling must have a finite timeout and fail clearly.
 
-Mỗi test phải dọn dữ liệu sau khi chạy, kể cả khi assertion thất bại. Có thể dùng collection/namespace riêng cho test để tránh ảnh hưởng dữ liệu khác.
+Every test must clean up its data after execution, even when assertions fail. Use a dedicated test collection/namespace to avoid interfering with other data.
 
-### 6.4. Contract test cho upsert
+### 6.4. Contract tests for upsert
 
-Upsert cần được định nghĩa theo nghiệp vụ:
+Upsert must be defined in business terms:
 
-1. Ghi document có ID cố định và nội dung phiên bản A.
-2. Ghi lại cùng ID với nội dung phiên bản B.
-3. Chờ target đạt visibility.
-4. Kiểm tra chỉ có một logical record.
-5. Search bằng nội dung B phải tìm thấy bản cập nhật.
-6. Search bằng nội dung A không được trả bản cũ nếu contract yêu cầu thay thế.
+1. Write a document with a fixed ID and version A content.
+2. Write again with the same ID and version B content.
+3. Wait for the target to reach visibility.
+4. Verify only one logical record exists.
+5. Searching for content B must find the updated record.
+6. Searching for content A must not return the old version if replacement is required by contract.
 
-Nếu backend không hỗ trợ upsert nguyên tử, adapter có thể phải dùng delete-then-add hoặc một API update riêng. Cần kiểm tra race condition khi hai worker cùng cập nhật một ID.
+If the backend lacks atomic upsert, the adapter may need delete-then-add or a dedicated update API. Test race conditions when two workers update the same ID concurrently.
 
-### 6.5. Contract test cho filter
+### 6.5. Contract tests for filters
 
-Test ít nhất:
+Test at least:
 
-- Equality trên tenantId.
-- Kết hợp tenantId và documentType.
-- Range trên timestamp/number nếu ứng dụng dùng.
-- Field thiếu hoặc null.
+- Equality on `tenantId`.
+- Conjunction of `tenantId` and `documentType`.
+- Ranges on timestamps/numbers if used by the application.
+- Missing or null fields.
 - Case sensitivity.
-- Metadata nested nếu schema có nested object.
+- Nested metadata if the schema uses nested objects.
 
-Không chỉ kiểm tra số lượng kết quả. Hãy xác minh ID của từng kết quả thuộc tập được phép. Đây là kiểm tra quan trọng cho tenant isolation.
+Do not check result counts alone. Verify the ID of every returned result belongs to the allowed set. This is critical for tenant isolation.
 
-## 7. Kiểm thử retrieval quality trước khi migration
+## 7. Testing retrieval quality before migration
 
-Contract test xác minh semantics cơ bản, nhưng chưa đủ để chứng minh chất lượng tìm kiếm tương đương.
+Contract tests verify basic semantics, yet they are not enough to prove equivalent search quality.
 
-### 7.1. Tập query chuẩn
+### 7.1. Standard query set
 
-Chuẩn bị một query set đại diện:
+Prepare a representative query set:
 
-- Query phổ biến.
-- Query dài và query ngắn.
-- Query tiếng Việt có dấu/không dấu.
-- Query chứa thuật ngữ kỹ thuật, mã lỗi hoặc tên sản phẩm.
-- Query có metadata filter/tenant.
-- Query không có kết quả.
-- Query cần phân biệt tài liệu gần nghĩa.
+- Common queries.
+- Long and short queries.
+- Vietnamese queries with and without diacritics.
+- Queries containing technical terms, error codes, or product names.
+- Queries with metadata/tenant filters.
+- Zero-result queries.
+- Queries requiring discrimination between closely related documents.
 
-Với mỗi query, lưu query text đã được phép dùng trong bộ đánh giá, embedding generation, filter, tenant context, K và relevant document IDs/qrels. Không đưa query nhạy cảm hoặc dữ liệu người dùng thật vào bộ test nếu chưa có phê duyệt và biện pháp bảo vệ.
+For each query, store approved evaluation query text, embedding generation, filters, tenant context, `K`, and relevant document IDs/qrels. Never put sensitive queries or real user data into test suites without approval and safeguards.
 
-### 7.2. Metric so sánh
+### 7.2. Comparison metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Recall@K | Tỷ lệ tài liệu liên quan được tìm thấy |
-| Precision@K | Tỷ lệ kết quả top K có liên quan |
-| MRR | Vị trí kết quả liên quan đầu tiên |
-| nDCG@K | Chất lượng thứ hạng theo nhiều mức relevance |
-| ID overlap@K | Mức trùng ID giữa source và target |
-| Empty-result rate | Tỷ lệ truy vấn không trả kết quả |
-| p50/p95/p99 | Độ trễ truy xuất |
-| Filter correctness | Tỷ lệ kết quả thỏa đúng điều kiện filter |
+| Recall@K | Fraction of relevant documents retrieved |
+| Precision@K | Fraction of top K results that are relevant |
+| MRR | Position of the first relevant result |
+| nDCG@K | Ranking quality across graded relevance levels |
+| ID overlap@K | ID overlap between source and target |
+| Empty-result rate | Share of queries returning zero results |
+| p50/p95/p99 | Retrieval latency |
+| Filter correctness | Share of results satisfying filter conditions |
 
-ID overlap giúp phát hiện khác biệt nhưng không phải thước đo relevance tuyệt đối. Hai backend có thể trả ID khác nhau ở vị trí K do tie hoặc ANN index, trong khi chất lượng nội dung vẫn tương đương. Vì vậy, kết hợp qrels và relevance metrics.
+ID overlap helps spot discrepancies but is not an absolute measure of relevance. Two backends can return different IDs at rank K due to ties or ANN index structures while overall content quality remains equivalent. Therefore, combine qrels and relevance metrics.
 
-### 7.3. Giữ query embedding giống nhau khi so sánh storage
+### 7.3. Keep query embeddings identical when comparing storage
 
-Để cô lập tác động của backend, tạo query embedding một lần bằng cùng model và truyền cùng vector tới source/target nếu adapter cho phép. Nếu VectorStore tự tạo embedding từ query text, cấu hình cả hai store bằng cùng EmbeddingModel và revision.
+To isolate the backend's impact, generate each query embedding once with the same model and pass the same vector to both source and target if adapters allow it. If `VectorStore` generates embeddings from query text internally, configure both stores with the exact same `EmbeddingModel` and revision.
 
-Không đổi model đồng thời với backend trong benchmark ban đầu. Nếu cần đổi cả hai, chạy một ma trận thử nghiệm để phân biệt tác động của model với tác động của storage.
+Never change the model simultaneously with the backend during baseline benchmarks. If both must change, run an experimental matrix to separate model effects from storage effects.
 
-## 8. Kế hoạch chuyển dữ liệu
+## 8. Data migration plan
 
-Một kế hoạch migration nên có các giai đoạn rõ ràng:
+A migration plan should follow well-defined phases:
 
 ~~~mermaid
 flowchart TD
-    A[Inventory và contract] --> B[Chuẩn bị target]
+    A[Inventory and contract] --> B[Prepare target]
     B --> C[Smoke test target]
     C --> D[Snapshot source]
     D --> E[Bulk backfill]
-    E --> F[Catch-up thay đổi mới]
-    F --> G[Validate dữ liệu và retrieval]
+    E --> F[Catch up new changes]
+    F --> G[Validate data and retrieval]
     G --> H[Shadow read / canary]
-    H --> I{Đạt tiêu chí?}
-    I -->|Không| J[Giữ source, xử lý lỗi]
+    H --> I{Criteria met?}
+    I -->|No| J[Keep source, handle errors]
     J --> E
-    I -->|Có| K[Cutover]
+    I -->|Yes| K[Cutover]
     K --> L[Rollback window]
     L --> M[Retire source]
 ~~~
 
-### 8.1. Giai đoạn chuẩn bị
+### 8.1. Preparation phase
 
-- Chốt contract và compatibility matrix.
-- Tạo collection/schema/index ở target.
-- Thiết lập credential riêng và quyền tối thiểu.
-- Kiểm tra dimension, metric, metadata và filter.
-- Chạy smoke test add/search/delete.
-- Đo batch limit, throughput và consistency delay.
-- Ước lượng storage, network và thời gian backfill.
+- Finalize contracts and compatibility matrix.
+- Create collections/schemas/indexes on the target.
+- Provision dedicated credentials with least privilege.
+- Verify dimensions, metric, metadata, and filters.
+- Run add/search/delete smoke tests.
+- Measure batch limits, throughput, and consistency delays.
+- Estimate storage, network, and backfill duration.
 
-Không bắt đầu backfill quy mô lớn khi smoke test chưa đạt.
+Do not launch large-scale backfills until smoke tests pass.
 
-### 8.2. Snapshot nguồn
+### 8.2. Source snapshot
 
-Chọn snapshot hoặc watermark ổn định để xác định tập dữ liệu ban đầu. Mỗi item nên chứa logical ID, source ID, document/chunk ID, vector và dimension, nội dung được phép lưu, metadata đã chuẩn hóa, content hash, tenant/namespace và source version hoặc updated_at.
+Choose a stable snapshot or watermark to define the initial dataset. Each item should include logical ID, source ID, document/chunk ID, vector and dimensions, permitted stored content, normalized metadata, content hash, tenant/namespace, and source version or `updated_at`.
 
-Nếu backend source không hỗ trợ export vector trực tiếp, cần xác định cách đọc vector qua API/SQL và giới hạn payload. Tránh export raw text hoặc metadata nhạy cảm vào file tạm không được bảo vệ.
+If the source backend lacks direct vector export, determine how to read vectors via API/SQL with bounded payloads. Avoid exporting raw text or sensitive metadata into unprotected temporary files.
 
-### 8.3. Backfill theo batch
+### 8.3. Batch backfill
 
 Backfill worker:
 
-1. Đọc một batch theo keyset cursor hoặc snapshot.
-2. Kiểm tra item còn hợp lệ và chưa bị tombstone.
-3. Ánh xạ ID, namespace, metadata và vector.
-4. Validate dimension, kiểu dữ liệu và giá trị hữu hạn.
-5. Upsert vào target bằng idempotency key.
-6. Ghi checkpoint thành công.
-7. Retry lỗi tạm thời với backoff.
-8. Đưa lỗi dữ liệu hoặc lỗi không retry vào dead-letter.
+1. Read a batch via keyset cursor or snapshot.
+2. Verify each item is still valid and not tombstoned.
+3. Map ID, namespace, metadata, and vector.
+4. Validate dimensions, data types, and finite values.
+5. Upsert into target using an idempotency key.
+6. Record a success checkpoint.
+7. Retry transient errors with backoff.
+8. Route data errors or non-retryable errors to a dead-letter queue.
 
-Không dùng offset pagination trên source đang thay đổi nếu có thể gây bỏ sót hoặc trùng. Không đánh dấu batch hoàn tất trước khi xác nhận target đã nhận dữ liệu.
+Avoid offset pagination over a mutating source where skips or duplicates can occur. Never mark a batch complete before confirming the target acknowledged the data.
 
-### 8.4. Checkpoint và idempotency
+### 8.4. Checkpoints and idempotency
 
-Một khóa idempotency có thể dựa trên:
+An idempotency key can be derived from:
 
 \[
 K = hash(migrationId, sourceId, logicalId, contentHash)
 \]
 
-Checkpoint nên lưu migration_id, source cursor/watermark, item ID hoặc batch ID, trạng thái, attempt_count, error_code đã làm sạch, target acknowledgement/version và updated_at.
+Checkpoints should store `migration_id`, source cursor/watermark, item ID or batch ID, status, `attempt_count`, sanitized `error_code`, target acknowledgement/version, and `updated_at`.
 
-Nếu worker timeout sau khi target đã ghi thành công nhưng trước khi checkpoint được cập nhật, retry phải không tạo duplicate. Đây là lý do cần idempotent upsert hoặc mapping table có unique constraint.
+If a worker times out after the target committed the write but before the checkpoint updated, retries must not create duplicates. That is why idempotent upserts or mapping tables with unique constraints are required.
 
-## 9. Đồng bộ thay đổi trong lúc backfill
+## 9. Synchronizing changes during backfill
 
-Snapshot chỉ phản ánh dữ liệu tại một thời điểm. Nếu ingestion vẫn hoạt động, source tiếp tục có create/update/delete trong khi backfill chạy.
+A snapshot reflects data at only one point in time. If ingestion stays active, the source continues receiving creates, updates, and deletes while backfill runs.
 
 ### 9.1. Dual-write
 
-Mỗi thay đổi được ghi vào source và target:
+Every change is written to both source and target:
 
-- Add/update: ghi vector mới vào cả hai.
-- Delete: xóa hoặc tạo tombstone ở cả hai.
-- Metadata update: đồng bộ metadata theo contract.
+- Add/update: write new vectors to both.
+- Delete: delete or write tombstones on both.
+- Metadata update: synchronize metadata per contract.
 
-Hai backend thường không tham gia cùng một distributed transaction. Có thể source ghi thành công nhưng target thất bại. Vì vậy, cần outbox/retry hoặc trạng thái đồng bộ để phát hiện và sửa lệch.
+Two backends rarely participate in a single distributed transaction. Source writes may succeed while target writes fail. Therefore, outbox/retry mechanisms or sync states are needed to detect and repair drift.
 
 ### 9.2. Outbox/CDC
 
-Ghi sự kiện thay đổi trong cùng transaction với nguồn dữ liệu:
+Record change events in the same transaction as the data source:
 
-| Event | Hành động ở target |
+| Event | Action on target |
 |---|---|
-| DOCUMENT_CREATED | Tạo chunk/vector |
-| DOCUMENT_UPDATED | Upsert chunk/vector mới, xóa chunk cũ nếu cấu trúc thay đổi |
-| DOCUMENT_DELETED | Xóa vector và metadata |
-| METADATA_CHANGED | Cập nhật metadata hoặc upsert lại |
-| ACCESS_REVOKED | Thu hồi kết quả khỏi target theo SLA |
+| DOCUMENT_CREATED | Create chunks/vectors |
+| DOCUMENT_UPDATED | Upsert new chunks/vectors, delete old chunks if structure changed |
+| DOCUMENT_DELETED | Delete vectors and metadata |
+| METADATA_CHANGED | Update metadata or re-upsert |
+| ACCESS_REVOKED | Revoke results from target within SLA |
 
-Consumer cần xử lý duplicate, thứ tự sự kiện, replay và tombstone. Nếu update đến sau delete do event ordering, phải dùng source version hoặc sequence để tránh khôi phục document đã bị xóa.
+Consumers must handle duplicates, event ordering, replays, and tombstones. If an update arrives after a delete due to event reordering, use source versions or sequence numbers to prevent resurrecting deleted documents.
 
 ### 9.3. Reconciliation
 
-Sau backfill và catch-up, chạy reconciliation:
+After backfill and catch-up, run reconciliation:
 
-- So sánh source ID và target ID.
-- So sánh content_hash/metadata hash.
-- Tìm item thiếu ở target.
-- Tìm item thừa hoặc đã bị xóa ở target.
-- Kiểm tra dimension và namespace.
-- Xác nhận watermark đã bắt kịp.
+- Compare source IDs and target IDs.
+- Compare `content_hash`/metadata hashes.
+- Identify items missing on the target.
+- Identify extra or previously deleted items on the target.
+- Verify dimensions and namespaces.
+- Confirm watermarks have caught up.
 
-Không chỉ dựa vào tổng row count. Hai hệ thống có thể cùng số row nhưng khác ID hoặc metadata.
+Do not rely solely on total row counts. Two systems can have identical row counts while differing in IDs or metadata.
 
-## 10. Ví dụ mapping và upsert vào target
+## 10. Example mapping and upsert to target
 
-Giả sử target cung cấp một API ghi vector có logical ID, vector, metadata và namespace. Adapter migration nên tách mapping khỏi logic backfill:
+Suppose the target provides a vector write API taking logical ID, vector, metadata, and namespace. The migration adapter should separate mapping from backfill orchestration:
 
 ~~~java
 public record VectorRecord(
@@ -576,218 +576,218 @@ public class VectorRecordMapper {
 }
 ~~~
 
-SourceVectorRecord và TargetVectorWriter là abstraction minh họa do ứng dụng định nghĩa, không phải class built-in của Spring AI. Mapper phải dùng allowlist metadata, giữ đúng tenant/namespace và không chuyển secret hoặc raw field không được phê duyệt.
+`SourceVectorRecord` and `TargetVectorWriter` are illustrative application-defined abstractions, not built-in Spring AI classes. The mapper must enforce a metadata allowlist, preserve tenant/namespace boundaries, and never forward secrets or unapproved raw fields.
 
-Nếu target API có batch limit, chia list trước khi gọi upsert. Nếu batch thành công một phần, writer cần trả trạng thái từng item hoặc cho phép xác định chính xác item cần retry.
+If the target API enforces batch limits, split the list before calling `upsert`. If a batch partially succeeds, the writer should return per-item statuses or allow identifying the exact items to retry.
 
-## 11. Shadow read và so sánh source/target
+## 11. Shadow reads and source/target comparison
 
-Trước khi chuyển traffic, có thể gửi cùng query tới cả hai backend:
+Before shifting traffic, send the same queries to both backends:
 
-1. Query chính vẫn đọc source.
-2. Một bản query an toàn được chạy trên target.
-3. Cả hai dùng cùng embedding generation, filter, topK và corpus snapshot tương đương.
-4. So sánh ID, rank, relevance, filter correctness và latency.
-5. Chỉ ghi telemetry đã làm sạch; không lưu raw query hoặc nội dung nhạy cảm.
+1. The primary query continues reading from source.
+2. A safe mirror query runs against target.
+3. Both use the same embedding generation, filters, `topK`, and comparable corpus snapshots.
+4. Compare IDs, ranks, relevance, filter correctness, and latency.
+5. Record only sanitized telemetry; never store raw queries or sensitive content.
 
-Shadow read cần giới hạn tỷ lệ vì tăng tải và chi phí. Nếu target chưa có đủ dữ liệu, kết quả shadow chưa thể dùng để kết luận chất lượng cuối.
+Shadow reads should be rate-limited because they increase load and cost. While the target is not yet fully populated, shadow results cannot be used for final quality sign-off.
 
-### 11.1. Đánh giá khác biệt kết quả
+### 11.1. Evaluating result differences
 
-Khi source và target trả kết quả khác nhau, phân loại nguyên nhân:
+When source and target return different results, categorize the root cause:
 
-- Dữ liệu thiếu hoặc stale.
-- Mapping ID/metadata sai.
-- Filter semantics khác.
-- Metric hoặc normalization khác.
-- ANN index và search parameters khác.
+- Missing or stale data.
+- Incorrect ID/metadata mapping.
+- Different filter semantics.
+- Different metric or normalization.
+- Different ANN index structures and search parameters.
 - Consistency delay.
-- Tie hoặc thứ tự kết quả khác khi score gần nhau.
+- Different tie-breaking or ordering when scores are close.
 
-Không tự động coi mọi khác biệt ID là lỗi dữ liệu. Dùng relevance labels và exact baseline nếu cần phân biệt chất lượng ANN với semantics backend.
+Do not automatically treat every ID difference as a data bug. Use relevance labels and an exact baseline when distinguishing ANN behavior from backend semantics.
 
-## 12. Cutover theo từng bước
+## 12. Phased cutover
 
-Chỉ chuyển traffic khi các tiêu chí đã được thống nhất và đo được:
+Shift traffic only when agreed-upon criteria are measured and met:
 
-- Contract test source và target đều pass.
-- Backfill coverage đạt ngưỡng.
-- Reconciliation không còn mismatch chưa giải thích.
-- Outbox/CDC backlog về 0 hoặc dưới ngưỡng cho phép.
-- Filter correctness và tenant isolation pass.
-- Retrieval quality đạt ngưỡng.
-- Latency p95/p99 và throughput đạt SLO.
-- Delete visibility đáp ứng SLA.
-- Có rollback plan và người trực vận hành.
+- Both source and target contract tests pass.
+- Backfill coverage meets the threshold.
+- Reconciliation shows zero unexplained mismatches.
+- Outbox/CDC backlog is zero or within acceptable bounds.
+- Filter correctness and tenant isolation pass.
+- Retrieval quality meets thresholds.
+- p95/p99 latency and throughput meet SLOs.
+- Delete visibility satisfies SLAs.
+- Rollback plan and on-call operators are ready.
 
 ### 12.1. Canary
 
-Chuyển một nhóm tenant hoặc tỷ lệ traffic nhỏ sang target:
+Shift a small group of tenants or small traffic percentage to the target:
 
-1. Chọn nhóm canary có dữ liệu đại diện.
-2. Chuyển read traffic trước, giữ write synchronization.
-3. Theo dõi lỗi, latency, empty-result rate và relevance.
-4. Mở rộng theo các đợt.
-5. Dừng rollout nếu vượt ngưỡng.
-6. Chỉ chuyển toàn bộ khi canary ổn định.
+1. Select a canary group with representative data.
+2. Shift read traffic first while maintaining write synchronization.
+3. Monitor errors, latency, empty-result rates, and relevance.
+4. Expand in stages.
+5. Halt rollout if thresholds breach.
+6. Cut over completely only once the canary stabilizes.
 
-Nếu target cần một active generation pointer, cập nhật pointer theo cơ chế nhất quán. Mỗi request phải dùng một backend/generation đã chọn từ đầu đến cuối, tránh đọc source ở bước đầu rồi target ở bước sau.
+If the target uses an active generation pointer, update the pointer consistently. Every request should stick to one chosen backend/generation end-to-end, avoiding reading source in an early step and target in a later step.
 
-### 12.2. Cutover read và write
+### 12.2. Read and write cutover
 
-Có thể chọn thứ tự:
+Choose the sequence:
 
-- **Read cutover:** chuyển query sang target trong khi source vẫn là nơi ghi chính; tiếp tục replicate thay đổi.
-- **Write cutover:** chuyển ingestion sang target sau khi target đã theo kịp.
-- **Source freeze:** trong cửa sổ ngắn, chặn write, xử lý watermark cuối, xác minh rồi chuyển cả read/write.
+- **Read cutover:** route queries to target while source remains primary for writes; keep replicating changes.
+- **Write cutover:** switch ingestion to target once target has caught up.
+- **Source freeze:** during a brief window, pause writes, drain the final watermark, verify, and switch both reads and writes.
 
-Read cutover trước giúp quan sát chất lượng target khi vẫn có nguồn dữ liệu cũ để so sánh. Write cutover cần bảo đảm không còn consumer ghi vào source ngoài dự kiến.
+Cutting over reads first lets you observe target quality while the old source remains available for comparison. Cutting over writes requires confirming no unintended consumers are still writing to source.
 
 ## 13. Rollback
 
-Rollback phải được thiết kế trước khi cutover. Các tình huống kích hoạt:
+Rollback must be designed prior to cutover. Trigger conditions:
 
-- Contract test hoặc runtime error xuất hiện sau cutover.
-- Filter/tenant isolation sai.
-- Recall hoặc relevance giảm vượt ngưỡng.
-- Latency p95/p99 vượt SLO.
-- Delete không đáp ứng SLA.
-- Target mất khả năng ghi hoặc truy vấn.
-- Chi phí hoặc giới hạn provider vượt ngân sách.
+- Contract tests or runtime errors appear after cutover.
+- Broken filter/tenant isolation.
+- Recall or relevance drops beyond thresholds.
+- p95/p99 latency breaches SLOs.
+- Deletes fail to meet SLAs.
+- Target loses write or query availability.
+- Cost or provider limits exceed budget.
 
-Các bước rollback:
+Rollback steps:
 
-1. Dừng mở rộng canary hoặc traffic mới.
-2. Chuyển read pointer về source.
-3. Khôi phục write routing về source hoặc giữ dual-write trong lúc sửa.
-4. Kiểm tra source đã nhận mọi thay đổi mới nhất chưa.
-5. Replay outbox/CDC để bắt kịp source nếu cần.
-6. Xác nhận filter và tenant context ở source.
-7. Giữ target để điều tra, không xóa dữ liệu migration ngay.
+1. Stop expanding canary or shifting additional traffic.
+2. Point read routing back to source.
+3. Restore write routing to source or keep dual-write active during remediation.
+4. Verify source received all latest changes.
+5. Replay outbox/CDC to catch up source if needed.
+6. Verify filters and tenant contexts on source.
+7. Retain target for investigation; do not immediately delete migration data.
 
-Nếu target đã nhận write nhưng source không được đồng bộ, rollback có thể làm mất cập nhật. Vì vậy, cần tiếp tục dual-write hoặc có outbox đủ khả năng replay cho tới khi hết rollback window.
+If target received writes that were not synced back to source, rolling back could lose updates. Therefore, maintain dual-writes or replayable outbox streams until the rollback window closes.
 
-Không xóa source ngay sau khi cutover. Chỉ retire khi hết thời hạn rollback, đã xác nhận không còn consumer và đã xử lý retention/deletion.
+Do not delete source immediately after cutover. Retire it only after the rollback window expires, zero active consumers are confirmed, and retention/deletion policies are satisfied.
 
-## 14. Bảo mật và quyền riêng tư trong migration
+## 14. Security and privacy during migration
 
-Migration có thể tạo thêm nhiều bản sao vector và metadata. Cần kiểm soát:
+Migration creates additional copies of vectors and metadata. Enforce controls:
 
-- Credential riêng cho migration worker, quyền tối thiểu.
-- TLS và mã hóa storage/backup theo yêu cầu.
-- Tenant/namespace mapping chính xác.
-- Metadata allowlist và classification.
-- Không log raw document, query, vector payload hoặc secret.
-- Bảo vệ snapshot, export, checkpoint và dead-letter queue.
-- Kiểm soát quyền truy cập trực tiếp vào source và target.
-- Xóa artifact tạm sau khi migration hoàn tất.
-- Thực hiện delete/tombstone trên cả hai backend trong migration window.
+- Dedicated credentials for migration workers with least privilege.
+- TLS and storage/backup encryption as required.
+- Accurate tenant/namespace mapping.
+- Metadata allowlists and classification.
+- Never log raw documents, queries, vector payloads, or secrets.
+- Protect snapshots, exports, checkpoints, and dead-letter queues.
+- Restrict direct access to both source and target.
+- Delete temporary artifacts once migration completes.
+- Apply deletes/tombstones across both backends during the migration window.
 
-Nếu target đặt ở region hoặc nhà cung cấp khác, đánh giá lại data residency, retention, backup và điều khoản xử lý dữ liệu trước khi copy.
+If the target resides in another region or cloud provider, re-evaluate data residency, retention, backups, and data processing terms before copying.
 
-## 15. Vận hành và theo dõi migration
+## 15. Operating and monitoring the migration
 
-Các metric nên theo dõi:
+Metrics to track:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| migration_total_records | Tổng record trong snapshot |
-| migration_copied_records | Record đã ghi vào target |
-| migration_failed_records | Record lỗi cuối cùng |
-| migration_retry_count | Số lần retry |
-| migration_lag | Độ trễ đồng bộ source → target |
-| migration_mismatch_count | ID/hash/metadata mismatch |
-| migration_rate | Record mỗi giây |
-| target_write_latency | Độ trễ ghi target |
-| target_search_latency | Độ trễ query target |
-| delete_visibility_delay | Thời gian xóa có hiệu lực |
-| filtered_recall_at_k | Recall trong tập filter |
-| tenant_filter_violation | Số lần kết quả vi phạm tenant filter |
+| migration_total_records | Total records in snapshot |
+| migration_copied_records | Records written to target |
+| migration_failed_records | Terminal failed records |
+| migration_retry_count | Retry attempts |
+| migration_lag | Sync lag source → target |
+| migration_mismatch_count | ID/hash/metadata mismatches |
+| migration_rate | Records per second |
+| target_write_latency | Target write latency |
+| target_search_latency | Target query latency |
+| delete_visibility_delay | Time until delete takes effect |
+| filtered_recall_at_k | Recall within filtered subsets |
+| tenant_filter_violation | Count of results violating tenant filters |
 
-Không dùng raw query, email hoặc document text làm metric label. Dùng mã nhóm, trạng thái và số liệu tổng hợp.
+Do not use raw queries, emails, or document text as metric labels. Use group codes, statuses, and aggregate counts.
 
-### 15.1. Pause và resume
+### 15.1. Pause and resume
 
-Migration worker cần hỗ trợ:
+Migration workers should support:
 
 - Pause/resume.
-- Checkpoint bền vững.
-- Retry theo loại lỗi.
-- Dead-letter cho record không thể chuyển.
-- Giới hạn concurrency và batch size.
-- Backpressure khi target chậm hoặc rate limit.
-- Reconciliation sau restart.
+- Durable checkpoints.
+- Error-category-aware retries.
+- Dead-letter queues for unprocessable records.
+- Concurrency and batch size limits.
+- Backpressure when the target slows down or rate-limits.
+- Post-restart reconciliation.
 
-Nếu client timeout sau khi target có thể đã ghi thành công, retry phải idempotent. Không giả định timeout đồng nghĩa thao tác chưa xảy ra.
+If a client times out after the target may have succeeded, retries must be idempotent. Never assume a timeout means the operation did not take place.
 
-## 16. Những lỗi thường gặp
+## 16. Common mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ kiểm tra ứng dụng khởi động | Không phát hiện semantics khác | Chạy contract test trên cả hai adapter |
-| Giả định add luôn là upsert | Tạo duplicate hoặc ghi đè sai | Định nghĩa duplicate/upsert contract và test |
-| So sánh raw score giữa provider | Kết luận sai về relevance | So sánh rank/ID và qrels; hiệu chỉnh score nếu cần |
-| Bỏ qua filter mapping | Rò rỉ tenant hoặc thiếu kết quả | Contract test filter và tenant isolation |
-| Chỉ so sánh row count | Không phát hiện ID/hash/metadata sai | Reconcile theo logical ID và content hash |
-| Backfill không checkpoint | Restart gây bỏ sót hoặc duplicate | Idempotency key và job state bền vững |
-| Chỉ copy snapshot | Mất create/update/delete phát sinh | Dual-write hoặc outbox/CDC |
-| Không đo delete visibility | Dữ liệu đã xóa vẫn xuất hiện | Đặt SLA và polling contract |
-| Chuyển model cùng backend | Không phân biệt nguyên nhân chất lượng thay đổi | Giữ embedding generation trong migration storage |
-| Cutover toàn bộ ngay | Rủi ro diện rộng | Shadow read và canary |
-| Xóa source ngay | Không thể rollback hoặc reconcile | Giữ rollback window |
-| Log payload migration | Rò rỉ dữ liệu qua observability | Log ID đã làm sạch và trạng thái |
+| Testing only application startup | Misses semantic differences | Run contract tests on both adapters |
+| Assuming add always behaves as upsert | Creates duplicates or wrong overwrites | Define duplicate/upsert contract and test |
+| Comparing raw scores across providers | Misleading conclusions on relevance | Compare ranks/IDs and qrels; calibrate scores if needed |
+| Ignoring filter mapping | Tenant leaks or missing results | Contract-test filters and tenant isolation |
+| Comparing row counts only | Misses wrong IDs/hashes/metadata | Reconcile by logical ID and content hash |
+| Backfilling without checkpoints | Restarts cause gaps or duplicates | Idempotency keys and durable job state |
+| Copying only a snapshot | Loses concurrent creates/updates/deletes | Dual-write or outbox/CDC |
+| Not measuring delete visibility | Deleted data keeps surfacing | Set SLAs and polling contracts |
+| Switching models alongside backends | Cannot tell what caused quality changes | Freeze embedding generation during storage migration |
+| Full immediate cutover | Broad blast radius | Shadow reads and canaries |
+| Deleting source immediately | Cannot roll back or reconcile | Keep a rollback window |
+| Logging migration payloads | Data leaks via observability | Log sanitized IDs and statuses |
 
-## 17. Quy trình triển khai mẫu
+## 17. Sample implementation workflow
 
-1. **Đóng băng contract:** chốt write, read, filter, delete, consistency, dimension và metric.
-2. **Inventory:** thống kê corpus, namespace, metadata, ID và workload.
-3. **Compatibility review:** lập mapping source-target và ghi nhận phần không tương thích.
-4. **Tạo target:** schema/collection, index, credential và quyền.
-5. **Chạy contract suite:** cùng test suite trên source và target.
-6. **Chạy retrieval benchmark:** query set cố định, qrels và filter đại diện.
-7. **Chụp snapshot:** ghi watermark và xác định tập dữ liệu cần copy.
-8. **Backfill:** batch, checkpoint, idempotency và retry.
-9. **Đồng bộ delta:** dual-write hoặc outbox/CDC.
-10. **Reconcile:** kiểm tra ID, hash, metadata, delete và backlog.
-11. **Shadow read:** so sánh kết quả và latency trên workload được phép.
-12. **Canary:** chuyển nhóm nhỏ sang target.
-13. **Cutover:** chuyển read/write theo watermark và pointer nhất quán.
-14. **Rollback window:** giữ source và khả năng replay.
-15. **Retire:** xóa source theo retention policy sau khi hết rollback.
+1. **Freeze contracts:** finalize write, read, filter, delete, consistency, dimensions, and metrics.
+2. **Inventory:** audit corpus, namespaces, metadata, IDs, and workloads.
+3. **Compatibility review:** map source-to-target and log incompatibilities.
+4. **Provision target:** create schemas/collections, indexes, credentials, and permissions.
+5. **Run contract suite:** run identical tests on source and target.
+6. **Run retrieval benchmark:** fixed query set, qrels, and representative filters.
+7. **Take snapshot:** record watermark and scope the dataset to copy.
+8. **Backfill:** batching, checkpoints, idempotency, and retries.
+9. **Sync deltas:** dual-write or outbox/CDC.
+10. **Reconcile:** verify IDs, hashes, metadata, deletes, and backlog.
+11. **Shadow read:** compare results and latency on approved workloads.
+12. **Canary:** shift a small cohort to target.
+13. **Cutover:** switch reads/writes using consistent watermarks and pointers.
+14. **Rollback window:** keep source and replay capability alive.
+15. **Retire:** remove source per retention policy after rollback window closes.
 
-## 18. Checklist trước khi cutover
+## 18. Pre-cutover checklist
 
-- [ ] Contract chuẩn đã định nghĩa cho add/upsert, search, filter, delete và consistency.
-- [ ] Embedding model, revision, dimension, normalization và metric được giữ tương thích.
-- [ ] ID, namespace và metadata mapping đã được kiểm thử.
-- [ ] Contract suite pass trên source và target.
-- [ ] Test tenant isolation và ACL pass.
-- [ ] Filter semantics và delete visibility đáp ứng yêu cầu.
-- [ ] Retrieval quality được so sánh trên query set cố định.
-- [ ] Backfill có snapshot, checkpoint, idempotency và retry giới hạn.
-- [ ] Dual-write hoặc outbox/CDC bắt kịp create/update/delete.
-- [ ] Reconciliation không còn mismatch chưa giải thích.
-- [ ] Latency, throughput, cost và storage nằm trong ngân sách.
-- [ ] Shadow read và canary đạt tiêu chí.
-- [ ] Rollback đã được diễn tập và source còn khả dụng.
-- [ ] Log/trace không chứa payload nhạy cảm.
-- [ ] Có kế hoạch retire, retention và deletion cho source.
+- [ ] Canonical contract defined for add/upsert, search, filters, deletes, and consistency.
+- [ ] Embedding model, revision, dimensions, normalization, and metric remain compatible.
+- [ ] ID, namespace, and metadata mappings tested.
+- [ ] Contract suite passes on both source and target.
+- [ ] Tenant isolation and ACL tests pass.
+- [ ] Filter semantics and delete visibility meet requirements.
+- [ ] Retrieval quality compared on a fixed query set.
+- [ ] Backfill uses snapshots, checkpoints, idempotency, and bounded retries.
+- [ ] Dual-write or outbox/CDC has caught up on creates/updates/deletes.
+- [ ] Reconciliation shows zero unexplained mismatches.
+- [ ] Latency, throughput, cost, and storage stay within budget.
+- [ ] Shadow reads and canaries meet success criteria.
+- [ ] Rollback has been rehearsed and source remains available.
+- [ ] Logs/traces contain no sensitive payloads.
+- [ ] Retirement, retention, and deletion plan exists for source.
 
-## 19. Ghi nhớ
+## 19. Key takeaways
 
-- VectorStore abstraction giảm phụ thuộc provider nhưng không bảo đảm semantics của mọi backend giống nhau.
-- Contract test phải kiểm tra write/upsert, search, filter, delete, consistency, error và tenant isolation.
-- Dimension bằng nhau chưa đủ; metric, normalization và embedding generation cũng phải tương thích.
-- ID và metadata mapping cần ổn định, có thể đối chiếu và idempotent.
-- Backfill phải có snapshot, checkpoint, retry và reconciliation.
-- Dual-write hoặc outbox/CDC giúp đồng bộ thay đổi phát sinh trong lúc copy.
-- Shadow read và canary giúp đánh giá target trước khi chuyển toàn bộ traffic.
-- Rollback cần giữ source và bảo đảm dữ liệu mới có thể replay hoặc đồng bộ ngược.
-- Chỉ retire source sau khi hết rollback window và hoàn tất retention/deletion.
+- The `VectorStore` abstraction reduces provider coupling, but does not guarantee identical semantics across backends.
+- Contract tests must verify write/upsert, search, filters, deletes, consistency, errors, and tenant isolation.
+- Matching dimensions alone is insufficient; metrics, normalization, and embedding generation must also match.
+- ID and metadata mappings must be stable, reconcilable, and idempotent.
+- Backfills require snapshots, checkpoints, retries, and reconciliation.
+- Dual-write or outbox/CDC keeps concurrent changes synchronized while copying.
+- Shadow reads and canaries validate the target before shifting full traffic.
+- Rollback requires retaining the source and ensuring new changes can be replayed or synced back.
+- Retire the source only after the rollback window closes and retention/deletion tasks finish.
 
-Đổi vector store là một migration về dữ liệu và hành vi truy xuất. Khi contract được định nghĩa rõ, cùng một bộ test chạy trên cả hai backend, dữ liệu được backfill và đồng bộ có kiểm soát, nhóm phát triển có thể chuyển storage mà vẫn giữ đúng semantics, chất lượng retrieval và ranh giới bảo mật của ứng dụng Spring AI.
+Switching vector stores is both a data migration and a retrieval behavior migration. When contracts are explicitly defined, the same test suite passes against both backends, and data is backfilled and synchronized under strict controls, teams can migrate storage while preserving semantics, retrieval quality, and security boundaries in their Spring AI application.
 
-## Tài liệu tham khảo
+## References
 
 - Spring AI Reference – Vector Store API: https://docs.spring.io/spring-ai/reference/api/vectordbs.html
 - Spring AI Reference – Observability: https://docs.spring.io/spring-ai/reference/observability/index.html

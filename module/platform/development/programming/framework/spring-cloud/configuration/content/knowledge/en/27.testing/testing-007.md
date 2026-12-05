@@ -1,19 +1,19 @@
-# Kiểm thử Bus nhiều instance và địa chỉ đích
+# Testing Multi-Instance Bus Refresh and Destinations
 
-Spring Cloud Bus giúp phát sự kiện quản trị qua message broker đến nhiều instance Spring Boot. Khi kiểm thử một cụm Config Client, cần xác nhận đúng instance nhận refresh, các instance cùng service được cập nhật khi chọn destination theo service, và service ngoài phạm vi không bị tác động. Một bài kiểm thử chỉ xác nhận endpoint trả HTTP 200 chưa đủ: Bus là cơ chế truyền sự kiện bất đồng bộ, còn từng client phải nạp lại cấu hình và áp dụng giá trị mới.
+Spring Cloud Bus broadcasts management events across multiple Spring Boot instances via a message broker. When testing a cluster of Config Clients, you must verify that the intended instances receive the refresh, all instances of the same service update when targeting by service destination, and out-of-scope services remain unaffected. A test that only checks whether the endpoint returns HTTP 200 is insufficient: Bus delivers events asynchronously, and each client still has to reload configuration and apply the new values.
 
-Bài viết xây dựng kịch bản kiểm thử với nhiều replica của `orders-service` và một replica của `payment-service`. Nội dung tập trung vào service ID, destination pattern, broker dùng chung, endpoint `/actuator/busrefresh`, cách kiểm tra kết quả theo từng instance và xử lý các tình huống không nhận được sự kiện.
+This article builds a test scenario with multiple replicas of `orders-service` and one replica of `payment-service`. It focuses on service IDs, destination patterns, shared brokers, the `/actuator/busrefresh` endpoint, verifying results per instance, and troubleshooting missed events.
 
-## 1. Kiến trúc kiểm thử nhiều instance
+## 1. Multi-Instance Testing Architecture
 
-Một môi trường kiểm thử tối thiểu nên có:
+A minimal test environment should include:
 
-- Một Config Server hoặc nguồn cấu hình giả lập trả revision hiện hành.
-- Hai instance của cùng một Config Client, ví dụ `orders-service`.
-- Một instance thuộc service khác, ví dụ `payment-service`.
-- Một message broker chung như RabbitMQ hoặc Kafka.
-- Một điểm quản trị được phép gọi endpoint Bus.
-- Một cách đọc release ID hoặc giá trị kiểm thử trên từng instance.
+- A Config Server or mock configuration source serving the current revision.
+- Two instances of the same Config Client, e.g., `orders-service`.
+- One instance of a different service, e.g., `payment-service`.
+- A shared message broker such as RabbitMQ or Kafka.
+- A management point authorized to invoke the Bus endpoint.
+- A way to read a release ID or test value on each instance.
 
 ~~~mermaid
 flowchart TD
@@ -30,13 +30,13 @@ flowchart TD
     P1 --> V3[Verify release ID]
 ~~~
 
-Các instance cùng tham gia một Bus phải kết nối được tới cùng broker và cùng bus destination. Khi event được phát, các node nhận message sẽ kiểm tra destination pattern với service ID của chính mình. Node khớp destination mới xử lý refresh; node không khớp sẽ bỏ qua sự kiện đó.
+All instances participating in a Bus must connect to the same broker and same bus destination. When an event is published, receiving nodes match the destination pattern against their own service ID. Only nodes matching the destination process the refresh; non-matching nodes ignore that event.
 
-Nên dùng một môi trường integration test riêng với broker và Config Server kiểm thử. Không gửi event thử nghiệm đến broker production hoặc expose endpoint quản trị công khai.
+Use a dedicated integration test environment with test brokers and a test Config Server. Never send test events to a production broker or expose management endpoints publicly.
 
-## 2. Dependency và cấu hình cơ bản
+## 2. Dependencies and Basic Configuration
 
-Mỗi ứng dụng tham gia Bus cần Spring Cloud Bus starter, Actuator và Config Client nếu nó lấy cấu hình từ Spring Cloud Config Server. Ví dụ Maven với RabbitMQ:
+Each application participating in the Bus requires a Spring Cloud Bus starter, Actuator, and Config Client if fetching configuration from Spring Cloud Config Server. Maven example with RabbitMQ:
 
 ~~~xml
 <dependencies>
@@ -55,9 +55,9 @@ Mỗi ứng dụng tham gia Bus cần Spring Cloud Bus starter, Actuator và Con
 </dependencies>
 ~~~
 
-Nếu dùng Kafka, thay `spring-cloud-starter-bus-amqp` bằng `spring-cloud-starter-bus-kafka`. Không thêm cả hai starter nếu ứng dụng chỉ dùng một transport. Quản lý phiên bản qua Spring Cloud BOM tương thích với Spring Boot của dự án.
+If using Kafka, replace `spring-cloud-starter-bus-amqp` with `spring-cloud-starter-bus-kafka`. Do not include both starters if the application uses only one transport. Manage versions through a Spring Cloud BOM compatible with the project's Spring Boot version.
 
-Ví dụ cấu hình Config Client:
+Example Config Client configuration:
 
 ~~~yaml
 spring:
@@ -80,25 +80,25 @@ management:
         include: health,info,busrefresh
 ~~~
 
-Config Server cũng cần Bus starter và kết nối broker nếu nó là thành phần phát sự kiện. Tất cả node cần dùng cùng broker, credentials phù hợp và cấu hình Bus destination nhất quán. Với Kafka, cấu hình `spring.kafka.bootstrap-servers` và security tương ứng thay cho RabbitMQ.
+Config Server also needs the Bus starter and broker connection if it is the component publishing events. All nodes must use the same broker, appropriate credentials, and consistent Bus destination configuration. With Kafka, configure `spring.kafka.bootstrap-servers` and matching security settings instead of RabbitMQ.
 
-Endpoint `busrefresh` phải được expose trên ứng dụng phát lệnh. Chỉ expose các endpoint thật sự cần thiết; trong ví dụ này không mở `env`, `busenv` hoặc `busshutdown` vì bài kiểm thử chỉ cần refresh.
+The `busrefresh` endpoint must be exposed on the application receiving the command. Only expose endpoints that are truly necessary; in this example, `env`, `busenv`, or `busshutdown` are not opened because the test only needs refresh.
 
-## 3. Service ID phải duy nhất cho từng instance
+## 3. Service ID Must Be Unique per Instance
 
-Spring Cloud Bus định danh mỗi instance bằng service ID. Giá trị có thể được đặt trực tiếp qua `spring.cloud.bus.id`. Nếu không đặt, ID mặc định được tạo từ thông tin môi trường, thường theo dạng:
+Spring Cloud Bus identifies each instance by a service ID. This value can be set directly via `spring.cloud.bus.id`. If unset, the default ID is generated from environment metadata, typically in the form:
 
 ~~~text
 app:index:id
 ~~~
 
-Trong đó:
+Where:
 
-- `app`: tên ứng dụng, thường lấy từ `spring.application.name`.
-- `index`: chỉ số instance, có thể lấy từ `spring.application.index`, local/server port hoặc metadata nền tảng.
-- `id`: instance ID do nền tảng cung cấp hoặc một giá trị ngẫu nhiên.
+- `app`: application name, usually taken from `spring.application.name`.
+- `index`: instance index, which may come from `spring.application.index`, local/server port, or platform metadata.
+- `id`: platform-provided instance ID or a random value.
 
-Ví dụ ba instance:
+Example of three instances:
 
 | Instance | Service ID |
 | --- | --- |
@@ -106,7 +106,7 @@ Ví dụ ba instance:
 | orders replica B | `orders-service:1:orders-b` |
 | payment replica A | `payment-service:0:payment-a` |
 
-Trong môi trường kiểm thử, có thể đặt ID tường minh để dễ dự đoán destination:
+In a test environment, you can set explicit IDs so destinations are predictable:
 
 ~~~yaml
 spring:
@@ -115,7 +115,7 @@ spring:
       id: ${spring.application.name}:${BUS_INSTANCE_INDEX}:${BUS_INSTANCE_ID}
 ~~~
 
-Mỗi tiến trình phải nhận `BUS_INSTANCE_INDEX` và `BUS_INSTANCE_ID` riêng. Ví dụ:
+Each process must receive distinct `BUS_INSTANCE_INDEX` and `BUS_INSTANCE_ID` values. For example:
 
 ~~~text
 # orders replica A
@@ -127,103 +127,103 @@ BUS_INSTANCE_INDEX=1
 BUS_INSTANCE_ID=orders-b
 ~~~
 
-Không copy cùng một `spring.cloud.bus.id` sang mọi replica. ID trùng nhau làm Bus không thể phân biệt đúng sender và receiver; tài liệu Spring cảnh báo các instance có cùng ID có thể khiến event không được xử lý như mong đợi. Nếu dùng `spring.application.index` thay cho ID tùy chỉnh, giá trị index cũng phải khác nhau giữa các replica.
+Do not copy the same `spring.cloud.bus.id` to all replicas. Duplicate IDs prevent Bus from distinguishing sender and receivers properly; Spring documentation warns that instances sharing the same ID may cause events not to be processed as expected. If using `spring.application.index` instead of custom IDs, index values must also differ across replicas.
 
-## 4. Destination chọn instance nào?
+## 4. Which Instances Does a Destination Select?
 
-Endpoint Bus nhận destination ở phần path sau tên endpoint. Destination được so khớp với service ID bằng Spring `PathMatcher`, sử dụng dấu hai chấm `:` làm ký tự phân tách.
+The Bus endpoint accepts the destination as the path segment after the endpoint name. The destination is matched against service IDs using Spring's `PathMatcher`, with a colon `:` as the separator.
 
-Có ba phạm vi thường dùng:
+There are three common scopes:
 
-| Phạm vi | Destination | Ví dụ endpoint |
+| Scope | Destination | Endpoint Example |
 | --- | --- | --- |
-| Tất cả node tham gia Bus | Không truyền destination | `POST /actuator/busrefresh` |
-| Một instance cụ thể | Service ID đầy đủ | `POST /actuator/busrefresh/orders-service:0:orders-a` |
-| Tất cả instance của một service | Pattern kết thúc bằng `:**` | `POST /actuator/busrefresh/orders-service:**` |
+| All nodes participating in Bus | No destination passed | `POST /actuator/busrefresh` |
+| One specific instance | Full service ID | `POST /actuator/busrefresh/orders-service:0:orders-a` |
+| All instances of one service | Pattern ending in `:**` | `POST /actuator/busrefresh/orders-service:**` |
 
-Với các ID trong bảng trước:
+With the IDs from the previous table:
 
-- `orders-service:0:orders-a` chỉ khớp replica A.
-- `orders-service:**` khớp cả hai replica của orders-service.
-- `payment-service:**` khớp các instance payment-service.
-- Không truyền destination sẽ phát refresh cho tất cả ứng dụng đang tham gia Bus.
+- `orders-service:0:orders-a` matches only replica A.
+- `orders-service:**` matches both replicas of `orders-service`.
+- `payment-service:**` matches `payment-service` instances.
+- Omitting the destination broadcasts refresh to all applications participating in Bus.
 
-Dấu `**` là wildcard cho phần còn lại của service ID. Vì dấu hai chấm là separator, pattern `orders-service:**` giới hạn theo application name ở phần đầu và không phụ thuộc index hoặc instance ID.
+`**` acts as a wildcard for the remainder of the service ID. Because colon is the separator, the pattern `orders-service:**` scopes by the leading application name regardless of index or instance ID.
 
-Destination là bộ lọc sự kiện ở phía Bus, không phải địa chỉ HTTP trực tiếp tới từng pod. Người vận hành không cần gọi riêng từng instance nếu mục tiêu là tất cả replica của một service.
+The destination is a Bus-side event filter, not a direct HTTP address to each pod. Operators do not need to call each instance individually when targeting all replicas of a service.
 
-## 5. Kiểm thử refresh đúng một instance
+## 5. Testing Refresh of Exactly One Instance
 
-Giả sử Config Server trả `config.release-id=release-test-2` cho `orders-service`, nhưng các client hiện đang dùng `release-test-1`.
+Suppose Config Server returns `config.release-id=release-test-2` for `orders-service`, while clients are currently running `release-test-1`.
 
-Gọi endpoint đích đầy đủ:
+Call the full targeted endpoint:
 
 ~~~bash
 curl --fail --silent --show-error -X POST \
   "http://orders-service-admin:8080/actuator/busrefresh/orders-service:0:orders-a"
 ~~~
 
-Sau khi event được xử lý, kỳ vọng:
+After the event is processed, expected state:
 
-| Instance | Release ID trước | Release ID sau |
+| Instance | Release ID Before | Release ID After |
 | --- | --- | --- |
 | `orders-service:0:orders-a` | `release-test-1` | `release-test-2` |
 | `orders-service:1:orders-b` | `release-test-1` | `release-test-1` |
-| `payment-service:0:payment-a` | `release-test-1` | Không đổi |
+| `payment-service:0:payment-a` | `release-test-1` | Unchanged |
 
-Bảng này giả định Config Server có cấu hình mới cho orders-service và payment-service không bị thay đổi. Nếu endpoint được gọi từ một instance thuộc chính nhóm đích, instance gửi cũng có thể là một node cần xử lý theo destination; hãy tính nó vào tập kết quả mong đợi.
+This table assumes Config Server has updated configuration for `orders-service` and `payment-service` is unchanged. If the endpoint is invoked on an instance belonging to the target group itself, the sending instance may also be a node matched by the destination; account for it in the expected result set.
 
-Sau khi gửi lệnh, không kiểm tra kết quả ngay lập tức chỉ bằng một request. Hãy đợi trong một khoảng timeout hữu hạn và đọc release ID trên từng instance. Bus truyền sự kiện bất đồng bộ nên thời điểm cập nhật có thể khác nhau giữa các node.
+After sending the command, do not check the result immediately with a single request. Wait within a finite timeout and read the release ID on each instance. Bus delivers events asynchronously, so update timing can vary across nodes.
 
-## 6. Kiểm thử refresh toàn bộ một service
+## 6. Testing Refresh of an Entire Service
 
-Để refresh tất cả replica của orders-service, dùng pattern:
+To refresh all replicas of `orders-service`, use the pattern:
 
 ~~~bash
 curl --fail --silent --show-error -X POST \
   "http://orders-service-admin:8080/actuator/busrefresh/orders-service:**"
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-| Instance | Có khớp destination? | Kết quả mong đợi |
+| Instance | Matches Destination? | Expected Result |
 | --- | --- | --- |
-| `orders-service:0:orders-a` | Có | Nạp revision mới |
-| `orders-service:1:orders-b` | Có | Nạp revision mới |
-| `payment-service:0:payment-a` | Không | Giữ revision cũ |
+| `orders-service:0:orders-a` | Yes | Loads new revision |
+| `orders-service:1:orders-b` | Yes | Loads new revision |
+| `payment-service:0:payment-a` | No | Keeps old revision |
 
-Đây là bài test quan trọng nhất để xác nhận pattern theo service. Nếu chỉ một replica orders được refresh, kiểm tra ID của replica còn lại có đúng prefix `orders-service:` hay không, đồng thời kiểm tra nó có đang kết nối cùng broker và bus destination không.
+This is the most important test for verifying service-level patterns. If only one `orders` replica refreshes, check whether the other replica's ID has the `orders-service:` prefix and whether it is connected to the same broker and bus destination.
 
-Nếu payment-service cũng refresh, kiểm tra destination đã được gửi đúng chưa. Một lỗi thường gặp là bỏ trống destination hoặc dùng pattern quá rộng như `**`, khiến tất cả ứng dụng nhận sự kiện.
+If `payment-service` also refreshes, verify that the destination was passed properly. A common mistake is leaving the destination empty or using an overly broad pattern like `**`, causing every application to receive the event.
 
-## 7. Kiểm thử broadcast tới toàn Bus
+## 7. Testing Bus-Wide Broadcast
 
-Khi bỏ destination, Bus phát refresh cho mọi node tham gia:
+When destination is omitted, Bus broadcasts refresh to every participating node:
 
 ~~~bash
 curl --fail --silent --show-error -X POST \
   "http://bus-admin:8080/actuator/busrefresh"
 ~~~
 
-Kỳ vọng cả orders-service và payment-service đều nạp lại Environment. Chỉ dùng broadcast khi thay đổi thực sự áp dụng cho toàn bộ ứng dụng hoặc khi có lý do vận hành rõ ràng.
+Expect both `orders-service` and `payment-service` to reload their Environment. Only use broadcast when a change truly applies across all applications or when there is a clear operational reason.
 
-Không dùng broadcast như lựa chọn mặc định cho một thay đổi riêng service. Event diện rộng làm tăng tải lên Config Server và broker, đồng thời có thể tạo ra thay đổi runtime ngoài phạm vi mong muốn.
+Do not use broadcast as the default choice for a service-specific change. Wide events increase load on Config Server and the broker, and can trigger unintended runtime changes outside the desired scope.
 
-## 8. Phân biệt busrefresh với refresh cục bộ
+## 8. Distinguishing busrefresh from Local Refresh
 
-| Endpoint | Phạm vi | Mục đích |
+| Endpoint | Scope | Purpose |
 | --- | --- | --- |
-| `POST /actuator/refresh` | Một application instance | Refresh Environment và các bean hỗ trợ trên chính instance đó |
-| `POST /actuator/busrefresh` | Mọi node trên Bus | Phát refresh event cho toàn Bus |
-| `POST /actuator/busrefresh/{destination}` | Node khớp destination | Phát refresh event có chọn lọc |
+| `POST /actuator/refresh` | One application instance | Refreshes Environment and supported beans on that single instance |
+| `POST /actuator/busrefresh` | All nodes on the Bus | Broadcasts a refresh event across the entire Bus |
+| `POST /actuator/busrefresh/{destination}` | Nodes matching destination | Broadcasts a targeted refresh event |
 
-Bus refresh làm sạch cache của RefreshScope và rebind các bean `@ConfigurationProperties` theo cơ chế Spring Cloud Context. Nó không tự khởi động lại mọi singleton hoặc thay thế mọi tài nguyên runtime. Bean giữ giá trị trong field, connection pool hoặc client tự quản lý có thể cần một cơ chế cập nhật riêng.
+Bus refresh clears the `RefreshScope` cache and rebinds `@ConfigurationProperties` beans via Spring Cloud Context. It does not automatically restart every singleton or replace all runtime resources. Beans holding values in fields, connection pools, or self-managed clients may require a dedicated update mechanism.
 
-Một request `busrefresh` thành công chỉ cho biết endpoint đã tiếp nhận yêu cầu phát event. Nó không phải acknowledgement rằng mọi client đã nạp cấu hình và mọi bean đã áp dụng giá trị mới. Cần kiểm tra từng instance sau khi phát event.
+A successful `busrefresh` request only indicates that the endpoint accepted the request to publish the event. It is not an acknowledgment that all clients have fetched configuration and all beans have applied the new values. Each instance must be checked after publishing the event.
 
-## 9. Chuẩn bị dữ liệu để xác minh kết quả
+## 9. Preparing Data to Verify Results
 
-Không nên dùng password hoặc secret để chứng minh refresh. Thêm một property không nhạy cảm vào cấu hình kiểm thử:
+Do not use passwords or secrets to prove a refresh occurred. Add a non-sensitive property to test configuration:
 
 ~~~yaml
 config:
@@ -234,7 +234,7 @@ orders:
     banner: "config-test-2"
 ~~~
 
-Có thể đọc property trên từng client qua Actuator trong môi trường test:
+In a test environment, you can read the property on each client via Actuator:
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -247,41 +247,41 @@ curl --fail --silent --show-error \
   "http://payment-a:8083/actuator/env/config.release-id"
 ~~~
 
-Để các lệnh trên hoạt động, profile integration-test cần expose thêm endpoint `env`, ví dụ `management.endpoints.web.exposure.include: health,info,busrefresh,env`. Chỉ mở endpoint này trong môi trường kiểm thử được cô lập và có xác thực. Trong production, ưu tiên health contributor hoặc metric chỉ trả release ID; không expose Environment rộng chỉ để kiểm tra Bus.
+For the commands above to work, the integration-test profile needs to expose `env` as well, e.g., `management.endpoints.web.exposure.include: health,info,busrefresh,env`. Only open this endpoint in isolated, authenticated test environments. In production, prefer a health contributor or metric that returns only the release ID; do not broadly expose Environment just to test Bus.
 
-Endpoint `env` có thể tiết lộ thông tin cấu hình. Chỉ expose trong môi trường test hoặc mạng quản trị, bật authentication/authorization và giữ sanitization. Trong production, ưu tiên một health contributor hoặc metric chỉ trả release ID đã được phê duyệt.
+The `env` endpoint can reveal configuration details. Only expose it in test environments or administrative networks, enable authentication/authorization, and keep sanitization enabled. In production, prefer a health contributor or metric returning only an approved release ID.
 
-Nếu muốn kiểm tra bean đã binding, expose `configprops` trong test hoặc tạo một test-only endpoint chỉ trả giá trị không nhạy cảm. Không trả toàn bộ Environment hoặc bean chứa secret.
+If you want to verify bound beans, expose `configprops` in tests or create a test-only endpoint returning only non-sensitive values. Never return the full Environment or beans containing secrets.
 
-## 10. Kịch bản integration test với nhiều context
+## 10. Multi-Context Integration Test Scenario
 
-Có thể chạy ba application context trong một integration test hoặc ba process riêng biệt:
+You can run three application contexts inside one integration test or as three separate processes:
 
 - Context A: `orders-service:0:orders-a`.
 - Context B: `orders-service:1:orders-b`.
 - Context C: `payment-service:0:payment-a`.
 
-Các context dùng chung một RabbitMQ Testcontainer hoặc Kafka Testcontainer. Config Server test trả release ID theo application. Sau khi cả ba context kết nối broker, test gọi endpoint busrefresh với destination cụ thể.
+The contexts share a RabbitMQ Testcontainer or Kafka Testcontainer. The test Config Server returns a release ID per application. Once all three contexts connect to the broker, the test invokes the `busrefresh` endpoint with a specific destination.
 
-Một bài test theo trình tự:
+A sequential test flow:
 
-1. Khởi động broker.
-2. Khởi động Config Server test với cấu hình release 1.
-3. Khởi động ba client context và đợi health/readiness của cả ba.
-4. Xác nhận ba instance đều đang dùng release 1.
-5. Thay cấu hình orders-service ở test backend thành release 2.
-6. Gọi `/actuator/busrefresh/orders-service:0:orders-a`.
-7. Đợi orders-a lên release 2; xác nhận orders-b và payment-a vẫn ở release 1.
-8. Gọi `/actuator/busrefresh/orders-service:**`.
-9. Đợi cả hai orders instance lên release 2; xác nhận payment-a không đổi.
-10. Thay cấu hình chung, gọi broadcast không có destination và xác nhận tất cả node nhận giá trị mới.
-11. Dừng context và broker sạch sẽ để test sau không nhận event cũ.
+1. Start the broker.
+2. Start the test Config Server with release 1 configuration.
+3. Start the three client contexts and wait for health/readiness of all three.
+4. Confirm all three instances are using release 1.
+5. Update `orders-service` configuration in the test backend to release 2.
+6. Call `/actuator/busrefresh/orders-service:0:orders-a`.
+7. Wait for `orders-a` to reach release 2; confirm `orders-b` and `payment-a` remain on release 1.
+8. Call `/actuator/busrefresh/orders-service:**`.
+9. Wait for both `orders` instances to reach release 2; confirm `payment-a` is unchanged.
+10. Update shared configuration, invoke broadcast without destination, and verify all nodes receive the new value.
+11. Stop contexts and broker cleanly so subsequent tests do not receive stale events.
 
-Nếu test dùng Git backend, phải cập nhật repository và bảo đảm Config Server đã nhìn thấy revision mới trước khi gửi refresh event. Nếu Config Server vẫn trả release 1, Bus có thể hoạt động đúng nhưng client vẫn nhận lại giá trị cũ.
+If the test uses a Git backend, update the repository and ensure Config Server sees the new revision before sending the refresh event. If Config Server still returns release 1, Bus may work properly while clients still receive the old value.
 
-## 11. Ví dụ kiểm tra bất đồng bộ bằng Awaitility
+## 11. Example Asynchronous Check with Awaitility
 
-Vì Bus xử lý event bất đồng bộ, test nên đợi điều kiện cuối cùng thay vì sleep cố định. Ví dụ minh họa với helper đọc release ID của từng instance:
+Because Bus processes events asynchronously, tests should wait for the final condition instead of sleeping for a fixed duration. Illustrative example with a helper reading each instance's release ID:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -316,60 +316,60 @@ class BusDestinationIntegrationTest {
 }
 ~~~
 
-`ConfigTestClient` là helper của test, chịu trách nhiệm cập nhật backend, gọi endpoint có xác thực và đọc release ID từ endpoint test-only. Đây là khung minh họa, không phải một class có sẵn của Spring Cloud Bus. Cần cấu hình helper để gọi đúng URL và kiểm tra response status.
+`ConfigTestClient` is a test helper responsible for updating the backend, calling the authenticated endpoint, and reading the release ID from a test-only endpoint. This is an illustrative scaffold, not a built-in Spring Cloud Bus class. Configure the helper to hit the right URLs and check response statuses.
 
-Với test theo service, thay destination thành `orders-service:**` và kỳ vọng cả orders-a lẫn orders-b chuyển revision. Với broadcast, bỏ destination và kỳ vọng cả ba instance chuyển revision.
+For the service-wide test, change the destination to `orders-service:**` and expect both `orders-a` and `orders-b` to move to the new revision. For broadcast, omit the destination and expect all three instances to move to the new revision.
 
-Không dùng `Thread.sleep()` để đoán thời điểm event đến. Awaitility cho phép đợi một điều kiện với timeout xác định và trả lỗi có ngữ cảnh nếu cụm không hội tụ.
+Do not use `Thread.sleep()` to guess when events arrive. Awaitility waits for a condition with a defined timeout and reports contextual errors if the cluster does not converge.
 
-## 12. Kiểm tra ID trùng và destination không khớp
+## 12. Checking Duplicate IDs and Mismatched Destinations
 
-Hai lỗi cấu hình có thể làm test destination thất bại:
+Two configuration mistakes can cause destination tests to fail:
 
-**ID trùng nhau**
+**Duplicate IDs**
 
-Nếu hai replica cùng khai báo `spring.cloud.bus.id=orders-service:0:orders-a`, Bus không thể phân biệt chúng như hai node riêng biệt. Hãy kiểm tra cấu hình runtime của từng process, không chỉ kiểm tra file YAML dùng chung.
+If two replicas both declare `spring.cloud.bus.id=orders-service:0:orders-a`, Bus cannot distinguish them as two separate nodes. Inspect the runtime configuration of each process, not just shared YAML files.
 
-**Destination không khớp**
+**Mismatched destinations**
 
-Nếu instance có ID `orders-service:1:orders-b` nhưng test gửi `orders:*`, pattern có thể không khớp service ID thực tế. Destination cần được xây dựng từ ID mà từng instance thực sự đăng ký trên Bus.
+If an instance has ID `orders-service:1:orders-b` but the test sends `orders:*`, the pattern may fail to match the actual service ID. Destinations must be constructed from the IDs that each instance actually registers on the Bus.
 
-Có thể ghi service ID đã đăng ký ở log khởi động hoặc expose một giá trị chẩn đoán không nhạy cảm. Không log broker password hoặc token khi bật debug để điều tra.
+You can log the registered service ID at startup or expose a non-sensitive diagnostic value. Do not log broker passwords or tokens when enabling debug logging for investigation.
 
-## 13. Kiểm tra broker và đường truyền event
+## 13. Checking the Broker and Event Delivery Path
 
-Khi event không đến đúng instance, kiểm tra theo thứ tự:
+When an event does not reach the intended instance, check in order:
 
-1. Config Server/client có Bus starter tương ứng trên classpath không?
-2. Tất cả node có kết nối cùng RabbitMQ/Kafka cluster không?
-3. Các node có cùng cấu hình Bus destination và môi trường không?
-4. Broker có connection/consumer/subscription của các instance không?
-5. Có lỗi authentication, TLS, virtual host, topic ACL hoặc network không?
-6. Service ID của từng instance có duy nhất không?
-7. Destination pattern có khớp đúng ID không?
-8. Client có nhận event nhưng fetch Config Server thất bại không?
+1. Do Config Server/clients have the corresponding Bus starter on the classpath?
+2. Are all nodes connected to the same RabbitMQ/Kafka cluster?
+3. Do nodes share the same Bus destination and environment configuration?
+4. Does the broker show active connections/consumers/subscriptions for the instances?
+5. Are there authentication, TLS, virtual host, topic ACL, or network errors?
+6. Is each instance's service ID unique?
+7. Does the destination pattern accurately match the IDs?
+8. Did the client receive the event, yet fail to fetch from Config Server?
 
-Với RabbitMQ, quan sát connection, channel, exchange và queue theo topology do binder tạo. Với Kafka, kiểm tra topic, consumer group, partition assignment và consumer lag. Tên resource cụ thể phụ thuộc binder và phiên bản Spring Cloud Stream; không hard-code giả định topology khi chưa kiểm tra broker thực tế.
+With RabbitMQ, inspect connections, channels, exchanges, and queues matching the topology created by the binder. With Kafka, inspect topics, consumer groups, partition assignments, and consumer lag. Specific resource names depend on the binder and Spring Cloud Stream version; do not hardcode topology assumptions without checking the actual broker.
 
-Có thể tạm ngắt kết nối một client trong môi trường test để xác nhận hệ thống phát hiện instance chưa hội tụ. Sau khi kết nối lại, kiểm tra liệu client có nhận event bị bỏ lỡ hay cần một lần refresh chủ động. Không giả định mọi broker hoặc cấu hình consumer đều lưu sự kiện đủ lâu cho một instance offline.
+You can temporarily disconnect one client in a test environment to verify the system detects the unconverged instance. After reconnecting, check whether the client receives missed events or needs an explicit refresh. Do not assume every broker or consumer configuration retains events long enough for an offline instance.
 
-## 14. Kiểm tra event được xử lý đúng một phạm vi
+## 14. Verifying Events Are Processed Only Within Scope
 
-Không nên chỉ đếm số HTTP request tới endpoint. Một lần phát event có thể được nhận bởi nhiều node, nhưng mỗi node tự quyết định có xử lý hay bỏ qua dựa trên destination. Nên xác minh:
+Do not only count HTTP requests to the endpoint. A single event broadcast can be received by many nodes, with each node deciding whether to process or ignore it based on the destination. Verify:
 
-- Node mục tiêu có đổi release ID.
-- Node không nằm trong destination không đổi release ID.
-- Node ngoài service không bị ảnh hưởng bởi pattern theo service.
-- Một event không làm ứng dụng chạy nghiệp vụ lặp lại ngoài ý muốn.
-- Refresh có thể gọi lặp mà không gây hỏng state hoặc tạo side effect nguy hiểm.
+- Targeted nodes update their release ID.
+- Nodes outside the destination do not change their release ID.
+- Nodes of other services are unaffected by a service-scoped pattern.
+- One event does not cause the application to execute business logic repeatedly by accident.
+- Refresh can be called repeatedly without corrupting state or causing dangerous side effects.
 
-Bus refresh chủ yếu là thao tác nạp lại cấu hình. Nếu listener tùy biến của ứng dụng thực hiện side effect khi nhận Environment change, listener đó cần được thiết kế idempotent. Test không nên giả định broker bảo đảm exactly-once cho toàn bộ hành vi nghiệp vụ.
+Bus refresh is primarily a configuration reload operation. If custom application listeners perform side effects on Environment changes, those listeners must be designed to be idempotent. Tests should not assume the broker guarantees exactly-once execution for all business behavior.
 
-## 15. Bảo mật endpoint Bus trong kiểm thử và production
+## 15. Securing Bus Endpoints in Testing and Production
 
-Endpoint `busrefresh` có thể thay đổi hành vi của một hoặc nhiều instance. Chỉ expose và cho phép gọi từ danh tính vận hành được phân quyền.
+The `busrefresh` endpoint can change the behavior of one or many instances. Only expose it and permit calls from authorized operational identities.
 
-Ví dụ chỉ expose health và busrefresh:
+Example exposing only `health`, `info`, and `busrefresh`:
 
 ~~~yaml
 management:
@@ -379,71 +379,70 @@ management:
         include: health,info,busrefresh
 ~~~
 
-Các biện pháp cần có:
+Required safeguards:
 
-- Bảo vệ endpoint bằng Spring Security hoặc gateway quản trị.
-- Giới hạn truy cập theo mạng quản trị và service identity.
-- Dùng TLS cho kết nối HTTP và broker.
-- Cấp quyền broker tối thiểu cho publisher/consumer.
-- Ghi audit người gọi, thời điểm, destination và release ID mục tiêu.
-- Không log Authorization header, broker credential hoặc secret trong Environment.
-- Không expose `busenv` hoặc `busshutdown` nếu bài toán không cần.
-- Không dùng endpoint test-only để đọc toàn bộ cấu hình ở production.
+- Protect the endpoint with Spring Security or an administrative gateway.
+- Restrict access by administrative network and service identity.
+- Use TLS for HTTP and broker connections.
+- Grant least-privilege broker permissions for publishers/consumers.
+- Audit the caller, timestamp, destination, and target release ID.
+- Never log `Authorization` headers, broker credentials, or secrets in the Environment.
+- Do not expose `busenv` or `busshutdown` unless the problem genuinely requires them.
+- Never use test-only endpoints to read full configuration in production.
 
-Destination pattern càng rộng thì phạm vi tác động càng lớn. Trước khi broadcast toàn Bus, phải xác định các service tham gia và xác nhận thay đổi áp dụng cho tất cả.
+The broader the destination pattern, the larger the blast radius. Before broadcasting across the entire Bus, identify participating services and confirm the change applies to all of them.
 
-## 16. Bảng test case đề xuất
+## 16. Suggested Test Case Table
 
-| Mã | Tình huống | Destination | Kết quả cần xác nhận |
+| ID | Scenario | Destination | Outcome to Verify |
 | --- | --- | --- | --- |
-| BUS-01 | Một instance trong service | `orders-service:0:orders-a` | Chỉ orders-a đổi release ID |
-| BUS-02 | Tất cả replica của một service | `orders-service:**` | orders-a và orders-b đổi; payment giữ nguyên |
-| BUS-03 | Broadcast toàn Bus | Không có destination | Tất cả instance đổi |
-| BUS-04 | Destination không khớp | `unknown-service:**` | Không instance nào trong cụm đổi |
-| BUS-05 | ID trùng | Hai node cùng bus ID | Test phát hiện cấu hình ID không hợp lệ |
-| BUS-06 | Một client mất kết nối broker | Theo service hoặc instance | Cảnh báo node chưa nhận event; xác minh phục hồi |
-| BUS-07 | Config Server chưa có revision mới | Theo service | Event có thể đến nhưng client vẫn đọc revision cũ; test phải thất bại theo expected release |
-| BUS-08 | Bean không hỗ trợ refresh | Theo instance | Environment đổi nhưng runtime assertion phát hiện bean còn giá trị cũ |
-| BUS-09 | Broker từ chối xác thực | Broadcast | Publish/consume failure được ghi nhận |
-| BUS-10 | Event gửi trùng | Cùng destination | Cấu hình cuối cùng đúng, không phát sinh side effect lặp nguy hiểm |
+| BUS-01 | Single instance within a service | `orders-service:0:orders-a` | Only `orders-a` changes release ID |
+| BUS-02 | All replicas of one service | `orders-service:**` | `orders-a` and `orders-b` update; `payment` stays unchanged |
+| BUS-03 | Bus-wide broadcast | No destination | All instances update |
+| BUS-04 | Unmatched destination | `unknown-service:**` | No instance in the cluster changes |
+| BUS-05 | Duplicate ID | Two nodes with same bus ID | Test detects invalid ID configuration |
+| BUS-06 | One client disconnected from broker | By service or instance | Flags node that missed event; verifies recovery |
+| BUS-07 | Config Server lacks new revision | By service | Event may arrive but client still reads old revision; test fails against expected release |
+| BUS-08 | Bean does not support refresh | By instance | Environment changes yet runtime assertion detects stale value in bean |
+| BUS-09 | Broker rejects authentication | Broadcast | Publish/consume failure is recorded |
+| BUS-10 | Duplicate event delivery | Same destination | Final configuration is correct with no dangerous duplicate side effects |
 
-Test BUS-04 cần hiểu rõ phạm vi: event có thể được publish thành công nhưng không có instance nào match destination. HTTP response từ node phát lệnh không nhất thiết phản ánh số receiver khớp pattern.
+Test BUS-04 requires understanding the scope: the event may be published successfully while zero instances match the destination. The HTTP response from the command-issuing node does not necessarily reflect the number of matching receivers.
 
-## 17. Chẩn đoán khi kết quả không như mong đợi
+## 17. Diagnosing Unexpected Results
 
-| Hiện tượng | Nguyên nhân có thể | Hành động |
+| Symptom | Possible Cause | Action |
 | --- | --- | --- |
-| Endpoint trả 404 | Actuator hoặc busrefresh chưa được expose | Kiểm tra dependency và exposure include |
-| Endpoint trả 401/403 | Security policy từ chối | Kiểm tra authentication/authorization |
-| Endpoint trả thành công nhưng không node nào đổi | Destination không khớp hoặc event không tới broker | Kiểm tra bus ID, broker và log |
-| Một replica không refresh | ID trùng, broker disconnect hoặc node offline | Xác minh service ID và connection của instance |
-| Service khác cũng refresh | Destination bị bỏ trống hoặc pattern quá rộng | Kiểm tra path gửi đến endpoint |
-| Client nhận event nhưng giá trị không đổi | Config Server chưa có revision mới hoặc label sai | Gọi Environment endpoint trực tiếp |
-| Environment đổi nhưng bean vẫn cũ | Bean không hỗ trợ rebind/RefreshScope | Kiểm tra bean lifecycle hoặc restart |
-| Local test chạy nhưng cluster lỗi | Mỗi local process có port khác, cluster lại dùng ID cố định | Cấu hình ID duy nhất theo replica |
-| Test lúc qua lúc trượt | Assertion chạy trước khi event hoàn tất | Dùng Awaitility và timeout phù hợp |
+| Endpoint returns 404 | Actuator or `busrefresh` is not exposed | Check dependencies and exposure include list |
+| Endpoint returns 401/403 | Security policy rejected the call | Check authentication/authorization |
+| Endpoint succeeds but no node updates | Destination mismatch or event did not reach broker | Check bus IDs, broker, and logs |
+| One replica does not refresh | Duplicate ID, broker disconnect, or node offline | Verify the instance's service ID and connection |
+| Other service also refreshes | Destination omitted or overly broad pattern | Check the path sent to the endpoint |
+| Client receives event but values stay unchanged | Config Server lacks new revision or wrong label | Query the Environment endpoint directly |
+| Environment updates but bean stays stale | Bean does not support rebind/RefreshScope | Check bean lifecycle or restart |
+| Local test passes but cluster fails | Local processes use distinct ports while cluster sets fixed ID | Configure unique ID per replica |
+| Flaky test results | Assertion runs before event completes | Use Awaitility with an appropriate timeout |
 
-Khi chẩn đoán, đi theo đường đi của event: endpoint → publish → broker → receiver → destination match → Config Server fetch → bean/runtime apply. Mỗi bước nên có log correlation hoặc metric riêng để biết sự kiện dừng ở đâu.
+When diagnosing, trace the event path: endpoint → publish → broker → receiver → destination match → Config Server fetch → bean/runtime apply. Each step should have correlation logs or metrics to see where the event stopped.
 
-## 18. Nguyên tắc kiểm thử và vận hành
+## 18. Testing and Operational Principles
 
-- Tạo ít nhất hai replica cùng service và một instance service khác để kiểm tra phạm vi.
-- Gán service ID duy nhất cho từng instance.
-- Dùng cùng broker và Bus destination cho các node thuộc cùng cụm.
-- Kiểm thử cả exact instance ID, wildcard theo service và broadcast toàn Bus.
-- Đổi revision tại Config Server trước khi phát refresh.
-- Xác minh kết quả trên từng instance bằng release ID không nhạy cảm.
-- Dùng Awaitility hoặc polling có timeout, không dùng sleep cố định.
-- Kiểm tra node không thuộc destination vẫn giữ trạng thái cũ.
-- Tách fetch failure, event delivery failure và bean refresh failure.
-- Bảo vệ Actuator endpoint, broker credential và dữ liệu cấu hình.
-- Không coi HTTP 200 là bằng chứng mọi instance đã hội tụ.
+- Run at least two replicas of the same service and one instance of a different service to test scoping.
+- Assign a unique service ID to each instance.
+- Use the same broker and Bus destination for nodes in the same cluster.
+- Test exact instance IDs, service-level wildcards, and Bus-wide broadcasts.
+- Update the revision on Config Server before publishing the refresh.
+- Verify results on each instance using a non-sensitive release ID.
+- Use Awaitility or polling with timeouts instead of fixed sleeps.
+- Verify nodes outside the destination retain their previous state.
+- Separate fetch failures, event delivery failures, and bean refresh failures.
+- Protect Actuator endpoints, broker credentials, and configuration data.
+- Never treat HTTP 200 as proof that all instances have converged.
 
-Kiểm thử Bus nhiều instance phải chứng minh được cả hai chiều: instance đúng đã nhận và áp dụng refresh, instance ngoài phạm vi không bị tác động. Service ID duy nhất giúp Bus phân biệt node; destination pattern giới hạn phạm vi event; broker vận chuyển sự kiện; Config Client fetch cấu hình và cập nhật bean theo vòng đời được hỗ trợ. Khi kiểm tra từng instance bằng release ID và đợi trạng thái hội tụ trong một timeout xác định, nhóm có thể tin cậy hơn vào việc refresh cấu hình có chọn lọc trong hệ thống Spring Boot chạy nhiều replica.
+Multi-instance Bus testing must prove both directions: targeted instances received and applied the refresh, and out-of-scope instances were unaffected. Unique service IDs let Bus distinguish nodes; destination patterns limit event scope; the broker transports events; Config Client fetches configuration and updates beans according to supported lifecycles. By verifying each instance via a release ID and awaiting convergence within a defined timeout, teams can rely more confidently on selective configuration refresh in multi-replica Spring Boot systems.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Bus – Addressing Instances](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/addressing.html)
 - [Spring Cloud Bus – Bus Endpoints](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/bus-endpoints.html)
 - [Spring Cloud Bus – Quickstart](https://docs.spring.io/spring-cloud-bus/reference/quickstart.html)
-

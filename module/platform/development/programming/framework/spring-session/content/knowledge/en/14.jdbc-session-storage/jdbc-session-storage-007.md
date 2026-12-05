@@ -1,19 +1,19 @@
-# Chỉ mục thời điểm hết hạn, principal và tra cứu phiên
+# Expiration Index, Principal Index, and Session Lookup
 
-Spring Session JDBC lưu phiên trong cơ sở dữ liệu quan hệ và dùng các chỉ mục để tìm phiên theo session ID, xác định phiên đã đến hạn dọn dẹp và tra cứu các phiên của một người dùng. Ba nhu cầu này tương ứng với ba cột quan trọng trong bảng `SPRING_SESSION`: `SESSION_ID`, `EXPIRY_TIME` và `PRINCIPAL_NAME`.
+Spring Session JDBC stores sessions in a relational database and uses indexes to find sessions by session ID, identify sessions due for cleanup, and look up a user's sessions. These three needs correspond to three key columns in the `SPRING_SESSION` table: `SESSION_ID`, `EXPIRY_TIME`, and `PRINCIPAL_NAME`.
 
-`JdbcIndexedSessionRepository` triển khai cả `SessionRepository` và `FindByIndexNameSessionRepository`. Nhờ đó, ứng dụng có thể tiếp tục dùng `HttpSession` qua `SessionRepositoryFilter`, đồng thời có thể tra cứu nhiều phiên theo principal khi cần quản lý đăng nhập đồng thời, buộc đăng xuất hoặc hiển thị danh sách phiên của tài khoản. Để các truy vấn này hoạt động hiệu quả và đúng, schema phải có đúng chỉ mục, dữ liệu principal phải được ghi vào session và tác vụ dọn phiên hết hạn phải được vận hành phù hợp.
+`JdbcIndexedSessionRepository` implements both `SessionRepository` and `FindByIndexNameSessionRepository`. As a result, applications can continue using `HttpSession` through `SessionRepositoryFilter` while also looking up multiple sessions by principal when managing concurrent logins, forcing logout, or displaying an account's active session list. For these queries to work accurately and efficiently, the schema must have the proper indexes, principal data must be recorded in the session, and the expired session cleanup task must be operated appropriately.
 
-## 1. Mô hình dữ liệu và các chỉ mục mặc định
+## 1. Data Model and Default Indexes
 
-### 1.1. Hai bảng lưu session
+### 1.1. The Two Session Storage Tables
 
-Spring Session JDBC mặc định dùng hai bảng:
+Spring Session JDBC uses two tables by default:
 
-- `SPRING_SESSION`: lưu thông tin chung của mỗi phiên, bao gồm ID, thời gian, timeout và principal.
-- `SPRING_SESSION_ATTRIBUTES`: lưu từng thuộc tính session dưới dạng bản ghi riêng, gắn với khóa nội bộ của phiên.
+- `SPRING_SESSION`: stores general information for each session, including IDs, timestamps, timeout, and principal.
+- `SPRING_SESSION_ATTRIBUTES`: stores each session attribute as a separate row linked to the session's internal key.
 
-Ví dụ schema PostgreSQL theo tài liệu Spring Session:
+Example PostgreSQL schema per Spring Session documentation:
 
 ```sql
 CREATE TABLE SPRING_SESSION (
@@ -47,70 +47,70 @@ CREATE INDEX SPRING_SESSION_ATTRIBUTES_IX1
     ON SPRING_SESSION_ATTRIBUTES (SESSION_PRIMARY_ID);
 ```
 
-Kiểu dữ liệu của cột nhị phân và một số chi tiết DDL thay đổi theo hệ quản trị cơ sở dữ liệu. Spring Session đóng gói script schema cho nhiều nhà cung cấp tại `org/springframework/session/jdbc/schema-*.sql`; nên dùng script đúng database và đúng phiên bản thư viện đang triển khai. <Link url="https://docs.spring.io/spring-session/reference/configuration/jdbc.html" title="Tài liệu Spring Session JDBC" />
+The binary column data type and some DDL details vary across database management systems. Spring Session packages schema scripts for many vendors at `org/springframework/session/jdbc/schema-*.sql`; use the script matching your exact database and deployed library version. <Link url="https://docs.spring.io/spring-session/reference/configuration/jdbc.html" title="Spring Session JDBC Documentation" />
 
-### 1.2. Ý nghĩa của từng khóa
+### 1.2. Meaning of Each Key
 
-| Cột hoặc chỉ mục | Vai trò | Truy vấn được hỗ trợ |
+| Column or index | Role | Supported queries |
 |---|---|---|
-| `PRIMARY_ID` — khóa chính | Định danh nội bộ của hàng session trong cơ sở dữ liệu | Join tới bảng thuộc tính và thao tác nội bộ |
-| `SESSION_ID` — unique index | ID phiên được client gửi qua cookie hoặc header | Tìm một session theo ID |
-| `EXPIRY_TIME` — index | Thời điểm hết hạn được tính từ lần truy cập cuối và timeout | Tìm/xóa các phiên đã hết hạn |
-| `PRINCIPAL_NAME` — index | Tên principal được liên kết với phiên | Liệt kê các session của một người dùng |
-| `SESSION_PRIMARY_ID` trong bảng attributes | Liên kết thuộc tính với hàng session | Đọc/xóa thuộc tính theo phiên |
-| `(SESSION_PRIMARY_ID, ATTRIBUTE_NAME)` — khóa chính bảng attributes | Mỗi tên thuộc tính chỉ có một giá trị trong một session | Tìm hoặc cập nhật một thuộc tính |
+| `PRIMARY_ID` — primary key | Internal identifier of the session row in the database | Joins to the attributes table and internal operations |
+| `SESSION_ID` — unique index | Session ID sent by the client via cookie or header | Look up a single session by ID |
+| `EXPIRY_TIME` — index | Expiration timestamp calculated from last access and timeout | Find/delete expired sessions |
+| `PRINCIPAL_NAME` — index | Principal name associated with the session | List sessions belonging to a user |
+| `SESSION_PRIMARY_ID` in attributes table | Links attributes to the session row | Read/delete attributes by session |
+| `(SESSION_PRIMARY_ID, ATTRIBUTE_NAME)` — attributes table PK | Each attribute name has at most one value per session | Find or update a single attribute |
 
-`PRIMARY_ID` và `SESSION_ID` có mục đích khác nhau. `PRIMARY_ID` là khóa nội bộ, ổn định để liên kết hai bảng. `SESSION_ID` là định danh phiên mà Spring Session trao đổi với client. Không dùng `PRIMARY_ID` làm cookie session ID và không tự sửa `SESSION_ID` trực tiếp trong database.
+`PRIMARY_ID` and `SESSION_ID` serve different purposes. `PRIMARY_ID` is a stable internal key linking the two tables. `SESSION_ID` is the session identifier exchanged between Spring Session and the client. Do not use `PRIMARY_ID` as the cookie session ID and do not modify `SESSION_ID` directly in the database.
 
-`SPRING_SESSION_IX1` là unique index vì hai hàng không được có cùng `SESSION_ID`. Hai chỉ mục `EXPIRY_TIME` và `PRINCIPAL_NAME` là index thường vì nhiều phiên có thể cùng hết hạn tại một thời điểm hoặc thuộc về cùng một người dùng.
+`SPRING_SESSION_IX1` is a unique index because two rows must never share the same `SESSION_ID`. The `EXPIRY_TIME` and `PRINCIPAL_NAME` indexes are non-unique because many sessions may expire at the same timestamp or belong to the same user.
 
-## 2. Chỉ mục `EXPIRY_TIME` và vòng đời phiên
+## 2. The EXPIRY_TIME Index and Session Lifecycle
 
-### 2.1. Tính thời điểm hết hạn
+### 2.1. Calculating the Expiration Timestamp
 
-Session có hai giá trị chính để xác định thời hạn không hoạt động:
+A session has two core values for determining its inactivity lifetime:
 
-- `LAST_ACCESS_TIME`: lần truy cập cuối được ghi nhận, lưu dưới dạng epoch milliseconds.
-- `MAX_INACTIVE_INTERVAL`: khoảng không hoạt động tối đa, lưu theo giây.
+- `LAST_ACCESS_TIME`: most recently recorded access time, stored as epoch milliseconds.
+- `MAX_INACTIVE_INTERVAL`: maximum inactivity duration, stored in seconds.
 
-Spring Session tính `EXPIRY_TIME` theo thời điểm truy cập cuối cộng với khoảng không hoạt động tối đa:
+Spring Session calculates `EXPIRY_TIME` as the last access timestamp plus the maximum inactivity interval:
 
 \[
 T_{expiry}=T_{lastAccess}+I_{maxInactive}
 \]
 
-`EXPIRY_TIME` được lưu dưới dạng epoch milliseconds. Vì vậy, `MAX_INACTIVE_INTERVAL` và `EXPIRY_TIME` không cùng đơn vị. Khi viết SQL hoặc công cụ chẩn đoán, không cộng trực tiếp số giây vào một timestamp milliseconds.
+`EXPIRY_TIME` is stored as epoch milliseconds. Therefore, `MAX_INACTIVE_INTERVAL` and `EXPIRY_TIME` do not share the same unit. When writing SQL or diagnostic tools, do not add seconds directly to a millisecond timestamp.
 
-Ví dụ: nếu lần truy cập cuối là 10:00 và timeout là 30 phút, hạn logic của session là 10:30. Một request hợp lệ tiếp tục dùng session trước hạn sẽ làm mới `LAST_ACCESS_TIME`, từ đó repository tính lại `EXPIRY_TIME` khi lưu session.
+For example, if the last access was at 10:00 and the timeout is 30 minutes, the logical session expiration is 10:30. A valid request continuing to use the session before expiration refreshes `LAST_ACCESS_TIME`, from which the repository recalculates `EXPIRY_TIME` when saving the session.
 
-Nếu `MAX_INACTIVE_INTERVAL` âm, session được cấu hình không hết hạn theo inactivity timeout. Trong implementation JDBC, `EXPIRY_TIME` của trường hợp này được đặt ở một mốc rất xa trong tương lai để không bị tác vụ dọn thông thường xóa như một session hết hạn.
+If `MAX_INACTIVE_INTERVAL` is negative, the session is configured not to expire via inactivity timeout. In the JDBC implementation, `EXPIRY_TIME` in this case is set far into the future so normal cleanup tasks do not delete it as an expired session.
 
-### 2.2. Vì sao cần index trên `EXPIRY_TIME`?
+### 2.2. Why Is an Index on EXPIRY_TIME Needed?
 
-Spring Session JDBC chạy câu lệnh dọn phiên hết hạn có dạng:
+Spring Session JDBC executes an expired-session cleanup statement of the form:
 
 ```sql
 DELETE FROM SPRING_SESSION
 WHERE EXPIRY_TIME < ?;
 ```
 
-Điều kiện là một phép so sánh theo khoảng (`<`) trên `EXPIRY_TIME`. Index `SPRING_SESSION_IX2` giúp database tìm các hàng đến hạn mà không phải quét toàn bộ bảng trong những trường hợp query planner có thể sử dụng index. Khi xóa hàng cha, khóa ngoại `ON DELETE CASCADE` giúp xóa các thuộc tính tương ứng trong `SPRING_SESSION_ATTRIBUTES`.
+The condition is a range comparison (`<`) on `EXPIRY_TIME`. The `SPRING_SESSION_IX2` index helps the database locate due rows without scanning the entire table in cases where the query planner can use the index. When deleting a parent row, the `ON DELETE CASCADE` foreign key removes matching attributes in `SPRING_SESSION_ATTRIBUTES`.
 
-Nếu thiếu index này, tác vụ dọn dẹp có thể phải quét nhiều hàng khi bảng session lớn. Hệ quả là tăng I/O, thời gian giữ lock và tải database, đặc biệt khi có nhiều instance cùng sử dụng repository.
+Without this index, the cleanup task may have to scan many rows once the session table grows large. The consequence is increased I/O, lock retention time, and database load, especially when multiple instances share the repository.
 
-### 2.3. Hết hạn logic và dọn dữ liệu vật lý là hai bước
+### 2.3. Logical Expiration and Physical Cleanup Are Two Separate Steps
 
-Không nên đồng nhất việc session không còn hợp lệ với việc hàng database đã bị xóa:
+Do not equate a session becoming invalid with its database row already being deleted:
 
-1. Khi `EXPIRY_TIME` đã qua, session không còn hợp lệ theo inactivity timeout.
-2. `JdbcIndexedSessionRepository.findById(sessionId)` đọc session và kiểm tra `isExpired()`. Nếu session đã hết hạn, repository xóa nó và trả về `null`.
-3. Tác vụ cleanup định kỳ xóa những hàng có `EXPIRY_TIME` nhỏ hơn thời điểm hiện tại, kể cả các phiên không còn được request truy cập.
+1. Once `EXPIRY_TIME` has passed, the session is no longer valid under the inactivity timeout.
+2. `JdbcIndexedSessionRepository.findById(sessionId)` reads the session and checks `isExpired()`. If expired, the repository deletes it and returns `null`.
+3. The periodic cleanup task deletes rows whose `EXPIRY_TIME` is less than the current time, including sessions no longer accessed by requests.
 
-Vì cleanup chạy theo lịch, một hàng đã hết hạn có thể vẫn tồn tại trong database cho đến lần chạy dọn tiếp theo. Điều đó không có nghĩa request mang session ID cũ được phép sử dụng phiên: `findById` vẫn kiểm tra hết hạn logic.
+Because cleanup runs on a schedule, an expired row can still exist in the database until the next cleanup run. That does not mean a request carrying an old session ID is allowed to use the session: `findById` still checks logical expiration.
 
-### 2.4. Lịch dọn phiên mặc định
+### 2.4. Default Cleanup Schedule
 
-`JdbcIndexedSessionRepository` mặc định chạy cleanup mỗi phút. Có thể thay lịch bằng thuộc tính `cleanupCron` của `@EnableJdbcHttpSession`:
+`JdbcIndexedSessionRepository` runs cleanup every minute by default. You can change the schedule via the `cleanupCron` attribute of `@EnableJdbcHttpSession`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -122,7 +122,7 @@ public class JdbcSessionConfiguration {
 }
 ```
 
-Ví dụ này chạy cleanup mỗi 5 phút. Nếu dùng Spring Boot, có thể cấu hình:
+This example runs cleanup every 5 minutes. With Spring Boot, you can configure:
 
 ```yaml
 spring:
@@ -131,7 +131,7 @@ spring:
       cleanup-cron: "0 */5 * * * *"
 ```
 
-Có thể tắt lịch mặc định bằng `Scheduled.CRON_DISABLED` nếu hệ thống có job cleanup riêng:
+You can disable the default schedule using `Scheduled.CRON_DISABLED` if the system runs its own cleanup job:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -144,32 +144,32 @@ public class JdbcSessionConfiguration {
 }
 ```
 
-Chỉ tắt cleanup mặc định khi đã có cơ chế thay thế được giám sát. Nếu không có job thay thế, hàng hết hạn và các thuộc tính liên quan sẽ tích tụ. Tài liệu Spring Session cũng lưu ý job mặc định được thiết kế đơn giản; nếu cần batch processing phức tạp, có thể dùng một giải pháp như Spring Batch. <Link url="https://docs.spring.io/spring-session/reference/configuration/jdbc.html" title="Tùy chỉnh expired sessions cleanup" />
+Disable default cleanup only when a monitored replacement mechanism is in place. Without a replacement job, expired rows and related attributes will accumulate. Spring Session documentation also notes that the default job is intentionally simple; if complex batch processing is needed, a solution such as Spring Batch can be used. <Link url="https://docs.spring.io/spring-session/reference/configuration/jdbc.html" title="Customizing expired sessions cleanup" />
 
-## 3. Chỉ mục `PRINCIPAL_NAME`
+## 3. The PRINCIPAL_NAME Index
 
-### 3.1. Principal là gì trong session?
+### 3.1. What Is a Principal in a Session?
 
-Principal là danh tính mà ứng dụng đã xác thực, thường là username hoặc một định danh tài khoản ổn định. Một người dùng có thể có nhiều phiên cùng lúc, ví dụ đăng nhập trên laptop, điện thoại và trình duyệt khác.
+A principal is the identity authenticated by the application, usually a username or a stable account identifier. One user may hold multiple concurrent sessions, such as logging in on a laptop, phone, and another browser.
 
-Spring Session định nghĩa interface `FindByIndexNameSessionRepository<S extends Session>` để tìm các phiên theo tên chỉ mục và giá trị chỉ mục. Use case phổ biến là tra cứu mọi phiên của một principal bằng hằng số:
+Spring Session defines the `FindByIndexNameSessionRepository<S extends Session>` interface to look up sessions by index name and index value. A common use case is looking up all sessions for a principal using the constant:
 
 ```java
 FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME
 ```
 
-`JdbcIndexedSessionRepository` triển khai interface này và lưu giá trị principal trong cột `PRINCIPAL_NAME`. Index `SPRING_SESSION_IX3` giúp truy vấn theo tên principal hiệu quả hơn khi có nhiều phiên.
+`JdbcIndexedSessionRepository` implements this interface and stores the principal value in the `PRINCIPAL_NAME` column. The `SPRING_SESSION_IX3` index makes queries by principal name more efficient when there are many sessions.
 
-### 3.2. Principal được đưa vào chỉ mục như thế nào?
+### 3.2. How Is the Principal Indexed?
 
-Spring Session không tự biết mọi cơ chế xác thực của ứng dụng. Principal phải được suy ra từ dữ liệu có trong session. `PrincipalNameIndexResolver` mặc định có thể lấy tên principal từ:
+Spring Session does not automatically understand every application authentication mechanism. The principal must be derived from data inside the session. The default `PrincipalNameIndexResolver` can extract the principal name from:
 
-- Thuộc tính session có tên `FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME`.
-- `SecurityContext` của Spring Security được lưu trong session dưới thuộc tính `SPRING_SECURITY_CONTEXT`.
+- A session attribute named `FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME`.
+- Spring Security's `SecurityContext` stored in the session under the `SPRING_SECURITY_CONTEXT` attribute.
 
-Với ứng dụng Spring Security thông thường, resolver có thể đọc principal từ `SecurityContext` được lưu trong session. Nếu dùng cơ chế xác thực tùy chỉnh, hoặc không lưu `SecurityContext` vào session, ứng dụng cần tự đặt thuộc tính principal.
+In a typical Spring Security application, the resolver can read the principal from the `SecurityContext` saved in the session. If using a custom authentication mechanism, or not storing `SecurityContext` in the session, the application must set the principal attribute itself.
 
-Ví dụ trong Servlet controller sau khi đã xác thực:
+Example in a Servlet controller after authentication:
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -191,21 +191,21 @@ public class LoginSessionController {
 }
 ```
 
-Đây là ví dụ cho trường hợp ứng dụng cần ghi principal rõ ràng. Nếu Spring Security đã lưu `SecurityContext` và resolver đang đọc được principal từ đó, không cần đặt thêm cùng một thuộc tính chỉ để tạo index.
+This example covers cases where the application must explicitly write the principal. If Spring Security already stores `SecurityContext` and the resolver extracts the principal from it, there is no need to set the same attribute redundantly just to populate the index.
 
-Khi chọn giá trị principal, nên dùng một định danh ổn định, nhất quán giữa các instance. Tránh dùng display name có thể thay đổi. Nếu username không phân biệt hoa thường ở tầng nghiệp vụ, hãy chuẩn hóa giá trị trước khi lưu và truy vấn; kết quả so sánh cũng chịu ảnh hưởng collation của database.
+When choosing a principal value, use a stable identifier that is consistent across instances. Avoid mutable display names. If usernames are case-insensitive at the business layer, normalize the value before storing and querying; comparison results are also affected by database collation.
 
-### 3.3. Dữ liệu principal được ghi vào cột nào?
+### 3.3. Which Column Stores the Principal Data?
 
-Khi repository lưu hoặc cập nhật session, `IndexResolver` xác định giá trị principal. `JdbcIndexedSessionRepository` ghi giá trị đó vào cột `PRINCIPAL_NAME` của bảng session. Nhờ vậy, truy vấn principal không cần giải mã tất cả thuộc tính nhị phân trong bảng attributes để tìm username.
+When the repository saves or updates a session, `IndexResolver` resolves the principal value. `JdbcIndexedSessionRepository` writes that value into the `PRINCIPAL_NAME` column of the session table. Thus, principal queries do not need to decode all binary attributes in the attributes table to find usernames.
 
-Nếu principal không thể được xác định, cột `PRINCIPAL_NAME` có thể là `NULL`. Khi đó, `findByPrincipalName(username)` không tìm được phiên ấy, dù session vẫn tồn tại và client vẫn có thể dùng session ID để truy cập. Vì thế, “không có kết quả trong principal lookup” không đồng nghĩa “người dùng không còn session”. Cần kiểm tra quá trình ghi principal và cấu hình resolver.
+If the principal cannot be resolved, the `PRINCIPAL_NAME` column may be `NULL`. In that case, `findByPrincipalName(username)` will not find that session, even though the session still exists and the client can still access it via the session ID. Therefore, "no results from principal lookup" does not mean "the user has no active sessions." Verify principal writing and resolver configuration.
 
-## 4. Tra cứu phiên theo principal
+## 4. Looking Up Sessions by Principal
 
-### 4.1. API `findByPrincipalName`
+### 4.1. The findByPrincipalName API
 
-`FindByIndexNameSessionRepository` cung cấp hai phương thức:
+`FindByIndexNameSessionRepository` provides two methods:
 
 ```java
 Map<String, S> findByIndexNameAndIndexValue(String indexName, String indexValue);
@@ -213,14 +213,14 @@ Map<String, S> findByIndexNameAndIndexValue(String indexName, String indexValue)
 Map<String, S> findByPrincipalName(String principalName);
 ```
 
-`findByPrincipalName` là phương thức tiện ích dùng chỉ mục `PRINCIPAL_NAME_INDEX_NAME`. Kết quả là một `Map` trong đó:
+`findByPrincipalName` is a convenience method using the `PRINCIPAL_NAME_INDEX_NAME` index. The result is a `Map` where:
 
-- Key là session ID.
-- Value là đối tượng `Session` tương ứng.
+- The key is the session ID.
+- The value is the corresponding `Session` object.
 
-Nếu không tìm thấy phiên, API trả về map rỗng, không phải `null`.
+If no sessions are found, the API returns an empty map, not `null`.
 
-Ví dụ dùng repository:
+Example using the repository:
 
 ```java
 import java.util.Map;
@@ -245,11 +245,11 @@ public class UserSessionQueryService {
 }
 ```
 
-Ví dụ giả định Spring context chỉ có một repository triển khai interface này cho Servlet session. Nếu ứng dụng có nhiều repository hoặc nhiều loại session, cần cấu hình injection rõ ràng bằng qualifier.
+This example assumes the Spring context has only one repository implementing this interface for Servlet sessions. If the application has multiple repositories or session types, configure explicit injection using qualifiers.
 
-### 4.2. Tra cứu bằng tên index và giá trị
+### 4.2. Looking Up by Index Name and Value
 
-Có thể gọi trực tiếp phương thức tổng quát:
+You can call the general method directly:
 
 ```java
 Map<String, ? extends Session> sessions = repository.findByIndexNameAndIndexValue(
@@ -258,13 +258,13 @@ Map<String, ? extends Session> sessions = repository.findByIndexNameAndIndexValu
 );
 ```
 
-Với `JdbcIndexedSessionRepository`, implementation mặc định hỗ trợ chỉ mục principal này. Nếu truyền một `indexName` khác, implementation JDBC trả về map rỗng. Không nên hiểu rằng interface tổng quát đồng nghĩa mọi repository đều hỗ trợ mọi loại index tùy ý.
+With `JdbcIndexedSessionRepository`, the default implementation supports this principal index. If you pass a different `indexName`, the JDBC implementation returns an empty map. Do not assume the general interface means every repository supports arbitrary custom index types.
 
-Nếu cần tìm theo tenant, loại thiết bị hoặc một thuộc tính nghiệp vụ khác, cần thiết kế schema và câu truy vấn bổ sung hoặc xây dựng repository/query riêng. Chỉ đặt thêm một thuộc tính session không tự động tạo cột và index SQL tương ứng.
+If you need to look up by tenant, device type, or another business attribute, design an extended schema and additional queries or build a dedicated repository/query. Simply setting another session attribute does not automatically create corresponding SQL columns and indexes.
 
-### 4.3. Tra cứu nhiều session để quản lý đăng nhập đồng thời
+### 4.3. Looking Up Multiple Sessions to Manage Concurrent Logins
 
-Một use case phổ biến là giới hạn số phiên của một tài khoản hoặc cho phép quản trị viên xem các thiết bị đang đăng nhập. Ví dụ:
+A common use case is limiting the number of sessions per account or letting administrators view logged-in devices. Example:
 
 ```java
 Map<String, ? extends Session> sessions = repository.findByPrincipalName("alice");
@@ -276,17 +276,17 @@ sessions.forEach((sessionId, session) -> {
 });
 ```
 
-Không gửi session ID thô ra giao diện quản trị hoặc log nếu không cần thiết. Thay vào đó, tạo một mã tham chiếu an toàn và chỉ hiển thị các thông tin đã được chọn, ví dụ thời điểm đăng nhập, lần hoạt động cuối hoặc nhãn thiết bị do ứng dụng lưu riêng.
+Do not send raw session IDs to an administrative UI or logs unnecessarily. Instead, generate a safe reference identifier and display only selected details, such as login time, last activity, or a device label stored separately by the application.
 
-## 5. Xử lý phiên hết hạn trong kết quả principal lookup
+## 5. Handling Expired Sessions in Principal Lookup Results
 
-### 5.1. Cleanup chạy định kỳ
+### 5.1. Periodic Cleanup
 
-Job cleanup mặc định chạy mỗi phút, nên giữa hai lần chạy có thể tồn tại hàng đã hết hạn trong bảng. Câu query mặc định của `findByPrincipalName` lọc theo `PRINCIPAL_NAME`; nó không tự thêm điều kiện `EXPIRY_TIME` vào truy vấn danh sách. Vì vậy, trong một khoảng thời gian trước khi cleanup chạy, kết quả principal lookup có thể chứa hàng đã đến hạn logic nhưng chưa bị xóa vật lý.
+The default cleanup job runs every minute, so expired rows can exist in the table between runs. The default query of `findByPrincipalName` filters by `PRINCIPAL_NAME`; it does not automatically add an `EXPIRY_TIME` filter to the list query. Therefore, during the window before cleanup runs, principal lookup results may include rows that are logically expired but not yet physically deleted.
 
-Đối với thao tác cần danh sách phiên đang hoạt động chính xác, không nên chỉ dựa vào việc hàng xuất hiện trong kết quả principal lookup. Có thể kiểm tra `Session.isExpired()` hoặc xác minh lại bằng `findById(sessionId)`. `findById` kiểm tra timeout và xóa phiên nếu phát hiện đã hết hạn.
+For operations requiring an exact list of active sessions, do not rely solely on row presence in principal lookup results. Check `Session.isExpired()` or re-verify with `findById(sessionId)`. `findById` checks timeout and deletes the session if it detects expiration.
 
-Ví dụ lọc lại kết quả:
+Example of filtering the results:
 
 ```java
 Map<String, ? extends Session> candidates = repository.findByPrincipalName(username);
@@ -294,24 +294,24 @@ Map<String, ? extends Session> candidates = repository.findByPrincipalName(usern
 for (String sessionId : candidates.keySet()) {
     Session activeSession = repository.findById(sessionId);
     if (activeSession != null) {
-        // Chỉ xử lý phiên còn hợp lệ.
+        // Process only sessions that are still valid.
     }
 }
 ```
 
-Việc gọi `findById` từng ID tạo thêm truy vấn database. Nếu danh sách có thể lớn, hãy cân nhắc truy vấn chuyên biệt có điều kiện expiry, job cleanup có tần suất phù hợp hoặc một dịch vụ quản lý session được thiết kế cho tải đó. Khi tùy chỉnh query, phải giữ đúng ngữ nghĩa của repository và kiểm thử trên hệ quản trị cơ sở dữ liệu thực tế.
+Calling `findById` per ID generates additional database queries. If the list can be large, consider a specialized query with an expiry condition, an appropriately tuned cleanup frequency, or a session management service designed for that load. When customizing queries, preserve repository semantics and test against the actual database engine.
 
-### 5.2. JDBC không phát session lifecycle events
+### 5.2. JDBC Does Not Publish Session Lifecycle Events
 
-`JdbcIndexedSessionRepository` không hỗ trợ publish session events như `SessionDeletedEvent` hoặc `SessionExpiredEvent`. Nếu ứng dụng cần audit hoặc đồng bộ tài nguyên khi session bị hủy, không thể mặc định chờ một Spring Session event từ repository JDBC.
+`JdbcIndexedSessionRepository` does not support publishing session events such as `SessionDeletedEvent` or `SessionExpiredEvent`. If the application needs auditing or resource synchronization when a session is destroyed, you cannot by default wait for a Spring Session event from the JDBC repository.
 
-Có thể xây dựng cơ chế nghiệp vụ riêng khi ứng dụng chủ động đăng xuất hoặc thu hồi phiên, ví dụ ghi một bản ghi audit trong cùng luồng thao tác. Với timeout, cleanup job có thể được mở rộng hoặc thay thế bằng job riêng có ghi nhận kết quả. Cần phân biệt rõ thao tác invalidate trực tiếp, timeout logic và cleanup vật lý.
+You can build a custom business mechanism when the application explicitly logs out or revokes a session, such as writing an audit record in the same workflow. For timeouts, the cleanup job can be extended or replaced with a dedicated job that records outcomes. Clearly distinguish direct invalidation, logical timeout, and physical cleanup.
 
-## 6. Tìm kiếm, buộc đăng xuất và giới hạn phiên
+## 6. Searching, Forced Logout, and Session Limits
 
-### 6.1. Buộc đăng xuất các phiên của một principal
+### 6.1. Forcing Logout for a Principal's Sessions
 
-Ứng dụng có thể tra cứu các phiên của người dùng rồi xóa từng phiên theo session ID:
+An application can look up a user's sessions and delete each one by session ID:
 
 ```java
 import org.springframework.session.FindByIndexNameSessionRepository;
@@ -337,57 +337,57 @@ public class RemoteSessionRevocationService {
 }
 ```
 
-Khi xóa phiên trong repository dùng chung, các instance ứng dụng sẽ không thể nạp lại phiên bằng session ID cũ. Cookie ở trình duyệt từ xa có thể vẫn còn cho đến khi hết hạn hoặc bị xóa ở client, nhưng ID cũ không còn khôi phục được session đã bị xóa.
+When sessions are deleted in the shared repository, application instances can no longer reload the session using the old session ID. A cookie in a remote browser may remain until it expires or is cleared on the client, yet the old ID can no longer restore the deleted session.
 
-Đây là thao tác nhạy cảm. Endpoint thực hiện remote logout cần yêu cầu quyền quản trị phù hợp, xác minh principal mục tiêu và ghi audit. Không cho phép người dùng tự truyền một username bất kỳ để xóa session của tài khoản khác.
+This is a sensitive operation. Endpoints performing remote logout must require proper administrative privileges, verify the target principal, and write an audit log. Never allow users to pass an arbitrary username to delete another account's sessions.
 
-### 6.2. Giới hạn số phiên đồng thời
+### 6.2. Limiting Concurrent Sessions
 
-Principal index có thể là đầu vào cho chính sách giới hạn phiên:
+The principal index can serve as input for a session-limiting policy:
 
-1. Người dùng đăng nhập thành công.
-2. Ứng dụng tìm các phiên hiện có theo principal.
-3. So sánh số phiên với giới hạn đã định.
-4. Nếu vượt giới hạn, áp dụng chính sách như từ chối đăng nhập mới hoặc thu hồi phiên cũ.
+1. User logs in successfully.
+2. Application finds existing sessions by principal.
+3. Compares the session count against the configured limit.
+4. If the limit is exceeded, enforces a policy such as rejecting the new login or revoking old sessions.
 
-Nếu nhiều request đăng nhập đồng thời, hai request có thể cùng đọc số phiên trước khi phiên mới được lưu. Chỉ dùng `findByPrincipalName` rồi đếm không tạo ra tính nguyên tử cho quy tắc giới hạn. Nếu giới hạn là yêu cầu bắt buộc, cần thêm cơ chế phối hợp ở database, ví dụ transaction/lock hoặc bảng quản lý đăng nhập có khóa theo principal, và kiểm thử cạnh tranh nhiều instance.
+If multiple login requests arrive concurrently, two requests may both read the same session count before the new session is saved. Calling `findByPrincipalName` and counting alone does not make the limit rule atomic. If the limit is a strict requirement, add database-level coordination such as transactions/locks or a login-tracking table locked by principal, and test concurrency across multiple instances.
 
-### 6.3. Dữ liệu principal phải nhất quán
+### 6.3. Principal Data Must Be Consistent
 
-Các instance phải dùng cùng quy tắc xác định principal. Nếu instance A lưu `alice@example.com` còn instance B truy vấn `alice`, hai giá trị sẽ không khớp dù cùng người dùng. Hãy thống nhất canonical principal name, quy tắc hoa thường và cách xử lý khi username đổi.
+All instances must use the same rule to determine the principal. If instance A stores `alice@example.com` while instance B queries `alice`, the two values will not match even for the same user. Standardize the canonical principal name, casing rules, and how username changes are handled.
 
-Nếu principal thay đổi trong session, repository phải lưu thay đổi để cập nhật cột `PRINCIPAL_NAME`. Với `FlushMode.ON_SAVE`, thay đổi thường được ghi khi session được lưu ở cuối request. Không truy vấn principal index ngay trong cùng luồng trước khi thay đổi đã được flush và kỳ vọng database đã phản ánh giá trị mới.
+If the principal changes inside a session, the repository must save the change to update the `PRINCIPAL_NAME` column. With `FlushMode.ON_SAVE`, changes are usually written when the session is saved at the end of the request. Do not query the principal index immediately in the same flow before changes are flushed and expect the database to reflect the new value.
 
-## 7. Tối ưu và kiểm tra kế hoạch truy vấn
+## 7. Optimizing and Inspecting Query Plans
 
-### 7.1. Ba truy vấn chính và index tương ứng
+### 7.1. Three Main Queries and Matching Indexes
 
-| Tác vụ | Điều kiện SQL cốt lõi | Index cần có |
+| Task | Core SQL condition | Required index |
 |---|---|---|
-| Nạp session theo cookie/header ID | `SESSION_ID = ?` | Unique index `SPRING_SESSION_IX1` |
-| Dọn session hết hạn | `EXPIRY_TIME < ?` | `SPRING_SESSION_IX2` |
-| Liệt kê session theo principal | `PRINCIPAL_NAME = ?` | `SPRING_SESSION_IX3` |
-| Join thuộc tính session | `PRIMARY_ID = SESSION_PRIMARY_ID` | PK bảng session và index/PK trên `SESSION_PRIMARY_ID` |
+| Load session by cookie/header ID | `SESSION_ID = ?` | Unique index `SPRING_SESSION_IX1` |
+| Clean up expired sessions | `EXPIRY_TIME < ?` | `SPRING_SESSION_IX2` |
+| List sessions by principal | `PRINCIPAL_NAME = ?` | `SPRING_SESSION_IX3` |
+| Join session attributes | `PRIMARY_ID = SESSION_PRIMARY_ID` | Session table PK and index/PK on `SESSION_PRIMARY_ID` |
 
-Khi database có nhiều dữ liệu, dùng `EXPLAIN` hoặc công cụ tương đương để xác minh query planner có sử dụng index phù hợp. Với PostgreSQL, có thể dùng `EXPLAIN (ANALYZE, BUFFERS)` trên môi trường staging hoặc bản sao dữ liệu có quy mô tương đương production. Không chạy truy vấn phân tích nặng tùy tiện trên database production đang chịu tải.
+When the database holds substantial data, use `EXPLAIN` or an equivalent tool to verify the query planner uses the appropriate index. With PostgreSQL, you can use `EXPLAIN (ANALYZE, BUFFERS)` in a staging environment or a production-scale data copy. Do not run heavy analysis queries arbitrarily against a loaded production database.
 
-### 7.2. Index có chi phí ghi
+### 7.2. Indexes Carry Write Costs
 
-Mỗi index giúp tăng tốc một nhóm truy vấn nhưng làm tăng chi phí khi insert, update và delete. Spring Session cập nhật `EXPIRY_TIME` khi session được lưu và cập nhật `PRINCIPAL_NAME` khi giá trị principal thay đổi. Database phải cập nhật các index tương ứng.
+Each index speeds up a class of queries but adds overhead to inserts, updates, and deletes. Spring Session updates `EXPIRY_TIME` whenever a session is saved and updates `PRINCIPAL_NAME` when the principal value changes. The database must update the corresponding indexes.
 
-Không nên thêm nhiều index dựa trên phỏng đoán. Bắt đầu với các index chuẩn của Spring Session, đo query thực tế và chỉ bổ sung index khi có workload cụ thể. Index dư thừa làm tăng dung lượng, chi phí ghi và thời gian bảo trì.
+Do not add extra indexes based on guesswork. Start with Spring Session's standard indexes, measure real queries, and only add indexes for specific workloads. Redundant indexes increase storage, write cost, and maintenance overhead.
 
-### 7.3. Kích thước và collation của `PRINCIPAL_NAME`
+### 7.3. Size and Collation of PRINCIPAL_NAME
 
-Schema mẫu dùng `VARCHAR(100)` cho `PRINCIPAL_NAME`. Nếu ứng dụng có principal dài hơn, cần điều chỉnh DDL và migration tương ứng trước khi lưu dữ liệu. Cũng cần hiểu collation của database: một số cấu hình so sánh chuỗi không phân biệt hoa thường, số khác phân biệt. Kết quả truy vấn principal phải phù hợp với quy tắc định danh của hệ thống.
+The sample schema uses `VARCHAR(100)` for `PRINCIPAL_NAME`. If your application has longer principals, adjust the DDL and migrations accordingly before storing data. Also understand database collation: some configurations compare strings case-insensitively while others are case-sensitive. Principal query results must align with the system's identity rules.
 
-Không dùng giá trị principal có dữ liệu nhạy cảm không cần thiết. Cột này được lưu dạng văn bản và được dùng để truy vấn; quyền truy cập database và log truy vấn cần được giới hạn tương ứng.
+Do not store unnecessary sensitive data in principal values. This column is stored as text and used in queries; database access permissions and query logs must be restricted accordingly.
 
-## 8. Tùy chỉnh bảng và câu truy vấn
+## 8. Customizing Tables and Queries
 
-### 8.1. Đổi tên bảng
+### 8.1. Renaming Tables
 
-Nếu ứng dụng muốn dùng tên bảng riêng, có thể cấu hình `tableName`:
+If the application needs custom table names, configure `tableName`:
 
 ```java
 @Configuration
@@ -396,13 +396,13 @@ public class JdbcSessionConfiguration {
 }
 ```
 
-Khi đó, bảng thuộc tính mặc định có tên `APP_SESSION_ATTRIBUTES`. Schema migration phải tạo đúng cả hai bảng, các khóa ngoại và các index cần thiết. Tên bảng trong câu SQL và tên index trong script phải khớp cấu hình repository.
+In this case, the attributes table defaults to `APP_SESSION_ATTRIBUTES`. Schema migrations must create both tables, foreign keys, and required indexes accurately. Table names in SQL statements and index names in scripts must match the repository configuration.
 
-### 8.2. Tùy chỉnh query principal hoặc expiry
+### 8.2. Customizing Principal or Expiry Queries
 
-`JdbcIndexedSessionRepository` cung cấp các setter để tùy chỉnh câu SQL như `setListSessionsByPrincipalNameQuery` và `setDeleteSessionsByExpiryTimeQuery`. Có thể áp dụng qua `SessionRepositoryCustomizer<JdbcIndexedSessionRepository>` khi database cần cú pháp riêng hoặc ứng dụng có thêm điều kiện lọc.
+`JdbcIndexedSessionRepository` provides setters to customize SQL statements such as `setListSessionsByPrincipalNameQuery` and `setDeleteSessionsByExpiryTimeQuery`. You can apply them via `SessionRepositoryCustomizer<JdbcIndexedSessionRepository>` when a database needs custom syntax or the application adds filtering criteria.
 
-Ví dụ minh họa thay query cleanup để chỉ xóa hàng của một tenant:
+Illustrative example overriding the cleanup query to delete rows only for one tenant:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -426,21 +426,21 @@ public class JdbcSessionQueryConfiguration {
 }
 ```
 
-Đây chỉ là ví dụ nếu schema thực tế có cột `TENANT_ID` và các query tạo/cập nhật session cũng ghi cột đó. Không thêm điều kiện theo cột chưa tồn tại hoặc chỉ thay query cleanup mà quên giữ tính nhất quán của các thao tác còn lại. Placeholder `%TABLE_NAME%` được repository thay bằng tên bảng đã cấu hình.
+This is only an example if the actual schema includes a `TENANT_ID` column and session creation/update queries also write that column. Do not add conditions on a nonexistent column or alter only the cleanup query while neglecting consistency across the remaining operations. The `%TABLE_NAME%` placeholder is replaced by the repository with the configured table name.
 
-Khi tùy chỉnh query principal, phải giữ đúng thứ tự tham số, các cột cần hydrate session và điều kiện hết hạn nếu nghiệp vụ yêu cầu. Kiểm thử với database vendor thật, vì cú pháp và cách tối ưu index khác nhau giữa PostgreSQL, MySQL, SQL Server, Oracle và các hệ quản trị khác.
+When customizing principal queries, keep the exact parameter order, columns required to hydrate a session, and expiration filters if required by business logic. Test against the real database vendor, as syntax and index optimization differ across PostgreSQL, MySQL, SQL Server, Oracle, and other systems.
 
-### 8.3. Index tùy chỉnh không tự xuất hiện từ `IndexResolver`
+### 8.3. Custom Indexes Do Not Appear Automatically from IndexResolver
 
-`IndexResolver` quyết định giá trị index mà repository trích xuất từ session. Tuy nhiên, schema JDBC mặc định chỉ có cột `PRINCIPAL_NAME` và query tích hợp chỉ hỗ trợ `PRINCIPAL_NAME_INDEX_NAME`. Đổi resolver không tự tạo thêm cột, index hoặc câu truy vấn cho tenant, thiết bị hay thuộc tính khác.
+`IndexResolver` determines which index values the repository extracts from a session. However, the default JDBC schema only has the `PRINCIPAL_NAME` column, and built-in queries only support `PRINCIPAL_NAME_INDEX_NAME`. Swapping the resolver does not automatically add columns, indexes, or queries for tenant, device, or other attributes.
 
-Nếu cần các index bổ sung, phải thiết kế bảng index riêng hoặc mở rộng schema/query một cách nhất quán. Cần xác định cách thêm, cập nhật và xóa index khi session thay đổi principal, đổi ID, hết hạn hoặc bị invalidate. Nếu không, chỉ mục phụ có thể trỏ tới session không còn tồn tại.
+If additional indexes are required, design a dedicated index table or extend the schema and queries consistently. Define how indexes are inserted, updated, and deleted when a session changes principal, rotates ID, expires, or is invalidated. Otherwise, secondary indexes can end up pointing to sessions that no longer exist.
 
-## 9. Kiểm thử chỉ mục và tra cứu phiên
+## 9. Testing Indexes and Session Lookup
 
-### 9.1. Kiểm thử principal lookup
+### 9.1. Testing Principal Lookup
 
-Một integration test có thể xác minh session được lưu và tìm lại theo principal:
+An integration test can verify a session is saved and retrieved by principal:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -473,65 +473,65 @@ class JdbcSessionPrincipalIndexTest {
 }
 ```
 
-Test này cần database đã khởi tạo schema Spring Session đúng vendor. Nếu ứng dụng dùng Spring Security context thay vì đặt thuộc tính principal thủ công, nên có thêm test đi qua login flow để xác minh `SecurityContext` được lưu và resolver trích xuất đúng principal.
+This test requires a database initialized with the vendor-appropriate Spring Session schema. If the application uses Spring Security context instead of manually setting the principal attribute, include an additional test going through the login flow to verify `SecurityContext` is persisted and the resolver extracts the right principal.
 
-### 9.2. Kiểm thử session ID và expiry
+### 9.2. Testing Session ID and Expiry
 
-Kiểm thử cần bao gồm:
+Tests should cover:
 
-1. Tạo session và xác minh `findById(sessionId)` trả về session.
-2. Kiểm tra hàng tương ứng có `SESSION_ID` duy nhất và `EXPIRY_TIME` đúng đơn vị milliseconds.
-3. Đặt timeout ngắn, để session hết hạn và xác minh `findById` trả `null`.
-4. Chạy `cleanUpExpiredSessions()` hoặc chờ cron cleanup, rồi xác minh hàng session và attributes đã bị xóa.
-5. Kiểm tra index `EXPIRY_TIME` được dùng bởi query cleanup trên database test có dữ liệu đủ lớn.
+1. Create a session and verify `findById(sessionId)` returns the session.
+2. Verify the corresponding row has a unique `SESSION_ID` and `EXPIRY_TIME` in millisecond units.
+3. Set a short timeout, let the session expire, and verify `findById` returns `null`.
+4. Run `cleanUpExpiredSessions()` or wait for the cleanup cron, then verify the session row and attributes are deleted.
+5. Verify the `EXPIRY_TIME` index is used by the cleanup query on a test database with sufficient data.
 
-Không chỉ kiểm tra hàng bị xóa. Cần xác minh request tiếp theo mang session ID cũ không còn được xác thực. Ngược lại, không kết luận cleanup bị lỗi chỉ vì một hàng hết hạn vẫn tồn tại trong khoảng thời gian trước lần chạy cron kế tiếp.
+Do not check only that the row was deleted. Verify that subsequent requests carrying the old session ID are no longer authenticated. Conversely, do not conclude cleanup is broken just because an expired row still exists in the window before the next scheduled cron run.
 
-### 9.3. Kiểm thử nhiều phiên và nhiều instance
+### 9.3. Testing Multiple Sessions and Multiple Instances
 
-Tạo nhiều session cho cùng một principal từ hai instance ứng dụng cùng dùng database. `findByPrincipalName` phải tìm được các session đã được lưu bởi cả hai instance. Kiểm tra thêm:
+Create multiple sessions for the same principal from two application instances sharing the database. `findByPrincipalName` must return sessions saved by both instances. Also verify:
 
-- Principal được lưu nhất quán trên mọi instance.
-- Session bị xóa ở instance A không còn được `findById` tìm thấy ở instance B.
-- Timeout và cleanup sử dụng cùng timezone/clock và cùng schema.
-- Các instance không dùng khác table name hoặc khác phiên bản schema.
-- Cleanup job không gây tải truy vấn quá mức khi nhiều instance cùng chạy.
+- Principal is stored consistently across all instances.
+- A session deleted on instance A can no longer be found by `findById` on instance B.
+- Timeout and cleanup use consistent timezones/clocks and the same schema.
+- Instances do not use different table names or schema versions.
+- The cleanup job does not cause excessive query load when multiple instances run concurrently.
 
-## 10. Vận hành và xử lý sự cố
+## 10. Operations and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Session lookup theo ID chậm | Thiếu unique index trên `SESSION_ID` hoặc query plan không dùng index | Kiểm tra DDL và `EXPLAIN` query theo session ID |
-| Cleanup làm database tải cao | Thiếu index `EXPIRY_TIME`, bảng có nhiều hàng hết hạn hoặc cron chạy quá thường xuyên | Kiểm tra query plan, thời gian cleanup, số hàng xóa và cron |
-| Hàng hết hạn còn tồn tại | Cleanup chưa tới lịch, bị tắt hoặc lỗi quyền/xung đột database | Kiểm tra `cleanupCron`, log và gọi cleanup trong môi trường test |
-| Principal lookup luôn rỗng | Cột `PRINCIPAL_NAME` không được điền hoặc giá trị truy vấn không khớp | Kiểm tra resolver, `SPRING_SECURITY_CONTEXT`, attribute principal và collation |
-| Principal lookup chậm | Thiếu index `PRINCIPAL_NAME` hoặc query join attributes tốn kém | Kiểm tra DDL, `EXPLAIN` và số lượng attributes/session |
-| Principal lookup trả session đã hết hạn | Hàng đã đến hạn nhưng cleanup chưa xóa; query theo principal chưa lọc expiry | Kiểm tra `Session.isExpired()` hoặc xác minh lại bằng `findById` |
-| Session attributes bị mồ côi | Thiếu foreign key `ON DELETE CASCADE` hoặc schema tự tạo không theo script | Kiểm tra FK và dọn dữ liệu tồn đọng bằng migration có kiểm soát |
-| Lỗi sau khi đổi table name | Bảng hoặc index vẫn mang tên cũ | Đối chiếu `tableName`, tên bảng attributes, FK và toàn bộ index |
-| Nhiều instance cùng chạy cleanup | Mỗi repository instance tạo lịch cleanup riêng | Theo dõi query trùng lặp; cân nhắc điều phối một job tập trung nếu tải lớn |
+| Session lookup by ID is slow | Missing unique index on `SESSION_ID` or query plan ignores index | Check DDL and `EXPLAIN` the session ID query |
+| Cleanup causes high database load | Missing `EXPIRY_TIME` index, table has many expired rows, or cron runs too frequently | Check query plan, cleanup duration, deleted row count, and cron |
+| Expired rows remain | Cleanup has not run yet, is disabled, or DB permission/lock error | Check `cleanupCron`, logs, and invoke cleanup in a test environment |
+| Principal lookup is always empty | `PRINCIPAL_NAME` not populated or query value mismatch | Check resolver, `SPRING_SECURITY_CONTEXT`, principal attribute, and collation |
+| Principal lookup is slow | Missing `PRINCIPAL_NAME` index or expensive attributes join | Check DDL, `EXPLAIN`, and attributes per session |
+| Principal lookup returns expired sessions | Row expired but cleanup has not deleted it yet; principal query does not filter expiry | Check `Session.isExpired()` or re-verify with `findById` |
+| Orphaned session attributes | Missing `ON DELETE CASCADE` foreign key or custom schema did not follow script | Check FK and clean up leftover rows with controlled migration |
+| Errors after renaming table | Table or indexes still carry old names | Cross-check `tableName`, attributes table name, FK, and all indexes |
+| Multiple instances run cleanup simultaneously | Each repository instance schedules its own cleanup | Monitor duplicate queries; consider coordinating a centralized job if load is high |
 
-Với nhiều instance, mọi node cần dùng cùng schema, table name, index và cách chuẩn hóa principal. `JdbcIndexedSessionRepository` thực hiện các thao tác JDBC trong transaction; mặc định dùng propagation `REQUIRES_NEW` để tránh bị ảnh hưởng bởi transaction read-only đang tồn tại. Nếu ứng dụng có nhiều `DataSource` hoặc `TransactionManager`, cần cấu hình Spring Session JDBC dùng đúng bean tương ứng. <Link url="https://docs.spring.io/spring-session/reference/configuration/jdbc.html" title="Transaction và DataSource cho Spring Session JDBC" />
+With multiple instances, all nodes must use the same schema, table names, indexes, and principal normalization. `JdbcIndexedSessionRepository` runs JDBC operations inside transactions; by default it uses `REQUIRES_NEW` propagation to avoid being affected by an existing read-only transaction. If the application has multiple `DataSource` or `TransactionManager` beans, configure Spring Session JDBC to use the appropriate beans. <Link url="https://docs.spring.io/spring-session/reference/configuration/jdbc.html" title="Transactions and DataSource for Spring Session JDBC" />
 
-## 11. Quy trình thiết kế và kiểm chứng
+## 11. Design and Verification Workflow
 
-Khi triển khai chỉ mục và tra cứu phiên bằng JDBC, hãy đi theo trình tự:
+When implementing indexes and session lookup with JDBC, follow this sequence:
 
-1. Dùng schema SQL đúng database vendor và kiểm tra các cột, khóa ngoại cùng index mặc định.
-2. Xác minh unique index trên `SESSION_ID`, index trên `EXPIRY_TIME` và `PRINCIPAL_NAME`.
-3. Xác minh `EXPIRY_TIME` được tính từ `LAST_ACCESS_TIME` và `MAX_INACTIVE_INTERVAL` với đúng đơn vị.
-4. Xác định `IndexResolver` đang dùng và bảo đảm principal được ghi vào session.
-5. Dùng `findByPrincipalName` để tra cứu phiên; hiểu rằng JDBC mặc định hỗ trợ chỉ mục principal tích hợp.
-6. Kiểm tra hết hạn logic bằng `findById` và dọn dữ liệu vật lý bằng cleanup job.
-7. Đo query plan bằng `EXPLAIN`, theo dõi số hàng hết hạn và thời gian cleanup.
-8. Kiểm thử đăng xuất từ xa, giới hạn session đồng thời và request từ nhiều instance.
-9. Nếu tùy chỉnh schema hoặc SQL, cập nhật đồng bộ mọi query tạo, cập nhật, đọc, xóa và cleanup.
+1. Use the vendor-appropriate SQL schema and verify default columns, foreign keys, and indexes.
+2. Verify the unique index on `SESSION_ID`, and indexes on `EXPIRY_TIME` and `PRINCIPAL_NAME`.
+3. Verify `EXPIRY_TIME` is computed from `LAST_ACCESS_TIME` and `MAX_INACTIVE_INTERVAL` in matching units.
+4. Identify the active `IndexResolver` and ensure the principal is written into the session.
+5. Use `findByPrincipalName` to look up sessions; understand that JDBC supports the built-in principal index by default.
+6. Verify logical expiration with `findById` and physical deletion with the cleanup job.
+7. Measure query plans with `EXPLAIN`, and monitor expired row counts and cleanup duration.
+8. Test remote logout, concurrent session limits, and requests across multiple instances.
+9. If customizing schemas or SQL, update all create, update, read, delete, and cleanup queries in sync.
 
-Các index `SESSION_ID`, `EXPIRY_TIME` và `PRINCIPAL_NAME` phục vụ ba thao tác khác nhau: nạp một phiên, dọn phiên hết hạn và liệt kê phiên của một principal. `JdbcIndexedSessionRepository` kết hợp các index này với `FindByIndexNameSessionRepository` để hỗ trợ quản lý session trên nhiều instance. Khi schema, principal resolver và cleanup job được cấu hình nhất quán, việc tra cứu và thu hồi phiên có thể mở rộng theo dữ liệu; nếu bỏ sót index hoặc không ghi principal, API tra cứu vẫn có thể chạy nhưng hiệu năng hoặc kết quả sẽ không đáp ứng mong đợi.
+The `SESSION_ID`, `EXPIRY_TIME`, and `PRINCIPAL_NAME` indexes serve three distinct operations: loading a session, cleaning up expired sessions, and listing sessions for a principal. `JdbcIndexedSessionRepository` combines these indexes with `FindByIndexNameSessionRepository` to support session management across multiple instances. When schemas, principal resolvers, and cleanup jobs are configured consistently, session lookup and revocation scale with your data; if indexes are omitted or principals are not recorded, lookup APIs may still run, but performance or results will fall short of expectations.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Session JDBC — schema, indexes và cleanup](https://docs.spring.io/spring-session/reference/configuration/jdbc.html)
+- [Spring Session JDBC — schema, indexes, and cleanup](https://docs.spring.io/spring-session/reference/configuration/jdbc.html)
 - [Spring Session API — FindByIndexNameSessionRepository](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/FindByIndexNameSessionRepository.html)
 - [Spring Session API — PrincipalNameIndexResolver](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/PrincipalNameIndexResolver.html)
 - [Spring Session API — JdbcIndexedSessionRepository](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/jdbc/JdbcIndexedSessionRepository.html)

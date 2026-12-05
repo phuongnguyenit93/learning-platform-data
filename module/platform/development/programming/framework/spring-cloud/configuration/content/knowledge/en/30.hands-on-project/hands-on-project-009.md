@@ -1,25 +1,25 @@
-# Phát hành thử, quay lại cấu hình và đối chiếu trạng thái mọi client
+# Canary Release, Configuration Rollback, and Reconciling Every Client's State
 
-Trong dự án này, bạn sẽ xây dựng một quy trình phát hành cấu hình có kiểm soát cho nhiều ứng dụng Spring Boot dùng Spring Cloud Config. Một thay đổi trong Git repository sẽ được đóng gói thành một release có định danh, triển khai trước cho nhóm canary, theo dõi trạng thái của từng Config Client, sau đó mở rộng dần. Nếu phát hiện lỗi, nhóm vận hành có thể đưa client về release cấu hình đã biết tốt và xác minh rằng mọi instance đã hội tụ về cùng trạng thái mong muốn.
+In this project, you will build a controlled configuration release workflow for multiple Spring Boot applications using Spring Cloud Config. A change in the Git repository is packaged as an identified release, rolled out first to a canary group, tracked across every Config Client, and then expanded gradually. If a defect is detected, operations can return clients to a known-good configuration release and verify that every instance converges on the intended state.
 
-Mục tiêu không chỉ là gọi được endpoint refresh. Một lần phát hành chỉ được coi là hoàn tất khi biết rõ client nào đã nhận release nào, thời điểm refresh gần nhất, instance nào còn lệch phiên bản và cách khôi phục khi cấu hình mới gây lỗi. Quy trình cũng phải giữ được khả năng rollback trong suốt thời gian rollout.
+The goal is more than simply calling the refresh endpoint. A release is complete only when you know exactly which client received which release, when it last refreshed, which instances remain out of sync, and how to recover if the new configuration causes errors. The workflow must also preserve rollback capability throughout the rollout window.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Hoàn thành bài thực hành, bạn sẽ có:
+After completing this lab, you will have:
 
-- Một Git Config repository chứa cấu hình dùng chung, cấu hình theo application và profile.
-- Một release cấu hình có label/tag bất biến và `config.release-id` không nhạy cảm.
-- Config Server trả đúng Environment theo application, profile và label.
-- Config Client canary lấy cấu hình từ release mới trong khi nhóm stable vẫn dùng release trước.
-- Cơ chế ghi nhận revision, label, `lastRefreshAt` và trạng thái refresh ở từng instance.
-- Quy trình refresh canary, mở rộng rollout và đối chiếu trạng thái mọi client.
-- Kịch bản rollback về release trước, bao gồm trường hợp phải restart client để đổi label.
-- Checklist phê duyệt, quan sát, bảo mật và kết thúc phát hành.
+- A Git Config repository containing shared, per-application, and per-profile configuration.
+- A configuration release with an immutable label/tag and a non-sensitive `config.release-id`.
+- A Config Server returning the expected Environment by application, profile, and label.
+- Canary Config Clients fetching configuration from the new release while the stable group remains on the previous release.
+- A mechanism to record revision, label, `lastRefreshAt`, and refresh status on each instance.
+- A workflow to refresh the canary, expand the rollout, and reconcile every client's state.
+- A rollback procedure to the previous release, including cases requiring a client restart to switch labels.
+- Approval, observability, security, and release-closure checklists.
 
-## 2. Kiến trúc thực hành
+## 2. Lab Architecture
 
-Ta giả lập một nền tảng có hai ứng dụng `orders` và `payments`. Cả hai nhận cấu hình từ một Config Server. Mỗi ứng dụng có nhiều instance. Git repository chứa các file cấu hình, còn deployment configuration quyết định client sử dụng label nào.
+We simulate a platform with two applications, `orders` and `payments`. Both fetch configuration from one Config Server. Each application runs multiple instances. The Git repository holds the configuration files, while deployment configuration determines which label each client uses.
 
 ```mermaid
 flowchart TB
@@ -39,38 +39,38 @@ flowchart TB
     P --> Obs
 ```
 
-Các vai trò:
+Roles:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Git Config repository | Lưu nội dung cấu hình có review và lịch sử |
-| Release tag/label | Chỉ ra snapshot cấu hình cần triển khai |
-| Config Server | Trả Environment theo application/profile/label |
-| Config Client | Nạp cấu hình, refresh Environment và cập nhật bean phù hợp |
-| Deployment system | Gán label cho từng nhóm client, restart/rollout khi cần |
-| Spring Cloud Bus | Phát sự kiện refresh đến các client được chọn |
-| Status inventory | Thu thập release marker và thời điểm refresh từ từng instance |
+| Git Config repository | Stores reviewed configuration content and history |
+| Release tag/label | Identifies the configuration snapshot to deploy |
+| Config Server | Returns `Environment` by application/profile/label |
+| Config Client | Loads configuration, refreshes Environment, and updates eligible beans |
+| Deployment system | Assigns labels to each client group, restarts/rolls out as needed |
+| Spring Cloud Bus | Broadcasts refresh events to selected clients |
+| Status inventory | Collects release markers and refresh timestamps from each instance |
 
-Trong ví dụ, `orders-canary-1` dùng release mới `config-r18`, còn `orders-1`, `orders-2` và `payments-1` tiếp tục dùng `config-r17`. Sau khi canary đạt tiêu chí, rollout mới chuyển các instance còn lại sang `config-r18`.
+In this example, `orders-canary-1` uses the new release `config-r18`, while `orders-1`, `orders-2`, and `payments-1` remain on `config-r17`. Only after the canary passes its checks does the rollout move the remaining instances to `config-r18`.
 
-## 3. Nguyên tắc phát hành và rollback
+## 3. Release and Rollback Principles
 
-Trước khi thao tác, thống nhất các nguyên tắc sau:
+Before taking action, agree on these principles:
 
-1. Mỗi release cấu hình có một định danh duy nhất.
-2. Ưu tiên Git tag hoặc commit SHA bất biến để tái lập chính xác nội dung.
-3. Label mà Config Client sử dụng phải được cung cấp từ deployment/local configuration trước khi Config Data import chạy.
-4. Không đổi `spring.cloud.config.label` bằng cách chỉ sửa một property từ xa rồi giả định client sẽ tự truy vấn label mới.
-5. Chỉ mở rộng rollout khi canary đã qua các kiểm tra chức năng, an toàn và vận hành.
-6. Giữ release trước trong thời gian rollback window.
-7. Không xóa tag, commit, secret version hoặc artifact mà release đang chạy còn tham chiếu.
-8. Không coi HTTP 200 từ Config Server hoặc Bus publish thành công là bằng chứng mọi client đã áp dụng cấu hình.
+1. Every configuration release has a unique identifier.
+2. Prefer immutable Git tags or commit SHAs for exact content reproducibility.
+3. The label a Config Client uses must be supplied from deployment/local configuration before Config Data import runs.
+4. Never attempt to change `spring.cloud.config.label` solely by editing a remote property and assuming the client will re-query the new label on its own.
+5. Expand the rollout only after the canary passes functional, safety, and operational checks.
+6. Retain the previous release throughout the rollback window.
+7. Never delete tags, commits, secret versions, or artifacts still referenced by running releases.
+8. Never treat HTTP 200 from Config Server or a successful Bus publish as proof that all clients applied the configuration.
 
-**Lưu ý về label:** Config Client cần biết label trước khi gọi Config Server. Có thể truyền qua biến môi trường `SPRING_CLOUD_CONFIG_LABEL`, tham số dòng lệnh hoặc cấu hình cục bộ tương ứng. Khi cần chuyển một client đang chạy từ tag này sang tag khác, quy trình đơn giản và dễ dự đoán nhất là cập nhật deployment configuration rồi restart/rollout client đó. Endpoint refresh thông thường tải lại cấu hình theo các tham số lookup hiện tại; nó không tự thay đổi label bootstrap của client.
+**Note on labels:** A Config Client needs its label before calling Config Server. It can be supplied via the `SPRING_CLOUD_CONFIG_LABEL` environment variable, a command-line argument, or local configuration. When switching a running client from one tag to another, the simplest and most predictable workflow is updating deployment configuration and restarting/rolling out that client. The standard refresh endpoint reloads configuration using current lookup parameters; it does not change the client's bootstrap label by itself.
 
-## 4. Chuẩn bị Git Config repository
+## 4. Prepare the Git Config Repository
 
-Tạo repository riêng cho bài thực hành, ví dụ:
+Create a dedicated repository for the lab, for example:
 
 ```text
 config-repo/
@@ -82,9 +82,9 @@ config-repo/
 └── payments-prod.yml
 ```
 
-`application.yml` chứa giá trị dùng chung. File theo application chứa cấu hình riêng. File profile `-prod` ghi đè các giá trị phù hợp với production.
+`application.yml` contains shared values. Application files contain service-specific settings. `-prod` profile files override values suitable for production.
 
-### Release ban đầu: `config-r17`
+### Initial Release: `config-r17`
 
 `application.yml`:
 
@@ -140,7 +140,7 @@ payments:
     read-timeout: 2s
 ```
 
-Commit và tạo tag release:
+Commit and tag the release:
 
 ```bash
 git add application.yml application-prod.yml orders.yml orders-prod.yml payments.yml payments-prod.yml
@@ -149,13 +149,13 @@ git tag -a config-r17 -m "Configuration release r17"
 git push origin main --tags
 ```
 
-Các lệnh trên giả định branch `main` và remote `origin` đã được cấu hình. Dùng repository thực hành riêng; không chạy lệnh push vào repository production nếu chưa qua quy trình phê duyệt.
+The commands above assume the `main` branch and `origin` remote are configured. Use a dedicated lab repository; never push to a production repository without going through the approval process.
 
-Tag `config-r17` là mốc cấu hình ổn định. Khi phát hành nội dung mới, tạo commit mới và tag mới `config-r18`; không di chuyển tag cũ để làm cho rollback có thể tái lập.
+Tag `config-r17` is a stable configuration milestone. When releasing new content, create a new commit and a new tag `config-r18`; never move old tags so rollbacks remain reproducible.
 
-## 5. Cấu hình Config Server
+## 5. Configure Config Server
 
-Config Server cần dùng đúng repository và có khả năng đọc các tag. Ví dụ cấu hình:
+Config Server must point to the right repository and be able to read tags. Example configuration:
 
 ```yaml
 server:
@@ -173,24 +173,24 @@ spring:
           clone-on-start: true
 ```
 
-Đây là cấu hình minh họa; trong môi trường lab có thể trỏ `uri` đến repository local/bare repository. Credential Git phải được cấp qua secret manager hoặc cơ chế injection an toàn, không viết vào file hoặc URL có credential.
+This is an illustrative configuration; in a lab environment you can point `uri` to a local/bare repository. Git credentials must be injected via a secret manager or secure injection mechanism, never written into files or embedded in URLs.
 
-Config Server API có dạng:
+The Config Server API follows:
 
 ```text
 GET /{application}/{profile}/{label}
 ```
 
-Ví dụ lấy cấu hình `orders`, profile `prod`, label `config-r17`:
+Example fetching configuration for `orders`, profile `prod`, label `config-r17`:
 
 ```bash
 curl --fail --silent --show-error \
   http://localhost:8888/orders/prod/config-r17
 ```
 
-Response Environment chứa application, profiles, label, version và property sources. `version` có thể cho biết revision của Git backend. Không in toàn bộ response ra log trong production vì property source có thể chứa secret đã được giải mã.
+The Environment response contains application, profiles, label, version, and property sources. `version` can indicate the Git backend revision. Never print the entire response to logs in production because property sources may contain decrypted secrets.
 
-Chỉ truy vấn metadata an toàn khi kiểm tra:
+Query only safe metadata when inspecting:
 
 ```bash
 curl --fail --silent --show-error \
@@ -198,11 +198,11 @@ curl --fail --silent --show-error \
   | jq '{name, profiles, label, version}'
 ```
 
-Nếu cần kiểm tra `config.release-id`, chỉ trích xuất đúng key đó từ property source sau khi đã xác nhận nó là metadata không nhạy cảm. Không dump toàn bộ `.propertySources[].source`.
+If you need to inspect `config.release-id`, extract only that specific key from the property sources after confirming it is non-sensitive metadata. Never dump `.propertySources[].source` in full.
 
-## 6. Cấu hình Config Client với label ổn định
+## 6. Configure Config Clients with a Stable Label
 
-Một client sử dụng Config Data API:
+A client using the Config Data API:
 
 ```yaml
 spring:
@@ -214,25 +214,25 @@ spring:
     import: "configserver:https://config.internal.example"
 ```
 
-Deployment group stable cung cấp label:
+The stable deployment group provides the label:
 
 ```text
 SPRING_CLOUD_CONFIG_LABEL=config-r17
 ```
 
-Deployment group canary cung cấp:
+The canary deployment group provides:
 
 ```text
 SPRING_CLOUD_CONFIG_LABEL=config-r18
 ```
 
-Với Spring Boot/Spring Cloud Config tương thích, relaxed binding ánh xạ biến môi trường này thành `spring.cloud.config.label`. Giá trị label phải có sẵn ở phía client trước Config Data import. Không đặt label duy nhất trong remote Config repository vì client cần label để yêu cầu repository đó.
+With compatible Spring Boot/Spring Cloud Config versions, relaxed binding maps this environment variable to `spring.cloud.config.label`. The label value must be available on the client side before Config Data import runs. Do not place the sole label inside the remote Config repository because the client needs the label to request that repository.
 
-Trong hệ thống có nhiều ứng dụng, mỗi client khai báo `spring.application.name` riêng. Có thể dùng chung Config Server URL nhưng label và profile cần được quản lý theo từng deployment group.
+In multi-application systems, each client declares its own `spring.application.name`. They may share the Config Server URL, while labels and profiles should be managed per deployment group.
 
-## 7. Thêm release mới `config-r18`
+## 7. Add a New Release `config-r18`
 
-Giả sử nhóm muốn thử thay đổi giới hạn giỏ hàng của `orders` và thời gian đọc API. Tạo thay đổi trong branch release candidate:
+Suppose the team wants to test changing `orders`'s cart limit and API read timeout. Create the change in a release candidate branch:
 
 `application.yml`:
 
@@ -257,18 +257,18 @@ orders:
     read-timeout: 4s
 ```
 
-`payments-prod.yml` giữ nguyên nội dung của release trước nếu không nằm trong phạm vi thay đổi. Điều này cho phép cùng một release snapshot có marker mới nhưng chỉ thay đổi đúng nhóm cấu hình được phê duyệt.
+`payments-prod.yml` retains the previous release's content if it is out of scope for the change. This allows the same release snapshot to carry a new marker while changing only the approved configuration group.
 
-Trước khi tag:
+Before tagging:
 
-- Parse toàn bộ YAML và phát hiện duplicate key.
-- Chạy schema/binding/validation cho `orders/prod` và các consumer kế thừa `application.yml`.
-- Kiểm tra các key thay đổi, default và giới hạn nghiệp vụ.
-- Secret scan diff và xác minh không có credential thật.
-- Review owner của `orders` và config platform.
-- Xác nhận rollback release `config-r17` vẫn còn khả dụng.
+- Parse all YAML files and check for duplicate keys.
+- Run schema/binding/validation checks for `orders/prod` and consumers inheriting `application.yml`.
+- Review changed keys, defaults, and business limits.
+- Secret-scan the diff and verify no real credentials exist.
+- Obtain review from the `orders` and config platform owners.
+- Confirm the rollback release `config-r17` remains available.
 
-Sau khi các gate pass, commit và tạo tag:
+After all gates pass, commit and create the tag:
 
 ```bash
 git add application.yml orders-prod.yml
@@ -277,11 +277,11 @@ git tag -a config-r18 -m "Configuration release r18"
 git push origin main --tags
 ```
 
-Nếu branch release candidate khác `main`, merge theo quy trình repository trước khi tạo tag. Lưu commit SHA thực tế và liên kết nó với `config-r18` trong release record.
+If the release candidate branch differs from `main`, merge per repository workflow before creating the tag. Record the actual commit SHA and link it with `config-r18` in the release record.
 
-## 8. Kiểm tra release candidate trước khi triển khai
+## 8. Verify the Release Candidate Before Deployment
 
-Gọi Config Server trực tiếp với đúng bộ tham số:
+Query Config Server directly with the exact parameters:
 
 ```bash
 curl --fail --silent --show-error \
@@ -289,45 +289,45 @@ curl --fail --silent --show-error \
   | jq '{name, profiles, label, version}'
 ```
 
-Xác nhận:
+Verify:
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected Result |
 | --- | --- |
 | `name` | `orders` |
-| `profiles` | Có `prod` |
+| `profiles` | Contains `prod` |
 | `label` | `config-r18` |
-| `version` | Revision Git tương ứng commit đã phát hành |
-| Release marker | `config-r18` trong metadata không nhạy cảm |
-| Property sources | Có các nguồn dùng chung và riêng application cần thiết |
+| `version` | Git revision matching the released commit |
+| Release marker | `config-r18` in non-sensitive metadata |
+| Property sources | Required shared and application-specific sources present |
 
-HTTP 200 chưa đủ. Cần xác nhận đúng label và giá trị của các key đã thay đổi. Để tránh lộ secret, chỉ truy xuất một allowlist key không nhạy cảm hoặc kiểm tra binding thông qua một client test có quyền hạn phù hợp.
+HTTP 200 is not enough. You must verify the right label and changed key values. To avoid exposing secrets, query only an allowlist of non-sensitive keys or test binding through a properly scoped test client.
 
-## 9. Ghi nhận trạng thái tại từng Config Client
+## 9. Record State on Each Config Client
 
-Mỗi client instance nên công bố tối thiểu:
+Each client instance should expose at minimum:
 
 - Application name.
-- Instance ID hoặc pod name.
-- Profile đang hoạt động.
-- Config label được deployment gán.
-- `config.release-id` đang áp dụng.
-- Git revision nếu có kênh metadata tin cậy.
-- Thời điểm load ban đầu.
-- Thời điểm refresh thành công gần nhất.
-- Kết quả refresh gần nhất.
+- Instance ID or pod name.
+- Active profile.
+- Config label assigned by deployment.
+- Currently applied `config.release-id`.
+- Git revision if a trusted metadata channel exists.
+- Initial load timestamp.
+- Last successful refresh timestamp.
+- Latest refresh outcome.
 
-Một bảng trạng thái có thể có dạng:
+A status table might look like:
 
-| Application | Instance | Profile | Label yêu cầu | Release ID áp dụng | Last refresh | Kết quả |
+| Application | Instance | Profile | Requested Label | Applied Release ID | Last Refresh | Result |
 | --- | --- | --- | --- | --- | --- | --- |
 | orders | orders-1 | prod | config-r17 | config-r17 | 09:10Z | success |
 | orders | orders-2 | prod | config-r17 | config-r17 | 09:11Z | success |
 | orders | orders-canary-1 | prod | config-r18 | config-r18 | 10:05Z | success |
 | payments | payments-1 | prod | config-r17 | config-r17 | 09:12Z | success |
 
-Label yêu cầu và release ID áp dụng là hai thông tin khác nhau. Label cho biết client yêu cầu nguồn nào; release marker cho biết bộ cấu hình mà client thực sự đã nạp. Hai trường cần được đối chiếu để phát hiện client dùng nhầm nguồn hoặc metadata không đồng nhất.
+Requested label and applied release ID are two different pieces of information. The label tells you which source the client requested; the release marker tells you which configuration set the client actually loaded. Both fields should be cross-checked to detect clients pulling the wrong source or inconsistent metadata.
 
-### Mẫu properties cho metadata
+### Sample Metadata Record
 
 ```java
 public record ConfigReleaseStatus(
@@ -342,9 +342,9 @@ public record ConfigReleaseStatus(
 }
 ```
 
-Ứng dụng có thể dùng `InfoContributor` để công bố allowlist metadata qua `/actuator/info`. Khi refresh hoàn tất, tracker cập nhật snapshot mới; không đưa password, token hoặc property source vào response.
+The application can use an `InfoContributor` to publish allowlisted metadata via `/actuator/info`. When refresh finishes, the tracker updates the snapshot; never include passwords, tokens, or property sources in the response.
 
-Ví dụ response:
+Example response:
 
 ```json
 {
@@ -361,39 +361,39 @@ Ví dụ response:
 }
 ```
 
-Các trường trên là contract minh họa, cần triển khai trong client. Không mặc định mọi trường đều có sẵn trong Actuator hoặc Config Client. Endpoint `info` phải được bảo vệ theo chính sách vận hành.
+These fields are an illustrative contract that must be implemented in the client. Do not assume all fields exist out of the box in Actuator or Config Client. The `info` endpoint must be secured per operational policy.
 
-## 10. Chuẩn bị rollout canary
+## 10. Prepare Canary Rollout
 
-Trước khi triển khai, lập danh sách instance và release mục tiêu:
+Before deploying, list the instances and target releases:
 
-| Nhóm | Instance | Label mục tiêu | Release ID mục tiêu |
+| Group | Instance | Target Label | Target Release ID |
 | --- | --- | --- | --- |
 | Canary | orders-canary-1 | config-r18 | config-r18 |
 | Stable | orders-1, orders-2 | config-r17 | config-r17 |
 | Stable | payments-1, payments-2 | config-r17 | config-r17 |
 
-Chỉ instance canary được cập nhật deployment environment thành `SPRING_CLOUD_CONFIG_LABEL=config-r18`. Stable clients tiếp tục dùng `config-r17`.
+Only the canary instance gets its deployment environment updated to `SPRING_CLOUD_CONFIG_LABEL=config-r18`. Stable clients remain on `config-r17`.
 
-Nếu môi trường dùng Kubernetes, có thể triển khai canary dưới Deployment riêng hoặc một nhóm Pod có label/selector riêng. Không thay biến môi trường của toàn bộ Deployment stable khi mục tiêu mới chỉ là thử nghiệm một instance.
+If using Kubernetes, deploy the canary as a separate Deployment or a group of Pods with distinct labels/selectors. Never change the environment variable on the entire stable Deployment when the goal is only to test one instance.
 
-Khi thay đổi label, cần tạo Pod mới hoặc restart client theo quy trình deployment để Config Data import đọc label mới lúc startup. Tránh sửa trực tiếp một biến trong hệ thống quản lý deployment mà không rollout Pod tương ứng.
+When changing labels, create new Pods or restart clients per the deployment workflow so Config Data import reads the new label at startup. Avoid modifying a variable directly in the deployment system without rolling out the corresponding Pods.
 
-## 11. Khởi động canary và xác minh ban đầu
+## 11. Start Canary and Perform Initial Verification
 
-Sau khi canary khởi động:
+Once the canary starts:
 
-1. Kiểm tra readiness và health.
-2. Kiểm tra application name/profile/label được client sử dụng.
-3. Đọc `/actuator/info` bằng danh tính operator.
-4. Xác nhận `requestedLabel=config-r18` và `appliedReleaseId=config-r18`.
-5. Kiểm tra Git revision hoặc release record tương ứng.
-6. Chạy smoke test nghiệp vụ liên quan đến cấu hình mới.
-7. So sánh log/error rate/latency với baseline.
+1. Check readiness and health.
+2. Check the application name/profile/label used by the client.
+3. Read `/actuator/info` using an operator identity.
+4. Confirm `requestedLabel=config-r18` and `appliedReleaseId=config-r18`.
+5. Verify the corresponding Git revision or release record.
+6. Run business smoke tests covering the updated configuration.
+7. Compare logs, error rate, and latency against baseline.
 
-Không truy cập `/actuator/env` công khai để lấy thông tin. Nếu cần kiểm tra giá trị, dùng endpoint nội bộ đã bảo vệ hoặc test function chuyên biệt chỉ trả kết quả không nhạy cảm.
+Do not expose `/actuator/env` publicly to inspect values. If you must check values, use a secured internal endpoint or a dedicated diagnostic check returning only non-sensitive results.
 
-Ví dụ kiểm tra metadata:
+Example metadata check:
 
 ```bash
 curl --fail --silent --show-error \
@@ -402,11 +402,11 @@ curl --fail --silent --show-error \
   | jq '.configuration | {application, instanceId, profile, requestedLabel, appliedReleaseId, lastRefreshAt, lastRefreshResult}'
 ```
 
-Không bật shell tracing (`set -x`) khi dùng token. Token chỉ được cấp cho operator và không được lưu trong file log hoặc CI artifact.
+Do not enable shell tracing (`set -x`) when using tokens. Tokens are issued only to operators and must never be saved in log files or CI artifacts.
 
-## 12. Refresh canary
+## 12. Refresh the Canary
 
-Nếu canary đã khởi động với label `config-r18`, cấu hình ban đầu đã được nạp từ release đó. Khi có thay đổi tiếp theo trong cùng nguồn mutable hoặc cần thử luồng refresh, có thể gọi refresh endpoint của chính instance canary:
+Once the canary starts with label `config-r18`, its initial configuration is loaded from that release. When a subsequent change occurs in the same mutable source or you need to test the refresh flow, you can call the canary instance's refresh endpoint:
 
 ```bash
 curl --fail --request POST \
@@ -414,202 +414,202 @@ curl --fail --request POST \
   https://orders-canary.internal.example/actuator/refresh
 ```
 
-Endpoint refresh phải được expose và bảo vệ bằng security phù hợp. Nó tải lại cấu hình theo lookup hiện tại; không tự chuyển label của client sang một tag khác.
+The refresh endpoint must be exposed and protected with appropriate security. It reloads configuration using current lookup parameters; it does not switch the client's label to another tag on its own.
 
-Nếu hệ thống dùng Spring Cloud Bus, có thể phát sự kiện refresh qua broker. Với một canary duy nhất, gọi refresh trực tiếp giúp phạm vi thay đổi dễ xác định hơn. Nếu dùng bus destination targeting, phải xác minh destination pattern và service identity của phiên bản đang chạy để tránh phát nhầm đến toàn bộ client.
+If the system uses Spring Cloud Bus, you can emit a refresh event via the broker. For a single canary, calling refresh directly keeps the blast radius clear. If using Bus destination targeting, verify the destination pattern and running service identity to avoid broadcasting to all clients accidentally.
 
-Sau refresh, đối chiếu:
+After refresh, verify:
 
-- Request/refresh result thành công.
-- `lastRefreshAt` mới hơn thời điểm trước.
-- `appliedReleaseId` bằng release mục tiêu.
-- Bean refresh-scoped hoặc thành phần được hỗ trợ đã dùng giá trị mới.
-- Smoke test và metric nghiệp vụ vẫn đạt.
+- Request/refresh result succeeded.
+- `lastRefreshAt` is newer than the previous timestamp.
+- `appliedReleaseId` equals the target release.
+- Refresh-scoped beans or supported components use the new values.
+- Smoke tests and business metrics continue to pass.
 
-`Environment` được cập nhật không có nghĩa mọi singleton bean đã tự thay đổi. Những bean giữ giá trị từ constructor có thể cần `@RefreshScope`, rebind hoặc cơ chế cập nhật riêng. Connection pool, client SDK và tài nguyên đang mở có thể cần thay thế có kiểm soát.
+An updated `Environment` does not mean every singleton bean automatically changed. Beans capturing constructor values may need `@RefreshScope`, rebinding, or a dedicated update mechanism. Connection pools, client SDKs, and open resources may require controlled replacement.
 
-## 13. Mở rộng rollout theo từng đợt
+## 13. Expand the Rollout in Waves
 
-Chỉ mở rộng khi canary đạt tiêu chí trong khoảng quan sát đã thống nhất. Ví dụ:
+Expand only after the canary meets criteria over the agreed observation window. For example:
 
-| Giai đoạn | Tỷ lệ/nhóm | Điều kiện chuyển bước |
+| Phase | Percentage/Group | Promotion Criteria |
 | --- | --- | --- |
-| Canary | 1 instance | Startup, binding, smoke test và telemetry pass |
-| Wave 1 | 10% instance | Không có lỗi nghiêm trọng; revision đúng; latency/error rate trong ngưỡng |
-| Wave 2 | 50% instance | Mọi client trong wave đã hội tụ; không có drift hoặc refresh failure |
-| Wave 3 | 100% instance | Toàn bộ client mục tiêu báo release mới và nghiệp vụ ổn định |
-| Soak | Toàn bộ trong thời gian quan sát | Không phát sinh lỗi trễ, job nền hoặc consumer chưa được kiểm tra |
+| Canary | 1 instance | Startup, binding, smoke tests, and telemetry pass |
+| Wave 1 | 10% of instances | No critical errors; correct revision; latency/error rate within bounds |
+| Wave 2 | 50% of instances | Every client in wave converged; no drift or refresh failures |
+| Wave 3 | 100% of instances | All target clients report new release and business metrics stay stable |
+| Soak | All over observation window | No delayed errors, background job issues, or untested consumer failures |
 
-Tỷ lệ chỉ là ví dụ. Với service ít instance, có thể rollout theo từng replica hoặc từng zone. Với nhiều application, rollout theo application group và dependency order.
+Percentages are illustrative. For services with few instances, roll out replica by replica or zone by zone. For multiple applications, roll out by application group and dependency order.
 
-Ở mỗi wave:
+In each wave:
 
-1. Cập nhật label trong deployment configuration của nhóm đó.
-2. Rollout/restart đúng số instance được chọn.
-3. Chờ readiness.
-4. Đối chiếu label và release marker trên từng instance.
-5. Chạy smoke test và theo dõi metric.
-6. Ghi lại thời điểm, commit, người phê duyệt và kết quả.
-7. Chỉ tiếp tục khi không còn instance ngoài dự kiến.
+1. Update the label in that group's deployment configuration.
+2. Roll out/restart the exact number of selected instances.
+3. Wait for readiness.
+4. Reconcile label and release marker on every instance.
+5. Run smoke tests and monitor metrics.
+6. Record timestamp, commit, approver, and outcome.
+7. Proceed only when no unexpected instances remain.
 
-## 14. Đối chiếu trạng thái mọi client
+## 14. Reconcile Every Client's State
 
-Tạo inventory các client thuộc phạm vi phát hành. Với mỗi instance, so sánh trạng thái quan sát được với trạng thái mong muốn.
+Build an inventory of clients in the release scope. For each instance, compare observed state against desired state.
 
-| Trạng thái quan sát | Diễn giải | Hành động |
+| Observed State | Interpretation | Action |
 | --- | --- | --- |
-| Label và release ID đúng, refresh thành công | Đã hội tụ | Tiếp tục quan sát |
-| Label đúng nhưng release ID cũ | Client chưa tải được snapshot mong đợi hoặc marker không đồng bộ | Kiểm tra Config Server response, cache và refresh result |
-| Label cũ nhưng release ID mới | Deployment metadata và nội dung remote không khớp | Kiểm tra override, branch/tag mapping và marker |
-| Label mới nhưng instance chưa ready | Rollout chưa hoàn tất | Chờ trong deadline hoặc điều tra startup |
-| Last refresh quá cũ | Client có thể bỏ lỡ event hoặc chưa refresh | Kiểm tra Bus/HTTP notifier và client logs |
-| Instance không có trong inventory | Pod/job có thể chưa đăng ký hoặc telemetry thiếu | Kiểm tra discovery, scrape target và deployment inventory |
-| Refresh failed | Client không xác nhận được trạng thái mới | Giữ wave, điều tra lỗi và chuẩn bị rollback |
+| Correct label and release ID, refresh succeeded | Converged | Continue monitoring |
+| Correct label but old release ID | Client failed to load expected snapshot or marker out of sync | Check Config Server response, cache, and refresh result |
+| Old label but new release ID | Deployment metadata and remote content mismatched | Check overrides, branch/tag mapping, and markers |
+| New label but instance not ready | Rollout incomplete | Wait within deadline or investigate startup |
+| `lastRefreshAt` too old | Client may have missed event or not refreshed | Check Bus/HTTP notifier and client logs |
+| Instance missing from inventory | Pod/job unregistered or telemetry missing | Check discovery, scrape targets, and deployment inventory |
+| Refresh failed | Client could not confirm new state | Hold wave, investigate failure, and prepare rollback |
 
-Không chỉ so sánh release ID tổng thể. Nên đối chiếu theo application, profile, instance và label. Hai application có thể cùng dùng release tag nhưng có property source khác nhau theo tên application.
+Do not compare only the overall release ID. Reconcile by application, profile, instance, and label. Two applications may share a release tag yet have different property sources based on application name.
 
-### Điều kiện hoàn tất một wave
+### Wave Completion Criteria
 
-- Mọi instance dự kiến đều xuất hiện trong inventory.
-- `requestedLabel` bằng label mục tiêu.
-- `appliedReleaseId` bằng release ID mục tiêu.
-- `lastRefreshResult` là `success` hoặc instance đã khởi động thành công với release đó.
-- Không có instance cũ còn phục vụ traffic ngoài kế hoạch.
-- Smoke test và metric đạt ngưỡng.
-- Không có secret, token hoặc nội dung Environment bị ghi ra log.
+- Every expected instance appears in the inventory.
+- `requestedLabel` matches the target label.
+- `appliedReleaseId` matches the target release ID.
+- `lastRefreshResult` is `success`, or the instance booted cleanly with that release.
+- No old instances remain serving traffic unexpectedly.
+- Smoke tests and metrics meet thresholds.
+- No secrets, tokens, or Environment contents were written to logs.
 
-Nếu inventory thiếu một instance, không được coi là “đã hội tụ” chỉ vì các instance đang hiển thị đều đúng. Cần phân biệt `missing`, `unknown`, `stale` và `converged`.
+If the inventory is missing an instance, never treat the wave as "converged" just because visible instances look right. Distinguish among `missing`, `unknown`, `stale`, and `converged`.
 
-## 15. Dùng Spring Cloud Bus khi cần refresh diện rộng
+## 15. Use Spring Cloud Bus for Broad Refreshes
 
-Spring Cloud Bus có thể phát refresh event qua RabbitMQ hoặc Kafka để nhiều instance nhận cùng sự kiện. Ví dụ endpoint Actuator thường dùng:
+Spring Cloud Bus can broadcast refresh events via RabbitMQ or Kafka so many instances receive the same event. Typical Actuator endpoint:
 
 ```text
 POST /actuator/busrefresh
 ```
 
-Endpoint ID và path mapping phụ thuộc phiên bản và cấu hình Actuator. Chỉ expose khi ứng dụng có Bus và broker được cấu hình.
+The endpoint ID and path mapping depend on Actuator version and configuration. Expose it only when Bus and a broker are configured.
 
-Khi phát hành canary:
+During a canary release:
 
-- Có thể gọi `/actuator/refresh` trực tiếp cho canary.
-- Có thể dùng Bus với destination targeting nếu phiên bản hỗ trợ và cấu hình destination đã được kiểm chứng.
-- Nếu broadcast cho tất cả client, mỗi client sẽ refresh theo label hiện tại của chính nó; stable clients vẫn cần được bảo đảm đang pin vào release cũ.
-- Không giả định Bus message thành công đồng nghĩa mọi consumer đã xử lý thành công.
+- You can call `/actuator/refresh` directly on the canary.
+- You can use Bus with destination targeting if supported by your version and the destination config has been verified.
+- If broadcasting to all clients, each client refreshes using its own current label; ensure stable clients remain pinned to the old release.
+- Never assume a successful Bus publish means every consumer processed it successfully.
 
-Sau khi phát Bus event, đối chiếu từng client qua inventory. Kiểm tra broker consumer lag, event ID, client refresh result và revision. Không dùng một metric tổng thể để suy ra mọi instance đã cập nhật.
+After publishing a Bus event, reconcile each client via the inventory. Check broker consumer lag, event IDs, client refresh results, and revisions. Never infer that all instances updated from a single aggregate metric.
 
-## 16. Tiêu chí quyết định tiếp tục hay dừng rollout
+## 16. Criteria for Continuing or Halting a Rollout
 
-Trước khi phát hành, nhóm cần thống nhất ngưỡng dừng. Ví dụ:
+Before releasing, the team must agree on halt thresholds. For example:
 
-| Chỉ số/điều kiện | Ví dụ ngưỡng dừng |
+| Metric / Condition | Example Halt Threshold |
 | --- | --- |
-| Config Client startup failure | Bất kỳ lỗi mới nào liên quan cấu hình trong canary |
-| Refresh failure | Một instance canary không thể refresh trong deadline |
-| Release mismatch | `appliedReleaseId` không bằng release mục tiêu |
-| HTTP 5xx của service | Tăng vượt baseline/ngưỡng SLO đã định |
-| Latency | p95/p99 vượt ngưỡng đã phê duyệt |
-| Business error | Checkout/payment failure tăng bất thường |
-| Missing instance | Không giải thích được instance vắng khỏi inventory |
-| Secret/security | Bất kỳ dấu hiệu lộ secret hoặc policy bị nới ngoài dự kiến |
+| Config Client startup failure | Any new configuration-related error in the canary |
+| Refresh failure | A canary instance fails to refresh within deadline |
+| Release mismatch | `appliedReleaseId` does not equal target release |
+| Service HTTP 5xx | Rises above baseline or defined SLO threshold |
+| Latency | p95/p99 exceeds approved threshold |
+| Business errors | Abnormal spike in checkout/payment failures |
+| Missing instance | Unexplained absence of an instance from inventory |
+| Secret/security | Any sign of secret exposure or unintended policy relaxation |
 
-Ngưỡng cụ thể phải dựa trên SLO và đặc tính ứng dụng. Không lấy các con số ví dụ làm chuẩn production cho mọi service.
+Actual thresholds must be grounded in SLOs and application characteristics. Never treat example numbers as universal production standards.
 
-Khi có điều kiện dừng:
+When a halt condition triggers:
 
-1. Dừng rollout wave tiếp theo.
-2. Giữ lại release tag và bằng chứng quan sát.
-3. Xác định lỗi thuộc nội dung cấu hình, code, backend hay cơ chế refresh.
-4. Chọn sửa tiếp trên release mới hoặc rollback về release đã biết tốt.
-5. Ghi nhận quyết định và người phê duyệt.
+1. Stop the next rollout wave.
+2. Preserve the release tag and observation evidence.
+3. Determine whether the fault lies in config content, code, backend, or refresh mechanics.
+4. Decide whether to fix forward on a new release or roll back to a known-good release.
+5. Record the decision and approver.
 
-## 17. Rollback về release trước
+## 17. Roll Back to the Previous Release
 
-Giả sử `config-r18` làm tăng lỗi checkout. Release trước `config-r17` vẫn còn trong Git và client stable vẫn dùng nó.
+Suppose `config-r18` increases checkout errors. The prior release `config-r17` still exists in Git and stable clients are still using it.
 
-### Trường hợp A: Client được pin bằng immutable tag
+### Case A: Clients Pinned with an Immutable Tag
 
-Để rollback canary:
+To roll back the canary:
 
-1. Cập nhật deployment config của canary thành `SPRING_CLOUD_CONFIG_LABEL=config-r17`.
-2. Rollout/restart canary để Config Data import đọc label mới.
-3. Chờ readiness và kiểm tra `requestedLabel=config-r17`.
-4. Xác nhận `appliedReleaseId=config-r17`.
-5. Chạy smoke test và theo dõi metric.
-6. Khi canary đã ổn định, quyết định rollback các wave đã rollout hoặc dừng tại phạm vi hiện tại.
+1. Update the canary's deployment config to `SPRING_CLOUD_CONFIG_LABEL=config-r17`.
+2. Roll out/restart the canary so Config Data import reads the new label.
+3. Wait for readiness and verify `requestedLabel=config-r17`.
+4. Confirm `appliedReleaseId=config-r17`.
+5. Run smoke tests and watch metrics.
+6. Once the canary stabilizes, decide whether to roll back already-deployed waves or hold at the current scope.
 
-Không kỳ vọng chỉ gọi `/actuator/refresh` sẽ đổi label từ `config-r18` về `config-r17`; label là tham số lookup của client và thường phải được thay ở nguồn cấu hình local/deployment rồi restart.
+Do not expect calling `/actuator/refresh` alone to change the label from `config-r18` back to `config-r17`; the label is a client lookup parameter that normally must be changed in local/deployment configuration followed by a restart.
 
-### Trường hợp B: Client dùng branch mutable
+### Case B: Clients Tracking a Mutable Branch
 
-Nếu client dùng branch như `main`, việc revert commit trên branch có thể khiến lần fetch tiếp theo nhận nội dung cũ đã được khôi phục. Tuy nhiên:
+If clients track a branch like `main`, reverting the commit on the branch can cause the next fetch to receive the restored older content. However:
 
-- Cần hiểu cache/refresh-rate của Git backend.
-- Các Config Server replica có thể fetch ở thời điểm khác nhau.
-- Không rewrite branch lịch sử đã được chia sẻ nếu chính sách repository không cho phép.
-- Phải kiểm tra revision thực tế từng replica và từng client.
+- Understand the Git backend's caching/`refresh-rate`.
+- Config Server replicas may fetch at different times.
+- Never rewrite shared branch history if repository policy forbids it.
+- Verify the actual revision on every replica and every client.
 
-Để rollback tái lập hơn, ưu tiên phát hành bằng tag/commit bất biến và chuyển client sang label cũ.
+For more reproducible rollbacks, prefer releasing via immutable tags/commits and switching clients to the older label.
 
-## 18. Xác minh sau rollback
+## 18. Verify After Rollback
 
-Rollback chỉ hoàn tất khi client đã áp dụng release cũ và hành vi nghiệp vụ phục hồi.
+A rollback is complete only when clients have applied the older release and business behavior recovers.
 
 Checklist:
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected Result |
 | --- | --- |
 | Deployment label | `config-r17` |
-| Config Server Environment | Đúng label và revision của release r17 |
+| Config Server Environment | Correct label and revision for release r17 |
 | Client release marker | `config-r17` |
-| Last refresh/startup | Thời điểm sau khi rollback bắt đầu |
+| Last refresh/startup | Timestamp after rollback began |
 | Readiness | Healthy/ready |
 | Business smoke test | Pass |
-| Error rate/latency | Trở về ngưỡng chấp nhận |
-| Inventory | Không còn instance mục tiêu chạy r18 ngoài kế hoạch |
+| Error rate/latency | Back within acceptable bounds |
+| Inventory | No target instances unexpectedly still running r18 |
 
-Nếu client báo label cũ nhưng marker vẫn là `config-r18`, kiểm tra remote property source, local override và cách ứng dụng lấy marker. Nếu marker cũ nhưng bean vẫn có hành vi mới, kiểm tra bean lifecycle, singleton state và tài nguyên chưa được refresh/recreate.
+If a client reports the old label while its marker remains `config-r18`, inspect remote property sources, local overrides, and how the application reads the marker. If the marker is old yet beans still exhibit new behavior, inspect bean lifecycles, singleton state, and unrefreshed/unrecreated resources.
 
-## 19. Quản lý rollback window và release cũ
+## 19. Manage the Rollback Window and Old Releases
 
-Giữ các release cần thiết trong thời gian rollback window:
+Preserve required releases during the rollback window:
 
-- Git tag và commit không bị xóa.
-- Config Server vẫn có thể fetch label cũ.
-- Secret version và encryption material cần cho release cũ còn hợp lệ.
-- Artifact ứng dụng tương thích với release cũ vẫn được lưu.
-- Deployment manifest/Helm values của từng wave có thể khôi phục.
-- Dashboard và release record giữ lịch sử trạng thái.
+- Git tags and commits remain intact.
+- Config Server can still fetch older labels.
+- Secret versions and encryption materials needed by older releases remain valid.
+- Application artifacts compatible with older releases remain stored.
+- Deployment manifests/Helm values for each wave can be restored.
+- Dashboards and release records retain state history.
 
-Không giữ secret hoặc certificate đã bị thu hồi chỉ để hỗ trợ rollback. Nếu release cũ phụ thuộc credential đã bị lộ, cần một bản rollback an toàn đã được cập nhật secret/certificate.
+Never retain revoked secrets or certificates just to support rollback. If an older release depends on a compromised credential, produce a safe rollback release with updated secrets/certificates.
 
-Kết thúc rollback window chỉ khi owner ứng dụng và nền tảng xác nhận release cũ không còn là phương án khôi phục được hỗ trợ.
+Close the rollback window only when application and platform owners confirm the older release is no longer a supported recovery target.
 
-## 20. Bảo mật quy trình phát hành
+## 20. Secure the Release Workflow
 
-Release metadata nên không nhạy cảm. Không đưa password, token, private key hoặc secret path nhạy cảm vào `config.release-id`, label, log hoặc dashboard.
+Release metadata should be non-sensitive. Never place passwords, tokens, private keys, or sensitive secret paths in `config.release-id`, labels, logs, or dashboards.
 
-Các endpoint cần bảo vệ:
+Endpoints to protect:
 
-- Config Server Environment API nếu response có cấu hình nhạy cảm.
-- `/actuator/info` nếu công bố revision và instance metadata.
-- `/actuator/refresh` và `/actuator/busrefresh` vì có thể thay đổi cấu hình runtime.
-- Config Server `/monitor` nếu nhận webhook từ Git provider.
+- Config Server's Environment API if responses contain sensitive configuration.
+- `/actuator/info` if it publishes revision and instance metadata.
+- `/actuator/refresh` and `/actuator/busrefresh` because they can alter runtime configuration.
+- Config Server `/monitor` if receiving webhooks from Git providers.
 
-Biện pháp:
+Controls:
 
-- TLS/mTLS hoặc OAuth2 service identity cho các kết nối.
-- Authentication/authorization theo role và application scope.
-- Network policy chỉ cho phép operator/pipeline gọi endpoint quản trị.
-- Webhook signature/token được xác minh và rotate theo chính sách.
-- Audit ai phát hành, ai refresh, ai rollback và thời điểm.
-- Redact secret trong log, trace, error response và CI output.
-- Không expose `/actuator/env` hoặc toàn bộ Environment cho dashboard chung.
+- TLS/mTLS or OAuth2 service identities for connections.
+- Role-based and application-scoped authentication/authorization.
+- Network policies permitting only operators/pipelines to call administrative endpoints.
+- Verified and periodically rotated webhook signatures/tokens.
+- Audit logs tracking who released, refreshed, or rolled back, and when.
+- Secret redaction across logs, traces, error responses, and CI outputs.
+- Never expose `/actuator/env` or the full Environment to general dashboards.
 
-## 21. Tự động hóa đối chiếu trạng thái
+## 21. Automate State Reconciliation
 
-Một pipeline hoặc deployment controller có thể tạo danh sách mục tiêu:
+A pipeline or deployment controller can produce a target manifest:
 
 ```yaml
 release:
@@ -622,9 +622,9 @@ release:
         - orders-canary-1
 ```
 
-Đây là manifest quản lý rollout minh họa, không phải schema mặc định của Spring Cloud Config. Controller đọc inventory từ orchestrator/service registry và thu thập metadata đã allowlist từ từng client.
+This is an illustrative rollout management manifest, not a built-in Spring Cloud Config schema. The controller reads instance inventory from the orchestrator/service registry and collects allowlisted metadata from each client.
 
-Logic đối chiếu có thể mô tả như sau:
+Reconciliation logic can be expressed as:
 
 ```text
 for each expected instance:
@@ -642,79 +642,79 @@ for each expected instance:
 release is complete only when every required instance is CONVERGED
 ```
 
-Trong triển khai thật, cần xử lý instance mới tạo, instance đang terminating, job theo lịch và client không expose metadata. Có thể phân loại instance theo trạng thái rollout thay vì coi tất cả instance không phản hồi là đã thành công.
+In real deployments, account for newly starting instances, terminating instances, scheduled jobs, and clients that do not expose metadata. Classify instances by rollout status rather than treating silent instances as successful.
 
-## 22. Chẩn đoán lỗi trong dự án
+## 22. Troubleshooting Project Failures
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Config Server không tìm thấy label | Tag/branch chưa push hoặc tên label sai | Kiểm tra `git show-ref` và Environment API |
-| Canary vẫn dùng release cũ | Biến môi trường chưa được cập nhật hoặc Pod chưa restart | Kiểm tra deployment spec và runtime label |
-| Canary label mới nhưng marker cũ | Config Server trả source cũ, cache hoặc file marker chưa đổi | So sánh Git revision, Config Server replica và property source |
-| Stable client bất ngờ dùng release mới | Label bị override từ environment/deployment hoặc dùng branch mutable | Kiểm tra effective client properties và label pinning |
-| `/actuator/refresh` trả 404 | Endpoint chưa expose hoặc thiếu Spring Cloud Context | Kiểm tra dependency, enabled và management base path |
-| Refresh trả 403 | Security/CSRF policy chặn operator | Kiểm tra authentication, role và request method |
-| Bus event publish thành công nhưng client không đổi | Consumer offline, broker lag hoặc refresh thất bại | Đối chiếu broker, client log và status inventory |
-| Một số instance không xuất hiện | Discovery/scrape/inventory không đầy đủ | Đối chiếu orchestrator và monitoring target |
-| Rollback label đã đổi nhưng bean vẫn dùng giá trị mới | Bean singleton giữ state hoặc resource chưa được thay | Kiểm tra `@RefreshScope`, rebind và lifecycle |
-| Config Server replica trả revision khác nhau | Local clone/cache fetch không đồng nhất | Kiểm tra từng replica, Git fetch và backend state |
-| Rollback thất bại do secret | Release cũ dùng credential/certificate đã rotate | Chuẩn bị rollback-compatible secret hoặc release an toàn |
+| Config Server cannot find label | Tag/branch not pushed or wrong label name | Check `git show-ref` and the Environment API |
+| Canary still uses old release | Environment variable not updated or Pod not restarted | Check deployment spec and runtime label |
+| Canary has new label but old marker | Config Server serves old source, cache, or marker file unchanged | Compare Git revision, Config Server replicas, and property sources |
+| Stable client unexpectedly uses new release | Label overridden via environment/deployment or tracking mutable branch | Check effective client properties and label pinning |
+| `/actuator/refresh` returns 404 | Endpoint not exposed or missing Spring Cloud Context | Check dependencies, enabled flags, and management base path |
+| Refresh returns 403 | Security/CSRF policy blocks operator | Check authentication, roles, and request method |
+| Bus event published successfully but client unchanged | Consumer offline, broker lag, or refresh failed | Cross-check broker, client logs, and status inventory |
+| Some instances missing | Incomplete discovery/scraping/inventory | Cross-check orchestrator and monitoring targets |
+| Rollback label changed yet beans still use new values | Singleton bean holds state or resources were not replaced | Check `@RefreshScope`, rebinding, and lifecycle |
+| Config Server replicas return different revisions | Inconsistent local clone/cache fetch | Check each replica, Git fetch, and backend state |
+| Rollback fails due to secrets | Old release uses rotated credentials/certificates | Prepare rollback-compatible secrets or a safe forward fix |
 
-## 23. Kịch bản diễn tập hoàn chỉnh
+## 23. Complete Drill Scenario
 
-Thực hiện trong môi trường staging hoặc lab cô lập:
+Run in an isolated staging or lab environment:
 
-1. Tạo release `config-r17`, push tag và xác minh Config Server trả đúng revision.
-2. Khởi động hai stable client `orders-1`, `orders-2` với label `config-r17`.
-3. Ghi trạng thái ban đầu của mọi client.
-4. Tạo commit thay đổi `orders-prod.yml`, cập nhật marker thành `config-r18` và tạo tag bất biến.
-5. Gọi Config Server API theo `orders/prod/config-r18`, kiểm tra revision và các key không nhạy cảm.
-6. Triển khai một canary client với label `config-r18`.
-7. Xác minh canary marker và thời điểm load ban đầu.
-8. Thử refresh canary, xác nhận timestamp và hành vi bean.
-9. Theo dõi canary qua khoảng quan sát; quyết định tiếp tục hay dừng.
-10. Nếu pass, chuyển từng wave stable sang label `config-r18`, restart và đối chiếu inventory.
-11. Nếu fail, chuyển canary hoặc các wave đã triển khai về `config-r17`, restart và xác minh rollback.
-12. Kiểm tra mọi instance mục tiêu đã hội tụ và không còn client chạy release ngoài kế hoạch.
-13. Lưu release record, kết quả canary, quyết định rollout/rollback và bằng chứng trạng thái.
+1. Create release `config-r17`, push the tag, and confirm Config Server returns the expected revision.
+2. Start two stable clients `orders-1` and `orders-2` with label `config-r17`.
+3. Record the initial state of all clients.
+4. Commit a change to `orders-prod.yml`, update the marker to `config-r18`, and create an immutable tag.
+5. Query the Config Server API for `orders/prod/config-r18`, verifying the revision and non-sensitive keys.
+6. Deploy one canary client with label `config-r18`.
+7. Verify the canary marker and initial load timestamp.
+8. Test refreshing the canary, verifying the timestamp and bean behavior.
+9. Observe the canary over the observation window; decide whether to proceed or halt.
+10. If passing, transition stable waves to label `config-r18`, restart, and reconcile the inventory.
+11. If failing, switch the canary or deployed waves back to `config-r17`, restart, and verify rollback.
+12. Confirm all target instances have converged and no clients run unintended releases.
+13. Archive the release record, canary outcome, rollout/rollback decision, and status evidence.
 
-## 24. Tiêu chí nghiệm thu
+## 24. Acceptance Criteria
 
-Project đạt yêu cầu khi:
+The project meets requirements when:
 
-- Config Server trả đúng Environment cho ít nhất hai application và profile mục tiêu.
-- Git release có label/tag bất biến và commit SHA được ghi lại.
-- Canary dùng label mới trong khi stable group vẫn dùng label cũ.
-- Release marker không nhạy cảm có thể được đối chiếu ở từng client.
-- Status inventory phân biệt được converged, stale, failed và missing.
-- Refresh canary được xác minh qua timestamp, revision và smoke test.
-- Rollout có các gate rõ ràng và có thể dừng trước wave tiếp theo.
-- Rollback về label cũ hoạt động theo quy trình restart/rollout.
-- Mọi instance mục tiêu được đối chiếu sau rollback hoặc sau phát hành hoàn tất.
-- Endpoint quản trị được bảo vệ và không lộ secret.
-- Release cũ được giữ trong rollback window.
+- Config Server returns the expected Environment for at least two applications and target profiles.
+- Git releases have immutable labels/tags and recorded commit SHAs.
+- The canary uses the new label while the stable group remains on the old label.
+- Non-sensitive release markers can be reconciled on every client.
+- Status inventory distinguishes converged, stale, failed, and missing states.
+- Canary refresh is verified via timestamp, revision, and smoke tests.
+- Rollout has explicit gates and can halt before subsequent waves.
+- Rolling back to the old label works via the restart/rollout workflow.
+- Every target instance is reconciled after rollback or completed rollout.
+- Administrative endpoints are secured and no secrets are exposed.
+- The old release is retained throughout the rollback window.
 
-## 25. Checklist vận hành
+## 25. Operations Checklist
 
-- [ ] Có commit SHA và label/tag bất biến cho release.
-- [ ] `config.release-id` khớp release record.
-- [ ] Config Server API trả đúng application/profile/label.
-- [ ] Canary label được đặt ở deployment/local configuration trước Config Data import.
-- [ ] Stable clients tiếp tục dùng release ổn định.
-- [ ] Canary readiness, smoke test, error rate và latency đạt yêu cầu.
-- [ ] Mọi client có instance ID và trạng thái revision/refresh quan sát được.
-- [ ] Inventory có trạng thái cho cả instance missing hoặc stale.
-- [ ] Bus destination/broadcast được kiểm soát và xác minh consumer.
-- [ ] Mỗi wave có phê duyệt, thời gian quan sát và điều kiện dừng.
-- [ ] Rollback label cũ và restart path đã được diễn tập.
-- [ ] Bean/resource thực sự áp dụng cấu hình mới sau refresh.
-- [ ] Config Server replica không trả revision khác nhau ngoài dự kiến.
-- [ ] Endpoint Config Server, Actuator và webhook được bảo vệ.
-- [ ] Không có secret trong metadata, log, trace hoặc CI artifact.
-- [ ] Release trước và artifact tương thích được giữ trong rollback window.
-- [ ] Kết quả phát hành/rollback được lưu với người thực hiện và timestamp.
+- [ ] Commit SHA and immutable label/tag exist for the release.
+- [ ] `config.release-id` matches the release record.
+- [ ] Config Server API returns the right application/profile/label.
+- [ ] Canary label is set in deployment/local configuration before Config Data import.
+- [ ] Stable clients continue running the stable release.
+- [ ] Canary readiness, smoke tests, error rate, and latency meet criteria.
+- [ ] Every client has an observable instance ID and revision/refresh status.
+- [ ] Inventory tracks states for missing or stale instances as well.
+- [ ] Bus destination/broadcast is scoped and consumers are verified.
+- [ ] Each wave has approval, observation window, and halt conditions.
+- [ ] Old-label rollback and restart path have been rehearsed.
+- [ ] Beans/resources actually apply the new configuration after refresh.
+- [ ] Config Server replicas do not serve divergent revisions unexpectedly.
+- [ ] Config Server, Actuator, and webhook endpoints are secured.
+- [ ] No secrets appear in metadata, logs, traces, or CI artifacts.
+- [ ] Prior release and compatible artifacts are preserved during the rollback window.
+- [ ] Release/rollback outcomes are recorded with operator identity and timestamp.
 
-## 26. Tài liệu tham khảo
+## 26. References
 
 - [Spring Cloud Config — Config Client](https://docs.spring.io/spring-cloud-config/reference/client.html)
 - [Spring Cloud Config — Git Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html)

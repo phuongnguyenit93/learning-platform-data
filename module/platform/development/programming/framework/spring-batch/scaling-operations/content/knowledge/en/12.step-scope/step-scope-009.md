@@ -1,53 +1,53 @@
-# Cross-talk giữa worker instance trong Spring Batch
+# Cross-Talk Between Worker Instances in Spring Batch
 
-> **Chương:** Step scope
+> **Chapter:** Step scope
 >
-> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và các mô hình phân tán. Bài học tập trung vào hiện tượng **cross-talk (rò rỉ/trộn trạng thái)** giữa worker, cách dùng `@StepScope` đúng chỗ, và việc bảo đảm tính đúng đắn khi có concurrency, retry/restart.
+> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Scaling Spring Batch for large data workloads via multi-threaded steps, parallel steps, partitioning, and distributed patterns. This lesson focuses on **cross-talk (state leakage/mixing)** between workers, using `@StepScope` in the right places, and ensuring correctness under concurrency and retry/restart.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích cross-talk giữa các worker instance và phân biệt nó với việc hai partition đọc trùng dữ liệu.
-2. Nhận diện mutable singleton, `static` field, bộ đệm chung, `ThreadLocal` và scope sai gây truyền nhầm cấu hình hoặc state giữa các `StepExecution`.
-3. Dùng `@StepScope` và late binding qua `stepExecutionContext` để tạo reader/processor theo **đúng worker execution**, không theo thread hay toàn job.
-4. Xây dựng kiểm thử chạy nhiều partition đồng thời và phát hiện tenant/range/state bị trộn.
-5. Thiết kế metric, log, giao dịch và restart/idempotency để phát hiện lỗi mà không nhầm isolation trong JVM với an toàn ghi dữ liệu ở đích.
+1. Explain cross-talk between worker instances and distinguish it from two partitions reading overlapping source data.
+2. Identify mutable singletons, `static` fields, shared buffers, `ThreadLocal` leaks, and wrong scopes that pass mismatched configuration or state across `StepExecution`s.
+3. Use `@StepScope` and late binding via `stepExecutionContext` to create readers/processors scoped to **the exact worker execution**, not per thread or per job.
+4. Build tests that run multiple partitions concurrently and detect mixed tenants, ranges, or state.
+5. Design metrics, logs, transactions, and restart/idempotency to catch bugs without confusing in-JVM isolation with destination write safety.
 
-## 1. Cross-talk là gì?
+## 1. What Is Cross-Talk?
 
-Trong Spring Batch **partitioning**, manager tạo các partition có tên và `ExecutionContext` riêng, chẳng hạn hai tenant khác nhau:
+In Spring Batch **partitioning**, the manager creates partitions with distinct names and `ExecutionContext` instances—for example, two different tenants:
 
-| Worker partition | `ExecutionContext` | Kỳ vọng |
+| Worker partition | `ExecutionContext` | Expectation |
 | --- | --- | --- |
-| `ordersWorkerStep:tenant-A` | `tenantId = "A"`, `minId = 1`, `maxIdExclusive = 1001` | Chỉ xử lý đơn hàng của A thuộc khoảng ID |
-| `ordersWorkerStep:tenant-B` | `tenantId = "B"`, `minId = 1001`, `maxIdExclusive = 2001` | Chỉ xử lý đơn hàng của B thuộc khoảng ID |
+| `ordersWorkerStep:tenant-A` | `tenantId = "A"`, `minId = 1`, `maxIdExclusive = 1001` | Process only A's orders in that ID range |
+| `ordersWorkerStep:tenant-B` | `tenantId = "B"`, `minId = 1001`, `maxIdExclusive = 2001` | Process only B's orders in that ID range |
 
-**Cross-talk** xảy ra khi trạng thái hoặc cấu hình **thuộc riêng worker A** bị worker B nhìn thấy/sửa, hoặc ngược lại. Ví dụ:
+**Cross-talk** occurs when state or configuration **belonging exclusively to worker A** is observed or mutated by worker B, or vice versa. For example:
 
-- Worker A bắt đầu với `tenantId = A` nhưng processor đọc nhầm một biến đã bị worker B thay thành `B`.
-- Reader A sử dụng cursor/offset do B cập nhật nên bỏ qua hoặc đọc lại trang dữ liệu.
-- Bộ đệm đầu ra chung gom item từ hai tenant rồi writer gửi về một đích của tenant sau cùng.
-- `ThreadLocal` chứa partition ID của một task cũ không được xóa khi thread pool tái sử dụng thread.
+- Worker A starts with `tenantId = A`, yet the processor reads a variable that worker B just overwrote with `B`.
+- Reader A uses a cursor/offset updated by B, causing it to skip or re-read pages.
+- A shared output buffer collects items from both tenants and the writer flushes them to the last tenant's destination.
+- A `ThreadLocal` retains an old task's partition ID because it was not cleared when the thread pool reused the thread.
 
-Cross-talk có thể gây **rò rỉ dữ liệu giữa tenant, ghi sai bảng, sai tính tổng, mất item, duplicate hoặc checkpoint sai**. Đây là lỗi **cách ly state giữa execution**, không nhất thiết là lỗi chia phạm vi dữ liệu đầu vào.
+Cross-talk can cause **cross-tenant data leaks, writes to the wrong table, wrong totals, lost items, duplicates, or corrupted checkpoints**. It is an **execution state isolation** bug, not necessarily an input-splitting bug.
 
-### Cross-talk khác dữ liệu nguồn chồng lấn
+### Cross-Talk vs. Overlapping Source Data
 
-| Lỗi | Ví dụ | Nguyên nhân chính |
+| Bug | Example | Root Cause |
 | --- | --- | --- |
-| **Cross-talk trạng thái** | B đọc biến `currentTenant` do A thiết lập | Bean/state được chia sẻ giữa các worker |
-| **Partition overlap** | A và B đều truy vấn `id BETWEEN 1 AND 100` | Partitioner/predicate chia dữ liệu sai |
-| **Replay khi retry/restart** | A gửi lệnh API hai lần sau timeout | Transaction, checkpoint hoặc idempotency chưa phù hợp |
-| **Race khi ghi đích** | Hai worker cùng update một aggregate row | Concurrency/locking hoặc transaction tại đích |
+| **State cross-talk** | B reads a `currentTenant` field set by A | Bean/state shared across workers |
+| **Partition overlap** | Both A and B query `id BETWEEN 1 AND 100` | Partitioner/predicate splits data incorrectly |
+| **Replay on retry/restart** | A sends an API command twice after a timeout | Insufficient transaction, checkpoint, or idempotency handling |
+| **Destination write race** | Two workers concurrently update the same aggregate row | Concurrency/locking or transaction issues at destination |
 
-Các vấn đề có thể kết hợp với nhau. `@StepScope` giải quyết **lifetime của bean theo step execution**, nhưng không tự sửa SQL overlap hoặc cung cấp exactly-once effect.
+These issues can compound one another. `@StepScope` solves **bean lifetime per step execution**, yet it does not fix overlapping SQL predicates or provide exactly-once side effects on its own.
 
-## 2. Vì sao lỗi hay xảy ra khi scale?
+## 2. Why Does This Bug Appear When Scaling?
 
-Spring Framework tạo bean `@Component` / `@Bean` theo **singleton scope mặc định**. Nếu một worker step được tái sử dụng trong nhiều partition, các worker `StepExecution` có thể cùng gọi **một instance singleton** của reader, processor, writer hoặc listener.
+Spring Framework creates `@Component` / `@Bean` definitions with **singleton scope by default**. When one worker step is reused across multiple partitions, worker `StepExecution` instances can concurrently invoke **the exact same singleton instance** of a reader, processor, writer, or listener.
 
-Nếu singleton **stateless** và implementation thread-safe thì việc chia sẻ có thể an toàn. Rủi ro xuất hiện khi nó có **mutable state phụ thuộc partition**, ví dụ `currentTenant`, `currentFile`, `cursor`, `List` kết quả tích lũy hoặc cache không có isolation.
+If the singleton is **stateless** and its implementation is thread-safe, sharing can be safe. Risk emerges when it holds **mutable partition-dependent state**, such as `currentTenant`, `currentFile`, `cursor`, an accumulating `List`, or an unisolated cache.
 
 ~~~mermaid
 sequenceDiagram
@@ -57,15 +57,15 @@ sequenceDiagram
     A->>P: beforeStep(): currentTenant = A
     B->>P: beforeStep(): currentTenant = B
     A->>P: process(order of A)
-    Note over P: currentTenant vẫn là B
-    P-->>A: Output bị gắn tenant B
+    Note over P: currentTenant is still B
+    P-->>A: Output tagged with tenant B
     B->>P: process(order of B)
     P-->>B: Output tenant B
 ~~~
 
-Trong bước tuần tự, lỗi có thể **không lộ ra** vì từng step chạy xong mới tới step khác. Khi tăng số worker, nhiều method bị gọi đan xen và lỗi xuất hiện không ổn định. Vì vậy “chạy đúng với một thread” không chứng minh an toàn khi partitioning.
+In a sequential step, the bug may **stay hidden** because one step completes before the next begins. As you scale up workers, methods interleave and failures occur nondeterministically. Thus, "works on one thread" proves nothing about safety under partitioning.
 
-### Mã có nguy cơ cross-talk
+### Code Vulnerable to Cross-Talk
 
 ~~~java
 import org.springframework.batch.core.StepExecution;
@@ -73,12 +73,12 @@ import org.springframework.batch.core.StepExecutionListener;
 import org.springframework.batch.item.ItemProcessor;
 import org.springframework.stereotype.Component;
 
-@Component  // Mặc định singleton: tất cả worker có thể dùng chung instance.
+@Component  // Singleton by default: all workers can share one instance.
 public class UnsafeTenantProcessor
         implements ItemProcessor<OrderRow, OutputRow>,
                    StepExecutionListener {
 
-    private String currentTenant; // Mutable state của từng partition!
+    private String currentTenant; // Mutable state per partition!
 
     @Override
     public void beforeStep(StepExecution stepExecution) {
@@ -89,46 +89,46 @@ public class UnsafeTenantProcessor
 
     @Override
     public OutputRow process(OrderRow item) {
-        // Worker A có thể đọc currentTenant của worker B.
+        // Worker A may read worker B's currentTenant.
         return new OutputRow(item.id(), currentTenant, item.amount());
     }
 }
 ~~~
 
-Trong ví dụ, `OrderRow` và `OutputRow` là kiểu dữ liệu nghiệp vụ tự định nghĩa. Vấn đề **không nằm ở việc thiếu `volatile`**: đặt `volatile` chỉ cải thiện khả năng nhìn thấy giá trị, **không tạo mỗi worker một bản `currentTenant`**. `synchronized` có thể loại bỏ race đối với từng method, nhưng nếu `beforeStep()` và `process()` không được khóa như một giao dịch dài suốt phần việc thì giá trị vẫn có thể bị worker khác đổi.
+In this example, `OrderRow` and `OutputRow` are custom domain types. The flaw **is not a missing `volatile`**: adding `volatile` only improves visibility, **it does not give each worker its own copy of `currentTenant`**. `synchronized` can prevent races within individual methods, yet unless `beforeStep()` and `process()` are locked as one long transaction spanning the entire partition, another worker can still overwrite the value.
 
-## 3. Step scope cách ly điều gì?
+## 3. What Does Step Scope Isolate?
 
-`@StepScope` là scope của Spring Batch: **mỗi `StepExecution` có một instance thực của bean được đánh dấu step-scoped** khi được dùng trong scope đó. Spring thường tiêm một **scoped proxy** vào cấu hình step; proxy tìm target ứng với `StepExecution` đang hoạt động.
+`@StepScope` is a Spring Batch scope: **each `StepExecution` gets its own real instance of a step-scoped bean** when used within that scope. Spring usually injects a **scoped proxy** into the step configuration; the proxy resolves the target matching the active `StepExecution`.
 
 ~~~mermaid
 flowchart TD
-    D["Một định nghĩa worker Step"] --> PA["Proxy bean @StepScope"]
+    D["One worker Step definition"] --> PA["@StepScope bean proxy"]
     PA --> A["StepExecution A<br/>target reader/processor A"]
     PA --> B["StepExecution B<br/>target reader/processor B"]
     A --> CA["ExecutionContext A"]
     B --> CB["ExecutionContext B"]
-    CA --> IA["Input/State riêng của A"]
-    CB --> IB["Input/State riêng của B"]
+    CA --> IA["A's dedicated input/state"]
+    CB --> IB["B's dedicated input/state"]
 ~~~
 
-Với local partitioning, A và B có thể chạy trong **cùng JVM nhưng trên các thread khác nhau**; target step-scoped thường vẫn riêng vì chúng là **hai `StepExecution`**. Trong remote partitioning, mỗi JVM có container Spring của nó, nhưng vẫn cần scope đúng bên trong worker, nhất là khi một JVM xử lý nhiều partition.
+In local partitioning, A and B can run in **the same JVM on different threads**; step-scoped targets remain isolated because they belong to **two distinct `StepExecution`s**. In remote partitioning, each JVM has its own Spring container, yet proper scoping inside each worker is still required—especially when a single JVM handles multiple partitions.
 
-**Step scope không phải thread scope.** Nếu một worker `StepExecution` tự chạy **nhiều chunk đồng thời** bằng multi-threaded step, các thread chunk đó vẫn thuộc **cùng worker execution**, có thể cùng dùng một target `@StepScope`. Reader stateful **không tự trở thành thread-safe** chỉ vì có `@StepScope`.
+**Step scope is not thread scope.** If a single worker `StepExecution` runs **multiple chunks concurrently** via a multi-threaded step, those chunk threads still belong to **the same worker execution** and can share one `@StepScope` target. A stateful reader **does not automatically become thread-safe** just by adding `@StepScope`.
 
-| Scope/lifetime | Chia sẻ ở đâu? | Dùng cho trường hợp nào? |
+| Scope/Lifetime | Where is it shared? | When to use |
 | --- | --- | --- |
-| Singleton | Một instance trong mỗi Spring application context | Dịch vụ stateless, dependency đã được thiết kế thread-safe |
-| `@JobScope` | Instance theo `JobExecution` trong phạm vi scope hoạt động | State cấp job; **không** cách ly từng partition/worker |
-| `@StepScope` | Instance theo `StepExecution` | Reader, processor, writer hoặc state/config riêng từng worker |
-| `ThreadLocal` | Theo thread, không theo `StepExecution` | Hỗ trợ context thread có lifecycle quản lý chặt; dễ rò khi thread được tái sử dụng |
-| Key nghiệp vụ tại DB | Theo constraint/transaction của hệ thống đích | Chống side effect trùng/ghi cạnh tranh giữa nhiều JVM |
+| Singleton | One instance per Spring application context | Stateless services, dependencies designed to be thread-safe |
+| `@JobScope` | Instance per `JobExecution` within active scope | Job-level state; **does not** isolate individual partitions/workers |
+| `@StepScope` | Instance per `StepExecution` | Readers, processors, writers, or state/config specific to each worker |
+| `ThreadLocal` | Per thread, not per `StepExecution` | Supporting strictly managed thread context lifecycles; leaks easily when threads are pooled |
+| Business key in DB | Per destination constraint/transaction | Preventing duplicate side effects/write races across multiple JVMs |
 
-Tài liệu Spring Batch lưu ý **job-scoped bean không được khuyến nghị** trong các step đa luồng hoặc partitioned step vì framework không kiểm soát đầy đủ mọi thread do người dùng tạo. Đừng thay `@StepScope` bằng `@JobScope` để chia sẻ cursor hoặc tenant ID của từng partition.
+Spring Batch documentation notes that **job-scoped beans are not recommended** in multi-threaded or partitioned steps because the framework does not fully control every user-created thread. Never substitute `@JobScope` for `@StepScope` when holding per-partition cursors or tenant IDs.
 
-## 4. Cấu hình đúng: bind ExecutionContext vào bean step-scoped
+## 4. Proper Configuration: Binding `ExecutionContext` Into Step-Scoped Beans
 
-Giả sử mỗi worker có:
+Suppose each worker receives:
 
 ~~~text
 ordersWorkerStep:tenant-A
@@ -142,7 +142,7 @@ ordersWorkerStep:tenant-B
   maxIdExclusive = 2001
 ~~~
 
-### 4.1. Partitioner cấp context riêng
+### 4.1. Partitioner Providing Dedicated Contexts
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -174,9 +174,9 @@ Partitioner tenantPartitioner() {
 }
 ~~~
 
-Đây là ví dụ cố định hai partition để minh họa. Trong production, key và phạm vi phải **duy nhất, không giao nhau, bao phủ input và ổn định theo kế hoạch của `JobInstance`**. `gridSize` là gợi ý về số phần việc, không bắt buộc partitioner luôn trả đúng giá trị đó.
+This example hardcodes two partitions for clarity. In production, keys and ranges must be **unique, non-overlapping, exhaustive over the input, and stable per `JobInstance` plan**. `gridSize` is a hint for work splitting, not a requirement that the partitioner always return that exact count.
 
-### 4.2. Reader đúng tenant và range
+### 4.2. Reader Scoped to the Exact Tenant and Range
 
 ~~~java
 import java.math.BigDecimal;
@@ -224,18 +224,18 @@ JdbcPagingItemReader<OrderRow> ordersReader(
 }
 ~~~
 
-**Vì sao cách này tránh cross-talk:**
+**Why this prevents cross-talk:**
 
-1. `@StepScope` làm cho Spring tạo target reader theo **worker `StepExecution`**.
-2. `@Value("#{stepExecutionContext['...']}")` được giải quyết **lúc step scope hoạt động**, thay vì khi ứng dụng khởi tạo toàn bộ singleton.
-3. Reader dùng các giá trị đã bind để query đúng tenant và khoảng ID, không dựa vào biến `currentTenant` có thể bị worker khác sửa.
-4. Mỗi worker có `ExecutionContext`/checkpoint riêng. Tên reader `ordersReader` giống nhau vẫn có thể phù hợp vì state của các `StepExecution` được tách biệt.
+1. `@StepScope` instructs Spring to instantiate the target reader per **worker `StepExecution`**.
+2. `@Value("#{stepExecutionContext['...']}")` is resolved **when step scope is active**, rather than when the application creates all singletons.
+3. The reader uses bound values to query only the assigned tenant and ID range, instead of relying on a `currentTenant` variable mutable by other workers.
+4. Each worker has its own `ExecutionContext`/checkpoint. Sharing the same `ordersReader` name remains safe because `StepExecution` states are separate.
 
-Reader phân trang cần **sort key duy nhất và ổn định** trong phạm vi query; ví dụ giả định `orders.id` là khóa duy nhất. Nếu ID chỉ duy nhất theo tenant, vì query cố định `tenant_id` thì `id` phải duy nhất trong tập đã lọc; nếu query không cố định tenant cần khóa sắp xếp phù hợp hơn.
+A paging reader requires a **unique, stable sort key** within the query domain; the example assumes `orders.id` is unique. If IDs are only unique per tenant, since the query pins `tenant_id`, `id` is unique within the filtered slice; if a query spans tenants, choose a composite sort key.
 
-**Chú ý về khai báo bean:** Với reader là `ItemStream`, nên để method `@Bean @StepScope` trả về kiểu cụ thể như `JdbcPagingItemReader<OrderRow>` (hoặc ít nhất kiểu có giao diện `ItemStream`) để Spring Batch có thể thấy đúng các callback `open/update/close` qua scoped proxy. Trả về interface quá hẹp như `ItemReader` có thể làm mất khả năng đăng ký lifecycle cần thiết.
+**Note on bean declaration:** For an `ItemStream` reader, the `@Bean @StepScope` method should return a concrete type like `JdbcPagingItemReader<OrderRow>` (or at least a type exposing `ItemStream`) so Spring Batch detects `open/update/close` callbacks through the scoped proxy. Returning too narrow an interface like `ItemReader` can break lifecycle registration.
 
-### 4.3. Processor stateless theo worker
+### 4.3. Stateless Processor per Worker
 
 ~~~java
 import org.springframework.batch.item.ItemProcessor;
@@ -245,11 +245,11 @@ import org.springframework.batch.item.ItemProcessor;
 ItemProcessor<OrderRow, OutputRow> tenantProcessor(
         @Value("#{stepExecutionContext['tenantId']}") String tenantId) {
 
-    // tenantId là biến local không đổi trong target của worker này.
+    // tenantId is an immutable local variable within this worker's target.
     return item -> {
         if (!tenantId.equals(item.tenantId())) {
             throw new IllegalStateException(
-                    "Sai tenant: expected=" + tenantId
+                    "Wrong tenant: expected=" + tenantId
                     + ", actual=" + item.tenantId());
         }
         return new OutputRow(item.id(), tenantId, item.amount());
@@ -257,11 +257,11 @@ ItemProcessor<OrderRow, OutputRow> tenantProcessor(
 }
 ~~~
 
-Processor không cần field `currentTenant` có thể bị ghi đè trong singleton. Tác dụng phụ của processor cũng được giảm thiểu; đối chiếu tenant tại đây cung cấp **phòng vệ bổ sung**, nhưng không thay thế việc lọc đúng nguồn.
+The processor needs no `currentTenant` field that could be overwritten in a singleton. Side effects in the processor are also minimized; checking the tenant here provides **defense in depth**, though it does not replace filtering accurately at the source.
 
-Trong trường hợp processor hoàn toàn stateless và tất cả thông tin cần thiết đã nằm trên item, **singleton thread-safe cũng có thể là lựa chọn đúng**. Không áp đặt `@StepScope` cho mọi bean chỉ vì step chạy song song.
+When a processor is completely stateless and every needed field already lives on the item, **a thread-safe singleton can also be the right choice**. Never blindly slap `@StepScope` onto every bean simply because a step runs in parallel.
 
-### 4.4. Worker step và manager step
+### 4.4. Worker Step and Manager Step
 
 ~~~java
 @Bean
@@ -296,26 +296,26 @@ Step ordersManagerStep(
 }
 ~~~
 
-Đoạn code mang tính ghép nối cấu hình: `ordersWriter` và `partitionExecutor` là bean do ứng dụng cung cấp; các kiểu `Step`, `StepBuilder`, `JobRepository`, `PlatformTransactionManager`, `ItemWriter`, `TaskExecutor`, `Qualifier` import từ Spring tương ứng. Nếu writer có state thay đổi theo tenant/partition, writer cũng phải thiết kế per-step state hoặc khai báo `@StepScope` phù hợp. Một singleton writer **stateless, thread-safe** có thể được chia sẻ an toàn.
+This snippet demonstrates configuration wiring: `ordersWriter` and `partitionExecutor` are application-provided beans; `Step`, `StepBuilder`, `JobRepository`, `PlatformTransactionManager`, `ItemWriter`, `TaskExecutor`, and `Qualifier` are imported from Spring. If the writer holds state that varies by tenant/partition, it must also use per-step state or `@StepScope`. A **stateless, thread-safe** singleton writer can be safely shared.
 
-## 5. Những nguyên nhân khác của cross-talk dù đã có @StepScope
+## 5. Other Causes of Cross-Talk Even With `@StepScope`
 
-`@StepScope` không cô lập mọi dữ liệu mà bean tham chiếu. Hãy xem các trường hợp sau.
+`@StepScope` does not isolate all data referenced by a bean. Watch out for the following scenarios.
 
-| Nguyên nhân | Ví dụ | Cách xử lý |
+| Cause | Example | Resolution |
 | --- | --- | --- |
-| Mutable `static` state | `static String tenantId` | Loại bỏ state static theo worker; lưu trong target/context riêng |
-| Singleton helper có field mutable | `sharedHelper.setTenant(...)` | Truyền tenant qua tham số; dùng helper stateless hoặc per-step instance |
-| Shared cache không phân biệt tenant | Cache key chỉ là `orderId` | Cache key phải bao gồm namespace/tenant hoặc tách cache đúng phạm vi |
-| Shared mutable collection | `ArrayList<OutputRow>` dùng chung các worker | Tránh gom output vào list chung; nếu cần dùng cơ chế đồng bộ **và** phân vùng dữ liệu rõ |
-| `ThreadLocal` không được dọn | Thread tái sử dụng còn `tenant=A` | `remove()` trong `finally`; ưu tiên truyền context tường minh |
-| `@JobScope` cho reader theo tenant | Một instance cấp job phục vụ nhiều worker | Đổi sang `@StepScope` cho bean có state của partition |
-| Async task tự tạo thread | `CompletableFuture` gọi scoped proxy ở thread khác | Không giả định step context tự được truyền; truyền dữ liệu bất biến và quản lý execution context theo API phù hợp |
-| Writer dùng một tài nguyên đích toàn cục | Ghi vào cùng file tạm/FTP path | Đặt đích theo partition hoặc đồng bộ/merge theo thiết kế |
+| Mutable `static` state | `static String tenantId` | Remove worker-specific static state; store in dedicated target/context |
+| Singleton helper with mutable fields | `sharedHelper.setTenant(...)` | Pass tenant as a method argument; use a stateless helper or per-step instance |
+| Shared cache ignoring tenant | Cache key is only `orderId` | Include namespace/tenant in cache keys or scope caches properly |
+| Shared mutable collection | `ArrayList<OutputRow>` shared across workers | Avoid collecting into a shared list; if required, use synchronization **and** clean partitioning |
+| Uncleaned `ThreadLocal` | Reused thread retains `tenant=A` | Call `remove()` in `finally`; prefer explicit context passing |
+| `@JobScope` on a per-tenant reader | One job-level instance serving multiple workers | Switch to `@StepScope` for partition-stateful beans |
+| Manually spawned async tasks | `CompletableFuture` calls scoped proxy on another thread | Never assume step context propagates automatically; pass immutable data and manage context via proper APIs |
+| Writer sharing a global target resource | Writing to the same temp file/FTP path | Parameterize output paths per partition or merge/synchronize by design |
 
-### ThreadLocal không phải chìa khóa thay thế StepScope
+### `ThreadLocal` Is Not a Drop-in Replacement for StepScope
 
-Spring Batch liên kết step scope với `StepExecution` đang hoạt động qua cơ chế quản lý context của framework, sử dụng thông tin gắn với thread thực thi. **Điều này không có nghĩa** ứng dụng được phép tự đặt một `ThreadLocal<String> currentTenant` rồi coi nó là lifetime của partition:
+Spring Batch binds step scope to the active `StepExecution` via its context management infrastructure, utilizing data attached to the executing thread. **This does not mean** applications should maintain their own `ThreadLocal<String> currentTenant` and treat it as a partition lifetime:
 
 ~~~java
 private static final ThreadLocal<String> CURRENT_TENANT =
@@ -326,26 +326,26 @@ void processWithTenant(String tenantId, Runnable task) {
     try {
         task.run();
     } finally {
-        CURRENT_TENANT.remove(); // Nếu dùng ThreadLocal, luôn cleanup.
+        CURRENT_TENANT.remove(); // If using ThreadLocal, always clean up.
     }
 }
 ~~~
 
-Ví dụ chỉ nhấn mạnh **quy tắc cleanup**, không đề xuất thay `@StepScope` bằng tự quản lý `ThreadLocal`. Khi task bất đồng bộ chạy ở thread khác, giá trị này không được lan truyền đáng tin cậy nếu không có cơ chế rõ ràng. Ưu tiên tham số bất biến hoặc context được bind đúng vòng đời worker.
+This example highlights **the cleanup rule**, not a recommendation to replace `@StepScope` with manual `ThreadLocal` management. When async tasks run on different threads, these values do not propagate reliably without explicit plumbing. Favor immutable parameters or contexts bound properly to the worker lifecycle.
 
-### Cảnh báo cho multi-threaded chunk bên trong worker
+### Warning for Multi-Threaded Chunks Inside a Worker
 
-Giả sử một partition có một `StepExecution` nhưng bản thân worker step sử dụng thêm `TaskExecutor` để chạy nhiều chunk đồng thời. Khi đó:
+Suppose a partition has one `StepExecution`, yet the worker step itself uses another `TaskExecutor` to run multiple chunks concurrently. In that case:
 
-- `@StepScope` tạo **một target reader cho StepExecution đó**, không phải một reader cho mỗi thread.
-- `JdbcPagingItemReader` hoặc các reader stateful khác có thể không an toàn khi nhiều thread cùng sửa cursor/index/checkpoint.
-- Chunk có thể hoàn tất không theo thứ tự; restart và việc theo dõi vị trí đọc cần đánh giá riêng.
+- `@StepScope` creates **one target reader for that StepExecution**, not one reader per thread.
+- `JdbcPagingItemReader` and other stateful readers may not be safe when multiple threads concurrently mutate cursors/indexes/checkpoints.
+- Chunks can finish out of order; restarts and read-position tracking require separate evaluation.
 
-Vì vậy, **local partitioning nhiều worker step** và **multi-threaded step nhiều thread trong một worker** có mô hình chia state khác nhau. Cần xem xét thiết kế reader/thread safety cụ thể, thay vì tăng concurrency ở cả hai tầng cùng lúc.
+Therefore, **local partitioning with multiple worker steps** and **multi-threaded steps with multiple threads inside one worker** have different state-sharing models. Audit specific reader/thread-safety designs instead of blindly enabling concurrency at both layers simultaneously.
 
-## 6. Step scope, restart và checkpoint
+## 6. Step Scope, Restarts, and Checkpoints
 
-Mỗi worker `StepExecution` có `ExecutionContext` chứa thông tin phạm vi và state cần để tiếp tục khi restart, ví dụ:
+Each worker `StepExecution` has an `ExecutionContext` holding range parameters and state needed to resume on restart, for instance:
 
 ~~~text
 ordersWorkerStep:tenant-A
@@ -354,63 +354,63 @@ ordersWorkerStep:tenant-A
     minIdInclusive = 1
     maxIdExclusive = 1001
   reader checkpoint:
-    vị trí đọc đã commit (key/format tùy reader)
+    committed read position (key/format depends on reader)
 ~~~
 
-Nếu worker A lỗi sau một số chunk đã commit:
+If worker A fails after committing several chunks:
 
-1. `JobRepository` lưu lịch sử `StepExecution` và checkpoint theo cơ chế transaction/`ItemStream`.
-2. `StepExecutionSplitter` xác định worker executions cần chạy lại theo trạng thái và chính sách restart; những partition `COMPLETED` thường được bỏ qua.
-3. Worker mới tạo bean `@StepScope` trong **StepExecution mới**, với partition identity/input đúng như kế hoạch ban đầu, đồng thời nhận state checkpoint phù hợp.
-4. Reader/writer tiếp tục hoặc replay theo hỗ trợ restart của chúng và tính nhất quán dữ liệu nguồn/đích.
+1. `JobRepository` persists `StepExecution` history and checkpoints via transactions and `ItemStream`.
+2. `StepExecutionSplitter` determines which worker executions need re-running based on status and restart policy; `COMPLETED` partitions are usually skipped.
+3. The new worker creates fresh `@StepScope` beans inside a **new StepExecution**, preserving the original partition identity/inputs while loading the saved checkpoint state.
+4. Readers/writers resume or replay according to their restart capabilities and source/destination data consistency.
 
-**Sai lầm nguy hiểm:** Sau khi worker A fail, bạn thay cấu hình để `tenant-A` có range mới, nhưng vẫn tái sử dụng partition key. Checkpoint cũ có thể chỉ tới vị trí **không còn thuộc phạm vi hiện tại**. `@StepScope` tách state nhưng không đảm bảo kế hoạch partition ổn định; cần cố định key → input theo `JobInstance`.
+**Dangerous mistake:** After worker A fails, you edit configuration so `tenant-A` gets a new range while keeping the same partition key. The old checkpoint may now point to a position **no longer matching the current slice**. `@StepScope` isolates state, yet does not guarantee partition plan stability; freeze key-to-input mappings per `JobInstance`.
 
-### Không biến ExecutionContext thành shared cache
+### Do Not Turn `ExecutionContext` Into a Shared Cache
 
-`ExecutionContext` là metadata để truyền tham số và lưu checkpoint của một step. Đừng dùng một `Map` mutable toàn cục làm bản thay thế rồi cho worker cùng đọc/ghi. Khi gọi `stepExecutionContext`, dữ liệu được resolve theo worker, nhưng nếu bạn đặt **cùng một tham chiếu đối tượng mutable tự tạo** vào nhiều nơi thì việc quản lý scope không tự thực hiện deep copy mọi cấu trúc tùy ý.
+`ExecutionContext` is metadata for passing parameters and saving a step's checkpoint. Never substitute a global mutable `Map` for workers to read/write concurrently. When referencing `stepExecutionContext`, values resolve per worker—yet if you place **a reference to the exact same custom mutable object** into multiple contexts, scope management does not automatically deep-copy arbitrary structures.
 
-Nên lưu giá trị nhỏ, có thể serialize, cần thiết cho restart; không lưu `DataSource`, socket, cursor, đối tượng sống hoặc hàng triệu bản ghi trong context.
+Store small, serializable values necessary for restarts; never store `DataSource` instances, sockets, cursors, live objects, or millions of records in context.
 
-## 7. Local partitioning và remote partitioning
+## 7. Local Partitioning vs. Remote Partitioning
 
-### Local: cùng JVM, nguy cơ chia sẻ object trực tiếp
+### Local: Same JVM, Direct Object-Sharing Risks
 
-`TaskExecutorPartitionHandler` thực thi nhiều worker trên executor trong cùng JVM. Các singleton/static mutable state có thể trực tiếp gây cross-talk. Cấu hình `@StepScope` cho reader/processor có state per-worker và dùng immutable configuration giúp cách ly.
+`TaskExecutorPartitionHandler` executes multiple workers on an executor within the same JVM. Singleton or static mutable state can directly trigger cross-talk. Configuring `@StepScope` for per-worker stateful readers/processors alongside immutable configuration enforces clean isolation.
 
-### Remote: khác JVM nhưng vẫn có thể cross-talk qua tài nguyên chung
+### Remote: Different JVMs, Still Vulnerable to Cross-Talk via Shared Resources
 
-Với `MessageChannelPartitionHandler` và remote worker, mỗi JVM thường có heap riêng; hai JVM không cùng giữ một Java field singleton. Nhưng một worker JVM có thể chạy **nhiều partition đồng thời**, nên vẫn cần scope đúng. Ngoài ra, hai worker vẫn chia sẻ tài nguyên bên ngoài:
+With `MessageChannelPartitionHandler` and remote workers, each JVM normally has its own heap; two JVMs do not share a Java singleton field. Yet one worker JVM may run **multiple partitions concurrently**, so proper scoping is still necessary. Moreover, workers still share external resources:
 
-- Database table/sequence/cache phân tán;
-- Queue/topic và routing key;
-- S3/object storage prefix, đường dẫn file hoặc bucket;
-- API bên ngoài và idempotency key;
-- `JobRepository` lưu trạng thái mọi worker.
+- Database tables, sequences, or distributed caches;
+- Queues/topics and routing keys;
+- S3/object storage prefixes, file paths, or buckets;
+- External APIs and idempotency keys;
+- `JobRepository` storing state for all workers.
 
-Ví dụ nếu hai worker khác JVM cùng ghi vào `output.csv` trong một bucket, việc chúng có `@StepScope` riêng **không** ngăn ghi đè file. Cần đặt tên output theo partition/JobInstance hoặc dùng cơ chế merge atomic, transaction/unique constraint phù hợp.
+For example, if two workers in different JVMs both write to `output.csv` in one bucket, separate `@StepScope` instances **will not** prevent file overwrites. Namespace output names by partition/JobInstance or use atomic merges, transactions, and unique constraints.
 
 ~~~mermaid
 flowchart TB
     M["Manager partition step"] --> H["PartitionHandler"]
     H --> A["Worker A JVM<br/>@StepScope target A"]
     H --> B["Worker B JVM<br/>@StepScope target B"]
-    A --> R[("JobRepository dùng chung")]
+    A --> R[("Shared JobRepository")]
     B --> R
     A --> D[("Business DB / shared API")]
     B --> D
-    D --> Q["Ràng buộc idempotency,<br/>transaction và namespace"]
+    D --> Q["Enforce idempotency,<br/>transactions, and namespacing"]
 ~~~
 
-**Kết luận:** Step scope giải quyết phạm vi **bean trong Spring application context**. Tính đúng đắn giữa các máy cần được đảm bảo ở **hệ thống đích** và giao thức điều phối nữa.
+**Conclusion:** Step scope governs **beans inside a Spring application context**. Cross-machine correctness must also be enforced at **the destination system** and orchestration protocol.
 
-## 8. Làm sao chứng minh không có cross-talk?
+## 8. How to Prove There Is No Cross-Talk
 
-### 8.1. Test cố tình cho hai partition đan xen
+### 8.1. Intentionally Interleaving Two Partitions in Tests
 
-Với một processor singleton lỗi như phần 2, một test chạy tuần tự có thể vẫn xanh. Nên buộc hai worker chạy **cùng lúc** và kiểm tra tenant của mọi output.
+With a buggy singleton processor like Section 2's, sequential tests can still pass. Force two workers to run **simultaneously** and assert the tenant on every output item.
 
-Ví dụ đoạn mã mô phỏng race trong lớp lỗi, sử dụng `CountDownLatch` để hai task ghi đè biến trước khi xử lý:
+Example simulating a race in a flawed class using `CountDownLatch` so both tasks overwrite the field before returning:
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -425,8 +425,8 @@ class BadSharedState {
             throws InterruptedException {
         currentTenant = tenant;
         bothReady.countDown();
-        bothReady.await(); // Cả hai đã thiết lập biến dùng chung.
-        return currentTenant; // Có thể trả sai tenant cho một task.
+        bothReady.await(); // Both have set the shared variable.
+        return currentTenant; // Can return the wrong tenant for one task.
     }
 }
 
@@ -442,9 +442,9 @@ void demoRace() throws Exception {
         String resultA = a.get();
         String resultB = b.get();
 
-        // Ít nhất một kết quả sẽ khác tenant mà task kỳ vọng.
+        // At least one result will differ from the task's expected tenant.
         if (!"A".equals(resultA) || !"B".equals(resultB)) {
-            System.out.println("Phát hiện cross-talk");
+            System.out.println("Cross-talk detected");
         }
     } finally {
         pool.shutdownNow();
@@ -452,17 +452,17 @@ void demoRace() throws Exception {
 }
 ~~~
 
-Đây là **mô phỏng race của một field chung**, không phải integration test Spring Batch. `volatile` không giải quyết được vấn đề. Với test thật, cho hai worker có context khác nhau chạy đồng thời, kiểm tra:
+This is a **simulation of a shared-field race**, not a Spring Batch integration test. `volatile` does not fix the issue. In real tests, run two workers with distinct contexts concurrently and verify:
 
-- Từng `StepExecution` đọc đúng **tenant/range** và có `ExecutionContext` độc lập.
-- Không có output của A mang tenant B, không có record trùng business key hoặc thiếu dữ liệu.
-- Các reader/processor/writer có instance đúng theo scope mong muốn.
-- Bài test lặp nhiều lần, thay đổi thứ tự scheduling, chunk size, số worker và mức tải.
-- Có thể dừng/restart một worker giữa chunk rồi đối soát dữ liệu sau khi hoàn tất.
+- Each `StepExecution` reads the exact right **tenant/range** and holds an independent `ExecutionContext`.
+- Zero outputs for A carry tenant B, and there are no duplicate business keys or missing records.
+- Readers/processors/writers get instances matching the intended scope.
+- Repeat the test many times, varying scheduling order, chunk sizes, worker counts, and load levels.
+- Kill/restart one worker mid-chunk and reconcile data after completion.
 
-### 8.2. Kiểm chứng instance theo StepExecution
+### 8.2. Verifying Instances per `StepExecution`
 
-Trong listener hoặc log có kiểm soát, có thể ghi:
+Inside a controlled listener or log, you can record:
 
 ~~~java
 @Override
@@ -475,77 +475,77 @@ public void beforeStep(StepExecution stepExecution) {
 }
 ~~~
 
-Lưu ý method `ExecutionContext.getString(key, defaultValue)` lấy giá trị mặc định khi key không tồn tại; mục đích ví dụ là **ghi nhận identity**, không dùng log để quyết định phạm vi query. Trên production, chỉ log các identifier đã được đánh giá an toàn, tránh lộ tenant hoặc dữ liệu nhạy cảm nếu chính sách không cho phép.
+Note that `ExecutionContext.getString(key, defaultValue)` returns the default if the key is absent; the goal here is **logging identity**, not using logs to drive query ranges. In production, log only identifiers vetted as safe, avoiding tenant or sensitive data exposure if policy forbids it.
 
-**Không dùng mỗi `Thread.currentThread().getName()` để xác định partition.** Thread pool có thể tái sử dụng thread cho nhiều worker. Dùng `JobExecutionId`, `StepExecutionId`, partition key và source version có kiểm soát.
+**Never rely solely on `Thread.currentThread().getName()` to identify a partition.** Thread pools reuse threads across workers. Rely on `JobExecutionId`, `StepExecutionId`, partition keys, and controlled source versions.
 
-## 9. Quan sát cross-talk trong vận hành
+## 9. Observing Cross-Talk in Operations
 
-Cross-talk có thể không tạo exception: worker vẫn `COMPLETED` nhưng ghi sai tenant. Vì vậy phải kết hợp **metric framework** và **đối soát nghiệp vụ**.
+Cross-talk may throw no exceptions: workers still report `COMPLETED` while writing under the wrong tenant. Thus, combine **framework metrics** with **business reconciliation**.
 
-| Quan sát | Khả năng | Cách kiểm chứng |
+| Observation | Likely Cause | How to Verify |
 | --- | --- | --- |
-| Worker A tạo output mang tenant B | Singleton/static mutable state hoặc shared cache | Log identity, kiểm tra code và nguồn/đích theo tenant |
-| Cùng business ID xuất hiện ở hai partition | Overlap, reader sai predicate hoặc reuse cursor | Đối soát partition key + input range + business key |
-| `readCount` hợp lý nhưng hàng đích thiếu | Dedupe/no-op, filter/skip hoặc ghi nhầm đích | SQL đối soát và metric insert/update/no-op |
-| Lỗi chỉ xuất hiện khi tăng thread | Race condition trong processor/listener/reader | Test stress, thay scheduling, kiểm tra bean scope |
-| Một worker đọc sai vị trí sau restart | Checkpoint/context sai hoặc partition plan thay đổi | So sánh JobInstance, key, range, read state |
-| Log hiển thị tenant của task trước | `ThreadLocal`/MDC không cleanup | Kiểm tra cleanup và context propagation |
-| Remote worker ghi đè cùng file | Shared resource name không được namespace | Output path, manifest, khóa/merge strategy |
+| Worker A produces output tagged with tenant B | Singleton/static mutable state or shared cache | Log identities; inspect code and source/target per tenant |
+| Same business ID appears in two partitions | Overlap, wrong reader predicate, or reused cursor | Reconcile partition key + input range + business key |
+| `readCount` looks right yet destination rows are missing | Dedupe/no-op, filtering/skip, or wrong write target | SQL reconciliation and insert/update/no-op metrics |
+| Bug appears only when raising thread count | Race condition in processor/listener/reader | Stress test, vary scheduling, inspect bean scopes |
+| A worker resumes at the wrong position on restart | Bad checkpoint/context or mutated partition plan | Compare JobInstance, keys, ranges, and read state |
+| Logs display the previous task's tenant | Uncleaned `ThreadLocal`/MDC | Audit cleanup and context propagation |
+| Remote workers overwrite the same file | Un-namespaced shared resource name | Check output paths, manifests, and lock/merge strategy |
 
-Các metric cần thu gồm `readCount`, `writeCount`, `filterCount`, skip/rollback count, duration theo partition, cùng số bản ghi **sai tenant**, duplicate/no-op và tỷ lệ business key khớp nguồn. Không lấy tổng `writeCount` làm bằng chứng toàn bộ dữ liệu đã được ghi đúng partition.
+Track `readCount`, `writeCount`, `filterCount`, skip/rollback counts, per-partition duration, alongside counts of **mismatched-tenant** records, duplicates/no-ops, and business-key match rates against the source. Never treat aggregate `writeCount` as proof that all data landed in the right partition.
 
-Với Prometheus/Grafana, cân nhắc cardinality của nhãn. Partition/`StepExecutionId` là những thông tin tốt cho **log/tracing và truy vấn JobRepository**, nhưng có thể gây nhiều time series nếu gắn vào mọi metric dài hạn.
+With Prometheus/Grafana, watch label cardinality. Partition/`StepExecutionId` are great for **logs/tracing and `JobRepository` queries**, yet can explode time-series counts if attached to every long-lived metric.
 
-### Thread safety và idempotency có phải một?
+### Are Thread Safety and Idempotency the Same Thing?
 
-**Không.** Một bean thread-safe tránh race trên state trong JVM, nhưng hai worker vẫn có thể gửi cùng request nghiệp vụ khi dữ liệu đầu vào overlap hoặc broker phát lại message. Một writer idempotent tránh tác dụng phụ trùng, nhưng không sửa tình trạng A gắn nhầm tenant B. Cần cả **isolation**, **predicate phân vùng đúng**, **transaction/locking** và **idempotency** phù hợp.
+**No.** A thread-safe bean prevents in-JVM state races, yet two workers can still issue the same business request if inputs overlap or a broker redelivers a message. An idempotent writer prevents duplicate side effects, yet will not fix A wrongly tagging items as tenant B. You need **isolation**, **accurate partition predicates**, **transactions/locking**, and **idempotency** together.
 
-## 10. Những sai lầm cần tránh
+## 10. Mistakes to Avoid
 
-1. **Đánh dấu `@StepScope` nhưng đọc cấu hình từ biến `static`.** Target riêng vẫn tham chiếu state dùng chung; hãy late-bind từ `stepExecutionContext` hoặc truyền tham số bất biến.
-2. **Dùng `@JobScope` cho reader của từng partition.** Bean cấp job không bảo đảm một target riêng cho mỗi worker và còn khó tương thích với nhiều thread; ưu tiên step scope.
-3. **Cho rằng một worker = một thread vĩnh viễn.** Handler/executor có thể dùng lại thread; identity phải dựa vào StepExecution.
-4. **Thêm `synchronized` vào mọi reader để chữa lỗi.** Cách đó có thể triệt tiêu parallelism nhưng không sửa partition boundary hay scope lẫn lộn.
-5. **Dùng step scope để thay thế transaction hoặc unique constraint.** Dedupe cần thực hiện tại đích nếu có retry/replay hoặc nhiều JVM.
-6. **Thay đổi partition key/range khi restart.** Checkpoint sẽ không còn tương ứng với input logic cũ; chốt partition plan theo JobInstance.
-7. **Giữ `ThreadLocal` hoặc MDC sau khi task kết thúc.** Thread pool có thể tái sử dụng thread cho partition khác; cần cleanup trong `finally`.
-8. **Mở thêm đa luồng bên trong mỗi worker mà không kiểm tra stateful reader.** Step scope không tự nhân bản reader theo thread chunk.
+1. **Adding `@StepScope` while still reading config from a `static` variable.** Dedicated targets still point to shared state; late-bind from `stepExecutionContext` or pass immutable arguments.
+2. **Using `@JobScope` for per-partition readers.** Job-level beans do not guarantee separate targets per worker and play poorly with multi-threading; prefer step scope.
+3. **Assuming one worker = one thread forever.** Handlers/executors reuse threads; identity must rely on `StepExecution`.
+4. **Slapping `synchronized` onto every reader to cure bugs.** That can destroy parallelism without fixing partition bounds or confused scopes.
+5. **Using step scope as a substitute for transactions or unique constraints.** Destination deduplication is still required under retries, replays, or multiple JVMs.
+6. **Changing partition keys/ranges on restart.** Checkpoints will no longer align with old logical inputs; freeze partition plans per `JobInstance`.
+7. **Leaving `ThreadLocal` or MDC populated after a task finishes.** Thread pools reuse threads across partitions; always clean up in `finally`.
+8. **Enabling multi-threading inside each worker without checking stateful readers.** Step scope does not clone readers per chunk thread.
 
-## 11. Checklist kiểm thử trước production
+## 11. Pre-Production Testing Checklist
 
-| Tình huống | Điều phải kiểm chứng |
+| Scenario | What Must Be Proven |
 | --- | --- |
-| Chạy 2 partition khác tenant cùng lúc | Mỗi output có tenant đúng, không có cross-talk |
-| Chạy 8 partition trên pool 4 thread | Reuse thread không làm leak tenant/context giữa các worker |
-| Reader stateful có `@StepScope` | Instance theo StepExecution, checkpoint riêng |
-| Processor singleton stateless | Không có mutable field theo partition, an toàn khi gọi đồng thời |
-| Processor singleton mutable dùng chung | Test phát hiện race; chuyển thiết kế sang per-step/immutable |
-| Một worker tự chạy multi-threaded chunk | Reader/writer được đánh giá thread safety trong chính worker |
-| Restart sau một số chunk commit | Context và partition plan không đổi, không bỏ sót/duplicate |
-| Remote workers trên nhiều JVM | Shared DB/file/cache/queue có namespace và idempotency |
-| Output dùng business key duy nhất | Writer chặn trùng và báo conflict đúng nghiệp vụ |
-| Metrics bằng nhau nhưng dữ liệu sai tenant | Đối soát business key/tenant phát hiện lỗi mà counters bỏ sót |
+| Run 2 different-tenant partitions concurrently | Each output carries the exact tenant with zero cross-talk |
+| Run 8 partitions on a 4-thread pool | Thread reuse never leaks tenants/context across workers |
+| Stateful reader with `@StepScope` | One instance per `StepExecution` with isolated checkpoints |
+| Stateless singleton processor | Zero mutable per-partition fields; safe under concurrent calls |
+| Shared mutable singleton processor | Tests catch races; redesign to per-step/immutable |
+| Worker running multi-threaded chunks | Reader/writer explicitly audited for thread safety inside the worker |
+| Restart after partial chunk commits | Context and partition plan stay unchanged; zero gaps/duplicates |
+| Remote workers across multiple JVMs | Shared DB/files/caches/queues are namespaced and idempotent |
+| Output using unique business keys | Writer blocks duplicates and reports conflicts cleanly |
+| Metrics match yet tenant data is wrong | Business-key/tenant reconciliation catches bugs counters miss |
 
-### Bài tập tình huống
+### Case Study Exercise
 
-Một job xử lý 10 triệu giao dịch bằng 8 partition. Processor được khai báo `@Component` mặc định singleton và có field `private String activeTenant`. Listener `beforeStep` của mỗi worker sửa field này bằng `tenantId` của partition. Job chạy tuần tự ổn, nhưng chạy 8 thread thì nhiều giao dịch tenant A được ghi vào tenant B. Nhóm vận hành đề xuất tăng DB connection pool hoặc đổi từ local sang remote partitioning.
+A job processes 10 million transactions across 8 partitions. The processor is declared as a default singleton `@Component` with field `private String activeTenant`. Each worker's `beforeStep` listener updates this field with its partition's `tenantId`. The job runs fine sequentially, yet with 8 threads many tenant A transactions get written under tenant B. Operations proposes enlarging the DB connection pool or switching from local to remote partitioning.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao tăng connection pool không giải quyết lỗi?
-2. `@StepScope` giúp ở đâu và có giới hạn gì?
-3. Nếu processor được sửa đúng nhưng writer dùng một tên file output chung cho mọi worker, cross-talk đã hết chưa?
-4. Cần những phép kiểm tra nào để khẳng định an toàn sau sửa lỗi?
+1. Why won't enlarging the connection pool solve the bug?
+2. Where does `@StepScope` help, and what are its limits?
+3. If the processor is fixed properly yet the writer uses one shared output file name for all workers, is cross-talk eliminated?
+4. What checks are needed to confirm safety after the fix?
 
-**Định hướng trả lời:** Lỗi gốc là **mutable singleton state của mỗi partition**, không phải thiếu connection. Có thể chuyển processor thành step-scoped với `tenantId` late-bind hoặc làm processor stateless nhận tenant trực tiếp từ item. Step scope tạo target theo `StepExecution`, không đảm bảo an toàn khi nhiều chunk thread của **cùng một step** cùng dùng target. Writer file chung vẫn có thể gây ghi đè; cần output tách theo partition hoặc hợp nhất có kiểm soát. Kiểm thử song song và restart phải đối soát business key, tenant, hàng bị trùng và số kết quả hợp lệ, không chỉ dựa vào `COMPLETED` hay `writeCount`.
+**Solution direction:** The root bug is **mutable singleton state per partition**, not connection starvation. Convert the processor to step-scoped with late-bound `tenantId`, or make the processor stateless by reading the tenant directly from each item. Step scope creates targets per `StepExecution`, which does not guarantee safety if multiple chunk threads inside **one step** share that target. A shared output file in the writer still causes overwrites; split outputs per partition or perform controlled merges. Parallel and restart tests must reconcile business keys, tenants, duplicate rows, and valid output counts—never rely solely on `COMPLETED` or `writeCount`.
 
-## Tài liệu tham khảo
+## 12. References
 
-- [Spring Batch Reference — Step Scope](https://docs.spring.io/spring-batch/reference/step/step-scoped.html): bean step-scoped và context theo `StepExecution`.
-- [Spring Batch Reference — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/step/late-binding.html): `@StepScope`, `stepExecutionContext` và `@Value`.
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded step, partitioning và remote patterns.
-- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoint và yêu cầu restart.
-- [Spring Batch API — ExecutionContext](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/item/ExecutionContext.html): state theo execution.
+- [Spring Batch Reference — Step Scope](https://docs.spring.io/spring-batch/reference/step/step-scoped.html): step-scoped beans and context per `StepExecution`.
+- [Spring Batch Reference — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/step/late-binding.html): `@StepScope`, `stepExecutionContext`, and `@Value`.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, partitioning, and remote patterns.
+- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoints and restart requirements.
+- [Spring Batch API — ExecutionContext](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/item/ExecutionContext.html): per-execution state.
 
-> **Ghi nhớ:** `@StepScope` giúp mỗi **worker StepExecution** có target bean và state riêng; đó là cách phòng cross-talk khi nhiều partition chạy đồng thời. Nó **không** tự biến stateful bean thành thread-safe trong cùng một worker, cũng không thay thế chia dữ liệu không giao nhau, kiểm soát shared resource, transaction và idempotency giữa các hệ thống.
+> **Remember:** `@StepScope` gives each **worker `StepExecution`** its own target bean and state; this is how you prevent cross-talk when multiple partitions run concurrently. It **does not** automatically make stateful beans thread-safe within a single worker, nor replace disjoint data splits, shared resource isolation, transactions, and cross-system idempotency.

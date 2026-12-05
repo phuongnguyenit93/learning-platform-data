@@ -1,31 +1,31 @@
-# Đăng nhập rồi truy cập tài nguyên bằng cùng phiên
+# Logging In and Accessing Protected Resources with the Same Session
 
-## 1. Tình huống cần kiểm chứng
+## 1. The Scenario to Verify
 
-Trong chương **Phiên và đăng xuất** của module **SPRING_SECURITY_TESTING**, một hành vi quan trọng của ứng dụng Servlet là: **đăng nhập thành công một lần, rồi truy cập tài nguyên được bảo vệ ở request kế tiếp bằng cùng HTTP session**.
+In the **Sessions and Logout** chapter of the **SPRING_SECURITY_TESTING** module, an important behavior of a Servlet application is: **logging in successfully once, then accessing a protected resource on a subsequent request using the same HTTP session**.
 
-Ví dụ, ứng dụng quản lý tài khoản cho phép người dùng **alice** gửi thông tin đăng nhập tới `POST /login`. Sau khi xác thực thành công, trình duyệt truy cập `GET /api/profile` và nhận thông tin của alice. Người dùng không phải gửi lại mật khẩu trong request GET vì trạng thái đăng nhập đã được lưu ở session phía server.
+For example, an account management application lets user **alice** submit login credentials to `POST /login`. After successful authentication, the browser visits `GET /api/profile` and receives alice's data. The user does not have to resend the password in the GET request because the login state has been stored in the server-side session.
 
-Bài này hướng dẫn kiểm thử *toàn bộ hành trình* đó bằng **MockMvc** và **spring-security-test** trong ứng dụng **Spring MVC (Servlet)**. Đích kiểm thử gồm:
+This lesson walks through testing *that entire journey* using **MockMvc** and **spring-security-test** in a **Spring MVC (Servlet)** application. The verification goals include:
 
-- Request chưa đăng nhập không đọc được tài nguyên được bảo vệ.
-- Request đăng nhập hợp lệ tạo được trạng thái xác thực trong session.
-- Request tiếp theo dùng **đúng session** nhận được dữ liệu của người dùng đã đăng nhập.
-- Request không dùng session đó, hoặc dùng session của người khác, không thừa hưởng danh tính.
-- Người dùng đã đăng nhập nhưng thiếu quyền vẫn bị từ chối.
-- Đăng xuất hủy phiên đăng nhập; request mới cần xác thực lại.
+- An unauthenticated request cannot read the protected resource.
+- A valid login request establishes authenticated state in the session.
+- A subsequent request using the **exact same session** receives data for the logged-in user.
+- A request without that session, or using someone else's session, does not inherit the identity.
+- A logged-in user who lacks the required authority is still denied.
+- Logging out destroys the login session; a new request must authenticate again.
 
-Điều này khác với kiểm thử một controller chạy với `@WithMockUser`. **`@WithMockUser` cung cấp danh tính giả lập cho test**, còn bài này chứng minh rằng ứng dụng đã thực sự tiếp nhận credentials, lưu SecurityContext và khôi phục Authentication cho request mới.
+This differs from testing a controller running with `@WithMockUser`. **`@WithMockUser` provides a simulated identity for the test**, whereas this lesson proves that the application actually processed credentials, saved the SecurityContext, and restored the Authentication for a new request.
 
-## 2. Hành trình từ đăng nhập đến tài nguyên bảo vệ
+## 2. The Journey from Login to a Protected Resource
 
-Với form login và session của Spring Security, chuỗi sự kiện điển hình là:
+With Spring Security's form login and session handling, the typical sequence of events is:
 
-1. Client gửi `POST /login` chứa username, password và CSRF token nếu CSRF đang bật.
-2. Filter xác thực của Spring Security kiểm tra credentials. Nếu hợp lệ, một `Authentication` được đặt vào `SecurityContext`.
-3. Thành phần xác thực lưu `SecurityContext` bằng `SecurityContextRepository` phù hợp. Với cấu hình có trạng thái, ngữ cảnh có thể được lưu trong `HttpSession`.
-4. Client gửi request mới bằng cùng session; Spring Security tải lại ngữ cảnh trước khi xử lý authorization.
-5. Endpoint được phép truy cập nếu Authentication hợp lệ và đáp ứng điều kiện phân quyền.
+1. The client sends `POST /login` containing username, password, and a CSRF token if CSRF is enabled.
+2. Spring Security's authentication filter checks the credentials. If valid, an `Authentication` is placed into the `SecurityContext`.
+3. The authentication component saves the `SecurityContext` using the appropriate `SecurityContextRepository`. In a stateful configuration, the context can be stored in the `HttpSession`.
+4. The client sends a new request using the same session; Spring Security reloads the context before handling authorization.
+5. Access to the endpoint is granted if the Authentication is valid and satisfies the authorization rules.
 
 ~~~mermaid
 sequenceDiagram
@@ -35,21 +35,21 @@ sequenceDiagram
     participant S as MockHttpSession
     participant P as GET /api/profile
     T->>F: POST /login + username/password + CSRF
-    F->>F: Xác thực alice
-    F->>S: Lưu SecurityContext
+    F->>F: Authenticate alice
+    F->>S: Save SecurityContext
     F-->>T: 3xx redirect
-    T->>S: Lấy session từ request đăng nhập
+    T->>S: Retrieve session from login request
     T->>F: GET /api/profile + .session(session)
-    F->>S: Tải SecurityContext
-    F->>P: Chuyển request đã xác thực
+    F->>S: Load SecurityContext
+    F->>P: Dispatch authenticated request
     P-->>T: 200 OK, body "alice"
 ~~~
 
-**Dấu hiệu thành công không chỉ là response redirect khi đăng nhập.** Form login trả redirect cả khi đăng nhập thành công lẫn thất bại, nhưng đích redirect khác nhau. Test cần kiểm tra tiếp một request sử dụng session đã đăng nhập và xác minh danh tính trả về.
+**The indicator of success is not just a redirect response on login.** Form login returns a redirect on both successful and failed logins, though the redirect target differs. The test must follow up with a request using the logged-in session and verify the returned identity.
 
-### Cùng session nghĩa là gì trong MockMvc?
+### What Does "Same Session" Mean in MockMvc?
 
-Trình duyệt thật thường lưu cookie `JSESSIONID`, sau đó gửi lại để server xác định phiên. Trong MockMvc, ta có thể trực tiếp chuyển đối tượng **`MockHttpSession`** từ request đầu sang request sau bằng:
+Real browsers typically store a `JSESSIONID` cookie and send it back so the server identifies the session. In MockMvc, we can directly pass the **`MockHttpSession`** object from the first request to the next request using:
 
 ~~~java
 MvcResult loginResult = mockMvc.perform(/* POST /login ... */)
@@ -61,11 +61,11 @@ MockHttpSession session =
 mockMvc.perform(get("/api/profile").session(session));
 ~~~
 
-`getSession(false)` có nghĩa: lấy session đã tồn tại, **không tự tạo session mới** nếu chưa có. `.session(session)` gắn cùng đối tượng session vào request được mô phỏng. Hai lần gọi `mockMvc.perform(...)` độc lập sẽ **không tự động dùng chung session** như trình duyệt có quản lý cookie.
+`getSession(false)` means: retrieve an existing session, **do not automatically create a new session** if none exists. `.session(session)` attaches the same session object to the simulated request. Two independent `mockMvc.perform(...)` calls will **not automatically share a session** like a cookie-managing browser.
 
-## 3. Thiết lập ứng dụng mẫu
+## 3. Setting Up the Sample Application
 
-Ví dụ minh họa dành cho **Spring Boot 3.x / Spring Security 6.x**, **JUnit 5** và ứng dụng **Servlet**. Cần các phụ thuộc tương ứng:
+The illustrative example targets **Spring Boot 3.x / Spring Security 6.x**, **JUnit 5**, and a **Servlet** application. Add the corresponding dependencies:
 
 ~~~kotlin
 dependencies {
@@ -77,11 +77,11 @@ dependencies {
 }
 ~~~
 
-Nếu dùng Maven, thêm `org.springframework.security:spring-security-test` với scope `test`. Hãy dùng phiên bản do cơ chế quản lý phụ thuộc của Spring Boot chọn, trừ khi dự án có yêu cầu khác.
+If using Maven, add `org.springframework.security:spring-security-test` with `test` scope. Use the version selected by Spring Boot's dependency management unless the project requires otherwise.
 
-### 3.1. Cấu hình bảo mật
+### 3.1. Security Configuration
 
-Ứng dụng mẫu có hai tài khoản: **alice** mang role `USER`, **manager** mang role `ADMIN`. Endpoint profile yêu cầu xác thực; endpoint quản trị yêu cầu role `ADMIN`.
+The sample application has two accounts: **alice** with role `USER`, and **manager** with role `ADMIN`. The profile endpoint requires authentication; the admin endpoint requires role `ADMIN`.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -137,13 +137,13 @@ class SecurityConfig {
 }
 ~~~
 
-`formLogin(Customizer.withDefaults())` kích hoạt luồng xử lý form login mặc định, trong đó **`POST /login`** tiếp nhận hai tham số `username` và `password`. `logout(Customizer.withDefaults())` sử dụng luồng logout mặc định, thường là **`POST /logout`** khi CSRF được bật.
+`formLogin(Customizer.withDefaults())` enables the default form login flow, where **`POST /login`** accepts the two parameters `username` and `password`. `logout(Customizer.withDefaults())` uses the default logout flow, typically **`POST /logout`** when CSRF is enabled.
 
-`SessionCreationPolicy.IF_REQUIRED` cho phép tạo session khi thành phần bảo mật cần. Trong ví dụ này, form login và repository mặc định có thể duy trì SecurityContext giữa các request. Session không đồng nghĩa với xác thực thành công: một request thất bại vẫn có thể tạo session cho mục đích khác, chẳng hạn CSRF token hoặc saved request.
+`SessionCreationPolicy.IF_REQUIRED` allows creating a session when security components need one. In this example, form login and the default repository can maintain the SecurityContext across requests. Having a session does not automatically mean authentication succeeded: a failed request can still create a session for another purpose, such as a CSRF token or saved request.
 
-Dữ liệu tài khoản minh họa chỉ phục vụ test. Ứng dụng thực tế cần nguồn người dùng và chính sách quản lý credentials phù hợp.
+Sample account data is for testing purposes only. Production applications need an appropriate user store and credential management policy.
 
-### 3.2. Hai tài nguyên cần bảo vệ
+### 3.2. Two Protected Resources
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -165,11 +165,11 @@ class AccountController {
 }
 ~~~
 
-Một request chưa xác thực đến `/api/profile` hoặc `/api/admin` sẽ bị Spring Security chặn. Với form login mặc định, trường hợp chưa đăng nhập thường được **302 redirect** tới `/login`; người dùng đã xác thực nhưng thiếu `ROLE_ADMIN` thường nhận **403 Forbidden**.
+An unauthenticated request to `/api/profile` or `/api/admin` is blocked by Spring Security. With default form login, unauthenticated requests typically get a **302 redirect** to `/login`; an authenticated user missing `ROLE_ADMIN` typically receives **403 Forbidden**.
 
-## 4. Kiểm thử end-to-end: đăng nhập rồi truy cập bằng cùng session
+## 4. End-to-End Test: Log In Then Access Using the Same Session
 
-Bộ test dưới đây dùng **`@SpringBootTest`** và **`@AutoConfigureMockMvc`** để nạp cấu hình bảo mật của ứng dụng, các filter và controller. Đặt test trong package được Spring Boot quét, hoặc cấu hình application context phù hợp.
+The test suite below uses **`@SpringBootTest`** and **`@AutoConfigureMockMvc`** to load the application's security configuration, filters, and controllers. Place the test in a package scanned by Spring Boot, or configure the application context appropriately.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -232,7 +232,7 @@ class LoginThenUseSessionTest {
                 .andExpect(status().isOk())
                 .andExpect(content().string("alice"));
 
-        // Một request độc lập khác cũng dùng đúng phiên đó.
+        // Another independent request also uses that same session.
         mockMvc.perform(get("/api/profile").session(session))
                 .andExpect(status().isOk())
                 .andExpect(content().string("alice"));
@@ -248,7 +248,7 @@ class LoginThenUseSessionTest {
     void loginDoesNotAuthenticateAnUnrelatedRequest() throws Exception {
         login("alice", "secret");
 
-        // Không gắn session của lần login trước.
+        // Does not attach the session from the previous login.
         mockMvc.perform(get("/api/profile"))
                 .andExpect(status().is3xxRedirection());
     }
@@ -280,7 +280,7 @@ class LoginThenUseSessionTest {
                 .andExpect(redirectedUrl("/login?error"))
                 .andReturn();
 
-        // Session vẫn có thể tồn tại vì CSRF; đó không phải bằng chứng login.
+        // A session may still exist due to CSRF; that is not proof of login.
         MockHttpSession session = (MockHttpSession)
                 failedLogin.getRequest().getSession(false);
 
@@ -304,35 +304,35 @@ class LoginThenUseSessionTest {
 
         assertThat(session.isInvalid()).isTrue();
 
-        // Request mới sau logout không có phiên đăng nhập cũ.
+        // A new request after logout does not have the old login session.
         mockMvc.perform(get("/api/profile"))
                 .andExpect(status().is3xxRedirection());
     }
 }
 ~~~
 
-**Lưu ý về redirect:** với form login mặc định, request chưa xác thực thường được chuyển đến trang đăng nhập. Đoạn test trên kiểm tra response 3xx để không phụ thuộc cách ứng dụng biểu diễn URL chuyển hướng. Nếu cần kiểm tra chính xác đích đến, hãy khẳng định giá trị Location theo cấu hình thực tế.
+**Note on redirects:** with default form login, unauthenticated requests are typically redirected to the login page. The test above checks for a 3xx response so it does not depend on how the application formats the redirect URL. If you need to check the exact destination, assert the Location header value according to your actual configuration.
 
-### 4.1. Điều gì chứng minh đã đăng nhập thành công?
+### 4.1. What Proves That Login Succeeded?
 
-Helper `login(...)` kiểm tra hai lớp tín hiệu:
+The `login(...)` helper checks two layers of signals:
 
-1. Response từ form login là redirect, đúng hành vi phổ biến sau xác thực.
-2. **Session chứa `SecurityContext` với Authentication đã xác thực và username đúng**.
+1. The response from form login is a redirect, which is the standard behavior after authentication.
+2. **The session contains a `SecurityContext` with an authenticated Authentication and the expected username**.
 
-Bởi vì redirect có thể xảy ra cả khi mật khẩu sai, assertion thứ hai giúp phân biệt kết quả. Sau đó, test chính tiếp tục gọi endpoint bằng cùng session để kiểm tra hành vi từ phía người dùng.
+Because a redirect can occur even when the password is wrong, the second assertion distinguishes the outcomes. Afterwards, the main test proceeds to call the endpoint using the same session to verify user-facing behavior.
 
-Trong cấu hình mặc định dựa trên `HttpSessionSecurityContextRepository`, key `SPRING_SECURITY_CONTEXT_KEY` cho phép kiểm tra trực tiếp dữ liệu đã lưu. Nếu ứng dụng dùng repository tùy biến, key hoặc cách lưu có thể khác; lúc đó cần ưu tiên khẳng định hành vi request sau thay vì gắn test vào chi tiết lưu trữ.
+In the default configuration based on `HttpSessionSecurityContextRepository`, the `SPRING_SECURITY_CONTEXT_KEY` key lets you inspect the stored data directly. If the application uses a custom repository, the key or storage mechanism may differ; in that case, prefer asserting the behavior of the subsequent request rather than coupling the test to internal storage details.
 
-### 4.2. Vì sao phải gọi `getSession(false)`?
+### 4.2. Why Call `getSession(false)`?
 
-Nếu gọi `getSession()` không có tham số, Servlet API có thể tạo session mới khi chưa có. Một test như vậy dễ ngộ nhận rằng đăng nhập đã lưu trạng thái, trong khi session vừa được tạo chỉ vì thao tác đọc. `getSession(false)` không tạo session mới, nên thích hợp khi kiểm chứng luồng đăng nhập có trạng thái.
+If you call `getSession()` with no arguments, the Servlet API can create a new session when none exists. Such a test could mistakenly conclude that login saved state when the session was just created by the read operation. `getSession(false)` does not create a new session, making it suitable for verifying a stateful login flow.
 
-Hãy lấy session **sau** khi xử lý login. Spring Security có thể thay đổi session ID để giảm rủi ro session fixation. Không nên giữ một session ID trước đăng nhập rồi giả định ID đó không đổi trong mọi cấu hình.
+Retrieve the session **after** login processing finishes. Spring Security can change the session ID to mitigate session fixation risks. Do not hold onto a pre-login session ID and assume that ID remains unchanged in every configuration.
 
-### 4.3. `.session(session)` kiểm chứng điều gì?
+### 4.3. What Does `.session(session)` Verify?
 
-Đoạn:
+The snippet:
 
 ~~~java
 MockHttpSession session = login("alice", "secret");
@@ -342,7 +342,7 @@ mockMvc.perform(get("/api/profile").session(session))
         .andExpect(content().string("alice"));
 ~~~
 
-kiểm chứng rằng request mới có thể sử dụng lại danh tính đã được lưu trong session. Ngược lại:
+verifies that a new request can reuse the identity saved in the session. Conversely:
 
 ~~~java
 login("alice", "secret");
@@ -351,37 +351,37 @@ mockMvc.perform(get("/api/profile"))
         .andExpect(status().is3xxRedirection());
 ~~~
 
-cho thấy hai lời gọi `perform` không tự chia sẻ phiên đăng nhập. Bài kiểm thử với session **thật do login tạo ra** có giá trị khác với việc dựng `MockHttpSession` rồi tự điền thuộc tính tùy ý.
+shows that two `perform` calls do not automatically share a login session. A test using a **real session produced by login** has different value than constructing a `MockHttpSession` and populating arbitrary attributes manually.
 
-## 5. Thêm yêu cầu phân quyền sau khi đã đăng nhập
+## 5. Adding Authorization Requirements After Login
 
-Đăng nhập thành công chưa có nghĩa người dùng được truy cập mọi tài nguyên. Trong cấu hình mẫu:
+Successful login does not mean the user can access every resource. In the sample configuration:
 
-- `/api/profile` yêu cầu **authenticated()**, nên alice và manager đều có thể đọc hồ sơ của chính request.
-- `/api/admin` yêu cầu **hasRole("ADMIN")**, được Spring Security đối chiếu với authority **ROLE_ADMIN**.
+- `/api/profile` requires **authenticated()**, so both alice and manager can read the profile for their respective request.
+- `/api/admin` requires **hasRole("ADMIN")**, which Spring Security matches against the **ROLE_ADMIN** authority.
 
-Vì alice chỉ có `ROLE_USER`, request đến `/api/admin` dù gửi đúng session của alice vẫn bị trả **403 Forbidden**. Đây là **lỗi phân quyền**, không phải lỗi session. Nếu dùng session manager, tài nguyên này trả **200 OK**.
+Because alice only has `ROLE_USER`, a request to `/api/admin`—even with alice's valid session—returns **403 Forbidden**. This is an **authorization failure**, not a session failure. Using manager's session, this resource returns **200 OK**.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Tình huống | Trạng thái trong request | Kết quả mong đợi ở ví dụ |
+| Scenario | State in Request | Expected Outcome in Example |
 | --- | --- | --- |
-| GET /api/profile trước đăng nhập | Chưa xác thực | **302** về trang login |
-| POST /login, alice/secret | Xác thực thành công, lưu vào session | Redirect; session có SecurityContext |
-| GET /api/profile + session của alice | Đã xác thực với ROLE_USER | **200**, body `alice` |
-| GET /api/profile không truyền session cũ | Chưa xác thực | **302** về trang login |
-| GET /api/admin + session của alice | Đã xác thực, thiếu ROLE_ADMIN | **403** |
-| GET /api/admin + session của manager | Đã xác thực, có ROLE_ADMIN | **200**, body `admin-only` |
-| POST /login với mật khẩu sai | Xác thực thất bại | Redirect về `/login?error`; không thể vào profile |
-| POST /logout + session và CSRF | Đăng xuất khỏi session hiện có | Redirect; session invalid |
+| GET /api/profile before login | Unauthenticated | **302** to login page |
+| POST /login, alice/secret | Auth succeeds, saved to session | Redirect; session has SecurityContext |
+| GET /api/profile + alice's session | Authenticated with ROLE_USER | **200**, body `alice` |
+| GET /api/profile without passing old session | Unauthenticated | **302** to login page |
+| GET /api/admin + alice's session | Authenticated, missing ROLE_ADMIN | **403** |
+| GET /api/admin + manager's session | Authenticated, has ROLE_ADMIN | **200**, body `admin-only` |
+| POST /login with wrong password | Authentication fails | Redirect to `/login?error`; cannot access profile |
+| POST /logout + session and CSRF | Logs out of existing session | Redirect; session invalid |
 
-Các mã trên gắn với **cấu hình mẫu sử dụng form login**. Ứng dụng dùng HTTP Basic, bearer token hoặc entry point tùy chỉnh có thể trả 401/403 hoặc response JSON. Không áp đặt một status chung cho mọi cấu hình Spring Security.
+These status codes correspond to the **sample configuration using form login**. Applications using HTTP Basic, bearer tokens, or custom entry points may return 401/403 or JSON responses. Do not impose a single status code across all Spring Security configurations.
 
-## 6. Những điểm dễ làm kiểm thử sai
+## 6. Common Ways Tests Go Wrong
 
-### 6.1. POST bị 403 do thiếu CSRF
+### 6.1. POST Returns 403 Due to Missing CSRF
 
-Spring Security mặc định bảo vệ CSRF cho các thao tác thay đổi trạng thái. Với form login và logout mẫu, test dùng:
+Spring Security enables CSRF protection by default for state-changing operations. With the sample form login and logout, tests use:
 
 ~~~java
 mockMvc.perform(post("/login")
@@ -394,15 +394,15 @@ mockMvc.perform(post("/logout")
         .with(csrf()));
 ~~~
 
-Nếu bỏ `.with(csrf())`, request có thể bị chặn **403** trước khi authentication filter xét username và password. Đừng suy ra mật khẩu sai chỉ từ lỗi này.
+If `.with(csrf())` is omitted, the request can be blocked with **403** before the authentication filter inspects username and password. Do not infer a wrong password from this error alone.
 
-### 6.2. Bỏ qua filter khiến test trả 200 sai mục đích
+### 6.2. Bypassing Filters Causes Tests to Return 200 Incorrectly
 
-`@AutoConfigureMockMvc` mặc định đăng ký filter của application context. Nếu tự cấu hình `@AutoConfigureMockMvc(addFilters = false)` hoặc tự dựng MockMvc mà bỏ SecurityFilterChain, controller có thể nhận request chưa được bảo vệ. Khi đó `200 OK` không chứng minh có phiên đăng nhập hợp lệ.
+`@AutoConfigureMockMvc` registers the application context's filters by default. If you configure `@AutoConfigureMockMvc(addFilters = false)` or build MockMvc manually without the SecurityFilterChain, controllers can receive unprotected requests. In that case, `200 OK` does not prove a valid login session exists.
 
-Với `MockMvcBuilders.webAppContextSetup(applicationContext)`, có thể dùng `.apply(springSecurity())` từ `SecurityMockMvcConfigurers` để tích hợp Spring Security trong setup thủ công.
+With `MockMvcBuilders.webAppContextSetup(applicationContext)`, you can use `.apply(springSecurity())` from `SecurityMockMvcConfigurers` to integrate Spring Security in a manual setup.
 
-### 6.3. `@WithMockUser` che mất bước đăng nhập
+### 6.3. `@WithMockUser` Masks the Login Step
 
 ~~~java
 @WithMockUser(username = "alice", roles = "USER")
@@ -413,9 +413,9 @@ void profileAcceptsMockIdentity() throws Exception {
 }
 ~~~
 
-Test này hữu ích khi chỉ cần kiểm tra authorization cho principal đã có. Nó **không** gửi credentials qua `POST /login`, cũng không chứng minh Authentication được lưu và tải lại bằng session. Khi mục tiêu là hành trình đăng nhập rồi truy cập, hãy sử dụng hai HTTP request riêng và cùng `MockHttpSession`.
+This test is useful when you only need to verify authorization for an existing principal. It **does not** submit credentials via `POST /login`, nor does it prove that Authentication is persisted and reloaded via a session. When the goal is the login-then-access journey, use two separate HTTP requests sharing the same `MockHttpSession`.
 
-### 6.4. Tạo session mới không đồng nghĩa đăng nhập
+### 6.4. Creating a New Session Does Not Mean Logged In
 
 ~~~java
 MockHttpSession empty = new MockHttpSession();
@@ -424,29 +424,29 @@ mockMvc.perform(get("/api/profile").session(empty))
         .andExpect(status().is3xxRedirection());
 ~~~
 
-Một phiên rỗng không có SecurityContext xác thực. Tương tự, một phiên có thuộc tính dữ liệu ứng dụng như `cartId` cũng chưa chứng minh đã đăng nhập. Test cần xác thực thông qua filter và kiểm tra request bảo vệ.
+An empty session has no authenticated SecurityContext. Likewise, a session containing an application data attribute such as `cartId` does not prove login. Tests must authenticate through the filter and verify the protected request.
 
-### 6.5. Không sử dụng phiên đã bị invalidate
+### 6.5. Do Not Reuse an Invalidated Session
 
-Logout mặc định thường làm session hiện tại bị vô hiệu hóa. Sau khi kiểm tra `session.isInvalid()`, không nên tiếp tục dùng chính object bị invalid như một phiên hợp lệ. Để mô phỏng một người dùng truy cập lại sau logout, hãy phát request mới **không có session cũ** hoặc với một session mới chưa xác thực.
+Default logout typically invalidates the current session. After checking `session.isInvalid()`, you should not continue passing that invalidated object as if it were a valid session. To simulate a user returning after logout, issue a new request **without the old session** or with a fresh, unauthenticated session.
 
-### 6.6. Không nhầm session-based với stateless
+### 6.6. Do Not Confuse Session-Based with Stateless
 
-Với API cấu hình `SessionCreationPolicy.STATELESS` và repository không dùng session, mỗi request phải cung cấp cách xác thực riêng, ví dụ `Authorization: Bearer ...` hoặc HTTP Basic credentials. Khi đó request thứ hai không mang token/credentials không được kế thừa authentication của request trước.
+For APIs configured with `SessionCreationPolicy.STATELESS` and a non-session repository, each request must provide its own authentication, such as `Authorization: Bearer ...` or HTTP Basic credentials. In that setup, a second request without a token/credentials must not inherit the previous request's authentication.
 
-**MockHttpSession** thuộc Spring Test cho stack **Servlet**. Với ứng dụng Spring WebFlux (Reactive), kiểm thử thường dùng **WebTestClient**, **WebSession** và các tiện ích bảo mật Reactive. Không sử dụng nguyên xi ví dụ MockMvc cho WebFlux.
+**MockHttpSession** belongs to Spring Test for the **Servlet** stack. For Spring WebFlux (Reactive) applications, tests typically use **WebTestClient**, **WebSession**, and Reactive security utilities. Do not apply MockMvc examples verbatim to WebFlux.
 
-## 7. Phạm vi kiểm thử và bài tập mở rộng
+## 7. Test Scope and Practice Exercises
 
-MockMvc xử lý request trong ứng dụng Servlet mà không mở một HTTP server thực. Việc truyền `MockHttpSession` giúp kiểm thử ngữ cảnh và quy tắc bảo mật trong ứng dụng, nhưng không kiểm chứng toàn bộ việc trình duyệt lưu cookie, các cờ `Secure`/`SameSite`, cân bằng tải, session store phân tán hay thời gian timeout ngoài thực tế. Những yêu cầu đó cần các bài kiểm thử tích hợp thông qua server và hạ tầng tương ứng.
+MockMvc processes requests within a Servlet application without opening a real HTTP server. Passing `MockHttpSession` helps test security context and rules inside the application, but does not verify all aspects of browser cookie storage, `Secure`/`SameSite` flags, load balancers, distributed session stores, or real-world timeouts. Those requirements need integration tests run against the corresponding server and infrastructure.
 
-Để luyện tập, hãy mở rộng ví dụ theo trình tự:
+To practice, extend the example in sequence:
 
-1. Chạy test `loginThenReadProfileWithSameSession`, sau đó bỏ `.session(session)` ở request GET; giải thích vì sao request thứ hai không còn thấy alice.
-2. Thay mật khẩu đăng nhập bằng chuỗi sai, kiểm tra response `/login?error` và xác nhận phiên đó không truy cập được `/api/profile`.
-3. Đăng nhập bằng hai tài khoản alice và manager, giữ hai session riêng. Gọi `/api/profile` với từng session để bảo đảm danh tính không bị trộn.
-4. Giữ session của alice nhưng gọi `/api/admin`. So sánh **403 do thiếu quyền** với **302 do chưa đăng nhập**.
-5. Chạy `POST /logout` kèm CSRF token; kiểm tra session invalid và thử request mới không có session cũ.
-6. Chuyển ứng dụng sang chế độ stateless; dự đoán và kiểm tra sự thay đổi hành vi khi GET không mang credentials.
+1. Run the `loginThenReadProfileWithSameSession` test, then remove `.session(session)` from the GET request; explain why the second request no longer sees alice.
+2. Replace the login password with an incorrect string, check the `/login?error` response, and confirm that the session cannot access `/api/profile`.
+3. Log in with both alice and manager accounts, keeping two separate sessions. Call `/api/profile` with each session to ensure identities are not mixed.
+4. Keep alice's session but call `/api/admin`. Compare **403 due to missing authority** with **302 due to not being logged in**.
+5. Run `POST /logout` with a CSRF token; verify the session is invalid and try a new request without the old session.
+6. Switch the application to stateless mode; predict and verify how behavior changes when GET carries no credentials.
 
-Một bài kiểm thử đáng tin cậy phải chứng minh được cả hai phần: **đăng nhập thực sự thành công** và **request sau truy cập tài nguyên được bảo vệ bằng đúng phiên đã đăng nhập**. Từ đó, các ca không có session, thiếu quyền và logout giúp bảo đảm ứng dụng từ chối truy cập đúng chính sách.
+A reliable test must prove both parts: **login actually succeeded** and **the subsequent request accesses the protected resource using that exact logged-in session**. From there, cases with no session, insufficient authorities, and logout ensure the application denies access according to policy.

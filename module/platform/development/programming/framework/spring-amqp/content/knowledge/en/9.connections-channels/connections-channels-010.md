@@ -1,20 +1,20 @@
-# ConnectionListener, ChannelListener và sự kiện đóng tài nguyên
+# ConnectionListener, ChannelListener, and Resource Close Events
 
-Khi ứng dụng **Spring AMQP** đang gửi sự kiện bằng `RabbitTemplate` hoặc xử lý message qua `@RabbitListener`, RabbitMQ có thể chủ động đóng một channel do thao tác AMQP không hợp lệ, đóng connection vì sự cố mạng, hoặc tạm thời chặn publisher vì thiếu tài nguyên. Những tình huống này thường xuất hiện dưới dạng lỗi publish, consumer mất kết nối, số channel tăng bất thường hoặc message được giao lại.
+While a **Spring AMQP** application is publishing events with `RabbitTemplate` or processing messages via `@RabbitListener`, RabbitMQ may proactively close a channel due to an invalid AMQP operation, close a connection because of a network outage, or temporarily block publishers due to resource shortages. These scenarios typically surface as publish errors, disconnected consumers, abnormal channel growth, or redelivered messages.
 
-Bài học thuộc chương **Kết nối và channel** của module **SPRING_AMQP**. Trọng tâm là hai callback của Spring Rabbit: **`ConnectionListener`** và **`ChannelListener`**, cách đăng ký chúng với `CachingConnectionFactory`, ý nghĩa của sự kiện tạo/đóng tài nguyên và cách chẩn đoán khi RabbitMQ gặp sự cố. Đây là nền tảng cho các phần định tuyến exchange–queue–binding, xác nhận giao nhận, retry, dead-letter, transaction và quan sát hệ thống bất đồng bộ đáng tin cậy.
+This lesson belongs to the **Connections and Channels** chapter of the **SPRING_AMQP** module. It focuses on Spring Rabbit's two callbacks—**`ConnectionListener`** and **`ChannelListener`**—how to register them with `CachingConnectionFactory`, what resource creation/closure events mean, and how to diagnose RabbitMQ incidents. This underpins exchange–queue–binding routing, delivery confirmations, retries, dead-lettering, transactions, and observability in reliable asynchronous systems.
 
-## 1. Phân biệt connection, channel và listener
+## 1. Distinguishing Connections, Channels, and Listeners
 
-RabbitMQ sử dụng **connection** (kết nối TCP, thường là TLS nếu bật bảo mật) để truyền nhiều **channel** AMQP 0-9-1. Channel là kết nối logic nhẹ hơn, dùng cho các thao tác như publish, `basic.consume`, `basic.ack`, `queue.declare` và `exchange.declare`.
+RabbitMQ uses a **connection** (a TCP connection, typically TLS when security is enabled) to carry multiple AMQP 0-9-1 **channels**. A channel is a lighter logical link used for operations such as publish, `basic.consume`, `basic.ack`, `queue.declare`, and `exchange.declare`.
 
 ```mermaid
 flowchart LR
     APP["Spring Boot application"] --> CF["CachingConnectionFactory"]
     CF --> CONN["TCP/AMQP connection"]
-    CONN --> PUB["Channel publish"]
-    CONN --> LISTENER["Channel consumer"]
-    CONN --> ADMIN["Channel declare topology"]
+    CONN --> PUB["Publish channel"]
+    CONN --> LISTENER["Consumer channel"]
+    CONN --> ADMIN["Topology declare channel"]
     PUB --> RMQ[("RabbitMQ broker")]
     LISTENER --> RMQ
     ADMIN --> RMQ
@@ -22,54 +22,54 @@ flowchart LR
     CF -. "ChannelListener" .-> HEV["onCreate / onShutDown"]
 ```
 
-| Thành phần | Phạm vi | Ví dụ hoạt động | Sự kiện cần quan sát |
+| Component | Scope | Example Activity | Events to Observe |
 | --- | --- | --- | --- |
-| `org.springframework.amqp.rabbit.connection.ConnectionFactory` | Quản lý cách mở connection tới broker | Cung cấp connection cho `RabbitTemplate`, listener container và `RabbitAdmin` | Không phải bản thân một connection vật lý |
-| `org.springframework.amqp.rabbit.connection.Connection` | Wrapper Spring cho connection RabbitMQ | Chứa các channel AMQP, tạo channel theo yêu cầu | Tạo, đóng, shutdown |
-| `com.rabbitmq.client.Channel` | Phiên giao tiếp logic thuộc một connection | Publish, consume, ack, khai báo queue | Tạo mới, shutdown |
-| `ConnectionListener` | Callback ở cấp connection | Ghi log broker vừa kết nối / ngắt kết nối | `onCreate`, `onClose`, `onShutDown`, `onFailed` (theo phiên bản) |
-| `ChannelListener` | Callback ở cấp channel | Quan sát channel mới, channel bị broker đóng | `onCreate`, `onShutDown` |
+| `org.springframework.amqp.rabbit.connection.ConnectionFactory` | Manages how connections to the broker are opened | Supplies connections to `RabbitTemplate`, listener containers, and `RabbitAdmin` | Not a physical connection itself |
+| `org.springframework.amqp.rabbit.connection.Connection` | Spring wrapper around a RabbitMQ connection | Holds AMQP channels, creates channels on demand | Create, close, shutdown |
+| `com.rabbitmq.client.Channel` | Logical communication session on a connection | Publish, consume, ack, declare queues | Created, shutdown |
+| `ConnectionListener` | Connection-level callback | Logs when broker connects / disconnects | `onCreate`, `onClose`, `onShutDown`, `onFailed` (version-dependent) |
+| `ChannelListener` | Channel-level callback | Observes new channels, channels closed by broker | `onCreate`, `onShutDown` |
 
-**Một connection có thể chứa nhiều channel.** Lỗi `NOT_FOUND` khi khai báo một queue sai tên thường chỉ làm RabbitMQ đóng **channel** liên quan; nó không nhất thiết đóng toàn bộ connection. Ngược lại, mất connection khiến các channel thuộc connection đó mất hiệu lực; listener container và ứng dụng phải phục hồi theo chính sách phù hợp.
+**One connection can hold multiple channels.** A `NOT_FOUND` error when declaring a queue with a wrong name usually causes RabbitMQ to close only the affected **channel**; it does not necessarily close the entire connection. Conversely, losing the connection invalidates all channels belonging to it; listener containers and the application must recover according to policy.
 
-Không nhầm callback lifecycle với callback nghiệp vụ:
+Do not confuse lifecycle callbacks with business callbacks:
 
-- `ConnectionListener.onCreate` **không có nghĩa** publisher đã gửi message hay consumer đã xử lý thành công.
-- `ChannelListener.onCreate` **không có nghĩa** queue, exchange hoặc binding đã được khai báo xong.
-- `ChannelListener.onShutDown` **không có nghĩa** message đã được `nack` hoặc dead-letter; còn phải xem delivery chưa ack, cấu hình container và trạng thái broker.
-- Publisher confirms, consumer acknowledgements và transaction là **những cơ chế khác** phải được kiểm chứng riêng.
+- `ConnectionListener.onCreate` **does not mean** the publisher sent a message or a consumer processed successfully.
+- `ChannelListener.onCreate` **does not mean** queues, exchanges, or bindings have finished declaring.
+- `ChannelListener.onShutDown` **does not mean** messages were `nack`ed or dead-lettered; unacked deliveries, container config, and broker state still apply.
+- Publisher confirms, consumer acknowledgements, and transactions are **separate mechanisms** that must be verified independently.
 
-## 2. CachingConnectionFactory và vòng đời tài nguyên
+## 2. CachingConnectionFactory and Resource Lifecycles
 
-Trong ứng dụng Spring Boot có `spring-boot-starter-amqp`, Spring Boot thường auto-configure **`CachingConnectionFactory`** khi không có cấu hình thay thế. Ở chế độ cache `CHANNEL` thường dùng, factory chia sẻ một connection proxy cho ứng dụng và tạo/cất giữ channel khi có nhu cầu.
+In a Spring Boot application with `spring-boot-starter-amqp`, Spring Boot normally auto-configures **`CachingConnectionFactory`** when no alternative configuration is provided. In the common `CHANNEL` cache mode, the factory shares a connection proxy across the app and creates/retains channels on demand.
 
 ```text
 RabbitTemplate.convertAndSend(...)
-    -> mượn channel từ CachingConnectionFactory
-    -> thực hiện publish trên channel
-    -> đóng channel ở mức logic / trả về cache nếu còn dùng được
-    -> một lần publish tiếp theo có thể mượn lại chính channel đó
+    -> borrow channel from CachingConnectionFactory
+    -> execute publish on channel
+    -> logically close channel / return to cache if still usable
+    -> a subsequent publish can borrow that same channel again
 ```
 
-Khác với tạo một channel vật lý mới sau mỗi lần gọi, tái sử dụng channel giúp giảm số lần thiết lập AMQP channel và giảm tải broker. Listener container có thể giữ channel trong suốt thời gian consumer hoạt động, nên hành vi mượn/trả không giống mọi lần gọi của `RabbitTemplate`.
+Unlike creating a new physical channel on every call, reusing channels reduces AMQP channel setup overhead and broker load. Listener containers may hold channels for the duration a consumer is active, so borrow/return behavior differs from per-call `RabbitTemplate` sends.
 
-### 2.1. Logical close khác physical shutdown
+### 2.1. Logical Close Differs from Physical Shutdown
 
-| Hiện tượng | Điều gì thực sự xảy ra? | `ChannelListener` có nhất thiết báo đóng không? |
+| Phenomenon | What Actually Happens? | Does `ChannelListener` Necessarily Report Close? |
 | --- | --- | --- |
-| `RabbitTemplate` hoàn tất một lần gửi | Framework trả channel hợp lệ về cache (logical close) | **Không**: channel vật lý vẫn có thể mở |
-| Cache đã đủ channel idle | Channel dư có thể bị đóng vật lý khi trả về | Có thể có shutdown notification |
-| Broker phát channel exception | Channel vật lý bị đóng | Có thể nhận `onShutDown` |
-| Broker mất kết nối / network failure | Connection và các channel đang dùng trở nên không hợp lệ | Có thể có nhiều callback shutdown liên tiếp |
-| Ứng dụng kết thúc có trật tự | Factory/container đóng tài nguyên | Có thể phát sinh callback đóng bình thường |
+| `RabbitTemplate` finishes a send | Framework returns valid channel to cache (logical close) | **No**: physical channel can stay open |
+| Cache already has enough idle channels | Excess channel may be physically closed upon return | Shutdown notification may fire |
+| Broker raises channel exception | Physical channel is closed | `onShutDown` may fire |
+| Broker disconnects / network failure | Connection and active channels become invalid | Multiple shutdown callbacks may fire in sequence |
+| Application shuts down cleanly | Factory/container closes resources | Normal close callbacks may fire |
 
-Vì thế **không dùng số lần `onCreate` trừ số lần `onShutDown` làm số channel hiện đang mở**. Việc cache, tạo channel mới theo nhu cầu, callback đến bất đồng bộ và shutdown có thể làm phép đếm thô sai lệch. Nên dùng RabbitMQ Management UI cùng cache metrics của factory để quan sát số connection/channel đang mở.
+Therefore, **do not subtract `onShutDown` count from `onCreate` count to compute currently open channels**. Caching, on-demand creation, asynchronous callback delivery, and shutdowns can skew naive counters. Use the RabbitMQ Management UI together with the factory's cache metrics to observe open connections/channels.
 
-### 2.2. Channel cache size không mặc nhiên giới hạn channel đồng thời
+### 2.2. Channel Cache Size Does Not Inherently Cap Concurrent Channels
 
-Với `CachingConnectionFactory`, `channelCacheSize` mặc định là **kích thước cache idle**, không phải mức trần tổng số channel được phép tạo khi có tải. Nếu cấu hình `channelCheckoutTimeout > 0`, cache size mới trở thành giới hạn số channel khả dụng mỗi connection; khi hết chỗ, thread chờ tới timeout rồi có thể nhận `AmqpTimeoutException`.
+With `CachingConnectionFactory`, `channelCacheSize` defaults to **idle cache size**, not a ceiling on total channels allowed under load. Only if `channelCheckoutTimeout > 0` is configured does cache size become a limit on available channels per connection; when exhausted, threads wait until timeout and may receive `AmqpTimeoutException`.
 
-Ví dụ cấu hình Spring Boot (xem tài liệu property đúng phiên bản Boot đang chạy):
+Spring Boot configuration example (check property docs for your exact Boot version):
 
 ```yaml
 spring:
@@ -80,13 +80,13 @@ spring:
         checkout-timeout: 0s
 ```
 
-Đây là ví dụ minh họa hành vi **không giới hạn channel qua checkout timeout**. Nếu hệ thống cần giới hạn cứng số channel, thay `checkout-timeout` bằng khoảng đợi lớn hơn 0 và benchmark theo concurrency/prefetch. Đừng tăng cache size chỉ để che lấp channel leak hoặc vấn đề consumer không thoát.
+This example illustrates **not limiting channels via checkout timeout**. If the system needs a hard channel cap, replace `checkout-timeout` with a positive wait duration and benchmark alongside concurrency/prefetch. Do not increase cache size just to mask channel leaks or hung consumers.
 
-Nếu ứng dụng sử dụng `CacheMode.CONNECTION`, factory có thể cache nhiều connection và số callback tạo/đóng sẽ khác. Chế độ này có các giới hạn với cơ chế auto-declare topology của `RabbitAdmin`; không nên đổi cache mode chỉ để có thêm log sự kiện. Tham khảo [Spring AMQP – Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html).
+If the app uses `CacheMode.CONNECTION`, the factory can cache multiple connections and create/close callbacks will differ. That mode has limitations with `RabbitAdmin` topology auto-declaration; do not switch cache modes just to get more event logs. See [Spring AMQP – Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html).
 
-## 3. ConnectionListener: nhận biết vòng đời connection
+## 3. ConnectionListener: Observing Connection Lifecycle
 
-Giao diện `ConnectionListener` nằm trong `org.springframework.amqp.rabbit.connection`. Các callback cốt lõi:
+The `ConnectionListener` interface resides in `org.springframework.amqp.rabbit.connection`. Core callbacks:
 
 ```java
 public interface ConnectionListener {
@@ -96,35 +96,35 @@ public interface ConnectionListener {
 
     default void onShutDown(ShutdownSignalException signal) {}
 
-    // Có ở các dòng Spring AMQP hỗ trợ, từ 2.2.17.
+    // Available in supported Spring AMQP lines, since 2.2.17.
     default void onFailed(Exception exception) {}
 }
 ```
 
-Đoạn trên **rút gọn chữ ký API để giải thích**, không phải mã cần chép vào dự án; hãy import interface thật từ Spring AMQP. `Connection` ở đây là **wrapper của Spring**, còn `ShutdownSignalException` thuộc package `com.rabbitmq.client`.
+The snippet above **summarizes the API signatures for explanation**, not code to copy into your project; import the real interface from Spring AMQP. `Connection` here is **Spring's wrapper**, while `ShutdownSignalException` comes from `com.rabbitmq.client`.
 
-| Callback | Thời điểm / mục đích | Lưu ý |
+| Callback | Timing / Purpose | Notes |
 | --- | --- | --- |
-| `onCreate(connection)` | Khi factory tạo được một connection mới | Có thể được gọi khi lần đầu sử dụng RabbitMQ hoặc khi kết nối lại |
-| `onClose(connection)` | Khi connection được đóng theo đường lifecycle mà factory phát sự kiện | Không nhất thiết xuất hiện cho mọi kiểu đứt kết nối |
-| `onShutDown(signal)` | Khi RabbitMQ Java client báo connection bị shutdown | Phân biệt đóng chủ động, broker và mạng qua thông tin signal |
-| `onFailed(exception)` | Khi nỗ lực tạo connection không thành công | Hữu ích cho lỗi DNS, timeout, authentication/vhost; không giả định mỗi lần thử đều tạo một sự kiện riêng |
+| `onCreate(connection)` | When the factory creates a new connection | Can be called on initial RabbitMQ usage or on reconnect |
+| `onClose(connection)` | When the connection closes via a factory-emitted lifecycle path | Not guaranteed to fire for every kind of disconnect |
+| `onShutDown(signal)` | When RabbitMQ Java client reports connection shutdown | Distinguish app-initiated, broker, and network closes via signal info |
+| `onFailed(exception)` | When a connection attempt fails | Useful for DNS, timeout, auth/vhost errors; do not assume every retry emits a separate event |
 
-**Đừng giả định** luôn có cặp `onCreate`–`onClose` hoàn chỉnh. Mất điện, kill process, lỗi mạng hoặc broker dừng bất ngờ có thể không cho ứng dụng cơ hội chạy callback theo thứ tự dự kiến. Khi connection được tái tạo, `onCreate` mới có thể xuất hiện; các channel cũ không được phép sử dụng lại sau shutdown vật lý.
+**Do not assume** every `onCreate` always has a matching `onClose`. Power loss, killed processes, network drops, or abrupt broker stops can prevent callbacks from running in neat order. When a connection is recreated, a new `onCreate` can fire; old channels must never be reused after a physical shutdown.
 
-### 3.1. Đọc ShutdownSignalException đúng cách
+### 3.1. Reading ShutdownSignalException Properly
 
-RabbitMQ Java client cung cấp `ShutdownSignalException` với các thông tin cơ bản:
+RabbitMQ Java client provides `ShutdownSignalException` with basic inspection methods:
 
-- `isHardError()`: phản ánh lỗi ở phạm vi **connection** (`true`) hay **channel** (`false`) theo cách RabbitMQ Java client phân loại.
-- `isInitiatedByApplication()`: cho biết shutdown có bắt nguồn từ phía ứng dụng không, giúp tránh báo động giả khi stop bình thường.
-- `getReason()`: có thể chứa AMQP reply method hoặc thông tin shutdown để chẩn đoán, nhưng nên cẩn thận khi ghi log vì có thể mang dữ liệu nhạy cảm hoặc tạo log rất dài.
+- `isHardError()`: reflects whether the error scope is **connection** (`true`) or **channel** (`false`) as classified by the RabbitMQ Java client.
+- `isInitiatedByApplication()`: indicates whether shutdown originated from the application side, helping avoid false alarms on normal stops.
+- `getReason()`: may contain the AMQP reply method or shutdown reason for diagnostics, though log carefully because it may hold sensitive details or lengthy text.
 
-Tín hiệu ở connection-level và channel-level có thể liên quan cùng một sự cố; **không cộng cơ học** số lần callback thành số lần broker thực sự bị lỗi.
+Connection-level and channel-level signals can relate to the same incident; **do not mechanically sum** callback counts into the number of actual broker outages.
 
-## 4. ChannelListener: quan sát tạo channel và shutdown
+## 4. ChannelListener: Observing Channel Creation and Shutdown
 
-`ChannelListener` nằm trong cùng package `org.springframework.amqp.rabbit.connection`. Chữ ký chính:
+`ChannelListener` resides in the same `org.springframework.amqp.rabbit.connection` package. Main signatures:
 
 ```java
 public interface ChannelListener {
@@ -134,29 +134,29 @@ public interface ChannelListener {
 }
 ```
 
-- `onCreate(channel, transactional)`: được gọi khi factory tạo **channel vật lý mới**. Cờ `transactional` cho biết loại channel mà factory đang tạo; **không đồng nghĩa transaction nghiệp vụ đã commit** và không xác nhận database transaction.
-- `onShutDown(signal)`: chạy khi underlying RabbitMQ channel bị đóng vì lý do được client quan sát; không có callback `onClose(Channel)` tương ứng với logical close để trả về cache.
-- `channel.getChannelNumber()`: trả về số channel trên **connection đó**, không phải ID duy nhất cho toàn hệ thống. Channel number có thể được tái sử dụng sau khi channel cũ đóng.
+- `onCreate(channel, transactional)`: called when the factory creates a **new physical channel**. The `transactional` flag tells which kind of channel the factory is creating; **it does not mean a business transaction committed** and does not confirm a database transaction.
+- `onShutDown(signal)`: runs when the underlying RabbitMQ channel closes for a client-observed reason; there is no `onClose(Channel)` callback for logical closes returning channels to the cache.
+- `channel.getChannelNumber()`: returns the channel number on **that connection**, not a system-wide unique ID. Channel numbers can be reused after an old channel closes.
 
-### Khi nào broker chủ động đóng channel?
+### When Does the Broker Proactively Close a Channel?
 
-Một số tình huống thường gặp:
+Common situations:
 
-| Tình huống | Phạm vi lỗi điển hình | Hệ quả |
+| Scenario | Typical Error Scope | Consequence |
 | --- | --- | --- |
-| `queueDeclarePassive("missing.queue")` với queue không tồn tại | Channel-level, thường `404 NOT_FOUND` | Channel bị đóng; cần channel mới cho thao tác sau |
-| Khai báo lại queue khác `durable`, `arguments` hoặc type | Channel-level, `406 PRECONDITION_FAILED` | Channel cũ không tiếp tục dùng được; cần sửa topology |
-| Publish vào exchange không tồn tại | Channel-level, thường `404 NOT_FOUND` | Publish thất bại; channel bị đóng |
-| `basicAck` sai delivery tag / ack hai lần | Channel-level, có thể `406 PRECONDITION_FAILED` | Lỗi lập trình/logic acknowledgement cần sửa |
-| Broker dừng, TCP mất kết nối | Connection-level | Tất cả channel của connection trở nên không hợp lệ |
+| `queueDeclarePassive("missing.queue")` for a non-existent queue | Channel-level, usually `404 NOT_FOUND` | Channel closes; a new channel is needed for subsequent operations |
+| Re-declaring a queue with different `durable`, `arguments`, or type | Channel-level, `406 PRECONDITION_FAILED` | Old channel can no longer be used; topology must be fixed |
+| Publishing to a non-existent exchange | Channel-level, usually `404 NOT_FOUND` | Publish fails; channel closes |
+| `basicAck` with wrong delivery tag / double ack | Channel-level, can be `406 PRECONDITION_FAILED` | Acknowledgement logic bug that must be fixed |
+| Broker stops, TCP connection drops | Connection-level | All channels on that connection become invalid |
 
-Không vì gặp `onShutDown` mà tự động thử publish lại message **không giới hạn**. Với sự cố publish, cần dùng publisher confirms/returns, correlation ID và cơ chế retry có kiểm soát; có trường hợp producer không biết chắc broker đã nhận message trước khi mất kết nối, nên retry có thể tạo bản sao.
+Do not automatically retry publishing messages **indefinitely** just because `onShutDown` fired. For publish failures, use publisher confirms/returns, correlation IDs, and controlled retries; sometimes the producer cannot be sure whether the broker persisted the message before disconnecting, so retrying can create duplicates.
 
-## 5. Đăng ký listener với CachingConnectionFactory do Spring Boot tạo
+## 5. Registering Listeners on Spring Boot's Auto-Configured CachingConnectionFactory
 
-Trong Spring Boot, **nên giữ `CachingConnectionFactory` auto-configured** để không phải tự sao chép cấu hình host, port, credentials, TLS, publisher confirms và listener container. Chỉ khai báo `@Bean ConnectionListener` hoặc `@Bean ChannelListener` **không nên được mặc định hiểu là đã đăng ký** lên factory. Cách rõ ràng là gọi `addConnectionListener(...)` và `addChannelListener(...)` trên factory được sử dụng thật.
+In Spring Boot, **keep `CachingConnectionFactory` auto-configured** so you do not have to manually replicate host, port, credentials, TLS, publisher confirms, and listener container configuration. Merely declaring `@Bean ConnectionListener` or `@Bean ChannelListener` **should not be assumed to automatically register** them on the factory. The explicit approach is calling `addConnectionListener(...)` and `addChannelListener(...)` on the factory actually in use.
 
-Để bắt các sự kiện ngay từ lúc Spring tạo factory, ví dụ dưới sử dụng `BeanPostProcessor` trước khi bean được khởi tạo xong. Mẫu dành cho **Spring Boot trên Java 17+**, nơi `CachingConnectionFactory` là bean đang được dùng:
+To capture events from the moment Spring creates the factory, the example below uses a `BeanPostProcessor` before bean initialization completes. The sample targets **Spring Boot on Java 17+** where `CachingConnectionFactory` is the active bean:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -233,41 +233,41 @@ public class RabbitLifecycleLoggingConfiguration {
 }
 ```
 
-**Giải thích lựa chọn kỹ thuật:**
+**Technical design explanation:**
 
-1. `BeanPostProcessor` đăng ký callback **trước** khi Spring hoàn tất khởi tạo bean của factory, giảm nguy cơ bỏ lỡ sự kiện connection đầu tiên. Khai báo phương thức `@Bean static` giúp Spring đăng ký post-processor đủ sớm.
-2. Điều kiện `bean instanceof CachingConnectionFactory` giới hạn phạm vi vào loại factory mẫu; không tạo factory thứ hai và không thay đổi thông tin kết nối.
-3. Đăng ký qua `add...` giúp không xóa các listener đã được framework gắn, trong đó có listener phục vụ auto-declare của `RabbitAdmin`.
-4. Ở mức `INFO/WARN`, chỉ ghi sự kiện kết nối và lỗi. Log tạo channel ở `DEBUG` để tránh hàng nghìn log khi throughput cao.
-5. Các log chứa `beanName`, cờ shutdown và số channel; **không log password, URI có credentials, payload hay toàn bộ `exception.getMessage()`** nếu hệ thống chưa áp dụng chính sách lọc dữ liệu.
+1. `BeanPostProcessor` registers callbacks **before** Spring finishes initializing the factory bean, reducing the risk of missing the first connection event. Declaring the `@Bean` method `static` lets Spring register the post-processor early enough.
+2. Checking `bean instanceof CachingConnectionFactory` scopes registration to the sample factory type without creating a second factory or altering connection settings.
+3. Registering via `add...` avoids wiping out listeners already attached by the framework, including listeners supporting `RabbitAdmin` auto-declaration.
+4. At `INFO/WARN`, log only connection events and errors. Keep channel creation logs at `DEBUG` to avoid thousands of log lines under high throughput.
+5. Logs contain `beanName`, shutdown flags, and channel number; **never log passwords, URIs with credentials, payloads, or raw `exception.getMessage()`** unless data-filtering policies are enforced.
 
-Nếu dùng **Spring AMQP quá cũ, trước khi `ConnectionListener.onFailed` có mặt**, bỏ override `onFailed` hoặc nâng dependency theo phiên bản Spring Boot hỗ trợ. Nếu có nhiều factory (ví dụ publisher connection riêng, routing connection factory, nhiều vhost), mỗi factory có thể phát sự kiện riêng; cần ghi nhận factory nào thực sự được `RabbitTemplate` và listener container sử dụng. Mẫu trên phục vụ quan sát chứ không thay thế cấu hình connection recovery.
+If using a **very old Spring AMQP version before `ConnectionListener.onFailed` existed**, omit the `onFailed` override or upgrade dependencies alongside your Spring Boot version. If multiple factories exist (e.g., separate publisher connection, routing connection factory, multiple vhosts), each factory emits its own events; track which factory `RabbitTemplate` and listener containers actually use. This pattern is for observability, not a replacement for connection recovery configuration.
 
-### 5.1. Cách đăng ký trực tiếp khi tự cấu hình factory
+### 5.1. Direct Registration When Manually Configuring a Factory
 
-Nếu ứng dụng đã có một `CachingConnectionFactory` do dự án tự tạo, có thể đăng ký trước khi trả về bean:
+If the application already creates a `CachingConnectionFactory` itself, you can register listeners before returning the bean:
 
 ```java
-// Đặt bên trong factory @Bean hiện có, sau khi cấu hình credentials/TLS:
+// Place inside your existing factory @Bean, after configuring credentials/TLS:
 factory.addConnectionListener(connection -> {
-    // Chỉ ghi log hoặc tăng metric nhanh; không chặn luồng callback.
+    // Only log or increment a fast metric; do not block the callback thread.
 });
 factory.addChannelListener((channel, transactional) -> {
-    // Ghi nhận sự kiện tạo channel.
+    // Record channel creation event.
 });
 ```
 
-Đây là đoạn trích minh họa chỗ **đăng ký**, không phải một `@Bean` hoàn chỉnh; tránh tạo một factory mới chỉ để thêm listener khi Spring Boot đã cung cấp factory dùng chung.
+This snippet illustrates **where to register**, not a complete `@Bean`; avoid creating a second factory just to add listeners when Spring Boot already supplies the shared factory.
 
-## 6. Kết hợp sự kiện blocked/unblocked và consumer events
+## 6. Combining Blocked/Unblocked Events and Consumer Events
 
-Sự kiện **connection shutdown** không bao quát mọi vấn đề RabbitMQ. Khi broker thiếu RAM hoặc disk, nó có thể **chặn publisher** thay vì đóng connection. Spring AMQP có thể phát:
+**Connection shutdown** events do not cover every RabbitMQ issue. When the broker runs low on RAM or disk, it can **block publishers** instead of closing the connection. Spring AMQP can publish:
 
-- `ConnectionBlockedEvent`: broker chặn connection do resource alarm hoặc nguyên nhân liên quan.
-- `ConnectionUnblockedEvent`: broker bỏ trạng thái blocked.
-- `ListenerContainerConsumerFailedEvent`: listener container gặp lỗi consumer, có thông tin `reason`, `fatal` và throwable.
+- `ConnectionBlockedEvent`: broker blocked the connection due to a resource alarm or related cause.
+- `ConnectionUnblockedEvent`: broker cleared the blocked state.
+- `ListenerContainerConsumerFailedEvent`: listener container encountered a consumer failure, carrying `reason`, `fatal`, and throwable info.
 
-Ví dụ quan sát event Spring (không dùng callback cấp thấp):
+Example observing Spring events (without low-level callbacks):
 
 ```java
 import org.slf4j.Logger;
@@ -300,15 +300,15 @@ public class RabbitOperationalEvents {
 }
 ```
 
-Với broker resource alarm, nguyên nhân và trạng thái nên được xác minh bằng RabbitMQ Management UI/log broker. Một connection blocked có thể khiến publish dừng tiến triển trong khi các connection khác và consumer có trạng thái khác. Khi hệ thống cần cô lập publisher với consumer, đánh giá cấu hình **publisher connection riêng** do Spring AMQP hỗ trợ, cùng các hạn chế khi sử dụng transaction.
+For broker resource alarms, verify root cause and status in the RabbitMQ Management UI/broker logs. One blocked connection can stall publishing while other connections and consumers are in different states. When isolation between publishers and consumers is needed, evaluate Spring AMQP's **separate publisher connection** option along with transaction constraints.
 
-Đối với lỗi consumer, event từ listener container thường có giá trị hơn một callback channel đơn lẻ vì nó cho biết **container nào bị ảnh hưởng** và có thể đang thực hiện cơ chế recovery. Tên loại event và chi tiết có thể khác giữa dòng Spring AMQP; kiểm tra API tương ứng với Spring Boot của dự án.
+For consumer errors, events from the listener container are often more informative than a raw channel callback because they tell **which container is affected** and whether recovery is underway. Event class names and details can vary across Spring AMQP lines; verify APIs against your project's Spring Boot version.
 
-## 7. Thực hành tạo sự kiện và quan sát lifecycle
+## 7. Hands-on: Generating Events and Observing Lifecycles
 
-### 7.1. Chuẩn bị broker và một topology local
+### 7.1. Preparing a Broker and a Local Topology
 
-Ứng dụng Spring Boot cần dependency:
+The Spring Boot application needs the dependency:
 
 ```xml
 <dependency>
@@ -317,7 +317,7 @@ Với broker resource alarm, nguyên nhân và trạng thái nên được xác 
 </dependency>
 ```
 
-Ví dụ `application-local.yml` với broker thực hành có user/vhost được cấp quyền:
+Example `application-local.yml` for a lab broker with a provisioned user/vhost:
 
 ```yaml
 spring:
@@ -329,14 +329,14 @@ spring:
     virtual-host: orders_local
 logging:
   level:
-    # Bật DEBUG cho class đăng ký event khi cần xem channel được tạo.
-    # Đổi tên package đúng với dự án của bạn.
+    # Enable DEBUG on the event-logging class when you want to see created channels.
+    # Change the package name to match your project.
     com.example.rabbit.RabbitLifecycleLoggingConfiguration: DEBUG
 ```
 
-Tên user, password và vhost ở đây chỉ là **mẫu local**, không tự được tạo bởi Spring Boot. Hãy kiểm tra connection trước bằng RabbitMQ Management UI hoặc `/actuator/health` nếu đã có Actuator. Trên hệ thống thật, dùng secret manager và TLS khi cần.
+Username, password, and vhost here are **local sample values**, not created automatically by Spring Boot. Verify connectivity first via RabbitMQ Management UI or `/actuator/health` if Actuator is present. In real systems, use a secret manager and TLS where needed.
 
-Khai báo topology để `RabbitTemplate` và `@RabbitListener` có thứ để thử:
+Declare topology so `RabbitTemplate` and `@RabbitListener` have targets to exercise:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -371,11 +371,11 @@ public class LifecycleProbeTopology {
 }
 ```
 
-Chỉ đặt topology này trong môi trường test/local, hoặc đổi tên để không xung đột tài nguyên đã tồn tại trên production. Spring `RabbitAdmin` có thể tự khai báo các bean này khi kết nối được thiết lập và được cấu hình phù hợp.
+Keep this topology in test/local environments only, or rename it so it does not collide with existing production resources. Spring's `RabbitAdmin` can auto-declare these beans once a connection is established and properly configured.
 
-### 7.2. Tạo connection/channel thật
+### 7.2. Creating Real Connections/Channels
 
-Ví dụ `ApplicationRunner` cho profile `local`:
+Example `ApplicationRunner` for the `local` profile:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -404,7 +404,7 @@ public class LifecycleProbeRunner implements ApplicationRunner {
 }
 ```
 
-Để thử consumer, thêm listener độc lập:
+To test a consumer, add an independent listener:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -421,11 +421,11 @@ public class LifecycleProbeConsumer {
 }
 ```
 
-Kỳ vọng: nếu broker đã sẵn sàng, các callback `onCreate` cho connection/channel được ghi khi tài nguyên vật lý **thực sự** được tạo. `RabbitAdmin` hoặc listener container có thể mở connection trước khi runner chạy, nên không áp đặt thứ tự callback giống thứ tự code. Lần gọi `template.execute` tiếp theo có thể mượn **channel cũ từ cache**, do đó không nhất thiết có `ChannelListener.onCreate` mới.
+Expectation: when the broker is ready, `onCreate` callbacks for connections/channels fire when physical resources are **actually** created. `RabbitAdmin` or the listener container may open the connection before the runner executes, so do not force callback ordering to match code ordering. Subsequent `template.execute` calls may borrow **an existing cached channel**, so no new `ChannelListener.onCreate` necessarily fires.
 
-### 7.3. Gây lỗi channel có kiểm soát
+### 7.3. Triggering a Controlled Channel Error
 
-Trong **môi trường test**, thử passive-declare một queue chắc chắn chưa tồn tại:
+In a **test environment**, try passive-declaring a queue that definitely does not exist:
 
 ```java
 try {
@@ -438,132 +438,132 @@ try {
 }
 ```
 
-RabbitMQ thường trả `404 NOT_FOUND` và **đóng channel** vừa thực hiện phép khai báo. Khi đó `ChannelListener.onShutDown` có thể phát sự kiện; connection có thể vẫn mở và lần publish sau dùng một channel hợp lệ khác. Đừng chạy thí nghiệm trên queue nghiệp vụ production và đừng cho code test tự động chạy lúc startup ở production.
+RabbitMQ typically returns `404 NOT_FOUND` and **closes the channel** that performed the declaration. `ChannelListener.onShutDown` can fire; the connection may remain open and subsequent publishes use another valid channel. Never run this experiment against production business queues and never leave startup test code enabled in production.
 
-### 7.4. Gây lỗi connection có kiểm soát
+### 7.4. Triggering a Controlled Connection Error
 
-Trong máy/container test, dừng RabbitMQ tạm thời rồi quan sát log lifecycle:
+On a test machine/container, temporarily stop RabbitMQ and observe lifecycle logs:
 
 ```bash
 docker stop spring-amqp-local
 ```
 
-Nếu đang dùng container mang tên khác, điều chỉnh lệnh. Có thể nhận `ConnectionListener.onShutDown`, nhiều `ChannelListener.onShutDown`, và consumer failure events. Sau đó khởi động lại:
+If using a container with a different name, adjust the command. You may observe `ConnectionListener.onShutDown`, multiple `ChannelListener.onShutDown` events, and consumer failure events. Then restart it:
 
 ```bash
 docker start spring-amqp-local
 ```
 
-Quan sát ứng dụng tái lập connection/channel và consumer theo cơ chế recovery của Spring AMQP. Thời gian callback đến và số lần callback phụ thuộc heartbeat, timeout, container và tải. Không đo thời gian phục hồi bằng giả định “chắc chắn có callback trong 1 giây”.
+Observe the application re-establishing connections/channels and consumers via Spring AMQP's recovery mechanism. Callback arrival timing and counts depend on heartbeat, timeouts, container settings, and load. Do not measure recovery time assuming "a callback definitely arrives within 1 second".
 
-Trong demo, hãy so sánh:
+In the demo, compare:
 
-| Phép thử | Dấu hiệu đáng quan sát | Kết luận |
+| Test | Observable Signs | Conclusion |
 | --- | --- | --- |
-| Gửi message thành công | Connection/channel được tạo hoặc lấy từ cache | Có đường giao tiếp AMQP, chưa chứng minh publisher confirm |
-| Gửi nhiều lần | Không nhất thiết tạo thêm channel mỗi lần | Channel cache hoạt động |
-| Passive-declare queue không tồn tại | Channel shutdown, có thể lỗi 404 | Lỗi riêng channel, connection có thể vẫn sống |
-| Dừng broker | Connection shutdown và consumer lỗi/đang phục hồi | Lỗi phạm vi connection |
-| Khởi động lại broker | Có connection/channel mới, consumer phục hồi | Recovery ở mức kết nối, chưa chứng minh không mất message |
+| Successful send | Connection/channel created or taken from cache | AMQP link exists; does not yet prove publisher confirm |
+| Multiple sends | Not necessarily creating a new channel each time | Channel cache is working |
+| Passive-declare missing queue | Channel shutdown, likely 404 error | Channel-scoped error; connection can remain alive |
+| Stop broker | Connection shutdown and consumer errors/recovery | Connection-scoped outage |
+| Restart broker | New connection/channel created, consumer recovers | Connection-level recovery; does not yet prove zero message loss |
 
-## 8. Những giới hạn khi dùng lifecycle callback để khôi phục
+## 8. Limits of Using Lifecycle Callbacks for Recovery
 
-`ConnectionListener` và `ChannelListener` chủ yếu giúp **quan sát vòng đời tài nguyên**, không tự động giải quyết tính nhất quán của message. Spring AMQP có cơ chế khôi phục connection và listener container; thông thường không cần kích hoạt thêm **automatic topology recovery** của RabbitMQ Java client cùng lúc, vì các cơ chế có thể chồng chéo. `RabbitAdmin` có thể khai báo lại các bean exchange/queue/binding được quản lý khi connection mới xuất hiện.
+`ConnectionListener` and `ChannelListener` primarily help **observe resource lifecycles**—they do not automatically solve message consistency. Spring AMQP has built-in connection and listener container recovery; normally you should not also enable RabbitMQ Java client's **automatic topology recovery** simultaneously, as the two mechanisms can overlap. `RabbitAdmin` can re-declare managed exchange/queue/binding beans when a new connection appears.
 
-### 8.1. Không thực hiện tác vụ blocking trong callback
+### 8.1. Do Not Perform Blocking Work Inside Callbacks
 
-Callback có thể chạy trên luồng nhạy cảm của RabbitMQ Java client, cơ chế tạo connection hoặc callback xử lý sự kiện. Tránh gọi:
+Callbacks may execute on sensitive RabbitMQ Java client threads, connection creation paths, or event dispatch threads. Avoid calling:
 
-- `RabbitTemplate.convertAndSend(...)` từ `onShutDown` để “báo lỗi”, nhất là khi chính connection vừa bị mất.
-- Các RPC đồng bộ như tạo channel mới, gọi database/API chậm hoặc khóa toàn cục trong callback.
-- `channel.close()`, `connection.close()` hoặc `factory.resetConnection()` như phản ứng tự động trước mọi event.
+- `RabbitTemplate.convertAndSend(...)` from `onShutDown` to "report an error", especially when that very connection was just lost.
+- Synchronous RPCs such as opening new channels, slow database/API calls, or global locks inside callbacks.
+- `channel.close()`, `connection.close()`, or `factory.resetConnection()` as an automatic reflex to every event.
 
-Các hành động trên dễ gây blocking, deadlock, mất tài nguyên hoặc vòng lặp reconnect. Callback nên **ghi metric/log nhanh, không ném exception, không sửa trạng thái nghiệp vụ**. Nếu cần xử lý tiếp, chuyển sang cơ chế điều phối riêng có backoff và idempotency, đồng thời dùng sự kiện như tín hiệu chẩn đoán.
+Those actions easily cause blocking, deadlocks, resource exhaustion, or reconnect loops. Callbacks should **record a fast metric/log, never throw exceptions, and never mutate business state**. If follow-up action is required, hand off to a dedicated orchestrator with backoff and idempotency, treating the event as a diagnostic signal.
 
-### 8.2. Một connection được phục hồi không chứng minh message an toàn
+### 8.2. A Recovered Connection Does Not Prove Messages Are Safe
 
-Khi mất connection:
+When a connection drops:
 
-1. Delivery chưa được consumer ack có thể được broker giao lại sau khi connection cũ mất hiệu lực; ứng dụng phải xử lý **idempotent** theo `eventId` hoặc khóa nghiệp vụ.
-2. Publisher có thể không biết message trước đó đã được broker ghi nhận hay chưa. Để thiết kế retry an toàn, cần **publisher confirms**, xử lý trường hợp kết quả không chắc chắn và khả năng chống trùng ở đích.
-3. Message không route được cần cơ chế **publisher returns/mandatory** hoặc thiết kế alternate exchange phù hợp; connection callback không phản ánh vấn đề routing key/binding.
-4. Một consumer ném exception có thể được retry, reject/requeue hoặc dead-letter theo listener container; **channel shutdown không phải cơ chế retry/DLQ**.
-5. Transaction với RabbitMQ channel không tự bao phủ transaction database. Khi phải ghi DB và publish event nhất quán, cân nhắc **outbox**; không coi `transactional=true` trong `ChannelListener.onCreate` là cam kết exactly-once.
+1. Deliveries not yet acked by the consumer may be redelivered by the broker after the old connection expires; the application must process **idempotently** by `eventId` or business key.
+2. Publishers may not know whether a prior message was accepted by the broker. To design safe retries, use **publisher confirms**, handle uncertain outcomes, and deduplicate on the destination side.
+3. Unroutable messages require **publisher returns/mandatory** or an appropriate alternate exchange; connection callbacks do not reflect routing key/binding issues.
+4. A consumer throwing an exception may be retried, rejected/requeued, or dead-lettered by the listener container; **channel shutdown is not a retry/DLQ mechanism**.
+5. RabbitMQ channel transactions do not automatically wrap database transactions. When DB writes and event publishing must stay consistent, consider the **outbox** pattern; do not treat `transactional=true` in `ChannelListener.onCreate` as an exactly-once guarantee.
 
-### 8.3. Shutdown khi redeploy là bình thường
+### 8.3. Shutdown During Redeploys Is Normal
 
-Khi ứng dụng được stop theo kế hoạch, kết nối có thể đóng chủ động. `ShutdownSignalException.isInitiatedByApplication()` và ngữ cảnh deployment giúp phân biệt sự kiện mong đợi với sự cố. Không phát cảnh báo mức nghiêm trọng cho mọi callback `onClose`/`onShutDown` mà không xét nguồn đóng và tần suất.
+When an application stops cleanly on schedule, connections can close intentionally. `ShutdownSignalException.isInitiatedByApplication()` and deployment context help distinguish expected shutdowns from incidents. Do not fire critical alerts for every `onClose`/`onShutDown` callback without inspecting initiator and frequency.
 
-## 9. Quan sát và chẩn đoán production
+## 9. Production Observability and Diagnostics
 
-Nên kết hợp **application logs/metrics**, **RabbitMQ Management UI**, **Actuator/Micrometer** khi dự án có cấu hình, và broker logs:
+Combine **application logs/metrics**, **RabbitMQ Management UI**, **Actuator/Micrometer** when configured, and broker logs:
 
-| Tín hiệu | Giải thích thường gặp | Bước kiểm tra tiếp |
+| Signal | Common Explanation | Next Diagnostic Step |
 | --- | --- | --- |
-| `onFailed` liên tục, không có `onCreate` | Không mở được AMQP connection | DNS, host/port, TLS, username/password, vhost, firewall |
-| `onShutDown` connection kèm channel shutdown hàng loạt | Connection vật lý mất, các channel bị ảnh hưởng | Broker logs, heartbeat, TCP, resource alarms |
-| Channel shutdown 404 | Queue/exchange không tồn tại khi gọi | Sai vhost, topology chưa khai báo, tên resource không đúng |
-| Channel shutdown 406 | Queue/exchange khác khai báo hoặc ack sai | So sánh arguments/type/durable, kiểm tra delivery tag |
-| Số channel tăng nhanh, ít channel idle | Cache chưa phù hợp, concurrency cao hoặc giữ channel quá lâu | `CachingConnectionFactory.getCacheProperties()`, broker channel count, consumer concurrency |
-| Connection vẫn mở nhưng publisher đứng | Có thể broker đang blocked do RAM/disk | `ConnectionBlockedEvent`, broker alarms, phân tách publisher/consumer |
-| Nhiều consumer failure events | Container phục hồi lặp lại, queue thiếu hoặc lỗi cấu hình | Logs container, recovery backoff, active consumers, queue/vhost |
-| Publish thành công nhưng không có message | Routing/binding không khớp hoặc consumer đã lấy ngay | Exchange/bindings, publisher returns, queue metrics, consumer logs |
+| Repeated `onFailed`, no `onCreate` | Unable to open AMQP connection | Check DNS, host/port, TLS, username/password, vhost, firewall |
+| Connection `onShutDown` with mass channel shutdowns | Physical connection lost; channels torn down | Broker logs, heartbeat, TCP, resource alarms |
+| Channel shutdown 404 | Queue/exchange missing when accessed | Wrong vhost, undeclared topology, typo in resource name |
+| Channel shutdown 406 | Queue/exchange properties mismatch or invalid ack | Compare arguments/type/durable, verify delivery tags |
+| Channel count grows fast, few idle channels | Unsuitable cache, high concurrency, or channels held too long | `CachingConnectionFactory.getCacheProperties()`, broker channel count, consumer concurrency |
+| Connection open yet publishers stall | Broker may be blocked due to RAM/disk | `ConnectionBlockedEvent`, broker alarms, separating publisher/consumer connections |
+| Many consumer failure events | Container repeatedly recovering, missing queue, or config error | Container logs, recovery backoff, active consumers, queue/vhost |
+| Publish succeeds yet no messages arrive | Mismatched routing/binding or consumer grabbed immediately | Exchanges/bindings, publisher returns, queue metrics, consumer logs |
 
-Để so sánh channel cache và broker, có thể lấy snapshot (chỉ cho phần **quan sát**, tránh in secrets) từ factory:
+To compare the channel cache with the broker, take a snapshot (strictly for **observability**, never printing secrets) from the factory:
 
 ```java
-// Khi cần quan sát số liệu cache:
+// When cache statistics need to be observed:
 java.util.Properties cacheStats = cachingConnectionFactory.getCacheProperties();
-// Đọc các key như idleChannelsNotTx, idleChannelsTx, ... trong tài liệu
-// và gửi số đo đã chọn tới metrics; tránh dump mọi property vào log.
+// Read keys like idleChannelsNotTx, idleChannelsTx, ... per docs
+// and forward selected metrics; avoid dumping all properties into logs.
 ```
 
-Tên key và số liệu phụ thuộc cache mode và phiên bản Spring AMQP. **Channel được trả về cache không đồng nghĩa channel bị đóng vật lý**, vì thế đối chiếu với số active channel trong RabbitMQ UI trước khi đổi kích thước cache. Theo dõi thêm connection/channel churn rate, consumer count, queue depth, `ready`, `unacked`, publisher confirms/returns, retry và DLQ.
+Key names and numbers depend on cache mode and Spring AMQP version. **A channel returned to the cache does not mean a physically closed channel**, so cross-check active channel counts in the RabbitMQ UI before resizing caches. Also track connection/channel churn rates, consumer count, queue depth, `ready`, `unacked`, publisher confirms/returns, retries, and DLQs.
 
-### Ghi log đóng channel có chủ đích
+### Intentional Channel Close Logging
 
-Spring AMQP có cơ chế log các shutdown không giống nhau theo lý do. Trong những phiên bản hiện hành, các close bình thường (AMQP reply 200 OK) thường không được ghi, một số lỗi passive declaration/exclusive consumer được ghi mức DEBUG, còn những lỗi khác mức ERROR. Có thể tùy biến `ConditionalExceptionLogger` của factory khi cần; hãy cân nhắc tác động đến khả năng chẩn đoán nếu thay đổi cấp độ log trên toàn ứng dụng.
+Spring AMQP logs channel shutdowns differently by reason. In current versions, normal closes (AMQP reply 200 OK) are typically suppressed, certain passive-declaration/exclusive-consumer errors log at DEBUG, and other errors log at ERROR. You can customize the factory's `ConditionalExceptionLogger` when needed; weigh the diagnostic impact before changing log levels application-wide.
 
-## 10. Những sai lầm cần tránh
+## 10. Mistakes to Avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Mỗi lần gọi `RabbitTemplate` sẽ có một `ChannelListener.onCreate`.” | Channel có thể được cache và tái sử dụng; callback chỉ phản ánh tạo mới vật lý. |
-| “Đóng logical channel giống đóng connection.” | Trả channel về cache thường không hủy kết nối AMQP vật lý. |
-| “Channel bị 404 nghĩa là RabbitMQ broker chết.” | `404 NOT_FOUND` thường đóng channel của thao tác sai; connection khác có thể vẫn hoạt động. |
-| “`onShutDown` là tín hiệu cần resend ngay message.” | Kết quả publish có thể chưa chắc chắn; cần confirms, chống trùng và retry có giới hạn. |
-| “Có `onCreate` connection mới nghĩa là consumer đã xử lý xong backlog.” | Cần quan sát container, queue, ack và kết quả nghiệp vụ. |
-| “`transactional=true` tức là transaction DB đã commit.” | Đây là thông tin channel transaction, không phải transaction phân tán. |
-| “`ConnectionListener` thay cho health check.” | Callback là sự kiện; health/readiness và metrics phản ánh trạng thái hiện thời. |
-| “Callback shutdown phải xuất hiện đúng một lần cho mỗi sự cố.” | Thực tế có thể nhiều channel và listener, mất kết nối đột ngột hoặc callback bị chồng lấp. |
+| "Every `RabbitTemplate` call triggers a `ChannelListener.onCreate`." | Channels can be cached and reused; the callback only reflects physical creation. |
+| "Closing a logical channel is the same as closing a connection." | Returning a channel to the cache normally does not tear down the physical AMQP connection. |
+| "A 404 channel close means the RabbitMQ broker died." | `404 NOT_FOUND` typically closes only the failing operation's channel; other connections/channels keep working. |
+| "`onShutDown` is the signal to immediately resend messages." | Publish outcome may be indeterminate; confirms, deduplication, and bounded retries are required. |
+| "A new connection `onCreate` means consumers finished the backlog." | Inspect containers, queues, acks, and business outcomes. |
+| "`transactional=true` means the DB transaction committed." | That indicates an AMQP channel transaction, not a distributed transaction. |
+| "`ConnectionListener` replaces health checks." | Callbacks are events; health/readiness probes and metrics reflect current status. |
+| "A shutdown callback must fire exactly once per incident." | Multiple channels and listeners, abrupt disconnects, or overlapping callbacks occur in practice. |
 
-## 11. Checklist áp dụng và bài tập
+## 11. Application Checklist and Exercises
 
-Khi thực hành xong, kiểm tra:
+After practicing, verify:
 
-- [ ] Phân biệt được connection vật lý, channel logic, channel cache và listener container.
-- [ ] Biết chính xác chữ ký `ConnectionListener` và `ChannelListener` tương ứng với phiên bản Spring AMQP đang dùng.
-- [ ] Đăng ký listener bằng `addConnectionListener`/`addChannelListener` lên **factory ứng dụng sử dụng thật**, không tạo nhầm factory thứ hai.
-- [ ] Thấy sự kiện `onCreate` khi lần đầu thiết lập connection/channel trong môi trường local.
-- [ ] Hiểu vì sao mượn lại channel từ cache không nhất thiết sinh sự kiện `onCreate` mới.
-- [ ] Thử lỗi queue không tồn tại và quan sát channel shutdown mà không quy kết luôn lỗi connection.
-- [ ] Thử broker stop/start trên local và quan sát recovery, consumer events, trạng thái queue `ready`/`unacked`.
-- [ ] Có logging/metrics không tiết lộ credentials hoặc payload nhạy cảm và không chặn callback thread.
-- [ ] Biết rằng publisher confirms, ack, retry, DLQ, idempotency và transaction phải được kiểm chứng **độc lập**.
+- [ ] You can distinguish physical connections, logical channels, channel caches, and listener containers.
+- [ ] You know the exact `ConnectionListener` and `ChannelListener` signatures for your Spring AMQP version.
+- [ ] You register listeners with `addConnectionListener`/`addChannelListener` on the **factory the application actually uses**, without accidentally creating a second factory.
+- [ ] You observe `onCreate` events when connections/channels are first established locally.
+- [ ] You understand why borrowing a cached channel does not necessarily emit a new `onCreate` event.
+- [ ] You test a missing-queue error and observe channel shutdown without blaming the whole connection.
+- [ ] You test local broker stop/start and observe recovery, consumer events, and `ready`/`unacked` queue states.
+- [ ] Logging/metrics do not expose credentials or sensitive payloads and do not block callback threads.
+- [ ] You know publisher confirms, acks, retries, DLQs, idempotency, and transactions must be verified **independently**.
 
-**Bài tập A – Channel cache:** Dùng `RabbitTemplate.execute` nhiều lần với tải thấp. Ghi lại số lần `ChannelListener.onCreate` và thống kê cache. Giải thích vì sao hai con số không bằng số lần gửi message.
+**Exercise A – Channel cache:** Call `RabbitTemplate.execute` repeatedly under low load. Record `ChannelListener.onCreate` counts and cache statistics. Explain why neither number equals the message send count.
 
-**Bài tập B – Đóng channel:** Thử `queueDeclarePassive` với tên queue không tồn tại, xem `onShutDown` và reply code 404, sau đó publish lại message hợp lệ. Xác định thao tác nào cần một channel mới.
+**Exercise B – Channel shutdown:** Try `queueDeclarePassive` with a non-existent queue name, inspect `onShutDown` and reply code 404, then publish a valid message again. Identify which operations require a new channel.
 
-**Bài tập C – Mất broker:** Dừng broker test, quan sát `ConnectionListener`, consumer events, sau đó khởi động broker lại. Gửi message có `eventId` duy nhất, đánh giá khả năng giao lại và cách consumer ngăn xử lý trùng.
+**Exercise C – Broker outage:** Stop the test broker, observe `ConnectionListener` and consumer events, then restart the broker. Send a message with a unique `eventId`, evaluate redelivery behavior, and verify how the consumer prevents duplicate processing.
 
-**Bài tập D – Phân loại cảnh báo:** Tạo bảng quy tắc giám sát cho một lần deploy có shutdown chủ động, một lần lỗi TCP, một lần queue missing (404) và một lần broker blocked. Chỉ rõ event, metric và mức cảnh báo thích hợp.
+**Exercise D – Alert classification:** Create a monitoring rule table for a planned deploy shutdown, a TCP failure, a missing queue (404), and a blocked broker. Specify the event, metric, and appropriate alert severity.
 
-## 12. Nguồn tham khảo
+## 12. References
 
-- [Spring AMQP – Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): factory, cache, connection/channel listeners, blocked/unblocked events, log close và recovery.
+- [Spring AMQP – Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): factories, caches, connection/channel listeners, blocked/unblocked events, close logging, and recovery.
 - [Spring AMQP API – ConnectionListener](https://docs.spring.io/spring-amqp/docs/3.1.x/api/org/springframework/amqp/rabbit/connection/ConnectionListener.html): `onCreate`, `onClose`, `onShutDown`, `onFailed`.
 - [Spring AMQP API – ChannelListener](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/connection/ChannelListener.html): `onCreate(Channel, boolean)`, `onShutDown`.
-- [Spring AMQP – Consumer Events](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/consumer-events.html): sự kiện listener container, consumer failure/restart.
+- [Spring AMQP – Consumer Events](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/consumer-events.html): listener container events, consumer failure/restart.
 
-**Ghi nhớ:** `ConnectionListener` giúp theo dõi kết nối RabbitMQ được tạo, đóng hoặc thất bại; `ChannelListener` giúp theo dõi channel vật lý được tạo hoặc shutdown. Khi dùng `CachingConnectionFactory`, việc trả channel về cache không đồng nghĩa channel đã bị đóng. Hãy đăng ký callback lên đúng factory, kết hợp log/metrics với broker Management và kiểm thử recovery, đồng thời xử lý độ tin cậy của message bằng confirms, ack, retry, dead-letter, idempotency và transaction boundary riêng biệt.
+**Remember:** `ConnectionListener` tracks RabbitMQ connections being created, closed, or failing; `ChannelListener` tracks physical channels being created or shut down. With `CachingConnectionFactory`, returning a channel to the cache does not mean the channel was closed. Register callbacks on the right factory, combine logs/metrics with RabbitMQ Management and recovery testing, and handle message reliability separately via confirms, acks, retries, dead-lettering, idempotency, and explicit transaction boundaries.

@@ -1,25 +1,25 @@
-# @Embedded và làm phẳng đối tượng thành các cột
+# @Embedded and Flattening Objects into Columns
 
-Trong Java, một đối tượng nghiệp vụ thường chứa các **value object** nhỏ để mã nguồn dễ đọc. Ví dụ, hồ sơ khách hàng có hai địa chỉ: địa chỉ thanh toán và địa chỉ giao hàng. Thay vì đặt sáu trường `billingStreet`, `billingCity`, `billingPostalCode`, `shippingStreet`, `shippingCity`, `shippingPostalCode` trực tiếp vào một Java class, chúng ta muốn biểu diễn bằng hai thuộc tính cùng kiểu `PostalAddress`.
+In Java, a business entity often contains small **value objects** to keep source code readable. For example, a customer profile has two addresses: a billing address and a shipping address. Rather than placing six fields—`billingStreet`, `billingCity`, `billingPostalCode`, `shippingStreet`, `shippingCity`, `shippingPostalCode`—directly on one Java class, we want to represent them with two properties of the same `PostalAddress` type.
 
-Trong **Spring Data Cassandra**, annotation `@Embedded` giúp làm điều đó **mà không cần tạo cột dạng đối tượng trong Cassandra**: các thuộc tính của value object được **làm phẳng (flatten)** thành các cột riêng của **cùng một bảng**. Việc chuyển đổi được thực hiện bởi cơ chế ánh xạ của Spring Data Cassandra, trong đó có `MappingCassandraConverter`.
+In **Spring Data Cassandra**, the `@Embedded` annotation enables this **without creating an object-typed column in Cassandra**: the properties of the value object are **flattened** into individual columns on the **same table**. This conversion is handled by Spring Data Cassandra's mapping infrastructure, including `MappingCassandraConverter`.
 
-Bài này thuộc chương **Ánh xạ entity** của module **SPRING_DATA_CASSANDRA**. Ta sẽ học cú pháp và hành vi của `@Embedded`, cách dùng `prefix` để tránh xung đột tên cột, phân biệt `USE_NULL` và `USE_EMPTY`, viết entity/repository/`CassandraTemplate` phù hợp với schema CQL và nhận biết các giới hạn của việc làm phẳng khi thiết kế dữ liệu phân tán.
+This lesson belongs to the **Entity Mapping** chapter of the **SPRING_DATA_CASSANDRA** module. You will learn the syntax and behavior of `@Embedded`, how to use `prefix` to prevent column name collisions, the difference between `USE_NULL` and `USE_EMPTY`, how to write entities/repositories/`CassandraTemplate` matching the CQL schema, and the limits of flattening in distributed data modeling.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao `@Embedded` tổ chức code Java thành value object nhưng vẫn lưu thành **các cột thông thường** trong bảng Cassandra.
-2. Viết schema CQL khớp với entity có `@Embedded.Nullable(prefix = "...")` hoặc `@Embedded.Empty(...)`.
-3. Dự đoán kết quả ánh xạ khi **toàn bộ** hoặc chỉ **một phần** các cột embedded có giá trị `null`.
-4. Phân biệt `@Embedded` với `@UserDefinedType` (UDT) và `@PrimaryKeyClass`.
-5. Dùng `CassandraRepository` hoặc `CassandraTemplate` đọc một entity đã làm phẳng, sau đó kiểm chứng dữ liệu qua `cqlsh`.
-6. Tránh những sai lầm thường gặp: trùng tên cột, lồng nhiều embedded object, schema Java/CQL không khớp, truy vấn theo regular column không có đường truy cập phù hợp.
+1. Explain why `@Embedded` organizes Java code into value objects while still persisting as **regular columns** in a Cassandra table.
+2. Write a CQL schema matching an entity with `@Embedded.Nullable(prefix = "...")` or `@Embedded.Empty(...)`.
+3. Predict mapping outcomes when **all** or only **some** of the embedded columns are `null`.
+4. Distinguish `@Embedded` from `@UserDefinedType` (UDT) and `@PrimaryKeyClass`.
+5. Use `CassandraRepository` or `CassandraTemplate` to read a flattened entity, then verify the data in `cqlsh`.
+6. Avoid common mistakes: colliding column names, nesting multiple embedded objects, Java/CQL schema mismatches, and querying regular columns without an appropriate access path.
 
-## 2. @Embedded làm gì với dữ liệu?
+## 2. What Does @Embedded Do to Data?
 
-Giả sử một hồ sơ khách hàng có thuộc tính `billingAddress`:
+Suppose a customer profile has a `billingAddress` property:
 
 ```java
 public class PostalAddress {
@@ -34,19 +34,19 @@ public class CustomerProfile {
 }
 ```
 
-Ở tầng code, `PostalAddress` là một đối tượng có ý nghĩa nghiệp vụ. Nếu đánh dấu trường `billingAddress` bằng `@Embedded`, Spring Data Cassandra ánh xạ ba thuộc tính con thành ba cột của bảng cha, chẳng hạn:
+At the code layer, `PostalAddress` is a meaningful domain object. When `billingAddress` is annotated with `@Embedded`, Spring Data Cassandra maps its three child properties to three columns on the parent table, such as:
 
-| Đường dẫn thuộc tính Java | Cột CQL sau khi làm phẳng |
+| Java Property Path | Flattened CQL Column |
 |---|---|
 | `billingAddress.street` | `billing_street` |
 | `billingAddress.city` | `billing_city` |
 | `billingAddress.postalCode` | `billing_postal_code` |
 
-Để đạt đúng tên như trên, ví dụ sẽ dùng `prefix = "billing_"` trên trường embedded và `@Column("postal_code")` cho thuộc tính `postalCode`. Dấu gạch dưới và quy tắc đặt tên phụ thuộc annotation/naming strategy; không nên tự giả định mọi phiên bản tự chuyển camelCase sang snake_case giống nhau.
+To achieve these exact names, the example uses `prefix = "billing_"` on the embedded field and `@Column("postal_code")` on `postalCode`. Underscores and naming rules depend on annotations and the naming strategy; do not assume every version translates camelCase to snake_case identically.
 
 ```mermaid
 flowchart LR
-    A["CustomerProfile trong Java"] --> B["customerId: UUID"]
+    A["CustomerProfile in Java"] --> B["customerId: UUID"]
     A --> C["billingAddress: PostalAddress"]
     C --> D["street"]
     C --> E["city"]
@@ -57,47 +57,47 @@ flowchart LR
     F --> J["CQL: billing_postal_code"]
 ```
 
-**Điểm cốt lõi:** Cassandra không lưu một đối tượng `PostalAddress` có cấu trúc bên trong ở cột `billingAddress`. Nó lưu các cell tương ứng `billing_street`, `billing_city`, `billing_postal_code` như các cột CQL khác. Annotation chỉ hướng dẫn **mapping giữa mô hình Java và row Cassandra**.
+**Core point:** Cassandra does not store a structured `PostalAddress` object inside a `billingAddress` column. It stores cells for `billing_street`, `billing_city`, and `billing_postal_code` just like any other CQL columns. The annotation simply guides **mapping between the Java model and the Cassandra row**.
 
-### 2.1. @Embedded không tạo thêm bảng hay quan hệ
+### 2.1. @Embedded Creates No Extra Tables or Relationships
 
-Không xuất hiện bảng `postal_address` riêng. Không có foreign key hoặc thao tác join. Một lần đọc row `customer_profiles` có thể được ánh xạ thành `CustomerProfile` và hai `PostalAddress` mà không cần truy vấn bảng phụ.
+No separate `postal_address` table is created. There are no foreign keys or join operations. A single read of a `customer_profiles` row maps directly into `CustomerProfile` and two `PostalAddress` instances without querying secondary tables.
 
-Điều này hữu ích vì Cassandra thường được thiết kế **theo mẫu truy vấn**, tránh các quan hệ/join kiểu SQL quan hệ. Việc gom các trường liên quan trong value object nâng khả năng bảo trì code mà vẫn giữ cấu trúc bảng phẳng phù hợp đường đọc.
+This is useful because Cassandra tables are designed **around query patterns**, avoiding relational SQL joins. Grouping related fields into a value object improves code maintainability while keeping a flat table structure suited to the read path.
 
-### 2.2. @Embedded là annotation của Spring Data Cassandra
+### 2.2. @Embedded Is a Spring Data Cassandra Annotation
 
-Trong Spring Data Cassandra 3.x/4.x, annotation nằm ở package:
+In Spring Data Cassandra 3.x/4.x, the annotation lives in package:
 
 ```java
 import org.springframework.data.cassandra.core.mapping.Embedded;
 ```
 
-Không nhầm với `@Embedded` của **JPA/Jakarta Persistence** hoặc các module Spring Data khác. Cùng tên annotation không đồng nghĩa cùng cách lưu và cùng giới hạn.
+Do not confuse it with `@Embedded` from **JPA/Jakarta Persistence** or other Spring Data modules. Sharing an annotation name does not imply the same storage layout or constraints.
 
-Với Spring Data Cassandra, `onEmpty` là thành phần **bắt buộc** của annotation gốc `@Embedded`. Vì vậy, ví dụ:
+In Spring Data Cassandra, `onEmpty` is a **required** attribute on the base `@Embedded` annotation. Thus, for example:
 
 ```java
 @Embedded(onEmpty = Embedded.OnEmpty.USE_NULL, prefix = "billing_")
 private PostalAddress billingAddress;
 ```
 
-Tương đương về mục đích ánh xạ với dạng ngắn:
+is equivalent in mapping intent to the shorthand form:
 
 ```java
 @Embedded.Nullable(prefix = "billing_")
 private PostalAddress billingAddress;
 ```
 
-Hai shortcut thường dùng là `@Embedded.Nullable` và `@Embedded.Empty`. Phần `onEmpty` sẽ được giải thích riêng ở mục 5.
+The two common shortcuts are `@Embedded.Nullable` and `@Embedded.Empty`. The `onEmpty` attribute is explained in detail in Section 5.
 
-## 3. Một ví dụ hoàn chỉnh: hai địa chỉ trên cùng bảng
+## 3. Complete Example: Two Addresses on the Same Table
 
-Yêu cầu: hệ thống lưu một hồ sơ cho mỗi khách hàng, có tên hiển thị, địa chỉ thanh toán và địa chỉ giao hàng. Trong Java, hai địa chỉ cùng kiểu `PostalAddress`; trong Cassandra, chúng được lưu bằng **hai nhóm cột tách biệt**.
+Requirement: the system stores one profile per customer with a display name, billing address, and shipping address. In Java, both addresses share the `PostalAddress` type; in Cassandra, they are stored as **two separate column groups**.
 
-### 3.1. Định nghĩa bảng CQL
+### 3.1. CQL Table Definition
 
-Giả sử keyspace `shop` đã tồn tại và `CqlSession` của ứng dụng được cấu hình sử dụng keyspace này:
+Assume the `shop` keyspace already exists and the application's `CqlSession` is configured to use it:
 
 ```sql
 CREATE TABLE IF NOT EXISTS shop.customer_profiles (
@@ -114,9 +114,9 @@ CREATE TABLE IF NOT EXISTS shop.customer_profiles (
 );
 ```
 
-**Khóa chính** chỉ là `customer_id`. Các cột `billing_*` và `shipping_*` là **regular columns**. `@Embedded` không tự thêm chúng vào partition key và không tạo clustering columns.
+The **primary key** is solely `customer_id`. The `billing_*` and `shipping_*` columns are **regular columns**. `@Embedded` does not add them to the partition key and does not create clustering columns.
 
-Vì bảng này lưu một row cho mỗi `customer_id`, truy vấn mục tiêu là:
+Since this table stores one row per `customer_id`, the target query is:
 
 ```sql
 SELECT customer_id, display_name,
@@ -126,11 +126,11 @@ FROM shop.customer_profiles
 WHERE customer_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Truy vấn biết đủ partition key, nên Cassandra có thể xác định partition và replica đích. Annotation `@Embedded` **không can thiệp** vào việc định tuyến partition, consistency level hoặc paging.
+The query provides the full partition key, so Cassandra can locate the target partition and replicas. `@Embedded` **does not interfere** with partition routing, consistency levels, or paging.
 
-### 3.2. Class PostalAddress
+### 3.2. The PostalAddress Class
 
-Tạo file `PostalAddress.java`:
+Create `PostalAddress.java`:
 
 ```java
 import org.springframework.data.cassandra.core.mapping.Column;
@@ -181,15 +181,15 @@ public class PostalAddress {
 }
 ```
 
-Class này là **value object theo mô hình Java**, không cần `@Table` hoặc `@UserDefinedType`. Các thuộc tính đang dùng kiểu đơn giản (`String`) mà converter hỗ trợ ánh xạ sang kiểu CQL `text`.
+This class is a **Java domain value object** and needs neither `@Table` nor `@UserDefinedType`. Its properties use a simple type (`String`) that converters map to CQL `text`.
 
-Việc khai báo `@Column` giúp minh bạch tên phần cột. Chẳng hạn `postalCode` sẽ được hiểu là `postal_code` trước khi Spring Data thêm `prefix` của trường embedded.
+Declaring `@Column` makes each column suffix explicit. For instance, `postalCode` resolves to `postal_code` before Spring Data prepends the embedded field's `prefix`.
 
-Constructor rỗng và setter giúp trình bày dễ hiểu cách tạo đối tượng khi đọc. Spring Data cũng có cơ chế constructor mapping cho immutable value object; nếu dùng record/constructor bất biến, phải đảm bảo tham số constructor có thể được map và quy tắc `USE_EMPTY` có thể tạo instance khi giá trị con đều null.
+A no-arg constructor and setters make object instantiation during reads easy to follow. Spring Data also supports constructor mapping for immutable value objects; if using a record or immutable constructor, verify that constructor parameters map cleanly and that `USE_EMPTY` can instantiate the type when all child values are null.
 
-### 3.3. Class CustomerProfile
+### 3.3. The CustomerProfile Class
 
-Tạo file `CustomerProfile.java`:
+Create `CustomerProfile.java`:
 
 ```java
 import java.util.UUID;
@@ -263,36 +263,36 @@ public class CustomerProfile {
 }
 ```
 
-Phân tích:
+Breakdown:
 
-- `@Table("customer_profiles")` ánh xạ class vào bảng `customer_profiles` trong keyspace của session.
-- `@PrimaryKey("customer_id")` ánh xạ `UUID customerId` vào partition key.
-- `@Column("display_name")` ánh xạ thuộc tính thông thường.
-- `@Embedded.Nullable(prefix = "billing_")` làm phẳng `billingAddress` thành các cột `billing_street`, `billing_city` và `billing_postal_code`.
-- `@Embedded.Empty(prefix = "shipping_")` làm phẳng `shippingAddress` thành nhóm `shipping_*` và chọn cách **tạo đối tượng rỗng** khi mọi cột con đều null lúc đọc.
+- `@Table("customer_profiles")` maps the class to the `customer_profiles` table in the session's keyspace.
+- `@PrimaryKey("customer_id")` maps `UUID customerId` to the partition key.
+- `@Column("display_name")` maps a regular property.
+- `@Embedded.Nullable(prefix = "billing_")` flattens `billingAddress` into `billing_street`, `billing_city`, and `billing_postal_code`.
+- `@Embedded.Empty(prefix = "shipping_")` flattens `shippingAddress` into `shipping_*` and chooses to **create an empty object** when all child columns are null on read.
 
-Hai địa chỉ có cùng kiểu `PostalAddress` nhưng **không đè dữ liệu** lên nhau vì mỗi trường dùng tiền tố khác nhau.
+Both addresses share the `PostalAddress` type without **overwriting each other** because each field uses a different prefix.
 
-### 3.4. Đối chiếu từng trường với schema
+### 3.4. Mapping Each Field to the Schema
 
-| Thuộc tính trong Java | Annotation có liên quan | Cột Cassandra |
+| Java Property | Relevant Annotations | Cassandra Column |
 |---|---|---|
 | `customerId` | `@PrimaryKey("customer_id")` | `customer_id` |
 | `displayName` | `@Column("display_name")` | `display_name` |
 | `billingAddress.street` | `@Embedded.Nullable(prefix = "billing_")` + `@Column("street")` | `billing_street` |
-| `billingAddress.city` | Như trên + `@Column("city")` | `billing_city` |
-| `billingAddress.postalCode` | Như trên + `@Column("postal_code")` | `billing_postal_code` |
+| `billingAddress.city` | Same + `@Column("city")` | `billing_city` |
+| `billingAddress.postalCode` | Same + `@Column("postal_code")` | `billing_postal_code` |
 | `shippingAddress.street` | `@Embedded.Empty(prefix = "shipping_")` + `@Column("street")` | `shipping_street` |
-| `shippingAddress.city` | Như trên + `@Column("city")` | `shipping_city` |
-| `shippingAddress.postalCode` | Như trên + `@Column("postal_code")` | `shipping_postal_code` |
+| `shippingAddress.city` | Same + `@Column("city")` | `shipping_city` |
+| `shippingAddress.postalCode` | Same + `@Column("postal_code")` | `shipping_postal_code` |
 
-**Không có cột `billingAddress` hay `shippingAddress` trong schema.** Nếu ứng dụng cố ghi/đọc cột mang tên đối tượng thay vì những cột đã flatten, cần kiểm tra mapping hoặc converter đang thực sự dùng.
+**There is no `billingAddress` or `shippingAddress` column in the schema.** If an application tries to write or read columns named after the object fields instead of the flattened columns, check the actual mapping or converter in use.
 
-## 4. Nạp dữ liệu và kiểm chứng bằng cqlsh
+## 4. Seeding Data and Verifying with cqlsh
 
-### 4.1. Row có cả hai địa chỉ
+### 4.1. Row with Both Addresses
 
-Chạy trong `cqlsh` đã kết nối đến cluster có keyspace `shop`:
+Run in `cqlsh` connected to the cluster with keyspace `shop`:
 
 ```sql
 INSERT INTO shop.customer_profiles (
@@ -302,37 +302,37 @@ INSERT INTO shop.customer_profiles (
 )
 VALUES (
     11111111-1111-1111-1111-111111111111,
-    'Khach A',
-    'So 12 Pho A', 'Ha Noi', '100000',
-    'So 48 Duong B', 'Da Nang', '550000'
+    'Customer A',
+    '12 Street A', 'Hanoi', '100000',
+    '48 Road B', 'Da Nang', '550000'
 );
 ```
 
-Khi Java đọc row này, một `CustomerProfile` sẽ có:
+When Java reads this row, `CustomerProfile` will have:
 
-- `billingAddress` là `PostalAddress("So 12 Pho A", "Ha Noi", "100000")`.
-- `shippingAddress` là `PostalAddress("So 48 Duong B", "Da Nang", "550000")`.
+- `billingAddress` equal to `PostalAddress("12 Street A", "Hanoi", "100000")`.
+- `shippingAddress` equal to `PostalAddress("48 Road B", "Da Nang", "550000")`.
 
-Đây là dữ liệu giả phục vụ bài tập; không dùng thông tin khách hàng thật trong seed.
+This is synthetic exercise data; do not put real customer PII in seed scripts.
 
-### 4.2. Row không có cột địa chỉ
+### 4.2. Row Without Address Columns
 
 ```sql
 INSERT INTO shop.customer_profiles (customer_id, display_name)
 VALUES (
     22222222-2222-2222-2222-222222222222,
-    'Khach B'
+    'Customer B'
 );
 ```
 
-Không cung cấp các cột `billing_*` và `shipping_*` nên khi đọc row mới này, các cột địa chỉ không có giá trị và được xem là `null`.
+None of `billing_*` or `shipping_*` were supplied, so when reading this row, those address columns have no values and are seen as `null`.
 
-Với cách khai báo ở mục 3:
+With the declarations from Section 3:
 
-- `billingAddress` dùng `@Embedded.Nullable` ⇒ **`null`** khi **cả ba** cột `billing_*` đều null.
-- `shippingAddress` dùng `@Embedded.Empty` ⇒ **một đối tượng `PostalAddress` mới** với cả ba thuộc tính con null (giả sử có constructor phù hợp).
+- `billingAddress` uses `@Embedded.Nullable` ⇒ **`null`** because **all three** `billing_*` columns are null.
+- `shippingAddress` uses `@Embedded.Empty` ⇒ **a new `PostalAddress` instance** with all three child properties null (assuming a compatible constructor exists).
 
-### 4.3. Row có một phần dữ liệu embedded
+### 4.3. Row with Partial Embedded Data
 
 ```sql
 INSERT INTO shop.customer_profiles (
@@ -340,12 +340,12 @@ INSERT INTO shop.customer_profiles (
 )
 VALUES (
     33333333-3333-3333-3333-333333333333,
-    'Khach C',
+    'Customer C',
     'Hue'
 );
 ```
 
-Dù `billing_street` và `billing_postal_code` đều null, `billing_city` có giá trị. Vì vậy, `billingAddress` **không null** và có dạng:
+Even though `billing_street` and `billing_postal_code` are null, `billing_city` has a value. Therefore, `billingAddress` is **not null** and looks like:
 
 ```java
 PostalAddress billing = profile.getBillingAddress();
@@ -355,9 +355,9 @@ PostalAddress billing = profile.getBillingAddress();
 // billing.getPostalCode() == null
 ```
 
-Đây là điểm dễ hiểu nhầm nhất: `USE_NULL` **không có nghĩa** chỉ cần *một* trường con null thì cả object null. Nó chỉ cho `null` khi **tất cả** các trường con tương ứng đều null.
+This is the easiest point to misunderstand: `USE_NULL` **does not mean** a single null child field makes the whole object null. It yields `null` only when **all** corresponding child columns are null.
 
-### 4.4. Xác nhận các cột vật lý
+### 4.4. Confirming Physical Columns
 
 ```sql
 DESCRIBE TABLE shop.customer_profiles;
@@ -369,13 +369,13 @@ FROM shop.customer_profiles
 WHERE customer_id = 33333333-3333-3333-3333-333333333333;
 ```
 
-`DESCRIBE TABLE` giúp đối chiếu tên cột thật, còn `SELECT` cho thấy dữ liệu thô. Khi mapping Java trả đối tượng khác với kỳ vọng, luôn kiểm tra **dữ liệu CQL trước**, rồi mới điều tra converter và quy tắc `onEmpty`.
+`DESCRIBE TABLE` verifies actual column names, while `SELECT` shows raw stored values. Whenever Java mapping returns an unexpected object, inspect **the CQL data first**, then investigate converters and `onEmpty` rules.
 
-## 5. onEmpty: USE_NULL và USE_EMPTY khác nhau ở đâu?
+## 5. onEmpty: How Do USE_NULL and USE_EMPTY Differ?
 
-Annotation `@Embedded` có thuộc tính `onEmpty` xác định việc materialize value object khi **toàn bộ các cột con trả về null**.
+The `@Embedded` annotation has an `onEmpty` attribute that determines how the value object is materialized when **every child column returns null**.
 
-Hai lựa chọn:
+Two options:
 
 ```java
 @Embedded(onEmpty = Embedded.OnEmpty.USE_NULL, prefix = "billing_")
@@ -385,7 +385,7 @@ private PostalAddress billingAddress;
 private PostalAddress shippingAddress;
 ```
 
-Tương đương cách dùng shortcut:
+Equivalent shorthand syntax:
 
 ```java
 @Embedded.Nullable(prefix = "billing_")
@@ -395,43 +395,43 @@ private PostalAddress billingAddress;
 private PostalAddress shippingAddress;
 ```
 
-| Các cột con khi đọc | `USE_NULL` / `@Embedded.Nullable` | `USE_EMPTY` / `@Embedded.Empty` |
+| Child Columns on Read | `USE_NULL` / `@Embedded.Nullable` | `USE_EMPTY` / `@Embedded.Empty` |
 |---|---|---|
-| Tất cả null | Thuộc tính embedded là `null` | Cố tạo object có các thuộc tính con null |
-| Ít nhất một cột khác null | Tạo object, những cột null thành thuộc tính null | Tạo object, những cột null thành thuộc tính null |
-| Tất cả có giá trị | Tạo object đầy đủ | Tạo object đầy đủ |
+| All null | Embedded property is `null` | Attempts to instantiate object with null child properties |
+| At least one column non-null | Creates object; null columns map to null fields | Creates object; null columns map to null fields |
+| All populated | Creates complete object | Creates complete object |
 
-### 5.1. Khi nào chọn USE_NULL?
+### 5.1. When to Choose USE_NULL?
 
-Chọn `USE_NULL` khi thiếu toàn bộ dữ liệu con mang nghĩa **“đối tượng này chưa được cung cấp”**. Ví dụ khách hàng chưa có địa chỉ thanh toán.
+Choose `USE_NULL` when missing all child data means **"this object was not provided"**. For example, a customer has no billing address yet.
 
-Mã ứng dụng phải xử lý khả năng `getBillingAddress() == null`, thay vì gọi `getBillingAddress().getCity()` trực tiếp.
+Application code must handle `getBillingAddress() == null` rather than calling `getBillingAddress().getCity()` directly.
 
-### 5.2. Khi nào chọn USE_EMPTY?
+### 5.2. When to Choose USE_EMPTY?
 
-Chọn `USE_EMPTY` khi ứng dụng muốn nhận một instance để tránh nhiều nhánh xử lý `null` ở đối tượng cha, chẳng hạn giao diện cho phép khách nhập từng phần địa chỉ.
+Choose `USE_EMPTY` when the application wants an instance to avoid repeated `null` checks on the parent object—for instance, a form allowing partial address entry.
 
-Tuy nhiên, instance được tạo có thể chứa **toàn bộ thuộc tính null**. `USE_EMPTY` **không sinh giá trị mặc định cho `city`, `street` hay `postalCode`**, không tự bảo đảm dữ liệu hợp lệ và không tương đương một ràng buộc `NOT NULL` trong Cassandra.
+However, the created instance may still contain **all-null fields**. `USE_EMPTY` **does not generate default values for `city`, `street`, or `postalCode`**, does not validate data completeness, and is not equivalent to a `NOT NULL` constraint in Cassandra.
 
-Spring Data cần có thể **khởi tạo** class embedded bằng constructor mặc định hoặc constructor nhận các giá trị nullable được mapping. Nếu class có constructor không phù hợp hoặc logic constructor từ chối null, việc đọc có thể thất bại; cần kiểm tra quy tắc object creation của Spring Data.
+Spring Data must be able to **instantiate** the embedded class via a default constructor or a constructor accepting the mapped nullable values. If the class has an incompatible constructor or constructor validation rejects nulls, reads will fail; check Spring Data's object creation rules.
 
-### 5.3. onEmpty áp dụng khi đọc, không phải chiến lược viết
+### 5.3. onEmpty Applies on Read, Not as a Write Strategy
 
-`onEmpty` quyết định cách tạo thuộc tính Java từ **kết quả đọc**. Nó không có nghĩa:
+`onEmpty` governs how the Java property is materialized from **read results**. It does not mean:
 
-- Khi ghi `@Embedded.Empty`, Cassandra tự tạo các giá trị cột `""` thay cho null.
-- Khi ghi `@Embedded.Nullable`, một value object null sẽ luôn có cùng mutation semantics với thao tác bỏ qua các cột.
-- Ghi một embedded object sẽ tạo transaction riêng, bảng phụ hoặc JSON object.
+- Writing `@Embedded.Empty` makes Cassandra store `""` instead of nulls.
+- Writing `@Embedded.Nullable` with a null value object always has the exact same mutation semantics as omitting those columns.
+- Writing an embedded object creates a separate transaction, child table, or JSON object.
 
-Chi tiết sinh `INSERT`/`UPDATE` khi property null còn phụ thuộc API ghi, cách converter xử lý null và write options. Với hành vi xóa/ghi lại một phần dữ liệu, kiểm tra CQL thực tế và test các trường hợp null trong chính phiên bản Spring Data bạn dùng.
+Exact `INSERT`/`UPDATE` generation for null properties depends on the write API, converter null handling, and write options. To understand partial overwrites or deletions, inspect the generated CQL and test null cases on your exact Spring Data version.
 
-**Đặc biệt:** Nếu một query/projection chỉ lấy **một phần** cột embedded, các cột không được trả về có thể được converter xem là null khi dựng object. Điều này có thể làm khác biệt giữa `USE_NULL`/`USE_EMPTY`. Hãy truy vấn đủ các cột cần materialize hoặc thiết kế projection cụ thể, đừng suy đoán object đầy đủ từ một SELECT thiếu cột.
+**Important:** If a query or projection only selects **a subset** of embedded columns, unselected columns may be treated as null by the converter when constructing the object. That can alter `USE_NULL`/`USE_EMPTY` outcomes. Always select all columns needed to materialize the value object, or use an explicit projection/DTO instead of inferring a full object from a partial `SELECT`.
 
-## 6. prefix: dùng lại value object mà không xung đột cột
+## 6. prefix: Reusing Value Objects Without Column Collisions
 
-### 6.1. Vì sao cần prefix?
+### 6.1. Why Is prefix Needed?
 
-Nếu cả hai trường đều viết:
+If both fields are written as:
 
 ```java
 @Embedded.Nullable
@@ -441,9 +441,9 @@ private PostalAddress billingAddress;
 private PostalAddress shippingAddress;
 ```
 
-Cả hai đều cố ánh xạ `street`, `city` và `postal_code` vào cùng bộ cột. Spring Data Cassandra cảnh báo **các property có thể ghi đè/va chạm khi sinh cùng tên cột**. Kết quả mapping có thể sai hoặc không thể xác định duy nhất nguồn dữ liệu.
+both attempt to map `street`, `city`, and `postal_code` onto the same column set. Spring Data Cassandra warns when **properties overwrite or collide on identical column names**. Mapping results may be wrong or ambiguous.
 
-Với tiền tố khác nhau:
+With distinct prefixes:
 
 ```java
 @Embedded.Nullable(prefix = "billing_")
@@ -453,7 +453,7 @@ private PostalAddress billingAddress;
 private PostalAddress shippingAddress;
 ```
 
-Hai nhóm cột được tách rõ:
+the two column groups stay cleanly separated:
 
 ```text
 billing_street       shipping_street
@@ -461,11 +461,11 @@ billing_city         shipping_city
 billing_postal_code  shipping_postal_code
 ```
 
-**Tiền tố được thêm vào tên cột của từng thuộc tính con**, không thêm vào tên bảng, keyspace hay partition key.
+**The prefix is prepended to each child property's column name**, not to the table name, keyspace, or partition key.
 
-### 6.2. prefix kết hợp với @Column như thế nào?
+### 6.2. How Does prefix Combine with @Column?
 
-Với:
+Given:
 
 ```java
 public class PostalAddress {
@@ -477,21 +477,21 @@ public class PostalAddress {
 PostalAddress billingAddress;
 ```
 
-Tên cột cuối là `billing_postal_code`. Nếu schema thực tế có cột `billing_zip`, chỉ thêm `prefix = "billing_"` sẽ không đủ: cần đổi annotation ở trường con hoặc điều chỉnh schema theo chiến lược đặt tên đã chọn.
+the final column name is `billing_postal_code`. If the live schema uses `billing_zip`, adding `prefix = "billing_"` alone is not enough: update the child annotation or adjust the schema to match your naming convention.
 
-Đừng ghi sẵn `@Column("billing_postal_code")` bên trong class `PostalAddress` rồi cũng thêm `prefix = "billing_"`; lúc đó tên có thể thành `billing_billing_postal_code`.
+Do not hardcode `@Column("billing_postal_code")` inside `PostalAddress` and also add `prefix = "billing_"`; that would produce `billing_billing_postal_code`.
 
-**Quy ước tốt:** Value object mô tả tên cột **không tiền tố** (ví dụ `street`, `city`, `postal_code`); entity cha quyết định tiền tố cho mỗi ngữ cảnh sử dụng.
+**Good convention:** the value object defines **unprefixed** column names (such as `street`, `city`, `postal_code`); the parent entity supplies the context-specific prefix.
 
-### 6.3. Nếu chỉ có một value object?
+### 6.3. What If There Is Only One Value Object?
 
-Không bắt buộc phải dùng prefix nếu các thuộc tính embedded không trùng tên cột nào trong entity. Tuy nhiên, ngay cả khi chỉ có một nhóm địa chỉ, prefix như `billing_` giúp schema rõ nghĩa và hạn chế va chạm khi thêm nhóm cột sau này.
+A prefix is not strictly required if embedded property names do not collide with any column in the entity. Still, even with a single address group, a prefix like `billing_` makes the schema self-documenting and prevents collisions if another group is added later.
 
-Thay đổi prefix trên entity có nghĩa là **thay đổi tên cột mà mapping tìm và ghi**. Điều đó **không tự đổi tên các cột CQL hiện có**. Khi cần thay đổi, thực hiện migration schema và dữ liệu có kế hoạch.
+Changing `prefix` on an entity means **changing the column names the mapper reads and writes**. It **does not automatically rename existing CQL columns**. When changing names, perform a planned schema and data migration.
 
-## 7. Đọc bằng CassandraRepository và CassandraTemplate
+## 7. Reading with CassandraRepository and CassandraTemplate
 
-Sau khi schema và entity khớp nhau, repository có thể dùng primary key thông thường. Tạo interface:
+Once the schema and entity align, repositories use the regular primary key. Define the interface:
 
 ```java
 import java.util.UUID;
@@ -502,7 +502,7 @@ public interface CustomerProfileRepository
 }
 ```
 
-Một ví dụ service đọc và dùng embedded data:
+Example service reading and using embedded data:
 
 ```java
 import java.util.Optional;
@@ -526,9 +526,9 @@ public class CustomerProfileService {
 }
 ```
 
-Ở đây `Optional.map` xử lý trường hợp `billingAddress == null`. Nếu một thuộc tính con là null, kết quả `Optional` cũng rỗng. Với `@Embedded.Empty`, ta vẫn cần kiểm tra `getShippingAddress().getCity()` có thể null.
+Here `Optional.map` handles `billingAddress == null`. If a child property is null, the resulting `Optional` is also empty. With `@Embedded.Empty`, you still need to handle `getShippingAddress().getCity()` being null.
 
-Với `CassandraTemplate`, có thể đọc theo primary key:
+With `CassandraTemplate`, you can load by primary key:
 
 ```java
 import java.util.UUID;
@@ -550,11 +550,11 @@ public class CustomerProfileLookup {
 }
 ```
 
-`selectOneById` trả về một entity hoặc `null` khi không tìm thấy row. `CassandraTemplate` sử dụng mapping metadata để đọc các cột phẳng và tái tạo `PostalAddress`. Nó không đọc thêm bảng `address` và không cần join.
+`selectOneById` returns an entity or `null` when no row is found. `CassandraTemplate` uses mapping metadata to read the flattened columns and reconstruct `PostalAddress`. It does not read a separate `address` table or perform joins.
 
-### 7.1. Lưu entity với embedded object
+### 7.1. Saving an Entity with Embedded Objects
 
-Ví dụ code minh họa:
+Illustrative code:
 
 ```java
 UUID id = UUID.fromString(
@@ -563,54 +563,54 @@ UUID id = UUID.fromString(
 
 CustomerProfile profile = new CustomerProfile(
     id,
-    "Khach D",
-    new PostalAddress("So 20 Duong C", "Can Tho", "900000"),
-    new PostalAddress("So 8 Pho D", "Ha Noi", "100000")
+    "Customer D",
+    new PostalAddress("20 Road C", "Can Tho", "900000"),
+    new PostalAddress("8 Street D", "Hanoi", "100000")
 );
 
 repository.save(profile);
 ```
 
-Mapping sẽ chuyển các thuộc tính con thành những cột tương ứng trong `customer_profiles`. Muốn biết chính xác mutation CQL khi có null, TTL hoặc write options, kiểm tra câu lệnh thực tế hoặc integration test.
+The mapper writes each child property into its corresponding column in `customer_profiles`. To verify exact CQL mutations with nulls, TTL, or write options, inspect the generated statements or run an integration test.
 
-Đây là ứng dụng có **một** primary key `UUID`. Nếu mô hình khác dùng **composite partition key** hoặc clustering columns, hãy ánh xạ khóa bằng `@PrimaryKeyClass`/`@PrimaryKeyColumn` phù hợp; `@Embedded` trên value object thông thường không thay thế cấu trúc khóa chính.
+This example uses a **single** `UUID` primary key. If another model uses a **composite partition key** or clustering columns, map the key with `@PrimaryKeyClass`/`@PrimaryKeyColumn`; `@Embedded` on regular value objects does not replace primary key structures.
 
-### 7.2. Truy vấn theo thuộc tính embedded không tự động nhanh
+### 7.2. Querying by an Embedded Property Is Not Automatically Fast
 
-Vì `billing_city` là **regular column**, câu sau **không phải truy vấn hợp lệ thông thường** cho schema này nếu không có index/cấu trúc truy cập bổ sung:
+Because `billing_city` is a **regular column**, the following statement is **not a standard valid query** for this schema without an index or dedicated access structure:
 
 ```sql
 SELECT *
 FROM shop.customer_profiles
-WHERE billing_city = 'Ha Noi';
+WHERE billing_city = 'Hanoi';
 ```
 
-Bảng được thiết kế để đọc theo `customer_id`. Nếu nghiệp vụ thường xuyên tìm khách theo thành phố, cần cân nhắc **bảng đọc theo thành phố**, ví dụ `customers_by_billing_city` với partition/bucket phù hợp, hoặc index được đánh giá theo phiên bản Cassandra và workload.
+The table is designed for reads by `customer_id`. If the business frequently searches customers by city, consider a **city-keyed read table**, such as `customers_by_billing_city` with suitable partitioning/bucketing, or an index evaluated against your Cassandra version and workload.
 
-Một method repository có tên `findByBillingAddressCity` (nếu framework phân tích đường dẫn property) **không tự làm Cassandra có index**. Hợp lệ về mapping Java khác với hợp lệ và hiệu quả ở tầng CQL. Đừng dùng `ALLOW FILTERING` đại trà để bỏ qua thiết kế phân vùng.
+A repository method named `findByBillingAddressCity` (if parsed by property path derivation) **does not magically give Cassandra an index**. Being valid in Java mapping is different from being valid and efficient at the CQL layer. Never use `ALLOW FILTERING` broadly to bypass partitioning design.
 
-## 8. @Embedded khác @UserDefinedType và @PrimaryKeyClass thế nào?
+## 8. How Does @Embedded Differ from @UserDefinedType and @PrimaryKeyClass?
 
-Tên “đối tượng lồng nhau” dễ gây nhầm vì Cassandra và Spring Data có nhiều cách biểu diễn.
+The phrase "nested object" easily causes confusion because Cassandra and Spring Data offer several ways to represent structures.
 
-| Cách biểu diễn | Cấu trúc trong Cassandra | Khi nên dùng |
+| Representation | Structure in Cassandra | When to Use |
 |---|---|---|
-| **`@Embedded`** | Các thuộc tính con thành **nhiều cột regular** của bảng cha | Value object nhỏ, dùng lại cùng kiểu trong Java, cần cột phẳng |
-| **`@UserDefinedType` (UDT)** | Một **cột có kiểu UDT** chứa các field của UDT (thường `frozen` tùy cách sử dụng) | Muốn cấu trúc nhóm field được định nghĩa ở mức schema Cassandra |
-| **`@PrimaryKeyClass`** | Một class Java biểu diễn **nhiều cột trong primary key CQL** | Bảng có composite partition key và/hoặc clustering columns |
-| **`@Table` thông thường** | Một class đại diện một bảng/row | Entity gốc mà repository/template truy vấn |
+| **`@Embedded`** | Child properties become **multiple regular columns** on the parent table | Small value objects, reusing the same Java type, flat columns desired |
+| **`@UserDefinedType` (UDT)** | A **single UDT-typed column** containing the UDT's fields (often `frozen` depending on usage) | When you want a grouped field structure defined at the Cassandra schema level |
+| **`@PrimaryKeyClass`** | A Java class representing **multiple columns in the CQL primary key** | Tables with a composite partition key and/or clustering columns |
+| **Standard `@Table`** | One class representing one table/row | Root entity queried by repositories/templates |
 
-Ví dụ về mặt CQL:
+CQL comparison:
 
 ```sql
--- Dạng @Embedded: nhiều cột phẳng
+-- @Embedded style: multiple flattened columns
 CREATE TABLE shop.contact_flat (
     contact_id uuid PRIMARY KEY,
     home_city text,
     home_street text
 );
 
--- Dạng UDT: một cột kiểu address_udt
+-- UDT style: single column of type address_udt
 CREATE TYPE shop.address_udt (
     street text,
     city text
@@ -622,35 +622,35 @@ CREATE TABLE shop.contact_udt (
 );
 ```
 
-Ở ví dụ UDT, Spring Data Cassandra thường ánh xạ bằng class `@UserDefinedType` và annotation/thông tin kiểu phù hợp. Đó là một **lựa chọn thiết kế CQL khác**, không phải kết quả `@Embedded` tạo ra.
+In the UDT example, Spring Data Cassandra typically maps via a `@UserDefinedType` class and matching annotations/type metadata. That is a **different CQL design choice**, not what `@Embedded` produces.
 
-**Giới hạn được Spring Data Cassandra ghi rõ:** embedded entity chỉ nên chứa **các property thuộc kiểu đơn giản được hỗ trợ**; **không lồng một embedded entity vào một embedded entity khác**. Không kỳ vọng `@Embedded` có thể tự flatten cây đối tượng nhiều tầng tùy ý hoặc collection chứa object.
+**Limitation explicitly documented by Spring Data Cassandra:** embedded entities should contain only **supported simple property types**; **do not nest an embedded entity inside another embedded entity**. Do not expect `@Embedded` to automatically flatten arbitrary multi-level object trees or collections of objects.
 
-Nếu domain model cần cấu trúc nhiều cấp, collection hoặc value type phức tạp, phải xem xét UDT, mapping custom và thiết kế bảng theo kiểu truy vấn thực tế. Không giải quyết bằng việc chồng nhiều `@Embedded` mà không được framework hỗ trợ.
+If a domain model needs multi-level nesting, collections, or complex value types, evaluate UDTs, custom mapping, and query-driven table design. Do not work around it by stacking unsupported nested `@Embedded` annotations.
 
-## 9. Thiết kế schema và hiệu năng khi dùng @Embedded
+## 9. Schema Design and Performance When Using @Embedded
 
-`@Embedded` giúp mô hình Java sạch hơn nhưng **không thay đổi đặc tính phân tán của Cassandra**.
+`@Embedded` keeps the Java model clean, yet **does not change Cassandra's distributed behavior**.
 
-### 9.1. Các cột embedded vẫn là regular columns
+### 9.1. Embedded Columns Are Still Regular Columns
 
-Trong bảng `customer_profiles`, các cột `billing_*` và `shipping_*` không tham gia token, partition placement hay clustering. Chỉ `customer_id` xác định partition.
+In `customer_profiles`, `billing_*` and `shipping_*` do not participate in token calculation, partition placement, or clustering. Only `customer_id` determines the partition.
 
-Nếu cần giữ danh sách lịch sử địa chỉ, thêm nhiều trường `oldAddress1`, `oldAddress2` với `@Embedded` không phải cách mở rộng tốt cho số lượng không giới hạn. Cần xác định **kiểu truy vấn** rồi thiết kế bảng theo partition key và clustering columns, ví dụ lịch sử theo khách hàng và thời gian.
+If you need to store an unbounded history of addresses, adding `oldAddress1`, `oldAddress2`, etc. via `@Embedded` does not scale cleanly. Identify the **query pattern** and design a history table with appropriate partition and clustering columns, such as history by customer and timestamp.
 
-### 9.2. Trạng thái null là quyết định nghiệp vụ
+### 9.2. Null State Is a Business Decision
 
-Sự khác biệt giữa “khách chưa cung cấp địa chỉ” và “địa chỉ có object nhưng các trường chưa được nhập” có thể ảnh hưởng validation và API response:
+The distinction between "customer has not provided an address" and "an address object exists with blank fields" affects validation and API responses:
 
-- Với `USE_NULL`, thuộc tính vắng mặt được biểu diễn bằng `null`.
-- Với `USE_EMPTY`, thuộc tính có thể là một object với các field null.
-- Trên Cassandra, hai trường hợp có thể cùng xuất phát từ **các cột con đều null**; thông tin “đã tạo object rỗng” không tự lưu thành một dấu hiệu riêng.
+- With `USE_NULL`, absence is represented by `null`.
+- With `USE_EMPTY`, the property can be an object whose fields are null.
+- In Cassandra, both cases can originate from **all child columns being null**; the fact that an "empty object was created" is not persisted as a separate marker.
 
-Nếu nghiệp vụ phải phân biệt hai trạng thái **ở mức dữ liệu bền vững**, cần thêm một trạng thái tường minh, chẳng hạn `billing_address_provided boolean` hoặc quy tắc khác trong schema; không dựa riêng vào `USE_EMPTY`.
+If business logic must distinguish these two states **at the persistent storage level**, add an explicit flag such as `billing_address_provided boolean` or another schema rule; do not rely solely on `USE_EMPTY`.
 
-### 9.3. Đổi value object có thể đòi schema migration
+### 9.3. Changing a Value Object May Require a Schema Migration
 
-Khi thêm `countryCode` vào `PostalAddress` và ánh xạ `@Column("country_code")`, entity cha sẽ có thêm kỳ vọng về **hai** cột: `billing_country_code` và `shipping_country_code`. Cần cập nhật schema tương ứng, ví dụ khi có quyền và migration đã được duyệt:
+When adding `countryCode` to `PostalAddress` mapped with `@Column("country_code")`, the parent entity will expect **two** new columns: `billing_country_code` and `shipping_country_code`. Update the schema accordingly—for instance, once authorized and approved via migration:
 
 ```sql
 ALTER TABLE shop.customer_profiles
@@ -660,51 +660,51 @@ ALTER TABLE shop.customer_profiles
 ADD shipping_country_code text;
 ```
 
-Đây là ví dụ về **thay đổi schema** trên bảng có sẵn. Không chạy trên production chỉ vì Java class đã đổi; cần kiểm soát tương thích giữa các phiên bản ứng dụng và rollout.
+This is an example of **schema evolution** on an existing table. Never run it in production merely because a Java class changed; manage backward compatibility across application versions and rollouts.
 
-### 9.4. Paging, consistency và query patterns vẫn theo CQL
+### 9.4. Paging, Consistency, and Query Patterns Still Follow CQL
 
-`@Embedded` không ảnh hưởng:
+`@Embedded` does not affect:
 
-- **Consistency level** của `CqlSession`/statement.
-- **Paging state** của driver khi trả nhiều row.
-- Bloom filter, key cache, partition key hoặc kích thước partition.
-- Tối ưu CQL theo clustering columns, TTL, tombstone và compaction.
+- **Consistency level** of `CqlSession` or statements.
+- **Paging state** of the driver when returning multiple rows.
+- Bloom filters, key caches, partition keys, or partition size.
+- CQL optimization via clustering columns, TTL, tombstones, and compaction.
 
-Nếu một endpoint chậm do truy vấn nhiều partition hoặc quét rộng, thay `Address` bằng `@Embedded` chỉ là đổi mapping Java; phải tối ưu **schema và truy vấn Cassandra** ở lớp phù hợp.
+If an endpoint is slow because it queries too many partitions or performs wide scans, refactoring `Address` into `@Embedded` only changes Java mapping; you must optimize the **Cassandra schema and queries** at the appropriate layer.
 
-## 10. Các lỗi thường gặp và cách xử lý
+## 10. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Likely Cause | How to Fix |
 |---|---|---|
-| Địa chỉ luôn null dù nghĩ dữ liệu có | Tên cột CQL khác prefix + tên trường con, hoặc mọi cột tương ứng null | `DESCRIBE TABLE`, `SELECT` các cột phẳng; kiểm tra `@Column`/`prefix` |
-| Hai địa chỉ trả cùng giá trị hoặc bị ghi đè | Dùng cùng tên cột khi nhúng hai property | Đặt tiền tố khác nhau, kiểm tra xung đột tên |
-| `billingAddress` null sau khi đọc | Tất cả `billing_*` null và chọn `USE_NULL` | Dùng đúng semantics hoặc chọn `USE_EMPTY` nếu cần instance rỗng |
-| `shippingAddress` không null nhưng field null | Chọn `USE_EMPTY` | Validate từng field, không hiểu “object tồn tại” là “dữ liệu đầy đủ” |
-| Exception khi tạo embedded object | Không có constructor/constructor mapping phù hợp với nullable values | Bổ sung constructor phù hợp hoặc thay thiết kế immutable object |
-| `Unconfigured column` / lỗi ghi | Java mapping kỳ vọng cột chưa có trong Cassandra | Soát schema CQL, migration và naming strategy |
-| Query theo `billing_city` bị từ chối | Cột regular không có đường truy cập phù hợp | Dùng primary key hoặc thiết kế read model/index có chủ đích |
-| Đọc projection ra embedded object sai | SELECT thiếu các cột cần thiết để materialize value object | Chọn đủ cột hoặc tạo DTO/projection có logic null rõ ràng |
-| Lồng `@Embedded` không hoạt động | Spring Data Cassandra không hỗ trợ nested embedded entities | Flatten một cấp hoặc chọn UDT/custom mapping phù hợp |
-| Mong `@Embedded` tạo thêm bảng | Hiểu nhầm với quan hệ/JPA | Nhớ rằng embedded thành cột **của cùng bảng** |
+| Address is always null even when data should exist | CQL column names differ from prefix + child field name, or all columns are null | `DESCRIBE TABLE`, `SELECT` flattened columns; inspect `@Column`/`prefix` |
+| Two addresses return the same values or overwrite each other | Same column names used when embedding two properties | Set distinct prefixes and check for name collisions |
+| `billingAddress` is null after read | All `billing_*` columns are null and `USE_NULL` is selected | Expect null properly, or switch to `USE_EMPTY` if an empty instance is desired |
+| `shippingAddress` is non-null with null fields | `USE_EMPTY` is selected | Validate each field; do not equate "object exists" with "complete data" |
+| Exception instantiating embedded object | Missing compatible constructor/constructor mapping for nullable values | Add an appropriate constructor or revise immutable object design |
+| `Unconfigured column` / write error | Java mapping expects a column not present in Cassandra | Audit CQL schema, migrations, and naming strategy |
+| Query by `billing_city` is rejected | Regular column has no valid access path | Query by primary key or design a dedicated read model/index |
+| Projection maps into wrong embedded object | `SELECT` omits columns needed to materialize the value object | Select all required columns or use a DTO/projection with explicit null handling |
+| Nested `@Embedded` does not work | Spring Data Cassandra does not support nested embedded entities | Flatten one level or use UDT/custom mapping |
+| Expecting `@Embedded` to create a separate table | Confusion with relational/JPA associations | Remember embedded properties become columns **on the same table** |
 
-### 10.1. Quy trình điều tra theo thứ tự
+### 10.1. Step-by-Step Troubleshooting Order
 
-1. **Xác nhận schema CQL** bằng `DESCRIBE TABLE`, phân biệt primary key với regular columns.
-2. **Truy vấn theo primary key** để kiểm tra giá trị thật của từng cột embedded.
-3. **Đối chiếu ánh xạ**: `prefix` + `@Column` có tạo chính xác tên cột đó không?
-4. **Kiểm tra `onEmpty`**: tất cả cột con null hay chỉ một phần null?
-5. **Kiểm tra tạo object**: constructor, getter/setter và class value object có thể được Spring Data instantiate không?
-6. **Kiểm tra đường đọc thực tế**: repository/template sử dụng đúng entity, keyspace và `CqlSession` không?
-7. **Kiểm tra truy vấn/phân vùng** nếu vấn đề nằm ở latency hoặc CQL invalid.
+1. **Verify the CQL schema** via `DESCRIBE TABLE`, separating primary key columns from regular columns.
+2. **Query by primary key** to inspect the real values in every embedded column.
+3. **Check the mapping**: do `prefix` + `@Column` yield those exact column names?
+4. **Check `onEmpty`**: are all child columns null, or only some of them?
+5. **Check object instantiation**: can Spring Data instantiate the value object via its constructor or getters/setters?
+6. **Check the actual read path**: do the repository/template use the right entity, keyspace, and `CqlSession`?
+7. **Check queries/partitioning** if the issue is high latency or invalid CQL.
 
-Đừng thử sửa vấn đề mapping bằng cách thêm `ALLOW FILTERING`, đổi consistency level hoặc tăng số replica. Những thay đổi đó không sửa được tên cột và semantics `onEmpty`.
+Do not try to fix mapping bugs by adding `ALLOW FILTERING`, changing consistency levels, or raising replication factors. None of those fix column names or `onEmpty` semantics.
 
-## 11. Bài tập thực hành và tự kiểm tra
+## 11. Hands-On Exercises and Self-Check
 
-### Bài 1 — Dự đoán tên cột
+### Exercise 1 — Predict Column Names
 
-Cho class:
+Given:
 
 ```java
 public class Coordinates {
@@ -722,53 +722,53 @@ private Coordinates pickup;
 private Coordinates dropoff;
 ```
 
-**Câu hỏi:** Có những cột CQL nào được mong đợi?
+**Question:** Which CQL columns are expected?
 
-**Đáp án:** `pickup_latitude`, `pickup_longitude`, `dropoff_latitude`, `dropoff_longitude`. Chúng là cột của bảng chứa hai thuộc tính embedded, không phải bảng con.
+**Answer:** `pickup_latitude`, `pickup_longitude`, `dropoff_latitude`, and `dropoff_longitude`. They are columns on the parent table containing the two embedded properties, not a child table.
 
-### Bài 2 — Dự đoán null
+### Exercise 2 — Predict Null Behavior
 
-Một row có `billing_street = null`, `billing_city = 'Hue'` và `billing_postal_code = null`. Entity dùng `@Embedded.Nullable(prefix = "billing_")`.
+A row has `billing_street = null`, `billing_city = 'Hue'`, and `billing_postal_code = null`. The entity uses `@Embedded.Nullable(prefix = "billing_")`.
 
-**Đáp án:** `billingAddress` **không null**, vì ít nhất một cột con có giá trị. Hai field còn lại null.
+**Answer:** `billingAddress` is **not null**, because at least one child column has a value. The other two fields are null.
 
-### Bài 3 — Sự khác nhau của USE_EMPTY
+### Exercise 3 — Difference with USE_EMPTY
 
-Một row không có bất kỳ cột `shipping_*` nào. Entity dùng `@Embedded.Empty(prefix = "shipping_")`.
+A row has none of the `shipping_*` columns populated. The entity uses `@Embedded.Empty(prefix = "shipping_")`.
 
-**Đáp án:** Khi đọc, mapper cố tạo một `PostalAddress` có `street`, `city`, `postalCode` đều null; điều kiện là class có thể được instantiate tương thích.
+**Answer:** On read, the mapper attempts to create a `PostalAddress` with `street`, `city`, and `postalCode` all set to null, provided the class can be instantiated compatibly.
 
-### Bài 4 — Refactor domain mà không đổi schema
+### Exercise 4 — Refactoring the Domain Without Changing Schema
 
-Ban đầu entity có `billingStreet`, `billingCity`, `billingPostalCode` với ba `@Column` trỏ đến các cột CQL tương ứng. Hãy thay bằng `PostalAddress billingAddress` dùng `@Embedded.Nullable(prefix = "billing_")`, giữ class con với `@Column("street")`, `@Column("city")` và `@Column("postal_code")`.
+Initially, an entity has `billingStreet`, `billingCity`, and `billingPostalCode` with three `@Column` annotations pointing to their CQL columns. Replace them with `PostalAddress billingAddress` using `@Embedded.Nullable(prefix = "billing_")`, keeping `@Column("street")`, `@Column("city")`, and `@Column("postal_code")` on the child class.
 
-**Yêu cầu:** Sau khi refactor, chạy cùng `SELECT` theo `customer_id` và kiểm tra giá trị đọc. Nếu tên các cột không đổi, mục tiêu là **đổi cấu trúc Java**, giữ nguyên dữ liệu vật lý.
+**Task:** After refactoring, run the same `SELECT` by `customer_id` and inspect the loaded values. Since column names did not change, the goal is **refactoring Java structure** while keeping physical data intact.
 
-### Bài 5 — Xử lý collision
+### Exercise 5 — Resolving a Collision
 
-Entity chứa hai địa chỉ cùng dùng `@Embedded.Nullable` không có `prefix`. Hãy chỉ ra tên cột va chạm và sửa bằng hai prefix `home_`, `office_`. Viết CQL `CREATE TABLE` cho schema mới.
+An entity has two addresses both using `@Embedded.Nullable` with no `prefix`. Identify the colliding column names and fix them using `home_` and `office_` prefixes. Write the CQL `CREATE TABLE` statement for the new schema.
 
-### Bài 6 — Chọn mô hình lưu
+### Exercise 6 — Choosing a Storage Model
 
-Một ứng dụng muốn lưu **lịch sử không giới hạn** các địa chỉ đã dùng, tra theo khách hàng và thời điểm cập nhật. Vì sao nhúng nhiều `@Embedded` vào một row không phù hợp?
+An application needs to store an **unbounded history** of past addresses, queried by customer and update timestamp. Why is embedding multiple `@Embedded` fields into a single row unsuitable?
 
-**Gợi ý:** Số lượng địa chỉ và cách lọc theo thời gian thay đổi; cần thiết kế bảng lịch sử với partition/clustering phù hợp, hoặc mô hình khác dựa trên access patterns.
+**Hint:** The number of addresses grows and queries filter by time; design a history table with appropriate partition/clustering keys or another access-pattern-driven model.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **`@Embedded` tạo ra một cột kiểu object/JSON trong Cassandra?** Không. Nó flatten properties thành các cột CQL của entity cha.
-2. **`@Embedded` có thể dùng nhiều lần với cùng một kiểu `PostalAddress`?** Có, dùng `prefix` phù hợp để tránh xung đột tên.
-3. **`USE_NULL` biến object thành null khi chỉ `street` null nhưng `city` có giá trị?** Không. Chỉ khi tất cả các cột con đều null.
-4. **`USE_EMPTY` có nghĩa mọi field của object đều có giá trị mặc định khác null?** Không. Nó chỉ cố tạo instance, field vẫn có thể null.
-5. **Một method repository tìm theo `shipping_city` có tự động tối ưu partition routing?** Không. Hiệu quả đọc vẫn theo primary key/index và CQL.
-6. **`@Embedded` có thay thế `@PrimaryKeyClass` không?** Không. `@PrimaryKeyClass` dùng cho khóa kết hợp; `@Embedded` tổ chức value object thành regular columns.
+1. **Does `@Embedded` create an object/JSON column in Cassandra?** No. It flattens properties into CQL columns on the parent entity's table.
+2. **Can `@Embedded` be used multiple times with the same `PostalAddress` type?** Yes, using appropriate `prefix` values to avoid name collisions.
+3. **Does `USE_NULL` turn the object into null when only `street` is null and `city` has a value?** No. Only when all child columns are null.
+4. **Does `USE_EMPTY` mean every field of the object receives a non-null default value?** No. It only attempts to create an instance; fields can still be null.
+5. **Does a repository method querying by `shipping_city` automatically optimize partition routing?** No. Read efficiency still depends on primary keys/indexes and CQL.
+6. **Does `@Embedded` replace `@PrimaryKeyClass`?** No. `@PrimaryKeyClass` models composite keys; `@Embedded` groups regular columns into a value object.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data for Apache Cassandra — Object Mapping, Embedded Entity Support](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): cách làm phẳng value object, giới hạn nested embedded, `prefix`, `USE_NULL` và `USE_EMPTY`.
-- [Spring Data for Apache Cassandra 4.5 — @Embedded API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/mapping/Embedded.html): thuộc tính bắt buộc `onEmpty` và tùy chọn `prefix`.
-- [Spring Data for Apache Cassandra 4.5 — @Embedded.Nullable API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/mapping/Embedded.Nullable.html): shortcut `USE_NULL` và alias của `prefix`.
-- [Spring Data for Apache Cassandra 4.5 — @Embedded.Empty API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/mapping/Embedded.Empty.html): shortcut `USE_EMPTY` và cách cấu hình prefix.
-- [Spring Data for Apache Cassandra — Template Operations](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): các phép đọc/ghi qua `CassandraTemplate`.
-- [Apache Cassandra — CQL Data Definition](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/ddl.html): schema bảng, primary key và UDT.
-- [Apache Cassandra — CQL Data Manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): cách dùng `INSERT` và `SELECT`.
+- [Spring Data for Apache Cassandra — Object Mapping, Embedded Entity Support](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): flattening value objects, nested embedded limits, `prefix`, `USE_NULL`, and `USE_EMPTY`.
+- [Spring Data for Apache Cassandra 4.5 — @Embedded API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/mapping/Embedded.html): required `onEmpty` attribute and optional `prefix`.
+- [Spring Data for Apache Cassandra 4.5 — @Embedded.Nullable API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/mapping/Embedded.Nullable.html): `USE_NULL` shortcut and `prefix` alias.
+- [Spring Data for Apache Cassandra 4.5 — @Embedded.Empty API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/mapping/Embedded.Empty.html): `USE_EMPTY` shortcut and prefix configuration.
+- [Spring Data for Apache Cassandra — Template Operations](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): read/write operations via `CassandraTemplate`.
+- [Apache Cassandra — CQL Data Definition](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/ddl.html): table schemas, primary keys, and UDTs.
+- [Apache Cassandra — CQL Data Manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): using `INSERT` and `SELECT`.

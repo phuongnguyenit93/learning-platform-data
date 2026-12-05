@@ -1,29 +1,29 @@
-# Sử dụng @McpComplete cho tham số prompt và resource template
+# Using @McpComplete for Prompt Arguments and Resource Templates
 
-> **Chương:** Cung cấp MCP Prompts và gợi ý tham số  
+> **Chapter:** Providing MCP Prompts and Argument Suggestions  
 > **Module:** SPRING_AI_MCP  
-> **Bối cảnh:** Spring AI triển khai Model Context Protocol (MCP) để ứng dụng AI truy cập công cụ, tài nguyên và prompt theo hợp đồng thống nhất. Khi xây dựng MCP Server, annotation `@McpComplete` giúp đề xuất giá trị cho **tham số prompt** và **biến trong resource URI template**, để người sử dụng MCP Client nhập nhanh và chính xác hơn trước khi ứng dụng gửi dữ liệu tới `ChatClient` hoặc đọc resource.
+> **Context:** Spring AI implements the Model Context Protocol (MCP) so AI applications can access tools, resources, and prompts under a unified contract. When building an MCP Server, the `@McpComplete` annotation suggests values for **prompt arguments** and **variables inside resource URI templates**, helping MCP Client users enter inputs faster and more accurately before the application forwards data to `ChatClient` or reads resources.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích MCP completion là **gợi ý giá trị tham số**, không phải sinh câu trả lời bằng mô hình ngôn ngữ.
-2. Đọc và xây dựng thông điệp `completion/complete` cho tham số của prompt hoặc URI template.
-3. Dùng `@McpComplete(prompt = "...")` để gợi ý một hay nhiều tham số đã khai báo bởi `@McpPrompt`.
-4. Dùng `@McpComplete(uri = "...")` để gợi ý giá trị biến trong `@McpResource` URI template.
-5. Phân biệt `List<String>`, `CompleteRequest.CompleteArgument` và `CompleteResult`, đồng thời kiểm tra compatibility API theo phiên bản Spring AI/MCP SDK.
-6. Xử lý danh sách gợi ý có giới hạn, lọc theo quyền, trường hợp không có kết quả, thay đổi dữ liệu và client không hỗ trợ completion.
-7. Kiểm thử từ discovery/capability đến `completion/complete`, `prompts/get`, `resources/read` và tích hợp vào trải nghiệm ứng dụng.
+1. Explain that MCP completion provides **argument value suggestions**, not language-model answer generation.
+2. Read and construct `completion/complete` messages for prompt arguments or URI template variables.
+3. Use `@McpComplete(prompt = "...")` to suggest one or more arguments declared by `@McpPrompt`.
+4. Use `@McpComplete(uri = "...")` to suggest variable values inside an `@McpResource` URI template.
+5. Distinguish `List<String>`, `CompleteRequest.CompleteArgument`, and `CompleteResult`, and check API compatibility against your Spring AI / MCP SDK version.
+6. Handle bounded suggestion lists, permission filtering, empty results, changing data, and clients that do not support completion.
+7. Test end-to-end from discovery/capabilities to `completion/complete`, `prompts/get`, `resources/read`, and application UX integration.
 
-## 1. Vì sao cần completion cho prompt và resource?
+## 1. Why Do We Need Completion for Prompts and Resources?
 
-Giả sử ứng dụng hỗ trợ nhân viên chọn một tài liệu để phân tích. MCP Server công bố prompt `review-document` với hai tham số:
+Suppose an application helps staff pick a document to review. The MCP Server advertises a `review-document` prompt with two arguments:
 
-- `docId`: mã tài liệu, ví dụ `guide-mcp`.
-- `language`: ngôn ngữ kết quả, ví dụ `vi` hoặc `en`.
+- `docId`: document identifier, e.g., `guide-mcp`.
+- `language`: output language, e.g., `vi` or `en`.
 
-Nếu giao diện bắt người dùng nhớ toàn bộ mã tài liệu, họ dễ nhập nhầm `guied-mcp` hoặc truyền một mã không tồn tại. Khi người dùng mới gõ `gui`, server có thể đề xuất:
+If the UI forces users to memorize every document ID, they can easily mistype `guied-mcp` or submit a non-existent ID. When a user starts typing `gui`, the server can suggest:
 
 ~~~text
 guide-mcp
@@ -31,52 +31,52 @@ guide-spring-ai
 guide-security
 ~~~
 
-Tương tự, MCP Server công bố resource template:
+Similarly, the MCP Server advertises a resource template:
 
 ~~~text
 kb://documents/{docId}
 ~~~
 
-Khi người dùng hoặc ứng dụng đang điền giá trị cho `{docId}`, completion có thể gợi ý những mã tài liệu tương ứng.
+As the user or application fills in `{docId}`, completion can suggest matching document IDs.
 
-**Completion không thực hiện prompt và không đọc resource.** Đây chỉ là hoạt động đề xuất các giá trị khả dụng. Sau khi người dùng/chương trình chọn một giá trị:
+**Completion neither executes the prompt nor reads the resource.** It only suggests candidate values. After the user or program picks a value:
 
-- Với prompt, client còn phải gọi `prompts/get` để lấy các message được server tạo ra.
-- Với resource, client còn phải điền URI hoàn chỉnh và gọi `resources/read` để lấy nội dung.
-- Nếu ứng dụng muốn mô hình trả lời, nó vẫn phải chuyển dữ liệu hoặc prompt tới `ChatClient` theo luồng riêng.
+- For a prompt, the client still must call `prompts/get` to retrieve the messages generated by the server.
+- For a resource, the client still must expand the full URI and call `resources/read` to retrieve the content.
+- If the application wants a model reply, it still must pass the data or prompt into `ChatClient` through a separate flow.
 
-| Chức năng MCP | Mục đích | Dữ liệu điển hình |
+| MCP feature | Purpose | Typical payload |
 | --- | --- | --- |
-| `prompts/list` | Khám phá những prompt được server công bố | Tên, mô tả, tham số |
-| `completion/complete` với prompt | Gợi ý giá trị của một tham số prompt | Các chuỗi gợi ý |
-| `prompts/get` | Sinh message cho prompt với tham số đã chọn | Danh sách prompt messages |
-| `resources/templates/list` | Khám phá mẫu URI resource | `kb://documents/{docId}` |
-| `completion/complete` với resource | Gợi ý giá trị cho biến URI template | Các chuỗi `docId` |
-| `resources/read` | Đọc resource từ URI hoàn chỉnh | Nội dung văn bản hoặc binary |
+| `prompts/list` | Discover prompts advertised by the server | Names, descriptions, arguments |
+| `completion/complete` with prompt | Suggest values for a prompt argument | Suggestion strings |
+| `prompts/get` | Generate prompt messages for selected arguments | List of prompt messages |
+| `resources/templates/list` | Discover resource URI templates | `kb://documents/{docId}` |
+| `completion/complete` with resource | Suggest values for a URI template variable | `docId` strings |
+| `resources/read` | Read a resource from a concrete URI | Text or binary content |
 
-Completion cải thiện UX và khả năng khám phá, nhưng **không thay thế kiểm tra input**. Client vẫn có thể gửi giá trị ngoài danh sách và server vẫn phải xác minh quyền/trạng thái dữ liệu khi xử lý yêu cầu thật.
+Completion improves UX and discoverability, yet **does not replace input validation**. A client can still submit a value outside the suggestion list, and the server must still verify permissions and data state when handling the actual request.
 
-## 2. Cơ chế giao thức: `completion/complete`
+## 2. Protocol Mechanism: `completion/complete`
 
-Trong các phiên bản MCP sử dụng hình dạng request legacy phổ biến, client gửi JSON-RPC method `completion/complete`, bên trong có `ref` xác định prompt hoặc resource template, `argument` xác định tham số đang nhập, và `context` tùy chọn chứa các tham số đã được điền trước đó.
+In MCP versions using the standard legacy request shape, the client sends the JSON-RPC method `completion/complete`, containing `ref` to identify the prompt or resource template, `argument` to identify the field being typed, and an optional `context` holding previously filled arguments.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng / giao diện
+    participant U as User / UI
     participant C as MCP Client
     participant S as Spring AI MCP Server
-    U->>C: Gõ "gui" vào docId
+    U->>C: Type "gui" into docId
     C->>S: completion/complete(ref, argument)
     S-->>C: completion.values = [guide-mcp, ...]
-    C-->>U: Hiển thị gợi ý
-    U->>C: Chọn "guide-mcp"
-    C->>S: prompts/get hoặc resources/read
+    C-->>U: Display suggestions
+    U->>C: Select "guide-mcp"
+    C->>S: prompts/get or resources/read
     S-->>C: Prompt messages / Resource contents
 ~~~
 
-### 2.1. Request gợi ý tham số prompt
+### 2.1. Request for Prompt Argument Suggestions
 
-Ví dụ client muốn điền `docId` của prompt `review-document`:
+Example where the client fills `docId` for the `review-document` prompt:
 
 ~~~json
 {
@@ -96,14 +96,14 @@ Ví dụ client muốn điền `docId` của prompt `review-document`:
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `ref.type: "ref/prompt"` chọn loại tham chiếu **prompt**.
-- `ref.name` phải trùng tên prompt đã công bố.
-- `argument.name` phải là tên tham số mà prompt thực sự chấp nhận.
-- `argument.value` là **giá trị đang nhập dở**, không nhất thiết là từ khóa cuối cùng.
+- `ref.type: "ref/prompt"` selects the **prompt** reference type.
+- `ref.name` must match the advertised prompt name.
+- `argument.name` must match an argument name actually accepted by that prompt.
+- `argument.value` is the **partially typed input**, not necessarily the final keyword.
 
-Response minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -123,11 +123,11 @@ Response minh họa:
 }
 ~~~
 
-`values` chứa **giá trị hoàn chỉnh để thay thế/điền vào tham số**, không chỉ phần ký tự còn thiếu. `total` là tổng gợi ý có thể có; `hasMore` báo còn kết quả ngoài trang hiện tại nếu server có phân trang/giới hạn. Hai trường này có thể là tùy chọn theo phiên bản MCP tương ứng.
+`values` holds **complete values to substitute into the argument**, not just the remaining suffix characters. `total` is the total number of available matches; `hasMore` indicates whether more results exist beyond the current page if the server caps/paginates results. Both fields may be optional depending on the MCP protocol version.
 
-### 2.2. Request gợi ý resource URI template
+### 2.2. Request for Resource URI Template Suggestions
 
-Ví dụ template `kb://documents/{docId}`:
+Example template `kb://documents/{docId}`:
 
 ~~~json
 {
@@ -166,11 +166,11 @@ Response:
 }
 ~~~
 
-**Lưu ý:** `ref.uri` là **mẫu URI đã đăng ký** (có `{docId}`), không phải URI hoàn chỉnh `kb://documents/guide-mcp`. `argument.name` là tên biến nằm trong template.
+**Note:** `ref.uri` is the **registered URI template** (containing `{docId}`), not a concrete resolved URI like `kb://documents/guide-mcp`. `argument.name` is the variable name inside the template.
 
-### 2.3. Kết quả nhiều hơn giới hạn
+### 2.3. Results Exceeding the Cap
 
-Theo hình dạng `CompleteResult` của MCP 2025-06-18, `completion.values` không vượt quá **100 chuỗi**. Handler nên tự giới hạn danh sách cho phù hợp UX, thường thấp hơn 100; không cố trả toàn bộ danh mục hàng chục nghìn giá trị.
+In the MCP 2025-06-18 `CompleteResult` shape, `completion.values` cannot exceed **100 strings**. Handlers should cap the list for good UX—often well below 100—and never attempt to return a catalog of tens of thousands of entries.
 
 ~~~json
 {
@@ -182,11 +182,11 @@ Theo hình dạng `CompleteResult` của MCP 2025-06-18, `completion.values` kh�
 }
 ~~~
 
-Đây chỉ là **phần `result`** của JSON-RPC. `total` có thể lớn hơn số phần tử trong `values`; `hasMore: true` cho biết kết quả bị giới hạn. Client không nên tự suy rằng `values.length == total` trong mọi trường hợp.
+This is only the JSON-RPC **`result` payload**. `total` can be larger than the number of items in `values`; `hasMore: true` indicates the result was truncated. Clients must never assume `values.length == total` in every case.
 
-## 3. Capability negotiation và khác biệt phiên bản MCP
+## 3. Capability Negotiation and MCP Version Differences
 
-Trong các phiên bản MCP có handshake `initialize`, MCP Server có thể công bố capability:
+In MCP versions with an `initialize` handshake, the MCP Server can advertise capabilities:
 
 ~~~json
 {
@@ -198,28 +198,28 @@ Trong các phiên bản MCP có handshake `initialize`, MCP Server có thể cô
 }
 ~~~
 
-Ba capability có ý nghĩa khác nhau:
+The three capabilities mean different things:
 
-- `prompts` cho biết server cung cấp prompt.
-- `resources` cho biết server cung cấp resource.
-- `completions` cho biết server có khả năng đáp ứng completion request theo phiên bản giao thức được thương lượng.
+- `prompts` indicates the server provides prompts.
+- `resources` indicates the server provides resources.
+- `completions` indicates the server can serve completion requests per the negotiated protocol version.
 
-MCP Client nên kiểm tra `completions` trước khi hiển thị tính năng autocomplete từ server. Sự có mặt của `prompts` hoặc `resources` **không tự bảo đảm** server hỗ trợ `completion/complete`.
+The MCP Client should check `completions` before exposing server-backed autocomplete in the UI. Advertising `prompts` or `resources` **does not guarantee** the server supports `completion/complete`.
 
-**Lưu ý quan trọng về phiên bản:** Dòng MCP **2026-07-28 (modern)** được Spring AI hiện đại hỗ trợ có cơ chế discovery `server/discover`, không dùng handshake `initialize` và session theo mô hình legacy. Khi chọn `spring.ai.mcp.server.protocol=MODERN`, phải tuân theo discovery/capability và schema của phiên bản modern. Những JSON `initialize` ở trên chỉ minh họa cho các phiên bản giao thức sử dụng handshake; không đưa nguyên quy trình này sang modern.
+**Important version note:** The **MCP 2026-07-28 (modern)** line supported by current Spring AI uses a `server/discover` discovery mechanism without the legacy `initialize` handshake and sessions. When configuring `spring.ai.mcp.server.protocol=MODERN`, follow the modern discovery/capability model and schemas. The `initialize` JSON snippets above illustrate handshake-based protocol versions only; do not apply that flow verbatim to modern servers.
 
-Spring AI BOM version, MCP Java SDK version và MCP protocol version là **ba khái niệm khác nhau**. Một dự án chỉ có thể khẳng định hỗ trợ annotation/capability cụ thể sau khi kiểm tra dependency thực tế và đường transport đang chạy.
+Spring AI BOM version, MCP Java SDK version, and MCP protocol version are **three distinct concepts**. A project can only confirm support for a specific annotation or capability after checking actual dependencies and the running transport.
 
-## 4. `@McpComplete` là gì?
+## 4. What Is `@McpComplete`?
 
-Trong Spring AI MCP annotations, `@McpComplete` đánh dấu một phương thức Java sẽ cung cấp gợi ý khi client gửi completion request.
+In Spring AI MCP annotations, `@McpComplete` marks a Java method that supplies suggestions when a client sends a completion request.
 
-Cú pháp hai hình thức:
+Two usage forms:
 
 ~~~java
 @McpComplete(prompt = "review-document")
 public List<String> completePromptArgument(String prefix) {
-    // Tìm những gợi ý cho tham số của prompt.
+    // Look up suggestions for the prompt's argument.
     return List.of();
 }
 ~~~
@@ -227,44 +227,44 @@ public List<String> completePromptArgument(String prefix) {
 ~~~java
 @McpComplete(uri = "kb://documents/{docId}")
 public List<String> completeResourceVariable(String prefix) {
-    // Tìm những giá trị cho biến URI template.
+    // Look up values for the URI template variable.
     return List.of();
 }
 ~~~
 
-**Chỉ dùng một trong hai thuộc tính** `prompt` hoặc `uri` trên cùng một annotation; không đặt cả hai. Một completion handler phục vụ prompt tham chiếu theo **tên prompt**, còn handler resource tham chiếu theo **chuỗi URI template**.
+**Use only one of the two attributes** `prompt` or `uri` on a single annotation; never set both. A prompt completion handler references the **prompt name**, while a resource completion handler references the **URI template string**.
 
-Không dùng `@McpComplete` để tự động hoàn tất **tham số bất kỳ của một `@McpTool`**. Phạm vi tiêu chuẩn của tính năng này là prompt arguments và resource template variables.
+Do not use `@McpComplete` to autocomplete **arbitrary parameters of an `@McpTool`**. The standard scope of this feature is prompt arguments and resource template variables.
 
-### 4.1. Những dạng signature phổ biến
+### 4.1. Common Method Signatures
 
-| Dạng method | Khi nào dùng | Điểm cần chú ý |
+| Method signature | When to use | What to watch out for |
 | --- | --- | --- |
-| `List<String> complete(String prefix)` | Chỉ cần giá trị đang nhập dở | Lọc, sắp xếp và giới hạn kết quả |
-| `List<String> complete(CompleteRequest.CompleteArgument argument)` | Cần biết cả `name` lẫn `value` | Có thể phân nhánh theo tên tham số |
-| `CompleteResult complete(String prefix)` | Cần trả `total` và `hasMore` rõ ràng | Phải tuân theo cấu trúc kết quả SDK |
-| API request/context cấp thấp của SDK | Cần `context.arguments` hoặc ngữ cảnh nâng cao | Chỉ dùng signature được phiên bản thực tế hỗ trợ |
+| `List<String> complete(String prefix)` | Only need the partially typed input | Filter, sort, and cap results |
+| `List<String> complete(CompleteRequest.CompleteArgument argument)` | Need both `name` and `value` | Can branch on argument name |
+| `CompleteResult complete(String prefix)` | Need explicit `total` and `hasMore` | Must follow SDK result structure |
+| Low-level SDK request/context API | Need `context.arguments` or advanced context | Use only signatures supported by your active version |
 
-Hai ví dụ `List<String>` và `CompleteRequest.CompleteArgument` là những signature có trong tài liệu Spring AI annotations. Với reactive server, kiểu `Mono<...>` và quy tắc scanner/async có thể được hỗ trợ theo phiên bản. Không đoán rằng mọi biến thể có mặt trong mọi bản Spring AI.
+The two examples `List<String>` and `CompleteRequest.CompleteArgument` are documented in Spring AI annotations reference docs. For reactive servers, `Mono<...>` types and async scanner rules may be supported depending on version. Never assume every signature variant exists in every Spring AI release.
 
-### 4.2. Khai báo prompt và resource tương ứng
+### 4.2. Matching Prompt and Resource Declarations
 
-Trong dòng Spring AI hỗ trợ `@McpPrompt` và `@McpResource`, completion cần gắn với đối tượng thực sự tồn tại.
+In Spring AI versions supporting `@McpPrompt` and `@McpResource`, completions must reference an actually registered target.
 
-Với server **modern**, Spring AI kiểm tra chặt rằng:
+On **modern** servers, Spring AI strictly enforces that:
 
-- `@McpComplete(prompt = "review-document")` phải tham chiếu một phương thức `@McpPrompt` tên `review-document` đã đăng ký.
-- `@McpComplete(uri = "kb://documents/{docId}")` phải tham chiếu một URI template từ `@McpResource` đã đăng ký.
-- Tên argument được yêu cầu hoàn tất phải thuộc danh sách tham số/biến của đối tượng đó.
-- Nếu đối tượng nguồn không được đăng ký hợp lệ, ứng dụng có thể không khởi động; nếu phương thức nguồn bị bỏ qua, completion liên quan cũng có thể bị bỏ qua kèm cảnh báo.
+- `@McpComplete(prompt = "review-document")` must reference a registered `@McpPrompt` method named `review-document`.
+- `@McpComplete(uri = "kb://documents/{docId}")` must reference a registered `@McpResource` URI template.
+- The requested argument name must belong to that target's declared parameter/variable list.
+- If the target is not validly registered, the application may fail to start; if the target method is skipped, the associated completion may also be skipped with a warning.
 
-Ở các server/SDK đời trước, cách phát hiện lỗi có thể khác, nhưng vẫn cần kiểm tra **mục tiêu tồn tại và tên khớp**.
+Earlier server/SDK versions may report mismatches differently, yet you must still ensure **the target exists and names match**.
 
-## 5. Ví dụ thực hành Java: hoàn tất tham số prompt
+## 5. Java Hands-On Example: Completing Prompt Arguments
 
-Giả sử `@McpPrompt` công bố `review-document` với hai tham số `docId` và `language`. Provider đưa ra gợi ý từ danh mục đã đăng ký.
+Suppose `@McpPrompt` exposes `review-document` with two arguments `docId` and `language`. The provider suggests values from a registered catalog.
 
-Đoạn Java sau minh họa một bean trên dòng Spring AI annotations dùng package `org.springframework.ai.mcp.annotation`. Các import cho `GetPromptResult`, `PromptMessage`, `Role`, `TextContent` và `CompleteRequest` thuộc MCP Java SDK tương ứng:
+The following Java snippet illustrates a bean in the Spring AI annotations line using package `org.springframework.ai.mcp.annotation`. Imports for `GetPromptResult`, `PromptMessage`, `Role`, `TextContent`, and `CompleteRequest` come from the matching MCP Java SDK:
 
 ~~~java
 import java.util.List;
@@ -282,9 +282,9 @@ import io.modelcontextprotocol.spec.McpSchema.*;
 public class DocumentPromptProvider {
 
     private static final Map<String, String> DOCUMENTS = Map.of(
-            "guide-mcp", "Cách sử dụng Model Context Protocol.",
-            "guide-spring-ai", "Hướng dẫn tích hợp Spring AI.",
-            "guide-security", "Quy định kiểm soát quyền truy cập."
+            "guide-mcp", "How to use Model Context Protocol.",
+            "guide-spring-ai", "Spring AI integration guide.",
+            "guide-security", "Access control rules."
     );
 
     private static final List<String> LANGUAGES =
@@ -292,7 +292,7 @@ public class DocumentPromptProvider {
 
     @McpPrompt(
         name = "review-document",
-        description = "Tạo yêu cầu nhận xét một tài liệu.")
+        description = "Create a request to review a document.")
     public GetPromptResult reviewDocument(
             @McpArg(name = "docId", required = true)
             String docId,
@@ -307,7 +307,7 @@ public class DocumentPromptProvider {
             throw new IllegalArgumentException("UNSUPPORTED_LANGUAGE");
         }
 
-        String instruction = "Hãy nhận xét tài liệu bằng "
+        String instruction = "Please review the document in "
                 + language + ":\n" + document;
 
         return GetPromptResult.builder(
@@ -315,7 +315,7 @@ public class DocumentPromptProvider {
                     Role.USER,
                     TextContent.builder(instruction).build()
                 ))
-        ).description("Nhận xét tài liệu").build();
+        ).description("Document review").build();
     }
 
     @McpComplete(prompt = "review-document")
@@ -351,32 +351,32 @@ public class DocumentPromptProvider {
 }
 ~~~
 
-### 5.1. Phân tích điểm quan trọng
+### 5.1. Key Takeaways
 
-- `@McpPrompt(name = "review-document")` công bố prompt có hai tham số.
-- `@McpArg(name = "docId")` và `@McpArg(name = "language")` công bố **tên tham số**, client phải dùng đúng những tên đó.
-- `@McpComplete(prompt = "review-document")` gắn completion với prompt đã công bố.
-- `CompleteRequest.CompleteArgument` giúp đọc `argument.name()` và `argument.value()`, từ đó **một handler** có thể gợi ý cho nhiều trường của prompt.
-- `DOCUMENTS.keySet()` là tập dữ liệu minh họa trong bộ nhớ; hệ thống thật sẽ truy vấn repository và lọc theo quyền.
-- Dù handler chỉ gợi ý mã tài liệu, `reviewDocument(...)` vẫn kiểm tra tài liệu tồn tại và ngôn ngữ hợp lệ trước khi dùng.
+- `@McpPrompt(name = "review-document")` exposes a prompt with two parameters.
+- `@McpArg(name = "docId")` and `@McpArg(name = "language")` declare the **parameter names**; clients must send those exact names.
+- `@McpComplete(prompt = "review-document")` binds completion to the published prompt.
+- `CompleteRequest.CompleteArgument` exposes `argument.name()` and `argument.value()`, allowing **a single handler** to serve suggestions for multiple prompt fields.
+- `DOCUMENTS.keySet()` is an in-memory illustrative dataset; a real system queries a repository and filters by permissions.
+- Even though the handler suggests document IDs, `reviewDocument(...)` still validates document existence and supported language before use.
 
-Không xem code này là sản phẩm đầy đủ về bảo mật: ví dụ cố tình dùng danh mục công khai, không có identity/tenant. Nếu tài liệu là dữ liệu nội bộ, phải lấy caller đã xác thực và lọc danh mục tương ứng cả khi **gợi ý** lẫn khi **lấy prompt**.
+Do not treat this snippet as production-ready security: it intentionally uses a public catalog without identity/tenant handling. If documents are internal, obtain the authenticated caller and filter the catalog during both **completion** and **prompt retrieval**.
 
-### 5.2. Đoạn code phụ thuộc phiên bản
+### 5.2. Version-Dependent Parts
 
-Từ Spring AI 2.0, các MCP annotation được cung cấp dưới package `org.springframework.ai.mcp.annotation.*`. Một số phiên bản cũ sử dụng thư viện community với package `org.springaicommunity.mcp.annotation.*`. Không trộn hai hệ package hoặc tự đoán một bản `spring-ai-mcp-annotations` sẽ tự có trong mọi dòng Spring AI.
+Starting in Spring AI 2.0, MCP annotations live under `org.springframework.ai.mcp.annotation.*`. Some earlier versions used the community library package `org.springaicommunity.mcp.annotation.*`. Never mix the two packages or assume an older `spring-ai-mcp-annotations` artifact works identically across every Spring AI line.
 
-Các class `McpSchema` và đường import chính xác cũng phụ thuộc MCP Java SDK mà Spring AI BOM đã chọn. Ví dụ dùng cấu trúc từ tài liệu server annotations; nếu IDE báo khác signature, hãy tra Javadoc đúng phiên bản dependency thực tế trước khi sửa.
+The `McpSchema` classes and exact imports also depend on the MCP Java SDK managed by your Spring AI BOM. This example follows the server annotations documentation structure; if your IDE reports signature differences, consult the Javadoc for your exact resolved dependency version before editing.
 
-## 6. Ví dụ Java: hoàn tất biến URI trong resource template
+## 6. Java Example: Completing URI Variables in a Resource Template
 
-Giả sử server công bố một resource template:
+Suppose the server advertises a resource template:
 
 ~~~text
 kb://documents/{docId}
 ~~~
 
-Một bean tương ứng:
+A corresponding bean:
 
 ~~~java
 import java.util.List;
@@ -390,15 +390,15 @@ import org.springframework.ai.mcp.annotation.McpResource;
 public class DocumentResourceProvider {
 
     private static final Map<String, String> DOCS = Map.of(
-            "guide-mcp", "Giới thiệu MCP",
-            "guide-spring-ai", "Tổng quan Spring AI",
-            "guide-security", "Quy tắc bảo mật"
+            "guide-mcp", "Introduction to MCP",
+            "guide-spring-ai", "Spring AI Overview",
+            "guide-security", "Security Rules"
     );
 
     @McpResource(
         uri = "kb://documents/{docId}",
         name = "Knowledge document",
-        description = "Đọc nội dung tài liệu theo mã.")
+        description = "Read document content by ID.")
     public String readDocument(String docId) {
         String content = DOCS.get(docId);
 
@@ -422,35 +422,35 @@ public class DocumentResourceProvider {
 }
 ~~~
 
-**Kết nối hai method:** `@McpResource` đăng ký template để đọc tài liệu; `@McpComplete(uri = "...")` đăng ký nguồn gợi ý cho biến trong **cùng template**. Khi người dùng chọn `guide-mcp`, client thay `{docId}` để tạo URI `kb://documents/guide-mcp` và gọi `resources/read`.
+**Connecting the two methods:** `@McpResource` registers the template for reading documents; `@McpComplete(uri = "...")` registers the suggestion provider for the variable inside **the same template**. Once the user picks `guide-mcp`, the client substitutes `{docId}` to form `kb://documents/guide-mcp` and calls `resources/read`.
 
-Lưu ý:
+Notes:
 
-- Giá trị `uri` của `@McpComplete` phải khớp **template đã đăng ký**, không phải một URI cụ thể đã điền giá trị.
-- Một URI template có thể có nhiều biến. Nếu cần gợi ý khác nhau cho mỗi biến, handler có thể dùng tham số `CompleteRequest.CompleteArgument` và phân nhánh theo `argument.name()`.
-- Lấy danh sách ID thực tế có thể phụ thuộc tenant, role, workspace hoặc quyền đọc. Không trả tên resource mà người gọi không được phép biết.
-- Method đọc resource phải kiểm tra lại quyền/trạng thái, ngay cả khi giá trị đã được gợi ý trước đó.
+- The `uri` value on `@McpComplete` must match the **registered template**, not a concrete filled-in URI.
+- A URI template can contain multiple variables. If each variable needs distinct suggestions, accept `CompleteRequest.CompleteArgument` and branch on `argument.name()`.
+- Listing real IDs may depend on tenant, role, workspace, or read permissions. Never return resource names the caller is not allowed to know about.
+- The resource-reading method must re-check permissions and state even if the value came from a suggestion.
 
-### 6.1. Không nhầm resource template với resource tĩnh
+### 6.1. Do Not Confuse Resource Templates with Static Resources
 
-| Resource | Completion có ý nghĩa ra sao? |
+| Resource | How meaningful is completion? |
 | --- | --- |
-| `kb://documents/{docId}` | Có biến `docId` để gợi ý |
-| `settings://config/{key}` | Có biến `key` để gợi ý |
-| `kb://catalog` | URI tĩnh; không có biến để hoàn tất |
-| `kb://tenant/{tenant}/doc/{docId}` | Có hai biến; cần phân biệt tên trường và kiểm quyền |
+| `kb://documents/{docId}` | Has `{docId}` variable to suggest |
+| `settings://config/{key}` | Has `{key}` variable to suggest |
+| `kb://catalog` | Static URI; no variable to complete |
+| `kb://tenant/{tenant}/doc/{docId}` | Has two variables; must distinguish field names and enforce authorization |
 
-Một handler kiểu `@McpComplete(uri = "kb://catalog")` không có biến template để giải quyết, nên không phải ví dụ đúng trọng tâm completion cho resource template. Không lạm dụng completion như một API tìm kiếm tổng quát không gắn với prompt hoặc resource nào.
+A handler like `@McpComplete(uri = "kb://catalog")` has no template variable to resolve, so it is not a proper resource-template completion example. Do not abuse completion as a generic search API detached from any prompt or resource.
 
-## 7. Gợi ý dựa vào nhiều tham số và `context.arguments`
+## 7. Multi-Argument Suggestions and `context.arguments`
 
-Đối với prompt có `project` và `branch`, danh sách nhánh phụ thuộc dự án đang chọn. Hoặc một template:
+For a prompt with `project` and `branch`, valid branches depend on the chosen project. Or for a template:
 
 ~~~text
 repo://{owner}/{repo}/readme
 ~~~
 
-Khi gợi ý `repo`, server cần biết giá trị `owner` mà client đã chọn. MCP có thể mang các tham số đã được điền trong `context.arguments`:
+When suggesting `repo`, the server needs the `owner` value already chosen by the client. MCP can carry previously filled arguments inside `context.arguments`:
 
 ~~~json
 {
@@ -475,25 +475,25 @@ Khi gợi ý `repo`, server cần biết giá trị `owner` mà client đã ch�
 }
 ~~~
 
-Trong ví dụ, server chỉ nên gợi ý repository của `team-a` **nếu người gọi đã được xác thực và được phép xem chúng**. Trường `context.arguments.owner` là dữ liệu do client cung cấp, **không phải bằng chứng người đó thuộc team-a**.
+In this example, the server should only suggest repositories belonging to `team-a` **if the caller is authenticated and authorized to view them**. The `context.arguments.owner` field is client-supplied data, **not proof that the caller belongs to `team-a`**.
 
-### 7.1. Khi nào cần API thấp hơn?
+### 7.1. When Do You Need a Lower-Level API?
 
-Signature `CompleteRequest.CompleteArgument` cung cấp `name` và `value`, nhưng không đồng nghĩa mọi phiên bản Spring AI đều truyền toàn bộ `context.arguments` vào phương thức đó. Để dùng thông tin đã điền trước, hãy:
+The `CompleteRequest.CompleteArgument` signature provides `name` and `value`, which does not guarantee every Spring AI version injects the entire `context.arguments` map into that method. To use previously entered arguments:
 
-1. Xác minh callback signature hoặc dạng request/context được **phiên bản MCP Java SDK đang dùng** cung cấp.
-2. Xác minh nó có chứa `CompleteRequest` đầy đủ và `context.arguments` hay không.
-3. Nếu `@McpComplete` dạng annotation chưa đáp ứng, cân nhắc API completion specification/callback cấp SDK có hỗ trợ request đầy đủ.
-4. Tuyệt đối không giả định có getter không tồn tại hoặc tự lưu `lastOwner` trong biến singleton dùng chung cho nhiều request.
-5. Kiểm thử các yêu cầu đồng thời từ hai client, hai tenant và khi `context` bị thiếu.
+1. Check the callback signatures or request/context types exposed by your **active MCP Java SDK version**.
+2. Verify whether it exposes the full `CompleteRequest` and `context.arguments`.
+3. If annotation-based `@McpComplete` does not expose what you need, consider the SDK-level completion specification/callback API that receives the full request.
+4. Never assume a non-existent getter or store `lastOwner` in a shared singleton field across requests.
+5. Test concurrent requests from two clients, two tenants, and cases where `context` is omitted.
 
-Không nên viết code dùng `argument.name()` như thể đó là toàn bộ context. Tên tham số và tiền tố khác với tập các tham số đã được điền.
+Avoid treating `argument.name()` as if it were the entire context. An argument's name and prefix are distinct from the map of previously filled arguments.
 
-## 8. Trả `CompleteResult` khi cần `total` và `hasMore`
+## 8. Returning `CompleteResult` When `total` and `hasMore` Are Needed
 
-Với danh mục nhỏ, `List<String>` tiện và rõ. Nhưng khi server có hàng nghìn lựa chọn, nên giới hạn và cho client biết còn kết quả.
+For small catalogs, `List<String>` is clean and convenient. When a server holds thousands of choices, cap results and tell the client more matches exist.
 
-Ví dụ ý tưởng dùng kiểu kết quả của MCP Java SDK:
+Conceptual example using the MCP Java SDK result type:
 
 ~~~java
 @McpComplete(prompt = "review-document")
@@ -514,51 +514,51 @@ public CompleteResult suggestWithCount(String prefix) {
 }
 ~~~
 
-Trong ví dụ, `lookupVisibleDocuments` là method ứng dụng phải tự triển khai và **lọc kết quả theo quyền**. Constructor của `CompleteResult`/`CompleteCompletion` phải được kiểm tra theo MCP Java SDK đang chạy; code này minh họa kết cấu mà tài liệu Spring AI cung cấp, không cam kết nhất quán ở mọi phiên bản.
+Here `lookupVisibleDocuments` is an application method you implement that **filters results by caller permissions**. Verify the `CompleteResult`/`CompleteCompletion` constructors against your running MCP Java SDK; this code illustrates the structure shown in Spring AI documentation and is not guaranteed identical across every release.
 
-Một điểm quan trọng khi dữ liệu rất lớn: không nhất thiết phải tải hàng triệu mục chỉ để tính `total`. Vì `total` thường không bắt buộc, server có thể dùng API tìm kiếm có giới hạn, trả `hasMore` nếu phát hiện kết quả vượt giới hạn và bỏ `total` khi không tính được chính xác theo schema/SDK cho phép.
+An important point for huge datasets: you do not need to load millions of rows solely to compute `total`. Since `total` is generally optional, the server can query with a `limit + 1` pattern, set `hasMore` if extra rows exist, and omit `total` when an exact count is prohibitively expensive and allowed by the schema/SDK.
 
-Không được trả một giá trị `total` giả như bằng `page.size()` nếu phía sau còn kết quả. Và không được trả hơn giới hạn của giao thức chỉ để tránh triển khai giới hạn ở server.
+Never return a fake `total` equal to `page.size()` when more matches remain. And never return more items than the protocol cap just to avoid implementing server-side limits.
 
-## 9. Bảo mật: completion cũng là một API đọc dữ liệu
+## 9. Security: Completion Is Also a Data-Reading API
 
-Một endpoint gợi ý tên có thể vô tình tiết lộ nhiều hơn tưởng tượng. Ví dụ:
+A name-suggestion endpoint can inadvertently leak more than expected. For example:
 
-- `tenant`, `userId` hoặc tên dự án bí mật có thể bị suy đoán từ các tiền tố.
-- Danh sách thư mục/tệp có thể tiết lộ cấu trúc hệ thống.
-- Một client không có quyền `resources/read` vẫn có thể nhìn thấy mã resource nếu completion không lọc.
-- Gửi liên tục các prefix `a`, `b`, `c`... có thể dùng để liệt kê danh sách đầy đủ.
+- `tenant`, `userId`, or confidential project names can be guessed from prefixes.
+- Directory/file listings can expose internal system layout.
+- A client lacking `resources/read` permission can still discover resource IDs if completion does not filter.
+- Iterating prefixes `a`, `b`, `c`... can enumerate an entire private list.
 
-### 9.1. Quy tắc bắt buộc phía server
+### 9.1. Mandatory Server-Side Rules
 
-- **Xác thực và phân quyền** ở điểm completion, không chỉ tại `prompts/get` hoặc `resources/read`.
-- Chỉ truy vấn danh sách mà principal hiện tại được phép biết.
-- Dùng tenant từ ngữ cảnh xác thực; không tin `tenantId` do client gửi trong `context.arguments`.
-- Giới hạn số gợi ý, độ dài prefix, số request/giây và thời gian truy vấn.
-- Không lộ toàn bộ repository, danh sách người dùng hoặc mã nội bộ khi prefix rỗng nếu chính sách không cho phép.
-- Lọc, kiểm tra và escape dữ liệu khi ghi log, tránh log injection; không ghi token hay tài liệu nhạy cảm.
-- Với nguồn dữ liệu có thay đổi, xác minh quyền lại ở thao tác `prompts/get` hoặc `resources/read`. Gợi ý trước đó không phải giấy phép truy cập vĩnh viễn.
+- **Authenticate and authorize** at the completion endpoint, not only inside `prompts/get` or `resources/read`.
+- Query only entries the current principal is permitted to know.
+- Derive the tenant from the authenticated security context; never trust a client-supplied `tenantId` in `context.arguments`.
+- Cap suggestion count, prefix length, requests per second, and query execution time.
+- Do not dump entire repositories, user lists, or internal codes on an empty prefix unless policy permits.
+- Filter, validate, and sanitize log entries to prevent log injection; never log tokens or sensitive documents.
+- For mutable data sources, re-verify permissions at `prompts/get` or `resources/read`. A prior suggestion is not a permanent access grant.
 
-Ví dụ `@McpComplete` trả `List.of("secret-client-a")` có thể là lỗ hổng ngay cả khi `@McpResource` từ chối đọc URI đó. **Gợi ý sai đối tượng cũng có thể là rò rỉ thông tin.**
+For instance, `@McpComplete` returning `List.of("secret-client-a")` is already a vulnerability even if `@McpResource` denies reading that URI. **Suggesting an unauthorized identifier is itself an information leak.**
 
-### 9.2. Completion không phải validation
+### 9.2. Completion Is Not Validation
 
-Một mã tài liệu không xuất hiện trong gợi ý vẫn có thể là input hợp lệ theo hợp đồng. Ngược lại, mã xuất hiện trong gợi ý có thể bị xóa hoặc quyền bị thu hồi trước lúc sử dụng.
+A document ID absent from suggestions can still be valid input under the contract. Conversely, a suggested ID may be deleted or have its access revoked before it is actually used.
 
-Vì vậy:
+Therefore:
 
-- Completion cho **UX**.
-- Validation kiểm **kiểu, ràng buộc và tồn tại**.
-- Authorization kiểm **được phép hay không**.
-- Business logic kiểm **trạng thái tại thời điểm thực hiện**.
+- Completion serves **UX**.
+- Validation checks **type, constraints, and existence**.
+- Authorization checks **whether access is allowed**.
+- Business logic checks **state at execution time**.
 
-Không sử dụng `@McpComplete` thay cho JSON Schema, kiểm quyền hoặc xử lý lỗi của prompt/resource.
+Never use `@McpComplete` as a substitute for JSON Schema, authorization checks, or prompt/resource error handling.
 
-## 10. Đăng ký annotation và cấu hình server
+## 10. Annotation Registration and Server Configuration
 
-Với các dòng Spring AI MCP annotation có hỗ trợ, việc dùng starter MCP Server sẽ tự quét các phương thức đánh dấu `@McpPrompt`, `@McpResource` và `@McpComplete` nếu scanner được bật và bean được Spring quản lý.
+In Spring AI releases supporting MCP annotations, the MCP Server starter automatically scans methods annotated with `@McpPrompt`, `@McpResource`, and `@McpComplete` when the scanner is enabled and beans are Spring-managed.
 
-Cấu hình minh họa của phiên bản có thuộc tính annotation scanner:
+Illustrative configuration for versions supporting the annotation-scanner property:
 
 ~~~yaml
 spring:
@@ -569,179 +569,179 @@ spring:
           enabled: true
 ~~~
 
-Một vài lưu ý:
+Key reminders:
 
-1. Class chứa phương thức completion nên được tạo thành Spring bean, chẳng hạn qua `@Component`, và nằm trong phạm vi component scan.
-2. Khi cần completion cho prompt, phải đăng ký `@McpPrompt` tên chính xác; với resource, đăng ký `@McpResource` template chính xác.
-3. Kiểm tra log startup để phát hiện bean/method không được hỗ trợ, callback trùng, reference sai hoặc method bị bỏ qua.
-4. Kiểm tra server capability thực tế sau khi khởi động; không mặc định chỉ thêm annotation là mọi transport đều quảng bá `completions`.
-5. Nếu cấu hình `spring.ai.mcp.server.type=ASYNC`, đối chiếu yêu cầu kiểu trả về/callback reactive của bản đang dùng.
-6. STDIO và Streamable HTTP có đường vận chuyển khác nhau, nhưng nội dung request/response completion phải giữ đúng hợp đồng phiên bản giao thức.
+1. The class containing completion methods must be a Spring bean, e.g., via `@Component`, within component-scan scope.
+2. Prompt completions require a registered `@McpPrompt` with the exact name; resource completions require a registered `@McpResource` with the exact URI template.
+3. Check startup logs for unsupported beans/methods, duplicate callbacks, invalid references, or skipped methods.
+4. Verify actual server capabilities after startup; never assume adding the annotation makes every transport advertise `completions`.
+5. If `spring.ai.mcp.server.type=ASYNC` is configured, match the reactive return/callback types required by your version.
+6. STDIO and Streamable HTTP use different transports, yet completion request/response payloads must follow the negotiated protocol contract.
 
-Ở một số dòng Spring AI cũ, annotation `@McpComplete` chưa được cung cấp trực tiếp qua dependency đang dùng hoặc cần thư viện annotation riêng. Không chép một ví dụ dùng package mới vào dự án Spring AI cũ rồi tự thêm dependency không tương thích. Nên kiểm tra BOM, dependency tree và tài liệu của đúng bản trước khi triển khai.
+In some older Spring AI lines, `@McpComplete` is not bundled directly with your starter or requires a separate annotations library. Never copy a new-package snippet into an older Spring AI project and force incompatible dependencies. Always check the BOM, dependency tree, and docs for your exact version before implementing.
 
-## 11. Ứng dụng MCP Client và `ChatClient` sử dụng completion thế nào?
+## 11. How Do the MCP Client Application and `ChatClient` Use Completion?
 
-MCP Client có thể đưa kết quả completion lên UI như một danh sách lựa chọn. Nhưng `ChatClient` không tự động gọi `completion/complete` mỗi khi nhận câu hỏi bằng tiếng Việt.
+An MCP Client can display completion results in the UI as a dropdown list. However, `ChatClient` does not automatically call `completion/complete` whenever it receives a user question.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng gõ tham số"] --> B["MCP Client hỏi completion/complete"]
-    B --> C["Server trả values"]
-    C --> D["UI chọn hoặc sửa giá trị"]
-    D --> E{"Loại tham chiếu?"}
-    E -- "Prompt" --> F["prompts/get với arguments"]
-    E -- "Resource" --> G["resources/read với URI hoàn chỉnh"]
-    F --> H["Ứng dụng đưa messages vào ChatClient"]
-    G --> I["Ứng dụng đưa resource content vào context"]
-    H --> J["Model phản hồi"]
+    A["User types argument"] --> B["MCP Client queries completion/complete"]
+    B --> C["Server returns values"]
+    C --> D["UI selects or edits value"]
+    D --> E{"Reference type?"}
+    E -- "Prompt" --> F["prompts/get with arguments"]
+    E -- "Resource" --> G["resources/read with complete URI"]
+    F --> H["Application passes messages to ChatClient"]
+    G --> I["Application adds resource content to context"]
+    H --> J["Model responds"]
     I --> J
 ~~~
 
-Các bước ở phía client:
+Client-side steps:
 
-1. Khám phá prompt/template và capability completion.
-2. Khi người dùng thay đổi ô nhập, gửi request với `argument.name` và `argument.value` phù hợp.
-3. Hiển thị `completion.values` (giới hạn số lần gọi, dùng debounce nếu cần).
-4. Sau khi người dùng chọn, **thực thi thao tác thật** bằng `prompts/get` hoặc `resources/read`.
-5. Chỉ đưa nội dung đã được kiểm tra quyền và chuẩn hóa vào lời gọi model nếu bài toán cần.
-6. Khi completion không hỗ trợ hoặc trả rỗng, vẫn cung cấp đường nhập thủ công và xử lý lỗi hợp lý.
+1. Discover prompts/templates and the `completions` capability.
+2. When the user edits an input field, send a request with the matching `argument.name` and `argument.value`.
+3. Display `completion.values` (rate-limit calls and debounce typing if needed).
+4. Once the user picks an item, **execute the real operation** via `prompts/get` or `resources/read`.
+5. Pass only authorized, normalized content into a model call when the task requires it.
+6. When completion is unsupported or returns empty, still allow manual input and handle errors cleanly.
 
-**Phân biệt hai chữ “completion”:**
+**Distinguishing the two meanings of “completion”:**
 
-- **MCP completion**: gợi ý giá trị tham số hoặc biến URI.
-- **LLM completion/generation**: model tạo nội dung câu trả lời qua `ChatClient` và model provider.
+- **MCP completion**: suggesting prompt argument or URI template variable values.
+- **LLM completion/generation**: the model generating response text via `ChatClient` and a model provider.
 
-Chúng có cùng từ “completion” nhưng hoạt động ở hai tầng hoàn toàn khác nhau.
+They share the word “completion” but operate at completely different layers.
 
-## 12. Kiểm thử từ wire protocol đến ứng dụng
+## 12. Testing from Wire Protocol to Application
 
-Một bộ test nên dùng **MCP Client thật** để đi từ discovery đến việc lấy nội dung prompt/resource.
+A test suite should use a **real MCP Client** to walk from discovery through fetching prompt/resource content.
 
-| Mã | Tình huống | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| C1 | Server quảng bá `completions` | Client nhận biết tính năng |
-| C2 | Không có capability `completions` | Client không phụ thuộc completion và cho phép nhập thủ công |
-| C3 | `ref/prompt` là `review-document`, `docId=gui` | Trả danh sách ID bắt đầu bằng `gui` |
-| C4 | `argument.name=language` | Gợi ý `vi`/`en` theo prefix |
-| C5 | `argument.name` không thuộc prompt | Trả rỗng hoặc lỗi phù hợp phiên bản, không gợi ý sai trường |
-| C6 | `ref/resource` dùng URI template `kb://documents/{docId}` | Gợi ý `docId`, không nhầm với URI đã điền |
-| C7 | Resource URI sai template | Từ chối request hoặc trả lỗi có cấu trúc phù hợp SDK |
-| C8 | Prefix không có khớp | Trả `completion.values: []`, không crash |
-| C9 | Prefix rỗng | Kết quả trong giới hạn và đúng phạm vi quyền |
-| C10 | Có hơn 100 kết quả | Trả tối đa 100; `hasMore`/`total` đúng ngữ nghĩa nếu sử dụng |
-| C11 | Caller thuộc tenant khác | Không thấy tài liệu/ID trái quyền trong suggestions |
-| C12 | Chọn ID từ gợi ý rồi gọi `prompts/get` | Server trả messages đúng, vẫn validate |
-| C13 | Chọn ID từ gợi ý rồi gọi `resources/read` | Server trả resource phù hợp, vẫn kiểm quyền |
-| C14 | Tài liệu bị xóa giữa completion và read | Read xử lý không tồn tại, không dùng dữ liệu cũ |
-| C15 | Hai client nhập prefix đồng thời | Không trộn context hoặc làm lộ dữ liệu |
-| C16 | Nâng Spring AI/MCP Java SDK | Annotation được scanner nhận, schema và hành vi giữ đúng |
-| C17 | Modern protocol | Client dùng discovery/metadata của bản modern, không cố dùng initialize legacy |
+| C1 | Server advertises `completions` | Client detects the feature |
+| C2 | `completions` capability absent | Client does not depend on completion and allows manual entry |
+| C3 | `ref/prompt` is `review-document`, `docId=gui` | Returns IDs starting with `gui` |
+| C4 | `argument.name=language` | Suggests `vi`/`en` matching prefix |
+| C5 | `argument.name` not on prompt | Returns empty or version-appropriate error; never suggests wrong field |
+| C6 | `ref/resource` uses URI template `kb://documents/{docId}` | Suggests `docId`; does not confuse with filled URI |
+| C7 | Invalid resource URI template | Rejects request or returns structured SDK-appropriate error |
+| C8 | Prefix has no matches | Returns `completion.values: []` without crashing |
+| C9 | Empty prefix | Results remain capped and within permission scope |
+| C10 | Over 100 matches | Returns at most 100; `hasMore`/`total` accurate if used |
+| C11 | Caller from another tenant | Unauthorized document/IDs absent from suggestions |
+| C12 | Pick ID from suggestions then call `prompts/get` | Server returns expected messages and still validates |
+| C13 | Pick ID from suggestions then call `resources/read` | Server returns matching resource and still checks permissions |
+| C14 | Document deleted between completion and read | Read handles missing resource; does not serve stale data |
+| C15 | Two clients type prefixes concurrently | No cross-context mixing or data leakage |
+| C16 | Spring AI / MCP Java SDK upgrade | Annotations discovered by scanner; schemas and behavior hold |
+| C17 | Modern protocol | Client uses modern discovery/metadata; does not send legacy initialize |
 
-### 12.1. Kiểm tra thông điệp có thể xác định kết quả
+### 12.1. Deterministic Message Verification
 
-Với `completion/complete`, test cần ghi lại:
+For `completion/complete`, tests should record:
 
-- `id` JSON-RPC của request/response (ở phiên bản có tương quan theo kiểu này).
-- `ref.type`, `ref.name` hoặc `ref.uri`.
-- `argument.name` và `argument.value`.
-- `completion.values`, `total`, `hasMore`.
-- HTTP status/transport và thời gian đáp ứng nếu chạy Streamable HTTP.
+- JSON-RPC `id` of request/response (in versions using this correlation).
+- `ref.type`, `ref.name`, or `ref.uri`.
+- `argument.name` and `argument.value`.
+- `completion.values`, `total`, and `hasMore`.
+- HTTP status/transport and latency when running over Streamable HTTP.
 
-Nếu gọi completion trực tiếp thành công nhưng UI không hiện, cần kiểm tra lớp tích hợp client và state UI. Nếu UI hiện gợi ý nhưng `prompts/get` thất bại, cần kiểm tra validation/authorization của prompt thay vì coi `@McpComplete` là nguyên nhân duy nhất.
+If direct completion calls succeed yet the UI shows nothing, inspect the client integration layer and UI state. If the UI shows suggestions yet `prompts/get` fails, inspect prompt validation/authorization instead of blaming `@McpComplete` alone.
 
-### 12.2. Chẩn đoán các lỗi thường gặp
+### 12.2. Diagnosing Common Errors
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Fix |
 | --- | --- | --- |
-| `completion/complete` bị “Method not found” | Server không hỗ trợ hoặc không đăng ký capability/handler | Kiểm tra bản MCP, Spring AI starter và scanner |
-| Method gắn `@McpComplete` không được gọi | Bean không được scan, method unsupported hoặc ref sai | Kiểm tra `@Component`, config và startup log |
-| Prompt có nhưng completion không trả giá trị | Prefix không khớp, tên trường khác hoặc handler bỏ qua | In/test `argument.name/value` có kiểm soát |
-| Resource template completion không tìm thấy | `uri` không khớp template `@McpResource` | So sánh chuỗi URI template |
-| Server modern không khởi động | Completion tham chiếu prompt/template chưa đăng ký hợp lệ | Đăng ký đúng nguồn trước khi chạy |
-| Trả một danh sách khổng lồ | Thiếu limit và phân trang | Giới hạn, sắp xếp, `hasMore` nếu có |
-| Gợi ý hiện tên tài liệu của tenant khác | Không lọc theo quyền | Kiểm quyền ngay trong completion handler |
-| Client cũ vẫn gửi request không hỗ trợ | Không kiểm tra capability/protocol version | Thêm fallback, kiểm chứng client/server matrix |
-| Sau khi chọn gợi ý, prompt trả lỗi | Gợi ý cũ, input thay đổi hoặc không có quyền | Validate tại `prompts/get` |
-| `ChatClient` không tự dùng gợi ý | Completion không phải cơ chế tool calling tự động | Tích hợp vào UI/app flow, gọi prompt/resource riêng |
+| `completion/complete` returns “Method not found” | Server lacks support or capability/handler unregistered | Check MCP version, Spring AI starter, and scanner |
+| Method annotated with `@McpComplete` never runs | Bean not scanned, unsupported signature, or wrong `ref` | Check `@Component`, config, and startup logs |
+| Prompt exists but completion returns nothing | Prefix mismatch, wrong field name, or handler ignored | Print/test `argument.name/value` safely |
+| Resource template completion not found | `uri` does not match `@McpResource` template | Compare URI template strings verbatim |
+| Modern server fails to start | Completion references an unregistered prompt/template | Register the target cleanly before running |
+| Huge list returned | Missing limit and pagination | Cap, sort, and set `hasMore` if applicable |
+| Suggestions expose another tenant's documents | Missing permission filtering | Enforce authorization right inside the completion handler |
+| Older client sends unsupported requests | Failed to check capabilities/protocol version | Add fallback; verify client/server matrix |
+| Prompt errors after selecting a suggestion | Stale suggestion, edited input, or missing permission | Validate at `prompts/get` |
+| `ChatClient` does not auto-use suggestions | Completion is not automatic tool calling | Integrate into UI/app flow; invoke prompt/resource explicitly |
 
-## 13. Nâng cấp phiên bản và kiểm soát tương thích
+## 13. Version Upgrades and Compatibility Control
 
-Trong hệ sinh thái Spring AI, nên lưu ý hai sự thay đổi:
+In the Spring AI ecosystem, keep two changes in mind:
 
-- Cơ chế annotation từng tồn tại ở thư viện community, còn trong các dòng Spring AI mới hơn nằm ở package `org.springframework.ai.mcp.annotation`.
-- Các phiên bản MCP giao thức (legacy/modern) có thể khác nhau về discovery, context và ràng buộc tham chiếu giữa completion với prompt/resource.
+- The annotation mechanism previously lived in a community library, whereas newer Spring AI lines place it in `org.springframework.ai.mcp.annotation`.
+- MCP protocol versions (legacy/modern) can differ in discovery, context passing, and reference validation between completions and prompts/resources.
 
-Quy trình nâng cấp đề xuất:
+Recommended upgrade workflow:
 
-1. Ghi lại Spring Boot, Spring AI BOM, MCP Java SDK, transport và protocol version đang hoạt động.
-2. Chọn phiên bản mới từ ma trận hỗ trợ, đọc migration notes và tránh trộn package annotation giữa hai dòng.
-3. Xác minh `@McpPrompt`, `@McpResource` và `@McpComplete` vẫn được scanner phát hiện.
-4. So sánh danh sách prompt/template đã công bố trước và sau.
-5. Gọi `completion/complete` cho mỗi `ref` và `argument.name` đã cam kết.
-6. Kiểm thử tiếp `prompts/get` và `resources/read` với giá trị nhận được.
-7. Kiểm tra quyền truy cập và giới hạn gợi ý trong hệ thống nhiều tenant.
-8. Chạy trường hợp client cũ/server mới và client mới/server cũ nếu sản phẩm hỗ trợ nhiều dòng.
+1. Record the working Spring Boot, Spring AI BOM, MCP Java SDK, transport, and protocol versions.
+2. Pick the target versions from the support matrix, read migration notes, and avoid mixing annotation packages across generations.
+3. Verify `@McpPrompt`, `@McpResource`, and `@McpComplete` are still picked up by the scanner.
+4. Compare advertised prompt/template lists before and after upgrading.
+5. Call `completion/complete` for each committed `ref` and `argument.name`.
+6. Follow up with `prompts/get` and `resources/read` using the returned values.
+7. Test authorization and suggestion caps in a multi-tenant setup.
+8. Test old-client/new-server and new-client/old-server pairs if your product supports mixed versions.
 
-**Đặc biệt:** thay đổi `@McpComplete` không nên âm thầm làm tên tham số prompt hoặc biến URI template thay đổi. Ví dụ đổi `docId` thành `documentId` là thay đổi hợp đồng, có thể phá vỡ client đang gọi `completion/complete` với `argument.name=docId`.
+**In particular:** changing `@McpComplete` must not silently alter prompt argument names or URI template variable names. Renaming `docId` to `documentId` is a breaking contract change that will break clients calling `completion/complete` with `argument.name=docId`.
 
-## 14. Bài thực hành
+## 14. Hands-On Exercise
 
-**Bối cảnh:** Xây dựng Spring AI MCP Server phục vụ tài liệu hỗ trợ. Server công bố:
+**Context:** Build a Spring AI MCP Server serving support documentation. The server advertises:
 
-- Prompt `review-document` với `docId` và `language`.
+- Prompt `review-document` with `docId` and `language`.
 - Resource template `kb://documents/{docId}`.
-- Hai completion handler `@McpComplete(prompt = "review-document")` và `@McpComplete(uri = "kb://documents/{docId}")`.
+- Two completion handlers: `@McpComplete(prompt = "review-document")` and `@McpComplete(uri = "kb://documents/{docId}")`.
 
-**Yêu cầu thực hiện:**
+**Implementation requirements:**
 
-1. Tạo bean `@Component` đăng ký `@McpPrompt` và `@McpResource` với tên/template nhất quán.
-2. Tạo handler `@McpComplete` cho prompt; phân nhánh theo `argument.name()` để gợi ý `docId` và `language`.
-3. Tạo handler `@McpComplete` cho biến resource URI template `docId`.
-4. Lọc các mã tài liệu theo prefix, sắp xếp ổn định, giới hạn tối đa 10 gợi ý.
-5. Kiểm tra capability completion theo giao thức đã chọn. Nếu chạy modern, dùng đúng discovery/contract của phiên bản đó.
-6. Dùng MCP Client gửi `completion/complete` cho prompt và template, thử prefix `gui`, prefix rỗng, tên argument sai và URI sai.
-7. Chọn gợi ý rồi gọi `prompts/get`, `resources/read`, xác nhận hai thao tác vẫn xác thực/validate giá trị.
-8. Thêm tài liệu chỉ dành cho một tenant, đảm bảo caller khác không nhìn thấy ID trong completion và không đọc được nội dung.
-9. Kiểm tra fallback cho client/server không hỗ trợ completion và thử sau khi nâng dependency.
+1. Create a `@Component` bean registering `@McpPrompt` and `@McpResource` with consistent names and templates.
+2. Create an `@McpComplete` handler for the prompt; branch on `argument.name()` to suggest `docId` and `language`.
+3. Create an `@McpComplete` handler for the resource URI template variable `docId`.
+4. Filter document IDs by prefix, sort deterministically, and cap at 10 suggestions.
+5. Verify the completions capability under your chosen protocol. If running modern mode, use modern discovery and contracts.
+6. Use an MCP Client to send `completion/complete` for both prompt and template, testing prefix `gui`, empty prefix, invalid argument name, and invalid URI.
+7. Pick a suggestion and call `prompts/get` and `resources/read`, confirming both still authenticate and validate inputs.
+8. Add a single-tenant document and verify other callers neither see its ID in completion nor read its content.
+9. Verify fallback behavior for clients/servers without completion support and re-test after a dependency upgrade.
 
-**Tiêu chí hoàn thành:** server công bố completion theo capability đúng; mọi handler liên kết với prompt/template đã đăng ký; gợi ý giới hạn và không lộ tài liệu trái quyền; client có đường nhập thủ công khi không hỗ trợ; prompt/resource thật vẫn kiểm tra input và quyền độc lập.
+**Completion criteria:** the server advertises completion under the right capability; every handler links to a registered prompt/template; suggestions are capped and never leak unauthorized documents; clients offer manual input when unsupported; actual prompt/resource handlers validate inputs and permissions independently.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**1. `@McpComplete` có sinh câu trả lời từ LLM không?**  
-Không. Nó gợi ý giá trị đầu vào cho tham số prompt hoặc biến resource URI template, không thay thế `ChatClient` hay model provider.
+**1. Does `@McpComplete` generate answers from an LLM?**  
+No. It suggests input values for prompt arguments or resource URI template variables; it does not replace `ChatClient` or a model provider.
 
-**2. Khi dùng `@McpComplete(prompt = "review-document")`, tên `review-document` phải khớp gì?**  
-Phải khớp tên prompt mà server đã công bố, thường qua `@McpPrompt(name = "review-document")`.
+**2. When using `@McpComplete(prompt = "review-document")`, what must `review-document` match?**  
+It must match the prompt name advertised by the server, typically via `@McpPrompt(name = "review-document")`.
 
-**3. Với template `kb://documents/{docId}`, `ref.uri` trong completion request nên là gì?**  
-Là `kb://documents/{docId}` — chuỗi template, không phải URI đã thay biến bằng giá trị cụ thể.
+**3. For the template `kb://documents/{docId}`, what should `ref.uri` be in a completion request?**  
+It should be `kb://documents/{docId}`—the template string itself, not a URI with a concrete value substituted.
 
-**4. Muốn gợi ý hai trường `docId` và `language`, làm thế nào phân biệt?**  
-Dùng `CompleteRequest.CompleteArgument` để đọc `argument.name()`, rồi áp dụng danh sách/lọc phù hợp từng trường.
+**4. How do you distinguish suggestions for two fields `docId` and `language`?**  
+Use `CompleteRequest.CompleteArgument` to read `argument.name()`, then apply the matching list and filter for each field.
 
-**5. `completion.values` có thể thay `resources/read` không?**  
-Không. Gợi ý chỉ trả các chuỗi giá trị, client phải tạo URI hoàn chỉnh rồi gọi `resources/read` để lấy nội dung.
+**5. Can `completion.values` replace `resources/read`?**  
+No. Suggestions only return value strings; the client must construct the full URI and call `resources/read` to fetch content.
 
-**6. Vì sao completion cần kiểm tra quyền?**  
-Vì danh sách gợi ý có thể tiết lộ tên tài liệu, repository, tenant hoặc mã nội bộ ngay cả khi thao tác đọc resource thực tế bị từ chối.
+**6. Why does completion need authorization checks?**  
+Because suggestion lists can leak document names, repositories, tenants, or internal IDs even if the actual resource read is later denied.
 
-**7. Có thể coi `context.arguments` là chứng cứ danh tính không?**  
-Không. Nó do client gửi; phải lấy danh tính/quyền từ ngữ cảnh xác thực tin cậy.
+**7. Can `context.arguments` be treated as proof of identity?**  
+No. It is client-supplied; identity and permissions must come from a trusted authentication context.
 
-**8. Vì sao cần kiểm tra API theo phiên bản?**  
-Vì package annotation, callback signature, cách đăng ký, cách discovery và quy tắc liên kết với prompt/template có thể khác giữa Spring AI/MCP SDK và các phiên bản protocol.
+**8. Why must you check APIs by version?**  
+Because annotation packages, callback signatures, registration mechanisms, discovery flows, and prompt/template binding rules can differ across Spring AI, MCP SDK, and protocol versions.
 
-## Tài liệu đối chiếu
+## Reference Documentation
 
 - Spring AI Reference — MCP Server Annotations: https://docs.spring.io/spring-ai/reference/api/mcp/mcp-annotations-server.html
 - Spring AI Reference — MCP Annotations Overview: https://docs.spring.io/spring-ai/reference/api/mcp/mcp-annotations-overview.html
 - Spring AI Reference — Upgrade Notes: https://docs.spring.io/spring-ai/reference/upgrade-notes.html
-- MCP Specification 2025-06-18 — Schema và `completion/complete`: https://modelcontextprotocol.io/specification/2025-06-18/server/utilities/completion
+- MCP Specification 2025-06-18 — Schema and `completion/complete`: https://modelcontextprotocol.io/specification/2025-06-18/server/utilities/completion
 
-Những tài liệu này phục vụ đối chiếu theo dòng phát hành; API và đặc tả có thể thay đổi. Luôn kiểm tra phiên bản thư viện và protocol thực tế trước khi dùng mã nguồn minh họa.
+These references are for release-specific verification; APIs and specifications evolve. Always verify your active library and protocol versions before adopting sample code.
 
-## Ghi nhớ
+## Summary
 
-`@McpComplete` trong Spring AI cung cấp **gợi ý tham số prompt** bằng thuộc tính `prompt` hoặc **gợi ý biến resource URI template** bằng thuộc tính `uri`; **không đặt cả hai trên cùng một handler**. Khi client gửi `completion/complete`, server trả danh sách `completion.values` phù hợp tiền tố và tham số được yêu cầu. Sau khi chọn giá trị, client vẫn phải gọi `prompts/get` hoặc `resources/read`, và ứng dụng chỉ đưa nội dung đã kiểm tra vào `ChatClient` khi cần. Kiểm tra capability, tên prompt/template, giới hạn kết quả, phân quyền và API của phiên bản Spring AI/MCP SDK là điều kiện để completion hoạt động đúng và an toàn.
+`@McpComplete` in Spring AI provides **prompt argument suggestions** via the `prompt` attribute or **resource URI template variable suggestions** via the `uri` attribute; **never set both on the same handler**. When a client sends `completion/complete`, the server returns a `completion.values` list matching the requested prefix and argument. After picking a value, the client must still call `prompts/get` or `resources/read`, and the application should pass only validated content to `ChatClient` when needed. Verifying capabilities, prompt/template names, result caps, authorization, and Spring AI / MCP SDK API compatibility ensures completion works reliably and safely.

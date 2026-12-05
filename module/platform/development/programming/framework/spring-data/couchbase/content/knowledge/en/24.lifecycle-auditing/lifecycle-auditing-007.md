@@ -1,27 +1,27 @@
-# Vai trò trường @Version khi phân biệt tạo mới và cập nhật trong Spring Data Couchbase
+# Role of the @Version Field in Distinguishing Creation and Updates in Spring Data Couchbase
 
-Một entity `OrderDocument` có ID `order::1001` **chưa chắc là document đã tồn tại** trong Couchbase. Ứng dụng có thể tự tạo khóa trước khi gọi `save()`. Nếu Spring Data chỉ xét `@Id` và thấy giá trị khác `null`, nó có thể phân loại entity là “đang cập nhật” dù thực tế đây là lần ghi đầu tiên. Hậu quả không chỉ là hành vi ghi khó đoán: cơ chế auditing có thể điền `@LastModifiedDate` nhưng không điền `@CreatedDate` hoặc `@CreatedBy` như mong đợi.
+An `OrderDocument` entity with ID `order::1001` **is not necessarily an already-existing document** in Couchbase. The application may generate the key itself before calling `save()`. If Spring Data checks only `@Id` and sees a non-null value, it may classify the entity as “being updated” even though this is actually the very first write. The consequence is not merely unpredictable write behavior: auditing may populate `@LastModifiedDate` without populating `@CreatedDate` or `@CreatedBy` as expected.
 
-Trong **Spring Data Couchbase**, trường `@Version` giải quyết hai nhu cầu có liên quan nhưng khác nhau:
+In **Spring Data Couchbase**, the `@Version` field serves two related yet distinct needs:
 
-1. **Phân biệt entity mới và entity đã tồn tại trong ngữ cảnh mapping** để chọn nhánh xử lý và điền auditing metadata.
-2. **Optimistic locking bằng CAS (Compare-And-Swap)** để tránh ghi đè thay đổi từ một luồng/ứng dụng khác.
+1. **Distinguishing new entities from existing entities in the mapping context** to select the processing branch and populate auditing metadata.
+2. **Optimistic locking via CAS (Compare-And-Swap)** to prevent overwriting changes from another thread/application.
 
-Bài thuộc chương **Vòng đời và auditing** của module `SPRING_DATA_COUCHBASE`. Nội dung đi từ entity state detection, cách `@Version` tham gia create/update, tác động đến repository và `CouchbaseTemplate`, cho tới CAS conflict, SQL++, nhiều bucket/scope/collection, reactive, giao dịch và bộ kiểm thử cụ thể. Đây cũng là nền tảng để vận hành ứng dụng Couchbase có dữ liệu nhất quán mà không nhầm timestamp auditing với trạng thái đã commit.
+This lesson belongs to the **Lifecycle and Auditing** chapter of the `SPRING_DATA_COUCHBASE` module. It covers entity state detection, how `@Version` participates in create/update operations, effects on repositories and `CouchbaseTemplate`, CAS conflicts, SQL++, multiple buckets/scopes/collections, reactive flows, transactions, and concrete test suites. This also forms the foundation for operating Couchbase applications with consistent data without mistaking auditing timestamps for committed state.
 
-## 1. Trước tiên: “mới” có ba nghĩa khác nhau
+## 1. First: “new” has three different meanings
 
-Khi nói một entity “mới”, có thể đang nhắc tới ba điều:
+When calling an entity “new,” you could be referring to three distinct things:
 
-| Khái niệm | Câu hỏi | Nơi trả lời |
+| Concept | Question | Where it is answered |
 | --- | --- | --- |
-| **Entity newness** | Spring Data *đánh giá object này* là entity chưa từng persist hay không? | `EntityInformation.isNew(...)` và metadata mapping. |
-| **Key tồn tại vật lý** | Key `order::1001` có tồn tại **ở collection được chọn** không? | Couchbase KV Service, ví dụ `collection.exists(id)`. |
-| **Business creation** | Đây có phải lần đầu một đơn hàng nghiệp vụ được tạo, theo yêu cầu đã được phép? | Service/domain command và business rules. |
+| **Entity newness** | Does Spring Data *evaluate this object* as never having been persisted? | `EntityInformation.isNew(...)` and mapping metadata. |
+| **Physical key existence** | Does key `order::1001` exist **in the selected collection**? | Couchbase KV Service, e.g., `collection.exists(id)`. |
+| **Business creation** | Is this the first time a business order is created, per authorized rules? | Service/domain command and business rules. |
 
-Ba giá trị này **không tự đồng nhất**.
+These three values **do not automatically equate to one another**.
 
-Ví dụ:
+Example:
 
 ```text
 Java:
@@ -31,104 +31,104 @@ Java:
 
 Couchbase:
   shop.commerce.orders
-    key "order::1001": chưa tồn tại
+    key "order::1001": does not exist yet
 
-Kết luận:
-  Object có ID khác null, nhưng vẫn là entity mới.
+Conclusion:
+  Object has a non-null ID, yet is still a new entity.
 ```
 
-Ngược lại, nếu key đã tồn tại nhưng ứng dụng tạo một object mới trong JVM với `version=0`, Spring Data có thể vẫn **xem object đó là mới**. Phân loại newness là **quyết định từ metadata của object**, không phải một lệnh gọi DB để xác minh sự tồn tại ở mọi lần `isNew`.
+Conversely, if the key already exists yet the application constructs a new JVM object with `version=0`, Spring Data may still **treat that object as new**. Newness classification is a **decision made from the object's metadata**, not a DB call checking existence on every `isNew` check.
 
-**Hệ quả bảo mật:** `@Version` không thay thế authorization. Entity có version hợp lệ không chứng minh user có quyền ghi vào tenant hoặc collection đó.
+**Security implication:** `@Version` does not replace authorization. An entity carrying a valid version does not prove the user has permission to write to that tenant or collection.
 
-## 2. Quy tắc phát hiện entity mới của Spring Data
+## 2. Spring Data's new-entity detection rules
 
-Spring Data Commons có một quy tắc chung: khi entity có trường đánh dấu `@Version`, framework ưu tiên dùng trường version để quyết định `isNew`; nếu không có trường version, mặc định xét ID. Trường hợp entity tự triển khai `Persistable`, `isNew()` có thể là nguồn quyết định riêng.
+Spring Data Commons follows a general rule: when an entity has a field annotated with `@Version`, the framework prioritizes that version field to determine `isNew`; without a version field, it defaults to checking the ID. If the entity implements `Persistable`, `isNew()` can provide custom logic.
 
-### 2.1. @Version kiểu primitive long
+### 2.1. Primitive long @Version
 
 ```java
 @Version
 private long version;
 ```
 
-Với kiểu primitive `long`:
+With primitive `long`:
 
-- Giá trị khởi đầu mặc định `0L` → được xem là **mới**.
-- Giá trị khác `0L` → được xem là **không mới** theo kiểm tra version.
+- Default initial value `0L` → treated as **new**.
+- Any value other than `0L` → treated as **not new** by the version check.
 
-### 2.2. @Version kiểu Long
+### 2.2. Wrapper Long @Version
 
 ```java
 @Version
 private Long version;
 ```
 
-Với kiểu wrapper `Long`:
+With wrapper `Long`:
 
-- `null` → được xem là **mới**.
-- Giá trị khác `null` → được xem là **không mới** theo kiểm tra version.
+- `null` → treated as **new**.
+- Non-`null` value → treated as **not new** by the version check.
 
-Vì vậy, không thể áp dụng máy móc quy tắc “version bằng 0 là mới” cho mọi kiểu. Nếu dùng wrapper mà tự khởi tạo `version=0L`, cách phát hiện trạng thái mới có thể không giống trường hợp `null`.
+Therefore, you cannot mechanically apply “version equals 0 means new” to every type. If you use the wrapper type and initialize `version=0L`, new-state detection may differ from `null`.
 
-### 2.3. Không có @Version
+### 2.3. No @Version
 
-Mặc định framework sẽ kiểm tra `@Id`:
+By default, the framework checks `@Id`:
 
-- ID bằng `null` → entity được xem là **mới**.
-- ID khác `null` → entity được xem là **không mới**, trừ khi dùng chiến lược newness khác.
+- ID is `null` → entity is treated as **new**.
+- ID is non-`null` → entity is treated as **not new**, unless another newness strategy is used.
 
-Điều này thường gây nhầm lẫn với hệ thống Couchbase cấp sẵn document ID từ service. Tài liệu Spring Data Couchbase nhấn mạnh: **để auditing nhận diện creation đúng, entity cần có `@Version`**.
+This frequently causes confusion in Couchbase systems that pre-assign document IDs in the service. Spring Data Couchbase documentation emphasizes: **for auditing to detect creation accurately, the entity needs `@Version`**.
 
-### 2.4. Bảng phân loại dễ nhớ
+### 2.4. Quick classification table
 
-| `id` | `version` | Khai báo | Đánh giá newness mặc định |
+| `id` | `version` | Declaration | Default newness evaluation |
 | --- | --- | --- | --- |
-| `null` | Không có | Chỉ `@Id` | Mới. |
-| `"order::1"` | Không có | Chỉ `@Id` | Không mới. |
-| `"order::1"` | `0L` | `@Version long` | **Mới**. |
-| `"order::1"` | CAS khác 0 | `@Version long` | Không mới. |
-| `"order::1"` | `null` | `@Version Long` | **Mới**. |
-| `"order::1"` | CAS khác null | `@Version Long` | Không mới. |
-| Bất kỳ | Bất kỳ | `Persistable.isNew()` được tùy chỉnh | Theo quy tắc được custom, cần test. |
+| `null` | None | `@Id` only | New. |
+| `"order::1"` | None | `@Id` only | Not new. |
+| `"order::1"` | `0L` | `@Version long` | **New**. |
+| `"order::1"` | Non-zero CAS | `@Version long` | Not new. |
+| `"order::1"` | `null` | `@Version Long` | **New**. |
+| `"order::1"` | Non-null CAS | `@Version Long` | Not new. |
+| Any | Any | Custom `Persistable.isNew()` | Follows custom rule; must be tested. |
 
-Bảng này mô tả **state detection** theo Spring Data, không cam kết một lời gọi `save()` sẽ thành công nếu key thực tế đã tồn tại, quyền không đủ hoặc thao tác ghi bị xung đột.
+This table describes Spring Data **state detection**, not a guarantee that `save()` will succeed if the key physically exists, permissions are insufficient, or a write conflict occurs.
 
-## 3. @Version trong Couchbase không phải bộ đếm 1, 2, 3
+## 3. @Version in Couchbase is not a 1, 2, 3 counter
 
-Couchbase cấp **CAS** cho mỗi document. Mỗi lần nội dung hoặc metadata của document bị mutate, CAS có thể thay đổi. Khi đọc document bằng Java SDK, kết quả có một giá trị `cas()`. Khi cần thay document có kiểm soát, client gửi CAS đã đọc; Couchbase sẽ từ chối nếu server đang có CAS khác.
+Couchbase assigns a **CAS** to every document. Whenever document content or metadata mutates, CAS can change. Reading a document with the Java SDK returns a `cas()` value. When replacing a document conditionally, the client sends the CAS it read; Couchbase rejects the mutation if the server currently holds a different CAS.
 
-Spring Data Couchbase ánh xạ CAS vào trường `@Version` của entity khi sử dụng đường đọc/ghi được hỗ trợ. Vì vậy:
+Spring Data Couchbase maps CAS onto the entity's `@Version` field when using supported read/write paths. Thus:
 
 ```java
 @Version
 private long version;
 ```
 
-**không** có nghĩa version sẽ là `1` sau khi insert, `2` sau khi update. CAS là **opaque token**, không được diễn giải như bộ đếm hoặc timestamp và không được tự sửa để “đánh dấu đã tăng version”.
+does **not** mean version becomes `1` after insert and `2` after update. CAS is an **opaque token**; it must not be interpreted as a counter or timestamp, nor manually modified to “mark an incremented version.”
 
-### So sánh trực quan
+### Visual comparison
 
 ```text
-Hệ dùng counter version:
+Counter-version system:
   v1 -> v2 -> v3
 
 Couchbase:
   CAS=A -> CAS=B -> CAS=C
 
-Chỉ có thể kết luận:
-  A, B, C đại diện các trạng thái document khác nhau.
-Không được suy luận:
+Valid conclusion:
+  A, B, C represent distinct document states.
+Invalid inferences:
   B == A + 1
-  C cho biết số lần update
-  CAS tăng tuyệt đối theo thời gian như clock
+  C indicates update count
+  CAS increments monotonically like a wall clock
 ```
 
-SDK coi CAS là metadata. Trong entity Spring Data, `@Version` giúp bảo toàn và sử dụng metadata đó cho optimistic locking.
+The SDK treats CAS as metadata. In a Spring Data entity, `@Version` preserves and applies that metadata for optimistic locking.
 
-## 4. Khai báo entity mẫu có ID cấp trước và @Version
+## 4. Declaring a sample entity with pre-assigned ID and @Version
 
-Giả sử ứng dụng có bucket `shop`, scope `commerce`, collection `orders`:
+Suppose the application has bucket `shop`, scope `commerce`, and collection `orders`:
 
 ```text
 shop.commerce.orders
@@ -195,7 +195,7 @@ public class OrderDocument {
 }
 ```
 
-Couchbase annotations `@Scope` và `@Collection` của ví dụ thuộc `org.springframework.data.couchbase.repository`, không phải scope bean của Spring. Document key có thể được gán trong constructor, còn `version` mặc định `0L`. Không cần một setter công khai cho version: thông thường **không cho application code tùy ý đổi CAS**.
+Couchbase annotations `@Scope` and `@Collection` in this example belong to `org.springframework.data.couchbase.repository`, not Spring bean scope. The document key can be set in the constructor, while `version` defaults to `0L`. A public setter for version is unnecessary: **application code should generally not modify CAS arbitrarily**.
 
 Repository:
 
@@ -209,11 +209,11 @@ public interface OrderRepository
 }
 ```
 
-Một entity dùng `Long version` nullable cũng có thể phù hợp theo mapping/version support của release đang dùng; ví dụ bài chọn `long` vì đây là kiểu được tài liệu Spring Data Couchbase dùng để minh họa optimistic locking.
+An entity using nullable `Long version` can also fit depending on mapping/version support in your release; this lesson uses `long` because Spring Data Couchbase documentation uses it to illustrate optimistic locking.
 
-## 5. Tạo mới: có ID không đồng nghĩa đang cập nhật
+## 5. Creation: having an ID does not mean updating
 
-Trong Couchbase, khóa thường do ứng dụng tự chọn:
+In Couchbase, keys are often chosen by the application:
 
 ```java
 String id = "order::" + java.util.UUID.randomUUID();
@@ -222,26 +222,26 @@ OrderDocument order = new OrderDocument(id, "NEW");
 OrderDocument saved = orderRepository.save(order);
 ```
 
-Trước save:
+Before save:
 
 ```text
-id           = "order::<uuid>"
-version      = 0
-createdAt    = null
+id             = "order::<uuid>"
+version        = 0
+createdAt      = null
 lastModifiedAt = null
 ```
 
-Khi `@Version` có giá trị mới hợp lệ, Spring Data có thể nhận diện entity mới, auditing áp nhánh creation và hành vi lưu được chọn theo ngữ nghĩa API. Sau khi save thành công qua pipeline phù hợp, entity được trả về có thể mang CAS mới và các trường created đã được điền.
+When `@Version` holds the valid new-entity sentinel, Spring Data detects a new entity, auditing follows the creation branch, and save behavior follows the API semantics. After saving successfully through a supported pipeline, the returned entity carries the new CAS and populated creation fields.
 
-### Phân biệt “chưa tồn tại” với “được nhận diện là mới”
+### Distinguishing “does not exist” from “detected as new”
 
-Nếu key **đã tồn tại** trước khi gọi save, chỉ việc version bằng 0 không bảo đảm thao tác sẽ ghi đè thành công. Hành vi cụ thể phụ thuộc API lưu và phiên bản Spring Data; thao tác insert sẽ lỗi khi key đã tồn tại, còn upsert không có điều kiện tồn tại có ngữ nghĩa khác.
+If the key **already exists** before calling save, merely having `version == 0` does not guarantee an overwrite will succeed. Exact behavior depends on the save API and Spring Data version; an insert fails when the key exists, while an unconditional upsert has different semantics.
 
-Vì vậy, không đưa quy tắc này vào code như một cơ chế kiểm tra “khóa này chưa hề có trong DB”. Với nghiệp vụ không được ghi đè document cũ, dùng **insert semantics** hoặc một transaction/guard xác định phù hợp, đồng thời xử lý trùng key rõ ràng.
+Therefore, never treat this rule in code as a check for “this key has never existed in the DB.” When business rules forbid overwriting existing documents, use **insert semantics** or an appropriate transaction/guard, and handle duplicate keys explicitly.
 
-## 6. Cập nhật: @Version chứa CAS được đọc từ server
+## 6. Updates: @Version carries the CAS read from the server
 
-Luồng cập nhật chuẩn:
+Standard update flow:
 
 ```java
 OrderDocument loaded = orderRepository
@@ -255,17 +255,17 @@ loaded.setStatus("CONFIRMED");
 OrderDocument saved = orderRepository.save(loaded);
 ```
 
-Với entity đã load qua repository/Template được hỗ trợ:
+For an entity loaded via a supported repository/Template:
 
-- ID chỉ document trong **collection đang được chọn**.
-- `@Version` được điền bằng CAS quan sát khi đọc.
-- Save có thể sử dụng CAS đó làm điều kiện kiểm tra document **chưa bị bên khác thay đổi**.
-- Nếu mutation thành công, CAS mới được trả/cập nhật theo cơ chế mapping.
-- Nếu có writer khác thay đổi document trong lúc chờ, có thể gặp `OptimisticLockingFailureException` hoặc exception được chuyển đổi tương ứng.
+- ID identifies the document in the **selected collection**.
+- `@Version` is populated with the CAS observed on read.
+- Save can pass that CAS as a precondition verifying the document **has not been modified by another party**.
+- If the mutation succeeds, the new CAS is returned/updated via mapping.
+- If another writer altered the document in the meantime, you may encounter `OptimisticLockingFailureException` or a corresponding translated exception.
 
-**Không cần và không nên** gọi `loaded.setVersion(originalCas + 1)`.
+**You do not need and should not** call `loaded.setVersion(originalCas + 1)`.
 
-### Mô hình hai writer
+### Two-writer model
 
 ```mermaid
 sequenceDiagram
@@ -281,20 +281,20 @@ sequenceDiagram
     C-->>B: CAS conflict
 ```
 
-CAS ngăn writer B **ghi đè mù** trạng thái mới của A. Nó không tự quyết định B có quyền hủy đơn hay không; đó là domain rule cần kiểm tra lại sau khi nạp bản mới.
+CAS prevents Writer B from **blindly overwriting** A's new state. It does not decide whether B is permitted to cancel the order; that is a domain rule to re-check after reloading the latest state.
 
-## 7. @Version tham gia auditing như thế nào?
+## 7. How does @Version participate in auditing?
 
-Spring Data auditing có các annotation:
+Spring Data auditing provides the annotations:
 
-- `@CreatedDate`: thời điểm entity được tạo.
-- `@CreatedBy`: actor tạo entity.
-- `@LastModifiedDate`: thời điểm cập nhật/lưu gần nhất qua đường auditing.
-- `@LastModifiedBy`: actor cập nhật gần nhất.
+- `@CreatedDate`: timestamp when the entity was created.
+- `@CreatedBy`: actor that created the entity.
+- `@LastModifiedDate`: timestamp of the latest update/save via auditing.
+- `@LastModifiedBy`: actor of the latest update.
 
-Framework phải biết entity đang đi qua **nhánh create hay update** để điền đúng field. Với Couchbase, tài liệu store-specific nhấn mạnh `@Version` giúp tránh nhầm creation thành update.
+The framework must know whether an entity is taking the **create or update branch** to populate the right fields. For Couchbase, store-specific docs emphasize that `@Version` prevents creations from being mistaken for updates.
 
-### Tình huống không có @Version
+### Scenario without @Version
 
 ```java
 @Document
@@ -311,34 +311,34 @@ public class IncompleteOrder {
 }
 ```
 
-Nếu `id` được tạo trước khi gọi save, Spring Data có thể xem entity là **không mới** vì ID đã khác null. Khi đó auditing không chắc điền `createdAt` theo nhánh creation như mong muốn.
+If `id` is assigned before calling save, Spring Data may treat the entity as **not new** because ID is non-null. Auditing then may not populate `createdAt` via the creation branch as expected.
 
-**Lưu ý:** ví dụ trên minh họa rủi ro **state detection**, không phải khẳng định mọi tổ hợp version/API sẽ phát cùng exception hoặc cùng mutation.
+**Note:** the example above illustrates a **state detection** risk, not a claim that every version/API combination throws the same exception or executes the same mutation.
 
-### Tình huống có @Version
+### Scenario with @Version
 
 ```java
 @Version
 private long version;
 ```
 
-Khi entity mới có `version=0`, auditing có dữ liệu để nhận diện creation dù ID được cấp sẵn. Khi load lại entity đã lưu, version/CAS khác sentinel mới, auditing có thể đi theo nhánh update.
+When a new entity has `version=0`, auditing has the signal needed to recognize creation even with a pre-assigned ID. Once reloaded after persistence, version/CAS differs from the new sentinel, allowing auditing to follow the update branch.
 
-Kết quả mong muốn:
+Expected outcomes:
 
-| Trường | Lúc create | Lúc update |
+| Field | On create | On update |
 | --- | --- | --- |
-| `createdAt` | Điền từ `DateTimeProvider`. | Giữ thời điểm tạo. |
-| `createdBy` | Điền từ `AuditorAware`. | Giữ actor tạo. |
-| `lastModifiedAt` | Có thể điền nếu `modifyOnCreate=true`. | Điền thời điểm update. |
-| `lastModifiedBy` | Có thể điền nếu `modifyOnCreate=true`. | Điền actor update. |
-| `version` | Từ giá trị mới `0` sang CAS sau save. | Từ CAS đã đọc sang CAS sau mutation thành công. |
+| `createdAt` | Populated from `DateTimeProvider`. | Preserves creation timestamp. |
+| `createdBy` | Populated from `AuditorAware`. | Preserves creating actor. |
+| `lastModifiedAt` | Populated if `modifyOnCreate=true`. | Populated with update timestamp. |
+| `lastModifiedBy` | Populated if `modifyOnCreate=true`. | Populated with updating actor. |
+| `version` | Transitions from `0` to post-save CAS. | Transitions from read CAS to post-mutation CAS. |
 
-Đừng xem `createdAt` hoặc `lastModifiedAt` như bằng chứng mutation đã commit nếu một callback đã sửa object JVM nhưng lệnh KV sau đó thất bại.
+Do not treat `createdAt` or `lastModifiedAt` as proof the mutation committed if a callback modified the JVM object and the subsequent KV command failed.
 
-## 8. Kích hoạt auditing và nguồn actor
+## 8. Enabling auditing and actor source
 
-Ví dụ tối thiểu cho imperative application:
+Minimal example for an imperative application:
 
 ```java
 package example.shop.config;
@@ -356,60 +356,60 @@ public class OrderAuditConfiguration {
 
     @Bean("orderAuditor")
     AuditorAware<String> orderAuditor() {
-        // Chỉ minh họa: production lấy actor từ security context.
+        // Illustration only: in production, read actor from security context.
         return () -> Optional.of("service:order-api");
     }
 }
 ```
 
-Trong sản phẩm thực tế, nguồn actor phải phản ánh principal được xác thực hoặc identity job đáng tin cậy; không ghi cố định một user thật cho mọi thao tác. Nếu chỉ cần hai trường ngày, theo Spring Data Commons có thể không cần `AuditorAware`; `DateTimeProvider` vẫn cấp timestamp.
+In production, the actor source must reflect an authenticated principal or trusted job identity; never hardcode a real user for every operation. If only the two date fields are needed, Spring Data Commons allows omitting `AuditorAware`; `DateTimeProvider` still supplies timestamps.
 
-### @Version và auditing là hai phần không thay thế nhau
+### @Version and auditing are complementary, not interchangeable
 
-- `@Version` hỗ trợ **state detection + optimistic locking**.
-- `@EnableCouchbaseAuditing` kích hoạt cơ chế **điền metadata**.
-- `AuditorAware<T>` cung cấp **actor**, không cấp quyền.
-- `DateTimeProvider` cung cấp **thời gian**, không tạo TTL.
+- `@Version` supports **state detection + optimistic locking**.
+- `@EnableCouchbaseAuditing` activates **metadata population**.
+- `AuditorAware<T>` supplies the **actor**, not permissions.
+- `DateTimeProvider` supplies **timestamps**, not TTL.
 
-Chỉ thêm `@Version` mà không bật auditing **không tự điền bốn trường audit**. Chỉ bật auditing nhưng thiếu version khi ID cấp trước **không giải quyết chắc chắn bài toán newness**.
+Adding `@Version` without enabling auditing **will not auto-populate the four audit fields**. Enabling auditing without a version field when pre-assigning IDs **will not reliably solve newness detection**.
 
-## 9. Primitive long hay wrapper Long?
+## 9. Primitive long or wrapper Long?
 
-Hai khai báo đều phổ biến trong kiến thức Spring Data, nhưng cần hiểu sentinel:
+Both declarations are common in Spring Data codebases, but you must understand the sentinel:
 
 ```java
-// Mẫu thường thấy trong Couchbase:
+// Common pattern in Couchbase:
 @Version
-private long version; // 0 khi entity mới
+private long version; // 0 when entity is new
 
-// Biến thể nullable:
+// Nullable variant:
 @Version
-private Long version; // null khi entity mới
+private Long version; // null when entity is new
 ```
 
-### Ưu nhược điểm
+### Trade-offs
 
-| Lựa chọn | Dấu hiệu mới | Điểm cần chú ý |
+| Option | Newness sentinel | Points to watch |
 | --- | --- | --- |
-| Primitive `long` | `0L` | Không biểu diễn null; phù hợp ví dụ chính thức Couchbase. |
-| Wrapper `Long` | `null` | Có thể làm rõ “chưa có CAS”, nhưng DTO/mapper không được tự set `0L`. |
-| Không `@Version` | Xét `@Id` (mặc định) | Dễ nhầm với key được cấp trước; thiếu optimistic locking tự động. |
+| Primitive `long` | `0L` | Cannot represent null; aligns with official Couchbase examples. |
+| Wrapper `Long` | `null` | Clearly expresses “no CAS yet,” but DTOs/mappers must not default it to `0L`. |
+| No `@Version` | Evaluates `@Id` (default) | Easily confused with pre-assigned keys; lacks automatic optimistic locking. |
 
-Nếu dự án có custom mapping, constructor binding hoặc copy entity từ JSON, cần kiểm tra cách kiểu version được khôi phục. Khi dùng `Long`, không lấy giá trị `0L` từ request làm “CAS hợp lệ” mà không hiểu newness semantics.
+If your project uses custom mapping, constructor binding, or copies entities from JSON, inspect how the version field is restored. When using `Long`, never accept `0L` from a request as a “valid CAS” without understanding newness semantics.
 
-### Không tùy ý đổi kiểu trong schema migration
+### Do not arbitrarily change the type during schema migration
 
-Nếu entity đã chạy production với `long version`, đổi sang `Long` cần test create, read, update, CAS conflict, auditing và serialization. CAS là metadata, nhưng thay đổi kiểu Java có thể ảnh hưởng mapping/null handling. Đừng đổi chỉ vì muốn một giá trị “dễ đọc hơn” trong API.
+If an entity runs in production with `long version`, switching to `Long` requires testing create, read, update, CAS conflicts, auditing, and serialization. Even though CAS is metadata, changing the Java type affects mapping/null handling. Do not change it merely to make an API response look “cleaner.”
 
-## 10. Version không phải thuộc tính JSON nghiệp vụ thông thường
+## 10. Version is not an ordinary business JSON property
 
-Couchbase có:
+Couchbase separates:
 
-- **Document key**: ID trong collection.
-- **Document content**: payload JSON.
-- **Document metadata**: CAS và expiry.
+- **Document key**: ID in the collection.
+- **Document content**: JSON payload.
+- **Document metadata**: CAS and expiry.
 
-Ví dụ:
+Example:
 
 ```text
 key:
@@ -422,14 +422,14 @@ content:
 
 metadata:
   CAS = opaque token
-  expiry = tùy chính sách TTL
+  expiry = per TTL policy
 ```
 
-Với Spring Data mapping thông thường, `@Version` liên kết với CAS, không phải một field JSON `version` cần client tự ghi và tăng.
+Under standard Spring Data mapping, `@Version` binds to CAS, not a JSON `version` field that clients write and increment themselves.
 
-Nếu bạn thật sự cần revision nghiệp vụ như `invoiceRevision=4` hoặc `schemaVersion=2`, hãy tạo **field riêng**, định nghĩa rõ ai được tăng và vì sao, không dùng `@Version` thay thế.
+If you genuinely need a business revision like `invoiceRevision=4` or `schemaVersion=2`, create a **separate field**, define who increments it and why, and do not substitute `@Version`.
 
-### Khi kiểm tra trực tiếp bằng Java SDK
+### When inspecting directly with the Java SDK
 
 ```java
 var result = cluster.bucket("shop")
@@ -441,32 +441,32 @@ long cas = result.cas();
 var body = result.contentAsObject();
 ```
 
-Ở đây `cas` đến từ metadata của `GetResult`; đọc `body.getLong("version")` không phải cách chuẩn để xác nhận `@Version` của Spring Data nếu JSON không có field đó.
+Here `cas` comes from `GetResult`'s metadata; reading `body.getLong("version")` is not the standard way to inspect Spring Data's `@Version` when the JSON has no such field.
 
-## 11. Phân biệt hành vi save, insert, replace và upsert
+## 11. Distinguishing save, insert, replace, and upsert behavior
 
-Đối với quyết định tạo hay cập nhật, tên API cũng có ý nghĩa.
+For creation vs. update decisions, API semantics also matter.
 
-| API/ý định | Khi key chưa tồn tại | Khi key đã tồn tại | Lưu ý |
+| API/intent | When key does not exist | When key already exists | Note |
 | --- | --- | --- | --- |
-| **Insert** | Tạo document. | Bị từ chối vì trùng key. | Dùng khi nghiệp vụ chỉ cho phép tạo mới. |
-| **Replace** | Bị từ chối nếu key không tồn tại. | Thay document, có thể kiểm tra CAS. | Dùng khi nghiệp vụ đòi hỏi document đã có. |
-| **Upsert** | Tạo. | Thay. | Nếu không có guard CAS, có nguy cơ ghi đè không mong muốn. |
-| **Repository save(entity)** | Theo chiến lược trạng thái/phiên bản/framework. | Theo chiến lược trạng thái/phiên bản/framework. | Không đồng nhất đơn giản với API SDK upsert vô điều kiện. |
+| **Insert** | Creates document. | Rejected due to duplicate key. | Use when business rules allow creation only. |
+| **Replace** | Rejected if key does not exist. | Replaces document, optionally checking CAS. | Use when business rules require an existing document. |
+| **Upsert** | Creates. | Replaces. | Without a CAS guard, risks unintended overwrites. |
+| **Repository `save(entity)`** | Follows state/version/framework strategy. | Follows state/version/framework strategy. | Do not naively equate with unconditional SDK upsert. |
 
-**Không suy từ tên `save()` rằng mọi trường hợp đều là upsert không điều kiện.** Spring Data Couchbase có logic mapping/version riêng; cần test hành vi theo version dependency thực tế.
+**Do not infer from the name `save()` that every case is an unconditional upsert.** Spring Data Couchbase has its own mapping/version logic; test exact behavior on your dependency version.
 
-Ví dụ Template fluent:
+Fluent Template example:
 
 ```java
-// Lệnh tạo mới có ý định tường minh.
+// Explicit create-only intent.
 OrderDocument created = couchbaseTemplate
     .insertById(OrderDocument.class)
     .inScope("commerce")
     .inCollection("orders")
     .one(order);
 
-// Với một API khác, upsert có ngữ nghĩa tạo hoặc thay.
+// Another API: upsert has create-or-replace semantics.
 OrderDocument upserted = couchbaseTemplate
     .upsertById(OrderDocument.class)
     .inScope("commerce")
@@ -474,34 +474,34 @@ OrderDocument upserted = couchbaseTemplate
     .one(otherOrder);
 ```
 
-Hai thao tác thuộc API entity của Spring Data, nhưng logic CAS/metadata có thể khác nhau. Nếu nghiệp vụ yêu cầu “chỉ update khi CAS đúng”, hãy dùng API/semantics bảo đảm điều đó và test bằng hai writer.
+Both operations belong to Spring Data's entity API, yet CAS/metadata logic can differ. If business logic requires “update only if CAS matches,” use an API/semantics guaranteeing that and test with two concurrent writers.
 
-### Khi nào dùng repository.save?
+### When to use repository.save?
 
-Dùng thuận tiện cho entity lifecycle thông thường có ID và `@Version`. Khi bạn cần kiểm soát insert-only hoặc replace-only một cách rõ ràng, Template fluent hoặc Java SDK có thể làm ý định rõ hơn, nhưng nhớ rằng SDK trực tiếp **không chạy Spring Data auditing callbacks**.
+Convenient for normal entity lifecycles with an ID and `@Version`. When you need explicit insert-only or replace-only control, the fluent Template or Java SDK can express intent more clearly, keeping in mind that direct SDK calls **do not execute Spring Data auditing callbacks**.
 
-## 12. Rủi ro khi tạo lại entity từ DTO cập nhật
+## 12. Risks of reconstructing an entity from an update DTO
 
-Mẫu code nguy hiểm:
+Dangerous code pattern:
 
 ```java
-// Client gửi {"status": "CONFIRMED"}
-// Server tạo một object mới chỉ có ID và status:
+// Client sends {"status": "CONFIRMED"}
+// Server constructs a fresh object with only ID and status:
 OrderDocument order =
     new OrderDocument(pathId, request.status());
 
-// version đang = 0!
+// version is 0!
 orderRepository.save(order);
 ```
 
-Theo state detection, entity này có thể được coi là **mới**, mặc dù command thực tế là cập nhật. Hành vi có thể:
+Per state detection, this entity can be treated as **new**, even though the actual command is an update. Consequences can include:
 
-- Chọn sai nhánh newness/auditing, khiến created fields bị điền sai.
-- Thực hiện mutation không phù hợp với nghiệp vụ.
-- Bị lỗi trùng document nếu thao tác insert-only được chọn.
-- Không kiểm tra đúng optimistic locking do không có CAS đã đọc.
+- Taking the wrong newness/auditing branch, corrupting created fields.
+- Executing a mutation inconsistent with business intent.
+- Failing with a duplicate-document error if an insert-only operation is chosen.
+- Failing to enforce optimistic locking because the previously read CAS was lost.
 
-### Cách an toàn hơn: load → kiểm tra → modify → save
+### Safer pattern: load → check → modify → save
 
 ```java
 public OrderDocument confirmOrder(String id) {
@@ -522,113 +522,113 @@ public OrderDocument confirmOrder(String id) {
 }
 ```
 
-Đoạn này là phương thức bên trong một service có repository được inject; bỏ qua khai báo class để tập trung vào ý tưởng. Trước khi đọc và ghi, service phải thực hiện authentication/authorization và tenant routing phù hợp. CAS được giữ từ entity đã load, nên một writer khác cập nhật giữa hai bước có thể được phát hiện.
+This is a method inside a service with an injected repository; class boilerplate is omitted to focus on the idea. Before reading and writing, the service must perform appropriate authentication/authorization and tenant routing. CAS is preserved from the loaded entity, so another writer updating in between is detected.
 
-### Nếu client gửi If-Match/ETag
+### If the client sends If-Match/ETag
 
-Một số API REST dùng `If-Match` để kiểm soát cập nhật từ UI:
+Some REST APIs use `If-Match` to guard UI updates:
 
-- Token phải gắn với **đúng resource, tenant và keyspace**.
-- Không cho client tự chọn một CAS rồi gán bừa vào entity.
-- Có thể cần so sánh token của client với version hiện tại theo contract API.
-- Sau khi đọc và kiểm tra ownership, chỉ cho mutation nếu điều kiện optimistic locking hợp lệ.
+- The token must bind to the **exact resource, tenant, and keyspace**.
+- Never let clients pick an arbitrary CAS and inject it blindly into the entity.
+- Compare the client's token against the current version per your API contract.
+- After loading and checking ownership, permit mutation only if optimistic locking preconditions hold.
 
-Cần thiết kế và kiểm thử protocol rõ ràng; không coi field `version` do client gửi là bằng chứng quyền truy cập.
+Design and test the protocol explicitly; never treat a client-supplied `version` field as proof of access permission.
 
-## 13. Tại sao retry sau CAS conflict phải đọc lại?
+## 13. Why must retries after a CAS conflict reload?
 
-Giả sử A và B cùng đọc đơn hàng ở trạng thái `NEW`. A xác nhận, B muốn hủy.
+Suppose A and B both read an order in `NEW` state. A confirms it; B wants to cancel it.
 
-Nếu B bị CAS conflict, việc lặp lại `save(staleEntity)` không cập nhật CAS. Ngay cả khi bằng cách nào đó bỏ qua conflict, thao tác hủy có thể không còn hợp lệ sau khi đã xác nhận.
+If B hits a CAS conflict, repeating `save(staleEntity)` does not refresh CAS. Even if the conflict were somehow bypassed, cancellation may no longer be valid once confirmed.
 
-Chu trình đúng:
+Correct cycle:
 
 ```mermaid
 flowchart TD
-    A["Load entity + CAS hiện tại"] --> B["Authorize + domain validation"]
+    A["Load entity + current CAS"] --> B["Authorize + domain validation"]
     B --> C["Apply command"]
     C --> D["Save with CAS"]
-    D --> E{"Kết quả?"}
-    E -->|Success| F["Trả kết quả đã commit"]
-    E -->|CAS conflict| G{"Còn lượt retry?"}
-    G -->|Có| H["Backoff ngắn / ghi metric"]
+    D --> E{"Outcome?"}
+    E -->|Success| F["Return committed result"]
+    E -->|CAS conflict| G{"Retries left?"}
+    G -->|Yes| H["Short backoff / record metric"]
     H --> A
-    G -->|Không| I["409 Conflict hoặc xử lý nghiệp vụ"]
-    E -->|Lỗi khác| J["Phân loại timeout/RBAC/resource"]
+    G -->|No| I["409 Conflict or domain handling"]
+    E -->|Other error| J["Classify timeout/RBAC/resource"]
 ```
 
-Một retry hợp lý nên:
+A well-behaved retry should:
 
-1. Đặt giới hạn số lần và thời gian.
-2. Nạp lại document, không tăng thủ công CAS.
-3. Kiểm tra lại business rule và quyền.
-4. Tạo mutation xác định/idempotent theo command ID nếu cần.
-5. Không gửi email/payment/broker trong callback trước khi commit.
-6. Phân biệt CAS conflict với timeout không rõ kết quả hoặc lỗi hạ tầng.
+1. Cap attempt count and total duration.
+2. Reload the document rather than manually incrementing CAS.
+3. Re-check business rules and permissions.
+4. Keep mutations deterministic/idempotent by command ID if needed.
+5. Never send emails/payments/broker messages inside callbacks prior to commit.
+6. Distinguish CAS conflicts from ambiguous timeouts or infrastructure failures.
 
-**Auditing side effect:** một callback có thể đã điền `lastModifiedBy` vào object stale trước khi mutation thất bại. Điều đó không chứng minh document ở server đã được Bob cập nhật.
+**Auditing side effect:** a callback may already have set `lastModifiedBy` on the stale object before the mutation failed. That does not prove the server document was updated by Bob.
 
-## 14. Khi cùng ID ở nhiều collection: CAS và isNew thuộc đúng keyspace
+## 14. Same ID across multiple collections: CAS and isNew belong to the keyspace
 
-Couchbase keyspace là:
+Couchbase keyspace is:
 
 ```text
 bucket.scope.collection
 ```
 
-Ví dụ:
+Example:
 
 ```text
 shop.commerce.orders        id=order::1001  CAS=A
 shop.archive.orders_history id=order::1001  CAS=B
 ```
 
-Hai document là **độc lập**, dù ID giống nhau. CAS của collection current **không phải** CAS của archive.
+The two documents are **independent**, even with identical IDs. The CAS in the active collection **is not** the CAS in the archive.
 
-### Lỗi thường gặp khi copy entity
+### Common bug when copying entities
 
 ```java
 OrderDocument loaded = orderRepository
     .findById("order::1001")
     .orElseThrow();
 
-// Giả sử muốn lưu sang archive, KHÔNG copy mù CAS của current.
+// Suppose we want to save to archive: DO NOT blindly copy current's CAS.
 ```
 
-Nếu mang entity với `version=A` sang archive rồi gọi save, framework có thể đánh giá nó là **không mới** và dùng CAS không tương ứng với document ở archive. Kết quả có thể là conflict, not found hoặc semantics không mong muốn, tùy đường API.
+If you carry the entity with `version=A` into archive and call save, the framework may classify it as **not new** and pass a CAS unrelated to the archive document. The result can be a conflict, not-found error, or unintended semantics depending on the API path.
 
-**Cách thiết kế tốt hơn:**
+**Better design:**
 
-- Tách lệnh tạo archive document rõ ràng.
-- Xác định metadata nào cần giữ (người tạo đơn gốc) và metadata nào là riêng của thao tác archive (người archive).
-- Dùng kiểu entity/archive DTO riêng nếu nghiệp vụ có schema khác.
-- Không tự reset CAS trên một entity đang đại diện document đã load rồi coi đó là “copy an toàn”; hãy tạo một object mới cho document đích theo chiến lược insert đã chọn và test.
-- Xác minh độc lập bằng SDK theo **đúng bucket.scope.collection**.
+- Separate the command that creates an archive document explicitly.
+- Decide which metadata to preserve (original order creator) and which belongs to the archival action itself (archiving actor).
+- Use a dedicated entity/archive DTO if schemas differ.
+- Never reset CAS on a loaded live entity and treat it as a “safe copy”; construct a fresh object for the target document following your chosen insert strategy and test it.
+- Verify independently using the SDK at the **exact `bucket.scope.collection`**.
 
-Nếu ứng dụng multi-bucket dùng nhiều `CouchbaseClientFactory`/Template, thay `inScope` không thay bucket của Template. Đây là một rủi ro định tuyến **ngoài** phạm vi `@Version`.
+If a multi-bucket app uses multiple `CouchbaseClientFactory`/Templates, calling `inScope` does not change a Template's bucket. That is a routing risk **outside** `@Version`'s scope.
 
-## 15. Version trong SQL++ và query projection
+## 15. Version in SQL++ and query projections
 
-Hai đường đọc thường gặp:
+Two common read paths:
 
 ```java
-// KV theo ID:
+// KV by ID:
 OrderDocument order = orderRepository
     .findById("order::1001")
     .orElseThrow();
 
-// SQL++ finder theo thuộc tính:
+// SQL++ finder by property:
 java.util.List<OrderDocument> confirmed =
     orderRepository.findByStatus("CONFIRMED");
 ```
 
-Finder `findByStatus` là ví dụ: interface repository của ứng dụng cần khai báo method đó và index/query phù hợp.
+The `findByStatus` finder is illustrative: your application repository interface must declare the method and have an appropriate index/query.
 
-Với KV theo ID, Spring Data có thể lấy CAS từ metadata của get-result. Với SQL++, **để materialize entity đầy đủ và phục hồi `@Version`**, query sinh ra/câu query tùy chỉnh phải trả đủ thông tin Spring Data cần, gồm ID/CAS hoặc projection theo contract mapping của phiên bản.
+With KV by ID, Spring Data retrieves CAS from the get-result metadata. With SQL++, **to materialize a full entity and restore `@Version`**, the generated or custom query must return all info Spring Data expects, including ID/CAS or projections adhering to the version's mapping contract.
 
-### Đừng viết SELECT thiếu metadata rồi tin version hợp lệ
+### Do not write a partial SELECT and assume version is valid
 
-Ví dụ SQL++ dùng cho báo cáo:
+Reporting SQL++ example:
 
 ```sql
 SELECT o.status, o.customerId
@@ -636,15 +636,15 @@ FROM `shop`.`commerce`.`orders` AS o
 WHERE o.status = "CONFIRMED";
 ```
 
-Nếu cố map một kết quả chỉ có vài field này thành `OrderDocument` đầy đủ, bạn có thể không có ID/CAS/auditing fields cần thiết. Không nên `save()` lại một partial entity như thể nó đã được tải đầy đủ để cập nhật.
+Trying to map a result selecting only a couple of fields into a full `OrderDocument` can leave out required ID/CAS/auditing fields. Never `save()` a partial entity back as if it were a full loaded document for updates.
 
-Nếu chỉ cần báo cáo, dùng **DTO/projection chỉ đọc**. Nếu cần read-modify-write, ưu tiên nạp entity đầy đủ bằng repository/Template theo ID với CAS hợp lệ.
+When only reporting is needed, use a **read-only DTO/projection**. When read-modify-write is needed, prefer loading the full entity via repository/Template by ID with valid CAS.
 
-### Query tùy chỉnh và mapping metadata
+### Custom queries and mapping metadata
 
-Spring Data Couchbase cung cấp SpEL cho query entity như `#{#n1ql.selectEntity}` và `#{#n1ql.filter}` trong một số kiểu `@Query`, giúp tạo phần query theo mapping cần thiết.
+Spring Data Couchbase provides SpEL expressions for entity queries such as `#{#n1ql.selectEntity}` and `#{#n1ql.filter}` in certain `@Query` forms, generating query clauses aligned with mapping requirements.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 import java.util.List;
@@ -661,11 +661,11 @@ public interface OrderQueryRepository
 }
 ```
 
-Với query có `FROM` hardcode hoặc projection thủ công, phải kiểm tra SQL++ cuối cùng có đúng keyspace, type filter, ID/CAS metadata, không chỉ xem số hàng trả về.
+For queries with hardcoded `FROM` clauses or manual projections, verify the final SQL++ contains the right keyspace, type filter, and ID/CAS metadata rather than checking row count alone.
 
-### CAS trong SQL++
+### CAS in SQL++
 
-Couchbase SQL++ có thể trả metadata bằng `META(alias).cas`:
+Couchbase SQL++ can return metadata via `META(alias).cas`:
 
 ```sql
 SELECT META(o).id AS documentId,
@@ -675,29 +675,29 @@ FROM `shop`.`commerce`.`orders` AS o
 WHERE META(o).id = $documentId;
 ```
 
-Đây là truy vấn minh họa để **quan sát metadata**. Nó không khẳng định field alias `cas` tự động ánh xạ thành `@Version` trong mọi phiên bản Spring Data. Với entity mapping, hãy dùng query do framework tạo hoặc đúng alias/projection mà converter yêu cầu.
+This is an illustrative query for **observing metadata**. It does not imply a field aliased `cas` automatically maps to `@Version` in every Spring Data release. For entity mapping, use framework-generated queries or the exact aliases/projections required by your converter.
 
-## 16. Bảo đảm query SQL++ nhìn thấy bản ghi vừa tạo
+## 16. Ensuring SQL++ queries see newly created records
 
-KV `findById` và SQL++ finder không có cùng consistency mặc định. Một document vừa được tạo có thể được KV nhìn thấy nhưng SQL++ chưa thấy nếu secondary index đang cập nhật.
+KV `findById` and SQL++ finders do not share the same default consistency. A newly created document may be visible via KV while SQL++ does not see it yet because the secondary index is still catching up.
 
-Đừng kết luận “`@Version` coi là mới sai” chỉ từ việc một finder SQL++ trả danh sách rỗng ngay sau insert.
+Do not conclude “`@Version` detected newness wrong” simply because a SQL++ finder returns an empty list immediately after insert.
 
-Quy trình chẩn đoán:
+Diagnostic steps:
 
-1. Đọc trực tiếp key trong collection bằng Java SDK KV.
-2. Kiểm tra JSON và CAS metadata.
-3. Đọc qua repository `findById` theo đúng keyspace.
-4. Kiểm tra query SQL++, index, type discriminator và scan consistency.
-5. Với test cần read-after-write qua Query Service, cân nhắc `REQUEST_PLUS` và nhận thức chi phí chờ index.
+1. Read the key directly in the collection using Java SDK KV.
+2. Inspect the JSON and CAS metadata.
+3. Read via repository `findById` on the exact keyspace.
+4. Check the SQL++ query, indexes, type discriminator, and scan consistency.
+5. For tests requiring read-after-write via Query Service, consider `REQUEST_PLUS` while accounting for index-wait latency.
 
-### Index không phải ràng buộc version
+### Indexes are not version constraints
 
-Chỉ mục SQL++ có thể tăng tốc tìm theo `status`/`customerId`, nhưng nó không biến `@Version` thành unique constraint trên một field JSON. CAS thuộc thao tác mutation của **document cụ thể**, không phải khóa toàn bảng.
+SQL++ indexes speed up lookups by `status`/`customerId`, but do not turn `@Version` into a unique constraint on a JSON field. CAS applies to mutations on a **specific document**, not table-wide locking.
 
-## 17. @Version không thay thế transaction
+## 17. @Version does not replace transactions
 
-CAS bảo vệ **một document** khỏi lost update khi writer dùng đúng CAS. Một nghiệp vụ có thể cần cập nhật nhiều document:
+CAS protects **a single document** from lost updates when writers supply the right CAS. A business operation may need to update multiple documents:
 
 ```text
 shop.commerce.orders
@@ -705,37 +705,37 @@ shop.inventory.stock
 shop.operations.outbox_events
 ```
 
-Dù từng entity có `@Version`, ba lời gọi `save()` độc lập **không tự là một transaction nguyên tử**. Nếu cần tất cả hoặc không gì, dùng API transaction được Couchbase và phiên bản Spring Data/SDK hỗ trợ, hoặc thiết kế workflow/outbox phù hợp.
+Even if each entity has `@Version`, three independent `save()` calls **do not form an atomic transaction**. When all-or-nothing atomicity is required, use the transaction API supported by Couchbase and your Spring Data/SDK version, or an appropriate workflow/outbox design.
 
-### Transaction callback có thể chạy lại
+### Transaction callbacks can re-execute
 
-Với Java SDK transaction:
+With Java SDK transactions:
 
-- Lambda transaction có thể được thực thi lại khi gặp xung đột.
-- Không gọi API thanh toán, gửi email hay broker trong lambda nếu side effect không idempotent.
-- Nếu dùng SDK trực tiếp để ghi document, **Spring Data entity callbacks/auditing không tự chạy**.
-- Nếu command cần audit metadata, cung cấp actor/timestamp tin cậy cho đường transaction đó.
+- Transaction lambdas can re-run upon contention.
+- Never call payment APIs, send emails, or publish to brokers inside the lambda if side effects are non-idempotent.
+- When using the SDK directly to write documents, **Spring Data entity callbacks/auditing do not run automatically**.
+- If the command needs audit metadata, supply trusted actor/timestamps within that transaction path.
 
-Đừng lấy `version=0` rồi gọi `upsert` từ SDK và mong Spring Data tự điền `createdBy`; hai pipeline khác nhau.
+Do not take `version=0`, call `upsert` from the SDK, and expect Spring Data to populate `createdBy`; those are two separate pipelines.
 
-## 18. TTL và metadata cũng tác động đến CAS
+## 18. TTL and metadata also affect CAS
 
-TTL/expiry là metadata thời gian sống của document trên Couchbase Server. Một mutation nội dung hoặc metadata của document có thể khiến CAS thay đổi.
+TTL/expiry is document lifetime metadata on Couchbase Server. Mutating either content or metadata of a document can change its CAS.
 
-Ví dụ:
+Example:
 
-- A đọc document với CAS=X.
-- B thay đổi expiry hoặc cập nhật nội dung.
-- A cố replace bằng CAS=X.
-- Server có thể phát hiện version mismatch.
+- A reads document with CAS=X.
+- B updates expiry or modifies content.
+- A attempts replace with CAS=X.
+- Server can detect a version mismatch.
 
-Đó là điều mong muốn của optimistic locking: thay đổi metadata có thể ảnh hưởng tính hợp lệ của CAS đã đọc. Nhưng **`@CreatedDate` không phải TTL**, và server tự xóa document khi hết hạn **không gọi** callback auditing của JVM.
+That is the intended behavior of optimistic locking: metadata changes affect the validity of a previously read CAS. However, **`@CreatedDate` is not TTL**, and server-side document expiration **does not invoke** JVM auditing callbacks.
 
-Nếu document hết hạn giữa thời điểm đọc và save, kết quả có thể là not found/insert semantics khác với CAS conflict. Phải phân loại lỗi đúng, không coi mọi lỗi lưu là “người khác sửa đơn hàng”.
+If a document expires between read and save, the outcome may be not-found/insert semantics rather than a CAS conflict. Classify errors accurately instead of treating every save failure as “someone else edited the order.”
 
-## 19. Khi nào nên cân nhắc Persistable?
+## 19. When should you consider Persistable?
 
-Spring Data Commons cho phép entity thực thi `Persistable<ID>` để tùy chỉnh `isNew()`:
+Spring Data Commons allows entities to implement `Persistable<ID>` to customize `isNew()`:
 
 ```java
 import org.springframework.data.domain.Persistable;
@@ -758,26 +758,26 @@ public class CustomEntity implements Persistable<String> {
         return newEntity;
     }
 
-    // Constructor / persistence lifecycle cần quản lý newEntity.
+    // Constructor / persistence lifecycle must manage newEntity.
 }
 ```
 
-Đây chỉ là **minh họa cơ chế Spring Data Commons**, không phải một entity Couchbase production hoàn chỉnh. Nếu dùng `Persistable`:
+This only **illustrates the Spring Data Commons mechanism**, not a complete production Couchbase entity. If using `Persistable`:
 
-- Phải định nghĩa cách chuyển `newEntity` thành `false` sau khi load/save thành công.
-- Cần hiểu cách auditing dùng state detection.
-- Vẫn cần `@Version`/CAS hoặc cơ chế concurrency tương ứng khi muốn tránh lost update.
-- Tránh biến thuộc tính `isNew` thành dữ liệu JSON không mong muốn; cân nhắc `@Transient` và field/property access.
-- Không cho client tự quyết định `isNew` qua request DTO.
-- Viết integration tests riêng cho insert, update, CAS và auditing.
+- Define how `newEntity` switches to `false` after successful load/save.
+- Understand how auditing uses state detection.
+- Keep `@Version`/CAS or equivalent concurrency control if preventing lost updates.
+- Avoid persisting `isNew` as unwanted JSON data; consider `@Transient` and field/property access.
+- Never let clients control `isNew` through request DTOs.
+- Write dedicated integration tests for insert, update, CAS, and auditing.
 
-Với phần lớn entity Couchbase có ID được cấp sẵn và optimistic locking, **dùng `@Version long` đúng cách đơn giản và dễ kiểm soát hơn** tự quản lý cờ newness.
+For most Couchbase entities with pre-assigned IDs and optimistic locking, **using `@Version long` properly is simpler and easier to control** than managing a manual newness flag.
 
-## 20. Reactive repository: quy tắc không đổi, cách thực thi khác
+## 20. Reactive repositories: same rules, different execution
 
-Entity reactive có `@Version` tương tự imperative. Tuy nhiên, `ReactiveCouchbaseRepository.save(entity)` tạo publisher; thao tác thực thi khi có subscriber.
+Reactive entities use `@Version` identically to imperative ones. However, `ReactiveCouchbaseRepository.save(entity)` builds a publisher; execution happens only upon subscription.
 
-Ví dụ:
+Example:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -788,9 +788,9 @@ Mono<OrderDocument> result =
     );
 ```
 
-Không nên chỉ tạo `Mono` rồi assert entity ban đầu có version khác 0; publisher chưa được subscribe thì chưa chứng minh write đã hoàn tất.
+Do not simply create the `Mono` and assert the original entity has non-zero version; an unsubscribed publisher proves nothing about write completion.
 
-### Dùng StepVerifier
+### Using StepVerifier
 
 ```java
 import reactor.test.StepVerifier;
@@ -811,32 +811,32 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Đây là **đoạn test trong class có bean reactive repository**, không phải ví dụ tự chạy; cần Testcontainers/cluster test và cấu hình bucket/scope/collection. Sau đó nên dùng SDK đọc metadata CAS để xác minh giá trị server.
+This is a **test snippet inside a class with the reactive repository bean**, not a standalone runnable example; it needs Testcontainers/test cluster and configured bucket/scope/collection. Follow up by reading CAS metadata with the SDK to verify server state.
 
-### Retry reactive
+### Reactive retry
 
 ```java
 reactiveOrderRepository.save(entity)
     .retry(2);
 ```
 
-`retry(2)` chỉ là retry theo lỗi của Reactor, **không tự reload entity hoặc cập nhật CAS**. Nếu server báo conflict, lặp lại `save(entity)` với version cũ có thể tiếp tục thất bại. Nên thiết kế lại pipeline theo **load → domain check → mutate → save** có giới hạn attempt, đồng thời chống tác dụng phụ lặp khi resubscribe.
+`retry(2)` is only Reactor error retry; it **does not reload the entity or refresh CAS**. If the server reports a conflict, re-running `save(entity)` with the stale version will keep failing. Structure the pipeline as **load → domain check → mutate → save** with bounded attempts, while guarding against duplicate side effects on resubscription.
 
-Reactive auditing cần `@EnableReactiveCouchbaseAuditing` và `ReactiveAuditorAware<T>` tương ứng nếu ghi created/modified actor. Không dùng `ThreadLocal` mutable làm nguồn user cho nhiều pipeline đồng thời.
+Reactive auditing requires `@EnableReactiveCouchbaseAuditing` and a matching `ReactiveAuditorAware<T>` when tracking created/modified actors. Never use mutable `ThreadLocal` as the user source across concurrent reactive pipelines.
 
-## 21. Test nhanh bằng Spring Data: create → update
+## 21. Quick test with Spring Data: create → update
 
-Một integration test tối thiểu nên kiểm tra cả state detection lẫn metadata.
+A minimal integration test should verify both state detection and metadata.
 
-Chuẩn bị:
+Setup:
 
-- `OrderDocument` có `@Version long` và bốn auditing annotations.
-- `@EnableCouchbaseAuditing` đã được kích hoạt.
-- `AuditorAware<String>` trả actor có chủ đích.
-- Bucket `shop`, scope `commerce`, collection `orders` tồn tại.
-- Repository được Spring quản lý, không mock.
+- `OrderDocument` with `@Version long` and the four auditing annotations.
+- `@EnableCouchbaseAuditing` enabled.
+- `AuditorAware<String>` returning an intentional actor.
+- Bucket `shop`, scope `commerce`, collection `orders` exist.
+- Spring-managed repository, not mocked.
 
-Ví dụ JUnit:
+JUnit example:
 
 ```java
 import java.util.UUID;
@@ -859,7 +859,7 @@ class OrderVersionIT {
 
         OrderDocument fresh = new OrderDocument(id, "NEW");
 
-        // Giá trị primitive mặc định là dấu hiệu entity mới.
+        // Default primitive value signals a new entity.
         assertEquals(0L, fresh.getVersion());
 
         OrderDocument created = orderRepository.save(fresh);
@@ -887,11 +887,11 @@ class OrderVersionIT {
 }
 ```
 
-**Đây là khung test:** cần `@SpringBootTest`/context tương ứng, Testcontainers hoặc cluster test và dữ liệu được provision. Nếu auditing có DateTimeProvider riêng, assertions về thời gian cần nhất quán với cấu hình. Test có thể cần làm sạch key sau khi chạy nếu dùng cluster chia sẻ.
+**This is a test skeleton:** it requires `@SpringBootTest`/appropriate context, Testcontainers or a test cluster, and provisioned data. If auditing uses a custom `DateTimeProvider`, time assertions must match its configuration. Tests may need key cleanup afterward when sharing a cluster.
 
-## 22. Test CAS conflict bằng hai bản đọc độc lập
+## 22. Testing CAS conflicts with two independent reads
 
-Phép thử này xác minh version thực sự ngăn lost update:
+This test verifies version actually prevents lost updates:
 
 ```java
 @Test
@@ -926,13 +926,13 @@ void staleCopyMustNotOverwriteAnotherWriter() {
 }
 ```
 
-Ví dụ này đặt trong cùng class test có repository và import JUnit; trong một số phiên bản, exception translation cụ thể có thể khác. Nếu cần hỗ trợ nhiều phiên bản, kiểm tra cause chain nhưng **không catch mọi exception rồi cho test pass**.
+This example belongs in the same test class with the repository and JUnit imports; across versions, exact exception translation may vary. If supporting multiple versions, inspect the cause chain rather than **catching every exception and passing the test**.
 
-Thử thêm negative case: save lại một instance mới với cùng ID nhưng `version=0` và xác minh ứng dụng **không âm thầm overwrite** đơn hàng đã có theo chính sách được thiết kế.
+Add a negative test: save a fresh instance with the same ID and `version=0` and verify the application **does not silently overwrite** the existing order per your designed policy.
 
-## 23. Oracle độc lập bằng Couchbase Java SDK
+## 23. Independent oracle using the Couchbase Java SDK
 
-Test chỉ save rồi find qua cùng repository có thể bỏ sót lỗi mapping keyspace hoặc data conversion. Nên dùng SDK đọc trực tiếp:
+Tests that only save and find through the same repository can miss keyspace mapping or data conversion bugs. Read directly via the SDK:
 
 ```java
 import com.couchbase.client.java.kv.GetResult;
@@ -950,28 +950,28 @@ assertEquals("CONFIRMED", json.getString("status"));
 assertEquals(actualCas, stored.getVersion());
 ```
 
-**Lưu ý import:** `GetResult` của Couchbase Java SDK nằm trong `com.couchbase.client.java.kv`. Dùng đúng phiên bản SDK và đối chiếu `result.cas()` với trường `@Version` được Spring Data materialize từ **cùng document tại cùng keyspace**.
+**Import note:** Couchbase Java SDK's `GetResult` lives in `com.couchbase.client.java.kv`. Use the matching SDK version and compare `result.cas()` with the `@Version` field materialized by Spring Data from **the same document in the same keyspace**.
 
-### Test nhiều collection
+### Testing multiple collections
 
-Gieo cùng ID tại hai collection:
+Seed the same ID in two collections:
 
 ```text
 shop.commerce.orders        -> status=CURRENT, CAS=A
 shop.archive.orders_history -> status=ARCHIVED, CAS=B
 ```
 
-Dùng repository/Template đọc từng collection và SDK đối chiếu CAS. Không nên chỉ assert ID giống nhau; cần assert cả **status và keyspace** để phát hiện định tuyến sai.
+Use repositories/Templates to read each collection and the SDK to cross-check CAS. Never assert only matching IDs; assert both **status and keyspace** to catch misrouting.
 
-### Test ánh xạ khi dùng SQL++
+### Testing mapping when using SQL++
 
-Nếu code sử dụng SQL++ finder để load entity rồi save, thêm test assertion `loaded.getVersion()` bằng CAS được SDK đọc. Với projection/DTO không có metadata, không được coi entity đó là một bản đầy đủ an toàn để update.
+If code uses a SQL++ finder to load entities and then save them, add a test asserting `loaded.getVersion()` equals the CAS read by the SDK. For projections/DTOs lacking metadata, never treat them as complete instances safe for updates.
 
-## 24. Test sai nhánh auditing khi bỏ @Version
+## 24. Testing wrong auditing branch when @Version is omitted
 
-Đây là phép thử có giá trị để minh họa vai trò `@Version`.
+This is a valuable experiment demonstrating `@Version`'s role.
 
-Tạo một entity test:
+Create a test entity:
 
 ```java
 @Document
@@ -986,157 +986,156 @@ public class OrderWithoutVersion {
     @LastModifiedDate
     private Instant modifiedAt;
 
-    // Constructor/getters/setters theo convention mapping.
+    // Constructor/getters/setters per mapping convention.
 }
 ```
 
-Cho entity này một ID được cấp trước; so sánh với entity có `@Version` khi gọi save trong test. Tài liệu Couchbase dự báo **creation auditing** có thể sai nhánh nếu thiếu version.
+Give this entity a pre-assigned ID; compare against the `@Version` entity when saving in a test. Couchbase documentation warns **creation auditing** can take the wrong branch when version is absent.
 
-Tuy nhiên, không cần cố ép một test phải chạy đến DB thành công theo một hành vi insert/update cụ thể ở mọi release. Một test giải thích newness bằng entity metadata cộng với integration test của entity chuẩn đã đủ minh họa; ở STEP 6 cần đối chiếu version cụ thể nếu muốn khẳng định exception chính xác.
+However, do not force a test to assert one specific insert/update DB behavior across every release. A unit test demonstrating newness from entity metadata combined with integration tests on the proper versioned entity suffices; for exact exception expectations, check your specific version.
 
-**Đừng áp test này lên production bucket**, vì có thể tạo dữ liệu thiếu created audit metadata.
+**Never run this test against a production bucket**, as it can leave documents missing created audit metadata.
 
-## 25. Test độ bền vững khi có nhiều entrypoint ghi
+## 25. Testing robustness across multiple write entrypoints
 
-Trong hệ thống thật, entity có thể bị ghi bởi:
+In real systems, entities may be written by:
 
-| Đường ghi | Có Spring Data newness/auditing tự động? | Kiểm thử |
+| Write path | Automatic Spring Data newness/auditing? | Testing |
 | --- | --- | --- |
-| `CouchbaseRepository.save(entity)` | Theo mapping/lifecycle đã cấu hình. | Create/update/CAS/audit. |
-| `CouchbaseTemplate.insertById/upsertById(entity)` | Có entity mapping, nhưng cần xét semantics API. | Phân biệt insert/upsert; metadata. |
-| `ReactiveCouchbaseRepository.save(entity)` | Dùng reactive pipeline. | StepVerifier + CAS SDK. |
-| Java SDK `collection.upsert(id, json)` | **Không** chạy Spring Data callback/auditing. | SDK oracle và policy riêng. |
-| SQL++ `UPDATE ... SET ...` | **Không** gọi EntityCallback trên từng entity. | Metadata/cas sau DML, query consistency. |
-| Import/ETL/XDCR | Không tự chạy auditing JVM. | Data quality/migration test. |
-| Server TTL expiry | Không phải save/delete Spring Data. | Test expiry policy. |
+| `CouchbaseRepository.save(entity)` | Follows configured mapping/lifecycle. | Create/update/CAS/audit. |
+| `CouchbaseTemplate.insertById/upsertById(entity)` | Uses entity mapping, though API semantics differ. | Separate insert/upsert; metadata. |
+| `ReactiveCouchbaseRepository.save(entity)` | Uses reactive pipeline. | `StepVerifier` + SDK CAS. |
+| Java SDK `collection.upsert(id, json)` | **Does not** run Spring Data callbacks/auditing. | SDK oracle and dedicated policy. |
+| SQL++ `UPDATE ... SET ...` | **Does not** invoke `EntityCallback` per entity. | Post-DML metadata/CAS, query consistency. |
+| Import/ETL/XDCR | Does not run JVM auditing. | Data quality/migration tests. |
+| Server TTL expiry | Not a Spring Data save/delete. | Test expiry policy. |
 
-Điều quan trọng là `@Version` **không tự ép các client khác** phải dùng CAS của entity Java. Nếu một SDK client gọi unconditional upsert, nó có thể thay document mà không có cơ chế optimistic lock của Spring Data; CAS vẫn đổi và lần save sau đó của repository có thể phát hiện conflict.
+Crucially, `@Version` **does not force other clients** to respect the Java entity's CAS. If an SDK client runs an unconditional upsert, it can replace the document without Spring Data's optimistic locking; CAS still changes, so a subsequent repository save can detect the conflict.
 
-## 26. Những lỗi thường gặp và cách chẩn đoán
+## 26. Common errors and how to diagnose them
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | How to check |
 | --- | --- | --- |
-| Entity có ID nhưng creation audit null | Thiếu `@Version`, Spring Data xem ID khác null là không mới. | Thêm/test `@Version long`, kiểm tra auditing config. |
-| `version=0` trên entity mới | Đây là sentinel newness của primitive, không phải CAS từ server. | Save qua pipeline phù hợp rồi kiểm tra CAS được trả. |
-| `Long version=0L` nhưng kỳ vọng isNew=true | Wrapper dùng `null` làm dấu hiệu mới theo Commons. | Khởi tạo đúng null và test. |
-| Version không tăng 1, 2, 3 | CAS là opaque metadata. | So sánh bằng equality/inequality, không cộng 1. |
-| Save stale bị `OptimisticLockingFailureException` | Một writer khác đã mutate document. | Reload → validate → retry có giới hạn. |
-| Save từ DTO partial bị lỗi hoặc sai auditing | Dựng entity mới có ID nhưng mất CAS/version. | Load entity đầy đủ trước khi modify/save. |
-| `@CreatedBy` đổi khi update | Newness sai, DTO tự ghi created fields hoặc callback tùy chỉnh. | Kiểm tra version/auditor/mapper và lifecycle. |
-| Ghi sang archive bị lỗi CAS | Copy version từ collection live sang archive. | Tạo archive entity theo insert semantics, không tái sử dụng CAS. |
-| SQL++ finder trả version=0 | Projection/metadata chưa đầy đủ. | Query mapping/type discriminator/META cas, dùng entity select đúng. |
-| SDK upsert không điền `createdAt` | SDK bypass auditing. | Thêm audit policy cho đường SDK hoặc dùng Spring Data. |
-| CAS conflict sau thay TTL | CAS thay đổi khi metadata thay đổi. | Phân loại expiry/mutation, reload CAS mới. |
-| Finder SQL++ không thấy document vừa ghi | Index/scan consistency chưa bắt kịp. | Kiểm tra KV, index readiness, REQUEST_PLUS nếu cần. |
-| Test save/find pass nhưng sai collection | Hai thao tác cùng nhắm sai keyspace. | SDK oracle đọc đúng bucket.scope.collection. |
-| Event callback đã sửa entity nhưng DB không đổi | Mutation thất bại sau callback. | Kiểm tra kết quả commit, không chỉ trạng thái JVM. |
-| Retry email lặp khi CAS conflict | Side effect đặt trong callback trước save. | Di chuyển sang outbox/worker với idempotency. |
-| Transaction nhiều document không nguyên tử | Nhiều `save()` độc lập không tự tạo transaction. | Dùng API transaction thích hợp hoặc workflow/outbox. |
+| Entity has ID but creation audit is null | Missing `@Version`; Spring Data treats non-null ID as not new. | Add/test `@Version long`, inspect auditing config. |
+| `version=0` on new entity | Primitive newness sentinel, not server CAS. | Save through supported pipeline and inspect returned CAS. |
+| `Long version=0L` yet expected `isNew=true` | Wrapper uses `null` as newness sentinel per Commons. | Initialize as `null` and test. |
+| Version does not increment 1, 2, 3 | CAS is opaque metadata. | Compare with equality/inequality, never add 1. |
+| Stale save throws `OptimisticLockingFailureException` | Another writer mutated the document. | Reload → validate → bounded retry. |
+| Save from partial DTO fails or corrupts auditing | Built new entity with ID but lost CAS/version. | Load full entity before modifying/saving. |
+| `@CreatedBy` changes on update | Wrong newness, DTO overwrites created fields, or custom callback. | Check version/auditor/mapper and lifecycle. |
+| Saving to archive fails with CAS error | Copied version from live collection to archive. | Create archive entity with insert semantics, never reuse CAS. |
+| SQL++ finder returns `version=0` | Incomplete projection/metadata. | Check query mapping/type discriminator/`META` cas; use full entity select. |
+| SDK upsert omits `createdAt` | SDK bypasses auditing. | Add audit policy for SDK path or use Spring Data. |
+| CAS conflict after TTL change | CAS changes when metadata changes. | Classify expiry/mutation, reload fresh CAS. |
+| SQL++ finder misses newly written document | Index/scan consistency lag. | Check KV, index readiness, `REQUEST_PLUS` if needed. |
+| Save/find test passes yet targets wrong collection | Both operations target the same wrong keyspace. | SDK oracle reads the exact `bucket.scope.collection`. |
+| Event callback modified entity yet DB unchanged | Mutation failed after callback. | Verify commit outcome, not just JVM state. |
+| Retries send duplicate emails on CAS conflict | Side effect placed in pre-save callback. | Move to outbox/worker with idempotency. |
+| Multi-document transactions not atomic | Multiple independent `save()` calls do not form a transaction. | Use appropriate transaction API or workflow/outbox. |
 
-### Trình tự debug thực tế
+### Practical debugging order
 
-1. Xác định **đúng bucket.scope.collection** và document ID.
-2. Xem entity có `@Version`, dùng `long` hay `Long`.
-3. In ra trạng thái version/ID tại **trước khi save**, nhưng không log dữ liệu nhạy cảm.
-4. Kiểm tra source entity là object mới hay được load từ repository/Template.
-5. Xác nhận auditing được bật và actor/time provider đúng.
-6. Nếu có lỗi, phân loại DocumentExists/NotFound/CAS/permission/timeout.
-7. Đọc trực tiếp SDK: key có tồn tại, body ra sao và CAS nào?
-8. Nếu có SQL++, kiểm tra query projection, keyspace, index và consistency.
-9. Với concurrent writer, kiểm tra load-update-write và retry policy.
-10. Khi chỉnh code, thêm test hai writers và test create/update có auditing.
+1. Identify the **exact `bucket.scope.collection`** and document ID.
+2. Check whether the entity has `@Version` (`long` vs. `Long`).
+3. Log version/ID state **before save**, without logging sensitive data.
+4. Check whether the entity is newly instantiated or loaded from repository/Template.
+5. Verify auditing is enabled and actor/time providers are correct.
+6. On failure, classify DocumentExists/NotFound/CAS/permissions/timeout.
+7. Read directly with the SDK: does the key exist, what is the body, and what is the CAS?
+8. If using SQL++, inspect query projection, keyspace, indexes, and consistency.
+9. Under concurrent writers, check load-update-write flow and retry policy.
+10. When fixing code, add two-writer tests and audited create/update tests.
 
-## 27. Câu hỏi vận dụng
+## 27. Applied questions
 
-**Câu 1.** Một entity mới có ID `"order::1001"` và `@Version long version=0`. Spring Data có thể coi entity là mới không?
+**Question 1.** A new entity has ID `"order::1001"` and `@Version long version=0`. Can Spring Data treat it as new?
 
-**Đáp án:** Có. Với primitive version, `0` là dấu hiệu newness theo Spring Data Commons, bất kể ID đã khác null.
+**Answer:** Yes. With a primitive version, `0` is the newness sentinel per Spring Data Commons, regardless of the non-null ID.
 
-**Câu 2.** Một entity có `@Version Long version=0L`. Có thể suy nó mới như primitive `long=0` không?
+**Question 2.** An entity has `@Version Long version=0L`. Can you assume it is treated as new like primitive `long=0`?
 
-**Đáp án:** Không nên. Với wrapper version, `null` là dấu hiệu mới theo quy tắc Commons; cần kiểm tra chính xác version và API đang dùng.
+**Answer:** You should not. With wrapper versions, `null` is the newness sentinel per Commons rules; verify exact behavior on your version and API.
 
-**Câu 3.** `@Version` giúp auditing thế nào?
+**Question 3.** How does `@Version` help auditing?
 
-**Đáp án:** Nó cho framework thông tin nhận diện create/update khi ID được cấp trước; thiếu version dễ khiến creation bị hiểu là update và bỏ qua created audit metadata.
+**Answer:** It gives the framework the signal to distinguish create vs. update when IDs are pre-assigned; omitting version often causes creation to be treated as an update and skips creation audit metadata.
 
-**Câu 4.** CAS sau lần insert là 12 và lần update là 13 có phải quy tắc Couchbase?
+**Question 4.** Is CAS being 12 after insert and 13 after update a Couchbase rule?
 
-**Đáp án:** Không. CAS là opaque token; giá trị chỉ được dùng để so sánh phiên bản trạng thái, không suy ra thứ tự số học.
+**Answer:** No. CAS is an opaque token; values should only be compared for version equality/state mismatch, not arithmetic progression.
 
-**Câu 5.** Hai entity ở hai collection có cùng ID. Có thể chuyển CAS từ current sang archive không?
+**Question 5.** Two entities in two collections share the same ID. Can CAS be copied from live to archive?
 
-**Đáp án:** Không. CAS gắn với document tại keyspace cụ thể. Copy sang collection khác cần chiến lược create/insert riêng và kiểm tra metadata.
+**Answer:** No. CAS belongs to the document in its specific keyspace. Copying to another collection requires an explicit create/insert strategy and metadata verification.
 
-**Câu 6.** Service nhận request PATCH rồi tạo một entity mới chỉ có ID và status. Vì sao dễ lỗi?
+**Question 6.** A service handles a PATCH request by creating a new entity with only ID and status. Why is that error-prone?
 
-**Đáp án:** Entity mới mất CAS, có thể bị xem là new dù nghiệp vụ là update; nên load bản hiện có, merge, validate và save bằng CAS.
+**Answer:** The new entity loses CAS and may be treated as new even though the operation is an update; load the existing document, merge, validate, and save with CAS.
 
-**Câu 7.** Một save stale bị CAS conflict, có nên retry ngay object đó ba lần không?
+**Question 7.** A stale save hits a CAS conflict—should you immediately retry that same object three times?
 
-**Đáp án:** Không. Phải reload trạng thái mới, kiểm tra lại command/domain rule, rồi retry có giới hạn.
+**Answer:** No. Reload fresh state, re-check the command and domain rules, and only then retry within bounds.
 
-**Câu 8.** Query SQL++ chỉ `SELECT status` có thể tạo entity update an toàn không?
+**Question 8.** Can a SQL++ query doing only `SELECT status` safely produce an entity for updates?
 
-**Đáp án:** Không thể mặc định. Nó có thể thiếu document ID, CAS và metadata cần để ánh xạ entity đầy đủ; dùng DTO hoặc load entity đầy đủ.
+**Answer:** Never assume so. It may omit document ID, CAS, and metadata needed for full entity mapping; use a DTO or load the full entity.
 
-**Câu 9.** Nếu SDK upsert JSON trực tiếp, `@Version` và `@CreatedDate` của Java entity có tự hoạt động không?
+**Question 9.** When the SDK upserts JSON directly, do `@Version` and `@CreatedDate` on the Java entity operate automatically?
 
-**Đáp án:** Không. CAS vẫn do Couchbase quản lý ở server nhưng Spring Data callbacks/auditing không tự chạy cho SDK direct writes.
+**Answer:** No. CAS is still managed by Couchbase on the server, but Spring Data callbacks/auditing do not run for direct SDK writes.
 
-**Câu 10.** Một callback đã đặt `lastModifiedBy=bob` rồi save thất bại. Bob có được coi là người sửa document gần nhất không?
+**Question 10.** A callback sets `lastModifiedBy=bob` and then the save fails. Should Bob be considered the last modifier?
 
-**Đáp án:** Không. Metadata trên object JVM trước commit không chứng minh DB đã nhận mutation.
+**Answer:** No. In-memory JVM metadata before commit does not prove the DB accepted the mutation.
 
-**Câu 11.** Chỉ thêm `@Version` có tạo transaction nhiều document không?
+**Question 11.** Does adding `@Version` alone create a multi-document transaction?
 
-**Đáp án:** Không. Nó hỗ trợ optimistic concurrency cho document tương ứng; multi-document atomicity cần transaction/workflow riêng.
+**Answer:** No. It provides optimistic concurrency for that single document; multi-document atomicity requires dedicated transactions/workflows.
 
-**Câu 12.** Vì sao test nên so sánh CAS trong Java SDK với entity Spring Data?
+**Question 12.** Why should tests compare the Java SDK's CAS against the Spring Data entity?
 
-**Đáp án:** Đó là oracle độc lập giúp xác nhận mapping version đúng và truy cập đúng collection, tránh test save rồi find qua cùng API bị sai routing.
+**Answer:** It provides an independent oracle confirming version mapping works and targets the right collection, avoiding tests where save and find both silently target the wrong route.
 
-## 28. Checklist code review và vận hành
+## 28. Code review and operations checklist
 
-- [ ] Entity Couchbase có ID được cấp trước và sử dụng auditing thì có `@Version`.
-- [ ] Đã chọn rõ `long`/`Long`, hiểu sentinel newness `0`/`null`.
-- [ ] Không coi `id != null` là bằng chứng document đã tồn tại.
-- [ ] Không tăng `@Version` bằng tay hoặc xuất nó như business revision.
-- [ ] Auditing `@CreatedDate/@CreatedBy` và `@LastModifiedDate/@LastModifiedBy` được kiểm thử tách create/update.
-- [ ] `@EnableCouchbaseAuditing`/reactive auditing được bật và actor provider đáng tin cậy.
-- [ ] Không bind ID, created fields và version tùy ý từ request DTO.
-- [ ] Update dùng load → authorize → domain validate → modify → save.
-- [ ] PATCH merge vào entity đầy đủ, không thay toàn bộ document bằng DTO partial.
-- [ ] CAS conflict được phân loại và xử lý bằng reload/retry giới hạn.
-- [ ] Không gửi message/email/payment trong callback có thể được gọi lại.
-- [ ] Có negative test hai writer đọc cùng CAS.
-- [ ] Có test duplicate-key khi create-only.
-- [ ] Có test data legacy/version nullable khi migration.
-- [ ] Có test SQL++ finder/projection nếu entity được load qua query thay vì KV.
-- [ ] Có test metadata CAS bằng Java SDK oracle tại đúng keyspace.
-- [ ] Multi-bucket/scope/collection không copy CAS giữa document đích khác nhau.
-- [ ] Reactive path có subscriber/StepVerifier, không retry mù cùng version cũ.
-- [ ] Java SDK direct writes và SQL++ DML có chính sách concurrency/audit riêng.
-- [ ] TTL/expiry, transaction và outbox không bị nhầm với `@Version`.
-- [ ] Log/metrics phân biệt duplicate key, not-found, CAS conflict và lỗi hạ tầng.
-- [ ] Không QA chỉ bằng unit test giả lập repository; có integration test với Couchbase thực.
-- [ ] Đối chiếu hành vi cụ thể với phiên bản Spring Data Couchbase và Spring Data Commons đã resolve.
+- [ ] Couchbase entities with pre-assigned IDs using auditing include `@Version`.
+- [ ] Explicitly chose `long` vs. `Long`, understanding `0`/`null` newness sentinels.
+- [ ] `id != null` is not treated as proof a document exists.
+- [ ] `@Version` is never incremented manually or exposed as a business revision.
+- [ ] Auditing `@CreatedDate/@CreatedBy` and `@LastModifiedDate/@LastModifiedBy` tested separately for create vs. update.
+- [ ] `@EnableCouchbaseAuditing`/reactive auditing enabled with a trusted actor provider.
+- [ ] ID, created fields, and version are never bound arbitrarily from request DTOs.
+- [ ] Updates follow load → authorize → domain validate → modify → save.
+- [ ] PATCH merges into a full loaded entity rather than overwriting the document from a partial DTO.
+- [ ] CAS conflicts classified and handled with bounded reload/retry.
+- [ ] No messages/emails/payments sent inside callbacks that can re-run.
+- [ ] Negative test covers two writers reading the same CAS.
+- [ ] Test covers duplicate-key rejection on create-only.
+- [ ] Migration tests cover legacy data/nullable versions.
+- [ ] SQL++ finder/projection tests exist if entities are loaded via queries instead of KV.
+- [ ] Java SDK oracle tests verify CAS metadata in the exact keyspace.
+- [ ] Multi-bucket/scope/collection code never copies CAS across distinct target documents.
+- [ ] Reactive paths use subscribers/`StepVerifier` and never blindly retry stale versions.
+- [ ] Direct Java SDK writes and SQL++ DML have dedicated concurrency/audit policies.
+- [ ] TTL/expiry, transactions, and outbox are not confused with `@Version`.
+- [ ] Logs/metrics separate duplicate key, not-found, CAS conflict, and infrastructure errors.
+- [ ] QA does not rely solely on mocked repository unit tests; integration tests run against real Couchbase.
+- [ ] Exact behavior verified against resolved Spring Data Couchbase and Spring Data Commons versions.
 
-## 29. Tóm tắt
+## 29. Summary
 
-**`@Version` trong Spring Data Couchbase vừa là tín hiệu newness vừa là vật mang CAS.** Khi một entity có document ID được cấp trước, `long version=0` giúp framework nhận diện object mới và hỗ trợ `@CreatedDate/@CreatedBy`. Sau khi persist/load qua Spring Data, version mang CAS từ server, cho phép phát hiện stale update và tránh lost update.
+**`@Version` in Spring Data Couchbase acts as both a newness signal and a CAS carrier.** When an entity has a pre-assigned document ID, `long version=0` lets the framework recognize a new object and populate `@CreatedDate/@CreatedBy`. Once persisted and loaded via Spring Data, `version` carries the server CAS, enabling stale-write detection and preventing lost updates.
 
-Điểm quan trọng là **newness của entity không đồng nhất với sự tồn tại vật lý của key**. Không dùng version để suy quyền, không tái sử dụng CAS giữa collection, không tăng CAS như bộ đếm và không tái tạo entity cập nhật từ DTO partial mà làm mất version. Hãy kiểm tra bằng các tình huống create → update → stale writer, dùng Java SDK đối chiếu CAS và JSON ở đúng bucket.scope.collection. Các đường SDK/SQL++ trực tiếp cần quy tắc auditing và concurrency riêng, còn tác dụng phụ ngoài DB phải được điều phối bằng workflow/outbox khi cần độ tin cậy.
+The key takeaway is that **entity newness is not identical to physical key existence**. Never use version to infer permissions, never reuse CAS across collections, never increment CAS like a counter, and never reconstruct update entities from partial DTOs in a way that drops version. Test create → update → stale-writer scenarios and cross-check CAS and JSON via the Java SDK in the exact `bucket.scope.collection`. Direct SDK/SQL++ paths require separate auditing and concurrency rules, and external non-DB side effects must be orchestrated with workflows/outboxes when reliability matters.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Data Couchbase — Entity Modeling: Optimistic Locking & Auditing](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Version long` ánh xạ CAS và yêu cầu version để creation auditing hoạt động đúng.
-2. [Spring Data Commons — Entity State Detection Strategies](https://docs.spring.io/spring-data/commons/reference/is-new-state-detection.html): thứ tự ưu tiên kiểm tra `@Version`, `@Id` và `Persistable.isNew()`; primitive `0` vs wrapper `null`.
-3. [Spring Data Commons — Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html): `CreatedDate/CreatedBy/LastModifiedDate/LastModifiedBy`, auditor và date provider.
-4. [Spring Data Couchbase — Template & Direct Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): `insertById`, `upsertById`, query và CAS của các thao tác.
-5. [Spring Data Couchbase — Repository Reference](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repository CRUD và SQL++ finders.
-6. [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `GetResult.cas()`, replace với CAS, retry conflict và expiry.
-7. [Couchbase Java SDK — Concurrent Document Mutations](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-document-mutations.html): optimistic locking và CAS lifecycle.
-8. [Spring Data Commons — Persistable Javadoc](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Persistable.html): custom `isNew()` và `getId()`.
-9. [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): keyspace routing và template/repository scope selection.
-
+1. [Spring Data Couchbase — Entity Modeling: Optimistic Locking & Auditing](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Version long` CAS mapping and version requirement for creation auditing.
+2. [Spring Data Commons — Entity State Detection Strategies](https://docs.spring.io/spring-data/commons/reference/is-new-state-detection.html): precedence of `@Version`, `@Id`, and `Persistable.isNew()`; primitive `0` vs. wrapper `null`.
+3. [Spring Data Commons — Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html): `CreatedDate/CreatedBy/LastModifiedDate/LastModifiedBy`, auditor and date providers.
+4. [Spring Data Couchbase — Template & Direct Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): `insertById`, `upsertById`, queries, and CAS across operations.
+5. [Spring Data Couchbase — Repository Reference](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repository CRUD and SQL++ finders.
+6. [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `GetResult.cas()`, replace with CAS, conflict retries, and expiry.
+7. [Couchbase Java SDK — Concurrent Document Mutations](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-document-mutations.html): optimistic locking and CAS lifecycle.
+8. [Spring Data Commons — Persistable Javadoc](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Persistable.html): custom `isNew()` and `getId()`.
+9. [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): keyspace routing and template/repository scope selection.

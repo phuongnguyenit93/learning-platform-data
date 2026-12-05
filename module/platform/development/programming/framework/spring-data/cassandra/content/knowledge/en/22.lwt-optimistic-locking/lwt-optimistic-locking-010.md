@@ -1,48 +1,48 @@
-# Chi phí đồng thuận và mức tranh chấp trên cùng partition
+# Consensus Overhead and Contention on the Same Partition
 
-## 1. Khi tính đúng phải trả giá bằng phối hợp phân tán
+## 1. When Correctness Comes at the Cost of Distributed Coordination
 
-**Spring Data Cassandra** cho phép ứng dụng thao tác với Apache Cassandra qua `CassandraRepository`, `CassandraTemplate`, `CqlTemplate` và Java Driver. Phần lớn `INSERT`/`UPDATE` thông thường trong Cassandra có ngữ nghĩa **upsert** và hòa giải theo write timestamp; chúng không tự kiểm tra rằng giá trị trong database vẫn giống lúc ứng dụng đọc. Khi nghiệp vụ cần thao tác **chỉ thành công nếu một điều kiện còn đúng**, Cassandra cung cấp **lightweight transaction (LWT)** với câu CQL `IF`.
+**Spring Data Cassandra** lets applications interact with Apache Cassandra via `CassandraRepository`, `CassandraTemplate`, `CqlTemplate`, and the Java Driver. Most regular `INSERT`/`UPDATE` statements in Cassandra have **upsert** semantics and reconcile by write timestamp; they do not automatically check whether the value in the database still matches what the application read. When business logic requires an operation **to succeed only if a condition still holds**, Cassandra provides **lightweight transactions (LWT)** via CQL `IF` clauses.
 
-Ví dụ một ghế của buổi biểu diễn chỉ được giữ cho **một** khách:
+For example, a seat at a show can only be reserved for **one** customer:
 
 ```text
-Ghế A12 đang trống.
-Khách 1: muốn giữ A12.
-Khách 2: cũng muốn giữ A12.
+Seat A12 is available.
+Customer 1: wants to hold A12.
+Customer 2: also wants to hold A12.
 
-Chỉ một yêu cầu được quyền tạo bản ghi giữ chỗ đầu tiên.
-Yêu cầu còn lại phải biết ghế đã có chủ, thay vì âm thầm ghi đè.
+Only one request may create the initial reservation record.
+The other request must learn the seat is already taken rather than silently overwriting it.
 ```
 
-Với `INSERT ... IF NOT EXISTS`, Cassandra sử dụng một cơ chế đồng thuận thuộc họ **Paxos** trên các replica liên quan. Đây là khác biệt căn bản so với ghi thường: coordinator không chỉ phát mutation để nhận số lượng ACK phù hợp, mà còn phải **phối hợp trạng thái điều kiện và đề xuất ghi**.
+With `INSERT ... IF NOT EXISTS`, Cassandra runs a **Paxos**-family consensus protocol across the relevant replicas. This differs fundamentally from regular writes: the coordinator does not merely broadcast the mutation and wait for the required ACK count, it must also **coordinate conditional state and write proposals**.
 
-Chi phí của lựa chọn đó thể hiện ở:
+The cost of that choice shows up in:
 
-- Thêm công việc phối hợp và trao đổi mạng so với mutation không điều kiện.
-- Cần phản hồi từ một tập replica theo **serial consistency** trong pha điều kiện và normal consistency cho phần tương ứng của thao tác.
-- Có thể phát sinh vòng phối hợp bổ sung hoặc retry khi các LWT cạnh tranh.
-- Một partition được nhiều client liên tục thực hiện LWT trở thành **điểm nóng đồng thuận**.
-- Timeout khi LWT không đồng nghĩa với `applied=false`; client có thể không biết kết quả cuối của đề xuất.
+- Extra coordination work and network exchanges compared to unconditional mutations.
+- Requiring responses from a replica set according to **serial consistency** in the conditional phase and normal consistency for the corresponding phase of the operation.
+- Potential extra coordination rounds or retries when LWTs compete.
+- Any partition receiving continuous LWTs from many clients becoming a **consensus hotspot**.
+- An LWT timeout not meaning `applied=false`; the client may not know the proposal's final outcome.
 
 ```mermaid
 flowchart TD
-    A["Nhiều request giữ cùng một ghế"] --> B["Cùng partition key"]
+    A["Multiple requests holding the same seat"] --> B["Same partition key"]
     B --> C["LWT / Paxos coordination"]
-    C --> D["Một đề xuất có thể được áp dụng"]
-    C --> E["Các đề xuất khác bị conflict / chờ / thử lại"]
-    D --> F["Độ trễ, CPU, network"]
+    C --> D["One proposal may be applied"]
+    C --> E["Other proposals conflict / wait / retry"]
+    D --> F["Latency, CPU, network"]
     E --> F
-    F --> G["p95/p99 và timeout tăng khi tải dồn"]
+    F --> G["p95/p99 and timeouts spike under concentrated load"]
 ```
 
-**Ý chính:** không có một mức consistency, annotation Spring hay chỉ số timeout nào biến một **điểm tranh chấp có thật** thành một thao tác rẻ. Cần hiểu chính xác **miền đồng thuận (contention domain)**, rồi kiểm soát khóa dữ liệu, số writer đồng thời, retry và hợp đồng nghiệp vụ.
+**Core point:** no consistency level, Spring annotation, or timeout value turns a **real point of contention** into a cheap operation. You must understand the exact **contention domain**, then manage data keys, concurrent writers, retries, and business contracts.
 
-## 2. Hai lớp chi phí: thực thi LWT và tranh chấp LWT
+## 2. Two Cost Layers: LWT Execution and LWT Contention
 
-### 2.1. Chi phí ngay cả khi không có đối thủ cạnh tranh
+### 2.1. Cost Even Without Competitors
 
-Một lệnh ghi thường:
+A regular write:
 
 ```sql
 UPDATE shop_lab.orders_by_id
@@ -50,7 +50,7 @@ SET status = 'PAID'
 WHERE order_id = ?;
 ```
 
-khác với lệnh:
+differs from:
 
 ```sql
 UPDATE shop_lab.orders_by_id
@@ -59,22 +59,22 @@ WHERE order_id = ?
 IF status = 'PENDING';
 ```
 
-Lệnh thứ hai không chỉ ghi `PAID`: nó phải kiểm tra trạng thái `PENDING` theo cơ chế điều kiện của Cassandra. Do đó, ngay cả khi chỉ có một writer, nó có thêm coordination overhead.
+The second statement does not just write `PAID`: it must verify the `PENDING` state under Cassandra's conditional protocol. Hence, even with a single writer, it carries extra coordination overhead.
 
-| Thành phần | Ghi không điều kiện | Ghi với `IF` / LWT |
+| Aspect | Unconditional Write | Write with `IF` / LWT |
 | --- | --- | --- |
-| Điều kiện giá trị cũ | Không được kiểm tra atomically | Được kiểm tra trong giao thức điều kiện |
-| Đồng thuận Paxos | Không dùng cho mutation CQL thường | Có cơ chế phối hợp đồng thuận |
-| Số round trip | Thường ít hơn | Thường nhiều hơn, còn tùy phiên bản/đường tối ưu |
-| Kết quả xác nhận | Mutation thành công hoặc lỗi thực thi | Có `[applied] = true/false` khi nhận phản hồi hợp lệ |
-| Độ trễ | Phụ thuộc replicas, tải và topology | Thêm độ trễ điều kiện/đồng thuận, có thể tăng vì cạnh tranh |
-| Giá trị đem lại | Ghi nhanh theo mô hình Cassandra | Giữ bất biến “chỉ ghi nếu điều kiện đúng” |
+| Prior value condition | Not checked atomically | Checked inside conditional protocol |
+| Paxos consensus | Not used for regular CQL mutations | Runs consensus coordination |
+| Round trips | Typically fewer | Typically more, depending on version/optimizations |
+| Confirmation result | Mutation succeeds or execution error | Returns `[applied] = true/false` on valid response |
+| Latency | Depends on replicas, load, and topology | Adds conditional/consensus latency; grows under contention |
+| Value provided | Fast writes per Cassandra model | Preserves "write only if condition holds" invariant |
 
-**Không gán cứng** LWT luôn tốn đúng một số vòng mạng, ví dụ “bốn round trip”. Phiên bản Cassandra và những tối ưu Paxos có thể thay đổi đường đi thực tế; cách duy nhất để biết latency trên hệ thống của mình là **đo theo đúng Cassandra distribution/version, RF, datacenter và workload**.
+**Do not hardcode** that LWT always takes a fixed number of network rounds, such as "four round trips." Cassandra versions and Paxos optimizations can change the actual path; the only way to know latency on your system is to **measure with your exact Cassandra distribution/version, RF, datacenter, and workload**.
 
-### 2.2. Chi phí tăng thêm khi nhiều đề xuất cùng tranh một partition
+### 2.2. Extra Cost When Many Proposals Contend on One Partition
 
-Giả sử 100 request đồng thời đều gửi:
+Suppose 100 concurrent requests all send:
 
 ```sql
 INSERT INTO reservations_by_seat (...)
@@ -82,24 +82,24 @@ VALUES (...)
 IF NOT EXISTS;
 ```
 
-trên **cùng một primary key**. Cơ chế điều kiện chỉ có thể áp dụng yêu cầu tạo mới phù hợp; các yêu cầu còn lại có thể thấy `[applied]=false`, có thể phải đợi, hoặc gặp lỗi/timeout khi tải cao.
+on **the exact same primary key**. The conditional mechanism can apply only the eligible creation request; the remaining requests may see `[applied]=false`, wait, or hit errors/timeouts under heavy load.
 
-Điểm dễ nhầm:
+Easy-to-confuse points:
 
-- `applied=false` là **kết quả điều kiện hợp lệ**, không phải nhất thiết lỗi Paxos.
-- Một **contention timeout/error** phản ánh khó hoàn thành coordination, khác với điều kiện sai có kết quả xác nhận.
-- Trong trường hợp timeout, **không được tự suy** đề xuất chưa được áp dụng.
-- Retry mù quáng của cả 99 request thua cuộc có thể làm tải lớn hơn dù ghế chắc chắn đã có người giữ.
-- Việc tăng request timeout chỉ làm client chờ lâu hơn, **không làm giảm số người đang tranh cùng khóa**.
+- `applied=false` is a **valid conditional outcome**, not necessarily a Paxos error.
+- A **contention timeout/error** reflects difficulty completing coordination, unlike a confirmed false condition.
+- On timeout, **never assume** the proposal was not applied.
+- Blind retries by all 99 losing requests amplify load even though the seat is definitely already claimed.
+- Raising request timeouts only makes clients wait longer; it **does not reduce the number of contenders for the same key**.
 
-## 3. Miền tranh chấp: primary key, partition key và replica
+## 3. Contention Domain: Primary Key, Partition Key, and Replicas
 
-Trong Cassandra, **partition key** quyết định nơi dữ liệu được phân phối; cùng partition được quản lý bởi một tập replica. LWT phối hợp trạng thái đồng thuận trong phạm vi partition liên quan. Vì thế, không chỉ hai cập nhật cùng một cell mới có thể tranh chấp: **nhiều LWT trên các hàng khác nhau nhưng cùng partition** cũng có thể gây contention trên miền phối hợp đó.
+In Cassandra, the **partition key** determines where data is distributed; the same partition is managed by a single replica set. LWT coordinates consensus state within the scope of the relevant partition. Therefore, it is not only two updates to the exact same cell that contend: **multiple LWTs on different rows within the same partition** can also cause contention across that coordination domain.
 
-Xét bảng gom mọi ghế của một sự kiện vào một partition:
+Consider a table grouping every seat of an event into one partition:
 
 ```sql
--- Schema ví dụ local một node; production cần replication phù hợp.
+-- Single-node local example schema; production needs proper replication.
 CREATE KEYSPACE IF NOT EXISTS tickets_lab
 WITH replication = {
     'class': 'SimpleStrategy',
@@ -115,34 +115,34 @@ CREATE TABLE IF NOT EXISTS tickets_lab.seats_by_event (
 );
 ```
 
-Ở bảng này:
+In this table:
 
 ```text
 Partition key: event_id
 Clustering key: seat_id
 
-(event_42, A01) -> cùng partition event_42
-(event_42, A02) -> cùng partition event_42
-(event_42, A03) -> cùng partition event_42
+(event_42, A01) -> same partition event_42
+(event_42, A02) -> same partition event_42
+(event_42, A03) -> same partition event_42
 ...
 ```
 
-Ngay cả khi 1.000 khách đang giữ **1.000 ghế khác nhau**, chúng vẫn chạm vào **một partition** của sự kiện. Với ghi thông thường, partition lớn/nóng đã là nguy cơ. Nếu mỗi ghế đều dùng LWT, **miền đồng thuận tập trung trên cùng partition** làm tình hình khó hơn.
+Even when 1,000 customers reserve **1,000 different seats**, they still hit **the same partition** for that event. With regular writes, a huge/hot partition is already a risk. When every seat also uses LWT, **concentrating the consensus domain on one partition** makes matters worse.
 
 ```mermaid
 flowchart LR
-    A["LWT ghế A01"] --> P["Partition event_42"]
-    B["LWT ghế A02"] --> P
-    C["LWT ghế A03"] --> P
-    D["LWT ghế A04"] --> P
-    P --> R["Cùng replica set / trạng thái phối hợp"]
+    A["LWT seat A01"] --> P["Partition event_42"]
+    B["LWT seat A02"] --> P
+    C["LWT seat A03"] --> P
+    D["LWT seat A04"] --> P
+    P --> R["Same replica set / coordination state"]
 ```
 
-> **Không đồng nhất hai khái niệm:** *cùng partition key* là vấn đề phân bố và miền phối hợp; *cùng hàng/cùng điều kiện* còn gây cạnh tranh logic vì tất cả muốn sở hữu cùng tài nguyên. Việc thiết kế lại partition có thể giảm tranh chấp **giữa các ghế khác nhau**, nhưng không thể loại bỏ cạnh tranh **giữa các khách cùng muốn ghế A12**.
+> **Do not conflate two concepts:** *same partition key* is a distribution and coordination-domain issue; *same row/same condition* also causes logical contention because everyone wants the same resource. Redesigning partitions can reduce contention **across different seats**, but cannot eliminate competition **among customers wanting the same seat A12**.
 
-### 3.1. Tách partition theo tài nguyên có bất biến độc lập
+### 3.1. Splitting Partitions by Independently Invariant Resources
 
-Nếu bất biến thật sự là “mỗi `(event_id, seat_id)` chỉ có một người giữ”, schema có thể dùng cả hai trường làm **composite partition key**:
+If the true invariant is "at most one holder per `(event_id, seat_id)`," the schema can use both fields as a **composite partition key**:
 
 ```sql
 CREATE TABLE IF NOT EXISTS tickets_lab.reservation_by_seat (
@@ -156,28 +156,28 @@ CREATE TABLE IF NOT EXISTS tickets_lab.reservation_by_seat (
 );
 ```
 
-Lúc này mỗi ghế của mỗi sự kiện có **một partition riêng**, giúp các LWT cho `A01`, `A02`, `A03` không dồn vào cùng một partition chỉ vì chung `event_id`. Hash partition key cũng phân bố tải giữa các token ranges/replica sets tùy cluster.
+Now each seat of each event gets **its own partition**, keeping LWTs for `A01`, `A02`, and `A03` from piling onto one partition just for sharing `event_id`. Hashing the composite partition key also spreads load across token ranges/replica sets depending on cluster topology.
 
-**Đánh đổi:** nếu UI muốn liệt kê cả sơ đồ ghế của một sự kiện, bảng tra cứu từng ghế không phải read model tối ưu cho việc đọc **tất cả ghế của một event**. Có thể cần bảng `seats_by_event_section` được cập nhật/đối soát riêng, cache read-side hoặc nguồn dữ liệu tổng hợp; không dùng truy vấn tìm toàn cluster để ghép sơ đồ ghế trong mỗi request.
+**Trade-off:** if the UI wants to display the entire seat map for an event, a per-seat lookup table is not an optimal read model for fetching **all seats of an event**. You may need a separate `seats_by_event_section` table updated/reconciled independently, read-side caching, or an aggregated view; never issue cluster-wide scans to assemble the seat map on every request.
 
-### 3.2. “Sharding khóa giữ chỗ” có thể phá tính duy nhất
+### 3.2. "Sharding Reservation Keys" Can Break Uniqueness
 
-Giả sử cùng ghế A12 được ghi ngẫu nhiên vào 8 shard:
+Suppose seat A12 is written randomly across 8 shards:
 
 ```text
 reserve(event_42, A12, shard=2) -> IF NOT EXISTS: true
 reserve(event_42, A12, shard=6) -> IF NOT EXISTS: true
 ```
 
-Nếu shard là một phần của partition key và mỗi client chọn ngẫu nhiên, hai LWT ở **hai partition khác nhau** đều có thể thành công. **Tính duy nhất bị phá vỡ.**
+If shard is part of the partition key and each client picks one randomly, two LWTs on **two different partitions** can both succeed. **Uniqueness is broken.**
 
-Chỉ phân shard khi vẫn giữ được quy tắc: **mọi yêu cầu cạnh tranh cho cùng một invariant phải định vị đến đúng cùng một khóa điều kiện**, chẳng hạn shard được tính **ổn định từ cùng resource ID**. Với bài toán một ghế, dùng partition key trực tiếp `(event_id, seat_id)` thường dễ chứng minh hơn.
+Only shard if you preserve the rule: **all competing requests for the same invariant must route to the exact same condition key**, such as a shard computed **deterministically from the same resource ID**. For a single-seat problem, using `(event_id, seat_id)` directly as the partition key is much easier to prove correct.
 
-## 4. Thực hành: CQL tạo giữ chỗ bằng LWT
+## 4. Hands-On: CQL Seat Reservation with LWT
 
-### 4.1. Vì sao không chỉ dùng upsert?
+### 4.1. Why Not Just Use Upsert?
 
-Với câu:
+With:
 
 ```sql
 INSERT INTO tickets_lab.reservation_by_seat
@@ -185,9 +185,9 @@ INSERT INTO tickets_lab.reservation_by_seat
 VALUES (?, ?, ?, ?, 'HELD');
 ```
 
-hai client ghi cùng `(event_id, seat_id)` có thể đều nhận xác nhận ghi; dữ liệu cuối được hòa giải theo timestamp thay vì tuân thủ yêu cầu chỉ một người sở hữu.
+two clients writing the same `(event_id, seat_id)` can both receive write acknowledgments; the final data is reconciled by timestamp instead of honoring the single-owner rule.
 
-Thêm điều kiện:
+Adding the condition:
 
 ```sql
 INSERT INTO tickets_lab.reservation_by_seat
@@ -196,33 +196,33 @@ VALUES (?, ?, ?, ?, 'HELD')
 IF NOT EXISTS;
 ```
 
-Kết quả có `[applied]`: nếu hàng chưa tồn tại, một lần giữ chỗ được chấp nhận; những lần sau với cùng key sẽ không thể tạo lại hàng bằng `IF NOT EXISTS` khi bản ghi hiện hữu.
+The result includes `[applied]`: if the row did not exist yet, one reservation is accepted; subsequent calls for the same key cannot recreate the row via `IF NOT EXISTS` while the record exists.
 
-`IF NOT EXISTS` **chỉ bảo vệ khóa đang ghi**, không chứng minh còn đủ vé cho một **toàn sự kiện**, không kiểm tra người dùng đã mua bao nhiêu vé, và không tạo transaction nguyên tử giữa thanh toán và giữ ghế.
+`IF NOT EXISTS` **protects only the key being written**; it does not prove tickets remain for the **whole event**, does not check how many tickets a user has already bought, and does not create an atomic transaction between payment and seat holding.
 
-### 4.2. Một quy trình đơn giản
+### 4.2. A Simple Workflow
 
 ```mermaid
 sequenceDiagram
-    participant U1 as Khách 1
-    participant U2 as Khách 2
+    participant U1 as Customer 1
+    participant U2 as Customer 2
     participant API as ReservationService
     participant DB as Cassandra LWT
     U1->>API: Hold(event_42,A12,request_X)
     U2->>API: Hold(event_42,A12,request_Y)
     API->>DB: INSERT IF NOT EXISTS (request_X)
     API->>DB: INSERT IF NOT EXISTS (request_Y)
-    DB-->>API: Một yêu cầu applied=true
-    DB-->>API: Yêu cầu còn lại applied=false
-    API-->>U1: Thành công hoặc xung đột, tùy kết quả thực
-    API-->>U2: Thành công hoặc xung đột, tùy kết quả thực
+    DB-->>API: One request applied=true
+    DB-->>API: Other request applied=false
+    API-->>U1: Success or conflict, per actual outcome
+    API-->>U2: Success or conflict, per actual outcome
 ```
 
-Thứ tự trong sơ đồ chỉ minh họa **hai yêu cầu cạnh tranh**, không bảo đảm khách gửi HTTP trước sẽ thắng. Hợp đồng fairness, queue theo thời điểm hoặc ưu tiên người dùng là **trách nhiệm của ứng dụng**, không tự phát sinh từ Paxos.
+The order in the diagram only illustrates **two competing requests**; it does not guarantee the customer who sent HTTP first will win. Fairness contracts, time-ordered queues, or user prioritization are **the application's responsibility**, not automatic byproducts of Paxos.
 
-### 4.3. Giữ chỗ có thời hạn: TTL không phải cơ chế lock đầy đủ
+### 4.3. Expiring Holds: TTL Is Not a Complete Lock
 
-Có thể dùng TTL cho những cột giữ chỗ phù hợp:
+You can apply TTL to eligible reservation columns:
 
 ```sql
 INSERT INTO tickets_lab.reservation_by_seat
@@ -232,22 +232,22 @@ IF NOT EXISTS
 USING TTL 300;
 ```
 
-Ví dụ này có mục đích minh họa **thời gian sống khoảng 300 giây** cho các giá trị được ghi. TTL không thay thế việc xử lý thanh toán, xác nhận ghế hay quyền sở hữu; khi hết hạn, Cassandra sử dụng cơ chế expiry/tombstone, không phải xóa ngay bytes khỏi mọi replica.
+This example illustrates **a ~300-second lifetime** for the written values. TTL does not replace payment processing, seat confirmation, or ownership checks; upon expiration, Cassandra uses expiry/tombstones rather than instantly erasing bytes from every replica.
 
-Nếu tiến trình thanh toán gửi **request cũ sau khi hold hết hạn và ghế đã được người khác giữ**, ứng dụng phải có **request/owner/version token** và điều kiện tương ứng để tránh xác nhận nhầm chủ. Với những workflow cần lease/fencing mạnh, phải thiết kế cơ chế version/token có điều kiện và kiểm soát thời gian thực tế; **không coi TTL là distributed lock toàn năng**.
+If payment sends a **late request after the hold expired and someone else already claimed the seat**, the application must enforce a conditional **request/owner/version token** to avoid confirming the wrong owner. Workflows needing strong leases/fencing must implement conditional version/token mechanisms and track real time; **never treat TTL as a full-featured distributed lock**.
 
-## 5. Normal consistency và serial consistency
+## 5. Normal Consistency and Serial Consistency
 
-LWT có hai cấu hình thường bị nhầm:
+LWT has two commonly confused settings:
 
-| Loại | Ví dụ | Ý nghĩa |
+| Type | Examples | Meaning |
 | --- | --- | --- |
-| **Normal consistency** | `LOCAL_ONE`, `LOCAL_QUORUM` | Điều kiện phản hồi của thao tác đọc/ghi theo cơ chế Cassandra |
-| **Serial consistency** | `SERIAL`, `LOCAL_SERIAL` | Phạm vi phối hợp serial/Paxos cho thao tác có điều kiện |
+| **Normal consistency** | `LOCAL_ONE`, `LOCAL_QUORUM` | Response threshold for normal read/write phases in Cassandra |
+| **Serial consistency** | `SERIAL`, `LOCAL_SERIAL` | Serial/Paxos coordination scope for conditional operations |
 
-Với một keyspace có RF=3 trong DC local, `LOCAL_QUORUM` là đa số **2/3** replica trong DC đó; `LOCAL_SERIAL` điều khiển phần serial của LWT trong phạm vi local. Phải chọn theo topology và yêu cầu consistency, đặc biệt ở môi trường nhiều datacenter.
+In a keyspace with RF=3 in the local DC, `LOCAL_QUORUM` is a majority of **2/3** replicas in that DC; `LOCAL_SERIAL` controls the serial phase of LWT within the local scope. Choose based on topology and consistency needs, especially in multi-datacenter deployments.
 
-Ví dụ dùng Java Driver:
+Java Driver example:
 
 ```java
 BoundStatement statement = prepared.bind(
@@ -256,17 +256,17 @@ BoundStatement statement = prepared.bind(
  .setSerialConsistencyLevel(DefaultConsistencyLevel.LOCAL_SERIAL);
 ```
 
-Hai setter này có **vai trò khác nhau**. Không truyền `LOCAL_SERIAL` vào setter normal CL như thể nó là phiên bản mạnh hơn của `LOCAL_QUORUM`.
+These two setters serve **different roles**. Never pass `LOCAL_SERIAL` into the normal CL setter as if it were a stronger `LOCAL_QUORUM`.
 
-### 5.1. RF=1 không kiểm thử chi phí đồng thuận của cluster nhiều node
+### 5.1. RF=1 Does Not Test Multi-Node Consensus Cost
 
-Trong môi trường local một node RF=1, các thao tác điều kiện vẫn có ngữ nghĩa LWT, nhưng không có đường mạng giữa ba replica như cluster RF=3. Benchmark trên laptop có thể **đánh giá sai latency** và các tình huống thiếu replica, Paxos contention hay failover.
+In a single-node RF=1 local environment, conditional statements still follow LWT semantics, but there is no three-replica network path like an RF=3 cluster. Laptop benchmarks can **misjudge latency** and miss replica loss, Paxos contention, or failover behavior.
 
-Để xác nhận SLO production, cần test tối thiểu trên **topology đại diện**, cùng driver config, network latency, RF, DC, workload và mức tranh chấp dự kiến.
+To validate production SLAs, test at minimum on a **representative topology**, matching driver config, network latency, RF, DCs, workload, and expected contention.
 
-### 5.2. LWT không bảo vệ writer không đi qua LWT
+### 5.2. LWT Does Not Protect Writers That Bypass LWT
 
-Nếu đường giữ ghế dùng `IF NOT EXISTS` nhưng một job quản trị vẫn chạy:
+If seat holding uses `IF NOT EXISTS` while an admin job runs:
 
 ```sql
 UPDATE tickets_lab.reservation_by_seat
@@ -274,15 +274,15 @@ SET holder_id = ?
 WHERE event_id = ? AND seat_id = ?;
 ```
 
-thì job đã **bỏ qua điều kiện bảo vệ sở hữu**. Normal write với timestamp có thể tác động vào giá trị sau đó. Không thể chỉ đặt LWT tại một endpoint rồi tuyên bố cả hệ thống bảo vệ bất biến.
+that job has **bypassed the ownership guard condition**. Normal writes with timestamps can subsequently mutate the value. You cannot put LWT on a single endpoint and claim the entire system enforces the invariant.
 
-Mọi đường ghi cùng tài nguyên phải có **chính sách thống nhất**: tạo, xác nhận, hủy, hết hạn, import/backfill và tác vụ quản trị. LWT là cơ chế; **domain invariant** phải được duy trì bởi kiến trúc.
+Every write path on the same resource must follow a **unified policy**: create, confirm, cancel, expire, import/backfill, and admin tasks. LWT is a mechanism; **domain invariants** must be upheld by the architecture.
 
-## 6. Java Driver và Spring Data Cassandra: đo đúng LWT
+## 6. Java Driver and Spring Data Cassandra: Measuring LWT Properly
 
-### 6.1. Adapter dùng `PreparedStatement` và `ResultSet.wasApplied()`
+### 6.1. Adapter Using `PreparedStatement` and `ResultSet.wasApplied()`
 
-Ví dụ Java 17+, Java Driver 4.x, service inject `CqlSession` do Spring quản lý:
+Java 17+ / Java Driver 4.x example, with Spring-managed `CqlSession` injected into the service:
 
 ```java
 import java.util.UUID;
@@ -330,8 +330,8 @@ public class SeatReservationDao {
             return HoldResult.CREATED;
         }
 
-        // Chỉ chạy khi thực sự nhận applied=false.
-        // Một lần đọc riêng sau LWT không phải snapshot nguyên tử.
+        // Runs only when applied=false is actually received.
+        // A separate read after LWT is not an atomic snapshot.
         Row current = session.execute(
             findHold.bind(eventId, seatId)
                 .setConsistencyLevel(DefaultConsistencyLevel.LOCAL_QUORUM)
@@ -353,31 +353,31 @@ enum HoldResult {
 }
 ```
 
-Đặc điểm quan trọng:
+Key characteristics:
 
-1. Hai câu CQL là **templates cố định**; `PreparedStatement` được reuse, mỗi request tạo `BoundStatement` mới.
-2. `tryHold(...)` kiểm tra **phản hồi LWT thật** bằng `wasApplied()`.
-3. `applied=false` dẫn đến một lần đọc để phân loại *cùng request* hay *xung đột với request khác*. Giá trị có thể thay đổi sau kết quả LWT vì đọc lại không phải transaction kéo dài.
-4. Nếu `session.execute(...)` **ném timeout/exception**, phương thức **không tự chuyển thành `CONFLICT`**; service phải xử lý outcome chưa rõ.
-5. `LOCAL_QUORUM`/`LOCAL_SERIAL` chỉ là **policy minh họa**, cần thay bằng policy có bằng chứng theo topology thực.
+1. Both CQL statements are **fixed templates**; `PreparedStatement` is reused while each request builds a new `BoundStatement`.
+2. `tryHold(...)` inspects the **real LWT response** via `wasApplied()`.
+3. `applied=false` triggers a read to classify *same request* vs. *conflict with another request*. Values may still change after the LWT because the re-read is not an extended transaction.
+4. If `session.execute(...)` **throws a timeout/exception**, the method **does not convert it to `CONFLICT`**; the service must handle the unknown outcome.
+5. `LOCAL_QUORUM`/`LOCAL_SERIAL` is only an **illustrative policy**; replace it with an evidence-backed policy for your real topology.
 
-`ResultSet.wasApplied()` là cách làm rõ kết quả điều kiện khi dùng Java Driver. Với `@Query`/`@Modifying` trên repository, không nên ngầm giả định một method `void` cung cấp đầy đủ kết quả `[applied]` hoặc các giá trị hiện tại; phải kiểm tra contract của phiên bản Spring Data Cassandra. Khi cần phân biệt chính xác `applied=false`, timeout và dữ liệu hiện tại, adapter Driver như trên thường dễ kiểm soát hơn.
+`ResultSet.wasApplied()` makes conditional results explicit with the Java Driver. With `@Query`/`@Modifying` on repositories, do not implicitly assume a `void` method conveys `[applied]` or current values; verify the contract of your Spring Data Cassandra version. When you need exact differentiation among `applied=false`, timeouts, and current data, a Driver adapter like the one above is usually easier to control.
 
-### 6.2. Phân biệt thành công, xung đột và outcome không rõ
+### 6.2. Distinguishing Success, Conflict, and Unknown Outcomes
 
-| Kết quả `execute` | Phân loại kỹ thuật | Ứng xử tầng nghiệp vụ |
+| `execute` Result | Technical Classification | Business-Layer Handling |
 | --- | --- | --- |
-| `wasApplied() == true` | Điều kiện đã được áp dụng | Xác nhận giữ chỗ, bắt đầu bước tiếp theo |
-| `wasApplied() == false` | Điều kiện không thỏa | Đọc trạng thái hiện tại, trả held-by-self hoặc conflict |
-| Request timed out / response mất | **UNKNOWN**: không chắc applied hay chưa | Đối soát theo `requestId`, không tự đặt là false |
-| Không đủ replica theo consistency | `Unavailable`/lỗi khả dụng | Kiểm tra cluster, có thể trả lỗi tạm thời hoặc đưa vào hàng đợi |
-| Driver/client bị quá tải | Lỗi tài nguyên hoặc bị giới hạn tải | Admission control, deadline, bảo vệ hệ thống |
+| `wasApplied() == true` | Condition applied | Confirm hold, proceed to next step |
+| `wasApplied() == false` | Condition unmet | Read current state, return held-by-self or conflict |
+| Request timed out / response lost | **UNKNOWN**: unsure whether applied | Reconcile by `requestId`; never force to false |
+| Insufficient replicas for consistency | `Unavailable` / availability error | Inspect cluster; return temporary error or queue |
+| Driver/client overloaded | Resource or load-limit failure | Admission control, deadlines, system protection |
 
-Nếu lần đầu áp dụng thành công nhưng response mất, lần retry cùng `IF NOT EXISTS` có thể nhận `applied=false` **vì request đầu tiên đã tạo hàng**. Ứng dụng cần `requestId` để nhận diện *đã giữ thành công bởi chính lần gửi trước*, không trả nhầm “khách khác đã lấy ghế”.
+If the first attempt applied successfully yet the response was lost, retrying the same `IF NOT EXISTS` may receive `applied=false` **because the first request already created the row**. The application needs `requestId` to recognize *already held by this very prior submission*, rather than wrongly telling the user "another customer took the seat."
 
-## 7. Optimistic locking và `@Version` cũng chịu contention
+## 7. Optimistic Locking and `@Version` Also Suffer Contention
 
-Spring Data Cassandra có thể hỗ trợ optimistic locking cho entity thông qua `org.springframework.data.annotation.Version` trên các API/phiên bản phù hợp. Khi sửa entity có version, framework sử dụng điều kiện để tránh silent overwrite; về bản chất đường ghi điều kiện này cũng có **chi phí và tranh chấp của LWT**.
+Spring Data Cassandra can support entity optimistic locking via `org.springframework.data.annotation.Version` on appropriate APIs/versions. When modifying a versioned entity, the framework uses a conditional check to prevent silent overwrites; fundamentally, this conditional write path also pays **LWT's cost and contention**.
 
 ```java
 import java.util.UUID;
@@ -396,94 +396,94 @@ public class Inventory {
     private Long version;
 
     protected Inventory() {}
-    // Getter/setter/constructor của entity.
+    // Entity getters/setters/constructors.
 }
 ```
 
-Giả sử 500 checkout requests cùng sửa **một SKU**:
+Suppose 500 checkout requests concurrently modify **one SKU**:
 
 ```text
-Tất cả đọc version = 12
+All read version = 12
    ↓
-Tất cả muốn save(version = 12)
+All call save(version = 12)
    ↓
-Một lần thay đổi phiên bản có thể được áp dụng
-Các request còn lại gặp optimistic-lock conflict
+One version change can apply
+Remaining requests hit optimistic-lock conflicts
    ↓
-Nếu tất cả đọc lại rồi retry ngay: conflict storm
+If all re-read and immediately retry: conflict storm
 ```
 
-Một thiết kế `inventory_by_sku` có primary key `sku` **có thể là hotspot** nếu cả traffic toàn hệ thống cùng tranh số tồn kho của một SKU cực kỳ phổ biến. `@Version` giúp **không âm thầm mất cập nhật**, chứ không làm throughput của hàng hot tăng vô hạn.
+An `inventory_by_sku` table keyed by `sku` **can become a hotspot** if system-wide traffic competes for inventory of one wildly popular SKU. `@Version` ensures **updates are not silently lost**, rather than scaling hot-row throughput infinitely.
 
-**Điểm cần phân biệt:** lỗi optimistic lock từ framework (chẳng hạn `OptimisticLockingFailureException` theo API hỗ trợ) có thể phản ánh một **conflict hợp lệ**, không phải lỗi cluster. Không retry tự động vô hạn trong một `catch` bao quanh mọi `save`.
+**Important distinction:** an optimistic-lock error from the framework (e.g., `OptimisticLockingFailureException` on supported APIs) may reflect a **valid conflict**, not a cluster failure. Never wrap every `save` in an unbounded automatic retry `catch`.
 
-Với tài nguyên có tổng số lượng phải bảo đảm nghiêm ngặt, tách inventory thành nhiều bucket ngẫu nhiên mà không có quy tắc cấp phát có thể gây **oversell**. Nếu chọn allocation/escrow/bucketed capacity, cần chứng minh tổng số đã cấp không vượt năng lực thật và cách chuyển quota giữa bucket; sharding không tự giải quyết bất biến toàn cục.
+For resources with strictly guaranteed total counts, splitting inventory across random buckets without allocation rules can cause **overselling**. If adopting allocation/escrow/bucketed capacity, prove that total allocated units never exceed true capacity and design quota transfers across buckets; sharding alone does not enforce global invariants.
 
-## 8. Nhìn chi phí qua ba loại tải
+## 8. Viewing Cost Across Three Load Shapes
 
-Để đánh giá LWT, không chỉ đo requests/giây. Phải hỏi **bao nhiêu request cùng chia sẻ partition** và **bao nhiêu request thực sự tranh cùng điều kiện**.
+To evaluate LWT, do not measure only requests/second. Ask **how many requests share a partition** and **how many actually compete on the same condition**.
 
-| Workload giả định | Partition phân bố | Kết quả tiềm năng |
+| Hypothetical Workload | Partition Distribution | Potential Outcome |
 | --- | --- | --- |
-| 1.000 requests/s cho 1.000 ghế khác nhau, mỗi ghế partition riêng | Rộng, ít va chạm | LWT vẫn có coordination cost nhưng contention trên mỗi partition thấp |
-| 1.000 requests/s cho 1.000 ghế khác nhau, cùng partition `event_id` | Một partition hot | Coordination/partition pressure tăng dù không tranh cùng một ghế |
-| 1.000 requests/s cùng muốn ghế A12, một partition duy nhất | Cùng key/cùng điều kiện | Nhiều lần `applied=false`, chờ/timeout hoặc retry; tài nguyên không thể có 1.000 chủ |
-| 1.000 requests/s cho 10 SKU, một SKU chiếm 90% | Phân bố lệch mạnh | Một SKU quyết định p99, không thể chỉ nhìn số SKU tổng |
+| 1,000 req/s across 1,000 distinct seats, each seat its own partition | Wide, few collisions | LWT still incurs coordination cost, yet per-partition contention is low |
+| 1,000 req/s across 1,000 distinct seats, sharing partition `event_id` | One hot partition | Coordination/partition pressure rises even without contending on the same seat |
+| 1,000 req/s all targeting seat A12, one partition | Same key / same condition | Many `applied=false`, waits/timeouts, or retries; a resource cannot have 1,000 owners |
+| 1,000 req/s across 10 SKUs, one SKU gets 90% | Heavily skewed distribution | One SKU dictates p99; total SKU count hides the hotspot |
 
-Các mức RPS trên **chỉ là workload minh họa**, không phải throughput benchmark của Cassandra. Cùng số lượng request nhưng **phân bố khóa** khác nhau có thể tạo độ trễ và tỉ lệ conflict rất khác.
+The RPS numbers above are **illustrative workloads only**, not Cassandra throughput benchmarks. The same total request volume with a different **key distribution** yields vastly different latency and conflict rates.
 
-### 8.1. Mối quan hệ giữa arrival rate và latency
+### 8.1. Relationship Between Arrival Rate and Latency
 
-Một chỉ báo trực giác: nếu một hot key nhận 200 LWT/s và mỗi request giữ tài nguyên điều phối trong khoảng thời gian đáng kể, số request **đồng thời** có thể tăng rất nhanh; cạnh tranh lại kéo dài thời gian phục vụ, gây tích tụ tiếp.
+An intuitive indicator: if a hot key receives 200 LWTs/s and each request holds coordination resources for a nontrivial duration, **concurrent** in-flight requests can climb rapidly; contention further stretches service time, compounding backlog.
 
-Có thể dùng Little's law ở mức hệ thống ổn định:
+In a steady-state system, Little's law applies:
 
 ```text
 L = λ × W
 
-L : số request trung bình đang trong hệ
-λ : throughput được phục vụ trung bình (request/s)
-W : thời gian trung bình của request (s)
+L : average number of requests currently in the system
+λ : average served throughput (requests/s)
+W : average time a request spends in the system (s)
 ```
 
-Ví dụ `λ = 200/s` và `W = 0,05 s` thì trung bình có khoảng `L = 10` request in-flight. Đây là **quan hệ trung bình của một hệ ổn định**, không phải công thức dự đoán lock wait, số pha Paxos, số đề xuất thắng hoặc khả năng tối đa của một partition. Hệ đã quá tải/đang tăng hàng đợi không thể suy từ công thức một cách máy móc.
+For example, `λ = 200/s` and `W = 0.05 s` yields roughly `L = 10` in-flight requests on average. This is a **steady-state average relationship**, not a formula predicting lock wait times, Paxos round counts, winning proposals, or maximum capacity of a partition. An overloaded system with growing queues cannot be modeled mechanically with that equation.
 
-**Tail latency p99** và thời gian chờ ở client thường nhạy hơn p50 khi có hot partition. Một benchmark chỉ có 1 thread chạy `INSERT IF NOT EXISTS` với nhiều key ngẫu nhiên sẽ không phát hiện conflict storm của ngày mở bán.
+**p99 tail latency** and client wait times are usually far more sensitive than p50 on hot partitions. A single-threaded benchmark running `INSERT IF NOT EXISTS` on random keys will completely miss an on-sale conflict storm.
 
-## 9. Các nguyên nhân làm contention xấu thêm
+## 9. Factors That Worsen Contention
 
-### 9.1. Tất cả client retry cùng một lúc
+### 9.1. Every Client Retries at Once
 
-Khi bắt đầu mở bán, nhiều request đồng thời gặp conflict hoặc timeout. Nếu gateway, service và driver **đều retry tự động** mà không phối hợp deadline, tải có thể nhân lên:
+When ticket sales open, many requests hit conflicts or timeouts simultaneously. If the gateway, service, and driver **all retry automatically** without coordinating deadlines, load multiplies:
 
 ```text
-1 request gốc
- -> gateway retry 3 lần
- -> mỗi lần service retry 3 lần
- -> driver retry/coordination bên dưới
+1 original request
+ -> gateway retries 3 times
+ -> each time service retries 3 times
+ -> driver retries/coordinates underneath
 
-Tổng request thực có thể lớn hơn rất nhiều request gốc.
+Actual total requests can dwarf original requests.
 ```
 
-Biện pháp:
+Mitigations:
 
-- Phân biệt **business conflict** (`applied=false`) với **lỗi tạm thời**.
-- Không retry `applied=false` nếu điều kiện thật sự đã sai và nghiệp vụ không có trạng thái mới để thử.
-- Dùng **exponential backoff có jitter**, số lần thử tối đa và deadline tổng khi retry là phù hợp.
-- Không đồng thời áp nhiều tầng retry vô hạn; xác định **retry owner** cho từng loại lỗi.
-- Với timeout LWT, ưu tiên **truy vấn receipt theo request ID / reconciliation** trước khi gửi lại các tác dụng phụ.
+- Distinguish **business conflicts** (`applied=false`) from **transient errors**.
+- Do not retry `applied=false` if the condition genuinely failed and business logic has no new state to try.
+- Use **exponential backoff with jitter**, a max attempt cap, and an overall deadline when retries make sense.
+- Never stack unbounded retries across multiple layers; designate a **retry owner** per error category.
+- For LWT timeouts, prioritize **querying receipts by request ID / reconciliation** before re-executing side effects.
 
-Backoff giúp bớt đồng bộ thời điểm cạnh tranh; nó **không tạo thêm ghế A12**. Nếu invariant đã bị một người khác chiếm, nên trả conflict rõ ràng.
+Backoff reduces synchronized collision timing; it **does not create another seat A12**. Once the invariant is claimed by someone else, return a clear conflict.
 
-### 9.2. Hot partition vì schema, không chỉ vì LWT
+### 9.2. Hot Partitions Due to Schema, Not Only LWT
 
-Một partition chứa hàng trăm nghìn/millions clustering rows có thể có chi phí đọc/ghi, compaction và tombstone riêng. Nếu thêm nhiều LWT vào đó, cả **data-model hotspot** và **consensus hotspot** cùng xuất hiện.
+A partition containing hundreds of thousands or millions of clustering rows carries its own read/write, compaction, and tombstone costs. Adding heavy LWTs there creates both a **data-model hotspot** and a **consensus hotspot**.
 
-Không nhất thiết mỗi partition nhỏ đều rẻ nếu toàn bộ throughput tập trung vào đúng một key; ngược lại, một partition có ít dữ liệu nhưng bị cập nhật bằng LWT hàng nghìn lần/s vẫn có thể nóng. Vì vậy cần đo **lưu lượng/partition và kích thước/partition** như hai chiều độc lập.
+A small partition is not automatically cheap if all throughput hits a single key; conversely, a partition with little data updated by LWT thousands of times/s still runs hot. Measure **traffic per partition and partition size** as two independent dimensions.
 
-### 9.3. Ghi điều kiện lên một bảng global singleton
+### 9.3. Conditional Writes on a Global Singleton Table
 
-Ví dụ phản mẫu:
+Anti-pattern example:
 
 ```sql
 CREATE TABLE global_counters (
@@ -493,89 +493,89 @@ CREATE TABLE global_counters (
 );
 ```
 
-Nếu tất cả request của hệ thống `UPDATE ... IF version = ?` trên khóa `counter_name='orders_total'`, mọi request đều tranh một partition. Đây là **điểm đồng thuận toàn cục** và có thể chặn throughput.
+If every request in the system runs `UPDATE ... IF version = ?` on `counter_name='orders_total'`, all requests contend on one partition. That creates a **global consensus bottleneck** that caps throughput.
 
-Đối với dashboard count gần thời gian thực, nên cân nhắc **event aggregation**, số liệu theo bucket hoặc tính nhất quán cuối cùng. Nếu đòi tính chính xác tức thời tuyệt đối cho một giới hạn toàn cục, cần lựa chọn kiến trúc quản lý quota/cấp phát có đủ khả năng chứng minh invariant, thay vì kỳ vọng Cassandra LWT tự scale theo số node.
+For near-real-time dashboard counts, consider **event aggregation**, bucketed metrics, or eventual consistency. When absolute real-time accuracy on a global cap is mandatory, choose a quota/allocation architecture capable of proving the invariant rather than expecting Cassandra LWT to scale horizontally with node count on one key.
 
-### 9.4. Multiple coordinators không tự loại bỏ contention
+### 9.4. Multiple Coordinators Do Not Eliminate Contention
 
-Client có thể gửi request tới nhiều coordinator; những coordinator này vẫn phải phối hợp với **replica set của cùng partition**. Không có chuyện chia tải qua 10 coordinator là tạo 10 khóa độc lập trên cùng một seat/SKU.
+Clients can spread requests across multiple coordinators; those coordinators still must coordinate with **the same partition's replica set**. Spreading load across 10 coordinators does not magically create 10 independent locks on the same seat/SKU.
 
-Load balancing vẫn cần cho hệ thống, nhưng không thay thế **thiết kế key** và **admission control** ở tầng ứng dụng.
+Load balancing remains essential for the cluster, but does not replace **key design** and application-layer **admission control**.
 
-## 10. Giảm contention bằng thiết kế khóa và kiến trúc API
+## 10. Reducing Contention via Key Design and API Architecture
 
-### 10.1. Thiết kế theo bất biến nhỏ nhất có thể
+### 10.1. Design Around the Smallest Possible Invariant
 
-Hãy hỏi: **điều kiện thực sự cần nguyên tử ở phạm vi nào?**
+Ask: **at what exact scope does the condition truly need atomicity?**
 
-- “Một ghế chỉ có một người giữ” → partition theo **một ghế trong một event**.
-- “Một idempotency key chỉ thuộc một yêu cầu” → partition theo **request ID**.
-- “Một coupon code chỉ được phát cho một khách” → partition theo **coupon code**.
-- “Mỗi khách chỉ được mua tối đa 2 vé” → bất biến theo **khách + event**; khác với bất biến theo ghế, có thể cần nguồn sự thật/quota riêng.
-- “Cả sự kiện chỉ bán 10.000 vé” → bất biến **toàn cục theo event**; không thể chỉ tách từng ghế rồi suy tổng chắc chắn được bảo vệ trong mọi bước.
+- "One seat held by at most one person" → partition by **one seat in one event**.
+- "One idempotency key belongs to one request" → partition by **request ID**.
+- "One coupon code issued to one customer" → partition by **coupon code**.
+- "Each customer buys at most 2 tickets" → invariant per **customer + event**; different from per-seat invariants and may need its own source of truth/quota.
+- "Whole event sells only 10,000 tickets" → **event-wide global** invariant; you cannot just split by seat and assume the total sum is automatically protected at every step.
 
-Một partition key tốt giúp **các quyết định độc lập** không phải tranh cùng miền đồng thuận. Nhưng nếu một bất biến đòi một quyết định toàn cục thật, phải thừa nhận chi phí serialization và thiết kế quota/escrow/preallocation hoặc dịch vụ điều phối chuyên trách khi thích hợp.
+A good partition key keeps **independent decisions** out of the same consensus domain. When an invariant truly demands a global decision, acknowledge serialization cost and design quotas/escrow/preallocation or a dedicated coordination service where appropriate.
 
-### 10.2. Tránh hot key ở bước không cần đồng thuận
+### 10.2. Avoid Hot Keys on Steps That Do Not Need Consensus
 
-Không nên thực hiện LWT cho mọi hành động chỉ để “an toàn hơn”:
+Do not use LWT on every action just to "feel safer":
 
-| Nhu cầu | Có cần LWT không? | Hướng thường cân nhắc |
+| Need | Is LWT Needed? | Typical Direction |
 | --- | --- | --- |
-| Ghi telemetry bất biến với ID ổn định | Thường không | Upsert/idempotent write theo key |
-| Thêm trạng thái hiển thị dạng read model | Không nhất thiết | Async projection + retry/đối soát |
-| Tạo duy nhất một claim cho seat | **Có thể cần** | `INSERT IF NOT EXISTS` theo seat key |
-| Cập nhật text mô tả không cạnh tranh | Tùy invariant | Partial update thông thường |
-| Chuyển trạng thái `PENDING → PAID` có cạnh tranh | **Có thể cần** | `UPDATE ... IF` hoặc `@Version` phù hợp |
-| Đếm lượt xem trên một hot item | Không dùng LWT cho mỗi view như default | Event stream, aggregation, phân bucket |
+| Write immutable telemetry with stable ID | Usually no | Keyed upsert / idempotent write |
+| Add display status to a read model | Not necessarily | Async projection + retry/reconciliation |
+| Create at most one claim for a seat | **Likely yes** | `INSERT IF NOT EXISTS` by seat key |
+| Update uncontended description text | Depends on invariant | Regular partial update |
+| Contended `PENDING → PAID` state transition | **Likely yes** | `UPDATE ... IF` or appropriate `@Version` |
+| Count views on a hot item | Avoid LWT per view by default | Event stream, aggregation, bucketing |
 
-### 10.3. Admission control và backpressure
+### 10.3. Admission Control and Backpressure
 
-Ngay cả schema chuẩn, khi hàng nghìn khách tranh một ghế, số lần LWT thua cuộc vẫn có thể rất lớn. Một API có thể hạn chế từ sớm:
+Even with an ideal schema, when thousands of users compete for one seat, losing LWT attempts can still surge. An API can shed pressure early:
 
-1. **Rate limit** theo account, request ID, event và resource.
-2. **Deduplicate in-flight** các request trùng `(event, seat, requestId)` trong phạm vi một instance; phải nhớ cache local không là nguồn sự thật trên nhiều instance.
-3. **Queue/waiting room** cho đợt mở bán có traffic burst; công bố chính sách fairness rõ ràng.
-4. **Giới hạn concurrency** đến những hot keys hoặc một event.
-5. **Fast reject** khi ứng dụng đã có thông tin rất mới rằng resource bị chiếm, nhưng vẫn coi Cassandra LWT là nguồn kiểm tra cuối khi cần đảm bảo uniqueness.
-6. **Load shedding** có mã phản hồi rõ khi vượt năng lực, thay vì để hàng đợi tích tụ vô hạn.
+1. **Rate limit** by account, request ID, event, and resource.
+2. **Deduplicate in-flight** requests matching `(event, seat, requestId)` per instance; remember local caches are not a cluster-wide source of truth.
+3. **Queue / waiting room** for bursty sales events; publish clear fairness rules.
+4. **Cap concurrency** targeting hot keys or a single event.
+5. **Fast reject** when fresh state shows the resource is already claimed, while still treating Cassandra LWT as the final arbiter for granting ownership.
+6. **Load shedding** with clear status codes when capacity is exceeded rather than queueing indefinitely.
 
-Cache chỉ dùng để **giảm request chắc chắn vô ích** và cải thiện trải nghiệm; cache có thể stale nên không được thay thế kiểm tra LWT khi cấp quyền sở hữu.
+Caches serve only to **filter clearly futile requests** and improve UX; caches can be stale and must never replace LWT checks when granting ownership.
 
-## 11. Xử lý retries và kết quả không xác định theo request ID
+## 11. Handling Retries and Unknown Outcomes by Request ID
 
-Một nguy cơ quan trọng của LWT là:
+A key LWT pitfall is:
 
 ```text
 Client A:
   INSERT seat A12 IF NOT EXISTS
        ↓
-  Cassandra đã applied=true
+  Cassandra already applied=true
        ↓
-  response timeout/mất
+  response timed out / lost
 
-Client A retry:
+Client A retries:
   INSERT seat A12 IF NOT EXISTS
        ↓
   applied=false
 ```
 
-Nếu API trả “ghế đã bị người khác giữ” dựa vào false, nó sai: chủ ghế có thể chính là request A.
+If the API returns "seat already taken by someone else" based on false, it is wrong: the owner may be Request A itself.
 
-### 11.1. Giữ request ID ổn định
+### 11.1. Keep Request IDs Stable
 
-Schema `reservation_by_seat` có cột `request_id`. Sau timeout:
+The `reservation_by_seat` schema includes `request_id`. After a timeout:
 
-- Không sinh `request_id` mới.
-- Đọc trạng thái theo chính seat key với consistency phù hợp.
-- Nếu `request_id` và `holder_id` trùng, có thể coi request đã có kết quả giữ chỗ theo hợp đồng.
-- Nếu khác, trả conflict; lưu ý read ngay sau timeout vẫn có thể chịu race/độ mới tùy consistency.
-- Nếu không thể xác định chắc, trả trạng thái **pending/unknown** và đối soát; không tạo thêm các side effects bên ngoài.
+- Never generate a new `request_id`.
+- Read state by the exact seat key with an appropriate consistency level.
+- If `request_id` and `holder_id` match, the request can be treated as already holding the seat per contract.
+- If they differ, return conflict; note that reading right after a timeout can still encounter races/freshness limits depending on consistency.
+- If uncertain, return a **pending/unknown** state and reconcile; do not trigger extra external side effects.
 
-### 11.2. Retry có giới hạn, không “mưa LWT”
+### 11.2. Bounded Retries, Not an "LWT Storm"
 
-Một policy minh họa:
+Illustrative policy:
 
 ```text
 if applied == true:
@@ -590,120 +590,120 @@ if unavailable/overloaded:
     honor deadline, backpressure, surface transient error
 ```
 
-Đây là **nguyên tắc điều phối**, không phải một retry loop an toàn để sao chép nguyên xi. Đường retry cần hiểu rõ version Cassandra, driver retry policy, tính idempotent của lệnh và các tác dụng phụ nghiệp vụ. Một lệnh conditional retry với ID ổn định có thể có **kết quả khác nhau** (`true` rồi `false`), dù mục tiêu “chỉ tạo một hold” được bảo vệ; cần kiểm tra request identity trước khi suy kết quả cuối.
+This is an **orchestration guideline**, not a copy-paste-safe retry loop. Retry paths must account for Cassandra version, driver retry policy, statement idempotence, and business side effects. Retrying a conditional statement with a stable ID can yield **different results** (`true` then `false`), even while the "create at most one hold" goal is preserved; inspect request identity before inferring the final outcome.
 
-### 11.3. Tránh “idempotent” giả
+### 11.3. Avoid Fake "Idempotence"
 
-Không nên gắn `.setIdempotent(true)` cho mọi câu LWT chỉ để Driver thử lại nhiều hơn. Cờ idempotent là **tuyên bố** về tính an toàn khi lặp lại, không chứng minh mọi business side effect đã được bảo vệ.
+Never set `.setIdempotent(true)` on every LWT just so the Driver retries more aggressively. The idempotent flag is a **declaration** of safe repeatability, not proof that every business side effect is protected.
 
-Đặc biệt nguy hiểm khi flow có:
+This is especially dangerous in flows like:
 
 ```text
 Hold seat -> charge payment -> send email -> write audit event
 ```
 
-LWT chỉ bảo vệ claim tại partition của ghế; charge/payment/email/audit phải có **idempotency và trạng thái riêng**. Nếu crash giữa các bước, service cần outbox/workflow hoặc reconciliation phù hợp, không dùng “LWT applied=true” như bằng chứng đã hoàn thành toàn bộ giao dịch.
+LWT only guards the claim on the seat's partition; charge/payment/email/audit must each have **independent idempotency and state**. If a crash occurs mid-flow, the service needs an outbox/workflow or reconciliation rather than treating "LWT applied=true" as proof the entire transaction completed.
 
-## 12. Đếm và đo contention cho đúng
+## 12. Counting and Measuring Contention Properly
 
-Nên phân tích ba nhóm tách biệt: **request có điều kiện sai**, **request bị contention ở coordination**, và **request thất bại do hạ tầng**. Chỉ nhìn tổng `errors` hoặc `applied=false` là không đủ.
+Analyze three categories separately: **requests failing the condition**, **requests hitting coordination contention**, and **requests failing due to infrastructure**. Looking at a single total `errors` or `applied=false` counter is insufficient.
 
-### 12.1. Bộ metric tối thiểu
+### 12.1. Minimal Metric Set
 
-| Metric/nhóm đo | Diễn giải | Tín hiệu cần chú ý |
+| Metric / Group | Interpretation | Signal to Watch |
 | --- | --- | --- |
-| LWT request rate theo query family | Số điều kiện đang thực hiện | Burst vào một loại khóa |
-| Applied true/false | Kết quả nghiệp vụ của điều kiện khi có response | False tăng khi nhiều người tranh tài nguyên |
-| p50/p95/p99 end-to-end LWT latency | Tail latency thực tế của API | p99 tăng mạnh hơn p50 |
-| Timeout/Unavailable/overload | Không nhận kết quả hợp lệ hoặc thiếu replica/tải | UNKNOWN tăng; nguy cơ retry storm |
-| Coordination/Paxos metrics nếu phiên bản cung cấp | Tình trạng phối hợp | Retry/contention và backlog |
-| Top partition keys / key-frequency skew | Lưu lượng dồn vào đâu? | Một event/SKU/seat chiếm phần lớn traffic |
-| In-flight requests và queue depth | Có tích tụ request không? | Admission control cần siết |
-| Retry count theo tầng | Amplification từ client/gateway/driver | Một request gốc sinh nhiều tác vụ |
-| Normal write vs LWT latency | Chi phí thêm của điều kiện | Đo dưới cùng topology/dữ liệu |
-| Divergence giữa read models | LWT nguồn sự thật đúng nhưng view cũ | Reconciliation backlog |
+| LWT request rate by query family | Conditional operations executed | Bursts hitting one key family |
+| Applied true/false | Business condition outcome when response arrives | False climbs when many compete for scarce resources |
+| p50/p95/p99 end-to-end LWT latency | Real API tail latency | p99 diverges sharply from p50 |
+| Timeout / Unavailable / overload | Missing valid outcome or insufficient replicas/capacity | UNKNOWN rises; retry storm risk |
+| Coordination/Paxos metrics if exposed | Coordination health | Retries/contention and backlog |
+| Top partition keys / key-frequency skew | Where is traffic concentrating? | One event/SKU/seat dominates total traffic |
+| In-flight requests and queue depth | Are requests piling up? | Admission control needs tightening |
+| Retry count by layer | Amplification across client/gateway/driver | One original request spawning many attempts |
+| Regular write vs. LWT latency | Overhead of conditions | Measured under matching topology/data |
+| Divergence across read models | Source-of-truth LWT is right, views lag | Reconciliation backlog |
 
-**Tên metric thực tế khác nhau theo Cassandra version/distribution, Driver, Spring Boot và hệ thống giám sát.** Một số phiên bản cung cấp chỉ số CAS contention, latency hoặc Paxos cụ thể; cần kiểm tra chính hệ thống đang chạy thay vì giả định mọi metric trong bảng đều có sẵn với tên cố định.
+**Actual metric names vary by Cassandra version/distribution, Driver, Spring Boot, and monitoring stack.** Some versions expose specific CAS contention, latency, or Paxos metrics; inspect your actual runtime rather than assuming every metric in the table exists with a fixed name.
 
-### 12.2. Đừng nhầm `applied=false` với lỗi hạ tầng
+### 12.2. Do Not Confuse `applied=false` with Infrastructure Errors
 
-Một ngày mở bán có 50.000 khách cùng muốn 1.000 ghế thì hàng nghìn `applied=false` có thể là **kết quả đúng** — nhiều khách thực sự không lấy được ghế. Nhưng nếu p99 tăng gấp nhiều lần, timeout cũng tăng và replica bị quá tải, đó mới là dấu hiệu hệ thống **không xử lý burst hiệu quả**.
+On a sale day where 50,000 customers want 1,000 seats, thousands of `applied=false` responses can be the **correct result** — many customers genuinely did not get a seat. Only when p99 spikes steeply, timeouts rise, and replicas overload does that signal the system **is failing to handle the burst efficiently**.
 
-Tỷ lệ `applied=false` cần được phân tích cùng:
+Analyze the `applied=false` rate alongside:
 
-- Độ cạnh tranh thực tế: một key hay nhiều key?
-- Tỷ lệ idempotent replay của **cùng request ID**.
-- `applied=false` do ghế có chủ **trước khi request đến** hay bị cạnh tranh trong lúc xử lý.
-- Timeout và latency ở **cả hai nhánh true/false**.
-- Tác động của cache/fast reject/admission control.
+- Real contention: one key or many keys?
+- Idempotent replay rate of the **same request ID**.
+- `applied=false` due to a seat claimed **before the request arrived** vs. lost mid-race.
+- Timeouts and latency across **both true and false branches**.
+- Impact of caching, fast reject, and admission control.
 
-Không cố tối ưu “để mọi LWT đều applied=true” nếu bài toán nghiệp vụ bản chất có tài nguyên hữu hạn.
+Do not try to optimize "so every LWT returns applied=true" when the domain inherently allocates scarce resources.
 
-### 12.3. Bảo vệ thông tin nhạy cảm khi quan sát
+### 12.3. Protect Sensitive Data in Observability
 
-Để nhóm theo hot partition, đừng đưa raw email, số điện thoại hoặc token bí mật vào logs/metrics labels. Dùng resource key phù hợp hoặc hash có kiểm soát, và giới hạn cardinality labels để tránh hệ metrics trở thành một hotspot khác. Tracing chỉ bật có chọn lọc vì có overhead.
+When grouping by hot partitions, never put raw emails, phone numbers, or secret tokens into logs or metric labels. Use safe resource keys or controlled hashes, and bound label cardinality so metrics systems do not become another hotspot. Enable tracing selectively because of its overhead.
 
-## 13. Benchmark: phải có trục contention, không chỉ throughput
+## 13. Benchmarking: Include a Contention Axis, Not Just Throughput
 
-Một benchmark hữu ích so sánh:
+A useful benchmark compares:
 
-1. Ghi thường theo primary key, nhiều key phân tán.
-2. LWT theo nhiều key phân tán, gần như không có tranh chấp.
-3. LWT theo nhiều hàng **cùng partition**.
-4. LWT theo **cùng một hàng**.
-5. LWT cùng hàng, có retry/burst theo chính sách production.
+1. Regular writes by primary key across many distributed keys.
+2. LWTs across many distributed keys with minimal contention.
+3. LWTs across multiple rows in **the same partition**.
+4. LWTs targeting **the exact same row**.
+5. Single-row LWTs with production-like retry/burst policies.
 
-**Khóa, RF, cluster topology, consistency, payload, page size và tỷ lệ đọc/ghi phải được kiểm soát** để kết quả phản ánh khác biệt bạn đang nghiên cứu.
+**Keys, RF, cluster topology, consistency, payloads, page size, and read/write ratios must be controlled** so results reflect the exact variable under study.
 
-### 13.1. Ma trận workload minh họa
+### 13.1. Illustrative Workload Matrix
 
-| Kịch bản | Số keys | Cách phân bố | Mục đích |
+| Scenario | Key Count | Distribution | Purpose |
 | --- | ---: | --- | --- |
-| A | 100.000 | Uniform, mỗi key partition riêng | Đo baseline LWT coordination khi ít contention |
-| B | 1.000 | Uniform, mỗi key partition riêng | Đo ảnh hưởng tăng mật độ request/key |
-| C | 1.000 clustering rows | Cùng một partition | Đo contention domain theo partition |
-| D | 1 | Tất cả cùng một key | Stress test conflict và hot key |
-| E | 1.000 | Zipfian, 1% key nhận phần lớn traffic | Mô phỏng hotspot thực tế |
+| A | 100,000 | Uniform, each key its own partition | Baseline LWT coordination with low contention |
+| B | 1,000 | Uniform, each key its own partition | Impact of higher request density per key |
+| C | 1,000 clustering rows | All in one partition | Measure partition-level contention domain |
+| D | 1 | All traffic on one key | Stress test conflicts and hot keys |
+| E | 1,000 | Zipfian, 1% of keys take most traffic | Simulate realistic hotspots |
 
-Không chạy cùng một key với `INSERT IF NOT EXISTS` duy nhất suốt benchmark rồi kết luận “Cassandra không chịu nổi write contention” từ các `applied=false`: sau lần tạo đầu, tất cả request còn lại chỉ **thấy điều kiện đã sai**. Muốn đo **tranh chấp cập nhật thật**, cần xây test với các chuyển trạng thái/version thay đổi có chủ đích hoặc tạo các đợt claim mới có kiểm soát, đồng thời phân biệt false hợp lệ và coordination error.
+Never hammer a single key with `INSERT IF NOT EXISTS` throughout a benchmark and conclude "Cassandra cannot handle write contention" from `applied=false` results: after the very first creation, every remaining request simply **sees the condition is already false**. To measure **real update contention**, build tests with intentional state/version transitions or controlled fresh claim rounds, distinguishing valid false outcomes from coordination errors.
 
-### 13.2. Quy trình thử
+### 13.2. Testing Procedure
 
-1. Chuẩn bị Cassandra cluster đại diện RF/partitioning/DC, dữ liệu seed và chính sách replication/consistency thực.
-2. Warm up connection pools, prepared CQL và JVM; không tính chi phí khởi động vào latency steady-state nếu SLO không yêu cầu.
-3. Tăng RPS từng mức **với số request đồng thời có kiểm soát**, không chỉ bắn vô hạn.
-4. Thu thập `applied=true`, `applied=false`, timeouts, latency và retry amplification.
-5. Thử **burst** ở đầu đợt mở bán thay vì chỉ tải đều trong nhiều phút.
-6. So sánh schema partition-by-event với partition-by-seat, với **cùng logic invariant**.
-7. Thử load shedding, rate limit, queue và backoff có jitter; đo tỉ lệ request hoàn thành trong deadline.
-8. Ghi nhận p99, CPU/network, số replica tham gia, queue và tombstone/compaction khi liên quan.
-9. Kiểm thử failure mode: một replica down, packet delay, timeout, rolling restart và recovery.
-10. Quyết định theo **SLO và business correctness**, không chỉ RPS lớn nhất đạt được ở client.
+1. Provision a Cassandra cluster representative of production RF/partitioning/DCs, seed data, and replication/consistency policies.
+2. Warm up connection pools, prepared CQL, and JVM; exclude startup warmup from steady-state latency unless SLAs include cold starts.
+3. Step up RPS **with bounded concurrency**, not unbounded firing.
+4. Collect `applied=true`, `applied=false`, timeouts, latencies, and retry amplification.
+5. Test **bursts** like sale-opening spikes rather than only flat steady loads.
+6. Compare partition-by-event vs. partition-by-seat schemas under **the same invariant logic**.
+7. Test load shedding, rate limits, queues, and backoff with jitter; measure completion rates within deadlines.
+8. Record p99, CPU/network, participating replicas, queues, and tombstones/compaction where relevant.
+9. Test failure modes: replica down, packet delay, timeouts, rolling restarts, and recovery.
+10. Decide based on **SLOs and business correctness**, not merely peak client RPS.
 
-### 13.3. Kết quả nào là tốt?
+### 13.3. What Constitutes a Good Outcome?
 
-Với một sự kiện chỉ có 1.000 ghế, “tối đa 1.000 claim hợp lệ, không double booking, trả conflict rõ và duy trì latency trong SLO” là mục tiêu đúng hơn “mọi yêu cầu đều thành công”. Hệ thống bán vé cần chịu burst bằng điều phối/queue và trải nghiệm người dùng, chứ không cố tăng số LWT trên cùng một ghế.
+For an event with only 1,000 seats, "at most 1,000 valid claims, zero double bookings, clear conflict responses, and latency within SLO" is the right goal rather than "every request succeeds." Ticketing systems absorb bursts through orchestration/queues and UX rather than trying to push more LWTs onto one seat.
 
-## 14. Kiểm thử Spring Data và LWT dưới cạnh tranh
+## 14. Testing Spring Data and LWT Under Contention
 
-### 14.1. Test logic đơn giản trên Cassandra local
+### 14.1. Simple Logic Test on Local Cassandra
 
-Với một seat key mới:
+With a fresh seat key:
 
-1. Gọi `INSERT IF NOT EXISTS` lần đầu, kỳ vọng `applied=true`.
-2. Gọi lần hai với **request ID khác**, kỳ vọng `applied=false`.
-3. Gọi lại với **request ID cũ**, kỳ vọng có thể phát hiện cùng chủ sau khi đọc receipt.
-4. Kiểm tra final `holder_id`/`request_id` không bị ghi đè bởi request thua.
-5. Xóa hoặc reset dữ liệu test với phạm vi key rõ ràng giữa các lần chạy.
+1. Call `INSERT IF NOT EXISTS` the first time; expect `applied=true`.
+2. Call a second time with a **different request ID**; expect `applied=false`.
+3. Call again with the **original request ID**; expect to detect the same owner after reading the receipt.
+4. Verify final `holder_id`/`request_id` was not overwritten by losing requests.
+5. Clean up or isolate test keys cleanly between runs.
 
-Một Cassandra node RF=1 đủ để kiểm tra **ngữ nghĩa cơ bản**, nhưng không kiểm tra được latency coordination giữa nhiều replica hay failure mode Paxos.
+A single RF=1 Cassandra node suffices to verify **basic semantics**, but cannot test multi-replica coordination latency or Paxos failure modes.
 
-### 14.2. Test đồng thời: cùng partition và khác partition
+### 14.2. Concurrent Test: Same Partition vs. Different Partitions
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ```text
-barrier = tất cả worker bắt đầu cùng lúc
+barrier = all workers start together
 for each worker:
     result = INSERT seat A12 IF NOT EXISTS
 collect:
@@ -713,147 +713,147 @@ collect:
 read final ownership
 ```
 
-Trong điều kiện tất cả response hợp lệ, hàng ban đầu trống và không có delete/TTL chen vào, kỳ vọng **đúng một** request tạo mới thành công, các request khác không tạo thêm chủ. Nếu có timeout, số `applied=true` mà **client quan sát** có thể khác số mutation thực sự đã được áp dụng; kết quả cần được đối soát bằng trạng thái cuối/`requestId`.
+Assuming all responses are valid, the row starts empty, and no deletes/TTLs intervene, expect **exactly one** creation succeeds and no other request creates an extra owner. If timeouts occur, **client-observed** `applied=true` counts may differ from actual mutations applied; reconcile using final state/`requestId`.
 
-Đổi sang 100 ghế khác nhau:
+Switch to 100 distinct seats:
 
-- Schema `PRIMARY KEY ((event_id), seat_id)` để tất cả 100 ghế thuộc một partition.
-- Schema `PRIMARY KEY ((event_id, seat_id))` để các ghế nằm trên các partition độc lập.
+- Schema `PRIMARY KEY ((event_id), seat_id)` so all 100 seats share one partition.
+- Schema `PRIMARY KEY ((event_id, seat_id))` so seats occupy independent partitions.
 
-Thống kê latency/timeout và kiểm tra sự khác nhau về contention, không chỉ đếm số dòng cuối cùng.
+Compare latency/timeout statistics and contention differences rather than merely counting final rows.
 
-### 14.3. Test optimistic locking với `@Version`
+### 14.3. Testing Optimistic Locking with `@Version`
 
-Nếu dùng entity `@Version` trên API được Spring Data Cassandra hỗ trợ:
+When using `@Version` entities on supported Spring Data Cassandra APIs:
 
-1. Đọc hai bản entity cùng key, cùng version.
-2. Cho cả hai writer cố save đồng thời.
-3. Kiểm tra chỉ một thay đổi dựa trên version cũ được chấp nhận; writer kia phải được coi là conflict/optimistic locking failure theo contract.
-4. Cho writer thua đọc lại, kiểm tra domain rule rồi quyết định có được thử tiếp hay không.
-5. Tăng số concurrent writers trên **một SKU** rồi chuyển sang **nhiều SKU** để quan sát contention.
-6. Đảm bảo các writer khác không bypass `@Version` bằng CQL thường.
+1. Read two entity copies with the same key and version.
+2. Have both writers attempt concurrent saves.
+3. Verify only one change from the old version is accepted; the other writer receives a conflict/optimistic locking failure per contract.
+4. Have the losing writer re-read, check domain rules, and decide whether to proceed.
+5. Scale concurrent writers on **one SKU** and then across **multiple SKUs** to observe contention.
+6. Ensure no other writers bypass `@Version` via regular CQL.
 
-Đừng tự suy cụ thể số version khởi tạo hoặc exception class cho mọi phiên bản; kiểm thử trên đúng dependency BOM và schema ứng dụng.
+Never guess initial version numbers or exception classes across all versions; verify on your exact dependency BOM and application schema.
 
-### 14.4. Test fault injection và unknown outcome
+### 14.4. Fault-Injection and Unknown-Outcome Tests
 
-Ở môi trường nhiều replica:
+In a multi-replica environment:
 
-- Cố ý làm mất response **sau khi mutation có thể đã được áp dụng**.
-- Xác nhận client không coi timeout là applied=false.
-- Retry giữ **request ID ổn định** và không tạo thanh toán/giữ chỗ thứ hai.
-- Kiểm tra service trả trạng thái pending/unknown khi chưa xác minh được.
-- Test `LOCAL_QUORUM`/`LOCAL_SERIAL` với replica down hoặc mạng chậm.
-- Sau khi cluster hồi phục, đối soát state và read models.
+- Intentionally drop responses **after the mutation may already have applied**.
+- Verify the client does not treat timeouts as `applied=false`.
+- Retries keep **stable request IDs** and never double-charge or double-hold.
+- Verify the service returns pending/unknown when unverified.
+- Test `LOCAL_QUORUM`/`LOCAL_SERIAL` with a replica down or slow network.
+- After cluster recovery, reconcile state and read models.
 
-Không tắt replica hoặc thử network faults trên production; các test này cần môi trường có thể phục hồi, và phải được tách khỏi lab RF=1.
+Never shut down replicas or inject network faults in production; run these tests in recoverable environments separate from RF=1 labs.
 
-## 15. Ranh giới nhiều bảng và nhiều bất biến
+## 15. Boundaries Across Multiple Tables and Multiple Invariants
 
-Một luồng đặt vé thực tế thường có:
+A real ticketing workflow typically touches:
 
 ```text
-reservation_by_seat   -> ai đang giữ ghế?
-seats_by_event_view   -> sơ đồ ghế hiển thị cho khách
-payment_by_request    -> thanh toán của request
-inventory_by_event    -> thống kê số ghế còn lại
+reservation_by_seat   -> who currently holds the seat?
+seats_by_event_view   -> seat map displayed to users
+payment_by_request    -> payment for the request
+inventory_by_event    -> remaining seat count statistics
 ```
 
-LWT ở `reservation_by_seat` chỉ bảo vệ điều kiện của **seat key**. Nó không tự:
+An LWT on `reservation_by_seat` protects only the condition on **the seat key**. It does not automatically:
 
-- Cập nhật `seats_by_event_view` đồng thời trên mọi replica.
-- Chuyển tiền hoặc rollback một request tới payment provider.
-- Đếm tổng ghế còn lại của event một cách nguyên tử trên bảng khác.
-- Bảo đảm quota mua của khách nếu quota được lưu ở partition khác.
-- Gỡ ghế khỏi index/search/cache và mọi read model ngay lập tức.
+- Update `seats_by_event_view` synchronously across all replicas.
+- Charge or roll back a request to an external payment provider.
+- Atomically decrement total remaining seats in another table.
+- Enforce per-customer purchase quotas stored in another partition.
+- Immediately evict the seat from indexes, search, caches, and all read models.
 
-Do đó, application service cần **nguồn sự thật rõ ràng** và workflow:
+Therefore, the application service needs an **explicit source of truth** and workflow:
 
 ```mermaid
 flowchart TD
     A["API Hold seat"] --> B["LWT reservation_by_seat"]
-    B -->|"applied=true"| C["Ghi nhận request/receipt"]
-    B -->|"applied=false"| D["Phân loại đã giữ / conflict"]
-    C --> E["Cập nhật read model bất đồng bộ hoặc có kiểm soát"]
-    E --> F["Đối soát và retry khi một bước thất bại"]
-    C --> G["Bước thanh toán với idempotency riêng"]
-    G --> H["Xác nhận ghế theo owner/request token"]
+    B -->|"applied=true"| C["Record request/receipt"]
+    B -->|"applied=false"| D["Classify held-by-self / conflict"]
+    C --> E["Update read models asynchronously or under control"]
+    E --> F["Reconcile and retry when a step fails"]
+    C --> G["Payment step with independent idempotency"]
+    G --> H["Confirm seat by owner/request token"]
 ```
 
-`@Transactional` của Spring không tự chuyển các bảng Cassandra này thành một transaction ACID quan hệ. Logged batch và conditional batch có ngữ nghĩa/giới hạn riêng; không gom các partition/bảng độc lập vào một batch rồi suy ra đã có **một khóa đồng thuận toàn cục**.
+Spring's `@Transactional` does not turn these Cassandra tables into a relational ACID transaction. Logged batches and conditional batches have specific semantics and limits; never lump independent partitions/tables into a batch assuming you got **one global consensus lock**.
 
-Nếu yêu cầu là bất biến tài chính đa tài khoản hoặc tổng quota chính xác tức thời xuyên nhiều partition, cần **đánh giá kiến trúc tổng thể**, có thể là dịch vụ điều phối chuyên biệt hoặc hệ lưu trữ hỗ trợ loại transaction cần thiết; không ép LWT thành giải pháp ngoài phạm vi nó bảo đảm.
+If requirements involve multi-account financial invariants or exact real-time global quotas across partitions, **re-evaluate the overall architecture**, possibly using a dedicated orchestration service or storage engine supporting the required transactions; do not stretch LWT beyond its guarantees.
 
-## 16. Lỗi thường gặp và cách điều tra
+## 16. Common Mistakes and Investigation Steps
 
-| Triệu chứng / suy nghĩ sai | Nguyên nhân có thể | Hướng xử lý |
+| Symptom / Misconception | Possible Cause | Direction to Fix |
 | --- | --- | --- |
-| “Tăng số node sẽ tăng vô hạn TPS một seat” | Cùng seat vẫn cùng miền replica/đồng thuận | Giới hạn writers, queue và tách bất biến độc lập |
-| “Hai ghế khác nhau không thể contention” | Cùng partition key `event_id` | Xem xét partition key theo seat hoặc bucket hợp lệ |
-| “Sharding ngẫu nhiên sẽ giảm mọi lock” | Cùng seat bị chia nhiều partition, phá uniqueness | Ánh xạ deterministic một resource vào một key |
-| `applied=false` bị tính vào hạ tầng lỗi | Điều kiện thật sự không còn đúng | Phân loại business conflict và timeout |
-| Timeout LWT bị coi là không ghi gì | Response mất sau khi applied | Đối soát theo request ID, trả outcome unknown |
-| Retry ngay hàng loạt sau conflict | Retry storm trên cùng partition | Không retry false vô ích, jitter/bounded budget |
-| `@Version` trên hot SKU bị conflict nhiều | Nhiều writer cùng đọc version cũ | Giới hạn concurrency, đọc lại theo domain rule |
-| LWT p99 cao dù RF1 lab nhanh | Benchmark không đúng topology/network | Test RF3/multi-DC theo production |
-| `LOCAL_SERIAL` bị coi là CL đọc thường | Nhầm serial và normal consistency | Chọn setter/chính sách đúng |
-| Dùng LWT cho mọi telemetry write | Trả chi phí consensus không cần thiết | Upsert/append theo key với idempotency |
-| Dùng cache trả “ghế trống” như quyết định cuối | Cache có thể stale | LWT là bước phân xử quyền sở hữu |
-| Read model cho thấy ghế trống sau claim | Đồng bộ hai bảng không nguyên tử | Source-of-truth lookup/đối soát/projection |
-| Nhận `applied=true` rồi payment fail | Hai hệ thống không transaction chung | Receipt/workflow + compensation phù hợp |
-| Driver retry khiến số request thực quá lớn | Nhiều tầng retry trùng nhau | Xác định retry owner, metrics và deadline |
+| "Adding nodes will scale one seat's TPS infinitely" | Same seat still hits the same replica/consensus domain | Throttle writers, queue, and separate independent invariants |
+| "Two different seats cannot contend" | Shared partition key `event_id` | Partition by seat or use valid bucketing |
+| "Random sharding removes all locks" | Same seat split across partitions breaks uniqueness | Map one resource deterministically to one key |
+| "`applied=false` counted as infrastructure error" | Condition genuinely no longer held | Separate business conflicts from timeouts |
+| "LWT timeout treated as nothing written" | Response lost after apply | Reconcile by request ID; return unknown outcome |
+| "Immediate mass retries after conflict" | Retry storm on the same partition | Don't blindly retry false; use jitter/bounded budget |
+| "`@Version` on hot SKU causes heavy conflicts" | Many writers read the same old version | Bound concurrency; re-read per domain rules |
+| "LWT p99 is high even though RF1 lab was fast" | Lab benchmark lacked real topology/network | Test RF3/multi-DC matching production |
+| "`LOCAL_SERIAL` treated as regular read CL" | Confused serial and normal consistency | Use the right setters/policies |
+| "Using LWT for all telemetry writes" | Paying unnecessary consensus overhead | Keyed upsert/append with idempotency |
+| "Using cache's 'seat available' as final decision" | Cache can be stale | LWT is the arbiter of ownership |
+| "Read model still shows seat free after claim" | Two-table sync is not atomic | Source-of-truth lookup / reconciliation / projection |
+| "Got `applied=true` then payment failed" | Two systems share no transaction | Receipts/workflows + proper compensation |
+| "Driver retries inflate real request count" | Overlapping retries across layers | Assign retry owner, metrics, and deadlines |
 
-**Quy trình chẩn đoán gợi ý:**
+**Suggested diagnostic steps:**
 
-1. Xác nhận **câu CQL thực sự có `IF`**, partition key và `CqlSession`/profile dùng đúng.
-2. Phân tách **false** với timeout/unavailable; không gộp một metric “failures”.
-3. Nhìn **phân bố request theo partition key**, không chỉ traffic tổng.
-4. Kiểm tra retry ở gateway, service, client và driver; thu thập `requestId`.
-5. Đo p95/p99 theo **cùng-key** và **nhiều-key** dưới cùng môi trường.
-6. Xem replica health, local DC, RF, normal/serial consistency, coordination metrics.
-7. Nếu data model đang gom các quyết định độc lập vào một partition, sửa khóa và kế hoạch migrate/backfill đọc.
-8. Nếu tất cả client phải tranh một invariant duy nhất, **kiểm soát lượng yêu cầu vào** và xem lại kiến trúc cấp phát.
+1. Verify **the CQL actually includes `IF`**, the right partition key, and the expected `CqlSession`/profile.
+2. Separate **`false`** from timeouts/unavailable; never lump into one "failures" metric.
+3. Inspect **request distribution by partition key**, not just aggregate traffic.
+4. Trace retries across gateway, service, client, and driver using `requestId`.
+5. Measure p95/p99 for **same-key** vs. **multi-key** workloads in the same environment.
+6. Check replica health, local DC, RF, normal/serial consistency, and coordination metrics.
+7. If the data model funnels independent decisions into one partition, fix the keys and plan read-model migrations/backfills.
+8. If all clients genuinely compete for one invariant, **throttle incoming demand** and revisit the allocation architecture.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-**Bài 1 — Nhận diện miền tranh chấp.** Bảng `seats_by_event` có khóa `PRIMARY KEY ((event_id), seat_id)`. Một nghìn khách giữ một nghìn ghế khác nhau của cùng event; một nghìn khách khác tranh chỉ một ghế A12. Phân biệt contention trên partition và conflict trên cùng điều kiện ở hai tình huống.
+**Exercise 1 — Identify Contention Domains.** Table `seats_by_event` has `PRIMARY KEY ((event_id), seat_id)`. One thousand customers reserve 1,000 distinct seats in the same event; another 1,000 customers compete for only seat A12. Distinguish partition-level contention from same-condition conflict in both scenarios.
 
-**Bài 2 — Thiết kế khóa.** Đổi bảng giữ ghế thành `reservation_by_seat` với `PRIMARY KEY ((event_id, seat_id))`. Vì sao mỗi ghế có một partition giúp phân tán LWT? Nếu UI cần sơ đồ 20.000 ghế của event, nên thiết kế read model nào và chấp nhận đánh đổi gì?
+**Exercise 2 — Key Design.** Change the reservation table to `reservation_by_seat` with `PRIMARY KEY ((event_id, seat_id))`. Why does giving each seat its own partition distribute LWT load? If the UI needs a 20,000-seat event map, what read model should you design and what trade-offs must you accept?
 
-**Bài 3 — Shard và uniqueness.** Một developer thêm `randomShard(0..7)` vào khóa của lệnh `INSERT ... IF NOT EXISTS` nhằm tăng throughput. Chứng minh bằng hai request vì sao cùng một ghế có thể được hai chủ giữ. Viết cách ánh xạ khóa ổn định.
+**Exercise 3 — Sharding and Uniqueness.** A developer adds `randomShard(0..7)` to the key of `INSERT ... IF NOT EXISTS` to boost throughput. Demonstrate with two requests why two owners can hold the same seat. Write a deterministic key mapping instead.
 
-**Bài 4 — Viết DAO Java.** Viết `PreparedStatement` cho `INSERT IF NOT EXISTS`, bind `eventId`, `seatId`, `holderId`, `requestId`, cấu hình normal/serial CL và dùng `wasApplied()`. Phân biệt `CREATED`, `CONFLICT` và `UNKNOWN` do timeout.
+**Exercise 4 — Writing a Java DAO.** Write a `PreparedStatement` for `INSERT IF NOT EXISTS`, bind `eventId`, `seatId`, `holderId`, `requestId`, set normal/serial CL, and inspect `wasApplied()`. Distinguish `CREATED`, `CONFLICT`, and `UNKNOWN` on timeout.
 
-**Bài 5 — Idempotency sau timeout.** Lần đầu client giữ ghế thành công nhưng response mất. Lần retry nhận `applied=false`. Thiết kế cách nhận diện một request đã thành công bằng `requestId` và đọc trạng thái hiện tại.
+**Exercise 5 — Idempotency After Timeout.** The client's first seat hold succeeded, but the response was lost. The retry receives `applied=false`. Design how to recognize an already-succeeded request via `requestId` and current state lookup.
 
-**Bài 6 — So sánh benchmark.** Thiết kế ma trận thử 1.000 LWT/s trên (a) 1.000 partition phân tán, (b) 1.000 hàng cùng một partition, (c) một hàng. Đo những chỉ số nào để xác định chi phí coordination và mức tranh chấp?
+**Exercise 6 — Benchmark Comparison.** Design a test matrix for 1,000 LWT/s across (a) 1,000 distributed partitions, (b) 1,000 rows in one partition, and (c) one row. Which metrics will you collect to isolate coordination cost vs. contention?
 
-**Bài 7 — Retry storm.** Gateway retry 2 lần, service retry 3 lần và client retry 2 lần cho một timeout. Phân tích cách một request gốc gây amplification; đề xuất retry owner, deadline tổng, backoff có jitter và admission control.
+**Exercise 7 — Retry Storm.** Gateway retries 2x, service retries 3x, and client retries 2x on a timeout. Analyze how one original request causes amplification; propose a retry owner, overall deadline, jittered backoff, and admission control.
 
-**Bài 8 — Inventory hot SKU.** Một SKU được 500 khách cùng mua, có `@Version` trên entity tồn kho. Vì sao optimistic locking đúng vẫn gây nhiều conflict? Đề xuất một giải pháp giảm contention mà vẫn cần chứng minh không oversell.
+**Exercise 8 — Hot SKU Inventory.** One SKU is purchased by 500 concurrent customers with `@Version` on the inventory entity. Why does correct optimistic locking still generate heavy conflicts? Propose a way to reduce contention while proving zero overselling.
 
-**Bài 9 — TTL và xác nhận muộn.** Hold ghế có TTL 300 giây. Request thanh toán đến sau khi hold hết hạn và người khác đã giữ ghế. Vì sao chỉ kiểm tra `state='HELD'` là chưa đủ? Hãy thêm owner/request/version token có điều kiện.
+**Exercise 9 — TTL and Late Confirmation.** A seat hold has a 300-second TTL. The payment request arrives after the hold expires and someone else claimed the seat. Why is checking `state='HELD'` alone insufficient? Add a conditional owner/request/version token.
 
-**Bài 10 — Nhiều read models.** LWT giữ ghế thành công, nhưng `seats_by_event_view` cập nhật thất bại. Mô tả response, retry/idempotency, sự khác biệt giữa source-of-truth và màn hình stale, và quy trình reconciliation.
+**Exercise 10 — Multiple Read Models.** The seat-hold LWT succeeds, while updating `seats_by_event_view` fails. Describe the response, retry/idempotency, divergence between source-of-truth and stale screens, and the reconciliation workflow.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Ghi thường và LWT khác nhau ở phần phối hợp dữ liệu nào?
-2. Vì sao LWT có overhead ngay cả khi không có writer cạnh tranh?
-3. Thế nào là contention domain theo partition key?
-4. Các hàng clustering khác nhau trong cùng một partition có thể cùng tạo áp lực LWT không?
-5. Vì sao nhiều coordinator không loại bỏ hotspot của cùng một key?
-6. Một LWT trả `applied=false` có nghĩa là Cassandra lỗi không?
-7. Timeout LWT có thể xảy ra sau khi mutation đã áp dụng không?
-8. Vì sao retry `IF NOT EXISTS` lần hai có thể false dù chính request này đã giữ được ghế?
-9. `LOCAL_QUORUM` và `LOCAL_SERIAL` thuộc hai loại consistency nào?
-10. Làm thế nào để sharding không phá invariant uniqueness?
-11. Khi nào cần queue/waiting room thay vì tăng parallel writers?
-12. `@Version` phát hiện conflict nhưng có tự làm hot SKU cập nhật nhanh hơn không?
-13. Vì sao đo throughput tổng mà không đo key-frequency skew có thể dẫn tới kết luận sai?
-14. LWT ở bảng nguồn sự thật có tự đồng bộ payment và bảng hiển thị không?
-15. Bài test nào phải chạy trên cluster nhiều replica, thay vì local RF=1?
+1. How do regular writes and LWTs differ in data coordination?
+2. Why does LWT incur overhead even with zero competing writers?
+3. What is a partition-key contention domain?
+4. Can different clustering rows in the same partition create shared LWT pressure?
+5. Why do multiple coordinators not eliminate a single-key hotspot?
+6. Does an LWT returning `applied=false` mean Cassandra errored?
+7. Can an LWT timeout occur after the mutation already applied?
+8. Why can a second `IF NOT EXISTS` retry return false even though this very request already claimed the seat?
+9. Which two consistency categories do `LOCAL_QUORUM` and `LOCAL_SERIAL` belong to?
+10. How can you shard without breaking uniqueness invariants?
+11. When do you need a queue/waiting room instead of adding more parallel writers?
+12. `@Version` detects conflicts, yet does it automatically make hot-SKU updates faster?
+13. Why can measuring total throughput without key-frequency skew lead to wrong conclusions?
+14. Does an LWT on the source-of-truth table automatically synchronize payments and display tables?
+15. Which tests must run on a multi-replica cluster instead of local RF=1?
 
-## Kết luận
+## Conclusion
 
-Trong **Spring Data Cassandra**, LWT giúp thực thi **điều kiện nguyên tử trong phạm vi khóa/partition được thiết kế đúng** nhờ cơ chế phối hợp kiểu Paxos. Chi phí của nó không chỉ là một vài thao tác kiểm tra thêm, mà còn gồm **round trips, normal/serial consistency, trạng thái đồng thuận giữa replica và tranh chấp khi nhiều request cùng partition**. Số request/giây không đủ để dự đoán hiệu năng: workload dàn đều trên nhiều partition khác hẳn workload dồn vào một event, một SKU hoặc một ghế. Hãy thiết kế **partition key theo invariant nhỏ nhất có thể**, không chia ngẫu nhiên cùng một tài nguyên ra nhiều khóa gây mất tính duy nhất, và dùng **rate limit, bounded concurrency, queue, backpressure, request ID ổn định cùng retry có kiểm soát** khi có hot key. Theo dõi `[applied]` riêng với timeout, đo p95/p99 theo phân bố khóa và kiểm thử trên cluster có RF/topology thực. LWT bảo vệ điều kiện ghi, **không tự tạo transaction xuyên các read models và dịch vụ bên ngoài**; điều phối nghiệp vụ, idempotency và reconciliation vẫn thuộc về application service.
+In **Spring Data Cassandra**, LWT enforces **atomic conditions within the scope of a properly designed key/partition** via Paxos-style coordination. Its cost includes not just a few extra checks, but also **round trips, normal/serial consistency, replica consensus state, and contention when multiple requests hit the same partition**. Requests/second alone cannot predict performance: load spread evenly across partitions behaves completely differently from load funneled into one event, SKU, or seat. Design **partition keys around the smallest possible invariant**, avoid randomly sharding one resource across keys in ways that break uniqueness, and apply **rate limits, bounded concurrency, queues, backpressure, stable request IDs, and controlled retries** for hot keys. Track `[applied]` separately from timeouts, measure p95/p99 by key distribution, and test on clusters with realistic RF/topology. LWT guards write conditions—it **does not automatically create transactions across read models and external services**; business orchestration, idempotency, and reconciliation remain the application service's responsibility.

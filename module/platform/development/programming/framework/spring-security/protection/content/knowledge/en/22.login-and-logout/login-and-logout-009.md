@@ -1,12 +1,12 @@
-# Gắn `HeaderWriterLogoutHandler` khi phù hợp
+# Attaching `HeaderWriterLogoutHandler` When Appropriate
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Trong ứng dụng Spring Security có đăng nhập, thao tác **đăng xuất** không chỉ là chuyển người dùng về trang `/login`. Máy chủ cần kết thúc trạng thái xác thực; trình duyệt cũng có thể đang giữ cookie, dữ liệu trong bộ nhớ cục bộ hoặc bản sao nội dung nhạy cảm. Hai phần việc này liên quan nhưng không tương đương.
+In a Spring Security application with login, **logging out** is more than redirecting users back to `/login`. The server must end authentication state; the browser may also hold cookies, local storage data, or cached copies of sensitive content. Both tasks are related yet not equivalent.
 
-Ví dụ, một ứng dụng quản trị dùng session trên máy chủ và lưu tùy chọn giao diện trong `localStorage`. Khi người dùng bấm **Đăng xuất**, `SecurityContextLogoutHandler` có thể vô hiệu hóa `HttpSession` và xóa `SecurityContext`. Tuy nhiên, nếu muốn trình duyệt chủ động xóa thêm dữ liệu theo phạm vi website, máy chủ phải gửi chỉ dẫn phù hợp trong phản hồi HTTP.
+For example, an admin app uses server sessions and stores UI preferences in `localStorage`. When the user clicks **Sign out**, `SecurityContextLogoutHandler` can invalidate `HttpSession` and clear `SecurityContext`. However, to instruct the browser to actively wipe additional site-scoped data, the server must emit the appropriate directives in the HTTP response.
 
-`HeaderWriterLogoutHandler` là một `LogoutHandler` của **Spring Security Servlet** dùng để gọi một `HeaderWriter` khi xử lý logout. Trường hợp sử dụng điển hình là kết hợp với `ClearSiteDataHeaderWriter` để gửi header:
+`HeaderWriterLogoutHandler` is a **Spring Security Servlet** `LogoutHandler` that invokes a `HeaderWriter` during logout processing. A typical use case combines it with `ClearSiteDataHeaderWriter` to emit:
 
 ```http
 HTTP/1.1 302 Found
@@ -14,60 +14,60 @@ Location: /login?logout
 Clear-Site-Data: "cookies"
 ```
 
-Header `Clear-Site-Data` yêu cầu trình duyệt hỗ trợ xóa loại dữ liệu được chỉ định. Nó **không tự thu hồi token ở máy chủ, không thay thế việc hủy session, và không bảo đảm mọi trình duyệt sẽ thực hiện đầy đủ**. Bài này tập trung vào việc chọn đúng trường hợp dùng handler, cấu hình logout Servlet, kiểm thử và nhận diện ảnh hưởng đến các ứng dụng cùng domain.
+The `Clear-Site-Data` header asks supporting browsers to delete the specified data categories. It **does not revoke server tokens by itself, does not replace session invalidation, and does not guarantee every browser enforces every directive**. This lesson focuses on choosing when to attach the handler, configuring Servlet logout, testing, and identifying impacts on sibling apps sharing a domain.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau khi đọc, người học có thể:
+After reading, learners can:
 
-- Phân biệt trách nhiệm của `LogoutFilter`, `SecurityContextLogoutHandler`, `HeaderWriterLogoutHandler` và `ClearSiteDataHeaderWriter`.
-- Chọn chỉ thị `Clear-Site-Data` theo dữ liệu thực sự cần xóa, tránh ảnh hưởng ngoài ý muốn đến các ứng dụng khác.
-- Tích hợp handler vào `SecurityFilterChain` mà vẫn duy trì cơ chế logout và CSRF của Spring Security.
-- Kiểm tra header trên phản hồi HTTPS, xử lý trường hợp proxy kết thúc TLS và xác minh kết quả trên trình duyệt.
+- Distinguish the responsibilities of `LogoutFilter`, `SecurityContextLogoutHandler`, `HeaderWriterLogoutHandler`, and `ClearSiteDataHeaderWriter`.
+- Choose `Clear-Site-Data` directives matching the data that genuinely needs clearing without unintentionally impacting other applications.
+- Wire the handler into `SecurityFilterChain` while preserving Spring Security's default logout and CSRF protections.
+- Verify the header on HTTPS responses, handle TLS-terminating proxies, and confirm actual browser behavior.
 
-## 2. Vị trí của handler trong luồng logout
+## 2. Where the Handler Fits in the Logout Flow
 
-Với cấu hình form login Servlet thông thường, yêu cầu `POST /logout` hợp lệ và mang CSRF token sẽ được `LogoutFilter` xử lý. Spring Security gọi các `LogoutHandler` để làm sạch trạng thái xác thực, sau đó chạy `LogoutSuccessHandler` để trả phản hồi hoặc chuyển hướng.
+In a standard Servlet form-login setup, a valid `POST /logout` carrying a CSRF token is handled by `LogoutFilter`. Spring Security invokes `LogoutHandler` implementations to clean up authentication state, then calls `LogoutSuccessHandler` to return a response or redirect.
 
 ```mermaid
 flowchart TD
-    A["Trình duyệt gửi POST /logout kèm CSRF token"] --> B{"LogoutFilter nhận đúng request?"}
-    B -- "Không" --> X["Tiếp tục xử lý theo filter chain"]
-    B -- "Có" --> C["Các LogoutHandler của Spring Security"]
-    C --> D["Hủy session, xóa SecurityContext, xử lý remember-me và CSRF"]
+    A["Browser sends POST /logout with CSRF token"] --> B{"LogoutFilter matches request?"}
+    B -- "No" --> X["Continue filter chain processing"]
+    B -- "Yes" --> C["Spring Security LogoutHandlers"]
+    C --> D["Invalidate session, clear SecurityContext, handle remember-me and CSRF"]
     D --> E["HeaderWriterLogoutHandler"]
-    E --> F["ClearSiteDataHeaderWriter ghi Clear-Site-Data nếu request secure"]
-    F --> G["LogoutSuccessHandler trả redirect hoặc status"]
-    G --> H["Trình duyệt nhận header và xóa dữ liệu theo khả năng hỗ trợ"]
+    E --> F["ClearSiteDataHeaderWriter writes Clear-Site-Data if request is secure"]
+    F --> G["LogoutSuccessHandler returns redirect or status"]
+    G --> H["Browser receives header and clears data per supported capabilities"]
 ```
 
-| Thành phần | Trách nhiệm chính | Điều không nên kỳ vọng |
+| Component | Primary responsibility | What NOT to expect |
 | --- | --- | --- |
-| `LogoutFilter` | Nhận yêu cầu logout theo URL/request matcher đã cấu hình và điều phối handlers. | Không tự chọn dữ liệu cần xóa ở trình duyệt. |
-| `SecurityContextLogoutHandler` | Làm sạch `SecurityContext`, repository và thường vô hiệu hóa session. | Không xóa mọi `localStorage` hoặc cache của trình duyệt. |
-| `HeaderWriterLogoutHandler` | Khi logout, gọi đúng một đối tượng `HeaderWriter` để ghi header lên `HttpServletResponse`. | Không có chức năng xác thực hay thu hồi token. |
-| `ClearSiteDataHeaderWriter` | Tạo header `Clear-Site-Data` với các chỉ thị được chọn, khi request được coi là an toàn (secure). | Không thể ép mọi loại trình duyệt phải hỗ trợ mọi chỉ thị. |
-| `LogoutSuccessHandler` | Quyết định phản hồi sau logout, ví dụ redirect hoặc HTTP `204`. | Không thay thế các bước dọn dẹp trạng thái xác thực. |
+| `LogoutFilter` | Matches logout requests by configured URL/request matcher and orchestrates handlers. | Does not decide which browser data gets wiped. |
+| `SecurityContextLogoutHandler` | Clears `SecurityContext`, repository, and usually invalidates the session. | Does not wipe `localStorage` or browser caches. |
+| `HeaderWriterLogoutHandler` | During logout, delegates to one `HeaderWriter` to write headers onto `HttpServletResponse`. | Has no authentication or token-revocation functionality. |
+| `ClearSiteDataHeaderWriter` | Emits `Clear-Site-Data` with selected directives when the request is considered secure. | Cannot force every browser to support every directive. |
+| `LogoutSuccessHandler` | Decides the post-logout response, such as redirect or HTTP `204`. | Does not replace authentication-state cleanup steps. |
 
-Khi cấu hình bằng `logout.addLogoutHandler(...)`, handler mới **tham gia vào chuỗi xử lý logout** do Spring Security quản lý. Không cần tự viết controller `@PostMapping("/logout")` chỉ để đặt header. Việc tự xây endpoint logout dễ bỏ sót bước dọn dẹp `SecurityContext`, remember-me hoặc CSRF.
+Configuring via `logout.addLogoutHandler(...)` makes the new handler **participate in the logout chain** managed by Spring Security. There is no need to write a custom `@PostMapping("/logout")` controller just to set headers. Hand-rolling logout endpoints easily misses `SecurityContext`, remember-me, or CSRF cleanup.
 
-> **Phân biệt:** Cấu hình `http.headers(...)` dành cho các security header áp dụng theo chính sách phản hồi chung, như CSP, HSTS hay `X-Content-Type-Options`. `HeaderWriterLogoutHandler` phù hợp khi header chỉ nên xuất hiện lúc **logout**, đặc biệt với `Clear-Site-Data` vì đây là chỉ dẫn xóa dữ liệu có ảnh hưởng lớn.
+> **Distinction:** `http.headers(...)` configures security headers applied as a general response policy, such as CSP, HSTS, or `X-Content-Type-Options`. `HeaderWriterLogoutHandler` fits headers that should appear strictly upon **logout**, especially `Clear-Site-Data` given its broad data-clearing impact.
 
-## 3. Khi nào nên gắn?
+## 3. When Should You Attach It?
 
-Quyết định phụ thuộc vào **loại dữ liệu cần xóa**, cách người dùng đăng nhập và phạm vi domain.
+The decision depends on **which data needs clearing**, how users authenticate, and domain boundaries.
 
-| Tình huống | Cách xử lý nên cân nhắc | Lý do |
+| Scenario | Approach to consider | Reason |
 | --- | --- | --- |
-| Ứng dụng session riêng, cần dọn cookie trình duyệt sau logout | `HeaderWriterLogoutHandler` + `ClearSiteDataHeaderWriter(Directive.COOKIES)` | Gửi lệnh xóa cookie ở phía trình duyệt, bổ sung cho việc vô hiệu hóa session trên máy chủ. |
-| SPA giữ dữ liệu người dùng trong `localStorage`, `sessionStorage`, IndexedDB | Cân nhắc chỉ thị `STORAGE`; ứng dụng phía client cũng xử lý reset state | Hạn chế dữ liệu còn tồn tại khi đổi tài khoản, nhưng vẫn cần thu hồi phiên/token phía máy chủ nếu có. |
-| Có cache dữ liệu nhạy cảm của origin cần xóa khi logout | Cân nhắc `CACHE` sau khi đánh giá tác động hiệu năng | Xóa cache của website rộng hơn cơ chế `Cache-Control: no-store` trên từng phản hồi. |
-| Nhiều ứng dụng/SSO chia sẻ domain hoặc subdomain | Ưu tiên xóa chính xác cookie của ứng dụng khi có thể; kiểm tra kỹ trước khi dùng `COOKIES` | Chỉ thị `"cookies"` có thể xóa cookie trên toàn bộ *registered domain*, gồm các subdomain; người dùng có thể bị đăng xuất khỏi ứng dụng khác. |
-| API nhận Bearer token từ client | Thu hồi/giới hạn vòng đời token, ngừng sử dụng token ở client; chỉ dùng `Clear-Site-Data` nếu thực sự có dữ liệu trình duyệt cần dọn | Header không làm JWT đã phát hành tự mất hiệu lực ở các resource server. |
-| Chỉ cần tăng bảo vệ HTTP chung (CSP, HSTS, nosniff) | Dùng `http.headers(...)` | Không nên chờ đến logout mới gửi header bảo vệ thông thường. |
-| Ứng dụng WebFlux/Reactive | Dùng `HeaderWriterServerLogoutHandler` và `ClearSiteDataServerHttpHeadersWriter` | Các kiểu `HttpServletRequest`/`HttpServletResponse` không thuộc stack Reactive. |
+| Standalone session app needing browser cookie cleanup on logout | `HeaderWriterLogoutHandler` + `ClearSiteDataHeaderWriter(Directive.COOKIES)` | Sends browser-side cookie deletion alongside server-side session invalidation. |
+| SPA holding user data in `localStorage`, `sessionStorage`, IndexedDB | Consider `STORAGE` directive; client app also resets state | Reduces leftover data across account switches, though server sessions/tokens still need revocation if used. |
+| Origin holds cached sensitive data needing purge on logout | Consider `CACHE` after assessing performance impact | Clears site cache more broadly than per-response `Cache-Control: no-store`. |
+| Multiple apps/SSO sharing a domain or subdomain | Prefer targeted app-cookie deletion where possible; evaluate carefully before using `COOKIES` | `"cookies"` can delete cookies across the entire *registered domain*, including subdomains, logging users out of sibling apps. |
+| API receiving client-attached Bearer tokens | Revoke/limit token lifetimes and stop using tokens on the client; add `Clear-Site-Data` only if browser storage truly needs wiping | The header never invalidates already-issued JWTs at resource servers. |
+| Only need general HTTP hardening (CSP, HSTS, nosniff) | Use `http.headers(...)` | Do not wait until logout to send baseline security headers. |
+| WebFlux/Reactive application | Use `HeaderWriterServerLogoutHandler` and `ClearSiteDataServerHttpHeadersWriter` | `HttpServletRequest`/`HttpServletResponse` do not belong to the Reactive stack. |
 
-### Chọn đúng chỉ thị `Clear-Site-Data`
+### Choosing the Right `Clear-Site-Data` Directives
 
 ```http
 Clear-Site-Data: "cookies"
@@ -76,21 +76,21 @@ Clear-Site-Data: "cache", "cookies", "storage"
 Clear-Site-Data: "*"
 ```
 
-| Chỉ thị | Tác dụng theo đặc tả/trình duyệt hỗ trợ | Lưu ý thiết kế |
+| Directive | Effect per spec/supporting browsers | Design considerations |
 | --- | --- | --- |
-| `"cookies"` (`Directive.COOKIES`) | Xóa cookie của website, có thể ảnh hưởng registered domain và subdomain; có thể làm mất thông tin xác thực HTTP. | Ảnh hưởng đáng kể nếu có SSO hoặc nhiều sản phẩm dùng chung domain. |
-| `"storage"` (`Directive.STORAGE`) | Dọn các cơ chế lưu trữ của origin như `localStorage`, `sessionStorage`, IndexedDB và đăng ký service worker theo khả năng hỗ trợ. | Dữ liệu offline, giỏ hàng hoặc cài đặt không liên quan đăng nhập có thể bị mất. |
-| `"cache"` (`Directive.CACHE`) | Yêu cầu xóa cache liên quan origin theo cơ chế trình duyệt. | Làm giảm hiệu quả cache và có thể tác động thời gian tải lại. |
-| `"executionContexts"` (`Directive.EXECUTION_CONTEXTS`) | Yêu cầu làm mới các ngữ cảnh duyệt web của origin. | Hỗ trợ tùy trình duyệt; kiểm thử trước khi sử dụng. |
-| `"*"` (`Directive.ALL`) | Yêu cầu xóa toàn bộ loại dữ liệu do header hỗ trợ. | Phạm vi rất rộng; tránh bật theo thói quen. |
+| `"cookies"` (`Directive.COOKIES`) | Clears site cookies, potentially affecting the registered domain and subdomains; may clear HTTP auth credentials. | Major impact when SSO or multiple products share a domain. |
+| `"storage"` (`Directive.STORAGE`) | Cleans origin storage such as `localStorage`, `sessionStorage`, IndexedDB, and service worker registrations as supported. | Offline data, carts, or non-auth settings may be lost. |
+| `"cache"` (`Directive.CACHE`) | Requests clearing origin-related caches per browser mechanics. | Reduces cache hit rates and can increase reload latency. |
+| `"executionContexts"` (`Directive.EXECUTION_CONTEXTS`) | Requests refreshing/reloading browsing contexts on the origin. | Browser support varies; test before relying on it. |
+| `"*"` (`Directive.ALL`) | Requests clearing all data categories supported by the header. | Very broad scope; avoid enabling by habit. |
 
-Giá trị chỉ thị trong header HTTP **phải có dấu ngoặc kép**, ví dụ `"cookies"`. Constructor `ClearSiteDataHeaderWriter` nhận các giá trị enum và chịu trách nhiệm sinh header đúng cú pháp; không cần tự ghép chuỗi khi dùng class này.
+Directive values in the HTTP header **must be double-quoted**, e.g. `"cookies"`. The `ClearSiteDataHeaderWriter` constructor accepts enum values and emits valid syntax automatically; never concatenate header strings manually when using this class.
 
-**Nguyên tắc chọn:** bắt đầu từ loại dữ liệu đã xác định cần dọn, rồi mở rộng nếu mô hình bảo mật và kiểm thử xác nhận cần thiết. Ví dụ cổng nghiệp vụ có session riêng thường bắt đầu với `COOKIES`; SPA có dữ liệu tài khoản nhạy cảm lưu ở trình duyệt có thể cần `COOKIES` và `STORAGE`. Không chọn `ALL` chỉ vì muốn “đăng xuất sạch”.
+**Selection rule:** start from the exact data categories you confirmed need clearing, then expand only if threat modeling and testing justify it. For example, a single-domain session portal may start with `COOKIES`; an SPA holding sensitive account data in browser storage may need `COOKIES` and `STORAGE`. Never pick `ALL` merely for a "cleaner logout."
 
-## 4. Cấu hình Spring Security Servlet
+## 4. Configuring Spring Security Servlet
 
-Ví dụ dưới đây giả định ứng dụng sử dụng Spring Security 6.x/7.x với Java DSL, đăng nhập bằng form và chạy qua HTTPS. Chỉ thị được chọn là `COOKIES` để hạn chế phạm vi dọn dữ liệu.
+The example below assumes Spring Security 6.x/7.x Java DSL with form login running over HTTPS. Only `COOKIES` is selected to constrain the cleanup scope.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -125,25 +125,25 @@ public class SecurityConfig {
 }
 ```
 
-Giải thích các điểm quan trọng:
+Key points explained:
 
-1. `new ClearSiteDataHeaderWriter(Directive.COOKIES)` tạo `HeaderWriter` chuyên sinh header `Clear-Site-Data: "cookies"` khi request secure.
-2. `new HeaderWriterLogoutHandler(...)` biến hành động ghi header thành một bước trong chuỗi `LogoutHandler`.
-3. `logout.addLogoutHandler(clearBrowserCookies)` giữ luồng logout của Spring Security và bổ sung handler. Không cần tự gọi `SecurityContextLogoutHandler.logout(...)` trong trường hợp này.
-4. `logoutSuccessUrl("/login?logout")` điều hướng sau logout; `permitAll()` bảo đảm các URL liên quan được cho phép theo cấu hình logout.
-5. Không tắt CSRF chỉ để gọi logout. Với cấu hình mặc định có CSRF, giao diện nên gửi `POST /logout` kèm CSRF token hợp lệ.
+1. `new ClearSiteDataHeaderWriter(Directive.COOKIES)` creates a `HeaderWriter` dedicated to emitting `Clear-Site-Data: "cookies"` on secure requests.
+2. `new HeaderWriterLogoutHandler(...)` wraps header writing as a step in the `LogoutHandler` chain.
+3. `logout.addLogoutHandler(clearBrowserCookies)` keeps Spring Security's default logout pipeline while appending the handler. You do not need to call `SecurityContextLogoutHandler.logout(...)` manually here.
+4. `logoutSuccessUrl("/login?logout")` sets the post-logout destination; `permitAll()` permits logout-related URLs per logout configuration.
+5. Do not disable CSRF just to make logout easier to call. With CSRF enabled by default, the UI should send `POST /logout` with a valid CSRF token.
 
-Với trang server-rendered, form đăng xuất có thể viết như sau (ví dụ dùng Thymeleaf và đã tích hợp CSRF vào form):
+For server-rendered pages, a logout form can look like this (using Thymeleaf with Spring Security integration):
 
 ```html
 <form th:action="@{/logout}" method="post">
-    <button type="submit">Đăng xuất</button>
+    <button type="submit">Sign out</button>
 </form>
 ```
 
-Trong cấu hình sử dụng Thymeleaf với Spring Security, CSRF token thường được gắn tự động vào form POST; vẫn phải xác minh trong ứng dụng thực tế. Nếu viết `fetch` từ JavaScript, client phải lấy và gửi token theo cơ chế CSRF đang cấu hình.
+When using Thymeleaf with Spring Security, the CSRF token is usually injected automatically into POST forms; verify in the real rendered app. When calling `fetch` from JavaScript, the client must fetch and send the token per the active CSRF setup.
 
-Kết quả mong đợi khi người dùng thực hiện logout qua HTTPS:
+Expected exchange when logging out over HTTPS:
 
 ```http
 POST /logout HTTP/1.1
@@ -158,11 +158,11 @@ Location: /login?logout
 Clear-Site-Data: "cookies"
 ```
 
-> Hai phần request/response trên được ghép để minh họa; giá trị session và CSRF là giả lập. Header có thể cùng xuất hiện với các header bảo mật HTTP khác do filter chain cung cấp.
+> The request and response above are paired for illustration; session and CSRF values are placeholders. The header may appear alongside other HTTP security headers supplied by the filter chain.
 
-### Nếu cần xóa thêm storage
+### If Storage Also Needs Clearing
 
-Khi đã xác nhận có dữ liệu nhạy cảm trong lưu trữ của trình duyệt, đổi writer thành:
+Once you confirm sensitive data lives in browser storage, update the writer to:
 
 ```java
 HeaderWriterLogoutHandler clearClientData =
@@ -172,9 +172,9 @@ HeaderWriterLogoutHandler clearClientData =
 http.logout(logout -> logout.addLogoutHandler(clearClientData));
 ```
 
-Đoạn này chỉ minh họa phần cấu hình logout để thay cho writer `COOKIES` trong ví dụ trên. **Chỉ cấu hình một lần theo chính sách được chọn** để tránh các header `Clear-Site-Data` trùng nhau hoặc bị ghi đè.
+This snippet illustrates replacing the `COOKIES`-only writer in the earlier config. **Configure it once per chosen policy** to avoid duplicate or overwritten `Clear-Site-Data` headers.
 
-Nếu chỉ cần xóa một số cookie xác định và tránh ảnh hưởng cookie của ứng dụng khác, cân nhắc cấu hình hẹp hơn:
+If you only need to delete specific cookies without touching sibling apps' cookies, consider a narrower configuration:
 
 ```java
 http.logout(logout -> logout
@@ -182,42 +182,42 @@ http.logout(logout -> logout
     .logoutSuccessUrl("/login?logout"));
 ```
 
-`deleteCookies` gửi cookie hết hạn theo thông tin cookie được cấu hình; phải kiểm tra `Domain` và `Path` thực tế để bảo đảm xóa đúng cookie. Trình duyệt có thể vẫn giữ cookie nếu phạm vi cookie hết hạn không khớp. Dù sử dụng cách nào, việc hủy session phía máy chủ vẫn là bước nền tảng.
+`deleteCookies` sends expired cookies for the configured names; verify `Domain` and `Path` in practice to make sure the right cookie clears. Browsers retain cookies whenever expiration scope mismatches. Either way, server-side session invalidation remains foundational.
 
-## 5. Các giới hạn cần hiểu rõ
+## 5. Limitations to Understand Clearly
 
-### 5.1. HTTPS và proxy
+### 5.1. HTTPS and Proxies
 
-`ClearSiteDataHeaderWriter` chỉ ghi header khi request được nhận diện là **secure**. Trên HTTP thông thường, handler có thể được gọi nhưng không sinh `Clear-Site-Data`. Đây là chủ đích của writer, phù hợp với cơ chế secure context của header trên trình duyệt.
+`ClearSiteDataHeaderWriter` emits the header only when the request is recognized as **secure**. Over plain HTTP, the handler runs without emitting `Clear-Site-Data`. This is intentional, matching browsers' secure-context requirement for the header.
 
-Trong hệ thống triển khai qua load balancer hoặc reverse proxy chấm dứt TLS, trình duyệt có thể dùng HTTPS trong khi ứng dụng Java nhận kết nối HTTP từ proxy. Nếu cấu hình forwarded headers không đúng, servlet request có thể bị đánh giá là không secure và bạn không thấy header. Cần kiểm tra cấu hình proxy, các header `Forwarded`/`X-Forwarded-Proto` được tin cậy và cấu hình xử lý forwarded headers của ứng dụng. Không tin các forwarded header tùy ý từ client bên ngoài.
+Behind a TLS-terminating load balancer or reverse proxy, browsers use HTTPS while the Java app receives plain HTTP from the proxy. If forwarded headers are misconfigured, the servlet request looks insecure and the header is omitted. Audit proxy configuration, trusted `Forwarded`/`X-Forwarded-Proto` headers, and app forwarded-header settings. Never trust arbitrary client-supplied forwarded headers.
 
-### 5.2. Header trình duyệt không thay thế logout phía server
+### 5.2. Browser Headers Do Not Replace Server-Side Logout
 
-Việc trả `Clear-Site-Data: "cookies"` không tự:
+Returning `Clear-Site-Data: "cookies"` does not automatically:
 
-- Thu hồi access token hoặc refresh token trên máy chủ/Identity Provider.
-- Hủy mọi session trên các thiết bị hoặc tab/trình duyệt khác.
-- Kết thúc phiên SSO của nhà cung cấp danh tính chỉ bằng một lệnh logout nội bộ.
-- Ngăn việc tái sử dụng JWT chưa hết hạn nếu hệ thống không có chính sách thu hồi hay giới hạn hiệu lực tương ứng.
+- Revoke access tokens or refresh tokens at the server or Identity Provider.
+- Terminate sessions on other devices, tabs, or browsers.
+- End an Identity Provider SSO session through a local-only logout.
+- Block reuse of unexpired JWTs unless the system enforces a revocation or lifetime-limiting mechanism.
 
-Với OAuth 2.0/OIDC, cần thiết kế logout của ứng dụng và, nếu yêu cầu, logout với Authorization Server/Identity Provider theo giao thức tương ứng. Header dọn dữ liệu trình duyệt chỉ là một lớp bổ sung.
+With OAuth 2.0/OIDC, design application logout and, where required, Authorization Server/Identity Provider logout per protocol. Browser cleanup headers are strictly supplementary.
 
-### 5.3. Ảnh hưởng trên subdomain và dữ liệu không liên quan
+### 5.3. Impact on Subdomains and Unrelated Data
 
-Giả sử `portal.example.com`, `shop.example.com` và `sso.example.com` hoạt động dưới cùng registered domain. Khi portal phản hồi `Clear-Site-Data: "cookies"`, trình duyệt hỗ trợ có thể xóa cookie liên quan tới toàn bộ `example.com`, kể cả các subdomain. Một người đăng xuất portal có thể mất trạng thái đăng nhập ở shop hoặc SSO.
+Suppose `portal.example.com`, `shop.example.com`, and `sso.example.com` operate under the same registered domain. When `portal` returns `Clear-Site-Data: "cookies"`, supporting browsers can wipe cookies across all of `example.com`, including sibling subdomains. Signing out of `portal` could unexpectedly log the user out of `shop` or `sso`.
 
-Vì vậy, trước khi bật `COOKIES`, cần xác minh ownership của domain, cách đặt cookie, yêu cầu SSO và hành vi giữa các sản phẩm. Nếu chỉ cần xóa cookie ứng dụng, cân nhắc `deleteCookies(...)` hoặc cookie hết hạn với đúng `Domain`/`Path`. Nếu nhiều ứng dụng chung origin, cả `STORAGE` cũng có thể xóa dữ liệu không liên quan.
+Before enabling `COOKIES`, verify domain ownership, cookie scoping, SSO requirements, and cross-product behavior. If only app-specific cookies need clearing, prefer `deleteCookies(...)` or explicitly scoped cookie expirations. When multiple apps share an origin, `STORAGE` can also wipe unrelated data.
 
-### 5.4. Tính tương thích và thời điểm áp dụng
+### 5.4. Compatibility and When It Applies
 
-`Clear-Site-Data` là tín hiệu trình duyệt thực thi sau khi nhận phản hồi. Mức hỗ trợ có thể khác nhau giữa các trình duyệt, phiên bản và chỉ thị. Kiểm thử phản hồi bằng `MockMvc` chứng minh **máy chủ gửi đúng header**, nhưng chưa chứng minh **trình duyệt xóa dữ liệu như mong muốn**.
+`Clear-Site-Data` is a signal browsers act on upon receiving the response. Support varies across browsers, versions, and directives. Testing with `MockMvc` proves **the server emitted the header**, not that **the browser cleared data as expected**.
 
-Một request logout bị chặn bởi CSRF, không trúng `LogoutFilter`, hoặc một đường dẫn logout tự viết không gọi handler sẽ không tạo ra header từ handler này. Tương tự, session hết hạn tự nhiên hoặc người dùng đóng tab không nhất thiết tạo một response logout; không thể kỳ vọng handler tự chạy trong các trường hợp đó.
+A logout request blocked by CSRF, missing `LogoutFilter`, or hitting a custom logout endpoint that skips this handler will not emit the header. Likewise, natural session timeouts or closing a tab do not produce a logout response; do not expect this handler to run in those cases.
 
-## 6. Kiểm thử với MockMvc và trình duyệt
+## 6. Testing with MockMvc and Browsers
 
-Trên Servlet stack, thêm `spring-security-test` và cấu hình `MockMvc` cùng Spring Security. Hai phép thử có giá trị nhất là **POST logout hợp lệ qua HTTPS** và **POST không có CSRF token**:
+On the Servlet stack, add `spring-security-test` and configure `MockMvc` with Spring Security. The two highest-value tests are **valid HTTPS POST logout** and **POST missing a CSRF token**:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -226,7 +226,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// Trong lớp test đã khởi tạo và tích hợp MockMvc với Spring Security:
+// Inside a test class with MockMvc initialized and integrated with Spring Security:
 
 @Test
 void logoutOverHttpsWritesClearSiteDataHeader() throws Exception {
@@ -251,38 +251,38 @@ void insecureRequestDoesNotReceiveClearSiteData() throws Exception {
 }
 ```
 
-Đây là **các phương thức kiểm thử minh họa**, giả định lớp test đã có `@Test` và biến `MockMvc mvc` được khởi tạo; import/thư viện test phụ thuộc cấu hình Spring Boot/Spring Framework của dự án. Trường hợp dự án có chính sách chuyển hướng HTTPS bắt buộc hoặc custom `LogoutSuccessHandler`, điều chỉnh kỳ vọng status/redirect tương ứng nhưng vẫn kiểm tra header tại phản hồi thực sự xử lý logout.
+These are **illustrative test methods**, assuming the test class has `@Test` and an initialized `MockMvc mvc` field; imports/test setup depend on your Spring Boot/Spring Framework setup. If your app enforces HTTPS redirects or uses a custom `LogoutSuccessHandler`, adjust status/redirect expectations while still asserting the header on the actual logout-processing response.
 
-Trong môi trường tích hợp, thực hiện thêm kiểm tra thực tế:
+In integration environments, also run real-browser checks:
 
-1. Đăng nhập qua **HTTPS**, mở DevTools → Network và giữ lại các request khi điều hướng.
-2. Gửi `POST /logout` với CSRF token hợp lệ. Mở chính response của logout (thường `302` hoặc `204`), xác minh có `Clear-Site-Data` và các chỉ thị mong đợi.
-3. Xem trạng thái cookie và storage sau logout bằng DevTools → Application/Storage, đăng nhập lại và kiểm tra không dùng lại dữ liệu người dùng trước.
-4. Với hệ thống nhiều subdomain, mở đồng thời ứng dụng liên quan để kiểm tra ảnh hưởng của `"cookies"`.
-5. Thử cả trình duyệt mục tiêu và luồng reverse proxy/CDN thực tế. Đánh giá khác biệt giữa việc **header xuất hiện** và **trình duyệt đã xóa thành công**.
+1. Sign in over **HTTPS**, open DevTools → Network, and enable Preserve log across navigations.
+2. Send `POST /logout` with a valid CSRF token. Inspect the actual logout response (usually `302` or `204`) to confirm `Clear-Site-Data` and expected directives.
+3. Inspect cookies and storage post-logout in DevTools → Application/Storage, log back in, and verify prior user data is not reused.
+4. In multi-subdomain setups, keep sibling apps open simultaneously to verify the impact of `"cookies"`.
+5. Test across target browsers and real reverse proxy/CDN paths. Distinguish **header presence** from **successful browser deletion**.
 
-## 7. Chẩn đoán lỗi thường gặp
+## 7. Troubleshooting Common Issues
 
-| Triệu chứng | Nguyên nhân nên kiểm tra | Hướng xử lý |
+| Symptom | Causes to check | Resolution |
 | --- | --- | --- |
-| Logout thành công nhưng không thấy `Clear-Site-Data` | Request được xem là HTTP; header writer chỉ chạy ở secure context. | Kiểm tra HTTPS và forwarding từ TLS proxy; thử `secure(true)` trong MockMvc. |
-| `POST /logout` trả `403` | Thiếu/sai CSRF token. | Giữ CSRF; gửi token hợp lệ từ form hoặc frontend. |
-| `GET /logout` không xóa dữ liệu | Khi bật CSRF, GET thường hiển thị trang xác nhận thay vì thực hiện logout. | Gửi `POST /logout` hợp lệ. |
-| Header xuất hiện nhưng dữ liệu vẫn còn | Trình duyệt không hỗ trợ chỉ thị cụ thể, đang xem sai origin hoặc chưa hoàn tất quá trình dọn. | Kiểm thử trên trình duyệt mục tiêu, dùng DevTools và bổ sung dọn state tại client khi cần. |
-| Ứng dụng khác trên subdomain bị đăng xuất | `"cookies"` có phạm vi xóa rộng. | Xem lại thiết kế domain; thay bằng xóa cookie chọn lọc nếu phù hợp. |
-| Người dùng quay lại vẫn truy cập được API | Token còn hiệu lực hoặc backend chưa thu hồi quyền truy cập. | Kiểm tra session, token, refresh token, cơ chế thu hồi và chính sách cache API. |
-| Header không xuất hiện ở endpoint logout tự viết | Endpoint không đi qua cấu hình `logout()`/handler đang dùng. | Ưu tiên `LogoutFilter` và `logout.addLogoutHandler(...)`; nếu tự xử lý phải gọi đủ các handler thích hợp. |
+| Logout succeeds yet `Clear-Site-Data` is missing | Request seen as HTTP; writer runs only in secure context. | Check HTTPS and TLS proxy forwarding; use `secure(true)` in MockMvc. |
+| `POST /logout` returns `403` | Missing/wrong CSRF token. | Keep CSRF enabled; submit valid token from form or frontend. |
+| `GET /logout` does not clear data | With CSRF enabled, GET normally shows confirmation rather than logging out. | Send a valid `POST /logout`. |
+| Header present yet data remains | Browser lacks support for that directive, inspecting wrong origin, or cleanup incomplete. | Test on target browsers, inspect in DevTools, and add client-side cleanup if needed. |
+| Sibling app on another subdomain was logged out | `"cookies"` has broad domain scope. | Review domain design; switch to targeted cookie deletion if appropriate. |
+| Returning user still accesses APIs | Token remains valid or backend failed to revoke access. | Check sessions, tokens, refresh tokens, revocation, and API caching policies. |
+| Header missing on custom logout endpoint | Endpoint bypasses active `logout()` config/handlers. | Prefer `LogoutFilter` and `logout.addLogoutHandler(...)`; if custom, invoke all required handlers. |
 
-## 8. Ghi nhớ khi áp dụng trong hệ thống thực
+## 8. Key Practices for Production Systems
 
-Một chính sách logout tốt cần kết hợp **làm sạch xác thực ở máy chủ**, **bảo vệ request logout bằng CSRF khi phù hợp**, **dọn đúng dữ liệu trình duyệt** và **giữ ranh giới domain rõ ràng**. `HeaderWriterLogoutHandler` là công cụ phù hợp khi cần đưa việc ghi header vào đúng thời điểm logout; `ClearSiteDataHeaderWriter` là trường hợp điển hình.
+A solid logout policy combines **server-side authentication cleanup**, **CSRF protection on logout requests where applicable**, **targeted browser-data cleanup**, and **clear domain boundaries**. `HeaderWriterLogoutHandler` is the right tool to write headers precisely at logout time, with `ClearSiteDataHeaderWriter` as the primary example.
 
-Với ứng dụng Servlet dùng session và độc lập về domain, cấu hình `Directive.COOKIES` thường là điểm bắt đầu có thể đánh giá. Nếu trình duyệt lưu dữ liệu nhạy cảm của tài khoản, cân nhắc thêm `Directive.STORAGE`. Trước khi áp dụng `Directive.ALL` hoặc `Directive.COOKIES` trong môi trường SSO, xác minh kỹ các ứng dụng chia sẻ cookie/domain để không làm mất trạng thái đăng nhập ngoài phạm vi mong đợi. Với WebFlux, hãy sử dụng các lớp Reactive tương ứng, không sao chép trực tiếp `HeaderWriterLogoutHandler` của Servlet.
+For domain-isolated Servlet session apps, `Directive.COOKIES` is often a practical starting point. If browsers store sensitive account data, consider adding `Directive.STORAGE`. Before enabling `Directive.ALL` or `Directive.COOKIES` in an SSO ecosystem, audit all apps sharing cookies or domains to avoid unintended logouts outside scope. In WebFlux, use the corresponding Reactive classes instead of copying Servlet's `HeaderWriterLogoutHandler`.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Security — Handling Logouts](https://docs.spring.io/spring-security/reference/servlet/authentication/logout.html): luồng logout, các handler mặc định và ví dụ `Clear-Site-Data`.
-- [Spring Security — Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): cấu hình `ClearSiteDataHeaderWriter` và security headers.
-- [Spring Security API — HeaderWriterLogoutHandler](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/authentication/logout/HeaderWriterLogoutHandler.html): constructor và `logout(...)`.
-- [Spring Security API — ClearSiteDataHeaderWriter](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/header/writers/ClearSiteDataHeaderWriter.html): các directive và điều kiện request secure.
-- [MDN — Clear-Site-Data](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Clear-Site-Data): cú pháp, phạm vi xóa và hỗ trợ trình duyệt.
+- [Spring Security — Handling Logouts](https://docs.spring.io/spring-security/reference/servlet/authentication/logout.html): logout flow, default handlers, and `Clear-Site-Data` examples.
+- [Spring Security — Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): configuring `ClearSiteDataHeaderWriter` and security headers.
+- [Spring Security API — HeaderWriterLogoutHandler](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/authentication/logout/HeaderWriterLogoutHandler.html): constructors and `logout(...)`.
+- [Spring Security API — ClearSiteDataHeaderWriter](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/header/writers/ClearSiteDataHeaderWriter.html): directives and secure-request requirement.
+- [MDN — Clear-Site-Data](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Clear-Site-Data): syntax, clearing scope, and browser support.

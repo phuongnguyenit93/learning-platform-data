@@ -1,52 +1,52 @@
-# Đổi nhà cung cấp và xác định phần cấu hình phải kiểm thử lại
+# Switching Providers and Identifying Configuration That Must Be Retested
 
-Spring AI giúp ứng dụng Spring Boot gọi nhiều mô hình thông qua các abstraction như `ChatModel`, `ChatClient`, `Prompt` và `ChatResponse`. Nhờ vậy, ứng dụng có thể thay nhà cung cấp (provider) mà không phải viết lại toàn bộ luồng nghiệp vụ. Tuy nhiên, việc đổi provider không chỉ là thay API key hoặc tên model. Mỗi provider có thể khác nhau về endpoint, xác thực, tên model, giới hạn token, tham số sinh nội dung, streaming, structured output, tool calling, đa phương thức và cách trả lỗi.
+Spring AI lets a Spring Boot application invoke multiple models through abstractions such as `ChatModel`, `ChatClient`, `Prompt`, and `ChatResponse`. This allows an application to swap providers without rewriting entire business flows. However, switching providers is not merely replacing an API key or model name. Providers can differ in endpoints, authentication, model naming, token limits, generation parameters, streaming, structured output, tool calling, multimodal support, and error reporting.
 
-Khi chuyển provider, cần xác định cấu hình nào là chung, cấu hình nào thuộc riêng adapter và hành vi nào phải được xác minh lại. Bài học này trình bày cách lập kế hoạch chuyển đổi, tổ chức cấu hình Spring AI và xây dựng bộ kiểm thử để phát hiện khác biệt trước khi triển khai.
+When migrating providers, identify which configuration is shared, which belongs strictly to an adapter, and which behaviors must be re-verified. This lesson explains how to plan a migration, structure Spring AI configuration, and build a test suite to catch differences before deployment.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao thay provider có thể làm thay đổi hành vi dù vẫn dùng `ChatClient`.
-- Phân loại cấu hình chung của ứng dụng và cấu hình riêng của provider.
-- Đánh giá khả năng tương thích của model đích với use case hiện tại.
-- Chuyển adapter/provider có kiểm soát bằng cấu hình và dependency injection.
-- Xác định các kiểm thử cần chạy lại cho prompt, token, streaming, structured output, tool và media.
-- Xử lý khác biệt về lỗi, retry, bảo mật, usage, chi phí và độ trễ.
-- Triển khai chuyển đổi theo giai đoạn và có phương án rollback.
+- Explain why switching providers can alter behavior even while still using `ChatClient`.
+- Separate shared application configuration from provider-specific configuration.
+- Evaluate the compatibility of a target model against an existing use case.
+- Switch adapters/providers cleanly using configuration and dependency injection.
+- Identify tests that must be re-run for prompts, tokens, streaming, structured output, tools, and media.
+- Handle differences in errors, retries, security, usage, cost, and latency.
+- Execute a phased rollout with a tested rollback plan.
 
-## 1. Vì sao đổi provider không chỉ là thay một URL?
+## 1. Why is switching providers not just changing a URL?
 
-Provider là hệ thống cung cấp API hoặc runtime để ứng dụng gửi prompt và nhận kết quả. Một provider có thể vận hành model của riêng mình, lưu trữ model từ bên thứ ba hoặc cung cấp gateway định tuyến tới nhiều model. Model là thành phần tạo đầu ra; provider còn quyết định cách xác thực, định tuyến request, biểu diễn option và trả metadata.
+A provider is the system offering the API or runtime to which an application sends prompts and from which it receives results. A provider may operate its own models, host third-party models, or expose a gateway routing across multiple models. While the model produces the output, the provider determines authentication, request routing, option representation, and metadata reporting.
 
-Spring AI chuẩn hóa một phần giao diện thông qua `ChatModel`, `ChatClient`, `Prompt` và `ChatResponse`. Những abstraction này giảm phụ thuộc trực tiếp vào API HTTP của từng nhà cung cấp, nhưng không thể làm cho mọi provider có cùng tính năng hoặc cùng ngữ nghĩa.
+Spring AI partially standardizes the interface through `ChatModel`, `ChatClient`, `Prompt`, and `ChatResponse`. These abstractions reduce direct coupling to each vendor's HTTP API, yet they cannot give every provider identical features or semantics.
 
-Ví dụ, hai provider có thể cùng nhận một prompt văn bản nhưng khác nhau ở:
+For example, two providers might both accept a text prompt yet differ in:
 
-- Cách khai báo model: model ID, deployment name hay alias.
-- Cách cấu hình base URL, API key, project, region và header.
-- Tên option hoặc miền giá trị cho temperature, top-p, token limit và stop sequence.
-- Cách tính token đầu vào, token đầu ra và giới hạn context window.
-- Khả năng streaming, tool calling, structured output và multimodal.
-- Cách trả finish reason, usage metadata, request ID và lỗi.
-- Rate limit, quota, timeout, retry-after, giá và độ trễ.
+- How models are declared: model ID, deployment name, or alias.
+- How base URLs, API keys, projects, regions, and headers are configured.
+- Option names or value ranges for temperature, top-p, token limits, and stop sequences.
+- How input tokens, output tokens, and context window limits are counted.
+- Support for streaming, tool calling, structured output, and multimodal inputs.
+- How finish reasons, usage metadata, request IDs, and errors are returned.
+- Rate limits, quotas, timeouts, `Retry-After` behavior, pricing, and latency.
 
-Do đó, một request vẫn biên dịch và chạy được sau khi thay adapter chưa chứng minh hai provider tương đương về hành vi.
+Therefore, a request that compiles and runs after swapping adapters does not prove that two providers behave equivalently.
 
-## 2. Phân loại cấu hình trước khi chuyển đổi
+## 2. Classify configuration before migrating
 
-Trước khi thay provider, hãy lập danh sách toàn bộ cấu hình liên quan đến tính năng AI. Chia chúng thành ba nhóm.
+Before changing providers, inventory every configuration setting related to AI features and divide them into three groups.
 
-| Nhóm | Ví dụ | Cách quản lý |
+| Group | Examples | How to manage |
 |---|---|---|
-| Cấu hình ứng dụng dùng chung | Ngôn ngữ đầu ra, số ý tóm tắt, giới hạn nghiệp vụ, chính sách retry tổng thể | Properties hoặc policy của ứng dụng, không gắn với tên provider |
-| Cấu hình riêng provider | API key, base URL, region, project ID, deployment name, header, HTTP client | Namespace cấu hình của provider starter hoặc adapter riêng |
-| Cấu hình riêng model/use case | Model ID, context budget, output limit, hỗ trợ tool/media, temperature được chấp nhận | Cấu hình theo model và tác vụ, có kiểm tra tương thích |
+| Shared application configuration | Output language, summary bullet count, business limits, overall retry policy | Application properties or policies, decoupled from provider names |
+| Provider-specific configuration | API key, base URL, region, project ID, deployment name, headers, HTTP client | Configuration namespace of the provider starter or dedicated adapter |
+| Model/use-case-specific configuration | Model ID, context budget, output limit, tool/media support, accepted temperature | Per-model and per-task configuration, validated for compatibility |
 
-Không nên tạo một `AiProperties` duy nhất chứa tất cả mọi thứ nếu các giá trị có vòng đời và quy tắc khác nhau. Một lớp cấu hình chung có thể quản lý mã provider được chọn và chính sách ứng dụng; phần xác thực và endpoint thuộc cấu hình adapter tương ứng.
+Avoid putting everything into a single `AiProperties` class when values have different lifecycles and rules. A shared configuration layer can hold the active provider key and application policies, while authentication and endpoints belong in the corresponding adapter configuration.
 
-Ví dụ cấu hình ứng dụng độc lập với provider:
+Example of provider-independent application configuration:
 
 ```yaml
 app:
@@ -62,9 +62,9 @@ app:
         temperature: 0.0
 ```
 
-Ví dụ này biểu diễn policy theo tác vụ. Tên provider, model ID và các giới hạn cụ thể phải được kiểm tra với adapter/model được chọn. Không được giả định rằng mọi model chấp nhận cùng miền giá trị hoặc cùng tên option.
+This example expresses per-task policies. Provider names, model IDs, and concrete limits must be verified against the selected adapter and model. Never assume all models accept the same value ranges or option names.
 
-Phần cấu hình riêng của provider có thể nằm trong profile hoặc secret/config manager. Ví dụ minh họa cho hai provider:
+Provider-specific configuration can live in profiles or a secret/config manager. Illustrative examples for two providers:
 
 ```yaml
 spring:
@@ -87,22 +87,22 @@ spring:
           model: ${OLLAMA_CHAT_MODEL:llama3.2}
 ```
 
-Đây là các ví dụ theo namespace của từng starter; property chính xác và default có thể thay đổi theo phiên bản Spring AI. Không bật đồng thời nhiều cấu hình provider nếu ứng dụng không có chủ đích sử dụng nhiều model. API key thật phải được cấp qua secret manager hoặc biến môi trường; chuỗi rỗng trong ví dụ chỉ thể hiện vị trí placeholder, không phải credential hợp lệ.
+These examples follow each starter's namespace; exact properties and defaults may vary by Spring AI version. Do not enable multiple provider configurations simultaneously unless the application intentionally uses multiple models. Real API keys must be supplied via a secret manager or environment variables; empty strings in examples serve only as placeholders, not valid credentials.
 
-## 3. Xác định hợp đồng mà use case cần
+## 3. Define the contract required by the use case
 
-Trước khi chọn provider đích, hãy mô tả điều mà ứng dụng yêu cầu ở mức nghiệp vụ. Ví dụ, một tính năng phân loại ticket có thể yêu cầu:
+Before selecting a target provider, describe what the application requires at the business level. For example, a ticket classification feature might require:
 
-- Nhận văn bản tiếng Việt và tiếng Anh.
-- Trả về một trong các nhãn được cho phép.
-- Sinh JSON theo schema đã định nghĩa.
-- Không cần tool calling hoặc ảnh.
-- Phản hồi trong thời gian tối đa mà sản phẩm chấp nhận.
-- Không gửi dữ liệu chứa thông tin định danh tới endpoint ngoài danh sách được phê duyệt.
+- Accepting Vietnamese and English text.
+- Returning one of the permitted labels.
+- Generating JSON conforming to a defined schema.
+- Requiring no tool calling or image inputs.
+- Responding within the maximum latency acceptable to the product.
+- Never sending data containing personally identifiable information to endpoints outside the approved list.
 
-Hợp đồng này là cơ sở đánh giá provider. Nó giúp tránh chọn model chỉ dựa trên tên, benchmark tổng quát hoặc giá mỗi token.
+This contract forms the basis for evaluating providers. It prevents selecting a model solely by name, generic benchmarks, or price per token.
 
-Nên tách interface nghiệp vụ khỏi kiểu dữ liệu của Spring AI:
+Separate business interfaces from Spring AI types:
 
 ```java
 public interface TicketClassifier {
@@ -110,35 +110,35 @@ public interface TicketClassifier {
 }
 ```
 
-Use case phụ thuộc vào `TicketClassifier`. Adapter triển khai interface này bằng `ChatClient` hoặc `ChatModel`. Khi chuyển provider, có thể thay adapter hoặc wiring của Spring mà không buộc controller và domain service phụ thuộc vào SDK riêng của nhà cung cấp.
+Use cases depend on `TicketClassifier`. An adapter implements this interface using `ChatClient` or `ChatModel`. When switching providers, you can replace the adapter or Spring wiring without forcing controllers and domain services to depend on a vendor-specific SDK.
 
-Không đưa `ChatResponse`, `Prompt`, `ChatOptions` hoặc kiểu request của một provider vào domain model. Adapter chịu trách nhiệm chuyển đổi giữa hợp đồng ứng dụng và API Spring AI/provider.
+Never leak `ChatResponse`, `Prompt`, `ChatOptions`, or provider-specific request types into domain models. The adapter is responsible for translating between the application contract and the Spring AI/provider API.
 
-## 4. Lập ma trận tương thích
+## 4. Build a compatibility matrix
 
-Hãy so sánh provider hiện tại và provider đích dựa trên từng use case thực tế. Một bảng như sau có thể dùng trong review chuyển đổi:
+Compare the current provider and target provider against each actual use case. A table like the following can guide migration reviews:
 
-| Khả năng | Câu hỏi phải xác minh | Kiểm thử cần có |
+| Capability | Questions to verify | Required tests |
 |---|---|---|
-| Chat cơ bản | Model nhận system/user message và trả kết quả như mong muốn? | Prompt mẫu, ngôn ngữ, nội dung rỗng và lỗi provider |
-| Prompt template | Placeholder, role và cách ghép message có được giữ đúng? | Kiểm tra prompt sau khi render hoặc request gửi đi |
-| Token/context | Context window và output limit có đủ cho request? | Request gần ngưỡng, usage và trường hợp vượt giới hạn |
-| Generation options | Temperature, top-p, stop và token limit có tương đương? | Kiểm tra option được truyền và hành vi đầu ra |
-| Streaming | Có hỗ trợ stream và cách kết thúc/error event ra sao? | Stream bình thường, ngắt giữa chừng và hủy request |
-| Structured output | Có hỗ trợ JSON/schema hoặc cơ chế chuyển đổi tương ứng? | Parse, schema validation và trường thiếu/sai kiểu |
-| Tool calling | Model có chọn tool và truyền arguments hợp lệ? | Tool được chọn, schema arguments và vòng gọi nhiều bước |
-| Đa phương thức | Hỗ trợ loại media, định dạng và giới hạn nào? | Ảnh/âm thanh/video theo đúng tác vụ cần dùng |
-| Metadata | Có trả usage, finish reason và request ID? | Kiểm tra metadata có mặt hoặc vắng mặt an toàn |
-| Vận hành | Timeout, quota, rate limit và retry-after hoạt động thế nào? | Lỗi 401/403/404/429/5xx, timeout và backoff |
-| Bảo mật | Dữ liệu đi qua endpoint nào và được xử lý theo chính sách gì? | Kiểm tra cấu hình endpoint, secret và log đã lọc |
+| Basic chat | Does the model accept system/user messages and return the expected style of output? | Sample prompts, language handling, empty content, and provider errors |
+| Prompt templates | Are placeholders, roles, and message assembly preserved properly? | Inspect rendered prompts or outbound requests |
+| Tokens/context | Are context windows and output limits sufficient for requests? | Near-limit requests, usage tracking, and overflow cases |
+| Generation options | Are temperature, top-p, stop sequences, and token limits equivalent? | Verify options passed and resulting output behavior |
+| Streaming | Is streaming supported, and how are completion/error events represented? | Normal stream, mid-stream interruption, and request cancellation |
+| Structured output | Does it support JSON/schema mode or equivalent conversion? | Parsing, schema validation, and missing/wrong-type fields |
+| Tool calling | Does the model choose tools and supply valid arguments? | Tool selection, argument schemas, and multi-step call loops |
+| Multimodal | Which media types, formats, and limits are supported? | Images/audio/video matching the actual task |
+| Metadata | Are usage, finish reason, and request ID returned? | Verify safe handling whether metadata is present or absent |
+| Operations | How do timeouts, quotas, rate limits, and `Retry-After` behave? | 401/403/404/429/5xx errors, timeouts, and backoff |
+| Security | Which endpoints receive data and under what policies? | Inspect endpoint configuration, secrets, and redacted logs |
 
-Đánh dấu từng khả năng là `required`, `optional` hoặc `unused` đối với use case. Nếu một khả năng bắt buộc không được provider đích hỗ trợ, cần đổi thiết kế hoặc chọn provider khác trước khi chuyển. Không cần kiểm thử mọi tính năng mà ứng dụng không sử dụng, nhưng cần lưu lại lý do cho các mục được đánh dấu `unused`.
+Mark each capability as `required`, `optional`, or `unused` for the use case. If a required capability is unsupported by the target provider, revise the design or pick another provider before migrating. You do not need to test features the application does not use, though you should document why items are marked `unused`.
 
-## 5. Chuyển provider qua cấu hình và dependency injection
+## 5. Switch providers via configuration and dependency injection
 
-### Một provider cho mỗi môi trường triển khai
+### One provider per deployment environment
 
-Nếu mỗi deployment chỉ dùng một provider, có thể chọn starter và cấu hình tương ứng qua profile hoặc biến môi trường. Ứng dụng inject `ChatModel` được auto-configure, sau đó tạo `ChatClient` dùng trong adapter.
+If each deployment uses a single provider, choose the corresponding starter and configuration via profiles or environment variables. The application injects the auto-configured `ChatModel` and builds the `ChatClient` used inside the adapter.
 
 ```java
 @Configuration
@@ -151,15 +151,15 @@ public class AiClientConfiguration {
 }
 ```
 
-Khi đổi starter/profile, Spring AI có thể tạo `ChatModel` khác nhưng phần use case vẫn dùng cùng interface ứng dụng. Tuy vậy, cần xác nhận bean wiring, property binding và hành vi của provider mới trong môi trường thử nghiệm.
+When switching starters/profiles, Spring AI can instantiate a different `ChatModel` while use cases keep using the same application interface. Even so, verify bean wiring, property binding, and the new provider's behavior in a test environment.
 
-### Nhiều provider trong cùng tiến trình
+### Multiple providers in the same process
 
-Nếu ứng dụng cần nhiều provider cùng lúc, khai báo bean và adapter một cách tường minh. Dùng `@Qualifier`, `@Primary` hoặc cấu hình có điều kiện để tránh Spring inject nhầm model. Có thể tạo adapter riêng cho từng tác vụ hoặc một factory có danh sách provider được phê duyệt.
+If the application needs multiple providers simultaneously, declare beans and adapters explicitly. Use `@Qualifier`, `@Primary`, or conditional configuration to prevent Spring from injecting the wrong model. You can create dedicated adapters per task or a factory restricted to an approved provider list.
 
-Không để controller nhận tên provider tùy ý rồi tự chọn bean hoặc khởi tạo client. Hãy ánh xạ mã tác vụ hoặc policy đã được backend kiểm soát sang adapter/model phù hợp. Cách chọn này cần có log model/provider thực tế và kiểm thử cho từng nhánh cấu hình.
+Never let a controller accept an arbitrary provider name and dynamically pick beans or initialize clients directly. Map task codes or backend-controlled policies to the appropriate adapter/model. This selection logic should log the actual model/provider used and have tests for each configuration branch.
 
-### Ví dụ adapter với `ChatClient`
+### Example adapter with `ChatClient`
 
 ```java
 @Component
@@ -173,7 +173,7 @@ public class SpringAiTicketClassifier implements TicketClassifier {
     @Override
     public Classification classify(TicketContent content) {
         String answer = chatClient.prompt()
-            .system("Phân loại ticket theo danh sách nhãn được cung cấp.")
+            .system("Classify the ticket according to the provided label list.")
             .user(content.value())
             .call()
             .content();
@@ -183,190 +183,190 @@ public class SpringAiTicketClassifier implements TicketClassifier {
 }
 ```
 
-Đây là ví dụ rút gọn. Với structured output, adapter có thể dùng cơ chế chuyển đổi sang kiểu dữ liệu có cấu trúc của Spring AI hoặc parse và xác thực theo schema riêng. Dù dùng cách nào, ứng dụng vẫn phải kiểm tra nhãn nằm trong tập giá trị nghiệp vụ cho phép. Không xem câu trả lời tự do của model là quyết định đã được xác thực.
+This is a condensed example. For structured output, the adapter can use Spring AI's structured-type conversion mechanism or parse and validate against a dedicated schema. Either way, the application must verify that the returned label belongs to the allowed business set. Never treat free-form model output as an already-validated decision.
 
-## 6. Các cấu hình phải kiểm tra lại sau khi đổi provider
+## 6. Configuration items to retest after switching providers
 
-### API key, endpoint và model ID
+### API keys, endpoints, and model IDs
 
-Đây là nhóm cần xác nhận đầu tiên:
+Verify this group first:
 
-- API key mới có quyền gọi model và project/region được chọn không?
-- Endpoint có đúng base URL mà starter yêu cầu không?
-- Có cần deployment name thay cho model ID không?
-- Có proxy, gateway, TLS hoặc header riêng cần cấu hình không?
-- Secret có được nạp đúng môi trường và không bị ghi vào log không?
+- Does the new API key have permission to invoke the selected model and project/region?
+- Does the endpoint match the base URL expected by the starter?
+- Is a deployment name required instead of a model ID?
+- Do proxies, gateways, TLS, or custom headers need configuration?
+- Are secrets injected into the right environment without leaking into logs?
 
-Không tái sử dụng key hoặc endpoint của provider cũ nếu provider mới yêu cầu thông tin khác. Nếu có gateway tương thích API, vẫn cần xác minh gateway hỗ trợ các path và tính năng mà adapter gửi.
+Do not reuse keys or endpoints from the old provider when the new provider expects different credentials. If an API-compatible gateway sits in front, verify that the gateway supports every path and feature sent by the adapter.
 
-### Tham số sinh nội dung
+### Generation parameters
 
-Kiểm tra lại temperature, top-p, frequency/presence penalty, stop sequence, seed (nếu hỗ trợ), output token limit và các option riêng khác. Một số provider bỏ qua option không hỗ trợ; một số trả lỗi; một số dùng giá trị mặc định khác. Giá trị số giống nhau cũng không bảo đảm kết quả có cùng mức ngẫu nhiên hoặc phong cách.
+Recheck temperature, top-p, frequency/presence penalties, stop sequences, seed (if supported), output token limits, and provider-specific options. Some providers ignore unsupported options, some return errors, and others apply different defaults. Identical numeric values also do not guarantee identical randomness or style.
 
-Không nên sao chép toàn bộ `ChatOptions` của provider cũ sang provider mới. Hãy lập bảng ánh xạ:
+Do not copy all `ChatOptions` from the old provider to the new provider. Build a mapping table:
 
-| Ý định của ứng dụng | Provider cũ | Provider mới | Hành động |
+| Application intent | Old provider | New provider | Action |
 |---|---|---|---|
-| Giới hạn độ dài | Option A | Option B hoặc không hỗ trợ | Xác minh ngữ nghĩa và đơn vị |
-| Điều chỉnh độ ngẫu nhiên | Option C | Option D | Đánh giá bằng tập prompt mẫu |
-| Kết thúc theo chuỗi | Có/không | Có/không | Kiểm thử output và stop behavior |
-| Chọn model | Model ID | Deployment/alias | Kiểm tra quyền và model thực tế |
+| Limit output length | Option A | Option B or unsupported | Verify semantics and units |
+| Tune randomness | Option C | Option D | Evaluate against sample prompts |
+| Stop on sequence | Supported/not | Supported/not | Test output and stop behavior |
+| Select model | Model ID | Deployment/alias | Verify permissions and actual model |
 
-Các tên A/B/C/D chỉ là chỗ điền trong quá trình migration, không phải tên option của Spring AI.
+Names A/B/C/D are placeholders during migration, not actual Spring AI option names.
 
-### Token và context window
+### Tokens and context windows
 
-Tokenizer có thể khác nhau giữa model. Cùng một prompt có thể tiêu thụ số token khác nhau, nhất là với tiếng Việt, mã nguồn, JSON, tên riêng và nội dung đa phương thức. Context window, giới hạn input và giới hạn output cũng có thể khác.
+Tokenizers can differ between models. The same prompt may consume different numbers of tokens, especially with Vietnamese text, source code, JSON, proper nouns, and multimodal content. Context windows, input limits, and output limits can also differ.
 
-Hãy kiểm tra lại:
+Recheck:
 
-- Ngân sách system prompt, câu hỏi, lịch sử, RAG context và tool schema.
-- Số token thực tế mà provider báo sau request, nếu có.
-- Output limit và phần dự phòng dành cho câu trả lời.
-- Hành vi khi request vượt giới hạn hoặc đầu ra bị cắt.
-- Cách tính token hoặc đơn vị media của provider mới.
+- Budgets for the system prompt, user question, history, RAG context, and tool schemas.
+- Actual token counts reported by the provider after requests, if available.
+- Output limits and headroom reserved for responses.
+- Behavior when a request exceeds limits or output is truncated.
+- How the new provider counts tokens or media units.
 
-Không dùng số ký tự làm bảo đảm request nằm trong giới hạn token. Nếu không có tokenizer phù hợp, hãy dùng ước lượng bảo thủ và safety margin, rồi hiệu chỉnh bằng usage thực tế.
+Do not rely on character counts to guarantee a request fits within token limits. Without a matching tokenizer, apply conservative estimates with a safety margin, then calibrate from observed usage.
 
-### Prompt và message roles
+### Prompts and message roles
 
-Provider có thể diễn giải system instruction, developer message hoặc role khác nhau. Có provider hỗ trợ một số role hoặc thứ tự message theo cách riêng. Khi đổi adapter, kiểm tra prompt sau khi template được render, thứ tự message, cách escape placeholder và cách xử lý nội dung không đáng tin cậy.
+Providers may interpret system instructions, developer messages, or roles differently. Some providers support specific roles or message ordering rules. When changing adapters, inspect rendered prompts after templating, message ordering, placeholder escaping, and untrusted-input handling.
 
-Đặc biệt, không đưa API key hoặc bí mật vào prompt. Nếu prompt có dữ liệu truy xuất, vẫn phải giữ ranh giới giữa system instruction và nội dung tài liệu. Đừng giả định model mới sẽ tuân thủ prompt giống model cũ; đánh giá lại các trường hợp prompt injection và đầu ra không hợp lệ.
+In particular, never place API keys or secrets into prompts. If prompts include retrieved data, preserve clear boundaries between system instructions and document content. Do not assume the new model obeys prompts identically to the old one; re-evaluate prompt injection and malformed-output cases.
 
-## 7. Kiểm thử lại streaming, structured output, tool và media
+## 7. Retesting streaming, structured output, tools, and media
 
 ### Streaming
 
-Kiểm tra provider mới có hỗ trợ streaming qua adapter đang dùng không, dữ liệu được phát theo dạng nào, và lỗi được biểu diễn ra sao. Test ít nhất các trường hợp:
+Verify whether the new provider supports streaming through the active adapter, how chunks are emitted, and how errors are surfaced. Test at least:
 
-- Stream kết thúc bình thường và ứng dụng ghép nội dung đúng.
-- Provider ngắt stream hoặc phát lỗi sau một số chunk.
-- Người dùng hủy request và ứng dụng giải phóng tài nguyên.
-- Giới hạn đầu ra làm nội dung dừng giữa chừng.
-- Metadata hoàn tất hoặc finish reason được xử lý an toàn khi vắng mặt.
+- Normal stream completion and accurate content assembly by the application.
+- Provider disconnecting or emitting an error mid-stream after several chunks.
+- User canceling the request and the application releasing resources.
+- Output token limits truncating content mid-response.
+- Safe handling when completion metadata or finish reason is absent.
 
-Streaming chỉ thay đổi cách nhận nội dung; nó không loại bỏ giới hạn token hoặc chi phí sinh đầu ra.
+Streaming only changes how content is delivered; it does not eliminate token limits or output generation costs.
 
 ### Structured output
 
-Nếu ứng dụng yêu cầu JSON hoặc ánh xạ sang Java record/POJO, hãy xác minh provider mới hỗ trợ JSON mode, schema-constrained output hoặc cơ chế tương đương mà ứng dụng cần. Các provider có thể khác nhau về cách truyền schema và mức độ tuân thủ schema.
+If the application requires JSON or mapping to Java records/POJOs, verify whether the new provider supports JSON mode, schema-constrained output, or an equivalent mechanism needed by the application. Providers can differ in how schemas are passed and how strictly they are enforced.
 
-Test các trường hợp JSON hợp lệ, thiếu trường, sai kiểu, giá trị ngoài enum, chuỗi bị cắt và nội dung giải thích nằm ngoài JSON. Luôn xác thực kết quả bằng schema và quy tắc nghiệp vụ ở backend. Việc parse thành công chưa chứng minh nội dung đúng.
+Test valid JSON, missing fields, wrong types, out-of-enum values, truncated strings, and explanatory prose outside JSON. Always validate outputs against schemas and business rules in the backend. Successful parsing alone does not prove the content is accurate.
 
 ### Tool calling
 
-Kiểm tra provider mới có hỗ trợ tool calling, schema tham số, lựa chọn nhiều tool và vòng gọi nhiều bước không. Một số model có thể trả arguments ở định dạng khác hoặc không chọn tool trong cùng prompt mà provider cũ thường chọn.
+Verify whether the new provider supports tool calling, parameter schemas, multi-tool selection, and multi-step call loops. Some models emit arguments in different formats or fail to select a tool for the same prompt where the previous provider succeeded.
 
-Test cả trường hợp model gọi đúng tool, gọi tool không phù hợp, arguments không hợp lệ, không gọi tool khi không cần và tool trả lỗi. Backend phải xác thực quyền và tham số trước khi thực thi; model không được tự cấp quyền.
+Test cases where the model picks the right tool, picks an inappropriate tool, passes invalid arguments, skips tools when none are needed, and where a tool returns an error. The backend must validate permissions and arguments before executing; the model must never grant itself privileges.
 
-### Đa phương thức
+### Multimodal
 
-Nếu use case gửi ảnh, âm thanh hoặc video, xác minh model/provider mới hỗ trợ đúng loại media, MIME type, kích thước, độ phân giải, thời lượng và cách truyền dữ liệu. Không giả định mọi model chat đều nhận media. Kiểm tra cách tính chi phí và token media, vì usage có thể không giống request văn bản.
+If the use case sends images, audio, or video, confirm the new model/provider supports the exact media types, MIME types, file sizes, resolutions, durations, and payload formats. Never assume every chat model accepts media. Check media pricing and token accounting, as usage rules may differ from text requests.
 
-Nếu ứng dụng dùng embedding hoặc vector store, đây là đường đi riêng cần đánh giá. Đổi chat provider không nhất thiết buộc đổi embedding model; nhưng nếu đổi embedding model, cần kiểm tra kích thước vector, metric, phân bố vector và tính tương thích với dữ liệu đã index. Không trộn vector sinh từ các embedding model không tương thích trong cùng một chỉ mục nếu chưa có kế hoạch tái tạo index.
+If the application uses embeddings or vector stores, treat that as a separate pipeline to evaluate. Switching chat providers does not automatically require switching embedding models; however, if you change embedding models, check vector dimensions, similarity metrics, vector distributions, and compatibility with already-indexed data. Never mix vectors from incompatible embedding models in the same index without a re-indexing plan.
 
-## 8. Xử lý lỗi, retry và metadata
+## 8. Error handling, retries, and metadata
 
-Mã HTTP tương tự không nhất thiết có cùng ý nghĩa chi tiết giữa các provider. Hãy chuẩn hóa lỗi ở adapter thành loại lỗi của ứng dụng, chẳng hạn `AuthenticationFailure`, `RateLimitExceeded`, `ProviderUnavailable`, `InvalidModelConfiguration`, `ContextLimitExceeded` hoặc `InvalidModelOutput`.
+Similar HTTP codes do not necessarily carry identical detailed meanings across providers. Normalize errors inside the adapter into application error types, such as `AuthenticationFailure`, `RateLimitExceeded`, `ProviderUnavailable`, `InvalidModelConfiguration`, `ContextLimitExceeded`, or `InvalidModelOutput`.
 
-| Nhóm lỗi | Kiểm tra sau khi chuyển provider |
+| Error category | What to verify after switching providers |
 |---|---|
-| Xác thực/quyền | Cách truyền credential, project, scope và region |
-| Model/endpoint | Model ID, deployment name, base URL và API path |
-| Rate limit/quota | Header retry-after, quota theo phút/ngày và billing |
-| Lỗi tạm thời | Phân biệt 5xx, timeout, connection reset và lỗi không retry được |
-| Context/output limit | Cách provider báo vượt giới hạn và finish reason khi bị cắt |
-| Nội dung không hợp lệ | Parse/schema failure và cách adapter biểu diễn response |
+| Authentication/authorization | How credentials, project, scope, and region are passed |
+| Model/endpoint | Model ID, deployment name, base URL, and API path |
+| Rate limits/quotas | `Retry-After` headers, per-minute/per-day quotas, and billing |
+| Transient errors | Distinguish 5xx, timeouts, connection resets, and non-retryable errors |
+| Context/output limits | How the provider signals overflow and the finish reason on truncation |
+| Invalid content | Parse/schema failures and how the adapter represents responses |
 
-Chỉ retry lỗi có khả năng hồi phục, có backoff và giới hạn số lần. Không retry vô hạn lỗi xác thực, model không tồn tại hoặc request vượt context window mà không thay đổi request. Cần tránh retry đồng thời ở HTTP client, adapter và use case khiến số lần gọi bị nhân lên.
+Only retry recoverable errors, with backoff and a bounded attempt count. Never retry authentication errors, nonexistent models, or context-window overflows indefinitely without modifying the request. Avoid stacking retries across the HTTP client, adapter, and use case simultaneously, which multiplies request attempts.
 
-Kiểm tra metadata của `ChatResponse`, đặc biệt usage, finish reason và request ID. Có provider trả đầy đủ, có provider không trả một số trường hoặc chỉ trả ở chế độ đồng bộ. Code cần xử lý metadata vắng mặt mà không làm request thành công bị coi là thất bại.
+Inspect `ChatResponse` metadata, especially usage, finish reason, and request ID. Some providers populate all fields, while others omit certain fields or only include them in synchronous mode. Code must handle missing metadata gracefully without treating an otherwise successful request as failed.
 
-## 9. Bảo mật và quyền riêng tư khi chuyển provider
+## 9. Security and privacy when switching providers
 
-Chuyển provider có thể làm thay đổi nơi dữ liệu được gửi, vùng xử lý, thời gian lưu trữ, điều khoản sử dụng và các cơ chế kiểm soát truy cập. Trước khi chuyển dữ liệu production, cần xác minh provider đích được phép xử lý loại dữ liệu đó theo chính sách tổ chức và yêu cầu pháp lý áp dụng.
+Switching providers can alter where data is sent, processing regions, retention durations, terms of service, and access control mechanisms. Before routing production data, confirm the target provider is authorized to process that data classification under organizational policies and applicable regulations.
 
-Các điểm cần rà soát:
+Items to review:
 
-- Secret mới được cấp riêng, quyền tối thiểu và có quy trình xoay vòng.
-- Endpoint đích nằm trong allowlist và sử dụng TLS hợp lệ.
-- Dữ liệu nhạy cảm được giảm thiểu hoặc che trước khi gửi.
-- Log, trace và metric không ghi API key, Authorization header hoặc prompt chứa dữ liệu cá nhân không cần thiết.
-- Fallback không vô tình gửi cùng dữ liệu tới provider chưa được phê duyệt.
-- Tool arguments và output được xác thực tại backend trước khi dùng.
+- New secrets are provisioned separately, least-privileged, and covered by rotation procedures.
+- Target endpoints are on the allowlist and use valid TLS.
+- Sensitive data is minimized or masked before sending.
+- Logs, traces, and metrics never record API keys, Authorization headers, or prompts containing unnecessary personal data.
+- Fallbacks do not accidentally route the same data to an unapproved provider.
+- Tool arguments and outputs are validated on the backend before use.
 
-Không xem provider mới là tương đương về quyền riêng tư chỉ vì nó cung cấp API tương thích. Chính sách xử lý dữ liệu phải được đánh giá độc lập với khả năng kỹ thuật.
+Never treat a new provider as equivalent in privacy solely because it exposes a compatible API. Data handling policies must be evaluated independently of technical compatibility.
 
-## 10. So sánh chất lượng, chi phí và độ trễ
+## 10. Comparing quality, cost, and latency
 
-Provider mới có thể tạo nội dung khác dù prompt giống nhau. Đầu ra LLM không tất định; so sánh một vài câu trả lời đơn lẻ không đủ để kết luận provider nào tốt hơn.
+A new provider may generate different outputs for the exact same prompt. LLM output is non-deterministic; comparing a handful of isolated answers is not enough to conclude which provider is better.
 
-Hãy chuẩn bị tập đánh giá đại diện cho tác vụ thật, bao gồm:
+Prepare an evaluation set representative of real workloads, including:
 
-- Prompt thông thường và prompt dài gần giới hạn.
-- Tiếng Việt, tiếng Anh, mã nguồn và dữ liệu có ký hiệu đặc biệt nếu ứng dụng xử lý chúng.
-- Trường hợp thiếu dữ liệu, dữ liệu mơ hồ và nội dung gây nhiễu.
-- Structured output, tool call hoặc media nếu là yêu cầu bắt buộc.
-- Các trường hợp lỗi và phục hồi.
+- Typical prompts and long prompts near limits.
+- Vietnamese, English, source code, and special-character inputs if the application handles them.
+- Missing-data cases, ambiguous inputs, and noisy content.
+- Structured output, tool calls, or media if required by the feature.
+- Error and recovery scenarios.
 
-Đo các chỉ số phù hợp:
+Measure the right metrics:
 
-- Tỷ lệ hoàn thành và tỷ lệ đầu ra hợp lệ.
-- Chất lượng theo tiêu chí nghiệp vụ hoặc đánh giá có người kiểm tra.
-- Token đầu vào/đầu ra, chi phí ước lượng và số lần retry.
-- Thời gian phản hồi trung vị và các percentile cao.
-- Tỷ lệ lỗi, rate limit và timeout.
+- Completion rate and valid-output rate.
+- Quality according to business criteria or human review.
+- Input/output tokens, estimated cost, and retry counts.
+- Median response time and high percentiles.
+- Error rate, rate-limit rate, and timeout rate.
 
-So sánh trên cùng tập dữ liệu và cùng tiêu chí. Nếu model có tham số ngẫu nhiên, chạy nhiều lần hoặc dùng cấu hình phù hợp với mục tiêu đánh giá. Không chọn provider chỉ dựa trên giá mỗi token; chi phí thực tế còn phụ thuộc độ dài prompt, số lần thử lại, media, latency và chất lượng đầu ra.
+Compare on the same dataset and under the same criteria. If the model uses random sampling, run multiple trials or configure parameters suited to the evaluation goal. Do not pick a provider based solely on per-token price; real cost also depends on prompt length, retries, media usage, latency, and output quality.
 
-## 11. Triển khai chuyển đổi theo giai đoạn
+## 11. Phased rollout
 
-Một quy trình chuyển provider có thể thực hiện như sau:
+A provider migration workflow can proceed as follows:
 
 ```mermaid
 flowchart TD
-    A[Định nghĩa hợp đồng use case] --> B[Lập ma trận tương thích]
-    B --> C[Chuẩn bị cấu hình và secret mới]
-    C --> D[Kiểm thử adapter và bean wiring]
-    D --> E[Chạy bộ kiểm thử chức năng và tích hợp]
-    E --> F[Đánh giá chất lượng, chi phí và latency]
-    F --> G{Đạt tiêu chí?}
-    G -- Không --> H[Điều chỉnh hoặc giữ provider hiện tại]
-    G -- Có --> I[Canary hoặc rollout từng phần]
-    I --> J[Theo dõi lỗi và usage]
-    J --> K{Ổn định?}
-    K -- Không --> L[Rollback cấu hình]
-    K -- Có --> M[Hoàn tất chuyển đổi]
+    A[Define use case contract] --> B[Build compatibility matrix]
+    B --> C[Prepare new config and secrets]
+    C --> D[Test adapter and bean wiring]
+    D --> E[Run functional and integration tests]
+    E --> F[Evaluate quality, cost, and latency]
+    F --> G{Meets criteria?}
+    G -- No --> H[Adjust or keep current provider]
+    G -- Yes --> I[Canary or phased rollout]
+    I --> J[Monitor errors and usage]
+    J --> K{Stable?}
+    K -- No --> L[Roll back configuration]
+    K -- Yes --> M[Complete migration]
 ```
 
-Nên giữ provider cũ sẵn sàng trong giai đoạn canary nếu chi phí và kiến trúc cho phép. Theo dõi tỷ lệ lỗi, độ trễ, token usage và chất lượng đầu ra của nhóm request chuyển sang provider mới. Xác định trước ngưỡng dừng rollout và người có quyền quyết định rollback.
+Keep the previous provider ready during the canary phase if cost and architecture permit. Monitor error rates, latency, token usage, and output quality for the traffic slice shifted to the new provider. Define rollout halt thresholds and rollback decision owners in advance.
 
-Rollback cũng cần được kiểm thử. Giữ secret, endpoint và model config cũ theo quy trình quản lý bí mật; không để cấu hình cũ hết hiệu lực trước khi xác nhận provider mới ổn định. Nếu đã thay đổi dữ liệu hoặc schema phụ thuộc model, cần có kế hoạch khôi phục tương ứng.
+Rollback itself must be tested. Retain old secrets, endpoints, and model configurations per secret-management policies; do not expire old configurations until the new provider is proven stable. If you modified data or schemas coupled to the previous model, prepare a corresponding recovery plan.
 
-## 12. Checklist cấu hình và kiểm thử lại
+## 12. Retesting and configuration checklist
 
-Trước khi hoàn tất migration, có thể dùng checklist sau:
+Before completing the migration, walk through this checklist:
 
-- [ ] Provider starter và phiên bản Spring AI đúng với dependency của ứng dụng.
-- [ ] API key, project, region và quyền truy cập đã được xác minh.
-- [ ] Base URL, path, proxy, TLS và gateway hoạt động đúng.
-- [ ] Model ID hoặc deployment name đúng và có quyền sử dụng.
-- [ ] Các option sinh nội dung đã được ánh xạ; option không hỗ trợ được xử lý rõ ràng.
-- [ ] Context window, input/output token limit và safety margin đã được tính lại.
-- [ ] Prompt template, message roles và cách escape dữ liệu đã được kiểm tra.
-- [ ] Streaming hoàn tất, lỗi giữa chừng và cancellation đã được kiểm thử.
-- [ ] Structured output được xác thực với schema và quy tắc nghiệp vụ.
-- [ ] Tool calling và quyền thực thi tool đã được kiểm tra nếu use case sử dụng.
-- [ ] Ảnh, âm thanh, video và embedding đã được kiểm tra nếu use case sử dụng.
-- [ ] Lỗi xác thực, quota, rate limit, timeout và context limit được chuẩn hóa.
-- [ ] Usage metadata, finish reason và request ID được xử lý khi có hoặc không có.
-- [ ] Secret, endpoint, dữ liệu gửi đi và log đáp ứng yêu cầu bảo mật.
-- [ ] Bộ đánh giá chất lượng, chi phí và latency đạt tiêu chí chấp nhận.
-- [ ] Canary, theo dõi và rollback đã sẵn sàng.
+- [ ] Provider starter and Spring AI version match application dependencies.
+- [ ] API key, project, region, and access permissions are verified.
+- [ ] Base URL, path, proxy, TLS, and gateway work properly.
+- [ ] Model ID or deployment name is accurate and authorized.
+- [ ] Generation options are mapped; unsupported options are handled explicitly.
+- [ ] Context window, input/output token limits, and safety margins are recalculated.
+- [ ] Prompt templates, message roles, and data escaping are verified.
+- [ ] Streaming completion, mid-stream errors, and cancellation are tested.
+- [ ] Structured output is validated against schemas and business rules.
+- [ ] Tool calling and tool execution permissions are tested if used by the use case.
+- [ ] Images, audio, video, and embeddings are tested if used by the use case.
+- [ ] Authentication, quota, rate limit, timeout, and context limit errors are normalized.
+- [ ] Usage metadata, finish reason, and request ID are handled whether present or absent.
+- [ ] Secrets, endpoints, outbound data, and logs meet security requirements.
+- [ ] Quality, cost, and latency benchmarks meet acceptance criteria.
+- [ ] Canary rollout, monitoring, and rollback are ready.
 
-## Kết luận
+## Conclusion
 
-Spring AI giúp giảm phụ thuộc vào API riêng của từng nhà cung cấp, nhưng không xóa bỏ khác biệt giữa provider và model. Khi chuyển đổi, hãy bắt đầu từ hợp đồng nghiệp vụ, phân loại cấu hình chung và cấu hình riêng provider, lập ma trận tương thích rồi kiểm thử lại đúng những khả năng ứng dụng đang dùng.
+Spring AI reduces coupling to individual vendor APIs, but it does not eliminate differences between providers and models. When migrating, start from the business contract, separate shared configuration from provider-specific settings, build a compatibility matrix, and retest the exact capabilities your application uses.
 
-Các phần thường cần xác minh gồm API key, endpoint, model ID, generation options, token budget, prompt roles, streaming, structured output, tool calling, media, metadata, lỗi, retry, bảo mật, chi phí và độ trễ. Chuyển đổi theo giai đoạn với tiêu chí chấp nhận và phương án rollback giúp phát hiện khác biệt sớm, bảo vệ dữ liệu và giữ tính năng Spring AI ổn định.
+Items that commonly require re-verification include API keys, endpoints, model IDs, generation options, token budgets, prompt roles, streaming, structured output, tool calling, media, metadata, error handling, retries, security, cost, and latency. Phased rollout with clear acceptance criteria and a tested rollback plan helps surface differences early, protect data, and keep Spring AI features stable.

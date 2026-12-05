@@ -1,49 +1,49 @@
-# Event async không nối được trace
+# Async Event Fails to Link Trace
 
-## 1. Triệu chứng và phạm vi chẩn đoán
+## 1. Symptoms and Diagnostic Scope
 
-Ứng dụng Spring Boot dùng **Spring Modulith** để tách các **application module** theo ranh giới nghiệp vụ. Module **orders** phát sự kiện **OrderPlaced**; module **billing** xử lý sự kiện bằng listener bất đồng bộ. Nghiệp vụ vẫn chạy đúng, nhưng trên hệ thống tracing xuất hiện hai trace độc lập:
+A Spring Boot application uses **Spring Modulith** to separate **application modules** along business boundaries. The **orders** module publishes an **OrderPlaced** event; the **billing** module handles the event with an asynchronous listener. Business logic succeeds, yet the tracing system shows two independent traces:
 
 ~~~text
 Trace A — HTTP POST /orders
 └── orders.place
     └── publish OrderPlaced
 
-Trace B — không có parent từ Trace A
+Trace B — no parent from Trace A
 └── billing.onOrderPlaced
 ~~~
 
-Khi điều tra từ request đặt hàng, người vận hành không tìm thấy bước xử lý của **billing**, dù listener đã hoàn tất. Log có thể cũng mất **traceId** sau khi chuyển sang thread khác. Đây là tình huống **“Event async không nối được trace”** của chương **Chẩn đoán lỗi**.
+When investigating from the order-placement request, operators cannot find **billing**'s processing step, even though the listener completed. Logs may also lose **traceId** after switching to another thread. This is the **"Async event fails to link trace"** scenario in the **Troubleshooting** chapter.
 
-Trong **Spring Modulith Documentation & Observability**, cần phân biệt ba vấn đề:
+In **Spring Modulith Documentation & Observability**, distinguish three concerns:
 
-1. **Kiến trúc module:** module nào phát, nhận sự kiện và được phép phụ thuộc module nào. **ApplicationModules** và tài liệu module graph trả lời câu hỏi này từ source.
-2. **Event delivery:** sự kiện có được phát, giao tới listener, hoàn thành, thất bại hoặc được phát lại không. Cơ chế sự kiện của Spring/Spring Modulith, event publication registry và dữ liệu nghiệp vụ giúp kiểm chứng.
-3. **Tracing:** observation/span của lời gọi phát và xử lý event có nằm trong cùng trace hoặc được liên kết bằng **span link/correlation ID** hay không. Micrometer Observation, Micrometer Tracing, OpenTelemetry và context propagation giải quyết phần này.
+1. **Module architecture:** which module publishes events, consumes events, and is allowed to depend on which module. **ApplicationModules** and module graph documentation answer this from source code.
+2. **Event delivery:** whether an event was published, delivered to listeners, completed, failed, or replayed. Spring/Spring Modulith event infrastructure, the event publication registry, and business data verify this.
+3. **Tracing:** whether observations/spans of the publisher and listener belong to the same trace or are connected via **span links/correlation ID**. Micrometer Observation, Micrometer Tracing, OpenTelemetry, and context propagation address this part.
 
-**Mất liên kết trace không đồng nghĩa mất event**; ngược lại, thấy hai span trong một trace cũng chưa chứng minh giao dịch nghiệp vụ thành công. Bài học hướng dẫn xác minh từng tầng, xác định lúc context bị mất, sửa đường truyền context phù hợp và viết test có thể tái hiện.
+**Losing trace linkage does not mean losing the event**; conversely, seeing two spans in one trace does not prove the business transaction succeeded. This lesson guides you through verifying each layer, pinpointing when context is lost, fixing the appropriate propagation path, and writing reproducible tests.
 
-Sau bài này, bạn có thể xác định liệu lỗi nằm ở sampling/exporter, thiếu instrumentation, đổi thread, callback sau commit, retry sau khi khởi động lại hay ranh giới messaging; cấu hình executor có context propagation; đọc trace tree đúng và kiểm thử kết quả trước/sau khi sửa.
+After this lesson, you will be able to identify whether the fault lies in sampling/exporters, missing instrumentation, thread switching, post-commit callbacks, retries after restart, or messaging boundaries; configure an executor with context propagation; read trace trees accurately; and test before/after fixes.
 
-**Phạm vi ví dụ:** Java 17+, Spring Boot 3.x, Spring Framework 6.1+ khi dùng **ContextPropagatingTaskDecorator**, Spring Modulith và Micrometer Tracing tích hợp OpenTelemetry. API và tên property có thể thay đổi theo BOM và phiên bản cụ thể của dự án.
+**Example scope:** Java 17+, Spring Boot 3.x, Spring Framework 6.1+ when using **ContextPropagatingTaskDecorator**, Spring Modulith, and Micrometer Tracing with OpenTelemetry integration. APIs and property names may vary according to your project's BOM and specific versions.
 
-## 2. Trace, span và context khác nhau thế nào?
+## 2. How Traces, Spans, and Context Differ
 
-Một **trace** mô tả quan hệ nhân quả giữa các thao tác. Mỗi **span** có **traceId**, **spanId** và có thể có **parentSpanId**. **Trace context** chứa thông tin về span hiện hành, sampling và các trường truyền liên quan. Trong OpenTelemetry, context có thể được gắn vào một scope để các thao tác kế tiếp trở thành span con hoặc span được liên kết thích hợp.
+A **trace** describes causal relationships across operations. Each **span** has a **traceId**, a **spanId**, and optionally a **parentSpanId**. **Trace context** carries information about the current span, sampling decision, and relevant propagation fields. In OpenTelemetry, context can be attached to a scope so subsequent operations become child spans or appropriately linked spans.
 
-| Dữ liệu | Vai trò | Điều thường gây nhầm lẫn |
+| Data | Role | Common Confusion |
 | --- | --- | --- |
-| **traceId** | Nhận diện một trace. | Hai span cùng traceId chưa chắc có quan hệ parent-child trực tiếp. |
-| **spanId** | Nhận diện một span. | Khác traceId; không dùng spanId thay cho correlation ID nghiệp vụ. |
-| **parentSpanId** | Cho biết span cha trực tiếp, nếu có. | Qua messaging bất đồng bộ, hệ thống có thể dùng span link thay cho parent. |
-| **ObservationRegistry** | Quản lý observation và các handler trong Micrometer. | Tạo observation không tự bảo đảm có span nếu thiếu tracing handler/bridge. |
-| **MeterRegistry** | Lưu và xuất counter, timer, gauge. | Metric có giá trị không có nghĩa trace được tạo hoặc nối thành công. |
-| **Trace context propagation** | Chuyển context sang thread/process/message khác. | Chỉ copy MDC/log variables không tự truyền OpenTelemetry context. |
-| **Event publication registry** | Theo dõi publication và xử lý sự kiện theo cơ chế Spring Modulith được cấu hình. | Không phải một tracing exporter và không tự phục hồi ThreadLocal context sau restart. |
+| **traceId** | Identifies a trace. | Two spans sharing a traceId do not necessarily have a direct parent-child relationship. |
+| **spanId** | Identifies a span. | Distinct from traceId; never use spanId as a business correlation ID. |
+| **parentSpanId** | Indicates the direct parent span, if any. | Across async messaging, systems may use span links instead of parent links. |
+| **ObservationRegistry** | Manages observations and handlers in Micrometer. | Creating an observation does not guarantee a span if a tracing handler/bridge is missing. |
+| **MeterRegistry** | Stores and exports counters, timers, gauges. | Having metric values does not mean traces were created or linked properly. |
+| **Trace context propagation** | Transfers context across threads/processes/messages. | Copying MDC/log variables alone does not propagate OpenTelemetry context. |
+| **Event publication registry** | Tracks event publications and handling per configured Spring Modulith mechanism. | Not a tracing exporter and does not automatically restore ThreadLocal context after restarts. |
 
-Micrometer Tracing thường quản lý span hiện hành qua một cơ chế scope gắn với luồng xử lý; đồng thời hệ quan sát có thể liên kết với OpenTelemetry context. **ThreadLocal ở thread gửi không tự xuất hiện trong thread listener**. Khi công việc được đưa vào executor, thông tin cần được chụp tại **thời điểm submit** và khôi phục khi task chạy, hoặc cần được truyền tường minh bằng carrier (message headers/event metadata) nếu qua hàng đợi hay xử lý lại sau này.
+Micrometer Tracing typically tracks the current span via a thread-bound scope mechanism, while the observability stack may bind to OpenTelemetry context. **ThreadLocals on the publishing thread do not automatically appear on the listener thread**. When work is handed off to an executor, context must be captured at **submission time** and restored when the task runs, or carried explicitly via a carrier (message headers/event metadata) when crossing queues or deferred processing.
 
-### Sơ đồ hai đường đi
+### Two-Path Sequence Diagram
 
 ~~~mermaid
 sequenceDiagram
@@ -54,21 +54,21 @@ sequenceDiagram
     participant B as billing listener
     participant T as Tracing SDK
     C->>O: POST /orders
-    O->>T: Bắt đầu span orders.place (Trace A)
-    O->>X: Submit task xử lý OrderPlaced
-    Note over O,X: Chụp observation/trace context khi submit
-    X->>B: Thực thi task trên thread khác
-    B->>T: Bắt đầu span billing.onEvent
-    Note over B,T: Có context: cùng Trace A<br/>Thiếu context: trace root mới
-    B-->>X: Xử lý xong
-    O-->>C: Kết quả đặt hàng
+    O->>T: Start span orders.place (Trace A)
+    O->>X: Submit OrderPlaced handling task
+    Note over O,X: Capture observation/trace context at submit
+    X->>B: Execute task on another thread
+    B->>T: Start span billing.onEvent
+    Note over B,T: With context: same Trace A<br/>Without context: new root trace
+    B-->>X: Processing finished
+    O-->>C: Order result
 ~~~
 
-Trong bài test listener đồng bộ, việc không đổi thread có thể khiến mọi thứ đúng, rồi lỗi chỉ xuất hiện khi triển khai **@Async**, **@ApplicationModuleListener**, executor pool hoặc broker. Vì vậy phải tái hiện đúng đường dispatch đang dùng ở runtime.
+In synchronous listener tests, staying on the same thread can make everything pass, only for the bug to surface once **@Async**, **@ApplicationModuleListener**, an executor pool, or a broker is active. Therefore, reproduce using the exact runtime dispatch path.
 
-## 3. Nhận diện điểm đứt qua một ví dụ Spring Modulith
+## 3. Pinpointing the Break via a Spring Modulith Example
 
-Giả sử package gốc là **com.example.shop**, có hai application module:
+Assume the root package is **com.example.shop**, with two application modules:
 
 ~~~text
 com.example.shop
@@ -80,7 +80,7 @@ com.example.shop
     └── BillingEventListener.java
 ~~~
 
-Event contract nên được công bố ở API hợp lệ của module **orders**, ví dụ:
+The event contract should be exposed on the valid API of the **orders** module, for example:
 
 ~~~java
 package com.example.shop.orders;
@@ -88,7 +88,7 @@ package com.example.shop.orders;
 public record OrderPlaced(String orderId) {}
 ~~~
 
-Đoạn minh họa sau tạo observation có tên ổn định ở publisher:
+The following snippet creates a stably named observation in the publisher:
 
 ~~~java
 package com.example.shop.orders;
@@ -118,9 +118,9 @@ public class OrderService {
 }
 ~~~
 
-Đây là ví dụ không dùng giao dịch để cô lập lỗi đổi thread. Bài production có lưu đơn hàng và giao dịch cần điều chỉnh điểm phát event/transaction cho phù hợp.
+This example omits transactions to isolate the thread-handoff issue. Production code persisting orders inside transactions must adjust publication and transaction boundaries accordingly.
 
-Listener có observation riêng để đo được thao tác thực hiện:
+The listener defines its own observation so execution can be measured:
 
 ~~~java
 package com.example.shop.billing;
@@ -147,46 +147,46 @@ public class BillingEventListener {
         Observation.createNotStarted("billing.on-order-placed", observations)
                 .lowCardinalityKeyValue("module", "billing")
                 .observe(() -> {
-                    // Xử lý thanh toán, ghi dữ liệu, phát event tiếp theo...
+                    // Process payment, persist data, emit downstream events...
                 });
     }
 }
 ~~~
 
-**Hai observation này chỉ tạo span khi tracing handler được kết nối đúng với ObservationRegistry.** Tên **orders.place** và **billing.on-order-placed** là tên bài thực hành tự đặt, không phải tên span cố định của mọi phiên bản Spring Modulith.
+**These two observations only produce spans when a tracing handler is properly wired into `ObservationRegistry`.** The names **orders.place** and **billing.on-order-placed** are custom names chosen for this lab, not fixed span names across all Spring Modulith versions.
 
-Trong ví dụ trên, điểm quan trọng là đoạn **submit task** nằm bên trong observation **orders.place**. Nếu task được thực thi bởi executor chưa truyền context, listener vẫn xử lý event nhưng span mới có thể trở thành root của trace B.
+In the snippet above, the crucial detail is that **task submission** happens inside the **orders.place** observation. If the task runs on an executor without context propagation, the listener still handles the event, yet the new span becomes the root of Trace B.
 
-Với **@ApplicationModuleListener** của Spring Modulith, ngữ nghĩa có thể bao gồm xử lý sau khi transaction commit và bất đồng bộ, thường kết hợp với cơ chế event publication. Đừng suy luận rằng thay **@EventListener** bằng annotation đó vẫn giữ nguyên thời điểm submit: **callback sau commit có thể được kích hoạt khi observation gốc đã kết thúc**. Cần chẩn đoán riêng trường hợp này ở mục 7.
+With Spring Modulith's **@ApplicationModuleListener**, semantics may include post-commit asynchronous execution, often paired with the event publication mechanism. Do not assume swapping **@EventListener** for that annotation preserves submission timing: **post-commit callbacks may fire after the original observation has already closed**. Section 7 diagnoses that case separately.
 
-## 4. Triage trước khi sửa code
+## 4. Triage Before Editing Code
 
-Trước khi thay executor, kiểm tra xem dữ liệu trace đã được tạo và xuất thành công chưa. Một checklist chẩn đoán:
+Before altering executors, verify whether trace data is already being created and exported properly. Diagnostic checklist:
 
-| Triệu chứng quan sát | Khả năng chính | Bằng chứng cần kiểm tra |
+| Observed Symptom | Primary Hypothesis | Evidence to Inspect |
 | --- | --- | --- |
-| **Không có span ở cả orders lẫn billing** | Chưa bật tracing, thiếu Micrometer bridge/handler, sampler bỏ trace hoặc exporter sai. | Classpath, ObservationRegistry, sampling, exporter và log tự cấu hình. |
-| **Có span orders, không có span billing** | Listener chưa chạy, thiếu instrumentation, span chưa kết thúc hoặc sampling/export lỗi. | Event publication, log vào listener, observation lifecycle, exporter. |
-| **Có hai traceId khác nhau** | Mất context khi chuyển thread, sau commit, qua broker hoặc retry/replay. | Executor thực tế, thời điểm submit, transaction/event metadata. |
-| **Cùng traceId nhưng parentSpanId không như mong đợi** | Có span trung gian hoặc mô hình async dùng link thay cho parent. | Trace tree đầy đủ, span links, thời điểm bắt đầu và SpanKind. |
-| **Log mất traceId nhưng trace vẫn nối được** | MDC/log correlation cấu hình thiếu hoặc log ở ngoài active scope. | MDC bridge, log pattern và scope của logging. |
-| **Metrics có, spans trống** | MeterRegistry hoạt động nhưng tracing handler/exporter chưa hoạt động. | Đường Observation → Tracer → SpanProcessor → Exporter. |
-| **Chỉ mất trace sau restart/retry** | Context gốc ở memory không còn; event được xử lý lại trong lượt chạy mới. | Publication ID, attempt, thời gian event, persisted headers. |
+| **No spans in either orders or billing** | Tracing disabled, missing Micrometer bridge/handler, sampler drops traces, or misconfigured exporter. | Classpath, `ObservationRegistry`, sampling, exporter, and auto-configuration logs. |
+| **orders span exists, billing span missing** | Listener did not run, missing instrumentation, span never finished, or sampling/export failure. | Event publication, listener entry logs, observation lifecycle, exporter. |
+| **Two different traceIds** | Context lost on thread switch, post-commit, across broker, or during retry/replay. | Actual executor, submission timing, transaction/event metadata. |
+| **Same traceId, unexpected parentSpanId** | Intermediate span exists or async model uses span links instead of parent. | Full trace tree, span links, start timestamps, and `SpanKind`. |
+| **Logs missing traceId while trace still links** | MDC/log correlation misconfigured or logging outside active scope. | MDC bridge, log pattern, and logging scope. |
+| **Metrics exist, spans empty** | `MeterRegistry` works, but tracing handler/exporter does not. | Pipeline Observation → Tracer → SpanProcessor → Exporter. |
+| **Trace lost only after restart/retry** | Original in-memory context is gone; event re-executes in a fresh run. | Publication ID, attempt, event timestamps, persisted headers. |
 
-Một quy trình 10 phút trong môi trường kiểm thử:
+A 10-minute procedure in a test environment:
 
-1. Chọn **một** sự kiện có mã tương quan (event ID hoặc order ID dùng riêng trong log/trace, không gắn vào metric tags).
-2. Xác nhận publisher đã thực sự phát event; ghi thời điểm, active thread và traceId nếu có.
-3. Kiểm tra listener được gọi **mấy lần**, ở thread nào, vào thời điểm nào, có đang retry hay không.
-4. Tìm span và traceId tại **đầu** và **cuối** listener, rồi đối chiếu với publisher.
-5. Kiểm tra **sampler/exporter** trước khi kết luận span không được tạo.
-6. Nếu context mất, tìm ranh giới chính xác: submit executor, transaction commit, message hop, replay hoặc khởi động lại.
+1. Pick **one** event with a correlation key (an event ID or order ID used only in logs/traces, never in metric tags).
+2. Confirm the publisher emitted the event; note timestamp, active thread, and `traceId` if present.
+3. Check **how many times** the listener ran, on which thread, at what time, and whether retries occurred.
+4. Check span and `traceId` at the **start** and **end** of the listener, then compare with the publisher.
+5. Check **sampler/exporter** before concluding a span was never created.
+6. If context dropped, locate the exact boundary: executor submit, transaction commit, message hop, replay, or restart.
 
-Nên ghi **application version/commit**, active profile, trace sampling và khoảng thời gian kiểm tra. Một trace export của phiên bản cũ không nên được đối chiếu với module graph của bản source mới rồi kết luận kiến trúc thay đổi.
+Record **application version/commit**, active profile, trace sampling rate, and test time window. Never compare exported traces from an older build against a newer source module graph and diagnose architecture drift.
 
-## 5. Kiểm tra cấu hình observability cơ bản
+## 5. Verify Baseline Observability Configuration
 
-Ứng dụng cần thành phần Spring Modulith và Micrometer tương thích với BOM. Các dependency thường gặp trong dự án Spring Boot:
+The application requires Spring Modulith and Micrometer components compatible with its BOM. Common Maven dependencies in a Spring Boot project:
 
 ~~~xml
 <dependency>
@@ -207,9 +207,9 @@ Nên ghi **application version/commit**, active profile, trace sampling và kho�
 </dependency>
 ~~~
 
-Tracing còn cần một SDK và exporter/collector phù hợp (ví dụ OpenTelemetry SDK cùng OTLP exporter). **spring-modulith-starter-observability** giúp instrument tương tác module; riêng starter không bảo đảm trace đến backend nếu thiếu tracing bridge, exporter hoặc cấu hình bắt buộc.
+Tracing also needs a matching SDK and exporter/collector (such as the OpenTelemetry SDK with an OTLP exporter). **spring-modulith-starter-observability** instruments module interactions; the starter alone does not guarantee traces reach a backend if a tracing bridge, exporter, or required settings are missing.
 
-Trong profile kiểm thử, có thể bật sampling 100%:
+In a test profile, you can enable 100% sampling:
 
 ~~~yaml
 management:
@@ -218,18 +218,18 @@ management:
       probability: 1.0
 ~~~
 
-Thiết lập này giúp giảm khả năng không thấy span do sampling. Tuy nhiên, sampling 100% **không tự tạo span** nếu thiếu observation/tracing handler. Không xem sampling 100% là mặc định nên giữ trong production: khối lượng telemetry và chi phí có thể tăng lớn.
+This reduces the chance of missing spans due to sampling. However, 100% sampling **cannot create spans** if observation/tracing handlers are absent. Do not treat 100% sampling as a default for production: telemetry volume and cost can grow significantly.
 
-**Actuator** hữu ích để xác minh health, metrics và metadata module tùy cấu hình. **Endpoint cung cấp module graph không phải đồ thị các lời gọi đã chạy**; muốn nhìn cạnh runtime cần spans, observation hoặc event evidence. Việc không thấy module **billing** trong dashboard trace chưa đủ chứng minh module đó không nhận event.
+**Actuator** helps verify health, metrics, and module metadata depending on configuration. **The module graph endpoint is not a graph of runtime calls**; observing runtime edges requires spans, observations, or event evidence. Not seeing **billing** in a trace dashboard does not prove **billing** failed to receive the event.
 
-### Log điều tra không làm tăng cardinality metric
+### Diagnostic Logging Without Inflating Metric Cardinality
 
-Khi tái hiện, thêm log ở điểm phát và điểm nhận với các trường **eventId, threadName, traceId, spanId, timestamp**. Định danh nghiệp vụ và traceId chỉ nên nằm trong log/trace có kiểm soát quyền truy cập và thời gian lưu; **không đưa orderId, eventId, traceId vào metric tag**. Tag metric nên dùng giá trị hữu hạn như **module=orders**, **operation=place**, **result=success**.
+During reproduction, log at publish and consume sites with **eventId, threadName, traceId, spanId, timestamp**. Business identifiers and `traceId` belong strictly in logs/traces with controlled access and retention; **never put orderId, eventId, or traceId into metric tags**. Metric tags should use bounded values like **module=orders**, **operation=place**, **result=success**.
 
-MDC từ SLF4J có thể rỗng khi chưa cấu hình logging correlation; có thể đọc trace/span hiện hành qua Micrometer Tracer khi cần xác minh gốc:
+SLF4J MDC can be empty when logging correlation is unconfigured; read the active trace/span directly from Micrometer Tracer when verifying at the root:
 
 ~~~java
-// Chỉ là đoạn kiểm tra chẩn đoán; Tracer đến từ Micrometer Tracing.
+// Diagnostic check snippet only; Tracer comes from Micrometer Tracing.
 Span current = tracer.currentSpan();
 if (current != null) {
     log.info("traceId={}, spanId={}, thread={}",
@@ -241,11 +241,11 @@ if (current != null) {
 }
 ~~~
 
-Import tương ứng: **io.micrometer.tracing.Tracer** và **io.micrometer.tracing.Span**. Log có **traceId** bằng cách copy một chuỗi thủ công vẫn không chứng minh span hiện hành đã được truyền; phải kiểm tra **tracer.currentSpan()** hoặc dữ liệu exporter.
+Corresponding imports: **io.micrometer.tracing.Tracer** and **io.micrometer.tracing.Span**. Logging a **traceId** by copying a string manually still does not prove the active span propagated; verify **tracer.currentSpan()** or exporter output.
 
-## 6. Khắc phục khi điểm đứt là chuyển thread bằng @Async
+## 6. Fixing Context Loss Across `@Async` Thread Switches
 
-Với Spring Framework 6.1+, **ContextPropagatingTaskDecorator** có thể chụp và khôi phục ngữ cảnh Micrometer trên task được submit qua **ThreadPoolTaskExecutor**. Tạo executor dành cho đường async event:
+With Spring Framework 6.1+, **ContextPropagatingTaskDecorator** captures and restores Micrometer context on tasks submitted to **ThreadPoolTaskExecutor**. Define a dedicated executor for async event paths:
 
 ~~~java
 package com.example.shop;
@@ -274,17 +274,17 @@ public class AsyncEventConfig {
 }
 ~~~
 
-Listener ví dụ ở mục 3 dùng **@Async("moduleEventExecutor")**, vì vậy task sẽ đi qua đúng executor này. Khi **orders.place** còn active tại thời điểm submit, decorator chụp context và khôi phục trong thread listener; observation **billing.on-order-placed** có thể nối về span cha phù hợp.
+The sample listener in Section 3 specifies **@Async("moduleEventExecutor")**, so tasks run through this exact executor. When **orders.place** is active at submission time, the decorator captures context and restores it on the listener thread; the **billing.on-order-placed** observation can then link to the appropriate parent span.
 
-**Điểm kiểm tra quan trọng:** thêm bean executor mới **không** tự động làm tất cả listener dùng nó. Cần kiểm tra annotation **@Async** có qualifier nào, Spring async infrastructure chọn executor nào, có custom **AsyncConfigurer** hay không, và task thực sự được dispatch qua **ThreadPoolTaskExecutor** này. Nếu có nhiều executor, ghi nhận thread name ở listener để đối chiếu.
+**Critical verification point:** adding a new executor bean **does not** automatically route all listeners to it. Check any qualifier on **@Async**, which executor Spring's async infrastructure selects, whether a custom **AsyncConfigurer** exists, and confirm tasks actually dispatch through this **ThreadPoolTaskExecutor**. If multiple executors exist, log the listener thread name to verify.
 
-Trong Spring Modulith, **@ApplicationModuleListener** có thể sử dụng async executor mặc định khi annotation không chỉ định executor. Nếu ứng dụng dùng annotation này, hãy xác minh default executor theo **AsyncConfigurer** hoặc cấu hình async Spring thực tế. Có thể định nghĩa **AsyncConfigurer#getAsyncExecutor()** để trả về executor có decorator; chỉ làm vậy khi đã xem xét ảnh hưởng tới các tác vụ **@Async** khác trong cùng ứng dụng.
+In Spring Modulith, **@ApplicationModuleListener** may use the default async executor when no executor is explicitly specified. If using that annotation, verify the default executor via **AsyncConfigurer** or actual Spring async settings. You can implement **AsyncConfigurer#getAsyncExecutor()** to return the decorated executor, only after reviewing its impact on other **@Async** tasks in the application.
 
-Chẳng hạn cấu hình dùng chung executor làm mặc định cho async:
+For example, configuring the shared executor as the async default:
 
 ~~~java
-// Đặt hai method sau trong @Configuration @EnableAsync ở trên;
-// thêm "implements AsyncConfigurer" vào khai báo class.
+// Place the following methods inside the @Configuration @EnableAsync class above;
+// add "implements AsyncConfigurer" to the class declaration.
 
 @Override
 public java.util.concurrent.Executor getAsyncExecutor() {
@@ -292,28 +292,28 @@ public java.util.concurrent.Executor getAsyncExecutor() {
 }
 ~~~
 
-Import thêm **org.springframework.scheduling.annotation.AsyncConfigurer**. Với **@Configuration** mặc định **proxyBeanMethods=true**, lời gọi tới **@Bean** method trong cùng class trả về bean được Spring quản lý. Nếu chuyển sang **proxyBeanMethods=false** thì không nên gọi trực tiếp bean factory method từ **getAsyncExecutor()**, vì dễ tạo executor thứ hai không được quản lý; hãy inject bean hiện có theo một cấu hình phù hợp.
+Also import **org.springframework.scheduling.annotation.AsyncConfigurer**. With `@Configuration`'s default **proxyBeanMethods=true**, calling a `@Bean` method inside the same class returns the Spring-managed bean. If switching to **proxyBeanMethods=false**, do not invoke the bean factory method directly from **getAsyncExecutor()**, as that can create an unmanaged second executor; inject the existing bean cleanly instead.
 
-Khi decorator hoạt động, vẫn cần phân biệt **span là parent-child** hay **span được liên kết qua link**. Tác vụ được thực thi muộn không có nghĩa nó phải đóng trước HTTP request. Một span được xuất sau span cha vẫn có thể có cùng traceId; quan hệ nhân quả phải được đọc từ context/links, không suy từ thứ tự timestamp.
+Even with the decorator working, distinguish **parent-child spans** from **span links**. A task executing later does not have to finish before the HTTP request. A span exported after its parent can still share the same `traceId`; read causality from context/links, not by assuming timestamp ordering alone.
 
-### Đừng xem sao chép MDC là sửa tracing
+### Do Not Treat Copying MDC as Fixing Tracing
 
-Có ứng dụng dùng **TaskDecorator** tùy chỉnh để copy **MDC.getCopyOfContextMap()** từ thread nguồn sang thread đích. Cách này có thể làm log hiện lại **traceId** dạng chuỗi, nhưng chưa chắc khôi phục scope của Micrometer Tracer/OpenTelemetry. Sau khi sửa phải kiểm tra **span trong exporter** thực sự cùng trace hoặc có span link; chỉ nhìn log pattern là chưa đủ.
+Some applications use a custom **TaskDecorator** to copy **MDC.getCopyOfContextMap()** from source thread to target thread. This can make the **traceId** string reappear in logs, yet fail to restore the Micrometer Tracer/OpenTelemetry scope. After fixing, confirm **spans in the exporter** actually share a trace or carry a span link; checking log patterns alone is insufficient.
 
-## 7. Trường hợp khó: listener sau commit, phát lại và khởi động lại
+## 7. Harder Cases: Post-Commit Listeners, Replays, and Restarts
 
-Spring Modulith thường dùng listener nghiệp vụ có ngữ nghĩa **xử lý sau khi transaction commit**. Ví dụ:
+Spring Modulith frequently uses business listeners with **after-transaction-commit** semantics. Example:
 
 ~~~java
 @ApplicationModuleListener
 void on(OrderPlaced event) {
-    // Xử lý event sau commit theo cơ chế của Spring Modulith.
+    // Handle the event after commit via Spring Modulith's mechanism.
 }
 ~~~
 
-Code trên minh họa cách dùng annotation trong một bean listener; cần import **org.springframework.modulith.events.ApplicationModuleListener** và đảm bảo cấu hình transaction, event publication theo phiên bản đang dùng.
+This snippet illustrates annotation usage on a listener bean; import **org.springframework.modulith.events.ApplicationModuleListener** and ensure transaction and event publication configs match your version.
 
-Với listener sau commit, trình tự có thể như sau:
+With post-commit listeners, the sequence can look like this:
 
 ~~~mermaid
 sequenceDiagram
@@ -323,29 +323,29 @@ sequenceDiagram
     participant R as Event publication registry
     H->>S: begin transaction
     S->>S: publish OrderPlaced
-    S->>S: kết thúc đoạn observation ban đầu
+    S->>S: end initial observation segment
     S->>S: commit transaction
-    S->>R: publication được theo dõi nếu bật registry
-    S-->>A: dispatch callback sau commit
-    Note over S,A: Parent context có thể không còn active
-    A->>A: xử lý event/retry
+    S->>R: track publication if registry enabled
+    S-->>A: dispatch post-commit callback
+    Note over S,A: Parent context may no longer be active
+    A->>A: process event / retry
 ~~~
 
-Trong tình huống này, **decorator chỉ chuyển được context thực sự hiện hành tại lúc task được submit**. Nếu observation gốc đã đóng trước khi callback sau commit submit task, decorator không thể tái tạo một parent span đã bị mất khỏi scope.
+In this situation, **a decorator can only forward context that is actually active when the task is submitted**. If the original observation already closed before the post-commit callback submits the task, a decorator cannot resurrect a parent span that left scope.
 
-Các lựa chọn thiết kế:
+Design options:
 
-1. **Muốn thấy quan hệ nhân quả trong cùng lần chạy:** giữ một observation bao quanh thời điểm dispatch sau commit nếu hợp lý với lifecycle, hoặc truyền context tường minh theo cơ chế hỗ trợ của hệ event. Không kéo dài transaction hay span vô hạn chỉ để dashboard đẹp.
-2. **Có message broker, queue hoặc event replay:** ghi context trong **message headers/event envelope** tại điểm phát; ở consumer, extract context và tạo span xử lý. Dùng **W3C Trace Context** (ví dụ **traceparent**, có thể thêm **tracestate**) nếu tracing stack hỗ trợ. Cần xác minh giá trị header đúng tại cả producer và consumer.
-3. **Consumer được chạy lại sau một giờ hoặc sau restart:** không còn ThreadLocal của publisher. Có thể tạo trace mới và liên kết về trace trước bằng **span link** hoặc **event/correlation ID**, tùy chính sách tracing. Không bắt buộc mọi retry phải có parent-child trực tiếp với HTTP span cũ.
-4. **Dùng event publication registry:** theo dõi publication ID, trạng thái hoàn thành/chưa hoàn thành, số lần thử lại và lỗi listener để điều tra delivery. Registry không tự bảo đảm context propagation qua thời gian hoặc qua process.
+1. **When causality within the same run is required:** keep an observation spanning the post-commit dispatch moment if lifecycle-appropriate, or propagate context explicitly via whatever mechanism the event system supports. Never stretch transactions or spans indefinitely just for pretty dashboards.
+2. **With a message broker, queue, or event replay:** write context into **message headers/event envelope** at publish time; at the consumer, extract context and start the processing span. Use **W3C Trace Context** (e.g., **traceparent**, optionally **tracestate**) if supported by the tracing stack. Verify exact header values on both producer and consumer.
+3. **Consumer re-runs an hour later or after a restart:** the publisher's ThreadLocal is gone. Start a new trace and connect back to the prior trace via **span links** or an **event/correlation ID**, per tracing policy. Not every retry must have a direct parent-child link to an old HTTP span.
+4. **Use the event publication registry:** monitor publication ID, completion/incompletion status, retry counts, and listener errors to investigate delivery. The registry does not guarantee context propagation across time or processes by itself.
 
-**Không lưu vô điều kiện toàn bộ tracing baggage** vào payload sự kiện: có thể chứa dữ liệu nhạy cảm và khiến message phình to. Chọn một tập thông tin truyền tối thiểu, ràng buộc kích thước, làm sạch dữ liệu không đáng tin và tuân thủ chuẩn/header mà các hệ thống liên quan chấp nhận.
+**Never dump full tracing baggage unconditionally** into event payloads: it may contain sensitive data and bloat messages. Select a minimal propagation subset, bound sizes, sanitize untrusted data, and follow headers/standards accepted by participating systems.
 
-Một ví dụ cấp khái niệm về carrier khi tích hợp OpenTelemetry trực tiếp:
+A conceptual carrier example when integrating OpenTelemetry directly:
 
 ~~~java
-// Producer: inject W3C context khi span gốc còn current.
+// Producer: inject W3C context while the original span is still current.
 Map<String, String> headers = new HashMap<>();
 openTelemetry.getPropagators()
         .getTextMapPropagator()
@@ -354,9 +354,9 @@ openTelemetry.getPropagators()
                 headers,
                 (carrier, key, value) -> carrier.put(key, value)
         );
-// Gửi headers cùng message/event envelope.
+// Send headers along with the message/event envelope.
 
-// Consumer: extract vào scope trước khi tạo span xử lý.
+// Consumer: extract into scope before creating the processing span.
 io.opentelemetry.context.Context extracted =
         openTelemetry.getPropagators().getTextMapPropagator()
                 .extract(
@@ -365,17 +365,17 @@ io.opentelemetry.context.Context extracted =
                         (carrier, key) -> carrier.get(key)
                 );
 try (io.opentelemetry.context.Scope scope = extracted.makeCurrent()) {
-    // Bắt đầu span xử lý event bằng SDK/bridge tương thích.
+    // Start the event-handling span using a compatible SDK/bridge.
 }
 ~~~
 
-Đoạn này minh họa nguyên tắc inject/extract, **không phải mẫu thay thế hoàn chỉnh cho Spring Modulith event infrastructure**. Nó cần một **OpenTelemetry** đã cấu hình W3C propagator, import **Map/HashMap**, loại message/header hợp lệ, và quy tắc tạo observation/span nhất quán với Micrometer Tracing đang dùng. Nếu dùng framework messaging có built-in instrumentation, ưu tiên cấu hình propagation của framework và kiểm thử headers thay vì viết một cơ chế song song gây double-span.
+This snippet illustrates the inject/extract principle; **it is not a complete drop-in replacement for Spring Modulith's event infrastructure**. It assumes an **OpenTelemetry** instance configured with a W3C propagator, **Map/HashMap** imports, valid message/header types, and observation/span creation aligned with your Micrometer Tracing setup. If your messaging framework provides built-in instrumentation, prefer framework propagation settings and test headers rather than writing a parallel mechanism that produces duplicate spans.
 
-## 8. Kiểm thử tự động bằng exporter trong bộ nhớ
+## 8. Automated Testing with an In-Memory Exporter
 
-Một bài test tracing nên xác nhận chính **traceId/parentSpanId/span links** của các span đã hoàn thành, thay vì chỉ kiểm tra **@EventListener** được gọi. Với OpenTelemetry bridge có thể dùng **InMemorySpanExporter** từ **opentelemetry-sdk-testing**, nối vào **SdkTracerProvider** và cấu hình Micrometer Tracing sử dụng đúng provider đó.
+A tracing test should assert directly on **traceId/parentSpanId/span links** of finished spans rather than merely checking that an **@EventListener** was invoked. With the OpenTelemetry bridge, use **InMemorySpanExporter** from **opentelemetry-sdk-testing**, wired into **SdkTracerProvider** and configured so Micrometer Tracing uses that provider.
 
-Cấu hình test dành riêng cho profile **test**:
+Test configuration scoped to the **test** profile:
 
 ~~~java
 @TestConfiguration(proxyBeanMethods = false)
@@ -404,11 +404,11 @@ class TraceTestConfiguration {
 }
 ~~~
 
-Các class đến từ **org.springframework.boot.test.context.TestConfiguration**, **org.springframework.context.annotation.Bean/Primary**, **io.opentelemetry.api.OpenTelemetry**, **io.opentelemetry.sdk.OpenTelemetrySdk**, **io.opentelemetry.sdk.trace.SdkTracerProvider**, **io.opentelemetry.sdk.trace.export.SimpleSpanProcessor**, **io.opentelemetry.sdk.trace.samplers.Sampler** và **io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter**.
+These classes come from **org.springframework.boot.test.context.TestConfiguration**, **org.springframework.context.annotation.Bean/Primary**, **io.opentelemetry.api.OpenTelemetry**, **io.opentelemetry.sdk.OpenTelemetrySdk**, **io.opentelemetry.sdk.trace.SdkTracerProvider**, **io.opentelemetry.sdk.trace.export.SimpleSpanProcessor**, **io.opentelemetry.sdk.trace.samplers.Sampler**, and **io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter**.
 
-Trong cấu hình thực tế, phải bảo đảm **ObservationRegistry → Micrometer Tracing bridge → chính SdkTracerProvider của test**. Chỉ đăng ký exporter nhưng vẫn dùng tracer/provider production có thể làm test rỗng hoặc gửi dữ liệu ra collector thật. Tắt các exporter mạng khác trong profile test theo đúng phiên bản Boot; **@Primary** không tự vô hiệu hóa mọi export pipeline.
+In real setups, ensure **ObservationRegistry → Micrometer Tracing bridge → the test's SdkTracerProvider**. Registering an exporter while still using a production tracer/provider can leave tests empty or send data to a real collector. Disable other network exporters in the test profile according to your Boot version; **@Primary** alone does not disable every export pipeline.
 
-Một bài test dùng **Awaitility** để chờ listener hoàn thành, với timeout hữu hạn:
+A test using **Awaitility** to wait for listener completion within a finite timeout:
 
 ~~~java
 @SpringBootTest
@@ -440,57 +440,57 @@ class AsyncEventTraceTest {
                 .findFirst().orElseThrow();
 
         assertThat(child.getTraceId()).isEqualTo(parent.getTraceId());
-        // Trong topology đơn giản này, kỳ vọng parent trực tiếp:
+        // In this simple topology, a direct parent is expected:
         assertThat(child.getParentSpanId()).isEqualTo(parent.getSpanId());
     }
 }
 ~~~
 
-Các import chính gồm **@SpringBootTest**, **@ActiveProfiles**, **@Import**, **@Autowired**, **@Test**, **Duration**, AssertJ **assertThat** và static **org.awaitility.Awaitility.await**. Nếu chưa có, thêm dependency test **org.awaitility:awaitility** (Spring Boot starter test thường cung cấp thư viện này theo nhánh phiên bản). Mẫu dự kiến dùng **@EventListener + @Async("moduleEventExecutor")**, event được submit trong scope publisher và tracing bridge đã bật.
+Key imports include **@SpringBootTest**, **@ActiveProfiles**, **@Import**, **@Autowired**, **@Test**, **Duration**, AssertJ **assertThat**, and static **org.awaitility.Awaitility.await**. If unavailable, add the **org.awaitility:awaitility** test dependency (Spring Boot starter test commonly includes it depending on version line). This sample assumes **@EventListener + @Async("moduleEventExecutor")**, event submission inside the publisher's observation scope, and an active tracing bridge.
 
-**Không áp dụng nguyên xi assertion parent trực tiếp** khi listener thực thi qua **@TransactionalEventListener AFTER_COMMIT**, broker, retry sau restart hoặc có span trung gian; trong các hệ đó, kiểm tra cùng traceId hoặc **span links/correlation ID** đúng thiết kế. Khi nhiều event chạy song song, gắn mã tương quan có kiểm soát hoặc cô lập test, tránh chọn nhầm hai span cùng tên thuộc những request khác nhau.
+**Do not copy the direct-parent assertion verbatim** when the listener executes via **@TransactionalEventListener AFTER_COMMIT**, a broker, retry after restart, or with intermediate spans; in those architectures, assert the same `traceId` or **span links/correlation ID** as designed. When multiple events run concurrently, attach a controlled correlation key or isolate tests so you never match two identically named spans from different requests.
 
-### Kiểm thử trước/sau để chứng minh sửa đúng lỗi
+### Before/After Testing to Prove the Right Fix
 
-Một phép thử có giá trị là:
+A meaningful experiment:
 
-1. Dùng executor **không có** context decorator trong profile test cô lập. Kiểm tra listener vẫn chạy nhưng hai span có trace khác nhau, nếu môi trường tracer tạo root mới đúng như kỳ vọng.
-2. Bật **ContextPropagatingTaskDecorator** cho chính executor listener sử dụng.
-3. Chạy lại **cùng một kịch bản**, cùng sampling và cùng exporter, xác nhận span được nối đúng.
-4. Thử trường hợp sau commit hoặc replay và ghi nhận kỳ vọng riêng (parent, link hoặc correlation). Không lẫn điều kiện của test thread-hop đơn giản với event delivery bền vững.
+1. Run an executor **without** the context decorator in an isolated test profile. Confirm the listener runs while the two spans receive different traces, as expected when the tracer creates a new root.
+2. Attach **ContextPropagatingTaskDecorator** to the exact executor used by the listener.
+3. Re-run **the exact same scenario**, same sampling, and same exporter, confirming spans link properly.
+4. Test post-commit or replay cases and record distinct expectations (parent, link, or correlation). Do not conflate simple thread-hop test conditions with durable event delivery.
 
-Nếu lỗi chỉ xuất hiện trong production, bổ sung integration test trên hạ tầng async/messaging tương đương. Test dùng in-memory exporter không chứng minh collector OTLP qua mạng đã hoạt động, nhưng kiểm chứng tốt phần instrumentation và nối context trong tiến trình.
+If the issue only manifests in production, add integration tests on equivalent async/messaging infrastructure. In-memory exporter tests do not prove network OTLP collectors work, though they effectively verify in-process instrumentation and context linkage.
 
-## 9. Phân biệt lỗi event delivery và lỗi quan sát
+## 9. Distinguish Event Delivery Errors from Observability Errors
 
-Không có span không đủ để kết luận listener chưa xử lý. Trong Spring Modulith, một sự kiện có thể đi qua transaction, publication registry, listener bất đồng bộ, retry và replay. Cần đối chiếu với kết quả nghiệp vụ:
+Missing spans do not prove a listener never ran. In Spring Modulith, an event can traverse transactions, the publication registry, async listeners, retries, and replays. Cross-check with business state:
 
-| Bằng chứng | Có ý nghĩa gì? | Chưa thể kết luận |
+| Evidence | What It Means | What Cannot Be Concluded |
 | --- | --- | --- |
-| Đơn hàng được tạo | Publisher xử lý lưu dữ liệu ban đầu. | Listener đã nhận event hay chưa. |
-| Publication được ghi nhận | Cơ chế publication theo dõi sự kiện (nếu được bật). | Handler đã hoàn thành thành công hay chưa. |
-| Publication còn outstanding | Có thể chưa được xử lý xong hoặc lỗi cần retry, tùy cơ chế. | Trace mất liên kết là nguyên nhân duy nhất. |
-| Listener log “done” | Code listener đi qua một điểm đã log. | Transaction downstream đã commit hay span đã export. |
-| Exporter có span | Instrumentation có đo một thao tác. | Business outcome đúng hoặc event chỉ xử lý đúng một lần. |
-| Counter event tăng | Metric được ghi với tag tương ứng. | Số event duy nhất; retry/fan-out có thể làm số lần xử lý lớn hơn số publication. |
+| Order record created | Publisher persisted initial data. | Whether the listener received the event. |
+| Publication recorded | Publication mechanism tracks the event (if enabled). | Whether the handler finished successfully. |
+| Publication still outstanding | Likely unfinished or failed awaiting retry, depending on mechanism. | That broken trace linking is the sole cause. |
+| Listener logs "done" | Listener code reached a logged statement. | Whether downstream transaction committed or span exported. |
+| Exporter contains span | Instrumentation measured an operation. | That business outcome is right or event ran only once. |
+| Event counter increments | Metric recorded with matching tags. | Unique event count; retries/fan-out can push executions above publications. |
 
-Ở hệ thống **at-least-once delivery**, listener cần cơ chế **idempotency** theo eventId/nghiệp vụ. Việc “nối trace” không được dùng để che giấu xử lý trùng, rollback hoặc publication còn pending.
+In **at-least-once delivery** systems, listeners need **idempotency** keyed by `eventId`/business key. Never use "trace linking" to mask duplicate processing, rollbacks, or pending publications.
 
-## 10. Khi cả trace và module graph không khớp
+## 10. When Traces and the Module Graph Do Not Appear to Match
 
-**Spring Modulith** có thể sinh tài liệu về package/module boundaries và dependency từ mã nguồn; thông tin quan sát runtime cho thấy đường tương tác được thực thi. Khi module **billing** lắng nghe **OrderPlaced** do **orders** công bố, đồ thị dependency kiểu có thể thể hiện **billing → orders**, trong khi luồng sự kiện runtime là **orders → billing**. Đây là hai quan hệ khác loại, không mặc nhiên có lỗi.
+**Spring Modulith** can generate documentation of package/module boundaries and dependencies from source code; runtime observability shows executed interaction paths. When **billing** listens to **OrderPlaced** published by **orders**, the type-dependency graph may show **billing → orders**, whereas runtime event flow is **orders → billing**. These are two different kinds of relationships, not automatically a bug.
 
-Ví dụ:
+Example:
 
 ~~~text
 Source dependency: billing --(import OrderPlaced)--> orders
 Runtime event flow: orders --(publish OrderPlaced)--> billing
-Runtime trace:      orders.place --> billing.on-order-placed  [nếu có context]
+Runtime trace:      orders.place --> billing.on-order-placed  [if context is present]
 ~~~
 
-Nếu Runtime trace là hai cây độc lập, chỉ có thể kết luận **trong tập dữ liệu đang xem, liên kết tracing chưa thể hiện hoặc chưa được thu thập**. Kiểm tra sampling, event execution, span links và nguồn dữ liệu trước khi gọi đó là architecture drift.
+If the runtime trace appears as two independent trees, you can only conclude that **in the observed dataset, trace linkage is not present or not collected**. Check sampling, event execution, span links, and data sources before calling it architecture drift.
 
-Chạy kiểm tra module boundaries để tách lỗi cấu trúc source khỏi lỗi quan sát:
+Run module boundary verification to separate source structure faults from observability faults:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -504,51 +504,51 @@ class ModuleArchitectureTest {
 }
 ~~~
 
-**ApplicationModules.verify()** có thể phát hiện các dạng vi phạm dependency được Spring Modulith hỗ trợ kiểm tra, nhưng không kiểm tra trace/span của một event đã thực thi. Ngược lại, test exporter chỉ kiểm tra luồng thực tế được chạy và instrument; không thay thế module graph hoặc quy tắc source.
+**ApplicationModules.verify()** detects dependency violations supported by Spring Modulith, but does not verify traces/spans of an executed event. Conversely, exporter tests only check executed and instrumented paths; they do not replace the module graph or source rules.
 
-## 11. Checklist khắc phục trong môi trường vận hành
+## 11. Operational Remediation Checklist
 
-| Bước | Việc cần làm | Tiêu chí xác nhận |
+| Step | Action | Verification Criterion |
 | --- | --- | --- |
-| 1. Chọn sự kiện | Xác định eventId, commit/build, thời gian, profile và listener. | Có thể truy vết đúng một lượt xử lý, kể cả retry. |
-| 2. Xác minh delivery | So publisher, listener, event publication status và kết quả nghiệp vụ. | Biết rõ event chạy hay chưa và chạy ở đâu. |
-| 3. Xác minh spans | Kiểm tra sampling, instrumentation, Micrometer bridge, exporter, retention. | Biết span thiếu do không tạo hay không được export. |
-| 4. Xác định ranh giới | So thread/executor, transaction commit, broker hoặc replay. | Tìm được thời điểm current context biến mất. |
-| 5. Sửa propagation | Decorate đúng executor hoặc truyền carrier qua message; giữ span links khi cần. | Listener thấy context mong đợi trong kịch bản tái hiện. |
-| 6. Kiểm thử | Bắt event, chờ completion, so traceId/parent/link và kết quả nghiệp vụ. | Test có thể phát hiện lỗi cũ và pass sau sửa. |
-| 7. Đối chiếu kiến trúc | Dùng module graph và module boundary test. | Luồng đã quan sát tuân thủ hợp đồng module. |
-| 8. Quan sát sau triển khai | Theo dõi lỗi listener, retry/pending, span export và trace correlation. | Có bằng chứng ở cùng bản triển khai, không tăng lộ dữ liệu nhạy cảm. |
+| 1. Pick an event | Identify `eventId`, commit/build, time window, profile, and listener. | Can trace one exact execution, including retries. |
+| 2. Verify delivery | Check publisher, listener, event publication status, and business outcome. | Clear whether and where the event ran. |
+| 3. Verify spans | Check sampling, instrumentation, Micrometer bridge, exporter, retention. | Know whether spans were not created or not exported. |
+| 4. Locate boundary | Inspect thread/executor, transaction commit, broker, or replay. | Pinpoint when current context disappeared. |
+| 5. Fix propagation | Decorate the right executor or pass carrier across messages; preserve span links as needed. | Listener sees expected context in reproduction case. |
+| 6. Test | Capture events, await completion, assert `traceId`/parent/links and business outcome. | Test reproduces the old failure and passes after fix. |
+| 7. Cross-check architecture | Use module graph and module boundary tests. | Observed flow complies with module contracts. |
+| 8. Post-deploy watch | Monitor listener errors, retries/pending, span export, and trace correlation. | Evidence from the same deployed build without exposing sensitive data. |
 
-**Các lỗi cần tránh khi sửa:**
+**Mistakes to avoid when fixing:**
 
-- Cố bật tracing bằng cách chỉ thêm prefix **traceId** vào log, mà không truyền span context.
-- Thêm một **ContextPropagatingTaskDecorator** nhưng listener lại chạy trên executor khác.
-- Cho rằng callback **sau commit** vẫn giữ nguyên current span tại thời điểm service phát sự kiện.
-- Đòi parent-child trực tiếp cho mọi event đã qua message broker hoặc xử lý lại sau restart; có trường hợp span link/correlation phù hợp hơn.
-- Tăng sampling production lên 100% vô thời hạn để “chữa” mất trace.
-- Đưa eventId/orderId/traceId vào metric tags làm tăng cardinality và chi phí.
-- Tắt event publication registry hoặc bỏ retry khi thấy trace tách, khiến độ tin cậy nghiệp vụ suy giảm.
+- Trying to enable tracing merely by prefixing **traceId** in logs without propagating span context.
+- Adding a **ContextPropagatingTaskDecorator** while the listener actually runs on a different executor.
+- Assuming a **post-commit** callback still holds the span that was active when the service published the event.
+- Demanding direct parent-child linkage for every event crossing a message broker or replayed after restart; span links/correlation may fit better.
+- Leaving production sampling at 100% indefinitely to "fix" missing traces.
+- Putting `eventId`/`orderId`/`traceId` into metric tags, inflating cardinality and cost.
+- Disabling the event publication registry or retries upon seeing split traces, degrading business reliability.
 
-## 12. Bài tập thực hành
+## 12. Hands-on Exercises
 
-Thực hiện lần lượt, lưu kết quả test hoặc log/trace đã che dữ liệu nhạy cảm:
+Proceed step by step, saving test outputs or redacted logs/traces:
 
-1. Tạo module **orders** phát **OrderPlaced** và module **billing** có **@EventListener + @Async**. Thêm observation **orders.place** và **billing.on-order-placed**. Với exporter trong bộ nhớ, ghi lại traceId/spanId của hai span.
-2. Dùng executor chưa cấu hình propagation và chụp bằng chứng hai trace bị tách (nếu tracing SDK tạo span riêng). Xác minh nghiệp vụ vẫn hoàn thành.
-3. Gắn **ContextPropagatingTaskDecorator** cho executor đang dùng; so sánh trace tree và assertion của test trước/sau.
-4. Đổi sang listener có xử lý sau commit bằng Spring Modulith. Tìm thời điểm transaction callback được dispatch; quan sát xem decorator có còn context để chụp hay không.
-5. Mô phỏng listener xử lý lại sau khi producer hoàn thành hoặc sau restart. Đề xuất một cách liên kết bằng message headers, span link hoặc correlation ID mà không dựa vào ThreadLocal cũ.
-6. Tạo tình huống listener thất bại một lần rồi retry; kiểm tra trạng thái publication, số lượt xử lý và cơ chế idempotency. Đánh giá trace giữa các attempt.
-7. Sinh module graph và chạy **ApplicationModules.verify()**. Chỉ ra khác biệt giữa cạnh **billing → orders** (dependency kiểu) và cạnh **orders → billing** (event flow).
+1. Create an **orders** module publishing **OrderPlaced** and a **billing** module with **@EventListener + @Async**. Add **orders.place** and **billing.on-order-placed** observations. Using the in-memory exporter, record `traceId`/`spanId` of both spans.
+2. Use an executor without propagation configured and capture evidence of two split traces (if the tracing SDK creates separate spans). Confirm business logic still completes.
+3. Attach **ContextPropagatingTaskDecorator** to the active executor; compare the trace tree and test assertions before/after.
+4. Switch to a Spring Modulith post-commit listener. Identify when the transaction callback is dispatched; observe whether the decorator still has context to capture.
+5. Simulate listener reprocessing after the producer completes or after a restart. Propose linking via message headers, span links, or correlation IDs without relying on stale ThreadLocals.
+6. Force the listener to fail once and retry; inspect publication status, execution attempts, and idempotency handling. Evaluate traces across attempts.
+7. Generate the module graph and run **ApplicationModules.verify()**. Explain the difference between **billing → orders** (type dependency) and **orders → billing** (event flow).
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao listener chạy thành công nhưng span xuất hiện trong trace khác?
-2. **MDC**, **ObservationRegistry**, **Tracer** và **SpanExporter** khác vai trò như thế nào?
-3. Context decorator phải được gắn vào executor nào, và vì sao thời điểm **submit** quan trọng?
-4. Vì sao listener sau commit có thể mất context dù dùng decorator đúng?
-5. Trường hợp retry/replay sau restart nên xem xét **span link** hoặc correlation ID khi nào?
-6. Cách phân biệt **span chưa export**, **span không được tạo** và **event chưa được giao**?
-7. Một module graph đúng có chứng minh trace runtime đã nối thành công không?
+1. Why can a listener succeed yet produce a span in a separate trace?
+2. How do **MDC**, **ObservationRegistry**, **Tracer**, and **SpanExporter** differ in responsibility?
+3. Which executor must the context decorator be attached to, and why does **submission time** matter?
+4. Why can a post-commit listener lose context even with the right decorator?
+5. When should **span links** or correlation IDs be considered for retries/replays after restarts?
+6. How do you distinguish **span not exported**, **span not created**, and **event not delivered**?
+7. Does a valid module graph prove runtime traces link properly?
 
-**Kết quả cần nộp:** sơ đồ publisher/listener và ranh giới async, bảng bằng chứng delivery và trace trước/sau, cấu hình executor thực sự được sử dụng, bài test kiểm tra traceId/parent hoặc links theo đúng ngữ nghĩa, cùng ghi chú về after-commit/retry/replay. Khi đó, **Spring Modulith Documentation & Observability** giúp đối chiếu kiến trúc mô-đun với hành vi quan sát được, còn **context propagation** giúp những tương tác async được kết nối đúng về mặt tracing mà không đánh đồng telemetry với độ tin cậy xử lý sự kiện.
+**Deliverables:** a diagram of publisher/listener and async boundaries, before/after delivery and trace evidence tables, the actual executor configuration used, tests asserting `traceId`/parent or links per semantics, plus notes on after-commit/retry/replay behavior. With these in place, **Spring Modulith Documentation & Observability** aligns modular architecture with observed runtime behavior, while **context propagation** properly links async interactions in traces without conflating telemetry with event-delivery reliability.

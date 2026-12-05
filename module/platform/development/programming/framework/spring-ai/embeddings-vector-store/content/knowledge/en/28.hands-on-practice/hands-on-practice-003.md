@@ -1,82 +1,82 @@
-# So sánh kết quả giữa SimpleVectorStore và PGvector trên cùng dữ liệu
+# Comparing Results Between SimpleVectorStore and PGvector on the Same Dataset
 
-Trong ứng dụng Spring AI, **VectorStore** cung cấp một giao diện chung để thêm tài liệu, tìm kiếm theo độ tương đồng và xóa dữ liệu. Tuy nhiên, hai triển khai cùng tuân theo giao diện này vẫn có thể khác nhau về chất lượng xếp hạng, thời gian phản hồi, khả năng lọc metadata, độ bền dữ liệu và chi phí vận hành.
+In a Spring AI application, **VectorStore** provides a unified interface for adding documents, searching by similarity, and deleting data. However, two implementations conforming to this interface can still differ in ranking quality, response time, metadata filtering capabilities, data durability, and operational cost.
 
-Bài thực hành này xây dựng một bộ dữ liệu nhỏ về Spring AI, embedding và tìm kiếm ngữ nghĩa, sau đó nạp cùng tài liệu vào **SimpleVectorStore** và **PGvector**. Hai kho dùng chung một **EmbeddingModel**, cùng quy tắc chunking, metadata, metric cosine, truy vấn và tham số topK. Người học sẽ đo kết quả truy xuất, độ trễ, thời gian nạp, hành vi sau khi khởi động lại và khả năng mở rộng.
+This hands-on practice builds a small dataset about Spring AI, embeddings, and semantic search, then loads the same documents into **SimpleVectorStore** and **PGvector**. Both stores share the same **EmbeddingModel**, chunking rules, metadata, cosine metric, queries, and topK parameters. You will measure retrieval results, latency, ingestion time, restart behavior, and scalability.
 
-Mục tiêu là biết cách tạo một phép so sánh có thể lặp lại và giải thích được. Không có một kho vector luôn thắng trong mọi tình huống: SimpleVectorStore phù hợp để thử nghiệm nhanh trong bộ nhớ, còn PGvector đưa vector vào PostgreSQL để tận dụng lưu trữ bền vững, SQL, chỉ mục và khả năng vận hành của cơ sở dữ liệu.
+The goal is to learn how to construct a repeatable, explainable comparison. No single vector store wins in every scenario: SimpleVectorStore is suited for fast in-memory experimentation, whereas PGvector stores vectors inside PostgreSQL to leverage durable storage, SQL, indexes, and database operations.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau bài thực hành, bạn có thể:
+After completing this practice, you can:
 
-- Khởi tạo SimpleVectorStore và PGvector trong cùng ứng dụng Spring AI.
-- Nạp cùng tập Document vào hai kho bằng một EmbeddingModel.
-- Chạy cùng truy vấn với topK, similarity threshold và metadata filter giống nhau.
-- So sánh ID và thứ hạng kết quả, tính Precision@K, Recall@K và MRR theo tập nhãn liên quan.
-- Đo thời gian nạp và độ trễ truy vấn ở các mức dữ liệu khác nhau.
-- Nhận biết ảnh hưởng của cache, warm-up, embedding API, metric khoảng cách và loại chỉ mục.
-- Đưa ra lựa chọn dựa trên yêu cầu dữ liệu, độ trễ, độ bền và vận hành.
+- Initialize SimpleVectorStore and PGvector in the same Spring AI application.
+- Load the same set of Documents into both stores using one EmbeddingModel.
+- Run the same queries with identical topK, similarity threshold, and metadata filters.
+- Compare result IDs and rankings, and compute Precision@K, Recall@K, and MRR against a relevance label set.
+- Measure ingestion duration and query latency at different dataset sizes.
+- Identify the effects of caching, warm-up, embedding APIs, distance metrics, and index types.
+- Make an informed choice based on data, latency, durability, and operational requirements.
 
-Sản phẩm cuối bài là một bảng kết quả thực nghiệm có ghi cấu hình, số lượng tài liệu, mô hình embedding, tham số truy vấn và điều kiện chạy. Không điền trước số đo giả định; số liệu phải được lấy từ môi trường thực tế của bạn.
+The final deliverable is an experimental results table recording configuration, document count, embedding model, query parameters, and test conditions. Do not pre-fill assumed measurements; numbers must come from your actual environment.
 
-## 2. Hiểu hai kho trước khi đo
+## 2. Understanding Both Stores Before Measuring
 
-SimpleVectorStore là triển khai đơn giản lưu vector trong bộ nhớ của tiến trình. Nó hữu ích khi xây dựng prototype, minh họa luồng RAG, viết thử nghiệm hoặc kiểm tra cách ứng dụng gọi VectorStore. Dữ liệu trong bộ nhớ gắn với vòng đời tiến trình; khi ứng dụng dừng, dữ liệu có thể mất nếu bạn không tự xây dựng cơ chế lưu và nạp lại.
+SimpleVectorStore is a simple implementation that stores vectors in the process's memory. It is useful for building prototypes, demonstrating RAG flows, writing tests, or verifying how the application calls VectorStore. In-memory data is tied to the process lifecycle; when the application stops, data may be lost unless you build your own persistence and reload mechanism.
 
-PGvector là phần mở rộng PostgreSQL cung cấp kiểu dữ liệu vector và các toán tử tìm kiếm vector. Spring AI tích hợp PGvector thông qua PgVectorStore, cho phép lưu embedding cùng nội dung và metadata trong bảng PostgreSQL. Dữ liệu được quản lý bởi cơ sở dữ liệu, có thể dùng backup, quyền truy cập, SQL, chỉ mục và các cơ chế vận hành quen thuộc của PostgreSQL.
+PGvector is a PostgreSQL extension that provides a vector data type and vector search operators. Spring AI integrates PGvector via PgVectorStore, allowing embeddings to be stored alongside content and metadata in PostgreSQL tables. Data is managed by the database and can use backups, access controls, SQL, indexes, and standard PostgreSQL operations.
 
-| Tiêu chí | SimpleVectorStore | PGvector |
+| Criterion | SimpleVectorStore | PGvector |
 |---|---|---|
-| Nơi lưu dữ liệu | Bộ nhớ của ứng dụng | PostgreSQL |
-| Độ bền sau restart | Không mặc định; phụ thuộc cơ chế lưu bổ sung | Có, theo chính sách lưu trữ và backup của PostgreSQL |
-| Cách tìm kiếm | So sánh vector trong triển khai đơn giản | Toán tử vector và kế hoạch truy vấn PostgreSQL |
-| Chỉ mục vector | Không hướng đến cấu hình chỉ mục chuyên dụng quy mô lớn | Hỗ trợ chỉ mục như HNSW hoặc IVFFlat tùy cấu hình và phiên bản |
-| Metadata | Lưu cùng Document trong bộ nhớ | Lưu trong bảng và có thể kết hợp filter, SQL |
-| Mở rộng dữ liệu | Bị giới hạn bởi bộ nhớ và tài nguyên tiến trình | Có thể tận dụng tài nguyên, lưu trữ và vận hành PostgreSQL |
-| Phụ thuộc vận hành | Ít thành phần hạ tầng | Cần PostgreSQL, kết nối, schema, backup và giám sát |
-| Tình huống phù hợp | Demo, học tập, prototype, test nhỏ | Ứng dụng cần lưu bền vững, truy vấn lâu dài và quản trị dữ liệu |
+| Storage location | Application memory | PostgreSQL |
+| Durability across restarts | Not by default; depends on extra persistence mechanisms | Yes, per PostgreSQL storage and backup policies |
+| Search mechanism | Vector comparison in a simple implementation | PostgreSQL vector operators and query plans |
+| Vector indexing | Not aimed at large-scale specialized index tuning | Supports indexes such as HNSW or IVFFlat depending on config and version |
+| Metadata | Stored with Documents in memory | Stored in tables and combinable with filters and SQL |
+| Data scaling | Bounded by process memory and resources | Leverages PostgreSQL resources, storage, and operations |
+| Operational dependencies | Few infrastructure components | Requires PostgreSQL, connections, schema, backups, and monitoring |
+| Suitable scenarios | Demos, learning, prototypes, small tests | Applications requiring durable storage, long-lived queries, and data governance |
 
-Hai kho có thể trả về thứ hạng khác nhau dù nhận cùng dữ liệu. Nguyên nhân có thể đến từ cách tính similarity/distance, chuẩn hóa vector, chỉ mục gần đúng, threshold, filter, cách xử lý metadata hoặc khác biệt phiên bản thư viện. Vì vậy, cần xác minh cấu hình trước khi kết luận kho nào truy xuất tốt hơn.
+The two stores may return different rankings even on identical data. Causes can include similarity/distance calculations, vector normalization, approximate indexing, thresholds, filters, metadata handling, or library version differences. Therefore, verify configuration before concluding which store retrieves better.
 
-## 3. Thiết kế phép so sánh công bằng
+## 3. Designing a Fair Comparison
 
-Một phép so sánh chỉ có ý nghĩa khi các biến đầu vào được kiểm soát. Trong bài này, hai kho phải dùng:
+A comparison is only meaningful when input variables are controlled. In this lab, both stores must use:
 
-1. Cùng tập văn bản nguồn và cùng phiên bản dữ liệu.
-2. Cùng quy trình làm sạch, chia chunk và quy tắc tạo ID.
-3. Cùng EmbeddingModel, tên model, kích thước vector và cấu hình embedding.
-4. Cùng metadata, kiểu dữ liệu metadata và phạm vi tenant.
-5. Cùng metric cosine, cùng topK, similarity threshold và filter.
-6. Cùng tập truy vấn, cùng nhãn tài liệu liên quan và cùng cách tính chỉ số.
-7. Cùng điều kiện phần cứng, mức tải và quy trình warm-up khi đo hiệu năng.
+1. The same source text corpus and data version.
+2. The same cleaning pipeline, chunking, and ID generation rules.
+3. The same EmbeddingModel, model name, vector dimensions, and embedding configuration.
+4. The same metadata, metadata data types, and tenant scope.
+5. The same cosine metric, topK, similarity threshold, and filters.
+6. The same query set, relevance labels, and metric calculation formulas.
+7. The same hardware conditions, load level, and warm-up procedure when measuring performance.
 
-Không được thay model embedding giữa hai lần chạy. Nếu SimpleVectorStore dùng một model còn PGvector dùng model khác, kết quả không còn phản ánh khác biệt giữa hai kho.
+Do not swap embedding models between runs. If SimpleVectorStore uses one model while PGvector uses another, results no longer reflect differences between the two stores.
 
-### Tách chất lượng truy xuất khỏi hiệu năng
+### Separating Retrieval Quality from Performance
 
-Chất lượng truy xuất trả lời câu hỏi: tài liệu phù hợp có xuất hiện trong topK và được xếp ở vị trí nào? Hiệu năng trả lời câu hỏi: hệ thống mất bao lâu và tiêu tốn bao nhiêu tài nguyên để tạo kết quả?
+Retrieval quality answers the question: do relevant documents appear in topK and at what rank? Performance answers the question: how long does the system take and how many resources does it consume to produce results?
 
-Hai khía cạnh này cần được đo riêng. Một kho có thể trả lời nhanh nhưng xếp hạng kém; kho khác có thể xếp hạng tốt nhưng có độ trễ cao hơn. Cũng cần phân biệt:
+These two aspects must be measured separately. One store might respond quickly yet rank poorly; another might rank well yet exhibit higher latency. Also distinguish:
 
-- **Độ trễ đầu-cuối:** thời gian từ lúc nhận truy vấn đến khi có kết quả, gồm cả việc tạo embedding cho query và tìm kiếm trong kho.
-- **Độ trễ tìm kiếm của kho:** thời gian thực hiện phần tìm kiếm vector sau khi đã có query embedding. Giao diện VectorStore.similaritySearch thường thực hiện cả bước embedding query, vì vậy phép đo đơn giản bên dưới là độ trễ đầu-cuối của lời gọi đó.
+- **End-to-end latency:** time from receiving a query until results return, including generating the query embedding and searching the store.
+- **Store search latency:** time spent executing the vector search after the query embedding is ready. The VectorStore.similaritySearch interface typically performs query embedding as well, so the simple measurement below captures end-to-end latency of that call.
 
-Trong bài lab cơ bản, đo độ trễ đầu-cuối giống nhau cho cả hai kho. Khi cần phân tích sâu, instrument riêng EmbeddingModel hoặc dùng một mô hình embedding kiểm thử xác định để tách thời gian tạo vector khỏi thời gian tìm kiếm.
+In the basic lab, measure end-to-end latency identically for both stores. For deeper analysis, instrument EmbeddingModel separately or use a deterministic test embedding model to separate vector generation time from search time.
 
-### Chọn metric giống nhau
+### Choosing the Same Metric
 
-Cosine similarity đo mức gần nhau về hướng giữa hai vector. PGvector biểu diễn phép đo này bằng toán tử cosine distance. Khi so sánh, cấu hình PGvector dùng COSINE_DISTANCE và giữ nguyên vector đầu vào. Thứ hạng theo cosine similarity cao tương ứng với cosine distance thấp.
+Cosine similarity measures directional closeness between two vectors. PGvector expresses this measurement via the cosine distance operator. When comparing, configure PGvector with COSINE_DISTANCE and keep input vectors unchanged. Ranking by higher cosine similarity corresponds to lower cosine distance.
 
-Không so sánh trực tiếp con số distance của PGvector với điểm similarity của SimpleVectorStore như thể chúng cùng chiều. Nếu cần báo cáo điểm số, hãy chuyển về cùng quy ước hoặc chỉ so sánh ID và thứ hạng trong bài lab đầu tiên. similarityThreshold cũng cần có cùng ý nghĩa và giá trị theo API Spring AI của phiên bản đang dùng.
+Do not compare PGvector distance numbers directly with SimpleVectorStore similarity scores as if they pointed in the same direction. When reporting scores, convert them to a common convention or compare only IDs and ranks in the first lab. similarityThreshold must also carry the same meaning and value per the Spring AI API version in use.
 
-## 4. Chuẩn bị môi trường
+## 4. Preparing the Environment
 
-Bạn cần Java và Spring Boot tương thích với phiên bản Spring AI của dự án, PostgreSQL có cài phần mở rộng PGvector, một EmbeddingModel dùng được và quyền kết nối đến cơ sở dữ liệu. Ví dụ dưới đây dùng PostgreSQL 16 cùng image pgvector/pgvector; có thể chọn tag khác nếu hạ tầng của bạn đã chuẩn hóa phiên bản khác.
+You need Java and Spring Boot compatible with your project's Spring AI version, PostgreSQL with the PGvector extension installed, a working EmbeddingModel, and database connection credentials. The example below uses PostgreSQL 16 with the pgvector/pgvector image; you can pick another tag if your infrastructure standardizes on a different version.
 
-### Khởi động PostgreSQL có PGvector
+### Starting PostgreSQL with PGvector
 
-Tạo compose.yaml cho môi trường thực hành:
+Create compose.yaml for the practice environment:
 
 ~~~yaml
 services:
@@ -100,13 +100,13 @@ volumes:
   pgvector_data:
 ~~~
 
-Khởi động:
+Start it:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-Kết nối vào database và kiểm tra extension:
+Connect to the database and verify the extension:
 
 ~~~sql
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -115,11 +115,11 @@ FROM pg_extension
 WHERE extname = 'vector';
 ~~~
 
-Nếu extension không tồn tại hoặc không thể tạo, hãy kiểm tra image PostgreSQL có PGvector, quyền tạo extension và database mà ứng dụng đang kết nối. initializeSchema(true) của Spring AI có thể hỗ trợ khởi tạo schema theo cấu hình; quyền của database user vẫn phải đáp ứng yêu cầu thực tế.
+If the extension does not exist or cannot be created, check that the PostgreSQL image includes PGvector, verify extension-creation privileges, and confirm which database the application connects to. Spring AI's initializeSchema(true) can initialize the schema per configuration; database user privileges must still meet actual requirements.
 
-### Khai báo dependency
+### Declaring Dependencies
 
-Dùng Spring AI BOM cùng phiên bản với các starter trong ứng dụng. Các dependency chính cho ví dụ dùng OpenAI EmbeddingModel và PGvector:
+Use the Spring AI BOM with the same version as the application's starters. Core dependencies for the example using OpenAI EmbeddingModel and PGvector:
 
 ~~~xml
 <dependencyManagement>
@@ -155,11 +155,11 @@ Dùng Spring AI BOM cùng phiên bản với các starter trong ứng dụng. C�
 </dependencies>
 ~~~
 
-SimpleVectorStore thuộc các lớp vector store của Spring AI. Nếu cách đóng gói dependency trong phiên bản dự án không đưa lớp này vào classpath, bổ sung module Spring AI cung cấp SimpleVectorStore theo đúng BOM đang dùng. Không trộn artifact hoặc API của nhiều phiên bản Spring AI.
+SimpleVectorStore belongs to Spring AI's vector store classes. If dependency packaging in your project's version does not place this class on the classpath, add the Spring AI module that provides SimpleVectorStore matching the BOM in use. Do not mix artifacts or APIs across different Spring AI versions.
 
-### Cấu hình kết nối và embedding
+### Configuring Connection and Embedding
 
-Ví dụ application.yaml:
+Example application.yaml:
 
 ~~~yaml
 spring:
@@ -175,11 +175,11 @@ spring:
           model: text-embedding-3-small
 ~~~
 
-Đặt PGVECTOR_PASSWORD và OPENAI_API_KEY trong biến môi trường hoặc secret store của môi trường chạy. Không commit khóa API hay mật khẩu vào repository. Ví dụ dùng text-embedding-3-small; nếu đổi model hoặc cấu hình số chiều, phải điều chỉnh cấu hình PGvector tương ứng.
+Set PGVECTOR_PASSWORD and OPENAI_API_KEY in environment variables or your runtime secret store. Never commit API keys or passwords to the repository. The example uses text-embedding-3-small; if you change the model or dimension configuration, adjust the PGvector configuration accordingly.
 
-## 5. Tạo hai VectorStore dùng chung EmbeddingModel
+## 5. Creating Two VectorStores Sharing One EmbeddingModel
 
-Trong phép thử này, khởi tạo cả hai kho trong cùng ứng dụng để có thể nạp và truy vấn bằng cùng một bộ dữ liệu. Mỗi kho nhận cùng bean EmbeddingModel.
+In this experiment, initialize both stores in the same application so you can load and query them with the exact same dataset. Each store receives the same EmbeddingModel bean.
 
 ~~~java
 import javax.sql.DataSource;
@@ -217,9 +217,9 @@ public class VectorStoreComparisonConfig {
 }
 ~~~
 
-Đoạn cấu hình minh họa API builder của Spring AI. Tên package, enum, phương thức builder và cách khởi tạo schema cần khớp phiên bản Spring AI đang dùng. Kích thước 1536 chỉ đúng khi embedding model thực sự trả về vector 1536 chiều; không sao chép con số này nếu model của bạn có kích thước khác. Nếu extension hoặc schema đã được quản lý bằng migration, hãy dùng quy trình migration của dự án và cấu hình khởi tạo tương ứng.
+This configuration illustrates Spring AI's builder API. Package names, enums, builder methods, and schema initialization must match the Spring AI version you are using. A size of 1536 is valid only when the embedding model actually returns 1536-dimensional vectors; do not copy this number if your model has a different dimensionality. If extensions or schemas are already managed by migrations, use your project's migration workflow and configure initialization accordingly.
 
-Khi tạo hai bean cùng kiểu VectorStore, cần inject bằng qualifier để tránh lỗi không xác định bean:
+When creating two beans of the same VectorStore type, inject with qualifiers to avoid ambiguous bean errors:
 
 ~~~java
 public VectorStoreComparisonRunner(
@@ -230,11 +230,11 @@ public VectorStoreComparisonRunner(
 }
 ~~~
 
-Nếu dự án đang bật tự động cấu hình PGvector, kiểm tra điều kiện tạo bean của phiên bản Spring AI để tránh vừa tạo bean tự động vừa tạo bean thủ công. Chọn một cách cấu hình nhất quán cho môi trường lab.
+If the project enables PGvector auto-configuration, check the bean conditions for your Spring AI version so you do not create both an auto-configured bean and a manual bean. Choose one consistent configuration style for the lab environment.
 
-## 6. Chuẩn bị cùng một bộ dữ liệu
+## 6. Preparing the Same Dataset
 
-Dùng một tập tài liệu cố định để kết quả có thể lặp lại. Mỗi tài liệu có ID ổn định, nội dung tiếng Việt, category và sourceId. Ví dụ dưới đây mô phỏng một kho tri thức nội bộ về Spring AI:
+Use a fixed set of documents so results are reproducible. Each document has a stable ID, Vietnamese content, category, and sourceId. The example below simulates an internal knowledge base about Spring AI:
 
 ~~~java
 import java.util.List;
@@ -294,13 +294,13 @@ public final class LabDocuments {
 }
 ~~~
 
-Tập mẫu nhỏ này dùng để kiểm tra luồng. Khi đánh giá hiệu năng, hãy mở rộng lên các mức 100, 1.000, 10.000 hoặc nhiều tài liệu hơn bằng dữ liệu được sinh theo quy tắc cố định. Không dùng một tập dữ liệu quá nhỏ để kết luận khả năng mở rộng.
+This small sample is used to verify the flow. When evaluating performance, scale up to 100, 1,000, 10,000, or more documents generated by deterministic rules. Do not use a tiny dataset to draw conclusions about scalability.
 
-Trong hệ thống thật, tài liệu thường được chia chunk bằng cùng một pipeline trước khi đưa vào hai kho. Không để mỗi kho tự chunk theo cách khác nhau. Mỗi chunk cần giữ sourceId, chunkId, phiên bản nguồn và metadata giống nhau để có thể đối chiếu.
+In production systems, documents are typically chunked through the same pipeline before entering both stores. Never let each store chunk independently in different ways. Every chunk must keep the same sourceId, chunkId, source version, and metadata so results can be reconciled.
 
-## 7. Nạp dữ liệu vào cả hai kho
+## 7. Loading Data into Both Stores
 
-Inject hai kho và nạp cùng một danh sách Document:
+Inject both stores and load the same list of Documents:
 
 ~~~java
 import java.util.List;
@@ -320,7 +320,7 @@ public class VectorStoreComparisonRunner {
             @Qualifier("simpleVectorStore") VectorStore simpleStore,
             @Qualifier("pgVectorStore") VectorStore pgStore) {
         this.simpleStore = simpleStore;
-        this.pgStore = pgStore;
+        this.pgStore = pgVectorStore;
     }
 
     public void loadSameDataset(List<Document> documents) {
@@ -330,15 +330,15 @@ public class VectorStoreComparisonRunner {
 }
 ~~~
 
-Lệnh add của VectorStore thường thực hiện tạo embedding trước khi ghi dữ liệu. Do đó, phép đo thời gian nạp ở cấp ứng dụng có thể bao gồm thời gian gọi embedding model, chuyển dữ liệu và ghi storage. Nếu mục tiêu là so sánh riêng tốc độ ghi vector, cần đo riêng các giai đoạn hoặc dùng một EmbeddingModel kiểm thử có thời gian phản hồi ổn định.
+VectorStore's add method usually generates embeddings before persisting data. Consequently, application-level ingestion timing can include embedding model calls, data transfer, and storage writes. If your goal is to compare raw vector write speed alone, measure stages separately or use a test EmbeddingModel with constant response time.
 
-Mỗi lần chạy nên dùng một trạng thái dữ liệu sạch hoặc một bộ ID phiên bản riêng. Tránh nạp lặp cùng ID trong khi không biết backend xử lý upsert hay bản ghi trùng như thế nào. Với PGvector, kiểm tra table name và schema để biết rõ dữ liệu thử nghiệm đang được ghi vào đâu. Với SimpleVectorStore, khởi tạo instance mới hoặc nạp lại dữ liệu theo cùng quy trình.
+Each run should use a clean data state or a distinct versioned ID set. Avoid loading the same IDs repeatedly when you do not know whether the backend performs upserts or creates duplicate rows. With PGvector, check the table name and schema to know exactly where test data is written. With SimpleVectorStore, create a fresh instance or reload data using the same procedure.
 
-Để bảo đảm hai kho nhận cùng dữ liệu, ghi lại số lượng tài liệu, danh sách ID và hash nội dung trước khi nạp. Sau khi nạp, xác nhận số bản ghi của PGvector và số phần tử trong SimpleVectorStore bằng cách kiểm tra qua API hoặc công cụ quan sát phù hợp.
+To ensure both stores receive identical data, record document count, ID list, and content hashes before loading. After loading, verify the row count in PGvector and item count in SimpleVectorStore via appropriate APIs or inspection tools.
 
-## 8. Chạy cùng truy vấn và filter
+## 8. Running Identical Queries and Filters
 
-Tạo một truy vấn chung với cùng topK và similarity threshold:
+Create a shared query with identical topK and similarity threshold:
 
 ~~~java
 import java.util.List;
@@ -362,7 +362,7 @@ public List<Document> search(
 }
 ~~~
 
-Chạy cùng câu hỏi trên hai kho:
+Run the same question against both stores:
 
 ~~~java
 String query = "Làm thế nào lưu trữ vector embedding trong PostgreSQL?";
@@ -371,7 +371,7 @@ List<Document> simpleResults = search(simpleStore, query, 5);
 List<Document> pgResults = search(pgStore, query, 5);
 ~~~
 
-So sánh danh sách ID theo thứ tự:
+Compare the ordered lists of IDs:
 
 ~~~java
 static List<String> ids(List<Document> documents) {
@@ -384,11 +384,11 @@ System.out.println("SimpleVectorStore: " + ids(simpleResults));
 System.out.println("PGvector: " + ids(pgResults));
 ~~~
 
-Không chỉ nhìn vào nội dung in ra. ID giúp xác định chính xác tài liệu nào được trả về, tránh nhầm lẫn khi hai tài liệu có nội dung gần giống nhau. Ghi lại thứ hạng của từng ID để tính MRR và so sánh thứ tự.
+Do not look only at printed text snippets. IDs identify exactly which document was returned, avoiding confusion when two documents have similar text. Record the rank of each ID to compute MRR and compare ordering.
 
-### Kiểm tra metadata filter
+### Testing Metadata Filters
 
-Thêm filter để chỉ tìm trong tài liệu tiếng Việt:
+Add a filter to search only Vietnamese documents:
 
 ~~~java
 import org.springframework.ai.vectorstore.filter.Filter;
@@ -411,42 +411,42 @@ List<Document> pgFiltered =
         pgStore.similaritySearch(filteredRequest);
 ~~~
 
-Đảm bảo filter được hỗ trợ bởi cả hai triển khai trong phiên bản Spring AI đang sử dụng. Kiểu dữ liệu metadata phải thống nhất; ví dụ language phải là chuỗi ở cả hai kho. Nếu một backend không hỗ trợ biểu thức hoặc toán tử đang dùng, ghi rõ giới hạn đó và chọn biểu thức chung mà cả hai hỗ trợ. Không bỏ filter ở một kho rồi so sánh với kho còn lại.
+Ensure the filter is supported by both implementations in your Spring AI version. Metadata data types must be consistent; for instance, language must be a string in both stores. If one backend does not support the expression or operator in use, document that limitation and pick a common expression supported by both. Never drop the filter on one store and compare it against the filtered other store.
 
-Với dữ liệu đa tenant, bổ sung tenantId vào metadata và filter ở mọi truy vấn. Thử một truy vấn có tenant khác để xác nhận không trả về dữ liệu ngoài phạm vi. Đây là kiểm tra tính đúng đắn và cô lập dữ liệu, không phải chỉ số hiệu năng.
+For multi-tenant data, add tenantId to metadata and filter on every query. Run a query with a different tenant to verify no out-of-scope data is returned. This is a correctness and data-isolation check, not a performance metric.
 
-## 9. Đánh giá chất lượng kết quả
+## 9. Evaluating Result Quality
 
-Để đo chất lượng, cần có tập nhãn liên quan độc lập với kết quả của hai kho. Nhãn được xác định thủ công hoặc qua quy trình đánh giá đã thống nhất trước khi chạy thử.
+To measure quality, you need a relevance label set independent of either store's output. Labels are assigned manually or through an agreed evaluation process before running tests.
 
-Ví dụ bộ truy vấn và nhãn liên quan cho tập dữ liệu ở trên:
+Example query and relevance label set for the dataset above:
 
-| Truy vấn | Tài liệu liên quan kỳ vọng |
+| Query | Expected Relevant Documents |
 |---|---|
-| Lưu vector embedding bằng PostgreSQL | doc-003, doc-009 |
-| Chia tài liệu dài thành các đoạn trước khi embedding | doc-005 |
-| Đánh giá chất lượng tìm kiếm top K | doc-007, doc-008 |
-| Lưu trữ vector đơn giản trong bộ nhớ để demo | doc-004 |
+| Storing embedding vectors with PostgreSQL | doc-003, doc-009 |
+| Splitting long documents into passages before embedding | doc-005 |
+| Evaluating top-K search quality | doc-007, doc-008 |
+| Simple in-memory vector storage for demos | doc-004 |
 
-Nhãn trên chỉ phù hợp với bộ dữ liệu minh họa. Với tập tri thức thực tế, cần xây dựng bộ câu hỏi đa dạng và nhờ người hiểu miền nghiệp vụ xác định tài liệu liên quan. Một truy vấn có thể có nhiều tài liệu liên quan và nhãn cần được giữ cố định khi so sánh.
+The labels above fit only this illustrative dataset. For a real knowledge base, build a diverse question set and have domain experts label relevant documents. A single query can have multiple relevant documents, and labels must remain fixed during comparison.
 
-### Precision@K và Recall@K
+### Precision@K and Recall@K
 
-Giả sử R là tập ID liên quan theo nhãn, A là tập ID được trả về trong K vị trí đầu:
+Suppose R is the set of labeled relevant IDs, and A is the set of IDs returned in the top K positions:
 
-Precision@K = |A giao R| / K
+Precision@K = |A ∩ R| / K
 
-Recall@K = |A giao R| / |R|
+Recall@K = |A ∩ R| / |R|
 
-Precision@K cho biết tỷ lệ kết quả đầu là tài liệu liên quan. Recall@K cho biết có bao nhiêu phần của tập tài liệu liên quan đã được tìm thấy. Khi số kết quả trả về ít hơn K, cần quy định rõ cách tính Precision; trong bài lab, giữ K cố định và ghi nhận trường hợp backend trả về ít hơn K.
+Precision@K shows what fraction of top results are relevant documents. Recall@K shows what fraction of all relevant documents were found. When fewer than K results are returned, define the Precision convention clearly; in this lab, keep K fixed and note cases where a backend returns fewer than K items.
 
 ### Mean Reciprocal Rank
 
-MRR đo vị trí tài liệu liên quan đầu tiên. Với một truy vấn, reciprocal rank bằng 1/r, trong đó r là thứ hạng đầu tiên có tài liệu liên quan. Nếu không có tài liệu liên quan, giá trị bằng 0. MRR là trung bình reciprocal rank trên toàn bộ tập truy vấn.
+MRR measures the position of the first relevant document. For a single query, reciprocal rank is 1/r, where r is the rank of the first relevant document. If no relevant document appears, the value is 0. MRR is the average reciprocal rank across the entire query set.
 
-Chỉ số này hữu ích khi ứng dụng cần một kết quả đúng xuất hiện sớm, chẳng hạn giao diện chỉ hiển thị một vài đoạn trích đầu tiên.
+This metric is useful when the application needs a correct result early—such as a UI displaying only the first few snippets.
 
-### Hàm tính Recall@K đơn giản
+### Simple Recall@K Helper Function
 
 ~~~java
 static double recallAtK(
@@ -468,15 +468,15 @@ static double recallAtK(
 }
 ~~~
 
-Có thể viết thêm hàm Precision@K và reciprocal rank theo cùng cách. Đảm bảo loại ID trùng trước khi tính và không dùng nhãn được suy ra từ chính kết quả của một kho.
+You can write Precision@K and reciprocal rank functions in the same style. Ensure duplicate IDs are removed before counting and never derive labels from either store's own output.
 
-Kết quả topK của hai kho có thể khác thứ tự nhưng cùng chứa đủ tài liệu liên quan. Khi đó Recall@K có thể bằng nhau trong khi MRR khác nhau. Vì vậy, chỉ số đánh giá nên phản ánh cách sản phẩm sử dụng kết quả.
+TopK results from the two stores may differ in order while containing the same relevant documents. In that case, Recall@K may be equal while MRR differs. Evaluation metrics should therefore reflect how the product consumes results.
 
-## 10. Đo thời gian nạp và độ trễ truy vấn
+## 10. Measuring Ingestion Time and Query Latency
 
-### Đo thời gian nạp
+### Measuring Ingestion Time
 
-Đo thời gian từ trước khi gọi add đến khi lời gọi hoàn tất:
+Measure elapsed time from before calling add until the call completes:
 
 ~~~java
 long start = System.nanoTime();
@@ -486,9 +486,9 @@ long elapsedNanos = System.nanoTime() - start;
 double elapsedMillis = elapsedNanos / 1_000_000.0;
 ~~~
 
-Ghi rõ phép đo bao gồm embedding, truyền dữ liệu và ghi storage. Nếu dùng API embedding từ xa, thời gian mạng và giới hạn tốc độ có thể chi phối kết quả. Đo thêm thời gian tạo embedding nếu cần biết phần nào gây chậm.
+State clearly that the measurement includes embedding, data transfer, and storage writes. If using a remote embedding API, network time and rate limits can dominate the result. Measure embedding time separately if you need to identify the bottleneck.
 
-### Đo độ trễ truy vấn
+### Measuring Query Latency
 
 ~~~java
 static long measureQueryNanos(
@@ -501,7 +501,7 @@ static long measureQueryNanos(
 }
 ~~~
 
-Chạy một số lượt warm-up trước khi lấy số đo. Sau đó chạy nhiều lần trên cùng truy vấn, lưu từng mẫu và tính p50, p95. Không chỉ lấy một lần chạy đầu tiên vì nó có thể bao gồm khởi tạo kết nối, nạp class, tạo connection pool hoặc cache lạnh.
+Run several warm-up iterations before collecting measurements. Then run multiple iterations on the same query, record each sample, and compute p50 and p95. Never take only the first run, as it can include connection setup, class loading, connection pool creation, or cold caches.
 
 ~~~java
 static double percentileMillis(
@@ -519,7 +519,7 @@ static double percentileMillis(
 }
 ~~~
 
-Ví dụ cách tổ chức phép đo:
+Example measurement harness:
 
 ~~~java
 int warmupRuns = 10;
@@ -538,152 +538,152 @@ double p50 = percentileMillis(samples, 0.50);
 double p95 = percentileMillis(samples, 0.95);
 ~~~
 
-Chạy cùng số lượt cho cả hai kho. Đổi thứ tự chạy giữa các vòng hoặc xen kẽ SimpleVectorStore và PGvector để tránh một kho luôn được đo trong điều kiện cache nóng còn kho kia luôn chịu điều kiện lạnh. Ghi lại cấu hình máy, CPU, RAM, dung lượng dữ liệu, trạng thái database và mức tải đồng thời.
+Run the same number of iterations for both stores. Alternate execution order across rounds or interleave SimpleVectorStore and PGvector so one store is not always measured with a warm cache while the other suffers cold conditions. Record machine specs, CPU, RAM, dataset size, database state, and concurrency level.
 
-### Các phép đo nên thu thập
+### Measurements to Collect
 
-| Nhóm | Chỉ số | Ý nghĩa |
+| Group | Metric | Meaning |
 |---|---|---|
-| Nạp dữ liệu | Tổng thời gian, tài liệu/giây, lỗi theo batch | Chi phí đưa dữ liệu vào kho |
-| Truy vấn | p50, p95, truy vấn/giây | Độ trễ điển hình và độ trễ đuôi |
-| Chất lượng | Precision@K, Recall@K, MRR | Mức phù hợp và thứ hạng kết quả |
-| Tài nguyên | Heap, CPU, RAM, dung lượng bảng và chỉ mục | Chi phí lưu trữ và xử lý |
-| Độ bền | Kết quả sau restart, khả năng khôi phục backup | Khả năng giữ dữ liệu |
-| Vận hành | Connection, lỗi, thời gian rebuild index, backup | Công sức duy trì hệ thống |
+| Ingestion | Total duration, docs/sec, batch errors | Cost of loading data into the store |
+| Querying | p50, p95, queries/sec | Typical latency and tail latency |
+| Quality | Precision@K, Recall@K, MRR | Relevance and result ranking |
+| Resources | Heap, CPU, RAM, table and index size | Storage and compute cost |
+| Durability | Post-restart results, backup restore | Ability to retain data |
+| Operations | Connections, errors, index rebuild time, backups | Effort to maintain the system |
 
-## 11. Mở rộng dữ liệu và kiểm tra chỉ mục
+## 11. Scaling Data and Checking Indexes
 
-Với 10 tài liệu, SimpleVectorStore có thể phản hồi nhanh vì dữ liệu rất nhỏ và không cần round-trip đến database. Điều đó không chứng minh nó sẽ phù hợp với hàng trăm nghìn hoặc hàng triệu vector.
+With 10 documents, SimpleVectorStore can respond faster because the dataset is tiny and avoids database round-trips. That does not prove it suits hundreds of thousands or millions of vectors.
 
-Chạy bộ thử ở các quy mô tăng dần, chẳng hạn:
+Run benchmarks at increasing scales, for example:
 
-| Quy mô | Mục tiêu |
+| Scale | Goal |
 |---:|---|
-| 100 tài liệu | Kiểm tra luồng và tính đúng đắn |
-| 1.000 tài liệu | Quan sát chi phí tăng ban đầu |
-| 10.000 tài liệu | Bắt đầu thấy ảnh hưởng của tìm kiếm và bộ nhớ |
-| 100.000 tài liệu | Đánh giá giới hạn tài nguyên và cấu hình chỉ mục |
+| 100 documents | Verify flow and correctness |
+| 1,000 documents | Observe initial cost growth |
+| 10,000 documents | Begin seeing search and memory impact |
+| 100,000 documents | Evaluate resource limits and index tuning |
 
-Sinh dữ liệu từ một tập mẫu cố định bằng cách thay biến thể nội dung có kiểm soát. Ghi lại seed, số lượng, độ dài văn bản, số chunk trung bình và số chiều vector. Nếu dữ liệu sinh ra chỉ lặp lại một nội dung với ID khác nhau, kết quả chất lượng không đại diện cho một kho tri thức thực tế.
+Generate data from a fixed seed set using controlled content variations. Record the seed, count, text length, average chunk count, and vector dimensions. If generated data merely repeats one text with different IDs, quality metrics will not represent a real knowledge base.
 
-PGvector có thể dùng chỉ mục HNSW hoặc IVFFlat tùy yêu cầu và cấu hình. Chỉ mục gần đúng thường đánh đổi một phần recall để giảm độ trễ hoặc chi phí tìm kiếm. Vì vậy, khi bật chỉ mục, đo cả chất lượng lẫn hiệu năng. Để có baseline, so sánh với chế độ tìm kiếm chính xác khi backend hỗ trợ, sau đó bật chỉ mục và quan sát thay đổi.
+PGvector can use HNSW or IVFFlat indexes depending on requirements and configuration. Approximate indexes usually trade a bit of recall for lower latency or search cost. Therefore, when enabling indexes, measure both quality and performance. To establish a baseline, compare against exact search when supported by the backend, then enable the index and observe changes.
 
-Không nên kết luận HNSW tốt hơn chỉ từ một truy vấn. Thử nhiều truy vấn, nhiều mức topK, nhiều quy mô dữ liệu và các tham số index phù hợp. Ghi lại thời gian tạo chỉ mục, kích thước chỉ mục và ảnh hưởng của cập nhật/xóa.
+Do not conclude HNSW is better from a single query. Test multiple queries, multiple topK values, multiple dataset sizes, and appropriate index parameters. Record index build time, index size, and the impact of updates/deletes.
 
-Với PGvector, dùng EXPLAIN (ANALYZE, BUFFERS) trên truy vấn tương ứng để kiểm tra kế hoạch thực thi khi cần chẩn đoán. Xác minh PostgreSQL có sử dụng chỉ mục dự kiến hay đang quét tuần tự. Planner có thể chọn sequential scan khi bảng nhỏ hoặc thống kê cho thấy cách đó rẻ hơn; điều này không nhất thiết là lỗi.
+With PGvector, use EXPLAIN (ANALYZE, BUFFERS) on the corresponding query when diagnosing execution plans. Verify whether PostgreSQL uses the expected index or performs a sequential scan. The planner may choose a sequential scan when the table is small or statistics show it is cheaper; that is not necessarily a bug.
 
-## 12. Kiểm tra độ bền sau khi khởi động lại
+## 12. Verifying Durability After Restart
 
-Độ bền là khác biệt quan trọng giữa hai lựa chọn. Thực hiện phép thử:
+Durability is a major difference between the two options. Run this test:
 
-1. Nạp cùng tập dữ liệu vào hai kho.
-2. Ghi lại một truy vấn và danh sách ID kết quả của từng kho.
-3. Dừng ứng dụng.
-4. Khởi động lại ứng dụng với cùng cấu hình.
-5. Chạy lại truy vấn và ghi nhận kết quả.
+1. Load the same dataset into both stores.
+2. Record a query and the result ID list from each store.
+3. Stop the application.
+4. Restart the application with the same configuration.
+5. Re-run the query and record the results.
 
-SimpleVectorStore mới được tạo trong bộ nhớ thường không còn dữ liệu của instance trước. Nếu ứng dụng có tự lưu hoặc nạp lại dữ liệu cho SimpleVectorStore, ghi rõ cơ chế đó trong kết quả; đây là chức năng bổ sung của ứng dụng.
+A newly created in-memory SimpleVectorStore typically no longer holds data from the previous instance. If the application saves and reloads data for SimpleVectorStore itself, note that mechanism in the results; that is extra application logic.
 
-PGvector giữ dữ liệu trong PostgreSQL qua lần khởi động lại ứng dụng. Kết quả vẫn phụ thuộc database volume, chính sách backup, migration, schema và việc không xóa dữ liệu trong lúc thử nghiệm. Kiểm tra trực tiếp bảng dữ liệu và truy vấn sau restart để xác nhận.
+PGvector retains data in PostgreSQL across application restarts. Results still depend on the database volume, backup policy, migrations, schema, and not wiping data during testing. Inspect the database table directly and run queries after restart to confirm.
 
-Một phép thử bổ sung là backup database, khôi phục vào môi trường khác và chạy lại truy vấn. Phép thử này giúp đánh giá quy trình vận hành chứ không chỉ khả năng lưu vector.
+An additional test is backing up the database, restoring it into another environment, and re-running queries. This evaluates operational procedures rather than vector storage alone.
 
-## 13. Bảng ghi kết quả thực nghiệm
+## 13. Experimental Results Table
 
-Điền số đo sau khi chạy trong cùng môi trường. Ghi rõ model embedding và phiên bản Spring AI để người khác có thể lặp lại.
+Fill in measurements after running in the same environment. Record the embedding model and Spring AI version so others can reproduce your findings.
 
-| Hạng mục | SimpleVectorStore | PGvector |
+| Item | SimpleVectorStore | PGvector |
 |---|---:|---:|
-| Số tài liệu đã nạp |  |  |
-| Số chiều embedding |  |  |
-| Thời gian nạp toàn bộ (ms) |  |  |
-| Tài liệu nạp mỗi giây |  |  |
+| Documents loaded |  |  |
+| Embedding dimensions |  |  |
+| Total load time (ms) |  |  |
+| Docs loaded per second |  |  |
 | Precision@5 |  |  |
 | Recall@5 |  |  |
 | MRR |  |  |
-| Độ trễ truy vấn p50 (ms) |  |  |
-| Độ trễ truy vấn p95 (ms) |  |  |
-| Bộ nhớ/heap hoặc dung lượng lưu trữ |  |  |
-| Kết quả sau restart |  |  |
-| Filter metadata |  |  |
+| Query latency p50 (ms) |  |  |
+| Query latency p95 (ms) |  |  |
+| Heap/memory or storage size |  |  |
+| Post-restart results |  |  |
+| Metadata filtering |  |  |
 
-Phần mô tả môi trường cần ghi thêm:
+The environment description should also record:
 
-- Phiên bản Java, Spring Boot, Spring AI và PostgreSQL/PGvector.
-- Embedding model và kích thước vector.
-- Metric, loại chỉ mục, topK, threshold và biểu thức filter.
-- Số truy vấn, số vòng warm-up, số vòng đo và mức tải đồng thời.
-- CPU, RAM, ổ đĩa, trạng thái cache và cấu hình connection pool.
+- Java, Spring Boot, Spring AI, and PostgreSQL/PGvector versions.
+- Embedding model and vector dimensionality.
+- Distance metric, index type, topK, threshold, and filter expression.
+- Number of queries, warm-up runs, measured runs, and concurrent load.
+- CPU, RAM, disk, cache state, and connection pool settings.
 
-Không so sánh số đo từ hai máy hoặc hai thời điểm tải khác nhau mà không nêu rõ điều kiện. Nếu chạy trên máy cá nhân, ghi đó là kết quả lab và không dùng như cam kết hiệu năng production.
+Never compare measurements from two different machines or load conditions without stating the differences. If run on a personal laptop, label them as lab results and do not treat them as production performance guarantees.
 
-## 14. Đọc kết quả và chọn giải pháp
+## 14. Interpreting Results and Choosing a Solution
 
-Một số tình huống thường gặp:
+Common scenarios:
 
-**SimpleVectorStore nhanh hơn ở tập dữ liệu nhỏ.** Đây là kết quả có thể xảy ra vì không có kết nối database và overhead mạng. Hãy kiểm tra thêm RAM, thời gian khởi động, dữ liệu sau restart và khi tăng số vector. Với prototype hoặc test nhỏ, sự đơn giản này có thể là lợi thế.
+**SimpleVectorStore is faster on small datasets.** This is expected because there is no database connection or network overhead. Also check RAM usage, startup time, post-restart data, and behavior as vector count grows. For prototypes or small tests, this simplicity can be an advantage.
 
-**PGvector chậm hơn trong lần chạy đầu.** Có thể do tạo connection, khởi tạo schema, extension, nạp dữ liệu hoặc xây chỉ mục. Đo riêng thời gian khởi tạo, thời gian nạp và thời gian truy vấn sau warm-up để tránh gộp các giai đoạn.
+**PGvector is slower on the first run.** This can be due to connection establishment, schema initialization, extensions, data loading, or index building. Measure initialization, loading, and post-warm-up query latency separately to avoid conflating stages.
 
-**PGvector nhanh hơn khi dữ liệu tăng.** Điều này có thể xuất hiện khi chỉ mục vector và cấu hình database phù hợp. Xác minh kế hoạch truy vấn, độ trễ p95, recall và chi phí tài nguyên; một chỉ mục gần đúng có thể giảm độ trễ nhưng làm thay đổi kết quả.
+**PGvector becomes faster as data grows.** This can happen once vector indexes and database tuning are properly configured. Verify query plans, p95 latency, recall, and resource cost; an approximate index can lower latency while altering results.
 
-**Hai kho trả về thứ hạng khác nhau.** Kiểm tra model, vector dimensions, metric, threshold, filter, dữ liệu đầu vào và cấu hình index. Nếu tất cả giống nhau, dùng tập truy vấn có nhãn để xác định khác biệt có ảnh hưởng đến sản phẩm hay không.
+**The two stores return different rankings.** Check the model, vector dimensions, metric, threshold, filters, input data, and index configuration. If everything matches, use a labeled query set to determine whether the difference affects product quality.
 
-**Recall thấp ở cả hai kho.** Vấn đề có thể nằm ở dữ liệu, cách chunk, câu hỏi, model embedding hoặc metadata filter. Thử xem nội dung chunk có đủ ngữ cảnh không, query có diễn đạt cùng khái niệm với tài liệu không và threshold có loại bỏ kết quả phù hợp không.
+**Recall is low in both stores.** The problem may lie in the data, chunking, questions, embedding model, or metadata filters. Inspect whether chunks hold enough context, whether queries use the same concepts as documents, and whether thresholds filter out relevant hits.
 
-**PGvector trả về ít kết quả sau khi bật filter.** Xác minh metadata có mặt trên mọi chunk, kiểu dữ liệu giống nhau và biểu thức filter được hỗ trợ. Thử truy vấn không filter để tách lỗi dữ liệu khỏi lỗi filter.
+**PGvector returns fewer results after enabling filters.** Verify metadata is present on every chunk, data types match, and the filter expression is supported. Try running without filters to separate data issues from filter issues.
 
-**Kết quả sau restart khác trước restart.** Kiểm tra việc nạp lại dữ liệu, thay đổi model, thay đổi phiên bản tài liệu, index generation và quá trình cập nhật database. Với SimpleVectorStore, xác nhận ứng dụng có thực hiện load dữ liệu sau khi khởi động hay không.
+**Post-restart results differ from pre-restart results.** Check data reloading, model changes, document version updates, index generations, and database updates. For SimpleVectorStore, verify whether the application actually reloads data at startup.
 
-### Tiêu chí lựa chọn
+### Selection Criteria
 
-Chọn SimpleVectorStore khi bạn cần một môi trường đơn giản để học API, kiểm thử luồng xử lý, tạo prototype hoặc làm việc với tập dữ liệu nhỏ không yêu cầu lưu bền vững. Nó giảm số thành phần phải vận hành và giúp tập trung vào pipeline embedding, chunking và retrieval.
+Choose SimpleVectorStore when you need a simple environment to learn the API, test processing flows, build prototypes, or work with small datasets that do not require durable storage. It minimizes operational components and lets you focus on the embedding, chunking, and retrieval pipeline.
 
-Chọn PGvector khi ứng dụng cần dữ liệu tồn tại qua lần triển khai, cần tích hợp với PostgreSQL hiện có, cần quản trị backup, quyền truy cập, metadata và chỉ mục. Cần tính cả chi phí vận hành database, kết nối, schema, migration, dung lượng và giám sát.
+Choose PGvector when the application needs data to survive deployments, integrate with existing PostgreSQL infrastructure, and support backups, access controls, metadata, and indexing. Factor in the operational costs of database management, connections, schemas, migrations, storage, and monitoring.
 
-Trong một số hệ thống, hai kho phục vụ hai môi trường khác nhau: SimpleVectorStore cho unit test hoặc demo, PGvector cho staging và production. Cùng một abstraction VectorStore giúp giữ cách gọi tương đối thống nhất, nhưng không loại bỏ khác biệt về hiệu năng, filter, persistence và đặc tính backend. Luôn kiểm tra hành vi của implementation thực tế.
+In some systems, the two stores serve different environments: SimpleVectorStore for unit tests or demos, PGvector for staging and production. Sharing the VectorStore abstraction keeps calling code relatively consistent, but does not eliminate differences in performance, filtering, persistence, and backend characteristics. Always verify actual implementation behavior.
 
-## 15. Các lỗi thường gặp và cách xử lý
+## 15. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Không tạo được kết nối PostgreSQL | URL, credential, port hoặc container chưa sẵn sàng | Kiểm tra healthcheck, JDBC URL và log kết nối |
-| Không tìm thấy kiểu vector | Extension chưa được cài hoặc tạo trong database hiện tại | Chạy truy vấn kiểm tra pg_extension và CREATE EXTENSION |
-| Lỗi dimension mismatch | Kích thước cột vector khác output của model | Kiểm tra dimensions trong model và schema PGvector |
-| Lỗi khi tạo chỉ mục | Phiên bản PGvector, quyền hoặc cấu hình index không phù hợp | Kiểm tra extension version, quyền và tham số index |
-| Không có kết quả | Threshold cao, filter sai hoặc dữ liệu chưa nạp | Thử threshold thấp, bỏ filter có kiểm soát và kiểm tra số bản ghi |
-| Hai kho có kết quả khác nhiều | Khác model, metric, dữ liệu hoặc index gần đúng | Đối chiếu cấu hình và danh sách ID đầu vào |
-| SimpleVectorStore mất dữ liệu | Instance bộ nhớ được tạo lại sau restart | Nạp lại dataset hoặc dùng kho bền vững cho môi trường cần lưu |
-| Độ trễ dao động mạnh | Embedding API, cold start, tải máy hoặc connection pool | Đo p50/p95, warm-up và tách thời gian embedding |
+| Cannot connect to PostgreSQL | URL, credentials, port, or container not ready | Check healthcheck, JDBC URL, and connection logs |
+| Vector type not found | Extension not installed or created in the target database | Query pg_extension and run CREATE EXTENSION |
+| Dimension mismatch error | Vector column size differs from model output | Check dimensions in model and PGvector schema |
+| Error creating index | PGvector version, privileges, or invalid index config | Check extension version, privileges, and index parameters |
+| No results returned | High threshold, wrong filter, or data not loaded | Try a lower threshold, disable filter temporarily, and check row count |
+| Large divergence between stores | Different model, metric, data, or approximate index | Reconcile configurations and input ID lists |
+| SimpleVectorStore loses data | In-memory instance recreated after restart | Reload dataset or use a durable store where persistence is required |
+| Highly variable latency | Embedding API, cold start, host load, or connection pool | Measure p50/p95, warm up, and isolate embedding duration |
 
-Không khắc phục bằng cách chỉ tăng timeout hoặc giảm threshold mà không xác định nguyên nhân. Mỗi thay đổi cấu hình cần được ghi lại để kết quả trước và sau có thể so sánh.
+Do not work around issues by blindly raising timeouts or lowering thresholds without identifying the root cause. Every configuration change should be logged so before-and-after results remain comparable.
 
-## 16. Bài tập mở rộng
+## 16. Extension Exercises
 
-1. Tăng tập dữ liệu từ 100 lên 10.000 tài liệu và vẽ biểu đồ p50/p95 theo quy mô.
-2. So sánh PGvector với tìm kiếm chính xác và HNSW; ghi nhận recall cùng độ trễ.
-3. Thử topK bằng 3, 5, 10 và xem Precision@K, Recall@K thay đổi thế nào.
-4. Thêm metadata tenantId, category, language; kiểm tra filter trên cả hai kho.
-5. Thay đổi chunk size và overlap, sau đó đo lại chất lượng truy xuất.
-6. Chạy benchmark với một EmbeddingModel kiểm thử xác định để tách biến động của dịch vụ embedding bên ngoài.
-7. Thử cập nhật và xóa một sourceVersion, sau đó xác minh không còn chunk cũ trong kết quả tìm kiếm.
-8. Khởi động lại ứng dụng và database, rồi đánh giá quy trình phục hồi dữ liệu.
+1. Scale the dataset from 100 to 10,000 documents and chart p50/p95 against scale.
+2. Compare PGvector exact search versus HNSW; record recall alongside latency.
+3. Test topK values of 3, 5, and 10 and observe how Precision@K and Recall@K change.
+4. Add tenantId, category, and language metadata; verify filtering across both stores.
+5. Vary chunk size and overlap, then re-measure retrieval quality.
+6. Benchmark with a deterministic test EmbeddingModel to isolate external embedding service variance.
+7. Update and delete a sourceVersion, then verify old chunks no longer appear in search results.
+8. Restart both the application and database, then evaluate the data recovery procedure.
 
-## 17. Checklist hoàn thành lab
+## 17. Lab Completion Checklist
 
-- [ ] Đã khởi động PostgreSQL có PGvector và xác nhận extension hoạt động.
-- [ ] Hai VectorStore dùng cùng EmbeddingModel và cùng kích thước vector.
-- [ ] Đã nạp cùng tài liệu, ID, metadata và phiên bản nguồn vào cả hai kho.
-- [ ] Đã chạy cùng truy vấn với cùng topK, threshold, metric và filter.
-- [ ] Đã ghi lại ID kết quả theo thứ hạng.
-- [ ] Đã tính Precision@K, Recall@K và MRR từ bộ nhãn liên quan độc lập.
-- [ ] Đã đo thời gian nạp, p50, p95 và tài nguyên trong điều kiện có mô tả.
-- [ ] Đã thử nhiều quy mô dữ liệu và ghi nhận cấu hình chỉ mục PGvector.
-- [ ] Đã kiểm tra kết quả sau restart và khả năng phục hồi.
-- [ ] Đã nêu rõ giới hạn của phép thử và lý do chọn kho cho từng môi trường.
+- [ ] Started PostgreSQL with PGvector and verified the extension works.
+- [ ] Both VectorStores share the same EmbeddingModel and vector dimensions.
+- [ ] Loaded identical documents, IDs, metadata, and source versions into both stores.
+- [ ] Ran identical queries with the same topK, threshold, metric, and filters.
+- [ ] Recorded result IDs in rank order.
+- [ ] Computed Precision@K, Recall@K, and MRR from an independent relevance label set.
+- [ ] Measured load time, p50, p95, and resource usage under documented conditions.
+- [ ] Tested multiple data scales and recorded PGvector index settings.
+- [ ] Verified post-restart results and recovery capability.
+- [ ] Documented test limitations and rationale for choosing a store per environment.
 
-## 18. Kết luận thực hành
+## 18. Practice Conclusion
 
-Việc so sánh SimpleVectorStore và PGvector cần bắt đầu từ một bộ dữ liệu, model embedding, metric và truy vấn giống nhau. Đánh giá cả chất lượng kết quả lẫn hiệu năng và độ bền sẽ cho bức tranh đầy đủ hơn một con số latency đơn lẻ.
+Comparing SimpleVectorStore and PGvector should start from an identical dataset, embedding model, metric, and query set. Evaluating result quality alongside performance and durability provides a much fuller picture than a single latency number.
 
-SimpleVectorStore giúp thử nghiệm nhanh với ít hạ tầng. PGvector phù hợp khi cần lưu vector bền vững trong PostgreSQL và quản lý dữ liệu như một phần của hệ thống vận hành. Kết quả thực nghiệm trên dữ liệu và tải gần với ứng dụng thật sẽ giúp chọn đúng giải pháp cho từng giai đoạn của hệ thống Spring AI.
+SimpleVectorStore enables rapid experimentation with minimal infrastructure. PGvector fits scenarios requiring durable vector storage in PostgreSQL and managing data as part of an operational system. Experimental results on realistic data and load will guide the right choice for each stage of your Spring AI system.

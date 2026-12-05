@@ -1,38 +1,38 @@
-# Liên kết cảnh báo tới trace, dữ liệu đánh giá và hướng dẫn xử lý
+# Linking Alerts to Traces, Evaluation Data, and Remediation Guides
 
-## 1. Một cảnh báo cần dẫn người trực tới bằng chứng
+## 1. An Alert Must Lead On-Call Responders to Evidence
 
-Một alert báo tỷ lệ factuality của RAG giảm dưới ngưỡng. Người trực cần trả lời ngay ba câu hỏi:
+An alert reports that RAG factuality dropped below threshold. The on-call responder immediately needs answers to three questions:
 
-1. Phạm vi nào đang bị ảnh hưởng: route, prompt version, model hay release?
-2. Những request hoặc evaluation cases nào tạo ra tín hiệu đó?
-3. Cần làm gì để xác nhận nguyên nhân và khôi phục dịch vụ?
+1. Which scope is affected: route, prompt version, model, or release?
+2. Which requests or evaluation cases generated that signal?
+3. What steps confirm the root cause and restore service?
 
-Nếu notification chỉ chứa tên alert và giá trị metric, người trực phải tự tìm dashboard, truy vấn log, mở tracing backend, tìm evaluation run và dò runbook. Quá trình này chậm, dễ nhầm cohort và làm tăng thời gian xử lý incident.
+If a notification contains only an alert name and a metric value, the responder has to hunt down the dashboard, query logs, open the tracing backend, locate the evaluation run, and search for the runbook. That process is slow, prone to picking the wrong cohort, and increases incident resolution time.
 
-Một alert hữu ích nên chứa đường dẫn tới đúng ngữ cảnh:
+A useful alert should include direct links to the right context:
 
-- Dashboard hiển thị SLI, numerator/denominator, time window và cohort đang báo động.
-- Trace hoặc exemplar đại diện để điều tra execution cụ thể.
-- Evaluation run/case search để xem PASS/FAIL, evidence và judge output.
-- Runbook mô tả các bước xác minh, hành động và tiêu chí phục hồi.
-- Release/deployment metadata để xác định thay đổi gần nhất.
+- A dashboard showing the SLI, numerator/denominator, time window, and alerting cohort.
+- Representative traces or exemplars to investigate concrete executions.
+- An evaluation run/case search to inspect `PASS`/`FAIL`, evidence, and judge output.
+- A runbook describing verification steps, actions, and recovery criteria.
+- Release/deployment metadata to identify recent changes.
 
-Bài thuộc chương **Dashboard và cảnh báo** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module học đánh giá ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện suy giảm qua các phiên bản prompt, model và pipeline.
+This lesson belongs to the **Dashboards and Alerting** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module covers evaluating Spring AI applications with datasets, relevance and fact-checking criteria, and testing RAG/tool calling; while measuring metrics, traces, cost, and latency to detect regressions across prompt, model, and pipeline versions.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế alert labels và annotations để mang đủ ngữ cảnh vận hành.
-2. Liên kết alert tới Grafana dashboard và runbook ổn định.
-3. Dùng Prometheus exemplars để đi từ metric tới Tempo trace.
-4. Kết nối trace với log và metric để điều tra xuyên suốt.
-5. Mở đúng evaluation run hoặc danh sách cases liên quan tới cohort.
-6. Viết runbook có bước xác minh, xử lý, rollback và recovery.
-7. Kiểm tra link, quyền truy cập, redaction và khả năng bảo trì.
+1. Design alert labels and annotations to carry adequate operational context.
+2. Link alerts cleanly to Grafana dashboards and stable runbooks.
+3. Use Prometheus exemplars to jump from metrics to Tempo traces.
+4. Connect traces with logs and metrics for end-to-end investigation.
+5. Open the right evaluation run or case list matching the alerting cohort.
+6. Write runbooks covering verification, mitigation, rollback, and recovery.
+7. Validate links, access permissions, redaction, and maintainability.
 
-## 2. Luồng điều tra từ alert tới nguyên nhân
+## 2. Investigation Flow from Alert to Root Cause
 
-Một luồng điều tra có thể được tổ chức như sau:
+An investigation workflow can be structured as follows:
 
 ~~~text
 Prometheus rule detects SLI regression
@@ -52,24 +52,24 @@ Prometheus rule detects SLI regression
           -> Confirm recovery
 ~~~
 
-Mỗi liên kết giải quyết một câu hỏi khác nhau:
+Each link answers a different question:
 
-| Link | Câu hỏi được trả lời |
+| Link | Question Answered |
 |---|---|
-| Dashboard | Metric nào vượt ngưỡng và cohort nào bị ảnh hưởng? |
-| Trace | Một execution cụ thể đã đi qua những span nào? |
-| Logs | Exception, provider response và application event nào xảy ra? |
-| Evaluation | Những cases nào fail, judge đã dùng rubric nào và evidence ra sao? |
-| Runbook | Người trực cần xác minh và hành động theo thứ tự nào? |
-| Release details | Prompt, model, index hoặc application version nào vừa thay đổi? |
+| Dashboard | Which metric breached threshold and which cohort is affected? |
+| Trace | Which spans did a specific execution traverse? |
+| Logs | Which exceptions, provider responses, and application events occurred? |
+| Evaluation | Which cases failed, which rubric did the judge use, and what was the evidence? |
+| Runbook | In what order should the responder verify and act? |
+| Release details | Which prompt, model, index, or application version recently changed? |
 
-Đừng cố nhét mọi dữ liệu vào notification. Notification nên là điểm điều hướng ngắn gọn; dashboard, trace backend, evaluation store và runbook giữ phần chi tiết.
+Do not cram every piece of data into the notification itself. The notification should be a concise navigation hub; dashboards, the trace backend, the evaluation store, and runbooks hold the details.
 
-## 3. Alert có labels và annotations
+## 3. Alerts with Labels and Annotations
 
-Trong Prometheus alerting rule, labels xác định danh tính và phân loại alert instance; annotations chứa thông tin mô tả như summary, description và runbook link.
+In Prometheus alerting rules, `labels` define the identity and classification of an alert instance; `annotations` hold descriptive context such as summary, description, and runbook links.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 groups:
@@ -116,78 +116,78 @@ groups:
           evaluation_url: "https://eval.example/search?source=online_sampled&route={{ $labels.route }}&criterion=factuality&prompt_version={{ $labels.prompt_version }}&model_family={{ $labels.model_family }}&window=24h"
 ~~~
 
-Các domain example phải được thay bằng URL thực tế của tổ chức. Rule minh họa giả định metric có labels route, prompt_version và model_family với tập giá trị hữu hạn.
+Example domains must be replaced with your organization's actual URLs. The illustrative rule assumes the metric carries `route`, `prompt_version`, and `model_family` labels with bounded value sets.
 
-Labels cần ổn định vì chúng tham gia nhận diện, deduplication, grouping và routing của alert. Annotations phù hợp cho URL và nội dung dài hơn.
+Labels must stay stable because they govern alert identity, deduplication, grouping, and routing. Annotations are suited for URLs and longer descriptions.
 
-Tài liệu: [Prometheus — Alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/).
+Documentation: [Prometheus — Alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/).
 
-## 4. Chọn alert labels đủ để phân loại
+## 4. Choosing Alert Labels Adequate for Routing and Grouping
 
-Một alert có thể dùng các labels có danh mục hữu hạn:
+An alert can use bounded-catalog labels:
 
-| Label | Ví dụ | Công dụng |
+| Label | Example | Purpose |
 |---|---|---|
-| alertname | AiRagFactualityPassRateLow | Tên rule |
-| severity | page, ticket, warning | Mức độ |
-| team | ai-quality, platform | Đội sở hữu |
-| service | rag-assistant | Dịch vụ |
-| route | rag, chat, agent | Cohort |
-| criterion | factuality, relevance | Tiêu chí |
-| prompt_version | prompt-v13 | Phiên bản prompt |
-| model_family | model-large | Nhóm model |
-| environment | production, staging | Môi trường |
+| `alertname` | `AiRagFactualityPassRateLow` | Rule name |
+| `severity` | `page`, `ticket`, `warning` | Severity level |
+| `team` | `ai-quality`, `platform` | Owning team |
+| `service` | `rag-assistant` | Service name |
+| `route` | `rag`, `chat`, `agent` | Cohort |
+| `criterion` | `factuality`, `relevance` | Criterion |
+| `prompt_version` | `prompt-v13` | Prompt version |
+| `model_family` | `model-large` | Model group |
+| `environment` | `production`, `staging` | Environment |
 
-Không thêm trace_id, request_id, user_id, conversation_id, case_id hoặc raw query vào labels. Các giá trị này thay đổi theo từng event, làm alert instances phân mảnh và tăng cardinality.
+Do not add `trace_id`, `request_id`, `user_id`, `conversation_id`, `case_id`, or raw queries to labels. Those values change per event, fragmenting alert instances and inflating cardinality.
 
-Nếu một alert aggregate đại diện hàng nghìn cases, không có một case_id duy nhất phù hợp để gắn vào alert. Hãy liên kết tới evaluation search có filter theo cohort và time range; từ đó người trực chọn case cụ thể.
+When an aggregate alert spans thousands of cases, no single `case_id` represents the alert. Link to an evaluation search pre-filtered by cohort and time range; from there, the responder can pick specific cases.
 
-## 5. Dùng annotations cho các link điều hướng
+## 5. Using Annotations for Navigation Links
 
-Một annotation contract có thể gồm:
+An annotation contract can include:
 
-| Annotation | Mục đích |
+| Annotation | Purpose |
 |---|---|
-| summary | Tiêu đề ngắn trong notification |
-| description | Giá trị hiện tại, ngưỡng và cohort |
-| dashboard_url | Dashboard đã chọn filter phù hợp |
-| runbook_url | Hướng dẫn xử lý |
-| evaluation_url | Search page hoặc run report |
-| release_url | Deployment/change details nếu có |
-| owner_url | Kênh hoặc trang liên hệ của owner |
+| `summary` | Short headline in notifications |
+| `description` | Current value, threshold, and cohort |
+| `dashboard_url` | Dashboard pre-filtered appropriately |
+| `runbook_url` | Remediation guide |
+| `evaluation_url` | Search page or run report |
+| `release_url` | Deployment/change details if available |
+| `owner_url` | Owner channel or contact page |
 
-Prometheus không bắt buộc các tên annotation này; chúng là convention do tổ chức định nghĩa. Notification template phải đọc đúng keys đã thống nhất.
+Prometheus does not enforce these annotation names; they are organizational conventions. Notification templates must read the exact agreed keys.
 
-URL cần trỏ tới trang ổn định, không trỏ tới tab browser tạm hoặc URL chứa token đăng nhập. Dùng hostname nội bộ, DNS và reverse proxy đã được tổ chức hỗ trợ.
+URLs should point to stable pages, not ephemeral browser tabs or URLs embedding login tokens. Use internal hostnames, DNS, and reverse proxies supported by your organization.
 
-## 6. Link tới Grafana dashboard theo cohort
+## 6. Linking to Cohort-Filtered Grafana Dashboards
 
-Một dashboard alert nên mở đúng dashboard và truyền các filter đã có trong alert labels.
+A dashboard alert should open the right dashboard and pass the filters already present in alert labels.
 
-Ví dụ annotation:
+Example annotation:
 
 ~~~yaml
 dashboard_url: "https://grafana.example/d/ai-quality/quality?var-environment=production&var-route={{ $labels.route }}&var-criterion=factuality&var-prompt={{ $labels.prompt_version }}&var-model={{ $labels.model_family }}&from=now-24h&to=now"
 ~~~
 
-Dashboard có thể có các variables:
+The dashboard can expose variables:
 
-- environment
-- service
-- route
-- prompt version
-- model family
-- criterion
+- `environment`
+- `service`
+- `route`
+- `prompt version`
+- `model family`
+- `criterion`
 
-Khi mở từ alert, dashboard tự chọn cohort tương ứng. Người trực vẫn cần nhìn thấy tổng traffic, bad count, numerator/denominator, time window và comparison baseline.
+When opened from an alert, the dashboard automatically selects the matching cohort. Responders should still see total traffic, bad counts, numerator/denominator, time window, and comparison baseline.
 
-Nếu alert không có prompt_version, đừng tạo URL với giá trị rỗng khiến dashboard lọc sai. Có thể dùng dashboard overview không filter theo prompt hoặc tạo alert rule riêng cho cohort đó.
+If an alert lacks `prompt_version`, do not emit a URL with an empty parameter that breaks dashboard filtering. Either link to an overview dashboard without prompt filtering or create a dedicated alert rule for that cohort.
 
-## 7. Dùng Grafana data links cho bảng request và evaluation
+## 7. Using Grafana Data Links for Request and Evaluation Tables
 
-Dashboard thường có table panel lấy dữ liệu từ log store hoặc evaluation database. Data link có thể mở record chi tiết dựa trên field của hàng đang chọn.
+Dashboards often include table panels querying a log store or evaluation database. Data links can open detailed records using fields from the selected row.
 
-Ví dụ bảng evaluation cases:
+Example evaluation cases table:
 
 | case reference | criterion | outcome | prompt | model | trace reference |
 |---|---|---|---|---|---|
@@ -195,24 +195,24 @@ Ví dụ bảng evaluation cases:
 | eval-case-1043 | factuality | PASS | prompt-v13 | model-large | trace reference |
 | eval-case-1050 | factuality | ERROR | prompt-v13 | model-large | trace reference |
 
-Cấu hình link theo field của row:
+Configure links per row field:
 
-- Evaluation detail: dùng case reference làm path parameter.
-- Trace detail: dùng trace reference làm path parameter.
-- Run detail: dùng evaluation run reference.
-- Logs: dùng trace reference và time range.
+- Evaluation detail: pass case reference as a path parameter.
+- Trace detail: pass trace reference as a path parameter.
+- Run detail: pass evaluation run reference.
+- Logs: pass trace reference and time range.
 
-Các field này lấy từ event store hoặc query backend. Không cần đưa case ID hoặc trace ID thành metric label để tạo data link.
+These fields come from the event store or query backend. You do not need to promote `case_id` or `trace_id` into metric labels to build data links.
 
-Trong Grafana, data links hỗ trợ chuyển giá trị từ field hoặc row sang URL đích. Cách cấu hình cụ thể phụ thuộc panel, datasource và phiên bản Grafana. Kiểm tra link trên một row thật trước khi đưa vào production.
+In Grafana, data links forward field or row values to target URLs. Exact configuration depends on the panel, datasource, and Grafana version. Test links on a real row before shipping to production.
 
-Tài liệu: [Grafana — Data links](https://grafana.com/docs/grafana/latest/panels-visualizations/configure-data-links/).
+Documentation: [Grafana — Data links](https://grafana.com/docs/grafana/latest/panels-visualizations/configure-data-links/).
 
-## 8. Liên kết metric tới trace bằng Prometheus exemplars
+## 8. Linking Metrics to Traces with Prometheus Exemplars
 
-Một metric aggregate cho biết có latency spike, nhưng không chỉ ra request nào tạo ra observation đó. Exemplar gắn một measurement đại diện với trace context, thường là trace ID.
+An aggregate metric shows a latency spike, yet does not reveal which request produced the observation. An exemplar attaches a representative trace reference—typically `trace_id`—to a measurement.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 app_ai_request_duration_seconds_bucket
@@ -221,58 +221,58 @@ app_ai_request_duration_seconds_bucket
     trace_id: 4bf92f3577b34da6a3ce929d0e0e4736
 ~~~
 
-Trong Grafana với Prometheus datasource đã bật exemplar và Tempo datasource đã cấu hình, người trực có thể:
+In Grafana with an exemplar-enabled Prometheus datasource and a configured Tempo datasource, responders can:
 
-1. Mở panel latency hoặc error metric.
-2. Chọn exemplar marker trên biểu đồ.
-3. Xem trace ID và chọn Query with Tempo.
-4. Đọc trace, span duration, status và attributes.
-5. Mở logs liên quan nếu trace/log correlation đã được cấu hình.
+1. Open a latency or error metric panel.
+2. Click an exemplar marker on the chart.
+3. Inspect the trace ID and click `Query with Tempo`.
+4. Read the trace, span durations, statuses, and attributes.
+5. Open correlated logs if trace/log correlation is configured.
 
-Exemplar không phải một metric label thông thường. Nó cung cấp đường dẫn từ aggregate measurement tới một observation cụ thể mà không tạo time series riêng cho từng trace.
+An exemplar is not an ordinary metric label. It provides a bridge from an aggregate measurement to a concrete observation without creating a separate time series per trace.
 
-Tài liệu: [Grafana — Introduction to exemplars](https://grafana.com/docs/grafana/latest/fundamentals/exemplars/).
+Documentation: [Grafana — Introduction to exemplars](https://grafana.com/docs/grafana/latest/fundamentals/exemplars/).
 
-## 9. Cấu hình trace datasource trong Grafana
+## 9. Configuring the Trace Datasource in Grafana
 
-Để link exemplar hoạt động, cần có các thành phần:
+For exemplar links to work, you need these components:
 
-- Application phát trace context và spans.
-- OpenTelemetry Collector hoặc pipeline tương đương chuyển trace tới backend.
-- Tempo hoặc tracing backend lưu trace.
-- Prometheus nhận metrics và exemplars.
-- Grafana kết nối cả Prometheus và Tempo.
-- Prometheus datasource được cấu hình exemplar trace ID key và Tempo datasource đích.
+- Application emitting trace context and spans.
+- OpenTelemetry Collector or equivalent pipeline forwarding traces to the backend.
+- Tempo or a tracing backend storing traces.
+- Prometheus ingesting metrics and exemplars.
+- Grafana connected to both Prometheus and Tempo.
+- Prometheus datasource configured with the exemplar trace ID key and target Tempo datasource.
 
-Với Prometheus self-managed, exemplar storage có thể cần bật bằng feature flag --enable-feature=exemplar-storage. Ứng dụng/metrics pipeline phải xuất OpenMetrics có exemplar; Prometheus text exposition thông thường không mang exemplar. Trong Grafana, dùng Prometheus datasource, panel Time series và bật hiển thị Exemplars. Tên key trace ID và Tempo datasource phải khớp cấu hình.
+For self-managed Prometheus, exemplar storage may require enabling the `--enable-feature=exemplar-storage` flag. The application/metrics pipeline must export OpenMetrics with exemplars; plain Prometheus text exposition does not carry exemplars. In Grafana, use the Prometheus datasource, a Time series panel, and enable `Exemplars` display. The trace ID key name and Tempo datasource must match configuration.
 
-Trace ID trong exemplar phải khớp với trace ID được lưu trong backend. Nếu metrics dùng trace_id nhưng datasource đang tìm traceID hoặc tên key khác, link có thể không xuất hiện.
+The trace ID inside the exemplar must match the trace ID stored in the backend. If metrics emit `trace_id` while the datasource looks for `traceID` or another key, links may fail to appear.
 
-Tài liệu: [Grafana — Tempo data source](https://grafana.com/docs/grafana/latest/datasources/tempo/).
+Documentation: [Grafana — Tempo data source](https://grafana.com/docs/grafana/latest/datasources/tempo/).
 
-## 10. Kiểm tra trace có thực sự được lưu
+## 10. Verifying Whether Traces Are Actually Retained
 
-Một exemplar có thể trỏ tới trace đã bị loại bởi sampling hoặc retention. Khi đó link vẫn xuất hiện nhưng trace backend trả về not found.
+An exemplar can point to a trace that was dropped by sampling or retention. In that case, the link appears, yet the trace backend returns not found.
 
-Các bước kiểm tra:
+Verification steps:
 
-1. Xác nhận trace ID được ghi đúng trong exemplar.
-2. Tìm trace ID trực tiếp trong Tempo.
-3. Kiểm tra trace exporter và Collector export errors.
-4. Xem head/tail sampling policy.
-5. Kiểm tra trace retention và thời điểm trace hết hạn.
-6. Đối chiếu timestamp, tenant và datasource.
-7. Xác nhận trace backend chưa bị đổi hoặc xóa.
+1. Confirm the trace ID is recorded properly in the exemplar.
+2. Search for the trace ID directly in Tempo.
+3. Check trace exporter and Collector export errors.
+4. Review head/tail sampling policies.
+5. Check trace retention and expiration timing.
+6. Cross-check timestamps, tenant, and datasource.
+7. Confirm the trace backend was not switched or purged.
 
-Nếu dùng tail sampling, pipeline metrics/exemplars có thể xử lý trước khi tail sampler quyết định giữ trace. Do đó exemplar không đảm bảo trace tương ứng chắc chắn còn trong storage. Thiết kế sampling policy để giữ đủ error/slow traces và hiểu rõ thứ tự các pipeline stages.
+With tail sampling, the metrics/exemplar pipeline may process observations before the tail sampler decides whether to keep a trace. Consequently, an exemplar does not guarantee the corresponding trace remains in storage. Design sampling policies to retain enough error/slow traces and understand pipeline stage ordering.
 
-Tài liệu: [Grafana Cloud — Configure and use exemplars](https://grafana.com/docs/grafana-cloud/send-data/traces/configure/exemplars/).
+Documentation: [Grafana Cloud — Configure and use exemplars](https://grafana.com/docs/grafana-cloud/send-data/traces/configure/exemplars/).
 
-## 11. Liên kết từ log tới trace
+## 11. Linking from Logs to Traces
 
-Khi application log có trace ID, Grafana Loki có thể cung cấp link từ log line tới trace.
+When application logs include a trace ID, Grafana Loki can generate links from log lines directly to traces.
 
-Ví dụ log có cấu trúc:
+Example structured log:
 
 ~~~json
 {
@@ -286,72 +286,72 @@ Ví dụ log có cấu trúc:
 }
 ~~~
 
-Cấu hình Loki datasource với Derived fields để trích trace ID từ log line. Chọn Tempo datasource làm internal link target. Khi người trực mở log details, Grafana có thể hiển thị link tới trace tương ứng.
+Configure the Loki datasource with `Derived fields` to extract the trace ID from log lines. Select the Tempo datasource as the internal link target. When responders open log details, Grafana can display a direct link to the matching trace.
 
-Regex minh họa cho JSON trace_id:
+Illustrative regex for JSON `trace_id`:
 
 ~~~regex
 "trace_id":"(\w+)"
 ~~~
 
-Pattern cần khớp chính xác format log thực tế. Nếu JSON có khoảng trắng hoặc field order khác, dùng parser JSON hoặc regex phù hợp.
+The pattern must match the actual log format precisely. If JSON contains whitespace or varying field order, use a JSON parser or an appropriate regex.
 
-Tài liệu: [Grafana — Configure trace to logs correlation](https://grafana.com/docs/grafana/latest/datasources/tempo/configure-tempo-data-source/configure-trace-to-logs/).
+Documentation: [Grafana — Configure trace to logs correlation](https://grafana.com/docs/grafana/latest/datasources/tempo/configure-tempo-data-source/configure-trace-to-logs/).
 
-## 12. Liên kết từ trace tới logs và metrics
+## 12. Linking from Traces to Logs and Metrics
 
-Chiều ngược lại cũng quan trọng. Khi người trực mở trace và tìm thấy span ChatModel chậm, họ cần xem logs cùng span và metrics của dependency.
+The reverse direction matters just as much. Once a responder opens a trace and spots a slow `ChatModel` span, they need logs for that span and metrics for that dependency.
 
-Grafana Tempo hỗ trợ cấu hình:
+Grafana Tempo supports configuring:
 
-- Trace to logs: từ span mở logs liên quan trong Loki.
-- Trace to metrics: từ span mở query trên Prometheus.
-- Trace correlations: tạo link tới hệ thống ngoài hoặc data source khác.
+- Trace to logs: jump from a span to matching logs in Loki.
+- Trace to metrics: jump from a span to Prometheus queries.
+- Trace correlations: link out to external systems or other datasources.
 
-Correlation cần quy tắc match phù hợp như service name, span attributes, trace ID và time range. Cấu hình hai phía khi tính năng yêu cầu cả trace datasource và log datasource.
+Correlation requires matching rules such as service name, span attributes, trace ID, and time range. Configure both sides when features span both the trace datasource and log datasource.
 
-Tài liệu: [Grafana Tempo — Trace correlations](https://grafana.com/docs/grafana/latest/datasources/tempo/configure-tempo-data-source/trace-correlations/).
+Documentation: [Grafana Tempo — Trace correlations](https://grafana.com/docs/grafana/latest/datasources/tempo/configure-tempo-data-source/trace-correlations/).
 
-## 13. Alert aggregate không nên chứa một trace ID tùy ý
+## 13. Aggregate Alerts Must Not Embed an Arbitrary Trace ID
 
-Một alert cohort có thể đại diện hàng nghìn request. Không có một trace ID duy nhất mô tả đầy đủ cohort.
+A cohort alert can represent thousands of requests. No single trace ID describes the entire cohort.
 
-Tránh:
+Avoid:
 
-- Chọn trace ID đầu tiên rồi gắn vào alert.
-- Đưa trace ID vào metric label.
-- Gắn case ID của một failure ngẫu nhiên vào alert aggregate.
-- Dùng exemplar như thể nó đại diện thống kê cho mọi request.
+- Picking the first trace ID and attaching it to the alert.
+- Putting trace ID into a metric label.
+- Attaching a random failure's `case_id` to an aggregate alert.
+- Treating an exemplar as statistical proof for all requests.
 
-Nên làm:
+Do instead:
 
-- Link dashboard đã filter theo route/model/prompt/time range.
-- Dùng exemplars để mở một số traces đại diện.
-- Có table panel liệt kê top slow/error requests từ log/event store.
-- Sắp xếp theo duration, error class hoặc impact.
-- Giữ trace/case IDs trong record store và link chi tiết từ table.
+- Link to a dashboard filtered by route/model/prompt/time range.
+- Use exemplars to inspect a few representative traces.
+- Provide a table panel listing top slow/error requests from the log/event store.
+- Sort by duration, error class, or impact.
+- Keep trace/case IDs in the record store and link details from tables.
 
-Nếu cần một trace cụ thể trong notification, chỉ dùng khi alert thực sự gắn với một request-level event có trace ID rõ ràng và được phép truy cập.
+Only include a specific trace in a notification when the alert genuinely corresponds to a single request-level event with an explicit, authorized trace ID.
 
-## 14. Liên kết alert tới evaluation data
+## 14. Linking Alerts to Evaluation Data
 
-Quality alert cần mở đúng dataset/run/cases để người trực kiểm tra:
+Quality alerts must open the right dataset/run/cases so responders can inspect:
 
-- Dataset version và sampling policy.
-- Criterion và rubric version.
-- Generator model và prompt version.
-- Judge model và evaluator version.
-- PASS/FAIL/ERROR/INVALID/SKIPPED/INCONCLUSIVE counts.
-- Response, retrieved evidence và judge rationale theo quyền truy cập.
-- Human review hoặc adjudication nếu có.
+- Dataset version and sampling policy.
+- Criterion and rubric version.
+- Generator model and prompt version.
+- Judge model and evaluator version.
+- Counts of `PASS`/`FAIL`/`ERROR`/`INVALID`/`SKIPPED`/`INCONCLUSIVE`.
+- Responses, retrieved evidence, and judge rationale according to access permissions.
+- Human review or adjudication if present.
 
-Một alert online aggregate nên link tới evaluation search với filter theo criterion, route, prompt/model version và time window. Không đặt case_id cố định vào alert nếu alert bao phủ nhiều cases.
+An online aggregate alert should link to an evaluation search filtered by criterion, route, prompt/model version, and time window. Never hardcode a single `case_id` into an alert that covers many cases.
 
-Một alert offline release gate có thể link tới report của evaluation run cụ thể. Run ID lấy từ release/evaluation orchestration system, không nhất thiết là Prometheus label. Hãy lưu link run report trong metadata của release hoặc notification được pipeline phát ra.
+An offline release-gate alert can link to the specific evaluation run report. Pull the run ID from the release/evaluation orchestration system—it does not need to be a Prometheus label. Attach the run report link in release metadata or notifications emitted by the pipeline.
 
-## 15. Ví dụ evaluation search URL
+## 15. Example Evaluation Search URL
 
-Một URL search có thể truyền cohort filters:
+A search URL can pass cohort filters:
 
 ~~~text
 https://eval.example/search
@@ -364,23 +364,23 @@ https://eval.example/search
   &to=2026-11-27T10:00:00Z
 ~~~
 
-Đây là route minh họa. Evaluation application cần xác định API và filter contract của chính nó.
+This is an illustrative route. Your evaluation application must define its own API and filter contract.
 
-Trang search nên:
+The search page should:
 
-1. Xác nhận người dùng có quyền xem dataset/case.
-2. Hiển thị tổng số eligible, selected, applicable và evaluated cases.
-3. Hiển thị PASS/FAIL và các terminal non-verdict outcomes.
-4. Cho phép mở case detail.
-5. Cung cấp link tới trace nếu trace còn tồn tại.
-6. Hiển thị prompt, generator, judge và rubric versions.
-7. Giữ redaction và audit trail.
+1. Verify the user has permission to view the dataset/cases.
+2. Show total eligible, selected, applicable, and evaluated cases.
+3. Show `PASS`/`FAIL` and non-verdict terminal outcomes.
+4. Allow opening individual case details.
+5. Link to the trace if the trace still exists.
+6. Display prompt, generator, judge, and rubric versions.
+7. Enforce redaction and audit trails.
 
-Nếu query trả quá nhiều cases, cung cấp pagination và sort theo severity hoặc timestamp.
+If the query returns many cases, support pagination and sorting by severity or timestamp.
 
-## 16. Link từ evaluation case tới trace
+## 16. Linking from an Evaluation Case to a Trace
 
-Evaluation case nên lưu một reference tới request/task và trace nếu có:
+An evaluation case should store a reference to the request/task and trace when available:
 
 ~~~json
 {
@@ -397,71 +397,71 @@ Evaluation case nên lưu một reference tới request/task và trace nếu có
 }
 ~~~
 
-Schema là đề xuất cho application event store, không phải payload mặc định của Spring AI.
+This is a suggested application event-store schema, not a default Spring AI payload.
 
-Trace có thể hết hạn trước evaluation record. Khi đó case detail vẫn phải hiển thị verdict, evidence và metadata đã được lưu hợp lệ, đồng thời đánh dấu trace link unavailable. Không coi trace backend là nơi lưu duy nhất cho evaluation result.
+Traces can expire before evaluation records do. When that happens, case details must still display the validly stored verdict, evidence, and metadata while marking the trace link unavailable. Never use the trace backend as the sole store for evaluation results.
 
-## 17. Link từ alert tới runbook
+## 17. Linking from Alerts to Runbooks
 
-Runbook phải là tài liệu vận hành có version và owner. URL trong alert nên trỏ tới một trang ổn định, không trỏ tới bản nháp hoặc file trên máy cá nhân.
+Runbooks must be versioned operational documents with clear owners. Alert URLs should point to stable canonical pages, not drafts or personal files.
 
-Một runbook tốt có các phần:
+A good runbook covers:
 
-1. Alert meaning: điều kiện nào đã fire và SLI nào bị ảnh hưởng.
-2. Impact: route, feature, cohort và user impact.
-3. Dashboards: panel cần mở và filter mặc định.
-4. First checks: kiểm tra numerator, denominator, traffic và time range.
-5. Trace/log path: cách tìm exemplar hoặc request record.
-6. Evaluation path: cách xem failed cases và judge health.
-7. Likely causes: provider, prompt, retrieval, tool, deployment hoặc instrumentation.
-8. Mitigation: rollback, pause canary, fallback, throttle hoặc disable feature.
-9. Recovery: điều kiện xác nhận SLI trở lại bình thường.
-10. Escalation: owner, contact và khi nào cần incident commander.
+1. Alert meaning: what condition fired and which SLI is impacted.
+2. Impact: route, feature, cohort, and user impact.
+3. Dashboards: which panels to open and default filters.
+4. First checks: verify numerator, denominator, traffic, and time range.
+5. Trace/log path: how to locate exemplars or request records.
+6. Evaluation path: how to inspect failed cases and judge health.
+7. Likely causes: provider, prompt, retrieval, tool, deployment, or instrumentation.
+8. Mitigation: rollback, pause canary, fallback, throttle, or disable feature.
+9. Recovery: criteria confirming the SLI has returned to normal.
+10. Escalation: owner, contacts, and when to involve an incident commander.
 
-Runbook nên có ngày review gần nhất, người sở hữu và liên kết tới dashboard liên quan.
+Runbooks should list a last-reviewed date, owner, and links to related dashboards.
 
-## 18. Ví dụ runbook cho factuality regression
+## 18. Example Runbook for a Factuality Regression
 
 ~~~markdown
 # AiRagFactualityPassRateLow
 
 ## Meaning
-Online factuality pass rate dưới target trên cohort prompt/model.
+Online factuality pass rate is below target on a prompt/model cohort.
 
 ## Impact
-Kiểm tra route, prompt version, model family, evaluated count và coverage.
+Check route, prompt version, model family, evaluated count, and coverage.
 
 ## First checks
-1. Mở dashboard quality từ alert.
-2. Xác nhận numerator, denominator và cửa sổ 24h.
-3. Kiểm tra completion coverage và judge attempt error rate.
-4. Xác nhận rubric, judge model và sampling policy không đổi ngoài dự kiến.
+1. Open the quality dashboard from the alert.
+2. Confirm numerator, denominator, and 24h window.
+3. Check completion coverage and judge attempt error rate.
+4. Confirm rubric, judge model, and sampling policy did not change unexpectedly.
 
 ## Evidence
-1. Mở evaluation search theo criterion/route/prompt/model.
-2. Review các failed cases có severity cao.
-3. Mở trace liên quan nếu có.
-4. Kiểm tra retrieval evidence và model/tool spans.
+1. Open evaluation search filtered by criterion/route/prompt/model.
+2. Review high-severity failed cases.
+3. Open linked traces if available.
+4. Inspect retrieval evidence and model/tool spans.
 
 ## Mitigation
-1. Pause rollout candidate nếu regression gắn với prompt/model release.
-2. Route traffic về control version đã xác minh.
-3. Không sửa rubric chỉ để làm pass rate tăng.
+1. Pause candidate rollout if the regression ties to a prompt/model release.
+2. Route traffic back to the verified control version.
+3. Never edit the rubric just to raise pass rates.
 
 ## Recovery
-1. Chạy lại fixed evaluation dataset.
-2. Xác nhận quality gate và coverage đạt.
-3. Theo dõi online cohort qua cửa sổ đủ sample.
-4. Ghi lại root cause và quyết định release.
+1. Re-run the fixed evaluation dataset.
+2. Confirm quality gates and coverage pass.
+3. Monitor the online cohort across a window with sufficient samples.
+4. Document root cause and release decision.
 ~~~
 
-Nội dung runbook phải phù hợp với quyền hạn thực tế của người trực. Không đưa lệnh destructive hoặc thao tác production không có xác nhận và quy trình change control.
+Runbook procedures must match the responder's actual permissions. Never include destructive commands or unverified production mutations outside change-control processes.
 
-## 19. Alertmanager notification template
+## 19. Alertmanager Notification Templates
 
-Prometheus phát hiện alert; Alertmanager xử lý grouping, routing, inhibition, silencing và notification. Notification template nên hiển thị summary, description và các link đã định nghĩa.
+Prometheus detects alerts; Alertmanager handles grouping, routing, inhibition, silencing, and notifications. Notification templates should render the summary, description, and defined links.
 
-Ví dụ Go template:
+Example Go template:
 
 ~~~gotemplate
 {{ range .Alerts }}
@@ -482,49 +482,49 @@ Source rule: {{ .GeneratorURL }}
 {{ end }}
 ~~~
 
-Template cần xử lý annotations có thể vắng mặt, vì không phải alert nào cũng có evaluation_url hoặc route. Notification channel cũng có thể giới hạn độ dài; giữ phần summary ngắn và đưa chi tiết vào link.
+Templates must handle missing annotations gracefully, because not every alert carries `evaluation_url` or `route`. Notification channels may also cap message length; keep summaries concise and put details behind links.
 
-Nếu notification group chứa nhiều alert instances, render từng alert trong group thay vì chỉ dùng một annotation chung không còn đúng với tất cả instances.
+When a notification group bundles multiple alert instances, render each alert inside the group instead of displaying only one shared annotation that may no longer apply to every instance.
 
-Tài liệu: [Prometheus — Alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/) và [Prometheus — Alerts API](https://prometheus.io/docs/alerting/latest/alerts_api/).
+Documentation: [Prometheus — Alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/) and [Prometheus — Alerts API](https://prometheus.io/docs/alerting/latest/alerts_api/).
 
-## 20. Phân biệt generator URL với runbook URL
+## 20. Distinguishing Generator URL from Runbook URL
 
-Prometheus/Alertmanager có thể cung cấp GeneratorURL để mở nguồn alert/rule. URL này hữu ích để xác định alert expression và nguồn phát hiện.
+Prometheus/Alertmanager can supply a `GeneratorURL` linking back to the rule/alert source. This URL helps inspect the alert expression and detection source.
 
-Runbook URL là liên kết do đội vận hành khai báo để hướng dẫn xử lý. Dashboard URL mở metrics và cohort. Evaluation URL mở dữ liệu quality. Trace link thường được mở từ exemplar hoặc record detail.
+A `Runbook URL` is declared by operations to guide remediation. A `Dashboard URL` opens metrics and cohorts. An `Evaluation URL` opens quality data. Trace links are usually opened from exemplars or record details.
 
-Bốn loại link không thay thế nhau:
+These four link types do not replace one another:
 
-| Link | Nơi mở | Vai trò |
+| Link | Opens In | Role |
 |---|---|---|
-| GeneratorURL | Prometheus | Xem rule và alert source |
-| Dashboard URL | Grafana | Xác nhận phạm vi và xu hướng |
-| Runbook URL | Docs/wiki | Thực hiện điều tra và mitigation |
-| Evaluation/trace URL | Evaluation store/Tempo | Xem bằng chứng cụ thể |
+| `GeneratorURL` | Prometheus | View rule and alert source |
+| `Dashboard URL` | Grafana | Confirm scope and trend |
+| `Runbook URL` | Docs/wiki | Execute investigation and mitigation |
+| `Evaluation/trace URL` | Evaluation store/Tempo | Inspect concrete evidence |
 
-Không gọi GeneratorURL là runbook. Người trực cần cả nguồn alert lẫn hướng dẫn hành động.
+Do not call `GeneratorURL` a runbook. Responders need both the alert source and action guidance.
 
-## 21. Thiết kế link cho các loại alert Spring AI
+## 21. Designing Links for Spring AI Alert Types
 
-| Alert | Dashboard | Evidence link | Runbook |
+| Alert | Dashboard | Evidence Link | Runbook |
 |---|---|---|---|
-| User request error ratio high | RED/request dashboard | Exemplars và error logs | Request availability incident |
-| ChatModel latency high | Model latency dashboard | Tempo trace và provider logs | Provider latency |
-| VectorStore retrieval slow | Retrieval dashboard | Trace spans và query metadata | Retrieval performance |
-| Tool failure ratio high | Tool dashboard | Tool span/log record | Tool dependency failure |
+| User request error ratio high | RED/request dashboard | Exemplars and error logs | Request availability incident |
+| ChatModel latency high | Model latency dashboard | Tempo traces and provider logs | Provider latency |
+| VectorStore retrieval slow | Retrieval dashboard | Trace spans and query metadata | Retrieval performance |
+| Tool failure ratio high | Tool dashboard | Tool span/log records | Tool dependency failure |
 | Factuality pass rate low | Quality dashboard | Evaluation search/cases | Factuality regression |
 | Judge attempt error high | Evaluator dashboard | Judge attempts/traces | Evaluator provider incident |
 | Evaluation coverage low | Evaluation queue dashboard | Pending/skipped/error case search | Evaluation backlog |
 | Cost per task high | Cost dashboard | Cost ledger records | Cost investigation |
 
-Mỗi loại alert cần mở dashboard với filter phù hợp. Đừng đưa mọi alert về một dashboard tổng quan rồi để người trực tự tìm lại cohort.
+Each alert type should open a dashboard with matching filters. Do not send every alert to one generic overview dashboard and force responders to re-filter by hand.
 
-## 22. Correlation ID và context propagation
+## 22. Correlation IDs and Context Propagation
 
-Để liên kết được request, trace, evaluation case và cost record, ứng dụng cần một correlation model nhất quán.
+To connect requests, traces, evaluation cases, and cost records, the application needs a consistent correlation model.
 
-Ví dụ:
+Example:
 
 ~~~text
 user_request_id
@@ -537,238 +537,238 @@ user_request_id
       -> cost_event_id
 ~~~
 
-Không nhất thiết tất cả ID đều là metric labels. Chúng phù hợp với event store, logs và trace attributes có chính sách kiểm soát.
+Not every ID belongs in metric labels. They belong in event stores, logs, and controlled trace attributes.
 
-Trong asynchronous evaluation, trace của evaluator có thể là trace mới. Lưu task reference và link giữa producer trace với evaluation trace bằng span link hoặc correlation metadata theo kiến trúc tracing. Không giả định một async worker luôn thuộc cùng parent span sau khi queue boundary đã kết thúc.
+In asynchronous evaluation, the evaluator's trace may be a new root trace. Store the task reference and connect the producer trace with the evaluation trace via span links or correlation metadata per your tracing architecture. Never assume an async worker always sits under the same parent span after crossing a queue boundary.
 
-Context propagation phải được kiểm thử qua executor, Reactor, messaging và retry paths. Nếu trace context bị mất ở queue, evaluation result vẫn cần giữ task reference để truy lại request gốc theo quyền truy cập.
+Context propagation must be tested across executors, Reactor, messaging, and retry paths. Even if trace context drops at a queue boundary, the evaluation result must retain the task reference to trace back to the original request under proper access controls.
 
-## 23. Bảo vệ dữ liệu trong link và notification
+## 23. Protecting Data in Links and Notifications
 
-URL có thể bị lưu trong notification history, chat channel, ticket, browser history và access logs. Không đưa dữ liệu nhạy cảm vào query string.
+URLs can be persisted in notification history, chat channels, tickets, browser history, and access logs. Never put sensitive data into query strings.
 
-Tránh đưa vào link:
+Avoid placing in links:
 
-- Raw user prompt hoặc completion.
+- Raw user prompts or completions.
 - Retrieved document text.
 - Personal identifiers.
-- Access token, API key hoặc signed URL dài hạn.
-- Tool arguments chứa dữ liệu khách hàng.
-- Trace/case IDs nếu người nhận notification không có quyền xem.
+- Access tokens, API keys, or long-lived signed URLs.
+- Tool arguments containing customer data.
+- Trace/case IDs if notification recipients lack permission to view them.
 
-Ưu tiên truyền cohort filters hữu hạn như route, criterion, model family và version. Hệ thống đích xác thực user rồi kiểm tra quyền truy cập record.
+Prefer passing bounded cohort filters such as `route`, `criterion`, `model_family`, and `version`. The destination system authenticates the user and enforces record-level authorization.
 
-Nếu cần deep link tới một case nhạy cảm, dùng opaque reference có TTL và authorization ở server. Không coi URL khó đoán là cơ chế phân quyền.
+If a deep link to a sensitive case is needed, use an opaque reference with a TTL and server-side authorization. Never treat an unguessable URL as an access control mechanism.
 
-## 24. URL encoding và label hygiene
+## 24. URL Encoding and Label Hygiene
 
-Alert template có thể đưa label values vào query parameters. Chỉ dùng labels có danh mục hữu hạn và giá trị được kiểm soát.
+Alert templates can interpolate label values into query parameters. Use only labels from bounded catalogs with controlled values.
 
-Không đưa free-form label vào URL nếu không có encoding phù hợp. Các ký tự như dấu cách, dấu cộng, dấu &, dấu # hoặc Unicode có thể làm query bị sai hoặc tạo URL injection.
+Never interpolate free-form labels into URLs without proper encoding. Characters like spaces, `+`, `&`, `#`, or Unicode can corrupt queries or enable URL injection.
 
-Khuyến nghị:
+Recommendations:
 
-- Dùng slug ổn định cho route, model family và release.
-- Kiểm soát tập giá trị của prompt_version.
-- Không dùng raw user input làm label.
-- Dùng URL builder ở application notification service nếu cần tham số động phức tạp.
-- Kiểm tra redirect destination theo allowlist.
-- Không nối chuỗi URL từ dữ liệu không tin cậy.
+- Use clean slugs for `route`, `model_family`, and `release`.
+- Constrain allowed values of `prompt_version`.
+- Never use raw user input as a label.
+- Use a URL builder in an application notification service if complex dynamic parameters are required.
+- Validate redirect destinations against an allowlist.
+- Never concatenate URLs from untrusted data.
 
-Các ví dụ URL trong bài chỉ sử dụng label values đơn giản để dễ đọc.
+The URL examples in this lesson use simple label values for readability.
 
-## 25. Quyền truy cập và môi trường
+## 25. Access Permissions and Environments
 
-Một link tốt vẫn vô ích nếu người nhận không thể mở hoặc link trỏ sai môi trường.
+A great link is still useless if recipients cannot open it or it points to the wrong environment.
 
-Kiểm tra:
+Verify:
 
-- Alert production mở Grafana production.
-- Staging alert mở staging datasource.
-- Tempo datasource đúng tenant/region.
-- Evaluation app có quyền truy cập dataset/case.
-- Runbook được chia sẻ cho on-call.
-- Notification URL dùng hostname nội bộ có thể truy cập từ mạng vận hành.
-- SSO/session không bị mất khi mở link từ notification client.
+- Production alerts open production Grafana.
+- Staging alerts open staging datasources.
+- Tempo datasource targets the right tenant/region.
+- Evaluation app users have access to the dataset/cases.
+- Runbooks are shared with on-call teams.
+- Notification URLs use internal hostnames reachable from operational networks.
+- SSO/sessions do not break when opening links from notification clients.
 
-Không nhúng credential vào URL để giải quyết lỗi authentication. Sử dụng SSO, service authorization và access policy chuẩn của tổ chức.
+Never embed credentials in URLs to bypass authentication errors. Rely on standard organizational SSO, service authorization, and access policies.
 
-## 26. Link phải tồn tại lâu hơn vòng đời alert
+## 26. Links Must Outlive the Alert Lifecycle
 
-Alert có thể được gửi lại, forward vào ticket hoặc xem lại sau vài ngày. Link cần có độ bền tương ứng.
+Alerts can be resent, forwarded into tickets, or reviewed days later. Links need matching durability.
 
-Dashboard URL nên dùng dashboard UID ổn định, không dùng URL tạm từ Explore session. Runbook URL nên trỏ tới trang canonical có redirect khi đổi cấu trúc docs. Evaluation URL cần xử lý run đã archive. Trace URL cần thông báo khi trace hết retention.
+Dashboard URLs should use stable dashboard UIDs rather than ephemeral Explore session URLs. Runbook URLs should point to canonical pages with redirects if docs reorganize. Evaluation URLs must handle archived runs. Trace URLs should clearly inform users when a trace has passed retention.
 
-Nếu một tài nguyên đã hết hạn, trang đích nên giải thích trạng thái và đưa người dùng tới dữ liệu thay thế nếu có. Không để link chết mà không có thông tin.
+If a resource has expired, the destination page should explain the status and guide users to alternative records if available. Never leave dead links with zero explanation.
 
-## 27. Kiểm thử link end-to-end
+## 27. Testing Links End-to-End
 
-Trước khi bật alert production, kiểm thử từ rule tới notification:
+Before enabling production alerts, test from rule to notification:
 
-1. Tạo một alert test trong staging.
-2. Xác nhận labels và annotations render đúng.
-3. Mở dashboard URL và kiểm tra variables được áp dụng.
-4. Xác nhận time range bao phủ thời điểm alert.
-5. Mở exemplar từ panel metric.
-6. Kiểm tra trace tồn tại trong Tempo.
-7. Mở log từ trace và trace từ log nếu hai chiều được cấu hình.
-8. Mở evaluation search và kiểm tra cohort filter.
-9. Mở case detail và trace link của case.
-10. Mở runbook và xác nhận các bước còn đúng.
-11. Kiểm tra notification trên từng channel được hỗ trợ.
-12. Kiểm tra user không có quyền nhận được access denied phù hợp.
+1. Trigger a test alert in staging.
+2. Confirm labels and annotations render cleanly.
+3. Open the dashboard URL and verify variables are applied.
+4. Confirm the time range covers the alert firing window.
+5. Open an exemplar from a metric panel.
+6. Verify the trace exists in Tempo.
+7. Jump from trace to logs and logs to trace if bidirectional correlation is configured.
+8. Open the evaluation search and verify cohort filters.
+9. Open a case detail and its linked trace.
+10. Open the runbook and verify steps remain accurate.
+11. Test notifications across every supported channel.
+12. Verify unauthorized users receive an appropriate access-denied response.
 
-Kiểm thử cả firing và resolved notifications. Alert có thể resolve trước khi người nhận mở link; dashboard cần cho phép xem lịch sử tại thời điểm alert fire.
+Test both firing and resolved notifications. An alert may resolve before a responder opens the link; dashboards must still show history from when the alert fired.
 
-## 28. Xử lý link lỗi và dữ liệu không còn tồn tại
+## 28. Troubleshooting Broken Links and Missing Data
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra |
+| Symptom | Common Cause | Check |
 |---|---|---|
-| Dashboard mở nhưng không có data | Sai variable hoặc time range | Kiểm tra label filter và timestamp |
-| Dashboard filter rỗng | Alert thiếu label hoặc annotation | Kiểm tra rule output labels |
-| Trace link 404 | Trace bị drop hoặc hết retention | Kiểm tra sampling/export/storage |
-| Không có exemplar marker | Instrumentation hoặc datasource chưa bật | Kiểm tra exposition và Prometheus config |
-| Log không mở trace | Derived field regex sai | Kiểm tra trace_id format |
-| Trace không mở log | Trace-to-logs correlation chưa cấu hình | Kiểm tra Tempo và Loki datasource |
-| Evaluation search không có case | Sai cohort, source hoặc time zone | Kiểm tra filter contract |
-| Runbook 403/404 | Quyền hoặc URL đã đổi | Kiểm tra owner, SSO và canonical URL |
-| URL bị cắt trong notification | Channel giới hạn độ dài | Rút gọn link và dùng short title |
+| Dashboard opens with no data | Wrong variable or time range | Inspect label filters and timestamps |
+| Empty dashboard filter | Alert missing label or annotation | Inspect rule output labels |
+| Trace link 404 | Trace dropped or expired | Inspect sampling/export/storage |
+| Missing exemplar markers | Instrumentation or datasource not enabled | Inspect exposition and Prometheus config |
+| Log does not link to trace | Derived field regex mismatch | Inspect `trace_id` format |
+| Trace does not link to logs | Trace-to-logs correlation unconfigured | Inspect Tempo and Loki datasources |
+| Evaluation search returns zero cases | Wrong cohort, source, or timezone | Inspect filter contract |
+| Runbook 403/404 | Permissions or moved URL | Inspect owner, SSO, and canonical URL |
+| Truncated URL in notification | Channel character limit | Shorten links and keep titles brief |
 
-Khi link lỗi, ghi rõ đó là lỗi điều hướng hay lỗi dữ liệu gốc. Ví dụ trace 404 không chứng minh request không có trace; trace có thể đã bị retention xóa.
+When a link fails, distinguish navigation bugs from missing underlying data. For example, a trace 404 does not prove the request lacked a trace; retention may have purged it.
 
-## 29. Quan sát link quality
+## 29. Observing Link Quality
 
-Có thể theo dõi chính khả năng sử dụng các link vận hành:
+You can even monitor the usability of your operational links:
 
-- Tỷ lệ dashboard link mở thành công.
-- Tỷ lệ runbook URL trả HTTP 200/authorized.
-- Tỷ lệ exemplar trace còn tồn tại.
-- Tỷ lệ evaluation links trả được kết quả.
-- Thời gian từ alert fire tới lần mở dashboard/trace đầu tiên nếu hệ thống incident có dữ liệu phù hợp.
-- Tỷ lệ alert thiếu required annotations.
+- Proportion of dashboard links opening successfully.
+- Proportion of runbook URLs returning HTTP 200/authorized.
+- Proportion of exemplar traces still present in storage.
+- Proportion of evaluation links returning valid results.
+- Time from alert fire to first dashboard/trace open if incident tooling provides compliant data.
+- Proportion of alerts missing required annotations.
 
-Không đo việc một cá nhân đã click link bằng cách theo dõi người dùng ngoài chính sách privacy. Có thể kiểm tra link bằng synthetic probes hoặc integration tests định kỳ.
+Do not track individual link clicks by monitoring users outside privacy policy. Instead, validate links via periodic synthetic probes or integration tests.
 
-Metric link health nên dùng labels hữu hạn như alertname, environment và link_type. Không đưa URL đầy đủ hoặc token vào labels.
+Link-health metrics should use bounded labels such as `alertname`, `environment`, and `link_type`. Never put full URLs or tokens into labels.
 
-## 30. Ownership và bảo trì
+## 30. Ownership and Maintenance
 
-Mỗi alert cần có owner chịu trách nhiệm giữ link đúng.
+Every alert needs an owner responsible for keeping links accurate.
 
-| Thành phần | Owner nên chịu trách nhiệm |
+| Component | Recommended Owner |
 |---|---|
 | Prometheus alert rule | Service/platform owner |
-| Dashboard UID và variables | Observability/dashboard owner |
-| Tempo datasource và exemplar mapping | Observability platform |
+| Dashboard UID and variables | Observability/dashboard owner |
+| Tempo datasource and exemplar mapping | Observability platform |
 | Evaluation search/case detail | Evaluation platform owner |
 | Runbook | Service on-call owner |
 | Release metadata link | Delivery/release owner |
 | Access policy | Security/platform owner |
 
-Khi đổi dashboard UID, datasource name, evaluation route hoặc runbook path, cập nhật alert annotations và kiểm thử notification. Không để người trực tự phát hiện link đã hỏng trong incident.
+Whenever a dashboard UID, datasource name, evaluation route, or runbook path changes, update alert annotations and test notifications. Do not wait for on-call responders to discover broken links during a live incident.
 
-Runbook cần có review date. Dashboard cần có owner và mô tả panel. Evaluation schema cần version để link cũ vẫn có thể được xử lý hoặc redirect.
+Runbooks need review dates. Dashboards need owners and panel descriptions. Evaluation schemas need versioning so older links still resolve or redirect cleanly.
 
-## 31. Những sai lầm thường gặp
+## 31. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ gửi tên alert và giá trị | Người trực phải tự tìm context | Thêm dashboard, runbook và evidence links |
-| Đưa trace ID vào metric label | Cardinality tăng mạnh | Dùng exemplar |
-| Một trace ID đại diện alert aggregate | Điều tra sai một request | Link dashboard và exemplar list |
-| Đưa case ID vào alert label | Alert instances bị phân mảnh | Link evaluation search |
-| Dashboard URL không có filter | Mở sai cohort | Truyền route/version/model variables |
-| Không truyền time range | Dashboard không chứa thời điểm incident | Đặt range quanh alert window |
-| Link trực tiếp vào Explore session | URL dễ hết hạn | Dùng dashboard UID ổn định |
-| Alertmanager template chỉ render common annotations | Mất link khi group nhiều alerts | Render từng alert instance |
-| URL chứa raw prompt/token | Rò rỉ dữ liệu | Dùng opaque reference và authorization |
-| Exemplar không có trace trong storage | Link trả 404 | Kiểm tra sampling và retention |
-| Runbook không có owner | Hướng dẫn lỗi thời | Gán owner và review date |
-| Không test resolved notification | Link/history thiếu context | Kiểm thử cả firing và resolved |
+| Sending only alert name and value | Responders must hunt for context | Add dashboard, runbook, and evidence links |
+| Putting trace ID in a metric label | Cardinality explosion | Use exemplars |
+| Letting one trace ID represent an aggregate alert | Misleads investigation to one request | Link to filtered dashboard and exemplar list |
+| Putting case ID in an alert label | Fragments alert instances | Link to evaluation search |
+| Dashboard URL without filters | Opens wrong cohort | Pass route/version/model variables |
+| Omitting time range | Dashboard misses the incident window | Anchor range around alert window |
+| Linking directly to Explore sessions | URLs expire easily | Use stable dashboard UIDs |
+| Alertmanager template renders only `CommonAnnotations` | Drops links when alerts group | Render per alert instance |
+| URL contains raw prompt or tokens | Data leakage | Use opaque references and server auth |
+| Exemplar points to missing trace in storage | Links return 404 | Check sampling and retention |
+| Runbook without an owner | Outdated instructions | Assign owner and review date |
+| Not testing resolved notifications | Missing context in history | Test both firing and resolved paths |
 
-## 32. Bài tập tự kiểm tra
+## 32. Self-Check Exercises
 
-### Bài 1 — Alert factuality aggregate
+### Exercise 1 — Aggregate Factuality Alert
 
-Alert báo factuality pass rate thấp trên prompt-v13/model-large với 2.000 cases. Nên link tới một case cố định hay evaluation search?
+An alert reports low factuality pass rate for `prompt-v13`/`model-large` across 2,000 cases. Should it link to one fixed case or to an evaluation search?
 
-**Đáp án:** Evaluation search theo criterion, prompt version, model family và time range. Từ search, người trực chọn failed cases cụ thể.
+**Answer:** Link to an evaluation search filtered by criterion, prompt version, model family, and time range. From the search results, responders select specific failed cases.
 
-### Bài 2 — Trace ID trong metric label
+### Exercise 2 — Trace ID in a Metric Label
 
-Một team muốn thêm trace_id vào app_ai_request_duration_seconds để mở trace nhanh. Có nên làm không?
+A team wants to add `trace_id` to `app_ai_request_duration_seconds` to jump to traces faster. Should they do this?
 
-**Đáp án:** Không. Trace ID tạo cardinality cao. Dùng Prometheus exemplar và Grafana Tempo integration.
+**Answer:** No. Trace ID creates unbounded cardinality. Use Prometheus exemplars with Grafana Tempo integration instead.
 
-### Bài 3 — Exemplar trả 404
+### Exercise 3 — Exemplar Returns 404
 
-Grafana hiển thị exemplar nhưng Tempo không tìm thấy trace. Cần kiểm tra gì?
+Grafana displays an exemplar marker, yet Tempo cannot find the trace. What should you inspect?
 
-**Đáp án:** Trace ID mapping, exporter, Collector, sampling order, tail sampling decision, tenant và retention. Exemplar không đảm bảo trace chắc chắn được giữ.
+**Answer:** Trace ID key mapping, exporter, Collector, sampling order, tail-sampling decisions, tenant, and retention. Exemplars do not guarantee traces are kept.
 
-### Bài 4 — Dashboard mở sai prompt
+### Exercise 4 — Dashboard Opens the Wrong Prompt
 
-Alert có prompt-v13 nhưng dashboard mở tất cả prompt versions. Cần sửa ở đâu?
+The alert specifies `prompt-v13`, yet the dashboard displays all prompt versions. What needs fixing?
 
-**Đáp án:** Annotation dashboard_url cần truyền prompt_version label thành Grafana variable và dashboard phải áp dụng variable đó trong query.
+**Answer:** The `dashboard_url` annotation must pass the `prompt_version` label as a Grafana variable, and the dashboard queries must filter on that variable.
 
-### Bài 5 — Alert group nhiều instances
+### Exercise 5 — Alert Group with Multiple Instances
 
-Một notification group chứa ba routes, nhưng template chỉ hiển thị CommonAnnotations.dashboard_url. Có thể mất link hoặc context không?
+A notification group bundles three routes, yet the template renders only `CommonAnnotations.dashboard_url`. Can links or context be lost?
 
-**Đáp án:** Có. Render từng item trong Alerts để giữ annotations và labels đúng với từng alert instance.
+**Answer:** Yes. Iterate over `Alerts` and render each item to preserve the exact annotations and labels for every alert instance.
 
-### Bài 6 — Runbook URL 403
+### Exercise 6 — Runbook URL Returns 403
 
-On-call nhận alert nhưng runbook trả 403. Có nên nhúng token vào URL?
+On-call receives an alert, yet the runbook returns 403. Should you embed an access token in the URL?
 
-**Đáp án:** Không. Sửa SSO, group permissions hoặc access policy và kiểm tra quyền của on-call role.
+**Answer:** No. Fix SSO, group permissions, or access policies and verify permissions for the on-call role.
 
-### Bài 7 — Evaluation trace đã hết hạn
+### Exercise 7 — Expired Evaluation Trace
 
-Case detail vẫn có verdict nhưng trace link đã hết retention. Evaluation UI cần làm gì?
+A case detail still holds its verdict, yet the linked trace expired past retention. What should the evaluation UI do?
 
-**Đáp án:** Giữ verdict/evidence metadata hợp lệ, đánh dấu trace unavailable và cung cấp request/task reference hoặc log link còn được phép truy cập.
+**Answer:** Preserve the valid verdict/evidence metadata, mark the trace as unavailable, and display the request/task reference or permitted log link.
 
-### Bài 8 — Alert không có prompt label
+### Exercise 8 — Alert Without a Prompt Label
 
-Một alert về provider-wide 429 không có prompt_version. Dashboard URL nên làm gì?
+An alert for provider-wide 429s has no `prompt_version` label. What should the `dashboard_url` do?
 
-**Đáp án:** Mở dashboard provider/dependency overview không filter prompt. Không truyền biến rỗng khiến dashboard hiển thị no data.
+**Answer:** Open the provider/dependency overview dashboard without prompt filtering. Do not pass an empty variable that causes the dashboard to show no data.
 
-## 33. Checklist trước khi phát hành alert links
+## 33. Pre-Release Checklist for Alert Links
 
-- [ ] Alert có summary và description dễ hiểu?
-- [ ] Labels chỉ chứa dimensions hữu hạn?
-- [ ] Annotations có dashboard_url và runbook_url?
-- [ ] Quality alerts có evaluation_url phù hợp?
-- [ ] Dashboard link truyền đúng route/version/model/environment?
-- [ ] Time range bao phủ lúc alert fire?
-- [ ] Dashboard hiển thị numerator, denominator, sample size và baseline?
-- [ ] Exemplar được bật và trỏ tới đúng trace datasource?
-- [ ] Trace backend giữ đủ traces theo sampling/retention policy?
-- [ ] Logs có trace ID và Derived field đã cấu hình?
-- [ ] Tempo trace-to-logs correlation hoạt động?
-- [ ] Evaluation search có quyền truy cập và filter đúng cohort?
-- [ ] Case detail liên kết được với trace khi trace còn tồn tại?
-- [ ] Runbook có owner, review date và recovery criteria?
-- [ ] Alertmanager template render từng alert instance?
-- [ ] Firing và resolved notifications đều đã được kiểm thử?
-- [ ] URL không chứa secret, raw prompt hoặc dữ liệu nhạy cảm?
-- [ ] Link hoạt động trong môi trường production và staging tương ứng?
+- [ ] Alert has a clear summary and description?
+- [ ] Labels contain only bounded dimensions?
+- [ ] Annotations include `dashboard_url` and `runbook_url`?
+- [ ] Quality alerts include an appropriate `evaluation_url`?
+- [ ] Dashboard links pass matching route/version/model/environment filters?
+- [ ] Time range covers when the alert fired?
+- [ ] Dashboard shows numerator, denominator, sample size, and baseline?
+- [ ] Exemplars are enabled and point to the right trace datasource?
+- [ ] Trace backend retains sufficient traces per sampling/retention policies?
+- [ ] Logs include trace IDs and Derived fields are configured?
+- [ ] Tempo trace-to-logs correlation works?
+- [ ] Evaluation search has access controls and filters the right cohort?
+- [ ] Case details link to traces while traces remain in retention?
+- [ ] Runbooks include owner, review date, and recovery criteria?
+- [ ] Alertmanager templates render each alert instance?
+- [ ] Both firing and resolved notifications have been tested?
+- [ ] URLs contain no secrets, raw prompts, or sensitive data?
+- [ ] Links work in their respective production and staging environments?
 
-## 34. Tài liệu tham khảo
+## 34. References
 
-1. [Prometheus — Alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): labels, annotations và template variables trong alert rules.
-2. [Prometheus — Alerts API](https://prometheus.io/docs/alerting/latest/alerts_api/): alert labels, annotations và generator URL.
-3. [Grafana — Introduction to exemplars](https://grafana.com/docs/grafana/latest/fundamentals/exemplars/): mở trace từ exemplar trên metric.
-4. [Grafana — Data links](https://grafana.com/docs/grafana/latest/panels-visualizations/configure-data-links/): liên kết từ panel/field tới URL đích.
-5. [Grafana — Tempo data source](https://grafana.com/docs/grafana/latest/datasources/tempo/): tracing datasource và correlation với metrics/logs.
-6. [Grafana — Trace to logs correlation](https://grafana.com/docs/grafana/latest/datasources/tempo/configure-tempo-data-source/configure-trace-to-logs/): liên kết hai chiều giữa Tempo và Loki.
-7. [Grafana — Trace correlations](https://grafana.com/docs/grafana/latest/datasources/tempo/configure-tempo-data-source/trace-correlations/): link theo ngữ cảnh từ span tới hệ thống liên quan.
-8. [Prometheus — Exposition formats](https://prometheus.io/docs/instrumenting/exposition_formats/): OpenMetrics và exemplar metadata trong metric exposition.
-9. [OpenTelemetry — Metrics data model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/#exemplars): exemplar data và liên kết measurements với trace context.
-10. [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/): observations của ChatClient, ChatModel, tools và VectorStore.
-11. [Spring AI 2.1.0 — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): Evaluator API và đánh giá relevance/factuality.
+1. [Prometheus — Alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): labels, annotations, and template variables in alert rules.
+2. [Prometheus — Alerts API](https://prometheus.io/docs/alerting/latest/alerts_api/): alert labels, annotations, and generator URLs.
+3. [Grafana — Introduction to exemplars](https://grafana.com/docs/grafana/latest/fundamentals/exemplars/): opening traces from metric exemplars.
+4. [Grafana — Data links](https://grafana.com/docs/grafana/latest/panels-visualizations/configure-data-links/): linking from panels/fields to target URLs.
+5. [Grafana — Tempo data source](https://grafana.com/docs/grafana/latest/datasources/tempo/): tracing datasource and correlation with metrics/logs.
+6. [Grafana — Trace to logs correlation](https://grafana.com/docs/grafana/latest/datasources/tempo/configure-tempo-data-source/configure-trace-to-logs/): bidirectional linking between Tempo and Loki.
+7. [Grafana — Trace correlations](https://grafana.com/docs/grafana/latest/datasources/tempo/configure-tempo-data-source/trace-correlations/): contextual links from spans to related systems.
+8. [Prometheus — Exposition formats](https://prometheus.io/docs/instrumenting/exposition_formats/): OpenMetrics and exemplar metadata in metric exposition.
+9. [OpenTelemetry — Metrics data model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/#exemplars): exemplar data and linking measurements to trace context.
+10. [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/): observations for ChatClient, ChatModel, tools, and VectorStore.
+11. [Spring AI 2.1.0 — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): Evaluator API and relevance/factuality evaluation.
 
-*Các hostname, alert names, metric names, labels và URL trong ví dụ là giả định. Thay bằng endpoint, datasource UID, dashboard UID và route thực tế của tổ chức. Trước khi phát hành, kiểm thử link từ notification thật, xác nhận quyền truy cập và bảo đảm trace/evaluation records được lưu theo retention policy.*
+*Hostnames, alert names, metric names, labels, and URLs in these examples are fictional. Replace them with your organization's actual endpoints, datasource UIDs, dashboard UIDs, and routes. Before releasing, test links from real notifications, verify access permissions, and ensure trace/evaluation records follow retention policies.*

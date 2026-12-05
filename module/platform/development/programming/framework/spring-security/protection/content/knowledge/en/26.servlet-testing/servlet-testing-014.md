@@ -1,10 +1,10 @@
-# Giới hạn của kiểm thử giả lập với hành vi trình duyệt hoặc container
+# Limitations of Mock Testing vs. Browser and Container Behavior
 
-## 1. Vì sao kiểm thử MockMvc đạt vẫn có thể xảy ra lỗi bảo mật?
+## 1. Why Can Security Bugs Still Happen When MockMvc Tests Pass?
 
-Trong chương **Kiểm thử Servlet** thuộc module **SPRING_SECURITY_HTTP_PROTECTION**, người học dùng Spring Security để bảo vệ ứng dụng web ở nhiều lớp: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và session. Việc dùng **MockMvc** cùng **spring-security-test** giúp xác minh nhanh những quy tắc của Spring Security Servlet, nhưng cần biết chính xác mô hình giả lập bắt đầu và kết thúc ở đâu.
+In the **Servlet Testing** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module, learners use Spring Security to protect web applications across multiple layers: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and sessions. Using **MockMvc** alongside **spring-security-test** quickly verifies Spring Security Servlet rules, but it is essential to know precisely where the simulation begins and ends.
 
-Ví dụ, kiểm thử có thể xác nhận phản hồi chứa:
+For example, a test can confirm the response contains:
 
 ~~~http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
@@ -12,72 +12,72 @@ Content-Security-Policy: script-src 'self'
 Set-Cookie: SESSION=abc; Secure; HttpOnly; SameSite=Lax; Path=/
 ~~~
 
-Tuy nhiên, ba header này chỉ **mô tả chính sách mong muốn**. MockMvc không tạo kết nối TLS thật, không vận hành bộ nhớ HSTS của trình duyệt, không thực thi CSP bằng JavaScript engine và không tự quyết định cookie có được trình duyệt chấp nhận, lưu hoặc gửi lại hay không. Chúng ta phải phân biệt:
+However, these three headers only **declare intended policy**. MockMvc establishes no real TLS connection, operates no browser HSTS store, executes no CSP in a JavaScript engine, and never decides whether a browser accepts, persists, or sends back a cookie. We must distinguish:
 
-- **Cấu hình đúng:** framework phát status, header và quyết định ủy quyền như dự kiến.
-- **Tích hợp đúng:** ứng dụng và Servlet container xử lý request, cookie, encoding, session và các bộ lọc đúng qua socket thật.
-- **Hành vi người dùng được bảo vệ:** trình duyệt áp dụng chính sách theo origin, cookie, CORS, CSP, HSTS, điều hướng và trạng thái frontend.
-- **Triển khai đúng:** TLS, reverse proxy, CDN, session store phân tán và host/port công khai không phá vỡ chính sách đã kiểm thử.
+- **Correct configuration:** the framework emits the expected status, headers, and authorization decisions.
+- **Correct integration:** the application and Servlet container process requests, cookies, encodings, sessions, and filters properly over real sockets.
+- **Protected user behavior:** the browser enforces policies across origins, cookies, CORS, CSP, HSTS, navigation, and frontend state.
+- **Correct deployment:** TLS, reverse proxies, CDNs, distributed session stores, and public host/ports do not break tested policies.
 
-Các tầng bổ sung bằng chứng cho nhau. Đạt một bài MockMvc là kết quả có giá trị về **quy tắc ở tầng Servlet/Spring Security**; chưa phải bằng chứng rằng toàn bộ đường đi từ trình duyệt đến hệ thống vận hành an toàn.
+These layers provide complementary evidence. Passing a MockMvc test is valid evidence about **Servlet/Spring Security layer rules**; it is not yet proof that the entire path from browser to infrastructure operates safely.
 
-### Mục tiêu sau bài học
+### Learning Objectives
 
-Người học có thể:
+Learners will be able to:
 
-1. Xác định MockMvc đang mô phỏng thành phần nào và đang bỏ qua thành phần nào.
-2. Tránh các trường hợp kết quả kiểm thử đạt giả khi dùng with(user()), with(csrf()), secure(true), cookie giả lập hoặc Origin header.
-3. Chọn kiểm thử MockMvc, embedded Servlet container, HTTP client, reverse proxy và trình duyệt theo cơ chế cần chứng minh.
-4. Thiết kế ma trận kiểm thử tích hợp cho CSRF, CORS, cookie, CSP, HSTS, redirect, session, HTTP firewall và các quy tắc security headers.
-5. Chẩn đoán lỗi chỉ xuất hiện trong production dù kiểm thử giả lập đã đạt.
+1. Identify which components MockMvc simulates and which components it omits.
+2. Avoid false passes when using `with(user())`, `with(csrf())`, `secure(true)`, mock cookies, or `Origin` headers.
+3. Choose between MockMvc, embedded Servlet containers, HTTP clients, reverse proxies, and real browsers based on the mechanism being proved.
+4. Design an integration test matrix covering CSRF, CORS, cookies, CSP, HSTS, redirects, sessions, HTTP firewall, and security header rules.
+5. Diagnose production-only bugs that surface even when mock tests pass.
 
-## 2. MockMvc thực sự chạy những gì?
+## 2. What Does MockMvc Actually Run?
 
-**MockMvc** gửi request được dựng trong bộ nhớ vào pipeline của Spring MVC bằng các đối tượng như MockHttpServletRequest và MockHttpServletResponse. Khi được cấu hình đúng, request đi qua các filter đã đăng ký, bao gồm **springSecurityFilterChain**, rồi đến DispatcherServlet và controller.
+**MockMvc** dispatches an in-memory request into the Spring MVC pipeline using objects such as `MockHttpServletRequest` and `MockHttpServletResponse`. When configured properly, the request traverses registered filters—including **`springSecurityFilterChain`**—and reaches `DispatcherServlet` and controllers.
 
 ~~~mermaid
 flowchart TD
     A["MockMvc request builder"] --> B["MockHttpServletRequest"]
-    B --> C["Filter chain được gắn vào MockMvc"]
+    B --> C["Filter chain attached to MockMvc"]
     C --> D["Spring Security FilterChainProxy"]
-    D --> E["DispatcherServlet và Controller"]
-    E --> F["MockHttpServletResponse và assertions"]
-    G["Trình duyệt: cookie jar, HSTS, CSP, CORS"] -. "Không được chạy" .-> B
-    H["Socket, TLS, reverse proxy, Servlet container thật"] -. "Không được chạy" .-> B
+    D --> E["DispatcherServlet and Controller"]
+    E --> F["MockHttpServletResponse and assertions"]
+    G["Browser: cookie jar, HSTS, CSP, CORS"] -. "Does not run" .-> B
+    H["Socket, TLS, reverse proxy, real Servlet container"] -. "Does not run" .-> B
 ~~~
 
-Phần có thể được kiểm tra rất tốt khi cấu hình đúng gồm:
+What can be tested reliably when configured properly includes:
 
-- Các matcher và thứ tự **SecurityFilterChain**.
-- Kết quả xác thực, phân quyền cho request giả lập.
-- Filter CSRF từ chối token thiếu hoặc sai và cho phép token hợp lệ.
-- Logic CORS của filter khi có preflight/Origin đầu vào tương ứng.
-- Các header do Spring Security sinh ra: HSTS, CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy và cache headers.
-- Kết quả redirect, Location, status, body và nhiều tương tác với HttpSession giả lập.
-- Một phần kiểm tra HTTP firewall tùy cách request được dựng và cấu hình filter.
+- **`SecurityFilterChain`** matchers and ordering.
+- Authentication and authorization outcomes for simulated requests.
+- CSRF filter blocking missing/invalid tokens and permitting valid ones.
+- CORS filter logic when matching preflight/`Origin` headers are supplied.
+- Headers generated by Spring Security: HSTS, CSP, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, and cache headers.
+- Redirects, `Location`, status codes, bodies, and many interactions with mocked `HttpSession`.
+- Partial HTTP firewall checks depending on how requests are built and filters are registered.
 
-Những thành phần **không tự chạy** gồm:
+Components that **do not run automatically** include:
 
-- Trình duyệt thực thi script, CSS, CSP, CORS, điều hướng, iframe, mixed content, bfcache và service worker.
-- Cookie jar của trình duyệt với luật Domain, Path, Secure, SameSite, expiry và cookie phân vùng.
-- TLS handshake, xác minh chứng chỉ, cổng mạng, HTTP/2 hoặc HTTP/3.
-- Servlet container thật xử lý URL encoding, header, giới hạn kích thước, session cookie, async và vòng đời kết nối.
-- Reverse proxy/CDN xử lý Forwarded, X-Forwarded-Proto, Host, redirect, response headers và cache.
-- Kho phiên hay token ngoài tiến trình trừ khi được khởi tạo thật trong bài test.
+- Browser execution of scripts, CSS, CSP, CORS, navigation, iframes, mixed content, bfcache, and service workers.
+- Browser cookie jars enforcing `Domain`, `Path`, `Secure`, `SameSite`, expiry, and cookie partitioning rules.
+- TLS handshakes, certificate verification, network ports, HTTP/2, or HTTP/3.
+- Real Servlet containers handling URL encoding, headers, size limits, session cookies, async, and connection lifecycles.
+- Reverse proxies/CDNs handling `Forwarded`, `X-Forwarded-Proto`, `Host`, redirects, response headers, and caching.
+- Out-of-process session or token stores unless initialized explicitly in tests.
 
-### Ba cách khởi tạo MockMvc và hệ quả
+### Three Ways to Initialize MockMvc and Their Consequences
 
-| Cách dùng | Thành phần thường có | Điểm cần lưu ý |
+| Usage | Typical components present | Points to watch |
 |---|---|---|
-| MockMvcBuilders.standaloneSetup(controller) | Controller, phần MVC được dựng cho test | Không tự có toàn bộ cấu hình Spring Security hoặc mọi filter ứng dụng |
-| MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()) | WebApplicationContext và tích hợp FilterChainProxy | Phản ánh cấu hình ứng dụng tốt hơn, nhưng vẫn là request/response giả lập |
-| Spring Boot @SpringBootTest + @AutoConfigureMockMvc | ApplicationContext và MockMvc được Boot cấu hình | Có thể kiểm thử filter chain thật của ứng dụng; vẫn không mở socket hoặc chạy trình duyệt |
+| `MockMvcBuilders.standaloneSetup(controller)` | Controller, test-built MVC subset | Lacks full Spring Security config and app filters by default |
+| `MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())` | `WebApplicationContext` and `FilterChainProxy` integration | Better reflects app config, still simulated request/response |
+| Spring Boot `@SpringBootTest` + `@AutoConfigureMockMvc` | Boot-configured `ApplicationContext` and `MockMvc` | Tests the real app filter chain; still opens no socket or browser |
 
-Với slice test như **@WebMvcTest**, phạm vi bean và cấu hình cũng có thể khác ứng dụng đầy đủ. Nếu test được tạo với **addFilters=false**, các kiểm tra Spring Security filter có thể bị vô hiệu. Luôn kiểm tra test có thật sự chạy filter hay không trước khi diễn giải kết quả.
+With slice tests like **`@WebMvcTest`**, bean scope and configuration can also differ from the full app. If initialized with **`addFilters=false`**, Spring Security filter checks are disabled. Always verify whether filters actually run before interpreting results.
 
-## 3. Minh họa bằng một ứng dụng Servlet nhỏ
+## 3. Illustration with a Small Servlet Application
 
-Để đánh giá đúng giới hạn kiểm thử, trước hết xây dựng một ví dụ có hành vi rõ ràng. Endpoint công khai dùng để đo security headers; endpoint thay đổi dữ liệu đòi hỏi xác thực và CSRF khi sử dụng session/browser login. Ví dụ hướng tới Spring Security Servlet với cấu hình lambda.
+To evaluate testing limits accurately, first build a clear behavioral example. A public endpoint measures security headers; a state-changing endpoint requires authentication and CSRF under session/browser login. The example uses Spring Security Servlet lambda configuration.
 
 ~~~java
 package example.security;
@@ -109,7 +109,7 @@ public class ExampleApplication {
                 .anyRequest().authenticated()
             )
             .formLogin(Customizer.withDefaults());
-        // CSRF và các security headers mặc định vẫn được giữ nguyên.
+        // Default CSRF and security headers remain enabled.
         return http.build();
     }
 
@@ -128,7 +128,7 @@ public class ExampleApplication {
 }
 ~~~
 
-Khi dựng MockMvc với filter chain đã được kết nối, ta có thể thử quy tắc CSRF và HSTS:
+Once MockMvc is wired with the filter chain, we can test CSRF and HSTS rules:
 
 ~~~java
 package example.security;
@@ -186,41 +186,41 @@ class ServletSecurityMockTest {
 }
 ~~~
 
-Các kiểm thử này đưa ra ba nhận định hợp lệ:
+These tests support three valid conclusions:
 
-1. Filter CSRF đang chặn POST không có CSRF token theo cấu hình ví dụ.
-2. Request được gắn Authentication giả lập và CSRF token hợp lệ qua test helper có thể được xử lý.
-3. Spring Security HSTS header writer đang ghi header khi request được xem là secure, và không ghi HSTS trên request insecure trong cấu hình mặc định.
+1. The CSRF filter blocks POST without a CSRF token under this config.
+2. A request given mock `Authentication` and a valid CSRF token via test helpers can proceed.
+3. Spring Security's HSTS header writer emits HSTS when a request is considered secure and omits HSTS on insecure requests under default config.
 
-Nhưng các test **không chứng minh** rằng người dùng có thể lấy CSRF token thật sau login, cookie được browser lưu, token được làm mới đúng khi session đổi, chứng chỉ TLS hợp lệ hoặc trình duyệt đã ghi nhớ HSTS. Việc hiểu đúng giới hạn này ngăn kết luận bảo mật vượt quá bằng chứng.
+However, these tests **do not prove** that users can actually obtain a real CSRF token after login, that browsers save cookies, that tokens refresh properly on session rotation, that TLS certificates are valid, or that browsers remember HSTS. Recognizing these boundaries keeps security conclusions proportional to the evidence.
 
-> **Lưu ý phiên bản:** ví dụ dùng API Servlet và Spring Security hiện đại; package hoặc cấu hình khởi tạo test có thể thay đổi theo phiên bản Spring Boot.
+> **Version note:** examples use modern Servlet and Spring Security APIs; packages or test configuration details may vary by Spring Boot version.
 
-## 4. Bẫy số một: giả lập xác thực và CSRF thay cho luồng đăng nhập thật
+## 4. Trap One: Mocking Authentication and CSRF Instead of Real Login Flows
 
-Các helper như **with(user("alice"))**, **@WithMockUser**, **with(csrf())** và **formLogin()** hữu ích cho từng mục đích khác nhau.
+Helpers like **`with(user("alice"))`**, **`@WithMockUser`**, **`with(csrf())`**, and **`formLogin()`** serve different purposes.
 
-| Công cụ | Điều được giả lập hoặc kiểm tra | Điều chưa được chứng minh |
+| Tool | What is mocked or checked | What remains unproven |
 |---|---|---|
-| with(user("alice")) | Gắn Authentication hợp lệ cho request kiểm thử | Xác thực mật khẩu, captcha, MFA, session fixation, cookie phiên |
-| @WithMockUser | Thiết lập security context cho test | Đăng nhập thật qua HTTP và lưu session trong trình duyệt |
-| with(csrf()) | Thêm CSRF token phù hợp với helper test | Browser nhận token bằng cách nào, có gửi được header/form đúng không |
-| with(csrf().useInvalidToken()) | Mô phỏng token sai để kiểm thử từ chối | Cách token sai xuất hiện trong đời thực và phản ứng frontend |
-| formLogin() | Gửi request theo endpoint/cơ chế form login của Spring Security Test | Tính đúng đắn của HTML form, JavaScript, cookie jar và navigation của browser |
+| `with(user("alice"))` | Attaches valid `Authentication` to test request | Password verification, captcha, MFA, session fixation, session cookie |
+| `@WithMockUser` | Populates security context for test | Real HTTP login and browser session persistence |
+| `with(csrf())` | Injects a valid CSRF token via test helper | How the browser fetches the token and sends header/form correctly |
+| `with(csrf().useInvalidToken())` | Simulates wrong token to test rejection | How bad tokens arise in production and how frontend reacts |
+| `formLogin()` | Sends request using Spring Security Test's form-login builder | Correctness of HTML forms, JavaScript, browser cookie jar, and navigation |
 
-**Ví dụ false positive:** một test POST dùng with(user("alice")).with(csrf()) nhận 204 nên nhóm phát triển kết luận SPA hoạt động. Trong browser thật, fetch quên gửi header CSRF hoặc cookie session; server trả 403. MockMvc đã **tự đưa vào** những giá trị mà frontend chưa bao giờ gửi.
+**False positive example:** a POST test using `with(user("alice")).with(csrf())` gets 204, so the team concludes the SPA works. In a real browser, `fetch` forgets the CSRF header or session cookie, and the server returns 403. MockMvc **injected** values the frontend never sent.
 
-### Nên phân chia ca kiểm thử CSRF
+### Split CSRF Tests by Layer
 
-- **MockMvc:** thiếu CSRF token → 403; token sai → 403; token hợp lệ cùng Authentication → request qua được filter; logout POST cần CSRF khi cấu hình bật.
-- **HTTP client qua container:** login thật để nhận session; gọi endpoint nhận CSRF token theo cơ chế ứng dụng; POST với cookie/token được cấp; xác nhận session/token tương ứng hoạt động.
-- **Browser E2E:** mở trang login, nhập thông tin, thao tác form/SPA, xác nhận frontend tự gửi token phù hợp và xử lý khi CSRF hết hiệu lực hoặc session hết hạn.
+- **MockMvc:** missing CSRF token → 403; wrong token → 403; valid token with `Authentication` → passes filter; POST logout enforces CSRF when enabled.
+- **HTTP client against container:** perform real login to receive a session; call the CSRF token endpoint per app contract; POST with received cookie/token; verify session/token pairing works.
+- **Browser E2E:** open login page, enter credentials, exercise form/SPA, confirm frontend attaches the proper token and handles expired CSRF/sessions cleanly.
 
-Khi kiểm thử CSRF qua browser, cần nhớ **CORS** và **SameSite** có thể ảnh hưởng request cross-origin nhưng không thay thế cơ chế CSRF theo mô hình session cookie. Một test có token hợp lệ do helper tạo ra không chứng minh tất cả những lớp phối hợp đó đã đúng.
+When testing CSRF in browsers, remember **CORS** and **SameSite** affect cross-origin requests yet do not replace CSRF protection under session-cookie authentication. A helper-generated token test does not prove all those layers work together.
 
-## 5. Bẫy số hai: CORS là chính sách do trình duyệt thực thi
+## 5. Trap Two: CORS Is Enforced by the Browser
 
-**CORS** hoạt động thông qua phản hồi của server cùng cơ chế kiểm soát đọc response trong trình duyệt. Spring Security có thể xử lý preflight và ghi Access-Control-Allow-Origin, Access-Control-Allow-Methods, Access-Control-Allow-Headers, Access-Control-Allow-Credentials. MockMvc cho phép kiểm tra header và status của preflight, ví dụ:
+**CORS** operates via server response headers paired with browser response-reading restrictions. Spring Security handles preflight and writes `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, and `Access-Control-Allow-Credentials`. MockMvc can inspect preflight headers and status, for example:
 
 ~~~java
 mockMvc.perform(options("/api/orders")
@@ -234,17 +234,17 @@ mockMvc.perform(options("/api/orders")
     ));
 ~~~
 
-Test trên giả định ứng dụng **đã cấu hình** CORS để cho phép origin và phương thức/headers tương ứng; nếu ứng dụng không có quy tắc này, status và header mong đợi phải thay đổi. Import options từ MockMvcRequestBuilders.
+This test assumes the application **already configures** CORS to allow that origin, method, and header; otherwise expected statuses and headers must change. Import `options` from `MockMvcRequestBuilders`.
 
-**Giới hạn:** MockMvc không vận hành trình duyệt, nên nó không tự chặn mã JavaScript đọc một response thiếu Access-Control-Allow-Origin. Một HTTP client thông thường cũng có thể đọc response mà browser sẽ chặn JavaScript. Ngược lại, một browser có thể thực hiện preflight OPTIONS trước POST dù test MockMvc chỉ gọi thẳng POST.
+**Limitation:** MockMvc runs no browser, so it never blocks JavaScript from reading a response lacking `Access-Control-Allow-Origin`. An ordinary HTTP client can also read responses a browser would hide from JS. Conversely, a browser may issue a preflight OPTIONS before POST even when MockMvc tests call POST directly.
 
-Khi cần bằng chứng CORS hoạt động trong sản phẩm, cần mở frontend ở **origin thật khác origin API**, dùng fetch với mode/credentials đúng thực tế, rồi quan sát Network và kết quả JavaScript. Nên thử cả origin được phép và origin không được phép. Phân biệt lỗi CORS với lỗi DNS, kết nối, TLS, redirect, cookie SameSite hoặc xác thực.
+When proving CORS in practice, host the frontend on a **real origin different from the API origin**, call `fetch` with realistic mode/credentials, and inspect Network and JS behavior for both allowed and disallowed origins. Distinguish CORS failures from DNS, connectivity, TLS, redirect, SameSite cookie, or authentication errors.
 
-Điều đặc biệt quan trọng là **CORS không phải cơ chế ủy quyền API**. Kẻ gửi request bằng HTTP client không bị chính sách đọc response trong trình duyệt ràng buộc như JavaScript; backend vẫn phải xác thực, phân quyền và kiểm tra CSRF khi cần.
+Crucially, **CORS is not an API authorization mechanism**. Clients using plain HTTP tools are not bound by browser JS read restrictions; the backend must still authenticate, authorize, and check CSRF as needed.
 
-## 6. Bẫy số ba: cookie trong MockMvc không phải cookie jar trình duyệt
+## 6. Trap Three: Cookies in MockMvc Are Not a Browser Cookie Jar
 
-Trong MockMvc, có thể tự tạo Cookie hoặc thêm Set-Cookie vào response. Điều này hữu ích để kiểm tra cookie attribute, tên, Path, Domain và điều kiện khi filter/controller ghi cookie.
+In MockMvc you can attach a `Cookie` or inspect `Set-Cookie` headers—handy for checking cookie attributes, names, `Path`, `Domain`, and when filters/controllers emit cookies.
 
 ~~~java
 mockMvc.perform(get("/public/ping")
@@ -252,31 +252,31 @@ mockMvc.perform(get("/public/ping")
     .andExpect(status().isOk());
 ~~~
 
-Ở ví dụ này, **SESSION** là cookie do test chủ động tạo và gắn vào request. Test không hề chứng minh browser chấp nhận, giữ, gửi hay loại bỏ cookie đó. Cookie kiểu Servlet dùng package jakarta.servlet ở Servlet 6 / Spring Boot 3; dự án Servlet đời cũ có thể dùng javax.servlet.
+Here **`SESSION`** is constructed and attached explicitly by the test. The test does not prove browsers accept, retain, send, or purge that cookie. Servlet `Cookie` lives in `jakarta.servlet` on Servlet 6 / Spring Boot 3; legacy Servlet projects may use `javax.servlet`.
 
-Những quy tắc quan trọng nằm ngoài việc MockMvc tự động thực thi:
+Key rules outside what MockMvc enforces automatically:
 
-| Thuộc tính/cơ chế | MockMvc có thể kiểm tra | Cần kiểm chứng trong môi trường thật |
+| Attribute / mechanism | What MockMvc can check | Must verify in real environment |
 |---|---|---|
-| Secure | Response chứa attribute Secure | Browser không gửi cookie qua HTTP thông thường; các ngoại lệ localhost cần xem theo browser |
-| HttpOnly | Server có phát HttpOnly | JavaScript không đọc được cookie thông qua document.cookie |
-| SameSite=Lax/Strict/None | Giá trị Set-Cookie được phát | Browser có gửi cookie theo loại điều hướng hoặc cross-site request không |
-| Domain, Path | Attribute được sinh đúng | Cookie thuộc host/path nào, có được gửi đến URL đích hay không |
-| Expires, Max-Age | Server phát chính sách thời hạn | Cookie hết hiệu lực trong browser đúng thời điểm |
-| Partitioned và chính sách chặn cookie bên thứ ba | Có thể kiểm tra chuỗi header hỗ trợ | Browser hỗ trợ và phân vùng/lọc cookie ra sao |
-| Session cookie do container tạo | Cấu hình hoặc response mô phỏng có cookie | Container phát JSESSIONID/SESSION đúng context path, Secure và thuộc tính khác |
+| `Secure` | Response includes `Secure` attribute | Browser refuses sending cookie over plain HTTP; localhost exceptions vary by browser |
+| `HttpOnly` | Server sets `HttpOnly` flag | JavaScript cannot read cookie via `document.cookie` |
+| `SameSite=Lax/Strict/None` | Emitted `Set-Cookie` value | Whether browser attaches cookie on navigations or cross-site fetches |
+| `Domain`, `Path` | Emitted attributes match expected values | Which hosts/paths hold the cookie and receive it on target URLs |
+| `Expires`, `Max-Age` | Server sends lifetime policy | Browser evicts cookie at the intended time |
+| `Partitioned` and 3rd-party cookie blocking | Header attribute string formatting | Actual browser support and cookie partitioning/filtering |
+| Container-created session cookie | Mocked config or response cookies | Container sets `JSESSIONID`/`SESSION` with proper context path, `Secure`, and attributes |
 
-**False positive thường gặp:** test MockMvc gửi thẳng cookie SESSION rồi API xác thực thành công, nhưng frontend thực tế truy cập cross-site và browser không gửi cookie vì SameSite, Secure hoặc cấu hình fetch credentials. Cần kiểm tra cookie jar, Network request headers và chính sách browser trên đúng host/origin.
+**Common false positive:** MockMvc manually passes the `SESSION` cookie and auth succeeds, while production frontends hit the API cross-site and browsers withhold cookies due to `SameSite`, `Secure`, or fetch credentials mode. Inspect the cookie jar, Network request headers, and browser policy on the actual host/origin.
 
-**Đối với session fixation và logout:** test với MockHttpSession có thể xác minh việc gọi invalidate hoặc thay Session ID ở mức framework. Tuy nhiên, kiểm chứng giá trị session ID mới sau login, cookie sau logout, session hết hạn, store Redis và hành vi nhiều tab/máy chủ cần thêm HTTP client có cookie jar hoặc browser.
+**For session fixation and logout:** `MockHttpSession` tests can confirm framework-level invalidation and session ID rotation. However, verifying the newly issued cookie ID after login, cookie cleanup after logout, expiry, Redis backing stores, and multi-tab/multi-node behavior requires an HTTP client with a cookie jar or a browser.
 
-## 7. Bẫy số bốn: security headers chỉ được quan sát, chưa được thực thi
+## 7. Trap Four: Security Headers Are Merely Observed, Never Enforced
 
-Các lớp phòng vệ header có hai nửa: **server phát chính sách** và **browser thực thi chính sách**. MockMvc chủ yếu quan sát nửa đầu.
+Header-based defenses have two halves: **the server emitting the policy** and **the browser enforcing it**. MockMvc observes mainly the first half.
 
-### CSP: header đúng không chứng minh script đã bị chặn
+### CSP: Correct Headers Do Not Prove Scripts Were Blocked
 
-MockMvc có thể xác nhận:
+MockMvc can verify:
 
 ~~~java
 mockMvc.perform(get("/public/ping").secure(true))
@@ -286,120 +286,120 @@ mockMvc.perform(get("/public/ping").secure(true))
     ));
 ~~~
 
-Test trên chỉ hợp lệ khi ứng dụng có **cấu hình CSP tường minh**; Spring Security không tự bật một CSP đầy đủ cho mọi ứng dụng. Ngay cả khi assertion đạt, browser có thể gặp các vấn đề khác:
+This test is only meaningful when the app **explicitly configures CSP**; Spring Security does not enable a full CSP for every app by default. Even when assertions pass, browsers can hit separate issues:
 
-- Inline script trong HTML không có nonce/hash phù hợp và bị CSP chặn.
-- Nonce được server cấp nhưng template render sai; nonce tái sử dụng không phù hợp với thiết kế.
-- script-src hoặc connect-src cho phép quá rộng, khiến ứng dụng tải tài nguyên ngoài dự kiến.
-- Content-Security-Policy-Report-Only chỉ thu thập vi phạm, **không cưỡng chế chặn** giống header Content-Security-Policy.
-- Worker, iframe, font, image hoặc WebSocket chịu tác động bởi directive tương ứng khác với giả định của tác giả.
+- Inline HTML scripts lack matching nonce/hash and get blocked by CSP.
+- Server generates a nonce yet templates render it incorrectly, or nonces are reused improperly.
+- `script-src` or `connect-src` is overly permissive, allowing unexpected resource loads.
+- `Content-Security-Policy-Report-Only` reports violations **without enforcing blocking** like `Content-Security-Policy`.
+- Workers, iframes, fonts, images, or WebSockets behave differently under directives than expected.
 
-Cần dùng browser DevTools, CSP violation reports và kịch bản tải script thật để xác minh. Xem console và hành vi giao diện; không kết luận CSP “chống XSS thành công” chỉ từ sự hiện diện của header.
+Use browser DevTools, CSP violation reports, and real script-loading tests to verify. Inspect the console and UI rather than declaring "XSS blocked by CSP" from header presence alone.
 
-### Clickjacking: X-Frame-Options và frame-ancestors
+### Clickjacking: `X-Frame-Options` and `frame-ancestors`
 
-MockMvc có thể kiểm tra X-Frame-Options: DENY hoặc Content-Security-Policy chứa frame-ancestors. Nhưng để chứng minh trang không bị nhúng, hãy tạo trang khác origin có iframe trỏ tới trang được bảo vệ, sau đó quan sát browser từ chối render. frame-ancestors cần được áp dụng trên **trang bị nhúng**, không phải trên trang cha. Các chính sách và browser cũ có thể xử lý khác nhau.
+MockMvc checks `X-Frame-Options: DENY` or CSP `frame-ancestors`. To prove framing is blocked, host a cross-origin page with an `<iframe>` targeting the protected page and confirm the browser refuses rendering it. `frame-ancestors` must appear on **the embedded page**, not the parent page. Older policies and browsers can vary.
 
-### HSTS: secure(true) không mở TLS
+### HSTS: `secure(true)` Does Not Enable TLS
 
-Kiểm thử MockMvc:
+A MockMvc test:
 
 ~~~java
 mockMvc.perform(get("/public/ping").secure(true))
     .andExpect(header().exists("Strict-Transport-Security"));
 ~~~
 
-chứng minh Spring Security coi request là secure và ghi HSTS theo cấu hình. Nó **không** chứng minh:
+proves Spring Security treats the request as secure and emits HSTS per configuration. It **does not** prove:
 
-- Domain có certificate hợp lệ và TLS handshake thành công.
-- HTTP ở biên mạng được redirect sang HTTPS.
-- Trình duyệt đã ghi nhớ max-age hoặc tự nâng cấp URL http://.
-- includeSubDomains không làm hỏng các dịch vụ con chưa hỗ trợ HTTPS.
-- Reverse proxy chuyển scheme đúng để request.isSecure() phản ánh HTTPS bên ngoài.
+- The domain has a valid certificate and TLS handshakes succeed.
+- Edge HTTP redirects to HTTPS.
+- The browser cached `max-age` or auto-upgrades `http://` URLs.
+- `includeSubDomains` won't break sub-services lacking HTTPS support.
+- The reverse proxy forwards scheme headers accurately so `request.isSecure()` reflects external HTTPS.
 
-Các header như X-Content-Type-Options, Referrer-Policy, Permissions-Policy, Cache-Control có cùng giới hạn: test header là cần thiết, nhưng kết quả chặn MIME sniffing, referrer, API trình duyệt hoặc cache phụ thuộc ngữ cảnh thực thi thật.
+Headers like `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, and `Cache-Control` share the same limit: header tests are necessary, yet MIME-sniffing blocks, referrer stripping, browser API gating, and caching depend on real execution environments.
 
-## 8. Bẫy số năm: HTTP firewall và Servlet container xử lý request theo các bước khác nhau
+## 8. Trap Five: HTTP Firewall and Servlet Containers Process Requests in Different Steps
 
-Spring Security **StrictHttpFirewall** có thể từ chối những request bất thường như đường dẫn không hợp lệ hoặc chuỗi đã được mã hóa/chuẩn hóa nguy hiểm theo chính sách. Tuy nhiên, request từ mạng đi qua nhiều lớp trước khi tới Spring Security:
+Spring Security's **`StrictHttpFirewall`** rejects malformed requests such as unnormalized paths or dangerous encoded sequences per policy. Yet network requests traverse multiple layers before Spring Security sees them:
 
 ~~~mermaid
 flowchart LR
     A["Raw HTTP request"] --> B["Proxy / WAF"]
-    B --> C["HTTP parser của Servlet container"]
-    C --> D["Servlet mapping và URL decoding"]
+    B --> C["Servlet container HTTP parser"]
+    C --> D["Servlet mapping and URL decoding"]
     D --> E["StrictHttpFirewall"]
     E --> F["SecurityFilterChain / Controller"]
 ~~~
 
-MockMvc bắt đầu từ MockHttpServletRequest được dựng bằng API, nên một số biến đổi sẽ **không giống** việc container nhận raw bytes qua socket. Ví dụ:
+MockMvc starts from an API-constructed `MockHttpServletRequest`, so certain transformations **differ** from containers reading raw bytes off sockets. For instance:
 
-- Container có thể chặn URL sai cú pháp, request line/header quá dài hoặc ký tự không hợp lệ trước khi Spring Security nhận request.
-- Reverse proxy có thể chuẩn hóa hoặc giải mã URL, chuyển đổi dấu phân tách, xử lý semicolon/path parameter hoặc loại bỏ header.
-- Container có quy tắc với encoded slash, percent-encoding lặp, path traversal và cách ánh xạ servlet; kết quả có thể khác request builder của MockMvc.
-- Spring Security có thể từ chối request chỉ sau khi container đã biến đổi đường dẫn; kết luận từ một chuỗi URL dựng bằng mock có thể không phản ánh raw request thật.
+- The container may reject malformed URLs, oversized request lines/headers, or illegal characters before Spring Security sees the request.
+- Reverse proxies may normalize or decode URLs, rewrite separators, alter semicolon/path parameters, or drop headers.
+- Containers apply rules for encoded slashes, double percent-encoding, path traversal, and servlet mapping that differ from MockMvc's request builder.
+- Spring Security might reject requests only after container transformation; mock-built URL strings may not reflect live raw requests.
 
-**Chiến lược kiểm thử hợp lý:**
+**Sound testing strategy:**
 
-1. Dùng MockMvc để kiểm tra matcher và quyết định của StrictHttpFirewall với request mô phỏng có chủ đích.
-2. Dùng HTTP client kết nối tới embedded container để xác minh raw request được parser, container và Spring Security xử lý cùng nhau.
-3. Khi có proxy/WAF, gửi request qua **cổng công khai** để xác minh chuẩn hóa đường dẫn và status cuối cùng. Ghi lại các giá trị request URI/path mà ứng dụng thực sự nhận.
-4. Không chỉ dựa vào status: xem tầng nào từ chối (400 từ container, 403 từ security policy, status tùy firewall/handler), log hợp lệ và tính nhất quán của request path.
+1. Use MockMvc to test matchers and `StrictHttpFirewall` decisions on deliberately crafted simulated inputs.
+2. Use an HTTP client hitting an embedded container to verify raw requests handled jointly by parser, container, and Spring Security.
+3. With a proxy/WAF, send requests through the **public port** to check path normalization and final status codes, logging the exact URI/path the app receives.
+4. Look beyond status codes: identify which layer rejected (400 from container, 403 from security policy, firewall/handler status), review sanitized logs, and verify path consistency.
 
-Các phép thử này cần được thực hiện trên hệ thống được phép kiểm thử, với input được kiểm soát. Mục tiêu là xác minh cùng một tài nguyên không được diễn giải trái ngược giữa proxy, container và authorization matcher.
+Perform these checks on authorized test environments using controlled inputs. The goal is ensuring the same resource is never interpreted inconsistently between proxy, container, and authorization matchers.
 
-## 9. Bẫy số sáu: HTTP session giả lập không tái tạo vòng đời phiên thật
+## 9. Trap Six: Mocked HTTP Sessions Do Not Replicate Real Session Lifecycles
 
-MockHttpSession hữu ích cho test logic dùng session. Nhưng trong deployment thật, phiên còn liên quan cookie, timeout, session store, luồng đồng thời, nhiều node và chính sách bảo mật khi đăng nhập/đăng xuất.
+`MockHttpSession` works well for testing session-dependent logic. In real deployments, however, sessions also involve cookies, timeouts, session stores, concurrency, multiple nodes, and login/logout security policies.
 
-| Tình huống | MockMvc nên kiểm tra | Cần kiểm tra bổ sung |
+| Scenario | What MockMvc should check | Additional verification needed |
 |---|---|---|
-| Session invalidation sau logout | Handler/logout filter gọi hủy session và request sau không được xác thực | HTTP client tái sử dụng cookie cũ phải bị từ chối |
-| Session fixation protection | Session authentication strategy của Spring Security | Trình duyệt nhận session ID mới và cookie cũ không mở phiên cũ |
-| Session timeout | Logic ứng dụng khi phiên không hợp lệ | Timeout thật trong container/session store, UI và request song song |
-| Concurrent sessions | Chính sách giới hạn phiên tại Spring Security | Hai browser/session độc lập, session registry và kho phân tán |
-| Spring Session/Redis | Tương tác với repository được khởi tạo trong test | Nhiều node, TTL, xóa session và độ trễ đồng bộ |
-| Session cookie attributes | Giá trị có thể quan sát từ response/config | Domain/Path/Secure/HttpOnly/SameSite thực được trình duyệt chấp nhận |
-| Remember-me | Logout handler và repository token | Browser còn cookie/token hay tự đăng nhập lại không |
+| Session invalidation after logout | Logout handler invalidates session and follow-up requests are unauthenticated | HTTP client replaying old cookie must be rejected |
+| Session fixation protection | Spring Security session authentication strategy | Browser receives new session ID and old cookie cannot open prior session |
+| Session timeout | App behavior when session becomes invalid | Real timeout in container/session store, UI, and concurrent calls |
+| Concurrent sessions | Spring Security session limit policy | Two independent browsers/sessions, session registry, and shared store |
+| Spring Session / Redis | Interaction with test-wired repository | Multi-node replication, TTL, deletion, and sync lag |
+| Session cookie attributes | Observable attributes in response/config | Browser accepts `Domain`/`Path`/`Secure`/`HttpOnly`/`SameSite` |
+| Remember-me | Logout handler and token repository | Confirm browser retains no cookie/token or fails silent re-auth |
 
-**False positive:** một test dùng with(user("alice")) và kiểm tra endpoint trả 200 không có session thật được phát qua login. Khi session store Redis sai cấu hình hoặc cookie trình duyệt không lưu, sản phẩm vẫn có thể mất đăng nhập trên từng request, dù test vẫn xanh.
+**False positive:** a test using `with(user("alice"))` sees an endpoint return 200 without any real login session ever issued. When Redis session stores are misconfigured or browser cookies fail to stick, users lose login state on every request in production even though tests are green.
 
-Khi cần chứng minh phiên hoạt động qua nhiều request, hãy dùng client có **CookieManager** hoặc browser context duy trì cookie, thực hiện login thật, gọi API, logout rồi thử dùng lại cookie cũ. Nếu ứng dụng nhiều node, lặp qua từng node hoặc load balancer theo cấu hình đã kiểm soát.
+To prove session continuity across requests, use a client with a **`CookieManager`** or a persistent browser context: perform real login, call APIs, log out, then replay old cookies. For clustered apps, exercise multiple nodes behind the load balancer.
 
-## 10. Các giới hạn bổ sung của Servlet container và đường mạng
+## 10. Additional Limits of Servlet Containers and Networking
 
-| Khả năng | MockMvc hữu ích ở mức | Chỉ môi trường thật mới xác minh đầy đủ |
+| Capability | Where MockMvc helps | Only real environments verify fully |
 |---|---|---|
-| HTTP redirect | Status và Location do ứng dụng sinh | Client theo redirect, cổng và URL công khai, xử lý POST 301/302/307/308 |
-| Multipart upload | Controller, validation, filter đối với mock multipart | Parser multipart của container, giới hạn file/part, kích thước, bộ nhớ/đĩa |
-| Request body/header limits | Logic kiểm tra sau khi request đến Spring | Giới hạn server/proxy, status 400/413/431, timeout |
-| TLS, client certificate | Policy khi request được đánh dấu secure hoặc có certificate giả lập | Certificate thật, cipher/TLS handshake, mTLS và proxy |
-| Async request/streaming | Một phần async dispatch, MVC async handling | Kết nối chậm, ngắt kết nối, backpressure, timeout và thread scheduling |
-| Encoding và URL normalization | Logic MVC/filter với request được dựng | Raw HTTP parser, encoding kép, path/host canonicalization |
-| CDN và cache | Cache-Control, Vary, ETag trong response | Shared cache, service worker, bfcache, invalidation và proxy |
-| HTTP version/cookies | Header và API Servlet | HTTP/2/3, SameSite enforcement, nhiều host và browser versions |
-| Frontend SPA | JSON/status hợp đồng API | JavaScript state, fetch credentials, nhiều tab, navigation, history |
+| HTTP redirects | Status and `Location` generated by app | Client following redirects, public host/port, 301/302/307/308 POST handling |
+| Multipart upload | Controller, validation, filters on mock multipart | Container multipart parser, file/part limits, memory/disk thresholds |
+| Request body/header limits | App logic once request reaches Spring | Server/proxy caps, 400/413/431 responses, timeouts |
+| TLS, client certificates | Policy when flagged secure or given mock certificate | Real certificates, cipher/TLS handshake, mTLS, proxy termination |
+| Async requests / streaming | Basic async dispatch and MVC async handling | Slow clients, disconnects, backpressure, timeouts, thread scheduling |
+| Encoding & URL normalization | MVC/filter logic on built requests | Raw HTTP parser, double encoding, path/host canonicalization |
+| CDN and caching | `Cache-Control`, `Vary`, `ETag` in responses | Shared caches, service workers, bfcache, invalidation, proxies |
+| HTTP versions / cookies | Servlet API and headers | HTTP/2/3, SameSite enforcement, multi-host and browser differences |
+| Frontend SPA | API JSON/status contracts | JavaScript state, `fetch` credentials, multi-tab sync, navigation history |
 
-Một tình huống kinh điển là **server response có Cache-Control: no-store nhưng UI vẫn hiện dữ liệu cũ khi nhấn Back**. MockMvc kiểm tra được header; để phát hiện stale state, phải thử browser history, memory store, bfcache và service worker. Ngược lại, UI có thể xóa hồ sơ cũ nhưng session server vẫn còn hiệu lực; cần kiểm thử reuse cookie/request ở tầng HTTP.
+A classic scenario: **server responses include `Cache-Control: no-store`, yet the UI displays stale data when pressing Back**. MockMvc verifies the header; catching stale views requires testing browser history, memory stores, bfcache, and service workers. Conversely, the UI may clear old views while the server session stays alive; replay cookies/requests at the HTTP layer.
 
-## 11. Thiết kế ba tầng kiểm thử bổ sung nhau
+## 11. Designing Three Complementary Testing Layers
 
-### Tầng A — MockMvc: nhanh, xác minh quy tắc ứng dụng
+### Layer A — MockMvc: Fast Verification of Application Rules
 
-Dành cho kiểm thử mỗi commit hoặc pull request:
+Run on every commit or pull request:
 
-- CSRF thiếu/sai/đúng token và status trả về.
-- Quyền truy cập theo vai trò và security matcher.
-- Filter chain thực sự được gắn vào MockMvc.
-- Header CSP/HSTS/X-Frame-Options/cache, redirect Location.
-- CORS preflight và Access-Control-* trên response giả lập.
-- Logout handler, session policy và HTTP firewall ở mức dữ liệu MockHttpServletRequest.
+- Missing/invalid/valid CSRF tokens and statuses.
+- Role-based access and security matchers.
+- Real filter chain wired into MockMvc.
+- CSP/HSTS/`X-Frame-Options`/cache headers and redirect `Location`.
+- CORS preflight and `Access-Control-*` on simulated responses.
+- Logout handlers, session policies, and HTTP firewall on `MockHttpServletRequest` inputs.
 
-Kết quả tầng A xác nhận **logic ứng dụng trong framework**, không nên gắn nhãn “browser validated”.
+Layer A confirms **in-framework application logic**; never label it "browser validated."
 
-### Tầng B — Embedded Servlet container: HTTP thực, vẫn có thể tự động hóa
+### Layer B — Embedded Servlet Container: Real HTTP, Still Automated
 
-Khởi động ứng dụng trong test bằng server port ngẫu nhiên, gửi request bằng Java HttpClient, REST client hoặc công cụ tương đương qua localhost. Với Spring Boot phiên bản dùng @LocalServerPort từ package org.springframework.boot.test.web.server:
+Start the app on a random test port and send requests with Java `HttpClient`, a REST client, or equivalent over `localhost`. Using `@LocalServerPort` from `org.springframework.boot.test.web.server`:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -438,94 +438,94 @@ class RealServletHttpTest {
 }
 ~~~
 
-Test này xác minh request đi qua **HTTP socket và embedded Servlet container**. Nó **không** chứng minh HTTPS/TLS, reverse proxy, CORS browser hoặc các kiểm soát ở edge. Với API/chính sách đặc thù, thêm request qua cookie jar, payload vượt giới hạn, URL được encode, redirect và session. Nếu cần HTTPS, phải bật TLS cho test server và dùng client thực sự xác minh chứng chỉ theo cấu hình kiểm thử.
+This verifies requests travel over an **HTTP socket and embedded Servlet container**. It **does not** verify HTTPS/TLS, reverse proxies, browser CORS, or edge controls. For specific APIs/policies, add tests with cookie jars, oversized payloads, encoded URLs, redirects, and sessions. When HTTPS is needed, enable TLS on the test server and use a client that strictly validates test certificates.
 
-### Tầng C — Browser và hạ tầng: xác minh hành vi thật
+### Layer C — Browser and Infrastructure: Verifying Real Behavior
 
-Dùng Playwright, Selenium hoặc trình duyệt được nhóm dự án hỗ trợ; chạy qua URL HTTPS của môi trường tích hợp có TLS/proxy và origin/cookie giống cấu hình sản phẩm. Một kịch bản E2E nên xác minh:
+Use Playwright, Selenium, or a project-supported browser against an integration environment HTTPS URL matching production TLS/proxy/origin/cookie setups. An E2E scenario should check:
 
-1. Mở ứng dụng qua HTTPS, đăng nhập bằng form/flow thật, xác nhận browser lưu cookie và nhận CSRF token đúng.
-2. Thao tác POST từ UI, quan sát CSRF header và session cookie được gửi theo chính sách SameSite/credentials.
-3. Kiểm tra console/network: CSP không chặn tài nguyên hợp lệ và có chặn script/iframe bị cấm; CORS cho phép origin hợp lệ và không cho phép đọc ở origin khác.
-4. Mở hai tab, logout ở tab A và thử truy cập lại tài nguyên bảo vệ từ tab B; không thấy dữ liệu riêng tư cũ sau refresh/Back.
-5. Kiểm tra network: HTTPS certificate hợp lệ, phản hồi HTTPS có HSTS, HTTP công khai redirect đúng URL, không xảy ra redirect loop.
+1. Open the app over HTTPS, log in with the real form/flow, and confirm the browser saves cookies and obtains a valid CSRF token.
+2. Trigger a POST from the UI and verify the CSRF header and session cookie accompany it per SameSite/credentials policies.
+3. Inspect console/network: CSP permits valid assets while blocking forbidden scripts/iframes; CORS permits approved origins and blocks cross-origin reads elsewhere.
+4. Open two tabs, log out in tab A, and attempt protected access from tab B; verify no stale private data appears after refresh or Back.
+5. Inspect network traffic: HTTPS certificate is valid, HTTPS responses carry HSTS, public HTTP redirects to the proper URL, and no redirect loops occur.
 
-Các bài kiểm thử browser cần tài khoản và dữ liệu test riêng, cùng tiêu chí rõ ràng cho mỗi hành động. Tránh chỉ kiểm tra “màn hình hiển thị đúng” mà bỏ qua status bảo mật của request. Khi test bị lỗi, lưu network trace, console messages và response headers để đối chiếu với MockMvc.
+Browser tests require dedicated test accounts/data and explicit pass criteria per action. Avoid checking only "the screen looks right" while ignoring security statuses. When tests fail, capture network traces, console messages, and response headers to compare against MockMvc.
 
 ~~~mermaid
 flowchart TD
-    A["Một quy tắc bảo mật cần chứng minh"] --> B{"Cơ chế nằm ở đâu?"}
+    A["Security rule to prove"] --> B{"Where is the mechanism enforced?"}
     B -->|"Filter / Controller"| C["MockMvc + spring-security-test"]
     B -->|"Servlet parser / session / socket"| D["Embedded container + HTTP client"]
-    B -->|"Cookie / CORS / CSP / HSTS"| E["Trình duyệt thật"]
-    B -->|"TLS / proxy / CDN / multi-node"| F["Integration qua hạ tầng công khai"]
-    C --> G["Tổng hợp bằng chứng"]
+    B -->|"Cookie / CORS / CSP / HSTS"| E["Real browser"]
+    B -->|"TLS / proxy / CDN / multi-node"| F["Integration via public infrastructure"]
+    C --> G["Synthesize evidence"]
     D --> G
     E --> G
     F --> G
 ~~~
 
-Không cần xây mọi loại test cho mọi endpoint. Chọn mức cao hơn khi cơ chế cần xác minh nằm ngoài phạm vi request giả lập hoặc khi xảy ra sai khác giữa môi trường test và triển khai.
+Not every endpoint needs every layer. Step up to a higher layer whenever the mechanism lies outside simulated requests or when discrepancies emerge between test and deployment environments.
 
-## 12. Ma trận bằng chứng theo lớp phòng vệ
+## 12. Evidence Matrix by Defense Layer
 
-| Cơ chế | Assertion tốt ở MockMvc | Bằng chứng cần thêm | Rủi ro nếu chỉ dùng mock |
+| Mechanism | Strong assertion in MockMvc | Additional evidence required | Risk if relying solely on mocks |
 |---|---|---|---|
-| Authentication | Request giả lập với quyền đúng bị cho phép/từ chối | Form login thật, cookie, MFA, trạng thái frontend | with(user()) che lỗi login/session |
-| Authorization | Security matcher, role, 401/403 | Test qua URL/cổng public và routing thực | Proxy rewrite path khiến matcher khác |
-| CSRF | Thiếu/sai token bị chặn; token đúng đi qua | Cách browser nhận, xoay vòng và gửi token | Frontend không có token hợp lệ |
-| CORS | Preflight và Access-Control-* đúng theo Origin | Cross-origin fetch trong browser | Server trả header nhưng browser vẫn chặn, hoặc API bị hiểu sai là đã có auth |
-| Cookies | Set-Cookie được sinh đúng attribute | Browser cookie jar, SameSite, Secure, domain/path | Cookie không được lưu/gửi |
-| Session | Session handler và policy | Login/logout với cookie thật; multi-node TTL | Session vẫn tồn tại hoặc biến mất bất ngờ |
-| HSTS | Header trên request được gắn secure | HTTPS TLS, trình duyệt HSTS cache, redirect HTTP | Không có HTTPS thật hoặc reverse proxy sai |
-| CSP | Directive/nonce trong header và HTML | Browser thực thi script, style, iframe, report | UI hỏng hoặc script trái phép vẫn chạy |
-| Clickjacking | X-Frame-Options, frame-ancestors | Trang khác origin thử iframe thực | Header đúng cú pháp nhưng phạm vi không phù hợp |
-| HTTP firewall | Request mô phỏng bị từ chối | Raw URL qua container/proxy | Parser/normalization khác nhau |
-| Cache | Cache-Control/Pragma/Expires | CDN, service worker, browser Back/bfcache | Nội dung riêng tư vẫn xuất hiện |
-| Secure redirect | Status 3xx, Location qua MockMvc | HTTP public, TLS/port/proxy, browser follow | Redirect loop hoặc Location nội bộ |
+| Authentication | Simulated privileged requests allowed/denied | Real form login, cookies, MFA, frontend state | `with(user())` hides login/session defects |
+| Authorization | Security matchers, roles, 401/403 | Public URL/port routing tests | Proxy path rewrites change matcher results |
+| CSRF | Missing/bad token blocked; valid passes | How browser obtains, rotates, and submits token | Frontend lacks a working token |
+| CORS | Preflight and `Access-Control-*` per `Origin` | Cross-origin fetch in browser | Server sends headers yet browser blocks, or API falsely assumed authenticated |
+| Cookies | `Set-Cookie` emitted with expected attributes | Browser cookie jar, `SameSite`, `Secure`, domain/path | Cookies dropped or withheld |
+| Session | Session handlers and policy | Real-cookie login/logout; multi-node TTL | Sessions persist unexpectedly or vanish |
+| HSTS | Header emitted on flagged-secure requests | Real HTTPS TLS, browser HSTS cache, HTTP redirects | Missing real HTTPS or broken reverse proxy |
+| CSP | Directives/nonces in headers and HTML | Browser script/style/iframe execution and reports | Broken UI or unauthorized script execution |
+| Clickjacking | `X-Frame-Options`, `frame-ancestors` | Cross-origin test page attempting real iframe embed | Valid header syntax with wrong scope |
+| HTTP firewall | Simulated anomalous requests rejected | Raw URLs via container/proxy | Divergent parser/normalization behavior |
+| Cache | `Cache-Control`/`Pragma`/`Expires` | CDN, service workers, Back/bfcache | Private content remains visible |
+| Secure redirect | 3xx status and `Location` in MockMvc | Public HTTP, TLS/port/proxy, browser follow | Redirect loops or internal `Location` leaks |
 
-## 13. Chẩn đoán khi MockMvc đạt nhưng sản phẩm vẫn lỗi
+## 13. Diagnosing Failures When MockMvc Passes Yet Production Fails
 
-| Hiện tượng thực tế | Tín hiệu test mock có thể đã bỏ qua | Việc cần làm |
+| Production symptom | Signal mock tests may have missed | Action to take |
 |---|---|---|
-| SPA luôn bị 403 CSRF dù test POST xanh | with(csrf()) tạo token thay frontend | Quan sát network request và cơ chế cấp CSRF token sau login |
-| Login trả 200 nhưng browser không giữ phiên | SameSite, Secure, Domain, credentials | Kiểm tra Set-Cookie, cookie jar và request tiếp theo |
-| CORS lỗi trên browser nhưng gọi bằng curl thành công | curl không cưỡng chế CORS | Thử fetch từ origin frontend thật và quan sát preflight |
-| CSP chặn script hợp lệ trong production | MockMvc chỉ kiểm tra header tồn tại | Xem console, nonce/hash và CSP directives trên trang thật |
-| HTTPS không có HSTS dù .secure(true) test xanh | TLS kết thúc ở proxy, request.isSecure() sai | Đối chiếu Forwarded/X-Forwarded-Proto và response ngoài edge |
-| HTTP redirect lặp vô hạn | Scheme/port nhận ở app khác ngoài proxy | Kiểm tra proxy trust và Location theo từng hop |
-| URL đã encode lọt vào route khác sau deploy | Container/proxy normalize khác MockMvc | Gửi raw request qua container/proxy, kiểm tra request URI/servlet path |
-| Logout trong test hủy session nhưng tab khác còn vào được | Session/token phân tán hoặc cookie khác còn hiệu lực | Kiểm thử bằng hai browser/session và node độc lập |
-| Nhấn Back sau logout vẫn thấy hồ sơ | Browser history/bfcache/frontend store | Browser E2E và bảo vệ API bằng session mới |
-| Upload quá lớn crash container | MockMultipartFile không giống multipart parser thật | HTTP integration với size limit thật và giám sát tài nguyên |
+| SPA always gets 403 CSRF despite green POST tests | `with(csrf())` generated tokens for the test | Inspect network requests and post-login CSRF token delivery |
+| Login returns 200 yet browser drops session | `SameSite`, `Secure`, `Domain`, credentials mode | Inspect `Set-Cookie`, cookie jar, and subsequent requests |
+| CORS fails in browser yet succeeds via `curl` | `curl` does not enforce CORS | Run `fetch` from real frontend origin and inspect preflight |
+| CSP blocks legitimate scripts in production | MockMvc checked only header presence | Check browser console, nonces/hashes, and live CSP directives |
+| HTTPS lacks HSTS despite passing `.secure(true)` tests | TLS terminates at proxy; wrong `request.isSecure()` | Check `Forwarded`/`X-Forwarded-Proto` and edge responses |
+| Infinite HTTP redirect loop | App sees different scheme/port than edge proxy | Verify proxy trust config and per-hop `Location` headers |
+| Encoded URLs hit unexpected routes after deploy | Container/proxy normalizes differently than MockMvc | Send raw requests through container/proxy; inspect request URI/servlet path |
+| Test logout invalidates session yet other tab stays in | Distributed session/tokens or separate cookies active | Test with two browsers/sessions across independent nodes |
+| Profile still visible after clicking Back post-logout | Browser history/bfcache/frontend store | Run browser E2E and enforce fresh-session API protection |
+| Oversized upload crashes container | `MockMultipartFile` differs from real multipart parsers | Run HTTP integration with real size limits and resource monitoring |
 
-Khi chẩn đoán, hãy hỏi theo thứ tự: **MockMvc đã giả lập điều kiện nào? Thành phần nào thực thi quy tắc ở production? Request đã đi qua các tầng nào trước khi tới Spring Security? Bằng chứng nào thiếu ở tầng browser/container/proxy?** Trả lời bốn câu này giúp chọn test bổ sung đúng chỗ.
+When troubleshooting, ask in order: **What conditions did MockMvc simulate? Which component enforces this rule in production? Which layers did the request traverse before reaching Spring Security? What evidence is missing from browser/container/proxy layers?** Answering these four questions points directly to the missing test.
 
-## 14. Bài thực hành: hoàn thiện bộ kiểm thử bảo vệ ứng dụng
+## 14. Capstone Lab: Completing the Application Protection Test Suite
 
-### Bối cảnh
+### Context
 
-Ứng dụng đặt tại https://shop.example.test sử dụng Spring MVC, Spring Security session cookie, form login và CSRF. Frontend là SPA, API được phục vụ qua reverse proxy; hệ thống trả HTML và JSON chứa dữ liệu khách hàng. Nhóm phát triển đã có test MockMvc cho POST có with(user()).with(csrf()), header HSTS, CSP và logout thành công. Tuy vậy, trên trình duyệt thực tế người dùng đôi khi không đăng nhập được khi frontend khác origin và có thể nhìn thấy dữ liệu cũ sau logout.
+An application hosted at `https://shop.example.test` uses Spring MVC, Spring Security session cookies, form login, and CSRF. The frontend is an SPA, the API sits behind a reverse proxy, and responses mix HTML and JSON containing customer data. The team already has MockMvc tests for POST with `with(user()).with(csrf())`, HSTS, CSP, and successful logout. However, in real browsers users occasionally fail to log in when the frontend uses another origin, and old data can still be seen after logout.
 
-### Nhiệm vụ
+### Tasks
 
-1. **Khoanh vùng bằng chứng đang có:** lập bảng mỗi test MockMvc đang kiểm tra filter/header nào, dữ liệu nào do helper tự tạo, và kết luận nào chưa thể rút ra.
-2. **Bổ sung kiểm thử Servlet container:** login qua HTTP client duy trì cookie, POST bằng CSRF token thực, logout và thử dùng lại cookie cũ; kiểm tra session invalidation.
-3. **Bổ sung browser E2E:** đăng nhập từ origin frontend thực, quan sát cookie SameSite/Secure, kiểm tra preflight và POST; mở hai tab rồi logout, reload/Back và gọi API bảo vệ.
-4. **Bổ sung proxy/TLS:** yêu cầu HTTP công khai có redirect HTTPS đúng host; HTTPS response có HSTS và certificate hợp lệ; xác nhận không có redirect loop.
-5. **Bổ sung kiểm thử CSP và cache:** thử tải script hợp lệ/không hợp lệ dưới CSP, kiểm tra browser console; nhấn Back sau logout, bảo đảm store và cache không phục vụ dữ liệu riêng tư cũ.
-6. **Ghi lại kết quả:** nêu status/headers ở tầng mock, container và proxy; kèm browser network trace và kết luận từng lớp.
+1. **Bound existing evidence:** build a table listing which filter/header each MockMvc test checks, which inputs are fabricated by test helpers, and which conclusions cannot yet be drawn.
+2. **Add Servlet container tests:** log in through a stateful cookie-jar HTTP client, POST with a real CSRF token, log out, and replay the old cookie to verify session invalidation.
+3. **Add browser E2E tests:** log in from the real frontend origin, observe `SameSite`/`Secure` cookies, verify preflight and POST; open two tabs, log out, reload/click Back, and invoke protected APIs.
+4. **Add proxy/TLS tests:** verify public HTTP redirects to HTTPS with the exact host; verify HTTPS responses carry HSTS and a valid certificate without redirect loops.
+5. **Add CSP and caching tests:** test loading valid vs. blocked scripts under CSP and inspect browser console; click Back after logout to ensure stores and caches do not expose stale private data.
+6. **Document results:** record status/headers at mock, container, and proxy layers alongside browser network traces and per-layer conclusions.
 
-### Tiêu chí chấm
+### Grading Criteria
 
-| Mục tiêu | Điều kiện đạt |
+| Goal | Passing condition |
 |---|---|
-| Nắm rõ giả lập | Nêu đúng ít nhất ba helper/đầu vào được MockMvc dựng thay client thật |
-| Hiểu CORS/CSRF | Phân biệt CORS browser enforcement với CSRF server validation |
-| Kiểm chứng session | Login và logout qua cookie jar thật; session cũ không truy cập được API |
-| Kiểm chứng TLS và HSTS | HTTPS hợp lệ, có HSTS; HTTP public redirect đúng URL |
-| Kiểm chứng CSP/frontend | Browser thực thi policy; UI không giữ dữ liệu nhạy cảm sau logout |
-| Kiểm chứng container/proxy | Ít nhất một kiểm thử phát hiện hành vi parser/forwarded headers khác mock |
-| Kết luận có giới hạn | Không diễn giải kết quả MockMvc thành bằng chứng browser hoặc TLS đã an toàn |
+| Understand simulation limits | Correctly names at least three helpers/inputs constructed by MockMvc in place of real clients |
+| Understand CORS/CSRF | Distinguishes browser CORS enforcement from server-side CSRF validation |
+| Verify sessions | Real cookie-jar login/logout tested; old session cannot access APIs |
+| Verify TLS and HSTS | Valid HTTPS with HSTS; public HTTP redirects to exact URL |
+| Verify CSP/frontend | Browser enforces policy; UI retains no sensitive data post-logout |
+| Verify container/proxy | At least one test uncovers parser or forwarded-header behavior differing from mocks |
+| Scoped conclusions | Never presents MockMvc results as proof that browser or TLS layers are safe |
 
-**Ghi nhớ:** MockMvc rất phù hợp để kiểm tra nhanh quy tắc Spring Security Servlet. Độ tin cậy của hệ thống đến từ việc ghép **kiểm thử filter**, **kiểm thử request qua container**, **kiểm thử hành vi trình duyệt** và **kiểm thử đường triển khai** theo đúng cơ chế cần bảo vệ. Người học nên xác định ai là bên *thực thi* chính sách trước khi chọn công cụ xác minh.
+**Remember:** MockMvc excels at fast verification of Spring Security Servlet rules. System confidence comes from pairing **filter tests**, **container request tests**, **browser behavior tests**, and **deployment-path tests** according to the mechanism under protection. Always identify *who enforces* the policy before selecting your verification tool.

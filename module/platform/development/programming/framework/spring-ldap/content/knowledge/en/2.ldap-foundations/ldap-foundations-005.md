@@ -1,161 +1,161 @@
-# Schema, syntax, matching rule và quy tắc hợp lệ dữ liệu trong LDAP
+# Schema, Syntax, Matching Rules, and Data Validation in LDAP
 
-Một ứng dụng Spring LDAP có thể kết nối thành công, bind đúng tài khoản và tìm được nhánh DN, nhưng vẫn bị máy chủ từ chối khi thêm hoặc sửa entry. Nguyên nhân thường nằm ở **schema**: entry thiếu thuộc tính bắt buộc, mang một thuộc tính không được phép, có kiểu giá trị sai hoặc khai báo tổ hợp `objectClass` không hợp lệ. Ở chiều ngược lại, một LDAP filter có vẻ đúng về mặt ký tự vẫn cho kết quả bất ngờ vì **matching rule** quy định cách máy chủ so sánh giá trị.
+A Spring LDAP application can connect successfully, bind with the right account, and locate the DN branch, yet still be rejected by the server when adding or modifying an entry. The cause often lies in the **schema**: the entry is missing a required attribute, carries a disallowed attribute, has an invalid value type, or declares an invalid `objectClass` combination. Conversely, an LDAP filter that looks textually correct may produce unexpected results because a **matching rule** governs how the server compares values.
 
-Bài này thuộc phần **LDAP nền tảng** của Spring LDAP. Mục tiêu là giải thích mối quan hệ giữa **schema → attribute type và object class → syntax → matching rule → kiểm tra dữ liệu**, rồi dùng mô hình đó để thiết kế entry, phân tích lỗi và viết thao tác an toàn với `LdapTemplate`, `LdapClient` hoặc ODM. Ví dụ minh họa dùng thư mục giả định `dc=example,dc=org`; khả năng và chính sách cụ thể luôn phải đối chiếu với schema của máy chủ đang sử dụng.
+This lesson belongs to the **LDAP Foundations** section of Spring LDAP. Its goal is to explain the chain **schema → attribute type and object class → syntax → matching rule → data validation**, and then use that model to design entries, analyze errors, and write safe operations with `LdapTemplate`, `LdapClient`, or ODM. Illustrative examples use a hypothetical directory `dc=example,dc=org`; actual capabilities and policies must always be verified against the schema of the server in use.
 
-## 1. Schema là gì và máy chủ dùng nó khi nào?
+## 1. What Is a Schema and When Does the Server Use It?
 
-**LDAP schema** là tập định nghĩa và ràng buộc mô tả những loại entry và attribute mà dịch vụ thư mục hiểu. Nó giống một hợp đồng dữ liệu, nhưng không thể đồng nhất với các bảng, cột và khóa ngoại của cơ sở dữ liệu quan hệ.
+An **LDAP schema** is a collection of definitions and constraints describing the types of entries and attributes that the directory service understands. It resembles a data contract, though it cannot be equated directly with tables, columns, and foreign keys in a relational database.
 
-Các thành phần quan trọng bao gồm:
+Key components include:
 
-| Thành phần schema | Điều nó mô tả | Ví dụ |
+| Schema Component | What It Describes | Examples |
 |---|---|---|
-| **Attribute type** | Tên/OID, kiểu giá trị, quy tắc so khớp và các hạn chế của thuộc tính | `cn`, `sn`, `uid`, `mail`, `member` |
-| **Object class** | Kiểu entry, class cha, những attribute bắt buộc/được phép dùng | `person`, `inetOrgPerson`, `groupOfNames` |
-| **LDAP syntax** | Biểu diễn và hình thức hợp lệ của một giá trị | Directory String, IA5 String, Integer, DN |
-| **Matching rule** | Cách xác định hai giá trị bằng nhau, có quan hệ thứ tự hoặc khớp chuỗi con | `caseIgnoreMatch`, `distinguishedNameMatch` |
-| **DIT content/name/structure rules** | Ràng buộc bổ sung về nội dung entry, RDN và vị trí trong cây khi được máy chủ hỗ trợ | Chỉ cho một kiểu entry ở vị trí/cách đặt tên nhất định |
+| **Attribute type** | Name/OID, value type, matching rules, and constraints of an attribute | `cn`, `sn`, `uid`, `mail`, `member` |
+| **Object class** | Entry type, parent class, and required/allowed attributes | `person`, `inetOrgPerson`, `groupOfNames` |
+| **LDAP syntax** | Representation and valid format of a value | Directory String, IA5 String, Integer, DN |
+| **Matching rule** | How to determine whether two values are equal, ordered, or match substrings | `caseIgnoreMatch`, `distinguishedNameMatch` |
+| **DIT content/name/structure rules** | Additional constraints on entry content, RDN, and tree placement when supported by the server | Allowing an entry type only at a specific location/naming form |
 
-Schema được áp dụng khi tạo entry, sửa attribute, đổi object class và đôi khi khi đổi tên/di chuyển entry. Trong truy vấn, các định nghĩa của attribute và matching rule giúp máy chủ diễn giải điều kiện của filter. Ngoài schema còn có **ACL/quyền truy cập, chính sách mật khẩu, ràng buộc ứng dụng và cấu hình sản phẩm LDAP**: một entry hợp schema chưa chắc có thể được ghi.
+The schema is enforced when creating entries, modifying attributes, changing object classes, and sometimes when renaming or moving entries. During queries, attribute and matching rule definitions tell the server how to evaluate filter conditions. Beyond schema, there are also **ACLs/access permissions, password policies, application constraints, and LDAP product configurations**: an entry that satisfies the schema is not guaranteed to be writable.
 
-### Mối liên hệ giữa các khái niệm
+### Relationships Between Concepts
 
 ~~~mermaid
 flowchart TD
     A["LDAP schema"] --> B["Attribute type"]
     A --> C["Object class"]
-    B --> D["Syntax: giá trị hợp lệ"]
-    B --> E["Matching rule: cách so sánh"]
-    C --> F["MUST / MAY và kế thừa"]
-    F --> G["Kiểm tra entry"]
+    B --> D["Syntax: valid value"]
+    B --> E["Matching rule: how to compare"]
+    C --> F["MUST / MAY and inheritance"]
+    F --> G["Entry validation"]
     D --> G
-    G --> H["Thêm/sửa entry hợp lệ"]
-    E --> I["Đánh giá điều kiện filter"]
-    H --> J["Dữ liệu trong DIT"]
+    G --> H["Valid entry add/modify"]
+    E --> I["Filter condition evaluation"]
+    H --> J["Data in DIT"]
     J --> I
 ~~~
 
-**Phân biệt quan trọng:** *syntax* trả lời “giá trị này có thuộc dạng được phép không?”, còn *matching rule* trả lời “khi tìm kiếm, hai giá trị được xem là khớp theo cách nào?”. Một giá trị hợp lệ về syntax vẫn có thể sai quy tắc nghiệp vụ; ví dụ một chuỗi ASCII có thể hợp kiểu IA5 String nhưng không nhất thiết là địa chỉ email đúng.
+**Key distinction:** *syntax* answers "is this value in a permitted format?", whereas *matching rule* answers "when searching, how are two values considered a match?". A syntactically valid value can still violate business rules; for instance, an ASCII string may satisfy IA5 String syntax without necessarily being a valid email address.
 
-## 2. Attribute type: nhiều thứ hơn một tên trường
+## 2. Attribute Type: More Than Just a Field Name
 
-Mỗi **attribute type** thường có một **OID** (Object Identifier) để định danh ổn định và có thể có tên dễ đọc. Ví dụ `cn` là tên thông dụng của thuộc tính *common name*, được định danh chuẩn bằng OID `2.5.4.3`. Các tên như `cn`, `uid` chỉ là cách tham chiếu thuận tiện; nhiều máy chủ chấp nhận cả tên và OID khi chúng được schema công bố.
+Each **attribute type** typically has an **OID** (Object Identifier) for stable identification and may have human-readable names. For example, `cn` is the common alias for the *common name* attribute, standardized by OID `2.5.4.3`. Names such as `cn` and `uid` are merely convenient references; many servers accept both names and OIDs when published in the schema.
 
-Một định nghĩa attribute type có thể nêu:
+An attribute type definition may specify:
 
-- **`NAME`**: tên hoặc các tên của thuộc tính.
-- **`SUP`**: loại thuộc tính cha; một số đặc tính được kế thừa.
-- **`SYNTAX`**: kiểu dữ liệu LDAP của giá trị.
-- **`EQUALITY`**: quy tắc so khớp bằng nhau, dùng bởi filter như `(uid=linh)`.
-- **`SUBSTR`**: quy tắc so khớp chuỗi con, dùng bởi filter như `(cn=Tran*)`.
-- **`ORDERING`**: quy tắc so khớp thứ tự, cần cho những phép so sánh tương ứng.
-- **`SINGLE-VALUE`**: chỉ cho tối đa một giá trị trong một entry.
-- Các cờ khác như `NO-USER-MODIFICATION` đối với attribute do máy chủ quản lý.
+- **`NAME`**: the name or names of the attribute.
+- **`SUP`**: parent attribute type; certain characteristics are inherited.
+- **`SYNTAX`**: LDAP data type of the value.
+- **`EQUALITY`**: equality matching rule, used by filters such as `(uid=linh)`.
+- **`SUBSTR`**: substring matching rule, used by filters such as `(cn=Tran*)`.
+- **`ORDERING`**: ordering matching rule, needed for corresponding comparison filters.
+- **`SINGLE-VALUE`**: allows at most one value per entry.
+- Other flags such as `NO-USER-MODIFICATION` for server-managed attributes.
 
-Không phải attribute nào cũng có đủ mọi thành phần trên; một định nghĩa có thể kế thừa đặc tính từ `SUP`. Dưới đây là **mô tả ý nghĩa** của một loại attribute, không phải khai báo schema hoàn chỉnh để nạp vào máy chủ:
+Not every attribute specifies all of these clauses; a definition can inherit properties from `SUP`. Below is a **conceptual summary** of an attribute type, not a complete schema declaration to load into a server:
 
 ~~~text
 Attribute type: uid
-Ý nghĩa:         mã định danh người dùng
+Meaning:         user identifier
 Syntax:          Directory String
 Equality:        caseIgnoreMatch
 Substrings:      caseIgnoreSubstringsMatch
-Cardinality:     theo định nghĩa schema thực tế
+Cardinality:     per actual schema definition
 ~~~
 
-### Một số attribute quen thuộc
+### Familiar Attributes
 
-| Attribute | Vai trò thường gặp | Syntax/matching rule thường gặp trong schema chuẩn | Lưu ý |
+| Attribute | Common Role | Typical Syntax/Matching Rule in Standard Schemas | Notes |
 |---|---|---|---|
-| `cn` | Tên hiển thị/tên thông dụng | Directory String; `caseIgnoreMatch` cho equality | Có thể chứa Unicode; không mặc định là duy nhất |
-| `sn` | Họ (*surname*) | Directory String; so khớp không phân biệt hoa/thường | Bắt buộc đối với `person` |
-| `uid` | Mã người dùng | Directory String; `caseIgnoreMatch` | Không mặc định là khóa duy nhất toàn cây |
-| `mail` | Địa chỉ email | IA5 String; `caseIgnoreIA5Match` trong định nghĩa phổ biến | Syntax không kiểm chứng email có tồn tại |
-| `member` | DN của thành viên nhóm | Distinguished Name; `distinguishedNameMatch` | Giá trị là DN, không phải chuỗi `uid` đơn lẻ |
-| `uidNumber` | ID dạng số ở schema POSIX, nếu có | Integer; `integerMatch` | Phụ thuộc schema bổ sung, không có trên mọi máy chủ |
+| `cn` | Display name / common name | Directory String; `caseIgnoreMatch` for equality | May contain Unicode; not unique by default |
+| `sn` | Surname | Directory String; case-insensitive matching | Required for `person` |
+| `uid` | User identifier | Directory String; `caseIgnoreMatch` | Not a directory-wide unique key by default |
+| `mail` | Email address | IA5 String; `caseIgnoreIA5Match` in common definitions | Syntax does not verify that the email exists |
+| `member` | DN of a group member | Distinguished Name; `distinguishedNameMatch` | Value is a DN, not a bare `uid` string |
+| `uidNumber` | Numeric ID in POSIX schema, if present | Integer; `integerMatch` | Depends on additional schema, not present on all servers |
 
-Bảng mô tả kiểu phổ biến để học cách đọc schema, **không thay thế kết quả tra cứu schema hiện hành**. Doanh nghiệp có thể bổ sung attribute riêng, thừa kế attribute khác hoặc áp dụng chính sách chặt hơn.
+This table illustrates common definitions for learning how to read schemas; **it does not replace inspecting the active schema**. Organizations may add custom attributes, inherit other attributes, or enforce stricter policies.
 
-## 3. Syntax: hình thức hợp lệ của giá trị
+## 3. Syntax: Valid Format of a Value
 
-**LDAP syntax** quy định giá trị được biểu diễn ở định dạng nào. Các dạng thường gặp:
+**LDAP syntax** dictates the format in which a value is represented. Common forms:
 
-| Syntax | Dùng cho | Ví dụ hợp lý | Rủi ro dễ gặp |
+| Syntax | Used For | Reasonable Example | Common Pitfall |
 |---|---|---|---|
-| **Directory String** | Tên người, mô tả, thông tin văn bản | `cn: Tran Mai Linh` | Không có nghĩa được đưa mọi chuỗi vào mọi attribute |
-| **IA5 String** | Chuỗi ký tự thuộc bộ IA5/ASCII | `mail: linh@example.org` | Ký tự không thuộc IA5 sẽ không phù hợp syntax |
-| **Integer** | Giá trị nguyên ở dạng LDAP quy định | `uidNumber: 10042` | Gửi `10042.5` hoặc chữ cái là sai |
-| **Distinguished Name** | Tham chiếu đến entry bằng DN | `member: uid=linh,ou=people,dc=example,dc=org` | `linh` không phải DN |
-| **Boolean** | Cờ logic | `TRUE` hoặc `FALSE` theo cú pháp LDAP | Không mặc định chấp nhận `yes` hay `1` |
-| **Generalized Time** | Thời điểm theo quy tắc LDAP | `20261127090000Z` | Phải theo định dạng và mức độ chính xác cho phép |
-| **Octet String** | Dữ liệu byte | Dữ liệu nhị phân của một attribute thích hợp | Không thể suy cách hiển thị/so sánh chỉ từ text |
+| **Directory String** | Person names, descriptions, text data | `cn: Tran Mai Linh` | Does not mean any arbitrary string fits every attribute |
+| **IA5 String** | Strings from the IA5/ASCII character set | `mail: linh@example.org` | Non-IA5 characters will fail syntax validation |
+| **Integer** | Integer values in LDAP's defined format | `uidNumber: 10042` | Sending `10042.5` or letters is invalid |
+| **Distinguished Name** | Reference to an entry by DN | `member: uid=linh,ou=people,dc=example,dc=org` | `linh` is not a DN |
+| **Boolean** | Boolean flag | `TRUE` or `FALSE` per LDAP syntax | Does not accept `yes` or `1` by default |
+| **Generalized Time** | Timestamp per LDAP rules | `20261127090000Z` | Must follow the permitted format and precision |
+| **Octet String** | Byte data | Binary data of an appropriate attribute | Display/comparison behavior cannot be inferred as plain text |
 
-**Syntax không tương đương với quy tắc kiểm tra nghiệp vụ.** Ví dụ `mail: abc` có thể thỏa giới hạn ký tự IA5 ở mức syntax, nhưng chưa chắc thỏa một quy tắc email do ứng dụng hoặc máy chủ áp thêm. Ngược lại, `mail: linh@ví-dụ.org` có Unicode và không phù hợp một attribute dùng IA5 String dưới dạng giá trị viết trực tiếp như vậy; cách chuẩn hóa tên miền quốc tế và chính sách địa chỉ thư cần xử lý ở lớp thích hợp.
+**Syntax is not equivalent to business validation rules.** For example, `mail: abc` may satisfy IA5 character constraints at the syntax level, yet fail an email validation rule imposed by the application or server. Conversely, `mail: linh@ví-dụ.org` contains Unicode and does not fit an attribute using IA5 String when written directly like that; internationalized domain normalization and email address policies must be handled at the appropriate layer.
 
-Giá trị cũng cần được **mã hóa/escape theo đúng ngữ cảnh**:
+Values must also be **encoded/escaped according to context**:
 
-- DN có cách escape riêng theo cú pháp DN (RFC 4514).
-- LDAP search filter có cách escape riêng theo filter (RFC 4515).
-- LDIF có quy tắc biểu diễn giá trị, bao gồm mã hóa base64 khi cần; `::` trong LDIF cho biết giá trị base64, không đồng nghĩa luôn là kiểu dữ liệu nhị phân.
+- DNs have their own escaping rules per DN syntax (RFC 4514).
+- LDAP search filters have their own escaping rules per filter syntax (RFC 4515).
+- LDIF has value-representation rules, including Base64 encoding when needed; `::` in LDIF indicates a Base64-encoded value, not necessarily a binary data type.
 
-Không dùng cách escape filter để tự ghép DN, hoặc ngược lại.
+Do not use filter escaping to concatenate DNs, or vice versa.
 
-## 4. Matching rule: điều kiện “khớp” nghĩa là gì?
+## 4. Matching Rules: What Does "Match" Mean?
 
-Cùng một giá trị hiển thị có thể được so sánh theo các quy tắc khác nhau. Matching rule được gắn với attribute type thông qua schema hoặc được chỉ định tường minh bằng **extensible match** khi máy chủ và attribute hỗ trợ.
+The same displayed value can be compared under different rules. A matching rule is bound to an attribute type via the schema or explicitly requested with an **extensible match** when supported by the server and attribute.
 
-### 4.1 Các nhóm so khớp
+### 4.1 Matching Groups
 
-| Nhóm | Filter mẫu | Diễn giải |
+| Group | Sample Filter | Interpretation |
 |---|---|---|
-| **Equality** | `(uid=linh)` | So khớp bằng nhau dựa trên `EQUALITY` của `uid` |
-| **Substring** | `(cn=Tran*)` | So khớp chuỗi con dựa trên `SUBSTR` của `cn` |
-| **Ordering** | `(uidNumber>=1000)` | Cần quy tắc `ORDERING` cho attribute số tương ứng |
-| **Presence** | `(mail=*)` | Có ít nhất một giá trị của attribute, không chứng minh giá trị “đúng nghiệp vụ” |
-| **Approximate** | `(cn~=Linh)` | Cách triển khai và mức độ hỗ trợ phụ thuộc máy chủ/schema |
-| **Extensible** | `(cn:caseExactMatch:=Tran Mai Linh)` | Yêu cầu rule cụ thể nếu máy chủ cho phép dùng rule này với attribute |
+| **Equality** | `(uid=linh)` | Equality match based on `uid`'s `EQUALITY` rule |
+| **Substring** | `(cn=Tran*)` | Substring match based on `cn`'s `SUBSTR` rule |
+| **Ordering** | `(uidNumber>=1000)` | Requires an `ORDERING` rule on the numeric attribute |
+| **Presence** | `(mail=*)` | Has at least one attribute value; does not prove the value is "business-valid" |
+| **Approximate** | `(cn~=Linh)` | Implementation and support level depend on server/schema |
+| **Extensible** | `(cn:caseExactMatch:=Tran Mai Linh)` | Requests a specific rule if the server permits using that rule with the attribute |
 
-Với `uid` được định nghĩa dùng `caseIgnoreMatch`, `(uid=LINH)` có thể khớp entry có giá trị `uid: linh`, do so sánh không phân biệt hoa/thường. Điều đó **không có nghĩa** máy chủ cho phép hai entry trùng DN, hay tự động áp quy tắc duy nhất cho `uid` trên toàn cây. Chính sách uniqueness là yêu cầu khác.
+When `uid` is defined with `caseIgnoreMatch`, `(uid=LINH)` can match an entry with `uid: linh` due to case-insensitive comparison. That **does not mean** the server allows two entries with duplicate DNs, or automatically enforces global uniqueness on `uid` across the tree. A uniqueness policy is a separate requirement.
 
-Với `member` dùng `distinguishedNameMatch`, máy chủ so sánh theo quy tắc dành cho DN, thay vì đơn giản so từng ký tự trong chuỗi. Bởi vậy điều kiện tìm thành viên phải chứa DN đúng cú pháp, ví dụ:
+When `member` uses `distinguishedNameMatch`, the server compares using DN rules rather than plain character-by-character string comparison. Therefore, membership queries must provide a syntactically valid DN, for example:
 
 ~~~ldap
 (&(objectClass=groupOfNames)(member=uid=linh,ou=people,dc=example,dc=org))
 ~~~
 
-Trong filter text theo RFC 4515, ký tự đặc biệt như `*`, `(`, `)`, `\` và NUL trong **giá trị filter** phải được escape đúng. Thay đổi cách viết DN, Unicode và ký tự đặc biệt cần được xử lý bằng các thư viện LDAP thay vì nối chuỗi thủ công.
+In RFC 4515 filter text, special characters such as `*`, `(`, `)`, `\`, and NUL inside **filter values** must be properly escaped. DN formatting variations, Unicode, and special characters should be handled by LDAP libraries rather than manual string concatenation.
 
-### 4.2 Điều gì xảy ra khi schema không khai báo matching rule?
+### 4.2 What Happens When the Schema Declares No Matching Rule?
 
-Không thể mặc định mọi attribute đều hỗ trợ `=`, `>=`, `<=` hoặc tìm kiếm chuỗi con. Chẳng hạn việc dùng `(someAttr>=10)` không đảm bảo có ý nghĩa nếu `someAttr` không có ordering matching rule. Theo cách đánh giá filter LDAP, một phép so khớp có thể cho kết quả **UNDEFINED** khi máy chủ không có quy tắc phù hợp; máy chủ cũng có thể báo lỗi đối với yêu cầu hoặc rule không được hỗ trợ. Không tự diễn giải một kết quả tìm kiếm rỗng thành “dữ liệu không tồn tại” khi điều kiện lọc có vấn đề.
+You cannot assume every attribute supports `=`, `>=`, `<=`, or substring search. For instance, using `(someAttr>=10)` is not guaranteed to be meaningful if `someAttr` has no ordering matching rule. Under LDAP filter evaluation, a match can evaluate to **UNDEFINED** when the server lacks a matching rule; the server may also return an error for unsupported requests or rules. Never interpret an empty search result as "data does not exist" when the filter condition itself is problematic.
 
-Các matching rule không thay thế việc xác thực và phân quyền. Filter trả về entry chỉ chứng minh entry được nhìn thấy và khớp điều kiện dưới quyền đọc hiện tại; nó không xác nhận người dùng đã nhập mật khẩu đúng.
+Matching rules do not replace authentication and authorization. A filter returning an entry only proves the entry is visible and matches the condition under current read permissions; it does not verify that a user entered the right password.
 
-## 5. Object class: ràng buộc MUST, MAY, SUP
+## 5. Object Class: `MUST`, `MAY`, and `SUP` Constraints
 
-Nếu attribute type mô tả từng “trường”, **object class** xác định một kiểu entry được dùng những trường nào. Một object class có thể định nghĩa:
+If an attribute type describes an individual "field", an **object class** defines which fields an entry type uses. An object class can define:
 
-- **`SUP`**: class cha, với các yêu cầu được kế thừa.
-- **`MUST`**: attribute cần có ít nhất một giá trị (có thể được kế thừa).
-- **`MAY`**: attribute được phép xuất hiện nhưng không bắt buộc.
-- **Loại class**: `STRUCTURAL`, `AUXILIARY` hoặc `ABSTRACT`.
+- **`SUP`**: parent class, whose requirements are inherited.
+- **`MUST`**: attributes requiring at least one value (may be inherited).
+- **`MAY`**: attributes permitted to appear, though not required.
+- **Class kind**: `STRUCTURAL`, `AUXILIARY`, or `ABSTRACT`.
 
-Chuỗi class người dùng phổ biến:
+A common user class chain:
 
 ~~~text
 top                            [ABSTRACT]
 └── person                      [STRUCTURAL; MUST: cn, sn]
-    └── organizationalPerson    [STRUCTURAL; kế thừa person]
-        └── inetOrgPerson       [STRUCTURAL; kế thừa organizationalPerson]
+    └── organizationalPerson    [STRUCTURAL; inherits person]
+        └── inetOrgPerson       [STRUCTURAL; inherits organizationalPerson]
 ~~~
 
-Entry `inetOrgPerson` phải thỏa các yêu cầu kế thừa từ `person`, trong đó có `cn` và `sn`. Thuộc tính như `mail`, `givenName` hoặc `uid` có thể được cho phép theo định nghĩa class liên quan mà không mặc định là bắt buộc.
+An `inetOrgPerson` entry must satisfy requirements inherited from `person`, including `cn` and `sn`. Attributes such as `mail`, `givenName`, or `uid` may be permitted by the relevant class definitions without being required by default.
 
-**Một entry có thể khai báo nhiều giá trị `objectClass` nhưng không được ghép tùy ý các structural class độc lập.** Thông thường entry có một chuỗi phân cấp structural class hợp lệ và có thể bổ sung auxiliary class khi schema hoặc content rule cho phép. `top` là class abstract nền tảng, thường xuất hiện cùng các class khác.
+**An entry may declare multiple `objectClass` values, but you cannot arbitrarily combine independent structural classes.** Normally an entry has one valid structural class hierarchy chain and may add auxiliary classes when permitted by the schema or content rules. `top` is the foundational abstract class, typically listed alongside other classes.
 
-Ví dụ một entry người dùng hợp lý, giả định entry cha đã tồn tại và schema chuẩn tương ứng được bật:
+Example of a valid user entry, assuming the parent entry exists and the corresponding standard schema is enabled:
 
 ~~~ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -170,21 +170,21 @@ givenName: Mai Linh
 mail: linh@example.org
 ~~~
 
-Phân tích:
+Analysis:
 
-1. **DN/RDN**: `uid=linh` là RDN, `ou=people,dc=example,dc=org` là nhánh cha; thuộc tính `uid` có giá trị tương ứng trong entry.
-2. **Object class**: các class khai báo tạo chuỗi kế thừa phù hợp cho một người.
-3. **MUST**: `cn` và `sn` đều có giá trị.
-4. **MAY**: `uid`, `givenName` và `mail` được cho phép trong schema giả định.
-5. **Syntax**: `cn`/`sn` là văn bản phù hợp; `mail` trong ví dụ là chuỗi ASCII.
-6. **Kiểm soát khác**: entry cha phải tồn tại, DN không trùng, tài khoản bind đủ quyền và máy chủ phải chấp nhận cách đặt tên.
+1. **DN/RDN**: `uid=linh` is the RDN, `ou=people,dc=example,dc=org` is the parent branch; the `uid` attribute has the matching value inside the entry.
+2. **Object class**: the declared classes form a valid inheritance chain for a person.
+3. **MUST**: both `cn` and `sn` have values.
+4. **MAY**: `uid`, `givenName`, and `mail` are allowed in the assumed schema.
+5. **Syntax**: `cn`/`sn` are valid text strings; `mail` in the example is an ASCII string.
+6. **Other checks**: the parent entry must exist, the DN must not collide, the bind account must have sufficient permissions, and the server must accept the naming form.
 
-Lưu ý: `member: uid=linh,...` trong entry `groupOfNames` là thuộc tính **tham chiếu bằng DN**, không phải quan hệ cha–con của cây và không mặc định được server thực thi như khóa ngoại.
+Note: `member: uid=linh,...` in a `groupOfNames` entry is a **DN-reference attribute**, not a parent–child relationship in the tree, and is not enforced by default by the server as a foreign key.
 
-### Ba loại lỗi khác nhau khi khai báo entry
+### Three Different Error Cases When Declaring Entries
 
 ~~~ldif
-# Ví dụ 1: thiếu sn nên không đạt MUST của person.
+# Example 1: missing sn, failing person's MUST requirement.
 dn: uid=linh,ou=people,dc=example,dc=org
 objectClass: top
 objectClass: person
@@ -193,7 +193,7 @@ objectClass: inetOrgPerson
 uid: linh
 cn: Tran Mai Linh
 
-# Ví dụ 2: sai cú pháp cho attribute dùng Integer trong schema POSIX.
+# Example 2: invalid syntax for an Integer-typed attribute in the POSIX schema.
 dn: uid=binh,ou=people,dc=example,dc=org
 objectClass: top
 objectClass: person
@@ -207,7 +207,7 @@ uidNumber: ABC
 gidNumber: 100
 homeDirectory: /home/binh
 
-# Ví dụ 3: member của groupOfNames không chứa DN.
+# Example 3: member of groupOfNames does not contain a DN.
 dn: cn=developers,ou=groups,dc=example,dc=org
 objectClass: top
 objectClass: groupOfNames
@@ -215,54 +215,54 @@ cn: developers
 member: linh
 ~~~
 
-Các đoạn trên **cố tình sai để phân tích**. Ví dụ 2 còn phụ thuộc việc máy chủ đã cài schema POSIX và các quy tắc của `posixAccount`; giá trị `uidNumber: ABC` không hợp kiểu Integer. Ví dụ 3 thiếu giá trị DN hợp lệ trong `member`. Mã lỗi cụ thể được trả về có thể khác nhau tùy server và tổ hợp lỗi.
+The snippets above are **deliberately invalid for analysis**. Example 2 also depends on whether the server has the POSIX schema installed and `posixAccount` rules enabled; `uidNumber: ABC` is invalid for the Integer syntax. Example 3 lacks a valid DN value in `member`. The exact error code returned may vary by server and error combination.
 
-## 6. Các bước kiểm tra hợp lệ khi thêm hoặc sửa entry
+## 6. Validation Steps When Adding or Modifying Entries
 
-Khi nhận yêu cầu thêm entry, máy chủ có thể cần xét những điều kiện sau:
+When receiving an add-entry request, the server may evaluate the following conditions:
 
-| Lớp kiểm tra | Câu hỏi | Kết quả nếu vi phạm |
+| Validation Layer | Question | Result if Violated |
 |---|---|---|
-| **DN và vị trí** | DN đúng cú pháp, parent tồn tại, tên chưa bị chiếm, RDN phù hợp chính sách? | Ví dụ invalid DN, no such object, entry already exists, naming violation |
-| **Object class** | Có structural class hợp lệ, quan hệ kế thừa được chấp nhận? | Object class violation |
-| **MUST** | Entry có đủ attribute bắt buộc theo tất cả class áp dụng? | Object class violation |
-| **MAY và content rule** | Attribute có được phép xuất hiện trong kiểu entry này? | Object class violation hoặc constraint violation tùy nguyên nhân |
-| **Syntax và cardinality** | Giá trị có đúng định dạng; attribute `SINGLE-VALUE` có quá một giá trị không? | Invalid attribute syntax hoặc constraint violation |
-| **Giới hạn khác** | Độ dài, tính duy nhất, tên RDN, policy ứng dụng, plugin server? | Constraint/naming violation hoặc lỗi riêng |
-| **ACL** | Danh tính bind có đủ quyền đọc/ghi tại DN và attribute? | Insufficient access rights |
+| **DN and location** | Is the DN syntactically valid, does the parent exist, is the name unclaimed, does the RDN match policy? | E.g., invalid DN, no such object, entry already exists, naming violation |
+| **Object class** | Is there a valid structural class, and is the inheritance relationship accepted? | Object class violation |
+| **MUST** | Does the entry have all required attributes across all applicable classes? | Object class violation |
+| **MAY and content rules** | Is the attribute allowed to appear on this entry type? | Object class violation or constraint violation depending on cause |
+| **Syntax and cardinality** | Does the value match the format; does a `SINGLE-VALUE` attribute have more than one value? | Invalid attribute syntax or constraint violation |
+| **Other limits** | Length, uniqueness, RDN naming, application policy, server plugins? | Constraint/naming violation or custom error |
+| **ACL** | Does the bind identity have read/write permissions on the DN and attributes? | Insufficient access rights |
 
-Một số kết quả LDAP có ích khi chẩn đoán:
+Several useful LDAP result codes for diagnosis:
 
-| Result code | Tên LDAP | Gợi ý điều tra |
+| Result Code | LDAP Name | Investigation Hint |
 |---|---|---|
-| **17** | `undefinedAttributeType` | Attribute không được schema nhận diện |
-| **19** | `constraintViolation` | Vi phạm ràng buộc về attribute hoặc chính sách |
-| **21** | `invalidAttributeSyntax` | Giá trị không đáp ứng syntax của attribute |
-| **32** | `noSuchObject` | Entry/nhánh được tham chiếu không tồn tại |
-| **34** | `invalidDNSyntax` | DN không đúng cú pháp |
-| **50** | `insufficientAccessRights` | Tài khoản không đủ quyền |
-| **64** | `namingViolation` | DN/RDN hoặc quy tắc đặt tên bị vi phạm |
-| **65** | `objectClassViolation` | Object class, MUST hoặc attribute được phép không hợp lệ |
-| **68** | `entryAlreadyExists` | Entry có DN đã tồn tại |
+| **17** | `undefinedAttributeType` | Attribute is not recognized by the schema |
+| **19** | `constraintViolation` | Violates an attribute constraint or policy |
+| **21** | `invalidAttributeSyntax` | Value does not conform to the attribute's syntax |
+| **32** | `noSuchObject` | Referenced entry/branch does not exist |
+| **34** | `invalidDNSyntax` | DN has invalid syntax |
+| **50** | `insufficientAccessRights` | Account lacks sufficient permissions |
+| **64** | `namingViolation` | DN/RDN or naming rule was violated |
+| **65** | `objectClassViolation` | Object class, MUST, or allowed attributes are invalid |
+| **68** | `entryAlreadyExists` | An entry with that DN already exists |
 
-**Không đoán chính xác nguyên nhân chỉ từ một mã lỗi.** Ví dụ `objectClassViolation` có thể do thiếu `sn`, thêm attribute không được phép hoặc kết hợp class sai; cần đối chiếu DN, giá trị gửi đi, schema và thông tin phản hồi/nhật ký máy chủ.
+**Do not guess the exact root cause from a single result code alone.** For example, `objectClassViolation` can result from missing `sn`, adding a disallowed attribute, or combining classes incorrectly; you must inspect the DN, submitted values, schema, and server response/logs.
 
-Với thao tác **modify**, máy chủ thường kiểm tra *trạng thái entry sau khi áp dụng phép sửa*. Nếu xóa `sn` khỏi entry `person` mà không có giá trị thay thế hợp lệ, kết quả vi phạm MUST. Một thay đổi `objectClass` cũng có thể khiến các attribute đang tồn tại trở thành không được phép.
+For a **modify** operation, the server typically validates *the resulting entry state after applying the modification*. Removing `sn` from a `person` entry without providing a valid replacement violates `MUST`. Changing `objectClass` can also render existing attributes disallowed.
 
-## 7. Xem schema thực tế của LDAP server
+## 7. Inspecting the Actual Schema of an LDAP Server
 
-Những ví dụ trong tài liệu là kiểu phổ biến; dựa vào bảng ghi nhớ để lập trình với môi trường production là chưa đủ. Trong LDAPv3, một entry có thể chỉ đến **subschema subentry** qua operational attribute `subschemaSubentry`. Client có thể đọc DN này rồi truy vấn các định nghĩa schema mà máy chủ cho phép công bố.
+Examples in documentation illustrate common definitions; relying on a cheat sheet when programming against production is not enough. In LDAPv3, an entry can point to its **subschema subentry** via the `subschemaSubentry` operational attribute. A client can read this DN and query the schema definitions published by the server.
 
-Ví dụ với công cụ `ldapsearch` trên hệ thống có hỗ trợ công cụ này:
+Example using `ldapsearch` on systems where it is available:
 
 ~~~bash
-# Bước 1: hỏi nơi công bố schema cho entry gốc của ứng dụng.
+# Step 1: query where the schema is published for the application's base entry.
 ldapsearch -LLL -x -H ldaps://ldap.example.org \
   -D "uid=reader,ou=service,dc=example,dc=org" -W \
   -b "dc=example,dc=org" -s base \
   "(objectClass=*)" subschemaSubentry
 
-# Bước 2: thay <SCHEMA_DN> bằng DN được trả về ở bước 1.
+# Step 2: replace <SCHEMA_DN> with the DN returned in step 1.
 ldapsearch -LLL -x -H ldaps://ldap.example.org \
   -D "uid=reader,ou=service,dc=example,dc=org" -W \
   -b "<SCHEMA_DN>" -s base \
@@ -270,20 +270,20 @@ ldapsearch -LLL -x -H ldaps://ldap.example.org \
   ldapSyntaxes matchingRules matchingRuleUse
 ~~~
 
-`-W` yêu cầu nhập mật khẩu từ prompt; không đưa mật khẩu vào command line hoặc repository. Ví dụ dùng LDAPS và giả định chứng chỉ máy chủ được xác thực đúng. Đường dẫn subschema không cố định giữa OpenLDAP, Active Directory và các sản phẩm khác; người dùng cần quyền đọc thích hợp và một số loại schema có thể không được công bố đầy đủ.
+`-W` prompts interactively for a password; never pass passwords on the command line or commit them to a repository. The example uses LDAPS and assumes the server certificate is properly verified. The subschema path varies across OpenLDAP, Active Directory, and other products; the user needs appropriate read permissions and some schema components may not be fully exposed.
 
-Khi đọc một định nghĩa:
+When reading a definition:
 
-1. Tìm attribute `uid` (bằng tên hoặc OID) trong `attributeTypes`, xem `SYNTAX`, `EQUALITY`, `SUBSTR`, `SINGLE-VALUE` và `SUP`.
-2. Tìm class `inetOrgPerson` trong `objectClasses`, xem `SUP`, `MUST`, `MAY` và loại class.
-3. Theo chuỗi `SUP` đến các class/attribute cha để tính **ràng buộc hiệu lực**, vì một class có thể không ghi lại các yêu cầu kế thừa.
-4. Kiểm tra `dITContentRules`, `dITStructureRules`, `nameForms` nếu sản phẩm dùng các cơ chế đó; đồng thời đọc chính sách tài khoản, password và ACL.
+1. Find the `uid` attribute (by name or OID) in `attributeTypes`, and check `SYNTAX`, `EQUALITY`, `SUBSTR`, `SINGLE-VALUE`, and `SUP`.
+2. Find the `inetOrgPerson` class in `objectClasses`, and check `SUP`, `MUST`, `MAY`, and the class kind.
+3. Follow the `SUP` chain up to parent classes/attributes to determine **effective constraints**, since a class may not repeat inherited requirements.
+4. Check `dITContentRules`, `dITStructureRules`, and `nameForms` if the product uses them; also review account, password, and ACL policies.
 
-Các operational attribute thường không được trả về trong tập attribute thường mặc định (ví dụ chỉ yêu cầu `*`). Khi cần, yêu cầu tên cụ thể như `subschemaSubentry` hoặc dùng cú pháp hỗ trợ chọn operational attributes (như `+` trên máy chủ hỗ trợ).
+Operational attributes are normally omitted from default regular attribute sets (e.g., when requesting `*`). When needed, request them explicitly by name such as `subschemaSubentry` or use syntax that selects operational attributes (such as `+` on servers that support it).
 
-## 8. Áp dụng với Spring LDAP
+## 8. Applying This with Spring LDAP
 
-Giả sử ứng dụng đã có `ContextSource` và `LdapTemplate` cấu hình với base DN `dc=example,dc=org`, kết nối TLS, cơ chế bind có quyền phù hợp. Khi tạo entry, ứng dụng cần cung cấp các attribute phù hợp schema và dùng API dựng DN để xử lý escape.
+Assume the application has a `ContextSource` and `LdapTemplate` configured with base DN `dc=example,dc=org`, a TLS connection, and a bind mechanism with appropriate permissions. When creating an entry, the application must provide schema-compliant attributes and use the DN builder API to handle escaping.
 
 ~~~java
 import javax.naming.Name;
@@ -303,7 +303,7 @@ public final class PersonDirectory {
     }
 
     public void addPerson(String uid, String cn, String sn, String mail) {
-        // DN tương đối với base "dc=example,dc=org" của ContextSource.
+        // DN relative to ContextSource's base "dc=example,dc=org".
         Name relativeDn = LdapNameBuilder.newInstance()
                 .add("ou", "people")
                 .add("uid", uid)
@@ -317,7 +317,7 @@ public final class PersonDirectory {
         classes.add("inetOrgPerson");
         attrs.put(classes);
 
-        // uid đồng thời được dùng trong RDN.
+        // uid is also used in the RDN.
         attrs.put("uid", uid);
         attrs.put("cn", cn);
         attrs.put("sn", sn);
@@ -331,16 +331,16 @@ public final class PersonDirectory {
 }
 ~~~
 
-Mỗi dòng trong ví dụ có liên hệ trực tiếp với schema:
+Each line in the example connects directly to the schema:
 
-- `objectClass` xác định loại entry và chuỗi kế thừa.
-- `cn` và `sn` đáp ứng yêu cầu `MUST` từ `person`.
-- `uid` có giá trị phù hợp với RDN, đồng thời là attribute mà filter tìm kiếm có thể dùng.
-- `mail` được xem là tùy chọn; ứng dụng vẫn cần kiểm tra giá trị trước khi gửi, vì không nên dùng LDAP server làm lớp kiểm tra giao diện duy nhất.
-- `LdapNameBuilder` dựng DN theo cấu trúc RDN, tránh tự nối chuỗi tên có ký tự đặc biệt.
-- `ldapTemplate.bind(...)` yêu cầu máy chủ tạo entry; nó vẫn có thể thất bại do DN, schema, ACL hoặc kết nối.
+- `objectClass` defines the entry type and inheritance chain.
+- `cn` and `sn` satisfy the `MUST` requirements from `person`.
+- `uid` has the value matching the RDN and is also an attribute search filters can target.
+- `mail` is treated as optional; the application should still validate values before sending, rather than relying on the LDAP server as the sole UI validation layer.
+- `LdapNameBuilder` constructs the DN following RDN structure, avoiding manual string concatenation when names contain special characters.
+- `ldapTemplate.bind(...)` asks the server to create the entry; it can still fail due to DN, schema, ACL, or connection issues.
 
-Ở phía tìm kiếm, Spring LDAP dựng điều kiện trên attribute. Hãy chọn filter dựa trên matching rule đã được schema xác nhận:
+On the search side, Spring LDAP constructs attribute conditions. Choose filters based on schema-confirmed matching rules:
 
 ~~~java
 import java.util.List;
@@ -365,17 +365,17 @@ public List<String> findNamesByUid(LdapTemplate ldapTemplate, String uid) {
 }
 ~~~
 
-Với schema điển hình, điều kiện equality trên `uid` tuân theo `caseIgnoreMatch`; mọi kết quả vẫn phụ thuộc search base, scope, ACL và dữ liệu hiện có. Giá trị của filter do người dùng cung cấp nên được đưa qua query/filter builder của Spring LDAP để được escape đúng theo ngữ cảnh; không tạo filter bằng nối chuỗi như `"(&(uid=" + uid + ")(objectClass=inetOrgPerson))"`.
+With a typical schema, the equality condition on `uid` follows `caseIgnoreMatch`; all results still depend on search base, scope, ACLs, and existing data. User-supplied filter values should pass through Spring LDAP's query/filter builder so they are contextually escaped; never build filters via string concatenation such as `"(&(uid=" + uid + ")(objectClass=inetOrgPerson))"`.
 
-**Đối với `LdapClient` và ODM**, các quy tắc schema không thay đổi: API fluent và annotation Java chỉ thay đổi cách xây dựng yêu cầu hoặc ánh xạ object. Dùng ODM với `@Entry`, `@Id`, `@Attribute` không tự động sửa được một entry thiếu `sn` hay cho phép một object class không hợp lệ. Bài học này tập trung vào schema; cấu hình TLS, pooling, xử lý lỗi nâng cao và kiểm thử tích hợp là các chủ đề vận hành tiếp theo trong Spring LDAP.
+**For `LdapClient` and ODM**, schema rules do not change: fluent APIs and Java annotations only change how requests are constructed or objects are mapped. Using ODM with `@Entry`, `@Id`, and `@Attribute` will not automatically fix an entry missing `sn` or permit an invalid object class. This lesson focuses on schema; TLS configuration, pooling, advanced error handling, and integration testing are subsequent operational topics in Spring LDAP.
 
-### Phân lớp xử lý lỗi trong ứng dụng
+### Layering Error Handling in the Application
 
-Khi ghi entry thất bại, nên ghi log an toàn những thông tin hỗ trợ chẩn đoán như loại thao tác, DN liên quan (khi được phép), loại exception và mã LDAP/result code nếu có. **Không log mật khẩu, giá trị nhạy cảm hay dữ liệu bind nguyên văn.** Các exception Spring LDAP có thể bọc lỗi JNDI và kết quả server; lớp service nên phân biệt nhóm lỗi nhập liệu/schema, lỗi quyền và lỗi hạ tầng để trả thông báo phù hợp. Không nên tự động retry yêu cầu thêm entry bị từ chối vì vi phạm schema: phải sửa dữ liệu hoặc cấu hình trước.
+When writing an entry fails, safely log diagnostic details such as operation type, relevant DN (when permitted), exception type, and LDAP result code if available. **Never log passwords, sensitive values, or raw bind credentials.** Spring LDAP exceptions can wrap JNDI errors and server results; the service layer should distinguish input/schema errors, permission errors, and infrastructure errors to return appropriate messages. Do not automatically retry an add-entry request rejected for a schema violation: fix the data or configuration first.
 
-## 9. Bài tập phân tích một tình huống
+## 9. Scenario Analysis Exercise
 
-Một đội phát triển quản lý entry người dùng và nhóm với nhánh đã tồn tại:
+A development team manages user and group entries with existing branches:
 
 ~~~text
 dc=example,dc=org
@@ -385,48 +385,48 @@ dc=example,dc=org
     └── cn=developers
 ~~~
 
-Hệ thống đưa ra bốn yêu cầu:
+The system presents four requests:
 
-1. Thêm người dùng `uid=linh` với `objectClass=inetOrgPerson`, `cn=Tran Mai Linh`, `mail=linh@example.org` nhưng không gửi `sn`.
-2. Tìm người dùng với filter `(uid=LINH)` dù giá trị lưu là `linh`.
-3. Ghi vào nhóm `groupOfNames` thuộc tính `member: linh`.
-4. Tìm `uidNumber` lớn hơn hoặc bằng `1000` trên hệ thống chưa cài schema POSIX.
+1. Add user `uid=linh` with `objectClass=inetOrgPerson`, `cn=Tran Mai Linh`, and `mail=linh@example.org`, without sending `sn`.
+2. Search for the user with filter `(uid=LINH)` even though the stored value is `linh`.
+3. Write `member: linh` onto the `groupOfNames` group.
+4. Search for `uidNumber` greater than or equal to `1000` on a system without the POSIX schema installed.
 
-**Hướng giải:**
+**Solutions:**
 
-- **(1)** Entry không đáp ứng thuộc tính bắt buộc `sn` kế thừa từ `person`. Thêm `sn` và đảm bảo `uid`/RDN phù hợp schema và chính sách server.
-- **(2)** Với `uid` dùng `caseIgnoreMatch` như schema phổ biến, `LINH` có thể khớp `linh`. Nhưng không được dựa vào so khớp này để khẳng định `uid` là duy nhất.
-- **(3)** `member` thường có syntax DN, nên dùng `member: uid=linh,ou=people,dc=example,dc=org`; cần bảo đảm nhóm có đủ attribute MUST và giá trị DN hợp lệ.
-- **(4)** Nếu `uidNumber` không được khai báo, filter/attribute có thể bị từ chối hoặc không thể đánh giá đúng; trước tiên cần xác minh attribute type và ordering rule trong schema đã cài. Không suy ra máy chủ sẽ so sánh “số” chỉ vì tên attribute chứa chữ `Number`.
+- **(1)** The entry fails to supply the required `sn` attribute inherited from `person`. Add `sn` and ensure `uid`/RDN comply with the schema and server policies.
+- **(2)** With `uid` using `caseIgnoreMatch` as in common schemas, `LINH` can match `linh`. However, do not rely on this match to claim `uid` is unique.
+- **(3)** `member` usually has DN syntax, so use `member: uid=linh,ou=people,dc=example,dc=org`; ensure the group has all required `MUST` attributes and valid DN values.
+- **(4)** If `uidNumber` is not declared, the filter/attribute may be rejected or cannot be properly evaluated; first verify the attribute type and ordering rule in the installed schema. Never assume the server compares numerically just because an attribute name contains `Number`.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-**Câu 1.** Một giá trị `mail` chỉ chứa ký tự ASCII đã chắc chắn là email hợp lệ chưa?
+**Question 1.** Is a `mail` value containing only ASCII characters guaranteed to be a valid email address?
 
-*Chưa.* Syntax IA5 String là kiểm tra về tập ký tự/định dạng giá trị ở lớp LDAP; định dạng email nghiệp vụ và khả năng nhận thư là các điều kiện bổ sung.
+*Not necessarily.* IA5 String syntax checks the character set and value format at the LDAP layer; business email format and deliverability are additional checks.
 
-**Câu 2.** Vì sao entry có `objectClass: inetOrgPerson` vẫn cần `sn` dù bản thân định nghĩa class này có thể không liệt kê `sn`?
+**Question 2.** Why does an `objectClass: inetOrgPerson` entry still require `sn` even if the class definition itself may not list `sn`?
 
-*Vì ràng buộc được kế thừa*: `inetOrgPerson` là hậu duệ của `person` và `person` yêu cầu `cn` cùng `sn`.
+*Because constraints are inherited*: `inetOrgPerson` is a descendant of `person`, and `person` requires both `cn` and `sn`.
 
-**Câu 3.** Sự khác nhau giữa `invalidAttributeSyntax` và `objectClassViolation` là gì?
+**Question 3.** What is the difference between `invalidAttributeSyntax` and `objectClassViolation`?
 
-*Thông thường*, lỗi đầu chỉ giá trị không đúng syntax của attribute; lỗi sau liên quan tập object class, attribute bắt buộc hoặc attribute được phép trong kiểu entry. Trường hợp cụ thể vẫn phải xem phản hồi máy chủ.
+*Typically*, the former indicates a value that does not match the attribute's syntax, whereas the latter relates to object classes, required attributes, or allowed attributes for that entry type. Specific cases still require inspecting the server response.
 
-**Câu 4.** Tại sao filter `(uid=LINH)` có thể tìm thấy `uid: linh`?
+**Question 4.** Why can the filter `(uid=LINH)` find `uid: linh`?
 
-*Vì matching rule*: định nghĩa chuẩn thường dùng `caseIgnoreMatch` cho equality của `uid`, không phải vì tất cả attribute LDAP đều tự động không phân biệt hoa/thường.
+*Because of the matching rule*: standard definitions typically use `caseIgnoreMatch` for `uid` equality, not because all LDAP attributes are automatically case-insensitive.
 
-**Câu 5.** Một entry vượt qua kiểm tra schema có thể vẫn bị từ chối không?
+**Question 5.** Can an entry that passes schema checks still be rejected?
 
-*Có.* Parent DN không tồn tại, DN đã có, ACL thiếu quyền hoặc một chính sách riêng của máy chủ đều có thể khiến thao tác thất bại.
+*Yes.* Missing parent DN, an existing DN, insufficient ACL permissions, or a custom server policy can all cause the operation to fail.
 
-## Tài liệu để tra cứu sâu
+## Further Reference
 
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): thông tin mô hình entry, schema và subschema.
-- [RFC 4517 — LDAP: Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517): định nghĩa syntax và matching rule cốt lõi.
-- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): attribute/object class thường gặp như `cn`, `sn`, `person`, `groupOfNames`.
-- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515) và [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): escape và cú pháp riêng cho filter/DN.
-- [RFC 4524 — COSINE LDAP/X.500 Schema](https://www.rfc-editor.org/rfc/rfc4524): một số định nghĩa attribute ứng dụng như `mail`.
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entry model, schema, and subschema information.
+- [RFC 4517 — LDAP: Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517): core syntax and matching rule definitions.
+- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): common attributes/object classes such as `cn`, `sn`, `person`, and `groupOfNames`.
+- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515) and [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): escaping and syntax rules for filters and DNs.
+- [RFC 4524 — COSINE LDAP/X.500 Schema](https://www.rfc-editor.org/rfc/rfc4524): application attribute definitions such as `mail`.
 
-**Ghi nhớ:** **schema** xác định loại dữ liệu và cấu trúc entry; **syntax** xác định dạng giá trị; **matching rule** xác định cách giá trị được so khớp trong tìm kiếm; còn **object class/MUST/MAY**, DN, ACL và chính sách server phối hợp quyết định entry có thể được tạo hoặc sửa hay không. Nắm chuỗi quan hệ này giúp viết filter chính xác, tạo entry hợp lệ và xử lý lỗi bằng Spring LDAP có căn cứ.
+**Takeaway:** the **schema** defines data types and entry structure; **syntax** defines value format; **matching rules** govern how values are compared in searches; and **object class/`MUST`/`MAY`**, DN, ACLs, and server policies together determine whether an entry can be created or modified. Mastering this chain of relationships enables accurate filters, valid entries, and well-grounded error handling in Spring LDAP.

@@ -1,156 +1,156 @@
-# Tạo bộ truy vấn đánh giá và gán nhãn tài liệu liên quan
+# Creating an Evaluation Query Set and Labeling Relevant Documents
 
-Muốn biết một hệ thống tìm kiếm ngữ nghĩa có tìm đúng tài liệu hay không, cần có một tập truy vấn đại diện và nhãn cho biết tài liệu nào thực sự liên quan đến từng truy vấn. Nếu chỉ thử vài câu hỏi rồi đọc kết quả bằng cảm giác, nhóm phát triển khó so sánh embedding model, cách chunking, `topK`, similarity threshold hoặc cấu hình `VectorStore` một cách khách quan.
+To know whether a semantic search system finds the right documents, you need a representative set of queries and labels indicating which documents are truly relevant to each query. If you only test a few questions and judge results by intuition, the development team cannot objectively compare embedding models, chunking strategies, `topK`, similarity thresholds, or `VectorStore` configurations.
 
-Bộ dữ liệu đánh giá (evaluation set) gồm các câu truy vấn, phạm vi tìm kiếm và các nhãn liên quan được xác định trước. Với ứng dụng Spring AI dùng `EmbeddingModel` và `VectorStore`, bộ dữ liệu này cho phép chạy lại cùng một nhóm truy vấn trên nhiều cấu hình retrieval, đo chất lượng bằng các chỉ số như Precision@k, Recall@k, MRR và nDCG, rồi chọn cấu hình phù hợp với nghiệp vụ.
+An evaluation dataset consists of queries, search scopes, and pre-determined relevance labels. For a Spring AI application using `EmbeddingModel` and `VectorStore`, this dataset lets you rerun the same group of queries across multiple retrieval configurations, measure quality with metrics such as Precision@k, Recall@k, MRR, and nDCG, and select the configuration best suited to your business needs.
 
-Trọng tâm của bài là tạo query set có tính đại diện, xác định đơn vị cần đánh giá, xây dựng quy tắc gán nhãn nhất quán và quản lý bộ nhãn đủ tin cậy để dùng lâu dài.
+This lesson focuses on building a representative query set, defining the evaluation unit, establishing consistent labeling rules, and managing a reliable label set for long-term use.
 
-## 1. Vì sao cần một bộ truy vấn đánh giá?
+## 1. Why do you need an evaluation query set?
 
-Một hệ thống có thể trả về những đoạn văn nghe có vẻ liên quan nhưng vẫn không trả lời đúng câu hỏi. Ví dụ, truy vấn “khôi phục kết nối PostgreSQL sau khi đổi mật khẩu” có thể nhận được tài liệu nói về cấu hình PostgreSQL nói chung, trong khi tài liệu hướng dẫn cập nhật secret và khởi động lại connection pool mới là tài liệu cần thiết.
+A system can return passages that sound relevant yet still fail to answer the question accurately. For example, the query “restore PostgreSQL connection after password change” might retrieve a document about general PostgreSQL configuration, whereas the document detailing how to update the secret and restart the connection pool is what is actually needed.
 
-Nếu chỉ xem một vài kết quả đầu, người đánh giá có thể không nhận ra hệ thống bỏ sót tài liệu quan trọng hoặc xếp một tài liệu chỉ cùng chủ đề lên trên tài liệu trả lời trực tiếp. Evaluation set giúp biến nhận xét này thành dữ liệu có thể kiểm tra và so sánh.
+If reviewers only inspect the top few results, they may miss that the system omitted a critical document or ranked a merely topical document above a directly answering one. An evaluation set turns such observations into testable, comparable data.
 
-Một bộ truy vấn được gán nhãn tốt hỗ trợ:
+A well-labeled query set helps you:
 
-- So sánh các embedding model hoặc provider trên cùng một corpus.
-- Đo ảnh hưởng của chunk size, overlap, metadata và cách tiền xử lý.
-- Hiệu chỉnh `topK`, `similarityThreshold` và metadata filter.
-- Phát hiện nhóm truy vấn yếu, ví dụ mã lỗi, truy vấn tiếng Việt hoặc câu hỏi cần điều kiện cụ thể.
-- Theo dõi chất lượng sau khi cập nhật tài liệu, model, index hoặc phiên bản Spring AI.
-- Xác định thay đổi nào cải thiện retrieval và thay đổi nào chỉ làm kết quả trông khác đi.
+- Compare embedding models or providers on the same corpus.
+- Measure the impact of chunk size, overlap, metadata, and preprocessing.
+- Tune `topK`, `similarityThreshold`, and metadata filters.
+- Identify weak query groups, such as error codes, Vietnamese queries, or questions requiring specific conditions.
+- Track quality after updating documents, models, indexes, or Spring AI versions.
+- Distinguish which changes genuinely improve retrieval from those that merely make results look different.
 
-Evaluation set không thay thế kiểm thử chức năng hay kiểm thử bảo mật. Nó trả lời câu hỏi về mức độ liên quan của kết quả truy xuất trên một tập tình huống đã xác định.
+An evaluation set does not replace functional testing or security testing. It answers how relevant the retrieved results are across a defined set of scenarios.
 
-## 2. Xác định đơn vị được gán nhãn
+## 2. Defining the unit of labeling
 
-Trước khi viết truy vấn, cần thống nhất kết quả tìm kiếm được đánh giá ở cấp nào. Với hệ thống RAG, `VectorStore` thường trả về các chunk, nhưng người dùng có thể quan tâm đến tài liệu gốc. Hai cấp này liên quan nhau nhưng không giống nhau.
+Before authoring queries, agree on the granularity at which search results are evaluated. In RAG systems, `VectorStore` typically returns chunks, while users may care about source documents. These two levels are related but not identical.
 
-| Đơn vị | Câu hỏi đánh giá | Khi phù hợp |
+| Unit | Evaluation question | When appropriate |
 |---|---|---|
-| Tài liệu (document-level) | Tài liệu nguồn này có chứa thông tin cần tìm không? | Hệ thống hiển thị hoặc định tuyến tới tài liệu gốc |
-| Chunk (chunk-level) | Đoạn cụ thể này có cung cấp bằng chứng hữu ích cho truy vấn không? | RAG đưa trực tiếp các đoạn vào context của mô hình sinh |
-| Passage/section-level | Mục hoặc nhóm đoạn này có đủ ngữ cảnh để trả lời không? | Tài liệu dài, có nhiều chunk gần nhau hoặc cần giữ điều kiện liên quan |
+| Document (document-level) | Does this source document contain the needed information? | System displays or routes to source documents |
+| Chunk (chunk-level) | Does this specific passage provide useful evidence for the query? | RAG feeds passages directly into the generative model's context |
+| Passage/section-level | Does this section or group of passages have enough context to answer? | Long documents, adjacent related chunks, or conditions that must stay together |
 
-Nếu đánh giá ở cấp chunk, nhãn phải tham chiếu đến ID chunk ổn định. Nếu đánh giá ở cấp document, cần ánh xạ các chunk kết quả về ID tài liệu nguồn. Nên lưu cả `documentId` và `chunkId` khi có thể để phân tích được kết quả ở hai cấp.
+If evaluating at the chunk level, labels must reference stable chunk IDs. If evaluating at the document level, map retrieved chunks back to their source document IDs. Whenever possible, store both `documentId` and `chunkId` so you can analyze results at both levels.
 
-Không nên dùng đường dẫn file hoặc tiêu đề hiển thị làm định danh duy nhất nếu chúng có thể thay đổi. Dùng ID ổn định của tài liệu và ghi nhận phiên bản corpus. Với Spring AI, metadata của `Document` có thể giữ `sourceId`, `documentVersion`, `chunkIndex` và thông tin vị trí; cần bảo đảm những trường này được duy trì trong quá trình ingest.
+Do not use file paths or display titles as unique identifiers if they can change. Use stable document IDs and record the corpus version. In Spring AI, `Document` metadata can store `sourceId`, `documentVersion`, `chunkIndex`, and position information; ensure these fields are preserved during ingestion.
 
-## 3. Cố định phạm vi corpus trước khi gán nhãn
+## 3. Freezing corpus scope before labeling
 
-Một truy vấn chỉ có thể được đánh giá đúng khi biết nó đang tìm trong tập dữ liệu nào. Cùng một câu hỏi có thể có câu trả lời khác nhau theo phiên bản tài liệu, tenant, thời gian hiệu lực hoặc quyền truy cập.
+A query can only be evaluated accurately when you know which dataset it searches over. The same question can have different answers depending on document version, tenant, effective date, or access permissions.
 
-Trước khi xây query set, ghi lại một corpus snapshot hoặc ít nhất một manifest có thể tái lập:
+Before building a query set, record a corpus snapshot or at least a reproducible manifest:
 
-- ID và phiên bản tài liệu nguồn.
-- ID chunk và phiên bản chunking.
-- Model ID/revision đã tạo embedding.
-- Phiên bản parser, OCR hoặc pipeline tiền xử lý nếu có.
-- Metadata quan trọng dùng để lọc, như tenant, trạng thái, loại tài liệu và ngày hiệu lực.
-- Thời điểm snapshot và nguồn dữ liệu.
+- Source document IDs and versions.
+- Chunk IDs and chunking version.
+- Model ID/revision used to generate embeddings.
+- Parser, OCR, or preprocessing pipeline version, if applicable.
+- Key metadata used for filtering, such as tenant, status, document type, and effective date.
+- Snapshot timestamp and data source.
 
-Khi chạy đánh giá, dùng cùng một snapshot cho các cấu hình được so sánh. Nếu corpus thay đổi giữa hai lần chạy, chênh lệch kết quả có thể đến từ dữ liệu mới hoặc dữ liệu bị xóa chứ không phải từ thay đổi embedding hay retrieval.
+When running evaluations, use the same snapshot across the configurations being compared. If the corpus changes between runs, metric differences may come from added or deleted data rather than changes in embeddings or retrieval.
 
-Với dữ liệu có thời hạn, cần ghi rõ thời điểm truy vấn hoặc ngày hiệu lực. Ví dụ, một truy vấn về chính sách áp dụng tại năm 2024 phải được đánh giá theo tài liệu có hiệu lực ở thời điểm đó, không tự động coi chính sách mới nhất là câu trả lời đúng.
+For time-sensitive data, record the query reference time or effective date. For instance, a query about a policy applicable in 2024 must be evaluated against the document effective at that time, rather than automatically treating the newest policy as the right answer.
 
-## 4. Thu thập truy vấn đại diện
+## 4. Collecting representative queries
 
-Truy vấn đánh giá nên phản ánh cách người dùng thực sự đặt câu hỏi. Nguồn có thể gồm log tìm kiếm đã được xử lý phù hợp, câu hỏi từ bộ phận hỗ trợ, tình huống do chuyên gia nghiệp vụ tạo, câu hỏi trong tài liệu hướng dẫn và các truy vấn phát sinh trong quá trình kiểm thử.
+Evaluation queries should reflect how real users phrase questions. Sources may include properly sanitized search logs, questions from support teams, scenarios created by domain experts, questions from user guides, and queries surfaced during testing.
 
-Nên kết hợp nhiều nguồn:
+Combine multiple sources:
 
-1. **Truy vấn thực tế:** phản ánh từ ngữ, lỗi chính tả, cách viết tắt và mức độ cụ thể của người dùng.
-2. **Truy vấn do chuyên gia tạo:** bổ sung tình huống quan trọng nhưng ít xuất hiện trong log.
-3. **Truy vấn kiểm tra biên:** kiểm tra mã lỗi, tên API, phiên bản, phủ định, điều kiện thời gian và trường hợp không có tài liệu phù hợp.
-4. **Truy vấn đa dạng ngôn ngữ:** bao gồm tiếng Việt, tiếng Anh hoặc cách diễn đạt pha trộn nếu corpus có nội dung đa ngôn ngữ.
+1. **Real user queries:** reflect real phrasing, typos, abbreviations, and level of specificity.
+2. **Expert-authored queries:** cover important scenarios that rarely appear in logs.
+3. **Edge-case queries:** test error codes, API names, versions, negations, temporal conditions, and cases with no matching document.
+4. **Multilingual queries:** include Vietnamese, English, or mixed phrasing if the corpus contains multilingual content.
 
-Không nên chỉ tạo truy vấn bằng cách diễn đạt lại tiêu đề tài liệu. Những truy vấn như vậy thường quá dễ và không đại diện cho cách người dùng mô tả vấn đề khi họ chưa biết tài liệu đang có.
+Do not create queries solely by rewording document titles. Such queries are usually too easy and fail to represent how users describe problems when they do not yet know what documents exist.
 
-### Phân tầng theo loại truy vấn
+### Stratifying by query type
 
-Phân nhóm truy vấn giúp phát hiện chất lượng không đồng đều giữa các tình huống.
+Grouping queries helps expose uneven quality across scenarios.
 
-| Nhóm truy vấn | Ví dụ | Điều cần kiểm tra |
+| Query group | Example | What to test |
 |---|---|---|
-| Câu hỏi tự nhiên | “Làm sao khôi phục kết nối sau khi đổi mật khẩu?” | Khả năng hiểu ý nghĩa dù từ ngữ khác tài liệu |
-| Truy vấn thuật ngữ | “PGvector HNSW ef_search” | Khả năng tìm đúng khái niệm kỹ thuật |
-| Mã định danh | `ORA-01017`, `INC-2026-0412` | Khả năng tìm đúng mã và không nhầm mã gần giống |
-| Câu hỏi nhiều điều kiện | “Hướng dẫn cho PostgreSQL 16 đang được hỗ trợ” | Khả năng tôn trọng phiên bản và phạm vi |
-| Phủ định/đối lập | “Cách giữ service không tự khởi động lại” | Tránh trả tài liệu nói về hành vi ngược lại |
-| Đa ngôn ngữ | Câu hỏi tiếng Việt về tài liệu tiếng Anh | Khả năng truy xuất xuyên ngôn ngữ |
-| Truy vấn không có đáp án | “Cấu hình tính năng chưa được triển khai” | Khả năng không trả kết quả sai một cách tự tin |
-| Truy vấn cần filter | Câu hỏi trong một tenant hoặc loại tài liệu cụ thể | Filter có giới hạn đúng tập dữ liệu |
+| Natural language | “How do I restore the connection after changing the password?” | Understanding meaning even when wording differs from docs |
+| Technical terms | “PGvector HNSW ef_search” | Finding exact technical concepts |
+| Identifiers | `ORA-01017`, `INC-2026-0412` | Matching exact codes without confusing similar ones |
+| Multi-condition questions | “Guide for currently supported PostgreSQL 16” | Respecting version and scope constraints |
+| Negation/opposite | “How to keep the service from restarting automatically” | Avoiding documents describing the opposite behavior |
+| Multilingual | Vietnamese question against English documentation | Cross-lingual retrieval capability |
+| Unanswerable queries | “Configuring an unimplemented feature” | Avoiding confident wrong answers |
+| Filter-required queries | Question scoped to a specific tenant or document type | Whether filters restrict the dataset properly |
 
-Phân tầng không có nghĩa mỗi nhóm phải có số lượng bằng nhau. Hãy ưu tiên tần suất sử dụng, mức độ quan trọng và rủi ro khi truy xuất sai. Tuy nhiên, nhóm hiếm nhưng có hậu quả cao vẫn nên có một số truy vấn kiểm tra riêng.
+Stratification does not mean every group must have equal counts. Prioritize usage frequency, business importance, and the cost of retrieval errors. However, rare but high-impact groups should still have dedicated test queries.
 
-## 5. Viết truy vấn rõ ràng nhưng vẫn giống người dùng
+## 5. Writing clear yet user-like queries
 
-Một truy vấn đánh giá tốt phải có đủ thông tin để người gán nhãn hiểu ý định, nhưng không được vô tình tiết lộ sẵn tên tài liệu hoặc câu trả lời nếu người dùng thực tế không biết chúng.
+A good evaluation query must contain enough detail for annotators to understand the intent, without accidentally leaking the document title or answer when real users would not know them.
 
-Ví dụ chưa tốt:
+Poor example:
 
 ```text
-Tìm tài liệu "Cập nhật secret khi xoay vòng thông tin xác thực database".
+Find document "Update secret when rotating database credentials".
 ```
 
-Truy vấn này gần như sao chép tiêu đề tài liệu, nên chỉ kiểm tra khả năng khớp từ ngữ.
+This query almost copies the document title verbatim, so it mainly tests keyword matching.
 
-Ví dụ thực tế hơn:
+More realistic example:
 
 ```text
-Dịch vụ không kết nối được database sau khi nhóm vận hành đổi mật khẩu. Cần kiểm tra và cập nhật những gì?
+The service cannot connect to the database after operations changed the password. What needs to be checked and updated?
 ```
 
-Truy vấn thứ hai mô tả tình huống và mục tiêu. Tài liệu liên quan có thể dùng các thuật ngữ “rotate credentials”, “update secret” hoặc “refresh connection pool”. Đây là tình huống phù hợp để đánh giá semantic retrieval.
+The second query describes the situation and goal. Relevant documents might use terms such as “rotate credentials”, “update secret”, or “refresh connection pool”. This is a suitable scenario for evaluating semantic retrieval.
 
-Khi viết query, nên ghi thêm intent hoặc thông tin làm rõ dành cho người đánh giá, nhưng không đưa phần giải thích nội bộ đó vào chuỗi query thực sự gửi cho `VectorStore`.
+When authoring queries, record the intent or clarification notes for evaluators, but do not include those internal notes in the actual query string sent to `VectorStore`.
 
-## 6. Thiết kế schema cho evaluation set
+## 6. Designing the schema for an evaluation set
 
-Nên tách danh sách truy vấn và bảng nhãn liên quan. Cách này cho phép một truy vấn có nhiều tài liệu liên quan và nhiều người đánh giá mà không phải lặp lại toàn bộ câu hỏi.
+Separate the query list from the relevance judgment table. This allows one query to have multiple relevant documents and multiple annotators without duplicating the entire question.
 
-### 6.1. Tập truy vấn
+### 6.1. Query set
 
-Một bản ghi query có thể lưu các trường:
+A query record can store the following fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `queryId` | ID ổn định của truy vấn |
-| `query` | Chuỗi được gửi tới hệ thống tìm kiếm |
-| `queryType` | Nhóm truy vấn như natural-language, identifier hoặc multilingual |
-| `language` | Ngôn ngữ chính của truy vấn |
-| `intent` | Mô tả ngắn mục tiêu tìm kiếm dành cho người đánh giá |
-| `filters` | Điều kiện metadata cần áp dụng khi chạy truy vấn |
-| `asOf` | Thời điểm nghiệp vụ nếu câu hỏi phụ thuộc thời gian |
-| `split` | Nhóm dev, validation hoặc test |
-| `source` | Nguồn tạo truy vấn, không chứa dữ liệu nhạy cảm |
+| `queryId` | Stable identifier of the query |
+| `query` | String sent to the search system |
+| `queryType` | Query category such as natural-language, identifier, or multilingual |
+| `language` | Primary language of the query |
+| `intent` | Brief description of search goal for evaluators |
+| `filters` | Metadata conditions to apply when executing the query |
+| `asOf` | Business reference time if the query is time-dependent |
+| `split` | Group: dev, validation, or test |
+| `source` | Query origin, containing no sensitive data |
 
-Ví dụ `queries.jsonl`:
+Example `queries.jsonl`:
 
 ```json
-{"queryId":"q-001","query":"Dịch vụ không kết nối được database sau khi đổi mật khẩu. Cần kiểm tra gì?","queryType":"natural-language","language":"vi","intent":"Tìm quy trình cập nhật thông tin xác thực và khôi phục kết nối","filters":{"tenantId":"tenant-a","status":"PUBLISHED"},"split":"test","source":"support-scenario"}
-{"queryId":"q-002","query":"PGvector HNSW ef_search","queryType":"technical-term","language":"mixed","intent":"Tìm hướng dẫn điều chỉnh tham số tìm kiếm HNSW","filters":{"tenantId":"tenant-a"},"split":"test","source":"expert-authored"}
-{"queryId":"q-003","query":"ORA-01017","queryType":"identifier","language":"en","intent":"Tìm tài liệu xử lý lỗi xác thực Oracle đúng mã lỗi","filters":{"tenantId":"tenant-b"},"split":"validation","source":"incident-log-sanitized"}
+{"queryId":"q-001","query":"The service cannot connect to the database after a password change. What should be checked?","queryType":"natural-language","language":"en","intent":"Find procedure to update credentials and restore connection","filters":{"tenantId":"tenant-a","status":"PUBLISHED"},"split":"test","source":"support-scenario"}
+{"queryId":"q-002","query":"PGvector HNSW ef_search","queryType":"technical-term","language":"mixed","intent":"Find guide for tuning HNSW search parameter","filters":{"tenantId":"tenant-a"},"split":"test","source":"expert-authored"}
+{"queryId":"q-003","query":"ORA-01017","queryType":"identifier","language":"en","intent":"Find troubleshooting guide for the exact Oracle authentication error code","filters":{"tenantId":"tenant-b"},"split":"validation","source":"incident-log-sanitized"}
 ```
 
-Các giá trị tenant trong ví dụ chỉ minh họa schema. Trong dữ liệu thực tế, phải dùng phạm vi đã được phê duyệt và bảo đảm người đánh giá có quyền truy cập corpus tương ứng.
+Tenant values in the examples are only for illustrating the schema. In real datasets, use approved scopes and ensure annotators only have access to the corresponding corpus.
 
-### 6.2. Bảng nhãn liên quan
+### 6.2. Relevance judgment table
 
-Một bảng qrels (query relevance judgments) lưu mối quan hệ giữa query và document/chunk:
+A qrels (query relevance judgments) table stores relationships between queries and documents/chunks:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `queryId` | Tham chiếu truy vấn |
-| `documentId` | ID tài liệu nguồn ổn định |
-| `chunkId` | ID chunk nếu đánh giá ở cấp chunk |
-| `relevance` | Mức độ liên quan theo thang đã định nghĩa |
-| `rationale` | Lý do gán nhãn ngắn, có căn cứ |
-| `annotatorId` | Người gán nhãn hoặc mã người đánh giá |
-| `judgmentVersion` | Phiên bản quy tắc gán nhãn |
+| `queryId` | Query reference |
+| `documentId` | Stable source document ID |
+| `chunkId` | Chunk ID when evaluating at chunk level |
+| `relevance` | Relevance grade on the defined scale |
+| `rationale` | Brief, grounded explanation for the label |
+| `annotatorId` | Annotator or reviewer identifier |
+| `judgmentVersion` | Version of the labeling guidelines |
 
-Ví dụ dạng TSV:
+TSV format example:
 
 ```text
 query_id	document_id	chunk_id	relevance
@@ -162,150 +162,150 @@ q-002	doc-pgvector-indexing	chunk-08	3
 q-002	doc-vector-distance	chunk-03	2
 ```
 
-Một dòng `relevance=0` nghĩa là tài liệu đã được xem xét và được xác định là không liên quan. Nếu tài liệu chưa được đánh giá, phải để trạng thái unjudged riêng; không được tự coi việc thiếu dòng qrels là nhãn 0.
+A row with `relevance=0` means the document was reviewed and determined to be irrelevant. If a document has not been evaluated yet, keep its status as unjudged separately; never assume a missing qrels row means grade 0.
 
-## 7. Xây dựng thang điểm relevance
+## 7. Defining the relevance scale
 
-Với nhiều truy vấn, nhãn nhị phân có thể quá thô. Một thang điểm nhiều mức giúp phân biệt tài liệu trả lời trực tiếp với tài liệu chỉ cùng chủ đề.
+For many queries, binary labels are too coarse. A multi-level scale distinguishes documents that answer directly from those that merely share a topic.
 
-Một thang 0–3 có thể dùng như sau:
+A 0–3 scale can be used as follows:
 
-| Điểm | Mức độ | Tiêu chí gợi ý |
+| Score | Level | Suggested criteria |
 |---:|---|---|
-| 0 | Không liên quan | Không giúp trả lời truy vấn hoặc nói về chủ đề khác |
-| 1 | Liên quan yếu | Cùng chủ đề hoặc cung cấp bối cảnh, nhưng không đưa ra thông tin cần thiết |
-| 2 | Liên quan một phần | Có bằng chứng hoặc một phần câu trả lời, nhưng thiếu điều kiện, bước hoặc chi tiết quan trọng |
-| 3 | Liên quan cao | Trả lời trực tiếp, đúng phạm vi và đủ căn cứ cho mục tiêu truy vấn |
+| 0 | Not relevant | Does not help answer the query or addresses a different topic |
+| 1 | Weakly relevant | Same topic or provides background, but lacks required information |
+| 2 | Partially relevant | Contains evidence or part of the answer, but misses key conditions, steps, or details |
+| 3 | Highly relevant | Answers directly, matches scope, and provides sufficient basis for the query goal |
 
-Ví dụ với truy vấn “khôi phục kết nối database sau khi đổi mật khẩu”:
+Example for the query “restore database connection after password change”:
 
-- Tài liệu hướng dẫn cập nhật secret và khởi động lại connection pool: có thể là mức 3.
-- Tài liệu cấu hình datasource nhưng không nói về thay đổi credential: có thể là mức 2.
-- Tài liệu cài PostgreSQL nói chung: có thể là mức 1.
-- Tài liệu về backup database không liên quan tới xác thực: mức 0.
+- Document explaining how to update the secret and restart the connection pool: can be grade 3.
+- Document on datasource configuration that does not cover credential changes: can be grade 2.
+- Document on general PostgreSQL installation: can be grade 1.
+- Document on database backups unrelated to authentication: grade 0.
 
-Điểm cụ thể phụ thuộc tiêu chí nghiệp vụ. Một tài liệu chứa đúng từ “password” nhưng hướng dẫn thu hồi quyền có thể không được coi là liên quan cao. Người gán nhãn phải xét nội dung và mục tiêu, không chỉ đếm từ trùng khớp.
+Exact scores depend on business criteria. A document containing the exact word “password” that explains how to revoke access would not be considered highly relevant. Annotators must evaluate content and intent, not merely count matching words.
 
-### Khi nào dùng nhãn nhị phân?
+### When to use binary labels?
 
-Nhãn nhị phân (relevant/irrelevant) dễ áp dụng khi nghiệp vụ chỉ cần biết một kết quả có đáp ứng điều kiện tối thiểu hay không. Tuy nhiên, nếu có nhiều mức hữu ích, thang graded relevance 0–3 hoặc 0–4 sẽ phù hợp hơn cho các metric như nDCG.
+Binary labels (relevant/irrelevant) are easy to apply when the business only needs to know whether a result meets a minimum threshold. However, if multiple levels of usefulness exist, a graded relevance scale such as 0–3 or 0–4 is better suited for metrics like nDCG.
 
-Chọn một thang điểm và giữ nguyên định nghĩa trong toàn bộ một phiên bản evaluation set. Không đổi ý nghĩa điểm 2 giữa các nhóm truy vấn mà không ghi rõ quy tắc riêng.
+Pick one scale and keep its definitions consistent across an entire evaluation set version. Do not change the meaning of grade 2 across query groups without documenting explicit rules.
 
-## 8. Viết guideline gán nhãn trước khi phân công
+## 8. Writing labeling guidelines before assigning work
 
-Nếu hai người hiểu “liên quan” theo hai cách khác nhau, kết quả đánh giá sẽ không ổn định. Trước khi gán nhãn hàng loạt, cần viết guideline ngắn, có ví dụ tích cực và tiêu cực.
+If two people interpret “relevant” differently, evaluation results will be unstable. Before bulk labeling, write concise guidelines with positive and negative examples.
 
-Guideline nên trả lời:
+Guidelines should answer:
 
-1. Người đánh giá phải xác định mục tiêu nào của query?
-2. Tài liệu phải trả lời trực tiếp hay chỉ cần có thông tin nền?
-3. Thiếu một điều kiện quan trọng thì điểm tối đa là bao nhiêu?
-4. Tài liệu đúng chủ đề nhưng sai phiên bản hoặc sai tenant được đánh giá thế nào?
-5. Một chunk chứa câu trả lời nhưng thiếu ngữ cảnh từ chunk cha có được xem là hữu ích không?
-6. Khi không đủ thông tin để kết luận, dùng nhãn nào?
-7. Nếu tài liệu mâu thuẫn với nguồn có thẩm quyền hoặc đã hết hiệu lực, xử lý ra sao?
+1. Which goal of the query must the evaluator identify?
+2. Must the document answer directly or is background information sufficient?
+3. If an important condition is missing, what is the maximum score?
+4. How should an on-topic document with the wrong version or wrong tenant be scored?
+5. Is a chunk containing the answer without parent-chunk context considered useful?
+6. When there is insufficient information to decide, which label should be used?
+7. If a document conflicts with an authoritative source or is expired, how should it be handled?
 
-Ví dụ quy tắc:
+Example rules:
 
-- Tài liệu sai tenant hoặc người dùng không có quyền xem không được coi là kết quả hợp lệ, kể cả nội dung rất liên quan.
-- Tài liệu đã hết hiệu lực không được gán mức 3 cho truy vấn yêu cầu chính sách hiện hành.
-- Tài liệu chỉ giải thích khái niệm chung nhưng không có bước xử lý cụ thể thường không vượt mức 1 hoặc 2, tùy intent.
-- Nếu không thể xác định relevance vì thiếu nguồn hoặc nội dung lỗi, đánh dấu `needs-review` thay vì đoán điểm.
+- A document belonging to the wrong tenant or one the user lacks permission to view is not a valid result, regardless of content relevance.
+- An expired document must not receive grade 3 for a query requesting current policy.
+- A document explaining only general concepts without concrete procedures typically does not exceed grade 1 or 2, depending on intent.
+- If relevance cannot be determined due to missing source or corrupted content, mark `needs-review` instead of guessing a score.
 
-Guideline phải có ngày hiệu lực và version. Khi sửa định nghĩa, cần ghi nhận các nhãn cũ có được giữ nguyên hay phải gán lại.
+Guidelines must carry an effective date and version. When modifying definitions, record whether older labels remain valid or require re-labeling.
 
-## 9. Quy trình gán nhãn tài liệu liên quan
+## 9. Relevance labeling workflow
 
-Một quy trình gán nhãn có thể thực hiện theo các bước:
+A labeling workflow can follow these steps:
 
-1. Chốt query set và corpus snapshot.
-2. Thu thập candidate documents cho từng query.
-3. Ẩn thứ hạng hoặc nguồn sinh candidate khi có thể để giảm thiên lệch.
-4. Đưa query cùng nội dung tài liệu và metadata cần thiết cho người đánh giá.
-5. Người đánh giá đọc nội dung, áp dụng guideline và gán relevance grade.
-6. Ghi rationale ngắn cho các trường hợp quan trọng hoặc dễ tranh luận.
-7. Chuyển các trường hợp không chắc chắn sang `needs-review`.
-8. Tổng hợp bất đồng và thực hiện adjudication.
-9. Khóa phiên bản qrels sau khi hoàn tất.
+1. Lock the query set and corpus snapshot.
+2. Collect candidate documents for each query.
+3. Hide ranking order or candidate generation source whenever possible to reduce bias.
+4. Present the query along with document content and necessary metadata to annotators.
+5. Annotators read the content, apply guidelines, and assign a relevance grade.
+6. Record brief rationales for important or borderline cases.
+7. Route uncertain cases to `needs-review`.
+8. Aggregate disagreements and perform adjudication.
+9. Freeze the qrels version once completed.
 
-Không nên yêu cầu người gán nhãn chỉ nhìn tiêu đề hoặc snippet quá ngắn nếu nội dung đầy đủ mới xác định được mức liên quan. Nếu đánh giá chunk-level, nên cung cấp đủ ngữ cảnh lân cận khi nghiệp vụ phụ thuộc vào đoạn trước/sau, nhưng vẫn ghi rõ chunk nào đang được chấm.
+Do not ask annotators to judge from titles or overly short snippets if full content is needed to determine relevance. When evaluating at chunk level, provide surrounding context when comprehension depends on adjacent passages, while clearly marking which chunk is being scored.
 
-## 10. Tạo candidate pool để tránh nhãn bị thiên lệch
+## 10. Building a diverse candidate pool to avoid bias
 
-Không thể gán nhãn mọi document trong một corpus lớn cho từng query. Một cách thực tế là tạo candidate pool từ nhiều phương pháp retrieval, sau đó gán nhãn hợp nhất.
+It is impossible to label every document in a large corpus for every query. A practical approach is to build a candidate pool from multiple retrieval methods and then label the merged set.
 
-Candidate pool có thể gồm:
+The candidate pool can include:
 
-- Top kết quả từ cấu hình embedding hiện tại.
-- Kết quả từ một embedding model hoặc chunking baseline khác.
-- Kết quả keyword/full-text search.
-- Tài liệu do chuyên gia nghiệp vụ xác định là nguồn trả lời.
-- Tài liệu liên quan được tìm thấy trong các lần điều tra hoặc hỗ trợ trước.
+- Top results from the current embedding configuration.
+- Results from an alternative embedding model or chunking baseline.
+- Keyword/full-text search results.
+- Documents identified by domain experts as authoritative answers.
+- Relevant documents discovered in earlier investigations or support tickets.
 
-Việc kết hợp nhiều nguồn giúp giảm thiên lệch về một model. Nếu chỉ gán nhãn các kết quả mà model đang thử nghiệm trả về, những tài liệu mà model bỏ sót sẽ không xuất hiện trong qrels; Recall có thể bị đánh giá cao giả tạo.
+Combining multiple sources reduces bias toward a single model. If you only label results returned by the model under test, documents missed by that model never enter qrels, artificially inflating Recall.
 
-Ghi lại nguồn candidate và run ID để có thể truy vết. Khi tính metric, phân biệt tài liệu đã được đánh giá với tài liệu chưa được đánh giá. Có thể dùng pooling sâu hơn hoặc lấy mẫu bổ sung khi một hệ thống mới trả về nhiều tài liệu chưa có nhãn.
+Record the candidate source and run ID for traceability. When computing metrics, distinguish judged documents from unjudged documents. Use deeper pooling or supplemental sampling whenever a new system returns many unjudged documents.
 
-## 11. Phân biệt irrelevant và unjudged
+## 11. Distinguishing irrelevant from unjudged
 
-Đây là một quy tắc quan trọng khi xây qrels:
+This is a critical rule when building qrels:
 
-- **Relevant:** người đánh giá đã xem và xác định tài liệu có ích ở mức nào đó.
-- **Irrelevant (grade 0):** người đánh giá đã xem và xác định tài liệu không giúp trả lời query.
-- **Unjudged:** tài liệu chưa được người đánh giá xem xét.
-- **Needs review:** đã xem nhưng chưa đủ căn cứ để kết luận hoặc có tranh chấp.
+- **Relevant:** an annotator reviewed the document and determined it is useful at some grade.
+- **Irrelevant (grade 0):** an annotator reviewed the document and determined it does not help answer the query.
+- **Unjudged:** the document has not yet been reviewed by an annotator.
+- **Needs review:** reviewed, but evidence was insufficient to decide or there is a dispute.
 
-Không gán 0 cho mọi tài liệu không xuất hiện trong qrels. Một tài liệu chưa được đánh giá có thể vẫn liên quan; coi nó là irrelevant sẽ làm sai Precision/Recall và có thể thiên vị hệ thống trả về những tài liệu đã được pooling.
+Do not assign 0 to every document absent from qrels. An unjudged document might still be relevant; treating it as irrelevant distorts Precision/Recall and biases evaluation toward systems that surface already-pooled documents.
 
-Khi một run retrieval mới trả về nhiều document unjudged, cần mở rộng candidate pool và gán nhãn thêm trước khi kết luận hệ thống đó kém hoặc tốt.
+When a new retrieval run returns many unjudged documents, expand the candidate pool and label more items before concluding the system is better or worse.
 
-## 12. Kiểm soát chất lượng và bất đồng giữa người gán nhãn
+## 12. Quality control and inter-annotator disagreement
 
-Với truy vấn quan trọng, nên có ít nhất hai người gán nhãn độc lập cho một phần hoặc toàn bộ candidate pool. Bất đồng giúp phát hiện guideline chưa rõ hoặc tài liệu thực sự mơ hồ.
+For critical queries, assign at least two independent annotators to part or all of the candidate pool. Disagreements uncover unclear guidelines or genuinely ambiguous documents.
 
-Các cách kiểm tra:
+Checks you can run:
 
-- Tỷ lệ đồng thuận tuyệt đối giữa người gán nhãn.
-- Cohen's kappa cho hai người gán nhãn với nhãn phân loại; dùng weighted kappa khi điểm có thứ tự.
-- Krippendorff's alpha nếu có nhiều người gán nhãn hoặc dữ liệu thiếu, với cấu hình phù hợp loại thang đo.
-- Tỷ lệ nhãn `needs-review` và tỷ lệ trường hợp phải adjudicate.
-- Phân tích bất đồng theo query type, loại tài liệu và nhóm nghiệp vụ.
+- Exact agreement percentage between annotators.
+- Cohen's kappa for two annotators with categorical labels; use weighted kappa when grades are ordinal.
+- Krippendorff's alpha when there are multiple annotators or missing data, configured for the appropriate measurement scale.
+- Rate of `needs-review` labels and rate of cases requiring adjudication.
+- Disagreement breakdown by query type, document type, and business group.
 
-Không nên coi một hệ số agreement là bằng chứng duy nhất cho chất lượng nhãn. Agreement cao có thể xuất hiện khi guideline quá dễ hoặc dữ liệu mất cân bằng; agreement thấp có thể chỉ ra câu hỏi mơ hồ hoặc các tài liệu có mức liên quan gần nhau. Cần xem cả rationale và các trường hợp cụ thể.
+Do not treat a single agreement coefficient as sole proof of label quality. High agreement can occur when guidelines are trivial or data is imbalanced; low agreement can point to ambiguous questions or documents with closely adjacent relevance grades. Always inspect rationales and concrete examples.
 
 ### Adjudication
 
-Khi hai người chấm khác nhau, người có thẩm quyền nghiệp vụ hoặc nhóm đánh giá sẽ xem lại query, tài liệu, guideline và rationale để đưa ra nhãn cuối. Không nên lấy trung bình số học một cách máy móc nếu hai mức điểm thể hiện bất đồng về bản chất, ví dụ một người cho 0 vì sai phiên bản còn người kia cho 3 vì chỉ thấy nội dung trùng chủ đề.
+When two annotators disagree, a domain authority or evaluation committee reviews the query, document, guidelines, and rationales to assign the final label. Avoid mechanically taking an arithmetic average when two scores reflect a fundamental disagreement—for instance, one annotator gave 0 for wrong version while another gave 3 based solely on topical overlap.
 
-Lưu nhãn gốc của từng annotator cùng nhãn cuối đã adjudicate. Điều này giúp phân tích nguồn bất đồng và cập nhật guideline mà không làm mất dấu lịch sử.
+Preserve each annotator's original label alongside the adjudicated final label. This helps trace sources of disagreement and refine guidelines without losing history.
 
-## 13. Chia dev, validation và test
+## 13. Splitting dev, validation, and test sets
 
-Evaluation set thường được chia thành các phần có mục đích khác nhau:
+An evaluation set is typically partitioned for distinct purposes:
 
-| Split | Mục đích | Cách sử dụng |
+| Split | Purpose | Usage |
 |---|---|---|
-| Development | Thử nghiệm chunking, model, filter và tham số | Được phép dùng lặp lại để cải tiến |
-| Validation | Chọn giữa một số cấu hình ứng viên | Dùng để ra quyết định trước khi khóa cấu hình |
-| Test | Ước lượng chất lượng cuối trên truy vấn chưa dùng để tinh chỉnh | Chỉ chạy định kỳ hoặc khi cần đánh giá chính thức |
+| Development | Experimenting with chunking, models, filters, and parameters | Safe for repeated iteration |
+| Validation | Choosing among candidate configurations | Used for decision-making before locking config |
+| Test | Estimating final quality on queries never used for tuning | Run periodically or for formal evaluation only |
 
-Nếu liên tục điều chỉnh theo kết quả trên test set, test set dần trở thành dữ liệu development và kết quả không còn phản ánh khả năng tổng quát hóa. Hãy giới hạn quyền truy cập hoặc quy trình thay đổi test set.
+Continuously tuning against test-set results turns the test set into development data, so scores no longer reflect generalization. Restrict access or enforce change controls on the test set.
 
-Tránh để các câu hỏi diễn đạt lại cùng một tình huống xuất hiện ở cả dev và test nếu điều đó làm rò rỉ thông tin. Có thể chia theo intent, nguồn, thời gian hoặc nhóm tài liệu để giảm phụ thuộc giữa các split. Với dữ liệu cập nhật theo thời gian, một test set theo thời gian có thể giúp đánh giá khả năng xử lý tài liệu mới.
+Avoid placing paraphrased versions of the same scenario in both dev and test if that leaks information. Partition by intent, source, timeframe, or document group to reduce correlation across splits. For corpora updated over time, a time-based test split helps evaluate handling of newly added documents.
 
-## 14. Gắn nhãn theo quyền truy cập và metadata filter
+## 14. Labeling with access controls and metadata filters
 
-Trong ứng dụng nhiều tenant hoặc có tài liệu phân loại, relevance không chỉ phụ thuộc nội dung. Một document đúng về ngữ nghĩa nhưng người dùng không có quyền xem không phải kết quả hợp lệ cho truy vấn đó.
+In multi-tenant applications or systems with classified documents, relevance depends on more than content alone. A semantically accurate document that a user is not authorized to view is not a valid result for that query.
 
-Query record nên lưu filter/scope kỳ vọng, chẳng hạn tenant, loại tài liệu, trạng thái hoặc ngày hiệu lực. Khi gán nhãn, đánh giá relevance trong phạm vi người dùng thực sự được phép tìm kiếm.
+Query records should store expected filters/scope, such as tenant, document type, status, or effective date. During labeling, assess relevance strictly within the scope the user is actually permitted to search.
 
-Ví dụ:
+Example:
 
 ```json
 {
   "queryId": "q-tenant-01",
-  "query": "Quy trình xử lý lỗi thanh toán",
+  "query": "Payment failure handling procedure",
   "filters": {
     "tenantId": "tenant-a",
     "status": "PUBLISHED"
@@ -314,27 +314,27 @@ Ví dụ:
 }
 ```
 
-Không đưa dữ liệu bí mật hoặc thông tin cá nhân không cần thiết vào evaluation set. Nếu query được lấy từ log, cần loại bỏ hoặc giả danh hóa thông tin nhận dạng theo chính sách dữ liệu của tổ chức. Người gán nhãn chỉ nên nhìn thấy nội dung cần thiết cho công việc và có quyền truy cập phù hợp.
+Do not put confidential data or unnecessary personal information into the evaluation set. If queries come from logs, strip or pseudonymize identifying details according to organizational data policies. Annotators should only view content necessary for their work and within their authorized permissions.
 
-## 15. Ví dụ một bộ truy vấn và qrels hoàn chỉnh
+## 15. Complete example of a query set and qrels
 
-Giả sử kho tri thức có ba tài liệu:
+Suppose a knowledge base holds three documents:
 
-| ID | Nội dung chính |
+| ID | Main content |
 |---|---|
-| `doc-credential-rotation` | Cập nhật secret sau khi xoay vòng mật khẩu và khôi phục kết nối |
-| `doc-connection-pool` | Cấu hình và làm mới connection pool |
-| `doc-postgresql-backup` | Sao lưu và phục hồi PostgreSQL |
+| `doc-credential-rotation` | Updating secrets after password rotation and restoring connections |
+| `doc-connection-pool` | Configuring and refreshing the connection pool |
+| `doc-postgresql-backup` | Backing up and restoring PostgreSQL |
 
-Truy vấn:
+Query:
 
 ```json
 {
   "queryId": "q-001",
-  "query": "Dịch vụ không kết nối được database sau khi đổi mật khẩu. Cần kiểm tra gì?",
+  "query": "The service cannot connect to the database after a password change. What should be checked?",
   "queryType": "natural-language",
-  "language": "vi",
-  "intent": "Khôi phục kết nối sau khi credential thay đổi",
+  "language": "en",
+  "intent": "Restore connection after credential change",
   "split": "test"
 }
 ```
@@ -343,17 +343,17 @@ Qrels:
 
 | queryId | documentId | relevance | Rationale |
 |---|---|---:|---|
-| q-001 | doc-credential-rotation | 3 | Hướng dẫn trực tiếp cập nhật secret sau khi đổi mật khẩu |
-| q-001 | doc-connection-pool | 2 | Có bước làm mới connection pool nhưng không mô tả toàn bộ credential rotation |
-| q-001 | doc-postgresql-backup | 0 | Chỉ nói về backup/restore, không giúp khôi phục xác thực kết nối |
+| q-001 | doc-credential-rotation | 3 | Directly guides updating secrets after a password change |
+| q-001 | doc-connection-pool | 2 | Covers refreshing the connection pool but omits full credential rotation |
+| q-001 | doc-postgresql-backup | 0 | Discusses backup/restore only; does not help restore connection authentication |
 
-Một truy vấn có thể có nhiều tài liệu grade 3 nếu nhiều nguồn độc lập đều trả lời đầy đủ. Không cần ép chỉ một tài liệu có nhãn cao nhất nếu nghiệp vụ chấp nhận nhiều nguồn đúng.
+A query can have multiple grade-3 documents if several independent sources each answer completely. There is no need to force a single top-labeled document if the business accepts multiple valid sources.
 
-## 16. Chạy evaluation set với Spring AI VectorStore
+## 16. Running the evaluation set with Spring AI VectorStore
 
-Spring AI cung cấp abstraction `VectorStore` để ghi và tìm kiếm document. Bộ đánh giá có thể lưu query và qrels độc lập với code ứng dụng, sau đó chạy từng query qua cùng một `VectorStore` đã được cấu hình.
+Spring AI provides the `VectorStore` abstraction for writing and searching documents. An evaluation harness can store queries and qrels separately from application code, then execute each query against the same configured `VectorStore`.
 
-Ví dụ một test harness đơn giản:
+Example of a simple test harness:
 
 ```java
 import java.util.List;
@@ -391,11 +391,11 @@ class RetrievalRunner {
 }
 ```
 
-Đây là khung minh họa; cần điều chỉnh constructor, builder type và cách tạo filter theo release Spring AI đang dùng. Trong hệ thống thật, nên lưu thêm run ID, model ID, corpus snapshot, cấu hình chunking, filter và thời gian chạy cùng kết quả.
+This is an illustrative skeleton; adapt constructors, builder types, and filter construction to the Spring AI release in use. In a production harness, also record run ID, model ID, corpus snapshot, chunking config, filters, and execution timestamp alongside results.
 
-Khi chạy test, ánh xạ mỗi `Document` trả về về `documentId` hoặc `chunkId` ổn định. Có thể lấy thông tin từ ID hoặc metadata, tùy cách ingest và vector store implementation. Nếu backend sinh ID mới mỗi lần ingest mà không giữ mapping tới nguồn, evaluation sẽ khó đối chiếu qrels.
+When running tests, map each returned `Document` to its stable `documentId` or `chunkId`. This may come from the ID or metadata depending on ingestion design and `VectorStore` implementation. If a backend generates new IDs on every ingest without retaining a source mapping, evaluating against qrels becomes difficult.
 
-Kết quả retrieval nên được lưu dưới dạng run file:
+Retrieval outputs should be saved as a run file:
 
 ```text
 query_id	rank	document_id	score	model_id	index_version
@@ -404,71 +404,71 @@ q-001	2	doc-connection-pool	0.84	embedding-model-a	corpus-v3
 q-002	1	doc-pgvector-indexing	0.89	embedding-model-a	corpus-v3
 ```
 
-Các score ở ví dụ chỉ để minh họa định dạng. Ý nghĩa score phụ thuộc vector store và metric; không nên so sánh trực tiếp score giữa các model hoặc backend khác nhau nếu chưa chuẩn hóa và xác minh cách tính.
+Scores in the example are solely to illustrate format. Score semantics depend on the vector store and metric; do not compare raw scores directly across different models or backends without normalization and verification of how they are computed.
 
-## 17. Kiểm tra độ đầy đủ của qrels
+## 17. Validating qrels completeness
 
-Trước khi tính metric, hãy kiểm tra:
+Before calculating metrics, verify:
 
-- Mỗi `queryId` trong query set có duy nhất và có query text không rỗng.
-- Mỗi qrels record tham chiếu tới query tồn tại.
-- `documentId` hoặc `chunkId` tồn tại trong corpus snapshot.
-- Relevance grade nằm trong thang điểm đã công bố.
-- Không có bản ghi qrels trùng khóa nếu quy tắc dữ liệu không cho phép.
-- Trạng thái unjudged được giữ riêng, không tự đổi thành grade 0.
-- Query filter và corpus scope được lưu đủ để tái lập lần chạy.
-- Những query không có tài liệu phù hợp được đánh dấu rõ là no-answer/known-empty khi đã xác minh.
-- Các nhãn mâu thuẫn đã được adjudicate hoặc vẫn được đánh dấu cần xem xét.
+- Every `queryId` in the query set is unique and has non-empty query text.
+- Every qrels record references an existing query.
+- Every `documentId` or `chunkId` exists in the corpus snapshot.
+- Relevance grades fall within the published scale.
+- No duplicate-key qrels rows exist unless explicitly permitted by data rules.
+- Unjudged status is preserved separately rather than converted to grade 0.
+- Query filters and corpus scope are stored in enough detail to reproduce runs.
+- Queries with no matching document are clearly marked as no-answer/known-empty once verified.
+- Conflicting labels have been adjudicated or remain flagged for review.
 
-Với truy vấn không có đáp án, qrels rỗng chỉ có ý nghĩa nếu người đánh giá đã xác nhận trong corpus snapshot không có tài liệu phù hợp. Nếu chưa kiểm tra đủ candidate pool, không thể kết luận truy vấn đó là no-answer.
+For unanswerable queries, empty qrels are meaningful only once evaluators have confirmed no suitable document exists in the corpus snapshot. Without inspecting an adequate candidate pool, a query cannot be declared no-answer.
 
-## 18. Những lỗi thường gặp khi tạo evaluation set
+## 18. Common mistakes when building an evaluation set
 
-- **Chỉ dùng truy vấn quá dễ:** lấy nguyên tiêu đề tài liệu làm query khiến kết quả đánh giá lạc quan.
-- **Chỉ lấy query từ một nguồn:** bỏ sót cách diễn đạt, nhóm người dùng và trường hợp hiếm.
-- **Không cố định corpus:** so sánh các run trên dữ liệu khác nhau rồi quy kết thay đổi cho model.
-- **Không thống nhất document-level và chunk-level:** qrels tham chiếu document nhưng kết quả lại chấm chunk mà không có mapping.
-- **Gán 0 cho tài liệu chưa đánh giá:** làm sai nhãn và méo các metric.
-- **Không có guideline:** người đánh giá chấm cùng một loại tài liệu theo tiêu chí khác nhau.
-- **Không tạo candidate pool đa dạng:** qrels chỉ chứa kết quả của một model, làm Recall bị thiên lệch.
-- **Rò rỉ test set:** dùng test để tinh chỉnh lặp lại khiến kết quả cuối không còn độc lập.
-- **Bỏ qua filter và quyền truy cập:** tài liệu đúng nội dung nhưng không hợp lệ trong scope người dùng.
-- **Không version hóa nhãn:** không biết thay đổi metric đến từ model hay từ việc sửa relevance judgment.
+- **Using overly easy queries:** copying document titles as queries produces artificially optimistic results.
+- **Sourcing queries from one channel:** misses varied phrasing, user segments, and rare edge cases.
+- **Not freezing the corpus:** comparing runs on different data and attributing the change to the model.
+- **Inconsistent document-level and chunk-level labels:** qrels reference documents while results score chunks without a mapping.
+- **Assigning 0 to unjudged documents:** corrupts labels and skews metrics.
+- **No guidelines:** annotators score the same kind of document using different criteria.
+- **Lack of a diverse candidate pool:** qrels contain only one model's outputs, biasing Recall.
+- **Test set leakage:** repeatedly tuning on test results destroys independence of final scores.
+- **Ignoring filters and access rights:** content-relevant documents that are invalid within user scope.
+- **Unversioned labels:** impossible to tell whether metric shifts come from model updates or edited relevance judgments.
 
-## 19. Quy trình duy trì evaluation set
+## 19. Workflow for maintaining an evaluation set
 
-Evaluation set là tài sản cần được quản lý như code và dữ liệu kiểm thử. Khi có tài liệu mới, query mới hoặc thay đổi nghiệp vụ, nên cập nhật theo quy trình có kiểm soát:
+An evaluation set is an asset that should be managed like code and test data. When new documents, queries, or business rules arrive, update it under change control:
 
-1. Ghi nhận query mới hoặc nhóm tình huống cần bổ sung.
-2. Xác định corpus snapshot và phạm vi quyền truy cập liên quan.
-3. Thu thập candidate từ nhiều phương pháp retrieval và nguồn chuyên gia.
-4. Gán nhãn theo guideline đã version hóa.
-5. Adjudicate các bất đồng và lưu rationale.
-6. Chạy kiểm tra qrels và split để tránh trùng lặp/rò rỉ.
-7. Tăng version evaluation set và ghi lại thay đổi.
-8. Chạy baseline trước khi dùng set mới để so sánh các cấu hình retrieval.
+1. Log new queries or scenario groups to add.
+2. Identify the relevant corpus snapshot and access-control scope.
+3. Gather candidates from multiple retrieval methods and domain experts.
+4. Label according to versioned guidelines.
+5. Adjudicate disagreements and store rationales.
+6. Run qrels and split checks to prevent duplicates or leakage.
+7. Bump the evaluation set version and record a changelog.
+8. Run baselines on the new version before comparing candidate retrieval configurations.
 
-Không nên âm thầm sửa nhãn test set để một model cụ thể đạt kết quả cao hơn. Nếu phát hiện nhãn sai, lưu lý do, người phê duyệt và phiên bản thay đổi; có thể cần chạy lại các baseline trước đó trên phiên bản mới để so sánh công bằng.
+Never silently edit test-set labels to make a specific model score higher. If an erroneous label is found, record the reason, approver, and version change; you may need to rerun prior baselines on the updated version for fair comparison.
 
-## 20. Checklist trước khi dùng bộ đánh giá
+## 20. Pre-use evaluation checklist
 
-- [ ] Đã xác định rõ document-level, chunk-level hay passage-level.
-- [ ] Đã cố định corpus snapshot và mapping ID nguồn/chunk.
-- [ ] Query set có truy vấn thực tế và truy vấn kiểm tra biên.
-- [ ] Các nhóm query quan trọng được phân tầng và có đủ đại diện.
-- [ ] Mỗi query có intent, language và filter/scope cần thiết.
-- [ ] Thang relevance có định nghĩa và ví dụ cho từng mức.
-- [ ] Guideline gán nhãn có version và quy tắc xử lý trường hợp mơ hồ.
-- [ ] Candidate pool đến từ nhiều nguồn retrieval hoặc chuyên gia.
-- [ ] Irrelevant, unjudged và needs-review được phân biệt.
-- [ ] Các bất đồng quan trọng đã được adjudicate.
-- [ ] Dev/validation/test được chia để tránh rò rỉ.
-- [ ] Qrels tham chiếu đúng ID và đúng corpus version.
-- [ ] Query filter phản ánh đúng quyền truy cập và phạm vi nghiệp vụ.
-- [ ] Run output lưu model, index, chunking, filter và tham số retrieval.
-- [ ] Evaluation set có version và lịch sử thay đổi.
+- [ ] Clearly defined document-level, chunk-level, or passage-level granularity.
+- [ ] Frozen corpus snapshot and source/chunk ID mappings.
+- [ ] Query set contains both real-world and edge-case queries.
+- [ ] Key query groups are stratified and adequately represented.
+- [ ] Each query specifies intent, language, and required filter/scope.
+- [ ] Relevance scale has definitions and examples for every level.
+- [ ] Labeling guidelines are versioned and specify how to handle ambiguity.
+- [ ] Candidate pool comes from multiple retrieval sources or experts.
+- [ ] Irrelevant, unjudged, and needs-review statuses are kept distinct.
+- [ ] Major disagreements have been adjudicated.
+- [ ] Dev/validation/test splits prevent leakage.
+- [ ] Qrels reference valid IDs and the exact corpus version.
+- [ ] Query filters accurately reflect access rights and business scope.
+- [ ] Run outputs log model, index, chunking, filters, and retrieval parameters.
+- [ ] Evaluation set is versioned with a change history.
 
-## Tài liệu tham khảo
+## References
 
 - [Stanford Information Retrieval Book – Evaluation in information retrieval](https://nlp.stanford.edu/IR-book/html/htmledition/evaluation-in-information-retrieval-1.html)
 - [TREC – Text REtrieval Conference](https://trec.nist.gov/)

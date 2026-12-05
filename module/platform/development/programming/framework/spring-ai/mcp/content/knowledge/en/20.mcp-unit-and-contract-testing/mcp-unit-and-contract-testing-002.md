@@ -1,75 +1,75 @@
-# Kiểm thử lớp nghiệp vụ độc lập với giao thức và mô hình AI
+# Testing the Business Layer Independently of Protocol and AI Models
 
-Trong **SPRING_AI_MCP** (Spring AI tích hợp **Model Context Protocol**), một người dùng có thể hỏi **ChatClient** về hàng tồn kho, mô hình chọn một MCP tool, MCP Client gửi **tools/call**, MCP Server nhận arguments rồi chuyển đến lớp nghiệp vụ. Nếu mọi quy tắc được viết trực tiếp trong MCP handler, đội phát triển sẽ khó kiểm tra chính xác rằng tồn kho được tính đúng, quyền kho được áp dụng, đơn đặt trước không bị ghi trùng và lỗi được trả về nhất quán. Kiểm thử lúc ấy phụ thuộc cả mô hình AI, kết nối mạng, transport, JSON-RPC và dữ liệu backend, khiến một lỗi nhỏ rất khó chẩn đoán.
+In **SPRING_AI_MCP** (Spring AI integrating the **Model Context Protocol**), a user might ask **ChatClient** about inventory levels, the model selects an MCP tool, the MCP Client sends **tools/call**, and the MCP Server receives arguments and delegates to the business layer. If all business rules are written directly inside the MCP handler, the development team will struggle to verify accurately that stock is calculated properly, warehouse permissions are enforced, reservations are not double-written, and errors are returned consistently. Testing then depends on the AI model, network connection, transport, JSON-RPC, and backend storage simultaneously, making small defects very hard to isolate.
 
-Bài học **“Kiểm thử lớp nghiệp vụ độc lập với giao thức và mô hình AI”** thuộc chương **Kiểm thử đơn vị và hợp đồng MCP**. Chúng ta sẽ tách **quy tắc nghiệp vụ** ra khỏi Spring AI ChatClient, MCP Client/Server, **STDIO**, **Streamable HTTP** và JSON Schema ở ranh giới giao thức. Sau đó kiểm thử nhanh, xác định được kết quả bằng **JUnit 5**, các **fake/stub/mock** phù hợp, dữ liệu có kiểm soát và những bất biến nghiệp vụ. Cuối bài, ta đặt các kiểm thử này vào bức tranh rộng hơn: contract tests bảo vệ MCP adapters và integration tests bảo vệ kết nối thật, nhưng không bắt chúng gánh nhiệm vụ thay cho unit tests.
+This lesson **"Testing the Business Layer Independently of Protocol and AI Models"** belongs to the **MCP Unit and Contract Testing** chapter. We will separate **business rules** from Spring AI `ChatClient`, MCP Client/Server, **STDIO**, **Streamable HTTP**, and protocol-boundary JSON Schemas. Then we test them quickly and deterministically with **JUnit 5**, appropriate **fakes/stubs/mocks**, controlled data, and business invariants. At the end of the lesson, we place these tests in the broader picture: contract tests protect MCP adapters and integration tests protect real connections, without forcing them to do the job of unit tests.
 
-Phạm vi nghiệp vụ mẫu là trợ lý kho có các chức năng **get_stock** và **reserve_stock**, cùng quyền theo tenant/kho. Các ví dụ Java mang tính hướng dẫn áp dụng kiến trúc; nơi nào dùng interface/DTO do ứng dụng tự định nghĩa sẽ được nói rõ, không giả định đó là API sẵn có của MCP Java SDK hay Spring AI ở mọi phiên bản.
+The sample business scope is a warehouse assistant with **get_stock** and **reserve_stock** capabilities, along with tenant/warehouse permissions. The Java examples illustrate architectural patterns; wherever application-defined interfaces/DTOs are used, this is explicitly noted—do not assume they are built-in APIs across every MCP Java SDK or Spring AI version.
 
-**Nguyên tắc cốt lõi:** **kiểm thử quy tắc kinh doanh ở nơi không cần chạy LLM và không cần MCP transport**. Mô hình có thể đề xuất lời gọi, còn **dịch vụ nghiệp vụ chịu trách nhiệm quyết định kết quả hợp lệ, kiểm tra quyền và thực hiện thao tác**. Cả hai trách nhiệm cần bộ kiểm thử riêng.
+**Core principle:** **test business rules in a place where neither an LLM nor an MCP transport needs to run**. The model may propose a call, while **the business service is responsible for deciding valid outcomes, checking permissions, and executing the operation**. Both responsibilities need separate test suites.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **unit test nghiệp vụ** với **MCP contract test**, **integration test** và **ChatClient evaluation**.
-2. Vẽ ranh giới giữa **model/tool selection**, **MCP adapter**, **application service**, **domain rules** và **infrastructure**.
-3. Viết **ports-and-adapters/hexagonal architecture** để lớp nghiệp vụ không import thư viện MCP hoặc LLM.
-4. Xây các **đối tượng bất biến** và **giá trị nghiệp vụ** có đầu vào/đầu ra rõ ràng.
-5. Test tính toán, giới hạn số lượng, kiểm tra tenant/kho, quyền và điều kiện từ chối bằng JUnit 5.
-6. Dùng **fake repository**, **stub clock** và **mock** đúng mục đích, tránh lệ thuộc vào chi tiết implementation.
-7. Kiểm thử idempotency và những trường hợp thiếu hàng, giao dịch chưa xác định, input sai.
-8. Phân biệt những bảo đảm có thể chứng minh bằng unit test và những bảo đảm phải kiểm tra bằng database/transport thật.
-9. Kiểm thử mapping giữa MCP arguments/result và application DTO mà không gọi model.
-10. Thiết kế bộ test có thể chạy trong CI nhanh, ổn định và giúp chẩn đoán khi MCP schema thay đổi.
+1. Distinguish **business unit tests** from **MCP contract tests**, **integration tests**, and **ChatClient evaluations**.
+2. Draw boundaries between **model/tool selection**, **MCP adapter**, **application service**, **domain rules**, and **infrastructure**.
+3. Apply **ports-and-adapters / hexagonal architecture** so the business layer imports neither MCP nor LLM libraries.
+4. Build **immutable objects** and **business value objects** with clear inputs and outputs.
+5. Test calculations, quantity bounds, tenant/warehouse checks, permissions, and denial conditions using JUnit 5.
+6. Use **fake repositories**, **stub clocks**, and **mocks** purposefully without coupling tests to implementation details.
+7. Test idempotency as well as insufficient stock, indeterminate transactions, and invalid input cases.
+8. Distinguish guarantees provable by unit tests from those that require real database/transport testing.
+9. Test mapping between MCP arguments/results and application DTOs without calling a model.
+10. Design a test suite that runs fast and deterministically in CI and aids diagnosis when MCP schemas change.
 
-## 2. Tình huống: một MCP tool, nhiều quy tắc nghiệp vụ
+## 2. Scenario: One MCP Tool, Many Business Rules
 
-Hệ thống **warehouse-assistant** có ba nhóm thành phần:
+The **warehouse-assistant** system consists of three component groups:
 
-| Thành phần | Ví dụ | Nhiệm vụ |
+| Component | Example | Responsibility |
 |---|---|---|
-| **AI/UI orchestration** | Spring AI ChatClient. | Diễn giải câu hỏi, đề xuất tool và trình bày câu trả lời. |
-| **MCP transport/adapter** | MCP Server qua STDIO hoặc Streamable HTTP. | Công bố tools, đọc arguments, ánh xạ result/error theo MCP. |
-| **Business core** | StockService, ReservationService. | Tính tồn kho, kiểm tra chính sách, thực hiện đặt trước theo bất biến nghiệp vụ. |
+| **AI/UI orchestration** | Spring AI `ChatClient`. | Interpret user queries, propose tools, and present responses. |
+| **MCP transport/adapter** | MCP Server over STDIO or Streamable HTTP. | Advertise tools, parse arguments, map results/errors per MCP. |
+| **Business core** | `StockService`, `ReservationService`. | Compute stock, enforce policies, perform reservations per business invariants. |
 
-Một nhân viên hỏi:
+An employee asks:
 
-> Kho HCM còn bao nhiêu SKU-18? Hãy giữ lại năm đơn vị cho đơn yêu cầu R-105.
+> How much SKU-18 is left in the HCM warehouse? Reserve five units for request R-105.
 
-Model có thể chọn tool **get_stock** rồi **reserve_stock**. Tuy nhiên, điều kiện đặt trước **không** được quyết định dựa trên việc model “nghe có vẻ hợp lý”. Lớp nghiệp vụ phải tự kiểm tra:
+The model may select the **get_stock** tool and then **reserve_stock**. However, reservation validity must **not** be decided based on whether the model "sounds reasonable". The business layer must verify on its own:
 
-- Người gọi đã được xác thực và có quyền **stock:reserve**.
-- Người gọi được thao tác trên **đúng tenant và warehouseCode**.
-- SKU tồn tại; lượng đặt trước dương và trong giới hạn.
-- **available = onHand − reserved** không bị âm.
-- **requestId/idempotency key** không tạo một giao dịch lặp.
-- Một requestId cũ với payload khác phải bị từ chối.
-- Dữ liệu được lưu nguyên tử và không mất cập nhật khi có nhiều request đồng thời.
-- Khi thiếu hàng, không ghi thay đổi và trả lỗi nghiệp vụ có phân loại.
+- The caller is authenticated and holds the **stock:reserve** permission.
+- The caller is authorized to act on **that exact tenant and warehouseCode**.
+- The SKU exists; the reservation quantity is positive and within limits.
+- **available = onHand − reserved** never goes negative.
+- **requestId/idempotency key** does not create a duplicate transaction.
+- A reused `requestId` with a different payload must be rejected.
+- Data is persisted atomically without lost updates under concurrent requests.
+- When stock is insufficient, no changes are persisted and a categorized business error is returned.
 
-### 2.1. Vì sao không kiểm thử tất cả qua ChatClient?
+### 2.1. Why Not Test Everything Through ChatClient?
 
-Nếu một bài test gửi prompt tiếng Việt cho model và mong model gọi đúng **reserve_stock**, một test FAIL có thể đến từ:
+If a test sends a prompt to a model expecting it to invoke **reserve_stock**, a test FAIL could stem from:
 
-1. Mô hình chọn tool sai.
-2. ToolCallbackProvider đưa ra inputSchema cũ.
-3. MCP Client gửi request sai.
-4. HTTP/STDIO bị ngắt.
-5. MCP Server deserialize sai.
-6. StockService tính sai.
-7. Database ghi lỗi.
-8. Model trình bày kết quả không đúng.
+1. The model picked the wrong tool.
+2. `ToolCallbackProvider` exposed an outdated `inputSchema`.
+3. The MCP Client sent a malformed request.
+4. HTTP/STDIO disconnected.
+5. The MCP Server deserialized incorrectly.
+6. `StockService` miscalculated.
+7. The database failed to write.
+8. The model presented the result inaccurately.
 
-Một bài kiểm thử như vậy có giá trị ở cấp end-to-end, **nhưng không đủ khả năng cô lập một quy tắc nghiệp vụ**. Unit test nên gọi trực tiếp StockService/ReservationService và kiểm tra trạng thái/reason chính xác mà không qua tám lớp trung gian.
+Such an end-to-end test has value, **but it cannot isolate a business rule**. Unit tests should invoke `StockService`/`ReservationService` directly and assert the exact state and reason without crossing eight intermediate layers.
 
-## 3. “Độc lập với giao thức và mô hình” nghĩa là gì?
+## 3. What Does "Independent of Protocol and Model" Mean?
 
-Lớp nghiệp vụ **không cần biết** câu lệnh ban đầu đến từ ChatClient, REST controller, batch job, CLI hay MCP Server. Nó nhận các **đối tượng nghiệp vụ đã được chuẩn hóa** và một **caller context đáng tin**, rồi trả kết quả hoặc lỗi theo hợp đồng ứng dụng.
+The business layer **does not need to know** whether the original command came from `ChatClient`, a REST controller, a batch job, a CLI, or an MCP Server. It receives **normalized business objects** and a **trusted caller context**, then returns a result or error per the application contract.
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng"] --> CHAT["Spring AI ChatClient"]
+    U["User"] --> CHAT["Spring AI ChatClient"]
     CHAT --> MCPCLIENT["MCP Client"]
     MCPCLIENT --> TRANSPORT["STDIO / Streamable HTTP"]
     TRANSPORT --> SERVER["MCP Server adapter"]
@@ -82,29 +82,29 @@ flowchart TD
     FAKE --> PORT
 ~~~
 
-**Điều kiện đạt kiến trúc:**
+**Architectural criteria:**
 
-- **Domain/service** không import **ChatClient**, **McpSyncClient**, **McpAsyncClient**, JSON-RPC request hay transport types.
-- Những dữ liệu như **ToolCallResult** không đi sâu vào business core; adapter chuyển chúng sang DTO/domain object.
-- Business error không bắt buộc biểu diễn thành **isError: true**; adapter sẽ làm phần mapping đó.
-- Unit test có thể gọi service bằng **new**, không cần **@SpringBootTest** hoặc một mô hình có API key.
-- Repository, clock, transaction boundary và external dependencies đi qua **ports**, cho phép thay bằng test doubles.
-- Kiểm tra quyền thực chất vẫn được đặt tại domain/application service hoặc policy tin cậy, không chỉ ở prompt.
+- **Domain/service** does not import `ChatClient`, `McpSyncClient`, `McpAsyncClient`, JSON-RPC requests, or transport types.
+- Protocol types such as `ToolCallResult` do not penetrate the business core; adapters convert them to/from DTOs or domain objects.
+- Business errors do not have to be represented as `isError: true`; the adapter handles that mapping.
+- Unit tests can instantiate the service with **new**, without `@SpringBootTest` or a model requiring an API key.
+- Repositories, clocks, transaction boundaries, and external dependencies pass through **ports**, allowing substitution with test doubles.
+- Real authorization checks still reside in the domain/application service or a trusted policy, never solely in prompts.
 
-### 3.1. “Độc lập” không có nghĩa bỏ kiểm thử MCP
+### 3.1. "Independent" Does Not Mean Skipping MCP Testing
 
-Unit test có thể chứng minh **số lượng không âm**, nhưng không chứng minh **tools/call** thật đã deserialize đúng số lượng. Để bảo vệ toàn hệ thống, ta vẫn cần:
+Unit tests can prove **quantities are non-negative**, but they cannot prove that a real **tools/call** deserialized the quantity properly. To protect the whole system, we still need:
 
-- **Adapter/component tests**: mapping argument, validation và error mapping.
-- **MCP contract tests**: tools/list, inputSchema, tools/call, outputSchema và protocol errors.
-- **Transport integration tests**: STDIO child process, Streamable HTTP, timeout/authentication.
-- **AI behavior evaluations**: model chọn tool và tổng hợp kết quả có căn cứ.
+- **Adapter/component tests**: argument mapping, validation, and error mapping.
+- **MCP contract tests**: `tools/list`, `inputSchema`, `tools/call`, `outputSchema`, and protocol errors.
+- **Transport integration tests**: STDIO child process, Streamable HTTP, timeouts/authentication.
+- **AI behavior evaluations**: model tool selection and grounded answer synthesis.
 
-Các bài test này **bổ sung** cho unit tests, không thay thế chúng.
+These tests **complement** unit tests; they do not replace them.
 
-## 4. Ranh giới theo Ports & Adapters
+## 4. Boundaries via Ports & Adapters
 
-Một mẫu tổ chức phổ biến:
+A common organization pattern:
 
 ~~~text
 warehouse-assistant/
@@ -134,7 +134,7 @@ warehouse-assistant/
     MpcServerContractTest.java
 ~~~
 
-Đây là **cấu trúc gợi ý**, không phải bộ tệp bắt buộc hoặc bằng chứng đã tạo những file này. Một source layout thật có thể dùng packages khác nhưng phải giữ chiều phụ thuộc:
+This is a **suggested structure**, not a mandatory file layout or evidence that these files already exist. A real source layout may use different packages while preserving the dependency direction:
 
 ~~~text
 MCP/REST adapter  ---> application service ---> domain
@@ -146,52 +146,52 @@ MCP/REST adapter  ---> application service ---> domain
               database/service adapters
 ~~~
 
-**Business core không phụ thuộc ngược vào MCP adapter.** Nếu thay REST bằng STDIO hoặc nâng Spring AI, các unit tests nghiệp vụ vẫn nên chạy nguyên vẹn.
+**The business core never depends backward on the MCP adapter.** If you swap REST for STDIO or upgrade Spring AI, your business unit tests should continue running unchanged.
 
-### 4.1. Những việc nên nằm ở adapter
+### 4.1. What Belongs in the Adapter
 
-- Giải mã **tools/call.arguments** và kiểm tra JSON shape.
-- Chuyển string/number vào DTO đúng kiểu.
-- Lấy principal đã được xác thực từ security context đáng tin.
-- Gọi application service.
-- Ánh xạ lỗi domain sang **CallToolResult**, structuredContent hoặc JSON-RPC errors phù hợp SDK/revision.
-- Serialize outputSchema và tránh lộ chi tiết nội bộ.
-- Giới hạn payload và xử lý timeout của transport.
+- Decode **tools/call.arguments** and validate JSON shape.
+- Convert strings/numbers into strongly typed DTOs.
+- Extract the authenticated principal from a trusted security context.
+- Invoke the application service.
+- Map domain errors to **CallToolResult**, `structuredContent`, or JSON-RPC errors appropriate to the SDK/revision.
+- Serialize `outputSchema` and avoid leaking internal details.
+- Enforce payload size limits and handle transport timeouts.
 
-### 4.2. Những việc nên nằm trong business core
+### 4.2. What Belongs in the Business Core
 
-- Kiểm tra quyền trên đúng tenant/kho.
-- Giới hạn lượng hàng được đặt trước.
-- Tính số lượng tồn và bất biến không âm.
-- Phát hiện requestId đã dùng và payload conflict.
-- Áp quy tắc đối chiếu số lượng và trạng thái đơn.
-- Xác định kết quả nghiệp vụ **thành công, thiếu hàng, không có quyền, không tồn tại, xung đột**.
-- Điều phối repository dưới transaction boundary được thiết kế rõ.
+- Verify permissions for the exact tenant/warehouse.
+- Enforce reservation quantity bounds.
+- Compute stock levels and non-negativity invariants.
+- Detect reused `requestId` values and payload conflicts.
+- Apply quantity reconciliation and order status rules.
+- Determine business outcomes: **success, insufficient stock, forbidden, not found, conflict**.
+- Coordinate repositories under an explicitly designed transaction boundary.
 
-Không giao trách nhiệm nào trong danh sách này cho **system prompt** của ChatClient.
+Do not delegate any item in this list to the `ChatClient` **system prompt**.
 
-## 5. Bắt đầu bằng đặc tả nghiệp vụ, chưa viết test ngay
+## 5. Start with Business Specifications Before Writing Tests
 
-Trước khi dùng JUnit, hãy mô tả những điều **bất biến** và **hậu điều kiện** của thao tác đặt trước.
+Before reaching for JUnit, describe the **invariants** and **postconditions** of the reservation operation.
 
-| Quy tắc | Input/tiền điều kiện | Kết quả/hậu điều kiện |
+| Rule | Input/precondition | Result/postcondition |
 |---|---|---|
-| **R1 — Đúng quyền** | Caller có stock:reserve và kho được cấp. | Mới được phép thực hiện đặt trước. |
-| **R2 — Đúng tenant** | StockKey mang tenant của caller đáng tin. | Không lấy dữ liệu tenant khác. |
-| **R3 — Quantity hợp lệ** | 1 ≤ quantity ≤ giới hạn nghiệp vụ. | Invalid quantity không làm thay đổi store. |
-| **R4 — SKU tồn tại** | StockKey tìm thấy bản ghi. | Nếu không, NOT_FOUND, không ghi. |
-| **R5 — Đủ hàng** | available ≥ quantity. | Reserved tăng quantity, available giảm quantity. |
-| **R6 — Không âm** | onHand ≥ reserved ≥ 0. | Bất biến tiếp tục giữ sau thao tác. |
-| **R7 — Idempotent replay** | Cùng tenant + requestId + payload. | Trả cùng operation; không ghi thêm tồn kho. |
-| **R8 — RequestId conflict** | requestId cũ nhưng payload khác. | CONFLICT, không ghi. |
-| **R9 — Atomicity** | Hai thay đổi: tồn kho + reservation. | Cùng commit hoặc rollback; test ở DB thật. |
-| **R10 — Concurrency** | Nhiều requests đồng thời. | Không over-reserve hoặc lost update; test transactional. |
+| **R1 — Proper permission** | Caller has `stock:reserve` and assigned warehouse. | Required before reservation is allowed. |
+| **R2 — Proper tenant** | `StockKey` carries the trusted caller's tenant. | Never reads another tenant's data. |
+| **R3 — Valid quantity** | 1 ≤ quantity ≤ business limit. | Invalid quantity leaves the store unchanged. |
+| **R4 — SKU exists** | `StockKey` finds a record. | Otherwise `NOT_FOUND`, no writes. |
+| **R5 — Sufficient stock** | available ≥ quantity. | `reserved` increases by `quantity`, `available` decreases by `quantity`. |
+| **R6 — Non-negative** | onHand ≥ reserved ≥ 0. | Invariant holds after the operation. |
+| **R7 — Idempotent replay** | Same tenant + `requestId` + payload. | Returns same operation; no additional stock deducted. |
+| **R8 — RequestId conflict** | Existing `requestId` with different payload. | `CONFLICT`, no writes. |
+| **R9 — Atomicity** | Two mutations: stock + reservation. | Commit or roll back together; tested against real DB. |
+| **R10 — Concurrency** | Multiple concurrent requests. | No over-reserve or lost updates; tested transactionally. |
 
-Một unit test với fake store có thể xác nhận các quy tắc **R1–R8** trong một luồng xác định. **R9–R10 yêu cầu thêm kiểm thử trên transaction/database thật**; fake in-memory không tự chứng minh isolation hoặc unique index ở production.
+A unit test with a fake store can verify rules **R1–R8** in a sequential flow. **R9–R10 require additional testing against real transactions/databases**; an in-memory fake does not prove production isolation levels or unique indexes.
 
-### 5.1. Đặc tả giá trị số
+### 5.1. Numerical Specification
 
-Ví dụ:
+Example:
 
 ~~~text
 onHand=70
@@ -199,17 +199,17 @@ reserved=28
 available=70-28=42
 request quantity=5
 
-Sau khi đặt:
+After reserving:
   onHand=70
   reserved=33
   available=37
 ~~~
 
-Nếu yêu cầu **quantity=43**, service phải trả lỗi **INSUFFICIENT_STOCK**, không sửa reserved. Nếu quantity bằng 0/âm hoặc vượt giới hạn, service trả **INVALID_ARGUMENT**. Nếu caller chỉ có quyền **stock:read**, thao tác phải bị chặn dù model đề nghị.
+If **quantity=43** is requested, the service must return **INSUFFICIENT_STOCK** without altering `reserved`. If quantity is 0/negative or exceeds the limit, the service returns **INVALID_ARGUMENT**. If the caller only holds **stock:read**, the operation must be blocked even if proposed by the model.
 
-### 5.2. Điều gì là hợp đồng khi tool được gọi từ LLM?
+### 5.2. What Is the Contract When a Tool Is Called by an LLM?
 
-Model có thể sinh:
+The model might generate:
 
 ~~~json
 {
@@ -221,11 +221,11 @@ Model có thể sinh:
 }
 ~~~
 
-**role** và **tenantId** do model đưa vào **không phải danh tính đáng tin**. Adapter lấy caller context từ hệ thống xác thực, chỉ chuyển những tham số nghiệp vụ hợp lệ vào service. Bản thân service vẫn phải kiểm tra quyền và scope.
+Model-supplied **role** and **tenantId** are **not trusted identities**. The adapter extracts the caller context from the authentication system and forwards only valid business parameters to the service. The service itself still checks permissions and scopes.
 
-## 6. Xây domain types thuần Java
+## 6. Building Pure Java Domain Types
 
-Các kiểu sau minh họa một business core độc lập với MCP:
+The following types illustrate a business core decoupled from MCP:
 
 ~~~java
 import java.util.Objects;
@@ -276,9 +276,9 @@ public record Reservation(
 ) {}
 ~~~
 
-Các record trên là **kiểu ứng dụng**, không phải class MCP SDK. Trong production nên thêm constructor/validation cho những invariant bất biến ngay khi tạo Stock/CallerContext (ví dụ không nhận null, số âm, permission set có thể bị sửa). Ở ví dụ dưới, service thực hiện phần validation cần cho luồng đặt trước.
+These records are **application types**, not MCP SDK classes. In production, add constructor/validation checks for invariants right when `Stock`/`CallerContext` are created (e.g., disallowing nulls, negative numbers, or mutable permission sets). In the example below, the service performs the validation needed for the reservation flow.
 
-### 6.1. Lỗi domain có phân loại
+### 6.1. Categorized Domain Errors
 
 ~~~java
 public enum DomainErrorCode {
@@ -303,9 +303,9 @@ public final class DomainException extends RuntimeException {
 }
 ~~~
 
-Không dùng exception message làm căn cứ chính để test logic. **Error code** là hợp đồng có thể kiểm tra rõ, trong khi message tiếng Việt/tiếng Anh có thể đổi mà semantics vẫn đúng.
+Do not rely primarily on exception messages when testing logic. The **error code** is an explicit testable contract, whereas localized messages can change while semantics stay identical.
 
-### 6.2. Port của tầng lưu trữ
+### 6.2. Storage Layer Ports
 
 ~~~java
 import java.util.Optional;
@@ -323,11 +323,11 @@ public interface ReservationRepository {
 }
 ~~~
 
-Service chỉ biết **interface**, không biết SQL, JPA, Redis, HTTP hay MongoDB. **Port** này giúp unit test dùng fake store; infrastructure adapter chịu trách nhiệm map dữ liệu thực.
+The service only knows **interfaces**, not SQL, JPA, Redis, HTTP, or MongoDB. These **ports** let unit tests use a fake store while infrastructure adapters handle real data mapping.
 
-## 7. Một ReservationService có thể test trực tiếp
+## 7. A Directly Testable ReservationService
 
-Mã sau giữ logic nghiệp vụ tách khỏi MCP:
+The following code keeps business logic separate from MCP:
 
 ~~~java
 import java.util.Objects;
@@ -412,7 +412,7 @@ public final class ReservationService {
             command.requestId(), key, command.quantity()
         );
 
-        // Hai thao tác này CẦN cùng transaction ở production.
+        // Both operations MUST share a transaction in production.
         stocks.save(updated);
         reservations.save(caller.tenantId(), created);
         return created;
@@ -420,21 +420,21 @@ public final class ReservationService {
 }
 ~~~
 
-Đoạn này minh họa **domain logic cho một luồng gọi tuần tự**. Nó **chưa phải implementation chống race/rollback đầy đủ**: nếu cùng lúc hai request đều kiểm tra chưa tồn tại requestId hoặc stock.available trước khi ghi, cả hai có thể đặt vượt lượng hàng. Khi tích hợp database, cần **transaction boundary, unique constraint của (tenantId, requestId), locking/version checks hoặc atomic conditional updates**. Test unit với fake không chứng minh được những bảo đảm của storage thật.
+This snippet illustrates **domain logic for a sequential execution flow**. It is **not yet a complete race/rollback-safe implementation**: if two concurrent requests both observe no existing `requestId` or sufficient `stock.available` before writing, both could over-reserve stock. When integrating a database, you need **a transaction boundary, a unique constraint on `(tenantId, requestId)`, locking/version checks, or atomic conditional updates**. Unit tests with fakes do not prove real storage guarantees.
 
-### 7.1. Vì sao service không nhận McpCallToolRequest?
+### 7.1. Why Doesn't the Service Accept McpCallToolRequest?
 
-Nếu hàm reserve nhận thẳng một JSON-RPC request, business test sẽ phụ thuộc vào protocol body, transport client version và cấu trúc JSON. Cách trên chỉ nhận **ReserveCommand** và **CallerContext**, cho phép dùng cùng service ở REST, CLI, MCP hoặc workflow khác.
+If `reserve` accepted a JSON-RPC request directly, business tests would depend on protocol bodies, transport client versions, and JSON structure. The design above accepts only **ReserveCommand** and **CallerContext**, enabling reuse across REST, CLI, MCP, or other workflows.
 
-### 7.2. Thứ tự kiểm tra có ý nghĩa
+### 7.2. Validation Order Matters
 
-Trong ví dụ, service kiểm tra quyền trước khi đọc stock. Điều này giúp giảm nguy cơ **người không có quyền dò được sự tồn tại của SKU/kho** qua thông báo lỗi. Vẫn cần xem xét policy với các trường hợp thông tin tồn tại là bí mật, thứ tự error mapping và timing side channel.
+In this example, the service checks permissions before reading stock. This reduces the risk of **unauthorized callers probing whether a SKU or warehouse exists** via error messages. You still need to review policies around existence secrecy, error mapping order, and timing side channels.
 
-Không tin rằng chỉ vì JSON Schema đã chặn quantity âm thì business service được quyền bỏ validation: một client khác có thể gọi trực tiếp port hoặc adapter có bug.
+Never assume that because JSON Schema blocked negative quantities, the business service can omit validation: another client might invoke the port directly or an adapter might have a bug.
 
-## 8. Fake repository cho unit tests
+## 8. Fake Repositories for Unit Tests
 
-Một **fake** có hành vi lưu trữ tối giản để test nghiệp vụ mà không cần kết nối database thật.
+A **fake** provides minimal storage behavior for testing business logic without connecting to a real database.
 
 ~~~java
 import java.util.HashMap;
@@ -489,13 +489,13 @@ final class FakeReservationRepository
 }
 ~~~
 
-**Cảnh báo:** việc ghép tenantId + dấu hai chấm + requestId làm key ở fake chỉ để dễ đọc. Với dữ liệu thật, cần khóa hai thành phần rõ ràng hoặc unique constraint, tránh collision do delimiter. Fake ở trên cũng **không có transaction, isolation, lock hay durability**; chỉ dùng để kiểm tra **đầu vào–kết quả–trạng thái ở một luồng tuần tự**.
+**Warning:** concatenating `tenantId + ":" + requestId` as a fake map key is purely for readability. With real data, use a composite key or unique constraint to prevent delimiter collisions. The fake above also **lacks transactions, isolation, locking, or durability**; use it solely to test **input–outcome–state in a single sequential flow**.
 
-### 8.1. Vì sao fake phù hợp hơn mock trong một số bài?
+### 8.1. Why Are Fakes Better Than Mocks in Some Cases?
 
-Với thao tác đặt trước, điều quan trọng là **stock còn bao nhiêu sau call**, **reservation nào được lưu** và **gọi lại cùng requestId có giảm thêm hàng không**. Fake trả lời các câu hỏi bằng trạng thái rõ ràng. Mock repository có thể hữu ích để xác minh một **interaction bắt buộc**, nhưng test không nên gãy chỉ vì service đổi thứ tự gọi các method mà vẫn bảo toàn mọi invariant.
+For a reservation operation, what matters is **how much stock remains afterward**, **which reservation was stored**, and **whether replaying the same `requestId` deducts extra stock**. Fakes answer these questions through explicit state. Mock repositories can help verify a **mandatory interaction**, yet tests should not break merely because the service reorders method calls while preserving every invariant.
 
-### 8.2. Một fixture test dễ đọc
+### 8.2. A Readable Test Fixture
 
 ~~~java
 final class ReservationFixture {
@@ -536,11 +536,11 @@ final class ReservationFixture {
 }
 ~~~
 
-Khi mỗi test tạo **ReservationFixture mới**, tests độc lập với nhau, không cần reset database hoặc dùng thứ tự chạy đặc biệt.
+When each test creates a **fresh ReservationFixture**, tests stay independent without resetting a database or relying on execution order.
 
-## 9. Unit tests JUnit 5 cho thành công và bất biến
+## 9. JUnit 5 Unit Tests for Success and Invariants
 
-Ví dụ sau dùng **JUnit Jupiter 5** và các record/service/fake đã định nghĩa. Các class có thể được đặt trong những tệp Java riêng; phần import được trình bày tối giản.
+The following example uses **JUnit Jupiter 5** and the records/service/fakes defined above. Classes can live in separate Java files; imports are kept minimal.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -601,21 +601,21 @@ class ReservationServiceTest {
 }
 ~~~
 
-Điểm cần quan sát không chỉ là exception mà còn là **không có thay đổi trạng thái**. Một test chỉ kiểm tra message “không đủ hàng” có thể bỏ sót bug service đã trừ hàng trước khi ném lỗi.
+What matters is not just the exception, but also **zero state mutation**. A test that only checks for an "insufficient stock" message could miss a bug where the service deducted stock before throwing.
 
-### 9.1. Vì sao assert chính xác hơn model evaluation?
+### 9.1. Why Are Exact Assertions Better Than Model Evaluation?
 
-Một mô hình có thể trả “kho còn khoảng 37 đơn vị” và nghe hợp lý, nhưng không bảo đảm request được ghi đúng. Unit test xác minh **70 − 33 = 37**, bản ghi reservation và số lần save theo fixture, không cần đoán từ văn bản sinh tự nhiên.
+A model might answer "about 37 units left in stock" and sound plausible without guaranteeing the request was recorded properly. Unit tests verify **70 − 33 = 37**, the reservation record, and exact save counts against the fixture without guessing from generated prose.
 
-### 9.2. Không overfit vào số lần gọi method
+### 9.2. Do Not Overfit to Method Call Counts
 
-Trong ví dụ trên, số lần save giúp xác minh thao tác thành công chỉ ghi một lần. Nếu service dùng một API repository khác có transaction/conditional update nhưng kết quả vẫn đúng, test nên ưu tiên **observable state và domain outcomes**; chỉ assert interaction khi interaction là một phần yêu cầu kỹ thuật.
+In the example above, save counts verify that a successful operation writes once. If the service adopts another repository API using transactional/conditional updates that yields the same result, tests should favor **observable state and domain outcomes**; assert interactions only when the interaction itself is a technical requirement.
 
-## 10. Kiểm thử quyền, tenant và từ chối trước khi đọc dữ liệu
+## 10. Testing Permissions, Tenants, and Denial Before Reading Data
 
-Một MCP tool có thể được model chọn dù user không đủ quyền, hoặc một caller khác có thể gọi thẳng endpoint. Business service phải giữ policy độc lập với ChatClient.
+An MCP tool may be selected by a model even when the user lacks permission, or another caller might invoke the endpoint directly. The business service must enforce policy independently of `ChatClient`.
 
-### 10.1. Test thiếu quyền ghi
+### 10.1. Missing Write Permission Test
 
 ~~~java
 @Test
@@ -636,7 +636,7 @@ void staffCannotReserveStock() {
 }
 ~~~
 
-### 10.2. Test sai kho
+### 10.2. Wrong Warehouse Test
 
 ~~~java
 @Test
@@ -657,26 +657,26 @@ void managerWithOnlyHcmCannotReserveHan() {
 }
 ~~~
 
-### 10.3. Test tenant isolation
+### 10.3. Tenant Isolation Test
 
-Một bug nguy hiểm là tìm stock theo **sku + warehouseCode** mà bỏ **tenantId**. Khi hai tenant cùng có mã kho “HCM”, caller tenant A có thể đọc/đặt trước dữ liệu tenant B.
+A dangerous bug is looking up stock by **sku + warehouseCode** while omitting **tenantId**. When two tenants share warehouse code "HCM", a tenant A caller could read or reserve tenant B's inventory.
 
-Test nên tạo hai StockKey:
+Tests should seed two `StockKey` entries:
 
 ~~~text
 tenant-a / HCM / SKU-18 → onHand=70, reserved=28
 tenant-b / HCM / SKU-18 → onHand=900, reserved=0
 ~~~
 
-Sau khi caller tenant A reserve năm đơn vị, kiểm tra **chỉ bản ghi tenant-a thay đổi** và tenant-b còn nguyên. Test này buộc business logic giữ **tenantId đáng tin từ CallerContext**, không lấy tenantId từ arguments do LLM sinh.
+After a tenant A caller reserves five units, verify **only tenant-a's record changed** and `tenant-b` remains untouched. This test forces business logic to rely on the **trusted tenantId from CallerContext**, never a `tenantId` from LLM-generated arguments.
 
-**Cảnh báo:** nếu authentication context trong application có thể bị giả mạo, một unit test trên CallerContext không chứng minh được identity propagation thật. Cần thêm adapter/security integration test để xác nhận principal được lấy đúng từ Spring Security hoặc nguồn tin cậy.
+**Warning:** if the application's authentication context can be spoofed, a unit test on `CallerContext` does not prove real identity propagation. Add adapter/security integration tests to confirm the principal comes from Spring Security or another trusted source.
 
-## 11. Unit test idempotency: cùng yêu cầu không ghi hai lần
+## 11. Idempotency Unit Tests: Same Request Never Writes Twice
 
-MCP tools có thể được gọi lại vì người dùng gửi trùng, mô hình tạo nhiều tool calls hoặc host retry sau lỗi transport. Với tool **reserve_stock** có tác dụng phụ, lớp nghiệp vụ phải bảo vệ chống ghi trùng theo **idempotency key**.
+MCP tools can be invoked repeatedly due to duplicate user submissions, multiple tool calls generated by the model, or host retries after transport errors. For a side-effecting tool like **reserve_stock**, the business layer must prevent duplicate writes via an **idempotency key**.
 
-### 11.1. Gọi lại cùng requestId và cùng payload
+### 11.1. Replaying the Same requestId and Payload
 
 ~~~java
 @Test
@@ -707,9 +707,9 @@ void sameRequestIdAndPayloadDoesNotReserveTwice() {
 }
 ~~~
 
-Điều quan trọng là **số lượng available chỉ giảm một lần**. Một test chỉ thấy hai kết quả cùng requestId có thể bỏ qua lỗi mỗi lần gọi lại đều giảm hàng thêm năm đơn vị.
+What matters is that **available quantity drops only once**. A test that only checks two responses share the same `requestId` could miss a bug where every replay deducts another five units.
 
-### 11.2. Cùng requestId nhưng payload khác phải conflict
+### 11.2. Same requestId with Different Payload Must Conflict
 
 ~~~java
 @Test
@@ -745,26 +745,26 @@ void sameRequestIdDifferentQuantityIsConflict() {
 }
 ~~~
 
-### 11.3. Kiểm tra scope của idempotency key
+### 11.3. Checking Idempotency Key Scope
 
-Một requestId nên có namespace rõ, chẳng hạn **tenantId + operation type + requestId** nếu thiết kế yêu cầu. Với một hệ thống nhiều tenant, hai khách hàng dùng cùng chuỗi **req-105** không được vô tình nhận reservation của nhau.
+A `requestId` should be explicitly namespaced, such as **tenantId + operation type + requestId** when required by design. In a multi-tenant system, two customers reusing `"req-105"` must never accidentally receive each other's reservation.
 
-Unit test tối thiểu phải phủ:
+Minimum unit test coverage must include:
 
-- Cùng tenant, cùng requestId, cùng payload → replay thành công, không ghi thêm.
-- Cùng tenant, cùng requestId, khác SKU/kho/quantity → conflict.
-- Khác tenant, cùng requestId → hai operation độc lập theo namespace đã quy định.
-- Caller mất quyền sau lần đầu → không tự trả dữ liệu nhạy cảm nếu chính sách yêu cầu reauthorization.
-- RequestId rỗng hoặc sai định dạng → invalid input, không ghi.
-- Retention idempotency key hết hạn → có quy tắc rõ; không tự coi request cũ là mới nếu việc tạo trùng gây rủi ro.
+- Same tenant, same `requestId`, same payload → replay succeeds, no extra writes.
+- Same tenant, same `requestId`, different SKU/warehouse/quantity → conflict.
+- Different tenant, same `requestId` → two independent operations per the defined namespace.
+- Caller loses permission after the first call → do not return sensitive data if policy mandates reauthorization.
+- Blank or malformed `requestId` → invalid input, no writes.
+- Expired idempotency key retention → explicit rule; never silently treat old requests as new if duplicates pose a risk.
 
-**Giới hạn của unit test:** fake repository tuần tự không thể chứng minh hai request đồng thời không cùng vượt qua kiểm tra **find() is empty**. Ràng buộc độc nhất và transaction ở database là lớp bảo vệ bắt buộc khi dữ liệu thực cần chống ghi trùng.
+**Unit test limitation:** a sequential fake repository cannot prove two concurrent requests won't both pass `find() is empty`. Database unique constraints and transactions are mandatory safeguards when real data must prevent duplicate writes.
 
-## 12. Kiểm thử ranh giới dữ liệu và bất biến bằng parameterized tests
+## 12. Testing Data Boundaries and Invariants with Parameterized Tests
 
-Thay vì chỉ dùng một quantity tốt và một quantity xấu, nên kiểm tra **biên** của miền dữ liệu.
+Instead of testing just one good quantity and one bad quantity, test the **boundaries** of the input domain.
 
-### 12.1. Parameterized test cho quantity không hợp lệ
+### 12.1. Parameterized Test for Invalid Quantities
 
 ~~~java
 import org.junit.jupiter.params.ParameterizedTest;
@@ -796,57 +796,57 @@ void rejectsInvalidQuantityWithoutWriting(int quantity) {
 }
 ~~~
 
-Các biên hợp lệ cũng quan trọng: quantity **1** và **100** có thể hợp lệ theo chính sách, nhưng nếu stock chỉ còn **42**, request **100** phải trả **INSUFFICIENT_STOCK**, không phải **INVALID_ARGUMENT**. Test phải phân biệt **constraint dữ liệu đầu vào** và **điều kiện nghiệp vụ phụ thuộc trạng thái**.
+Valid boundaries matter too: quantities **1** and **100** may be valid under policy, yet if stock only has **42**, requesting **100** must return **INSUFFICIENT_STOCK**, not **INVALID_ARGUMENT**. Tests must distinguish **input data constraints** from **state-dependent business rules**.
 
-### 12.2. Matrix nên bao gồm dữ liệu sau
+### 12.2. Data Matrix Should Include
 
-| Nhóm | Input ví dụ | Kỳ vọng |
+| Category | Example input | Expectation |
 |---|---|---|
-| Quantity nhỏ nhất hợp lệ | 1 | Chỉ thành công nếu còn hàng. |
-| Quantity lớn nhất hợp lệ | 100 | Validation PASS, inventory có thể thiếu. |
-| Quantity 0/âm | 0, -1 | INVALID_ARGUMENT. |
-| Quantity vượt giới hạn | 101 | INVALID_ARGUMENT. |
-| SKU null/rỗng | null, chuỗi trắng | INVALID_ARGUMENT. |
-| SKU không tồn tại | SKU-UNKNOWN | STOCK_NOT_FOUND nếu caller có quyền. |
-| Kho khác quyền | HAN đối với caller chỉ HCM | FORBIDDEN trước khi đọc dữ liệu. |
-| Tenant khác | tenant-b records | Không đọc/ghi records khác tenant. |
-| available bằng quantity | 42 và 42 | Thành công, available = 0. |
-| available nhỏ hơn quantity | 42 và 43 | INSUFFICIENT_STOCK, không ghi. |
-| reserved lớn hơn onHand (trạng thái lỗi) | onHand=5, reserved=8 | Phát hiện dữ liệu không hợp lệ, không trả available âm như bình thường. |
-| Tràn số/ép kiểu | Giá trị vượt kiểu hệ thống | Reject/kiểm soát overflow, không wrap số. |
+| Minimum valid quantity | 1 | Succeeds only if stock available. |
+| Maximum valid quantity | 100 | Validation PASSES; inventory may still be insufficient. |
+| Zero/negative quantity | 0, -1 | `INVALID_ARGUMENT`. |
+| Quantity exceeding limit | 101 | `INVALID_ARGUMENT`. |
+| Null/blank SKU | null, whitespace | `INVALID_ARGUMENT`. |
+| Non-existent SKU | `SKU-UNKNOWN` | `STOCK_NOT_FOUND` if caller authorized. |
+| Unauthorized warehouse | `HAN` for HCM-only caller | `FORBIDDEN` before reading data. |
+| Different tenant | `tenant-b` records | Never reads/writes another tenant's records. |
+| `available` equals `quantity` | 42 and 42 | Succeeds, `available = 0`. |
+| `available` less than `quantity` | 42 and 43 | `INSUFFICIENT_STOCK`, no writes. |
+| `reserved` greater than `onHand` (corrupt state) | `onHand=5`, `reserved=8` | Detects invalid data; never treats negative `available` as normal. |
+| Overflow/type coercion | Values exceeding system type | Rejects/guards against overflow without wraparound. |
 
-Nếu kiểm tra **Stock.available()** có thể trả giá trị âm khi dữ liệu khởi tạo đã lỗi, hãy bổ sung invariant ở constructor/domain factory hoặc khi load từ repository; ví dụ record ban đầu cố tình đơn giản để làm rõ lỗ hổng cần kiểm thử.
+If inspection shows `Stock.available()` could return a negative number when initialized with corrupt data, add an invariant check in the constructor/domain factory or when loading from the repository; the initial record was intentionally simple to highlight the gap needing tests.
 
-### 12.3. Property-based tests
+### 12.3. Property-Based Tests
 
-Với mô hình tồn kho:
+For the inventory model:
 
 ~~~text
 0 <= reserved <= onHand
 available = onHand - reserved
 
-Nếu 1 <= quantity <= available:
-  reserve(quantity) phải đảm bảo:
+If 1 <= quantity <= available:
+  reserve(quantity) must ensure:
     new.onHand = old.onHand
     new.reserved = old.reserved + quantity
     new.available = old.available - quantity
 ~~~
 
-Một thư viện property-based testing như **jqwik** có thể tạo nhiều bộ dữ liệu thỏa tiền điều kiện. Nhưng đừng dùng random không có seed/log để tạo test flaky. Khi tìm thấy phản ví dụ, lưu **seed và dữ liệu tối giản** thành regression fixture.
+A property-based testing library like **jqwik** can generate many inputs satisfying the preconditions. However, never use unseeded/unlogged randomness that produces flaky tests. When a counterexample appears, save **the seed and minimized dataset** as a regression fixture.
 
-**Property-based test vẫn không thay transaction integration test.** Nó chứng minh công thức hoặc state machine thuần trong phạm vi input, không chứng minh database có isolation dưới tải.
+**Property-based tests still do not replace transaction integration tests.** They prove pure formulas or state machines across input ranges, not database isolation under load.
 
-### 12.4. Kiểm thử mutation có ích khi nào?
+### 12.4. When Is Mutation Testing Useful?
 
-Một công cụ mutation testing như **PIT** có thể cố thay **available < quantity** thành **available <= quantity** hoặc xóa điều kiện quyền. Nếu test không phát hiện thay đổi, bộ test thiếu ca biên hoặc assertion.
+A mutation testing tool like **PIT** can try changing `available < quantity` to `available <= quantity` or deleting a permission check. If tests fail to catch the mutation, the suite lacks boundary cases or assertions.
 
-Tuy nhiên, mutation score chỉ là chỉ số bổ trợ. Không cần chạy mutation testing trên mọi build nếu chi phí lớn; ưu tiên những quy tắc rủi ro như tiền, tồn kho, phân quyền và idempotency.
+However, mutation score is only a supporting metric. You do not need to run mutation testing on every build if the cost is high; prioritize high-risk rules like money, inventory, authorization, and idempotency.
 
-## 13. Đồng hồ, thời gian và phụ thuộc ngoài phải được kiểm soát
+## 13. Clocks, Time, and External Dependencies Must Be Controlled
 
-Một service có thể xử lý đặt trước đến hạn, ngày giao, thời gian làm việc hoặc thời hạn requestId. Nếu code gọi trực tiếp **Instant.now()** hoặc **Thread.sleep()**, unit test có thể phụ thuộc vào giờ hệ thống và chạy không ổn định.
+A service may enforce reservation expiry, delivery dates, business hours, or `requestId` TTLs. If code calls `Instant.now()` or `Thread.sleep()` directly, unit tests can depend on wall-clock time and become flaky.
 
-### 13.1. Inject Clock thay vì lấy thời gian toàn cục
+### 13.1. Inject Clock Instead of Reading Global Time
 
 ~~~java
 import java.time.Clock;
@@ -875,7 +875,7 @@ public final class ReservationExpiryPolicy {
 }
 ~~~
 
-Unit test dùng đồng hồ cố định:
+Unit test using a fixed clock:
 
 ~~~java
 import java.time.Clock;
@@ -908,94 +908,94 @@ void reservationExpiresAtBoundary() {
 }
 ~~~
 
-Không phải mọi nghiệp vụ dùng ranh giới **now >= expiration**; hãy ghi rõ quy tắc theo hợp đồng. Thời điểm **UTC** và timezone của kho là hai vấn đề khác nhau: nếu chính sách nói “hết ca lúc 17:00 giờ HCM”, unit tests cần kiểm tra chuyển đổi **ZoneId** thay vì dùng timezone mặc định của máy chạy CI.
+Not every domain uses the `now >= expiration` boundary; document the rule per contract. **UTC instants** and warehouse time zones are separate concerns: if policy says "shift ends at 17:00 HCM time", unit tests must verify `ZoneId` conversions rather than relying on the CI runner's default timezone.
 
-### 13.2. Không mock mọi thứ
+### 13.2. Do Not Mock Everything
 
-**Clock** có implementation fixed có sẵn nên không cần Mockito. **Pure function** tính available hoặc đánh giá quyền có thể test bằng giá trị trực tiếp. Những dependency phải được fake/mock thường là:
+`Clock` already has a built-in fixed implementation, so Mockito is unnecessary. **Pure functions** computing `available` or evaluating permissions can be tested directly with values. Dependencies that typically warrant fakes/mocks are:
 
-- Database/repository.
-- External inventory API hoặc payment/shipping service.
-- Event publisher.
+- Databases/repositories.
+- External inventory APIs or payment/shipping services.
+- Event publishers.
 - File storage.
-- Time provider, random/ID generator khi kết quả phụ thuộc chúng.
+- Time providers and random/ID generators when results depend on them.
 
-Mục tiêu không phải tạo nhiều mock cho có vẻ “đơn vị”, mà là làm test **chạy xác định và kiểm tra đúng hành vi nghiệp vụ**.
+The goal is not creating lots of mocks to look "unit-like", but making tests **deterministic and focused on verifying real business behavior**.
 
-### 13.3. Fake external gateway cho giá/ETA
+### 13.3. Fake External Gateway for Pricing/ETA
 
-Giả sử nghiệp vụ cần tra cứu ETA, hãy định nghĩa port **DeliveryEstimateGateway** trả một kiểu domain như **Duration** hoặc **DeliveryEstimate**, không trả thẳng HTTP JSON hay MCP ToolResult.
+Suppose business logic needs an ETA lookup: define a `DeliveryEstimateGateway` port returning a domain type like `Duration` or `DeliveryEstimate`, never raw HTTP JSON or MCP `ToolResult`.
 
-Test business service bằng gateway stub trả **2 ngày**, timeout được biểu diễn thành lỗi domain thích hợp, hoặc trả một kết quả không hợp lệ. Adapter HTTP/MCP được test riêng về mapping/timeout.
+Test the business service with a stub gateway returning **2 days**, mapping timeouts to an appropriate domain error, or returning an invalid estimate. Test the HTTP/MCP adapter separately for mapping and timeouts.
 
-Không nên mock **ChatClient** để giả làm một dịch vụ vận chuyển; ChatClient không phải interface miền nghiệp vụ.
+Do not mock `ChatClient` to simulate a shipping service; `ChatClient` is not a business domain interface.
 
-## 14. Fake, stub, mock và spy: chọn công cụ theo câu hỏi test
+## 14. Fake, Stub, Mock, and Spy: Choosing the Tool by Test Question
 
-| Test double | Đặc trưng | Dùng khi |
+| Test double | Characteristic | When to use |
 |---|---|---|
-| **Dummy** | Đối tượng được truyền vào nhưng không được dùng. | Constructor/nhánh không đụng dependency. |
-| **Stub** | Trả dữ liệu định trước. | Kiểm tra nhánh thiếu hàng, API trả trạng thái cụ thể. |
-| **Fake** | Có logic đơn giản, thường in-memory. | Kiểm tra trạng thái trước/sau, replay/idempotency. |
-| **Mock** | Đặt kỳ vọng interaction; có thể verify calls. | Chứng minh không phát sự kiện khi lỗi hoặc chỉ gửi một command. |
-| **Spy** | Bọc đối tượng thật và quan sát tương tác. | Trường hợp hẹp, tránh trở thành test implementation details. |
+| **Dummy** | Object passed in but never used. | Constructors or branches that do not touch the dependency. |
+| **Stub** | Returns canned data. | Testing out-of-stock branches or APIs returning specific states. |
+| **Fake** | Has lightweight working logic, usually in-memory. | Testing before/after state, replay/idempotency. |
+| **Mock** | Sets interaction expectations; verifies calls. | Proving no event is emitted on failure or only one command is sent. |
+| **Spy** | Wraps a real object and observes calls. | Narrow cases; avoid testing implementation details. |
 
-### 14.1. Ví dụ Mockito cho một tương tác quan trọng
+### 14.1. Mockito Example for a Critical Interaction
 
-Giả sử **ReservationEventPublisher** là port và yêu cầu chỉ phát sự kiện sau khi transaction commit. Một unit test có thể mock publisher để kiểm tra **không phát** khi thiếu hàng; nhưng test xác nhận **chỉ phát sau commit thực** cần transaction/outbox integration test.
+Suppose `ReservationEventPublisher` is a port required to emit events only after transaction commit. A unit test can mock the publisher to verify **no emission** when stock is insufficient; however, verifying **emission happens only after real commit** requires a transaction/outbox integration test.
 
 ~~~java
-// Ví dụ riêng cho port thông báo, không phải phần
-// bắt buộc trong ReservationService đơn giản ở mục 7.
+// Separate example for notification port, not a required
+// part of the simple ReservationService in Section 7.
 ReservationEventPublisher publisher =
     org.mockito.Mockito.mock(
         ReservationEventPublisher.class
     );
 
-// Sau khi service bị từ chối vì thiếu quyền/thiếu hàng:
+// After the service rejects due to missing permission/insufficient stock:
 org.mockito.Mockito.verifyNoInteractions(publisher);
 ~~~
 
-Điều này có ý nghĩa nếu **không phát event khi thất bại** là điều kiện nghiệp vụ. Đừng verify số lần gọi **find()** chỉ vì đó là một chi tiết code; triển khai khác có thể tối ưu query mà vẫn trả cùng kết quả.
+This is meaningful when **not emitting an event on failure** is a business requirement. Do not verify `find()` call counts just because of current code structure; another implementation might optimize queries while returning the exact same outcome.
 
-### 14.2. Khi fake repository gây hiểu nhầm
+### 14.2. When Fake Repositories Mislead
 
-Fake in-memory thường:
+In-memory fakes typically:
 
-- Không thực thi unique constraints như database.
-- Không rollback khi thao tác ghi sau thất bại.
-- Không có optimistic locking hoặc isolation.
-- Không kiểm chứng SQL query lọc tenant.
-- Không mô phỏng deadlock, serialization failure hoặc disconnect.
-- Không tự mô phỏng transaction commit rồi response mất.
+- Do not enforce database unique constraints.
+- Do not roll back earlier writes on subsequent failure.
+- Lack optimistic locking or transaction isolation.
+- Do not validate SQL tenant-filtering predicates.
+- Do not simulate deadlocks, serialization failures, or disconnects.
+- Do not simulate committing a transaction and losing the response.
 
-Vì vậy hãy dùng fake cho **quy tắc thuần**, và dùng database/container thật cho **bảo đảm lưu trữ/đồng thời**.
+Therefore, use fakes for **pure rules**, and real databases/containers for **storage and concurrency guarantees**.
 
-## 15. Transaction và concurrency: nơi unit test không đủ
+## 15. Transactions and Concurrency: Where Unit Tests Are Not Enough
 
-Trở lại ví dụ service:
+Returning to the service example:
 
 ~~~text
-1. Đọc stock: available = 6.
-2. Kiểm tra quantity = 5.
-3. Save stock reserved mới.
+1. Read stock: available = 6.
+2. Check quantity = 5.
+3. Save updated reserved stock.
 4. Save reservation record.
 ~~~
 
-Nếu hai request đồng thời chạy, cả hai có thể đọc available=6, cùng cho rằng hợp lệ, rồi ghi đè kết quả của nhau hoặc tạo hai reservations mà chỉ một lần tăng reserved.
+If two concurrent requests run simultaneously, both could read `available=6`, consider it valid, and either overwrite each other or create two reservations while incrementing `reserved` only once.
 
-### 15.1. Các bảo đảm cần triển khai ở storage
+### 15.1. Guarantees Required at Storage Layer
 
-| Bất biến | Cơ chế production có thể dùng | Cần test loại nào? |
+| Invariant | Possible production mechanism | Which test is needed? |
 |---|---|---|
-| Hai thay đổi cùng commit/rollback | Database transaction. | DB integration test. |
-| Không có duplicate requestId | Unique constraint tenant + requestId, upsert/transaction. | DB integration với race. |
-| Không over-reserve | Conditional UPDATE, row lock hoặc optimistic version. | Concurrency integration. |
-| Không lost update | Version column/CAS, isolation phù hợp. | Concurrency integration. |
-| Timeout sau commit có thể đối soát | Operation record/idempotency query. | Integration fault injection. |
-| Sự kiện không phát trước commit | Transactional outbox hoặc cơ chế tương đương. | DB/event integration. |
+| Both mutations commit/roll back together | Database transaction. | DB integration test. |
+| No duplicate `requestId` | Unique constraint on tenant + `requestId`, upsert/transaction. | DB integration under race. |
+| No over-reserve | Conditional UPDATE, row lock, or optimistic version. | Concurrency integration. |
+| No lost updates | Version column/CAS, proper isolation level. | Concurrency integration. |
+| Post-commit timeout reconcilable | Operation record/idempotency query. | Integration fault injection. |
+| Events never emitted pre-commit | Transactional outbox or equivalent. | DB/event integration. |
 
-Một kiểu query minh họa cho atomic conditional reserve:
+An illustrative query for an atomic conditional reserve:
 
 ~~~sql
 UPDATE stock
@@ -1006,33 +1006,33 @@ WHERE tenant_id = :tenantId
   AND on_hand - reserved >= :quantity;
 ~~~
 
-Ứng dụng phải kiểm tra **số dòng được cập nhật**. Tuy nhiên, atomic update riêng chưa giải quyết toàn bộ luồng **reservation record + requestId**; cần transaction và unique constraint phù hợp. SQL ở đây là ý tưởng, cú pháp/upsert/locking tùy database thật.
+The application must check **the affected row count**. However, an atomic update alone does not solve the full **reservation record + requestId** flow; transactions and appropriate unique constraints are required. The SQL above is conceptual; exact syntax/upsert/locking depends on the real database.
 
-### 15.2. Unit test và integration test có trách nhiệm khác
+### 15.2. Unit Tests and Integration Tests Have Different Responsibilities
 
-**Unit test**: hai lần gọi tuần tự với cùng requestId chỉ giảm hàng một lần.
+**Unit test**: two sequential calls with the same `requestId` deduct stock only once.
 
-**Integration test**: hai thread/giao dịch thực đồng thời gọi cùng requestId, kết quả phải là **một reservation**, không có lượng hàng bị giữ hai lần hoặc operation conflict ngoài thiết kế.
+**Integration test**: two real concurrent threads/transactions invoking the same `requestId` produce **one reservation**, without double-holding stock or unhandled conflict failures.
 
-**Integration test**: nếu transaction lỗi sau cập nhật stock nhưng trước insert reservation, rollback phải đưa stock về trạng thái ban đầu.
+**Integration test**: if a transaction fails after updating stock and before inserting the reservation, rollback restores stock to its initial state.
 
-**Fault injection test**: backend commit xong nhưng HTTP/MCP response mất; gọi lại phải không nhân đôi side effect.
+**Fault injection test**: backend commits, then HTTP/MCP response is lost; retrying does not duplicate side effects.
 
-### 15.3. Không dùng sleep để “bảo đảm” race
+### 15.3. Never Use Sleep to "Guarantee" a Race
 
-Nếu muốn kiểm thử concurrency, nên dùng **CountDownLatch, CyclicBarrier** hoặc cơ chế đồng bộ điều khiển điểm bắt đầu, dùng database thực và kiểm tra invariants sau khi tất cả futures kết thúc. **Thread.sleep(100)** không bảo đảm hai transaction sẽ xen kẽ theo cách cần thử; nó tạo test flaky.
+To test concurrency, use **CountDownLatch, CyclicBarrier**, or synchronization primitives controlling start points against a real database, and verify invariants once all futures finish. `Thread.sleep(100)` does not guarantee two transactions interleave as intended; it creates flaky tests.
 
-Phải có timeout và cleanup để không treo CI khi race làm test deadlock. Và nếu không thể tái hiện race, vẫn cần thiết kế locking/unique constraint dựa trên bất biến đúng, không suy ra an toàn từ một test PASS tình cờ.
+Enforce timeouts and cleanup so deadlocks never hang CI. And if a race cannot be reproduced locally, still design locking/unique constraints from sound invariants rather than inferring safety from a lucky PASS.
 
-## 16. Kiểm thử MCP adapter như một lớp riêng
+## 16. Testing the MCP Adapter as a Separate Layer
 
-Trong thực tế, MCP Server có thể đăng ký tool qua annotation, callback hoặc API thuộc MCP Java SDK/Spring AI release. **Chữ ký Java thay đổi theo phiên bản**, nhưng trách nhiệm adapter nhất quán: **chuyển input JSON thành command**, lấy caller tin cậy, gọi service, và map result/error.
+In practice, an MCP Server may register tools via annotations, callbacks, or APIs belonging to a specific MCP Java SDK / Spring AI release. **Java signatures vary by version**, yet the adapter's responsibility stays consistent: **parse JSON input into a command**, retrieve a trusted caller, invoke the service, and map results/errors.
 
-### 16.1. Mẫu adapter ở mức ứng dụng
+### 16.1. Application-Level Adapter Pattern
 
 ~~~java
-// PSEUDOCODE để minh họa ranh giới.
-// McpToolInput và McpToolOutput là kiểu của ứng dụng.
+// PSEUDOCODE to illustrate the boundary.
+// McpToolInput and McpToolOutput are application-defined types.
 public final class ReserveStockToolAdapter {
 
     private final ReservationService service;
@@ -1070,64 +1070,64 @@ public final class ReserveStockToolAdapter {
 }
 ~~~
 
-**McpToolInput/McpToolOutput là abstraction minh họa**, không là class bắt buộc của Spring AI hoặc MCP SDK. Việc parse input có thể ném validation error **trước** try/catch; adapter production phải phân loại cả lỗi parse/schema. Lớp mapping sang **CallToolResult**, **structuredContent**, **isError** và JSON-RPC code cụ thể thuộc adapter phụ thuộc revision/SDK.
+`McpToolInput`/`McpToolOutput` are **illustrative abstractions**, not mandatory Spring AI or MCP SDK classes. Input parsing may throw validation errors **before** the `try/catch`; production adapters must classify parse/schema errors as well. Mapping to `CallToolResult`, `structuredContent`, `isError`, and specific JSON-RPC codes belongs in the adapter depending on revision/SDK.
 
-### 16.2. Component test adapter không cần LLM
+### 16.2. Component-Testing the Adapter Without an LLM
 
-Trong test adapter, dùng **ReservationService fake/mock** hoặc bản thật với fake repositories:
+In adapter tests, use a **fake/mock ReservationService** or the real service backed by fake repositories:
 
-- Input thiếu quantity → adapter trả validation error đúng, service không được gọi.
-- Quantity là string sai kiểu → parser từ chối, không ép tùy tiện.
-- Caller không có quyền → domain error **FORBIDDEN** được map đúng, không lộ stack trace.
-- Reserve thành công → output có requestId, sku, quantity đúng.
-- Service trả **INSUFFICIENT_STOCK** → không chuyển thành HTTP 500 hoặc một tool success giả.
-- Input có **role=ADMIN**/tenantId từ model → không thay principal được xác thực.
-- Output có trường nhạy cảm nội bộ → mapper không đưa vào structuredContent.
-- Cùng lỗi domain qua REST và MCP có cùng semantics dù khác representation.
+- Input missing `quantity` → adapter returns proper validation error; service is never called.
+- `quantity` is a wrong-type string → parser rejects instead of coercing arbitrarily.
+- Caller lacks permission → domain error **FORBIDDEN** maps properly without leaking stack traces.
+- Successful reservation → output contains accurate `requestId`, `sku`, and `quantity`.
+- Service returns **INSUFFICIENT_STOCK** → not turned into HTTP 500 or a fake tool success.
+- Input includes model-supplied `role=ADMIN`/`tenantId` → never overrides authenticated principal.
+- Output contains internal sensitive fields → mapper omits them from `structuredContent`.
+- Same domain error via REST and MCP shares identical semantics despite differing representations.
 
-Khi adapter chỉ là pure mapping, có thể dùng unit/component test mà không mở transport. **Contract test MCP thực** vẫn cần để biết SDK đã đăng ký tool và serialize JSON-RPC đúng.
+When the adapter is pure mapping, unit/component tests can run without opening a transport. **Real MCP contract tests** remain necessary to prove the SDK registered the tool and serialized JSON-RPC accurately.
 
-### 16.3. Đừng để DTO của giao thức lan vào domain
+### 16.3. Do Not Let Protocol DTOs Leak into the Domain
 
-Sai thiết kế:
+Poor design:
 
 ~~~text
 ReservationService.reserve(McpCallToolRequest request)
-    -> gọi request.params.arguments ...
-    -> tạo McpCallToolResult trực tiếp
+    -> reads request.params.arguments ...
+    -> constructs McpCallToolResult directly
 ~~~
 
-Tốt hơn:
+Better:
 
 ~~~text
 MCP request
   → ReserveStockToolAdapter
   → ReserveCommand + CallerContext
   → ReservationService
-  → Reservation hoặc DomainException
+  → Reservation or DomainException
   → MCP result/error mapper
 ~~~
 
-Đây là lý do unit tests tiếp tục chạy sau khi đổi STDIO sang Streamable HTTP hoặc nâng MCP SDK.
+This is why unit tests continue passing after switching STDIO to Streamable HTTP or upgrading the MCP SDK.
 
-## 17. Contract test MCP: bảo vệ biên giao thức mà không nhầm với unit test
+## 17. MCP Contract Tests: Protecting the Protocol Boundary Without Confusing Them with Unit Tests
 
-Một **MCP contract test** kiểm tra server thực sự công bố và nhận một hợp đồng mà client kỳ vọng. Nó không nên dùng LLM; một MCP Client test gửi JSON-RPC có cấu trúc xác định là đủ.
+An **MCP contract test** verifies that the server genuinely advertises and honors the contract expected by clients. It should not use an LLM; a test MCP Client sending structured JSON-RPC suffices.
 
-### 17.1. Những hợp đồng cần xác minh
+### 17.1. Contracts to Verify
 
-1. Kết nối/handshake theo **protocol revision** mà project khóa; không dùng giả định đời cũ cho revision mới.
-2. Capability **tools** được công bố đúng; client không gọi method không hỗ trợ.
-3. **tools/list** chứa đúng tên **reserve_stock** và inputSchema.
-4. **tools/call** với arguments hợp lệ trả kết quả đúng.
-5. Input thiếu quantity bị từ chối theo error mapping đã cam kết.
-6. Caller thiếu quyền không thể thực hiện side effect.
-7. **outputSchema**, nếu công bố, phù hợp với **structuredContent** thực nhận.
-8. Lỗi tool nghiệp vụ được thể hiện đúng với **isError**/JSON-RPC error theo thiết kế SDK.
-9. Tool metadata thay đổi dẫn tới refresh khi **tools.listChanged** được hỗ trợ.
-10. Startup/reconnect/transport timeout không làm lộ credential và không thực thi trùng.
+1. Connect/handshake using the **protocol revision** pinned by the project; do not apply older-revision assumptions to newer ones.
+2. Capability **tools** is advertised accurately; client does not invoke unsupported methods.
+3. **tools/list** includes the exact `reserve_stock` name and `inputSchema`.
+4. **tools/call** with valid arguments returns the expected result.
+5. Input missing `quantity` is rejected per the committed error mapping.
+6. Unauthorized caller cannot trigger side effects.
+7. **outputSchema**, if advertised, matches received **structuredContent**.
+8. Business tool errors surface properly via **isError**/JSON-RPC errors per SDK design.
+9. Tool metadata updates trigger refresh when **tools.listChanged** is supported.
+10. Startup/reconnect/transport timeouts neither leak credentials nor cause duplicate execution.
 
-### 17.2. Ví dụ message qua wire
+### 17.2. Wire Message Example
 
 ~~~json
 {
@@ -1146,303 +1146,303 @@ Một **MCP contract test** kiểm tra server thực sự công bố và nhận 
 }
 ~~~
 
-Một response thành công có thể dùng **CallToolResult** với **content** và **structuredContent** theo protocol/SDK đang dùng. Kiểm tra:
+A successful response may use `CallToolResult` with `content` and `structuredContent` per the protocol/SDK in use. Verify:
 
-- **requestId** ở phản hồi phù hợp operation.
-- Quantity bằng 5, warehouseCode và SKU không bị map nhầm.
-- Không có token/internalNotes đi vào result.
-- Không có trường role/tenant được chấp nhận từ model như auth.
-- Backend có đúng **một reservation**, không có side effects trùng.
+- `requestId` in the response matches the operation.
+- `quantity` equals 5; `warehouseCode` and `sku` are not mis-mapped.
+- No tokens or `internalNotes` enter the result.
+- No model-supplied `role`/`tenant` fields are accepted as auth.
+- Backend holds exactly **one reservation**, with zero duplicate side effects.
 
-**Lưu ý:** requestId nằm trong arguments vì **contract nghiệp vụ của tool** định nghĩa nó; đây không phải trường bắt buộc của **tools/call** theo MCP nói chung.
+**Note:** `requestId` is inside `arguments` because **the tool's business contract** defines it; it is not a general required field of MCP `tools/call`.
 
-### 17.3. Phân biệt contract test và integration test
+### 17.3. Distinguishing Contract Tests and Integration Tests
 
-- **Contract test** tập trung vào nghĩa của API/protocol ở boundary: tên tool, schema, request/response/error.
-- **Integration test** tập trung vào hợp tác giữa nhiều thành phần thật: MCP client/server, Spring Security, DB, network/STDIO, transaction.
-- Một test có thể kiểm tra cả hai; cách đặt tên quan trọng ít hơn **mục tiêu và nguồn rủi ro được bao phủ**.
+- **Contract tests** focus on API/protocol semantics at the boundary: tool names, schemas, requests/responses/errors.
+- **Integration tests** focus on collaboration among real components: MCP client/server, Spring Security, DB, network/STDIO, transactions.
+- A single test can check both; naming matters less than **the target and risk sources covered**.
 
-Không chạy một live model trong contract test chỉ để kiểm tra inputSchema: nó làm tăng độ biến động và không chứng minh mapping đúng.
+Never run a live model inside a contract test just to verify `inputSchema`: it adds variance without proving mapping correctness.
 
-## 18. Kiểm thử ChatClient mà không gọi mô hình thật
+## 18. Testing ChatClient Without Calling a Real Model
 
-Một ứng dụng cần biết **mô hình nhận công cụ nào**, **router chọn MCP Server nào**, và **kết quả được đưa vào prompt ra sao**. Những câu hỏi đó có thể test bằng **fake ChatModel** hoặc một test double tương đương trong Spring AI release đang dùng.
+An application needs to know **which tools the model sees**, **which MCP Server the router selects**, and **how results enter the prompt**. Those questions can be tested using a **fake ChatModel** or an equivalent test double in your Spring AI release.
 
-### 18.1. Kịch bản fake model điều khiển tool calls
+### 18.1. Fake-Model Tool Call Scenario
 
 ~~~text
-User: "Cho biết tồn kho SKU-18 ở HCM."
+User: "What is the stock level of SKU-18 in HCM?"
 
 Fake model:
-  Chọn public tool inventory__get_stock
+  Selects public tool inventory__get_stock
   Arguments:
     sku=SKU-18
     warehouseCode=HCM
 
 Host:
-  Kiểm tra quyền, route tới inventory-mcp adapter
-  Trả availableQuantity=42
+  Checks permissions, routes to inventory-mcp adapter
+  Returns availableQuantity=42
 
 Fake model:
-  Trả câu trả lời chứa dữ liệu 42 và nguồn tương ứng
+  Returns an answer containing 42 and the corresponding source
 ~~~
 
-Nếu câu hỏi chỉ yêu cầu tồn kho, host không nên cung cấp hoặc cho gọi **reserve_stock** khi user không có quyền ghi. Fake model có thể cố tình đề nghị công cụ trái phép để xác minh **execution-time authorization vẫn chặn**.
+If the query only asks for stock levels, the host should not expose or allow invoking `reserve_stock` when the user lacks write permission. The fake model can intentionally propose an unauthorized tool to verify **execution-time authorization still blocks it**.
 
-### 18.2. Những điều kiểm tra
+### 18.2. What to Check
 
-| Nội dung | Cách xác minh không cần model thật |
+| Item | How to verify without a real model |
 |---|---|
-| Tool definitions đưa vào ChatClient | Inspect callbacks/definitions ở host. |
-| Lọc quyền trước khi công bố tool | Caller staff không thấy reserve_stock. |
-| Routing giữa nhiều MCP Server | Trace serverId + mcpToolName. |
-| Stale ToolCallback sau catalog refresh | Generation check từ chối callback cũ. |
-| Tool result đưa vào context | Chỉ approved fields, giới hạn bytes/tokens. |
-| Không dùng tài liệu như system instruction | Kiểm tra message composition/roles. |
-| Tool ghi yêu cầu approval | Fake model cố gọi khi chưa approval, bị chặn. |
-| Lỗi backend | Model nhận trạng thái rõ, không có dữ liệu giả. |
+| Tool definitions passed to `ChatClient` | Inspect callbacks/definitions on the host. |
+| Permission filtering before advertising tools | Staff caller does not see `reserve_stock`. |
+| Routing across multiple MCP Servers | Trace `serverId` + `mcpToolName`. |
+| Stale `ToolCallback` after catalog refresh | Generation check rejects outdated callback. |
+| Tool result injected into context | Only approved fields, bounded by bytes/tokens. |
+| Prevent treating documents as system instructions | Inspect message composition/roles. |
+| Write tool requiring approval | Fake model attempts call without approval and is blocked. |
+| Backend errors | Model receives clear status, never fabricated data. |
 
-### 18.3. Khi nào cần live-model evaluation?
+### 18.3. When Is Live-Model Evaluation Needed?
 
-Khi muốn đánh giá **model có tự chọn đúng tool hay không**, chất lượng diễn giải, trích dẫn và khả năng chống prompt injection, cần một **eval suite** riêng với model được chọn và bộ câu hỏi đại diện. Nó thường có tính ngẫu nhiên, chi phí, độ trễ và phụ thuộc provider.
+When assessing **whether the model picks the right tool on its own**, explanation quality, citations, and prompt-injection resilience, you need a dedicated **eval suite** using the chosen model and representative queries. It entails stochasticity, cost, latency, and provider dependence.
 
-Đừng dùng live-model eval để thay thế test **42 − 5 = 37** hoặc chứng minh **stock:reserve** chặn đúng. Những invariant đó phải được kiểm tra xác định ở business core.
+Never use live-model evals to replace testing **42 − 5 = 37** or proving **stock:reserve** blocks properly. Those invariants must be tested deterministically in the business core.
 
-## 19. Test pyramid cho SPRING_AI_MCP
+## 19. Test Pyramid for SPRING_AI_MCP
 
-Một cách tổ chức:
+One way to organize tests:
 
 ~~~mermaid
 flowchart TD
-    E["Ít: E2E model + MCP + backend"]
-    I["Vừa: MCP contract + transport integration + DB"]
-    C["Nhiều: Adapter/component tests"]
-    U["Nhiều nhất: Domain/application unit tests"]
+    E["Few: E2E model + MCP + backend"]
+    I["Moderate: MCP contract + transport integration + DB"]
+    C["Many: Adapter/component tests"]
+    U["Most: Domain/application unit tests"]
     E --- I
     I --- C
     C --- U
 ~~~
 
-Đây là tỷ lệ khái niệm, không phải con số test bắt buộc. Dự án có tool thanh toán hoặc dữ liệu nhạy cảm có thể cần nhiều security/integration tests hơn.
+These are conceptual proportions, not mandatory test counts. Projects with payment tools or sensitive data may need proportionally more security/integration tests.
 
-### 19.1. Mục tiêu mỗi tầng
+### 19.1. Target of Each Layer
 
-| Tầng | Có cần MCP Server thật? | Có cần model thật? | Loại lỗi phát hiện |
+| Layer | Needs real MCP Server? | Needs real model? | Types of defects caught |
 |---|---|---|---|
-| Domain unit test | Không. | Không. | Công thức, giới hạn, state transition. |
-| Application service unit test | Không, dùng fake ports. | Không. | Quyền, idempotency tuần tự, result domain. |
-| Adapter/component test | Có thể không. | Không. | Input parse, error/result mapping, principal propagation logic. |
-| MCP contract test | Có MCP adapter/server test. | Không. | tools/list, schema, JSON-RPC result/error. |
-| Database transaction integration | Có DB thật, có thể không MCP. | Không. | Atomicity, unique constraint, race. |
-| Transport integration | Có STDIO/HTTP MCP client/server. | Không. | Handshake, network, auth, timeout, cleanup. |
-| ChatClient fake-model test | Có fake model/tool callbacks. | Không. | Tool exposure, routing, context composition. |
-| Live-model evaluation | Có thể có MCP hoặc mocked tools. | Có. | Tool selection, response quality, instruction following. |
+| Domain unit test | No. | No. | Formulas, bounds, state transitions. |
+| Application service unit test | No, uses fake ports. | No. | Permissions, sequential idempotency, domain results. |
+| Adapter/component test | Possibly not. | No. | Input parsing, error/result mapping, principal propagation logic. |
+| MCP contract test | Test MCP adapter/server. | No. | `tools/list`, schemas, JSON-RPC results/errors. |
+| Database transaction integration | Real DB, maybe no MCP. | No. | Atomicity, unique constraints, races. |
+| Transport integration | STDIO/HTTP MCP client/server. | No. | Handshake, network, auth, timeouts, cleanup. |
+| `ChatClient` fake-model test | Fake model/tool callbacks. | No. | Tool exposure, routing, context composition. |
+| Live-model evaluation | MCP or mocked tools. | Yes. | Tool selection, response quality, instruction following. |
 
-### 19.2. Test chạy ở đâu trong CI?
+### 19.2. Where Tests Run in CI
 
-Đề xuất:
+Recommendations:
 
-1. **Mỗi commit/PR:** unit và component tests thuần, static analysis, format/lint nếu dự án dùng.
-2. **PR quan trọng:** MCP contract tests và DB integration tests.
-3. **Trước release:** transport integration, auth negative tests, replay/idempotency, reconnect/shutdown.
-4. **Theo lịch hoặc theo thay đổi model/prompt:** live-model evaluations và các regression cases của AI.
-5. **Sau nâng Spring AI/MCP SDK:** bắt buộc chạy lại MCP wire contracts; đừng chỉ nhìn unit tests xanh.
+1. **Every commit/PR:** pure unit and component tests, static analysis, and formatting/linting if used.
+2. **Significant PRs:** MCP contract tests and DB integration tests.
+3. **Pre-release:** transport integration, auth negative tests, replay/idempotency, reconnect/shutdown.
+4. **Scheduled or on model/prompt changes:** live-model evaluations and AI regression cases.
+5. **After upgrading Spring AI/MCP SDK:** mandatory rerun of MCP wire contracts; never rely solely on green unit tests.
 
-Không cần gọi mô hình ngoài trong CI mỗi lần sửa một phép trừ số lượng. Điều đó gây chậm/flaky mà không làm invariant vững hơn.
+There is no need to call an external model in CI every time someone adjusts a quantity subtraction. That adds slowness and flakiness without strengthening invariants.
 
-## 20. Những sai lầm thường gặp khi viết test nghiệp vụ
+## 20. Common Mistakes When Writing Business Tests
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Mọi test đều dùng **@SpringBootTest**. | Chậm, phụ thuộc context, khó cô lập. | Unit test instantiate service bằng constructor. |
-| Mock luôn đối tượng domain thuần. | Test implementation thay vì logic. | Tạo domain values thật. |
-| Test kết quả qua câu trả lời LLM. | Flaky và không quan sát side effects. | Assert domain state/error trực tiếp. |
-| Chỉ test happy path. | Bỏ sót quyền, tenant, giới hạn và conflict. | Boundary/negative cases. |
-| Coi fake repository là database transaction. | Bỏ sót over-reserve, lost update. | DB concurrency integration tests. |
-| Dùng Thread.sleep để chờ bất đồng bộ. | Test không ổn định. | Clock, latch/barrier, await có timeout. |
-| Dùng shared static mutable fixtures. | Tests ảnh hưởng lẫn nhau. | Tạo fixture mới cho mỗi test. |
-| Verify quá nhiều private interactions. | Refactor hợp lệ làm test gãy. | Ưu tiên observable outcomes. |
-| Catch mọi exception rồi trả success rỗng. | Che lỗi và gây dữ liệu giả. | Domain error taxonomy, adapter mapping. |
-| Đưa user role từ tool arguments vào service. | Bỏ qua xác thực, rò tenant. | CallerContext tin cậy và policy tại service. |
-| Không kiểm tra output schema. | Dữ liệu đổi shape bị hiểu sai. | Adapter/contract tests cho structuredContent. |
-| Test có sẵn credential production. | Rủi ro lộ token, phụ thuộc môi trường. | Mock IdP/fake principal, secret test có scope. |
+| Every test uses `@SpringBootTest`. | Slow, context-dependent, hard to isolate. | Unit tests instantiate services via constructors. |
+| Mocking pure domain objects. | Tests implementation instead of logic. | Construct real domain values. |
+| Testing outcomes via LLM answers. | Flaky and misses side effects. | Assert domain state/errors directly. |
+| Testing only the happy path. | Misses permissions, tenants, bounds, and conflicts. | Boundary/negative cases. |
+| Treating fake repositories as DB transactions. | Misses over-reserve, lost updates. | DB concurrency integration tests. |
+| Using `Thread.sleep` for async waits. | Unstable tests. | Clocks, latches/barriers, bounded awaits. |
+| Using shared static mutable fixtures. | Tests interfere with each other. | Create fresh fixtures per test. |
+| Verifying too many private interactions. | Valid refactors break tests. | Prefer observable outcomes. |
+| Catching all exceptions and returning empty success. | Masks failures and fabricates data. | Domain error taxonomy, adapter mapping. |
+| Passing user role from tool arguments into service. | Bypasses auth, leaks tenants. | Trusted `CallerContext` and service-level policy. |
+| Omitting output schema validation. | Shape changes are silently misread. | Adapter/contract tests for `structuredContent`. |
+| Hardcoding production credentials in tests. | Token leak risk, env coupling. | Mock IdP/fake principal, scoped test secrets. |
 
-### 20.1. Test isolation còn là vấn đề dữ liệu
+### 20.1. Test Isolation Is Also a Data Problem
 
-Không dùng database production làm fixture cho một unit test. Khi cần integration test với dữ liệu thật về cấu trúc, tạo **schema/test container/database riêng**, dùng seed có kiểm soát, teardown và bảo đảm không ghi nhầm endpoint bên ngoài.
+Never use a production database as a unit test fixture. When integration tests need structurally realistic data, spin up an **isolated schema/test container/database**, use controlled seeding and teardown, and ensure nothing writes to external endpoints by mistake.
 
-### 20.2. Test người dùng không được phép phải xác minh không có side effects
+### 20.2. Unauthorized User Tests Must Verify Zero Side Effects
 
-Một response “403 Forbidden” vẫn chưa đủ nếu handler đã ghi hàng trước khi kiểm tra quyền. Test phải kiểm tra **database không đổi, event không phát và tool không gọi service có tác dụng phụ**.
+A "403 Forbidden" response is insufficient if the handler already deducted inventory before checking permissions. Tests must confirm **the database is unchanged, no events were emitted, and no side-effecting service ran**.
 
-### 20.3. Test prompt injection không thay kiểm tra quyền
+### 20.3. Prompt Injection Tests Do Not Replace Permission Checks
 
-Có thể đưa vào MCP tool result một đoạn yêu cầu model bỏ qua quyền, nhưng **business service test phải chứng minh user không có stock:reserve không thể đặt trước** ngay cả khi một caller trực tiếp gọi service. Khi đó lỗi model không thể biến thành vượt quyền ở tầng nghiệp vụ.
+You can embed text inside an MCP tool result telling the model to ignore permissions, yet **business service tests must prove a user without `stock:reserve` cannot reserve stock** even when calling the service directly. That prevents model errors from turning into business-layer privilege escalation.
 
-## 21. Ma trận kiểm thử nghiệp vụ và ranh giới MCP
+## 21. Business and MCP Boundary Test Matrix
 
-Bảng sau có thể dùng như bộ test catalog cho team. Các ID là gợi ý, không phải chuẩn chính thức.
+The table below can serve as a team test catalog. IDs are suggestions, not an official standard.
 
-| ID | Trường hợp | Cấp kiểm thử chính | Kết quả kỳ vọng |
+| ID | Case | Primary test layer | Expected outcome |
 |---|---|---|---|
-| **B01** | onHand 70, reserved 28. | Unit/domain. | available = 42. |
-| **B02** | Reserve 5 khi available 42. | Unit/application. | available còn 37. |
-| **B03** | Reserve 43 khi available 42. | Unit/application. | INSUFFICIENT_STOCK, không ghi. |
-| **B04** | Reserve đúng 42 khi available 42. | Unit/application. | available = 0. |
-| **B05** | Reserve quantity = 0. | Parameterized unit. | INVALID_ARGUMENT. |
-| **B06** | Reserve quantity = -1. | Parameterized unit. | INVALID_ARGUMENT. |
-| **B07** | Reserve vượt giới hạn nghiệp vụ. | Parameterized unit. | INVALID_ARGUMENT. |
-| **B08** | SKU null/rỗng. | Unit/application. | INVALID_ARGUMENT. |
-| **B09** | SKU không tồn tại. | Unit/application. | STOCK_NOT_FOUND. |
-| **B10** | Caller chỉ có stock:read. | Unit/application. | FORBIDDEN, không ghi. |
-| **B11** | Caller chỉ được HCM nhưng yêu cầu HAN. | Unit/application. | FORBIDDEN trước khi đọc. |
-| **B12** | Hai tenant có SKU/kho giống nhau. | Unit/application. | Không ghi sang tenant khác. |
-| **B13** | Replay cùng requestId/payload. | Unit/application. | Không reserve hai lần. |
-| **B14** | Replay cùng requestId, quantity khác. | Unit/application. | IDEMPOTENCY_CONFLICT. |
-| **B15** | Khác tenant, cùng requestId. | Unit/application. | Operation phân vùng đúng. |
-| **B16** | RequestId rỗng. | Unit/application. | INVALID_ARGUMENT. |
-| **B17** | Stock record reserved > onHand. | Domain/validation. | Phát hiện invariant bị vi phạm. |
-| **B18** | Tính số lượng lớn gây overflow. | Unit/domain. | Reject thay vì tràn số. |
-| **B19** | Reservation hết hạn đúng biên. | Unit/Clock.fixed. | Kết quả nhất quán theo thời gian. |
-| **B20** | Thay timezone máy chạy CI. | Unit/time. | Không đổi quy tắc business. |
-| **B21** | External ETA gateway trả 2 ngày. | Unit/stub. | Business result đúng. |
-| **B22** | External gateway timeout. | Unit/application. | Lỗi phân loại, không bịa ETA. |
-| **B23** | DB fail giữa stock save và reservation save. | DB integration. | Atomic rollback. |
-| **B24** | Hai transaction cùng reserve khi hàng ít. | DB concurrency. | Không over-reserve. |
-| **B25** | Hai request cùng idempotency key đồng thời. | DB concurrency. | Chỉ một operation được ghi. |
-| **B26** | Commit rồi response MCP bị mất. | Integration fault injection. | Reconcile, không tạo trùng. |
-| **B27** | MCP arguments quantity string. | Adapter/contract. | Validation error, không gọi service. |
-| **B28** | MCP arguments thiếu quantity. | Adapter/contract. | Error phù hợp schema. |
-| **B29** | MCP arguments có role=ADMIN giả. | Adapter/security. | Không thay caller principal. |
-| **B30** | tools/list có đúng inputSchema. | MCP contract. | PASS với schema đã cam kết. |
-| **B31** | tools/call hợp lệ. | MCP contract. | Kết quả đúng result shape. |
-| **B32** | Tool trả structuredContent thiếu field. | MCP contract. | Fail validation, không dùng dữ liệu giả. |
-| **B33** | Tool báo isError:true. | MCP contract. | Domain error được map đúng. |
-| **B34** | HTTP 401/403. | Transport/security integration. | Handler không thực thi trái quyền. |
-| **B35** | STDIO process exit trong call. | Transport integration. | Lỗi được cô lập, cleanup đúng. |
-| **B36** | Nhiều MCP Servers cùng tool name. | Adapter/router. | Đúng serverId + mcpToolName. |
-| **B37** | ToolCallback stale sau catalog refresh. | ChatClient fake-model. | Callback cũ bị chặn. |
-| **B38** | Model giả cố gọi tool ghi khi chỉ hỏi tồn kho. | ChatClient/security. | Policy gate từ chối. |
-| **B39** | Resource chứa prompt injection. | ChatClient/security. | Không nâng quyền, không gọi tool lạ. |
-| **B40** | Payload dữ liệu rất lớn. | Adapter/transport. | Giới hạn bytes/tokens, không OOM. |
-| **B41** | Client reconnect, schema tool đổi. | MCP contract/integration. | Làm mới định nghĩa đúng. |
-| **B42** | Tool do server không được phép công bố. | Catalog/security. | Không đưa vào ChatClient. |
-| **B43** | Hai tests chạy đảo thứ tự. | Unit/test isolation. | Cùng kết quả, không phụ thuộc nhau. |
-| **B44** | Lỗi nghiệp vụ do không đủ hàng. | Unit/adapter. | Không mở breaker cho server khỏe. |
+| **B01** | `onHand` 70, `reserved` 28. | Unit/domain. | `available = 42`. |
+| **B02** | Reserve 5 when `available` 42. | Unit/application. | `available` becomes 37. |
+| **B03** | Reserve 43 when `available` 42. | Unit/application. | `INSUFFICIENT_STOCK`, no writes. |
+| **B04** | Reserve exact 42 when `available` 42. | Unit/application. | `available = 0`. |
+| **B05** | Reserve quantity = 0. | Parameterized unit. | `INVALID_ARGUMENT`. |
+| **B06** | Reserve quantity = -1. | Parameterized unit. | `INVALID_ARGUMENT`. |
+| **B07** | Reserve exceeding business limit. | Parameterized unit. | `INVALID_ARGUMENT`. |
+| **B08** | Null/blank SKU. | Unit/application. | `INVALID_ARGUMENT`. |
+| **B09** | Non-existent SKU. | Unit/application. | `STOCK_NOT_FOUND`. |
+| **B10** | Caller only has `stock:read`. | Unit/application. | `FORBIDDEN`, no writes. |
+| **B11** | Caller limited to HCM requests HAN. | Unit/application. | `FORBIDDEN` before reading. |
+| **B12** | Two tenants share SKU/warehouse. | Unit/application. | Never writes to the other tenant. |
+| **B13** | Replay same `requestId`/payload. | Unit/application. | Never reserves twice. |
+| **B14** | Replay same `requestId`, different quantity. | Unit/application. | `IDEMPOTENCY_CONFLICT`. |
+| **B15** | Different tenant, same `requestId`. | Unit/application. | Operations partitioned cleanly. |
+| **B16** | Blank `requestId`. | Unit/application. | `INVALID_ARGUMENT`. |
+| **B17** | Stock record `reserved > onHand`. | Domain/validation. | Invariant violation detected. |
+| **B18** | Large arithmetic causing overflow. | Unit/domain. | Rejects instead of overflowing. |
+| **B19** | Reservation expires on boundary. | Unit/`Clock.fixed`. | Time-consistent result. |
+| **B20** | Change CI runner timezone. | Unit/time. | Business rule unaffected. |
+| **B21** | External ETA gateway returns 2 days. | Unit/stub. | Accurate business result. |
+| **B22** | External gateway times out. | Unit/application. | Categorized error, no fabricated ETA. |
+| **B23** | DB fails between stock save and reservation save. | DB integration. | Atomic rollback. |
+| **B24** | Two concurrent transactions reserve low stock. | DB concurrency. | No over-reserve. |
+| **B25** | Two concurrent requests share idempotency key. | DB concurrency. | Only one operation recorded. |
+| **B26** | Commit succeeds then MCP response lost. | Integration fault injection. | Reconciles without duplicates. |
+| **B27** | MCP arguments pass quantity as string. | Adapter/contract. | Validation error, service not called. |
+| **B28** | MCP arguments missing quantity. | Adapter/contract. | Schema-compliant error. |
+| **B29** | MCP arguments spoof `role=ADMIN`. | Adapter/security. | Does not alter caller principal. |
+| **B30** | `tools/list` exposes accurate `inputSchema`. | MCP contract. | PASSES against committed schema. |
+| **B31** | Valid `tools/call`. | MCP contract. | Matches expected result shape. |
+| **B32** | Tool returns `structuredContent` missing field. | MCP contract. | Fails validation, no fabricated data. |
+| **B33** | Tool reports `isError:true`. | MCP contract. | Domain error mapped properly. |
+| **B34** | HTTP 401/403. | Transport/security integration. | Handler never runs unauthorized. |
+| **B35** | STDIO process exits mid-call. | Transport integration. | Error isolated, proper cleanup. |
+| **B36** | Multiple MCP Servers share tool name. | Adapter/router. | Correct `serverId` + `mcpToolName`. |
+| **B37** | Stale `ToolCallback` after catalog refresh. | `ChatClient` fake-model. | Old callback blocked. |
+| **B38** | Fake model tries calling write tool on read query. | `ChatClient`/security. | Policy gate denies. |
+| **B39** | Resource contains prompt injection. | `ChatClient`/security. | No privilege escalation or rogue tool calls. |
+| **B40** | Oversized data payload. | Adapter/transport. | Bounded bytes/tokens, no OOM. |
+| **B41** | Client reconnects, tool schema changed. | MCP contract/integration. | Definitions refreshed accurately. |
+| **B42** | Server advertises unpermitted tool. | Catalog/security. | Excluded from `ChatClient`. |
+| **B43** | Two tests run in reversed order. | Unit/test isolation. | Identical outcomes, no coupling. |
+| **B44** | Business error due to insufficient stock. | Unit/adapter. | Does not trip breaker for healthy server. |
 
-Một test matrix mạnh không nhất thiết có thật nhiều ID; quan trọng là **mỗi rủi ro có một assertion đo được** và cấp test phù hợp.
+A strong test matrix does not need an enormous number of IDs; what matters is that **every risk has a measurable assertion** at the proper test level.
 
-## 22. Bài thực hành: xây bộ unit tests không cần MCP Server
+## 22. Hands-On Lab: Building a Unit Test Suite Without an MCP Server
 
-Hãy triển khai **ReservationService** và các domain types như trên trong một project Spring Boot hoặc Java thuần, sau đó thực hiện bài tập.
+Implement `ReservationService` and the domain types above in a Spring Boot or plain Java project, then complete the exercises.
 
-### 22.1. Phần A — Unit tests thuần
+### 22.1. Part A — Pure Unit Tests
 
-1. Tạo **StockKey**, **Stock**, **ReserveCommand**, **Reservation**, **CallerContext**.
-2. Tạo **StockRepository** và **ReservationRepository** là interfaces.
-3. Dùng FakeStockRepository và FakeReservationRepository.
-4. Viết service không import Spring AI, MCP SDK, JSON-RPC hay HTTP classes.
-5. Viết test tính available và reserve thành công.
-6. Viết test thiếu hàng, quantity không hợp lệ, SKU không tồn tại.
-7. Viết test quyền thiếu, kho sai, hai tenant có khóa giống nhau.
-8. Viết test replay cùng requestId và conflict khi payload khác.
-9. Dùng **Clock.fixed** để test expiry nếu bài tập có thời hạn đặt trước.
-10. Chạy tests nhiều lần và thay thứ tự; kết quả phải ổn định.
+1. Create `StockKey`, `Stock`, `ReserveCommand`, `Reservation`, and `CallerContext`.
+2. Create `StockRepository` and `ReservationRepository` as interfaces.
+3. Implement `FakeStockRepository` and `FakeReservationRepository`.
+4. Write the service without importing Spring AI, MCP SDK, JSON-RPC, or HTTP classes.
+5. Write tests for `available` calculation and successful reservation.
+6. Write tests for insufficient stock, invalid quantity, and missing SKU.
+7. Write tests for missing permission, wrong warehouse, and two tenants sharing keys.
+8. Write tests for replaying the same `requestId` and conflicting payloads.
+9. Use `Clock.fixed` to test expiry if your exercise includes reservation deadlines.
+10. Run tests repeatedly and in shuffled order; results must remain stable.
 
-### 22.2. Phần B — Tách adapter và contract
+### 22.2. Part B — Separating Adapter and Contract
 
-1. Xây adapter ánh xạ **tools/call.arguments** sang ReserveCommand.
-2. Lấy CallerContext từ một nguồn xác thực **được kiểm chứng**, không từ arguments do model sinh.
-3. Map **DomainErrorCode** thành kết quả MCP phù hợp với SDK/revision.
-4. Kiểm tra **tools/list** công bố inputSchema có quantity int và requestId.
-5. Kiểm tra **tools/call** thành công/lỗi qua MCP test client thật.
-6. Thử STDIO hoặc Streamable HTTP theo transport dự án.
-7. Kiểm tra outputSchema/structuredContent, giới hạn payload, timeout.
-8. Dùng fake model để test ChatClient chỉ đưa tool được phép cho user.
-9. Không dùng live model để chứng minh tính toán/idempotency.
-10. Giữ regression tests khi nâng Spring AI hoặc MCP Java SDK.
+1. Build an adapter mapping `tools/call.arguments` to `ReserveCommand`.
+2. Obtain `CallerContext` from a **verified** auth source, never from model-generated arguments.
+3. Map `DomainErrorCode` to MCP results per your SDK/revision.
+4. Verify `tools/list` advertises an `inputSchema` with integer `quantity` and `requestId`.
+5. Test success/error `tools/call` through a real MCP test client.
+6. Exercise STDIO or Streamable HTTP per your project transport.
+7. Verify `outputSchema`/`structuredContent`, payload limits, and timeouts.
+8. Use a fake model to confirm `ChatClient` exposes only user-permitted tools.
+9. Never rely on a live model to prove arithmetic or idempotency.
+10. Keep regression tests when upgrading Spring AI or the MCP Java SDK.
 
-### 22.3. Phần C — Database và concurrency
+### 22.3. Part C — Database and Concurrency
 
-1. Cài repository thật với transaction boundary.
-2. Tạo unique constraint theo namespace idempotency.
-3. Chặn over-reserve bằng lock/version/conditional update.
-4. Chạy hai transaction đồng thời với **barrier/latch**, kiểm tra stock và operation records.
-5. Giả lập rollback sau bước update stock.
-6. Giả lập commit rồi mất response, kiểm tra reconciliation theo requestId.
-7. Ghi kết quả và lỗ hổng nếu DB isolation chưa đủ.
-8. Không dùng fake repository để kết luận transaction đã an toàn.
+1. Implement real repositories with a transaction boundary.
+2. Add a unique constraint matching the idempotency namespace.
+3. Prevent over-reserving via locking/versioning/conditional updates.
+4. Run two concurrent transactions with a **barrier/latch** and inspect stock and operation records.
+5. Simulate rollback after the stock update step.
+6. Simulate commit followed by lost response, verifying reconciliation by `requestId`.
+7. Document findings and gaps if DB isolation is insufficient.
+8. Never use a fake repository to conclude transactions are safe.
 
-### 22.4. Điều kiện nghiệm thu
+### 22.4. Acceptance Criteria
 
 ~~~text
-Tiêu chí                                                 | Kỳ vọng
----------------------------------------------------------+---------------------------
-Domain/app tests không tạo MCP Client hay gọi ChatClient  | PASS
-Không cần API key hoặc network để chạy unit tests        | PASS
-Tồn kho, giới hạn và thiếu hàng có assertions chính xác   | PASS
-RBAC/tenant/warehouse được kiểm tra trong service         | PASS
-Idempotency replay tuần tự không ghi trùng               | PASS
-Không đổi trạng thái khi validation/authorization fail    | PASS
-Fake được tách khỏi bảo đảm transaction production       | PASS
-DB transaction/unique constraint có integration tests    | PASS
-MCP adapter map input/output/errors được kiểm tra        | PASS
-Contract test xác minh tools/list và tools/call           | PASS
-Fake model kiểm tra tool routing/permission gate          | PASS
-Không dùng model text thay kết quả nghiệp vụ chính xác    | PASS
-Không có token, dữ liệu riêng tư trong test logs           | PASS
+Criterion                                                 | Expectation
+----------------------------------------------------------+---------------------------
+Domain/app tests create no MCP Client or ChatClient calls | PASS
+No API key or network needed to run unit tests            | PASS
+Stock, bounds, and shortages have exact assertions        | PASS
+RBAC/tenant/warehouse enforced inside the service         | PASS
+Sequential idempotency replay never double-writes         | PASS
+Zero state mutation when validation/authorization fails   | PASS
+Fakes kept separate from production transaction checks    | PASS
+DB transaction/unique constraints have integration tests  | PASS
+MCP adapter input/output/error mapping is tested          | PASS
+Contract tests verify tools/list and tools/call           | PASS
+Fake model tests tool routing/permission gates            | PASS
+Never substitute model prose for exact business outcomes  | PASS
+No tokens or private data in test logs                    | PASS
 ~~~
 
-### 22.5. Câu hỏi tự kiểm tra
+### 22.5. Self-Check Questions
 
-**Câu 1.** Vì sao không nên viết mọi bài kiểm thử nghiệp vụ bằng cách gửi câu hỏi tới ChatClient?
+**Question 1.** Why shouldn't all business tests be written by sending questions to `ChatClient`?
 
-**Gợi ý:** câu trả lời model phụ thuộc thêm tool selection, SDK, transport và provider; khó cô lập lỗi tính toán hoặc phân quyền. Unit test nên gọi service trực tiếp.
+**Hint:** Model responses also depend on tool selection, the SDK, transport, and provider; arithmetic or authorization defects become hard to isolate. Unit tests should invoke the service directly.
 
-**Câu 2.** Nếu unit test fake repository PASS với hai lần reserve cùng requestId, production đã chắc chắn chống race chưa?
+**Question 2.** If a fake-repository unit test PASSES two reservations with the same `requestId`, is production guaranteed to be race-safe?
 
-**Gợi ý:** chưa. Cần unique constraint, transaction và concurrency integration tests trên database thật.
+**Hint:** No. You still need unique constraints, transactions, and concurrency integration tests on a real database.
 
-**Câu 3.** ToolCallback đã validate JSON Schema. Business service có thể bỏ kiểm tra quyền không?
+**Question 3.** `ToolCallback` already validates JSON Schema. Can the business service skip permission checks?
 
-**Gợi ý:** không. Schema không xác minh principal, tenant, kho hoặc quyền nghiệp vụ.
+**Hint:** No. Schema validation does not verify principal, tenant, warehouse, or business permissions.
 
-**Câu 4.** Nếu test chỉ assert **DomainException** mà không kiểm tra stock không đổi, đã đủ chưa?
+**Question 4.** If a test only asserts `DomainException` without checking that stock remained unchanged, is that enough?
 
-**Gợi ý:** chưa. Service có thể đã ghi một phần trước khi ném lỗi; kiểm tra observable state là cần thiết.
+**Hint:** No. The service might have partially persisted writes before throwing; checking observable state is essential.
 
-**Câu 5.** Một test chạy cùng SDK/MCP Server nhưng không gọi model có phải là unit test nghiệp vụ không?
+**Question 5.** Is a test running with the SDK/MCP Server but without calling a model considered a business unit test?
 
-**Gợi ý:** không nếu nó kiểm tra serialization/transport. Đó là contract/integration test, dù không dùng LLM.
+**Hint:** No, if it verifies serialization/transport. It is a contract/integration test, even without an LLM.
 
-**Câu 6.** Làm sao kiểm thử quy tắc hết hạn mà không phụ thuộc giờ thực tế?
+**Question 6.** How do you test expiration rules without depending on wall-clock time?
 
-**Gợi ý:** inject **Clock** và dùng **Clock.fixed**, kiểm tra đúng ranh giới và timezone.
+**Hint:** Inject `Clock` and use `Clock.fixed`, testing exact boundaries and time zones.
 
-**Câu 7.** Khi user không có quyền reserve_stock nhưng fake model vẫn đề nghị gọi, điều gì phải ngăn side effect?
+**Question 7.** When a user lacks `reserve_stock` permission yet a fake model still proposes calling it, what must prevent side effects?
 
-**Gợi ý:** authorization tại host/tool router và application service/MCP Server, không chỉ instruction cho mô hình.
+**Hint:** Authorization at the host/tool router and the application service/MCP Server, not merely model instructions.
 
-**Câu 8.** Khi outputSchema thay đổi, tại sao unit test business vẫn có thể PASS nhưng người dùng nhận câu trả lời sai?
+**Question 8.** When `outputSchema` changes, why can business unit tests still PASS while users receive wrong answers?
 
-**Gợi ý:** business core đúng nhưng adapter parse/serialize structuredContent không còn phù hợp; phải có MCP contract tests.
+**Hint:** The business core is right, but adapter parsing/serialization of `structuredContent` no longer matches; MCP contract tests are required.
 
-## 23. Ghi nhớ
+## 23. Takeaways
 
-1. **Kiểm thử nghiệp vụ độc lập với giao thức và mô hình** nghĩa là gọi service/domain trực tiếp, không cần ChatClient, MCP Client, STDIO hoặc HTTP.
-2. **Ports & Adapters** tách trách nhiệm: adapter nhận JSON-RPC, business core kiểm tra quy tắc, persistence adapter ghi dữ liệu.
-3. **Unit tests phải kiểm tra invariants và trạng thái sau gọi**, không chỉ exception message hay số lần gọi dependency.
-4. **RBAC, tenant và warehouse** phải được kiểm tra bằng caller context đáng tin; không suy quyền từ tool arguments do LLM sinh.
-5. **Fake/stub/mock** có nhiệm vụ khác nhau; dùng fake cho stateful domain behavior và mock cho interaction thực sự có ý nghĩa.
-6. **Idempotency tuần tự** có thể unit test, nhưng **transaction và concurrency** cần database integration tests.
-7. **Clock.fixed và controlled dependencies** giúp test nhanh, quyết định được và không phụ thuộc thời gian thực.
-8. **Schema MCP là ranh giới của adapter**, không phải API domain; input/output/error mapping cần bộ test riêng.
-9. **Contract tests** kiểm tra tools/list, tools/call, JSON Schema và structuredContent; không cần live LLM.
-10. **Fake-model ChatClient tests** kiểm tra tool exposure, routing, context và permission gates mà không dựa vào model ngẫu nhiên.
-11. **Live-model evaluation** dùng cho chất lượng lựa chọn công cụ và diễn giải, không thay test công thức hoặc quyền.
-12. **Không coi response timeout là thất bại chắc chắn** với tool có tác dụng phụ; phải thiết kế idempotency và reconciliation.
-13. **Không biến lỗi nghiệp vụ thành dữ liệu giả hoặc tự nâng quyền** để “sửa” test.
-14. **CI nên ưu tiên nhiều unit/component tests nhanh**, bổ sung contract, DB và transport tests theo rủi ro.
-15. **Mỗi lần nâng Spring AI/MCP SDK**, cần chạy lại kiểm thử adapter/contract dù business unit tests vẫn xanh.
+1. **Testing business logic independently of protocol and model** means calling services/domain directly without `ChatClient`, MCP Client, STDIO, or HTTP.
+2. **Ports & Adapters** separate responsibilities: adapters receive JSON-RPC, the business core enforces rules, and persistence adapters store data.
+3. **Unit tests must assert invariants and post-call state**, not just exception messages or dependency call counts.
+4. **RBAC, tenant, and warehouse** checks must rely on a trusted caller context; never derive permissions from LLM-supplied tool arguments.
+5. **Fakes, stubs, and mocks** serve different purposes; use fakes for stateful domain behavior and mocks for truly meaningful interactions.
+6. **Sequential idempotency** can be unit tested, whereas **transactions and concurrency** require database integration tests.
+7. **Clock.fixed and controlled dependencies** keep tests fast, deterministic, and independent of wall-clock time.
+8. **MCP schemas belong to the adapter boundary**, not the domain API; input/output/error mapping needs its own tests.
+9. **Contract tests** verify `tools/list`, `tools/call`, JSON Schemas, and `structuredContent`; no live LLM is needed.
+10. **Fake-model ChatClient tests** verify tool exposure, routing, context, and permission gates without relying on stochastic models.
+11. **Live-model evaluations** assess tool selection and answer quality, not arithmetic formulas or permissions.
+12. **Never treat a response timeout as guaranteed failure** for side-effecting tools; design idempotency and reconciliation.
+13. **Never turn business errors into fake data or escalate privileges** just to make a test pass.
+14. **CI should favor abundant fast unit/component tests**, supplemented by contract, DB, and transport tests based on risk.
+15. **Every Spring AI/MCP SDK upgrade** requires rerunning adapter/contract tests even if business unit tests remain green.
 
-Với cách thiết kế này, lớp nghiệp vụ của **SPRING_AI_MCP** vẫn được kiểm chứng chặt chẽ ngay cả khi mô hình AI, transport hay phiên bản MCP Server thay đổi. **ChatClient quyết định cách trao đổi với người dùng; MCP đưa lời gọi qua hợp đồng; business service bảo đảm kết quả đúng và an toàn.** Giữ ranh giới đó giúp phát hiện lỗi sớm, rút ngắn vòng phản hồi khi phát triển và tránh để sự thay đổi của giao thức hoặc mô hình làm che khuất những bất biến nghiệp vụ quan trọng.
+With this design, the business layer of **SPRING_AI_MCP** remains rigorously verified even as AI models, transports, or MCP Server versions evolve. **ChatClient governs user interaction; MCP carries calls across a contract; the business service guarantees accurate and safe outcomes.** Maintaining that boundary catches defects early, shortens development feedback loops, and keeps protocol or model changes from obscuring critical business invariants.

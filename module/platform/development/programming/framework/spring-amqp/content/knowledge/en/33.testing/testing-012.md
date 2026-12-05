@@ -1,26 +1,26 @@
-# Kiểm thử giao dịch, outbox và tác động nghiệp vụ có tính lặp an toàn
+# Testing Transactions, Outbox, and Idempotent Business Effects
 
-## 1. Mục tiêu của kiểm thử độ tin cậy đầu-cuối
+## 1. Goal of End-to-End Reliability Testing
 
-Trong chương **Kiểm thử** của module **SPRING_AMQP**, ứng dụng sử dụng `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding để xử lý công việc bất đồng bộ. Khi luồng nghiệp vụ còn liên quan đến cơ sở dữ liệu, API bên ngoài, retry và dead-letter, câu hỏi quan trọng không phải chỉ là *“message có đi tới consumer không?”* mà là:
+In the **Testing** chapter of the **SPRING_AMQP** module, applications use `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings for asynchronous work. When a business flow also involves databases, external APIs, retries, and dead-lettering, the critical question is not just *"did the message reach the consumer?"*—it is:
 
-> **Khi một thành phần hỏng tại bất kỳ thời điểm nào, nghiệp vụ có bị mất, áp dụng hai lần hoặc báo hoàn tất sai không?**
+> **If any component fails at any point in time, can business work be lost, applied twice, or falsely reported complete?**
 
-Ví dụ: Payment Service nhận kết quả thanh toán, ghi bản ghi `payment_receipts` vào PostgreSQL rồi phát sự kiện `PaymentPaid`. Loyalty Service nhận sự kiện và cộng điểm. Hệ thống cần đạt ba tính chất:
+For example: the Payment Service receives a payment result, writes a `payment_receipts` row in PostgreSQL, and publishes a `PaymentPaid` event. The Loyalty Service consumes the event and credits points. The system must uphold three properties:
 
-1. **Atomicity trong database của producer:** bản ghi thanh toán và bản ghi **outbox** phải cùng commit hoặc cùng rollback; không xuất hiện thanh toán đã ghi nhưng không có ý định phát sự kiện.
-2. **At-least-once publish có kiểm soát:** khi RabbitMQ lỗi hoặc publisher confirm bị mất, outbox vẫn giữ ý định phát; relay có thể gửi lại cùng event, kể cả khi broker đã nhận trước đó.
-3. **Tác động nghiệp vụ lặp an toàn:** dù consumer nhận cùng message hoặc hai message khác `eventId` nhưng cùng thao tác thanh toán, điểm thưởng chỉ được cộng **một lần theo khóa nghiệp vụ**.
+1. **Producer database atomicity:** the payment row and the **outbox** row must commit or roll back together; never record a payment without the intent to emit its event.
+2. **Controlled at-least-once publishing:** when RabbitMQ fails or a publisher confirm is lost, the outbox retains the publish intent; the relay can resend the same event, even if the broker already received it earlier.
+3. **Idempotent business effects:** whether the consumer receives the same message twice or two messages with different `eventId`s for the same payment operation, loyalty points are credited **only once per business key**.
 
-Những tính chất này cần được **kiểm chứng bằng trạng thái dữ liệu** và bằng fault injection, chứ không chỉ dùng `verify(listener).handle(...)` hoặc đếm số lần gửi.
+These properties must be **verified via data state** and fault injection, not merely `verify(listener).handle(...)` or counting publish calls.
 
-### Điều không nên hứa
+### What Not to Promise
 
-RabbitMQ và PostgreSQL thường không nằm trong **một transaction nguyên tử duy nhất**. Spring AMQP hỗ trợ `channelTransacted` và đồng bộ với transaction ngoài theo mô hình *Best Efforts 1 Phase Commit*, nhưng vẫn có khoảng lỗi khi một bên commit còn bên kia thất bại. `RabbitTransactionManager` không cung cấp XA transaction dùng chung với JDBC.
+RabbitMQ and PostgreSQL do not normally participate in a **single atomic transaction**. Spring AMQP supports `channelTransacted` and synchronization with external transactions under the *Best Efforts 1 Phase Commit* pattern, yet a failure window remains where one side commits and the other fails. `RabbitTransactionManager` does not provide XA transactions shared with JDBC.
 
-Vì vậy mẫu **transactional outbox + idempotent consumer** thường là cơ sở thực tế để kiểm thử các tình huống mất kết nối, phát lại, xác nhận thất lạc và crash giữa các bước. Nó không tạo ra “exactly-once delivery” trên dây; nó hướng tới **một tác động nghiệp vụ hợp lệ**.
+Therefore, the **transactional outbox + idempotent consumer** pattern is the practical foundation for testing disconnections, replays, lost confirms, and mid-step crashes. It does not produce "exactly-once delivery" on the wire; it achieves **one valid business effect**.
 
-## 2. Kiến trúc mẫu và các điểm có thể hỏng
+## 2. Sample Architecture and Failure Points
 
 ```mermaid
 sequenceDiagram
@@ -36,51 +36,51 @@ sequenceDiagram
     PG1-->>R: Payload + stable eventId
     R->>MQ: Publish PaymentPaid
     MQ-->>R: Confirm/return
-    R->>PG1: Mark SENT khi confirm ACK và đã route
+    R->>PG1: Mark SENT once confirm ACKed and routed
     MQ->>C: Deliver (unacked)
     C->>PG2: BEGIN; INSERT inbox + loyalty_ledger
     PG2-->>C: COMMIT
     C->>MQ: Consumer ACK
-    Note over R,MQ: Confirm thất lạc → relay có thể phát lại
-    Note over C,MQ: ACK thất lạc → broker có thể redeliver
+    Note over R,MQ: Confirm lost → relay may republish
+    Note over C,MQ: ACK lost → broker may redeliver
 ```
 
-Sơ đồ trình bày hai database logic; trong test có thể dùng **cùng một PostgreSQL container nhưng tách schema hoặc bảng**. Không được nhầm điều đó với việc chúng có cùng transaction xuyên message broker.
+The diagram shows two logical databases; in tests you can use **the same PostgreSQL container with separate schemas or tables**. Never confuse that with sharing one transaction across the message broker.
 
-### 2.1. Ma trận trạng thái cần xác minh
+### 2.1. State Matrix to Verify
 
-| Thời điểm lỗi | Trạng thái mong đợi | Bất biến cần assert |
+| Failure Point | Expected State | Invariant to Assert |
 | --- | --- | --- |
-| Sau khi insert payment, **trước** insert outbox | Rollback cả hai bản ghi | Không có payment hoặc outbox nửa vời |
-| Sau khi insert outbox, **trước** DB commit | Rollback cả hai | Không có sự kiện giả đã được tạo |
-| Sau DB commit, **trước** publish | Outbox còn `NEW`/`IN_FLIGHT` | Relay có thể tiếp tục khi RabbitMQ phục hồi |
-| Broker nhận publish, **confirm bị mất** | Relay chưa thể đánh dấu `SENT` chắc chắn | Có thể publish lại, nhưng vẫn cùng `eventId` |
-| Publisher confirm ACK nhưng routing sai | Message có thể được broker trả lại | Không đánh dấu `SENT` nếu mandatory return xảy ra |
-| Sau publish confirm, **trước** mark `SENT` | Outbox vẫn cần retry | Phát lặp không tạo điểm thưởng trùng |
-| Consumer insert inbox, **trước** insert ledger | Rollback inbox và ledger | Không có marker “đã xong” giả |
-| Consumer commit ledger, **trước** ACK | Broker có thể redeliver | Ledger có đúng một lần cộng điểm |
-| Hai consumer xử lý cùng business key đồng thời | Unique constraint phân xử | Chỉ một transaction được áp dụng |
-| API ngoài đã thực hiện tác động nhưng client timeout | Kết quả có thể không rõ | Cần idempotency key ở **API đích** hoặc reconcile |
+| After inserting payment, **before** inserting outbox | Roll back both rows | No half-written payment or missing outbox |
+| After inserting outbox, **before** DB commit | Roll back both | No phantom event created |
+| After DB commit, **before** publish | Outbox remains `NEW`/`IN_FLIGHT` | Relay can resume when RabbitMQ recovers |
+| Broker accepts publish, **confirm lost** | Relay cannot safely mark `SENT` | May republish, keeping the exact same `eventId` |
+| Publisher confirm ACK yet wrong routing | Broker may return message | Never mark `SENT` if mandatory return occurred |
+| After publish confirm, **before** marking `SENT` | Outbox still eligible for retry | Republish does not credit points twice |
+| Consumer inserts inbox, **before** inserting ledger | Roll back inbox and ledger | No false "already done" marker |
+| Consumer commits ledger, **before** ACK | Broker may redeliver | Ledger still has exactly one credit |
+| Two consumers process same business key concurrently | Unique constraint arbitrates | Only one transaction applies |
+| External API applied effect yet client timed out | Outcome indeterminate | Requires idempotency key on **target API** or reconciliation |
 
-Chìa khóa của kiểm thử là xác định **trạng thái bền vững** ở mỗi hàng: DB rows, publisher confirmation/return, delivery/redelivery, DLQ và kết quả nghiệp vụ.
+The key to testing is asserting **durable state** at every row: DB rows, publisher confirms/returns, deliveries/redeliveries, DLQs, and final business outcomes.
 
-## 3. Chọn đúng cấp độ kiểm thử
+## 3. Choosing the Right Testing Levels
 
-Không nên kiểm tra tất cả bằng một bài test end-to-end lớn. Dùng một “tháp kiểm thử” hợp lý:
+Do not try to verify everything with one giant end-to-end test. Use a balanced "testing pyramid":
 
-| Tầng | Phạm vi | Công cụ | Chứng minh được | Không chứng minh được |
+| Layer | Scope | Tools | Verifies | Cannot Verify |
 | --- | --- | --- | --- | --- |
-| Unit | Quy tắc chọn khóa, retry policy, phân loại lỗi | JUnit 5, Mockito | Logic thuần và nhánh xử lý | Commit thật, unique constraint, ack thật |
-| Repository/DB integration | Transaction, unique key, lock, `ON CONFLICT` | PostgreSQL Testcontainers | Rollback/commit, tranh chấp DB | RabbitMQ delivery, confirm/return |
-| Messaging integration | Exchange/queue/binding, conversion, listener, ack, retry | RabbitMQ Testcontainers + Spring Boot | Luồng AMQP và lỗi ở broker | Atomicity với DB nếu không nối DB thật |
-| End-to-end | DB producer → outbox relay → RabbitMQ → DB consumer | PostgreSQL + RabbitMQ Testcontainers | Bất biến nghiệp vụ qua toàn luồng | Không chứng minh mọi crash thực tế nếu chỉ chạy một đường happy path |
-| Fault/chaos | Kill process, đóng connection, mất confirm, timeout | Fault hooks, proxy mạng, container restart | Khả năng phục hồi trong cửa sổ lỗi | Không loại bỏ mọi xác suất lỗi production |
+| Unit | Key selection rules, retry policies, error classification | JUnit 5, Mockito | Pure logic and branches | Real commits, unique constraints, real acks |
+| Repository/DB integration | Transactions, unique keys, locks, `ON CONFLICT` | PostgreSQL Testcontainers | Rollback/commit, DB contention | RabbitMQ delivery, confirms/returns |
+| Messaging integration | Exchange/queue/binding, conversion, listeners, ack, retries | RabbitMQ Testcontainers + Spring Boot | AMQP flows and broker faults | Atomicity with DB unless wired to a real DB |
+| End-to-end | Producer DB → outbox relay → RabbitMQ → consumer DB | PostgreSQL + RabbitMQ Testcontainers | End-to-end business invariants | Does not exercise every crash if only happy path runs |
+| Fault/chaos | Process kills, connection drops, lost confirms, timeouts | Fault hooks, network proxies, container restarts | Recovery inside failure windows | Does not eliminate every production failure probability |
 
-Spring AMQP có `spring-rabbit-test` với `@RabbitListenerTest`, `RabbitListenerTestHarness` và `TestRabbitTemplate`. Chúng hữu ích để quan sát lời gọi listener hoặc thử logic **không cần broker**, nhưng `TestRabbitTemplate` gọi listener trực tiếp trên test thread và không mô phỏng queue durability, broker ACK/confirm, network partition hay redelivery sau mất connection. Các bất biến ở phần 2 cần một số phép thử với **RabbitMQ và PostgreSQL thật**.
+Spring AMQP includes `spring-rabbit-test` with `@RabbitListenerTest`, `RabbitListenerTestHarness`, and `TestRabbitTemplate`. They are helpful for observing listener calls or testing logic **without a broker**, yet `TestRabbitTemplate` invokes listeners directly on the test thread and simulates neither queue durability, broker ACKs/confirms, network partitions, nor post-disconnect redelivery. The invariants in section 2 require tests against **real RabbitMQ and PostgreSQL**.
 
-## 4. Hợp đồng nghiệp vụ: định danh và dữ liệu mẫu
+## 4. Business Contract: Identifiers and Sample Data
 
-Giả định mỗi **payment transaction** chỉ được cộng điểm một lần, kể cả publisher gửi nhiều lần hoặc consumer chạy nhiều replica.
+Assume each **payment transaction** must credit loyalty points once, even if the producer publishes multiple times or the consumer runs multiple replicas.
 
 ```java
 import java.util.UUID;
@@ -94,18 +94,18 @@ public record PaymentPaidEvent(
 ) {}
 ```
 
-Phân biệt:
+Distinctions:
 
-- `eventId`: ID logic của event, phải **giữ nguyên** qua mọi lần outbox relay retry.
-- `paymentId`: khóa nghiệp vụ ở ví dụ này — một khoản thanh toán thành công được cộng điểm một lần.
-- `orderId`: ID đơn hàng để truy vết; **không dùng** làm khóa duy nhất nếu đơn có thể thanh toán nhiều lần hợp lệ.
-- `consumerName`: phạm vi bảo vệ, ví dụ `loyalty-credit`; service khác vẫn có thể xử lý cùng event theo mục đích riêng.
+- `eventId`: logical event ID; must **stay identical** across all outbox relay retries.
+- `paymentId`: business key in this example—one successful payment earns points once.
+- `orderId`: order ID for traceability; **do not** use as the unique key if an order can legitimately have multiple payments.
+- `consumerName`: isolation scope, e.g. `loyalty-credit`; other services can still process the same event independently.
 
-Một publisher có thể tạo event ID mới do lỗi application nhưng vẫn đang nói về **cùng payment**. Vì vậy, kiểm thử cần cả **trùng eventId** và **khác eventId, trùng paymentId**.
+A producer might mint a new event ID due to an application bug while still referring to **the same payment**. Thus, tests must cover both **duplicate `eventId`** and **different `eventId`, same `paymentId`**.
 
-## 5. Schema PostgreSQL phục vụ kiểm thử transaction, outbox và inbox
+## 5. PostgreSQL Schema for Testing Transactions, Outbox, and Inbox
 
-Dùng PostgreSQL vì các test cần kiểm tra **`ON CONFLICT DO NOTHING`, `UNIQUE`, transaction thật và `FOR UPDATE SKIP LOCKED`**. H2 có thể không tái tạo chính xác semantics dưới tranh chấp đồng thời.
+Use PostgreSQL because tests must verify **`ON CONFLICT DO NOTHING`, `UNIQUE`, real transactions, and `FOR UPDATE SKIP LOCKED`**. H2 may not faithfully reproduce semantics under concurrent contention.
 
 ```sql
 CREATE TABLE payment_receipts (
@@ -152,18 +152,18 @@ CREATE TABLE loyalty_ledger (
 );
 ```
 
-**Hai lớp phòng vệ** trong consumer:
+**Two layers of defense** in the consumer:
 
-1. `consumer_inbox`: đánh dấu business key đã được áp dụng bởi consumer `loyalty-credit`.
-2. `loyalty_ledger`: unique constraint tại **nguồn dữ liệu nghiệp vụ**, vẫn chặn trùng nếu luồng code khác vô tình bỏ qua inbox.
+1. `consumer_inbox`: records that the business key was applied by consumer `loyalty-credit`.
+2. `loyalty_ledger`: unique constraint directly on the **business data table**, still preventing duplicates if another code path accidentally bypasses the inbox.
 
-Cả hai bảng cần được ghi trong **cùng một PostgreSQL transaction**; ghi marker vào một DB, cộng điểm vào DB khác mà chỉ dùng `@Transactional` sẽ **không tự nguyên tử**.
+Both tables must be written inside the **same PostgreSQL transaction**; writing the marker to one DB and crediting points in another DB with `@Transactional` alone is **not atomic**.
 
-Với bài tập, đặt DDL này vào một migration/schema fixture được nạp khi test bắt đầu. Không để các test tự xóa dữ liệu không thuộc về test, và không chạy `DROP TABLE` trên database dùng chung.
+For exercises, load this DDL in a migration/schema fixture at test startup. Never delete rows belonging to other tests, and never run `DROP TABLE` against a shared database.
 
-## 6. Producer: ghi payment và outbox trong cùng transaction
+## 6. Producer: Writing Payment and Outbox in One Transaction
 
-Dưới đây là service minh họa dùng Spring JDBC. `JdbcTemplate` và `ObjectMapper` được inject từ Spring Boot. Event ID được sinh **một lần cho outbox record mới**; retry của relay đọc lại chính record đó thay vì sinh UUID mới.
+Below is an illustrative service using Spring JDBC. `JdbcTemplate` and `ObjectMapper` are injected by Spring Boot. The event ID is generated **once for the new outbox row**; relay retries read that same row rather than minting a new UUID.
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -187,7 +187,7 @@ class PaymentCommandService {
     public void recordPaid(String paymentId, String orderId,
                            String customerId, long amountCents,
                            int points) {
-        // Idempotency cho chính command HTTP/API của producer.
+        // Idempotency for the producer's own HTTP/API command.
         int inserted = jdbc.update("""
                 INSERT INTO payment_receipts
                   (payment_id, order_id, customer_id, amount_cents)
@@ -196,7 +196,7 @@ class PaymentCommandService {
                 """, paymentId, orderId, customerId, amountCents);
 
         if (inserted == 0) {
-            return; // Cùng payment đã được ghi; không tạo outbox event mới.
+            return; // Same payment already recorded; do not create a new outbox event.
         }
 
         var event = new PaymentPaidEvent(
@@ -207,7 +207,7 @@ class PaymentCommandService {
             payload = json.writeValueAsString(event);
         }
         catch (JsonProcessingException ex) {
-            // Runtime exception → @Transactional rollback cả receipt.
+            // Runtime exception → @Transactional rolls back the receipt too.
             throw new IllegalStateException("Cannot serialize event", ex);
         }
 
@@ -220,22 +220,22 @@ class PaymentCommandService {
 }
 ```
 
-**Điều cần test:** nếu insert outbox ném exception, bản ghi payment cũng phải rollback. Nếu cùng `paymentId` được gọi hai lần tuần tự hoặc đồng thời, chỉ một transaction tạo receipt và outbox. `INSERT ... ON CONFLICT DO NOTHING` dựa vào khóa chính DB để tránh race, không chỉ dựa trên câu `SELECT` trước khi ghi.
+**What to test:** if inserting into the outbox throws an exception, the payment row must roll back too. If the same `paymentId` is called twice sequentially or concurrently, only one transaction creates the receipt and outbox row. `INSERT ... ON CONFLICT DO NOTHING` relies on the DB primary key to avoid races, rather than a `SELECT` before write.
 
-**Giới hạn ví dụ:** nếu request thứ hai dùng cùng `paymentId` nhưng amount/customer khác, ví dụ sẽ return như duplicate. Production phải so khớp hoặc lưu fingerprint request để phân biệt **retry hợp lệ** với **xung đột dữ liệu**, trả lỗi/audit khi có mâu thuẫn.
+**Example limitation:** if a second request uses the same `paymentId` with a different amount/customer, this example simply returns as a duplicate. Production must compare or store a request fingerprint to distinguish a **valid retry** from a **data conflict**, returning an error/audit on mismatch.
 
-## 7. Outbox relay: claim, publish confirm, rồi mới đánh dấu SENT
+## 7. Outbox Relay: Claim, Publish Confirm, Then Mark SENT
 
-Tác vụ relay làm hai việc theo **hai bước transaction tách biệt**:
+The relay runs in **two separate transaction steps**:
 
-1. **Claim một outbox record** trong transaction DB ngắn, commit claim rồi thả connection.
-2. **Publish bên ngoài DB transaction**, chờ xác nhận; chỉ khi broker confirm thành công **và không bị return do unroutable**, mới cập nhật `SENT`.
+1. **Claim one outbox row** in a short DB transaction, commit the claim, and release the connection.
+2. **Publish outside the DB transaction**, await confirmation; only when the broker confirms success **and did not return it as unroutable**, update status to `SENT`.
 
-Không giữ transaction hoặc row lock của DB trong suốt nhiều giây chờ mạng/broker. Với nhiều relay instance, dùng lease/claim token để xử lý worker chết hoặc slow worker.
+Never hold a DB transaction or row lock open for seconds while waiting on network/broker I/O. With multiple relay instances, use leases and claim tokens to handle dead or slow workers.
 
-### 7.1. SQL claim theo lô có khóa an toàn
+### 7.1. Safe Batch Claim SQL with Locking
 
-Một claim atomic kiểu PostgreSQL:
+A PostgreSQL atomic claim:
 
 ```sql
 WITH candidate AS (
@@ -257,16 +257,16 @@ WHERE o.event_id = candidate.event_id
 RETURNING o.event_id, o.payload::text, o.claim_token;
 ```
 
-**Mục tiêu của `SKIP LOCKED`:** hai relay cùng tìm hàng pending không nhất thiết chờ nhau rồi cùng claim một hàng. Khi claim transaction commit, row lock được nhả nhưng `status/lease_until/claim_token` vẫn lưu bền vững.
+**Purpose of `SKIP LOCKED`:** two relays scanning pending rows do not block each other or claim the same row simultaneously. Once the claim transaction commits, the row lock releases while `status/lease_until/claim_token` stay durably persisted.
 
-Các ranh giới cần hiểu:
+Boundaries to understand:
 
-- `lease_until` không tự đảm bảo đúng một publish: worker chậm quá 45 giây có thể bị worker khác claim lại và publish cùng event. **Trùng publish là điều phải chịu được**.
-- Khi đánh dấu `SENT`, phải dùng điều kiện `WHERE event_id=:id AND claim_token=:token` để worker cũ không ghi đè trạng thái của claim mới.
-- Thời gian lease, confirm timeout, retry backoff và clock cần được thiết kế phù hợp; nên dùng giờ phía database khi kiểm soát lease.
-- Nếu publish thất bại, **không xóa record**. Nó sẽ được claim lại khi lease hết hạn hoặc sau khi đặt retry schedule riêng.
+- `lease_until` does not guarantee at-most-once publishing: a worker stalled over 45 seconds can have its row reclaimed and republished by another worker. **Duplicate publishes must be tolerated**.
+- When marking `SENT`, enforce `WHERE event_id=:id AND claim_token=:token` so a stale worker never overwrites a newer claim.
+- Lease duration, confirm timeouts, retry backoff, and clocks must align; use database time when evaluating leases.
+- If publishing fails, **never delete the row**. It becomes reclaimable once the lease expires or per a retry schedule.
 
-### 7.2. Repository claim và mark SENT
+### 7.2. Repository for Claim and Mark SENT
 
 ```java
 import java.util.UUID;
@@ -332,9 +332,9 @@ class OutboxRepository {
 }
 ```
 
-Vì `claimOne()` và `markSent()` là các phương thức trên **Spring bean khác với relay**, proxy `@Transactional` có thể đảm bảo claim được commit **trước** khi relay publish. Nếu gọi phương thức `@Transactional` qua `this.claimOne()` trong cùng class, Spring proxy mặc định có thể **không** mở transaction như người viết mong đợi.
+Because `claimOne()` and `markSent()` sit on a **Spring bean separate from the relay**, the `@Transactional` proxy guarantees the claim commits **before** the relay publishes. Calling a `@Transactional` method via `this.claimOne()` inside the same class can bypass the default Spring proxy.
 
-### 7.3. Spring AMQP topology và publisher confirms
+### 7.3. Spring AMQP Topology and Publisher Confirms
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -388,7 +388,7 @@ class PaymentMessagingTopology {
 }
 ```
 
-Với Spring Boot sử dụng đường RabbitMQ AMQP 0.9.1:
+For Spring Boot using the RabbitMQ AMQP 0.9.1 stack:
 
 ```yaml
 spring:
@@ -405,9 +405,9 @@ spring:
         prefetch: 10
 ```
 
-**Phân biệt confirm và return:** broker có thể confirm ACK vì đã nhận message vào exchange, nhưng nếu routing key không trúng queue nào và `mandatory=true`, message được **returned**. Để outbox coi đã gửi tới queue mong muốn, phải kiểm tra **cả ACK lẫn không có return**. Tên queue/route và trạng thái topology vẫn cần được kiểm thử.
+**Distinguish confirm from return:** the broker can confirm ACK because it accepted the message into the exchange, yet if the routing key matches no queue and `mandatory=true`, the message is **returned**. Before the outbox considers the message routed to the intended queue, it must check **both ACK and zero returns**. Queue/route names and topology health still require testing.
 
-### 7.4. Relay dùng RabbitTemplate với CorrelationData
+### 7.4. Relay Using RabbitTemplate with CorrelationData
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -435,7 +435,7 @@ class PaymentOutboxRelay {
         this.template = template;
     }
 
-    // Cần @EnableScheduling trong @Configuration hoặc Spring Boot setup.
+    // Requires @EnableScheduling in @Configuration or Spring Boot setup.
     @Scheduled(fixedDelayString = "${app.outbox.poll-ms:1000}")
     public void publishOne() {
         ClaimedOutbox row = outbox.claimOne();
@@ -485,21 +485,21 @@ class PaymentOutboxRelay {
 }
 ```
 
-Đây là **relay tối giản để học và kiểm thử**, không phải scheduler production hoàn chỉnh. Khi triển khai thật cần giới hạn attempt, backoff, chia batch, xử lý message độc hại, health check, và cảnh báo outbox age. Nếu một row thất bại liên tục, có thể chuyển sang trạng thái cần can thiệp nhưng **không xóa ý định phát**.
+This is a **minimal relay for learning and testing**, not a full production scheduler. Production requires attempt caps, backoff, batching, poison-row handling, health checks, and outbox age alerting. If a row fails repeatedly, transition it to an intervention state rather than **deleting the publish intent**.
 
-Những điều nên test riêng:
+Behaviors to test individually:
 
-- Khi `result.isAck() == false`, không mark `SENT`.
-- Khi `result.isAck() == true` nhưng `correlation.getReturned() != null`, không mark `SENT`.
-- Khi future bị timeout hoặc connection mất, giữ row retryable.
-- Khi mark `SENT` thất bại **sau** confirm ACK, lần claim sau sẽ publish cùng `messageId`.
-- Khi hai relay tranh một row, claim token ngăn stale worker mark sai; duplicate publish vẫn có thể xảy ra nếu lease hết trước khi relay cũ hoàn tất.
+- When `result.isAck() == false`, never mark `SENT`.
+- When `result.isAck() == true` yet `correlation.getReturned() != null`, never mark `SENT`.
+- When the future times out or connection drops, keep the row retryable.
+- When `markSent` fails **after** confirm ACK, the next claim republishes with the exact same `messageId`.
+- When two relays race for one row, the claim token blocks the stale worker from marking it; duplicate publishes can still happen if the lease expires before the slow relay finishes.
 
-**Publisher confirm chỉ xác nhận ở mức broker theo cấu hình RabbitMQ**, không phải “consumer đã áp dụng loyalty points”.
+**Publisher confirms only confirm broker acceptance per RabbitMQ settings**, not "the consumer applied loyalty points".
 
-## 8. Consumer: inbox + ledger trong một transaction
+## 8. Consumer: Inbox + Ledger in One Transaction
 
-### 8.1. Ghi business effect đúng một lần
+### 8.1. Writing the Business Effect Exactly Once
 
 ```java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -540,16 +540,16 @@ class LoyaltyCreditService {
 }
 ```
 
-**Vì sao phương án này chịu được lỗi?**
+**Why is this resilient to failures?**
 
-- Nếu insert ledger thất bại, `@Transactional` rollback cả inbox marker lẫn ledger.
-- Nếu commit đã thành công nhưng consumer ACK thất lạc, redelivery gặp unique key inbox, không cộng điểm lần nữa.
-- Nếu có hai message với **event ID khác nhau nhưng payment ID giống nhau**, business key `payment-paid:{paymentId}` vẫn chặn cộng trùng.
-- Nếu hai consumer xử lý đồng thời, ràng buộc khóa chính ở `consumer_inbox` và unique constraint ở ledger là “trọng tài” ở database. `SELECT` rồi `INSERT` không có unique constraint là không đủ.
+- If inserting into the ledger fails, `@Transactional` rolls back both the inbox marker and the ledger.
+- If the commit succeeds yet the consumer ACK is lost, redelivery hits the inbox unique key and skips crediting points a second time.
+- If two messages arrive with **different event IDs yet the same payment ID**, business key `payment-paid:{paymentId}` still prevents duplicate credits.
+- If two consumers run concurrently, the `consumer_inbox` primary key and ledger unique constraint arbitrate in the database. A `SELECT` then `INSERT` without a unique constraint is insufficient.
 
-Nếu cùng business key nhưng nội dung `points`, `customerId` khác nhau, production cần ghi nhận **conflicting duplicate** hoặc đối chiếu payload fingerprint. Không nên âm thầm bỏ mọi message khác nội dung rồi coi dữ liệu hợp lệ. Bài test nên có trường hợp đó.
+If two messages share the same business key yet carry different `points` or `customerId` values, production should log a **conflicting duplicate** or verify a payload fingerprint. Never silently ignore conflicting data as valid. Tests should cover that case too.
 
-### 8.2. Listener chỉ ACK sau khi service commit
+### 8.2. Listener ACKs Only After the Service Commits
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -598,21 +598,21 @@ class LoyaltyPaymentListener {
 }
 ```
 
-**Không gọi `Channel.basicAck()` thủ công** trong listener trên nếu container đang dùng `AcknowledgeMode.AUTO`. Khi database tạm lỗi, exception phải lan ra để container áp dụng retry/nack; khi payload không thể sửa, ví dụ dùng `AmqpRejectAndDontRequeueException` để đi tới DLQ đã định tuyến.
+**Never call `Channel.basicAck()` manually** in the listener above if the container runs in `AcknowledgeMode.AUTO`. On transient DB errors, exceptions must propagate so the container applies retries/nacks; on unfixable payloads, throw `AmqpRejectAndDontRequeueException` to route to the DLQ.
 
-Với listener đồng bộ thông thường, `@Transactional` đặt tại **service khác bean** giúp Spring transaction proxy commit trước khi `@RabbitListener` return. Không dùng `@Transactional` trên cả test method rồi tin rằng nó mô phỏng đúng luồng consumer chạy trên thread khác.
+With normal synchronous listeners, placing `@Transactional` on a **separate service bean** ensures the Spring transaction proxy commits before `@RabbitListener` returns. Never place `@Transactional` on the entire test method and assume it accurately simulates consumers running on separate threads.
 
-## 9. Thiết lập test integration với RabbitMQ và PostgreSQL
+## 9. Setting Up Integration Tests with RabbitMQ and PostgreSQL
 
-### 9.1. Dependencies và phiên bản
+### 9.1. Dependencies and Versions
 
-Các thành phần điển hình:
+Typical components:
 
-- Spring Boot starter cho AMQP 0.9.1, JDBC, PostgreSQL driver.
-- `spring-boot-starter-test` và `spring-rabbit-test`.
-- JUnit 5, Awaitility (đợi điều kiện bất đồng bộ), Testcontainers RabbitMQ + PostgreSQL.
+- Spring Boot starters for AMQP 0.9.1, JDBC, and PostgreSQL driver.
+- `spring-boot-starter-test` and `spring-rabbit-test`.
+- JUnit 5, Awaitility (awaiting async conditions), and Testcontainers RabbitMQ + PostgreSQL.
 
-**Version-sensitive:** Testcontainers **2.x** đổi artifact names so với 1.x. Với 2.0.5, tên module dùng trong tài liệu Testcontainers chính thức:
+**Version-sensitive:** Testcontainers **2.x** changed artifact names compared to 1.x. For 2.0.5, the official Testcontainers module coordinates are:
 
 ```groovy
 dependencies {
@@ -629,11 +629,11 @@ dependencies {
 }
 ```
 
-Với Testcontainers **1.x**, thường dùng các artifact `org.testcontainers:junit-jupiter`, `org.testcontainers:rabbitmq`, `org.testcontainers:postgresql` và package container trong `org.testcontainers.containers`. Không ghép một nửa API 1.x với một nửa dependency 2.x. Nếu Spring Boot BOM đã quản lý Testcontainers, chọn tập version tương thích với BOM hoặc override **toàn bộ** module theo cùng version một cách nhất quán.
+With Testcontainers **1.x**, use `org.testcontainers:junit-jupiter`, `org.testcontainers:rabbitmq`, `org.testcontainers:postgresql`, and container packages under `org.testcontainers.containers`. Never mix half 1.x APIs with half 2.x dependencies. If the Spring Boot BOM manages Testcontainers, pick BOM-compatible versions or override **all** modules consistently together.
 
-### 9.2. JUnit 5 Testcontainers và DynamicPropertySource
+### 9.2. JUnit 5 Testcontainers and DynamicPropertySource
 
-Đoạn skeleton dưới đây dành cho **Testcontainers 2.x** và Spring Boot 3.x / Spring AMQP 3.x, Java 17+.
+The skeleton below targets **Testcontainers 2.x** and Spring Boot 3.x / Spring AMQP 3.x, Java 17+.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -676,39 +676,39 @@ class PaymentReliabilityIT {
 
     @Test
     void applicationContextStarts() {
-        // Khởi động 2 service backing connections trong môi trường cô lập.
-        // Các test bên dưới bổ sung assertions về trạng thái thực.
+        // Starts both backing service connections in an isolated environment.
+        // Tests below add assertions on actual state.
     }
 }
 ```
 
-Để skeleton khởi động đúng, test class cần dùng **application configuration có các beans ở phần 6–8**, khai báo topology và nạp schema PostgreSQL (ví dụ bằng migration test hoặc `src/test/resources/schema.sql`). Chú ý Spring Boot có thể khởi động scheduled outbox relay ngay khi context sẵn sàng; muốn **kiểm thử claim/publish có điều khiển**, nên đặt relay scheduling dưới một property test và gọi `publishOne()` bằng tay.
+For the skeleton to boot properly, the test class needs the **application configuration holding the beans from sections 6–8**, declared topology, and PostgreSQL schema initialization (e.g., via test migrations or `src/test/resources/schema.sql`). Note that Spring Boot can start the scheduled outbox relay immediately upon context readiness; to **test claim/publish deterministically**, gate relay scheduling behind a test property and invoke `publishOne()` manually.
 
-Ví dụ một cách tắt scheduling trong test:
+Example way to disable scheduling in tests:
 
 ```text
 Production:  @ConditionalOnProperty(name="app.outbox.auto", havingValue="true")
-             áp dụng lên scheduling adapter; default true theo thiết kế.
+             applied to the scheduling adapter; default true by design.
 Tests:       app.outbox.auto=false
-             gọi relay.publishOne() theo từng bước fault injection.
+             invoke relay.publishOne() step by step around fault injection.
 ```
 
-Đó là **gợi ý thiết kế**, không phải property có sẵn của Spring AMQP. Code minh họa `PaymentOutboxRelay` ở phần 7 chưa gắn annotation conditional; cần thêm điều kiện/test fixture phù hợp nếu sử dụng cấu hình này.
+That is a **design suggestion**, not a built-in Spring AMQP property. The `PaymentOutboxRelay` snippet in section 7 does not include that conditional annotation yet; add the condition and test fixture if adopting this setup.
 
-### 9.3. Không đặt @Transactional trên toàn test end-to-end
+### 9.3. Never Put `@Transactional` on End-to-End Test Methods
 
-Một test method có `@Transactional` thường bị Spring Test **rollback ở cuối test**. Điều đó làm test dễ qua sai: producer insert outbox trong transaction của test chưa commit, trong khi relay dùng thread/transaction khác không nhìn thấy row đó.
+A test method annotated with `@Transactional` is normally **rolled back at the end of the test** by Spring Test. That causes tests to pass falsely: the producer inserts the outbox row inside an uncommitted test transaction while the relay on another thread/transaction cannot even see the row.
 
-**Quy tắc:**
+**Rules:**
 
-- Với test end-to-end bất đồng bộ, **không** gắn `@Transactional` lên method test nếu cần kiểm tra commit thật.
-- Mỗi test dùng `paymentId`/`eventId` riêng, hoặc dọn dữ liệu khi đã dừng listener/relay đúng quy trình.
-- Nếu test cần quan sát trạng thái giữa hai bước, dùng `TransactionTemplate` hay service method có ranh giới transaction rõ ràng.
-- Không chỉ assert object trả về; query lại PostgreSQL từ transaction mới để xác minh trạng thái bền vững.
+- For asynchronous end-to-end tests, **do not** annotate the test method with `@Transactional` when testing real commits.
+- Use a unique `paymentId`/`eventId` per test, or clean up rows only after cleanly stopping listeners/relays.
+- When inspecting intermediate state between steps, use `TransactionTemplate` or service methods with explicit transaction boundaries.
+- Never assert only returned objects; query PostgreSQL in a fresh transaction to verify durable state.
 
-### 9.4. Awaitility thay vì Thread.sleep
+### 9.4. Awaitility Instead of `Thread.sleep`
 
-Message processing và scheduling không hoàn tất đúng thời điểm method publish return. Đừng dùng `Thread.sleep(2000)` như một bằng chứng; sẽ flaky khi CI chậm.
+Message processing and scheduling do not finish the instant a publish call returns. Never use `Thread.sleep(2000)` as proof; it will flake under slow CI.
 
 ```java
 import java.time.Duration;
@@ -728,13 +728,13 @@ void awaitOneLoyaltyEntry(JdbcTemplate jdbc, String paymentId) {
 }
 ```
 
-Awaitility giúp **đợi điều kiện đạt** nhưng test “exactly one” cần thêm một khoảng quan sát đủ dài hoặc kiểm chứng **sau khi đã chủ động làm hoàn tất tất cả delivery/retry đang chờ**. Ngay khi count thành 1 không chứng minh lần publish lặp tiếp theo chưa tới. Tốt hơn là phát hai bản sao, đợi cả hai attempt được ghi nhận/queue drain, rồi assert ledger vẫn là một.
+Awaitility waits until **a condition becomes true**, yet "exactly one" tests must wait long enough or assert **after actively draining all pending deliveries/retries**. The moment the count becomes 1 does not prove the second duplicate won't arrive next. It is better to send two duplicates, wait until both attempts are recorded or the queue drains, and then assert the ledger count remains one.
 
-## 10. Các test cốt lõi về giao dịch
+## 10. Core Transactional Tests
 
-### 10.1. Ghi payment và outbox là một đơn vị atomic
+### 10.1. Writing Payment and Outbox Is One Atomic Unit
 
-Test happy path:
+Happy-path test:
 
 ```java
 @Test
@@ -755,20 +755,20 @@ void recordsPaymentAndOutboxTogether() {
 }
 ```
 
-Test rollback cần **cố ý làm bước ghi outbox thất bại sau khi payment đã được insert**. Có thể đặt test-only hook tại ranh giới giữa hai thao tác:
+Testing rollback requires **deliberately failing the outbox insert after the payment row was inserted**. Place a test-only hook at the boundary between the two writes:
 
 ```java
-// Trong PaymentCommandService ở môi trường kiểm thử:
+// In PaymentCommandService under test:
 jdbc.update("INSERT INTO payment_receipts ...", ...);
 faultHook.afterReceiptInserted(paymentId); // Test-only hook; production no-op
 jdbc.update("INSERT INTO outbox_event ...", ...);
 ```
 
-Test cấu hình hook ném một `RuntimeException` đúng một lần, gọi service và assert **cả hai bảng không có row cho payment đó**. Nếu code service bắt exception rồi return bình thường, test phải thất bại vì tạo receipt mà không có outbox.
+Configure the hook to throw a `RuntimeException` once, invoke the service, and assert **both tables contain zero rows for that payment**. If the service catches the exception and returns normally, the test must fail because a receipt exists without an outbox entry.
 
-### 10.2. Consumer rollback cả marker và tác động nghiệp vụ
+### 10.2. Consumer Rolls Back Both Marker and Business Effect
 
-Vì `loyalty_ledger.points` có `CHECK(points > 0)`, ta có thể cố tình gửi giá trị không hợp lệ **trực tiếp vào transaction service** để kiểm tra rollback. Đây là test tầng DB, **không** cần đi qua listener (listener thực tế đã validate points).
+Because `loyalty_ledger.points` has `CHECK(points > 0)`, we can deliberately pass an invalid value **directly to the transactional service** to verify rollback. This is a DB-layer test and **does not** go through the listener (real listeners validate `points` upfront).
 
 ```java
 import java.util.UUID;
@@ -801,9 +801,9 @@ void rollsBackInboxWhenLedgerInsertFails() {
 }
 ```
 
-Test này chỉ đạt mục tiêu nếu `LoyaltyCreditService.creditOnce` thật sự được gọi qua Spring proxy, hai bảng dùng **cùng datasource/transaction manager**, và exception khiến transaction rollback.
+This test proves the invariant only when `LoyaltyCreditService.creditOnce` is actually invoked through its Spring proxy, both tables share the **same datasource/transaction manager**, and the exception triggers transaction rollback.
 
-### 10.3. Producer retry cùng paymentId không tạo event mới
+### 10.3. Producer Retry with Same `paymentId` Creates No Extra Event
 
 ```java
 @Test
@@ -820,74 +820,74 @@ void duplicatePaymentCommandCreatesOneOutboxEvent() {
 }
 ```
 
-Bổ sung test **hai HTTP/API command đồng thời** cùng payment ID: database primary key phải đảm bảo chỉ một receipt/outbox được commit. Không kiểm tra race chỉ bằng hai lời gọi tuần tự.
+Also test **two concurrent HTTP/API commands** with the same payment ID: the database primary key must guarantee only one receipt/outbox commits. Never test concurrency races solely with two sequential calls.
 
-## 11. Test outbox relay: success, confirm mất, unroutable và claim race
+## 11. Testing the Outbox Relay: Success, Lost Confirm, Unroutable, and Claim Races
 
-### 11.1. Test publisher confirm + return
+### 11.1. Testing Publisher Confirms + Returns
 
-Theo Spring AMQP, `CorrelationData` chứa future confirm và `getReturned()`; returned message (nếu có) được gắn trước khi future hoàn tất. Với `mandatory=true`, một routing key không tới queue nào có thể nhận **publisher ACK nhưng cũng có return**.
+Per Spring AMQP, `CorrelationData` holds both the confirm future and `getReturned()`; the returned message (if any) is populated before the future completes. With `mandatory=true`, a routing key reaching no queue can receive **publisher ACK alongside a return**.
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Confirm | Returned | Đánh dấu outbox SENT? | Lý do |
+| Confirm | Returned | Mark Outbox `SENT`? | Reason |
 | --- | --- | --- | --- |
-| ACK | `null` | **Có thể** | Broker xác nhận publish và không báo unroutable |
-| ACK | khác `null` | **Không** | Message không tới queue đích |
-| NACK | bất kỳ | **Không** | Publish không được xác nhận thành công |
-| Timeout/exception | không rõ | **Không** | Không biết broker đã nhận hay chưa; để retry |
-| ACK nhưng DB mark SENT lỗi | chưa SENT | **Không được xóa row** | Sẽ phát lại, consumer dedup |
+| ACK | `null` | **Yes** | Broker confirmed publish and reported no unroutable return |
+| ACK | non-`null` | **No** | Message reached no target queue |
+| NACK | any | **No** | Publish was not confirmed successful |
+| Timeout/exception | unknown | **No** | Unknown whether broker accepted; leave for retry |
+| ACK yet DB `markSent` fails | not `SENT` | **Must not delete row** | Will republish; consumer deduplicates |
 
-**Không mock RabbitTemplate rồi tuyên bố đã test broker routing.** Unit test logic relay có thể mock các outcome trên, nhưng integration test phải dùng exchange/queue/binding thật để xác nhận `mandatory` và `returns` hoạt động.
+**Never mock `RabbitTemplate` and claim you tested broker routing.** Unit tests for relay logic can mock the outcomes above, while integration tests must use real exchanges/queues/bindings to verify `mandatory` and `returns` actually fire.
 
-### 11.2. Test giả lập crash sau confirm, trước mark SENT
+### 11.2. Simulating a Crash After Confirm, Before Mark `SENT`
 
-Fault hook tại vị trí:
+Fault hook placement:
 
 ```text
-RabbitMQ nhận publish và gửi ACK
+RabbitMQ accepts publish and sends ACK
         |
         v
-CorrelationData.getFuture() hoàn tất
+CorrelationData.getFuture() completes
         |
-        +--> [TEST INJECTION: ném exception / kill relay]
+        +--> [TEST INJECTION: throw exception / kill relay]
         |
         v
 outbox.markSent(eventId, claimToken)
 ```
 
-Kỳ vọng sau lỗi: row vẫn `IN_FLIGHT`; khi lease hết hạn, một relay khác hoặc lần poll tiếp theo claim lại và publish **cùng `eventId`**. Consumer cuối chỉ có một ledger row.
+Expected post-failure behavior: row remains `IN_FLIGHT`; once the lease expires, another relay or subsequent poll reclaims it and republishes **the same `eventId`**. The downstream consumer still holds only one ledger row.
 
-Để test nhanh và quyết định, cho phép cấu hình **lease duration trong profile test** hoặc điều chỉnh bằng một repository test helper có transaction, thay vì chờ 45 giây thực. Không tùy tiện sửa `created_at`/`published_at` của production dữ liệu.
+For fast, deterministic tests, allow configuring a short **lease duration in the test profile** or adjust it via a transactional test repository helper rather than waiting 45 real seconds. Never mutate `created_at`/`published_at` on production data.
 
-### 11.3. Test tranh chấp giữa hai relay
+### 11.3. Testing Contention Between Two Relays
 
-Khởi động hai luồng thực hiện `claimOne()` cùng lúc (barrier/latch). Với **một pending outbox row** chưa hết lease:
+Launch two threads calling `claimOne()` simultaneously (via barrier/latch). Given **one pending outbox row** with an active lease:
 
-- Một luồng lấy được `ClaimedOutbox`.
-- Luồng kia nhận `null` hoặc một row khác (nếu có).
-- Sau khi commit, query DB thấy `attempts=1` và claim token ổn định.
-- Nếu cố tình cho lease hết rồi claim lại, token mới phải khác token cũ. Worker dùng token cũ gọi `markSent` phải trả **false**.
+- One thread receives the `ClaimedOutbox`.
+- The other thread receives `null` (or a different row, if any exist).
+- After commit, querying the DB shows `attempts=1` and a stable claim token.
+- When forcing the lease to expire and reclaiming, the new token must differ from the old token. The stale worker calling `markSent` with the old token must return **false**.
 
-Test này nên chạy trên **PostgreSQL thật**, không dùng mock của repository hoặc H2 thay thế khi muốn xác minh `SKIP LOCKED`.
+Run this test against **real PostgreSQL**—never a mocked repository or H2—when verifying `SKIP LOCKED`.
 
-### 11.4. Test broker không khả dụng
+### 11.4. Testing Broker Unavailability
 
-Không nên dùng một `@Testcontainers` container static chung cho toàn test class rồi dừng nó tùy ý ở một method: những method sau có thể bị ảnh hưởng. Dành **một class/fixture chaos riêng** quản lý lifecycle và Spring context.
+Never stop a shared static `@Testcontainers` container arbitrarily inside one test method: subsequent methods will break. Dedicate a **separate chaos test class/fixture** managing container lifecycles and Spring context.
 
-Kịch bản:
+Scenario:
 
-1. Đảm bảo producer ghi receipt và outbox thành công.
-2. Dừng RabbitMQ **sau DB commit** nhưng trước relay publish, hoặc đặt Toxiproxy chặn đường TCP giữa relay và broker.
-3. Gọi relay, kỳ vọng `SENT` **không tăng**; row vẫn có thể retry sau lease/backoff.
-4. Khôi phục RabbitMQ, cho relay publish lại, đợi `SENT`.
-5. Đợi consumer xử lý; assert đúng một ledger row.
+1. Ensure the producer writes the receipt and outbox row successfully.
+2. Stop RabbitMQ **after DB commit** and before relay publish, or place Toxiproxy to sever TCP between relay and broker.
+3. Run the relay and assert `SENT` count **does not increase**; the row remains retryable after lease/backoff.
+4. Restore RabbitMQ, let the relay republish, and wait for `SENT`.
+5. Wait for consumer processing and assert exactly one ledger row.
 
-Nếu broker ngắt **sau khi đã nhận message nhưng trước confirm**, không thể biết chắc broker đã nhận. Test phải cho phép **duplicate delivery**, nhưng **không** cho phép duplicate business effect.
+If the broker disconnects **after receiving the message yet before sending confirm**, it is impossible to know whether the broker persisted it. Tests must tolerate **duplicate delivery** while forbidding **duplicate business effects**.
 
-## 12. Test consumer idempotency: trùng ID, trùng business key, crash và concurrency
+## 12. Testing Consumer Idempotency: Duplicate IDs, Duplicate Business Keys, Crashes, and Concurrency
 
-### 12.1. Helper gửi message raw với messageId ổn định
+### 12.1. Helper Sending Raw Messages with a Stable `messageId`
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -907,9 +907,9 @@ void sendPaymentPaid(RabbitTemplate template,
 }
 ```
 
-Helper publish trực tiếp giúp kiểm thử **riêng consumer** mà không phụ thuộc vào outbox relay; test relay ở phần 11, sau đó dùng ít test end-to-end tích hợp cả hai phía.
+A direct publish helper lets you test **the consumer in isolation** without depending on the outbox relay; test the relay in section 11, then write a few end-to-end tests integrating both sides.
 
-### 12.2. Gửi cùng event hai lần
+### 12.2. Sending the Same Event Twice
 
 ```java
 import java.util.UUID;
@@ -932,12 +932,12 @@ void sameEventTwiceCreditsOnlyOnce() throws Exception {
                 org.junit.jupiter.api.Assertions.assertEquals(1L, count);
             });
 
-    // Sau khi xác định cả hai delivery đã được xử lý hoặc queue drained,
-    // assert lại ledger không đổi; chỉ count=1 quá sớm là chưa đủ.
+    // After confirming both deliveries were processed or the queue drained,
+    // re-assert ledger is unchanged; checking count=1 too early is insufficient.
 }
 ```
 
-### 12.3. Event ID khác nhau nhưng cùng tác động nghiệp vụ
+### 12.3. Different Event IDs Yet Same Business Effect
 
 ```java
 @Test
@@ -952,15 +952,15 @@ void differentEventIdsSamePaymentStillCreditOnce() throws Exception {
     sendPaymentPaid(rabbitTemplate, objectMapper, retryWithNewId);
 
     awaitOneLoyaltyEntry(jdbc, paymentId);
-    // Đợi cả hai attempts kết thúc, rồi assert ledger và inbox = 1.
+    // Wait for both attempts to finish, then assert ledger and inbox == 1.
 }
 ```
 
-Đây là kiểm thử **business key**, mạnh hơn chỉ dedup theo `eventId`. Hãy thêm trường hợp **hai paymentId khác nhau cùng customerId** phải có **hai** ledger rows — tránh khóa quá rộng làm mất tác động hợp lệ.
+This tests **business-key deduplication**, which is stronger than deduplicating by `eventId` alone. Also include a case with **two distinct `paymentId`s for the same `customerId`** producing **two** ledger rows—avoiding overly broad keys that drop legitimate operations.
 
-### 12.4. Giả lập crash **sau DB commit nhưng trước consumer ACK**
+### 12.4. Simulating a Crash **After DB Commit, Before Consumer ACK**
 
-Đây là kịch bản quan trọng nhất trong việc chứng minh consumer idempotent:
+This is the single most critical scenario to prove an idempotent consumer:
 
 ```text
 RabbitMQ delivers event
@@ -969,66 +969,66 @@ RabbitMQ delivers event
 @RabbitListener -> LoyaltyCreditService.creditOnce(event)
     |
     v
-DB transaction COMMIT
+DB transaction COMMITs
     |
-    +-- TEST INJECTION: throw RuntimeException đúng một lần
-    |
-    v
-Listener chưa return thành công → container không ACK, message redeliver
+    +-- TEST INJECTION: throw RuntimeException once
     |
     v
-Consumer lần sau: inbox conflict → không ghi ledger lần hai → ACK
+Listener has not returned cleanly → container does not ACK, message redelivers
+    |
+    v
+Consumer next attempt: inbox conflict → skips second ledger write → ACK
 ```
 
-Có thể thêm một **test-only one-shot failure hook** vào listener, *sau* lời gọi transactional service:
+You can insert a **test-only one-shot failure hook** in the listener *after* the transactional service call:
 
 ```java
-loyalty.creditOnce(event);      // đã commit khi method trả về
-testFaultHook.failAfterCommitOnce(event.eventId()); // test-only, ném 1 lần
-// Listener return -> AUTO ACK
+loyalty.creditOnce(event);      // already committed when method returns
+testFaultHook.failAfterCommitOnce(event.eventId()); // test-only, throws once
+// Listener returns -> AUTO ACK
 ```
 
 Test setup:
 
-- Arm hook cho một `eventId`, ghi một counter `attempts`.
-- Gửi event và đợi `attempts >= 2` (lần đầu fail, lần sau nhận lại).
-- Assert bảng `loyalty_ledger` có đúng **một** row cho payment và `consumer_inbox` đúng một marker.
-- Assert lỗi không đưa message vào DLQ nếu chính sách của test cho phép requeue lỗi tạm thời.
-- Tránh hook ném lỗi mãi: sẽ gây requeue vô hạn và test flaky.
+- Arm the hook for one `eventId`, and track an `attempts` counter.
+- Send the event and wait for `attempts >= 2` (first fails, next redelivers).
+- Assert `loyalty_ledger` contains exactly **one** row for the payment and `consumer_inbox` contains one marker.
+- Assert the error does not route the message to the DLQ if test policy allows requeueing transient errors.
+- Avoid a hook that throws forever: that triggers infinite requeues and flaky tests.
 
-**Phân biệt:** ném exception từ listener sau commit là **mô phỏng điều kiện chưa ACK**, không hoàn toàn giống kill process hay đứt TCP. Nên có thêm một test chaos riêng dùng broker/client connection nếu cần kiểm tra chính xác cơ chế RabbitMQ redelivery khi connection bị đóng.
+**Distinction:** throwing an exception from the listener after commit **simulates an unacked condition**; it is not identical to killing the process or severing TCP. Pair it with a dedicated chaos test using broker/client connections if you need to test RabbitMQ's exact redelivery behavior on connection close.
 
-### 12.5. Hai consumer chạy đồng thời
+### 12.5. Two Consumers Running Concurrently
 
-Bật `concurrency=2` hoặc chạy hai replica; gửi hai bản sao (cùng hoặc khác event ID) với cùng business key, dùng latch/barrier ở thời điểm trước insert inbox để tăng xác suất race.
+Enable `concurrency=2` or launch two replicas; send two copies (same or different event IDs) sharing the same business key, using a latch/barrier right before the inbox insert to maximize race probability.
 
-Kỳ vọng:
+Expectations:
 
-- Chỉ một transaction insert thành công vào inbox.
-- Transaction còn lại bị unique constraint từ chối (hoặc chờ commit của transaction đầu).
-- Chỉ một ledger row đã commit.
-- Không xảy ra deadlock vô hạn, lỗi constraint không bị bắt rồi ack sai, và message không bị kẹt unacked.
+- Only one transaction inserts successfully into the inbox.
+- The competing transaction is rejected by the unique constraint (or waits on the first transaction's commit).
+- Only one ledger row commits.
+- Zero infinite deadlocks, constraint errors are not swallowed into false ACKs, and messages do not stay stuck unacked.
 
-**Không chứng minh concurrency chỉ bằng vòng lặp gửi tuần tự**: hai delivery có thể tình cờ được xử lý bởi cùng consumer tại hai thời điểm khác nhau. Để chứng minh tranh chấp thật, cần barrier/fault hook hoặc tải đủ lớn, đồng thời kiểm tra log/metrics cho thấy overlap.
+**Do not prove concurrency with a sequential send loop:** two deliveries might simply be processed sequentially by the same consumer. To prove real contention, use a barrier/fault hook or sufficient concurrent load, and check logs/metrics confirming execution overlap.
 
-## 13. Kiểm thử tác động nghiệp vụ ngoài PostgreSQL
+## 13. Testing Business Effects Outside PostgreSQL
 
-Ví dụ consumer không cộng điểm trong cùng DB mà gọi API đối tác:
+Suppose the consumer calls a partner API instead of crediting points in the same DB:
 
 ```text
-Consumer nhận PaymentPaid
+Consumer receives PaymentPaid
   -> HTTP POST /rewards/credit
-  -> API đối tác đã cộng điểm thành công
-  -> Consumer timeout trước khi nhận response
+  -> Partner API credits points successfully
+  -> Consumer times out before receiving response
   -> RabbitMQ redelivery
-  -> HTTP POST /rewards/credit lần nữa
+  -> HTTP POST /rewards/credit again
 ```
 
-`@Transactional` trên consumer **không** bao gồm transaction của HTTP API ngoài. Inbox ở DB của consumer cũng không tự làm API call và ghi marker trở thành một đơn vị nguyên tử.
+`@Transactional` on the consumer **does not** span an external HTTP API. An inbox in the consumer's DB does not make the external API call and marker write atomic together either.
 
-### 13.1. Dùng idempotency key ở service đích
+### 13.1. Using an Idempotency Key at the Target Service
 
-Nếu API hỗ trợ idempotency, gửi header:
+If the API supports idempotency, send the header:
 
 ```http
 POST /rewards/credit HTTP/1.1
@@ -1038,191 +1038,191 @@ Content-Type: application/json
 {"paymentId":"PAY-123","customerId":"CUS-9","points":10}
 ```
 
-Bài test dùng fake HTTP server hoặc sandbox của API:
+Test using a mock HTTP server or API sandbox:
 
-1. Nhận lần gọi thứ nhất với key `loyalty-credit:PAY-123`; phía API giả lập commit một khoản cộng.
-2. Cố tình **không trả response** hoặc reset connection.
-3. Consumer retry cùng **idempotency key**; phía API trả kết quả đã xử lý trước đó.
-4. Assert **provider-side ledger** chỉ có **một tác động**, dù số HTTP attempts có thể là hai.
-5. Gửi cùng key nhưng payload khác, assert API từ chối hoặc báo conflict theo hợp đồng đã định.
+1. Receive the first call with key `loyalty-credit:PAY-123`; the mock API simulates committing one credit.
+2. Deliberately **withhold the response** or reset the connection.
+3. The consumer retries with the exact same **idempotency key**; the API returns the previously stored outcome.
+4. Assert the **provider-side ledger** shows **one effect**, even though HTTP attempts totaled two.
+5. Send the same key with a different payload; assert the API rejects or reports a conflict per contract.
 
-**Không dùng “số HTTP request == 1” làm invariant** khi mạng có thể timeout sau commit. Số request có thể >1; **số tác động nghiệp vụ** mới phải bằng 1.
+**Never assert "`HTTP requests == 1`" as the invariant** when networks can time out after commit. Request count can exceed 1; **business effect count** must equal 1.
 
-### 13.2. Nếu service đích không hỗ trợ idempotency
+### 13.2. When the Target Service Does Not Support Idempotency
 
-Nếu API không có idempotency key, chỉ dựa vào retry có thể tạo side effect trùng. Cần chiến lược khác: truy vấn trạng thái giao dịch từ phía đích, reconciliation theo external transaction ID, saga/bù trừ hoặc giao thức đối soát. Test các trường hợp outcome **không xác định**; không tự tuyên bố exactly-once.
+If the API has no idempotency key, blind retries can duplicate side effects. Another strategy is needed: querying transaction status from the target, reconciling by external transaction ID, sagas/compensation, or reconciliation jobs. Test **indeterminate** outcome cases; never claim exactly-once.
 
-### 13.3. Outbox để phát bước tiếp theo
+### 13.3. Outbox for Emitting the Next Step
 
-Nếu một consumer vừa ghi ledger vừa cần publish `LoyaltyCredited`, ghi **outbox mới trong cùng transaction với inbox + ledger**; relay thứ hai phát tới RabbitMQ. Test:
+If a consumer both writes a ledger row and needs to publish `LoyaltyCredited`, insert a **new outbox row inside the same transaction as the inbox + ledger**; a second relay publishes it to RabbitMQ. Test:
 
-- DB rollback → không có ledger và không có outbox kế tiếp.
-- DB commit → tồn tại cả ledger và outbox kế tiếp.
-- Relay phát lại → downstream consumer vẫn idempotent theo event/business key.
+- DB rollback → neither ledger row nor downstream outbox row exists.
+- DB commit → both ledger row and downstream outbox row exist.
+- Relay republish → downstream consumer remains idempotent per event/business key.
 
-Đây là cấu trúc composable: mỗi service chịu trách nhiệm transaction **nội bộ** của nó và chấp nhận giao nhận at-least-once giữa các service.
+This architecture is composable: each service guarantees its **internal** transaction atomicity while embracing at-least-once messaging between services.
 
-## 14. Test retry và dead-letter không làm sai nghiệp vụ
+## 14. Testing Retries and Dead-Lettering Without Corrupting Business State
 
-Một pipeline đạt “một lần cộng điểm” nhưng requeue lỗi vô hạn vẫn có thể gây quá tải. Test reliability nên gồm:
+A pipeline achieving "one loyalty credit" that still requeues errors infinitely can overload the system. Reliability tests should cover:
 
-| Trường hợp | Hành vi mong đợi | Assertion |
+| Case | Expected Behavior | Assertion |
 | --- | --- | --- |
-| JSON không hợp lệ | Reject không requeue | Không có inbox/ledger; DLQ có message nếu đã cấu hình |
-| Thiếu `eventId`/business key | Reject hoặc cách ly | Không có side effect; log có mã lỗi đã chuẩn hóa |
-| DB tạm mất kết nối | Retry có backoff/hạn mức | Không ack thành công giả; sau phục hồi chỉ áp dụng một lần |
-| Unique duplicate hợp lệ | Return bình thường, ACK | Không lỗi lặp; ledger vẫn một |
-| Cùng key nhưng payload khác | Cảnh báo conflict/audit theo policy | Không âm thầm ghi dữ liệu mới |
-| Retry hết giới hạn | Chuyển DLQ hoặc trạng thái can thiệp | Message không biến mất không dấu vết |
-| Replay message từ DLQ | Tiếp tục chống trùng | Không tăng ledger nếu đã được xử lý |
+| Invalid JSON | Reject without requeue | Zero inbox/ledger rows; DLQ holds message if configured |
+| Missing `eventId`/business key | Reject or quarantine | Zero side effects; logs emit standardized error code |
+| Transient DB disconnect | Retry with backoff/cap | Never falsely ACK; applies once after recovery |
+| Valid unique duplicate | Return cleanly, ACK | No repeated error; ledger stays at one |
+| Same key, different payload | Conflict alert/audit per policy | Never silently overwrites data |
+| Retries exhausted | Move to DLQ or intervention state | Message never vanishes silently |
+| Replay message from DLQ | Deduplication still holds | Ledger does not increment if already processed |
 
-`defaultRequeueRejected` của container và `ConditionalRejectingErrorHandler` có thể ảnh hưởng việc lỗi được requeue hay reject; behavior cụ thể tùy exception, retry interceptor và broker DLX. **Đừng giả định chỉ tạo một queue tên `.dlq` là message lỗi tự vào đó.** Phải khai báo dead-letter exchange/route và viết test với broker thực.
+Container `defaultRequeueRejected` and `ConditionalRejectingErrorHandler` control whether errors requeue or reject; exact behavior depends on exceptions, retry interceptors, and broker DLX setup. **Never assume simply naming a queue `.dlq` sends failed messages there automatically.** Declare dead-letter exchanges/routes and test against a real broker.
 
-## 15. Quan sát kết quả test: phải đo “effect”, không chỉ “delivery”
+## 15. Observing Test Outcomes: Measure "Effects", Not Just "Deliveries"
 
-### 15.1. Bộ assertion nên thu thập
+### 15.1. Metrics and Signals to Collect
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `payment_receipts` count | Command producer đã commit thành công bao nhiêu lần |
-| `outbox_event` count / status / attempts | Có ý định phát còn sót, đã confirm hay bị retry |
-| Publisher confirms ACK/NACK | Broker xác nhận hay từ chối publish |
-| Publisher returned messages | Publish tới exchange nhưng không route tới queue |
-| `consumer_inbox` unique keys | Có bao nhiêu business effect đã được chấp nhận |
-| `loyalty_ledger` count và tổng points | Kết quả nghiệp vụ cuối cùng |
-| Consumer delivery/redelivery attempts | Có thật sự nhận lặp không |
-| RabbitMQ ready/unacked, DLQ depth | Message đang chờ, chưa ack hoặc lỗi |
-| Outbox age (oldest unsent) | Độ trễ phục hồi và tình trạng relay |
-| End-to-end completion p95/p99 | SLA từ payment commit đến effect commit |
+| `payment_receipts` count | How many times producer commands committed |
+| `outbox_event` count / status / attempts | Pending publish intents, confirmed rows, retry counts |
+| Publisher confirms ACK/NACK | Broker accepted or rejected publishes |
+| Publisher returned messages | Published to exchange yet unroutable to any queue |
+| `consumer_inbox` unique keys | How many distinct business effects were accepted |
+| `loyalty_ledger` count and total points | Final business outcome |
+| Consumer delivery/redelivery attempts | Whether repeated deliveries actually occurred |
+| RabbitMQ ready/unacked, DLQ depth | Queued, unacknowledged, or failed messages |
+| Outbox age (oldest unsent) | Recovery lag and relay health |
+| End-to-end completion p95/p99 | SLA from payment commit to effect commit |
 
-Một test “at-least-once” đầy đủ phải chứng minh **ít nhất một delivery dẫn tới kết quả** trong điều kiện bình thường, và **gửi lại không tăng tác động** trong điều kiện lỗi. Chỉ đếm `@RabbitListener` invocation không đủ: code có thể chạy hai lần nhưng DB unique đã chặn trùng, hoặc code chạy một lần rồi transaction rollback.
+A complete "at-least-once" test proves **at least one delivery produces the outcome** under normal conditions, and **redeliveries never multiply effects** under failure conditions. Counting `@RabbitListener` invocations alone is insufficient: the listener might run twice while the DB unique key prevented duplicates, or run once and roll back.
 
-### 15.2. SQL kiểm tra invariant
+### 15.2. SQL Invariant Checks
 
 ```sql
--- Mỗi payment chỉ một receipt:
+-- Only one receipt per payment:
 SELECT payment_id, count(*) AS n
 FROM payment_receipts
 GROUP BY payment_id HAVING count(*) > 1;
 
--- Không có 2 marker trùng theo consumer/business key:
+-- No duplicate markers per consumer/business key:
 SELECT consumer_name, dedupe_key, count(*) AS n
 FROM consumer_inbox
 GROUP BY consumer_name, dedupe_key HAVING count(*) > 1;
 
--- Không có 2 lần cộng cùng payment/operation:
+-- No duplicate credits for the same payment/operation:
 SELECT payment_id, operation, count(*) AS n
 FROM loyalty_ledger
 GROUP BY payment_id, operation HAVING count(*) > 1;
 
--- Receipt thiếu outbox event:
+-- Receipts missing an outbox event:
 SELECT p.payment_id
 FROM payment_receipts p
 LEFT JOIN outbox_event o ON o.payment_id = p.payment_id
 WHERE o.event_id IS NULL;
 ```
 
-Ba câu query đầu thường phải trả **0 dòng** vì primary/unique constraints; câu cuối kiểm tra invariant producer, nhưng cần lưu ý ứng dụng có thể lưu một số receipt **không yêu cầu phát event** theo nghiệp vụ khác. Với schema mẫu của bài, mọi receipt đều phải có outbox event.
+The first three queries must return **0 rows** due to primary/unique constraints; the final query verifies the producer invariant, noting that some business domains may save receipts **without requiring an event**. Under this lesson's schema, every receipt must have an outbox event.
 
-**Không chỉ kiểm tra duplicate count = 0** rồi kết luận đúng: nếu hệ thống bỏ qua **tất cả** message, bảng ledger vẫn không trùng. Test phải đồng thời xác nhận expected effect count, tổng points, event payload đúng và latency trong SLA.
+**Never conclude correctness solely because duplicate count == 0**: if the system dropped **every** message, the ledger would have zero duplicates too. Tests must simultaneously verify expected effect counts, point totals, valid payloads, and SLA latency.
 
-## 16. Ma trận fault injection nên chạy trong CI
+## 16. Fault-Injection Matrix to Run in CI
 
 ```mermaid
 flowchart TD
-    A["Tạo payment command"] --> B["DB receipt + outbox"]
+    A["Create payment command"] --> B["DB receipt + outbox"]
     B --> C{"Inject failure?"}
-    C -->|Trước commit| R["Rollback → 0 receipt / 0 outbox"]
-    C -->|Sau commit| D["Outbox còn NEW"]
+    C -->|Before commit| R["Rollback → 0 receipts / 0 outbox"]
+    C -->|After commit| D["Outbox stays NEW"]
     D --> E["Relay publish"]
-    E --> F{"Kết quả publish"}
-    F -->|NACK / return / timeout| G["Giữ retryable, không SENT"]
+    E --> F{"Publish outcome"}
+    F -->|NACK / return / timeout| G["Keep retryable, not SENT"]
     F -->|ACK + routed| H["Mark SENT"]
     G --> E
     H --> I["Consumer: inbox + ledger"]
-    I --> J{"Inject sau DB commit?"}
-    J -->|Có| K["Không ACK / redelivery"]
+    I --> J{"Inject after DB commit?"}
+    J -->|Yes| K["No ACK / redelivery"]
     K --> I
-    J -->|Không| L["ACK"]
-    L --> M["Kiểm tra: đúng 1 business effect"]
+    J -->|No| L["ACK"]
+    L --> M["Verify: exactly 1 business effect"]
 ```
 
-| Test ID | Fault point | Assertion bắt buộc |
+| Test ID | Fault Point | Mandatory Assertion |
 | --- | --- | --- |
-| TX-01 | Sau receipt insert, trước outbox insert | Rollback cả receipt/outbox |
-| TX-02 | Sau outbox insert, trước commit | Rollback cả hai |
-| TX-03 | Hai command producer cùng paymentId | Một receipt và một outbox |
-| PUB-01 | Broker down trước publish | Outbox retryable, không lost event |
-| PUB-02 | Confirm ACK, nhưng routing trả lại message | Không mark SENT |
-| PUB-03 | Confirm đã tới, mark SENT lỗi | Republish cùng eventId, consumer chỉ một effect |
-| PUB-04 | Hai relay claim song song | Không claim trùng khi lease còn hiệu lực |
-| PUB-05 | Stale relay mark với claim token cũ | Update 0 rows; không ghi đè claim mới |
-| CON-01 | Ledger insert lỗi sau inbox insert | Rollback cả inbox/ledger |
-| CON-02 | Hai delivery cùng eventId | Một ledger row |
-| CON-03 | Hai eventId khác nhau, cùng paymentId | Một ledger row |
-| CON-04 | Consumer DB commit, listener fail trước ACK | Redelivery; ledger không nhân đôi |
-| CON-05 | Hai consumer đồng thời cùng paymentId | Unique constraint bảo vệ atomic effect |
-| CON-06 | Hai paymentId khác nhau của cùng customer | Hai effect hợp lệ, không dedup quá rộng |
-| EXT-01 | API ngoài commit rồi timeout | Retry cùng idempotency key, một effect phía provider |
-| ERR-01 | Payload không hợp lệ | Reject/DLQ, không có effect |
-| REC-01 | Broker restart giữa pipeline | Sau recovery đạt kết quả đúng và không mất event |
+| TX-01 | After receipt insert, before outbox insert | Both receipt and outbox roll back |
+| TX-02 | After outbox insert, before commit | Both roll back |
+| TX-03 | Two producer commands with same `paymentId` | One receipt and one outbox row |
+| PUB-01 | Broker down before publish | Outbox stays retryable; zero lost events |
+| PUB-02 | Confirm ACK, yet routing returns message | Never mark `SENT` |
+| PUB-03 | Confirm arrived, `markSent` fails | Republishes same `eventId`; consumer applies once |
+| PUB-04 | Two relays claim concurrently | No double claim while lease active |
+| PUB-05 | Stale relay marks with old claim token | Updates 0 rows; does not overwrite newer claim |
+| CON-01 | Ledger insert fails after inbox insert | Both inbox and ledger roll back |
+| CON-02 | Two deliveries with same `eventId` | One ledger row |
+| CON-03 | Two different `eventId`s, same `paymentId` | One ledger row |
+| CON-04 | Consumer DB commits, listener fails before ACK | Redelivery; ledger never doubles |
+| CON-05 | Two concurrent consumers, same `paymentId` | Unique constraint enforces atomic effect |
+| CON-06 | Two distinct `paymentId`s for same customer | Two valid effects; no over-deduplication |
+| EXT-01 | External API commits then times out | Retry with same idempotency key; one provider effect |
+| ERR-01 | Invalid payload | Reject/DLQ; zero side effects |
+| REC-01 | Broker restarts mid-pipeline | After recovery, accurate outcome and zero lost events |
 
-Các test ở trên chia thành suite nhanh (DB + messaging integration) và suite chaos chậm hơn (restart/kết nối bị cắt). Với fault khó kích hoạt đúng nanosecond, **test hook đặt ngay tại ranh giới** giúp kiểm chứng logic quyết định; chaos test bổ sung bằng chứng về network/connection recovery.
+Partition these tests into a fast suite (DB + messaging integration) and a slower chaos suite (restarts/connection drops). For faults requiring nanosecond-exact timing, **hooks placed right at boundaries** verify decision logic deterministically; chaos tests add confidence in network/connection recovery.
 
-## 17. Tránh test flaky và kết quả “xanh giả”
+## 17. Avoiding Flaky Tests and "False Greens"
 
-**Dùng `Thread.sleep` để kết luận không có duplicate.** Đợi 1 giây rồi thấy một row không chứng minh retry không xảy ra lúc 2 giây. Hãy đợi delivery attempts được xử lý, queue drain hoặc dùng latch/test hook rõ ràng.
+**Using `Thread.sleep` to conclude no duplicate occurred.** Waiting 1 second and seeing one row does not prove a retry didn't happen at second 2. Await delivery attempts, queue drain, or explicit latches/test hooks.
 
-**Dùng `@Transactional` trên test end-to-end.** Test rollback khiến outbox chưa commit; relay thread không thấy record và test không phản ánh production.
+**Putting `@Transactional` on end-to-end tests.** Test rollback leaves the outbox uncommitted; the relay thread never sees the row, making the test diverge from production.
 
-**Chỉ mock RabbitTemplate trong test publisher confirm.** Mock không thể xác minh broker ACK, mandatory returns hay routing. Dùng broker thật ở ít nhất một integration test.
+**Mocking only `RabbitTemplate` in publisher confirm tests.** Mocks cannot verify broker ACKs, mandatory returns, or routing. Use a real broker in at least one integration test.
 
-**Dùng H2 thay PostgreSQL cho `SKIP LOCKED` và unique race.** DB behavior không giống hoàn toàn; dùng PostgreSQL Testcontainers cho transaction/concurrency tests.
+**Substituting H2 for PostgreSQL in `SKIP LOCKED` and unique-race tests.** DB semantics differ; use PostgreSQL Testcontainers for transaction/concurrency tests.
 
-**Xóa queue khi listener vẫn đang consume.** Dễ tạo sự cố ngẫu nhiên và rò message giữa test. Đặt eventId/paymentId duy nhất, dùng test isolation hoặc stop listener trước purge khi cần.
+**Purging queues while listeners are still consuming.** Causes erratic failures and cross-test leaks. Use unique `eventId`/`paymentId` values, isolate tests, or stop listeners before purging.
 
-**Cho scheduler tự chạy trong test đang cố inject fault.** Relay có thể lấy row trước khi test arm hook. Cấu hình manual polling trong suite deterministic và một suite khác thử auto scheduling thực tế.
+**Letting the scheduler run automatically during fault-injection tests.** The relay may claim the row before the test arms its hook. Use manual polling in deterministic suites and a separate suite for real auto-scheduling.
 
-**Sử dụng cùng database/schema giữa các test chạy parallel.** Hai test có thể xóa/claim outbox của nhau; dùng schema riêng hoặc thiết kế test isolation. JUnit/Testcontainers extension không đảm bảo phù hợp với mọi kiểu parallel lifecycle.
+**Sharing the same database/schema across parallel tests.** Two tests can delete or claim each other's outbox rows; isolate schemas or disable conflicting parallelism. JUnit/Testcontainers extensions do not automatically fit every parallel lifecycle.
 
-**Không quan sát publisher return.** Confirm ACK cho một message không route vẫn có thể làm test xanh giả nếu chỉ kiểm tra `isAck()`.
+**Ignoring publisher returns.** Confirm ACK on an unroutable message produces a false green if you only check `isAck()`.
 
-**Đếm HTTP attempts thay vì business effects.** Với timeout sau commit, HTTP request có thể được gọi lại; mục tiêu là một tác động tại provider nhờ idempotency key.
+**Counting HTTP attempts instead of business effects.** On post-commit timeouts, HTTP calls repeat; the goal is one provider-side effect via an idempotency key.
 
-**Suy ra atomicity DB–RabbitMQ từ `channelTransacted=true`.** Spring AMQP transaction synchronization là best-effort; các test phải có cửa sổ hai bên không đồng bộ và outbox bền vững.
+**Assuming DB–RabbitMQ atomicity from `channelTransacted=true`.** Spring AMQP transaction synchronization is best-effort; tests must still cover the split-failure window and durable outbox.
 
-**Giữ `eventId` khác giữa các lần relay retry.** Consumer dedup theo eventId thất bại. Test phải assert outbox ID cố định, ngay cả khi correlation ID theo publish attempt thay đổi.
+**Generating a new `eventId` on each relay retry.** Consumer `eventId` deduplication breaks. Tests must assert a constant outbox `eventId`, even as per-attempt correlation IDs change.
 
-**Bắt exception và return bình thường ở listener.** Container `AUTO` có thể ACK dù DB chưa commit; test cần inject lỗi để bảo đảm exception không bị nuốt.
+**Catching exceptions and returning normally in listeners.** An `AUTO` container can ACK even if the DB didn't commit; tests must inject errors to verify exceptions aren't swallowed.
 
-## 18. Checklist trước khi chấp nhận hệ thống
+## 18. Pre-Acceptance System Checklist
 
-1. Đã định nghĩa **bất biến nghiệp vụ** bằng số dòng, số tiền/điểm và khóa duy nhất chưa?
-2. `payment_receipts` và `outbox_event` có commit/rollback **cùng transaction DB** không?
-3. Command lặp cùng `paymentId` có tạo thêm event không? Payload khác nhưng cùng key có được phát hiện xung đột?
-4. Outbox relay có **claim atomic, lease và claim token** để chạy nhiều instance không?
-5. Khi publisher **timeout hoặc mất confirm**, row có còn retryable không và `eventId` có giữ nguyên?
-6. Khi broker ACK nhưng message **unroutable**, relay có từ chối mark SENT không?
-7. Consumer có **business key** thích hợp và unique constraint trong database không?
-8. Inbox marker và side effect có cùng commit/rollback không? Có test lỗi sau insert marker không?
-9. Có test **DB commit xong nhưng chưa ACK** và **hai consumer xử lý đồng thời** không?
-10. Tác động ngoài DB có idempotency key tại đích hoặc phương án reconcile không?
-11. Có test retry/DLQ, poison message và broker recovery mà không tạo requeue storm không?
-12. Test end-to-end có chạy **broker + database thật**, tách dữ liệu và không bị `@Transactional` test rollback che lỗi không?
-13. Có quan sát cả **completion, duplicate, outbox age, confirm/return, redelivery và DLQ** không?
-14. Có chạy lại suite dưới tải song song và diễn tập broker outage ở CI/pre-production không?
+1. Are **business invariants** defined via row counts, point/money totals, and unique keys?
+2. Do `payment_receipts` and `outbox_event` commit/roll back in the **same DB transaction**?
+3. Does repeating a command with the same `paymentId` avoid extra events? Are conflicting payloads with the same key caught?
+4. Does the outbox relay use **atomic claims, leases, and claim tokens** to run safely across multiple instances?
+5. On publisher **timeout or lost confirm**, does the row remain retryable with its `eventId` unchanged?
+6. When the broker ACKs yet the message is **unroutable**, does the relay refuse to mark `SENT`?
+7. Does the consumer enforce an appropriate **business key** and database unique constraint?
+8. Do the inbox marker and side effect commit/roll back together? Is failure after inserting the marker tested?
+9. Are both **DB committed before ACK** and **two concurrent consumers** tested?
+10. Do external non-DB effects use target idempotency keys or reconciliation?
+11. Are retries/DLQ, poison messages, and broker recovery tested without causing requeue storms?
+12. Do end-to-end tests run against a **real broker + real database**, with isolated data and no `@Transactional` test rollback masking bugs?
+13. Are **completion, duplicates, outbox age, confirms/returns, redeliveries, and DLQs** all observed?
+14. Is the suite re-run under parallel load and simulated broker outages in CI/pre-production?
 
-**Kết luận:** với Spring AMQP, kiểm thử đáng tin cậy không dừng ở việc `RabbitTemplate` đã gửi và `@RabbitListener` đã được gọi. Hãy **chứng minh transaction DB nguyên tử ở từng service, outbox không đánh mất ý định gửi, broker confirm/return được kiểm tra đúng và consumer idempotent giữ một tác động nghiệp vụ qua mọi lần redelivery/retry**. Kết hợp test unit, PostgreSQL/RabbitMQ Testcontainers, fault injection, Awaitility và quan sát invariant sẽ giúp phát hiện các lỗi chỉ xuất hiện ở những khoảnh khắc xấu nhất của hệ thống bất đồng bộ.
+**Conclusion:** With Spring AMQP, reliable testing does not stop at verifying `RabbitTemplate` sent and `@RabbitListener` ran. **Prove atomic DB transactions per service, durable outbox intent, proper broker confirm/return handling, and idempotent consumers preserving a single business effect across all redeliveries and retries.** Combining unit tests, PostgreSQL/RabbitMQ Testcontainers, fault injection, Awaitility, and invariant checks uncovers bugs that surface only during the worst moments in asynchronous systems.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AMQP — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): `channelTransacted`, `RabbitTransactionManager`, best-effort one-phase commit và giới hạn XA.
-- [Spring AMQP — Testing Support](https://docs.spring.io/spring-amqp/reference/testing.html): `spring-rabbit-test`, `@RabbitListenerTest`, `RabbitListenerTestHarness`, `TestRabbitTemplate` và test với broker.
-- [Spring AMQP — Correlated Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `CorrelationData.getFuture()`, `getReturned()`, `mandatory` và thứ tự return trước confirm.
-- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `AcknowledgeMode.AUTO`, requeue/retry và container behavior.
-- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): lỗi fatal, reject không requeue và phối hợp DLQ.
-- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection` và `@DynamicPropertySource`.
-- [Testcontainers for Java — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): dependency RabbitMQ module và container test.
-- [Testcontainers for Java — PostgreSQL Module](https://java.testcontainers.org/modules/databases/postgres/): PostgreSQL thật cho SQL/transaction tests.
-- [Testcontainers for Java — JUnit 5 Integration](https://java.testcontainers.org/test_framework_integration/junit_5/): `@Testcontainers`, `@Container` và lifecycle.
-- [RabbitMQ — Publisher Confirms](https://www.rabbitmq.com/docs/confirms): publisher ACK/NACK, consumer acknowledgment, mất kết nối và redelivery.
+- [Spring AMQP — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): `channelTransacted`, `RabbitTransactionManager`, best-effort one-phase commit, and XA limits.
+- [Spring AMQP — Testing Support](https://docs.spring.io/spring-amqp/reference/testing.html): `spring-rabbit-test`, `@RabbitListenerTest`, `RabbitListenerTestHarness`, `TestRabbitTemplate`, and broker testing.
+- [Spring AMQP — Correlated Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `CorrelationData.getFuture()`, `getReturned()`, `mandatory`, and return-before-confirm ordering.
+- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `AcknowledgeMode.AUTO`, requeue/retry, and container behavior.
+- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): fatal errors, reject without requeue, and DLQ coordination.
+- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection` and `@DynamicPropertySource`.
+- [Testcontainers for Java — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): RabbitMQ module dependency and test containers.
+- [Testcontainers for Java — PostgreSQL Module](https://java.testcontainers.org/modules/databases/postgres/): real PostgreSQL for SQL/transaction tests.
+- [Testcontainers for Java — JUnit 5 Integration](https://java.testcontainers.org/test_framework_integration/junit_5/): `@Testcontainers`, `@Container`, and lifecycle.
+- [RabbitMQ — Publisher Confirms](https://www.rabbitmq.com/docs/confirms): publisher ACK/NACK, consumer acknowledgements, disconnects, and redelivery.

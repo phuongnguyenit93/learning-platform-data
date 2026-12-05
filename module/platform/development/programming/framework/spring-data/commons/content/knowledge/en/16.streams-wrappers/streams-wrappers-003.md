@@ -1,59 +1,59 @@
-# Ranh giới giao dịch khi tiêu thụ stream
+# Transaction Boundaries When Consuming a Stream
 
-Trong chương **Luồng và wrapper** của Spring Data Commons (`SPRING_DATA_COMMONS`), một repository có thể biểu diễn nhiều kết quả bằng `Stream<T>`. Khi stream còn phụ thuộc tài nguyên của kho dữ liệu, thao tác đọc chưa kết thúc chỉ vì repository đã trả về một đối tượng Java.
+In the **Streams and Wrappers** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`), a repository can represent multiple results with `Stream<T>`. When a stream still depends on data store resources, the read operation has not ended simply because the repository returned a Java object.
 
-Ranh giới cần thiết kế là **đơn vị công việc bao trùm việc mở stream, tiêu thụ dữ liệu và đóng stream**. Với kho dữ liệu yêu cầu giao dịch trong lúc đọc, cả ba việc phải diễn ra khi giao dịch phù hợp vẫn còn hiệu lực.
+The boundary to design is **the unit of work that encompasses opening the stream, consuming the data, and closing the stream**. For data stores that require a transaction during reading, all three steps must take place while an appropriate transaction remains active.
 
-Bài học dùng luồng xử lý mệnh lệnh, đồng bộ, trên cùng thread. Ví dụ giao dịch sử dụng Spring Data JPA; chúng không phải cam kết rằng mọi module Spring Data có cùng cách giữ connection, cursor hoặc session.
+This lesson uses an imperative, synchronous flow on the same thread. Transaction examples use Spring Data JPA; they are not a guarantee that every Spring Data module manages connections, cursors, or sessions in the same way.
 
-## 1. Phân biệt giao dịch, stream và dữ liệu đã lấy xong
+## 1. Distinguish Transaction, Stream, and Fetched Result
 
-Ba đối tượng sau có vòng đời khác nhau:
+The following three objects have distinct lifecycles:
 
-| Đối tượng | Vai trò | Điểm cần xác định |
+| Object | Role | Points to determine |
 | --- | --- | --- |
-| Giao dịch | Định nghĩa phạm vi đọc hoặc ghi và cách hoàn tất công việc. | Ai mở, ai kết thúc, có tham gia giao dịch bên ngoài không? |
-| Stream kết quả truy vấn | Cho phép ứng dụng duyệt kết quả theo pipeline. | Nguồn có còn cần tài nguyên của store trong khi duyệt không? |
-| Kết quả đã tính xong | Ví dụ tổng tiền hoặc danh sách DTO có trường giá trị. | Có còn truy cập entity hoặc thuộc tính lazy sau khi trả về không? |
+| Transaction | Defines the read or write scope and how work completes. | Who opens it, who ends it, and does it participate in an outer transaction? |
+| Query result stream | Allows the application to traverse results through a pipeline. | Does the source still require store resources during traversal? |
+| Computed result | For example, a monetary total or a list of DTOs with value fields. | Will entities or lazy properties still be accessed after returning? |
 
-Trong Spring Data, hỗ trợ kiểu trả về `Stream<T>` phụ thuộc module. Stream truy vấn có thể giữ tài nguyên riêng của store và cần được đóng sau khi dùng. Không suy diễn quy tắc quản lý tài nguyên của một stream truy vấn từ `List.of(...).stream()`. Xem [Spring Data Commons: Streaming Query Results](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.query-streaming).
+In Spring Data, support for returning `Stream<T>` depends on the module. A query stream may hold store-specific resources and must be closed after use. Do not infer the resource management rules of a query stream from `List.of(...).stream()`. See [Spring Data Commons: Streaming Query Results](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.query-streaming).
 
-Ví dụ nghiệp vụ xuyên suốt: tính tổng tiền hóa đơn có trạng thái `READY` của một tenant. Caller cần nhận một `BigDecimal` đã tính xong; caller không cần giữ quyền điều khiển một nguồn đọc cơ sở dữ liệu.
+Running business example: compute the total amount of invoices with status `READY` for a tenant. The caller needs a computed `BigDecimal`; the caller does not need to retain control over a database read source.
 
-## 2. Trì hoãn tiêu thụ không có nghĩa trì hoãn mọi hoạt động của truy vấn
+## 2. Deferring Consumption Does Not Mean Deferring All Query Activity
 
-Các phép toán trung gian của Java Stream như `map` và `filter` tạo pipeline. Phép toán kết thúc như `reduce`, `forEach` hoặc `findFirst` kích hoạt việc tiêu thụ nguồn. Đây là ngữ nghĩa của [Java Stream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Stream.html).
+Java Stream intermediate operations like `map` and `filter` build a pipeline. Terminal operations such as `reduce`, `forEach`, or `findFirst` trigger consumption of the source. These are the semantics of [Java Stream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Stream.html).
 
-Tuy nhiên, lời gọi repository vẫn có thể chuẩn bị hoặc thực thi truy vấn, mở tài nguyên và kiểm tra giao dịch ngay lúc tạo stream. Việc lấy thêm hàng cũng có thể tiếp tục trong khi duyệt. Không dùng quy tắc “Java Stream là lazy” để kết luận rằng chưa có truy cập store trước terminal operation.
+However, the repository call may still prepare or execute the query, open resources, and check the transaction at the moment the stream is created. Fetching additional rows may also continue during traversal. Do not use the rule "Java Streams are lazy" to conclude that no store access occurs before the terminal operation.
 
-Có thể hình dung một lượt đọc như sau:
+A read pass can be visualized as follows:
 
 ```text
 Caller
-  -> đi qua proxy giao dịch của service
-  -> bắt đầu hoặc tham gia giao dịch phù hợp
-  -> gọi repository, nhận stream
-  -> duyệt và tính kết quả
-  -> đóng stream
-  -> service hoàn tất
-  -> phạm vi giao dịch kết thúc hoặc quay về giao dịch ngoài
-  -> caller nhận kết quả đã tính xong
+  -> goes through the service's transactional proxy
+  -> starts or joins an appropriate transaction
+  -> calls repository, receives stream
+  -> traverses and computes result
+  -> closes stream
+  -> service completes
+  -> transaction scope ends or returns to outer transaction
+  -> caller receives the computed result
 ```
 
-Nếu service tham gia một giao dịch bên ngoài, việc service trả về chưa đồng nghĩa giao dịch vật lý đã commit. Điều quan trọng tại đây là stream đã được tiêu thụ và đóng trước khi rời phạm vi mà service kiểm soát.
+If the service joins an outer transaction, the service returning does not mean the physical transaction has committed. What matters here is that the stream has been consumed and closed before leaving the scope controlled by the service.
 
-## 3. Repository khai báo query chưa đủ xác định ranh giới tiêu thụ
+## 3. Declaring a Query in a Repository Does Not Define the Consumption Boundary
 
-Giả sử ứng dụng có entity JPA `Invoice` với các thuộc tính sau:
+Suppose the application has a JPA entity `Invoice` with the following properties:
 
-| Thuộc tính | Kiểu Java | Giả định của ví dụ |
+| Property | Java type | Example assumption |
 | --- | --- | --- |
-| `id` | `Long` | Định danh không null, có thứ tự ổn định. |
-| `tenantId` | `String` | Định danh tenant cần lọc. |
-| `state` | `String` | Một giá trị có thể là `READY`. |
-| `amount` | `BigDecimal` | Không null; các hóa đơn trong báo cáo dùng cùng đơn vị tiền. |
+| `id` | `Long` | Non-null identifier with stable ordering. |
+| `tenantId` | `String` | Tenant identifier to filter by. |
+| `state` | `String` | One possible value is `READY`. |
+| `amount` | `BigDecimal` | Non-null; invoices in the report use the same currency unit. |
 
-Entity đã được mapping, có getter tương ứng và repository scanning đã được cấu hình cho JPA. Repository chỉ cần khai báo khả năng truy vấn:
+Assume the entity is mapped, has corresponding getters, and repository scanning is configured for JPA. The repository only needs to declare the query capability:
 
 ```java
 import java.util.stream.Stream;
@@ -69,15 +69,15 @@ public interface InvoiceRepository extends Repository<Invoice, Long> {
 }
 ```
 
-`Repository` là abstraction chung; implementation thực tế do Spring Data JPA cung cấp trong ví dụ này. Tên method diễn đạt bộ lọc và thứ tự, còn kiểu trả về diễn đạt cách tiêu thụ.
+`Repository` is the common abstraction; the actual implementation is provided by Spring Data JPA in this example. The method name expresses the filter and ordering, while the return type expresses the consumption style.
 
-Theo [Spring Data JPA: Transactionality](https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html), query method tự khai báo không tự nhận cấu hình giao dịch mặc định giống mọi method CRUD được kế thừa. Service có thể định nghĩa giao dịch bao trùm query và việc sử dụng kết quả.
+According to [Spring Data JPA: Transactionality](https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html), user-declared query methods do not automatically receive the same default transaction configuration as inherited CRUD methods. A service can define a transaction encompassing both the query and result usage.
 
-Không lấy việc một method đọc CRUD có giao dịch để suy ra rằng mọi derived query trả stream đều có giao dịch phù hợp ở caller.
+Do not take the fact that a CRUD read method is transactional to infer that every stream-returning derived query automatically has an appropriate transaction for its caller.
 
-## 4. Service tính xong kết quả trước khi trả về
+## 4. The Service Finishes Computing the Result Before Returning
 
-Một service cho đơn vị công việc trên:
+A service for the unit of work above:
 
 ```java
 import java.math.BigDecimal;
@@ -114,24 +114,24 @@ public class InvoiceReportService {
 }
 ```
 
-Caller gọi `totalReadyAmount` qua bean do Spring quản lý. Cấu hình giao dịch phải được kích hoạt và sử dụng transaction manager tương ứng với persistence unit của repository.
+The caller invokes `totalReadyAmount` through a Spring-managed bean. Transaction configuration must be enabled and use the transaction manager matching the repository's persistence unit.
 
-Các bước trong method có cùng phạm vi:
+The steps inside the method share the same scope:
 
-1. Repository nhận lời gọi khi giao dịch đang có hiệu lực.
-2. `reduce` tính tổng ngay trong thân method.
-3. `try-with-resources` đóng stream khi rời khối.
-4. Giá trị tiền đã tính xong được trả về qua proxy giao dịch.
+1. The repository receives the call while the transaction is active.
+2. `reduce` computes the sum directly inside the method body.
+3. `try-with-resources` closes the stream when exiting the block.
+4. The computed monetary amount is returned through the transactional proxy.
 
-Nếu không có hóa đơn phù hợp, phép cộng với identity `BigDecimal.ZERO` trả về số không. Nếu một bước đọc ném lỗi, method không trả một tổng tiền từng phần như thể báo cáo đã hoàn thành.
+If there are no matching invoices, addition with identity `BigDecimal.ZERO` returns zero. If a read step throws an error, the method does not return a partial total as though the report succeeded.
 
-Dòng `return` bên trong `try` không bỏ qua việc đóng tài nguyên: Java tính giá trị trả về rồi thực hiện phần đóng trước khi method thực sự hoàn tất.
+The `return` statement inside `try` does not bypass resource closing: Java evaluates the return value and then executes the close step before the method actually completes.
 
-Ví dụ dùng stream để minh họa vòng đời giao dịch. Nếu nhu cầu chỉ là một phép tổng hợp có thể biểu diễn trực tiếp ở store, một query tổng hợp cũng là lựa chọn cần đánh giá theo use case.
+The example uses a stream to illustrate transaction lifecycle. If the requirement is merely an aggregation that can be expressed directly in the store, an aggregate query is also an option to evaluate per use case.
 
-## 5. Vì sao trả stream ra khỏi service dễ làm mất phạm vi cần thiết?
+## 5. Why Returning a Stream Out of a Service Easily Loses the Required Scope
 
-Xét thiết kế sau:
+Consider the following design:
 
 ```java
 @Transactional(readOnly = true)
@@ -143,7 +143,7 @@ public Stream<Invoice> openReadyInvoices(String tenantId) {
 }
 ```
 
-Caller mới thực hiện phần tiêu thụ:
+The caller performs the consumption separately:
 
 ```java
 try (Stream<Invoice> invoices = service.openReadyInvoices("ACME")) {
@@ -153,26 +153,26 @@ try (Stream<Invoice> invoices = service.openReadyInvoices("ACME")) {
 }
 ```
 
-Giả sử caller không có giao dịch bao trùm và service vừa tạo một giao dịch mới. Giao dịch của service kết thúc khi method trả về. Phần `reduce` ở caller diễn ra sau đó, trong khi nguồn vẫn có thể cần tài nguyên gắn với giao dịch vừa kết thúc.
+Suppose the caller has no enclosing transaction and the service just created a new one. The service's transaction ends when the method returns. The `reduce` in the caller happens afterward, while the source may still need resources tied to the transaction that just ended.
 
-Trong triển khai Spring Data JPA, đường thực thi stream còn có thể phát hiện việc thiếu giao dịch bao quanh trước khi trả stream. Có thể xem cơ chế này trong [JpaQueryExecution.StreamExecution, Spring Data JPA 3.5.0](https://github.com/spring-projects/spring-data-jpa/blob/3.5.0/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/query/JpaQueryExecution.java). Đây là minh họa theo một implementation, không phải thông báo lỗi chung cho mọi store.
+In Spring Data JPA's implementation, the stream execution path can even detect the missing surrounding transaction before returning the stream. You can inspect this mechanism in [JpaQueryExecution.StreamExecution, Spring Data JPA 3.5.0](https://github.com/spring-projects/spring-data-jpa/blob/3.5.0/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/query/JpaQueryExecution.java). This is an illustration from one implementation, not a universal error message across all stores.
 
-Các thiết kế cần được phân biệt:
+Design patterns that must be distinguished:
 
-| Cách tổ chức | Điều cần kết luận |
+| Organization pattern | Conclusion to draw |
 | --- | --- |
-| Service mở giao dịch, tiêu thụ và đóng stream trước khi trả kết quả | Vòng đời đọc nằm trong phạm vi service kiểm soát. |
-| Service mở giao dịch mới rồi trả một stream chưa tiêu thụ | Annotation trên service không tự kéo dài giao dịch đến lúc caller duyệt. |
-| Caller có giao dịch bao trùm cả lời gọi service và việc tiêu thụ | Có thể phù hợp nếu cùng tài nguyên, cùng thread và stream được đóng trong phạm vi đó. |
-| Service trả DTO đã được tạo đầy đủ | Caller không cần tiếp tục đọc từ stream truy vấn đó. |
+| Service opens transaction, consumes, and closes stream before returning result | The read lifecycle stays within the scope controlled by the service. |
+| Service opens a new transaction and returns an unconsumed stream | The annotation on the service does not extend the transaction until the caller iterates. |
+| Caller has a transaction enclosing both the service call and consumption | May work if using the same resources, same thread, and the stream is closed within that scope. |
+| Service returns fully constructed DTOs | The caller no longer needs to continue reading from that query stream. |
 
-Đặt `@Transactional` chỉ tại repository cũng không thay thế việc thiết kế phạm vi của caller. Cần biết giao dịch nào còn tồn tại khi terminal operation chạy.
+Putting `@Transactional` only on the repository also does not replace designing the caller's scope. You must know which transaction remains alive when the terminal operation runs.
 
-## 6. Đóng stream và kết thúc giao dịch là hai trách nhiệm
+## 6. Closing the Stream and Ending the Transaction Are Two Responsibilities
 
-Một terminal operation hoàn tất việc tính toán, nhưng không thay cho lời gọi `close()` của stream. `BaseStream.close()` gọi các close handler của pipeline; xem [Java BaseStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/BaseStream.html).
+A terminal operation finishes computing the result, but does not substitute for calling `close()` on the stream. `BaseStream.close()` invokes the pipeline's close handlers; see [Java BaseStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/BaseStream.html).
 
-Vì vậy, vẫn cần `try-with-resources` ngay cả khi chỉ lấy một phần tử:
+Therefore, `try-with-resources` is still needed even when taking only one element:
 
 ```java
 import java.math.BigDecimal;
@@ -181,7 +181,7 @@ import java.util.Optional;
 public record InvoiceLine(Long id, BigDecimal amount) {}
 ```
 
-Đoạn method sau đặt trong service có repository ở trên:
+The following method is placed in the service that uses the repository above:
 
 ```java
 @Transactional(readOnly = true)
@@ -202,41 +202,41 @@ public Optional<InvoiceLine> firstReadyInvoice(String tenantId) {
 }
 ```
 
-`findFirst` có thể kết thúc mà chưa duyệt hết nguồn. Khối `try` vẫn đóng stream. Kết quả trả về chứa `Long` và `BigDecimal`, không chứa entity hoặc hàm đọc lazy cần gọi sau này.
+`findFirst` may finish without traversing the entire source. The `try` block still closes the stream. The returned result holds `Long` and `BigDecimal`, without holding entities or lazy accessors that would need to be invoked later.
 
-Hai nhận định cần giữ riêng:
+Two facts to keep separate:
 
-- Đóng stream giải phóng những tài nguyên mà stream sở hữu theo implementation.
-- Đóng stream không phải lệnh commit giao dịch nghiệp vụ.
+- Closing the stream releases the resources owned by the stream per its implementation.
+- Closing the stream is not a command to commit the business transaction.
 
-Tương tự, không dùng việc giao dịch cuối cùng sẽ kết thúc làm lý do để bỏ qua trách nhiệm đóng stream.
+Likewise, do not use the fact that the transaction will eventually end as a reason to skip the responsibility of closing the stream.
 
-## 7. readOnly và propagation không tạo thêm thời gian sống cho stream
+## 7. readOnly and propagation Do Not Extend a Stream's Lifetime
 
-`@Transactional(readOnly = true)` mô tả một giao dịch phục vụ đọc. Đây là hint cho hạ tầng, không phải cơ chế bảo đảm rằng mọi thao tác ghi đều bị chặn. Cấu hình rollback mặc định và ý nghĩa các thuộc tính được mô tả trong [API Transactional](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/annotation/Transactional.html).
+`@Transactional(readOnly = true)` describes a transaction intended for reading. It is a hint to the infrastructure, not a guarantee that all write operations are blocked. Default rollback rules and attribute meanings are documented in the [Transactional API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/annotation/Transactional.html).
 
-Trong ví dụ, `readOnly` phù hợp vì service chỉ đọc giá trị và tính tổng. Nếu consumer thay đổi entity hoặc gọi nghiệp vụ ghi, cần xác định một đơn vị công việc khác và cấu hình tương ứng.
+In the example, `readOnly` fits because the service only reads values and computes a sum. If a consumer modifies entities or invokes write logic, a different unit of work and corresponding configuration must be defined.
 
-Với propagation mặc định `REQUIRED`, method có thể tạo giao dịch mới hoặc tham gia giao dịch đang tồn tại. Khi tham gia, các đặc tính giao dịch ngoài thường chi phối giao dịch thực tế. Không mặc định annotation của method con tạo một giao dịch đọc độc lập. Xem [Spring Framework: Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html).
+With the default propagation `REQUIRED`, a method may create a new transaction or join an existing one. When joining, the outer transaction's characteristics usually govern the actual transaction. Do not assume an inner method's annotation creates an independent read-only transaction. See [Spring Framework: Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html).
 
-Ví dụ suy luận:
+Example trace:
 
 ```text
-Outer service đã có giao dịch
-    -> gọi report service dùng REQUIRED
-    -> đọc và đóng stream
-    -> report service trả kết quả
-    -> outer service tiếp tục công việc
-    -> outer service mới kết thúc giao dịch của nó
+Outer service already has a transaction
+    -> calls report service using REQUIRED
+    -> reads and closes stream
+    -> report service returns result
+    -> outer service continues work
+    -> outer service later ends its transaction
 ```
 
-Đổi sang `REQUIRES_NEW` không sửa thiết kế trả stream chưa tiêu thụ: nếu method sở hữu giao dịch mới kết thúc trước lúc caller đọc, vấn đề thời gian sống vẫn còn.
+Switching to `REQUIRES_NEW` does not fix a design that returns an unconsumed stream: if the method owning the new transaction returns before the caller reads, the lifetime problem still remains.
 
-## 8. Dùng callback để giữ quyền sở hữu stream tại service
+## 8. Using a Callback to Keep Stream Ownership in the Service
 
-Khi cần xử lý từng dòng thay vì trả tổng tiền, service có thể nhận một callback đồng bộ. Service giữ quyền mở và đóng nguồn; callback chỉ nhận dữ liệu giá trị.
+When row-by-row processing is needed instead of returning a total, the service can accept a synchronous callback. The service retains ownership of opening and closing the source; the callback only receives value data.
 
-Đoạn method sau cũng thuộc service sử dụng `InvoiceRepository`:
+The following method also belongs to the service using `InvoiceRepository`:
 
 ```java
 import java.util.Objects;
@@ -266,19 +266,19 @@ public void visitReadyInvoices(
 }
 ```
 
-Hợp đồng của method là callback chạy đồng bộ trong lúc service đang duyệt. Caller không nhận `Stream` hoặc `Iterator` để giữ lại.
+The method's contract is that the callback runs synchronously while the service is traversing. The caller does not receive a `Stream` or `Iterator` to retain.
 
-Giả sử callback định dạng mỗi dòng rồi ghi vào một bộ đệm có giới hạn. Tốc độ callback quyết định tốc độ service hoàn thành lượt đọc. Nếu callback chờ một hệ thống bên ngoài lâu, giao dịch đọc cũng phải chờ theo.
+Suppose the callback formats each line and writes it to a bounded buffer. The callback's speed dictates how fast the service finishes the read pass. If the callback waits on a slow external system, the read transaction must wait along with it.
 
-Nếu callback đẩy `InvoiceLine` sang một hàng đợi để xử lý sau, công việc sau đó nằm ngoài phạm vi giao dịch của lượt duyệt. Chỉ dữ liệu giá trị đã được tạo là thứ chuyển sang; giao dịch không đi cùng DTO.
+If the callback pushes `InvoiceLine` onto a queue for later processing, subsequent work lies outside the read pass's transaction scope. Only the constructed value data crosses over; the transaction does not travel with the DTO.
 
-Thiết kế callback giúp nhìn rõ ownership tài nguyên, nhưng không tự tạo chính sách retry, checkpoint hoặc hoàn tất đồng thời với hệ thống nhận dữ liệu.
+The callback design makes resource ownership visible, but it does not automatically create retry, checkpointing, or coordinated completion policies with the receiving system.
 
-## 9. TransactionTemplate: đặt toàn bộ việc tiêu thụ trong callback giao dịch
+## 9. TransactionTemplate: Putting All Consumption Inside a Transaction Callback
 
-Có thể định nghĩa phạm vi bằng lập trình khi ranh giới công việc dễ diễn đạt bằng callback. Với luồng mệnh lệnh, Spring cung cấp `TransactionTemplate`; xem [Programmatic Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html).
+Scopes can be defined programmatically when the work boundary is cleanly expressed with a callback. For imperative flows, Spring provides `TransactionTemplate`; see [Programmatic Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html).
 
-Một phiên bản khác của service tính tổng:
+Another version of the summing service:
 
 ```java
 import java.math.BigDecimal;
@@ -324,9 +324,9 @@ public class ProgrammaticInvoiceReport {
 }
 ```
 
-Transaction manager được inject phải quản lý đúng tài nguyên JPA đang dùng. Nếu ứng dụng có nhiều manager, cần chọn bean đúng theo cấu hình của ứng dụng.
+The injected transaction manager must manage the exact JPA resources in use. If the application has multiple managers, select the right bean according to the application configuration.
 
-Callback phải trả kết quả đã tính xong. Không viết:
+The callback must return the computed result. Do not write:
 
 ```java
 Stream<Invoice> invoices = readTransaction.execute(status ->
@@ -334,13 +334,13 @@ Stream<Invoice> invoices = readTransaction.execute(status ->
 );
 ```
 
-Đoạn trên lại đưa công việc đọc ra ngoài callback. `TransactionTemplate` quản lý thời gian chạy callback; nó không theo dõi lần tiêu thụ tương lai của một Java Stream được callback trả về. Xem hợp đồng [TransactionTemplate.execute](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/support/TransactionTemplate.html).
+That snippet moves the reading work back outside the callback. `TransactionTemplate` manages the execution duration of the callback; it does not track future consumption of a Java Stream returned from the callback. See the [TransactionTemplate.execute](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/support/TransactionTemplate.html) contract.
 
-Cũng không mở stream trước rồi mới bao terminal operation trong một giao dịch khác. Việc tạo nguồn có thể đã yêu cầu giao dịch, và tài nguyên nguồn không tự chuyển sang giao dịch mới.
+Nor should you open the stream first and then wrap only the terminal operation in another transaction. Creating the source may already require a transaction, and the source's resources do not automatically migrate to a new transaction.
 
-## 10. Lời gọi phải đi qua cơ chế giao dịch thực tế
+## 10. Calls Must Pass Through the Actual Transaction Mechanism
 
-Trong chế độ proxy thông thường, annotation chỉ có tác dụng khi lời gọi đi qua proxy phù hợp. Một lời gọi nội bộ như sau không tự tạo giao dịch mới cho helper:
+In standard proxy mode, annotations only take effect when calls pass through the appropriate proxy. An internal self-call like the following does not create a new transaction for the helper:
 
 ```java
 public BigDecimal runReport(String tenantId) {
@@ -349,102 +349,102 @@ public BigDecimal runReport(String tenantId) {
 
 @Transactional(readOnly = true)
 public BigDecimal totalReadyAmount(String tenantId) {
-    // Mở, tiêu thụ và đóng stream ở đây.
-    // Nếu runReport chưa có giao dịch thì annotation của lời gọi
-    // this.totalReadyAmount không tự bổ sung giao dịch trong proxy mode.
+    // Open, consume, and close the stream here.
+    // If runReport does not have a transaction yet, the annotation on
+    // this.totalReadyAmount does not add a transaction in proxy mode.
     return calculateInsideCurrentScope(tenantId);
 }
 ```
 
-Đây là sơ đồ minh họa lời gọi; `calculateInsideCurrentScope` đại diện cho thân xử lý stream đã trình bày, không phải API Spring Data.
+This is an illustrative call diagram; `calculateInsideCurrentScope` represents the stream-processing body shown earlier, not a Spring Data API.
 
-Có thể đặt ranh giới tại method public được caller bên ngoài gọi qua bean, tách sang một bean khác, hoặc dùng `TransactionTemplate` để biểu diễn phạm vi rõ ràng. Quy tắc self-invocation được giải thích trong [Spring Framework: Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
+You can place the boundary on a public method invoked by an external caller via the bean, extract it into a separate bean, or use `TransactionTemplate` to express the scope explicitly. Self-invocation rules are explained in [Spring Framework: Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
 
-Một instance tạo bằng `new InvoiceReportService(...)` cũng không tự có proxy giao dịch. Cần phân biệt việc Java gọi được một method với việc hạ tầng Spring đã áp dụng giao dịch cho lời gọi đó.
+An instance created with `new InvoiceReportService(...)` also has no transactional proxy. Distinguish between Java being able to invoke a method and Spring infrastructure applying a transaction to that call.
 
-## 11. Không chuyển stream đang mở sang thread khác để “tiếp tục giao dịch”
+## 11. Do Not Move an Open Stream to Another Thread to "Continue the Transaction"
 
-Với transaction manager mệnh lệnh thông thường, tài nguyên giao dịch gắn với thread. Các callback chạy bởi `parallel()`, executor hoặc tác vụ async không tự thừa hưởng giao dịch của thread mở stream. Cơ chế quản lý tài nguyên theo thread được mô tả trong [TransactionSynchronizationManager](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/support/TransactionSynchronizationManager.html).
+With a typical imperative transaction manager, transaction resources are thread-bound. Callbacks executed by `parallel()`, an executor, or async tasks do not automatically inherit the transaction of the thread that opened the stream. Thread-bound resource management is described in [TransactionSynchronizationManager](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/support/TransactionSynchronizationManager.html).
 
-Những dạng tổ chức sau cần tránh khi vẫn phụ thuộc nguồn đang mở:
+Patterns like the following must be avoided while still depending on an open source:
 
 ```java
-// Không dùng đây làm cách chia sẻ giao dịch đọc hiện tại.
+// Do not use this as a way to share the current read transaction.
 invoices.parallel().forEach(this::processInvoice);
 
-// Không để tác vụ tiếp tục tiêu thụ nguồn sau khi service đóng nguồn.
+// Do not let a task continue consuming the source after the service closes it.
 executor.submit(() -> invoices.forEach(this::processInvoice));
 ```
 
-Nếu công việc cần song song, một cách tổ chức là đọc một batch có giới hạn thành DTO giá trị, đóng stream và hoàn tất phạm vi đọc, rồi giao batch cho các tác vụ xử lý độc lập. Mỗi tác vụ cần ghi store sẽ thiết lập giao dịch riêng phù hợp.
+If the work needs parallelism, one approach is to read a bounded batch into value DTOs, close the stream and finish the read scope, and then hand the batch to independent processing tasks. Any task that needs to write to the store establishes its own appropriate transaction.
 
-Điều đó thay đổi đơn vị công việc: batch đã đọc và việc xử lý về sau không mặc nhiên thuộc cùng một giao dịch.
+That changes the unit of work: reading the batch and subsequent processing no longer belong to the same transaction by default.
 
-Java `Stream<T>` cũng không phải reactive publisher. Không chuyển nguyên mô hình thread và `try-with-resources` ở bài này sang `Flux<T>` rồi coi hai vòng đời giao dịch là tương đương.
+Java `Stream<T>` is also not a reactive publisher. Do not copy the thread and `try-with-resources` model from this lesson directly onto `Flux<T>` and treat the two transaction lifecycles as equivalent.
 
-## 12. Lỗi đọc, lỗi xử lý và kết quả bên ngoài giao dịch
+## 12. Read Errors, Processing Errors, and Effects Outside the Transaction
 
-Một lượt báo cáo có thể thất bại tại nhiều điểm:
+A report pass can fail at several points:
 
-| Thời điểm | Ví dụ | Hệ quả đối với hợp đồng method |
+| Stage | Example | Consequence for the method contract |
 | --- | --- | --- |
-| Mở nguồn | Store từ chối tạo truy vấn hoặc thiếu giao dịch cần thiết. | Chưa có kết quả báo cáo hoàn chỉnh. |
-| Duyệt nguồn | Không lấy được hàng tiếp theo. | Kết quả đã cộng dồn mới là kết quả từng phần. |
-| Chạy callback | Bộ nhận dữ liệu ném lỗi khi xử lý một dòng. | Một phần tác động bên ngoài có thể đã xảy ra. |
-| Đóng nguồn | Close handler ném lỗi. | Không được mặc định lượt đọc đã kết thúc bình thường. |
-| Hoàn tất giao dịch | Hạ tầng không hoàn tất được giao dịch. | Caller có thể nhận lỗi sau khi thân method đã tính xong. |
+| Opening the source | Store refuses to create query or required transaction is missing. | No complete report result exists. |
+| Traversing the source | Failed to fetch the next row. | Accumulated result is only partial. |
+| Running callback | Consumer throws an error while processing a row. | Partial external side effects may have already occurred. |
+| Closing the source | Close handler throws an error. | Cannot assume the read pass finished normally. |
+| Completing transaction | Infrastructure fails to complete the transaction. | Caller may receive an error after the method body finished computing. |
 
-`try-with-resources` vẫn thực hiện đóng khi thân khối ném lỗi. Nếu phần thân và phần đóng cùng thất bại, cần xem cả suppressed exceptions khi chẩn đoán.
+`try-with-resources` still executes closing when the block body throws an error. If both the body and closing fail, inspect suppressed exceptions when diagnosing.
 
-Theo cấu hình Spring mặc định không có quy tắc rollback tùy chỉnh, `RuntimeException` và `Error` dẫn đến rollback; checked exception không mặc nhiên có cùng quy tắc. Với một callback có nghiệp vụ ghi, phải thiết kế cách truyền lỗi và rollback tương ứng, không chỉ thêm `try/catch` rồi trả bình thường.
+Under Spring's default configuration without custom rollback rules, `RuntimeException` and `Error` trigger rollback; checked exceptions do not follow the same rule by default. For a callback with write operations, design error propagation and rollback accordingly rather than simply adding `try/catch` and returning normally.
 
-Ví dụ gốc chỉ đọc và cộng tiền trong bộ nhớ. Nếu đổi callback thành gửi email cho từng hóa đơn, rollback cơ sở dữ liệu không tự thu hồi các email đã gửi. Nếu cần retry toàn lượt, người thiết kế phải xác định cách tránh lặp các tác động đã thành công.
+The original example only reads and sums amounts in memory. If you change the callback to send an email per invoice, rolling back the database does not unsend those emails. If the entire pass needs retrying, the designer must define how to avoid repeating already-succeeded effects.
 
-Stream không tự lưu vị trí nghiệp vụ để chạy tiếp. Một terminal operation bị lỗi cũng không biến stream thành nguồn có thể đọc lại từ đầu.
+A Stream does not save a business cursor position to resume from. A failed terminal operation also does not turn the stream into a source that can be re-read from the beginning.
 
-## 13. Giao dịch dài và giả định về kho dữ liệu
+## 13. Long Transactions and Assumptions About the Data Store
 
-Giả sử có 200.000 hóa đơn. Mỗi callback đợi 50 ms ở một dịch vụ ngoài. Chỉ riêng thời gian chờ tuần tự đã khoảng 10.000 giây, tức khoảng 2 giờ 47 phút.
+Suppose there are 200,000 invoices. Each callback waits 50 ms on an external service. Sequential wait time alone is roughly 10,000 seconds, or about 2 hours and 47 minutes.
 
-Nếu giữ stream và giao dịch đọc xuyên suốt lượt đó, chi phí không chỉ là số lượng phần tử đang có trong biến Java. Connection, cursor, session và phiên bản dữ liệu được giữ ra sao còn phụ thuộc store và cấu hình.
+If the stream and read transaction are held throughout that entire pass, the cost is not just the number of elements in Java variables. How connections, cursors, sessions, and data versions are retained depends on the store and configuration.
 
-Các lựa chọn cần cân nhắc theo yêu cầu công việc:
+Options to consider based on job requirements:
 
-| Yêu cầu | Cách tổ chức có thể phù hợp | Điều phải xác định thêm |
+| Requirement | Potentially suitable organization | Additional details to define |
 | --- | --- | --- |
-| Tính một báo cáo nhỏ trong thời gian ngắn | Tiêu thụ stream trong một giao dịch đọc. | Thời lượng và khả năng của store. |
-| Xử lý dữ liệu rất lớn, cần tiếp tục sau lỗi | Chia theo batch hoặc vị trí duyệt có checkpoint. | Thứ tự ổn định, tác động của dữ liệu thay đổi, chính sách retry. |
-| Sau khi đọc phải chờ hệ thống ngoài | Tạo dữ liệu giá trị trong phạm vi đọc, xử lý tiếp theo hợp đồng riêng. | Ranh giới hoàn tất và khả năng lặp tác động. |
-| Cần một ảnh chụp dữ liệu nhất quán | Thiết kế theo isolation và cơ chế snapshot của store. | Không suy ra bảo đảm snapshot chỉ từ kiểu Stream. |
+| Compute a small report quickly | Consume stream inside a read transaction. | Duration and store capabilities. |
+| Process very large data, needing resume after failure | Split into batches or use checkpointed cursor/scroll positions. | Stable ordering, impact of changing data, retry policy. |
+| Must wait on external systems after reading | Build value data inside read scope, process further under a separate contract. | Completion boundary and idempotency/duplicate-effect risk. |
+| Need a consistent data snapshot | Design around store isolation and snapshot mechanisms. | Do not infer snapshot guarantees from the `Stream` type alone. |
 
-Với JPA, entity đã đọc còn có thể được persistence context giữ lại. Việc tiêu thụ bằng stream không tự bảo đảm tổng bộ nhớ của ứng dụng là hằng số. Độ lớn bộ đệm của driver, cách provider lấy dữ liệu và việc consumer tích lũy kết quả đều cần được xem xét trong môi trường thực tế.
+With JPA, read entities can also be retained by the persistence context. Consuming via a stream does not automatically guarantee constant total application memory. Driver buffer size, provider fetching strategy, and consumer result accumulation must all be evaluated in the real environment.
 
-Projection có thể giúp biểu diễn đúng các trường cần dùng, nhưng một projection vẫn lấy dữ liệu từ stream truy vấn không làm mất nhu cầu quản lý vòng đời nguồn.
+Projections can help select only the needed fields, yet a projection fetched via a query stream still does not remove the need to manage the source's lifecycle.
 
-Ngoài ra, Open EntityManager in View giữ EntityManager cho xử lý request, không phải lời hứa kéo dài giao dịch service đến cuối request. Mục đích và phạm vi của cơ chế này được nêu tại [OpenEntityManagerInViewFilter](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/orm/jpa/support/OpenEntityManagerInViewFilter.html).
+Additionally, Open EntityManager in View keeps the `EntityManager` open for request processing, not as a promise to extend a service transaction until the end of the request. The purpose and scope of this mechanism are stated in [OpenEntityManagerInViewFilter](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/orm/jpa/support/OpenEntityManagerInViewFilter.html).
 
-## 14. Bài thực hành: xác định ranh giới trước khi thay đổi code
+## 14. Practice Exercise: Identify Boundaries Before Changing Code
 
-Với repository hóa đơn ở trên, hãy phân tích từng tình huống:
+With the invoice repository above, analyze each scenario:
 
-1. Controller gọi service tính tổng; service mở, tiêu thụ và đóng stream.
-2. Service trả stream, controller gọi `findFirst` sau khi service đã trả về và caller không có giao dịch ngoài.
-3. Service trả một `List<InvoiceLine>` đã tạo đầy đủ; controller duyệt list đó sau khi service trả về.
-4. Service chạy `forEach`, callback ném lỗi ở hóa đơn thứ tư.
-5. Service nhận stream rồi chuyển nó sang executor.
-6. Một test đang có sẵn giao dịch gọi service trả stream, khiến thiết kế ở tình huống 2 có vẻ chạy được.
+1. The controller calls the summing service; the service opens, consumes, and closes the stream.
+2. The service returns a stream; the controller calls `findFirst` after the service returns, and the caller has no outer transaction.
+3. The service returns a fully constructed `List<InvoiceLine>`; the controller iterates over that list after the service returns.
+4. The service runs `forEach`, and the callback throws an error on the fourth invoice.
+5. The service receives a stream and hands it off to an executor.
+6. A test already has an active transaction and calls the stream-returning service, making the design in scenario 2 appear to work.
 
-Kết quả phân tích cần thể hiện:
+The analysis should highlight:
 
-| Tình huống | Điểm mấu chốt |
+| Scenario | Key takeaway |
 | --- | --- |
-| 1 | Caller chỉ nhận kết quả đã tính; stream nằm trọn trong phạm vi service. |
-| 2 | Cần sửa ranh giới mở và tiêu thụ; annotation trên method trả stream chưa đủ. |
-| 3 | Việc duyệt list giá trị không còn đọc từ nguồn truy vấn đó; vẫn phải xét kích thước list. |
-| 4 | Nguồn cần được đóng; phải phân biệt tác động đã thực hiện với báo cáo hoàn tất. |
-| 5 | Giao dịch và quyền sở hữu tài nguyên không tự chuyển sang executor. |
-| 6 | Giao dịch do test tạo có thể che mất việc caller thực tế không có giao dịch bao trùm. |
+| 1 | Caller receives only the computed result; stream stays entirely within the service's scope. |
+| 2 | Fix the open and consumption boundary; an annotation on a stream-returning method is insufficient. |
+| 3 | Iterating a value list no longer reads from that query source; list size must still be evaluated. |
+| 4 | The source must be closed; distinguish already-executed side effects from a completed report. |
+| 5 | Transactions and resource ownership do not automatically transfer to an executor. |
+| 6 | A test-provided transaction can mask the fact that real callers lack an enclosing transaction. |
 
-Khi thực hành tích hợp trong một môi trường có store thật, quan sát thời điểm service được gọi qua proxy, lúc lấy phần tử đầu tiên, lúc đóng nguồn và lúc caller nhận kết quả. Đừng dùng một stream tạo từ collection trong bộ nhớ làm bằng chứng rằng vòng đời tài nguyên của repository đã đúng.
+When testing integration in an environment with a real store, observe when the service is called through the proxy, when the first element is fetched, when the source is closed, and when the caller receives the result. Do not use a stream created from an in-memory collection as proof that repository resource lifecycles are correct.
 
-Mục tiêu thiết kế là chỉ rõ ai sở hữu nguồn, ai tiêu thụ nó và phạm vi nào còn có hiệu lực trong suốt lượt đọc. Khi caller nhận một kết quả đã hoàn chỉnh và tài nguyên đã được đóng trong phạm vi phù hợp, hợp đồng của service trở nên dễ sử dụng và kiểm chứng hơn.
+The design goal is to make clear who owns the source, who consumes it, and which scope remains valid throughout the read pass. When the caller receives a complete result and resources have been closed within the proper scope, the service's contract becomes easier to use and verify.

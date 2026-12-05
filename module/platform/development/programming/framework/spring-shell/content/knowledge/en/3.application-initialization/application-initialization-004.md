@@ -1,52 +1,52 @@
-# Tổ chức package để lớp khai báo lệnh được nhận diện
+# Organizing Packages so Command Classes Are Discovered
 
-Trong ứng dụng Spring Shell sử dụng mô hình khai báo lệnh bằng annotation, một method chỉ trở thành command khi Spring Shell nhận được bean chứa method đó. Vì vậy, việc đặt lớp command vào đúng package và để Spring quản lý lớp đó là một phần quan trọng của quá trình khởi tạo ứng dụng.
+In a Spring Shell application using the annotation-based command declaration model, a method only becomes a command when Spring Shell receives the bean containing that method. Therefore, placing command classes in the right packages and letting Spring manage them is an important part of application initialization.
 
-Thông thường, Spring Boot dùng component scanning để tìm các lớp được đánh dấu bằng annotation như @Component, @Service và các stereotype liên quan. Spring Shell cung cấp @ShellComponent cho lớp chứa các method khai báo lệnh. Khi lớp này nằm trong phạm vi quét và được tạo thành bean, Spring Shell có thể nhận diện các method có @ShellMethod để đưa vào command runtime.
+Typically, Spring Boot uses component scanning to find classes annotated with annotations such as @Component, @Service, and related stereotypes. Spring Shell provides @ShellComponent for classes containing command methods. When such a class lies within the scan scope and is instantiated as a bean, Spring Shell can recognize methods annotated with @ShellMethod and register them into the command runtime.
 
-Bài học này tập trung vào cách tổ chức package cho ứng dụng Spring Shell, cách xác định phạm vi component scanning, cách xử lý command nằm ngoài package gốc và cách kiểm tra command đã được đăng ký. Mục tiêu là giúp ứng dụng nhận diện command ổn định khi số lượng command, service và module tăng lên.
+This lesson focuses on how to organize packages for a Spring Shell application, how to determine component scanning scope, how to handle commands located outside the root package, and how to verify that commands have been registered. The goal is to ensure reliable command discovery as the number of commands, services, and modules grows.
 
-## 1. Vì sao tổ chức package ảnh hưởng đến việc nhận diện command?
+## 1. Why Package Organization Affects Command Discovery
 
-Java dùng package để định danh lớp và tổ chức mã nguồn. Spring dùng package làm một trong những căn cứ để tìm bean thông qua component scanning. Spring Shell tiếp tục sử dụng các bean command đã được đăng ký trong Spring context để xây dựng khả năng thực thi lệnh.
+Java uses packages to identify classes and organize source code. Spring uses packages as one of the criteria to locate beans through component scanning. Spring Shell then uses the command beans registered in the Spring context to build command execution capabilities.
 
-Có thể mô tả quá trình này qua các bước:
+This process can be described in steps:
 
-1. Spring Boot khởi động ứng dụng và tạo ApplicationContext.
-2. Component scanning tìm các lớp nằm trong phạm vi package được cấu hình.
-3. Các lớp phù hợp với bộ lọc component được đăng ký thành bean.
-4. Spring Shell nhận diện bean command, đọc metadata từ các annotation khai báo lệnh và đăng ký command tương ứng.
-5. Khi ứng dụng sẵn sàng, người dùng có thể gọi command theo tên đã khai báo.
+1. Spring Boot starts the application and creates the ApplicationContext.
+2. Component scanning searches for classes within the configured package scope.
+3. Classes matching the component filter are registered as beans.
+4. Spring Shell discovers command beans, reads metadata from command declaration annotations, and registers the corresponding commands.
+5. Once the application is ready, users can invoke commands by their declared names.
 
 ~~~mermaid
 flowchart TD
-    A["Spring Boot khởi động"] --> B["Xác định package được quét"]
-    B --> C["Component scanning tìm lớp"]
-    C --> D{"Lớp có stereotype phù hợp?"}
-    D -- "Không" --> E["Không tạo bean từ lớp này"]
-    D -- "Có" --> F["Đăng ký bean trong ApplicationContext"]
-    F --> G{"Lớp command có cấu hình Spring Shell?"}
-    G -- "Không" --> H["Bean được quản lý nhưng không tạo command annotation"]
-    G -- "Có" --> I["Spring Shell đọc @ShellMethod"]
-    I --> J["Command được đưa vào runtime"]
-    J --> K["Người dùng gọi lệnh"]
+    A["Spring Boot starts"] --> B["Determine scanned packages"]
+    B --> C["Component scanning finds classes"]
+    C --> D{"Does class have matching stereotype?"}
+    D -- "No" --> E["Do not create a bean from this class"]
+    D -- "Yes" --> F["Register bean in ApplicationContext"]
+    F --> G{"Does command class have Spring Shell configuration?"}
+    G -- "No" --> H["Bean is managed but no annotation commands created"]
+    G -- "Yes" --> I["Spring Shell reads @ShellMethod"]
+    I --> J["Command is added to runtime"]
+    J --> K["User invokes command"]
 ~~~
 
-Vì thế, chỉ tạo file Java trong một thư mục có tên command hoặc commands chưa đủ để Spring nhận diện nó. Điều quan trọng là package trong khai báo Java, phạm vi quét của Spring và các annotation cần thiết.
+Therefore, simply creating a Java file inside a folder named command or commands is not enough for Spring to discover it. What matters is the package declaration in the Java file, Spring's scan scope, and the required annotations.
 
-Cần phân biệt ba khái niệm:
+Three concepts need to be distinguished:
 
-- **Package Java:** tên package được khai báo ở đầu file nguồn, ví dụ com.example.customercli.command.
-- **Component scanning:** cơ chế Spring tìm và đăng ký các lớp được đánh dấu phù hợp trong những package được chỉ định.
-- **Command discovery:** quá trình Spring Shell nhận diện các bean có khai báo command và đưa chúng vào cơ chế thực thi.
+- **Java package:** the package name declared at the top of a source file, such as com.example.customercli.command.
+- **Component scanning:** the mechanism by which Spring locates and registers properly annotated classes in specified packages.
+- **Command discovery:** the process by which Spring Shell recognizes beans with command declarations and registers them into the execution engine.
 
-Spring Shell không tự động quét mọi thư mục trong dự án chỉ vì tên thư mục chứa từ command. Nó làm việc dựa trên các bean đã được Spring đăng ký và mô hình khai báo command của phiên bản thư viện đang sử dụng.
+Spring Shell does not automatically scan every directory in a project just because a folder name contains the word command. It operates based on beans already registered by Spring and the command declaration model of the library version in use.
 
-## 2. Đặt lớp khởi động ở package gốc của ứng dụng
+## 2. Placing the Entry-Point Class in the Application Root Package
 
-Với một ứng dụng Spring Boot thông thường, cách tổ chức dễ hiểu nhất là đặt lớp có @SpringBootApplication tại package gốc, sau đó đặt command, service, repository và cấu hình trong các package con.
+For a typical Spring Boot application, the clearest organization is to place the @SpringBootApplication class in the root package, then place commands, services, repositories, and configuration in subpackages.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 src/main/java/
@@ -64,7 +64,7 @@ src/main/java/
         └── ShellConfiguration.java
 ~~~
 
-Các file khai báo package tương ứng:
+Corresponding package declarations:
 
 ~~~java
 // CustomerCliApplication.java
@@ -81,9 +81,9 @@ package com.example.customercli.command;
 package com.example.customercli.service;
 ~~~
 
-Khi ứng dụng khởi động từ lớp CustomerCliApplication, component scanning mặc định của @SpringBootApplication bắt đầu từ package chứa lớp này và tìm trong các package con. Vì vậy, các lớp command, service và cấu hình nằm dưới com.example.customercli có thể được tìm thấy theo cơ chế mặc định.
+When the application starts from CustomerCliApplication, the default component scanning of @SpringBootApplication starts from the package containing this class and searches its subpackages. Consequently, command, service, and configuration classes under com.example.customercli can be found via the default mechanism.
 
-Lớp khởi động có thể viết như sau:
+The entry-point class can be written as follows:
 
 ~~~java
 package com.example.customercli;
@@ -100,11 +100,11 @@ public class CustomerCliApplication {
 }
 ~~~
 
-Với cách bố trí này, ứng dụng thường không cần khai báo thêm @ComponentScan. Spring Boot đã thiết lập phạm vi quét dựa trên package của lớp ứng dụng.
+With this layout, the application usually does not need an extra @ComponentScan declaration. Spring Boot already sets the scan scope based on the application class's package.
 
-### 2.1. Quy tắc package cha và package con
+### 2.1. Parent and Subpackage Rules
 
-Giả sử lớp khởi động thuộc package com.example.customercli. Những package sau nằm trong phạm vi package con:
+Suppose the entry-point class belongs to package com.example.customercli. The following packages fall within the subpackage scope:
 
 - com.example.customercli.command
 - com.example.customercli.service
@@ -112,29 +112,29 @@ Giả sử lớp khởi động thuộc package com.example.customercli. Những
 - com.example.customercli.config
 - com.example.customercli.command.admin
 
-Những package sau không phải package con của com.example.customercli:
+The following packages are not subpackages of com.example.customercli:
 
 - com.example.commands
 - com.example.shared.shell
 - com.example.customercli_tools
 
-Điểm cuối cần chú ý: tên package có quan hệ theo từng thành phần phân cách bằng dấu chấm. com.example.customercli_tools là một package khác, không nằm dưới com.example.customercli.
+Note the last one: package hierarchy is determined by dot-separated segments. com.example.customercli_tools is a separate package, not under com.example.customercli.
 
-### 2.2. Tránh đặt lớp khởi động trong package quá sâu
+### 2.2. Avoiding Placing the Entry-Point Class in a Deep Package
 
-Nếu lớp khởi động nằm trong com.example.customercli.bootstrap, phạm vi quét mặc định bắt đầu từ package bootstrap và các package con của nó. Các package sibling như com.example.customercli.command hoặc com.example.customercli.service sẽ không tự động được quét.
+If the entry-point class resides in com.example.customercli.bootstrap, the default scan scope starts from the bootstrap package and its subpackages. Sibling packages such as com.example.customercli.command or com.example.customercli.service will not be scanned automatically.
 
-Do đó, nên đặt CustomerCliApplication ở package gốc com.example.customercli. Cấu trúc này cũng giúp các thành phần khác của ứng dụng có một điểm quy chiếu rõ ràng.
+Therefore, place CustomerCliApplication in the root package com.example.customercli. This structure also gives other parts of the application a clear reference point.
 
-Không nên đặt lớp khởi động vào default package, tức là file Java không có khai báo package. Việc quét từ default package có thể khiến Spring xem xét phạm vi classpath quá rộng và tạo ra các vấn đề khó kiểm soát.
+Do not place the entry-point class in the default package—that is, a Java file with no package declaration. Scanning from the default package can cause Spring to examine an overly broad classpath scope and lead to hard-to-control issues.
 
-## 3. Khai báo lớp command đúng cách
+## 3. Declaring Command Classes Properly
 
-Sau khi package đã nằm trong phạm vi quét, lớp command vẫn cần được khai báo theo mô hình Spring Shell mà dự án sử dụng.
+Once a package is within the scan scope, the command class still needs to be declared according to the Spring Shell model used by the project.
 
-Trong mô hình annotation-based, @ShellComponent đánh dấu lớp chứa command. Các method được công bố cho người dùng bằng @ShellMethod.
+In the annotation-based model, @ShellComponent marks the class containing commands. Methods are exposed to users with @ShellMethod.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.example.customercli.command;
@@ -155,7 +155,7 @@ public class CustomerCommands {
 
     @ShellMethod(
         key = "customer find",
-        value = "Tra cứu khách hàng theo mã"
+        value = "Look up customer by ID"
     )
     public String find(
             @ShellOption(value = "--id") long customerId) {
@@ -164,9 +164,9 @@ public class CustomerCommands {
 }
 ~~~
 
-Lớp CustomerCommands nằm trong package com.example.customercli.command, là package con của package gốc. Annotation @ShellComponent giúp lớp được Spring nhận diện như một component. Constructor injection cung cấp CustomerService do Spring quản lý. Annotation @ShellMethod mô tả command mà người dùng có thể gọi.
+The CustomerCommands class is in package com.example.customercli.command, a subpackage of the root package. The @ShellComponent annotation lets Spring recognize the class as a component. Constructor injection provides the Spring-managed CustomerService. The @ShellMethod annotation describes the command users can invoke.
 
-Service có thể nằm trong package con khác:
+The service can live in another subpackage:
 
 ~~~java
 package com.example.customercli.service;
@@ -181,20 +181,20 @@ public class CustomerService {
             return "1001 - Nguyen An";
         }
 
-        return "Không tìm thấy khách hàng có mã " + customerId;
+        return "Customer not found with ID " + customerId;
     }
 }
 ~~~
 
-Khi Spring khởi tạo context, component scanning tìm thấy cả CustomerCommands và CustomerService. Spring tạo bean và inject service vào command. Spring Shell sau đó nhận metadata command từ bean đã được đăng ký.
+When Spring initializes the context, component scanning finds both CustomerCommands and CustomerService. Spring creates the beans and injects the service into the command. Spring Shell then reads command metadata from the registered bean.
 
-Một lớp có @ShellComponent nhưng không nằm trong phạm vi quét sẽ không được đăng ký theo cách này. Ngược lại, một lớp được quét và tạo bean nhưng không khai báo command theo mô hình phù hợp vẫn chưa chắc tạo ra command có thể gọi.
+A class annotated with @ShellComponent that lies outside the scan scope will not be registered this way. Conversely, a class that is scanned and instantiated as a bean without declaring commands according to the appropriate model still will not produce invocable commands.
 
-## 4. Khi lớp command nằm ngoài package gốc
+## 4. When Command Classes Live Outside the Root Package
 
-Trong dự án lớn, command có thể được đặt trong một package dùng chung hoặc một module riêng. Khi đó, package của command có thể nằm ngoài package gốc của lớp khởi động.
+In a large project, commands might be placed in a shared package or a separate module. In that case, the command's package may lie outside the entry-point class's root package.
 
-Ví dụ:
+Example:
 
 ~~~text
 src/main/java/
@@ -206,11 +206,11 @@ src/main/java/
     └── SharedCommands.java
 ~~~
 
-Nếu ứng dụng chỉ quét com.example.customercli, lớp SharedCommands trong com.example.shared.shell sẽ không được tìm thấy theo mặc định. Ta cần mở rộng phạm vi component scanning.
+If the application only scans com.example.customercli, the SharedCommands class in com.example.shared.shell will not be found by default. We need to expand the component scanning scope.
 
-### 4.1. Sử dụng scanBasePackages
+### 4.1. Using scanBasePackages
 
-Có thể khai báo nhiều package gốc bằng thuộc tính scanBasePackages của @SpringBootApplication:
+You can declare multiple base packages using the scanBasePackages attribute of @SpringBootApplication:
 
 ~~~java
 package com.example.customercli;
@@ -232,15 +232,15 @@ public class CustomerCliApplication {
 }
 ~~~
 
-Spring sẽ tìm component trong cả hai package và các package con của chúng. Cách này phù hợp khi package cần quét đã được xác định rõ và ít thay đổi.
+Spring will search for components in both packages and their subpackages. This approach works well when the packages to scan are clearly defined and rarely change.
 
-Tên package truyền dưới dạng chuỗi cần được cập nhật khi refactor. Nếu viết sai tên package hoặc package không tồn tại trên runtime classpath, lớp command vẫn không được phát hiện.
+Package names passed as strings must be updated when refactoring. If a package name is misspelled or does not exist on the runtime classpath, the command class will still go undiscovered.
 
-### 4.2. Sử dụng scanBasePackageClasses
+### 4.2. Using scanBasePackageClasses
 
-Một lựa chọn an toàn hơn khi refactor là dùng scanBasePackageClasses. Ta tạo một lớp hoặc interface đánh dấu nằm trong package cần quét.
+A refactoring-safer option is to use scanBasePackageClasses. Create a marker class or interface placed inside the package that needs to be scanned.
 
-Ví dụ, trong package com.example.shared.shell có một marker interface:
+For example, inside package com.example.shared.shell there is a marker interface:
 
 ~~~java
 package com.example.shared.shell;
@@ -249,7 +249,7 @@ public interface SharedShellPackage {
 }
 ~~~
 
-Lớp khởi động sử dụng các class làm mốc package:
+The entry-point class uses these classes as package anchors:
 
 ~~~java
 package com.example.customercli;
@@ -272,13 +272,13 @@ public class CustomerCliApplication {
 }
 ~~~
 
-Spring sử dụng package chứa mỗi class được truyền vào làm package gốc để quét. Cách này tránh lỗi chính tả trong tên package dạng chuỗi và giúp IDE hỗ trợ refactor tốt hơn.
+Spring uses the package containing each passed class as a base package to scan. This avoids typos in string package names and enables better IDE refactoring support.
 
-Marker interface không cần chứa logic nghiệp vụ. Nhiệm vụ của nó là đại diện cho package để cấu hình scanning.
+A marker interface does not need any business logic. Its sole purpose is to represent the package for scanning configuration.
 
-### 4.3. Sử dụng @ComponentScan trong lớp cấu hình
+### 4.3. Using @ComponentScan in a Configuration Class
 
-Trong một số cấu trúc, ta có thể khai báo phạm vi quét trực tiếp bằng @ComponentScan:
+In some layouts, you can declare the scan scope directly using @ComponentScan:
 
 ~~~java
 @Configuration
@@ -290,11 +290,11 @@ public class ComponentScanConfiguration {
 }
 ~~~
 
-Lớp cấu hình này phải được Spring phát hiện, chẳng hạn nằm dưới package gốc của ứng dụng hoặc được import rõ ràng. Tránh cấu hình component scanning ở nhiều nơi với phạm vi chồng lấn khó kiểm soát. Hãy chọn một cách thể hiện phạm vi quét rõ ràng để người bảo trì dễ hiểu.
+This configuration class must itself be discovered by Spring, such as residing under the application's root package or being explicitly imported. Avoid configuring component scanning in multiple places with overlapping scopes that are hard to reason about. Choose one clear way to express the scan scope so maintainers can understand it easily.
 
-### 4.4. Dùng @Import cho một số component cụ thể
+### 4.4. Using @Import for Specific Components
 
-Nếu chỉ có một vài lớp cần đăng ký tường minh, @Import có thể được dùng để đưa lớp vào Spring context:
+If only a few classes need explicit registration, @Import can be used to bring classes into the Spring context:
 
 ~~~java
 @Configuration
@@ -303,15 +303,15 @@ public class ShellCommandConfiguration {
 }
 ~~~
 
-Cách này hữu ích khi muốn đăng ký một tập hợp component cố định. Với số lượng command lớn hoặc package dùng chung, component scanning thường dễ mở rộng hơn.
+This approach is useful when registering a fixed set of components. For a large number of commands or shared packages, component scanning generally scales better.
 
-Không nên đăng ký cùng một lớp bằng cả component scanning và @Import nếu không có lý do rõ ràng. Cấu hình chồng lấn có thể dẫn đến đăng ký trùng hoặc xung đột tên bean tùy cách khai báo.
+Do not register the same class through both component scanning and @Import without a clear reason. Overlapping configuration can cause duplicate registration or bean name conflicts depending on how it is declared.
 
-## 5. Tổ chức package trong dự án nhiều module
+## 5. Organizing Packages in Multi-Module Projects
 
-Khi ứng dụng Spring Shell được chia thành nhiều module, việc đặt package cần đi cùng cách quản lý dependency giữa các module.
+When a Spring Shell application is split into multiple modules, package layout must go hand in hand with inter-module dependency management.
 
-Ví dụ một dự án có cấu trúc:
+Example project structure:
 
 ~~~text
 customer-platform/
@@ -328,59 +328,59 @@ customer-platform/
         └── SharedCommands.java
 ~~~
 
-Module customer-cli là module ứng dụng có lớp main. Module customer-core chứa nghiệp vụ. Module shared-shell chứa các command dùng chung nếu kiến trúc thực sự cần chia sẻ chúng.
+The customer-cli module is the application module containing the main class. The customer-core module contains business logic. The shared-shell module contains shared commands if the architecture genuinely requires sharing them.
 
-Để lớp command trong shared-shell được phát hiện, cần đồng thời thỏa mãn các điều kiện:
+For a command class in shared-shell to be discovered, all of the following conditions must be satisfied simultaneously:
 
-1. Module chứa lớp command phải được khai báo là dependency của module chạy ứng dụng.
-2. Class của module đó phải có mặt trên runtime classpath.
-3. Package của lớp command phải thuộc phạm vi component scanning hoặc được đăng ký tường minh.
-4. Lớp command phải có annotation và dependency hợp lệ để Spring tạo bean.
-5. Các dependency của command phải có thể được Spring cung cấp.
+1. The module containing the command class must be declared as a dependency of the runnable application module.
+2. That module's classes must be present on the runtime classpath.
+3. The command class's package must lie within the component scanning scope or be explicitly registered.
+4. The command class must have valid annotations and dependencies for Spring to create a bean.
+5. The command's dependencies must be satisfiable by Spring.
 
-Component scanning không tự tải module còn thiếu vào ứng dụng. Nếu thư viện chưa được khai báo trong dependency của module chạy, việc thêm package vào scanBasePackages cũng không giúp tìm thấy class không có trên classpath.
+Component scanning does not automatically load missing modules into the application. If a library is not declared in the runnable module's dependencies, adding its package to scanBasePackages still will not find classes that are absent from the classpath.
 
-Nếu nhiều module cùng cung cấp command, nên quy định rõ module nào sở hữu nhóm command nào. Tránh để nhiều module khai báo command trùng tên hoặc cùng đăng ký một lớp command qua nhiều cơ chế.
+If multiple modules provide commands, define clearly which module owns which command group. Avoid having multiple modules declare commands with the same name or register the same command class through multiple mechanisms.
 
-## 6. Phân biệt component scanning với các cơ chế quét khác
+## 6. Distinguishing Component Scanning from Other Scanning Mechanisms
 
-Thuộc tính scanBasePackages của @SpringBootApplication là cấu hình component scanning. Nó không tự động thay đổi mọi phạm vi quét của các tích hợp Spring khác.
+The scanBasePackages attribute of @SpringBootApplication configures component scanning. It does not automatically change every scan scope of other Spring integrations.
 
-Ví dụ, một ứng dụng có thể cần các cơ chế riêng:
+For example, an application may need separate mechanisms:
 
-- @EntityScan để chỉ định package chứa entity JPA.
-- @EnableJpaRepositories để chỉ định package chứa Spring Data repository.
-- Các cấu hình riêng của thư viện khác để tìm mapper, plugin hoặc tài nguyên.
+- @EntityScan to specify packages containing JPA entities.
+- @EnableJpaRepositories to specify packages containing Spring Data repositories.
+- Library-specific configurations to locate mappers, plugins, or resources.
 
-Vì vậy, nếu command được phát hiện nhưng repository hoặc entity không được tìm thấy, cần kiểm tra cơ chế quét tương ứng thay vì mặc định cho rằng component scanning của ứng dụng đã cấu hình sai.
+Therefore, if commands are discovered while repositories or entities are not found, check the corresponding scanning mechanism instead of assuming application component scanning is misconfigured.
 
-Đây là điểm quan trọng khi tổ chức ứng dụng nhiều module: mỗi loại thành phần có thể có cơ chế đăng ký và phạm vi quét riêng.
+This is an important point when organizing multi-module applications: each kind of component may have its own registration mechanism and scan scope.
 
-## 7. Những điều kiện khiến command không được nhận diện
+## 7. Conditions That Prevent Command Discovery
 
-Khi một command không xuất hiện trong ứng dụng, hãy kiểm tra lần lượt các lớp nguyên nhân.
+When a command does not appear in the application, check each layer of potential causes in order.
 
-| Nguyên nhân | Biểu hiện | Cách xử lý |
+| Cause | Symptom | Resolution |
 |---|---|---|
-| Lớp command nằm ngoài package được quét | Ứng dụng chạy nhưng command không xuất hiện | Đặt lớp dưới package gốc hoặc mở rộng scanBasePackages |
-| Package khai báo trong file Java không đúng | Đường dẫn thư mục nhìn có vẻ đúng nhưng scanning không tìm thấy lớp | Kiểm tra dòng package và package sau khi biên dịch |
-| Thiếu @ShellComponent trong mô hình annotation-based | Lớp có thể không được đăng ký như command component | Đánh dấu lớp bằng annotation phù hợp của Spring Shell |
-| Method thiếu @ShellMethod | Bean tồn tại nhưng method không được công bố như command annotation | Kiểm tra annotation và cấu hình method |
-| Module chứa command không nằm trên runtime classpath | IDE có thể mở được mã nhưng ứng dụng không nạp được lớp | Kiểm tra dependency của module chạy |
-| Bộ lọc component loại trừ lớp | Package nằm trong phạm vi quét nhưng bean vẫn không được tạo | Kiểm tra includeFilters, excludeFilters và useDefaultFilters |
-| Điều kiện profile hoặc điều kiện cấu hình không thỏa mãn | Bean chỉ tồn tại ở một số môi trường | Kiểm tra @Profile và các điều kiện tạo bean |
-| Dependency của command không tạo được | Ứng dụng có thể thất bại khi khởi động | Kiểm tra lỗi tạo bean và constructor dependency |
-| Có cấu hình đăng ký chồng lấn | Có thể gặp xung đột tên bean hoặc command | Loại bỏ cấu hình đăng ký trùng và đặt tên command rõ ràng |
+| Command class is outside scanned packages | Application runs, but the command does not appear | Place the class under the root package or expand scanBasePackages |
+| Package declared in Java file is wrong | Directory path looks correct, yet scanning cannot find the class | Check the package declaration and compiled package structure |
+| Missing @ShellComponent in annotation-based model | Class may not be registered as a command component | Annotate the class with the appropriate Spring Shell annotation |
+| Method missing @ShellMethod | Bean exists, yet method is not exposed as an annotation command | Check the annotation and method configuration |
+| Module containing command is not on runtime classpath | IDE can open the code, yet the application cannot load the class | Check dependencies of the runnable module |
+| Component filter excludes the class | Package is in scan scope, yet the bean is still not created | Check includeFilters, excludeFilters, and useDefaultFilters |
+| Profile or configuration condition not satisfied | Bean only exists in certain environments | Check @Profile and bean creation conditions |
+| Command dependency cannot be instantiated | Application may fail at startup | Check bean creation errors and constructor dependencies |
+| Overlapping registration configuration | May encounter bean or command name conflicts | Remove duplicate registration config and use distinct command names |
 
-Một lưu ý khác là Spring cần tạo bean thành công trước khi Spring Shell có thể sử dụng nó. Vì vậy, thông báo lỗi có thể xuất hiện ở dependency của command chứ không trực tiếp nhắc đến package scanning. Hãy đọc phần nguyên nhân gốc trong stack trace, đặc biệt các lỗi liên quan đến bean creation hoặc dependency resolution.
+Another note is that Spring must successfully create a bean before Spring Shell can use it. Consequently, an error message may point to a command's dependency rather than directly mentioning package scanning. Read the root cause in the stack trace, especially errors related to bean creation or dependency resolution.
 
-## 8. Kiểm tra Spring đã đăng ký lớp command chưa
+## 8. Verifying Whether Spring Has Registered the Command Class
 
-Không nên chỉ nhìn vào cấu trúc thư mục để kết luận command đã được phát hiện. Cần xác minh từ Spring ApplicationContext và từ khả năng sử dụng command.
+Do not rely solely on directory structure to conclude that a command has been discovered. Verify from the Spring ApplicationContext and from command execution.
 
-### 8.1. Kiểm tra bean trong ApplicationContext
+### 8.1. Checking Beans in ApplicationContext
 
-Có thể viết một bài kiểm thử Spring Boot để xác nhận lớp command đã được tạo thành bean:
+You can write a Spring Boot test to confirm that the command class has been created as a bean:
 
 ~~~java
 @SpringBootTest
@@ -399,58 +399,58 @@ class CommandDiscoveryTest {
 }
 ~~~
 
-Nếu kết quả là một bean, điều đó xác nhận Spring đã đăng ký lớp command. Nếu map rỗng, hãy kiểm tra package scanning, annotation và dependency module.
+If the result contains one bean, it confirms Spring has registered the command class. If the map is empty, inspect package scanning, annotations, and module dependencies.
 
-Bài kiểm thử này xác minh bean tồn tại. Nó chưa chứng minh mọi method command đã được Spring Shell đăng ký thành công. Cần kiểm tra thêm command runtime theo API của phiên bản Spring Shell mà dự án đang sử dụng.
+This test verifies that the bean exists. It does not yet prove every command method was successfully registered by Spring Shell. Further verification of the command runtime using the API of the Spring Shell version in use is needed.
 
-### 8.2. Kiểm tra command từ giao diện shell
+### 8.2. Checking Commands from the Shell Interface
 
-Trong chế độ tương tác, có thể sử dụng nhóm lệnh trợ giúp của Spring Shell để xem các command đã được công bố. Với command mẫu, cần xác nhận command customer find xuất hiện và có mô tả tương ứng.
+In interactive mode, you can use Spring Shell's help command group to view exposed commands. With the sample command, confirm that customer find appears with its corresponding description.
 
-Sau đó thực hiện một lần gọi thử:
+Then run a test invocation:
 
 ~~~text
 shell:> customer find --id 1001
 1001 - Nguyen An
 ~~~
 
-Nếu bean đã tồn tại nhưng command không có trong danh sách trợ giúp, hãy kiểm tra annotation command, cấu hình Spring Shell và cách đăng ký command của phiên bản đang sử dụng.
+If the bean exists yet the command does not appear in the help list, check the command annotations, Spring Shell configuration, and the command registration mechanism of the version in use.
 
-### 8.3. Kiểm tra khi chạy test và khi đóng gói
+### 8.3. Checking During Tests and Packaging
 
-Một command có thể hoạt động trong môi trường IDE nhưng không hoạt động sau khi đóng gói nếu module chứa command bị thiếu khỏi runtime dependency hoặc cấu hình chạy khác với cấu hình kiểm thử.
+A command can work in an IDE environment yet fail after packaging if the module containing the command is missing from runtime dependencies or the runtime configuration differs from the test configuration.
 
-Nên kiểm tra ít nhất ba tình huống:
+You should test at least three scenarios:
 
-- Khởi động ứng dụng từ lớp main trong môi trường phát triển.
-- Chạy kiểm thử tích hợp Spring context.
-- Chạy gói ứng dụng được đóng gói bằng đúng cấu hình triển khai dự kiến.
+- Launching the application from the main class in the development environment.
+- Running Spring context integration tests.
+- Running the packaged application artifact with the intended deployment configuration.
 
-Nếu command nằm trong thư viện dùng chung, hãy xác minh dependency được đóng gói đúng và package vẫn nằm trong phạm vi quét khi chạy ứng dụng thực tế.
+If commands live in a shared library, verify that the dependency is packaged properly and the package remains within scan scope when running the actual application.
 
-## 9. Quy ước tổ chức package nên áp dụng
+## 9. Package Organization Conventions to Adopt
 
-Một cấu trúc package tốt cần giúp người phát triển tìm thấy command, hiểu quan hệ phụ thuộc và mở rộng ứng dụng mà không phải sửa nhiều cấu hình.
+A good package structure should help developers locate commands, understand dependency relationships, and extend the application without modifying lots of configuration.
 
-Có thể áp dụng các quy ước sau:
+You can apply the following conventions:
 
-**Đặt lớp main ở package gốc.** Đây là cách đơn giản để phạm vi quét mặc định bao phủ các thành phần của ứng dụng.
+**Place the main class in the root package.** This is the simplest way for the default scan scope to cover application components.
 
-**Tách command khỏi service.** Package command chứa lớp nhận đầu vào và trình bày kết quả. Package service chứa logic nghiệp vụ. Điều này giúp command không trở thành nơi chứa toàn bộ xử lý ứng dụng.
+**Separate commands from services.** The command package holds classes that accept input and present results. The service package holds business logic. This prevents commands from turning into dumps for all application processing.
 
-**Nhóm command theo lĩnh vực nghiệp vụ.** Khi số lượng command tăng, có thể chia thành customer, report, user hoặc admin bên dưới package command. Các package con vẫn nằm trong phạm vi quét mặc định nếu lớp main đặt đúng vị trí.
+**Group commands by business domain.** As the number of commands grows, you can organize into customer, report, user, or admin subpackages under the command package. Subpackages still fall under the default scan scope if the main class is placed properly.
 
-**Dùng package chung cho component thực sự dùng chung.** Chỉ đưa command sang module shared khi có nhu cầu tái sử dụng rõ ràng. Khi đó, cấu hình dependency và phạm vi quét cần được thể hiện minh bạch.
+**Use shared packages only for genuinely shared components.** Move commands into a shared module only when there is a clear reuse need. When doing so, make dependency configuration and scan scope explicit.
 
-**Hạn chế quét quá rộng.** Quét toàn bộ package của nhiều thư viện có thể tạo bean ngoài ý muốn, tăng nguy cơ xung đột và khiến thời gian khởi động khó dự đoán. Hãy chọn các package gốc của ứng dụng và các module cần thiết.
+**Avoid overly broad scanning.** Scanning entire packages of many libraries can create unintended beans, increase conflict risks, and make startup time unpredictable. Choose your application root packages and required modules intentionally.
 
-**Không dùng tên thư mục để thay cho khai báo package.** Khi di chuyển file hoặc đổi package, cần kiểm tra cả package declaration và cấu hình component scanning.
+**Do not rely on folder names in place of package declarations.** When moving files or renaming packages, check both the package declaration and component scanning configuration.
 
-**Không đăng ký trùng một command.** Dùng một cơ chế đăng ký rõ ràng cho mỗi lớp command, tránh quét chồng lấn và import lặp lại.
+**Do not register the same command twice.** Use a single clear registration mechanism per command class, avoiding overlapping scans and duplicate imports.
 
-## 10. Ví dụ hoàn chỉnh về cấu trúc và cách nhận diện
+## 10. Complete Example of Structure and Discovery
 
-Giả sử ứng dụng Customer CLI có các thành phần sau:
+Suppose the Customer CLI application has the following components:
 
 ~~~text
 src/main/java/
@@ -462,7 +462,7 @@ src/main/java/
         └── CustomerService.java
 ~~~
 
-Lớp khởi động:
+Entry-point class:
 
 ~~~java
 package com.example.customercli;
@@ -487,7 +487,7 @@ public class CustomerService {
     public String findById(long id) {
         return id == 1001L
                 ? "1001 - Nguyen An"
-                : "Không tìm thấy khách hàng có mã " + id;
+                : "Customer not found with ID " + id;
     }
 }
 ~~~
@@ -508,7 +508,7 @@ public class CustomerCommands {
 
     @ShellMethod(
         key = "customer find",
-        value = "Tra cứu khách hàng theo mã"
+        value = "Look up customer by ID"
     )
     public String find(@ShellOption("--id") long id) {
         return customerService.findById(id);
@@ -516,42 +516,41 @@ public class CustomerCommands {
 }
 ~~~
 
-Cả ba lớp đều thuộc package gốc hoặc package con của com.example.customercli. Vì vậy, Spring Boot có thể tìm thấy các component theo cơ chế mặc định. Spring IoC tạo CustomerService và CustomerCommands, sau đó inject service vào command. Spring Shell nhận metadata của method find và công bố command customer find.
+All three classes belong to the root package or subpackages of com.example.customercli. Therefore, Spring Boot can discover the components via its default mechanism. Spring IoC creates CustomerService and CustomerCommands, then injects the service into the command. Spring Shell reads the metadata of the find method and exposes the customer find command.
 
-Người dùng có thể gọi:
+Users can invoke:
 
 ~~~text
 shell:> customer find --id 1001
 1001 - Nguyen An
 
 shell:> customer find --id 2002
-Không tìm thấy khách hàng có mã 2002
+Customer not found with ID 2002
 ~~~
 
-Nếu sau này CustomerCommands được chuyển sang com.example.shared.shell, ta phải cập nhật phạm vi component scanning hoặc đăng ký bean tường minh. Việc chỉ di chuyển file vào một thư mục khác trong IDE sẽ không tự làm Spring quét package mới.
+If CustomerCommands is later moved to com.example.shared.shell, we must update the component scanning scope or register the bean explicitly. Simply moving the file to another directory in the IDE will not automatically make Spring scan the new package.
 
-Ví dụ minh họa sử dụng mô hình command khai báo bằng annotation. Nếu dự án sử dụng API đăng ký command trực tiếp hoặc mô hình Command/CommandRegistration của phiên bản Spring Shell khác, cần tuân theo cơ chế tạo bean và đăng ký command của API đó. Nguyên tắc chung vẫn là: thành phần cần hoạt động phải được tạo và đăng ký trong application context hoặc command runtime theo đúng cơ chế mà ứng dụng lựa chọn.
+The illustrative example uses the annotation-based command declaration model. If a project uses a direct command registration API or the Command/CommandRegistration model from another Spring Shell version, follow that API's bean creation and command registration mechanisms. The general principle remains: an active component must be instantiated and registered in the application context or command runtime using the exact mechanism chosen by the application.
 
-## 11. Checklist khi thêm một lớp command mới
+## 11. Checklist When Adding a New Command Class
 
-Trước khi kết luận một command đã sẵn sàng, hãy kiểm tra:
+Before concluding a command is ready, check:
 
-- [ ] Dòng package trong file Java khớp với cấu trúc package dự kiến.
-- [ ] Package nằm dưới package gốc của lớp main hoặc đã được khai báo trong phạm vi scanning.
-- [ ] Module chứa lớp command có trong runtime classpath.
-- [ ] Lớp command dùng annotation hoặc cơ chế đăng ký phù hợp với phiên bản Spring Shell.
-- [ ] Các method command có metadata khai báo hợp lệ.
-- [ ] Constructor dependency đều có bean tương ứng.
-- [ ] Không có bộ lọc hoặc profile loại trừ component ngoài ý muốn.
-- [ ] ApplicationContext chứa bean command.
-- [ ] Command xuất hiện trong trợ giúp của shell hoặc command registry tương ứng.
-- [ ] Command hoạt động khi chạy gói ứng dụng thực tế.
+- [ ] The package line in the Java file matches the intended package structure.
+- [ ] The package sits under the main class's root package or is declared in the scan scope.
+- [ ] The module containing the command class is on the runtime classpath.
+- [ ] The command class uses annotations or a registration mechanism matching the Spring Shell version.
+- [ ] Command methods have valid declaration metadata.
+- [ ] All constructor dependencies have corresponding beans.
+- [ ] No filter or profile unintentionally excludes the component.
+- [ ] ApplicationContext contains the command bean.
+- [ ] The command appears in shell help or the corresponding command registry.
+- [ ] The command works when running the packaged application artifact.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Để Spring Shell nhận diện lớp khai báo lệnh theo mô hình annotation, lớp command phải được Spring đăng ký thành bean và có cấu hình command phù hợp. Cách tổ chức đơn giản nhất là đặt lớp khởi động Spring Boot tại package gốc, sau đó đặt command, service, repository và cấu hình trong các package con.
+For Spring Shell to discover annotation-based command classes, the command class must be registered as a bean by Spring and have appropriate command configuration. The simplest organization is placing the Spring Boot entry-point class in the root package, then placing commands, services, repositories, and configuration in subpackages.
 
-Khi command nằm ngoài package gốc, cần mở rộng component scanning bằng scanBasePackages, scanBasePackageClasses, @ComponentScan hoặc đăng ký tường minh bằng @Import. Với dự án nhiều module, còn phải bảo đảm module chứa command có mặt trên runtime classpath.
+When commands reside outside the root package, expand component scanning with scanBasePackages, scanBasePackageClasses, @ComponentScan, or register explicitly with @Import. For multi-module projects, also ensure the module containing the commands is present on the runtime classpath.
 
-Hiểu rõ mối liên hệ giữa package Java, component scanning, bean registration và command discovery giúp chẩn đoán lỗi nhanh hơn, tránh cấu hình quét quá rộng và giữ cho ứng dụng CLI có cấu trúc dễ bảo trì khi phát triển thêm command.
-
+Understanding the relationship between Java packages, component scanning, bean registration, and command discovery helps diagnose issues faster, avoid overly broad scanning configurations, and keep a CLI application maintainable as more commands are added.

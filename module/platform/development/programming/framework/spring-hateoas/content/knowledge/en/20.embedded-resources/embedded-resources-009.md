@@ -1,14 +1,14 @@
-# Tránh vòng tham chiếu trong Embedded Resources
+# Avoiding Reference Cycles in Embedded Resources
 
-Embedded resource giúp client nhận được dữ liệu liên quan ngay trong representation hiện tại. Ví dụ, khi đọc một đơn hàng, client có thể cần thông tin khách hàng hoặc một phần danh sách mặt hàng của đơn. Tuy nhiên, nếu các tài nguyên nhúng lẫn nhau theo nhiều chiều, biểu diễn có thể tạo thành vòng tham chiếu: đơn hàng nhúng khách hàng, khách hàng lại nhúng danh sách đơn hàng, mỗi đơn hàng tiếp tục nhúng khách hàng.
+Embedded resources help clients receive related data directly inside the current representation. For example, when reading an order, a client may need customer information or part of the order's item list. However, if resources embed each other in multiple directions, the representation can form a reference cycle: an order embeds a customer, the customer embeds a list of orders, and each order continues embedding the customer.
 
-Vòng tham chiếu có thể khiến response phình to, lặp dữ liệu, gây lỗi tuần tự hóa hoặc tạo ra hợp đồng API khó hiểu. Với Spring HATEOAS, cách thiết kế an toàn là quyết định rõ tài nguyên nào cần nhúng, giới hạn độ sâu của dữ liệu nhúng và dùng liên kết hypermedia cho những quan hệ cần điều hướng ngược lại. Bài học này trình bày cách nhận diện vòng tham chiếu, chọn ranh giới embedding và kiểm thử representation để tránh đệ quy ngoài ý muốn.
+Reference cycles can cause responses to bloat, duplicate data, trigger serialization errors, or produce a confusing API contract. In Spring HATEOAS, the safe design approach is to decide explicitly which resources need to be embedded, limit the depth of embedded data, and use hypermedia links for relationships that require reverse navigation. This lesson explains how to identify reference cycles, choose embedding boundaries, and test representations to prevent unintended recursion.
 
-## 1. Embedded resource và liên kết hypermedia khác nhau thế nào?
+## 1. How Do Embedded Resources Differ from Hypermedia Links?
 
-Một embedded resource đưa dữ liệu của tài nguyên liên quan vào representation hiện tại. Một link chỉ công bố quan hệ và URI để client có thể truy cập tài nguyên đó khi cần.
+An embedded resource includes the data of a related resource inside the current representation. A link only exposes a relationship and a URI so the client can fetch that resource when needed.
 
-Ví dụ, representation đơn hàng có thể nhúng thông tin tóm tắt khách hàng:
+For example, an order representation can embed a customer summary:
 
 ```json
 {
@@ -21,7 +21,7 @@ Ví dụ, representation đơn hàng có thể nhúng thông tin tóm tắt khá
 }
 ```
 
-Hoặc chỉ công bố một liên kết tới khách hàng:
+Or expose only a link to the customer:
 
 ```json
 {
@@ -34,18 +34,18 @@ Hoặc chỉ công bố một liên kết tới khách hàng:
 }
 ```
 
-Trong ví dụ đầu, dữ liệu khách hàng nằm ngay trong response đơn hàng. Trong ví dụ sau, client phải theo link `customer` nếu cần thông tin chi tiết. Link không tự tuần tự hóa representation của khách hàng, vì vậy nó không tạo vòng lặp dữ liệu chỉ vì khách hàng cũng có quan hệ tới đơn hàng.
+In the first example, customer data resides directly in the order response. In the second example, the client must follow the `customer` link if it needs detailed information. A link does not automatically serialize the customer's representation, so it does not create a data loop just because the customer also has a relationship back to orders.
 
-Trong HAL, tài nguyên nhúng thường được biểu diễn dưới `_embedded`, còn các link nằm dưới `_links`. Cấu trúc cụ thể phụ thuộc model và cách Spring HATEOAS serialize representation. Không phải mọi object lồng nhau trong Java đều tự động trở thành một HAL embedded resource; hãy thiết kế model theo media type và hợp đồng mà API công bố.
+In HAL, embedded resources are typically represented under `_embedded`, while links reside under `_links`. The exact structure depends on the model and how Spring HATEOAS serializes the representation. Not every nested object in Java automatically becomes a HAL embedded resource; design models according to the media type and contract published by the API.
 
-## 2. Vòng tham chiếu hình thành như thế nào?
+## 2. How Do Reference Cycles Form?
 
-Xét mô hình nghiệp vụ gồm hai loại tài nguyên:
+Consider a domain model with two resource types:
 
-- Một `Order` thuộc về một `Customer`.
-- Một `Customer` có thể có nhiều `Order`.
+- An `Order` belongs to one `Customer`.
+- A `Customer` can have many `Order`s.
 
-Quan hệ trong domain có thể được biểu diễn hai chiều:
+The domain relationship can be bidirectional:
 
 ```mermaid
 flowchart LR
@@ -53,7 +53,7 @@ flowchart LR
     C -->|orders| O
 ```
 
-Nếu serializer duyệt toàn bộ object graph và mỗi representation nhúng đầy đủ đối tượng liên quan, luồng tuần tự hóa có thể tiếp tục như sau:
+If a serializer traverses the entire object graph and each representation embeds the full related object, serialization can proceed as follows:
 
 ```mermaid
 flowchart TD
@@ -63,28 +63,28 @@ flowchart TD
     D --> E[Order 42 ...]
 ```
 
-Đây là vòng tham chiếu. Nó thường xuất hiện khi API trả trực tiếp entity ORM có quan hệ hai chiều, hoặc khi các model representation tự nhúng toàn bộ tài nguyên liên quan mà không giới hạn chiều sâu.
+This is a reference cycle. It often occurs when an API returns ORM entities with bidirectional relationships directly, or when representation models blindly embed all related resources without limiting depth.
 
-Không phải mọi quan hệ hai chiều trong domain đều phải được biểu diễn hai chiều trong API. Domain có thể cần truy cập cả `order.customer` và `customer.orders`, nhưng client không nhất thiết cần cả hai tập dữ liệu trong cùng một response.
+Not every bidirectional relationship in the domain needs to be represented bidirectionally in an API response. The domain may need access to both `order.customer` and `customer.orders`, yet clients do not necessarily need both datasets in the same response.
 
-## 3. Hệ quả của việc nhúng đệ quy
+## 3. Consequences of Recursive Embedding
 
-Vòng tham chiếu không chỉ là lỗi kỹ thuật của JSON serializer. Nó còn làm thay đổi kích thước, độ trễ và ý nghĩa của hợp đồng API.
+A reference cycle is not merely a technical error in a JSON serializer. It also alters response size, latency, and the meaning of the API contract.
 
-| Hệ quả | Vì sao xảy ra |
+| Consequence | Why It Happens |
 | --- | --- |
-| Lỗi tuần tự hóa hoặc đệ quy sâu | Serializer tiếp tục đi theo quan hệ đã quay lại object trước đó. |
-| Response quá lớn | Một tài nguyên kéo theo nhiều tài nguyên khác, mỗi tài nguyên lại nhúng thêm quan hệ. |
-| Dữ liệu lặp | Cùng một khách hàng hoặc đơn hàng xuất hiện nhiều lần ở các nhánh khác nhau. |
-| Truy vấn ORM tăng mạnh | Việc đọc các quan hệ lazy trong lúc serialize có thể kích hoạt nhiều truy vấn. |
-| Khó cache | Representation lớn và thay đổi theo nhiều tài nguyên liên quan. |
-| Hợp đồng khó tiến hóa | Thay đổi một tài nguyên có thể ảnh hưởng sâu tới response của nhiều tài nguyên khác. |
+| Serialization error or deep recursion | The serializer keeps traversing a relationship that loops back to a previous object. |
+| Oversized responses | One resource pulls in many others, each embedding further relationships. |
+| Duplicate data | The same customer or order appears repeatedly across different branches. |
+| Surge in ORM queries | Reading lazy relationships during serialization can trigger numerous queries. |
+| Hard to cache | Representations are large and change whenever any related resource changes. |
+| Hard-to-evolve contracts | Changing one resource can deeply affect the responses of many others. |
 
-Ngay cả khi serializer có cơ chế phát hiện vòng lặp và không ném lỗi, response vẫn có thể chứa dữ liệu dư thừa hoặc cấu trúc không phù hợp với nhu cầu client. Vì vậy, cần giải quyết ở ranh giới representation thay vì chỉ dựa vào cấu hình serializer.
+Even when a serializer has cycle detection and does not throw an error, the response can still contain redundant data or a structure poorly suited to client needs. Therefore, solve this at the representation boundary rather than relying solely on serializer configuration.
 
-## 4. Nguyên tắc: nhúng theo một chiều, điều hướng chiều ngược lại bằng link
+## 4. Principle: Embed in One Direction, Link in the Reverse Direction
 
-Một cách thiết kế dễ hiểu là chọn một chiều embedding chính. Ví dụ, response đơn hàng nhúng một bản tóm tắt khách hàng, nhưng response khách hàng chỉ cung cấp link tới collection đơn hàng.
+An intuitive design approach is to choose one primary embedding direction. For example, an order response embeds a customer summary, whereas a customer response only provides a link to the orders collection.
 
 ```mermaid
 flowchart LR
@@ -92,14 +92,14 @@ flowchart LR
     C -.->|orders link| L[GET /customers/7/orders]
 ```
 
-Với cách này:
+With this approach:
 
-- Client đọc đơn hàng và nhận ngay thông tin khách hàng tối thiểu cần hiển thị.
-- Client cần danh sách đơn hàng của khách thì theo relation `orders`.
-- Tài nguyên khách hàng không nhúng lại toàn bộ đơn hàng vào mỗi response.
-- Dữ liệu không quay lại tài nguyên ban đầu trong cùng một nhánh representation.
+- Clients reading an order immediately receive the minimal customer information needed for display.
+- Clients needing the customer's list of orders follow the `orders` relation.
+- The customer resource does not re-embed all orders in every response.
+- Data never loops back to the original resource along the same representation branch.
 
-Ví dụ HAL minh họa:
+Illustrative HAL example:
 
 ```json
 {
@@ -118,13 +118,13 @@ Ví dụ HAL minh họa:
 }
 ```
 
-Đây là cấu trúc minh họa cho hợp đồng có một customer summary được nhúng và một link tới tài nguyên khách hàng đầy đủ. Tùy cách xây representation và serializer, cách khai báo model để tạo `_embedded` có thể khác nhau. Điều cần giữ là phần nhúng có phạm vi hữu hạn, còn việc điều hướng tới tài nguyên đầy đủ được thực hiện qua link.
+This illustrates a contract with an embedded customer summary and a link to the full customer resource. Depending on how representations are constructed and serialized, model declarations for producing `_embedded` may vary. What must be preserved is keeping embedded sections bounded while navigation to full resources happens via links.
 
-## 5. Dùng projection hoặc DTO tóm tắt thay vì nhúng domain entity
+## 5. Use Projections or Summary DTOs Instead of Embedding Domain Entities
 
-Một cách hiệu quả để tránh vòng tham chiếu là không đưa domain entity trực tiếp vào representation. Thay vào đó, tạo projection chỉ chứa trường mà client cần.
+An effective way to prevent reference cycles is to avoid placing domain entities directly into representations. Instead, create projections containing only the fields clients need.
 
-Ví dụ projection khách hàng:
+Example customer projection:
 
 ```java
 public record CustomerSummary(
@@ -133,7 +133,7 @@ public record CustomerSummary(
 ) {}
 ```
 
-Representation đơn hàng chỉ giữ phần tóm tắt:
+The order representation keeps only the summary:
 
 ```java
 public record OrderView(
@@ -144,7 +144,7 @@ public record OrderView(
 ) {}
 ```
 
-Assembler tạo view từ domain object:
+The assembler builds the view from the domain object:
 
 ```java
 @Component
@@ -168,13 +168,13 @@ class OrderViewAssembler {
 }
 ```
 
-`CustomerSummary` không chứa danh sách `orders`, nên nhánh biểu diễn dừng tại đây. Nếu client cần thông tin chi tiết hoặc danh sách đơn của khách hàng, representation có thể công bố relation tới endpoint tương ứng.
+`CustomerSummary` does not contain an `orders` list, so the representation branch stops there. If clients need full details or the customer's order list, the representation can expose relations to the corresponding endpoints.
 
-Ví dụ trên là nested DTO trong payload. Nếu hợp đồng yêu cầu một HAL embedded resource thực sự dưới `_embedded`, hãy biểu diễn và serialize phần đó bằng cơ chế hypermedia phù hợp của Spring HATEOAS. Không nên chỉ đổi tên một thuộc tính Java thành `embedded` rồi giả định serializer sẽ tự tạo đúng cấu trúc HAL.
+The example above shows a nested DTO inside the payload. If the contract requires a true HAL embedded resource under `_embedded`, represent and serialize that part using Spring HATEOAS's appropriate hypermedia mechanism. Do not simply rename a Java property to `embedded` and assume the serializer will automatically produce the right HAL structure.
 
-## 6. Dùng EntityModel và link cho tài nguyên liên quan
+## 6. Use EntityModel and Links for Related Resources
 
-Nếu client không cần dữ liệu liên quan ngay lập tức, chỉ công bố link là lựa chọn gọn hơn. Spring HATEOAS cho phép bọc DTO trong `EntityModel` và thêm link tới tài nguyên liên quan:
+If clients do not need related data immediately, exposing only a link is cleaner. Spring HATEOAS lets you wrap a DTO in `EntityModel` and add links to related resources:
 
 ```java
 @Component
@@ -199,30 +199,30 @@ class OrderModelAssembler {
 }
 ```
 
-Trong ví dụ, `customer` là link tới endpoint khách hàng. Model không nhúng `Customer` và cũng không nhúng danh sách đơn hàng của khách. Client chỉ tải tài nguyên liên quan khi cần. `OrderView` chỉ chứa các trường đơn hàng mà response này cần công bố.
+In this example, `customer` is a link to the customer endpoint. The model embeds neither `Customer` nor the customer's order list. Clients load related resources only when needed. `OrderView` contains only the order fields this response needs to expose.
 
-## 7. Kiểm soát độ sâu embedding
+## 7. Control Embedding Depth
 
-Không có quy tắc rằng mọi quan hệ đều phải được nhúng hoặc chỉ được nhúng đúng một cấp. Hãy xác định độ sâu tối đa dựa trên nhu cầu client và chi phí response.
+There is no rule requiring every relationship to be embedded or restricting embedding to exactly one level. Determine maximum depth based on client needs and response cost.
 
-Một chính sách phổ biến:
+A common policy:
 
-| Cấp | Cách biểu diễn gợi ý | Ví dụ |
+| Level | Suggested Representation | Example |
 | --- | --- | --- |
-| Tài nguyên gốc | Representation đầy đủ theo hợp đồng. | `Order` với ID, trạng thái và tổng tiền. |
-| Quan hệ cần hiển thị ngay | Embedded summary hoặc projection nhỏ. | Tên và mã khách hàng. |
-| Quan hệ sâu hơn | Link tới tài nguyên liên quan. | Link `orders` của khách hàng hoặc `products` của mặt hàng. |
-| Quan hệ quay lại tài nguyên gốc | Chỉ dùng link, không nhúng lại. | Customer không nhúng lại Order vừa được đọc. |
+| Root resource | Full representation per contract. | `Order` with ID, status, and total. |
+| Relationships needed immediately | Embedded summary or small projection. | Customer ID and name. |
+| Deeper relationships | Links to related resources. | Customer's `orders` link or line item's `products` link. |
+| Relationships pointing back to root | Link only, never re-embed. | Customer does not re-embed the Order just read. |
 
-Ví dụ, một đơn hàng có thể nhúng các dòng hàng với mã sản phẩm và số lượng, nhưng mỗi dòng hàng chỉ công bố link tới sản phẩm. Sản phẩm không nhúng ngược lại tất cả đơn hàng có chứa nó.
+For example, an order can embed line items with product code and quantity, while each line item exposes only a link to the product. The product does not embed back all orders containing it.
 
-Độ sâu nên là quyết định của hợp đồng API, không phụ thuộc ngẫu nhiên vào việc serializer gặp object nào trước. Nếu cần nhiều chế độ chi tiết, có thể cung cấp endpoint hoặc tham số mở rộng có giới hạn và tài liệu hóa rõ.
+Depth should be an API contract decision, not an accidental side effect of whichever object the serializer visits first. If multiple detail modes are needed, provide dedicated endpoints or bounded expansion parameters and document them clearly.
 
-## 8. Embedded collection không đồng nghĩa với toàn bộ object graph
+## 8. Embedded Collections Do Not Mean the Whole Object Graph
 
-Trong HAL, một collection có thể được biểu diễn bằng `_embedded` và các relation được đặt tên rõ ràng. Spring HATEOAS có `CollectionModel` để biểu diễn một tập hợp các representation model; mỗi item có thể có link riêng.
+In HAL, a collection can be represented with `_embedded` and clearly named relations. Spring HATEOAS provides `CollectionModel` to represent a collection of representation models; each item can have its own links.
 
-Ví dụ collection đơn hàng:
+Example order collection:
 
 ```java
 CollectionModel<EntityModel<OrderView>> model =
@@ -231,15 +231,15 @@ CollectionModel<EntityModel<OrderView>> model =
 model.add(linkTo(methodOn(OrderController.class).all()).withSelfRel());
 ```
 
-Collection này biểu diễn danh sách đơn hàng. Nó không có nghĩa mỗi đơn hàng phải nhúng khách hàng, khách hàng phải nhúng mọi đơn hàng, rồi các đơn hàng đó lại nhúng khách hàng. Mỗi cấp embedding cần được quyết định riêng trong representation model.
+This collection represents a list of orders. It does not mean every order must embed a customer, the customer must embed all orders, and those orders embed customers again. Each embedding layer must be decided intentionally in the representation model.
 
-Khi tạo collection lồng nhau hoặc tài nguyên nhúng có quan hệ riêng, hãy kiểm tra relation của từng cấp và đảm bảo model con không kéo theo các collection không cần thiết. `@Relation` có thể giúp tùy chỉnh tên relation cho item và collection; tên relation cần ổn định để client tìm được đúng phần nhúng.
+When building nested collections or embedded resources with their own relationships, verify the relations at each level and ensure child models do not pull in unnecessary collections. `@Relation` helps customize item and collection relation names; relation names should stay stable so clients can locate the right embedded sections.
 
-## 9. Tách quan hệ domain khỏi quan hệ representation
+## 9. Separate Domain Relationships from Representation Relationships
 
-Quan hệ trong domain model phản ánh nghiệp vụ và cách ứng dụng truy cập dữ liệu. Quan hệ trong representation phản ánh thông tin client cần nhận hoặc khả năng điều hướng. Hai loại quan hệ không cần giống hệt nhau.
+Relationships in the domain model reflect business rules and how the application accesses data. Relationships in representations reflect the information clients need to receive or navigation capabilities. The two graphs do not need to be identical.
 
-Ví dụ domain có thể có:
+For example, the domain might have:
 
 ```java
 class Customer {
@@ -251,59 +251,59 @@ class Order {
 }
 ```
 
-Đây là quan hệ hai chiều hữu ích cho nghiệp vụ hoặc ORM. Representation có thể được thiết kế khác:
+This is a bidirectional relationship useful for business logic or ORM. Representations can be designed differently:
 
-- `OrderView` chứa `CustomerSummary`.
-- `OrderModel` công bố link `customer` tới khách hàng đầy đủ.
-- `CustomerModel` công bố link `orders` tới collection đơn hàng.
-- `OrderView` không được nhúng lại vào `CustomerSummary`.
+- `OrderView` contains `CustomerSummary`.
+- `OrderModel` exposes a `customer` link to the full customer.
+- `CustomerModel` exposes an `orders` link to the order collection.
+- `OrderView` is not embedded back inside `CustomerSummary`.
 
-Không nên serialize trực tiếp entity có quan hệ hai chiều rồi kỳ vọng JSON hoặc HAL tự quyết định cách cắt vòng tham chiếu. Hãy tạo representation riêng, nơi từng trường và từng link được lựa chọn có chủ đích.
+Do not serialize entities with bidirectional relationships directly and expect JSON or HAL to decide how to break cycles automatically. Build dedicated representations where every field and every link is chosen deliberately.
 
-## 10. Vì sao JsonManagedReference và JsonBackReference không phải giải pháp chính?
+## 10. Why JsonManagedReference and JsonBackReference Are Not the Primary Solution
 
-Jackson cung cấp các annotation như `@JsonManagedReference`, `@JsonBackReference` và `@JsonIdentityInfo` để kiểm soát việc serialize object graph có tham chiếu hai chiều. Chúng có thể hữu ích khi API thực sự muốn serialize một object graph theo quy tắc Jackson.
+Jackson provides annotations such as `@JsonManagedReference`, `@JsonBackReference`, and `@JsonIdentityInfo` to control serialization of object graphs with bidirectional references. They can be useful when an API intentionally serializes an object graph according to Jackson rules.
 
-Tuy nhiên, trong API hypermedia, các annotation này không thay thế việc thiết kế representation:
+However, in hypermedia APIs, these annotations do not replace proper representation design:
 
-- Chúng gắn cách serialize vào class domain hoặc DTO, làm tăng phụ thuộc giữa model dữ liệu và hợp đồng JSON.
-- Chúng không tự quyết định quan hệ nào nên là embedded resource và quan hệ nào nên là link HAL.
-- Chúng không giải quyết response quá lớn nếu nhiều nhánh quan hệ vẫn được serialize.
-- Cấu trúc JSON tham chiếu bằng ID có thể không tương đương với relation hypermedia mà client cần.
+- They couple serialization rules to domain classes or DTOs, increasing coupling between data models and the JSON contract.
+- They do not decide which relationships should be embedded resources versus HAL links.
+- They do not prevent oversized responses when many relationship branches are still serialized.
+- ID-referenced JSON structures may not correspond to the hypermedia relations clients expect.
 
-Ưu tiên DTO/projection và model representation có cấu trúc rõ. Chỉ dùng annotation Jackson khi đó là lựa chọn có chủ đích cho serialization và đã kiểm thử đúng cấu trúc response.
+Prefer DTOs/projections and clearly structured representation models. Use Jackson annotations only when it is a deliberate serialization choice and the output structure has been thoroughly tested.
 
-## 11. Tránh vòng tham chiếu khi dùng JPA/Hibernate
+## 11. Avoiding Reference Cycles with JPA/Hibernate
 
-Vòng tham chiếu thường xuất hiện khi controller trả trực tiếp entity có `@OneToMany` và `@ManyToOne` hai chiều. Việc truy cập quan hệ lazy trong lúc Jackson serialize còn có thể kích hoạt truy vấn bổ sung hoặc lỗi khi session đã đóng.
+Reference cycles frequently appear when a controller returns entities with bidirectional `@OneToMany` and `@ManyToOne` associations directly. Accessing lazy relationships during Jackson serialization can also trigger extra queries or fail when the session has closed.
 
-Một số thực hành giúp tránh vấn đề:
+Practices to avoid this issue:
 
-1. Không trả trực tiếp entity JPA từ controller.
-2. Dùng projection hoặc DTO để chỉ lấy trường cần cho response.
-3. Dùng query phù hợp để tải dữ liệu cần thiết, tránh truy vấn từng quan hệ trong vòng lặp assembler.
-4. Không để assembler gọi repository cho từng item nếu có thể lấy dữ liệu theo lô.
-5. Chuyển quan hệ ngược thành link thay vì nhúng toàn bộ object graph.
-6. Kiểm thử số truy vấn hoặc theo dõi SQL khi collection lớn.
+1. Never return JPA entities directly from controllers.
+2. Use projections or DTOs to fetch only the fields needed for the response.
+3. Use appropriate queries to load required data, avoiding per-relationship queries inside assembler loops.
+4. Do not have assemblers call repositories per item when data can be fetched in batches.
+5. Turn reverse relationships into links instead of embedding the entire object graph.
+6. Test query counts or monitor SQL when collections grow large.
 
-Nếu cần customer summary cho danh sách đơn hàng, có thể dùng projection hoặc fetch strategy có chủ đích để lấy ID và tên khách hàng trong cùng truy vấn phù hợp. Không cần tải cả danh sách đơn hàng của khách chỉ để tạo một representation đơn hàng.
+If an order list needs customer summaries, use a targeted projection or fetch strategy to retrieve customer IDs and names in an appropriate query. There is no need to load the customer's entire order list just to build an order representation.
 
-## 12. Bảo đảm link không tạo vòng lặp điều hướng vô hạn
+## 12. Ensuring Links Do Not Create Infinite Navigation Loops
 
-Link hypermedia không gây vòng tuần tự hóa như embedding, nhưng API vẫn có thể tạo một đồ thị điều hướng rất dày. Ví dụ `Order` có link `customer`, `Customer` có link `orders`, mỗi `Order` lại có link `customer`. Đây là các link hợp lệ nếu chúng phản ánh quan hệ nghiệp vụ; client chỉ đi theo link khi cần.
+Hypermedia links do not cause serialization loops like embedding does, yet an API can still form a very dense navigation graph. For instance, `Order` has a `customer` link, `Customer` has an `orders` link, and each `Order` again has a `customer` link. These are valid links if they reflect business relationships; clients follow links only when needed.
 
-Không cần loại bỏ mọi liên kết hai chiều. Hãy bảo đảm mỗi relation có ý nghĩa và client không bị buộc phải tự động duyệt vô hạn. Client nên điều hướng theo tác vụ của người dùng, có giới hạn số bước hoặc tránh tự động mở rộng mọi link đệ quy.
+There is no need to eliminate all bidirectional links. Ensure each relation is meaningful and clients are not forced into automatic unbounded traversal. Clients should navigate based on user tasks, bound the number of steps, or avoid recursively expanding every link automatically.
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- **Vòng tham chiếu dữ liệu nhúng:** server serialize dữ liệu lặp hoặc đệ quy trong một response. Cần cắt graph bằng projection, giới hạn độ sâu hoặc thay quan hệ bằng link.
-- **Chu trình liên kết hypermedia:** các tài nguyên có link trỏ qua lại. Điều này có thể hoàn toàn hợp lệ; client kiểm soát việc điều hướng.
+- **Embedded data reference cycle:** the server serializes repeated or recursive data inside a single response. Break the graph with projections, depth limits, or replacing relationships with links.
+- **Hypermedia link cycle:** resources contain links pointing back to each other. This can be completely valid; clients control navigation.
 
-## 13. Kiểm thử representation không có vòng tham chiếu
+## 13. Testing Representations for Absence of Reference Cycles
 
-Kiểm thử cần xác nhận response kết thúc, có kích thước hợp lý và chứa đúng mức dữ liệu nhúng. Đừng chỉ kiểm tra request trả `200`; response có thể vẫn chứa dữ liệu lặp ngoài ý muốn.
+Tests should verify that responses terminate, remain reasonably sized, and contain the exact expected embedding level. Do not just assert that the request returns `200`; the response could still contain unintended duplicate data.
 
-Với MockMvc, có thể kiểm tra các trường và link mà client cần:
+With MockMvc, you can assert the fields and links clients need:
 
 ```java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -315,47 +315,47 @@ mockMvc.perform(get("/orders/{id}", orderId)
     .andExpect(jsonPath("$._embedded.customer.orders").doesNotExist());
 ```
 
-Đường dẫn JSONPath trong ví dụ là hợp đồng minh họa; hãy thay bằng relation và cấu trúc thực tế của API. Nếu customer được nhúng dạng summary, hãy xác nhận các trường summary có mặt và collection `orders` không bị nhúng đệ quy.
+The JSONPath expressions in the example illustrate a sample contract; replace them with your API's actual relations and structure. If the customer is embedded as a summary, verify that the summary fields are present and the `orders` collection is not recursively embedded.
 
-Các kiểm tra nên có:
+Checks to include:
 
-- Response serialize thành công và không vượt giới hạn kích thước dự kiến.
-- Customer summary chỉ chứa các trường cần thiết.
-- Quan hệ ngược được công bố bằng link thay vì nhúng lại tài nguyên gốc.
-- Mỗi relation embedded có tên ổn định.
-- Collection lớn không kéo theo nhiều tầng tài nguyên không cần thiết.
-- Số truy vấn database không tăng theo kiểu N+1 khi số item tăng.
-- Client có thể theo link để lấy chi tiết mà không cần toàn bộ object graph trong response đầu tiên.
+- The response serializes cleanly and does not exceed expected size limits.
+- Customer summary contains only necessary fields.
+- Reverse relationships are exposed via links instead of re-embedding the root resource.
+- Every embedded relation has a stable name.
+- Large collections do not pull in unnecessary nested resource layers.
+- Database query count does not scale in an N+1 pattern as item count grows.
+- Clients can follow links to retrieve details without needing the entire object graph in the initial response.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-**Nhúng entity hai chiều trực tiếp.** Quan hệ `Order.customer` và `Customer.orders` có thể tạo vòng lặp khi serialize. Dùng DTO/projection và quyết định chiều embedding.
+**Directly embedding bidirectional entities.** `Order.customer` and `Customer.orders` associations can trigger serialization loops. Use DTOs/projections and choose an embedding direction.
 
-**Nhúng tài nguyên liên quan quá sâu.** Một item kéo theo collection lớn và các quan hệ con khác. Giới hạn độ sâu và chỉ nhúng dữ liệu client cần ngay.
+**Embedding related resources too deeply.** A single item pulls in large collections and other child relationships. Limit depth and embed only data clients need immediately.
 
-**Cho rằng mọi object lồng nhau đều là HAL embedded resource.** Object property thông thường và resource dưới `_embedded` có cấu trúc serialization khác nhau. Hãy kiểm tra media type và model thực tế.
+**Assuming every nested object is a HAL embedded resource.** Ordinary object properties and resources under `_embedded` have different serialization structures. Verify the actual media type and model.
 
-**Dùng annotation Jackson để che triệu chứng.** `@JsonBackReference` hoặc `@JsonIdentityInfo` có thể thay đổi serialization nhưng không tự tạo hợp đồng hypermedia tốt.
+**Using Jackson annotations to mask symptoms.** `@JsonBackReference` or `@JsonIdentityInfo` can alter serialization, but they do not produce a good hypermedia contract on their own.
 
-**Nhúng lại tài nguyên gốc trong quan hệ ngược.** Nếu đơn hàng nhúng customer, customer summary không nên chứa lại danh sách đơn hàng đầy đủ.
+**Re-embedding the root resource in reverse relationships.** If an order embeds a customer, the customer summary should not contain the full list of orders again.
 
-**Nhầm chu trình link với vòng lặp serialization.** Link trỏ qua lại là đồ thị điều hướng; nó không serialize toàn bộ tài nguyên đích vào response hiện tại.
+**Confusing link cycles with serialization loops.** Links pointing back and forth form a navigation graph; they do not serialize the entire target resource into the current response.
 
-**Để assembler truy vấn từng quan hệ.** Việc tải dữ liệu theo từng item có thể tạo N+1 query. Chuẩn bị projection hoặc truy vấn theo lô.
+**Letting assemblers query each relationship individually.** Loading data item-by-item can cause N+1 queries. Prepare projections or batch queries.
 
-## 15. Bài tập thực hành và tiêu chí hoàn thành
+## 15. Practice Exercise and Completion Criteria
 
-Hãy thiết kế API cho `Order` và `Customer` có quan hệ hai chiều trong domain:
+Design an API for `Order` and `Customer` with a bidirectional domain relationship:
 
-1. Tạo domain model với `Order.customer` và `Customer.orders` để mô phỏng quan hệ nghiệp vụ.
-2. Tạo `OrderView` chỉ chứa mã đơn, trạng thái, tổng tiền và `CustomerSummary`.
-3. Không đưa `Customer.orders` vào `CustomerSummary`.
-4. Tạo representation đơn hàng với self link và link `customer`.
-5. Tạo representation khách hàng với self link và link `orders` tới collection đơn hàng.
-6. Nếu cần nhúng customer summary trong HAL, cấu hình representation/embedded relation theo media type và xác nhận `_embedded` có đúng cấu trúc.
-7. Kiểm tra response đơn hàng không nhúng lại danh sách đơn của khách hàng.
-8. Kiểm tra response khách hàng không nhúng lại toàn bộ customer trong mỗi đơn hàng.
-9. Dùng MockMvc xác nhận link điều hướng vẫn hoạt động khi dữ liệu liên quan không được nhúng.
-10. Kiểm tra số truy vấn và kích thước response khi collection tăng lên.
+1. Create a domain model with `Order.customer` and `Customer.orders` to model the business relationship.
+2. Create `OrderView` containing only order ID, status, total amount, and `CustomerSummary`.
+3. Omit `Customer.orders` from `CustomerSummary`.
+4. Build the order representation with a self link and a `customer` link.
+5. Build the customer representation with a self link and an `orders` link to the order collection.
+6. If customer summary needs to be embedded in HAL, configure the representation/embedded relation for the media type and verify `_embedded` has the right structure.
+7. Verify that the order response does not re-embed the customer's order list.
+8. Verify that the customer response does not re-embed the full customer inside each order.
+9. Use MockMvc to confirm navigation links still work when related data is not embedded.
+10. Check query counts and response sizes as the collection grows.
 
-Bạn đã biết cách tránh vòng tham chiếu khi có thể phân biệt dữ liệu nhúng với link, chọn một chiều embedding có chủ đích, dùng projection giới hạn trường và độ sâu, tách domain graph khỏi representation graph và kiểm thử response HAL thực tế. Cách thiết kế này giúp API cung cấp đủ ngữ cảnh cho client mà vẫn giữ response gọn, dễ cache và dễ tiến hóa.
+You now know how to avoid reference cycles by distinguishing embedded data from links, choosing an intentional embedding direction, using projections to limit fields and depth, separating the domain graph from the representation graph, and testing real HAL responses. This design approach gives clients sufficient context while keeping responses compact, cacheable, and easy to evolve.

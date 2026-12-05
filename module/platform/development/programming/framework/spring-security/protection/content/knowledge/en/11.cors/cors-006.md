@@ -1,32 +1,32 @@
-# Allowed origin patterns và phạm vi tin cậy được mở
+# Allowed Origin Patterns and Expanded Trust Scope
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objective and context
 
-Trong mô-đun **SPRING_SECURITY_HTTP_PROTECTION**, CORS là một trong các lớp phòng vệ HTTP và trình duyệt của Spring Security. Khi API phải phục vụ nhiều frontend khác origin, nhóm phát triển thường muốn cấu hình ngắn gọn, chẳng hạn cho phép tất cả subdomain trong một miền. Spring Framework cung cấp `CorsConfiguration#setAllowedOriginPatterns` để diễn đạt yêu cầu này.
+In the **SPRING_SECURITY_HTTP_PROTECTION** module, CORS is one of Spring Security's HTTP and browser defense layers. When an API must serve multiple cross-origin frontends, development teams often want a concise configuration, such as allowing all subdomains under a domain. Spring Framework provides `CorsConfiguration#setAllowedOriginPatterns` to express this requirement.
 
-Vấn đề quan trọng hơn cú pháp là **mỗi origin khớp với pattern được phép cho JavaScript tại origin đó đọc phản hồi CORS của API**. Nếu API sử dụng session cookie, quyền đọc có thể áp dụng cho dữ liệu của người dùng đang đăng nhập. Vì vậy mở rộng pattern cũng là **mở rộng ranh giới tin cậy**.
+More important than syntax is that **every origin matching the pattern is allowed to let JavaScript at that origin read the API's CORS responses**. If the API uses session cookies, read permissions may apply to a logged-in user's data. Therefore, widening a pattern also **widens the trust boundary**.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `allowedOrigins`, `allowedOriginPatterns` và header `Access-Control-Allow-Origin`.
-2. Hiểu cách pattern của Spring so khớp scheme, hostname và port; biết các tình huống thường khớp hoặc không khớp.
-3. Giải thích vì sao pattern được Spring hỗ trợ cùng credentials về mặt kỹ thuật nhưng vẫn có thể gây lộ dữ liệu khi cấu hình rộng.
-4. Đánh giá các nguồn rủi ro: subdomain cho người dùng tự tạo, hosting bên thứ ba, subdomain takeover, XSS, tên miền thử nghiệm và thay đổi DNS.
-5. Tích hợp CORS Servlet và Reactive; kiểm tra cả trường hợp cho phép và từ chối bằng preflight, trình duyệt và bài test tích hợp.
-6. Thiết kế allowlist theo môi trường, tenant và mức độ tin cậy, đồng thời duy trì authentication, authorization, CSRF và bảo vệ session.
+1. Distinguish `allowedOrigins`, `allowedOriginPatterns`, and the `Access-Control-Allow-Origin` header.
+2. Understand how Spring patterns match scheme, hostname, and port; know cases that typically match or fail to match.
+3. Explain why Spring technically supports patterns with credentials, yet broad patterns can still cause data exposure.
+4. Assess real risk sources: user-created subdomains, third-party hosting, subdomain takeover, XSS, test domains, and DNS changes.
+5. Integrate Servlet and Reactive CORS; test both allowed and rejected cases with preflights, browsers, and integration tests.
+6. Design allowlists by environment, tenant, and trust level, while maintaining authentication, authorization, CSRF, and session protections.
 
-Các hostname `.example.com` và `.test` dưới đây là ví dụ giả định. Khi triển khai thực tế phải thay bằng origin của tổ chức.
+The `.example.com` and `.test` hostnames below are hypothetical examples. Replace them with your organization's real origins in production deployments.
 
-## 2. Nhắc lại: CORS cấp quyền đọc cho một origin
+## 2. Recap: CORS grants read permission to an origin
 
-**Origin** là bộ ba *scheme + host + port*. Ví dụ hai địa chỉ:
+An **origin** is the triple *scheme + host + port*. For example, these two addresses:
 
 - `https://app.example.com`
 - `https://app.example.com:8443`
 
-là hai origin khác nhau vì port khác nhau. Trong khi đó `https://app.example.com/dashboard` và `https://app.example.com/profile` cùng origin; đường dẫn không tham gia định danh origin.
+are two different origins because their ports differ. Meanwhile, `https://app.example.com/dashboard` and `https://app.example.com/profile` share the same origin; the path does not participate in identifying an origin.
 
-JavaScript chạy ở `https://team.ui.example.com` gửi:
+JavaScript running on `https://team.ui.example.com` sends:
 
 ~~~http
 GET /api/me HTTP/1.1
@@ -34,7 +34,7 @@ Host: api.example.com
 Origin: https://team.ui.example.com
 ~~~
 
-Server chỉ nên cho JavaScript đọc response khi origin đó thuộc tập được tin cậy theo chính sách CORS. Response có thể là:
+The server should let JavaScript read the response only when that origin belongs to the set trusted under CORS policy. The response may be:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -45,20 +45,20 @@ Vary: Origin
 {"userId":42,"displayName":"Lan"}
 ~~~
 
-`Access-Control-Allow-Origin` là header **server trả cho browser**. Giá trị của header này phải là một origin cụ thể được phép hoặc `*` khi quy tắc wildcard của CORS cho phép. Một pattern dạng `https://*.ui.example.com` không phải giá trị hợp lệ để browser tự mở rộng trong response header.
+`Access-Control-Allow-Origin` is a header **the server returns to the browser**. Its value must be a specific allowed origin or `*` when CORS wildcard rules permit it. A pattern such as `https://*.ui.example.com` is not a valid value for the browser to expand on its own in the response header.
 
-CORS không thay thế xác thực hay phân quyền: một trang được phép đọc response chỉ nhận dữ liệu mà request đã được API xác thực và cho phép. Ngược lại, một client như `curl` có thể tự đặt `Origin` và không bị SOP của browser chi phối; API vẫn phải kiểm tra quyền truy cập.
+CORS does not replace authentication or authorization: a page permitted to read a response only receives data for a request already authenticated and authorized by the API. Conversely, a client like `curl` can set `Origin` arbitrarily and is not governed by browser SOP; the API must still enforce access controls.
 
-## 3. Ba cơ chế dễ nhầm với nhau
+## 3. Three easily confused mechanisms
 
-| Thành phần | Nơi cấu hình / xuất hiện | Ý nghĩa |
+| Component | Where configured / appears | Meaning |
 | --- | --- | --- |
-| `setAllowedOrigins(List.of("https://app.example.com"))` | Cấu hình Spring Framework | Cho phép các origin được khai báo cụ thể |
-| `setAllowedOriginPatterns(List.of("https://*.ui.example.com"))` | Cấu hình Spring Framework | Cho phép các origin **khớp mẫu** |
-| `Access-Control-Allow-Origin: https://a.ui.example.com` | HTTP response từ API | Cho phép browser ở đúng origin này đọc response nếu các điều kiện khác hợp lệ |
-| `Access-Control-Allow-Origin: *` | HTTP response từ API | Wildcard toàn phần, chỉ hợp lệ trong những trường hợp tương ứng của CORS |
+| `setAllowedOrigins(List.of("https://app.example.com"))` | Spring Framework configuration | Allows explicitly listed origins |
+| `setAllowedOriginPatterns(List.of("https://*.ui.example.com"))` | Spring Framework configuration | Allows origins **matching the pattern** |
+| `Access-Control-Allow-Origin: https://a.ui.example.com` | HTTP response from API | Allows the browser at this exact origin to read the response if other conditions pass |
+| `Access-Control-Allow-Origin: *` | HTTP response from API | Full wildcard, valid only in corresponding CORS cases |
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.List;
@@ -71,64 +71,64 @@ cors.setAllowedOriginPatterns(List.of(
 ));
 ~~~
 
-Khi một request hợp lệ mang `Origin: https://team.ui.example.com`, Spring kiểm tra origin này với pattern; nếu khớp, Spring thường phát **origin cụ thể** trong response:
+When a valid request carries `Origin: https://team.ui.example.com`, Spring checks this origin against the pattern; if it matches, Spring normally emits the **specific origin** in the response:
 
 ~~~http
 Access-Control-Allow-Origin: https://team.ui.example.com
 Vary: Origin
 ~~~
 
-Spring **không** phát:
+Spring **does not** emit:
 
 ~~~http
-# Không phải response hợp lệ theo cú pháp CORS:
+# Not a valid response per CORS syntax:
 Access-Control-Allow-Origin: https://*.ui.example.com
 ~~~
 
-Điểm khác biệt cốt lõi: **pattern chỉ là cách server quyết định origin nào được chấp nhận**; browser xét giá trị `Access-Control-Allow-Origin` đã được server trả về, không chạy lại thuật toán pattern của Spring.
+Key distinction: **a pattern is only how the server decides which origins are accepted**; the browser evaluates the `Access-Control-Allow-Origin` value returned by the server, without re-running Spring's pattern algorithm.
 
-## 4. Cú pháp allowedOriginPatterns trong Spring
+## 4. `allowedOriginPatterns` syntax in Spring
 
-Spring Framework hỗ trợ origin pattern với ký tự `*` trong phần hostname và danh sách port đặt sau dấu hai chấm trong ngoặc vuông. Những ví dụ điển hình:
+Spring Framework supports origin patterns with `*` in the hostname portion and a port list after a colon inside square brackets. Typical examples:
 
 ~~~java
 CorsConfiguration cors = new CorsConfiguration();
 
-// Cho phép một miền giao diện với các subdomain phù hợp.
+// Allows a frontend domain with matching subdomains.
 cors.setAllowedOriginPatterns(List.of(
     "https://*.ui.example.com"
 ));
 ~~~
 
 ~~~java
-// Ví dụ port cụ thể cho môi trường phát triển có kiểm soát.
+// Example of specific ports for a controlled development environment.
 cors.setAllowedOriginPatterns(List.of(
     "https://*.ui.example.com:[8443,9443]"
 ));
 ~~~
 
 ~~~java
-// Cho phép mọi port của các hostname khớp mẫu.
-// Chỉ dùng khi thực sự có lý do và đánh giá được phạm vi mở rộng.
+// Allows all ports on hostnames matching the pattern.
+// Only use when genuinely justified and the expanded scope has been assessed.
 cors.setAllowedOriginPatterns(List.of(
     "https://*.ui.example.com:[*]"
 ));
 ~~~
 
-Các điểm cần nhớ:
+Points to remember:
 
-- **Scheme:** `https://...` không tự cho phép `http://...`. Mở HTTP vì tiện kiểm thử có thể tạo thêm rủi ro khi triển khai.
-- **Host:** wildcard trong pattern được Spring áp dụng khi so khớp origin. Đừng suy luận nó chỉ có thể khớp đúng một cấp subdomain; hãy kiểm thử những hostname nhiều nhãn như `a.b.ui.example.com` nếu mô hình DNS có thể sinh ra chúng.
-- **Port:** origin có port khác mặc định là origin khác. Dùng đúng danh sách port mà trình duyệt có thể gửi. Pattern cho port bất kỳ mở phạm vi nhiều hơn một allowlist port cụ thể.
-- **Path:** `/login` hoặc `/api` không thuộc origin và không nên đặt trong pattern origin. Path của API được giới hạn riêng bằng cách đăng ký `CorsConfiguration` cho `/api/**`.
-- **Giá trị `*`:** `setAllowedOriginPatterns(List.of("*"))` có nghĩa là cho phép **mọi origin** theo cơ chế pattern của Spring, không phải “mọi subdomain được tin cậy”.
-- **Không phải regex:** đừng đưa biểu thức chính quy Java như `^https://.*\\.example\\.com$` vào và giả định Spring sẽ hiểu theo cú pháp regex.
+- **Scheme:** `https://...` does not automatically allow `http://...`. Opening HTTP for testing convenience can introduce deployment risk.
+- **Host:** wildcards in patterns are applied by Spring when matching origins. Do not assume `*` can only match a single subdomain level; test multi-label hostnames like `a.b.ui.example.com` if your DNS model can produce them.
+- **Port:** an origin with a non-default port is a different origin. Specify the exact list of ports browsers may send. A wildcard port opens a broader scope than an explicit port list.
+- **Path:** `/login` or `/api` is not part of an origin and must not be placed in an origin pattern. API paths are restricted separately by registering `CorsConfiguration` on `/api/**`.
+- **The `*` value:** `setAllowedOriginPatterns(List.of("*"))` means allowing **every origin** under Spring's pattern mechanism, not "all trusted subdomains."
+- **Not regex:** do not pass Java regular expressions such as `^https://.*\\.example\\.com$` assuming Spring interprets them as regex syntax.
 
-Một `allowedOriginPatterns` rộng có thể khớp nhiều origin hơn dự kiến. Cần thử nghiệm chính sách thực tế với chính phiên bản Spring đang triển khai trước khi xem pattern là an toàn.
+A broad `allowedOriginPatterns` can match more origins than expected. Test the actual policy against the exact Spring version you deploy before considering a pattern safe.
 
-### 4.1. Bảng đối chiếu cụ thể
+### 4.1. Concrete comparison table
 
-Giả sử:
+Suppose:
 
 ~~~java
 cors.setAllowedOriginPatterns(List.of(
@@ -136,28 +136,28 @@ cors.setAllowedOriginPatterns(List.of(
 ));
 ~~~
 
-Với cách dùng pattern hostname thông thường của Spring, các tình huống nên kiểm thử là:
+With Spring's typical hostname pattern behavior, scenarios to test include:
 
-| Origin gửi tới API | Kết quả dự kiến | Lý do |
+| Origin sent to API | Expected result | Reason |
 | --- | --- | --- |
-| `https://team.ui.example.com` | Khớp | Subdomain phù hợp pattern |
-| `https://admin.ui.example.com` | Khớp | Một subdomain khác cùng phạm vi |
-| `https://a.b.ui.example.com` | Có thể khớp | `*` trong Spring có thể bao phủ nhiều ký tự, cần thử các cấp hostname |
-| `https://ui.example.com` | Không khớp mẫu `*.ui.example.com` | Mẫu yêu cầu dấu chấm và phần subdomain ở phía trước |
-| `http://team.ui.example.com` | Không khớp | Scheme khác |
-| `https://team.ui.example.com:8443` | Không khớp với mẫu không khai báo port 8443 | Port khác |
-| `https://team.ui.example.com.evil.test` | Không khớp | Phần hậu tố hostname không đúng |
-| `https://evil.test` | Không khớp | Host ngoài phạm vi |
+| `https://team.ui.example.com` | Matches | Subdomain matches pattern |
+| `https://admin.ui.example.com` | Matches | Another subdomain in the same scope |
+| `https://a.b.ui.example.com` | May match | `*` in Spring can span multiple characters; test multi-level hostnames |
+| `https://ui.example.com` | Does not match `*.ui.example.com` | Pattern requires a dot and subdomain prefix |
+| `http://team.ui.example.com` | Does not match | Different scheme |
+| `https://team.ui.example.com:8443` | Does not match pattern without port 8443 | Different port |
+| `https://team.ui.example.com.evil.test` | Does not match | Wrong hostname suffix |
+| `https://evil.test` | Does not match | Host out of scope |
 
-Chú ý: **khớp pattern về cú pháp không đồng nghĩa frontend đó đáng tin cậy**. Dòng `admin.ui.example.com` chỉ an toàn khi hostname thật sự do đội vận hành tin cậy kiểm soát; mọi origin khớp đều được hưởng quyền đọc CORS tương ứng.
+Note: **syntactically matching a pattern does not mean that frontend is trustworthy**. The `admin.ui.example.com` row is only safe when that hostname is actually controlled by a trusted operations team; every matched origin receives corresponding CORS read privileges.
 
-Nếu cần cho phép cả hostname gốc `https://ui.example.com`, hãy cấu hình nó một cách riêng biệt và có chủ đích, thay vì coi ký tự `*` chắc chắn bao phủ cả hostname gốc.
+If you also need to allow the apex/root hostname `https://ui.example.com`, configure it separately and intentionally rather than assuming `*` covers the base hostname.
 
-### 4.2. Có thể kết hợp origin cụ thể và pattern không?
+### 4.2. Can specific origins and patterns be combined?
 
-Spring cho phép cấu hình các nguồn origin được phép theo nhu cầu, nhưng điều đó **mở rộng tập origin được chấp nhận**. Tránh thêm pattern rộng bên cạnh allowlist cụ thể mà không nhận ra nó có thể làm allowlist mất ý nghĩa.
+Spring lets you configure allowed origin sources as needed, but doing so **expands the accepted origin set**. Avoid adding a broad pattern alongside a specific allowlist without realizing it can undermine the allowlist.
 
-Ví dụ:
+Example:
 
 ~~~java
 CorsConfiguration cors = new CorsConfiguration();
@@ -170,13 +170,13 @@ cors.setAllowedOriginPatterns(List.of(
 ));
 ~~~
 
-Chính sách này có thể chấp nhận origin cụ thể `https://app.example.com` **và** các origin khớp `https://*.ui.example.com`. Hãy xem cả hai tập như phạm vi tin cậy của API khi rà soát; không chỉ đọc danh sách cụ thể rồi bỏ qua pattern.
+This policy can accept both the specific origin `https://app.example.com` **and** origins matching `https://*.ui.example.com`. Treat both sets as the API's trust scope during review; do not read only the explicit list and overlook the pattern.
 
-## 5. Pattern cùng credentials: hợp lệ về kỹ thuật, rủi ro về tin cậy
+## 5. Patterns with credentials: technically valid, trust-risky
 
-Spring Framework cho phép `allowedOriginPatterns` phối hợp với `allowCredentials(true)`. Khi origin khớp pattern, Spring trả **giá trị origin cụ thể**, vì vậy đáp ứng quy tắc browser không cho dùng `Access-Control-Allow-Origin: *` với request `credentials: "include"`.
+Spring Framework lets `allowedOriginPatterns` combine with `allowCredentials(true)`. When an origin matches the pattern, Spring returns the **specific origin value**, satisfying the browser rule that forbids `Access-Control-Allow-Origin: *` for `credentials: "include"` requests.
 
-Ví dụ:
+Example:
 
 ~~~java
 CorsConfiguration cors = new CorsConfiguration();
@@ -186,7 +186,7 @@ cors.setAllowedOriginPatterns(List.of(
 cors.setAllowCredentials(true);
 ~~~
 
-Trang ở `https://team.ui.example.com` có thể gửi:
+A page at `https://team.ui.example.com` can send:
 
 ~~~javascript
 const response = await fetch("https://api.example.com/api/me", {
@@ -195,7 +195,7 @@ const response = await fetch("https://api.example.com/api/me", {
 const profile = await response.json();
 ~~~
 
-Server có thể trả:
+The server can respond:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -207,45 +207,45 @@ Content-Type: application/json
 {"userId":42,"email":"lan@example.com"}
 ~~~
 
-Nếu cookie được browser gửi, người dùng đã đăng nhập và các điều kiện CORS đều hợp lệ, JavaScript từ `team.ui.example.com` có thể đọc dữ liệu cá nhân.
+If the cookie is sent by the browser, the user is logged in, and all CORS conditions pass, JavaScript from `team.ui.example.com` can read personal data.
 
-**Đây là một quyền rất đáng chú ý:** với `allowCredentials(true)`, mỗi origin khớp pattern có thể trở thành nơi đọc dữ liệu người dùng dựa trên session cookie. Vì vậy pattern phải phản ánh **tập ứng dụng được tin cậy**, không phản ánh “mọi DNS record thuộc cùng tên miền công ty”.
+**This is a significant permission:** with `allowCredentials(true)`, every origin matching the pattern can become a reader of user data backed by session cookies. Therefore, the pattern must reflect **the set of trusted applications**, not "every DNS record under the company domain."
 
-### 5.1. Vì sao `allowedOrigins("*")` khác `allowedOriginPatterns("*")`?
+### 5.1. Why is `allowedOrigins("*")` different from `allowedOriginPatterns("*")`?
 
-Hai cấu hình sau nhìn giống nhau nhưng khác cách Spring tạo response:
+The following two configurations look similar yet differ in how Spring builds the response:
 
 ~~~java
-// CORS wildcard ở allowedOrigins + credentials:
+// CORS wildcard in allowedOrigins + credentials:
 cors.setAllowedOrigins(List.of("*"));
-cors.setAllowCredentials(true); // Không phải tổ hợp hợp lệ.
+cors.setAllowCredentials(true); // Not a valid combination.
 ~~~
 
 ~~~java
 // Pattern wildcard + credentials:
 cors.setAllowedOriginPatterns(List.of("*"));
-cors.setAllowCredentials(true); // Có thể được Spring chấp nhận về mặt cú pháp.
+cors.setAllowCredentials(true); // Syntactically accepted by Spring.
 ~~~
 
-Ở trường hợp đầu, Spring không cho phép kết hợp wildcard origin `*` và credentials theo cách đó. Ở trường hợp thứ hai, Spring có thể phản chiếu **origin cụ thể đã khớp pattern `*`** vào response và gửi `Access-Control-Allow-Credentials: true`.
+In the first case, Spring does not permit combining origin wildcard `*` and credentials that way. In the second case, Spring can reflect **the specific origin matched by pattern `*`** into the response and send `Access-Control-Allow-Credentials: true`.
 
-Tổ hợp thứ hai **vô cùng rộng**: bất kỳ origin nào cũng có thể được phản hồi là origin được cấp quyền đọc response chứa credentials. Việc nó hợp lệ theo cú pháp browser không có nghĩa nó an toàn trong ứng dụng có session cookie hoặc dữ liệu riêng tư.
+The second combination is **extremely broad**: any origin at all can be echoed back as permitted to read responses containing credentials. Just because it is syntactically valid for the browser does not mean it is safe in an application with session cookies or private data.
 
-### 5.2. Phân biệt mode của Fetch với việc cookie có thực sự được gửi
+### 5.2. Distinguishing Fetch mode from whether cookies are actually sent
 
-`credentials: "include"` khiến browser áp dụng kiểm tra CORS dành cho credentials mode tương ứng. Trình duyệt có thể vẫn **không gửi cookie** do `SameSite`, `Secure`, domain/path hoặc chính sách cookie bên thứ ba. Việc không thấy `Cookie` trong request **không làm** `Access-Control-Allow-Origin: *` trở thành hợp lệ đối với mode `include`.
+`credentials: "include"` makes the browser apply the CORS check for that credentials mode. The browser may still **withhold cookies** due to `SameSite`, `Secure`, domain/path, or third-party cookie policy. The absence of `Cookie` in the request **does not make** `Access-Control-Allow-Origin: *` valid for `include` mode.
 
-Nếu backend dùng bearer token do frontend tự đặt qua `Authorization`, vẫn phải kiểm tra preflight cho header này và xác thực token ở API. Không vì có token mà coi origin tự động đáng tin cậy; một frontend độc hại có thể khai thác những nơi backend hoặc browser cung cấp quyền truy cập, đặc biệt khi còn tồn tại đường xác thực cookie.
+If the backend uses a bearer token set manually by the frontend via `Authorization`, you must still check preflight for this header and validate the token on the API. Having a token does not make an origin automatically trustworthy; a malicious frontend can exploit any place where the backend or browser exposes access, especially if a cookie authentication path also exists.
 
-## 6. Kịch bản tấn công: subdomain của người dùng được pattern cấp quyền
+## 6. Attack scenario: user-controlled subdomain granted access by pattern
 
-Giả sử tổ chức có:
+Suppose an organization has:
 
-- API xác thực bằng session cookie: `https://api.example.com`.
-- Frontend chính thức: `https://app.example.com`.
-- Dịch vụ cho khách hàng tự tạo trang HTML/JavaScript: `https://customer-123.ui.example.com`.
+- An API authenticated with session cookies: `https://api.example.com`.
+- The official frontend: `https://app.example.com`.
+- A service letting customers create custom HTML/JavaScript pages: `https://customer-123.ui.example.com`.
 
-Đội phát triển đặt:
+The development team configures:
 
 ~~~java
 cors.setAllowedOriginPatterns(List.of(
@@ -254,7 +254,7 @@ cors.setAllowedOriginPatterns(List.of(
 cors.setAllowCredentials(true);
 ~~~
 
-Kẻ tấn công hợp pháp đăng ký một subdomain `attacker.ui.example.com` trong dịch vụ tạo trang. Người dùng đã đăng nhập API, đồng thời truy cập trang đó. Nếu browser cho phép gửi cookie API trong ngữ cảnh này và API trả dữ liệu theo session, JavaScript trên trang của kẻ tấn công có thể thực hiện:
+An attacker legitimately registers a subdomain `attacker.ui.example.com` on the page-builder service. A user who is logged into the API also visits that page. If the browser allows sending the API cookie in this context and the API returns session-backed data, JavaScript on the attacker's page can execute:
 
 ~~~javascript
 const response = await fetch("https://api.example.com/api/me", {
@@ -262,11 +262,11 @@ const response = await fetch("https://api.example.com/api/me", {
 });
 const profile = await response.json();
 
-// Kẻ tấn công có thể sử dụng dữ liệu mà browser đã cho JavaScript đọc.
+// The attacker can use data that the browser allowed JavaScript to read.
 console.log(profile);
 ~~~
 
-Browser gửi:
+The browser sends:
 
 ~~~http
 GET /api/me HTTP/1.1
@@ -275,7 +275,7 @@ Origin: https://attacker.ui.example.com
 Cookie: SESSION=<session-cookie-if-allowed>
 ~~~
 
-Nếu Spring cho origin này qua pattern:
+If Spring allows this origin via the pattern:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -285,70 +285,70 @@ Access-Control-Allow-Credentials: true
 {"userId":42,"email":"lan@example.com"}
 ~~~
 
-JavaScript ở subdomain do kẻ tấn công kiểm soát có thể đọc dữ liệu của người dùng. **Không cần giả mạo header `Origin` trong browser**: kẻ tấn công đang chạy code ở một origin thực sự khớp pattern.
+JavaScript on the attacker-controlled subdomain can read the user's data. **No `Origin` header spoofing in the browser is needed**: the attacker is running code on an actual origin matching the pattern.
 
-### 6.1. Vì sao SameSite có thể không cứu được cấu hình?
+### 6.1. Why SameSite may not save this configuration
 
-`https://attacker.ui.example.com` và `https://api.example.com` là **khác origin**, nhưng về chính sách cookie thông thường vẫn là **same-site**: cùng scheme HTTPS và registrable domain `example.com`.
+`https://attacker.ui.example.com` and `https://api.example.com` are **cross-origin**, yet under standard cookie policy they remain **same-site**: same HTTPS scheme and registrable domain `example.com`.
 
-Vì vậy một session cookie `SameSite=Lax` hoặc `SameSite=Strict` của API vẫn có thể được gửi trong request same-site thích hợp, nếu Fetch dùng `credentials: "include"` và các điều kiện cookie khác đạt. `SameSite` không phân biệt frontend chính thức với một subdomain nguy hiểm cùng site.
+Consequently, a `SameSite=Lax` or `SameSite=Strict` session cookie for the API can still be sent on qualifying same-site requests if Fetch uses `credentials: "include"` and other cookie conditions pass. `SameSite` does not distinguish the official frontend from a dangerous subdomain on the same site.
 
-Đây là lý do **CORS allowlist** phải kiểm soát nơi JavaScript được đọc dữ liệu; chỉ dựa vào thuộc tính `SameSite` là chưa đủ để bù lại pattern quá rộng.
+This is why the **CORS allowlist** must govern where JavaScript can read data; relying solely on the `SameSite` attribute is not enough to compensate for an overly broad pattern.
 
-### 6.2. Nếu API yêu cầu token và phân quyền thì sao?
+### 6.2. What if the API requires tokens and authorization?
 
-Authentication và authorization vẫn rất quan trọng; nếu request không có thông tin đăng nhập hợp lệ, API phải từ chối. Nhưng không nên giả định điều này khắc phục mọi rủi ro của CORS: ứng dụng có thể có session cookie, một endpoint dùng cookie cũ, hoặc thông tin phản hồi mà attacker đọc được khi browser tự đính kèm credentials. Trên một ứng dụng đã xác thực, CORS vẫn quyết định frontend nào được browser chia sẻ dữ liệu.
+Authentication and authorization remain essential; if a request lacks valid credentials, the API must reject it. However, do not assume this eliminates all CORS risks: the application might have session cookies, a legacy cookie-authenticated endpoint, or response information an attacker can read whenever the browser attaches credentials automatically. On an authenticated application, CORS still determines which frontends the browser shares data with.
 
-**Biện pháp phù hợp:** tách các subdomain cho người dùng tự đưa JavaScript lên khỏi tập frontend tin cậy; sử dụng hostname hoặc site riêng cho nội dung không tin cậy, và allowlist origin cụ thể với API nhạy cảm.
+**Appropriate mitigation:** isolate subdomains where users can host JavaScript away from the trusted frontend set; use a separate hostname or site for untrusted content, and allowlist explicit origins for sensitive APIs.
 
-## 7. Nguồn gốc thực tế của phạm vi tin cậy mở rộng
+## 7. Real-world sources of expanded trust scope
 
-Pattern hostname không phân tích được **ai đang điều khiển nội dung JavaScript** tại mỗi origin. Những trường hợp sau đều cần rà soát:
+A hostname pattern cannot determine **who controls the JavaScript content** at each origin. All of the following cases require review:
 
-| Tình huống | Vì sao pattern có thể nguy hiểm? | Cách kiểm soát |
+| Situation | Why can a pattern be dangerous? | How to control |
 | --- | --- | --- |
-| User-generated subdomain | Người dùng có thể tự đưa JavaScript lên origin khớp pattern | Tách miền hosting không tin cậy, tránh cho pattern credentials bao phủ |
-| Subdomain takeover | DNS `CNAME` trỏ đến dịch vụ bên thứ ba đã bị bỏ hoặc chưa claim | Kiểm kê DNS, gỡ record mồ côi, kiểm soát quyền claim |
-| Hosting/preview theo từng nhánh | Bản preview chứa code chưa được duyệt nhưng khớp wildcard | Tách môi trường, giới hạn quyền truy cập và origin |
-| Subdomain của nhà cung cấp | Bên thứ ba quản lý nội dung hoặc chính sách bảo mật | Chỉ đưa origin vào allowlist sau đánh giá và kiểm soát quyền |
-| XSS trên một subdomain | Script bị chèn có thể tận dụng CORS quyền của origin đó | Khắc phục XSS, CSP phù hợp, giảm số origin có quyền đọc |
-| Môi trường staging/dev | App thử nghiệm có kiểm soát lỏng hơn production | Dùng allowlist, API và session tách môi trường |
-| Wildcard port | Origin trên dịch vụ khác port có thể nhận quyền ngoài dự định | Khai báo đúng port hoặc không dùng wildcard port |
-| Thay đổi ownership/DNS | Một hostname từng tin cậy có thể đổi người vận hành | Rà soát origin định kỳ và sau khi ngừng dịch vụ |
+| User-generated subdomains | Users can upload their own JavaScript on an origin matching the pattern | Isolate untrusted hosting domains; avoid covering them with a credentialed pattern |
+| Subdomain takeover | A DNS `CNAME` points to an abandoned or unclaimed third-party service | Inventory DNS, remove dangling records, govern claiming rights |
+| Per-branch hosting/previews | Preview builds contain unreviewed code yet match the wildcard | Separate environments; restrict access and origins |
+| Vendor-operated subdomains | Third parties control content or security posture | Add origins to the allowlist only after review and access governance |
+| XSS on a subdomain | Injected script can leverage that origin's CORS privileges | Fix XSS, enforce appropriate CSP, minimize origins with read rights |
+| Staging/dev environments | Test apps have looser controls than production | Use separate allowlists, APIs, and sessions per environment |
+| Wildcard ports | Services on other ports on the host may receive unintended access | Declare exact ports or avoid wildcard ports |
+| Ownership/DNS changes | A once-trusted hostname may change operators | Review origins periodically and when retiring services |
 
-**TLS không đủ để chứng minh frontend đáng tin:** một subdomain có chứng chỉ HTTPS hợp lệ vẫn có thể chứa nội dung do khách hàng tự kiểm soát. Tương tự, cùng registrable domain không có nghĩa cùng mức độ tin cậy hay cùng chủ quản ứng dụng.
+**TLS is not enough to prove a frontend is trustworthy:** a subdomain with a valid HTTPS certificate can still serve customer-controlled content. Likewise, sharing a registrable domain does not imply equal trust or the same application owner.
 
-### 7.1. Không dùng phép so chuỗi đơn giản để thay Spring CORS
+### 7.1. Do not use naive string checks instead of Spring CORS
 
-Hai ví dụ sai:
+Two wrong examples:
 
 ~~~java
-// SAI: attacker.example.com.evil.test có thể lọt nếu chỉ kiểm tra chuỗi con.
+// WRONG: attacker.example.com.evil.test can slip through if checking substrings only.
 boolean allowed = origin.contains("example.com");
 
-// SAI: https://app.example.com.attacker.test bắt đầu cùng tiền tố.
+// WRONG: https://app.example.com.attacker.test starts with the same prefix.
 boolean allowedByPrefix =
     origin.startsWith("https://app.example.com");
 ~~~
 
-Không chỉ thiếu kiểm tra hostname trọn vẹn, cách này còn dễ bỏ qua scheme, port, `Origin: null` và định dạng origin bất thường. Hãy dùng danh sách origin cụ thể hoặc cơ chế pattern của framework, kết hợp đánh giá **quyền sở hữu và mức tin cậy thực tế** của từng nhóm host.
+Besides failing to validate the full hostname, this approach easily misses scheme, port, `Origin: null`, and malformed origins. Use an explicit origin list or the framework's pattern mechanism, combined with assessing **actual ownership and trust level** of each host group.
 
-## 8. Thiết kế chính sách an toàn hơn cho nhiều frontend
+## 8. Designing safer policies for multiple frontends
 
-Cách tiếp cận tùy thuộc phạm vi và nguồn gốc của frontend:
+The right approach depends on the scope and provenance of the frontends:
 
-| Nhu cầu | Lựa chọn phù hợp | Điều cần tránh |
+| Need | Suitable choice | What to avoid |
 | --- | --- | --- |
-| Một vài frontend production cố định | `allowedOrigins` với danh sách chính xác | Mở wildcard chỉ để tránh quản lý vài địa chỉ |
-| Nhiều frontend nội bộ do một nhóm kiểm soát | Pattern giới hạn trong namespace được quản trị chặt | Đưa host preview/user-content vào cùng namespace |
-| Nhiều tenant có domain riêng | Registry các origin đã được tenant xác minh, allowlist động có kiểm soát | Lấy mọi giá trị `Origin` rồi phản chiếu vô điều kiện |
-| Local development | Origin localhost kèm đúng port ở cấu hình dev | Mở mọi port localhost trong production |
-| API công khai, không dùng credentials | Cân nhắc CORS wildcard với yêu cầu truy cập công khai thực sự | Dùng wildcard cho dữ liệu cá nhân hóa |
-| API quản trị hoặc có dữ liệu nhạy cảm | Origin cụ thể, session và authorization chặt | Pattern bao phủ mọi subdomain tổ chức |
+| A few fixed production frontends | `allowedOrigins` with an exact list | Opening wildcards just to avoid managing a few addresses |
+| Many internal frontends controlled by one team | Pattern scoped to a strictly governed namespace | Putting preview/user-content hosts in the same namespace |
+| Multi-tenant apps with custom domains | Registry of tenant-verified origins, controlled dynamic allowlist | Taking every `Origin` value and reflecting it unconditionally |
+| Local development | Localhost origin with exact port in dev config | Opening all localhost ports in production |
+| Public API, no credentials | Consider CORS wildcard when truly public access is intended | Using wildcards for personalized data |
+| Admin API or sensitive data | Explicit origins, strict sessions and authorization | Patterns covering every organizational subdomain |
 
-### 8.1. Ví dụ tập frontend nội bộ hữu hạn
+### 8.1. Example of a finite internal frontend set
 
-Thay vì pattern:
+Instead of a pattern:
 
 ~~~java
 CorsConfiguration cors = new CorsConfiguration();
@@ -360,11 +360,11 @@ cors.setAllowedOrigins(List.of(
 cors.setAllowCredentials(true);
 ~~~
 
-Dù có thêm vài frontend về sau, allowlist cụ thể vẫn dễ rà soát: mỗi origin mới cần có lý do và một người chịu trách nhiệm vận hành.
+Even if a few frontends are added later, an explicit allowlist remains easy to audit: each new origin needs a justification and an operational owner.
 
-### 8.2. Khi buộc phải dùng pattern
+### 8.2. When a pattern is unavoidable
 
-Giả sử tất cả frontend tin cậy được triển khai duy nhất trong namespace `*.internal-ui.example.com` do một đội chuyên trách quản lý. Nếu quy trình quản trị DNS/hosting đảm bảo không có subdomain do người ngoài chi phối, có thể cân nhắc:
+Suppose all trusted frontends are deployed exclusively in the `*.internal-ui.example.com` namespace managed by a dedicated team. If DNS/hosting governance guarantees no outside party controls any subdomain, you may consider:
 
 ~~~java
 CorsConfiguration cors = new CorsConfiguration();
@@ -374,32 +374,32 @@ cors.setAllowedOriginPatterns(List.of(
 cors.setAllowCredentials(true);
 ~~~
 
-Cần có những điều kiện thực tế đi kèm:
+Practical conditions must accompany this:
 
-1. Không cho người dùng, tenant hoặc đối tác tự đặt JavaScript tại một origin khớp.
-2. Kiểm soát vòng đời DNS, chứng chỉ và ứng dụng để tránh subdomain bị chiếm.
-3. Dùng HTTPS; không tự mở `http://` khi không cần.
-4. Giới hạn port, môi trường và đường dẫn API đúng nơi áp dụng chính sách.
-5. Có kiểm thử origin không tin cậy và cập nhật khi mô hình hosting thay đổi.
-6. Xác thực, phân quyền và CSRF vẫn áp dụng cho actual request.
+1. Never allow users, tenants, or partners to place JavaScript at a matching origin.
+2. Govern DNS, certificate, and application lifecycles to prevent subdomain takeover.
+3. Enforce HTTPS; do not open `http://` unnecessarily.
+4. Restrict ports, environments, and API paths to exactly where the policy applies.
+5. Test untrusted origins and update configuration whenever hosting models change.
+6. Keep authentication, authorization, and CSRF enforced on actual requests.
 
-**Ranh giới bảo mật không nằm ở tên pattern đẹp hay xấu, mà ở tập ứng dụng có thể thực sự khớp pattern và chạy JavaScript.**
+**The security boundary is not whether the pattern name looks neat, but the set of applications that can actually match the pattern and execute JavaScript.**
 
-### 8.3. Nhiều tenant với custom domain
+### 8.3. Multiple tenants with custom domains
 
-Trong ứng dụng đa tenant, có thể có frontend tại `https://store-one.customer.test` và `https://store-two.partner.test`. Pattern chung như `https://*` không xác nhận domain thuộc tenant hợp lệ. Một thiết kế chắc chắn hơn:
+In a multi-tenant application, frontends may exist at `https://store-one.customer.test` and `https://store-two.partner.test`. A broad pattern like `https://*` does not verify that a domain belongs to a valid tenant. A stronger design:
 
-- Tenant đăng ký origin chính xác, server **xác minh quyền kiểm soát origin** qua quy trình độc lập, rồi lưu trong registry tin cậy.
-- Chính sách CORS tìm origin trong registry đã được duyệt, không phản chiếu bất kỳ `Origin` nào.
-- Danh tính người dùng hoặc token vẫn phải được ánh xạ tới tenant có quyền truy cập dữ liệu. **CORS không thay thế kiểm soát truy cập tenant**.
-- Chỉ cho phép credentials nếu thật sự cần; nếu dùng cookie trên domain khác site, kiểm tra `SameSite=None; Secure`, chính sách cookie bên thứ ba và rủi ro CSRF.
-- Thu hồi origin khi tenant ngừng hợp đồng, chuyển domain hoặc mất quyền kiểm soát.
+- The tenant registers its exact origin, the server **verifies control of the origin** via an independent process, and stores it in a trusted registry.
+- The CORS policy looks up the origin in the approved registry rather than reflecting arbitrary `Origin` headers.
+- User identity or tokens must still map to a tenant authorized to access the data. **CORS does not replace tenant access control**.
+- Allow credentials only when genuinely needed; if using cookies across sites, evaluate `SameSite=None; Secure`, third-party cookie policies, and CSRF risks.
+- Revoke the origin when a tenant cancels, switches domains, or loses domain control.
 
-Trong Spring, có thể triển khai `CorsConfigurationSource` trả cấu hình theo đường dẫn/yêu cầu dựa trên registry được kiểm soát. Không nên truy vấn dữ liệu rồi cấp quyền rộng chỉ dựa trên hostname do client khai báo. Phần xác minh tenant và domain là trách nhiệm của hệ thống vận hành, không tự có từ `allowedOriginPatterns`.
+In Spring, you can implement a `CorsConfigurationSource` returning per-path/per-request configuration backed by a controlled registry. Never query data and grant broad permissions based solely on a client-supplied hostname. Tenant and domain verification is an operational system responsibility, not something `allowedOriginPatterns` provides on its own.
 
-## 9. Cấu hình Spring Security Servlet
+## 9. Spring Security Servlet configuration
 
-Với Spring MVC + Spring Security, có thể đăng ký `CorsConfigurationSource` và bật `http.cors(...)` để xử lý preflight đủ sớm:
+With Spring MVC + Spring Security, register a `CorsConfigurationSource` and enable `http.cors(...)` so preflights are handled early enough:
 
 ~~~java
 import java.util.List;
@@ -429,7 +429,7 @@ class ServletSecurityConfiguration {
     CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration cors = new CorsConfiguration();
 
-        // Chỉ dùng pattern nếu toàn bộ namespace được quản trị tin cậy.
+        // Only use a pattern if the entire namespace is governed reliably.
         cors.setAllowedOriginPatterns(List.of(
             "https://*.internal-ui.example.com"
         ));
@@ -449,20 +449,20 @@ class ServletSecurityConfiguration {
 }
 ~~~
 
-**Ý nghĩa:**
+**Meaning:**
 
-- `allowedOriginPatterns` xác định tập origin frontend; không phải tên miền của API.
-- `setAllowCredentials(true)` cho phép response CORS dành cho credentials mode phù hợp; không tạo cookie hoặc xác thực session.
-- `allowedMethods`/`allowedHeaders` dùng khi browser thực hiện preflight, chẳng hạn `PUT` hoặc `Content-Type: application/json`.
-- `registerCorsConfiguration("/api/**", cors)` áp dụng chính sách cho **đường dẫn API**, độc lập với pattern origin.
-- `http.cors(Customizer.withDefaults())` giúp preflight được xử lý trước các filter yêu cầu xác thực khiến OPTIONS bị từ chối vì thiếu cookie.
-- `anyRequest().authenticated()` là điều kiện bảo vệ actual request. Ví dụ chưa cấu hình cơ chế đăng nhập/token; dự án thực cần bổ sung authentication, authorization, CSRF và bảo vệ session.
+- `allowedOriginPatterns` defines the set of frontend origins; not the API's domain name.
+- `setAllowCredentials(true)` enables CORS responses for the corresponding credentials mode; it does not create cookies or authenticate sessions.
+- `allowedMethods`/`allowedHeaders` are used when the browser performs a preflight, such as for `PUT` or `Content-Type: application/json`.
+- `registerCorsConfiguration("/api/**", cors)` applies the policy to **API paths**, independent of the origin pattern.
+- `http.cors(Customizer.withDefaults())` allows preflights to be processed before filters requiring authentication would reject `OPTIONS` for missing cookies.
+- `anyRequest().authenticated()` protects actual requests. The example does not yet configure a login/token mechanism; real projects must add authentication, authorization, CSRF, and session protections.
 
-Nếu ứng dụng đã cấu hình CORS tại Spring MVC bằng `@CrossOrigin` hoặc `WebMvcConfigurer`, cần tránh thiết lập trái ngược với cấu hình Security hoặc gateway. Đừng đồng thời bật nhiều nơi tự động phản chiếu origin làm response có header CORS lặp.
+If the application already configures CORS in Spring MVC via `@CrossOrigin` or `WebMvcConfigurer`, avoid settings that conflict with Security configuration or gateways. Do not enable multiple layers that automatically reflect origins and produce duplicate CORS headers on the response.
 
-## 10. Cấu hình Spring Security Reactive / WebFlux
+## 10. Spring Security Reactive / WebFlux configuration
 
-Trong Spring WebFlux, sử dụng `ServerHttpSecurity` và `SecurityWebFilterChain` cùng nguồn CORS reactive:
+In Spring WebFlux, use `ServerHttpSecurity` and `SecurityWebFilterChain` with the reactive CORS source:
 
 ~~~java
 import java.util.List;
@@ -504,49 +504,49 @@ class ReactiveSecurityConfiguration {
 }
 ~~~
 
-Ý nghĩa pattern và header trả về giống ở Servlet. Điểm khác là pipeline và các thành phần `org.springframework.web.cors.reactive`. Nếu sử dụng `CorsWebFilter` độc lập, kiểm soát thứ tự tương đối với Spring Security và tránh nhiều filter cùng chèn `Access-Control-Allow-Origin`.
+The meaning of the pattern and returned headers is the same as in Servlet. The difference lies in the pipeline and `org.springframework.web.cors.reactive` components. If using a standalone `CorsWebFilter`, control its ordering relative to Spring Security and avoid multiple filters injecting `Access-Control-Allow-Origin`.
 
-Cả Servlet và Reactive đều phải xử lý **preflight OPTIONS** phù hợp trước khi cơ chế xác thực làm nó lỗi vì thiếu cookie/token. Đồng thời, actual request vẫn phải qua authentication, authorization và CSRF protection theo loại ứng dụng. Pattern CORS không cấp quyền endpoint.
+Both Servlet and Reactive must handle **OPTIONS preflights** appropriately before authentication mechanisms fail them for lacking cookies/tokens. At the same time, actual requests must still go through authentication, authorization, and CSRF protection appropriate for the application type. A CORS pattern does not grant endpoint authorization.
 
-## 11. Kiểm thử cả positive và negative cases
+## 11. Testing both positive and negative cases
 
-Một cấu hình pattern chỉ được đánh giá tốt khi đã kiểm tra cả **origin khớp** và **origin không được tin cậy**. Chỉ thử frontend chính thức hoạt động là chưa đủ.
+A pattern configuration is only verified when both **matching origins** and **untrusted origins** have been tested. Testing only that the official frontend works is insufficient.
 
-### 11.1. Ma trận thực tế
+### 11.1. Practical matrix
 
-Giả sử chỉ khai báo `https://*.internal-ui.example.com`, `allowCredentials(true)` và cho phép `GET`/`POST`/`PUT`.
+Suppose only `https://*.internal-ui.example.com`, `allowCredentials(true)`, and `GET`/`POST`/`PUT` are configured.
 
-| Origin frontend | Kết quả mong đợi | Lý do |
+| Frontend origin | Expected result | Reason |
 | --- | --- | --- |
-| `https://app.internal-ui.example.com` | Cho phép | Khớp hostname pattern |
-| `https://reports.internal-ui.example.com` | Cho phép | Khớp hostname pattern |
-| `https://internal-ui.example.com` | Không khớp mẫu nếu chỉ có `*.internal-ui.example.com` | Thiếu phần subdomain trước dấu chấm |
-| `http://app.internal-ui.example.com` | Từ chối | Sai scheme |
-| `https://app.internal-ui.example.com:8443` | Từ chối nếu không khai báo port này | Sai port |
-| `https://app.internal-ui.example.com.evil.test` | Từ chối | Hostname ngoài phạm vi |
-| `https://evil.test` | Từ chối | Origin không có trong chính sách |
-| `https://user-upload.example.com` | Từ chối | Tách vùng do người dùng kiểm soát khỏi namespace tin cậy |
-| `null` | Từ chối | Opaque origin không được cấp quyền |
+| `https://app.internal-ui.example.com` | Allow | Matches hostname pattern |
+| `https://reports.internal-ui.example.com` | Allow | Matches hostname pattern |
+| `https://internal-ui.example.com` | Does not match if only `*.internal-ui.example.com` is configured | Missing subdomain prefix before dot |
+| `http://app.internal-ui.example.com` | Reject | Wrong scheme |
+| `https://app.internal-ui.example.com:8443` | Reject if this port is not declared | Wrong port |
+| `https://app.internal-ui.example.com.evil.test` | Reject | Hostname out of scope |
+| `https://evil.test` | Reject | Origin not in policy |
+| `https://user-upload.example.com` | Reject | Keeps user-controlled zone separate from trusted namespace |
+| `null` | Reject | Opaque origin is not permitted |
 
-Ngay cả khi `https://reports.internal-ui.example.com` khớp, phải xác minh ứng dụng ở host này có đủ tin cậy. Nếu nó cho phép tự tải HTML có script lên, đó là vấn đề ở **mô hình tin cậy**, không phải lỗi của thuật toán so khớp.
+Even when `https://reports.internal-ui.example.com` matches, verify that the application at this host is sufficiently trustworthy. If it allows uploading HTML with scripts, that is a **trust-model** issue, not a bug in the matching algorithm.
 
-### 11.2. Thử actual request bằng curl
+### 11.2. Testing actual requests with curl
 
 ~~~bash
-# Origin khớp pattern:
+# Origin matching pattern:
 curl -i "https://api.example.com/api/me" \
   -H "Origin: https://app.internal-ui.example.com"
 
-# Origin khác scheme:
+# Origin with different scheme:
 curl -i "https://api.example.com/api/me" \
   -H "Origin: http://app.internal-ui.example.com"
 
-# Host giả gần giống:
+# Look-alike spoofed host:
 curl -i "https://api.example.com/api/me" \
   -H "Origin: https://app.internal-ui.example.com.evil.test"
 ~~~
 
-Khi origin khớp, response CORS có thể trả:
+When the origin matches, the CORS response may return:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.internal-ui.example.com
@@ -554,13 +554,13 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-Khi origin không được phép, đừng chỉ nhìn HTTP 200/403 mà đoán chính sách: xem response có `Access-Control-Allow-Origin` phù hợp hay không. Spring CORS thường trả `403 Invalid CORS request` khi xử lý request CORS không hợp lệ, nhưng gateway/filter có thể thay đổi biểu hiện.
+When the origin is disallowed, do not guess policy solely from HTTP 200/403: inspect whether the response includes a matching `Access-Control-Allow-Origin`. Spring CORS commonly returns `403 Invalid CORS request` for invalid CORS requests, though gateways/filters may alter the symptom.
 
-`curl` không thực thi SOP/CORS như trình duyệt. Nếu API xác thực, curl không có session hợp lệ có thể nhận 401/403; đó là kiểm tra authentication và không thay thế việc xác minh origin trên preflight.
+`curl` does not enforce SOP/CORS like a browser. If the API authenticates requests, `curl` without a valid session may receive 401/403; that is an authentication check and does not replace verifying origin matching on preflights.
 
-### 11.3. Thử preflight với credentials mode dự kiến
+### 11.3. Testing preflight with expected credentials mode
 
-Giả sử frontend gọi `PUT` JSON kèm `X-CSRF-TOKEN`, browser gửi preflight:
+Suppose the frontend sends a JSON `PUT` with `X-CSRF-TOKEN`, so the browser sends a preflight:
 
 ~~~bash
 curl -i -X OPTIONS "https://api.example.com/api/profile" \
@@ -569,7 +569,7 @@ curl -i -X OPTIONS "https://api.example.com/api/profile" \
   -H "Access-Control-Request-Headers: content-type,x-csrf-token"
 ~~~
 
-Response hợp lệ có thể bao gồm:
+A valid response may include:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -580,11 +580,11 @@ Access-Control-Allow-Headers: Content-Type,X-CSRF-TOKEN
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ~~~
 
-Thử lại với `Origin: https://evil.test` và xác minh preflight bị từ chối. Trong browser, preflight bị từ chối nghĩa là actual `PUT` không được gửi. Ngược lại, với request không cần preflight, server có thể đã nhận actual request trước khi browser quyết định JavaScript không được đọc response.
+Retry with `Origin: https://evil.test` and verify the preflight is rejected. In a browser, a rejected preflight means the actual `PUT` is not sent. Conversely, for requests not needing a preflight, the server may already receive the actual request before the browser blocks JavaScript from reading the response.
 
-### 11.4. Ví dụ kiểm thử Servlet qua MockMvc
+### 11.4. Servlet testing example via MockMvc
 
-Với Spring Boot và Spring Security được cấu hình như mục 9:
+With Spring Boot and Spring Security configured per section 9:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -638,73 +638,73 @@ class CorsPatternIntegrationTest {
 }
 ~~~
 
-Đây là mẫu kiểm thử giúp nêu rõ hành vi mong muốn của cấu hình minh họa, **không phải kết quả test đã chạy**. Khi dùng phiên bản Spring hoặc custom gateway khác, cần điều chỉnh chi tiết HTTP status nhưng luôn kiểm tra không cấp quyền đọc CORS cho origin ngoài chính sách.
+This is a test template illustrating the desired behavior of the example configuration, **not executed test results**. When using different Spring versions or custom gateways, adjust exact HTTP status expectations, but always assert that CORS read access is denied for out-of-policy origins.
 
-Với WebFlux, dùng `WebTestClient` cùng các header `Origin`, `Access-Control-Request-Method` và `Access-Control-Request-Headers`, xác minh response CORS trên `SecurityWebFilterChain` thực tế.
+With WebFlux, use `WebTestClient` with `Origin`, `Access-Control-Request-Method`, and `Access-Control-Request-Headers`, verifying CORS responses on the actual `SecurityWebFilterChain`.
 
-## 12. Chẩn đoán xung đột trong triển khai
+## 12. Diagnosing deployment conflicts
 
-| Dấu hiệu | Khả năng cần điều tra | Cách xác minh |
+| Symptom | What to investigate | How to verify |
 | --- | --- | --- |
-| Frontend ở một subdomain mới bị lỗi | Pattern thiếu namespace, scheme hoặc port | Xem `Origin` thực tế và cấu hình Spring |
-| Subdomain gốc không được chấp nhận | Mẫu `*.example.com` không nhất thiết bao gồm hostname gốc | Thêm origin gốc chính xác nếu cần và tin cậy |
-| Local dev dùng `http` nhưng pattern chỉ `https` | Scheme không khớp | Tách cấu hình dev, tránh nới production |
-| Một subdomain upload của người dùng đọc được dữ liệu phiên | Pattern quá rộng so với ranh giới tin cậy | Thu hẹp/loại origin đó, kiểm tra truy cập dữ liệu |
-| `allowCredentials(true)` + `allowedOrigins("*")` gây lỗi | Tổ hợp wildcard không hợp lệ | Dùng allowedOrigins cụ thể; không lách bằng pattern `*` |
-| Browser báo wildcard với credentials | Server/proxy trả `Access-Control-Allow-Origin: *` | Đảm bảo origin cụ thể và `Allow-Credentials: true` |
-| OPTIONS nhận 401/403 | Security filter hoặc gateway chặn preflight trước CORS | Kiểm tra vị trí CORS trong Servlet/Reactive và proxy |
-| Preflight được phép nhưng frontend vẫn lỗi | Actual response hoặc response lỗi thiếu quyền CORS | Kiểm tra `Allow-Origin` và `Allow-Credentials` trên actual response |
-| Một số origin bị lỗi ngẫu nhiên sau CDN | Cache thiếu `Vary: Origin`, trộn response giữa origin | Kiểm tra cache key và header Vary |
-| Header CORS lặp, browser từ chối | MVC/Security/gateway cùng ghi `Allow-Origin` | Đặt một chính sách nhất quán và một nơi chịu trách nhiệm |
-| CORS đúng nhưng browser không gửi cookie | `SameSite`, `Secure`, Fetch credentials mode, chính sách cookie | Kiểm tra DevTools Cookies và request thực tế |
-| API trả 403 dù origin hợp lệ | Authentication, authorization, CSRF hoặc endpoint policy | Xem log/security chain cho actual request |
+| Frontend on a new subdomain fails | Pattern missing namespace, scheme, or port | Inspect actual `Origin` and Spring configuration |
+| Root subdomain is rejected | Pattern `*.example.com` does not necessarily include the apex hostname | Add the exact root origin if needed and trusted |
+| Local dev uses `http` while pattern only allows `https` | Scheme mismatch | Separate dev config; avoid loosening production |
+| A user-upload subdomain can read session data | Pattern is broader than the trust boundary | Narrow/remove that origin and audit data access |
+| `allowCredentials(true)` + `allowedOrigins("*")` throws error | Invalid wildcard combination | Use explicit `allowedOrigins`; do not bypass with pattern `*` |
+| Browser complains about wildcard with credentials | Server/proxy returns `Access-Control-Allow-Origin: *` | Ensure specific origin and `Allow-Credentials: true` |
+| OPTIONS gets 401/403 | Security filter or gateway blocks preflight before CORS | Check CORS placement in Servlet/Reactive and proxy |
+| Preflight allowed yet frontend still errors | Actual response or error response lacks CORS permissions | Check `Allow-Origin` and `Allow-Credentials` on actual response |
+| Some origins fail intermittently behind CDN | Cache lacks `Vary: Origin`, mixing responses across origins | Check cache key and Vary headers |
+| Duplicate CORS headers, browser rejects | MVC/Security/gateway all write `Allow-Origin` | Establish one consistent policy and single responsible layer |
+| CORS valid yet browser does not send cookies | `SameSite`, `Secure`, Fetch credentials mode, cookie policy | Inspect DevTools Cookies and actual request |
+| API returns 403 despite valid origin | Authentication, authorization, CSRF, or endpoint policy | Inspect logs/security chain for the actual request |
 
-Ở hệ thống có reverse proxy và TLS termination, hãy cấu hình origin theo **URL mà browser nhìn thấy**, thay vì theo hostname nội bộ của service. Việc backend nhận HTTP nội bộ không tự cho phép `http://frontend` và cũng không làm thay đổi origin của trang thực.
+In systems with a reverse proxy and TLS termination, configure origins according to **the URL seen by the browser**, rather than the service's internal hostname. The backend receiving internal HTTP does not authorize `http://frontend` and does not change the real page's origin.
 
-## 13. Checklist đánh giá pattern trước khi đưa vào production
+## 13. Pre-production pattern review checklist
 
-- [ ] Mọi origin khớp pattern đều thực sự do các đội được tin cậy vận hành hoặc có quy trình kiểm soát tương đương.
-- [ ] Đã kiểm tra subdomain cho người dùng/tenant upload JavaScript, nơi preview, staging và dịch vụ hosting của bên thứ ba.
-- [ ] Có kiểm kê DNS và cơ chế tránh subdomain takeover sau khi dịch vụ ngừng hoạt động.
-- [ ] Scheme và port được giới hạn theo nhu cầu, không dùng wildcard port chỉ để tiện phát triển.
-- [ ] Pattern không vô tình bao phủ hostname gốc, các subdomain sâu hoặc vùng không tin cậy ngoài mong muốn.
-- [ ] Không dùng `allowedOriginPatterns("*")` cùng credentials cho API có dữ liệu riêng tư.
-- [ ] Response trả một origin cụ thể đã khớp, không trả nguyên pattern; `Vary: Origin` được xử lý khi cần.
-- [ ] Có ma trận kiểm thử origin hợp lệ, không hợp lệ, giả gần giống và `Origin: null`.
-- [ ] Preflight và actual response đều có quyền CORS phù hợp; proxy không chèn header trùng.
-- [ ] Session cookie, CSRF, authentication và authorization được kiểm thử độc lập với CORS.
-- [ ] Tập origin tin cậy được rà soát lại khi thêm, chuyển hoặc ngừng các frontend/domain.
+- [ ] Every origin matching the pattern is genuinely operated by trusted teams or subject to equivalent controls.
+- [ ] Subdomains allowing user/tenant JavaScript uploads, previews, staging, and third-party hosting have been audited.
+- [ ] DNS inventory and safeguards against subdomain takeover after service retirement are in place.
+- [ ] Scheme and ports are restricted to actual needs; wildcard ports are not used merely for dev convenience.
+- [ ] Patterns do not unintentionally cover root hostnames, deep subdomains, or untrusted zones.
+- [ ] `allowedOriginPatterns("*")` is not used with credentials for APIs carrying private data.
+- [ ] Responses return one specific matched origin, never the raw pattern; `Vary: Origin` is handled where needed.
+- [ ] A test matrix covers valid, invalid, look-alike origins, and `Origin: null`.
+- [ ] Both preflights and actual responses carry appropriate CORS permissions; proxies do not inject duplicate headers.
+- [ ] Session cookies, CSRF, authentication, and authorization are tested independently of CORS.
+- [ ] The trusted origin set is re-audited whenever frontends/domains are added, migrated, or retired.
 
-## 14. Câu hỏi vận dụng
+## 14. Applied questions
 
-**Tình huống 1.** API cấu hình `allowedOriginPatterns("https://*.ui.example.com")`. Request từ `https://team.ui.example.com` được chấp nhận. Response nên trả `Access-Control-Allow-Origin` bằng gì?
+**Scenario 1.** API configures `allowedOriginPatterns("https://*.ui.example.com")`. A request from `https://team.ui.example.com` is accepted. What should the response return for `Access-Control-Allow-Origin`?
 
-**Đáp án:** Trả **origin cụ thể** `https://team.ui.example.com`. Không trả nguyên `https://*.ui.example.com`, vì browser không hỗ trợ wildcard hostname trong response header.
+**Answer:** Return the **specific origin** `https://team.ui.example.com`. Never return raw `https://*.ui.example.com`, because browsers do not support hostname wildcards in that response header.
 
-**Tình huống 2.** Có thể bật `allowCredentials(true)` cùng `allowedOriginPatterns("*")` nếu Spring cho chạy không?
+**Scenario 2.** Can `allowCredentials(true)` be enabled together with `allowedOriginPatterns("*")` if Spring allows it to run?
 
-**Đáp án:** Kết hợp có thể hợp lệ về mặt kỹ thuật, nhưng cho phép mọi origin được phản hồi cụ thể và đọc response theo credentials mode khi các điều kiện khác đạt. Với API có phiên đăng nhập hoặc dữ liệu cá nhân, đây là phạm vi tin cậy quá rộng.
+**Answer:** The combination may be technically valid, yet it allows every origin to be echoed specifically and read responses in credentials mode if other conditions pass. For APIs with login sessions or personal data, this trust scope is far too broad.
 
-**Tình huống 3.** Công ty quản lý `example.com` nhưng khách hàng tự tạo HTML/JavaScript tại `https://customer.ui.example.com`. Có nên mặc định dùng `https://*.ui.example.com` cho API session?
+**Scenario 3.** The company owns `example.com`, yet customers author HTML/JavaScript at `https://customer.ui.example.com`. Should `https://*.ui.example.com` be used by default for the session API?
 
-**Đáp án:** Không. Mọi origin do khách hàng kiểm soát khớp pattern có thể nhận quyền đọc CORS. Nên tách namespace không tin cậy và chỉ cấp quyền cho frontend thật sự do tổ chức kiểm soát.
+**Answer:** No. Any customer-controlled origin matching the pattern could receive CORS read permissions. Isolate untrusted namespaces and grant permissions only to frontends actually controlled by the organization.
 
-**Tình huống 4.** Một site tại `https://attacker.ui.example.com` và API `https://api.example.com` khác origin nhưng thường same-site. Cookie `SameSite=Lax` có chắc chặn request của site đó không?
+**Scenario 4.** A site at `https://attacker.ui.example.com` and API `https://api.example.com` are cross-origin yet usually same-site. Is a `SameSite=Lax` cookie guaranteed to block that site's requests?
 
-**Đáp án:** Không. Cả hai đều cùng site theo chính sách cookie trong ngữ cảnh HTTPS, nên cookie `Lax` có thể được gửi nếu điều kiện khác đạt. CORS phải giữ ranh giới giữa origin tin cậy và origin không tin cậy.
+**Answer:** No. Both share the same site under cookie policy in an HTTPS context, so a `Lax` cookie can be sent if other conditions pass. CORS must maintain the boundary between trusted and untrusted origins.
 
-**Tình huống 5.** API cho `https://*.internal-ui.example.com` nhưng một bản preview mới chạy tại `http://preview.internal-ui.example.com:5173`. Có nên thêm pattern `*` toàn phần cho nhanh?
+**Scenario 5.** The API permits `https://*.internal-ui.example.com`, yet a new preview build runs at `http://preview.internal-ui.example.com:5173`. Should a full `*` pattern be added for speed?
 
-**Đáp án:** Không. Đó là origin khác về scheme và port. Nếu thực sự cần, thêm origin cụ thể vào cấu hình **dev/staging**, hoặc tách môi trường, thay vì mở mọi origin của production.
+**Answer:** No. That is a different origin in scheme and port. If truly needed, add the specific origin to **dev/staging** configuration, or separate environments, rather than opening all origins in production.
 
-**Tình huống 6.** Preflight của `PUT` với `Origin: https://evil.test` bị từ chối. Có thể khẳng định API không bao giờ nhận bất kỳ request nào từ origin đó không?
+**Scenario 6.** A `PUT` preflight with `Origin: https://evil.test` is rejected. Can we conclude the API will never receive any requests from that origin?
 
-**Đáp án:** Không. Preflight bị từ chối ngăn browser gửi **actual PUT của luồng này**. Một số request không cần preflight hoặc client ngoài browser vẫn có thể gửi tới API. Authentication, authorization và CSRF tiếp tục bảo vệ server.
+**Answer:** No. A rejected preflight stops the browser from sending **this flow's actual PUT**. Requests not needing a preflight or non-browser clients can still reach the API. Authentication, authorization, and CSRF continue protecting the server.
 
-**Tình huống 7.** Tenant có custom domain và đăng ký `Origin` mới. Chỉ cần nhận `Origin` request rồi trả lại là xong?
+**Scenario 7.** A tenant has a custom domain and registers a new `Origin`. Is simply accepting the request's `Origin` and echoing it back enough?
 
-**Đáp án:** Không. Cần có registry origin đã xác minh quyền kiểm soát, cơ chế cấp/thu hồi và đối chiếu tenant. Phản chiếu tùy ý `Origin` khiến bất kỳ website nào có thể được cấp quyền đọc CORS.
+**Answer:** No. You need a registry of origins with verified domain control, grant/revocation mechanisms, and tenant validation. Reflecting `Origin` arbitrarily allows any website to receive CORS read permissions.
 
 ---
 
-**Ghi nhớ:** `allowedOriginPatterns` là công cụ để **mở rộng tập origin được chấp nhận** theo mẫu, không tự kiểm tra ai đang kiểm soát JavaScript ở những origin đó. Khi kết hợp với `allowCredentials(true)`, mỗi origin khớp có thể được cấp quyền đọc response sử dụng session của người dùng. Hãy ưu tiên allowlist chính xác cho API nhạy cảm, quản trị namespace subdomain, thử cả origin bị từ chối và duy trì các lớp bảo vệ authentication, authorization, CSRF, session trên Servlet và Reactive.
+**Remember:** `allowedOriginPatterns` is a tool to **expand the accepted origin set** by pattern; it does not check who controls JavaScript at those origins. When combined with `allowCredentials(true)`, every matching origin can be granted permission to read responses using the user's session. Prefer explicit allowlists for sensitive APIs, govern subdomain namespaces, test rejected origins, and maintain authentication, authorization, CSRF, and session protections across Servlet and Reactive.

@@ -1,35 +1,35 @@
-# Xây dựng bộ kiểm tra hợp đồng cho adapter mới
+# Building a Contract Test Suite for a New Adapter
 
-Khi triển khai một `KeyValueAdapter` mới, cần chứng minh adapter tuân thủ cùng một hợp đồng hành vi mà `KeyValueTemplate` và repository mong đợi. Một bộ kiểm tra hợp đồng (contract test suite) gom các kiểm tra đó vào một lớp test trừu tượng có thể tái sử dụng. Mỗi adapter cụ thể chỉ cần cung cấp factory tạo adapter và cấu hình truy vấn phù hợp với backend; toàn bộ kiểm tra CRUD, keyspace, đếm, duyệt entry, truy vấn và dọn dữ liệu sẽ chạy lại trên implementation mới.
+When implementing a new `KeyValueAdapter`, you must prove that the adapter conforms to the same behavioral contract expected by `KeyValueTemplate` and repositories. A contract test suite gathers those checks into a reusable abstract test class. Each concrete adapter only needs to supply an adapter factory and query configuration matching its backend; all CRUD, keyspace, counting, entry iteration, querying, and cleanup tests will then run against the new implementation.
 
-Contract test giúp phát hiện khác biệt hành vi trước khi adapter được dùng trong ứng dụng. Ví dụ, một backend có thể đọc đúng theo ID nhưng vô tình làm rò dữ liệu giữa hai keyspace, trả sai giá trị cũ khi ghi đè, hoặc không đóng iterator. Các lỗi này thường không xuất hiện nếu chỉ kiểm thử một luồng `save()`/`findById()` đơn giản.
+Contract tests catch behavioral discrepancies before the adapter is used in an application. For example, a backend might read correctly by ID yet accidentally leak data between two keyspaces, return the wrong previous value on overwrite, or fail to close iterators. Such bugs often stay hidden if you only test a simple `save()`/`findById()` flow.
 
-## 1. Hợp đồng mà `KeyValueAdapter` công bố
+## 1. The Contract Published by `KeyValueAdapter`
 
-`KeyValueAdapter` trong package `org.springframework.data.keyvalue.core` là abstraction che giấu cách lưu trữ cụ thể. Interface này kế thừa `DisposableBean` và định nghĩa các thao tác ở mức keyspace/key:
+`KeyValueAdapter` in package `org.springframework.data.keyvalue.core` is the abstraction hiding specific storage details. This interface extends `DisposableBean` and defines keyspace/key-level operations:
 
-| Phương thức | Hành vi cần kiểm tra |
+| Method | Behavior to verify |
 | --- | --- |
-| `put(id, item, keyspace)` | Ghi item theo ID trong keyspace và trả về item đã được liên kết với ID trước đó. |
-| `get(id, keyspace)` | Đọc item theo ID; trả `null` khi không có entry. |
-| `contains(id, keyspace)` | Cho biết ID có tồn tại trong keyspace hay không. |
-| `delete(id, keyspace)` | Xóa entry và trả về item đã xóa; trả `null` nếu không tìm thấy. |
-| `getAllOf(keyspace)` | Lấy mọi item trong keyspace; trả tập rỗng khi keyspace không có item. |
-| `entries(keyspace)` | Duyệt các cặp key/value qua `CloseableIterator`. |
-| `deleteAllOf(keyspace)` | Xóa mọi item trong đúng keyspace được chỉ định. |
-| `clear()` | Xóa mọi item do adapter quản lý ở tất cả keyspace. |
-| `count(keyspace)` | Đếm số item trong keyspace. |
-| `find(query, keyspace)` | Trả các item khớp `KeyValueQuery` trong keyspace. |
-| `count(query, keyspace)` | Đếm các item khớp truy vấn trong keyspace. |
-| `exists(query, keyspace)` | Cho biết truy vấn có ít nhất một kết quả; đây là default method của interface. |
+| `put(id, item, keyspace)` | Write the item by ID in the keyspace and return the item previously associated with that ID. |
+| `get(id, keyspace)` | Read the item by ID; return `null` when no entry exists. |
+| `contains(id, keyspace)` | Indicate whether the ID exists in the keyspace. |
+| `delete(id, keyspace)` | Delete the entry and return the removed item; return `null` if not found. |
+| `getAllOf(keyspace)` | Retrieve every item in the keyspace; return an empty collection when the keyspace has no items. |
+| `entries(keyspace)` | Iterate key/value pairs via `CloseableIterator`. |
+| `deleteAllOf(keyspace)` | Delete all items in the exact specified keyspace. |
+| `clear()` | Delete all items managed by the adapter across all keyspaces. |
+| `count(keyspace)` | Count the number of items in the keyspace. |
+| `find(query, keyspace)` | Return items matching `KeyValueQuery` in the keyspace. |
+| `count(query, keyspace)` | Count items matching the query in the keyspace. |
+| `exists(query, keyspace)` | Indicate whether the query has at least one match; this is an interface default method. |
 
-Interface còn có các overload có kiểu như `get(id, keyspace, type)`, `delete(id, keyspace, type)`, `getAllOf(keyspace, type)` và `entries(keyspace, type)`. Chúng hỗ trợ caller nhận kết quả theo kiểu mong đợi. Khi dùng `AbstractKeyValueAdapter`, một số thao tác `find`, `count(query, ...)`, `get(..., type)` và `delete(..., type)` được cung cấp dựa trên query engine.
+The interface also provides typed overloads such as `get(id, keyspace, type)`, `delete(id, keyspace, type)`, `getAllOf(keyspace, type)`, and `entries(keyspace, type)`. They help callers receive results in the expected type. When using `AbstractKeyValueAdapter`, several operations such as `find`, `count(query, ...)`, `get(..., type)`, and `delete(..., type)` are provided based on the query engine.
 
-Các tham số `id`, `keyspace`, `query` và `type` được quy định không null ở những phương thức tương ứng. Javadoc của `put` nêu rõ `id` và `keyspace` phải khác null; chính sách với `item == null` cần được xác định theo adapter/backend cụ thể. Bộ test nên xác minh adapter từ chối đầu vào không hợp lệ, nhưng chỉ ràng buộc chính xác loại exception nếu dự án đã quy định rõ loại đó.
+The `id`, `keyspace`, `query`, and `type` parameters are specified as non-null in their respective methods. The Javadoc for `put` explicitly states that `id` and `keyspace` must be non-null; the policy for `item == null` must be defined per concrete adapter/backend. The test suite should verify that the adapter rejects invalid inputs, but only assert an exact exception type if the project explicitly mandates that type.
 
-## 2. Tách contract test khỏi chi tiết backend
+## 2. Separating Contract Tests from Backend Details
 
-Một contract suite nên kiểm tra hành vi chung, còn fixture và cách tạo adapter thuộc về từng implementation. Cấu trúc điển hình:
+A contract suite should test shared behavior, while fixtures and adapter creation belong to each implementation. Typical structure:
 
 ```text
 src/test/java
@@ -41,17 +41,17 @@ src/test/java
         └── RedisKeyValueAdapterContractTest.java
 ```
 
-`AbstractKeyValueAdapterContractTests` chứa các test có thể chạy cho mọi adapter. Mỗi lớp test cụ thể kế thừa nó và cung cấp:
+`AbstractKeyValueAdapterContractTests` contains tests that can run against every adapter. Each concrete test class extends it and provides:
 
-- Factory tạo một adapter test mới hoặc một adapter trỏ tới database/schema dùng riêng cho test.
-- Query factory tạo `KeyValueQuery` theo ngôn ngữ mà query engine của adapter hỗ trợ.
-- Cấu hình tài nguyên và lifecycle cần thiết cho backend, chẳng hạn container, database schema hoặc client.
+- A factory creating a fresh test adapter or an adapter pointing to a test-dedicated database/schema.
+- A query factory creating `KeyValueQuery` in the language supported by the adapter's query engine.
+- Resource and lifecycle configuration required by the backend, such as containers, database schemas, or clients.
 
-Không đưa cú pháp query riêng của Redis, SpEL hay một database vào phần contract chung. Hợp đồng chung là `find` và `count` phải áp dụng query theo semantics mà adapter công bố; cách biểu diễn criteria có thể khác giữa các query engine.
+Do not hardcode Redis-specific, SpEL-specific, or database-specific query syntax in the shared contract. The shared contract is that `find` and `count` must apply queries according to the semantics published by the adapter; how criteria are expressed can differ across query engines.
 
-## 3. Tạo abstract contract test bằng JUnit 5
+## 3. Creating an Abstract Contract Test with JUnit 5
 
-Ví dụ dưới đây dùng JUnit 5 và AssertJ. Mỗi test có keyspace riêng để tránh phụ thuộc dữ liệu từ test khác. Factory phải tạo adapter được cô lập; nếu backend là dịch vụ dùng chung, hãy cấp schema/database riêng cho lần chạy contract test.
+The example below uses JUnit 5 and AssertJ. Each test gets its own keyspaces to avoid data dependencies from other tests. The factory must produce an isolated adapter; if the backend is a shared service, allocate a dedicated schema/database for the contract test run.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -96,13 +96,13 @@ abstract class AbstractKeyValueAdapterContractTests {
 }
 ```
 
-`destroy()` được gọi trong `finally` để đóng tài nguyên adapter kể cả khi cleanup dữ liệu gặp lỗi. Với adapter có client/connection pool, implementation `destroy()` cần giải phóng đúng tài nguyên mà adapter sở hữu. Nếu backend test được quản lý bên ngoài, hãy để test fixture đóng backend theo lifecycle riêng.
+`destroy()` is called in `finally` to close adapter resources even if data cleanup fails. For adapters with clients/connection pools, the `destroy()` implementation must release the exact resources owned by the adapter. If the test backend is managed externally, let the test fixture close the backend on its own lifecycle.
 
-Không dùng `clear()` trong `@AfterEach` của một backend dùng chung vì thao tác đó xóa mọi keyspace của adapter. Dùng keyspace duy nhất cho test và gọi `deleteAllOf` để dọn đúng phạm vi. Test `clear()` toàn kho được tách riêng và chỉ chạy với backend test dùng riêng.
+Do not call `clear()` in `@AfterEach` on a shared backend because that wipes every keyspace in the adapter. Use unique per-test keyspaces and call `deleteAllOf` to clean up within scope. Store-wide `clear()` tests are kept separate and run only against a dedicated test backend.
 
-## 4. Fixture entity dùng cho kiểm tra query
+## 4. Entity Fixture for Query Testing
 
-Contract suite cần một value đơn giản có thể được serialize bởi backend và truy vấn bằng query engine. Dùng JavaBean thay vì giả định mọi query engine truy cập record accessor theo cùng cách:
+The contract suite needs a simple value that can be serialized by the backend and queried by the query engine. Use a JavaBean instead of assuming every query engine accesses record accessors the same way:
 
 ```java
 import java.io.Serializable;
@@ -138,11 +138,11 @@ public class ContractValue implements Serializable {
 }
 ```
 
-`KeyValueAdapter` lưu `Object`, nên adapter không nhất thiết phải biết class `ContractValue`. Tuy nhiên, query engine hoặc serializer có thể cần metadata/JavaBean property. Với backend yêu cầu constructor, annotation mapping hoặc serialization marker riêng, có thể điều chỉnh fixture trong module test của adapter.
+`KeyValueAdapter` stores `Object`, so the adapter does not necessarily need to know the `ContractValue` class. However, query engines or serializers may require metadata/JavaBean properties. For backends requiring specific constructors, mapping annotations, or serialization markers, the fixture can be adjusted inside the adapter's test module.
 
-## 5. Kiểm tra `put`, `get`, `contains` và ghi đè key
+## 5. Testing `put`, `get`, `contains`, and Key Overwrites
 
-`put` phải trả về value cũ nếu ID đã tồn tại. Lần ghi đầu tiên vào ID chưa có thường trả `null`; lần ghi tiếp theo trả value được liên kết trước đó. Test cũng xác nhận `get` và `contains` cùng phản ánh trạng thái mới:
+`put` must return the old value if the ID already exists. The first write to a new ID typically returns `null`; subsequent writes return the previously associated value. Tests also verify that `get` and `contains` both reflect the new state:
 
 ```java
 @Test
@@ -169,11 +169,11 @@ void missingIdIsNotPresentAndGetReturnsNull() {
 }
 ```
 
-Các phương thức test này được đặt trực tiếp bên trong `AbstractKeyValueAdapterContractTests`, cùng với `setUp()` và `tearDown()` ở phần trước. Mọi lớp adapter cụ thể kế thừa abstract class sẽ chạy lại chúng. Nếu backend deserialize object thành instance mới, hãy so sánh nội dung/field thay vì dùng `isSameAs` để yêu cầu cùng object reference.
+These test methods are placed directly inside `AbstractKeyValueAdapterContractTests`, alongside `setUp()` and `tearDown()` from the previous section. Every concrete adapter class extending the abstract class will run them. If a backend deserializes objects into new instances, compare fields/contents instead of using `isSameAs` to demand the exact same object reference.
 
-## 6. Kiểm tra keyspace isolation
+## 6. Testing Keyspace Isolation
 
-Một ID có thể được dùng ở hai keyspace khác nhau mà không ghi đè dữ liệu của keyspace còn lại. Đây là một trong những kiểm tra quan trọng nhất vì adapter phải phân vùng key theo keyspace:
+The same ID can be used in two different keyspaces without overwriting data in the other keyspace. This is one of the most important checks because the adapter must partition keys by keyspace:
 
 ```java
 @Test
@@ -191,11 +191,11 @@ void sameIdInDifferentKeyspacesIsIndependent() {
 }
 ```
 
-Nếu backend ghép keyspace và ID thành một key vật lý, hãy kiểm tra cách ghép không gây va chạm. Ví dụ, chuỗi `a:b` không nên vô tình trùng với tổ hợp keyspace `a`/ID `b` và keyspace rỗng/ID `a:b`. Nên dùng encoding có phân tách rõ hoặc cấu trúc composite key an toàn.
+If the backend combines keyspace and ID into a single physical key, verify that the concatenation scheme cannot collide. For example, the string `a:b` must not accidentally collide across keyspace `a`/ID `b` and an empty keyspace/ID `a:b`. Use unambiguous delimiter encoding or a safe composite key structure.
 
-## 7. Kiểm tra `delete` và giá trị trả về
+## 7. Testing `delete` and Return Values
 
-`delete(id, keyspace)` phải trả về item đã bị xóa để caller có thể dùng dữ liệu đó nếu cần. Khi ID không tồn tại, hợp đồng quy định trả `null`:
+`delete(id, keyspace)` must return the removed item so callers can inspect or use it if needed. When the ID does not exist, the contract specifies returning `null`:
 
 ```java
 @Test
@@ -210,11 +210,11 @@ void deleteReturnsRemovedValueAndMissingDeleteReturnsNull() {
 }
 ```
 
-Test này xác nhận cả kết quả trả về và trạng thái sau thao tác. Một adapter chỉ trả `true/false` hoặc luôn trả `null` dù đã xóa thành công sẽ không tuân thủ chữ ký/hành vi mà template có thể dựa vào.
+This test verifies both the return value and post-operation state. An adapter that only returns `true/false` or always returns `null` even after a successful deletion fails to satisfy the signature/behavior templates may rely on.
 
-## 8. Kiểm tra `getAllOf`, `count` và `entries`
+## 8. Testing `getAllOf`, `count`, and `entries`
 
-Các API liệt kê phải cùng phản ánh một tập dữ liệu trong keyspace:
+Listing APIs must reflect the exact same dataset within a keyspace:
 
 ```java
 import java.util.HashMap;
@@ -249,13 +249,13 @@ void getAllOfCountAndEntriesDescribeTheSameKeyspace() {
 }
 ```
 
-`entries` trả về `CloseableIterator`, vì vậy luôn đóng iterator bằng try-with-resources. Điều này đặc biệt quan trọng với adapter đọc cursor từ database hoặc giữ resource trong khi duyệt. Đừng giả định iterator đã được đóng chỉ vì vòng lặp kết thúc.
+`entries` returns a `CloseableIterator`, so always close the iterator using try-with-resources. This is especially important for adapters reading database cursors or holding resources during iteration. Never assume the iterator is already closed simply because the loop finished.
 
-Khi keyspace rỗng, `getAllOf` phải trả tập rỗng, `count` trả `0`, `entries` không có phần tử và `contains` trả `false`. Contract test nên kiểm tra cả trạng thái rỗng lẫn trạng thái có dữ liệu.
+When a keyspace is empty, `getAllOf` must return an empty collection, `count` must return `0`, `entries` must yield no elements, and `contains` must return `false`. Contract tests should verify both empty and populated states.
 
-## 9. Kiểm tra xóa theo keyspace và xóa toàn kho
+## 9. Testing Keyspace Deletion and Store-Wide Clearing
 
-`deleteAllOf(keyspace)` chỉ được xóa entry trong keyspace được chỉ định; keyspace khác phải giữ nguyên. `clear()` xóa mọi object mà adapter quản lý:
+`deleteAllOf(keyspace)` must delete only entries in the specified keyspace; other keyspaces must remain intact. `clear()` deletes all objects managed by the adapter:
 
 ```java
 @Test
@@ -282,11 +282,11 @@ void clearRemovesEntriesFromEveryKeyspace() {
 }
 ```
 
-Test `clear()` phải chạy trên adapter/database test dùng riêng vì nó xóa toàn bộ dữ liệu mà adapter nhìn thấy, không chỉ keyspace của test hiện tại. Nếu contract suite chạy song song hoặc dùng chung một database ngoài, hãy tạo database/schema/container riêng cho suite này hoặc tắt chạy song song đối với test destructive.
+The `clear()` test must run on a dedicated test adapter/database because it wipes all data visible to the adapter, not just the current test's keyspace. If the contract suite runs in parallel or shares an external database, provision a separate database/schema/container for this suite or disable parallel execution for destructive tests.
 
-## 10. Kiểm tra query engine và `exists`
+## 10. Testing the Query Engine and `exists`
 
-`KeyValueAdapter` cung cấp `find(query, keyspace)` và `count(query, keyspace)`. `exists(query, keyspace)` là default method trả lời liệu truy vấn có ít nhất một kết quả hay không. Query grammar phụ thuộc `QueryEngine`, do đó contract suite nên yêu cầu implementation cung cấp query fixture tương ứng:
+`KeyValueAdapter` provides `find(query, keyspace)` and `count(query, keyspace)`. `exists(query, keyspace)` is a default method answering whether a query produces at least one match. Query grammar depends on `QueryEngine`, so the contract suite should ask implementations to supply a matching query fixture:
 
 ```java
 @Test
@@ -307,9 +307,9 @@ void findCountAndExistsUseTheSameQueryCriteria() {
 }
 ```
 
-Với adapter dùng `AbstractKeyValueAdapter`, query engine có thể xử lý `find` và `count(query, ...)`. Nếu tự triển khai trực tiếp `KeyValueAdapter`, cần bảo đảm hai phương thức này có semantics nhất quán: số lượng do `count(query, keyspace)` trả về phải bằng số phần tử mà `find(query, keyspace)` trả về trên cùng dữ liệu không đổi.
+For adapters extending `AbstractKeyValueAdapter`, the query engine can handle `find` and `count(query, ...)`. If implementing `KeyValueAdapter` directly, ensure these two methods share consistent semantics: the count returned by `count(query, keyspace)` must equal the number of elements returned by `find(query, keyspace)` over unchanged data.
 
-Ví dụ adapter Map dùng SpEL:
+Example Map adapter using SpEL:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueAdapter;
@@ -330,11 +330,11 @@ class MapKeyValueAdapterContractTest extends AbstractKeyValueAdapterContractTest
 }
 ```
 
-Với backend dùng SQL, Redis command hoặc DSL riêng, chỉ cần override `queryByStatus` để trả query tương ứng. Nếu query engine không hỗ trợ một tính năng, hãy tách capability test cho tính năng đó và ghi rõ giới hạn; không làm yếu contract của các thao tác cơ bản để che giấu một tính năng chưa hỗ trợ.
+For backends using SQL, Redis commands, or a custom DSL, simply override `queryByStatus` to return the corresponding query. If a query engine does not support a feature, separate a capability test for that feature and document the limitation; never weaken the contract of core operations to hide an unsupported feature.
 
-## 11. Kiểm tra các overload có kiểu
+## 11. Testing Typed Overloads
 
-Trong API hiện hành, `KeyValueAdapter` có default overload để đọc/xóa theo `Class<T>` và liệt kê entry/value theo kiểu:
+In the current API, `KeyValueAdapter` provides default overloads to read/delete by `Class<T>` and list entries/values by type:
 
 ```java
 @Test
@@ -357,11 +357,11 @@ void typedOverloadsReturnTheRequestedType() {
 }
 ```
 
-Các overload này không thay thế kiểm tra mapping của `KeyValueTemplate`; chúng chỉ xác nhận cast/kiểu trả về ở ranh giới adapter. Nếu backend có thể chứa nhiều kiểu trong cùng keyspace, hãy kiểm tra thêm cách adapter lọc hoặc chuyển đổi dữ liệu theo `type` theo contract mà implementation công bố.
+These overloads do not replace `KeyValueTemplate` mapping tests; they only verify casting/return types at the adapter boundary. If a backend can store multiple types in the same keyspace, also test how the adapter filters or converts data by `type` according to the implementation's published contract.
 
-## 12. Kiểm tra đầu vào không hợp lệ
+## 12. Testing Invalid Inputs
 
-Javadoc quy định các đối số như ID, keyspace, query và type không được null ở những phương thức tương ứng. Chính sách với value null cần được xác định theo backend; ví dụ `ConcurrentHashMap` không chấp nhận null value. Bộ test nên có nhóm kiểm tra precondition cho các đầu vào bắt buộc:
+The Javadoc specifies that arguments such as ID, keyspace, query, and type must not be null in their respective methods. Null-value policy must be defined per backend; for example, `ConcurrentHashMap` does not accept null values. The test suite should include precondition checks for required inputs:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -373,15 +373,15 @@ void rejectsNullIdentifier() {
 }
 ```
 
-Đoạn trên chỉ minh họa cách xác nhận lỗi; nếu muốn contract liên adapter thực sự ổn định, hãy thống nhất exception type trong adapter của dự án và kiểm tra chính xác type đó. Javadoc `must not be null` xác định precondition, nhưng không nhất thiết quy định mọi implementation phải ném cùng một subtype exception. Không nên yêu cầu backend ném `IllegalArgumentException` nếu implementation hợp lệ đang dùng `Assert.notNull` và ném `IllegalArgumentException` hoặc `NullPointerException` khác với giả định của test.
+The snippet above only illustrates asserting a failure; if you want a truly stable cross-adapter contract, standardize the exception type across your project's adapters and assert that exact type. The Javadoc `must not be null` specifies a precondition, without necessarily mandating that every implementation throw the exact same exception subtype. Do not force a backend to throw `IllegalArgumentException` if a valid implementation uses `Assert.notNull` and throws `IllegalArgumentException` or `NullPointerException` differently from the test's assumption.
 
-Ngoài null, có thể kiểm tra ID có kiểu không được backend hỗ trợ, keyspace sai định dạng, value không serialize được hoặc query sai cú pháp. Những test này thuộc contract mở rộng của adapter cụ thể; ghi rõ exception và cách phục hồi mong đợi.
+Beyond null, you can test IDs of types unsupported by the backend, malformed keyspaces, unserializable values, or syntactically invalid queries. These tests belong to the extended contract of the concrete adapter; document the expected exception and recovery path.
 
-## 13. Kiểm tra lifecycle `destroy()`
+## 13. Testing the `destroy()` Lifecycle
 
-`KeyValueAdapter` kế thừa `DisposableBean`, do đó adapter có callback `destroy()` để giải phóng tài nguyên. Với adapter dùng client, socket, cursor manager, executor hoặc connection pool riêng, cần kiểm tra callback này đóng đúng resource mà adapter sở hữu.
+`KeyValueAdapter` extends `DisposableBean`, so the adapter has a `destroy()` callback to release resources. For adapters using a dedicated client, socket, cursor manager, executor, or connection pool, verify that this callback closes the exact resources owned by the adapter.
 
-Ví dụ kiểm tra bằng resource spy/test double:
+Example test using a resource spy/test double:
 
 ```java
 @Test
@@ -395,97 +395,97 @@ void destroyClosesTheOwnedClient() throws Exception {
 }
 ```
 
-`RecordingStoreClient` và constructor `CustomKeyValueAdapter(client)` là fixture giả định của dự án. Hãy thay bằng client thật hoặc test double phù hợp. Không nên khẳng định `destroy()` phải xóa dữ liệu bền vững; trách nhiệm lifecycle là giải phóng tài nguyên theo implementation, còn dữ liệu backend có thể vẫn tồn tại sau khi client đóng.
+`RecordingStoreClient` and the `CustomKeyValueAdapter(client)` constructor are hypothetical project fixtures. Replace them with a real client or appropriate test double. Do not assert that `destroy()` must delete persistent data; the lifecycle responsibility is releasing implementation resources, while backend data may still persist after the client closes.
 
-Nếu adapter được Spring quản lý, có thể kiểm tra lifecycle qua việc đóng `ApplicationContext`. Tránh gọi `destroy()` thủ công thêm lần nữa sau khi Spring đã hủy bean, trừ khi implementation công bố rõ callback idempotent.
+If the adapter is Spring-managed, you can also test lifecycle behavior by closing an `ApplicationContext`. Avoid calling `destroy()` manually a second time after Spring has destroyed the bean unless the implementation explicitly documents that the callback is idempotent.
 
-## 14. Kiểm tra concurrency như một capability riêng
+## 14. Testing Concurrency as a Separate Capability
 
-`KeyValueAdapter` không tự tuyên bố mọi implementation đều thread-safe. Vì vậy, không nên đưa một bài test đồng thời mang tính giả định vào contract chung nếu backend không công bố bảo đảm đó.
+`KeyValueAdapter` does not claim that every implementation is thread-safe. Therefore, do not put speculative concurrency tests into the shared contract if the backend does not publish that guarantee.
 
-Nếu adapter cam kết nhiều thread có thể đọc/ghi đồng thời, bổ sung capability suite riêng để kiểm tra:
+If an adapter promises that multiple threads can read/write concurrently, add a dedicated capability suite to test:
 
-- Nhiều thread ghi ID khác nhau và không làm mất entry.
-- Nhiều thread đọc cùng ID trong lúc cập nhật.
-- Nhiều thread ghi cùng ID theo chính sách đã công bố (last-writer-wins, compare-and-set hoặc optimistic locking).
-- Thao tác tăng/giảm hoặc read-modify-write có atomic hay không.
-- Iterator/query trong lúc ghi có semantics gì.
+- Multiple threads writing distinct IDs without losing entries.
+- Multiple threads reading the same ID during updates.
+- Multiple threads writing the same ID under the published policy (last-writer-wins, compare-and-set, or optimistic locking).
+- Whether increment/decrement or read-modify-write operations are atomic.
+- What semantics iterators/queries have during concurrent writes.
 
-Không suy ra atomicity của một quy trình nhiều bước chỉ từ việc backend dùng concurrent map hoặc client thread-safe. Test phải phản ánh chính xác lời hứa của adapter, ví dụ atomic theo key, transaction nhiều key hay chỉ eventual consistency.
+Do not infer atomicity of a multi-step workflow merely because the backend uses a concurrent map or a thread-safe client. Tests must reflect the exact guarantees promised by the adapter, such as per-key atomicity, multi-key transactions, or eventual consistency.
 
-## 15. Kiểm tra tích hợp qua `KeyValueTemplate` và repository
+## 15. Integration Testing Through `KeyValueTemplate` and Repositories
 
-Contract test trực tiếp trên `KeyValueAdapter` chưa xác nhận toàn bộ Spring Data stack hoạt động đúng. Sau khi các primitive adapter pass, nên có một nhóm integration test dùng `KeyValueTemplate` và repository để kiểm tra:
+Contract tests directly on `KeyValueAdapter` do not verify that the full Spring Data stack works properly. Once adapter primitives pass, add a set of integration tests using `KeyValueTemplate` and repositories to verify:
 
-- Entity có `@Id` và `@KeySpace` được mapping đúng.
-- `insert`, `update`, `findById`, `findAll`, `delete` chuyển đúng ID/keyspace tới adapter.
-- `IdentifierGenerator` được dùng khi entity thiếu ID nếu template được cấu hình generator.
-- Query method và `KeyValueQuery` được dịch sang query engine/backend.
-- `KeyValueEvent` được publish đúng khi event types được bật.
-- Exception translator chuyển lỗi native của backend sang `DataAccessException` như cấu hình.
-- Repository được đăng ký đúng package và dùng đúng `KeyValueTemplate` bean.
+- Entities with `@Id` and `@KeySpace` map properly.
+- `insert`, `update`, `findById`, `findAll`, and `delete` pass the right ID/keyspace to the adapter.
+- `IdentifierGenerator` is used when an entity lacks an ID if the template is configured with a generator.
+- Query methods and `KeyValueQuery` translate to the query engine/backend.
+- `KeyValueEvent`s are published properly when event types are enabled.
+- The exception translator converts native backend errors into `DataAccessException` as configured.
+- Repositories are registered in the right packages and use the intended `KeyValueTemplate` bean.
 
-Những kiểm tra này nên nằm trong integration test của adapter/module, không trộn vào abstract contract test mức `KeyValueAdapter`, vì chúng phụ thuộc mapping context, template, repository registrar, event publisher và translator.
+These checks belong in adapter/module integration tests rather than mixed into the `KeyValueAdapter`-level abstract contract test, because they depend on mapping context, template, repository registrar, event publisher, and translator.
 
-## 16. Ma trận kiểm tra trước khi công bố adapter
+## 16. Pre-Release Adapter Test Matrix
 
-| Nhóm | Ca kiểm tra tối thiểu | Mục tiêu |
+| Group | Minimum test cases | Goal |
 | --- | --- | --- |
-| CRUD theo key | put/get/contains/delete, ghi đè, ID không tồn tại | Đúng semantics key và giá trị trả về. |
-| Keyspace | Cùng ID ở hai keyspace, deleteAllOf | Không rò dữ liệu giữa vùng logic. |
-| Liệt kê | getAllOf, entries, iterator close | Đủ entry, đúng key/value và giải phóng iterator. |
-| Đếm | count(keyspace), count(query, keyspace) | Số lượng nhất quán với dữ liệu. |
-| Truy vấn | find, exists, typed overload | Query được áp dụng đúng theo engine hỗ trợ. |
-| Xóa rộng | clear | Xóa toàn store; chỉ chạy trên backend test cô lập. |
-| Precondition | null, key/value không hợp lệ, query sai | Lỗi rõ ràng, có thể chẩn đoán. |
-| Lifecycle | destroy, đóng client/connection | Không rò rỉ tài nguyên. |
-| Concurrency | Chỉ các bảo đảm được adapter công bố | Kiểm tra đúng mức atomic/thread-safety đã hứa. |
-| Tích hợp Spring | Template, repository, mapping, event, exception translation | Xác nhận adapter hoạt động trong toàn bộ stack. |
+| Key-based CRUD | put/get/contains/delete, overwrites, missing ID | Accurate key semantics and return values. |
+| Keyspace | Same ID in two keyspaces, deleteAllOf | No data leakage between logical regions. |
+| Listing | getAllOf, entries, iterator close | Complete entries, accurate key/value, and iterator release. |
+| Counting | count(keyspace), count(query, keyspace) | Counts consistent with stored data. |
+| Querying | find, exists, typed overloads | Queries applied properly per supported engine. |
+| Broad deletion | clear | Clears whole store; run only on isolated test backends. |
+| Preconditions | null, invalid key/value, malformed query | Clear, diagnosable errors. |
+| Lifecycle | destroy, closing client/connections | No resource leaks. |
+| Concurrency | Only guarantees published by the adapter | Verify exact promised atomicity/thread-safety level. |
+| Spring integration | Template, repository, mapping, events, exception translation | Confirm the adapter works across the full stack. |
 
-## 17. Quy trình chạy contract suite cho adapter mới
+## 17. Workflow for Running the Contract Suite on a New Adapter
 
-1. Tạo implementation adapter và xác định backend/test resource mà nó cần.
-2. Viết một lớp test kế thừa `AbstractKeyValueAdapterContractTests`.
-3. Cấp adapter test riêng và keyspace có namespace duy nhất cho từng test.
-4. Cung cấp query fixture theo query engine của adapter.
-5. Chạy contract suite trước; sửa implementation nếu một hành vi chung không đạt.
-6. Chạy capability tests riêng cho query nâng cao, concurrency, transaction, TTL hoặc persistence nếu adapter công bố các khả năng đó.
-7. Chạy integration tests qua `KeyValueTemplate` và repository.
-8. Kiểm tra cleanup sau test và xác nhận backend test không còn dữ liệu/tài nguyên bị rò rỉ.
+1. Create the adapter implementation and identify the backend/test resources it requires.
+2. Write a test class extending `AbstractKeyValueAdapterContractTests`.
+3. Provide an isolated test adapter and uniquely namespaced keyspaces per test.
+4. Provide query fixtures matching the adapter's query engine.
+5. Run the contract suite first; fix the implementation if any shared behavior fails.
+6. Run dedicated capability tests for advanced querying, concurrency, transactions, TTL, or persistence if the adapter advertises those capabilities.
+7. Run integration tests via `KeyValueTemplate` and repositories.
+8. Verify post-test cleanup and ensure the test backend retains no leaked data or resources.
 
-Không đánh dấu adapter đạt hợp đồng chỉ vì test happy path insert/findById thành công. Ít nhất phải xác nhận keyspace isolation, semantics giá trị trả về, delete, count, query, iterator và lifecycle. Với `clear()`, dùng môi trường test riêng vì phạm vi xóa của nó rộng hơn một keyspace.
+Do not mark an adapter as contract-compliant just because happy-path insert/findById tests pass. At a minimum, verify keyspace isolation, return-value semantics, delete, count, queries, iterators, and lifecycle. For `clear()`, use a dedicated test environment because its deletion scope spans beyond a single keyspace.
 
-## 18. Những sai lầm thường gặp khi viết contract test
+## 18. Common Mistakes When Writing Contract Tests
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng chung keyspace cố định cho mọi test | Test phụ thuộc thứ tự chạy và dữ liệu tồn dư | Sinh namespace duy nhất hoặc dùng database riêng. |
-| Gọi `clear()` trong cleanup trên backend dùng chung | Xóa dữ liệu ngoài phạm vi test | Dọn keyspace riêng; chỉ test clear trên store cô lập. |
-| So sánh object bằng reference identity | Test fail khi backend deserialize thành object mới | So sánh field/giá trị hoặc implement equals/hashCode phù hợp. |
-| Giả định query syntax giống SpEL ở mọi adapter | Contract bị gắn với một query engine | Dùng query factory do implementation cung cấp. |
-| Không đóng `CloseableIterator` | Rò cursor/connection ở backend | Dùng try-with-resources. |
-| Yêu cầu mọi adapter thread-safe giống Map | Ép contract vượt quá bảo đảm API | Tách concurrency thành capability suite. |
-| Kiểm tra `destroy()` phải xóa dữ liệu | Nhầm cleanup tài nguyên với xóa persistence | Kiểm tra resource được đóng; test persistence riêng. |
-| Chỉ test adapter, không test template/repository | Bỏ sót lỗi mapping, event hoặc translation | Bổ sung integration tests cho toàn stack. |
+| Sharing a fixed keyspace across all tests | Tests depend on execution order and leftover data | Generate unique namespaces or use dedicated databases. |
+| Calling `clear()` during cleanup on a shared backend | Deletes data outside test scope | Clean up dedicated keyspaces; test clear only on isolated stores. |
+| Comparing objects by reference identity | Tests fail when the backend deserializes into new objects | Compare fields/values or implement appropriate equals/hashCode. |
+| Assuming SpEL-like query syntax for every adapter | Contract becomes tied to one query engine | Use an implementation-provided query factory. |
+| Failing to close `CloseableIterator` | Backend cursor/connection leaks | Use try-with-resources. |
+| Requiring every adapter to match Map thread-safety | Over-constrains contract beyond API guarantees | Separate concurrency into a capability suite. |
+| Asserting `destroy()` must delete data | Confuses resource cleanup with persistence deletion | Assert resources are closed; test persistence separately. |
+| Testing only the adapter without template/repository | Misses mapping, event, or translation bugs | Add integration tests for the full stack. |
 
-## 19. Checklist nghiệm thu adapter
+## 19. Adapter Acceptance Checklist
 
-- [ ] Adapter tuân thủ semantics `put`, `get`, `contains` và `delete`.
-- [ ] `put` trả về value trước đó; `delete` trả về value đã xóa hoặc null khi không có.
-- [ ] Cùng ID ở hai keyspace không gây ghi đè lẫn nhau.
-- [ ] `getAllOf`, `entries`, `count` phản ánh cùng tập dữ liệu.
-- [ ] Iterator được đóng đúng cách.
-- [ ] `deleteAllOf` chỉ xóa một keyspace; `clear` xóa toàn store.
-- [ ] `find`, `count(query)` và `exists` nhất quán theo query engine đã công bố.
-- [ ] Các overload có kiểu trả về đúng kiểu entity.
-- [ ] Precondition và lỗi backend được xử lý rõ ràng.
-- [ ] `destroy()` giải phóng resource adapter sở hữu.
-- [ ] Concurrency tests khớp chính xác với bảo đảm của adapter.
-- [ ] Integration tests xác nhận `KeyValueTemplate` và repository hoạt động đúng.
+- [ ] Adapter adheres to `put`, `get`, `contains`, and `delete` semantics.
+- [ ] `put` returns the previous value; `delete` returns the removed value or null when absent.
+- [ ] Identical IDs in two keyspaces do not overwrite each other.
+- [ ] `getAllOf`, `entries`, and `count` reflect the same dataset.
+- [ ] Iterators are closed properly.
+- [ ] `deleteAllOf` deletes only one keyspace; `clear` wipes the entire store.
+- [ ] `find`, `count(query)`, and `exists` are consistent under the published query engine.
+- [ ] Typed overloads return the requested entity type.
+- [ ] Preconditions and backend errors are handled clearly.
+- [ ] `destroy()` releases adapter-owned resources.
+- [ ] Concurrency tests match the exact guarantees of the adapter.
+- [ ] Integration tests confirm `KeyValueTemplate` and repositories work properly.
 
-Một bộ kiểm tra hợp đồng tốt biến `KeyValueAdapter` thành một ranh giới có thể xác minh: adapter mới phải giữ đúng semantics của key, keyspace, query và lifecycle trước khi được thay thế hoặc bổ sung vào ứng dụng. Contract suite chung bảo vệ hành vi nền tảng; capability và integration tests kiểm tra những cam kết riêng của backend. Cách tổ chức này giúp thêm adapter mới mà không phải viết lại toàn bộ kỳ vọng cho từng implementation.
+A good contract test suite turns `KeyValueAdapter` into a verifiable boundary: a new adapter must preserve key, keyspace, query, and lifecycle semantics before being swapped into or added to an application. The shared contract suite protects foundational behavior; capability and integration tests verify backend-specific commitments. This organization makes it possible to add new adapters without rewriting every expectation for each implementation.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue — `KeyValueAdapter` API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueAdapter.html)
 - [Spring Data KeyValue — `AbstractKeyValueAdapter` API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/AbstractKeyValueAdapter.html)

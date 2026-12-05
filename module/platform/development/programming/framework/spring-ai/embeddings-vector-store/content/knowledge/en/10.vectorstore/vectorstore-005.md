@@ -1,66 +1,66 @@
-# Hành vi khi ghi lại cùng định danh và cách kiểm tra theo từng kho
+# Re-Writing Behavior with the Same Identifier and Per-Store Verification
 
-Một ingestion job có thể chạy lại vì lịch đồng bộ, retry sau lỗi hoặc tài liệu nguồn được cập nhật. Khi chạy lại, pipeline có thể gửi một Document mang cùng định danh với bản ghi đã tồn tại trong VectorStore. Kết quả của thao tác này ảnh hưởng trực tiếp đến số lượng vector, nội dung được truy xuất, metadata nguồn và khả năng chống ghi trùng.
+An ingestion job may re-run due to scheduled synchronization, retry after an error, or updates to a source document. On a re-run, the pipeline may submit a `Document` carrying the same identifier as an existing record in `VectorStore`. The outcome of this operation directly affects vector counts, retrieved content, source metadata, and duplicate-write prevention.
 
-Trong Spring AI, VectorStore cung cấp các thao tác chung như thêm Document, xóa theo định danh và tìm kiếm tương đồng. Tuy nhiên, abstraction này không bảo đảm mọi backend xử lý cùng một ID theo một cách giống nhau. Một kho có thể thực hiện upsert, kho khác có thể từ chối ID trùng, bỏ qua bản ghi hoặc tạo bản ghi mới nếu ứng dụng cấp ID khác. Vì vậy, cần xác định hành vi thực tế của từng implementation và kiểm tra sau khi ghi.
+In Spring AI, `VectorStore` provides common operations such as adding `Document` instances, deleting by identifier, and similarity search. However, this abstraction does not guarantee every backend handles the same ID in the same way. One store may perform an upsert, while another may reject duplicate IDs, ignore the record, or generate a new record if the application supplies a different ID. Therefore, determine the actual behavior of each implementation and verify after writing.
 
-Bài học này trình bày cách thiết kế định danh ổn định, phân biệt ghi lặp với cập nhật, chọn chiến lược thay thế dữ liệu, và kiểm tra kết quả trên từng vector store, đặc biệt trong ứng dụng Spring AI có thể dùng PGvector.
+This lesson covers designing stable identifiers, distinguishing repeated writes from updates, choosing data replacement strategies, and verifying outcomes per vector store, especially in Spring AI applications that may use PGvector.
 
-## 1. Lệnh add không đồng nghĩa với một hành vi lưu trữ duy nhất
+## 1. The add Command Does Not Imply a Single Storage Behavior
 
-Spring AI cung cấp abstraction **VectorStore** để ứng dụng thao tác với nhiều hệ lưu trữ. Các thao tác thường dùng gồm:
+Spring AI provides the **VectorStore** abstraction so applications can work across multiple storage systems. Common operations include:
 
-- **add(documents):** thêm các Document vào kho; implementation chịu trách nhiệm tạo embedding nếu cần và lưu dữ liệu.
-- **delete(ids):** xóa các bản ghi theo danh sách định danh.
-- **similaritySearch(request):** tìm các Document gần với truy vấn theo cấu hình tìm kiếm.
+- **add(documents):** adds `Document` objects to the store; the implementation handles generating embeddings if needed and persisting data.
+- **delete(ids):** deletes records by a list of identifiers.
+- **similaritySearch(request):** finds `Document` instances close to a query per search configuration.
 
-Tên thao tác add mô tả mục đích ở mức abstraction. Nó không đủ để kết luận backend sẽ thực hiện INSERT, UPDATE hay UPSERT. Hành vi khi ID đã tồn tại phụ thuộc implementation, phiên bản thư viện, schema và cấu hình của kho.
+The operation name `add` describes intent at the abstraction level. It is not enough to conclude whether the backend will execute INSERT, UPDATE, or UPSERT. Behavior when an ID already exists depends on the implementation, library version, schema, and store configuration.
 
-Các hành vi có thể gặp:
+Possible behaviors include:
 
-| Hành vi | Kết quả khi ghi lại cùng ID | Hệ quả |
+| Behavior | Result When Re-Writing Same ID | Consequence |
 |---|---|---|
-| Upsert | Bản ghi cũ được thay bằng nội dung và vector mới | Có thể cập nhật tại cùng ID; cần kiểm tra metadata có được thay toàn bộ hay không |
-| Reject duplicate | Backend trả lỗi vì ID đã tồn tại | Pipeline phải xử lý xung đột hoặc chọn thao tác cập nhật riêng |
-| Ignore existing | Bản ghi cũ được giữ nguyên | Dữ liệu mới không được áp dụng |
-| Insert with generated ID | Bản ghi mới có ID khác được tạo | Có thể phát sinh bản sao khi ingest lặp |
-| Backend-specific merge | Một phần trường được cập nhật, phần khác được giữ | Cần xác minh chính xác trường nào được thay đổi |
+| Upsert | Old record is replaced with new content and vector | Can update at the same ID; verify whether metadata is replaced completely |
+| Reject duplicate | Backend returns an error because ID already exists | Pipeline must handle conflicts or choose a separate update operation |
+| Ignore existing | Old record is kept unchanged | New data is not applied |
+| Insert with generated ID | A new record with a different ID is created | Can produce duplicates on repeated ingestion |
+| Backend-specific merge | Some fields are updated while others are preserved | Must verify exactly which fields are modified |
 
-Không được suy ra hành vi từ tên phương thức hoặc chỉ từ một lần chạy thành công. Cần kiểm tra tài liệu của backend đang dùng và thực hiện thử nghiệm với cùng một ID.
+Never infer behavior from a method name or a single successful run. Check the documentation for the backend in use and run tests with the same ID.
 
-## 2. Vì sao định danh ổn định quan trọng?
+## 2. Why Stable Identifiers Matter
 
-Nếu mỗi lần ingest đều tạo ID ngẫu nhiên, cùng một chunk có thể trở thành nhiều bản ghi:
+If every ingestion run generates random IDs, the same chunk can turn into multiple records:
 
 ~~~text
-Lần ingest thứ nhất:
+First ingest run:
 id = 7f...a1
-content = "Chính sách hoàn tiền áp dụng trong bảy ngày."
+content = "The refund policy applies within seven days."
 
-Lần ingest thứ hai:
+Second ingest run:
 id = 2c...d9
-content = "Chính sách hoàn tiền áp dụng trong bảy ngày."
+content = "The refund policy applies within seven days."
 ~~~
 
-Hai bản ghi có nội dung giống nhau nhưng ID khác nhau. Nếu vector store lưu cả hai, truy vấn có thể trả về các kết quả trùng lặp, chiếm chỗ trong top-k và làm tăng chi phí lưu trữ.
+The two records have identical content but different IDs. If the vector store retains both, queries may return duplicate results, waste top-k slots, and increase storage costs.
 
-Một ID ổn định giúp pipeline nhận diện cùng một đơn vị dữ liệu qua các lần chạy. Tuy nhiên, ID ổn định chỉ là một phần của tính idempotent. Backend cũng phải có hành vi phù hợp khi gặp lại ID, và pipeline phải bảo đảm nội dung, metadata, model cùng quy tắc chunking được quản lý nhất quán.
+A stable ID lets the pipeline recognize the same unit of data across runs. However, a stable ID is only part of idempotency. The backend must also handle repeated IDs appropriately, and the pipeline must manage content, metadata, model, and chunking rules consistently.
 
-Một khóa logic thường kết hợp:
+A logical key typically combines:
 
-- Phạm vi tenant nếu hệ thống đa tenant.
-- Định danh nguồn.
-- Phiên bản chunker hoặc cấu trúc chunk.
-- Khóa nhận diện đoạn như chunkIndex, sectionId hoặc vị trí nguồn.
-- Phiên bản nguồn nếu chiến lược lưu giữ nhiều phiên bản.
+- Tenant scope if the system is multi-tenant.
+- Source identifier.
+- Chunker version or chunk structure.
+- Segment identifier such as chunkIndex, sectionId, or source position.
+- Source version if the strategy retains multiple versions.
 
-Không dùng riêng chunkIndex làm ID toàn cục vì nhiều tài liệu đều có chunk số 0. Không dùng sourceUri làm ID duy nhất nếu cùng một URL có thể thay nội dung theo thời gian hoặc được lưu ở nhiều tenant.
+Do not use `chunkIndex` alone as a global ID because many documents have chunk 0. Do not use `sourceUri` as the sole ID if the same URL can change content over time or is stored across multiple tenants.
 
-## 3. Tạo ID ổn định trong Spring AI
+## 3. Generating Stable IDs in Spring AI
 
-Document cho phép ứng dụng chỉ định ID. Hãy tạo ID trước khi gọi VectorStore và dùng lại ID đó khi retry cùng một thao tác.
+`Document` allows the application to specify an ID. Generate the ID before calling `VectorStore` and reuse that ID when retrying the same operation.
 
-Ví dụ dùng UUID xác định từ một khóa logic:
+Example using a deterministic UUID from a logical key:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -79,9 +79,9 @@ String chunkId = UUID.nameUUIDFromBytes(
 ).toString();
 ~~~
 
-UUID được tạo từ cùng một chuỗi đầu vào sẽ ổn định giữa các lần chạy. Đây là cách tạo ID minh họa; ứng dụng có thể dùng khóa ghép, UUID xác định hoặc hash tùy giới hạn ID của backend. Cần chuẩn hóa các thành phần đầu vào để tránh hai cách biểu diễn khác nhau cho cùng một thực thể.
+A UUID derived from the same input string remains stable across runs. This is an illustrative ID generation approach; applications may use composite keys, deterministic UUIDs, or hashes depending on backend ID constraints. Normalize input components to avoid two different representations for the same entity.
 
-Sau đó gắn ID vào Document:
+Then attach the ID to `Document`:
 
 ~~~java
 Document document = Document.builder()
@@ -93,112 +93,112 @@ Document document = Document.builder()
 vectorStore.add(List.of(document));
 ~~~
 
-Đoạn mã minh họa cách truyền ID rõ ràng. Nếu không cấp ID ổn định, cách Document được khởi tạo có thể tạo ID mới cho mỗi lần tạo đối tượng. Khi đó, việc chạy lại ingest có thể tạo bản ghi mới thay vì nhận diện bản ghi cũ.
+The snippet shows passing an explicit ID. Without a stable ID, the way `Document` is constructed may generate a new ID on every object instantiation. Re-running ingestion would then create new records instead of identifying existing ones.
 
-Không đưa bí mật hoặc dữ liệu cá nhân vào identityKey. ID có thể xuất hiện trong log, URL hoặc hệ thống giám sát; chỉ dùng các định danh kỹ thuật cần thiết.
+Do not include secrets or personal data in `identityKey`. IDs may appear in logs, URLs, or monitoring systems; use only necessary technical identifiers.
 
-## 4. Chọn chiến lược ID: cập nhật tại chỗ hay lưu theo phiên bản
+## 4. Choosing an ID Strategy: In-Place Update vs. Versioned Storage
 
-Có hai chiến lược phổ biến. Mỗi chiến lược phù hợp với một cách quản lý vòng đời dữ liệu.
+Two common strategies exist. Each fits a different data lifecycle management model.
 
-### 4.1. ID ổn định cho cùng một vị trí logic
+### 4.1. Stable ID for the Same Logical Position
 
-Trong chiến lược này, ID được tạo từ tenant, sourceId, chunkerVersion và khóa chunk; không đưa sourceVersion vào ID. Khi nội dung của chunk thay đổi, pipeline gửi lại cùng ID để backend cập nhật bản ghi.
+In this strategy, the ID is derived from tenant, sourceId, chunkerVersion, and chunk key; `sourceVersion` is omitted from the ID. When a chunk's content changes, the pipeline sends the same ID so the backend updates the record.
 
 ~~~text
-ID logic:
+Logical ID:
 tenant-a | policy-01 | chunker-v2 | section-refund
 
-Lần đầu:
+First run:
 id = stable-id
 sourceVersion = v1
-content = "Thời hạn yêu cầu hoàn tiền là bảy ngày."
+content = "The refund request deadline is seven days."
 
-Sau cập nhật:
+After update:
 id = stable-id
 sourceVersion = v2
-content = "Thời hạn yêu cầu hoàn tiền là mười ngày."
+content = "The refund request deadline is ten days."
 ~~~
 
-Ưu điểm là mỗi vị trí logic chỉ có một bản ghi hiện hành nếu backend hỗ trợ upsert đúng cách. Hạn chế là nội dung cũ bị thay thế, việc rollback cần có bản sao hoặc nguồn lịch sử riêng. Nếu backend không hỗ trợ upsert, ứng dụng phải thực hiện thao tác thay thế theo cách backend cho phép.
+The advantage is having only one active record per logical position if the backend supports upsert cleanly. The drawback is that old content is overwritten, so rollback requires separate backups or history sources. If the backend does not support upsert, the application must execute replacement in whatever way the backend permits.
 
-### 4.2. ID gắn với phiên bản nguồn
+### 4.2. ID Tied to Source Version
 
-Trong chiến lược này, ID có thêm sourceVersion hoặc contentHash. Mỗi phiên bản tạo ra một tập ID riêng:
+In this strategy, the ID includes `sourceVersion` or `contentHash`. Each version creates a distinct set of IDs:
 
 ~~~text
 policy-01:v1:chunker-v2:section-refund
 policy-01:v2:chunker-v2:section-refund
 ~~~
 
-Ưu điểm là có thể lưu phiên bản mới trước khi chuyển truy vấn sang phiên bản đó, đồng thời giữ phiên bản cũ để rollback hoặc đối chiếu. Hạn chế là cần quản lý trạng thái phiên bản và dọn dữ liệu cũ; nếu không, truy vấn có thể trả cả đoạn cũ lẫn đoạn mới.
+The advantage is being able to load a new version before switching queries to it, while preserving the old version for rollback or auditing. The drawback is needing to manage version state and clean up old data; otherwise, queries may return both old and new segments.
 
-Có thể thêm metadata như activeVersion, sourceVersion hoặc ingestionStatus. Khi tìm kiếm, filter chỉ cho phép phiên bản đã được kích hoạt. Cần xác nhận backend hỗ trợ filter phù hợp và luôn xây dựng điều kiện lọc từ phía máy chủ.
+You can attach metadata such as `activeVersion`, `sourceVersion`, or `ingestionStatus`. During search, filter so only the activated version is allowed. Verify the backend supports the necessary filters and always construct filter predicates server-side.
 
-### 4.3. So sánh lựa chọn
+### 4.3. Comparing the Choices
 
-| Tiêu chí | ID ổn định theo vị trí | ID theo phiên bản |
+| Criterion | Position-Based Stable ID | Versioned ID |
 |---|---|---|
-| Bản ghi cũ | Thường được thay tại cùng ID | Tiếp tục tồn tại tới khi dọn |
-| Rollback | Cần lưu bản sao hoặc tái tạo | Có thể chuyển lại phiên bản cũ |
-| Dung lượng | Thường thấp hơn | Cao hơn khi giữ nhiều phiên bản |
-| Triển khai cập nhật | Phụ thuộc upsert hoặc delete/add | Có thể nạp mới trước rồi kích hoạt |
-| Truy vấn | Không cần lọc phiên bản nếu chỉ có một bản hiện hành | Phải lọc phiên bản active |
-| Phù hợp | Dữ liệu đơn giản, cần trạng thái mới nhất | Cần triển khai an toàn, rollback hoặc audit phiên bản |
+| Old records | Typically replaced at the same ID | Remain present until cleaned up |
+| Rollback | Requires storing backups or rebuilding | Can switch back to an older version |
+| Storage footprint | Typically lower | Higher when retaining multiple versions |
+| Update implementation | Relies on upsert or delete/add | Can ingest new version first then activate |
+| Querying | No version filter needed if only one record is active | Must filter on active version |
+| Best suited for | Simple data needing latest state | Safe rollouts, rollback, or version auditing |
 
-Không nên trộn hai chiến lược trong cùng một nguồn mà không có quy tắc rõ ràng. Nếu đổi cách tạo ID, cần lập kế hoạch xử lý các bản ghi đã lưu theo quy ước cũ.
+Do not mix both strategies within the same source without clear rules. If changing the ID generation scheme, plan how to handle records stored under the old convention.
 
-## 5. Điều gì cần được thay đổi khi ghi lại cùng ID?
+## 5. What Must Change When Re-Writing the Same ID?
 
-Khi cùng ID được gửi lần nữa, cần xác minh từng thành phần:
+When the same ID is submitted again, verify each component:
 
-| Thành phần | Câu hỏi kiểm tra |
+| Component | Verification Question |
 |---|---|
-| Nội dung | Bản ghi mới có thay nội dung cũ không? |
-| Embedding | Vector có được tạo lại từ nội dung mới không? |
-| Metadata | Metadata cũ được thay toàn bộ, được merge hay giữ nguyên? |
-| Model | Vector được tạo bằng model và cấu hình nào? |
-| Timestamp | Có cập nhật thời điểm ingest hoặc thời điểm sửa không? |
-| ID | ID giữ nguyên hay backend tạo ID khác? |
+| Content | Does the new record replace the old content? |
+| Embedding | Is the vector regenerated from the new content? |
+| Metadata | Is old metadata fully replaced, merged, or preserved? |
+| Model | Which model and configuration generated the vector? |
+| Timestamp | Is the ingestion or modification timestamp updated? |
+| ID | Is the ID preserved or does the backend generate a different ID? |
 
-Không giả định metadata tự merge. Nếu backend upsert thay toàn bộ metadata, trường cũ không có trong Document mới có thể biến mất. Nếu backend chỉ cập nhật một số trường, metadata cũ có thể tồn tại ngoài ý muốn. Hãy gửi đầy đủ metadata cần giữ trong mỗi lần ghi và kiểm tra bản ghi sau thao tác.
+Do not assume metadata merges automatically. If a backend upsert replaces all metadata, old fields absent from the new `Document` may disappear. If a backend only updates certain fields, stale metadata may linger unintentionally. Send the full set of metadata to retain on every write and inspect the record afterward.
 
-Nếu nội dung thay đổi, embedding cần được tạo lại bằng cùng mô hình và cấu hình không gian vector đang dùng. Nếu chỉ metadata thay đổi, thao tác add thông thường có thể vẫn tạo embedding và phát sinh chi phí; kiểm tra implementation trước khi chọn cách cập nhật metadata riêng. Không cập nhật nội dung mà giữ vector cũ, vì vector khi đó không còn đại diện cho nội dung đang lưu.
+If content changes, embeddings must be regenerated using the same model and vector space configuration in use. If only metadata changes, a standard `add` operation may still regenerate embeddings and incur costs; check the implementation before choosing a metadata-only update approach. Never update content while keeping an old vector, as the vector will no longer represent the stored text.
 
-## 6. Thử nghiệm hành vi ghi lặp theo từng backend
+## 6. Testing Repeated-Write Behavior per Backend
 
-Mỗi vector store cần một bộ kiểm thử hành vi tối thiểu. Dùng dữ liệu thử nghiệm riêng và ID có thể kiểm soát.
+Each vector store needs a minimal behavioral test suite. Use dedicated test data and controllable IDs.
 
-### 6.1. Bộ tình huống kiểm tra
+### 6.1. Test Scenario Suite
 
-| Lần thử | Thao tác | Điều cần quan sát |
+| Test Case | Operation | What to Observe |
 |---|---|---|
-| A | Thêm ID mới với nội dung A | Bản ghi có được tạo không? |
-| B | Thêm lại cùng ID và cùng nội dung A | Có bản sao, bị từ chối hay được giữ nguyên? |
-| C | Thêm cùng ID nhưng nội dung B | Nội dung và vector có được cập nhật không? |
-| D | Thêm cùng ID, giữ nội dung nhưng đổi metadata | Metadata được thay, merge hay bỏ qua? |
-| E | Thêm ID mới rồi xóa ID đó | Bản ghi có thực sự biến mất không? |
-| F | Ghi batch nhiều chunk và cố ý tạo một lỗi | Các chunk thành công và thất bại được xử lý thế nào? |
-| G | Chạy lại toàn bộ cùng nguồn | Số bản ghi có ổn định không? |
+| A | Add a new ID with content A | Is the record created? |
+| B | Re-add the same ID and same content A | Is it duplicated, rejected, or kept intact? |
+| C | Add the same ID with content B | Are both content and vector updated? |
+| D | Add the same ID, keeping content but changing metadata | Is metadata replaced, merged, or ignored? |
+| E | Add a new ID then delete that ID | Does the record actually disappear? |
+| F | Write a batch of multiple chunks and intentionally trigger one error | How are succeeded and failed chunks handled? |
+| G | Re-run the entire source | Does the record count remain stable? |
 
-Sau mỗi lần thử, ghi nhận số lượng bản ghi, ID, nội dung, metadata và kết quả tìm kiếm. Thực hiện lại khi đổi phiên bản Spring AI, driver, extension hoặc cấu hình backend.
+After each test, record row counts, IDs, content, metadata, and search results. Re-run whenever changing Spring AI versions, drivers, extensions, or backend configuration.
 
-### 6.2. Không chỉ kiểm tra số lượng kết quả tìm kiếm
+### 6.2. Do Not Check Search Result Count Alone
 
-similaritySearch xếp hạng theo độ tương đồng. Một bản ghi tồn tại nhưng không nằm trong top-k vẫn có thể bị bỏ sót trong kết quả. Ngược lại, một kết quả tương tự không chứng minh ID cần kiểm tra đã được cập nhật.
+`similaritySearch` ranks by similarity. A record that exists but falls outside top-k may still be missing from results. Conversely, a similar-looking result does not prove the target ID was updated.
 
-Vì vậy, nên kiểm tra hai lớp:
+Therefore, verify at two layers:
 
-1. **Kiểm tra lưu trữ theo ID:** dùng API quản trị hoặc truy vấn native của backend để xác nhận bản ghi, nội dung và metadata.
-2. **Kiểm tra truy xuất:** chạy câu hỏi mẫu để xác nhận vector mới tham gia tìm kiếm và kết quả phù hợp xuất hiện trong top-k.
+1. **ID-level storage check:** use admin APIs or native backend queries to confirm the record, content, and metadata.
+2. **Retrieval check:** run sample queries to confirm the new vector participates in search and relevant results appear in top-k.
 
-Spring AI VectorStore abstraction không cung cấp một phương thức đọc trực tiếp Document theo ID dùng chung cho mọi backend. Cách kiểm tra tồn tại và nội dung theo ID thường cần adapter hoặc công cụ riêng của từng kho.
+The Spring AI `VectorStore` abstraction does not provide a universal read-by-ID method across all backends. Checking existence and content by ID usually requires backend-specific adapters or tools.
 
-## 7. Kiểm tra cụ thể với PGvector
+## 7. Specific Verification with PGvector
 
-Với PostgreSQL và PGvector, có thể kiểm tra trực tiếp bảng lưu trữ mà PGvectorStore được cấu hình sử dụng. Tên bảng, tên schema và cấu trúc cột phụ thuộc cấu hình của ứng dụng và phiên bản Spring AI.
+With PostgreSQL and PGvector, you can query the storage table configured for `PGvectorStore` directly. Table name, schema name, and column layout depend on application configuration and the Spring AI version.
 
-Ví dụ truy vấn kiểm tra:
+Example inspection query:
 
 ~~~sql
 SELECT id, content, metadata
@@ -206,7 +206,7 @@ FROM vector_store
 WHERE id = 'stable-id';
 ~~~
 
-Hãy thay vector_store bằng tên bảng thực tế. Truy vấn này giúp xác nhận ID có tồn tại, nội dung nào đang được lưu và metadata hiện tại. Có thể kiểm tra số bản ghi theo nguồn:
+Replace `vector_store` with the actual table name. This query confirms whether the ID exists, what content is stored, and current metadata. You can also check record counts by source:
 
 ~~~sql
 SELECT
@@ -217,139 +217,139 @@ WHERE metadata ->> 'sourceId' = 'policy-01'
 GROUP BY metadata ->> 'sourceId';
 ~~~
 
-Tên cột metadata và kiểu JSON cần khớp schema thực tế. Dùng truy vấn chỉ đọc trong bước xác minh; tránh sửa trực tiếp bảng vector store để cập nhật nội dung nếu điều đó bỏ qua quy trình embedding và quy tắc quản lý của ứng dụng.
+Metadata column names and JSON types must match the actual schema. Use read-only queries during verification; avoid editing the vector store table directly to update content if doing so bypasses embedding generation and application management rules.
 
-Để xác định hành vi khi trùng ID, kiểm tra implementation PGvectorStore của đúng phiên bản Spring AI đang dùng và thực hiện bộ thử nghiệm ở phần trước. Nếu implementation sử dụng câu lệnh upsert, xác minh phần ON CONFLICT cập nhật những cột nào. Không dựa vào hành vi của một phiên bản để kết luận cho phiên bản khác.
+To determine duplicate-ID behavior, inspect the `PGvectorStore` implementation of your exact Spring AI version and run the test suite from the previous section. If the implementation uses an upsert statement, verify which columns the `ON CONFLICT` clause updates. Never assume behavior observed in one version applies to another.
 
-Sau khi kiểm tra bản ghi, chạy truy vấn ngữ nghĩa đại diện và xác nhận nội dung mới có thể được tìm thấy. Nếu schema có cột embedding, có thể kiểm tra số chiều và giá trị vector theo công cụ quản trị, nhưng không dùng việc vector khác giá trị cũ làm thước đo duy nhất cho chất lượng truy xuất.
+After verifying records, run representative semantic queries and confirm the new content can be found. If the schema includes an embedding column, you can check dimensionality and vector values with admin tools, though do not treat differing vector values alone as the sole measure of retrieval quality.
 
-## 8. Xử lý chunk cũ khi tài liệu thay đổi cấu trúc
+## 8. Handling Stale Chunks When Document Structure Changes
 
-Một thay đổi nguồn có thể làm số lượng chunk thay đổi. Ví dụ, phiên bản đầu có bốn chunk; sau khi chỉnh sửa và chia lại, tài liệu chỉ còn ba chunk. Việc chỉ ghi ba chunk mới không tự động bảo đảm chunk thứ tư cũ đã bị xóa.
+A source change can alter the chunk count. For example, an initial version had four chunks; after editing and re-chunking, the document has only three chunks. Writing the three new chunks alone does not automatically ensure the old fourth chunk is removed.
 
 ~~~text
-Phiên bản cũ:
+Old version:
 chunk-0
 chunk-1
 chunk-2
 chunk-3
 
-Phiên bản mới:
+New version:
 chunk-0
 chunk-1
 chunk-2
 ~~~
 
-Nếu backend upsert các ID chunk-0 đến chunk-2, chunk-3 có thể vẫn tồn tại. Truy vấn vẫn có thể trả về nội dung đã bị xóa khỏi tài liệu nguồn.
+If the backend upserts IDs `chunk-0` through `chunk-2`, `chunk-3` may remain present. Queries could still return content that was deleted from the source document.
 
-Pipeline cần so sánh tập ID mong đợi với tập ID hiện có của phiên bản nguồn. Các ID cũ không còn trong tập mới phải được xóa hoặc đánh dấu inactive theo chiến lược phiên bản.
+The pipeline must compare the expected ID set against the existing ID set for that source version. Old IDs no longer in the new set must be deleted or marked inactive according to the versioning strategy.
 
-Với API chung, có thể xóa theo danh sách ID:
+With the common API, you can delete by ID list:
 
 ~~~java
 vectorStore.delete(List.of("policy-01-chunk-3"));
 ~~~
 
-Chỉ xóa những ID đã được xác định chắc chắn thuộc nguồn và phiên bản cần dọn. Không xóa dựa trên chunkIndex đơn lẻ vì các nguồn khác cũng có thể dùng cùng chỉ số.
+Only delete IDs confirmed to belong to the source and version being cleaned up. Do not delete by `chunkIndex` alone because other sources may share the same index.
 
-## 9. Cập nhật an toàn với chiến lược phiên bản
+## 9. Safe Updates with a Versioning Strategy
 
-Với nguồn quan trọng, có thể nạp phiên bản mới vào kho trước khi chuyển trạng thái active:
+For critical sources, you can load a new version into the store before switching active status:
 
-1. Tạo sourceVersion mới và tập chunk ID mới.
-2. Tạo embedding và ghi toàn bộ chunk mới.
-3. Kiểm tra số chunk, ID, nội dung, metadata và khả năng truy xuất.
-4. Chuyển activeVersion của nguồn sang phiên bản mới.
-5. Đảm bảo truy vấn chỉ lọc phiên bản active.
-6. Sau khoảng thời gian giữ lại hoặc theo chính sách rollback, xóa các phiên bản cũ.
+1. Generate a new `sourceVersion` and new set of chunk IDs.
+2. Generate embeddings and write all new chunks.
+3. Verify chunk count, IDs, content, metadata, and retrievability.
+4. Switch the source's `activeVersion` to the new version.
+5. Ensure queries filter strictly on the active version.
+6. After a retention window or per rollback policy, delete older versions.
 
-Luồng này giảm nguy cơ người dùng thấy một tài liệu chỉ được cập nhật một phần. Tuy nhiên, việc chuyển active và ghi vector không mặc nhiên nằm trong cùng một transaction. Embedding có thể được gọi qua dịch vụ bên ngoài; batch ghi cũng có thể thất bại một phần. Cần thiết kế trạng thái ingest và cơ chế kích hoạt phù hợp với backend.
+This flow reduces the risk of users seeing a partially updated document. However, switching active status and writing vectors do not inherently share a single transaction. Embeddings may call external services; batch writes may also fail partially. Design ingestion state tracking and activation mechanisms suitable for the backend.
 
-Nếu dùng bảng quản lý nguồn trong PostgreSQL, có thể lưu trạng thái phiên bản ở bảng nghiệp vụ riêng và chỉ chuyển active sau khi đã xác minh đủ chunk. Khi truy vấn vector, điều kiện active phải được áp dụng ở phía máy chủ. Không để client tự chọn một phiên bản chưa được phép truy cập.
+If using a source-management table in PostgreSQL, you can store version state in a separate business table and activate only after verifying all chunks. When querying vectors, enforce the active condition server-side. Never let clients select an unauthorized version.
 
-## 10. Tính idempotent cần nhiều hơn một ID ổn định
+## 10. Idempotency Requires More Than a Stable ID
 
-Một thao tác ingest có tính idempotent khi thực hiện lại cùng đầu vào không làm thay đổi kết quả cuối cùng ngoài những thay đổi đã được định nghĩa. Để đạt được điều đó, cần kết hợp:
+An ingestion operation is idempotent when repeating the same input leaves the final state unchanged beyond defined updates. Achieving this requires combining:
 
-- ID ổn định theo quy tắc đã chọn.
-- Backend có hành vi upsert hoặc xử lý trùng ID đã được xác minh.
-- Nội dung chunk và metadata được chuẩn hóa nhất quán.
-- Cấu hình embedding model và số chiều được quản lý theo phiên bản.
-- Pipeline kiểm tra hash để tránh tạo embedding lại khi nội dung không đổi.
-- Cơ chế dọn chunk đã biến mất khỏi nguồn.
-- Cơ chế ghi nhận trạng thái từng chunk để retry có kiểm soát.
+- Stable IDs following a chosen convention.
+- Verified backend upsert or duplicate-ID handling behavior.
+- Consistently normalized chunk content and metadata.
+- Version-managed embedding model configuration and dimensionality.
+- Pipeline hash checks to skip re-embedding when content has not changed.
+- Cleanup mechanisms for chunks removed from the source.
+- Per-chunk status tracking for controlled retries.
 
-Nếu cùng ID nhưng nội dung khác nhau, đó là cập nhật hoặc xung đột, không phải một lần retry giống hệt. Pipeline cần so sánh contentHash và xác định thay đổi có được phép hay không.
+If the same ID has different content, that is an update or conflict, not an identical retry. The pipeline must compare `contentHash` and decide whether the change is permitted.
 
-Nếu hai worker cùng ghi một ID với hai phiên bản khác nhau, backend có thể áp dụng quy tắc ghi sau cùng thắng hoặc hành vi riêng khác. Dùng khóa theo sourceId, optimistic version hoặc cơ chế điều phối để tránh hai lần ingest cạnh tranh khi nghiệp vụ yêu cầu thứ tự nhất quán.
+If two workers write the same ID with different versions concurrently, the backend may apply last-write-wins or custom behavior. Use locking by `sourceId`, optimistic versioning, or orchestration controls to prevent competing ingestion runs when business rules require consistent ordering.
 
-## 11. Quản lý thay đổi embedding model và chunker
+## 11. Managing Embedding Model and Chunker Changes
 
-Định danh và nội dung không phải yếu tố duy nhất ảnh hưởng đến vector. Vector còn phụ thuộc embedding model, phiên bản model, cấu hình số chiều, cách chuẩn hóa văn bản và chiến lược chunking.
+Identifier and content are not the only factors affecting vectors. Vectors also depend on the embedding model, model version, dimension settings, text normalization, and chunking strategy.
 
-Khi thay model:
+When changing models:
 
-- Không so sánh vector cũ và mới như cùng một không gian chỉ vì cùng số chiều.
-- Lập kế hoạch tạo lại embedding cho dữ liệu cần chuyển đổi.
-- Ghi model và cấu hình vào metadata hoặc hệ thống quản lý ingest.
-- Nếu dùng ID ổn định, xác định rõ thời điểm vector cũ được thay thế.
-- Nếu dùng ID theo phiên bản, kích hoạt phiên bản vector mới sau khi kiểm tra đầy đủ.
+- Do not treat old and new vectors as sharing the same space just because they share dimensionality.
+- Plan to regenerate embeddings for the data being migrated.
+- Record the model and configuration in metadata or the ingestion management system.
+- If using stable IDs, define clearly when old vectors are replaced.
+- If using versioned IDs, activate the new vector version after thorough verification.
 
-Khi thay chunker, ranh giới và số lượng chunk có thể thay đổi. Phải xác định các chunk cũ không còn tương ứng và dọn chúng sau khi phiên bản mới được xác nhận.
+When changing chunkers, chunk boundaries and counts may shift. Identify obsolete chunks that no longer correspond to the new layout and clean them up once the new version is confirmed.
 
-## 12. Bộ kiểm tra sau khi ghi đề xuất
+## 12. Recommended Post-Write Verification Suite
 
-Một lần ghi chỉ được xem là hoàn tất khi pipeline xác nhận được các điều kiện cần thiết:
+A write run is only considered complete when the pipeline confirms required conditions:
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected Result |
 |---|---|
-| ID | ID lưu trữ khớp ID dự kiến |
-| Số lượng | Số chunk hiện hành bằng số chunk hợp lệ cần ghi |
-| Nội dung | Nội dung lưu trữ khớp nội dung chunk đã chuẩn hóa |
-| Metadata | Có sourceId, version, chunkIndex và vị trí cần thiết |
-| Embedding | Có vector đúng số chiều và cùng model space |
-| Trùng lặp | Không có bản ghi dư do ingest lặp |
-| Chunk cũ | Chunk đã bị loại khỏi phiên bản mới không còn được truy xuất |
-| Search | Các truy vấn mẫu tìm được nội dung mới trong top-k |
-| Phân quyền | Filter tenant và access scope giới hạn đúng phạm vi |
+| ID | Stored IDs match expected IDs |
+| Count | Active chunk count equals valid chunks intended for write |
+| Content | Stored content matches normalized chunk content |
+| Metadata | Contains `sourceId`, `version`, `chunkIndex`, and required location info |
+| Embedding | Vectors have accurate dimensions and belong to the same model space |
+| Duplicates | No extra records caused by repeated ingestion |
+| Stale chunks | Chunks removed from the new version are no longer retrieved |
+| Search | Sample queries retrieve new content within top-k |
+| Authorization | Tenant and access-scope filters restrict scope properly |
 
-Nên lưu báo cáo theo sourceId và sourceVersion, gồm expectedChunkCount, writtenChunkCount, failedChunkCount, staleChunkCount và trạng thái xác minh. Nếu backend không hỗ trợ đọc theo ID qua abstraction, dùng adapter kiểm tra riêng; đừng thay kiểm tra tồn tại bằng một lần similarity search đơn lẻ.
+Persist a report keyed by `sourceId` and `sourceVersion`, including `expectedChunkCount`, `writtenChunkCount`, `failedChunkCount`, `staleChunkCount`, and verification status. If the backend lacks read-by-ID through the abstraction, use a dedicated verification adapter; do not substitute a single similarity search for existence verification.
 
-## 13. Quy trình thử nghiệm và triển khai
+## 13. Testing and Deployment Workflow
 
-Sơ đồ dưới đây mô tả cách kiểm tra trước khi xác nhận một lần ingest:
+The diagram below shows how to verify before confirming an ingestion run:
 
 ~~~mermaid
 flowchart TD
-    A["Tạo chunk và ID ổn định"] --> B["Kiểm tra hash và phiên bản"]
-    B --> C{"Nội dung có thay đổi?"}
-    C -->|Không| D["Bỏ qua embedding nếu bản ghi đã được xác minh"]
-    C -->|Có| E["Tạo embedding và ghi VectorStore"]
-    E --> F["Đọc lại theo ID bằng công cụ backend"]
-    F --> G{"Nội dung và metadata đúng?"}
-    G -->|Không| H["Đánh dấu lỗi và xử lý lại"]
-    G -->|Có| I["Chạy truy vấn kiểm thử"]
-    I --> J{"Kết quả đạt?"}
-    J -->|Không| H
-    J -->|Có| K["Dọn chunk cũ và xác nhận hoàn tất"]
+    A["Generate chunks and stable IDs"] --> B["Check hash and version"]
+    B --> C{"Did content change?"}
+    C -->|No| D["Skip embedding if record is already verified"]
+    C -->|Yes| E["Generate embedding and write to VectorStore"]
+    E --> F["Read back by ID using backend tools"]
+    F --> G{"Content and metadata valid?"}
+    G -->|No| H["Mark failed and reprocess"]
+    G -->|Yes| I["Run verification queries"]
+    I --> J{"Results pass?"}
+    J -->|No| H
+    J -->|Yes| K["Clean up stale chunks and mark complete"]
     D --> K
 ~~~
 
-Trước khi đưa một vector store vào production, hãy chạy bộ thử nghiệm cùng ID, nội dung thay đổi, metadata thay đổi, batch lỗi và ingest lặp trên đúng phiên bản backend. Lưu lại hành vi quan sát được để làm tiêu chí nâng cấp.
+Before promoting a vector store to production, execute the test suite covering duplicate IDs, changed content, changed metadata, batch failures, and repeated ingestion on the exact backend version. Document observed behavior as upgrade acceptance criteria.
 
-## 14. Nguyên tắc áp dụng với Spring AI VectorStore
+## 14. Principles for Applying with Spring AI VectorStore
 
-Khi ghi lại Document có cùng định danh, hãy áp dụng các nguyên tắc sau:
+When re-writing `Document` instances with the same identifier, apply these principles:
 
-1. Xem hành vi trùng ID là đặc điểm của từng backend; kiểm tra tài liệu và implementation đúng phiên bản.
-2. Tạo ID ổn định từ tenant, nguồn và khóa chunk; chọn rõ có gắn sourceVersion vào ID hay không.
-3. Không giả định lệnh add luôn upsert hoặc luôn tạo bản ghi mới.
-4. Khi nội dung thay đổi, tạo embedding mới; không giữ vector cũ cho văn bản mới.
-5. Kiểm tra riêng hành vi cập nhật metadata, vì backend có thể thay thế hoặc merge theo cách khác nhau.
-6. So sánh tập ID mong đợi với dữ liệu hiện có để phát hiện chunk cũ cần dọn.
-7. Dùng kiểm tra native theo ID cùng kiểm tra truy xuất ngữ nghĩa; không chỉ dựa vào top-k.
-8. Với dữ liệu quan trọng, cân nhắc nạp phiên bản mới, xác minh rồi mới kích hoạt.
-9. Quản lý retry, batch failure và ghi đồng thời theo source để tránh cập nhật cạnh tranh.
-10. Khi thay model hoặc chunker, lập kế hoạch tái tạo vector và xử lý các bản ghi cũ.
+1. Treat duplicate-ID behavior as backend-specific; inspect documentation and implementation for the exact version.
+2. Derive stable IDs from tenant, source, and chunk key; decide explicitly whether to include `sourceVersion` in the ID.
+3. Never assume `add` always upserts or always creates a new record.
+4. When content changes, generate a new embedding; never keep an old vector for new text.
+5. Test metadata update behavior separately, as backends may replace or merge fields differently.
+6. Compare the expected ID set against existing data to detect stale chunks requiring cleanup.
+7. Combine native ID-based checks with semantic retrieval tests; do not rely solely on top-k.
+8. For critical data, consider loading the new version, verifying, and then activating.
+9. Manage retries, batch failures, and concurrent writes per source to avoid racing updates.
+10. When changing models or chunkers, plan vector regeneration and cleanup of old records.
 
-Spring AI cung cấp cách làm việc thống nhất qua VectorStore, nhưng hành vi lưu trữ cuối cùng vẫn phụ thuộc backend. Định danh ổn định, kiểm tra theo từng kho và quản lý phiên bản giúp ingestion chạy lặp có kiểm soát, tránh bản ghi trùng và bảo đảm kết quả tìm kiếm phản ánh đúng tài liệu hiện hành.
+Spring AI provides a unified way of working through `VectorStore`, yet final storage behavior still depends on the backend. Stable identifiers, per-store verification, and version management keep repeated ingestion controlled, prevent duplicate records, and ensure search results reflect current documents accurately.

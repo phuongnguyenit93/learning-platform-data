@@ -1,50 +1,50 @@
-# Ngày giờ, định dạng và múi giờ cần công bố
+# Dates, Times, Formats, and Time Zones to Publish
 
-Khi người dùng nhập ngày hoặc thời điểm vào command, Spring Shell nhận đầu vào dưới dạng văn bản rồi chuyển nó sang kiểu Java mà phương thức command khai báo. Với dữ liệu ngày giờ, chỉ khai báo LocalDate, LocalDateTime hay ZonedDateTime là chưa đủ để tạo ra một giao diện CLI rõ ràng: ứng dụng cần công bố chuỗi đầu vào có định dạng nào, có yêu cầu offset hoặc múi giờ hay không, và kết quả được hiển thị theo múi giờ nào.
+When a user enters a date or timestamp into a command, Spring Shell receives the input as text and converts it to the Java type declared by the command method. For date and time data, simply declaring `LocalDate`, `LocalDateTime`, or `ZonedDateTime` is not enough to provide a clear CLI interface: the application must publish which input string format is expected, whether an offset or time zone is required, and which time zone is used to display results.
 
-Trong module SPRING_SHELL, nội dung này liên quan trực tiếp đến chuyển đổi kiểu, validation, trợ giúp và khả năng gọi command từ script. Một quy ước ngày giờ ổn định giúp người vận hành nhập đúng dữ liệu và giúp các hệ thống tự động gọi CLI mà không phụ thuộc vào thiết lập vùng của máy đang chạy.
+In the SPRING_SHELL module, this topic connects directly to type conversion, validation, help text, and scriptability. A stable date-time convention helps operators enter valid data and enables automated systems to invoke the CLI without depending on the host machine's regional settings.
 
-## 1. Chọn đúng kiểu thời gian trước khi chọn định dạng
+## 1. Choosing the Right Temporal Type Before Choosing a Format
 
-Java cung cấp API java.time để mô hình hóa các khái niệm thời gian khác nhau. Hãy chọn kiểu theo ý nghĩa dữ liệu thay vì chọn kiểu chỉ vì nó dễ parse.
+Java provides the `java.time` API to model different temporal concepts. Choose the type based on data semantics rather than whichever is easiest to parse.
 
-| Kiểu Java | Biểu diễn | Có offset/múi giờ? | Trường hợp sử dụng |
+| Java Type | Represents | Has Offset/Time Zone? | Use Case |
 | --- | --- | --- | --- |
-| `LocalDate` | Ngày lịch, ví dụ `2026-11-26` | Không | Ngày sinh, ngày báo cáo, ngày hiệu lực |
-| `LocalTime` | Giờ trong ngày, ví dụ `09:30:00` | Không | Giờ mở cửa, giờ chạy tác vụ hằng ngày |
-| `LocalDateTime` | Ngày và giờ, ví dụ `2026-11-26T09:30:00` | Không | Thời điểm trên đồng hồ địa phương khi múi giờ được quản lý riêng |
-| `Instant` | Một điểm trên dòng thời gian UTC | Có ý nghĩa UTC, không giữ múi giờ vùng | Thời điểm sự kiện, timestamp lưu trữ và trao đổi |
-| `OffsetDateTime` | Ngày giờ cùng độ lệch UTC, ví dụ `2026-11-26T09:30:00+07:00` | Có offset, không giữ quy tắc vùng | Giao tiếp qua giao thức hoặc dữ liệu chỉ cần offset |
-| `ZonedDateTime` | Ngày giờ, offset đã xác định và mã vùng, ví dụ `2026-11-26T09:30:00+07:00[Asia/Ho_Chi_Minh]` | Có múi giờ vùng | Lịch hẹn, lịch chạy theo địa điểm và quy tắc giờ địa phương |
+| `LocalDate` | Calendar date, e.g., `2026-11-26` | No | Birthdates, report dates, effective dates |
+| `LocalTime` | Time of day, e.g., `09:30:00` | No | Opening hours, daily job execution times |
+| `LocalDateTime` | Date and time, e.g., `2026-11-26T09:30:00` | No | Wall-clock time when the time zone is managed separately |
+| `Instant` | A point on the UTC timeline | UTC semantics, does not retain a regional time zone | Event timestamps, storage and interchange timestamps |
+| `OffsetDateTime` | Date-time with a UTC offset, e.g., `2026-11-26T09:30:00+07:00` | Has offset, does not retain zone rules | Protocol exchange or data needing only an offset |
+| `ZonedDateTime` | Date-time, resolved offset, and zone ID, e.g., `2026-11-26T09:30:00+07:00[Asia/Ho_Chi_Minh]` | Has regional time zone | Appointments, location-based schedules and local time rules |
 
-Một số lựa chọn thường gặp:
+Common choices:
 
-- Dùng `LocalDate` cho ngày không gắn với thời điểm cụ thể. Sinh nhật không cần chuyển sang UTC.
-- Dùng `Instant` cho thời điểm sự kiện đã xảy ra. Khi hiển thị cho người dùng, chuyển `Instant` sang múi giờ mà giao diện công bố.
-- Dùng `LocalDateTime` khi giá trị là giờ trên đồng hồ địa phương và ứng dụng nhận múi giờ riêng, ví dụ `--at 2026-11-26T09:30:00 --zone Asia/Ho_Chi_Minh`.
-- Dùng `OffsetDateTime` khi chuỗi đầu vào đã có độ lệch UTC và không cần lưu mã vùng.
-- Dùng `ZonedDateTime` khi cần giữ cả mã vùng như `Asia/Ho_Chi_Minh` để áp dụng quy tắc thời gian của vùng đó.
+- Use `LocalDate` for dates not tied to a specific instant. A birthday does not need to be converted to UTC.
+- Use `Instant` for when an event occurred. When displaying to users, convert the `Instant` to the time zone published by the interface.
+- Use `LocalDateTime` when the value is a wall-clock time and the application accepts the time zone separately, e.g., `--at 2026-11-26T09:30:00 --zone Asia/Ho_Chi_Minh`.
+- Use `OffsetDateTime` when the input string already includes a UTC offset and there is no need to preserve a zone ID.
+- Use `ZonedDateTime` when you need to retain a zone ID such as `Asia/Ho_Chi_Minh` to apply that region's time rules.
 
-`LocalDateTime` không đại diện cho một thời điểm duy nhất trên toàn cầu. Hai người ở hai múi giờ khác nhau có thể cùng nhập `2026-11-26T09:30:00` nhưng đang nói đến hai thời điểm UTC khác nhau. Vì vậy, không nên lưu hoặc truyền một `LocalDateTime` như timestamp toàn cục khi chưa xác định múi giờ.
+`LocalDateTime` does not represent a unique global instant. Two people in different time zones can both enter `2026-11-26T09:30:00` while referring to two different UTC instants. Therefore, never store or transmit a `LocalDateTime` as a global timestamp without specifying a time zone.
 
-## 2. Công bố định dạng đầu vào cho command
+## 2. Publishing Input Formats for Commands
 
-CLI nên có một định dạng dễ đọc, ổn định và không phụ thuộc locale của hệ điều hành. Với các lệnh dùng trong script, ISO-8601 thường là lựa chọn phù hợp:
+A CLI should use a readable, stable format that does not depend on the operating system's locale. For commands used in scripts, ISO-8601 is usually the right choice:
 
-| Dữ liệu cần nhập | Định dạng nên công bố | Ví dụ |
+| Input Data | Format to Publish | Example |
 | --- | --- | --- |
-| Ngày | `uuuu-MM-dd` | `2026-11-26` |
-| Giờ | `HH:mm:ss` | `09:30:00` |
-| Ngày và giờ địa phương | `uuuu-MM-dd'T'HH:mm:ss` | `2026-11-26T09:30:00` |
-| Ngày giờ có offset | ISO offset date-time | `2026-11-26T09:30:00+07:00` |
-| Ngày giờ có mã vùng | ISO zoned date-time | `2026-11-26T09:30:00+07:00[Asia/Ho_Chi_Minh]` |
-| Thời điểm UTC | ISO instant | `2026-11-26T02:30:00Z` |
+| Date | `uuuu-MM-dd` | `2026-11-26` |
+| Time | `HH:mm:ss` | `09:30:00` |
+| Local date and time | `uuuu-MM-dd'T'HH:mm:ss` | `2026-11-26T09:30:00` |
+| Date-time with offset | ISO offset date-time | `2026-11-26T09:30:00+07:00` |
+| Date-time with zone ID | ISO zoned date-time | `2026-11-26T09:30:00+07:00[Asia/Ho_Chi_Minh]` |
+| UTC instant | ISO instant | `2026-11-26T02:30:00Z` |
 
-Tránh để người dùng phải đoán giữa `03/04/2026` là ngày 3 tháng 4 hay ngày 4 tháng 3. Nếu nghiệp vụ bắt buộc dùng dạng `dd/MM/uuuu`, hãy ghi rõ trong mô tả option và dùng formatter đúng mẫu đó. Đối với CLI tự động hóa, không nên tự thay đổi định dạng theo ngôn ngữ hoặc vùng của máy.
+Avoid forcing users to guess whether `03/04/2026` means April 3 or March 4. If business rules mandate `dd/MM/uuuu`, state that explicitly in the option description and use a formatter with that exact pattern. For automated CLIs, never vary formats automatically based on the machine's language or region.
 
-### Dùng formatter ISO có sẵn
+### Using Built-in ISO Formatters
 
-`DateTimeFormatter` cung cấp formatter cho những kiểu thời gian phổ biến. Các formatter ISO giúp thống nhất cách parse và in dữ liệu:
+`DateTimeFormatter` provides formatters for common temporal types. ISO formatters standardize how data is parsed and printed:
 
 ```java
 import java.time.Instant;
@@ -79,15 +79,15 @@ Instant instant = Instant.parse(
 );
 ```
 
-Các chuỗi trên biểu diễn cùng một thời điểm ở hai dạng có offset/vùng: `09:30` tại `Asia/Ho_Chi_Minh` tương ứng `02:30Z`. `LocalDateTime` không mang offset nên không thể tự suy ra phép quy đổi đó.
+The strings above represent the same instant in two offset/zoned forms: `09:30` in `Asia/Ho_Chi_Minh` corresponds to `02:30Z`. `LocalDateTime` carries no offset, so it cannot infer that equivalence on its own.
 
-## 3. Chuyển chuỗi thành kiểu ngày giờ trong Spring Shell
+## 3. Converting Strings to Date-Time Types in Spring Shell
 
-Spring Shell chuyển giá trị option từ chuỗi sang kiểu tham số của phương thức command. Tài liệu phần Types của Spring Shell 3.4 liệt kê các kiểu phổ biến như `String`, boolean, số, enum và mảng; tài liệu không công bố một hợp đồng định dạng ngày giờ riêng cho mọi kiểu `java.time`. Vì vậy, nếu CLI cần một cú pháp ngày giờ ổn định, hãy khai báo rõ formatter bằng converter hoặc parse chuỗi ngay trong command.
+Spring Shell converts option values from strings to the parameter types of command methods. The Types section of the Spring Shell 3.4 documentation lists common types such as `String`, boolean, numbers, enums, and arrays; it does not publish a dedicated date-time format contract for every `java.time` type. Therefore, if a CLI needs a stable date-time syntax, declare an explicit formatter via a converter or parse the string directly in the command.
 
-### Cách 1: đăng ký converter cho LocalDate
+### Approach 1: Register a Converter for LocalDate
 
-Spring sử dụng `Converter<S, T>` để chuyển một kiểu nguồn thành kiểu đích. Có thể tạo converter `String` sang `LocalDate`, sau đó đăng ký nó như một Spring bean:
+Spring uses `Converter<S, T>` to convert a source type to a target type. You can create a `String` to `LocalDate` converter and register it as a Spring bean:
 
 ```java
 import java.time.LocalDate;
@@ -110,7 +110,7 @@ public class IsoLocalDateConverter implements Converter<String, LocalDate> {
         }
         catch (DateTimeParseException ex) {
             throw new IllegalArgumentException(
-                    "Ngày phải theo định dạng uuuu-MM-dd, ví dụ 2026-11-26",
+                    "Date must follow the uuuu-MM-dd format, e.g., 2026-11-26",
                     ex
             );
         }
@@ -118,7 +118,7 @@ public class IsoLocalDateConverter implements Converter<String, LocalDate> {
 }
 ```
 
-Command có thể khai báo tham số là `LocalDate`:
+The command can then declare its parameter as `LocalDate`:
 
 ```java
 import java.time.LocalDate;
@@ -131,64 +131,64 @@ import org.springframework.stereotype.Component;
 @Component
 public class ReportCommands {
 
-    @Command(command = "report daily", description = "Tạo báo cáo theo ngày.")
+    @Command(command = "report daily", description = "Generate a daily report.")
     public String daily(
             @Option(
                 longNames = "date",
-                description = "Ngày theo ISO uuuu-MM-dd, ví dụ 2026-11-26"
+                description = "Date in ISO uuuu-MM-dd format, e.g., 2026-11-26"
             ) LocalDate date) {
 
-        return "Đang tạo báo cáo ngày " +
+        return "Generating report for date " +
                 date.format(DateTimeFormatter.ISO_LOCAL_DATE);
     }
 }
 ```
 
-Khi gọi command, người dùng truyền chuỗi theo hợp đồng đã công bố:
+When invoking the command, the user passes a string following the published contract:
 
 ```text
 shell:> report daily --date 2026-11-26
-Đang tạo báo cáo ngày 2026-11-26
+Generating report for date 2026-11-26
 ```
 
-Converter chịu trách nhiệm chuyển đổi và báo lỗi định dạng. Command nhận kiểu `LocalDate` đã được chuyển đổi, nên logic nghiệp vụ không phải tự parse chuỗi mỗi lần.
+The converter is responsible for conversion and format error reporting. The command receives an already-converted `LocalDate`, so business logic does not need to re-parse strings every time.
 
-Với mô hình annotation mới trong Spring Shell 3.x, lớp command phải là Spring bean và được đưa vào quá trình phát hiện bằng `@CommandScan` hoặc `@EnableCommand`. Trong ứng dụng Spring Boot 3.x, thường đặt `@CommandScan` trên lớp ứng dụng. Spring Boot 4 tự động bật command scanning nên không cần annotation này.
+With the new annotation model in Spring Shell 3.x, the command class must be a Spring bean and included in discovery via `@CommandScan` or `@EnableCommand`. In Spring Boot 3.x applications, `@CommandScan` is typically placed on the application class. Spring Boot 4 enables command scanning automatically, so this annotation is not needed.
 
-Với mô hình annotation legacy của Spring Shell 3.x, phương thức có thể dùng `@ShellComponent`, `@ShellMethod` và `@ShellOption` với tham số `LocalDate`. Với mô hình annotation mới 3.x, dùng `@Command(command = ...)` và `@Option(longNames = ...)` như ví dụ. Spring Shell 4.x dùng `@Component`, `@Command(name = ...)` và `@Option(longName = ...)`; converter vẫn triển khai Spring `Converter<String, LocalDate>`. Nếu dùng custom converter với mô hình `@Command` của Spring Shell 4, cần dùng ít nhất bản 4.0.3, nơi lỗi custom converter với annotation command đã được sửa.
+With the legacy annotation model in Spring Shell 3.x, methods can use `@ShellComponent`, `@ShellMethod`, and `@ShellOption` with a `LocalDate` parameter. With the 3.x new annotation model, use `@Command(command = ...)` and `@Option(longNames = ...)` as shown in the example. Spring Shell 4.x uses `@Component`, `@Command(name = ...)`, and `@Option(longName = ...)`; the converter still implements Spring's `Converter<String, LocalDate>`. If using custom converters with Spring Shell 4's `@Command` model, use at least version 4.0.3, where the custom converter bug with annotation commands was fixed.
 
-### Cách 2: parse chuỗi trực tiếp trong command
+### Approach 2: Parse the String Directly in the Command
 
-Nếu định dạng chỉ được dùng bởi một command, hoặc muốn thông báo lỗi gắn sát với nghiệp vụ, có thể nhận `String` rồi parse bằng `DateTimeFormatter`:
+If a format is used by only one command, or you want error messages tightly tailored to the business context, you can accept `String` and parse with `DateTimeFormatter`:
 
 ```java
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 
-@ShellMethod(key = "report daily", value = "Tạo báo cáo theo ngày.")
+@ShellMethod(key = "report daily", value = "Generate a daily report.")
 public String daily(@ShellOption(value = "--date") String dateText) {
     try {
         LocalDate date = LocalDate.parse(
                 dateText,
                 DateTimeFormatter.ISO_LOCAL_DATE
         );
-        return "Đang tạo báo cáo ngày " + date;
+        return "Generating report for date " + date;
     }
     catch (DateTimeParseException ex) {
         throw new IllegalArgumentException(
-                "Giá trị --date phải theo định dạng uuuu-MM-dd, ví dụ 2026-11-26",
+                "The --date value must follow the uuuu-MM-dd format, e.g., 2026-11-26",
                 ex
         );
     }
 }
 ```
 
-Ưu điểm của cách này là command kiểm soát hoàn toàn thông báo lỗi và định dạng. Đổi lại, kiểu tham số vẫn là `String`, nên command phải parse trước khi gọi service. Không nên lặp lại cùng đoạn parse ở nhiều command; khi nhiều lệnh cùng nhận một kiểu ngày giờ, converter dùng chung sẽ dễ bảo trì hơn.
+The advantage of this approach is that the command has full control over error messages and formatting. In return, the parameter type remains `String`, so the command must parse before calling the service. Do not duplicate the same parsing snippet across many commands; when multiple commands accept the same date-time type, a shared converter is easier to maintain.
 
-## 4. Dùng định dạng tùy chỉnh và kiểm tra nghiêm ngặt
+## 4. Using Custom Formats and Strict Validation
 
-Nếu yêu cầu nghiệp vụ bắt buộc ngày theo `dd/MM/uuuu`, hãy tạo formatter riêng thay vì dựa vào locale mặc định:
+If business rules require dates in `dd/MM/uuuu`, create a dedicated formatter instead of relying on the default locale:
 
 ```java
 import java.time.LocalDate;
@@ -203,28 +203,28 @@ private static final DateTimeFormatter VIETNAMESE_DATE =
 LocalDate date = LocalDate.parse("26/11/2026", VIETNAMESE_DATE);
 ```
 
-`ResolverStyle.STRICT` yêu cầu ngày hợp lệ theo lịch. Ví dụ `31/02/2026` bị từ chối thay vì được tự điều chỉnh. Khi dùng mẫu tùy chỉnh, hãy ghi chính xác mẫu vào `description` của option và tài liệu sử dụng:
+`ResolverStyle.STRICT` requires calendar-valid dates. For instance, `31/02/2026` is rejected instead of being silently adjusted. When using a custom pattern, document the exact pattern in the option's `description` and usage docs:
 
 ```text
 --date 26/11/2026
 ```
 
-Không nên vừa chấp nhận `yyyy-MM-dd`, vừa chấp nhận `dd/MM/yyyy`, vừa thử đoán định dạng dựa trên chuỗi. Nhiều định dạng có thể gây nhập nhằng, làm cho script khó dự đoán và khiến lỗi dữ liệu bị phát hiện muộn.
+Do not accept both `yyyy-MM-dd` and `dd/MM/yyyy` while trying to guess the format from the string. Multiple formats introduce ambiguity, make scripts unpredictable, and cause data errors to surface too late.
 
-## 5. Phân biệt offset và múi giờ vùng
+## 5. Distinguishing Offsets and Regional Time Zones
 
-Offset là độ lệch cụ thể so với UTC tại một thời điểm, ví dụ `+07:00`. Múi giờ vùng là một mã như `Asia/Ho_Chi_Minh`, đi kèm quy tắc thời gian được duy trì cho địa điểm đó. Hai khái niệm không thể thay thế hoàn toàn cho nhau.
+An offset is a specific difference from UTC at a point in time, e.g., `+07:00`. A regional time zone is an ID like `Asia/Ho_Chi_Minh`, accompanied by maintained time rules for that location. These two concepts are not completely interchangeable.
 
-| Giá trị | Có ý nghĩa gì? | Ví dụ |
+| Value | What Does It Mean? | Example |
 | --- | --- | --- |
-| UTC offset | Độ lệch so với UTC tại thời điểm đó | `+07:00` |
-| Zone ID | Mã vùng có quy tắc thời gian | `Asia/Ho_Chi_Minh` |
-| `ZoneId` | Kiểu Java biểu diễn mã vùng hoặc offset | `ZoneId.of("Asia/Ho_Chi_Minh")` |
-| `ZoneOffset` | Kiểu Java biểu diễn độ lệch cố định | `ZoneOffset.of("+07:00")` |
+| UTC offset | Offset from UTC at that point in time | `+07:00` |
+| Zone ID | Region identifier with time rules | `Asia/Ho_Chi_Minh` |
+| `ZoneId` | Java type representing a zone ID or offset | `ZoneId.of("Asia/Ho_Chi_Minh")` |
+| `ZoneOffset` | Java type representing a fixed offset | `ZoneOffset.of("+07:00")` |
 
-Nếu chỉ lưu `+07:00`, ứng dụng biết độ lệch tại thời điểm đó nhưng không biết quy tắc của địa điểm trong các thời điểm khác. Nếu nghiệp vụ liên quan đến lịch theo địa điểm, hãy lưu hoặc nhận Zone ID dạng vùng. Tránh dùng viết tắt như `CST`, `IST` hoặc `ICT` vì chúng có thể mang nhiều nghĩa hoặc không xác định đầy đủ quy tắc vùng.
+If you store only `+07:00`, the application knows the offset at that moment but not the location's rules at other times of year. If the domain involves location-based schedules, store or accept a regional Zone ID. Avoid abbreviations like `CST`, `IST`, or `ICT` because they can be ambiguous or fail to specify full regional rules.
 
-Ví dụ tạo một `ZoneId` từ đầu vào:
+Example creating a `ZoneId` from input:
 
 ```java
 import java.time.ZoneId;
@@ -233,16 +233,16 @@ import java.time.DateTimeException;
 ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
 ```
 
-Nếu tên vùng không hợp lệ, `ZoneId.of` ném `DateTimeException`. CLI nên chuyển lỗi đó thành thông báo có ví dụ hợp lệ, chẳng hạn `--zone Asia/Ho_Chi_Minh`.
+If the zone name is invalid, `ZoneId.of` throws `DateTimeException`. The CLI should turn that error into a message with a valid example, such as `--zone Asia/Ho_Chi_Minh`.
 
-## 6. Khi command nhận giờ địa phương và múi giờ riêng
+## 6. When a Command Accepts Local Time and Time Zone Separately
 
-Một cách thiết kế rõ ràng cho lịch hẹn là nhận hai option riêng:
+A clean design for scheduling is to accept two separate options:
 
-- `--at`: ngày giờ địa phương theo ISO local date-time.
-- `--zone`: mã múi giờ vùng, ví dụ `Asia/Ho_Chi_Minh`.
+- `--at`: local date and time in ISO local date-time format.
+- `--zone`: regional time zone ID, e.g., `Asia/Ho_Chi_Minh`.
 
-Command có thể chuyển chúng thành `ZonedDateTime`:
+The command can combine them into a `ZonedDateTime`:
 
 ```java
 import java.time.LocalDateTime;
@@ -252,7 +252,7 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 
-@ShellMethod(key = "meeting schedule", value = "Lên lịch họp theo múi giờ.")
+@ShellMethod(key = "meeting schedule", value = "Schedule a meeting by time zone.")
 public String schedule(
         @ShellOption(value = "--at") LocalDateTime localDateTime,
         @ShellOption(value = "--zone") String zoneText) {
@@ -263,14 +263,14 @@ public String schedule(
 
     if (validOffsets.isEmpty()) {
         throw new IllegalArgumentException(
-                "Giờ địa phương không tồn tại trong múi giờ " + zone
+                "Local time does not exist in time zone " + zone
         );
     }
 
     if (validOffsets.size() > 1) {
         throw new IllegalArgumentException(
-                "Giờ địa phương bị lặp trong múi giờ " + zone
-                        + "; hãy truyền thêm offset để xác định thời điểm"
+                "Local time occurs twice in time zone " + zone
+                        + "; please provide an offset to disambiguate the instant"
         );
     }
 
@@ -280,30 +280,30 @@ public String schedule(
             zone
     );
 
-    return "Đã lên lịch tại " +
+    return "Scheduled at " +
             scheduledAt.format(DateTimeFormatter.ISO_ZONED_DATE_TIME);
 }
 ```
 
-Lời gọi ví dụ:
+Example invocation:
 
 ```text
 shell:> meeting schedule --at 2026-11-26T09:30:00 --zone Asia/Ho_Chi_Minh
-Đã lên lịch tại 2026-11-26T09:30:00+07:00[Asia/Ho_Chi_Minh]
+Scheduled at 2026-11-26T09:30:00+07:00[Asia/Ho_Chi_Minh]
 ```
 
-Việc kiểm tra `getValidOffsets` xử lý hai tình huống có thể xảy ra ở vùng có thay đổi giờ mùa hè:
+Checking `getValidOffsets` handles two situations that can happen in regions with daylight saving time transitions:
 
-- Không có offset hợp lệ: giờ địa phương rơi vào khoảng bị bỏ qua khi đồng hồ nhảy tới, ví dụ từ 01:59 lên 03:00.
-- Có hai offset hợp lệ: giờ địa phương xuất hiện hai lần khi đồng hồ lùi lại.
+- No valid offset: the local time falls into a skipped gap when clocks spring forward, e.g., from 01:59 to 03:00.
+- Two valid offsets: the local time occurs twice when clocks fall back.
 
-`LocalDateTime.atZone(zone)` tự giải quyết các trường hợp này theo quy tắc của Java: thời điểm trong khoảng trống có thể được đẩy về phía sau, còn thời điểm bị lặp thường chọn offset sớm hơn. Nếu lịch nghiệp vụ cần hành vi xác định, hãy công bố chính sách và xử lý rõ ràng như ví dụ trên, hoặc yêu cầu người dùng nhập offset cùng thời điểm.
+`LocalDateTime.atZone(zone)` resolves these cases automatically under Java's rules: times in a gap are pushed forward, while overlapped times typically choose the earlier offset. If business scheduling needs deterministic behavior, publish the policy and handle it explicitly as shown above, or require users to provide an offset alongside the time.
 
-## 7. Chọn cách biểu diễn cho dữ liệu lưu trữ và output
+## 7. Choosing Representations for Storage and Output
 
-Một quy ước thực tế là lưu thời điểm sự kiện dưới dạng `Instant`, còn lưu múi giờ vùng riêng nếu nghiệp vụ cần biết địa điểm hoặc tái hiện giờ địa phương.
+A practical convention is to store event timestamps as `Instant`, while storing the regional time zone separately if the domain needs to know the location or reconstruct local wall-clock time.
 
-Ví dụ chuyển thời điểm nhận từ người dùng sang UTC:
+Example converting a user-provided instant to UTC:
 
 ```java
 ZonedDateTime scheduledAt = ZonedDateTime.parse(
@@ -316,16 +316,16 @@ String utcText = DateTimeFormatter.ISO_INSTANT.format(storedAt);
 String localText = scheduledAt.format(DateTimeFormatter.ISO_ZONED_DATE_TIME);
 ```
 
-Kết quả:
+Output:
 
 ```text
 UTC:   2026-11-26T02:30:00Z
 Local: 2026-11-26T09:30:00+07:00[Asia/Ho_Chi_Minh]
 ```
 
-Hai chuỗi thể hiện cùng một thời điểm. Chuỗi UTC phù hợp để trao đổi và lưu timestamp; chuỗi có Zone ID hữu ích khi hiển thị lịch địa phương hoặc kiểm tra cấu hình vùng.
+Both strings represent the same instant. The UTC string is suited for interchange and timestamp storage; the string with a Zone ID is useful when displaying local schedules or auditing regional configuration.
 
-Để hiển thị một `Instant` theo múi giờ được công bố, hãy chuyển đổi rõ ràng:
+To display an `Instant` in a published time zone, convert explicitly:
 
 ```java
 ZoneId displayZone = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -334,69 +334,69 @@ ZonedDateTime displayed = storedAt.atZone(displayZone);
 String output = displayed.format(DateTimeFormatter.ISO_ZONED_DATE_TIME);
 ```
 
-Không nên dùng `ZoneId.systemDefault()` làm quy ước ngầm cho CLI. Máy chủ chạy ở container, máy của người vận hành và máy trong CI có thể đặt các múi giờ khác nhau. Nếu múi giờ mặc định là một phần của nghiệp vụ, hãy cấu hình nó thành giá trị rõ ràng và hiển thị trong trợ giúp hoặc output.
+Do not use `ZoneId.systemDefault()` as an implicit convention for CLIs. Container servers, operator workstations, and CI runners can all have different time zones configured. If a default time zone is part of the domain, configure it as an explicit value and display it in help text or output.
 
-## 8. Công bố định dạng và múi giờ trong trợ giúp
+## 8. Publishing Formats and Time Zones in Help Text
 
-Người dùng cần biết định dạng ngay tại nơi họ nhập option. Mô tả command nên trả lời được các câu hỏi:
+Users need to know the format right where they enter options. Command descriptions should answer these questions:
 
-- Ngày giờ dùng ISO-8601 hay một mẫu tùy chỉnh?
-- Có bắt buộc truyền offset hoặc Zone ID không?
-- Nếu thiếu múi giờ, ứng dụng dùng vùng nào?
-- Output được in theo UTC hay theo múi giờ địa phương?
-- Với lịch theo vùng có thay đổi giờ mùa hè, ứng dụng xử lý giờ bị lặp hoặc không tồn tại ra sao?
+- Does the date-time use ISO-8601 or a custom pattern?
+- Is passing an offset or Zone ID required?
+- If a time zone is omitted, which zone does the application use?
+- Is output printed in UTC or a local time zone?
+- For schedules in regions with daylight saving transitions, how does the application handle repeated or non-existent times?
 
-Ví dụ mô tả option:
+Example option descriptions:
 
 ```java
 @Command(
     command = "meeting schedule",
-    description = "Lên lịch theo thời điểm và múi giờ được chỉ định."
+    description = "Schedule an event at the specified time and time zone."
 )
 public String schedule(
         @Option(
             longNames = "at",
-            description = "ISO local date-time, ví dụ 2026-11-26T09:30:00"
+            description = "ISO local date-time, e.g., 2026-11-26T09:30:00"
         ) LocalDateTime at,
         @Option(
             longNames = "zone",
-            description = "Zone ID, ví dụ Asia/Ho_Chi_Minh"
+            description = "Zone ID, e.g., Asia/Ho_Chi_Minh"
         ) String zone) {
     // ...
 }
 ```
 
-Khi command yêu cầu một thời điểm toàn cục, mô tả nên nói rõ phải có offset hoặc zone. Ví dụ: `ISO-8601 date-time có offset, ví dụ 2026-11-26T09:30:00+07:00`. Nếu command nhận `ZonedDateTime`, có thể công bố mẫu có cả offset và Zone ID.
+When a command requires a global instant, the description should state clearly that an offset or zone is required. For example: `ISO-8601 date-time with offset, e.g., 2026-11-26T09:30:00+07:00`. If the command accepts `ZonedDateTime`, you can publish a sample containing both offset and Zone ID.
 
-Đối với command dùng trong script, hãy giữ định dạng output ổn định và có thể parse lại. Tránh chỉ in `26/11/2026 09:30` mà không kèm múi giờ nếu đây là timestamp cần trao đổi giữa các hệ thống.
+For commands used in scripts, keep output formats stable and machine-parseable. Avoid printing only `26/11/2026 09:30` without a time zone if the timestamp is exchanged between systems.
 
-## 9. Lỗi thường gặp và cách xử lý
+## 9. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Handle |
 | --- | --- | --- |
-| `26/11/2026` không parse được | Converter đang chờ ISO `uuuu-MM-dd` | Nhập đúng định dạng được công bố hoặc thay formatter theo yêu cầu |
-| `31/02/2026` được chấp nhận ngoài ý muốn | Formatter không dùng chế độ strict | Dùng `ResolverStyle.STRICT` cho mẫu tùy chỉnh |
-| Cùng một giờ tạo ra hai timestamp khác nhau | `LocalDateTime` được diễn giải trong hai múi giờ khác nhau | Nhận offset/Zone ID hoặc quy định múi giờ rõ ràng |
-| Giờ hẹn bị thay đổi khi chuyển máy | Ứng dụng dựa vào múi giờ mặc định của hệ điều hành | Dùng `ZoneId` tường minh và công bố nó |
-| Zone ID không hợp lệ | Tên vùng sai hoặc viết tắt không được hỗ trợ | Dùng mã vùng IANA như `Asia/Ho_Chi_Minh` |
-| Giờ lịch rơi vào khoảng DST bị bỏ qua hoặc bị lặp | Quy tắc vùng làm một giờ địa phương không tồn tại hoặc xuất hiện hai lần | Kiểm tra `ZoneRules.getValidOffsets` và công bố chính sách xử lý |
-| Spring Shell báo không chuyển đổi được kiểu | Chưa đăng ký converter, converter không được Spring phát hiện hoặc phiên bản có lỗi | Đăng ký converter bean, kiểm tra import/API và xác nhận phiên bản Spring Shell |
-| Output hiển thị giờ khác với người nhập | Đã chuyển `Instant` sang múi giờ khác khi render | Ghi rõ múi giờ hiển thị và in kèm offset/Zone ID |
+| `26/11/2026` fails to parse | Converter expects ISO `uuuu-MM-dd` | Enter the published format or change the formatter as required |
+| `31/02/2026` is accepted unexpectedly | Formatter is not in strict mode | Use `ResolverStyle.STRICT` for custom patterns |
+| Same clock time produces two different timestamps | `LocalDateTime` was interpreted in two different time zones | Accept an offset/Zone ID or mandate an explicit time zone |
+| Scheduled time shifts when moving machines | Application relies on the OS default time zone | Use an explicit `ZoneId` and publish it |
+| Invalid Zone ID | Wrong region name or unsupported abbreviation | Use an IANA zone ID such as `Asia/Ho_Chi_Minh` |
+| Scheduled time falls in a skipped or repeated DST hour | Zone rules cause a local time not to exist or to occur twice | Check `ZoneRules.getValidOffsets` and publish the handling policy |
+| Spring Shell reports type cannot be converted | Converter not registered, not discovered by Spring, or version bug | Register converter bean, verify imports/APIs, and check Spring Shell version |
+| Output displays a different hour than user entered | `Instant` was converted to a different time zone when rendering | State the display time zone clearly and print with offset/Zone ID |
 
-## 10. Checklist thiết kế command ngày giờ
+## 10. Checklist for Designing Date-Time Commands
 
-- Chọn kiểu Java theo ý nghĩa: `LocalDate`, `LocalTime`, `LocalDateTime`, `Instant`, `OffsetDateTime` hoặc `ZonedDateTime`.
-- Công bố định dạng đầu vào bằng ví dụ cụ thể trong `description` hoặc tài liệu trợ giúp.
-- Dùng ISO-8601 cho CLI và script khi không có yêu cầu nghiệp vụ khác.
-- Nếu dùng mẫu tùy chỉnh, chọn `Locale` cố định và `ResolverStyle.STRICT`.
-- Đăng ký converter cho những kiểu ngày giờ cần dùng chung; báo lỗi có ví dụ định dạng hợp lệ.
-- Không suy đoán múi giờ từ máy chạy hoặc từ viết tắt không rõ nghĩa.
-- Yêu cầu offset hoặc Zone ID khi cần xác định một thời điểm toàn cục.
-- Xác định chính sách khi giờ địa phương bị lặp hoặc không tồn tại do quy tắc múi giờ.
-- Lưu timestamp theo UTC khi phù hợp; giữ Zone ID riêng nếu cần tái hiện lịch địa phương.
-- Công bố múi giờ dùng cho output và kiểm thử cùng một command trên máy có cấu hình vùng khác nhau.
+- Choose Java types by semantics: `LocalDate`, `LocalTime`, `LocalDateTime`, `Instant`, `OffsetDateTime`, or `ZonedDateTime`.
+- Publish input formats with concrete examples in `description` or help documentation.
+- Use ISO-8601 for CLIs and scripts unless business requirements dictate otherwise.
+- When using custom patterns, specify a fixed `Locale` and `ResolverStyle.STRICT`.
+- Register converters for shared date-time types; report errors with valid format examples.
+- Never guess time zones from the host machine or ambiguous abbreviations.
+- Require an offset or Zone ID whenever identifying a global instant.
+- Define a policy when local time is repeated or non-existent due to time zone rules.
+- Store timestamps in UTC where appropriate; keep Zone ID separately if local schedules must be reconstructed.
+- Publish the output time zone and test the same command on machines with different regional settings.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4 — Types](https://docs.spring.io/spring-shell/reference/3.4/options/types.html)
 - [Spring Shell 4.0.4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html)

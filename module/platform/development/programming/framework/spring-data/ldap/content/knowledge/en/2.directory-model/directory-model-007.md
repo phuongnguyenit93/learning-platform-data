@@ -1,25 +1,25 @@
-# Định danh entry bằng DN và phân biệt với tên đăng nhập
+# Identifying entries by DN and distinguishing them from login names
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong **SPRING_DATA_LDAP**, ứng dụng Java truy cập LDAP directory qua **Spring Data LDAP repository** hoặc **LdapTemplate**. Một entry được đặt ở một vị trí trong cây thư mục, có **distinguished name (DN)**, các **objectClass** và thuộc tính theo schema. Ứng dụng thường còn có một chuỗi mà người dùng nhập để đăng nhập, ví dụ **an**, **an.tran** hoặc **an@example.org**.
+In **SPRING_DATA_LDAP**, a Java application accesses an LDAP directory via a **Spring Data LDAP repository** or **LdapTemplate**. An entry is placed at a position in the directory tree and has a **distinguished name (DN)**, **objectClass** values, and schema attributes. Applications also typically have a string that a user types to sign in, such as **an**, **an.tran**, or **an@example.org**.
 
-Hai thứ này rất dễ bị nhầm: **DN là tên phân biệt của entry trong cây LDAP, còn tên đăng nhập là định danh mà hệ thống chọn để nhận biết người dùng trong quy trình xác thực**. Tên đăng nhập có thể được lưu trong thuộc tính **uid**, **sAMAccountName**, **userPrincipalName** hoặc một thuộc tính khác, tùy LDAP server và chính sách của tổ chức. Chúng **không bắt buộc trùng nhau**.
+These two are easily confused: **a DN is the entry's distinguished name in the LDAP tree, whereas a login name is an identifier chosen by the system to recognize a user during authentication**. A login name may be stored in **uid**, **sAMAccountName**, **userPrincipalName**, or another attribute, depending on the LDAP server and organizational policy. They **do not have to match**.
 
-Bài thuộc chương **Mô hình thư mục**, tập trung vào cách định danh entry bằng DN, sự khác nhau giữa DN và login name, và hậu quả khi đưa hai khái niệm này vào Spring Data LDAP. Sau bài học, bạn có thể:
+This lesson in the **Directory Model** chapter focuses on identifying entries by DN, the difference between a DN and a login name, and the consequences when bringing both concepts into Spring Data LDAP. After this lesson, you will be able to:
 
-- Đọc đúng **RDN**, **DN**, **parent DN**, **base DN** và **naming context** trong một cây LDAP.
-- Giải thích tại sao **uid=an** trong DN không đồng nghĩa “an” luôn là tài khoản đăng nhập, và tại sao DN có thể bắt đầu bằng **cn** thay vì **uid**.
-- Phân biệt **uid**, **cn**, **mail**, **sAMAccountName**, **userPrincipalName (UPN)**, **objectGUID/entryUUID** với DN.
-- Chọn đúng cách **lookup theo DN** hoặc **search theo thuộc tính đăng nhập**, thay vì đoán DN từ username.
-- Ánh xạ **@Id Name**, **@Entry**, **@Attribute** trong Spring Data LDAP; tìm entry an toàn bằng LdapTemplate.
-- Thiết kế luồng xác thực LDAP: **xác định entry ứng với username → xác thực credentials bằng bind an toàn**, không so sánh trực tiếp mật khẩu trong thuộc tính.
-- Hiểu vì sao **rename/move entry có thể đổi DN**, nhưng không nhất thiết đổi login name; vì sao một login name có thể không duy nhất toàn directory.
-- Kiểm thử DN escaping, LDAP filter escaping, search scope, uniqueness, quyền và kết nối TLS.
+- Correctly read **RDN**, **DN**, **parent DN**, **base DN**, and **naming context** in an LDAP tree.
+- Explain why **uid=an** in a DN does not mean "an" is always the login account, and why a DN may start with **cn** instead of **uid**.
+- Distinguish **uid**, **cn**, **mail**, **sAMAccountName**, **userPrincipalName (UPN)**, and **objectGUID/entryUUID** from a DN.
+- Choose properly between **looking up by DN** and **searching by login attribute**, rather than guessing a DN from a username.
+- Map **@Id Name**, **@Entry**, and **@Attribute** in Spring Data LDAP, and search entries safely using LdapTemplate.
+- Design an LDAP authentication flow: **resolve the entry matching the username → verify credentials via secure bind**, instead of directly comparing password attributes.
+- Understand why **renaming/moving an entry can change its DN** without necessarily changing its login name, and why a login name might not be unique across the whole directory.
+- Test DN escaping, LDAP filter escaping, search scope, uniqueness, permissions, and TLS connections.
 
-## 1. DN định danh entry trong một cây
+## 1. A DN identifies an entry in a tree
 
-Ví dụ một directory đơn giản:
+Example of a simple directory:
 
 ~~~text
 dc=example,dc=org
@@ -30,63 +30,63 @@ dc=example,dc=org
     └── cn=backend
 ~~~
 
-Entry của An có DN đầy đủ:
+An's entry has the full DN:
 
 ~~~text
 uid=an,ou=people,dc=example,dc=org
 ~~~
 
-Đọc DN từ trái sang phải, bắt đầu từ entry cụ thể và lần lượt đi lên các cấp cha:
+Read the DN from left to right, starting at the specific entry and moving up through parent levels:
 
-| Thành phần | Ý nghĩa trong ví dụ | Thuật ngữ |
+| Component | Meaning in the example | Term |
 | --- | --- | --- |
-| **uid=an** | Tên của entry An trong phạm vi parent | **Relative Distinguished Name (RDN)** |
-| **ou=people** | Entry cha trực tiếp của An | Một RDN của parent |
-| **dc=example,dc=org** | Phần suffix đặt tên của directory | **Base/naming context** được cấu hình |
-| **uid=an,ou=people,dc=example,dc=org** | Tên phân biệt đầy đủ của An trong naming context | **DN** |
+| **uid=an** | Name of An's entry within its parent | **Relative Distinguished Name (RDN)** |
+| **ou=people** | Direct parent entry of An | An RDN of the parent |
+| **dc=example,dc=org** | Naming suffix of the directory | Configured **base/naming context** |
+| **uid=an,ou=people,dc=example,dc=org** | Full distinguished name of An in the naming context | **DN** |
 
-**RDN** thường có dạng **attributeType=value**, chẳng hạn **uid=an**. **DN** nối các RDN theo thứ tự từ entry đi về gốc cây. RDN **uid=an** chưa đủ để định vị entry trên toàn cây: cần biết parent mà nó nằm dưới.
+An **RDN** typically has the form **attributeType=value**, such as **uid=an**. A **DN** joins RDNs in order from the entry up toward the tree root. The RDN **uid=an** alone is not enough to locate an entry across the tree: you must know which parent it lives under.
 
-Hai entry có thể dùng cùng RDN ở các parent khác nhau:
+Two entries can share the same RDN under different parents:
 
 ~~~text
 uid=an,ou=employees,dc=example,dc=org
 uid=an,ou=contractors,dc=example,dc=org
 ~~~
 
-Đây là **hai DN khác nhau**, nên về cấu trúc LDAP là hai entry khác nhau. Trong cùng một parent, hai entry không thể có cùng DN; nhưng LDAP không tự suy từ điều đó rằng thuộc tính **uid** phải duy nhất trên tất cả nhánh.
+These are **two distinct DNs**, so structurally in LDAP they are two distinct entries. Under the same parent, two entries cannot share the same DN; however, LDAP does not automatically enforce that the **uid** attribute is unique across all branches.
 
-### 1.1. DN là tên có cấu trúc, không phải đường dẫn filesystem
+### 1.1. A DN is a structured name, not a filesystem path
 
-LDAP DN không giống **/home/people/an**. Thành phần **uid**, **ou**, **dc** là **attribute types** trong LDAP schema, không phải các từ khóa bắt buộc theo một khuôn cây cố định.
+An LDAP DN is not like **/home/people/an**. The components **uid**, **ou**, and **dc** are **attribute types** in the LDAP schema, not mandatory keywords in a fixed tree template.
 
-Một directory khác có thể đặt tên cho người dùng bằng:
+Another directory might name users with:
 
 ~~~text
 cn=An Tran,ou=employees,dc=example,dc=org
 ~~~
 
-Entry đó vẫn có thể có thuộc tính **uid: an**. Cũng không có quy tắc giao thức nói mọi người dùng phải nằm trong **ou=people** hoặc mọi nhóm phải nằm trong **ou=groups**. Đó là các quy ước quản trị thường gặp và cần phù hợp schema, ACL, ứng dụng.
+That entry can still hold the attribute **uid: an**. Likewise, no protocol rule says all users must reside in **ou=people** or all groups must reside in **ou=groups**. Those are common administrative conventions that must fit the schema, ACLs, and application.
 
-**DN không phải một thuộc tính thông thường luôn có tên dn.** Trong LDIF, dòng **dn:** chỉ định tên của entry. Nhiều LDAP server còn có thuộc tính operational hoặc thuộc tính riêng của nhà cung cấp biểu diễn DN, nhưng không nên giả định filter **(dn=...)** là cách portable để tìm mọi entry.
+**A DN is not a regular attribute always named `dn`.** In LDIF, the **dn:** line specifies the entry's name. Many LDAP servers expose operational or vendor-specific attributes representing the DN, yet you should not assume a filter **(dn=...)** is a portable way to find entries.
 
-### 1.2. DN không phải khóa vĩnh viễn
+### 1.2. A DN is not a permanent key
 
-DN phân biệt entry **tại vị trí hiện tại** của nó. Khi LDAP server cho phép **Modify DN (rename/move)**, DN có thể đổi:
+A DN distinguishes an entry **at its current location**. When an LDAP server permits **Modify DN (rename/move)**, the DN can change:
 
 ~~~text
-Trước:
+Before:
   uid=an,ou=people,dc=example,dc=org
 
-Sau khi chuyển nhánh:
+After moving branches:
   uid=an,ou=alumni,dc=example,dc=org
 ~~~
 
-Entry có thể vẫn là cùng một đối tượng directory theo cơ chế nội bộ của server, nhưng **chuỗi DN đã thay đổi**. Vì vậy DN rất hữu ích để truy cập LDAP hiện tại, nhưng không nên mặc định nó là **business ID bất biến** để lưu lâu dài trong mọi hệ thống.
+The entry may remain the same internal directory object according to the server, yet **the DN string has changed**. Therefore, a DN is valuable for current LDAP access, but it should not be assumed to be an **immutable business ID** stored long-term across all systems.
 
-### 1.3. DN, RDN và base DN khi dùng Spring LDAP
+### 1.3. DN, RDN, and base DN when using Spring LDAP
 
-Giả sử **ContextSource** có base:
+Suppose **ContextSource** has base:
 
 ~~~yaml
 spring:
@@ -97,62 +97,62 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Khi đó:
+Then:
 
-| Khái niệm | Giá trị minh họa |
+| Concept | Illustrative value |
 | --- | --- |
 | **Server URL** | **ldaps://ldap.example.org:636** |
 | **ContextSource base DN** | **dc=example,dc=org** |
-| **User DN đầy đủ** | **uid=an,ou=people,dc=example,dc=org** |
-| **DN tương đối so với base** | **uid=an,ou=people** |
+| **Full user DN** | **uid=an,ou=people,dc=example,dc=org** |
+| **DN relative to base** | **uid=an,ou=people** |
 | **User RDN** | **uid=an** |
-| **Bind DN của ứng dụng** | **uid=svc-reader,ou=service-accounts,dc=example,dc=org** |
+| **Application bind DN** | **uid=svc-reader,ou=service-accounts,dc=example,dc=org** |
 
-Trong những ví dụ LdapTemplate bên dưới, **Name** truyền vào lookup thường được tính tương đối với **base DN** đã cấu hình. Đừng truyền cả suffix lần nữa mà vô tình ghép **dc=example,dc=org** hai lần.
+In the LdapTemplate examples below, the **Name** passed to `lookup` is normally relative to the configured **base DN**. Do not include the suffix again and accidentally append **dc=example,dc=org** twice.
 
-**Bind DN của service** là tài khoản ứng dụng dùng để xác thực với directory, không phải base DN và cũng không phải username do người dùng cuối nhập.
+The **service bind DN** is the application account used to authenticate to the directory—it is neither the base DN nor an end-user-entered username.
 
-## 2. Tên đăng nhập là gì?
+## 2. What is a login name?
 
-**Tên đăng nhập (login name)** là chuỗi mà hệ thống chấp nhận để xác định danh tính của một người cần xác thực. Nó là một phần của **chính sách authentication**, không được định nghĩa duy nhất bởi cấu trúc DN.
+A **login name** is the string accepted by a system to identify a person needing authentication. It is part of the **authentication policy**, not uniquely defined by the DN structure.
 
-Ví dụ người dùng nhập:
+For example, a user enters:
 
 ~~~text
 an
 ~~~
 
-Tùy thiết kế, hệ thống có thể tìm entry theo:
+Depending on the design, the system may search for the entry using:
 
 ~~~ldap
 (uid=an)
 ~~~
 
-Một ứng dụng khác cho phép nhập email:
+Another application allows entering an email:
 
 ~~~ldap
 (mail=an@example.org)
 ~~~
 
-Một hệ thống Active Directory có thể dùng **sAMAccountName** hoặc **userPrincipalName**; một LDAP server khác lại dùng thuộc tính tùy chỉnh. Việc người dùng nhập **an** không tự tạo ra DN **uid=an,ou=people,dc=example,dc=org**. Ứng dụng chỉ có thể suy DN như vậy nếu **quy ước đặt RDN và vị trí entry được đảm bảo**.
+An Active Directory system may use **sAMAccountName** or **userPrincipalName**; another LDAP server might use a custom attribute. A user entering **an** does not automatically produce the DN **uid=an,ou=people,dc=example,dc=org**. An application can only deduce such a DN if **the RDN convention and entry placement are guaranteed**.
 
-### 2.1. Bảng phân biệt các định danh
+### 2.1. Table comparing identifiers
 
-| Dữ liệu | Chức năng thường gặp | Có phải DN không? | Những điều không được giả định |
+| Data | Common purpose | Is it a DN? | What must not be assumed |
 | --- | --- | --- | --- |
-| **DN** | Định vị entry trong cây LDAP | **Có** | Bất biến sau rename/move |
-| **RDN** | Đặt tên entry trong phạm vi một parent | **Chỉ là phần của DN** | Đủ định vị entry trên toàn directory |
-| **uid** | Mã người dùng/định danh tài khoản | **Không; là attribute** | Luôn nằm trong DN, luôn duy nhất toàn cây |
-| **cn** | Common name/nhãn người hoặc nhóm | **Không; là attribute** | Luôn là login name hoặc duy nhất |
-| **mail** | Địa chỉ email | **Không; là attribute** | Email luôn là khóa đăng nhập hoặc vĩnh viễn |
-| **sAMAccountName** | Logon name kiểu cũ của AD | **Không** | Duy nhất toàn forest hoặc bằng RDN |
-| **userPrincipalName** | Tên đăng nhập dạng UPN trong AD | **Không** | Luôn bằng email hoặc DNS domain của DN |
-| **entryUUID / objectGUID** | Định danh đối tượng do server quản lý, tùy sản phẩm | **Không** | Cùng format, cùng semantics và bất biến qua mọi lần migration |
-| **Login name trong UI** | Chuỗi do ứng dụng chấp nhận | **Không nhất thiết** | Chỉ cần nối chuỗi là có ngay DN |
+| **DN** | Locates an entry in the LDAP tree | **Yes** | Immutable after rename/move |
+| **RDN** | Names an entry within one parent | **Only part of a DN** | Sufficient to locate an entry directory-wide |
+| **uid** | User ID / account identifier | **No; it is an attribute** | Always in the DN, always tree-wide unique |
+| **cn** | Common name / person or group label | **No; it is an attribute** | Always a login name or unique |
+| **mail** | Email address | **No; it is an attribute** | Email is always a login key or permanent |
+| **sAMAccountName** | Legacy-style AD logon name | **No** | Forest-wide unique or equal to the RDN |
+| **userPrincipalName** | UPN-style login name in AD | **No** | Always equal to email or the DN's DNS domain |
+| **entryUUID / objectGUID** | Server-managed object identifier, product-dependent | **No** | Same format, same semantics, and immutable across all migrations |
+| **Login name in UI** | String accepted by the application | **Not necessarily** | Simply concatenating strings produces a DN |
 
-**Không dùng objectGUID hoặc entryUUID như một “công thức DN”.** Các định danh ấy có thể hữu ích làm khóa liên kết ổn định hơn DN cho cùng một directory/server, nhưng cách tồn tại và giữ nguyên qua export/import, migration hoặc xóa rồi tạo lại phải được xác minh riêng.
+**Do not use objectGUID or entryUUID as a "DN formula."** Those identifiers can be helpful as link keys more stable than DNs within the same directory/server, yet how they behave across export/import, migration, or delete-and-recreate must be verified separately.
 
-### 2.2. Một entry có nhiều thuộc tính nhận diện
+### 2.2. An entry has multiple identifying attributes
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -167,7 +167,7 @@ givenName: An
 mail: an@example.org
 ~~~
 
-Entry này có:
+This entry has:
 
 - **DN**: uid=an,ou=people,dc=example,dc=org.
 - **RDN**: uid=an.
@@ -175,9 +175,9 @@ Entry này có:
 - **cn**: An Tran.
 - **mail**: an@example.org.
 
-Nếu chính sách đăng nhập dùng uid, tên đăng nhập sẽ là **an**. Nếu chính sách dùng email, tên đăng nhập có thể là **an@example.org**. **DN không đổi chỉ vì ứng dụng đổi trường được chấp nhận làm login name**.
+If the login policy uses `uid`, the login name is **an**. If the policy uses email, the login name may be **an@example.org**. **The DN does not change simply because the application changes which field it accepts as a login name**.
 
-Ngược lại, một directory có thể có entry:
+Conversely, a directory can contain the entry:
 
 ~~~ldif
 dn: cn=An Tran,ou=people,dc=example,dc=org
@@ -191,30 +191,30 @@ sn: Tran
 mail: an@example.org
 ~~~
 
-Lúc này **uid** vẫn có thể được dùng làm login name, nhưng **DN bắt đầu bằng cn**, nên lookup **uid=an,ou=people** sẽ không tìm thấy entry đó.
+Here **uid** can still serve as the login name, yet **the DN starts with cn**, so looking up **uid=an,ou=people** will not find that entry.
 
-## 3. Schema và cấu trúc tên không xác định phương thức đăng nhập
+## 3. Schema and naming structure do not define login method
 
-**objectClass** quyết định tập thuộc tính được phép/bắt buộc theo schema; **DN** định vị entry; **username** do cơ chế authentication của ứng dụng hoặc sản phẩm LDAP quyết định.
+**objectClass** determines the allowed/required attributes per schema; **DN** locates the entry; **username** is determined by the authentication mechanism of the application or LDAP product.
 
-| Object class | Vai trò thường gặp | Thuộc tính cần lưu ý |
+| Object class | Typical role | Attributes to note |
 | --- | --- | --- |
-| **domain** | Entry nhánh domain component | **dc** |
-| **organizationalUnit** | Entry đơn vị tổ chức | **ou** |
-| **person** | Entry về người | **cn**, **sn** bắt buộc |
-| **organizationalPerson** | Mở rộng **person** | Kế thừa các yêu cầu của person |
-| **inetOrgPerson** | Hồ sơ người dùng mở rộng | Có thể lưu **uid**, **mail**; kế thừa **cn**, **sn** |
-| **groupOfNames** | Nhóm thành viên | **cn**, **member** bắt buộc |
+| **domain** | Domain component branch entry | **dc** |
+| **organizationalUnit** | Organizational unit entry | **ou** |
+| **person** | Person entry | **cn**, **sn** required |
+| **organizationalPerson** | Extends **person** | Inherits `person` requirements |
+| **inetOrgPerson** | Extended user profile | Can store **uid**, **mail**; inherits **cn**, **sn** |
+| **groupOfNames** | Member group | **cn**, **member** required |
 
-Ví dụ hai entry đều là **inetOrgPerson**, nhưng một entry dùng **uid** làm RDN, entry kia dùng **cn**. **objectClass giống nhau không bảo đảm tên RDN giống nhau**.
+For instance, two entries can both be **inetOrgPerson**, yet one uses **uid** as its RDN while the other uses **cn**. **Having the same objectClass does not guarantee the same RDN attribute**.
 
-Mặt khác, entry có RDN **uid=...** không chắc là một tài khoản được phép login: nó có thể là tài khoản dịch vụ, một record dùng làm tham chiếu hoặc entry với chính sách xác thực bị vô hiệu hóa.
+Furthermore, an entry with RDN **uid=...** is not guaranteed to be an account permitted to log in: it could be a service account, a reference record, or an entry whose authentication policy is disabled.
 
-Việc login thành công còn phụ thuộc password/credential policy, trạng thái account, ACL và cơ chế authentication của directory. **Không suy ra người dùng có quyền đăng nhập chỉ từ việc tìm thấy (uid=an)**.
+Successful login also depends on password/credential policy, account status, ACLs, and the directory's authentication mechanism. **Never infer that a user can log in merely because `(uid=an)` matched an entry**.
 
-## 4. DN có thể thay đổi mà username vẫn giữ nguyên
+## 4. The DN can change while the username stays the same
 
-Ví dụ người dùng An được chuyển từ nhân viên chính thức sang nhánh cựu nhân viên:
+For example, user An moves from active employees to an alumni branch:
 
 ~~~text
 Old DN: uid=an,ou=employees,dc=example,dc=org
@@ -222,18 +222,18 @@ New DN: uid=an,ou=alumni,dc=example,dc=org
 Login attribute: uid=an
 ~~~
 
-Trong mô hình này:
+In this model:
 
-- **DN đổi**, vì entry đổi parent.
-- Thuộc tính **uid** có thể vẫn là **an**.
-- Nếu ứng dụng hardcode **ou=employees**, lookup theo DN cũ sẽ thất bại.
-- Nếu ứng dụng tìm trong một search base bao phủ cả hai nhánh và kiểm tra identity theo policy, nó có thể tìm thấy entry ở DN mới.
+- **The DN changed**, because the entry changed parents.
+- The **uid** attribute can still be **an**.
+- If the application hardcodes **ou=employees**, looking up by the old DN fails.
+- If the application searches a search base covering both branches and checks identity per policy, it can still locate the entry at its new DN.
 
-Ở chiều ngược lại, một tổ chức có thể đổi login name **an** thành **an.tran** mà không đổi DN, nếu **uid** không được chọn làm RDN và schema/policy cho phép. Nếu **uid chính là RDN**, đổi uid thường cần thao tác **Modify DN/rename** hoặc quy trình đồng bộ giá trị RDN theo quy tắc server, chứ không chỉ cập nhật một Java field.
+In the opposite direction, an organization can rename login name **an** to **an.tran** without changing the DN, provided **uid** is not the RDN and the schema/policy allows it. If **uid is the RDN**, changing `uid` usually requires a **Modify DN/rename** operation or an RDN-sync process matching server rules, rather than just updating one Java field.
 
-### 4.1. DN trong tham chiếu nhóm
+### 4.1. DNs in group references
 
-Một nhóm LDAP **groupOfNames** thường lưu **DN đầy đủ** trong thuộc tính **member**:
+An LDAP **groupOfNames** group typically stores **full DNs** in its **member** attribute:
 
 ~~~ldif
 dn: cn=backend,ou=groups,dc=example,dc=org
@@ -243,47 +243,47 @@ cn: backend
 member: uid=an,ou=people,dc=example,dc=org
 ~~~
 
-**member** không lưu login name **an**; nó lưu một **giá trị có cú pháp DN**. Nếu user bị rename/move, server có thể hỗ trợ referential integrity để cập nhật các tham chiếu, hoặc ứng dụng/quản trị viên phải xử lý. **Không mặc định mọi LDAP server tự cập nhật mọi thuộc tính tham chiếu sau rename**.
+**member** does not store the login name **an**; it stores a **DN-syntax value**. If the user is renamed or moved, the server may support referential integrity to update references, or the application/administrator must handle it. **Do not assume every LDAP server automatically updates all reference attributes after a rename**.
 
-Trong Spring LDAP, cũng cần phân biệt:
+In Spring LDAP, also distinguish:
 
 ~~~text
 LdapTemplate target DN (relative): cn=backend,ou=groups
 member attribute value (full DN):  uid=an,ou=people,dc=example,dc=org
 ~~~
 
-Cắt suffix khỏi **member** chỉ vì LdapTemplate đã cấu hình base sẽ làm sai nội dung tham chiếu.
+Stripping the suffix from **member** just because LdapTemplate has a base configured would corrupt the reference value.
 
-## 5. Tên đăng nhập có thể không duy nhất theo phạm vi bạn tìm
+## 5. A login name may not be unique within your search scope
 
-Ví dụ:
+Example:
 
 ~~~text
 uid=an,ou=employees,dc=example,dc=org
 uid=an,ou=contractors,dc=example,dc=org
 ~~~
 
-Hai entry có thể đều mang **uid: an** nhưng DN khác nhau. Truy vấn **(uid=an)** từ **dc=example,dc=org** với scope SUBTREE có thể trả **hai kết quả**.
+Both entries can carry **uid: an** yet have different DNs. Querying **(uid=an)** from **dc=example,dc=org** with SUBTREE scope can return **two results**.
 
-Nếu ứng dụng dùng uid làm username, phải quy định:
+If the application uses `uid` as username, it must define:
 
-1. Username được coi là duy nhất trong **nhánh nào**?
-2. Có thể trùng giữa các tenant, domain hoặc OU không?
-3. Nếu tìm thấy 0 entry thì xử lý thế nào?
-4. Nếu tìm thấy hơn 1 entry, liệu đó là lỗi cấu hình/chính sách? **Không chọn phần tử đầu tiên một cách tùy ý**.
-5. Cơ chế nào đảm bảo uniqueness khi hai worker đồng thời tạo tài khoản (policy directory, constraint/index, quy trình cấp username)?
+1. Within **which branch** is the username considered unique?
+2. Can duplicates exist across tenants, domains, or OUs?
+3. How is the 0-entry case handled?
+4. If more than 1 entry is found, is that a configuration/policy error? **Never arbitrarily pick the first result**.
+5. What mechanism enforces uniqueness when two workers create accounts concurrently (directory policy, constraint/index, username allocation workflow)?
 
-Một **equality index** cho uid giúp tìm nhanh nhưng **không tự biến uid thành unique attribute toàn directory**. Tương tự, dùng **findByUid** trong repository không bảo đảm sẽ trả đúng một entry nếu directory không có uniqueness constraint phù hợp.
+An **equality index** on `uid` speeds up lookups, yet it **does not automatically make `uid` unique directory-wide**. Similarly, using **findByUid** in a repository does not guarantee a single entry if the directory lacks an appropriate uniqueness constraint.
 
-### 5.1. Active Directory: phân biệt UPN, sAMAccountName và DN
+### 5.1. Active Directory: distinguishing UPN, sAMAccountName, and DN
 
-Trong Active Directory Domain Services, một người dùng có thể có DN dạng:
+In Active Directory Domain Services, a user may have a DN like:
 
 ~~~text
 CN=An Tran,OU=Employees,DC=corp,DC=example,DC=org
 ~~~
 
-và những thuộc tính liên quan đăng nhập:
+and login-related attributes:
 
 ~~~text
 sAMAccountName: an
@@ -291,61 +291,61 @@ userPrincipalName: an@corp.example.org
 distinguishedName: CN=An Tran,OU=Employees,DC=corp,DC=example,DC=org
 ~~~
 
-**sAMAccountName** thường là tên đăng nhập tương thích cơ chế cũ, có phạm vi gắn với domain. **userPrincipalName** có dạng giống email nhưng **không nhất thiết bằng địa chỉ mail**, không nhất thiết có suffix trùng với DN domain. **distinguishedName** là DN của object, không phải cùng loại với hai thuộc tính login trên.
+**sAMAccountName** is typically the legacy-compatible logon name scoped to the domain. **userPrincipalName** looks like an email address yet **does not have to equal the `mail` address** and does not have to share a suffix with the domain DN. **distinguishedName** is the object's DN, not of the same kind as the two login attributes above.
 
-Một số AD authentication API chấp nhận UPN hoặc cú pháp **DOMAIN\\username** làm tên đăng nhập trong những hoàn cảnh nhất định. **Không coi khả năng đó là quy tắc portable của LDAP simple bind**: theo LDAP protocol, bind name thông thường là DN; ứng dụng cần sử dụng API và cách cấu hình phù hợp với directory đích.
+Some AD authentication APIs accept UPN or **DOMAIN\\username** syntax as the logon name under certain circumstances. **Do not treat that capability as a portable rule of LDAP simple bind**: under the LDAP protocol, a standard bind name is a DN; applications must use APIs and configurations tailored to the target directory.
 
-**objectGUID** hoặc objectSID có thể hữu ích khi đồng bộ định danh AD, nhưng cách cấp, biểu diễn và ổn định khi migration phải được kiểm chứng riêng. Với OpenLDAP, thuộc tính **entryUUID** có thể đóng vai trò tương tự theo đặc điểm sản phẩm, không đồng nhất format và vòng đời với AD.
+**objectGUID** or `objectSID` can help when synchronizing AD identities, yet provisioning, representation, and stability across migrations must be verified individually. In OpenLDAP, **entryUUID** can serve a similar role per product behavior, without matching AD's format or lifecycle.
 
-## 6. Hai thao tác khác nhau: lookup DN và search username
+## 6. Two different operations: DN lookup vs. username search
 
-Khi đã biết **DN hợp lệ của một entry**, lookup trực tiếp:
+When you already know a **valid DN for an entry**, look it up directly:
 
 ~~~text
-lookup(uid=an,ou=people) -> entry An (nếu DN đúng và tồn tại)
+lookup(uid=an,ou=people) -> An's entry (if the DN is correct and exists)
 ~~~
 
-Khi chỉ có username, phải biết **nó nằm ở attribute nào** rồi tìm:
+When you only have a username, know **which attribute holds it** and search:
 
 ~~~text
 username "an"
-  -> search subtree dưới OU đã được chỉ định với filter (uid=an)
-  -> nhận entry tương ứng và DN thực tế
-  -> xử lý nghiệp vụ hoặc xác thực theo chính sách
+  -> search subtree under the designated OU with filter (uid=an)
+  -> receive the matching entry and its actual DN
+  -> perform business logic or policy-compliant authentication
 ~~~
 
-Một filter **(uid=an)** là điều kiện trên **thuộc tính uid**, không phải một lời yêu cầu tìm các DN bắt đầu bằng **uid=an**. Vì vậy query theo uid vẫn tìm được entry có DN bắt đầu bằng **cn=An Tran** nếu entry chứa **uid: an** và thuộc phạm vi search.
+A filter **(uid=an)** is a condition on the **uid attribute**, not a request for DNs starting with **uid=an**. Therefore, searching by `uid` still finds an entry whose DN begins with **cn=An Tran** if the entry has **uid: an** and lies within the search scope.
 
-| Trường hợp | Cách hợp lý |
+| Scenario | Appropriate approach |
 | --- | --- |
-| Đã biết DN được xác minh | **ldapTemplate.lookup(Name, mapper)** |
-| Có username nhưng không rõ DN | **LdapTemplate.search** hoặc repository finder theo đúng login attribute |
-| Có UID và biết chắc RDN = uid dưới một parent cố định | Có thể xây DN bằng **LdapNameBuilder**, nhưng giả định phải được hợp đồng directory bảo đảm |
-| Directory thay đổi OU theo phòng ban | Search đúng subtree hoặc dùng định danh ổn định kèm cơ chế phân giải DN |
-| Cần xác thực password | **LDAP bind xác thực** (hoặc Spring Security LDAP), không chỉ search tìm thấy entry |
-| Cần kiểm tra thành viên nhóm | Đọc **member/uniqueMember** theo DN và schema, không so username đơn thuần |
+| Verified DN already known | **ldapTemplate.lookup(Name, mapper)** |
+| Username known, DN unknown | **LdapTemplate.search** or repository finder on the right login attribute |
+| UID known and RDN = `uid` guaranteed under a fixed parent | Can construct DN with **LdapNameBuilder**, provided the assumption is backed by directory contract |
+| Directory changes OUs by department | Search the proper subtree or use a stable ID with DN resolution |
+| Need to verify password | **LDAP authentication bind** (or Spring Security LDAP), not merely finding an entry via search |
+| Need to check group membership | Read **member/uniqueMember** using DN and schema, not plain username comparison |
 
-### 6.1. Luồng tìm tên đăng nhập tới DN
+### 6.1. Flow from login name to DN
 
-~~~mermaid
+```mermaid
 flowchart TD
-    A["Người dùng nhập username"] --> B["Xác định login attribute được phép"]
-    B --> C["LDAP search: base, scope, filter an toàn"]
-    C --> D{"Số entry tìm được"}
-    D -->|0| E["Không tìm thấy / thông điệp chung cho login"]
-    D -->|1| F["Entry đã được xác định cùng DN thật"]
-    D -->|Nhiều| G["Từ chối ambiguity; kiểm tra uniqueness/policy"]
-    F --> H["Nghiệp vụ đọc entry hoặc LDAP bind xác thực"]
-    H --> I{"Credentials và policy hợp lệ?"}
-    I -->|Có| J["Đăng nhập/đọc dữ liệu thành công"]
-    I -->|Không| K["Thất bại xác thực an toàn"]
-~~~
+    A["User enters username"] --> B["Determine allowed login attribute"]
+    B --> C["Safe LDAP search: base, scope, filter"]
+    C --> D{"Number of entries found"}
+    D -->|0| E["Not found / generic login message"]
+    D -->|1| F["Entry identified with actual DN"]
+    D -->|Multiple| G["Reject ambiguity; check uniqueness/policy"]
+    F --> H["Read entry or perform LDAP bind authentication"]
+    H --> I{"Valid credentials and policy?"}
+    I -->|Yes| J["Login / data read succeeds"]
+    I -->|No| K["Secure authentication failure"]
+```
 
-Ở luồng login công khai, lỗi **“không có tài khoản”** và **“mật khẩu sai”** thường nên dùng thông điệp chung để hạn chế **account enumeration**. Các trạng thái như tài khoản bị khóa hoặc không đủ điều kiện có thể được phân loại nội bộ mà không phải tiết lộ chi tiết cho mọi client.
+In public login flows, **"account not found"** and **"wrong password"** should normally return a generic message to mitigate **account enumeration**. States like locked or ineligible accounts can be classified internally without leaking details to arbitrary clients.
 
-## 7. Chuẩn bị Spring Boot và LDAP directory mẫu
+## 7. Preparing Spring Boot and a sample LDAP directory
 
-Ví dụ Java 17+, Spring Boot 3.x hoặc phiên bản tương thích với Spring Data LDAP được chọn:
+Example using Java 17+, Spring Boot 3.x, or a compatible version with the chosen Spring Data LDAP:
 
 ~~~groovy
 dependencies {
@@ -353,7 +353,7 @@ dependencies {
 }
 ~~~
 
-Đối với ứng dụng có endpoint HTTP, thêm starter Web và cơ chế bảo mật HTTP phù hợp; chúng không tự xuất hiện chỉ vì đã thêm Spring Data LDAP.
+For applications exposing HTTP endpoints, add the Web starter and appropriate HTTP security; they do not appear automatically just by adding Spring Data LDAP.
 
 ~~~yaml
 spring:
@@ -364,9 +364,9 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-**spring.ldap.base** chỉ định base DN; **spring.ldap.username/password** là credentials của **service account** để ứng dụng có thể tìm entry. Người dùng cuối **không đăng nhập bằng cách cung cấp base DN này**.
+**spring.ldap.base** specifies the base DN; **spring.ldap.username/password** are credentials of the **service account** enabling the application to search entries. End users **do not log in by supplying this base DN**.
 
-Ví dụ dữ liệu cho các bài thực hành chính:
+Sample data for the main exercises:
 
 ~~~ldif
 dn: dc=example,dc=org
@@ -400,21 +400,21 @@ sn: Le
 mail: binh@example.org
 ~~~
 
-Hai entry người dùng cùng loại **inetOrgPerson** nhưng **An có RDN uid**, còn **Binh có RDN cn**. Phần mềm có thể tìm cả hai qua **(uid=...)**, miễn base/scope hợp lệ. Nếu lookup trực tiếp, phải truyền **DN tương đối đúng với entry thực tế**.
+Both user entries share the **inetOrgPerson** type, yet **An has a `uid` RDN** while **Binh has a `cn` RDN**. Software can find both via **(uid=...)** as long as the base/scope are valid. For a direct lookup, you must pass the **exact relative DN matching the real entry**.
 
-**Đừng nạp lại suffix hoặc OU nếu server test đã có chúng.** Dữ liệu ví dụ chỉ dùng trên directory kiểm thử phù hợp với schema và quyền, không thay đổi directory sản xuất.
+**Do not re-import the suffix or OU if the test server already has them.** Sample data is only for a test directory with matching schema and permissions; never modify a production directory.
 
-### 7.1. Vì sao phải dùng LDAPS?
+### 7.1. Why must LDAPS be used?
 
-LDAP simple bind với mật khẩu phải được bảo vệ bằng kết nối mã hóa đáng tin cậy (LDAPS hoặc StartTLS đã xác minh CA/hostname). Dùng **ldaps://** không tự đảm bảo đúng nếu ứng dụng cố tình tắt kiểm tra certificate; JVM cần truststore và hostname verification phù hợp. Không ghi mật khẩu thật trong source, shell history hay log.
+LDAP simple bind with passwords must be protected by a trusted encrypted connection (LDAPS or StartTLS with CA/hostname verification). Using **ldaps://** alone guarantees nothing if the application deliberately disables certificate checks; the JVM needs proper truststore and hostname verification. Never store real passwords in source code, shell history, or logs.
 
-Tài khoản service nên có quyền **đọc đúng các nhánh/thuộc tính cần thiết**, không phải quyền quản trị toàn directory. Quyền tạo/sửa nhóm và quyền xác thực người dùng cuối cần được thiết kế riêng.
+The service account should have **read access limited to the needed branches and attributes**, not full directory administrator privileges. Group creation/editing and end-user authentication permissions should be designed separately.
 
-## 8. LdapTemplate: lookup bằng DN, search bằng username
+## 8. LdapTemplate: lookup by DN, search by username
 
-### 8.1. Lookup khi đã có DN đúng
+### 8.1. Lookup when the exact DN is known
 
-Trong trường hợp chắc chắn entry An có DN tương đối **uid=an,ou=people**:
+When you are certain An's entry has relative DN **uid=an,ou=people**:
 
 ~~~java
 package org.example.directory;
@@ -450,19 +450,19 @@ public class DirectoryLookupService {
         if (username == null
                 || !username.matches("[A-Za-z0-9._-]{1,64}")) {
             throw new IllegalArgumentException(
-                    "Tên đăng nhập không hợp lệ");
+                    "Invalid username");
         }
     }
 }
 ~~~
 
-**Cảnh báo:** phương thức này **giả định naming convention** mà ví dụ đã mô tả: RDN user là **uid** ngay dưới **ou=people**. Với entry Binh có DN **cn=Binh Le,ou=people**, gọi lookup **uid=binh,ou=people** sẽ thất bại dù **uid: binh** tồn tại.
+**Warning:** this method **assumes the naming convention** described earlier: user RDN is **uid** directly under **ou=people**. For Binh's entry with DN **cn=Binh Le,ou=people**, calling lookup on **uid=binh,ou=people** fails even though **uid: binh** exists.
 
-**LdapNameBuilder** xử lý cú pháp DN và escaping. Nó không chứng minh DN được xây là tên thật của user; xác minh naming convention là vấn đề khác.
+**LdapNameBuilder** handles DN syntax and escaping. It does not prove the constructed DN is the user's real name; verifying naming conventions is a separate concern.
 
-### 8.2. Search theo thuộc tính, lấy DN thực tế
+### 8.2. Search by attribute, retrieve the actual DN
 
-Khi không thể đoán DN từ username, dùng **LdapQueryBuilder** với **LdapTemplate.search**:
+When you cannot guess the DN from the username, use **LdapQueryBuilder** with **LdapTemplate.search**:
 
 ~~~java
 package org.example.directory;
@@ -493,7 +493,7 @@ public class DirectoryIdentityResolver {
 
     public ResolvedDirectoryUser resolveByUid(String uid) {
         if (uid == null || !uid.matches("[A-Za-z0-9._-]{1,64}")) {
-            throw new IllegalArgumentException("uid không hợp lệ");
+            throw new IllegalArgumentException("Invalid uid");
         }
 
         List<ResolvedDirectoryUser> matches =
@@ -519,34 +519,34 @@ public class DirectoryIdentityResolver {
             return null;
         }
         if (matches.size() != 1) {
-            // Không được chọn kết quả đầu tiên để xác thực.
+            // Do not pick the first result for authentication.
             throw new IllegalStateException(
-                    "Username không duy nhất trong phạm vi tìm");
+                    "Username is not unique within search scope");
         }
         return matches.get(0);
     }
 }
 ~~~
 
-Các điểm quan trọng:
+Key points:
 
-1. **Filter (uid=...)** tìm thuộc tính **uid**, không phụ thuộc RDN là **uid** hay **cn**.
-2. **ContextMapper** đọc **getDn()**, giúp giữ DN mà LDAP trả về thay vì dựng nó từ username. Theo cách cấu hình ví dụ, DN của adapter thường là **tương đối với ContextSource base**; phải kiểm tra điều này khi đưa DN sang API khác.
-3. **LdapQueryBuilder** escape giá trị filter theo ngữ cảnh LDAP; không nối chuỗi raw input.
-4. **SUBTREE** bao phủ OU con trong **ou=people**, nhưng có thể cần kiểm soát phạm vi, chỉ mục và các giới hạn tìm kiếm cho directory lớn.
-5. **timeLimit/countLimit** không bảo đảm server sẽ trả tập kết quả đầy đủ. Nếu bị size/time limit hoặc lỗi referral, không được giả vờ đó là một danh sách rỗng hay đúng một kết quả.
-6. **Username trùng phải được từ chối** ở bước identity resolution hoặc giải quyết bằng chính sách rõ ràng (tenant/domain/base tương ứng), không chọn tùy ý **matches.get(0)**.
+1. **Filter (uid=...)** matches the **uid** attribute regardless of whether the RDN is **uid** or **cn**.
+2. **ContextMapper** reads **getDn()**, preserving the DN returned by LDAP instead of guessing it from the username. Under this sample setup, the adapter's DN is typically **relative to the ContextSource base**; verify this before passing the DN to another API.
+3. **LdapQueryBuilder** escapes filter values for the LDAP filter context; never concatenate raw input strings.
+4. **SUBTREE** covers child OUs under **ou=people**, though large directories may require controlling scope, indexes, and search limits.
+5. **timeLimit/countLimit** do not guarantee the server returned a complete result set. If a size/time limit or referral error occurs, never treat it as an empty list or a unique match.
+6. **Duplicate usernames must be rejected** during identity resolution or disambiguated via explicit policy (matching tenant/domain/base), rather than arbitrarily picking **matches.get(0)**.
 
-**Ghi chú về API:** trong service production có thể dùng **Optional<ResolvedDirectoryUser>** thay vì trả null khi không tìm thấy. Ví dụ chọn null để tách rõ hai tình huống **không có kết quả** và **không duy nhất** trong luồng giải thích.
+**API note:** in production services you can return **Optional<ResolvedDirectoryUser>** instead of returning `null` when not found. The example returns `null` to keep **not found** and **non-unique** distinct in the explanation.
 
-### 8.3. Đọc tiếp bằng DN vừa phân giải
+### 8.3. Following up with the resolved DN
 
-Khi đã lấy được **relativeDn** từ kết quả search, không cần dựng lại **uid=...**:
+Once you have **relativeDn** from the search result, there is no need to rebuild **uid=...**:
 
 ~~~java
 ResolvedDirectoryUser resolved = resolver.resolveByUid("binh");
 if (resolved == null) {
-    throw new IllegalArgumentException("Không tìm thấy người dùng");
+    throw new IllegalArgumentException("User not found");
 }
 
 String displayName = ldapTemplate.lookup(
@@ -555,34 +555,34 @@ String displayName = ldapTemplate.lookup(
                 (String) attrs.get("cn").get());
 ~~~
 
-Đoạn code ở đây minh họa logic trong một service đã có **resolver** và **ldapTemplate**. Với fixture mẫu, **resolved.relativeDn()** của Binh tương ứng với **cn=Binh Le,ou=people**, không phải **uid=binh,ou=people**.
+This snippet illustrates logic inside a service that already holds **resolver** and **ldapTemplate**. With the sample fixture, Binh's **resolved.relativeDn()** corresponds to **cn=Binh Le,ou=people**, not **uid=binh,ou=people**.
 
-Nếu object bị rename **sau khi search nhưng trước lookup**, lookup có thể trả **NameNotFoundException**. Hãy xử lý tình huống race thay vì tin DN đã đọc luôn có hiệu lực vô thời hạn.
+If the object is renamed **after the search but before the lookup**, `lookup` can throw **NameNotFoundException**. Handle that race condition rather than assuming a read DN remains valid forever.
 
-## 9. Xác thực: tìm thấy entry chưa có nghĩa đăng nhập thành công
+## 9. Authentication: finding an entry does not mean login succeeded
 
-Để đăng nhập bằng LDAP, ứng dụng thường cần hai việc:
+To log a user in via LDAP, an application typically performs two steps:
 
-1. **Xác định tài khoản** tương ứng với login name theo chính sách, đúng search base và filter.
-2. **Xác thực credential** bằng cơ chế LDAP đã được cấu hình an toàn, thường là bind với DN của entry được tìm hoặc một cơ chế được LDAP server hỗ trợ.
+1. **Resolve the account** matching the login name per policy, using the proper search base and filter.
+2. **Verify credentials** via a securely configured LDAP mechanism, usually binding with the discovered entry's DN or another mechanism supported by the LDAP server.
 
-**Không làm điều này:**
+**Do not do this:**
 
 ~~~java
-// SAI về bảo mật và tính đúng đắn:
+// WRONG for both security and correctness:
 boolean authenticated = !ldapTemplate.search(
         query().base("ou=people").where("uid").is(username),
         (AttributesMapper<String>) attrs ->
                 (String) attrs.get("uid").get()).isEmpty();
 ~~~
 
-Code chỉ chứng minh **có entry mang uid tương ứng**, không chứng minh người dùng biết mật khẩu.
+That code only proves **an entry with that `uid` exists**; it does not prove the user knows the password.
 
-Cũng không nên đọc thuộc tính **userPassword** rồi tự so sánh chuỗi với password người dùng nhập. Directory có thể dùng hash, cơ chế xác thực khác hoặc không cho đọc thuộc tính bí mật; xác thực phải do server thực hiện.
+Nor should you read the **userPassword** attribute and compare strings against the user-entered password yourself. The directory may use hashing, another authentication mechanism, or block reading secret attributes; authentication must be performed by the server.
 
-### 9.1. LdapTemplate.authenticate với query
+### 9.1. LdapTemplate.authenticate with a query
 
-Spring LDAP cung cấp API **authenticate(LdapQuery, String)**, dùng truy vấn để tìm entry rồi xác thực qua LDAP:
+Spring LDAP provides **authenticate(LdapQuery, String)**, which uses a query to locate the entry and then authenticates via LDAP:
 
 ~~~java
 package org.example.directory;
@@ -610,14 +610,14 @@ public class LdapLoginService {
                 || !username.matches("[A-Za-z0-9._-]{1,64}")) {
             return false;
         }
-        // Không để password rỗng biến thành anonymous bind
-        // ở những LDAP server có chính sách đặc thù.
+        // Prevent empty password from becoming an anonymous bind
+        // on LDAP servers with permissive policies.
         if (password == null || password.isEmpty()) {
             return false;
         }
 
-        // Kiểm tra chính sách username chỉ có một entry.
-        // Trong sản phẩm thật có thể có thêm điều kiện tenant/OU.
+        // Enforce the policy that username matches only one entry.
+        // Production code may add tenant/OU conditions.
         ResolvedDirectoryUser user = resolver.resolveByUid(username);
         if (user == null) {
             return false;
@@ -632,28 +632,28 @@ public class LdapLoginService {
 }
 ~~~
 
-**Cần hiểu phạm vi ví dụ:** đoạn này mô tả API xác thực của Spring LDAP, không phải hệ thống đăng nhập production hoàn chỉnh. Việc kiểm tra duy nhất rồi tiếp tục dùng query có **hai thao tác**; nếu directory thay đổi giữa hai lần, vẫn có race condition. Trong hệ thống thật, nên dùng **Spring Security LDAP** và một cấu hình **user search/bind** có giới hạn/uniqueness được đảm bảo, kết hợp policy cho account disabled, locked, group mapping, session/token, rate limiting và audit.
+**Understand the scope of this example:** this demonstrates Spring LDAP's authentication API, not a complete production login system. Checking uniqueness and then running `authenticate` with a query performs **two operations**; if the directory changes in between, a race condition still exists. In real systems, use **Spring Security LDAP** with a **user search/bind** configuration that enforces uniqueness bounds, combined with disabled/locked account policies, group mapping, session/token handling, rate limiting, and auditing.
 
-Nếu LDAP server hỗ trợ bind bằng một identifier khác DN (như một số dạng UPN trên AD), đó là **cơ chế đặc thù của server**, không biến username thành DN theo quy tắc LDAP portable. Đừng xây bind DN bằng phép nối chuỗi **"uid=" + username + ",..."** khi naming convention không được xác minh.
+If an LDAP server supports binding with a non-DN identifier (such as some UPN forms in AD), that is a **server-specific mechanism**, not a portable LDAP rule turning usernames into DNs. Never construct a bind DN via string concatenation like **"uid=" + username + ",..."** when the naming convention is unverified.
 
-### 9.2. Service bind và user bind là hai danh tính khác nhau
+### 9.2. Service bind and user bind are two distinct identities
 
-| Ngữ cảnh | Đang xác thực ai? | Dùng để làm gì? | Lỗi credential nên hiểu ra sao? |
+| Context | Who is being authenticated? | What is it used for? | How should credential errors be interpreted? |
 | --- | --- | --- | --- |
-| **Service bind** | Tài khoản dịch vụ từ cấu hình ứng dụng | Tìm kiếm directory, đọc attribute, ghi nếu được cấp quyền | Sai password là **sự cố tích hợp/cấu hình**, không phải lỗi 401 của caller |
-| **User bind** | Người dùng đang đăng nhập | Xác minh password/credential theo directory | Thất bại có thể là lỗi xác thực của người dùng; không lộ chi tiết nhạy cảm |
+| **Service bind** | Service account from app configuration | Searching the directory, reading attributes, writing if permitted | Bad password is an **integration/config incident**, not an HTTP 401 for the caller |
+| **User bind** | End user logging in | Verifying user password/credentials against the directory | Failure may be a user authentication error; do not leak sensitive details |
 
-**LDAP result 49 (invalidCredentials)** không tự nói đó là lỗi service bind hay user bind. Ứng dụng phải biết operation đang làm gì để ánh xạ sang kết quả nghiệp vụ/HTTP phù hợp.
+**LDAP result 49 (invalidCredentials)** alone does not tell you whether a service bind or user bind failed. The application must know which operation it ran to map it to the right business/HTTP outcome.
 
-### 9.3. Không để search base biến thành quyền truy cập
+### 9.3. Do not treat search base as access control
 
-Base DN **ou=people** giúp giới hạn nơi tìm người dùng nhưng **không tự thay thế ACL**. Nếu service account nhìn thấy nhiều tài khoản hơn yêu cầu, ứng dụng vẫn phải kiểm soát quyền HTTP và giới hạn những thao tác LDAP được phép.
+A base DN **ou=people** scopes where users are searched, yet **it does not replace ACLs**. If the service account can see more accounts than desired, the application must still enforce HTTP authorization and restrict permitted LDAP operations.
 
-Trong luồng đăng nhập, tránh log raw password, DN đầy đủ, filter chứa dữ liệu cá nhân hoặc thông điệp lỗi của server có thể làm lộ trạng thái tài khoản. Dùng thông điệp chung và correlation ID cho vận hành.
+In login flows, avoid logging raw passwords, full DNs, filters containing personal data, or server error messages that could reveal account status. Use generic client messages and correlation IDs for operations.
 
-## 10. Spring Data LDAP repository: @Id giữ DN, không giữ username
+## 10. Spring Data LDAP repository: @Id holds the DN, not the username
 
-Khi ánh xạ entry thành object Java, Spring Data LDAP thường dùng **@Id** kiểu **javax.naming.Name** cho DN và **@Attribute** cho login attribute:
+When mapping an entry to a Java object, Spring Data LDAP normally uses **@Id** of type **javax.naming.Name** for the DN and **@Attribute** for the login attribute:
 
 ~~~java
 package org.example.directory.entry;
@@ -720,98 +720,98 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ~~~
 
-**findByUsername** là derived query dựa trên **property Java username**, được **@Attribute(name="uid")** ánh xạ sang thuộc tính LDAP **uid**. Nó **không tra cứu DN theo uid-RDN**. Vì thế repository có thể tìm thấy entry Binh đặt RDN **cn** nhưng chứa thuộc tính **uid: binh**.
+**findByUsername** is a derived query on the **Java property `username`**, mapped by **@Attribute(name="uid")** to the LDAP attribute **uid**. It **does not look up a DN by `uid`-RDN**. Hence the repository can find Binh's entry whose RDN is **cn** yet carries **uid: binh**.
 
-**@Id Name dn** biểu diễn danh tính/đường dẫn LDAP để thao tác với entry; nó **không tự bằng property username**. Cũng không dùng generic kiểu JPA **LdapRepository<PersonEntry, Long>**, vì Spring Data LDAP **LdapRepository<T>** đã sử dụng cách định danh DN của LDAP.
+**@Id Name dn** represents the LDAP identity/path used to operate on the entry; it **does not automatically equal the `username` property**. Also, do not use JPA-style generics like **LdapRepository<PersonEntry, Long>**, because Spring Data LDAP's **LdapRepository<T>** already uses LDAP's DN identification.
 
-### 10.1. Vì sao thường trả List thay vì Optional?
+### 10.1. Why return List instead of Optional?
 
-Nếu directory không có ràng buộc uniqueness cho uid trong phạm vi query, có thể có nhiều entry cùng username. Chữ ký:
+If the directory has no uniqueness constraint on `uid` within the query scope, multiple entries may share a username. The signature:
 
 ~~~java
 List<PersonEntry> findByUsername(String username);
 ~~~
 
-giúp ứng dụng phát hiện **0, 1 hoặc nhiều entry**. Trả **Optional<PersonEntry>** phù hợp khi hệ thống đã **bảo đảm** uniqueness ở mức directory/policy và query scope; không chọn Optional chỉ vì muốn tin một login name luôn duy nhất.
+lets the application detect **0, 1, or many entries**. Returning **Optional<PersonEntry>** fits when the system **guarantees** uniqueness at the directory/policy and query-scope level; never pick `Optional` just because you want to believe a login name is always unique.
 
-### 10.2. Các hạn chế khi dùng DN trong CRUD
+### 10.2. Limitations of using DN in CRUD
 
-Repository **findById** tra theo **DN/Name**; finder **findByUsername** tra theo **LDAP attribute**. Khi đổi RDN hoặc di chuyển entry:
+Repository **findById** looks up by **DN/Name**; the **findByUsername** finder searches by **LDAP attribute**. When changing an RDN or moving an entry:
 
-- DN trong **@Id** có thể cần được cập nhật bằng thao tác **Modify DN/rename** phù hợp.
-- Không nên gọi một phương thức **save** trên entity đã đổi trường username và kỳ vọng server tự rename entry trong mọi trường hợp.
-- Nếu entry đang được nhóm tham chiếu bằng full DN, phải quản lý việc cập nhật tham chiếu theo khả năng server.
-- Nếu đồng bộ với database quan hệ, cân nhắc dùng **ID ổn định riêng** (kèm policy) thay vì lưu DN làm khóa bất biến.
+- The DN in **@Id** may need updating via an appropriate **Modify DN/rename** operation.
+- You should not call **save** on an entity whose `username` field changed and expect the server to rename the entry in every case.
+- If groups reference the entry by full DN, reference updates must be managed according to server capabilities.
+- When syncing with a relational database, consider using a **dedicated stable ID** (with a clear policy) instead of storing the DN as an immutable key.
 
-**Spring Data LDAP repository không tạo/định nghĩa schema**. Một entry inetOrgPerson vẫn cần **cn**, **sn** và các objectClass hợp lệ; lỗi schema được LDAP server xử lý kể cả khi Java entity có getters/setters hoàn chỉnh.
+**Spring Data LDAP repositories do not create or define schemas**. An `inetOrgPerson` entry still requires **cn**, **sn**, and valid objectClasses; schema errors are enforced by the LDAP server even when the Java entity has complete getters and setters.
 
-## 11. Định danh dài hạn: DN, username và stable ID
+## 11. Long-term identity: DN, username, and stable ID
 
-Trong các hệ thống tích hợp LDAP với ứng dụng khác, cần phân biệt **khóa truy cập LDAP** với **khóa nghiệp vụ của một người**.
+In systems integrating LDAP with other applications, distinguish **the LDAP access key** from **a person's business key**.
 
-| Nhu cầu | Lựa chọn nên cân nhắc | Rủi ro cần quản lý |
+| Need | Option to consider | Risks to manage |
 | --- | --- | --- |
-| Lookup entry vừa search | **DN thật** do directory trả về | Có thể đổi sau rename/move |
-| Đăng nhập | **uid/UPN/sAMAccountName** theo chính sách | Có thể trùng, đổi tên, tái sử dụng hoặc khác phạm vi |
-| Lưu khóa liên kết trong DB | ID ứng dụng bất biến hoặc **server-managed ID** đã xác minh | Migration, xóa/tạo lại, chuyển directory |
-| Group membership | **Full DN** trong **member/uniqueMember**, theo schema | DN của member có thể đổi |
-| Đồng bộ đa-directory | **Directory alias + stable identity**/mapping đã quản trị | DN hoặc username giống nhau ở hai server khác nhau |
+| Look up a freshly searched entry | **Actual DN** returned by the directory | Can change after rename/move |
+| Sign-in | **uid/UPN/sAMAccountName** per policy | Can collide, be renamed, be reused, or vary by scope |
+| Store a link key in a DB | Immutable app ID or verified **server-managed ID** | Migration, delete/recreate, directory switch |
+| Group membership | **Full DN** in **member/uniqueMember**, per schema | Member's DN can change |
+| Multi-directory sync | **Directory alias + stable identity** / governed mapping | Identical DN or username across two separate servers |
 
-### 11.1. Một DN có thể tồn tại ở nhiều LDAP server
+### 11.1. The same DN can exist in multiple LDAP servers
 
-Giả sử hai LDAP server độc lập đều dùng suffix **dc=example,dc=org** và đều có:
+Suppose two independent LDAP servers both use suffix **dc=example,dc=org** and both contain:
 
 ~~~text
 uid=an,ou=people,dc=example,dc=org
 ~~~
 
-Hai entry này **không mặc nhiên là cùng một người**, vì chúng thuộc hai directory độc lập. Một khóa đồng bộ nên gắn với **directory identity/tenant** và ID của entry theo chính sách, thay vì giả định chỉ chuỗi DN luôn duy nhất trên mọi hệ thống.
+These two entries are **not implicitly the same person**, because they belong to two independent directories. A synchronization key should include the **directory identity/tenant** alongside a policy-compliant entry ID, rather than assuming the DN string alone is unique across all systems.
 
-### 11.2. Không coi email là khóa bất biến
+### 11.2. Do not treat email as an immutable key
 
-Địa chỉ **mail** có thể thay đổi khi nhân viên đổi tên, domain hoặc công ty. Một số tổ chức còn cho phép nhiều địa chỉ/alias cho cùng người dùng. Nếu ứng dụng dùng email làm login, phải có chính sách uniqueness, xác minh quyền sở hữu và quy trình đổi email an toàn.
+The **mail** address can change when an employee changes names, domains, or companies. Some organizations also allow multiple addresses/aliases for one user. If an application uses email as login, it needs a uniqueness policy, ownership verification, and a safe email-change flow.
 
-Không tự suy **UPN == mail** trong Active Directory. UPN có thể trông giống email nhưng có mục đích authentication, suffix và chính sách riêng. Cũng không giả định **uid** hay **sAMAccountName** được bảo vệ khỏi tái sử dụng sau khi tài khoản cũ bị xóa.
+Do not assume **UPN == mail** in Active Directory. A UPN can look like an email yet serves authentication with its own suffix and policy. Nor should you assume **uid** or **sAMAccountName** is protected against reuse after an old account is deleted.
 
-### 11.3. Rename/move ảnh hưởng đến cache và khóa ngoại
+### 11.3. Rename/move affects caches and foreign keys
 
-Nếu lưu **DN** trong database, URL hoặc cache:
+If you store a **DN** in a database, URL, or cache:
 
 ~~~text
 app_user.ldap_dn = uid=an,ou=people,dc=example,dc=org
 ~~~
 
-thì sau khi directory move entry sang **ou=alumni**, giá trị đã lưu có thể trở thành **stale**. Những lựa chọn khắc phục:
+then after the directory moves the entry to **ou=alumni**, the stored value becomes **stale**. Remediation options:
 
-- Lưu **opaque application user ID** và ánh xạ sang directory identity theo một quy trình đồng bộ có version.
-- Nếu directory cung cấp ID server-managed có đặc tính ổn định phù hợp, lưu ID đó cùng **directory alias**; giải quyết DN hiện tại khi cần LDAP operation.
-- Cập nhật hoặc vô hiệu cache DN khi xử lý rename/move.
-- Đọc lại trạng thái khi phát sinh **NameNotFoundException**, tránh kết luận user đã bị xóa ngay khi chỉ có DN cũ.
-- Xử lý membership/reference DN theo khả năng directory hoặc logic đồng bộ.
+- Store an **opaque application user ID** and map it to directory identity via a versioned sync process.
+- If the directory provides a server-managed ID with suitable stability guarantees, store that ID together with a **directory alias**, and resolve the current DN when an LDAP operation is needed.
+- Update or invalidate DN caches when handling rename/move events.
+- Re-read state when **NameNotFoundException** occurs instead of assuming the user was deleted just because the old DN failed.
+- Handle membership/DN references according to directory capabilities or synchronization logic.
 
-Không có lựa chọn nào loại bỏ hoàn toàn race condition khi LDAP entry có thể bị đổi tên đồng thời. Thiết kế phải cân nhắc snapshot, retry và idempotency trong phạm vi nghiệp vụ.
+No single option completely eliminates race conditions when an LDAP entry can be renamed concurrently. Design with snapshots, retries, and idempotency within business boundaries.
 
-## 12. DN escaping khác LDAP filter escaping
+## 12. DN escaping differs from LDAP filter escaping
 
-DN là một **tên phân cấp** theo RFC 4514; filter là **biểu thức tìm kiếm** theo RFC 4515. Chúng dùng cú pháp escaping khác nhau.
+A DN is a **hierarchical name** under RFC 4514; a filter is a **search expression** under RFC 4515. They use different escaping rules.
 
-### 12.1. Dấu phẩy trong RDN
+### 12.1. Commas in RDNs
 
-Nếu tên hiển thị chứa dấu phẩy:
+If a display name contains a comma:
 
 ~~~text
 cn=Tran\, An,ou=people,dc=example,dc=org
 ~~~
 
-thì dấu phẩy đã escape thuộc **giá trị cn**; dấu phẩy còn lại phân tách RDN. Không tạo DN bằng phép nối chuỗi:
+the escaped comma belongs to the **cn value**, while remaining commas separate RDNs. Never build a DN with string concatenation:
 
 ~~~java
-// Không an toàn: input có thể phá vỡ cấu trúc DN.
+// Unsafe: input can break DN structure.
 String unsafeDn =
         "cn=" + userInput + ",ou=people,dc=example,dc=org";
 ~~~
 
-Hãy dùng API:
+Use the API instead:
 
 ~~~java
 import javax.naming.Name;
@@ -822,27 +822,27 @@ String displayName = "Tran, An";
 Name relativeDn = LdapNameBuilder.newInstance("ou=people")
         .add("cn", displayName)
         .build();
-// DN tương đối được escaping đúng theo cú pháp DN.
+// Relative DN properly escaped according to DN syntax.
 ~~~
 
-**LdapNameBuilder** chỉ giải quyết **cách viết DN**, không chứng minh entry có DN đó tồn tại hoặc user đang được phép nằm dưới parent ấy. Đừng chấp nhận parent DN tùy ý do request đưa vào để thao tác ra ngoài subtree được cấp quyền.
+**LdapNameBuilder** only handles **how the DN is written**; it does not prove an entry with that DN exists or that the user is allowed under that parent. Never accept an arbitrary parent DN from a request to operate outside authorized subtrees.
 
-### 12.2. Dấu sao trong LDAP filter
+### 12.2. Asterisks in LDAP filters
 
 ~~~ldap
-(uid=an)        # uid so khớp an
-(uid=an*)       # uid có tiền tố an
-(uid=an\2a)     # uid chứa ký tự * literal ở vị trí cuối
+(uid=an)        # uid matches an
+(uid=an*)       # uid with prefix an
+(uid=an\2a)     # uid ending with literal * character
 ~~~
 
-Dấu sao không escape có ý nghĩa wildcard trong filter. Nếu người dùng nhập giá trị **an*** mà ứng dụng tìm chính xác login name đó, không được dùng nối chuỗi:
+An unescaped asterisk acts as a wildcard in filters. If a user submits **an*** and the application wants an exact login-name match, never use string concatenation:
 
 ~~~java
-// SAI: ký tự do người dùng nhập có thể thay đổi ý nghĩa filter.
+// WRONG: user-supplied characters can alter filter semantics.
 String unsafeFilter = "(uid=" + userInput + ")";
 ~~~
 
-Thay bằng:
+Use this instead:
 
 ~~~java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -854,13 +854,13 @@ ldapTemplate.search(
                 attrs -> (String) attrs.get("cn").get());
 ~~~
 
-**LdapQueryBuilder** thực hiện escaping giá trị filter; còn **tên thuộc tính** phải được ứng dụng chọn cố định hoặc đưa vào allowlist đáng tin cậy. Không cho client gửi tên attribute, filter operator, search base hoặc raw LDAP filter rồi chạy không kiểm soát.
+**LdapQueryBuilder** escapes filter values; **attribute names**, however, must be hardcoded by the application or drawn from a trusted allowlist. Never let clients supply arbitrary attribute names, filter operators, search bases, or raw LDAP filters unchecked.
 
-### 12.3. Chuẩn hóa không thay thế kiểm tra uniqueness
+### 12.3. Normalization does not replace uniqueness checks
 
-DN và các attribute có matching rules do LDAP schema/server quyết định, bao gồm những quy tắc về case folding, khoảng trắng và so khớp chuỗi. **Không dùng phép String.equals của Java để suy tính đồng nhất của hai DN**.
+DNs and attributes follow matching rules governed by the LDAP schema/server, including case folding, whitespace handling, and string matching rules. **Never use Java's `String.equals` to judge whether two DNs represent the same entry**.
 
-Khi cần làm việc với DN trong code Java, dùng **javax.naming.ldap.LdapName**, **Rdn** hoặc **LdapNameBuilder** thay vì tự split theo dấu phẩy:
+When manipulating DNs in Java code, use **javax.naming.ldap.LdapName**, **Rdn**, or **LdapNameBuilder** instead of splitting on commas:
 
 ~~~java
 import javax.naming.ldap.LdapName;
@@ -868,14 +868,14 @@ import javax.naming.ldap.LdapName;
 LdapName dn = new LdapName(
         "cn=Tran\\, An,ou=people,dc=example,dc=org");
 
-System.out.println(dn.size()); // Số RDN, không phải số dấu phẩy thô.
+System.out.println(dn.size()); // Number of RDNs, not raw comma count.
 ~~~
 
-Tuy nhiên, so sánh **LdapName.equals** trong Java cũng không thay thế hoàn toàn matching rules hoặc định danh nội bộ của LDAP server. Khi nghiệp vụ yêu cầu xác định cùng một object qua rename/migration, cần ID/server metadata thích hợp.
+However, **LdapName.equals** in Java does not fully replace server matching rules or internal directory identifiers either. When business logic needs to track the same object across renames or migrations, rely on appropriate IDs/server metadata.
 
-## 13. Search scope ảnh hưởng tới kết quả của username
+## 13. Search scope affects username results
 
-Directory có thể tổ chức hồ sơ người dùng dưới nhiều OU:
+A directory may organize user profiles across multiple OUs:
 
 ~~~text
 dc=example,dc=org
@@ -886,50 +886,50 @@ dc=example,dc=org
         └── uid=chi
 ~~~
 
-| Base DN cho thao tác search | Scope | Những entry user có thể tìm được |
+| Search base DN | Scope | User entries findable |
 | --- | --- | --- |
-| **ou=people** | **OBJECT** | Chỉ chính entry OU, không phải các user con |
-| **ou=people** | **ONELEVEL** | An và Binh, không có Chi ở OU cháu |
-| **ou=people** | **SUBTREE** | An, Binh và Chi nếu filter phù hợp |
-| **dc=example,dc=org** | **SUBTREE** | Có thể bao gồm cả users, groups, service accounts và các nhánh khác |
+| **ou=people** | **OBJECT** | Only the OU entry itself, not child users |
+| **ou=people** | **ONELEVEL** | An and Binh; not Chi in the nested OU |
+| **ou=people** | **SUBTREE** | An, Binh, and Chi if the filter matches |
+| **dc=example,dc=org** | **SUBTREE** | Can include users, groups, service accounts, and other branches |
 
-**Search base** trong **LdapQueryBuilder** có thể là DN tương đối với base của ContextSource. Nếu đã cấu hình **base=dc=example,dc=org**, ví dụ **query().base("ou=people")** là tìm dưới nhánh people của naming context ấy.
+The **search base** in **LdapQueryBuilder** can be a DN relative to the ContextSource base. With **base=dc=example,dc=org** configured, **query().base("ou=people")** searches under the `people` branch of that naming context.
 
-**Tối ưu bằng ONELEVEL có thể làm sai kết quả** khi người dùng được tổ chức theo OU lồng nhau. Ngược lại, SUBTREE từ suffix quá rộng có thể tạo chi phí cao, trả nhiều tài khoản không liên quan hoặc làm username trùng. Hãy chọn base/scope theo **hợp đồng định danh** và kiểm thử với dữ liệu nhiều nhánh.
+**Optimizing with ONELEVEL can produce wrong results** when users are organized across nested OUs. Conversely, running SUBTREE from too broad a suffix can incur high cost, return unrelated accounts, or encounter duplicate usernames. Choose base/scope according to the **identity contract** and test with multi-branch data.
 
-Tìm từ directory forest hoặc Global Catalog của AD lại có quy tắc riêng về domain naming contexts và thuộc tính được replicate. Đừng coi một truy vấn SUBTREE trên một domain base mặc nhiên tìm được mọi tài khoản của toàn forest.
+Searching an AD forest or Global Catalog follows its own rules for domain naming contexts and replicated attributes. Do not assume a SUBTREE query on one domain base automatically finds every account across the forest.
 
-## 14. Bảng lỗi thường gặp và cách chẩn đoán
+## 14. Common errors and troubleshooting table
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| Lookup **uid=binh,ou=people** trả **noSuchObject (32)** | Binh thật sự có RDN **cn=Binh Le** | Search theo **(uid=binh)** để lấy DN đúng |
-| Search theo uid trả **0** | Sai search base/scope, thiếu attribute, ACL hoặc uid không tồn tại | Kiểm tra directory tree, filter, objectClass, account quyền |
-| Search theo uid trả **nhiều** | uid không unique trong phạm vi; dữ liệu nhiều OU/tenant | Từ chối ambiguity hoặc thu hẹp phạm vi theo policy |
-| **NameNotFoundException** sau rename | Cache lưu DN cũ | Resolve lại theo ID/thuộc tính phù hợp, kiểm tra actual state |
-| **InvalidNameException / invalidDNSyntax (34)** | DN được nối chuỗi và escaping sai | LdapNameBuilder/Rdn, không dùng raw string |
-| Filter tìm quá nhiều user | Wildcard hoặc LDAP injection | Dùng query builder, allowlist, giới hạn kết quả |
-| Tìm được user nhưng login vẫn thất bại | Credentials sai, account policy, bind DN không hợp lệ | Phân biệt identity lookup và authentication |
-| **invalidCredentials (49)** cho service account | Secret service bind sai hoặc account bị hạn chế | Sửa cấu hình/secret, không yêu cầu HTTP caller đăng nhập lại |
-| **insufficientAccessRights (50)** | Service/user bind thiếu quyền trên entry/attribute | Kiểm tra ACL riêng cho đọc và ghi |
-| **objectClassViolation (65)** khi tạo entry | Thiếu **cn/sn** hoặc objectClass không hợp schema | Xác minh MUST/MAY và mapping |
-| Username là email nhưng search **uid** | Ứng dụng chọn sai login attribute | Cấu hình rõ trường login, kiểm tra uniqueness |
-| Dùng UPN trên OpenLDAP không thành công | Giả định cơ chế bind đặc thù AD | Dùng DN thật và auth theo giao thức/server đích |
-| Nhiều LDAP server có cùng DN | Đồng nhất nhầm hai directory | Gắn directory alias/tenant và server-managed ID nếu phù hợp |
+| Lookup **uid=binh,ou=people** returns **noSuchObject (32)** | Binh actually has RDN **cn=Binh Le** | Search by **(uid=binh)** to obtain the right DN |
+| Search by `uid` returns **0** | Wrong search base/scope, missing attribute, ACLs, or `uid` does not exist | Check directory tree, filter, `objectClass`, account permissions |
+| Search by `uid` returns **multiple** | `uid` is not unique in scope; multi-OU/multi-tenant data | Reject ambiguity or narrow scope per policy |
+| **NameNotFoundException** after rename | Cache holds stale DN | Re-resolve via appropriate ID/attribute, inspect actual state |
+| **InvalidNameException / invalidDNSyntax (34)** | DN concatenated with improper escaping | Use `LdapNameBuilder`/`Rdn`, never raw strings |
+| Filter matches too many users | Wildcard or LDAP injection | Use query builder, allowlists, result limits |
+| User found yet login still fails | Wrong credentials, account policy, invalid bind DN | Separate identity lookup from authentication |
+| **invalidCredentials (49)** for service account | Wrong service bind secret or restricted account | Fix configuration/secret; do not ask HTTP caller to log in again |
+| **insufficientAccessRights (50)** | Service/user bind lacks entry/attribute permission | Check read and write ACLs separately |
+| **objectClassViolation (65)** when creating entry | Missing **cn/sn** or schema-invalid objectClass | Verify MUST/MAY attributes and mapping |
+| Username is an email yet search checks **uid** | Application chose the wrong login attribute | Explicitly configure login field and verify uniqueness |
+| Using UPN on OpenLDAP fails | Assumed AD-specific bind behavior | Use real DN and target protocol/server auth |
+| Multiple LDAP servers share the same DN | Conflated two directories | Include directory alias/tenant and server-managed ID if appropriate |
 
-### 14.1. Ba câu hỏi khi gặp lỗi đăng nhập
+### 14.1. Three questions when login fails
 
-1. **Tên đăng nhập được ánh xạ tới attribute nào?** uid, mail, UPN, sAMAccountName hay field riêng?
-2. **Entry nào khớp, có chính xác một entry không, và DN thực tế của nó là gì?** Xem search base/scope/objectClass/ACL.
-3. **Lỗi xảy ra ở bước tìm người dùng hay bước xác thực credentials?** Phân biệt search không có kết quả, account ambiguity, bind sai, lỗi TLS, LDAP unavailable.
+1. **Which attribute does the login name map to?** `uid`, `mail`, `UPN`, `sAMAccountName`, or a custom field?
+2. **Which entry matched, was there exactly one, and what is its actual DN?** Check search base, scope, `objectClass`, and ACLs.
+3. **Did failure occur during user lookup or credential verification?** Distinguish no match, account ambiguity, failed bind, TLS error, and LDAP unavailability.
 
-Không thử random thêm/sửa base DN hoặc tắt kiểm tra TLS chỉ để làm đăng nhập chạy. Thay đổi cấu hình cần dựa trên cây directory và chính sách authentication của server.
+Never randomly tweak the base DN or disable TLS validation just to make login work. Configuration changes must follow the directory tree and server authentication policy.
 
-## 15. Thực hành kiểm thử với LDAP directory
+## 15. Practice testing with an LDAP directory
 
-### 15.1. Quan sát DN và uid bằng ldapsearch
+### 15.1. Observing DN and uid with ldapsearch
 
-Với một LDAP server test hỗ trợ LDAPS, dùng tài khoản service có quyền đọc và nhập mật khẩu tương tác:
+Against a test LDAP server supporting LDAPS, use a service account with read permission and enter the password interactively:
 
 ~~~bash
 ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
@@ -938,19 +938,19 @@ ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
   "(&(objectClass=inetOrgPerson)(uid=binh))" dn uid cn sn mail
 ~~~
 
-Ở đây:
+Here:
 
-- **-b** chọn **search base DN**, không phải tên đăng nhập.
-- **-s sub** chọn subtree, bao gồm OU con.
-- **(uid=binh)** là điều kiện attribute, không yêu cầu RDN bằng uid.
-- **dn** trong output là tên thật của entry được trả về, có thể bắt đầu bằng **cn**.
-- **-W** yêu cầu password tương tác; không đặt password thật trong lệnh shell hoặc file Markdown.
+- **-b** selects the **search base DN**, not the login name.
+- **-s sub** selects subtree, including child OUs.
+- **(uid=binh)** is an attribute condition; it does not require the RDN to be `uid`.
+- **dn** in the output is the real name of the returned entry, which may start with **cn**.
+- **-W** prompts interactively for the password; never put real passwords in shell commands or Markdown files.
 
-Với dữ liệu ở phần 7, kết quả mong đợi gồm một entry Binh có DN **cn=Binh Le,ou=people,dc=example,dc=org**.
+With the data from section 7, the expected output includes Binh's entry with DN **cn=Binh Le,ou=people,dc=example,dc=org**.
 
-### 15.2. Integration test bằng Spring Boot
+### 15.2. Integration test with Spring Boot
 
-Khi đã seed fixture và cấu hình ContextSource trỏ đúng LDAP server test:
+Once the fixture is seeded and `ContextSource` points to the test LDAP server:
 
 ~~~java
 package org.example.directory;
@@ -980,73 +980,73 @@ class DirectoryIdentityIntegrationTest {
 }
 ~~~
 
-Test này xác minh **search theo attribute uid nhưng DN thật bắt đầu bằng cn**. Nó cần entry Binh từ fixture, tài khoản có quyền đọc và directory phù hợp; không dùng mock thuần để khẳng định LDAP server đã áp dụng schema/ACL.
+This test verifies **searching by the `uid` attribute when the actual DN starts with `cn`**. It requires Binh's entry from the fixture, a readable account, and a suitable directory; never rely solely on mocks to claim the LDAP server enforces your schema or ACLs.
 
-Một integration test khác nên chuẩn bị **hai entry cùng uid** ở hai OU dưới **ou=people**, rồi xác minh resolver **không chọn phần tử đầu tiên**. Hãy sử dụng fixture riêng để không làm hỏng test xác thực thành công.
+Another integration test should prepare **two entries with the same `uid`** in two OUs under **ou=people**, and verify that the resolver **does not pick the first element**. Use an isolated fixture so you do not break happy-path authentication tests.
 
-### 15.3. Ma trận kiểm thử
+### 15.3. Test matrix
 
-| Ca | Thiết lập | Điều cần chứng minh |
+| Case | Setup | What to prove |
 | --- | --- | --- |
-| **Lookup theo DN** | Entry có RDN uid dưới OU đã biết | Lấy đúng entry khi DN chính xác |
-| **Login khác RDN** | Entry có RDN cn, nhưng uid: binh | Search uid tìm đúng DN cn |
-| **Trùng uid nhiều OU** | Hai entry uid: an tại parent khác nhau | Resolver báo ambiguity |
-| **Chuyển OU** | Rename/move uid=an từ people sang alumni | DN cũ mất hiệu lực; login attribute có thể giữ |
-| **Đổi username** | Sửa login attribute theo naming policy | Có thể đổi login mà không đổi DN nếu RDN khác |
-| **DN có dấu phẩy** | cn=Tran, An | Builder escaping đúng, không tạo nhầm RDN |
-| **Filter có dấu sao literal** | username chứa ký tự **\*** theo policy test | Builder không biến thành wildcard |
-| **Sai search base** | Entry nằm ngoài base | Search không thấy dù entry tồn tại |
-| **ONELEVEL/SUBTREE** | User trong OU lồng | Scope ảnh hưởng chính xác kết quả |
-| **Bind password sai** | Tài khoản test và mật khẩu không đúng | Không đăng nhập; response không tiết lộ account existence |
-| **Service bind sai** | Secret kỹ thuật sai | Báo dependency/configuration error, không quy lỗi cho caller |
-| **TLS sai CA/hostname** | Certificate test không hợp lệ | Client từ chối kết nối |
-| **Account thiếu quyền** | Service account không được đọc OU | Không lộ dữ liệu ngoài ACL |
-| **Group membership** | Group có member là full DN | DN tham chiếu đúng trước/sau rename |
-| **Schema thiếu sn** | Tạo inetOrgPerson không có sn | Server từ chối theo schema |
-| **Hai directory cùng DN** | LDAP test A/B có cùng DN | Không đồng nhất thành một identity chỉ dựa chuỗi DN |
+| **Lookup by DN** | Entry with `uid` RDN under a known OU | Retrieves the right entry when the exact DN matches |
+| **Login differs from RDN** | Entry with `cn` RDN yet `uid: binh` | `uid` search finds the `cn` DN |
+| **Duplicate `uid` across OUs** | Two `uid: an` entries under different parents | Resolver reports ambiguity |
+| **Move OU** | Rename/move `uid=an` from `people` to `alumni` | Old DN stops resolving; login attribute may remain |
+| **Change username** | Modify login attribute per naming policy | Login can change without changing DN if RDN differs |
+| **DN with comma** | `cn=Tran, An` | Builder escapes properly without splitting RDNs |
+| **Filter with literal asterisk** | Username containing **\*** under test policy | Builder does not turn it into a wildcard |
+| **Wrong search base** | Entry sits outside base | Search finds nothing even though entry exists |
+| **ONELEVEL/SUBTREE** | User in nested OU | Scope accurately controls results |
+| **Wrong bind password** | Test account and wrong password | Login fails; response does not reveal account existence |
+| **Wrong service bind** | Wrong technical secret | Reports dependency/config error, not caller fault |
+| **Invalid TLS CA/hostname** | Invalid test certificate | Client rejects connection |
+| **Account lacks permission** | Service account cannot read OU | Does not leak data outside ACLs |
+| **Group membership** | Group has `member` holding full DNs | Reference DN valid before/after rename |
+| **Schema missing `sn`** | Create `inetOrgPerson` without `sn` | Server rejects per schema |
+| **Two directories sharing DN** | Test LDAP A/B with identical DN | Never conflate into one identity by DN string alone |
 
-Các ca tạo, move, rename, xóa và gây lỗi TLS/ACL chỉ chạy trên directory **test cô lập**, không thử phá vỡ tài khoản và nhóm production.
+Create, move, rename, delete, and TLS/ACL fault tests must run only against an **isolated test directory**, never against production accounts and groups.
 
-## 16. Checklist thiết kế định danh LDAP
+## 16. LDAP identity design checklist
 
-1. **Cấu trúc cây:** biết suffix, naming context, base DN và các OU có thể chứa account.
-2. **Login policy:** quy định chính xác attribute đăng nhập (**uid**, **UPN** hay cái khác) và phạm vi uniqueness.
-3. **DN policy:** xác định RDN thường dùng và trường hợp rename/move; không lấy username làm DN nếu chưa xác minh quy ước.
-4. **Java mapping:** @Id **Name** giữ DN; @Attribute ánh xạ login attribute; không lẫn kiểu ID của JPA.
-5. **Search:** dùng filter builder, giới hạn base/scope, xử lý rõ 0/1/nhiều kết quả.
-6. **Authentication:** không coi search found là authenticated; dùng LDAP bind/Spring Security LDAP với TLS và chính sách account.
-7. **Stable identity:** nếu đồng bộ liên hệ dài hạn, đánh giá ID server-managed/ID ứng dụng, directory alias và kế hoạch migration.
-8. **Group:** member/uniqueMember là DN tham chiếu, cần xử lý khi DN đổi.
-9. **Bảo mật:** service bind chỉ có quyền cần thiết; không log raw credentials/DN nhạy cảm và chống account enumeration.
-10. **Kiểm thử:** xác minh nhiều kiểu RDN, nhiều OU, duplicate username, filter escaping, bind, ACL, schema và TLS trên directory tương đương đích.
+1. **Tree structure:** know the suffix, naming context, base DN, and OUs that can hold accounts.
+2. **Login policy:** define the exact login attribute (**uid**, **UPN**, or other) and uniqueness scope.
+3. **DN policy:** define typical RDNs and rename/move handling; never treat username as DN without verifying conventions.
+4. **Java mapping:** `@Id` **Name** holds the DN; `@Attribute` maps the login attribute; do not mix in JPA ID types.
+5. **Search:** use filter builders, constrain base/scope, and handle 0/1/many results explicitly.
+6. **Authentication:** never treat "search found" as authenticated; use LDAP bind / Spring Security LDAP with TLS and account policies.
+7. **Stable identity:** for long-term external sync, evaluate server-managed/app IDs, directory aliases, and migration plans.
+8. **Groups:** `member`/`uniqueMember` are reference DNs requiring care when DNs change.
+9. **Security:** service bind holds minimal permissions; never log raw credentials or sensitive DNs, and prevent account enumeration.
+10. **Testing:** verify multiple RDN styles, nested OUs, duplicate usernames, filter escaping, binds, ACLs, schemas, and TLS against a target-equivalent directory.
 
-## 17. Tổng kết và bài tập tự luyện
+## 17. Summary and practice exercises
 
-**DN định danh vị trí một LDAP entry trong cây**. Nó được xây từ các RDN và có thể đổi khi entry bị rename/move. **Tên đăng nhập là dữ liệu/phương thức xác thực do ứng dụng và LDAP server quy định**, có thể lưu trong **uid**, **sAMAccountName**, **userPrincipalName**, **mail** hoặc một thuộc tính khác. Tên đăng nhập không bắt buộc xuất hiện trong DN và không mặc nhiên duy nhất toàn directory.
+**A DN identifies an LDAP entry's position in the tree**. It is built from RDNs and can change when the entry is renamed or moved. **A login name is authentication data/method defined by the application and LDAP server**, stored in **uid**, **sAMAccountName**, **userPrincipalName**, **mail**, or another attribute. A login name does not have to appear in the DN and is not automatically unique directory-wide.
 
-Trong **SPRING_DATA_LDAP**, khi đã biết DN thật, dùng **LdapTemplate.lookup** hoặc repository **findById(Name)**. Khi chỉ biết login name, **search theo thuộc tính được quy định** để xác định entry/DN đúng, kiểm tra uniqueness, rồi mới thực hiện xác thực LDAP an toàn. **@Id** giữ DN trong ODM, còn **@Attribute** giữ thuộc tính dùng cho nghiệp vụ. Việc tìm thấy một entry không chứng minh người dùng đã xác thực.
+In **SPRING_DATA_LDAP**, when the actual DN is known, use **LdapTemplate.lookup** or repository **findById(Name)**. When only the login name is known, **search by the designated attribute** to resolve the right entry/DN, verify uniqueness, and only then perform secure LDAP authentication. **@Id** holds the DN in ODM, while **@Attribute** holds business attributes. Finding an entry never proves a user is authenticated.
 
-**Bài tập:**
+**Exercises:**
 
-1. Với DN **uid=an,ou=people,dc=example,dc=org**, xác định RDN, parent DN, full DN, ContextSource base và DN tương đối khi base là **dc=example,dc=org**.
-2. Một entry có DN **cn=Binh Le,ou=people,dc=example,dc=org** và **uid: binh**. Tại sao **findByUsername("binh")** có thể thành công, còn lookup **uid=binh,ou=people** thất bại?
-3. So sánh **uid**, **mail**, **sAMAccountName**, **UPN**, **DN**, **entryUUID/objectGUID** theo tính chất định danh, uniqueness và khả năng đổi theo thời gian.
-4. Thiết kế chính sách tìm username **an** ở hai OU **employees** và **contractors**. Khi tìm được hai entry, ứng dụng nên xử lý thế nào để tránh đăng nhập nhầm?
-5. Khi user chuyển từ **ou=people** sang **ou=alumni**, những dữ liệu nào cần cập nhật hoặc xác minh trong cache, database và **groupOfNames.member**?
-6. Viết một ví dụ **LdapTemplate.search** theo uid và trả DN thực tế. Vì sao không nên tự dựng DN từ username?
-7. Một API coi **search trả một entry** là đăng nhập thành công. Hãy giải thích lỗi bảo mật và cách sửa bằng LDAP bind/Spring Security LDAP.
-8. Hai directory khác nhau có cùng một chuỗi DN. Vì sao ứng dụng đồng bộ không nên coi đó là cùng một người dùng?
-9. Cho input chứa dấu phẩy và dấu sao, giải thích **DN escaping** khác **filter escaping** thế nào. API builder nào nên dùng cho mỗi loại?
-10. Viết ma trận integration test kiểm tra user có RDN **cn**, user có RDN **uid**, username trùng, search scope lồng OU và user-bind qua LDAPS.
+1. For the DN **uid=an,ou=people,dc=example,dc=org**, identify the RDN, parent DN, full DN, ContextSource base, and relative DN when the base is **dc=example,dc=org**.
+2. An entry has DN **cn=Binh Le,ou=people,dc=example,dc=org** and **uid: binh**. Why can **findByUsername("binh")** succeed while looking up **uid=binh,ou=people** fails?
+3. Compare **uid**, **mail**, **sAMAccountName**, **UPN**, **DN**, and **entryUUID/objectGUID** in terms of identity role, uniqueness, and mutability over time.
+4. Design a lookup policy for username **an** across two OUs, **employees** and **contractors**. When both entries match, how should the application avoid signing in the wrong person?
+5. When a user moves from **ou=people** to **ou=alumni**, which data must be updated or verified in caches, databases, and **groupOfNames.member**?
+6. Write an **LdapTemplate.search** example filtering by `uid` and returning the actual DN. Why should you not construct the DN from the username yourself?
+7. An API treats **search returning one entry** as a successful login. Explain the security vulnerability and how to fix it using LDAP bind / Spring Security LDAP.
+8. Two different directories share the exact same DN string. Why must a synchronization application not treat them as the same user?
+9. Given input containing a comma and an asterisk, explain how **DN escaping** differs from **filter escaping**. Which builder API should be used for each?
+10. Write an integration test matrix covering users with **cn** RDNs, users with **uid** RDNs, duplicate usernames, nested-OU search scopes, and user binds over LDAPS.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512) — entry, DN, RDN, attribute types, objectClasses, naming context.
-- [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514) — cú pháp DN và escaping.
-- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515) — equality, substring và escaping trong filter.
-- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519) — các thuộc tính uid/cn và lớp person/inetOrgPerson.
-- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513) — xác thực LDAP và yêu cầu bảo vệ kết nối.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — LdapTemplate, ContextMapper, LdapNameBuilder, authentication và query builder.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — ODM, @Entry, @Id Name và repository finder.
-- [Spring Security LDAP Reference](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html) — LDAP authentication bằng Spring Security.
-- [Microsoft Learn — Active Directory Domain Services](https://learn.microsoft.com/en-us/windows/win32/ad/active-directory-domain-services) — dữ liệu định danh AD DS và những thuộc tính login đặc thù.
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512) — entries, DNs, RDNs, attribute types, objectClasses, and naming contexts.
+- [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514) — DN syntax and escaping.
+- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515) — equality, substring, and escaping in filters.
+- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519) — `uid`/`cn` attributes and `person`/`inetOrgPerson` classes.
+- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513) — LDAP authentication and connection-protection requirements.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — `LdapTemplate`, `ContextMapper`, `LdapNameBuilder`, authentication, and query builders.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — ODM, `@Entry`, `@Id Name`, and repository finders.
+- [Spring Security LDAP Reference](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html) — LDAP authentication with Spring Security.
+- [Microsoft Learn — Active Directory Domain Services](https://learn.microsoft.com/en-us/windows/win32/ad/active-directory-domain-services) — AD DS identity data and AD-specific login attributes.

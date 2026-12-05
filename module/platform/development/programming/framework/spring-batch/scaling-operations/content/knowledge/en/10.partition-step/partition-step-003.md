@@ -1,29 +1,29 @@
-# Step name của partition worker trong Spring Batch
+# Partition worker step name in Spring Batch
 
-Trong Spring Batch, một `PartitionStep` có thể chia cùng một khối công việc thành nhiều `StepExecution` độc lập để chạy song song. **Tên của worker step** là điểm nối giữa cấu hình thực thi và các bản ghi partition trong `JobRepository`. Đặt tên đúng giúp nhận diện phần dữ liệu nào đang chạy, tìm partition lỗi, khôi phục job và theo dõi hiệu năng khi mở rộng workload.
+In Spring Batch, a `PartitionStep` can split a single unit of work into multiple independent `StepExecution` instances to run in parallel. **The worker step name** is the link between the execution configuration and the partition records in `JobRepository`. Naming it properly helps identify which slice of data is running, locate failed partitions, recover jobs, and track performance as workloads scale.
 
-Bài này tập trung vào **cách xác định, cấu hình và sử dụng step name của partition worker** trong module `SPRING_BATCH_SCALING_OPERATIONS`, với ví dụ local partitioning trên Spring Batch 5.x. Nguyên tắc nhận diện partition cũng áp dụng khi chuyển sang remote partitioning; cấu hình vận chuyển thông điệp khi chạy phân tán phụ thuộc công nghệ sử dụng.
+This lesson focuses on **how to define, configure, and use the partition worker step name** in the `SPRING_BATCH_SCALING_OPERATIONS` module, using local partitioning examples on Spring Batch 5.x. The partition identification principles also apply when moving to remote partitioning; messaging transport configuration in distributed runs depends on the chosen technology.
 
-## 1. Phân biệt tên cấu hình và tên của từng lần thực thi
+## 1. Distinguishing configuration names from per-execution names
 
-Một job dùng partitioning thường có những khái niệm dễ nhầm lẫn:
+A job using partitioning often involves concepts that are easy to confuse:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| `Job` name | Định danh job trong cấu hình | `invoicePartitionJob` |
-| Manager `Step` name | Step tạo và điều phối các partition | `invoiceManager` |
-| Worker `Step` name | Tên của step chứa logic xử lý được tái sử dụng cho từng partition | `invoiceWorker` |
-| Partition key | Khóa duy nhất của một phần công việc do `Partitioner` trả về | `p0`, `p1`, `p2` |
-| Worker `StepExecution` name | Tên của một lần thực thi worker trên một partition cụ thể | `invoiceWorker:p0` |
-| Thread name / máy worker | Thông tin hạ tầng chạy công việc; có thể thay đổi giữa các lần thực thi | `partition-pool-1` |
+| `Job` name | Job identifier in configuration | `invoicePartitionJob` |
+| Manager `Step` name | Step that creates and coordinates partitions | `invoiceManager` |
+| Worker `Step` name | Name of the step containing the processing logic reused across partitions | `invoiceWorker` |
+| Partition key | Unique key of a slice of work returned by `Partitioner` | `p0`, `p1`, `p2` |
+| Worker `StepExecution` name | Name of a single worker execution on a specific partition | `invoiceWorker:p0` |
+| Thread name / worker machine | Infrastructure detail executing the work; may vary across executions | `partition-pool-1` |
 
-**Quy tắc quan trọng:** với `SimpleStepExecutionSplitter` thông dụng, tên `StepExecution` của một partition có dạng:
+**Important rule:** with the standard `SimpleStepExecutionSplitter`, the `StepExecution` name of a partition has the form:
 
 ```text
 <workerStepName>:<partitionKey>
 ```
 
-Ví dụ, khi cấu hình worker name là `invoiceWorker` và `Partitioner` trả về ba khóa `p0`, `p1`, `p2`, metadata sẽ có ba tên:
+For example, when configuring the worker name as `invoiceWorker` and the `Partitioner` returns three keys `p0`, `p1`, `p2`, the metadata will contain three names:
 
 ```text
 invoiceWorker:p0
@@ -31,39 +31,39 @@ invoiceWorker:p1
 invoiceWorker:p2
 ```
 
-Trong đó:
+In this naming:
 
-- `invoiceWorker` là **tên gốc** của worker step, được cấu hình bằng `new StepBuilder("invoiceWorker", jobRepository)` và được tham chiếu trong `partitioner("invoiceWorker", partitioner)`.
-- `p0` là **khóa partition**, tức `String` trong `Map<String, ExecutionContext>` do `Partitioner.partition(gridSize)` trả về.
-- `invoiceWorker:p0` là **tên đầy đủ của `StepExecution`**, được ghi vào `BATCH_STEP_EXECUTION.STEP_NAME` để phục vụ vận hành và restart.
+- `invoiceWorker` is the **base name** of the worker step, configured via `new StepBuilder("invoiceWorker", jobRepository)` and referenced in `partitioner("invoiceWorker", partitioner)`.
+- `p0` is the **partition key**, i.e., the `String` key in the `Map<String, ExecutionContext>` returned by `Partitioner.partition(gridSize)`.
+- `invoiceWorker:p0` is the **full `StepExecution` name**, written to `BATCH_STEP_EXECUTION.STEP_NAME` for operations and restarts.
 
-Một `Step` cấu hình có thể được thực thi nhiều lần, mỗi lần với `ExecutionContext` riêng; vì vậy không nên gọi `invoiceWorker:p0` là tên của một bean worker khác biệt. Bean `invoiceWorker` có thể vẫn chỉ là một đối tượng `Step`; các partition phân biệt nhau bởi `StepExecution` và context.
+One configured `Step` can be executed multiple times, each time with its own `ExecutionContext`; therefore, `invoiceWorker:p0` should not be called the name of a separate worker bean. The `invoiceWorker` bean may still be a single `Step` object; partitions are distinguished by their `StepExecution` and context.
 
-## 2. Tên được tạo ở đâu?
+## 2. Where is the name generated?
 
-`Partitioner` trả về ánh xạ giữa **khóa partition** và **dữ liệu đầu vào**. `SimpleStepExecutionSplitter` dùng tên worker đã được cấu hình để tạo các `StepExecution` có tên đầy đủ. `PartitionHandler` nhận các `StepExecution` này và phân phối chúng tới worker; kết quả được tổng hợp về manager.
+`Partitioner` returns a mapping between **partition keys** and **input data**. `SimpleStepExecutionSplitter` uses the configured worker name to create `StepExecution` instances with full names. `PartitionHandler` receives these `StepExecution` instances and distributes them to workers; results are aggregated back to the manager.
 
 ```mermaid
 flowchart TD
     J["Job: invoicePartitionJob"] --> M["Manager Step: invoiceManager"]
-    M --> P["Partitioner: tạo p0, p1, p2"]
+    M --> P["Partitioner: creates p0, p1, p2"]
     P --> S["SimpleStepExecutionSplitter"]
     S --> A["StepExecution: invoiceWorker:p0"]
     S --> B["StepExecution: invoiceWorker:p1"]
     S --> C["StepExecution: invoiceWorker:p2"]
-    A --> W["Logic Step: invoiceWorker"]
+    A --> W["Step Logic: invoiceWorker"]
     B --> W
     C --> W
-    W --> R["JobRepository: trạng thái từng partition"]
+    W --> R["JobRepository: per-partition status"]
 ```
 
-`Partitioner` **không cần** tự thêm `invoiceWorker:` vào khóa. Nếu trả về `"invoiceWorker:p0"` trong khi tên gốc đã là `invoiceWorker`, tên kết quả sẽ bị lặp thành `invoiceWorker:invoiceWorker:p0`.
+`Partitioner` **does not need** to prepend `invoiceWorker:` to the key itself. If it returns `"invoiceWorker:p0"` while the base name is already `invoiceWorker`, the resulting name will be duplicated as `invoiceWorker:invoiceWorker:p0`.
 
-Ở ví dụ này, `p0`, `p1` và `p2` là ba khóa trong cùng một lần chia việc; chúng không tương ứng cố định với ba thread hay ba máy. Thread pool quyết định tài nguyên thực thi, còn khóa partition quyết định **danh tính logic** của công việc.
+In this example, `p0`, `p1`, and `p2` are three keys within a single work split; they do not map rigidly to three threads or three machines. The thread pool determines execution resources, whereas the partition key determines the **logical identity** of the work.
 
-## 3. Cấu hình minh họa hoàn chỉnh với Java
+## 3. Complete illustrative Java configuration
 
-Giả sử bảng `invoices` có cột `id` và `processed`:
+Suppose the `invoices` table has `id` and `processed` columns:
 
 ```sql
 CREATE TABLE invoices (
@@ -72,7 +72,7 @@ CREATE TABLE invoices (
 );
 ```
 
-Ta muốn xử lý các bản ghi có `id` từ `1` đến `12` bằng ba partition. Mỗi partition sở hữu một khoảng `id` riêng, không chồng lấn. Đoạn mã dưới đây dùng Spring Batch 5.x, Spring Framework và `JdbcTemplate`; ứng dụng cần cấu hình sẵn `DataSource`, `JobRepository` và `PlatformTransactionManager`.
+We want to process records with `id` from `1` to `12` using three partitions. Each partition owns a distinct, non-overlapping `id` range. The code below uses Spring Batch 5.x, Spring Framework, and `JdbcTemplate`; the application needs `DataSource`, `JobRepository`, and `PlatformTransactionManager` already configured.
 
 ```java
 import java.util.LinkedHashMap;
@@ -117,7 +117,7 @@ public class InvoicePartitionJobConfig {
                 ExecutionContext context = new ExecutionContext();
                 context.putLong("fromId", fromId);
                 context.putLong("toId", toId);
-                result.put("p" + i, context); // Key ổn định: p0, p1, p2
+                result.put("p" + i, context); // Stable keys: p0, p1, p2
             }
             return result;
         };
@@ -151,7 +151,7 @@ public class InvoicePartitionJobConfig {
         executor.setMaxPoolSize(3);
         executor.setQueueCapacity(3);
         executor.setThreadNamePrefix("partition-pool-");
-        return executor; // Spring quản lý khởi tạo và hủy executor
+        return executor; // Spring manages executor initialization and destruction
     }
 
     @Bean
@@ -179,20 +179,20 @@ public class InvoicePartitionJobConfig {
 }
 ```
 
-Đối chiếu hai dòng định danh trong cấu hình:
+Compare the two identifier lines in the configuration:
 
 ```java
-new StepBuilder("invoiceWorker", jobRepository) // Tên Step chạy nghiệp vụ
+new StepBuilder("invoiceWorker", jobRepository) // Step name running business logic
     // ...
 
 new StepBuilder("invoiceManager", jobRepository)
-    .partitioner("invoiceWorker", partitioner)  // Tên gốc để tạo StepExecution
-    .step(worker);                             // Logic thực thi của worker
+    .partitioner("invoiceWorker", partitioner)  // Base name used to create StepExecution
+    .step(worker);                             // Worker execution logic
 ```
 
-Hai giá trị `"invoiceWorker"` nên khớp nhau và nên được quản lý bằng hằng số chung trong hệ thống lớn để tránh lỗi gõ nhầm. Tên method `@Bean` hỗ trợ quản lý dependency injection nhưng **tên thực tế của `Step`** ở đây được đặt trực tiếp trong `StepBuilder`.
+Both `"invoiceWorker"` values should match and should be managed with a shared constant in large systems to avoid typos. The `@Bean` method name aids dependency injection management, but the **actual `Step` name** here is set directly in `StepBuilder`.
 
-Với `gridSize(3)` và đoạn `Partitioner` trên, ba partition được tạo như sau:
+With `gridSize(3)` and the `Partitioner` above, three partitions are created as follows:
 
 | Partition key | `ExecutionContext` | `StepExecution.getStepName()` |
 | --- | --- | --- |
@@ -200,21 +200,21 @@ Với `gridSize(3)` và đoạn `Partitioner` trên, ba partition được tạo
 | `p1` | `fromId=5`, `toId=8` | `invoiceWorker:p1` |
 | `p2` | `fromId=9`, `toId=12` | `invoiceWorker:p2` |
 
-Thao tác `UPDATE` có điều kiện `processed = FALSE` giúp ví dụ dễ chạy lại và tránh cập nhật bản ghi đã đánh dấu. Trong ứng dụng thực, phải tự đánh giá tính idempotent của toàn bộ side effect, đặc biệt khi ghi file, gửi thông điệp hoặc gọi API bên ngoài. `gridSize` là gợi ý chia số partition; số thread chạy đồng thời còn phụ thuộc `TaskExecutor` và giới hạn tài nguyên.
+The `UPDATE` with `processed = FALSE` makes the example easy to rerun and avoids updating already-marked records. In real applications, you must evaluate idempotency across all side effects yourself, especially when writing files, sending messages, or calling external APIs. `gridSize` is a hint for the number of partitions; actual concurrent threads still depend on `TaskExecutor` and resource limits.
 
-## 4. Xem tên worker partition khi chạy
+## 4. Inspecting the worker partition name at runtime
 
-Trong logic hoặc listener của worker, đọc tên thực thi từ `StepExecution`:
+Inside worker logic or a listener, read the execution name from `StepExecution`:
 
 ```java
 String executionName = contribution.getStepExecution().getStepName();
-// Ví dụ: invoiceWorker:p1
+// Example: invoiceWorker:p1
 
 long executionId = contribution.getStepExecution().getId();
-// Mã định danh của bản ghi StepExecution, khác với executionName
+// Identifier of the StepExecution record, distinct from executionName
 ```
 
-Tên `StepExecution` cũng có trong bảng metadata. Có thể kiểm tra một lần chạy job bằng truy vấn:
+The `StepExecution` name is also stored in the metadata table. You can inspect a job run with a query:
 
 ```sql
 SELECT STEP_EXECUTION_ID, STEP_NAME, STATUS, START_TIME, END_TIME
@@ -223,7 +223,7 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_NAME;
 ```
 
-Kết quả minh họa:
+Sample output:
 
 ```text
 STEP_NAME          STATUS
@@ -234,113 +234,113 @@ invoiceWorker:p1   COMPLETED
 invoiceWorker:p2   COMPLETED
 ```
 
-`BATCH_STEP_EXECUTION` lưu một hàng cho từng `StepExecution`. Các chỉ số như `READ_COUNT`, `WRITE_COUNT` phát huy ý nghĩa rõ hơn ở chunk-oriented step; ví dụ `Tasklet` chạy lệnh SQL trực tiếp ở trên không tự tạo item read/write count. Nếu cần thống kê số dòng SQL đã thay đổi, hãy ghi nhận giá trị trả về của `JdbcTemplate.update(...)` qua log hoặc metric riêng.
+`BATCH_STEP_EXECUTION` stores one row per `StepExecution`. Metrics such as `READ_COUNT` and `WRITE_COUNT` are more meaningful in chunk-oriented steps; the `Tasklet` executing direct SQL above does not automatically produce item read/write counts. If you need statistics on SQL rows changed, record the return value of `JdbcTemplate.update(...)` via logs or a dedicated metric.
 
-Khi log, nên đưa đồng thời `jobExecutionId`, `stepExecutionId`, `stepName` và thông tin phạm vi dữ liệu (`fromId`, `toId`). Không nên chỉ dùng tên thread để xác định partition, vì executor có thể tái sử dụng thread cho nhiều partition.
+When logging, include `jobExecutionId`, `stepExecutionId`, `stepName`, and data range details (`fromId`, `toId`) together. Do not rely solely on thread names to identify a partition, because the executor can reuse threads across multiple partitions.
 
-## 5. Vì sao tên ổn định quyết định khả năng restart?
+## 5. Why do stable names determine restartability?
 
-`JobRepository` lưu trạng thái của mỗi partition, trong đó có tên `StepExecution` và `ExecutionContext`. Khi restart **cùng một `JobInstance`** sau lỗi, cơ chế partitioning đối chiếu thông tin đã lưu để xác định phần công việc cần chạy lại.
+`JobRepository` persists each partition's state, including its `StepExecution` name and `ExecutionContext`. When restarting **the same `JobInstance`** after a failure, the partitioning mechanism matches against stored metadata to determine which work needs to re-run.
 
-Ví dụ lần chạy đầu:
+Example first run:
 
-| Step execution | Trạng thái |
+| Step execution | Status |
 | --- | --- |
 | `invoiceWorker:p0` | `COMPLETED` |
 | `invoiceWorker:p1` | `FAILED` |
 | `invoiceWorker:p2` | `COMPLETED` |
 
-Khi restart với cấu hình mặc định, partition đã hoàn thành thường được bỏ qua, còn `invoiceWorker:p1` được thực thi lại từ trạng thái lưu trước đó. Để làm được điều này, **tên gốc của worker và các khóa partition phải ổn định**.
+When restarting with default configuration, completed partitions are typically skipped, while `invoiceWorker:p1` is re-executed from its previously saved state. For this to work, **the base worker name and partition keys must be stable**.
 
-Các thay đổi cần tránh giữa hai lần thực thi của cùng `JobInstance`:
+Changes to avoid between two executions of the same `JobInstance`:
 
-- Đổi worker name từ `invoiceWorker` thành `processInvoiceStep` làm thay đổi tên đầy đủ của tất cả partition.
-- Đổi khóa từ `p1` sang `part-1` hoặc gắn timestamp/UUID ngẫu nhiên khiến partition cũ khó được nhận diện lại.
-- Thay đổi thứ tự ánh xạ `p0`, `p1`, ... sang các khoảng dữ liệu khác mà không kiểm soát snapshot đầu vào; một partition có thể xử lý sai phần dữ liệu khi chạy lại.
-- Thay đổi cấu trúc partition trong lúc restart mà không xem xét metadata và `ExecutionContext` đã được lưu.
+- Renaming the worker from `invoiceWorker` to `processInvoiceStep` alters the full names of all partitions.
+- Changing keys from `p1` to `part-1` or appending random timestamps/UUIDs prevents old partitions from being recognized reliably.
+- Changing the mapping of `p0`, `p1`, ... to different data ranges without controlling the input snapshot; a partition could process the wrong slice of data on rerun.
+- Changing the partition structure during restart without accounting for already-persisted metadata and `ExecutionContext`.
 
-`SimpleStepExecutionSplitter` có logic hỗ trợ restart và có thể sử dụng cấu hình kích thước lưới đã lưu thay vì `gridSize` mới truyền vào. Vì vậy, **đổi `gridSize` không phải cách đáng tin cậy để chia lại công việc của một `JobInstance` đang restart**. Nếu cần chia lại toàn bộ dữ liệu theo cấu trúc mới, hãy thiết kế một lần chạy mới có `JobParameters` định danh phù hợp, đồng thời kiểm soát việc xử lý trùng.
+`SimpleStepExecutionSplitter` contains restart-handling logic and may reuse the stored grid configuration instead of a newly passed `gridSize`. Therefore, **changing `gridSize` is not a reliable way to re-split work for a restarting `JobInstance`**. If you need to re-partition the entire dataset with a new layout, design a new run with appropriate identifying `JobParameters`, while guarding against duplicate processing.
 
-Một số `Partitioner` có thể triển khai `PartitionNameProvider` để trả về danh sách tên partition khi restart mà không phải tính lại toàn bộ `ExecutionContext`. Khi sử dụng, danh sách tên do provider trả về **phải khớp** với các khóa mà `Partitioner.partition(...)` đã tạo.
+Some `Partitioner` implementations can implement `PartitionNameProvider` to return the list of partition names on restart without recomputing every `ExecutionContext`. When used, the list of names returned by the provider **must match** the keys previously created by `Partitioner.partition(...)`.
 
-## 6. Quy ước đặt tên cho workload lớn
+## 6. Naming conventions for large workloads
 
-Tên tốt giúp đọc log, phân tích SQL và tránh nhầm lẫn giữa các worker. Một quy ước dễ vận hành:
+Good names make logs easier to read, simplify SQL analysis, and prevent confusion across workers. A practical operational convention:
 
 ```text
-<nghiepVu>Worker:<partitionKey>
+<domain>Worker:<partitionKey>
 ```
 
-Ví dụ:
+Examples:
 
-| Tình huống | Worker step name | Partition key | Tên metadata |
+| Scenario | Worker step name | Partition key | Metadata name |
 | --- | --- | --- | --- |
-| Xử lý đơn hàng theo vùng | `orderImportWorker` | `region-NORTH` | `orderImportWorker:region-NORTH` |
-| Đọc file hàng loạt | `customerFileWorker` | `file-0007` | `customerFileWorker:file-0007` |
-| Cập nhật dữ liệu theo dải ID | `invoiceWorker` | `p02` | `invoiceWorker:p02` |
+| Processing orders by region | `orderImportWorker` | `region-NORTH` | `orderImportWorker:region-NORTH` |
+| Batch reading files | `customerFileWorker` | `file-0007` | `customerFileWorker:file-0007` |
+| Updating data by ID range | `invoiceWorker` | `p02` | `invoiceWorker:p02` |
 
-Hướng dẫn thực hành:
+Practical guidelines:
 
-1. **Đặt tên nghiệp vụ rõ ràng, ổn định.** Có thể dùng hậu tố `Manager` và `Worker` để phân biệt vai trò; tránh tên chung chung như `step1`.
-2. **Mỗi partition key phải duy nhất** trong kết quả của một lần gọi `partition(...)`. Nên dùng khóa đơn giản, dễ đọc và tái tạo được.
-3. **Cố định ý nghĩa của khóa.** Nếu `file-0007` đại diện một file, thứ tự liệt kê file phải được kiểm soát; khi cần, dùng định danh file ổn định hơn chỉ số danh sách.
-4. **Tránh xung đột trong một job.** Hai manager dùng chung worker name và cùng tập khóa partition có thể tạo ra những tên `StepExecution` giống nhau; hãy định danh phạm vi worker phù hợp.
-5. **Giữ tên ngắn gọn.** Kiểm tra độ dài cột `STEP_NAME` trong schema Spring Batch đang triển khai (nhiều schema chuẩn dùng `VARCHAR(100)`); không đưa dữ liệu nhạy cảm vào tên vì tên thường xuất hiện trong bảng metadata và log.
-6. **Đừng gắn máy hoặc thread vào tên partition.** Partition có thể được chạy bởi thread/máy khác sau khi retry hoặc restart.
+1. **Choose clear, stable business names.** You can use `Manager` and `Worker` suffixes to distinguish roles; avoid generic names like `step1`.
+2. **Each partition key must be unique** within the result of a single `partition(...)` call. Prefer simple, readable, deterministic keys.
+3. **Fix the meaning of keys.** If `file-0007` represents a file, file listing order must be controlled; when needed, use a more stable file identifier than a list index.
+4. **Avoid collisions within a job.** Two managers sharing a worker name and the same set of partition keys can produce identical `StepExecution` names; scope worker names appropriately.
+5. **Keep names concise.** Check the `STEP_NAME` column length in your deployed Spring Batch schema (many standard schemas use `VARCHAR(100)`); do not put sensitive data in names because names frequently appear in metadata tables and logs.
+6. **Do not encode machine or thread into partition names.** A partition may run on a different thread or machine after retry or restart.
 
-Tên là **danh tính logic**, không thay thế cơ chế phân vùng dữ liệu. Để an toàn khi chạy song song, mỗi partition cần nhận một phạm vi đầu vào độc lập hoặc có chiến lược xử lý trùng rõ ràng.
+A name is a **logical identity**, not a substitute for data partitioning mechanics. To be safe under concurrent execution, each partition must receive an independent input range or have an explicit duplicate-handling strategy.
 
-## 7. Local và remote partitioning có khác nhau về tên không?
+## 7. Do names differ between local and remote partitioning?
 
-Về ý nghĩa, **không**: manager vẫn tạo các `StepExecution` dựa trên worker name và partition key; mỗi worker xử lý phần dữ liệu từ `ExecutionContext` tương ứng. Điểm khác nhau nằm ở `PartitionHandler` và hạ tầng thực thi.
+Conceptually, **no**: the manager still creates `StepExecution` instances from the worker name and partition key, and each worker processes the data slice from its corresponding `ExecutionContext`. The difference lies in the `PartitionHandler` and execution infrastructure.
 
-| Tiêu chí | Local partitioning | Remote partitioning |
+| Criterion | Local partitioning | Remote partitioning |
 | --- | --- | --- |
-| Nơi chạy worker | Thread trong cùng ứng dụng/JVM | Tiến trình hoặc máy worker khác |
-| Phân phối | `TaskExecutorPartitionHandler` hoặc cấu hình tương đương | Message broker/middleware với manager và worker |
-| Tên `StepExecution` | `invoiceWorker:p0` | `invoiceWorker:p0` (cùng nguyên tắc) |
-| Điều cần đồng bộ | Tên worker trong builder với `Step` được gọi | Tên worker, cách định tuyến và nhận context giữa manager/worker |
-| Giám sát | Thread pool, DB connection pool, partition status | Thêm broker, queue, worker availability, timeout và duplicate delivery |
+| Where workers run | Threads inside the same application/JVM | Separate worker processes or machines |
+| Dispatch | `TaskExecutorPartitionHandler` or equivalent | Message broker/middleware between manager and workers |
+| `StepExecution` name | `invoiceWorker:p0` | `invoiceWorker:p0` (same convention) |
+| What must stay aligned | Worker name in builder and the referenced `Step` | Worker name, routing, and context retrieval between manager/workers |
+| Monitoring | Thread pool, DB connection pool, partition status | Plus broker, queues, worker availability, timeouts, and duplicate delivery |
 
-Trong remote partitioning, đừng đồng nhất tên partition với consumer ID hay hostname. Worker có thể chết, message có thể được chuyển lại; tên logic cần giữ nguyên để trace một partition xuyên suốt vòng đời job. Cần kiểm soát idempotency và cơ chế cập nhật `JobRepository` khi thiết kế môi trường phân tán.
+In remote partitioning, never equate a partition name with a consumer ID or hostname. A worker can crash and a message can be redelivered; the logical name must stay constant to trace a partition across the job lifecycle. You must control idempotency and `JobRepository` updates when designing distributed environments.
 
-## 8. Chẩn đoán lỗi thường gặp
+## 8. Diagnosing common errors
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Cause to check | Mitigation |
 | --- | --- | --- |
-| Metadata có `invoiceWorker:invoiceWorker:p0` | `Partitioner` đã tự thêm worker name vào key | Chỉ trả về key `p0`; để splitter tự ghép tên |
-| Không tìm thấy partition đã hoàn thành khi restart | Worker name hoặc partition key bị đổi | Khôi phục quy tắc đặt tên và đối chiếu metadata của `JobInstance` cũ |
-| Hai partition xử lý trùng dữ liệu | Các `ExecutionContext` có vùng dữ liệu chồng lấn | Kiểm tra `fromId/toId` hoặc danh sách file trước khi tăng song song |
-| Có nhiều partition nhưng chạy tuần tự | `TaskExecutor` không có đủ worker, giới hạn pool hoặc tài nguyên bị nghẽn | Đo thời gian, kiểm tra executor, JDBC pool, lock và IO |
-| Log có cùng tên thread cho nhiều partition | Thread pool tái sử dụng thread | Correlate bằng `stepExecutionId` và `stepName` |
-| Lỗi lưu metadata do tên quá dài | Tổng độ dài worker name + `:` + key vượt giới hạn schema | Rút gọn tên và xác minh DDL |
-| Sau deploy job restart có hành vi bất thường | Thay worker name hoặc logic chia partition trong cùng `JobInstance` | Xem lịch sử execution/context; xác định lại chiến lược restart hoặc chạy job instance mới |
+| Metadata shows `invoiceWorker:invoiceWorker:p0` | `Partitioner` prepended the worker name to the key itself | Return only key `p0`; let the splitter compose the full name |
+| Completed partitions not found on restart | Worker name or partition key changed | Restore naming rules and inspect metadata of the old `JobInstance` |
+| Two partitions process overlapping data | `ExecutionContext` entries have overlapping ranges | Verify `fromId/toId` or file lists before increasing concurrency |
+| Many partitions exist, yet execution is sequential | `TaskExecutor` lacks workers, pool limits, or resource bottlenecks | Measure durations; inspect executor, JDBC pool, locks, and I/O |
+| Logs show the same thread name for multiple partitions | Thread pool reuses threads | Correlate using `stepExecutionId` and `stepName` |
+| Metadata save error due to name length | Total length of worker name + `:` + key exceeds schema limit | Shorten names and verify DDL |
+| Unusual behavior on job restart after deploy | Worker name or partition splitting logic changed for the same `JobInstance` | Inspect execution/context history; revise restart strategy or run a new job instance |
 
-Khi thấy job chậm, trước hết đo throughput từng partition, độ lệch lượng dữ liệu, CPU, IO, số kết nối DB và tình trạng lock. Việc có nhiều tên `StepExecution` không có nghĩa hệ thống đang xử lý thực sự song song hoặc nhanh hơn; tên chỉ hỗ trợ phân tích và quản trị.
+When a job appears slow, first measure per-partition throughput, data volume skew, CPU, I/O, DB connection count, and lock contention. Having many `StepExecution` names does not mean the system is truly running in parallel or faster; names merely aid analysis and operations.
 
-## 9. Tự kiểm tra
+## 9. Self-check
 
-**Câu 1.** Worker step tên `archiveWorker`. `Partitioner` trả về `Map` có khóa `jan` và `feb`. Hai tên `StepExecution` là gì?
+**Question 1.** A worker step is named `archiveWorker`. The `Partitioner` returns a `Map` with keys `jan` and `feb`. What are the two `StepExecution` names?
 
-**Đáp án:** `archiveWorker:jan` và `archiveWorker:feb`.
+**Answer:** `archiveWorker:jan` and `archiveWorker:feb`.
 
-**Câu 2.** Khi restart, có nên tạo khóa `p-<randomUUID>` mới cho mỗi partition?
+**Question 2.** On restart, should you generate a new `p-<randomUUID>` key for each partition?
 
-**Đáp án:** Không. Tên partition phải tái tạo ổn định để đối chiếu với trạng thái thực thi đã lưu. UUID chỉ thích hợp nếu là một định danh cố định được lưu và tái sử dụng qua restart.
+**Answer:** No. Partition names must be reproducibly deterministic to match saved execution state. A UUID is only suitable if it is a fixed identifier saved and reused across restarts.
 
-**Câu 3.** `gridSize(8)` có bảo đảm chạy đúng 8 thread cùng lúc?
+**Question 3.** Does `gridSize(8)` guarantee exactly 8 threads run concurrently?
 
-**Đáp án:** Không. `gridSize` gợi ý số partition; mức đồng thời thực tế do `Partitioner`, `PartitionHandler`, `TaskExecutor` và giới hạn tài nguyên quyết định.
+**Answer:** No. `gridSize` hints the number of partitions; actual concurrency is determined by `Partitioner`, `PartitionHandler`, `TaskExecutor`, and resource limits.
 
-**Câu 4.** Vì sao nên giữ `new StepBuilder("invoiceWorker", ...)` nhất quán với `.partitioner("invoiceWorker", ...)`?
+**Question 4.** Why should `new StepBuilder("invoiceWorker", ...)` match `.partitioner("invoiceWorker", ...)`?
 
-**Đáp án:** Builder đầu tiên đặt tên của logic worker, còn builder thứ hai cung cấp tên gốc để splitter tạo các `StepExecution`. Giữ chúng nhất quán giúp metadata, restart, log và cấu hình remote worker dễ đối chiếu.
+**Answer:** The first builder sets the worker logic step's name, while the second supplies the base name for the splitter to construct `StepExecution` names. Keeping them consistent makes metadata, restarts, logs, and remote worker configs easy to correlate.
 
-## 10. Tài liệu đối chiếu
+## 10. References
 
-- [Spring Batch 5.2 — Scaling and Parallel Processing, mục Partitioning](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): vai trò của `Partitioner`, `ExecutionContext`, `PartitionHandler` và restart.
-- [Spring Batch 5.2 API — SimpleStepExecutionSplitter](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/partition/support/SimpleStepExecutionSplitter.html): quy tắc đặt tên `workerStepName:partitionKey` và trách nhiệm nhận diện partition.
-- [Spring Batch 5.2 API — PartitionStepBuilder](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/step/builder/PartitionStepBuilder.html): các phương thức `partitioner(workerStepName, ...)`, `step(...)`, `gridSize(...)` và `taskExecutor(...)`.
-- [Spring Batch 5.2 API — Partitioner](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/partition/support/Partitioner.html): yêu cầu đối với khóa và `ExecutionContext` của từng partition.
+- [Spring Batch 5.2 — Scaling and Parallel Processing, Partitioning section](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): roles of `Partitioner`, `ExecutionContext`, `PartitionHandler`, and restarts.
+- [Spring Batch 5.2 API — SimpleStepExecutionSplitter](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/partition/support/SimpleStepExecutionSplitter.html): `workerStepName:partitionKey` naming rule and partition identification responsibility.
+- [Spring Batch 5.2 API — PartitionStepBuilder](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/step/builder/PartitionStepBuilder.html): `partitioner(workerStepName, ...)`, `step(...)`, `gridSize(...)`, and `taskExecutor(...)` methods.
+- [Spring Batch 5.2 API — Partitioner](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/partition/support/Partitioner.html): requirements for partition keys and `ExecutionContext`.
 
-**Ghi nhớ:** `StepBuilder` xác định tên gốc của worker, `Partitioner` xác định khóa của từng phần dữ liệu, còn `SimpleStepExecutionSplitter` ghép chúng thành tên `StepExecution` lưu trong metadata. Tên ngắn, rõ và ổn định giúp partitioning được giám sát và restart đáng tin cậy khi mở rộng từ nhiều thread đến nhiều máy.
+**Key takeaway:** `StepBuilder` defines the worker's base name, `Partitioner` defines each slice's key, and `SimpleStepExecutionSplitter` combines them into the `StepExecution` name persisted in metadata. Short, clear, and stable names make partitioning reliably observable and restartable as you scale from multiple threads to multiple machines.

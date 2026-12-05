@@ -1,12 +1,12 @@
-# Thay nhóm lệnh ở cấp lớp bằng cơ chế tương ứng trong 4.x
+# Replacing Class-Level Command Grouping with the 4.x Equivalent
 
-Trong Spring Shell 3.x, annotation @Command có thể đặt ở cấp lớp để cung cấp tiền tố và thông tin nhóm dùng chung cho các method command bên trong. Từ Spring Shell 4, @Command chỉ còn dùng trên method. Cơ chế dành cho nhóm lệnh ở cấp lớp được tách thành annotation @CommandGroup.
+In Spring Shell 3.x, the @Command annotation could be placed at the class level to provide a shared prefix and group metadata for command methods inside it. Starting in Spring Shell 4, @Command is only allowed on methods. The mechanism for class-level command grouping is separated into the @CommandGroup annotation.
 
-Khi nâng cấp, cần chuyển đúng hai ý nghĩa khác nhau: tiền tố dùng để tạo đường dẫn command và tên nhóm dùng để gom command trong màn hình trợ giúp. @CommandGroup thể hiện rõ hai khái niệm này qua prefix và name. Bài sử dụng Spring Shell 4.0.4; @CommandGroup được giới thiệu từ 4.0.2.
+When upgrading, you must accurately migrate two distinct concepts: the prefix used to build the command path and the group name used to organize commands in the help screen. @CommandGroup clearly expresses these two concepts through prefix and name. This lesson uses Spring Shell 4.0.4; @CommandGroup was introduced in 4.0.2.
 
-## 1. Hiểu cách nhóm lệnh ở Spring Shell 3.x
+## 1. Understand Class-Level Command Grouping in Spring Shell 3.x
 
-Trong annotation model mới của Spring Shell 3.x, @Command có thể đặt ở cấp lớp hoặc method. Khi đặt ở lớp, các method command kế thừa một số metadata chung. Ví dụ:
+In the new annotation model of Spring Shell 3.x, @Command could be placed on a class or a method. When placed on a class, command methods inherit shared metadata. Example:
 
 ~~~java
 import org.springframework.shell.command.annotation.Command;
@@ -16,30 +16,30 @@ import org.springframework.shell.command.annotation.Command;
         group = "GitHub Authentication Commands")
 class GitHubCommands {
 
-    @Command(command = "login", description = "Đăng nhập GitHub")
+    @Command(command = "login", description = "Log in to GitHub")
     public String login() {
-        return "Đã đăng nhập GitHub.";
+        return "Logged in to GitHub.";
     }
 
-    @Command(command = "logout", description = "Đăng xuất GitHub")
+    @Command(command = "logout", description = "Log out from GitHub")
     public String logout() {
-        return "Đã đăng xuất GitHub.";
+        return "Logged out from GitHub.";
     }
 }
 ~~~
 
-Tiền tố github auth ở cấp lớp được ghép với tên command ở method. Người dùng gọi:
+The class-level prefix github auth is combined with the method-level command name. Users invoke:
 
 ~~~text
 github auth login
 github auth logout
 ~~~
 
-group là nhãn nhóm hiển thị khi liệt kê command hoặc xem trợ giúp. Nó không tạo thêm thành phần trong đường dẫn command. Tiền tố command mới quyết định phần đầu của tên lệnh.
+group is the group label displayed when listing commands or viewing help. It does not add any segment to the command path. The command prefix is what determines the leading part of the command name.
 
-## 2. Cách tương ứng trong Spring Shell 4.x
+## 2. The Equivalent in Spring Shell 4.x
 
-Trong Spring Shell 4, @Command chỉ được đặt trên method. Dùng @CommandGroup ở cấp lớp để khai báo tiền tố và nhóm dùng chung:
+In Spring Shell 4, @Command is only placed on methods. Use @CommandGroup at the class level to declare the shared prefix and group:
 
 ~~~java
 import org.springframework.shell.core.command.annotation.Command;
@@ -50,73 +50,73 @@ import org.springframework.shell.core.command.annotation.CommandGroup;
         name = "GitHub Authentication Commands")
 class GitHubCommands {
 
-    @Command(name = "login", description = "Đăng nhập GitHub")
+    @Command(name = "login", description = "Log in to GitHub")
     public String login() {
-        return "Đã đăng nhập GitHub.";
+        return "Logged in to GitHub.";
     }
 
-    @Command(name = "logout", description = "Đăng xuất GitHub")
+    @Command(name = "logout", description = "Log out from GitHub")
     public String logout() {
-        return "Đã đăng xuất GitHub.";
+        return "Logged out from GitHub.";
     }
 }
 ~~~
 
-Người dùng vẫn gọi cùng các lệnh:
+Users still invoke the exact same commands:
 
 ~~~text
 github auth login
 github auth logout
 ~~~
 
-@CommandGroup có ba thuộc tính:
+@CommandGroup has three attributes:
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 |---|---|---|
-| prefix | Tiền tố được ghép vào tên các command trong lớp | github auth |
-| name | Tên nhóm hiển thị trong help | GitHub Authentication Commands |
-| description | Mô tả nhóm command | Quản lý đăng nhập và phiên GitHub |
+| prefix | Prefix prepended to the names of commands in the class | github auth |
+| name | Group name displayed in help | GitHub Authentication Commands |
+| description | Description of the command group | Manage GitHub login and sessions |
 
-@CommandGroup được đánh dấu là Spring component, vì vậy lớp vẫn cần nằm trong phạm vi component scan của ứng dụng. Annotation này vừa mô tả nhóm command vừa giúp Spring nhận diện class là bean.
+@CommandGroup is meta-annotated as a Spring component, so the class still needs to be within the application's component scan scope. This annotation both describes the command group and lets Spring recognize the class as a bean.
 
-## 3. Phân biệt prefix, group name và command name
+## 3. Distinguish prefix, group name, and command name
 
-Ba giá trị này có nhiệm vụ khác nhau. Đừng sao chép một chuỗi vào cả ba thuộc tính.
+These three values serve different roles. Do not copy the same string into all three attributes.
 
 ~~~java
 @CommandGroup(
         prefix = "github auth",
         name = "GitHub Authentication Commands",
-        description = "Quản lý xác thực GitHub")
+        description = "Manage GitHub authentication")
 class GitHubCommands {
 
-    @Command(name = "login", description = "Đăng nhập GitHub")
+    @Command(name = "login", description = "Log in to GitHub")
     public String login() {
-        return "Đã đăng nhập.";
+        return "Logged in.";
     }
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- prefix là github auth.
-- name là GitHub Authentication Commands.
-- @Command.name là login.
-- Tên command đầy đủ là github auth login.
+- prefix is github auth.
+- name is GitHub Authentication Commands.
+- @Command.name is login.
+- The full command name is github auth login.
 
-Nếu bỏ prefix, command sẽ chỉ có tên login; name của nhóm không tự trở thành tiền tố command. Ngược lại, nếu đặt prefix là github auth nhưng method name đã là github auth login, đường dẫn có thể bị lặp phần đầu. Hãy để prefix và method name chịu trách nhiệm cho những phần khác nhau của command path.
+If prefix is omitted, the command will simply be named login; the group's name does not automatically become a command prefix. Conversely, if prefix is set to github auth while the method name is already github auth login, the path can end up with duplicated leading segments. Let prefix and the method name each own their distinct parts of the command path.
 
-## 4. Bảng chuyển đổi từ 3.x sang 4.x
+## 4. Migration Mapping Table from 3.x to 4.x
 
-| Spring Shell 3.x | Spring Shell 4.x | Ghi chú |
+| Spring Shell 3.x | Spring Shell 4.x | Notes |
 |---|---|---|
-| @Command(command = "github auth") trên class | @CommandGroup(prefix = "github auth") | Chuyển tiền tố command |
-| @Command(group = "GitHub Authentication Commands") trên class | @CommandGroup(name = "GitHub Authentication Commands") | Chuyển nhãn nhóm |
-| @Command(command = "login") trên method | @Command(name = "login") trên method | command đổi tên thành name |
-| @Command(group = "Special Commands") trên method | @Command(group = "Special Commands") trên method | Có thể ghi đè nhóm của lớp |
-| @Command(description = "...") trên method | @Command(description = "...") trên method | Mô tả command giữ ở method |
+| @Command(command = "github auth") on class | @CommandGroup(prefix = "github auth") | Migrate command prefix |
+| @Command(group = "GitHub Authentication Commands") on class | @CommandGroup(name = "GitHub Authentication Commands") | Migrate group label |
+| @Command(command = "login") on method | @Command(name = "login") on method | command renamed to name |
+| @Command(group = "Special Commands") on method | @Command(group = "Special Commands") on method | Can override the class-level group |
+| @Command(description = "...") on method | @Command(description = "...") on method | Command description remains on method |
 
-Ví dụ chuyển đổi ngắn:
+Short migration example:
 
 ~~~java
 // Spring Shell 3.x
@@ -134,15 +134,15 @@ class CustomerAdminCommands {
 }
 ~~~
 
-## 5. @CommandGroup được thêm từ Spring Shell 4.0.2
+## 5. @CommandGroup Was Added in Spring Shell 4.0.2
 
-@CommandGroup không có trong 4.0.0 và 4.0.1. Javadoc đánh dấu annotation này Since: 4.0.2. Vì vậy, nếu ứng dụng đang ở 4.0.0 hoặc 4.0.1, hãy nâng ít nhất lên 4.0.2 trước khi dùng annotation này. Bài học sử dụng 4.0.4.
+@CommandGroup does not exist in 4.0.0 and 4.0.1. Javadoc marks this annotation Since: 4.0.2. Therefore, if the application is on 4.0.0 or 4.0.1, upgrade to at least 4.0.2 before using this annotation. This lesson uses 4.0.4.
 
-Không nhầm @CommandGroup với thuộc tính group trên @Command. Thuộc tính method-level group vẫn tồn tại trong 4.x và dùng để chỉ định nhóm riêng cho một command. @CommandGroup giúp khai báo tên nhóm mặc định và prefix chung cho các method trong một class.
+Do not confuse @CommandGroup with the group attribute on @Command. The method-level group attribute still exists in 4.x and is used to specify a custom group for an individual command. @CommandGroup declares a default group name and shared prefix for methods in a class.
 
-## 6. Ghi đè group cho một command cụ thể
+## 6. Override the Group for a Specific Command
 
-Thông thường, các command trong cùng lớp thuộc cùng một nhóm. Nếu một method có group riêng, giá trị method-level được ưu tiên cho command đó.
+Usually, commands in the same class belong to the same group. If a method specifies its own group, the method-level value takes precedence for that command.
 
 ~~~java
 import org.springframework.shell.core.command.annotation.Command;
@@ -151,26 +151,26 @@ import org.springframework.shell.core.command.annotation.CommandGroup;
 @CommandGroup(prefix = "github", name = "GitHub Commands")
 class GitHubCommands {
 
-    @Command(name = "login", description = "Đăng nhập GitHub")
+    @Command(name = "login", description = "Log in to GitHub")
     public String login() {
-        return "Đã đăng nhập.";
+        return "Logged in.";
     }
 
     @Command(
             name = "token rotate",
             group = "Credential Management",
-            description = "Thay token truy cập")
+            description = "Rotate access token")
     public String rotateToken() {
-        return "Đã yêu cầu thay token.";
+        return "Token rotation requested.";
     }
 }
 ~~~
 
-Trong ví dụ, cả hai command vẫn có prefix github. Command login thuộc nhóm mặc định GitHub Commands; command token rotate thuộc nhóm Credential Management. Thuộc tính group thay đổi nhãn nhóm, không thay đổi prefix.
+In this example, both commands still have the github prefix. The login command belongs to the default group GitHub Commands; the token rotate command belongs to the Credential Management group. The group attribute changes the group label, not the prefix.
 
-## 7. Khi chỉ cần nhóm hiển thị, không cần prefix
+## 7. When Only a Display Group Is Needed, Without a Prefix
 
-Không phải ứng dụng 3.x nào cũng dùng class-level @Command để tạo tiền tố. Một số ứng dụng chỉ cần gom command vào cùng nhóm help. Khi đó, chỉ chuyển tên nhóm:
+Not every 3.x application used class-level @Command to create a prefix. Some applications only needed to group commands together under the same help section. In that case, migrate only the group name:
 
 ~~~java
 @CommandGroup(name = "Customer Administration")
@@ -178,23 +178,23 @@ class CustomerCommands {
 
     @Command(name = "customer list")
     public String list() {
-        return "Danh sách khách hàng.";
+        return "Customer list.";
     }
 
     @Command(name = "customer disable")
     public String disable() {
-        return "Đã vô hiệu hóa khách hàng.";
+        return "Customer disabled.";
     }
 }
 ~~~
 
-Các tên command vẫn là customer list và customer disable. @CommandGroup.name chỉ quyết định nhóm hiển thị. Không thêm prefix = customer trong trường hợp này vì command name đã chứa phần đó; nếu thêm prefix, tên lệnh sẽ bị lặp thành customer customer list.
+The command names remain customer list and customer disable. @CommandGroup.name only controls the display group. Do not add prefix = customer in this case because the command names already include it; adding a prefix would duplicate it into customer customer list.
 
-## 8. Nếu ứng dụng đang dùng legacy @ShellCommandGroup
+## 8. If the Application Uses Legacy @ShellCommandGroup
 
-Spring Shell 3.x có hai annotation model. Annotation model mới dùng @Command ở cấp lớp/method. Legacy model dùng @ShellComponent, @ShellMethod và có thể dùng @ShellCommandGroup ở cấp lớp hoặc package.
+Spring Shell 3.x has two annotation models. The new annotation model uses @Command at the class/method level. The legacy model uses @ShellComponent, @ShellMethod, and optionally @ShellCommandGroup at the class or package level.
 
-Ví dụ legacy:
+Legacy example:
 
 ~~~java
 import org.springframework.shell.standard.ShellCommandGroup;
@@ -205,14 +205,14 @@ import org.springframework.shell.standard.ShellMethod;
 @ShellCommandGroup("Customer Administration")
 class CustomerCommands {
 
-    @ShellMethod(key = "customer list", value = "Liệt kê khách hàng")
+    @ShellMethod(key = "customer list", value = "List customers")
     public String list() {
-        return "Danh sách khách hàng.";
+        return "Customer list.";
     }
 }
 ~~~
 
-Trong Spring Shell 4, legacy annotations như @ShellComponent, @ShellMethod, @ShellOption và @ShellCommandGroup đã bị loại bỏ. Với ví dụ trên, chuyển sang:
+In Spring Shell 4, legacy annotations such as @ShellComponent, @ShellMethod, @ShellOption, and @ShellCommandGroup have been removed. For the example above, migrate to:
 
 ~~~java
 import org.springframework.shell.core.command.annotation.Command;
@@ -221,20 +221,20 @@ import org.springframework.shell.core.command.annotation.CommandGroup;
 @CommandGroup(name = "Customer Administration")
 class CustomerCommands {
 
-    @Command(name = "customer list", description = "Liệt kê khách hàng")
+    @Command(name = "customer list", description = "List customers")
     public String list() {
-        return "Danh sách khách hàng.";
+        return "Customer list.";
     }
 }
 ~~~
 
-Ở đây chỉ đặt name, không đặt prefix, vì tên command đã là customer list. @ShellCommandGroup legacy chỉ xác định nhãn nhóm; không tự tạo command prefix. Nếu ứng dụng muốn có prefix chung, hãy thêm prefix một cách có chủ đích và điều chỉnh method command name tương ứng.
+Here only name is set, not prefix, because the command name is already customer list. Legacy @ShellCommandGroup only sets the group label; it does not automatically create a command prefix. If the application wants a shared prefix, add prefix intentionally and adjust method command names accordingly.
 
-## 9. Di chuyển nhóm được khai báo ở cấp package
+## 9. Migrating Groups Declared at the Package Level
 
-Legacy @ShellCommandGroup có thể đặt trong package-info.java để áp dụng nhãn nhóm cho các command của package. @CommandGroup trong 4.x có @Target(TYPE), nghĩa là chỉ đặt trên class.
+Legacy @ShellCommandGroup could be placed in package-info.java to apply a group label to commands in that package. @CommandGroup in 4.x has @Target(TYPE), meaning it can only be placed on classes.
 
-Nếu trước đây package có:
+If a package previously had:
 
 ~~~java
 @ShellCommandGroup("Customer Administration")
@@ -243,37 +243,37 @@ package com.example.customer.commands;
 import org.springframework.shell.standard.ShellCommandGroup;
 ~~~
 
-Không thể chuyển nguyên annotation này sang package-info.java trong 4.x. Có hai hướng:
+You cannot move this annotation as-is to package-info.java in 4.x. There are two options:
 
-1. Tạo một hoặc nhiều class command theo nhóm chức năng và đặt @CommandGroup(name = "Customer Administration") trên từng class.
-2. Nếu nhóm nhỏ và không cần class grouping, đặt group = "Customer Administration" trên từng method @Command.
+1. Create one or more command classes organized by functional area and place @CommandGroup(name = "Customer Administration") on each class.
+2. If the group is small and does not need class grouping, set group = "Customer Administration" on each @Command method.
 
-Chọn cách tổ chức sao cho nhóm help phản ánh cấu trúc command dễ hiểu. Không tạo một class khổng lồ chỉ để gom mọi command của package nếu các command không có quan hệ chức năng.
+Choose an organization structure so that help groups reflect an understandable command hierarchy. Do not create one giant class just to group every command in a package if those commands are not functionally related.
 
-## 10. Những metadata cấp lớp không tự động chuyển sang @CommandGroup
+## 10. Class-Level Metadata That Does Not Automatically Transfer to @CommandGroup
 
-@CommandGroup chỉ có ba thuộc tính prefix, name và description. Nó không phải bản sao toàn bộ @Command cấp lớp trong 3.x.
+@CommandGroup only has three attributes: prefix, name, and description. It is not a full replica of class-level @Command in 3.x.
 
-Nếu class-level @Command cũ còn khai báo metadata khác, cần chuyển chúng tới method tương ứng:
+If the old class-level @Command declared other metadata, move it to the corresponding methods:
 
-| Metadata ở class-level 3.x | Cách xử lý trong 4.x |
+| 3.x class-level metadata | Handling in 4.x |
 |---|---|
 | command | @CommandGroup(prefix = ...) |
 | group | @CommandGroup(name = ...) |
-| description | @CommandGroup(description = ...) nếu là mô tả nhóm; nếu là mô tả từng command thì đặt @Command(description = ...) ở method |
-| alias | Chuyển alias cần thiết tới @Command(alias = ...) ở từng method; @CommandGroup không có alias prefix |
-| hidden | Chuyển sang @Command(hidden = ...) cho từng command cần ẩn |
-| interactionMode | Xem lại thiết kế vì InteractionMode đã bị loại bỏ trong 4.x; mode được chọn ở cấp shell |
+| description | @CommandGroup(description = ...) if it describes the group; if it describes individual commands, place @Command(description = ...) on methods |
+| alias | Move necessary aliases to @Command(alias = ...) on each method; @CommandGroup has no prefix alias |
+| hidden | Move to @Command(hidden = ...) for each command that should be hidden |
+| interactionMode | Review the design because InteractionMode was removed in 4.x; mode is chosen at the shell level |
 
-Hãy kiểm tra từng thuộc tính class-level cũ thay vì chỉ thay annotation rồi xóa phần còn lại. Đặc biệt, class-level alias không có thuộc tính tương đương trên @CommandGroup; cần khai báo alias cụ thể cho từng command hoặc thiết kế alias command tường minh.
+Inspect each old class-level attribute rather than swapping the annotation and deleting the rest. In particular, class-level aliases have no equivalent attribute on @CommandGroup; declare explicit aliases per command or design explicit alias commands.
 
-## 11. Đăng ký command sau khi chuyển sang 4.x
+## 11. Command Registration After Migrating to 4.x
 
-@CommandGroup được meta-annotated với @Component, nhưng class vẫn cần nằm trong phạm vi scan của Spring. Các method @Command phải thuộc một Spring-managed bean.
+@CommandGroup is meta-annotated with @Component, yet the class still must be within Spring's scan scope. @Command methods must belong to a Spring-managed bean.
 
-Với Spring Boot 4 và Spring Shell 4, command scanning được auto-configuration bật tự động. Không cần thêm @CommandScan như mô hình 3.x. Nếu không dùng Spring Boot, dùng @EnableCommand để bật command discovery.
+With Spring Boot 4 and Spring Shell 4, command scanning is enabled automatically by auto-configuration. You do not need to add @CommandScan as in the 3.x model. If not using Spring Boot, use @EnableCommand to enable command discovery.
 
-Ví dụ ứng dụng Spring Boot:
+Spring Boot application example:
 
 ~~~java
 import org.springframework.boot.SpringApplication;
@@ -288,11 +288,11 @@ class SpringShellApplication {
 }
 ~~~
 
-Đặt class GitHubCommands trong package được @SpringBootApplication scan. Nếu component scan bị giới hạn hoặc loại package command bằng excludeFilters, command sẽ không được đăng ký dù annotation đúng.
+Place the GitHubCommands class in a package scanned by @SpringBootApplication. If component scanning is restricted or excludes the command package via excludeFilters, commands will not be registered even if the annotations are right.
 
-## 12. Nếu dùng programmatic command registration
+## 12. When Using Programmatic Command Registration
 
-@CommandGroup áp dụng cho annotation-based command class. Nếu ứng dụng định nghĩa command bằng Command.Builder, hãy khai báo tên command đầy đủ và group ngay trên builder:
+@CommandGroup applies to annotation-based command classes. If the application defines commands with Command.Builder, declare the full command name and group directly on the builder:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -305,45 +305,45 @@ Command githubLoginCommand() {
             .name("github auth login")
             .group("GitHub Authentication Commands")
             .execute(context -> {
-                context.outputWriter().println("Đã đăng nhập GitHub.");
+                context.outputWriter().println("Logged in to GitHub.");
                 return ExitStatus.OK;
             });
 }
 ~~~
 
-Trong mô hình này, name(...) là đường dẫn command đầy đủ; group(...) là nhãn hiển thị. Không có class-level @CommandGroup để tự thêm prefix cho command được tạo theo cách programmatic.
+In this model, name(...) is the full command path; group(...) is the display label. There is no class-level @CommandGroup to automatically prepend a prefix to programmatically created commands.
 
-## 13. Các lỗi thường gặp khi migration
+## 13. Common Migration Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| @Command không biên dịch trên class | 4.x chỉ cho phép annotation trên method | Thay annotation class bằng @CommandGroup |
-| Không tìm thấy @CommandGroup | Đang dùng 4.0.0/4.0.1 hoặc dependency không đúng | Nâng lên 4.0.2 trở lên và kiểm tra module core |
-| Command có prefix lặp hai lần | Prefix đã nằm trong method name nhưng vẫn thêm @CommandGroup.prefix | Chọn một nơi chịu trách nhiệm cho prefix |
-| Tên nhóm help bị đổi thành tên command | Đã chuyển nhầm group sang prefix | Chuyển nhãn sang name, prefix chỉ dùng cho đường dẫn |
-| Command không xuất hiện | Class không được Spring scan hoặc chưa bật command discovery trong non-Boot app | Kiểm tra component scan hoặc @EnableCommand |
-| Một command bị xếp sai nhóm | Method có @Command(group = ...) ghi đè group cấp lớp | Kiểm tra group ở method |
-| Alias cũ biến mất | @CommandGroup không có alias | Chuyển alias xuống từng method |
-| Package-level group không còn tác dụng | @CommandGroup chỉ target class | Chuyển metadata lên class hoặc method |
+| @Command does not compile on class | 4.x only allows the annotation on methods | Replace class annotation with @CommandGroup |
+| @CommandGroup not found | Using 4.0.0/4.0.1 or wrong dependency | Upgrade to 4.0.2 or later and check core module |
+| Command has duplicated prefix | Prefix was already in method name while also adding @CommandGroup.prefix | Choose one place responsible for the prefix |
+| Help group name turned into command name | Accidentally moved group to prefix | Move label to name; prefix is only for command paths |
+| Command does not appear | Class is not scanned by Spring or command discovery not enabled in non-Boot app | Check component scan or @EnableCommand |
+| A command is placed in the wrong group | Method has @Command(group = ...) overriding class-level group | Check group on the method |
+| Old aliases disappeared | @CommandGroup has no alias attribute | Move aliases down to each method |
+| Package-level group has no effect | @CommandGroup only targets classes | Move metadata to classes or methods |
 
-## 14. Quy trình migration an toàn
+## 14. Safe Migration Workflow
 
-Thực hiện theo thứ tự để giảm khả năng thay đổi command contract ngoài ý muốn:
+Follow this order to reduce the risk of unintended changes to the command contract:
 
-1. Ghi lại tên command đầy đủ hiện tại, nhãn nhóm help và alias.
-2. Xác định class đang dùng annotation model mới @Command hay legacy @ShellCommandGroup/@ShellMethod.
-3. Tách prefix khỏi nhãn nhóm; không suy ra prefix từ group name.
-4. Thay class-level @Command bằng @CommandGroup(prefix, name, description).
-5. Đổi method-level @Command(command = ...) thành @Command(name = ...).
-6. Chuyển các metadata còn lại như alias, hidden và mô tả về method.
-7. Với legacy package-level group, chia nhóm vào các class hoặc đặt group trên method.
-8. Kiểm tra Spring component scan và command registration.
-9. Chạy help và help cho từng command để kiểm tra tên, nhóm và mô tả.
-10. Chạy smoke test các command cũ bằng chính cú pháp CLI trước khi phát hành.
+1. Record the current full command names, help group labels, and aliases.
+2. Identify whether the class uses the new @Command annotation model or legacy @ShellCommandGroup/@ShellMethod.
+3. Separate the prefix from the group label; do not derive the prefix from the group name.
+4. Replace class-level @Command with @CommandGroup(prefix, name, description).
+5. Change method-level @Command(command = ...) to @Command(name = ...).
+6. Move remaining metadata such as alias, hidden, and descriptions to methods.
+7. For legacy package-level groups, split groups across classes or set group on methods.
+8. Verify Spring component scanning and command registration.
+9. Run help and help for each command to verify names, groups, and descriptions.
+10. Smoke-test old commands using exact existing CLI syntax before releasing.
 
-## 15. Kiểm thử sau khi chuyển nhóm lệnh
+## 15. Testing After Migrating Command Grouping
 
-Một test tốt cần xác nhận cả command path và metadata nhóm. Ví dụ với Spring Shell 4:
+A good test should verify both command paths and group metadata. Example with Spring Shell 4:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -365,16 +365,16 @@ class GitHubCommandsTests {
         var screen = client.sendCommand("github auth login");
 
         ShellAssertions.assertThat(screen)
-                .containsText("Đã đăng nhập GitHub.");
+                .containsText("Logged in to GitHub.");
     }
 }
 ~~~
 
-Ngoài test execution, hãy kiểm tra help output để bảo đảm hai command được liệt kê dưới nhóm GitHub Authentication Commands. Nếu cần xác nhận group metadata ở mức unit, có thể kiểm tra command registry sau khi context khởi tạo; tuy nhiên, test help output phản ánh gần hơn trải nghiệm người dùng.
+Beyond execution tests, check help output to confirm both commands are listed under the GitHub Authentication Commands group. If you need to verify group metadata at the unit level, you can inspect the command registry after context startup; however, testing help output more closely reflects the user experience.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercise
 
-Một ứng dụng Spring Shell 3.x có class ProjectCommands:
+A Spring Shell 3.x application has the ProjectCommands class:
 
 ~~~java
 @Command(command = "project admin", group = "Project Administration")
@@ -388,37 +388,37 @@ class ProjectCommands {
 }
 ~~~
 
-Hãy chuyển sang Spring Shell 4.0.4 và thực hiện:
+Migrate it to Spring Shell 4.0.4 and perform the following:
 
-1. Dùng @CommandGroup để giữ prefix project admin và group name Project Administration.
-2. Chuyển method command sang @Command(name = ...).
-3. Thêm mô tả riêng cho từng command.
-4. Thêm một command project audit thuộc nhóm Audit Commands nhưng vẫn giữ prefix phù hợp.
-5. Kiểm tra help và project admin create/project admin archive.
-6. Viết shell test xác nhận command path cũ vẫn chạy.
-7. Thử bỏ prefix và giải thích sự khác nhau giữa tên nhóm help và tên command.
-8. Nếu class cũ có alias, hãy khai báo alias mới ở từng method và kiểm tra lại.
+1. Use @CommandGroup to preserve the prefix project admin and group name Project Administration.
+2. Convert method commands to @Command(name = ...).
+3. Add a separate description for each command.
+4. Add a project audit command belonging to the Audit Commands group while still keeping the right prefix.
+5. Verify help and project admin create/project admin archive.
+6. Write a shell test confirming the old command paths still run.
+7. Try removing prefix and explain the difference between help group names and command names.
+8. If the old class had aliases, declare new aliases on each method and re-test.
 
-Kết quả cần nộp: source trước/sau, bảng ánh xạ prefix/group/name, test command execution và output help sau migration.
+Deliverables: before/after source, prefix/group/name mapping table, command execution tests, and help output after migration.
 
-## 17. Checklist trước khi hoàn tất migration
+## 17. Pre-Completion Migration Checklist
 
-- [ ] Đã xác định phiên bản Spring Shell cũ và phiên bản 4.x đích.
-- [ ] Nếu dùng @CommandGroup, phiên bản đích từ 4.0.2 trở lên.
-- [ ] Không còn đặt @Command trên class trong source 4.x.
-- [ ] Mỗi command method dùng @Command(name = ...).
-- [ ] Prefix cũ được chuyển sang @CommandGroup.prefix.
-- [ ] Nhãn nhóm cũ được chuyển sang @CommandGroup.name.
-- [ ] Group method-level được giữ hoặc ghi đè có chủ đích.
-- [ ] Không nhân đôi prefix trong method command name.
-- [ ] Alias, hidden, description và metadata khác đã được rà soát riêng.
-- [ ] Legacy @ShellCommandGroup đã được thay bằng @CommandGroup hoặc @Command(group = ...).
-- [ ] Package-level grouping đã được chuyển lên class/method.
-- [ ] Command class nằm trong component scan.
-- [ ] Spring Boot 4 auto-scanning hoặc @EnableCommand cho non-Boot app được cấu hình đúng.
-- [ ] Help output, command path và test execution đều giữ đúng contract mong đợi.
+- [ ] Identified old Spring Shell version and target 4.x version.
+- [ ] If using @CommandGroup, target version is 4.0.2 or later.
+- [ ] No @Command remains on classes in 4.x source code.
+- [ ] Every command method uses @Command(name = ...).
+- [ ] Old prefix migrated to @CommandGroup.prefix.
+- [ ] Old group label migrated to @CommandGroup.name.
+- [ ] Method-level group preserved or intentionally overridden.
+- [ ] No duplicate prefix in method command names.
+- [ ] Aliases, hidden, description, and other metadata reviewed individually.
+- [ ] Legacy @ShellCommandGroup replaced with @CommandGroup or @Command(group = ...).
+- [ ] Package-level grouping moved to classes or methods.
+- [ ] Command classes are within component scan scope.
+- [ ] Spring Boot 4 auto-scanning or @EnableCommand for non-Boot apps configured properly.
+- [ ] Help output, command paths, and test execution all uphold the expected contract.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell — v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide)
 - [Spring Shell 4.0.4 API — CommandGroup](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/CommandGroup.html)

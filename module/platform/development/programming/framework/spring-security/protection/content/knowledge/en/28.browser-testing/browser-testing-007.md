@@ -1,148 +1,148 @@
-# Kiểm tra script hợp lệ, script bị CSP chặn và báo cáo vi phạm
+# Testing Allowed Scripts, CSP-Blocked Scripts, and Violation Reports
 
-**Content Security Policy (CSP)** là một lớp phòng vệ trình duyệt giúp ứng dụng công bố **nguồn và cách thực thi script nào được phép**. Khi trang Spring Boot trả `Content-Security-Policy: script-src 'self'`, trình duyệt có thể cho chạy một file JavaScript tải từ **chính origin của trang**, đồng thời chặn `<script>` inline, inline event handler và `<script src>` từ origin không có trong chính sách. Quan trọng hơn, CSP có hai chế độ cần thử riêng: **enforce** (chặn thật) và **report-only** (báo vi phạm nhưng không chặn vì chính sách đó).
+**Content Security Policy (CSP)** is a browser defense layer that lets an application declare **which script sources and execution mechanisms are permitted**. When a Spring Boot page returns `Content-Security-Policy: script-src 'self'`, the browser allows JavaScript loaded from **the page's own origin** while blocking inline `<script>` blocks, inline event handlers, and `<script src>` tags pointing to unlisted origins. Just as importantly, CSP has two distinct modes to test separately: **enforce** (actually blocks) and **report-only** (reports violations without blocking under that policy).
 
-Trong lúc kiểm thử, đừng gộp các kết luận **“đã tải file JS”**, **“đã chạy script”**, **“browser đã chặn thực thi”** và **“server nhận báo cáo CSP”** thành một. Một script có thể chưa được tải do CSP; một response JS có thể trả `200` nhưng không được thực thi; một vi phạm có thể xuất hiện trong Console mà không có HTTP report vì report delivery là **best effort**. Ngược lại, một trang dùng policy report-only vẫn có thể thực thi script bị đánh dấu vi phạm.
+During testing, never collapse **"JS file downloaded"**, **"script executed"**, **"browser blocked execution"**, and **"server received a report"** into one conclusion. A script may never be downloaded due to CSP; a JS response may return `200` yet never execute; a violation may appear in Console with zero HTTP reports because report delivery is **best-effort**. Conversely, a page using a report-only policy will still execute scripts flagged as violations.
 
-Bài thuộc chương **Kiểm thử trình duyệt** của module **SPRING_SECURITY_HTTP_PROTECTION**, tập trung vào CSRF, CORS, HTTP security headers, CSP, HSTS, HTTP firewall, session và kiểm thử các kịch bản bảo mật trên Spring Security **Servlet lẫn Reactive**. Lab chính sử dụng Spring Boot 3.x, Spring Security Servlet 6.x, Java 17+, một origin local phụ và Playwright; các tình huống chỉ dùng tài nguyên giả do người học kiểm soát.
+This lesson belongs to the **Browser Testing** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module, focusing on CSRF, CORS, HTTP security headers, CSP, HSTS, the HTTP firewall, sessions, and security scenario testing across Spring Security **Servlet and Reactive**. The main lab uses Spring Boot 3.x, Spring Security Servlet 6.x, Java 17+, a secondary local origin, and Playwright; all scenarios use dummy resources controlled by the learner.
 
-**Sau bài học, bạn có thể:** kiểm tra external script cùng origin chạy được, inline/cross-origin script bị CSP chặn; phân biệt `script-src` với `script-src-elem`, `script-src-attr`, `default-src`; đo CSP enforce/report-only, Console và sự kiện `securitypolicyviolation`; tiếp nhận `report-uri`/Reporting API an toàn; hiểu nonce, hash, `strict-dynamic`; chẩn đoán CSP so với CORS, SRI, MIME, sandbox, HTTPS, CSRF; viết test MockMvc/Playwright có đối chứng và đánh giá việc triển khai qua proxy.
+**After this lesson, you will be able to:** verify same-origin external scripts run while inline and cross-origin scripts are blocked by CSP; distinguish `script-src` from `script-src-elem`, `script-src-attr`, and `default-src`; measure enforce vs. report-only CSP, Console output, and `securitypolicyviolation` events; safely receive `report-uri`/Reporting API payloads; understand nonces, hashes, and `strict-dynamic`; separate CSP from CORS, SRI, MIME checks, sandboxes, HTTPS, and CSRF; write controlled MockMvc/Playwright tests; and evaluate reverse-proxy deployments.
 
-## 1. Threat model: CSP giúp giảm tác hại của script không mong muốn như thế nào?
+## 1. Threat model: how does CSP reduce harm from unwanted scripts?
 
-Ứng dụng web có thể có các vị trí nhận dữ liệu đầu vào: bình luận, tìm kiếm, mô tả sản phẩm, rich text hoặc dữ liệu bên thứ ba. Nếu phần dữ liệu ấy bị xử lý sai thành HTML/JavaScript, kẻ tấn công có thể tìm cách chạy script trong origin của ứng dụng (**cross-site scripting, XSS**). CSP không sửa lỗi output escaping/injection, nhưng là **phòng vệ chiều sâu** có thể hạn chế một số con đường tải/thực thi script.
+Web apps contain many input surfaces: comments, search boxes, product descriptions, rich text, or third-party data. If that data is improperly rendered as HTML/JavaScript, an attacker can try to execute scripts within the application's origin (**cross-site scripting, XSS**). CSP does not fix missing output escaping or injection bugs, yet provides **defense in depth** that restricts paths for loading and executing scripts.
 
-Ví dụ trang trả một policy:
+For example, when a page returns:
 
 ```http
 Content-Security-Policy: default-src 'none'; script-src 'self'; object-src 'none'; base-uri 'none'
 ```
 
-thì browser hiện đại thường:
+modern browsers typically behave as follows:
 
-| Thành phần trên trang | `script-src 'self'` cho chạy? | Giải thích |
+| Element on the page | Allowed by `script-src 'self'`? | Explanation |
 | --- | --- | --- |
-| `<script src="/lab/assets/allowed.js"></script>` | **Có**, nếu các policy khác cũng cho phép | File nằm cùng origin, path hợp lệ |
-| `<script>console.log("inline")</script>` | **Không** | Inline script không được cấp nonce/hash hoặc `'unsafe-inline'` |
-| `<button onclick="doSomething()">` | **Không** | Inline event handler bị hạn chế; có nuance với `script-src-attr` |
-| `<script src="http://127.0.0.1:8081/foreign.js"></script>` | **Không** | Khác origin và không được allow-list |
-| `eval("...")` / `new Function("...")` | **Không** theo policy này | Thiếu `'unsafe-eval'` |
-| JavaScript hợp lệ dùng `addEventListener(...)` | **Có** | Listener được đăng ký từ script đã được phép chạy |
+| `<script src="/lab/assets/allowed.js"></script>` | **Yes**, if other policies allow it | Same origin and valid path |
+| `<script>console.log("inline")</script>` | **No** | Inline script lacks a nonce/hash or `'unsafe-inline'` |
+| `<button onclick="doSomething()">` | **No** | Inline event handler restricted; `script-src-attr` nuances apply |
+| `<script src="http://127.0.0.1:8081/foreign.js"></script>` | **No** | Different origin and not on the allow-list |
+| `eval("...")` / `new Function("...")` | **No** under this policy | Lacks `'unsafe-eval'` |
+| Legitimate JS using `addEventListener(...)` | **Yes** | Listener registered from an already-allowed script |
 
-**Không coi CSP là biện pháp duy nhất chống XSS.** Hãy tiếp tục escape/output encode theo ngữ cảnh, dùng template/sanitizer an toàn, tránh chèn HTML không tin cậy, có authentication/authorization, CSRF và cookie/session protection đúng threat model. Một script đã được CSP tin cậy nhưng tồn tại lỗ hổng DOM XSS vẫn có thể gây hại.
+**Never treat CSP as your sole XSS defense.** Continue context-aware output escaping/encoding, use safe templates/sanitizers, avoid injecting untrusted HTML, and maintain proper authentication, authorization, CSRF, and cookie/session protections. A CSP-trusted script containing a DOM XSS flaw can still cause harm.
 
-### Phạm vi đạo đức và bảo mật của lab
+### Ethical and security boundaries of the lab
 
-Mọi “script bị chặn” ở đây chỉ đổi một dòng trạng thái HTML giả hoặc ghi `console.log`, **không thu thập cookie, token, dữ liệu tài khoản hoặc gửi request tới bên thứ ba**. Chỉ thử trên hệ thống local/HTTPS test do bạn kiểm soát. CSP violation report có thể chứa URL hoặc nội dung nhạy cảm; endpoint nhận báo cáo phải coi dữ liệu là **không tin cậy**.
+Every "blocked script" here merely updates a dummy HTML status line or logs to `console.log`—it **never harvests cookies, tokens, account data, or contacts third-party hosts**. Test only on local or HTTPS test systems you control. CSP violation reports can carry sensitive URLs or excerpts; receiving endpoints must treat incoming reports as **untrusted data**.
 
-## 2. Năm tầng cần quan sát khi kiểm thử CSP script
+## 2. Five layers to observe when testing script CSP
 
 ```mermaid
 flowchart TD
-    A["HTML tạo script element hoặc lệnh inline"] --> B{"Policy CSP cho phép?"}
-    B -- "Không" --> C["Browser chặn request/thực thi và tạo violation"]
-    B -- "Có" --> D["Có thể gửi GET JavaScript"]
-    D --> E{"HTTP/network/MIME/SRI đều hợp lệ?"}
-    E -- "Không" --> F["Script không chạy vì nguyên nhân khác CSP"]
-    E -- "Có" --> G["Script được thực thi"]
-    C --> H["Console và securitypolicyviolation event"]
-    H --> I["Report-uri/report-to nếu có thể gửi"]
-    G --> J["Ứng dụng/UI cập nhật"]
+    A["HTML creates script element or inline code"] --> B{"Does CSP policy allow it?"}
+    B -- "No" --> C["Browser blocks request/execution and creates violation"]
+    B -- "Yes" --> D["Can dispatch JavaScript GET"]
+    D --> E{"HTTP/network/MIME/SRI all valid?"}
+    E -- "No" --> F["Script fails to run for non-CSP reason"]
+    E -- "Yes" --> G["Script executes"]
+    C --> H["Console and securitypolicyviolation event"]
+    H --> I["report-uri/report-to if deliverable"]
+    G --> J["App/UI updates"]
 ```
 
-| Tầng | Điều cần khẳng định | Bằng chứng |
+| Layer | What to confirm | Evidence |
 | --- | --- | --- |
-| **Policy** | Browser nhận header `Content-Security-Policy` nào, enforce hay report-only? | Network → Response Headers |
-| **Network** | External JS có actual GET không, trả MIME/status gì? | Network → JS/All |
-| **Execution** | Script có thực sự chạy, cập nhật DOM hoặc đăng ký handler không? | UI/DOM và Playwright |
-| **Violation** | Có CSP directive vi phạm, browser báo gì? | Console, `securitypolicyviolation` event |
-| **Reporting** | Server nhận report không, đã xử lý an toàn chưa? | Endpoint telemetry; không dựa vào report count tuyệt đối |
+| **Policy** | Which `Content-Security-Policy` header reached the browser—enforce or report-only? | Network → Response Headers |
+| **Network** | Did external JS send an actual GET, and with what MIME/status? | Network → JS/All |
+| **Execution** | Did the script actually run, update the DOM, or attach handlers? | UI/DOM and Playwright |
+| **Violation** | Which CSP directive triggered, and what did the browser report? | Console, `securitypolicyviolation` event |
+| **Reporting** | Did the server receive reports and handle them safely? | Endpoint telemetry; never assert exact report counts |
 
-**Một script bị chặn tải bởi CSP có thể không tạo GET tới origin script.** Ngược lại, browser có thể nhận response JavaScript rồi từ chối **thực thi** vì MIME type, integrity check hoặc cơ chế khác. Không dùng mỗi HTTP `200` để tuyên bố CSP cho script chạy.
+**A script blocked by CSP may never dispatch a GET to the script origin.** Conversely, the browser may receive a JavaScript response and still refuse to **execute** it due to MIME type, SRI, or another check. Never use HTTP `200` alone to claim CSP allowed a script to run.
 
-## 3. `Content-Security-Policy` và `Content-Security-Policy-Report-Only`
+## 3. `Content-Security-Policy` vs. `Content-Security-Policy-Report-Only`
 
-Hai tên HTTP response header rất dễ bị nhầm:
+Two HTTP response header names are easily confused:
 
 ```http
 Content-Security-Policy: script-src 'self'
 ```
 
-Header **enforce**: vi phạm bị browser chặn theo chính sách, ngoài các hình thức báo lỗi/telemetry được hỗ trợ.
+**Enforce** header: violations are blocked by the browser per policy, alongside supported error/telemetry reporting.
 
 ```http
 Content-Security-Policy-Report-Only: script-src 'self'; report-uri /lab/csp-reports
 ```
 
-Header **report-only**: vi phạm có thể được phát hiện/báo cáo, nhưng **chính report-only policy không ngăn script chạy**. Nếu cùng response có **một CSP enforce khác**, enforce policy vẫn có thể chặn script.
+**Report-only** header: violations are detected and reported, yet **this report-only policy does not block execution**. If the same response also carries an **enforcing CSP**, that enforcing policy can still block the script.
 
-| Trường hợp | Inline script không nonce/hash | Console | HTTP report |
+| Scenario | Inline script without nonce/hash | Console | HTTP report |
 | --- | --- | --- | --- |
-| Chỉ CSP enforce `script-src 'self'` | **Bị chặn** | Thường có violation | Có thể gửi nếu policy khai báo reporting endpoint |
-| Chỉ CSP report-only `script-src 'self'` | **Được chạy** nếu không bị lớp khác chặn | Thường có cảnh báo report-only | Có thể gửi nếu khai báo endpoint |
-| Cả enforce lẫn report-only | Theo **enforce** policy | Có thể có cả hai loại báo | Phụ thuộc cả hai policies và delivery |
-| Không có CSP | Không bị CSP chặn | Không có CSP violation từ policy đó | Không có CSP report từ policy đó |
+| Enforce CSP `script-src 'self'` only | **Blocked** | Usually logs violation | May be sent if policy declares a reporting endpoint |
+| Report-only CSP `script-src 'self'` only | **Executes** unless blocked elsewhere | Usually logs report-only warning | May be sent if endpoint declared |
+| Both enforce and report-only | Follows **enforce** policy | May log both notices | Depends on both policies and delivery |
+| No CSP | Not blocked by CSP | No CSP violation from that policy | No CSP report from that policy |
 
-**Report-only không phải bảo vệ chống XSS.** Nó hữu ích để đo mức tương thích trước khi siết chính sách. Không để một policy **chỉ** report-only trong production rồi tuyên bố ứng dụng đã chặn script không tin cậy.
+**Report-only is not XSS protection.** It is useful for measuring compatibility before tightening enforcement. Never leave a policy **solely** in report-only mode in production and claim the app blocks untrusted scripts.
 
-## 4. Các directive quyết định script nào được phép
+## 4. Directives governing which scripts are permitted
 
-| Directive / source expression | Vai trò |
+| Directive / source expression | Role |
 | --- | --- |
-| `script-src` | Quy tắc tổng thể cho nguồn và một số kiểu thực thi script |
-| `script-src-elem` | Quy tắc cho `<script>` elements khi khai báo; fallback theo CSP |
-| `script-src-attr` | Quy tắc cho script attributes như `onclick` khi khai báo |
-| `default-src` | Fallback cho nhiều fetch directives, bao gồm script khi không có directive cụ thể |
-| `'self'` | Chính origin của **tài liệu**: scheme, host, port phù hợp |
-| `'none'` | Không cho nguồn nào trong directive đó |
-| `https://cdn.example.test` | Nguồn được allow cụ thể theo scheme/host (và port nếu nêu) |
-| `'nonce-<giá trị>'` | Cho inline/external script element có nonce khớp theo CSP |
-| `'sha256-<base64>'` | Cho nội dung inline có hash khớp chính xác |
-| `'strict-dynamic'` | Trust propagation từ script nonce/hash tin cậy sang script tải động trong CSP3 |
-| `'unsafe-inline'` | Mở rộng thực thi inline; không nên dùng đại trà |
-| `'unsafe-eval'` | Cho phép cơ chế eval/chuỗi mã trong các ngữ cảnh bị CSP hạn chế; cần tránh |
-| `report-uri` / `report-to` | Cấu hình báo cáo vi phạm; **không** quyết định script được chạy |
+| `script-src` | Overall rules for script sources and certain execution modes |
+| `script-src-elem` | Rules specifically for `<script>` elements when declared; falls back per CSP |
+| `script-src-attr` | Rules specifically for inline script attributes like `onclick` when declared |
+| `default-src` | Fallback for many fetch directives, including scripts when more specific directives are absent |
+| `'self'` | **The document's exact origin**: matching scheme, host, and port |
+| `'none'` | Allows no sources for that directive |
+| `https://cdn.example.test` | Specific allowed origin by scheme/host (and port if specified) |
+| `'nonce-<value>'` | Allows inline/external script elements carrying a matching nonce per CSP |
+| `'sha256-<base64>'` | Allows inline script content matching that exact hash |
+| `'strict-dynamic'` | Propagates trust from nonce/hash-trusted scripts to dynamically loaded scripts in CSP3 |
+| `'unsafe-inline'` | Allows inline execution broadly; avoid general use |
+| `'unsafe-eval'` | Allows eval/string-to-code mechanisms normally blocked by CSP; avoid |
+| `report-uri` / `report-to` | Configures violation reporting; **does not** alter which scripts run |
 
-### `default-src` không phải tùy chọn bỏ qua
+### `default-src` is not a no-op
 
-Nếu chỉ có:
+If a response specifies only:
 
 ```http
 Content-Security-Policy: default-src 'self'
 ```
 
-thì nhiều browser áp dụng `'self'` làm **fallback cho script**. Inline `<script>` vẫn bị chặn nếu không có nonce/hash hoặc chính sách cho inline; không phải tất cả script đều được phép. Nhưng khi bạn khai báo `script-src` riêng, hãy đọc theo **quy tắc fallback và mức ưu tiên** của CSP3 (`script-src-elem`/`script-src-attr`) thay vì chỉ nhìn mỗi `default-src`.
+many browsers apply `'self'` as a **fallback for scripts**. Inline `<script>` blocks remain blocked without a nonce/hash or inline permission; not all scripts are allowed. Once you declare `script-src` explicitly, follow CSP3 **fallback and precedence rules** (`script-src-elem`/`script-src-attr`) rather than looking only at `default-src`.
 
-### `script-src 'self'` không có nghĩa same-site
+### `script-src 'self'` does not mean same-site
 
-Trang `http://localhost:8080` và file JS ở `http://localhost:8081` khác **origin** vì port khác, dù chúng thường same-site. `'self'` không tự cho phép origin port 8081. Tương tự, `https://app.example.test` và `https://cdn.example.test` có thể cùng site nhưng **khác origin**; nếu muốn cho CDN đó, phải có chính sách phù hợp.
+A page at `http://localhost:8080` and a JS file at `http://localhost:8081` have different **origins** due to port, even though they are usually same-site. `'self'` does not allow port 8081. Likewise, `https://app.example.test` and `https://cdn.example.test` may share a site yet are **different origins**; allowing that CDN requires explicit policy configuration.
 
-## 5. Đọc header ở đúng response: chính sách của trang chứa script
+## 5. Inspect headers on the right response: the hosting document's policy
 
-Với:
+For:
 
 ```html
 <script src="http://127.0.0.1:8081/foreign.js"></script>
 ```
 
-policy `script-src` dùng để quyết định được tải/thực thi file là **CSP của document chứa thẻ script** — ví dụ response `http://localhost:8080/lab/enforce` — **không phải** CSP được server static gắn riêng lên `foreign.js`. Một JS resource có `200` và không có CSP header vẫn có thể bị parent document CSP từ chối.
+the `script-src` policy deciding whether that file loads and executes is the **CSP of the document containing the script tag**—e.g. the response for `http://localhost:8080/lab/enforce`—**not** any CSP header attached separately to `foreign.js` by the static server. A JS resource returning `200` with no CSP header of its own can still be blocked by the parent document's CSP.
 
-Khi debug, mở Network → chọn **Document** `/lab/enforce` hoặc `/lab/report-only` → xem **Response Headers**. Sau đó tìm request script. Nếu script chưa từng được tải do CSP, URL foreign có thể không có actual GET hoặc xuất hiện dòng “blocked:csp” theo browser. Đừng chỉ mở trực tiếp `foreign.js` và tuyên bố nó chạy được trong trang.
+When debugging, open Network → select the **Document** `/lab/enforce` or `/lab/report-only` → check **Response Headers**. Then inspect the script request. If CSP blocked loading beforehand, the foreign URL may show no actual GET or appear as `blocked:csp` depending on browser. Never open `foreign.js` directly in a tab and claim it runs inside the page.
 
-## 6. Mô hình lab: một tài liệu, hai chính sách
+## 6. Lab architecture: one document, two policies
 
-Ta cố ý dùng **cùng một HTML template** cho hai đường dẫn để mọi khác biệt về kết quả chủ yếu đến từ response policy:
+We intentionally share **one HTML template** across two routes so differences in behavior stem from the response policy:
 
-| Thành phần | URL | Chức năng |
+| Component | URL | Function |
 | --- | --- | --- |
-| Trang **enforce** | `http://localhost:8080/lab/enforce` | Chạy self-hosted script; chặn inline và foreign script |
-| Trang **report-only** | `http://localhost:8080/lab/report-only` | Ghi nhận vi phạm nhưng **không chặn** script vì policy đó |
-| Self-hosted script | `http://localhost:8080/lab/assets/allowed.js` | Cập nhật UI bằng `addEventListener` |
-| Observer script | `http://localhost:8080/lab/assets/observer.js` | Bắt `securitypolicyviolation` từ sớm |
-| Foreign script thử nghiệm | `http://127.0.0.1:8081/foreign.js` | Chỉ đánh dấu một field trong HTML giả |
-| Report sink | `POST http://localhost:8080/lab/csp-reports` | Nhận report và chỉ đếm |
-| Report telemetry | `GET http://localhost:8080/lab/report-stats` | Đọc số report đã nhận |
-| Trang nonce riêng (mở rộng) | `http://localhost:8080/lab/nonce` | Minh họa nonce mới mỗi response |
+| **Enforce** page | `http://localhost:8080/lab/enforce` | Runs self-hosted script; blocks inline and foreign scripts |
+| **Report-only** page | `http://localhost:8080/lab/report-only` | Logs violations yet **does not block** scripts under that policy |
+| Self-hosted script | `http://localhost:8080/lab/assets/allowed.js` | Updates UI via `addEventListener` |
+| Observer script | `http://localhost:8080/lab/assets/observer.js` | Captures `securitypolicyviolation` early |
+| Foreign test script | `http://127.0.0.1:8081/foreign.js` | Sets a single marker in dummy HTML |
+| Report sink | `POST http://localhost:8080/lab/csp-reports` | Receives reports and only increments a counter |
+| Report telemetry | `GET http://localhost:8080/lab/report-stats` | Reads received report count |
+| Dedicated nonce page (extension) | `http://localhost:8080/lab/nonce` | Demonstrates a fresh nonce per response |
 
 ```mermaid
 flowchart LR
@@ -156,11 +156,11 @@ flowchart LR
     R --> T
 ```
 
-Lab chỉ chạy trên loopback, không dùng tài khoản hoặc dịch vụ thật, không tải thư viện CDN không do mình quản lý. **JavaScript ở foreign origin chỉ chứa một thao tác vô hại để nhìn thấy sự khác biệt**, không thực hiện kết nối ra internet.
+The lab runs strictly on loopback, uses no real accounts or services, and loads no external CDN libraries. **JavaScript on the foreign origin performs only a harmless DOM update to reveal the difference**, making no external network calls.
 
-## 7. SecurityFilterChain Servlet: enforce và report-only tách riêng
+## 7. Servlet `SecurityFilterChain`: separating enforce and report-only
 
-Với Spring Boot 3.x / Spring Security 6.x, chuẩn bị dependency:
+With Spring Boot 3.x / Spring Security 6.x, include:
 
 ```text
 spring-boot-starter-web
@@ -170,14 +170,14 @@ spring-boot-starter-test       (test scope)
 spring-security-test          (test scope)
 ```
 
-File `application.properties` của **lab**:
+`application.properties` for the **lab**:
 
 ```properties
 server.port=8080
 server.servlet.session.cookie.http-only=true
 ```
 
-Cấu hình `CspLabSecurity.java`:
+Configure `CspLabSecurity.java`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -189,7 +189,7 @@ import org.springframework.security.web.SecurityFilterChain;
 @Configuration
 public class CspLabSecurity {
 
-    // Policy cố ý giống hệt giữa hai chế độ.
+    // Policy kept identical across both modes intentionally.
     private static final String POLICY =
         "default-src 'none'; " +
         "script-src 'self'; " +
@@ -224,8 +224,8 @@ public class CspLabSecurity {
             .securityMatcher("/lab/**")
             .authorizeHttpRequests(auth -> auth
                 .anyRequest().permitAll())
-            // Báo cáo tự động của browser không mang CSRF token.
-            // Miễn trừ duy nhất endpoint report, không tắt CSRF toàn cục.
+            // Automatic browser reports carry no CSRF token.
+            // Exempt ONLY the report sink; never disable CSRF globally.
             .csrf(csrf -> csrf
                 .ignoringRequestMatchers("/lab/csp-reports"))
             .headers(headers -> headers
@@ -236,27 +236,27 @@ public class CspLabSecurity {
 }
 ```
 
-**Giải thích từng quyết định:**
+**Explanation of decisions:**
 
-1. Chain `@Order(1)` khớp **chỉ** `/lab/report-only`, trả `Content-Security-Policy-Report-Only` với cùng `script-src 'self'`. Inline/foreign script có thể chạy vì không bị **policy này** chặn.
-2. Chain `@Order(2)` khớp các đường dẫn lab còn lại, trả `Content-Security-Policy` enforce và giữ security headers mặc định khác của Spring Security.
-3. `permitAll()` chỉ giúp lab không cần đăng nhập, **không vô hiệu CSRF** ở những POST khác. Chỉ `POST /lab/csp-reports` được miễn CSRF để trình duyệt tự gửi violation report không có token. Endpoint này phải được xem như một điểm tiếp nhận **dữ liệu không tin cậy**, không phải API ghi nghiệp vụ.
-4. `report-uri /lab/csp-reports` là đường dẫn cùng origin, giúp tránh vấn đề báo cáo cross-origin không cần thiết trong lab. Delivery có thể bị chặn bởi browser extension, privacy policy hoặc request rớt mạng.
-5. `.contentSecurityPolicy(...)` không có nghĩa `script-src` đã được bật mặc định trên mọi ứng dụng Spring Security. **Bạn chủ động cấu hình CSP**, còn Spring Security thông dụng có các default headers khác như XFO, `X-Content-Type-Options`.
+1. The `@Order(1)` chain matches **only** `/lab/report-only` and emits `Content-Security-Policy-Report-Only` with `script-src 'self'`. Inline and foreign scripts run because **this policy** does not block them.
+2. The `@Order(2)` chain matches the remaining lab paths, emits enforcing `Content-Security-Policy`, and retains Spring Security's default security headers.
+3. `permitAll()` merely avoids login in the lab **without disabling CSRF** on other POSTs. Only `POST /lab/csp-reports` is CSRF-exempt so browsers can deliver tokenless violation reports. Treat that endpoint strictly as an **untrusted ingestion sink**, never as a business write API.
+4. `report-uri /lab/csp-reports` is same-origin, avoiding unnecessary cross-origin report delivery issues in the lab. Delivery can still be blocked by browser extensions, privacy rules, or network drops.
+5. `.contentSecurityPolicy(...)` does not mean `script-src` is enabled automatically in every Spring Security app. **You configure CSP explicitly**, whereas Spring Security defaults cover headers like XFO and `X-Content-Type-Options`.
 
-**Phạm vi:** đoạn cấu hình giả định Spring Security 6.x có DSL `reportOnly()` trên `ContentSecurityPolicyConfig`. Kiểm tra chính API/version đang dùng và **đối chiếu tên response header thật**; không lấy sự tồn tại của một bean làm bằng chứng policy đã áp dụng.
+**Scope:** this configuration assumes Spring Security 6.x providing `reportOnly()` on `ContentSecurityPolicyConfig`. Check the exact API/version you use and **verify the emitted response header name** rather than assuming a bean configuration guarantees runtime output.
 
-### Vì sao không gửi cả enforce và report-only cho cùng phép thử?
+### Why not send both enforce and report-only in the same test?
 
-Nếu cùng response có **enforce CSP** chặn inline và **report-only CSP** cũng báo inline, bạn sẽ thấy inline **không chạy**, dù report-only đúng nguyên tắc. Để chứng minh riêng report-only “báo nhưng không chặn”, lab tách route sao cho `/lab/report-only` **không nhận enforce policy nào khác có script-src chặt hơn**. Reverse proxy có thể vô tình thêm enforce policy; khi đó phải kiểm tra response cuối cùng.
+If one response carries an **enforcing CSP** blocking inline scripts alongside a **report-only CSP** flagging inline scripts, the inline script **will not run**, masking report-only behavior. To cleanly isolate report-only's "report without blocking" behavior, `/lab/report-only` **must not receive another stricter enforcing script policy**. Reverse proxies can accidentally inject an enforcing policy, so always check the final response.
 
-### CORS và CSRF không thay thế CSP
+### CORS and CSRF do not replace CSP
 
-Một `<script src="http://127.0.0.1:8081/foreign.js">` kiểu **classic script** có thể được browser tải và thực thi **không cần ACAO**, nếu CSP cho phép. Với module script hoặc `fetch`, quy tắc CORS có thể khác. `CsrfFilter` chủ yếu kiểm tra unsafe HTTP requests, không quyết định inline JavaScript được chạy. CSP script policy là lớp phòng vệ khác với CORS và CSRF.
+A **classic script** `<script src="http://127.0.0.1:8081/foreign.js">` can be loaded and executed by the browser **without ACAO**, provided CSP allows it. For module scripts or `fetch`, CORS rules differ. `CsrfFilter` primarily guards unsafe HTTP requests and does not stop inline JavaScript from running. CSP script policy is a distinct defense layer from CORS and CSRF.
 
-## 8. Controller trả cùng HTML và tiếp nhận báo cáo tối thiểu
+## 8. Controller serving shared HTML and minimal report collection
 
-Tạo `CspLabController.java`:
+Create `CspLabController.java`:
 
 ```java
 import java.util.Map;
@@ -277,7 +277,7 @@ public class CspLabController {
 
     @GetMapping({"/lab/enforce", "/lab/report-only"})
     String page() {
-        // Hai response body giống nhau; policy khác nhau theo chain.
+        // Identical response body; policy differs by filter chain.
         return "csp-lab";
     }
 
@@ -286,15 +286,15 @@ public class CspLabController {
     ResponseEntity<Void> collectReport(
             @RequestBody(required = false) String body) {
 
-        // Giới hạn minh họa ở ứng dụng. Production cần giới hạn
-        // body ngay ở server/proxy, rate-limit và validate JSON schema.
+        // Application-level demo limit. Production must enforce body size
+        // limits at server/proxy, rate-limit, and validate JSON schema.
         if (body == null || body.length() > 12_000) {
             return ResponseEntity.status(
                 HttpStatus.PAYLOAD_TOO_LARGE).build();
         }
 
-        // KHÔNG log body; có thể có document-uri,
-        // blocked-uri, source-file và dữ liệu không đáng tin.
+        // DO NOT log body; it may contain document-uri,
+        // blocked-uri, source-file, and untrusted input.
         reportsReceived.incrementAndGet();
         return ResponseEntity.noContent().build();
     }
@@ -310,114 +310,114 @@ public class CspLabController {
 }
 ```
 
-**Quan trọng:** `reportsReceived` chỉ đếm số request tới endpoint. Nó **không** phải số vi phạm thực tế, vì một HTTP request Reporting API có thể chứa **nhiều report**, có thể bị dedupe/batch, hoặc browser không gửi do offline/privacy/adblock. `@RequestBody String` chỉ giúp code dễ học; một receiver production phải cấu hình giới hạn body **trước khi đọc toàn bộ**, xác thực schema/content type, giảm cardinality và lưu dữ liệu đã được scrub theo chính sách retention.
+**Important:** `reportsReceived` counts only HTTP requests arriving at the endpoint. It is **not** the exact violation count, because a single Reporting API request can batch **multiple reports**, browsers dedupe/batch them, or offline/privacy/adblock settings drop them. `@RequestBody String` keeps the demo concise; a production collector must bound body size **before buffering**, validate schema/content type, cap cardinality, and scrub stored data under a retention policy.
 
-Trong bài này **không** lưu `document-uri`, `blocked-uri`, URL query, cookies hoặc stack trace. Client hoàn toàn có thể giả mạo report bằng HTTP POST vì endpoint không yêu cầu authentication/CSRF; **không dùng report để ra quyết định phân quyền hoặc xử lý sự cố an ninh mà không có đối chứng**.
+In this lesson we **never** store `document-uri`, `blocked-uri`, URL queries, cookies, or stack traces. Any client can forge POSTs to an unauthenticated/CSRF-exempt report sink; **never drive authorization decisions or security incident actions solely from report telemetry without independent verification**.
 
-### Tại sao chỉ miễn CSRF cho report sink?
+### Why exempt only the report sink from CSRF?
 
-Browser tự gửi CSP violation report, không mang hidden field `_csrf` hay header CSRF của ứng dụng. Nếu giữ CSRF matcher mặc định trên `/lab/csp-reports`, request báo cáo có thể nhận `403` và telemetry biến mất. **Miễn trừ rất hẹp** chỉ cho endpoint thu thập không thay đổi nghiệp vụ, không suy từ đó rằng các route POST của ứng dụng được miễn CSRF.
+Browsers dispatch CSP violation reports automatically without attaching an app's `_csrf` hidden field or CSRF header. Leaving the default CSRF matcher on `/lab/csp-reports` causes report requests to fail with `403`, dropping telemetry. Apply a **narrow exemption** strictly to the non-mutating collector endpoint—never infer that app POST routes can omit CSRF.
 
-Trong ứng dụng thật, endpoint nhận report phải được bảo vệ khỏi **spam/DoS**, áp dụng giới hạn tốc độ và kích thước, không thực hiện truy vấn/callback tới `blocked-uri`, và không tự động tin `document-uri` do client gửi.
+In production, protect report receivers against **spam and DoS** with rate and payload-size limits, never fetch or callback `blocked-uri`, and never implicitly trust client-supplied `document-uri` values.
 
-## 9. HTML lab: tự tạo một script hợp lệ và ba trường hợp vi phạm
+## 9. Lab HTML: creating one allowed script and three violation cases
 
-Tạo template `src/main/resources/templates/csp-lab.html`:
+Create `src/main/resources/templates/csp-lab.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <title>CSP script lab</title>
 </head>
 <body>
   <h1>Enforce vs Report-Only — CSP script</h1>
-  <p>Đường dẫn hiện tại:
-    <output id="route">Chưa xác định</output>
+  <p>Current path:
+    <output id="route">Unknown</output>
   </p>
 
   <p>External same-origin:
-    <output id="external-status">CHƯA chạy</output>
+    <output id="external-status">NOT run</output>
   </p>
   <p>Inline script:
-    <output id="inline-status">CHƯA chạy</output>
+    <output id="inline-status">NOT run</output>
   </p>
   <p>External cross-origin:
-    <output id="foreign-status">CHƯA chạy</output>
+    <output id="foreign-status">NOT run</output>
   </p>
   <p>Inline onclick handler:
-    <output id="handler-status">CHƯA chạy</output>
+    <output id="handler-status">NOT run</output>
   </p>
   <p>Violation event:
-    <output id="violation-status">Chưa nhận</output>
+    <output id="violation-status">Not received</output>
   </p>
 
-  <button id="safe-click">Listener từ JS cùng origin</button>
+  <button id="safe-click">Listener from same-origin JS</button>
   <button id="inline-click"
-          onclick="document.querySelector('#handler-status').textContent='ĐÃ chạy'">
+          onclick="document.querySelector('#handler-status').textContent='RAN'">
     Inline onclick
   </button>
 
-  <!-- Observer từ same-origin chạy TRƯỚC các tình huống vi phạm. -->
+  <!-- Same-origin observer runs BEFORE violation cases. -->
   <script src="/lab/assets/observer.js"></script>
 
-  <!-- Một inline script bị enforce CSP chặn. -->
+  <!-- Inline script blocked by enforcing CSP. -->
   <script>
-    document.querySelector("#inline-status").textContent = "ĐÃ chạy";
+    document.querySelector("#inline-status").textContent = "RAN";
   </script>
 
-  <!-- External JS hợp lệ từ chính origin của document. -->
+  <!-- Valid external JS from the document's own origin. -->
   <script src="/lab/assets/allowed.js"></script>
 
-  <!-- Script classic từ origin khác: bị enforce chặn. -->
+  <!-- Classic script from another origin: blocked by enforce. -->
   <script src="http://127.0.0.1:8081/foreign.js"></script>
 </body>
 </html>
 ```
 
-Trong môi trường lab, toàn bộ URL đều thuộc hai HTTP servers do bạn sở hữu. **Không dùng file JS từ website lạ**, không dùng thư viện analytics thật trong bài đo, và không đưa tài khoản có dữ liệu cá nhân vào trang.
+In the lab, every URL points to one of two HTTP servers you own. **Never load JS from unknown external sites**, never embed real analytics SDKs in test measurements, and never place personal account data on the page.
 
-### Bốn điểm phải chú ý
+### Four details to watch
 
-- External same-origin script có source `/lab/assets/allowed.js`, được `script-src 'self'` cho phép.
-- Inline `<script>...</script>` không có nonce/hash nên bị **enforce** chặn.
-- Inline attribute `onclick="..."` bị chặn trong enforce; test bằng **click button**, không chỉ nhìn HTML chứa attribute.
-- Foreign **classic script** ở `127.0.0.1:8081` là origin khác với `localhost:8080`, nên bị `script-src 'self'` chặn. Trong **report-only**, script có thể chạy mà không cần foreign server gửi ACAO, do cách classic `<script src>` hoạt động.
+- The same-origin external script loads from `/lab/assets/allowed.js`, permitted by `script-src 'self'`.
+- Inline `<script>...</script>` lacks a nonce/hash and is blocked under **enforce**.
+- The inline attribute `onclick="..."` is blocked under enforce; test by **clicking the button**, not just inspecting HTML attributes.
+- The foreign **classic script** on `127.0.0.1:8081` differs in origin from `localhost:8080`, so `script-src 'self'` blocks it. Under **report-only**, it can run without the foreign server sending ACAO due to how classic `<script src>` tags load.
 
-**Đừng dùng cùng tên “ngoại origin” và “ngoại site” thay cho nhau:** CSP `'self'` dựa trên **origin**, không phải schemeful site. Cũng không nhầm `script-src 'self'` với `frame-ancestors 'self'`: chúng kiểm soát các thao tác khác nhau.
+**Do not swap "cross-origin" and "cross-site":** CSP `'self'` checks **origin**, not schemeful site. Nor should you confuse `script-src 'self'` with `frame-ancestors 'self'`: they govern entirely different actions.
 
-## 10. File JavaScript hợp lệ: không cần inline handler
+## 10. Allowed JavaScript file: no inline handler needed
 
-Tạo `src/main/resources/static/lab/assets/allowed.js`:
+Create `src/main/resources/static/lab/assets/allowed.js`:
 
 ```javascript
 "use strict";
 
 document.querySelector("#route").textContent = location.pathname;
-document.querySelector("#external-status").textContent = "ĐÃ chạy";
+document.querySelector("#external-status").textContent = "RAN";
 
-// addEventListener được đăng ký từ JS hợp lệ,
-// không cần onclick="" trong HTML.
+// addEventListener registered from valid JS,
+// without needing onclick="" in HTML.
 document.querySelector("#safe-click").addEventListener("click", () => {
   document.querySelector("#external-status").textContent =
-    "ĐÃ click bằng listener hợp lệ";
+    "CLICKED via valid listener";
 });
 ```
 
-Vì script được đặt cuối `<body>` **sau các element UI**, `querySelector` tìm được element ngay. Trong một cấu trúc khác có `defer`/module, cần kiểm tra DOM timing.
+Because the script tag sits at the end of `<body>` **after the UI elements**, `querySelector` finds them immediately. In layouts using `defer` or modules, check DOM readiness timing.
 
-Khi mở **cả** `/lab/enforce` và `/lab/report-only`, external script cùng origin phải cập nhật:
+When opening **both** `/lab/enforce` and `/lab/report-only`, the same-origin external script must update:
 
 ```text
-External same-origin: ĐÃ chạy
+External same-origin: RAN
 ```
 
-Nếu không, đừng vội kết luận CSP chặn: xem Network status, MIME type, URL/context path, cache và Console JavaScript error. Đây là **đối chứng dương** chứng minh trang không bị cấu hình CSP quá chặt khiến mọi script đều bất hoạt.
+If not, do not immediately blame CSP blocking: inspect Network status, MIME type, URL/context path, caching, and Console JavaScript errors. This is your **positive control** proving CSP isn't misconfigured so tightly that all scripts fail.
 
-## 11. Observer: bắt sự kiện `securitypolicyviolation` sớm
+## 11. Observer: capturing `securitypolicyviolation` early
 
-Tạo `src/main/resources/static/lab/assets/observer.js`:
+Create `src/main/resources/static/lab/assets/observer.js`:
 
 ```javascript
 "use strict";
@@ -425,8 +425,8 @@ Tạo `src/main/resources/static/lab/assets/observer.js`:
 const recentViolations = [];
 
 document.addEventListener("securitypolicyviolation", event => {
-  // Chỉ lưu metadata đã giới hạn; không log blockedURI/documentURI
-  // vì chúng có thể chứa URL nhạy cảm.
+  // Store bounded metadata only; never log blockedURI/documentURI
+  // since they may contain sensitive URLs.
   const item = {
     directive: event.effectiveDirective,
     disposition: event.disposition,
@@ -443,19 +443,19 @@ document.addEventListener("securitypolicyviolation", event => {
 });
 ```
 
-Vì `observer.js` nằm trước inline/foreign scripts trong HTML, listener có cơ hội được đăng ký **trước khi những script sau đó vi phạm CSP**. Dù vậy, `securitypolicyviolation` không được xem là cơ chế telemetry **bảo đảm 100%** trên mọi browser hoặc mọi thời điểm; policy có thể chặn một thao tác trước khi script observer tải được.
+Because `observer.js` precedes the inline and foreign scripts in HTML, its listener registers **before subsequent scripts violate CSP**. Even so, `securitypolicyviolation` is not a **100% guaranteed** telemetry channel across all browsers or timings; a policy might block something before the observer loads.
 
-**Cần phân biệt:**
+**Key fields to distinguish:**
 
-- `event.disposition` thường là `"enforce"` hoặc `"report"` (report-only).
-- `event.effectiveDirective` có thể là `script-src-elem` hoặc `script-src-attr` tùy loại vi phạm và browser; đừng hard-code chỉ chấp nhận `script-src`.
-- `event.blockedURI` và `event.documentURI` có thể tiết lộ URL. Trong bài học chỉ hiển thị **directive/disposition** và tổng số sự kiện.
+- `event.disposition` is typically `"enforce"` or `"report"` (report-only).
+- `event.effectiveDirective` may be `script-src-elem` or `script-src-attr` depending on violation type and browser; never hard-code checking only `script-src`.
+- `event.blockedURI` and `event.documentURI` can leak URLs. This lesson displays only **directive/disposition** and event count.
 
-Observer là một **script đã được CSP cho phép**; chính nó cũng có thể bị chặn nếu về sau bạn thay `script-src`, thêm `script-src-elem`, SRI hoặc proxy CSP. Do đó server-side reports và browser DevTools vẫn là các nguồn đối chiếu độc lập.
+The observer itself is a **CSP-permitted script**; if you later restrict `script-src`, `script-src-elem`, SRI, or add a proxy CSP, the observer could be blocked too. Server reports and DevTools remain essential independent checks.
 
-## 12. Static server origin khác: file JavaScript hoàn toàn vô hại
+## 12. Cross-origin static server: completely harmless JavaScript file
 
-Tạo thư mục độc lập trên máy làm lab:
+Create a standalone folder on your lab machine:
 
 ```text
 csp-foreign-script-lab/
@@ -469,7 +469,7 @@ import http from "node:http";
 
 const foreignScript = `
   "use strict";
-  document.querySelector("#foreign-status").textContent = "ĐÃ chạy";
+  document.querySelector("#foreign-status").textContent = "RAN";
   window.__foreignLabScriptRan = true;
 `;
 
@@ -494,159 +494,159 @@ http.createServer((request, response) => {
 });
 ```
 
-Chạy trong thư mục vừa tạo:
+Run in that folder:
 
 ```bash
 node foreign-server.mjs
 ```
 
-**Cố ý không có `Access-Control-Allow-Origin`** trên response foreign script. Với **classic `<script src>`**, browser có thể tải/thực thi từ origin khác **mà không cần CORS response permission**, nếu document CSP cho phép. Với **module script**, `fetch`, `crossorigin` hoặc một số yêu cầu SRI, cơ chế CORS khác; đừng rút quy tắc quá rộng.
+**`Access-Control-Allow-Origin` is intentionally omitted** on the foreign script response. With a **classic `<script src>`**, the browser can fetch and execute cross-origin scripts **without CORS response headers** whenever the document's CSP allows. With **module scripts**, `fetch`, `crossorigin`, or some SRI setups, CORS rules differ; never overgeneralize.
 
-Server chỉ bind IPv4 loopback `127.0.0.1`. Nếu máy dùng IPv6 hoặc port đã bị chiếm, cần cấu hình đúng loopback; **không** mở ra LAN/Internet chỉ để chạy bài. Với lab thực tế, cả backend port 8080 và server port 8081 đều thuộc quyền kiểm soát của người học.
+The server binds only IPv4 loopback `127.0.0.1`. If your system uses IPv6 or the port is busy, configure loopback accordingly; **never** bind to LAN/internet interfaces just for a lab. In this lab, both port 8080 and port 8081 belong strictly to the learner.
 
-### Tại sao không cấp ACAO cho foreign script?
+### Why omit ACAO on the foreign script?
 
-Vì mục tiêu là **chứng minh CSP có thể chặn classic script ngay cả khi server file tồn tại và có HTTP 200**, còn **report-only không chặn script đó**. Thêm CORS không giúp sửa một vi phạm `script-src 'self'`; nó còn khiến các hiện tượng dễ bị đánh đồng. Nếu sau này đổi sang `<script type="module">`, cần tạo một test khác với CORS và MIME thích hợp.
+Because the objective is **proving CSP blocks a classic script even when the file exists and serves HTTP 200**, while **report-only lets that script run**. Adding CORS does not fix a `script-src 'self'` violation and only muddies the concepts. If you later switch to `<script type="module">`, build a separate test checking CORS and MIME properly.
 
-## 13. Thử nghiệm A: CSP enforce cho external self, chặn inline và foreign
+## 13. Experiment A: enforcing CSP runs self external, blocks inline and foreign
 
-Khởi động Spring Boot ở port 8080 và Node server ở `127.0.0.1:8081`. Mở browser context/profile thử nghiệm sạch, vào:
+Start Spring Boot on port 8080 and the Node server on `127.0.0.1:8081`. Open a clean test browser context/profile and visit:
 
 ```text
 http://localhost:8080/lab/enforce
 ```
 
-Đặt DevTools **Network → All** và **Console** ở trạng thái quan sát, khi cần bật **Preserve log** và **Disable cache**.
+Keep DevTools **Network → All** and **Console** open, enabling **Preserve log** and **Disable cache** as needed.
 
-### Kết quả kỳ vọng trên UI
+### Expected UI outcomes
 
-| Phần tử | Kết quả kỳ vọng |
+| Element | Expected result |
 | --- | --- |
-| `#external-status` | **`ĐÃ chạy`** từ `allowed.js` |
-| `#inline-status` | Vẫn `CHƯA chạy` |
-| `#foreign-status` | Vẫn `CHƯA chạy` |
-| `#handler-status` sau khi click | Vẫn `CHƯA chạy` |
-| `#violation-status` | Thường hiển thị event `disposition=enforce` sau một hoặc nhiều vi phạm |
-| `#safe-click` sau khi click | External status đổi thành `ĐÃ click bằng listener hợp lệ` |
+| `#external-status` | **`RAN`** from `allowed.js` |
+| `#inline-status` | Remains `NOT run` |
+| `#foreign-status` | Remains `NOT run` |
+| `#handler-status` after clicking | Remains `NOT run` |
+| `#violation-status` | Usually displays an event with `disposition=enforce` after violations |
+| `#safe-click` after clicking | External status changes to `CLICKED via valid listener` |
 
-Response của document phải có:
+The document response must carry:
 
 ```http
 Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; report-uri /lab/csp-reports
 ```
 
-Chuỗi whitespace/format có thể khác nếu hạ tầng chuẩn hóa header, nhưng cần kiểm tra đủ các directive trọng yếu và **đúng tên header enforce**.
+Whitespace or formatting may vary if infrastructure normalizes headers, yet verify all key directives and the **correct enforcing header name**.
 
-### Network và Console có thể khác nhau thế nào?
+### How Network and Console views differ
 
-- GET `/lab/assets/observer.js`: **gửi**, script chạy, đăng ký listener.
-- GET `/lab/assets/allowed.js`: **gửi**, script chạy, UI đổi.
-- Inline `<script>`: **không có URL file riêng để GET**, bị chặn **thực thi**.
-- Inline `onclick`: sự kiện click có thể xảy ra nhưng **handler bị CSP từ chối thực thi**.
-- Foreign `<script src="http://127.0.0.1:8081/foreign.js">`: browser có thể chặn ngay từ bước chuẩn bị tải; foreign server **có thể không thấy GET**. Nếu Network hiển thị một entry `blocked:csp`, đừng coi đó là HTTP status từ server foreign.
-- Console có thể nêu `Refused to execute inline script` hoặc `Refused to load the script` vì vi phạm directive. Thông điệp đầy đủ không ổn định giữa browser/version.
+- GET `/lab/assets/observer.js`: **sent**, script runs, attaches listener.
+- GET `/lab/assets/allowed.js`: **sent**, script runs, updates UI.
+- Inline `<script>`: **no separate file URL to GET**, blocked at **execution**.
+- Inline `onclick`: click occurs, yet **the handler is blocked from executing by CSP**.
+- Foreign `<script src="http://127.0.0.1:8081/foreign.js">`: browser can block before fetching; the foreign server **may receive zero GETs**. If Network displays a `blocked:csp` entry, never mistake it for an HTTP status from the foreign server.
+- Console logs notices like `Refused to execute inline script` or `Refused to load the script` citing the violated directive. Exact wording varies across browsers and versions.
 
-**Kết luận đúng:** **script được phép và script bị chặn có thể tồn tại trên cùng một document**. CSP không phải công tắc tắt toàn bộ JavaScript; nó hạn chế nguồn/hình thức thực thi theo policy.
+**Accurate conclusion:** **permitted scripts and blocked scripts can coexist on the same document**. CSP is not a master switch disabling all JavaScript; it restricts sources and execution forms per policy.
 
-### Nếu external self cũng bị chặn?
+### What if even the self-hosted external script is blocked?
 
-Kiểm tra status `200`, MIME `text/javascript`, `X-Content-Type-Options`, path, CSP `script-src-elem` nếu có, SRI và lỗi syntax. Nếu document thực nhận thêm một policy từ proxy chặt hơn `script-src 'self'`, script self cũng có thể bị từ chối. Đừng “sửa nhanh” bằng `'unsafe-inline'` trước khi xác định nguyên nhân.
+Check HTTP `200`, MIME `text/javascript`, `X-Content-Type-Options`, path, any `script-src-elem` directive, SRI, and syntax errors. If a proxy adds a second policy stricter than `script-src 'self'`, even self-hosted scripts can be blocked. Never "quick-fix" with `'unsafe-inline'` before finding the root cause.
 
-## 14. Thử nghiệm B: report-only ghi vi phạm nhưng không thực thi lệnh chặn
+## 14. Experiment B: report-only logs violations without blocking
 
-Trong **browser context mới** hoặc tab riêng không bị ảnh hưởng policy trước, mở:
+In a **fresh browser context** or isolated tab unaffected by earlier state, visit:
 
 ```text
 http://localhost:8080/lab/report-only
 ```
 
-Response của **document** phải có:
+The **document** response must contain:
 
 ```http
 Content-Security-Policy-Report-Only: default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; report-uri /lab/csp-reports
 ```
 
-và **không có** `Content-Security-Policy` enforce khác áp dụng script restriction tương tự.
+and **no** enforcing `Content-Security-Policy` applying equivalent script restrictions.
 
-### Kết quả kỳ vọng
+### Expected outcomes
 
-| Thành phần | Trong enforce | Trong report-only |
+| Item | Under enforce | Under report-only |
 | --- | --- | --- |
-| JS same-origin | Chạy | Chạy |
-| Inline `<script>` | Chặn | **Chạy** |
-| Inline `onclick` sau click | Chặn | **Chạy** |
-| Foreign classic script | Chặn | **Chạy** nếu tải thành công |
-| `securitypolicyviolation` | `disposition=enforce` | Thường `disposition=report` |
-| Báo cáo tới server | Có thể gửi | Có thể gửi |
+| Same-origin JS | Runs | Runs |
+| Inline `<script>` | Blocked | **Runs** |
+| Inline `onclick` after click | Blocked | **Runs** |
+| Foreign classic script | Blocked | **Runs** if loaded cleanly |
+| `securitypolicyviolation` | `disposition=enforce` | Usually `disposition=report` |
+| Server report | May be sent | May be sent |
 
-Trong report-only, các dòng `Inline script` và `External cross-origin` trên UI có thể chuyển thành `ĐÃ chạy`. Khi click **Inline onclick**, `handler-status` cũng đổi. Console vẫn có thể cảnh báo vi phạm **policy report-only**; sự tồn tại của cảnh báo **không đồng nghĩa script bị chặn**.
+Under report-only, `Inline script` and `External cross-origin` in the UI change to `RAN`. Clicking **Inline onclick** also updates `handler-status`. Console still prints warnings for the **report-only policy**; seeing a warning **does not mean the script was blocked**.
 
-**Lưu ý:** nếu browser không tải được `foreign.js` vì server chưa chạy, MIME sai, TLS/network hoặc một enforce policy khác, script vẫn không chạy. Report-only chỉ nói rằng **report-only policy không chặn** nó; các điều kiện tải/thực thi khác vẫn có hiệu lực.
+**Note:** if the browser cannot load `foreign.js` because the server is down, MIME is wrong, TLS/network fails, or another enforcing policy exists, the script still won't run. Report-only means only that **the report-only policy did not block it**; all other loading and execution rules still apply.
 
-### Không dùng report-only để cấp quyền tùy tiện
+### Never treat report-only as permissive protection
 
-Khi làm rollout CSP cho production, sử dụng report-only một thời gian để thu thập các script hợp lệ đang bị chính sách tương lai đánh dấu; sau đó chuyển sang enforce với allow-list/nonce/hash đã được kiểm thử. **Không** xây business logic dựa trên việc report-only “cho tất cả script chạy” vì bản thân đó **không phải phòng vệ**.
+When rolling out CSP in production, run report-only temporarily to discover legitimate scripts flagged by the candidate policy, then switch to enforce with tested allow-lists/nonces/hashes. **Never** build security assumptions on report-only "letting scripts run", because report-only provides **zero execution protection**.
 
-## 15. Thử nghiệm C: kiểm tra inline event handler khác `addEventListener`
+## 15. Experiment C: inline event handlers vs. `addEventListener`
 
-Hai cách gắn handler có vẻ tương đương về UI nhưng khác về CSP:
+Two handler styles look similar in UI behavior yet behave very differently under CSP:
 
 ```html
-<!-- Inline attribute: vi phạm dưới CSP script-src 'self'. -->
+<!-- Inline attribute: violates CSP script-src 'self'. -->
 <button onclick="doAction()">Inline onclick</button>
 
-<!-- Không có inline JS; listener được đăng ký từ script hợp lệ. -->
+<!-- No inline JS; listener attached from an allowed script. -->
 <button id="safe-action">External listener</button>
 <script src="/lab/assets/actions.js"></script>
 ```
 
-Trong `/lab/assets/actions.js`:
+Inside `/lab/assets/actions.js`:
 
 ```javascript
 document.querySelector("#safe-action").addEventListener(
   "click", () => {
-    console.log("Chạy từ external script đã được CSP cho phép");
+    console.log("Ran from CSP-permitted external script");
   }
 );
 ```
 
-Khi `script-src 'self'` đang enforce và không có policy nới inline attributes, **listener đăng ký trong external script hợp lệ vẫn chạy**, còn inline attribute bị từ chối. Đó là động lực phổ biến để **loại bỏ inline handlers** trong codebase thay vì thêm `'unsafe-inline'`.
+When `script-src 'self'` is enforced without loosening inline attributes, **the listener attached by the permitted external script runs**, while the inline attribute is rejected. This is the primary reason to **eliminate inline handlers** across a codebase rather than adding `'unsafe-inline'`.
 
-### `javascript:` URL và `eval`
+### `javascript:` URLs and `eval`
 
-Các mẫu như:
+Patterns such as:
 
 ```html
-<a href="javascript:doAction()">Link dùng javascript: URL</a>
+<a href="javascript:doAction()">Link using javascript: URL</a>
 ```
 
-hoặc:
+or:
 
 ```javascript
 eval("doAction()");
 ```
 
-cũng chịu hạn chế CSP tương ứng; không nên xây UI hoặc công cụ template trên những khả năng này khi áp dụng chính sách script chặt. Thay bằng route/link thường, `addEventListener`, ES modules và parser không thực thi chuỗi mã.
+are likewise restricted by CSP; never build UIs or templating around them under a strict script policy. Replace them with normal routes/links, `addEventListener`, ES modules, and parsers that never evaluate code strings.
 
-### `script-src-attr` có thể khác `script-src-elem`
+### `script-src-attr` can differ from `script-src-elem`
 
-Nếu thêm:
+If you configure:
 
 ```http
 Content-Security-Policy: script-src 'self'; script-src-attr 'none'; script-src-elem 'self'
 ```
 
-thì browser dùng chính sách riêng cho **thuộc tính inline** và **script elements**. Một test chỉ thử `<script src>` không đủ để chứng minh `onclick` đã bị chặn. Tương tự, nếu `script-src-elem` được nới rộng hơn `script-src`, script elements có thể có behavior khác inline evaluation APIs. Phải kiểm tra từng loại thực thi trong ứng dụng thật.
+the browser applies separate policies to **inline attributes** vs. **script elements**. Testing only `<script src>` does not prove `onclick` was blocked. Likewise, widening `script-src-elem` beyond `script-src` gives script elements different behavior from inline evaluation APIs. Test every execution surface in your app.
 
-## 16. Thử nghiệm D: theo dõi báo cáo vi phạm từ browser
+## 16. Experiment D: observing browser violation reports
 
-Khi policy có:
+When the policy specifies:
 
 ```http
 Content-Security-Policy: script-src 'self'; report-uri /lab/csp-reports
 ```
 
-browser **có thể** gửi request POST tới report sink. Một payload legacy thường có hình dạng:
+the browser **may** send a POST to the report sink. A legacy payload typically looks like:
 
 ```json
 {
@@ -661,9 +661,9 @@ browser **có thể** gửi request POST tới report sink. Một payload legacy
 }
 ```
 
-Đây là **payload mô phỏng cấu trúc**, không phải bảo đảm mọi trường hoặc giá trị luôn xuất hiện. Browser có thể rút gọn `blocked-uri`, source-file, line/column, sample và URI vì quyền riêng tư. `status-code` trong report nói về document/response liên quan, **không phải status của report POST**.
+This is a **structural example**, not a guarantee that every field or value appears identically. Browsers may truncate or omit `blocked-uri`, source-file, line/column, samples, and URIs for privacy. `status-code` inside the report refers to the associated document/response—**not the status of the report POST itself**.
 
-Một báo cáo legacy `report-uri` thường dùng:
+A legacy `report-uri` POST typically sends:
 
 ```http
 POST /lab/csp-reports HTTP/1.1
@@ -672,55 +672,55 @@ Content-Type: application/csp-report
 {"csp-report":{...}}
 ```
 
-Endpoint của lab trả `204 No Content`. Trong browser, mở DevTools → Network → All, lọc `csp-reports` để xem có request hay không. **Không xuất HAR chưa làm sạch**, vì payload có thể chứa `document-uri`, `blocked-uri` hoặc source data.
+The lab endpoint replies `204 No Content`. In the browser, open DevTools → Network → All and filter `csp-reports` to see if requests fired. **Never export unsanitized HAR files**, because payloads can contain `document-uri`, `blocked-uri`, or source excerpts.
 
-### Vì sao số report có thể ít hơn số violation?
+### Why can report counts be lower than violation counts?
 
-- Browser có thể gom, dedupe, giới hạn tần suất hoặc trì hoãn report.
-- Extension/privacy setting có thể chặn gửi report.
-- Request bị mất khi tab đóng, navigation quá nhanh, offline hoặc reporting cache.
-- Policy không có `report-uri`/`report-to` hợp lệ thì không có network report dù Console báo vi phạm.
-- Nhiều report có thể được gửi trong một request khi dùng Reporting API.
-- Vi phạm đã được báo cho JavaScript qua `securitypolicyviolation` nhưng **không nhất thiết** có network report thành công.
+- Browsers may batch, dedupe, rate-limit, or delay reports.
+- Extensions or privacy settings may suppress reporting.
+- Requests can drop on fast tab close, navigation, offline state, or reporting cache limits.
+- Policies lacking a valid `report-uri`/`report-to` emit no network reports even when Console shows violations.
+- Multiple reports can arrive in a single Reporting API request.
+- Violations surfaced to JS via `securitypolicyviolation` do **not guarantee** a network report succeeded.
 
-Vì thế **không dùng số lượng HTTP reports chính xác làm assertion bắt buộc trong browser CI**. Hãy kiểm tra script allowed/blocked qua DOM và policy headers; network reporting được kiểm tra **bổ sung, có tính best effort**.
+Therefore **never make exact HTTP report counts a required assertion in browser CI**. Verify allowed/blocked scripts via the DOM and policy headers; treat network reporting as **supplementary, best-effort telemetry**.
 
-### Bước đo an toàn
+### Safe check step
 
-Mở trang same-origin khác:
+Open another same-origin page:
 
 ```text
 http://localhost:8080/lab/report-stats
 ```
 
-Nếu report được gửi thành công, bạn có thể thấy:
+When reports were delivered, you may see:
 
 ```json
 {"reportsReceived":3}
 ```
 
-Con số trên là **ví dụ**, có thể khác hoặc bằng `0` tùy browser. Không kết luận “CSP không hoạt động” chỉ vì counter không tăng. Kiểm tra trước tiên response CSP, Console violation và DOM execution.
+The number above is **illustrative**—it can differ or be `0` depending on browser. Never conclude "CSP isn't working" merely because the counter stayed at zero. Check the response CSP, Console violations, and DOM execution first.
 
-## 17. `report-uri` và Reporting API `report-to`: không phải cùng một định dạng
+## 17. `report-uri` vs. Reporting API `report-to`: different formats
 
-Trong hệ thống hiện đại, có thể gặp hai cách khai báo đích báo cáo:
+Modern setups can use two ways to declare report destinations:
 
-**Cách truyền thống — CSP `report-uri`:**
+**Legacy syntax — CSP `report-uri`:**
 
 ```http
 Content-Security-Policy: script-src 'self'; report-uri /lab/csp-reports
 ```
 
-Browser có thể gửi một JSON object bọc trong `{"csp-report": {...}}` với MIME type `application/csp-report`.
+The browser sends a JSON object wrapped in `{"csp-report": {...}}` with MIME type `application/csp-report`.
 
-**Cách Reporting API — `Reporting-Endpoints` + CSP `report-to`:**
+**Reporting API — `Reporting-Endpoints` + CSP `report-to`:**
 
 ```http
 Reporting-Endpoints: csp-endpoint="/lab/csp-reports"
 Content-Security-Policy: script-src 'self'; report-to csp-endpoint; report-uri /lab/csp-reports
 ```
 
-Browser hỗ trợ Reporting API có thể gửi một **array of reports** với MIME type `application/reports+json` và các trường như `type`, `url`, `body`. Một payload minh họa:
+Browsers supporting Reporting API can send a **JSON array of reports** with MIME type `application/reports+json` and fields like `type`, `url`, and `body`. Illustrative payload:
 
 ```json
 [
@@ -736,55 +736,55 @@ Browser hỗ trợ Reporting API có thể gửi một **array of reports** vớ
 ]
 ```
 
-Đây là ví dụ cấu trúc, **không phải JSON schema duy nhất** của mọi browser/version. Sự hỗ trợ `report-to`, `Reporting-Endpoints`, chính sách bảo mật khi gửi endpoint và việc ưu tiên `report-uri` khác nhau theo browser; một số client hỗ trợ `report-to` có thể **bỏ qua `report-uri` khi cả hai cùng xuất hiện**. Không xem chúng như hai báo cáo chắc chắn đều được gửi.
+This is a structural illustration, **not the sole JSON schema** across every browser/version. Support for `report-to`, `Reporting-Endpoints`, endpoint security rules, and precedence over `report-uri` varies by browser; clients supporting `report-to` often **ignore `report-uri` when both appear**. Never assume both formats fire on every violation.
 
-### Tại sao lab ưu tiên `report-uri`?
+### Why does the lab prefer `report-uri`?
 
-Vì bài này cần tập trung vào **CSP script execution** và cách đọc sự khác biệt enforce/report-only. `report-uri` với same-origin POST có thể dễ quan sát trong nhiều môi trường; sau khi thành thạo, mở rộng sang `Reporting-Endpoints` và thiết kế receiver hỗ trợ **cả định dạng legacy lẫn Reporting API**.
+Because this lesson focuses on **CSP script execution** and enforce vs. report-only behavior. Same-origin `report-uri` POSTs are easy to observe across environments; once comfortable, expand to `Reporting-Endpoints` and build a collector supporting **both legacy and Reporting API formats**.
 
-### Receiver phải xem report là dữ liệu không tin cậy
+### Collectors must treat reports as untrusted data
 
-Một request báo cáo có thể chứa:
+An incoming report request can contain:
 
-- `document-uri`: URL trang xảy ra vi phạm, có thể có query parameters nhạy cảm.
-- `blocked-uri`/`blockedURL`: URL tài nguyên bị từ chối, có thể bị rút gọn hoặc không xuất hiện.
-- `source-file`, `line-number`, `column-number`, `sample`: thông tin vị trí, đôi khi chứa đoạn mã.
-- `effective-directive`, `original-policy`, `disposition`: metadata về policy.
+- `document-uri`: URL where the violation occurred, possibly containing sensitive query parameters.
+- `blocked-uri`/`blockedURL`: URL of the rejected resource, possibly truncated or omitted.
+- `source-file`, `line-number`, `column-number`, `sample`: location metadata, occasionally carrying code snippets.
+- `effective-directive`, `original-policy`, `disposition`: policy metadata.
 
-Endpoint có thể bị **client khác giả mạo payload** vì không có user authentication/CSRF; không được dùng report count làm bằng chứng tuyệt đối về tấn công, không tự động gọi `blocked-uri` để kiểm chứng, không lưu payload thô vô hạn và không gửi dữ liệu report tới analytics bên ngoài khi chưa đánh giá quyền riêng tư.
+Because the endpoint lacks user authentication/CSRF, **external clients can forge payloads**; never treat report counts as absolute proof of attack, never automatically fetch `blocked-uri`, never retain raw payloads indefinitely, and never forward report data to third-party analytics without a privacy review.
 
-## 18. CSP nonce: cho phép inline script có chủ đích, chặn phần còn lại
+## 18. CSP nonces: allowing deliberate inline scripts while blocking the rest
 
-Trong sản phẩm có server-side rendering, đôi khi cần một số inline script hợp lệ (ví dụ bootstrap config). Thay vì mở `'unsafe-inline'`, CSP có thể cho phép **nonce** riêng trên mỗi response:
+In server-side rendered apps, legitimate inline scripts (e.g. bootstrap configuration) are sometimes necessary. Rather than enabling `'unsafe-inline'`, CSP can issue a per-response **nonce**:
 
 ```http
 Content-Security-Policy: script-src 'nonce-BASE64_RANDOM_VALUE'
 ```
 
-HTML tương ứng:
+Matching HTML:
 
 ```html
 <script nonce="BASE64_RANDOM_VALUE">
-  document.querySelector("#status").textContent = "ĐÃ chạy";
+  document.querySelector("#status").textContent = "RAN";
 </script>
 
-<!-- Không có nonce: bị CSP script policy chặn. -->
+<!-- Missing nonce: blocked by CSP script policy. -->
 <script>
-  document.querySelector("#status").textContent = "KHÔNG nên chạy";
+  document.querySelector("#status").textContent = "Should NOT run";
 </script>
 ```
 
-**Nonce phải khó đoán, có entropy đủ mạnh (thường ít nhất 128 bit) và được sinh mới cho mỗi response.** Nó phải khớp giữa CSP header và thuộc tính `nonce` trên script được phép. Không đặt nonce cố định trong code/repository, không reuse một nonce toàn ứng dụng và không lấy giá trị từ input client không đáng tin.
+**A nonce must be unpredictable, have high entropy (typically at least 128 bits), and be regenerated on every single response.** It must match between the CSP header and the permitted script's `nonce` attribute. Never hard-code a static nonce in source control, never reuse one nonce across the app, and never derive it from untrusted client input.
 
-### Ví dụ độc lập tích hợp vào lab: thêm chain dành riêng cho nonce
+### Standalone lab integration: adding a dedicated nonce chain
 
-Vì lab chính đang áp dụng `script-src 'self'` ở chain `/lab/**`, một endpoint nonce không được phát **thêm CSP nonce bên cạnh CSP chặt cũ**; nếu có hai enforce policies, cả hai được xét và inline có thể vẫn bị chặn. Hãy thêm chain **ưu tiên cao hơn** vào `CspLabSecurity` của mục 7:
+Because the main lab enforces `script-src 'self'` on `/lab/**`, a nonce endpoint must not emit **an extra CSP nonce alongside the old strict CSP**; with two enforcing policies, both are enforced and inline scripts remain blocked. Add a **higher-priority** chain to `CspLabSecurity` from Section 7:
 
 ```java
 @Bean
 @org.springframework.core.annotation.Order(0)
 SecurityFilterChain nonceLab(HttpSecurity http) throws Exception {
-    // Match chính xác route này; CSP riêng do controller trả.
+    // Match strictly this route; controller sets the dynamic CSP.
     return http
         .securityMatcher("/lab/nonce")
         .authorizeHttpRequests(auth -> auth
@@ -793,9 +793,9 @@ SecurityFilterChain nonceLab(HttpSecurity http) throws Exception {
 }
 ```
 
-Chain này chỉ match `/lab/nonce`, nên nó không chạy qua chain enforce `/lab/**` có `script-src 'self'`. **Các security headers mặc định khác vẫn hoạt động**, và CSRF không bị tắt. Chúng ta sẽ đặt CSP nonce **trực tiếp trong response controller** vì chỉ response generator mới biết nonce vừa tạo.
+This chain matches only `/lab/nonce`, bypassing the `/lab/**` chain's `script-src 'self'`. **All other default security headers remain active**, and CSRF is untouched. We emit the nonce CSP **directly in the controller response** because only the response generator knows the newly created nonce.
 
-Tạo `NonceCspController.java`:
+Create `NonceCspController.java`:
 
 ```java
 import java.security.SecureRandom;
@@ -813,7 +813,7 @@ public class NonceCspController {
 
     @GetMapping("/lab/nonce")
     ResponseEntity<String> noncePage() {
-        // 128 bit ngẫu nhiên mới cho MỖI response.
+        // Fresh 128 random bits for EVERY response.
         byte[] bytes = new byte[16];
         random.nextBytes(bytes);
         String nonce = Base64.getEncoder().encodeToString(bytes);
@@ -825,17 +825,17 @@ public class NonceCspController {
 
         String html = """
             <!doctype html>
-            <html lang="vi">
+            <html lang="en">
             <head><meta charset="utf-8"><title>Nonce lab</title></head>
             <body>
-              <p id="status">CHƯA chạy</p>
+              <p id="status">NOT run</p>
               <script nonce="%s">
                 document.querySelector("#status").textContent =
                   "NONCE OK";
               </script>
               <script>
                 document.querySelector("#status").textContent =
-                  "SCRIPT KHÔNG NONCE";
+                  "SCRIPT WITHOUT NONCE";
               </script>
             </body>
             </html>
@@ -850,35 +850,35 @@ public class NonceCspController {
 }
 ```
 
-**Kết quả:** mở `http://localhost:8080/lab/nonce`, dòng trạng thái thành **`NONCE OK`**, còn inline script thứ hai (không nonce) không được chạy. Không cần chèn `'unsafe-inline'`.
+**Result:** opening `http://localhost:8080/lab/nonce` changes status to **`NONCE OK`**, while the second (nonceless) inline script is blocked—without needing `'unsafe-inline'`.
 
-### Những rủi ro khi triển khai nonce
+### Risks when implementing nonces
 
-- Nonce phải có **một giá trị mới cho mỗi response**, nhưng header và HTML của **cùng response** phải khớp.
-- Một lớp template cache/CDN không được cache HTML có nonce khác với CSP header; dùng `no-store` hoặc chiến lược cache đảm bảo đồng bộ.
-- Nếu có nhiều enforce CSP headers, script phải thỏa **tất cả**; chỉ một policy cho nonce đúng chưa đủ.
-- Không đặt nonce lên dữ liệu HTML không tin cậy hoặc cho attacker kiểm soát `nonce` attribute.
-- Không log nonce/token/session ID cùng report payload. Nonce là một capability trong response, không phải cookie auth.
-- Browser có thể không trả nonce như attribute thông thường khi script truy cập DOM theo một số cách; không dùng việc inspect attribute từ JS làm tiêu chí bảo mật.
+- The nonce must be **fresh on every response**, while the header and HTML of **that response** match.
+- Template caches or CDNs must never serve cached HTML carrying a stale nonce mismatched against the CSP header; use `no-store` or synchronized caching.
+- With multiple enforcing CSP headers, scripts must pass **all** of them; a matching nonce on only one policy is insufficient.
+- Never place a nonce on untrusted HTML or allow attackers to inject `nonce` attributes.
+- Never log nonces/tokens/session IDs alongside report payloads. A nonce is a per-response capability, not an auth cookie.
+- Browsers may hide `nonce` attributes from standard DOM script inspection in some contexts; never rely on reading `nonce` attributes from JS as a security check.
 
-**Không đánh đồng nonce CSP và CSRF token.** Nonce cho phép **script cụ thể chạy trong document**, còn CSRF token chứng minh request unsafe mang dữ liệu mà ứng dụng cấp theo ngữ cảnh. Chúng khác chức năng và không thay thế nhau.
+**Never equate a CSP nonce with a CSRF token.** A nonce authorizes **a specific script to run in a document**, whereas a CSRF token proves an unsafe HTTP request carries context-bound data issued by the app. They serve distinct functions and never replace one another.
 
-## 19. CSP hash: phù hợp với inline script thực sự cố định
+## 19. CSP hashes: suited for truly static inline scripts
 
-Nếu nội dung inline không thay đổi theo từng request, CSP có thể cho phép nó bằng **hash của đúng nội dung script**:
+When inline script content never varies per request, CSP can allow it via the **hash of that exact script body**:
 
 ```html
-<p id="hash-status">CHƯA chạy</p>
+<p id="hash-status">NOT run</p>
 <script>document.querySelector("#hash-status").textContent = "HASH OK";</script>
 ```
 
-Giả sử phần **bên trong** cặp `<script>` là:
+Given the content **inside** `<script>...</script>`:
 
 ```javascript
 document.querySelector("#hash-status").textContent = "HASH OK";
 ```
 
-Ta tính SHA-256 trên **đúng các byte UTF-8 của nội dung inline, không gồm thẻ `<script>`**, rồi Base64 hóa. Ví dụ trong dự án Node.js:
+compute SHA-256 over the **exact UTF-8 bytes of the inline content, excluding `<script>` tags**, then Base64-encode it. For example, in Node.js:
 
 ```javascript
 import { createHash } from "node:crypto";
@@ -893,230 +893,230 @@ const value = createHash("sha256")
 console.log(`script-src 'sha256-${value}'`);
 ```
 
-Gắn giá trị thực tạo được vào header:
+Put the computed value in the header:
 
 ```http
-Content-Security-Policy: script-src 'sha256-<HASH_BASE64_TINH_TU_NOI_DUNG_THUC>'
+Content-Security-Policy: script-src 'sha256-<BASE64_HASH_FROM_EXACT_CONTENT>'
 ```
 
-Chuỗi `<HASH_BASE64_TINH_TU_NOI_DUNG_THUC>` là **placeholder**, không phải hash hợp lệ để copy trực tiếp. Hash **rất nhạy với dấu cách, newline, indentation, CRLF, chữ hoa/chữ thường và nội dung đã qua template engine**. Để tránh mismatch, cần tính hash từ **HTML script content cuối mà browser thực nhận**, không chỉ từ source TypeScript/Java chưa được build.
+`<BASE64_HASH_FROM_EXACT_CONTENT>` is a **placeholder**, not a valid hash to copy literally. Hashes are **sensitive to spaces, newlines, indentation, CRLF vs. LF, casing, and template-engine rendering**. To avoid mismatches, compute hashes from the **final rendered HTML script bytes received by the browser**, not unbuilt TypeScript or Java source.
 
-### Khi nào nên dùng hash thay nonce?
+### When should you pick hashes over nonces?
 
-Hash phù hợp một đoạn bootstrap nhỏ, **bất biến** hoặc một bundle có nội dung cố định. Nonce phù hợp SSR/dữ liệu thay đổi ở mỗi response, nhưng yêu cầu cơ chế phát nonce đồng bộ. Với nhiều ứng dụng hiện đại, phương án dễ bảo trì nhất vẫn là **đưa logic JavaScript ra external module/bundle** và dùng CSP phù hợp.
+Hashes fit small, **immutable** bootstrap snippets or static bundles. Nonces fit SSR pages whose inline data changes per request, provided nonce delivery stays synchronized. For most modern apps, the easiest strategy to maintain remains **moving JavaScript into external modules/bundles** under strict CSP.
 
-### Hash cho inline handler là câu chuyện khác
+### Hashing inline handlers is a different matter
 
-`onclick="..."`/`javascript:` URLs không tự được mở chỉ bằng mọi hash script thông thường. CSP có cơ chế `'unsafe-hashes'` theo điều kiện và hỗ trợ browser, nhưng không nên chọn nó làm giải pháp đầu tiên để giữ hàng loạt inline attributes. Ưu tiên **loại bỏ inline handler** và dùng `addEventListener`.
+`onclick="..."` and `javascript:` URLs are not automatically allowed by standard script hashes. CSP defines `'unsafe-hashes'` subject to conditions and browser support, yet it should not be your first choice for keeping legacy inline attributes. Prefer **removing inline handlers** in favor of `addEventListener`.
 
-## 20. `strict-dynamic`: tin script bootstrap được cấp nonce/hash
+## 20. `strict-dynamic`: trusting scripts loaded by a nonce/hash bootstrap
 
-Với CSP3, có thể gặp policy:
+Under CSP3, you may see:
 
 ```http
-Content-Security-Policy: script-src 'nonce-<NONCE_MOI_RESPONSE>' 'strict-dynamic' 'self' https:
+Content-Security-Policy: script-src 'nonce-<PER_RESPONSE_NONCE>' 'strict-dynamic' 'self' https:
 ```
 
-Khi browser hỗ trợ CSP3 và có nonce/hash hợp lệ, `'strict-dynamic'` có thể chuyển niềm tin từ script bootstrap được cấp phép sang các script nó **tải động theo mô hình script loader đáng tin**; các host allow-list như `'self'`/`https:` có thể bị browser CSP3 **bỏ qua trong quyết định tương ứng**. Một số phần được giữ như fallback cho browser cũ.
+When a CSP3 browser sees a valid nonce/hash, `'strict-dynamic'` propagates trust from the permitted bootstrap script to scripts it **dynamically loads using a trusted loader pattern**; host allow-lists such as `'self'`/`https:` are **ignored in that CSP3 check** while remaining as fallbacks for older browsers.
 
-**Điểm nguy hiểm nếu hiểu sai:** `'strict-dynamic'` không bảo đảm script động là an toàn. Nếu bootstrap được tin cậy lại lấy URL script từ dữ liệu attacker kiểm soát rồi tạo `<script src=...>`, nó có thể trở thành kênh tải mã không đáng tin. Vì thế phải audit bootstrap/loader và quản lý dependency/supply chain, không chỉ nhìn header.
+**Danger if misunderstood:** `'strict-dynamic'` does not guarantee dynamically loaded scripts are safe. If a trusted bootstrap reads a script URL from attacker-controlled input and appends `<script src=...>`, it becomes a gadget loading untrusted code. Audit bootstrap loaders and manage dependencies/supply chain rather than trusting the header alone.
 
-### Nonce, hash và `strict-dynamic` không phải “bật càng nhiều càng tốt”
+### Nonce, hash, and `strict-dynamic` are not "turn on everything at once"
 
-Chọn chính sách theo mô hình frontend thật:
+Choose policies matching your real frontend architecture:
 
-- **External scripts cùng origin:** có thể bắt đầu với `script-src 'self'`, bỏ inline handlers.
-- **SSR inline bootstrap:** cấp nonce ngẫu nhiên per response hoặc hash đúng nội dung cố định.
-- **Loader được đánh giá an toàn:** cân nhắc `'strict-dynamic'` với hiểu biết về trust propagation và fallback.
-- **Third-party CDN:** chỉ allow origin có cơ sở, cân nhắc SRI, pin dependency, CSP report-only rollout.
+- **Same-origin external scripts:** start with `script-src 'self'` and eliminate inline handlers.
+- **SSR inline bootstrap:** issue random per-response nonces or hashes for fixed snippets.
+- **Audited dynamic loader:** consider `'strict-dynamic'` with clear understanding of trust propagation and fallbacks.
+- **Third-party CDNs:** allow-list only justified origins, consider SRI, pin versions, and roll out with report-only first.
 
-Tránh mở `'unsafe-inline'`, wildcard `*`, `data:` hoặc `'unsafe-eval'` chỉ vì một thư viện báo lỗi. Chúng có thể làm giảm đáng kể giá trị bảo vệ của CSP, đặc biệt với các vị trí injection.
+Avoid opening `'unsafe-inline'`, wildcard `*`, `data:`, or `'unsafe-eval'` just to silence a library warning. Each one weakens CSP's protection—especially around injection sinks.
 
-## 21. `unsafe-inline`, `unsafe-eval` và nới policy có điều kiện
+## 21. `unsafe-inline`, `unsafe-eval`, and conditional loosening
 
-Một cách giải quyết tạm thời rất dễ gặp là đổi:
+A tempting shortcut is changing:
 
 ```http
 Content-Security-Policy: script-src 'self'
 ```
 
-thành:
+into:
 
 ```http
 Content-Security-Policy: script-src 'self' 'unsafe-inline' 'unsafe-eval'
 ```
 
-Phương án này **có thể phá vỡ mục tiêu ban đầu** của CSP vì cho phép thêm các nguồn thực thi JavaScript nguy hiểm: inline code ở những vị trí có injection và chuỗi mã được thực thi qua eval-like APIs. Khi policy có nonce/hash, cách browser diễn giải `'unsafe-inline'` còn phụ thuộc CSP level/source expressions; không nên dùng nó như một “cờ luôn cho inline” trong mọi ngữ cảnh.
+That **defeats CSP's primary goal** by permitting dangerous JavaScript execution paths: inline code at injection points and string execution via eval-like APIs. Note that when nonces or hashes are present, how browsers interpret `'unsafe-inline'` depends on CSP level and source expressions—never treat it as a harmless catch-all flag.
 
-**Hướng cải tiến theo thứ tự ưu tiên:**
+**Remediation steps in priority order:**
 
-1. Chuyển inline event handlers `onclick=...` thành `addEventListener` ở file JS đáng tin.
-2. Đưa logic inline dài ra external JavaScript có build/versioning rõ ràng.
-3. Với bootstrap inline cần thiết: dùng **nonce per response** hoặc hash cho nội dung bất biến.
-4. Loại bỏ `eval`, `new Function`, `setTimeout("chuỗi mã")` và các template thực thi chuỗi.
-5. Audit thư viện bên thứ ba, chọn dependency đã hỗ trợ CSP thay vì mở `script-src` toàn cục.
-6. Dùng report-only để phát hiện đường hợp lệ chưa được khai báo, sau đó chuyển enforce và kiểm thử browser.
+1. Convert inline event handlers (`onclick=...`) to `addEventListener` inside trusted JS files.
+2. Move substantial inline logic into versioned external JavaScript files.
+3. For unavoidable inline bootstraps: use **per-response nonces** or hashes for immutable snippets.
+4. Remove `eval`, `new Function`, `setTimeout("code string")`, and string-evaluating templates.
+5. Audit third-party libraries and choose CSP-compatible dependencies instead of loosening `script-src` globally.
+6. Run report-only to catch missed legitimate paths, then enforce and verify in browsers.
 
-Không viết cơ chế tự sinh nonce từ một secret cố định hoặc từ session ID để “đơn giản hóa”. Giá trị nonce phải là random phù hợp mỗi response, không phải token phiên.
+Never derive nonces from a static secret or the session ID to "simplify" generation. Nonces must be fresh cryptographic random values per response, not session tokens.
 
-## 22. CSP không đồng nghĩa CORS, SRI, MIME hoặc sandbox
+## 22. CSP is not CORS, SRI, MIME checking, or sandboxing
 
-| Cơ chế | Dấu hiệu | Điều nó kiểm soát |
+| Mechanism | Symptom | What it controls |
 | --- | --- | --- |
-| **CSP `script-src`** | `Refused to load/execute ... because ... CSP` | Nguồn/hình thức script được tải hoặc chạy |
-| **CORS** | `Access-Control-Allow-Origin`, preflight, lỗi đọc response | Quyền cross-origin của API như Fetch và module scripts |
-| **Subresource Integrity (SRI)** | `integrity="sha384-..."` mismatch | Resource được tải có khớp hash kỳ vọng không |
-| **MIME + `nosniff`** | Script response sai `Content-Type` | Browser từ chối dùng resource không phải JS |
-| **Iframe `sandbox`** | Frame không được chạy script khi thiếu `allow-scripts` | Quyền của tài liệu bên trong iframe |
-| **CSP `connect-src`** | `fetch`/WebSocket tới origin bị chặn | Kết nối do script thực hiện, **không** phải `<script src>` nói chung |
-| **CSP `worker-src`** | Worker/Service Worker registration bị từ chối | Nguồn worker, với fallback theo CSP |
-| **Mixed content / TLS / HSTS** | Trang HTTPS gọi HTTP, redirect/nâng cấp scheme | An toàn đường truyền và URL thực tế |
-| **HTTP firewall/CSRF/auth** | HTTP 400/401/403 ở API backend | Request có đi qua bảo vệ server-side hay không |
+| **CSP `script-src`** | `Refused to load/execute ... because ... CSP` | Which script sources and execution forms may load/run |
+| **CORS** | `Access-Control-Allow-Origin`, preflights, read errors | Cross-origin permissions for Fetch APIs and module scripts |
+| **Subresource Integrity (SRI)** | `integrity="sha384-..."` mismatch | Whether fetched resource bytes match the expected hash |
+| **MIME + `nosniff`** | Script response has wrong `Content-Type` | Browser refuses to execute non-JS MIME types |
+| **Iframe `sandbox`** | Frame cannot run scripts without `allow-scripts` | Capabilities granted inside an iframe |
+| **CSP `connect-src`** | `fetch`/WebSocket to an origin blocked | Network connections from scripts, **not** `<script src>` generally |
+| **CSP `worker-src`** | Worker/Service Worker registration denied | Worker script sources, with CSP fallbacks |
+| **Mixed content / TLS / HSTS** | HTTPS page calls HTTP, scheme redirects/upgrades | Transport security and actual request URLs |
+| **HTTP firewall/CSRF/auth** | HTTP 400/401/403 from backend API | Server-side request filtering |
 
-### Classic script và module script khác nhau
+### Classic scripts vs. module scripts
 
-Một thẻ classic:
+A classic tag:
 
 ```html
 <script src="http://127.0.0.1:8081/foreign.js"></script>
 ```
 
-có thể hoạt động cross-origin trong **report-only** dù server không trả ACAO. Nhưng:
+can load cross-origin under **report-only** even without ACAO. By contrast:
 
 ```html
 <script type="module"
         src="http://127.0.0.1:8081/module.js"></script>
 ```
 
-thường yêu cầu CORS hợp lệ để module được tải, cùng MIME hợp lệ và CSP. Nếu module không chạy, phải xem **CSP violation** hay **CORS/network/MIME error**, không tự động thêm origin vào `script-src` rồi kết luận đã sửa được.
+requires valid CORS headers to load cross-origin alongside proper MIME and CSP. If a module fails to run, check whether it was a **CSP violation** or a **CORS/network/MIME error**—never blindly add the origin to `script-src` and assume it's fixed.
 
-### SRI kiểm tra bytes, không cấp quyền CSP
+### SRI verifies bytes; it does not grant CSP permission
 
 ```html
 <script src="/lab/assets/allowed.js"
-        integrity="sha384-<HASH_DUNG>"
+        integrity="sha384-<VALID_HASH>"
         crossorigin="anonymous"></script>
 ```
 
-Đây là mẫu **placeholder** để minh họa. `integrity` không cho script vượt qua `script-src`; CSP allow-list cũng không làm một SRI hash sai trở thành hợp lệ. Với resource cross-origin và SRI, có thể cần CORS phù hợp để browser xác minh nội dung. Không đưa hash giả vào code production.
+This is a **placeholder** example. `integrity` does not let a script bypass `script-src`, nor does a CSP allow-list excuse a wrong SRI hash. Cross-origin resources using SRI also require CORS so the browser can verify bytes. Never put dummy hashes in production code.
 
-### CSP `connect-src` còn có thể chặn request báo cáo tự viết
+### CSP `connect-src` can also block custom JS reporting calls
 
-Nếu ứng dụng tự gửi telemetry bằng `fetch("/api/log")`, request đó chịu `connect-src` của document. **CSP violation report của browser** theo cơ chế `report-uri`/Reporting API có quy tắc gửi riêng, không đồng nghĩa một `fetch()` từ JavaScript. Trong lab, `connect-src 'self'` đủ để script observer (nếu cần) đọc `/lab/report-stats`; không cho kết nối ra origin khác.
+If an app sends custom telemetry via `fetch("/api/log")`, that request obeys `connect-src`. **Browser CSP violation reports** via `report-uri`/Reporting API follow their own browser delivery rules rather than JS `fetch()`. In the lab, `connect-src 'self'` lets observer scripts read `/lab/report-stats` if needed without opening external origins.
 
-## 23. Script từ CDN, analytics hoặc extension: đừng cho phép quá rộng
+## 23. Scripts from CDNs, analytics, or extensions: avoid overly broad allow-lists
 
-Ứng dụng thật có thể tải Google Tag Manager, analytics, consent manager, chat widget hoặc frontend bundles từ một CDN. Khi áp dụng CSP, báo cáo có thể xuất hiện cho các nguồn này.
+Production apps often load Google Tag Manager, analytics, consent managers, chat widgets, or CDN bundles. Enabling CSP typically surfaces reports from these sources.
 
-**Phân loại trước khi đổi policy:**
+**Classify before changing policy:**
 
-- Script được ứng dụng tải có chủ đích, có owner và review bảo mật không?
-- Script do một dependency gián tiếp sinh ra hay do extension trình duyệt chèn?
-- Có inline bootstrap từ template/framework hay có dấu hiệu injection?
-- Script đến từ CDN có thể bị thay đổi mà không có kiểm soát version/SRI?
-- Một origin được allow có chứa **nhiều người dùng thuê** hoặc nội dung không đáng tin?
-- Nếu dùng `'strict-dynamic'`, bootstrap được cấp nonce/hash có kiểm soát URL script tải động không?
+- Was the script intentionally loaded by the app, with an owner and security review?
+- Was it injected by a transitive dependency or a user's browser extension?
+- Is it an inline framework bootstrap or a sign of injection?
+- Can the CDN script change without version pinning or SRI?
+- Does the allow-listed origin host **multiple tenants** or untrusted uploads?
+- If using `'strict-dynamic'`, does the nonce/hash-trusted bootstrap constrain dynamic script URLs?
 
-Không thêm một domain lạ vào `script-src` chỉ vì nó xuất hiện trong một CSP report. Báo cáo có thể do script ngoài ý muốn, extension, trình duyệt đặc thù hoặc request giả mạo.
+Never add an unfamiliar domain to `script-src` just because it showed up in a CSP report. Reports can reflect unintended scripts, extensions, browser quirks, or forged POSTs.
 
-### Vì sao allow-list theo host chưa đủ?
+### Why host-based allow-lists alone can fall short
 
-Một origin CDN được trust có thể phục vụ nhiều file, đôi khi nhiều ứng dụng/nhà cung cấp. Nếu host cho phép load script từ một path mà attacker có thể kiểm soát, CSP vẫn có lỗ hổng về **trusted origins**. Khi cần mức bảo vệ cao, kết hợp dependency pinning, SRI cho assets phù hợp, nonce/hash, strict-dynamic đã audit và kiến trúc frontend không phụ thuộc origin đa thuê không tin cậy.
+A trusted CDN host may serve files from thousands of unrelated projects or user uploads. If an attacker can host or control a script path on an allow-listed host, CSP has a **trusted-origin bypass**. For high assurance, combine version pinning, SRI where applicable, nonces/hashes, audited `strict-dynamic`, and avoiding untrusted multi-tenant script origins.
 
-## 24. CSP report không phải nguồn sự thật duy nhất
+## 24. CSP reports are not the sole source of truth
 
-Vi phạm được quan sát ở ba kênh chính:
+Violations appear across three main channels:
 
-| Kênh | Có ưu điểm | Có giới hạn |
+| Channel | Strengths | Limitations |
 | --- | --- | --- |
-| **DevTools Console** | Dễ thấy lỗi ngay, có effective directive | Thông điệp/định dạng khác browser; không phải log hệ thống đầy đủ |
-| **`securitypolicyviolation` event** | Script trong document có thể nhận metadata sớm | Observer script cũng có thể bị chặn; event không phải báo cáo bảo đảm |
-| **`report-uri` / `report-to`** | Có telemetry tập trung ở server | Best effort; có thể bị trì hoãn, mất, giả mạo, chứa dữ liệu nhạy cảm |
+| **DevTools Console** | Immediate error visibility, shows effective directive | Wording/format varies across browsers; not a central system log |
+| **`securitypolicyviolation` event** | In-page script can capture early metadata | Observer script can itself be blocked; not guaranteed delivery |
+| **`report-uri` / `report-to`** | Centralized server telemetry | Best-effort; can be delayed, dropped, forged, or carry sensitive data |
 
-Một thiết kế rollout CSP cần **kết hợp** ba kênh với những đối chứng chức năng:
+A sound CSP rollout **combines** all three channels with functional checks:
 
 ```text
-Script hợp lệ có thực sự chạy?
-Script không được phép có thực sự bị chặn?
-UI nghiệp vụ quan trọng còn hoạt động?
-Response header enforce/report-only có đúng?
-Các violation được phân loại theo directive và source?
-Telemetry có giới hạn và không tiết lộ dữ liệu?
+Do legitimate scripts actually run?
+Are disallowed scripts actually blocked?
+Do critical UI flows still work?
+Are enforce/report-only response headers right?
+Are violations grouped by directive and source?
+Is telemetry bounded and sanitized?
 ```
 
-**Không kết luận policy an toàn chỉ vì số báo cáo bằng 0.** Có thể trang chưa được truy cập theo hành trình cần test, browser chặn báo cáo hoặc policy được cấu hình sai. Ngược lại, report count tăng không chứng minh có tấn công; có thể là một script hợp lệ vừa được deploy chưa khai báo.
+**Never declare a policy safe just because zero reports arrived.** Pages may not have been exercised along the failing path, browsers may block reporting, or the policy header may be misconfigured. Conversely, a spike in report counts doesn't prove an attack—it can reflect a newly deployed legitimate script missing from the policy.
 
-## 25. CSP có hiệu lực trên response nào khi có redirect, error hoặc proxy?
+## 25. Which CSP response applies across redirects, errors, and proxies?
 
-Giả sử người dùng mở `/lab/enforce`, backend redirect:
+Suppose a user visits `/lab/enforce` and the backend redirects:
 
 ```text
 GET /lab/enforce
     -> 302 Location: /login
 GET /login
-    -> 200 OK + CSP khác
+    -> 200 OK + different CSP
 ```
 
-**Tài liệu cuối cùng** `/login` có CSP riêng và có thể cho/chặn script khác `/lab/enforce`. Khi debug, bật Preserve log và xem response **Document cuối** mà browser render. CSP trên một response redirect không tự bảo đảm policy của tài liệu cuối sẽ đúng như bạn dự định.
+The **final document** `/login` carries its own CSP and may allow or block scripts differently from `/lab/enforce`. When debugging, enable Preserve log and inspect the **final Document response** the browser renders. CSP on a redirect response never guarantees the final document carries the policy you expected.
 
-Với gateway/CDN, response browser nhận có thể chứa:
+Behind gateways or CDNs, the browser may receive:
 
 ```http
 Content-Security-Policy: script-src 'self'
 Content-Security-Policy: script-src 'none'
 ```
 
-Nhiều enforced CSP policies có thể được áp dụng **đồng thời**; browser yêu cầu script thỏa **tất cả policies**. Trong ví dụ, policy `script-src 'none'` làm ngay cả self-hosted script không được chạy. Một header “mở rộng allow-list” khác **không override** header chặt hơn theo kiểu cộng quyền.
+Multiple enforced CSP policies apply **simultaneously**; scripts must satisfy **every active policy**. Here `script-src 'none'` blocks even self-hosted scripts. Adding a second "broader allow-list" header **never relaxes** a stricter enforcing header.
 
-### Những nguồn sinh CSP cần kiểm tra
+### CSP-emitting layers to check
 
-- Spring Security `SecurityFilterChain` và headers configuration.
-- `Filter`/`OncePerRequestFilter` hoặc custom response wrapper.
-- Spring MVC/WebFlux controller tự set CSP.
-- Nginx, Apache, API gateway, ingress, CDN, reverse proxy.
-- Error dispatch, fallback pages, login redirects và caching layer.
+- Spring Security `SecurityFilterChain` and headers configuration.
+- Custom `Filter`/`OncePerRequestFilter` or response wrappers.
+- Spring MVC/WebFlux controllers setting CSP directly.
+- Nginx, Apache, API gateways, ingress, CDNs, and reverse proxies.
+- Error dispatches, fallback pages, login redirects, and caching layers.
 
-**Không chỉnh cùng lúc tất cả các tầng.** Xác định response cuối trong Network, nơi mỗi header được tạo, sau đó chọn một ownership model rõ ràng cho CSP. Với nonce, cache và proxy phải giữ header/HTML đồng bộ trên **cùng response**.
+**Never edit every layer at once.** Inspect the final response in Network, identify where each header originated, and establish a single clear ownership model for CSP. With nonces, caches and proxies must keep header and HTML synchronized on **the exact same response**.
 
-## 26. Chẩn đoán HTTP 200 nhưng script vẫn không chạy
+## 26. Diagnosing HTTP 200 when scripts still do not run
 
-| Triệu chứng | Nhóm nguyên nhân | Cách xác minh |
+| Symptom | Likely cause group | How to verify |
 | --- | --- | --- |
-| `allowed.js` GET `200` nhưng `external-status` không đổi | JS error, MIME, SRI, CSP bổ sung | Console, Response Headers, resource body |
-| Inline không chạy, Console có CSP violation | Enforce `script-src`, thiếu nonce/hash | Document CSP, script element |
-| Inline **chạy** nhưng Console vẫn cảnh báo | Report-only | Header `Content-Security-Policy-Report-Only` |
-| Foreign classic JS không có GET | CSP chặn nguồn trước network | Script-src của document, Console |
-| Foreign JS GET `200` nhưng không chạy | MIME/SRI/JS error/other CSP | Content-Type, nosniff, integrity, Console |
-| Script module không chạy từ origin khác | CORS/MIME/CSP | `Access-Control-Allow-Origin`, module network |
-| `onclick` không chạy nhưng external listener chạy | Inline event handler bị CSP chặn | `script-src-attr`, click result |
-| `eval` báo lỗi nhưng external file chạy | Thiếu `'unsafe-eval'` | Eval-like API/Console |
-| `securitypolicyviolation` không xuất hiện | Observer chưa tải hoặc cài listener quá muộn | Network `observer.js`, Console |
-| Report stats vẫn `0` | Browser không gửi/drop report, lỗi endpoint | Network POST/report-uri/report-to, CSRF exemption |
-| Report endpoint trả `403` | CSRF chưa miễn đúng route, auth hoặc firewall | Filter chain/matcher, method, error source |
-| CSP report được gửi nhưng không có thay đổi UI | Enforce đã chặn script **đúng** | DOM + Console + network |
-| Cùng code chạy local nhưng lỗi production | Proxy thêm CSP, đổi origin, CDN, caching | Header cuối và redirect chain |
-| HTTP localhost chạy nhưng HTTPS lỗi | Mixed content, `Secure`, CSP scheme/source | Final request URL, HSTS/TLS |
-| Script bị chặn khi nhúng iframe | Sandbox/CSP trong frame | Iframe `sandbox`, CSP của child document |
+| `allowed.js` GET `200`, yet `external-status` unchanged | JS error, MIME, SRI, extra CSP | Console, Response Headers, resource body |
+| Inline doesn't run, Console shows CSP violation | Enforcing `script-src`, missing nonce/hash | Document CSP, script element |
+| Inline **runs**, yet Console warns | Report-only mode | `Content-Security-Policy-Report-Only` header |
+| Foreign classic JS shows no GET | CSP blocked source pre-network | Document `script-src`, Console |
+| Foreign JS GET `200`, yet doesn't run | MIME/SRI/JS error/extra CSP | `Content-Type`, `nosniff`, `integrity`, Console |
+| Cross-origin module script doesn't run | CORS/MIME/CSP | `Access-Control-Allow-Origin`, module network entry |
+| `onclick` fails, external listener works | Inline event handler blocked by CSP | `script-src-attr`, click behavior |
+| `eval` throws, external file works | Missing `'unsafe-eval'` | Eval-like API / Console |
+| `securitypolicyviolation` missing | Observer failed to load or registered too late | Network `observer.js`, Console |
+| Report stats stay `0` | Browser dropped/blocked report, endpoint bug | Network POST/`report-uri`/`report-to`, CSRF exemption |
+| Report endpoint returns `403` | Route missed CSRF exemption, auth, or firewall | Filter chain/matcher, method, error source |
+| CSP report arrived, yet UI didn't change | Enforce **successfully** blocked script | DOM + Console + network |
+| Works locally, fails in production | Proxy injected CSP, origin change, CDN, caching | Final headers and redirect chain |
+| HTTP localhost works, HTTPS fails | Mixed content, `Secure`, CSP scheme/source | Final request URL, HSTS/TLS |
+| Script blocked inside iframe | Sandbox or in-frame CSP | Iframe `sandbox`, child document CSP |
 
-### Một quy trình điều tra có thể tái hiện
+### A reproducible investigation workflow
 
-1. Xác định **document URL** và origin (scheme + hostname + port).
-2. Xem **Response Headers của document**: enforce CSP, report-only CSP, nhiều policies.
-3. Xác định script là **external classic, module, inline block, inline attribute, eval hay dynamic loader**.
-4. Kiểm tra effective directive, allow-list/nonce/hash/`strict-dynamic`.
-5. Tìm actual GET script; nếu có, xem status, MIME, SRI và browser error.
-6. Kiểm tra DOM marker hoặc tính năng thật có chạy; đừng suy chỉ từ Network `200`.
-7. Dùng Console + `securitypolicyviolation` + report sink làm bằng chứng bổ sung, không yêu cầu report count chính xác.
-8. Kiểm tra redirect, proxy, cache, iframe sandbox và browser extensions trước khi đổi policy.
-9. Nếu test production, phân tích rủi ro thay đổi policy, chạy report-only/allow-list rollout rồi mới enforce.
+1. Identify the **document URL** and origin (scheme + hostname + port).
+2. Inspect the **document's Response Headers**: enforce CSP, report-only CSP, multiple policies.
+3. Classify the script as **external classic, module, inline block, inline attribute, eval, or dynamic loader**.
+4. Check the effective directive and allow-list/nonce/hash/`strict-dynamic`.
+5. Locate any actual script GET; check status, MIME, SRI, and browser errors.
+6. Verify DOM markers or real feature execution rather than relying on Network `200`.
+7. Use Console + `securitypolicyviolation` + report sink as corroborating evidence without asserting exact report counts.
+8. Rule out redirects, proxies, caches, iframe sandboxes, and browser extensions before changing policy.
+9. In production, analyze risk, roll out via report-only/allow-lists, and enforce carefully.
 
-**Ưu tiên sửa code/nguồn script, không mở CSP toàn cục để xóa cảnh báo.** Một policy quá lỏng có thể làm báo cáo biến mất nhưng cũng làm giảm phòng vệ XSS.
+**Fix script sources and code first rather than loosening CSP globally to silence warnings.** Overly permissive policies erase warnings at the cost of weakening XSS defenses.
 
-## 27. MockMvc: xác minh headers enforce/report-only đúng route
+## 27. MockMvc: verifying enforce/report-only headers per route
 
-MockMvc có thể kiểm tra chính xác **response headers do Spring Security phát** và endpoint báo cáo; nó **không mô phỏng trình duyệt quyết định script có chạy hay không**. Giả sử bạn đã tạo cấu hình và template ở các mục 7–11.
+MockMvc accurately verifies **response headers emitted by Spring Security** and the report collector endpoint; it **does not execute browser CSP checks on scripts**. Assume the configuration and templates from Sections 7–11 exist.
 
-Tạo `CspHeadersMvcTest.java`:
+Create `CspHeadersMvcTest.java`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1178,7 +1178,7 @@ class CspHeadersMvcTest {
     @Test
     void reportingEndpointAcceptsBrowserPayloadWithoutCsrf()
             throws Exception {
-        // Dữ liệu giả dùng để kiểm tra route, không phải report thật.
+        // Dummy payload to test the route, not a live browser report.
         String sample = """
             {"csp-report":{
                 "effective-directive":"script-src-elem",
@@ -1199,15 +1199,15 @@ class CspHeadersMvcTest {
 }
 ```
 
-Đây là **server-side test**, không chứng minh browser đã thực thi hay chặn các script. Muốn xác nhận UI/script thật, phải dùng browser như Playwright ở mục 28. Nếu proxy sản xuất thêm CSP enforce sau Spring Boot, MockMvc cũng **không nhìn thấy** header cuối mà browser nhận.
+These are **server-side tests**—they do not prove a browser executed or blocked any script. To verify real UI/script execution, run browser tests like Playwright in Section 28. Also remember that if a production proxy appends an enforcing CSP downstream of Spring Boot, MockMvc **cannot see** that final browser header.
 
-### Test báo cáo không được giả làm test “browser tự gửi report”
+### Do not mistake report endpoint tests for "browser auto-reporting" tests
 
-`mvc.perform(post(...))` gửi trực tiếp một payload giả tới controller. Nó chỉ chứng minh **CSRF exemption và route nhận POST 204**. Không chứng minh `securitypolicyviolation` event xuất hiện, browser gửi report hay định dạng body của browser thật. Với reporting thực, quan sát DevTools/Network và nhớ delivery không bảo đảm.
+`mvc.perform(post(...))` directly sends a synthetic payload to the controller. It proves only the **CSRF exemption and `204` POST route**. It does not prove `securitypolicyviolation` fired, the browser dispatched a report, or what exact JSON a real browser sends. For live reporting, inspect DevTools/Network and remember delivery is best-effort.
 
-### Test thêm cho endpoint nonce (tùy chọn)
+### Optional test for the nonce endpoint
 
-Nếu bạn đã bổ sung `@Order(0)` nonce chain và `NonceCspController`, có thể kiểm tra rằng mỗi GET phát nonce mới đồng bộ với HTML:
+If you added the `@Order(0)` nonce chain and `NonceCspController`, verify each GET issues a fresh nonce synchronized with the HTML:
 
 ```java
 import java.util.regex.Matcher;
@@ -1246,79 +1246,79 @@ void nonceChangesBetweenResponsesAndMatchesHtml()
 }
 ```
 
-Đoạn method này cần được **đưa vào class test cùng cấu hình Spring Boot/MockMvc và imports tương ứng**, không phải file Java độc lập. Kết quả `n1 != n2` thể hiện nonce được sinh ngẫu nhiên riêng cho từng response trong mô hình lab.
+Place this test method **inside a Spring Boot/MockMvc test class with matching imports**, not as a standalone Java file. `n1 != n2` confirms per-response random nonce generation in the lab.
 
-## 28. Playwright: browser thật xác minh script chạy hoặc bị chặn
+## 28. Playwright: real browser verification of script execution and blocking
 
-Chuẩn bị công cụ trong **dự án kiểm thử riêng** có Node.js:
+Set up tooling in a **separate test project** with Node.js:
 
 ```bash
 npm install --save-dev @playwright/test
 npx playwright install chromium
 ```
 
-Khi backend Spring Boot port 8080 và Node foreign server port 8081 đã chạy, tạo `tests/csp-script.spec.ts`:
+With Spring Boot running on port 8080 and the Node foreign server on port 8081, create `tests/csp-script.spec.ts`:
 
 ```typescript
 import { test, expect } from "@playwright/test";
 
 const API = "http://localhost:8080";
 
-test("enforce: self script chạy, inline và foreign bị chặn",
+test("enforce: self script runs, inline and foreign are blocked",
   async ({ page }) => {
     await page.goto(`${API}/lab/enforce`);
 
-    // Script cùng origin được phép.
+    // Same-origin script is allowed.
     await expect(page.locator("#external-status"))
-      .toHaveText("ĐÃ chạy");
+      .toHaveText("RAN");
 
-    // Script inline không nonce/hash và foreign classic script
-    // đều bị policy enforce chặn.
+    // Inline script without nonce/hash and foreign classic script
+    // are both blocked by enforcing policy.
     await expect(page.locator("#inline-status"))
-      .toHaveText("CHƯA chạy");
+      .toHaveText("NOT run");
     await expect(page.locator("#foreign-status"))
-      .toHaveText("CHƯA chạy");
+      .toHaveText("NOT run");
 
-    // Inline event handler bị chặn; external listener vẫn chạy.
+    // Inline event handler blocked; external listener works.
     await page.locator("#inline-click").click();
     await expect(page.locator("#handler-status"))
-      .toHaveText("CHƯA chạy");
+      .toHaveText("NOT run");
 
     await page.locator("#safe-click").click();
     await expect(page.locator("#external-status"))
-      .toHaveText("ĐÃ click bằng listener hợp lệ");
+      .toHaveText("CLICKED via valid listener");
 
     const header = await page.evaluate(() => {
-      // JS trang không có API để đọc nguyên response header
-      // của document hiện tại. Trả path để tránh hiểu nhầm.
+      // Page JS has no API to read the full response headers
+      // of the current document. Return path to avoid confusion.
       return location.pathname;
     });
     expect(header).toBe("/lab/enforce");
   }
 );
 
-test("report-only: script vẫn chạy dù có violation",
+test("report-only: scripts still run despite violations",
   async ({ page }) => {
     await page.goto(`${API}/lab/report-only`);
 
     await expect(page.locator("#external-status"))
-      .toHaveText("ĐÃ chạy");
+      .toHaveText("RAN");
     await expect(page.locator("#inline-status"))
-      .toHaveText("ĐÃ chạy");
+      .toHaveText("RAN");
 
-    // Foreign classic script ở local Node server, MIME JS hợp lệ.
+    // Foreign classic script on local Node server, valid JS MIME.
     await expect(page.locator("#foreign-status"))
-      .toHaveText("ĐÃ chạy");
+      .toHaveText("RAN");
 
     await page.locator("#inline-click").click();
     await expect(page.locator("#handler-status"))
-      .toHaveText("ĐÃ chạy");
+      .toHaveText("RAN");
   }
 );
 
-test("CSP nonce cho một inline script cụ thể",
+test("CSP nonce allows a specific inline script",
   async ({ page }) => {
-    // Test này yêu cầu đã thêm route nonce ở mục 18.
+    // Requires the /lab/nonce route added in Section 18.
     await page.goto(`${API}/lab/nonce`);
     await expect(page.locator("#status"))
       .toHaveText("NONCE OK");
@@ -1326,28 +1326,28 @@ test("CSP nonce cho một inline script cụ thể",
 );
 ```
 
-**Tách ca nonce nếu chưa tạo route `/lab/nonce`**; đó là phần mở rộng, không phải dependency bắt buộc của hai ca enforce/report-only.
+**Split out the nonce test if `/lab/nonce` hasn't been added yet**; it is an optional extension rather than a prerequisite for the enforce and report-only tests.
 
-### Tại sao DOM marker tốt hơn số report?
+### Why are DOM markers better than report counts?
 
-Test enforce chứng minh script được phép **đã thực thi** và script bị cấm **chưa thực thi** bằng kết quả ở DOM. Test report-only chứng minh các script đã được thực thi dù policy ghi violation. Đó là điều kiện chính của bài. CSP reports là **best effort**, có thể bị chặn bởi privacy/network và không cần assert exact count.
+The enforce test proves allowed scripts **ran** and forbidden scripts **did not run** via DOM state. The report-only test proves scripts ran even while the policy flagged violations. That is the core requirement. CSP reports are **best-effort**, subject to privacy/network drops, and should not require exact count assertions.
 
-### Đừng dựa vào `page.on("pageerror")` để nhận CSP violation
+### Do not rely on `page.on("pageerror")` to catch CSP violations
 
-Script bị chặn bởi CSP không nhất thiết tạo một JavaScript exception trong trang giống lỗi code (`ReferenceError`, `TypeError`). Browser thường đưa thông báo CSP vào **Console** và phát `securitypolicyviolation` event. `page.on("pageerror")` hữu ích để bắt uncaught JS errors, nhưng **không thay** việc quan sát response policy và DOM.
+Scripts blocked by CSP do not necessarily throw uncaught in-page JavaScript exceptions like `ReferenceError` or `TypeError`. Browsers normally log CSP notices to **Console** and dispatch `securitypolicyviolation` events. `page.on("pageerror")` catches uncaught JS errors, **not** response CSP enforcement.
 
-## 29. Playwright: quan sát Console, response headers và violation event
+## 29. Playwright: inspecting Console, response headers, and violation events
 
-Thêm một test/tập bước để ghi **metadata không nhạy cảm**:
+Add a test/check recording **non-sensitive metadata**:
 
 ```typescript
-test("ghi nhận CSP header và violation disposition",
+test("records CSP header and violation disposition",
   async ({ page }) => {
     const consoleKinds: string[] = [];
 
     page.on("console", message => {
       const text = message.text();
-      // Chỉ phân loại; không ghi URL đầy đủ/source snippet.
+      // Classify only; never log full URLs or source snippets.
       if (text.includes("Content Security Policy") ||
           text.includes("Content-Security-Policy")) {
         consoleKinds.push(message.type());
@@ -1363,23 +1363,23 @@ test("ghi nhận CSP header và violation disposition",
     expect(headers["content-security-policy-report-only"])
       .toBeUndefined();
 
-    // Observer được tải trước inline script vi phạm.
+    // Observer loaded before violating inline script.
     await expect(page.locator("#violation-status"))
       .toContainText("disposition=enforce");
 
-    // Console text không phải format cố định giữa browser.
-    // Trên môi trường hỗ trợ, có thể xem consoleKinds
-    // như telemetry bổ sung, KHÔNG cần assert exact count.
+    // Console text format varies across browsers.
+    // On supporting engines, consoleKinds serves as extra
+    // telemetry—DO NOT assert exact counts.
     expect(consoleKinds).toBeDefined();
   }
 );
 ```
 
-`response.headers()` được Playwright browser automation đọc ở tầng công cụ, **không phải API `fetch` đang chạy trong document**. Một trang web bình thường không có quyền lấy lại nguyên response headers của **document navigation hiện tại** chỉ bằng `location`. Test thể hiện rõ hai mức quyền khác nhau.
+`response.headers()` is read by Playwright automation at the tool layer, **not via an in-document `fetch` API**. Normal web pages cannot inspect the raw response headers of the **current document navigation** via `location`. The test highlights those two privilege levels clearly.
 
-### Bắt securitypolicyviolation trước khi navigation
+### Capturing `securitypolicyviolation` before navigation
 
-Nếu muốn thu thập event ở tầng page, Playwright có thể cài init script **trước navigation**:
+To collect page-level events early, Playwright can install an init script **before navigation**:
 
 ```typescript
 await page.addInitScript(() => {
@@ -1405,105 +1405,105 @@ const events = await page.evaluate(() =>
 console.log(events.map(event => event.disposition));
 ```
 
-Đây là **đoạn bổ sung trong một Playwright test**, không phải TypeScript được browser tải qua `<script src>` của ứng dụng. Các event cũng phụ thuộc browser; nếu kết quả trống, hãy đối chiếu policy/DOM/Console trước khi kết luận.
+This is a **Playwright test snippet**, not TypeScript loaded via an app `<script src>`. Event capture can also vary by browser; if empty, check policy, DOM, and Console before drawing conclusions.
 
-### Tránh làm test báo cáo flaky
+### Avoiding flaky reporting tests
 
-Không viết:
+Do not write:
 
 ```typescript
-// KHÔNG nên dùng trong CI:
+// AVOID in CI:
 // expect(reportCountAfter).toBe(reportCountBefore + 3);
 ```
 
-Một browser có thể gửi ít/nhiều report khác, hoặc gộp nhiều violation. Có thể kiểm tra receiver bằng MockMvc **và** quan sát một POST thật trong DevTools khi debugging thủ công, nhưng đừng biến timing/report delivery thành một điều kiện chức năng bắt buộc.
+Browsers may send fewer/more reports or batch violations. Test the receiver directly with MockMvc **and** inspect a live POST in DevTools during manual checks, without making report delivery timing a brittle functional gate.
 
-## 30. Quy trình rollout CSP vào ứng dụng đang vận hành
+## 30. Workflow for rolling out CSP to an existing production app
 
-Với một ứng dụng lớn đang dùng nhiều inline script, việc chuyển ngay sang `script-src 'self'` enforce có thể làm hỏng frontend. Phương pháp an toàn hơn là **đo, phân loại, sửa code, xác minh rồi mới enforce**:
+On a large legacy app full of inline scripts, flipping straight to enforcing `script-src 'self'` will break the frontend. A safer rollout is **measure, classify, refactor, verify, then enforce**:
 
 ```mermaid
 flowchart TD
-    A["Inventory script/CSP hiện tại"] --> B["Thêm report-only policy hẹp"]
-    B --> C["Thu thập violation có giới hạn, làm sạch dữ liệu"]
-    C --> D{"Vi phạm do script hợp lệ hay bất thường?"}
-    D -- "Hợp lệ" --> E["Refactor external JS/nonce/hash, chỉnh policy có chủ đích"]
-    D -- "Bất thường" --> F["Điều tra XSS/supply chain/extension"]
-    E --> G["Test critical flows nhiều browser"]
+    A["Inventory current scripts/CSP"] --> B["Deploy narrow report-only policy"]
+    B --> C["Collect bounded, sanitized violation telemetry"]
+    C --> D{"Violations from legitimate scripts or anomalies?"}
+    D -- "Legitimate" --> E["Refactor to external JS/nonce/hash, tune policy deliberately"]
+    D -- "Anomalous" --> F["Investigate XSS/supply chain/extensions"]
+    E --> G["Test critical flows across browsers"]
     F --> G
-    G --> H["Enforce trên một phần lưu lượng/route"]
-    H --> I["Theo dõi lỗi chức năng và vi phạm"]
-    I --> J["Mở rộng enforce, giữ regression tests"]
+    G --> H["Enforce on subset of traffic/routes"]
+    H --> I["Monitor functional errors and violations"]
+    I --> J["Expand enforcement, keep regression tests"]
 ```
 
-### Bước 1 — Kiểm kê các nguồn thực thi
+### Step 1 — Inventory execution sources
 
-Ghi danh sách script từ: HTML templates, frontend bundles, inline event handlers, third-party scripts, SSO/checkout widgets, browser-supported modules, dynamic loaders, eval-like template engines. **Không** chỉ tìm chuỗi `<script>` trong source; mã có thể được tạo từ build, SSR, thư viện hoặc runtime.
+Catalog scripts across HTML templates, frontend bundles, inline event handlers, third-party scripts, SSO/checkout widgets, modules, dynamic loaders, and eval-like template engines. **Never** search solely for literal `<script>` strings in source; code can be generated by builds, SSR, libraries, or runtime loaders.
 
-### Bước 2 — Dùng report-only như cơ chế đo
+### Step 2 — Use report-only for measurement
 
-Thêm `Content-Security-Policy-Report-Only` với `script-src` bạn muốn hướng tới, báo cáo vi phạm tới receiver có rate limit, sampling/retention và bảo vệ dữ liệu. Lưu ý một số violation có thể không báo về; kết hợp **RUM chức năng**, Console và end-to-end tests.
+Deploy `Content-Security-Policy-Report-Only` with your target `script-src`, sending reports to a rate-limited, sampled, sanitized receiver with bounded retention. Because some violations never report back, combine telemetry with **functional RUM**, Console checks, and end-to-end tests.
 
-### Bước 3 — Phân loại và sửa ứng dụng
+### Step 3 — Classify and refactor the app
 
-Nhóm các reports theo directive, route, loại script, source được review. Inline event handlers chuyển sang `addEventListener`, dynamic inline script chuyển sang nonce/hash, eval-like APIs cần được loại bỏ/đánh giá. **Không** đưa wildcard domain hoặc `'unsafe-inline'` vào policy để xử lý một nhóm cảnh báo chưa rõ.
+Group reports by directive, route, script category, and reviewed source. Convert inline event handlers to `addEventListener`, move dynamic inline snippets to nonces/hashes, and eliminate or audit eval-like APIs. **Never** add domain wildcards or `'unsafe-inline'` just to clear unexplained warnings.
 
-### Bước 4 — Kiểm thử trước enforce
+### Step 4 — Test thoroughly before enforcing
 
-Bao gồm login/logout, form CSRF, SPA navigation, checkout, iframe, error pages và các luồng JavaScript thực tế. Xác nhận CSP không chặn bootstrap CSRF token hoặc script tạo request hợp lệ. **CSP không bảo vệ CSRF thay ứng dụng**; frontend và backend phải được kiểm tra cùng nhau.
+Cover login/logout, CSRF forms, SPA navigation, checkout, iframes, error pages, and live JS flows. Confirm CSP does not block CSRF token bootstrapping or legitimate request scripts. **CSP never handles CSRF for your app**; test frontend and backend together.
 
-### Bước 5 — Enforce theo route hoặc phần lưu lượng
+### Step 5 — Enforce per route or traffic slice
 
-Bắt đầu ở các trang ít dependency, kiểm tra browser support và CSP headers cuối sau reverse proxy. Đặt alert cho lỗi chức năng, nhưng không tự rollback chỉ vì một report count bất thường; cần kết hợp tỷ lệ lỗi người dùng thực tế và đánh giá bảo mật.
+Start with low-dependency pages, verify browser support and final CSP headers behind reverse proxies, and alert on functional regressions—without rolling back solely over noisy report counts; weigh real user error rates alongside security reviews.
 
-### Bước 6 — Giữ regression suite
+### Step 6 — Keep a regression suite
 
-Mỗi release frontend/CDN có thể thêm inline code, loader hoặc dependency mới. Giữ test **allowed + blocked + report-only** và test nonce/cache/proxy trong CI phù hợp. Với một policy bảo mật, **điều không được phép chạy** cũng quan trọng như **điều được phép chạy**.
+Any frontend or CDN release can introduce new inline scripts, loaders, or dependencies. Maintain **allowed + blocked + report-only** tests plus nonce/cache/proxy checks in CI. For a security policy, verifying **what is prevented from running** matters just as much as verifying **what runs**.
 
-## 31. Quan hệ giữa CSP và CSRF, CORS, session, HSTS, firewall
+## 31. Relationship between CSP and CSRF, CORS, sessions, HSTS, and firewalls
 
-| Lớp phòng vệ | Vấn đề chính | Vì sao không thay thế CSP script policy? |
+| Defense layer | Primary problem | Why it does NOT replace script CSP |
 | --- | --- | --- |
-| **CSP `script-src`** | Quyền tải/thực thi JavaScript trong document | Là chủ đề của bài; giúp hạn chế một số đường XSS |
-| **Output encoding/sanitization** | Tránh dữ liệu bị hiểu thành HTML/script | CSP là defense-in-depth, không thay xử lý dữ liệu an toàn |
-| **CSRF token** | Ngăn unsafe requests giả mạo trong ngữ cảnh cookie | Không quyết định JavaScript inline có được thực thi không |
-| **CORS** | Browser cho script origin khác đọc API response không | Không tự chặn classic script include theo CSP |
-| **Cookie `SameSite`/`HttpOnly`** | Giảm gửi cookie cross-site/ngăn JS đọc cookie | Không giới hạn mọi tác động của XSS/script cùng origin |
-| **HTTPS/HSTS** | Bảo vệ đường truyền/nâng cấp HTTP theo policy | Không xác định inline script nào được trust |
-| **HTTP firewall** | Chặn URL/header bất thường ở server | Không kiểm soát code JS đã tải trong browser |
-| **XFO/CSP `frame-ancestors`** | Ngăn nhúng trang trái phép/clickjacking | Không tự kiểm soát external/inline script trong document |
-| **SRI** | Kiểm chứng bytes của một subresource | Không xác định nguồn/kiểu script được CSP cho phép |
-| **Trusted Types** | Hạn chế một số DOM XSS sinks trong browser hỗ trợ | Bổ sung CSP, nhưng không thay toàn bộ `script-src`/sanitization |
+| **CSP `script-src`** | Which JavaScript may load and run in the document | Topic of this lesson; mitigates certain XSS paths |
+| **Output encoding/sanitization** | Stops data from being parsed as HTML/script | CSP is defense in depth, never a substitute for safe output handling |
+| **CSRF tokens** | Stops forged unsafe requests carrying ambient cookies | Does not control whether inline JavaScript runs |
+| **CORS** | Whether cross-origin scripts may read API responses | Does not block classic script includes governed by CSP |
+| **Cookie `SameSite`/`HttpOnly`** | Limits cross-site cookie sending / JS cookie reads | Does not prevent same-origin XSS scripts from acting as the user |
+| **HTTPS/HSTS** | Protects transport / enforces HTTPS upgrades | Does not decide which inline scripts are trusted |
+| **HTTP firewall** | Blocks malformed URLs/headers at the server | Does not control JS already loaded in the browser |
+| **XFO/CSP `frame-ancestors`** | Prevents unauthorized framing / clickjacking | Does not govern external/inline scripts inside the document |
+| **SRI** | Verifies exact bytes of a subresource | Does not govern allowed script origins/types via CSP |
+| **Trusted Types** | Restricts dangerous DOM XSS sinks in supporting browsers | Complements CSP rather than replacing `script-src`/sanitization |
 
-### XSS có thể làm CSRF token protection kém hiệu quả
+### XSS can undermine CSRF token protection
 
-Nếu attacker đã chạy được JavaScript trong **origin ứng dụng**, script đó có thể tương tác với DOM/CSRF token mà UI hợp lệ dùng và tạo request cùng origin. Vì vậy giảm nguy cơ XSS có giá trị quan trọng ngay cả với hệ thống đã bật CSRF. Nhưng CSP **không bảo đảm chặn mọi XSS**; cần loại bỏ nguồn injection, bảo vệ session và kiểm soát quyền ở server.
+If an attacker runs JavaScript inside the **application's origin**, that script can interact with the DOM and CSRF tokens used by legitimate UI code to issue same-origin requests. Reducing XSS exposure is therefore vital even when CSRF protection is active. Still, **CSP cannot guarantee stopping every XSS**—eliminate injection sinks, protect sessions, and enforce server-side authorization.
 
-### `HttpOnly` không bảo vệ mọi dữ liệu khỏi script độc hại
+### `HttpOnly` does not protect all data from malicious scripts
 
-Một cookie session `HttpOnly` không thể bị script đọc bằng `document.cookie`, nhưng script cùng origin còn có thể **thực hiện các request được browser tự gửi cookie** hoặc đọc dữ liệu ứng dụng mà người dùng có quyền xem. Bởi vậy không nên coi “không lấy được cookie” là đủ an toàn trước XSS.
+An `HttpOnly` session cookie cannot be read via `document.cookie`, yet same-origin scripts can still **issue authenticated requests carrying browser-attached cookies** or read any app data accessible to the user. Never treat "cannot steal the cookie" as sufficient XSS safety.
 
-### CSP `frame-ancestors` và `script-src` cũng khác phạm vi
+### CSP `frame-ancestors` and `script-src` have different scopes
 
-Policy:
+This policy:
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
 ```
 
-giúp chặn trang bị nhúng, **không** tự chặn inline scripts. Ngược lại:
+blocks embedding, **not** inline scripts. Conversely:
 
 ```http
 Content-Security-Policy: script-src 'self'
 ```
 
-giới hạn script nhưng **không** tự định nghĩa ai được phép iframe trang. Nếu ứng dụng cần cả hai, khai báo riêng, kiểm thử cả các navigation, embedded widgets và trang lỗi.
+restricts scripts **without** governing who may iframe the page. When an app needs both, declare both explicitly and test navigations, embedded widgets, and error pages.
 
-## 32. Spring Security Reactive/WebFlux: cùng browser semantics, khác API
+## 32. Spring Security Reactive/WebFlux: identical browser semantics, different APIs
 
-**CSP do browser thực thi**, nên `Content-Security-Policy`, `Content-Security-Policy-Report-Only`, `script-src`, nonce/hash, reporting và sự kiện `securitypolicyviolation` có ý nghĩa **giống nhau** dù backend dùng Spring MVC/Servlet hay Spring WebFlux/Reactive.
+**Browsers enforce CSP**, so `Content-Security-Policy`, `Content-Security-Policy-Report-Only`, `script-src`, nonces/hashes, reporting, and `securitypolicyviolation` behave **identically** whether the backend uses Spring MVC/Servlet or Spring WebFlux/Reactive.
 
-| Servlet trong lab | Reactive/WebFlux |
+| Servlet in lab | Reactive/WebFlux |
 | --- | --- |
 | `HttpSecurity` | `ServerHttpSecurity` |
 | `SecurityFilterChain` | `SecurityWebFilterChain` |
@@ -1512,9 +1512,9 @@ giới hạn script nhưng **không** tự định nghĩa ai được phép ifra
 | `HttpSession` | `WebSession` |
 | Servlet `Filter`/`OncePerRequestFilter` | Reactive `WebFilter` |
 | `MockMvc` | `WebTestClient` |
-| MVC `@Controller` | WebFlux handler hoặc reactive controller |
+| MVC `@Controller` | WebFlux handler or reactive controller |
 
-Một cấu hình **minh họa** CSP enforce cho WebFlux:
+Illustrative **enforcing** CSP config for WebFlux:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -1545,216 +1545,216 @@ class ReactiveCspSecurity {
 }
 ```
 
-Đây là **ví dụ một chain enforce**, chưa phải ứng dụng WebFlux đầy đủ: muốn tách report-only và endpoint CSP reports, cần thêm matcher/chain hoặc chính sách theo route phù hợp, CSRF exemption **chỉ cho report sink**, giới hạn request body, an toàn telemetry và test response. Không dùng nguyên `HttpSecurity`, `MockMvc` hoặc `HttpServletRequest` trong Reactive.
+This is a **single enforcing chain example**, not a full WebFlux app: to separate report-only and the CSP report collector, add matching route chains, a **narrow CSRF exemption strictly for the report sink**, body size bounds, safe telemetry, and response tests. Never copy `HttpSecurity`, `MockMvc`, or `HttpServletRequest` directly into Reactive code.
 
-### Receiver Reactive cần tránh xử lý blocking không cần thiết
+### Reactive receivers must avoid unnecessary blocking
 
-Với WebFlux, endpoint nhận CSP report có thể xử lý `Mono`/`Flux` hoặc body JSON non-blocking, nhưng vẫn phải đặt giới hạn payload, rate limiting và sanitization. Không ghi payload chứa URL nguồn vào log hay gọi ra ngoài một URL do client cung cấp. Nếu dùng `WebSession`, không bắt client báo cáo phải có phiên đăng nhập hoặc CSRF token; các report request là telemetry **untrusted**.
+In WebFlux, the CSP report endpoint can consume `Mono`/`Flux` or JSON non-blockingly while keeping payload limits, rate limiting, and sanitization. Never log payloads with source URLs or make outbound requests to client-supplied URLs. When using `WebSession`, never require report callers to hold a session or CSRF token; report requests are **untrusted telemetry**.
 
-### Dùng `WebTestClient` để xác minh header, Playwright để xác minh execution
+### Use `WebTestClient` for headers, Playwright for execution
 
-`WebTestClient` phù hợp khẳng định document trả CSP enforce/report-only đúng. Nó **không thực thi CSP** như browser. Giữ cùng các Playwright tests ở mục 28 khi chuyển backend từ Servlet sang WebFlux, sau khi cập nhật URL/đường dẫn HTML nếu khác.
+`WebTestClient` cleanly verifies enforce and report-only CSP headers on documents. It **does not enforce CSP** like a browser. Reuse the Playwright suite from Section 28 when switching from Servlet to WebFlux, updating HTML URLs/paths if needed.
 
-## 33. Kịch bản kiểm thử trong quy trình CI/CD
+## 33. CI/CD testing strategy
 
-Để tránh regression, nên có ba nhóm test tách biệt:
+To prevent regressions, separate three test layers:
 
-| Nhóm | Công cụ phù hợp | Điều kiện |
+| Layer | Right tool | What it checks |
 | --- | --- | --- |
-| **Server contract** | MockMvc/WebTestClient | CSP headers theo route, CSRF exemption đúng report sink, nonce đồng bộ |
-| **Browser behavior** | Playwright/DevTools | JS self chạy, inline/foreign bị chặn enforce, report-only không chặn |
-| **Deployment integration** | Browser qua HTTPS/proxy thật | Final headers, cache/nonce, CDN, redirects, error pages, SSO/checkout |
+| **Server contract** | MockMvc / WebTestClient | Route-level CSP headers, narrow CSRF exemption for report sink, synced nonces |
+| **Browser behavior** | Playwright / DevTools | Self JS runs, inline/foreign blocked under enforce, report-only does not block |
+| **Deployment integration** | Browser via real HTTPS/proxy | Final headers, cache/nonce alignment, CDNs, redirects, error pages, SSO/checkout |
 
-Một bộ **test tối thiểu không dễ nhầm** gồm:
+A **minimal, non-misleading test suite** verifies:
 
-1. GET enforce document có `Content-Security-Policy` `script-src 'self'`.
-2. GET report-only document có `Content-Security-Policy-Report-Only` và không có enforce policy script tương đương.
-3. Browser enforce chạy `allowed.js`, chặn inline script, foreign script, inline handler.
-4. Browser report-only chạy cùng những script nếu network/MIME cho phép.
-5. Observer phân biệt `disposition` khi browser hỗ trợ (không coi mất event là bằng chứng policy hỏng).
-6. Report sink nhận payload thử `204` mà không vô hiệu CSRF toàn ứng dụng.
-7. Nonce demo (nếu dùng) phát nonce mới từng response và script nonced chạy.
-8. Production/proxy không thêm CSP thứ hai trái nhau hoặc cache HTML khác nonce header.
+1. GET enforce document carries `Content-Security-Policy` with `script-src 'self'`.
+2. GET report-only document carries `Content-Security-Policy-Report-Only` and no equivalent enforcing script policy.
+3. Enforcing browser loads `allowed.js` and blocks inline scripts, foreign scripts, and inline handlers.
+4. Report-only browser runs those scripts when network/MIME permit.
+5. Observer distinguishes `disposition` where supported (without treating dropped events as broken policy).
+6. Report sink accepts test payload with `204` without disabling CSRF app-wide.
+7. Nonce demo (if enabled) emits fresh nonces per response and runs nonced scripts.
+8. Production/proxies do not inject a conflicting second CSP or cache HTML mismatched with nonce headers.
 
-Không bắt test phải có **đúng ba violation HTTP reports**: trình duyệt gửi báo cáo best effort. Nếu muốn kiểm tra giao thức reporting end-to-end, dùng suite bổ sung, áp dụng timeout/điều kiện môi trường rõ ràng và không lấy report count làm điều kiện duy nhất.
+Never require **exactly three HTTP violation reports**: browser reporting is best-effort. If testing reporting end-to-end, use a separate suite with explicit timeouts/environment guards rather than making report counts a brittle gate.
 
-## 34. Bài tập thực hành theo từng tình huống
+## 34. Scenario-based hands-on exercises
 
-### Bài A — Script được phép từ self origin
+### Exercise A — Permitted script from self origin
 
-Mở `/lab/enforce`, kiểm tra `allowed.js` trong Network và `#external-status` trên UI, sau đó click nút có listener được đăng ký từ external JS.
+Open `/lab/enforce`, inspect `allowed.js` in Network and `#external-status` in the UI, then click the button wired by external JS.
 
-**Kết quả mong đợi:** file JS same-origin được tải, MIME phù hợp, status `200`, UI đổi thành `ĐÃ chạy`; click safe button đổi thành `ĐÃ click bằng listener hợp lệ`. Giải thích vì sao không cần `'unsafe-inline'` để dùng `addEventListener`.
+**Expected result:** same-origin JS loads with proper MIME and status `200`, UI shows `RAN`, and clicking the safe button updates it to `CLICKED via valid listener`. Explain why `'unsafe-inline'` is unnecessary for `addEventListener`.
 
-### Bài B — Inline `<script>` bị chặn
+### Exercise B — Blocked inline `<script>`
 
-Trong cùng trang, kiểm tra `#inline-status`, Console và `#violation-status`.
+On the same page, inspect `#inline-status`, Console, and `#violation-status`.
 
-**Kết quả mong đợi:** inline script không chạy dưới enforce `script-src 'self'`, UI giữ `CHƯA chạy`, browser thường báo violation. Không có URL file external cho inline script; **đừng tìm GET** tới một tài nguyên không tồn tại.
+**Expected result:** the inline script does not run under enforcing `script-src 'self'`, UI stays `NOT run`, and the browser logs a violation. Inline scripts have no external file URL—**do not look for a GET** to a nonexistent file.
 
-### Bài C — Inline handler khác script đã tải
+### Exercise C — Inline handlers vs. loaded scripts
 
-Click `#inline-click`, rồi click `#safe-click`. Theo dõi hai dòng trạng thái.
+Click `#inline-click`, then click `#safe-click`, watching both status lines.
 
-**Kết quả mong đợi:** `onclick` bị hạn chế, nhưng listener đăng ký bởi external JS hợp lệ chạy. Giải thích `script-src-attr` và tại sao nên bỏ inline event handlers.
+**Expected result:** `onclick` is restricted, whereas the listener attached by valid external JS executes. Explain `script-src-attr` and why inline event handlers should be removed.
 
-### Bài D — Classic script cross-origin khi policy enforce
+### Exercise D — Cross-origin classic script under enforcing policy
 
-Mở DevTools và kiểm tra `<script src="http://127.0.0.1:8081/foreign.js">` trên `/lab/enforce`.
+Open DevTools and inspect `<script src="http://127.0.0.1:8081/foreign.js">` on `/lab/enforce`.
 
-**Kết quả mong đợi:** foreign script không chạy; browser có thể ngăn request trước network và báo CSP violation. Không thêm ACAO rồi tuyên bố đã vượt `script-src`; classic `<script src>` có quy tắc khác `fetch`/module.
+**Expected result:** the foreign script does not run; the browser blocks the request pre-network and reports a CSP violation. Do not add ACAO and claim it bypassed `script-src`; classic `<script src>` follows different rules from `fetch`/modules.
 
-### Bài E — Report-only khác enforce ở chỗ nào?
+### Exercise E — How does report-only differ from enforce?
 
-Mở `/lab/report-only` với cùng HTML. Kiểm tra inline status, foreign status và inline click.
+Open `/lab/report-only` with the same HTML. Check inline status, foreign status, and inline click.
 
-**Kết quả mong đợi:** chúng chạy được nếu resource tải hợp lệ, dù Console hoặc violation event ghi **report-only**. Xác nhận document response có `Content-Security-Policy-Report-Only` và **không có enforce script policy khác**.
+**Expected result:** they run when resources load cleanly, even though Console or violation events record **report-only**. Verify the document carries `Content-Security-Policy-Report-Only` and **no other enforcing script policy**.
 
-### Bài F — Receiver nhận violation report có đáng tin tuyệt đối không?
+### Exercise F — Is the violation report receiver completely trustworthy?
 
-Quan sát `POST /lab/csp-reports` trong Network và `/lab/report-stats` sau một vài vi phạm. Gửi một payload **giả, không chứa dữ liệu nhạy cảm** bằng MockMvc.
+Observe `POST /lab/csp-reports` in Network and `/lab/report-stats` after several violations. Send a **dummy payload with no sensitive data** via MockMvc.
 
-**Kết quả mong đợi:** receiver trả `204` khi có request; số report có thể khác số violation. Nêu vì sao client có thể giả mạo báo cáo và vì sao endpoint cần body limits, rate limits và sanitization.
+**Expected result:** the receiver returns `204` on request arrival; report count may differ from violation count. Explain why any client can forge reports and why the endpoint needs body limits, rate limits, and sanitization.
 
-### Bài G — CSP nonce đúng per response
+### Exercise G — Proper per-response CSP nonce
 
-Thêm chain và controller nonce ở mục 18, mở `/lab/nonce` hai lần và xem header cùng HTML.
+Add the nonce chain and controller from Section 18, load `/lab/nonce` twice, and compare headers and HTML.
 
-**Kết quả mong đợi:** nonce khác giữa hai response nhưng trùng header với script được phép trong từng response; script có nonce chạy, script không nonce bị chặn. Không đưa nonce cố định vào HTML lưu ở CDN.
+**Expected result:** nonces differ across responses while matching between header and permitted script within each response; the nonced script runs while the nonceless script is blocked. Never serve static cached HTML containing fixed nonces from a CDN.
 
-### Bài H — CSP hash đổi khi whitespace thay đổi
+### Exercise H — CSP hash changes when whitespace changes
 
-Lấy một đoạn script inline tĩnh, tính SHA-256 Base64 trên **đúng nội dung** và thiết lập `script-src 'sha256-...'`. Sau đó thêm một newline vào nội dung giữa thẻ script.
+Take a static inline script, compute SHA-256 Base64 over its **exact contents**, and configure `script-src 'sha256-...'`. Then add a single newline inside the script tags.
 
-**Kết quả mong đợi:** hash cũ không còn khớp nếu bytes khác; browser chặn. Giải thích vì sao hashing phải dựa vào script cuối cùng đã được render, không phải bản TypeScript trước build.
+**Expected result:** the old hash no longer matches differing bytes, and the browser blocks execution. Explain why hashing must run on final rendered script output rather than unbuilt TypeScript.
 
-### Bài I — Hai CSP enforce policies mâu thuẫn
+### Exercise I — Two conflicting enforcing CSP policies
 
-Trong một bản sao lab tách biệt, thêm CSP thứ hai từ một reverse proxy test:
+In an isolated lab copy, inject a second CSP from a test reverse proxy:
 
 ```http
 Content-Security-Policy: script-src 'none'
 ```
 
-**Kết quả mong đợi:** even self-hosted `allowed.js` không chạy; `script-src 'self'` ở policy khác **không mở khóa** policy `'none'`. Không sửa bằng cách thêm wildcard vào policy đầu tiên.
+**Expected result:** even self-hosted `allowed.js` stops running; `script-src 'self'` on the other policy **cannot unlock** `'none'`. Never fix this by adding wildcards to the first policy.
 
-### Bài J — `script-src-elem` và `script-src-attr`
+### Exercise J — `script-src-elem` and `script-src-attr`
 
-Thử policy có `script-src-elem 'self'` và `script-src-attr 'none'`, so external script với inline handler.
+Test a policy with `script-src-elem 'self'` and `script-src-attr 'none'`, comparing external scripts against inline handlers.
 
-**Kết quả mong đợi:** external self script vẫn chạy; `onclick` bị từ chối. Giải thích fallback từ `script-src` và lý do một test external script không thay cho test inline attributes.
+**Expected result:** self external scripts run while `onclick` is rejected. Explain fallback from `script-src` and why testing external scripts alone does not cover inline attributes.
 
-### Bài K — CORS không giải quyết mọi lỗi CSP
+### Exercise K — CORS does not solve every CSP issue
 
-Trong lab, chuyển foreign classic script sang **module script** ở một bản sao trang, rồi so Console/Network giữa CSP và CORS/MIME error.
+In a test copy of the page, convert the foreign classic script to a **module script**, then compare Console/Network between CSP vs. CORS/MIME errors.
 
-**Kết quả mong đợi:** phải phân biệt browser chặn vì `script-src` với CORS module loading; một script bị CSP chặn trước có thể khiến không nhìn thấy lỗi CORS dự kiến. Không mở CORS credentials tùy tiện cho origin lạ.
+**Expected result:** distinguish browser blocking via `script-src` from CORS module loading errors; a script blocked earlier by CSP may hide expected CORS errors. Never grant broad CORS credentials to unknown origins.
 
-### Bài L — CSP trong iframe và sandbox
+### Exercise L — CSP inside iframes and sandboxes
 
-Ở một bản sao test của ứng dụng, nhúng trang vào iframe được phép theo `frame-ancestors`, rồi thêm `sandbox` không `allow-scripts`.
+In a test copy of the app, embed the page in an iframe allowed by `frame-ancestors`, then add `sandbox` without `allow-scripts`.
 
-**Kết quả mong đợi:** child có thể hiển thị HTML nhưng script bị sandbox chặn. Không kết luận `script-src 'self'` sai chỉ vì script không chạy khi sandbox cấm script.
+**Expected result:** the child displays HTML while scripts are blocked by the sandbox. Never blame `script-src 'self'` when a sandbox itself disables script execution.
 
-### Bài M — HSTS/mixed content và URL script thực
+### Exercise M — HSTS/mixed content and actual script URLs
 
-Trong môi trường HTTPS test có chứng chỉ hợp lệ, kiểm tra script HTTP từ trang HTTPS; xem browser có chặn/nâng cấp request trước khi CSP kiểm tra resource theo URL cuối không.
+In an HTTPS test setup with valid certificates, test an HTTP script from an HTTPS page; observe whether the browser blocks or upgrades the request before CSP checks the final URL.
 
-**Kết quả mong đợi:** nêu chính xác tầng lỗi (mixed content, HSTS/upgrade, CSP, network); không tắt HTTPS/HSTS để tạo kết quả mong muốn.
+**Expected result:** pinpoint the exact failing layer (mixed content, HSTS/upgrade, CSP, network) without disabling HTTPS/HSTS to force a pass.
 
-### Bài N — Báo cáo rút gọn không lộ thông tin
+### Exercise N — Minimal non-leaking test report
 
-Viết một biên bản cho ba case: allowed external script, inline CSP blocked và report-only. Chỉ ghi route, directive, disposition, resource category, method/status nếu có, UI marker và kết luận. Không ghi raw report payload, cookies, token hoặc URL có query nhạy cảm.
+Write a report covering three cases: allowed external script, blocked inline CSP, and report-only. Record only route, directive, disposition, resource category, method/status if any, UI marker, and conclusion—never raw report payloads, cookies, tokens, or sensitive URL queries.
 
-**Kết quả mong đợi:** người khác tái hiện được test mà không cần truy cập credential, full HAR hoặc report thô.
+**Expected result:** another engineer can reproduce the test without credentials, raw HARs, or raw violation reports.
 
-## 35. Câu hỏi tự kiểm tra
+## 35. Self-check questions
 
-1. CSP `script-src` kiểm soát điều gì và không thay thế biện pháp chống XSS nào?
-2. Vì sao `Content-Security-Policy-Report-Only` có thể báo vi phạm nhưng inline script vẫn chạy?
-3. Khi cùng response có enforce và report-only, policy nào quyết định việc chặn?
-4. `script-src 'self'` cho phép script ở cùng site nhưng khác port không?
-5. Vì sao inline `<script>` bị chặn còn external same-origin script vẫn chạy?
-6. `onclick="..."` khác `addEventListener` đăng ký từ file JS hợp lệ ra sao trong CSP?
-7. `script-src-elem` và `script-src-attr` có thể tạo những kết quả khác nhau thế nào?
-8. Nếu `script-src` không được khai báo, `default-src` có tác động gì?
-9. CSP của **document** hay CSP của file `.js` quyết định script được chạy trên document?
-10. Nếu browser báo `blocked:csp`, có nhất thiết server foreign đã nhận GET không?
-11. Vì sao HTTP `200` cho file script chưa bảo đảm script được thực thi?
-12. Tại sao classic `<script src>` và module script có khác biệt CORS?
-13. `securitypolicyviolation` event chứa các loại metadata nào cần làm sạch?
-14. `event.disposition` khác nhau ra sao giữa enforce và report-only?
-15. Vì sao report count không luôn bằng số `securitypolicyviolation` events?
-16. `report-uri` và Reporting API `report-to` có cùng JSON format không?
-17. CSP reporting endpoint có được tin dữ liệu request là do browser thật gửi không?
-18. Tại sao receiver CSP có thể cần miễn CSRF ở một endpoint hẹp?
-19. Vì sao không được tắt CSRF trên toàn bộ ứng dụng chỉ để nhận CSP reports?
-20. Nonce CSP cần được sinh ngẫu nhiên với tần suất nào và vì sao header/HTML phải đồng bộ?
-21. Nonce và CSRF token khác chức năng như thế nào?
-22. Hash CSP tính trên những bytes nào và vì sao newline làm thay đổi hash?
-23. `strict-dynamic` làm thay đổi trust propagation của script ra sao?
-24. Vì sao trusted loader lấy URL từ input không tin cậy vẫn nguy hiểm dưới `strict-dynamic`?
-25. Thêm `'unsafe-inline'`/`'unsafe-eval'` để “sửa CSP” có rủi ro gì?
-26. Nếu `allowed.js` không chạy trong iframe có `sandbox`, bạn cần kiểm tra gì trước?
-27. CSP `connect-src` có quyết định `<script src>` được chạy không?
-28. SRI sai và CSP script-src sai khác nhau thế nào khi phân tích Network/Console?
-29. Vì sao một enforce CSP thứ hai có thể chặn script mà CSP đầu đã allow?
-30. Khi chuyển từ Servlet sang WebFlux, API test nào đổi và browser enforcement nào giữ nguyên?
-31. MockMvc có thể chứng minh browser đã chặn thực thi inline script hay không?
-32. Playwright `page.goto()` và `page.evaluate()` được dùng để kiểm chứng những lớp nào khác nhau?
-33. Vì sao không dùng số CSP reports chính xác làm điều kiện CI?
-34. Nếu report-only cảnh báo một script từ domain lạ, có nên tự động thêm domain đó vào allow-list?
-35. Làm sao phân biệt CSP violation với mixed content, MIME `nosniff`, SRI và lỗi CORS module?
+1. What does CSP `script-src` govern, and which XSS defenses does it NOT replace?
+2. Why can `Content-Security-Policy-Report-Only` report violations while inline scripts still run?
+3. When both enforce and report-only appear on one response, which policy decides blocking?
+4. Does `script-src 'self'` permit scripts on the same site with a different port?
+5. Why is inline `<script>` blocked while external same-origin scripts still run?
+6. How do `onclick="..."` and external `addEventListener` differ under CSP?
+7. How can `script-src-elem` and `script-src-attr` produce different outcomes?
+8. If `script-src` is omitted, what effect does `default-src` have?
+9. Does the **document's** CSP or the `.js` file's CSP decide whether a script runs inside the document?
+10. If the browser reports `blocked:csp`, did the foreign server necessarily receive a GET?
+11. Why doesn't HTTP `200` on a script file guarantee the script executed?
+12. Why do classic `<script src>` and module scripts differ regarding CORS?
+13. Which metadata inside `securitypolicyviolation` events requires sanitization?
+14. How does `event.disposition` differ between enforce and report-only?
+15. Why don't server report counts always equal the number of `securitypolicyviolation` events?
+16. Do `report-uri` and Reporting API `report-to` use the same JSON format?
+17. Can a CSP reporting endpoint trust incoming payloads as genuine browser reports?
+18. Why might a CSP collector need a narrow CSRF exemption?
+19. Why must you never disable CSRF application-wide just to accept CSP reports?
+20. How often must a CSP nonce be randomly generated, and why must header and HTML stay synchronized?
+21. How do a CSP nonce and a CSRF token differ in purpose?
+22. Which exact bytes does a CSP hash cover, and why does adding a newline break the hash?
+23. How does `strict-dynamic` alter script trust propagation?
+24. Why is a trusted loader reading URLs from untrusted input still dangerous under `strict-dynamic`?
+25. What risks arise from adding `'unsafe-inline'`/`'unsafe-eval'` to "fix CSP"?
+26. If `allowed.js` fails inside a `sandbox` iframe, what do you check first?
+27. Does CSP `connect-src` govern whether `<script src>` executes?
+28. How do wrong SRI and wrong CSP `script-src` differ in Network and Console?
+29. Why can a second enforcing CSP block a script that the first CSP permitted?
+30. When migrating from Servlet to WebFlux, which test APIs change and which browser behaviors stay identical?
+31. Can MockMvc prove a browser blocked inline script execution?
+32. Which distinct layers do Playwright `page.goto()` and `page.evaluate()` verify?
+33. Why shouldn't exact CSP report counts be used as a CI gate?
+34. If report-only logs a script from an unfamiliar domain, should you automatically add that domain to your allow-list?
+35. How do you distinguish CSP violations from mixed content, MIME `nosniff`, SRI, and module CORS errors?
 
-## 36. Checklist nghiệm thu bài kiểm thử CSP script và reporting
+## 36. Acceptance checklist for CSP script and reporting tests
 
-| Hạng mục | Điều kiện PASS |
+| Item | PASS criterion |
 | --- | --- |
-| Phạm vi | Chỉ dùng tài nguyên/script không nhạy cảm trên lab do mình kiểm soát |
-| Document origin | Ghi scheme, hostname, port; không nhầm same-site với same-origin |
-| Enforce header | Có `Content-Security-Policy` và directive script chính xác |
-| Report-only header | Có `Content-Security-Policy-Report-Only`, không bị enforce policy khác làm sai đối chứng |
-| Self-hosted external JS | Có GET, MIME hợp lệ, thực sự cập nhật DOM |
-| Inline block | Enforce chặn, report-only có thể chạy |
-| Inline attribute | `onclick` bị chặn riêng; external `addEventListener` vẫn chạy |
-| Foreign classic script | Enforce chặn do origin, report-only chạy nếu network/MIME cho phép |
-| `script-src-elem/attr` | Đã xét directive riêng và fallback khi cấu hình nâng cao |
-| Network | Phân biệt script bị chặn trước GET và file được tải nhưng không thực thi |
-| Console | Có bằng chứng CSP violation khi browser cung cấp; không assert nguyên thông điệp |
-| `securitypolicyviolation` | Phân biệt `effectiveDirective`, `disposition`, giới hạn dữ liệu thu thập |
-| Report URI | Được khai báo khi cần telemetry; nhận report theo best effort |
-| Report endpoint | Chỉ miễn CSRF hẹp; trả 204; không tạo side effect nghiệp vụ |
-| Payload safety | Giới hạn kích thước/rate, validate, redact, retention phù hợp; không gọi blocked URL |
-| Reporting API | Phân biệt `report-uri` và `report-to`/`Reporting-Endpoints`, định dạng và browser support |
-| Nonce | Nếu dùng, random mạnh mỗi response và đồng bộ header/HTML |
-| Hash | Nếu dùng, đúng bytes của inline script cuối, không dùng placeholder làm hash thực |
-| `strict-dynamic` | Chỉ dùng sau khi audit trusted loader và fallback |
-| `unsafe-inline/eval` | Không mở rộng tùy tiện để xóa warnings |
-| MIME/SRI | Không quy nhầm lỗi tải/thực thi resource cho CSP |
-| CORS/CSRF | Không nhầm classic script cross-origin với `fetch`/POST nghiệp vụ |
-| Iframe/sandbox | Không nhầm sandbox blocking với script-src blocking |
-| HTTPS/HSTS | Kiểm tra scheme/resource cuối, không hạ bảo mật TLS để làm lab chạy |
-| Proxy/caching | Response cuối không có nhiều CSP mâu thuẫn; nonce và HTML không lệch cache |
-| MockMvc/WebTestClient | Xác minh response contract, không tuyên bố mô phỏng browser execution |
-| Playwright | Xác minh DOM marker cho allowed, blocked, report-only |
-| Browser compatibility | Ghi browser/version, CSP reporting support và những khác biệt |
-| Chống flaky | Không assert report count chính xác; tránh race/cache và chạy suite cô lập |
-| Kết luận | Script hợp lệ chạy, script không được phép bị enforce chặn, report-only chỉ báo cáo |
+| Scope | Uses only non-sensitive scripts/resources in a learner-controlled lab |
+| Document origin | Scheme, hostname, and port recorded; same-site not confused with same-origin |
+| Enforce header | `Content-Security-Policy` carries exact script directives |
+| Report-only header | `Content-Security-Policy-Report-Only` isolated from stricter enforcing policies |
+| Self-hosted external JS | GET succeeds, valid MIME, updates DOM markers |
+| Inline block | Blocked under enforce; can run under report-only |
+| Inline attributes | `onclick` blocked independently; external `addEventListener` works |
+| Foreign classic script | Blocked under enforce by origin; runs under report-only if network/MIME allow |
+| `script-src-elem/attr` | Specific directives and fallbacks verified when customized |
+| Network | Pre-GET blocking separated from fetched-but-unexecuted files |
+| Console | CSP violation evidence checked when available without brittle string matching |
+| `securitypolicyviolation` | `effectiveDirective` and `disposition` checked with bounded data collection |
+| Report URI | Declared where telemetry is needed; delivery treated as best-effort |
+| Report endpoint | Narrow CSRF exemption only; returns 204; zero business side effects |
+| Payload safety | Size/rate bounded, validated, redacted, retention-scoped; never fetches blocked URLs |
+| Reporting API | `report-uri` vs. `report-to`/`Reporting-Endpoints` formats and support distinguished |
+| Nonce | When used, strong per-response randomness and header/HTML sync verified |
+| Hash | When used, computed on exact final inline bytes; no placeholder strings used |
+| `strict-dynamic` | Used only after auditing trusted loaders and fallbacks |
+| `unsafe-inline/eval` | Never added casually to silence warnings |
+| MIME/SRI | Fetch/execution failures not misattributed to CSP |
+| CORS/CSRF | Classic cross-origin scripts not confused with `fetch`/business POSTs |
+| Iframe/sandbox | Sandbox script blocks not confused with `script-src` blocks |
+| HTTPS/HSTS | Final scheme/resources verified without lowering TLS security |
+| Proxy/caching | Final response free of conflicting CSPs; nonce and HTML never desynced |
+| MockMvc/WebTestClient | Verifies response contract without claiming to simulate browser execution |
+| Playwright | Verifies DOM markers for allowed, blocked, and report-only |
+| Browser compatibility | Browser/version, CSP reporting support, and differences recorded |
+| Anti-flakiness | No exact report count assertions; races/caches isolated cleanly |
+| Conclusion | Allowed scripts run, disallowed scripts blocked on enforce, report-only only reports |
 
-**Ghi nhớ:** **CSP script testing cần hai đối chứng rõ ràng**: external script hợp lệ **phải chạy**, còn inline/foreign script trái policy **phải không chạy khi enforce**. Với `Content-Security-Policy-Report-Only`, những script ấy **có thể vẫn chạy** nhưng được ghi nhận là vi phạm. Hãy quan sát **document CSP header → actual resource request → browser execution/DOM → Console và `securitypolicyviolation` → HTTP reports (best effort)**, rồi mới kết luận chính sách đã được triển khai đúng. Đừng nới `script-src` hoặc tắt CSRF/CORS/session protection chỉ để mọi cảnh báo biến mất.
+**Remember:** **CSP script testing requires two clear controls**: valid external scripts **must run**, while policy-violating inline/foreign scripts **must not run under enforce**. With `Content-Security-Policy-Report-Only`, those scripts **can still execute** while being logged as violations. Trace **document CSP header → actual resource request → browser execution/DOM → Console and `securitypolicyviolation` → HTTP reports (best effort)** before concluding the policy works as intended. Never relax `script-src` or disable CSRF/CORS/session defenses just to make warnings disappear.
 
-## 37. Tài liệu tham khảo
+## 37. References
 
-- [MDN — Content-Security-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy): tổng quan chính sách CSP và các directives.
-- [MDN — CSP `script-src`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src): inline, nonce/hash, eval, strict-dynamic và nguồn JS được phép.
-- [MDN — CSP `script-src-elem`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src-elem) và [MDN — CSP `script-src-attr`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src-attr): phân biệt script elements với inline attributes.
-- [MDN — Content-Security-Policy-Report-Only](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy-Report-Only): report-only không thực thi chặn từ policy đó.
-- [MDN — CSP `report-uri`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/report-uri) và [MDN — CSP `report-to`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/report-to): báo cáo vi phạm và sự khác biệt hỗ trợ.
-- [MDN — SecurityPolicyViolationEvent](https://developer.mozilla.org/en-US/docs/Web/API/SecurityPolicyViolationEvent): event metadata và `disposition`.
-- [MDN — Subresource Integrity](https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity): kiểm tra nội dung resource khác với CSP.
-- [OWASP — Content Security Policy Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html): chính sách phòng vệ chiều sâu, rollout và CSP anti-patterns.
-- [Spring Security — Servlet HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): cấu hình CSP trong `HttpSecurity`.
-- [Spring Security — WebFlux HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): CSP trên Reactive stack.
-- [W3C — Content Security Policy Level 3](https://www.w3.org/TR/CSP3/): định nghĩa directives, fallback và reporting theo chuẩn.
+- [MDN — Content-Security-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy): overview of CSP policies and directives.
+- [MDN — CSP `script-src`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src): inline, nonce/hash, eval, strict-dynamic, and allowed JS sources.
+- [MDN — CSP `script-src-elem`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src-elem) and [MDN — CSP `script-src-attr`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src-attr): distinguishing script elements from inline attributes.
+- [MDN — Content-Security-Policy-Report-Only](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy-Report-Only): report-only monitoring without blocking under that policy.
+- [MDN — CSP `report-uri`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/report-uri) and [MDN — CSP `report-to`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/report-to): violation reporting and support differences.
+- [MDN — SecurityPolicyViolationEvent](https://developer.mozilla.org/en-US/docs/Web/API/SecurityPolicyViolationEvent): event metadata and `disposition`.
+- [MDN — Subresource Integrity](https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity): byte-level resource verification distinct from CSP.
+- [OWASP — Content Security Policy Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html): defense-in-depth policies, rollouts, and CSP anti-patterns.
+- [Spring Security — Servlet HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): configuring CSP in `HttpSecurity`.
+- [Spring Security — WebFlux HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): CSP on the Reactive stack.
+- [W3C — Content Security Policy Level 3](https://www.w3.org/TR/CSP3/): specification of directives, fallbacks, and reporting.
 
-**Phạm vi áp dụng:** những ví dụ Java/HTML/JavaScript/TypeScript là **lab mẫu**, không phải cấu hình production có thể dán nguyên. Trước khi triển khai, xác minh API đúng phiên bản Spring Security, chính sách browser, những script thật sự cần chạy, URL của reporting endpoint, header cuối qua proxy và mô hình đe dọa ứng dụng. Việc hoàn thành STEP 4 là ghi nội dung bài học; **kiểm định học thuật, chạy build và kiểm thử tích hợp ở dự án thật** thuộc các bước được điều phối riêng.
+**Applicability scope:** these Java/HTML/JavaScript/TypeScript examples are **lab samples**, not copy-paste production configs. Before deploying, verify APIs for your exact Spring Security version, browser support, required scripts, reporting endpoint URLs, final headers through proxies, and your app's threat model. Completing STEP 4 covers writing the lesson content; **academic verification, running builds, and integration testing in real projects** belong to separately coordinated steps.

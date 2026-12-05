@@ -1,31 +1,31 @@
-# Xử lý nhóm lớn và thuộc tính nhiều giá trị
+# Handling Large Groups and Multi-Valued Attributes
 
-> **Chương:** Hiệu năng  
-> **Module:** SPRING_DATA_LDAP — truy cập dịch vụ thư mục LDAP qua Spring Data LDAP, ánh xạ entry phân cấp sang đối tượng Java, hiểu DN, objectClass, schema, truy vấn repository/LdapTemplate, CRUD, filter an toàn, bảo mật kết nối và kiểm thử với directory.
+> **Chapter:** Performance  
+> **Module:** Spring Data LDAP — accessing LDAP directory services via Spring Data LDAP, mapping hierarchical entries to Java objects, and understanding DN, `objectClass`, schema, repository/`LdapTemplate` queries, CRUD, safe filters, connection security, and directory testing.
 
-Trong LDAP, một entry nhóm có thể chứa hàng trăm, hàng nghìn hoặc nhiều hơn các giá trị thành viên trong cùng một attribute. Ví dụ, `groupOfNames` lưu DN của từng thành viên trong attribute `member`. Các attribute như `telephoneNumber`, `mail` hoặc `description` cũng có thể là đa trị theo schema.
+In LDAP, a single group entry can hold hundreds, thousands, or even more member values in a single attribute. For instance, `groupOfNames` stores each member's DN in the `member` attribute. Attributes like `telephoneNumber`, `mail`, or `description` can also be multi-valued according to the schema.
 
-Khi số lượng giá trị tăng, thao tác tưởng như đơn giản — đọc toàn bộ thành viên, thêm một người vào nhóm, tìm tất cả nhóm của một user hoặc đồng bộ danh sách thành viên — có thể tạo payload lớn, tốn nhiều round trip, gây tải lên directory và ảnh hưởng tới thời gian đăng nhập/ủy quyền.
+As the value count grows, seemingly simple operations — reading all members, adding a person to a group, finding all groups for a user, or syncing a membership list — can generate huge payloads, consume many round trips, pressure the directory, and slow down login/authorization times.
 
-Muốn tối ưu đúng, cần phân biệt **nhiều entry** với **nhiều giá trị trong một entry**. LDAP Search paging giúp chia trang entry; nó không tự chia trang các giá trị của một attribute lớn. Tương tự, một LDAP ModifyRequest có thể thay đổi nhiều giá trị của một attribute trên một entry, nhưng không phải bulk transaction cho nhiều entry nhóm.
+To optimize properly, distinguish **many entries** from **many values inside one entry**. LDAP Search paging paginates entries; it does not automatically paginate the values of a single large attribute. Similarly, an LDAP ModifyRequest can update multiple values of an attribute on one entry, but it is not a bulk transaction across multiple group entries.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt attribute đơn trị, attribute đa trị, nhóm có nhiều thành viên và nhiều entry.
-2. Giải thích cách `groupOfNames.member`, `groupOfUniqueNames.uniqueMember` và `posixGroup.memberUid` lưu thành viên khác nhau.
-3. Đọc attribute đa trị bằng `LdapTemplate` mà không làm mất giá trị.
-4. Thêm/xóa một giá trị hoặc nhiều giá trị bằng ModifyRequest có chủ đích.
-5. Tìm nhóm chứa một user bằng equality filter trên DN thành viên.
-6. Nhận biết N+1 lookup, response quá lớn và giới hạn của server.
-7. Phân biệt LDAP Paged Results Control với cơ chế ranged retrieval riêng của Active Directory.
-8. Thiết kế nested group, cache quyền và đồng bộ membership an toàn.
-9. Đo hiệu năng và kiểm thử nhóm lớn trên directory test.
+1. Distinguish single-valued attributes, multi-valued attributes, groups with many members, and many entries.
+2. Explain how `groupOfNames.member`, `groupOfUniqueNames.uniqueMember`, and `posixGroup.memberUid` store memberships differently.
+3. Read multi-valued attributes with `LdapTemplate` without losing values.
+4. Add/remove single or multiple values intentionally via `ModifyRequest`.
+5. Find groups containing a user via an equality filter on member DNs.
+6. Recognize N+1 lookups, oversized responses, and server limits.
+7. Distinguish LDAP Paged Results Control from Active Directory's ranged retrieval mechanism.
+8. Design nested groups, permission caching, and safe membership synchronization.
+9. Measure performance and test large groups against a test directory.
 
-## 2. Attribute đa trị và nhóm lớn là gì?
+## 2. What Are Multi-Valued Attributes and Large Groups?
 
-LDAP entry là tập attribute; một attribute có thể chứa một hoặc nhiều giá trị tùy schema. Ví dụ:
+An LDAP entry is a set of attributes; an attribute can hold one or more values depending on the schema. For example:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -42,9 +42,9 @@ telephoneNumber: +84 28 1234 5678
 telephoneNumber: +84 90 111 2222
 ~~~
 
-Entry trên có hai giá trị `mail` và hai giá trị `telephoneNumber`. Chúng vẫn là **một entry**, có một DN.
+This entry has two `mail` values and two `telephoneNumber` values. They still belong to **one entry** with a single DN.
 
-Ví dụ nhóm có nhiều thành viên:
+Example group with multiple members:
 
 ~~~ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -56,46 +56,46 @@ member: uid=binh,ou=people,dc=example,dc=org
 member: uid=minh,ou=people,dc=example,dc=org
 ~~~
 
-Nhóm `developers` là một entry; attribute `member` chứa ba giá trị DN. Nếu nhóm có 20.000 thành viên, về cấu trúc vẫn là **một entry với một attribute có 20.000 giá trị**, nếu directory/schema/server cho phép.
+The `developers` group is a single entry; its `member` attribute holds three DN values. If the group has 20,000 members, structurally it is still **one entry with one attribute holding 20,000 values**, provided the directory, schema, and server allow it.
 
-| Trường hợp | Entry count | Value count |
+| Case | Entry Count | Value Count |
 |---|---:|---:|
-| Một user có hai số điện thoại | 1 | 2 giá trị `telephoneNumber` |
-| Một group có 5.000 thành viên | 1 | 5.000 giá trị `member` |
-| 5.000 user entry riêng biệt | 5.000 | Mỗi entry có các attribute riêng |
-| 100 group, mỗi group có 1.000 thành viên | 100 | 100.000 giá trị `member` cộng dồn |
+| One user with two phone numbers | 1 | 2 `telephoneNumber` values |
+| One group with 5,000 members | 1 | 5,000 `member` values |
+| 5,000 separate user entries | 5,000 | Each entry has its own attributes |
+| 100 groups, each with 1,000 members | 100 | 100,000 `member` values combined |
 
-Đây là khác biệt quyết định cách tối ưu: Search paging phân trang **entry**, còn đọc attribute đa trị lớn cần xem xét giới hạn giá trị của attribute và tính năng riêng của directory server.
+This distinction dictates the optimization approach: Search paging paginates **entries**, whereas reading large multi-valued attributes requires accounting for attribute value limits and directory-server-specific features.
 
-## 3. Các mô hình lưu thành viên thường gặp
+## 3. Common Membership Storage Models
 
-Không phải mọi schema lưu membership theo cùng một cách.
+Not every schema stores membership the same way.
 
-| Object class / attribute | Giá trị thành viên | Đặc điểm |
+| Object Class / Attribute | Member Value | Characteristics |
 |---|---|---|
-| `groupOfNames.member` | DN đầy đủ của member | `member` là thuộc tính MUST; nhóm phải có ít nhất một member theo schema chuẩn |
-| `groupOfUniqueNames.uniqueMember` | Name and Optional UID | Giá trị là DN kèm thành phần UID tùy chọn theo syntax của attribute |
-| `posixGroup.memberUid` | UID dạng chuỗi | Không phải DN; phụ thuộc schema POSIX/RFC 2307 |
-| Dynamic group | Filter/URL hoặc cơ chế server-specific | Membership được tính theo điều kiện, không nhất thiết lưu danh sách DN trong `member` |
-| Nested group | DN của group khác làm member | Cần quy tắc mở rộng nhóm và xử lý chu trình |
+| `groupOfNames.member` | Full DN of the member | `member` is a MUST attribute; standard schema requires at least one member |
+| `groupOfUniqueNames.uniqueMember` | Name and Optional UID | Value is a DN with an optional UID component per attribute syntax |
+| `posixGroup.memberUid` | String UID | Not a DN; follows POSIX/RFC 2307 schema |
+| Dynamic group | Filter/URL or server-specific mechanism | Membership evaluated dynamically rather than stored as static `member` DNs |
+| Nested group | DN of another group as a member | Requires expansion rules and cycle handling |
 
 ### groupOfNames
 
-`groupOfNames` của schema LDAP phổ biến yêu cầu `cn` và ít nhất một giá trị `member`. Vì vậy, không thể xóa thành viên cuối cùng bằng cách xóa toàn bộ attribute rồi vẫn kỳ vọng entry hợp lệ theo schema đó.
+Standard LDAP `groupOfNames` requires `cn` and at least one `member` value. Consequently, you cannot remove the last member by deleting the entire attribute and expect the entry to stay valid under that schema.
 
 ### groupOfUniqueNames
 
-`groupOfUniqueNames` sử dụng `uniqueMember`, có syntax riêng `NameAndOptionalUID`. Không thay thế giá trị `uniqueMember` bằng chuỗi UID tùy ý. Hãy kiểm tra schema và matching rule trên directory server.
+`groupOfUniqueNames` uses `uniqueMember`, which has its own `NameAndOptionalUID` syntax. Never replace `uniqueMember` values with arbitrary UID strings. Check the schema and matching rules on your directory server.
 
 ### posixGroup
 
-`posixGroup` thường dùng `memberUid` là UID dạng Directory String. Ứng dụng không thể giả định giá trị này là DN hay tự thêm hậu tố base DN.
+`posixGroup` commonly uses `memberUid` as a Directory String UID. An application cannot assume that value is a DN or blindly append a base DN suffix.
 
-**Không đổi objectClass chỉ để giảm payload** nếu chưa đánh giá toàn bộ consumer, schema, hệ điều hành/dịch vụ tích hợp và semantics phân quyền.
+**Never change `objectClass` just to shrink payloads** without evaluating all consumers, schemas, OS/service integrations, and authorization semantics.
 
-## 4. Chi phí hiệu năng khi nhóm có nhiều giá trị
+## 4. Performance Cost When Groups Hold Many Values
 
-Một nhóm lớn tác động tới nhiều lớp:
+A large group impacts multiple layers:
 
 ~~~text
 HTTP / login / authorization request
@@ -110,7 +110,7 @@ HTTP / login / authorization request
        LDAP Search / Modify
              |
              v
-  Entry group + attribute member lớn
+  Group entry + large member attribute
              |
        +-----+------+
        |            |
@@ -118,21 +118,21 @@ HTTP / login / authorization request
     payload       memory/index/replication
 ~~~
 
-Các yếu tố chính:
+Primary factors:
 
-- **Payload:** một lần đọc group có thể trả hàng nghìn DN, làm tăng bytes truyền qua mạng và thời gian parse.
-- **Bộ nhớ:** mapper giữ toàn bộ danh sách member trong `List<String>` có thể làm tăng heap đáng kể.
-- **Latency:** response lớn và search filter trên attribute không có index có thể chậm.
-- **Replication:** thay đổi membership có thể tạo công việc đồng bộ lớn; cách server ghi/replicate nội bộ tùy sản phẩm.
-- **Authorization:** mỗi lần login đọc và mở rộng nhiều group có thể tạo nhiều search/lookup.
-- **Concurrency:** nhiều request đồng thời tải cùng group lớn có thể tạo tải lặp lại.
-- **Cache:** giảm truy vấn nhưng tăng độ trễ khi cấp/thu hồi quyền nếu invalidation không rõ.
+- **Payload:** a single group read can return thousands of DNs, increasing network bytes and parsing time.
+- **Memory:** a mapper holding the entire member list in `List<String>` can spike heap usage significantly.
+- **Latency:** huge responses and search filters on unindexed attributes can be slow.
+- **Replication:** membership changes can create heavy replication traffic; internal write/replication mechanics vary by product.
+- **Authorization:** reading and expanding many groups on every login can multiply searches/lookups.
+- **Concurrency:** many concurrent requests loading the same large group amplify repeated load.
+- **Caching:** reduces queries but introduces permission grant/revocation lag unless invalidation is well defined.
 
-Không chỉ đếm số LDAP requests. Cần đo cả **response bytes, số giá trị, latency, heap, CPU directory và replication/authorization delay**.
+Do not count only LDAP requests. Also measure **response bytes, value counts, latency, heap, directory CPU, and replication/authorization delay**.
 
-## 5. Đọc attribute đa trị bằng LdapTemplate
+## 5. Reading Multi-Valued Attributes with LdapTemplate
 
-Khi nhóm có số lượng thành viên vừa phải và ứng dụng thực sự cần toàn bộ danh sách, có thể đọc attribute bằng `AttributesMapper`:
+When a group has a moderate member count and the application genuinely needs the full list, read the attribute with an `AttributesMapper`:
 
 ~~~java
 import java.util.ArrayList;
@@ -185,15 +185,15 @@ private static List<String> readStringValues(
 }
 ~~~
 
-`groupDn` trong ví dụ là DN tương đối với base của `ContextSource`. `lookup` đọc một entry; mapper lấy toàn bộ giá trị `member` và đóng `NamingEnumeration`.
+`groupDn` here is a DN relative to the `ContextSource` base. `lookup` reads a single entry; the mapper extracts all `member` values and closes the `NamingEnumeration`.
 
-**Giới hạn:** cách này tải toàn bộ các giá trị được server trả về vào bộ nhớ. Nếu group có hàng chục nghìn thành viên, đừng dùng nó mặc định chỉ để kiểm tra một người có thuộc nhóm hay không.
+**Limitation:** this loads all server-returned values into memory. If a group has tens of thousands of members, do not use this by default just to check whether one person belongs to the group.
 
-Nếu cần nhiều attribute đa trị, phải xác định rõ cardinality và kiểu Java. Không ép mọi giá trị thành `String` nếu attribute có binary syntax hoặc kiểu đặc thù.
+When reading multiple multi-valued attributes, verify cardinality and Java types explicitly. Never cast every value to `String` if an attribute has binary syntax or a specialized type.
 
-## 6. Chỉ đọc attribute cần thiết
+## 6. Read Only Needed Attributes
 
-Đọc group bằng mapper không có nghĩa luôn phải tải membership. Nếu chỉ cần tên nhóm, không yêu cầu `member`:
+Reading a group with a mapper does not mean always loading membership. If you only need the group name, do not request `member`:
 
 ~~~java
 String groupName = ldapTemplate.lookup(
@@ -207,7 +207,7 @@ String groupName = ldapTemplate.lookup(
         });
 ~~~
 
-Với search, chỉ yêu cầu các attribute cần dùng:
+For searches, request only the attributes you use:
 
 ~~~java
 LdapQuery query = query()
@@ -217,13 +217,13 @@ LdapQuery query = query()
         .where("objectClass").is("groupOfNames");
 ~~~
 
-Projection giúp tránh truyền hàng nghìn member values khi màn hình chỉ hiển thị tên và mô tả nhóm. Cần kiểm tra overload và behavior cụ thể của Spring LDAP version; một số thao tác lookup/mapper có thể mặc định tải attributes khác nhau.
+Projection avoids transferring thousands of `member` values when a screen only shows group names and descriptions. Check the exact overloads and behavior of your Spring LDAP version; some lookup/mapper operations may load different default attributes.
 
-Nguyên tắc: **đừng đọc membership chỉ vì đang đọc group metadata**. Tách DTO metadata và DTO membership nếu hai use case có nhu cầu dữ liệu khác nhau.
+Rule: **do not read membership just because you are reading group metadata**. Separate metadata DTOs from membership DTOs when the two use cases have different data needs.
 
-## 7. Thêm một thành viên mà không thay toàn bộ attribute
+## 7. Adding One Member Without Replacing the Entire Attribute
 
-Nếu chỉ thêm một user vào group, dùng `DirContext.ADD_ATTRIBUTE` với đúng giá trị cần thêm:
+To add a single user to a group, use `DirContext.ADD_ATTRIBUTE` with just the value to add:
 
 ~~~java
 import javax.naming.Name;
@@ -246,20 +246,20 @@ public void addMember(
 }
 ~~~
 
-Đây là một ModifyRequest trên **một group entry**. Không cần đọc 10.000 member, thêm một phần tử trong Java rồi gửi toàn bộ 10.001 giá trị trở lại.
+This is a single `ModifyRequest` on **one group entry**. There is no need to read 10,000 members, append one in Java, and send all 10,001 values back.
 
-Lợi ích:
+Benefits:
 
-- Giảm payload từ client lên server.
-- Giảm nguy cơ ghi đè các member được client khác thêm trong lúc đọc–sửa–ghi.
-- Tránh yêu cầu client có bản snapshot membership đầy đủ.
-- Làm rõ ý định thay đổi một giá trị.
+- Cuts client-to-server payload.
+- Reduces the risk of overwriting members added concurrently by another client during read–modify–write.
+- Avoids requiring the client to hold a complete membership snapshot.
+- Makes the single-value intent explicit.
 
-Nếu giá trị đã tồn tại, server thường trả `attributeOrValueExists (20)`. Ứng dụng cần định nghĩa “đã là thành viên” là thành công idempotent hay lỗi nghiệp vụ; không bắt mọi exception rồi bỏ qua.
+If the value already exists, the server typically returns `attributeOrValueExists (20)`. The application must define whether "already a member" counts as idempotent success or a business error; never swallow all exceptions indiscriminately.
 
-### Xây full DN an toàn
+### Building Full DNs Safely
 
-Nếu thành viên là user entry, giá trị `member` phải là DN đầy đủ theo schema. Dùng `LdapNameBuilder` để tạo DN từ các thành phần đã kiểm soát, không nối chuỗi tùy ý:
+When the member is a user entry, the `member` value must be a full DN per the schema. Use `LdapNameBuilder` to construct the DN from validated components rather than arbitrary string concatenation:
 
 ~~~java
 Name personDn = LdapNameBuilder.newInstance("ou=people")
@@ -273,11 +273,11 @@ String fullMemberDn = LdapNameBuilder
         .toString();
 ~~~
 
-Ví dụ giả định `baseLdapName` được lấy từ đúng `ContextSource`. Phân biệt DN tương đối truyền cho `LdapTemplate` với DN đầy đủ lưu trong `member`.
+This assumes `baseLdapName` comes from the corresponding `ContextSource`. Distinguish the relative DN passed to `LdapTemplate` from the full DN stored inside `member`.
 
-## 8. Xóa đúng một thành viên
+## 8. Removing Exactly One Member
 
-Dùng `DirContext.REMOVE_ATTRIBUTE` với attribute chứa **một giá trị cụ thể**:
+Use `DirContext.REMOVE_ATTRIBUTE` with an attribute containing the **exact value**:
 
 ~~~java
 ModificationItem removal = new ModificationItem(
@@ -289,19 +289,19 @@ ldapTemplate.modifyAttributes(
         new ModificationItem[] { removal });
 ~~~
 
-Không dùng `REMOVE_ATTRIBUTE` với attribute rỗng nếu mục tiêu chỉ là xóa một user; dạng đó có thể yêu cầu xóa toàn bộ attribute `member`.
+Never pass `REMOVE_ATTRIBUTE` with an empty attribute when the goal is to remove one user; that can request deleting the entire `member` attribute.
 
-Với `groupOfNames`, xóa member cuối cùng làm entry không còn đáp ứng MUST attribute. Directory có thể từ chối Modify với lỗi schema/objectClass. Trước thao tác cần quyết định nghiệp vụ:
+With `groupOfNames`, removing the last member leaves the entry missing a MUST attribute. The directory may reject the Modify with a schema/objectClass error. Decide business policy beforehand:
 
-- Không cho phép nhóm rỗng và yêu cầu luôn có ít nhất một member.
-- Khi nhóm không còn member, xóa group entry bằng quy trình riêng.
-- Dùng mô hình nhóm khác có semantics cho phép rỗng, nếu phù hợp và được schema/ứng dụng hỗ trợ.
+- Disallow empty groups and require at least one member at all times.
+- When a group has no members left, delete the group entry via a dedicated workflow.
+- Use a different group model whose semantics allow empty groups, if appropriate and supported by schema and applications.
 
-Không tự đổi objectClass hoặc bỏ MUST attribute để “làm cho thao tác xóa chạy được”.
+Never change the `objectClass` or drop a MUST attribute just to "make the delete succeed."
 
-## 9. Thêm nhiều thành viên cho cùng một group
+## 9. Adding Multiple Members to the Same Group
 
-Khi cần thêm một batch member vào **một group**, có thể gom nhiều giá trị vào một `BasicAttribute` và gửi một ModifyRequest:
+When adding a batch of members to **one group**, you can pack multiple values into one `BasicAttribute` and send one `ModifyRequest`:
 
 ~~~java
 import javax.naming.directory.BasicAttribute;
@@ -322,39 +322,39 @@ ldapTemplate.modifyAttributes(
         groupDn, new ModificationItem[] { addition });
 ~~~
 
-Nếu server chấp nhận kích thước request và toàn bộ giá trị hợp lệ, đây là **một ModifyRequest cho một entry** với nhiều giá trị được thêm. Cần xử lý duplicate: một giá trị đã tồn tại có thể khiến thao tác thất bại theo semantics LDAP Modify. Trước khi gửi batch, có thể kiểm tra/đối soát, nhưng không nên tải toàn bộ group chỉ để thêm một vài member.
+Provided the server accepts the request size and all values are valid, this executes as **one `ModifyRequest` on one entry** adding multiple values. Handle duplicates: one already-present value can fail the entire modification under LDAP Modify semantics. You can deduplicate/check inputs beforehand, without loading the whole group just to add a handful of members.
 
-Với một nhóm cực lớn, request chứa hàng nghìn DN có thể vượt giới hạn message, attribute values hoặc server policy. Chia batch theo giới hạn đã đo. Khi chia thành nhiều ModifyRequests, từng batch có thể thành công một phần; cần checkpoint và retry idempotent.
+For huge groups, a request carrying thousands of DNs can exceed message limits, attribute value limits, or server policies. Split batches according to measured limits. When splitting into multiple `ModifyRequest`s, earlier batches may succeed while a later one fails; use checkpoints and idempotent retries.
 
-**Gom nhiều giá trị cho một entry khác với gom nhiều group entry vào một request.** LDAP ModifyRequest chỉ chỉ định một DN đích.
+**Batching multiple values on one entry is not batching multiple group entries in one request.** An LDAP `ModifyRequest` targets only a single DN.
 
-## 10. Vì sao không nên read–modify–replace cả danh sách?
+## 10. Why Should You Avoid Read–Modify–Replace of the Whole List?
 
-Cách làm dễ viết nhưng nguy hiểm:
+An easy-to-write but dangerous approach:
 
 ~~~java
 List<String> members = readGroupMembers(ldapTemplate, groupDn);
 members.add(newMemberDn);
 
-// Gửi REPLACE_ATTRIBUTE với toàn bộ danh sách mới.
+// Send REPLACE_ATTRIBUTE with the entire new list.
 ~~~
 
-Giả sử:
+Suppose:
 
-1. Client A đọc danh sách member hiện tại.
-2. Client B thêm một member khác.
-3. Client A thêm member của mình vào snapshot cũ.
-4. Client A dùng `REPLACE_ATTRIBUTE` ghi lại toàn bộ danh sách.
+1. Client A reads the current member list.
+2. Client B adds another member.
+3. Client A appends its member to the stale snapshot.
+4. Client A issues `REPLACE_ATTRIBUTE` overwriting the full list.
 
-Member mà B vừa thêm có thể bị mất vì A ghi đè snapshot cũ.
+The member B just added is lost because A overwrote with its old snapshot.
 
-Đối với thao tác đơn giản, hãy dùng **ADD_ATTRIBUTE/REMOVE_ATTRIBUTE cho giá trị cụ thể**. Nếu nghiệp vụ cần thay toàn bộ danh sách, phải có cơ chế concurrency/version hoặc khóa điều phối phù hợp, xác định rõ source of truth và kiểm thử xung đột.
+For simple updates, use **`ADD_ATTRIBUTE`/`REMOVE_ATTRIBUTE` for specific values**. If business logic genuinely requires replacing the entire list, add appropriate concurrency/versioning or coordination locks, identify the source of truth clearly, and test conflicts.
 
-Một ModifyRequest trên một entry được xử lý như một thao tác nguyên tử theo LDAP protocol; điều này không biến chuỗi đọc–sửa–replace thành compare-and-swap. Có thể dùng LDAP Assertion Control (RFC 4528) khi directory và client hỗ trợ để kiểm tra điều kiện ngay tại server trong thao tác ghi.
+Although a single `ModifyRequest` on one entry is atomic under the LDAP protocol, that does not turn read–modify–replace into compare-and-swap. Where supported by both directory and client, LDAP Assertion Control (RFC 4528) can enforce a server-side precondition during the write.
 
-## 11. Tìm nhóm chứa một user mà không tải toàn bộ member list
+## 11. Finding Groups Containing a User Without Loading Full Member Lists
 
-Nếu câu hỏi là “user Lan thuộc những group nào?”, thường không cần đọc tất cả nhóm rồi duyệt danh sách member ở client. Có thể tìm ngược bằng equality filter trên `member`:
+When asking "which groups does user Lan belong to?", you usually do not need to read every group and scan member lists on the client. Search in reverse with an equality filter on `member`:
 
 ~~~java
 import java.util.List;
@@ -384,75 +384,75 @@ public List<String> findGroupNamesForMember(
 }
 ~~~
 
-Filter tương đương:
+Equivalent filter:
 
 ~~~text
 (&(objectClass=groupOfNames)
   (member=uid=lan,ou=people,dc=example,dc=org))
 ~~~
 
-`LdapQueryBuilder`/`EqualsFilter` phải xử lý escaping của filter assertion; đừng nối trực tiếp DN từ input vào chuỗi filter. DN value có cú pháp DN riêng, còn vị trí của nó trong filter phải tuân theo RFC 4515. Dùng API filter để encode đúng cả ngữ cảnh.
+`LdapQueryBuilder`/`EqualsFilter` must handle filter assertion escaping; never concatenate user-supplied DNs directly into filter strings. A DN value has its own DN syntax, while its placement inside a filter must obey RFC 4515. Use the filter API to encode both contexts properly.
 
-Truy vấn ngược có thể giảm payload khi một group có hàng nghìn member nhưng một user chỉ thuộc một vài group. Tuy nhiên hiệu năng phụ thuộc index equality trên attribute `member`, search base và directory server. Nếu attribute không được index, server có thể phải quét nhiều entry.
+Reverse lookup cuts payloads dramatically when a group has thousands of members while a user belongs to only a few groups. Still, performance depends on an equality index on `member`, search base, and directory server behavior. Without an index, the server may scan many entries.
 
-## 12. Index và search scope cho membership
+## 12. Indexes and Search Scope for Membership
 
-Các truy vấn thường gặp:
+Common queries:
 
-- Tìm group theo tên: `(cn=developers)`.
-- Tìm group có member cụ thể: `(member=<full DN>)`.
-- Tìm group theo loại: `(&(objectClass=groupOfNames)(member=<DN>))`.
-- Tìm user theo UID: `(&(objectClass=inetOrgPerson)(uid=lan))`.
+- Find group by name: `(cn=developers)`.
+- Find groups with a specific member: `(member=<full DN>)`.
+- Find groups by type and member: `(&(objectClass=groupOfNames)(member=<DN>))`.
+- Find user by UID: `(&(objectClass=inetOrgPerson)(uid=lan))`.
 
-Để tối ưu:
+To optimize:
 
-1. Giới hạn base vào `ou=groups` thay vì search toàn DIT.
-2. Chọn `ONELEVEL` nếu group chỉ nằm trực tiếp dưới OU; dùng `SUBTREE` khi cần nhóm con.
-3. Chỉ yêu cầu attribute cần trả về, ví dụ `cn`, không lấy `member` khi không cần.
-4. Kiểm tra equality index trên `member`, `uniqueMember`, `cn` hoặc `uid` theo sản phẩm LDAP.
-5. Đo query với group nhỏ và group lớn; không suy hiệu năng từ dữ liệu test vài thành viên.
-6. Xem query plan/index statistics và access log theo khả năng server.
+1. Restrict search base to `ou=groups` instead of searching the entire DIT.
+2. Pick `ONELEVEL` if groups sit directly under the OU; use `SUBTREE` when nested OUs exist.
+3. Request only needed returning attributes, such as `cn`, omitting `member` when unneeded.
+4. Verify equality indexes on `member`, `uniqueMember`, `cn`, or `uid` per your LDAP product.
+5. Measure queries against both small and large groups; never extrapolate from tiny fixtures with a few members.
+6. Inspect query plans/index statistics and access logs as supported by the server.
 
-Cấu hình index là **server-specific**, không được tạo bởi annotation Spring Data LDAP. Thay đổi index có thể cần rebuild hoặc thời gian cập nhật; phải thực hiện theo runbook của directory.
+Index configuration is **server-specific** and is never created by Spring Data LDAP annotations. Index changes may require rebuilds or maintenance windows; follow your directory's operational runbook.
 
-Không nên dùng substring filter trên DN thành viên như `(member=*uid=lan*)` để tìm quan hệ membership. Nó vừa kém chính xác, vừa có thể làm mất khả năng dùng equality index, và có nguy cơ khớp sai DN có thành phần tương tự.
+Avoid using substring filters on member DNs like `(member=*uid=lan*)` to resolve membership. It is inaccurate, can forfeit equality index usage, and risks false matches on DNs with similar substrings.
 
-## 13. Search paging khác với ranged retrieval của attribute
+## 13. Search Paging Differs from Attribute Ranged Retrieval
 
-Đây là điểm rất quan trọng khi xử lý group cực lớn.
+This distinction is critical for extremely large groups.
 
-**LDAP Paged Results Control (RFC 2696)** phân trang **các entry của SearchResult**. Ví dụ tìm 10.000 group entry có thể lấy 200 entry mỗi trang.
+**LDAP Paged Results Control (RFC 2696)** paginates **the entries in a `SearchResult`**. For instance, searching 10,000 group entries can retrieve 200 entries per page.
 
-Nó **không tự phân trang các giá trị trong một attribute**. Nếu một group entry có 30.000 giá trị `member`, một search trả về entry đó không tự biến `member` thành 150 trang, mỗi trang 200 giá trị.
+It **does not paginate values inside a single attribute**. If one group entry has 30,000 `member` values, a search returning that entry does not split `member` into 150 pages of 200 values each.
 
 ~~~text
 Paged Results:
   Search base + filter
-      -> Page 1: group entry A, B, C...
-      -> Page 2: group entry ...
-  (phân trang entry)
+      -> Page 1: group entries A, B, C...
+      -> Page 2: group entries ...
+  (entry paging)
 
 Ranged attribute retrieval:
-  Read một group entry
+  Read one group entry
       -> member range 0-1499
       -> member range 1500-2999
       -> ...
-  (phân đoạn giá trị của một attribute)
+  (segmenting values of one attribute)
 ~~~
 
-LDAP protocol chuẩn không định nghĩa một cơ chế phân trang giá trị attribute phổ quát tương tự RFC 2696. Một số directory có extension/attribute option riêng.
+Standard LDAP defines no universal attribute-value paging mechanism analogous to RFC 2696. Some directories provide proprietary extensions or attribute options.
 
-### Active Directory ranged retrieval
+### Active Directory Ranged Retrieval
 
-Microsoft Active Directory hỗ trợ cơ chế **ranged retrieval** cho attribute nhiều giá trị, thường gặp với `member`. Client yêu cầu một range trong attribute description, ví dụ:
+Microsoft Active Directory supports **ranged retrieval** for multi-valued attributes, commonly seen with `member`. The client requests a range in the attribute description, e.g.:
 
 ~~~text
 member;range=0-1499
 ~~~
 
-Server có thể trả về attribute description dạng `member;range=0-1499`; nếu đã tới cuối, tên có thể có dạng `member;range=1500-*`. Client tiếp tục từ giá trị kế tiếp dựa trên range server trả về.
+The server may return an attribute description like `member;range=0-1499`; upon reaching the end, the name takes the form `member;range=1500-*`. The client requests subsequent ranges based on the range returned by the server.
 
-Ví dụ truy vấn minh họa với `ldapsearch`:
+Illustrative query using `ldapsearch`:
 
 ~~~bash
 ldapsearch -LLL -H ldaps://ad.example.org:636 \
@@ -461,24 +461,24 @@ ldapsearch -LLL -H ldaps://ad.example.org:636 \
   -s base "(objectClass=*)" "member;range=0-1499"
 ~~~
 
-Đây là **tính năng riêng của Active Directory**, không phải cú pháp LDAP tổng quát áp dụng cho OpenLDAP hoặc mọi directory. Giới hạn range cần theo tài liệu/cấu hình của AD, không hardcode 1.500 cho mọi môi trường.
+This is an **Active Directory-specific feature**, not general LDAP syntax applicable to OpenLDAP or every directory. Range caps should follow AD documentation/configuration rather than hardcoding 1,500 across all environments.
 
-Trong Java/JNDI, tên attribute trả về có thể là `member;range=...`, không nhất thiết chính xác là `member`. Code đọc phải nhận diện attribute description và lặp range đúng theo response thực tế. Không giả định `attrs.get("member")` luôn trả tất cả giá trị nếu server áp dụng ranged retrieval.
+In Java/JNDI, the returned attribute name may be `member;range=...` rather than literally `member`. Reader code must inspect attribute descriptions and iterate ranges per the actual server response. Never assume `attrs.get("member")` always returns every value if the server applies ranged retrieval.
 
-### Cách chọn chiến lược
+### Choosing a Strategy
 
-| Tình huống | Cơ chế |
+| Situation | Mechanism |
 |---|---|
-| Nhiều group entry, mỗi group có ít member | Search + Paged Results Control |
-| Một group có rất nhiều member trên Active Directory | Ranged retrieval theo attribute |
-| Một group có rất nhiều member trên directory không có range feature | Kiểm tra giới hạn server; cân nhắc mô hình dữ liệu/chia nhóm |
-| Chỉ cần biết user có thuộc group không | Equality search trên `member`, không tải cả danh sách |
-| Chỉ cần group metadata | Projection bỏ `member` |
-| Cần duyệt toàn bộ member để export | Range API nếu có, streaming/processing theo lô, giới hạn memory |
+| Many group entries, each with few members | Search + Paged Results Control |
+| One group with very many members on Active Directory | Attribute ranged retrieval |
+| One group with very many members on a directory without range support | Check server limits; reconsider data model / split groups |
+| Only need to check if a user belongs to a group | Equality search on `member` without loading the full list |
+| Only need group metadata | Projection excluding `member` |
+| Must export all members | Range API if available, batch streaming/processing, bounded memory |
 
-## 14. Nested groups và tránh N+1
+## 14. Nested Groups and Avoiding N+1
 
-Một group có thể chứa DN của một group khác nếu schema và directory policy cho phép nested membership. Ví dụ:
+A group can contain another group's DN when schema and directory policy allow nested membership. Example:
 
 ~~~ldif
 dn: cn=engineering,ou=groups,dc=example,dc=org
@@ -489,22 +489,22 @@ member: uid=lan,ou=people,dc=example,dc=org
 member: cn=backend,ou=groups,dc=example,dc=org
 ~~~
 
-Khi mở rộng toàn bộ thành viên, ứng dụng phải nhận biết giá trị `member` có thể là user hoặc group. Cách ngây thơ:
+When expanding all members, the application must recognize that a `member` value may be a user or another group. The naïve approach:
 
-1. Đọc group A.
-2. Với mỗi member, lookup DN.
-3. Nếu là group, đọc tiếp group con.
+1. Read group A.
+2. For each member, look up its DN.
+3. If it is a group, recursively read the child group.
 
-Có thể tạo N+1 hoặc hàng nghìn LDAP reads. Cần thiết kế rõ:
+can produce N+1 or thousands of LDAP reads. Design carefully:
 
-- Phân loại member theo objectClass khi tra cứu.
-- Gom nhiều DN cần xác minh vào batch search theo chunk nếu directory cho phép.
-- Giới hạn độ sâu mở rộng và số entry tối đa.
-- Dùng tập `visited` theo DN đã chuẩn hóa để tránh vòng lặp.
-- Xác định semantics nested group của ứng dụng có trùng với directory/server hay không.
-- Xử lý group tham chiếu không tồn tại hoặc caller không có quyền đọc.
+- Classify members by `objectClass` during lookup.
+- Batch multiple DNs requiring classification into chunked searches when the directory permits.
+- Bound expansion depth and maximum visited entries.
+- Maintain a `visited` set keyed by normalized DN to prevent cycles.
+- Verify whether application nested-group semantics match directory/server semantics.
+- Handle referenced groups that no longer exist or cannot be read by the caller.
 
-Ví dụ thuật toán BFS:
+Example BFS sketch:
 
 ~~~java
 Deque<Name> pendingGroups = new ArrayDeque<>();
@@ -518,7 +518,7 @@ while (!pendingGroups.isEmpty()) {
     LdapName normalized = new LdapName(groupDn.toString());
 
     if (!visitedGroups.add(normalized)) {
-        continue; // đã thăm, tránh chu trình
+        continue; // already visited, avoid cycles
     }
 
     List<String> memberDns = readGroupMembers(ldapTemplate, groupDn);
@@ -535,74 +535,74 @@ while (!pendingGroups.isEmpty()) {
 }
 ~~~
 
-Đây là **pseudocode định hướng**, vì `isGroupEntry(...)` nếu lookup từng DN sẽ lại tạo N+1. Trong triển khai thực tế nên có phương thức batch phân loại member theo chunk, giới hạn số group/user đã thăm, depth và deadline. `LdapName` giúp so sánh DN theo cấu trúc tốt hơn việc dùng chuỗi raw; cần áp dụng quy tắc normalization phù hợp schema/server.
+This is **illustrative pseudocode**, because calling `isGroupEntry(...)` per DN would reintroduce N+1. In production, classify members in chunked batches and enforce caps on visited groups/users, depth, and deadline. `LdapName` compares DNs structurally better than raw strings; apply normalization matching your schema/server.
 
-Một số directory có matching rule hoặc API riêng để truy vấn membership lồng nhau. Ví dụ Active Directory có matching rule in chain với OID riêng; không dùng cú pháp đó như tính năng LDAP portable. Hãy xác minh sản phẩm và quyền truy vấn.
+Some directories offer specialized matching rules or APIs for transitive membership queries. For example, Active Directory provides matching-rule-in-chain via a specific OID; never treat that syntax as portable standard LDAP. Verify your product and permissions.
 
-## 15. Dynamic groups và mô hình membership thay thế
+## 15. Dynamic Groups and Alternative Membership Models
 
-Với nhóm có thành viên biến động rất lớn, lưu toàn bộ DN trong một attribute có thể không phải mô hình tối ưu.
+For groups with rapidly changing membership, storing every DN in one attribute may not be optimal.
 
-| Mô hình | Cách xác định thành viên | Ưu điểm | Đánh đổi |
+| Model | How Membership Is Determined | Advantages | Trade-offs |
 |---|---|---|---|
-| Static group (`member`) | Danh sách DN được lưu trực tiếp | Membership tường minh, dễ cập nhật từng giá trị | Attribute lớn, phải đồng bộ khi user đổi DN |
-| POSIX group (`memberUid`) | Danh sách UID | Tích hợp hệ sinh thái POSIX | Không chứa DN; cần uniqueness và resolver |
-| Dynamic group | Filter/URL hoặc cơ chế server-specific | Không cần lưu mọi thành viên tĩnh | Mỗi lần đánh giá có thể tốn search; phụ thuộc server |
-| Nhóm theo OU/attribute | Tính membership từ thuộc tính user | Có thể giảm danh sách membership lặp | Phải định nghĩa semantics, query/index và quyền rõ |
-| Nhóm phân cấp | Group chứa group | Tái sử dụng nhóm con | Phải xử lý cycle, depth và semantics authorization |
+| Static group (`member`) | Stored list of DNs | Explicit membership, easy per-value updates | Large attribute; must stay synced when user DNs move |
+| POSIX group (`memberUid`) | List of UIDs | Integrates with POSIX tooling | Not DNs; needs uniqueness and resolver |
+| Dynamic group | Filter/URL or server-specific mechanism | Avoids storing static member lists | Each evaluation can trigger a search; server-dependent |
+| OU/attribute-based grouping | Derived from user attributes | Reduces duplicated membership lists | Requires clear semantics, indexes, and ACLs |
+| Hierarchical groups | Groups containing groups | Reuses sub-groups | Must handle cycles, depth, and authorization rules |
 
-Dynamic group không có một implementation đồng nhất trong mọi LDAP server. Có server hỗ trợ object class/control riêng; có hệ thống để ứng dụng tự tính membership. Không tự tạo attribute `memberURL` rồi giả định mọi server hiểu nó.
+Dynamic groups lack a single uniform implementation across all LDAP servers. Some servers offer dedicated object classes/controls; others expect applications to compute membership. Never invent a `memberURL` attribute and assume every server understands it.
 
-Trước khi thay static group bằng dynamic group, đánh giá cách Spring Security LDAP, hệ thống Unix/POSIX, ứng dụng ngoài và audit xác định quyền. Tối ưu lưu trữ không được làm thay đổi semantics bảo mật ngoài ý muốn.
+Before replacing static groups with dynamic groups, evaluate how Spring Security LDAP, Unix/POSIX systems, external apps, and audits determine permissions. Storage optimizations must never alter security semantics unexpectedly.
 
-## 16. Cache membership: giảm tải nhưng phải tính tới thu hồi quyền
+## 16. Membership Caching: Reducing Load While Handling Revocation
 
-Một group lớn có thể được đọc lặp lại khi nhiều user đăng nhập. Cache kết quả membership giúp giảm LDAP requests và payload:
+A large group may be read repeatedly as many users log in. Caching membership results reduces LDAP requests and payloads:
 
 ~~~text
 User login
    |
-   +--> Cache hit: dùng membership còn hiệu lực
+   +--> Cache hit: use valid membership
    |
-   +--> Cache miss: query LDAP -> cache kết quả
+   +--> Cache miss: query LDAP -> cache result
 ~~~
 
-Có thể cache theo:
+You can cache by:
 
-- DN/UID của user → danh sách group.
-- DN của group → danh sách member (chỉ khi use case thật sự cần).
-- Business identity ổn định → membership/authorities.
+- User DN/UID → group list.
+- Group DN → member list (only when a use case truly needs it).
+- Stable business identity → memberships/authorities.
 
-Không nên cache toàn bộ member list của một group cực lớn nếu chỉ cần trả lời “user này thuộc group nào?”. Hãy chọn hướng cache theo truy vấn thực tế.
+Do not cache the entire member list of a massive group if you only need to answer "which groups does this user belong to?". Match cache layout to actual queries.
 
-**Rủi ro bảo mật:** cache làm dữ liệu membership cũ tồn tại sau khi thêm/xóa member. Khi cấp quyền, người dùng có thể phải chờ cache refresh. Khi thu hồi quyền, cache cũ có thể giữ quyền lâu hơn mong muốn.
+**Security risk:** caching leaves stale membership data in place after members are added or removed. When granting access, users may wait for cache refresh; when revoking access, a stale cache can prolong privileges longer than intended.
 
-Cần quyết định:
+Decide explicitly on:
 
-1. TTL theo mức độ nhạy cảm của quyền.
-2. Invalidation theo sự kiện cập nhật group nếu có event đáng tin cậy.
-3. Hành vi khi LDAP/cache unavailable.
-4. Giới hạn cache size và chống cache stampede.
-5. Cách refresh authorities của session/JWT đã phát hành.
-6. Cách audit thời điểm membership thay đổi và quyền có hiệu lực.
+1. TTL aligned with permission sensitivity.
+2. Event-driven invalidation on group updates if reliable events exist.
+3. Behavior when LDAP or the cache is unavailable.
+4. Cache size bounds and cache-stampede protection.
+5. Refreshing authorities on already-issued sessions/JWTs.
+6. Auditing when memberships changed and when permissions took effect.
 
-Không coi TTL cache là bảo đảm nhất quán nếu không có cơ chế invalidation. Với quyền nhạy cảm, có thể phải kiểm tra nguồn authoritative hoặc thu hồi token/session theo chính sách.
+Never treat a TTL cache as a consistency guarantee without invalidation. For sensitive permissions, consult the authoritative source or revoke tokens/sessions per policy.
 
-## 17. Đồng thời và tính toàn vẹn khi nhiều người sửa cùng group
+## 17. Concurrency and Integrity When Multiple Writers Edit the Same Group
 
-Giả sử hai admin cùng thêm thành viên vào group lớn.
+Suppose two administrators add members to a large group concurrently.
 
-**Cách read–modify–replace có race:**
+**Read–modify–replace has a race condition:**
 
 ~~~text
-A đọc member list: [lan, binh]
-B đọc member list: [lan, binh]
-A thêm minh rồi REPLACE: [lan, binh, minh]
-B thêm hoa rồi REPLACE: [lan, binh, hoa]
-Kết quả: member minh có thể bị mất
+A reads member list: [lan, binh]
+B reads member list: [lan, binh]
+A adds minh then REPLACE: [lan, binh, minh]
+B adds hoa then REPLACE: [lan, binh, hoa]
+Result: member minh may be lost
 ~~~
 
-Dùng ADD/REMOVE cho giá trị cụ thể giúp tránh ghi đè toàn bộ snapshot:
+Using ADD/REMOVE for specific values prevents overwriting the entire snapshot:
 
 ~~~java
 ModificationItem addMinh = new ModificationItem(
@@ -613,19 +613,19 @@ ldapTemplate.modifyAttributes(
         groupDn, new ModificationItem[] { addMinh });
 ~~~
 
-Một ModifyRequest tác động nguyên tử lên entry theo giao thức. Nếu hai request thêm hai giá trị khác nhau, directory xử lý từng thao tác theo semantics server; client không cần thay toàn bộ tập member.
+By protocol, a `ModifyRequest` applies atomically to an entry. If two requests add two distinct values, the directory processes each per server semantics without requiring clients to rewrite the whole set.
 
-Tuy nhiên:
+However:
 
-- Hai client thêm cùng DN có thể khiến một request nhận `attributeOrValueExists (20)`.
-- Xóa member cuối cùng khỏi `groupOfNames` có thể vi phạm MUST.
-- Một request thêm nhiều giá trị có thể thất bại do một giá trị trùng hoặc không hợp lệ; không giả định thành công một phần.
-- Nếu cần điều kiện “chỉ thêm khi group version vẫn là X”, cần cơ chế assertion/locking do server hỗ trợ hoặc coordinator.
-- Không có transaction chuẩn bao trùm việc cập nhật group, user entry và các hệ thống ngoài.
+- Two clients adding the same DN can cause one to receive `attributeOrValueExists (20)`.
+- Removing the last member from `groupOfNames` can violate MUST constraints.
+- A request adding multiple values can fail completely due to one duplicate or invalid value; never assume partial success.
+- If you need "add only if group version is still X," use server-supported assertions/locking or an external coordinator.
+- There is no multi-system transaction spanning group updates, user entries, and external systems.
 
-## 18. Batch update, giới hạn và xử lý partial success
+## 18. Batch Updates, Limits, and Handling Partial Success
 
-Với một group có nhiều member cần thêm, có thể gom theo batch:
+When adding many members to one group, you can group them into chunks:
 
 ~~~java
 for (List<String> chunk : chunks(memberDns, 100)) {
@@ -643,73 +643,73 @@ for (List<String> chunk : chunks(memberDns, 100)) {
 }
 ~~~
 
-Ví dụ chunk size 100 chỉ là giá trị thử nghiệm. Mỗi chunk là một ModifyRequest trên cùng group. Nếu chunk thứ 3 lỗi, các chunk trước có thể đã thành công; phải ghi checkpoint và đối soát trạng thái trước khi retry.
+A chunk size of 100 is merely an experimental starting value. Each chunk is a `ModifyRequest` against the same group. If chunk 3 fails, earlier chunks may already have succeeded; record checkpoints and reconcile state before retrying.
 
-Với batch qua nhiều group, request count tăng theo số group/chunk. Không gộp tất cả member của mọi group vào một BasicAttribute vì mỗi ModifyRequest chỉ có một DN đích.
+Across multiple groups, request count scales with groups and chunks. Never pack members of different groups into one `BasicAttribute`, since each `ModifyRequest` targets a single DN.
 
-Giới hạn cần đo:
+Limits to measure:
 
 - Maximum message/request size.
-- Maximum attribute values hoặc giới hạn do server áp dụng.
-- LDAP operation timeout.
+- Maximum attribute values or server-enforced caps.
+- LDAP operation timeouts.
 - Connection pool capacity.
-- Response size và memory.
-- Replication backlog khi membership thay đổi nhiều.
-- Tải trên một group entry khi nhiều writer cùng sửa.
+- Response size and memory usage.
+- Replication backlog during heavy membership churn.
+- Contention on a single group entry under concurrent writers.
 
-Không có một con số batch size chung cho mọi LDAP server. Chọn từ thử nghiệm có kiểm soát, bắt đầu nhỏ và tăng dần.
+No universal batch size fits all LDAP servers. Choose through controlled testing, starting small and scaling up.
 
-## 19. Đọc một phần, kiểm tra membership và giảm payload
+## 19. Partial Reads, Membership Checks, and Payload Reduction
 
-Nếu chỉ cần kiểm tra một DN có nằm trong group hay không, có hai hướng:
+To check whether a single DN belongs to groups, there are two main options:
 
-**Hướng A — đọc group rồi duyệt:** đơn giản nhưng tải toàn bộ attribute `member`.
+**Option A — read the group then scan:** simple, but pulls the entire `member` attribute.
 
-**Hướng B — search group bằng filter `member=<DN>`:** server trả các group phù hợp; nếu chỉ cần tên group, projection chỉ lấy `cn`.
+**Option B — search groups with `member=<DN>`:** the server returns matching groups; if only group names are needed, project only `cn`.
 
-Ví dụ Hướng B thường tốt hơn khi group rất lớn và user chỉ thuộc một số ít group, đặc biệt nếu server có equality index trên `member`.
+Option B is usually far better when groups are huge and a user belongs to few groups, especially when the server maintains an equality index on `member`.
 
-Không nên gửi `attributes("member")` cho mọi truy vấn group metadata. Nếu API có màn hình group detail cần hiển thị 10.000 member, cân nhắc API riêng có phân trang/range retrieval và giới hạn rõ; không trả cả danh sách trong một HTTP response mặc định.
+Never send `attributes("member")` on every group metadata query. If a UI screen needs a group detail page listing 10,000 members, design a dedicated endpoint using paging/range retrieval and explicit bounds rather than returning everything in a default HTTP response.
 
-LDAP không cung cấp generic attribute-value paging, vì vậy với directory không có extension range retrieval, có thể cần thiết kế lại use case hoặc lưu membership thành nhiều entry quan hệ riêng thay vì một attribute khổng lồ. Đây là thay đổi mô hình dữ liệu, cần migration và đánh giá schema/authorization.
+Because LDAP lacks generic attribute-value paging, on directories without range retrieval you may need to redesign the use case or model memberships as separate relational entries instead of one giant attribute. That is a data-model change requiring migration and schema/authorization review.
 
-## 20. Các lỗi thường gặp
+## 20. Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Action |
 |---|---|---|
-| Đọc group chậm | Tải toàn bộ `member` values | Chỉ đọc `cn`/metadata hoặc tìm ngược bằng filter |
-| Heap tăng khi map group | Tạo `List<String>` chứa hàng chục nghìn DN | Streaming/processing theo range hoặc giới hạn use case |
-| Thêm member làm lỗi | DN sai, ACL, duplicate hoặc schema | Kiểm tra DN, result code, quyền và objectClass |
-| Xóa member cuối bị từ chối | `groupOfNames.member` là MUST | Xóa group hoặc dùng mô hình phù hợp cho nhóm rỗng |
-| Membership filter chậm | Attribute không được index hoặc search base rộng | Index equality và giới hạn base/scope |
-| Search paging không lấy hết member | Paging phân trang entry, không phải attribute values | Dùng ranged retrieval nếu server hỗ trợ |
-| AD trả `member;range=...` | Server đang áp dụng ranged retrieval | Đọc range tiếp theo theo response |
-| Code chỉ đọc `attrs.get("member")` không thấy | Attribute description có option range | Xử lý tên attribute trả về; kiểm tra server-specific |
-| Nested group lookup quá nhiều | N+1 và mở rộng đệ quy không giới hạn | Batch classify, visited set, depth/deadline |
-| Nested group lặp vô hạn | Có chu trình giữa các group | Cycle detection theo DN |
-| Thu hồi quyền chậm | LDAP replication hoặc authorization cache | Định nghĩa consistency/TTL/invalidation |
-| Retry Add báo duplicate | Lần trước có thể đã thành công | Đối soát trạng thái trước retry |
-| REPLACE làm mất member khác | Read–modify–replace race | ADD/REMOVE đúng value hoặc conditional update |
-| Batch thất bại giữa chừng | Một chunk/member lỗi | Ledger per-group/per-chunk, resume |
-| Dynamic group không chạy | Directory không hỗ trợ object class/control đã dùng | Kiểm tra vendor capability và schema |
+| Group read is slow | Fetching all `member` values | Read only `cn`/metadata or reverse-search by filter |
+| Heap spikes when mapping groups | Allocating `List<String>` with tens of thousands of DNs | Stream/process by range or bound the use case |
+| Adding member fails | Invalid DN, ACL, duplicate, or schema error | Check DN, result code, permissions, and `objectClass` |
+| Removing last member rejected | `groupOfNames.member` is MUST | Delete group or use a schema allowing empty groups |
+| Membership filter is slow | Unindexed attribute or overly broad base | Add equality index and narrow base/scope |
+| Search paging misses members | Paging paginates entries, not attribute values | Use ranged retrieval if supported by server |
+| AD returns `member;range=...` | Server applied ranged retrieval | Read subsequent ranges per response |
+| `attrs.get("member")` returns missing | Attribute description carries range option | Handle ranged attribute names; check server specifics |
+| Too many nested group lookups | N+1 and unbounded recursion | Batch-classify, track visited set, bound depth/deadline |
+| Nested group infinite loop | Cycle among groups | Cycle detection by normalized DN |
+| Slow permission revocation | Replication lag or authorization cache | Define consistency/TTL/invalidation rules |
+| Retrying Add fails with duplicate | Previous attempt may have succeeded | Reconcile state before retrying |
+| REPLACE loses concurrent members | Read–modify–replace race | Use ADD/REMOVE for specific values or conditional updates |
+| Batch fails halfway | One chunk/member failed | Keep per-group/per-chunk ledger and resume |
+| Dynamic group does not work | Directory lacks expected objectClass/control | Verify vendor capabilities and schema |
 
-## 21. Đo hiệu năng với nhóm nhỏ và nhóm lớn
+## 21. Measuring Performance with Small vs. Large Groups
 
-Tạo dataset test có các quy mô khác nhau, ví dụ 10, 100, 1.000 và 10.000 member nếu server test cho phép. Đo riêng:
+Create test datasets of varying sizes, such as 10, 100, 1,000, and 10,000 members if your test server permits. Measure separately:
 
-| Workload | Chỉ số cần đo |
+| Workload | Metrics to Capture |
 |---|---|
-| Lookup group không lấy member | Latency, response bytes |
-| Lookup group lấy toàn bộ member | Latency, bytes, heap, số giá trị |
-| Add một member | Modify latency, result code |
-| Add 100 member một lần | Request size, latency, server limits |
-| Add 100 member theo chunk | Số requests, tổng thời gian, partial failure |
-| Search groups by member DN | Search latency, index usage, kết quả |
-| Mở rộng nested group | Số LDAP requests, số group/user visited, depth |
-| Cache hit/miss | Latency, hit ratio, stale authorization |
-| Ranged retrieval trên AD | Số range requests, tổng bytes, completion |
+| Group lookup without `member` | Latency, response bytes |
+| Group lookup with full `member` | Latency, bytes, heap, value count |
+| Add a single member | Modify latency, result code |
+| Add 100 members in one request | Request size, latency, server limits |
+| Add 100 members in chunks | Request count, total time, partial failures |
+| Search groups by member DN | Search latency, index usage, results |
+| Expand nested groups | LDAP request count, visited groups/users, depth |
+| Cache hit/miss | Latency, hit ratio, stale authorization window |
+| AD ranged retrieval | Range request count, total bytes, completion |
 
-Metric ứng dụng có thể tự định nghĩa:
+Example application-defined metrics:
 
 - `ldap_group_lookup_duration`
 - `ldap_group_member_values_returned`
@@ -719,15 +719,15 @@ Metric ứng dụng có thể tự định nghĩa:
 - `ldap_membership_cache_hit_ratio`
 - `ldap_membership_refresh_failures`
 
-Đây là tên metric gợi ý, không phải tất cả đều có sẵn trong Spring LDAP. Không dùng DN, email hoặc UID cá nhân làm metric label cardinality cao.
+These are suggested metric names, not built-in Spring LDAP metrics. Never put personal DNs, emails, or UIDs into high-cardinality metric labels.
 
-Đo cùng môi trường, cùng dataset, cùng bind identity và cùng cache policy. Tách cold-cache và warm-cache; nếu không, kết quả so sánh dễ sai.
+Measure in the same environment, with the same dataset, bind identity, and cache policy. Separate cold-cache and warm-cache runs; mixing them invalidates comparisons.
 
-## 22. Kiểm thử tích hợp và bảo mật
+## 22. Integration Testing and Security
 
-### Fixture test
+### Test Fixture
 
-Tạo OU và group trên directory test:
+Create an OU and group on the test directory:
 
 ~~~ldif
 dn: ou=groups,dc=example,dc=org
@@ -742,85 +742,85 @@ cn: developers
 member: uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Fixture phải có parent DN và user entry tồn tại theo schema test. GroupOfNames cần ít nhất một member hợp lệ.
+The fixture must contain the parent DN and existing user entries per the test schema. `groupOfNames` requires at least one valid member.
 
-### Ma trận test
+### Test Matrix
 
-| Kịch bản | Kết quả cần xác nhận |
+| Scenario | Outcome to Verify |
 |---|---|
-| Đọc group metadata | Không tải member nếu projection bỏ member |
-| Đọc member list nhỏ | Đọc đủ giá trị, không mất giá trị |
-| Add một member mới | Chỉ thêm giá trị được yêu cầu |
-| Add member trùng | Xử lý `attributeOrValueExists` theo hợp đồng |
-| Remove một member | Các giá trị khác được giữ |
-| Remove member cuối | Schema MUST được tôn trọng |
-| Add batch | Số ModifyRequests và payload đo được |
-| Batch lỗi giữa chừng | Checkpoint/resume không nhân đôi dữ liệu |
-| Tìm group theo member DN | Filter trả đúng group, escaping an toàn |
-| Group cực lớn | Không tải vô hạn vào heap |
-| AD ranged retrieval | Lặp đúng range đến khi server báo `*` |
-| Nested group cycle | Kết thúc nhờ visited set/depth limit |
-| Cache sau thu hồi quyền | Hành vi theo TTL/invalidation đã định nghĩa |
-| ACL reader/writer | Reader không có quyền ghi; writer có quyền cần thiết |
-| DN có ký tự đặc biệt | Builder/filter encode đúng ngữ cảnh |
+| Read group metadata | Does not load `member` when projection omits it |
+| Read small member list | Reads all values with zero loss |
+| Add one new member | Adds only the requested value |
+| Add duplicate member | Handles `attributeOrValueExists` per contract |
+| Remove one member | Remaining values are preserved |
+| Remove last member | MUST schema constraint is respected |
+| Add batch | Measured `ModifyRequest` count and payload |
+| Mid-batch failure | Checkpoint/resume does not duplicate work |
+| Find groups by member DN | Filter returns exact groups with safe escaping |
+| Extremely large group | Does not load unboundedly into heap |
+| AD ranged retrieval | Iterates ranges cleanly until server signals `*` |
+| Nested group cycle | Terminates via visited set/depth limit |
+| Cache after permission revocation | Behavior matches TTL/invalidation policy |
+| Reader/writer ACLs | Reader cannot write; writer holds only required rights |
+| DNs with special characters | Builders/filters encode each context properly |
 
-### Các nguyên tắc bảo mật
+### Security Principles
 
-- Không nhận raw DN hoặc filter từ client để thực hiện membership modification.
-- Validate business identifier rồi dựng DN bằng `LdapNameBuilder`.
-- Dùng `EqualsFilter`/`LdapQueryBuilder` để encode filter assertion.
-- DN escaping và filter escaping là hai ngữ cảnh khác nhau.
-- Tài khoản đọc group chỉ cần quyền đọc; tài khoản thay đổi membership chỉ có quyền trên OU/group cần thiết.
-- Không log toàn bộ member list hoặc dữ liệu cá nhân chỉ để đo hiệu năng.
-- Dùng LDAPS/StartTLS và xác minh chứng chỉ.
-- Kiểm tra quyền thu hồi membership và cache/session/token theo yêu cầu bảo mật.
+- Never accept raw DNs or filters from clients to perform membership modifications.
+- Validate business identifiers and build DNs with `LdapNameBuilder`.
+- Use `EqualsFilter`/`LdapQueryBuilder` to encode filter assertions.
+- DN escaping and filter escaping are two separate contexts.
+- Group-reading accounts need read-only access; membership-updating accounts should hold permissions only on required OUs/groups.
+- Never log full member lists or personal data solely for benchmarking.
+- Use LDAPS/StartTLS and verify certificates.
+- Test membership revocation across caches, sessions, and tokens per security requirements.
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-**Bối cảnh:** directory nhân sự có group `developers` với 8.000 member. API cần hiển thị tên nhóm, kiểm tra một user có thuộc nhóm hay không, thêm/xóa thành viên và cung cấp chức năng export danh sách.
+**Context:** an HR directory has a `developers` group with 8,000 members. An API must display the group name, check whether a user belongs to the group, add/remove members, and support exporting the member list.
 
-Thực hiện trên directory test độc lập:
+Execute against an isolated test directory:
 
-1. Tạo `groupOfNames` với nhiều giá trị `member`, đồng thời tạo các user entry tương ứng.
-2. Viết mapper đọc tất cả `member` bằng `Attribute.getAll()` và đo thời gian/heap.
-3. Viết query chỉ lấy `cn`; xác nhận không tải `member` khi chỉ hiển thị metadata.
-4. Viết equality filter tìm group theo DN user; so sánh với cách đọc toàn bộ member rồi duyệt.
-5. Bật/kiểm tra equality index cho `member` theo hướng dẫn server; đo trước/sau.
-6. Thêm một member bằng `ADD_ATTRIBUTE`; xác nhận các member cũ còn nguyên.
-7. Xóa một member bằng `REMOVE_ATTRIBUTE`; xác nhận các giá trị khác không mất.
-8. Thử xóa member cuối và giải thích ràng buộc MUST của `groupOfNames`.
-9. Thêm 500 member bằng một ModifyRequest; ghi nhận request size, latency và giới hạn server.
-10. Chia cùng batch thành chunk; mô phỏng lỗi giữa chừng và triển khai checkpoint/resume.
-11. Tạo nested group có vòng tham chiếu; kiểm tra thuật toán BFS dừng đúng.
-12. Trên Active Directory test, dùng `member;range=...` để lấy toàn bộ member theo response range; giải thích vì sao RFC 2696 không thay thế cơ chế này.
-13. Thử cache membership, thu hồi một member và đo thời gian quyền được cập nhật.
-14. Viết báo cáo so sánh payload, latency, request count, heap, cache hit ratio và tính đúng đắn.
+1. Create a `groupOfNames` entry with many `member` values alongside corresponding user entries.
+2. Write a mapper reading all `member` values with `Attribute.getAll()` and measure time/heap.
+3. Write a query fetching only `cn`; confirm `member` is not loaded when showing metadata only.
+4. Write an equality filter finding groups by user DN; compare against reading all members and scanning client-side.
+5. Enable/verify an equality index on `member` per server docs; measure before/after.
+6. Add a member with `ADD_ATTRIBUTE`; confirm existing members stay intact.
+7. Remove a member with `REMOVE_ATTRIBUTE`; confirm other values are untouched.
+8. Attempt to remove the last member and explain the `groupOfNames` MUST constraint.
+9. Add 500 members in a single `ModifyRequest`; record request size, latency, and server limits.
+10. Split the same batch into chunks; simulate a mid-run failure and implement checkpoint/resume.
+11. Create nested groups containing a reference cycle; verify BFS terminates cleanly.
+12. On a test Active Directory, use `member;range=...` to retrieve all members across ranged responses; explain why RFC 2696 does not replace this mechanism.
+13. Test membership caching, revoke a member, and measure how long until effective permissions update.
+14. Write a report comparing payload, latency, request count, heap, cache hit ratio, and correctness.
 
-**Tiêu chí hoàn thành:** người học biết giảm payload khi không cần member list, cập nhật một giá trị mà không thay toàn bộ attribute, tìm ngược membership bằng filter, phân biệt paging entry và ranged attribute, xử lý nested group/cache/concurrency, đồng thời giữ nguyên schema và ACL.
+**Completion criteria:** learners can shrink payloads when member lists are unneeded, update single values without rewriting the whole attribute, reverse-lookup memberships via filters, distinguish entry paging from attribute range retrieval, handle nested groups/caching/concurrency, and preserve schema and ACL integrity.
 
-## 24. Tổng kết và tài liệu tham khảo
+## 24. Summary and References
 
-Nhóm lớn thường là một entry với attribute đa trị lớn, vì vậy không nên nhầm số lượng **entry** với số lượng **attribute values**. `groupOfNames.member` chứa DN; `groupOfUniqueNames.uniqueMember` và `posixGroup.memberUid` có semantics khác.
+Large groups are typically single entries with huge multi-valued attributes, so never confuse **entry count** with **attribute value count**. `groupOfNames.member` stores DNs; `groupOfUniqueNames.uniqueMember` and `posixGroup.memberUid` follow different semantics.
 
-Các hướng tối ưu quan trọng:
+Key optimization directions:
 
-- Không đọc `member` nếu chỉ cần metadata group.
-- Nếu chỉ cần tìm nhóm chứa một user, dùng equality search trên `member` và index phù hợp.
-- Thêm/xóa đúng giá trị bằng `ADD_ATTRIBUTE`/`REMOVE_ATTRIBUTE`; tránh read–modify–replace toàn bộ danh sách.
-- Gom nhiều giá trị cho cùng group trong một ModifyRequest khi payload/server limits cho phép.
-- Chia batch có checkpoint khi nhóm quá lớn; xử lý partial success và duplicate.
-- Dùng visited set/depth limit cho nested group.
-- Thiết kế cache membership theo yêu cầu cấp/thu hồi quyền.
-- Phân biệt paged results của Search với ranged retrieval riêng của Active Directory.
-- Đo payload, latency, heap, request count và tải directory trong môi trường tương đương production.
+- Omit `member` when only group metadata is needed.
+- To find groups containing a user, use an equality search on `member` backed by an index.
+- Add/remove exact values via `ADD_ATTRIBUTE`/`REMOVE_ATTRIBUTE`; avoid read–modify–replace of the whole list.
+- Pack multiple values for one group into a single `ModifyRequest` within payload/server limits.
+- Chunk batches with checkpoints for huge groups; handle partial success and duplicates.
+- Use visited sets and depth caps for nested groups.
+- Design membership caching around grant/revocation requirements.
+- Distinguish Search paged results from Active Directory's ranged retrieval.
+- Measure payload, latency, heap, request counts, and directory load in a production-like environment.
 
-Tài liệu tham khảo:
+References:
 
-- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search, Modify, Add, Delete và request/response.
-- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): attribute, objectClass, DIT và schema.
-- [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): groupOfNames, groupOfUniqueNames, member, uniqueMember.
-- [RFC 2307 — An Approach for Using LDAP as a Network Information Service](https://www.rfc-editor.org/rfc/rfc2307): posixGroup và memberUid.
-- [RFC 2696 — LDAP Simple Paged Results](https://www.rfc-editor.org/rfc/rfc2696): phân trang SearchResult entries.
-- [Microsoft Learn — Range Retrieval Search](https://learn.microsoft.com/en-us/windows/win32/adsi/range-retrieval-search): ranged retrieval cho attribute đa trị trong Active Directory.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): LdapTemplate, query, ModificationItem và mapping.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): ODM, @Entry, LdapRepository.
+- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search, Modify, Add, Delete, and request/response semantics.
+- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): attributes, `objectClass`, DIT, and schema.
+- [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): `groupOfNames`, `groupOfUniqueNames`, `member`, `uniqueMember`.
+- [RFC 2307 — An Approach for Using LDAP as a Network Information Service](https://www.rfc-editor.org/rfc/rfc2307): `posixGroup` and `memberUid`.
+- [RFC 2696 — LDAP Simple Paged Results](https://www.rfc-editor.org/rfc/rfc2696): paginating `SearchResult` entries.
+- [Microsoft Learn — Range Retrieval Search](https://learn.microsoft.com/en-us/windows/win32/adsi/range-retrieval-search): ranged retrieval for multi-valued attributes in Active Directory.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, queries, `ModificationItem`, and mapping.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): ODM, `@Entry`, `LdapRepository`.

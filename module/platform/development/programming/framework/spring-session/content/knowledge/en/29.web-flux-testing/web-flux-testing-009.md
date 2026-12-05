@@ -1,16 +1,16 @@
-# Lỗi, timeout, hủy chuỗi và tình trạng phiên đã được lưu hay chưa
+# Errors, Timeouts, Cancellation, and Whether a Session Was Persisted
 
-Trong ứng dụng Spring WebFlux, thao tác với session và repository thường trả về Mono hoặc Flux. Kết quả chỉ xuất hiện khi publisher được subscribe và hoàn tất. Vì vậy, một request có thể thất bại trước khi session được lưu, bị timeout khi đang chờ Redis/JDBC, hoặc bị hủy khi client đóng kết nối. Các trường hợp này không đồng nghĩa với nhau và cũng không chứng minh cùng một trạng thái dữ liệu.
+In a Spring WebFlux application, session and repository operations typically return `Mono` or `Flux`. Results appear only when the publisher is subscribed to and completes. Consequently, a request may fail before the session is saved, time out while waiting on Redis/JDBC, or be canceled when the client closes the connection. These cases are not equivalent, nor do they prove the same underlying data state.
 
-Khi kiểm thử, cần trả lời chính xác các câu hỏi: session chưa tồn tại hay repository không truy cập được? Publisher đã phát onComplete hay mới bắt đầu ghi? Timeout có gửi cancellation tới driver không? Client ngắt kết nối trước hay sau khi response commit? Nếu thao tác save bị timeout, dữ liệu đã được ghi ở server hay chưa? Một request retry có thể tạo session trùng hoặc ghi đè thuộc tính không?
+When testing, you must answer exact questions: does the session not exist, or is the repository unreachable? Did the publisher emit `onComplete`, or had it only started writing? Did a timeout propagate cancellation to the driver? Did the client disconnect before or after response commit? If a save operation timed out, was the data written on the server or not? Could a retried request create a duplicate session or overwrite attributes?
 
-Bài này hướng dẫn phân biệt lỗi, timeout và cancellation trong WebFlux; kiểm tra vòng đời WebSession và ReactiveSessionRepository; xác minh dữ liệu đã được lưu; xây dựng test bằng StepVerifier và WebTestClient; đồng thời xử lý trạng thái không chắc chắn khi thao tác ghi bị timeout hoặc bị hủy.
+This lesson guides you in distinguishing errors, timeouts, and cancellations in WebFlux; checking the `WebSession` and `ReactiveSessionRepository` lifecycle; verifying whether data was persisted; building tests with `StepVerifier` and `WebTestClient`; and handling uncertain state when a write operation times out or is canceled.
 
-## 1. Session WebFlux đi qua những thành phần nào?
+## 1. Which Components Does a WebFlux Session Pass Through?
 
-Trong WebFlux, session được biểu diễn bằng WebSession. Spring Session có thể cung cấp WebSessionManager/WebSessionStore tích hợp với ReactiveSessionRepository để lưu dữ liệu vào kho dùng chung như Redis. Ứng dụng thường lấy session qua ServerWebExchange hoặc tham số WebSession trong controller.
+In WebFlux, a session is represented by `WebSession`. Spring Session can provide a `WebSessionManager`/`WebSessionStore` integrated with `ReactiveSessionRepository` to store data in a shared store such as Redis. Applications typically obtain the session via `ServerWebExchange` or a `WebSession` controller parameter.
 
-Luồng khái quát:
+Overview flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -36,35 +36,35 @@ sequenceDiagram
     M-->>C: HTTP response + cookie
 ~~~
 
-Các thành phần có trách nhiệm khác nhau:
+Each component has distinct responsibilities:
 
-- WebSession: API phiên mà handler/controller sử dụng; chứa ID, thời gian và attributes.
-- WebSessionManager: tìm hoặc tạo session cho một exchange và quản lý vòng đời trong request.
-- WebSessionStore: abstraction tạo, tìm và xóa WebSession.
-- ReactiveSessionRepository: API reactive để tạo, tìm, lưu và xóa Session.
-- Session repository implementation: chuyển đổi dữ liệu sang Redis, JDBC hoặc kho lưu trữ khác.
-- Response commit: thời điểm WebFlux hoàn tất response; việc lưu session thường được phối hợp với giai đoạn này.
+- `WebSession`: the session API used by handlers/controllers; holds ID, timestamps, and attributes.
+- `WebSessionManager`: looks up or creates a session for an exchange and manages its per-request lifecycle.
+- `WebSessionStore`: abstraction to create, find, and remove `WebSession`.
+- `ReactiveSessionRepository`: reactive API to create, find, save, and delete `Session`.
+- Session repository implementation: translates data to Redis, JDBC, or another backing store.
+- Response commit: the moment WebFlux finalizes the response; session saving is normally coordinated with this phase.
 
-Trong WebFlux, không gọi block() để chờ repository. Việc đó chặn thread xử lý reactive pipeline và có thể gây nghẽn event loop.
+In WebFlux, never call `block()` to wait for the repository. Doing so blocks the reactive pipeline thread and can stall the event loop.
 
-## 2. Phân biệt các trạng thái thường bị nhầm
+## 2. Distinguishing Commonly Confused States
 
-Một lỗi kiểm thử phổ biến là coi mọi trường hợp không có session là cùng một trạng thái. Cần phân biệt ít nhất các kết quả sau:
+A common testing mistake is treating every missing-session scenario as the same state. At minimum, distinguish the following outcomes:
 
-| Trạng thái | Publisher/API | Ý nghĩa |
+| State | Publisher/API | Meaning |
 |---|---|---|
-| Session tồn tại | Mono phát Session | Có dữ liệu phiên hợp lệ |
-| Session không tồn tại | Mono.empty() hoặc kết quả không có session theo API | ID không tìm thấy hoặc đã bị xóa/hết hạn |
-| Repository lỗi | onError | Không thể xác định trạng thái do lỗi hạ tầng/dữ liệu |
-| Timeout | TimeoutException hoặc lỗi timeout được ánh xạ | Không nhận kết quả trong giới hạn thời gian |
-| Cancellation | SignalType.CANCEL | Subscriber không còn yêu cầu kết quả |
-| Save hoàn tất | Mono<Void> phát onComplete | Repository xác nhận thao tác save đã hoàn tất theo contract |
-| Save lỗi | onError | Repository báo thao tác lưu thất bại |
-| Save outcome chưa rõ | Timeout/cancel sau khi ghi bắt đầu | Không biết chắc backend đã commit hay chưa |
+| Session exists | `Mono` emits `Session` | Valid session data is present |
+| Session does not exist | `Mono.empty()` or API-level absent session result | ID not found, deleted, or expired |
+| Repository error | `onError` | Unable to determine state due to infrastructure/data error |
+| Timeout | `TimeoutException` or mapped timeout error | No result received within the time limit |
+| Cancellation | `SignalType.CANCEL` | Subscriber no longer requests the result |
+| Save complete | `Mono<Void>` emits `onComplete` | Repository confirms the save operation completed per contract |
+| Save error | `onError` | Repository reports the save operation failed |
+| Save outcome unknown | Timeout/cancel after write began | Uncertain whether the backend committed |
 
-Mono.empty() không phải là lỗi repository. onError cũng không có nghĩa session không tồn tại. Nếu code chuyển lỗi Redis thành Mono.empty(), ứng dụng có thể nhầm outage với một người dùng chưa đăng nhập.
+`Mono.empty()` is not a repository error. Likewise, `onError` does not mean the session does not exist. If code converts a Redis error into `Mono.empty()`, the application can mistake an outage for an unauthenticated user.
 
-Ví dụ phân nhánh rõ:
+Example of clear branching:
 
 ~~~java
 return repository.findById(sessionId)
@@ -77,13 +77,13 @@ return repository.findById(sessionId)
     );
 ~~~
 
-Đây là ví dụ minh họa; loại exception cụ thể phụ thuộc driver và repository. Không bắt mọi lỗi thành SessionNotFoundException. Chỉ ánh xạ lỗi đã xác định, giữ nguyên nguyên nhân và để lỗi không mong đợi được xử lý ở tầng phù hợp.
+This is an illustrative example; exact exception classes depend on the driver and repository. Do not map every error to `SessionNotFoundException`. Map only well-defined errors, preserve the root cause, and let unexpected errors be handled at the appropriate layer.
 
-## 3. Vòng đời WebSession và thời điểm lưu
+## 3. WebSession Lifecycle and Save Timing
 
-WebSession thường được tạo khi ứng dụng yêu cầu session mới. Việc chỉ gọi getSession() không nhất thiết có nghĩa một session đã được lưu ngay lập tức. Session có thể được tạo lười và chỉ được xem là đã bắt đầu khi ứng dụng thêm thuộc tính hoặc gọi start().
+`WebSession` is typically created when the application requests a new session. Merely calling `getSession()` does not necessarily mean a session has been persisted immediately. A session can be created lazily and treated as started only when the application adds an attribute or calls `start()`.
 
-Ví dụ handler cập nhật session:
+Example handler updating the session:
 
 ~~~java
 @GetMapping("/cart/visit")
@@ -93,9 +93,9 @@ Mono<String> visit(WebSession session) {
 }
 ~~~
 
-Trong cấu hình Spring Session WebFlux thông thường, WebSessionManager phối hợp việc lưu session với response commit. Khi session được thay đổi và đã bắt đầu, session được lưu theo chính sách tích hợp. Ứng dụng không nên mặc định rằng mọi lần gọi getSession() đều tạo một bản ghi bền vững.
+In standard Spring Session WebFlux configurations, `WebSessionManager` coordinates saving the session with response commit. When the session has been modified and started, it is saved per integration policy. Applications should not assume every call to `getSession()` creates a durable record.
 
-Nếu cần kiểm soát tường minh ở một luồng đặc biệt, WebSession có API save() trả về Mono<Void>. Hãy compose publisher này vào luồng xử lý thay vì gọi block():
+If explicit control is required in a special flow, `WebSession` offers a `save()` API returning `Mono<Void>`. Compose this publisher into the pipeline instead of calling `block()`:
 
 ~~~java
 return exchange.getSession()
@@ -105,44 +105,44 @@ return exchange.getSession()
     });
 ~~~
 
-Không gọi save() tùy tiện ở mọi controller. Cần hiểu session manager đã lưu ở response commit hay chưa, và tránh tạo hai luồng save cạnh tranh cho cùng một session. API và hành vi chi tiết cần đối chiếu phiên bản Spring Framework/Spring Session của dự án.
+Do not call `save()` arbitrarily in every controller. Understand whether the session manager already saves on response commit, and avoid creating two competing save flows for the same session. Check exact APIs and behaviors against your project's Spring Framework/Spring Session version.
 
-## 4. Khi nào có thể nói session đã được lưu?
+## 4. When Can a Session Be Considered Persisted?
 
-Trong reactive API, lời gọi repository.save(session) chỉ tạo publisher. Nó chưa chứng minh dữ liệu đã được ghi. Việc thực thi bắt đầu khi publisher được subscribe.
+In reactive APIs, calling `repository.save(session)` only builds a publisher. It does not prove data has been written. Execution begins when the publisher is subscribed to.
 
-Với ReactiveSessionRepository, thao tác save thường có dạng Mono<Void>:
+With `ReactiveSessionRepository`, the save operation normally has the form `Mono<Void>`:
 
 ~~~java
 Mono<Void> save = repository.save(session);
 ~~~
 
-Ở thời điểm khai báo biến, chưa thể kết luận repository đã nhận lệnh. Chỉ khi publisher được subscribe và phát onComplete thì thao tác mới hoàn tất theo contract của repository.
+At variable declaration time, you cannot conclude the repository has received the command. Only once the publisher is subscribed to and emits `onComplete` has the operation completed under the repository's contract.
 
-Các mốc cần phân biệt:
+Milestones to distinguish:
 
-1. Ứng dụng thay đổi WebSession attributes.
-2. Session manager quyết định cần lưu.
-3. Publisher save được tạo.
-4. Publisher được subscribe.
-5. Lệnh được gửi tới storage.
-6. Storage xác nhận ghi.
-7. Publisher phát onComplete.
-8. Response được commit hoặc hoàn tất theo thứ tự tích hợp.
+1. The application modifies `WebSession` attributes.
+2. The session manager decides saving is needed.
+3. The save publisher is constructed.
+4. The publisher is subscribed to.
+5. The command is dispatched to storage.
+6. Storage acknowledges the write.
+7. The publisher emits `onComplete`.
+8. The response commits or completes in integration order.
 
-Tùy implementation, một số bước có thể nằm trong cùng một publisher hoặc transaction. Test cần xác minh điểm quan sát thực tế, không chỉ kiểm tra code đã gọi save().
+Depending on the implementation, several steps may reside in the same publisher or transaction. Tests must verify the real observation point rather than merely checking that code called `save()`.
 
-Nếu response đã trả 200 nhưng repository chưa ghi xong, request sau có thể không tìm thấy session. Vì vậy, tích hợp cần bảo đảm save được compose vào response lifecycle và lỗi save không bị bỏ qua.
+If the response already returned 200 before the repository finished writing, the next request may fail to find the session. Therefore, integration must ensure saving is composed into the response lifecycle and save errors are never ignored.
 
-## 5. onComplete, onError và cancel trong Reactor
+## 5. onComplete, onError, and cancel in Reactor
 
-Reactor phân biệt ba kết thúc quan trọng:
+Reactor distinguishes three key terminations:
 
-- onComplete: publisher hoàn tất bình thường.
-- onError: publisher kết thúc bằng lỗi.
-- cancel: subscriber hủy subscription; đây là tín hiệu điều khiển ngược upstream, không phải một terminal signal giống onComplete/onError.
+- `onComplete`: the publisher completes normally.
+- `onError`: the publisher terminates with an error.
+- `cancel`: the subscriber cancels the subscription; this is an upstream control signal, not a terminal signal like `onComplete`/`onError`.
 
-Có thể quan sát bằng doFinally:
+You can observe these with `doFinally`:
 
 ~~~java
 Mono<Void> save = repository.save(session)
@@ -156,55 +156,55 @@ Mono<Void> save = repository.save(session)
     });
 ~~~
 
-Không ghi session ID hoặc cookie vào log/metric. Dùng loại thao tác, repository, application version và kết quả làm nhãn có cardinality thấp.
+Do not record session IDs or cookies in logs or metrics. Use operation type, repository, application version, and outcome as low-cardinality tags.
 
-doOnSuccess trên Mono<Void> có thể được gọi khi hoàn tất thành công với giá trị null; điều này không giống một session value. Với thao tác save, doOnSuccess chỉ nên được hiểu là publisher đã hoàn tất bình thường, không phải đã trả một đối tượng Session.
+`doOnSuccess` on `Mono<Void>` is invoked upon successful completion with a `null` value; this is not a session object. For save operations, `doOnSuccess` must only be interpreted as the publisher completing normally, not returning a `Session`.
 
-## 6. Cancellation không phải rollback
+## 6. Cancellation Is Not a Rollback
 
-Khi client đóng kết nối hoặc upstream timeout, Reactor có thể gửi cancellation tới publisher upstream. Driver reactive có thể cố gắng hủy truy vấn hoặc lệnh đang chờ. Tuy nhiên, cancellation không bảo đảm thao tác ghi ở storage đã được rollback.
+When a client closes the connection or an upstream timeout fires, Reactor can propagate cancellation to the upstream publisher. A reactive driver may attempt to cancel a pending query or command. However, cancellation does not guarantee the write operation on storage was rolled back.
 
-Ví dụ:
+Example:
 
 ~~~text
-Application gửi lệnh SET/UPDATE
+Application sends SET/UPDATE command
         |
         v
-Redis/Database nhận lệnh
+Redis/Database receives command
         |
-        +---- storage đã commit ---- response ACK đang trên đường về
+        +---- storage already committed ---- ACK response on its way back
         |
         +---- client cancel / timeout
 ~~~
 
-Khi client hủy, ứng dụng có thể không nhận được ACK dù backend đã ghi xong. Ngược lại, lệnh có thể chưa được xử lý. Từ góc nhìn ứng dụng, kết quả có thể không xác định.
+When the client cancels, the application may miss the ACK even though the backend finished writing. Conversely, the command may not have been processed yet. From the application's viewpoint, the outcome may be indeterminate.
 
-Vì vậy:
+Therefore:
 
-- Không suy ra “cancel thì dữ liệu chắc chắn chưa lưu”.
-- Không suy ra “publisher đã bắt đầu thì dữ liệu chắc chắn đã lưu”.
-- Không retry mù một thao tác không idempotent.
-- Nếu cần biết trạng thái cuối, đọc lại repository bằng một request/operation mới.
-- Với thao tác nghiệp vụ, dùng idempotency key hoặc version để xử lý retry.
+- Do not infer "canceled means the data was definitely not saved."
+- Do not infer "the publisher started means the data was definitely saved."
+- Do not blindly retry a non-idempotent operation.
+- If you must know the final state, re-read from the repository via a fresh request/operation.
+- For business operations, use an idempotency key or version to handle retries.
 
-Cancellation thường chỉ có thể ngăn công việc còn có thể ngăn. Nó không thể đảo ngược một lệnh đã commit tại hệ thống bên ngoài.
+Cancellation can usually only stop work that can still be stopped. It cannot undo a command already committed at an external system.
 
-## 7. Timeout của request và timeout của repository
+## 7. Request Timeouts and Repository Timeouts
 
-Timeout có thể xảy ra ở nhiều tầng:
+Timeouts can occur at multiple layers:
 
-| Tầng | Ví dụ | Điều cần kiểm tra |
+| Layer | Example | What to check |
 |---|---|---|
-| Client | Browser/người gọi API ngắt chờ | Request có bị đóng hay retry không |
-| Gateway/proxy | Request timeout | Proxy có đóng kết nối trước ứng dụng không |
-| WebFlux pipeline | Mono.timeout(...) | Publisher nào bị cancel |
-| Redis/database driver | Command/query timeout | Backend có thể đã thực thi lệnh chưa |
-| Connection pool | Không lấy được connection | Có chờ pool quá lâu không |
-| Application deadline | Hết thời gian xử lý tổng | Các thao tác con có nhận deadline không |
+| Client | Browser/API caller stops waiting | Whether the request is closed or retried |
+| Gateway/proxy | Request timeout | Whether the proxy closes the connection before the app does |
+| WebFlux pipeline | `Mono.timeout(...)` | Which publisher gets canceled |
+| Redis/database driver | Command/query timeout | Whether the backend may already have executed the command |
+| Connection pool | Cannot acquire connection | Whether pool wait is excessive |
+| Application deadline | Overall processing time exhausted | Whether child operations inherit the deadline |
 
-Đặt timeout tổng cho request và timeout riêng cho repository có thể hữu ích, nhưng cần tránh cấu hình mâu thuẫn. Repository timeout nên phù hợp với SLA và thời gian còn lại của request.
+Setting an overall request timeout alongside a dedicated repository timeout can help, provided conflicting configurations are avoided. Repository timeouts should align with SLAs and the remaining request budget.
 
-Ví dụ:
+Example:
 
 ~~~java
 Duration repositoryTimeout = Duration.ofSeconds(2);
@@ -217,11 +217,11 @@ return repository.findById(sessionId)
     );
 ~~~
 
-Timeout chỉ giới hạn thời gian chờ của publisher ở tầng này. Nó không tự đặt TTL session, không thay maxInactiveInterval và không chứng minh thao tác storage bị rollback.
+Timeout only bounds how long this layer waits on the publisher. It does not set the session TTL, alter `maxInactiveInterval`, or prove a storage operation rolled back.
 
-## 8. Đừng biến timeout thành session miss
+## 8. Do Not Turn Timeouts into Session Misses
 
-Mẫu code nguy hiểm:
+Dangerous code pattern:
 
 ~~~java
 return repository.findById(id)
@@ -229,9 +229,9 @@ return repository.findById(id)
     .onErrorResume(error -> Mono.empty());
 ~~~
 
-Đoạn này chuyển mọi lỗi thành kết quả không có session. Khi Redis mất kết nối hoặc query timeout, ứng dụng có thể coi người dùng là anonymous và tiếp tục tạo session mới. Điều đó làm khó chẩn đoán và có thể tạo hành vi bảo mật không mong muốn.
+This snippet turns every error into an absent session. When Redis disconnects or a query times out, the application can treat the user as anonymous and keep creating new sessions. That hinders diagnosis and can produce unwanted security behavior.
 
-Tách trường hợp:
+Separate the cases:
 
 ~~~java
 return repository.findById(id)
@@ -242,24 +242,24 @@ return repository.findById(id)
     );
 ~~~
 
-Chỉ switchIfEmpty xử lý trường hợp repository thực sự không phát session. onErrorMap chuyển lỗi timeout sang exception nghiệp vụ/hạ tầng riêng. Tùy thiết kế, lỗi repository có thể được trả về 503 thay vì 401 hoặc 404.
+Only `switchIfEmpty` handles the case where the repository genuinely emits no session. `onErrorMap` translates timeout errors into a distinct business/infrastructure exception. Depending on design, repository errors can return 503 instead of 401 or 404.
 
-Không trả session rỗng khi repository unavailable. Nếu không thể xác minh phiên, thao tác cần xác thực nên fail closed.
+Do not return an empty session when the repository is unavailable. If a session cannot be verified, operations requiring authentication should fail closed.
 
-## 9. Retry: chỉ lặp lại khi semantics cho phép
+## 9. Retries: Repeat Only When Semantics Allow
 
-Retry có thể giúp vượt qua lỗi mạng tạm thời, nhưng retry save không phải lúc nào cũng an toàn. Nếu request đầu đã commit nhưng ACK bị mất, lần retry có thể ghi lại snapshot cũ hoặc tạo hiệu ứng phụ lần hai.
+Retries can help survive transient network glitches, but retrying a save is not always safe. If the first request already committed while its ACK was lost, a retry could overwrite newer state with a stale snapshot or trigger duplicate side effects.
 
-Trước khi retry, cần hỏi:
+Before retrying, ask:
 
-- Thao tác có idempotent không?
-- Dữ liệu được ghi có định danh ổn định không?
-- Có version hoặc compare-and-set không?
-- Retry có thể ghi đè update mới hơn không?
-- Có side effect ngoài repository không?
-- Thời gian retry có nằm trong request deadline không?
+- Is the operation idempotent?
+- Does the written data have a stable identifier?
+- Is there versioning or compare-and-set?
+- Could a retry overwrite a newer update?
+- Are there side effects outside the repository?
+- Does retry duration fit inside the request deadline?
 
-Một ví dụ retry có giới hạn cho thao tác đọc idempotent:
+Example bounded retry for an idempotent read:
 
 ~~~java
 return repository.findById(id)
@@ -269,48 +269,48 @@ return repository.findById(id)
     );
 ~~~
 
-Không áp dụng retry chung cho mọi exception. Không retry lỗi serialization, validation hoặc session invalidation như thể đó là lỗi mạng tạm thời.
+Do not apply retries broadly to all exceptions. Never retry serialization, validation, or session invalidation errors as if they were transient network glitches.
 
-Với save, hãy ưu tiên idempotent write theo session ID và version. Nếu repository chỉ ghi snapshot toàn bộ session, retry một snapshot cũ có thể ghi đè dữ liệu mới hơn. Cần xác định semantics trước khi bật retry.
+For saves, favor idempotent writes keyed by session ID and version. If a repository only writes full-session snapshots, retrying an old snapshot can clobber newer data. Clarify semantics before enabling retries.
 
-## 10. TTL và timeout không phải một khái niệm
+## 10. TTL and Timeout Are Different Concepts
 
-Session max idle interval và timeout của một publisher có mục đích khác nhau:
+A session's max idle interval and a publisher timeout serve different purposes:
 
-- Max inactive interval: thời gian không hoạt động tối đa của session.
-- Repository TTL: thời gian storage giữ key/record theo chính sách session.
-- Request timeout: giới hạn thời gian xử lý HTTP request.
-- Repository operation timeout: giới hạn thời gian chờ một lệnh đọc/ghi.
-- Client timeout: giới hạn thời gian client chờ response.
+- Max inactive interval: maximum inactivity period for the session.
+- Repository TTL: how long storage retains the key/record per session policy.
+- Request timeout: time limit for processing an HTTP request.
+- Repository operation timeout: time limit waiting on a single read/write command.
+- Client timeout: time limit the client waits for a response.
 
-Không đặt session max idle interval bằng repository operation timeout. Cũng không dùng Mono.timeout để thay TTL của session.
+Do not set the session max idle interval equal to the repository operation timeout. Also never use `Mono.timeout` as a substitute for session TTL.
 
-Ví dụ session có idle interval 30 phút nhưng Redis GET timeout 2 giây. Nếu GET mất 3 giây, request có thể thất bại dù session còn hợp lệ. Ngược lại, GET có thể hoàn tất nhanh nhưng session đã hết hạn logic và phải bị từ chối.
+For example, a session has a 30-minute idle interval while Redis `GET` timeout is 2 seconds. If `GET` takes 3 seconds, the request may fail even though the session is still valid. Conversely, `GET` may complete quickly while the session is logically expired and must be rejected.
 
-Khi test expiration, dùng repository TTL hoặc clock/expiry mechanism của session. Khi test timeout, dùng publisher chậm hoặc backend chậm có kiểm soát.
+When testing expiration, use repository TTL or the session's clock/expiry mechanism. When testing timeouts, use a slow publisher or a controlled slow backend.
 
-## 11. Lỗi khi lưu session và phản hồi HTTP
+## 11. Errors During Session Save and HTTP Responses
 
-Nếu repository save lỗi trong quá trình response commit, ứng dụng cần xử lý lỗi thay vì trả response thành công như thể session đã được lưu.
+If a repository save fails during response commit, the application must handle the error instead of returning a success response as if the session had been saved.
 
-Các nguyên tắc:
+Principles:
 
-- Không phát cookie mới trỏ tới session chưa lưu thành công.
-- Không bỏ qua lỗi save bằng onErrorResume trả Mono.empty() nếu response cần session.
-- Ánh xạ store unavailable/timeout sang lỗi phù hợp.
-- Tránh trả stack trace, session ID hoặc nội dung thuộc tính trong response.
-- Ghi metric lỗi save, timeout và cancel riêng.
-- Xác định response có thể đã bắt đầu commit hay chưa.
+- Do not issue a new cookie pointing to a session that failed to persist.
+- Do not swallow save errors with `onErrorResume` returning `Mono.empty()` if the response requires a session.
+- Map store unavailable/timeout errors to appropriate errors.
+- Avoid leaking stack traces, session IDs, or attribute contents in responses.
+- Record save error, timeout, and cancellation metrics separately.
+- Determine whether the response may already have started committing.
 
-Một khi response headers đã commit, ứng dụng không thể đổi status code hoặc header Set-Cookie đã gửi. Vì vậy, lỗi save xảy ra sau thời điểm commit có thể cần được xử lý ở log/metric và chiến lược phục hồi; không giả định có thể luôn trả 503.
+Once response headers are committed, the application cannot change the status code or the `Set-Cookie` header already sent. Therefore, save errors occurring after commit may need to be handled via logs, metrics, and recovery strategies; do not assume 503 can always be returned.
 
-Test cần kiểm tra cả thứ tự save và response commit. Một lỗi xảy ra trước commit có thể được ánh xạ thành HTTP 5xx; lỗi sau commit không thể sửa response đã gửi.
+Tests should inspect both save ordering and response commit. An error before commit can map to HTTP 5xx; an error after commit cannot revise an already-sent response.
 
-## 12. WebSession invalidation và thao tác xóa
+## 12. WebSession Invalidation and Deletion
 
-WebSession.invalidate() trả về Mono<Void>. Phải subscribe/combine publisher này vào luồng; gọi method rồi bỏ qua publisher có thể khiến thao tác không được thực thi như mong đợi trong reactive API.
+`WebSession.invalidate()` returns `Mono<Void>`. You must subscribe to/compose this publisher into the pipeline; calling the method and ignoring the publisher can leave the operation unexecuted in reactive APIs.
 
-Ví dụ:
+Example:
 
 ~~~java
 return exchange.getSession()
@@ -320,15 +320,15 @@ return exchange.getSession()
     );
 ~~~
 
-Đây là ví dụ về cách compose publisher. Trong ứng dụng thực tế, logout thường được tích hợp với Spring Security và WebSessionManager; không tự triển khai endpoint thay thế security logout nếu chưa xét CSRF, SecurityContext và cookie deletion.
+This shows how to compose the publisher. In real applications, logout is typically integrated with Spring Security and `WebSessionManager`; do not build an endpoint replacing security logout without accounting for CSRF, `SecurityContext`, and cookie deletion.
 
-Nếu invalidate bị timeout hoặc cancel, trạng thái xóa có thể không rõ. Đừng khẳng định session chắc chắn còn hoặc chắc chắn đã bị xóa. Khi cần xác nhận, thực hiện lookup mới bằng ID cũ sau khi repository hoạt động trở lại, đồng thời bảo đảm response không phát lại ID cũ.
+If invalidation times out or is canceled, deletion status may be unknown. Do not assert that the session definitely still exists or was definitely deleted. When confirmation is needed, perform a fresh lookup with the old ID once the repository recovers, while ensuring the response does not re-issue the old ID.
 
-Xóa cookie phía client và xóa session ở repository là hai hành động khác nhau. Cả hai cần được kiểm thử.
+Deleting the cookie on the client and deleting the session in the repository are two distinct actions. Both need testing.
 
-## 13. WebSession.save() và trạng thái lưu tường minh
+## 13. WebSession.save() and Explicit Persistence State
 
-WebSession có phương thức save() trả về Mono<Void>. Nó có thể được dùng để yêu cầu lưu session trong một luồng reactive đặc biệt. Publisher phải được compose vào chuỗi:
+`WebSession` has a `save()` method returning `Mono<Void>`. It can be used to request saving the session in a specialized reactive flow. The publisher must be composed into the chain:
 
 ~~~java
 Mono<Void> persist(WebSession session) {
@@ -337,7 +337,7 @@ Mono<Void> persist(WebSession session) {
 }
 ~~~
 
-Cách gọi:
+How to call it:
 
 ~~~java
 return exchange.getSession()
@@ -345,41 +345,41 @@ return exchange.getSession()
     .thenReturn("ok");
 ~~~
 
-Không dùng:
+Do not write:
 
 ~~~java
 exchange.getSession()
-    .doOnNext(session -> session.save()); // Sai: publisher save bị bỏ qua
+    .doOnNext(session -> session.save()); // Wrong: save publisher is discarded
 ~~~
 
-doOnNext chỉ thực hiện callback đồng bộ và không tự subscribe publisher trả về từ session.save(). Publisher save bị bỏ rơi, nên không có bảo đảm dữ liệu được ghi.
+`doOnNext` only runs a synchronous callback and does not subscribe to the publisher returned by `session.save()`. The save publisher is dropped, so there is no guarantee data is written.
 
-Hãy dùng flatMap, then hoặc compose phù hợp. Trong pipeline reactive, mọi I/O phải được nối vào publisher cuối cùng.
+Use `flatMap`, `then`, or appropriate composition. In reactive pipelines, all I/O must be chained into the final publisher.
 
-## 14. Đo lường và quan sát save lifecycle
+## 14. Measuring and Observing the Save Lifecycle
 
-Để chẩn đoán, cần metric phân biệt:
+For diagnostics, track distinct metrics for:
 
-- Số lần repository createSession.
-- Số lần findById hit/miss.
-- Số lần save hoàn tất.
-- Số lần save lỗi.
-- Số lần timeout.
-- Số lần cancellation.
-- Độ trễ đọc/ghi.
-- Số session hết hạn và bị xóa.
-- Số lỗi serialization.
-- Số lần response commit thất bại.
+- `createSession` repository calls.
+- `findById` hits/misses.
+- Completed saves.
+- Failed saves.
+- Timeouts.
+- Cancellations.
+- Read/write latency.
+- Expired and deleted sessions.
+- Serialization errors.
+- Failed response commits.
 
-Không dùng session ID làm tag metric vì cardinality lớn và có thể làm lộ credential. Log chỉ nên ghi request correlation ID, operation name, repository type, error class và node/version.
+Never use session IDs as metric tags because of high cardinality and credential exposure. Logs should contain only request correlation ID, operation name, repository type, error class, and node/version.
 
-Dùng doFinally để đo kết thúc publisher, nhưng không coi doFinally(CANCEL) là bằng chứng backend không ghi. Nếu cần xác định trạng thái dữ liệu, phải có read-after-write hoặc storage-side acknowledgement phù hợp.
+Use `doFinally` to measure publisher termination, but do not treat `doFinally(CANCEL)` as proof the backend did not write. When you must know data state, rely on read-after-write or appropriate storage-side acknowledgements.
 
-## 15. Kiểm thử repository với StepVerifier
+## 15. Testing the Repository with StepVerifier
 
-StepVerifier cho phép kiểm tra signal của publisher theo thời gian và thứ tự.
+`StepVerifier` lets you assert publisher signals over time and in order.
 
-Với ReactiveSessionRepository, createSession trả về publisher. Hãy compose việc tạo, cập nhật, lưu và tải lại thành một chuỗi reactive:
+With `ReactiveSessionRepository`, `createSession` returns a publisher. Compose creation, updating, saving, and reloading into one reactive chain:
 
 ~~~java
 StepVerifier.create(
@@ -397,11 +397,11 @@ StepVerifier.create(
 .verifyComplete();
 ~~~
 
-Không dùng block() trong test nếu mục tiêu là kiểm tra reactive semantics. StepVerifier subscribe publisher và kiểm tra signal hoàn tất.
+Do not call `block()` in tests when the goal is verifying reactive semantics. `StepVerifier` subscribes to the publisher and verifies completion signals.
 
-## 16. Kiểm thử lỗi và timeout có kiểm soát
+## 16. Testing Errors and Timeouts in a Controlled Way
 
-Dùng fake repository hoặc publisher có thể điều khiển để tạo lỗi xác định:
+Use fake repositories or controllable publishers to produce deterministic errors:
 
 ~~~java
 Mono<Session> delayedLookup =
@@ -413,9 +413,9 @@ StepVerifier.create(delayedLookup)
     .verify();
 ~~~
 
-Ví dụ này kiểm tra operator timeout, không chứng minh Redis/JDBC thực tế timeout đúng cách. Để kiểm tra driver, cần integration test với backend thật hoặc proxy test có thể gây delay/network fault.
+This example tests the `timeout` operator; it does not prove real Redis/JDBC times out properly. To test drivers, write integration tests with a real backend or a test proxy capable of injecting delays/network faults.
 
-Test lỗi storage:
+Testing storage errors:
 
 ~~~java
 Mono<Session> failedLookup =
@@ -426,19 +426,19 @@ StepVerifier.create(failedLookup)
     .verify();
 ~~~
 
-Không dùng message chứa thông tin nhạy cảm. Trong test thật, kiểm tra exception type và mapping thay vì phụ thuộc chuỗi message của driver.
+Do not include sensitive data in messages. In real tests, verify exception types and mappings rather than depending on driver-specific message strings.
 
-Nên kiểm thử riêng:
-- Empty result cho ID không tồn tại.
-- onError cho storage unavailable.
-- Timeout cho publisher không hoàn tất.
-- Serialization failure cho payload sai.
-- Cancel khi subscriber ngừng chờ.
-- Retry giới hạn cho transient error.
+Test these cases separately:
+- Empty result for a non-existent ID.
+- `onError` for store unavailable.
+- Timeout for an incomplete publisher.
+- Serialization failure for malformed payloads.
+- Cancellation when the subscriber stops waiting.
+- Bounded retries for transient errors.
 
-## 17. Kiểm thử cancellation và truyền cancellation upstream
+## 17. Testing Cancellation and Upstream Cancellation Propagation
 
-Cancellation cần được kiểm tra bằng publisher có thể quan sát onCancel:
+Cancellation should be tested using a publisher whose `onCancel` can be observed:
 
 ~~~java
 AtomicBoolean cancelled = new AtomicBoolean();
@@ -453,21 +453,21 @@ StepVerifier.create(pendingSave)
 assertThat(cancelled).isTrue();
 ~~~
 
-Test này xác nhận cancellation được truyền tới publisher được kiểm tra. Nó không chứng minh storage chưa ghi dữ liệu. Để kiểm tra repository thật, cần kiểm tra driver có hủy command đang chờ hay không và xác minh trạng thái cuối trong storage.
+This test confirms cancellation propagates to the publisher under test. It does not prove storage did not write data. To test a real repository, verify whether the driver cancels pending commands and inspect the final state in storage.
 
-Khi test request cancellation qua WebFlux, có thể hủy subscription của WebTestClient hoặc dùng server test có thể đóng connection. Cần quan sát:
+When testing request cancellation through WebFlux, you can cancel `WebTestClient` subscriptions or use a test server that closes connections. Observe:
 
-- Handler publisher có nhận cancel không.
-- Repository publisher có nhận cancel không.
-- Response đã commit hay chưa.
-- Cookie đã được gửi chưa.
-- Storage cuối cùng có session hay không.
+- Does the handler publisher receive cancel?
+- Does the repository publisher receive cancel?
+- Has the response committed yet?
+- Was the cookie sent?
+- Does storage end up holding the session or not?
 
-Không dùng một test thenCancel() với Mono.never() để kết luận toàn bộ request lifecycle của production đã được kiểm thử.
+Do not use a single `thenCancel()` test on `Mono.never()` to conclude the entire production request lifecycle has been tested.
 
-## 18. Kiểm thử WebFlux bằng WebTestClient
+## 18. Testing WebFlux with WebTestClient
 
-WebTestClient kiểm thử endpoint WebFlux và response. Một endpoint test có thể cập nhật session:
+`WebTestClient` tests WebFlux endpoints and responses. A test endpoint can update the session:
 
 ~~~java
 @RestController
@@ -502,13 +502,13 @@ class WebSessionIntegrationTest {
 }
 ~~~
 
-Tên cookie SESSION chỉ là ví dụ; cần dùng tên CookieSerializer thực tế. Nếu endpoint không làm session started, có thể không phát cookie. Trong test, thêm thuộc tính để tạo thay đổi có ý nghĩa.
+The cookie name `SESSION` is only an example; use the actual `CookieSerializer` name. If the endpoint does not cause the session to start, it may not issue a cookie. In tests, add an attribute to create a meaningful change.
 
-WebTestClient kiểm tra response và cookie nhưng không tự chứng minh repository đã lưu attributes. Cần thêm read-after-write bằng repository hoặc gọi endpoint thứ hai với cookie vừa nhận để xác minh session được khôi phục.
+`WebTestClient` verifies responses and cookies, but does not by itself prove the repository saved attributes. Add a read-after-write via the repository or call a second endpoint with the received cookie to confirm the session is restored.
 
-## 19. Kiểm tra dữ liệu đã lưu sau response
+## 19. Verifying Persisted Data After the Response
 
-Một cách kiểm tra end-to-end là dùng cookie nhận từ response đầu tiên cho request thứ hai:
+One end-to-end verification approach reuses the cookie from the first response on the second request:
 
 ~~~java
 EntityExchangeResult<String> first = client.get()
@@ -532,60 +532,60 @@ client.get()
     .isEqualTo("stored");
 ~~~
 
-Ví dụ giả định endpoint /test/session/read đọc test.marker từ WebSession. Không log hoặc in cookie value. Tên cookie cần khớp cấu hình thực tế.
+This example assumes `/test/session/read` reads `test.marker` from `WebSession`. Never log or print cookie values. The cookie name must match the actual configuration.
 
-Request thứ hai chứng minh session được khôi phục qua HTTP lifecycle. Nếu cần xác minh storage cụ thể, đọc bằng ReactiveSessionRepository hoặc API quản trị trong test context. Không truy vấn trực tiếp key nội bộ bằng cách hard-code cấu trúc Redis nếu repository abstraction có thể cung cấp cách kiểm tra.
+The second request proves the session is restored across the HTTP lifecycle. If you need to verify concrete storage, read via `ReactiveSessionRepository` or administrative APIs in the test context. Do not query internal keys by hard-coding Redis key structures when the repository abstraction already provides a verification API.
 
-## 20. Kiểm thử save lỗi trước và sau response commit
+## 20. Testing Save Errors Before and After Response Commit
 
-Cần tạo hai tình huống khác nhau:
+Create two distinct scenarios:
 
-**Save lỗi trước response commit**
+**Save fails before response commit**
 
-- Handler thay đổi session.
-- Repository save phát onError trước khi response commit hoàn tất.
-- Xác nhận response không báo thành công nếu session là điều kiện của thao tác.
-- Xác nhận không phát cookie mới trỏ tới session không lưu được.
-- Xác nhận lỗi được ánh xạ và metric tăng.
+- Handler modifies the session.
+- Repository `save` emits `onError` before response commit finishes.
+- Confirm the response does not report success if the session is required for the operation.
+- Confirm no new cookie is issued pointing to a session that failed to save.
+- Confirm the error is mapped and metrics increment.
 
-**Save lỗi sau khi response đã commit**
+**Save fails after response commit**
 
-- Response headers/body đã được gửi.
-- Backend hoặc tác vụ cleanup báo lỗi sau đó.
-- Không thể thay đổi status/header đã gửi.
-- Ghi nhận lỗi, cảnh báo và xác minh trạng thái storage theo quy trình phục hồi.
+- Response headers/body have already been sent.
+- The backend or a cleanup task reports an error afterward.
+- Already-sent status/headers cannot be changed.
+- Log the error, alert, and verify storage state per recovery procedures.
 
-Trong một số tích hợp, save session được compose vào response commit nên lỗi save có thể làm commit thất bại trước khi dữ liệu gửi tới client. Tuy nhiên, không khái quát điều đó cho mọi custom filter hoặc mọi side effect. Hãy kiểm thử với chính WebSessionManager, repository và response pipeline của ứng dụng.
+In some integrations, session saving is composed into response commit so a save failure can fail the commit before data reaches the client. However, do not generalize this to every custom filter or side effect. Test against your application's actual `WebSessionManager`, repository, and response pipeline.
 
-## 21. Trạng thái không chắc chắn sau timeout của save
+## 21. Uncertain State After a Save Timeout
 
-Đây là tình huống khó nhất:
+This is the trickiest scenario:
 
-1. Ứng dụng gửi save.
-2. Redis/database nhận lệnh.
-3. Storage có thể đã commit.
-4. ACK bị trễ hoặc mất.
-5. Mono.timeout phát lỗi và cancel upstream.
-6. Ứng dụng không biết save đã hoàn tất ở backend hay chưa.
+1. Application dispatches save.
+2. Redis/database receives the command.
+3. Storage may already have committed.
+4. The ACK is delayed or lost.
+5. `Mono.timeout` emits an error and cancels upstream.
+6. The application does not know whether the backend completed the save.
 
-Không được báo “chưa lưu” chỉ dựa vào TimeoutException. Cũng không báo “đã lưu” vì lệnh đã được gửi.
+Do not report "not saved" based solely on `TimeoutException`. Likewise, do not report "saved" merely because the command was dispatched.
 
-Chiến lược xử lý:
+Handling strategy:
 
-- Ghi nhận outcome là unknown/indeterminate trong telemetry.
-- Không phát cookie mới nếu integration không thể xác nhận commit.
-- Thực hiện read-after-write bằng ID ổn định sau khi storage phục hồi.
-- Nếu session được tạo mới và ID chưa phát ra, cân nhắc dọn bản ghi mồ côi khi có thể xác định an toàn.
-- Dùng thao tác idempotent để retry.
-- Dùng version để phát hiện ghi đè snapshot cũ.
-- Đặt timeout và retry theo request deadline.
-- Không lặp lại side effect nghiệp vụ cùng với session save.
+- Record the outcome as unknown/indeterminate in telemetry.
+- Do not issue a new cookie if the integration cannot confirm commit.
+- Perform a read-after-write using a stable ID after storage recovers.
+- If the session was newly created and the ID was never emitted, consider cleaning up orphaned records when safe to determine.
+- Use idempotent operations for retries.
+- Use versioning to detect overwriting with stale snapshots.
+- Bound timeouts and retries to the request deadline.
+- Do not repeat business side effects alongside session saves.
 
-Với một thao tác chỉ lưu thuộc tính session, đọc lại ID có thể giúp xác định trạng thái cuối. Nhưng nếu save bao gồm nhiều key hoặc transaction, cần xác minh toàn bộ bất biến chứ không chỉ key chính.
+For an operation that only stores session attributes, reading back the ID can clarify final state. When a save spans multiple keys or transactions, verify all invariants rather than just the primary key.
 
-## 22. Không dùng onErrorResume để giả vờ lưu thành công
+## 22. Do Not Use onErrorResume to Pretend Saving Succeeded
 
-Mẫu nguy hiểm:
+Dangerous pattern:
 
 ~~~java
 return repository.save(session)
@@ -593,9 +593,9 @@ return repository.save(session)
     .thenReturn("ok");
 ~~~
 
-Mẫu này biến lỗi lưu thành hoàn tất bình thường. Handler có thể trả 200 trong khi session không được lưu. Request sau đó nhận cookie nhưng repository không tìm thấy dữ liệu.
+This turns a save failure into normal completion. The handler can return 200 even though the session was never saved. Subsequent requests bring a cookie, yet the repository finds no data.
 
-Nếu muốn trả lỗi có ý nghĩa:
+If you want to return a meaningful error:
 
 ~~~java
 return repository.save(session)
@@ -606,31 +606,31 @@ return repository.save(session)
     );
 ~~~
 
-Đừng dùng mapping tổng quát nếu cần giữ phân biệt timeout, serialization, authentication và connection failure. Tốt hơn là tạo exception hierarchy hoặc dùng error code nội bộ để phân loại.
+Avoid overly broad mappings if you need to distinguish timeouts, serialization, authentication, and connection failures. Prefer an exception hierarchy or internal error codes for classification.
 
-Chỉ dùng fallback nếu fallback thực sự đáp ứng contract. Ví dụ, endpoint công khai không cần session có thể tiếp tục khi không tạo session; nhưng endpoint yêu cầu lưu trạng thái đăng nhập không được âm thầm bỏ qua repository failure.
+Use a fallback only when that fallback genuinely satisfies the contract. For example, a public endpoint needing no session may proceed without creating one; an endpoint required to persist login state must never silently ignore repository failures.
 
-## 23. Kiểm thử expiration và last access
+## 23. Testing Expiration and Last Access
 
-Session idle expiration khác request timeout. Kiểm thử expiration cần xác nhận repository từ chối session sau max idle interval và storage TTL được cập nhật theo hoạt động.
+Session idle expiration differs from request timeouts. Expiration tests must verify that the repository rejects sessions after `maxIdleInterval` and storage TTL updates with activity.
 
-Các trường hợp:
+Cases:
 
-- Tạo session với idle timeout ngắn.
-- Lưu session và xác nhận TTL được đặt.
-- Đọc session và cập nhật last access theo chính sách.
-- Xác nhận TTL được refresh khi có hoạt động được tính.
-- Không refresh TTL khi request chỉ tạo publisher nhưng không subscribe.
-- Xác nhận session hết hạn bị từ chối dù key còn tồn tại vật lý.
-- Xác nhận timeout của repository không làm session bị coi là expired.
+- Create a session with a short idle timeout.
+- Save the session and verify TTL is set.
+- Read the session and update last access per policy.
+- Verify TTL refreshes when qualifying activity occurs.
+- Do not refresh TTL when a request merely constructs a publisher without subscribing.
+- Verify an expired session is rejected even if the physical key still exists.
+- Verify a repository timeout does not cause a valid session to be treated as expired.
 
-Nếu repository hỗ trợ clock injection, dùng Clock giả lập để kiểm soát thời gian. Nếu không, dùng TTL test ngắn với backend thật và polling có giới hạn thay vì sleep dài cố định.
+If the repository supports clock injection, use a controllable `Clock` to manage time. Otherwise, use a short test TTL against a real backend with bounded polling instead of long fixed sleeps.
 
-## 24. Kiểm thử nhiều request và nhiều instance
+## 24. Testing Multiple Requests and Multiple Instances
 
-Trong hệ thống nhiều node, hai request có thể cập nhật cùng session. Reactive không tự giải quyết lost update.
+In multi-node systems, two requests can update the same session concurrently. Reactivity does not automatically solve lost updates.
 
-Một kịch bản:
+A scenario:
 
 ~~~mermaid
 sequenceDiagram
@@ -643,95 +643,95 @@ sequenceDiagram
     B->>B: Update attribute B
     A->>R: Save snapshot S2
     B->>R: Save snapshot S3
-    Note over R: Snapshot ghi sau có thể ghi đè dữ liệu trước
+    Note over R: The later snapshot can overwrite prior data
 ~~~
 
-Test cần điều khiển thứ tự đọc/ghi bằng latch hoặc publisher có thể điều khiển. Không dựa vào timing ngẫu nhiên.
+Tests should coordinate read/write ordering using latches or controllable publishers. Do not rely on accidental timing.
 
-Xác nhận:
-- Node A tạo session, node B đọc được.
-- Node B cập nhật, node A tải lại thấy dữ liệu sau commit.
-- Hai request cùng sửa một thuộc tính có hành vi đúng chính sách.
-- Timeout ở node A không làm node B kết luận sai trạng thái.
-- Logout/invalidate ở một node có hiệu lực trên node khác.
-- Redis/JDBC outage được phân biệt với session miss.
-- Serializer, namespace và TTL giống nhau giữa node.
+Verify:
+- Node A creates a session; node B reads it.
+- Node B updates it; node A reloads and sees post-commit data.
+- Two requests modifying an attribute behave according to policy.
+- A timeout on node A does not cause node B to infer the wrong state.
+- Logout/invalidation on one node takes effect on other nodes.
+- Redis/JDBC outages are distinguished from session misses.
+- Serializer, namespace, and TTL match across nodes.
 
-## 25. Testcontainers và lỗi storage thật
+## 25. Testcontainers and Real Storage Failures
 
-Fake repository hữu ích cho kiểm tra signal nhưng không mô phỏng mọi lỗi của Redis/JDBC. Nên có integration test dùng backend thật, chẳng hạn Redis Testcontainers hoặc database container tương ứng.
+Fake repositories are useful for checking signals, yet they do not simulate every Redis/JDBC failure. Maintain integration tests using a real backend, such as Redis Testcontainers or the matching database container.
 
-Các kịch bản fault injection:
+Fault injection scenarios:
 
-- Tạm dừng container.
-- Chặn kết nối hoặc làm tăng latency.
-- Đóng connection pool.
-- Gửi payload không deserialize được.
-- Làm storage trả lỗi khi save.
-- Ngắt mạng sau khi request đã gửi lệnh write.
-- Khôi phục storage và kiểm tra session tồn tại hay không.
+- Pause the container.
+- Block connections or inject high latency.
+- Exhaust/close the connection pool.
+- Supply an undeserializable payload.
+- Make storage error on save.
+- Drop the network after the request sends a write command.
+- Restore storage and check whether the session exists.
 
-Không dùng Mono.delay thay cho mọi bài test Redis timeout. Publisher chậm kiểm tra operator; Testcontainers/fault injection kiểm tra driver, connection pool và backend.
+Do not use `Mono.delay` as a stand-in for every Redis timeout test. Slow publishers test operators; Testcontainers/fault injection tests drivers, connection pools, and backends.
 
-## 26. Ánh xạ lỗi ra HTTP
+## 26. Mapping Errors to HTTP
 
-Tùy loại lỗi và endpoint, có thể chọn status khác nhau:
+Depending on error type and endpoint, different HTTP statuses may be appropriate:
 
-| Trường hợp | Hành vi HTTP thường cân nhắc |
+| Case | Typical HTTP behavior to consider |
 |---|---|
-| Session không tồn tại/hết hạn | 401 hoặc chuyển tới login theo ứng dụng |
-| Người dùng không đủ quyền | 403 |
+| Session missing/expired | 401 or redirect to login per application |
+| User lacks permissions | 403 |
 | Repository unavailable | 503 Service Unavailable |
-| Repository timeout | 503 hoặc lỗi gateway phù hợp |
-| Payload session hỏng | 5xx, cảnh báo và chính sách thu hồi an toàn |
-| Client cancel | Không có response hữu ích để gửi nếu connection đã đóng |
-| Request validation sai | 400/422 tùy API |
+| Repository timeout | 503 or appropriate gateway error |
+| Corrupted session payload | 5xx, alert, and safe revocation policy |
+| Client cancel | No useful response can be sent if connection is closed |
+| Invalid request validation | 400/422 depending on API |
 
-Không trả 401 cho Redis outage như thể người dùng đã đăng xuất. Điều đó gây logout giả và che giấu lỗi hạ tầng. Không trả 200 khi session save thất bại.
+Do not return 401 for a Redis outage as if the user had logged out. That causes false logouts and hides infrastructure failures. Never return 200 when a required session save fails.
 
-Trong WebFlux có thể dùng @RestControllerAdvice hoặc error handler tập trung để ánh xạ exception. Không đưa exception message, session ID hoặc nội dung attributes vào response.
+In WebFlux, you can use `@RestControllerAdvice` or a centralized error handler to map exceptions. Never include exception messages, session IDs, or attribute contents in responses.
 
-## 27. Những lỗi thường gặp
+## 27. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Request sau không thấy session | Save publisher bị bỏ rơi hoặc response commit không đợi save | Compose save vào pipeline và test read-after-write |
-| Timeout bị coi là session miss | onErrorResume chuyển mọi lỗi thành empty | Phân biệt empty và onError |
-| Client đóng kết nối nhưng session vẫn tồn tại | Storage đã commit trước cancellation | Xác minh trạng thái cuối; cancellation không phải rollback |
-| Retry tạo trạng thái không nhất quán | Write không idempotent hoặc snapshot cũ | Version/CAS và retry có điều kiện |
-| Handler trả 200 nhưng session mất | Nuốt lỗi save rồi trả success | Để lỗi đi tới error handler |
-| Test cancellation pass nhưng storage vẫn ghi | Test chỉ kiểm tra publisher cancel | Thêm integration test với backend thật |
-| Session hết hạn dù request timeout dài | TTL/maxIdleTime quá ngắn hoặc không refresh | Kiểm tra last access và repository TTL |
-| Redis outage bị trả 401 | Store error bị đổi thành empty | Ánh xạ store unavailable riêng |
-| Logout không hoàn tất | Publisher invalidate không được compose | Dùng flatMap/then và test repository |
-| WebFlux bị nghẽn | Gọi block() hoặc dùng driver blocking trên event loop | Dùng reactive driver, không block |
-| Response cookie phát nhưng lookup miss | Cookie được phát trước khi save hoàn tất hoặc cấu hình node lệch | Kiểm tra commit order và cookie/repository config |
+| Subsequent request misses session | Save publisher discarded or response commit didn't await save | Compose `save` into the pipeline and test read-after-write |
+| Timeout treated as session miss | `onErrorResume` turns all errors into empty | Distinguish empty from `onError` |
+| Client closes connection yet session exists | Storage committed before cancellation | Verify final state; cancellation is not rollback |
+| Retries leave inconsistent state | Non-idempotent write or stale snapshot | Versioning/CAS and conditional retries |
+| Handler returns 200 yet session is lost | Save error swallowed and success returned | Let errors reach the error handler |
+| Cancellation test passes yet storage still wrote | Test only verified publisher cancellation | Add integration tests against a real backend |
+| Session expires despite long request timeout | TTL/`maxIdleTime` too short or not refreshed | Check last access and repository TTL |
+| Redis outage returns 401 | Store error converted to empty | Map store unavailable separately |
+| Logout incomplete | Invalidate publisher not composed | Use `flatMap`/`then` and check the repository |
+| WebFlux stalls | Calling `block()` or using a blocking driver on the event loop | Use a reactive driver; never block |
+| Response cookie issued yet lookup misses | Cookie issued before save completed or node config mismatch | Check commit ordering and cookie/repository config |
 
-## 28. Checklist kiểm thử trước phát hành
+## 28. Pre-Release Testing Checklist
 
-- Phân biệt session miss, expiry, storage error và timeout.
-- Không chuyển lỗi repository thành Mono.empty().
-- Mọi publisher save/invalidate đều được compose vào pipeline.
-- Xác nhận save phát onComplete trước khi coi thao tác thành công.
-- Kiểm tra cancellation được truyền tới upstream.
-- Không coi cancellation là rollback.
-- Có test cho save timeout với trạng thái backend không chắc chắn.
-- Có read-after-write để xác minh session đã lưu.
-- Không phát session cookie mới khi save thất bại trước response commit.
-- Kiểm tra WebSession lifecycle qua WebTestClient.
-- Kiểm tra ReactiveSessionRepository bằng StepVerifier.
-- Có test TTL và last-access riêng với request timeout.
-- Retry chỉ áp dụng cho lỗi transient và thao tác idempotent.
-- Không gọi block() trong reactive pipeline.
-- Có test storage thật bằng Testcontainers/fault injection.
-- Có test nhiều node và request đồng thời.
-- Lỗi Redis/JDBC được ánh xạ thành 503 phù hợp thay vì logout giả.
-- Log/metric không chứa session ID, cookie hoặc thuộc tính nhạy cảm.
-- Test report không in credential khi assertion thất bại.
+- Distinguish session miss, expiry, storage error, and timeout.
+- Never convert repository errors into `Mono.empty()`.
+- Every save/invalidate publisher is composed into the pipeline.
+- Confirm `save` emits `onComplete` before treating the operation as successful.
+- Verify cancellation propagates upstream.
+- Never treat cancellation as a rollback.
+- Include tests for save timeouts with uncertain backend state.
+- Include read-after-write checks to confirm the session persisted.
+- Never issue a new session cookie when a save fails before response commit.
+- Test the `WebSession` lifecycle via `WebTestClient`.
+- Test `ReactiveSessionRepository` using `StepVerifier`.
+- Test TTL and last-access separately from request timeouts.
+- Apply retries only to transient errors and idempotent operations.
+- Never call `block()` in reactive pipelines.
+- Test real storage using Testcontainers/fault injection.
+- Test multiple nodes and concurrent requests.
+- Map Redis/JDBC errors to an appropriate 503 instead of a false logout.
+- Logs/metrics contain no session IDs, cookies, or sensitive attributes.
+- Test reports do not print credentials when assertions fail.
 
-Trong WebFlux, trạng thái lưu session chỉ được xác nhận khi publisher lưu hoàn tất theo contract; việc tạo publisher hoặc gửi lệnh chưa đủ. Timeout và cancellation có thể xảy ra sau khi backend đã nhận hoặc thậm chí commit lệnh, nên kết quả ghi có thể không xác định. Hãy tách session miss khỏi lỗi storage, compose mọi thao tác save/invalidate vào reactive chain, kiểm thử bằng StepVerifier và WebTestClient, rồi dùng repository thật để xác minh trạng thái sau timeout/cancel. Với thao tác ghi có thể retry, cần idempotency hoặc version để tránh ghi lặp và lost update.
+In WebFlux, session persistence is confirmed only when the save publisher completes per contract; constructing a publisher or dispatching a command is not enough. Timeouts and cancellations can occur after the backend has already received or even committed the command, leaving the write outcome indeterminate. Separate session misses from storage errors, compose every save/invalidate operation into the reactive chain, test with `StepVerifier` and `WebTestClient`, and use a real repository to inspect post-timeout/post-cancel state. For retryable writes, enforce idempotency or versioning to avoid duplicate writes and lost updates.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Session — WebFlux Integration](https://docs.spring.io/spring-session/reference/web-session.html)
 - [Spring Session — ReactiveSessionRepository API](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/ReactiveSessionRepository.html)
@@ -739,4 +739,3 @@ Trong WebFlux, trạng thái lưu session chỉ được xác nhận khi publish
 - [Spring Framework — WebFlux Testing](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html)
 - [Reactor — Testing with StepVerifier](https://projectreactor.io/docs/core/release/reference/testing.html)
 - [Reactor — Handling Errors](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html)
-

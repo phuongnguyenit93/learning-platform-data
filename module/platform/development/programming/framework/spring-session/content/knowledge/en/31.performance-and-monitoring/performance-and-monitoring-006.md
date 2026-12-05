@@ -1,14 +1,14 @@
-# Nhóm kết nối, luồng listener, thời gian chờ và mức bão hòa
+# Connection Pools, Listener Threads, Timeouts, and Saturation
 
-Spring Session thêm một kho trạng thái dùng chung vào đường xử lý request. Mỗi request có thể cần đọc hoặc ghi session trong Redis/JDBC; các sự kiện như session được tạo, xóa hoặc hết hạn có thể đi qua listener; tác vụ cleanup cũng sử dụng kết nối tới kho. Khi lưu lượng tăng, nút nghẽn thường không chỉ nằm ở controller mà còn ở connection pool, thời gian chờ lấy kết nối, thread pool của listener, độ trễ kho dữ liệu và hàng đợi tác vụ nền.
+Spring Session introduces a shared state store into the request-processing path. Every request may need to read or write sessions in Redis/JDBC; events such as session creation, deletion, or expiration may flow through listeners; cleanup tasks also use connections to the store. As traffic grows, bottlenecks often appear not only in controllers, but also in connection pools, connection acquisition wait times, listener thread pools, data store latency, and background task queues.
 
-Muốn vận hành ổn định, cần quan sát toàn bộ đường đi: request chờ connection bao lâu, connection được giữ trong bao lâu, Redis/JDBC xử lý lệnh mất bao lâu, listener nhận và xử lý sự kiện ra sao, queue có tăng liên tục không, và hệ thống phản ứng thế nào khi một tài nguyên chạm giới hạn. Tăng kích thước pool một cách mù quáng thường chỉ chuyển hàng đợi từ ứng dụng xuống database/Redis, làm mức bão hòa nghiêm trọng hơn.
+For stable operation, you must observe the entire path: how long requests wait for a connection, how long connections are held, how long Redis/JDBC takes to process commands, how listeners receive and process events, whether queues grow continuously, and how the system behaves when a resource hits its limit. Blindly increasing pool sizes usually shifts the queue from the application down to the database/Redis, making saturation worse.
 
-## 1. Các nhóm tài nguyên trong đường xử lý session
+## 1. Resource groups along the session processing path
 
-### 1.1. Luồng request và repository
+### 1.1. Request and repository flow
 
-Với Servlet stack, `SessionRepositoryFilter` bọc `HttpSession` và dùng `SessionRepository` để nạp/lưu session. Repository Redis sử dụng `RedisConnectionFactory`; repository JDBC sử dụng `DataSource`/`JdbcTemplate`. Tùy cấu hình flush/save và hành vi request, session có thể được đọc đầu request và lưu khi request kết thúc hoặc khi thay đổi được flush.
+In the Servlet stack, `SessionRepositoryFilter` wraps `HttpSession` and uses `SessionRepository` to load and save sessions. The Redis repository uses `RedisConnectionFactory`; the JDBC repository uses `DataSource`/`JdbcTemplate`. Depending on flush/save configuration and request behavior, a session may be read early in the request and saved when the request finishes or when changes are flushed.
 
 ```mermaid
 flowchart TD
@@ -26,39 +26,39 @@ flowchart TD
     DB --> Cleanup[JDBC cleanup task]
 ```
 
-Sơ đồ thể hiện các nhóm tài nguyên chính. Một ứng dụng thường chọn Redis hoặc JDBC làm repository session chính; không có nghĩa mỗi request đồng thời ghi vào cả hai kho.
+The diagram shows the main resource groups. An application typically chooses either Redis or JDBC as its primary session repository; it does not mean every request writes to both stores simultaneously.
 
-### 1.2. Những pool và executor khác nhau
+### 1.2. Distinct pools and executors
 
-| Thành phần | Quản lý tài nguyên nào | Dấu hiệu bão hòa |
+| Component | Resource managed | Saturation signs |
 |---|---|---|
-| JDBC `DataSource` pool | Connection tới database | Active chạm maximum, pending tăng, acquire timeout |
-| Redis client/connection factory | Connection hoặc native connection tới Redis | Command latency, connection wait, reconnect, maxclients |
-| Redis Pub/Sub listener | Connection subscription và luồng nhận message | Listener disconnect/reconnect, event lag |
-| Listener task executor | Thread xử lý callback/event | Active threads chạm max, queue tăng, task bị reject |
-| HTTP server executor | Thread/worker xử lý request | Request queue, thread saturation, p95/p99 tăng |
-| JDBC cleanup scheduler | Thread và connection chạy cleanup | Cleanup trễ, query kéo dài, tranh chấp với request |
-| Redis command/event executor | Các tác vụ client và callback | Queue/latency tăng, callback chạy chậm |
+| JDBC `DataSource` pool | Database connections | Active hits maximum, pending rises, acquire timeouts |
+| Redis client/connection factory | Connections or native connections to Redis | Command latency, connection wait, reconnects, maxclients |
+| Redis Pub/Sub listener | Subscription connection and message receive loop | Listener disconnects/reconnects, event lag |
+| Listener task executor | Threads executing callbacks/events | Active threads hit max, queue grows, tasks rejected |
+| HTTP server executor | Threads/workers handling requests | Request queue, thread saturation, p95/p99 spikes |
+| JDBC cleanup scheduler | Threads and connections running cleanup | Delayed cleanup, long-running queries, contention with requests |
+| Redis command/event executor | Client tasks and callbacks | Growing queue/latency, slow callbacks |
 
-Không gộp tất cả thành “connection pool”. JDBC connection pool, Redis command connection, Pub/Sub subscription connection và listener thread pool có vòng đời, cách dùng và metric khác nhau.
+Do not lump everything together as "the connection pool." The JDBC connection pool, Redis command connection, Pub/Sub subscription connection, and listener thread pool have distinct lifecycles, usage patterns, and metrics.
 
-### 1.3. Một request có thể tạo nhiều lần truy cập kho
+### 1.3. A single request can trigger multiple store accesses
 
-Một request có thể đọc session, cập nhật một hoặc nhiều attribute, cập nhật last-access time, lưu SecurityContext và phát sinh thao tác phụ. Cấu hình repository/flush mode quyết định số lệnh thực tế. Vì vậy, 1.000 request/giây không nhất thiết tương đương 1.000 lệnh Redis/SQL mỗi giây.
+A request can read the session, update one or more attributes, update last-access time, save `SecurityContext`, and trigger secondary operations. Repository and flush-mode settings determine the actual command count. Therefore, 1,000 requests/second does not necessarily equal 1,000 Redis/SQL commands per second.
 
-Đo command/query rate và thời gian xử lý trên workload thật. Không suy ra năng lực kho chỉ từ số request HTTP.
+Measure command/query rates and processing durations under real workloads. Never extrapolate store capacity from HTTP request counts alone.
 
 ## 2. JDBC connection pool
 
-### 2.1. Vai trò của DataSource pool
+### 2.1. Role of the DataSource pool
 
-`JdbcIndexedSessionRepository` truy cập các bảng session và attributes thông qua JDBC. `DataSource` pool giữ một số connection đã mở để request không phải tạo TCP/database session mới mỗi lần.
+`JdbcIndexedSessionRepository` accesses session and attribute tables over JDBC. A `DataSource` pool keeps open connections ready so requests do not establish a new TCP/database session every time.
 
-Pool có giới hạn vì database cũng có giới hạn connection, memory, worker, lock và I/O. Khi tất cả connection đang được sử dụng, request mới phải chờ tới khi có connection trả về hoặc hết `connectionTimeout`.
+Pools are bounded because the database also has limits on connections, memory, workers, locks, and I/O. When all connections are busy, new requests must wait until a connection is returned or `connectionTimeout` elapses.
 
-### 2.2. Cấu hình HikariCP minh họa
+### 2.2. Illustrative HikariCP configuration
 
-Spring Boot thường dùng HikariCP khi có dependency phù hợp. Ví dụ cấu hình ban đầu cho một instance:
+Spring Boot typically uses HikariCP when the dependency is present. Example starting configuration for one instance:
 
 ```yaml
 spring:
@@ -72,70 +72,70 @@ spring:
       max-lifetime: 1500000
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `maximum-pool-size`: số connection tối đa pool có thể cấp đồng thời.
-- `minimum-idle`: số connection nhàn rỗi mục tiêu được giữ sẵn.
-- `connection-timeout`: thời gian tối đa caller chờ lấy connection từ pool, tính bằng millisecond.
-- `validation-timeout`: thời gian tối đa kiểm tra connection.
-- `idle-timeout`: thời gian connection nhàn rỗi có thể được thu hồi khi pool lớn hơn mức tối thiểu.
-- `max-lifetime`: tuổi thọ tối đa của connection trước khi pool thay thế nó.
+- `maximum-pool-size`: maximum simultaneous connections the pool can issue.
+- `minimum-idle`: target number of idle connections kept ready.
+- `connection-timeout`: maximum milliseconds a caller waits to obtain a connection from the pool.
+- `validation-timeout`: maximum time to validate a connection.
+- `idle-timeout`: duration an idle connection may stay before eviction when the pool exceeds the minimum.
+- `max-lifetime`: maximum lifetime of a connection before the pool replaces it.
 
-Các con số trên chỉ là ví dụ. Chọn `max-lifetime` thấp hơn giới hạn tuổi thọ connection của database/proxy một khoảng an toàn; không sao chép giá trị nếu hạ tầng có giới hạn khác.
+The numbers above are examples only. Choose `max-lifetime` safely below the database/proxy connection lifetime limit; do not copy values blindly if your infrastructure imposes different limits.
 
-### 2.3. Pool size không phải số thread
+### 2.3. Pool size is not thread count
 
-Nếu HTTP server có 200 worker thread, không có nghĩa cần 200 JDBC connection. Nhiều request đang xử lý có thể không truy cập database cùng lúc. Ngược lại, một transaction giữ connection trong khi thực hiện nhiều bước sẽ làm connection bị chiếm lâu.
+If an HTTP server has 200 worker threads, it does not mean you need 200 JDBC connections. Many active requests may not access the database at the same instant. Conversely, a transaction holding a connection across multiple steps keeps that connection occupied longer.
 
-Ước lượng sơ bộ theo định luật Little:
+Rough estimate using Little's Law:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- `L`: số request/connection trung bình đang được phục vụ đồng thời.
-- `λ`: tốc độ công việc đi vào, ví dụ số lần acquire connection mỗi giây.
-- `W`: thời gian giữ connection trung bình, tính bằng giây.
+- `L`: average number of concurrent requests/connections being served.
+- `λ`: arrival rate of work, e.g., connection acquisitions per second.
+- `W`: average connection hold duration, in seconds.
 
-Ví dụ, workload cần 120 lần truy cập DB mỗi giây và mỗi lần giữ connection trung bình 20 ms thì số connection trung bình theo phép tính đơn giản là `120 × 0,02 = 2,4`. Pool thực tế cần headroom cho burst, truy vấn dài, transaction và tác vụ nền; phép tính này không thay thế load test.
+For example, if a workload performs 120 DB accesses per second and holds a connection for 20 ms on average, the simple average concurrency is `120 × 0.02 = 2.4`. A real pool needs headroom for bursts, long queries, transactions, and background tasks; this calculation does not replace load testing.
 
-### 2.4. Đừng giữ connection trong lúc gọi dịch vụ bên ngoài
+### 2.4. Do not hold connections while calling external services
 
-Một transaction mở connection rồi gọi HTTP service, chờ message hoặc thực hiện xử lý CPU dài sẽ làm thời gian giữ connection tăng. Điều này giảm throughput dù SQL rất nhanh.
+A transaction that opens a connection and then makes an HTTP call, awaits a message, or runs heavy CPU work extends connection hold time. That cuts throughput even if the SQL itself is very fast.
 
-Giữ transaction ngắn quanh thao tác DB cần tính nhất quán. Tránh đặt network call chậm bên trong transaction chỉ để thuận tiện. Theo dõi connection usage/hold duration và leak detection để tìm code path giữ connection quá lâu.
+Keep transactions tight around DB operations requiring consistency. Avoid placing slow network calls inside a transaction merely for convenience. Monitor connection usage/hold duration and leak detection to spot code paths holding connections too long.
 
-### 2.5. Tính tổng connection trên toàn cụm
+### 2.5. Calculate total connections across the entire cluster
 
-Pool size cấu hình theo instance phải được nhân với số instance:
+The configured per-instance pool size must be multiplied by the number of instances:
 
 \[
 C_{total} = N_{instances} \times C_{pool/node} + C_{jobs} + C_{admin}
 \]
 
-Ví dụ 8 instance, mỗi instance có pool 20 connection đã có thể mở tới 160 connection, chưa tính migration, monitoring, batch job và ứng dụng khác. Tổng này phải thấp hơn ngân sách connection của database và chừa chỗ cho quản trị/failover.
+For instance, 8 instances each with a pool of 20 connections can already open up to 160 connections, excluding migrations, monitoring, batch jobs, and other apps. This total must stay below the database's connection budget and leave room for administration/failover.
 
-Nếu autoscaling tăng gấp đôi số instance nhưng giữ nguyên pool size, database có thể quá tải dù từng node không bão hòa. Capacity plan phải tính cả số replica tối đa.
+If autoscaling doubles instance count while keeping pool size fixed, the database can overload even though individual nodes are not saturated. Capacity planning must account for the maximum replica count.
 
-## 3. Redis connection và Lettuce
+## 3. Redis connections and Lettuce
 
-### 3.1. `RedisConnectionFactory` không đồng nghĩa mỗi request lấy một connection độc lập
+### 3.1. `RedisConnectionFactory` does not mean one independent connection per request
 
-Spring Data Redis thường dùng Lettuce trong Spring Boot. Với `LettuceConnectionFactory`, mặc định native connection có thể được chia sẻ cho các thao tác thông thường không blocking/transaction. Các thao tác blocking, transaction hoặc Pub/Sub có thể cần connection riêng.
+Spring Data Redis commonly uses Lettuce in Spring Boot. With `LettuceConnectionFactory`, by default a native connection can be shared across standard non-blocking/non-transactional operations. Blocking commands, transactions, or Pub/Sub may require dedicated connections.
 
-Vì vậy, không nên suy luận rằng 100 HTTP request đồng thời sẽ luôn chiếm 100 connection Redis. Cần hiểu loại command, chế độ chia sẻ native connection, client configuration và phiên bản Spring Data Redis đang dùng.
+Thus, do not infer that 100 concurrent HTTP requests will always consume 100 Redis connections. Understand command types, native connection sharing mode, client configuration, and the Spring Data Redis version in use.
 
-### 3.2. Khi nào connection pool Redis được dùng?
+### 3.2. When is a Redis connection pool used?
 
-Lettuce có thể được cấu hình với Commons Pool để quản lý connection trong một số chế độ, chẳng hạn khi không chia sẻ native connection hoặc khi cần connection riêng cho loại thao tác nhất định. Việc thêm `commons-pool2` hoặc cấu hình `spring.data.redis.lettuce.pool.*` không có nghĩa mọi lệnh Redis thông thường tự động dùng một pooled connection riêng.
+Lettuce can be configured with Commons Pool to manage connections in certain modes, such as when native connection sharing is disabled or when dedicated connections are needed for specific operations. Adding `commons-pool2` or setting `spring.data.redis.lettuce.pool.*` does not automatically mean every ordinary Redis command uses its own pooled connection.
 
-Kiểm tra `LettuceConnectionFactory` và `LettuceClientConfiguration` thực tế. Nếu dùng `shareNativeConnection=false`, pool có thể trở thành yếu tố quan trọng hơn; khi giữ mặc định chia sẻ, hãy đo số connection thực tế và không tăng pool chỉ dựa trên số HTTP thread.
+Inspect your actual `LettuceConnectionFactory` and `LettuceClientConfiguration`. If `shareNativeConnection=false`, pooling becomes much more critical; when keeping sharing enabled by default, measure actual connections and do not inflate pool settings solely based on HTTP thread counts.
 
-### 3.3. Cấu hình timeout Redis
+### 3.3. Configuring Redis timeouts
 
-Ví dụ cấu hình timeout kết nối và command trong Spring Boot 3:
+Example connect and command timeout configuration in Spring Boot 3:
 
 ```yaml
 spring:
@@ -145,53 +145,53 @@ spring:
       timeout: 300ms
 ```
 
-Tên property có thể khác ở phiên bản Spring Boot cũ (ví dụ prefix `spring.redis`). `connect-timeout` giới hạn thời gian thiết lập kết nối; `timeout` là timeout thao tác theo client/configuration. Kiểm tra property metadata của phiên bản đang chạy thay vì sao chép nguyên xi.
+Property names may differ in older Spring Boot versions (e.g., `spring.redis` prefix). `connect-timeout` bounds TCP connection establishment; `timeout` is the operation timeout per client/configuration. Check property metadata for your running version instead of copying verbatim.
 
-Không đặt timeout nhỏ hơn latency bình thường của Redis trong điều kiện tải đỉnh. Timeout quá ngắn làm request thất bại và retry tạo thêm tải; timeout quá dài khiến request giữ worker/thread lâu khi Redis đã có sự cố.
+Do not set timeouts shorter than normal Redis latency under peak load. Overly short timeouts cause requests to fail and retries to amplify load; overly long timeouts keep request workers/threads tied up when Redis is already degraded.
 
-### 3.4. Giới hạn connection phía Redis
+### 3.4. Redis-side connection limits
 
-Redis có giới hạn client connection. Theo dõi `connected_clients`, `blocked_clients`, rejected connections, CPU, network và latency. Tính cả application nodes, Pub/Sub listeners, monitoring, admin tools, backup và các dịch vụ khác.
+Redis enforces a client connection limit. Monitor `connected_clients`, `blocked_clients`, rejected connections, CPU, network, and latency. Include application nodes, Pub/Sub listeners, monitoring, admin tools, backups, and other services.
 
-Không dùng một Redis connection cho mọi tác vụ dài hạn nếu client library yêu cầu connection riêng. Pub/Sub, blocking commands và transaction có semantics riêng.
+Do not reuse one Redis connection for all long-lived tasks if the client library requires separate connections. Pub/Sub, blocking commands, and transactions each have distinct semantics.
 
-## 4. Listener connection và Redis Pub/Sub
+## 4. Listener connections and Redis Pub/Sub
 
-### 4.1. Vì sao Spring Session cần listener?
+### 4.1. Why does Spring Session need a listener?
 
-Redis repository có thể sử dụng expiration event để phát hiện session hết hạn và dọn dữ liệu phụ như index. `RedisMessageListenerContainer` quản lý subscription và phân phối message tới listener. Spring Session có thể tự cấu hình hạ tầng listener khi bật Redis session support.
+The Redis repository can use expiration events to detect expired sessions and clean up auxiliary data such as indexes. `RedisMessageListenerContainer` manages subscriptions and dispatches messages to listeners. Spring Session can auto-configure listener infrastructure when Redis session support is enabled.
 
-Listener nhận event không phải là đường xác thực chính của request. Khi request tới với session ID đã hết hạn, repository vẫn phải từ chối session theo thời gian/TTL. Event hỗ trợ cleanup và thông báo lifecycle; không nên dựa vào việc event đã tới mới quyết định session còn hợp lệ.
+The listener receiving events is not the primary request validation path. When a request arrives with an expired session ID, the repository must still reject the session based on timestamp/TTL. Events assist cleanup and lifecycle notifications; never rely on an event having arrived to decide whether a session is still valid.
 
-### 4.2. Subscription connection khác command connection
+### 4.2. Subscription connections differ from command connections
 
-Redis Pub/Sub connection thường được dành cho subscription và không nên được xem như connection command thông thường. Lettuce có thể tạo native Pub/Sub connection riêng. Listener container quản lý kết nối này và quá trình reconnect khi Redis tạm thời mất kết nối.
+A Redis Pub/Sub connection is normally dedicated to subscriptions and should not be treated like a regular command connection. Lettuce can open a separate native Pub/Sub connection. The listener container manages this connection and reconnection if Redis briefly disconnects.
 
-Khi đếm connection Redis, hãy tính các listener container trên từng application context/instance. Nếu vô tình khai báo nhiều container cho cùng một mục đích hoặc tạo một listener riêng trong khi Spring Session đã có listener nội bộ, số subscription và connection có thể tăng không cần thiết.
+When counting Redis connections, count listener containers per application context/instance. Accidentally declaring multiple containers for the same purpose or creating a separate listener when Spring Session already registers an internal one can unnecessarily increase subscriptions and connections.
 
-### 4.3. Keyspace notification phải được bật phù hợp
+### 4.3. Keyspace notifications must be configured properly
 
-Spring Session Redis cần expiration notifications theo cấu hình và phiên bản để phát các event như `SessionExpiredEvent` và xử lý index liên quan. Redis keyspace notification có thể bị giới hạn trên dịch vụ managed hoặc bị cấu hình sai.
+Spring Session Redis requires expiration notifications per configuration and version to emit events like `SessionExpiredEvent` and clean up related indexes. Redis keyspace notifications may be restricted on managed services or misconfigured.
 
-Kiểm tra:
+Verify:
 
-- Redis có phát expiration event theo các flag cần thiết không.
-- Listener container có subscribe đúng channel/pattern không.
-- Listener có reconnect sau failover không.
-- Ứng dụng có ghi nhận thời điểm listener disconnect/reconnect không.
-- Event lag và lỗi xử lý có được quan sát không.
+- Whether Redis emits expiration events under the required flags.
+- Whether the listener container subscribes to the right channel/pattern.
+- Whether the listener reconnects after failover.
+- Whether the application logs listener disconnect/reconnect events.
+- Whether event lag and processing errors are observed.
 
-Không thay đổi `notify-keyspace-events` trên Redis dùng chung mà chưa đánh giá ảnh hưởng tới ứng dụng khác. Nếu managed Redis không cho phép lệnh `CONFIG`, cấu hình notification qua control plane của dịch vụ và dùng `ConfigureRedisAction.NO_OP` khi tài liệu Spring Session yêu cầu.
+Do not change `notify-keyspace-events` on a shared Redis instance without assessing impact on other applications. If managed Redis disables the `CONFIG` command, configure notifications via the service's control plane and use `ConfigureRedisAction.NO_OP` when required by Spring Session docs.
 
-## 5. Listener thread pool và xử lý sự kiện
+## 5. Listener thread pools and event handling
 
-### 5.1. Tách thread nhận message khỏi công việc nghiệp vụ
+### 5.1. Separate message-receiving threads from business work
 
-Callback listener nên làm ít việc: kiểm tra loại event, trích dữ liệu cần thiết và chuyển công việc sang executor phù hợp. Không thực hiện truy vấn DB dài, gọi HTTP chậm hoặc gửi email đồng bộ trên thread nhận Pub/Sub.
+Listener callbacks should do minimal work: inspect event type, extract needed identifiers, and hand work off to an appropriate executor. Never run long DB queries, slow HTTP calls, or synchronous email sending on the Pub/Sub receiver thread.
 
-Nếu listener xử lý chậm, callback queue tăng, event lag tăng và có thể ảnh hưởng các event khác. Dùng bounded executor có giới hạn thread/queue và metric; không tạo thread mới cho mỗi event.
+If a listener processes slowly, callback queues grow, event lag increases, and other events can be impacted. Use a bounded executor with thread/queue limits and metrics; do not spawn a new thread per event.
 
-### 5.2. Ví dụ event handler bất đồng bộ
+### 5.2. Example asynchronous event handler
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -229,59 +229,59 @@ public class SessionLifecycleListener {
     @Async("sessionEventExecutor")
     @EventListener
     public void onSessionExpired(SessionExpiredEvent event) {
-        // Ghi metric hoặc gửi công việc idempotent sang service phù hợp.
-        // Không log raw session ID hay session attributes nhạy cảm.
+        // Record metrics or dispatch idempotent work to the right service.
+        // Do not log raw session IDs or sensitive session attributes.
     }
 
     @Async("sessionEventExecutor")
     @EventListener
     public void onSessionDeleted(SessionDeletedEvent event) {
-        // Xử lý cleanup nghiệp vụ nếu cần; thao tác phải idempotent.
+        // Perform business cleanup if needed; operations must be idempotent.
     }
 }
 ```
 
-Đây là ví dụ khung. Cần import đúng event classes của Spring Session và bảo đảm ứng dụng đã cấu hình event publication cho repository đang dùng. Nếu đã có executor/async configuration, tái sử dụng cấu hình hiện tại thay vì tạo nhiều pool không cần thiết.
+This is a skeleton example. Import the exact Spring Session event classes and ensure event publication is configured for your repository. If an executor/async setup already exists, reuse it rather than creating unnecessary pools.
 
-### 5.3. Queue phải có giới hạn
+### 5.3. Queues must be bounded
 
-Queue không giới hạn có thể biến một listener chậm thành tăng heap liên tục. Queue quá nhỏ có thể reject nhanh khi burst. Chọn capacity theo thời gian xử lý, burst dự kiến và độ trễ chấp nhận được; đo queue depth và oldest task age.
+An unbounded queue can turn a slow listener into continuous heap growth. An overly tiny queue rejects tasks quickly under bursts. Size capacity from processing time, expected burst, and acceptable delay; measure queue depth and oldest task age.
 
-Chính sách reject phải có chủ đích:
+Choose the rejection policy deliberately:
 
-- Với event chỉ phục vụ metric/telemetry, có thể drop có đếm và cảnh báo nếu chấp nhận mất.
-- Với xử lý nghiệp vụ cần đảm bảo, không dựa vào Pub/Sub ephemeral làm hàng đợi bền vững duy nhất; dùng outbox, durable queue hoặc Redis Streams/message broker có acknowledgement phù hợp.
-- Không dùng `CallerRunsPolicy` một cách vô thức trên listener thread: khi queue đầy, nó có thể chạy công việc chậm ngay trên thread nhận event và làm nghẽn subscription.
+- For telemetry/metric-only events, you may drop with a counter and alert if loss is acceptable.
+- For business processing that requires guaranteed delivery, do not rely on ephemeral Pub/Sub as the sole durable queue; use an outbox, durable queue, or Redis Streams/message broker with proper acknowledgements.
+- Do not blindly use `CallerRunsPolicy` on a listener thread: when the queue fills, it can run slow work directly on the event-receiving thread and stall the subscription.
 
-### 5.4. Event handler phải idempotent
+### 5.4. Event handlers must be idempotent
 
-Redis expiration event có thể đến trễ hoặc handler có thể được gọi lại sau reconnect/retry. Xử lý cùng event nhiều lần không được tạo side effect lặp nguy hiểm. Dùng event ID/correlation, unique constraint hoặc thao tác upsert/idempotent.
+Redis expiration events may arrive late, or handlers may be re-invoked after reconnects/retries. Processing the same event multiple times must not produce harmful duplicate side effects. Use event IDs/correlation, unique constraints, or upsert/idempotent operations.
 
-Không giả định thứ tự event toàn cục giữa nhiều node. Nếu nghiệp vụ phụ thuộc thứ tự, cần sequence/version và cơ chế lưu bền vững.
+Do not assume global event ordering across multiple nodes. If business logic depends on ordering, use sequence/version numbers and durable persistence.
 
-### 5.5. JDBC repository và event semantics
+### 5.5. JDBC repository and event semantics
 
-Đừng giả định Redis expiration event và JDBC cleanup có cùng cơ chế. Redis có Pub/Sub/keyspace notification; JDBC thường dựa vào dữ liệu expiry và tác vụ cleanup. Việc phát event lifecycle cụ thể phụ thuộc repository/phiên bản và đường xóa session. Nếu cần một sự kiện nghiệp vụ đáng tin cậy cho cả hai repository, phát event/outbox ở tầng nghiệp vụ thay vì phụ thuộc vào cleanup vật lý.
+Do not assume Redis expiration events and JDBC cleanup share the same mechanism. Redis has Pub/Sub/keyspace notifications; JDBC typically relies on expiry data and cleanup tasks. Exact lifecycle event emission depends on repository/version and the session deletion path. If reliable business events are needed across both repositories, emit events/outbox at the business layer rather than depending on physical cleanup.
 
-## 6. Timeout: đặt ngân sách theo từng lớp
+## 6. Timeouts: budgeting per layer
 
-### 6.1. Các loại timeout không thể thay thế nhau
+### 6.1. Timeout types are not interchangeable
 
-| Timeout | Bảo vệ điều gì | Ví dụ nơi cấu hình |
+| Timeout | What it protects | Example configuration point |
 |---|---|---|
-| Connection acquire timeout | Thời gian chờ connection rảnh trong pool | Hikari `connection-timeout`, Redis pool `max-wait` nếu dùng pool |
-| Connect timeout | Thời gian thiết lập TCP/TLS tới Redis/database | Redis client, JDBC driver/socket |
-| Command/query timeout | Thời gian Redis command hoặc SQL query được phép chạy | Redis client timeout, JDBC statement/query timeout |
-| Transaction timeout | Thời gian transaction DB tối đa | Spring transaction manager/transaction definition |
-| Listener task timeout | Thời gian callback được phép chạy hoặc deadline xử lý | Executor/task handler/application policy |
-| Request deadline | Tổng thời gian xử lý request | Servlet container, application, gateway |
-| Load balancer/client timeout | Thời gian caller chờ response | Ingress, reverse proxy, client |
+| Connection acquire timeout | Wait time for a free connection in the pool | Hikari `connection-timeout`, Redis pool `max-wait` if pooled |
+| Connect timeout | Time to establish TCP/TLS to Redis/database | Redis client, JDBC driver/socket |
+| Command/query timeout | Allowed execution time for a Redis command or SQL query | Redis client timeout, JDBC statement/query timeout |
+| Transaction timeout | Maximum DB transaction duration | Spring transaction manager/transaction definition |
+| Listener task timeout | Allowed callback duration or processing deadline | Executor/task handler/application policy |
+| Request deadline | Total request processing time | Servlet container, application, gateway |
+| Load balancer/client timeout | Time caller waits for response | Ingress, reverse proxy, client |
 
-Một request có thể hết thời gian chờ pool trước khi query bắt đầu; query timeout không giới hạn thời gian chờ lấy connection. Cần cấu hình từng lớp.
+A request can time out waiting on the pool before the query even starts; a query timeout does not bound pool acquisition wait. Configure every layer.
 
-### 6.2. Timeout lồng nhau
+### 6.2. Nested timeouts
 
-Thiết kế một ngân sách tổng thể. Ví dụ minh họa:
+Design an end-to-end budget. Illustrative example:
 
 ```text
 Pool acquire          <= 150 ms
@@ -291,238 +291,238 @@ Application deadline  <= 2 s
 Gateway timeout       >= 2.5 s
 ```
 
-Đây không phải giá trị khuyến nghị chung; hãy thay bằng SLO và latency đo được. Ý tưởng là thao tác phụ thuộc phải thất bại đủ sớm để ứng dụng trả response có kiểm soát trước khi gateway/client ngắt kết nối.
+These are not universal recommended numbers; substitute your own SLOs and measured latencies. The idea is that downstream calls must fail early enough for the application to return a controlled response before the gateway/client disconnects.
 
-Nếu gateway timeout ngắn hơn request deadline, client có thể bỏ cuộc trong khi server vẫn giữ thread và connection xử lý công việc vô ích. Nếu timeout nội bộ quá dài, request treo sẽ chiếm worker và làm queue tăng.
+If the gateway timeout is shorter than the request deadline, the client gives up while the server still holds threads and connections doing wasted work. If internal timeouts are too long, hung requests occupy workers and grow queues.
 
-### 6.3. Timeout cleanup và tác vụ nền
+### 6.3. Cleanup and background task timeouts
 
-Cleanup job không nên giữ transaction/connection vô thời hạn. Đặt query/transaction timeout, batch size và giới hạn thời gian chạy. Nếu job không hoàn tất trong chu kỳ, ghi nhận backlog và có chính sách chống chạy chồng lấn.
+Cleanup jobs should not hold transactions/connections indefinitely. Set query/transaction timeouts, batch sizes, and run duration caps. If a job does not finish within its interval, record the backlog and enforce overlap prevention.
 
-### 6.4. Retry không được khuếch đại sự cố
+### 6.4. Retries must not amplify outages
 
-Khi Redis/JDBC chậm, retry ngay và vô hạn làm tải tăng thêm. Chỉ retry lỗi transient, giới hạn số lần, dùng exponential backoff có jitter và deadline tổng. Chỉ retry thao tác idempotent hoặc có cơ chế chống thực hiện hai lần.
+When Redis/JDBC slows down, immediate unbounded retries increase load further. Only retry transient errors, cap attempts, use exponential backoff with jitter, and enforce an overall deadline. Only retry idempotent operations or operations guarded against duplicate execution.
 
-Không retry lỗi xác thực, lỗi schema, lỗi serialization không thể khắc phục hoặc lỗi cấu hình như thể chúng là lỗi mạng tạm thời.
+Never retry authentication failures, schema errors, unrecoverable serialization errors, or misconfigurations as if they were temporary network glitches.
 
-## 7. Nhận biết mức bão hòa
+## 7. Recognizing saturation
 
 ### 7.1. JDBC pool saturation
 
-Các dấu hiệu:
+Signs:
 
-- Active connections thường xuyên bằng `maximumPoolSize`.
-- Pending/waiting threads tăng.
-- Connection acquisition time và timeout tăng.
-- DB query latency, lock wait hoặc I/O tăng.
-- HTTP request p95/p99 tăng dù CPU ứng dụng chưa cao.
+- Active connections stay pinned at `maximumPoolSize`.
+- Pending/waiting threads climb.
+- Connection acquisition time and timeouts rise.
+- DB query latency, lock waits, or I/O rise.
+- HTTP request p95/p99 spikes even while application CPU remains low.
 
-Phân biệt pool saturation với database saturation. Nếu pool active cao vì transaction giữ connection lâu, tăng pool có thể làm database nhận nhiều query đồng thời hơn và tệ hơn. Kiểm tra slow query, lock, transaction duration và connection leak trước khi tăng pool.
+Distinguish pool saturation from database saturation. If active pool count is high because transactions hold connections too long, enlarging the pool may send even more concurrent queries to the database and worsen things. Inspect slow queries, locks, transaction durations, and connection leaks before raising pool size.
 
 ### 7.2. Redis saturation
 
-Theo dõi:
+Monitor:
 
-- Command latency và timeout rate.
-- `connected_clients`, `blocked_clients` và rejected connection.
-- CPU, network throughput, memory, eviction và replication lag.
-- Reconnect count và connection acquisition wait nếu có pool.
-- Redis slow log/latency monitor theo chính sách vận hành.
+- Command latency and timeout rates.
+- `connected_clients`, `blocked_clients`, and rejected connections.
+- CPU, network throughput, memory, evictions, and replication lag.
+- Reconnect counts and connection acquisition waits if pooled.
+- Redis slow log/latency monitor per operational policy.
 
-Nếu Redis CPU cao, tăng connection pool không làm Redis xử lý nhanh hơn. Tìm command đắt, key quá lớn, scan không phù hợp, hot key, payload session lớn hoặc request pattern tạo quá nhiều round trip.
+If Redis CPU is high, enlarging a connection pool will not make Redis faster. Look for expensive commands, oversized keys, improper scans, hot keys, large session payloads, or request patterns causing excessive round trips.
 
 ### 7.3. Listener saturation
 
-Dấu hiệu gồm listener callback duration tăng, executor active thread đạt max, queue depth tăng liên tục, rejected task, event lag hoặc reconnect liên tục. Nếu message được nhận nhưng handler chậm, tăng listener thread chỉ hữu ích khi downstream còn capacity.
+Signs include rising listener callback duration, executor active threads hitting max, continuously growing queue depth, rejected tasks, event lag, or repeated reconnects. If messages arrive but handlers are slow, adding listener threads only helps if downstream still has capacity.
 
-Nếu listener handler gọi JDBC và JDBC pool đã đầy, tăng listener threads có thể làm nhiều task cùng chờ DB hơn. Giới hạn concurrency của listener theo năng lực downstream.
+If a listener handler calls JDBC and the JDBC pool is already full, adding listener threads can simply pile more tasks onto DB waits. Bound listener concurrency to downstream capacity.
 
-### 7.4. HTTP saturation do dependency
+### 7.4. HTTP saturation caused by dependencies
 
-Request thread có thể bị giữ trong lúc chờ connection hoặc command. Khi nhiều request cùng chờ, HTTP worker pool cạn dù CPU không cao. Theo dõi thread dump, request queue, dependency wait time và timeout theo từng lớp.
+Request threads can be blocked waiting on connections or commands. When many requests wait simultaneously, the HTTP worker pool exhausts even at low CPU. Inspect thread dumps, request queues, dependency wait times, and per-layer timeouts.
 
-## 8. Sizing pool và executor có phương pháp
+## 8. Methodical pool and executor sizing
 
-### 8.1. Bắt đầu từ ngân sách của dependency
+### 8.1. Start from dependency budgets
 
-Với JDBC, hỏi DBA về max connections, workload khác và reserve cho admin/replication. Với Redis, hỏi maxclients, connection usage từ dịch vụ khác, memory/CPU headroom và giới hạn managed service.
+For JDBC, check max connections with your DBA, accounting for other workloads and reserves for admin/replication. For Redis, check `maxclients`, connection usage from other services, memory/CPU headroom, and managed-service limits.
 
-Phân bổ ngân sách cho toàn cụm trước, rồi chia cho số instance tối đa. Không đặt maximum pool ở mỗi node bằng toàn bộ khả năng của database.
+Allocate the cluster-wide budget first, then divide by maximum instance count. Never set every node's maximum pool to the database's entire capacity.
 
-### 8.2. Đo thời gian giữ tài nguyên
+### 8.2. Measure resource hold times
 
-Đo:
+Measure:
 
 - Connection acquire wait.
 - Connection hold duration.
 - Query/command duration.
 - Transaction duration.
-- Listener queue wait và callback duration.
+- Listener queue wait and callback duration.
 
-Nếu acquire wait cao nhưng hold duration thấp, có thể pool quá nhỏ hoặc burst cao. Nếu hold duration cao, tìm transaction dài, query chậm hoặc code giữ connection trong lúc xử lý khác.
+If acquire wait is high while hold duration is short, the pool may be too small or bursts too steep. If hold duration is high, look for long transactions, slow queries, or code holding connections during other work.
 
-### 8.3. Tăng dần và kiểm tra đường cong throughput
+### 8.3. Scale incrementally and inspect the throughput curve
 
-Chạy load test với nhiều mức concurrency và pool size. Ghi throughput, p95/p99, error rate, DB/Redis CPU, queue depth và connection wait. Khi tăng pool không còn cải thiện throughput nhưng latency/DB load tăng, đã vượt vùng tối ưu.
+Run load tests across multiple concurrency levels and pool sizes. Record throughput, p95/p99, error rate, DB/Redis CPU, queue depth, and connection waits. Once enlarging the pool stops improving throughput while latency/DB load increases, you have passed the optimal zone.
 
-Không chỉ tối ưu throughput tối đa. Chọn mức concurrency giữ latency trong SLO và còn headroom khi một node hoặc dependency giảm năng lực.
+Do not optimize solely for peak throughput. Pick a concurrency level that keeps latency within SLO and preserves headroom when a node or dependency degrades.
 
-### 8.4. Giữ reserve cho tác vụ quan trọng
+### 8.4. Reserve capacity for critical tasks
 
-Nếu cleanup hoặc listener dùng cùng JDBC pool với request, burst request có thể chiếm hết connection và làm cleanup/event xử lý chậm. Có thể dùng pool riêng cho workload nền nếu database có ngân sách; nếu không, giới hạn concurrency và thời gian chạy của background tasks để không tranh toàn bộ tài nguyên request.
+If cleanup or listeners share the same JDBC pool as requests, request bursts can consume every connection and starve cleanup/event handling. You can use a separate pool for background work if the database budget allows; otherwise, cap background concurrency and run duration so they do not compete for all request resources.
 
-Không nhân đôi pool mà không tính tổng connection ở database. Pool riêng chỉ phân vùng contention trong ứng dụng, không tạo thêm năng lực ở database.
+Do not duplicate pools without counting total database connections. Separate pools only partition contention within the application; they do not create extra database capacity.
 
-## 9. Cấu hình listener executor có giới hạn
+## 9. Configuring bounded listener executors
 
-### 9.1. Chọn queue capacity theo độ trễ
+### 9.1. Size queue capacity by latency
 
-Giả sử listener xử lý trung bình 20 ms mỗi event và executor có 4 worker. Năng lực lý thuyết xấp xỉ 200 event/giây nếu không có thời gian chờ downstream. Queue 1.000 event có thể tương đương nhiều giây backlog; nếu event cần xử lý trong 1 giây, queue đó quá lớn.
+Suppose a listener averages 20 ms per event and the executor has 4 workers. Theoretical capacity is roughly 200 events/second with no downstream wait. A queue of 1,000 events could represent several seconds of backlog; if events must be processed within 1 second, that queue is too large.
 
-Đánh giá queue capacity bằng thời gian chờ tối đa chấp nhận được, không chỉ bằng số lượng. Metric `oldest queued task age` thường hữu ích hơn queue depth đơn lẻ.
+Evaluate queue capacity by maximum acceptable wait time, not count alone. The metric `oldest queued task age` is often more useful than raw queue depth.
 
-### 9.2. Tách loại công việc
+### 9.2. Separate work types
 
-Không dùng một executor chung cho:
+Do not share one general-purpose executor across:
 
-- Listener callback nhanh.
-- Gọi dịch vụ từ xa.
-- Tác vụ ghi database.
-- Cleanup batch.
+- Fast listener callbacks.
+- Remote service calls.
+- Database write tasks.
+- Cleanup batches.
 
-Nếu các loại công việc có đặc tính khác nhau, tách executor hoặc dùng queue/broker riêng với concurrency phù hợp. Tránh tạo quá nhiều executor nhỏ không được giám sát.
+When workloads have different profiles, separate executors or use distinct queues/brokers with matched concurrency. Avoid spawning too many small unmonitored executors.
 
 ### 9.3. Graceful shutdown
 
-Khi deploy hoặc shutdown:
+During deployment or shutdown:
 
-1. Ngừng nhận request mới qua readiness/drain.
-2. Cho request đang chạy hoàn tất trong deadline.
-3. Dừng nhận event mới hoặc đóng listener theo thứ tự phù hợp.
-4. Chờ task đang xử lý trong thời hạn cấu hình.
-5. Ghi nhận queue còn tồn và xử lý theo semantics: bỏ các task telemetry có thể mất, hoặc chuyển việc quan trọng sang durable queue/outbox.
-6. Đóng Redis/JDBC resources.
+1. Stop accepting new requests via readiness/draining.
+2. Allow in-flight requests to finish within a deadline.
+3. Stop accepting new events or close listeners in proper order.
+4. Wait for active tasks within a configured timeout.
+5. Account for remaining queued tasks per semantics: drop expendable telemetry tasks, or move critical work to a durable queue/outbox.
+6. Close Redis/JDBC resources.
 
-Không giả định queue trong memory được bảo toàn khi process bị kill -9. Công việc cần đảm bảo phải được lưu bền vững trước khi acknowledge/đánh dấu hoàn tất.
+Never assume an in-memory queue survives `kill -9`. Work requiring delivery guarantees must be persisted durably before acknowledging/marking completion.
 
-## 10. Metrics và tracing cần theo dõi
+## 10. Metrics and tracing to monitor
 
 ### 10.1. JDBC/DataSource
 
-Các metric hữu ích:
+Useful metrics:
 
-- Active, idle, maximum và minimum connections.
+- Active, idle, maximum, and minimum connections.
 - Pending/waiting threads.
-- Connection acquire duration và timeout count.
+- Connection acquire duration and timeout count.
 - Connection usage/hold duration.
-- Query duration, transaction duration và slow query count.
-- Database lock wait, CPU, IOPS và connection count tổng.
+- Query duration, transaction duration, and slow query count.
+- Database lock waits, CPU, IOPS, and total connection count.
 
-Spring Boot Actuator/Micrometer có thể xuất metric pool nếu instrumentation được bật. Tên metric phụ thuộc pool và phiên bản; kiểm tra `/actuator/metrics` hoặc Prometheus scrape trong môi trường test. Không công khai endpoint metrics nhạy cảm ra Internet.
+Spring Boot Actuator/Micrometer can expose pool metrics when instrumentation is enabled. Metric names depend on the pool and version; inspect `/actuator/metrics` or Prometheus scrapes in test environments. Do not expose sensitive metrics endpoints publicly on the Internet.
 
 ### 10.2. Redis
 
-Theo dõi command latency, command rate, connected clients, blocked clients, reconnects, timeouts, memory, evictions, CPU, network và replication/failover. Với Spring Data Redis, bổ sung metric phía client như command duration và lỗi kết nối nếu instrumentation hỗ trợ.
+Monitor command latency, command rate, connected clients, blocked clients, reconnects, timeouts, memory, evictions, CPU, network, and replication/failover. With Spring Data Redis, add client-side metrics such as command duration and connection errors where instrumentation supports them.
 
-### 10.3. Listener
+### 10.3. Listeners
 
-Theo dõi:
+Monitor:
 
-- Số event nhận theo loại.
+- Events received by type.
 - Event-to-handler-start lag.
 - Handler duration.
 - Executor active count, queue depth, oldest task age.
-- Rejected task và exception count.
-- Subscription connection state và reconnect count.
-- Số event bị bỏ qua hoặc xử lý trùng.
+- Rejected tasks and exception counts.
+- Subscription connection state and reconnect count.
+- Skipped or deduplicated event counts.
 
-Không đưa session ID, username hoặc payload nhạy cảm vào metric label. Dùng event type, outcome, application, environment và node.
+Do not put session IDs, usernames, or sensitive payloads in metric labels. Use event type, outcome, application, environment, and node.
 
-### 10.4. Request và correlation
+### 10.4. Requests and correlation
 
-Gắn correlation/request ID xuyên qua gateway, ứng dụng và log dependency. Khi request chậm, cần biết nó chờ pool, chờ query hay chờ listener side effect. Distributed tracing có thể giúp phân biệt thời gian trong ứng dụng với thời gian dependency.
+Propagate correlation/request IDs across the gateway, application, and dependency logs. When a request slows down, you need to tell whether it waited on a pool, waited on a query, or waited on a listener side effect. Distributed tracing helps separate application time from dependency time.
 
-Không log cookie hoặc raw session ID để tương quan. Dùng trace ID/request ID và một định danh kỹ thuật đã được che nếu thực sự cần.
+Do not log cookies or raw session IDs for correlation. Use trace IDs/request IDs and a masked technical identifier if truly required.
 
-## 11. Kịch bản kiểm thử tải và bão hòa
+## 11. Load and saturation test scenarios
 
 ### 11.1. Baseline
 
-Đo hệ thống ở tải bình thường: throughput, p50/p95/p99, error rate, pool active/idle, acquire wait, Redis command latency, DB query latency, listener queue và event lag. Ghi rõ số instance và cấu hình pool.
+Measure the system under normal load: throughput, p50/p95/p99, error rate, pool active/idle, acquire wait, Redis command latency, DB query latency, listener queue, and event lag. Record instance count and pool settings.
 
-### 11.2. Burst session read/write
+### 11.2. Burst session reads/writes
 
-Tăng dần request cần đọc/ghi session. Xác minh repository latency, serialization time và connection metrics. Thử session payload nhỏ/lớn để thấy tác động lên network và thời gian ghi.
+Ramp up requests that read/write sessions. Check repository latency, serialization time, and connection metrics. Test small and large session payloads to observe effects on network and write duration.
 
 ### 11.3. JDBC pool exhaustion
 
-Trong môi trường test cô lập, giảm `maximum-pool-size` hoặc tạo transaction giữ connection có kiểm soát. Xác minh request chờ tới `connectionTimeout`, trả lỗi có kiểm soát và pool hồi phục sau khi connection được trả. Không làm test exhaustion trên database dùng chung production.
+In an isolated test environment, lower `maximum-pool-size` or create transactions that hold connections in a controlled manner. Verify requests wait up to `connectionTimeout`, fail cleanly, and the pool recovers once connections are released. Never run exhaustion tests against a shared production database.
 
-### 11.4. Redis latency và reconnect
+### 11.4. Redis latency and reconnect
 
-Mô phỏng latency hoặc tạm ngắt Redis trong môi trường test. Xác minh connect/command timeout, retry budget, error handling và recovery. Không fallback âm thầm sang local in-memory session vì sẽ tạo trạng thái khác nhau giữa node.
+Simulate latency or brief Redis outages in a test environment. Verify connect/command timeouts, retry budgets, error handling, and recovery. Never silently fall back to local in-memory sessions, as that diverges state across nodes.
 
-### 11.5. Listener burst và downstream chậm
+### 11.5. Listener bursts and slow downstream
 
-Phát một burst session expiration/deletion event, làm handler chậm có kiểm soát và quan sát queue depth, oldest task age, rejection, event lag. Xác minh listener thread không bị giữ bởi công việc DB/HTTP lâu và hệ thống có chính sách cho event không xử lý kịp.
+Emit a burst of session expiration/deletion events while slowing the handler deliberately, and observe queue depth, oldest task age, rejections, and event lag. Verify listener threads are not blocked by long DB/HTTP work and that the system enforces its policy for backlogged events.
 
-### 11.6. Cleanup cạnh tranh với request
+### 11.6. Cleanup contending with requests
 
-Với JDBC, tạo nhiều session hết hạn để cleanup có công việc đáng kể. Đo cleanup duration, rows deleted, DB locks, pool wait và request latency. Điều chỉnh cron/batch/concurrency để cleanup không chiếm toàn bộ pool.
+For JDBC, generate many expired sessions so cleanup has substantial work. Measure cleanup duration, rows deleted, DB locks, pool waits, and request latency. Tune cron/batch/concurrency so cleanup does not monopolize the pool.
 
 ### 11.7. Scale-out
 
-Tăng số instance trong khi giữ pool per-node. Xác minh tổng connection không vượt ngân sách. Test rolling deploy và shutdown khi listener đang có queue; kiểm tra task được hoàn tất hoặc xử lý theo durability policy.
+Increase instance count while holding per-node pool size fixed. Verify total connections stay within budget. Test rolling deploys and shutdown while listener queues are non-empty; confirm tasks complete or follow the durability policy.
 
-## 12. Xử lý lỗi thường gặp
+## 12. Common troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Remediation |
 |---|---|---|
-| Hikari active luôn bằng maximum | Pool quá nhỏ, transaction dài, query chậm hoặc connection leak | Xem acquire/hold duration, slow query và transaction boundary |
-| Pending threads tăng nhưng DB CPU thấp | Connection bị giữ lâu hoặc pool sizing/lock không hợp lý | Tìm transaction chờ lock, network call trong transaction và leak |
-| Tăng pool làm DB chậm hơn | Database đã bão hòa CPU/IO/lock | Giảm concurrency, tối ưu query và đặt ngân sách toàn cụm |
-| Redis connection tăng bất thường | Nhiều factory/container, pool config sai hoặc reconnect loop | Kiểm tra client topology, listener container và connection lifecycle |
-| Redis timeout nhưng CPU thấp | Network, connection wait, proxy hoặc timeout cấu hình sai | Phân biệt connect, acquire và command timeout |
-| SessionExpiredEvent không tới | Keyspace notification hoặc listener subscription lỗi | Kiểm tra Redis event flags, listener state và reconnect |
-| Listener queue tăng liên tục | Handler chậm hoặc downstream bão hòa | Giới hạn concurrency, tách executor và tối ưu handler |
-| Event bị mất khi restart | Dựa vào Pub/Sub/in-memory queue cho công việc cần durability | Dùng outbox hoặc durable message broker |
-| Listener thread bị block | Handler gọi DB/HTTP đồng bộ quá lâu | Chuyển sang bounded executor và giới hạn queue |
-| Cleanup làm request chậm | Job chạy quá thường xuyên hoặc batch quá lớn | Điều chỉnh cadence/batch và giới hạn tài nguyên nền |
-| Timeout gateway trước timeout ứng dụng | Ngân sách timeout lồng nhau không hợp lý | Đặt dependency/request deadlines theo SLO và có headroom |
-| Retry làm sự cố nặng hơn | Retry không giới hạn hoặc không có jitter | Giới hạn attempts, backoff, deadline và idempotency |
-| Shutdown mất event | Queue chỉ ở memory hoặc shutdown không drain | Dùng durable queue/outbox và graceful lifecycle |
+| Hikari active always equals maximum | Pool too small, long transactions, slow queries, or connection leaks | Check acquire/hold duration, slow queries, and transaction boundaries |
+| Pending threads rise while DB CPU is low | Connections held too long or poor pool/lock sizing | Find transactions waiting on locks, network calls inside transactions, and leaks |
+| Enlarging pool slows the DB further | Database already saturated on CPU/IO/locks | Lower concurrency, tune queries, and enforce cluster-wide budgets |
+| Redis connections climb unexpectedly | Multiple factories/containers, misconfigured pool, or reconnect loops | Inspect client topology, listener containers, and connection lifecycles |
+| Redis timeouts despite low CPU | Network, connection wait, proxy, or misconfigured timeouts | Separate connect, acquire, and command timeouts |
+| `SessionExpiredEvent` not arriving | Keyspace notifications or listener subscription misconfigured | Check Redis event flags, listener state, and reconnects |
+| Listener queue grows continuously | Slow handler or saturated downstream | Cap concurrency, separate executors, and optimize handler |
+| Events lost on restart | Relying on Pub/Sub or in-memory queues for durable work | Use an outbox or durable message broker |
+| Listener thread blocked | Handler runs long synchronous DB/HTTP calls | Offload to a bounded executor with queue limits |
+| Cleanup slows down requests | Job runs too often or batch size is too large | Adjust cadence/batch size and cap background resource use |
+| Gateway times out before application | Misaligned nested timeout budgets | Align dependency/request deadlines to SLOs with headroom |
+| Retries worsen the outage | Unbounded retries or missing jitter | Cap attempts, add backoff, enforce deadlines, and ensure idempotency |
+| Shutdown drops events | In-memory-only queue or shutdown lacks draining | Use durable queues/outbox and graceful lifecycle handling |
 
-## 13. Quy trình chẩn đoán một request session chậm
+## 13. Workflow for diagnosing a slow session request
 
-1. Xác định request ID, node xử lý và khoảng thời gian p95/p99 tăng.
-2. Kiểm tra request thread có đang chờ connection hay không.
-3. Nếu JDBC, kiểm tra Hikari active/pending/acquire wait, transaction duration, DB locks và slow query.
-4. Nếu Redis, phân biệt connection/reconnect, command latency, Redis CPU/network và client timeout.
-5. Kiểm tra session payload size, số attribute và số lần repository read/write.
-6. Nếu request chờ side effect/event, kiểm tra listener executor queue và handler duration; tránh chạy nghiệp vụ listener đồng bộ trong request path.
-7. So sánh tổng pool capacity trên toàn số instance với giới hạn dependency.
-8. Kiểm tra retry, timeout và gateway deadline để tìm thời gian chờ bị cộng dồn.
-9. Thay đổi một yếu tố tại một thời điểm rồi load test lại.
-10. Ghi lại throughput, latency, errors và headroom để xác nhận nút nghẽn đã được giải quyết.
+1. Identify the request ID, handling node, and time window where p95/p99 climbed.
+2. Check whether the request thread was waiting on a connection.
+3. For JDBC, inspect Hikari active/pending/acquire wait, transaction duration, DB locks, and slow queries.
+4. For Redis, distinguish connection/reconnect delays, command latency, Redis CPU/network, and client timeouts.
+5. Inspect session payload size, attribute count, and repository read/write counts.
+6. If the request awaits side effects/events, check listener executor queue and handler duration; avoid running listener business logic synchronously on the request path.
+7. Compare total pool capacity across all instances against dependency limits.
+8. Check retries, timeouts, and gateway deadlines for cumulative wait times.
+9. Change one variable at a time and re-run load tests.
+10. Record throughput, latency, errors, and headroom to confirm the bottleneck is resolved.
 
-## 14. Checklist vận hành
+## 14. Operational checklist
 
-- [ ] Tính pool size theo số instance tối đa và ngân sách connection của Redis/JDBC.
-- [ ] Phân biệt JDBC pool, Redis command connection, Pub/Sub connection và listener executor.
-- [ ] Đo connection acquire wait và hold duration, không chỉ đếm số connection.
-- [ ] Đặt connect, acquire, command/query, transaction và request timeout riêng.
-- [ ] Giữ transaction ngắn và tránh gọi dịch vụ ngoài khi đang giữ DB connection.
-- [ ] Cấu hình listener executor có bounded queue và concurrency theo downstream capacity.
-- [ ] Làm listener handler idempotent, nhanh và không log session credential.
-- [ ] Không dùng Pub/Sub/in-memory queue cho công việc bắt buộc phải đảm bảo delivery.
-- [ ] Theo dõi listener lag, queue depth, rejected tasks và subscription reconnect.
-- [ ] Theo dõi Redis/JDBC saturation cùng p95/p99 và HTTP thread utilization.
-- [ ] Kiểm thử pool exhaustion, Redis latency, listener burst, cleanup contention và scale-out.
-- [ ] Có graceful shutdown và chính sách xử lý task còn lại.
+- [ ] Size pools based on maximum instance count and Redis/JDBC connection budgets.
+- [ ] Separate JDBC pools, Redis command connections, Pub/Sub connections, and listener executors.
+- [ ] Measure connection acquire wait and hold duration, not just connection counts.
+- [ ] Set distinct connect, acquire, command/query, transaction, and request timeouts.
+- [ ] Keep transactions short and avoid external calls while holding DB connections.
+- [ ] Configure listener executors with bounded queues and concurrency matched to downstream capacity.
+- [ ] Make listener handlers idempotent, fast, and free of logged session credentials.
+- [ ] Never use Pub/Sub or in-memory queues for work requiring guaranteed delivery.
+- [ ] Monitor listener lag, queue depth, rejected tasks, and subscription reconnects.
+- [ ] Monitor Redis/JDBC saturation alongside p95/p99 and HTTP thread utilization.
+- [ ] Test pool exhaustion, Redis latency, listener bursts, cleanup contention, and scale-out.
+- [ ] Implement graceful shutdown and policies for remaining queued tasks.
 
-Nhóm kết nối, listener thread, timeout và mức bão hòa là một hệ thống liên quan chặt chẽ. Hãy tính capacity ở quy mô toàn cụm, đo thời gian chờ và thời gian giữ tài nguyên, đặt timeout theo một ngân sách chung, đồng thời giới hạn queue của listener. Khi có saturation, xác định đúng nơi đang chờ trước khi tăng pool; tăng concurrency ở ứng dụng không thể tạo thêm năng lực cho Redis hoặc database đã bão hòa.
+Connection pools, listener threads, timeouts, and saturation form a tightly coupled system. Plan capacity at cluster scale, measure wait and hold durations, align timeouts to a unified budget, and bound listener queues. When saturation occurs, pinpoint exactly where work is waiting before growing pools; adding application concurrency cannot create extra capacity in an already saturated Redis or database.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Session — Redis Configuration](https://docs.spring.io/spring-session/reference/configuration/redis.html)
 - [Spring Session — JDBC Configuration](https://docs.spring.io/spring-session/reference/configuration/jdbc.html)

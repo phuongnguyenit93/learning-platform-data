@@ -1,80 +1,80 @@
-# Spring Data Neo4j là gì và giải quyết bài toán dữ liệu nào?
+# What Is Spring Data Neo4j and What Data Problems Does It Solve?
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của Neo4j, mô hình dữ liệu đồ thị và Spring Data Neo4j trong một ứng dụng Spring.
-- Nhận diện khi nào dữ liệu có nhiều mối liên hệ và truy vấn theo đường đi phù hợp với Neo4j.
-- Hiểu cách Spring Data Neo4j ánh xạ node, relationship và thuộc tính thành các đối tượng Java.
-- Phân biệt repository có sẵn với truy vấn Cypher tùy chỉnh, đồng thời nắm được vai trò của transaction và tối ưu truy vấn.
+- Explain the role of Neo4j, the graph data model, and Spring Data Neo4j in a Spring application.
+- Recognize when highly connected data and path-based queries are a good fit for Neo4j.
+- Understand how Spring Data Neo4j maps nodes, relationships, and properties to Java objects.
+- Distinguish built-in repositories from custom Cypher queries, as well as understand the role of transactions and query optimization.
 
-## 1. Từ bài toán dữ liệu đến cơ sở dữ liệu đồ thị
+## 1. From Data Problems to Graph Databases
 
-Nhiều ứng dụng không chỉ lưu các bản ghi độc lập. Giá trị của dữ liệu nằm ở cách các đối tượng liên kết với nhau: một người quen những ai, tài khoản chuyển tiền qua những tài khoản nào, một sản phẩm thường được mua cùng sản phẩm nào, hay một dịch vụ phụ thuộc vào những dịch vụ nào.
+Many applications do more than store isolated records. The value of the data lies in how entities are connected to one another: who someone knows, which accounts transfer money to which other accounts, which products are frequently bought together, or which services depend on which other services.
 
-Trong mô hình quan hệ, các liên kết thường được biểu diễn bằng khóa ngoại và được truy xuất qua phép JOIN. Cách này rất hiệu quả với dữ liệu có cấu trúc ổn định và các quan hệ đã biết trước. Tuy nhiên, khi câu hỏi yêu cầu lần theo nhiều tầng quan hệ hoặc số tầng thay đổi theo dữ liệu, câu truy vấn có thể trở nên dài và khó duy trì.
+In a relational model, links are typically represented using foreign keys and retrieved via JOIN operations. This approach works very well for data with a stable structure and known relationships. However, when a question requires traversing multiple layers of relationships or when the number of hops varies with the data, queries can become long and difficult to maintain.
 
-Neo4j là một hệ quản trị cơ sở dữ liệu đồ thị (graph database). Mô hình cơ bản của Neo4j gồm:
+Neo4j is a graph database management system. The core Neo4j model consists of:
 
-- **Node (nút):** biểu diễn một thực thể, chẳng hạn `Person`, `Product` hoặc `Account`.
-- **Relationship (quan hệ):** biểu diễn liên kết có hướng giữa hai node, chẳng hạn `KNOWS`, `PURCHASED` hoặc `TRANSFERRED_TO`. Relationship có kiểu và có thể chứa thuộc tính.
-- **Property (thuộc tính):** lưu dữ liệu trên node hoặc relationship, chẳng hạn tên, thời điểm giao dịch hoặc vai trò thành viên.
-- **Label (nhãn):** phân loại node, ví dụ `Person` hay `Company`. Một node có thể mang nhiều label.
+- **Node:** represents an entity, such as `Person`, `Product`, or `Account`.
+- **Relationship:** represents a directed link between two nodes, such as `KNOWS`, `PURCHASED`, or `TRANSFERRED_TO`. A relationship has a type and can contain properties.
+- **Property:** stores data on a node or relationship, such as a name, transaction timestamp, or member role.
+- **Label:** classifies nodes, for example `Person` or `Company`. A node can carry multiple labels.
 
-Ví dụ, một mạng lưới người dùng có thể được biểu diễn như sau:
+For example, a user network can be represented as follows:
 
 ```mermaid
 graph LR
-    A["Person: An"] -->|KNOWS| B["Person: Bình"]
+    A["Person: An"] -->|KNOWS| B["Person: Binh"]
     A -->|KNOWS| C["Person: Chi"]
     B -->|WORKS_AT| D["Company: Acme"]
     C -->|WORKS_AT| D
 ```
 
-Trong mô hình này, việc tìm đồng nghiệp của bạn bè là thao tác đi theo các relationship từ node hiện tại. Các liên kết là thành phần trực tiếp của dữ liệu, thay vì chỉ là những giá trị khóa ngoại cần ghép lại khi truy vấn.
+In this model, finding friends' colleagues is an operation of following relationships from the current node. Links are first-class components of the data, rather than foreign key values that must be joined together at query time.
 
-Cypher là ngôn ngữ truy vấn đồ thị của Neo4j. Ví dụ, truy vấn tìm những người mà An biết:
+Cypher is Neo4j's graph query language. For example, a query to find the people An knows:
 
 ```cypher
 MATCH (an:Person {name: 'An'})-[:KNOWS]->(friend:Person)
 RETURN friend.name
 ```
 
-Biểu thức `(an:Person)` chọn node có label `Person`; `-[:KNOWS]->` mô tả relationship có hướng; và `RETURN` xác định dữ liệu trả về. Cypher thể hiện trực tiếp hình dạng quan hệ cần tìm, kể cả khi truy vấn cần đi qua nhiều bước.
+The expression `(an:Person)` selects a node with the `Person` label; `-[:KNOWS]->` describes a directed relationship; and `RETURN` specifies the data to return. Cypher directly expresses the shape of the relationship being searched, even when the query needs to traverse multiple hops.
 
-## 2. Spring Data Neo4j là gì?
+## 2. What Is Spring Data Neo4j?
 
-Spring Data Neo4j (SDN) là module thuộc hệ sinh thái Spring Data, cung cấp cách làm việc với Neo4j từ ứng dụng Java/Spring. SDN kết nối ứng dụng với Neo4j thông qua Neo4j Java Driver, ánh xạ dữ liệu đồ thị thành các đối tượng Java và cung cấp các API quen thuộc của Spring Data.
+Spring Data Neo4j (SDN) is a module in the Spring Data ecosystem that provides a way to work with Neo4j from Java/Spring applications. SDN connects the application to Neo4j through the Neo4j Java Driver, maps graph data to Java objects, and provides familiar Spring Data APIs.
 
-Có thể xem trách nhiệm của từng thành phần như sau:
+The responsibilities of each component can be viewed as follows:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Neo4j | Lưu trữ node, relationship và property; thực thi truy vấn Cypher |
-| Neo4j Java Driver | Quản lý kết nối và trao đổi dữ liệu với máy chủ Neo4j |
-| Spring Data Neo4j | Ánh xạ đối tượng với đồ thị, cung cấp repository, API truy vấn và tích hợp transaction |
-| Ứng dụng Spring | Chứa quy tắc nghiệp vụ và gọi các API của tầng dữ liệu |
+| Neo4j | Stores nodes, relationships, and properties; executes Cypher queries |
+| Neo4j Java Driver | Manages connections and exchanges data with the Neo4j server |
+| Spring Data Neo4j | Maps objects to the graph, provides repositories, query APIs, and transaction integration |
+| Spring Application | Contains business rules and calls data layer APIs |
 
-SDN giúp giảm phần mã kết nối và ánh xạ phải tự viết. Nhà phát triển có thể khai báo entity, định nghĩa repository và bổ sung Cypher khi cần kiểm soát truy vấn. Nhờ vậy, mã nghiệp vụ tập trung vào việc ứng dụng cần làm, còn các thao tác lưu và đọc đồ thị được tổ chức theo một cách nhất quán.
+SDN reduces the boilerplate connection and mapping code you have to write yourself. Developers can declare entities, define repositories, and add Cypher when query control is needed. As a result, business code focuses on what the application needs to do, while storing and reading the graph are organized consistently.
 
-SDN không phải là một cơ sở dữ liệu mới và cũng không thay thế Neo4j. Nó là tầng tích hợp giữa ứng dụng Spring và máy chủ Neo4j. Dữ liệu vẫn được lưu và truy vấn theo mô hình đồ thị của Neo4j.
+SDN is not a new database, nor does it replace Neo4j. It is an integration layer between the Spring application and the Neo4j server. Data is still stored and queried according to Neo4j's graph model.
 
-## 3. Những vấn đề Spring Data Neo4j giải quyết
+## 3. Problems Spring Data Neo4j Solves
 
-### 3.1. Ánh xạ mô hình Java sang mô hình đồ thị
+### 3.1. Mapping the Java Model to the Graph Model
 
-Nếu dùng trực tiếp driver, ứng dụng phải tự đọc các record trả về, lấy node và relationship, rồi chuyển chúng thành đối tượng Java. Khi mô hình có nhiều loại node và quan hệ, phần chuyển đổi này dễ lặp lại và khó đồng bộ.
+If using the driver directly, the application must manually read returned records, extract nodes and relationships, and convert them into Java objects. When the model has many node and relationship types, this conversion logic easily becomes repetitive and hard to keep in sync.
 
-SDN cung cấp annotation để mô tả cách một lớp Java tương ứng với node hoặc relationship:
+SDN provides annotations to describe how a Java class corresponds to a node or relationship:
 
-- `@Node` đánh dấu một lớp được ánh xạ thành node và có thể chỉ định label.
-- `@Id` xác định thuộc tính định danh của entity; `@GeneratedValue` có thể dùng khi muốn SDN tạo giá trị định danh theo cơ chế được cấu hình.
-- `@Property` ánh xạ một thuộc tính Java sang tên property trong Neo4j.
-- `@Relationship` mô tả kiểu và hướng của liên kết giữa các entity.
-- `@RelationshipProperties` và `@TargetNode` dùng khi bản thân relationship có các thuộc tính cần ánh xạ thành một lớp Java.
+- `@Node` marks a class mapped to a node and can specify labels.
+- `@Id` identifies the entity's identifier property; `@GeneratedValue` can be used when you want SDN to generate identifier values according to a configured strategy.
+- `@Property` maps a Java field to a property name in Neo4j.
+- `@Relationship` describes the type and direction of the link between entities.
+- `@RelationshipProperties` and `@TargetNode` are used when the relationship itself has properties that need to be mapped to a Java class.
 
-Ví dụ sau mô tả một người và những người mà họ biết:
+The following example describes a person and the people they know:
 
 ```java
 import java.util.ArrayList;
@@ -122,15 +122,15 @@ public class Person {
 }
 ```
 
-Trong ví dụ, mỗi đối tượng `Person` được ánh xạ thành node có label `Person`. Thuộc tính Java `id` được lưu dưới tên property `personId`. Trường `friends` mô tả các relationship `KNOWS` đi ra từ node hiện tại.
+In this example, each `Person` object is mapped to a node with the `Person` label. The Java property `id` is stored under the property name `personId`. The `friends` field describes outgoing `KNOWS` relationships from the current node.
 
-Định danh trong ví dụ được ứng dụng cung cấp. Đây là lựa chọn hữu ích khi hệ thống đã có mã nghiệp vụ ổn định, chẳng hạn mã người dùng. Với định danh do cơ sở dữ liệu tạo, có thể sử dụng `@GeneratedValue` cùng `@Id`. Không nên xem internal ID của Neo4j là mã nghiệp vụ lâu dài để trao đổi với hệ thống bên ngoài; hãy chọn một khóa nghiệp vụ ổn định khi ứng dụng cần tham chiếu entity qua nhiều hệ thống.
+The identifier in the example is application-assigned. This is a useful choice when the system already has a stable business code, such as a user ID. For database-generated identifiers, `@GeneratedValue` can be used together with `@Id`. Neo4j's internal ID should not be treated as a long-term business identifier for exchanging with external systems; choose a stable business key when the application needs to reference entities across multiple systems.
 
-### 3.2. Mô hình hóa relationship có thuộc tính
+### 3.2. Modeling Relationships with Properties
 
-Không phải relationship nào cũng chỉ biểu diễn một liên kết đơn giản. Ví dụ, quan hệ giữa người dùng và nhóm có thể mang vai trò, ngày tham gia hoặc trạng thái. Những thông tin này thuộc về chính relationship.
+Not every relationship merely represents a simple link. For example, the relationship between a user and a group can carry a role, join date, or status. This information belongs to the relationship itself.
 
-SDN hỗ trợ ánh xạ trường hợp này bằng một lớp được đánh dấu `@RelationshipProperties`:
+SDN supports mapping this case with a class annotated with `@RelationshipProperties`:
 
 ```java
 import org.springframework.data.neo4j.core.schema.RelationshipId;
@@ -166,7 +166,7 @@ public class Membership {
 }
 ```
 
-Một entity `Group` có thể khai báo danh sách membership:
+A `Group` entity can declare a list of memberships:
 
 ```java
 @Node("Group")
@@ -186,13 +186,13 @@ public class Group {
 }
 ```
 
-Ở đây, `Membership` đại diện cho relationship `HAS_MEMBER`, `role` là property của relationship và `person` là node đích. `@RelationshipId` là thông tin định danh nội bộ phục vụ việc ánh xạ relationship; không nên dùng nó làm mã nghiệp vụ.
+Here, `Membership` represents the `HAS_MEMBER` relationship, `role` is a property of the relationship, and `person` is the target node. `@RelationshipId` is internal identification information used for relationship mapping; it should not be used as a business code.
 
-Cách mô hình hóa này giúp giữ đúng ý nghĩa dữ liệu: vai trò là thuộc tính của việc một người tham gia một nhóm, không nhất thiết là thuộc tính cố định của người đó hoặc của nhóm.
+This way of modeling preserves the true semantics of the data: the role is a property of a person participating in a group, not necessarily a fixed property of that person or of the group.
 
-### 3.3. Truy cập dữ liệu qua repository
+### 3.3. Data Access via Repositories
 
-Với Spring Data Neo4j, repository thường kế thừa `Neo4jRepository<T, ID>`. SDN cung cấp các thao tác cơ bản như lưu, tìm theo ID, kiểm tra tồn tại và xóa entity.
+With Spring Data Neo4j, repositories typically extend `Neo4jRepository<T, ID>`. SDN provides basic operations such as saving, finding by ID, checking existence, and deleting entities.
 
 ```java
 import java.util.List;
@@ -215,15 +215,15 @@ public interface PersonRepository
 }
 ```
 
-Phương thức `findByName` minh họa truy vấn dẫn xuất từ tên phương thức. Với truy vấn cần diễn đạt rõ cấu trúc đồ thị, `@Query` cho phép viết Cypher và truyền tham số như `$personId`. Kết quả trả về là node `friend`, để SDN ánh xạ thành các đối tượng `Person`.
+The `findByName` method illustrates a query derived from the method name. For queries that need to explicitly express the graph structure, `@Query` allows writing Cypher and passing parameters like `$personId`. The returned result is `friend` nodes, which SDN maps into `Person` objects.
 
-Repository phù hợp với các thao tác dữ liệu phổ biến và các truy vấn gắn với một entity. Khi cần truy vấn phức tạp hơn, xử lý kết quả tùy chỉnh hoặc điều khiển Cypher chi tiết, ứng dụng có thể dùng `Neo4jClient` hoặc `Neo4jTemplate`. Chọn API theo mức độ kiểm soát cần thiết, đồng thời giữ truy vấn gần với nơi thể hiện rõ mục đích dữ liệu.
+Repositories are suitable for common data operations and queries tied to an entity. When more complex queries, custom result handling, or fine-grained Cypher control are needed, the application can use `Neo4jClient` or `Neo4jTemplate`. Choose the API based on the required level of control, while keeping queries close to where the data intent is clearly expressed.
 
-### 3.4. Quản lý transaction trong luồng nghiệp vụ
+### 3.4. Transaction Management in Business Flows
 
-Một thao tác nghiệp vụ có thể cần cập nhật nhiều node và relationship. Ví dụ, khi tạo một giao dịch chuyển tiền trong mô hình đồ thị, hệ thống có thể phải ghi nhận giao dịch, cập nhật các liên kết liên quan và lưu trạng thái xử lý. Các thay đổi thuộc cùng một nghiệp vụ cần tuân theo một ranh giới transaction rõ ràng.
+A business operation may need to update multiple nodes and relationships. For example, when creating a money transfer transaction in a graph model, the system may need to record the transaction, update related links, and save the processing status. Changes belonging to the same business operation must follow a clear transaction boundary.
 
-Trong ứng dụng Spring, có thể dùng `@Transactional` ở service:
+In a Spring application, `@Transactional` can be used at the service layer:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -245,67 +245,67 @@ public class PersonService {
 }
 ```
 
-Với cấu hình Spring Boot và Spring Data Neo4j phù hợp, transaction manager của Neo4j được cấu hình để tích hợp với cơ chế transaction của Spring. Ở cấu hình tùy chỉnh, cần bảo đảm ứng dụng sử dụng transaction manager dành cho Neo4j. Khi một phương thức service được quản lý bởi transaction, các thao tác dữ liệu tham gia cùng transaction đó có thể được commit hoặc rollback theo kết quả xử lý.
+With appropriate Spring Boot and Spring Data Neo4j configuration, the Neo4j transaction manager is configured to integrate with Spring's transaction mechanism. In custom configurations, ensure the application uses the transaction manager dedicated to Neo4j. When a service method is managed by a transaction, data operations participating in that transaction can be committed or rolled back depending on the execution outcome.
 
-Transaction giúp bảo đảm tính nhất quán của một đơn vị công việc. Nó không tự sửa được quy tắc nghiệp vụ sai, cũng không thay thế việc thiết kế transaction ngắn gọn, xác định rõ dữ liệu cần cập nhật và xử lý lỗi đúng cách.
+Transactions help guarantee the consistency of a unit of work. They do not automatically fix faulty business rules, nor do they replace keeping transactions concise, clearly defining the data to update, and handling errors properly.
 
-## 4. Những bài toán phù hợp với Neo4j và Spring Data Neo4j
+## 4. Use Cases Well-Suited for Neo4j and Spring Data Neo4j
 
-Neo4j đặc biệt hữu ích khi câu hỏi nghiệp vụ tập trung vào mối liên hệ giữa các thực thể hoặc cần đi qua nhiều bước quan hệ. Một số ví dụ:
+Neo4j is especially useful when business questions focus on relationships between entities or require traversing multiple relationship hops. Some examples:
 
-| Bài toán | Dữ liệu và truy vấn đồ thị |
+| Use Case | Graph Data and Queries |
 | --- | --- |
-| Mạng xã hội | Người dùng, nhóm và quan hệ bạn bè; tìm bạn chung hoặc các kết nối cách nhau vài bước |
-| Gợi ý sản phẩm | Người dùng, sản phẩm và hành vi mua; tìm sản phẩm được mua cùng hoặc sản phẩm liên quan |
-| Phát hiện gian lận | Tài khoản, thiết bị, giao dịch và địa chỉ; lần theo các cụm tài khoản có liên hệ bất thường |
-| Quản lý quyền truy cập | Người dùng, nhóm, vai trò và tài nguyên; xác định quyền hiệu lực qua nhiều quan hệ |
-| Bản đồ phụ thuộc | Dịch vụ, thư viện hoặc thành phần; tìm các thành phần phụ thuộc trực tiếp và gián tiếp |
-| Tri thức doanh nghiệp | Khái niệm, tài liệu, tổ chức và người phụ trách; khám phá đường liên kết giữa các thông tin |
+| Social networks | Users, groups, and friendships; finding mutual friends or connections a few hops away |
+| Product recommendations | Users, products, and purchase behaviors; finding co-purchased or related products |
+| Fraud detection | Accounts, devices, transactions, and addresses; tracing clusters of accounts with anomalous links |
+| Access control management | Users, groups, roles, and resources; determining effective permissions across multiple relationships |
+| Dependency mapping | Services, libraries, or components; finding direct and indirect dependencies |
+| Enterprise knowledge graphs | Concepts, documents, organizations, and owners; discovering connecting paths between pieces of information |
 
-Trong các bài toán này, SDN giúp biểu diễn node và relationship thành mô hình Java, cung cấp cách truy cập dữ liệu qua repository và cho phép dùng Cypher khi cần truy vấn theo đường đi cụ thể.
+In these problems, SDN helps represent nodes and relationships as a Java model, provides data access via repositories, and enables using Cypher when specific path-based queries are needed.
 
-Không phải mọi ứng dụng đều cần cơ sở dữ liệu đồ thị. Nếu dữ liệu chủ yếu là các bản ghi độc lập, truy vấn chủ yếu lọc và tổng hợp trên từng bảng, hoặc mô hình quan hệ đã đáp ứng tốt nhu cầu, cơ sở dữ liệu quan hệ có thể là lựa chọn đơn giản và phù hợp hơn. Cần chọn Neo4j dựa trên dạng truy vấn và cấu trúc quan hệ thực tế, không chỉ vì dữ liệu có thể được vẽ thành một đồ thị.
+Not every application needs a graph database. If data consists primarily of standalone records, queries mostly filter and aggregate within individual tables, or a relational model already meets the requirements well, a relational database may be a simpler and more appropriate choice. Choose Neo4j based on actual query patterns and relationship structures, not just because data can be drawn as a graph.
 
-## 5. Những điểm cần cân nhắc khi thiết kế tầng dữ liệu
+## 5. Considerations When Designing the Data Layer
 
-### Thiết kế node và relationship theo ngữ nghĩa nghiệp vụ
+### Designing Nodes and Relationships Around Business Semantics
 
-Một node nên đại diện cho một thực thể có ý nghĩa trong miền nghiệp vụ. Relationship nên thể hiện rõ loại liên kết và hướng của nó. Tránh tạo relationship chỉ để thay thế một thuộc tính đơn giản nếu thuộc tính đó không biểu diễn một thực thể hay sự kiện độc lập.
+A node should represent a meaningful entity in the business domain. A relationship should clearly express the link type and its direction. Avoid creating a relationship just to replace a simple property if that property does not represent an independent entity or event.
 
-Khi relationship có dữ liệu riêng như vai trò, thời gian hoặc trạng thái, hãy cân nhắc dùng lớp `@RelationshipProperties`. Khi một sự kiện cần được truy vấn, quản lý vòng đời hoặc liên kết với nhiều thực thể, mô hình hóa sự kiện thành node cũng có thể hợp lý. Quyết định phụ thuộc vào cách ứng dụng sử dụng dữ liệu.
+When a relationship has its own data such as role, timestamp, or status, consider using a `@RelationshipProperties` class. When an event needs to be queried, have its lifecycle managed, or be linked to multiple entities, modeling the event as a node can also make sense. The decision depends on how the application uses the data.
 
-### Định danh và ràng buộc dữ liệu
+### Identifiers and Data Constraints
 
-Chọn chiến lược định danh rõ ràng cho từng loại node. Nếu dùng mã nghiệp vụ, bảo đảm mã đó được tạo và kiểm tra nhất quán. Các ràng buộc duy nhất và index trong Neo4j cần được thiết lập ở cơ sở dữ liệu, thường thông qua migration hoặc câu lệnh Cypher quản lý schema. Annotation ánh xạ entity không nên được hiểu là tự động thay thế việc quản lý schema.
+Choose a clear identification strategy for each node type. If using business codes, ensure they are generated and validated consistently. Unique constraints and indexes in Neo4j need to be established at the database level, usually via migrations or schema-management Cypher statements. Entity mapping annotations should not be assumed to automatically replace schema management.
 
-### Kiểm soát lượng dữ liệu được ánh xạ
+### Controlling the Amount of Mapped Data
 
-Một truy vấn trả về node cùng các relationship có thể khiến ứng dụng phải ánh xạ một phần lớn đồ thị liên quan. Hãy xác định rõ dữ liệu mà màn hình hoặc nghiệp vụ cần. Với kết quả lớn, cân nhắc projection, DTO hoặc chỉ trả về các property cần dùng. Tránh tải cả một mạng lưới liên kết rộng khi chỉ cần một vài trường.
+A query returning a node along with its relationships can cause the application to map a large portion of the connected graph. Clearly define what data the screen or business flow needs. For large results, consider projections, DTOs, or returning only the required properties. Avoid loading an entire broad network of links when only a few fields are needed.
 
-### Tối ưu truy vấn Cypher
+### Optimizing Cypher Queries
 
-Một số nguyên tắc thực tế:
+Some practical principles:
 
-- Tạo index hoặc constraint phù hợp cho các property thường dùng để tìm node.
-- Dùng `EXPLAIN` để xem kế hoạch thực thi và `PROFILE` để đo hoạt động thực tế của truy vấn.
-- Giới hạn độ sâu khi duyệt relationship; tránh mở rộng đường đi không giới hạn nếu nghiệp vụ không cần.
-- Lọc sớm theo label, property và kiểu relationship để thu hẹp tập node cần duyệt.
-- Phân trang hoặc giới hạn số kết quả khi danh sách có thể lớn.
-- Chỉ trả về node, relationship hoặc property mà phía ứng dụng thực sự sử dụng.
+- Create appropriate indexes or constraints for properties frequently used to look up nodes.
+- Use `EXPLAIN` to inspect the execution plan and `PROFILE` to measure the actual query execution.
+- Limit traversal depth on relationships; avoid unbounded path expansion if the business logic does not require it.
+- Filter early by label, property, and relationship type to narrow down the set of nodes to traverse.
+- Paginate or limit the number of results when lists can grow large.
+- Return only the nodes, relationships, or properties that the application side actually uses.
 
-Tối ưu cần dựa trên dữ liệu và kế hoạch thực thi đo được. Một truy vấn ngắn chưa chắc nhanh; một truy vấn có nhiều bước cũng chưa chắc chậm nếu mô hình, index và đường đi được thiết kế phù hợp.
+Optimization should be based on data and measurable execution plans. A short query is not necessarily fast; a multi-hop query is not necessarily slow if the model, indexes, and paths are designed properly.
 
-## 6. Luồng xử lý điển hình trong ứng dụng Spring
+## 6. Typical Processing Flow in a Spring Application
 
-Một luồng đọc dữ liệu thường diễn ra như sau:
+A data read flow typically proceeds as follows:
 
 ```mermaid
 flowchart TD
-    A["Controller hoặc thành phần gọi"] --> B["Service: xử lý quy tắc nghiệp vụ"]
+    A["Controller or caller"] --> B["Service: executes business rules"]
     B --> C["Repository / Neo4jClient / Neo4jTemplate"]
-    C --> D["Spring Data Neo4j: ánh xạ entity và relationship"]
+    C --> D["Spring Data Neo4j: maps entities and relationships"]
     D --> E["Neo4j Java Driver"]
-    E --> F["Neo4j: thực thi Cypher và truy cập đồ thị"]
+    E --> F["Neo4j: executes Cypher and accesses graph"]
     F --> E
     E --> D
     D --> C
@@ -313,20 +313,20 @@ flowchart TD
     B --> A
 ```
 
-Trong luồng này, controller tiếp nhận yêu cầu, service điều phối nghiệp vụ, còn repository hoặc API truy vấn chịu trách nhiệm truy cập dữ liệu. SDN chuyển đổi giữa mô hình đối tượng và kết quả đồ thị; driver thực hiện giao tiếp với Neo4j.
+In this flow, the controller receives the request, the service orchestrates the business logic, and the repository or query API handles data access. SDN converts between the object model and graph results; the driver handles communication with Neo4j.
 
-Với thao tác ghi, service có thể mở transaction bằng `@Transactional`, gọi repository để lưu entity và các quan hệ đã được mô hình hóa. Ranh giới transaction nên đặt quanh một đơn vị nghiệp vụ hoàn chỉnh, thay vì mở transaction quá rộng qua các bước xử lý không liên quan đến cơ sở dữ liệu.
+For write operations, the service can open a transaction with `@Transactional` and call the repository to save the entity and its modeled relationships. The transaction boundary should wrap a complete unit of business work, rather than keeping transactions overly broad across processing steps unrelated to the database.
 
-## 7. Kết luận
+## 7. Conclusion
 
-Spring Data Neo4j là tầng tích hợp giúp ứng dụng Spring làm việc với Neo4j theo mô hình đối tượng Java. Nó cung cấp ánh xạ node và relationship, repository cho thao tác dữ liệu phổ biến, Cypher tùy chỉnh cho truy vấn đồ thị, cùng khả năng tích hợp transaction của Spring.
+Spring Data Neo4j is an integration layer that helps Spring applications work with Neo4j using a Java object model. It provides node and relationship mapping, repositories for common data operations, custom Cypher for graph queries, and Spring transaction integration.
 
-Giá trị chính của Neo4j xuất hiện khi mối quan hệ giữa các thực thể là phần cốt lõi của bài toán: tìm đường đi, khám phá liên kết nhiều tầng, phát hiện cụm quan hệ hoặc phân tích mạng lưới. Khi thiết kế tầng dữ liệu, cần mô hình hóa đúng ngữ nghĩa node và relationship, chọn định danh ổn định, xác định ranh giới transaction và đo hiệu năng truy vấn bằng công cụ của Neo4j.
+Neo4j's core value emerges when relationships between entities are central to the problem: finding paths, exploring multi-level connections, detecting relationship clusters, or analyzing networks. When designing the data layer, model node and relationship semantics accurately, choose stable identifiers, define transaction boundaries, and measure query performance using Neo4j's tools.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Node, relationship, label và property khác nhau như thế nào trong Neo4j?
-2. Spring Data Neo4j đảm nhiệm phần việc nào giữa ứng dụng Spring và Neo4j?
-3. Khi nào nên dùng `@RelationshipProperties` thay vì liên kết trực tiếp hai entity?
-4. Repository dẫn xuất và `@Query` Cypher giải quyết những nhu cầu truy vấn nào?
-5. Vì sao cần thiết kế ranh giới `@Transactional` và đo truy vấn bằng `EXPLAIN` hoặc `PROFILE`?
+1. How do nodes, relationships, labels, and properties differ in Neo4j?
+2. What responsibilities does Spring Data Neo4j handle between a Spring application and Neo4j?
+3. When should `@RelationshipProperties` be used instead of a direct link between two entities?
+4. What query needs do derived repository methods and `@Query` Cypher address?
+5. Why is it important to design `@Transactional` boundaries and measure queries with `EXPLAIN` or `PROFILE`?

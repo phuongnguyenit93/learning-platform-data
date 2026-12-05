@@ -1,22 +1,22 @@
-# ReactiveAuditorAware và dữ liệu trong Reactor Context
+# ReactiveAuditorAware and Data in the Reactor Context
 
-## 1. Mục tiêu và phạm vi
+## 1. Goal and scope
 
-Trong chương **Auditing** của module **Spring Data Commons**, bài này giải thích cách cung cấp danh tính người tạo hoặc người sửa dữ liệu trong một luồng reactive.
+In the **Auditing** chapter of the **Spring Data Commons** module, this lesson explains how to supply the identity of the creator or modifier in a reactive flow.
 
-Sau bài học, bạn cần làm được các việc sau:
+After this lesson, you should be able to:
 
-- Triển khai `ReactiveAuditorAware<T>` trả về auditor của subscriber hiện tại.
-- Đọc dữ liệu bằng `Mono.deferContextual` thay vì dựa vào thread hiện tại.
-- Đặt `contextWrite` đúng vị trí để thao tác persistence nhìn thấy danh tính.
-- Chọn chính sách khi không có auditor.
-- Tích hợp reactive auditing theo store và kiểm tra dữ liệu đã lưu.
+- Implement `ReactiveAuditorAware<T>` to return the current subscriber's auditor.
+- Read data with `Mono.deferContextual` rather than relying on the current thread.
+- Place `contextWrite` in the right position so the persistence operation sees the identity.
+- Choose a policy when no auditor is present.
+- Integrate reactive auditing per store and verify persisted data.
 
-Ví dụ chính dùng Spring Data MongoDB reactive. Phần cuối chỉ ra cách áp dụng cùng abstraction cho R2DBC. Cấu hình của một store không tự kích hoạt auditing cho store khác.
+The primary example uses reactive Spring Data MongoDB. The final section shows how to apply the same abstraction to R2DBC. Configuring one store does not automatically enable auditing for another store.
 
-## 2. ReactiveAuditorAware cung cấp dữ liệu gì?
+## 2. What data does ReactiveAuditorAware provide?
 
-`ReactiveAuditorAware<T>` là SPI của Spring Data Commons để cung cấp người hoặc hệ thống đang thực hiện thao tác:
+`ReactiveAuditorAware<T>` is the Spring Data Commons SPI for providing the person or system performing an operation:
 
 ```java
 public interface ReactiveAuditorAware<T> {
@@ -25,53 +25,53 @@ public interface ReactiveAuditorAware<T> {
 }
 ```
 
-Theo [ReactiveAuditorAware API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/ReactiveAuditorAware.html), publisher có thể phát auditor hiện tại hoặc hoàn thành rỗng nếu auditor được xem là chưa biết.
+Per the [ReactiveAuditorAware API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/ReactiveAuditorAware.html), the publisher may emit the current auditor or complete empty if the auditor is considered unknown.
 
-Nếu implementation là `ReactiveAuditorAware<String>`, các thuộc tính `@CreatedBy` và `@LastModifiedBy` tương ứng phải có kiểu phù hợp với `String`.
+If the implementation is `ReactiveAuditorAware<String>`, the corresponding `@CreatedBy` and `@LastModifiedBy` properties must have a type compatible with `String`.
 
-| Metadata | Ý nghĩa |
+| Metadata | Meaning |
 | --- | --- |
-| `@CreatedBy` | Danh tính gắn với việc tạo entity |
-| `@LastModifiedBy` | Danh tính gắn với lần sửa |
-| `@CreatedDate` | Thời điểm tạo |
-| `@LastModifiedDate` | Thời điểm sửa |
+| `@CreatedBy` | Identity associated with creating the entity |
+| `@LastModifiedBy` | Identity associated with a modification |
+| `@CreatedDate` | Creation timestamp |
+| `@LastModifiedDate` | Modification timestamp |
 
-Auditor trả lời câu hỏi **ai thực hiện**. Các trường ngày giờ có cơ chế cung cấp thời gian riêng. Xem [Spring Data Commons Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html).
+The auditor answers **who performed it**. Timestamp fields have a separate time-provider mechanism. See [Spring Data Commons Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html).
 
-Auditing không tự thực hiện xác thực hoặc phân quyền. Việc có một auditor không đồng nghĩa thao tác đã được cấp quyền; việc không có auditor cũng không mặc nhiên làm mọi thao tác lưu thất bại.
+Auditing does not perform authentication or authorization itself. Having an auditor does not mean the operation was authorized; having no auditor does not automatically cause every save operation to fail.
 
-## 3. Vì sao không lấy danh tính theo thread?
+## 3. Why not resolve identity from the thread?
 
-Trong ứng dụng đồng bộ, một số cơ chế giữ danh tính bằng `ThreadLocal`. Trong Reactor, một luồng xử lý có thể chuyển scheduler, còn cùng một thread có thể phục vụ nhiều chuỗi bất đồng bộ.
+In synchronous applications, some mechanisms store identity in a `ThreadLocal`. In Reactor, an execution flow can switch schedulers, and the same thread can serve multiple asynchronous sequences.
 
-Vì vậy, không nên xây dựng reactive auditor bằng giả định:
+Therefore, you should not build a reactive auditor around the assumption:
 
 ```text
-thread đang chạy
-    -> chắc chắn là thread của request ban đầu
-    -> chắc chắn chứa đúng user của request đó
+currently executing thread
+    -> must be the original request's thread
+    -> must hold that exact request's user
 ```
 
-`Reactor Context` gắn với subscriber trong chuỗi operator. Nó cho phép thành phần hạ tầng đọc dữ liệu ngữ cảnh mà không phải đưa danh tính vào mọi chữ ký phương thức nghiệp vụ.
+`Reactor Context` is attached to the subscriber in an operator chain. It allows infrastructure components to read contextual data without passing identity into every business method signature.
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Thành phần | Mang dữ liệu nào? |
+| Component | What data does it carry? |
 | --- | --- |
-| Giá trị trong `Mono<T>` hoặc `Flux<T>` | Dữ liệu nghiệp vụ được phát qua pipeline |
-| Reactor Context | Dữ liệu ngữ cảnh của subscriber |
-| ThreadLocal | Trạng thái gắn với thread |
-| Field của singleton bean | Trạng thái dùng chung của instance |
+| Values inside `Mono<T>` or `Flux<T>` | Business data emitted through the pipeline |
+| Reactor Context | Subscriber-scoped contextual data |
+| `ThreadLocal` | Thread-bound state |
+| Singleton bean field | Shared instance state |
 
-Không dùng field `currentUser` trong một singleton để thay cho context của từng subscriber.
+Do not use a `currentUser` field on a singleton in place of per-subscriber context.
 
-Context cũng không tự xuất hiện chỉ vì ứng dụng có HTTP request. Phải có thành phần phù hợp cung cấp dữ liệu, chẳng hạn hạ tầng Spring Security reactive hoặc mã ứng dụng đặt một identity đã được xác minh.
+Nor does context appear automatically merely because the application receives an HTTP request. An appropriate component must supply the data, such as reactive Spring Security infrastructure or application code setting a verified identity.
 
-## 4. Xây dựng auditor đọc từ Reactor Context
+## 4. Building an auditor that reads from Reactor Context
 
-Ví dụ chọn lưu mã người thực hiện dưới dạng chuỗi. Dữ liệu trong context được đóng gói bằng một record để có hợp đồng rõ ràng.
+The example stores the actor identifier as a string. Context data is wrapped in a record for a clear contract.
 
-### 4.1. Danh tính và khóa context
+### 4.1. Identity and context key
 
 ```java
 package com.example.reactiveaudit;
@@ -91,9 +91,9 @@ public record AuditIdentity(String actorId) {
 }
 ```
 
-Khóa context được chọn là `AuditIdentity.class`; giá trị tương ứng phải là một `AuditIdentity`. Bên ghi và bên đọc phải dùng cùng khóa và cùng hợp đồng kiểu.
+The chosen context key is `AuditIdentity.class`; the associated value must be an `AuditIdentity`. Writers and readers must use the exact same key and type contract.
 
-Identity này nên được tạo từ nguồn do ứng dụng kiểm soát. Không lấy một tham số tùy ý trong request rồi coi nó là người thực hiện đã được xác thực.
+This identity should be constructed from an application-controlled source. Do not take an arbitrary request parameter and treat it as an authenticated actor.
 
 ### 4.2. Implementation
 
@@ -117,25 +117,25 @@ public final class ReactorContextAuditorAware
 }
 ```
 
-Luồng xử lý:
+Processing flow:
 
 ```text
-Subscriber bắt đầu thực thi
-    -> deferContextual nhận ContextView
-    -> đọc AuditIdentity bằng khóa đã thống nhất
-    -> phát actorId
-    -> auditing infrastructure nhận auditor
+Subscriber begins execution
+    -> deferContextual receives ContextView
+    -> reads AuditIdentity using the agreed key
+    -> emits actorId
+    -> auditing infrastructure receives the auditor
 ```
 
-`deferContextual` đọc context khi publisher được subscribe, thay vì cố chụp danh tính từ lúc xây dựng pipeline.
+`deferContextual` reads the context when the publisher is subscribed to, instead of attempting to capture identity when building the pipeline.
 
-Khi khóa không tồn tại, implementation trên trả `Mono.empty()`. Đây là chính sách “không biết auditor”, chưa phải chính sách bắt buộc từ chối thao tác ghi.
+When the key is absent, the implementation above returns `Mono.empty()`. That is an "unknown auditor" policy, not a strict policy that rejects write operations.
 
-## 5. contextWrite phải bao quanh đúng công việc
+## 5. contextWrite must wrap the right work
 
-### 5.1. Cách đặt có hiệu lực
+### 5.1. An effective placement
 
-Với một publisher đọc auditor:
+Given a publisher that reads the auditor:
 
 ```java
 ReactiveAuditorAware<String> auditorAware =
@@ -148,13 +148,13 @@ Mono<String> currentAuditor = auditorAware.getCurrentAuditor()
                         new AuditIdentity("user-42")));
 ```
 
-Khi subscribe, kết quả mong đợi là `user-42`.
+Upon subscription, the expected result is `user-42`.
 
-Reactor Context được truyền theo hướng subscription từ downstream lên upstream. Vì vậy, `contextWrite` thường nằm phía sau đoạn pipeline cần đọc context trong cách viết chuỗi phương thức.
+Reactor Context propagates along the subscription direction from downstream to upstream. Thus, `contextWrite` usually sits after the pipeline segment that needs to read the context in fluent method chaining.
 
-Tài liệu [Adding a Context to a Reactive Sequence](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html) giải thích tính bất biến, phạm vi subscriber và ảnh hưởng của vị trí operator.
+[Adding a Context to a Reactive Sequence](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html) explains immutability, subscriber scope, and the effect of operator placement.
 
-### 5.2. Một vị trí không bao phủ phần đọc
+### 5.2. A placement that does not cover the read
 
 ```java
 Mono<String> missingAuditor = Mono.just("start")
@@ -165,11 +165,11 @@ Mono<String> missingAuditor = Mono.just("start")
         .flatMap(ignored -> auditorAware.getCurrentAuditor());
 ```
 
-Không có context bổ sung từ bên ngoài, đoạn đọc auditor trong `flatMap` phía sau không nhìn thấy identity được đặt chỉ cho phần upstream trước đó.
+Without additional context from outside, the auditor lookup inside the subsequent `flatMap` does not see the identity written only for the earlier upstream segment.
 
-Với implementation ở mục 4, publisher này được kỳ vọng hoàn thành rỗng.
+With the implementation in section 4, this publisher is expected to complete empty.
 
-Một cách sửa là đặt context cho toàn đoạn công việc:
+One fix is to write the context for the entire work segment:
 
 ```java
 Mono<String> resolvedAuditor = Mono.just("start")
@@ -180,17 +180,17 @@ Mono<String> resolvedAuditor = Mono.just("start")
                         new AuditIdentity("user-42")));
 ```
 
-### 5.3. Context của một nhánh không tự đổi các nhánh khác
+### 5.3. One branch's context does not automatically change other branches
 
-Trong `flatMap`, `contextWrite` trên một inner publisher có phạm vi của nhánh đó. Điều này hữu ích khi từng công việc cần một identity riêng.
+Inside `flatMap`, `contextWrite` on an inner publisher is scoped to that branch. This is useful when individual tasks require distinct identities.
 
-Không giả định việc đặt identity cho một lần lưu sẽ tự cập nhật context của tất cả thao tác viết tiếp theo trong chuỗi. Hãy bao quanh đúng operation hoặc đúng đoạn workflow cần cùng danh tính.
+Do not assume setting identity for one save automatically updates the context for all subsequent writes in the chain. Wrap the exact operation or workflow segment that should share that identity.
 
-Ngoài ra, `Context.put` trả về context mới. Khi dùng lambda, phải trả lại kết quả mới; gọi `put` rồi trả context cũ sẽ không áp dụng thay đổi như mong đợi.
+Additionally, `Context.put` returns a new context. When using a lambda, return the new result; calling `put` and returning the old context will not apply the change as intended.
 
-## 6. Tích hợp với reactive auditing của MongoDB
+## 6. Integrating with reactive MongoDB auditing
 
-### 6.1. Cấu hình hạ tầng
+### 6.1. Infrastructure configuration
 
 ```java
 package com.example.reactiveaudit;
@@ -213,13 +213,13 @@ public class ReactiveAuditConfiguration {
 }
 ```
 
-Ví dụ giả định ứng dụng đã cấu hình kết nối MongoDB reactive, repository scanning và dependency phù hợp. Các lớp minh họa dùng Java 17 trở lên.
+The example assumes the application already has reactive MongoDB connection settings, repository scanning, and matching dependencies configured. Illustrative classes target Java 17 or newer.
 
-`auditorAwareRef` chọn rõ bean cung cấp auditor. `modifyOnCreate=true` thể hiện rằng entity mới cũng được đánh dấu đã sửa khi tạo. Xem [EnableReactiveMongoAuditing API](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/config/EnableReactiveMongoAuditing.html).
+`auditorAwareRef` explicitly selects the bean providing the auditor. `modifyOnCreate=true` indicates that new entities are also marked modified upon creation. See [EnableReactiveMongoAuditing API](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/config/EnableReactiveMongoAuditing.html).
 
-Đăng ký bean `ReactiveAuditorAware` chưa thay thế bước kích hoạt auditing của store. Xem thêm [MongoDB Auditing](https://docs.spring.io/spring-data/mongodb/reference/mongodb/auditing.html).
+Registering a `ReactiveAuditorAware` bean does not replace enabling auditing for the store. See also [MongoDB Auditing](https://docs.spring.io/spring-data/mongodb/reference/mongodb/auditing.html).
 
-### 6.2. Entity và repository
+### 6.2. Entity and repository
 
 ```java
 package com.example.reactiveaudit;
@@ -282,23 +282,23 @@ public interface AuditedNoteRepository
 }
 ```
 
-Các trường auditor đều có kiểu `String`, phù hợp với `ReactiveAuditorAware<String>`. Không cần truyền `createdBy` và `lastModifiedBy` từ dữ liệu nhập của người dùng trong ví dụ này.
+Both auditor fields have type `String`, matching `ReactiveAuditorAware<String>`. There is no need to accept `createdBy` and `lastModifiedBy` from user input in this example.
 
-### 6.3. Tạo bởi A, sửa bởi B
+### 6.3. Created by A, modified by B
 
-Đoạn dưới giả định đã có bean `repository`:
+The snippet below assumes a `repository` bean is available:
 
 ```java
 Mono<AuditedNote> workflow =
         Mono.defer(() ->
                 repository.save(
-                        new AuditedNote("Bản nháp")))
+                        new AuditedNote("Draft")))
             .contextWrite(context ->
                     context.put(
                             AuditIdentity.class,
                             new AuditIdentity("user-a")))
             .flatMap(note -> {
-                note.setTitle("Đã cập nhật");
+                note.setTitle("Updated");
 
                 return repository.save(note)
                         .contextWrite(context ->
@@ -311,25 +311,25 @@ Mono<AuditedNote> readback = workflow.flatMap(note ->
         repository.findById(note.getId()));
 ```
 
-`Mono.defer` tạo entity mới cho mỗi subscription vào workflow. Điều này tránh vô tình dùng lại cùng một object mutable đã được gán id hoặc audit metadata từ subscription trước.
+`Mono.defer` instantiates a fresh entity for each subscription to the workflow. This avoids accidentally reusing the same mutable object already populated with an ID or audit metadata from a previous subscription.
 
-Khi subscribe một lần và các thao tác đều thành công, kỳ vọng cuối cùng:
+When subscribed once and all operations succeed, final expectations are:
 
-| Thuộc tính | Giá trị |
+| Property | Value |
 | --- | --- |
-| `title` | `Đã cập nhật` |
+| `title` | `Updated` |
 | `createdBy` | `user-a` |
 | `lastModifiedBy` | `user-b` |
 
-Lần đọc lại không tự đổi người sửa thành danh tính của người đang đọc. Auditor của thao tác ghi và người đọc dữ liệu là hai khái niệm khác nhau.
+Reading the entity back does not change the modifier to the reader's identity. A write operation's auditor and the data reader are two different concepts.
 
-Kỳ vọng còn phụ thuộc việc store nhận diện entity mới hay đã tồn tại đúng. Nếu tự gán id hoặc tùy biến `isNew`, cần xác minh riêng việc phân biệt tạo mới với sửa.
+Expectations also depend on the store accurately distinguishing new vs. existing entities. If you assign IDs manually or customize `isNew`, verify creation vs. modification detection separately.
 
-## 7. Khi đã dùng Spring Security reactive
+## 7. When already using reactive Spring Security
 
-Nếu danh tính đã nằm trong security context reactive, có thể đọc trực tiếp qua `ReactiveSecurityContextHolder` thay vì tạo thêm một khóa identity riêng chỉ để sao chép dữ liệu.
+If the identity already resides in the reactive security context, you can read directly via `ReactiveSecurityContextHolder` rather than adding another identity key solely to duplicate data.
 
-Một implementation thay thế:
+An alternative implementation:
 
 ```java
 package com.example.reactiveaudit;
@@ -359,34 +359,34 @@ public final class SecurityReactiveAuditorAware
 }
 ```
 
-Đây là phương án thay thế cho provider ở mục 4. Nếu đăng ký nhiều provider, cần chọn bean rõ ràng trong cấu hình auditing.
+This is an alternative to the provider in section 4. If you register multiple providers, specify the chosen bean explicitly in the auditing configuration.
 
-Các điểm cần hiểu:
+Key points to understand:
 
-- `ReactiveSecurityContextHolder` đọc security context từ Reactor Context.
-- Không thay nó bằng lời gọi imperative `SecurityContextHolder` rồi kỳ vọng luôn nhận đúng danh tính của pipeline.
-- Trạng thái `isAuthenticated` cần được hiểu cùng mô hình authentication của ứng dụng; ví dụ chủ động loại anonymous token.
-- `Authentication.getName()` chỉ phù hợp nếu ứng dụng đã chọn giá trị đó làm định danh audit.
+- `ReactiveSecurityContextHolder` reads the security context from the Reactor Context.
+- Do not replace it with imperative calls to `SecurityContextHolder` and expect to always receive the pipeline's identity.
+- `isAuthenticated` status must be interpreted alongside your application's authentication model; the example explicitly excludes anonymous tokens.
+- `Authentication.getName()` is only appropriate if the application has chosen that value as its audit identifier.
 
-Nếu cần mã tài khoản bất biến, hãy ánh xạ principal sang mã đó theo hợp đồng của hệ thống. Không mặc định principal luôn có một class domain cụ thể hoặc luôn là `UserDetails`.
+If you need an immutable account ID, map the principal to that ID per your system's contract. Do not assume the principal is always a specific domain class or always a `UserDetails`.
 
-Xem [ReactiveSecurityContextHolder API](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/core/context/ReactiveSecurityContextHolder.html) và ví dụ reactive auditor trong [Commons Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html).
+See [ReactiveSecurityContextHolder API](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/core/context/ReactiveSecurityContextHolder.html) and the reactive auditor example in [Commons Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html).
 
-## 8. Chọn chính sách khi không có auditor
+## 8. Choosing a policy when no auditor is present
 
-### 8.1. Chấp nhận trạng thái chưa biết
+### 8.1. Accepting the unknown state
 
-Implementation ở mục 4 hoàn thành rỗng khi context thiếu identity. Theo hợp đồng SPI, đó là một kết quả hợp lệ.
+The implementation in section 4 completes empty when the context lacks an identity. Under the SPI contract, that is a valid result.
 
-Không suy ra rằng mọi trường audit sẽ tự bị đặt thành null. Đối với entity đã có metadata, hành vi cập nhật còn phụ thuộc auditing handler, trạng thái entity và mapping.
+Do not assume every audit field will automatically be set to `null`. For an entity that already has metadata, update behavior still depends on the auditing handler, entity state, and mapping.
 
-Trong implementation `ReactiveAuditingHandler` nhánh 3.5.x, auditor rỗng được chuyển thành trạng thái không có auditor để tiếp tục xử lý. Xem [ReactiveAuditingHandler 3.5.x](https://github.com/spring-projects/spring-data-commons/blob/3.5.x/src/main/java/org/springframework/data/auditing/ReactiveAuditingHandler.java).
+In the `ReactiveAuditingHandler` implementation on the 3.5.x branch, an empty auditor is converted into an absent-auditor state so processing continues. See [ReactiveAuditingHandler 3.5.x](https://github.com/spring-projects/spring-data-commons/blob/3.5.x/src/main/java/org/springframework/data/auditing/ReactiveAuditingHandler.java).
 
-Nếu thao tác bắt buộc phải có người thực hiện, chỉ trả `Mono.empty()` không diễn đạt đủ chính sách đó.
+If an operation strictly requires an actor, returning `Mono.empty()` alone does not enforce that policy.
 
-### 8.2. Bắt buộc phải có identity
+### 8.2. Requiring an identity
 
-Có thể định nghĩa provider theo chính sách yêu cầu auditor:
+You can define a provider enforcing a required-auditor policy:
 
 ```java
 ReactiveAuditorAware<String> requiredAuditor =
@@ -397,55 +397,55 @@ ReactiveAuditorAware<String> requiredAuditor =
                                 "Auditor is required")));
 ```
 
-Đây là ví dụ tạo provider thay thế, không phải đăng ký thêm một bean mà chưa chọn provider được sử dụng.
+This is an example of creating an alternative provider, not registering an extra bean without choosing which provider is used.
 
-Lỗi tham gia vào reactive pipeline. Không nuốt lỗi bằng `onErrorResume` rồi tiếp tục coi thao tác như đã được audit đầy đủ.
+The error enters the reactive pipeline. Do not swallow it with `onErrorResume` and continue treating the operation as properly audited.
 
-Auditing vẫn không thay thế authorization. Quyền thực hiện thao tác phải được kiểm soát theo thiết kế của ứng dụng.
+Auditing still does not replace authorization. Permission to perform the operation must be enforced according to application design.
 
-### 8.3. Công việc nền dùng identity hệ thống tường minh
+### 8.3. Background jobs use an explicit system identity
 
-Một job không có HTTP request có thể chủ động cung cấp:
+A job without an HTTP request can explicitly supply one:
 
 ```java
 Mono<AuditedNote> jobWrite =
         Mono.defer(() ->
                 repository.save(
-                        new AuditedNote("Tổng hợp định kỳ")))
+                        new AuditedNote("Periodic summary")))
             .contextWrite(context ->
                     context.put(
                             AuditIdentity.class,
                             new AuditIdentity("system:scheduled-job")));
 ```
 
-Điều này khác với việc tự động dùng `system` cho mọi request bị thiếu context.
+This differs from automatically defaulting to `system` for every request missing context.
 
-| Tình huống | Chính sách phù hợp cần được quyết định |
+| Situation | Policy decision required |
 | --- | --- |
-| Người dùng đã xác thực | Identity từ nguồn xác thực của ứng dụng |
-| Job được hệ thống chủ động chạy | Identity hệ thống được cấp rõ ràng |
-| Context bị mất ngoài ý muốn | Phát hiện lỗi hoặc xử lý theo hợp đồng đã chọn |
-| Thao tác cho phép không có người thực hiện | Auditor rỗng có chủ đích |
+| Authenticated user | Identity from the application's authentication source |
+| System-initiated job | Explicitly granted system identity |
+| Context lost unexpectedly | Fail fast or handle according to the chosen contract |
+| Operation allowed without an actor | Intentionally empty auditor |
 
-Không dùng fallback để che lỗi truyền context mà chưa phân biệt những tình huống này.
+Do not use a fallback to mask context-propagation bugs without distinguishing these situations.
 
-## 9. Những cách làm gây sai danh tính
+## 9. Practices that cause wrong identities
 
-### 9.1. Chụp danh tính quá sớm
+### 9.1. Capturing identity too early
 
 ```text
-Khởi tạo singleton
-    -> đọc current user một lần
-    -> giữ lại cho mọi lần ghi sau đó
+Singleton initialization
+    -> reads current user once
+    -> retains it for every subsequent write
 ```
 
-Cách này không phản ánh danh tính của subscriber hiện tại.
+This approach does not reflect the current subscriber's identity.
 
-Ngay cả `Mono.defer` cũng không biến một nguồn dữ liệu sai thành đúng: trì hoãn việc đọc `ThreadLocal` không tự tạo hợp đồng truyền danh tính giữa các scheduler.
+Even `Mono.defer` does not turn the wrong data source into the right one: deferring a `ThreadLocal` read does not automatically create an identity-propagation contract across schedulers.
 
-### 9.2. Cache kết quả auditor trên publisher dùng chung
+### 9.2. Caching the auditor result on a shared publisher
 
-Một mẫu cần tránh:
+A pattern to avoid:
 
 ```java
 private final Mono<String> sharedAuditor =
@@ -454,31 +454,31 @@ private final Mono<String> sharedAuditor =
                 .cache();
 ```
 
-Nếu publisher này được dùng chung giữa nhiều request, kết quả của lần subscription đầu có thể được phát lại cho các subscriber sau. Auditor không còn được đọc riêng theo context của từng subscriber.
+If this publisher is shared across multiple requests, the result of the first subscription may be replayed to later subscribers. The auditor is no longer read per subscriber context.
 
-Vấn đề ở đây là phạm vi của cache kết quả trên publisher dùng chung. Không suy rộng rằng mọi cách cache cục bộ trong một workflow đều có cùng hành vi; phạm vi dữ liệu phải được xác định rõ.
+The issue here is the scope of caching the result on a shared publisher. Do not generalize that every local cache within a single workflow behaves the same; data scope must be explicitly defined.
 
-### 9.3. Tách subscription của thao tác ghi
+### 9.3. Decoupling the write subscription
 
 ```java
 repository.save(note).subscribe();
 ```
 
-Lời gọi như vậy bên trong service đang được một pipeline khác sử dụng tạo một subscription riêng. Không được giả định nó tự kế thừa context và vòng đời lỗi của caller.
+Such a call inside a service used by another pipeline creates a separate subscription. You cannot assume it inherits the caller's context and error lifecycle.
 
-Hãy trả publisher và ghép công việc bằng `flatMap`, `then` hoặc operator phù hợp, để bên gọi quản lý cùng một pipeline.
+Return the publisher and compose work with `flatMap`, `then`, or an appropriate operator so the caller manages a single pipeline.
 
-### 9.4. Cho rằng đổi scheduler luôn làm mất Reactor Context
+### 9.4. Assuming scheduler switches always lose Reactor Context
 
-Đổi scheduler không tự đồng nghĩa context bị mất trong một pipeline Reactor được ghép đúng. Đây là điểm khác với việc dựa vào ThreadLocal.
+Switching schedulers does not automatically lose context in a properly composed Reactor pipeline. That is where it differs from relying on `ThreadLocal`.
 
-Khi thiếu auditor, trước tiên kiểm tra vị trí `contextWrite`, các subscription bị tách và ranh giới tích hợp. Không chỉ thêm `publishOn` hoặc `subscribeOn` để thử khắc phục lỗi danh tính.
+When an auditor is missing, first inspect `contextWrite` placement, detached subscriptions, and integration boundaries. Do not simply add `publishOn` or `subscribeOn` trying to work around identity bugs.
 
-## 10. Kiểm tra riêng provider và đường persistence
+## 10. Testing the provider and persistence path separately
 
-### 10.1. Kiểm tra publisher của auditor
+### 10.1. Testing the auditor publisher
 
-Các ví dụ kiểm tra sau dùng JUnit Jupiter và `reactor-test`. Chúng kiểm tra hành vi context, chưa cần database.
+The following test examples use JUnit Jupiter and `reactor-test`. They test context behavior without needing a database.
 
 ```java
 package com.example.reactiveaudit;
@@ -544,29 +544,29 @@ class ReactorContextAuditorAwareTest {
 }
 ```
 
-Cùng một publisher `source` ở phép kiểm tra đầu được subscribe với các context khác nhau. Vì nó đọc context theo subscription và không cache kết quả dùng chung, mỗi subscriber nhận đúng kết quả của mình.
+The same `source` publisher in the first test is subscribed to with different contexts. Because it reads context per subscription and does not cache a shared result, each subscriber receives its own result.
 
-`StepVerifier` thực thi phép kiểm tra khi gọi các phương thức kết thúc như `verifyComplete`. Xem [Reactor Testing](https://projectreactor.io/docs/core/release/reference/testing.html).
+`StepVerifier` executes the test when terminal methods such as `verifyComplete` are called. See [Reactor Testing](https://projectreactor.io/docs/core/release/reference/testing.html).
 
-### 10.2. Kiểm tra tích hợp auditing của store
+### 10.2. Testing store auditing integration
 
-Provider hoạt động đúng chưa chứng minh entity đã được ghi audit metadata.
+A properly working provider does not prove entities are persisted with audit metadata.
 
-Với workflow ở mục 6, cần kiểm tra:
+For the workflow in section 6, verify:
 
-1. Tạo entity mới với `user-a`.
-2. Xác nhận metadata tạo và sửa phù hợp với `modifyOnCreate`.
-3. Sửa entity đã có id với `user-b`.
-4. Đọc lại từ store.
-5. Xác nhận `createdBy` vẫn là `user-a` và `lastModifiedBy` là `user-b`.
-6. Thử trường hợp không có context theo chính sách đã chọn.
-7. Chạy các workflow độc lập có identity khác nhau, xác nhận không bị dùng lẫn auditor.
+1. Create a new entity with `user-a`.
+2. Verify creation and modification metadata align with `modifyOnCreate`.
+3. Modify the entity that already has an ID with `user-b`.
+4. Read back from the store.
+5. Verify `createdBy` remains `user-a` and `lastModifiedBy` is `user-b`.
+6. Test the missing-context case according to your chosen policy.
+7. Run independent workflows with distinct identities and verify auditors do not leak across them.
 
-Không dùng một entity mutable duy nhất cho nhiều subscription đồng thời trong phép kiểm tra. Khi đó, object bị chia sẻ có thể gây lỗi độc lập với Reactor Context.
+Do not share a single mutable entity across multiple concurrent subscriptions in tests. Doing so introduces shared-object bugs unrelated to Reactor Context.
 
-## 11. Áp dụng cho R2DBC và giới hạn đường ghi
+## 11. Applying to R2DBC and write-path limits
 
-Với R2DBC, module có annotation riêng để kích hoạt auditing:
+For R2DBC, the module provides its own annotation to enable auditing:
 
 ```java
 import org.springframework.data.r2dbc.config.EnableR2dbcAuditing;
@@ -574,45 +574,45 @@ import org.springframework.data.r2dbc.config.EnableR2dbcAuditing;
 @EnableR2dbcAuditing(auditorAwareRef = "reactorAuditorAware")
 ```
 
-Đây là phần annotation/import minh họa cho cấu hình R2DBC tương ứng. Không ghép annotation này vào một ứng dụng chỉ có MongoDB rồi kỳ vọng có thêm auditing cho cơ sở dữ liệu quan hệ.
+This is an illustrative annotation/import for the corresponding R2DBC configuration. Do not drop this annotation into a MongoDB-only application and expect auditing for a relational database as well.
 
-Provider `ReactiveAuditorAware<String>` có thể dùng lại nếu các trường audit và nguồn identity có cùng hợp đồng. Model, mapping, schema và hạ tầng store vẫn phải được cấu hình riêng. Xem [R2DBC Auditing](https://docs.spring.io/spring-data/relational/reference/r2dbc/auditing.html).
+The `ReactiveAuditorAware<String>` provider can be reused if the audit fields and identity source share the same contract. Models, mappings, schemas, and store infrastructure still must be configured separately. See [R2DBC Auditing](https://docs.spring.io/spring-data/relational/reference/r2dbc/auditing.html).
 
-Reactor Context chỉ cung cấp dữ liệu cho đường xử lý đang sử dụng nó. Nó không khiến một modifying query, native SQL hoặc driver API tự tham gia vào auditing callback của entity.
+Reactor Context supplies data only to processing paths that consult it. It does not make a modifying query, native SQL, or direct driver API participate in entity auditing callbacks.
 
-Nếu một đường update bỏ qua auditing của store, cần xử lý metadata tường minh theo thiết kế của đường đó. Không kết luận context sai chỉ vì một API không kích hoạt auditing ngay từ đầu.
+If an update path bypasses store auditing, handle metadata explicitly in that path's design. Do not blame the context just because an API never triggers auditing in the first place.
 
-Ngoài ra, actor id, tenant id và correlation id có vai trò khác nhau. Lưu người sửa không tự thiết lập phạm vi tenant; lưu correlation id không tự tạo lịch sử thay đổi đầy đủ.
+Additionally, actor ID, tenant ID, and correlation ID serve different roles. Storing the modifier does not establish tenant scoping; storing a correlation ID does not create a complete change history.
 
-## 12. Chẩn đoán theo từng mắt xích
+## 12. Link-by-link troubleshooting
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to check |
 | --- | --- |
-| getCurrentAuditor trả rỗng | Khóa context, vị trí contextWrite và chính sách identity |
-| Auditor đúng trong unit test nhưng trường vẫn rỗng | Cấu hình auditing, bean được chọn, annotation và mapping |
-| createdBy không được gán như kỳ vọng | Store có nhận diện đúng entity mới hay không |
-| Request sau nhận auditor của request trước | Field dùng chung, publisher cache hoặc object mutable dùng chung |
-| Chỉ API reactive không có audit | Có dùng đúng ReactiveAuditorAware và cấu hình reactive của store không |
-| Context có trong controller nhưng không có khi ghi | Subscription bị tách hoặc phạm vi context không bao phủ thao tác |
-| Job nền không có user | Job đã được cấp identity hệ thống tường minh chưa |
-| Đọc lại không thay lastModifiedBy | Đây có thể là hành vi đúng: đọc không phải sửa |
-| Auditor lookup tự gọi lại vô hạn | Provider có gọi đường lưu entity đang được audit hay không |
+| `getCurrentAuditor` completes empty | Context key, `contextWrite` placement, and identity policy |
+| Auditor passes unit tests, but fields remain empty | Auditing configuration, selected bean, annotations, and mapping |
+| `createdBy` is not populated as expected | Whether the store accurately detects the entity as new |
+| Later request gets the earlier request's auditor | Shared field, cached publisher, or shared mutable object |
+| Only reactive APIs lack auditing | Whether `ReactiveAuditorAware` and reactive store configuration are used |
+| Context exists in controller, missing at write time | Detached subscription or context scope does not cover the operation |
+| Background job lacks a user | Whether the job was given an explicit system identity |
+| Reading back does not change `lastModifiedBy` | This may be expected: reading is not modifying |
+| Auditor lookup recurses infinitely | Whether the provider triggers an audited save on the entity being audited |
 
-Nếu cần tra cứu auditor từ dịch vụ hoặc database, giữ việc tra cứu trong publisher không blocking. Tránh gọi một thao tác lưu có auditing từ chính provider để tìm auditor, vì có thể tạo vòng phụ thuộc lặp lại.
+If you must look up the auditor from a service or database, keep the lookup inside a non-blocking publisher. Avoid calling an audited save operation from inside the provider itself while resolving the auditor, as that can create an infinite dependency loop.
 
-Phần lớn trường hợp nên trả một định danh phù hợp đã có trong context, thay vì tải lại toàn bộ user entity chỉ để ghi mã người thực hiện.
+In most cases, return an appropriate identifier already present in the context rather than loading an entire user entity solely to record the actor ID.
 
-## 13. Bài thực hành
+## 13. Hands-on exercise
 
-Thực hiện với một store reactive đã chọn:
+Practice with a chosen reactive store:
 
-1. Tạo identity bất biến và thống nhất khóa context.
-2. Triển khai provider dùng `deferContextual`.
-3. Kích hoạt auditing đúng module và chọn bean tường minh.
-4. Tạo bởi A, sửa bởi B và đọc lại dữ liệu audit.
-5. Kiểm tra context đúng vị trí và sai vị trí.
-6. Kiểm tra hai subscriber có danh tính khác nhau cùng dùng một publisher đọc context.
-7. Chọn rõ chính sách cho request thiếu identity và cho job hệ thống.
-8. Nếu ứng dụng dùng Spring Security reactive, so sánh phương án đọc security context trực tiếp với identity riêng của ứng dụng.
+1. Create an immutable identity type and agree on a context key.
+2. Implement a provider using `deferContextual`.
+3. Enable auditing for the right module and select the bean explicitly.
+4. Create as A, modify as B, and read back the audit data.
+5. Test both correct and misplaced `contextWrite` scopes.
+6. Test two subscribers with different identities sharing one context-reading publisher.
+7. Choose explicit policies for requests missing identity and for system jobs.
+8. If using reactive Spring Security, compare reading the security context directly versus using a custom application identity.
 
-Bài thực hành đạt yêu cầu khi bạn lần theo được **nguồn danh tính**, **phạm vi subscriber**, **thời điểm đọc context**, **provider được auditing sử dụng** và **metadata thực sự được lưu**, đồng thời giải thích được hành vi khi context không có auditor.
+The exercise succeeds when you can trace **the identity source**, **subscriber scope**, **when context is read**, **which provider auditing uses**, and **the metadata actually persisted**, while also explaining behavior when the context contains no auditor.

@@ -1,55 +1,55 @@
-# Module entry span như điểm bắt đầu của tương tác
+# Module Entry Span as the Starting Point of an Interaction
 
-Trong một ứng dụng **Spring Boot** được tổ chức bằng **Spring Modulith**, mỗi application module đại diện cho một phần nghiệp vụ có API và ranh giới phụ thuộc rõ ràng. Sơ đồ mô-đun mô tả cấu trúc dự kiến; còn **module entry span** cho biết một lệnh gọi đã thực sự đi vào mô-đun nào, ở phương thức nào và tại thời điểm nào khi ứng dụng đang chạy. Đây là một điểm quan sát hữu ích để đối chiếu kiến trúc với hành vi thực tế.
+In a **Spring Boot** application organized with **Spring Modulith**, each application module represents a business capability with clear APIs and dependency boundaries. The module diagram describes the intended structure, while a **module entry span** reveals which module a call actually entered, through which method, and at what time while the application is running. It is a valuable observation point for comparing architecture against runtime behavior.
 
-Bài học thuộc chương **Mô hình quan sát**, tập trung vào cách đọc module entry span, cách nó xuất hiện qua các tương tác đồng bộ và sự kiện, cùng những giới hạn cần nhớ khi phân tích trace.
+This lesson belongs to the **Observability Model** chapter, focusing on how to read module entry spans, how they appear across synchronous interactions and events, and what limitations to keep in mind when analyzing traces.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích module entry span và phân biệt nó với HTTP server span, root span và span bên trong mô-đun.
-2. Xác định những lời gọi nào có khả năng tạo module entry span và những lời gọi nào không.
-3. Đọc các thuộc tính `module.identifier`, `module.name`, `module.invocation-type` và `module.method`.
-4. Theo dõi đường đi từ một module sang module khác, kể cả khi giao tiếp bằng application event.
-5. Thiết lập môi trường quan sát và sử dụng trace để kiểm chứng luồng tương tác ở mức ranh giới mô-đun.
+1. Explain what a module entry span is and distinguish it from an HTTP server span, a root span, and spans internal to a module.
+2. Identify which calls are likely to produce a module entry span and which are not.
+3. Read the `module.identifier`, `module.name`, `module.invocation-type`, and `module.method` attributes.
+4. Follow execution paths from one module to another, including communication via application events.
+5. Configure an observability setup and use traces to verify interaction flows at module boundaries.
 
-## 2. Module entry span là gì?
+## 2. What Is a Module Entry Span?
 
-Trong distributed tracing, **span** biểu diễn một đơn vị công việc có thời điểm bắt đầu, kết thúc, thời lượng, thuộc tính và mối quan hệ với span khác. Nhiều span có thể cùng thuộc một **trace**, được liên kết bằng trace ID và quan hệ parent–child khi ngữ cảnh tracing được truyền đúng.
+In distributed tracing, a **span** represents a unit of work with a start time, end time, duration, attributes, and relationships to other spans. Multiple spans can belong to the same **trace**, linked by a trace ID and parent–child relationships when tracing context propagates properly.
 
-**Module entry span** là span được tạo khi cơ chế observability của Spring Modulith nhận diện một lần đi vào **điểm truy cập (entry point)** của application module. Nó đánh dấu việc hệ thống bắt đầu xử lý tại ranh giới được quan sát của mô-đun, chẳng hạn:
+A **module entry span** is a span created when Spring Modulith's observability support detects an entry into an **entry point** of an application module. It marks the start of processing at the observed boundary of that module, for example:
 
-- Một Spring bean thuộc API của module `orders` được module `checkout` gọi.
-- Một Spring bean thuộc API của module `payment` được module `orders` gọi.
-- Một application event listener thuộc module `inventory` được kích hoạt để xử lý sự kiện từ module khác.
+- A Spring bean belonging to the `orders` module's API is called by the `checkout` module.
+- A Spring bean belonging to the `payment` module's API is called by the `orders` module.
+- An application event listener belonging to the `inventory` module is triggered to process an event from another module.
 
-Spring Modulith dùng cơ chế quan sát trên các Spring component được nhận diện ở API/entry point của module; các lời gọi được chặn qua interceptor để tạo observation và, khi có tracing phù hợp, tạo span. Điều này cho phép theo dõi **tương tác tại ranh giới mô-đun** mà không cần tự gắn span vào mọi phương thức nghiệp vụ.
+Spring Modulith instruments Spring components recognized at module APIs/entry points; calls are intercepted to create observations and, when tracing is configured, spans. This makes it possible to track **interactions at module boundaries** without manually adding spans to every business method.
 
-**Phân biệt điểm dễ nhầm:** Từ “entry” chỉ **đầu vào của một module**, không khẳng định đây là span đầu tiên của toàn bộ request. Một HTTP request có thể có HTTP server span trước khi vào module; một module có thể gọi module khác khiến các module entry span lồng nhau; một listener bất đồng bộ có thể bắt đầu một trace độc lập nếu không có ngữ cảnh tracing liên kết.
+**Clarifying a common misconception:** The word "entry" refers to **entering a module**, not necessarily the very first span of the entire request. An HTTP request may have an HTTP server span before entering a module; one module may call another, nesting module entry spans; an async listener may start an independent trace if no linking tracing context is present.
 
-### 2.1. So sánh các loại điểm quan sát
+### 2.1. Comparing Observation Points
 
-| Khái niệm | Điều nó biểu diễn | Ví dụ |
+| Concept | What it represents | Example |
 | --- | --- | --- |
-| **Root span** | Điểm bắt đầu của một trace theo quan hệ parent–child | Span đầu tiên của một yêu cầu khi không nhận trace context từ bên ngoài |
-| **HTTP server span** | Xử lý một HTTP request ở tầng web | `POST /orders` |
-| **Module entry span** | Bắt đầu xử lý tại một entry point của application module | `orders: OrderService.placeOrder(...)` |
-| **Span bên trong module** | Một thao tác kỹ thuật hay nghiệp vụ bên dưới | Truy vấn SQL, gọi HTTP tới hệ thống thanh toán |
-| **Event publication metric** | Số lần ứng dụng công bố một loại sự kiện | `module.events.published` |
+| **Root span** | The starting span of a trace in parent–child hierarchy | The first span of a request when no external trace context is received |
+| **HTTP server span** | Handling an HTTP request at the web layer | `POST /orders` |
+| **Module entry span** | Starting execution at an application module entry point | `orders: OrderService.placeOrder(...)` |
+| **Internal module span** | An underlying technical or business operation | SQL query, HTTP call to a payment gateway |
+| **Event publication metric** | Number of times the application publishes an event type | `module.events.published` |
 
-Một module entry span có thể là con của HTTP server span, con của module entry span khác, hoặc là điểm đầu tiên của một trace mới tùy cách luồng xử lý được kích hoạt và ngữ cảnh có được truyền hay không.
+A module entry span can be a child of an HTTP server span, a child of another module entry span, or the root of a new trace depending on how the flow is triggered and whether context is propagated.
 
-## 3. Từ kiến trúc tĩnh đến đường đi thực tế
+## 3. From Static Architecture to Actual Execution Paths
 
-Giả sử hệ thống bán hàng có các module:
+Suppose an e-commerce system has these modules:
 
-- `web` nhận request và chuyển yêu cầu nghiệp vụ.
-- `orders` tạo đơn hàng và phát sự kiện `OrderPlaced`.
-- `payments` cung cấp thao tác thanh toán cho `orders`.
-- `inventory` xử lý sự kiện đặt hàng để giữ tồn kho.
+- `web` receives requests and delegates business operations.
+- `orders` creates orders and publishes `OrderPlaced`.
+- `payments` provides payment operations for `orders`.
+- `inventory` handles the order event to reserve stock.
 
-Quan hệ phụ thuộc ở mức thiết kế có thể mô tả là `web → orders → payments` và `orders → (OrderPlaced) → inventory`. Nhưng mô hình tĩnh chưa cho biết khi một request thực sự chạy thì phương thức nào được gọi, thời gian nằm ở bước nào, hoặc listener có thực sự thực thi không.
+Design-time dependencies can be described as `web → orders → payments` and `orders → (OrderPlaced) → inventory`. Yet the static model does not tell you which methods were invoked in a real request, where time was spent, or whether the listener actually executed.
 
 ~~~mermaid
 sequenceDiagram
@@ -65,66 +65,66 @@ sequenceDiagram
     Note over O: Module entry span: orders
     O->>P: charge()
     Note over P: Module entry span: payments
-    P-->>O: Kết quả thanh toán
+    P-->>O: Payment result
     O->>E: publishEvent(OrderPlaced)
     O-->>W: orderId
-    E-->>I: on(OrderPlaced) (có thể async)
+    E-->>I: on(OrderPlaced) (possibly async)
     Note over I: Module entry span: inventory
     W-->>C: HTTP response
 ~~~
 
-Sơ đồ là **luồng xử lý logic**, không phải lời khẳng định rằng các span luôn có cùng trace ID. Nhánh `inventory` chạy bất đồng bộ cần được kiểm tra ngữ cảnh thực tế trước khi kết luận nó là span con của `orders`.
+The diagram shows a **logical processing flow**, not a guarantee that all spans share the same trace ID. For the asynchronously executed `inventory` branch, verify actual context before concluding it is a child span of `orders`.
 
-Trong trường hợp lệnh gọi bean đồng bộ trên cùng luồng, một trace thường có dạng khái niệm:
+In a synchronous bean call on the same thread, a trace conceptually looks like:
 
 ~~~text
-Trace 8f... (minh họa)
+Trace 8f... (illustrative)
 └── HTTP POST /orders                    [HTTP server span]
     └── orders: placeOrder(...)          [module entry span]
         ├── payments: charge(...)        [module entry span]
-        │   └── HTTP/DB thao tác ngoài    [span do thư viện khác tạo, nếu được instrument]
-        └── publish OrderPlaced          [thao tác phát event]
+        │   └── External HTTP/DB op      [span created by another library, if instrumented]
+        └── publish OrderPlaced          [event publication step]
 ~~~
 
-Với `@ApplicationModuleListener` chạy bất đồng bộ, module `inventory` có thể xuất hiện dưới trace khác hoặc trong một nhánh trace có ngữ cảnh được khôi phục. Tên span trong ví dụ là cách diễn đạt để dễ đọc; **không dùng những tên minh họa này làm ràng buộc kiểm thử**. Khi kiểm chứng, hãy dựa vào tag `module.*` được ghi nhận thật.
+With an asynchronous `@ApplicationModuleListener`, the `inventory` module may appear in a separate trace or in a trace branch with restored context. Span names in the example are explanatory phrasing for readability; **do not hardcode these illustrative names in tests**. When verifying, rely on the actual recorded `module.*` tags.
 
-## 4. Khi nào Spring Modulith tạo module entry span?
+## 4. When Does Spring Modulith Create a Module Entry Span?
 
-Spring Modulith nhận diện module từ cấu trúc application và các API/entry point của module. Khi bật hỗ trợ observability, nó dùng cơ chế dựa trên Spring bean để quan sát các lần truy cập vào những điểm đã được nhận diện.
+Spring Modulith detects modules from the application structure and their APIs/entry points. When observability is enabled, it uses a Spring bean–based mechanism to observe invocations entering those recognized points.
 
-### 4.1. Những trường hợp điển hình
+### 4.1. Typical Cases
 
-| Tình huống | Cách diễn giải |
+| Scenario | Interpretation |
 | --- | --- |
-| Module A gọi một bean được module B công khai | Lần đi vào API của B có thể tạo entry span của B với kiểu `bean` |
-| Application event được một listener của module B nhận | Khi listener được nhận diện và thực thi, có thể tạo entry span với kiểu `event listener` |
-| Controller/handler là entry point được framework kích hoạt | Có thể là điểm quan sát đầu vào module tùy cấu trúc module và cơ chế nhận diện ở phiên bản đang dùng |
-| Bean nội bộ của B gọi một bean nội bộ khác trong B | Không mặc nhiên tạo một entry span mới chỉ vì có thêm phương thức được gọi |
-| Gọi phương thức nội bộ qua `this.method()` | Không nên kỳ vọng proxy/interceptor của Spring tạo một module entry span mới |
-| Gọi trực tiếp một đối tượng tạo bằng `new` ngoài Spring container | Không được Spring bean instrumentation quan sát tự động |
+| Module A calls a bean exposed by module B | Entering B's API can create an entry span for B of type `bean` |
+| An application event is received by a listener in module B | When the listener is recognized and executes, it can create an entry span of type `event listener` |
+| A controller/handler is an entry point invoked by the framework | Can act as a module entry observation point depending on module layout and detection rules in your version |
+| An internal bean of B calls another internal bean in B | Does not automatically create a new entry span just because another method was called |
+| Calling an internal method via `this.method()` | Do not expect a Spring proxy/interceptor to create a new module entry span |
+| Directly calling an object instantiated with `new` outside the Spring container | Not automatically observed by Spring bean instrumentation |
 
-**Điều kiện quan trọng:** Span chỉ hiện trong backend khi các thành phần phù hợp được instrument, cấu hình tracer/exporter đã hoạt động, trace được sampling và lời gọi thực sự chạy. “Không thấy span” chưa đủ để kết luận “không có tương tác”.
+**Important condition:** Spans only appear in the backend when the relevant components are instrumented, the tracer/exporter is active, the trace is sampled, and the call actually runs. "No span observed" is not enough to conclude "no interaction occurred."
 
-### 4.2. Bốn thuộc tính cần đọc
+### 4.2. Four Attributes to Read
 
-Tài liệu Spring Modulith công bố các tag của **Module Entry Span**:
+Spring Modulith documentation defines the tags on a **Module Entry Span**:
 
-| Tag | Ý nghĩa | Giá trị minh họa |
+| Tag | Meaning | Illustrative value |
 | --- | --- | --- |
-| `module.identifier` | Mã định danh kỹ thuật của module | `orders` |
-| `module.name` | Tên module dùng để hiển thị | `Orders` |
-| `module.invocation-type` | Hình thức đi vào module | `bean` hoặc `event listener` |
-| `module.method` | Phương thức được thực thi ở entry point | `placeOrder` hoặc tên phương thức tương ứng |
+| `module.identifier` | Technical identifier of the module | `orders` |
+| `module.name` | Human-readable display name of the module | `Orders` |
+| `module.invocation-type` | How the module was entered | `bean` or `event listener` |
+| `module.method` | Method executed at the entry point | `placeOrder` or corresponding method name |
 
-Nhờ các thuộc tính này, có thể trả lời: “Yêu cầu đã đi vào module nào?”, “Qua bean call hay event listener?”, “Phương thức entry nào đang tốn thời gian?”.
+These attributes answer: "Which module did the request enter?", "Via a bean call or an event listener?", and "Which entry method is taking time?".
 
-Không gán các giá trị có số lượng biến thể quá lớn như order ID, email, token hay dữ liệu cá nhân vào tag đo đạc. Khi cần liên hệ một giao dịch cụ thể, ưu tiên sử dụng trace ID và cơ chế log correlation phù hợp; không biến thông tin nhạy cảm thành nhãn metric.
+Do not assign high-cardinality values such as order IDs, emails, tokens, or personal data to measurement tags. When correlating a specific transaction, use trace IDs and proper log correlation; never turn sensitive information into metric labels.
 
-## 5. Ví dụ Java: nhìn thấy một lần đi qua ranh giới module
+## 5. Java Example: Observing a Module Boundary Crossing
 
-Ví dụ sau mô tả mã rút gọn của một ứng dụng Spring Boot có base package `com.example.shop`. Các package con `orders`, `payments`, `inventory` và `web` được dùng như các module ở mức khái niệm. Đoạn mã minh họa điểm giao tiếp; phần gọi cổng thanh toán và lưu dữ liệu thực tế được lược bỏ.
+The following example shows abbreviated code for a Spring Boot application with base package `com.example.shop`. Subpackages `orders`, `payments`, `inventory`, and `web` serve as conceptual modules. The snippet illustrates interaction points; actual payment gateway calls and persistence are omitted.
 
-**API công khai của module thanh toán:**
+**Public API of the payments module:**
 
 ~~~java
 // com/example/shop/payments/PaymentService.java
@@ -138,12 +138,12 @@ import org.springframework.stereotype.Service;
 public class PaymentService {
 
     public void charge(UUID orderId, BigDecimal amount) {
-        // Minh họa: gọi cổng thanh toán hoặc cập nhật trạng thái.
+        // Illustrative: call payment gateway or update status.
     }
 }
 ~~~
 
-**Sự kiện nghiệp vụ do module đơn hàng công bố:**
+**Business event published by the orders module:**
 
 ~~~java
 // com/example/shop/orders/OrderPlaced.java
@@ -154,7 +154,7 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId) {}
 ~~~
 
-**API module đơn hàng gọi sang thanh toán và phát sự kiện:**
+**Orders module API calling payments and publishing the event:**
 
 ~~~java
 // com/example/shop/orders/OrderService.java
@@ -189,7 +189,7 @@ public class OrderService {
 }
 ~~~
 
-**Module inventory nhận sự kiện:**
+**Inventory module consuming the event:**
 
 ~~~java
 // com/example/shop/inventory/OrderPlacedHandler.java
@@ -204,23 +204,23 @@ class OrderPlacedHandler {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Minh họa: giữ hàng, cập nhật tồn kho.
+        // Illustrative: reserve stock, update inventory.
     }
 }
 ~~~
 
-Một controller trong `web` gọi `OrderService.placeOrder(...)`. Nếu tracing được cấu hình và hai service được nhận diện ở API của module, phần lời gọi đồng bộ có thể tạo các entry span tương ứng với `orders` và `payments`. `@ApplicationModuleListener` là lối viết gọn của listener giao dịch chạy bất đồng bộ và trong giao dịch riêng. Sự kiện được xử lý sau khi giao dịch nguồn commit thành công; khi đó bạn kiểm tra span của `inventory` riêng theo ngữ cảnh tracing thực tế.
+A controller in `web` calls `OrderService.placeOrder(...)`. If tracing is configured and both services are recognized as module APIs, the synchronous call chain can generate entry spans corresponding to `orders` and `payments`. `@ApplicationModuleListener` is shorthand for a transactional listener running asynchronously in its own transaction. The event is handled after the source transaction commits; at that point, inspect the `inventory` span separately according to actual tracing context.
 
-> **Phạm vi ví dụ:** Trong hệ thống thật, không nên coi một thao tác thanh toán bên ngoài là có thể rollback chỉ vì phương thức gọi được đánh dấu `@Transactional`. Thiết kế giao dịch và xử lý lỗi nghiệp vụ cần được giải quyết độc lập với instrumentation.
+> **Example scope:** In a production system, do not treat an external payment operation as rollback-safe simply because the calling method is annotated with `@Transactional`. Transaction design and business error handling must be solved independently of instrumentation.
 
-## 6. Bật observability để xuất module entry span
+## 6. Enabling Observability to Export Module Entry Spans
 
-Để quan sát được, cần **hai lớp**:
+Observability requires **two layers**:
 
-1. **Spring Modulith observability** nhận biết và instrument tương tác ở ranh giới module.
-2. **Micrometer Tracing + tracer/exporter + backend** đưa dữ liệu span tới công cụ như Grafana Tempo, Jaeger hoặc Zipkin qua cấu hình phù hợp.
+1. **Spring Modulith observability** recognizes and instruments interactions at module boundaries.
+2. **Micrometer Tracing + tracer/exporter + backend** ships span data to a tool such as Grafana Tempo, Jaeger, or Zipkin via appropriate configuration.
 
-Ví dụ cấu hình **Gradle cho một ứng dụng Spring Boot 4.2 / Spring Modulith 2.2**, với phiên bản được quản lý qua BOM hoặc dependency management tương thích:
+Example **Gradle configuration for a Spring Boot 4.2 / Spring Modulith 2.2 application**, with versions managed through a compatible BOM or dependency management:
 
 ~~~gradle
 dependencies {
@@ -230,9 +230,9 @@ dependencies {
 }
 ~~~
 
-`spring-modulith-starter-insight` tích hợp hỗ trợ **Actuator** và **observability** của Modulith; `spring-boot-starter-opentelemetry` cung cấp đường đi tracing/OTLP trong nhóm phiên bản Spring Boot nêu trên. Nếu dự án dùng phiên bản khác, phải đối chiếu artifact và cấu hình của chính phiên bản đó: chẳng hạn artifact observability được tách thành `spring-modulith-observability-core` ở nhánh mới, trong khi các nhánh cũ dùng tên `spring-modulith-observability`.
+`spring-modulith-starter-insight` bundles Modulith **Actuator** and **observability** support; `spring-boot-starter-opentelemetry` provides the tracing/OTLP pipeline in the Spring Boot version line above. If your project uses a different version, verify the exact artifacts and configuration for that version: for example, the observability artifact was split into `spring-modulith-observability-core` in newer branches, whereas older lines used `spring-modulith-observability`.
 
-Ví dụ `application.yml` dành cho môi trường thực hành với OTLP/HTTP collector ở máy cục bộ:
+Example `application.yml` for a lab environment with a local OTLP/HTTP collector:
 
 ~~~yaml
 management:
@@ -250,31 +250,31 @@ management:
           endpoint: http://localhost:4318/v1/traces
 ~~~
 
-Mức sampling `1.0` chỉ phù hợp để dễ kiểm chứng trong môi trường học/lab; trong production cần chọn tỷ lệ theo tải, chi phí và yêu cầu quan sát. Cấu hình endpoint trên giả định đã có OTLP collector nhận HTTP tại cổng 4318; nếu chưa chạy backend/collector hoặc cấu hình exporter sai thì span có thể được tạo nhưng không xuất hiện ở giao diện tracing.
+A sampling probability of `1.0` is only suitable for easy verification in learning/lab environments; in production, choose a rate suited to traffic, cost, and observability needs. The endpoint configuration above assumes an OTLP collector is listening over HTTP on port 4318; if no backend/collector is running or the exporter is misconfigured, spans may be created without ever appearing in the tracing UI.
 
-### 6.1. Các bước kiểm chứng
+### 6.1. Verification Steps
 
-1. Khởi chạy ứng dụng và backend nhận trace, xác nhận cấu hình xuất span hoạt động.
-2. Gọi endpoint nghiệp vụ thực sự đi qua `web → orders → payments`.
-3. Mở một trace của request, tìm các span có tag `module.identifier=orders` và `module.identifier=payments`.
-4. Kiểm tra `module.invocation-type` tương ứng với lần gọi bean; so sánh thời điểm, độ dài và quan hệ parent–child của chúng.
-5. Theo dõi event `OrderPlaced` và tìm listener của `inventory`. Nếu không cùng trace ID, kiểm tra luồng bất đồng bộ và context propagation trước khi kết luận listener không chạy.
-6. Nếu cần đối chiếu cấu trúc tĩnh, truy cập `GET /actuator/modulith` (khi actuator đã bật và endpoint được phép truy cập) để xem dependency graph mà Modulith nhận diện.
+1. Start the application and trace backend, confirming span export is working.
+2. Call the business endpoint that actually traverses `web → orders → payments`.
+3. Open a trace for the request and look for spans tagged `module.identifier=orders` and `module.identifier=payments`.
+4. Check `module.invocation-type` for the bean calls; compare their timestamps, durations, and parent–child relationships.
+5. Follow the `OrderPlaced` event and locate the `inventory` listener. If it does not share the same trace ID, inspect async dispatch and context propagation before concluding the listener did not run.
+6. To compare against static structure, access `GET /actuator/modulith` (when Actuator is enabled and the endpoint is exposed) to view the dependency graph detected by Modulith.
 
-**Kết quả mong đợi:** Có bằng chứng runtime cho các lần đi vào module ở luồng thực sự đã chạy. Không cần và không nên đòi hỏi mọi lệnh gọi nội bộ phải có module entry span.
+**Expected result:** Runtime evidence exists for module entries along the executed path. You neither need nor should expect every internal call to produce a module entry span.
 
-## 7. Đồng bộ, bất đồng bộ và context propagation
+## 7. Synchronous, Asynchronous, and Context Propagation
 
-Quan hệ cha–con giữa các span dựa vào **trace context**, không dựa vào việc hai module nằm cạnh nhau trong module graph.
+Parent–child relationships between spans depend on **trace context**, not on whether two modules sit next to each other in the module graph.
 
-| Luồng thực thi | Điều thường quan sát được | Cần kiểm tra |
+| Execution flow | Typical observation | What to check |
 | --- | --- | --- |
-| Bean call đồng bộ qua module A → B | Span của B thường nằm dưới context đang hoạt động của A | Bean có được instrument không? Sampling có bật không? |
-| `@EventListener` đồng bộ | Listener có thể tiếp tục dùng context của luồng phát event | Listener có thực thi và được nhận diện không? |
-| `@ApplicationModuleListener` bất đồng bộ | Listener chạy luồng/giao dịch khác; quan hệ trace phụ thuộc context được truyền | Task executor và context propagation đã cấu hình chưa? |
-| Gọi dịch vụ ngoài bằng HTTP/messaging | Cần truyền trace context qua giao thức/headers nếu muốn nối trace | Client và consumer có tracing instrumentation tương thích không? |
+| Synchronous bean call across modules A → B | B's span usually sits under A's active context | Is the bean instrumented? Is sampling enabled? |
+| Synchronous `@EventListener` | The listener can continue using the publisher thread's context | Did the listener execute and get recognized? |
+| Asynchronous `@ApplicationModuleListener` | The listener runs on a different thread/transaction; trace linkage depends on propagated context | Are the task executor and context propagation configured? |
+| Calling external services via HTTP/messaging | Must propagate trace context over protocol/headers to link traces | Do both client and consumer have compatible tracing instrumentation? |
 
-Trong Spring Boot 4.2, khi dùng `@Async` với `AsyncTaskExecutor` được tự động cấu hình, có thể bật truyền ngữ cảnh bằng:
+In Spring Boot 4.2, when using `@Async` with the auto-configured `AsyncTaskExecutor`, you can enable context propagation via:
 
 ~~~yaml
 spring:
@@ -283,73 +283,73 @@ spring:
       propagate-context: true
 ~~~
 
-Nếu tự tạo `AsyncTaskExecutor`, hãy cấu hình `ContextPropagatingTaskDecorator` cho executor đó theo tài liệu Spring Boot. Các cơ chế này giúp truyền observation context qua thread, nhưng cần kiểm tra cả thời điểm publish/commit, cách listener được gọi và backend tracing trước khi nhận định tất cả span của xử lý event chắc chắn chung một trace. Không nên tự suy quan hệ nhân quả chỉ từ thứ tự thời gian trên giao diện.
+If you define a custom `AsyncTaskExecutor`, configure `ContextPropagatingTaskDecorator` on that executor per the Spring Boot documentation. These mechanisms propagate observation context across threads, yet you must check publish/commit timing, how the listener is invoked, and your tracing backend before assuming all event-handling spans will always share one trace. Do not infer causality solely from timeline ordering in the UI.
 
-**Quan trọng:** `module.identifier` là thuộc tính mô tả module của span; `traceId` là định danh chuỗi quan sát. Hai giá trị giải quyết hai câu hỏi khác nhau: “đang ở module nào?” và “những bước nào thuộc cùng một trace?”.
+**Important:** `module.identifier` is an attribute describing the span's module; `traceId` identifies the observation chain. These two values answer two different questions: "which module am I in?" and "which steps belong to the same trace?".
 
-## 8. Đối chiếu với metric và module graph
+## 8. Cross-Referencing with Metrics and the Module Graph
 
-Module entry span trả lời câu hỏi **một lần tương tác cụ thể diễn ra như thế nào**. Các tín hiệu khác bổ sung góc nhìn:
+A module entry span answers **how a specific interaction played out**. Other signals add complementary perspectives:
 
-| Dữ liệu | Câu hỏi phù hợp | Giới hạn |
+| Data source | Appropriate questions | Limitations |
 | --- | --- | --- |
-| Module entry spans | Module nào được gọi, bằng đường nào, thời lượng bao lâu? | Chỉ thấy lời gọi đã instrument và được lấy mẫu/xuất thành công |
-| `module.events.published` | Có bao nhiêu domain event được công bố? | Số lần công bố không đồng nghĩa số lần listener xử lý thành công |
-| `module.events.published.<moduleIdentifier>.<SimpleEventTypeName>` | Một loại event cụ thể được công bố bao nhiêu lần? | Không thay thế trace của từng lần xử lý |
-| `/actuator/modulith` | Các module và dependency mà ứng dụng nhận diện là gì? | Cấu trúc được nhận diện, không phải luồng thực thi của từng request |
-| Application logs có trace ID | Khi phát sinh lỗi, dòng log nào liên quan đến trace? | Log thiếu correlation hoặc bị lọc có thể khiến thông tin đứt đoạn |
+| Module entry spans | Which module was called, via which entry point, and for how long? | Only shows instrumented calls that were sampled and exported successfully |
+| `module.events.published` | How many domain events were published? | Publish count does not mean successful listener completion count |
+| `module.events.published.<moduleIdentifier>.<SimpleEventTypeName>` | How many times was a specific event type published? | Does not replace per-execution traces |
+| `/actuator/modulith` | Which modules and dependencies does the app recognize? | Detected structure, not the runtime execution path of a single request |
+| Application logs with trace ID | When an error occurs, which log lines belong to that trace? | Missing correlation or log filtering can fragment evidence |
 
-Từ đó có thể kiểm chứng một giả thuyết kiến trúc như: “Tạo đơn hàng phải đi qua `orders` rồi `payments`, sau đó công bố `OrderPlaced`”. Dùng module graph để biết quan hệ được khai báo, trace để thấy phần chạy đồng bộ, event metric để biết sự kiện đã được publish, và quan sát listener để xác nhận bước xử lý cuối.
+From this, you can verify an architectural hypothesis such as: "Creating an order must go through `orders`, then `payments`, and then publish `OrderPlaced`." Use the module graph for declared relationships, traces for synchronous execution, event metrics to confirm publication, and listener observation to verify the final processing step.
 
-Tuy vậy, một trace **không chứng minh toàn bộ hệ thống tuân thủ ranh giới module**. Muốn phát hiện dependency bị cấm hoặc tham chiếu sai API, vẫn cần kiểm thử kiến trúc bằng cơ chế verify của Spring Modulith. Tracing cung cấp bằng chứng vận hành bổ sung, không thay thế xác minh cấu trúc.
+Still, a single trace **does not prove the whole system obeys module boundaries**. To catch forbidden dependencies or invalid API references, you still need architecture tests using Spring Modulith's verification API. Tracing provides complementary operational evidence, not a substitute for structural verification.
 
-## 9. Tình huống phân tích trace thực tế
+## 9. Practical Trace Analysis Scenarios
 
-**Tình huống A — Thanh toán chậm:** Một request mất 900 ms; module entry span `orders` dài khoảng 850 ms, bên trong span `payments` dài 720 ms. Điều này gợi ý phần lớn thời gian của `orders` đang nằm ở bước thanh toán. Tiếp tục xem HTTP client/database spans của `payments` để xác định nguyên nhân; không quy toàn bộ 850 ms cho code nội bộ `orders`.
+**Scenario A — Slow payment:** A request takes 900 ms; the `orders` module entry span lasts around 850 ms, containing a `payments` span of 720 ms. This indicates most of `orders`'s time is spent in the payment step. Inspect HTTP client/database spans inside `payments` to find the root cause; do not blame all 850 ms on `orders`'s internal code.
 
-**Tình huống B — Có event nhưng không thấy inventory:** Metric `module.events.published` tăng, nhưng không tìm thấy span listener `inventory` trong trace của request. Các khả năng gồm listener xử lý bất đồng bộ ở trace khác, thiếu propagation, trace bị sampling, exporter lỗi hoặc listener chưa chạy. Kiểm tra event publication registry/logs và truy vấn trace theo thời gian, service, module trước khi kết luận event bị mất.
+**Scenario B — Event published, no inventory span visible:** The `module.events.published` metric increases, yet no `inventory` listener span appears in the request's trace. Possible reasons include the listener running asynchronously in another trace, missing propagation, trace sampling, exporter issues, or the listener not having executed yet. Inspect the Event Publication Registry/logs and query traces by time, service, and module before concluding the event was lost.
 
-**Tình huống C — Không thấy span cho một helper method:** `PaymentService.charge()` gọi một helper nội bộ trong cùng module, nhưng giao diện chỉ có entry span `payments`. Đây có thể là hành vi đúng vì helper không phải điểm đi vào module. Nếu cần đo riêng helper, dùng một observation nghiệp vụ có chủ đích; không mở rộng mọi method thành module entry span.
+**Scenario C — No span for a helper method:** `PaymentService.charge()` calls an internal helper in the same module, yet the UI shows only the `payments` entry span. This may be expected behavior because the helper is not a module entry point. If you need to measure that helper separately, add an intentional business observation rather than turning every method into a module entry span.
 
-**Tình huống D — Hai entry span cùng module:** Một endpoint gọi hai API riêng của `orders` hoặc nhiều lần gọi qua các entry point được instrument. Có thể có nhiều span cùng `module.identifier=orders`. Hãy đọc phương thức, parent span và timestamp để phân biệt, không mặc định mỗi request chỉ có một span cho mỗi module.
+**Scenario D — Two entry spans for the same module:** An endpoint calls two separate `orders` APIs or invokes instrumented entry points multiple times. Multiple spans can carry `module.identifier=orders`. Read the method, parent span, and timestamps to distinguish them rather than assuming one span per module per request.
 
-## 10. Những lỗi diễn giải thường gặp
+## 10. Common Interpretation Mistakes
 
-| Cách hiểu sai | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Module entry span luôn là root của toàn hệ thống.” | Nó là điểm vào ranh giới **module**; root trace có thể ở HTTP server hoặc nơi khác. |
-| “Không có entry span nghĩa là module không hề được gọi.” | Trước tiên kiểm tra instrumentation, exposure, sampling, exporter và cách gọi. |
-| “Mọi method của mỗi service đều có entry span.” | Cơ chế tập trung vào điểm truy cập module được nhận diện, không tự động bao phủ toàn bộ method nội bộ. |
-| “Event đã publish thì listener chắc chắn thành công.” | Publication và completion là hai giai đoạn khác nhau. |
-| “Các span có tag module giống nhau đều chung một request.” | Phải dựa vào trace ID, span ID và quan hệ parent–child. |
-| “Span dài đồng nghĩa CPU trong module cao.” | Thời gian span có thể bao gồm chờ I/O hoặc lời gọi module khác. |
+| "A module entry span is always the root of the entire system." | It is the entry point of a **module** boundary; the trace root may be an HTTP server or elsewhere. |
+| "No entry span means the module was never called." | Check instrumentation, exposure, sampling, exporter, and invocation mechanism first. |
+| "Every method of every service gets an entry span." | Instrumentation targets recognized module entry points and does not automatically wrap all internal methods. |
+| "Once an event is published, the listener surely succeeded." | Publication and completion are two separate phases. |
+| "Spans with the same module tag belong to the same request." | Rely on trace ID, span ID, and parent–child relationships. |
+| "A long span means high CPU inside that module." | Span duration can include I/O waits or calls to other modules. |
 
-## 11. Bài thực hành tự kiểm tra
+## 11. Self-Check Practice Exercises
 
-**Bài 1 — Tìm điểm bắt đầu thực sự.** Vẽ một trace gồm `HTTP POST /orders`, `orders.placeOrder` và `payments.charge`. Chỉ rõ root span của trace và hai module entry span. Giải thích vì sao chúng không phải cùng một khái niệm.
+**Exercise 1 — Find the real starting point.** Sketch a trace containing `HTTP POST /orders`, `orders.placeOrder`, and `payments.charge`. Point out the root span of the trace and the two module entry spans. Explain why they are not the same concept.
 
-**Bài 2 — Phân loại thuộc tính.** Với span có `module.identifier=inventory`, `module.invocation-type=event listener` và `module.method=on`, trả lời đây là dấu hiệu tương tác theo bean call hay event listener. Liệu chỉ riêng span này có chứng minh event đã xử lý thành công không?
+**Exercise 2 — Classify attributes.** Given a span with `module.identifier=inventory`, `module.invocation-type=event listener`, and `module.method=on`, state whether this indicates a bean call or an event listener interaction. Does this span alone prove the event was processed successfully?
 
-**Bài 3 — Kiểm tra luồng async.** Tắt rồi bật `spring.task.execution.propagate-context` trong một ứng dụng lab đang dùng executor tự động cấu hình, gọi lại cùng luồng nghiệp vụ và so sánh trace ID/parent ID của listener. Ghi lại kết quả thực tế; không mặc định môi trường của bạn nhất thiết tạo quan hệ giống ví dụ.
+**Exercise 3 — Test async propagation.** Disable and then enable `spring.task.execution.propagate-context` in a lab application using an auto-configured executor, trigger the same business flow again, and compare the listener's trace ID / parent ID. Record the observed results; do not assume your environment produces the exact same structure as an example without checking.
 
-**Bài 4 — So sánh kiến trúc với vận hành.** Xem `/actuator/modulith` và ít nhất một trace đã xuất. Liệt kê một dependency được nhìn thấy cả ở mô hình module lẫn runtime, cùng một dependency không xuất hiện trong trace vừa xem. Giải thích vì sao một trace đơn lẻ không thể phủ hết module graph.
+**Exercise 4 — Compare architecture with runtime.** Inspect `/actuator/modulith` and at least one exported trace. List one dependency visible in both the module model and runtime, plus one dependency absent from the trace you inspected. Explain why a single trace cannot cover the entire module graph.
 
-### Câu hỏi ôn tập
+### Review Questions
 
-1. Module entry span đánh dấu **điểm vào của cái gì**?
-2. Vì sao span `payments` có thể là con của span `orders` trong một lời gọi đồng bộ?
-3. Tại sao listener `@ApplicationModuleListener` có thể nằm ở trace khác?
-4. Khi không thấy module entry span, bạn cần kiểm tra những điều kiện kỹ thuật nào trước?
-5. Vì sao nên kết hợp span, event metrics, actuator và kiểm thử kiến trúc?
+1. What **boundary entry** does a module entry span mark?
+2. Why can the `payments` span be a child of the `orders` span in a synchronous call?
+3. Why might an `@ApplicationModuleListener` appear in a separate trace?
+4. When a module entry span is missing, which technical prerequisites should you check first?
+5. Why should spans, event metrics, Actuator, and architecture verification tests be used together?
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-**Module entry span là dấu mốc quan sát tại ranh giới application module.** Nó cho thấy một tương tác đã đi vào module qua entry point nào, theo hình thức nào và mất bao lâu. Trong một modular monolith, các dấu mốc này giúp nối **module graph** (kiến trúc dự kiến) với **traces và metrics** (hành vi runtime). Đọc chúng cùng trace context, đặc biệt khi có event bất đồng bộ, để tránh nhầm “điểm bắt đầu tương tác với module” thành “điểm bắt đầu của toàn bộ trace”.
+**A module entry span is an observation landmark at an application module boundary.** It reveals which entry point brought an interaction into the module, by which invocation mechanism, and how long it took. In a modular monolith, these landmarks bridge the **module graph** (intended architecture) with **traces and metrics** (runtime behavior). Read them alongside trace context, especially when asynchronous events are involved, so you never mistake "the start of a module interaction" for "the start of the entire trace."
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Production-ready Features: Observing Application Modules, Module Entry Span và Observability Metrics](https://docs.spring.io/spring-modulith/reference/production-ready.html).
+- [Spring Modulith — Production-ready Features: Observing Application Modules, Module Entry Span, and Observability Metrics](https://docs.spring.io/spring-modulith/reference/production-ready.html).
 - [Spring Modulith — Fundamentals: Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html).
 - [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html).
-- [Spring Boot — Observability và Context Propagation](https://docs.spring.io/spring-boot/reference/actuator/observability.html).
-- [Spring Boot — Tracing, exporter và sampling](https://docs.spring.io/spring-boot/reference/actuator/tracing.html).
+- [Spring Boot — Observability and Context Propagation](https://docs.spring.io/spring-boot/reference/actuator/observability.html).
+- [Spring Boot — Tracing, exporters, and sampling](https://docs.spring.io/spring-boot/reference/actuator/tracing.html).

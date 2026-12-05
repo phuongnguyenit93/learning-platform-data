@@ -1,408 +1,408 @@
-# Truy xuất lặp khi bằng chứng ban đầu chưa đủ
+# Iterative Retrieval When Initial Evidence Is Insufficient
 
-Trong Retrieval-Augmented Generation (RAG), một lượt truy xuất ban đầu có thể tìm được tài liệu liên quan nhưng vẫn chưa đủ để trả lời trọn vẹn câu hỏi. Người dùng có thể hỏi nhiều điều kiện trong cùng một câu, cần nối thông tin từ nhiều tài liệu hoặc hỏi về một ngoại lệ chỉ xuất hiện trong một nguồn chuyên biệt. Nếu hệ thống dừng ngay sau top K đầu tiên, câu trả lời có thể thiếu một mắt xích quan trọng. Nếu cứ tìm kiếm thêm một cách tùy tiện, hệ thống lại dễ tăng chi phí và thu thập nhiều nội dung nhiễu.
+In Retrieval-Augmented Generation (RAG), an initial retrieval pass may surface relevant documents that are still not enough to answer a question completely. A user may pack multiple conditions into one question, require connecting information across several documents, or ask about an exception documented only in a specialized source. If the system stops immediately after the first top K results, the answer may miss a critical link. Conversely, searching repeatedly without discipline drives up cost and pulls in noise.
 
-**Truy xuất lặp (iterative retrieval)** là cách tổ chức pipeline trong đó hệ thống đánh giá tập bằng chứng hiện có, xác định phần thông tin còn thiếu, tạo truy vấn bổ sung có mục tiêu, rồi truy xuất thêm cho đến khi đạt điều kiện dừng. Mỗi vòng phải đóng góp bằng chứng mới cho câu hỏi đang xử lý.
+**Iterative retrieval** organizes the pipeline so the system evaluates its current evidence set, identifies what information is missing, generates targeted follow-up queries, and retrieves more evidence until a stopping condition is met. Every round must contribute new evidence toward the question being processed.
 
-Trong module **SPRING_AI_RAG**, mẫu này giúp xử lý câu hỏi nhiều phần và tình huống cần bằng chứng từ nhiều nguồn. Nó kết hợp retrieval, query transformation, đánh giá độ đầy đủ, hợp nhất kết quả và kiểm soát ngân sách. Mục tiêu là tạo một tập bằng chứng đủ để trả lời có căn cứ, đồng thời biết dừng hoặc hỏi làm rõ khi kho tri thức không cung cấp được thông tin cần thiết.
+In the **SPRING_AI_RAG** module, this pattern helps handle multi-part questions and scenarios requiring evidence across multiple sources. It combines retrieval, query transformation, sufficiency evaluation, result merging, and budget enforcement. The goal is to gather an evidence set sufficient for a grounded answer while knowing when to stop or ask for clarification if the knowledge base does not contain the needed facts.
 
-## 1. Vì sao một lượt retrieval có thể chưa đủ?
+## 1. Why Might One Retrieval Pass Be Insufficient?
 
-Một truy vấn đơn thường tối ưu cho việc tìm các đoạn gần với cách diễn đạt của câu hỏi. Tuy nhiên, một câu hỏi nghiệp vụ có thể yêu cầu nhiều loại thông tin khác nhau.
+A single query is usually optimized to find passages closely matching the phrasing of the question. However, a business question can demand several distinct pieces of information.
 
-Ví dụ:
-
-~~~text
-Nếu khách hàng yêu cầu hoàn tiền sau 30 ngày kể từ khi mua hàng,
-trường hợp nào được chấp nhận, ai có quyền phê duyệt và thời gian
-xử lý tối đa là bao lâu?
-~~~
-
-Truy vấn ban đầu có thể tìm thấy trang hướng dẫn hoàn tiền, trong đó mô tả các bước gửi yêu cầu và kiểm tra đơn hàng. Nhưng tài liệu đó có thể không chứa:
-
-- Ngoại lệ cho trường hợp sản phẩm lỗi.
-- Cấp có thẩm quyền phê duyệt yêu cầu quá hạn.
-- Thời gian xử lý của bộ phận kế toán.
-
-Nếu mô hình chỉ dựa vào đoạn đầu tiên, nó có thể tự suy diễn các chi tiết còn thiếu hoặc bỏ qua một phần câu hỏi. Truy xuất lặp giúp hệ thống nhận ra rằng đã tìm được quy trình chung nhưng chưa có bằng chứng cho ngoại lệ, vai trò phê duyệt và SLA.
-
-Một lượt retrieval cũng có thể chưa đủ khi:
-
-- Câu hỏi có nhiều mệnh đề cần bằng chứng riêng.
-- Thông tin được phân tán trong chính sách, phụ lục, FAQ và quy trình.
-- Câu trả lời phụ thuộc vào kết quả của một bước tìm kiếm trước.
-- Câu hỏi tiếp nối cần bổ sung chủ thể hoặc điều kiện từ hội thoại.
-- Tài liệu dùng thuật ngữ khác với câu hỏi và truy vấn đầu chưa tìm được alias phù hợp.
-- Nguồn đầu tiên chỉ nêu quy tắc chung, còn ngoại lệ nằm trong tài liệu chuyên biệt.
-
-## 2. Truy xuất lặp hoạt động như thế nào?
-
-Một vòng lặp retrieval có thể mô tả bằng sáu bước:
-
-1. Truy xuất lần đầu từ câu hỏi hoặc truy vấn đã contextualize.
-2. Đánh giá bằng chứng đã thu được so với những thông tin cần trả lời.
-3. Xác định các khoảng trống cụ thể, chẳng hạn thiếu điều kiện, vai trò hoặc mốc thời gian.
-4. Tạo truy vấn bổ sung tập trung vào từng khoảng trống.
-5. Truy xuất thêm, hợp nhất và xếp hạng lại bằng chứng.
-6. Đánh giá lại độ đầy đủ và quyết định tiếp tục, dừng hoặc yêu cầu làm rõ.
+For example:
 
 ~~~text
-Câu hỏi
-   |
-   v
-Lập yêu cầu bằng chứng
-   |
-   v
-Retrieval lần đầu
-   |
-   v
-Đánh giá độ đầy đủ
-   |
-   +---- Đủ bằng chứng? ---- Có ----> Generation + kiểm chứng
-   |
-  Không
-   |
-   v
-Xác định khoảng trống
-   |
-   v
-Tạo truy vấn bổ sung
-   |
-   v
-Retrieval có mục tiêu
-   |
-   v
-Hợp nhất / dedup / rerank
-   |
-   +---- Đủ, còn thiếu hay mâu thuẫn?
-             |
-             +---- Đủ ------> Generation + kiểm chứng
-             |
-             +---- Còn thiếu, còn ngân sách --> Lặp
-             |
-             +---- Hết ngân sách / không thể tìm --> Abstain hoặc hỏi rõ
+If a customer requests a refund more than 30 days after purchase,
+which cases are accepted, who has approval authority, and what is
+the maximum processing time?
 ~~~
 
-Điểm quan trọng là vòng tiếp theo phải xuất phát từ một khoảng trống đã được nhận diện. Không nên lặp lại cùng một truy vấn chỉ vì kết quả đầu tiên chưa làm mô hình hài lòng.
+The initial query might locate the refund guide page describing how to submit a request and verify the order. Yet that document may not contain:
 
-## 3. Phân biệt iterative retrieval với các kỹ thuật gần nhau
+- Exceptions for defective products.
+- Which role holds authority to approve overdue requests.
+- The accounting department's processing SLA.
 
-Một số kỹ thuật có thể xuất hiện trong cùng pipeline nhưng giải quyết các vấn đề khác nhau.
+If the model relies solely on that first passage, it may guess the missing details or skip part of the question. Iterative retrieval enables the system to recognize that it has found the general workflow but still lacks evidence for exceptions, approval roles, and the SLA.
 
-| Kỹ thuật | Mục tiêu chính | Điểm khác với truy xuất lặp |
+A single retrieval pass can also fall short when:
+
+- The question contains multiple clauses needing separate evidence.
+- Information is scattered across policies, appendices, FAQs, and runbooks.
+- Answering depends on the outcome of an earlier lookup step.
+- Follow-up questions need subjects or conditions resolved from conversation history.
+- Documents use different terminology than the question and the first query missed the right aliases.
+- The first source states only the general rule while exceptions reside in a specialized document.
+
+## 2. How Does Iterative Retrieval Work?
+
+An iterative retrieval loop can be broken down into six steps:
+
+1. Run initial retrieval from the original or contextualized query.
+2. Evaluate collected evidence against the information required to answer.
+3. Identify specific gaps, such as missing conditions, roles, or timelines.
+4. Generate follow-up queries focused on each gap.
+5. Retrieve additional candidates, merge, and rerank evidence.
+6. Re-evaluate sufficiency and decide whether to continue, stop, or ask for clarification.
+
+~~~text
+Question
+   |
+   v
+Build evidence requirements
+   |
+   v
+Initial retrieval
+   |
+   v
+Evaluate sufficiency
+   |
+   +---- Enough evidence? ---- Yes ----> Generation + verification
+   |
+   No
+   |
+   v
+Identify gaps
+   |
+   v
+Generate targeted queries
+   |
+   v
+Targeted retrieval
+   |
+   v
+Merge / dedup / rerank
+   |
+   +---- Sufficient, still missing, or conflicted?
+             |
+             +---- Sufficient ------> Generation + verification
+             |
+             +---- Missing, budget left --> Iterate
+             |
+             +---- Budget exhausted / unfindable --> Abstain or clarify
+~~~
+
+Crucially, each subsequent round must stem from an identified gap. Never repeat the exact same query merely because the model was unsatisfied with the initial results.
+
+## 3. Distinguishing Iterative Retrieval from Related Techniques
+
+Several techniques may appear in the same pipeline while solving different problems.
+
+| Technique | Primary Goal | How It Differs from Iterative Retrieval |
 |---|---|---|
-| Query rewriting | Viết lại một truy vấn để phù hợp với retriever | Có thể chỉ diễn ra một lần, không nhất thiết đánh giá bằng chứng sau tìm kiếm |
-| Query expansion | Sinh các biến thể để tăng độ bao phủ | Thường tạo nhiều truy vấn từ câu hỏi ban đầu; iterative retrieval tạo truy vấn mới dựa trên khoảng trống quan sát được |
-| Query decomposition | Chia câu hỏi phức tạp thành các câu hỏi con | Tạo cấu trúc các phần cần tìm; truy xuất lặp dùng kết quả từng phần để quyết định bước tiếp theo |
-| Multi-hop retrieval | Tìm bằng chứng qua nhiều bước có phụ thuộc | Có thể là một dạng iterative retrieval khi mỗi bước phụ thuộc kết quả trước |
-| Reranking | Sắp xếp lại các ứng viên đã có | Không tự tìm thêm tài liệu ngoài candidate pool |
-| Self-reflection | Đánh giá hoặc phản biện câu trả lời của mô hình | Chỉ trở thành retrieval loop khi phản hồi tạo ra truy vấn mới và tìm thêm bằng chứng |
+| Query rewriting | Rewrite a query to fit the retriever | May run only once, without necessarily evaluating retrieved evidence |
+| Query expansion | Generate variants to boost coverage | Typically spawns variants from the initial query; iterative retrieval creates new queries from observed gaps |
+| Query decomposition | Split a complex question into sub-questions | Structures what needs to be found upfront; iterative retrieval uses partial results to decide the next step |
+| Multi-hop retrieval | Find evidence across dependent steps | Can be a form of iterative retrieval when each hop depends on prior results |
+| Reranking | Reorder already-retrieved candidates | Does not fetch new documents outside the candidate pool |
+| Self-reflection | Critique or evaluate the model's answer | Becomes a retrieval loop only when feedback triggers new queries to fetch additional evidence |
 
-Ví dụ, query decomposition có thể chia câu hỏi về hoàn tiền thành ba câu hỏi con: điều kiện quá hạn, cấp phê duyệt và thời gian xử lý. Nếu ba câu hỏi con được truy xuất song song ngay từ đầu, đó là multi-query retrieval. Nếu hệ thống tìm quy trình trước, phát hiện chưa có cấp phê duyệt rồi mới tạo truy vấn tiếp theo, đó là truy xuất lặp có điều kiện.
+For example, query decomposition might split the refund question into three sub-questions: overdue eligibility, approval authority, and processing time. If all three run in parallel upfront, that is multi-query retrieval. If the system retrieves the workflow first, detects that approval authority is missing, and then issues a follow-up query, that is conditional iterative retrieval.
 
-Hai cách có thể kết hợp. Với câu hỏi có nhiều phần độc lập, nên tìm song song các phần đã biết. Với câu hỏi có quan hệ phụ thuộc, kết quả của vòng trước có thể xác định truy vấn kế tiếp.
+The two can be combined. For questions with known independent parts, search them in parallel. For dependent parts, let the previous round's results determine the next query.
 
-## 4. Xác định câu hỏi cần những bằng chứng nào
+## 4. Identifying What Evidence the Question Requires
 
-Trước khi truy xuất, hệ thống cần hiểu điều gì phải được chứng minh để trả lời. Một câu hỏi dài không nhất thiết cần nhiều vòng; một câu hỏi ngắn cũng có thể cần nhiều nguồn.
+Before retrieving, the system needs to know what must be proven to answer the question. A long question does not always need multiple rounds; a short question can still require multiple sources.
 
-Có thể tạo một danh sách yêu cầu bằng chứng (evidence requirements) từ câu hỏi:
+You can derive an evidence requirements checklist from the question:
 
-| Mã | Yêu cầu cần trả lời | Loại bằng chứng |
+| ID | Requirement to Answer | Evidence Type |
 |---|---|---|
-| R1 | Trường hợp nào được hoàn tiền sau 30 ngày? | Điều kiện và ngoại lệ |
-| R2 | Ai có quyền phê duyệt? | Vai trò và thẩm quyền |
-| R3 | Thời gian xử lý tối đa? | SLA hoặc thời hạn |
-| R4 | Quy tắc áp dụng cho loại đơn hàng nào? | Phạm vi và đối tượng |
+| R1 | Which cases qualify for a refund after 30 days? | Conditions and exceptions |
+| R2 | Who has approval authority? | Roles and authority |
+| R3 | What is the maximum processing time? | SLA or deadline |
+| R4 | Which order types does the rule cover? | Scope and applicability |
 
-Mỗi yêu cầu nên có trạng thái riêng: chưa tìm thấy, có bằng chứng một phần, được hỗ trợ, bị mâu thuẫn hoặc không thể xác minh. Điều này giúp hệ thống không nhầm việc tìm được một tài liệu liên quan với việc đã trả lời đủ mọi phần.
+Each requirement should track its own status: missing, partially evidenced, supported, conflicted, or unverifiable. This prevents confusing "found one relevant document" with "answered every part of the question".
 
-Với câu hỏi đơn giản, danh sách có thể chỉ có một yêu cầu. Với câu hỏi nhiều bước, các yêu cầu có thể có quan hệ phụ thuộc. Ví dụ, muốn tìm người phê duyệt cho trường hợp quá hạn, hệ thống cần xác định loại yêu cầu và mức giá trị trước.
+For simple questions, the checklist may have just one requirement. For multi-step questions, requirements may carry dependencies. For instance, finding the right approver for an overdue refund may first require identifying the request category and monetary threshold.
 
-## 5. Đánh giá độ đầy đủ của bằng chứng
+## 5. Evaluating Evidence Sufficiency
 
-Không nên kết luận bằng chứng đủ chỉ vì retriever trả về top K hoặc điểm similarity cao. Cần đánh giá xem nội dung thu được có hỗ trợ từng yêu cầu cụ thể không.
+Do not conclude that evidence is sufficient merely because the retriever returned top K results or high similarity scores. Evaluate whether the retrieved content actually supports each specific requirement.
 
-Một mô hình đánh giá có thể dùng các trạng thái:
+An evaluation model can track statuses such as:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| SUPPORTED | Có đoạn nguồn đủ hỗ trợ yêu cầu |
-| PARTIAL | Có thông tin liên quan nhưng thiếu điều kiện, phạm vi hoặc chi tiết |
-| MISSING | Chưa tìm được bằng chứng phù hợp |
-| CONFLICTED | Có các nguồn hợp lệ đưa ra nội dung khác nhau |
-| UNVERIFIABLE | Không thể đánh giá do lỗi nguồn, parser hoặc truy cập |
+| SUPPORTED | A source passage adequately supports the requirement |
+| PARTIAL | Relevant info exists, but conditions, scope, or details are missing |
+| MISSING | No suitable evidence has been found yet |
+| CONFLICTED | Valid sources provide differing statements |
+| UNVERIFIABLE | Cannot evaluate due to source, parser, or access errors |
 
-Ví dụ, tài liệu mô tả “khách hàng gửi yêu cầu hoàn tiền qua cổng hỗ trợ” chỉ hỗ trợ quy trình gửi yêu cầu. Nó chưa trả lời điều kiện chấp nhận sau 30 ngày, người có quyền phê duyệt hay SLA.
+For example, a document stating "customers submit refund requests via the support portal" only supports the submission workflow. It does not answer post-30-day eligibility, who holds approval authority, or the SLA.
 
-Có thể đánh giá độ đầy đủ bằng nhiều lớp:
+Sufficiency can be evaluated across multiple layers:
 
-- Kiểm tra xem từng yêu cầu đã có evidence reference chưa.
-- Kiểm tra nội dung evidence có thực sự kéo theo câu trả lời dự kiến không.
-- Kiểm tra metadata về phiên bản, hiệu lực và thẩm quyền.
-- Kiểm tra có điều kiện hoặc ngoại lệ ở đoạn lân cận không.
-- Kiểm tra có nguồn khác mâu thuẫn không.
+- Check whether each requirement has a linked evidence reference.
+- Check whether the evidence text actually entails the intended answer.
+- Check metadata for version, effective dates, and authority.
+- Check whether nearby passages introduce conditions or exceptions.
+- Check whether other sources contradict it.
 
-LLM có thể hỗ trợ phân loại SUPPORTED, PARTIAL hoặc MISSING, nhưng kết quả của nó cũng cần được kiểm soát. Với trường có cấu trúc như số tiền, ngày tháng, mã và trạng thái phê duyệt, nên bổ sung kiểm tra xác định.
+An LLM can help classify SUPPORTED, PARTIAL, or MISSING, though its output must be governed too. For structured fields such as amounts, dates, codes, and approval states, pair it with deterministic checks.
 
-## 6. Xác định khoảng trống trước khi tạo truy vấn mới
+## 6. Identifying Gaps Before Creating New Queries
 
-Sau khi đánh giá, hệ thống cần tạo một mô tả ngắn cho từng khoảng trống. Mô tả này phải cụ thể hơn câu “cần thêm thông tin”.
+After evaluation, the system should produce a concise description for each gap—more specific than "needs more information".
 
-Ví dụ:
+For example:
 
 ~~~text
-Đã có:
-- Quy trình gửi yêu cầu hoàn tiền.
-- Bộ phận kiểm tra đơn hàng.
+Already found:
+- Refund request submission workflow.
+- Support team order verification step.
 
-Còn thiếu:
-- Điều kiện ngoại lệ khi yêu cầu được gửi sau 30 ngày.
-- Vai trò có quyền phê duyệt ngoại lệ.
-- SLA xử lý sau khi phê duyệt.
+Still missing:
+- Exception conditions when a request is submitted after 30 days.
+- Role authorized to approve exceptions.
+- Processing SLA after approval.
 ~~~
 
-Mỗi khoảng trống nên chỉ rõ:
+Each gap description should specify:
 
-- Thông tin nào đang thiếu.
-- Chủ thể hoặc loại đối tượng liên quan.
-- Điều kiện đã biết từ câu hỏi hoặc evidence.
-- Phạm vi tài liệu cần tìm.
-- Những nội dung đã được xác nhận để không tìm lại vô ích.
+- What information is missing.
+- The subject or entity type involved.
+- Known conditions from the question or existing evidence.
+- The target document scope to search.
+- Facts already confirmed so we do not search redundantly.
 
-Không nên đưa các kết luận chưa được kiểm chứng vào mô tả khoảng trống như sự thật. Nếu tài liệu đầu tiên chỉ nói bộ phận hỗ trợ kiểm tra đơn hàng, không được mặc định bộ phận đó có quyền phê duyệt.
+Never state unverified assumptions inside a gap description as fact. If the first document only says support verifies the order, do not assume support also holds approval authority.
 
-## 7. Tạo truy vấn bổ sung có mục tiêu
+## 7. Generating Targeted Follow-Up Queries
 
-Truy vấn vòng sau cần tìm đúng phần còn thiếu, giữ các ràng buộc của câu hỏi và tận dụng thuật ngữ trong nguồn đã biết.
+Subsequent queries must target the exact missing pieces, preserve question constraints, and leverage terminology discovered in known sources.
 
-Ví dụ:
+For example:
 
-| Khoảng trống | Truy vấn bổ sung |
+| Gap | Follow-Up Query |
 |---|---|
-| Ngoại lệ sau 30 ngày | “Điều kiện ngoại lệ hoàn tiền khi khách hàng gửi yêu cầu sau 30 ngày mua hàng là gì?” |
-| Cấp phê duyệt | “Vai trò nào có thẩm quyền phê duyệt yêu cầu hoàn tiền quá hạn?” |
-| SLA | “Thời hạn tối đa xử lý yêu cầu hoàn tiền sau khi được phê duyệt là bao lâu?” |
+| Exceptions after 30 days | "What are the refund exception conditions when a customer submits a request more than 30 days after purchase?" |
+| Approval authority | "Which role is authorized to approve overdue refund exception requests?" |
+| SLA | "What is the maximum processing SLA for a refund after an exception request is approved?" |
 
-Truy vấn bổ sung nên:
+Follow-up queries should:
 
-- Nhắm vào một yêu cầu chưa được hỗ trợ.
-- Giữ nguyên đối tượng, thời gian, đơn vị và điều kiện liên quan.
-- Dùng alias hoặc thuật ngữ chính thức phát hiện trong tài liệu.
-- Tránh mở rộng sang chủ đề chung không giúp lấp khoảng trống.
-- Không giả định câu trả lời mà hệ thống đang tìm.
-- Có thể kèm ID hoặc loại tài liệu đã xác định nếu bộ lọc cho phép.
+- Target one unsupported requirement.
+- Preserve relevant subjects, timeframes, units, and conditions.
+- Use aliases or official terminology discovered in retrieved docs.
+- Avoid broadening into generic topics that do not close the gap.
+- Not presuppose the answer the system is trying to find.
+- Optionally include identified document IDs or types when filters allow.
 
-Nếu truy vấn ban đầu là “hoàn tiền sau 30 ngày”, truy vấn mới không nên bỏ mốc 30 ngày rồi tìm “chính sách hoàn tiền” nói chung. Việc bỏ điều kiện có thể thu được nhiều tài liệu không trả lời đúng trường hợp.
+If the initial query was "refund after 30 days", a follow-up query must not drop the 30-day threshold and search for "refund policy" in general. Dropping constraints pulls in documents that fail to address the specific scenario.
 
-## 8. Ví dụ một chuỗi truy xuất lặp
+## 8. Example of an Iterative Retrieval Chain
 
-Giả sử người dùng hỏi:
+Suppose a user asks:
 
 ~~~text
-Khách hàng có thể hoàn tiền cho đơn hàng sau 30 ngày trong trường hợp
-nào, ai phê duyệt và mất tối đa bao lâu?
+Under what circumstances can a customer get an order refund after 30 days,
+who approves it, and how long does it take at most?
 ~~~
 
-**Vòng 1 — truy xuất ban đầu**
+**Round 1 — Initial retrieval**
 
-Truy vấn:
+Query:
 
 ~~~text
-Chính sách hoàn tiền cho đơn hàng sau 30 ngày
+Refund policy for orders after 30 days
 ~~~
 
-Kết quả tìm được tài liệu hướng dẫn chung. Tài liệu nêu khách hàng gửi yêu cầu, bộ phận hỗ trợ xác minh đơn hàng và chuyển yêu cầu cho bộ phận liên quan. Đánh giá:
+Results surface the general guide. It states that customers submit a request, support verifies the order, and the request is forwarded to the relevant department. Assessment:
 
-- Quy trình chung: SUPPORTED.
-- Điều kiện ngoại lệ sau 30 ngày: MISSING.
-- Cấp phê duyệt: PARTIAL.
-- Thời gian xử lý tối đa: MISSING.
+- General workflow: SUPPORTED.
+- Exception conditions after 30 days: MISSING.
+- Approval authority: PARTIAL.
+- Maximum processing time: MISSING.
 
-**Vòng 2 — tìm ngoại lệ và thẩm quyền**
+**Round 2 — Finding exceptions and authority**
 
-Hệ thống tạo hai truy vấn tập trung:
+The system issues two focused queries:
 
 ~~~text
-Điều kiện chấp nhận hoàn tiền sau 30 ngày kể từ ngày mua hàng.
-Cấp có thẩm quyền phê duyệt ngoại lệ hoàn tiền quá thời hạn.
+Conditions for accepting a refund more than 30 days after purchase date.
+Role authorized to approve overdue refund exceptions.
 ~~~
 
-Kết quả tìm được một phụ lục chính sách nêu trường hợp sản phẩm lỗi và vai trò quản lý vận hành có quyền phê duyệt. Đánh giá:
+Results surface a policy appendix describing defective-product cases and stating that an operations manager holds approval authority. Assessment:
 
-- Điều kiện ngoại lệ: SUPPORTED.
-- Cấp phê duyệt: SUPPORTED.
-- Thời gian xử lý tối đa: MISSING.
+- Exception conditions: SUPPORTED.
+- Approval authority: SUPPORTED.
+- Maximum processing time: MISSING.
 
-**Vòng 3 — tìm SLA**
+**Round 3 — Finding the SLA**
 
-Truy vấn:
+Query:
 
 ~~~text
-SLA tối đa xử lý hoàn tiền sau khi yêu cầu ngoại lệ được phê duyệt.
+Maximum refund processing SLA after an exception request is approved.
 ~~~
 
-Kết quả tìm được quy trình kế toán với thời hạn xử lý. Hệ thống kiểm tra tài liệu có đúng phiên bản và phạm vi quy định không.
+Results locate the accounting procedure specifying the processing deadline. The system verifies the document's version and applicability scope.
 
-**Kết thúc**
+**Completion**
 
-Nếu cả ba yêu cầu đều có evidence hợp lệ và không mâu thuẫn, hệ thống có thể dựng context và tạo câu trả lời. Nếu SLA không xuất hiện trong kho sau khi hết ngân sách hoặc đã tìm đúng nguồn có thẩm quyền, câu trả lời cần nêu rõ phần chưa tìm thấy căn cứ.
+If all three requirements have valid, non-conflicting evidence, the system builds the context and generates the answer. If the SLA does not appear in the corpus after exhausting the budget or checking authoritative sources, the answer must explicitly state which part lacks evidence.
 
-Ví dụ này minh họa rằng mỗi vòng truy xuất có mục tiêu khác nhau. Vòng sau được quyết định bởi trạng thái bằng chứng đã thu thập, không phải bằng việc lặp lại câu hỏi ban đầu.
+This example illustrates that each retrieval round serves a distinct purpose. The next round is driven by the current state of gathered evidence, not by repeating the original question.
 
-## 9. Hợp nhất kết quả giữa các vòng
+## 9. Merging Results Across Rounds
 
-Nhiều vòng retrieval có thể trả về cùng một Document hoặc chunk. Nếu nối tất cả kết quả vào context, các đoạn lặp sẽ chiếm token và làm méo cảm nhận về mức độ độc lập của bằng chứng.
+Multiple retrieval rounds can return the same `Document` or chunk. Concatenating every result into context wastes tokens on duplicates and distorts how much independent evidence exists.
 
-Quy trình hợp nhất nên:
+A merging workflow should:
 
-1. Giữ ID ổn định của Document và chunk.
-2. Loại bản ghi trùng theo định danh trong đúng phạm vi.
-3. Nếu nội dung trùng nhưng ID khác, giữ quan hệ provenance và nguồn.
-4. Lưu truy vấn/vòng nào tìm thấy từng kết quả.
-5. Giữ điểm và thứ hạng retrieval ban đầu riêng với điểm rerank.
-6. Hợp nhất hoặc rerank trên tập ứng viên duy nhất.
-7. Chọn context theo ngân sách token và độ bao phủ yêu cầu.
+1. Preserve stable IDs for `Document`s and chunks.
+2. Deduplicate records by identifier within the appropriate scope.
+3. If content matches across different IDs, preserve provenance and source links.
+4. Track which query/round discovered each result.
+5. Keep original per-round retrieval scores separate from reranker scores.
+6. Merge or rerank across the deduplicated candidate set.
+7. Select final context according to the token budget and requirement coverage.
 
-Ví dụ một chunk được tìm thấy ở vòng 1 và vòng 3 không phải hai bằng chứng độc lập. Hệ thống có thể ghi nhận nó được nhiều truy vấn phát hiện, nhưng chỉ đưa nội dung một lần vào context.
+For instance, a chunk retrieved in both round 1 and round 3 is not two independent pieces of evidence. The system can record that multiple queries matched it, while including its text only once in the context.
 
-Khi nhiều nguồn có nội dung giống nhau, không được xóa provenance. Một tài liệu chính thức và một bản FAQ tham khảo có thể chứa cùng câu chữ nhưng có thẩm quyền khác nhau. Citation cần trỏ đến nguồn phù hợp và người dùng được phép xem.
+When multiple sources carry identical text, never discard provenance. An official policy document and an informational FAQ may share wording while carrying different authority. Citations must point to the authoritative source that the user is authorized to view.
 
-## 10. Xử lý bằng chứng mâu thuẫn
+## 10. Handling Conflicting Evidence
 
-Truy xuất thêm có thể phát hiện nguồn mới mâu thuẫn với bằng chứng ban đầu. Đây không phải lúc nào cũng là lỗi retrieval; có thể là hai tài liệu áp dụng cho hai nhóm hoặc hai thời điểm khác nhau.
+Additional retrieval may uncover a new source that contradicts initial evidence. This is not always a retrieval error; two documents may apply to different groups or effective dates.
 
-Ví dụ:
+For example:
 
-- Chính sách chung cho phép tối đa 6 ngày làm việc từ xa mỗi tháng.
-- Phụ lục của nhóm trực vận hành quy định tối đa 4 ngày.
-- Tài liệu cũ ghi giới hạn 8 ngày nhưng đã hết hiệu lực.
+- General policy allows up to 6 remote work days per month.
+- An appendix for on-call operations staff caps it at 4 days.
+- An older document lists 8 days but has expired.
 
-Trước khi kết luận mâu thuẫn, kiểm tra:
+Before declaring a conflict, check:
 
-- Phiên bản và ngày hiệu lực.
-- Đối tượng hoặc đơn vị áp dụng.
-- Phạm vi địa lý và tenant.
-- Trạng thái phê duyệt.
-- Nguồn ban hành và mức thẩm quyền.
-- Quan hệ giữa chính sách chung và phụ lục cụ thể.
+- Version and effective dates.
+- Target audience or organizational unit.
+- Geographic and tenant scope.
+- Approval status.
+- Issuing source and authority level.
+- Precedence between general policy and specific appendices.
 
-Nếu một quy tắc cụ thể thay thế quy tắc chung theo chính sách đã xác định, hệ thống có thể chọn nguồn áp dụng. Nếu chưa biết người dùng thuộc nhóm nào hoặc không có quy tắc ưu tiên, cần hỏi làm rõ hoặc trình bày cả hai phạm vi. Không nên để điểm similarity cao hơn tự quyết định nguồn nào đúng.
+If a specific rule supersedes a general rule under defined policy, the system can select the applicable source. If it is unclear which group the user belongs to or no precedence rule exists, ask for clarification or present both scopes. Never let higher similarity scores arbitrarily decide which policy is authoritative.
 
-## 11. Multi-hop retrieval và chuỗi phụ thuộc
+## 11. Multi-Hop Retrieval and Dependency Chains
 
-Một số câu hỏi cần tìm thông tin qua nhiều bước. Kết quả của bước trước cung cấp thực thể hoặc điều kiện để tìm bước tiếp theo.
+Some questions require multi-step discovery, where an earlier step supplies the entity or condition needed for the next step.
 
-Ví dụ:
+For example:
 
 ~~~text
-Câu hỏi:
-Ai phê duyệt yêu cầu truy cập hệ thống sản xuất của nhà thầu
-và người phê duyệt phải hoàn thành khóa đào tạo nào?
+Question:
+Who approves a contractor's production system access request,
+and what training must the approver have completed?
 ~~~
 
-Có thể cần:
+This may require:
 
-1. Tìm quy trình cấp quyền cho nhà thầu.
-2. Xác định vai trò phê duyệt theo loại quyền sản xuất.
-3. Dùng vai trò hoặc nhóm người phê duyệt đó để tìm yêu cầu đào tạo.
-4. Kiểm tra đào tạo có hiệu lực với đúng nhóm vai trò và thời điểm không.
+1. Finding the contractor access provisioning workflow.
+2. Identifying the approving role for that production access tier.
+3. Using that role or approver group to look up training requirements.
+4. Checking whether training requirements remain valid for that role and timeframe.
 
-Đây là chuỗi multi-hop. Nếu bước 1 chưa xác định loại quyền, bước 2 có thể tìm sai vai trò. Nếu bước 2 không có bằng chứng, không nên tiếp tục giả định một vai trò để tìm đào tạo.
+This is a multi-hop chain. If step 1 fails to establish the access tier, step 2 may pick the wrong role. If step 2 yields no evidence, do not assume a role just to continue searching training docs.
 
-Cần biểu diễn phụ thuộc giữa các câu hỏi con:
+Model dependencies explicitly across sub-questions:
 
 ~~~text
-Q1: Loại quyền và phạm vi yêu cầu là gì?
+Q1: What is the requested access type and scope?
  |
  v
-Q2: Ai có thẩm quyền phê duyệt loại quyền đó?
+Q2: Who holds authority to approve that access type?
  |
  v
-Q3: Vai trò phê duyệt cần hoàn thành đào tạo nào?
+Q3: What training must that approving role complete?
 ~~~
 
-Các câu hỏi độc lập có thể truy xuất song song. Các câu hỏi phụ thuộc cần chờ kết quả trước và xác minh đầu vào trước khi tiếp tục.
+Independent sub-questions can run in parallel. Dependent sub-questions must wait for prior results and validate inputs before proceeding.
 
-## 12. Khi nào nên truy xuất song song?
+## 12. When Should Retrieval Run in Parallel?
 
-Không phải mọi vòng đều phải chạy tuần tự. Nếu câu hỏi có nhiều phần độc lập, có thể tạo các truy vấn con ngay sau bước lập kế hoạch và chạy song song.
+Not every round must execute sequentially. When a question splits into independent parts, sub-queries can be generated right after planning and run concurrently.
 
-Ví dụ câu hỏi về chính sách hoàn tiền có ba phần độc lập:
+For example, the refund policy question has three independent parts:
 
-- Điều kiện hoàn tiền.
-- Cấp phê duyệt.
-- Thời hạn xử lý.
+- Refund eligibility conditions.
+- Approval authority.
+- Processing deadline.
 
-Nếu không có quan hệ phụ thuộc giữa chúng, có thể gửi ba truy vấn cùng lúc để giảm latency. Sau đó hợp nhất và đánh giá coverage.
+With no dependencies among them, sending all three queries simultaneously lowers latency. Afterwards, merge results and evaluate coverage.
 
-Nên dùng tuần tự khi:
+Use sequential execution when:
 
-- Truy vấn tiếp theo phụ thuộc vào thực thể vừa tìm được.
-- Cần biết phiên bản hoặc phạm vi trước khi tìm ngoại lệ.
-- Kết quả trước giúp thu hẹp thuật ngữ hoặc nguồn.
-- Cần tránh tạo truy vấn dựa trên một giả định chưa xác minh.
+- The next query depends on an entity discovered in the prior step.
+- Version or scope must be resolved before looking up exceptions.
+- Earlier results narrow down terminology or target sources.
+- You need to avoid issuing queries built on unverified assumptions.
 
-Nên dùng song song khi:
+Use parallel execution when:
 
-- Các câu hỏi con đã rõ và độc lập.
-- Mọi truy vấn có thể dùng cùng security context và filter.
-- Backend đủ khả năng chịu concurrency.
-- Ngân sách request và latency cho phép.
+- Sub-questions are well-defined and independent.
+- All queries share the same security context and filters.
+- The backend can handle the concurrency.
+- Request and latency budgets permit.
 
-Có thể kết hợp: chạy song song các nhánh độc lập trong một vòng, rồi tiếp tục tuần tự cho các bước phụ thuộc.
+Both can be combined: run independent branches in parallel within a round, then proceed sequentially for dependent hops.
 
-## 13. Điều kiện dừng của retrieval loop
+## 13. Stopping Conditions for the Retrieval Loop
 
-Một vòng lặp cần có điều kiện dừng rõ ràng. Nếu không, hệ thống có thể tiếp tục tạo truy vấn dù không còn cơ hội tìm được bằng chứng mới.
+Every loop requires clear stopping criteria. Without them, the system may keep generating queries even when no new evidence can be found.
 
-Các điều kiện dừng thường dùng:
+Common stopping conditions include:
 
-- Mọi yêu cầu bằng chứng quan trọng đã đạt SUPPORTED.
-- Các khoảng trống còn lại đã được xác định là không có tài liệu phù hợp sau khi tìm đúng nguồn.
-- Truy vấn mới không tạo thêm evidence duy nhất hoặc không cải thiện coverage.
-- Tỷ lệ kết quả trùng lặp tăng cao.
-- Hết số vòng tối đa.
-- Hết ngân sách token, request, thời gian hoặc chi phí.
-- Phát hiện mâu thuẫn cần người dùng cung cấp thêm điều kiện.
-- Không thể thực hiện retrieval an toàn do lỗi ACL hoặc nguồn.
+- All critical evidence requirements reach SUPPORTED.
+- Remaining gaps are confirmed to have no matching docs after searching authoritative sources.
+- New queries yield no unique evidence or fail to improve coverage.
+- Duplicate candidate rate spikes.
+- Maximum iteration count is reached.
+- Token, request, time, or cost budget is exhausted.
+- A conflict is detected that requires user input to resolve conditions.
+- Safe retrieval cannot proceed due to ACL or source errors.
 
-Một chính sách dừng có thể kết hợp điều kiện chất lượng và giới hạn kỹ thuật. Ví dụ, dừng khi mọi claim bắt buộc đã có evidence được xác minh; hoặc dừng sau tối đa ba vòng, dù vẫn còn một claim phụ chưa tìm thấy. Khi đó, câu trả lời phải nêu rõ claim phụ chưa có căn cứ.
+A stopping policy can pair quality conditions with hard technical limits. For example, stop once all mandatory claims have verified evidence, or stop after at most three rounds even if a secondary claim remains unresolved—in which case the answer must clearly disclose the unsupported secondary part.
 
-Không nên dùng một ngưỡng similarity duy nhất làm tiêu chí “đủ bằng chứng”. Điểm similarity phụ thuộc embedding model và corpus, không chứng minh rằng các điều kiện quan trọng đã được hỗ trợ.
+Never rely on a single similarity threshold as the criterion for "sufficient evidence". Similarity scores depend on the embedding model and corpus and cannot prove that key conditions have been satisfied.
 
-## 14. Ngăn lặp truy vấn và vòng lặp vô ích
+## 14. Preventing Duplicate Queries and Futile Loops
 
-Một retrieval loop có thể bị mắc kẹt nếu mỗi vòng sinh ra câu hỏi gần giống vòng trước. Ví dụ, hệ thống tìm không thấy SLA, rồi lần lượt tạo “thời gian xử lý hoàn tiền”, “thời hạn hoàn tiền”, “bao lâu để hoàn tiền” mà tất cả đều truy xuất cùng tập tài liệu.
+A retrieval loop can stall when every round generates phrasings nearly identical to the previous round. For example, failing to find an SLA, the planner generates "refund processing time", "refund deadline", and "how long does a refund take", all retrieving the same documents.
 
-Để hạn chế:
+To prevent this:
 
-- Lưu truy vấn đã chạy cùng fingerprint hoặc dạng chuẩn hóa.
-- So sánh truy vấn mới với các truy vấn trước trong cùng request.
-- Ghi lại kết quả rỗng và nguồn đã kiểm tra.
-- Tránh truy vấn lại cùng tài liệu nếu không có điều kiện mới.
-- Yêu cầu gap planner chỉ ra thông tin mới nào khiến truy vấn tiếp theo khác đi.
-- Dừng nếu truy vấn mới không làm tăng số evidence liên quan hoặc coverage.
+- Track executed queries alongside a fingerprint or normalized form.
+- Compare new queries against prior queries within the same request.
+- Record empty result sets and already-checked sources.
+- Avoid re-querying the same documents unless new constraints were added.
+- Require the gap planner to explain what new information differentiates the next query.
+- Stop if a new query adds neither new relevant evidence nor coverage.
 
-Có thể dùng similarity giữa truy vấn để phát hiện gần trùng, nhưng không nên loại truy vấn chỉ vì câu chữ giống nhau nếu phạm vi khác. Ví dụ “SLA cho hoàn tiền tiêu chuẩn” và “SLA cho hoàn tiền ngoại lệ” có thể gần nhau về từ vựng nhưng khác loại yêu cầu.
+Query similarity can help detect near-duplicates, but do not discard a query purely for lexical similarity when its scope differs. For example, "SLA for standard refunds" and "SLA for exception refunds" look lexically close yet target different requirements.
 
-## 15. Thiết kế bộ điều phối trong Spring AI
+## 15. Designing the Orchestrator in Spring AI
 
-Spring AI cung cấp các thành phần cho chat, embedding, vector store và retrieval-augmented generation. Với retrieval lặp, ứng dụng thường cần một lớp điều phối ở cấp use case để quản lý trạng thái qua nhiều lần tìm kiếm.
+Spring AI provides building blocks for chat, embeddings, vector stores, and retrieval-augmented generation. For iterative retrieval, applications usually need a use-case-level orchestrator to manage state across multiple search calls.
 
-Một RetrievalAugmentationAdvisor phù hợp với luồng RAG tiêu chuẩn. Tuy nhiên, khi cần đánh giá bằng chứng rồi tạo truy vấn mới dựa trên kết quả trước, ứng dụng cần kiểm soát vòng lặp ở tầng orchestration. Có thể gọi VectorStore hoặc retriever nhiều lần thông qua adapter, sau đó đưa tập evidence cuối vào bước generation.
+A `RetrievalAugmentationAdvisor` fits standard RAG flows well. However, when you need to evaluate retrieved evidence and formulate follow-up queries based on prior results, the application needs loop control at the orchestration layer. You can call `VectorStore` or a retriever repeatedly through an adapter, then pass the final evidence set into generation.
 
-Nên tách các trách nhiệm:
+Separate responsibilities clearly:
 
-- EvidenceRetriever: tìm Document theo query và security filter.
-- EvidenceEvaluator: đánh giá mức hỗ trợ cho từng yêu cầu.
-- GapQueryPlanner: tạo truy vấn bổ sung từ khoảng trống.
-- EvidenceMerger: dedup và giữ provenance.
-- EvidenceRanker: xếp hạng lại ứng viên nếu cần.
-- RetrievalBudget: quản lý số vòng, request, token và deadline.
-- AnswerGenerator: tạo câu trả lời khi bằng chứng đạt điều kiện.
+- `EvidenceRetriever`: fetches `Document`s given a query and security filter.
+- `EvidenceEvaluator`: assesses support level for each requirement.
+- `GapQueryPlanner`: generates follow-up queries from gaps.
+- `EvidenceMerger`: deduplicates and preserves provenance.
+- `EvidenceRanker`: reranks candidates when needed.
+- `RetrievalBudget`: tracks rounds, requests, tokens, and deadlines.
+- `AnswerGenerator`: generates the final answer once evidence criteria are met.
 
-Các interface dưới đây là contract do ứng dụng định nghĩa, không phải API chuẩn bắt buộc của Spring AI.
+The interfaces and records below are application-defined contracts, not mandatory Spring AI APIs.
 
 ~~~java
 public record EvidenceRequirement(
@@ -432,11 +432,11 @@ public record RetrievalState(
 ) {}
 ~~~
 
-Một trạng thái tường minh giúp hệ thống biết đã tìm gì, còn thiếu gì và đã dùng bao nhiêu ngân sách. Không nên dựa vào một đoạn văn tự do trong prompt để lưu toàn bộ trạng thái điều phối.
+Explicit state lets the system track what has been found, what remains missing, and how much budget has been spent. Never rely on free-form prose inside a prompt to hold the entire orchestration state.
 
-## 16. Mã giả cho vòng lặp truy xuất lặp
+## 16. Pseudocode for the Iterative Retrieval Loop
 
-Ví dụ dưới đây minh họa cách tổ chức logic trong một service. Các interface EvidenceRetriever, EvidenceEvaluator, GapQueryPlanner và EvidenceMerger do ứng dụng triển khai bằng các thành phần Spring AI và adapter của vector store.
+The snippet below illustrates how orchestration logic can be structured in a service. `EvidenceRetriever`, `EvidenceEvaluator`, `GapQueryPlanner`, and `EvidenceMerger` are implemented by the application using Spring AI components and vector store adapters.
 
 ~~~java
 public RetrievalState retrieveUntilSufficient(
@@ -519,21 +519,21 @@ public RetrievalState retrieveUntilSufficient(
 }
 ~~~
 
-Đây là mã giả về orchestration, không phải một đoạn có thể biên dịch nguyên trạng. Các phương thức initial, withEvidence, withAssessment, nextIteration, normalizeQueryKey và canContinue là helper do ứng dụng định nghĩa. Trong code thực tế, cần xử lý lỗi provider, timeout, concurrency, kết quả rỗng và trạng thái UNVERIFIABLE.
+This is orchestration pseudocode, not copy-paste compilable code. Helpers such as `initial`, `withEvidence`, `withAssessment`, `nextIteration`, `normalizeQueryKey`, and `canContinue` are application-defined. Production code must also handle provider failures, timeouts, concurrency, empty results, and `UNVERIFIABLE` states.
 
-Điều quan trọng trong ví dụ:
+Key invariants in this example:
 
-- Câu hỏi gốc được giữ suốt vòng đời request.
-- Mọi lượt retrieval dùng cùng security context đã xác thực.
-- Truy vấn đã chạy được ghi nhận để ngăn lặp.
-- Evidence được hợp nhất thay vì thay thế bằng kết quả vòng mới.
-- Vòng lặp dừng khi đủ bằng chứng hoặc hết ngân sách.
+- The original question is preserved throughout the request lifecycle.
+- Every retrieval call uses the same authenticated security context.
+- Executed queries are recorded to prevent repeats.
+- Evidence is merged incrementally rather than overwritten by the latest round.
+- The loop stops when evidence is sufficient or the budget is exhausted.
 
-## 17. Kết nối retriever với VectorStore
+## 17. Connecting the Retriever to VectorStore
 
-Một adapter có thể chuyển truy vấn bổ sung thành yêu cầu tìm kiếm trong vector store. Tên phương thức và cách tạo SearchRequest có thể khác theo phiên bản Spring AI và vector store provider, vì vậy nên giữ phần khác biệt trong adapter.
+An adapter translates follow-up queries into vector store searches. Method names and `SearchRequest` construction vary across Spring AI versions and vector store providers, so keep provider specifics encapsulated inside the adapter.
 
-Ví dụ ở mức khái niệm:
+Conceptual interface:
 
 ~~~java
 public interface EvidenceRetriever {
@@ -545,236 +545,236 @@ public interface EvidenceRetriever {
 }
 ~~~
 
-Phần triển khai có thể dùng VectorStore hoặc VectorStoreDocumentRetriever để lấy Document. Với mỗi lần tìm kiếm, cần:
+The implementation can use `VectorStore` or `VectorStoreDocumentRetriever` to fetch `Document`s. On every search call:
 
-- Áp dụng tenant và ACL filter do server tạo.
-- Giới hạn top K.
-- Đặt timeout theo deadline còn lại.
-- Ghi nhận query ID và vòng retrieval.
-- Giữ metadata nguồn và phiên bản.
-- Không trả kết quả ngoài quyền vào evaluator hoặc gap planner.
+- Apply server-generated tenant and ACL filters.
+- Cap top K.
+- Enforce a timeout aligned with the remaining deadline.
+- Log the query ID and retrieval round.
+- Preserve source and version metadata.
+- Never leak unauthorized results into the evaluator or gap planner.
 
-Không để gap planner sinh metadata filter tùy ý. Mô hình có thể đề xuất cụm từ tìm kiếm, nhưng tenant, collection, namespace và điều kiện ACL phải do ứng dụng quyết định từ security context.
+Never allow the gap planner to generate arbitrary metadata filters. The model may propose search terms, but tenant, collection, namespace, and ACL rules must be set by the application from the security context.
 
-## 18. Giới hạn context và chọn bằng chứng cuối
+## 18. Bounding Context and Selecting Final Evidence
 
-Truy xuất lặp có thể thu thập nhiều bằng chứng hơn khả năng chứa của context window. Vì vậy, sau khi hợp nhất, hệ thống vẫn cần chọn các đoạn phù hợp nhất.
+Iterative retrieval can gather more evidence than fits in the context window. Therefore, after merging, the system still needs to pick the best passages.
 
-Có thể thực hiện:
+Steps to follow:
 
-1. Loại bản ghi ngoài phạm vi và trùng lặp.
-2. Ưu tiên tài liệu có thẩm quyền và còn hiệu lực.
-3. Rerank theo câu hỏi và các yêu cầu bằng chứng.
-4. Giữ đủ nguồn cho từng claim quan trọng.
-5. Giới hạn tổng token context.
-6. Giữ provenance và citation cho từng đoạn được chọn.
+1. Remove out-of-scope and duplicate records.
+2. Prioritize authoritative, currently active documents.
+3. Rerank against the question and evidence requirements.
+4. Ensure coverage across every critical claim.
+5. Enforce the total context token budget.
+6. Preserve provenance and citations for every selected passage.
 
-Không nên chỉ lấy top N toàn cục nếu điều đó khiến một yêu cầu bằng chứng bị mất hết nguồn. Ví dụ, nếu có ba yêu cầu: ngoại lệ, phê duyệt và SLA, context selector nên kiểm tra mỗi nhóm đã có đoạn hỗ trợ trước khi phân bổ token còn lại cho tài liệu bổ sung.
+Do not blindly take a global top N if doing so leaves one evidence requirement completely unsupported. For instance, if there are three requirements—exceptions, approval, and SLA—the context selector should verify each group has supporting passages before allocating remaining tokens to supplemental docs.
 
-Nếu không thể đưa tất cả bằng chứng vào context, cần ưu tiên theo mức quan trọng của câu hỏi và độ tin cậy nguồn. Những phần bị loại khỏi context không được xem là đã hỗ trợ câu trả lời cuối.
+If not all evidence fits in context, prioritize by question criticality and source authority. Any passage dropped from context must not be treated as supporting the final answer.
 
-## 19. Bảo vệ ACL trên mọi vòng retrieval
+## 19. Enforcing ACLs Across Every Retrieval Round
 
-Mỗi vòng là một lần truy cập dữ liệu mới. Việc vòng đầu đã được lọc quyền không có nghĩa vòng sau có thể dùng truy vấn tự do.
+Every round represents a new data access operation. Having filtered permissions in round 1 does not mean subsequent rounds can run unfiltered.
 
-Các nguyên tắc:
+Core rules:
 
-- Xác thực principal và tenant ở đầu request.
-- Dùng security context bất biến trong toàn bộ vòng lặp.
-- Tạo filter bắt buộc ở phía server cho từng truy vấn.
-- Không nhận tenant hoặc role từ LLM-generated query.
-- Không dùng kết quả của một vòng để mở rộng quyền ở vòng tiếp theo.
-- Kiểm tra quyền trước khi gửi Document tới reranker, evaluator hoặc generation model.
-- Phân vùng cache theo tenant, principal và policy version.
-- Kiểm tra lại quyền khi tạo citation hoặc đọc nguồn.
+- Authenticate the principal and tenant at request entry.
+- Use an immutable security context throughout the loop.
+- Build mandatory server-side filters for every query.
+- Never extract tenant or role from an LLM-generated query.
+- Never use results from one round to widen permissions in the next round.
+- Check permissions before passing `Document`s to the reranker, evaluator, or generation model.
+- Partition caches by tenant, principal, and policy version.
+- Re-verify permissions when building citations or opening sources.
 
-Ví dụ, gap planner phát hiện cần tìm “phụ lục dành cho nhóm HR”. Điều này chỉ là nội dung truy vấn. Nó không cấp quyền truy cập tài liệu HR. Retriever vẫn phải áp dụng ACL của người dùng hiện tại.
+For example, the gap planner detects a need to check "the appendix for the HR team". That is merely search text; it does not grant permission to read HR documents. The retriever must still enforce the current user's ACLs.
 
-Nếu ACL thay đổi giữa các vòng, hệ thống cần chính sách nhất quán: có thể dùng snapshot quyền trong request hoặc kiểm tra lại theo policy hiện hành ở từng lần đọc. Không được để một kết quả đã truy xuất trước đó tiếp tục được sử dụng nếu quyền đã bị thu hồi và chính sách yêu cầu kiểm tra lại.
+If ACLs change mid-loop, apply a consistent policy: either snapshot permissions per request or re-check current policy on every read. Never continue using previously retrieved records if access was revoked and policy requires re-verification.
 
-## 20. Kiểm soát chi phí, latency và ngân sách
+## 20. Controlling Cost, Latency, and Budget
 
-Mỗi vòng bổ sung có thể tạo thêm chi phí embedding, vector search, reranking và đánh giá bằng LLM. Vì vậy, retrieval loop cần ngân sách tường minh.
+Every extra round adds embedding, vector search, reranking, and LLM evaluation costs. Thus, a retrieval loop needs explicit budgets.
 
-Các giới hạn nên có:
+Limits to enforce:
 
-- Số vòng tối đa.
-- Số truy vấn tối đa trong mỗi vòng.
-- Tổng số lần gọi retriever.
-- Top K mỗi truy vấn.
-- Tổng số Document duy nhất.
-- Tổng token dành cho evaluator và context.
-- Deadline của toàn request.
-- Ngân sách chi phí hoặc quota provider.
-- Concurrency và retry tối đa.
+- Maximum number of iterations.
+- Maximum queries per iteration.
+- Total retriever calls.
+- Top K per query.
+- Total unique `Document`s.
+- Total tokens allocated to evaluators and context.
+- Overall request deadline.
+- Cost budget or provider quota.
+- Maximum concurrency and retries.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration:
 
-| Tham số | Giá trị thử nghiệm | Mục đích |
+| Parameter | Trial Value | Purpose |
 |---|---:|---|
-| Số vòng tối đa | 3 | Ngăn lặp vô hạn |
-| Truy vấn bổ sung mỗi vòng | 2 | Giới hạn fan-out |
-| Top K mỗi truy vấn | 5 | Kiểm soát candidate pool |
-| Tổng ứng viên duy nhất | 30 | Giới hạn merge/rerank |
-| Deadline retrieval | 4 giây | Giữ ngân sách latency |
-| Context budget | Theo model và ứng dụng | Tránh vượt context window |
+| Max iterations | 3 | Prevent infinite loops |
+| Additional queries per round | 2 | Bound fan-out |
+| Top K per query | 5 | Control candidate pool |
+| Total unique candidates | 30 | Bound merge/rerank |
+| Retrieval deadline | 4 seconds | Protect latency budget |
+| Context budget | Per model and app | Prevent exceeding context window |
 
-Các con số chỉ là ví dụ để bắt đầu thử nghiệm, không phải mặc định của Spring AI. Cần đo trên corpus, vector store, model và lưu lượng thực tế.
+These numbers are trial starting points, not Spring AI defaults. Measure against your actual corpus, vector store, models, and traffic.
 
-Có thể giảm chi phí bằng cách dùng rule-based sufficiency check trước khi gọi LLM evaluator, chạy song song các truy vấn độc lập, loại trùng trước rerank và chỉ mở rộng khi khoảng trống ảnh hưởng đến câu trả lời. Cache chỉ an toàn khi query, evidence version, tenant, ACL và model version phù hợp.
+Lower costs by running rule-based sufficiency checks before invoking an LLM evaluator, running independent queries concurrently, deduplicating before reranking, and expanding only when gaps impact the answer. Caching is safe only when keyed by query, evidence version, tenant, ACLs, and model version.
 
-## 21. Xử lý lỗi, timeout và fallback
+## 21. Handling Errors, Timeouts, and Fallbacks
 
-Một vòng retrieval có thể thất bại do vector store lỗi, provider hết quota, evaluator timeout hoặc nguồn không đọc được. Không nên coi mọi lỗi là “không có bằng chứng”.
+A retrieval round can fail due to vector store errors, provider quota exhaustion, evaluator timeouts, or unreadable sources. Never treat every failure as "no evidence exists".
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Tình huống | Trạng thái phù hợp | Hành động |
+| Situation | Appropriate Status | Action |
 |---|---|---|
-| Search thành công nhưng không có kết quả | MISSING | Có thể thử query khác nếu còn lý do và ngân sách |
-| Search timeout | UNVERIFIABLE | Retry có giới hạn hoặc dừng theo deadline |
-| ACL từ chối | Access denied | Dừng nhánh truy cập và không thử truy vấn rộng để vượt quyền |
-| Evaluator lỗi | UNVERIFIABLE | Dùng kiểm tra xác định nếu đủ, nếu không thì dừng |
-| Nguồn mâu thuẫn | CONFLICTED | Kiểm tra version, authority và phạm vi |
-| Hết ngân sách | Incomplete | Trả lời phần đã hỗ trợ và nêu rõ phần còn thiếu |
-| Gap planner tạo truy vấn lặp | No progress | Dừng vòng lặp |
+| Search succeeded with zero hits | MISSING | Try another query if justified and within budget |
+| Search timed out | UNVERIFIABLE | Bounded retry or stop per deadline |
+| ACL denied | Access denied | Stop branch; never broaden query to bypass permissions |
+| Evaluator failed | UNVERIFIABLE | Fall back to deterministic checks if sufficient, else stop |
+| Conflicting sources | CONFLICTED | Check version, authority, and scope |
+| Budget exhausted | Incomplete | Answer supported parts and explicitly disclose gaps |
+| Gap planner produces duplicate queries | No progress | Terminate loop |
 
-Fallback có thể giữ bằng chứng đã được truy xuất và kiểm tra thành công. Nhưng nếu đánh giá độ đầy đủ bị lỗi, không được tự tuyên bố tập bằng chứng là đầy đủ. Câu trả lời cần giới hạn theo những phần đã xác minh hoặc yêu cầu người dùng thử lại.
+Fallbacks may retain evidence already retrieved and verified. However, if the sufficiency check itself fails, never declare the evidence set sufficient. Restrict the answer to verified claims or ask the user to retry.
 
-## 22. Generation chỉ sau khi đủ bằng chứng
+## 22. Generating Answers Only After Sufficient Evidence
 
-Khi retrieval loop dừng, hệ thống cần đưa trạng thái evidence vào bước generation. Không nên chỉ gửi danh sách Document và kỳ vọng mô hình tự biết phần nào chưa được tìm thấy.
+Once the retrieval loop terminates, pass the evidence status into generation. Never send a raw list of `Document`s and expect the model to guess which parts went unfound.
 
-Một context có thể bao gồm:
+Context should include:
 
-- Câu hỏi gốc.
-- Các yêu cầu bằng chứng và trạng thái của chúng.
-- Các đoạn nguồn được phép sử dụng.
-- Citation ID và metadata phiên bản cần thiết.
-- Những khoảng trống còn lại hoặc nguồn mâu thuẫn.
-- Hướng dẫn không suy diễn phần chưa có căn cứ.
+- The original question.
+- Evidence requirements and their statuses.
+- Permitted source passages.
+- Citation IDs and necessary version metadata.
+- Remaining gaps or conflicting sources.
+- Instructions forbidding speculation on unsupported parts.
 
-Ví dụ chỉ dẫn:
+Example instructions:
 
 ~~~text
-Trả lời theo câu hỏi gốc và các đoạn bằng chứng được cung cấp.
-Mỗi phát biểu về chính sách phải có nguồn hỗ trợ.
-Không tự điền thông tin cho yêu cầu có trạng thái MISSING.
-Nếu nguồn mâu thuẫn, nêu rõ phạm vi và phiên bản.
-Nếu một phần chưa có bằng chứng, nói rõ giới hạn đó.
-Không biến kết quả truy vấn hoặc lịch sử hội thoại thành bằng chứng.
+Answer based on the original question and the provided evidence passages.
+Every policy statement must be backed by a source.
+Do not invent details for any requirement marked MISSING.
+If sources conflict, state their scope and versions clearly.
+If part of the question lacks evidence, explicitly state that limitation.
+Do not treat query outputs or conversation history as verified evidence.
 ~~~
 
-Sau generation, nên kiểm tra claim và citation theo từng phát biểu. Việc retrieval loop đánh giá đủ evidence không bảo đảm mô hình sẽ diễn đạt đúng; answer validation vẫn là bước độc lập cần thiết.
+After generation, validate claims and citations statement by statement. Passing the loop's sufficiency check does not guarantee the model will phrase everything faithfully; answer validation remains an independent necessity.
 
-## 23. Đánh giá hiệu quả của iterative retrieval
+## 23. Evaluating Iterative Retrieval Effectiveness
 
-Cần đánh giá cả độ đầy đủ bằng chứng và chi phí của các vòng bổ sung. Nếu chỉ đo số Document tìm được, hệ thống có thể trông hiệu quả dù phần lớn kết quả mới không giúp trả lời.
+Evaluate both evidence completeness and the cost of extra rounds. Counting retrieved `Document`s alone can make a system look productive even when new results add zero value.
 
-Tập đánh giá nên có:
+Your evaluation dataset should include:
 
-- Câu hỏi một phần và nhiều phần.
-- Câu hỏi cần nhiều nguồn.
-- Câu hỏi nhiều bước có phụ thuộc.
-- Câu hỏi có ngoại lệ hoặc điều kiện.
-- Câu hỏi thiếu thông tin hoặc không có câu trả lời trong kho.
-- Câu hỏi có nguồn cũ và mới mâu thuẫn.
-- Câu hỏi có kết quả retrieval ban đầu tốt nhưng thiếu một claim quan trọng.
+- Single-part and multi-part questions.
+- Multi-source questions.
+- Dependent multi-hop questions.
+- Questions involving exceptions or conditions.
+- Underspecified or unanswerable questions in the corpus.
+- Questions with conflicting old and new sources.
+- Questions where initial retrieval looks good but misses one critical claim.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Evidence requirement coverage | Tỷ lệ yêu cầu bằng chứng được hỗ trợ |
-| Claim support coverage | Tỷ lệ claim cuối có evidence hợp lệ |
-| Recall@K | Khả năng tìm thấy bằng chứng liên quan |
-| Precision@K | Tỷ lệ kết quả retrieval thực sự liên quan |
-| Marginal evidence gain | Số bằng chứng liên quan mới mỗi vòng |
-| Duplicate rate | Tỷ lệ ứng viên trùng giữa các vòng |
-| Unsupported answer rate | Tỷ lệ câu trả lời có claim không được hỗ trợ |
-| Clarification / abstention rate | Tần suất cần hỏi thêm hoặc không trả lời |
-| Iteration count | Số vòng trung bình cho một request |
-| Latency and cost | Thời gian và chi phí trên mỗi câu hỏi |
+| Evidence requirement coverage | Share of evidence requirements marked supported |
+| Claim support coverage | Share of final claims backed by valid evidence |
+| Recall@K | Ability to surface relevant evidence |
+| Precision@K | Share of retrieved items that are genuinely relevant |
+| Marginal evidence gain | Count of new relevant evidence items added per round |
+| Duplicate rate | Rate of duplicate candidates across rounds |
+| Unsupported answer rate | Rate of answers containing unsupported claims |
+| Clarification / abstention rate | How often clarification or abstention occurs |
+| Iteration count | Average iterations per request |
+| Latency and cost | End-to-end time and cost per question |
 
-So sánh ít nhất hai cấu hình: retrieval một lượt và retrieval lặp có điều kiện. Giữ nguyên corpus, chunking, embedding, ACL, reranker và model generation khi có thể. Đánh giá trên cùng tập câu hỏi và relevance judgments.
+Compare at least two configurations: single-pass retrieval and conditional iterative retrieval. Hold the corpus, chunking, embeddings, ACLs, reranker, and generation model constant wherever possible. Evaluate on the same question set and relevance judgments.
 
-Cần kiểm tra marginal gain: mỗi vòng bổ sung có tìm được bằng chứng mới có ích không? Nếu vòng 2 và 3 chủ yếu tạo kết quả trùng, chi phí tăng nhưng coverage không đổi, cần điều chỉnh gap planner hoặc điều kiện dừng.
+Track marginal gain closely: does each extra round find useful new evidence? If rounds 2 and 3 mostly pull duplicates—raising cost without improving coverage—tune the gap planner or stopping criteria.
 
-## 24. Quan sát retrieval loop trong production
+## 24. Observing the Retrieval Loop in Production
 
-Để điều tra một câu trả lời, cần biết mỗi vòng đã tìm gì và vì sao hệ thống tiếp tục hoặc dừng.
+To debug an answer, you need visibility into what each round found and why the loop continued or stopped.
 
-Các thông tin nên ghi nhận:
+Log and trace:
 
-- Request ID và conversation ID đã được bảo vệ.
-- Số vòng và số truy vấn mỗi vòng.
-- Truy vấn gốc và query key ở dạng được phép log.
-- Mã yêu cầu bằng chứng và trạng thái trước/sau mỗi vòng.
-- Số ứng viên thô, số Document duy nhất và tỷ lệ trùng.
-- ID nguồn, phiên bản và trạng thái hiệu lực trong phạm vi được phép.
-- Số truy vấn bị bỏ qua do trùng hoặc hết ngân sách.
-- Thời gian retriever, evaluator, merger và reranker.
-- Token, số request, retry và chi phí ước tính từ provider.
-- Lý do dừng: đủ bằng chứng, không tiến triển, mâu thuẫn, hết ngân sách hoặc lỗi.
-- Kết quả generation và answer validation ở dạng metadata.
+- Protected request ID and conversation ID.
+- Iteration count and queries per iteration.
+- Original query and log-safe query keys.
+- Evidence requirement IDs and statuses before/after each round.
+- Raw candidate counts, unique `Document` counts, and duplicate rates.
+- Source IDs, versions, and validity states within permitted bounds.
+- Queries skipped due to deduplication or budget exhaustion.
+- Latency breakdown across retriever, evaluator, merger, and reranker.
+- Provider tokens, request counts, retries, and estimated cost.
+- Stop reason: sufficient evidence, no progress, conflict, budget exhausted, or error.
+- Generation and answer validation outcomes as metadata.
 
-Không ghi toàn bộ nội dung nhạy cảm hoặc prompt chứa dữ liệu người dùng vào log mặc định. Dùng ID, hash, trạng thái và mã lỗi; nếu cần lưu payload để audit, phải áp dụng chính sách truy cập và thời gian lưu phù hợp.
+Do not dump sensitive content or raw prompts containing user data into default logs. Log IDs, hashes, statuses, and error codes; if storing payloads for audit, apply strict access controls and retention policies.
 
-## 25. Những lỗi thiết kế thường gặp
+## 25. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Lặp lại truy vấn gốc ở mọi vòng | Kết quả gần như không đổi | Tạo query từ khoảng trống cụ thể |
-| Để LLM tự quyết định lặp vô hạn | Tăng chi phí và latency | Đặt max iteration, deadline và request budget |
-| Coi top K có điểm cao là đủ | Bỏ sót claim hoặc điều kiện | Đánh giá theo evidence requirements |
-| Tạo truy vấn quá rộng | Thu nhiều nhiễu và drift | Giữ chủ thể, điều kiện và phạm vi |
-| Thay toàn bộ evidence bằng kết quả vòng mới | Mất bằng chứng tốt ở vòng trước | Hợp nhất tăng dần và dedup |
-| Không giữ provenance | Citation sai hoặc không audit được | Giữ nguồn và thứ hạng từng vòng |
-| Gộp nguồn khác phiên bản | Dùng nhầm chính sách | Kiểm tra version và effective date |
-| Để truy vấn do model sinh quyết định ACL | Có nguy cơ vượt ranh giới dữ liệu | Filter quyền do server áp dụng mọi vòng |
-| Tiếp tục khi evaluator lỗi | Nhầm lỗi kỹ thuật với thiếu bằng chứng | Phân biệt UNVERIFIABLE và MISSING |
-| Không đo marginal gain | Tiếp tục tìm dù không thêm giá trị | Theo dõi evidence mới mỗi vòng |
-| Generation không biết gap còn lại | Mô hình tự điền phần thiếu | Truyền trạng thái coverage vào prompt |
-| Không kiểm chứng câu trả lời cuối | Claim sai vẫn có thể được hiển thị | Validation theo claim và citation |
+| Repeating the original query every round | Results barely change | Generate queries from specific gaps |
+| Letting the LLM loop indefinitely | Unbounded cost and latency | Enforce max iterations, deadlines, and request budgets |
+| Treating high top-K scores as sufficient | Misses required claims or conditions | Evaluate against explicit evidence requirements |
+| Generating overly broad follow-up queries | Pulls noise and causes drift | Preserve subjects, conditions, and scope |
+| Overwriting prior evidence with latest-round results | Loses good evidence from earlier rounds | Merge incrementally and deduplicate |
+| Dropping provenance | Broken citations and zero auditability | Preserve source and per-round rank |
+| Mixing incompatible document versions | Applies stale or superseded policy | Check version and effective dates |
+| Letting model-generated queries control ACLs | Risk of crossing data boundaries | Enforce server-side permission filters every round |
+| Continuing after evaluator failures | Confuses technical errors with missing evidence | Distinguish `UNVERIFIABLE` from `MISSING` |
+| Ignoring marginal gain | Keeps searching while adding zero value | Track newly discovered evidence per round |
+| Generation unaware of remaining gaps | Model fabricates missing pieces | Pass coverage status into the prompt |
+| Skipping final answer validation | Unsupported claims reach users | Validate claims and citations |
 
-## 26. Quy trình triển khai
+## 26. Implementation Workflow
 
-Khi đưa iterative retrieval vào ứng dụng Spring AI RAG, có thể thực hiện theo thứ tự:
+When introducing iterative retrieval into a Spring AI RAG application, proceed in order:
 
-1. Chọn nhóm câu hỏi thực sự cần nhiều nguồn hoặc nhiều bước.
-2. Xác định evidence requirements và mức quan trọng của từng yêu cầu.
-3. Thiết lập retrieval baseline một lượt.
-4. Tạo evaluator trả về trạng thái theo từng requirement.
-5. Tạo gap planner chỉ sinh truy vấn cho phần thiếu hoặc cần xác minh.
-6. Tạo retriever adapter áp dụng ACL và budget ở mỗi lần gọi.
-7. Hợp nhất kết quả theo ID, giữ provenance và version.
-8. Thêm reranking và context selection khi cần.
-9. Đặt max iteration, timeout, request/token budget và no-progress stop.
-10. Xử lý trạng thái missing, conflicted và unverifiable.
-11. Chỉ generation khi có đủ bằng chứng hoặc đã xác định rõ giới hạn.
-12. Kiểm chứng claim và citation sau generation.
-13. Đo coverage, marginal gain, latency, cost và tỷ lệ abstain.
+1. Identify question groups that genuinely require multiple sources or multiple hops.
+2. Define evidence requirements and criticality per requirement.
+3. Establish a single-pass retrieval baseline.
+4. Build an evaluator returning per-requirement statuses.
+5. Build a gap planner that emits queries strictly for missing or unverified parts.
+6. Build a retriever adapter enforcing ACLs and budgets on every call.
+7. Merge results by ID while preserving provenance and version.
+8. Add reranking and context selection as needed.
+9. Configure max iterations, timeouts, request/token budgets, and no-progress stopping.
+10. Handle `MISSING`, `CONFLICTED`, and `UNVERIFIABLE` states explicitly.
+11. Generate answers only when evidence is sufficient or limitations are clearly scoped.
+12. Verify claims and citations post-generation.
+13. Measure coverage, marginal gain, latency, cost, and abstention rates.
 
-Nên bắt đầu với một vòng bổ sung có điều kiện. Sau khi có dữ liệu đánh giá, mới mở rộng sang nhiều vòng hoặc multi-hop orchestration phức tạp hơn.
+Start with a single conditional follow-up round. Expand to deeper multi-round or multi-hop orchestration only after evaluation data justifies it.
 
-## 27. Checklist trước khi phát hành
+## 27. Pre-Release Checklist
 
-- Câu hỏi được phân rã thành các yêu cầu bằng chứng có thể kiểm tra.
-- Mỗi yêu cầu có trạng thái coverage riêng.
-- Vòng đầu sử dụng câu hỏi gốc hoặc truy vấn đã contextualize đúng.
-- Mỗi vòng tiếp theo được tạo từ một khoảng trống cụ thể.
-- Truy vấn mới giữ nguyên chủ thể, điều kiện, thời gian và phạm vi.
-- Các truy vấn độc lập được chạy song song khi phù hợp; truy vấn phụ thuộc chạy tuần tự.
-- Kết quả các vòng được hợp nhất và dedup, không ghi đè evidence cũ.
-- Provenance, version, authority và citation được giữ.
-- ACL và tenant filter được áp dụng ở mọi lần retrieval.
-- Query history ngăn lặp truy vấn không tiến triển.
-- Có giới hạn số vòng, top K, concurrency, token, timeout và chi phí.
-- Phân biệt MISSING, CONFLICTED và UNVERIFIABLE.
-- Có điều kiện dừng theo coverage và marginal gain.
-- Generation nhận trạng thái các yêu cầu chưa được hỗ trợ.
-- Claim và citation được kiểm tra sau generation.
-- Đánh giá trên tập câu hỏi một lượt, nhiều phần, multi-hop và không có đáp án.
-- Theo dõi iteration count, evidence gain, duplicate rate, latency và cost.
+- Questions are decomposed into verifiable evidence requirements.
+- Each requirement tracks its own coverage status.
+- Round 1 uses the original or properly contextualized query.
+- Each subsequent round targets a specific identified gap.
+- Follow-up queries preserve subject, conditions, timeframe, and scope.
+- Independent queries run in parallel where appropriate; dependent ones run sequentially.
+- Results across rounds are merged and deduplicated without overwriting earlier evidence.
+- Provenance, version, authority, and citations are preserved.
+- ACL and tenant filters are enforced on every retrieval call.
+- Query history prevents stagnant repeated queries.
+- Caps exist for iterations, top K, concurrency, tokens, timeouts, and cost.
+- `MISSING`, `CONFLICTED`, and `UNVERIFIABLE` are handled distinctly.
+- Stopping conditions check both coverage and marginal gain.
+- Generation receives the status of any unsupported requirements.
+- Claims and citations are validated post-generation.
+- Evaluated across single-pass, multi-part, multi-hop, and unanswerable question sets.
+- Iteration count, evidence gain, duplicate rate, latency, and cost are monitored.
 
-Truy xuất lặp giúp RAG tiếp tục tìm kiếm khi bằng chứng ban đầu chưa đáp ứng đầy đủ câu hỏi. Trong Spring AI, ứng dụng có thể tổ chức mẫu này bằng một lớp orchestration quản lý nhiều lần gọi retriever, đánh giá coverage, lập truy vấn bổ sung và hợp nhất Document. Khi mỗi vòng có mục tiêu rõ, ACL được giữ nhất quán, ngân sách và điều kiện dừng được kiểm soát, hệ thống có thể thu thập đủ bằng chứng cho câu hỏi phức tạp mà vẫn biết khi nào cần dừng, hỏi làm rõ hoặc thừa nhận kho tri thức chưa có câu trả lời.
+Iterative retrieval lets RAG keep searching when initial evidence fails to cover the full question. In Spring AI, applications can implement this pattern via an orchestration layer managing repeated retriever calls, coverage evaluation, follow-up query planning, and `Document` merging. When each round targets a clear gap, ACLs stay consistent, and budgets and stopping rules are enforced, the system can gather enough evidence for complex questions while still knowing when to stop, ask for clarification, or acknowledge that the knowledge base lacks an answer.

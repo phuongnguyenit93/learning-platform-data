@@ -1,21 +1,21 @@
-# Ánh xạ attributes thành quyền theo cấu hình ứng dụng
+# Mapping Attributes to Authorities According to Application Configuration
 
-Trong chương **Opaque token** của module **SPRING_SECURITY_TESTING**, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế với `spring-security-test` trên ứng dụng Servlet và Reactive. Các công cụ `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC giả lập hỗ trợ xác minh yêu cầu được phép hoặc bị từ chối. Riêng opaque access token đòi hỏi hiểu rõ cách ứng dụng chuyển **attributes trả về từ introspection** thành các `GrantedAuthority` để quyết định truy cập.
+In the **Opaque token** chapter of the **SPRING_SECURITY_TESTING** module, learners verify real authentication, authorization, and HTTP protection with `spring-security-test` on Servlet and Reactive applications. Tools such as `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and mocked JWT/OAuth2/OIDC help verify allowed or denied requests. Specifically, opaque access tokens require understanding how an application converts **attributes returned from introspection** into `GrantedAuthority` instances to make access decisions.
 
-Giả sử máy chủ ủy quyền trả `app_roles: ["REPORT_VIEWER"]` và `scope: "reports.read"`. Ứng dụng có thể quy định `REPORT_VIEWER` ánh xạ thành `ROLE_REPORT_VIEWER`, còn `reports.read` thành `SCOPE_reports.read`. Hai authority này khác nhau: người dùng có scope không tự động có role; vai trò cũng không mặc nhiên thay thế scope.
+Suppose the authorization server returns `app_roles: ["REPORT_VIEWER"]` and `scope: "reports.read"`. The application may specify that `REPORT_VIEWER` maps to `ROLE_REPORT_VIEWER`, while `reports.read` maps to `SCOPE_reports.read`. These two authorities are distinct: a user with a scope does not automatically have a role; nor does a role implicitly replace a scope.
 
-Mục tiêu bài học là định nghĩa chính sách ánh xạ có thể kiểm chứng, triển khai `OpaqueTokenIntrospector` tùy biến, viết các test chấp nhận/từ chối và phân biệt kiểm thử authentication giả lập với kiểm thử Bearer token thực sự đi qua introspector.
+The goal of this lesson is to define a testable mapping policy, implement a custom `OpaqueTokenIntrospector`, write accept/reject tests, and distinguish mocked authentication tests from real Bearer token tests going through the introspector.
 
-## 1. Opaque token, introspection và dữ liệu nguồn
+## 1. Opaque tokens, introspection, and source data
 
-Khác với JWT tự chứa claims trong payload, opaque token thường là chuỗi mà resource server không thể tự diễn giải. Khi client gửi:
+Unlike a JWT that carries claims inside its payload, an opaque token is usually a string that the resource server cannot interpret on its own. When a client sends:
 
 ```http
 GET /api/reports HTTP/1.1
 Authorization: Bearer opaque-access-token
 ```
 
-Resource server sử dụng `OpaqueTokenIntrospector` để kiểm tra token với authorization server. Một phản hồi introspection minh họa:
+The resource server uses `OpaqueTokenIntrospector` to validate the token with the authorization server. An illustrative introspection response:
 
 ```json
 {
@@ -30,7 +30,7 @@ Resource server sử dụng `OpaqueTokenIntrospector` để kiểm tra token v�
 }
 ```
 
-Khi introspection thành công, `OAuth2AuthenticatedPrincipal` mang theo các attributes và authorities để Spring Security tạo authentication. Nếu token không hoạt động, không xác thực được hoặc bị từ chối, luồng này phải dừng; ứng dụng không được tự tạo principal hợp lệ từ nội dung client gửi.
+When introspection succeeds, `OAuth2AuthenticatedPrincipal` carries the attributes and authorities so Spring Security can create the authentication. If the token is inactive, fails validation, or is rejected, this flow must stop; the application must never fabricate a valid principal from client-supplied content.
 
 ```mermaid
 flowchart LR
@@ -39,38 +39,38 @@ flowchart LR
     C --> D["Authorization server"]
     D --> E["OAuth2AuthenticatedPrincipal"]
     E --> F["Mapper attributes -> authorities"]
-    F --> G{"Quy tắc truy cập"}
-    G -->|Được phép| H["Controller / Service"]
-    G -->|Bị từ chối| I["403 Forbidden"]
-    C -->|Token không hợp lệ| J["401 Unauthorized"]
+    F --> G{"Access rules"}
+    G -->|Allowed| H["Controller / Service"]
+    G -->|Denied| I["403 Forbidden"]
+    C -->|Invalid token| J["401 Unauthorized"]
 ```
 
-Hai thuộc tính `app_roles` và `tenant_id` là **quy ước riêng của hệ thống ví dụ**; OAuth2 introspection không bắt buộc mọi nhà phát hành phải trả chúng. Trước khi viết code, cần xác định đúng tên, kiểu, ngữ nghĩa và độ tin cậy của từng trường. Quyền chỉ được lấy từ kết quả introspection tin cậy, không lấy từ header, query string hoặc JSON body do client tự khai.
+The two attributes `app_roles` and `tenant_id` are **conventions specific to this example system**; OAuth2 introspection does not require every issuer to return them. Before writing code, confirm the exact name, type, semantics, and trustworthiness of each field. Permissions must come only from trusted introspection results, never from headers, query strings, or JSON bodies supplied by the client.
 
-## 2. Thiết kế quy tắc ánh xạ trước khi triển khai
+## 2. Designing mapping rules before implementation
 
-Ta định nghĩa hợp đồng:
+Let's define the contract:
 
-| Attribute | Giá trị hợp lệ | Authority tương ứng | Quy tắc |
+| Attribute | Valid value | Corresponding authority | Rule |
 | --- | --- | --- | --- |
-| `scope` | Có scope `reports.read` | `SCOPE_reports.read` | Quyền kỹ thuật từ authorization server |
-| `app_roles` | Phần tử `REPORT_VIEWER` | `ROLE_REPORT_VIEWER` | Được xem báo cáo |
-| `app_roles` | Phần tử `REPORT_ADMIN` | `ROLE_REPORT_ADMIN` | Được quản trị báo cáo |
-| `app_roles` | Thiếu, rỗng, sai kiểu, giá trị lạ | Không cấp thêm role | Mặc định từ chối |
-| `tenant_id` | `tenant-a` | Không tự sinh role | Dùng để kiểm soát phạm vi tenant riêng |
+| `scope` | Contains `reports.read` scope | `SCOPE_reports.read` | Technical permission from authorization server |
+| `app_roles` | Element `REPORT_VIEWER` | `ROLE_REPORT_VIEWER` | Allowed to view reports |
+| `app_roles` | Element `REPORT_ADMIN` | `ROLE_REPORT_ADMIN` | Allowed to administer reports |
+| `app_roles` | Missing, empty, wrong type, unknown value | Grant no extra roles | Deny by default |
+| `tenant_id` | `tenant-a` | Generates no role automatically | Used to enforce tenant scoping separately |
 
-Trong ví dụ, `app_roles` phải là một `Collection` gồm các chuỗi khớp chính xác, phân biệt chữ hoa/chữ thường. Nếu authorization server trả vai trò trong một chuỗi, một object lồng nhau hoặc namespace khác, chỉ thay đổi mapper sau khi thống nhất hợp đồng; không tự đoán cách tách chuỗi.
+In this example, `app_roles` must be a `Collection` of exact, case-sensitive strings. If the authorization server returns roles as a single string, nested object, or different namespace, only change the mapper after agreeing on the contract; do not guess how to split strings.
 
-Hai nguyên tắc quan trọng:
+Two key principles:
 
-1. **Allowlist quyền.** Chỉ chấp nhận `REPORT_VIEWER` và `REPORT_ADMIN`. Không ghép mọi giá trị thành `"ROLE_" + rawValue` rồi cấp quyền không có kiểm soát.
-2. **Bảo toàn authorities do introspector gốc đã tạo.** Nếu đã có `SCOPE_reports.read`, mapper thêm role nghiệp vụ nhưng không xóa scope đó. Endpoint phải quyết định rõ có cần một quyền hay cần đồng thời nhiều quyền.
+1. **Permission allowlist.** Accept only `REPORT_VIEWER` and `REPORT_ADMIN`. Never prepend `"ROLE_" + rawValue` to arbitrary values and grant unchecked permissions.
+2. **Preserve authorities created by the original introspector.** If `SCOPE_reports.read` is already present, the mapper adds business roles without wiping out that scope. Endpoints must explicitly decide whether they need one permission or multiple simultaneously.
 
-`getAuthorities()` và `getAttributes()` là hai nguồn thông tin khác nhau trong `OAuth2AuthenticatedPrincipal`: một dữ liệu attribute có mặt **chưa đồng nghĩa** authority tương ứng đã tồn tại.
+`getAuthorities()` and `getAttributes()` are two separate sources of information in `OAuth2AuthenticatedPrincipal`: the presence of an attribute **does not automatically mean** the corresponding authority exists.
 
-## 3. Triển khai decorator cho `OpaqueTokenIntrospector`
+## 3. Implementing a decorator for `OpaqueTokenIntrospector`
 
-Một cách thiết kế dễ kiểm thử là để introspector gốc xác thực token và thu thập attributes, sau đó decorator thực hiện ánh xạ role:
+A testable design is to let the underlying introspector validate the token and gather attributes, then have a decorator perform role mapping:
 
 ```java
 import java.util.Collection;
@@ -118,19 +118,19 @@ public final class RoleMappingIntrospector implements OpaqueTokenIntrospector {
 }
 ```
 
-Lớp này có những tính chất cần kiểm chứng:
+This class has properties worth verifying:
 
-- Nếu `delegate.introspect(token)` từ chối token, exception tiếp tục truyền ra ngoài; mapper không tạo principal dự phòng.
-- `LinkedHashSet` giữ lại các scope/authority từ delegate và tránh trùng lặp.
-- `app_roles` phải là collection. Giá trị `null`, một chuỗi đơn, số nguyên hoặc phần tử không trùng allowlist không tạo quyền mới.
-- Các attributes khác như `sub` và `tenant_id` được giữ nguyên để logic nghiệp vụ tiếp tục sử dụng.
-- Mã không tự nâng `REPORT_ADMIN` thành `REPORT_VIEWER`. Nếu policy muốn admin được phép xem báo cáo, hãy quy định minh bạch ở rule authorization và viết test cho hành vi đó.
+- If `delegate.introspect(token)` rejects the token, the exception propagates; the mapper never builds a fallback principal.
+- `LinkedHashSet` preserves scopes/authorities from the delegate and prevents duplicates.
+- `app_roles` must be a collection. `null`, a single string, an integer, or elements not in the allowlist create no new permissions.
+- Other attributes such as `sub` and `tenant_id` remain intact for business logic to use.
+- The code does not automatically promote `REPORT_ADMIN` to `REPORT_VIEWER`. If policy dictates that admins can view reports, state that transparently in the authorization rules and write tests for it.
 
-Lưu ý: `DefaultOAuth2AuthenticatedPrincipal` tạo đối tượng principal mới với tên, attributes và authorities đã được chỉ định. Đừng tùy ý ghi đè `sub`, `client_id`, `exp` hay `active` trong quá trình ánh xạ role.
+Note: `DefaultOAuth2AuthenticatedPrincipal` creates a new principal instance with the specified name, attributes, and authorities. Never arbitrarily overwrite `sub`, `client_id`, `exp`, or `active` during role mapping.
 
-## 4. Kết nối mapper với resource server Servlet
+## 4. Wiring the mapper into the Servlet resource server
 
-Một `SecurityFilterChain` yêu cầu vai trò xem báo cáo và xác thực bằng opaque token có thể cấu hình như sau:
+A `SecurityFilterChain` requiring the report-viewer role and authenticating via opaque tokens can be configured as follows:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -156,7 +156,7 @@ class ApiSecurityConfiguration {
 }
 ```
 
-Khai báo một bean introspector chứa decorator:
+Declare an introspector bean wrapping the decorator:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -184,13 +184,13 @@ class IntrospectionConfiguration {
 }
 ```
 
-Ví dụ dùng `NimbusOpaqueTokenIntrospector` trên những phiên bản Spring Security còn cung cấp API này; hãy đối chiếu API introspector của phiên bản được sử dụng khi nâng cấp. Các thông số introspection phải lấy từ cấu hình/secret store của ứng dụng, không hardcode credentials thật.
+The example uses `NimbusOpaqueTokenIntrospector` on Spring Security versions that still provide this API; check the introspector API of your target version when upgrading. Introspection parameters must come from application configuration/secret store—never hardcode real credentials.
 
-Nếu ứng dụng có nhiều `SecurityFilterChain` hoặc nhiều bean introspector, cần bảo đảm chain bảo vệ endpoint thực sự nhận đúng decorator. Việc unit test một class mapper PASS không chứng minh wiring trong Spring context đã đúng.
+If the application has multiple `SecurityFilterChain` or multiple introspector beans, ensure the chain protecting the endpoint actually receives the decorator. Unit tests on a mapper class passing does not prove Spring context wiring is right.
 
-## 5. Kiểm thử hàm ánh xạ độc lập
+## 5. Testing the mapping function independently
 
-Tạo delegate giả trả principal đã xác thực, từ đó kiểm tra mapper có cấp đúng role, giữ scope và từ chối giá trị sai hay không:
+Create a fake delegate returning an authenticated principal, then verify whether the mapper grants the right roles, preserves scopes, and rejects invalid values:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -247,13 +247,13 @@ class RoleMappingIntrospectorTest {
 }
 ```
 
-Với test **thiếu `app_roles`**, hãy tạo `Map` không có key đó; không truyền `null` vào `Map.of(...)` vì `Map.of` cấm giá trị null. Test `mapped(List.of())` sẽ kiểm tra collection rỗng. Test delegate ném exception cũng có ích để xác minh decorator không biến token bị từ chối thành token hợp lệ.
+For a **missing `app_roles`** test, construct a `Map` without that key; do not pass `null` to `Map.of(...)` because `Map.of` forbids null values. Testing `mapped(List.of())` covers an empty collection. Testing a delegate throwing an exception is also useful to verify the decorator never turns a rejected token into a valid one.
 
-Unit test này chỉ kiểm chứng mapping. Nó không gọi HTTP introspection thật và không cho biết resource server có đang sử dụng đúng bean mapper hay không.
+This unit test verifies only mapping. It does not invoke real HTTP introspection and does not tell whether the resource server is actually using the mapper bean.
 
-## 6. Khác biệt giữa `opaqueToken()` và Bearer HTTP
+## 6. Difference between `opaqueToken()` and Bearer HTTP
 
-Spring Security Test cho phép gắn principal opaque giả lập vào `MockMvc`:
+Spring Security Test lets you attach a mocked opaque principal to `MockMvc`:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -273,9 +273,9 @@ mockMvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Test trên xác minh **người đã được cấp `ROLE_REPORT_VIEWER`** truy cập endpoint thành công, nhưng `opaqueToken()` tự dựng authentication giả. Nó **không gọi `OpaqueTokenIntrospector`** và không chứng minh `app_roles` đã được mapper chuyển thành authority.
+The test above verifies that **a user already granted `ROLE_REPORT_VIEWER`** can access the endpoint, but `opaqueToken()` constructs a mocked authentication on its own. It **does not call `OpaqueTokenIntrospector`** and does not prove that `app_roles` was converted into an authority by the mapper.
 
-Nếu chỉ đặt attributes:
+If you only set attributes:
 
 ```java
 mockMvc.perform(get("/api/reports")
@@ -285,15 +285,15 @@ mockMvc.perform(get("/api/reports")
     .andExpect(status().isForbidden());
 ```
 
-thì `403` có thể đơn giản vì authentication giả chưa được cấp `ROLE_REPORT_VIEWER`. Điều đó không phản ánh lỗi hay thành công của mapper. Muốn kiểm tra mapper chạy trong filter chain, cần gửi header `Authorization: Bearer ...`, cấu hình introspector test và để resource server xử lý request.
+then the `403` may simply occur because the mocked authentication was not granted `ROLE_REPORT_VIEWER`. That reflects neither failure nor success of the mapper. To test that the mapper runs inside the filter chain, send an `Authorization: Bearer ...` header, configure a test introspector, and let the resource server process the request.
 
-`@WithMockUser` cũng không dùng được để xác minh introspection: nó tạo một kiểu authentication giả khác cho những bài kiểm thử Spring Security không phụ thuộc vào token.
+`@WithMockUser` also cannot verify introspection: it creates a different kind of mocked authentication for Spring Security tests that do not depend on tokens.
 
-## 7. Kiểm thử HTTP thật qua introspector được kiểm soát
+## 7. Testing real HTTP through a controlled introspector
 
-Ví dụ dưới dùng `@WebMvcTest`, filter chain resource server và fake introspector phản hồi khác nhau theo chuỗi token. Request đi qua Bearer authentication, gọi `RoleMappingIntrospector`, rồi quyết định `200`/`403`/`401`.
+The example below uses `@WebMvcTest`, the resource server filter chain, and a fake introspector responding differently per token string. The request passes through Bearer authentication, invokes `RoleMappingIntrospector`, and then decides `200`/`403`/`401`.
 
-Giả định class `RoleMappingIntrospector` ở mục 3 đã nằm trong cùng package với test:
+Assume the `RoleMappingIntrospector` class from section 3 is in the same package as the test:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -405,13 +405,13 @@ class OpaqueRoleHttpTest {
 }
 ```
 
-Trong ví dụ này, `reader-token` được coi là hoạt động và có role hợp lệ nên nhận `200`; `guest-token` được xác thực nhưng không có role được chấp nhận nên nhận `403`; `invalid-token` khiến introspection ném `BadOpaqueTokenException` và trả `401`. Không có Bearer token cũng bị từ chối với `401`.
+In this example, `reader-token` is treated as active and has a valid role, so it receives `200`; `guest-token` is authenticated but lacks an accepted role, so it receives `403`; `invalid-token` causes introspection to throw `BadOpaqueTokenException` and returns `401`. No Bearer token at all is also denied with `401`.
 
-Test này thực hiện filter chain, bean introspector và mapper, **nhưng fake introspection không gọi máy chủ ủy quyền bên ngoài**. Muốn kiểm tra request introspection thực tế, `active=false`, credentials, timeout, status HTTP bất thường và dữ liệu từ server, cần thêm integration test dùng HTTP mock server hoặc authorization server thử nghiệm.
+This test exercises the filter chain, introspector bean, and mapper, **but fake introspection does not call an external authorization server**. To test real introspection requests, `active=false`, credentials, timeouts, unexpected HTTP statuses, and server payloads, add integration tests using an HTTP mock server or a test authorization server.
 
-## 8. Kết hợp role và scope trong một chính sách
+## 8. Combining role and scope in a single policy
 
-Với nghiệp vụ cần **cả** role và scope, có thể dùng method security:
+For business logic requiring **both** a role and a scope, you can use method security:
 
 ```java
 @PreAuthorize(
@@ -419,29 +419,29 @@ Với nghiệp vụ cần **cả** role và scope, có thể dùng method securi
     + "hasAuthority('ROLE_REPORT_VIEWER')"
 )
 public Report readReport() {
-    // Truy vấn báo cáo theo phạm vi đã được phép.
+    // Query reports within the permitted scope.
 }
 ```
 
-Để biểu thức hoạt động, ứng dụng phải bật `@EnableMethodSecurity` và gọi method qua Spring bean/proxy. Nếu ứng dụng xác minh quyền ngay trong `authorizeHttpRequests` thì không cần thêm `@PreAuthorize` chỉ vì mục đích test; hãy kiểm tra chính sách ở nơi đang được áp dụng.
+For the expression to take effect, the application must enable `@EnableMethodSecurity` and invoke the method through a Spring bean/proxy. If the application already enforces permissions in `authorizeHttpRequests`, do not add `@PreAuthorize` solely for testing; verify the policy where it is actually applied.
 
-Ma trận cần bao phủ:
+Matrix to cover:
 
-| Scope | Role | Kỳ vọng với chính sách AND |
+| Scope | Role | Expected under AND policy |
 | --- | --- | --- |
-| `SCOPE_reports.read` | `ROLE_REPORT_VIEWER` | `200` nếu không có điều kiện khác |
-| Có scope | Không có role | `403` |
-| Không có scope | Có role | `403` |
-| Không có cả hai | Không có | `403` |
-| Token bị introspection từ chối | Bất kỳ | `401` |
+| `SCOPE_reports.read` | `ROLE_REPORT_VIEWER` | `200` if no other conditions fail |
+| Has scope | Missing role | `403` |
+| Missing scope | Has role | `403` |
+| Missing both | Missing | `403` |
+| Token rejected by introspection | Any | `401` |
 
-Nếu rule quy định admin có thể xem mọi báo cáo, đừng mặc nhiên suy ra điều đó từ tên `ROLE_REPORT_ADMIN`; phải viết policy và test rõ tình huống admin có/không có scope.
+If a rule allows admins to view all reports, do not assume that implicitly from the name `ROLE_REPORT_ADMIN`; write the policy explicitly and test both admin-with-scope and admin-without-scope scenarios.
 
-## 9. Quyền theo tenant và tài nguyên
+## 9. Permissions by tenant and resource
 
-Giả sử principal có `tenant_id="tenant-a"` và `ROLE_REPORT_VIEWER`. Khi yêu cầu `GET /api/tenants/tenant-b/reports`, việc có role xem báo cáo **chưa đủ** để đọc dữ liệu tenant B.
+Suppose a principal has `tenant_id="tenant-a"` and `ROLE_REPORT_VIEWER`. When requesting `GET /api/tenants/tenant-b/reports`, having the report-viewer role is **not enough** to read tenant B's data.
 
-Ví dụ chính sách:
+Example policy:
 
 ```java
 @PreAuthorize(
@@ -454,13 +454,13 @@ public List<Report> reports(@PathVariable String tenantId) {
 }
 ```
 
-`tenantGuard.matches(...)` là method nghiệp vụ do ứng dụng triển khai để so `tenant_id` từ principal đã xác thực với tenant trên đường dẫn. Trong Spring Security method security, cần bảo đảm biểu thức `#tenantId` lấy đúng tên tham số (chẳng hạn dùng `@P("tenantId")` khi cần). Service/repository cũng phải giới hạn truy vấn theo tenant thật của dữ liệu, không chỉ kiểm tra một ID trên URL.
+`tenantGuard.matches(...)` is an application-implemented business method comparing `tenant_id` from the authenticated principal with the tenant in the path. In Spring Security method security, ensure `#tenantId` resolves the right parameter name (for example using `@P("tenantId")` when needed). Services/repositories must also scope queries to the data's real tenant, not merely check an ID in the URL.
 
-Phải có cặp test: đúng role và tenant → được phép; đúng role nhưng tenant khác → bị từ chối theo hợp đồng ứng dụng, thường `403` hoặc `404` nếu hệ thống che giấu sự tồn tại tài nguyên. Việc chuyển `tenant_id` thành một authority toàn cục là không đủ để chứng minh cách ly dữ liệu giữa các tenant.
+Include a pair of tests: matching role and tenant → allowed; matching role but different tenant → denied per application contract, typically `403` or `404` if the system hides resource existence. Turning `tenant_id` into a global authority is not sufficient to prove data isolation across tenants.
 
-## 10. Reactive WebFlux: cùng chính sách, khác interface
+## 10. Reactive WebFlux: same policy, different interface
 
-Ứng dụng Reactive sử dụng `ReactiveOpaqueTokenIntrospector` và `SecurityWebFilterChain`. Decorator có thể tái sử dụng logic mapper đã tách thành hàm thuần:
+Reactive applications use `ReactiveOpaqueTokenIntrospector` and `SecurityWebFilterChain`. A decorator can reuse mapping logic extracted into a pure function:
 
 ```java
 import org.springframework.security.oauth2.core.OAuth2AuthenticatedPrincipal;
@@ -487,9 +487,9 @@ class ReactiveRoleMappingIntrospector
 }
 ```
 
-`RolePrincipalMapper` là class/interface **do ứng dụng tự định nghĩa**, với phương thức `OAuth2AuthenticatedPrincipal map(OAuth2AuthenticatedPrincipal)` chứa logic allowlist giống mục 3; đây không phải class có sẵn trong Spring Security. Lấy bean `ReactiveOpaqueTokenIntrospector` thực sự được WebFlux chain sử dụng, không giả định bean Servlet `OpaqueTokenIntrospector` tự có hiệu lực ở Reactive.
+`RolePrincipalMapper` is an **application-defined** class/interface with method `OAuth2AuthenticatedPrincipal map(OAuth2AuthenticatedPrincipal)` containing the same allowlist logic as section 3; it is not a built-in Spring Security class. Wire the `ReactiveOpaqueTokenIntrospector` bean actually used by the WebFlux chain, rather than assuming a Servlet `OpaqueTokenIntrospector` bean automatically applies to Reactive.
 
-Kiểm thử `WebTestClient` khi context đã cấu hình Reactive opaque-token resource server và test introspector:
+`WebTestClient` test when the context configures a Reactive opaque-token resource server and test introspector:
 
 ```java
 webTestClient.get()
@@ -505,59 +505,59 @@ webTestClient.get()
     .expectStatus().isForbidden();
 ```
 
-`SecurityMockServerConfigurers.mockOpaqueToken()` phù hợp với kiểm thử rule trên authentication giả lập trong WebFlux; tương tự `opaqueToken()` của Servlet, nó không chứng minh introspector và mapper đã chạy. Dùng Bearer header khi mục tiêu là ánh xạ attributes từ introspection trong đường HTTP.
+`SecurityMockServerConfigurers.mockOpaqueToken()` suits testing rules against mocked authentication in WebFlux; just like Servlet's `opaqueToken()`, it does not prove the introspector and mapper ran. Use a Bearer header when the goal is attribute mapping from introspection over the HTTP path.
 
-## 11. Ma trận test cho các dữ liệu bất thường
+## 11. Test matrix for anomalous data
 
-Giả sử policy endpoint yêu cầu đúng `ROLE_REPORT_VIEWER`:
+Suppose the endpoint policy requires exact `ROLE_REPORT_VIEWER`:
 
-| Kết quả introspection | Kết quả mapping | Status dự kiến |
+| Introspection result | Mapping result | Expected status |
 | --- | --- | --- |
-| `active=true`, `app_roles=["REPORT_VIEWER"]` | Có `ROLE_REPORT_VIEWER` | `200` |
-| `active=true`, `app_roles=["REPORT_ADMIN"]` | Chỉ có `ROLE_REPORT_ADMIN` | `403` theo policy viewer-only |
-| `active=true`, `app_roles=["SUPER_ADMIN"]` | Không thêm role | `403` |
-| `active=true`, `app_roles=[]` | Không thêm role | `403` |
-| `active=true`, thiếu `app_roles` | Không thêm role | `403` |
-| `active=true`, `app_roles="REPORT_VIEWER"` | Sai kiểu, không thêm role | `403` |
-| `active=true`, `app_roles=[123]` | Không thêm role từ phần tử sai kiểu | `403` |
-| Token không hoạt động hoặc bị thu hồi | Không tạo principal hợp lệ | `401` |
-| Không gửi token | Chưa xác thực | `401` |
+| `active=true`, `app_roles=["REPORT_VIEWER"]` | Has `ROLE_REPORT_VIEWER` | `200` |
+| `active=true`, `app_roles=["REPORT_ADMIN"]` | Only has `ROLE_REPORT_ADMIN` | `403` under viewer-only policy |
+| `active=true`, `app_roles=["SUPER_ADMIN"]` | No roles added | `403` |
+| `active=true`, `app_roles=[]` | No roles added | `403` |
+| `active=true`, missing `app_roles` | No roles added | `403` |
+| `active=true`, `app_roles="REPORT_VIEWER"` | Wrong type, no roles added | `403` |
+| `active=true`, `app_roles=[123]` | No roles added from wrong-typed element | `403` |
+| Inactive or revoked token | No valid principal created | `401` |
+| No token sent | Unauthenticated | `401` |
 
-Đây là kỳ vọng cho filter chain mẫu, không dùng form login hay entry point/access-denied handler tùy chỉnh. Nếu ứng dụng cấu hình cách trả lỗi khác, status/body phải được kiểm tra theo hợp đồng HTTP thực tế.
+These expectations apply to the sample filter chain without form login or custom entry point/access-denied handlers. If the application configures different error responses, verify status/body against the actual HTTP contract.
 
-Đừng chỉ kiểm tra mã HTTP: khi endpoint trả dữ liệu hoặc gây side effect, hãy assert payload hoặc xác minh service/repository không bị gọi cho yêu cầu trái quyền. Với API ghi, nếu bật CSRF, cần cung cấp CSRF hợp lệ trong test để không nhầm lỗi CSRF với lỗi role.
+Do not check only HTTP status codes: when endpoints return data or cause side effects, assert the payload or verify that services/repositories are not called for unauthorized requests. For write APIs with CSRF enabled, provide a valid CSRF token in tests so CSRF errors are not mistaken for role errors.
 
-## 12. Lỗi thường gặp và cách phòng tránh
+## 12. Common mistakes and how to avoid them
 
-**Cho rằng `opaqueToken().attributes(...)` tự tạo `GrantedAuthority`.** Post-processor này cho phép dựng authentication giả; nó không chạy mapper ứng dụng. Kiểm tra mapping bằng unit test và Bearer HTTP test.
+**Assuming `opaqueToken().attributes(...)` automatically generates `GrantedAuthority`.** This post-processor builds a mocked authentication; it does not run the application mapper. Test mapping with unit tests and Bearer HTTP tests.
 
-**Chỉ có test `200` sau khi tự đặt `authorities(...)`.** Bài test ấy chứng minh rule cho phép khi authority đã có, chưa chứng minh nguồn attributes được chuyển đổi đúng.
+**Having only a `200` test after manually setting `authorities(...)`.** That test proves the rule allows an existing authority, not that source attributes are converted properly.
 
-**Ghép tiền tố role từ mọi giá trị.** Một attribute lạ có thể tạo ra authority ngoài chính sách. Giữ allowlist rõ ràng, kiểm tra kiểu dữ liệu và phân biệt chữ hoa/thường.
+**Prepending a role prefix to every value.** An unexpected attribute can create unintended authorities outside policy. Maintain an explicit allowlist, validate data types, and enforce case sensitivity.
 
-**Đồng nhất OAuth scope với application role.** `SCOPE_reports.read` không phải `ROLE_REPORT_VIEWER`; `hasRole("REPORT_VIEWER")` mặc định tìm `ROLE_REPORT_VIEWER`, còn `hasAuthority("...")` so chính xác chuỗi đầy đủ.
+**Equating OAuth scopes with application roles.** `SCOPE_reports.read` is not `ROLE_REPORT_VIEWER`; `hasRole("REPORT_VIEWER")` checks `ROLE_REPORT_VIEWER` by default, while `hasAuthority("...")` matches the exact full string.
 
-**Cho rằng một role toàn cục đủ cho mọi tenant.** Cần xác minh `tenant_id` và ràng buộc dữ liệu của tài nguyên khi chính sách yêu cầu phân tách tenant.
+**Assuming a global role suffices for every tenant.** Verify `tenant_id` and data-access constraints when policy requires tenant isolation.
 
-**Nuốt lỗi introspection rồi tạo principal dự phòng.** Token bị thu hồi, introspection báo inactive, lỗi thông tin xác thực hoặc lỗi mạng không được chuyển thành quyền hợp lệ chỉ để giữ endpoint hoạt động.
+**Swallowing introspection errors and creating a fallback principal.** Revoked tokens, inactive introspection results, credential errors, or network errors must never be converted into valid permissions just to keep an endpoint running.
 
-**Thay đổi introspector nhưng không kiểm tra wiring.** Khi nhiều filter chain hoặc nhiều bean cùng tồn tại, class mapper có thể đúng nhưng HTTP vẫn dùng bean khác. Bearer HTTP test đi qua security chain sẽ làm lộ vấn đề.
+**Changing the introspector without verifying wiring.** When multiple filter chains or multiple beans exist, the mapper class might be right while HTTP still uses another bean. A Bearer HTTP test flowing through the security chain exposes the issue.
 
-**Bỏ qua cache introspection.** Nếu ứng dụng cache kết quả, thời gian nhận biết token bị thu hồi hoặc vai trò vừa đổi phụ thuộc vào TTL cache. Kiểm thử riêng chính sách cache nếu hệ thống sử dụng.
+**Ignoring introspection caching.** If the application caches results, the delay before noticing a revoked token or role change depends on the cache TTL. Test caching policies separately if used.
 
-**Chỉ dựa vào `@WithMockUser`.** Nó không thể chứng minh opaque token đã được introspection và map quyền. Chọn đúng công cụ theo lớp cần kiểm tra.
+**Relying solely on `@WithMockUser`.** It cannot prove an opaque token was introspected and its permissions mapped. Pick the right tool for the layer being tested.
 
-## 13. Checklist hoàn tất
+## 13. Completion checklist
 
-- Đã xác định schema, kiểu dữ liệu và nguồn tin cậy cho từng attribute introspection.
-- Đã thống nhất allowlist `app_roles` → `ROLE_*`, cùng quy tắc scope → `SCOPE_*`.
-- Decorator giữ nguyên authorities đã được delegate chấp nhận và không cấp thêm role lạ hoặc sai kiểu.
-- Token không hợp lệ trả lỗi xác thực; token hợp lệ nhưng thiếu quyền trả lỗi phân quyền theo hợp đồng API.
-- Unit test bao phủ role đúng, lạ, thiếu, rỗng, sai kiểu, nhiều role và giữ scope.
-- Test `opaqueToken()` được dùng để kiểm chứng hành vi với authentication giả lập.
-- Có ít nhất một test Bearer HTTP đi qua introspector/decorator để xác minh mapping thực sự được áp dụng.
-- Nếu cần nhiều quyền đồng thời, đã test đủ các tổ hợp scope/role.
-- Với nghiệp vụ nhiều tenant, đã test cả role đúng nhưng tenant sai và ràng buộc dữ liệu.
-- Với WebFlux, đã dùng `ReactiveOpaqueTokenIntrospector` và `WebTestClient` phù hợp.
+- Schema, data types, and trust source defined for each introspection attribute.
+- Allowlist `app_roles` → `ROLE_*` and rule `scope` → `SCOPE_*` agreed upon.
+- Decorator preserves authorities already accepted by the delegate and grants no unknown or wrong-typed roles.
+- Invalid tokens return authentication errors; valid tokens lacking permissions return authorization errors per API contract.
+- Unit tests cover valid role, unknown role, missing attribute, empty collection, wrong type, multiple roles, and preserved scopes.
+- `opaqueToken()` tests are used to verify behavior with mocked authentication.
+- At least one Bearer HTTP test flows through the introspector/decorator to verify mapping is actually applied.
+- When multiple permissions are required simultaneously, all scope/role combinations are tested.
+- For multi-tenant business rules, both matching-role-wrong-tenant and data-scoping constraints are tested.
+- For WebFlux, the appropriate `ReactiveOpaqueTokenIntrospector` and `WebTestClient` are used.
 
-**Kết quả mong đợi:** chỉ attributes hợp lệ do introspection tin cậy trả về mới tạo authorities được ứng dụng công nhận. Kết hợp unit test mapper, test phân quyền với `opaqueToken()` và Bearer HTTP test giúp phát hiện cả lỗi chuyển đổi role lẫn lỗi wiring, đồng thời phân biệt rõ yêu cầu chưa xác thực (`401`) và đã xác thực nhưng thiếu quyền (`403`).
+**Expected outcome:** only valid attributes returned by trusted introspection produce authorities recognized by the application. Combining mapper unit tests, authorization tests with `opaqueToken()`, and Bearer HTTP tests catches both role-conversion bugs and wiring bugs, while cleanly separating unauthenticated requests (`401`) from authenticated but unauthorized requests (`403`).

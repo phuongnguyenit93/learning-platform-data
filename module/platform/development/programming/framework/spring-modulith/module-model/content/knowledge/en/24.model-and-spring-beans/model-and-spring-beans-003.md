@@ -1,16 +1,16 @@
-# Bean interface ở API package
+# Bean Interfaces in the API Package
 
-Một application module có thể công khai Spring bean thông qua một interface nằm trong API package, trong khi class triển khai bean được đặt ở package `internal`. Module khác chỉ cần biết interface để inject bean qua constructor; nó không cần import hoặc phụ thuộc vào class triển khai. Đây là cách giữ hợp đồng công khai ổn định và cho phép module sở hữu thay đổi implementation bên trong.
+An application module can expose a Spring bean through an interface located in an API package, while placing the bean implementation class in an `internal` package. Other modules only need to know the interface to inject the bean via constructor; they do not need to import or depend on the implementation class. This keeps the public contract stable and allows the owning module to change the internal implementation.
 
-Spring Modulith nhận diện trường hợp này trong mô hình `SpringBean`. Một bean được xem là API bean nếu type của bean là public và nằm trong API package, hoặc bean triển khai một interface được expose trong API package. Vì vậy, implementation class có thể nằm trong package nội bộ mà bean vẫn được xem là cung cấp API thông qua interface công khai.
+Spring Modulith recognizes this pattern in the `SpringBean` model. A bean is considered an API bean if the bean's type is public and resides in an API package, or if the bean implements an interface exposed in an API package. Therefore, the implementation class can reside in an internal package while the bean is still considered to provide an API through the public interface.
 
-Trong phạm vi **SPRING_MODULITH_MODULE_MODEL**, cách tổ chức này kết hợp ba cơ chế: `@NamedInterface` xác định package chứa hợp đồng, Spring tạo bean từ implementation nội bộ, và `ApplicationModules.verify()` kiểm tra consumer chỉ tham chiếu API được phép.
+Within **SPRING_MODULITH_MODULE_MODEL**, this organization combines three mechanisms: `@NamedInterface` defines the package containing the contract, Spring creates the bean from the internal implementation, and `ApplicationModules.verify()` ensures consumers only reference permitted APIs.
 
-## 1. Phân biệt API interface và Spring bean implementation
+## 1. Distinguishing the API Interface from the Spring Bean Implementation
 
-Giả sử module `inventory` cung cấp chức năng kiểm tra tồn kho. Ta muốn `orders` gọi chức năng đó mà không biết `inventory` đang dùng JPA, JDBC hay một dịch vụ bên ngoài.
+Suppose the `inventory` module provides inventory checking functionality. We want `orders` to invoke that capability without knowing whether `inventory` uses JPA, JDBC, or an external service.
 
-Tổ chức package:
+Package organization:
 
 ```text
 com.acme.shop.inventory
@@ -22,25 +22,25 @@ com.acme.shop.inventory
     └── InventoryRepository.java
 ```
 
-Hai phần có trách nhiệm khác nhau:
+The two parts have distinct responsibilities:
 
-- `inventory.api` chứa hợp đồng công khai mà module khác được phép tham chiếu.
-- `inventory.internal` chứa class triển khai, repository và các chi tiết chỉ module `inventory` sở hữu.
+- `inventory.api` contains the public contract that other modules are allowed to reference.
+- `inventory.internal` contains the implementation class, repository, and details owned solely by the `inventory` module.
 
-Interface không tự trở thành Spring bean chỉ vì nó nằm trong API package. Spring cần một implementation được đăng ký thành bean, ví dụ bằng `@Service`, `@Component` hoặc một phương thức `@Bean`. Consumer inject interface; Spring tìm bean có type triển khai interface đó.
+An interface does not automatically become a Spring bean just because it resides in an API package. Spring requires an implementation registered as a bean, for example via `@Service`, `@Component`, or a `@Bean` method. Consumers inject the interface; Spring finds the bean whose type implements that interface.
 
-## 2. Đánh dấu API package bằng NamedInterface
+## 2. Marking the API Package with NamedInterface
 
-Vì `api` là package con của module `inventory`, cần công khai nó bằng `@NamedInterface` trong `inventory/api/package-info.java`:
+Because `api` is a sub-package of the `inventory` module, it must be published with `@NamedInterface` in `inventory/api/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.inventory.api;
 ```
 
-Nếu interface được đặt trực tiếp trong package gốc `com.acme.shop.inventory`, package gốc đã là API mặc định và không cần tạo named interface riêng. Khi đặt hợp đồng trong package con như `api`, annotation này cho Spring Modulith biết package đó được expose.
+If the interface were placed directly in the root package `com.acme.shop.inventory`, the root package is already the default API and no separate named interface is needed. When placing the contract in a sub-package such as `api`, this annotation tells Spring Modulith that the package is exposed.
 
-Khai báo interface công khai trong `InventoryOperations.java`:
+Declare the public interface in `InventoryOperations.java`:
 
 ```java
 package com.acme.shop.inventory.api;
@@ -51,11 +51,11 @@ public interface InventoryOperations {
 }
 ```
 
-Interface chỉ mô tả hành vi mà consumer cần. Nó không nên để lộ JPA entity, repository, `EntityManager`, JDBC template hoặc kiểu dữ liệu chỉ có ý nghĩa với implementation.
+The interface should only describe the behavior consumers need. It should not expose JPA entities, repositories, `EntityManager`, JDBC templates, or data types meaningful only to the implementation.
 
-## 3. Đặt implementation bean trong internal package
+## 3. Placing the Implementation Bean in the Internal Package
 
-Class triển khai nằm trong `inventory.internal` và được đăng ký thành Spring bean:
+The implementation class resides in `inventory.internal` and is registered as a Spring bean:
 
 ```java
 package com.acme.shop.inventory.internal;
@@ -79,7 +79,7 @@ public class InventoryOperationsImpl implements InventoryOperations {
 }
 ```
 
-`InventoryRepository` cũng thuộc package nội bộ:
+`InventoryRepository` also belongs to the internal package:
 
 ```java
 package com.acme.shop.inventory.internal;
@@ -90,19 +90,19 @@ import org.springframework.stereotype.Repository;
 class InventoryRepository {
 
     boolean hasAvailableStock(String sku) {
-        // Truy vấn kho dữ liệu của module inventory.
+        // Query the inventory module's data store.
         return true;
     }
 }
 ```
 
-Class implementation được đặt trong `internal` dù nó có thể là `public`. Từ `public` của Java không có nghĩa type đã trở thành API của Spring Modulith. Quyền truy cập ở cấp module được quyết định bởi package API, named interface và loại module `CLOSED`/`OPEN`.
+The implementation class is placed in `internal` even though it may be `public`. Java's `public` keyword does not mean the type has become part of the Spring Modulith API. Module-level access is determined by the API package, named interfaces, and module type `CLOSED`/`OPEN`.
 
-Trong ví dụ này, `InventoryOperationsImpl` là bean do `@Service` đăng ký. Bean triển khai interface `InventoryOperations`, và interface đó thuộc named interface `inventory::api`. Spring Modulith có thể nhận diện bean là API bean thông qua interface được expose.
+In this example, `InventoryOperationsImpl` is a bean registered by `@Service`. The bean implements the `InventoryOperations` interface, and that interface belongs to the `inventory::api` named interface. Spring Modulith can identify the bean as an API bean via the exposed interface.
 
-## 4. Consumer chỉ inject interface công khai
+## 4. Consumers Inject Only the Public Interface
 
-Module `orders` dùng interface mà không import implementation:
+The `orders` module uses the interface without importing the implementation:
 
 ```java
 package com.acme.shop.orders.internal;
@@ -124,18 +124,18 @@ public class OrderPlacement {
             throw new IllegalStateException("Insufficient stock");
         }
 
-        // Tiếp tục xử lý use case đặt hàng.
+        // Continue processing the order placement use case.
     }
 }
 ```
 
-`orders` chỉ biết `InventoryOperations`. Spring dependency injection tìm bean `InventoryOperationsImpl` phù hợp khi tạo application context. Consumer không cần biết tên class, repository hoặc công nghệ lưu trữ của `inventory`.
+`orders` only knows `InventoryOperations`. Spring dependency injection finds the matching `InventoryOperationsImpl` bean when creating the application context. The consumer does not need to know the class name, repository, or storage technology of `inventory`.
 
-Nếu `orders` import trực tiếp `com.acme.shop.inventory.internal.InventoryOperationsImpl`, consumer đã phụ thuộc vào implementation. Khi `inventory` là module `CLOSED`, dependency đó vi phạm ranh giới ngay cả khi class implementation có modifier `public`.
+If `orders` directly imports `com.acme.shop.inventory.internal.InventoryOperationsImpl`, the consumer depends on the implementation. When `inventory` is a `CLOSED` module, that dependency violates the boundary even if the implementation class has the `public` modifier.
 
-## 5. Giới hạn dependency bằng allowedDependencies
+## 5. Restricting Dependencies with allowedDependencies
 
-Để thể hiện rõ `orders` chỉ được dùng named interface `api` của `inventory`, khai báo trong `orders/package-info.java`:
+To explicitly state that `orders` may only use the `api` named interface of `inventory`, declare in `orders/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -144,31 +144,31 @@ Nếu `orders` import trực tiếp `com.acme.shop.inventory.internal.InventoryO
 package com.acme.shop.orders;
 ```
 
-Biểu thức `inventory::api` gồm logical identifier của module đích và tên named interface. Nó cho phép code trong `orders` tham chiếu các type thuộc `inventory.api`.
+The expression `inventory::api` consists of the target module's logical identifier and the named interface name. It allows code in `orders` to reference types belonging to `inventory.api`.
 
-Hai khai báo có vai trò riêng:
+The two declarations have distinct roles:
 
-- `@NamedInterface("api")` công khai package API của module `inventory`.
-- `allowedDependencies = "inventory::api"` giới hạn dependency đi ra của module `orders` vào đúng interface đó.
+- `@NamedInterface("api")` publishes the API package of the `inventory` module.
+- `allowedDependencies = "inventory::api"` restricts outbound dependencies of the `orders` module to that exact interface.
 
-Nếu `orders` cần thêm một API khác của `inventory`, nhóm cần công khai interface phù hợp và cập nhật allowlist có chủ đích. Không nên thêm toàn bộ module hoặc mở module chỉ để giữ một import implementation cũ.
+If `orders` needs another API from `inventory`, the team should publish the appropriate interface and update the allowlist deliberately. Do not add the entire module or open the module merely to keep an old implementation import.
 
-## 6. Vì sao bean implementation trong internal vẫn là API bean?
+## 6. Why Is an Implementation Bean in Internal Still an API Bean?
 
-Spring Modulith cung cấp mô hình `SpringBean` để biểu diễn bean mà nó phát hiện trong application module. Phương thức `SpringBean.isApiBean()` trả về `true` trong hai trường hợp:
+Spring Modulith provides the `SpringBean` model to represent beans it discovers in an application module. The `SpringBean.isApiBean()` method returns `true` in two cases:
 
-1. Type của bean là một public type được expose trong API package của module.
-2. Bean triển khai một interface được expose trong API package của module.
+1. The bean's type is a public type exposed in an API package of the module.
+2. The bean implements an interface exposed in an API package of the module.
 
-Trường hợp thứ hai chính là pattern interface công khai và implementation nội bộ. `InventoryOperationsImpl` nằm trong `inventory.internal`, nhưng nó triển khai `InventoryOperations` thuộc `inventory.api`; do đó bean có thể được nhận diện là API bean.
+The second case is precisely the public-interface-and-internal-implementation pattern. `InventoryOperationsImpl` resides in `inventory.internal`, yet it implements `InventoryOperations` belonging to `inventory.api`; therefore, the bean can be recognized as an API bean.
 
-Điều này không có nghĩa implementation class được đưa vào API package hoặc consumer được phép import class đó. Hợp đồng mà consumer sử dụng vẫn là `InventoryOperations`; `isApiBean()` mô tả bean cung cấp API thông qua type công khai.
+This does not mean the implementation class is placed into the API package or that consumers are allowed to import that class. The contract used by consumers remains `InventoryOperations`; `isApiBean()` describes a bean that provides an API through a public type.
 
-Một interface nằm trong API package nhưng không có implementation bean được đăng ký thì vẫn là một type được expose, nhưng Spring không thể inject một bean không tồn tại. Cần kiểm tra cả metadata kiến trúc và wiring của application context.
+An interface residing in an API package without a registered implementation bean is still an exposed type, but Spring cannot inject a bean that does not exist. Both architectural metadata and application context wiring must be checked.
 
-## 7. Component scanning và bean registration
+## 7. Component Scanning and Bean Registration
 
-Với cấu trúc package nằm dưới root package của ứng dụng, `@SpringBootApplication` thường kích hoạt component scanning cho cả API và internal package:
+With a package structure under the application's root package, `@SpringBootApplication` typically activates component scanning for both API and internal packages:
 
 ```java
 package com.acme.shop;
@@ -180,9 +180,9 @@ public class ShopApplication {
 }
 ```
 
-Spring có thể phát hiện `@Service` và `@Repository` trong `com.acme.shop.inventory.internal`, rồi đăng ký bean tương ứng. Spring Modulith vẫn xem package đó là nội bộ của module `inventory`; component scanning không biến package thành API.
+Spring can discover `@Service` and `@Repository` in `com.acme.shop.inventory.internal` and register the corresponding beans. Spring Modulith still treats that package as internal to the `inventory` module; component scanning does not turn a package into an API.
 
-Có thể đăng ký bean bằng `@Bean` trong một configuration class nội bộ thay cho `@Service`:
+You can register the bean using `@Bean` in an internal configuration class instead of `@Service`:
 
 ```java
 package com.acme.shop.inventory.internal;
@@ -201,11 +201,11 @@ class InventoryBeanConfiguration {
 }
 ```
 
-Trong cả hai cách, điều quan trọng là có bean triển khai interface và bean đó được tạo trong module sở hữu. Annotation `@NamedInterface` chỉ mô tả API package cho Spring Modulith; nó không đăng ký bean với Spring.
+In both approaches, what matters is having a bean implementing the interface and creating that bean within the owning module. The `@NamedInterface` annotation only describes the API package to Spring Modulith; it does not register beans with Spring.
 
-## 8. Kiểm tra API bean bằng ApplicationModule và SpringBean
+## 8. Inspecting API Beans with ApplicationModule and SpringBean
 
-Spring Modulith cho phép liệt kê các bean trong một module và lọc bean có thể gán cho một type:
+Spring Modulith lets you list beans in a module and filter beans assignable to a type:
 
 ```java
 import org.springframework.modulith.core.ApplicationModule;
@@ -224,9 +224,9 @@ beans.forEach(bean -> System.out.println(
 ));
 ```
 
-`ApplicationModule.getSpringBeans()` trả về các Spring bean mà module chứa. Overload `getSpringBeans(InventoryOperations.class)` lọc các bean assignable với interface được truyền vào; overload này có từ Spring Modulith 1.4. `SpringBean.isApiBean()` cho biết bean có được xem là cung cấp API của module hay không.
+`ApplicationModule.getSpringBeans()` returns the Spring beans contained in the module. The `getSpringBeans(InventoryOperations.class)` overload filters beans assignable to the passed-in interface; this overload has been available since Spring Modulith 1.4. `SpringBean.isApiBean()` indicates whether the bean is considered to provide part of the module's API.
 
-Có thể viết test để bảo vệ pattern:
+You can write tests to guard this pattern:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -264,11 +264,11 @@ class InventoryApiBeanTests {
 }
 ```
 
-Test đầu xác nhận module có bean triển khai interface và bean đó được nhận diện là API bean. Test thứ hai chạy kiểm tra dependency và ranh giới module. Hai kiểm tra bổ sung cho nhau: một kiểm tra cách Spring Modulith phân loại bean, một kiểm tra dependency tổng thể.
+The first test confirms that the module has a bean implementing the interface and that the bean is recognized as an API bean. The second test runs dependency and module boundary verification. The two checks complement each other: one verifies how Spring Modulith classifies the bean, and the other verifies overall dependencies.
 
-## 9. Điều gì xảy ra khi consumer inject implementation trực tiếp?
+## 9. What Happens When a Consumer Injects the Implementation Directly?
 
-Giả sử `orders` thay constructor thành:
+Suppose `orders` changes its constructor to:
 
 ```java
 public OrderPlacement(InventoryOperationsImpl inventory) {
@@ -276,53 +276,53 @@ public OrderPlacement(InventoryOperationsImpl inventory) {
 }
 ```
 
-Consumer phải import class từ `inventory.internal`. Nếu `inventory` là module `CLOSED`, `ApplicationModules.verify()` phát hiện truy cập package nội bộ và báo vi phạm. `allowedDependencies = "inventory::api"` cũng không cấp quyền tham chiếu `inventory.internal`.
+The consumer must import the class from `inventory.internal`. If `inventory` is a `CLOSED` module, `ApplicationModules.verify()` detects the internal package access and reports a violation. `allowedDependencies = "inventory::api"` does not grant permission to reference `inventory.internal` either.
 
-Ngoài vi phạm kiến trúc, consumer còn bị ràng buộc vào class triển khai. Khi `inventory` thay `InventoryOperationsImpl` bằng adapter khác, đổi cách lưu trữ hoặc tách implementation, `orders` có thể phải sửa theo.
+Beyond the architectural violation, the consumer becomes coupled to the implementation class. When `inventory` replaces `InventoryOperationsImpl` with another adapter, changes storage, or splits the implementation, `orders` may need to change as well.
 
-Nếu interface công khai được giữ ổn định, implementation có thể được thay mà consumer không cần biết:
+If the public interface is kept stable, the implementation can be swapped without the consumer knowing:
 
 ```text
 orders
-  └── inject InventoryOperations
+  └── injects InventoryOperations
           ▲
           │ implements
 inventory.internal.InventoryOperationsImpl
           │
-          └── có thể thay bằng implementation khác
+          └── can be replaced with another implementation
 ```
 
-## 10. Các lỗi thường gặp
+## 10. Common Pitfalls
 
-- **Đặt interface trong internal package.** Consumer không thể tham chiếu nó qua API boundary của module đóng. Hãy chuyển hợp đồng ra package gốc hoặc named interface.
-- **Đánh dấu API package nhưng không có bean implementation.** Spring có thể không tìm thấy bean để inject. Kiểm tra `@Service`, `@Component`, `@Bean` và phạm vi component scanning.
-- **Đặt implementation trong API package chỉ để consumer inject được.** Cách này làm lộ class triển khai và khuyến khích consumer phụ thuộc vào concrete type. Hãy để implementation trong internal và inject interface.
-- **Cho rằng public class luôn là API.** Modifier `public` chỉ là quy tắc Java. Spring Modulith còn xét package có được expose hay không.
-- **Cho rằng `@NamedInterface` tạo Spring bean.** Annotation này chỉ công khai package trong mô hình module; bean phải được đăng ký riêng.
-- **Inject concrete implementation từ consumer.** Điều này tạo dependency vào internal package và có thể bị `verify()` từ chối.
-- **Để interface trả về internal entity hoặc repository type.** Dù interface ở API package, chữ ký vẫn làm rò rỉ chi tiết triển khai. Dùng DTO hoặc value type dành riêng cho hợp đồng.
-- **Có nhiều bean triển khai cùng interface nhưng không chọn rõ.** Spring có thể báo `NoUniqueBeanDefinitionException`; dùng `@Primary`, `@Qualifier` hoặc chỉ công khai một implementation phù hợp.
-- **Quên allowlist.** Nếu consumer khai báo `allowedDependencies`, phải thêm đúng `module::namedInterface` mà nó sử dụng.
+- **Placing the interface in an internal package.** Consumers cannot reference it across a closed module's API boundary. Move the contract to the root package or a named interface.
+- **Marking an API package without a bean implementation.** Spring may fail to find a bean to inject. Check `@Service`, `@Component`, `@Bean`, and component scanning scope.
+- **Placing the implementation in the API package just so consumers can inject it.** This exposes the implementation class and encourages consumers to depend on the concrete type. Keep the implementation in internal and inject the interface.
+- **Assuming a public class is always part of the API.** The `public` modifier is only a Java rule. Spring Modulith also considers whether the package is exposed.
+- **Assuming `@NamedInterface` creates a Spring bean.** This annotation only exposes the package in the module model; the bean must be registered separately.
+- **Injecting the concrete implementation from the consumer.** This creates a dependency on an internal package and can be rejected by `verify()`.
+- **Having the interface return internal entity or repository types.** Even if the interface is in an API package, the signature still leaks implementation details. Use DTOs or value types dedicated to the contract.
+- **Having multiple beans implement the same interface without clear selection.** Spring may throw `NoUniqueBeanDefinitionException`; use `@Primary`, `@Qualifier`, or expose only one appropriate implementation.
+- **Forgetting the allowlist.** If a consumer declares `allowedDependencies`, you must add the exact `module::namedInterface` it uses.
 
-## 11. Quy trình thiết kế bean interface ở API package
+## 11. Workflow for Designing Bean Interfaces in the API Package
 
-Khi một module cần cung cấp Spring bean cho module khác, hãy thực hiện:
+When a module needs to provide a Spring bean to other modules, follow these steps:
 
-1. **Xác định hành vi công khai.** Mô tả thao tác nghiệp vụ mà consumer thực sự cần.
-2. **Tạo interface API.** Đặt interface trong package gốc hoặc package con được đánh dấu `@NamedInterface`.
-3. **Giữ chữ ký ổn định.** Chỉ dùng các kiểu dữ liệu thuộc hợp đồng công khai; không trả entity hoặc repository nội bộ.
-4. **Tạo implementation nội bộ.** Đặt class triển khai trong `internal` hoặc package hạ tầng của module sở hữu.
-5. **Đăng ký Spring bean.** Dùng `@Service`, `@Component` hoặc `@Bean` để Spring tạo implementation.
-6. **Inject interface ở consumer.** Consumer import và nhận API interface qua constructor.
-7. **Khai báo dependency.** Nếu dùng allowlist, thêm đúng `module::namedInterface` vào `allowedDependencies` của consumer.
-8. **Kiểm tra API bean.** Dùng `getSpringBeans(Interface.class)` và `SpringBean.isApiBean()` để xác nhận bean được nhận diện đúng.
-9. **Chạy verification và integration test.** Dùng `ApplicationModules.verify()` để bảo vệ module boundary và test Spring context để xác nhận bean wiring.
+1. **Identify the public behavior.** Describe the business operation that consumers actually need.
+2. **Create the API interface.** Place the interface in the root package or a sub-package annotated with `@NamedInterface`.
+3. **Keep signatures stable.** Use only data types belonging to the public contract; do not return internal entities or repositories.
+4. **Create the internal implementation.** Place the implementation class in `internal` or an infrastructure package of the owning module.
+5. **Register the Spring bean.** Use `@Service`, `@Component`, or `@Bean` so Spring instantiates the implementation.
+6. **Inject the interface in the consumer.** The consumer imports and receives the API interface via constructor.
+7. **Declare dependencies.** If using an allowlist, add the exact `module::namedInterface` to the consumer's `allowedDependencies`.
+8. **Verify the API bean.** Use `getSpringBeans(Interface.class)` and `SpringBean.isApiBean()` to confirm the bean is identified properly.
+9. **Run verification and integration tests.** Use `ApplicationModules.verify()` to protect module boundaries and Spring context tests to confirm bean wiring.
 
-## Kết luận
+## Conclusion
 
-Một Spring bean có thể cung cấp API qua interface nằm trong package được expose, dù class triển khai ở package `internal`. Spring Modulith nhận diện bean là API bean nếu type của bean nằm trong API package hoặc bean triển khai một interface được expose. Hãy công khai hợp đồng bằng package gốc hoặc `@NamedInterface`, đăng ký implementation nội bộ thành Spring bean và để consumer inject interface qua constructor. Dùng `allowedDependencies` để giới hạn consumer vào đúng API, `SpringBean.isApiBean()` để kiểm tra cách bean được phân loại và `ApplicationModules.verify()` để bảo vệ dependency giữa các module.
+A Spring bean can provide an API through an interface residing in an exposed package, even when its implementation class sits in an `internal` package. Spring Modulith recognizes a bean as an API bean if the bean's type is in an API package or if the bean implements an exposed interface. Publish contracts via the root package or `@NamedInterface`, register the internal implementation as a Spring bean, and have consumers inject the interface via constructor. Use `allowedDependencies` to restrict consumers to the right API, `SpringBean.isApiBean()` to check how beans are classified, and `ApplicationModules.verify()` to guard dependencies between modules.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Application Modules and Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — SpringBean API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/SpringBean.html)

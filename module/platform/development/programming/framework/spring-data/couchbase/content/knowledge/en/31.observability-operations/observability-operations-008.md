@@ -1,64 +1,64 @@
-# Quản lý thời gian khởi động và phục hồi kết nối
+# Managing Startup Time and Connection Recovery
 
-Trong hệ thống dùng **Spring Data Couchbase**, một ứng dụng có thể khởi động được JVM và Spring ApplicationContext nhưng **chưa thực sự đọc được document từ Couchbase**. Sau khi chạy ổn định, mạng có thể chập chờn, node Couchbase được thay thế, cluster rebalance, chứng chỉ hết hạn hoặc dịch vụ Query gián đoạn. Vận hành tốt không chỉ là “thử `Cluster.connect(...)` một lần rồi tin rằng đã kết nối mãi mãi”.
+In a system using **Spring Data Couchbase**, an application can start the JVM and Spring `ApplicationContext` yet **still not be able to read documents from Couchbase**. Even after running smoothly, the network can flicker, a Couchbase node can be replaced, the cluster can rebalance, certificates can expire, or the Query Service can be disrupted. Good operations is not just “calling `Cluster.connect(...)` once and trusting you are connected forever”.
 
-Couchbase Java SDK 3.x khởi tạo các kết nối và tải cấu hình topology **bất đồng bộ/lazy**. `Cluster.connect(...)` có thể trả về khi quá trình bootstrap còn đang chạy; `cluster.bucket(name)` cũng không đồng nghĩa mọi socket KV đã sẵn sàng. Vì vậy, **thời gian khởi động của ứng dụng**, **thời gian sẵn sàng nhận lưu lượng**, **thời gian chờ của mỗi KV/SQL++ operation**, và **thời gian phục hồi sau sự cố** là những ngân sách khác nhau.
+Couchbase Java SDK 3.x initializes connections and fetches topology configuration **asynchronously/lazily**. `Cluster.connect(...)` can return while bootstrap is still running; `cluster.bucket(name)` likewise does not mean all KV sockets are ready. Therefore, **application startup time**, **time to readiness for traffic**, **per-KV/SQL++ operation timeout**, and **post-incident recovery time** are distinct budgets.
 
-Bài thuộc chương **Quan sát và vận hành** của module **SPRING_DATA_COUCHBASE**: xây dựng tầng truy cập Couchbase bằng document mapping, Repository, `CouchbaseTemplate` và SQL++; hiểu bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và reactive API để tối ưu tính sẵn sàng, nhất quán và khả năng vận hành.
+This lesson belongs to the **Observability and Operations** chapter of the **SPRING_DATA_COUCHBASE** module: building the Couchbase data access layer with document mapping, Repositories, `CouchbaseTemplate`, and SQL++; understanding buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs to optimize availability, consistency, and operability.
 
-> **Nguyên tắc:** Tái sử dụng `Cluster` do Spring quản lý; khởi động theo một **readiness policy** phù hợp nghiệp vụ; để SDK điều phối kết nối lại/topology khi lỗi tạm thời; phân loại timeout và ghi nhận trạng thái **chưa rõ** của mutation; dùng probes và telemetry để phân biệt ứng dụng bị lỗi với Couchbase đang suy giảm. **Không tạo một Cluster mới cho mỗi request hoặc mỗi lần mất kết nối.**
+> **Principle:** Reuse the Spring-managed `Cluster`; start up under a business-appropriate **readiness policy**; let the SDK orchestrate reconnection/topology on transient errors; classify timeouts and record **ambiguous** mutation states; use probes and telemetry to distinguish an application failure from a degraded Couchbase cluster. **Never create a new `Cluster` for every request or every disconnect.**
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả các giai đoạn từ JVM/Spring startup đến Couchbase bootstrap, bucket readiness và phục vụ request đầu tiên.
-2. Phân biệt `Cluster.connect()`, `Cluster.waitUntilReady(...)`, `Bucket.waitUntilReady(...)`, `ping()` và `diagnostics()`.
-3. Cấu hình Spring Boot Couchbase connection string, credentials, bucket và timeout theo phiên bản đang dùng.
-4. Thiết kế chiến lược **fail-fast startup**, **degraded startup** hoặc **readiness-gated startup** theo tính quan trọng của Couchbase.
-5. Sử dụng `ApplicationRunner` để chờ bucket readiness với **ngân sách thời gian hữu hạn** khi cần.
-6. Phân biệt Kubernetes `startupProbe`, `livenessProbe` và `readinessProbe`.
-7. Tránh đưa lỗi Couchbase dùng chung toàn cluster vào liveness, dẫn đến restart storm.
-8. Phân tích DNS/SRV, TLS/truststore, seed nodes, alternate addresses, firewall và RBAC khi bootstrap lỗi.
-9. Phân biệt `connectTimeout`, `kvTimeout`, `kvDurableTimeout`, `queryTimeout` và deadline nghiệp vụ.
-10. Hiểu hành vi SDK retry và giới hạn của recovery; không xây vòng `disconnect/reconnect` thủ công quanh mọi exception.
-11. Phân loại `AmbiguousTimeoutException`, `UnambiguousTimeoutException`, `RequestCanceledException` và CAS/conflict đúng bản chất.
-12. Dùng circuit breaker, bulkhead, backoff và admission control khi Couchbase bị lỗi kéo dài.
-13. Xây observability cho startup duration, readiness flapping, timeout reason, endpoint health và recovery time.
-14. Thiết kế graceful shutdown, rolling deployment và fault-injection tests.
+1. Describe the stages from JVM/Spring startup to Couchbase bootstrap, bucket readiness, and serving the first request.
+2. Distinguish `Cluster.connect()`, `Cluster.waitUntilReady(...)`, `Bucket.waitUntilReady(...)`, `ping()`, and `diagnostics()`.
+3. Configure Spring Boot Couchbase connection strings, credentials, buckets, and timeouts for your target version.
+4. Design a **fail-fast startup**, **degraded startup**, or **readiness-gated startup** strategy based on Couchbase criticality.
+5. Use an `ApplicationRunner` to await bucket readiness with a **bounded time budget** when needed.
+6. Distinguish Kubernetes `startupProbe`, `livenessProbe`, and `readinessProbe`.
+7. Avoid putting cluster-wide Couchbase failures into liveness, which triggers restart storms.
+8. Analyze DNS/SRV, TLS/truststores, seed nodes, alternate addresses, firewalls, and RBAC when bootstrap fails.
+9. Distinguish `connectTimeout`, `kvTimeout`, `kvDurableTimeout`, `queryTimeout`, and business deadlines.
+10. Understand SDK retry behavior and recovery limits; never build manual `disconnect/reconnect` loops around every exception.
+11. Properly classify `AmbiguousTimeoutException`, `UnambiguousTimeoutException`, `RequestCanceledException`, and CAS/conflicts.
+12. Use circuit breakers, bulkheads, backoff, and admission control during prolonged Couchbase outages.
+13. Build observability for startup duration, readiness flapping, timeout reasons, endpoint health, and recovery time.
+14. Design graceful shutdown, rolling deployments, and fault-injection tests.
 
-## 2. Một timeline khởi động có nhiều “đã sẵn sàng”
+## 2. A Startup Timeline Has Multiple “Ready” Milestones
 
 ~~~text
 T0  JVM started
-T1  Spring ApplicationContext tạo bean
-T2  Couchbase Cluster handle tồn tại
-T3  SDK nhận cluster configuration/topology
-T4  Bucket được mở và KV sockets đủ dùng
-T5  Data Service đọc/ghi được theo policy ứng dụng
-T6  Query/Index/Search có thể sẵn sàng theo nhu cầu riêng
+T1  Spring ApplicationContext creates beans
+T2  Couchbase Cluster handle exists
+T3  SDK receives cluster configuration/topology
+T4  Bucket is opened and KV sockets are sufficient
+T5  Data Service can read/write per application policy
+T6  Query/Index/Search may become ready per separate needs
 T7  Readiness = ACCEPTING_TRAFFIC
-T8  HTTP request đầu tiên đi qua Repository/Template/SDK
+T8  First HTTP request flows through Repository/Template/SDK
 ~~~
 
-T2 **không bằng** T4; T4 **không bằng** T6; T7 là **quyết định của ứng dụng**, không phải trạng thái Couchbase đơn giản.
+T2 **does not equal** T4; T4 **does not equal** T6; T7 is an **application decision**, not a simple Couchbase state.
 
-Một cách đo cần tách:
+Metrics to separate:
 
-| Thước đo | Bắt đầu | Kết thúc | Người sở hữu |
+| Metric | Start | End | Owner |
 | --- | --- | --- | --- |
 | `process_startup_seconds` | JVM start | Spring context started | JVM/Spring |
-| `couchbase_bootstrap_seconds` | Bắt đầu tạo client | Client có đủ topology/endpoint theo policy | SDK adapter |
-| `couchbase_bucket_ready_seconds` | Mở Bucket handle | `bucket.waitUntilReady` hoàn tất | SDK/ứng dụng |
-| `app_time_to_ready_seconds` | Container start | Readiness chuyển UP | Platform/application |
-| `first_kv_request_latency` | Gửi KV get đầu tiên | Response/error | SDK + Data Service |
-| `recovery_time_seconds` | Mất khả năng phục vụ | Khôi phục tới SLO | Toàn hệ thống |
+| `couchbase_bootstrap_seconds` | Client creation starts | Client has sufficient topology/endpoints per policy | SDK adapter |
+| `couchbase_bucket_ready_seconds` | Open Bucket handle | `bucket.waitUntilReady` completes | SDK/application |
+| `app_time_to_ready_seconds` | Container start | Readiness flips UP | Platform/application |
+| `first_kv_request_latency` | Send first KV get | Response/error | SDK + Data Service |
+| `recovery_time_seconds` | Loss of ability to serve | Recovered to SLO | Whole system |
 
-Không cộng các con số thành một “thời gian connect” duy nhất rồi tăng mọi timeout.
+Do not sum these numbers into one single “connect time” and raise every timeout blindly.
 
-## 3. Java SDK bootstrap theo cơ chế bất đồng bộ
+## 3. Java SDK Asynchronous Bootstrap
 
-Theo tài liệu Java SDK, việc gọi:
+Per the Java SDK documentation, calling:
 
 ~~~java
 Cluster cluster = Cluster.connect(
@@ -69,23 +69,23 @@ Collection customers = bucket.scope("crm")
         .collection("customers");
 ~~~
 
-không nhất thiết chờ toàn bộ sockets hoặc topology sẵn sàng trước khi trả về. Việc mở các resources có thể hoàn tất **trong background**. Lần operation đầu tiên đôi khi chịu thêm thời gian bootstrap.
+does not necessarily wait for all sockets or topology to become ready before returning. Opening resources can finish **in the background**. The first operation sometimes absorbs remaining bootstrap time.
 
-Điều này giải thích một triệu chứng thường gặp:
+This explains a common symptom:
 
 ~~~text
-Start app: báo Spring Boot started
-First user request: KV get timeout
-Later requests: bình thường
+Start app: logs Spring Boot started
+First user request: KV get times out
+Later requests: normal
 ~~~
 
-Tình huống trên **có thể** do bootstrap chưa kịp, nhưng cũng có thể do DNS, TLS, RBAC, network, server overload. Không kết luận chỉ bằng thời gian; đối chiếu SDK diagnostics/error context và logs.
+This situation **may** be caused by incomplete bootstrap, or by DNS, TLS, RBAC, networking, or server overload. Never conclude solely from timing; cross-check SDK diagnostics/error context and logs.
 
-**Lưu ý:** SDK thread-safe, dùng được từ nhiều threads; không tạo client mới trong Repository service mỗi lần gọi.
+**Note:** The SDK is thread-safe and shared across threads; never create a new client in a Repository/service on each call.
 
-## 4. Tái sử dụng Spring-managed Cluster là tiền đề của recovery
+## 4. Reusing the Spring-Managed `Cluster` Is the Prerequisite for Recovery
 
-Với Spring Boot có `spring-boot-starter-data-couchbase` hoặc reactive starter, Framework có thể auto-configure một `com.couchbase.client.java.Cluster` dùng chung cho Spring Data Repository và `CouchbaseTemplate`.
+In Spring Boot with `spring-boot-starter-data-couchbase` or the reactive starter, the framework auto-configures a shared `com.couchbase.client.java.Cluster` used by Spring Data Repositories and `CouchbaseTemplate`.
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -108,9 +108,9 @@ public final class CustomerSdkGateway {
 }
 ~~~
 
-Production nên lấy `shop`/`crm`/`customers` từ **trusted configuration**, không hardcode nếu deployment khác nhau.
+Production should obtain `shop`/`crm`/`customers` from **trusted configuration**, not hardcoded strings if deployments vary.
 
-Không làm:
+Never do this:
 
 ~~~java
 public Customer findById(String id) {
@@ -123,13 +123,13 @@ public Customer findById(String id) {
 }
 ~~~
 
-Vì mỗi request sẽ khởi tạo bootstrap mới, tăng tài nguyên, tạo nhiều TCP/TLS handshakes và biến lỗi mạng tạm thời thành **connection storm**.
+Because every request starts a fresh bootstrap, burns resources, triggers repeated TCP/TLS handshakes, and turns transient network glitches into a **connection storm**.
 
-**Một Cluster dùng chung không có nghĩa chỉ có một TCP connection**: SDK quản lý sockets tới nhiều nodes/services nội bộ.
+**One shared `Cluster` does not mean only one TCP connection**: the SDK manages sockets to multiple internal nodes and services.
 
-## 5. Cấu hình Spring Boot cơ bản
+## 5. Basic Spring Boot Configuration
 
-Ví dụ cấu hình (dùng secret/environment do platform cấp):
+Example configuration (using platform-injected secrets/environment variables):
 
 ~~~yaml
 spring:
@@ -149,24 +149,24 @@ management:
         add-additional-paths: true
 ~~~
 
-Đây là configuration cho Spring Boot phiên bản hỗ trợ các properties tương ứng; kiểm tra **Common Application Properties** của bản đã khóa.
+This configuration applies to Spring Boot versions supporting these properties; check **Common Application Properties** for your pinned version.
 
-- `spring.couchbase.connection-string`: địa chỉ bootstrap; có thể dùng `couchbase://` hoặc `couchbases://`.
-- Credentials của Couchbase cấp qua secret, không commit password.
-- `spring.data.couchbase.bucket-name` để Spring Data cấu hình bucket mặc định.
-- `management.endpoint.health.probes.enabled` bật nhóm probe nếu không tự kích hoạt theo môi trường.
-- `add-additional-paths` cho phép `/livez` và `/readyz` trên main server port ở các Boot versions hỗ trợ.
+- `spring.couchbase.connection-string`: bootstrap address; can use `couchbase://` or `couchbases://`.
+- Supply Couchbase credentials via secrets—never commit passwords.
+- `spring.data.couchbase.bucket-name` configures Spring Data's default bucket.
+- `management.endpoint.health.probes.enabled` enables probe groups if not auto-enabled by the environment.
+- `add-additional-paths` exposes `/livez` and `/readyz` on the main server port in supported Boot versions.
 
-Không trộn connection-string cho cluster A với bucket name của cluster B. `Bucket` handle tồn tại không chứng minh bucket thực sự có trên Server; cần readiness/operation check.
+Never mix cluster A's connection string with cluster B's bucket name. Having a `Bucket` handle does not prove the bucket actually exists on the Server; run a readiness/operation check.
 
-## 6. `waitUntilReady`: chờ có ngân sách, không chờ vô hạn
+## 6. `waitUntilReady`: Wait with a Budget, Never Forever
 
 ~~~java
 import java.time.Duration;
 import com.couchbase.client.java.Bucket;
 import com.couchbase.client.java.Cluster;
 
-Cluster cluster = /* bean do Spring quản lý */;
+Cluster cluster = /* Spring-managed bean */;
 
 cluster.waitUntilReady(Duration.ofSeconds(15));
 
@@ -174,45 +174,45 @@ Bucket bucket = cluster.bucket("shop");
 bucket.waitUntilReady(Duration.ofSeconds(20));
 ~~~
 
-Khác biệt:
+Differences:
 
-- `Cluster.waitUntilReady` đợi trạng thái cluster mong muốn (mặc định online) theo SDK.
-- `Bucket.waitUntilReady` ngoài trạng thái cluster còn đợi **KV/Data Service của bucket**, hữu ích cho Repository/Template theo key.
-- Các overload có `WaitUntilReadyOptions` để chọn trạng thái/service theo API hỗ trợ.
-- `waitUntilReady` là **một phép chờ bounded**, không phải vô hạn, không tự “sửa” sai DNS/credentials.
-- Nếu timeout, ứng dụng phải chọn fail startup, giữ unready hay vận hành degraded.
-- Một lần trả thành công **không bảo đảm** không mất kết nối trong tương lai.
+- `Cluster.waitUntilReady` waits for the desired cluster state (online by default) per the SDK.
+- `Bucket.waitUntilReady` waits for **that bucket's KV/Data Service** in addition to cluster state, useful for key-based Repository/Template calls.
+- Overloads accept `WaitUntilReadyOptions` to pick target states/services per API support.
+- `waitUntilReady` is a **bounded wait**, not infinite, and cannot “fix” bad DNS or credentials.
+- On timeout, the application must decide whether to fail startup, stay unready, or operate degraded.
+- Returning successfully once **does not guarantee** connections will never drop in the future.
 
-Các số 15/20 giây chỉ để minh họa. Chọn dựa trên SLO, mạng, deployment và khởi động hàng loạt.
+The 15/20-second numbers are illustrative only. Choose based on SLOs, networking, deployment, and fleet startup scale.
 
-## 7. Khác biệt giữa KV readiness và Query readiness
+## 7. Differences Between KV Readiness and Query Readiness
 
-Một ứng dụng chỉ dùng Repository `findById` theo key cần đường KV. Một ứng dụng chạy SQL++ ngay sau startup còn cần Query Service và index phù hợp.
+An app using only Repository `findById` by key needs the KV path. An app running SQL++ immediately after startup also needs the Query Service and appropriate indexes.
 
-| Workload | Phép kiểm tra cần cân nhắc | Không suy ra |
+| Workload | Check to Consider | Do Not Infer |
 | --- | --- | --- |
-| KV GET/UPSERT | `bucket.waitUntilReady` và KV request nhỏ nếu cần | Index/GSI đã build |
-| SQL++ read | Query Service reachable, query/plan/index hợp lệ | CAS/version không đổi |
-| Search | Search Service + FTS index readiness | Không bị index lag |
-| Analytics | Analytics Service/dataset readiness | Dữ liệu đã ingest tới current |
-| Transaction | KV, metadata collection/transaction requirements | Broker bên ngoài đã sẵn |
-| Replica read | Replica endpoints/topology | Strong consistency như active |
+| KV GET/UPSERT | `bucket.waitUntilReady` and small KV request if needed | Indexes/GSIs are built |
+| SQL++ read | Query Service reachable, valid query/plan/index | CAS/version unchanged |
+| Search | Search Service + FTS index readiness | Zero index lag |
+| Analytics | Analytics Service/dataset readiness | Data ingested up to current |
+| Transaction | KV, metadata collection/transaction requirements | External brokers are ready |
+| Replica read | Replica endpoints/topology | Strong consistency like active |
 
-Một `Cluster.waitUntilReady` trả về thành công không tự chứng minh schema/index/collection name, RBAC hay mọi business query đều hoạt động. “Ứng dụng sẵn sàng” là chính sách phụ thuộc tính năng **bắt buộc phải phục vụ**.
+A successful `Cluster.waitUntilReady` does not prove schema/index/collection names, RBAC, or all business queries work. “Application ready” is a policy dependent on the capabilities **mandatory to serve**.
 
-## 8. Ba chính sách startup đáng cân nhắc
+## 8. Three Startup Policies Worth Considering
 
-| Chính sách | Hành vi | Phù hợp | Rủi ro |
+| Policy | Behavior | Best For | Risk |
 | --- | --- | --- | --- |
-| **Fail-fast** | Startup gặp lỗi dependency quan trọng thì fail | Mọi request cần DB, không thể degraded | Deploy có thể fail khi DB đang tạm trục trặc |
-| **Start but unready** | HTTP/main process sống, readiness false tới khi kiểm tra đạt | Muốn giữ pod và tự phục hồi | Cần readiness state/report và background checks đúng |
-| **Start degraded** | Phục vụ chức năng không cần DB, Couchbase path trả controlled error/fallback | Có cache/read-only/offline behavior rõ | Dễ che sự cố hoặc phục vụ dữ liệu stale |
+| **Fail-fast** | Startup fails if a critical dependency errors | Every request needs DB; no degradation possible | Deployments may fail during brief DB hiccups |
+| **Start but unready** | HTTP/main process lives; readiness stays false until checks pass | Want pods alive to self-recover | Needs accurate readiness state/reporting and background checks |
+| **Start degraded** | Serve DB-free features; Couchbase paths return controlled error/fallback | Clear cache/read-only/offline behavior exists | Easy to mask incidents or serve stale data |
 
-Một batch worker khác HTTP server: có thể chạy scheduler, chưa nhận job mới khi DB unready, nhưng vẫn sống để phục hồi. Không chọn fail-fast chỉ vì dễ code nếu cluster downtime khiến cả fleet khởi động liên tục.
+A batch worker differs from an HTTP server: it can keep its scheduler alive without picking up new jobs while DB is unready, ready to recover. Never choose fail-fast merely because it is easy to code if cluster downtime sends the whole fleet into crash-restart loops.
 
-## 9. Startup gate bằng Spring `ApplicationRunner`
+## 9. Startup Gate with Spring `ApplicationRunner`
 
-Nếu sản phẩm **không được nhận traffic trước khi bucket KV sẵn sàng**, một gate đơn giản:
+If a product **must not accept traffic before the KV bucket is ready**, a simple gate:
 
 ~~~java
 import com.couchbase.client.java.Bucket;
@@ -246,22 +246,22 @@ public final class CouchbaseStartupGate
 }
 ~~~
 
-`ApplicationRunner.run` chạy trước khi ứng dụng được công bố **ready** theo lifecycle chuẩn của Spring Boot. Nếu readiness check ném exception, startup thường thất bại; **đó là lựa chọn fail-fast**, không phải degraded startup.
+`ApplicationRunner.run` executes before the app is marked **ready** under the standard Spring Boot lifecycle. If the readiness check throws, startup typically fails; **that is a fail-fast choice**, not degraded startup.
 
-Phải bảo đảm:
+Ensure:
 
-- Tối đa một startup gate có trách nhiệm rõ (tránh một loạt beans cùng chờ).
-- Không block vô hạn; thời gian chờ nhỏ hơn phù hợp budget của orchestrator.
-- Không gọi `disconnect` nếu gate fail mà Cluster do Spring quản lý.
-- Nếu chỉ cần một bucket, tránh chờ mọi service không sử dụng.
-- Không chạy migration/index build nặng trong gate nếu muốn startup ổn định.
-- Không log password/connection string chứa secrets.
+- At most one startup gate owns this responsibility (avoid many beans all blocking separately).
+- Never block indefinitely; wait duration must fit well within the orchestrator's startup budget.
+- Do not call `disconnect` if the gate fails when `Cluster` is Spring-managed.
+- If only one bucket is needed, avoid waiting on unused services.
+- Do not run heavy migrations/index builds inside the gate if you want predictable startup.
+- Never log passwords or secret-bearing connection strings.
 
-## 10. Khi không muốn fail startup: tách readiness khỏi lifecycle
+## 10. When You Do Not Want Startup to Fail: Decouple Readiness from Lifecycle
 
-Một service có thể cần **sống nhưng không nhận traffic** khi Couchbase chưa sẵn sàng. Khi đó tránh một `ApplicationRunner` ném lỗi làm application context chết.
+A service may need to stay **alive without accepting traffic** while Couchbase is not ready yet. In that case, avoid an `ApplicationRunner` throwing exceptions and killing the application context.
 
-Thiết kế:
+Design:
 
 ~~~text
 Spring context starts
@@ -280,17 +280,17 @@ background bounded probe / state evaluator
   Routes handle requests
 ~~~
 
-Triển khai thực tế có thể dùng Spring `ApplicationAvailability`, `AvailabilityChangeEvent` hoặc một `HealthIndicator`/readiness health group có policy. **Không tạo vòng busy-loop** hoặc scheduler vô hạn bên trong health endpoint; dùng background scheduled check có backoff và hysteresis.
+Real implementations can use Spring `ApplicationAvailability`, `AvailabilityChangeEvent`, or a policy-driven `HealthIndicator`/readiness health group. **Never spin in a busy-loop** or run unbounded schedulers inside health endpoints; use background scheduled checks with backoff and hysteresis.
 
-Điểm cần cân nhắc: default Spring Boot readiness state được chuyển thành `ACCEPTING_TRAFFIC` sau startup. Nếu tự quản lý readiness động, phải phối hợp đúng với lifecycle events để không có race giữa component tự đặt state và Boot auto-publish state.
+Consideration: default Spring Boot readiness transitions to `ACCEPTING_TRAFFIC` after startup. If you manage readiness dynamically, coordinate properly with lifecycle events so your custom component and Boot auto-published states do not race.
 
-## 11. Ngân sách timeout gồm nhiều lớp
+## 11. Multi-Layer Timeout Budgets
 
 ~~~text
 HTTP client deadline          2 s
   Application service budget  1.5 s
     SDK KV timeout            1.0 s
-      Internal retries        dùng phần budget còn lại
+      Internal retries        use remaining budget
 
 Or on startup:
   Kubernetes startup budget  90 s
@@ -300,26 +300,26 @@ Or on startup:
     Safety margin            35 s
 ~~~
 
-Đây là **số ví dụ**, không phải default.
+These are **example numbers**, not defaults.
 
-Bảng timeout:
+Timeout table:
 
-| Timeout | Phạm vi | Dùng để điều chỉnh |
+| Timeout | Scope | Tuned For |
 | --- | --- | --- |
-| `connectTimeout` | Bucket open/connect theo SDK | Kết nối/tài nguyên khởi tạo |
-| `kvTimeout` | KV operations thông thường | GET/INSERT/REPLACE không durable |
-| `kvDurableTimeout` | KV mutation có durability nâng cao | Sync-write latency |
-| `queryTimeout` | SQL++ Query Service request | Query plan/index/data volume |
-| `disconnectTimeout` | Chờ SDK shutdown | Drain/cleanup |
-| `waitUntilReady(Duration)` | Chờ bootstrap/endpoint readiness | Startup gate |
-| HTTP/request timeout | Tổng nghiệp vụ | SLA từ caller |
-| Kubernetes probes | Khoảng kiểm tra/threshold | Pod lifecycle |
+| `connectTimeout` | Bucket open/connect per SDK | Connection/resource initialization |
+| `kvTimeout` | Regular KV operations | Non-durable GET/INSERT/REPLACE |
+| `kvDurableTimeout` | Durable KV mutations | Sync-write latency |
+| `queryTimeout` | SQL++ Query Service requests | Query plan/index/data volume |
+| `disconnectTimeout` | SDK shutdown wait | Drain/cleanup |
+| `waitUntilReady(Duration)` | Bootstrap/endpoint readiness wait | Startup gate |
+| HTTP/request timeout | Overall business call | Caller SLA |
+| Kubernetes probes | Poll intervals/thresholds | Pod lifecycle |
 
-Một `kvTimeout` dài hơn HTTP caller deadline có thể làm server xử lý request mà client đã bỏ cuộc; với mutation, outcome có thể ambiguous. Phải thiết kế **deadline và idempotency cùng nhau**.
+A `kvTimeout` longer than the HTTP caller deadline lets the server process a request the client has already abandoned; for mutations, outcomes become ambiguous. Design **deadlines and idempotency together**.
 
-## 12. Timeout config trong Spring Boot
+## 12. Timeout Configuration in Spring Boot
 
-Spring Boot hiện có các properties môi trường SDK:
+Spring Boot provides SDK environment properties:
 
 ~~~yaml
 spring:
@@ -333,90 +333,90 @@ spring:
         disconnect: 10s
 ~~~
 
-Đây là các **giá trị minh họa tương ứng với defaults thường thấy** trong tài liệu Spring Boot/Couchbase SDK 3.x, không phải một khuyến nghị tăng timeout. Các properties/giá trị chính xác phải xác nhận theo Spring Boot đang dùng.
+These are **illustrative values matching typical defaults** in Spring Boot / Couchbase SDK 3.x docs, not a recommendation to raise timeouts. Verify exact property names and values for your Spring Boot version.
 
-Một số thao tác có per-operation timeout trong SDK options. Nếu chỉ một truy vấn báo cáo chậm, đổi timeout riêng cho query đó thường hợp lý hơn thay global KV budget của toàn application.
+Some operations accept per-operation timeouts in SDK options. If only one reporting query is slow, overriding the timeout on that query makes far more sense than stretching the whole app's global KV budget.
 
-**Cảnh báo:** Timeout là triệu chứng, không phải chẩn đoán. Tăng `key-value` từ 2.5s lên 30s có thể khiến queue và HTTP thread/pending requests phình to, không sửa DNS/TLS, index scan, overload hay hot key.
+**Warning:** Timeouts are a symptom, not a diagnosis. Raising `key-value` from 2.5s to 30s swells queues and pending HTTP threads without fixing DNS/TLS, index scans, overload, or hot keys.
 
-## 13. Seed nodes và topology discovery
+## 13. Seed Nodes and Topology Discovery
 
-Trong Couchbase Server tự quản lý, production nên có **nhiều seed nodes có thể kết nối** trong connection string khi không sử dụng một DNS-SRV endpoint chuyên biệt:
+In self-managed Couchbase Server, production should provide **multiple reachable seed nodes** in the connection string when not using a dedicated DNS-SRV endpoint:
 
 ~~~text
 couchbase://node-a.example.com,node-b.example.com,node-c.example.com
 ~~~
 
-SDK liên lạc một seed node để lấy **cluster configuration và danh sách endpoints thực tế**. Các seeds là điểm khởi tạo, không phải danh sách “chỉ được dùng những nodes này” cho toàn bộ vòng đời.
+The SDK contacts one seed node to fetch **cluster configuration and the real endpoint list**. Seeds are entry points, not an exhaustive “only use these nodes” list for the app's entire lifetime.
 
-Do đó:
+Consequently:
 
-- Một seed chết không nhất thiết làm bootstrap thất bại nếu seed khác truy cập được.
-- Không cần liệt kê mọi node nhưng nên có đủ địa chỉ bootstrap đáng tin.
-- Không dùng IP tĩnh một node duy nhất rồi coi là highly available.
-- Topology thay đổi (rebalance/failover) cần SDK nhận config cập nhật.
-- Seed hostname phải có DNS và network đúng từ **vị trí chạy pod**, không chỉ từ laptop.
-- Không để load balancer/proxy che/mutate giao thức theo cách SDK không hỗ trợ.
+- One dead seed does not necessarily break bootstrap if another seed is reachable.
+- You do not need to list every node, but list enough reliable bootstrap addresses.
+- Never use a single static node IP and claim high availability.
+- Topology changes (rebalance/failover) require the SDK to receive updated configs.
+- Seed hostnames must resolve via DNS and route properly from **where pods actually run**, not just a developer laptop.
+- Never put a load balancer/proxy in front that obscures/mutates the protocol in ways the SDK does not support.
 
-Với Couchbase Capella, **connection string `couchbases://...` dùng DNS-SRV và TLS** theo tài liệu Capella; không tự thay nó bằng một tập IP tĩnh khi chưa hiểu cơ chế giải quyết DNS-SRV.
+For Couchbase Capella, **`couchbases://...` connection strings use DNS-SRV and TLS** per Capella docs; never replace it with static IPs without understanding DNS-SRV resolution.
 
-## 14. DNS-SRV và Couchbase Capella
+## 14. DNS-SRV and Couchbase Capella
 
-Capella thường cung cấp hostname cho DNS SRV lookup. Một lỗi `UnknownHost` hoặc timeout ở bootstrap có thể liên quan:
+Capella commonly provides a hostname for DNS SRV lookup. An `UnknownHost` or bootstrap timeout may involve:
 
-1. DNS resolver của pod không trả được `SRV` record dài.
-2. CoreDNS/forwarder/network policy đang lỗi hoặc cache record cũ.
-3. DNS host từ endpoint/region sai.
-4. Network path, IP allowlist hoặc security group không cho client vào cluster.
-5. Client dùng `couchbase://` thay vì `couchbases://` với Capella.
-6. SDK/Java runtime quá cũ so với deployment/TLS features.
-7. DNS trả hosts nhưng firewall không cho kết nối các service ports cần thiết.
+1. Pod DNS resolver failing to return large `SRV` records.
+2. Broken CoreDNS/forwarders/network policies or stale cached records.
+3. Wrong endpoint/region DNS host.
+4. Network paths, IP allowlists, or security groups blocking client access to the cluster.
+5. Client using `couchbase://` instead of `couchbases://` with Capella.
+6. SDK/Java runtime too old for deployment/TLS features.
+7. DNS returning hosts while firewalls block required service ports.
 
-Không gán mọi DNS-SRV error thành “sai password”. Chẩn đoán lần lượt **DNS → TCP/TLS → authentication → bucket/collection RBAC → service operation**.
+Do not blame every DNS-SRV failure on “wrong password”. Diagnose sequentially: **DNS → TCP/TLS → authentication → bucket/collection RBAC → service operation**.
 
-SDK Doctor và lệnh DNS lookup ở **môi trường vận hành được cấp phép** có thể giúp xác định nguyên nhân; không in passwords/credentials trong logs hoặc command history.
+SDK Doctor and DNS lookup commands in an **authorized operational environment** help pinpoint causes; never print passwords/credentials into logs or shell history.
 
-## 15. TLS, truststore và certificate rotation
+## 15. TLS, Truststores, and Certificate Rotation
 
-Một connection `couchbases://...` cần trust chain và certificate hostname hợp lệ. Nếu TLS handshake thất bại:
+A `couchbases://...` connection requires a valid trust chain and certificate hostname. When TLS handshakes fail:
 
-- Kiểm tra hostname trong certificate/SAN và connection string.
-- Kiểm tra CA/truststore của JVM/container.
-- Kiểm tra ngày hết hạn/rotation của certificate.
-- Nếu self-managed cluster dùng custom CA, cấu hình trust root theo SDK phiên bản.
-- Kiểm tra proxy TLS interception của mạng doanh nghiệp có được cho phép không.
-- Kiểm tra system clock/NTP vì certificate validation phụ thuộc thời gian.
-- Không log private keys, password, tokens hoặc PEM contents vào logs.
-- Không tắt certificate verification như “giải pháp nhanh” trên production.
+- Verify hostnames in certificate/SAN and connection string.
+- Verify the JVM/container CA/truststore.
+- Check certificate expiration/rotation dates.
+- If a self-managed cluster uses a custom CA, configure root trust per your SDK version.
+- Check whether corporate TLS-interception proxies are interfering.
+- Verify system clocks/NTP because certificate validation depends on time.
+- Never log private keys, passwords, tokens, or PEM contents.
+- Never disable certificate verification as a “quick fix” in production.
 
-Một thay đổi certificate có thể khiến **connections cũ tiếp tục nhưng connections mới fail**. Nếu timeout chỉ xảy ra khi SDK cố reconnect/new sockets, hãy điều tra TLS/CA rotation thay vì liên tục tạo Cluster mới.
+A certificate change can allow **existing connections to keep working while new connections fail**. If timeouts happen only when the SDK reconnects or opens new sockets, inspect TLS/CA rotation instead of endlessly creating new `Cluster` instances.
 
 
-## 16. NAT, Kubernetes và `alternate addresses`
+## 16. NAT, Kubernetes, and `alternate addresses`
 
-Với Couchbase Server chạy sau NAT, port mapping hay trong Kubernetes, client có thể khởi đầu kết nối tới seed thành công nhưng nhận topology gồm những **địa chỉ nội bộ không thể truy cập**:
+When Couchbase Server runs behind NAT, port forwarding, or inside Kubernetes, a client may bootstrap against a seed yet receive topology listing **unreachable internal addresses**:
 
 ~~~text
-Pod ứng dụng -> seed.example.com:11207 [OK]
-SDK nhận cluster config:
+App pod -> seed.example.com:11207 [OK]
+SDK receives cluster config:
   node1.internal.local:11207
   node2.internal.local:11207
-Pod không resolve/route được các địa chỉ mới
-=> Bootstrap một phần, KV requests timeout
+Pod cannot resolve/route to the new addresses
+=> Partial bootstrap, KV requests time out
 ~~~
 
-Cần kiểm tra advertised/alternate addresses phía Server, DNS, firewall, ports, TLS certificate hostname và cấu hình `io.networkResolution` (default/external) nếu network topology yêu cầu. SDK thường tự chọn địa chỉ phù hợp, nhưng NAT phức tạp cần kiểm chứng.
+Check Server advertised/alternate addresses, DNS, firewalls, ports, TLS certificate hostnames, and `io.networkResolution` (`default`/`external`) if required by network topology. The SDK usually picks the right network automatically, though complex NAT setups must be verified.
 
-**Không hardcode một seed IP** để bỏ qua topology: sau rebalance/failover ứng dụng sẽ tiếp tục lỗi. Chẩn đoán ở **mạng của pod**, không chỉ laptop của lập trình viên.
+**Never hard-code a single seed IP** to bypass topology: after rebalance/failover the app will break again. Diagnose inside **the pod's network**, not just a developer laptop.
 
-## 17. `ping()` và `diagnostics()` là hai loại bằng chứng
+## 17. `ping()` and `diagnostics()` Are Two Different Kinds of Evidence
 
-| API | Network I/O? | Dùng khi nào | Giới hạn |
+| API | Network I/O? | When to Use | Limitations |
 | --- | --- | --- | --- |
-| `cluster.ping()` | Có | Kiểm tra trực tiếp các services/endpoints | Có chi phí, có thể mở socket |
-| `bucket.ping()` | Có | Kiểm tra KV của bucket | Không xác nhận mọi business query |
-| `cluster.diagnostics()` | Không | Xem socket/endpoint state SDK đang biết | Có thể stale |
-| `waitUntilReady(...)` | Chờ readiness đến deadline | Startup gate, khôi phục có kiểm soát | Không tự chữa lỗi cấu hình |
+| `cluster.ping()` | Yes | Actively test services/endpoints | Has cost; may open sockets |
+| `bucket.ping()` | Yes | Test a bucket's KV endpoints | Does not validate all business queries |
+| `cluster.diagnostics()` | No | Inspect socket/endpoint state currently known to SDK | May be stale |
+| `waitUntilReady(...)` | Waits for readiness until deadline | Startup gate, controlled recovery | Cannot fix misconfiguration |
 
 ~~~java
 var ping = bucket.ping();
@@ -426,15 +426,15 @@ var diagnostics = cluster.diagnostics();
 System.out.println(diagnostics.state());
 ~~~
 
-`diagnostics().state()` có thể là `ONLINE`, `DEGRADED` hoặc `OFFLINE` theo SDK socket states. Đây là **client-side view**, không có nghĩa mọi query/operation chắc chắn thành công.
+`diagnostics().state()` can be `ONLINE`, `DEGRADED`, or `OFFLINE` based on SDK socket states. This is a **client-side view**, not a guarantee every query/operation will succeed.
 
-Không gọi active ping ở **mọi HTTP request**, vì sẽ thêm I/O và tăng tải khi cluster đang suy giảm. Dùng cadence/budget cụ thể và caching/aggregation khi cần.
+Never call active ping on **every HTTP request**, as it adds I/O and load while the cluster is degraded. Use a defined cadence/budget and cache/aggregate when needed.
 
-## 18. Ping đúng service mà workload phụ thuộc
+## 18. Ping the Exact Service Your Workload Depends On
 
-Theo tài liệu SDK, ping ở cấp Cluster có thể không bao gồm KV service tùy Server version; để xác minh **KV bucket**, dùng `bucket.ping()`.
+Per SDK documentation, cluster-level `ping` may omit KV services depending on Server version; to verify a **KV bucket**, use `bucket.ping()`.
 
-Ví dụ giới hạn service với Query:
+Example scoping services to Query:
 
 ~~~java
 import com.couchbase.client.core.service.ServiceType;
@@ -446,27 +446,27 @@ var queryPing = cluster.ping(
                 EnumSet.of(ServiceType.QUERY)));
 ~~~
 
-Chữ ký/import cần được biên dịch với SDK version của dự án trước khi dùng. Một response ping không chứng minh Query index/schema/permissions đều đúng. Một cluster có thể vừa phục vụ KV tốt, vừa gặp lỗi Query Service hoặc Search Service.
+Verify signatures/imports against your project's exact SDK version before use. A ping response does not prove Query indexes, schemas, or permissions are correct. A cluster can serve KV fine while Query Service or Search Service errors.
 
-Readiness nên gắn với những **thành phần thực sự cần** cho chức năng đang cung cấp.
+Readiness should bind to the **components actually required** for the capabilities being served.
 
-## 19. Spring Boot Actuator health và khả năng sẵn sàng
+## 19. Spring Boot Actuator Health and Readiness
 
-Khi có dependencies phù hợp, Spring Boot Actuator có thể tự tạo `CouchbaseHealthIndicator` hoặc `CouchbaseReactiveHealthIndicator` và hai indicators trạng thái ứng dụng `livenessState`, `readinessState`.
+With the right dependencies, Spring Boot Actuator can auto-create `CouchbaseHealthIndicator` or `CouchbaseReactiveHealthIndicator` alongside application state indicators `livenessState` and `readinessState`.
 
-Những URLs phổ biến:
+Common URLs:
 
 ~~~text
 /actuator/health
 /actuator/health/liveness
 /actuator/health/readiness
-/livez      (khi add-additional-paths=true)
+/livez      (when add-additional-paths=true)
 /readyz
 ~~~
 
-Không nhầm `/actuator/health` với `/actuator/health/readiness`. Spring Boot **không mặc định thêm mọi external HealthIndicator vào readiness group**.
+Do not confuse `/actuator/health` with `/actuator/health/readiness`. Spring Boot **does not automatically include every external `HealthIndicator` in the readiness group by default**.
 
-Có thể cấu hình:
+You can configure:
 
 ~~~yaml
 management:
@@ -479,19 +479,19 @@ management:
           include: "readinessState,couchbase"
 ~~~
 
-Đây là **lựa chọn chính sách**, không phải default nên bật ở mọi nơi. Kiểm tra Couchbase indicator có thật, tên health component và Boot version.
+This is a **policy choice**, not a default to enable everywhere. Verify that the Couchbase indicator actually exists, its component name, and your Boot version.
 
-Nếu Couchbase là dependency **dùng chung cho tất cả pods**, thêm nó vào readiness có thể khiến toàn bộ pods `UNREADY` cùng lúc. Tùy ingress/load balancer, người dùng có thể nhận connection refused hoặc HTTP 503; phải cân nhắc failover/routing/fallback.
+If Couchbase is a **shared dependency across all pods**, putting it in readiness can make all pods `UNREADY` simultaneously. Depending on ingress/load balancer, users may see connection refused or HTTP 503; weigh failover/routing/fallbacks carefully.
 
-## 20. `startupProbe`, `livenessProbe` và `readinessProbe`
+## 20. `startupProbe`, `livenessProbe`, and `readinessProbe`
 
-| Probe | Câu hỏi | Khi lỗi kéo dài | Có nên truy vấn Couchbase? |
+| Probe | Question | When Failing Continuously | Should It Query Couchbase? |
 | --- | --- | --- | --- |
-| Startup | Pod hoàn thành startup chưa? | Restart sau startup budget | Chỉ kiểm tra cần thiết |
-| Liveness | Process có bị kẹt/hỏng nội tại? | Restart pod | **Không** gắn external dependency |
-| Readiness | Pod có nên nhận traffic lúc này? | Gỡ khỏi Service endpoints | Tùy critical path/fallback |
+| Startup | Has the pod finished starting? | Restart after startup budget | Only essential checks |
+| Liveness | Is the process stuck/internally broken? | Restart pod | **Never** bind external dependencies |
+| Readiness | Should the pod accept traffic now? | Remove from Service endpoints | Depends on critical path/fallbacks |
 
-Ví dụ Kubernetes với Spring Boot có `add-additional-paths=true`:
+Kubernetes example with Spring Boot `add-additional-paths=true`:
 
 ~~~yaml
 startupProbe:
@@ -518,127 +518,127 @@ readinessProbe:
   failureThreshold: 3
 ~~~
 
-Khi main web server khởi động chậm, `startupProbe` giúp tránh liveness kill pod sớm; readiness vẫn chặn traffic. Nếu Actuator dùng management port riêng, probe trên cổng quản trị UP chưa chắc web server chính nhận request được. Chọn path/port đúng deployment.
+When the main web server starts slowly, `startupProbe` prevents liveness from killing the pod early while readiness still blocks traffic. If Actuator uses a separate management port, a UP management probe does not guarantee the main web server can accept requests. Choose paths/ports to match your deployment.
 
-Các ngưỡng 5/10/30 chỉ là ví dụ, phải đo startup distribution và SLO.
+Thresholds like 5/10/30 are examples only; measure startup distributions and SLOs.
 
-## 21. Vì sao không đặt Couchbase vào liveness?
+## 21. Why Not Put Couchbase in Liveness?
 
-Sự cố cluster dùng chung:
+Shared cluster incident:
 
 ~~~text
-Couchbase unavailable 90 giây
+Couchbase unavailable 90 seconds
   |
   +-- Pod A liveness DOWN -> restart
   +-- Pod B liveness DOWN -> restart
   +-- Pod C liveness DOWN -> restart
-  +-- Tất cả pod cùng bootstrap lại khi cluster đang lỗi
-  +-- Connection storm làm kéo dài recovery
+  +-- All pods simultaneously re-bootstrap while cluster is failing
+  +-- Connection storm prolongs recovery
 ~~~
 
-Restart pod **không sửa** database/network bên ngoài, còn làm mất in-flight work. Liveness nên dựa trên sự sống của JVM/event-loop và các tình huống mà restart có thể khắc phục.
+Restarting pods **cannot fix** external databases or networks, and discards in-flight work. Liveness should reflect JVM/event-loop health and conditions that a restart can actually cure.
 
-Readiness có thể quyết định ngừng traffic theo workload và fallback. Alert phải dựa trên operation latency/timeout/error mix và backlog, không chỉ một boolean `ClusterState`.
+Readiness can decide to halt traffic based on workload and fallbacks. Alerts should look at operation latency/timeout/error mix and backlogs, not solely a boolean `ClusterState`.
 
-## 22. “Đủ sẵn sàng” khác nhau theo endpoint
+## 22. “Ready Enough” Differs by Endpoint
 
-Ví dụ:
+Example:
 
 ~~~text
 GET /products/preview
-    Có cache stale cho phép ≤ 2 phút nếu Couchbase lỗi.
+    Permits stale cache <= 2 minutes if Couchbase errors.
 
 POST /orders/confirm-payment
-    Cần KV/transaction đúng, không thể degraded tùy tiện.
+    Needs accurate KV/transaction; cannot degrade arbitrarily.
 
 GET /health/readiness
-    Chính sách dựa trên những critical routes cần phục vụ.
+    Policy based on the critical routes it must serve.
 ~~~
 
-Nếu Couchbase không sẵn nhưng chỉ một số routes cần DB, pod có thể vẫn ready và các routes critical trả controlled `503`/`Retry-After` hoặc accepted async job theo contract. Nếu toàn bộ hệ thống phụ thuộc DB, readiness false có thể hợp lý hơn.
+If Couchbase is unavailable yet only some routes require DB, pods can stay ready while critical routes return controlled `503`/`Retry-After` or accepted async jobs per contract. If the entire system depends on DB, readiness false may be cleaner.
 
-Không fallback write critical thành “lưu trong memory rồi trả success” nếu không có durable queue và reconciliation.
+Never fall back critical writes to “save in memory and return success” without a durable queue and reconciliation.
 
-## 23. Sau mất kết nối: SDK quản lý sockets và topology
+## 23. After Disconnection: SDK Manages Sockets and Topology
 
-SDK giữ một hạ tầng quản lý connections tới Data/Query/Services. Khi một node offline, failover hoặc network glitch, SDK có thể **phân loại lỗi, retry request đủ điều kiện, nhận topology mới và tái tạo sockets**.
+The SDK maintains infrastructure managing connections to Data/Query/Services. When a node goes offline, fails over, or hits a network glitch, the SDK **classifies errors, retries eligible requests, ingests updated topology, and recreates sockets**.
 
 ~~~text
 T0  Cluster online
-T1  KV node/network segment mất kết nối
-T2  Một số requests timeout/retry/cancel
-T3  SDK nhận topology/vBucket mapping cập nhật
-T4  Sockets được tái lập/traffic dùng endpoints mới
-T5  New requests có thể thành công trở lại
+T1  KV node/network segment disconnects
+T2  Some requests time out/retry/cancel
+T3  SDK receives updated topology/vBucket map
+T4  Sockets re-establish / traffic uses new endpoints
+T5  New requests can succeed again
 ~~~
 
-Không có cam kết mọi in-flight request sẽ thành công hoặc “reconnect trong N giây” dưới mọi điều kiện.
+There is no guarantee every in-flight request succeeds or that it “reconnects in N seconds” under all conditions.
 
-**Không `disconnect()` rồi `Cluster.connect()` cho từng exception.** Nó phá lifecycle Spring, có thể làm mất in-flight work, nhân clients/TLS handshakes và tạo connection storm. Để SDK quản lý recovery; chỉ xây lại client khi có quyết định vận hành cụ thể (ví dụ thay credential/cluster target theo quy trình an toàn).
+**Never call `disconnect()` then `Cluster.connect()` per exception.** It breaks Spring's lifecycle, drops in-flight work, multiplies clients/TLS handshakes, and sparks connection storms. Let the SDK manage recovery; rebuild clients only on explicit operational decisions (such as credential/cluster-target swaps under a safe procedure).
 
 
-## 24. `BestEffortRetryStrategy` không có nghĩa mọi request sẽ retry
+## 24. `BestEffortRetryStrategy` Does Not Mean Every Request Will Retry
 
-Java SDK 3.x có `BestEffortRetryStrategy` mặc định: request có thể được retry theo `RetryReason` nếu semantics cho phép, trong **timeout budget** của operation.
+Java SDK 3.x defaults to `BestEffortRetryStrategy`: requests may retry per `RetryReason` when semantics permit, within the operation's **timeout budget**.
 
-Các điểm quan trọng:
+Key points:
 
-- Retry nội bộ không phải vòng vô hạn; request vẫn có thể timeout.
-- `DocumentNotFoundException`, `CasMismatchException` hoặc sai quyền RBAC **không** biến thành “thử cho tới khi thành công”.
-- SDK phân loại an toàn với non-idempotent operations; tùy loại request, một số retry reasons không cho retry.
-- Một socket reset trước/khi dispatch có thể dẫn tới hành vi khác với response application-level error.
-- `ErrorContext` có thể cho biết retry reasons và elapsed time.
-- Nếu thêm Spring Retry/Reactor retry bên ngoài, tổng attempts/latency có thể cao hơn dự định.
-- Không override retry strategy chỉ để “bắt mọi lỗi”; callback ở SDK hot path không được block.
+- Internal retries are not infinite; requests can still time out.
+- `DocumentNotFoundException`, `CasMismatchException`, or RBAC denials **never** turn into “keep trying until it succeeds”.
+- The SDK classifies non-idempotent operations safely; depending on request type, certain retry reasons disallow retries.
+- A socket reset before/during dispatch can behave differently from an application-level error response.
+- `ErrorContext` can reveal retry reasons and elapsed times.
+- Adding Spring Retry/Reactor retries outside the SDK can push total attempts/latency higher than intended.
+- Never override the retry strategy just to “catch everything”; callbacks on the SDK hot path must never block.
 
-**Đừng thay `BestEffortRetryStrategy` bằng logic tùy biến không hiểu idempotency.** Thời gian chờ/failed result có thể là vấn đề network, tải server hoặc configuration, không nhất thiết retry càng nhiều càng tốt.
+**Do not replace `BestEffortRetryStrategy` with custom logic ignorant of idempotency.** Timeouts/failures may stem from networking, server load, or configuration—not something fixed by retrying harder.
 
-## 25. Phân loại lỗi trước khi quyết định reconnect
+## 25. Classify Errors Before Deciding to Reconnect
 
-| Loại | Ví dụ | Xử lý |
+| Category | Example | Handling |
 | --- | --- | --- |
-| Bootstrap/configuration | DNS/SRV không hoạt động, TLS CA sai, credentials sai | Sửa cấu hình/mạng, không retry vô hạn |
-| Transient transport | Socket reset, node failover, network flap | SDK tự quản lý sockets; retry bounded |
-| Data semantics | `DocumentNotFoundException`, `DocumentExistsException` | Business outcome, không reconnect |
-| Optimistic locking | `CasMismatchException` | Đọc lại/merge đúng invariant |
-| Authorization | RBAC bị từ chối ở scope/collection | Fail closed, sửa quyền |
-| Query/index | Chỉ mục chưa có hoặc SQL++ sai | Sửa index/query, không tạo Cluster mới |
-| Capacity | p99 cao, request queue tăng, timeout nhiều | Backpressure/rate cap/capacity plan |
-| Canceled | `RequestCanceledException` | Xem retry/timeout/cancellation source |
-| Ambiguous write | `AmbiguousTimeoutException` | Reconcile, không retry mù |
+| Bootstrap/configuration | DNS/SRV broken, wrong TLS CA, wrong credentials | Fix config/network; do not retry infinitely |
+| Transient transport | Socket reset, node failover, network flap | SDK manages sockets; bounded retries |
+| Data semantics | `DocumentNotFoundException`, `DocumentExistsException` | Business outcome; do not reconnect |
+| Optimistic locking | `CasMismatchException` | Re-read/merge preserving invariants |
+| Authorization | RBAC denied on scope/collection | Fail closed; fix permissions |
+| Query/index | Missing index or invalid SQL++ | Fix index/query; do not recreate `Cluster` |
+| Capacity | High p99, rising queues, widespread timeouts | Backpressure/rate caps/capacity plan |
+| Canceled | `RequestCanceledException` | Inspect retry/timeout/cancellation source |
+| Ambiguous write | `AmbiguousTimeoutException` | Reconcile; do not retry blindly |
 
-Một lỗi trong **một KV request** không chứng minh Cluster object không thể phục hồi. Ngược lại, `diagnostics().state() == ONLINE` không chứng minh mọi operation đúng/đủ quyền.
+An error in **one KV request** does not prove the `Cluster` object cannot recover. Conversely, `diagnostics().state() == ONLINE` does not prove every operation is valid or authorized.
 
-## 26. Mutation có thể thành công trước khi client timeout
+## 26. Mutations Can Succeed Before the Client Times Out
 
 Timeline:
 
 ~~~text
-T0  Client gửi upsert(order::1001)
-T1  Server ghi thành công, CAS thay đổi
-T2  Response bị mất do network
-T3  Client nhận AmbiguousTimeoutException
+T0  Client sends upsert(order::1001)
+T1  Server writes successfully, CAS changes
+T2  Response lost on network
+T3  Client receives AmbiguousTimeoutException
 ~~~
 
-Nếu application retry một stale body bằng `upsert` không CAS, nó có thể ghi đè dữ liệu của writer khác.
+If the app retries a stale body with a CAS-free `upsert`, it can overwrite another writer's update.
 
-Chính sách an toàn:
+Safety policy:
 
-1. Phân biệt `AmbiguousTimeoutException` và `UnambiguousTimeoutException`.
-2. Có `commandId`/`idempotencyKey` ổn định cho write nghiệp vụ.
-3. Với write ambiguous, đọc lại trạng thái thực và đối chiếu business event/payload/version.
-4. Với CAS conflict, đọc–merge–replace theo invariant, giới hạn số attempts.
-5. Không trả `failed, chắc chắn chưa ghi` nếu outcome không xác định.
-6. Với nhiều document phải cùng commit, dùng transaction context phù hợp.
-7. Không coi việc SDK đã reconnect là bằng chứng retry write không có side effect.
+1. Distinguish `AmbiguousTimeoutException` from `UnambiguousTimeoutException`.
+2. Maintain a stable `commandId`/`idempotencyKey` for business writes.
+3. On ambiguous writes, read back actual state and compare business events/payload/version.
+4. On CAS conflicts, read–merge–replace per invariants with capped attempts.
+5. Never report `failed, definitely not written` when the outcome is unknown.
+6. When multiple documents must commit together, use a proper transaction context.
+7. Never treat SDK reconnection as proof that retrying a write has no side effects.
 
-Trong Spring Data Couchbase, entity có `@Version` sử dụng CAS để optimistic locking khi Repository/Template cập nhật theo đường hỗ trợ. Nếu một job trong giai đoạn phục hồi chuyển sang raw SDK `upsert` không CAS, nó không tự tôn trọng `@Version`: bản dữ liệu cũ có thể ghi đè document vừa được writer khác sửa. Với SDK direct, dùng conditional `replace` với CAS hoặc transaction/business-idempotency policy phù hợp, không bypass version chỉ để retry cho thành công.
+In Spring Data Couchbase, entities with `@Version` use CAS for optimistic locking when Repositories/Templates update via supported paths. If a recovery job drops down to raw SDK `upsert` without CAS, it bypasses `@Version`: stale data can overwrite another writer's recent update. With direct SDK calls, use conditional `replace` with CAS or transaction/business-idempotency policies—never bypass version checks merely to force retries to succeed.
 
-Read-only GET thường có thể retry đơn giản hơn, nhưng phải tuân thủ deadline, authorization và capacity policy.
+Read-only GETs can usually retry more simply, while still honoring deadlines, authorization, and capacity policies.
 
-## 27. Application retry chỉ dùng khi có ngân sách và đúng semantics
+## 27. Application Retries Only with a Budget and Right Semantics
 
-Ví dụ một **read-only GET** được phép thử lại:
+Example of a **read-only GET** permitted to retry:
 
 ~~~java
 import java.time.Duration;
@@ -654,107 +654,107 @@ Mono<GetResult> read =
             .timeout(Duration.ofSeconds(2));
 ~~~
 
-`UnambiguousTimeoutException` là một lựa chọn filter minh họa, không phải danh sách đầy đủ lỗi transient. SDK vốn đã có internal retry; lớp retry ứng dụng **không mặc định cần thiết**. `timeout` Reactor hủy subscription, nhưng không bảo đảm một request đã gửi ra mạng không còn được thực hiện.
+`UnambiguousTimeoutException` is an illustrative filter choice, not an exhaustive list of transient errors. The SDK already performs internal retries; an extra app-level retry layer is **not needed by default**. Reactor `timeout` cancels the subscription, yet does not guarantee an already-dispatched network request stops executing.
 
-Đừng sao chép đoạn này cho `increment`, `upsert` hoặc gọi payment HTTP nếu chưa thiết kế idempotency. Không đặt `retry(3)` bên ngoài **cả một batch writes** vì có thể thực hiện lại những items đã thành công.
+Do not copy this snippet for `increment`, `upsert`, or payment HTTP calls without designing idempotency. Never wrap `retry(3)` around **an entire batch of writes**, as it can re-execute items that already succeeded.
 
-## 28. Circuit breaker và bulkhead giữ tài nguyên ổn định
+## 28. Circuit Breakers and Bulkheads Keep Resources Stable
 
-Khi database down kéo dài, hàng nghìn requests cùng chờ timeout có thể làm process quá tải ngay cả khi SDK xử lý mạng nonblocking.
+During prolonged database outages, thousands of requests waiting on timeouts can overload the process even with nonblocking network I/O in the SDK.
 
 ~~~text
 HTTP ingress
     |
     +-- Admission/rate limiter
-    +-- Circuit breaker theo operation/service
+    +-- Circuit breaker per operation/service
     +-- Bulkhead/concurrency cap
     +-- Repository / Template / SDK
     +-- Error mapping / fallback / result
 ~~~
 
-Thiết kế:
+Design:
 
-- Circuit `OPEN` không gửi mọi request xuống cluster đang bất khả dụng.
-- `HALF_OPEN` chỉ cho số probes/requests hạn chế để kiểm tra phục hồi.
-- KV/Query/Search có thể cần policies khác.
-- 404/CAS conflict không nên làm circuit coi như transport outage.
-- Khi phục hồi, tăng lưu lượng dần để tránh thundering herd.
-- Rate limit theo tenant/pod/global budget; không để một tenant chiếm mọi sockets.
-- Business-critical writes không được “fallback ghi RAM rồi báo thành công” nếu thiếu durable queue/reconciliation.
-- Circuit breaker không thay SDK topology/retry, mà bảo vệ **application capacity**.
+- An `OPEN` circuit stops sending every request to an unavailable cluster.
+- `HALF_OPEN` admits only bounded probes/requests to check recovery.
+- KV/Query/Search may need separate policies.
+- 404/CAS conflicts must not trip the circuit as transport outages.
+- On recovery, ramp traffic back gradually to avoid thundering herds.
+- Rate-limit per tenant/pod/global budget so one tenant cannot hog all sockets.
+- Business-critical writes must never “fall back to RAM and report success” without durable queues/reconciliation.
+- Circuit breakers do not replace SDK topology/retries; they protect **application capacity**.
 
-## 29. Backpressure: giới hạn in-flight khác giới hạn tổng hàng chờ
+## 29. Backpressure: Bounding In-Flight Differs from Bounding Total Queues
 
-Ví dụ:
+Example:
 
 ~~~text
-Ingress:   2.000 ops/s
-DB xử lý:    500 ops/s
-Backlog:  +1.500 ops/s (khi chưa reject)
+Ingress:   2,000 ops/s
+DB capacity: 500 ops/s
+Backlog:  +1,500 ops/s (if unrejected)
 ~~~
 
-Dù một `Flux.flatMap(...,16)` giới hạn 16 inner operations, 100 HTTP requests song song có thể đạt tổng 1.600 in-flight tại các operators đó.
+Even if `Flux.flatMap(..., 16)` limits inner operations to 16 per stream, 100 concurrent HTTP requests still allow 1,600 in-flight across those operators.
 
-Cần:
+You need:
 
-1. Input batch/body size cap.
-2. Rate limiter và concurrency cap theo service/pod/tenant.
-3. Bounded queue với deadline và reject policy.
-4. Không `collectList()` một stream vô hạn.
-5. Retry ngân sách nhỏ và tránh retry nguyên batch mutation.
-6. Đo queue length/oldest item age, timeout và OOM/GC.
-7. Tạm giảm background jobs khi OLTP bị nghẽn.
-8. Slow-start khi circuit đóng lại hoặc cluster phục hồi.
-9. Nếu traffic vượt capacity lâu dài, tăng tài nguyên/giảm workload, không chỉ tăng timeout.
+1. Input batch/body size caps.
+2. Rate limiters and concurrency caps per service/pod/tenant.
+3. Bounded queues with deadlines and rejection policies.
+4. Never call `collectList()` on an unbounded stream.
+5. Small retry budgets; avoid retrying whole write batches.
+6. Measure queue length/oldest item age, timeouts, and OOM/GC.
+7. Pause/throttle background jobs when OLTP saturates.
+8. Slow-start when circuits close or the cluster recovers.
+9. If traffic exceeds capacity long-term, scale resources or shed workload—not just raise timeouts.
 
-## 30. Scheduled jobs và consumers cần recovery riêng
+## 30. Scheduled Jobs and Consumers Need Dedicated Recovery
 
-Một worker nền có thể cần:
+A background worker may need to:
 
-- Tạm dừng **nhận công việc mới** khi Couchbase unavailable, thay vì terminate process liên tục.
-- Có checkpoint/job state bền vững để resume sau crash.
-- Không ack message broker trước khi business update commit nếu contract yêu cầu.
-- Sau timeout ambiguous, reconciliation trước replay.
-- Dùng bounded concurrency cho backfill khi cluster hồi phục.
-- Định nghĩa retention của queue/outbox đủ dài cho outage.
-- Có DEAD/UNKNOWN status và human triage khi quá retry budget.
-- Không tạo/đóng `Cluster` theo từng job.
-- Đo backlog drain time và latency p99 của traffic người dùng trong lúc backfill.
+- Pause **accepting new work** when Couchbase is unavailable rather than crashing repeatedly.
+- Maintain durable checkpoints/job state to resume after crashes.
+- Never ack message brokers before business updates commit when required by contract.
+- After ambiguous timeouts, reconcile before replaying.
+- Use bounded concurrency for backfills when the cluster recovers.
+- Set queue/outbox retention long enough to outlast outages.
+- Provide `DEAD`/`UNKNOWN` states and human triage when retry budgets exhaust.
+- Never create/close a `Cluster` per job.
+- Measure backlog drain time and user-traffic p99 during backfills.
 
-Khi failover kéo dài quá job SLA, chuyển sang trạng thái deferred hoặc controlled failure theo business contract. Không tăng `kvTimeout` lên hàng phút để mọi job chiếm pending resources vô hạn.
+When failover outlasts job SLAs, transition to deferred or controlled-failure states per business contract. Never raise `kvTimeout` to minutes so every job holds pending resources indefinitely.
 
-## 31. Observability cho bootstrap và recovery
+## 31. Observability for Bootstrap and Recovery
 
-Bảng metric đề xuất (tên thuộc ứng dụng, không phải SDK tự phát toàn bộ):
+Suggested metrics table (application-owned names, not all emitted by the SDK itself):
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `app_start_to_ready_seconds` | Từ process start đến chấp nhận traffic |
-| `couchbase_startup_wait_seconds` | Thời gian `waitUntilReady` của startup gate |
-| `couchbase_startup_timeout_total` | Số lần chờ bootstrap thất bại |
-| `couchbase_connection_state` | Client-side state online/degraded/offline theo cách gán nhãn |
-| `couchbase_kv_request_p99` | Latency đuôi của KV |
-| `couchbase_query_request_p99` | Latency đuôi của SQL++ |
-| `couchbase_timeout_total` | Timeouts theo service/operation/category |
-| `couchbase_retry_reason_total` | Retry reasons đã tổng hợp |
-| `readiness_transition_total` | Số lần readiness UP↔DOWN |
-| `couchbase_recovery_duration_seconds` | Từ outage đến phục hồi SLO |
-| `sdk_connection_endpoint_count` | Số endpoints open/degraded theo client diagnostics |
-| `client_pending_queue_items` | Backpressure khi unavailable |
+| `app_start_to_ready_seconds` | From process start to accepting traffic |
+| `couchbase_startup_wait_seconds` | `waitUntilReady` duration in startup gate |
+| `couchbase_startup_timeout_total` | Failed bootstrap wait counts |
+| `couchbase_connection_state` | Client-side online/degraded/offline state per labeling |
+| `couchbase_kv_request_p99` | KV tail latency |
+| `couchbase_query_request_p99` | SQL++ tail latency |
+| `couchbase_timeout_total` | Timeouts by service/operation/category |
+| `couchbase_retry_reason_total` | Aggregated retry reasons |
+| `readiness_transition_total` | Readiness UP↔DOWN transitions |
+| `couchbase_recovery_duration_seconds` | From outage onset to SLO recovery |
+| `sdk_connection_endpoint_count` | Open/degraded endpoints per client diagnostics |
+| `client_pending_queue_items` | Backpressure during unavailability |
 
-SDK Java có **LoggingMeter**/integration **Micrometer/OpenTelemetry** cho operation latency percentiles. SDK còn có threshold/orphaned request logging và Event Bus. Kết hợp SDK metrics với Spring Boot Actuator, system/network metrics và Server dashboards.
+The Java SDK offers **LoggingMeter** and **Micrometer/OpenTelemetry** integration for operation latency percentiles. It also offers threshold/orphaned request logging and the Event Bus. Combine SDK metrics with Spring Boot Actuator, system/network metrics, and Server dashboards.
 
-Một `ClusterState.ONLINE` không thay end-to-end SLO. Chỉ số trọng tâm là **business request success/latency, pending workload, reconnect recovery**.
+`ClusterState.ONLINE` does not replace end-to-end SLOs. Focus on **business request success/latency, pending workloads, and reconnect recovery**.
 
-## 32. Logging và ErrorContext hỗ trợ điều tra
+## 32. Logging and `ErrorContext` to Support Investigation
 
-Khi một KV get timeout, tránh chỉ log:
+When a KV get times out, avoid logging only:
 
 ~~~text
 java.lang.RuntimeException: Couchbase error
 ~~~
 
-Nên ghi ở logs nội bộ có kiểm soát:
+Log in controlled internal logs:
 
 ~~~text
 operation=get
@@ -769,101 +769,101 @@ traceId=...
 pod=checkout-api-7d4
 ~~~
 
-Đây là **log schema ví dụ**; tên trường có thể khác SDK `ErrorContext` thực tế. Các nguồn hữu ích:
+This is an **example log schema**; field names may differ from actual SDK `ErrorContext`. Useful sources:
 
-- Exception hierarchy và `ErrorContext` để xem retry reasons/timing.
-- SDK `ping()/diagnostics()` cho service/endpoint state.
-- Threshold Logging Tracer cho slow operations.
-- Orphaned response logs khi response đến muộn so với client deadline.
-- Spring/Micrometer timer cho request/business operation.
-- Couchbase server node CPU/memory/disk, failover/rebalance logs.
-- DNS/network/TLS handshake telemetry từ infrastructure.
-- `requestId` và `clientContextId` của SQL++ nếu đã có.
+- Exception hierarchy and `ErrorContext` for retry reasons and timings.
+- SDK `ping()`/`diagnostics()` for service/endpoint states.
+- Threshold Logging Tracer for slow operations.
+- Orphaned response logs when responses arrive after the client deadline.
+- Spring/Micrometer timers for request/business operations.
+- Couchbase server node CPU/memory/disk and failover/rebalance logs.
+- Infrastructure DNS/network/TLS handshake telemetry.
+- SQL++ `requestId` and `clientContextId` when available.
 
-**Không** log password, auth token, toàn bộ connection string có secret, raw JSON PII, document key nhạy cảm, hay full ErrorContext công khai. Không dùng document ID/pod unique ID cho high-cardinality metric labels; logs/traces có redaction/retention riêng.
+**Never** log passwords, auth tokens, full connection strings with secrets, raw PII JSON, sensitive document keys, or full `ErrorContext` publicly. Never put document IDs or unique pod IDs into high-cardinality metric labels; keep logs/traces under separate redaction and retention.
 
-## 33. Graceful shutdown: không đóng Cluster quá sớm
+## 33. Graceful Shutdown: Do Not Close `Cluster` Too Early
 
-Khi Kubernetes gửi SIGTERM/rolling deployment:
+When Kubernetes sends `SIGTERM` / during a rolling deployment:
 
 ~~~text
 T0  Readiness = REFUSING_TRAFFIC
-T1  Ngừng nhận requests/jobs mới
-T2  Cho in-flight requests hoàn tất trong ngân sách
-T3  Flush/commit checkpoints, broker offsets theo contract
-T4  Spring ApplicationContext đóng
-T5  SDK Cluster disconnect/drain connections
-T6  Process exit trước terminationGracePeriod
+T1  Stop accepting new requests/jobs
+T2  Allow in-flight requests to finish within budget
+T3  Flush/commit checkpoints and broker offsets per contract
+T4  Spring ApplicationContext closes
+T5  SDK Cluster disconnects / drains connections
+T6  Process exits before terminationGracePeriod
 ~~~
 
-Nguyên tắc:
+Principles:
 
-- Với `Cluster` do Spring auto-configure, **để Spring quản lý shutdown**.
-- Không gọi `disconnect()` trong business request/`ApplicationRunner` hoặc health endpoint.
-- Nếu application **tự tạo** Cluster riêng, phải quản lý `disconnect` ở đúng owner/lifecycle.
-- SDK `disconnectTimeout` giới hạn chờ drain; không bảo đảm mọi pending writes đều đã commit.
-- Một request bị kill khi đang mutation có thể có outcome chưa rõ, cần idempotency/reconciliation.
-- Liveness không nên chuyển DOWN chỉ vì app bắt đầu graceful shutdown; readiness mới phù hợp.
-- Thiết lập `terminationGracePeriodSeconds`, HTTP graceful shutdown và job cancel budget có thứ tự.
-- Chạy test rolling restart khi vẫn có traffic, không chỉ test `System.exit(0)` lúc idle.
+- For a Spring auto-configured `Cluster`, **let Spring manage shutdown**.
+- Never call `disconnect()` inside business requests, `ApplicationRunner`, or health endpoints.
+- If the application **manually instantiates** a separate `Cluster`, manage `disconnect` in the proper lifecycle owner.
+- SDK `disconnectTimeout` bounds drain waiting; it does not guarantee all pending writes committed.
+- A request killed mid-mutation may have an unknown outcome, requiring idempotency/reconciliation.
+- Liveness should not flip DOWN merely because graceful shutdown began; readiness is the right signal.
+- Order `terminationGracePeriodSeconds`, HTTP graceful shutdown, and job cancellation budgets cleanly.
+- Test rolling restarts under active traffic—not only `System.exit(0)` while idle.
 
 
-## 34. Rolling deployment và startup budgets
+## 34. Rolling Deployments and Startup Budgets
 
-Một rollout tạo nhiều pods cùng bootstrap tới Couchbase có thể tạo connection pressure. Nếu pod cũ bị terminate **trước khi pod mới ready**, ứng dụng mất capacity dù database bình thường.
+A rollout spinning up many pods that bootstrap to Couchbase simultaneously creates connection pressure. If old pods terminate **before new pods become ready**, the app loses capacity even though the database is fine.
 
-Cần phối hợp:
+Coordinate:
 
-- `maxSurge`/`maxUnavailable` và desired replicas theo SLO.
-- `startupProbe` đủ budget cho cold-start, `readinessProbe` đo đúng policy.
-- `terminationGracePeriodSeconds` đủ drain requests/jobs.
-- CPU/memory đủ cho TLS handshake, DNS và initial SDK configuration.
-- Không build GSI/migrate data tại **mọi replica** trong startup gate.
-- Stagger rollout nếu cluster đang rebalance/overloaded.
-- Có rollback image/config nếu pod mới fail TLS/RBAC/bucket readiness.
-- Theo dõi `time_to_ready` p50/p95/p99 theo release và cluster topology.
+- `maxSurge`/`maxUnavailable` and desired replicas per SLO.
+- `startupProbe` with enough budget for cold start, and `readinessProbe` matching policy.
+- `terminationGracePeriodSeconds` long enough to drain requests/jobs.
+- Sufficient CPU/memory for TLS handshakes, DNS, and initial SDK config.
+- Never build GSIs or migrate data on **every replica** inside startup gates.
+- Stagger rollouts if the cluster is currently rebalancing or overloaded.
+- Keep rollback images/configs ready if new pods fail TLS/RBAC/bucket readiness.
+- Track `time_to_ready` p50/p95/p99 per release and cluster topology.
 
-Ví dụ:
+Example:
 
 ~~~text
 6 pods serving
-  -> Khởi động tối đa 2 pods mới
-  -> Chờ bucket readiness/HTTP readiness
-  -> Chuyển traffic có kiểm soát
-  -> Drain/terminate pod cũ
-  -> Lặp lại
+  -> Start at most 2 new pods
+  -> Wait for bucket readiness / HTTP readiness
+  -> Shift traffic cleanly
+  -> Drain/terminate old pods
+  -> Repeat
 ~~~
 
-## 35. Secret, certificate và DNS rotation lúc runtime
+## 35. Secret, Certificate, and DNS Rotation at Runtime
 
-| Thay đổi | Triệu chứng | Chính sách |
+| Change | Symptom | Policy |
 | --- | --- | --- |
-| DB password/account | Connections mới auth failed | Rotation có kế hoạch/chồng lấn |
-| TLS root CA | Handshake lỗi sau reconnect | Rollout truststore/bundle trước |
-| Server certificate | Hostname/expiry mismatch | Kiểm tra SAN/chain/clock |
-| DNS-SRV | Pods mới fail, pods cũ còn chạy | Kiểm tra resolver/TTL |
-| Firewall/security group | Một số service ports không tới được | Sửa routing/policy |
-| RBAC scope/collection | GET/Query bị permission denied | Sửa quyền, không tăng timeout |
-| Cluster advertised addresses | Bootstrap được seed nhưng KV timeout | Sửa alternate addresses |
+| DB password/account | New connections fail auth | Planned overlapping rotation |
+| TLS root CA | Handshakes fail on reconnect | Roll out truststore/bundle first |
+| Server certificate | Hostname/expiry mismatch | Check SAN/chain/clock |
+| DNS-SRV | New pods fail, old pods still run | Check resolver/TTL |
+| Firewall/security group | Certain service ports unreachable | Fix routing/policy |
+| RBAC scope/collection | GET/Query get permission denied | Fix permissions; do not raise timeouts |
+| Cluster advertised addresses | Seed bootstraps, yet KV times out | Fix alternate addresses |
 
-Không mặc định SDK sẽ tự đọc lại credentials mới từ environment variables hay JVM truststore khi secret đổi. Tùy cách cấu hình, có thể cần **controlled client replacement/rolling restart** với drain, không reconnect toàn fleet cùng lúc.
+Do not assume the SDK automatically reloads new credentials from environment variables or JVM truststores when secrets change. Depending on configuration, you may need **controlled client replacement / rolling restarts** with draining—never reconnect the entire fleet at once.
 
-## 36. Runbook: không bootstrap được
+## 36. Runbook: Bootstrap Failure
 
-Một quy trình tìm nguyên nhân:
+Root-cause sequence:
 
-1. **Scope:** mọi pods fail hay chỉ một zone/namespace?
-2. **Stage:** Spring bean creation, `waitUntilReady`, hay KV request đầu tiên?
-3. **Config:** scheme `couchbase://`/`couchbases://`, bucket, credentials, active profile.
-4. **DNS:** A/AAAA/SRV resolve được từ **cùng pod network** không?
-5. **TCP:** seed và topology endpoints có reachable qua các ports đúng không?
+1. **Scope:** do all pods fail or only one zone/namespace?
+2. **Stage:** Spring bean creation, `waitUntilReady`, or first KV request?
+3. **Config:** `couchbase://`/`couchbases://` scheme, bucket, credentials, active profile.
+4. **DNS:** do A/AAAA/SRV records resolve from **the same pod network**?
+5. **TCP:** are seeds and topology endpoints reachable on the right ports?
 6. **TLS:** certificate chain, hostname, truststore, expired CA, system clock.
-7. **RBAC:** user có quyền tại bucket/scope/collection cần truy cập không?
-8. **SDK:** xem diagnostics, bootstrap logs và exception ErrorContext đã redaction.
-9. **Server:** node/service status, rebalance, failover, bucket tồn tại, overload?
-10. **Decision:** sửa lỗi nền, giảm simultaneous bootstrap hoặc rollback; không tăng timeout vô tội vạ.
+7. **RBAC:** does the user have rights on the target bucket/scope/collection?
+8. **SDK:** check diagnostics, bootstrap logs, and redacted `ErrorContext`.
+9. **Server:** node/service status, rebalance, failover, bucket existence, overload?
+10. **Decision:** fix the underlying fault, throttle simultaneous bootstrap, or roll back; never raise timeouts blindly.
 
-### Một số dấu hiệu dễ phân biệt
+### Easy-to-Distinguish Signatures
 
 ~~~text
 UnknownHost / DNS SRV lookup failed
@@ -876,141 +876,141 @@ Authentication/Authorization
   -> Secrets, RBAC, scope
 
 WaitUntilReady timeout
-  -> Endpoints/network/Server capacity; chưa thể kết luận phải tăng timeout
+  -> Endpoints/network/Server capacity; not automatic proof to raise timeout
 
-KV timeout chỉ trên request đầu
-  -> Kiểm tra lazy bootstrap, nhưng vẫn điều tra DNS/TLS/network
+KV timeout only on first request
+  -> Check lazy bootstrap, yet still investigate DNS/TLS/network
 
 KV GET OK, SQL++ fail
   -> Query Service, GSI/index, query syntax/RBAC
 ~~~
 
-## 37. Runbook: mất kết nối khi đang phục vụ
+## 37. Runbook: Disconnection While Serving
 
-1. **Không** đồng loạt `disconnect/connect` hay restart pods khi chỉ có vài KV timeouts.
-2. Phân tách lỗi theo KV/Query/Search, endpoint, tenant và availability zone.
-3. Dùng `diagnostics()` (passive) và `ping()` có cadence hợp lý; không tạo ping flood.
-4. Kiểm tra node failover/rebalance, DNS/TLS/secret rotations và network events.
-5. Giảm traffic với circuit breaker, bulkhead; tạm dừng jobs không ưu tiên.
-6. Những mutation timeout ambiguous cần ghi `UNKNOWN` và reconciliation, không retry mù.
-7. Giữ checkpoints/queue state cho workers, không ack broker trước durable business commit.
-8. Khi endpoints hoạt động, half-open circuit và tăng tải từng bước.
-9. Chỉ coi là recovery khi p95/p99, success rate và backlog về ngưỡng SLO.
-10. Ghi incident timeline, root cause, change plan và runbook follow-up.
+1. **Never** mass-`disconnect/connect` or restart all pods over a handful of KV timeouts.
+2. Slice errors by KV/Query/Search, endpoint, tenant, and availability zone.
+3. Use `diagnostics()` (passive) and `ping()` at a sensible cadence; avoid ping floods.
+4. Check node failover/rebalance, DNS/TLS/secret rotations, and network events.
+5. Shed/bound traffic with circuit breakers and bulkheads; pause low-priority jobs.
+6. Log `UNKNOWN` on ambiguous mutation timeouts and reconcile rather than blindly retrying.
+7. Preserve worker checkpoints/queue state; never ack brokers before durable business commits.
+8. Once endpoints respond, half-open circuits and ramp traffic up in steps.
+9. Declare recovery only when p95/p99, success rate, and backlogs return to SLO thresholds.
+10. Record incident timeline, root cause, change plan, and runbook follow-ups.
 
-Một `ping` thành công không chứng minh hệ thống có thể chịu peak load như trước outage.
+One passing `ping` does not prove the system can handle pre-outage peak load yet.
 
-## 38. Ma trận triệu chứng và xử lý
+## 38. Symptom and Action Matrix
 
-| Triệu chứng | Giả thuyết đầu | Cần thu thập |
+| Symptom | Initial Hypothesis | What to Collect |
 | --- | --- | --- |
-| First request rất chậm | Lazy bootstrap | KV first-request timing, startup milestones |
-| Pods mới fail, pods cũ OK | DNS/secret/cert rotation | Config/version, TLS and DNS |
-| Cluster DEGRADED, GET vẫn OK | Endpoint phụ không reachable | Diagnostics per-service |
-| Cluster ONLINE nhưng p99 cao | Overload/hot key/network | Server CPU, SDK operation percentiles |
-| Query lỗi, KV khỏe | Index/Query Service/RBAC | Query error context, `EXPLAIN` |
-| CAS mismatch tăng | Writer conflict | BusinessVersion/CAS logs |
-| Unambiguous timeout tăng | Latency/budget/network | Retry reason, endpoint/queue |
-| Ambiguous timeout mutation | Ack bị mất sau write | CommandId/current state |
-| Readiness liên tục đổi UP/DOWN | Probe nhạy/hysteresis thiếu | Probe history, app load |
-| Liveness fail khi DB outage | Probe dependency sai | Health group/probe config |
-| Shutdown mất pending writes | Grace period ngắn | SIGTERM timeline/in-flight requests |
+| First request very slow | Lazy bootstrap | First KV request timing, startup milestones |
+| New pods fail, old pods OK | DNS/secret/cert rotation | Config/version, TLS, and DNS |
+| Cluster `DEGRADED`, GET still OK | Auxiliary endpoint unreachable | Per-service diagnostics |
+| Cluster `ONLINE` yet p99 high | Overload/hot key/network | Server CPU, SDK operation percentiles |
+| Query fails, KV healthy | Index/Query Service/RBAC | Query error context, `EXPLAIN` |
+| CAS mismatches rising | Writer contention | BusinessVersion/CAS logs |
+| Unambiguous timeouts rising | Latency/budget/network | Retry reasons, endpoints/queues |
+| Ambiguous mutation timeout | ACK lost after write | CommandId/current state |
+| Readiness flips UP/DOWN constantly | Sensitive probe / missing hysteresis | Probe history, app load |
+| Liveness fails during DB outage | Wrong probe dependency | Health group / probe config |
+| Shutdown drops pending writes | Grace period too short | SIGTERM timeline / in-flight requests |
 
-## 39. Integration tests cho startup/readiness
+## 39. Integration Tests for Startup and Readiness
 
-Chạy trên môi trường có Couchbase Server và Spring Boot tương thích, không chỉ mock Cluster.
+Run against a compatible Couchbase Server and Spring Boot environment, not only a mocked `Cluster`.
 
 **A — Healthy start**
 
 ~~~text
-Given bucket có thể kết nối
-When Spring Boot app khởi động
-Then chỉ một Cluster bean dùng chung
-And startup gate waitUntilReady hoàn thành
-And readiness lên UP sau startup tasks
+Given bucket is reachable
+When Spring Boot app starts
+Then only one shared Cluster bean exists
+And startup gate waitUntilReady completes
+And readiness transitions UP after startup tasks
 ~~~
 
 **B — DB unavailable, fail-fast policy**
 
 ~~~text
-Given seed endpoints không reachable
+Given seed endpoints are unreachable
 When app starts
-Then startup fail trong bounded budget
-And không loop vô hạn hay leak clients
+Then startup fails within bounded budget
+And does not loop infinitely or leak clients
 ~~~
 
 **C — Degraded startup**
 
 ~~~text
-Given app chủ ý hỗ trợ degraded
-When Couchbase unavailable
-Then process vẫn sống
-And readiness phản ánh critical routes
-And independent routes vẫn chạy nếu policy cho phép
+Given app intentionally supports degraded mode
+When Couchbase is unavailable
+Then process stays alive
+And readiness reflects critical routes
+And independent routes keep serving if policy permits
 ~~~
 
 **D — Health groups**
 
 ~~~text
-Liveness không phụ thuộc Couchbase outage
-Readiness phản ánh policy
-Kiểm tra /livez nếu cấu hình thêm path trên main server port
-/readyz hoạt động trên cổng chính khi được bật
+Liveness does not depend on Couchbase outages
+Readiness reflects policy
+Verify /livez if additional paths are configured on main server port
+/readyz works on the main port when enabled
 ~~~
 
-Các đoạn Given/When/Then là mô hình test; cần hiện thực với Testcontainers hoặc Couchbase test environment theo nhu cầu và quyền truy cập hợp lệ.
+These Given/When/Then blocks are test specifications; implement them with Testcontainers or a Couchbase test environment per your requirements and authorized access.
 
-## 40. Fault injection nên bao phủ cả bootstrap và recovery
+## 40. Fault Injection Should Cover Both Bootstrap and Recovery
 
-| Fault | Kỳ vọng |
+| Fault | Expected Behavior |
 | --- | --- |
-| Tất cả seeds offline trước boot | Startup chờ hữu hạn, không hung |
-| Một seed mất, seed khác còn | Bootstrap vẫn có thể thành công |
-| DNS-SRV lỗi | Chẩn đoán DNS, không lộ credential |
-| TLS CA không tin cậy | Fail an toàn, không tắt verification |
-| Wrong password/RBAC | Không retry vô hạn |
-| Bucket không tồn tại | Readiness/gate báo đúng |
-| Query Service down, KV OK | Degraded policy đúng |
-| Node failover/rebalance | SDK recovery và timeout metrics rõ |
-| Network partition 30 giây | Circuit/queue giới hạn tài nguyên |
-| RTT tăng ×10 | Tail latency/timeout tăng được quan sát |
-| Ambiguous write timeout | Không double-apply khi retry |
-| SIGTERM giữa mutation | Drain và reconciliation |
-| 50 pods khởi động cùng lúc | Không có connection storm ngoài budget |
-| Certificate rotation | Pods cũ/mới có kế hoạch rollout |
+| All seeds offline before boot | Bounded startup wait, no hang |
+| One seed lost, others up | Bootstrap still succeeds |
+| DNS-SRV error | Clear DNS diagnostics, no credential leak |
+| Untrusted TLS CA | Fails safely without disabling verification |
+| Wrong password/RBAC | No infinite retries |
+| Missing bucket | Readiness/gate reports accurately |
+| Query Service down, KV OK | Degraded policy works properly |
+| Node failover/rebalance | Clear SDK recovery and timeout metrics |
+| 30-second network partition | Circuits/queues bound resource usage |
+| RTT increases 10x | Rising tail latency/timeouts observed |
+| Ambiguous write timeout | No double-apply on retry |
+| `SIGTERM` mid-mutation | Drain and reconciliation |
+| 50 pods starting simultaneously | No out-of-budget connection storm |
+| Certificate rotation | Rolling plan for old/new pods |
 
-Fault injection chỉ làm ở staging/test cluster cô lập; không ngắt mạng production khi chưa có kế hoạch rủi ro và phê duyệt.
+Run fault injection only in isolated staging/test clusters; never cut production networks without risk plans and approvals.
 
-## 41. Performance và đo thời gian recovery
+## 41. Performance and Measuring Recovery Time
 
-Benchmark ít nhất:
+Benchmark at minimum:
 
 ~~~text
 Cold start, warm start
-Network RTT bình thường vs cao
-Một seed mất, node failover/rebalance
+Normal vs. high network RTT
+Lost seed, node failover/rebalance
 Query Service down, KV healthy
 TLS/DNS rotation
-Peak traffic và đồng thời có backfill
+Peak traffic concurrent with backfill
 ~~~
 
-Theo dõi:
+Track:
 
 - `time_to_ready` p50/p95/p99.
-- First KV latency so với steady-state KV latency.
-- Query p95/p99, Index freshness nếu nghiệp vụ cần.
-- Recovery duration từ outage tới khi đạt lại SLO.
-- Readiness flapping, restart count và pending work.
-- SDK timeouts, ambiguous/unambiguous, retry reasons.
-- JVM heap/GC/CPU, connections và broker/job backlog.
-- Số lượng pods cùng bootstrap và thời gian rolling deployment.
+- First KV latency vs. steady-state KV latency.
+- Query p95/p99 and Index freshness if required by domain.
+- Recovery duration from outage onset back to SLO compliance.
+- Readiness flapping, restart counts, and pending work.
+- SDK timeouts (ambiguous/unambiguous) and retry reasons.
+- JVM heap/GC/CPU, connections, and broker/job backlogs.
+- Concurrent booting pods and rolling deployment duration.
 
-Không tối ưu startup bằng cách xóa readiness checks rồi chuyển lỗi sang request đầu tiên. Ngược lại, không chạy quá nhiều active probes khiến ứng dụng tự tạo tải và khởi động chậm hơn.
+Do not “optimize” startup by removing readiness checks and dumping errors onto the first user request. Conversely, do not fire so many active probes that the app overloads itself and boots more slowly.
 
 
-## 42. Reactive startup và phục hồi không được block event loop
+## 42. Reactive Startup and Recovery Must Not Block the Event Loop
 
-Reactive SDK có phương thức:
+The reactive SDK provides:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -1021,18 +1021,18 @@ Mono<Void> ready =
                 .waitUntilReady(Duration.ofSeconds(20));
 ~~~
 
-`Mono<Void>` là một **Publisher**; ứng dụng phải gắn subscription/lifecycle của nó với readiness state hoặc startup orchestration.
+`Mono<Void>` is a **Publisher**; the application must tie its subscription/lifecycle into readiness state or startup orchestration.
 
-Các sai lầm:
+Mistakes:
 
 ~~~java
 Mono<Void> stillBlocking = Mono.fromRunnable(
         () -> cluster.waitUntilReady(Duration.ofSeconds(20)));
 ~~~
 
-Ví dụ `Mono.fromRunnable` ở trên **vẫn chạy thao tác chờ blocking trên thread subscribe**; chỉ bọc vào một publisher không tự biến I/O thành nonblocking. Tương tự, `Mono.just` không giúp tránh blocking của biểu thức Java được thực thi trước khi tạo Mono.
+`Mono.fromRunnable` above **still runs the blocking wait on the subscribing thread**; wrapping blocking code in a Publisher does not magically make I/O nonblocking. Likewise, `Mono.just` does not prevent blocking expressions evaluated before constructing the `Mono`.
 
-Không làm:
+Never do this:
 
 ~~~java
 public Mono<Customer> getCustomer(String id) {
@@ -1041,176 +1041,176 @@ public Mono<Customer> getCustomer(String id) {
 }
 ~~~
 
-vì đoạn đầu có thể block thread gọi method, đặc biệt khi handler WebFlux chạy trên event loop.
+because the first line blocks the calling thread, especially when WebFlux handlers run on event loops.
 
-Chọn một trong hai cách:
+Choose one of two approaches:
 
-1. Startup gate đồng bộ ở `ApplicationRunner`, **trước** khi web app nhận traffic, với budget rõ.
-2. Nonblocking readiness workflow dùng `ReactiveCluster.waitUntilReady`, cập nhật app readiness state đúng lifecycle, tránh fire-and-forget subscription không được giám sát.
+1. A synchronous startup gate in `ApplicationRunner` **before** the web app receives traffic, with a clear budget.
+2. A nonblocking readiness workflow using `ReactiveCluster.waitUntilReady`, updating app readiness state cleanly in the lifecycle without unsupervised fire-and-forget subscriptions.
 
-Không gọi `block()` ở event loop; nếu legacy blocking API không tránh được, dùng scheduler phù hợp có giới hạn và không coi đó là reactive IO thật. Một `Mono` đã hoàn thành ready **không bảo đảm uptime mãi mãi** — vẫn phải monitor runtime health và operation errors.
+Never call `block()` on an event loop; if legacy blocking APIs are unavoidable, isolate them onto a bounded scheduler and do not treat them as true reactive I/O. A `Mono` completing ready **does not guarantee eternal uptime** — continue monitoring runtime health and operation errors.
 
-## 43. Quy tắc chọn timeout và probes theo workload
+## 43. Rules for Choosing Timeouts and Probes by Workload
 
-| Workload | Startup gate | Runtime timeout | Failure policy |
+| Workload | Startup Gate | Runtime Timeout | Failure Policy |
 | --- | --- | --- | --- |
-| API chỉ KV theo key | `bucket.waitUntilReady` hoặc readiness gate KV | KV budget theo HTTP SLA | 503/defer khi unavailable |
-| API SQL++ tìm kiếm/sắp xếp | KV + Query/index readiness nếu bắt buộc | Query timeout riêng | Circuit Query, không làm chết KV nếu tách routes |
-| Batch import 100k docs | Worker startup linh hoạt, checkpoint | KV timeout + job deadline | Retry từng item/idempotency |
-| Transaction nhiều docs | Transaction configuration đúng | Transaction timeout + commit semantics | Reconcile ambiguous |
-| Search/Analytics report | Service-specific readiness nếu critical | Search/Analytics budget riêng | Có thể serve cached/as-of report |
-| Event consumer | Có queue retention và nack/defer policy | DB write deadline + broker ack budget | Không ack trước durable commit |
-| Cache-first read-only API | Degraded có chủ đích | Cache TTL + Couchbase fallback policy | Stale label và SLO riêng |
+| Key-only KV API | `bucket.waitUntilReady` or KV readiness gate | KV budget per HTTP SLA | 503/defer when unavailable |
+| SQL++ search/sort API | KV + Query/index readiness if mandatory | Separate Query timeout | Query breaker without killing separate KV routes |
+| 100k-doc batch import | Flexible worker startup, checkpoints | KV timeout + job deadline | Per-item retry/idempotency |
+| Multi-doc transaction | Proper transaction config | Transaction timeout + commit semantics | Reconcile ambiguous |
+| Search/Analytics report | Service-specific readiness if critical | Separate Search/Analytics budget | May serve cached/as-of reports |
+| Event consumer | Queue retention and nack/defer policy | DB write deadline + broker ack budget | Never ack before durable commit |
+| Cache-first read-only API | Intentional degraded mode | Cache TTL + Couchbase fallback policy | Stale label and separate SLO |
 
-**Không có một timeout toàn cục tối ưu cho mọi service.** Phân biệt cold-start allowance với steady-state latency, transaction deadline với KV timeout, và network bootstrap với database business readiness.
+**No single global timeout is optimal for every service.** Separate cold-start allowances from steady-state latency, transaction deadlines from KV timeouts, and network bootstrap from business database readiness.
 
-## 44. Các anti-pattern dễ gây sự cố dây chuyền
+## 44. Anti-Patterns That Trigger Cascading Failures
 
-| Anti-pattern | Tác hại | Giải pháp |
+| Anti-Pattern | Harm | Fix |
 | --- | --- | --- |
-| `Cluster.connect` trong mỗi request | TCP/TLS/bootstrap storm | Dùng Spring-managed Cluster |
-| `disconnect/reconnect` cho mọi KV timeout | Phá in-flight, tăng lỗi | Để SDK recovery, phân loại lỗi |
-| Tin `cluster.bucket` là KV đã ready | First-request timeout | `bucket.waitUntilReady` khi cần |
-| Chờ vô hạn trong `@PostConstruct` | Startup treo, probe kill | Bounded gate/lifecycle rõ |
-| Dùng Couchbase indicator trong liveness | DB outage → restart cả fleet | Liveness nội tại, readiness theo policy |
-| Tăng mọi timeout khi p99 tăng | Queue bành trướng, che root cause | Phân tích logs/metrics/network |
-| Query Service lỗi rồi restart Cluster | Không sửa index/schema | Kiểm tra Query/index/RBAC |
-| Bỏ qua DNS-SRV/alternate addresses | Bootstrap nửa vời | Kiểm tra topology thực từ pod |
-| Tắt TLS verification cho nhanh | Mất bảo mật | Sửa certificate/CA/hostname |
-| `diagnostics ONLINE` = mọi thao tác OK | False-positive readiness | Health theo service/critical operation |
-| Ping toàn cluster mỗi 100 ms | Tải thêm, socket churn | Sampling/cadence/cache |
-| Retry toàn batch writes | Duplicate, lost update | Per-key idempotency/reconcile |
-| Retry CAS mismatch bằng unconditional upsert | Lost update | Read–merge–replace CAS |
-| Fail-open write “success” khi DB down | Mất dữ liệu | Durable queue/defer/controlled 503 |
-| `collectList` vô hạn khi outage | OOM/GC | Stream/queue bounds |
-| Shutdown Cluster trước drain | In-flight writes bị cancel | Spring graceful shutdown |
-| Không test rotation/failover | Chỉ chạy được happy path | Fault injection + runbook |
+| `Cluster.connect` per request | TCP/TLS/bootstrap storm | Use Spring-managed `Cluster` |
+| `disconnect/reconnect` on every KV timeout | Breaks in-flight, spikes errors | Let SDK recover; classify errors |
+| Trusting `cluster.bucket` means KV is ready | First-request timeouts | `bucket.waitUntilReady` when needed |
+| Infinite wait inside `@PostConstruct` | Hung startup, probe kills | Bounded gate / clear lifecycle |
+| Putting Couchbase indicator in liveness | DB outage → whole fleet restarts | Intrinsic liveness, policy-driven readiness |
+| Raising all timeouts when p99 rises | Swelling queues, masked root cause | Analyze logs/metrics/network |
+| Query Service errors → restart `Cluster` | Does not fix indexes/schemas | Check Query/index/RBAC |
+| Ignoring DNS-SRV / alternate addresses | Half-baked bootstrap | Check real topology from pod |
+| Disabling TLS verification for speed | Security breach | Fix certificate/CA/hostname |
+| `diagnostics ONLINE` = all operations OK | False-positive readiness | Per-service/critical-op health |
+| Pinging entire cluster every 100 ms | Extra load, socket churn | Sampling/cadence/caching |
+| Retrying an entire batch of writes | Duplicates, lost updates | Per-key idempotency/reconcile |
+| Retrying CAS mismatch with blind `upsert` | Lost updates | Read–merge–replace with CAS |
+| Fail-open write “success” when DB down | Data loss | Durable queue/defer/controlled 503 |
+| Unbounded `collectList` during outage | OOM/GC | Stream/queue bounds |
+| Shutting down `Cluster` before draining | In-flight writes canceled | Spring graceful shutdown |
+| Never testing rotation/failover | Works only on happy path | Fault injection + runbooks |
 
-## 45. Checklist trước triển khai production
+## 45. Pre-Production Deployment Checklist
 
-### Khởi động và cấu hình
+### Startup and Configuration
 
-- [ ] Một owner quản lý `Cluster`, `Bucket` và lifecycle; không connect per request.
-- [ ] Connection string và seed/SRV đúng environment.
-- [ ] `couchbases://`, TLS/CA, authentication và RBAC đúng deployment.
-- [ ] NAT/alternate addresses, DNS và network ports đã kiểm tra **từ pod**.
-- [ ] Có chính sách fail-fast/degraded/unready rõ.
-- [ ] `waitUntilReady` ở Cluster/Bucket level theo workload, timeout hữu hạn.
-- [ ] Startup budget tương thích Kubernetes startupProbe/rolling release.
-- [ ] Spring Boot properties/timeouts đã đối chiếu phiên bản thực.
+- [ ] One owner manages `Cluster`, `Bucket`, and lifecycle; no per-request connect.
+- [ ] Connection string and seeds/SRV match the environment.
+- [ ] `couchbases://`, TLS/CA, authentication, and RBAC match deployment.
+- [ ] NAT/alternate addresses, DNS, and network ports verified **from pods**.
+- [ ] Clear fail-fast/degraded/unready policy documented.
+- [ ] `waitUntilReady` at Cluster/Bucket level scoped to workload with bounded timeout.
+- [ ] Startup budget compatible with Kubernetes `startupProbe` / rolling releases.
+- [ ] Spring Boot properties/timeouts verified against actual pinned version.
 
-### Runtime và phục hồi
+### Runtime and Recovery
 
-- [ ] Liveness không gắn trực tiếp sự cố Couchbase bên ngoài.
-- [ ] Readiness dựa trên mức phụ thuộc critical và fallback.
-- [ ] SDK retry và app retry có tổng attempt/time budget.
-- [ ] Lỗi transient khác business conflict/authorization/schema error.
-- [ ] Mutation ambiguous có idempotency/reconciliation.
-- [ ] Có circuit breaker, bulkhead, bounded queue và rate limit phù hợp.
-- [ ] Worker/job có checkpoint và recovery sau outage.
-- [ ] Timeout KV/Query/Analytics/Search/transaction không bị trộn tùy tiện.
-- [ ] Traffic được khôi phục từ từ sau failover, không retry storm.
+- [ ] Liveness decoupled from external Couchbase outages.
+- [ ] Readiness reflects critical dependencies and fallbacks.
+- [ ] SDK retries and app retries share a bounded attempt/time budget.
+- [ ] Transient errors separated from business conflicts/auth/schema errors.
+- [ ] Ambiguous mutations have idempotency/reconciliation.
+- [ ] Appropriate circuit breakers, bulkheads, bounded queues, and rate limits in place.
+- [ ] Workers/jobs have checkpoints and post-outage recovery.
+- [ ] KV/Query/Analytics/Search/transaction timeouts kept separate rather than conflated.
+- [ ] Traffic ramps back gradually after failover without a retry storm.
 
-### Quan sát và kiểm thử
+### Observability and Testing
 
-- [ ] Có `time_to_ready`, p99 KV/Query, timeouts, retry, recovery SLO.
-- [ ] SDK ping/diagnostics được dùng đúng chi phí và service.
-- [ ] ErrorContext/threshold/orphan logs có redaction.
-- [ ] Secrets và document keys không bị đưa vào metric labels.
-- [ ] Có integration tests cho bootstrap, fail-fast/degraded và readiness.
-- [ ] Có fault injection DNS/TLS/RBAC/network/rebalance.
-- [ ] Có test rolling deployment, graceful shutdown, cert rotation.
-- [ ] Runbook có người sở hữu, rollback criteria và incident follow-up.
+- [ ] Track `time_to_ready`, KV/Query p99, timeouts, retries, and recovery SLOs.
+- [ ] SDK `ping`/`diagnostics` used with bounded cost and per-service scope.
+- [ ] `ErrorContext`/threshold/orphan logs properly redacted.
+- [ ] Secrets and document keys excluded from metric labels.
+- [ ] Integration tests cover bootstrap, fail-fast/degraded modes, and readiness.
+- [ ] Fault injection covers DNS/TLS/RBAC/network/rebalance.
+- [ ] Rolling deployments, graceful shutdown, and cert rotation tested.
+- [ ] Runbooks have clear owners, rollback criteria, and incident follow-ups.
 
-## 46. Bài tập thực hành
+## 46. Hands-On Exercises
 
-**Phần A — Startup**
+**Part A — Startup**
 
-1. Dùng Spring Boot + Spring Data Couchbase kết nối tới test cluster.
-2. Cấu hình env `COUCHBASE_CONNECTION_STRING`, username/password, bucket.
-3. Inject `Cluster` vào một adapter; xác minh không tạo Cluster mới per request.
-4. Đo thời gian Spring startup, `bucket.waitUntilReady` và first KV get.
-5. Thêm `CouchbaseStartupGate` với budget 20 giây (chỉ ví dụ).
-6. Stop cluster trước khi app start, xác minh fail-fast bounded.
-7. Chuyển sang policy unready/degraded có chủ đích và so sánh.
+1. Connect Spring Boot + Spring Data Couchbase to a test cluster.
+2. Configure env `COUCHBASE_CONNECTION_STRING`, username/password, and bucket.
+3. Inject `Cluster` into an adapter; verify no new `Cluster` is created per request.
+4. Measure Spring startup, `bucket.waitUntilReady`, and first KV get times.
+5. Add `CouchbaseStartupGate` with a 20-second budget (example only).
+6. Stop the cluster before starting the app; verify bounded fail-fast behavior.
+7. Switch to an intentional unready/degraded policy and compare.
 
-**Phần B — Probes**
+**Part B — Probes**
 
-1. Bật Actuator liveness/readiness.
-2. Expose `/livez` và `/readyz` trên main port nếu Boot version hỗ trợ.
-3. Tạo một test deployment có startupProbe/livenessProbe/readinessProbe.
-4. Gây DB outage trong staging và xác minh **liveness không restart pods** chỉ do DB.
-5. Thử readiness có/không gồm Couchbase indicator; giải thích trade-off all-pods-unready.
-6. Đo readiness transition/hysteresis và traffic router behavior.
-7. Xác minh endpoint `/actuator/health` khác `/actuator/health/readiness`.
+1. Enable Actuator liveness/readiness.
+2. Expose `/livez` and `/readyz` on the main port if supported by your Boot version.
+3. Create a test deployment with `startupProbe`/`livenessProbe`/`readinessProbe`.
+4. Induce a DB outage in staging and verify **liveness does not restart pods** solely over the DB.
+5. Test readiness with/without the Couchbase indicator; explain the all-pods-unready trade-off.
+6. Measure readiness transitions/hysteresis and traffic router behavior.
+7. Verify `/actuator/health` differs from `/actuator/health/readiness`.
 
-**Phần C — Reconnect và retries**
+**Part C — Reconnect and Retries**
 
-1. Kiểm tra `cluster.diagnostics()` và `bucket.ping()` khi bình thường.
-2. Network-partition một node trong môi trường test.
-3. Quan sát KV p99, timeout, retry reason và server topology.
-4. Cho node phục hồi, đo recovery time đến SLO, không tạo Cluster mới.
-5. Gây CAS mismatch và chứng minh reconnect không giải quyết business conflict.
-6. Giả lập ambiguous mutation timeout, thiết kế reconciliation.
-7. Test background worker/backlog khi cluster down, tránh retry storm.
+1. Inspect `cluster.diagnostics()` and `bucket.ping()` under normal conditions.
+2. Network-partition one node in a test environment.
+3. Observe KV p99, timeouts, retry reasons, and server topology.
+4. Restore the node and measure recovery time back to SLO without creating a new `Cluster`.
+5. Trigger a CAS mismatch and demonstrate that reconnecting does not solve business conflicts.
+6. Simulate an ambiguous mutation timeout and design reconciliation.
+7. Test background workers/backlogs while the cluster is down, avoiding retry storms.
 
-**Phần D — TLS/rotation và shutdown**
+**Part D — TLS/Rotation and Shutdown**
 
-1. Kiểm tra DNS SRV, network endpoints từ pod.
-2. Thử wrong truststore trong staging, quan sát TLS failure.
-3. Viết kế hoạch CA/credential rotation theo rolling deployment.
-4. SIGTERM khi có 100 in-flight operations, kiểm tra shutdown budget.
-5. Xác minh jobs/consumers không ack sớm trước khi DB commit.
-6. Viết incident runbook dựa trên bảng triệu chứng ở mục 38.
+1. Verify DNS SRV and network endpoints from inside a pod.
+2. Test a wrong truststore in staging and observe TLS failure behavior.
+3. Write a rolling-deployment plan for CA/credential rotation.
+4. Send `SIGTERM` with 100 in-flight operations and verify the shutdown budget.
+5. Verify jobs/consumers never ack early before DB commits.
+6. Write an incident runbook based on the symptom table in section 38.
 
-## 47. Câu hỏi tự kiểm tra
+## 47. Self-Check Questions
 
-1. Vì sao `Cluster.connect()` trả về chưa chứng minh bucket KV sẵn sàng?
-2. `Bucket.waitUntilReady` khác `Cluster.waitUntilReady` điểm nào?
-3. Một lần `waitUntilReady` thành công có bảo đảm không timeout về sau không?
-4. Vì sao Spring-managed Cluster nên được tái sử dụng?
-5. Lỗi first-request timeout có thể do những nguyên nhân nào?
-6. Khi nào chọn fail-fast, start-but-unready hoặc degraded start?
-7. `ApplicationRunner` gate có thể khiến startup fail theo cách nào?
-8. `livenessProbe` khác `readinessProbe` và `startupProbe` thế nào?
-9. Vì sao không thêm external Couchbase health vào liveness?
-10. Nếu mọi pods cùng unready khi DB outage, load balancer có thể phản ứng ra sao?
-11. `cluster.ping()` khác `cluster.diagnostics()` về network I/O?
-12. Vì sao muốn kiểm tra KV cần cân nhắc `bucket.ping()`?
-13. `ClusterState.ONLINE` có đồng nghĩa mọi Query/index đều đúng không?
-14. `connectTimeout` và `kvTimeout` giải quyết những giai đoạn khác nhau thế nào?
-15. Vì sao tăng timeout không phải biện pháp khắc phục chung?
-16. DNS SRV/alternate addresses ảnh hưởng bootstrap ra sao?
-17. Khi chứng chỉ được rotate, tại sao pods cũ có thể OK nhưng pods mới lỗi?
-18. SDK có tự retry mọi lỗi vô hạn không?
-19. Khi nào `DocumentNotFoundException` không phải lý do reconnect?
-20. `AmbiguousTimeoutException` có nghĩa mutation chắc chắn thất bại không?
-21. Application retry và SDK retry có thể tạo retry storm thế nào?
-22. Circuit breaker giúp gì khi cluster outage kéo dài?
-23. Vì sao `flatMap(...,16)` không bảo đảm tổng hệ thống chỉ có 16 operations?
-24. Những metric nào xác định **recovery thực** thay vì chỉ ping UP?
-25. Vì sao phải drain traffic trước khi Spring shutdown Cluster?
-26. Test fault nào chứng minh startup/rolling deployment ổn định?
+1. Why does `Cluster.connect()` returning not prove the KV bucket is ready?
+2. How does `Bucket.waitUntilReady` differ from `Cluster.waitUntilReady`?
+3. Does one successful `waitUntilReady` guarantee no future timeouts?
+4. Why should the Spring-managed `Cluster` be reused?
+5. What can cause a first-request timeout?
+6. When should you pick fail-fast, start-but-unready, or degraded start?
+7. How can an `ApplicationRunner` gate cause startup to fail?
+8. How does `livenessProbe` differ from `readinessProbe` and `startupProbe`?
+9. Why should external Couchbase health not be put into liveness?
+10. If all pods go unready during a DB outage, how can the load balancer react?
+11. How do `cluster.ping()` and `cluster.diagnostics()` differ regarding network I/O?
+12. Why consider `bucket.ping()` when checking KV?
+13. Does `ClusterState.ONLINE` mean every Query and index is healthy?
+14. How do `connectTimeout` and `kvTimeout` govern different phases?
+15. Why is raising timeouts not a universal fix?
+16. How do DNS SRV and alternate addresses affect bootstrap?
+17. When certificates rotate, why might old pods stay OK while new pods fail?
+18. Does the SDK automatically retry every error forever?
+19. When is `DocumentNotFoundException` not a reason to reconnect?
+20. Does `AmbiguousTimeoutException` mean the mutation definitely failed?
+21. How can application retries and SDK retries create a retry storm?
+22. How does a circuit breaker help during prolonged cluster outages?
+23. Why does `flatMap(..., 16)` not cap total system operations at 16?
+24. Which metrics prove **true recovery** instead of just an UP ping?
+25. Why must traffic drain before Spring shuts down `Cluster`?
+26. Which fault tests prove startup and rolling deployments are resilient?
 
-## 48. Tài liệu chính thức và đối chiếu phiên bản
+## 48. Official Documentation and Version Cross-Check
 
-- [Couchbase Java SDK — Managing Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html): Cluster lifecycle, seed nodes, TLS, alternate addresses, `waitUntilReady` và resource sharing.
+- [Couchbase Java SDK — Managing Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html): Cluster lifecycle, seed nodes, TLS, alternate addresses, `waitUntilReady`, and resource sharing.
 - [Couchbase Java SDK — Hello World](https://docs.couchbase.com/java-sdk/current/hello-world/start-using-sdk.html): lazy bucket open, `bucket.waitUntilReady`.
-- [Couchbase Java SDK — Client Settings](https://docs.couchbase.com/java-sdk/current/ref/client-settings.html): `kvTimeout`, `kvDurableTimeout`, `connectTimeout`, `queryTimeout` và `disconnectTimeout`.
-- [Couchbase Java SDK — Health Check](https://docs.couchbase.com/java-sdk/current/howtos/health-check.html): `ping()`, `diagnostics()`, service types và trạng thái endpoint.
+- [Couchbase Java SDK — Client Settings](https://docs.couchbase.com/java-sdk/current/ref/client-settings.html): `kvTimeout`, `kvDurableTimeout`, `connectTimeout`, `queryTimeout`, and `disconnectTimeout`.
+- [Couchbase Java SDK — Health Check](https://docs.couchbase.com/java-sdk/current/howtos/health-check.html): `ping()`, `diagnostics()`, service types, and endpoint states.
 - [Couchbase Java SDK API — Cluster](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/Cluster.html): `waitUntilReady`, `ping`, `diagnostics`, `disconnect`.
-- [Couchbase Java SDK API — Bucket](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/Bucket.html): `Bucket.waitUntilReady` và KV endpoints.
-- [Couchbase Java SDK — Handling Errors](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): `BestEffortRetryStrategy`, `RetryReasons`, timeout ambiguity và idempotency.
-- [Couchbase Java SDK — Troubleshooting Cloud Connections](https://docs.couchbase.com/java-sdk/current/howtos/troubleshooting-cloud-connections.html): Capella DNS-SRV, SDK Doctor, allowlist, TLS.
+- [Couchbase Java SDK API — Bucket](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/Bucket.html): `Bucket.waitUntilReady` and KV endpoints.
+- [Couchbase Java SDK — Handling Errors](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): `BestEffortRetryStrategy`, `RetryReasons`, timeout ambiguity, and idempotency.
+- [Couchbase Java SDK — Troubleshooting Cloud Connections](https://docs.couchbase.com/java-sdk/current/howtos/troubleshooting-cloud-connections.html): Capella DNS-SRV, SDK Doctor, allowlists, TLS.
 - [Couchbase Java SDK — Metrics Reporting](https://docs.couchbase.com/java-sdk/current/howtos/observability-metrics.html): SDK LoggingMeter, Micrometer/OpenTelemetry.
 - [Couchbase Java SDK — Slow Operations Logging](https://docs.couchbase.com/java-sdk/current/howtos/slow-operations-logging.html): threshold/orphaned tracing, operation latencies.
-- [Couchbase Java SDK — Logging](https://docs.couchbase.com/java-sdk/current/howtos/collecting-information-and-logging.html): Event Bus, SLF4J và log redaction.
-- [Spring Boot — Working with NoSQL Technologies](https://docs.spring.io/spring-boot/reference/data/nosql.html): Couchbase auto-configuration, connection, `spring.couchbase.env.timeouts`, bucket.
-- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): tên properties Couchbase hiện hành.
-- [Spring Boot — Actuator Endpoints and Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): Couchbase HealthIndicator, liveness/readiness, startupProbe, add-additional-paths và external-dependency policy.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): mapping, Repository và dữ liệu KV/SQL++.
-- [Project Reactor — Error Handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): `retryWhen` và cancellation.
+- [Couchbase Java SDK — Logging](https://docs.couchbase.com/java-sdk/current/howtos/collecting-information-and-logging.html): Event Bus, SLF4J, and log redaction.
+- [Spring Boot — Working with NoSQL Technologies](https://docs.spring.io/spring-boot/reference/data/nosql.html): Couchbase auto-configuration, connections, `spring.couchbase.env.timeouts`, bucket.
+- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): current Couchbase property names.
+- [Spring Boot — Actuator Endpoints and Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): Couchbase HealthIndicator, liveness/readiness, startupProbe, `add-additional-paths`, and external-dependency policies.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): mapping, Repositories, and KV/SQL++ data.
+- [Project Reactor — Error Handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): `retryWhen` and cancellation.
 
-**Ràng buộc phiên bản:** Các ví dụ minh họa Couchbase Java SDK **3.x** với Spring Data Couchbase và Spring Boot tương thích. Tên bean, properties, signatures của `PingOptions`, timeout mặc định, Event Bus và Kubernetes probes phải được đối chiếu dependency đã khóa. Trước triển khai thực cần biên dịch và kiểm thử trên topology/network/Server thực tế. Bài viết STEP 4 **không thay thế Content QA chuyên môn của STEP 6**.
+**Version constraints:** Examples illustrate Couchbase Java SDK **3.x** with compatible Spring Data Couchbase and Spring Boot. Bean names, properties, `PingOptions` signatures, default timeouts, Event Bus, and Kubernetes probes must be verified against your pinned dependencies. Compile and test against your real topology, network, and Server before deployment. This STEP 4 article **does not replace STEP 6 subject-matter Content QA**.
 
-> **Ghi nhớ:** **Bootstrap hoàn tất, sẵn sàng phục vụ và phục hồi sau lỗi là ba trạng thái khác nhau**. Chờ đúng `Bucket`/service với ngân sách hữu hạn, giữ `Cluster` do Spring quản lý, tách liveness khỏi external outages, để SDK quản lý reconnect, giới hạn retry/queue, bảo toàn idempotency của writes và đo recovery bằng SLO của người dùng — không chỉ bằng một dấu `ONLINE` trong diagnostics.
+> **Remember:** **Bootstrap completion, readiness to serve, and post-failure recovery are three distinct states**. Wait for the right `Bucket`/service with a bounded budget, keep `Cluster` managed by Spring, decouple liveness from external outages, let the SDK handle reconnections, cap retries/queues, preserve write idempotency, and measure recovery by user-facing SLOs — not merely an `ONLINE` status in diagnostics.

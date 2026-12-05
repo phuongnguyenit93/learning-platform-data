@@ -1,80 +1,80 @@
-# Vai trò riêng của CORS, CSRF và phân quyền phía máy chủ
+# Distinct Roles of CORS, CSRF, and Server-Side Authorization
 
-## 1. Một API có ba câu hỏi bảo mật độc lập
+## 1. One API has three independent security questions
 
-Giả sử ứng dụng giao dịch có:
+Suppose a transaction application has:
 
-- Giao diện chính thức: `https://app.example.com`.
-- API Spring Security: `https://api.example.com`.
-- Trang không tin cậy: `https://evil.example.org`.
-- Người dùng Alice và Bob, mỗi người sở hữu tài khoản riêng.
+- Official frontend: `https://app.example.com`.
+- Spring Security API: `https://api.example.com`.
+- Untrusted site: `https://evil.example.org`.
+- Users Alice and Bob, each owning a separate account.
 
-Alice đăng nhập API và trình duyệt lưu session cookie. JavaScript ở giao diện chính thức cần đọc số dư, còn một trang do kẻ tấn công kiểm soát có thể cố làm thay đổi dữ liệu hoặc đọc thông tin của Alice.
+Alice logs into the API and the browser stores a session cookie. JavaScript on the official frontend needs to read balances, while an attacker-controlled page might attempt to alter data or read Alice's information.
 
-Ba câu hỏi xuất hiện:
+Three questions arise:
 
-1. **CORS — ai được trình duyệt chia sẻ response?** JavaScript đang chạy tại origin nào có được đọc response cross-origin từ API không?
-2. **CSRF — thao tác có thực sự được người dùng/chương trình hợp lệ khởi tạo?** Một trang lạ có lợi dụng credentials mà trình duyệt tự gửi để kích hoạt POST/PUT/DELETE không?
-3. **Phân quyền — user/client được phép thao tác với tài nguyên nào?** Alice có quyền xem hoặc sửa tài khoản của Bob không, dù request đến từ giao diện chính thức?
+1. **CORS — whom does the browser share responses with?** May JavaScript running at a given origin read cross-origin responses from the API?
+2. **CSRF — was the action genuinely initiated by a legitimate user/program?** Can an unfamiliar page abuse credentials automatically sent by the browser to trigger `POST`/`PUT`/`DELETE`?
+3. **Authorization — which resources may the user/client act on?** Does Alice have permission to view or modify Bob's account, even when the request comes from the official frontend?
 
-Đây là ba ranh giới khác nhau. Một cấu hình CORS hoàn hảo không thay thế token CSRF. Một CSRF token hợp lệ không cho user quyền sửa dữ liệu của người khác. Một backend có phân quyền đúng cũng không nên cấp quyền CORS credentials quá rộng để JavaScript ở origin không tin cậy đọc thông tin phiên.
+These are three separate boundaries. A flawless CORS configuration does not replace a CSRF token. A valid CSRF token does not grant a user permission to modify someone else's data. Nor should a backend with proper authorization grant overly broad CORS credential permissions that let JavaScript on untrusted origins read session data.
 
-Trong mô-đun **SPRING_SECURITY_HTTP_PROTECTION**, những kiểm tra trên cần phối hợp với authentication, security headers, CSP, HSTS, HTTP firewall và bảo vệ session, trên cả **Servlet** và **Reactive/WebFlux**.
+In the **SPRING_SECURITY_HTTP_PROTECTION** module, these checks must coordinate with authentication, security headers, CSP, HSTS, HTTP firewall, and session protection across both **Servlet** and **Reactive/WebFlux**.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Giải thích rõ **CORS, CSRF, authentication và authorization** bảo vệ các khía cạnh nào, ở lớp browser hay server.
-- Chỉ ra vì sao trang lạ vẫn có thể gây request tới API ngay cả khi CORS không cấp quyền đọc response.
-- Phân tích vai trò `SameSite`, `HttpOnly`, `Secure`, `credentials: "include"` và preflight trong các kịch bản dựa trên cookie.
-- Phát hiện lỗ hổng **Broken Object Level Authorization (BOLA)/IDOR** bất kể origin hay CSRF token hợp lệ.
-- Cấu hình Spring Security Servlet/Reactive để preflight được xử lý đúng, actual request vẫn qua CSRF và authorization.
-- Viết test mô phỏng ba loại thất bại riêng: CORS bị từ chối, request bị CSRF chặn, user thiếu quyền tài nguyên.
+- Clearly explain which aspects **CORS, CSRF, authentication, and authorization** protect, at the browser or server layer.
+- Show why an unfamiliar page can still trigger requests to the API even when CORS denies response read permissions.
+- Analyze the roles of `SameSite`, `HttpOnly`, `Secure`, `credentials: "include"`, and preflights in cookie-based scenarios.
+- Spot **Broken Object Level Authorization (BOLA)/IDOR** vulnerabilities regardless of valid origin or CSRF token.
+- Configure Spring Security Servlet/Reactive so preflights are handled properly while actual requests still pass CSRF and authorization.
+- Write tests simulating three separate failure modes: CORS rejected, request blocked by CSRF, and user lacking resource permissions.
 
-Các địa chỉ thuộc `example.com` và `example.org` là tên miền ví dụ.
+Addresses under `example.com` and `example.org` are example domains.
 
-## 2. So sánh nhanh ba lớp phòng vệ
+## 2. Quick comparison of the three defense layers
 
-| Câu hỏi | CORS | CSRF protection | Server-side authorization |
+| Question | CORS | CSRF protection | Server-side authorization |
 | --- | --- | --- | --- |
-| Đối tượng cần kiểm soát | Quyền chia sẻ **response** với JavaScript ở origin khác; quyền preflight cho actual request | Tính hợp lệ của **thao tác thay đổi trạng thái** trong ngữ cảnh xác thực dễ bị CSRF | Quyền truy cập **endpoint, hành động, bản ghi/tài nguyên** |
-| Nơi quyết định cuối cùng | Server phát CORS headers; **browser thực thi** quyền đọc | **Server kiểm tra** token hoặc biện pháp chống CSRF | **Server kiểm tra** principal, role, scope, ownership và chính sách |
-| Dữ liệu thường dùng | `Origin`, method, request headers, allowlist | CSRF token, session/request, Origin/Referer khi áp dụng, cookie policy | Authentication, danh tính tài nguyên, quyền nghiệp vụ |
-| Nếu thiếu | Trang khác origin có thể **không đọc được response**, nhưng một số request vẫn đến server | Một trang không tin cậy có thể kích hoạt hành động dùng credentials tự gắn | User hợp lệ có thể đọc/sửa tài nguyên không thuộc quyền mình |
-| Có thay cho authentication? | Không | Không | Không; authorization cần một principal được xác thực phù hợp |
-| Có chặn `curl`/HTTP client tùy ý? | Không; client ngoài browser không áp dụng SOP | Tùy chính sách server, không phải biện pháp xác thực client chung | Có thể từ chối request nếu kiểm tra quyền đúng |
-| Ví dụ lỗi | Browser báo ACAO mismatch | Actual POST bị 403 vì thiếu CSRF token | Alice gọi `/accounts/bob` bị 403 |
-| Mục tiêu kiểm thử | Origin hợp lệ/bị từ chối; OPTIONS và actual response | POST/PUT/PATCH/DELETE với/không token hợp lệ | User A/B, vai trò, ownership, tenant và object ID |
+| What is controlled | Permission to expose **responses** to JavaScript at another origin; preflight permission for actual requests | Legitimacy of **state-changing operations** in CSRF-prone auth contexts | Access rights to **endpoints, actions, records/resources** |
+| Where final enforcement happens | Server emits CORS headers; **browser enforces** read permissions | **Server validates** tokens or anti-CSRF measures | **Server checks** principal, role, scope, ownership, and policy |
+| Typical signals used | `Origin`, method, request headers, allowlist | CSRF token, session/request, Origin/Referer when applicable, cookie policy | Authentication, resource identity, business permissions |
+| If missing | Another origin may **fail to read responses**, yet some requests still reach server | Untrusted pages can trigger actions using auto-attached credentials | Authenticated users can read/modify resources not belonging to them |
+| Replaces authentication? | No | No | No; authorization requires a properly authenticated principal |
+| Blocks arbitrary `curl`/HTTP clients? | No; non-browser clients do not enforce SOP | Depends on server mechanism; not a general client auth control | Can reject requests if permissions are checked properly |
+| Example error | Browser reports ACAO mismatch | Actual `POST` gets 403 for missing CSRF token | Alice calling `/accounts/bob` gets 403 |
+| Test focus | Allowed/rejected origins; `OPTIONS` and actual responses | `POST`/`PUT`/`PATCH`/`DELETE` with/without valid tokens | User A/B, roles, ownership, tenant, and object IDs |
 
-**Authentication** trả lời “ai đang gửi request”, còn **authorization** trả lời “danh tính đó được phép làm gì”. Hai khái niệm cũng cần tách biệt: xác thực thành công không có nghĩa user có toàn quyền.
+**Authentication** answers "who is sending the request," whereas **authorization** answers "what is that identity allowed to do." These two concepts must also stay distinct: succeeding at authentication does not mean a user has unrestricted rights.
 
-### 2.1. Tưởng tượng ba cổng
+### 2.1. Visualizing three gates
 
 ~~~mermaid
 flowchart TD
-    A["Trang web hoặc HTTP client gửi request"] --> B["Browser: có cần CORS preflight?"]
-    B --> C["Server: xử lý preflight theo CORS policy"]
-    C --> D["Actual request đến API"]
-    D --> E["Authentication: nhận diện principal"]
-    E --> F["CSRF protection: kiểm tra thao tác khi cần"]
-    F --> G["Authorization: quyền trên hành động và tài nguyên"]
-    G --> H["Business handler có thể thực thi"]
-    H --> I["Response về browser"]
-    I --> J["Browser: kiểm tra CORS để JS được đọc"]
+    A["Web page or HTTP client sends request"] --> B["Browser: does it need CORS preflight?"]
+    B --> C["Server: process preflight per CORS policy"]
+    C --> D["Actual request arrives at API"]
+    D --> E["Authentication: identify principal"]
+    E --> F["CSRF protection: validate operation when required"]
+    F --> G["Authorization: permissions on action and resource"]
+    G --> H["Business handler can execute"]
+    H --> I["Response returns to browser"]
+    I --> J["Browser: check CORS before allowing JS to read"]
 ~~~
 
-Sơ đồ là **các trách nhiệm logic**, không phải thứ tự cứng của tất cả Spring Security filters. Một actual request không cần preflight vẫn đi tới API; request lỗi có thể bị chặn trước handler; một số loại authentication và CSRF có thứ tự xử lý cụ thể khác nhau. Ý chính: mỗi lớp giải quyết một câu hỏi riêng và phải được kiểm thử độc lập.
+The diagram illustrates **logical responsibilities**, not a rigid execution order across all Spring Security filters. An actual request requiring no preflight still reaches the API; failing requests can be halted before handlers; different authentication and CSRF setups have specific ordering details. The core point: each layer answers its own question and must be tested independently.
 
-## 3. CORS bảo vệ quyền đọc response, không phải toàn bộ endpoint
+## 3. CORS protects response reading, not the entire endpoint
 
-Browser áp dụng **Same-Origin Policy (SOP)** với JavaScript. Origin được xác định bằng `scheme + host + port`:
+Browsers enforce the **Same-Origin Policy (SOP)** on JavaScript. An origin is defined by `scheme + host + port`:
 
-- `https://app.example.com` và `https://api.example.com`: khác origin.
-- `https://app.example.com` và `https://app.example.com:8443`: khác origin.
-- `https://app.example.com/one` và `https://app.example.com/two`: cùng origin.
+- `https://app.example.com` and `https://api.example.com`: cross-origin.
+- `https://app.example.com` and `https://app.example.com:8443`: cross-origin.
+- `https://app.example.com/one` and `https://app.example.com/two`: same-origin.
 
-Khi JavaScript ở `https://app.example.com` gọi API:
+When JavaScript at `https://app.example.com` calls the API:
 
 ~~~javascript
 const res = await fetch("https://api.example.com/api/me", {
@@ -83,7 +83,7 @@ const res = await fetch("https://api.example.com/api/me", {
 const profile = await res.json();
 ~~~
 
-API muốn trình duyệt chia sẻ response trong credentials mode `include` cần trả quyền CORS phù hợp:
+An API wanting the browser to expose the response under credentials mode `include` must return matching CORS permissions:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -95,11 +95,11 @@ Content-Type: application/json
 {"username":"alice"}
 ~~~
 
-`Access-Control-Allow-Origin` cấp quyền đọc cho **origin frontend cụ thể**. `Access-Control-Allow-Credentials: true` là điều kiện bổ sung khi request dùng credentials mode `include`. `Vary: Origin` quan trọng với HTTP caches khi ACAO được chọn theo Origin.
+`Access-Control-Allow-Origin` grants read access to an **explicit frontend origin**. `Access-Control-Allow-Credentials: true` is an additional requirement when requests use credentials mode `include`. `Vary: Origin` matters for HTTP caches when ACAO is chosen dynamically by `Origin`.
 
-### 3.1. CORS không nói rằng user có quyền xem dữ liệu
+### 3.1. CORS does not say a user is authorized to view data
 
-Nếu request của Alice hỏi tài khoản của Bob, server phải từ chối do **authorization**, ngay cả khi `Origin: https://app.example.com` hợp lệ.
+If Alice's request asks for Bob's account, the server must reject it due to **authorization**, even though `Origin: https://app.example.com` is valid.
 
 ~~~http
 GET /api/accounts/2002 HTTP/1.1
@@ -108,7 +108,7 @@ Origin: https://app.example.com
 Cookie: SESSION=<alice-session>
 ~~~
 
-Response có thể là:
+The response can be:
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -119,13 +119,13 @@ Content-Type: application/json
 {"error":"forbidden"}
 ~~~
 
-Đây là hành vi **đúng**: browser cho frontend tin cậy đọc status 403, còn server không trao dữ liệu tài khoản Bob cho Alice.
+This is the **right** behavior: the browser lets the trusted frontend read status 403, while the server never hands Bob's account data to Alice.
 
-### 3.2. CORS bị từ chối không có nghĩa request chưa đến server
+### 3.2. CORS rejection does not mean the request never reached the server
 
-Một JavaScript từ origin lạ có thể gửi GET thông thường. API xử lý request rồi trả 200/401/403; browser sau đó quyết định **không chia sẻ response** cho JavaScript nếu thiếu quyền CORS.
+JavaScript from an unfamiliar origin can send an ordinary `GET`. The API processes the request and returns 200/401/403; only afterward does the browser decide **not to expose the response** to JavaScript if CORS permissions are missing.
 
-Ví dụ response không có ACAO cho `https://evil.example.org`:
+Example response without ACAO for `https://evil.example.org`:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -134,23 +134,23 @@ Content-Type: application/json
 {"value":"..."}
 ~~~
 
-JavaScript tại origin lạ không được đọc nội dung đó theo SOP/CORS. Nhưng không thể suy ra rằng server đã ngăn request trước khi xử lý.
+JavaScript at the unfamiliar origin cannot read that content under SOP/CORS. Yet you cannot conclude the server blocked the request prior to processing.
 
-**Quy tắc:** đừng dựa vào CORS để ngăn thực hiện một thao tác thay đổi trạng thái. Không có ACAO không đồng nghĩa không có tác động nghiệp vụ.
+**Rule:** never rely on CORS to prevent a state-changing operation from executing. Lack of ACAO does not mean lack of business side effects.
 
-### 3.3. Wildcard với credentials
+### 3.3. Wildcard with credentials
 
-Kết hợp sau không hợp lệ để JavaScript đọc response ở credentials mode `include`:
+The following combination is invalid for JavaScript to read responses under credentials mode `include`:
 
 ~~~http
 Access-Control-Allow-Origin: *
 Access-Control-Allow-Credentials: true
 ~~~
 
-Browser yêu cầu origin cụ thể. Tuy nhiên chỉ đổi `*` thành cách **phản chiếu bất kỳ `Origin` nào** cũng không an toàn:
+Browsers require an explicit origin. However, merely replacing `*` with **reflecting any incoming `Origin`** is also unsafe:
 
 ~~~java
-// Phản ví dụ: KHÔNG dùng cho API có dữ liệu phiên.
+// Anti-pattern: DO NOT use for an API with session data.
 response.setHeader(
     "Access-Control-Allow-Origin",
     request.getHeader("Origin")
@@ -158,38 +158,38 @@ response.setHeader(
 response.setHeader("Access-Control-Allow-Credentials", "true");
 ~~~
 
-Nếu một origin của kẻ tấn công được cấp quyền đọc response với cookie người dùng, CORS đã trở thành một đường rò rỉ dữ liệu. Hãy dùng allowlist frontend thực sự tin cậy.
+If an attacker's origin is granted permission to read responses with user cookies, CORS becomes a data exfiltration path. Always use an allowlist of genuinely trusted frontends.
 
-### 3.4. Origin không phải bằng chứng xác thực
+### 3.4. Origin is not proof of authentication
 
-Một script trong browser thông thường không thể tùy ý giả lập origin của trang khác, nhưng `curl` hoặc HTTP client ngoài browser có thể tự gửi:
+Normal browser scripts cannot arbitrarily spoof another page's origin, yet `curl` or a non-browser HTTP client can freely send:
 
 ~~~bash
 curl -i "https://api.example.com/api/me" \
   -H "Origin: https://app.example.com"
 ~~~
 
-Server không được xem header này là bằng chứng người gọi là Alice, hoặc request phát sinh từ một frontend được vận hành an toàn. **CORS không phải cơ chế xác thực hay phân quyền server-side.**
+The server must never treat this header as proof that the caller is Alice, or that the request originated from a securely operated frontend. **CORS is not a server-side authentication or authorization mechanism.**
 
-## 4. CSRF: khi trình duyệt tự mang credentials tới server
+## 4. CSRF: when the browser automatically attaches credentials to the server
 
-**Cross-Site Request Forgery (CSRF)** là nguy cơ một website không tin cậy khiến browser của nạn nhân gửi request làm thay đổi trạng thái đến dịch vụ mà nạn nhân đã đăng nhập.
+**Cross-Site Request Forgery (CSRF)** is the risk that an untrusted website causes a victim's browser to send a state-changing request to a service where the victim is logged in.
 
-Một đặc điểm quan trọng: browser có thể tự gắn **cookie phiên** trong request phù hợp, không cần trang gửi request biết giá trị cookie. Kẻ tấn công tận dụng cơ chế đó để làm request được server nhận diện là thuộc phiên của nạn nhân.
+A crucial trait: the browser can automatically attach **session cookies** on eligible requests without the sending page knowing the cookie value. Attackers exploit that mechanism so the server treats the request as belonging to the victim's session.
 
-### 4.1. Ví dụ form có thể gửi mà không cần CORS
+### 4.1. Example: a form can submit without CORS
 
-Giả sử người dùng đã đăng nhập vào API và cookie được browser phép gửi trong tình huống này. Trang lạ đặt:
+Suppose the user is logged into the API and the browser is permitted to send the cookie in this context. An unfamiliar page embeds:
 
 ~~~html
 <form method="POST"
       action="https://api.example.com/api/profile/email">
   <input type="hidden" name="email" value="attacker@example.org">
-  <button type="submit">Tiếp tục</button>
+  <button type="submit">Continue</button>
 </form>
 ~~~
 
-Browser có thể gửi request form POST cross-origin mà không cần server cấp quyền CORS để JavaScript đọc response:
+The browser can submit the cross-origin form `POST` without the server granting CORS read permission to JavaScript:
 
 ~~~http
 POST /api/profile/email HTTP/1.1
@@ -200,32 +200,32 @@ Cookie: SESSION=<victim-session-if-allowed>
 email=attacker%40example.org
 ~~~
 
-Điều kiện **“if allowed”** rất quan trọng. Cookie `SameSite=Lax` hoặc `Strict`, `Secure`, Domain/Path và third-party-cookie policy có thể ngăn hoặc giới hạn việc đính cookie tùy ngữ cảnh. Nhưng **CORS không tự chặn form submission**. Nếu backend chấp nhận thao tác chỉ dựa vào session cookie mà thiếu CSRF protection, thay đổi có thể xảy ra dù trang lạ không đọc được response.
+The **"if allowed"** condition is crucial. `SameSite=Lax` or `Strict`, `Secure`, Domain/Path, and third-party cookie policies may block or restrict attaching cookies depending on context. Still, **CORS itself does not block form submissions**. If the backend accepts the action relying solely on the session cookie without CSRF protection, the change can occur even though the unfamiliar site cannot read the response.
 
-Trong thực tế, browser có thể chuyển trang do form submission, và kết quả của response là một navigation chứ không phải JavaScript được chia sẻ body qua Fetch.
+In practice, the browser performs a navigation for the form submission, and the response is a page navigation rather than a body exposed to JavaScript via Fetch.
 
-### 4.2. SameSite hỗ trợ nhưng không thay thế kiểm tra CSRF
+### 4.2. SameSite helps, yet does not replace CSRF checks
 
-Cookie có thể được phát như sau:
+A cookie may be issued as:
 
 ~~~http
 Set-Cookie: SESSION=<opaque-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-- `HttpOnly` ngăn JavaScript đọc cookie trực tiếp qua `document.cookie`.
-- `Secure` hạn chế gửi cookie tới kết nối bảo mật theo quy tắc browser.
-- `SameSite=Lax` giúp giảm các tình huống gửi cookie cross-site không mong muốn.
-- `SameSite=Strict` hạn chế hơn; `SameSite=None; Secure` cho phép nhiều ngữ cảnh cross-site hơn nhưng chịu chính sách cookie của browser.
+- `HttpOnly` prevents JavaScript from reading the cookie directly via `document.cookie`.
+- `Secure` restricts sending the cookie to secure connections per browser rules.
+- `SameSite=Lax` reduces unwanted cross-site cookie transmissions.
+- `SameSite=Strict` is stricter; `SameSite=None; Secure` permits more cross-site contexts while remaining subject to browser cookie policies.
 
-**Cross-origin không đồng nghĩa cross-site.** `https://app.example.com` và `https://api.example.com` là hai origin khác nhau nhưng thường cùng site; port khác nhau cũng không tự tạo cross-site. Đặc biệt, trang do kẻ tấn công kiểm soát tại `https://evil-subdomain.example.com` có thể vẫn **same-site** với API, dù là origin không tin cậy.
+**Cross-origin does not equal cross-site.** `https://app.example.com` and `https://api.example.com` are two different origins yet usually same-site; differing ports do not create a cross-site boundary either. Specifically, an attacker-controlled page at `https://evil-subdomain.example.com` may still be **same-site** with the API, even though it is an untrusted origin.
 
-Vì vậy cookie `SameSite=Lax` không phải lá chắn tuyệt đối trước các subdomain bị chiếm, user-controlled hosting hoặc XSS. Không nên coi việc bật SameSite là lý do bỏ toàn bộ CSRF protection trong ứng dụng xác thực dựa trên session.
+Therefore, `SameSite=Lax` cookies are not an absolute shield against compromised subdomains, user-controlled hosting, or XSS. Never treat enabling `SameSite` as a reason to strip all CSRF protection from a session-authenticated application.
 
-### 4.3. CSRF token giải quyết điều gì?
+### 4.3. What does a CSRF token solve?
 
-Với mô hình phổ biến là **synchronizer CSRF token**, server tạo token khó đoán gắn với ngữ cảnh phiên hoặc trạng thái bảo vệ phù hợp. Client hợp lệ nhận token qua một kênh được phép và gửi lại trong request thay đổi trạng thái.
+In the common **synchronizer CSRF token** pattern, the server generates an unpredictable token bound to the appropriate session or protected state. Legitimate clients obtain the token via a permitted channel and submit it on state-changing requests.
 
-Ví dụ actual PUT:
+Example actual PUT:
 
 ~~~http
 PUT /api/profile HTTP/1.1
@@ -237,13 +237,13 @@ X-CSRF-TOKEN: <valid-token>
 {"displayName":"Lan"}
 ~~~
 
-Backend kiểm tra token **cùng** phiên/ngữ cảnh hợp lệ theo cơ chế cấu hình. Trang không tin cậy không nên có cách đọc token từ API qua SOP/CORS. Nếu token thiếu hoặc không hợp lệ, actual request bị từ chối.
+The backend validates the token **alongside** the valid session/context per the configured mechanism. Untrusted sites should have no way to read the token from the API under SOP/CORS. If the token is missing or invalid, the actual request is rejected.
 
-Các phương thức chống CSRF khác có thể dựa trên double-submit cookie được ràng buộc đúng cách, hoặc bổ sung Origin/Referer/Fetch Metadata checking. Cần hiểu và triển khai đúng mô hình, không chỉ kiểm tra sự tồn tại của một header tên `X-CSRF-TOKEN`.
+Other anti-CSRF strategies can rely on properly bound double-submit cookies or supplementary Origin/Referer/Fetch Metadata validation. Understand and implement the chosen model properly rather than checking only for the existence of a header named `X-CSRF-TOKEN`.
 
-### 4.4. Vì sao preflight không phải CSRF token?
+### 4.4. Why is preflight not a CSRF token?
 
-Browser có thể gửi:
+The browser may send:
 
 ~~~http
 OPTIONS /api/profile HTTP/1.1
@@ -252,19 +252,19 @@ Access-Control-Request-Method: PUT
 Access-Control-Request-Headers: content-type,x-csrf-token
 ~~~
 
-Preflight **chỉ chứa tên header** `x-csrf-token`, không chứa token thật. Browser thường không gắn credentials của actual request vào preflight. Nếu `OPTIONS` được chấp nhận, actual PUT vẫn phải có token CSRF hợp lệ khi backend yêu cầu.
+The preflight **carries only the header name** `x-csrf-token`, not the actual token value. Browsers normally do not attach the actual request's credentials to preflights. Even if `OPTIONS` is accepted, the actual `PUT` must still carry a valid CSRF token when the backend requires it.
 
-Một số request HTML form hoặc POST có content type safelisted không cần preflight. Vì thế luận điểm “mọi request nguy hiểm đều bị preflight kiểm tra” là sai.
+Certain HTML form requests or `POST` calls with safelisted content types do not even trigger a preflight. Thus the claim "every dangerous request is checked by preflight" is false.
 
-## 5. Phân quyền: danh tính và ownership không phụ thuộc browser
+## 5. Authorization: identity and ownership do not depend on the browser
 
-**Authentication** xác minh principal, ví dụ Alice đã đăng nhập. **Authorization** quyết định Alice được phép xem/sửa dữ liệu nào. CORS và CSRF không tự kiểm tra quyền này.
+**Authentication** verifies the principal—for example, that Alice is logged in. **Authorization** decides which data Alice is allowed to view or edit. CORS and CSRF do not enforce this check on their own.
 
-Một lỗi phổ biến là Broken Object Level Authorization (BOLA), cũng hay được nhắc đến dưới tên IDOR: endpoint lấy đối tượng theo ID nhưng không xác minh user hiện tại có quyền với đối tượng đó.
+A common flaw is Broken Object Level Authorization (BOLA), also frequently called IDOR: an endpoint fetches an object by ID without verifying that the current user has rights to that object.
 
-### 5.1. Mã nghiệp vụ thiếu kiểm tra quyền
+### 5.1. Business code lacking permission checks
 
-Đây là **phản ví dụ**:
+This is an **anti-pattern**:
 
 ~~~java
 @PutMapping("/api/accounts/{accountId}/name")
@@ -272,18 +272,18 @@ public void rename(
     @PathVariable long accountId,
     @RequestBody RenameRequest request
 ) {
-    // SAI: chỉ tìm theo ID mà không kiểm tra ai sở hữu account.
+    // WRONG: looks up by ID only without checking who owns the account.
     accountService.renameWithoutOwnershipCheck(
         accountId, request.newName()
     );
 }
 ~~~
 
-Dù request đến từ `https://app.example.com`, có session hợp lệ và CSRF token hợp lệ, Alice vẫn có thể đổi `accountId` thành ID của Bob nếu backend không kiểm tra ownership. **Không lớp CORS hoặc CSRF nào tự ngăn BOLA.**
+Even when the request originates from `https://app.example.com` with a valid session and valid CSRF token, Alice can change `accountId` to Bob's ID if the backend does not verify ownership. **No CORS or CSRF layer prevents BOLA automatically.**
 
-### 5.2. Kiểm tra quyền tại server, gắn với principal
+### 5.2. Server-side permission checks bound to the principal
 
-Mẫu tư duy an toàn hơn:
+Safer design pattern:
 
 ~~~java
 @PutMapping("/api/accounts/{accountId}/name")
@@ -292,17 +292,17 @@ public void rename(
     @RequestBody RenameRequest request,
     Authentication authentication
 ) {
-    // Phải kiểm tra tài khoản theo principal đã xác thực.
+    // Must verify account against the authenticated principal.
     accountService.renameOwnedAccount(
         authentication.getName(), accountId, request.newName()
     );
 }
 ~~~
 
-Và ở tầng service, logic phải có điều kiện quyền rõ ràng:
+And at the service layer, business logic must enforce an explicit permission check:
 
 ~~~java
-// Pseudocode nghiệp vụ; tên repository/entity tùy dự án.
+// Business pseudocode; repository/entity names depend on project.
 void renameOwnedAccount(
     String authenticatedUsername,
     long accountId,
@@ -321,41 +321,41 @@ void renameOwnedAccount(
 }
 ~~~
 
-Ví dụ này mô tả **điểm bắt buộc kiểm tra ownership**, không phải một implementation hoàn chỉnh của repository/entity. Ứng dụng thực còn cần xử lý tenant, trạng thái tài khoản, quyền chức năng, transaction, chống race condition và audit.
+This example demonstrates the **mandatory ownership check point**, not a full repository/entity implementation. Real applications also handle tenants, account state, functional permissions, transactions, race conditions, and auditing.
 
-Có thể dùng `@PreAuthorize` và method security như một lớp bổ sung, nhưng rule cấp role (ví dụ `hasRole('USER')`) thường **không đủ** để kiểm tra tài khoản cụ thể có thuộc về user đang gọi không.
+`@PreAuthorize` and method security can serve as an additional layer, yet role-level rules (such as `hasRole('USER')`) are usually **insufficient** to verify whether a specific account belongs to the calling user.
 
-### 5.3. Phân quyền không được dựa trên Origin
+### 5.3. Authorization must never rely on Origin
 
-Header `Origin: https://admin.example.com` không chứng minh caller là admin. Frontend admin có thể có user không đủ role; đồng thời client ngoài browser có thể giả lập Origin. Vì vậy:
+An `Origin: https://admin.example.com` header does not prove the caller is an administrator. The admin frontend may have users lacking a given role, and non-browser clients can spoof `Origin`. Therefore:
 
-- CORS allowlist admin kiểm soát browser nào được đọc response.
-- Authentication xác định user/client.
-- Authorization kiểm tra user có role/scope phù hợp và quyền trên đối tượng cụ thể.
-- CSRF kiểm tra tính hợp lệ của thao tác dựa trên credentials tự gửi, khi mô hình ứng dụng đòi hỏi.
+- Admin CORS allowlists control which browser may read responses.
+- Authentication identifies the user/client.
+- Authorization checks that the user holds the right role/scope and ownership on the specific object.
+- CSRF validates operations backed by auto-sent credentials when required by the application model.
 
-## 6. Ma trận tấn công: ba cơ chế sẽ làm gì?
+## 6. Attack matrix: what will each of the three mechanisms do?
 
-| Kịch bản | CORS | CSRF | Authorization |
+| Scenario | CORS | CSRF | Authorization |
 | --- | --- | --- | --- |
-| Trang lạ gửi `fetch` để đọc `GET /api/me` | Chặn JavaScript đọc nếu origin không được phép | Thường không phải thao tác cần CSRF | Yêu cầu authenticated principal nếu endpoint private |
-| Trang lạ nộp form POST đổi email bằng cookie | Không ngăn form gửi chỉ vì không có ACAO | Phải từ chối thiếu token/chứng cứ hợp lệ trong mô hình cần chống CSRF | Cần xác minh account đích thuộc user |
-| Frontend chính thức POST đổi email, thiếu CSRF token | Origin được phép | Từ chối actual request | Dù user có quyền vẫn không được bỏ CSRF |
-| Frontend chính thức gửi PUT có CSRF token nhưng sửa tài khoản Bob | Có thể cho đọc response | Token có thể hợp lệ | Từ chối vì thiếu ownership |
-| User chưa login gọi `GET /api/me` từ origin đúng | Có thể cho JS đọc response lỗi | Thường không liên quan | Authentication phải từ chối |
-| Origin không tin cậy nhưng HTTP client tự đặt `Origin` hợp lệ | CORS không ngăn HTTP client tùy ý | Phụ thuộc cơ chế CSRF phía server | Authentication/authorization vẫn cần |
-| Trang cùng site nhưng khác origin, do kẻ tấn công kiểm soát | Phải không cấp CORS đọc dữ liệu | SameSite có thể không chặn cookie; CSRF vẫn cần | Kiểm tra quyền thao tác |
-| XSS chạy trong frontend chính thức | Origin hợp lệ nên CORS có thể cho đọc | XSS có thể dùng token theo quyền script | Backend vẫn cần authorization; CSP/chống XSS là lớp bổ sung |
-| Preflight OPTIONS không có cookie | Kiểm tra origin/method/headers | Không nên yêu cầu token CSRF của actual request | Không nên đòi session user cho preflight |
-| Actual PUT bị 403 sau OPTIONS hợp lệ | Preflight đã qua; actual response cần ACAO phù hợp | Có thể do token sai | Hoặc do user thiếu quyền |
-| API cho phép `Access-Control-Allow-Origin: *` với `credentials: "include"` | Browser từ chối đọc response | Không tự kiểm tra CSRF | Không tự kiểm tra quyền |
-| CDN cache nhầm phản hồi riêng tư giữa Alice và Bob | CORS có thể vẫn khớp Origin | Không giải quyết cache dữ liệu | Authorization đã bị vô hiệu hóa bởi cách phát cache sai; cần cache control phù hợp |
+| Unfamiliar page runs `fetch` to read `GET /api/me` | Blocks JavaScript from reading if origin is disallowed | Usually not an operation needing CSRF | Requires authenticated principal if endpoint is private |
+| Unfamiliar page submits form POST changing email using cookies | Does not stop form submission merely because ACAO is absent | Must reject missing valid token/proof in CSRF-protected models | Must verify target account belongs to user |
+| Official frontend POSTs email change, missing CSRF token | Origin is permitted | Rejects actual request | Even if user has permissions, CSRF must not be skipped |
+| Official frontend sends PUT with CSRF token yet edits Bob's account | May allow reading response | Token may be valid | Rejects for lack of ownership |
+| Unauthenticated user calls `GET /api/me` from valid origin | May allow JS to read error response | Usually irrelevant | Authentication must reject |
+| Untrusted origin yet HTTP client sets valid `Origin` | CORS does not block arbitrary HTTP clients | Depends on server-side CSRF mechanism | Authentication/authorization still required |
+| Same-site cross-origin page controlled by attacker | Must not grant CORS data read access | SameSite may not block cookies; CSRF still needed | Checks operation permissions |
+| XSS running inside official frontend | Origin is valid so CORS may allow reading | XSS can use tokens with script privileges | Backend still needs authorization; CSP/XSS defense is a separate layer |
+| `OPTIONS` preflight without cookies | Checks origin/method/headers | Must not demand actual request's CSRF token | Must not demand user session for preflight |
+| Actual PUT gets 403 after valid OPTIONS | Preflight passed; actual response needs valid ACAO | Could be invalid token | Or user lacks permissions |
+| API returns `Access-Control-Allow-Origin: *` with `credentials: "include"` | Browser refuses to expose response | Does not check CSRF | Does not check permissions |
+| CDN mis-caches private response between Alice and Bob | CORS may still match Origin | Does not solve data caching | Authorization was bypassed by bad caching; proper cache control needed |
 
-**Một test CORS pass không bao giờ là bằng chứng CSRF/authorization pass.** Cần test riêng từng ranh giới.
+**A passing CORS test is never proof that CSRF/authorization pass.** Test each boundary separately.
 
-## 7. Preflight và actual request là hai bước độc lập
+## 7. Preflight and actual request are two independent steps
 
-Frontend gửi:
+Frontend sends:
 
 ~~~javascript
 const res = await fetch("https://api.example.com/api/accounts/1001", {
@@ -369,7 +369,7 @@ const res = await fetch("https://api.example.com/api/accounts/1001", {
 });
 ~~~
 
-Browser thường tạo preflight:
+The browser typically generates a preflight:
 
 ~~~http
 OPTIONS /api/accounts/1001 HTTP/1.1
@@ -378,7 +378,7 @@ Access-Control-Request-Method: PUT
 Access-Control-Request-Headers: content-type,x-csrf-token
 ~~~
 
-Response hợp lệ:
+Valid response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -389,7 +389,7 @@ Access-Control-Allow-Headers: Content-Type,X-CSRF-TOKEN
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ~~~
 
-Sau đó browser gửi actual request có credentials nếu cookie policy cho phép:
+Then the browser sends the actual request with credentials if cookie policy permits:
 
 ~~~http
 PUT /api/accounts/1001 HTTP/1.1
@@ -401,34 +401,34 @@ X-CSRF-TOKEN: <valid-token>
 {"displayName":"Alice"}
 ~~~
 
-Thứ tự logic:
+Logical sequence:
 
-1. **CORS** trả lời preflight nếu origin, method, headers và path phù hợp; bước này thường **không có cookie/token của actual request**.
-2. **Browser** mới gửi actual PUT.
-3. **Authentication** xác minh phiên của Alice.
-4. **CSRF** kiểm tra token của actual PUT khi policy yêu cầu.
-5. **Authorization** xác minh Alice có quyền thay đổi tài khoản 1001.
-6. **Business logic** cập nhật hoặc từ chối; actual response có CORS headers nếu frontend tin cậy cần đọc status/body.
+1. **CORS** replies to the preflight if origin, method, headers, and path match; this step usually **has no actual-request cookie/token**.
+2. **Browser** then dispatches the actual `PUT`.
+3. **Authentication** verifies Alice's session.
+4. **CSRF** checks the actual `PUT`'s token when policy requires it.
+5. **Authorization** verifies Alice has permission to modify account 1001.
+6. **Business logic** updates or denies; actual response carries CORS headers if the trusted frontend needs to read status/body.
 
-Các bước ở server có thể thực hiện theo thứ tự filter khác nhau hoặc dừng sớm khi thất bại. Điều bắt buộc không thay đổi là **không dùng việc preflight thành công để bỏ qua các kiểm tra actual request**.
+Server steps may run in varying filter orders or short-circuit on failure. The invariant requirement is **never using a passing preflight to skip checks on the actual request**.
 
-### 7.1. Vì sao permitAll OPTIONS không tự giải quyết CORS?
+### 7.1. Why does permitAll on OPTIONS not solve CORS by itself?
 
-Một rule:
+A rule:
 
 ~~~java
 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
 ~~~
 
-chỉ nói với authorization rằng OPTIONS được phép qua trong phạm vi rule. Nó **không tự tạo** `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods` hay `Access-Control-Allow-Headers`. Nếu preflight chỉ trả HTTP 200 nhưng thiếu các header CORS, browser vẫn không gửi actual request.
+only tells authorization that `OPTIONS` is allowed through within that rule's scope. It **does not generate** `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, or `Access-Control-Allow-Headers`. If a preflight returns HTTP 200 without CORS headers, the browser still refuses to send the actual request.
 
-Cách phù hợp là **bật xử lý CORS trước các filter bắt authentication**, đồng thời vẫn kiểm tra allowlist origin/method/header.
+The proper approach is **enabling CORS processing ahead of filters requiring authentication**, while still validating origin/method/header allowlists.
 
-## 8. Thiết kế khi dùng session cookie
+## 8. Designing with session cookies
 
-### 8.1. CORS không tự tạo cookie
+### 8.1. CORS does not create cookies
 
-Fetch mặc định dùng `credentials: "same-origin"`. Khi frontend tại `https://app.example.com` gọi API ở `https://api.example.com` và muốn browser gửi session cookie:
+Fetch defaults to `credentials: "same-origin"`. When a frontend at `https://app.example.com` calls an API at `https://api.example.com` and wants the browser to send session cookies:
 
 ~~~javascript
 await fetch("https://api.example.com/api/me", {
@@ -436,21 +436,21 @@ await fetch("https://api.example.com/api/me", {
 });
 ~~~
 
-Điều này mới cho browser **cân nhắc** gửi cookie; cookie còn phải đáp ứng Domain/Path, `Secure`, `SameSite` và chính sách quyền riêng tư.
+This only allows the browser to **consider** sending cookies; cookies must still satisfy Domain/Path, `Secure`, `SameSite`, and privacy policies.
 
-Phản hồi CORS cho credentials mode `include` phải dùng origin cụ thể và `Access-Control-Allow-Credentials: true` để JS được đọc. Một `Set-Cookie` không trở thành header mà JavaScript được đọc chỉ bằng `Access-Control-Expose-Headers`.
+CORS responses for credentials mode `include` must use a specific origin and `Access-Control-Allow-Credentials: true` for JS to read them. `Set-Cookie` never becomes readable by JavaScript merely by adding `Access-Control-Expose-Headers`.
 
-### 8.2. Phát và nhận CSRF token cho SPA
+### 8.2. Issuing and receiving CSRF tokens for an SPA
 
-Một mô hình triển khai có thể là:
+One deployment model can work as follows:
 
-1. Người dùng được xác thực bằng session cookie.
-2. Frontend đáng tin cậy lấy CSRF token từ một endpoint được bảo vệ, hoặc từ HTML do server tạo, theo cơ chế CSRF của ứng dụng.
-3. Frontend gửi token đó trong request header của các thao tác thay đổi trạng thái.
-4. Backend xác thực token cùng trạng thái phiên/ngữ cảnh.
-5. CORS chỉ cho phép origin của frontend tin cậy đọc response cấp token; kẻ tấn công từ origin khác không được đọc token chỉ vì biết URL.
+1. User is authenticated via a session cookie.
+2. Trusted frontend fetches the CSRF token from a protected endpoint or server-rendered HTML per the application's CSRF design.
+3. Frontend sends that token in the request header of state-changing operations.
+4. Backend validates the token against the session/context state.
+5. CORS allows only trusted frontend origins to read the token-issuing response; attackers on other origins cannot read the token simply by knowing the URL.
 
-Ví dụ frontend khi API cung cấp endpoint lấy token theo cách được thiết kế:
+Frontend example when the API provides a token endpoint by design:
 
 ~~~javascript
 async function loadCsrfToken() {
@@ -459,7 +459,7 @@ async function loadCsrfToken() {
   });
 
   if (!res.ok) {
-    throw new Error("Không tải được CSRF token");
+    throw new Error("Failed to load CSRF token");
   }
 
   const body = await res.json();
@@ -481,31 +481,31 @@ async function updateProfile(csrfToken, displayName) {
 }
 ~~~
 
-Đây là **quy ước API minh họa**: endpoint `/api/csrf` và trường JSON `token` phải được triển khai thực tế; không phải Spring tự sinh sẵn endpoint đó. CSRF token cần được quản lý trong bộ nhớ ứng dụng/phương thức phù hợp, tránh ghi log hoặc lộ sang origin không tin cậy. Khi dùng Spring Security phiên bản mới với deferred CSRF token/BREACH protection, cách tạo và giải mã token cho SPA cần phù hợp với `CsrfTokenRequestHandler`/repository được chọn.
+This is an **illustrative API convention**: the `/api/csrf` endpoint and JSON `token` field must be implemented explicitly; Spring does not auto-expose that endpoint out of the box. Store CSRF tokens in application memory or an appropriate mechanism, avoiding logging or exposing them to untrusted origins. On newer Spring Security versions using deferred CSRF tokens/BREACH protection, token generation and resolution for SPAs must match the chosen `CsrfTokenRequestHandler`/repository.
 
-**Không được nhầm**: frontend `app.example.com` thường không thể đọc cookie host-only `api.example.com` bằng `document.cookie`. Đừng mở rộng Domain của session cookie chỉ để script đọc nó; session cookie nên dùng `HttpOnly` khi phù hợp. Token CSRF có thể được cấp qua một kênh riêng.
+**Do not confuse this**: the `app.example.com` frontend generally cannot read an `api.example.com` host-only cookie via `document.cookie`. Never widen the session cookie's `Domain` just so scripts can read it; session cookies should use `HttpOnly` where appropriate. CSRF tokens can be delivered via a separate channel.
 
-### 8.3. SameSite và ranh giới subdomain
+### 8.3. SameSite and subdomain boundaries
 
-Một subdomain `https://user-content.example.com` có thể chứa JavaScript do user tải lên. Nó khác origin với `https://api.example.com` nhưng vẫn có thể cùng site theo quy tắc schemeful same-site. Vì vậy `SameSite=Lax` có thể không ngăn browser gửi cookie tới API trong những request same-site phù hợp.
+A subdomain `https://user-content.example.com` may host user-uploaded JavaScript. It is cross-origin from `https://api.example.com` yet still same-site under schemeful same-site rules. Thus `SameSite=Lax` may not prevent the browser from sending cookies to the API on matching same-site requests.
 
-Kết hợp phòng vệ:
+Defense in depth:
 
-- Không cho phép origin user-controlled đọc dữ liệu CORS có credentials.
-- Duy trì CSRF protection cho thao tác thay đổi trạng thái dựa trên session.
-- Giữ authorization tại tài nguyên.
-- Quản lý cookie host-only, `Secure`, `HttpOnly`, `SameSite` phù hợp.
-- Chống XSS và áp dụng CSP theo mô hình frontend.
+- Never allow user-controlled origins to read credentialed CORS responses.
+- Maintain CSRF protection for session-based state-changing actions.
+- Enforce resource authorization on the server.
+- Configure host-only, `Secure`, `HttpOnly`, and `SameSite` cookie attributes properly.
+- Prevent XSS and apply CSP matching the frontend model.
 
-### 8.4. Không dựa vào CSRF để bảo vệ GET nhạy cảm
+### 8.4. Do not rely on CSRF to protect sensitive GETs
 
-CSRF thường nhắm đến **thay đổi trạng thái**, không phải cách bảo mật tính bí mật của mọi GET response. GET private cần authentication/authorization, không cache công khai và chỉ cấp CORS đọc cho origin tin cậy.
+CSRF targets **state changes**, not keeping all `GET` responses confidential. Private `GET` endpoints need authentication/authorization, no public caching, and CORS read access restricted to trusted origins.
 
-Đồng thời, endpoint GET **không nên thay đổi trạng thái nghiệp vụ**. Nếu GET kích hoạt chuyển tiền hoặc xóa dữ liệu, ứng dụng đã phá vỡ kỳ vọng về safe methods, khiến bảo vệ CSRF và trình duyệt khó dự đoán.
+At the same time, `GET` endpoints **must not mutate business state**. If a `GET` triggers money transfers or deletes data, the application breaks safe-method assumptions, making CSRF protection and browser behavior unpredictable.
 
-## 9. Khi dùng bearer token thay cho cookie
+## 9. When using bearer tokens instead of cookies
 
-Một SPA có thể gửi:
+An SPA may send:
 
 ~~~javascript
 await fetch("https://api.example.com/api/me", {
@@ -517,20 +517,20 @@ await fetch("https://api.example.com/api/me", {
 });
 ~~~
 
-Lúc này header `Authorization` do JavaScript chủ động đặt thường kích hoạt **preflight**. CORS cần cho phép tên header `Authorization` khi request cross-origin. API vẫn phải xác thực token và kiểm tra scope/role/ownership.
+Here the `Authorization` header set explicitly by JavaScript typically triggers a **preflight**. CORS must allow the `Authorization` header name on cross-origin calls. The API must still validate the token and enforce scopes/roles/ownership.
 
-Về CSRF:
+Regarding CSRF:
 
-- Nếu **chỉ** xác thực bằng bearer token được JavaScript chủ động gửi và browser không tự gắn credentials tương đương, mô hình CSRF truyền thống dựa trên cookie có thể giảm đáng kể hoặc không áp dụng cùng cách.
-- Nhưng nếu ứng dụng **còn chấp nhận cookie phiên, HTTP authentication tự gắn, hoặc cơ chế credentials browser-managed khác**, vẫn phải đánh giá CSRF.
-- XSS và rò rỉ token có thể là rủi ro chính của mô hình bearer token; không coi việc tắt CSRF là đủ để chống XSS.
-- Token hợp lệ vẫn cần authorization theo scope, quyền và từng object.
+- If authenticating **exclusively** via bearer tokens explicitly sent by JavaScript and the browser attaches no equivalent ambient credentials, traditional cookie-based CSRF risks diminish significantly or do not apply in the same way.
+- However, if the application **also accepts session cookies, browser-managed HTTP authentication, or other auto-sent credentials**, CSRF must still be evaluated.
+- XSS and token leakage can be primary risks in bearer-token models; never assume disabling CSRF addresses XSS.
+- Valid tokens still require authorization by scope, role, and individual object.
 
-Không nên cấu hình `csrf.disable()` theo công thức “REST API thì tắt CSRF”. Quyết định phải dựa trên **cơ chế xác thực thực tế** và các request có thể được browser tự gửi thay mặt người dùng.
+Never configure `csrf.disable()` blindly on the slogan "REST APIs turn off CSRF." Base that decision on **actual authentication mechanisms** and which requests a browser can dispatch automatically on a user's behalf.
 
-## 10. Cấu hình Spring Security Servlet: giữ ba lớp riêng biệt
+## 10. Spring Security Servlet configuration: keeping the three layers distinct
 
-Ví dụ Spring MVC và Spring Security với CORS allowlist cụ thể, authentication cần thiết cho API và CSRF **giữ bật**:
+Spring MVC and Spring Security example with an explicit CORS allowlist, API authentication requirements, and CSRF **kept enabled**:
 
 ~~~java
 import java.util.List;
@@ -574,9 +574,9 @@ class ServletProtectionConfiguration {
         CorsConfigurationSource corsConfigurationSource
     ) throws Exception {
         return http
-            // CORS preflight được kiểm tra trước auth bắt session/token.
+            // CORS preflight is checked before auth requiring session/token.
             .cors(cors -> cors.configurationSource(corsConfigurationSource))
-            // Giữ CSRF protection cho mô hình dùng cookie/session.
+            // Keep CSRF protection for cookie/session model.
             .csrf(Customizer.withDefaults())
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/api/public/**").permitAll()
@@ -587,17 +587,17 @@ class ServletProtectionConfiguration {
 }
 ~~~
 
-**Điểm cần hiểu:**
+**Points to understand:**
 
-1. `CorsConfigurationSource` cho browser biết những frontend/method/header nào được chia sẻ response.
-2. `http.cors(...)` tích hợp CORS đủ sớm để preflight không bị auth chặn chỉ vì không có cookie.
-3. `csrf(Customizer.withDefaults())` giữ cơ chế chống CSRF thay vì tắt nó để POST chạy qua.
-4. `authenticated()` bảo vệ các endpoint private nhưng **không thay thế authorization theo từng object**.
-5. API thật cần thêm cơ chế login/session hoặc resource server và các rule quyền phù hợp. Mã trên là ví dụ về **các lớp cấu hình**, không phải một ứng dụng xác thực hoàn chỉnh.
+1. `CorsConfigurationSource` tells the browser which frontends/methods/headers are permitted for response sharing.
+2. `http.cors(...)` integrates CORS early enough so preflights are not blocked by auth solely for lacking cookies.
+3. `csrf(Customizer.withDefaults())` keeps CSRF protection enabled rather than turning it off to let `POST` pass.
+4. `authenticated()` protects private endpoints yet **does not replace per-object authorization**.
+5. Real APIs must add login/session or resource-server setup and appropriate permission rules. The code above illustrates **configuration layers**, not a complete authenticated application.
 
-### 10.1. Cấp token trong Spring MVC: minh họa một endpoint
+### 10.1. Issuing tokens in Spring MVC: illustrative endpoint
 
-Với cơ chế CSRF mặc định được cấu hình phù hợp, có thể triển khai endpoint trả token cho frontend tin cậy:
+With the default CSRF mechanism properly configured, you can expose an endpoint returning the token to a trusted frontend:
 
 ~~~java
 import java.util.Map;
@@ -622,14 +622,14 @@ class CsrfTokenController {
 }
 ~~~
 
-Đây là ví dụ cho **một cơ chế phân phối token**. Cần kiểm thử với phiên bản Spring Security, repository và request handler thực tế, nhất là khi CSRF token được deferred hoặc mã hóa để chống BREACH. Endpoint được bảo vệ theo security chain `/api/**`; frontend khác origin chỉ đọc được JSON nếu CORS cho phép. Không nên coi `GET /api/csrf` là endpoint cần cho mọi loại ứng dụng.
+This illustrates **one token distribution mechanism**. Test against your actual Spring Security version, repository, and request handler, especially when CSRF tokens are deferred or BREACH-randomized. The endpoint is protected by the `/api/**` security chain; cross-origin frontends can read the JSON only if CORS permits them. Never treat `GET /api/csrf` as necessary for every application type.
 
-### 10.2. Phân quyền object-level ở service
+### 10.2. Object-level authorization in services
 
-Một endpoint `/api/accounts/{id}` phải đối chiếu `id` với principal; có thể dùng `@PreAuthorize` khi bật method security hoặc thực hiện kiểm tra rõ ràng trong service.
+An `/api/accounts/{id}` endpoint must check `id` against the principal; you can use `@PreAuthorize` with method security enabled or implement explicit checks in the service.
 
 ~~~java
-// Mã minh họa interface nghiệp vụ và ngữ cảnh quyền.
+// Illustrative code for business interface and authorization context.
 void updateAccount(
     Authentication principal,
     long targetAccountId,
@@ -647,22 +647,22 @@ void updateAccount(
 }
 ~~~
 
-Các lớp `Account`, `UpdateAccountRequest`, `NotFoundException` và repository do dự án định nghĩa. Nội dung cốt lõi là **authorization phải kiểm tra tài nguyên đích trên server**, không lấy `accountId` hoặc role do frontend tự khai báo làm sự thật.
+`Account`, `UpdateAccountRequest`, `NotFoundException`, and the repository are defined by your project. The core point is that **authorization must verify the target resource on the server**, never trusting a frontend-supplied `accountId` or role claim as truth.
 
-### 10.3. Không tắt CSRF do lỗi preflight
+### 10.3. Do not disable CSRF due to preflight errors
 
-Nếu `OPTIONS` nhận 401/403:
+If `OPTIONS` receives 401/403:
 
-- Kiểm tra `http.cors(...)` và nguồn CORS thực tế.
-- Kiểm tra `Origin`, `Access-Control-Request-Method`, `Access-Control-Request-Headers`.
-- Kiểm tra proxy/gateway hoặc custom filter có chặn trước Spring Security không.
-- **Không** bỏ `csrf()` trên actual POST/PUT chỉ để sửa preflight.
+- Check `http.cors(...)` and the active CORS source.
+- Check `Origin`, `Access-Control-Request-Method`, and `Access-Control-Request-Headers`.
+- Check whether a proxy/gateway or custom filter blocks before Spring Security.
+- **Never** remove `csrf()` on actual `POST`/`PUT` calls just to fix a preflight.
 
-Nếu `OPTIONS` thành công nhưng actual PUT trả 403, mới điều tra CSRF token và authorization riêng.
+Only if `OPTIONS` succeeds while the actual `PUT` returns 403 should you investigate CSRF tokens and authorization separately.
 
-## 11. Cấu hình Spring Security Reactive / WebFlux
+## 11. Spring Security Reactive / WebFlux configuration
 
-Với WebFlux, cấu hình tương ứng dùng `ServerHttpSecurity` và nguồn CORS reactive:
+With WebFlux, the equivalent configuration uses `ServerHttpSecurity` and the reactive CORS source:
 
 ~~~java
 import java.util.List;
@@ -709,35 +709,35 @@ class ReactiveProtectionConfiguration {
 }
 ~~~
 
-Ở đây `UrlBasedCorsConfigurationSource` thuộc `org.springframework.web.cors.reactive`, khác lớp Servlet có tên tương tự. Spring Security Reactive dùng `SecurityWebFilterChain`; nếu chọn `CorsWebFilter` độc lập, cần đảm bảo chạy đủ sớm so với authentication và không trùng chính sách với `ServerHttpSecurity.cors(...)`.
+Here `UrlBasedCorsConfigurationSource` comes from `org.springframework.web.cors.reactive`, distinct from the similarly named Servlet class. Spring Security Reactive uses `SecurityWebFilterChain`; if choosing a standalone `CorsWebFilter`, ensure it runs early enough relative to authentication and does not duplicate `ServerHttpSecurity.cors(...)`.
 
-CSRF trong Reactive sử dụng các cơ chế/token repository phù hợp với WebFlux; không sao chép nguyên servlet `HttpSessionCsrfTokenRepository` và giả định nó hoạt động như `WebSession`. Ví dụ giữ CSRF enabled, nhưng chưa trình bày đầy đủ luồng nhận token Reactive theo phiên bản ứng dụng.
+CSRF in Reactive uses mechanisms/token repositories suitable for WebFlux; never copy Servlet's `HttpSessionCsrfTokenRepository` assuming it works with `WebSession`. This example keeps CSRF enabled, without detailing the full Reactive token-retrieval flow for your specific application version.
 
-**Phân quyền object-level vẫn cần thực hiện ở server**, chẳng hạn reactive service kiểm tra ownership bằng principal và dữ liệu tài nguyên trước khi cập nhật. CORS và CSRF không kiểm tra tenant hoặc object ID thay cho code nghiệp vụ.
+**Object-level authorization must still happen on the server**, such as a reactive service checking ownership using the principal and resource data before updating. Neither CORS nor CSRF checks tenant or object IDs on behalf of business code.
 
-## 12. Kiểm thử: chứng minh mỗi lớp hoạt động độc lập
+## 12. Testing: proving each layer works independently
 
-Cần lập test cho **hai loại ranh giới**: browser CORS và kiểm tra an ninh của actual request.
+Build tests for **both boundary classes**: browser CORS and actual-request security checks.
 
-### 12.1. Ma trận kiểm thử bắt buộc
+### 12.1. Mandatory test matrix
 
-| Test | Origin | Auth | CSRF token | Object permission | Kỳ vọng |
+| Test | Origin | Auth | CSRF token | Object permission | Expectation |
 | --- | --- | --- | --- | --- | --- |
-| OPTIONS cho PUT JSON | App tin cậy | Không gửi credentials của actual request | Không gửi token giá trị thật | Không áp dụng ở preflight | CORS preflight thành công |
-| OPTIONS từ origin lạ | Không tin cậy | Không cần auth | Không có | Không áp dụng | CORS từ chối |
-| Actual PUT của Alice, không session | App tin cậy | Không có | Không có | Chưa xét | Bị Security từ chối |
-| Actual PUT của Alice, session hợp lệ, thiếu CSRF | App tin cậy | Có | Thiếu | Có quyền | Bị CSRF từ chối |
-| Actual PUT của Alice, session + CSRF hợp lệ, sửa tài khoản Bob | App tin cậy | Có | Hợp lệ | Không có quyền | Bị authorization từ chối |
-| Actual PUT của Alice, token hợp lệ, sửa tài khoản Alice | App tin cậy | Có | Hợp lệ | Có quyền | Được xử lý nếu nghiệp vụ hợp lệ |
-| Actual GET private từ origin lạ | Không tin cậy | Có thể có cookie | Không áp dụng | Có thể có quyền | JS không đọc được nếu CORS không cấp quyền |
-| HTTP client tự đặt Origin của app | Tùy ý | Thiếu hoặc token sai | Tùy endpoint | Thiếu quyền | Server vẫn phải từ chối |
-| Actual response 403 từ app tin cậy | App tin cậy | Có | Có thể sai | Có thể sai | JS đọc được status 403 nếu CORS đúng |
+| `OPTIONS` for JSON `PUT` | Trusted app | Does not send actual credentials | Does not send real token value | N/A at preflight | CORS preflight succeeds |
+| `OPTIONS` from unfamiliar origin | Untrusted | No auth required | None | N/A | Rejected by CORS |
+| Alice's actual `PUT`, no session | Trusted app | Missing | Missing | Not evaluated yet | Rejected by Security |
+| Alice's actual `PUT`, valid session, missing CSRF | Trusted app | Present | Missing | Permitted | Rejected by CSRF |
+| Alice's actual `PUT`, valid session + CSRF, edits Bob's account | Trusted app | Present | Valid | Not permitted | Rejected by authorization |
+| Alice's actual `PUT`, valid tokens, edits Alice's account | Trusted app | Present | Valid | Permitted | Processed if business rules pass |
+| Private actual `GET` from unfamiliar origin | Untrusted | May have cookie | N/A | May have permission | JS cannot read if CORS denies permission |
+| HTTP client spoofing app Origin | Arbitrary | Missing or bad token | Endpoint-dependent | Lacks permission | Server must still reject |
+| Actual 403 response to trusted app | Trusted app | Present | May be wrong | May lack permission | JS can read status 403 if CORS passes |
 
-Không coi 200 ở preflight là bằng chứng actual request đã được authenticated. Cũng không coi mọi 403 là lỗi CORS: phải xem **method của request bị từ chối** và status/body/log.
+Never treat a 200 on preflight as proof that the actual request was authenticated. Nor treat every 403 as a CORS error: inspect the **method of the rejected request** along with status/body/logs.
 
-### 12.2. MockMvc: preflight và CSRF là hai bài test khác nhau
+### 12.2. MockMvc: preflight and CSRF are two separate tests
 
-Với Spring Boot, Spring Security và cấu hình CORS Servlet ở mục 10:
+With Spring Boot, Spring Security, and the Servlet CORS configuration from section 10:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -797,30 +797,30 @@ class CorsCsrfSecurityBoundaryTest {
 }
 ~~~
 
-Test thứ ba gửi actual PUT có principal giả lập nhưng **không có token CSRF**, kỳ vọng `403` khi cơ chế CSRF đang bật. Kết quả này phụ thuộc context và Security filters phù hợp; ví dụ **chưa chạy** trên dự án cụ thể.
+The third test sends an actual `PUT` with a mocked principal yet **no CSRF token**, expecting `403` when CSRF is enabled. That outcome depends on an appropriate context and Security filters; this example has **not been executed** against a specific project.
 
-Muốn test đường thành công, có thể dùng `.with(csrf())` của `spring-security-test` cùng endpoint nghiệp vụ hiện hữu. Nhưng chỉ CSRF token hợp lệ **không đủ** để khẳng định request sẽ thành công; handler vẫn phải xét ownership và các điều kiện business.
+To test the success path, you can use `.with(csrf())` from `spring-security-test` with an existing business endpoint. Yet a valid CSRF token alone **is not enough** to prove the request will succeed; the handler must still evaluate ownership and business conditions.
 
-### 12.3. Test authorization theo object ID
+### 12.3. Testing object-ID authorization
 
-Đây là **mẫu tình huống bổ sung cần triển khai** trong ứng dụng có repository và tài khoản thật:
+This is an **additional scenario pattern to implement** in applications with real repositories and accounts:
 
 ~~~java
-// Pseudocode kiểm thử nghiệp vụ:
+// Business test pseudocode:
 //
-// Given: user alice sở hữu account 1001; user bob sở hữu 2002.
-// When: alice gửi PUT /api/accounts/2002/name
-//       với session hợp lệ và CSRF token hợp lệ.
-// Then: HTTP 403 hoặc kết quả từ chối thích hợp;
-//       dữ liệu account 2002 không thay đổi.
+// Given: user alice owns account 1001; user bob owns 2002.
+// When: alice sends PUT /api/accounts/2002/name
+//       with valid session and valid CSRF token.
+// Then: HTTP 403 or appropriate denial result;
+//       account 2002 data remains unchanged.
 //
-// Khi đổi target sang 1001 và điều kiện nghiệp vụ hợp lệ,
-// request được xử lý. CORS Origin không làm thay đổi ownership.
+// When target changes to 1001 and business conditions are valid,
+// the request is processed. CORS Origin does not change ownership.
 ~~~
 
-Bài test này có thể nằm ở service layer, method security hoặc integration test tùy kiến trúc; cần kiểm tra dữ liệu **không bị thay đổi** chứ không chỉ dựa vào status.
+Depending on architecture, this test can live at the service layer, method security tests, or integration tests; verify that data **remains unchanged** rather than checking status codes alone.
 
-### 12.4. WebTestClient: preflight và actual request trên Reactive
+### 12.4. WebTestClient: preflight and actual requests on Reactive
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -867,11 +867,11 @@ class ReactiveCorsCsrfBoundaryTest {
 }
 ~~~
 
-Các test mang tính hướng dẫn và cần điều chỉnh theo cấu hình WebFlux thật, dependency `spring-security-test`, endpoint và cách tạo principal. `WebTestClient`/`MockMvc` không hoàn toàn mô phỏng browser SOP, cookie `SameSite` hoặc third-party-cookie restrictions; để chứng minh quyền đọc response thực tế cần thêm test trên browser.
+These tests are illustrative and must be adapted to your real WebFlux setup, `spring-security-test` dependency, endpoints, and principal creation. `WebTestClient`/`MockMvc` do not fully emulate browser SOP, `SameSite` cookies, or third-party-cookie restrictions; proving real response readability requires browser testing too.
 
-## 13. Thực nghiệm với curl và DevTools
+## 13. Experimenting with curl and DevTools
 
-### 13.1. Kiểm tra preflight riêng
+### 13.1. Checking preflight separately
 
 ~~~bash
 curl -i -X OPTIONS "https://api.example.com/api/profile" \
@@ -880,9 +880,9 @@ curl -i -X OPTIONS "https://api.example.com/api/profile" \
   -H "Access-Control-Request-Headers: content-type,x-csrf-token"
 ~~~
 
-Không gắn cookie hay bearer token vào lệnh này. Đây là cách kiểm tra preflight không cần thông tin xác thực của actual request.
+Attach neither cookies nor bearer tokens to this command. This verifies preflights require no actual-request authentication credentials.
 
-Một origin khác:
+Another origin:
 
 ~~~bash
 curl -i -X OPTIONS "https://api.example.com/api/profile" \
@@ -890,9 +890,9 @@ curl -i -X OPTIONS "https://api.example.com/api/profile" \
   -H "Access-Control-Request-Method: PUT"
 ~~~
 
-CORS nên từ chối origin không tin cậy. Với bộ xử lý mặc định của Spring, preflight không phù hợp thường trả `403 Invalid CORS request`.
+CORS should reject untrusted origins. With Spring's default processor, invalid preflights usually return `403 Invalid CORS request`.
 
-### 13.2. Kiểm tra actual request và bảo mật server
+### 13.2. Checking actual requests and server security
 
 ~~~bash
 curl -i -X PUT "https://api.example.com/api/profile" \
@@ -901,102 +901,102 @@ curl -i -X PUT "https://api.example.com/api/profile" \
   --data '{"displayName":"Alice"}'
 ~~~
 
-Không có phiên đăng nhập/CSRF token, endpoint private phải bị từ chối theo security policy. Nếu gửi session thử nghiệm, tránh lộ ID phiên vào shell history, logs và transcript công khai.
+Without a login session/CSRF token, private endpoints must be rejected per security policy. If sending a test session, avoid leaking session IDs into shell history, logs, and public transcripts.
 
-Nếu actual response là 401/403 nhưng thiếu CORS headers cho app được phép, browser có thể báo lỗi CORS và không đọc được status. Đó là **hai vấn đề riêng**: security đã từ chối request và response CORS chưa được áp dụng nhất quán.
+If the actual response is 401/403 yet lacks CORS headers for an allowed app, the browser may report a CORS error and fail to read the status. Those are **two separate issues**: security rejected the request, and CORS headers were not consistently applied to error responses.
 
-### 13.3. DevTools giúp phân loại lỗi
+### 13.3. DevTools helps categorize failures
 
-1. Xác định **Origin** của trang đang chạy và URL API.
-2. Kiểm tra có OPTIONS preflight không; nếu có, xem `Access-Control-Request-Method` và `Access-Control-Request-Headers`.
-3. Nếu OPTIONS 401/403, kiểm tra CORS source, filter ordering, gateway và security chain trước khi thay đổi CSRF.
-4. Nếu OPTIONS thành công, kiểm tra actual PUT/POST có xuất hiện không.
-5. Nếu actual 401, kiểm tra session/token và authentication.
-6. Nếu actual 403, kiểm tra CSRF token, role/scope, ownership và tenant.
-7. Nếu actual 200 nhưng JS thấy lỗi CORS, kiểm tra ACAO/ACAC và response cuối qua proxy.
-8. Kiểm tra cookie bị chặn trong tab Cookies khi dùng `credentials: "include"`.
-9. Nếu yêu cầu đáng ngờ từ subdomain same-site, xem lại CSRF và quyền CORS của các origin có khả năng chạy JavaScript không tin cậy.
+1. Identify the **Origin** of the running page and the API URL.
+2. Check whether an `OPTIONS` preflight appears; if so, inspect `Access-Control-Request-Method` and `Access-Control-Request-Headers`.
+3. If `OPTIONS` gets 401/403, inspect the CORS source, filter ordering, gateway, and security chain before altering CSRF.
+4. If `OPTIONS` succeeds, verify whether the actual `PUT`/`POST` appears.
+5. If the actual call gets 401, inspect session/token and authentication.
+6. If the actual call gets 403, inspect CSRF token, role/scope, ownership, and tenant.
+7. If the actual call gets 200 yet JS sees a CORS error, inspect ACAO/ACAC and the final response through proxies.
+8. Check blocked cookies in the Cookies tab when using `credentials: "include"`.
+9. If suspicious requests come from a same-site subdomain, audit CSRF and CORS permissions on any origins capable of running untrusted JavaScript.
 
-`curl` không thực thi CORS/SOP của browser; nó chỉ giúp quan sát HTTP response. Không dùng `mode: "no-cors"` để “sửa” frontend: chế độ này tạo response opaque, không cho JS đọc JSON như mong đợi.
+`curl` does not enforce browser CORS/SOP; it only shows HTTP responses. Never use `mode: "no-cors"` to "fix" the frontend: that mode creates opaque responses and stops JS from reading JSON as intended.
 
-## 14. Những sai lầm thiết kế thường gặp
+## 14. Common design misconceptions
 
-| Sai lầm | Vì sao sai? | Hướng đúng |
+| Misconception | Why is it wrong? | Right approach |
 | --- | --- | --- |
-| “Không bật CORS là API không bị CSRF” | Form/navigation có thể gây request; CORS chủ yếu kiểm soát quyền đọc response | Duy trì CSRF protection cho các thao tác phù hợp |
-| “Preflight được phép nên PUT chắc chắn được phép” | Preflight chỉ xét Origin/method/headers; không xét user ownership | Giữ auth, CSRF và authorization cho actual request |
-| “CSRF token đúng thì user được sửa mọi bản ghi” | Token không mang quyền sở hữu tài nguyên | Kiểm tra object-level authorization ở service |
-| “Origin là app chính thức nên request là admin” | Origin không phải principal; client ngoài browser có thể giả Origin | Authentication và role/scope/ownership tại server |
-| “Dùng `SameSite=Lax` thì mọi CSRF biến mất” | Cross-origin same-site vẫn có thể gửi cookie; có các tình huống browser khác | SameSite là lớp bổ sung, không thay thế CSRF |
-| “`HttpOnly` ngăn browser gửi cookie trong request giả mạo” | HttpOnly ngăn JS đọc cookie, không ngăn browser tự gửi | CSRF token, SameSite và policy phù hợp |
-| “REST API luôn có thể tắt CSRF” | Phụ thuộc có browser-managed credentials hay không | Đánh giá toàn bộ các đường xác thực |
-| “`allowedOrigins("*")` + credentials là tiện lợi” | Không hợp lệ cho response `credentials: "include"` | Origin allowlist cụ thể |
-| “Phản chiếu mọi Origin là an toàn vì có CSRF” | Có thể cho trang lạ đọc dữ liệu GET private | CORS allowlist chặt và auth riêng |
-| “OPTIONS 403 thì tắt CSRF” | Có thể là CORS processor hoặc gateway từ chối preflight | Kiểm tra method/headers/chain thực tế |
-| “Frontend ẩn nút xóa là đủ” | Client có thể sửa request/ID | Server kiểm tra quyền thao tác |
-| “GET /api/delete là tiện” | GET không nên có side effect thay đổi trạng thái | Dùng method đúng và CSRF/authorization phù hợp |
-| “Browser báo CORS nghĩa là backend không xử lý gì” | Actual request có thể đã được xử lý rồi bị browser chặn đọc response | Kiểm tra Network và server audit logs |
-| “Không cần bảo vệ nếu có CSP” | CSP hạn chế nguồn script/tài nguyên, không thay auth/CSRF/authorization | Phòng vệ nhiều lớp |
+| "With CORS off, the API is immune to CSRF" | Forms/navigations can still send requests; CORS mainly controls response reading | Maintain CSRF protection for applicable operations |
+| "Preflight passed so PUT is definitely allowed" | Preflight checks Origin/method/headers only; not user ownership | Enforce auth, CSRF, and authorization on actual requests |
+| "Valid CSRF token lets the user edit any record" | Tokens carry no resource ownership rights | Enforce object-level authorization in services |
+| "Origin is the official app so the request is admin" | Origin is not a principal; non-browser clients can spoof Origin | Server-side authentication and role/scope/ownership checks |
+| "Using `SameSite=Lax` eliminates all CSRF" | Same-site cross-origin pages can still send cookies; other browser edge cases exist | SameSite is defense-in-depth, not a CSRF replacement |
+| "`HttpOnly` stops browsers from sending cookies in forged requests" | HttpOnly blocks JS reads, not automatic browser transmission | Use CSRF tokens, SameSite, and appropriate policies |
+| "REST APIs can always disable CSRF" | Depends on whether browser-managed credentials exist | Audit every authentication path |
+| "`allowedOrigins("*")` + credentials is convenient" | Invalid for `credentials: "include"` responses | Explicit origin allowlist |
+| "Reflecting all Origins is safe because CSRF is on" | Lets unfamiliar pages read private GET data | Tight CORS allowlist plus separate auth |
+| "OPTIONS 403 means turn off CSRF" | CORS processor or gateway may be rejecting preflight | Inspect actual method/headers/chain |
+| "Hiding the delete button on the frontend is enough" | Clients can craft requests or tamper with IDs | Server enforces action permissions |
+| "`GET /api/delete` is convenient" | GET must not trigger state-changing side effects | Use proper HTTP methods with CSRF/authorization |
+| "Browser reports CORS means backend did nothing" | Actual request may have executed before browser blocked response reading | Check Network and server audit logs |
+| "No extra protection needed if CSP exists" | CSP limits script/resource origins, not auth/CSRF/authorization | Defense in depth |
 
-## 15. Kết hợp cùng các lớp HTTP protection khác
+## 15. Combining with other HTTP protection layers
 
-Trong kiến trúc Spring Security, CORS, CSRF và authorization không hoạt động đơn độc.
+In Spring Security's architecture, CORS, CSRF, and authorization never operate in isolation.
 
-| Lớp bổ sung | Mục tiêu |
+| Additional layer | Goal |
 | --- | --- |
-| **TLS + HSTS** | Giảm rủi ro truy cập không bảo mật; giữ cookie `Secure` và đường truyền HTTPS |
-| **Session fixation protection** | Hạn chế nguy cơ kẻ tấn công áp đặt session ID trước đăng nhập |
-| **Cookie attributes** | `HttpOnly`, `Secure`, `SameSite`, Domain/Path giúp thu hẹp cách sử dụng cookie |
-| **CSP** | Hạn chế nơi script tải/chạy và các kết nối được phép qua `connect-src`, giảm một số đường XSS |
-| **HTTP firewall và request validation** | Từ chối các request bất thường trước lớp routing/bảo mật khi thích hợp |
-| **Authorization cấp object/tenant** | Chặn BOLA/IDOR, thực thi quyền thật theo dữ liệu server |
-| **Cache-Control và CDN policy** | Tránh shared cache làm lộ dữ liệu của user này cho user khác |
-| **Logging/audit** | Cho phép phân biệt preflight bị chặn, CSRF thất bại, request thiếu quyền và thao tác thành công |
+| **TLS + HSTS** | Reduces insecure access risks; preserves `Secure` cookies and HTTPS transport |
+| **Session fixation protection** | Limits the risk of attackers forcing a session ID before login |
+| **Cookie attributes** | `HttpOnly`, `Secure`, `SameSite`, Domain/Path narrow how cookies are used |
+| **CSP** | Restricts where scripts load/run and allowed connections via `connect-src`, reducing some XSS paths |
+| **HTTP firewall and request validation** | Rejects malformed requests before routing/security layers when appropriate |
+| **Object/tenant-level authorization** | Blocks BOLA/IDOR, enforcing real permissions over server data |
+| **Cache-Control and CDN policy** | Prevents shared caches from leaking one user's data to another |
+| **Logging/audit** | Distinguishes blocked preflights, CSRF failures, unauthorized requests, and successful actions |
 
-**XSS là điểm đặc biệt quan trọng.** Nếu attacker chạy được JavaScript bên trong frontend **được CORS tin cậy**, script đó có thể tận dụng các API và CSRF token mà frontend được phép sử dụng. CSP và chống XSS là phòng vệ riêng; CORS/CSRF không thay thế chúng. Authorization vẫn phải hạn chế tác động ở mức user/role/tài nguyên.
+**XSS is especially critical.** If an attacker runs JavaScript inside a frontend **trusted by CORS**, that script can leverage all APIs and CSRF tokens accessible to the frontend. CSP and XSS defenses are separate protections; CORS/CSRF do not replace them. Authorization must still limit impact at the user/role/resource level.
 
-## 16. Bài tập tình huống và lời giải
+## 16. Scenario exercises and solutions
 
-**Tình huống 1 — Form không cần CORS.** Trang lạ đặt form POST tới `https://api.example.com/api/profile/email`. Server không bật CORS cho trang đó. Điều này có bảo đảm email không bị sửa không?
+**Scenario 1 — Form requiring no CORS.** An unfamiliar page embeds a POST form targeting `https://api.example.com/api/profile/email`. The server has not enabled CORS for that page. Does this guarantee the email cannot be modified?
 
-**Lời giải:** Không. Browser có thể gửi form cross-origin mà không cần quyền CORS đọc response. Nếu cookie được gửi và backend thiếu CSRF protection, thay đổi có thể xảy ra. Server phải kiểm tra CSRF và quyền thực hiện thao tác.
+**Solution:** No. Browsers can submit cross-origin forms without CORS response-read permission. If cookies are attached and the backend lacks CSRF protection, the change can happen. The server must check CSRF and action permissions.
 
-**Tình huống 2 — Preflight thành công, PUT bị 403.** OPTIONS từ app trả 200 với ACAO/ACAC/Allow-Methods/Allow-Headers đúng. Actual PUT của Alice bị 403. Có cần mở rộng CORS không?
+**Scenario 2 — Preflight succeeds, PUT gets 403.** `OPTIONS` from the app returns 200 with valid ACAO/ACAC/Allow-Methods/Allow-Headers. Alice's actual `PUT` gets 403. Should CORS be widened?
 
-**Lời giải:** Không nên. CORS đã qua; cần kiểm tra authentication, CSRF token và authorization/ownership ở actual request.
+**Solution:** No. CORS already passed; inspect authentication, CSRF token, and authorization/ownership on the actual request.
 
-**Tình huống 3 — CSRF token đúng, tài nguyên sai chủ.** Alice gửi token hợp lệ nhưng đổi ID tài khoản từ 1001 sang 2002 của Bob. Server kiểm tra CSRF rồi cập nhật ngay. Lỗ hổng thuộc lớp nào?
+**Scenario 3 — Valid CSRF token, wrong resource owner.** Alice sends a valid token yet changes the account ID from 1001 to Bob's 2002. The server checks CSRF and immediately updates. Which vulnerability layer is this?
 
-**Lời giải:** **Broken Object Level Authorization/IDOR**. Backend thiếu kiểm tra ownership của account 2002 theo principal Alice.
+**Solution:** **Broken Object Level Authorization/IDOR**. The backend failed to verify ownership of account 2002 against Alice's principal.
 
-**Tình huống 4 — Same-site subdomain không tin cậy.** Trang tại `https://usercontent.example.com` do khách hàng kiểm soát. Cookie phiên API dùng `SameSite=Lax`. Có thể bỏ CSRF vì mọi trang khác origin đã bị CORS chặn không?
+**Scenario 4 — Untrusted same-site subdomain.** A page at `https://usercontent.example.com` is customer-controlled. The API session cookie uses `SameSite=Lax`. Can CSRF be removed because all cross-origin pages are blocked by CORS?
 
-**Lời giải:** Không. Các subdomain HTTPS có thể cùng site; SameSite không phải ranh giới giữa origin tin cậy và user-controlled origin. CORS không chặn mọi form request. Phải giữ CSRF và không cấp quyền CORS credentials cho subdomain không tin cậy.
+**Solution:** No. HTTPS subdomains can be same-site; SameSite is not a boundary between trusted origins and user-controlled origins. CORS does not block all form requests. Keep CSRF enabled and never grant credentialed CORS permissions to untrusted subdomains.
 
-**Tình huống 5 — Bearer token.** API chỉ chấp nhận bearer token được SPA đặt chủ động trong `Authorization`; không có cơ chế xác thực tự đính kèm bởi browser. Có phải cùng mức nguy cơ CSRF như session cookie?
+**Scenario 5 — Bearer tokens.** The API accepts only bearer tokens explicitly placed in `Authorization` by an SPA; no browser-auto-attached authentication mechanism exists. Does it face the exact same CSRF risk as session cookies?
 
-**Lời giải:** Không nhất thiết. Nguy cơ CSRF truyền thống có thể khác đáng kể; nhưng vẫn phải xem có đường xác thực browser-managed khác không, và xử lý XSS, lưu trữ token, CORS, authorization đầy đủ.
+**Solution:** Not necessarily. Traditional CSRF risks can differ significantly; still check whether any browser-managed authentication paths exist, and thoroughly address XSS, token storage, CORS, and authorization.
 
-**Tình huống 6 — Origin giả.** Curl gửi `Origin: https://admin.example.com` và một request xóa user. Có thể cho phép vì header ghi “admin” không?
+**Scenario 6 — Spoofed Origin.** Curl sends `Origin: https://admin.example.com` with a delete-user request. Can this be allowed because the header says "admin"?
 
-**Lời giải:** Không. Origin không xác thực danh tính và client ngoài browser có thể tự đặt. Server phải kiểm tra user/role/scope/quyền thao tác.
+**Solution:** No. `Origin` does not authenticate identity and non-browser clients can forge it. The server must verify user/role/scope/operation permissions.
 
-**Tình huống 7 — Lỗi CORS che 403.** API từ chối PUT vì CSRF nhưng frontend thấy `TypeError: Failed to fetch`. Tại sao?
+**Scenario 7 — CORS error masking 403.** The API rejects `PUT` due to CSRF, yet the frontend sees `TypeError: Failed to fetch`. Why?
 
-**Lời giải:** Actual error response có thể thiếu ACAO/ACAC phù hợp, hoặc gateway/filter đã sửa headers. Cần kiểm tra actual status qua Network/log và cấu hình CORS cả trên response lỗi.
+**Solution:** The actual error response may lack appropriate ACAO/ACAC headers, or a gateway/filter altered headers. Check actual status via Network/logs and configure CORS on error responses as well.
 
-**Tình huống 8 — Giấu nút quản trị.** Frontend không hiển thị nút xóa user cho role USER nhưng `DELETE /admin/users/{id}` không kiểm tra role ở server. CORS chỉ cho admin origin. Có đủ an toàn không?
+**Scenario 8 — Hiding admin buttons.** The frontend hides the delete-user button for role USER, yet `DELETE /admin/users/{id}` checks no role on the server. CORS allows only the admin origin. Is that safe enough?
 
-**Lời giải:** Không. Client có thể gọi endpoint trực tiếp hoặc thao túng request, và CORS không bảo vệ trước HTTP client ngoài browser. Server phải kiểm tra quyền quản trị.
+**Solution:** No. Clients can call endpoints directly or tamper with requests, and CORS does not protect against non-browser HTTP clients. The server must enforce admin permissions.
 
-**Tình huống 9 — OPTIONS 401.** Browser gửi OPTIONS cho `PUT application/json`; API đòi session ngay trên OPTIONS nên trả 401. Cần thêm CSRF token vào preflight không?
+**Scenario 9 — OPTIONS 401.** Browser sends `OPTIONS` for JSON `PUT`; the API demands a session directly on `OPTIONS` and returns 401. Should a CSRF token be added to the preflight?
 
-**Lời giải:** Không. Browser tạo preflight riêng, thường không mang credentials/token của actual request. Tích hợp CORS đủ sớm trước authentication; actual PUT vẫn kiểm tra CSRF.
+**Solution:** No. Browsers construct preflights separately and typically omit actual-request credentials/tokens. Integrate CORS early enough before authentication; the actual `PUT` still checks CSRF.
 
-**Tình huống 10 — GET bí mật.** Endpoint `GET /api/me` yêu cầu login, nhưng cho phép mọi Origin bằng cách phản chiếu ACAO cùng `Access-Control-Allow-Credentials: true`. CSRF có ngăn trang lạ đọc dữ liệu không?
+**Scenario 10 — Confidential GET.** Endpoint `GET /api/me` requires login, yet allows all Origins by echoing ACAO with `Access-Control-Allow-Credentials: true`. Does CSRF prevent unfamiliar pages from reading the data?
 
-**Lời giải:** Không. CSRF thường bảo vệ thao tác thay đổi trạng thái, không phải cơ chế giữ bí mật GET response. Khi cookie được browser gửi và CORS cấp quyền cho origin lạ, JavaScript của trang lạ có thể đọc dữ liệu. Cần thu hẹp CORS allowlist.
+**Solution:** No. CSRF generally protects state-changing actions, not the confidentiality of `GET` responses. When the browser sends cookies and CORS grants permission to an unfamiliar origin, JavaScript on that site can read the data. Tighten the CORS allowlist.
 
 ---
 
-**Ghi nhớ:** **CORS quản lý việc browser chia sẻ response cross-origin; CSRF bảo vệ thao tác dễ bị kích hoạt trái ý muốn bằng credentials tự gửi; authorization kiểm soát người dùng được thao tác với tài nguyên nào.** Ba cơ chế không thay thế nhau. Trong Spring Security, hãy cho preflight qua CORS đúng thứ tự, giữ CSRF phù hợp với session/bearer model, và kiểm tra quyền **trên server theo từng object/tenant**. Kết hợp cookie security, CSP, TLS/HSTS, HTTP firewall và kiểm thử độc lập cả trên Servlet lẫn WebFlux.
+**Remember:** **CORS governs browser sharing of cross-origin responses; CSRF protects operations vulnerable to unintended triggers via auto-sent credentials; authorization controls which resources a user may act on.** None of these three replaces another. In Spring Security, let preflights pass through CORS in the right order, keep CSRF aligned with your session/bearer model, and enforce permissions **server-side per object/tenant**. Combine cookie security, CSP, TLS/HSTS, HTTP firewall, and independent tests on both Servlet and WebFlux.

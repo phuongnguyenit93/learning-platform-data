@@ -1,66 +1,66 @@
-# Giới hạn khi ghi trực tiếp, cập nhật hàng loạt hoặc dùng driver
+# Limitations with Direct Writes, Bulk Updates, or Driver Access
 
-## 1. Callback chỉ bảo vệ những đường ghi thực sự đi qua nó
+## 1. Callbacks Only Protect Write Paths That Actually Pass Through Them
 
-Giả sử ứng dụng chuẩn hóa tên hiển thị bằng một `BeforeConvertCallback`: `" Lan "` trở thành `"Lan"`. Cùng ứng dụng đó có một tác vụ cập nhật hàng loạt dùng lệnh `$set`. Nếu tác vụ không đưa từng entity qua checkpoint tương ứng, callback chuẩn hóa không tự chạy trên mỗi bản ghi bị thay đổi trong database.
+Suppose an application normalizes display names using a `BeforeConvertCallback`: `" Lan "` becomes `"Lan"`. The same application has a bulk update job using `$set`. If the job does not pass each entity through the corresponding checkpoint, the normalization callback does not automatically run on every modified record in the database.
 
-Bài học thuộc chương **Vòng đời và callback** của module **SPRING_DATA_COMMONS**. Mục tiêu là nhận diện giới hạn của abstraction callback dùng chung, hiểu ảnh hưởng đến auditing, metadata, chuyển đổi và quy tắc nghiệp vụ, rồi chọn cách ghi phù hợp với khả năng từng store.
+This lesson belongs to the **Lifecycle and Callbacks** chapter of the **SPRING_DATA_COMMONS** module. The goal is to recognize the boundaries of the shared callback abstraction, understand impacts on auditing, metadata, conversion, and business rules, and choose write paths suited to each store's capabilities.
 
-Một callback đã đăng ký không phải trigger ở database. Nó được thành phần Spring Data gọi tại checkpoint cụ thể của một đường xử lý cụ thể. Một ứng dụng khác, một lệnh SQL trực tiếp hoặc driver native có thể thay đổi dữ liệu mà không gọi thành phần ấy.
+A registered callback is not a database trigger. It is invoked by a Spring Data component at a specific checkpoint along a specific processing path. Another application, a direct SQL statement, or a native driver can modify data without calling that component.
 
-Vì thế, câu hỏi cần đặt ra là: **thao tác này có entity đầu vào, có đi qua mapper và checkpoint callback tương ứng, hay chỉ gửi một lệnh thay đổi dữ liệu xuống store?**
+Therefore, the question to ask is: **does this operation take an input entity and pass through the mapper and corresponding callback checkpoint, or does it merely send a data-modification command to the store?**
 
-## 2. Phân biệt ba lớp trách nhiệm
+## 2. Separating Three Layers of Responsibility
 
 ```mermaid
 flowchart TD
-    A[Luồng ứng dụng] --> B[Đọc hoặc nhận entity rồi lưu qua pipeline có callback]
-    A --> C[Tạo query và lệnh cập nhật từng phần]
-    A --> D[Gọi driver hoặc câu lệnh native]
-    B --> E[Checkpoint, mapping và callback do module hỗ trợ]
+    A[Application flow] --> B[Read or receive entity and save via callback-enabled pipeline]
+    A --> C[Build query and partial update command]
+    A --> D[Invoke driver or native statement]
+    B --> E[Module-supported checkpoints, mapping, and callbacks]
     E --> F[Driver]
-    C --> G[Mapping query và update nếu API hỗ trợ]
+    C --> G[Map query and update if API supports it]
     G --> F
     D --> F
-    F --> H[Database và các ràng buộc thực sự được cấu hình]
+    F --> H[Database and actually configured constraints]
 ```
 
-Ba lớp không có cùng phạm vi:
+The three layers do not share the same scope:
 
-| Lớp | Ví dụ trách nhiệm | Điều không tự được suy ra |
+| Layer | Example Responsibilities | What Cannot Be Automatically Assumed |
 | --- | --- | --- |
-| Ứng dụng và domain | Chuẩn hóa, quyền truy cập, chuyển trạng thái | Mọi đường ghi đều gọi cùng một service |
-| Spring Data | Mapping, callback, auditing tại checkpoint được hỗ trợ | Mọi API ghi đều đi qua cùng chuỗi callback |
-| Database | Unique index, constraint, schema validation hoặc trigger nếu có | Database hiểu mọi invariant nằm trong Java |
+| Application and domain | Normalization, access permissions, state transitions | Every write path calls the exact same service |
+| Spring Data | Mapping, callbacks, auditing at supported checkpoints | Every write API goes through the same callback chain |
+| Database | Unique indexes, constraints, schema validation, or triggers if any | The database knows every invariant living in Java |
 
-Commons cung cấp cơ chế callback; các module xác định interface checkpoint, đối số và điểm gọi trong luồng xử lý. Callback đồng bộ và reactive cũng thuộc các đường tích hợp tương ứng. [Spring Data Commons: Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html).
+Commons provides the callback mechanism; modules determine checkpoint interfaces, arguments, and invocation points in the processing flow. Synchronous and reactive callbacks also belong to their respective integration paths. [Spring Data Commons: Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html).
 
-Nếu yêu cầu phải có hiệu lực với mọi writer, cần xác định cách bảo đảm yêu cầu đó ở từng lớp. Chỉ đặt quy tắc trong callback không chứng minh writer bên ngoài ứng dụng đã bị ràng buộc.
+If a requirement must hold across all writers, identify how that requirement is enforced at each layer. Placing a rule solely in a callback does not prove external writers are constrained.
 
-## 3. Không đánh đồng mọi cách ghi
+## 3. Do Not Equate All Write Approaches
 
-Bảng dưới dùng MongoDB làm ví dụ chính. Các dòng mô tả đường API cần kiểm tra, không phải hợp đồng chung cho mọi store hoặc mọi phiên bản.
+The table below uses MongoDB as the primary example. Rows describe API paths to inspect, not a universal contract across all stores or all versions.
 
-| Đường ghi | Đầu vào chính | Cách hiểu về callback |
+| Write Path | Primary Input | How to View Callbacks |
 | --- | --- | --- |
-| Repository `save(entity)` | Entity | Đi theo luồng lưu của module; callback cần được đăng ký đúng |
-| Template `insert(entity)` hoặc `save(entity)` | Entity | Có thể là đường chuẩn có callback; gọi template không tự đồng nghĩa bỏ qua callback |
-| Repository `saveAll(entities)` | Tập entity | Cần xem implementation của module; không đồng nhất với native bulk update |
-| Template `updateFirst` hoặc `updateMulti` bằng `Query` và `Update` | Điều kiện và lệnh cập nhật | Không nạp từng entity đích để chạy callback lưu trên từng bản ghi |
-| `BulkOperations.insert(entity)` | Entity hoặc tập entity | Phải xem khả năng callback của loại thao tác và phiên bản cụ thể |
-| `BulkOperations.updateOne/updateMulti` | Query và update definition | Không phải vòng đọc, sửa rồi lưu từng entity |
-| Driver `MongoCollection.updateMany` | BSON filter và BSON update | Không tự gọi dispatcher entity callback của Spring Data |
-| Script hoặc công cụ quản trị database | Câu lệnh của store | Ngoài pipeline Java, trừ khi có cơ chế phối hợp được thiết kế riêng |
+| Repository `save(entity)` | Entity | Follows the module's save flow; callbacks must be properly registered |
+| Template `insert(entity)` or `save(entity)` | Entity | Can be a standard callback-enabled path; calling template does not mean bypassing callbacks |
+| Repository `saveAll(entities)` | Collection of entities | Check module implementation; not identical to native bulk updates |
+| Template `updateFirst` or `updateMulti` with `Query` and `Update` | Criteria and update command | Does not load each target entity to run save callbacks per record |
+| `BulkOperations.insert(entity)` | Entity or entity collection | Must check callback behavior for that operation type and specific version |
+| `BulkOperations.updateOne/updateMulti` | Query and update definition | Not a read-modify-save loop over individual entities |
+| Driver `MongoCollection.updateMany` | BSON filter and BSON update | Does not automatically invoke Spring Data's entity callback dispatcher |
+| Scripts or database admin tools | Store commands | Outside the Java pipeline unless a custom coordination mechanism is designed |
 
-MongoDB mô tả lifecycle hooks quanh các thao tác entity như insert và save của template. Do đó, không nên dùng một quy tắc đơn giản như “repository có callback, template không có”. [Spring Data MongoDB: Lifecycle Events](https://docs.spring.io/spring-data/mongodb/reference/mongodb/lifecycle-events.html).
+MongoDB documents lifecycle hooks around entity operations such as template insert and save. Therefore, do not use an oversimplified rule like "repositories have callbacks, templates do not". [Spring Data MongoDB: Lifecycle Events](https://docs.spring.io/spring-data/mongodb/reference/mongodb/lifecycle-events.html).
 
-Ngược lại, một method nằm trong repository vẫn có thể thực hiện modifying query trực tiếp. Tên lớp hoặc interface phía gọi không đủ để kết luận; cần nhìn thao tác thực sự được thực thi.
+Conversely, a method on a repository can still execute a direct modifying query. The calling class or interface name is not enough to conclude; look at the operation actually executed.
 
-## 4. Ví dụ: quy tắc chuẩn hóa bị bỏ qua bởi lệnh cập nhật
+## 4. Example: Normalization Rule Bypassed by an Update Command
 
-### 4.1. Domain và một chính sách dùng chung
+### 4.1. Domain and a Shared Policy
 
-Các ví dụ dùng Java 17 và Spring Data MongoDB với dependency Spring tương thích. Mỗi kiểu `public` được đặt ở tệp Java riêng khi thực hành.
+The examples use Java 17 and Spring Data MongoDB with compatible Spring dependencies. Each `public` type goes in its own Java file in practice.
 
 ```java
 import java.time.Instant;
@@ -82,7 +82,7 @@ public record MemberProfile(
 }
 ```
 
-Auditing annotations chỉ có tác dụng theo hạ tầng auditing đã được bật và cấu hình phù hợp. Chúng không tự biến trường tương ứng thành dữ liệu do database luôn cập nhật.
+Auditing annotations only take effect when auditing infrastructure is enabled and configured properly. They do not automatically turn the corresponding fields into values always updated by the database.
 
 ```java
 public final class DisplayNamePolicy {
@@ -92,21 +92,21 @@ public final class DisplayNamePolicy {
 
     public static String normalize(String raw) {
         if (raw == null) {
-            throw new IllegalArgumentException("Tên hiển thị bắt buộc");
+            throw new IllegalArgumentException("Display name is required");
         }
 
         String normalized = raw.strip();
         if (normalized.isEmpty() || normalized.length() > 100) {
-            throw new IllegalArgumentException("Tên hiển thị không hợp lệ");
+            throw new IllegalArgumentException("Invalid display name");
         }
         return normalized;
     }
 }
 ```
 
-Giới hạn độ dài ở đây là chính sách minh họa của ứng dụng, tính theo `String.length()`. Nếu sản phẩm định nghĩa độ dài theo ký tự hiển thị hoặc quy tắc Unicode khác, cần một hợp đồng cụ thể hơn.
+The length limit here is an illustrative application policy measured by `String.length()`. If a product defines length by visible characters or other Unicode rules, a more specific contract is needed.
 
-### 4.2. Callback cho đường lưu entity
+### 4.2. Callback for the Entity Save Path
 
 ```java
 import org.springframework.data.mongodb.core.mapping.event.BeforeConvertCallback;
@@ -131,9 +131,9 @@ public final class NormalizeProfileCallback
 }
 ```
 
-Khi đường lưu entity thực sự gọi callback này, kết quả mới được dùng cho bước tiếp theo. Callback giữ lại tenant, trạng thái, audit và version thay vì vô tình làm mất chúng khi tạo record mới.
+When an entity save path actually invokes this callback, the new result is used for the next step. The callback preserves tenant, status, audit, and version instead of accidentally dropping them when creating the new record.
 
-### 4.3. Một lệnh update không có entity đích trong bộ nhớ
+### 4.3. An Update Command Without an In-Memory Target Entity
 
 ```java
 import static org.springframework.data.mongodb.core.query.Criteria.where;
@@ -147,13 +147,13 @@ var update = new Update().set("displayName", " Lan ");
 template.updateFirst(query, update, MemberProfile.class);
 ```
 
-Đoạn này giả định `template` là `MongoOperations` đã cấu hình. Nó gửi điều kiện và phép gán, không đọc `MemberProfile` để đưa qua normalizer cho mỗi bản ghi phù hợp. Không có cơ sở để kỳ vọng `" Lan "` tự trở thành `"Lan"` chỉ vì bean callback tồn tại.
+This snippet assumes `template` is a configured `MongoOperations`. It sends a condition and assignment without reading `MemberProfile` to pass through the normalizer for each matching record. There is no basis to expect `" Lan "` to automatically become `"Lan"` solely because a callback bean exists.
 
-Việc truyền `MemberProfile.class` vẫn có ý nghĩa cho metadata mapping, chẳng hạn property `id` và tên collection. **Còn mapping không đồng nghĩa còn toàn bộ callback lưu entity.**
+Passing `MemberProfile.class` still matters for mapping metadata, such as the `id` property and collection name. **Yet mapping does not equate to running the full entity save callback chain.**
 
-## 5. Viết command cập nhật có hợp đồng tường minh
+## 5. Writing Update Commands with Explicit Contracts
 
-Khi chọn update từng phần để tránh đọc rồi ghi toàn bộ entity, đưa những trách nhiệm cần thiết vào command. Ví dụ sau chủ động thực hiện chuẩn hóa, điều kiện tenant, trạng thái, audit và kiểm tra version cho một bản ghi.
+When choosing partial updates to avoid reading and rewriting the whole entity, put the required responsibilities into the command. The example below explicitly handles normalization, tenant filtering, status, auditing, and version checking for a single record.
 
 ```java
 import static org.springframework.data.mongodb.core.query.Criteria.where;
@@ -185,7 +185,7 @@ public final class ProfileWriteService {
         requireText(tenantId, "tenantId");
         requireText(actor, "actor");
         if (expectedVersion < 0) {
-            throw new IllegalArgumentException("Version không hợp lệ");
+            throw new IllegalArgumentException("Invalid version");
         }
 
         String name = DisplayNamePolicy.normalize(rawDisplayName);
@@ -206,11 +206,11 @@ public final class ProfileWriteService {
                 query, update, MemberProfile.class);
 
         if (!result.wasAcknowledged()) {
-            throw new IllegalStateException("Cần write concern có xác nhận");
+            throw new IllegalStateException("Acknowledged write concern required");
         }
         if (result.getMatchedCount() != 1) {
             throw new IllegalStateException(
-                    "Không có hồ sơ phù hợp tenant, trạng thái và version");
+                    "No profile matched tenant, status, and version");
         }
     }
 
@@ -230,51 +230,51 @@ public final class ProfileWriteService {
         UpdateResult result = template.updateMulti(
                 query, update, MemberProfile.class);
         if (!result.wasAcknowledged()) {
-            throw new IllegalStateException("Cần write concern có xác nhận");
+            throw new IllegalStateException("Acknowledged write concern required");
         }
         return result;
     }
 
     private static void requireText(String value, String label) {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException(label + " bắt buộc");
+            throw new IllegalArgumentException(label + " is required");
         }
     }
 }
 ```
 
-`tenantId` và `actor` ở đây phải đến từ lớp ứng dụng đã xác minh danh tính và quyền thực hiện thao tác. Kiểm tra không rỗng không phải kiểm tra quyền. Command không cho phép người dùng tự nhận một tenant bất kỳ chỉ bằng cách điền tham số.
+`tenantId` and `actor` here must come from an application layer that has verified identity and authorization for the operation. Non-empty validation is not authorization checking. Commands must not let users claim an arbitrary tenant simply by supplying a parameter.
 
-Tên property được dùng cùng domain type để template áp dụng mapping phù hợp. Với API chỉ nhận collection name và không có domain metadata, các hỗ trợ về tên field, kiểu ID hoặc version có thể khác. [API MongoOperations](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/MongoOperations.html).
+Property names are used alongside the domain type so the template applies appropriate mapping. With APIs that only accept a collection name and lack domain metadata, support for field names, ID types, or versions may differ. [MongoOperations API](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/MongoOperations.html).
 
-Đây là command được thiết kế riêng, không phải cách gọi thủ công normalizer, auditing callback rồi giả lập toàn bộ pipeline `save`. Chính sách thuần `DisplayNamePolicy` được tái sử dụng bởi cả callback lẫn command để giảm khả năng hai đường ghi chuẩn hóa khác nhau.
+This is an explicitly designed command, not a manual call to the normalizer and auditing callback to simulate the entire `save` pipeline. The pure `DisplayNamePolicy` is reused by both the callback and the command to reduce the risk of two write paths normalizing differently.
 
-## 6. Version tăng không đồng nghĩa có optimistic locking đầy đủ
+## 6. Incrementing Version Does Not Mean Full Optimistic Locking
 
-Một số typed update của MongoTemplate có thể tự tăng property `@Version` khi update chưa khai báo nó. Hỗ trợ đó thuộc API update và metadata của module, không chứng minh callback đã chạy. [Spring Data MongoDB: Updating Documents](https://docs.spring.io/spring-data/mongodb/reference/mongodb/template-crud-operations.html).
+Some typed updates in MongoTemplate can automatically increment the `@Version` property when the update does not declare it. That support belongs to the module's update API and metadata, and does not prove callbacks ran. [Spring Data MongoDB: Updating Documents](https://docs.spring.io/spring-data/mongodb/reference/mongodb/template-crud-operations.html).
 
-Cần phân biệt hai hợp đồng:
+Distinguish two contracts:
 
-| Hành vi | Điều nó bảo đảm |
+| Behavior | What It Guarantees |
 | --- | --- |
-| Tăng version sau update | Bản ghi có số version mới |
-| Đưa expected version vào điều kiện, kiểm tra số bản ghi khớp | Có cơ sở phát hiện lệnh dựa trên phiên bản không còn phù hợp |
+| Incrementing version after update | Record holds a new version number |
+| Including expected version in criteria and checking matched count | Basis to detect a command built on a stale version |
 
-`renameActiveProfile` thực hiện cả predicate version và phép tăng version. Nếu không khớp, phương thức từ chối thay vì báo thành công. Tuy nhiên, số bản ghi khớp bằng không có thể do không tồn tại ID, sai tenant, trạng thái không hợp lệ hoặc version đã thay đổi. Ví dụ không cố phân biệt các nguyên nhân ấy bằng một lần ghi.
+`renameActiveProfile` performs both the version predicate and the version increment. If there is no match, the method rejects instead of reporting success. However, a matched count of zero can result from a non-existent ID, wrong tenant, invalid status, or changed version. The example does not try to distinguish those causes in a single write.
 
-Ngược lại, `archiveActiveProfiles` cố ý chọn mọi hồ sơ ACTIVE của tenant tại thời điểm xử lý. Nó tăng version nhưng không so sánh với một tập expected version của từng hồ sơ. Không gọi đây là kiểm tra optimistic locking riêng cho từng entity mà người dùng đã đọc trước đó.
+Conversely, `archiveActiveProfiles` deliberately targets all ACTIVE profiles of the tenant at execution time. It increments version without comparing against a per-profile expected version set. Do not call this per-entity optimistic locking for records a user previously read.
 
-Nếu yêu cầu nghiệp vụ cần expected version khác nhau cho từng bản ghi, phải thiết kế các lệnh điều kiện tương ứng và cách đối chiếu kết quả. Chỉ thêm `.inc("version", 1)` vào một update hàng loạt chưa đủ.
+If business requirements demand a distinct expected version per record, design corresponding conditional commands and result-reconciliation logic. Simply adding `.inc("version", 1)` to a bulk update is insufficient.
 
-## 7. Bulk insert, bulk replace và bulk update không cùng một đường
+## 7. Bulk Insert, Bulk Replace, and Bulk Update Do Not Share One Path
 
-### 7.1. Không dùng quy tắc “mọi bulk đều bỏ callback”
+### 7.1. Do Not Use the Rule "All Bulk Operations Skip Callbacks"
 
-Trong implementation `DefaultBulkOperations` trên nhánh mã nguồn được dẫn, insert và replace có entity nguồn, gọi before-convert rồi tạo write model; các insert/replace còn có đường gọi callback quanh save. Update bằng query và update definition tạo update model theo một đường khác, không nạp entity đích. [Mã nguồn DefaultBulkOperations](https://raw.githubusercontent.com/spring-projects/spring-data-mongodb/main/spring-data-mongodb/src/main/java/org/springframework/data/mongodb/core/DefaultBulkOperations.java).
+In the `DefaultBulkOperations` implementation on the referenced source branch, insert and replace have source entities, invoke before-convert, and build write models; inserts/replaces also have paths invoking save-related callbacks. Updates via query and update definition build update models along a different path without loading target entities. [DefaultBulkOperations Source](https://raw.githubusercontent.com/spring-projects/spring-data-mongodb/main/spring-data-mongodb/src/main/java/org/springframework/data/mongodb/core/DefaultBulkOperations.java).
 
-Đây là bằng chứng về implementation cụ thể, không phải cam kết rằng mọi bản Spring Data MongoDB đang được triển khai có cùng hành vi. Khi dự án chưa nêu phiên bản, cần kiểm tra đúng phiên bản và loại thao tác thay vì gắn một kết luận chung vào từ “bulk”.
+This is evidence about a concrete implementation, not a guarantee that every deployed version of Spring Data MongoDB behaves identically. When a project's version is unspecified, verify the exact version and operation type instead of attaching a blanket conclusion to the word "bulk".
 
-Ví dụ một batch trộn nhiều loại thao tác:
+Example of a batch mixing multiple operation types:
 
 ```java
 import org.springframework.data.mongodb.core.BulkOperations;
@@ -285,25 +285,25 @@ bulk.updateMulti(activeProfilesQuery, archiveUpdate);
 var result = bulk.execute();
 ```
 
-Các biến `newProfile`, `activeProfilesQuery`, `archiveUpdate` phải được chuẩn bị theo hợp đồng ứng dụng. Việc insert trong cùng batch có thể có entity callback không làm updateMulti tự có một entity callback cho từng bản ghi đích.
+`newProfile`, `activeProfilesQuery`, and `archiveUpdate` must be prepared per the application contract. The fact that insert in the same batch may invoke entity callbacks does not give `updateMulti` per-record entity callbacks on target records.
 
-### 7.2. Kết quả và version của bulk cũng cần hợp đồng riêng
+### 7.2. Bulk Results and Versions Also Need Separate Contracts
 
-API `BulkOperations` lưu ý các thao tác cần kết quả riêng từng operation, chẳng hạn optimistic locking qua `@Version`, không được hỗ trợ theo cùng cơ chế lưu entity thông thường. [API BulkOperations](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/BulkOperations.html).
+The `BulkOperations` API notes that operations requiring per-operation results, such as optimistic locking via `@Version`, are not supported via the same mechanism as regular entity saves. [BulkOperations API](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/BulkOperations.html).
 
-Nếu tự thêm version predicate vào các update model, vẫn phải giải quyết cách phát hiện operation nào không khớp. Một tổng số matched records không tự chỉ ra ID nào thất bại trong một batch nhiều lệnh.
+If you manually add version predicates to update models, you must still solve how to detect which operation failed to match. A total matched-records count does not itself identify which ID failed inside a multi-command batch.
 
-Bulk mode `ORDERED` nói đến chế độ thực thi các operation trong batch, không phải transaction bao trùm và cũng không phải `@Order` của callback. Một lô lỗi giữa chừng cần được đối chiếu với phần kết quả đã thực hiện, thay vì mặc nhiên coi tất cả thành công hoặc tất cả bị hoàn tác.
+Bulk mode `ORDERED` refers to the execution mode of operations inside the batch, not an enclosing transaction and not callback `@Order`. A batch failing partway through must be reconciled against the executed portion rather than assuming all succeeded or all were rolled back.
 
-## 8. Driver native: không có pipeline entity của Spring Data tự động
+## 8. Native Driver: No Automatic Spring Data Entity Pipeline
 
-MongoDB Java driver nhận filter và update document trên `MongoCollection`; `updateOne` và `updateMany` thực hiện thay đổi trên các document phù hợp. [MongoDB Java Driver: Update Documents](https://www.mongodb.com/docs/drivers/java/sync/current/crud/update-documents/).
+The MongoDB Java driver accepts filter and update documents on `MongoCollection`; `updateOne` and `updateMany` apply modifications to matching documents. [MongoDB Java Driver: Update Documents](https://www.mongodb.com/docs/drivers/java/sync/current/crud/update-documents/).
 
-Ví dụ sau là một đoạn thao tác driver, giả định:
+The following example is a driver snippet assuming:
 
-- `profiles` là `MongoCollection<Document>` đã được cung cấp.
-- Schema lưu `_id` dưới dạng String, `version` là số, các field dùng đúng tên bên dưới.
-- `id`, `tenantId`, `actor`, `expectedVersion` đã được kiểm tra; `rawDisplayName` là đầu vào cần chuẩn hóa và `now` là `Instant` của command.
+- `profiles` is an already-supplied `MongoCollection<Document>`.
+- The schema stores `_id` as a String, `version` as a number, and fields use the exact names below.
+- `id`, `tenantId`, `actor`, and `expectedVersion` have already been validated; `rawDisplayName` is the input to normalize and `now` is the command's `Instant`.
 
 ```java
 import static com.mongodb.client.model.Filters.and;
@@ -327,118 +327,118 @@ UpdateResult result = profiles.updateOne(
                 inc("version", 1L)));
 
 if (!result.wasAcknowledged() || result.getMatchedCount() != 1) {
-    throw new IllegalStateException("Lệnh driver không xác nhận được cập nhật");
+    throw new IllegalStateException("Driver command failed to confirm update");
 }
 ```
 
-Đoạn này tự chuẩn hóa và tự ghi metadata; không có hành vi ấy chỉ vì domain Java có annotation. `Date.from(now)` được dùng để biểu diễn thời điểm thành BSON date theo schema ví dụ, thay vì giả định driver raw document sử dụng mọi converter của Spring Data.
+This snippet performs its own normalization and writes metadata itself; none of that behavior occurs automatically just because the Java domain type has annotations. `Date.from(now)` is used to represent the timestamp as a BSON date per the example schema, rather than assuming raw-document driver calls use all Spring Data converters.
 
-Khi gọi raw driver, `@Field` alias, custom conversions, cách biểu diễn ID và enum của Spring Data không tự áp dụng cho BSON bạn tạo bằng tay. Driver có codec riêng; codec có được cấu hình để làm một việc cụ thể hay không là một hợp đồng khác.
+When calling the raw driver, `@Field` aliases, custom conversions, ID representations, and Spring Data enum mappings do not automatically apply to hand-built BSON. The driver has its own codecs; whether a codec is configured to perform a specific conversion is a separate contract.
 
-Một lệnh driver lấy collection qua template vẫn là lệnh driver ở điểm thực thi. Được cấp collection từ một bean Spring không tự làm mỗi `updateOne` đi qua normalizer, auditing hoặc dispatcher callback của mapper.
+A driver command obtained via a template collection is still a driver command at execution time. Obtaining the collection from a Spring bean does not automatically send every `updateOne` through the mapper's normalizers, auditing, or callback dispatcher.
 
-## 9. Auditing, validation và sự kiện cần được xem xét riêng
+## 9. Auditing, Validation, and Events Must Be Evaluated Separately
 
-### 9.1. Auditing fields không tự được điền ở mọi update
+### 9.1. Auditing Fields Are Not Automatically Populated on Every Update
 
-`@LastModifiedDate` và `@LastModifiedBy` mô tả metadata phục vụ hạ tầng auditing tương ứng. Khi đường ghi không gọi thành phần auditing đó, lệnh update phải ghi các field cần thiết hoặc dùng một cơ chế khác đã được ứng dụng thiết kế.
+`@LastModifiedDate` and `@LastModifiedBy` describe metadata serving the corresponding auditing infrastructure. When a write path does not invoke that auditing component, update commands must write the necessary fields themselves or use another application-designed mechanism.
 
-Cần thống nhất nguồn thời gian và nguồn actor giữa các đường ghi. Dùng `Clock` giúp kiểm thử thời điểm; actor cần phản ánh người dùng hoặc tác vụ hệ thống thực sự thực hiện command.
+Keep time sources and actor sources consistent across write paths. Using `Clock` aids timestamp testing; actor should reflect the user or system task actually executing the command.
 
-Với upsert, nhánh tạo mới còn cần dữ liệu tạo và các giá trị bắt buộc của entity mới. Metadata chỉ dành cho update chưa chắc đủ cho bản ghi được insert. Nếu dùng `$setOnInsert`, phải thiết kế rõ trường nào chỉ gán khi tạo, trường nào thay ở mỗi lần cập nhật và ràng buộc chống tạo trùng.
+With upserts, the insert branch also requires creation data and mandatory fields of a new entity. Update-only metadata may not suffice for an inserted record. When using `$setOnInsert`, explicitly design which fields are set only on creation, which change on every update, and constraints preventing duplicates.
 
-### 9.2. Không chạy validator của entity không có nghĩa bỏ mọi ràng buộc
+### 9.2. Skipping Entity Validators Does Not Mean Abandoning All Constraints
 
-Lệnh trực tiếp không tự gọi Bean Validation hay validator nằm trong callback nếu API không tích hợp chúng. Ngược lại, unique index, constraint hoặc schema validation thực sự cấu hình ở database vẫn là những cơ chế độc lập.
+Direct commands do not automatically run Bean Validation or validators inside callbacks unless the API integrates them. Conversely, unique indexes, constraints, or schema validation actually configured in the database remain independent mechanisms.
 
-Ví dụ, chuẩn hóa tên hiển thị là quy tắc Java của bài. Database chỉ biết từ chối dạng dữ liệu nào nếu có cấu hình tương ứng; nó không đọc `DisplayNamePolicy` để suy ra giới hạn.
+For example, display-name normalization is a Java rule in this lesson. The database only knows to reject certain shapes of data if configured accordingly; it does not read `DisplayNamePolicy` to infer limits.
 
-Nếu invariant phụ thuộc trạng thái hiện tại, một phép kiểm tra Java trước khi ghi có thể bị cạnh tranh cập nhật. Cần đưa điều kiện phù hợp vào lệnh, hoặc dùng cách đọc, khóa, version và transaction mà store hỗ trợ.
+If an invariant depends on current state, a Java check prior to writing can race with concurrent updates. Put appropriate conditions into the command itself, or use read, locking, version, and transaction mechanisms supported by the store.
 
-### 9.3. Callback, domain event và change stream khác nhau
+### 9.3. Callbacks, Domain Events, and Change Streams Differ
 
-Một database bị thay đổi không tự làm Spring Data phát domain event của aggregate trong bộ nhớ. Việc một callback có chạy cũng không đồng nghĩa mọi cơ chế sự kiện khác đã được gọi.
+A database being modified does not automatically make Spring Data publish in-memory aggregate domain events. A callback running also does not mean every other event mechanism was invoked.
 
-Nếu ứng dụng cập nhật projection, xóa cache hoặc gửi thông báo thông qua đường lưu entity, hãy kiểm tra tác vụ bulk và driver có thực hiện trách nhiệm tương ứng hay không. Change stream hoặc CDC có thể là một thiết kế riêng, nhưng không phải bản sao tự động của callback Java.
+If the application updates projections, invalidates caches, or sends notifications via the entity save path, verify whether bulk jobs and driver commands fulfill the corresponding responsibilities. Change streams or CDC can be a separate design, yet they are not automatic replicas of Java callbacks.
 
-Một callback sau ghi cũng chưa chứng minh transaction đã commit. Nếu cần liên kết hành động ngoài database với giao dịch, chọn cơ chế sau commit hoặc mô hình lưu sự kiện phù hợp với yêu cầu ứng dụng.
+A post-write callback also does not prove the transaction committed. If external actions must tie to transactions, choose an after-commit mechanism or event-storage model matching application requirements.
 
-## 10. Cập nhật nhiều bản ghi không tự nguyên tử cho cả tập
+## 10. Multi-Record Updates Are Not Automatically Atomic Across the Whole Set
 
-MongoDB bảo đảm atomicity ở mức một document cho phép ghi tương ứng; cập nhật nhiều document không tự thành một thao tác nguyên tử cho toàn bộ tập. Tài liệu cũng khuyến nghị đưa giá trị hiện tại mong đợi vào filter để kiểm soát cạnh tranh cập nhật. [MongoDB: Atomicity and Transactions](https://www.mongodb.com/docs/manual/core/write-operations-atomicity/).
+MongoDB guarantees atomicity at the single-document level for corresponding writes; updating multiple documents does not automatically become one atomic operation across the entire set. Documentation also recommends putting expected current values into filters to control concurrent updates. [MongoDB: Atomicity and Transactions](https://www.mongodb.com/docs/manual/core/write-operations-atomicity/).
 
-Với `archiveActiveProfiles`, mỗi bản ghi được chọn phải còn trạng thái ACTIVE theo filter khi thao tác áp dụng. Điều này giúp giới hạn phép chuyển trạng thái, nhưng không tạo một snapshot cố định chứa mọi hồ sơ tại đầu job.
+With `archiveActiveProfiles`, each selected record must still be ACTIVE per the filter when the operation applies. This bounds state transitions, yet does not create a fixed snapshot containing every profile at job start.
 
-Nếu lỗi xảy ra hoặc mất kết nối, không suy ra mọi bản ghi chưa thay đổi. Cần đối chiếu kết quả, lỗi của API và trạng thái thực tế trước khi quyết định retry.
+If an error occurs or the connection drops, do not assume no records changed. Reconcile results, API errors, and actual state before deciding to retry.
 
-Một command `$set status=ARCHIVED` có filter `status=ACTIVE` thường dễ thiết kế chạy lại hơn một command tăng bộ đếm mà không có điều kiện chống thực hiện lặp. Tuy vậy, vẫn phải kiểm tra ý nghĩa audit, version và tập bản ghi mới xuất hiện giữa các lần chạy.
+A `$set status=ARCHIVED` command with filter `status=ACTIVE` is generally easier to make safely retryable than an unconditional counter increment without idempotency conditions. Even so, check the meaning of audit fields, versions, and newly appearing matching records between runs.
 
-Nếu nghiệp vụ yêu cầu toàn bộ nhóm cùng thành công hoặc cùng thất bại, cần thiết kế transaction phù hợp với store và giới hạn triển khai. Bulk, callback order và tên method `saveAll` không tự cung cấp cùng một bảo đảm transaction.
+If business logic requires the entire group to succeed or fail together, design transactions matching the store and deployment constraints. Bulk mode, callback order, and the method name `saveAll` do not themselves provide identical transaction guarantees.
 
-## 11. Giới hạn tương tự ở JDBC và JPA, với cơ chế riêng
+## 11. Similar Limitations in JDBC and JPA, with Store-Specific Mechanisms
 
-### 11.1. Spring Data JDBC modifying query
+### 11.1. Spring Data JDBC Modifying Queries
 
-Tài liệu JDBC nêu rằng modifying query được thực thi trực tiếp với database, không gọi events hoặc callbacks; audit fields cần được cập nhật trong query nếu muốn thay đổi chúng. [Spring Data JDBC: Modifying Queries](https://docs.spring.io/spring-data/relational/reference/jdbc/query-methods.html).
+JDBC documentation notes that modifying queries execute directly against the database without invoking events or callbacks; audit fields must be updated in the query if you want them changed. [Spring Data JDBC: Modifying Queries](https://docs.spring.io/spring-data/relational/reference/jdbc/query-methods.html).
 
-Điều này cho thấy ngay cả method được khai báo trong repository cũng có thể có hợp đồng khác với lưu aggregate. Câu SQL trực tiếp cần tự chứa điều kiện tenant, trạng thái, version và metadata theo yêu cầu ứng dụng.
+This shows that even methods declared on a repository can have a different contract from aggregate saves. Direct SQL statements must include tenant, status, version, and metadata conditions as required by the application.
 
-### 11.2. JPA bulk operation và entity lifecycle
+### 11.2. JPA Bulk Operations and Entity Lifecycle
 
-JPA có lifecycle do persistence provider quản lý; không đồng nhất nó với interface `EntityCallback` của Commons. Tài liệu Spring Data JPA phân biệt derived delete tải các entity rồi xóa từng entity với JPQL bulk delete thực hiện trực tiếp, không gọi lifecycle callback trên từng instance theo cách đó. [Spring Data JPA: Derived Delete Queries](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html).
+JPA has a lifecycle managed by the persistence provider; do not equate it with Commons' `EntityCallback` interface. Spring Data JPA documentation distinguishes derived deletes that load entities and delete each entity from JPQL bulk deletes that execute directly without invoking per-instance lifecycle callbacks in that way. [Spring Data JPA: Derived Delete Queries](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html).
 
-Khi dùng modifying query, còn phải xử lý trạng thái trong persistence context. Entity đã được nạp có thể không phản ánh ngay dữ liệu vừa đổi trực tiếp. Đánh giá chính sách flush, clear hoặc refresh theo luồng thực tế; không thêm clear tùy tiện nếu còn thay đổi chưa được flush.
+When using modifying queries, you must also handle persistence-context state. Already-loaded entities may not immediately reflect data modified directly. Evaluate flush, clear, or refresh policies for the actual flow; do not add clear arbitrarily if unflushed changes exist.
 
-JDBC `@Modifying`, JPA `@Modifying` và thao tác update của MongoDB là các API thuộc module riêng. Không chuyển nguyên annotation, interface callback hoặc cơ chế transaction từ module này sang module khác chỉ vì tất cả đều thuộc Spring Data.
+JDBC `@Modifying`, JPA `@Modifying`, and MongoDB update operations are module-specific APIs. Do not transfer annotations, callback interfaces, or transaction mechanisms verbatim from one module to another merely because all belong to Spring Data.
 
-## 12. Chọn nơi đặt quy tắc theo yêu cầu của đường ghi
+## 12. Choosing Where to Place Rules Based on Write-Path Requirements
 
-| Yêu cầu | Cách bố trí có thể phù hợp |
+| Requirement | Potentially Suitable Arrangement |
 | --- | --- |
-| Chuẩn hóa một giá trị đầu vào | Chính sách thuần dùng chung cho callback và command |
-| Kiểm tra trạng thái trước chuyển đổi nghiệp vụ | Domain/application service và điều kiện ghi phù hợp |
-| Tên hoặc khóa phải duy nhất giữa mọi writer | Ràng buộc hoặc unique index ở database, kết hợp chính sách tạo dữ liệu |
-| Có audit ở đường entity save | Auditing infrastructure của module được bật và kiểm chứng |
-| Có audit ở bulk update hoặc driver | Command hoặc cơ chế dữ liệu ghi metadata một cách tường minh |
-| Xung đột ghi của một entity | Cơ chế optimistic locking hoặc compare-and-set theo API đang dùng |
-| Cập nhật hàng triệu bản ghi | Job chia phần và command có thể kiểm soát kết quả, retry, tiến độ |
-| Phát sự kiện gắn với dữ liệu đã commit | Thiết kế giao dịch và cơ chế sự kiện tương ứng |
+| Normalize an input value | Pure policy shared by both callbacks and commands |
+| Validate state before business transition | Domain/application service and appropriate write conditions |
+| Name or key must be unique across all writers | Database constraint or unique index, combined with data-creation policy |
+| Auditing on entity save path | Module auditing infrastructure enabled and verified |
+| Auditing on bulk updates or driver calls | Command or data mechanism explicitly writing metadata |
+| Write conflicts on a single entity | Optimistic locking or compare-and-set per active API |
+| Updating millions of records | Chunked job and commands able to track results, retries, and progress |
+| Emitting events bound to committed data | Corresponding transaction design and event mechanism |
 
-Không cần bắt mọi tác vụ lớn phải tải toàn bộ entity chỉ để chạy callback. Nếu quy tắc có thể được diễn đạt đúng bằng lệnh dữ liệu có điều kiện và command rõ ràng, đó có thể là lựa chọn phù hợp hơn.
+There is no need to force every large job to load full entities just to trigger callbacks. When a rule can be expressed accurately through conditional data commands and explicit commands, that may be the better choice.
 
-Ngược lại, nếu quyết định cần logic domain phức tạp trên từng aggregate, đường đọc, thay đổi rồi lưu với kiểm soát cạnh tranh có thể phù hợp hơn update trực tiếp. Cần cân đối chi phí đọc, memory, số lệnh và độ khó giữ invariant.
+Conversely, when a decision requires complex domain logic per aggregate, a read-modify-save path with concurrency control may fit better than direct updates. Balance read cost, memory, command count, and the difficulty of upholding invariants.
 
-Tăng `@Order` hoặc tự gọi một callback riêng lẻ trước raw write không tạo lại toàn bộ pipeline. Nó có thể bỏ sót callback khác, đối số checkpoint, entity trả về, mapping, auditing và phần xử lý sau ghi.
+Increasing `@Order` or manually invoking a single callback before a raw write does not recreate the full pipeline. It can miss other callbacks, checkpoint arguments, returned entities, mapping, auditing, and post-write handling.
 
-## 13. Kiểm chứng bằng trạng thái dữ liệu và đường thực thi
+## 13. Verifying by Data State and Execution Path
 
-Một kiểm thử chỉ xác nhận “callback không được gọi” chưa đủ để chứng minh command trực tiếp đúng. Cần chứng minh những trách nhiệm cần giữ đã được thực hiện bằng cách khác.
+A test confirming only "the callback was not invoked" is not enough to prove a direct command is correct. You must verify that the responsibilities to preserve were fulfilled by other means.
 
-| Tình huống kiểm chứng | Điều cần quan sát |
+| Verification Scenario | What to Observe |
 | --- | --- |
-| Lưu entity qua repository/template có callback | Giá trị chuẩn hóa, entity trả về, audit và version theo cấu hình |
-| Update trực tiếp chưa áp chính sách | Xác nhận không tự chuẩn hóa nhờ callback lưu entity |
-| Command `renameActiveProfile` | Tên được chuẩn hóa, tenant và version được kiểm tra, metadata được ghi |
-| Tenant hoặc version không khớp | Không sửa bản ghi ngoài điều kiện; kết quả được xử lý là không thành công |
-| Update hàng loạt | Chỉ tập được phép thay đổi, số matched/modified phù hợp với dữ liệu |
-| Bulk insert so với bulk update | Theo dõi callback và trạng thái riêng cho từng loại operation, đúng phiên bản |
-| Raw driver | BSON thực tế, tên field, kiểu ID, thời gian, version và audit |
-| Lỗi giữa job hoặc retry | Xác định phần đã ghi, khả năng chạy lại và trách nhiệm sự kiện/cache |
+| Save entity via callback-enabled repository/template | Normalized value, returned entity, audit, and version per config |
+| Direct update without policy applied | Confirm it does not auto-normalize via entity-save callbacks |
+| `renameActiveProfile` command | Name normalized, tenant and version checked, metadata written |
+| Mismatched tenant or version | Out-of-condition records untouched; result handled as failure |
+| Bulk update | Only permitted subset modified; matched/modified counts fit data |
+| Bulk insert vs. bulk update | Track callbacks and state separately per operation type and exact version |
+| Raw driver | Actual BSON, field names, ID type, timestamps, version, and audit |
+| Mid-job failure or retry | Identify written subset, retryability, and cache/event responsibilities |
 
-Luôn đọc lại dữ liệu sau thao tác trong kiểm thử tích hợp. Kết quả `modifiedCount` không mô tả toàn bộ ý nghĩa dữ liệu; một callback có được gọi không cũng chưa chứng minh trường lưu xuống đúng schema.
+Always read data back after operations in integration tests. A `modifiedCount` value does not describe full data semantics; a callback having been invoked also does not prove fields persisted under the right schema.
 
-Với code reactive, publisher cần được thực thi trong kiểm thử để quan sát kết quả và lỗi. Một test chỉ tạo publisher chưa chứng minh thao tác đã chạy.
+With reactive code, publishers must be executed in tests to observe outcomes and errors. A test that merely builds a publisher does not prove the operation ran.
 
-Đối với job chia trang, tránh thiết kế offset khiến bản ghi bị bỏ sót khi cập nhật làm chúng rời khỏi tập lọc. Có thể dùng mốc khóa ổn định hoặc chiến lược chọn batch khác phù hợp với store, đồng thời ghi nhận tiến độ theo hợp đồng job.
+For paged jobs, avoid offset designs that skip records when updates cause them to leave the filter set. Use stable keyset markers or another batch-selection strategy suited to the store while recording progress per the job contract.
 
-## 14. Thực hành
+## 14. Practice Exercise
 
-1. Tạo dữ liệu demo có tên chứa khoảng trắng, hai tenant, hai trạng thái và version xác định.
-2. So sánh lưu entity có callback với update trực tiếp bằng `$set`; đọc lại giá trị native và giải thích khác biệt.
-3. Áp dụng command chuẩn hóa tường minh, thử cả version đúng và version cũ, xác nhận dữ liệu ngoài tenant không bị sửa.
-4. Chạy archive theo tenant trong môi trường demo; đối chiếu matched count, modified count, audit và version từng nhóm dữ liệu.
-5. Với đúng phiên bản module đang dùng, so sánh callback của bulk insert entity và bulk update definition thay vì suy từ một thao tác sang thao tác khác.
-6. Thực hiện một cập nhật driver trên cùng schema, chủ động dùng đúng field và kiểu dữ liệu, rồi kiểm tra rằng yêu cầu audit và chuẩn hóa đã được command giữ lại.
-7. Thiết kế cách xử lý chạy lại job, lỗi một phần và các trách nhiệm cache hoặc sự kiện mà đường ghi nhanh không tự thực hiện.
+1. Create demo data with names containing whitespace, two tenants, two statuses, and known versions.
+2. Compare saving an entity with callbacks against a direct update via `$set`; read back native values and explain the difference.
+3. Apply an explicit normalizing command, test both valid and stale versions, and confirm records in other tenants are untouched.
+4. Run tenant-scoped archiving in the demo environment; reconcile matched count, modified count, audit, and versions per data group.
+5. For the exact module version in use, compare callbacks of bulk entity inserts vs. bulk update definitions instead of generalizing from one operation to another.
+6. Execute a driver update against the same schema, explicitly using matching field names and data types, and verify that auditing and normalization requirements were preserved by the command.
+7. Design how to handle job retries, partial failures, and cache or event responsibilities that the fast write path does not perform automatically.
 
-Khi chọn đường ghi, cần nêu được API cụ thể, phần pipeline còn được sử dụng, phần trách nhiệm phải thực hiện tường minh và cách kiểm chứng dữ liệu sau ghi. Đó là cơ sở để dùng lifecycle callback đúng phạm vi mà vẫn khai thác được cập nhật hàng loạt và driver native khi cần.
+When choosing a write path, state the concrete API, which parts of the pipeline remain active, which responsibilities must be handled explicitly, and how data is verified after writing. That is the basis for using lifecycle callbacks within their proper scope while still leveraging bulk updates and native drivers when needed.

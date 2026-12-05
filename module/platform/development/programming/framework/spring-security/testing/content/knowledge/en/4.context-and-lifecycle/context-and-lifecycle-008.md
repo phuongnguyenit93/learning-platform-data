@@ -1,33 +1,33 @@
-# Authentication.isAuthenticated khác với quyền thực hiện một hành động
+# Authentication.isAuthenticated Differs from Permission to Perform an Action
 
-Một đối tượng `Authentication` có thể trả về `isAuthenticated() == true` nhưng vẫn không được phép đọc báo cáo, xuất dữ liệu hoặc gọi một phương thức nghiệp vụ. Điều này không mâu thuẫn: `isAuthenticated()` trên Java interface mô tả trạng thái tin cậy của **token xác thực**, còn quyền thực hiện hành động được quyết định bởi **authorization** dựa trên chính sách và authorities.
+An `Authentication` object can return `isAuthenticated() == true` and still be denied permission to read a report, export data, or call a business method. There is no contradiction here: `isAuthenticated()` on the Java interface describes the trust status of the **authentication token**, whereas permission to perform an action is decided by **authorization** based on policies and authorities.
 
-Sự nhầm lẫn này thường xuất hiện trong bài kiểm thử Spring Security. Người học thấy `@WithMockUser` tạo một authentication có `isAuthenticated()` là `true` rồi kết luận người dùng phải được truy cập. Nhưng một người dùng đã xác thực vẫn có thể thiếu `ROLE_ADMIN` hoặc `report:export` và bị từ chối. Ngược lại, `AnonymousAuthenticationToken` cũng thường trả `true` ở Java API, nhưng được Spring Security nhận diện là anonymous.
+This confusion frequently shows up in Spring Security tests. Learners see `@WithMockUser` create an authentication whose `isAuthenticated()` is `true` and conclude the user must be allowed access. Yet an authenticated user can still lack `ROLE_ADMIN` or `report:export` and be denied. Conversely, `AnonymousAuthenticationToken` also commonly returns `true` in the Java API, even though Spring Security classifies it as anonymous.
 
-Bài học thuộc chương **Ngữ cảnh và vòng đời** của module **SPRING_SECURITY_TESTING**, tập trung vào cách đọc trạng thái authentication, phân biệt nó với quyết định authorization và viết kiểm thử được phép/bị từ chối bằng `@WithMockUser`, method security, `MockMvc` và `WebTestClient`.
+This lesson belongs to the **Context and Lifecycle** chapter of the **SPRING_SECURITY_TESTING** module, focusing on reading authentication state, distinguishing it from authorization decisions, and writing allow/deny tests using `@WithMockUser`, method security, `MockMvc`, and `WebTestClient`.
 
-## 1. Authentication biểu diễn điều gì?
+## 1. What Does Authentication Represent?
 
-`Authentication` là một đối tượng bảo mật chứa thông tin về principal, credentials, authorities và trạng thái xác thực. Một cách nhìn khái quát:
+`Authentication` is a security object holding information about the principal, credentials, authorities, and authentication state. At a high level:
 
-| Thành phần | Ý nghĩa |
+| Member | Meaning |
 | --- | --- |
-| `getPrincipal()` | Danh tính hoặc đối tượng đại diện cho người dùng/chủ thể |
-| `getCredentials()` | Thông tin chứng minh danh tính, ví dụ password hoặc credential khác; có thể được xóa sau xác thực |
-| `getAuthorities()` | Các quyền/nhãn quyền mà chủ thể được cấp |
-| `getDetails()` | Thông tin bổ sung của request hoặc quá trình xác thực |
-| `isAuthenticated()` | Token hiện được đánh dấu là đã xác thực/được tin cậy trong mô hình Authentication |
+| `getPrincipal()` | Identity or object representing the user/subject |
+| `getCredentials()` | Information proving identity, such as a password or other credential; may be erased after authentication |
+| `getAuthorities()` | Permissions/authority labels granted to the subject |
+| `getDetails()` | Additional details about the request or authentication process |
+| `isAuthenticated()` | Whether the token is currently marked as authenticated/trusted in the Authentication model |
 
-`Authentication` không tự mô tả toàn bộ chính sách của ứng dụng. Nó không tự biết endpoint nào yêu cầu `ROLE_ADMIN`, báo cáo nào chỉ cho phép người sở hữu, hay thao tác xuất file có bị cấm trong tenant hiện tại hay không. Những quyết định đó thuộc authorization.
+`Authentication` does not itself describe the application's entire security policy. It does not know which endpoint requires `ROLE_ADMIN`, which report allows only its owner, or whether an export operation is forbidden in the current tenant. Those decisions belong to authorization.
 
-Một `SecurityContext` có thể chứa authentication:
+A `SecurityContext` may hold an authentication:
 
 ~~~java
 SecurityContext context = SecurityContextHolder.getContext();
 Authentication authentication = context.getAuthentication();
 
 if (authentication == null) {
-    // Chưa có Authentication trong context hiện tại.
+    // No Authentication in the current context yet.
 } else {
     String principalName = authentication.getName();
     Collection<? extends GrantedAuthority> authorities =
@@ -36,11 +36,11 @@ if (authentication == null) {
 }
 ~~~
 
-Giá trị boolean ở đây chỉ là một thuộc tính của đối tượng token. Không nên đổi tên nó thành `hasPermission` hoặc dùng nó như kết luận cuối cùng về quyền truy cập.
+The boolean value here is merely a property of the token object. Do not rename it to `hasPermission` or use it as the final verdict on access rights.
 
-## 2. isAuthenticated() trên Java Authentication là trạng thái của token
+## 2. isAuthenticated() on Java Authentication Is Token State
 
-Một ví dụ dễ quan sát là `UsernamePasswordAuthenticationToken`. Lớp này có constructor dành cho trạng thái chưa xác thực và constructor dành cho trạng thái đã xác thực:
+A clear example is `UsernamePasswordAuthenticationToken`. This class has one constructor for the unauthenticated state and another constructor for the authenticated state:
 
 ~~~java
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -64,22 +64,22 @@ assertThat(authenticated.getAuthorities())
         .contains("ROLE_READER");
 ~~~
 
-Constructor hai tham số tạo token chưa được xác thực. Constructor có danh sách authorities tạo token ở trạng thái đã xác thực. Đây là cách biểu diễn hai trạng thái khác nhau của cùng loại token, không phải hai mức quyền truy cập.
+The two-argument constructor creates an unauthenticated token. The constructor taking a list of authorities creates a token in the authenticated state. This represents two distinct states of the same token type, not two levels of access permission.
 
-Trong luồng đăng nhập thật, một `AuthenticationManager` nhận authentication chưa xác thực, chuyển tới provider phù hợp để kiểm tra credential, rồi trả về authentication đã được xác thực cùng authorities. Ứng dụng không nên tự tạo token “đã xác thực” từ dữ liệu người dùng nhập vào để thay thế bước kiểm tra password, chữ ký token hoặc cơ chế credential tương ứng.
+In a real login flow, an `AuthenticationManager` receives an unauthenticated token, delegates to an appropriate provider to verify credentials, and returns an authenticated token populated with authorities. Applications should never manually construct an "authenticated" token directly from user-submitted input in place of checking a password, token signature, or corresponding credential mechanism.
 
-Với `UsernamePasswordAuthenticationToken`, việc gọi `setAuthenticated(true)` trực tiếp không phải cách để hoàn tất đăng nhập; API bảo vệ việc chuyển token chưa tin cậy sang tin cậy. Hãy để provider/authentication manager tạo token thành công, hoặc trong test chủ động dùng cơ chế mock đã được thiết kế cho việc đó.
+With `UsernamePasswordAuthenticationToken`, calling `setAuthenticated(true)` directly is not the way to complete a login; the API guards against flipping an untrusted token to trusted. Let the provider/authentication manager produce the successful token, or in tests explicitly use mock mechanisms designed for that purpose.
 
-## 3. Vì sao token isAuthenticated=true vẫn có thể bị từ chối?
+## 3. Why Can an isAuthenticated=true Token Still Be Denied?
 
-Authorization kiểm tra xem chủ thể có đủ quyền để thực hiện **hành động cụ thể trên tài nguyên cụ thể** hay không. Spring Security thường dùng các thành phần như `AuthorizationManager` cho request authorization và method authorization. Chính sách có thể dựa trên:
+Authorization checks whether the subject has sufficient permissions to perform a **specific action on a specific resource**. Spring Security commonly uses components such as `AuthorizationManager` for request authorization and method authorization. Policies may be based on:
 
-- Authorities trong `Authentication`, ví dụ `ROLE_READER` hoặc `report:export`.
-- Vai trò được ánh xạ qua `hasRole(...)`.
-- Điều kiện trên principal, tham số phương thức hoặc dữ liệu nghiệp vụ.
-- Quan hệ sở hữu tài nguyên, tenant, trạng thái bản ghi hoặc quy tắc do ứng dụng định nghĩa.
+- Authorities in `Authentication`, such as `ROLE_READER` or `report:export`.
+- Roles mapped via `hasRole(...)`.
+- Conditions on the principal, method arguments, or business data.
+- Resource ownership, tenant membership, record state, or application-defined rules.
 
-Ví dụ, `lan` có token đã xác thực nhưng chỉ có `ROLE_READER`:
+For instance, `lan` has an authenticated token but only holds `ROLE_READER`:
 
 ~~~java
 Authentication authentication =
@@ -94,22 +94,22 @@ assertThat(authentication.getAuthorities())
         .doesNotContain("ROLE_ADMIN");
 ~~~
 
-Nếu endpoint yêu cầu `hasRole("ADMIN")`, người dùng này bị từ chối. Điều đó hoàn toàn hợp lý: danh tính đã được xác nhận, nhưng quyền thực hiện thao tác quản trị không được cấp.
+If an endpoint requires `hasRole("ADMIN")`, this user is denied. That makes complete sense: the identity has been established, yet permission to perform administrative actions has not been granted.
 
-Một ma trận ngắn:
+A quick matrix:
 
-| Authentication | Chính sách | Kết quả |
+| Authentication | Policy | Outcome |
 | --- | --- | --- |
-| Đã xác thực, có `ROLE_READER` | `hasRole("READER")` | Cho phép |
-| Đã xác thực, có `ROLE_READER` | `hasRole("ADMIN")` | Từ chối |
-| Đã xác thực, có `report:read` | `hasAuthority("report:read")` | Cho phép |
-| Đã xác thực, chỉ có `report:read` | `hasAuthority("report:export")` | Từ chối |
-| Anonymous token | `authenticated()` | Không được xem là người dùng đã đăng nhập đầy đủ |
-| Authentication chưa xác thực | Quy tắc yêu cầu người dùng đã đăng nhập | Không đáp ứng |
+| Authenticated, has `ROLE_READER` | `hasRole("READER")` | Allowed |
+| Authenticated, has `ROLE_READER` | `hasRole("ADMIN")` | Denied |
+| Authenticated, has `report:read` | `hasAuthority("report:read")` | Allowed |
+| Authenticated, has only `report:read` | `hasAuthority("report:export")` | Denied |
+| Anonymous token | `authenticated()` | Not treated as a fully logged-in user |
+| Unauthenticated Authentication | Rule requiring a logged-in user | Not satisfied |
 
-## 4. Phân biệt Java authentication.isAuthenticated() với biểu thức SpEL isAuthenticated()
+## 4. Distinguishing Java authentication.isAuthenticated() from SpEL isAuthenticated()
 
-Đây là điểm rất dễ nhầm vì tên gọi giống nhau.
+This is a very easy trap because the names look identical.
 
 **Java API:**
 
@@ -117,38 +117,38 @@ Một ma trận ngắn:
 authentication.isAuthenticated()
 ~~~
 
-Đọc cờ trạng thái trên đối tượng `Authentication` cụ thể. Anonymous token và remember-me token cũng có thể có cờ này là `true`.
+Reads the status flag on a specific `Authentication` object. Anonymous tokens and remember-me tokens can also have this flag set to `true`.
 
-**Biểu thức authorization của Spring Security:**
+**Spring Security authorization expression:**
 
 ~~~java
 @PreAuthorize("isAuthenticated()")
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 .requestMatchers("/api/private/**").authenticated()
 ~~~
 
-Đây là biểu thức/quy tắc bảo mật. Với expression-based authorization, `isAuthenticated()` được đánh giá theo cơ chế trust resolver của Spring Security, để phân biệt người dùng anonymous với người dùng được xác thực. Nó không chỉ gọi trực tiếp Java boolean rồi coi anonymous token là người đăng nhập.
+This is a security expression/rule. In expression-based authorization, `isAuthenticated()` is evaluated using Spring Security's trust resolver mechanism to distinguish anonymous users from authenticated users. It does not merely call the raw Java boolean and treat an anonymous token as a logged-in user.
 
-Một số biểu thức thường gặp:
+Common expressions:
 
-| Biểu thức bảo mật | Ý nghĩa |
+| Security expression | Meaning |
 | --- | --- |
-| `permitAll()` | Không yêu cầu người dùng đăng nhập |
-| `denyAll()` | Từ chối mọi người dùng |
-| `isAnonymous()` | Chủ thể hiện tại được nhận diện là anonymous |
-| `isAuthenticated()` | Chủ thể được xác thực, không phải anonymous |
-| `isRememberMe()` | Chủ thể đăng nhập bằng remember-me |
-| `isFullyAuthenticated()` | Không phải anonymous và cũng không phải remember-me |
-| `hasAuthority("report:read")` | Có authority chính xác `report:read` |
-| `hasRole("ADMIN")` | Có role `ROLE_ADMIN` theo role prefix mặc định |
+| `permitAll()` | Does not require a logged-in user |
+| `denyAll()` | Denies every user |
+| `isAnonymous()` | Current subject is classified as anonymous |
+| `isAuthenticated()` | Subject is authenticated and not anonymous |
+| `isRememberMe()` | Subject logged in via remember-me |
+| `isFullyAuthenticated()` | Neither anonymous nor remember-me |
+| `hasAuthority("report:read")` | Has the exact authority `report:read` |
+| `hasRole("ADMIN")` | Has role `ROLE_ADMIN` under the default role prefix |
 
-`isAuthenticated()` trong SpEL và `Authentication.isAuthenticated()` trong Java là hai phép kiểm tra khác nhau. Khi viết code nghiệp vụ hoặc test, hãy nêu rõ đang kiểm tra trạng thái token hay đang đánh giá biểu thức authorization.
+`isAuthenticated()` in SpEL and `Authentication.isAuthenticated()` in Java are two different checks. When writing business code or tests, be clear whether you are inspecting token state or evaluating an authorization expression.
 
-Có thể thấy rõ khác biệt với anonymous token:
+You can see the difference clearly with an anonymous token:
 
 ~~~java
 Authentication anonymous =
@@ -164,13 +164,13 @@ assertThat(anonymous.isAuthenticated()).isTrue();
 assertThat(trustResolver.isAnonymous(anonymous)).isTrue();
 ~~~
 
-Java token báo trạng thái của nó là authenticated, nhưng trust resolver vẫn phân loại chủ thể là anonymous. Đây là lý do biểu thức authorization không nên được thay bằng một phép đọc boolean thô.
+The Java token reports its state as authenticated, yet the trust resolver still classifies the subject as anonymous. That is why authorization expressions must not be replaced with a raw boolean check.
 
-## 5. Authorities không tự động đồng nghĩa với quyền trên mọi tài nguyên
+## 5. Authorities Do Not Automatically Grant Access to Every Resource
 
-Một authority là dữ liệu quyền gắn với authentication. Quy tắc authorization mới xác định authority nào cần có và trong hoàn cảnh nào.
+An authority is permission metadata attached to an authentication. Authorization rules determine which authority is required and under what conditions.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Configuration
@@ -183,23 +183,23 @@ class ReportService {
 
     @PreAuthorize("hasAuthority('report:read')")
     public Report readReport(String reportId) {
-        // Đọc báo cáo.
+        // Read report.
         return loadReport(reportId);
     }
 
     @PreAuthorize("hasAuthority('report:export')")
     public byte[] exportReport(String reportId) {
-        // Xuất báo cáo.
+        // Export report.
         return createExport(reportId);
     }
 }
 ~~~
 
-Người có `report:read` có thể đọc nhưng không nhất thiết được xuất. Nếu chỉ kiểm tra `authentication.isAuthenticated()`, code sẽ bỏ qua sự khác biệt giữa hai hành động.
+Someone with `report:read` can read but is not necessarily allowed to export. Checking only `authentication.isAuthenticated()` would ignore the distinction between the two actions.
 
-Role cũng là một quy ước ánh xạ. Với prefix mặc định, `hasRole("ADMIN")` tương đương kiểm tra authority `ROLE_ADMIN`. `hasAuthority("ROLE_ADMIN")` kiểm tra chuỗi authority trực tiếp. Nếu ứng dụng dùng permission theo hành động như `report:read`, `report:export`, hãy dùng `hasAuthority` để diễn đạt đúng chính sách.
+Roles also follow a mapping convention. With the default prefix, `hasRole("ADMIN")` corresponds to checking the `ROLE_ADMIN` authority. `hasAuthority("ROLE_ADMIN")` checks the exact authority string directly. When an application uses action-oriented permissions such as `report:read` and `report:export`, use `hasAuthority` to express the policy accurately.
 
-Trong nhiều hệ thống, quyền truy cập còn phụ thuộc dữ liệu:
+In many systems, access rights also depend on domain data:
 
 ~~~java
 @PreAuthorize("@reportPolicy.canRead(authentication, #reportId)")
@@ -208,11 +208,11 @@ public Report readReport(String reportId) {
 }
 ~~~
 
-`reportPolicy` có thể kiểm tra người dùng có phải chủ sở hữu, có thuộc tenant phù hợp hoặc báo cáo có được chia sẻ cho người đó không. Một authentication đã xác thực và có role phù hợp vẫn có thể bị từ chối nếu điều kiện dữ liệu không thỏa mãn.
+`reportPolicy` might check whether the user is the owner, belongs to the right tenant, or has been shared the report. Even an authenticated `Authentication` with the right role can still be denied if the data condition is not met.
 
-## 6. Kiểm thử method security: cùng trạng thái token, quyền khác nhau
+## 6. Testing Method Security: Same Token State, Different Permissions
 
-Để chứng minh trạng thái authentication khác với quyền hành động, hãy viết hai test cho cùng một phương thức. Cả hai test đều có người dùng giả lập đã xác thực; một người có authority cần thiết, người còn lại thiếu authority.
+To demonstrate that authentication state differs from action permissions, write two tests for the same methods. Both tests have an authenticated mock user; one holds the required authority while the other lacks it.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -250,9 +250,9 @@ class ReportServiceAuthorizationTest {
 }
 ~~~
 
-Ví dụ giả định ứng dụng đã bật method security, có bean `ReportService` như phần trước, và dữ liệu báo cáo `r-1` tồn tại. Các test dùng `@WithMockUser` để cung cấp authentication giả lập. Chúng kiểm chứng authorization theo authority, không chạy quy trình xác thực password.
+This example assumes the application has method security enabled, has the `ReportService` bean from the previous section, and report data `r-1` exists. The tests use `@WithMockUser` to supply mock authentication. They verify authority-based authorization without executing password authentication.
 
-Có thể bổ sung assertion về trạng thái token trong cùng test:
+You can add assertions on the token state in the same test:
 
 ~~~java
 Authentication authentication =
@@ -265,11 +265,11 @@ assertThat(authentication.getAuthorities())
         .doesNotContain("report:export");
 ~~~
 
-Kết hợp hai nhóm assertion giúp chứng minh rõ: token đã được thiết lập là authenticated, nhưng chỉ có một authority và hành động còn lại vẫn bị từ chối.
+Combining both assertion groups clearly proves: the token is marked authenticated, yet it carries only one authority and the other action is still denied.
 
-## 7. @WithMockUser tạo danh tính giả lập, không cấp mọi quyền
+## 7. @WithMockUser Creates a Mock Identity, Not Universal Permissions
 
-`@WithMockUser` là tiện ích của `spring-security-test` để chạy một test với authentication giả lập. Annotation này không tự động thêm tất cả role hoặc permission.
+`@WithMockUser` is a `spring-security-test` utility for running a test with mock authentication. It does not automatically grant all roles or permissions.
 
 ~~~java
 @Test
@@ -285,7 +285,7 @@ void hasOnlyReaderRole() {
 }
 ~~~
 
-`roles = "READER"` tạo authority `ROLE_READER`. Nếu dùng `authorities = "report:read"`, authority được giữ nguyên và không tự thêm tiền tố `ROLE_`.
+`roles = "READER"` produces the authority `ROLE_READER`. If you use `authorities = "report:read"`, the authority is kept verbatim without automatically prepending `ROLE_`.
 
 ~~~java
 @Test
@@ -300,13 +300,13 @@ void authorityIsNotAnAdminRole() {
 }
 ~~~
 
-Không suy ra người dùng có quyền quản trị chỉ vì `authentication.isAuthenticated()` là `true`. Hãy thiết lập đúng role/authority mà ca kiểm thử cần, rồi kiểm tra kết quả authorization.
+Do not assume a user has admin rights simply because `authentication.isAuthenticated()` is `true`. Configure the exact roles/authorities required by the test case, then assert the authorization outcome.
 
-## 8. Kiểm thử HTTP với MockMvc: phân biệt 401 và 403
+## 8. HTTP Testing with MockMvc: Distinguishing 401 and 403
 
-Với Servlet, `MockMvc` có thể gửi request qua `SecurityFilterChain`. Cần bảo đảm filter đã được tích hợp, ví dụ dùng `@SpringBootTest` với `@AutoConfigureMockMvc` hoặc dựng `MockMvc` qua `webAppContextSetup(...).apply(springSecurity())`.
+On Servlet, `MockMvc` can dispatch requests through `SecurityFilterChain`. Ensure the filters are integrated, for example via `@SpringBootTest` with `@AutoConfigureMockMvc` or by building `MockMvc` with `webAppContextSetup(...).apply(springSecurity())`.
 
-Giả sử endpoint `GET /api/admin/reports` yêu cầu `ROLE_ADMIN` và ứng dụng dùng HTTP Basic:
+Assume endpoint `GET /api/admin/reports` requires `ROLE_ADMIN` and the application uses HTTP Basic:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -351,32 +351,32 @@ class AdminReportHttpTest {
 }
 ~~~
 
-Các kỳ vọng dựa trên giả định:
+These expectations rest on the following assumptions:
 
-- `/api/admin/reports` tồn tại và yêu cầu `hasRole("ADMIN")`.
-- Security filter chain đã được bật trong MockMvc.
-- HTTP Basic entry point trả `401` cho request anonymous.
-- Người dùng `READER` đã được xác thực nhưng không có quyền ADMIN nên nhận `403`.
-- Người dùng `ADMIN` được phép và endpoint trả `200`.
+- `/api/admin/reports` exists and requires `hasRole("ADMIN")`.
+- The security filter chain is active in `MockMvc`.
+- The HTTP Basic entry point returns `401` for anonymous requests.
+- The `READER` user is authenticated but lacks ADMIN permission, so it receives `403`.
+- The `ADMIN` user is authorized and the endpoint returns `200`.
 
-`.with(user(...))` cung cấp authentication giả lập cho request; nó không xác minh password. Nếu ứng dụng dùng form login hoặc entry point tùy chỉnh, request anonymous có thể nhận redirect `302` thay vì `401`. Với request thay đổi trạng thái, CSRF cũng có thể gây `403` độc lập với role. Hãy giữ các giả định cấu hình rõ ràng khi viết assertion.
+`.with(user(...))` supplies mock authentication for the request; it does not verify passwords. If the application uses form login or a custom entry point, anonymous requests may receive a `302` redirect instead of `401`. For state-changing requests, CSRF can also produce `403` regardless of roles. Keep configuration assumptions explicit when writing assertions.
 
-Một bảng quyết định:
+A decision table:
 
-| Trạng thái request | Có authentication được chấp nhận cho authorization? | Authority yêu cầu | Kết quả điển hình |
+| Request state | Has an authentication accepted for authorization? | Required authority | Typical outcome |
 | --- | --- | --- | --- |
-| Anonymous | Không phải người dùng đã đăng nhập | `ROLE_ADMIN` | `401` hoặc redirect tới entry point |
-| Đã xác thực, chỉ có `ROLE_READER` | Có | `ROLE_ADMIN` | `403` |
-| Đã xác thực, có `ROLE_ADMIN` | Có | `ROLE_ADMIN` | `200` |
-| Đã xác thực, có `ROLE_ADMIN` | Có | `ROLE_READER` | Tùy authority/role thực tế; có thể bị từ chối nếu thiếu `ROLE_READER` |
+| Anonymous | Not a logged-in user | `ROLE_ADMIN` | `401` or redirect to entry point |
+| Authenticated, only `ROLE_READER` | Yes | `ROLE_ADMIN` | `403` |
+| Authenticated, has `ROLE_ADMIN` | Yes | `ROLE_ADMIN` | `200` |
+| Authenticated, has `ROLE_ADMIN` | Yes | `ROLE_READER` | Depends on actual authorities/roles; may be denied if missing `ROLE_READER` |
 
-`401` thường biểu thị cần xác thực hoặc không có credential hợp lệ; `403` thường biểu thị request đã được xác định nhưng không đủ quyền. Mã cuối cùng phụ thuộc exception handling và cấu hình của ứng dụng.
+`401` typically indicates authentication is required or valid credentials are missing; `403` typically indicates the request is identified but lacks sufficient permissions. The exact status code depends on exception handling and application configuration.
 
-## 9. JWT, OAuth2 và OIDC giả lập: trạng thái token không chứng minh chữ ký thật
+## 9. Mocked JWT, OAuth2, and OIDC: Token State Does Not Prove Real Signatures
 
-`spring-security-test` cung cấp request postprocessor/configurer để mô phỏng authentication dựa trên JWT, OAuth2 login hoặc OIDC login. Chúng giúp kiểm tra authorization theo claims và authorities, nhưng không tự chạy toàn bộ quy trình xác thực thật.
+`spring-security-test` provides request post-processors/configurers to mock authentication based on JWT, OAuth2 login, or OIDC login. They help test authorization against claims and authorities, but do not execute the entire real authentication flow.
 
-Ví dụ với MockMvc:
+Example with MockMvc:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request
@@ -390,17 +390,17 @@ mockMvc.perform(get("/api/reports")
         .andExpect(status().isOk());
 ~~~
 
-Ví dụ giả định endpoint yêu cầu authority `SCOPE_report:read` và MockMvc đã tích hợp resource server security. `jwt()` tạo authentication giả lập cho request; nó không chứng minh JWT có chữ ký hợp lệ, issuer đúng hoặc chưa hết hạn.
+The example assumes the endpoint requires authority `SCOPE_report:read` and `MockMvc` has resource server security integrated. `jwt()` creates a mock authentication for the request; it does not prove that a JWT has a valid signature, correct issuer, or has not expired.
 
-Với OAuth2/OIDC login, `oauth2Login()` và `oidcLogin()` giúp tạo principal/claims và authorities để kiểm tra phân quyền. Nếu mục tiêu là xác minh authorization theo role/claim, các mock này phù hợp. Nếu mục tiêu là xác minh decoder, chữ ký, issuer, audience, thời hạn token hoặc callback của nhà cung cấp danh tính, phải chạy test qua thành phần xác thực thực tế.
+For OAuth2/OIDC login, `oauth2Login()` and `oidcLogin()` generate principals/claims and authorities to test authorization. When the goal is verifying role/claim authorization, these mocks are appropriate. When the goal is verifying decoders, signatures, issuers, audiences, token expiration, or identity provider callbacks, run tests through the actual authentication components.
 
-Quy tắc tương tự áp dụng cho Reactive `WebTestClient`: mock user/JWT/OAuth2 có thể tạo authentication cho request, nhưng không chứng minh cơ chế xác minh token thật.
+The same rule applies to Reactive `WebTestClient`: mock user/JWT/OAuth2 creates an authentication for the request, without proving real token verification logic.
 
-## 10. Kiểm thử Reactive với WebTestClient
+## 10. Reactive Testing with WebTestClient
 
-Trong WebFlux, context bảo mật được truyền qua Reactor Context. `Authentication` vẫn chứa principal, credentials và authorities, và quyết định authorization vẫn dựa trên chính sách. Khác biệt là cách ngữ cảnh được truyền trong pipeline, không phải ý nghĩa của quyền.
+In WebFlux, the security context flows through Reactor Context. `Authentication` still holds principal, credentials, and authorities, and authorization decisions still depend on policies. The difference is how the context propagates along the pipeline, not what permissions mean.
 
-Ví dụ:
+Example:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server
@@ -412,38 +412,38 @@ webTestClient.mutateWith(mockUser("lan").roles("READER"))
         .expectStatus().isForbidden();
 ~~~
 
-Đoạn này giả định endpoint yêu cầu `ROLE_ADMIN` và `WebTestClient` đã tích hợp Spring Security WebFlux. Người dùng `lan` được giả lập với `ROLE_READER`; request đã có danh tính nhưng không đủ quyền, vì vậy bị từ chối. Đây là bằng chứng authorization của endpoint hoạt động trong test, không phải bằng chứng mật khẩu hay token được xác minh.
+This snippet assumes the endpoint requires `ROLE_ADMIN` and `WebTestClient` is integrated with Spring Security WebFlux. User `lan` is mocked with `ROLE_READER`; the request has an identity but insufficient permissions, so it is denied. This proves endpoint authorization is active in the test, not that passwords or tokens were verified.
 
-Không dùng `SecurityContextHolder.getContext()` trên thread JUnit để kết luận danh tính trong toàn bộ reactive pipeline. Dùng `ReactiveSecurityContextHolder` khi cần đọc context trong pipeline, và dùng các configurer của `WebTestClient` khi cần cấp danh tính cho request.
+Do not read `SecurityContextHolder.getContext()` on the JUnit thread to draw conclusions about identity inside a reactive pipeline. Use `ReactiveSecurityContextHolder` when reading context inside the pipeline, and use `WebTestClient` configurers when supplying an identity to a request.
 
-## 11. Các bẫy thường gặp
+## 11. Common Traps
 
-| Bẫy | Vì sao sai | Cách làm đúng |
+| Trap | Why it is wrong | Right approach |
 | --- | --- | --- |
-| Dùng `authentication.isAuthenticated()` để quyết định người dùng có role ADMIN | Cờ này không kiểm tra authority | Dùng `hasRole("ADMIN")` hoặc `hasAuthority(...)` |
-| Thấy `isAuthenticated()` của anonymous token là `true` rồi coi đã đăng nhập | Anonymous token cũng có thể được đánh dấu authenticated | Dùng trust resolver hoặc authorization expression |
-| Gán authorities rồi kết luận mọi hành động được phép | Mỗi hành động có thể yêu cầu authority khác nhau | Viết rule riêng cho từng hành động/tài nguyên |
-| Dùng `@WithMockUser` để khẳng định password đúng | Annotation bỏ qua authentication flow | Gửi credentials qua cơ chế xác thực cần kiểm tra |
-| Dùng `jwt()` để khẳng định chữ ký token hợp lệ | Mock JWT bỏ qua decoder/signature validation | Test resource server với decoder và token thật phù hợp |
-| Chỉ kiểm tra service trả dữ liệu mà không có ca bị từ chối | Chưa chứng minh authorization ngăn người thiếu quyền | Viết ca allowed và denied cho cùng hành động |
-| HTTP `403` được coi luôn là sai role | CSRF hoặc access handler cũng có thể trả 403 | Kiểm tra response, CSRF và policy đang được áp dụng |
-| MockMvc thiếu security filter nhưng test vẫn `200` | Controller có thể được gọi mà không qua authorization filter | Tích hợp `springSecurity()` và xác minh ca anonymous/insufficient role |
+| Using `authentication.isAuthenticated()` to decide if a user has ADMIN role | This flag does not inspect authorities | Use `hasRole("ADMIN")` or `hasAuthority(...)` |
+| Seeing `isAuthenticated()` is `true` on an anonymous token and treating it as logged in | Anonymous tokens can also be marked authenticated | Use trust resolver or authorization expressions |
+| Assigning authorities and assuming all actions are allowed | Each action may require a different authority | Write distinct rules per action/resource |
+| Using `@WithMockUser` to claim a password is valid | The annotation bypasses the authentication flow | Submit credentials through the authentication mechanism under test |
+| Using `jwt()` to claim a token signature is valid | Mock JWT bypasses decoder/signature validation | Test the resource server with a real decoder and valid/invalid tokens |
+| Testing only that a service returns data without a denied case | Does not prove authorization blocks unauthorized users | Write both allowed and denied cases for the same action |
+| Treating HTTP `403` as always meaning wrong role | CSRF or access denied handlers can also return 403 | Inspect the response, CSRF, and active policy |
+| `MockMvc` lacks security filters yet the test still returns `200` | Controller may be invoked without passing through authorization filters | Integrate `springSecurity()` and verify anonymous/insufficient-role cases |
 
-## 12. Bài thực hành
+## 12. Practice Exercise
 
-Tạo hai hành động trong `ReportService`: `readReport()` yêu cầu `report:read` và `exportReport()` yêu cầu `report:export`. Bật method security rồi thực hiện:
+Create two actions in `ReportService`: `readReport()` requiring `report:read` and `exportReport()` requiring `report:export`. Enable method security, then complete:
 
-1. Tạo một `UsernamePasswordAuthenticationToken` bằng constructor hai tham số và xác minh `isAuthenticated()` là `false`.
-2. Tạo một token có authorities bằng constructor phù hợp và xác minh `isAuthenticated()` là `true`. Giải thích vì sao điều này không chứng minh credential đã được kiểm tra trong một luồng đăng nhập thật.
-3. Dùng `@WithMockUser(authorities = "report:read")`, xác minh đọc thành công nhưng xuất bị từ chối.
-4. Dùng `@WithMockUser(authorities = "report:export")`, xác minh xuất thành công nhưng đọc bị từ chối nếu chính sách yêu cầu riêng `report:read`.
-5. Viết ba request MockMvc: anonymous, READER và ADMIN. Assert `401`/`403`/`200` theo entry point và policy đã cấu hình.
-6. Viết một test JWT giả lập với scope `SCOPE_report:read`. Nêu rõ test đang kiểm tra authorization hay kiểm tra chữ ký token.
-7. Viết một test WebTestClient với user thiếu role và xác minh request Reactive bị từ chối.
+1. Construct a `UsernamePasswordAuthenticationToken` using the two-argument constructor and verify `isAuthenticated()` is `false`.
+2. Construct a token with authorities using the appropriate constructor and verify `isAuthenticated()` is `true`. Explain why this does not prove credentials were verified in a real login flow.
+3. Use `@WithMockUser(authorities = "report:read")`, verify reading succeeds while exporting is denied.
+4. Use `@WithMockUser(authorities = "report:export")`, verify exporting succeeds while reading is denied if the policy specifically requires `report:read`.
+5. Write three `MockMvc` requests: anonymous, READER, and ADMIN. Assert `401`/`403`/`200` according to the configured entry point and policy.
+6. Write a mocked JWT test with scope `SCOPE_report:read`. State clearly whether the test verifies authorization or token signature validation.
+7. Write a `WebTestClient` test with a user lacking the required role and verify the Reactive request is denied.
 
-Sau khi thực hành, hãy tự trả lời: **Token đã được đánh dấu authenticated chưa? Người dùng có authority nào? Chính sách của hành động yêu cầu gì?** Chỉ khi tách ba câu hỏi này, bạn mới có thể kết luận đúng lý do một request được cho phép hoặc bị từ chối.
+After practicing, answer for yourself: **Is the token marked authenticated? Which authorities does the user hold? What does the action's policy require?** Only by separating these three questions can you accurately determine why a request is allowed or denied.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — Authentication Architecture](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html)
 - [Spring Security API — Authentication](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/core/Authentication.html)

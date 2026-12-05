@@ -1,24 +1,24 @@
-# Cảnh báo lỗi nạp cấu hình, sai phiên bản và cập nhật không hội tụ
+# Alerting on Configuration Load Failures, Version Mismatches, and Non-Convergent Updates
 
-Trong hệ thống Spring Cloud Config, một lần phát hành cấu hình chỉ hoàn tất khi các Config Server trả đúng revision, các Config Client nạp được cấu hình và những thành phần đang chạy thực sự sử dụng giá trị mới. Một request refresh trả HTTP 200 hoặc webhook được nhận thành công chưa đủ chứng minh toàn bộ hệ thống đã hội tụ.
+In a Spring Cloud Config system, a configuration release is only complete when Config Servers return the right revision, Config Clients load the configuration, and running components actually use the new values. A refresh request returning HTTP 200 or a successfully received webhook does not prove the entire system has converged.
 
-Quan sát hệ thống cần phát hiện được ba nhóm vấn đề: **lỗi nạp cấu hình**, **sai phiên bản cấu hình** và **cập nhật không hội tụ giữa các instance**. Muốn xử lý nhanh, nhóm vận hành phải kết hợp log có ngữ cảnh, health/readiness, metric, kiểm tra revision và xác minh hành vi của client. Bài viết trình bày cách xây dựng các tín hiệu đó, đặt cảnh báo có thể hành động và xử lý sự cố từ Config Server đến từng Config Client.
+System observability must detect three classes of issues: **configuration load failures**, **configuration version mismatches**, and **non-convergent updates across instances**. To respond quickly, operations teams must combine contextual logs, health/readiness, metrics, revision checks, and verification of client runtime behavior. This article explains how to build those signals, set actionable alerts, and troubleshoot from Config Server down to individual Config Clients.
 
-## 1. Ba nhóm sự cố cần quan sát
+## 1. Three Incident Categories to Observe
 
-| Nhóm sự cố | Biểu hiện | Tác động |
-| --- | --- | --- |
-| Lỗi nạp cấu hình | Config Server không đọc được backend hoặc Config Client không tải được Environment | Ứng dụng khởi động thất bại, thiếu cấu hình hoặc tiếp tục dùng giá trị cũ |
-| Sai phiên bản | Node trả revision/label khác với release được mong đợi | Các instance có thể chạy hành vi khác nhau |
-| Cập nhật không hội tụ | Một số client đã refresh, một số chưa nhận event hoặc bean vẫn giữ giá trị cũ | Cụm ứng dụng ở trạng thái hỗn hợp trong thời gian dài |
+| Incident Category | Symptom | Impact |
+|---|---|---|
+| Configuration load failure | Config Server cannot read backend or Config Client cannot fetch Environment | Applications fail startup, miss configuration, or continue using stale values |
+| Version mismatch | Node returns a different revision/label than the expected release | Instances may execute divergent behaviors |
+| Non-convergent update | Some clients refreshed while others missed the event or beans still hold old values | Application fleet remains in a mixed state for an extended period |
 
-Các lỗi có thể liên quan nhau nhưng cần tín hiệu khác nhau. Ví dụ, Git fetch thất bại là lỗi backend; Config Server trả commit cũ là vấn đề freshness/revision; Config Server đã trả commit mới nhưng một client vẫn dùng bean cũ là vấn đề refresh hoặc runtime convergence.
+Failures may be interrelated yet require distinct signals. For instance, a failed Git fetch is a backend issue; Config Server returning an old commit is a freshness/revision issue; Config Server returning the new commit while a client still uses an old bean is a refresh or runtime convergence issue.
 
-Không nên gộp tất cả vào một cảnh báo chung như “Config Server unhealthy”. Cảnh báo tốt phải cho biết thành phần nào lỗi, application/profile/label nào bị ảnh hưởng, revision mong đợi là gì và bước kiểm tra tiếp theo là gì.
+Do not collapse everything into a generic alert like "Config Server unhealthy." Good alerts identify which component failed, which application/profile/label is affected, what revision was expected, and what next diagnostic step to take.
 
-## 2. Sơ đồ quan sát từ nguồn đến runtime
+## 2. Observability Map from Source to Runtime
 
-Một luồng cấu hình thường đi qua nhiều thành phần:
+A configuration flow typically spans multiple components:
 
 ~~~mermaid
 flowchart LR
@@ -35,20 +35,20 @@ flowchart LR
     O --> A[Dashboards and alerts]
 ~~~
 
-Cần quan sát từng chặng:
+Observe every stage:
 
-1. Backend có thể truy cập và trả đúng version không?
-2. Mỗi Config Server replica có trả cùng application/profile/label và revision không?
-3. Webhook hoặc thao tác refresh có được tiếp nhận và phát sự kiện không?
-4. Mỗi Config Client có nhận event và lấy lại Environment không?
-5. Bean hoặc tài nguyên runtime có áp dụng giá trị mới không?
-6. Tất cả instance có đạt revision đích trong thời gian hội tụ cho phép không?
+1. Is the backend reachable and returning the right version?
+2. Does every Config Server replica return the same application/profile/label and revision?
+3. Was the webhook or refresh action accepted and did it emit an event?
+4. Did every Config Client receive the event and re-fetch the Environment?
+5. Did runtime beans or resources apply the new values?
+6. Did all instances reach the target revision within the allowed convergence window?
 
-Mỗi chặng nên có log, metric hoặc health signal riêng. Nhờ đó, một cảnh báo có thể dẫn tới đúng lớp cần xử lý thay vì phải restart toàn bộ hệ thống.
+Each stage should have dedicated logs, metrics, or health signals. That way, an alert directs you straight to the failing layer rather than forcing a full-system restart.
 
-## 3. Ghi nhận định danh cấu hình trong mỗi lần phát hành
+## 3. Recording a Configuration Identifier on Every Release
 
-Để phát hiện sai phiên bản, mỗi lần phát hành nên có một định danh cấu hình không nhạy cảm, ví dụ:
+To detect version mismatches, every release should carry a non-sensitive configuration identifier, for example:
 
 ~~~yaml
 config:
@@ -61,9 +61,9 @@ orders:
     max-attempts: 3
 ~~~
 
-`config.release-id` là metadata do pipeline hoặc quy trình release tạo ra. Giá trị này phải gắn với bộ cấu hình đã được review và không chứa secret. Với Git backend, manifest phát hành nên ghi thêm full commit SHA, application, profile và label.
+`config.release-id` is metadata generated by the pipeline or release process. This value should be tied to the reviewed configuration bundle and contain no secrets. With a Git backend, the release manifest should also record the full commit SHA, application, profile, and label.
 
-Ví dụ manifest:
+Example manifest:
 
 ~~~yaml
 release:
@@ -74,31 +74,31 @@ release:
   git-commit: 4b7f2b6d7b0e9c1a2f3d4e5f60718293a4b5c6d7
 ~~~
 
-Client có thể báo release ID hiện đang dùng qua một health contributor, metric hoặc endpoint nội bộ được bảo vệ. Nguồn expected release phải đến từ deployment manifest hoặc hệ thống rollout độc lập; nếu expected ID cũng được đọc từ chính Config Server đang kiểm tra thì phép so sánh không phát hiện được server phục vụ sai revision.
+Clients can report their active release ID through a health contributor, metric, or secured internal endpoint. The expected release source must come from the deployment manifest or an independent rollout system; if the expected ID is read from the very Config Server under check, the comparison cannot detect a server serving the wrong revision.
 
-Với composite repository, release manifest cần ghi version của từng nguồn: Git commit, Vault KV version, image digest hoặc snapshot ID của native filesystem. Git commit đơn lẻ không đại diện cho toàn bộ Environment nếu còn backend khác.
+For composite repositories, the release manifest must record each source's version: Git commit, Vault KV version, image digest, or native filesystem snapshot ID. A single Git commit does not represent the entire Environment if other backends participate.
 
-## 4. Quan sát lỗi nạp cấu hình ở Config Server
+## 4. Observing Configuration Load Failures on Config Server
 
-Config Server có thể gặp lỗi khi:
+Config Server can fail when:
 
-- Git remote không truy cập được, credential hết hạn hoặc TLS/host verification thất bại.
-- Repository chưa clone được hoặc local clone bị lỗi.
-- Vault/native backend không sẵn sàng hoặc thiếu quyền.
-- Label, branch, tag hoặc search path không tồn tại.
-- Một repository thành phần trong composite repository thất bại.
-- Keystore hoặc thông tin xác thực backend không đọc được.
+- The Git remote is unreachable, credentials expired, or TLS/host verification fails.
+- The repository has not been cloned yet or the local clone is corrupted.
+- Vault/native backend is unavailable or lacks permissions.
+- The label, branch, tag, or search path does not exist.
+- A member repository inside a composite repository fails.
+- Keystores or backend authentication credentials are unreadable.
 
-Nên ghi log tại thời điểm backend được truy cập và khi Environment được tạo. Log cần có các trường không nhạy cảm như:
+Emit logs when backends are accessed and when an Environment is built. Logs should carry non-sensitive fields such as:
 
-- Tên Config Server instance.
-- Application, profile và label được yêu cầu.
+- Config Server instance name.
+- Requested application, profile, and label.
 - Backend/repository type.
-- Git revision hoặc backend version nếu có.
-- Thời gian xử lý và kết quả.
-- Correlation ID hoặc request ID.
+- Git revision or backend version if available.
+- Processing duration and outcome.
+- Correlation ID or request ID.
 
-Ví dụ log có cấu trúc:
+Structured log example:
 
 ~~~json
 {
@@ -116,35 +116,35 @@ Ví dụ log có cấu trúc:
 }
 ~~~
 
-Đây là schema log minh họa. Không ghi password, access token, Authorization header, plaintext secret hoặc toàn bộ Environment JSON. Nếu log lỗi có exception message chứa URL credential, cần sanitize trước khi gửi tới hệ thống log tập trung.
+This is an illustrative log schema. Never log passwords, access tokens, Authorization headers, plaintext secrets, or full Environment JSON payloads. If error logs contain exception messages with URL credentials, sanitize them before shipping to centralized logging.
 
-## 5. Health và readiness của Config Server
+## 5. Health and Readiness of Config Server
 
-Spring Boot Actuator cung cấp endpoint health để theo dõi trạng thái ứng dụng và các health contributor đã được cấu hình:
+Spring Boot Actuator provides a health endpoint to observe application status and configured health contributors:
 
 ~~~bash
 curl https://config.internal.example/actuator/health
 ~~~
 
-Health cho biết trạng thái của process và các thành phần được health indicator kiểm tra. Tuy nhiên, `UP` không tự chứng minh Config Server đang phục vụ đúng revision. Một server có thể kết nối được Git nhưng vẫn trả label hoặc commit không đúng với release mong muốn.
+Health reflects the status of the process and components checked by health indicators. However, `UP` does not prove Config Server is serving the right revision. A server may connect to Git fine yet return a label or commit that mismatches the desired release.
 
-Nên phân biệt ba tín hiệu:
+Distinguish three signals:
 
-| Tín hiệu | Câu hỏi | Cách kiểm tra |
-| --- | --- | --- |
-| Liveness | Process còn hoạt động không? | JVM và liveness health group |
-| Readiness | Node có đủ điều kiện nhận request không? | Readiness group, dependency thiết yếu và kiểm tra cấu hình đại diện |
-| Revision parity | Node có phục vụ đúng revision không? | Environment endpoint và release manifest |
+| Signal | Question | How to Check |
+|---|---|---|
+| Liveness | Is the process still alive? | JVM and liveness health group |
+| Readiness | Is the node eligible to receive requests? | Readiness group, essential dependencies, and representative configuration checks |
+| Revision parity | Is the node serving the right revision? | Environment endpoint and release manifest |
 
-Nếu release train cung cấp health indicator cho Config Server hoặc repository, có thể dùng nó như một tín hiệu bổ sung. Tên component, phạm vi kiểm tra và cách bật phụ thuộc phiên bản; hãy xác minh endpoint health thực tế thay vì giả định mọi backend đều có indicator giống nhau.
+If your release train provides a health indicator for Config Server or repositories, use it as a supplementary signal. Component names, check scopes, and enablement vary by version; inspect the actual health endpoint rather than assuming every backend provides identical indicators.
 
-Không nên thực hiện Git fetch nặng ở mỗi lần readiness probe. Có thể kiểm tra revision trong bước deployment hoặc theo chu kỳ, lưu kết quả gần nhất và để readiness đọc trạng thái đã xác nhận. Node không đạt parity có thể được đánh dấu unready hoặc rút khỏi load balancer.
+Avoid heavy Git fetches on every readiness probe. Check revisions during deployment or periodically, cache the latest verified result, and have readiness read the confirmed state. Nodes failing parity can be marked unready or drained from the load balancer.
 
-## 6. Phát hiện Config Server trả sai revision
+## 6. Detecting a Config Server Serving the Wrong Revision
 
-Với Git backend, Environment JSON thường chứa các trường `name`, `profiles`, `label`, `version` và `propertySources`.
+With a Git backend, Environment JSON typically contains `name`, `profiles`, `label`, `version`, and `propertySources`.
 
-Gọi trực tiếp từng Config Server replica:
+Call each Config Server replica directly:
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -152,32 +152,32 @@ curl --fail --silent --show-error \
   | jq '{name, profiles, label, version, sources: [.propertySources[].name]}'
 ~~~
 
-Lặp lại với từng node. So sánh:
+Repeat for every node. Compare:
 
-- Application và profile có đúng không.
-- Label có đúng label đã phát hành không.
-- `version` có khớp full commit SHA trong manifest không.
-- Danh sách property source có giống nhau không.
-- Các key không nhạy cảm quan trọng có cùng giá trị không.
+- Whether application and profile match.
+- Whether `label` matches the released label.
+- Whether `version` matches the full commit SHA in the manifest.
+- Whether the property source list is identical.
+- Whether critical non-sensitive keys hold matching values.
 
-Không lưu toàn bộ response nếu Config Server trả secret đã giải mã. Chỉ trích xuất metadata an toàn hoặc dùng script kiểm tra key allowlist không nhạy cảm.
+Do not save the full response if Config Server returns decrypted secrets. Extract only safe metadata or run a script checking an allowlist of non-sensitive keys.
 
-Nếu dùng Vault hoặc native backend, trường Git `version` không đủ. Cần có version ID riêng cho secret hoặc snapshot cấu hình và ghi nhận trong release manifest.
+When using Vault or native backends, the Git `version` field is insufficient. Maintain a separate version ID for secrets or configuration snapshots and record it in the release manifest.
 
-## 7. Quan sát lỗi nạp cấu hình ở Config Client
+## 7. Observing Configuration Load Failures on Config Client
 
-Config Client có thể không lấy được cấu hình khi khởi động hoặc khi refresh vì:
+Config Client can fail to retrieve configuration at startup or refresh when:
 
-- Config Server không truy cập được hoặc DNS/TLS lỗi.
-- Client gửi sai application name, profile hoặc label.
-- Credential client hết hạn hoặc không được cấp quyền đọc application.
-- Config Server trả HTTP lỗi hoặc backend không tạo được Environment.
-- Cấu hình không hợp lệ hoặc thiếu key bắt buộc.
-- Client dùng `optional:configserver:` và tiếp tục khởi động với fallback dù cấu hình từ xa đang lỗi.
+- Config Server is unreachable or DNS/TLS fails.
+- The client sends the wrong application name, profile, or label.
+- Client credentials expired or lack permission to read the application.
+- Config Server returns an HTTP error or the backend fails to build an Environment.
+- Configuration is invalid or missing required keys.
+- The client uses `optional:configserver:` and proceeds with startup using fallbacks despite remote config errors.
 
-Cần ghi nhận request/fetch result tại client với application, profile, label, Config Server endpoint, thời gian và kết quả. Nếu client khởi động với Config Server là nguồn bắt buộc, import không có `optional:` sẽ làm lỗi được phát hiện sớm hơn. Chỉ dùng optional khi có fallback an toàn và đã kiểm thử.
+Record client fetch attempts/results with application, profile, label, Config Server endpoint, duration, and outcome. When Config Server is a mandatory startup source, importing without `optional:` surfaces errors earlier. Use `optional:` only with a safe, tested fallback.
 
-Ví dụ cấu hình import bắt buộc:
+Example mandatory import configuration:
 
 ~~~yaml
 spring:
@@ -189,44 +189,44 @@ spring:
     import: "configserver:https://config.internal.example"
 ~~~
 
-Nếu Config Server tạm thời chưa sẵn sàng, có thể cấu hình retry theo thuộc tính được hỗ trợ trong phiên bản Spring Cloud Config đang dùng. Retry xử lý lỗi tạm thời; nó không sửa sai label, credential hoặc cấu hình không hợp lệ.
+If Config Server is temporarily unavailable, configure retries using properties supported by your Spring Cloud Config version. Retries handle transient glitches; they will not fix wrong labels, bad credentials, or invalid configuration.
 
-## 8. Phân biệt fetch failure với refresh failure
+## 8. Distinguishing Fetch Failure from Refresh Failure
 
-Một lần refresh có nhiều bước: nhận sự kiện, lấy Environment, cập nhật property source, rebind hoặc invalidate bean, sau đó thành phần runtime áp dụng giá trị.
+A refresh spans multiple steps: receiving the event, fetching the Environment, updating property sources, rebinding or invalidating beans, and having runtime components adopt the values.
 
-| Bước | Dấu hiệu lỗi | Tín hiệu nên ghi |
-| --- | --- | --- |
-| Nhận refresh event | Client không nhận Bus event hoặc request refresh | Event ID, destination, thời điểm phát/nhận |
-| Fetch Environment | HTTP lỗi, timeout, sai profile/label | Fetch result, status code, duration, revision |
-| Cập nhật Environment | Property source không đổi hoặc parse/binding lỗi | Số key thay đổi, lỗi binding đã sanitize |
-| Refresh bean | Target không được tạo lại hoặc rebind không thành công | Bean/component type, refresh outcome |
-| Áp dụng runtime | Pool/client vẫn dùng credential hoặc policy cũ | Runtime generation, connection/behavior check |
+| Step | Failure Symptom | Signal to Record |
+|---|---|---|
+| Receive refresh event | Client misses Bus event or refresh request | Event ID, destination, emit/receive timestamps |
+| Fetch Environment | HTTP error, timeout, wrong profile/label | Fetch result, status code, duration, revision |
+| Update Environment | Property sources unchanged or parse/binding error | Count of changed keys, sanitized binding errors |
+| Refresh beans | Target not recreated or rebind failed | Bean/component type, refresh outcome |
+| Apply at runtime | Pool/client still uses old credentials or policy | Runtime generation, connection/behavior checks |
 
-Không nên ghi giá trị của các key đã thay đổi. Có thể ghi số lượng key thay đổi, tên nhóm cấu hình không nhạy cảm và release ID.
+Do not log the values of changed keys. You may log the count of changed keys, non-sensitive configuration group names, and the release ID.
 
-Nếu webhook `/monitor` trả thành công, điều đó chỉ chứng minh Config Server đã xử lý request theo khả năng endpoint báo cáo. Cần kiểm tra Bus broker, client event receipt và fetch result riêng. Nếu `/actuator/refresh` trả HTTP 200, vẫn cần xác minh bean và hành vi runtime.
+If the `/monitor` webhook returns success, that proves only that Config Server handled the request as reported by the endpoint. Verify Bus broker delivery, client event receipt, and fetch outcomes separately. If `/actuator/refresh` returns HTTP 200, still verify beans and runtime behavior.
 
-## 9. Metric cần theo dõi
+## 9. Metrics to Monitor
 
-Micrometer và hệ thống metrics như Prometheus có thể thu thập metric từ Spring Boot Actuator và các thành phần tích hợp. Các metric cụ thể có sẵn tùy dependency/version; với các sự kiện nghiệp vụ riêng của quy trình cấu hình, có thể bổ sung custom metric.
+Micrometer and metrics systems like Prometheus can collect metrics from Spring Boot Actuator and integrated components. Available built-in metrics depend on dependencies/versions; for configuration-workflow-specific events, add custom metrics.
 
-Những tín hiệu hữu ích:
+Useful signals:
 
-| Metric/tín hiệu | Ý nghĩa | Dùng để cảnh báo |
-| --- | --- | --- |
-| Số lần Config Server fetch thất bại | Backend hoặc request lỗi | Tăng đột biến hoặc lỗi kéo dài |
-| Thời gian fetch Environment | Độ trễ lấy cấu hình | Vượt ngưỡng SLO |
-| Số lần client refresh thất bại | Client không áp dụng được cấu hình mới | Có lỗi sau một release |
-| Tuổi của lần refresh thành công gần nhất | Client đã lâu chưa hội tụ | Vượt thời gian hội tụ cho phép |
-| Revision mismatch | Actual release khác expected release | Bất kỳ mismatch kéo dài nào ở production |
-| Bus event delivery delay | Độ trễ từ lúc phát đến lúc client nhận | Vượt thời gian phân phối dự kiến |
-| Số instance theo release ID | Phân bố phiên bản cấu hình | Còn instance ở revision cũ sau rollout |
-| Runtime validation failure | Bean/pool/client không dùng được policy mới | Cấu hình mới không an toàn hoặc không hợp lệ |
+| Metric/Signal | Meaning | Used to Alert On |
+|---|---|---|
+| Config Server fetch failures | Backend or request errors | Sudden spikes or sustained errors |
+| Environment fetch duration | Latency to retrieve configuration | SLO breaches |
+| Client refresh failures | Client unable to apply new config | Errors following a release |
+| Age of last successful refresh | Client has not converged for a long time | Exceeding allowed convergence window |
+| Revision mismatch | Actual release differs from expected release | Any sustained mismatch in production |
+| Bus event delivery delay | Latency from publish to client receipt | Exceeding expected distribution time |
+| Instance count per release ID | Distribution of configuration versions | Instances stuck on old revision post-rollout |
+| Runtime validation failure | Bean/pool/client cannot adopt new policy | New configuration is unsafe or invalid |
 
-Không nên đưa commit SHA, user ID hoặc label thay đổi liên tục thành metric label nếu tạo cardinality lớn. Dùng metric boolean/counter theo service và environment; revision chi tiết có thể để trong log, release metadata hoặc health detail đã được bảo vệ.
+Do not make commit SHAs, user IDs, or continuously changing labels into metric labels if they cause high cardinality. Use boolean/counter metrics per service and environment; keep granular revisions in logs, release metadata, or protected health details.
 
-Ví dụ tên custom metric:
+Example custom metric names:
 
 ~~~text
 config_fetch_failures_total
@@ -237,11 +237,11 @@ config_last_success_timestamp_seconds
 config_bus_delivery_delay_seconds
 ~~~
 
-Đây là tên minh họa do ứng dụng định nghĩa, không phải cam kết rằng Spring Boot tự xuất sẵn tất cả các metric đó.
+These are illustrative application-defined names, not a guarantee that Spring Boot exports all of them out of the box.
 
-## 10. Ví dụ instrument custom metric
+## 10. Example Custom Metric Instrumentation
 
-Một thành phần có thể ghi nhận lỗi refresh và trạng thái revision parity. Ví dụ sau minh họa cách dùng Micrometer; cần gọi các method tại điểm fetch/refresh/convergence thực tế của ứng dụng:
+A component can record refresh failures and revision parity status. The following example illustrates Micrometer usage; invoke these methods at your application's actual fetch/refresh/convergence hooks:
 
 ~~~java
 @Component
@@ -286,15 +286,15 @@ public class ConfigurationObservability {
 }
 ~~~
 
-Các import cần có gồm `io.micrometer.core.instrument.Counter`, `Gauge`, `MeterRegistry`, `java.time.Instant` và `java.util.concurrent.atomic.AtomicLong`.
+Required imports include `io.micrometer.core.instrument.Counter`, `Gauge`, `MeterRegistry`, `java.time.Instant`, and `java.util.concurrent.atomic.AtomicLong`.
 
-Trong triển khai thật, chỉ gọi `recordSuccessfulApplication()` sau khi Environment đã được nạp, validate và thành phần cần thiết đã áp dụng cấu hình theo chính sách của ứng dụng. Không gọi ngay khi nhận webhook hoặc Bus event. Nếu chỉ fetch thành công nhưng bean refresh thất bại, phải ghi nhận fetch success và runtime application failure riêng.
+In real deployments, invoke `recordSuccessfulApplication()` only after the Environment has loaded, validated, and required components have applied the configuration per application policy. Never call it immediately upon receiving a webhook or Bus event. If fetch succeeded while bean refresh failed, record fetch success and runtime application failure separately.
 
-Để metric có ý nghĩa theo service, có thể thêm tag cố định như `service` và `environment` khi đăng ký. Tránh tag có giá trị tùy ý từ request hoặc tag chứa secret.
+To give metrics service-level meaning, attach fixed tags such as `service` and `environment` at registration time. Avoid arbitrary request-derived tags or tags containing secrets.
 
-## 11. Cảnh báo revision mismatch và không hội tụ
+## 11. Alerting on Revision Mismatch and Non-Convergence
 
-Một số rule Prometheus minh họa:
+Illustrative Prometheus alert rules:
 
 ~~~yaml
 groups:
@@ -306,8 +306,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Config refresh đang thất bại"
-          description: "Kiểm tra fetch Environment, Bus delivery và bean refresh."
+          summary: "Config refresh is failing"
+          description: "Check Environment fetch, Bus delivery, and bean refresh."
 
       - alert: ConfigRevisionMismatch
         expr: config_revision_mismatch == 1
@@ -315,8 +315,8 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "Client đang dùng sai revision cấu hình"
-          description: "So sánh expected release với revision thực tế của instance."
+          summary: "Client is running the wrong configuration revision"
+          description: "Compare expected release with the instance's actual revision."
 
       - alert: ConfigRefreshTooOld
         expr: config_last_success_timestamp_seconds > 0 and time() - config_last_success_timestamp_seconds > 900
@@ -324,8 +324,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Client chưa xác nhận cập nhật cấu hình gần đây"
-          description: "Kiểm tra client offline, Bus event hoặc refresh pipeline."
+          summary: "Client has not confirmed a recent configuration update"
+          description: "Check whether client is offline, Bus events, or refresh pipeline."
 
       - alert: ConfigNeverApplied
         expr: config_last_success_timestamp_seconds == 0
@@ -333,25 +333,25 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "Client chưa từng xác nhận áp dụng cấu hình"
-          description: "Kiểm tra startup fetch, validation và runtime application."
+          summary: "Client has never confirmed applying configuration"
+          description: "Check startup fetch, validation, and runtime application."
 ~~~
 
-Tên metric trong rule phải khớp với metric thật sau khi instrumentation được triển khai. Ngưỡng 900 giây và thời gian `for` chỉ là ví dụ; đặt theo chu kỳ phát hành, SLO hội tụ và mức độ quan trọng của service.
+Metric names in rules must match the real metrics emitted after instrumentation is deployed. The 900-second threshold and `for` durations are examples; tune them to your release cadence, convergence SLO, and service criticality.
 
-Không cảnh báo chỉ vì một client không refresh trong 15 phút nếu không có thay đổi cấu hình nào trong khoảng đó. Metric `last_success_timestamp` cần được hiểu cùng với thời điểm release/event gần nhất. Một cách tốt hơn là theo dõi thời gian từ lúc phát hành một revision đến khi mỗi instance xác nhận revision đích.
+Do not alert just because a client did not refresh for 15 minutes when no configuration change occurred during that window. Interpret `last_success_timestamp` alongside the timestamp of the latest release/event. A better approach tracks elapsed time from publishing a revision until every instance confirms the target revision.
 
-## 12. Đo thời gian hội tụ sau một lần phát hành
+## 12. Measuring Convergence Time After a Release
 
-Định nghĩa một lần phát hành cấu hình có:
+Define a configuration release with:
 
-- `release_id` hoặc Git commit SHA đích.
-- Thời điểm phát hành được chấp nhận.
-- Danh sách Config Server replica và Config Client instance cần cập nhật.
-- Thời hạn hội tụ mục tiêu, ví dụ 2 phút hoặc theo SLO riêng.
-- Điều kiện hoàn tất: tất cả instance đủ điều kiện đã xác nhận revision và runtime validation thành công.
+- Target `release_id` or Git commit SHA.
+- Timestamp when the release was approved.
+- List of Config Server replicas and Config Client instances to update.
+- Target convergence deadline, e.g., 2 minutes or per dedicated SLO.
+- Completion condition: all eligible instances confirmed the revision and passed runtime validation.
 
-Có thể tính:
+You can calculate:
 
 ```text
 convergence_duration =
@@ -359,34 +359,34 @@ convergence_duration =
     - timestamp(release_started)
 ```
 
-Nếu một instance offline, cần quy định rõ nó có thuộc mẫu số hay được đánh dấu unavailable. Không loại instance offline khỏi báo cáo một cách âm thầm; nếu nó quay lại với cấu hình cũ, nó có thể tạo ra mismatch sau đó.
+If an instance is offline, explicitly define whether it counts in the denominator or is marked unavailable. Never silently drop offline instances from reports; if one comes back later with stale config, it can cause a delayed mismatch.
 
-Một dashboard phát hành nên thể hiện:
+A release dashboard should show:
 
-| Tín hiệu | Mục tiêu hiển thị |
-| --- | --- |
-| Expected release ID | Revision đích của đợt phát hành |
-| Config Server parity | Số node đúng/tổng node |
-| Client convergence | Số instance đúng/tổng instance |
-| Refresh failures | Số lỗi theo service và thời gian |
-| Bus delivery delay | p50/p95 hoặc thời gian lớn nhất |
-| Runtime validation | Thành công/thất bại theo instance |
-| Offline instances | Instance chưa xác nhận hoặc không liên lạc được |
+| Signal | Display Target |
+|---|---|
+| Expected release ID | Target revision of the rollout |
+| Config Server parity | Matching nodes / total nodes |
+| Client convergence | Matching instances / total instances |
+| Refresh failures | Error count by service and time |
+| Bus delivery delay | p50/p95 or max delay |
+| Runtime validation | Success/failure per instance |
+| Offline instances | Unconfirmed or unreachable instances |
 
-Không coi rollout hoàn tất khi chỉ có đa số instance đã cập nhật nếu service yêu cầu tất cả instance hoạt động cùng revision. Nếu cho phép rolling convergence, phải ghi rõ mức chấp nhận được và cách xử lý instance cũ.
+Do not treat a rollout as complete when only a majority of instances have updated if the service requires all instances on the same revision. If rolling convergence is permitted, state acceptable thresholds and how old instances are handled.
 
-## 13. Xác minh revision và property source ở client
+## 13. Verifying Revision and Property Sources on the Client
 
-Actuator `env` và `configprops` có thể giúp kiểm tra cấu hình phía client, tùy phiên bản và chính sách expose:
+Actuator `env` and `configprops` help inspect client-side configuration depending on version and exposure policy:
 
 ~~~bash
 curl https://orders-1.internal/actuator/env/config.release-id
 curl https://orders-1.internal/actuator/configprops
 ~~~
 
-Dùng `env` để xem property source và nguồn cung cấp release ID; dùng `configprops` để kiểm tra bean đã binding. Chỉ expose endpoint trong mạng quản trị, bật authentication/authorization và giữ sanitization. Không tắt sanitization để xem password hoặc token.
+Use `env` to inspect property sources and which source supplied the release ID; use `configprops` to inspect bound beans. Expose endpoints only on management networks, enable authentication/authorization, and keep sanitization enabled. Never disable sanitization to view passwords or tokens.
 
-Một health contributor riêng có thể so sánh expected release ID do deployment cung cấp với actual release ID trong Environment. Ví dụ:
+A dedicated health contributor can compare the deployment-supplied expected release ID against the actual release ID in `Environment`. Example:
 
 ~~~java
 @Component
@@ -427,142 +427,141 @@ public class ConfigConvergenceHealthIndicator implements HealthIndicator {
 }
 ~~~
 
-Các import chính gồm `Health`, `HealthIndicator`, `Environment`, `Value` và `Component`. Ví dụ này giả định expected release ID được inject từ deployment environment độc lập với Config Server. Nếu giá trị expected lấy từ cùng remote property source đang kiểm tra, phép so sánh mất ý nghĩa.
+Key imports include `Health`, `HealthIndicator`, `Environment`, `Value`, and `Component`. This example assumes the expected release ID is injected from the deployment environment independently of Config Server. If the expected value comes from the very remote property source being checked, the comparison becomes meaningless.
 
-Có thể thêm health contributor vào readiness group nếu chính sách yêu cầu node chỉ nhận traffic khi đúng revision. Không nhất thiết đưa mismatch cấu hình vào liveness: restart process liên tục không sửa được Git label, quyền truy cập hay sự cố Bus. Hãy chọn readiness hoặc cảnh báo tùy mức độ ảnh hưởng và cơ chế phục hồi.
+You can add this health contributor to the readiness group if policy requires nodes to receive traffic only on the right revision. Do not necessarily put configuration mismatches into liveness: repeatedly restarting the process will not fix a Git label, access permissions, or a Bus outage. Choose readiness or alerting based on impact severity and recovery mechanics.
 
-## 14. Quan sát Spring Cloud Bus và webhook
+## 14. Observing Spring Cloud Bus and Webhooks
 
-Với refresh được kích hoạt qua webhook hoặc Spring Cloud Bus, cần theo dõi cả đường đi của event:
+For refreshes triggered via webhooks or Spring Cloud Bus, track the entire event path:
 
-1. Git provider gửi webhook và nhận response.
-2. Config Server nhận payload, xác định application bị ảnh hưởng.
-3. Config Server publish event lên broker.
-4. Broker chuyển event đến các client.
-5. Client nhận event và fetch Environment.
-6. Client áp dụng cấu hình và xác nhận release ID.
+1. Git provider sends the webhook and receives a response.
+2. Config Server receives the payload and identifies affected applications.
+3. Config Server publishes an event to the broker.
+4. The broker delivers the event to clients.
+5. Clients receive the event and fetch the Environment.
+6. Clients apply configuration and confirm the release ID.
 
-Các trường nên ghi nhận gồm delivery ID, commit SHA, event type, destination, thời điểm phát, thời điểm nhận và kết quả xử lý. Không log webhook secret hoặc toàn bộ payload nếu payload có thể chứa dữ liệu nhạy cảm.
+Fields to record include delivery ID, commit SHA, event type, destination, publish time, receive time, and processing outcome. Never log webhook secrets or full payloads if payloads may contain sensitive data.
 
-Metric broker như queue depth, consumer connection, publish/ack rate và consumer lag giúp phát hiện event bị chậm hoặc không được xử lý. Tên metric phụ thuộc RabbitMQ/Kafka và exporter được triển khai. Một broker health check `UP` vẫn chưa chứng minh mọi client đã nhận cùng một refresh event.
+Broker metrics such as queue depth, consumer connections, publish/ack rates, and consumer lag detect delayed or unprocessed events. Exact metric names depend on RabbitMQ/Kafka and the deployed exporter. A broker health check reporting `UP` still does not prove every client received the same refresh event.
 
-Nếu dùng webhook `/monitor`, một response thành công chỉ xác nhận endpoint xử lý request ở phía server. Cần đối chiếu event publish và client receipt. Nếu webhook bị retry hoặc gửi trùng, có thể có nhiều refresh; hãy correlation theo delivery ID/commit SHA để tránh hiểu nhầm số lần event thành số lần release.
+When using the `/monitor` webhook, a successful response confirms only server-side endpoint handling. Cross-check event publishing and client receipts. If webhooks are retried or duplicated, multiple refreshes may occur; correlate by delivery ID/commit SHA so event counts are not mistaken for release counts.
 
-## 15. Bảng chẩn đoán theo tín hiệu
+## 15. Signal-Based Diagnostic Table
 
-| Quan sát | Lớp có khả năng lỗi | Hành động đầu tiên |
-| --- | --- | --- |
-| Config Server health DOWN | Process hoặc dependency được health indicator kiểm tra | Xem health component và log backend |
-| Health UP nhưng Environment endpoint trả lỗi | Repository, label, auth hoặc application/profile | Gọi endpoint trực tiếp và kiểm tra backend |
-| Các server replica trả `version` khác nhau | Local clone, fetch timing hoặc label khác | So sánh từng node và đưa node lệch ra khỏi load balancer |
-| Webhook thành công nhưng không có refresh event | Monitor mapping hoặc Bus publish | Kiểm tra payload, application mapping và broker log |
-| Event publish nhưng client không nhận | Broker, subscription hoặc network | Kiểm tra consumer connection, queue/group và event destination |
-| Client nhận event nhưng fetch thất bại | Client-to-server auth/network hoặc Config Server backend | Kiểm tra HTTP status, profile, label và retry |
-| Environment mới nhưng bean cũ | Rebind/RefreshScope hoặc singleton giữ state | Kiểm tra bean lifecycle và runtime generation |
-| Bean mới nhưng hành vi vẫn cũ | Pool/cache/client hoặc state ngoài bean | Kiểm tra tài nguyên runtime và connection replacement |
-| Một số instance chưa hội tụ | Instance offline, Bus event miss hoặc rollout chưa xong | Kiểm tra từng instance và thực hiện targeted refresh/restart |
-| Revision đúng nhưng giá trị khác | Local override hoặc backend composite khác version | Kiểm tra property source precedence và version từng backend |
+| Observation | Likely Failing Layer | First Action |
+|---|---|---|
+| Config Server health DOWN | Process or dependency checked by health indicator | Inspect health components and backend logs |
+| Health UP yet Environment endpoint fails | Repository, label, auth, or application/profile | Call endpoint directly and inspect backend |
+| Server replicas return different `version` | Local clone, fetch timing, or different labels | Compare each node and pull drifted nodes from load balancer |
+| Webhook succeeds yet no refresh event | Monitor mapping or Bus publish | Check payload, application mapping, and broker logs |
+| Event published yet clients do not receive | Broker, subscription, or network | Check consumer connections, queue/group, and event destination |
+| Client receives event yet fetch fails | Client-to-server auth/network or Config Server backend | Check HTTP status, profile, label, and retries |
+| Environment updated yet beans remain stale | Rebind/RefreshScope or singleton holding state | Check bean lifecycle and runtime generation |
+| Beans updated yet behavior remains stale | Pool/cache/client or external state outside bean | Check runtime resources and connection replacement |
+| Subset of instances failed to converge | Offline instance, missed Bus event, or incomplete rollout | Check individual instances and run targeted refresh/restart |
+| Right revision yet wrong values | Local override or composite backend version mismatch | Check property source precedence and per-backend versions |
 
-Chẩn đoán theo thứ tự nguồn → server → event → client Environment → bean → runtime. Tránh restart tất cả instance trước khi biết lỗi nằm ở đâu; restart có thể làm mất bằng chứng và không sửa được cấu hình sai.
+Diagnose in order: source → server → event → client Environment → beans → runtime. Avoid restarting every instance before locating the fault; restarts can destroy evidence and cannot fix misconfiguration.
 
-## 16. Playbook khi phát hiện lỗi nạp cấu hình
+## 16. Playbook for Configuration Load Failures
 
-Khi Config Server hoặc client không nạp được cấu hình:
+When Config Server or a client fails to load configuration:
 
-1. Ghi nhận thời điểm, service, instance, application/profile/label và correlation ID.
-2. Xác định lỗi xảy ra ở startup hay refresh runtime.
-3. Gọi health endpoint và Environment endpoint của Config Server.
-4. Kiểm tra backend: Git URI/credential/TLS, Vault policy/availability hoặc native path/permission.
-5. Kiểm tra client-to-server network, DNS, TLS và authentication.
-6. Xem retry có đang chạy hay đã hết số lần thử.
-7. Nếu cấu hình là bắt buộc, giữ fail-fast hoặc rút instance thiếu cấu hình khỏi traffic.
-8. Sau khi backend phục hồi, xác nhận Config Server trả đúng revision rồi mới refresh client.
-9. Kiểm tra bean binding và hành vi thực tế.
-10. Ghi lại thời gian phục hồi và nguyên nhân gốc.
+1. Record timestamp, service, instance, application/profile/label, and correlation ID.
+2. Determine whether the error occurred at startup or during runtime refresh.
+3. Call Config Server's health endpoint and Environment endpoint.
+4. Inspect the backend: Git URI/credentials/TLS, Vault policy/availability, or native paths/permissions.
+5. Check client-to-server network, DNS, TLS, and authentication.
+6. Check whether retries are running or exhausted.
+7. If configuration is mandatory, preserve fail-fast or drain under-configured instances from traffic.
+8. Once the backend recovers, confirm Config Server returns the right revision before refreshing clients.
+9. Verify bean binding and actual runtime behavior.
+10. Document recovery time and root cause.
 
-Nếu client dùng `optional:configserver:`, cần kiểm tra fallback có thực sự an toàn. Một instance khởi động thành công với cấu hình mặc định cũ có thể nguy hiểm hơn một instance fail-fast và không nhận traffic.
+If a client uses `optional:configserver:`, verify that the fallback is genuinely safe. An instance starting cleanly with stale default settings can be riskier than one that fails fast and stays out of traffic.
 
-## 17. Playbook khi revision sai hoặc cập nhật không hội tụ
+## 17. Playbook for Wrong Revisions or Non-Convergent Updates
 
-Khi expected release đã thay đổi nhưng hệ thống còn nhiều revision:
+When the expected release changed yet the fleet still runs mixed revisions:
 
-1. Dừng phát hành cấu hình tiếp theo trong phạm vi ảnh hưởng.
-2. Xác nhận expected release ID, label và full commit SHA.
-3. Gọi trực tiếp từng Config Server replica; so sánh `version` và property source.
-4. Rút node Config Server lệch revision khỏi load balancer.
-5. Kiểm tra webhook/Bus event và thời điểm client nhận event.
-6. Kiểm tra từng Config Client: actual release ID, Environment, property source và refresh outcome.
-7. Xác định instance chưa nhận event, fetch lỗi hay bean/runtime không áp dụng.
-8. Gửi targeted refresh hoặc rolling restart cho nhóm instance cần xử lý.
-9. Xác minh runtime behavior và số instance còn lệch.
-10. Chỉ đóng incident khi đạt tiêu chí hội tụ đã định nghĩa.
+1. Freeze further configuration releases within the affected scope.
+2. Confirm the expected release ID, label, and full commit SHA.
+3. Call each Config Server replica directly; compare `version` and property sources.
+4. Remove revision-drifted Config Server nodes from the load balancer.
+5. Inspect webhook/Bus events and client event receipt timestamps.
+6. Inspect each Config Client: actual release ID, Environment, property sources, and refresh outcome.
+7. Classify instances as missed event, failed fetch, or failed bean/runtime application.
+8. Send targeted refreshes or rolling restarts to the affected instances.
+9. Verify runtime behavior and remaining drifted instance count.
+10. Close the incident only after meeting defined convergence criteria.
 
-Nếu revision mới gây lỗi, dùng quy trình rollback đã được phê duyệt. Khôi phục Git không tự khôi phục Vault KV version hoặc native filesystem snapshot; mọi backend tham gia Environment phải được kiểm tra riêng.
+If the new revision causes failures, follow an approved rollback procedure. Reverting Git does not automatically roll back Vault KV versions or native filesystem snapshots; every backend participating in the Environment must be checked individually.
 
-## 18. Thiết kế dashboard và alert có thể hành động
+## 18. Designing Actionable Dashboards and Alerts
 
-Một dashboard cho nhóm vận hành nên chia thành bốn vùng:
+An operations dashboard should be organized into four zones:
 
-- **Backend/Config Server**: health, fetch latency, fetch failures, revision theo replica.
-- **Distribution**: webhook delivery, Bus publish/consume, queue depth và event delay.
-- **Config Client**: refresh attempts/success/failure, last successful fetch, actual release ID theo instance.
-- **Runtime**: bean generation, pool/client health, validation errors và hành vi nghiệp vụ liên quan.
+- **Backend/Config Server**: health, fetch latency, fetch failures, revision per replica.
+- **Distribution**: webhook delivery, Bus publish/consume, queue depth, and event delay.
+- **Config Client**: refresh attempts/successes/failures, last successful fetch, actual release ID per instance.
+- **Runtime**: bean generation, pool/client health, validation errors, and relevant business behavior.
 
-Mỗi alert cần có:
+Every alert should include:
 
-- Tên service và environment.
-- Instance hoặc replica bị ảnh hưởng.
-- Expected và actual release ID nếu liên quan version.
-- Thời điểm bắt đầu và thời gian kéo dài.
-- Dashboard/log query hoặc trace liên quan.
-- Bước kiểm tra đầu tiên và điều kiện escalation.
+- Service name and environment.
+- Affected instance or replica.
+- Expected and actual release IDs when version-related.
+- Start timestamp and duration.
+- Relevant dashboard/log query or trace link.
+- First investigation step and escalation criteria.
 
-Tránh alert chỉ vì một lần retry thất bại nếu lần retry sau thành công trong SLO. Cảnh báo theo tỷ lệ lỗi, thời gian kéo dài hoặc trạng thái chưa hội tụ thường hữu ích hơn cảnh báo từng request đơn lẻ. Tuy nhiên, với mismatch revision production đã kéo dài quá thời gian hội tụ cho phép, cần cảnh báo rõ ràng vì các instance có thể đang xử lý request theo chính sách khác nhau.
+Avoid alerting on a single failed retry if the subsequent retry succeeds within SLO. Alerting on error rates, sustained duration, or non-converged states is far more actionable than alerting on isolated requests. However, for a production revision mismatch exceeding the allowed convergence window, alert decisively because instances may be serving requests under inconsistent policies.
 
-## 19. Kiểm thử khả năng quan sát
+## 19. Testing Observability
 
-Trước khi đưa dashboard và alert vào production, kiểm tra chúng bằng tình huống có kiểm soát:
+Before promoting dashboards and alerts to production, validate them with controlled scenarios:
 
-| Tình huống thử | Kết quả quan sát mong đợi |
-| --- | --- |
-| Tạm thời làm Git backend không truy cập được | Fetch failure được ghi nhận, alert theo ngưỡng, log không lộ token |
-| Yêu cầu label không tồn tại | Environment fetch thất bại rõ ràng, application/profile/label được ghi |
-| Một Config Server replica dùng revision cũ | Revision mismatch xuất hiện và node không được readiness |
-| Ngắt kết nối broker của một client | Event delivery/convergence delay tăng, client được đánh dấu chưa hội tụ |
-| Bean không hỗ trợ refresh | Environment đổi nhưng runtime check phát hiện generation cũ |
-| Cấu hình mới không hợp lệ | Validation failure được ghi nhận, snapshot/policy cũ được giữ nếu thiết kế yêu cầu |
-| Instance offline trong lúc phát hành | Dashboard hiển thị instance chưa xác nhận thay vì tính là thành công |
-| Secret có trong response/log test | Kiểm tra sanitization và quy trình ngăn lưu plaintext |
+| Test Scenario | Expected Observable Outcome |
+|---|---|
+| Temporarily make Git backend unreachable | Fetch failures recorded, threshold alert fires, logs leak no tokens |
+| Request a nonexistent label | Environment fetch fails clearly with application/profile/label logged |
+| One Config Server replica runs an old revision | Revision mismatch appears and node loses readiness |
+| Disconnect one client from the broker | Event delivery/convergence delay rises; client flagged non-converged |
+| Bean does not support refresh | Environment updates while runtime check catches old generation |
+| Invalid new configuration | Validation failure recorded; old snapshot/policy retained if designed to |
+| Instance offline during release | Dashboard shows unconfirmed instance rather than counting success |
+| Secrets present in test response/logs | Verify sanitization and controls preventing plaintext storage |
 
-Dùng môi trường staging hoặc fault injection có kiểm soát. Không cố ý làm hỏng backend hoặc thu hồi credential trên production chỉ để thử alert. Sau mỗi bài thử, xác nhận cảnh báo tự đóng khi trạng thái đã phục hồi và có audit trail.
+Use staging environments or controlled fault injection. Never intentionally break production backends or revoke production credentials just to test alerts. After each drill, confirm alerts auto-resolve upon recovery and leave an audit trail.
 
-## 20. Bảo mật dữ liệu quan sát
+## 20. Securing Observability Data
 
-Quan sát tốt không có nghĩa là ghi toàn bộ cấu hình. Environment JSON, Actuator `env`, `configprops`, webhook payload và HTTP debug log có thể chứa hoặc làm lộ thông tin nhạy cảm.
+Strong observability never means logging entire configurations. Environment JSON, Actuator `env`, `configprops`, webhook payloads, and HTTP debug logs can contain or expose sensitive data.
 
-- Không log plaintext secret, password, token, lease ID hoặc private key.
-- Không lưu response Environment đầy đủ trong log tập trung.
-- Sanitize Actuator và chỉ expose endpoint cần thiết trong mạng quản trị.
-- Dùng authentication/authorization cho health detail, refresh và endpoint chẩn đoán.
-- Không dùng secret hoặc user-specific data làm metric label.
-- Giới hạn retention và quyền truy cập log/trace.
-- Dùng release ID, commit SHA và generation không nhạy cảm để đối chiếu.
-- Ghi audit thao tác refresh, rollback và thay đổi expected revision.
+- Never log plaintext secrets, passwords, tokens, lease IDs, or private keys.
+- Never store full Environment responses in centralized logs.
+- Sanitize Actuator and expose only needed endpoints on the management network.
+- Require authentication/authorization for health details, refreshes, and diagnostic endpoints.
+- Never use secrets or user-specific data as metric labels.
+- Restrict retention and access permissions on logs/traces.
+- Correlate using non-sensitive release IDs, commit SHAs, and generations.
+- Audit refresh operations, rollbacks, and expected-revision changes.
 
-Nếu cần kiểm tra secret đã được áp dụng, xác minh bằng một thao tác kết nối hoặc health check có kiểm soát; không trả secret ra endpoint chẩn đoán.
+When you need to verify a secret took effect, verify it via a controlled connection test or health check—never return secrets from a diagnostic endpoint.
 
-## 21. Nguyên tắc vận hành
+## 21. Operational Principles
 
-- Gắn release ID và revision có thể truy vết vào mỗi lần phát hành cấu hình.
-- Theo dõi lỗi fetch ở Config Server và Config Client riêng biệt.
-- Phân biệt liveness, readiness và revision parity.
-- Kiểm tra `version`, label và property source trên từng Config Server replica.
-- Theo dõi webhook, Bus event, client receipt và runtime application theo từng chặng.
-- Đo thời gian hội tụ từ lúc phát hành đến khi từng instance xác nhận revision đích.
-- Dùng custom metrics cho các sự kiện cấu hình mà framework không tự cung cấp.
-- Không coi HTTP 200 từ refresh là bằng chứng runtime đã cập nhật.
-- Định nghĩa alert theo SLO và cung cấp runbook cụ thể.
-- Bảo vệ log, metric, Actuator và dữ liệu secret trong mọi bước chẩn đoán.
+- Attach a traceable release ID and revision to every configuration release.
+- Track fetch failures separately on Config Server and Config Client.
+- Distinguish liveness, readiness, and revision parity.
+- Verify `version`, label, and property sources on every Config Server replica.
+- Track webhooks, Bus events, client receipts, and runtime application stage by stage.
+- Measure convergence time from release publish until every instance confirms the target revision.
+- Use custom metrics for configuration lifecycle events not emitted automatically by the framework.
+- Never treat HTTP 200 from refresh as proof that runtime behavior updated.
+- Define alerts aligned with SLOs and provide concrete runbooks.
+- Protect logs, metrics, Actuator endpoints, and secret data throughout every diagnostic step.
 
-Cảnh báo cấu hình chỉ hữu ích khi nối được lỗi với revision và instance cụ thể. Theo dõi backend, Config Server, Bus, Environment, bean và hành vi runtime giúp nhóm xác định cập nhật đang dừng ở đâu. Khi expected release độc lập, revision được kiểm tra trên từng node và mọi client phải xác nhận trạng thái áp dụng, nhóm vận hành có thể phát hiện sớm cấu hình sai hoặc chưa hội tụ và khôi phục có kiểm soát.
-
+Configuration alerts are only useful when they tie failures to a specific revision and instance. Tracking backends, Config Server, Bus, `Environment`, beans, and runtime behavior lets teams locate exactly where an update stalled. With an independent expected release, per-node revision checks, and mandatory client confirmation of applied state, operations teams can catch misconfigurations or stalled convergence early and recover in a controlled manner.

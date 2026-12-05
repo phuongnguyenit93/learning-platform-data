@@ -1,162 +1,162 @@
-# Quy tắc loại bỏ thông điệp cũ khi vượt kích thước cửa sổ
+# Rules for Evicting Old Messages When Exceeding Window Size
 
-> **Chương:** Cửa sổ thông điệp  
+> **Chapter:** Message Window  
 > **Module:** SPRING_AI_MEMORY_ADVISORS  
-> **Trọng tâm:** `MessageWindowChatMemory`, `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor` và giới hạn ngữ cảnh khi dùng `ChatClient`.  
-> **Phiên bản để thực hành:** Spring AI **2.0.x**; các thay đổi từ **2.1.x** được nêu riêng. Ví dụ sử dụng Java 17+ và không cần gọi mô hình AI có tính phí.
+> **Focus:** `MessageWindowChatMemory`, `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor`, and context limits when using `ChatClient`.  
+> **Version for practice:** Spring AI **2.0.x**; changes from **2.1.x** are noted separately. Examples use Java 17+ and do not require calling a paid AI model.
 
-## 1. Bài toán: lịch sử dài hơn cửa sổ ngữ cảnh
+## 1. The Problem: History Longer Than the Context Window
 
-Mô hình ngôn ngữ không tự nhớ những cuộc hội thoại đã diễn ra. Ứng dụng phải gửi lại những thông điệp cần thiết trong mỗi yêu cầu. Nếu mỗi lượt đều gửi **toàn bộ** lịch sử, prompt sẽ dài, tốn token, tăng chi phí và cuối cùng có thể vượt giới hạn của mô hình.
+Language models do not automatically remember past conversations. The application must resend the necessary messages in each request. If every turn sends the **entire** history, the prompt becomes long, consumes tokens, raises costs, and can eventually exceed the model's limits.
 
-Trong Spring AI, `ChatMemory` quản lý phần lịch sử sẽ được dùng làm ngữ cảnh; `ChatMemoryRepository` đảm nhiệm lưu và truy xuất danh sách thông điệp. `MessageWindowChatMemory` là một chiến lược `ChatMemory` có giới hạn số lượng thông điệp. Khi cửa sổ đầy, nó chọn những thông điệp cũ cần loại khỏi **memory đang hoạt động** để giữ ngữ cảnh gần đây.
+In Spring AI, `ChatMemory` manages the portion of history that will be used as context; `ChatMemoryRepository` handles storing and retrieving the message list. `MessageWindowChatMemory` is a `ChatMemory` strategy with a message-count limit. When the window is full, it selects old messages to evict from **active memory** to preserve recent context.
 
-Ví dụ, học viên hỏi trợ lý:
+For example, a learner asks the assistant:
 
-1. `USER`: “Tôi học Spring AI.”
-2. `ASSISTANT`: “Ta có thể bắt đầu với ChatClient.”
-3. `USER`: “Memory Advisor làm gì?”
-4. `ASSISTANT`: “Nó đưa lịch sử vào prompt.”
-5. `USER`: “Vậy khi lịch sử quá dài thì sao?”
+1. `USER`: “I am learning Spring AI.”
+2. `ASSISTANT`: “We can start with ChatClient.”
+3. `USER`: “What does a Memory Advisor do?”
+4. `ASSISTANT`: “It adds history into the prompt.”
+5. `USER`: “So what happens when history gets too long?”
 
-Không thể cứ cắt ngẫu nhiên ba message đầu hoặc chọn bốn message gần nhất mà không xét vai trò: có thể còn lời đáp nhưng mất câu hỏi tương ứng. Cơ chế cửa sổ cần giữ **mạch hội thoại có ý nghĩa** và các hướng dẫn hệ thống.
+You cannot simply slice off the first three messages or pick the last four messages blindly without considering roles: you might keep a reply while losing its corresponding question. The window mechanism needs to preserve a **meaningful conversational thread** and system instructions.
 
-### Mục tiêu
+### Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích chính xác `maxMessages` đếm gì, mặc định bao nhiêu và khi nào xảy ra eviction (loại khỏi cửa sổ).
-- Mô phỏng quy tắc giữ `SystemMessage` và loại **trọn lượt** khi vượt ngưỡng.
-- Dự đoán kết quả `chatMemory.get(conversationId)` sau nhiều lần thêm message.
-- Kết nối `MessageWindowChatMemory` với `ChatMemoryRepository` và `MessageChatMemoryAdvisor`.
-- Đánh giá hệ quả đối với dữ liệu, quyền riêng tư, chi phí token và các request đồng thời.
+- Explain accurately what `maxMessages` counts, what its default is, and when eviction (removal from the window) occurs.
+- Simulate the rules for keeping `SystemMessage` and evicting **whole turns** when exceeding the threshold.
+- Predict the result of `chatMemory.get(conversationId)` after multiple message additions.
+- Connect `MessageWindowChatMemory` with `ChatMemoryRepository` and `MessageChatMemoryAdvisor`.
+- Evaluate implications for data, privacy, token cost, and concurrent requests.
 
-## 2. Ba khái niệm cần phân biệt
+## 2. Three Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Có lưu toàn bộ hội thoại? |
+| Concept | Meaning | Saves Full Conversation? |
 | --- | --- | --- |
-| **Chat memory** | Những thông điệp được chọn để gửi lại cho mô hình trong lần gọi tiếp theo | **Không bảo đảm** |
-| **Chat history** | Bản ghi đầy đủ các lượt, đủ cho hiển thị, tra cứu hoặc audit | Có, nếu ứng dụng xây dựng kho riêng |
-| **Context window của model** | Giới hạn token mà model xử lý trong một yêu cầu | Không phải cơ sở lưu trữ |
+| **Chat memory** | Messages selected to be sent back to the model on the next call | **Not guaranteed** |
+| **Chat history** | Full record of turns, sufficient for display, lookup, or auditing | Yes, if the application builds a dedicated store |
+| **Model context window** | Token limit the model can process in a single request | Not a storage layer |
 
-`maxMessages(10)` có nghĩa là **tối đa khoảng 10 đối tượng `Message` đang được quản lý** theo quy tắc cửa sổ, không phải 10 cặp hỏi/đáp, 10.000 ký tự, 10 token hay 10 phút. Một lượt chỉ có USER và ASSISTANT thường gồm 2 message; một lượt gọi nhiều tool có thể nhiều hơn.
+`maxMessages(10)` means **at most around 10 `Message` objects actively managed** under the window rule, not 10 Q&A pairs, 10,000 characters, 10 tokens, or 10 minutes. A turn with only USER and ASSISTANT typically has 2 messages; a turn calling multiple tools can have more.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart LR
-    CLIENT["Người dùng"] --> ADVISOR["MessageChatMemoryAdvisor"]
+    CLIENT["User"] --> ADVISOR["MessageChatMemoryAdvisor"]
     ADVISOR --> MEMORY["MessageWindowChatMemory<br/>maxMessages = N"]
     MEMORY <--> REPO["ChatMemoryRepository"]
     ADVISOR --> MODEL["ChatClient / Model"]
-    HISTORY["Kho chat history đầy đủ<br/>(thiết kế riêng)"] -.-> CLIENT
+    HISTORY["Full chat history store<br/>(separately designed)"] -.-> CLIENT
 ```
 
-`ChatMemoryRepository` giữ dữ liệu memory mà `ChatMemory` quyết định đưa vào; repository **không tự quyết định chiến lược cắt**. Với `MessageWindowChatMemory`, việc loại message cũ làm thay đổi nội dung các lần `get` kế tiếp. Nếu cần khôi phục đoạn đã bị loại, không nên chỉ trông chờ vào kho memory: hãy lưu transcript đầy đủ vào cơ chế phù hợp riêng.
+`ChatMemoryRepository` holds the memory data that `ChatMemory` decides to store; the repository **does not decide the trimming strategy itself**. With `MessageWindowChatMemory`, evicting old messages changes the contents returned by subsequent `get` calls. If you need to recover evicted segments, do not rely solely on the memory store: persist the full transcript in an appropriate separate mechanism.
 
-## 3. Các quy tắc loại thông điệp của `MessageWindowChatMemory`
+## 3. Eviction Rules of `MessageWindowChatMemory`
 
-Theo tài liệu Spring AI nhánh 2.0 và mô tả API:
+According to the Spring AI 2.0 documentation and API specification:
 
-1. **Giới hạn mặc định là 20 message.** Dùng `.maxMessages(n)` để thay đổi; `n` phải **lớn hơn 0**, nếu không builder không tạo được memory hợp lệ.
-2. **Không quá giới hạn thì chưa loại:** message mới được nối vào sau những message đang giữ; thứ tự dự kiến là **cũ nhất → mới nhất**.
-3. **`SystemMessage` được ưu tiên bảo toàn:** khi phải cắt, các system message hiện có không phải đối tượng bị loại vì cũ. Khi thêm một system message **mới**, các system message cũ được thay thế theo quy tắc của triển khai. Vì thế hệ thống có thể cập nhật chỉ dẫn nền mà không tiếp tục mang hướng dẫn cũ.
-4. **Ưu tiên cắt theo ranh giới lượt:** một *turn* bắt đầu ở `UserMessage` và bao gồm các assistant reply cùng tool call/response tiếp theo, đến ngay trước `UserMessage` kế tiếp. Khi điểm cắt tính từ giới hạn rơi vào giữa lượt, cơ chế đẩy điểm cắt tiến tới `UserMessage` tiếp theo để tránh giữ nửa lượt.
-5. **Số message còn lại có thể ít hơn `maxMessages`:** vì phải loại **cả phần còn lại của lượt cũ**, không chỉ đúng số phần tử đang vượt.
-6. **Nếu một lượt quá dài:** khi `maxMessages` quá nhỏ so với một lượt có nhiều tool call, toàn bộ non-system message có thể bị loại. Hãy chọn giới hạn đủ chứa ít nhất một lượt đại diện.
+1. **The default limit is 20 messages.** Use `.maxMessages(n)` to change it; `n` must be **greater than 0**, otherwise the builder cannot construct a valid memory.
+2. **No eviction below the limit:** new messages are appended after currently retained messages; the expected order is **oldest → newest**.
+3. **`SystemMessage` is prioritized for retention:** when trimming is required, existing system messages are not evicted simply for being old. When a **new** system message is added, older system messages are replaced according to the implementation's rules. Thus the system can update background instructions without continuing to carry stale guidance.
+4. **Prioritize trimming at turn boundaries:** a *turn* begins at a `UserMessage` and includes subsequent assistant replies and tool calls/responses, up to right before the next `UserMessage`. When the cut point calculated from the limit lands in the middle of a turn, the mechanism advances the cut point to the next `UserMessage` to avoid keeping half a turn.
+5. **Remaining messages may be fewer than `maxMessages`:** because **the rest of the older turn** must be evicted too, not just the exact excess count.
+6. **If a single turn is too long:** when `maxMessages` is too small for a turn with many tool calls, all non-system messages may be evicted. Choose a limit large enough to hold at least one representative turn.
 
-Ngoại lệ quan trọng: do ưu tiên giữ `SystemMessage`, `maxMessages` **không phải cam kết cứng về số token hay kích thước prompt**. Trường hợp ứng dụng thêm rất nhiều system message bất thường cần được kiểm soát ở tầng thiết kế, thay vì dựa vào cơ chế cửa sổ.
+Important exception: due to prioritizing `SystemMessage`, `maxMessages` **is not a hard guarantee on token count or prompt size**. Cases where the application adds unusually many system messages must be controlled at the design layer rather than relying on the window mechanism.
 
-### 3.1. Diễn giải thuật toán bằng các bước
+### 3.1. Step-by-Step Breakdown of the Algorithm
 
-Với danh sách message đã lưu và một nhóm message mới, có thể hiểu quy trình như sau:
+Given a stored list of messages and a new batch of messages, the flow can be understood as follows:
 
 ```text
-1. Đọc memory đang lưu theo conversationId.
-2. Nếu nhóm mới có SystemMessage mới, xử lý thay thế system cũ.
-3. Nối nhóm message mới vào cuối danh sách.
-4. Nếu tổng số lượng <= maxMessages: giữ danh sách.
-5. Nếu vượt ngưỡng:
-   a. Tính số phần tử phải bớt theo giới hạn.
-   b. Chỉ xét các message KHÔNG PHẢI SYSTEM để loại.
-   c. Tìm điểm cắt sao cho phần non-system được giữ
-      bắt đầu tại một USER mới (đầu của một turn).
-   d. Xóa các non-system trước điểm cắt;
-      luôn giữ các SystemMessage.
-6. Lưu trạng thái cửa sổ mới vào repository.
+1. Read stored memory by conversationId.
+2. If the new batch contains a new SystemMessage, handle replacing old system messages.
+3. Append the new message batch to the end of the list.
+4. If total count <= maxMessages: keep the list as is.
+5. If exceeding the threshold:
+   a. Calculate how many elements to drop to meet the limit.
+   b. Consider only NON-SYSTEM messages for eviction.
+   c. Find a cut point so that the kept non-system portion
+      begins at a new USER message (the start of a turn).
+   d. Remove non-system messages before the cut point;
+      always retain SystemMessages.
+6. Save the new window state to the repository.
 ```
 
-Đây là **mô tả khái niệm** theo hành vi đã công bố, không phải API hay đoạn mã riêng cần tự viết lại. Trường hợp có nhiều `SystemMessage` hoặc nhiều lần gọi song song phải được kiểm tra theo phiên bản và kho lưu trữ thật.
+This is a **conceptual description** based on published behavior, not a custom API or snippet to reimplement. Cases with multiple `SystemMessage` instances or concurrent calls must be verified against the actual version and storage implementation.
 
-## 4. Ví dụ 1: loại đúng số message theo ranh giới lượt
+## 4. Example 1: Evicting the Exact Number of Messages Along a Turn Boundary
 
-Giả sử `maxMessages = 5` và các message đến theo thứ tự:
+Suppose `maxMessages = 5` and messages arrive in order:
 
-| Vị trí | Role | Nội dung tóm tắt |
+| Position | Role | Summary Content |
 | --- | --- | --- |
-| 0 | `SYSTEM` | Trả lời bằng tiếng Việt |
-| 1 | `USER` | U1: Tôi học Java |
-| 2 | `ASSISTANT` | A1: Tốt, bắt đầu với Java |
-| 3 | `USER` | U2: Tôi học Spring AI |
-| 4 | `ASSISTANT` | A2: Spring AI kết nối model |
-| 5 | `USER` | U3: ChatMemory là gì? |
-| 6 | `ASSISTANT` | A3: Nó giữ ngữ cảnh hội thoại |
+| 0 | `SYSTEM` | Respond in English |
+| 1 | `USER` | U1: I am learning Java |
+| 2 | `ASSISTANT` | A1: Great, let's start with Java |
+| 3 | `USER` | U2: I am learning Spring AI |
+| 4 | `ASSISTANT` | A2: Spring AI connects to models |
+| 5 | `USER` | U3: What is ChatMemory? |
+| 6 | `ASSISTANT` | A3: It holds conversation context |
 
-Sau khi thêm U3 và A3, danh sách có **7 message**, vượt giới hạn **2**. Hai message non-system đầu tiên là U1 và A1, tạo thành một lượt trọn vẹn. Cửa sổ giữ lại:
+After adding U3 and A3, the list has **7 messages**, exceeding the limit by **2**. The first two non-system messages are U1 and A1, forming one complete turn. The window retains:
 
 ```text
-Trước: SYSTEM | U1 A1 | U2 A2 | U3 A3
-                   ↓ loại lượt cũ nhất
-Sau:   SYSTEM | U2 A2 | U3 A3   (5 message)
+Before: SYSTEM | U1 A1 | U2 A2 | U3 A3
+                   ↓ evict oldest turn
+After:  SYSTEM | U2 A2 | U3 A3   (5 messages)
 ```
 
-Ở ví dụ này, cắt hai phần tử đầu vừa đủ đạt `maxMessages` vừa không làm hỏng ranh giới lượt. `SYSTEM` vẫn được giữ dù xuất hiện trước cả U1.
+In this example, cutting the first two elements both satisfies `maxMessages` and keeps turn boundaries intact. `SYSTEM` is still retained even though it appeared before U1.
 
-## 5. Ví dụ 2: ranh giới lượt khiến giữ **ít hơn** giới hạn
+## 5. Example 2: Turn Boundaries Cause Retaining **Fewer** Than the Limit
 
-Giữ nguyên danh sách ở ví dụ 1, nhưng đặt `maxMessages = 4`.
+Keep the same message list from Example 1, but set `maxMessages = 4`.
 
-Nếu cắt máy móc ba message non-system đầu, kết quả sẽ là:
+If the first three non-system messages were cut mechanically, the result would be:
 
 ```text
 SYSTEM | A2 | U3 | A3
 ```
 
-Lúc này A2 bị giữ lại mà **không còn U2**, khiến assistant reply đứng đầu phần hội thoại còn lại. `MessageWindowChatMemory` tránh trường hợp này bằng cách đi tới **`UserMessage` tiếp theo**: loại trọn U1/A1 và U2/A2.
+Here A2 would be kept **without U2**, leaving an assistant reply at the start of the remaining conversation. `MessageWindowChatMemory` avoids this by advancing to the **next `UserMessage`**: evicting both U1/A1 and U2/A2 completely.
 
 ```text
-Trước: SYSTEM | U1 A1 | U2 A2 | U3 A3  (7 message)
-                      ↓ điều chỉnh điểm cắt
-Sau:   SYSTEM | U3 A3                 (3 message)
+Before: SYSTEM | U1 A1 | U2 A2 | U3 A3  (7 messages)
+                      ↓ adjust cut point
+After:  SYSTEM | U3 A3                 (3 messages)
 ```
 
-Kết quả chỉ có **3** message, dù giới hạn là 4. Đây là hệ quả có chủ đích: **giữ lượt hoàn chỉnh quan trọng hơn lấp kín cửa sổ**.
+The result has only **3** messages, even though the limit is 4. This is an intentional consequence: **preserving intact turns is more important than filling the window**.
 
-| Giới hạn | Sau khi thêm U3/A3 | Cửa sổ được giữ | Số lượng còn lại |
+| Limit | After Adding U3/A3 | Retained Window | Remaining Count |
 | --- | --- | --- | --- |
-| 7 | Không phải cắt | SYSTEM, U1, A1, U2, A2, U3, A3 | 7 |
-| 5 | Loại U1/A1 | SYSTEM, U2, A2, U3, A3 | 5 |
-| 4 | Loại U1/A1 và U2/A2 | SYSTEM, U3, A3 | 3 |
-| 2 | Không đủ chỗ cho lượt U3/A3 cùng SYSTEM | Có thể chỉ còn SYSTEM | 1 |
+| 7 | No trimming needed | SYSTEM, U1, A1, U2, A2, U3, A3 | 7 |
+| 5 | Evict U1/A1 | SYSTEM, U2, A2, U3, A3 | 5 |
+| 4 | Evict U1/A1 and U2/A2 | SYSTEM, U3, A3 | 3 |
+| 2 | Not enough room for turn U3/A3 alongside SYSTEM | Possibly only SYSTEM remains | 1 |
 
-> Các ví dụ giả định mỗi lượt có đúng một USER và một ASSISTANT, không chứa nhiều lời gọi tool. Với turn dài hơn, số phần tử bị loại theo ranh giới lượt có thể nhiều hơn.
+> These examples assume each turn has exactly one USER and one ASSISTANT, with no multiple tool calls. With longer turns, more elements may be evicted along turn boundaries.
 
-## 6. Ví dụ 3: cập nhật `SystemMessage` và giới hạn rất nhỏ
+## 6. Example 3: Updating `SystemMessage` and Very Small Limits
 
-`SystemMessage` mang hướng dẫn do ứng dụng quyết định, ví dụ “Trả lời bằng tiếng Việt”. Nó không được loại chỉ vì là message cũ nhất. Nếu ứng dụng cần đổi chính sách thành “Chỉ trả lời theo dữ liệu đã kiểm chứng”, nên gửi **system message mới** theo cơ chế thích hợp để thay chỉ dẫn cũ, thay vì nối một bản khác ở mỗi request.
+`SystemMessage` carries application-defined instructions, such as “Respond in English”. It is not evicted simply for being the oldest message. If the application needs to change the policy to “Answer only from verified data”, you should send a **new system message** through the appropriate mechanism to replace the old instruction, rather than appending another copy on every request.
 
-| Sự kiện | Điều cần kỳ vọng |
+| Event | What to Expect |
 | --- | --- |
-| Bộ nhớ chứa SYSTEM, U1, A1 và còn chỗ | Giữ cả ba theo thứ tự |
-| Thêm U2, A2 làm vượt giới hạn | Loại turn cũ theo quy tắc, giữ SYSTEM |
-| Thêm system message mới | Các system message trước được thay thế theo quy tắc memory |
-| Đặt `maxMessages(1)` rồi thêm SYSTEM và một lượt 2 message | Có thể chỉ còn SYSTEM, vì không thể giữ trọn lượt mà vẫn tôn trọng giới hạn |
+| Memory holds SYSTEM, U1, A1 and has room | Retains all three in order |
+| Adding U2, A2 exceeds limit | Evicts older turn per rules, retains SYSTEM |
+| Adding a new system message | Previous system messages are replaced per memory rules |
+| Setting `maxMessages(1)` then adding SYSTEM and a 2-message turn | Possibly only SYSTEM remains, since a full turn cannot fit while respecting the limit |
 
-Không nên coi một `SystemMessage` trong kho memory là bản sao bất biến của chính sách đang chạy. Khi policy thay đổi, hãy xem xét version policy, xóa/migrate context không còn hợp lệ và bảo đảm người dùng không thể tự chèn thông điệp có role SYSTEM vào memory của hệ thống.
+Do not treat a `SystemMessage` in the memory store as an immutable copy of the currently running policy. When policies change, consider policy versioning, clearing/migrating invalid context, and ensuring users cannot inject messages with the SYSTEM role into system memory.
 
-## 7. Thực hành Java: quan sát cửa sổ ngay trong RAM
+## 7. Java Hands-On: Observing the Window Directly in RAM
 
-Thí nghiệm này chỉ dùng `ChatMemory` và `InMemoryChatMemoryRepository`, **không gọi LLM, không cần API key**. Đoạn mã dưới đây dùng API Spring AI 2.0.x:
+This experiment uses only `ChatMemory` and `InMemoryChatMemoryRepository`, **with no LLM calls and no API key needed**. The code below uses the Spring AI 2.0.x API:
 
 ```java
 import java.util.List;
@@ -178,17 +178,17 @@ public class WindowEvictionDemo {
 
         String conversationId = "student-7:window-demo";
         memory.add(conversationId, List.of(
-                new SystemMessage("Trả lời bằng tiếng Việt."),
-                new UserMessage("U1: Tôi học Java."),
-                new AssistantMessage("A1: Ta bắt đầu với Java.")));
+                new SystemMessage("Respond in English."),
+                new UserMessage("U1: I am learning Java."),
+                new AssistantMessage("A1: Let's start with Java.")));
 
         memory.add(conversationId, List.of(
-                new UserMessage("U2: Tôi học Spring AI."),
-                new AssistantMessage("A2: Spring AI kết nối mô hình.")));
+                new UserMessage("U2: I am learning Spring AI."),
+                new AssistantMessage("A2: Spring AI connects to models.")));
 
         memory.add(conversationId, List.of(
-                new UserMessage("U3: ChatMemory là gì?"),
-                new AssistantMessage("A3: Bộ nhớ ngữ cảnh hội thoại.")));
+                new UserMessage("U3: What is ChatMemory?"),
+                new AssistantMessage("A3: Conversational context memory.")));
 
         List<Message> kept = memory.get(conversationId);
         kept.forEach(message -> System.out.println(
@@ -197,37 +197,37 @@ public class WindowEvictionDemo {
 }
 ```
 
-**Kết quả dự kiến:**
+**Expected result:**
 
 ```text
-SYSTEM: Trả lời bằng tiếng Việt.
-USER: U2: Tôi học Spring AI.
-ASSISTANT: A2: Spring AI kết nối mô hình.
-USER: U3: ChatMemory là gì?
-ASSISTANT: A3: Bộ nhớ ngữ cảnh hội thoại.
+SYSTEM: Respond in English.
+USER: U2: I am learning Spring AI.
+ASSISTANT: A2: Spring AI connects to models.
+USER: U3: What is ChatMemory?
+ASSISTANT: A3: Conversational context memory.
 ```
 
-Thay `.maxMessages(5)` thành `.maxMessages(4)`, chạy lại từ đầu: kết quả dự kiến còn `SYSTEM, U3, A3` như mục 5. Thay thành `.maxMessages(20)`: toàn bộ 7 message sẽ được giữ.
+Change `.maxMessages(5)` to `.maxMessages(4)` and rerun from scratch: the expected result is `SYSTEM, U3, A3` as in Section 5. Change it to `.maxMessages(20)`: all 7 messages will be retained.
 
-### Lấy lại dữ liệu, xóa dữ liệu và phân tách hội thoại
+### Retrieving Data, Clearing Data, and Isolating Conversations
 
 ```java
 List<Message> previous = memory.get(conversationId);
 
-// Một cuộc hội thoại mới không tự chia sẻ memory với ID cũ.
+// A new conversation does not automatically share memory with an old ID.
 String otherId = "student-8:window-demo";
 List<Message> other = memory.get(otherId);
 
-// Xóa memory đang gắn với ID được chỉ định.
+// Clear memory attached to the specified ID.
 memory.clear(conversationId);
 List<Message> cleared = memory.get(conversationId);
 ```
 
-`get` trả về phần memory **còn lại sau khi cắt**, không phải toàn bộ bản ghi lịch sử. `clear` dùng khi cần xóa trạng thái memory của cuộc hội thoại. Với repository bền vững hoặc các hệ thống có bản sao/log riêng, việc xóa memory cần đi kèm chính sách xóa dữ liệu ở những nơi còn lưu bản ghi; không suy ra chỉ một lệnh `clear` đã xóa sạch mọi bản sao lịch sử.
+`get` returns the memory **remaining after trimming**, not the full history record. `clear` is used when a conversation's memory state needs to be wiped. With persistent repositories or systems maintaining separate copies/logs, clearing memory must be paired with data deletion policies wherever records are still stored; do not assume a single `clear` call erases every historical copy.
 
-## 8. Gắn vào `ChatClient` bằng `MessageChatMemoryAdvisor`
+## 8. Attaching to `ChatClient` with `MessageChatMemoryAdvisor`
 
-Trong ứng dụng Spring Boot, có thể tạo `ChatMemory` dùng repository đã cấu hình:
+In a Spring Boot application, you can create a `ChatMemory` using a configured repository:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -258,136 +258,136 @@ class MemoryConfiguration {
 }
 ```
 
-Tại điểm gọi:
+At the call site:
 
 ```java
 String conversationId = "tenant42:student7:learning-thread";
 
 String answer = chatClient.prompt()
-        .user("Hãy giải thích vì sao lượt cũ bị loại khỏi memory.")
+        .user("Explain why older turns are evicted from memory.")
         .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
         .call()
         .content();
 ```
 
-`MessageChatMemoryAdvisor` sẽ đọc memory của conversation ID được chỉ định, cung cấp context cho model và quản lý cập nhật message. **Không gọi `memory.add` thủ công để lưu lại cùng lượt** nếu advisor đã xử lý lượt đó, vì sẽ tạo message trùng, khiến eviction xảy ra sớm hơn và tốn token. Với memory advisor của nhánh này, `ChatMemory.CONVERSATION_ID` là **bắt buộc** cho từng request; thiếu có thể gây `IllegalArgumentException`.
+`MessageChatMemoryAdvisor` will read the memory for the specified conversation ID, supply context to the model, and manage message updates. **Do not manually call `memory.add` to save the same turn again** if the advisor already handles that turn, as that will create duplicate messages, trigger eviction earlier, and waste tokens. With this branch's memory advisor, `ChatMemory.CONVERSATION_ID` is **required** for each request; omitting it may throw `IllegalArgumentException`.
 
-Để quan sát chính xác cơ chế cắt mà không phụ thuộc độ dài/cách trả lời của LLM, ưu tiên thí nghiệm RAM ở mục 7. Sau đó mới kiểm tra tích hợp với model provider, các request thật và chi phí phát sinh.
+To observe the trimming mechanism accurately without depending on LLM response lengths or phrasing, prioritize the RAM experiment in Section 7. Then verify integration with the model provider, live requests, and incurred costs.
 
-## 9. Ranh giới lượt và những trường hợp dễ bị hiểu sai
+## 9. Turn Boundaries and Easily Misunderstood Cases
 
-### 9.1. Một lượt có nhiều thông điệp
+### 9.1. A Single Turn Can Have Multiple Messages
 
-Turn không nhất thiết chỉ là `USER → ASSISTANT`. Một lượt có thể là:
+A turn is not necessarily just `USER → ASSISTANT`. A turn can be:
 
 ```text
-USER:       Cho biết thời tiết.
+USER:       Tell me the weather.
 ASSISTANT:  tool_call getWeather(id=call-8)
 TOOL:       tool_result id=call-8
-ASSISTANT:  Nhiệt độ hiện tại là ...
+ASSISTANT:  The current temperature is ...
 ```
 
-Khi phải cắt, giữ mỗi `TOOL` hoặc mỗi `ASSISTANT` cuối mà mất `USER` ở đầu có thể khiến đoạn hội thoại sai cấu trúc. Quy tắc turn-boundary tránh để cửa sổ **bắt đầu** bằng phần giữa của một lượt.
+When trimming is required, keeping only the `TOOL` or final `ASSISTANT` message while losing the opening `USER` message can leave the conversation structurally malformed. The turn-boundary rule prevents the window from **starting** in the middle of a turn.
 
-Tuy nhiên, **khả năng lưu tool message là vấn đề khác với thuật toán eviction**. Spring AI ghi nhận một số `ChatMemoryRepository` truyền thống, chẳng hạn JDBC, không lưu các assistant tool call hoặc tool response theo cách đầy đủ. `MessageChatMemoryAdvisor` truyền thống cũng không nhất thiết ghi lại toàn bộ tương tác tool trung gian. Khi cần replay chính xác các bước tool, nên đánh giá **Session Memory** và repository hỗ trợ đầy đủ tool messages, thay vì mặc định `MessageWindowChatMemory` sẽ lưu tất cả.
+However, **the ability to store tool messages is a separate issue from the eviction algorithm**. Spring AI notes that some traditional `ChatMemoryRepository` implementations, such as JDBC, do not store assistant tool calls or tool responses completely. Traditional `MessageChatMemoryAdvisor` also does not necessarily record all intermediate tool interactions. When exact replay of tool steps is required, evaluate **Session Memory** and repositories that fully support tool messages, rather than assuming `MessageWindowChatMemory` saves everything.
 
-### 9.2. Dữ liệu bị cắt không giống một cuộc trò chuyện được tóm tắt
+### 9.2. Trimmed Data Is Not Like a Summarized Conversation
 
-Eviction **loại bỏ** ngữ cảnh cũ. Nó không tự:
+Eviction **discards** old context. It does not automatically:
 
-- Tạo bản tóm tắt lưu các sự kiện quan trọng.
-- Đưa dữ liệu đã cắt vào `VectorStore`.
-- Tự kiểm tra những dữ kiện nào vẫn cần nhớ.
-- Cam kết vẫn nhớ tên người dùng hay quyết định cũ sau nhiều lượt.
+- Create a summary storing key events.
+- Place trimmed data into a `VectorStore`.
+- Check which facts still need to be remembered.
+- Guarantee remembering a user's name or old decisions after many turns.
 
-Ví dụ, câu “Tên tôi là Mai” có thể bị loại khỏi cửa sổ sau nhiều trao đổi. Câu hỏi “Tên tôi là gì?” về sau có thể không còn đủ thông tin để trả lời, dù memory hoạt động đúng. Muốn giữ sự kiện dài hạn, cần thiết kế **summary, hồ sơ người dùng có quyền kiểm soát, hoặc memory ngữ nghĩa** theo chính sách rõ ràng.
+For example, the sentence “My name is Mai” may be evicted from the window after several exchanges. A later question “What is my name?” may lack sufficient information to answer, even though memory is working properly. To retain long-term facts, design **summaries, permission-controlled user profiles, or semantic memory** under an explicit policy.
 
-### 9.3. Truy hồi bằng Vector Store không khôi phục thứ tự thời gian
+### 9.3. Retrieval via Vector Store Does Not Restore Chronological Order
 
-`VectorStoreChatMemoryAdvisor` có thể tìm các đoạn lịch sử có nội dung tương tự truy vấn. Những đoạn được chọn theo **độ liên quan ngữ nghĩa**, không nhất thiết theo thứ tự cũ nhất → mới nhất. Vì vậy việc thêm vector memory không biến `MessageWindowChatMemory` thành kho chat history đầy đủ. Khi cần chứng minh một quyết định thay đổi theo thời gian, hãy tham chiếu transcript gốc có conversation ID và sequence/order rõ ràng.
+`VectorStoreChatMemoryAdvisor` can search for history passages similar in content to the query. Selected passages are chosen by **semantic relevance**, not necessarily in oldest → newest order. Therefore, adding vector memory does not turn `MessageWindowChatMemory` into a complete chat history store. When you need to prove how a decision evolved over time, refer to the original transcript with an explicit conversation ID and sequence/order.
 
-## 10. Chọn kích thước cửa sổ thế nào?
+## 10. How to Choose the Window Size?
 
-Không có một `maxMessages` phù hợp cho mọi hệ thống. Giá trị phụ thuộc số message trong một lượt, chiều dài nội dung, dung lượng token của model và trải nghiệm cần giữ.
+There is no single `maxMessages` suited to every system. The value depends on how many messages make up a turn, content length, the model's token capacity, and the user experience to preserve.
 
-| Tình huống | Gợi ý khởi đầu để thử nghiệm | Điểm phải kiểm tra |
+| Scenario | Starting Suggestion for Experimentation | What Must Be Checked |
 | --- | --- | --- |
-| Chat hỏi đáp ngắn, ít tool | 10–20 message | Có đủ giữ vài lượt gần nhất không? |
-| Hỏi đáp có file/ảnh hoặc câu dài | Giới hạn theo message **kèm đo token** | Một message có thể rất dài |
-| Agent nhiều tool calls | Cửa sổ đủ lớn cho **ít nhất một turn điển hình** | Có bị loại toàn bộ non-system giữa chu trình tool? |
-| Hỗ trợ nhiều bước, cần nhớ mục tiêu cũ | Window kết hợp cơ chế lưu sự kiện/tóm tắt | Khi mất lượt cũ, mục tiêu quan trọng còn được truy hồi hợp lệ không? |
-| Yêu cầu lịch sử đầy đủ, audit | Kho chat history hoặc Session Memory phù hợp | Có đầy đủ lượt, ID, thời gian và chính sách xóa không? |
+| Short Q&A chat, few tools | 10–20 messages | Is it enough to hold the last few turns? |
+| Q&A with files/images or long sentences | Message limit **plus token measurement** | A single message can be very long |
+| Agent with many tool calls | Window large enough for **at least one typical turn** | Are all non-system messages dropped mid-tool-cycle? |
+| Multi-step support needing old goals | Window combined with event storage/summarization | When old turns are lost, can key goals still be validly retrieved? |
+| Full history & auditing required | Dedicated chat history store or Session Memory | Are turns, IDs, timestamps, and deletion policies complete? |
 
-Các số 10–20 chỉ là **mức để đo thử**, không phải thông số bảo đảm an toàn cho mọi model. Chỉ tăng `maxMessages` khi có lý do từ độ chính xác ngữ cảnh; tăng quá cao sẽ khiến prompt dài và chi phí tăng.
+Values of 10–20 are merely **starting benchmarks**, not guaranteed safe thresholds for every model. Only increase `maxMessages` when justified by context accuracy; setting it too high lengthens prompts and raises costs.
 
-### Ngân sách token là bài toán riêng
+### Token Budgeting Is a Separate Problem
 
-Đặt:
+Let:
 
-- \(W\): số message còn trong cửa sổ;
-- \(t_i\): token sau khi tokenizer của provider xử lý message thứ \(i\);
-- \(T_{\text{extra}}\): token từ system prompt, tool definitions, retrieved documents và template khác;
-- \(T_{\text{output}}\): token dự kiến dành cho câu trả lời.
+- $W$: number of messages remaining in the window;
+- $t_i$: tokens after the provider's tokenizer processes the $i$-th message;
+- $T_{\text{extra}}$: tokens from the system prompt, tool definitions, retrieved documents, and other templates;
+- $T_{\text{output}}$: tokens reserved for the response.
 
-Thì cần kiểm tra một cách **ước lượng**:
+Then you must perform an **estimated** check:
 
 \[
 T_{\text{request}} \approx \sum_{i=1}^{W} t_i + T_{\text{extra}} + T_{\text{output}}
 \]
 
-Giới hạn \(W \leq \text{maxMessages}\) **không kéo theo** \(T_{\text{request}}\) nhỏ hơn giới hạn context của model. Một `UserMessage` chứa tài liệu dài có thể tiêu thụ hàng nghìn token, trong khi nhiều message ngắn có thể ít tốn hơn. Thống kê token nên lấy từ tokenizer hoặc usage của provider khi có, kèm dự phòng cho output.
+The constraint $W \leq \text{maxMessages}$ **does not imply** $T_{\text{request}}$ is smaller than the model's context limit. One `UserMessage` containing a long document can consume thousands of tokens, whereas many short messages may consume far fewer. Token statistics should come from a tokenizer or provider usage when available, plus output headroom.
 
-## 11. Tính nhất quán và quyền riêng tư khi xóa message
+## 11. Consistency and Privacy When Deleting Messages
 
-### 11.1. Hai request đồng thời dùng cùng conversation ID
+### 11.1. Two Concurrent Requests Using the Same Conversation ID
 
-Một tình huống dễ xảy ra:
+A common race scenario:
 
 ```text
-Request A đọc: SYSTEM, U1, A1
-Request B đọc: SYSTEM, U1, A1
-A thêm: U2, A2  -> ghi danh sách A
-B thêm: U3, A3  -> ghi danh sách B
+Request A reads: SYSTEM, U1, A1
+Request B reads: SYSTEM, U1, A1
+A adds: U2, A2  -> writes list A
+B adds: U3, A3  -> writes list B
 ```
 
-Nếu cả hai xử lý cùng một snapshot và cùng ghi đè mà không có bảo vệ đồng thời, một lượt có thể bị **mất cập nhật**, dù thuật toán cắt từng lượt hoàn toàn đúng. Đừng mặc định `ConcurrentHashMap` của repository in-memory sẽ đảm bảo **toàn bộ chuỗi đọc → cắt → ghi** là một transaction bất khả phân.
+If both process the same snapshot and overwrite without concurrency protection, a turn can suffer a **lost update**, even if the per-turn trimming algorithm is completely correct. Do not assume an in-memory repository's `ConcurrentHashMap` makes the **entire read → trim → write sequence** an atomic transaction.
 
-Trong ứng dụng thực, hãy xác định thứ tự lượt theo conversation và dùng cơ chế thích hợp, như serialization theo conversation ID, transaction/locking, optimistic concurrency hoặc một hàng đợi sự kiện; đồng thời quản lý retry để tránh ghi lại cùng lượt. Cần đo thử với nhiều request thật, không chỉ test tuần tự.
+In production applications, establish per-conversation turn ordering and use an appropriate mechanism, such as serialization by conversation ID, transactions/locking, optimistic concurrency, or an event queue; also manage retries to avoid duplicating the same turn. Test under real concurrent requests, not just sequential tests.
 
-### 11.2. Conversation ID là ranh giới bảo mật
+### 11.2. Conversation ID Is a Security Boundary
 
-- Conversation ID nên gắn với **tenant, người dùng đã xác thực và thread**, do backend xác định hoặc xác minh quyền truy cập.
-- Không chấp nhận một ID do client cung cấp mà không kiểm tra quyền sở hữu; nếu hai người dùng cùng ID, memory có thể bị trộn hoặc lộ dữ liệu.
-- Không ghi nguyên prompt hoặc thông điệp chứa thông tin cá nhân vào log vận hành nếu không cần thiết. Khi cần debug eviction, ưu tiên log số message trước/sau, loại role, mã truy vết đã ẩn danh.
-- Tách **chính sách eviction** (giới hạn context) khỏi **chính sách retention** (thời hạn lưu, xóa theo yêu cầu, backup, TTL). Eviction không phải một cơ chế xóa dữ liệu cá nhân trên toàn hệ thống.
-- Với `VectorStore`, dữ liệu embedding và bản ghi được lập chỉ mục cũng cần quy tắc phân quyền, giới hạn truy hồi và thời hạn lưu riêng.
+- Conversation IDs should be bound to **tenant, authenticated user, and thread**, determined or access-verified by the backend.
+- Do not accept a client-supplied ID without checking ownership; if two users share an ID, memory can mix or leak data.
+- Do not log raw prompts or messages containing personal information to operational logs unnecessarily. When debugging eviction, prefer logging before/after message counts, role types, and anonymized trace IDs.
+- Separate **eviction policy** (context limiting) from **retention policy** (storage duration, deletion on request, backups, TTL). Eviction is not a system-wide personal data deletion mechanism.
+- With `VectorStore`, embeddings and indexed records also need separate authorization rules, retrieval scoping, and retention periods.
 
-### 11.3. Memory trong RAM và memory bền vững
+### 11.3. In-RAM Memory vs. Persistent Memory
 
-`InMemoryChatMemoryRepository` thích hợp để học quy tắc cắt nhưng sẽ mất trạng thái khi tiến trình khởi động lại. `JdbcChatMemoryRepository` có thể giữ memory qua restart khi đã cấu hình DataSource, schema và migration phù hợp. Ở Spring AI 2.0, JDBC dùng `sequence_id` để trả message theo thứ tự **cũ nhất → mới nhất**; timestamp phục vụ thời gian hiển thị, không nên dùng thay cho thứ tự hội thoại.
+`InMemoryChatMemoryRepository` is suitable for learning trimming rules but loses state when the process restarts. `JdbcChatMemoryRepository` can retain memory across restarts when configured with an appropriate DataSource, schema, and migrations. In Spring AI 2.0, JDBC uses `sequence_id` to return messages in **oldest → newest** order; timestamps are for display time and should not replace conversational ordering.
 
-Trong hệ thống nhiều instance, memory mỗi instance chỉ nằm trong RAM riêng sẽ khiến context không nhất quán. Chuyển sang repository dùng chung giải quyết phần lưu trữ, nhưng vẫn phải đánh giá vấn đề **ghi đồng thời, phân quyền, truy xuất thứ tự và xử lý lỗi**.
+In a multi-instance system, keeping memory only in each instance's RAM causes inconsistent context. Moving to a shared repository solves storage, yet you still must evaluate **concurrent writes, authorization, ordered retrieval, and error handling**.
 
-## 12. Kiểm thử hành vi eviction
+## 12. Testing Eviction Behavior
 
-Thực hiện kiểm thử với `InMemoryChatMemoryRepository` để dự đoán cửa sổ **không phụ thuộc LLM**. Các ca nên có:
+Write tests with `InMemoryChatMemoryRepository` to verify window predictions **without depending on an LLM**. Useful test cases include:
 
-| Ca kiểm thử | Thiết lập | Điều cần khẳng định |
+| Test Case | Setup | What to Assert |
 | --- | --- | --- |
-| Chưa vượt ngưỡng | `maxMessages=5`, thêm 5 message | Không tự loại message |
-| Vượt ngưỡng đúng cặp | `maxMessages=5`, SYSTEM + ba cặp U/A | Giữ SYSTEM, U2/A2, U3/A3 |
-| Cắt ngay giữa lượt | `maxMessages=4`, SYSTEM + ba cặp U/A | Giữ SYSTEM, U3/A3; không còn A2 đứng đơn lẻ |
-| Cửa sổ quá nhỏ | `maxMessages=1`, SYSTEM + một cặp U/A | Có thể chỉ còn SYSTEM; không giữ nửa lượt |
-| Không có system | `maxMessages=4`, ba cặp U/A | Giữ hai cặp U2/A2, U3/A3 |
-| Thay đổi system | Thêm system message mới sau system cũ | System mới thay system cũ theo quy tắc |
-| Tách conversation | Thêm message cho ID A, đọc ID B | ID B không nhận message của ID A |
-| Xóa context | `clear(id)` sau khi đã thêm message | `get(id)` rỗng |
-| Có tool trong turn | USER + ASSISTANT(tool call) + TOOL + ASSISTANT | Không giữ nửa turn nếu repository hỗ trợ các message này |
-| Nhiều request đồng thời | Cùng conversation ID, nhiều lượt gần nhau | Không mất lượt hay trùng thứ tự khi đã áp dụng cơ chế đồng bộ của ứng dụng |
+| Below threshold | `maxMessages=5`, add 5 messages | No automatic eviction |
+| Exact pair overflow | `maxMessages=5`, SYSTEM + three U/A pairs | Retains SYSTEM, U2/A2, U3/A3 |
+| Cut mid-turn | `maxMessages=4`, SYSTEM + three U/A pairs | Retains SYSTEM, U3/A3; no lone A2 |
+| Window too small | `maxMessages=1`, SYSTEM + one U/A pair | Possibly only SYSTEM remains; no half turn |
+| No system message | `maxMessages=4`, three U/A pairs | Retains two pairs U2/A2, U3/A3 |
+| System update | Add new system message after old system message | New system replaces old system per rules |
+| Conversation isolation | Add messages to ID A, read ID B | ID B does not receive ID A's messages |
+| Clear context | `clear(id)` after adding messages | `get(id)` is empty |
+| Tool in turn | USER + ASSISTANT(tool call) + TOOL + ASSISTANT | No half turn kept if repository supports these messages |
+| Concurrent requests | Same conversation ID, overlapping turns | No lost turns or scrambled order once app synchronization is applied |
 
-### Ví dụ assertion với JUnit
+### JUnit Assertion Example
 
-Sau khi chạy ví dụ ở mục 7 với `maxMessages(5)`:
+After running the example in Section 7 with `maxMessages(5)`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -406,53 +406,53 @@ assertEquals(List.of(
 ), kept.stream().map(Message::getMessageType).toList());
 
 assertEquals(List.of(
-        "Trả lời bằng tiếng Việt.",
-        "U2: Tôi học Spring AI.",
-        "A2: Spring AI kết nối mô hình.",
-        "U3: ChatMemory là gì?",
-        "A3: Bộ nhớ ngữ cảnh hội thoại."
+        "Respond in English.",
+        "U2: I am learning Spring AI.",
+        "A2: Spring AI connects to models.",
+        "U3: What is ChatMemory?",
+        "A3: Conversational context memory."
 ), kept.stream().map(Message::getText).toList());
 ```
 
-Khi thực hiện test tự động thực tế, đặt các assertion **bên trong một phương thức `@Test`**, khởi tạo repository/memory mới cho từng test để tránh trạng thái bài trước ảnh hưởng bài sau. Các kiểm tra quyền truy cập và concurrency nên là test riêng ở tầng service/repository.
+When writing real automated tests, place assertions **inside a `@Test` method** and instantiate a fresh repository/memory for each test so earlier tests do not affect later ones. Authorization and concurrency checks should have separate tests at the service/repository layer.
 
-## 13. Bài tập áp dụng
+## 13. Applied Exercise
 
-**Tình huống:** Một trợ lý học tập dùng `MessageWindowChatMemory` với `maxMessages(6)`. Sau một thời gian, memory xuất hiện các message theo thứ tự:
+**Scenario:** A study assistant uses `MessageWindowChatMemory` with `maxMessages(6)`. Over time, memory holds messages in the following order:
 
 ```text
-S    = SYSTEM "Bạn là trợ giảng."
-U1   = USER   "Tôi học Java."
-A1   = ASSISTANT "Hãy học kiểu dữ liệu trước."
-U2   = USER   "Tôi muốn học Spring."
-A2   = ASSISTANT "Ta bắt đầu từ Spring Boot."
-U3   = USER   "Spring AI dùng để làm gì?"
-A3   = ASSISTANT "Spring AI tích hợp AI vào ứng dụng."
-U4   = USER   "ChatMemory có ý nghĩa gì?"
-A4   = ASSISTANT "Nó đưa ngữ cảnh trước đó vào prompt."
+S    = SYSTEM "You are a teaching assistant."
+U1   = USER   "I am learning Java."
+A1   = ASSISTANT "Learn data types first."
+U2   = USER   "I want to learn Spring."
+A2   = ASSISTANT "Let's start with Spring Boot."
+U3   = USER   "What is Spring AI used for?"
+A3   = ASSISTANT "Spring AI integrates AI into applications."
+U4   = USER   "What is ChatMemory for?"
+A4   = ASSISTANT "It injects previous context into the prompt."
 ```
 
-Hãy trả lời:
+Answer the following:
 
-1. Tổng cộng có bao nhiêu message trước eviction? Cần loại ít nhất bao nhiêu phần tử để đạt ngưỡng 6?
-2. Theo quy tắc **giữ SYSTEM và chỉ bắt đầu non-system từ một USER**, những message nào được giữ? Có luôn đúng bằng 6 phần tử không?
-3. Nếu giảm `maxMessages` từ 6 xuống 4 và **thêm một lượt mới** U5/A5, kết quả dự kiến là gì? Lưu ý thay đổi cấu hình không nhất thiết tự cắt dữ liệu cho đến khi có lần cập nhật memory tiếp theo.
-4. Vì sao câu “Tôi học Java” có thể không được nhớ lại khi trợ lý cần ôn kiến thức cũ? Nêu hai giải pháp giữ thông tin dài hạn.
-5. Giải thích vì sao nhiều worker xử lý đồng thời cùng conversation ID có thể gây thất lạc lượt và bạn sẽ kiểm chứng/cải thiện như thế nào.
+1. How many total messages exist before eviction? At least how many elements must be removed to reach the threshold of 6?
+2. Under the rule **keep SYSTEM and only start non-system messages at a USER message**, which messages are retained? Is the count always equal to 6?
+3. If `maxMessages` is lowered from 6 to 4 and **a new turn** U5/A5 is added, what is the expected result? Note that changing configuration does not necessarily trim existing data until the next memory update.
+4. Why might the sentence “I am learning Java” not be recalled when the assistant needs to review older topics? State two solutions for long-term fact retention.
+5. Explain why multiple workers concurrently handling the same conversation ID can drop turns, and how you would verify and fix it.
 
-**Gợi ý tự đối chiếu cho câu 1–2:** Có 9 message, vượt giới hạn 3. Loại U1/A1 mới được 2, điểm cắt tiếp theo rơi vào A2 nên phải loại thêm U2/A2. Kết quả còn **S, U3, A3, U4, A4** (5 message). Điều này thể hiện rõ vì sao cần cắt theo ranh giới lượt.
+**Self-check hint for questions 1–2:** There are 9 messages, exceeding the limit by 3. Dropping U1/A1 only removes 2, so the next cut point lands on A2, forcing U2/A2 to be dropped as well. What remains is **S, U3, A3, U4, A4** (5 messages). This clearly illustrates why trimming must align with turn boundaries.
 
-## 14. Ghi chú về phiên bản API và nguồn tra cứu
+## 14. API Version Notes and References
 
-Các ví dụ của bài hướng tới **Spring AI 2.0.x**, nhánh hỗ trợ `ChatMemory`/`MessageChatMemoryAdvisor` theo cách truyền thống. Từ **Spring AI 2.1.0**, API `ChatMemory` và các advisor/repository liên quan đã được đánh dấu **deprecated**, dự kiến loại bỏ ở 3.0.0. Khi xây mới bằng 2.1.x, hãy nghiên cứu **Session Memory**: session lưu sự kiện dạng append-only, còn window/compaction xác định phần nào đi vào prompt; cách này phù hợp khi cần giữ lịch sử đầy đủ và quản lý tool events.
+The examples in this lesson target **Spring AI 2.0.x**, which supports `ChatMemory`/`MessageChatMemoryAdvisor` in the traditional style. Starting in **Spring AI 2.1.0**, the `ChatMemory` API and its related advisors/repositories are marked **deprecated**, scheduled for removal in 3.0.0. When building new projects on 2.1.x, explore **Session Memory**: sessions store an append-only event log while windows/compaction determine what enters the prompt; this approach fits when full history retention and tool event management are required.
 
-Nguồn chính thức:
+Official sources:
 
-- [Spring AI 2.0 — Chat Memory và Turn-boundary eviction](https://docs.spring.io/spring-ai/reference/2.0/api/chat-memory.html)
-- [Spring AI — Chat Memory (tài liệu hiện hành)](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
-- [Spring AI — ChatClient và MessageChatMemoryAdvisor](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
+- [Spring AI 2.0 — Chat Memory and Turn-Boundary Eviction](https://docs.spring.io/spring-ai/reference/2.0/api/chat-memory.html)
+- [Spring AI — Chat Memory (Current Documentation)](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
+- [Spring AI — ChatClient and MessageChatMemoryAdvisor](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
 - [Spring AI — MessageWindowChatMemory (Javadoc)](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/memory/MessageWindowChatMemory.html)
-- [Spring AI — Mã nguồn MessageWindowChatMemory, kiểm tra theo tag phiên bản](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-model/src/main/java/org/springframework/ai/chat/memory/MessageWindowChatMemory.java)
+- [Spring AI — MessageWindowChatMemory Source Code (check by version tag)](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-model/src/main/java/org/springframework/ai/chat/memory/MessageWindowChatMemory.java)
 - [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
 
-**Điểm cần nhớ:** giới hạn `maxMessages` giảm số message đi vào ngữ cảnh, nhưng **không** tự bảo đảm ngân sách token, lịch sử đầy đủ, tính nhất quán khi nhiều request ghi cùng lúc hay quyền riêng tư. Khi vượt giới hạn, hãy kiểm tra **thứ tự, ranh giới lượt và system message** trước khi kết luận cửa sổ hoạt động sai.
+**Key takeaway:** limiting `maxMessages` reduces the number of messages entering context, but does **not** automatically guarantee token budgets, complete history, consistency under concurrent writes, or privacy. When the limit is exceeded, check **ordering, turn boundaries, and system messages** before concluding the window is misbehaving.

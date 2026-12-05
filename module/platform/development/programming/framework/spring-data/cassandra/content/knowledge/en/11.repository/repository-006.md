@@ -1,22 +1,22 @@
-# Đọc và ghi nhiều entity: vòng đời thao tác và phạm vi bảo đảm
+# Reading and Writing Multiple Entities: Operation Lifecycle and Guarantee Scope
 
-Trong **Spring Data Cassandra**, các thao tác như `saveAll(...)`, `findAllById(...)` và `deleteAll(...)` giúp xử lý nhiều entity qua repository. Cú pháp trông giống các phương thức trong Spring Data dành cho cơ sở dữ liệu quan hệ, nhưng cách **Apache Cassandra** thực thi, phân phối và xác nhận dữ liệu khác đáng kể.
+In **Spring Data Cassandra**, operations such as `saveAll(...)`, `findAllById(...)`, and `deleteAll(...)` allow processing multiple entities through a repository. Their syntax looks similar to Spring Data methods for relational databases, yet how **Apache Cassandra** executes, distributes, and acknowledges data differs substantially.
 
-Một lời gọi repository nhận 100 entity **không tự tạo ra một giao dịch ACID gồm 100 hàng**. Các hàng có thể thuộc nhiều partition và nằm trên những nhóm replica khác nhau. Khi kết nối mất, coordinator timeout hoặc ứng dụng khởi động lại giữa quá trình, một số thao tác có thể đã thành công trước khi có lỗi. Khi đọc nhiều entity, không mặc định mọi hàng được chụp tại cùng một thời điểm, được trả theo thứ tự đầu vào hoặc có thể sắp xếp toàn cục.
+A repository call receiving 100 entities **does not automatically create a 100-row ACID transaction**. Those rows can belong to different partitions and reside on different replica sets. When a connection drops, a coordinator times out, or an application restarts mid-flight, some operations may have already succeeded before the error occurred. When reading multiple entities, never assume all rows are captured at the same point in time, returned in input order, or globally sortable.
 
-Bài thuộc chương **Repository** và tập trung vào ba câu hỏi:
+This lesson belongs to the **Repository** chapter and focuses on three questions:
 
-1. Vòng đời **đọc, ghi, xóa nhiều entity** bằng Spring Data Cassandra diễn ra như thế nào?
-2. Repository và CQL **bảo đảm điều gì**, đặc biệt về thứ tự, batch, tính nguyên tử, nhất quán và lỗi một phần?
-3. Thiết kế API, dữ liệu, paging và xử lý retry ra sao để chạy an toàn trên hệ thống phân tán?
+1. How does the **multi-entity read, write, and delete** lifecycle unfold in Spring Data Cassandra?
+2. What do repositories and CQL **actually guarantee**, especially regarding ordering, batches, atomicity, consistency, and partial failures?
+3. How should you design APIs, data models, paging, and retry handling to run safely on a distributed system?
 
-Nội dung áp dụng cho lớp repository, `CassandraTemplate` và các thao tác CQL liên quan. Các tên method và chi tiết tối ưu thực thi có thể khác theo phiên bản Spring Data Cassandra/Java Driver; vì vậy cần dựa vào **hợp đồng API, CQL được phát và kiểm thử tích hợp** thay vì tự suy một lời gọi Java bằng một transaction.
+The material applies to the repository layer, `CassandraTemplate`, and related CQL operations. Method names and execution optimizations may vary across Spring Data Cassandra / Java Driver versions; therefore, rely on **API contracts, emitted CQL, and integration tests** rather than assuming one Java call equals a transaction.
 
-## 1. Từ một entity đến một tập entity: bản chất thay đổi
+## 1. From One Entity to a Collection of Entities: The Nature Changes
 
-Xét ứng dụng bán hàng phục vụ nhiều tenant. Mỗi đơn có `tenant_id`, `order_id`, `customer_id`, `status` và thời điểm tạo.
+Consider a multi-tenant commerce application. Each order has `tenant_id`, `order_id`, `customer_id`, `status`, and a creation timestamp.
 
-Để tra cứu đơn qua ID, một bảng ứng viên:
+To look up orders by ID, one candidate table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS orders_ks.orders_by_id (
@@ -29,9 +29,9 @@ CREATE TABLE IF NOT EXISTS orders_ks.orders_by_id (
 );
 ```
 
-Ở đây **`(tenant_id, order_id)` là composite partition key**. Hai đơn khác ID nhìn chung thuộc hai partition logic khác nhau và có thể được Cassandra ánh xạ tới các tập replica khác nhau.
+Here, **`(tenant_id, order_id)` is the composite partition key**. Two orders with different IDs generally belong to two distinct logical partitions and may be mapped by Cassandra to different replica sets.
 
-Để liệt kê đơn mới nhất của một khách theo tháng, ta thường có read model khác:
+To list a customer's newest orders by month, we usually maintain another read model:
 
 ```sql
 CREATE TABLE IF NOT EXISTS orders_ks.orders_by_customer_month (
@@ -52,13 +52,13 @@ CREATE TABLE IF NOT EXISTS orders_ks.orders_by_customer_month (
 );
 ```
 
-Nhiều hàng của cùng khách trong một tháng nằm **cùng partition** ở bảng thứ hai. Hai bảng phục vụ **hai mẫu đọc** khác nhau và cần chiến lược đồng bộ dữ liệu nếu cùng biểu diễn một đơn hàng.
+Multiple rows for the same customer in one month reside in the **same partition** in the second table. The two tables serve **two different read patterns** and require a data synchronization strategy if both represent the same order.
 
-### Một lời gọi có nhiều entity có thể chạm nhiều partition
+### A Single Call with Multiple Entities Can Touch Many Partitions
 
 ```mermaid
 flowchart TB
-    A["Service: lưu nhiều OrderById"]
+    A["Service: save multiple OrderById"]
     R["Spring Data Cassandra repository"]
     D["Cassandra Java Driver"]
     P1["Partition tenant A + order 1"]
@@ -70,11 +70,11 @@ flowchart TB
     D --> P3
 ```
 
-Hình minh họa **đường dữ liệu logic**; nó không khẳng định `saveAll` nhất thiết phát ba request riêng, thực thi song song hay dùng CQL `BATCH`. Chiến lược cụ thể phụ thuộc phiên bản và implementation. Điều chắc chắn là **mỗi partition có placement và điều kiện replica riêng**.
+The diagram illustrates the **logical data path**; it does not assert that `saveAll` necessarily issues three separate requests, executes in parallel, or uses a CQL `BATCH`. Exact execution strategy depends on version and implementation. What is certain is that **each partition has its own placement and replica conditions**.
 
-## 2. Nhận diện API dành cho nhiều entity
+## 2. Identifying Multi-Entity APIs
 
-Một repository cơ bản:
+A basic repository:
 
 ```java
 import org.springframework.data.cassandra.repository.CassandraRepository;
@@ -84,26 +84,26 @@ public interface OrderRepository
 }
 ```
 
-Những API thường gặp trong họ Spring Data CRUD:
+Common APIs in the Spring Data CRUD family:
 
-| API | Mục đích logic | Điều không nên tự giả định |
+| API | Logical Purpose | What Not to Assume |
 | --- | --- | --- |
-| `save(entity)` | Lưu một entity theo khóa | Không phải “insert only”; có thể tương ứng upsert |
-| `saveAll(entities)` | Yêu cầu lưu các entity được cung cấp | Không mặc định là một transaction hoặc một CQL batch nguyên khối |
-| `findById(id)` | Đọc một entity bằng khóa | Không khóa hàng cho thao tác cập nhật tiếp theo |
-| `findAllById(ids)` | Đọc những entity tương ứng các ID | Không bảo đảm thứ tự trả về giống đầu vào hoặc một snapshot |
-| `findAll()` | Đọc các entity toàn repository | Không phải truy vấn danh sách lớn an toàn hay phân trang mặc định |
-| `delete(entity)` / `deleteById(id)` | Xóa theo entity/ID | Xóa trong Cassandra có thể sinh tombstone |
-| `deleteAll(entities)` | Xóa các entity được chỉ định | Không đồng nghĩa xóa đồng thời tất cả hoặc rollback nếu lỗi |
-| `deleteAll()` | Xóa mọi entity theo semantics implementation | Rất rủi ro về phạm vi và tải; không dùng làm cleanup tùy tiện |
+| `save(entity)` | Save one entity by key | Not "insert only"; may correspond to upsert |
+| `saveAll(entities)` | Request saving the supplied entities | Not by default a transaction or a monolithic CQL batch |
+| `findById(id)` | Read one entity by key | Does not lock the row for subsequent updates |
+| `findAllById(ids)` | Read entities matching the given IDs | Does not guarantee input ordering or a point-in-time snapshot |
+| `findAll()` | Read all entities in the repository | Not a safe large-list query or paginated by default |
+| `delete(entity)` / `deleteById(id)` | Delete by entity/ID | Deletes in Cassandra can generate tombstones |
+| `deleteAll(entities)` | Delete the specified entities | Does not mean simultaneous deletion of all or rollback on error |
+| `deleteAll()` | Delete all entities per implementation semantics | Very risky in scope and load; do not use for arbitrary cleanup |
 
-`deleteAllById(...)` và các biến thể trả `List`/`Iterable` hoặc hỗ trợ reactive có thể khác theo **họ interface và phiên bản Spring Data** đang dùng. Khi viết code thực tế, kiểm tra chữ ký API trong dependency của dự án.
+`deleteAllById(...)` and variants returning `List`/`Iterable` or supporting reactive types may differ across the **Spring Data interface family and version** in use. When writing real code, check the API signatures in your project dependencies.
 
-**Phân biệt ý nghĩa “All”:** `saveAll` nghĩa là *mọi phần tử của tập đầu vào*, còn `findAll` nghĩa là *mọi entity của repository*. Chúng là hai dạng workload rất khác nhau.
+**Distinguish the meaning of "All":** `saveAll` means *all elements of the input collection*, whereas `findAll` means *all entities in the repository*. They represent very different workloads.
 
-## 3. Entity và primary key cho ví dụ repository
+## 3. Entity and Primary Key for the Repository Example
 
-Ví dụ dưới đây dùng mapping bất biến để nhấn mạnh rằng danh tính hàng Cassandra nằm ở key, không phụ thuộc vị trí phần tử trong `List`.
+The example below uses immutable mapping to emphasize that Cassandra row identity lives in the key, independent of element position in a `List`.
 
 ```java
 import java.io.Serializable;
@@ -207,13 +207,13 @@ public final class OrderById {
 }
 ```
 
-Với kiểu immutable, `withStatus(...)` tạo object khác nhưng giữ nguyên primary key. Việc thay đổi reference Java **không ghi gì vào Cassandra** cho tới khi repository/template thực hiện thao tác lưu. Để bind tham số constructor, cần metadata tên tham số phù hợp (chẳng hạn bật `-parameters`) và mapping đúng schema.
+With immutable types, `withStatus(...)` produces a new object while preserving the primary key. Changing a Java reference **writes nothing to Cassandra** until a repository/template save operation runs. Binding constructor parameters requires appropriate parameter name metadata (e.g., compiling with `-parameters`) and schema-aligned mapping.
 
-Các class minh họa có thể cần bổ sung quy ước equals/hashCode cho entity, validation miền nghiệp vụ và cấu hình Spring Data theo phiên bản dự án. Với bảng production, không nên tự bật tạo schema ở mỗi lần application startup; DDL nên được quản lý riêng.
+The illustrative classes may need entity equals/hashCode conventions, domain validation, and Spring Data configuration matching your project version. For production tables, do not enable automatic schema creation on every application startup; DDL should be managed separately.
 
-## 4. Vòng đời `saveAll(...)`
+## 4. Lifecycle of `saveAll(...)`
 
-Ví dụ service cần lưu ba đơn:
+Example where a service needs to save three orders:
 
 ```java
 List<OrderById> orders = List.of(
@@ -234,16 +234,16 @@ List<OrderById> orders = List.of(
 Iterable<OrderById> saved = repository.saveAll(orders);
 ```
 
-Đây là ví dụ cho hợp đồng CRUD. Tùy phiên bản, kết quả có thể mang kiểu cụ thể hơn `Iterable`; dùng interface chung giúp không gắn ví dụ vào một implementation duy nhất.
+This illustrates the CRUD contract. Depending on version, the return type may be more specific than `Iterable`; using the general interface avoids tying the example to one implementation.
 
-Một vòng đời khái quát:
+Conceptual lifecycle:
 
-1. **Ứng dụng chuẩn bị tập entity** và bảo đảm mỗi entity có primary key hợp lệ.
-2. **Repository nhận tập đầu vào**, sử dụng mapping/converter để lấy cột và giá trị tương ứng.
-3. **Spring Data/driver thực thi các thao tác ghi** theo implementation hiện tại và request options.
-4. **Coordinator xử lý các mutation** liên quan tới partition/replica, theo consistency level của từng request.
-5. **Repository trả kết quả hoặc ném lỗi** tùy những thao tác đã thực hiện và hành vi API.
-6. **Ứng dụng ghi nhận trạng thái nghiệp vụ**, xử lý retry hoặc đối soát khi kết quả mơ hồ.
+1. **The application prepares the entity collection** and ensures each entity has a valid primary key.
+2. **The repository receives the input collection**, using mapping/converters to extract corresponding columns and values.
+3. **Spring Data/driver executes the write operations** according to the current implementation and request options.
+4. **The coordinator processes mutations** across involved partitions/replicas under each request's consistency level.
+5. **The repository returns results or throws an exception** depending on executed operations and API behavior.
+6. **The application records business state**, handling retries or reconciliation when outcomes are ambiguous.
 
 ```mermaid
 sequenceDiagram
@@ -252,27 +252,27 @@ sequenceDiagram
     participant D as Driver/Coordinator
     participant C as Cassandra replicas
     S->>R: saveAll(orders)
-    R->>D: Write operations theo implementation
-    D->>C: Chuyển mutations đến replica
-    C-->>D: Acknowledgments theo CL
-    D-->>R: Kết quả hoặc exception
-    R-->>S: Kết quả hoặc exception
+    R->>D: Write operations per implementation
+    D->>C: Forward mutations to replicas
+    C-->>D: Acknowledgments per CL
+    D-->>R: Result or exception
+    R-->>S: Result or exception
 ```
 
-**Điều không được suy ra từ `saveAll`:**
+**What must NOT be inferred from `saveAll`:**
 
-- Không bảo đảm *mọi entity cùng thành công hoặc cùng thất bại*.
-- Không bảo đảm có một CQL `BEGIN BATCH ... APPLY BATCH`.
-- Không bảo đảm thực thi song song hay theo thứ tự đầu vào.
-- Không bảo đảm thứ tự hoàn tất của các write.
-- Không bảo đảm read-after-write tức thời từ DC khác, đặc biệt khi ứng dụng dùng `LOCAL_QUORUM` ở mỗi DC.
-- Không cung cấp isolation, rollback hoặc conflict detection của giao dịch SQL nhiều hàng.
+- No guarantee that *all entities succeed or fail together*.
+- No guarantee of a single CQL `BEGIN BATCH ... APPLY BATCH`.
+- No guarantee of parallel execution or input-order execution.
+- No guarantee of write completion order.
+- No guarantee of immediate read-after-write visibility from another DC, especially when the app uses `LOCAL_QUORUM` in each DC.
+- No isolation, rollback, or conflict detection of a multi-row SQL transaction.
 
-Nếu ứng dụng cần biết số entity thực sự đã lưu sau lỗi, không nên chỉ đọc exception rồi suy ra “0 thành công”. Cần kế hoạch **đối soát trên khóa ổn định** và ghi nhận yêu cầu nghiệp vụ có định danh.
+If the application must know how many entities actually persisted after a failure, never read an exception and assume "0 succeeded". Design **reconciliation over stable keys** and track business requests with identifiers.
 
-### Upsert: lưu nhiều entity không giống insert-only
+### Upsert: Saving Multiple Entities Is Not Insert-Only
 
-Với Cassandra, ghi bằng primary key đã tồn tại thường mang tính **upsert** theo semantics của thao tác. Do đó:
+In Cassandra, writing with an existing primary key generally carries **upsert** semantics per operation behavior. Consequently:
 
 ```java
 repository.save(new OrderById(
@@ -280,11 +280,11 @@ repository.save(new OrderById(
 ));
 ```
 
-có thể cập nhật những cột tương ứng của hàng hiện hữu. Lời gọi không tự đảm bảo “tạo mới nếu chưa tồn tại, nếu tồn tại phải báo lỗi”.
+can update the corresponding columns on the existing row. The call does not guarantee "create if not exists, throw an error if it already exists".
 
-Để thực hiện điều kiện `IF NOT EXISTS` hoặc điều kiện trạng thái cũ, cần cơ chế **LWT/CAS** và cách truy cập được API/phiên bản hỗ trợ, hoặc một workflow kiểm soát cạnh tranh khác.
+To enforce `IF NOT EXISTS` or an old-state condition, you need **LWT/CAS** via an API/version-supported path, or another concurrency-control workflow.
 
-Ví dụ CQL điều kiện:
+Conditional CQL example:
 
 ```sql
 INSERT INTO orders_ks.orders_by_id (
@@ -298,11 +298,11 @@ INSERT INTO orders_ks.orders_by_id (
 ) IF NOT EXISTS;
 ```
 
-Đây là **một** conditional mutation với scope/chi phí riêng, không có nghĩa `saveAll` tự động chuyển thành nhiều LWT hoặc thành một transaction bao trùm các đơn.
+This is **one** conditional mutation with its own scope and cost; it does not mean `saveAll` automatically turns into multiple LWTs or a single transaction spanning orders.
 
-## 5. `findAllById(...)`: đọc nhiều khóa nhưng không có snapshot chung
+## 5. `findAllById(...)`: Reading Multiple Keys Without a Shared Snapshot
 
-Ví dụ:
+Example:
 
 ```java
 List<OrderKey> keys = List.of(
@@ -314,29 +314,29 @@ List<OrderKey> keys = List.of(
 Iterable<OrderById> found = repository.findAllById(keys);
 ```
 
-Kỳ vọng đúng:
+Accurate expectations:
 
-- Repository tìm những entity có ID tương ứng với tập khóa.
-- Khóa không tồn tại có thể **không có entity** trong kết quả; không nên tự coi kết quả thiếu là lỗi database.
-- Không được giả định thứ tự kết quả khớp chính xác `keys`.
-- Không được giả định mọi hàng được đọc từ cùng một thời điểm logic.
-- Tên method không tự bảo đảm một chuyến mạng duy nhất hoặc một query `IN` tối ưu.
+- The repository retrieves entities whose IDs match the key collection.
+- Non-existent keys may simply **produce no entity** in the result; missing results are not automatically a database error.
+- Never assume the returned order matches the exact order of `keys`.
+- Never assume all rows were read at the same logical instant.
+- The method name does not guarantee a single network round trip or an optimal `IN` query.
 
-Ví dụ, trong lúc request đọc ba khóa:
+For example, while a request reads three keys:
 
 ```text
-t0: Service gọi findAllById(k1, k2, k3)
-t1: k1 được đọc với status = NEW
-t2: Service khác cập nhật k2 thành PAID
-t3: k2 được đọc với status = PAID
-t4: k3 được đọc với status = NEW
+t0: Service calls findAllById(k1, k2, k3)
+t1: k1 is read with status = NEW
+t2: Another service updates k2 to PAID
+t3: k2 is read with status = PAID
+t4: k3 is read with status = NEW
 ```
 
-Tập kết quả có thể phản ánh **nhiều thời điểm**. Cassandra không cung cấp snapshot isolation nhiều partition thông qua một lời gọi CRUD collection.
+The result set can reflect **multiple points in time**. Cassandra does not provide multi-partition snapshot isolation through a collection CRUD call.
 
-### Ánh xạ lại kết quả theo ID nếu cần thứ tự của client
+### Re-Mapping Results by ID When Client Ordering Is Needed
 
-Giả sử API cần trả về theo thứ tự ID đầu vào. Hãy xây map theo khóa:
+Suppose an API must return items in the input ID order. Build a map by key:
 
 ```java
 Map<OrderKey, OrderById> foundByKey = new HashMap<>();
@@ -351,36 +351,36 @@ List<OrderById> ordered = keys.stream()
     .toList();
 ```
 
-Đoạn mã giả định đã import `Map`, `HashMap`, `List`, `Objects` và sử dụng Java hiện đại. Nó **không biến các read thành snapshot**, chỉ sắp xếp lại tập object theo ID đã yêu cầu. Nếu API cần phân biệt khóa thiếu, hãy giữ danh sách khóa và trạng thái `FOUND`/`NOT_FOUND` rõ ràng, thay vì âm thầm bỏ đi.
+This snippet assumes `Map`, `HashMap`, `List`, `Objects` are imported and modern Java is used. It **does not turn reads into a snapshot**; it only reorders retrieved objects by requested ID. If the API needs to distinguish missing keys, retain the key list and explicit `FOUND`/`NOT_FOUND` status instead of silently dropping them.
 
-Không đưa một danh sách hàng triệu ID vào `findAllById` rồi mong hệ thống tự phân tán hợp lý. Chia request có giới hạn, đo latency/tải, và cân nhắc mẫu bảng khác nếu thực chất yêu cầu là **list theo khách, trạng thái hoặc thời gian**.
+Do not pass a list of millions of IDs to `findAllById` expecting the system to distribute it sensibly. Chunk requests with bounds, measure latency/load, and consider a different table design if the true requirement is **listing by customer, status, or time**.
 
-## 6. `findAll()` và vì sao không nên dùng làm API danh sách chính
+## 6. `findAll()` and Why It Should Not Serve as the Primary List API
 
-`findAll()` thoạt nhìn rất tiện:
+`findAll()` looks convenient at first glance:
 
 ```java
 Iterable<OrderById> allOrders = repository.findAll();
 ```
 
-Nhưng với bảng `orders_by_id`, điều này không có điều kiện partition key để khoanh vùng. Trong môi trường nhiều tenant và hàng triệu bản ghi, một thao tác “đọc tất cả” có thể rất tốn kém hoặc không phù hợp với hợp đồng latency của endpoint.
+Yet on `orders_by_id`, there is no partition key predicate to scope it. In a multi-tenant environment with millions of records, a "read everything" operation can be prohibitively expensive or violate endpoint latency SLAs.
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Nhu cầu | Hướng tốt hơn |
+| Need | Better Approach |
 | --- | --- |
-| Đọc một đơn theo key | `findById(key)` |
-| Đọc tập nhỏ ID đã biết | `findAllById(keys)`, có giới hạn rõ |
-| Xem 20 đơn mới nhất của khách trong tháng | Bảng `orders_by_customer_month` và query theo partition key |
-| Xem đơn theo status/ngày | Read model theo status/ngày |
-| Thống kê tổng đơn nhiều năm | Dữ liệu tổng hợp/analytics được thiết kế riêng |
-| Xuất dữ liệu khối lượng lớn | Pipeline export/scan có kiểm soát, paging và giới hạn tải |
+| Read one order by key | `findById(key)` |
+| Read a small known set of IDs | `findAllById(keys)` with clear bounds |
+| View a customer's 20 newest orders in a month | `orders_by_customer_month` table and partition-key query |
+| View orders by status/day | Read model keyed by status/day |
+| Multi-year order totals analytics | Dedicated aggregate/analytics dataset |
+| High-volume data export | Controlled export/scan pipeline with paging and rate limits |
 
-`count()` trên một tập dữ liệu Cassandra lớn cũng không nên được coi là phép đếm O(1) có sẵn. Nếu giao diện cần tổng số bản ghi cập nhật thường xuyên, phải thiết kế read model/counter/aggregation có chính sách độ chính xác và cập nhật rõ ràng.
+`count()` on a large Cassandra dataset must likewise not be treated as a free O(1) count. If the UI needs frequently updated record totals, design a read model/counter/aggregation with clear accuracy and update policies.
 
-### Query theo partition tốt hơn read-all
+### Partition-Scoped Queries Beat Read-All
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT created_at, order_id, status
@@ -391,11 +391,11 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 LIMIT 20;
 ```
 
-Cassandra có thể định vị đúng partition và khai thác clustering order `created_at DESC, order_id DESC`. Để tải tiếp, dùng paging state hoặc cursor được thiết kế cho đúng query. `LIMIT 20` tự nó chưa phải cơ chế “trang 2”.
+Cassandra can route straight to the right partition and exploit the `created_at DESC, order_id DESC` clustering order. To load more, use paging state or a cursor designed for that exact query. `LIMIT 20` alone does not implement "page 2".
 
-## 7. `deleteAll(entities)`: xóa nhiều hàng và tombstone
+## 7. `deleteAll(entities)`: Multi-Row Deletes and Tombstones
 
-Ví dụ xóa một tập đơn đã xác định:
+Example deleting a specific set of orders:
 
 ```java
 List<OrderById> candidates = List.of(order1, order2);
@@ -403,35 +403,35 @@ List<OrderById> candidates = List.of(order1, order2);
 repository.deleteAll(candidates);
 ```
 
-Phải phân biệt **xóa tập được truyền vào** với xóa toàn bộ repository bằng `deleteAll()` không tham số.
+Distinguish **deleting a passed-in collection** from wiping the entire repository with the zero-argument `deleteAll()`.
 
-Với Cassandra, `DELETE` thường ghi dấu xóa (tombstone) để replica hội tụ theo mô hình phân tán. Dữ liệu không nhất thiết bị loại vật lý ngay lập tức; quá trình compaction, repair và các điều kiện thời gian ảnh hưởng vòng đời tombstone.
+In Cassandra, `DELETE` generally writes deletion markers (tombstones) so replicas converge under the distributed model. Data is not necessarily purged physically right away; compaction, repair, and grace periods govern tombstone lifecycles.
 
-Từ một lời gọi xóa nhiều entity, không được suy ra:
+From a multi-entity delete call, never infer:
 
-- Mọi hàng biến mất ngay trên mọi replica/DC.
-- Các xóa sẽ rollback đồng thời khi một thao tác lỗi.
-- Gọi lại xóa luôn không có chi phí.
-- Xóa một tập lớn có thể thực hiện an toàn trong một transaction.
+- All rows disappear immediately on every replica/DC.
+- Deletes roll back atomically if one operation fails.
+- Re-running deletes is always cost-free.
+- Deleting a large set can run safely inside a single transaction.
 
-Đối với nghiệp vụ lưu trữ lịch sử, nên cân nhắc TTL hoặc retention policy phù hợp **ngay ở thiết kế bảng**. Nhưng TTL cũng tạo ra thời điểm dữ liệu hết hạn và có thể liên quan đến tombstone/compaction; không phải cách miễn phí để xử lý dữ liệu vô hạn.
+For historical retention workflows, evaluate TTL or appropriate retention policies **during table design**. Note that TTL also creates expiration boundaries tied to tombstones/compaction; it is not a zero-cost way to process unbounded data.
 
-### Xóa và ghi đồng thời có thể cạnh tranh
+### Concurrent Deletes and Writes Can Compete
 
-Ví dụ: Worker A xóa đơn cũ trong khi Worker B viết trạng thái mới cho cùng khóa. Kết quả phụ thuộc timestamp, loại mutation, logic retry và thứ tự xử lý phân tán. Repository không tự giải quyết xung đột nghiệp vụ. Nếu dữ liệu phải được giữ hoặc xóa theo điều kiện, cần chính sách domain và kỹ thuật phù hợp.
+For instance: Worker A deletes an old order while Worker B writes a new status for the same key. The outcome depends on timestamps, mutation types, retry logic, and distributed execution order. Repositories do not resolve business conflicts automatically. If data must be preserved or deleted conditionally, apply appropriate domain and technical policies.
 
-## 8. Phân biệt `saveAll` với CQL `BATCH`
+## 8. Distinguishing `saveAll` from CQL `BATCH`
 
-Hai khái niệm thường bị gọi chung là “batch”, nhưng không được đồng nhất:
+Both concepts are often loosely called "batching", but they must not be conflated:
 
-1. **Repository bulk API:** `saveAll(entities)` biểu diễn một tập đối tượng cần lưu ở cấp Java.
-2. **CQL batch statement:** `BEGIN [UNLOGGED] BATCH ... APPLY BATCH` gom những mutation CQL vào một request theo cơ chế Cassandra.
+1. **Repository bulk API:** `saveAll(entities)` represents a Java-level collection of objects to persist.
+2. **CQL batch statement:** `BEGIN [UNLOGGED] BATCH ... APPLY BATCH` groups CQL mutations into a single request under Cassandra's batch mechanics.
 
-**Một lời gọi `saveAll` không phải bằng chứng framework phát một CQL BATCH.** Thực thi có thể phụ thuộc version/implementation. Muốn biết chính xác, quan sát câu lệnh thực tế trong integration test hoặc kiểm tra API/implementation của phiên bản đã khóa dependency.
+**Calling `saveAll` is not proof that the framework emits a CQL BATCH.** Execution can vary by version/implementation. To know for sure, inspect the actual statements in integration tests or check the API/implementation of your pinned dependency version.
 
-### Ví dụ CQL batch trên cùng partition
+### Example CQL Batch Within the Same Partition
 
-Ở bảng `orders_by_customer_month`, hai đơn cùng khách và cùng tháng có composite partition key giống nhau. Có thể biểu diễn một batch nhỏ:
+In `orders_by_customer_month`, two orders for the same customer and month share the same composite partition key. You can express a small batch:
 
 ```sql
 BEGIN UNLOGGED BATCH
@@ -460,157 +460,157 @@ BEGIN UNLOGGED BATCH
 APPLY BATCH;
 ```
 
-Đây là **bài minh họa cách viết CQL**, không phải khuyến nghị gom mọi ghi vào batch. Nhóm mutation nhỏ của cùng partition có thể có đặc tính khác đáng kể so với một batch lớn gồm hàng trăm partition.
+This is **an illustration of CQL syntax**, not a recommendation to wrap every write in a batch. A small group of mutations in the same partition behaves very differently from a giant batch spanning hundreds of partitions.
 
-### Logged, unlogged và counter batch
+### Logged, Unlogged, and Counter Batches
 
-| Kiểu | Mục tiêu chính | Điều cần cân nhắc |
+| Type | Primary Goal | Considerations |
 | --- | --- | --- |
-| **Logged batch** | Cung cấp cơ chế batch log để tăng bảo đảm eventual application của các mutation khi có lỗi phù hợp | Có overhead batchlog; không cung cấp isolation của SQL transaction |
-| **Unlogged batch** | Gom mutation mà không qua cơ chế batchlog thông thường | Không có cùng bảo đảm failure atomicity khi nhiều partition; vẫn có giới hạn tải |
-| **Counter batch** | Dùng cho các thao tác counter phù hợp | Counter có semantics và giới hạn riêng; không trộn tùy tiện với mutation thông thường |
+| **Logged batch** | Provides a batchlog mechanism to strengthen eventual application guarantees across mutations on coordinator failure | Incurs batchlog overhead; provides no SQL transaction isolation |
+| **Unlogged batch** | Groups mutations without standard batchlog coordination | Lacks multi-partition failure atomicity guarantees; still subject to size limits |
+| **Counter batch** | Used for eligible counter operations | Counters have distinct semantics and limits; never mix arbitrarily with regular mutations |
 
-Cassandra cung cấp **atomicity ở một số ngữ cảnh batch**, nhưng không nên diễn dịch điều đó thành **rollback transaction nhiều hàng theo nghĩa RDBMS**. Với logged batch, batchlog hỗ trợ bảo đảm các mutation cuối cùng được thực thi khi coordinator đã nhận trách nhiệm phù hợp; trong lúc lỗi, người đọc có thể quan sát trạng thái trung gian và timeout không đủ để xác định chính xác mọi kết quả. Batch không cung cấp snapshot isolation nhiều partition và không cho phép tùy ý cập nhật nhiều bảng rồi coi chúng thành một aggregate transaction.
+Cassandra provides **atomicity in specific batch contexts**, yet that must not be interpreted as **multi-row rollback transactions in the RDBMS sense**. With a logged batch, the batchlog helps ensure mutations eventually execute once accepted by the coordinator; during failures, readers may observe intermediate states and timeouts cannot pinpoint every outcome. Batches do not provide multi-partition snapshot isolation and do not let you arbitrarily update multiple tables as an aggregate transaction.
 
-**Nguyên tắc hiệu năng:** batch không phải phép thay thế cho bulk insert SQL. Khi gộp nhiều partition, coordinator có thể tăng fan-out và chi phí mạng/memory; batch quá lớn có thể gây cảnh báo hoặc bị từ chối theo cấu hình cluster. Dùng batch khi có lý do đúng về semantics, giới hạn nhỏ và đo bằng workload thật.
+**Performance rule:** batches are not a substitute for SQL bulk inserts. Grouping many partitions increases coordinator fan-out and network/memory overhead; oversized batches can trigger cluster warnings or rejections. Use batches only with a sound semantic justification, keep them small, and benchmark under realistic workloads.
 
-## 9. Phạm vi bảo đảm: theo request, partition, replica và nhóm entity
+## 9. Scope of Guarantees: Per Request, Partition, Replica, and Entity Group
 
-Để suy luận về thao tác nhiều entity, luôn tự hỏi “đang nói đến bảo đảm ở **phạm vi nào**?”.
+To reason about multi-entity operations, always ask "**at what scope** does this guarantee hold?".
 
-| Phạm vi | Có thể nói gì | Không thể mặc định |
+| Scope | What Can Be Stated | What Cannot Be Assumed |
 | --- | --- | --- |
-| **Một Java object** | Constructor tạo trạng thái hợp lệ nếu validation đầy đủ | Database chưa chắc được ghi |
-| **Một entity lưu theo primary key** | Một mutation được coordinator xử lý theo CQL và CL | Không có optimistic locking tự động |
-| **Một partition** | Cassandra tổ chức dữ liệu theo partition và áp dụng semantics mutation/batch phù hợp | Không tự có transaction giữa nhiều partition |
-| **Một request với CL** | Trả thành công khi đạt số/phạm vi xác nhận theo CL | Mọi replica/DC đã có dữ liệu cùng thời điểm |
-| **Một tập entity** | Framework yêu cầu xử lý những phần tử được truyền vào | Không mặc định all-or-nothing hay snapshot chung |
-| **Một CQL logged batch** | Có bảo đảm batchlog/atomicity theo cơ chế Cassandra | Không có isolation và rollback SQL transaction |
-| **Một quy trình nghiệp vụ** | Có thể thêm idempotency, outbox/queue, đối soát và trạng thái xử lý | Không được framework tự quản lý thay |
+| **One Java object** | Constructor builds valid in-memory state if validated | Database may not have persisted it yet |
+| **One entity saved by primary key** | One mutation processed by coordinator per CQL and CL | No automatic optimistic locking |
+| **One partition** | Cassandra organizes data by partition and applies matching mutation/batch semantics | No automatic cross-partition transactions |
+| **One request with CL** | Returns success once required replica acks for that CL are met | Every replica/DC already holds the data simultaneously |
+| **An entity collection** | Framework attempts to process the passed elements | No default all-or-nothing or shared snapshot |
+| **One CQL logged batch** | Batchlog/atomicity guarantees per Cassandra's batch mechanism | No SQL transaction isolation or rollback |
+| **A business workflow** | Can add idempotency, outbox/queues, reconciliation, and status tracking | Not managed automatically by the framework |
 
-Phạm vi Cassandra hỗ trợ cần gắn với partition key thực. Hai entity trong cùng một `List` Java **không đồng nghĩa** chúng nằm cùng partition. Ngược lại, hai hàng ở cùng partition nhưng thuộc hai bảng khác nhau cần được xem xét riêng về semantics và chiến lược nhất quán.
+Cassandra's guarantee scope aligns with actual partition keys. Two entities in the same Java `List` **do not imply** they share a partition. Conversely, two rows in the same partition or across two tables require separate evaluation of semantics and consistency strategies.
 
-## 10. Consistency level ảnh hưởng gì khi ghi/đọc nhiều entity?
+## 10. How Does Consistency Level Affect Multi-Entity Reads/Writes?
 
-Giả sử keyspace dùng `NetworkTopologyStrategy` với RF = 3 trong datacenter `dc_hcm`. Với request tại local DC:
+Suppose a keyspace uses `NetworkTopologyStrategy` with RF = 3 in datacenter `dc_hcm`. For requests in the local DC:
 
 \[
 \text{LOCAL\_QUORUM} = \left\lfloor \frac{3}{2} \right\rfloor + 1 = 2
 \]
 
-Khi ghi một partition ở `LOCAL_QUORUM`, coordinator cần đủ xác nhận từ replica cục bộ theo quy tắc CL. Khi đọc một partition bằng `LOCAL_QUORUM`, cũng cần đủ phản hồi theo quy tắc đó.
+When writing one partition at `LOCAL_QUORUM`, the coordinator requires enough acknowledgments from local replicas per the CL rule. When reading one partition at `LOCAL_QUORUM`, it likewise requires enough responses per that rule.
 
-**Nhưng một tập 100 entity có thể gồm 100 partition**. Mỗi partition có nhóm replica và trạng thái thực thi riêng. Không có “quorum chung cho List 100 object” chỉ vì service gọi `saveAll` một lần.
+**However, a batch of 100 entities can span 100 partitions.** Each partition has its own replica group and execution state. There is no "shared quorum across a 100-object List" just because the service called `saveAll` once.
 
-| Tình huống | Điều có thể xảy ra |
+| Scenario | What Can Happen |
 | --- | --- |
-| DC HCM có RF=3, một replica của partition không phản hồi | `LOCAL_QUORUM` vẫn có thể đạt khi đủ hai replica |
-| HCM chỉ có một replica của partition khả dụng | Request `LOCAL_QUORUM` thường `Unavailable` hoặc không thể đủ ack |
-| Ghi `LOCAL_QUORUM` thành công tại HCM, ngay sau đó đọc ở HN | DC HN có thể chưa nhận đủ dữ liệu mới |
-| Một phần các partition đáp ứng CL, phần khác không | Tập multi-entity có thể ghi/đọc một phần, tùy cách thực thi và lỗi |
-| Query riêng lẻ trả thành công | Không có nghĩa mọi entity trong batch/list ở thời điểm khác đã hội tụ |
+| DC HCM has RF=3, one replica of a partition fails to respond | `LOCAL_QUORUM` can still succeed with two replicas |
+| HCM has only one available replica for a partition | `LOCAL_QUORUM` request typically throws `Unavailable` or lacks acks |
+| `LOCAL_QUORUM` write succeeds in HCM, immediately read in HN | DC HN may not have received the new data yet |
+| Some partitions satisfy CL while others do not | Multi-entity batch may partially persist/read depending on execution and errors |
+| Individual queries succeed | Does not mean all entities in a list/batch have converged at another instant |
 
-Trong cùng một DC, `LOCAL_QUORUM` cho cả read/write tạo điều kiện giao nhau giữa tập replica xác nhận của một partition khi RF phù hợp. Tuy nhiên, Cassandra có conflict resolution bằng timestamp, không tự cung cấp linearizable multi-row transactions. Nếu có ghi đồng thời, stale reads hoặc tranh chấp giữa DC, thiết kế nghiệp vụ vẫn rất quan trọng.
+Within a single DC, `LOCAL_QUORUM` for both reads and writes ensures overlapping replica sets per partition when RF permits. Still, Cassandra resolves conflicts by timestamp and does not automatically offer linearizable multi-row transactions. Under concurrent writes, stale reads, or cross-DC contention, application-level design remains essential.
 
-### Chọn CL là quyết định nghiệp vụ
+### Choosing CL Is a Business Decision
 
-- Dữ liệu thông báo có thể chấp nhận thời gian hội tụ.
-- Trạng thái thanh toán cần quy tắc chặt hơn về idempotency, thứ tự sự kiện và chống cập nhật xung đột.
-- Báo cáo tổng hợp có thể được xây bất đồng bộ thay vì đòi đọc mọi đơn bằng CL cao nhất.
-- Tăng CL thường ảnh hưởng độ trễ/khả dụng; không làm các operation nhiều entity biến thành một transaction.
+- Notification feeds can tolerate convergence lag.
+- Payment states demand stricter rules on idempotency, event ordering, and conflicting-update prevention.
+- Aggregate reports can be built asynchronously instead of reading every order at the highest CL.
+- Raising CL typically trades off latency/availability; it never turns multi-entity operations into a transaction.
 
-## 11. Lỗi một phần và kết quả không rõ ràng sau timeout
+## 11. Partial Failures and Ambiguous Outcomes After Timeouts
 
-Hãy xét một tác vụ nhập 1.000 đơn. Service gửi nhiều thao tác ghi, sau đó nhận timeout ở phần cuối.
+Consider an import job for 1,000 orders. The service sends multiple write operations and encounters a timeout near the end.
 
-Có ít nhất ba trạng thái cần phân biệt:
+At least three states must be distinguished:
 
-1. **Đã xác nhận:** hệ thống có phản hồi thành công cho những yêu cầu cụ thể.
-2. **Đã báo lỗi:** một hoặc vài request bị lỗi; không nên suy mọi mutation liên quan đều không được áp dụng.
-3. **Chưa rõ:** mất kết nối/timeout xảy ra sau khi coordinator hoặc replica đã thực hiện một phần công việc; client không có kết quả chắc chắn.
+1. **Confirmed:** the system received successful responses for specific requests.
+2. **Errored:** one or more requests failed; never assume all related mutations were rejected.
+3. **Unknown:** a connection drop/timeout occurred after the coordinator or replicas performed part of the work; the client lacks a definitive outcome.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu xử lý 1.000 entity"]
-    B["Ghi từng nhóm giới hạn"]
-    C{"Có xác nhận cho từng nhóm?"}
-    D["Ghi nhận kết quả thành công"]
-    E["Ghi nhận lỗi + nhóm cần xác minh"]
-    F["Đọc đối soát bằng khóa ổn định"]
-    G{"Trạng thái đúng như yêu cầu?"}
-    H["Hoàn tất và lưu tiến độ"]
-    I["Retry an toàn / chuyển xử lý lỗi"]
+    A["Request to process 1,000 entities"]
+    B["Write in bounded chunks"]
+    C{"Confirmed for each chunk?"}
+    D["Record success"]
+    E["Record error + chunk needing verification"]
+    F["Reconcile reads by stable key"]
+    G{"State matches requirement?"}
+    H["Complete and save progress"]
+    I["Safe retry / route to error handling"]
     A --> B --> C
-    C -->|Có| D --> H
-    C -->|Không / timeout| E --> F --> G
-    G -->|Có| H
-    G -->|Không| I
+    C -->|Yes| D --> H
+    C -->|No / timeout| E --> F --> G
+    G -->|Yes| H
+    G -->|No| I
 ```
 
-Sơ đồ là **thiết kế quy trình nghiệp vụ** ở tầng ứng dụng. Không có nghĩa repository tự lưu checkpoint hay tự cung cấp cơ chế exactly-once.
+The diagram illustrates **application-level workflow design**. It does not imply that repositories persist checkpoints or provide exactly-once delivery automatically.
 
-### Idempotency: điều kiện để retry có thể kiểm soát
+### Idempotency: The Prerequisite for Controlled Retries
 
-Một thao tác idempotent là thao tác có thể lặp lại mà không làm trạng thái nghiệp vụ thay đổi thêm ngoài kết quả mong muốn. Ví dụ ghi lại **cùng giá trị vào cùng primary key** thường dễ kiểm soát hơn thao tác tăng biến đếm hoặc phát thêm sự kiện mỗi lần retry.
+An idempotent operation can be repeated without changing business state beyond the desired result. For example, rewriting the **same values to the same primary key** is usually easier to reason about than incrementing a counter or emitting duplicate events on every retry.
 
-Nhưng phải đánh giá cả:
+Even so, evaluate all factors:
 
-- Primary key có được tạo một lần và giữ ổn định không?
-- Có timestamp ghi riêng, TTL hay chuyển trạng thái có phụ thuộc thời gian không?
-- Có trigger/luồng xử lý ngoài database sẽ gửi email, thu tiền, ghi event mỗi lần chạy không?
-- Có write đồng thời từ process khác có thể bị retry cũ ghi đè không?
-- Có dữ liệu ở nhiều bảng read model cần cập nhật cùng nhau không?
+- Is the primary key generated once and kept stable?
+- Are there per-write timestamps, TTLs, or time-dependent state transitions?
+- Are there external side effects/triggers that send emails, charge cards, or emit events on each run?
+- Can concurrent writes from another process be overwritten by a delayed retry?
+- Must multiple read-model tables be updated together?
 
-Không nên dùng lời gọi `repository.saveAll(orders)` như cơ chế chống ghi trùng. **Idempotency key** hoặc định danh nghiệp vụ ổn định và cách kiểm soát cập nhật phải do hệ thống định nghĩa.
+Never rely on calling `repository.saveAll(orders)` as a duplicate-prevention mechanism. **Idempotency keys** or stable business identifiers and update guards must be defined by your system.
 
-### Retry bừa bãi có thể làm tình huống nặng hơn
+### Reckless Retries Can Make Things Worse
 
-- Retry không giới hạn gây thêm tải khi cluster đang chậm.
-- Retry những request không idempotent có thể lặp hành vi nghiệp vụ.
-- Retry cùng một mutation sau khi phiên bản mới đã được ghi có thể tạo conflict.
-- Timeout có thể là tín hiệu đĩa, network, RF/CL, hot partition hoặc request quá lớn; tăng timeout không chữa nguyên nhân.
+- Unbounded retries pile extra load onto an already slow cluster.
+- Retrying non-idempotent requests can duplicate business actions.
+- Retrying an old mutation after a newer version has landed can cause conflicts.
+- Timeouts can signal disk pressure, network issues, RF/CL mismatches, hot partitions, or oversized payloads; simply raising timeouts will not fix the root cause.
 
-Dùng retry có **giới hạn, backoff, jitter, quan sát** và chiến lược xác minh kết quả trước khi tiếp tục.
+Use retries with **caps, backoff, jitter, observability**, and outcome-verification steps before proceeding.
 
-## 12. Đọc/ghi nhiều read model của cùng một thực thể
+## 12. Reading/Writing Multiple Read Models of the Same Entity
 
-Một đơn hàng có thể xuất hiện trong hai bảng:
+A single order may appear in two tables:
 
-- `orders_by_id`: đọc chi tiết qua ID.
-- `orders_by_customer_month`: đọc danh sách của khách theo thời gian.
+- `orders_by_id`: lookup details by ID.
+- `orders_by_customer_month`: browse customer lists over time.
 
-Từ góc nhìn nghiệp vụ đây là **một đơn hàng**, nhưng Cassandra coi đó là các hàng ở những bảng/partition khác nhau.
+From a business standpoint this is **one order**, yet Cassandra treats them as rows in separate tables/partitions.
 
 ```mermaid
 sequenceDiagram
     participant S as OrderService
     participant A as orders_by_id
     participant B as orders_by_customer_month
-    S->>A: Ghi trạng thái PAID
+    S->>A: Write PAID status
     A-->>S: Ack
-    S->>B: Cập nhật read model
-    Note over S,B: Nếu lỗi xảy ra ở đây, hai read model có thể lệch tạm thời
-    B-->>S: Ack hoặc timeout
+    S->>B: Update read model
+    Note over S,B: If an error occurs here, the two read models can temporarily diverge
+    B-->>S: Ack or timeout
 ```
 
-Nếu viết ở hai bảng riêng biệt bằng repository, không có bảo đảm rằng hai write sẽ hoàn tất đồng thời hoặc rollback lẫn nhau. Ngay cả nếu dùng CQL logged batch phù hợp, vẫn không có isolation toàn cục cho người đọc hoặc mô hình transaction nghiệp vụ kiểu SQL.
+When writing to two separate tables via repositories, there is no guarantee both writes finish simultaneously or roll back together. Even with a suitable CQL logged batch, there is still no global reader isolation or SQL-style business transaction model.
 
-Các lựa chọn thiết kế:
+Design options:
 
-1. **Ghi trực tiếp nhiều read model có đối soát:** đơn giản với trường hợp ít bảng, nhưng phải có retry và giám sát lệch dữ liệu.
-2. **Ghi model chính rồi phát sự kiện cập nhật read model:** cần xử lý event delivery, idempotency, thứ tự và dead-letter/replay.
-3. **Dùng cùng partition khi bài toán cho phép:** có thể đơn giản hóa một số thao tác, nhưng phải xuất phát từ truy vấn và cardinality, không ép mọi dữ liệu vào một partition lớn.
-4. **LWT/CAS cho trạng thái cần điều kiện:** có thể xử lý xung đột ở phạm vi được Cassandra hỗ trợ, nhưng không thay thế điều phối nhiều bảng/partition.
+1. **Direct multi-read-model writes with reconciliation:** simple for a small number of tables, provided retries and drift monitoring exist.
+2. **Write the primary model then emit events to update read models:** requires handling event delivery, idempotency, ordering, and dead-letter/replay.
+3. **Co-locate in the same partition when the problem permits:** can simplify certain writes, but must originate from query patterns and cardinality—never cram everything into one massive partition.
+4. **LWT/CAS for conditional state transitions:** handles conflicts within Cassandra's supported scope, yet does not replace cross-table/cross-partition orchestration.
 
-Nếu ứng dụng yêu cầu một giao dịch duy nhất cập nhật tài khoản, đơn hàng, tồn kho và thanh toán với isolation mạnh, phải đánh giá lại **kiến trúc và nguồn dữ liệu có thẩm quyền**. Repository Cassandra không nên bị dùng như một ORM quan hệ chỉ vì phương thức đặt tên giống nhau.
+If an application demands a single transaction updating accounts, orders, inventory, and payments with strong isolation, re-evaluate your **architecture and authoritative data store**. Cassandra repositories must not be treated like a relational ORM simply because method names look alike.
 
-## 13. Phân trang và đọc nhiều entity: chọn hướng phù hợp
+## 13. Pagination and Reading Many Entities: Choosing the Right Direction
 
-Dữ liệu lớn cần paging để hạn chế bộ nhớ, lưu lượng mạng và tải cluster.
+Large datasets need paging to bound memory, network bandwidth, and cluster load.
 
-### Truy vấn theo mẫu đọc
+### Querying by Access Pattern
 
-Ví dụ lấy đơn trong một partition khách-tháng:
+Example fetching orders within one customer-month partition:
 
 ```sql
 SELECT created_at, order_id, status
@@ -621,40 +621,40 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 LIMIT 20;
 ```
 
-Bảng này đã khai báo `CLUSTERING ORDER BY (created_at DESC, order_id DESC)`. Vì thế Cassandra đọc hàng theo clustering order trong partition.
+This table declares `CLUSTERING ORDER BY (created_at DESC, order_id DESC)`. Thus Cassandra reads rows in clustering order within the partition.
 
-**`LIMIT 20` không phải là trang số 1 trong hệ phân trang có `OFFSET`.** Cassandra Java Driver hỗ trợ **paging state** để tiếp tục truy vấn; Spring Data Cassandra có các API paging, `Slice`/request abstraction tùy phiên bản. Khi chuyển paging state đến frontend, cần buộc nó với user, tenant, query và filter tương ứng, và không dùng lại cho truy vấn khác.
+**`LIMIT 20` is not "page 1" in an `OFFSET`-based pagination system.** The Cassandra Java Driver supports **paging state** to resume queries; Spring Data Cassandra exposes paging APIs, `Slice`/request abstractions depending on version. When passing paging state to a frontend, bind it to the user, tenant, query, and filters, and never reuse it for a different query.
 
-### So sánh cách đọc nhiều dữ liệu
+### Comparing Approaches to Reading Many Records
 
-| Phương án | Phù hợp khi | Cần tránh |
+| Approach | Appropriate When | What to Avoid |
 | --- | --- | --- |
-| `findAllById(keys)` | Có một tập **khóa chính nhỏ** đã biết | Dùng thay cho tìm kiếm theo filter/time |
-| Truy vấn theo partition với page size | Hiển thị list theo customer/day/month/status đã thiết kế | Đọc toàn bộ partition khổng lồ trong một lần |
-| `findAll()` | Công cụ admin/test nhỏ, có giới hạn và kiểm soát | Endpoint phục vụ người dùng trên dataset lớn |
-| Batch job đọc theo bucket | Xử lý dữ liệu lịch sử có checkpoint | Quét vô hạn không có tiến độ |
-| Reactive streaming | Pipeline cần backpressure và có thể xử lý từng item | Hiểu nhầm reactive thành transaction/atomicity |
+| `findAllById(keys)` | You have a small known set of **primary keys** | Substituting for filter/time-range search |
+| Partition query with page size | Displaying lists by designed customer/day/month/status | Loading an enormous partition all at once |
+| `findAll()` | Small, bounded, controlled admin/test utilities | User-facing endpoints on large datasets |
+| Bucket-based batch job | Processing historical data with checkpoints | Unbounded scans without progress tracking |
+| Reactive streaming | Pipelines needing backpressure and item-by-item handling | Confusing reactive streams with transactions/atomicity |
 
-Không cần tạo một entity `List` lớn trong memory rồi mới lọc/sắp tại service nếu truy vấn có thể thiết kế thành partition và clustering order hợp lý. Khi phải đọc nhiều bucket, ứng dụng cần điều phối và ghép kết quả theo thứ tự, không tự giả định Cassandra sắp xếp toàn cục.
+Do not materialize a huge entity `List` in memory only to filter and sort in the service when the query can be modeled with an appropriate partition key and clustering order. When reading across multiple buckets, the application must coordinate and merge results in order rather than assuming Cassandra sorts globally.
 
-## 14. Đọc kết quả thành công không đồng nghĩa dữ liệu đầy đủ tuyệt đối
+## 14. Successful Reads Do Not Mean Complete Point-in-Time Data
 
-Ngay cả khi repository trả về một `Iterable` không có exception:
+Even when a repository returns an `Iterable` with no exception:
 
-- `findAllById` có thể không trả các ID không tồn tại.
-- Dữ liệu có thể đang được cập nhật ở DC khác và chưa hội tụ tới DC được đọc.
-- Các hàng đã có thể được xóa/hết TTL trước khi client đọc.
-- Một batch lớn trong ứng dụng có thể bị chia thành nhiều request, và giữa chúng xảy ra ghi đồng thời.
-- Truy vấn một partition bằng CL phù hợp vẫn không biến tập nhiều partition thành một snapshot.
-- Một kết quả từ `findAll()` trên workload lớn không nên được dùng làm số liệu “toàn bộ đơn tính tới cùng thời điểm”.
+- `findAllById` omits non-existent IDs.
+- Data may currently be updating in another DC and not yet converged in the queried DC.
+- Rows may have been deleted or expired via TTL right before the client read.
+- A large application batch may split into multiple requests with concurrent writes interleaving between them.
+- Querying one partition at an appropriate CL still does not turn a multi-partition set into a snapshot.
+- A `findAll()` result on a high-volume workload must never be used as "all orders as of a single point in time".
 
-Nếu nghiệp vụ cần báo cáo ở thời điểm đóng sổ, phải thiết kế **cutoff time, event watermark, aggregate snapshot hoặc pipeline** riêng, cùng quy trình đối soát, thay vì dựa vào một lần gọi repository tổng quát.
+If business logic requires cutoff reporting, design **cutoff timestamps, event watermarks, aggregate snapshots, or dedicated pipelines** with reconciliation rather than relying on a generic repository call.
 
-## 15. Reactive repository: khác cách điều phối, không đổi bảo đảm Cassandra
+## 15. Reactive Repositories: Different Orchestration, Same Cassandra Guarantees
 
-Với **Reactive Spring Data Cassandra**, repository có thể cung cấp API `Publisher`/`Flux`/`Mono` phù hợp thay vì `Iterable` hoặc object blocking.
+With **Reactive Spring Data Cassandra**, repositories can expose `Publisher`/`Flux`/`Mono` APIs instead of `Iterable` or blocking objects.
 
-Ví dụ minh họa với interface tương ứng:
+Illustrative example with the corresponding interface:
 
 ```java
 import org.springframework.data.cassandra.repository.ReactiveCassandraRepository;
@@ -664,7 +664,7 @@ public interface ReactiveOrderRepository
 }
 ```
 
-Một luồng ghi:
+A write stream:
 
 ```java
 Flux<OrderById> source = Flux.fromIterable(orders);
@@ -672,36 +672,36 @@ Flux<OrderById> source = Flux.fromIterable(orders);
 Flux<OrderById> saved = reactiveOrderRepository.saveAll(source);
 ```
 
-Đoạn mã dùng Reactor `Flux` và cần dependency reactive tương thích. Lưu ý:
+This snippet uses Reactor `Flux` and requires compatible reactive dependencies. Keep in mind:
 
-- Một pipeline reactive thường **không được thực thi** cho tới khi có subscription theo semantics reactive; khai báo biến `saved` chưa chứng minh đã ghi xong.
-- Backpressure và concurrency cần được thiết kế, không nên phát hàng chục nghìn write không giới hạn.
-- Completion của stream phản ánh completion theo hợp đồng publisher/operation; không tự cung cấp all-or-nothing transaction.
-- Nếu luồng bị hủy hoặc lỗi, một số thao tác có thể đã được gửi tới cluster.
-- Chuyển blocking repository sang reactive không thay đổi partition key, CL hay khả năng hội tụ replica.
+- A reactive pipeline generally **does not execute** until subscribed per reactive semantics; declaring `saved` does not mean writes have occurred.
+- Backpressure and concurrency must be explicitly bounded; never unleash tens of thousands of unthrottled writes.
+- Stream completion reflects completion per the publisher/operation contract; it does not provide an all-or-nothing transaction.
+- If the stream cancels or errors out, some operations may already have been sent to the cluster.
+- Switching from a blocking repository to reactive does not change partition keys, CL, or replica convergence.
 
-Nếu cần đảm bảo hoàn thành một import, phải quản lý progress/checkpoint khi publisher hoàn tất, có chiến lược retry và đối soát. Không lạm dụng `subscribe()` bên trong service rồi trả HTTP thành công ngay như thể mọi mutation đã hoàn tất.
+If an import must guarantee completion, track progress/checkpoints on publisher completion alongside retry and reconciliation strategies. Never abuse `.subscribe()` inside a service and immediately return HTTP success as if all mutations finished.
 
-## 16. Kiểm soát kích thước lô và tải hệ thống
+## 16. Controlling Batch Sizes and System Load
 
-Trong Cassandra, tối ưu thao tác nhiều entity thường là bài toán **số request, mức song song và phân phối partition** hơn là chỉ ghép mọi write vào một câu CQL batch.
+In Cassandra, optimizing multi-entity operations is usually a problem of **request count, concurrency level, and partition distribution** rather than cramming every write into one CQL batch.
 
-Các thông số cần đo:
+Parameters to measure:
 
-| Thông số | Rủi ro nếu không kiểm soát |
+| Parameter | Risk if Uncontrolled |
 | --- | --- |
-| Số entity mỗi lô nhập | Bộ nhớ service, payload và quá tải driver/coordinator |
-| Kích thước payload trung bình/mutation | Lô nhỏ theo số hàng vẫn có thể lớn theo byte |
-| Số partition trong một nhóm | Fan-out và mất cân bằng giữa replica/coordinator |
-| Mức song song / in-flight requests | Timeout, queue tăng, áp lực CPU/mạng |
-| Consistency level | Trade-off giữa latency, availability và ack của replica |
-| Số bảng read model phải ghi | Write amplification và đối soát nhiều nơi |
-| TTL/tombstone | Ảnh hưởng compaction và độ trễ đọc |
-| P95/P99 và retry count | Phát hiện hệ thống bị nghẽn hoặc có lỗi lặp |
+| Entities per import chunk | Service memory, payload size, and driver/coordinator overload |
+| Average payload size per mutation | A small row count can still be huge in bytes |
+| Distinct partitions in a group | Fan-out and imbalance across replicas/coordinators |
+| Concurrency / in-flight requests | Timeouts, growing queues, CPU/network pressure |
+| Consistency level | Trade-off between latency, availability, and replica acks |
+| Read-model tables written per event | Write amplification and multi-place reconciliation |
+| TTL/tombstones | Compaction impact and read latency degradation |
+| P95/P99 and retry counts | Signals bottlenecks or recurring failures |
 
-### Chunk ở tầng ứng dụng
+### Application-Level Chunking
 
-Đây là **pseudocode Java ở mức quy trình** cho import khối lượng lớn, tránh ngầm khẳng định `saveAll` tự chunk:
+This is **workflow-level Java pseudocode** for high-volume imports, avoiding any implication that `saveAll` chunks automatically:
 
 ```java
 for (List<OrderById> chunk : partitionIntoChunks(orders, 100)) {
@@ -714,13 +714,13 @@ for (List<OrderById> chunk : partitionIntoChunks(orders, 100)) {
 }
 ```
 
-`partitionIntoChunks`, `recordChunkCompleted` và `markChunkForReconciliation` là hàm nghiệp vụ **chưa được định nghĩa** trong đoạn minh họa. Giá trị `100` chỉ là ví dụ để diễn đạt ý tưởng, **không phải khuyến nghị batch size Cassandra cố định**. Cỡ lô, concurrency, timeout, checkpoint và khả năng retry phải được đo/điều chỉnh theo dữ liệu thực.
+`partitionIntoChunks`, `recordChunkCompleted`, and `markChunkForReconciliation` are **undefined** domain helpers in this illustration. The value `100` is purely an example to convey the idea, **not a universal Cassandra batch size recommendation**. Chunk size, concurrency, timeouts, checkpoints, and retry policies must be measured and tuned on real data.
 
-**Cảnh báo về checkpoint:** Dấu “chunk completed” ở cấp ứng dụng chỉ có ý nghĩa nếu hợp đồng `saveAll` và cơ chế lưu tiến độ đã được xác minh. Nếu xảy ra exception, không được tự coi mọi entity trong chunk là thất bại; hãy đối soát theo key/operation ID.
+**Checkpoint warning:** an application-level "chunk completed" marker is only meaningful if the `saveAll` contract and progress persistence mechanism are verified. If an exception occurs, never assume every entity in the chunk failed; reconcile by key/operation ID.
 
-## 17. Khác biệt giữa transaction annotation và đảm bảo của Cassandra
+## 17. Difference Between Transaction Annotations and Cassandra Guarantees
 
-Một phương thức service có thể được gắn annotation:
+A service method may carry an annotation:
 
 ```java
 @Transactional
@@ -729,48 +729,48 @@ public void importOrders(List<OrderById> orders) {
 }
 ```
 
-Nhưng **`@Transactional` không tự tạo transaction ACID nhiều partition trong Cassandra**. Tác dụng thực tế phụ thuộc transaction manager được cấu hình và mức hỗ trợ của datastore. Không thể sao chép một mẫu dùng với JPA rồi suy rằng Cassandra có commit/rollback nhiều hàng giống PostgreSQL.
+However, **`@Transactional` does not automatically create multi-partition ACID transactions in Cassandra**. Actual effect depends on the configured transaction manager and datastore support. You cannot copy a JPA pattern and assume Cassandra supports multi-row commit/rollback like PostgreSQL.
 
-Nếu không có transaction manager tương ứng, code có thể không có hành vi mà lập trình viên mong đợi hoặc gặp lỗi cấu hình. Nếu có loại transaction/conditional operation khác được hỗ trợ, **phạm vi và điều kiện của nó phải được xác minh riêng**.
+Without a compatible transaction manager, the code may lack expected transactional behavior or fail configuration. Where other transactional or conditional operations are supported, **their exact scope and preconditions must be verified separately**.
 
-### LWT dành cho tình huống nào?
+### When Is LWT Appropriate?
 
-**Lightweight transaction (LWT)** sử dụng Paxos/CAS để hỗ trợ cập nhật có điều kiện, ví dụ `IF NOT EXISTS` hoặc `UPDATE ... IF status = 'NEW'`, trong phạm vi và giới hạn Cassandra cho phép. Nó có chi phí cao hơn thao tác ghi thông thường và không mặc định được áp dụng cho mọi phần tử của `saveAll`.
+**Lightweight transactions (LWT)** use Paxos/CAS to support conditional updates such as `IF NOT EXISTS` or `UPDATE ... IF status = 'NEW'` within Cassandra's supported scope and limits. LWT is more expensive than ordinary writes and is not applied by default to every element of `saveAll`.
 
-Nếu yêu cầu là “chỉ chuyển đơn từ NEW sang PAID nếu trạng thái hiện tại vẫn NEW”, ta cần **conditional mutation** và kiểm tra applied result. Nếu yêu cầu là “hoặc tất cả 100 đơn cùng PAID, hoặc không đơn nào thay đổi”, đó là điều kiện **khác** và không được giải quyết đơn giản bằng lặp 100 LWT độc lập.
+If the requirement is "transition an order from NEW to PAID only if its current status is still NEW", you need a **conditional mutation** and must inspect the applied result. If the requirement is "either all 100 orders transition to PAID together, or none change", that is a **different requirement** and cannot be solved simply by running 100 independent LWTs in a loop.
 
-## 18. Vòng đời một tác vụ nhập liệu có thể kiểm soát
+## 18. Lifecycle of a Controllable Import Job
 
-Thiết kế một import theo trạng thái rõ ràng:
+Design imports with explicit states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `RECEIVED` | Đã nhận yêu cầu kèm operation/import ID ổn định |
-| `VALIDATED` | Khóa chính, tenant scope và dữ liệu đã kiểm tra |
-| `PROCESSING` | Đang ghi từng nhóm có giới hạn |
-| `RECONCILING` | Có lỗi hoặc timeout, cần xác minh các khóa chưa rõ |
-| `COMPLETED` | Đã xác nhận điều kiện hoàn thành nghiệp vụ |
-| `FAILED` | Không thể hoàn thành theo policy; cần khắc phục hoặc xử lý thủ công |
+| `RECEIVED` | Request accepted with a stable operation/import ID |
+| `VALIDATED` | Primary keys, tenant scope, and payload validated |
+| `PROCESSING` | Writing in bounded chunks |
+| `RECONCILING` | Errors or timeouts occurred; ambiguous keys must be verified |
+| `COMPLETED` | Business completion criteria verified |
+| `FAILED` | Cannot complete under policy; requires remediation or manual intervention |
 
-Một lộ trình:
+Workflow outline:
 
-1. Xác định **import ID** để lặp lại yêu cầu không tạo lô nghiệp vụ mới ngoài ý muốn.
-2. Validation tại biên: không có khóa rỗng, không lấy tenant từ client một cách thiếu kiểm soát, không có duplicate ID bất ngờ.
-3. Chia lô hợp lý, giới hạn đồng thời và cấp timeout.
-4. Ghi các entity/read model cần thiết theo kế hoạch.
-5. Ghi nhận nhóm đã xác nhận, nhóm chưa rõ sau lỗi.
-6. Đối soát các khóa chưa rõ, retry có điều kiện và ghi metric.
-7. Chỉ công bố `COMPLETED` khi **điều kiện nghiệp vụ** đã đạt.
+1. Assign an **import ID** so replaying the request does not accidentally spawn a new business batch.
+2. Validate at the boundary: no blank keys, never trust raw client tenant overrides, no unexpected duplicate IDs.
+3. Split into sensible chunks, cap concurrency, and set timeouts.
+4. Persist required entities/read models per plan.
+5. Record confirmed chunks and ambiguous chunks after errors.
+6. Reconcile ambiguous keys, perform conditional retries, and emit metrics.
+7. Declare `COMPLETED` only when **business criteria** are met.
 
-Bảng tiến độ có thể cần thiết kế riêng theo truy vấn và độ tin cậy yêu cầu. Nếu lưu trạng thái import vào cùng Cassandra, hãy đánh giá sự cố Cassandra ảnh hưởng đồng thời đến thao tác chính và thao tác ghi tiến độ như thế nào; có thể cần durable queue hoặc nguồn lưu tiến độ độc lập tùy SLA.
+The progress tracking table may require its own query-driven design and reliability tier. If import status is stored in the same Cassandra cluster, assess how a Cassandra outage simultaneously impacts primary writes and progress tracking; depending on SLAs, a durable queue or independent progress store may be needed.
 
-## 19. Testing: kiểm tra cả API và các trạng thái lỗi
+## 19. Testing: Verify Both APIs and Failure States
 
-Unit test một service mock repository chỉ chứng minh code gọi `saveAll`. Nó **không chứng minh** cách Cassandra thực hiện nhiều mutation, không xác minh consistency hoặc schema.
+Unit testing a service with a mocked repository only proves the code invokes `saveAll`. It **does not prove** how Cassandra executes multiple mutations, nor does it validate consistency or schema.
 
-### Kiểm thử tích hợp cơ bản
+### Basic Integration Test
 
-Trên một keyspace test có schema phù hợp:
+On a test keyspace with a matching schema:
 
 ```java
 OrderById one = new OrderById(
@@ -794,154 +794,154 @@ assertEquals("NEW", found.get(one.getKey()).getStatus());
 assertEquals("NEW", found.get(two.getKey()).getStatus());
 ```
 
-Ví dụ chỉ là phần thân test JUnit, giả định có imports, schema và repository injection. Với Cassandra test, phải cấu hình RF/CL phù hợp topology; test một node **không chứng minh khả năng chịu lỗi multi-DC**.
+This snippet shows only the JUnit test body, assuming imports, schema, and repository injection. For Cassandra tests, configure RF/CL appropriately for the topology; a single-node test **does not prove multi-DC fault tolerance**.
 
-### Các tình huống nên kiểm tra
+### Scenarios to Test
 
-| Nhóm | Tình huống | Kỳ vọng phải làm rõ |
+| Category | Scenario | Expectation to Clarify |
 | --- | --- | --- |
-| Lưu nhiều | Hai entity cùng khóa nhưng khác status | Có quy tắc loại trùng hoặc giải quyết cạnh tranh |
-| Lưu nhiều | Một entity thiếu primary key | Validation lỗi trước khi phát một phần thao tác nếu nghiệp vụ yêu cầu |
-| Lưu nhiều | Timeout giữa quá trình | Không suy tất cả rollback; thử reconciliation |
-| Đọc nhiều | Một ID không tồn tại | Trả đủ thông tin xác định missing ID |
-| Đọc nhiều | Request ID không theo thứ tự lưu | Không phụ thuộc thứ tự iterable |
-| Đọc nhiều | Ghi đồng thời giữa các read | Chấp nhận hoặc xử lý việc không có snapshot |
-| Xóa nhiều | Xóa rồi đọc lại | Hiểu CL và độ trễ hội tụ |
-| Paging | Nhiều trang trong một partition | Cursor/paging state đúng query |
-| Multi-DC | Đọc ở DC khác ngay sau ghi | Kiểm tra yêu cầu nhất quán xuyên DC |
-| Đổi bảng đọc | Ghi bảng chính thành công, bảng phụ lỗi | Có retry/đối soát read model |
-| Tải lớn | Thử nhiều mức concurrency, payload | Đo latency, retry, timeout, hàng đợi |
+| Multi-write | Two entities with same key but different status | Deduplication or conflict resolution rules exist |
+| Multi-write | One entity missing a primary key | Validation fails before partial writes if required by domain |
+| Multi-write | Mid-flight timeout | Do not assume full rollback; verify reconciliation |
+| Multi-read | One ID does not exist | Return sufficient info to identify missing IDs |
+| Multi-read | Requested IDs out of storage order | Do not rely on `Iterable` order |
+| Multi-read | Concurrent writes during reads | Accept or handle absence of snapshot isolation |
+| Multi-delete | Delete followed by immediate read | Understand CL and convergence delay |
+| Paging | Multiple pages within a partition | Cursor/paging state matches query |
+| Multi-DC | Read in another DC right after write | Verify cross-DC consistency expectations |
+| Multiple read models | Primary table succeeds, secondary table fails | Retry/reconciliation handles read-model drift |
+| High load | Varying concurrency and payload sizes | Measure latency, retries, timeouts, queuing |
 
-Nếu kiểm thử lỗi bằng fault injection hay ngắt node, cần thực hiện trên **môi trường test cô lập**, không dùng dữ liệu khách hàng hoặc môi trường production không được phê duyệt.
+If testing failure modes via fault injection or node shutdowns, run them in an **isolated test environment**, never against customer data or unapproved production environments.
 
-### Theo dõi CQL thực tế thay vì suy từ tên API
+### Observing Actual CQL Instead of Guessing from API Names
 
-Với implementation cụ thể, hãy quan sát log/tracing/driver metrics để xác nhận:
+For your specific implementation, inspect logs/tracing/driver metrics to verify:
 
-- `saveAll` có tạo bao nhiêu request/batch?
-- Request có dùng prepared statement, CL và timeout dự kiến?
-- Có nhiều partition trong cùng batch không?
-- `findAllById` được triển khai bằng những câu truy vấn nào?
-- `deleteAll(entities)` phát những mutation gì?
-- Khi lỗi, ứng dụng có còn những request in-flight không?
+- How many requests/batches does `saveAll` issue?
+- Do requests use prepared statements, expected CL, and expected timeouts?
+- Are multiple partitions mixed into one batch?
+- Which CQL queries implement `findAllById`?
+- Which mutations does `deleteAll(entities)` emit?
+- On error, does the application leave in-flight requests running?
 
-Không bật log toàn bộ dữ liệu nhạy cảm hoặc bind parameters trong production chỉ để nghiên cứu implementation. Dùng dữ liệu test và instrumentation có kiểm soát.
+Never enable logging of full sensitive payloads or bound parameters in production just to inspect framework internals. Use test datasets and controlled instrumentation.
 
-## 20. Các sai lầm thường gặp
+## 20. Common Mistakes
 
-| Hiểu sai | Vì sao sai | Hướng đúng |
+| Misconception | Why It Is Wrong | Right Direction |
 | --- | --- | --- |
-| “`saveAll` là một transaction.” | Repository bulk API không bảo đảm all-or-nothing nhiều partition | Thiết kế từng thao tác, idempotency và reconciliation |
-| “Exception từ `saveAll` nghĩa là không bản ghi nào được lưu.” | Có thể đã có mutation thành công hoặc ack bị mất | Xác minh từng khóa/operation |
-| “`findAllById` trả cùng thứ tự danh sách input.” | Không có hợp đồng thứ tự chung cho tập nhiều ID | Sắp lại theo key ở ứng dụng |
-| “`findAllById` đọc snapshot tại cùng thời điểm.” | Nhiều partition có thể được đọc khi có cập nhật đồng thời | Định nghĩa SLA về freshness/snapshot riêng |
-| “`findAll()` phù hợp cho API list không giới hạn.” | Có thể quét rộng và tiêu tốn tài nguyên | Bảng theo query + paging |
-| “CQL `BATCH` luôn giúp ghi nhanh hơn.” | Batch đa partition có thể tăng overhead | Chỉ batch khi có lý do và đo thực tế |
-| “`@Transactional` tự rollback mọi ghi Cassandra.” | Hạn chế transaction datastore khác ORM quan hệ | Xác minh transaction manager và semantics thực |
-| “`LOCAL_QUORUM` đảm bảo mọi DC có dữ liệu tức thời.” | Quorum chỉ thuộc DC cục bộ | Hiểu replication và lag giữa DC |
-| “Xóa nhiều entity là xóa vật lý lập tức.” | Tombstone và compaction có vòng đời riêng | Retention, repair, monitoring |
-| “Reactive stream hoàn thành nghĩa là exactly-once.” | Reactive không thay đổi lỗi mạng hoặc idempotency | Checkpoint, đối soát và xử lý subscription |
-| “Một read model cập nhật thì bảng khác tự cập nhật.” | Denormalization cần luồng đồng bộ rõ ràng | Ghi/cập nhật từng model có đối soát |
-| “Tăng batch size sẽ giải quyết timeout.” | Có thể làm coordinator và replica quá tải hơn | Giới hạn lô, concurrency, theo dõi metrics |
+| "`saveAll` is a transaction." | Bulk repository APIs do not guarantee multi-partition all-or-nothing | Design per-operation idempotency and reconciliation |
+| "An exception from `saveAll` means zero records were saved." | Some mutations may have succeeded or acks were lost | Verify by key/operation ID |
+| "`findAllById` returns items in input list order." | No general ordering contract for multi-ID sets | Reorder by key in the application |
+| "`findAllById` reads a point-in-time snapshot." | Multiple partitions may be read alongside concurrent updates | Define explicit freshness/snapshot SLAs |
+| "`findAll()` fits unbounded list APIs." | Can scan broadly and exhaust resources | Query-driven tables + paging |
+| "CQL `BATCH` always speeds up writes." | Multi-partition batches can add overhead | Batch only with semantic justification and benchmarks |
+| "`@Transactional` automatically rolls back all Cassandra writes." | Datastore transaction semantics differ from relational ORMs | Verify transaction manager and real semantics |
+| "`LOCAL_QUORUM` guarantees every DC sees data immediately." | Quorum applies only to the local DC | Account for cross-DC replication and lag |
+| "Deleting multiple entities immediately purges them physically." | Tombstones and compaction follow their own lifecycles | Retention policies, repair, and monitoring |
+| "Reactive stream completion means exactly-once." | Reactive does not eliminate network errors or idempotency needs | Checkpoints, reconciliation, and subscription handling |
+| "Updating one read model updates other tables automatically." | Denormalization requires explicit sync flows | Write/update each model with reconciliation |
+| "Increasing batch size will fix timeouts." | Can overload coordinators and replicas further | Cap chunk sizes, concurrency, and monitor metrics |
 
-## 21. Bài tập thực hành
+## 21. Practical Exercises
 
-### Bài 1 — đọc nhiều khóa
+### Exercise 1 — Multi-Key Read
 
-`findAllById` nhận ba khóa `[k1, k2, k3]`. Cassandra chỉ có `k1` và `k3`; repository trả hai entity theo thứ tự `[k3, k1]`.
+`findAllById` receives three keys `[k1, k2, k3]`. Cassandra only holds `k1` and `k3`; the repository returns two entities in order `[k3, k1]`.
 
-**Câu hỏi:** Kết quả có nhất thiết sai không? Cần xử lý gì nếu API phải trả lời từng ID đúng thứ tự yêu cầu?
+**Question:** Is the result necessarily wrong? What must you do if the API must respond for each ID in the exact requested order?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không thể kết luận sai chỉ vì thứ tự khác và thiếu ID không tồn tại. Hãy dựng map theo primary key, sau đó duyệt đầu vào để tạo kết quả có thứ tự; với `k2` trả trạng thái `NOT_FOUND` nếu API cần phân biệt missing ID. Không mặc định có snapshot nhiều khóa.
+You cannot conclude it is wrong merely because the order differs and a missing ID is absent. Build a map keyed by primary key, then iterate the input list to assemble ordered results; for `k2`, return `NOT_FOUND` status if the API must distinguish missing IDs. Never assume a multi-key snapshot.
 
 </details>
 
-### Bài 2 — ghi một phần
+### Exercise 2 — Partial Write
 
-Service nhận 100 đơn, gọi `saveAll` và gặp timeout. 60 đơn kiểm tra lại đã có, 40 đơn chưa thấy ở lần đọc đầu tiên.
+A service receives 100 orders, calls `saveAll`, and hits a timeout. Re-checking shows 60 orders present and 40 absent on the first read.
 
-**Câu hỏi:** Có thể tuyên bố 40 đơn chắc chắn chưa bao giờ được ghi không?
+**Question:** Can you declare the 40 orders were definitely never written?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không. Timeout/lỗi mạng và tính nhất quán giữa replica khiến trạng thái có thể chưa rõ. Phải xét CL, thời điểm đọc, ID, dữ liệu đã ghi, độ trễ hội tụ và thao tác đang in-flight. Cần đối soát có giới hạn và retry idempotent theo quy trình, không tự động phát lại mọi thao tác không điều kiện.
+No. Timeouts/network failures and replica consistency leave outcomes ambiguous. You must consider CL, read timing, IDs, written payloads, convergence lag, and in-flight operations. Perform bounded reconciliation and workflow-governed idempotent retries rather than unconditionally replaying everything.
 
 </details>
 
-### Bài 3 — chọn CQL batch
+### Exercise 3 — Choosing CQL Batch
 
-Một lô có 500 mutation trải trên 500 partition. Developer đề xuất gom vào một `BEGIN LOGGED BATCH` để “tăng throughput”.
+A batch contains 500 mutations spread across 500 partitions. A developer proposes wrapping them in `BEGIN LOGGED BATCH` to "increase throughput".
 
-**Câu hỏi:** Có nên mặc định chấp nhận không?
+**Question:** Should this be accepted by default?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không. Batch đa partition lớn có overhead/fan-out và có thể tạo cảnh báo hoặc quá tải. Cần xác định **lý do semantics** bắt buộc phải dùng batch, giới hạn kích thước, đo latency và xem lại cách ghi song song có kiểm soát. Logged batch không trở thành transaction SQL và không mặc định tăng throughput.
+No. Large multi-partition batches incur coordinator overhead/fan-out and can trigger warnings or overload. Identify a genuine **semantic reason** requiring a batch, keep sizes small, benchmark latency, and evaluate bounded parallel individual writes instead. Logged batches do not become SQL transactions and do not automatically improve throughput.
 
 </details>
 
-### Bài 4 — đồng bộ hai bảng đọc
+### Exercise 4 — Syncing Two Read Tables
 
-Một order được cập nhật thành `PAID` ở `orders_by_id`, nhưng service crash trước khi cập nhật `orders_by_customer_month`. Màn hình chi tiết và danh sách hiển thị hai trạng thái khác nhau.
+An order is updated to `PAID` in `orders_by_id`, but the service crashes before updating `orders_by_customer_month`. The detail screen and list screen display two different statuses.
 
-**Câu hỏi:** Lỗi nào trong thiết kế và xử lý ra sao?
+**Question:** What is the design flaw and how should it be handled?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Đây là trường hợp read model bị lệch do hai write độc lập. Cần thiết kế đồng bộ sự kiện/retry/đối soát có idempotency, xác định bảng hoặc nguồn dữ liệu có thẩm quyền và mức chấp nhận trễ. Không giả định hai repository.save tự trở thành một transaction.
+This is read-model divergence caused by two independent writes. Design event-driven synchronization/retries/reconciliation with idempotency, define the authoritative source table/model, and establish acceptable lag bounds. Never assume two `repository.save` calls automatically form a single transaction.
 
 </details>
 
-### Bài 5 — tính LOCAL_QUORUM
+### Exercise 5 — Calculating LOCAL_QUORUM
 
-Keyspace có RF = 3 ở `dc_hcm`. Ứng dụng thực hiện nhiều ghi với `LOCAL_QUORUM`.
+A keyspace has RF = 3 in `dc_hcm`. The application executes multiple writes with `LOCAL_QUORUM`.
 
-**Câu hỏi:** Mỗi partition cần ít nhất bao nhiêu replica cục bộ xác nhận và điều đó có nghĩa toàn bộ tập 100 entity đã atomic không?
+**Question:** At least how many local replicas must acknowledge each partition, and does that mean the entire 100-entity collection is atomic?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-`LOCAL_QUORUM = floor(3/2) + 1 = 2` replica của **từng partition** được request yêu cầu. Nó không tạo atomicity cho tập 100 entity; những partition khác nhau có trạng thái xử lý riêng, và timeout có thể khiến một phần kết quả chưa rõ.
+`LOCAL_QUORUM = floor(3/2) + 1 = 2` replicas for **each individual partition** targeted by the request. It does not make the 100-entity collection atomic; distinct partitions have independent execution states, and timeouts can leave a subset ambiguous.
 
 </details>
 
-### Bài 6 — tìm API đọc phù hợp
+### Exercise 6 — Choosing the Right Read API
 
-Giao diện muốn 20 đơn mới nhất của một khách trong tháng và nút “Xem thêm”.
+The UI wants a customer's 20 latest orders in a month plus a "Load more" button.
 
-**Câu hỏi:** Nên dùng `findAll()`, `findAllById(...)` hay query theo partition của bảng `orders_by_customer_month`?
+**Question:** Should you use `findAll()`, `findAllById(...)`, or a partition-scoped query on `orders_by_customer_month`?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Dùng query theo đầy đủ partition key trên bảng `orders_by_customer_month`, kết hợp clustering order và paging state/cursor. `findAll()` có thể quét rộng, còn `findAllById` phù hợp khi đã biết một tập ID nhỏ, không phải danh sách động theo thời gian.
+Use a query supplying the full partition key on `orders_by_customer_month`, leveraging clustering order and paging state/cursors. `findAll()` risks wide scans, while `findAllById` fits a small known set of IDs rather than a dynamic time-ordered list.
 
 </details>
 
-## 22. Checklist trước khi đưa tác vụ multi-entity vào production
+## 22. Pre-Production Checklist for Multi-Entity Operations
 
-- [ ] Đã phân biệt `saveAll`/`findAllById`/`deleteAll(entities)` và `findAll()`/`deleteAll()` không tham số.
-- [ ] Đã biết primary key của từng entity và **các entity cùng hay khác partition**.
-- [ ] Đã xác minh CQL thực tế và hành vi của Spring Data Cassandra phiên bản đang dùng.
-- [ ] Không mặc định `saveAll` là một transaction, một CQL batch hoặc một request đơn.
-- [ ] Đã thiết kế retry idempotent hoặc reconciliation cho lỗi một phần và timeout.
-- [ ] Đã quy định kết quả missing ID và thứ tự trả dữ liệu cho `findAllById`.
-- [ ] Đã hiểu không có snapshot chung cho nhiều partition nếu không có thiết kế bổ sung.
-- [ ] Đã chọn CL phù hợp RF, local DC, mức nhất quán và availability của nghiệp vụ.
-- [ ] Đã biết khi nào cần LWT/CAS cho cập nhật trạng thái có điều kiện.
-- [ ] Không dùng `@Transactional` để giả định có ACID nhiều partition Cassandra.
-- [ ] Đã dùng bảng theo truy vấn và paging cho danh sách lớn, tránh `findAll()` không giới hạn.
-- [ ] Đã xác định dữ liệu đọc ở nhiều read model được đồng bộ/đối soát thế nào.
-- [ ] Đã giới hạn kích thước lô, mức song song, payload, timeout và số retry.
-- [ ] Đã tính tác động của xóa, TTL, tombstone và retention policy.
-- [ ] Với reactive, đã hiểu subscription, cancellation, completion và backpressure.
-- [ ] Đã thử integration test cho thứ tự, missing IDs, retry, ghi một phần và tải đại diện.
-- [ ] Đã có observability: số request, timeout, unavailable, P95/P99, hàng đợi, batch warning và tỷ lệ đối soát lỗi.
+- [ ] Distinguished `saveAll`/`findAllById`/`deleteAll(entities)` from zero-argument `findAll()`/`deleteAll()`.
+- [ ] Identified each entity's primary key and whether **entities share or span partitions**.
+- [ ] Verified actual emitted CQL and behavior for the Spring Data Cassandra version in use.
+- [ ] Avoided assuming `saveAll` is a transaction, a CQL batch, or a single network request.
+- [ ] Designed idempotent retries or reconciliation for partial failures and timeouts.
+- [ ] Defined missing-ID handling and output ordering rules for `findAllById`.
+- [ ] Understood there is no multi-partition snapshot without dedicated design.
+- [ ] Selected CL aligned with RF, local DC, consistency needs, and availability targets.
+- [ ] Understood when LWT/CAS is required for conditional state transitions.
+- [ ] Avoided using `@Transactional` to assume multi-partition Cassandra ACID behavior.
+- [ ] Used query-driven tables and paging for large lists, avoiding unbounded `findAll()`.
+- [ ] Defined how multiple read models are synchronized and reconciled.
+- [ ] Bounded chunk size, concurrency, payload size, timeouts, and retry counts.
+- [ ] Accounted for deletes, TTLs, tombstones, and retention policies.
+- [ ] For reactive flows, accounted for subscription, cancellation, completion, and backpressure.
+- [ ] Added integration tests covering ordering, missing IDs, retries, partial writes, and representative load.
+- [ ] Added observability: request counts, timeouts, unavailable errors, P95/P99, queue depth, batch warnings, and reconciliation failure rates.
 
-**Ghi nhớ:** Repository giúp **diễn đạt** thao tác trên nhiều entity, còn Apache Cassandra **thực thi** các mutation và query theo partition, replica, CQL và consistency level. `saveAll` là lời gọi thuận tiện, không tự bảo đảm all-or-nothing; `findAllById` đọc tập khóa, không cung cấp snapshot chung; `deleteAll` cần hiểu tombstone và lỗi một phần. Khi triển khai hệ thống Spring Data Cassandra phân tán, hãy thiết kế dữ liệu theo truy vấn, giữ khóa ổn định, giới hạn tải, theo dõi từng thao tác và có cơ chế retry/đối soát cho những kết quả chưa rõ.
+**Key Takeaway:** Repositories **express** multi-entity operations, whereas Apache Cassandra **executes** mutations and queries according to partitions, replicas, CQL, and consistency levels. `saveAll` is a convenient call that does not guarantee all-or-nothing atomicity; `findAllById` reads a set of keys without providing a shared snapshot; `deleteAll` requires understanding tombstones and partial failures. When building distributed Spring Data Cassandra systems, model data around queries, keep keys stable, bound load, monitor operations, and design retry/reconciliation mechanisms for ambiguous outcomes.

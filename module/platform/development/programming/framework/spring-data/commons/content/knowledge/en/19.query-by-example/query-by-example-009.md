@@ -1,51 +1,51 @@
-# Giới hạn nhóm điều kiện, quan hệ, collection và thuộc tính lồng nhau
+# Limits on Condition Groups, Relationships, Collections, and Nested Properties
 
-Query by Example (QBE) thích hợp khi yêu cầu tìm kiếm có thể mô tả bằng một đối tượng mẫu và các quy tắc so khớp thuộc tính. Khi yêu cầu xuất hiện nhóm AND/OR lồng nhau, điều kiện trên phần tử collection hoặc phép duyệt quan hệ phức tạp, cần kiểm tra xem QBE còn diễn đạt đúng ý định hay không.
+Query by Example (QBE) fits well when search requirements can be described by a sample object and property matching rules. When requirements introduce nested AND/OR groups, conditions over collection elements, or complex relationship traversal, you must verify whether QBE can still express the intent accurately.
 
-Trong Spring Data Commons, `Example`, `ExampleMatcher` và `QueryByExampleExecutor` cung cấp abstraction dùng chung. Store module mới là thành phần chuyển các abstraction đó thành truy vấn thực tế. Vì vậy, cần phân biệt hai câu hỏi: **matcher có biểu diễn được điều kiện không**, và **store đang dùng có hỗ trợ cấu trúc dữ liệu, mapping cùng phép truy vấn đó không**.
+In Spring Data Commons, `Example`, `ExampleMatcher`, and `QueryByExampleExecutor` provide the shared abstractions. Each store module is responsible for translating those abstractions into actual queries. Therefore, separate two questions: **can the matcher express the condition**, and **does the store in use support that data structure, mapping, and query operation**.
 
-Bài học này xây dựng ranh giới sử dụng QBE, giải thích những hiểu nhầm thường gặp với quan hệ và thuộc tính lồng nhau, đồng thời minh họa cách chuyển sang cơ chế phù hợp khi yêu cầu vượt quá khả năng của Example.
+This lesson establishes the boundaries for using QBE, explains common misunderstandings around relationships and nested properties, and illustrates how to switch to an appropriate mechanism when requirements exceed what Example can express.
 
-## 1. Từ probe đến các điều kiện thuộc tính
+## 1. From Probe to Property Conditions
 
-Một Example bao gồm probe và matcher:
+An Example consists of a probe and a matcher:
 
 ```java
 Example<Employee> example = Example.of(probe, matcher);
 ```
 
-Probe cung cấp giá trị. Matcher quy định những đường dẫn cần bỏ qua, cách xử lý `null`, quy tắc so khớp chuỗi và cách kết hợp các điều kiện tham gia.
+The probe supplies values. The matcher specifies paths to ignore, how to handle `null`, string matching rules, and how participating conditions are combined.
 
-Giả sử sau khi áp dụng matcher và mapping, ba điều kiện thuộc tính còn lại là:
+Suppose after applying the matcher and mapping, three property conditions remain:
 
 ```text
-P1: status bằng "ACTIVE"
-P2: fullName chứa "An"
-P3: address.city bằng "Huế"
+P1: status equals "ACTIVE"
+P2: fullName contains "An"
+P3: address.city equals "Huế"
 ```
 
-Hai cách kết hợp cơ bản là:
+The two basic combination modes are:
 
-| Matcher | Cách hiểu |
+| Matcher | Interpretation |
 | --- | --- |
 | `matchingAll()` | `P1 AND P2 AND P3` |
 | `matchingAny()` | `P1 OR P2 OR P3` |
 
-Một Example không cung cấp API để lắp ghép cây biểu thức tùy ý như:
+A single Example provides no API to assemble arbitrary expression trees such as:
 
 ```text
 P1 AND (P2 OR P3)
 ```
 
-Đây là giới hạn về khả năng biểu diễn điều kiện, tồn tại ngay cả khi cơ sở dữ liệu bên dưới hoàn toàn hỗ trợ truy vấn phức tạp đó. Không thể khắc phục bằng cách đổi mapping hoặc thêm getter vào probe.
+This is a limit on condition expressiveness, present even when the underlying database fully supports that complex query. It cannot be overcome by changing mapping or adding getters to the probe.
 
-QBE cũng không phải một ngôn ngữ truy vấn tổng quát. Không nên giả định một giá trị mẫu có thể tự diễn đạt các yêu cầu như khoảng số, phép phủ định, phép tổng hợp, truy vấn con hoặc điều kiện tồn tại phần tử.
+Nor is QBE a general-purpose query language. Do not assume a sample value can on its own express requirements like numeric ranges, negation, aggregations, subqueries, or element existence conditions.
 
-## 2. Mô hình dùng để thảo luận
+## 2. Model Used for Discussion
 
-Các ví dụ sử dụng mô hình nhân viên sau:
+The examples use the following employee model:
 
-| Kiểu | Thuộc tính đáng chú ý |
+| Type | Notable Properties |
 | --- | --- |
 | `Employee` | `Long id`, `String fullName`, `String status`, `Boolean active`, `Integer level` |
 | `Employee` | `Department department`, `Address address` |
@@ -54,11 +54,11 @@ Các ví dụ sử dụng mô hình nhân viên sau:
 | `Address` | `String city`, `String country` |
 | `WorkItem` | `Long id`, `String state`, `Integer priority` |
 
-Các đoạn mã giả định mỗi lớp có constructor không tham số cùng getter/setter thích hợp. `Boolean` và `Integer` được dùng để biểu diễn bộ lọc không được cung cấp bằng `null`.
+Code snippets assume each class has a no-arg constructor and appropriate getters/setters. `Boolean` and `Integer` are used to represent omitted filters with `null`.
 
-Đây là mô hình khái niệm, không phải một mapping có thể dùng nguyên trạng cho mọi kho dữ liệu. Trong phần minh họa JPA, giả định `Employee` và `Department` là entity, `address` là đối tượng nhúng và `workItems` là quan hệ collection được mapping hợp lệ. Trong kho tài liệu, một số đối tượng có thể được nhúng vào tài liệu thay vì tồn tại dưới dạng quan hệ giữa các bảng.
+This is a conceptual model, not a mapping usable verbatim across every data store. In the JPA illustrations, assume `Employee` and `Department` are entities, `address` is an embeddable object, and `workItems` is a validly mapped collection association. In document stores, some objects may be embedded directly in the document rather than existing as inter-table relationships.
 
-Repository QBE ở mức Commons có thể được công bố như sau, nếu store hỗ trợ:
+At the Commons level, a QBE repository can be declared as follows if supported by the store:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -70,73 +70,73 @@ public interface EmployeeRepository
 }
 ```
 
-Các đoạn tạo Example sử dụng:
+Snippets constructing Examples use:
 
 ```java
 import org.springframework.data.domain.Example;
 import org.springframework.data.domain.ExampleMatcher;
 ```
 
-Việc repository trả về nhiều bản ghi không liên quan đến khả năng lọc một thuộc tính collection bên trong mỗi bản ghi. Đây là hai vấn đề khác nhau.
+Whether a repository returns multiple records is unrelated to whether it can filter a collection property inside each record. Those are two separate concerns.
 
-## 3. Nhóm điều kiện: AND hoặc OR phẳng không thay cho cây biểu thức
+## 3. Condition Groups: Flat AND or OR Cannot Replace an Expression Tree
 
-Yêu cầu nghiệp vụ:
+Business requirement:
 
-> Chỉ tìm nhân viên ACTIVE và đồng thời thỏa ít nhất một trong hai tiêu chí: tên chứa An hoặc thành phố là Huế.
+> Find only ACTIVE employees who also satisfy at least one of two criteria: name contains An or city is Huế.
 
-Biểu thức đúng là:
+The accurate expression is:
 
 ```text
 status = "ACTIVE"
-AND (fullName chứa "An" OR address.city = "Huế")
+AND (fullName contains "An" OR address.city = "Huế")
 ```
 
-Nếu đưa cả ba giá trị vào probe và dùng `matchingAll()`, truy vấn trở thành:
+If you put all three values on the probe and use `matchingAll()`, the query becomes:
 
 ```text
 status = "ACTIVE"
-AND fullName chứa "An"
+AND fullName contains "An"
 AND address.city = "Huế"
 ```
 
-Kết quả bị thu hẹp: nhân viên ACTIVE tên An ở Hà Nội đáng lẽ được chọn nhưng lại bị loại.
+Results are overly narrowed: an ACTIVE employee named An in Hà Nội should have been selected but is excluded.
 
-Nếu đổi sang `matchingAny()`, truy vấn trở thành:
+If you switch to `matchingAny()`, the query becomes:
 
 ```text
 status = "ACTIVE"
-OR fullName chứa "An"
+OR fullName contains "An"
 OR address.city = "Huế"
 ```
 
-Kết quả bị mở rộng: nhân viên INACTIVE ở Huế vẫn có thể được chọn.
+Results are overly broadened: an INACTIVE employee in Huế can still be selected.
 
-| Nhân viên | Trạng thái | Tên chứa An? | Ở Huế? | Điều kiện nghiệp vụ | matchingAll | matchingAny |
+| Employee | Status | Name Contains An? | In Huế? | Business Requirement | matchingAll | matchingAny |
 | --- | --- | --- | --- | --- | --- | --- |
-| E1 | ACTIVE | Có | Không | Chọn | Loại | Chọn |
-| E2 | ACTIVE | Không | Có | Chọn | Loại | Chọn |
-| E3 | INACTIVE | Không | Có | Loại | Loại | Chọn |
-| E4 | ACTIVE | Có | Có | Chọn | Chọn | Chọn |
+| E1 | ACTIVE | Yes | No | Include | Exclude | Include |
+| E2 | ACTIVE | No | Yes | Include | Exclude | Include |
+| E3 | INACTIVE | No | Yes | Exclude | Exclude | Include |
+| E4 | ACTIVE | Yes | Yes | Include | Include | Include |
 
-Cấu hình matcher theo từng thuộc tính, ví dụ dùng `contains()` cho tên, chỉ thay đổi cách so khớp giá trị. Nó không tạo một nhóm OR bên trong nhóm AND.
+Per-property matcher configuration, such as using `contains()` for name, only changes how that value is matched. It does not create an OR group inside an AND group.
 
-Tương tự, một field chuỗi chứa văn bản `"An OR Bình"` chỉ là dữ liệu chuỗi để so khớp theo matcher. Nó không trở thành hai nhánh logic. QBE không diễn giải nội dung probe như một biểu thức truy vấn.
+Similarly, a string field containing the text `"An OR Bình"` is just string data matched according to the matcher. It does not become two logical branches. QBE does not parse probe content as a query expression.
 
-## 4. Thuộc tính lồng nhau khác với nhóm điều kiện lồng nhau
+## 4. Nested Properties Differ from Nested Condition Groups
 
-Hai cách dùng từ “lồng nhau” cần được tách rõ:
+Two uses of the word "nested" must be separated cleanly:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| Đường dẫn thuộc tính lồng nhau | `address.city` | Đi tới giá trị bên trong cấu trúc đối tượng |
-| Nhóm điều kiện lồng nhau | `A AND (B OR C)` | Kết hợp các predicate theo cây logic |
+| Nested property path | `address.city` | Navigating to a value inside an object structure |
+| Nested condition group | `A AND (B OR C)` | Combining predicates as a logical tree |
 
-Việc store hỗ trợ đường dẫn `address.city` không có nghĩa matcher hỗ trợ nhóm `(B OR C)`.
+The fact that a store supports the path `address.city` does not mean the matcher supports the group `(B OR C)`.
 
-### Ví dụ lọc thuộc tính lồng nhau
+### Example: Filtering a Nested Property
 
-Giả sử store hỗ trợ mapping và phép duyệt `address.city` trong QBE:
+Assume the store supports mapping and traversing `address.city` in QBE:
 
 ```java
 Address address = new Address();
@@ -157,15 +157,15 @@ Example<Employee> example = Example.of(probe, matcher);
 Iterable<Employee> result = repository.findAll(example);
 ```
 
-Ý định là `status` khớp chính xác ACTIVE và `address.city` khớp Huế theo cấu hình không phân biệt hoa thường mà store hỗ trợ. Các thuộc tính tham chiếu khác vẫn `null` và bị bỏ qua.
+The intent is for `status` to match ACTIVE exactly and `address.city` to match Huế under case-insensitive rules supported by the store. Other reference properties remain `null` and are ignored.
 
-`withMatcher("address.city", ...)` cấu hình đường dẫn, không tự điền giá trị cho `address.city`. Nếu probe không có đối tượng `address`, việc thêm cấu hình matcher không tạo ra đối tượng cha và không tự sinh tiêu chí thành phố.
+`withMatcher("address.city", ...)` configures the path; it does not populate a value for `address.city`. If the probe has no `address` object, adding the matcher configuration neither creates the parent object nor generates a city criterion.
 
-Các đường dẫn là tên thuộc tính miền. Nếu cột lưu thành phố tên `city_name` nhưng thuộc tính Java vẫn là `city`, cấu hình vẫn dùng `address.city`, không phải `address.city_name`.
+Paths use domain property names. If the column storing city is named `city_name` while the Java property is `city`, configuration still uses `address.city`, not `address.city_name`.
 
-## 5. Quan hệ đơn trị: có thể được hỗ trợ, cần hiểu phép duyệt
+## 5. To-One Associations: Can Be Supported, Require Understanding Traversal
 
-Trong mô hình JPA, các quan hệ đơn trị như `@ManyToOne` hoặc `@OneToOne` có thể tham gia QBE khi được store module hỗ trợ. Ví dụ tìm nhân viên thuộc phòng ban có mã ENG:
+In a JPA model, to-one associations such as `@ManyToOne` or `@OneToOne` can participate in QBE when supported by the store module. For example, finding employees in the department with code ENG:
 
 ```java
 Department department = new Department();
@@ -183,26 +183,26 @@ Example<Employee> example = Example.of(probe, matcher);
 Iterable<Employee> result = repository.findAll(example);
 ```
 
-Ở đây mã phòng ban là giá trị mẫu trên đường dẫn `department.code`. Đối tượng `Department` mới được tạo chỉ làm probe cho truy vấn; không cần lưu nó chỉ để tìm kiếm. Không gọi thao tác ghi dữ liệu nhằm làm cho đối tượng mẫu “hợp lệ” như một entity đã được quản lý.
+Here, department code is the sample value on the path `department.code`. The newly created `Department` object serves only as a probe for the query; you do not need to save it just to search. Do not issue write operations merely to make the sample object "valid" like a managed entity.
 
-Tuy nhiên, cần hiểu các giới hạn sau:
+However, understand these limits:
 
-- Phép duyệt quan hệ có thể cần join ở tầng store. Loại join, cách xử lý quan hệ vắng mặt và các trường hợp OR không do một cấu hình Commons tổng quát kiểm soát đầy đủ.
-- Gán nguyên một `Department` đã đọc từ cơ sở dữ liệu vào probe có thể kéo theo `id`, `name` và các thuộc tính khác thành tiêu chí. Khi đó không còn chỉ tìm theo `code`.
-- Getter, constructor hoặc các trường primitive trong mô hình liên quan có thể cung cấp thêm giá trị mặc định, tạo điều kiện ngoài ý muốn.
-- Đồ thị quan hệ hai chiều có thể tạo chu trình. Không dùng nguyên đồ thị entity phức tạp làm probe và trông chờ QBE tự bỏ qua mọi nhánh không liên quan.
+- Traversing an association may require a join at the store layer. Join type, handling of absent associations, and OR scenarios are not fully governed by a single generic Commons setting.
+- Assigning an entire `Department` loaded from the database onto the probe can drag `id`, `name`, and other properties into the criteria. Then you are no longer searching solely by `code`.
+- Getters, constructors, or primitive fields in the associated model can supply extra default values, creating unintended conditions.
+- Bidirectional association graphs can form cycles. Do not use a complex entity graph directly as a probe expecting QBE to ignore every unrelated branch on its own.
 
-Nên dựng một probe nhỏ từ dữ liệu tìm kiếm đã được kiểm soát. Các trường metadata như version, thời gian tạo và người cập nhật cũng cần được cân nhắc nếu xuất hiện trong đồ thị probe. Auditing không tự đánh dấu các trường đó là bỏ qua trong QBE.
+Build a minimal probe from controlled search inputs. Metadata fields such as version, creation timestamp, and modifier must also be reviewed if they appear in the probe graph. Auditing does not automatically mark those fields as ignored in QBE.
 
-### Lọc theo quan hệ không đồng nghĩa nạp quan hệ
+### Filtering by Association Is Not Eager Loading
 
-Lọc nhân viên theo `department.code` là yêu cầu chọn bản ghi. Nó không đồng thời chỉ định rằng toàn bộ phòng ban hay collection công việc phải được nạp theo một chiến lược cụ thể.
+Filtering employees by `department.code` is a record-selection requirement. It does not simultaneously specify that the entire department or work-item collection must be fetched under a particular loading strategy.
 
-Không dùng `withMatcher("department.code", ...)` như một thay thế cho fetch plan, entity graph hoặc tối ưu truy cập quan hệ. Nếu sau truy vấn, việc đọc các thuộc tính lazy phát sinh thêm truy vấn, cần giải quyết theo cơ chế tải dữ liệu của store. Projection và chiến lược nạp dữ liệu cũng là các quyết định riêng với việc matcher diễn đạt điều kiện nào.
+Do not use `withMatcher("department.code", ...)` as a substitute for a fetch plan, entity graph, or relationship access optimization. If reading lazy properties after the query triggers extra queries, solve that with the store's data-loading mechanisms. Projections and fetch strategies are separate decisions from which conditions the matcher expresses.
 
-## 6. null ở đối tượng cha và đường dẫn con
+## 6. null on Parent Objects vs. Child Paths
 
-Xét hai probe khác nhau:
+Consider two distinct probes:
 
 ```java
 Employee first = new Employee();
@@ -216,81 +216,81 @@ Employee second = new Employee();
 second.setAddress(emptyAddress);
 ```
 
-Probe thứ nhất không có đối tượng cha. Probe thứ hai có đối tượng cha nhưng các giá trị con đang `null`. Không nên coi chúng luôn tạo cùng một truy vấn trên mọi store.
+The first probe has no parent object. The second probe has a parent object whose child values are `null`. Do not assume they always produce the exact same query on every store.
 
-Với chính sách bỏ qua `null`, các giá trị `null` thường không trở thành điều kiện. Nhưng cách duyệt một đối tượng nhúng, một association hoặc một tài liệu con vẫn phụ thuộc module và mapping.
+Under a `null`-ignoring policy, `null` values usually do not become conditions. Yet how an embedded object, association, or subdocument is traversed still depends on the module and mapping.
 
-Khi bật `withIncludeNullValues()`, không được suy luận rằng:
+When `withIncludeNullValues()` is enabled, do not infer that:
 
 ```text
 address = null
 ```
 
-luôn tương đương:
+is always equivalent to:
 
 ```text
 address.city = null AND address.country = null
 ```
 
-Trong cơ sở dữ liệu quan hệ, quan hệ không tồn tại, khóa ngoại null và một đối tượng nhúng có các cột null là những tình huống cần phân tích theo mapping. Trong cơ sở dữ liệu tài liệu, field cha không tồn tại, field cha bằng null và tài liệu con có các field null cũng có thể khác nhau.
+In relational databases, a non-existent relationship, a null foreign key, and an embedded object with null columns are distinct scenarios requiring analysis against the mapping. In document databases, a missing parent field, a parent field equal to null, and a subdocument with null fields can also differ.
 
-Nếu ý định là tìm nhân viên không có phòng ban, hoặc tìm tài liệu có `address.city` bị thiếu nhưng `address` vẫn tồn tại, cần kiểm tra API nào của store biểu diễn chính xác điều kiện đó. Không suy diễn từ tên `withIncludeNullValues()` rằng mọi yêu cầu về tồn tại và vắng mặt đều được hỗ trợ.
+If the intent is to find employees without a department, or documents where `address.city` is missing while `address` exists, check which store API expresses that exact condition. Do not deduce from the name `withIncludeNullValues()` that every presence and absence requirement is supported.
 
-Tương tự, `withIgnorePaths("address.city")` chỉ loại đường dẫn thành phố khỏi phép so khớp. Nó không loại mọi thuộc tính khác của `address`. Nếu mục tiêu là bỏ qua cả nhánh, cần cấu hình đường dẫn cha phù hợp và xác nhận hành vi trên mapping đang dùng.
+Similarly, `withIgnorePaths("address.city")` only excludes the city path from matching. It does not exclude all other properties of `address`. If the goal is to ignore the whole branch, configure the appropriate parent path and verify behavior against the mapping in use.
 
-## 7. Collection: đối tượng mẫu không diễn đạt phép lượng hóa phần tử
+## 7. Collections: A Probe Does Not Express Element Quantification
 
-Một collection trong đối tượng miền thường dẫn đến các câu hỏi như:
+A collection on a domain object often leads to questions such as:
 
 ```text
-skills chứa "Java"
-workItems có ít nhất một phần tử state = OPEN
-mọi workItems đều có priority >= 8
-không có workItems nào bị BLOCKED
-workItems có ít nhất 3 phần tử
+skills contains "Java"
+workItems has at least one element with state = OPEN
+all workItems have priority >= 8
+no workItems are BLOCKED
+workItems has at least 3 elements
 ```
 
-Đây là các yêu cầu về phần tử, số lượng hoặc phép lượng hóa. Không thể mặc nhiên diễn đạt chúng bằng cách gán một collection mẫu vào probe.
+These are requirements on elements, counts, or quantifiers. You cannot assume assigning a sample collection to the probe expresses them.
 
 ```java
 Employee probe = new Employee();
 probe.setSkills(java.util.Set.of("Java"));
 
 Example<Employee> example = Example.of(probe);
-// Không được kết luận: truy vấn này có nghĩa skills chứa Java.
+// Do not conclude: this query means skills contains Java.
 ```
 
-Tương tự, thêm một `WorkItem` vào `probe.workItems` không phải cú pháp QBE dùng chung để sinh điều kiện `EXISTS` trên quan hệ một-nhiều.
+Likewise, adding a `WorkItem` to `probe.workItems` is not a shared QBE syntax for generating an `EXISTS` condition over a one-to-many association.
 
-Đặc biệt trong QBE của JPA, không coi collection hoặc map là các thuộc tính được hỗ trợ để xây dựng phép so khớp phần tử theo cách trên. Với store khác, cần kiểm tra hỗ trợ cụ thể; nếu có hành vi so khớp array hoặc tài liệu đặc thù, cũng không nên coi đó là hợp đồng portable của Spring Data Commons.
+Specifically in JPA QBE, do not treat collections or maps as supported properties for building element-matching predicates in that manner. For other stores, verify concrete support; even if a store has specific array or document matching behavior, do not treat it as a portable Spring Data Commons contract.
 
-### Các cách hiểu sai thường gặp
+### Common Misconceptions
 
-| Cách làm | Kết luận không hợp lệ |
+| Attempt | Invalid Conclusion |
 | --- | --- |
-| Đặt `skills = {"Java"}` | Chắc chắn là kiểm tra collection có chứa Java |
-| Đặt `workItems` có một phần tử mẫu | Chắc chắn là tồn tại phần tử khớp mẫu |
-| Đặt collection rỗng | Chắc chắn là tìm những bản ghi có collection rỗng |
-| Đặt collection `null` và bật INCLUDE | Chắc chắn là kiểm tra không có phần tử |
-| Cấu hình `withMatcher("workItems.state", ...)` | Tự tạo phép duyệt mọi phần tử và truy vấn EXISTS |
-| Dùng `matchingAll()` với nhiều thuộc tính phần tử | Bảo đảm mọi thuộc tính khớp trên cùng một phần tử |
+| Setting `skills = {"Java"}` | Guarantees checking whether the collection contains Java |
+| Putting one sample element in `workItems` | Guarantees checking an element matching the sample exists |
+| Setting an empty collection | Guarantees finding records with an empty collection |
+| Setting collection to `null` and enabling INCLUDE | Guarantees checking for zero elements |
+| Configuring `withMatcher("workItems.state", ...)` | Automatically traverses all elements and creates EXISTS query |
+| Using `matchingAll()` across multiple element properties | Guarantees all properties match on the same element |
 
-Một đường dẫn dùng dấu chấm không tự bổ sung ngữ nghĩa “ít nhất một phần tử”. Collection rỗng cũng không đồng nghĩa với giá trị scalar null. Cần API có toán tử rõ ràng cho yêu cầu đó.
+A dotted path does not automatically add "at least one element" semantics. Nor is an empty collection equivalent to a scalar null value. You need an API with explicit operators for those requirements.
 
-## 8. Cùng một phần tử hay các phần tử khác nhau?
+## 8. Same Element or Different Elements?
 
-Yêu cầu “có công việc OPEN với priority ít nhất 8” cần được hiểu là hai điều kiện áp dụng lên **cùng một công việc**.
+The requirement "has an OPEN work item with priority at least 8" must be understood as two conditions applied to **the same work item**.
 
-Giả sử một nhân viên có:
+Suppose an employee has:
 
-| Công việc | state | priority |
+| Work Item | state | priority |
 | --- | --- | --- |
 | W1 | OPEN | 2 |
 | W2 | DONE | 9 |
 
-Nhân viên này không thỏa yêu cầu, vì không có phần tử nào vừa OPEN vừa có priority ít nhất 8.
+This employee does not satisfy the requirement, because no single element is both OPEN and has priority at least 8.
 
-Hai biểu thức sau không tương đương:
+The following two expressions are not equivalent:
 
 ```text
 EXISTS workItem: state = OPEN AND priority >= 8
@@ -301,9 +301,9 @@ EXISTS workItem: state = OPEN AND priority >= 8
 AND (EXISTS workItem: priority >= 8)
 ```
 
-Biểu thức thứ hai cho phép W1 đáp ứng điều kiện đầu và W2 đáp ứng điều kiện sau. QBE không cung cấp API tổng quát để khai báo phạm vi biến phần tử và cấu trúc EXISTS này.
+The second expression allows W1 to satisfy the first condition and W2 to satisfy the second. QBE provides no general API to declare element variable scopes and this EXISTS structure.
 
-Trong SQL, ý định có thể được minh họa bằng một truy vấn con tương quan. Tên bảng và cột sau chỉ dùng để giải thích:
+In SQL, the intent can be illustrated with a correlated subquery. Table and column names below are purely illustrative:
 
 ```sql
 SELECT e.*
@@ -317,34 +317,34 @@ WHERE EXISTS (
 )
 ```
 
-Trong MongoDB, điều kiện trên cùng một phần tử array thường cần toán tử như `$elemMatch` nếu dữ liệu được nhúng theo cấu trúc thích hợp. Không coi hai điều kiện trên hai đường dẫn array là tự động bảo đảm cùng phần tử.
+In MongoDB, conditions on the same array element typically require an operator such as `$elemMatch` if data is embedded in a suitable structure. Do not treat two conditions on two array paths as automatically guaranteeing the same element.
 
-Tách rõ yêu cầu “cùng phần tử”, “mọi phần tử” và “các phần tử có thể khác nhau” trước khi lựa chọn API. Sai lệch ở đây là sai ngữ nghĩa nghiệp vụ, không chỉ là vấn đề hiệu năng.
+Clarify "same element," "every element," and "possibly different elements" before choosing an API. Mistakes here cause wrong business semantics, not merely performance issues.
 
-## 9. Các cấu hình matcher không mở rộng ngôn ngữ truy vấn
+## 9. Matcher Configurations Do Not Expand the Query Language
 
-`ExampleMatcher` có nhiều cấu hình hữu ích, nhưng mỗi cấu hình có phạm vi riêng:
+`ExampleMatcher` has many useful settings, but each has a defined scope:
 
-| Cấu hình | Công dụng | Không cung cấp |
+| Setting | Purpose | Does Not Provide |
 | --- | --- | --- |
-| `matchingAll()` | Kết hợp các điều kiện được xét theo AND | Nhóm AND/OR lồng nhau tùy ý |
-| `matchingAny()` | Kết hợp các điều kiện được xét theo OR | Ràng buộc bắt buộc nằm ngoài nhóm OR |
-| `contains()` cho chuỗi | Chọn cách so khớp nội dung chuỗi nếu store hỗ trợ | Kiểm tra membership trong collection |
-| `withIgnorePaths(...)` | Loại các đường dẫn khỏi Example | Join, EXISTS hoặc điều kiện âm |
-| `withIncludeNullValues()` | Đưa null vào phép so khớp theo store | Mọi dạng kiểm tra tồn tại field hoặc collection rỗng |
-| `withTransformer(...)` | Biến đổi hoặc loại giá trị mẫu của thuộc tính | Trả về một cây Criteria hay một predicate tùy ý |
+| `matchingAll()` | Combines evaluated conditions with AND | Arbitrary nested AND/OR groups |
+| `matchingAny()` | Combines evaluated conditions with OR | Mandatory constraints outside the OR group |
+| `contains()` for strings | Chooses string content matching if supported by store | Collection membership check |
+| `withIgnorePaths(...)` | Excludes paths from Example | Joins, EXISTS, or negative conditions |
+| `withIncludeNullValues()` | Includes null in matching per store | Arbitrary field-existence or empty-collection checks |
+| `withTransformer(...)` | Transforms or drops a property's sample value | Returning a Criteria tree or arbitrary predicate |
 
-Ví dụ, transformer có thể dùng để chuẩn hóa giá trị tìm kiếm. Nó không biến `level = 8` trong probe thành `level >= 8`. Muốn so sánh khoảng cần cơ chế truy vấn có hỗ trợ toán tử đó.
+For instance, a transformer can normalize a search value. It does not turn `level = 8` in the probe into `level >= 8`. Range comparisons require a query mechanism that supports that operator.
 
-Matcher cũng không phải nơi áp đặt đầy đủ các ràng buộc như `tenantId = hiện tại AND (A OR B)` bằng cách chuyển toàn bộ Example sang `matchingAny()`. Điều kiện bắt buộc và nhánh tùy chọn cần được giữ đúng cấu trúc logic trong một API phù hợp; tầng kiểm soát truy cập cần bảo vệ phạm vi dữ liệu tương ứng.
+Nor is a matcher the place to enforce constraints like `tenantId = current AND (A OR B)` by switching the whole Example to `matchingAny()`. Mandatory constraints and optional branches must keep their proper logical structure in an appropriate API; the access-control layer must protect data scope accordingly.
 
-## 10. Chuyển sang Specification trong bối cảnh JPA
+## 10. Switching to Specification in a JPA Context
 
-Khi ứng dụng dùng Spring Data JPA, `Specification` là một lựa chọn cho điều kiện động cần nhóm logic hoặc join rõ ràng. Đây là khả năng của module JPA, không phải hợp đồng bắt buộc của mọi Spring Data store.
+When an application uses Spring Data JPA, `Specification` is an option for dynamic conditions needing explicit logical groups or joins. This is a capability of the JPA module, not a mandatory contract across every Spring Data store.
 
-### 10.1. Giữ nguyên nhóm AND/OR
+### 10.1. Preserving AND/OR Grouping
 
-Repository công bố khả năng Specification:
+The repository exposes Specification capability:
 
 ```java
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
@@ -356,7 +356,7 @@ public interface EmployeeJpaRepository
 }
 ```
 
-Với giả định `address` là đối tượng nhúng của entity `Employee`, điều kiện nghiệp vụ ở phần trước có thể được biểu diễn như sau:
+Assuming `address` is an embeddable object on the `Employee` entity, the earlier business condition can be expressed as:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -380,13 +380,13 @@ Page<Employee> page = jpaRepository.findAll(
         PageRequest.of(0, 20, Sort.by("id")));
 ```
 
-Các giá trị trong ví dụ là hằng để tập trung vào nhóm điều kiện. Với đầu vào thực tế cho biểu thức LIKE, cần quy định cách xử lý các ký tự wildcard theo yêu cầu tìm kiếm.
+Values in the example are constants to keep focus on condition grouping. With real user input in a LIKE expression, define how wildcard characters are escaped or handled per search requirements.
 
-Cấu trúc của predicate phản ánh trực tiếp `ACTIVE AND (tên OR thành phố)`. Nếu `address` là association thay vì đối tượng nhúng, cần thiết kế phép join tương ứng; không sao chép nguyên cách truy cập đường dẫn mà bỏ qua mapping.
+The predicate structure directly mirrors `ACTIVE AND (name OR city)`. If `address` is an association instead of an embeddable, design the corresponding join; do not copy path access verbatim while ignoring mapping.
 
-### 10.2. Điều kiện trên cùng phần tử của quan hệ collection
+### 10.2. Conditions on the Same Element of a Collection Association
 
-Giả sử `workItems` là association collection hợp lệ của entity `Employee`. Có thể dùng một join duy nhất cho hai điều kiện trên công việc:
+Suppose `workItems` is a valid collection association on the `Employee` entity. You can use a single join for both conditions on the work item:
 
 ```java
 import jakarta.persistence.criteria.Join;
@@ -407,87 +407,87 @@ Specification<Employee> hasOpenHighPriorityWorkItem =
         };
 ```
 
-Ví dụ áp dụng hai điều kiện lên cùng biến join `item`. `distinct` thể hiện yêu cầu loại nhân viên bị lặp khi có nhiều công việc cùng khớp; cách thực thi và chi phí cần được đánh giá trên truy vấn thực tế.
+The example applies both conditions to the same join variable `item`. `distinct` expresses removing duplicate employees when multiple work items match; execution behavior and cost must be evaluated on the actual query.
 
-Đây là đoạn minh họa cho truy vấn đọc qua API Specification của JPA dùng namespace `jakarta.persistence`. Không xem nó là mã dùng chung cho MongoDB hay mọi thế hệ dependency. Khi cần phân trang hoặc tối ưu với collection lớn, nên cân nhắc truy vấn EXISTS thay cho join và kiểm tra cả truy vấn lấy dữ liệu lẫn truy vấn đếm.
+This illustrates a read query using the JPA Specification API with the `jakarta.persistence` namespace. Do not treat it as shared code for MongoDB or every dependency generation. When pagination or large-collection optimization is needed, consider an EXISTS subquery instead of a join, and inspect both the data query and the count query.
 
-## 11. Chọn cơ chế theo store và loại yêu cầu
+## 11. Choosing a Mechanism by Store and Requirement Type
 
-| Yêu cầu | QBE có phù hợp? | Hướng xử lý |
+| Requirement | Does QBE Fit? | Direction to Take |
 | --- | --- | --- |
-| Lọc tùy chọn trên một số thuộc tính scalar bằng giá trị mẫu | Thường phù hợp | QBE với matcher rõ ràng |
-| So khớp thuộc tính trong đối tượng nhúng | Có thể phù hợp | QBE nếu store hỗ trợ mapping và đường dẫn |
-| Lọc theo quan hệ đơn trị | Phụ thuộc store | Kiểm tra QBE của module; dùng API khác nếu cần kiểm soát join |
-| `A AND (B OR C)` | Không biểu diễn trực tiếp bằng một matcher phẳng | Specification, Querydsl hoặc truy vấn khai báo rõ theo module |
-| So sánh khoảng, phủ định hoặc điều kiện tổng hợp | Không coi probe là đủ | Chọn API có toán tử tương ứng |
-| Tồn tại phần tử collection cùng thỏa nhiều điều kiện | Không có ngữ nghĩa QBE dùng chung | EXISTS, join hoặc toán tử array thích hợp |
-| Lọc dữ liệu nằm ở tài liệu khác | Không suy ra từ việc có object reference trong Java | Dùng cơ chế truy vấn, tham chiếu hoặc aggregation mà store hỗ trợ |
-| Báo cáo có group, aggregate, nhiều nguồn dữ liệu | Thường vượt phạm vi QBE | Truy vấn chuyên biệt theo store và mô hình kết quả riêng |
+| Optional filtering on a few scalar properties by sample values | Usually fits | QBE with explicit matcher |
+| Matching properties inside an embedded object | May fit | QBE if the store supports the mapping and path |
+| Filtering by a to-one association | Store-dependent | Check module QBE; use another API if join control is needed |
+| `A AND (B OR C)` | Not directly expressible with a flat matcher | Specification, Querydsl, or explicit module query |
+| Range comparisons, negation, or aggregate conditions | Probe alone is insufficient | Choose an API with corresponding operators |
+| Existence of a collection element satisfying multiple conditions | No shared QBE semantics | EXISTS, join, or suitable array operator |
+| Filtering data stored in another document | Cannot infer from a Java object reference | Use query, reference, or aggregation mechanisms supported by the store |
+| Reports with grouping, aggregates, multiple data sources | Usually beyond QBE | Store-specific query and dedicated result model |
 
-Một derived query method phù hợp khi điều kiện đơn giản, ổn định và tên method vẫn dễ đọc. Đừng chuyển một biểu thức động phức tạp sang tên method quá dài chỉ để tránh dùng API truy vấn rõ ràng.
+A derived query method fits when conditions are simple, stable, and the method name remains readable. Do not force a complex dynamic expression into an overly long method name just to avoid an explicit query API.
 
-Với MongoDB, `Criteria`, truy vấn khai báo hoặc aggregation có thể phù hợp tùy yêu cầu. Việc `address` được nhúng trong cùng tài liệu khác với `department` là một tham chiếu sang tài liệu khác. Không suy luận rằng QBE sẽ tự thực hiện một phép join chỉ vì mô hình Java có `Department department`.
+With MongoDB, `Criteria`, declared queries, or aggregations may fit depending on the requirement. Having `address` embedded in the same document differs from `department` referencing another document. Do not infer that QBE will automatically perform a join simply because the Java model has a `Department department` field.
 
-Với JPA, Specification, Querydsl hoặc truy vấn `@Query` là các lựa chọn cần cân nhắc theo dependency và kiến trúc hiện có. Chọn cơ chế đơn giản nhất có thể biểu diễn đúng yêu cầu, rồi tối ưu dựa trên mapping, chỉ mục và dữ liệu thực tế.
+With JPA, Specification, Querydsl, or `@Query` are options to weigh given existing dependencies and architecture. Pick the simplest mechanism that expresses the requirement accurately, then optimize based on mapping, indexes, and actual data.
 
-## 12. Không dùng lọc sau truy vấn để che giới hạn của QBE
+## 12. Do Not Use Post-Query Filtering to Mask QBE Limits
 
-Một cách xử lý dễ xuất hiện là dùng QBE để tìm gần đúng, rồi lọc phần còn lại bằng Java:
+A tempting workaround is using QBE for an approximate search and filtering the rest in Java:
 
 ```java
-// Ý tưởng cần tránh nếu xem đây là truy vấn phân trang hoàn chỉnh:
-// 1. Đọc một page bằng QBE.
-// 2. Lọc tiếp nhóm điều kiện hoặc collection trong bộ nhớ.
-// 3. Trả lại page và totalElements ban đầu.
+// Pattern to avoid if treated as a complete paginated query:
+// 1. Read a page via QBE.
+// 2. Further filter condition groups or collections in memory.
+// 3. Return the original page and totalElements.
 ```
 
-Giả sử truy vấn ban đầu trả 20 nhân viên nhưng chỉ 6 người thỏa điều kiện sau lọc. Cách xử lý này có thể gây ra:
+Suppose the initial query returns 20 employees, of whom only 6 satisfy the remaining condition. This approach can cause:
 
-- Page chỉ còn 6 phần tử dù các bản ghi hợp lệ khác vẫn nằm ở page sau.
-- `totalElements` phản ánh điều kiện QBE ban đầu, không phản ánh điều kiện nghiệp vụ cuối cùng.
-- Kết quả sắp xếp và phân trang không còn được tính trên toàn bộ tập bản ghi hợp lệ.
-- Việc duyệt quan hệ lazy để lọc collection có thể phát sinh nhiều truy vấn bổ sung.
+- The page only contains 6 elements even though other valid records sit on later pages.
+- `totalElements` reflects the initial QBE condition, not the final business condition.
+- Sorting and pagination are no longer computed over the entire valid record set.
+- Traversing lazy associations to filter collections can trigger many extra queries.
 
-Tương tự, chạy hai Example rồi hợp nhất kết quả để giả lập OR đòi hỏi xử lý trùng lặp, thứ tự, phân trang và tổng số bản ghi. Phép hợp nhất đơn giản trên hai page riêng không tạo thành một page đúng của tập hợp kết quả cuối.
+Similarly, running two Examples and merging results to simulate OR requires handling deduplication, ordering, pagination, and total record counts. Simply merging two separate pages does not yield a valid page of the combined final result set.
 
-Lọc trong bộ nhớ có thể hợp lý cho một tập dữ liệu nhỏ đã chủ động nạp đầy đủ và không có hợp đồng phân trang từ cơ sở dữ liệu. Tuy nhiên, đó là một quyết định kiến trúc cần được mô tả rõ, không phải khả năng biểu diễn mới của QBE.
+In-memory filtering can be reasonable for a small dataset deliberately loaded in full with no database-level pagination contract. However, that is an architectural decision to document explicitly, not a new expressive capability of QBE.
 
-## 13. Các tình huống để tự kiểm tra lựa chọn API
+## 13. Scenarios to Self-Check API Choices
 
-### Tình huống A: tìm nhân viên theo thông tin tùy chọn
+### Scenario A: Finding Employees by Optional Details
 
-Đầu vào gồm `status`, `active` và `address.city`; mỗi trường không truyền thì không lọc. Các điều kiện được truyền đều phải thỏa.
+Inputs are `status`, `active`, and `address.city`; omitted fields do not filter. All provided conditions must match.
 
-QBE là ứng viên phù hợp nếu store hỗ trợ `address.city`. Dùng `matchingAll()`, xử lý `null` rõ ràng và tạo probe nhỏ. Xác định riêng trường hợp không có bộ lọc nào để tránh một truy vấn quá rộng ngoài ý muốn.
+QBE is a good candidate if the store supports `address.city`. Use `matchingAll()`, handle `null` explicitly, and build a minimal probe. Handle the zero-filters case separately to avoid an unintentionally broad query.
 
-### Tình huống B: ACTIVE và thỏa tên hoặc thành phố
+### Scenario B: ACTIVE and Matching Name or City
 
-Điều kiện là `status = ACTIVE AND (nameMatch OR cityMatch)`.
+The condition is `status = ACTIVE AND (nameMatch OR cityMatch)`.
 
-Một matcher phẳng không biểu diễn đúng nhóm logic. Chuyển sang API hỗ trợ kết hợp predicate hoặc truy vấn có cấu trúc rõ ràng.
+A flat matcher cannot express the logical grouping accurately. Switch to an API supporting predicate composition or an explicit structured query.
 
-### Tình huống C: có công việc OPEN và ưu tiên cao
+### Scenario C: Has an OPEN High-Priority Work Item
 
-Điều kiện áp dụng lên cùng một phần tử của `workItems`.
+Conditions apply to the same element of `workItems`.
 
-Không tạo collection một phần tử trong probe để giả lập EXISTS. Chọn API diễn đạt cùng phần tử, kiểm soát khả năng nhân bản bản ghi và kiểm tra kết quả phân trang nếu có.
+Do not put a one-element collection into the probe to simulate EXISTS. Choose an API that targets the same element, control record duplication, and verify pagination results if applicable.
 
-### Tình huống D: lọc phòng ban nhưng cần trả tên phòng ban ngay
+### Scenario D: Filtering by Department and Immediately Returning Department Name
 
-Đây là hai yêu cầu: điều kiện lọc theo quan hệ và hình dạng dữ liệu hoặc chiến lược tải kết quả.
+This involves two requirements: filtering by association and result shape or loading strategy.
 
-QBE có thể đáp ứng phần lọc nếu store hỗ trợ quan hệ đó. Phần lấy dữ liệu liên quan cần được thiết kế riêng bằng khả năng projection, fetch hoặc truy vấn của store. Việc lọc thành công không chứng minh chiến lược tải đã tối ưu.
+QBE can cover the filtering part if the store supports that association. Fetching related data must be designed separately using the store's projection, fetch, or query features. Succeeding at filtering does not prove the loading strategy is optimal.
 
-### Tình huống E: tìm bản ghi không có địa chỉ
+### Scenario E: Finding Records Without an Address
 
-Trước tiên cần định nghĩa “không có”: quan hệ null, các cột nhúng null, field không tồn tại hay tài liệu con rỗng.
+First define "without": null association, embedded columns all null, missing field, or empty subdocument.
 
-Chỉ sau khi xác định đúng trạng thái lưu trữ mới chọn cấu hình QBE hoặc truy vấn riêng. Không dùng một giá trị `null` trong probe như một ký hiệu chung cho mọi trường hợp vắng mặt.
+Only after pinpointing the storage state should you choose a QBE configuration or dedicated query. Do not use a single `null` value in the probe as a catch-all symbol for every kind of absence.
 
-## 14. Những điểm cần giữ khi thiết kế repository
+## 14. Key Points for Repository Design
 
-QBE phát huy hiệu quả khi đối tượng mẫu phản ánh một tập điều kiện thuộc tính tương đối đơn giản. Đường dẫn lồng nhau có thể được hỗ trợ, nhưng không tự mang theo nhóm logic, phép duyệt collection, chiến lược tải quan hệ hoặc phép join qua mọi loại kho dữ liệu.
+QBE shines when the sample object reflects a relatively simple set of property conditions. Nested paths may be supported, yet they do not bring along logical grouping, collection traversal, relationship loading strategies, or joins across every data store type.
 
-Trước khi mở rộng repository, hãy viết điều kiện nghiệp vụ thành biểu thức rõ ràng: nhóm nào bắt buộc, nhánh nào thay thế, điều kiện nào áp dụng lên cùng một phần tử và dữ liệu nằm trong cùng bản ghi hay ở quan hệ khác. Sau đó đối chiếu với khả năng của Commons và store module đang dùng.
+Before extending a repository, write the business requirement as a clear expression: which group is mandatory, which branches are alternatives, which conditions apply to the same element, and whether the data resides in the same record or another relationship. Then check against the capabilities of Commons and the store module in use.
 
-Nếu không biểu diễn được điều kiện một cách trực tiếp và kiểm chứng được, nên chuyển sang API truy vấn phù hợp. Cách lựa chọn này giữ đúng ngữ nghĩa tìm kiếm, metadata phân trang và phạm vi dữ liệu khi ứng dụng phát triển.
+If the condition cannot be expressed directly and verifiably, switch to an appropriate query API. This choice preserves search semantics, pagination metadata, and data scope as the application evolves.

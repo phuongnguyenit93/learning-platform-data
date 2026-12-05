@@ -1,135 +1,135 @@
-# Khóa bất biến, đổi khóa và di chuyển tài liệu trong Spring Data Couchbase
+# Immutable Keys, Changing Keys, and Document Migration in Spring Data Couchbase
 
-## 1. Vấn đề: đổi thuộc tính khác với đổi danh tính document
+## 1. The Problem: Changing an Attribute Differs from Changing Document Identity
 
-Trong Couchbase, một document được nhận diện bằng **document ID (key)** trong một **collection**. Với Spring Data Couchbase, thuộc tính gắn `@Id` ánh xạ sang document ID và các thao tác như `CouchbaseRepository.findById(id)` sử dụng chính ID đó.
+In Couchbase, a document is identified by its **document ID (key)** within a **collection**. With Spring Data Couchbase, the property annotated with `@Id` maps to the document ID, and operations such as `CouchbaseRepository.findById(id)` use that exact ID.
 
-Giả sử một nền tảng thương mại dùng key:
+Suppose a commerce platform uses the key:
 
 ```text
 order::acme::ORD-2026-0007
 ```
 
-Sau vài tháng, doanh nghiệp muốn đổi mã hiển thị của đơn từ `ORD-2026-0007` thành `WEB-0007`. Nếu mã hiển thị cũng là thành phần của document ID, một thay đổi nghiệp vụ sẽ dẫn đến **đổi khóa**:
+After a few months, the business wants to change the order's display code from `ORD-2026-0007` to `WEB-0007`. If the display code is also a component of the document ID, a business change triggers a **key change**:
 
 ```text
-Trước: order::acme::ORD-2026-0007
-Sau:   order::acme::WEB-0007
+Before: order::acme::ORD-2026-0007
+After:  order::acme::WEB-0007
 ```
 
-Với Couchbase, đây là **hai ID khác nhau**. Thay giá trị thuộc tính `@Id` trong Java không tự khiến Couchbase đổi tên document cũ, chuyển các tham chiếu hay bảo toàn mọi metadata.
+To Couchbase, these are **two completely different IDs**. Changing the `@Id` property value in Java does not cause Couchbase to rename the old document, update references, or preserve metadata.
 
-Vì thế, nguyên tắc thiết kế quan trọng là:
+Therefore, an essential design principle is:
 
-> **Một khi document ID đã được công bố cho các dịch vụ khác, hãy coi nó là định danh bất biến.** Nếu cần chuyển từ key cũ sang key mới, hãy thực hiện như một quy trình migration có kiểm soát.
+> **Once a document ID has been exposed to other services, treat it as an immutable identifier.** If you must move from an old key to a new key, execute it as a controlled migration workflow.
 
-Bài học giải thích vì sao cần khóa bất biến, các lựa chọn khi định danh nghiệp vụ thay đổi, quy trình di chuyển document trong cùng hoặc khác collection và cách kiểm soát CAS, TTL, transaction, repository, SQL++ và hoạt động của ứng dụng trong thời gian chuyển đổi.
+This lesson explains why immutable keys matter, the options when business identifiers change, workflows for migrating documents within the same or across collections, and how to control CAS, TTL, transactions, repositories, SQL++, and application traffic during transition.
 
-## 2. “Bất biến” có nghĩa gì?
+## 2. What Does "Immutable" Mean?
 
-**Khóa bất biến** là document ID được xác định tại thời điểm tạo thực thể và được giữ nguyên trong suốt vòng đời của *cùng thực thể*. Điều này không có nghĩa document body bất biến: thuộc tính nội dung vẫn có thể được cập nhật nhiều lần.
+An **immutable key** is a document ID determined when the entity is created and kept unchanged throughout the lifetime of *that same entity*. This does not mean the document body is immutable: content attributes can still be updated repeatedly.
 
-Ví dụ:
+Example:
 
 ```text
 document ID: customer::acme::a9eaee95-5d6c-4776-b1fa-d0126b63106b
 
 email:       old@example.com   -> new@example.com
-displayName: Lan                -> Lan Anh
-status:      active             -> suspended
+displayName: Lan               -> Lan Anh
+status:      active            -> suspended
 
-document ID: giữ nguyên
+document ID: unchanged
 ```
 
-Lợi ích của khóa bất biến:
+Benefits of immutable keys:
 
-1. **Liên kết ổn định:** document khác, cache, URL nội bộ, event và audit log có thể tiếp tục tham chiếu cùng ID.
-2. **KV lookup rõ ràng:** không phải tìm ID mới sau mỗi lần đổi mã nghiệp vụ.
-3. **Giảm rủi ro race condition:** cập nhật dữ liệu không phải tạo document mới và xóa document cũ.
-4. **Đơn giản hóa idempotency:** request được retry có thể dùng lại ID của cùng thực thể.
-5. **Phân tách danh tính và thuộc tính:** email, tên, mã hiển thị, trạng thái hoặc đơn vị tổ chức có thể thay đổi độc lập.
+1. **Stable links:** other documents, caches, internal URLs, events, and audit logs can continue referencing the same ID.
+2. **Direct KV lookups:** no need to hunt for a new ID after every business-code change.
+3. **Reduced race-condition risk:** updating data does not require creating a new document and deleting the old one.
+4. **Simplified idempotency:** retried requests can reuse the ID of the same entity.
+5. **Decoupling identity from attributes:** email, name, display code, status, or organizational unit can evolve independently.
 
-### 2.1. Chọn thành phần nào cho một khóa bền vững?
+### 2.1. Choosing Components for a Durable Key
 
-| Thành phần ứng viên | Có nên nằm trong key? | Lý do |
+| Candidate component | Include in key? | Reason |
 | --- | --- | --- |
-| UUID cấp một lần cho thực thể | Thường nên | Không phụ thuộc tên/mã có thể đổi |
-| Mã nghiệp vụ được cam kết không đổi và không tái sử dụng | Có thể | Hữu ích nếu API luôn biết mã |
-| Tenant ID | Có thể | Phân biệt định danh khi nhiều tenant dùng chung collection; cần xét khả năng chuyển tenant |
-| Email, số điện thoại, tên hiển thị | Thường không | Dễ đổi và có thể lộ dữ liệu cá nhân |
-| Trạng thái đơn hàng, `updatedAt` | Không | Là dữ liệu biến động |
-| CAS, phiên bản `@Version` | Không | Thay đổi theo thao tác ghi |
-| Thời hạn TTL | Không | Là chính sách vòng đời, không phải danh tính |
-| `warehouseId` hoặc `courseId` | Tùy mô hình | Phù hợp nếu tổ hợp xác định một trạng thái và các thành phần thật sự bất biến |
+| UUID issued once for the entity | Usually yes | Independent of mutable names/codes |
+| Business code guaranteed never to change or be reused | Possible | Useful if APIs always know the code |
+| Tenant ID | Possible | Separates identity when tenants share a collection; consider tenant transfers |
+| Email, phone number, display name | Usually no | Mutable and risks exposing personal data |
+| Order status, `updatedAt` | No | Volatile state data |
+| CAS, `@Version` | No | Changes on every write |
+| TTL duration | No | Lifecycle policy, not identity |
+| `warehouseId` or `courseId` | Depends on model | Suitable if the combination defines one state and components are truly immutable |
 
-Điều kiện “bất biến” phải dựa vào **hợp đồng nghiệp vụ**, không phải tên trường. Một `sku` có thể không đổi ở công ty này nhưng được phép sửa ở công ty khác.
+The "immutable" requirement must rest on the **business contract**, not a field name. An `sku` might never change at one company yet be editable at another.
 
-### 2.2. Phân biệt ID bất biến và khóa được tính lại
+### 2.2. Immutable IDs vs. Recomputed Keys
 
-Khóa `progress::<tenant>::<learner>::<course>` hợp lý nếu mỗi bộ ba chỉ có **một document tiến độ hiện hành**. Khi người học đổi sang course khác, đó thường là **tiến độ của một tổ hợp khác**, tức thực thể khác, chứ không phải đổi ID của tiến độ cũ.
+The key `progress::<tenant>::<learner>::<course>` makes sense if each triple has only **one current progress document**. When a learner switches to another course, that is normally **the progress of a different combination**—a different entity—rather than changing the old progress record's ID.
 
-Ngược lại, nếu nghiệp vụ khẳng định “hồ sơ đăng ký” vẫn là một thực thể khi đổi course, không nên dùng `courseId` làm thành phần bất biến của hồ sơ ấy. Khi đó surrogate ID như `enrollment::<tenant>::<uuid>` bền vững hơn.
+Conversely, if business rules state that an "enrollment record" remains the same entity when switching courses, do not make `courseId` an immutable part of that record's ID. In that case, a surrogate ID such as `enrollment::<tenant>::<uuid>` is far more durable.
 
-## 3. Namespace và phạm vi duy nhất: key không tồn tại một mình
+## 3. Namespaces and Uniqueness Scope: Keys Do Not Exist in Isolation
 
-Couchbase tổ chức dữ liệu theo **bucket → scope → collection → document**. Document ID phải duy nhất **trong collection**, không phải trên toàn bộ cluster.
+Couchbase organizes data as **bucket → scope → collection → document**. Document IDs must be unique **within a collection**, not across the entire cluster.
 
-Ví dụ:
+Example:
 
 ```text
 commerce.sales.orders / order::acme::o-101
 commerce.audit.events / order::acme::o-101
 ```
 
-Hai giá trị ID giống nhau không có nghĩa đây là cùng document vì chúng ở **hai collection khác nhau**.
+Identical ID strings do not mean the same document because they reside in **two different collections**.
 
-Một định danh vật lý cần được hiểu trong ngữ cảnh collection đích. Đổi key trong cùng collection và chuyển document sang collection khác là **hai tình huống khác nhau**, nhưng cả hai cần xem xét đường đọc, quyền truy cập và tham chiếu.
+A physical identifier must be understood in the context of its target collection. Changing keys within the same collection and moving a document to another collection are **two distinct scenarios**, though both require reviewing read paths, access control, and references.
 
-**Prefix `order::` hoặc tenant `acme::` bên trong ID là quy ước ứng dụng**, không tự tạo collection hoặc kiểm soát quyền. Service phải xác thực và ủy quyền tenant trước khi đọc hay di chuyển dữ liệu. Với việc chuyển tenant, hãy kiểm soát cả quyền ở tenant nguồn và tenant đích.
+**Prefixes like `order::` or tenant segments like `acme::` inside an ID are application conventions**; they do not create collections or enforce permissions. The service must authenticate and authorize the tenant before reading or migrating data. For tenant moves, verify authorization on both source and target tenants.
 
-## 4. Couchbase có thao tác “rename document key” không?
+## 4. Does Couchbase Have a "Rename Document Key" Operation?
 
-Trong các thao tác KV thông thường, Couchbase cho phép `insert`, `get`, `replace`, `upsert`, `remove` theo ID; **không có một thao tác KV rename ID tại chỗ đơn giản** giống đổi tên tệp trên filesystem.
+Among standard KV operations, Couchbase provides `insert`, `get`, `replace`, `upsert`, and `remove` by ID; **there is no single in-place KV rename-ID operation** analogous to renaming a file on a filesystem.
 
-Về mặt dữ liệu, đổi từ `oldKey` sang `newKey` thường cần:
+At the data layer, moving from `oldKey` to `newKey` generally requires:
 
 ```mermaid
 flowchart TD
-    A["Document tại oldKey"] --> B["Đọc và xác thực nội dung / CAS"]
-    B --> C["Tạo document tại newKey"]
-    C --> D["Chuyển các đường ghi và tham chiếu"]
-    D --> E["Xác minh đường đọc, nội dung và metadata cần thiết"]
-    E --> F["Ngừng phục vụ oldKey, xóa hoặc giữ tạm theo kế hoạch"]
+    A["Document at oldKey"] --> B["Read and verify content / CAS"]
+    B --> C["Create document at newKey"]
+    C --> D["Switch write paths and references"]
+    D --> E["Verify read paths, content, and required metadata"]
+    E --> F["Retire oldKey, delete or retain temporarily per plan"]
 ```
 
-Các bước đó không tự động là **một hành động nguyên tử**. Nếu hệ thống tiếp tục ghi vào document cũ trong lúc copy, bản mới có thể nhanh chóng lỗi thời. Nếu tạo mới thành công nhưng xóa cũ thất bại, hai document sẽ cùng tồn tại. Nếu xóa cũ trước khi tạo mới thành công, người dùng có thể mất khả năng truy cập.
+These steps are not automatically **a single atomic action**. If the system keeps writing to the old document while copying, the new copy can quickly go stale. If creating the new document succeeds but deleting the old one fails, both documents coexist. If deleting the old document happens before the new one succeeds, users can lose access.
 
-**Không sửa `@Id` của một entity đang được quản lý rồi gọi `save` để giả định rằng document cũ sẽ biến mất.** Việc lưu entity mang một ID khác có thể nhắm đến một document khác; nó không tự cập nhật mọi tham chiếu đến ID cũ.
+**Do not edit `@Id` on a managed entity and call `save` assuming the old document will disappear.** Saving an entity with a different ID targets a different document; it does not automatically update all references to the old ID.
 
-## 5. Ba chiến lược khi thông tin nghiệp vụ đổi
+## 5. Three Strategies When Business Information Changes
 
-Trước khi thực hiện một cuộc migration, hãy xác định liệu bạn thực sự có cần đổi document ID không.
+Before running a migration, confirm whether you actually need to change the document ID.
 
-### 5.1. Giữ nguyên ID và cập nhật thuộc tính — lựa chọn ưu tiên
+### 5.1. Keep the ID and Update Attributes — Preferred Option
 
-Giả sử customer dùng:
+Suppose a customer uses:
 
 ```text
 customer::acme::<customerUuid>
 ```
 
-Email đổi từ `first@example.com` sang `second@example.com`. Chỉ cần cập nhật các trường email trong body; document key không đổi.
+The email changes from `first@example.com` to `second@example.com`. Simply update the email fields in the body; the document key stays unchanged.
 
-Nếu API tìm customer theo email, dùng một trong hai cơ chế:
+If APIs look up customers by email, use one of two mechanisms:
 
-- Tra cứu SQL++ bằng index trên `tenantId` và `normalizedEmail`.
-- Duy trì một document ánh xạ/giữ chỗ email → customer ID nếu có yêu cầu duy nhất và đường đọc KV.
+- A SQL++ lookup backed by an index on `tenantId` and `normalizedEmail`.
+- Maintaining an email → customer ID mapping/reservation document if uniqueness and KV read paths are required.
 
-Với cách giữ chỗ, thay email có thể cần transaction hoặc quy trình bù trừ để cập nhật các document liên quan. **Unique email là ràng buộc nghiệp vụ, không tự xuất hiện chỉ vì customer có UUID.**
+With reservations, changing an email may require a transaction or compensation flow to update related documents. **Email uniqueness is a business constraint; it does not arise automatically just because customers have UUIDs.**
 
-### 5.2. Giữ khóa chính, bổ sung alias cho mã cũ hoặc mã mới
+### 5.2. Keep the Primary Key, Add Aliases for Old or New Codes
 
-Nếu nhiều client vẫn biết `legacyOrderCode` nhưng hệ thống đã dùng UUID, có thể xây dựng một ánh xạ:
+If many clients still know `legacyOrderCode` while the system already uses a UUID, you can maintain a lookup mapping:
 
 ```text
 order::acme::12e40c58-3f8e-4c57-bf68-49def12844b7
@@ -137,7 +137,7 @@ order-code-alias::acme::OLD-1007
 order-code-alias::acme::WEB-1007
 ```
 
-Nội dung alias có thể trỏ tới cùng `orderId`:
+The alias body can point to the same `orderId`:
 
 ```json
 {
@@ -147,56 +147,56 @@ Nội dung alias có thể trỏ tới cùng `orderId`:
 }
 ```
 
-Khi đổi mã hiển thị, thay đổi alias liên quan mà **không đổi khóa chính của Order**. Đây là dạng *indirection*: ID hiển thị thay đổi nhưng định danh nội bộ bất biến.
+When changing the display code, update the associated alias without **changing the Order's primary key**. This is a form of *indirection*: the display ID changes while the internal identifier stays immutable.
 
-Cần quản lý vòng đời alias: không giải quyết bằng vòng lặp alias vô hạn, tránh tái sử dụng mã gây trỏ nhầm, thiết kế thời hạn alias nếu cần và kiểm soát tính nhất quán khi thêm/xóa ánh xạ.
+You must manage alias lifecycles: avoid unbounded alias chains, prevent code reuse from pointing to the wrong entity, set alias retention/TTL if needed, and keep mapping additions/deletions consistent.
 
-### 5.3. Di chuyển sang ID mới — khi thay đổi không thể tránh
+### 5.3. Migrate to a New ID — When Change Is Unavoidable
 
-Di chuyển thực sự cần thiết khi:
+Migration is genuinely necessary when:
 
-- Quy ước ID cũ thiếu namespace tenant và có nguy cơ va chạm.
-- Chuyển từ key nghiệp vụ sang UUID hoặc thay đổi prefix/delimiter.
-- Chuyển collection do thay đổi mô hình bucket/scope/collection.
-- Gộp hoặc tách miền dữ liệu khiến một document phải được nhận diện theo khóa khác.
-- Cần đổi mã nghiệp vụ từng được dùng trực tiếp làm key và không thể giữ alias làm lớp tương thích.
+- The legacy ID convention lacks a tenant namespace and risks collisions.
+- Switching from a business key to a UUID, or changing prefix/delimiter.
+- Moving collections due to a bucket/scope/collection redesign.
+- Merging or splitting data domains forces a document to be identified under a different key.
+- A business code used directly as the key must change and an alias compatibility layer is not viable.
 
-Lúc này phải lập **kế hoạch di chuyển dữ liệu** thay vì coi đó là một lần cập nhật trường Java.
+At that point, create a **data migration plan** rather than treating it as editing a Java field.
 
-## 6. Quy trình di chuyển an toàn: chuẩn bị trước khi copy
+## 6. Safe Migration Workflow: Prepare Before Copying
 
-Trước khi bắt đầu, cần xác định rõ:
+Before starting, clarify:
 
-| Câu hỏi | Tại sao quan trọng? |
+| Question | Why does it matter? |
 | --- | --- |
-| Document cũ nằm trong collection nào? | Hai collection có thể dùng cùng ID |
-| Document mới sẽ nằm ở đâu? | Cần quyền RBAC và cấu hình repository/template phù hợp |
-| Ai đang ghi vào key cũ? | Tránh lost update và bản sao lỗi thời |
-| Có document khác lưu ID cũ không? | Cần thay tham chiếu hoặc giữ alias |
-| TTL có đang áp dụng không? | Copy thiếu expiry có thể giữ dữ liệu quá lâu hoặc làm nó hết hạn sớm |
-| Có XATTR, binary payload, metadata đặc biệt không? | Copy riêng JSON body có thể bỏ sót dữ liệu |
-| Có yêu cầu giao dịch nguyên tử không? | Copy, đổi tham chiếu và xóa thường là nhiều thao tác |
-| Có client/service phiên bản cũ không? | Đường đọc cũ có thể tiếp tục phụ thuộc key cũ |
-| Retry và rollback thực hiện thế nào? | Tránh tạo bản sao mới sai hoặc xóa dữ liệu khi xảy ra lỗi |
+| Which collection holds the old document? | Two collections can share the same ID |
+| Where will the new document live? | Requires proper RBAC permissions and repository/template configuration |
+| Who is still writing to the old key? | Prevents lost updates and stale copies |
+| Do other documents store the old ID? | References must be updated or aliases maintained |
+| Is TTL in effect? | Copying without expiry can retain data too long or expire it prematurely |
+| Are there XATTRs, binary payloads, or special metadata? | Copying only the JSON body can drop data |
+| Is atomicity required? | Copy, reference updates, and delete usually span multiple operations |
+| Are older client/service versions running? | Legacy read paths may still depend on the old key |
+| How do retries and rollbacks work? | Prevents bad copies or data loss on errors |
 
-### 6.1. Chia migration thành các pha có điểm kiểm soát
+### 6.1. Split Migration into Checkpointed Phases
 
-1. **Khảo sát:** xác định quy tắc ID hiện tại, số lượng document, dữ liệu nhạy cảm, TTL và các hệ thống tham chiếu.
-2. **Định nghĩa hợp đồng v2:** prefix/namespace, delimiter, canonicalization, version, chính sách collision và test vectors.
-3. **Chuẩn bị đường đọc mới:** hỗ trợ đọc v2; trong giai đoạn chuyển tiếp có thể fallback đọc v1 sau khi đã xác minh quyền.
-4. **Kiểm soát writer:** tạm dừng ghi, chuyển writer về một luồng được kiểm soát hoặc dùng transaction/điều phối cập nhật phù hợp.
-5. **Copy có điều kiện:** đọc document nguồn và tạo document đích với chính sách chống ghi đè.
-6. **Xác minh:** so sánh dữ liệu, tham chiếu, quyền, TTL và đường đọc.
-7. **Cutover:** chuyển mọi writer/reader sang v2, theo dõi lỗi và độ lệch.
-8. **Dọn v1:** chỉ xóa sau khi dữ liệu đã được xác minh, các service cũ đã ngừng sử dụng hoặc còn lớp tương thích phù hợp.
+1. **Inventory:** determine current ID rules, document counts, sensitive data, TTLs, and referencing systems.
+2. **Define the v2 contract:** prefix/namespace, delimiter, canonicalization, version, collision policy, and test vectors.
+3. **Prepare the new read path:** support reading v2; during transition, optionally fall back to reading v1 after authorization checks.
+4. **Control writers:** pause writes, route writers through one controlled path, or use transactions/coordinated updates.
+5. **Conditional copy:** read the source document and create the target document with overwrite protection.
+6. **Verify:** compare data, references, permissions, TTL, and read paths.
+7. **Cutover:** switch all writers/readers to v2 and monitor errors and drift.
+8. **Clean up v1:** delete only after data is verified and old services are retired or covered by compatibility layers.
 
-Nếu không thể dừng ghi, bài toán trở nên khó hơn: cần bảo toàn **thứ tự thay đổi** và giải quyết cập nhật xảy ra sau lúc copy. Chỉ bật dual-write ở hai nơi mà không có cơ chế phối hợp lỗi/rollback có thể làm hai bản diverge.
+If writes cannot be paused, the problem is harder: you must preserve **update ordering** and reconcile changes occurring after the copy. Merely enabling dual-writes in two places without error coordination/rollback risks diverging copies.
 
-## 7. Ví dụ Java SDK: copy rồi remove trong cửa sổ ngừng ghi
+## 7. Java SDK Example: Copy Then Remove During a Write Freeze
 
-Giả sử ứng dụng đang bảo trì, **không còn writer nào cập nhật document nguồn**, source và target đều chứa JSON thông thường và tác vụ di chuyển được xác nhận chỉ áp dụng cho document không TTL, không XATTR cần chuyển.
+Assume the application is in maintenance mode, **no writers are updating the source document**, both source and target store standard JSON, and the migration applies only to documents with no TTL or XATTRs to carry over.
 
-Mã sau minh họa các thao tác KV cơ bản; đây **không phải** giao thức migration đủ an toàn cho hệ thống đang có ghi đồng thời.
+The code below illustrates basic KV primitives; it is **not** a complete migration protocol safe for live concurrent writes.
 
 ```java
 import com.couchbase.client.java.Collection;
@@ -216,69 +216,69 @@ public final class BasicKeyMove {
 
         if (oldKey.equals(newKey) && source == target) {
             throw new IllegalArgumentException(
-                    "Không được di chuyển sang cùng key trong cùng collection");
+                    "Cannot move to the same key in the same collection");
         }
 
-        // 1. Đọc document nguồn và CAS hiện tại.
+        // 1. Read the source document and its current CAS.
         GetResult found = source.get(oldKey);
         JsonObject content = found.contentAsObject();
 
-        // 2. Chỉ tạo mới nếu key đích chưa tồn tại.
-        // DocumentExistsException phải được xử lý ở tầng điều phối.
+        // 2. Create only if the target key does not exist yet.
+        // DocumentExistsException must be handled in the orchestration layer.
         target.insert(newKey, content);
 
-        // 3. Chỉ xóa nguồn nếu CAS vẫn đúng.
-        // Nếu CAS thay đổi, remove thất bại: phải xử lý bản sao đích
-        // đang tồn tại, tuyệt đối không xóa mù hay ghi đè dữ liệu.
+        // 3. Delete the source only if CAS still matches.
+        // If CAS changed, remove fails: handle the existing target copy,
+        // and never blindly delete or overwrite data.
         source.remove(oldKey, removeOptions().cas(found.cas()));
     }
 }
 ```
 
-**Giới hạn cố ý của ví dụ:**
+**Intentional limitations of this example:**
 
-- Không tự đảm bảo copy và remove là **atomic**.
-- Không giữ nguyên CAS: document mới có CAS mới.
-- Không chuyển TTL/expiry, XATTR hoặc mọi metadata khác một cách tự động.
-- `contentAsObject()` chỉ phù hợp khi nguồn là JSON object tương thích.
-- Nếu `target.insert` thành công nhưng `source.remove` thất bại, cả hai document có thể cùng tồn tại.
-- Nếu mất kết nối sau `insert`, lần retry thấy key đích tồn tại nhưng chưa biết có phải kết quả lần trước hay là document của thực thể khác; phải đối chiếu một identity/migration record ổn định.
-- Thử `source == target` chỉ so sánh object reference trong Java; ứng dụng thực tế phải xác minh **định danh collection vật lý** theo cấu hình, không dùng phép so sánh này như bảo vệ đầy đủ.
+- Does not make copy and remove **atomic** on its own.
+- Does not preserve CAS: the new document receives a new CAS.
+- Does not automatically transfer TTL/expiry, XATTRs, or other metadata.
+- `contentAsObject()` applies only when the source is a compatible JSON object.
+- If `target.insert` succeeds but `source.remove` fails, both documents can coexist.
+- If the connection drops after `insert`, a retry sees the target key exists without knowing whether it came from the previous attempt or another entity; reconcile against a stable identity/migration record.
+- `source == target` only compares Java object references; real applications must verify **physical collection identity** from configuration rather than relying on reference equality as a full guard.
 
-Để giảm rủi ro trên production, dùng quy trình điều phối có log migration, kiểm tra content/identity, khả năng retry có idempotency, và — khi đáp ứng yêu cầu — transaction Couchbase.
+To reduce risk in production, use an orchestration workflow with migration logs, content/identity verification, idempotent retries, and—where supported and within limits—Couchbase transactions.
 
-### 7.1. Vì sao cần kiểm tra CAS của nguồn?
+### 7.1. Why Check the Source's CAS?
 
-CAS là giá trị phiên bản do Couchbase cung cấp để phát hiện document bị thay đổi sau khi đọc. Với một writer khác:
+CAS is a version value provided by Couchbase to detect whether a document changed after being read. With a concurrent writer:
 
 ```text
-T0: Migrator đọc oldKey (CAS = 100)
-T1: Writer cập nhật oldKey (CAS = 101)
-T2: Migrator insert newKey với dữ liệu từ T0
-T3: Migrator cố remove oldKey với CAS = 100 -> xung đột
+T0: Migrator reads oldKey (CAS = 100)
+T1: Writer updates oldKey (CAS = 101)
+T2: Migrator inserts newKey with data from T0
+T3: Migrator attempts to remove oldKey with CAS = 100 -> conflict
 ```
 
-Việc `remove` thất bại giúp tránh xóa nhầm bản mới ở oldKey, nhưng **không tự sửa newKey vừa copy từ dữ liệu cũ**. Tác vụ di chuyển phải ghi nhận và hòa giải trạng thái, không chỉ bắt lỗi rồi coi như thành công.
+Having `remove` fail prevents accidentally deleting the newer version at `oldKey`, yet **it does not fix `newKey` that was copied from stale data**. The migration job must record and reconcile the state rather than catching the error and treating it as success.
 
-Trong Spring Data Couchbase, `@Version` thường tích hợp cơ chế kiểm soát phiên bản/CAS khi cập nhật entity. Không nhầm `@Version` với phiên bản quy tắc document key (v1/v2) và không cố giữ nguyên CAS giữa hai document khác ID.
+In Spring Data Couchbase, `@Version` integrates CAS version control when updating entities. Do not confuse `@Version` with key-format versions (v1/v2), and do not attempt to carry CAS values across two documents with different IDs.
 
-## 8. Giao dịch khi cần nhiều thao tác cùng thành công
+## 8. Transactions When Multiple Operations Must Succeed Together
 
-Couchbase hỗ trợ **distributed ACID transactions** trong những điều kiện và API được tài liệu hóa. Một luồng di chuyển có thể cần đọc document cũ, tạo document mới và xóa document cũ **trong cùng transaction** nếu đó là ranh giới nguyên tử bắt buộc và các thao tác/collection tham gia được hỗ trợ.
+Couchbase supports **distributed ACID transactions** under documented conditions and APIs. A migration flow can read the old document, create the new document, and remove the old document **within the same transaction** if that is a required atomic boundary and all participating operations/collections are supported.
 
-Tuy nhiên, không nên suy luận rằng “bật transaction” là xong toàn bộ migration:
+However, do not assume "turning on transactions" solves the entire migration:
 
-- Chỉ những thao tác **tham gia transaction** mới nằm trong ranh giới nguyên tử đó; event ngoài, cache, các hệ thống khác và các client cũ không tự được cập nhật.
-- Một số thuộc tính như expiry/TTL, XATTR, thao tác KV đặc biệt hoặc cấu hình durability có giới hạn/đường xử lý riêng cần kiểm tra theo phiên bản SDK.
-- Transaction có thể bị retry do xung đột; phần callback không được thực hiện side effect ngoài transaction một cách không-idempotent.
-- Nếu document đích đã tồn tại, cần xác định đó là kết quả retry hợp lệ hay va chạm với thực thể khác; không ghi đè mù.
-- Đối với chuyển đổi hàng loạt trên nhiều thực thể, một transaction khổng lồ thường không phù hợp. Cần chia batch và có điểm ghi nhận tiến độ.
+- Only operations **inside the transaction** share that atomic boundary; external events, caches, other systems, and old clients are not updated automatically.
+- Features such as expiry/TTL, XATTRs, specialized KV operations, or durability settings have specific constraints or handling paths to verify for your SDK version.
+- Transactions may retry on conflicts; transaction callbacks must not trigger non-idempotent external side effects.
+- If the target document already exists, determine whether it is from a valid retry or a collision with another entity; never overwrite blindly.
+- For bulk migration across many entities, one giant transaction is usually unsuitable. Split into batches and checkpoint progress.
 
-Trong ứng dụng Spring Data Couchbase, hãy chọn API giao dịch tương thích với **phiên bản Spring Data và Couchbase SDK thực tế**. Tài liệu này không giả định annotation transaction của JPA hay `@Transactional` bất kỳ sẽ tự biến chuỗi `findById` → `save` → `delete` thành một cuộc di chuyển nguyên tử.
+In a Spring Data Couchbase application, pick the transaction API compatible with your **actual Spring Data and Couchbase SDK versions**. This guide does not assume any arbitrary `@Transactional` or JPA transaction annotation automatically turns `findById` → `save` → `delete` into an atomic migration.
 
-### 8.1. Khi nào cần bù trừ (compensation)?
+### 8.1. When Is Compensation Needed?
 
-Nếu không thể dùng transaction cho toàn bộ phạm vi, thiết kế quy trình kiểu *saga* hoặc migration state machine:
+If a transaction cannot cover the whole scope, design a *saga* or migration state machine:
 
 ```text
 PLANNED
@@ -288,17 +288,17 @@ PLANNED
   -> VERIFIED
 ```
 
-Mỗi trạng thái cần quy tắc retry rõ ràng. Ví dụ:
+Each state needs clear retry rules. For example:
 
-- `TARGET_CREATED` nhưng chưa đổi tham chiếu: reader tiếp tục ưu tiên source; tác vụ có thể kiểm tra target rồi chạy tiếp.
-- `REFERENCES_SWITCHED` nhưng source còn tồn tại: không xóa vội nếu client cũ vẫn cần đọc; có thể giữ alias hoặc read fallback.
-- `SOURCE_RETIRED` nhưng phát hiện lỗi body: rollback chỉ an toàn nếu còn nguồn/bản sao/backup hợp lệ và writer đã được kiểm soát.
+- `TARGET_CREATED` before references switch: readers continue preferring source; the job can verify target and resume.
+- `REFERENCES_SWITCHED` while source remains: do not rush to delete if legacy clients still read it; keep an alias or fallback read.
+- `SOURCE_RETIRED` when a body error is discovered: rollback is safe only if a valid source/backup copy exists and writers are controlled.
 
-Lưu trạng thái ở nơi đủ bền vững và có định danh công việc `migrationId`; cùng một batch chạy lại không được ngẫu nhiên tạo một key mới.
+Persist migration state durably with a job identifier `migrationId`; re-running the same batch must never randomly generate a new key.
 
-## 9. Spring Data Couchbase: giữ `@Id` bất biến trong entity
+## 9. Spring Data Couchbase: Keeping `@Id` Immutable in the Entity
 
-Một mẫu entity gắn khóa thay thế ổn định:
+An entity template using a stable surrogate key:
 
 ```java
 import java.time.Instant;
@@ -342,7 +342,7 @@ public class OrderDocument {
 }
 ```
 
-ID **không có setter**, còn mã hiển thị có phương thức cập nhật riêng. Điều này không ngăn hoàn toàn mọi hình thức can thiệp qua reflection/mapping, nhưng giúp thiết kế object model thể hiện đúng ý định.
+The ID has **no setter**, whereas the display code has a dedicated update method. This does not block every possible reflection/mapping change, but makes the object model express intent clearly.
 
 Repository:
 
@@ -354,7 +354,7 @@ public interface OrderRepository
 }
 ```
 
-Đọc và đổi mã hiển thị:
+Reading and updating the display code:
 
 ```java
 public void updateDisplayCode(OrderRepository repository,
@@ -368,30 +368,30 @@ public void updateDisplayCode(OrderRepository repository,
 }
 ```
 
-Đoạn code giả định tầng gọi đã xác minh quyền truy cập document và `newCode` hợp lệ. Cơ chế `@Version` có thể phát hiện xung đột cập nhật trên entity được Spring Data quản lý; ứng dụng phải xử lý lỗi phiên bản và retry có kiểm soát nếu cần. Nếu mã hiển thị phải duy nhất theo tenant, chỉ `save` body mới **không tự đảm bảo** điều đó: phải có quy tắc ghi độc lập để quản lý uniqueness.
+This code assumes the caller has already verified access to the document and validated `newCode`. `@Version` can detect update conflicts on entities managed by Spring Data; the application must handle version errors and perform controlled retries if needed. If display codes must be unique per tenant, merely calling `save` on the updated body **does not enforce that**: a separate write rule must govern uniqueness.
 
-### 9.1. Cách không nên làm
+### 9.1. What Not to Do
 
 ```java
-// Không nên coi thay @Id là thao tác rename document.
-order.setId("order::acme::NEW-CODE"); // giả định có setter
+// Do not treat changing @Id as a document rename operation.
+order.setId("order::acme::NEW-CODE"); // assuming a setter exists
 repository.save(order);
 ```
 
-Đoạn trên minh họa **anti-pattern**, không phải code được khuyến nghị. Document cũ không tự bị xóa; bộ nhớ cache, tham chiếu, sự kiện và các writer khác vẫn có thể trỏ tới oldKey.
+This illustrates an **anti-pattern**, not recommended code. The old document is not removed automatically; caches, references, events, and other writers may still point to `oldKey`.
 
-Nếu cần đổi ID thật sự, tạo một **entity mới** hoặc document mới ở đích và dùng một workflow migration có kiểm soát.
+If the ID truly must change, create a **new entity** or target document and run a controlled migration workflow.
 
-## 10. Bản ghi phụ: alias/redirect để giảm ảnh hưởng với client cũ
+## 10. Auxiliary Records: Aliases/Redirects to Minimize Impact on Legacy Clients
 
-Một cách chuyển đổi ít phá vỡ là giữ **stable ID** và cung cấp ánh xạ từ mã cũ hoặc key cũ:
+A less disruptive transition keeps a **stable ID** and provides a mapping from old codes or old keys:
 
 ```text
-Client cũ -> key alias -> stable document ID -> Order
-Client mới -------------------------------> Order
+Old client -> key alias -> stable document ID -> Order
+New client --------------------------------> Order
 ```
 
-Ví dụ JSON alias:
+Example alias JSON:
 
 ```json
 {
@@ -403,74 +403,74 @@ Ví dụ JSON alias:
 }
 ```
 
-Quy tắc vận hành:
+Operational rules:
 
-1. Alias phải trỏ một cách có chủ đích đến **ID mục tiêu được xác thực**; không cho phép người gọi tùy ý cung cấp `targetKey` để vượt kiểm tra tenant.
-2. Tránh chuỗi alias chồng lên nhau như `A → B → C → D`; ưu tiên alias trỏ trực tiếp tới stable ID.
-3. Có chính sách TTL/giữ lại alias dựa trên tuổi đời client, log và mục tiêu tương thích.
-4. Không coi alias là một bản sao dữ liệu nghiệp vụ đầy đủ.
-5. Nếu xóa/thay target, cập nhật hoặc vô hiệu hóa alias phù hợp; không để alias trỏ đến tài liệu không còn hợp lệ.
-6. Đo lường tần suất client vẫn gọi key cũ để biết khi nào có thể dừng hỗ trợ.
+1. Aliases must point deliberately to **authorized target IDs**; never let callers supply arbitrary `targetKey` values to bypass tenant checks.
+2. Avoid chained aliases like `A → B → C → D`; point aliases directly to the stable ID.
+3. Set an alias TTL/retention policy based on client lifecycles, logs, and compatibility targets.
+4. Do not treat an alias as a complete copy of business data.
+5. If the target is deleted or replaced, update or invalidate the alias accordingly; never leave aliases pointing to invalid documents.
+6. Measure how often clients still call old keys to know when legacy support can be retired.
 
-Nếu dùng alias để bảo đảm mã nghiệp vụ duy nhất, thao tác cấp alias phải có ngữ nghĩa chống ghi đè (thường dùng `insert`) và việc đồng bộ alias–document cần transaction hoặc cơ chế bù trừ thích hợp.
+If aliases enforce business-code uniqueness, alias creation must use overwrite-preventing writes (typically `insert`) and alias–document synchronization needs transactions or appropriate compensation.
 
-## 11. Đổi collection khác với đổi document key
+## 11. Changing Collections Differs from Changing Document Keys
 
-Một tài liệu có thể chuyển từ `commerce.sales.orders` sang `commerce.archive.orders` mà **giữ nguyên chuỗi ID**, nhưng đó vẫn là hai document vật lý khác nhau:
+A document can move from `commerce.sales.orders` to `commerce.archive.orders` while **keeping the exact same ID string**, yet those are still two distinct physical documents:
 
 ```text
 SOURCE: commerce.sales.orders   / order::acme::o-101
 TARGET: commerce.archive.orders / order::acme::o-101
 ```
 
-Với Spring Data Couchbase:
+With Spring Data Couchbase:
 
-- Repository gắn với collection nguồn sẽ không tự nhìn thấy document ở collection đích.
-- `CouchbaseTemplate`/SDK cần chỉ rõ bucket, scope, collection của từng thao tác.
-- Quyền đọc/ghi trên collection đích phải được cấp phù hợp.
-- Các query SQL++ và chỉ mục được thiết kế cho collection nguồn **không tự chuyển** sang collection đích.
-- Chính sách TTL, backup, lifecycle hoặc chức năng operational khác có thể khác giữa hai collection.
+- A repository bound to the source collection will not automatically see documents in the target collection.
+- `CouchbaseTemplate`/SDK calls must explicitly target each operation's bucket, scope, and collection.
+- Read/write permissions on the target collection must be granted appropriately.
+- SQL++ queries and indexes built for the source collection **do not move automatically** to the target collection.
+- TTL, backup, lifecycle, or other operational policies may differ between the two collections.
 
-Nếu đồng thời đổi cả collection và key, cần theo dõi đầy đủ bộ `(sourceCollection, oldKey) → (targetCollection, newKey)`. Chỉ lưu hai chuỗi key không đủ cho một sổ migration chính xác.
+If both collection and key change at the same time, track the full tuple `(sourceCollection, oldKey) → (targetCollection, newKey)`. Storing only two key strings is insufficient for an accurate migration ledger.
 
-### 11.1. Di chuyển tenant
+### 11.1. Tenant Migration
 
-Nếu key chứa tenant, ví dụ `order::acme::o-101`, việc chuyển một đơn sang tenant khác có thể đòi đổi key thành `order::globex::o-101`. Nhưng đây còn là thay đổi ranh giới quyền sở hữu dữ liệu.
+If a key contains the tenant, such as `order::acme::o-101`, moving an order to another tenant may require changing the key to `order::globex::o-101`. More importantly, that changes data ownership boundaries.
 
-Trước khi di chuyển phải xác nhận:
+Before migrating, confirm:
 
-- Nghiệp vụ thực sự cho phép thay tenant của thực thể.
-- Caller được phép thao tác trên cả nguồn và đích.
-- Tài liệu liên quan, audit và các tham chiếu không bị “mồ côi”.
-- Truy vấn SQL++ và dữ liệu body không còn gắn tenant cũ ngoài ý muốn.
+- Business rules genuinely allow transferring the entity across tenants.
+- The caller is authorized on both source and target tenants.
+- Related documents, audit trails, and references are not orphaned.
+- SQL++ queries and body fields do not retain the old tenant inadvertently.
 
-Trong nhiều hệ thống, **không nên** cho phép một đơn hàng chuyển tenant; có thể cần tạo một thực thể mới theo quy tắc nghiệp vụ thay vì đổi định danh.
+In many systems, an order **should not** be allowed to switch tenants; creating a new entity under business rules may be required instead of changing identity.
 
-## 12. TTL, CAS, XATTR và metadata khi copy
+## 12. TTL, CAS, XATTRs, and Metadata During Copy
 
-Di chuyển một document không chỉ là copy JSON:
+Moving a document is more than copying JSON:
 
-| Thành phần | Điều cần làm rõ |
+| Component | What to clarify |
 | --- | --- |
-| **Body** | JSON object, array hay binary? Copy bằng đúng kiểu dữ liệu |
-| **CAS** | CAS thuộc phiên bản của document; document đích nhận CAS mới |
-| **TTL/expiry** | Lấy expiry nguồn khi cần và áp dụng chính sách tương đương cho đích |
-| **XATTR** | Nếu ứng dụng dựa vào extended attributes, phải có bước chuyển phù hợp |
-| **Trường `@Version`** | Không nhầm giá trị CAS của source với metadata cho target |
-| **Indexes** | Chỉ mục thuộc collection và dữ liệu body, không tự copy cùng document |
-| **Durability** | Tùy mức đảm bảo ghi/xóa yêu cầu; không suy ra tất cả bước bền vững như nhau |
-| **Tham chiếu ngoại** | ID cũ có thể xuất hiện trong body của document khác, cache, event |
-| **Bảo mật** | Quyền đọc source và ghi target phải phù hợp RBAC, tránh lộ dữ liệu giữa tenant |
+| **Body** | JSON object, array, or binary? Copy using the matching data type |
+| **CAS** | CAS belongs to a document's version; the target document gets a new CAS |
+| **TTL/expiry** | Read source expiry when needed and apply the equivalent policy on target |
+| **XATTR** | If the application relies on extended attributes, include an explicit transfer step |
+| **`@Version` field** | Do not confuse source CAS with target entity metadata |
+| **Indexes** | Indexes belong to collections and body fields; they do not copy with the document |
+| **Durability** | Depends on required write/delete guarantees; do not assume all steps share the same durability |
+| **External references** | The old ID may appear in other documents' bodies, caches, and events |
+| **Security** | Source read and target write permissions must align with RBAC, preventing cross-tenant leaks |
 
-Ví dụ document nguồn còn 30 phút TTL. Nếu code chỉ `get(oldKey)` và `insert(newKey, body)` mà không truyền expiry, document đích có thể tồn tại theo chính sách mặc định khác hoàn toàn. Nếu chỉ đặt TTL “30 phút từ bây giờ” sau một quá trình copy kéo dài, thời điểm hết hạn cũng có thể bị kéo dài ngoài dự kiến.
+For example, suppose the source document has 30 minutes of TTL remaining. If code only calls `get(oldKey)` and `insert(newKey, body)` without passing expiry, the target document may persist under a completely different default policy. Setting TTL to "30 minutes from now" after a long copy job can also extend expiration unintentionally.
 
-Để giữ đúng thời điểm hết hạn, cần **đọc và bảo toàn expiry thực tế** qua API phù hợp, rồi chọn cách thiết lập trên target tương ứng. Cũng phải kiểm tra document có thể hết hạn trong lúc migration hay không. Không mặc định các tùy chọn preserve-expiry của cập nhật **cùng document** áp dụng nguyên xi cho việc insert một key mới.
+To preserve the exact expiration time, **read and carry over the actual expiry** via the appropriate API, then configure the target accordingly. Also account for documents expiring mid-migration. Do not assume preserve-expiry options meant for updating **the same document** apply unchanged when inserting under a new key.
 
-## 13. SQL++ khi cần truy xuất theo mã đã đổi
+## 13. SQL++ When Lookup by Changed Business Code Is Needed
 
-Nếu chọn document ID là UUID bất biến, những mã nghiệp vụ có thể đổi vẫn cần được truy vấn.
+When the document ID is an immutable UUID, mutable business codes still need to be queryable.
 
-Ví dụ document Order lưu:
+Suppose an Order document stores:
 
 ```json
 {
@@ -482,7 +482,7 @@ Ví dụ document Order lưu:
 }
 ```
 
-Tạo chỉ mục minh họa:
+Create an illustrative index:
 
 ```sql
 -- Bucket commerce, scope sales, collection orders.
@@ -492,7 +492,7 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Tra cứu qua SQL++:
+Look up via SQL++:
 
 ```sql
 SELECT META(o).id AS documentId,
@@ -502,135 +502,135 @@ WHERE o.tenantId = $tenantId
   AND o.displayOrderCode = $displayOrderCode;
 ```
 
-Ứng dụng **bind tham số** `$tenantId`, `$displayOrderCode` bằng query API, không nối trực tiếp dữ liệu client vào câu SQL++. Index cho phép truy vấn theo mã nhưng **không tự tạo unique constraint** như một unique index quan hệ.
+The application **binds parameters** `$tenantId` and `$displayOrderCode` via the query API rather than concatenating client input into SQL++. The index enables querying by code, yet **does not create a unique constraint** like a relational unique index.
 
-Chọn mức scan consistency phù hợp nếu truy vấn phải nhìn thấy thay đổi ngay sau ghi; khi đã biết ID, KV `findById` thường là đường đọc trực tiếp hơn. Khi chuyển document sang collection khác, phải tạo/điều chỉnh chỉ mục ở đúng collection đích và cập nhật đường query tương ứng.
+Choose an appropriate scan consistency level if queries must reflect changes right after writes; when the ID is already known, KV `findById` is usually the more direct read path. When moving documents to another collection, create/adjust indexes on the target collection and update query paths accordingly.
 
-## 14. Zero-downtime migration: đừng đánh giá thấp writer cũ
+## 14. Zero-Downtime Migration: Never Underestimate Legacy Writers
 
-Nếu ứng dụng không thể dừng ghi, cần tính đến trường hợp:
+If the application cannot pause writes, account for this race:
 
 ```text
 T0: copy oldKey -> newKey
-T1: service phiên bản cũ ghi oldKey
-T2: service phiên bản mới ghi newKey
-T3: hai bản chứa dữ liệu khác nhau
+T1: old service version writes oldKey
+T2: new service version writes newKey
+T3: the two copies hold divergent data
 ```
 
-Chỉ cho phép *dual-read* không giải quyết được **dual-write divergence**. Có một số chiến lược thiết kế cần cân nhắc:
+Allowing *dual-read* alone does not solve **dual-write divergence**. Consider these design strategies:
 
-- **Chuyển writer về một điểm chính** trước khi copy; mọi cập nhật sau đó đi qua lớp điều phối để ghi đúng phiên bản authoritative.
-- **Đọc tương thích:** reader ưu tiên newKey, fallback oldKey trong giai đoạn chuyển đổi, nhưng cần quy tắc xác định nguồn sự thật.
-- **Change capture/đồng bộ thay đổi:** chỉ sử dụng khi có cơ chế theo dõi phiên bản, thứ tự và xử lý trùng/mất event đáng tin cậy; không chép mù các cập nhật đến muộn.
-- **Transaction cho nhóm thao tác đủ nhỏ:** nếu đáp ứng giới hạn và API hỗ trợ, có thể giữ một số thay đổi cùng ranh giới nguyên tử.
-- **Maintenance window:** giải pháp đơn giản và dễ chứng minh hơn khi lượng dữ liệu không lớn hoặc không đòi hoàn toàn liên tục.
+- **Route writers to one primary path** before copying; subsequent updates go through an orchestration layer writing to the authoritative version.
+- **Compatibility reads:** readers prefer `newKey` and fall back to `oldKey` during transition, with clear rules defining the source of truth.
+- **Change capture / change sync:** use only with reliable version tracking, ordering, and duplicate/missing-event handling; never blindly copy late updates.
+- **Transactions for small enough operation groups:** if within limits and supported by the API, keep a set of changes inside an atomic boundary.
+- **Maintenance window:** simpler and easier to prove correct when data volume is modest or full zero-downtime is not required.
 
-Giải pháp tốt nhất phụ thuộc SLA, lượng dữ liệu, số dịch vụ và khả năng điều phối writer. Một “script copy nhanh” không đủ để chứng minh migration không mất dữ liệu.
+The best approach depends on SLAs, data volume, service count, and writer coordination capabilities. A "quick copy script" is not enough to prove zero data loss.
 
-### 14.1. Reactive API và retry
+### 14.1. Reactive APIs and Retries
 
-Với `ReactiveCouchbaseRepository` hoặc Reactor, phép retry/resubscription có thể làm callback được thực thi lại. Nếu quy trình migration tạo ngẫu nhiên `newKey` bên trong mỗi lần chạy lại, cùng một migration có thể sinh ra nhiều document đích.
+With `ReactiveCouchbaseRepository` or Reactor, retries/resubscriptions can re-execute callbacks. If migration code randomly generates `newKey` inside each retry attempt, a single migration can create multiple target documents.
 
-Cần xác định `newKey` **một lần theo migrationId**, truyền lại cùng giá trị qua retry, và làm mỗi trạng thái có thể chạy lại an toàn. Đây là bài toán idempotency ở cấp workflow, không tự được giải quyết khi đổi từ API blocking sang reactive.
+Determine `newKey` **once per `migrationId`**, pass the same value across retries, and make every state safe to re-execute. This is workflow-level idempotency, not something solved automatically by switching from blocking to reactive APIs.
 
-## 15. Các tình huống lựa chọn phương án
+## 15. Strategy Selection Scenarios
 
-| Tình huống | Phương án thường hợp lý | Cần đặc biệt chú ý |
+| Scenario | Usually sensible approach | Special points to watch |
 | --- | --- | --- |
-| Customer đổi email | Giữ UUID làm ID; cập nhật body và ánh xạ email | Uniqueness email, PII và giao dịch |
-| Đơn hàng đổi mã hiển thị | Giữ stable ID; query/alias theo mã | Client cũ và cache theo mã |
-| Key v1 thiếu tenant | Migration sang v2 có namespace | Va chạm khi hai tenant từng dùng cùng key |
-| Chuyển document sang archive collection | Copy/move có điều phối | TTL, RBAC, chỉ mục và đường đọc mới |
-| Cập nhật courseProgress có khóa ghép bất biến | Giữ key, cập nhật nội dung với CAS | Không đổi `courseId` nếu đó là danh tính tiến độ |
-| Chuyển owner tenant | Quyết định nghiệp vụ trước, sau đó migration hoặc tạo thực thể mới | Quyền truy cập, audit và tham chiếu |
-| Chuyển key nghiệp vụ sang UUID | Tạo ID bền vững, alias và migration | Retry, tương thích API, giữ mã cũ |
-| Đổi delimiter `.` thành `::` | Migration versioned key format | Reader/writer chạy hai phiên bản |
+| Customer changes email | Keep UUID as ID; update body and email mapping | Email uniqueness, PII, and transactions |
+| Order changes display code | Keep stable ID; query/alias by code | Legacy clients and caches keyed by code |
+| v1 key missing tenant | Migrate to namespaced v2 | Collisions where two tenants used the same key |
+| Move document to archive collection | Coordinated copy/move | TTL, RBAC, new indexes, and read paths |
+| Update `courseProgress` with immutable composite key | Keep key, update content with CAS | Do not change `courseId` if it defines progress identity |
+| Change owner tenant | Decide business rule first, then migrate or create new entity | Access rights, audit, and references |
+| Move from business key to UUID | Issue durable IDs, aliases, and migration | Retries, API compatibility, preserving old code |
+| Change `.` delimiter to `::` | Versioned key-format migration | Readers/writers running two versions |
 
-### 15.1. Ví dụ kế hoạch chuyển key v1 sang v2
+### 15.1. Example Plan for Migrating v1 Keys to v2
 
-Bản cũ:
+Old format:
 
 ```text
 v1 = order.<tenant>.<externalCode>
 ```
 
-Bản mới:
+New format:
 
 ```text
 v2 = order::<tenant>::<orderUuid>
 ```
 
-Một kế hoạch phù hợp có thể là:
+A suitable plan might be:
 
-1. Cấp một `orderUuid` bất biến cho từng order, lưu trong body và mapping v1→v2.
-2. Xác minh không có hai document v1 khác nhau bị ánh xạ vào cùng UUID/ID v2.
-3. Triển khai reader hỗ trợ cả hai định dạng; không tự coi bất kỳ oldKey nào là an toàn nếu chưa kiểm tra quyền.
-4. Đóng hoặc điều phối writer v1, chuyển dữ liệu sang v2 có ghi trạng thái.
-5. Chuyển những hệ thống tham chiếu hoặc mã hóa oldKey; dùng alias khi cần.
-6. Xác minh số lượng, nội dung, expiry, đọc thực tế và lỗi qua các service.
-7. Loại bỏ v1 khi đã đủ điều kiện; lưu nhật ký audit và kế hoạch phục hồi.
+1. Issue an immutable `orderUuid` for each order, storing it in the body and a `v1 -> v2` mapping.
+2. Verify no two distinct v1 documents map to the same v2 UUID/ID.
+3. Deploy readers supporting both formats; never treat any `oldKey` as safe without authorization checks.
+4. Stop or coordinate v1 writers, and migrate data to v2 with state tracking.
+5. Switch systems referencing or encoding `oldKey`; use aliases where needed.
+6. Verify counts, bodies, expiry, live reads, and errors across services.
+7. Retire v1 once exit criteria are met; retain audit logs and recovery plans.
 
-## 16. Kiểm thử migration và khả năng rollback
+## 16. Testing Migration and Rollback Readiness
 
-| Kiểm thử | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| Target chưa tồn tại, source ổn định | Tạo target đúng và xác minh được |
-| Target đã tồn tại từ migration hợp lệ | Nhận diện cùng thực thể; retry tiếp tục an toàn |
-| Target tồn tại nhưng thuộc thực thể khác | Dừng và báo collision, không overwrite |
-| Source thay đổi sau lúc đọc | CAS phát hiện xung đột; không xóa source |
-| Lỗi mạng sau `target.insert` | Có thể xác định target đã được tạo mà không sinh key ngẫu nhiên mới |
-| Lỗi trước khi xóa source | Có trạng thái xử lý lại; không cho hai writer độc lập |
-| TTL còn rất ngắn | Có chính sách copy/skip/expiry chính xác |
-| JSON chứa XATTR hoặc payload đặc biệt | Có cơ chế chuyển phù hợp, không chỉ copy body |
-| Client cũ tiếp tục truy cập key cũ | Có fallback/alias hoặc thông báo lỗi được kiểm soát |
-| Di chuyển qua collection | Repo/query/RBAC/index trỏ đúng đích |
-| Thay mã nghiệp vụ nhưng stable ID giữ nguyên | Chỉ cập nhật body và ánh xạ, không thay ID |
-| Rollback sau cutover | Có bản sao/backup và cơ chế hòa giải thay đổi sau cutover |
+| Target absent, source stable | Target created accurately and verified |
+| Target already exists from a valid migration | Recognized as the same entity; retry continues safely |
+| Target exists but belongs to a different entity | Halts and reports collision; never overwrites |
+| Source changes after read | CAS detects conflict; source is not deleted |
+| Network error after `target.insert` | Can confirm target was created without generating a new random key |
+| Failure before deleting source | State allows safe retry; no two independent writers |
+| Very short remaining TTL | Accurate copy/skip/expiry policy applied |
+| JSON with XATTRs or special payloads | Proper transfer mechanism beyond copying body alone |
+| Legacy client keeps accessing old key | Controlled fallback/alias or explicit error response |
+| Cross-collection move | Repositories/queries/RBAC/indexes target the destination |
+| Business code changes while stable ID stays fixed | Only body and lookup mapping update; ID stays unchanged |
+| Rollback after cutover | Valid backups and reconciliation for post-cutover changes |
 
-### 16.1. Bài tập thực hành
+### 16.1. Practice Exercise
 
-Một ứng dụng SaaS dùng key:
+A SaaS application uses keys:
 
 ```text
 customer::<tenantId>::<email>
 ```
 
-Ứng dụng muốn chuyển thành:
+The application wants to migrate to:
 
 ```text
 customer::<tenantId>::<customerUuid>
 ```
 
-Trong lúc chuyển đổi, khách hàng vẫn có thể đổi email, một số service chỉ biết key cũ và hai tenant có thể cùng một địa chỉ email.
+During migration, customers can still change their emails, some services only know old keys, and two tenants can share the same email address.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Chỉ ra vì sao dùng email làm document ID kém ổn định và có rủi ro lộ thông tin.
-2. Thiết kế cơ chế cấp UUID bất biến cho từng customer, xử lý retry.
-3. Đề xuất alias `email → customerUuid` và cách chống hai customer cùng email trong một tenant.
-4. Nêu các pha migration để không mất cập nhật khi khách đổi email trong lúc copy.
-5. Quy định kiểm tra TTL, CAS, tham chiếu, index và rollback.
+1. Explain why using email as a document ID is unstable and risks leaking sensitive information.
+2. Design immutable UUID issuance per customer with retry handling.
+3. Propose an `email -> customerUuid` alias and how to prevent two customers sharing an email within a tenant.
+4. Outline migration phases so updates are not lost if a customer changes email mid-copy.
+5. Specify checks for TTL, CAS, references, indexes, and rollback.
 
-**Gợi ý:** cấp và lưu UUID ổn định; dùng tenant làm namespace theo collection đã chọn; xây dựng alias/giữ chỗ email bằng dạng định danh an toàn, tránh lộ PII. Điều phối writer trước cutover hoặc dùng transaction/protocol phù hợp; không chỉ sao chép JSON rồi xóa source. Hỗ trợ reader cũ có kiểm soát trong thời gian chuyển đổi, đối chiếu identity của target và chỉ loại bỏ key cũ sau khi xác minh.
+**Hint:** issue and persist stable UUIDs; scope tenants via namespaces within the chosen collection; build email aliases/reservations using safe opaque identifiers to avoid exposing PII. Coordinate writers before cutover or use a supported transaction/protocol rather than blindly copying JSON and deleting the source. Support legacy readers cleanly during transition, verify target identity, and remove old keys only after verification.
 
-## 17. Checklist trước khi đổi key trên dữ liệu thật
+## 17. Checklist Before Changing Keys on Live Data
 
-1. Đã chứng minh **không thể chỉ sửa thuộc tính trong body** mà giữ nguyên ID?
-2. Hợp đồng key v2 có phạm vi duy nhất, delimiter, chuẩn hóa và kiểm soát byte length rõ ràng?
-3. Đã kiểm tra quyền tenant và bucket/scope/collection nguồn–đích?
-4. Đã biết toàn bộ writer, reader, job, event và document tham chiếu ID cũ?
-5. Đã chọn một nguồn sự thật, tránh hai writer độc lập trong thời gian chuyển?
-6. Tác vụ copy có `migrationId` ổn định, kiểm tra identity và `insert-if-absent` tại target?
-7. Có xử lý source thay đổi sau lúc đọc, lỗi CAS và target tạo thành công nhưng source chưa xóa?
-8. Có kế hoạch giữ nguyên hoặc điều chỉnh có chủ đích TTL, XATTR, loại body, durability?
-9. Có giải pháp giao dịch hoặc bù trừ phù hợp với số document và SLA?
-10. Đã cập nhật repository, `CouchbaseTemplate`, reactive reader và query SQL++ ở đích?
-11. Đã cập nhật alias/lookup, cache, event, URL hoặc các tham chiếu cần thiết?
-12. Đã thử retry, mất mạng giữa hai bước, collision key đích và rollback?
-13. Đã thiết lập quan sát: số lượng copy, lỗi đọc, số writer cũ, data mismatch và tần suất fallback?
-14. Có tiêu chí cụ thể để ngừng hỗ trợ oldKey và xóa dữ liệu cũ?
-15. Đã kiểm tra backup/khả năng khôi phục trước khi thay đổi hàng loạt?
+1. Have you proved you **cannot simply update attributes in the body** while keeping the ID unchanged?
+2. Does the v2 key contract clearly define uniqueness scope, delimiter, normalization, and byte-length checks?
+3. Have you verified tenant permissions and source/target bucket/scope/collection?
+4. Have you identified all writers, readers, jobs, events, and documents referencing the old ID?
+5. Have you designated one source of truth, avoiding two independent writers during transition?
+6. Does the copy job use a stable `migrationId`, identity verification, and `insert-if-absent` at the target?
+7. Do you handle source mutations after read, CAS failures, and target-created/source-not-deleted states?
+8. Is there a deliberate plan to preserve or adjust TTL, XATTRs, body types, and durability?
+9. Do you have a transaction or compensation strategy matched to document count and SLA?
+10. Have you updated repositories, `CouchbaseTemplate`, reactive readers, and SQL++ queries at the destination?
+11. Have you updated aliases/lookups, caches, events, URLs, and needed references?
+12. Have you tested retries, mid-flight network drops, target key collisions, and rollback?
+13. Is observability in place for copy counts, read errors, legacy writers, data mismatches, and fallback rates?
+14. Are there explicit exit criteria before stopping `oldKey` support and deleting old data?
+15. Have backups and restore procedures been verified before bulk changes?
 
-## Kết luận
+## Conclusion
 
-Trong Spring Data Couchbase, document ID nên được xem là **bất biến trong vòng đời của thực thể**. Khi một email, SKU hay mã hiển thị thay đổi, ưu tiên giữ stable ID và cập nhật thuộc tính nghiệp vụ hoặc ánh xạ alias. Nếu buộc phải đổi key hoặc chuyển collection, hãy coi đó là **migration gồm nhiều thao tác**, không phải sửa `@Id` rồi gọi `save`. Quy trình đúng cần kiểm soát writer, xác minh identity, ngữ nghĩa `insert`, CAS, TTL, tham chiếu, giao dịch hoặc bù trừ, truy vấn SQL++ và khả năng retry/rollback. Thiết kế này giúp tầng dữ liệu Couchbase ổn định ngay cả khi quy tắc đặt tên và cấu trúc hệ thống thay đổi.
+In Spring Data Couchbase, document IDs should be treated as **immutable over the entity's lifecycle**. When an email, SKU, or display code changes, prefer keeping a stable ID and updating business attributes or alias mappings. If changing keys or moving collections is unavoidable, treat it as a **multi-step migration**, not an `@Id` edit followed by `save`. A sound process coordinates writers, verifies identity, applies `insert` semantics, handles CAS, TTL, references, transactions or compensation, SQL++ queries, and retry/rollback paths. This keeps the Couchbase data layer stable even as naming rules and system structure evolve.

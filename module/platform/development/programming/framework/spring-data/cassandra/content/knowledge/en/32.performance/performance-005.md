@@ -1,20 +1,20 @@
-# Điều chỉnh fetch size, giới hạn kết quả và đọc tiếp có kiểm soát
+# Tuning Fetch Size, Result Limits, and Controlled Pagination
 
-Một endpoint liệt kê lịch sử giao dịch có thể chỉ hiển thị 20 dòng trên màn hình, nhưng nếu tầng lưu trữ đọc cả hàng trăm nghìn bản ghi rồi mới cắt danh sách trong Java, ứng dụng vẫn chịu chi phí mạng, CPU, bộ nhớ và độ trễ rất lớn. Với **Spring Data Cassandra**, vấn đề còn nghiêm trọng hơn khi dữ liệu nằm trên nhiều replica và được phân vùng theo partition key: thao tác đọc sai có thể đẩy tải lên các partition quá lớn hoặc gây nhiều round trip tới Cassandra.
+An endpoint listing transaction history may display only 20 rows on screen, yet if the storage layer reads hundreds of thousands of records before slicing the list in Java, the application still pays massive network, CPU, memory, and latency costs. With **Spring Data Cassandra**, the problem is even sharper because data lives across multiple replicas and is partitioned by partition key: an improper read can pile load onto oversized partitions or trigger numerous round-trips to Cassandra.
 
-Trong chương **Hiệu năng**, bài này tập trung vào ba nút điều khiển có ý nghĩa khác nhau:
+In the **Performance** chapter, this lesson focuses on three distinct control knobs:
 
-1. **Fetch size / page size:** mỗi lượt truy xuất từ Cassandra chuyển về tối đa bao nhiêu hàng, tùy giới hạn thực tế của driver/server.
-2. **Giới hạn kết quả:** một truy vấn và một HTTP request được phép đọc, trả tối đa bao nhiêu hàng.
-3. **Đọc tiếp có kiểm soát:** chỉ tải trang tiếp theo khi thật sự cần, bảo toàn paging state, phân vùng và điều kiện truy vấn, đồng thời chặn các vòng lặp đọc vô hạn.
+1. **Fetch size / page size:** the maximum number of rows transferred from Cassandra per fetch, subject to actual driver/server limits.
+2. **Result limits:** the maximum number of rows a single query and a single HTTP request are allowed to read and return.
+3. **Controlled pagination:** fetching the next page only when genuinely needed, preserving paging state, partition context, and query predicates while preventing unbounded read loops.
 
-Mục tiêu không phải cứ chọn fetch size càng nhỏ càng tốt. Cần cân bằng giữa thời gian phản hồi, số chuyến mạng, bộ nhớ, độ lớn của mỗi hàng, mức độ song song và đặc tính phân tán của Apache Cassandra.
+The goal is not simply to pick the smallest possible fetch size. You must balance response time, network round-trips, memory, row size, concurrency level, and Apache Cassandra's distributed behavior.
 
-## 1. Bắt đầu từ truy vấn và partition key
+## 1. Start from the Query and Partition Key
 
-Giả sử ứng dụng lưu hoạt động của tài khoản theo tháng. API cần lấy các sự kiện mới nhất của **một tài khoản trong một tháng**, có thể bấm “Xem thêm”.
+Suppose an application stores account activity by month. The API needs to fetch the newest events for **one account in a given month**, with a "Load more" action.
 
-Một bảng được thiết kế theo truy vấn này:
+A table designed for this query:
 
 ```sql
 CREATE TABLE events_by_account_month (
@@ -33,14 +33,14 @@ CREATE TABLE events_by_account_month (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-Ý nghĩa của schema:
+Meaning of this schema:
 
-- `(tenant_id, account_id, month_bucket)` là **composite partition key**. Phần lọc dữ liệu phải cung cấp đầy đủ ba giá trị này.
-- `occurred_at` và `event_id` là **clustering columns**, giúp dữ liệu sắp xếp theo thời gian giảm dần, sau đó theo ID để xác định thứ tự giữa các sự kiện trùng thời điểm.
-- `month_bucket`, ví dụ `2026-11`, hạn chế một tài khoản tăng trưởng thành partition vô hạn. Tháng vẫn có thể quá lớn nếu tài khoản có lưu lượng đặc biệt cao; cần theo dõi kích thước partition để cân nhắc bucket nhỏ hơn.
-- `summary` là dữ liệu trả về; không dùng `SELECT *` nếu API chỉ cần vài cột.
+- `(tenant_id, account_id, month_bucket)` is the **composite partition key**. Queries must supply all three values.
+- `occurred_at` and `event_id` are **clustering columns**, sorting rows by descending timestamp and then by ID to break ties between events with identical timestamps.
+- `month_bucket`, such as `2026-11`, prevents an account from growing into an unbounded partition. A month can still grow too large if an account has exceptionally high traffic; monitor partition size to consider narrower buckets.
+- `summary` is the returned data; avoid `SELECT *` if the API needs only a few columns.
 
-Truy vấn đọc theo đúng khóa:
+Query reading by exact key:
 
 ```sql
 SELECT occurred_at, event_id, event_type, summary
@@ -51,36 +51,36 @@ WHERE tenant_id = ?
 LIMIT 120;
 ```
 
-Thứ tự mặc định trong partition là thứ tự clustering đã khai báo. Ví dụ này không cần quét toàn bảng, cũng không cần `ALLOW FILTERING`.
+Default ordering within a partition follows the declared clustering order. This example requires neither a full table scan nor `ALLOW FILTERING`.
 
-**Cần phân biệt:** truy vấn lấy trang đầu của *một partition* khác hẳn việc “lấy 20 sự kiện mới nhất trên toàn hệ thống”. Truy vấn thứ hai là access pattern khác, thường cần bảng đọc riêng hoặc lớp tổng hợp. Thay fetch size không thể sửa một mô hình partition key sai.
+**Distinguish clearly:** fetching the first page of *one partition* is completely different from "fetching the 20 newest events across the entire system." The latter is a different access pattern, typically requiring a separate read table or aggregation layer. Changing fetch size cannot fix an inappropriate partition key model.
 
-## 2. Phân biệt bốn loại giới hạn
+## 2. Distinguish Four Types of Limits
 
-| Cơ chế | Phạm vi tác động | Công dụng | Không bảo đảm |
+| Mechanism | Scope of Effect | Purpose | What It Does Not Guarantee |
 | --- | --- | --- | --- |
-| CQL `LIMIT 120` | Tổng số hàng truy vấn được phép trả về | Ngăn một truy vấn trả quá nhiều hàng qua các trang | Không giới hạn toàn bộ tài nguyên Cassandra đã tiêu tốn để tìm hàng hợp lệ |
-| Driver `setPageSize(20)` | Kích thước trang được yêu cầu | Điều chỉnh lượng dữ liệu trong mỗi lần fetch và số round trip | Không chắc mỗi trang có đúng 20 hàng; server có thể trả ít hơn |
-| HTTP `size=20`, giới hạn máy chủ | Số phần tử API cung cấp mỗi lần | Giữ hợp đồng response và ngân sách tải | Không tự giảm số hàng database đã đọc nếu code vẫn duyệt hết `ResultSet` |
-| Ngân sách toàn quy trình | Số trang, số hàng, bytes, thời gian và số truy vấn | Chặn job/consumer đọc không giới hạn hoặc retry vô tận | Không thay thế thiết kế partition và query phù hợp |
+| CQL `LIMIT 120` | Total rows the query is allowed to return | Prevents one query from returning excessive rows across pages | Does not cap all Cassandra server resources spent finding matching rows |
+| Driver `setPageSize(20)` | Requested page size | Tunes data volume per fetch and number of round-trips | Does not guarantee every page has exactly 20 rows; the server may return fewer |
+| HTTP `size=20`, server-side cap | Items exposed per API call | Enforces response contract and load budget | Does not automatically shrink database reads if code still iterates through the whole `ResultSet` |
+| End-to-end process budget | Pages, rows, bytes, duration, and query count | Blocks jobs/consumers from unbounded reads or infinite retries | Does not substitute for proper partition and query design |
 
-Ví dụ: `LIMIT 120` kết hợp `setPageSize(20)` cho phép **tối đa 120 hàng trên toàn truy vấn**, được lấy qua các trang. Với một tập 55 hàng đủ điều kiện, số trang thường xấp xỉ ba, nhưng việc chia trang có thể phụ thuộc ngưỡng kích thước dữ liệu và cách server phục vụ. `LIMIT` **không phải** “120 hàng trên mỗi trang”.
+For example: `LIMIT 120` combined with `setPageSize(20)` allows **at most 120 rows across the entire query**, fetched page by page. For 55 matching rows, the page count is roughly three, though page splits can depend on byte-size thresholds and server serving behavior. `LIMIT` is **not** "120 rows per page."
 
-Ngược lại, chỉ đặt `setPageSize(20)` **không có nghĩa** tổng truy vấn bị giới hạn ở 20 hàng. Nếu ứng dụng liên tục đọc trang kế tiếp, nó vẫn có thể đi qua toàn bộ partition.
+Conversely, setting `setPageSize(20)` alone **does not mean** the overall query is capped at 20 rows. If the application keeps requesting subsequent pages, it can still traverse the entire partition.
 
-### Câu hỏi phải xác định trước khi chọn giá trị
+### Questions to Answer Before Picking Values
 
-1. Endpoint cần hiển thị **một trang** hay thực sự phải xử lý **tất cả** kết quả?
-2. Trung bình và p95 kích thước mỗi hàng là bao nhiêu byte? Hàng chứa collection hoặc text lớn không?
-3. Truy vấn có luôn giữ trong một partition đã bucket hợp lý không?
-4. Độ trễ mạng giữa ứng dụng và Cassandra là bao nhiêu; người dùng có thường bấm “Xem thêm”?
-5. Có bao nhiêu request đồng thời cùng fetch? Worker chạy song song có giới hạn không?
+1. Does the endpoint need to render **one page**, or must it actually process **every** result?
+2. What are the average and `p95` row sizes in bytes? Do rows contain collections or large text?
+3. Does the query always stay inside an appropriately bucketed partition?
+4. What is the network latency between the application and Cassandra; how often do users click "Load more"?
+5. How many concurrent requests fetch pages simultaneously? Are parallel workers bounded?
 
-Tối ưu một câu truy vấn bằng cách tăng fetch size, trong khi để 500 request đồng thời tự tải mọi trang, có thể khiến áp lực lên cụm tăng mạnh.
+Optimizing a single query by raising fetch size while letting 500 concurrent requests drain every page automatically can sharply increase cluster pressure.
 
-## 3. Vòng đời paging trong Cassandra
+## 3. Paging Lifecycle in Cassandra
 
-Cassandra paging hoạt động theo **paging state** do server/driver trao đổi. Ứng dụng dùng trạng thái đó để đọc tiếp cùng câu truy vấn, thay vì gửi số trang và yêu cầu bỏ qua `offset` hàng.
+Cassandra paging works through a **paging state** exchanged between server and driver. The application uses that state to resume the same query, rather than sending a page number and asking the database to skip `offset` rows.
 
 ```mermaid
 sequenceDiagram
@@ -90,30 +90,30 @@ sequenceDiagram
     participant C as Cassandra
     U->>A: GET events?size=20
     A->>D: CQL + partition + pageSize=20
-    D->>C: Fetch trang đầu
-    C-->>D: Hàng + paging state
-    D-->>A: Trang hiện tại
+    D->>C: Fetch first page
+    C-->>D: Rows + paging state
+    D-->>A: Current page
     A-->>U: items + nextCursor
-    Note over U,A: Chỉ khi người dùng cần trang tiếp
+    Note over U,A: Only when the user needs the next page
     U->>A: GET events?cursor=...
-    A->>A: Xác thực cursor và quyền tenant
-    A->>D: Cùng truy vấn + paging state
-    D->>C: Fetch trang tiếp
-    C-->>D: Hàng + paging state kế tiếp
-    A-->>U: items + nextCursor (nếu còn)
+    A->>A: Validate cursor and tenant authorization
+    A->>D: Same query + paging state
+    D->>C: Fetch next page
+    C-->>D: Rows + next paging state
+    A-->>U: items + nextCursor (if more remain)
 ```
 
-Hai kiểu sử dụng driver cần hiểu rõ:
+Two driver usage patterns must be clearly understood:
 
-- **Đồng bộ (`ResultSet`):** Java Driver có thể tự động yêu cầu trang tiếp khi ứng dụng tiếp tục duyệt các hàng. Code gọi `resultSet.all()` hoặc `for (Row row : resultSet)` đến hết sẽ kéo toàn bộ kết quả khả dụng qua nhiều lần fetch. Việc đặt page size không chặn hành vi này.
-- **Bất đồng bộ (`AsyncResultSet`):** `currentPage()` chỉ cung cấp các hàng thuộc trang hiện tại. Chỉ gọi `fetchNextPage()` khi ứng dụng thật sự muốn tiếp tục, hoặc sử dụng paging state của trang hiện tại để phục vụ request sau.
+- **Synchronous (`ResultSet`):** the Java Driver can automatically request subsequent pages as the application continues iterating over rows. Calling `resultSet.all()` or looping `for (Row row : resultSet)` to the end pulls all available results across multiple fetches. Setting a page size does not prevent this behavior.
+- **Asynchronous (`AsyncResultSet`):** `currentPage()` exposes only the rows in the current page. Call `fetchNextPage()` only when the application genuinely wants to advance, or extract the current page's paging state to serve a later request.
 
-Đây là lỗi hiệu năng thường gặp:
+Here is a common performance bug:
 
 ```java
-// DỄ GÂY TẢI LỚN: kích thước trang là 20,
-// nhưng .all() vẫn có thể tự lấy tiếp các trang còn lại.
-// Các biến tenantId, accountId, monthBucket do use case cung cấp.
+// PRONE TO HEAVY LOAD: page size is 20,
+// yet .all() can still fetch all remaining pages automatically.
+// Variables tenantId, accountId, monthBucket are supplied by the use case.
 ResultSet resultSet = session.execute(
         SimpleStatement.builder("""
                 SELECT occurred_at, event_id, event_type, summary
@@ -128,11 +128,11 @@ List<Row> everything = resultSet.all();
 List<Row> first20 = everything.subList(0, Math.min(20, everything.size()));
 ```
 
-Lỗi nằm ở việc **duyệt hết trước rồi cắt**, chứ không phải ở con số `20`. Để endpoint chỉ cần một trang, hãy dùng API phân trang của driver/framework và trả đúng trang hiện tại.
+The bug lies in **consuming everything first and then slicing**, not in the number `20`. For an endpoint needing only one page, use the driver or framework's paging API and return strictly the current page.
 
-## 4. Ví dụ Java Driver 4.x: chỉ đọc một trang
+## 4. Java Driver 4.x Example: Reading Strictly One Page
 
-Đây là ví dụ cốt lõi có thể đặt trong adapter lưu trữ bên dưới ứng dụng Spring Data Cassandra. Nó dùng `CqlSession` bất đồng bộ để tránh tự động duyệt hết nhiều trang. Phần token trả ra bên ngoài HTTP sẽ được xử lý riêng ở mục tiếp theo.
+This core example fits inside a persistence adapter beneath a Spring Data Cassandra application. It uses `CqlSession` asynchronously to avoid automatically draining multiple pages. Wrapping the token for external HTTP clients is covered in the next section.
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -187,7 +187,7 @@ final class CassandraEventReader {
             statement = statement.setPagingState(state);
         }
 
-        // Không gọi fetchNextPage() trong request này.
+        // Do not call fetchNextPage() within this request.
         return session.executeAsync(statement).thenApply(result -> {
             List<EventView> items = new ArrayList<>();
             for (Row row : result.currentPage()) {
@@ -207,7 +207,7 @@ final class CassandraEventReader {
 }
 ```
 
-Đoạn code chỉ chuyển các hàng từ **trang hiện tại** thành DTO. `EventPage.nextState()` là trạng thái **nội bộ** của driver; endpoint không nên gửi trực tiếp giá trị này nếu chưa đóng gói và bảo vệ. Bên ngoài, API chỉ nên trả những trường cần thiết như:
+The code converts only rows from the **current page** into DTOs. `EventPage.nextState()` is an **internal** driver state; endpoints should never expose this value directly without wrapping and protecting it. Externally, the API should return only the required fields, such as:
 
 ```json
 {
@@ -216,68 +216,68 @@ final class CassandraEventReader {
       "eventId": "a76d40dc-b4da-4b1d-b05c-b478a7438d4e",
       "occurredAt": "2026-11-25T03:10:00Z",
       "eventType": "LOGIN",
-      "summary": "Đăng nhập thành công"
+      "summary": "Login succeeded"
     }
   ],
   "nextCursor": "<opaque-signed-token-or-null>"
 }
 ```
 
-Đây là **response minh họa**, nên số lượng phần tử chỉ là ví dụ. Khi `nextState == null`, trả `nextCursor: null` và dừng. Nếu client không yêu cầu trang tiếp theo, không cần giữ thread chờ hoặc tự fetch thêm.
+This is an **illustrative response**, so the item count is just an example. When `nextState == null`, return `nextCursor: null` and stop. If the client never requests the next page, no threads are held open and no extra fetches occur.
 
-**Chú ý:** `pageSize` là yêu cầu với driver/server, không phải cam kết tuyệt đối về số hàng nhận. Những điều kiện như giới hạn bytes trên trang, hàng quá lớn hoặc tombstone có thể ảnh hưởng kích thước thực tế. API phải xử lý trang ít hơn 20 hàng nhưng **vẫn còn paging state**; không suy ra “hết dữ liệu” chỉ vì `items.size() < 20`.
+**Note:** `pageSize` is a request hint to the driver/server, not a hard guarantee of received row count. Conditions such as per-page byte limits, oversized rows, or tombstones can affect actual page size. The API must handle a page returning fewer than 20 rows while **still having a paging state**; never infer "end of data" simply because `items.size() < 20`.
 
-## 5. Cursor phải gắn với truy vấn và phạm vi truy cập
+## 5. Cursors Must Be Bound to Query and Access Scope
 
-Paging state là token **opaque**: ứng dụng không nên tự phân tích nội dung hoặc chế ra token mới. Token đọc tiếp phải tương ứng với cùng câu CQL và các tham số ràng buộc. Nếu đổi `tenant_id`, `account_id`, `month_bucket`, giới hạn, bộ lọc hoặc thứ tự, token cũ không còn là cursor hợp lệ cho truy vấn mới.
+Paging state is an **opaque** token: the application must neither parse its internals nor forge new tokens. A continuation token must match the exact CQL statement and bind parameters. If `tenant_id`, `account_id`, `month_bucket`, limits, filters, or sort order change, the old token is no longer a valid cursor for the new query.
 
-Đối với HTTP API stateless, có thể xây dựng cursor gồm:
+For a stateless HTTP API, a cursor can include:
 
-| Thuộc tính cursor ở lớp ứng dụng | Mục đích |
+| Application-Layer Cursor Attribute | Purpose |
 | --- | --- |
-| Phiên bản định dạng cursor | Cho phép thay đổi cách mã hóa mà không hiểu sai token cũ |
-| ID tenant và danh tính/principal đã xác thực | Ràng buộc cursor vào phạm vi được cấp quyền |
-| Hash của câu truy vấn và tham số lọc | Ngăn dùng lại cursor cho truy vấn khác |
-| Page size và ngân sách giới hạn | Ngăn client sửa kích thước và mở rộng chi phí truy vấn |
-| Thời điểm hết hạn | Giới hạn vòng đời của token và sự phụ thuộc vào trạng thái cũ |
-| Paging state do driver tạo | Tiếp tục vị trí đang đọc |
+| Cursor format version | Allows evolving encoding without misreading legacy tokens |
+| Tenant ID and authenticated identity/principal | Binds the cursor to the authorized scope |
+| Hash of query and filter parameters | Prevents reusing a cursor on a different query |
+| Page size and limit budget | Prevents clients from altering size and inflating query cost |
+| Expiration timestamp | Bounds token lifetime and reliance on stale state |
+| Driver-generated paging state | Resumes the exact read position |
 
-Đóng gói và **ký toàn vẹn bằng HMAC hoặc cơ chế ký tương đương**; nếu token chứa dữ liệu nhạy cảm, cần mã hóa hoặc lưu trạng thái ở server rồi trả ID tra cứu. Chữ ký không thay cho bước kiểm tra quyền truy cập ở từng request. Không log nguyên văn token vào hệ thống theo dõi nếu không có nhu cầu và biện pháp kiểm soát rõ ràng.
+Package and **sign for integrity using HMAC or an equivalent signing mechanism**; if the token contains sensitive data, encrypt it or store state server-side and return a lookup ID. Signature verification does not replace per-request authorization checks. Never log raw tokens into observability systems without clear need and controls.
 
-Một luồng xử lý hợp lý:
+A clean processing flow:
 
-1. Xác thực người gọi và kiểm tra quyền xem tài khoản/tenant **trước khi đọc Cassandra**.
-2. Với trang đầu, tạo query có tham số lọc và page size do máy chủ giới hạn.
-3. Với trang tiếp, kiểm tra chữ ký, thời hạn, danh tính, hash truy vấn và giới hạn được phép; trích paging state.
-4. Gửi lại **cùng** câu CQL, tham số và limit; chỉ thay paging state.
-5. Trả trang hiện tại và cursor mới nếu driver cho biết còn dữ liệu.
+1. Authenticate the caller and verify account/tenant read permissions **before querying Cassandra**.
+2. For the first page, build the query with filter parameters and a server-enforced page size.
+3. For subsequent pages, verify signature, expiration, identity, query hash, and allowed limits; extract the paging state.
+4. Resend the **exact same** CQL query, parameters, and limit; swap only the paging state.
+5. Return the current page and a new cursor if the driver indicates more data remains.
 
-Ví dụ `GET /events?page=5000` không thích hợp nếu API phải đọc/bỏ qua 4.999 trang để trả trang cuối. Ưu tiên `GET /events?cursor=...` và “Xem thêm”. Nếu yêu cầu nhảy tới một thời điểm, có thể thiết kế endpoint nhận mốc thời gian làm **keyset query**, chẳng hạn `occurred_at < ?` trong một partition, cùng khóa phụ để xử lý thời điểm trùng. Keyset và paging state là hai cơ chế khác nhau, cần test riêng.
+Endpoints like `GET /events?page=5000` are unsuitable if the API must read and discard 4,999 pages to serve the last one. Prefer `GET /events?cursor=...` and "Load more." If jumping to a specific timestamp is required, design an endpoint taking a timestamp as a **keyset query**, such as `occurred_at < ?` within a partition alongside tie-breaker keys for duplicate timestamps. Keyset pagination and paging state are separate mechanisms and must be tested independently.
 
-## 6. Giới hạn tại ba điểm: truy vấn, request và luồng đọc nhiều trang
+## 6. Limits at Three Checkpoints: Query, Request, and Multi-Page Loops
 
-API nên thiết lập giới hạn bằng cấu hình server, không tin trực tiếp giá trị do client đưa vào:
+The API should enforce limits via server configuration rather than trusting client-supplied values directly:
 
 ```java
 static int normalizePageSize(int requested) {
     if (requested < 1) {
-        throw new IllegalArgumentException("page size phải dương");
+        throw new IllegalArgumentException("page size must be positive");
     }
     return Math.min(requested, 100);
 }
 ```
 
-Ví dụ này đặt **page size tối đa 100**, nhưng ngưỡng cụ thể phải lấy từ dữ liệu đo. Trong hệ thống sản xuất, có thể chọn mặc định 20 và tối đa 50 nếu mỗi hàng lớn; hoặc mức khác nếu bản ghi nhỏ và độ trễ mạng cao.
+This example caps **maximum page size at 100**, though the concrete threshold must come from measurements. In production, you might default to 20 and cap at 50 if rows are large, or use higher values when rows are tiny and network latency is high.
 
-Đối với job xuất báo cáo thực sự phải duyệt nhiều trang, ngoài giới hạn tổng số hàng nên có:
+For export or batch jobs that genuinely must traverse many pages, enforce alongside the total row cap:
 
-- **Số trang tối đa** cho một job hoặc một lượt xử lý; stop ngay khi đã hết ngân sách.
-- **Deadline tổng** cho tất cả các trang, không chỉ timeout của từng câu CQL.
-- **Giới hạn bytes và bộ nhớ**: xử lý từng batch rồi ghi ra đích thay vì tích toàn bộ vào một `List`.
-- **Giới hạn số request Cassandra đồng thời** và cơ chế backpressure khi downstream xử lý chậm.
-- **Checkpoint** được lưu ở ranh giới đáng tin cậy nếu job được phép khởi động lại; phải chấp nhận rằng paging state có vòng đời và phụ thuộc câu truy vấn, không coi nó là khóa lưu trữ bền vững vĩnh viễn.
+- **Maximum page count** per job or run; stop immediately once the budget is exhausted.
+- **Overall deadline** across all pages, not just per-CQL-statement timeouts.
+- **Byte and memory caps:** process each batch and flush downstream instead of accumulating everything into a `List`.
+- **Concurrent Cassandra request limits** and backpressure when downstream consumers slow down.
+- **Checkpoints** saved at reliable boundaries if the job supports restarts; accept that paging state is lifecycle- and query-dependent, never treating it as permanent durable storage keys.
 
-Pseudo-code cho một consumer đọc có kiểm soát:
+Pseudocode for a controlled multi-page consumer:
 
 ```text
 remainingRows = 2000
@@ -286,8 +286,8 @@ cursor = null
 deadline = now + processingBudget
 
 while remainingRows > 0 and remainingPages > 0 and now < deadline:
-    page = readOnePage(cursor)          # Chỉ truy vấn một trang
-    processAndPersist(page.items)       # Hoàn tất downstream trước khi đọc tiếp
+    page = readOnePage(cursor)          # Query only one page
+    processAndPersist(page.items)       # Complete downstream processing before reading further
     remainingRows -= page.items.size
     remainingPages -= 1
     if page.nextState is null:
@@ -299,13 +299,13 @@ if cursor is not null and budgetExhausted:
 return COMPLETE
 ```
 
-Nếu dữ liệu nghiệp vụ yêu cầu xử lý **đúng một lần**, chỉ lưu cursor sau khi xử lý và ghi nhận thành công các hàng của trang. Tuy nhiên tiến trình có thể crash giữa thao tác downstream và checkpoint: cần **idempotency/deduplication** theo `event_id` hoặc thiết kế xử lý lại an toàn. Một paging token tự nó không tạo transaction giữa Cassandra và hệ thống nhận dữ liệu.
+If business rules require **exactly-once** processing, persist the cursor only after downstream processing and writes for that page succeed. Still, a process can crash between downstream persistence and checkpointing: ensure **idempotency/deduplication** by `event_id` or design safe retries. A paging token by itself does not create a distributed transaction between Cassandra and the downstream sink.
 
-## 7. Spring Data Cassandra: repository, Slice và CassandraTemplate
+## 7. Spring Data Cassandra: Repositories, `Slice`, and `CassandraTemplate`
 
-Trong Spring Data Cassandra, có thể sử dụng `CassandraRepository` hoặc `CassandraTemplate` để làm việc với entity và query được thiết kế theo partition key. Khi cần trả danh sách qua nhiều trang, hãy ưu tiên **trang tiếp theo dựa trên paging state**, thay vì giả lập pagination theo offset.
+In Spring Data Cassandra, you can use `CassandraRepository` or `CassandraTemplate` to work with entities and queries modeled around the partition key. When returning multi-page lists, prefer **next-page navigation via paging state** rather than simulating offset-based pagination.
 
-Với repository query hỗ trợ phân trang trong phiên bản Spring Data đang dùng, luồng khái niệm như sau:
+For repository queries supporting paging in your Spring Data version, the conceptual flow is:
 
 ```text
 firstPageable = CassandraPageRequest.first(20)
@@ -316,88 +316,88 @@ return slice.getContent(), slice.hasNext()
     : noNextPage
 ```
 
-Đây là **pseudo-code minh họa**, không phải một method signature có thể sao chép nguyên vẹn: tên phương thức repository phụ thuộc entity, annotation và phiên bản Spring Data Cassandra. `CassandraPageRequest` và `Slice.nextPageable()` dùng cơ chế đi tiếp trên trang đã có; nên đọc tài liệu đúng phiên bản dự án trước khi quyết định cách đóng gói token cho API.
+This is **illustrative pseudocode**, not a verbatim method signature to copy: repository method names depend on your entity, annotations, and Spring Data Cassandra version. `CassandraPageRequest` and `Slice.nextPageable()` advance across an existing cursor; consult documentation for your project's exact version before deciding how to serialize tokens for the API.
 
-Phân biệt các kiểu kết quả:
+Distinguish return types:
 
-- **`List<T>`:** phù hợp nếu dữ liệu được giới hạn rõ ràng bằng query và có quy mô nhỏ; không mặc nhiên có cursor để đọc tiếp.
-- **`Slice<T>`:** phù hợp với giao diện “Xem thêm”, vì chủ yếu cần biết có trang sau mà không bắt buộc phải tính tổng số bản ghi.
-- **`Page<T>`:** thường gắn với khái niệm tổng số phần tử/tổng trang; trên Cassandra, tính tổng có thể tốn kém hoặc không phù hợp với dữ liệu phân tán. Đừng tự thêm `COUNT(*)` trên partition lớn chỉ để hiển thị “trang 1/5000”.
-- **`Stream`/reactive `Flux`:** hữu ích cho xử lý từng phần tử, nhưng `collectList()` hoặc đọc đến hết vẫn có thể gom toàn bộ dữ liệu. Backpressure và fetch size phải được kiểm chứng với API thực tế.
+- **`List<T>`:** suitable when results are clearly bounded by the query and small in scale; carries no built-in continuation cursor.
+- **`Slice<T>`:** well suited for "Load more" UIs, since it primarily indicates whether another page exists without forcing a total record count.
+- **`Page<T>`:** usually tied to total element/page counts; in Cassandra, computing totals can be expensive or unsuitable for distributed data. Never run `COUNT(*)` over large partitions just to render "page 1/5000."
+- **`Stream` / reactive `Flux`:** helpful for per-element processing, yet `collectList()` or draining to completion can still buffer the whole dataset. Backpressure and fetch size must be verified against real API behavior.
 
-Với `CassandraTemplate`, các API `Query`/`Slice` và tùy chọn paging thay đổi theo các phiên bản Spring Data. Khi framework không cung cấp chính xác hợp đồng trang mong muốn, có thể giới hạn adapter sử dụng `CqlSession` cho câu truy vấn này; miền nghiệp vụ vẫn gọi qua cùng một interface đọc dữ liệu.
+With `CassandraTemplate`, `Query`/`Slice` APIs and paging options vary across Spring Data releases. When the framework does not expose the exact page contract needed, isolate a narrow `CqlSession`-backed adapter for that query while keeping the domain layer behind the same reader interface.
 
-**Một lỗi thiết kế phổ biến** là trả `Page<T>` chỉ để có metadata tổng số trang, trong khi Cassandra không có cách thực hiện `OFFSET/LIMIT` tương đương cơ sở dữ liệu quan hệ với chi phí ổn định. Hãy ưu tiên trả `items + nextCursor`.
+**A common design mistake** is returning `Page<T>` solely to obtain total-page metadata, even though Cassandra has no constant-cost equivalent to relational `OFFSET/LIMIT`. Prefer returning `items + nextCursor`.
 
-## 8. Chọn fetch size dựa trên đo đạc, không dựa trên trực giác
+## 8. Choosing Fetch Size from Measurements, Not Intuition
 
-Với cùng một tập 200 hàng:
+For the same 200-row dataset:
 
-| Page size | Số lần fetch về mặt lý thuyết | Ưu điểm | Chi phí tiềm ẩn |
+| Page size | Theoretical Fetch Count | Pros | Potential Cost |
 | --- | ---: | --- | --- |
-| 10 | Khoảng 20 | Bộ nhớ mỗi trang nhỏ, trả nhanh cho màn hình ít hàng | Nhiều round trip nếu phải đọc hết |
-| 25 | Khoảng 8 | Cân bằng cho màn hình danh sách phổ biến | Vẫn phải tải thêm nếu người dùng cuộn liên tục |
-| 100 | Khoảng 2 | Ít round trip khi xử lý batch | Tăng dữ liệu đỉnh mỗi lượt, độ trễ trang đầu có thể lớn |
-| 200 | Khoảng 1 | Thích hợp trong vài tác vụ batch và hàng nhỏ | Có thể tạo áp lực memory/network khi concurrency cao |
+| 10 | ~20 | Small memory per page, fast first response for short screens | Many round-trips if reading all rows |
+| 25 | ~8 | Balanced for common list screens | Still needs extra fetches when users keep scrolling |
+| 100 | ~2 | Fewer round-trips in batch processing | Higher per-fetch payload spikes, potentially slower first page |
+| 200 | ~1 | Useful for certain batch jobs and tiny rows | Can pressure memory/network under high concurrency |
 
-Số lần fetch trong bảng chỉ là **ước lượng** trong điều kiện mỗi trang đạt kích thước yêu cầu. Không nên viết test kiểm tra “phải đúng 8 round trip” vì server có thể giới hạn page theo bytes hoặc kết quả thực tế.
+The fetch counts in the table are **estimates** assuming every page reaches the requested size. Do not write tests asserting "must take exactly 8 round-trips" because the server may split pages by byte size or actual row distribution.
 
-Ví dụ 100 request đồng thời, mỗi request nhận 50 hàng có payload trung bình 4 KiB: riêng dữ liệu thô của các trang đang ở trong bộ nhớ có thể xấp xỉ `100 × 50 × 4 KiB = 20.000 KiB` (gần 19,5 MiB), **chưa tính** object Java, deserialization, buffer của driver và dữ liệu downstream. Nếu tăng page size gấp bốn lần mà không hạ concurrency, tải bộ nhớ đỉnh có thể tăng đáng kể.
+For example, with 100 concurrent requests each receiving 50 rows averaging 4 KiB: raw page data alone in memory can reach roughly `100 × 50 × 4 KiB = 20,000 KiB` (nearly 19.5 MiB), **excluding** Java objects, deserialization, driver buffers, and downstream copies. Quadrupling page size without lowering concurrency can push peak memory pressure substantially higher.
 
-Một phương pháp benchmark có ích:
+A practical benchmark method:
 
-1. Xây dựng dữ liệu đại diện với phân phối row size, partition size và lưu lượng truy cập giống thực tế.
-2. Giữ nguyên query, consistency level, số request đồng thời và môi trường; thử vài mức page size, chẳng hạn 20/50/100.
-3. Đo **thời gian trang đầu**, p95/p99 latency, số round trip/truy vấn, lưu lượng byte, CPU/heap, GC, timeout và tỷ lệ retry.
-4. Tách bài toán “người dùng thường chỉ xem trang đầu” khỏi “batch cần duyệt toàn bộ”, vì hai luồng thường cần fetch size khác nhau.
-5. Chọn giá trị tạo tổng chi phí chấp nhận được, sau đó kiểm tra lại với tải đồng thời cao và dữ liệu p95/p99.
+1. Build representative data matching real row-size, partition-size, and traffic distributions.
+2. Hold query, consistency level, concurrency, and environment constant; test several page sizes, such as 20/50/100.
+3. Measure **time to first page**, `p95/p99` latency, round-trips per query, bytes transferred, CPU/heap, GC, timeouts, and retry rates.
+4. Separate "users usually view only page one" from "batch jobs draining everything," because the two paths often need different fetch sizes.
+5. Pick the value yielding acceptable total cost, then re-verify under high concurrency and `p95/p99` targets.
 
-Không có một `fetch size = 100` tối ưu chung cho tất cả bảng và truy vấn. Các giá trị mặc định của driver chỉ là điểm khởi đầu.
+There is no universally optimal `fetch size = 100` for every table and query. Driver defaults are merely starting points.
 
-## 9. Các yếu tố làm phân trang chậm dù đã đặt giới hạn
+## 9. Factors That Keep Paging Slow Even with Limits
 
-### 9.1 Partition lớn và truy vấn không khớp khóa
+### 9.1 Large Partitions and Key Mismatches
 
-Một partition chứa hàng triệu hàng có thể tạo điểm nóng và kéo dài truy vấn, nhất là khi nhiều client cùng đọc. Thay `pageSize` không giải quyết mô hình phân vùng sai. Dùng bucket có giới hạn theo thời gian/nguồn dữ liệu; đo phân phối kích thước partition thay vì chỉ tính trung bình.
+A partition with millions of rows can turn into a hotspot and drag out queries, especially under concurrent reads. Changing `pageSize` does not fix a flawed partitioning model. Use bounded time/source buckets; inspect partition size distributions rather than relying on averages alone.
 
-### 9.2 Tombstone và TTL
+### 9.2 Tombstones and TTL
 
-Xóa nhiều dữ liệu hoặc dùng TTL có thể tạo tombstone, ảnh hưởng chi phí đọc ngay cả khi số hàng *trả về* ít. `LIMIT 20` không đảm bảo Cassandra chỉ phải xem đúng 20 hàng vật lý. Theo dõi cảnh báo tombstone và thiết kế chính sách TTL/xóa phù hợp với kiểu truy vấn.
+Heavy deletes or short TTLs generate tombstones, increasing read cost even when few rows are *returned*. `LIMIT 20` does not guarantee Cassandra examines only 20 physical rows. Monitor tombstone warnings and align TTL/deletion policies with query patterns.
 
-### 9.3 Hàng hoặc collection quá lớn
+### 9.3 Oversized Rows or Collections
 
-20 hàng với một cột `summary` dài vài megabyte hoàn toàn khác 20 hàng chỉ có mã trạng thái ngắn. Giới hạn số hàng nên đi cùng việc chỉ chọn cột cần thiết, kích thước payload và kiểm soát dữ liệu bất thường.
+20 rows containing a multi-megabyte `summary` column behave completely differently from 20 rows holding short status codes. Row limits should go hand-in-hand with column projection, payload sizing, and guarding against abnormal records.
 
-### 9.4 Fan-out sang nhiều partition
+### 9.4 Multi-Partition Fan-Out
 
-Endpoint cần gộp 12 tháng có thể chạy 12 truy vấn độc lập. Fetch size áp dụng cho **từng truy vấn**, không tự kiểm soát tổng concurrency hay tổng bytes. Cần fan-out có giới hạn, merge theo thứ tự rõ ràng và ngân sách đọc chung; hoặc thiết kế bảng/materialized view ở mức ứng dụng cho truy vấn xuyên tháng nếu lưu lượng lớn.
+An endpoint merging 12 months may issue 12 independent queries. Fetch size applies **per query**, not automatically to aggregate concurrency or aggregate bytes. Enforce bounded fan-out, deterministic merge ordering, and an overall read budget—or design a dedicated cross-month table/application-level materialized view if volume justifies it.
 
-### 9.5 Đọc thêm ẩn trong code
+### 9.5 Hidden Extra Reads in Code
 
-Các thao tác như `ResultSet.all()`, terminal operation trên stream, `Flux.collectList()` hoặc vòng lặp tự gọi `fetchNextPage()` có thể xóa bỏ lợi ích của việc trả trang nhỏ. Kiểm tra **đường đi thực tế của dữ liệu**, không chỉ nhìn cấu hình fetch size trong connection settings.
+Calls like `ResultSet.all()`, terminal stream operations, `Flux.collectList()`, or loops invoking `fetchNextPage()` erase the benefit of returning small pages. Inspect the **actual data consumption path**, not just fetch-size settings in connection config.
 
-### 9.6 Đọc đồng thời với ghi
+### 9.6 Concurrent Reads and Writes
 
-Paging state không tạo một snapshot cô lập của toàn bộ kết quả qua nhiều request. Dữ liệu thêm/sửa/xóa trong lúc người dùng xem trang sau có thể ảnh hưởng danh sách hiển thị; nếu cần ảnh chụp bất biến cho báo cáo hoặc kiểm toán, phải thiết kế dữ liệu có mốc cố định hay snapshot nghiệp vụ phù hợp. Đừng hứa “không trùng, không thiếu” trong mọi tình huống chỉ nhờ paging state.
+Paging state does not create an isolated snapshot of the entire result set across multiple requests. Inserts, updates, or deletes occurring while a user pages forward can shift the visible list; if reports or audits need an immutable snapshot, design fixed checkpoints or business snapshots. Never promise "no duplicates, no gaps" in all scenarios based on paging state alone.
 
-## 10. Kiểm thử phân trang và giới hạn tải
+## 10. Testing Pagination and Load Limits
 
-### Test tích hợp với Cassandra thật
+### Integration Tests with Real Cassandra
 
-Sử dụng Testcontainers Cassandra (hoặc môi trường test nhiều node nếu yêu cầu consistency) cùng schema thật của ứng dụng. Các kịch bản có giá trị:
+Use Testcontainers Cassandra (or a multi-node test cluster if consistency semantics demand it) with the application's real schema. Valuable test scenarios:
 
-| Kịch bản | Điều cần khẳng định |
+| Scenario | What to Assert |
 | --- | --- |
-| Partition rỗng | Trả danh sách rỗng, không có cursor tiếp |
-| Ít hơn page size | Trả dữ liệu đúng, không tự tạo trang ảo |
-| Hàng vượt page size | Đọc nhiều trang đến khi hết state, không thiếu/trùng **khi tập dữ liệu tĩnh** |
-| Hai partition khác tenant/account | Cursor không được truy cập dữ liệu ngoài phạm vi cho phép |
-| Thay đổi tham số query khi dùng cursor | API từ chối token sai ràng buộc |
-| Page size client quá lớn hoặc âm | Chuẩn hóa/từ chối trước khi gửi query |
-| Timeout một trang | Không tự duyệt vô hạn; có quy tắc retry và phản hồi lỗi rõ |
-| Hàng lớn/TTL/tombstone | Đo latency và chi phí đọc, không chỉ kiểm tra số hàng trả về |
+| Empty partition | Returns empty list and no next cursor |
+| Fewer rows than page size | Returns exact data without fabricating extra pages |
+| Rows exceeding page size | Traverses pages until state is exhausted with no missing/duplicate rows **on a static dataset** |
+| Two partitions for different tenants/accounts | Cursor cannot access data outside authorized scope |
+| Query parameter tampering with cursor | API rejects tokens whose constraints do not match |
+| Oversized or negative client page size | Normalized or rejected before issuing any query |
+| Timeout on a page | Does not keep looping unboundedly; follows explicit retry and error rules |
+| Large rows / TTL / tombstones | Measures latency and read cost, not just returned row count |
 
-Ví dụ test logic bằng driver cho bộ 53 sự kiện đã được thêm vào cùng một partition (mã giả thể hiện **bất biến**, không ràng buộc số trang phải chính xác):
+Driver-level test logic for 53 events inserted into one partition (pseudocode checking **invariants**, without hardcoding exact page counts):
 
 ```text
 seenEventIds = empty set
@@ -418,27 +418,27 @@ while state != null
 assert seenEventIds.size == 53
 ```
 
-Nếu page size được yêu cầu là 20, **không** nên khẳng định mọi trang trừ trang cuối luôn chứa đúng 20 hàng. Ngoài ra, bài test này giả định không có ghi/xóa đồng thời, cùng truy vấn và limit đủ lớn để duyệt 53 hàng.
+If requested page size is 20, do **not** assert that every page except the last always contains exactly 20 rows. Also, this test assumes no concurrent writes/deletes, identical query parameters, and a `LIMIT` high enough to traverse all 53 rows.
 
-### Test đơn vị cho chính sách API
+### Unit Tests for API Policy
 
-Không cần Cassandra để kiểm tra `normalizePageSize`, thời hạn cursor, giới hạn số trang, từ chối token không đúng tenant hoặc việc không gọi fetch sau khi hết deadline. Chỉ integration test mới chứng minh được cursor của driver hoạt động với CQL thật.
+You do not need Cassandra to test `normalizePageSize`, cursor expiration, max page caps, rejecting cross-tenant tokens, or stopping fetches after deadline expiry. Only integration tests prove that the driver's cursor works with real CQL.
 
-### Test hiệu năng theo baseline
+### Baseline Performance Tests
 
-Đo riêng “time to first page” và “time to consume all pages” với các giá trị page size; ghi lại p95, p99, bytes nhận, số request CQL và bộ nhớ. Một container Cassandra một node xác minh chức năng paging, nhưng **không** đại diện cho đường truyền và tải của cụm production nhiều replica.
+Measure "time to first page" and "time to consume all pages" separately across fetch sizes; record `p95`, `p99`, bytes received, CQL request counts, and memory. A single-node Cassandra container verifies paging correctness, but does **not** represent network and load behavior on a multi-replica production cluster.
 
-## 11. Checklist trước khi đưa API phân trang vào sản xuất
+## 11. Pre-Production Checklist for Paginated APIs
 
-1. Truy vấn cung cấp đúng partition key và có thứ tự xác định theo clustering columns; không dựa vào `ALLOW FILTERING` hoặc quét toàn bảng.
-2. Schema bucket dữ liệu có giới hạn, có theo dõi partition lớn/hot partition.
-3. API giới hạn page size, tổng kết quả và số truy vấn; không dùng giá trị client nhập để cấp phát tài nguyên vô hạn.
-4. Phân biệt `LIMIT` của CQL, page size của driver và ngân sách tổng của một request/job.
-5. Mỗi request “Xem thêm” chỉ lấy trang cần thiết, không gọi `all()`/`collectList()` để duyệt toàn bộ rồi cắt.
-6. Cursor có thời hạn, được bảo vệ toàn vẹn, gắn với tenant, quyền truy cập, tham số query và page size.
-7. Có cơ chế dừng khi hết paging state, hết số trang, hết hàng hoặc chạm deadline; retry hữu hạn và xử lý timeout rõ.
-8. Có test tích hợp với dữ liệu tĩnh, test cursor sai phạm vi, kiểm tra trang thiếu hàng và test hiệu năng dựa trên kích thước hàng thực tế.
-9. Thiết kế chính sách khi dữ liệu thay đổi giữa các trang; không mặc định paging tạo snapshot.
-10. Theo dõi latency, số trang được fetch, dữ liệu trả về, lỗi CQL, retry và memory theo từng query quan trọng.
+1. Queries supply the proper partition key and deterministic ordering via clustering columns; no reliance on `ALLOW FILTERING` or full-table scans.
+2. Schema bounds data with buckets, and large/hot partitions are monitored.
+3. The API caps page size, total results, and query counts; client inputs can never allocate unbounded resources.
+4. CQL `LIMIT`, driver page size, and total request/job budgets are clearly separated.
+5. Each "Load more" request fetches only the needed page—never calling `all()`/`collectList()` to drain everything and slice afterward.
+6. Cursors expire, are integrity-protected, and bind tenant, authorization scope, query parameters, and page size.
+7. Explicit stop conditions exist for null paging state, page caps, row caps, or deadlines; retries are bounded and timeouts handled cleanly.
+8. Integration tests cover static datasets, out-of-scope cursors, short pages, and performance benchmarks using realistic row sizes.
+9. Policy accounts for data mutating between pages; pagination is never assumed to provide a snapshot.
+10. Latency, pages fetched, bytes returned, CQL errors, retries, and memory are tracked for every critical query.
 
-**Nguyên tắc kết luận:** trên Spring Data Cassandra, `fetch size` điều chỉnh lượng dữ liệu **mỗi lượt**, `LIMIT` và giới hạn API điều chỉnh lượng dữ liệu **được phép trả**, còn `paging state` cho phép **đọc tiếp đúng vị trí** khi có nhu cầu. Kết hợp ba cơ chế với partition key phù hợp, giới hạn concurrency và đo đạc thực tế mới giúp phân trang ổn định trên hệ lưu trữ phân tán.
+**Core principle:** in Spring Data Cassandra, `fetch size` controls how much data moves **per round-trip**, `LIMIT` and API caps control how much data **may be returned**, and `paging state` lets callers **resume at the right position** on demand. Only by combining all three with a sound partition key, bounded concurrency, and real benchmarks can pagination remain stable on a distributed store.

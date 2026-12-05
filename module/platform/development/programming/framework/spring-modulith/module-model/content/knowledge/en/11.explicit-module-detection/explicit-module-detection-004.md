@@ -1,51 +1,51 @@
-# Thiết lập `spring.modulith.detection-strategy`
+# Configuring `spring.modulith.detection-strategy`
 
-Spring Modulith dùng thuộc tính `spring.modulith.detection-strategy` để chọn cách tìm application module trong package của ứng dụng. Nếu không cấu hình thuộc tính này, framework dùng chiến lược mặc định `direct-subpackages`: mỗi package con trực tiếp của package chứa lớp Spring Boot chính được xem là một module.
+Spring Modulith uses the `spring.modulith.detection-strategy` property to choose how application modules are located in the application's packages. If this property is not configured, the framework falls back to the default `direct-subpackages` strategy: each direct sub-package of the package containing the main Spring Boot class is treated as a module.
 
-Khi cấu trúc package cần quy ước khác, bạn có thể chuyển sang `explicitly-annotated` để chỉ nhận diện package có annotation module, hoặc đăng ký một lớp tự triển khai `ApplicationModuleDetectionStrategy`. Thuộc tính này cho phép chọn chiến lược ở cấp ứng dụng mà không phải thay đổi cấu trúc Java package chỉ để phù hợp với một quy tắc phát hiện cố định.
+When the package structure requires a different convention, you can switch to `explicitly-annotated` to detect only packages with a module annotation, or register a custom class implementing `ApplicationModuleDetectionStrategy`. This property lets you choose the strategy at the application level without having to rearrange Java packages just to fit a fixed detection rule.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Cấu hình `spring.modulith.detection-strategy` trong `application.properties` hoặc `application.yml`.
-- Phân biệt `direct-subpackages` và `explicitly-annotated`.
-- Đăng ký một custom `ApplicationModuleDetectionStrategy` bằng tên lớp đầy đủ.
-- Chọn nơi đặt cấu hình phù hợp khi chỉ kiểm tra kiến trúc hoặc khi sử dụng tính năng Modulith lúc runtime.
-- Xác minh danh sách module thực tế bằng `ApplicationModules`.
+- Configure `spring.modulith.detection-strategy` in `application.properties` or `application.yml`.
+- Distinguish between `direct-subpackages` and `explicitly-annotated`.
+- Register a custom `ApplicationModuleDetectionStrategy` by its fully qualified class name.
+- Choose the appropriate configuration location when only running architectural verification versus using Modulith features at runtime.
+- Verify the actual list of modules using `ApplicationModules`.
 
-## 1. Thuộc tính dùng để làm gì?
+## 1. What is this property for?
 
-`spring.modulith.detection-strategy` quyết định cách Spring Modulith chọn package làm base package cho application module. Chiến lược được gọi với package của lớp Spring Boot chính và trả về các package sẽ được xem là module.
+`spring.modulith.detection-strategy` determines how Spring Modulith selects packages to serve as base packages for application modules. The strategy is invoked with the package of the main Spring Boot class and returns the packages to be treated as modules.
 
-Các cách cấu hình thường dùng:
+Common configuration options:
 
-| Giá trị | Cách hoạt động |
+| Value | How it works |
 |---|---|
-| Không khai báo thuộc tính | Dùng fallback mặc định `direct-subpackages` |
-| `direct-subpackages` | Nhận diện các package con trực tiếp của root package |
-| `explicitly-annotated` | Chỉ nhận diện package được đánh dấu bằng `@ApplicationModule` hoặc jMolecules `@Module` |
-| Tên lớp đầy đủ | Dùng implementation tùy chỉnh của `ApplicationModuleDetectionStrategy` |
+| Property not declared | Uses the default fallback `direct-subpackages` |
+| `direct-subpackages` | Detects direct sub-packages of the root package |
+| `explicitly-annotated` | Detects only packages annotated with `@ApplicationModule` or jMolecules' `@Module` |
+| Fully qualified class name | Uses a custom implementation of `ApplicationModuleDetectionStrategy` |
 
-Giá trị `direct-subpackages` là chuỗi cấu hình chính xác. Hãy giữ nguyên dấu gạch nối và chữ thường khi đặt trong file cấu hình.
+The value `direct-subpackages` is the exact configuration string. Keep the hyphens and lowercase spelling when placing it in configuration files.
 
-## 2. Dùng chiến lược mặc định `direct-subpackages`
+## 2. Using the default `direct-subpackages` strategy
 
-Nếu cấu trúc dự án có package gốc và các module là package con trực tiếp, bạn không cần khai báo thuộc tính. Ví dụ:
+If your project structure has a root package and modules are direct sub-packages, you do not need to declare the property. For example:
 
 ```text
-com.acme.shop                         <- package của ShopApplication
+com.acme.shop                         <- package of ShopApplication
 ├── ShopApplication.java
-├── catalog                           <- module catalog
-├── order                             <- module order
-└── customer                          <- module customer
+├── catalog                           <- catalog module
+├── order                             <- order module
+└── customer                          <- customer module
 ```
 
-Spring Modulith tự nhận diện `catalog`, `order` và `customer`. Có thể ghi rõ chiến lược mặc định trong `src/main/resources/application.properties`:
+Spring Modulith automatically detects `catalog`, `order`, and `customer`. You can explicitly state the default strategy in `src/main/resources/application.properties`:
 
 ```properties
 spring.modulith.detection-strategy=direct-subpackages
 ```
 
-Hoặc dùng YAML:
+Or use YAML:
 
 ```yaml
 spring:
@@ -53,64 +53,64 @@ spring:
     detection-strategy: direct-subpackages
 ```
 
-Việc khai báo tường minh giúp người đọc cấu hình biết dự án đang dựa trên quy ước package con trực tiếp. Khi không có cấu hình, kết quả phát hiện vẫn dùng fallback này.
+Declaring it explicitly tells anyone reading the configuration that the project relies on the direct sub-package convention. Without configuration, detection still uses this fallback.
 
-## 3. Chỉ phát hiện package có annotation với `explicitly-annotated`
+## 3. Detecting only annotated packages with `explicitly-annotated`
 
-Nếu muốn kiểm soát module bằng metadata, hãy cấu hình:
+If you want to control modules via metadata, configure:
 
 ```properties
 spring.modulith.detection-strategy=explicitly-annotated
 ```
 
-Với chiến lược này, Spring Modulith chỉ chọn các package được đánh dấu bằng một trong các annotation sau:
+With this strategy, Spring Modulith only selects packages annotated with one of the following annotations:
 
 - `org.springframework.modulith.ApplicationModule`.
-- `org.jmolecules.ddd.annotation.Module` của jMolecules.
+- jMolecules' `org.jmolecules.ddd.annotation.Module`.
 
-Trong Java, cách khai báo thường đặt annotation trên package bằng `package-info.java`. Ví dụ:
+In Java, the declaration typically places the annotation on the package via `package-info.java`. For example:
 
 ```java
 @org.springframework.modulith.ApplicationModule
 package com.acme.shop.catalog;
 ```
 
-Và module `order`:
+And the `order` module:
 
 ```java
 @org.springframework.modulith.ApplicationModule
 package com.acme.shop.order;
 ```
 
-Nếu package `com.acme.shop.customer` không có annotation phù hợp, package đó sẽ không được phát hiện chỉ vì nó nằm ngay dưới `com.acme.shop`.
+If the `com.acme.shop.customer` package does not have a matching annotation, it will not be detected simply because it sits directly under `com.acme.shop`.
 
-So sánh hai chiến lược trên cùng một cây package:
+Comparing the two strategies on the same package tree:
 
 | Package | `direct-subpackages` | `explicitly-annotated` |
 |---|---|---|
-| `catalog` có `@ApplicationModule` | Được phát hiện | Được phát hiện |
-| `order` có `@ApplicationModule` | Được phát hiện | Được phát hiện |
-| `customer` không có annotation | Được phát hiện | Không được phát hiện |
-| `reporting` có jMolecules `@Module` | Được phát hiện | Được phát hiện |
+| `catalog` with `@ApplicationModule` | Detected | Detected |
+| `order` with `@ApplicationModule` | Detected | Detected |
+| `customer` without annotation | Detected | Not detected |
+| `reporting` with jMolecules `@Module` | Detected | Detected |
 
 ```mermaid
 flowchart TD
-    root["Root package của ứng dụng"] --> strategy{"detection-strategy"}
-    strategy -->|"direct-subpackages"| direct["Chọn package con trực tiếp"]
-    strategy -->|"explicitly-annotated"| annotated["Chọn package có @ApplicationModule hoặc jMolecules @Module"]
-    strategy -->|"Tên lớp custom"| custom["Gọi getModuleBasePackages(rootPackage)"]
-    direct --> modules["Danh sách module được tạo"]
+    root["Application root package"] --> strategy{"detection-strategy"}
+    strategy -->|"direct-subpackages"| direct["Select direct sub-packages"]
+    strategy -->|"explicitly-annotated"| annotated["Select packages with @ApplicationModule or jMolecules @Module"]
+    strategy -->|"Custom class name"| custom["Invoke getModuleBasePackages(rootPackage)"]
+    direct --> modules["Generated list of modules"]
     annotated --> modules
     custom --> modules
 ```
 
-Khi chuyển sang `explicitly-annotated`, hãy rà soát các package module hiện tại và thêm annotation cho từng module cần được phát hiện. Nếu quên annotation ở một package, module đó sẽ biến mất khỏi mô hình và các kiểm tra kiến trúc có thể không còn bao phủ phần mã tương ứng.
+When switching to `explicitly-annotated`, review the existing module packages and add annotations to every module that needs to be detected. If you forget the annotation on a package, that module disappears from the model and architectural checks may no longer cover the corresponding code.
 
-## 4. Đăng ký custom detection strategy
+## 4. Registering a custom detection strategy
 
-Khi hai chiến lược có sẵn không phù hợp, bạn có thể tự triển khai `ApplicationModuleDetectionStrategy`. Interface này cung cấp phương thức `getModuleBasePackages(JavaPackage rootPackage)`. Spring Modulith truyền vào package của lớp ứng dụng Spring Boot; implementation trả về stream các package sẽ được xem là module.
+When neither built-in strategy fits, you can implement `ApplicationModuleDetectionStrategy` yourself. This interface provides the `getModuleBasePackages(JavaPackage rootPackage)` method. Spring Modulith passes in the package of the Spring Boot application class; the implementation returns a stream of packages to be treated as modules.
 
-Ví dụ, dự án quy ước tên các module kết thúc bằng `Module`:
+For example, suppose a project uses a convention where module names end with `Module`:
 
 ```java
 package com.acme.shop;
@@ -130,15 +130,15 @@ public class ShopModuleDetectionStrategy implements ApplicationModuleDetectionSt
 }
 ```
 
-Với quy ước này, các package như `com.acme.shop.catalogModule` và `com.acme.shop.orderModule` được chọn làm module. Package `com.acme.shop.configuration` không khớp hậu tố `Module` nên bị bỏ qua.
+With this convention, packages such as `com.acme.shop.catalogModule` and `com.acme.shop.orderModule` are selected as modules. The `com.acme.shop.configuration` package does not match the `Module` suffix and is therefore ignored.
 
-Đăng ký implementation bằng tên lớp đầy đủ trong `application.properties`:
+Register the implementation by its fully qualified class name in `application.properties`:
 
 ```properties
 spring.modulith.detection-strategy=com.acme.shop.ShopModuleDetectionStrategy
 ```
 
-Hoặc trong `application.yml`:
+Or in `application.yml`:
 
 ```yaml
 spring:
@@ -146,20 +146,20 @@ spring:
     detection-strategy: com.acme.shop.ShopModuleDetectionStrategy
 ```
 
-Lớp custom phải có mặt trên classpath nơi Spring Modulith xây dựng mô hình. Tên lớp trong property phải bao gồm package và đúng tên class. Phương thức trả về các `JavaPackage` thuộc root package được chọn làm module base package; đừng trả về package con tùy tiện nếu chúng không đại diện cho ranh giới module của ứng dụng.
+The custom class must be present on the classpath where Spring Modulith builds the model. The class name in the property must include the package and match the exact class name. The method returns the `JavaPackage` instances under the root package selected as module base packages; do not return arbitrary sub-packages if they do not represent application module boundaries.
 
-## 5. Đặt cấu hình ở test hay runtime?
+## 5. Placing configuration in test or runtime?
 
-Nếu custom strategy chỉ phục vụ kiểm tra kiến trúc và sinh tài liệu module, bạn có thể đặt implementation cùng cấu hình trong test source set, ví dụ:
+If the custom strategy is only used for architectural verification and generating module documentation, you can place the implementation and configuration in the test source set, for example:
 
 ```text
 src/test/java/com/acme/shop/ShopModuleDetectionStrategy.java
 src/test/resources/application.properties
 ```
 
-Điều này giúp test dùng đúng quy ước phát hiện module mà không cần đưa implementation vào artifact ứng dụng.
+This lets tests use the right module detection convention without including the implementation in the application artifact.
 
-Nếu ứng dụng cần dùng custom strategy ở runtime, hãy đặt implementation trong `src/main/java` và cấu hình trong `src/main/resources`. Khi ứng dụng sử dụng các thành phần Spring Modulith lúc runtime như `ApplicationModuleInitializer`, hoặc các tính năng production-ready như Actuator và observability, tài liệu Spring Modulith yêu cầu khai báo `spring-modulith-core` như dependency compile-time để các API và custom strategy có mặt trên runtime classpath.
+If the application needs the custom strategy at runtime, place the implementation in `src/main/java` and the configuration in `src/main/resources`. When the application uses Spring Modulith runtime components such as `ApplicationModuleInitializer`, or production-ready features like Actuator and observability, Spring Modulith documentation requires declaring `spring-modulith-core` as a compile-time dependency so the APIs and custom strategy are available on the runtime classpath.
 
 Gradle:
 
@@ -178,11 +178,11 @@ Maven:
 </dependency>
 ```
 
-Hãy dùng cùng một phiên bản Spring Modulith do dependency management của dự án quản lý; không tự chọn một phiên bản khác chỉ cho `spring-modulith-core`.
+Use the same Spring Modulith version managed by your project's dependency management; do not pick a different version solely for `spring-modulith-core`.
 
-## 6. Kiểm tra chiến lược đã được áp dụng
+## 6. Verifying that the strategy is applied
 
-Sau khi cấu hình, hãy tạo mô hình từ lớp Spring Boot chính:
+After configuring, build the model from the main Spring Boot class:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -198,9 +198,9 @@ class ModuleDetectionInspection {
 }
 ```
 
-Đầu ra cho biết logical name, base package và các Spring bean thuộc từng module. Đối chiếu danh sách này với quy ước mà strategy cần thực hiện.
+The output shows the logical name, base package, and Spring beans belonging to each module. Compare this list against the convention the strategy is meant to enforce.
 
-Bạn cũng có thể khóa hành vi bằng bài kiểm tra JUnit:
+You can also lock down the behavior with a JUnit test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -215,24 +215,24 @@ class ModularityTests {
 }
 ```
 
-`verify()` kiểm tra các quy tắc cấu trúc và phụ thuộc của những module đã được phát hiện. Nếu một module không xuất hiện trong đầu ra, hãy kiểm tra detection strategy và package base trước khi điều tra lỗi phụ thuộc.
+`verify()` checks structural and dependency rules of the detected modules. If a module does not appear in the output, check the detection strategy and base packages before investigating dependency errors.
 
-## 7. Lỗi cấu hình thường gặp
+## 7. Common configuration errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Module biến mất sau khi đổi strategy | Package chưa có `@ApplicationModule` hoặc jMolecules `@Module` | Bổ sung annotation hoặc chọn lại `direct-subpackages` |
-| Property không chọn custom strategy | Sai tên lớp, package hoặc class không có trên classpath | Dùng tên đầy đủ và bảo đảm implementation được biên dịch vào source set phù hợp |
-| Custom strategy không trả về module nào | Bộ lọc package quá chặt hoặc kiểm tra sai tên package | In tên `rootPackage` và rà soát từng package con trực tiếp |
-| Module xuất hiện nhiều hơn dự kiến | Bộ lọc custom chọn cả package cấu hình hoặc package tiện ích | Thu hẹp điều kiện chọn package theo quy ước module |
-| Test và runtime phát hiện khác nhau | Strategy hoặc property chỉ có trong test source set | Quyết định rõ strategy thuộc test hay runtime và đặt class/config đúng classpath |
-| Thay `scanBasePackages` nhưng Modulith không đổi module | Component scan và module detection là hai cơ chế riêng | Dùng `spring.modulith.detection-strategy` hoặc `@Modulithic` cho Modulith |
+| Module disappears after changing strategy | Package lacks `@ApplicationModule` or jMolecules' `@Module` | Add the annotation or switch back to `direct-subpackages` |
+| Property does not pick up custom strategy | Wrong class name, wrong package, or class missing from classpath | Use the fully qualified name and ensure the implementation is compiled into the appropriate source set |
+| Custom strategy returns no modules | Package filter is too strict or checks the wrong package name | Print `rootPackage` and inspect each direct sub-package |
+| More modules appear than expected | Custom filter selects configuration or utility packages as well | Narrow the package selection condition to match module conventions |
+| Tests and runtime detect differently | Strategy or property is only present in the test source set | Decide clearly whether the strategy belongs to tests or runtime and place class/config on the right classpath |
+| Changing `scanBasePackages` does not change Modulith modules | Component scanning and module detection are two separate mechanisms | Use `spring.modulith.detection-strategy` or `@Modulithic` for Modulith |
 
-## 8. Ghi nhớ
+## 8. Takeaways
 
-`spring.modulith.detection-strategy` chọn cách Spring Modulith tìm module. Không khai báo thuộc tính sẽ dùng fallback `direct-subpackages`; `explicitly-annotated` chỉ chọn package có `@ApplicationModule` hoặc jMolecules `@Module`; tên lớp đầy đủ đăng ký custom `ApplicationModuleDetectionStrategy`. Custom strategy nhận root package của lớp Spring Boot và trả về các module base package. Nếu chỉ dùng cho kiểm tra kiến trúc, có thể đặt implementation và property trong test source set; nếu dùng các thành phần Modulith lúc runtime, cần bảo đảm `spring-modulith-core` có mặt ở compile-time/runtime classpath. Luôn quan sát mô hình bằng `ApplicationModules` và chạy `verify()` sau khi đổi chiến lược.
+`spring.modulith.detection-strategy` selects how Spring Modulith discovers modules. Leaving the property undeclared falls back to `direct-subpackages`; `explicitly-annotated` only selects packages with `@ApplicationModule` or jMolecules' `@Module`; a fully qualified class name registers a custom `ApplicationModuleDetectionStrategy`. A custom strategy receives the Spring Boot class's root package and returns module base packages. If used only for architectural checks, the implementation and property can live in the test source set; if used with Modulith runtime components, ensure `spring-modulith-core` is on the compile-time/runtime classpath. Always inspect the model with `ApplicationModules` and run `verify()` after changing the strategy.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Fundamentals – Customizing Module Detection](https://docs.spring.io/spring-modulith/reference/fundamentals.html#modules.detection)
 - [Spring Modulith Appendix – Configuration Properties](https://docs.spring.io/spring-modulith/reference/appendix.html)

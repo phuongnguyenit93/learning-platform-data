@@ -1,32 +1,32 @@
-# Thiết kế mô hình vai trò ứng dụng từ thông tin nhóm
+# Designing Application Role Models from Group Information
 
-> **Chương:** Người dùng và nhóm  
-> **Module:** SPRING_DATA_LDAP — truy cập dịch vụ thư mục LDAP qua Spring Data LDAP bằng mô hình repository và Spring LDAP LdapTemplate; ánh xạ entry phân cấp sang Java, hiểu DN, objectClass, schema, truy vấn, CRUD, filter an toàn, bảo mật kết nối và kiểm thử với directory.
+> **Chapter:** Users and Groups  
+> **Module:** SPRING_DATA_LDAP — accessing LDAP directory services through Spring Data LDAP using the repository model and Spring LDAP LdapTemplate; mapping hierarchical entries to Java, understanding DNs, objectClass, schemas, queries, CRUD, safe filters, connection security, and testing against a directory.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt LDAP group, application role và permission.
-2. Nhận diện các mô hình group phổ biến như groupOfNames, groupOfUniqueNames và group của Active Directory.
-3. Đọc membership trực tiếp bằng member hoặc memberOf, hiểu giới hạn của từng cách.
-4. Xử lý nested groups có kiểm soát và tránh vòng lặp.
-5. Ánh xạ group identity sang role code ổn định của ứng dụng bằng allowlist.
-6. Thiết kế role có phạm vi tenant/resource, không biến một group thành quyền toàn cục ngoài ý muốn.
-7. Truy vấn membership bằng Spring LDAP LdapTemplate và query builder an toàn.
-8. Tích hợp role mapping với Spring Security và phân biệt role với authority/permission.
-9. Đặt chính sách cache, freshness, revoke và fail-closed khi directory gặp lỗi.
-10. Kiểm thử mapping, membership, nested groups, tenant boundary và thay đổi quyền.
+1. Distinguish LDAP groups, application roles, and permissions.
+2. Recognize common group models such as groupOfNames, groupOfUniqueNames, and Active Directory groups.
+3. Read direct membership using member or memberOf, understanding the limitations of each approach.
+4. Handle nested groups in a controlled manner and prevent cycles.
+5. Map group identities to stable application role codes using an allowlist.
+6. Design tenant/resource-scoped roles without inadvertently turning a group into global permissions.
+7. Query membership with Spring LDAP LdapTemplate and a safe query builder.
+8. Integrate role mapping with Spring Security and distinguish roles from authorities/permissions.
+9. Establish policies for caching, freshness, revocation, and failing closed when the directory encounters errors.
+10. Test mappings, membership, nested groups, tenant boundaries, and permission changes.
 
-## 1. Bài toán: group trong LDAP không phải role của ứng dụng
+## 1. The Problem: LDAP Groups Are Not Application Roles
 
-Một tổ chức có LDAP để quản lý nhân viên và nhóm. Ứng dụng phê duyệt hóa đơn cần ba vai trò:
+An organization uses LDAP to manage employees and groups. An invoice approval application needs three roles:
 
-- VIEWER: xem hóa đơn;
-- APPROVER: phê duyệt hóa đơn trong phạm vi được giao;
-- FINANCE_ADMIN: quản trị cấu hình tài chính.
+- VIEWER: view invoices;
+- APPROVER: approve invoices within an assigned scope;
+- FINANCE_ADMIN: administer financial configuration.
 
-Directory có các nhóm:
+The directory has these groups:
 
 ```text
 cn=invoice-readers,ou=groups,dc=example,dc=org
@@ -34,29 +34,29 @@ cn=invoice-approvers,ou=groups,dc=example,dc=org
 cn=finance-operations,ou=groups,dc=example,dc=org
 ```
 
-Nếu ứng dụng trực tiếp coi mọi LDAP group là một role, nó sẽ gặp các vấn đề:
+If an application directly treats every LDAP group as a role, it runs into problems:
 
-- Group có thể được tạo cho mục đích email, mailing list hoặc tổ chức, không phải phân quyền ứng dụng.
-- cn có thể đổi theo quy ước đặt tên.
-- Một nhóm có thể được dùng chung cho nhiều ứng dụng với ý nghĩa khác nhau.
-- Nested group có thể làm quyền mở rộng ngoài dự kiến.
-- Membership có thể chứa DN của người dùng ở tenant hoặc naming context khác.
-- Một nhóm có tên giống admins không có nghĩa ứng dụng được phép cấp quyền quản trị.
+- A group may have been created for email, mailing lists, or organizational charting rather than application authorization.
+- `cn` can change according to naming conventions.
+- One group can be shared across multiple applications with different meanings.
+- Nested groups can unexpectedly broaden permissions.
+- Membership can include DNs of users in another tenant or naming context.
+- A group named something like `admins` does not mean the application should grant administrative rights.
 
-**LDAP group là dữ liệu nguồn mô tả membership. Application role là khái niệm do ứng dụng định nghĩa.** Ứng dụng cần một lớp policy rõ ràng để quyết định group nào được ánh xạ sang role nào, trong phạm vi nào và với điều kiện nào.
+**An LDAP group is source data describing membership. An application role is a concept defined by the application.** The application needs an explicit policy layer to decide which group maps to which role, within what scope, and under what conditions.
 
-## 2. Phân biệt identity, group, role và permission
+## 2. Distinguishing Identity, Group, Role, and Permission
 
-Bốn khái niệm này có quan hệ nhưng không thay thế nhau:
+These four concepts are related but not interchangeable:
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question answered | Example |
 | --- | --- | --- |
-| **User identity** | Ai đang thực hiện request? | source=CORP_LDAP, subjectId=EMP-1001 |
-| **LDAP group** | Directory nói user là thành viên của nhóm nào? | cn=invoice-approvers,... |
-| **Application role** | User có vai trò nghiệp vụ nào trong ứng dụng? | APPROVER |
-| **Permission / authority** | User được phép thực hiện hành động nào? | invoice:approve, invoice:read |
+| **User identity** | Who is making the request? | source=CORP_LDAP, subjectId=EMP-1001 |
+| **LDAP group** | Which groups does the directory say the user belongs to? | cn=invoice-approvers,... |
+| **Application role** | What business role does the user hold in the application? | APPROVER |
+| **Permission / authority** | What actions is the user allowed to perform? | invoice:approve, invoice:read |
 
-Một luồng phân quyền có thể được mô tả:
+An authorization flow can be modeled as:
 
 ```mermaid
 flowchart LR
@@ -68,7 +68,7 @@ flowchart LR
     P --> A["Authorization decision"]
 ```
 
-Ví dụ:
+Example:
 
 ```text
 LDAP group:
@@ -82,11 +82,11 @@ Permissions:
   invoice:approve
 ```
 
-Nếu group bị đổi tên hoặc DN thay đổi, role code APPROVER vẫn giữ nguyên. Ứng dụng không nên buộc toàn bộ business code phụ thuộc vào cấu trúc DIT.
+If the group is renamed or its DN changes, the role code `APPROVER` remains unchanged. The application should not tie all business code to DIT structure.
 
-### Role và permission nên tách nhau
+### Roles and Permissions Should Be Separated
 
-Role thường gom một nhóm quyền theo nhiệm vụ. Permission thể hiện một hành động cụ thể.
+Roles typically bundle a set of permissions by job function. Permissions represent specific actions.
 
 | Application role | Permissions |
 | --- | --- |
@@ -94,23 +94,23 @@ Role thường gom một nhóm quyền theo nhiệm vụ. Permission thể hiệ
 | APPROVER | invoice:read, invoice:approve |
 | FINANCE_ADMIN | invoice:read, invoice:approve, invoice:configure |
 
-Một user có thể nhận nhiều role từ nhiều LDAP group. Ứng dụng tổng hợp permissions từ role đã được chấp nhận.
+A user can receive multiple roles from multiple LDAP groups. The application aggregates permissions from the accepted roles.
 
-Không nên gán quyền trực tiếp từ mọi attribute hoặc mọi group được directory trả về. Một role có quyền cao cần được quản trị như một security-sensitive mapping.
+Never grant permissions directly from arbitrary attributes or arbitrary groups returned by the directory. High-privilege roles must be governed as security-sensitive mappings.
 
-## 3. LDAP biểu diễn group như thế nào?
+## 3. How Does LDAP Represent Groups?
 
-LDAP không có một object class group duy nhất áp dụng cho mọi sản phẩm. Cấu trúc group phụ thuộc schema và directory server.
+LDAP has no single group object class universal across all products. Group structure depends on the schema and directory server.
 
 ### 3.1. groupOfNames
 
-Theo schema chuẩn trong RFC 4519, groupOfNames có các attribute quan trọng:
+Under the standard schema in RFC 4519, groupOfNames has key attributes:
 
-- cn: tên nhóm;
-- member: DN của các thành viên;
-- objectClass: gồm groupOfNames và các object class kế thừa phù hợp.
+- cn: group name;
+- member: DNs of members;
+- objectClass: includes groupOfNames and appropriate inherited object classes.
 
-Ví dụ LDIF:
+LDIF example:
 
 ```ldif
 dn: cn=invoice-approvers,ou=groups,dc=example,dc=org
@@ -121,13 +121,13 @@ member: uid=linh,ou=people,dc=example,dc=org
 member: uid=mai,ou=people,dc=example,dc=org
 ```
 
-member là multi-valued attribute. Mỗi giá trị tham chiếu một entry bằng DN.
+`member` is a multi-valued attribute. Each value references an entry by DN.
 
-Một điểm cần lưu ý: schema groupOfNames yêu cầu có ít nhất một member. Nếu nghiệp vụ cần group rỗng, schema này có thể không cho phép lưu group như vậy; cần xem schema/loại group mà directory hỗ trợ.
+One detail to note: the `groupOfNames` schema requires at least one `member`. If business logic requires empty groups, this schema may forbid storing them; inspect the schemas/group types supported by your directory.
 
 ### 3.2. groupOfUniqueNames
 
-groupOfUniqueNames sử dụng uniqueMember để lưu DN của thành viên:
+groupOfUniqueNames uses `uniqueMember` to store member DNs:
 
 ```ldif
 dn: cn=invoice-readers,ou=groups,dc=example,dc=org
@@ -138,40 +138,40 @@ uniqueMember: uid=linh,ou=people,dc=example,dc=org
 uniqueMember: uid=mai,ou=people,dc=example,dc=org
 ```
 
-uniqueMember có syntax NameAndOptionalUID; nó không hoàn toàn đồng nhất với attribute member. Nếu directory dùng optional UID component, không được giả định mọi giá trị uniqueMember chỉ là một chuỗi DN đơn giản.
+`uniqueMember` uses the `NameAndOptionalUID` syntax; it is not strictly identical to `member`. If a directory uses the optional UID component, do not assume every `uniqueMember` value is merely a plain DN string.
 
-### 3.3. Active Directory group
+### 3.3. Active Directory Groups
 
-Active Directory thường dùng object class group, với các attribute như:
+Active Directory normally uses the `group` object class, with attributes such as:
 
 - cn, sAMAccountName;
-- member chứa DN của thành viên;
-- groupType mô tả loại/security scope;
-- objectGUID là identifier dạng binary;
-- memberOf là backlink được directory duy trì theo quan hệ membership.
+- member holding member DNs;
+- groupType describing group kind/security scope;
+- objectGUID as a binary identifier;
+- memberOf as a directory-maintained backlink for membership.
 
-AD còn có các khái niệm riêng như primary group và nested group. Attribute memberOf không bao gồm primary group theo cách nhiều ứng dụng mới bắt đầu thường giả định. Nếu ứng dụng cần phản ánh đầy đủ membership của AD, phải xác định rõ cách xử lý primaryGroupID và các cơ chế truy vấn group của AD.
+AD also has its own concepts like primary groups and nested groups. The `memberOf` attribute does not include the primary group in the way many beginners assume. If an application needs full AD membership, explicitly define how `primaryGroupID` and AD group query mechanisms are handled.
 
-Không áp cú pháp schema groupOfNames cho AD group hoặc ngược lại. Hãy đọc schema và LDIF thật của directory đích.
+Do not apply `groupOfNames` schema syntax to AD groups or vice versa. Inspect the actual schema and LDIF of the target directory.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Mô hình | Attribute membership | Ghi chú |
+| Model | Membership attribute | Notes |
 | --- | --- | --- |
-| groupOfNames | member | DN của thành viên; group thường cần ít nhất một member |
-| groupOfUniqueNames | uniqueMember | NameAndOptionalUID; cần parse theo syntax |
-| Active Directory group | member | Có groupType, objectGUID, memberOf, primary group semantics |
-| Schema tùy chỉnh | Theo schema riêng | Phải kiểm tra matching rule, ACL và cách duy trì backlink |
+| groupOfNames | member | Member DNs; groups usually require at least one member |
+| groupOfUniqueNames | uniqueMember | NameAndOptionalUID; parse per syntax |
+| Active Directory group | member | Includes groupType, objectGUID, memberOf, primary group semantics |
+| Custom schema | Per custom schema | Must verify matching rules, ACLs, and backlink maintenance |
 
-Nguồn: [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html), [RFC 4517 — LDAP Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517.html).
+Sources: [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html), [RFC 4517 — LDAP Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517.html).
 
-## 4. Membership nằm ở group hay user?
+## 4. Does Membership Live on the Group or the User?
 
-Có hai cách thường gặp để tìm group membership.
+There are two common ways to look up group membership.
 
-### 4.1. Đọc membership từ group: member
+### 4.1. Reading Membership from the Group: member
 
-Ứng dụng search group theo DN của user:
+The application searches groups by the user's DN:
 
 ```text
 Search base: ou=groups,dc=example,dc=org
@@ -179,24 +179,24 @@ Filter:      (&(objectClass=groupOfNames)
                (member=uid=linh,ou=people,dc=example,dc=org))
 ```
 
-Directory trả các group có chứa DN của user trong member.
+The directory returns groups whose `member` contains the user's DN.
 
-Ưu điểm:
+Advantages:
 
-- Quan hệ được đọc từ phía group, gần với attribute membership gốc;
-- Có thể tìm group theo naming context và schema;
-- Không phụ thuộc việc server có duy trì memberOf hay không.
+- The relationship is read from the group side, close to the authoritative membership attribute;
+- Groups can be searched by naming context and schema;
+- Does not depend on whether the server maintains `memberOf`.
 
-Nhược điểm:
+Disadvantages:
 
-- Search group subtree có thể tốn kém nếu có nhiều group;
-- Cần quyền search trên group container và quyền đọc membership;
-- Cần xử lý từng schema group riêng;
-- DN của user phải khớp với reference trong member.
+- Searching the group subtree can be expensive if there are many groups;
+- Requires search permission on the group container and read permission on membership;
+- Each group schema must be handled appropriately;
+- The user's DN must match the reference stored in `member`.
 
-### 4.2. Đọc backlink từ user: memberOf
+### 4.2. Reading Backlinks from the User: memberOf
 
-Một số directory duy trì memberOf trên user:
+Some directories maintain `memberOf` on user entries:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -207,24 +207,24 @@ memberOf: cn=invoice-approvers,ou=groups,dc=example,dc=org
 memberOf: cn=invoice-readers,ou=groups,dc=example,dc=org
 ```
 
-Ưu điểm:
+Advantages:
 
-- Có thể đọc membership từ user entry;
-- Có thể giảm chi phí tìm kiếm group nếu server có index/backlink phù hợp.
+- Membership can be read directly from the user entry;
+- Can reduce group search cost if the server has suitable indexes/backlinks.
 
-Nhược điểm:
+Disadvantages:
 
-- memberOf không phải attribute chuẩn phổ quát được mọi LDAP server duy trì;
-- Có thể cần overlay/plugin hoặc cơ chế backlink của sản phẩm;
-- Có thể chỉ phản ánh direct membership;
-- Có thể bị ACL ẩn hoặc không trả theo default search;
-- Semantics của nested group khác nhau giữa directory.
+- `memberOf` is not a universal standard attribute maintained by every LDAP server;
+- May require a product-specific overlay/plugin or backlink mechanism;
+- May reflect only direct membership;
+- May be hidden by ACLs or omitted from default searches;
+- Nested group semantics vary across directories.
 
-**Chọn một nguồn membership authoritative cho từng directory.** Đừng gộp member, memberOf, cache và dữ liệu từ ứng dụng mà không định nghĩa nguồn nào có quyền quyết định.
+**Choose one authoritative membership source per directory.** Do not mix `member`, `memberOf`, caches, and application data without defining which source holds authority.
 
-### 4.3. Direct membership và nested membership
+### 4.3. Direct Membership and Nested Membership
 
-Giả sử:
+Suppose:
 
 ```text
 cn=invoice-approvers
@@ -234,27 +234,27 @@ cn=finance-team
   member: cn=invoice-approvers,...
 ```
 
-Linh là direct member của invoice-approvers. Nếu ứng dụng coi nested membership là có hiệu lực, Linh cũng có thể kế thừa quyền được map từ finance-team.
+Linh is a direct member of `invoice-approvers`. If the application treats nested membership as effective, Linh may also inherit roles mapped from `finance-team`.
 
-Đó là một quyết định policy. Không phải mọi directory hoặc ứng dụng đều mặc định mở rộng nested groups.
+That is a policy decision. Not every directory or application expands nested groups by default.
 
-Phải trả lời rõ:
+Explicitly answer:
 
-- Chỉ direct membership có hiệu lực?
-- Nested group được mở rộng đến bao nhiêu cấp?
-- Group nào được phép lồng group khác?
-- Có cho phép nested group xuyên tenant hoặc naming context không?
-- Khi group con bị disable/xóa, role ở group cha bị thu hồi lúc nào?
+- Is only direct membership effective?
+- Up to how many levels are nested groups expanded?
+- Which groups are allowed to nest other groups?
+- Are nested groups allowed across tenants or naming contexts?
+- When a child group is disabled/deleted, when are parent-group roles revoked?
 
-Không để một thay đổi cấu trúc group vô tình cấp thêm quyền trong ứng dụng.
+Never let a structural group change unintentionally grant extra privileges in the application.
 
-## 5. Xác định identity của user và group
+## 5. Identifying Users and Groups
 
-### 5.1. Không dùng email hoặc tên hiển thị làm identity key
+### 5.1. Do Not Use Email or Display Name as an Identity Key
 
-Email, cn và displayName có thể đổi hoặc trùng. DN cũng có thể đổi khi entry rename/move.
+Email, `cn`, and `displayName` can change or collide. DNs can also change when entries are renamed or moved.
 
-Ứng dụng nên liên kết user bằng stable subject key có namespace:
+Applications should link users via a namespaced stable subject key:
 
 ```text
 (source_system, source_subject_id)
@@ -263,25 +263,25 @@ Email, cn và displayName có thể đổi hoặc trùng. DN cũng có thể đ�
 ("PARTNER_LDAP", "EMP-1001")
 ```
 
-employeeNumber chỉ phù hợp nếu HR cam kết duy nhất, không đổi và không tái sử dụng. Nếu cần identity của chính LDAP entry, cân nhắc entryUUID theo RFC 4530 ở server hỗ trợ hoặc objectGUID trong AD.
+`employeeNumber` is suitable only if HR guarantees it is unique, immutable, and never reused. If you need the identity of the LDAP entry itself, consider `entryUUID` per RFC 4530 where supported, or `objectGUID` in AD.
 
-### 5.2. Group cũng cần identity ổn định
+### 5.2. Groups Also Need Stable Identities
 
-Không nên map role chỉ bằng cn như admins hoặc invoice-approvers.
+Do not map roles solely by `cn` such as `admins` or `invoice-approvers`.
 
-Ưu tiên:
+Order of preference:
 
-1. Identifier bất biến do directory cung cấp, ví dụ entryUUID;
-2. Identifier vendor-specific có contract ổn định, ví dụ AD objectGUID;
-3. DN nếu directory không có stable group identifier, kèm quy trình cập nhật mapping khi group rename/move.
+1. An immutable identifier provided by the directory, such as `entryUUID`;
+2. A vendor-specific identifier with a stable contract, such as AD `objectGUID`;
+3. DN if the directory lacks a stable group identifier, paired with a migration workflow when groups are renamed or moved.
 
-entryUUID là operational attribute và có thể cần được yêu cầu tường minh trong search. objectGUID của AD là binary, cần converter đúng định dạng. Không dùng byte[].toString() để tạo group key.
+`entryUUID` is an operational attribute and may need to be requested explicitly in searches. AD's `objectGUID` is binary and requires a properly formatted converter. Never use `byte[].toString()` to create a group key.
 
-Nếu buộc phải dùng DN, lưu cả source system và DN canonical theo quy tắc của directory, đồng thời có quy trình migration khi DN thay đổi. Không thay bằng cn vì cn chỉ là tên hiển thị và không đảm bảo unique.
+If forced to use DNs, store both the source system and the canonical DN per directory rules, along with a migration workflow when DNs change. Do not fall back to `cn` because `cn` is merely a display name and is not guaranteed unique.
 
-## 6. Thiết kế allowlist ánh xạ group sang role
+## 6. Designing an Allowlist Mapping Groups to Roles
 
-Ứng dụng nên duy trì bảng mapping có kiểm soát. Ví dụ:
+The application should maintain a controlled mapping table. For example:
 
 | Directory source | Group identity | Application role | Scope |
 | --- | --- | --- | --- |
@@ -290,11 +290,11 @@ Nếu buộc phải dùng DN, lưu cả source system và DN canonical theo quy 
 | CORP_LDAP | group UUID g-300 | FINANCE_ADMIN | TENANT:acme |
 | PARTNER_LDAP | group UUID p-020 | VIEWER | TENANT:partner-a |
 
-Chỉ group được cấu hình mới có thể tạo role. Group lạ, group không map hoặc mapping bị disable không tạo authority.
+Only configured groups can produce roles. Unknown groups, unmapped groups, or disabled mappings produce no authorities.
 
-### 6.1. Ví dụ schema mapping
+### 6.1. Example Mapping Schema
 
-Một mô hình database tối giản:
+A minimal database model:
 
 ```sql
 CREATE TABLE app_role (
@@ -326,32 +326,32 @@ CREATE TABLE role_permission (
 );
 ```
 
-group_key là stable group identifier đã chuẩn hóa trong directory adapter. scope_type và scope_id biểu diễn phạm vi, ví dụ GLOBAL/* hoặc TENANT/acme.
+`group_key` is the stable group identifier normalized by the directory adapter. `scope_type` and `scope_id` represent scope, such as `GLOBAL/*` or `TENANT/acme`.
 
-Không cho LDAP group tự quyết định scope_id bằng một attribute không được kiểm soát. Mapping tenant phải được quản trị bởi ứng dụng hoặc một policy source có thẩm quyền.
+Never let an LDAP group determine `scope_id` via an uncontrolled attribute. Tenant mappings must be administered by the application or an authoritative policy source.
 
-### 6.2. Role code thuộc ứng dụng
+### 6.2. Role Codes Belong to the Application
 
-Role code nên là tên ổn định do ứng dụng định nghĩa, ví dụ VIEWER, APPROVER, FINANCE_ADMIN.
+Role codes should be stable names defined by the application, such as `VIEWER`, `APPROVER`, and `FINANCE_ADMIN`.
 
-Không dùng nguyên cn làm role code. Không tự biến mọi group thành ROLE_ + group name. Một directory administrator có thể tạo group mới vì mục đích vận hành; ứng dụng không nên tự cấp quyền từ việc group đó xuất hiện.
+Do not use raw `cn` as a role code. Do not automatically turn every group into `ROLE_` + group name. A directory administrator might create a new group for operational purposes; the application should not automatically grant privileges simply because that group appeared.
 
-### 6.3. Mapping cần có owner và audit
+### 6.3. Mappings Need Owners and Auditing
 
-Thay đổi mapping có thể làm nhiều người nhận hoặc mất quyền. Vì vậy cần:
+Changing a mapping can grant or revoke permissions for many people at once. Therefore, you need:
 
-- Owner nghiệp vụ phê duyệt role nhạy cảm;
-- Audit người tạo/sửa mapping và thời điểm thay đổi;
-- Review định kỳ group được map sang admin role;
-- Kiểm tra group membership trước khi bật mapping;
-- Quy trình rollback và revoke;
-- Tách quyền quản trị directory group khỏi quyền quản trị application role mapping nếu mô hình tổ chức yêu cầu separation of duties.
+- Business owner approval for sensitive roles;
+- Auditing of who created/modified a mapping and when;
+- Periodic reviews of groups mapped to admin roles;
+- Verification of group membership before enabling a mapping;
+- Rollback and revocation procedures;
+- Separation between directory group administration and application role mapping administration if organizational policy requires separation of duties.
 
-## 7. Truy vấn direct membership bằng Spring LDAP
+## 7. Querying Direct Membership with Spring LDAP
 
-Ví dụ dưới đây dùng schema groupOfNames, trong đó member lưu DN của user.
+The example below uses the `groupOfNames` schema, where `member` stores user DNs.
 
-### 7.1. DTO cho directory group
+### 7.1. DTO for a Directory Group
 
 ```java
 package com.example.security.directory;
@@ -365,9 +365,9 @@ public record DirectoryGroup(
 ) {}
 ```
 
-Đây là DTO bất biến của ứng dụng, không phải ODM entity.
+This is an immutable application DTO, not an ODM entity.
 
-### 7.2. Reader dùng LdapTemplate/LdapOperations
+### 7.2. Reader Using LdapTemplate/LdapOperations
 
 ```java
 package com.example.security.directory;
@@ -415,56 +415,56 @@ public class GroupMembershipReader {
 }
 ```
 
-Trong đoạn code:
+In this snippet:
 
-- base("ou=groups") là DN tương đối với base của ContextSource;
-- SearchScope.SUBTREE tìm trong OU và các OU con;
-- Filter yêu cầu group có objectClass=groupOfNames và member bằng DN của user;
-- attributes(...) chỉ yêu cầu field cần cho mapping;
-- entryUUID được dùng làm stable group key nếu server hỗ trợ và cho phép đọc.
+- `base("ou=groups")` is a DN relative to `ContextSource`'s base;
+- `SearchScope.SUBTREE` searches within the OU and its child OUs;
+- The filter requires groups with `objectClass=groupOfNames` and `member` matching the user's DN;
+- `attributes(...)` requests only the fields needed for mapping;
+- `entryUUID` serves as the stable group key if supported and readable on the server.
 
-Nếu directory không hỗ trợ entryUUID, phải dùng một stable identifier khác hoặc DN có quy trình rename mapping rõ ràng. Không âm thầm fallback sang cn.
+If the directory does not support `entryUUID`, use another stable identifier or the DN with an explicit rename-mapping workflow. Never silently fall back to `cn`.
 
-### 7.3. Filter encoding và DN encoding là hai việc khác nhau
+### 7.3. Filter Encoding and DN Encoding Are Two Different Things
 
-DN có cú pháp escaping riêng (RFC 4514). LDAP search filter có cú pháp escaping riêng (RFC 4515).
+DNs have their own escaping syntax (RFC 4514). LDAP search filters have their own escaping syntax (RFC 4515).
 
-Khi đưa DN vào giá trị assertion của filter:
+When passing a DN as a filter assertion value:
 
 ```java
 .and("member").is(userDn.toString())
 ```
 
-LdapQueryBuilder xử lý việc encode giá trị filter. Không tự nối chuỗi filter bằng input thô:
+`LdapQueryBuilder` handles encoding the filter value. Never concatenate filters from raw inputs:
 
 ```java
-// Không làm: DN có thể chứa ký tự đặc biệt của filter.
+// Do not do this: DN may contain filter special characters.
 String filter = "(member=" + userDn + ")";
 ```
 
-Nếu tự xây filter, phải dùng filter encoder đúng chuẩn. Escape DN string theo RFC 4514 không thay thế escape filter value theo RFC 4515.
+If building filters manually, use a compliant filter encoder. Escaping a DN string per RFC 4514 does not replace escaping a filter value per RFC 4515.
 
-Không lấy DN do HTTP caller truyền trực tiếp để quyết định membership. Hãy lấy DN từ authenticated identity đã được resolve/authorize trong ứng dụng.
+Never take a DN passed directly by an HTTP caller to determine membership. Obtain the DN from the authenticated identity already resolved/authorized inside the application.
 
-### 7.4. Group groupOfUniqueNames
+### 7.4. groupOfUniqueNames Groups
 
-Nếu directory dùng groupOfUniqueNames, query phải tìm theo uniqueMember, và phần mapping cần hiểu syntax NameAndOptionalUID. Không chỉ thay tên object class rồi giữ nguyên giả định về dữ liệu member.
+If the directory uses `groupOfUniqueNames`, the query must filter by `uniqueMember`, and the mapping must handle the `NameAndOptionalUID` syntax. Do not merely swap the object class name while keeping `member` data assumptions.
 
 ### 7.5. Active Directory
 
-Với AD, query có thể dùng object class group và attribute member. Cần bổ sung xử lý cho:
+For AD, queries can use the `group` object class and `member` attribute. Add handling for:
 
-- objectGUID dạng binary;
-- groupType và security-enabled group;
-- memberOf backlink;
-- primary group (primaryGroupID);
-- nested group semantics.
+- Binary `objectGUID`;
+- `groupType` and security-enabled groups;
+- `memberOf` backlinks;
+- Primary group (`primaryGroupID`);
+- Nested group semantics.
 
-Không dùng query groupOfNames cho AD nếu schema thực tế không có object class đó.
+Do not run `groupOfNames` queries against AD if the actual schema lacks that object class.
 
-## 8. Nested groups: chọn semantics trước khi triển khai
+## 8. Nested Groups: Choose Semantics Before Implementing
 
-Ví dụ:
+Example:
 
 ```text
 cn=invoice-approvers
@@ -474,32 +474,32 @@ cn=finance-team
   member: cn=invoice-approvers,ou=groups,...
 ```
 
-Nếu bật nested group, Linh có thể nhận role được map từ finance-team dù không phải direct member.
+If nested groups are enabled, Linh can receive roles mapped from `finance-team` even without being a direct member.
 
-Có hai cách phổ biến:
+There are two common approaches:
 
-### Cách A — Directory cung cấp truy vấn transitive
+### Approach A — Directory Provides Transitive Queries
 
-Một số directory có matching rule hoặc API vendor-specific để tìm membership gián tiếp.
+Some directories offer matching rules or vendor-specific APIs to query indirect membership.
 
-Ví dụ Active Directory hỗ trợ matching rule in chain:
+For example, Active Directory supports matching rule in chain:
 
 ```text
 (member:1.2.840.113556.1.4.1941:=uid=linh,ou=people,dc=example,dc=org)
 ```
 
-OID 1.2.840.113556.1.4.1941 là extension của AD, không phải filter portable cho mọi LDAP server. Cần kiểm tra server support, quyền search, hiệu năng và giới hạn kết quả.
+OID `1.2.840.113556.1.4.1941` is an AD extension, not a portable filter across all LDAP servers. Verify server support, search permissions, performance, and result limits.
 
-### Cách B — Ứng dụng tự duyệt group cha
+### Approach B — Application Traverses Parent Groups
 
-Với schema lưu DN group trong member, có thể:
+With schemas storing group DNs in `member`, you can:
 
-1. Tìm direct groups chứa user DN.
-2. Với mỗi group vừa tìm, tìm group cha có member chứa DN của group đó.
-3. Lặp cho đến khi không còn group cha.
-4. Tổng hợp stable group IDs đã tìm thấy.
+1. Find direct groups containing the user DN.
+2. For each discovered group, find parent groups whose `member` contains that group's DN.
+3. Repeat until no more parent groups exist.
+4. Aggregate the discovered stable group IDs.
 
-Pseudo-code:
+Pseudocode:
 
 ```java
 Set<Name> visitedDns = new HashSet<>();
@@ -508,13 +508,13 @@ Set<String> groupIds = new HashSet<>();
 
 int depth = 0;
 while (!frontier.isEmpty() && depth < MAX_DEPTH) {
-    // Xử lý toàn bộ một level trước khi tăng depth.
+    // Process the entire level before incrementing depth.
     int nodesAtThisLevel = frontier.size();
     for (int i = 0; i < nodesAtThisLevel; i++) {
         Name current = frontier.removeFirst();
 
         if (!visitedDns.add(current)) {
-            continue; // Đã gặp group này: tránh vòng lặp.
+            continue; // Already seen this group: avoid loops.
         }
 
         DirectoryGroup group = loadGroup(current);
@@ -537,11 +537,11 @@ if (!frontier.isEmpty()) {
 }
 ```
 
-Đây là pseudo-code minh họa, không phải implementation hoàn chỉnh. MAX_DEPTH được tính theo từng level của graph; cần giới hạn thêm tổng node, số query và deadline. IncompleteMembershipException là exception do ứng dụng định nghĩa. Mỗi parent group phải được kiểm tra cùng naming context/allowlist và tenant policy.
+This is illustrative pseudocode, not a complete implementation. `MAX_DEPTH` counts graph levels; also add caps on total nodes, query count, and deadlines. `IncompleteMembershipException` is an application-defined exception. Every parent group must be checked against the same naming context/allowlist and tenant policy.
 
-### Bắt buộc có loop detection và giới hạn
+### Loop Detection and Bounds Are Mandatory
 
-Group graph có thể chứa chu trình:
+A group graph can contain cycles:
 
 ```text
 Group-A → Group-B
@@ -549,27 +549,27 @@ Group-B → Group-C
 Group-C → Group-A
 ```
 
-Nếu không có visited set, resolver có thể lặp vô hạn.
+Without a visited set, the resolver can loop infinitely.
 
-Áp dụng các giới hạn:
-- MAX_DEPTH: số cấp nested tối đa;
-- MAX_GROUPS: tổng group tối đa được duyệt;
-- MAX_QUERIES: số truy vấn LDAP tối đa cho một request;
-- DEADLINE: thời gian tổng;
-- ALLOWED_GROUP_BASES: naming context được phép;
-- MAX_MEMBERS: số member xử lý tối đa.
+Enforce bounds:
+- MAX_DEPTH: maximum nesting levels;
+- MAX_GROUPS: maximum total groups traversed;
+- MAX_QUERIES: maximum LDAP queries per request;
+- DEADLINE: total time budget;
+- ALLOWED_GROUP_BASES: permitted naming contexts;
+- MAX_MEMBERS: maximum members processed.
 
-Nếu vượt giới hạn, trả trạng thái authorization evaluation không hoàn chỉnh và không tự cấp quyền dựa trên phần graph đã đọc.
+If any bound is exceeded, return an incomplete authorization evaluation status and never grant privileges based on the partial graph already read.
 
-### Không nhầm nested group với role hierarchy
+### Do Not Confuse Nested Groups with Role Hierarchy
 
-Nested LDAP group biểu diễn cấu trúc membership. Role hierarchy là policy ứng dụng.
+Nested LDAP groups represent membership structure. Role hierarchy is an application policy.
 
-Ví dụ group finance-team chứa invoice-approvers không nhất thiết có nghĩa mọi permission của role APPROVER tự động trở thành permission của role FINANCE_TEAM. Chỉ tạo role hierarchy khi business owner định nghĩa rõ.
+For example, group `finance-team` containing `invoice-approvers` does not automatically mean every permission of `APPROVER` becomes a permission of `FINANCE_TEAM`. Create a role hierarchy only when explicitly defined by business owners.
 
-## 9. Ánh xạ group sang role code và Spring Security authority
+## 9. Mapping Groups to Role Codes and Spring Security Authorities
 
-Sau khi lấy được group IDs, ứng dụng tra mapping allowlist:
+After obtaining group IDs, the application consults the allowlist mapping:
 
 ```java
 public record RoleGrant(
@@ -579,7 +579,7 @@ public record RoleGrant(
 ) {}
 ```
 
-Ví dụ resolver:
+Example resolver:
 
 ```java
 public interface GroupRoleMappingRepository {
@@ -590,7 +590,7 @@ public interface GroupRoleMappingRepository {
 }
 ```
 
-Chuyển role code đã được kiểm tra sang Spring Security authorities:
+Convert validated role codes into Spring Security authorities:
 
 ```java
 import java.util.Collection;
@@ -614,7 +614,7 @@ public final class AuthorityFactory {
             Collection<RoleGrant> grants) {
 
         return grants.stream()
-            // Chỉ role toàn cục mới được biểu diễn thành authority toàn cục.
+            // Only global roles may be represented as global authorities.
             .filter(grant -> grant.scopeType().equals("GLOBAL"))
             .map(RoleGrant::roleCode)
             .filter(ALLOWED_ROLES::contains)
@@ -624,26 +624,26 @@ public final class AuthorityFactory {
 }
 ```
 
-Trong Spring Security:
-- hasRole("APPROVER") thường kiểm tra authority ROLE_APPROVER;
-- hasAuthority("invoice:approve") kiểm tra permission/authority đúng chuỗi đó.
+In Spring Security:
+- `hasRole("APPROVER")` typically checks the authority `ROLE_APPROVER`;
+- `hasAuthority("invoice:approve")` checks that exact permission/authority string.
 
-Không thêm ROLE_ hai lần. Không nhận role code tùy ý từ LDAP cn, description hoặc attribute do user có thể tự sửa.
+Do not prepend `ROLE_` twice. Never accept arbitrary role codes from LDAP `cn`, `description`, or user-editable attributes.
 
-Ví dụ AuthorityFactory ở trên chỉ chuyển các grant GLOBAL thành authority toàn cục. Không flatten grant TENANT thành ROLE_APPROVER chung, vì thao tác đó làm mất scope. Giữ các RoleGrant có scope để kiểm tra theo resource bằng policy như ví dụ canApprove.
+The `AuthorityFactory` example above converts only `GLOBAL` grants into global authorities. Do not flatten `TENANT` grants into a generic `ROLE_APPROVER`, because doing so strips away the scope. Retain scoped `RoleGrant` objects to check per resource using policies such as `canApprove`.
 
-### Tenant-aware authorization
+### Tenant-Aware Authorization
 
-Nếu APPROVER chỉ được phê duyệt hóa đơn của tenant acme, một global ROLE_APPROVER là chưa đủ.
+If `APPROVER` is only permitted to approve invoices for tenant `acme`, a global `ROLE_APPROVER` is insufficient.
 
-Authorization cần kiểm tra cả:
+Authorization must verify all of:
 - User subject;
 - Role code;
 - Tenant/resource scope;
-- Resource đang truy cập;
-- Các điều kiện nghiệp vụ khác như trạng thái hóa đơn hoặc hạn mức.
+- Target resource being accessed;
+- Other business rules such as invoice status or approval limits.
 
-Ví dụ policy:
+Example policy:
 
 ```java
 boolean canApprove(
@@ -663,22 +663,22 @@ boolean canApprove(
 }
 ```
 
-Đây chỉ là ví dụ policy. Không dùng tenant ID từ request mà chưa xác minh user được phép truy cập tenant đó.
+This is only an example policy. Never use a tenant ID from a request without verifying the user is authorized to access that tenant.
 
-## 10. Tích hợp với Spring Security
+## 10. Integrating with Spring Security
 
-Có thể đưa kết quả role mapping vào authentication flow bằng các extension point của Spring Security.
+Role mapping results can be wired into the authentication flow via Spring Security extension points.
 
-Các lựa chọn:
+Options:
 
-- LdapAuthoritiesPopulator: lấy authorities bổ sung từ LDAP khi dùng LDAP authentication provider;
-- DefaultLdapAuthoritiesPopulator: phù hợp với group search đơn giản và role attribute có cấu trúc rõ;
-- GrantedAuthoritiesMapper: chuẩn hóa/chuyển authorities sau khi authentication provider trả kết quả;
-- Custom authorization service: phù hợp khi cần allowlist mapping, tenant scope, nested group policy, multi-directory và audit.
+- `LdapAuthoritiesPopulator`: retrieves additional authorities from LDAP when using an LDAP authentication provider;
+- `DefaultLdapAuthoritiesPopulator`: suitable for simple group searches and cleanly structured role attributes;
+- `GrantedAuthoritiesMapper`: normalizes/transforms authorities after the authentication provider returns;
+- Custom authorization service: ideal when allowlist mapping, tenant scoping, nested group policies, multiple directories, and auditing are required.
 
-Không nên mặc định DefaultLdapAuthoritiesPopulator giải quyết toàn bộ policy của ứng dụng. Với role mapping phức tạp, có thể triển khai LdapAuthoritiesPopulator tùy chỉnh hoặc một service riêng, sau đó tạo authorities từ các role grant đã được kiểm tra.
+Do not assume `DefaultLdapAuthoritiesPopulator` alone solves every application policy. For complex role mappings, implement a custom `LdapAuthoritiesPopulator` or a dedicated service, then construct authorities from verified role grants.
 
-### Luồng đề xuất
+### Recommended Flow
 
 ```mermaid
 sequenceDiagram
@@ -689,7 +689,7 @@ sequenceDiagram
     participant DB as Application DB
 
     Client->>Security: Request with credentials/token
-    Security->>LDAP: Authenticate user (nếu LDAP bind được dùng)
+    Security->>LDAP: Authenticate user (if LDAP bind is used)
     LDAP-->>Security: Authenticated identity
     Security->>LDAP: Resolve direct/nested groups
     LDAP-->>Security: Group stable IDs
@@ -700,99 +700,99 @@ sequenceDiagram
     Security-->>Client: Authentication context
 ```
 
-Trong hệ thống dùng OIDC/SAML, LDAP có thể chỉ là nguồn group/role enrichment; authentication có thể do IdP khác đảm nhiệm. Khi đó phải liên kết identity bằng cặp issuer + subject hoặc stable directory subject key đã được provision, không liên kết bằng email.
+In systems using OIDC/SAML, LDAP may act solely as a group/role enrichment source while authentication is handled by another IdP. In that case, link identities using `issuer + subject` or a provisioned stable directory subject key, never by email.
 
-### Không trộn authentication với authorization
+### Do Not Mix Authentication with Authorization
 
-- Authentication trả lời user là ai.
-- Authorization trả lời user được làm gì trong resource cụ thể.
-- LDAP group membership chỉ là một input của authorization.
-- Role mapping là policy của ứng dụng.
+- Authentication answers who the user is.
+- Authorization answers what the user can do on a specific resource.
+- LDAP group membership is only one input to authorization.
+- Role mapping is an application policy.
 
-Một user bind thành công không có nghĩa họ được phép truy cập mọi endpoint. Một user có APPROVER cũng không được phê duyệt mọi hóa đơn nếu role bị giới hạn theo tenant, amount hoặc workflow.
+A user who binds successfully is not automatically allowed to call every endpoint. A user holding `APPROVER` cannot approve every invoice if the role is scoped by tenant, amount, or workflow.
 
-## 11. Cache, freshness và thu hồi quyền
+## 11. Caching, Freshness, and Privilege Revocation
 
-Membership lookup có thể tốn chi phí, đặc biệt khi phải mở rộng nested groups. Cache có thể hữu ích nhưng quyền stale là rủi ro bảo mật.
+Membership lookups can be expensive, especially when expanding nested groups. Caching helps, yet stale privileges pose a security risk.
 
-### Cache key
+### Cache Keys
 
-Dùng identity ổn định và namespace:
+Use stable, namespaced identities:
 
 ```text
 (source_system, source_subject_id)
 ```
 
-Nếu kết quả phụ thuộc tenant hoặc application client, đưa scope đó vào cache key. Không dùng email làm cache key.
+If results depend on tenant or application client, include that scope in the cache key. Never use email as a cache key.
 
-### Chính sách cache cần định nghĩa
+### Cache Policies to Define
 
-- TTL tối đa cho membership và role grants;
-- Khi nào invalidation xảy ra sau khi group membership đổi;
-- Cách xử lý khi LDAP unavailable;
-- Có cho phép dùng cached authorization trong outage không;
-- Thời gian tối đa trước khi quyền bị thu hồi có hiệu lực;
-- Cách invalidate session/token hoặc security context đã được tạo.
+- Maximum TTL for membership and role grants;
+- When invalidation triggers after group membership changes;
+- How to behave when LDAP is unavailable;
+- Whether cached authorization is permitted during an outage;
+- Maximum time window before revoked privileges take effect;
+- How to invalidate existing sessions, tokens, or security contexts.
 
-Đối với quyền nhạy cảm, TTL dài có thể khiến người đã bị remove khỏi group tiếp tục giữ quyền. Cân nhắc refresh trước operation quan trọng hoặc dùng event/change tracking có độ tin cậy phù hợp.
+For sensitive privileges, long TTLs can allow removed members to retain access. Consider refreshing before critical operations or using reliable event/change tracking.
 
-### Fail closed khi dữ liệu không đầy đủ
+### Fail Closed When Data Is Incomplete
 
-Phân biệt ba trạng thái:
+Distinguish three states:
 
-| Trạng thái | Ý nghĩa | Hành vi |
+| State | Meaning | Behavior |
 | --- | --- | --- |
-| COMPLETE | Membership query hoàn tất và policy được áp dụng | Có thể đánh giá role |
-| EMPTY | Query hoàn tất, không có membership được phép | Không cấp role từ LDAP |
-| INCOMPLETE / UNAVAILABLE | Timeout, partial result, referral chưa xử lý, ACL hoặc server error | Không coi là empty; fail closed theo policy |
+| COMPLETE | Membership query completed and policy was applied | Can evaluate roles |
+| EMPTY | Query completed; no permitted memberships found | Grant no LDAP-derived roles |
+| INCOMPLETE / UNAVAILABLE | Timeout, partial result, unhandled referral, ACL, or server error | Do not treat as empty; fail closed per policy |
 
-Không bắt mọi exception rồi trả Set.of(). Nếu hệ thống coi lỗi LDAP là không có group, có thể tạo false negative và che giấu outage; nếu dùng cache không giới hạn, có thể giữ quyền cũ vô thời hạn. Chọn một policy rõ, có TTL và audit.
+Never catch all exceptions and return `Set.of()`. Treating LDAP errors as "no groups" causes false negatives and masks outages; unbounded caching preserves stale privileges indefinitely. Choose an explicit policy with TTLs and auditing.
 
-## 12. Bảo mật group management
+## 12. Securing Group Management
 
-Role mapping chỉ an toàn khi membership source được quản trị đúng.
+Role mapping is only as safe as the administration of the membership source.
 
-Các nguyên tắc:
+Principles:
 
-1. Chỉ identity/group owner được phép thêm hoặc xóa member khỏi group nhạy cảm.
-2. Tách quyền quản trị group khỏi quyền quản trị role mapping nếu cần separation of duties.
-3. Không cho người dùng tự sửa group membership hoặc các attribute ảnh hưởng tới role.
-4. Không map mọi group có tên chứa admin, finance, approver.
-5. Dùng exact allowlist theo source và stable group identity.
-6. Kiểm tra tenant scope ở application layer.
-7. Audit membership/role mapping changes, gồm actor, thời điểm và source.
-8. Review định kỳ thành viên của group đặc quyền.
-9. Có quy trình revoke khẩn cấp, cache invalidation và session/token invalidation.
-10. Không log toàn bộ DN/member list nếu chứa dữ liệu cá nhân không cần thiết.
+1. Only identity/group owners may add or remove members in sensitive groups.
+2. Separate group administration from role-mapping administration where separation of duties is required.
+3. Never allow users to edit their own group membership or role-affecting attributes.
+4. Never blanket-map every group whose name contains `admin`, `finance`, or `approver`.
+5. Use an exact allowlist keyed by source and stable group identity.
+6. Enforce tenant scope in application authorization.
+7. Audit membership and role-mapping changes, including actor, timestamp, and source.
+8. Periodically review members of privileged groups.
+9. Maintain emergency revocation, cache invalidation, and session/token invalidation procedures.
+10. Avoid logging full DNs or member lists containing unnecessary personal data.
 
-Nếu một group được map thành FINANCE_ADMIN, quyền sửa membership của group đó tương đương một phần quyền cấp administrator trong ứng dụng. Hãy quản trị nó như một privileged access path.
+If a group maps to `FINANCE_ADMIN`, permission to edit that group's membership is effectively partial permission to grant application administrator access. Govern it as a privileged access path.
 
-## 13. Các lỗi thường gặp và cách xử lý
+## 13. Common Mistakes and How to Handle Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| User đăng nhập được nhưng không có role | Membership query không match hoặc group chưa được map | Kiểm tra source, DN, base, filter và mapping allowlist |
-| Mọi user đều có role VIEWER | Default role được cấp không có policy | Chỉ cấp role từ mapping được phê duyệt |
-| Group đổi tên làm mất role | Mapping dùng cn hoặc DN mà không có migration | Dùng stable group ID hoặc quy trình cập nhật DN mapping |
-| Nested group không được nhận | Chỉ query direct membership | Chọn rõ nested policy và triển khai recursion/transitive query |
-| User nhận quyền qua group ngoài tenant | Không kiểm tra scope khi mở rộng nested group | Enforce allowed bases, tenant mapping và resource authorization |
-| Role bị giữ sau khi remove member | Cache/session/token stale | TTL, invalidation, refresh và revoke flow |
-| Group lạ tự tạo ra role | Map mọi group name thành authority | Exact allowlist; deny unknown group |
-| Search group trả rỗng | Sai schema/filter/base, ACL hoặc không có membership | Kiểm tra directory model và đúng bind identity |
-| memberOf thiếu group | Backlink không được duy trì, chỉ direct membership hoặc primary group | Xác minh semantics của server; kiểm tra member/primary group |
-| Nested resolver lặp vô hạn | Không có visited set | Loop detection, max depth/nodes/deadline |
-| Directory lỗi bị coi là không có role | Catch exception rồi trả empty set | Trả trạng thái INCOMPLETE và fail closed |
-| uniqueMember không parse được | Syntax NameAndOptionalUID | Dùng parser phù hợp, không coi như member string |
-| AD group bị bỏ qua | Query groupOfNames trên AD | Dùng schema/attribute đúng của AD |
-| DN comparison sai | So sánh raw String hoặc DN chưa chuẩn hóa | Parse thành Name; hiểu matching rules của directory |
-| Attribute entryUUID không có | Server không hỗ trợ hoặc chưa request operational attr | Chọn identifier được hỗ trợ và request rõ ràng |
-| AD objectGUID sai key | Chuyển byte array bằng toString() | Dùng converter binary-to-canonical GUID đã kiểm thử |
+| User logs in but has no roles | Membership query missed or group is unmapped | Check source, DN, base, filter, and allowlist mapping |
+| Every user receives `VIEWER` | Default role granted without policy | Grant roles only from approved mappings |
+| Group rename breaks roles | Mapping keyed by `cn` or DN without migration | Use stable group IDs or a DN-mapping update workflow |
+| Nested groups are ignored | Querying only direct membership | Explicitly define nested policy and implement traversal/transitive query |
+| User gains access via out-of-tenant group | Scope not checked while expanding nested groups | Enforce allowed bases, tenant mappings, and resource authorization |
+| Role persists after member removal | Stale cache/session/token | Enforce TTL, invalidation, refresh, and revocation flows |
+| Unknown group generates a role | Mapping every group name to an authority | Use exact allowlists; deny unknown groups |
+| Group search returns empty | Wrong schema/filter/base, ACLs, or no membership | Verify directory model and bind identity |
+| `memberOf` misses groups | Backlinks not maintained, direct-only, or primary group | Verify server semantics; check `member`/primary group |
+| Nested resolver loops infinitely | Missing visited set | Add loop detection, max depth/nodes, and deadlines |
+| Directory error treated as no roles | Catching exceptions and returning empty set | Return `INCOMPLETE` status and fail closed |
+| Cannot parse `uniqueMember` | `NameAndOptionalUID` syntax | Use a proper parser instead of treating it as a plain string |
+| AD groups are skipped | Running `groupOfNames` query against AD | Use AD's actual schema and attributes |
+| DN comparison fails | Comparing raw Strings or unnormalized DNs | Parse into `Name`; understand directory matching rules |
+| `entryUUID` attribute missing | Server does not support it or operational attr not requested | Pick a supported identifier and request it explicitly |
+| AD `objectGUID` produces wrong key | Calling `toString()` on byte array | Use a tested binary-to-canonical GUID converter |
 
-## 14. Kiểm thử mô hình role từ group
+## 14. Testing the Group-to-Role Model
 
-Dùng directory test riêng với user và group fixture. Không thay đổi membership group đặc quyền trên production để thử nghiệm.
+Use a dedicated test directory with user and group fixtures. Never mutate privileged group memberships in production for testing.
 
-### Fixture gợi ý
+### Suggested Fixture
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -818,104 +818,104 @@ cn: invoice-approvers
 member: uid=linh,ou=people,dc=example,dc=org
 ```
 
-Mapping trong database test:
+Mappings in the test database:
 
 ```text
 CORP_LDAP / group-id-readers / VIEWER / GLOBAL
 CORP_LDAP / group-id-approvers / APPROVER / TENANT:acme
 ```
 
-Kết quả kỳ vọng: Linh có VIEWER toàn cục và APPROVER trong tenant acme. Nếu truy cập tenant khác, policy không cho phê duyệt.
+Expected outcome: Linh receives global `VIEWER` and `APPROVER` for tenant `acme`. Accessing another tenant is denied approval by policy.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Test | Kịch bản | Kỳ vọng |
+| Test | Scenario | Expectation |
 | --- | --- | --- |
-| **T1 — Direct membership** | User nằm trực tiếp trong member | Tìm thấy group |
-| **T2 — No membership** | User không nằm trong group nào | Membership COMPLETE nhưng rỗng |
-| **T3 — Unknown group** | User thuộc group chưa có mapping | Không sinh role |
-| **T4 — Allowlisted group** | Group có mapping VIEWER | Role được cấp |
-| **T5 — Privileged group** | Group map FINANCE_ADMIN | Chỉ cấp khi mapping enabled và policy cho phép |
-| **T6 — Group rename** | DN/CN đổi nhưng stable group ID giữ nguyên | Mapping vẫn resolve |
-| **T7 — DN rename** | User entry được rename/move | Directory reference và user identity được resolve đúng |
-| **T8 — Nested group** | Group cha chứa group con có user | Kết quả theo nested policy đã chọn |
-| **T9 — Nested cycle** | A chứa B, B chứa A | Resolver dừng, không lặp vô hạn |
-| **T10 — Max depth** | Chuỗi nested vượt giới hạn | Kết quả INCOMPLETE, không cấp quyền từ phần chưa xác minh |
-| **T11 — Cross-tenant group** | Nested group thuộc naming context tenant khác | Bị từ chối theo allowlist/scope |
-| **T12 — AD primary group** | User chỉ thuộc primary group | Được xử lý theo AD-specific policy |
-| **T13 — memberOf absent** | Server không duy trì backlink | Dùng membership source đã chọn, không giả định attribute có mặt |
-| **T14 — Attribute ACL** | Service account không đọc được membership | INCOMPLETE/denied, không coi là empty |
-| **T15 — Referral/partial result** | Search group không đầy đủ | Không tính role từ partial graph |
-| **T16 — LDAP unavailable** | Directory timeout | Fail closed hoặc cached policy có TTL rõ |
-| **T17 — Cache revoke** | Remove member khỏi group | Role mất trong thời gian revoke SLA |
-| **T18 — Duplicate source ID** | Hai directory có group ID giống nhau | Namespace source ngăn collision |
-| **T19 — Tenant scope** | APPROVER chỉ map cho tenant acme | Không thể approve resource tenant khác |
-| **T20 — Filter injection input** | DN có ký tự đặc biệt | Query builder encode filter value; query vẫn đúng entry |
+| **T1 — Direct membership** | User listed directly in `member` | Group is found |
+| **T2 — No membership** | User belongs to no groups | Membership is COMPLETE and empty |
+| **T3 — Unknown group** | User belongs to an unmapped group | No role generated |
+| **T4 — Allowlisted group** | Group has a `VIEWER` mapping | Role is granted |
+| **T5 — Privileged group** | Group maps to `FINANCE_ADMIN` | Granted only when mapping is enabled and policy permits |
+| **T6 — Group rename** | DN/CN changes while stable group ID stays fixed | Mapping still resolves |
+| **T7 — DN rename** | User entry is renamed/moved | Directory references and user identity resolve properly |
+| **T8 — Nested group** | Parent group contains child group containing user | Outcome matches chosen nested policy |
+| **T9 — Nested cycle** | A contains B, B contains A | Resolver terminates without infinite loop |
+| **T10 — Max depth** | Nested chain exceeds bound | Result is INCOMPLETE; no privileges granted from unverified part |
+| **T11 — Cross-tenant group** | Nested group resides in another tenant's naming context | Rejected by allowlist/scope |
+| **T12 — AD primary group** | User belongs only to primary group | Handled per AD-specific policy |
+| **T13 — memberOf absent** | Server does not maintain backlinks | Uses chosen membership source; never assumes attribute exists |
+| **T14 — Attribute ACL** | Service account cannot read membership | INCOMPLETE/denied; never treated as empty |
+| **T15 — Referral/partial result** | Group search incomplete | Never computes roles from a partial graph |
+| **T16 — LDAP unavailable** | Directory times out | Fail closed or bounded-TTL cache policy |
+| **T17 — Cache revoke** | Member removed from group | Role revoked within revocation SLA |
+| **T18 — Duplicate source ID** | Two directories share the same group ID | Source namespace prevents collision |
+| **T19 — Tenant scope** | `APPROVER` mapped only to tenant `acme` | Cannot approve resources of another tenant |
+| **T20 — Filter injection input** | DN contains special characters | Query builder encodes filter value; query hits the right entry |
 
-### Những gì cần assert
+### What to Assert
 
-Không chỉ kiểm tra Set<String> trả về. Cần xác minh:
+Do not assert only the returned `Set<String>`. Verify:
 
-- Directory source và stable user identity;
-- Stable group ID được dùng để lookup mapping;
-- Unknown group không tạo authority;
-- Role scope được giữ khi tạo security context;
-- Nested group được mở rộng đúng policy;
-- Loop/depth/query/deadline limit hoạt động;
-- LDAP error không biến thành membership rỗng;
-- Cache invalidation/revoke có hiệu lực theo SLA;
-- Không có cross-tenant role grant;
-- Logs không chứa credentials hoặc member list nhạy cảm.
+- Directory source and stable user identity;
+- Stable group ID used for mapping lookups;
+- Unknown groups generate zero authorities;
+- Role scopes are preserved when building the security context;
+- Nested groups expand strictly per policy;
+- Loop, depth, query, and deadline limits trigger properly;
+- LDAP errors never turn into empty membership;
+- Cache invalidation/revocation takes effect within SLA;
+- No cross-tenant role grants occur;
+- Logs contain no credentials or sensitive member lists.
 
-Mock LdapOperations giúp kiểm tra logic mapping, nhưng cần integration test với directory server đúng schema/ACL để xác minh member, memberOf, nested group, referral và attribute visibility.
+Mocking `LdapOperations` tests mapping logic, yet integration tests against a directory server with real schemas and ACLs are required to verify `member`, `memberOf`, nested groups, referrals, and attribute visibility.
 
-## 15. Checklist thiết kế
+## 15. Design Checklist
 
-- [ ] Đã phân biệt user identity, LDAP group, application role và permission.
-- [ ] Đã xác định schema group thực tế: groupOfNames, groupOfUniqueNames, AD group hay schema riêng.
-- [ ] Đã chọn authoritative membership source (member hoặc memberOf) cho từng directory.
-- [ ] Đã xác định direct/nested membership semantics.
-- [ ] Group mapping dùng stable group identity và namespace source.
-- [ ] Không dùng cn, email hoặc raw DN làm role code.
-- [ ] Có allowlist rõ ràng; unknown group không cấp quyền.
-- [ ] Role code và permission do ứng dụng quản lý.
-- [ ] Tenant/resource scope được kiểm tra tại application authorization.
-- [ ] Filter được build bằng query builder/encoder, không nối chuỗi input thô.
-- [ ] DN được xử lý như Name, không so sánh raw string tùy tiện.
-- [ ] Nested resolver có visited set, max depth, node/query limit và deadline.
-- [ ] AD primary group và objectGUID được xử lý theo semantics riêng khi cần.
-- [ ] LDAP error, partial result và empty membership được phân biệt.
-- [ ] Cache có TTL, invalidation và revoke SLA.
-- [ ] Mapping đặc quyền có owner, audit và review định kỳ.
-- [ ] Có integration test với schema, ACL, nested group và tenant boundary.
+- [ ] Distinguished user identity, LDAP group, application role, and permission.
+- [ ] Identified actual group schema: `groupOfNames`, `groupOfUniqueNames`, AD group, or custom schema.
+- [ ] Selected one authoritative membership source (`member` or `memberOf`) per directory.
+- [ ] Defined direct vs. nested membership semantics.
+- [ ] Group mapping uses stable group identity and namespaced source.
+- [ ] Not using `cn`, email, or raw DN as role codes.
+- [ ] Explicit allowlist in place; unknown groups grant no permissions.
+- [ ] Role codes and permissions managed by the application.
+- [ ] Tenant/resource scope enforced in application authorization.
+- [ ] Filters built with query builders/encoders, never raw string concatenation.
+- [ ] DNs handled as `Name`, not arbitrary raw string comparisons.
+- [ ] Nested resolver enforces visited set, max depth, node/query caps, and deadline.
+- [ ] AD primary group and `objectGUID` handled with dedicated semantics when needed.
+- [ ] LDAP errors, partial results, and empty membership clearly distinguished.
+- [ ] Caches have TTLs, invalidation, and a revocation SLA.
+- [ ] Privileged mappings have owners, audits, and periodic reviews.
+- [ ] Integration tests cover schema, ACLs, nested groups, and tenant boundaries.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-**Câu 1.** LDAP group có đồng nghĩa với application role không?  
-**Đáp án:** Không. Group là membership data của directory; role là khái niệm nghiệp vụ của ứng dụng. Cần mapping allowlist rõ ràng.
+**Question 1.** Is an LDAP group synonymous with an application role?  
+**Answer:** No. A group is directory membership data; a role is an application business concept. An explicit allowlist mapping is required.
 
-**Câu 2.** Vì sao không dùng cn làm group identity lâu dài?  
-**Đáp án:** cn là tên có thể đổi và không bảo đảm unique. Nên dùng stable identifier như entryUUID hoặc objectGUID khi được hỗ trợ.
+**Question 2.** Why shouldn't `cn` be used as a long-term group identity?  
+**Answer:** `cn` can change and is not guaranteed unique. Use a stable identifier such as `entryUUID` or `objectGUID` when supported.
 
-**Câu 3.** member và memberOf khác nhau thế nào?  
-**Đáp án:** member thường lưu DN của user/group ở phía group; memberOf là backlink phía user do một số directory duy trì. Không phải mọi server đều hỗ trợ cùng semantics.
+**Question 3.** How do `member` and `memberOf` differ?  
+**Answer:** `member` normally stores user/group DNs on the group side; `memberOf` is a user-side backlink maintained by some directories. Not every server supports the same semantics.
 
-**Câu 4.** Search direct membership có tự bao gồm nested groups không?  
-**Đáp án:** Không. Cần truy vấn transitive theo extension của directory hoặc tự duyệt group graph với loop/depth limit.
+**Question 4.** Does a direct membership search automatically include nested groups?  
+**Answer:** No. You need either a directory-specific transitive query extension or application-level graph traversal with loop/depth limits.
 
-**Câu 5.** Vì sao group nested không tự động có nghĩa role hierarchy?  
-**Đáp án:** Nested membership là cấu trúc directory; role hierarchy là policy ứng dụng. Hai quy tắc chỉ liên kết khi business owner định nghĩa.
+**Question 5.** Why don't nested groups automatically imply a role hierarchy?  
+**Answer:** Nested membership is directory structure; role hierarchy is application policy. They align only when business owners explicitly define it.
 
-**Câu 6.** User thuộc group chưa được map thì ứng dụng nên làm gì?  
-**Đáp án:** Không cấp role từ group đó. Unknown groups bị bỏ qua và có thể được audit để quản trị mapping.
+**Question 6.** What should the application do if a user belongs to an unmapped group?  
+**Answer:** Grant no roles from that group. Unknown groups are ignored and can be audited for mapping administration.
 
-**Câu 7.** Nếu LDAP timeout, có nên trả danh sách group rỗng?  
-**Đáp án:** Không. Timeout là trạng thái INCOMPLETE/UNAVAILABLE, khác với query hoàn tất nhưng không có membership. Áp dụng fail-closed hoặc cache có TTL đã phê duyệt.
+**Question 7.** If LDAP times out, should you return an empty group list?  
+**Answer:** No. A timeout is an `INCOMPLETE/UNAVAILABLE` state, distinct from a completed query with no memberships. Fail closed or apply an approved TTL-bounded cache policy.
 
-**Câu 8.** APPROVER có nên cho phép phê duyệt mọi tenant không?  
-**Đáp án:** Không mặc định. Role grant phải giữ tenant/resource scope và authorization phải kiểm tra scope của resource.
+**Question 8.** Should `APPROVER` allow approving across every tenant?  
+**Answer:** Not by default. Role grants must retain tenant/resource scope, and authorization must validate the target resource's scope.
 
-## Tài liệu tham khảo
+## References
 
 - [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html)
 - [RFC 4517 — LDAP Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517.html)
@@ -929,4 +929,3 @@ Mock LdapOperations giúp kiểm tra logic mapping, nhưng cần integration tes
 - [Spring Security — GrantedAuthority](https://docs.spring.io/spring-security/reference/servlet/authorization/architecture.html)
 - [Microsoft — LDAP_MATCHING_RULE_IN_CHAIN](https://learn.microsoft.com/en-us/windows/win32/adsi/search-filter-syntax)
 - [Microsoft — Group Objects](https://learn.microsoft.com/en-us/windows/win32/ad/group-objects)
-

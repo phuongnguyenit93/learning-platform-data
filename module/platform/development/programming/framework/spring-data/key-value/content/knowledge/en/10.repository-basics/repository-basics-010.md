@@ -1,12 +1,12 @@
-# Phân biệt thao tác tập hợp với bảo đảm nguyên tử của toàn bộ thao tác
+# Distinguishing Collection Operations from All-or-Nothing Atomicity Guarantees
 
-Repository có thể nhận một tập entity hoặc ID trong một lời gọi, chẳng hạn `saveAll`, `deleteAll(entities)` hay `deleteAllById(ids)`. Đây là **thao tác tập hợp** ở cấp API: caller gửi nhiều phần tử để xử lý trong cùng một yêu cầu. Điều đó không tự chứng minh rằng toàn bộ phần tử được ghi hoặc xóa theo tính chất **tất cả hoặc không có gì**.
+A repository can accept a collection of entities or IDs in a single call, such as `saveAll`, `deleteAll(entities)`, or `deleteAllById(ids)`. These are **collection operations** at the API level: the caller sends multiple elements to be processed in one request. That does not by itself prove that all elements are written or deleted with **all-or-nothing** semantics.
 
-Trong Spring Data KeyValue, Repository chuyển các yêu cầu xuống `KeyValueOperations`, `KeyValueTemplate` và `KeyValueAdapter`. Khả năng xử lý theo lô, mức nguyên tử của từng key, giao dịch bao trùm nhiều key và cách phục hồi khi lỗi phụ thuộc vào implementation cùng backend. Với `MapKeyValueAdapter`, dữ liệu nằm trong bộ nhớ; không nên suy ra rằng một lời gọi `saveAll` tạo ra giao dịch bền vững hoặc nguyên tử trên toàn bộ tập dữ liệu.
+In Spring Data KeyValue, repositories delegate requests down to `KeyValueOperations`, `KeyValueTemplate`, and `KeyValueAdapter`. Batching capability, per-key atomicity, multi-key transactions, and failure recovery depend on the implementation and backend. With `MapKeyValueAdapter`, data lives in memory; you should not infer that a `saveAll` call creates a durable or atomic transaction across the entire dataset.
 
-## 1. Thao tác tập hợp nói về số lượng phần tử
+## 1. Collection Operations Express Element Count
 
-Các phương thức Repository thường gặp gồm:
+Common repository methods include:
 
 ```java
 repository.saveAll(customers);
@@ -15,9 +15,9 @@ repository.deleteAllById(customerIds);
 repository.deleteAll();
 ```
 
-Những phương thức này giúp caller biểu đạt ý định xử lý nhiều entity hoặc ID. Chúng có thể giúp mã gọi gọn hơn và cho phép implementation tối ưu cách tương tác với adapter/backend. Tuy nhiên, chữ “all” trong tên phương thức mô tả phạm vi phần tử của yêu cầu, không phải cam kết transaction cho toàn bộ tập hợp.
+These methods let the caller express intent to process multiple entities or IDs. They can make calling code cleaner and allow implementations to optimize how they interact with the adapter/backend. However, the word "all" in the method name describes the element scope of the request, not a transaction guarantee for the entire collection.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -31,67 +31,67 @@ List<Customer> customers = List.of(
 Iterable<Customer> saved = customerRepository.saveAll(customers);
 ```
 
-Đoạn mã gửi ba entity vào một lời gọi `saveAll`. Từ riêng lời gọi này, caller chưa thể kết luận backend sẽ gửi một lệnh duy nhất, thực hiện một vòng lặp, chia thành nhiều nhóm hay dùng transaction. Cần xem implementation và adapter thực tế để biết cách thực thi.
+This snippet passes three entities into a single `saveAll` call. From this call alone, the caller cannot conclude whether the backend will issue a single command, run a loop, split into groups, or use a transaction. You must inspect the actual implementation and adapter to know how it executes.
 
-## 2. Nguyên tử là bảo đảm về kết quả khi có lỗi
+## 2. Atomicity Is a Guarantee About Outcomes Under Failure
 
-Một thao tác có tính nguyên tử theo nghĩa all-or-nothing có hai kết quả quan sát được:
+An operation that is atomic in the all-or-nothing sense has two observable outcomes:
 
-- Toàn bộ thay đổi trong phạm vi giao dịch được áp dụng.
-- Không thay đổi nào trong phạm vi đó được giữ lại nếu giao dịch thất bại.
+- Either all changes within the transaction scope are applied.
+- Or no changes within that scope are retained if the transaction fails.
 
-Đây là một bảo đảm về tính toàn vẹn khi có lỗi, khác với việc API nhận nhiều phần tử. Có thể phân biệt ba mức:
+This is a guarantee about integrity under failure, distinct from an API accepting multiple elements. Three levels can be distinguished:
 
-| Mức | Phạm vi | Câu hỏi cần trả lời |
+| Level | Scope | Question to Answer |
 |---|---|---|
-| Nguyên tử một key | Một thao tác đọc/ghi/xóa trên một key | Một value có bị ghi dở hoặc quan sát ở trạng thái trung gian không? |
-| Nguyên tử một nhóm key | Nhiều key được cập nhật như một đơn vị | Nếu một key thất bại, các key còn lại có được rollback không? |
-| Nguyên tử toàn nghiệp vụ | Nhiều thao tác lưu trữ và có thể cả bước nghiệp vụ khác | Toàn bộ nghiệp vụ có thể được xem là thành công hoặc thất bại cùng nhau không? |
+| Single-key atomicity | One read/write/delete operation on a single key | Can a value be partially written or observed in an intermediate state? |
+| Key-group atomicity | Multiple keys updated as a single unit | If one key fails, are the remaining keys rolled back? |
+| Full-business atomicity | Multiple storage operations and possibly other business steps | Can the entire business operation be treated as succeeding or failing together? |
 
-Backend có thể bảo đảm thao tác đơn lẻ nhưng không hỗ trợ transaction nhiều key. Một backend khác có thể hỗ trợ batch request nhưng vẫn cho phép một phần phần tử thành công. Vì vậy, cần xác định rõ mức nguyên tử mà nghiệp vụ yêu cầu.
+A backend may guarantee single-key operations without supporting multi-key transactions. Another backend may support batch requests while still allowing a subset of elements to succeed. Therefore, clearly identify the level of atomicity required by business logic.
 
-## 3. Vì sao `saveAll` không đồng nghĩa với transaction?
+## 3. Why Does `saveAll` Not Equal a Transaction?
 
-Giả sử ứng dụng lưu ba khách hàng bằng `saveAll`. Trong lúc xử lý, backend gặp lỗi ở phần tử thứ ba. Nếu implementation thực hiện các thao tác độc lập và không có transaction bao trùm, hai phần tử đầu có thể đã được ghi trước khi lỗi xảy ra.
+Suppose an application saves three customers using `saveAll`. During processing, the backend encounters an error on the third element. If the implementation executes independent operations without a wrapping transaction, the first two elements may already have been written before the error occurs.
 
 ```mermaid
 flowchart TD
-    A[saveAll: C-100, C-101, C-102] --> B[Thực thi các thao tác ghi]
-    B --> C[C-100 được ghi]
-    C --> D[C-101 được ghi]
-    D --> E[Lỗi khi ghi C-102]
-    E --> F{Có transaction all-or-nothing?}
-    F -->|Có và rollback thành công| G[Không giữ thay đổi của batch]
-    F -->|Không| H[C-100 và C-101 có thể vẫn tồn tại]
+    A[saveAll: C-100, C-101, C-102] --> B[Execute write operations]
+    B --> C[C-100 is written]
+    C --> D[C-101 is written]
+    D --> E[Error when writing C-102]
+    E --> F{All-or-nothing transaction present?}
+    F -->|Yes and rollback succeeds| G[No batch changes retained]
+    F -->|No| H[C-100 and C-101 may still exist]
 ```
 
-Đây là tình huống có thể gặp khi một batch được thực hiện bằng nhiều thao tác độc lập. Một implementation khác có thể dùng API batch của backend hoặc transaction. Hành vi cụ thể phải được xác minh; tên `saveAll` không cho biết đủ thông tin.
+This scenario can occur when a batch is carried out via multiple independent operations. Another implementation might use a backend batch API or a transaction. The exact behavior must be verified; the name `saveAll` does not provide enough information.
 
-Các yếu tố cần kiểm tra:
+Factors to check:
 
-1. Repository implementation có lặp qua từng entity hay chuyển tiếp một thao tác tập hợp xuống Template/adapter?
-2. Adapter có API batch riêng không?
-3. Backend có hỗ trợ transaction hoặc batch atomic không?
-4. Transaction manager nào quản lý thao tác và adapter có tham gia transaction đó không?
-5. Khi một phần tử lỗi, implementation có rollback được những thay đổi trước đó không?
+1. Does the repository implementation iterate over each entity or forward a collection operation down to the Template/adapter?
+2. Does the adapter have a dedicated batch API?
+3. Does the backend support transactions or atomic batches?
+4. Which transaction manager governs the operation, and does the adapter participate in that transaction?
+5. When one element fails, can the implementation roll back earlier changes?
 
-## 4. Phân biệt batch request, transaction và atomic operation
+## 4. Distinguishing Batch Requests, Transactions, and Atomic Operations
 
-Ba khái niệm này có thể xuất hiện cùng nhau nhưng không đồng nghĩa:
+These three concepts can appear together, yet they are not synonymous:
 
-| Khái niệm | Ý nghĩa | Điều không thể tự suy ra |
+| Concept | Meaning | What Cannot Be Inferred Automatically |
 |---|---|---|
-| Batch request | Gom nhiều thao tác vào một yêu cầu để giảm overhead hoặc tăng throughput | Không tự bảo đảm tất cả phần tử cùng thành công hoặc cùng rollback |
-| Transaction | Nhóm thao tác vào một phạm vi commit/rollback do transaction manager/backend quản lý | Không có hiệu lực nếu backend hoặc adapter không tham gia transaction tương ứng |
-| Atomic operation | Một thao tác được backend thực hiện như một đơn vị không thể quan sát trạng thái dở dang theo phạm vi được cam kết | Không tự mở rộng từ một key sang toàn bộ batch nhiều key |
+| Batch request | Grouping multiple operations into one request to reduce overhead or increase throughput | Does not automatically guarantee all elements succeed or roll back together |
+| Transaction | Grouping operations into a commit/rollback scope managed by a transaction manager/backend | Has no effect if the backend or adapter does not participate in that transaction |
+| Atomic operation | An operation executed by the backend as a unit with no observable intermediate state within its committed scope | Does not automatically extend from one key to an entire multi-key batch |
 
-Ví dụ, một API backend có thể nhận danh sách 500 lệnh và xử lý trong một network round trip. Nếu backend cho phép một số lệnh thành công còn các lệnh khác thất bại, đó là batch nhưng không phải một transaction all-or-nothing.
+For example, a backend API might accept a list of 500 commands and process them in a single network round trip. If the backend allows some commands to succeed while others fail, that is a batch, not an all-or-nothing transaction.
 
-Ngược lại, một transaction có thể gồm nhiều câu lệnh hoặc thao tác riêng biệt nhưng chỉ commit khi tất cả đều thành công. Cần kiểm tra phạm vi transaction có bao trùm đúng các key và thao tác nghiệp vụ hay không.
+Conversely, a transaction can consist of multiple separate statements or operations yet commit only when all succeed. Verify whether the transaction scope covers the right keys and business operations.
 
-## 5. `@Transactional` cần backend và transaction manager hỗ trợ
+## 5. `@Transactional` Requires Backend and Transaction Manager Support
 
-Gắn `@Transactional` lên service không tự tạo khả năng rollback cho mọi kho key–value. Spring transaction chỉ điều phối những tài nguyên tham gia vào transaction manager đang được cấu hình. Adapter và backend phải cung cấp cơ chế tương ứng, và các thao tác phải thực sự chạy trong phạm vi transaction đó.
+Placing `@Transactional` on a service does not magically create rollback capability for every key-value store. Spring transactions only coordinate resources that participate in the configured transaction manager. The adapter and backend must provide the corresponding mechanism, and operations must actually execute within that transaction's scope.
 
 ```java
 import java.util.List;
@@ -115,28 +115,28 @@ public class CustomerImportService {
 }
 ```
 
-Đoạn mã thể hiện ý định chạy import trong transaction của Spring. Để lời gọi này có all-or-nothing, ứng dụng phải có transaction manager phù hợp, backend hỗ trợ transaction cho các thao tác liên quan và adapter tham gia đúng cơ chế đó. Chỉ thêm annotation không chứng minh các điều kiện này đã thỏa mãn.
+This snippet expresses intent to run the import inside a Spring transaction. For this call to be all-or-nothing, the application must have a suitable transaction manager, the backend must support transactions for the involved operations, and the adapter must participate in that mechanism. Adding the annotation alone does not prove those conditions are met.
 
-Với `MapKeyValueAdapter`, không nên mặc định có transaction manager có thể rollback một tập thay đổi Map như một giao dịch bền vững. Nếu dùng Map để học hoặc test, hãy kiểm tra giới hạn của adapter thay vì dùng kết quả test đó để kết luận về transaction trên backend khác.
+With `MapKeyValueAdapter`, do not assume there is a transaction manager capable of rolling back a set of Map changes like a durable transaction. If using Map for learning or testing, verify the adapter's limits rather than using those test results to draw conclusions about transactions on another backend.
 
-## 6. Các tình huống lỗi cần dự liệu
+## 6. Failure Scenarios to Anticipate
 
-Khi xử lý nhiều phần tử, lỗi có thể xuất hiện ở nhiều thời điểm:
+When processing multiple elements, errors can occur at several points:
 
-| Tình huống | Rủi ro | Câu hỏi thiết kế |
+| Scenario | Risk | Design Question |
 |---|---|---|
-| Lỗi trước khi ghi phần tử đầu tiên | Không có dữ liệu nào được thay đổi, nếu lỗi xảy ra trước thao tác ghi | Caller nhận được lỗi rõ ràng không? |
-| Lỗi giữa batch | Một phần tử đầu đã được ghi, phần còn lại chưa xử lý | Có rollback không? Làm sao xác định phần tử đã thành công? |
-| Timeout sau khi backend đã xử lý | Caller không biết chắc thao tác đã commit hay chưa | Có thể đọc lại trạng thái hoặc dùng request ID để đối soát không? |
-| Một phần tử bị trùng key | Batch có thể dừng hoặc tiếp tục tùy implementation | Chính sách là từ chối toàn bộ, bỏ qua phần tử trùng hay cập nhật? |
-| Tiến trình dừng giữa các lần ghi | Trạng thái dở dang có thể còn lại | Có checkpoint hoặc quy trình tiếp tục an toàn không? |
-| Nhiều tiến trình cùng sửa một entity | Ghi đè lẫn nhau hoặc mất cập nhật | Có optimistic locking, compare-and-set hoặc phiên bản dữ liệu không? |
+| Failure before writing the first element | No data is modified if the error occurs prior to any write | Does the caller receive a clear error? |
+| Failure mid-batch | Earlier elements were written, remaining ones were not processed | Is there rollback? How do you identify which elements succeeded? |
+| Timeout after backend processing | Caller does not know for sure whether the operation committed | Can you re-read state or use a request ID to reconcile? |
+| Duplicate key on one element | Batch may stop or continue depending on implementation | Is the policy to reject all, skip duplicates, or update? |
+| Process crashes between writes | Partial state may remain | Is there a checkpoint or safe resume procedure? |
+| Multiple processes editing the same entity | Overwriting each other or lost updates | Is there optimistic locking, compare-and-set, or data versioning? |
 
-Không nên giả định một exception luôn có nghĩa không có phần tử nào được ghi. Với lỗi timeout hoặc lỗi kết nối, backend có thể đã xử lý yêu cầu nhưng phản hồi không tới được caller. Cần thiết kế cơ chế đối soát để xác định trạng thái thực tế.
+Do not assume an exception always means zero elements were written. With timeouts or connection errors, the backend may have processed the request while the response failed to reach the caller. Design reconciliation mechanisms to determine actual state.
 
-## 7. Thiết kế import lớn theo từng phần
+## 7. Designing Large Imports in Chunks
 
-Khi import số lượng lớn, chia dữ liệu thành chunk giúp kiểm soát bộ nhớ, thời gian xử lý và phạm vi lỗi. Tuy nhiên, mỗi chunk thành công có thể được giữ lại ngay cả khi chunk sau thất bại, trừ khi có transaction bao trùm toàn bộ quá trình.
+When importing large volumes, splitting data into chunks helps control memory, processing time, and failure blast radius. However, each succeeded chunk may be persisted even if a later chunk fails, unless a transaction spans the entire process.
 
 ```java
 import java.util.List;
@@ -151,65 +151,64 @@ public void importInChunks(List<Customer> customers, int chunkSize) {
 }
 ```
 
-Đoạn mã trên chia danh sách thành các phần nhỏ và gọi `saveAll` cho từng phần. Nó không cung cấp transaction cho toàn bộ danh sách. Nếu chunk thứ ba thất bại, hai chunk trước có thể đã được lưu. Cần xác định rõ đây có phải hành vi chấp nhận được của quy trình import hay không.
+The code above splits the list into smaller parts and calls `saveAll` for each part. It does not provide a transaction across the entire list. If the third chunk fails, the first two chunks may already have been saved. Explicitly determine whether this is acceptable behavior for the import workflow.
 
-Một quy trình import có thể ghi nhận tiến độ theo chunk:
+An import workflow can track progress per chunk:
 
-- Mỗi chunk có mã hoặc khoảng ID để xác định phạm vi.
-- Chỉ đánh dấu chunk hoàn tất sau khi xác minh thao tác lưu thành công.
-- Có thể chạy lại chunk thất bại mà không tạo bản ghi trùng hoặc nhân đôi hiệu ứng.
-- Ghi nhận lỗi theo phần tử nếu cần tiếp tục các phần tử hợp lệ.
-- Có quy trình đối soát để phát hiện phần tử đã ghi nhưng chưa được đánh dấu hoàn tất.
+- Each chunk has a code or ID range identifying its scope.
+- Only mark a chunk complete after verifying the save operation succeeded.
+- A failed chunk can be rerun without creating duplicate records or duplicating side effects.
+- Record per-element errors if valid elements need to continue.
+- Have a reconciliation process to detect elements written but not yet marked complete.
 
-## 8. Idempotency và retry sau lỗi một phần
+## 8. Idempotency and Retries After Partial Failures
 
-Khi một batch thất bại, retry toàn bộ batch có thể an toàn hoặc gây tác dụng phụ tùy loại thao tác.
+When a batch fails, retrying the entire batch may be safe or cause side effects depending on the operation type.
 
-| Thao tác | Khả năng retry | Lưu ý |
+| Operation | Retryability | Notes |
 |---|---|---|
-| Ghi đè cùng một value tại cùng key với cùng nội dung | Thường có tính idempotent nếu backend giữ ngữ nghĩa put/replace | Cần xét các trigger hoặc side effect đi kèm |
-| Xóa cùng một key | Có thể idempotent nếu xóa key không tồn tại được chấp nhận | Xác minh hợp đồng xóa và xử lý not-found |
-| Tăng bộ đếm | Không idempotent nếu gửi lại sẽ tăng thêm lần nữa | Cần operation ID, deduplication hoặc compare-and-set |
-| Thêm phần tử vào danh sách | Có thể tạo phần tử trùng khi retry | Cần key duy nhất hoặc cơ chế chống lặp |
-| Gửi thông báo sau khi lưu | Có thể gửi lặp nếu không có deduplication | Tách side effect và lưu trạng thái gửi phù hợp |
+| Overwriting the same value at the same key with the same content | Usually idempotent if the backend preserves put/replace semantics | Must consider accompanying triggers or side effects |
+| Deleting the same key | Can be idempotent if deleting a non-existent key is acceptable | Verify deletion contract and not-found handling |
+| Incrementing a counter | Not idempotent if resending increments again | Requires an operation ID, deduplication, or compare-and-set |
+| Appending an element to a list | May create duplicate elements on retry | Requires a unique key or deduplication mechanism |
+| Sending a notification after saving | May send duplicates without deduplication | Separate side effects and record delivery state properly |
 
-Thiết kế retry cần biết thao tác đã được backend thực hiện hay chưa. Nếu không thể xác định chắc chắn sau timeout, một request ID ổn định hoặc khóa idempotency có thể giúp backend/ứng dụng nhận diện lần thực hiện lặp.
+Retry design needs to account for whether the operation was already executed by the backend. If it cannot be determined with certainty after a timeout, a stable request ID or idempotency key can help the backend/application recognize duplicate executions.
 
-## 9. Khi cần all-or-nothing, chọn chiến lược phù hợp
+## 9. When All-or-Nothing Is Required, Choose the Right Strategy
 
-Nếu nghiệp vụ yêu cầu toàn bộ tập thay đổi phải cùng thành công, hãy lựa chọn một cơ chế có bảo đảm rõ ràng:
+If business logic requires an entire set of changes to succeed together, choose a mechanism with clear guarantees:
 
-1. **Transaction của backend:** dùng backend và adapter hỗ trợ transaction bao trùm mọi key liên quan; kiểm tra rollback bằng integration test trên đúng backend.
-2. **Atomic batch:** dùng batch atomic nếu backend có hợp đồng đó và phạm vi batch đủ bao trùm nghiệp vụ.
-3. **Staging rồi chuyển trạng thái:** ghi dữ liệu vào vùng staging, xác minh đủ dữ liệu, sau đó chuyển trạng thái hoặc công bố một marker để người đọc chỉ thấy tập đã hoàn tất. Cách này cần backend hỗ trợ thao tác chuyển trạng thái phù hợp.
-4. **Saga/compensation:** nếu không có transaction phân tán, định nghĩa thao tác bù để khôi phục trạng thái nghiệp vụ khi một bước sau thất bại.
-5. **Eventual consistency:** chấp nhận trạng thái trung gian, lưu tiến độ và dùng tác vụ đối soát để hoàn tất hoặc sửa sai.
+1. **Backend transactions:** use a backend and adapter that support transactions spanning all relevant keys; verify rollback with integration tests against the actual backend.
+2. **Atomic batch:** use an atomic batch if the backend provides that contract and the batch scope covers the business operation.
+3. **Staging then state transition:** write data to a staging area, verify completeness, and then flip a state or publish a marker so readers only see the completed set. This requires backend support for an appropriate state-transition operation.
+4. **Saga/compensation:** if distributed transactions are unavailable, define compensating actions to restore business state when a subsequent step fails.
+5. **Eventual consistency:** accept intermediate states, persist progress, and use reconciliation jobs to complete or repair inconsistencies.
 
-Không phải phương án nào cũng phù hợp với mọi backend. Cần chọn dựa trên yêu cầu nhất quán, kích thước batch, thời gian xử lý và khả năng phục hồi.
+Not every approach suits every backend. Choose based on consistency requirements, batch size, processing time, and recoverability.
 
-## 10. Kiểm thử đúng bảo đảm của adapter
+## 10. Properly Testing Adapter Guarantees
 
-Kiểm thử `saveAll` thành công chỉ xác nhận các phần tử mong đợi được lưu trong tình huống không lỗi. Để kiểm tra atomicity, cần tạo lỗi có kiểm soát ở giữa quá trình và quan sát trạng thái sau lỗi.
+Testing a successful `saveAll` only verifies that expected elements are saved in the happy path. To test atomicity, introduce a controlled failure mid-operation and observe the post-failure state.
 
-Các bài kiểm thử quan trọng:
+Important tests:
 
-1. Ghi một batch hợp lệ và xác nhận mọi phần tử có thể được đọc lại.
-2. Gây lỗi ở một phần tử giữa batch và xác định những phần tử nào đã được lưu.
-3. Nếu backend tuyên bố transaction, xác nhận rollback loại bỏ toàn bộ thay đổi trong phạm vi giao dịch.
-4. Kiểm tra hành vi khi key trùng và khi một ID không tồn tại.
-5. Kiểm tra timeout sau khi gửi yêu cầu và xác định cách đối soát trạng thái.
-6. Chạy lại một batch hoặc chunk để xác nhận tính idempotent theo thiết kế.
-7. Kiểm tra cập nhật đồng thời nếu nhiều instance có thể xử lý cùng tập dữ liệu.
+1. Write a valid batch and verify all elements can be read back.
+2. Induce an error on a mid-batch element and determine which elements were saved.
+3. If the backend claims transaction support, verify rollback removes all changes within the transaction scope.
+4. Test behavior on duplicate keys and when an ID does not exist.
+5. Test timeouts after sending requests and verify how state is reconciled.
+6. Rerun a batch or chunk to confirm idempotency as designed.
+7. Test concurrent updates if multiple instances can process the same dataset.
 
-Unit test với mock Repository có thể xác minh service gọi `saveAll` hoặc chia chunk đúng cách, nhưng không xác minh transaction của adapter. Cần integration test với backend thật để kiểm chứng các bảo đảm transaction, batch và concurrency.
+Unit tests with a mocked repository can verify that the service calls `saveAll` or chunks data correctly, but cannot verify adapter transactions. Integration tests against a real backend are needed to verify transaction, batch, and concurrency guarantees.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-- `saveAll`, `deleteAll(Iterable)` và `deleteAllById` là API xử lý nhiều phần tử; chữ “all” không tự cam kết all-or-nothing.
-- Batch request có thể giảm overhead nhưng vẫn cho phép thành công một phần.
-- Atomicity có phạm vi: một key, một nhóm key hoặc toàn bộ nghiệp vụ. Không suy rộng bảo đảm ở một key cho toàn batch.
-- `@Transactional` chỉ có hiệu lực khi transaction manager, adapter và backend phối hợp hỗ trợ transaction tương ứng.
-- Khi không có transaction, lỗi giữa batch có thể để lại thay đổi một phần. Cần thiết kế checkpoint, đối soát, retry idempotent hoặc compensation.
-- Chia chunk giúp kiểm soát quy mô xử lý nhưng thường làm mỗi chunk trở thành một đơn vị tiến độ riêng; lỗi chunk sau không tự hoàn tác chunk trước.
-- Kiểm thử atomicity phải gây lỗi giữa thao tác và quan sát dữ liệu sau lỗi trên đúng adapter/backend triển khai.
-
+- `saveAll`, `deleteAll(Iterable)`, and `deleteAllById` are multi-element APIs; the word "all" does not automatically promise all-or-nothing.
+- Batch requests can reduce overhead while still allowing partial success.
+- Atomicity is scoped: single key, key group, or entire business operation. Do not generalize a single-key guarantee to an entire multi-key batch.
+- `@Transactional` only takes effect when the transaction manager, adapter, and backend work together to support the corresponding transaction.
+- Without transactions, mid-batch failures can leave partial changes. Design checkpoints, reconciliation, idempotent retries, or compensation.
+- Chunking helps control processing scale, but usually makes each chunk its own unit of progress; a failure in a later chunk does not automatically undo earlier chunks.
+- Testing atomicity requires injecting mid-operation failures and inspecting post-failure data on the actual deployment adapter/backend.

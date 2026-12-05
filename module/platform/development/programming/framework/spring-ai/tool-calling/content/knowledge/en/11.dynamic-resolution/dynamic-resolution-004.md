@@ -1,46 +1,46 @@
-# Phân biệt phân giải theo tên với quảng bá định nghĩa cho mô hình
+# Distinguishing Name-Based Resolution from Advertising Definitions to the Model
 
-Trong Spring AI, việc tìm một callback theo tên và việc gửi định nghĩa tool cho mô hình là hai công việc khác nhau. `ToolCallbackResolver` giúp ứng dụng tìm implementation có thể thực thi khi biết tên tool. `ToolDefinition` mô tả tool bằng tên, mô tả và JSON Schema để mô hình hiểu tool có sẵn, khi nào nên gọi và phải tạo đối số theo cấu trúc nào.
+In Spring AI, finding a callback by name and sending a tool definition to the model are two separate tasks. `ToolCallbackResolver` helps the application locate an executable implementation given a tool name. `ToolDefinition` describes a tool using a name, description, and JSON Schema so the model knows which tools are available, when to call them, and what structure to use for arguments.
 
-Hai công việc này có liên hệ với nhau nhưng không thay thế nhau. Ứng dụng có thể tìm được callback mà chưa đưa định nghĩa của nó vào request cho mô hình. Ngược lại, mô hình có thể nhận một định nghĩa tool nhưng callback tương ứng chưa được đăng ký hoặc không thể phân giải khi thực thi. Hiểu rõ ranh giới này giúp thiết kế luồng tool calling có thể kiểm soát, đặc biệt khi danh mục công cụ thay đổi theo người dùng, tenant hoặc tác vụ.
+These two tasks are related, not interchangeable. An application can resolve a callback without having included its definition in the request to the model. Conversely, the model can receive a tool definition whose corresponding callback has not been registered or cannot be resolved at execution time. Understanding this boundary helps design a controllable tool calling flow, especially when the tool catalog varies by user, tenant, or task.
 
-Bài học trình bày khái niệm chung, sau đó phân biệt API Spring AI 1.0.x với cơ chế resolution fallback trong Spring AI 2.0.
+This lesson presents the general concepts, then contrasts the Spring AI 1.0.x API with the resolution fallback mechanism in Spring AI 2.0.
 
-## Sau bài học, bạn có thể
+## After This Lesson, You Can
 
-- Giải thích nội dung của `ToolDefinition` và vai trò của nó trong request gửi đến model.
-- Phân biệt `ToolCallbackResolver.resolve(toolName)` với việc cung cấp tool definition cho model.
-- Mô tả luồng từ chọn tool, quảng bá định nghĩa, nhận tool call đến thực thi callback.
-- Hiểu cách `toolNames(...)` của Spring AI 1.0.x phân giải function bean theo tên.
-- Hiểu cơ chế resolution fallback của Spring AI 2.0 và vì sao mặc định cơ chế này bị tắt.
-- Chọn giữa cung cấp callback tường minh, phân giải động và registry tùy chỉnh.
-- Kiểm soát quyền, phạm vi tool và kiểm thử cả hai giai đoạn.
+- Explain the contents of `ToolDefinition` and its role in requests sent to the model.
+- Distinguish `ToolCallbackResolver.resolve(toolName)` from supplying tool definitions to the model.
+- Describe the flow from selecting tools, advertising definitions, receiving a tool call, to executing a callback.
+- Understand how `toolNames(...)` in Spring AI 1.0.x resolved function beans by name.
+- Understand Spring AI 2.0's resolution fallback mechanism and why it is disabled by default.
+- Choose between explicit callback registration, dynamic resolution, and custom registries.
+- Control permissions, tool scope, and test both stages.
 
-## Hai khái niệm: ToolDefinition và ToolCallbackResolver
+## Two Concepts: ToolDefinition and ToolCallbackResolver
 
-### ToolDefinition: định nghĩa được gửi cho model
+### ToolDefinition: The Definition Sent to the Model
 
-`ToolDefinition` là hợp đồng mô tả tool mà mô hình nhìn thấy. Nó gồm ba thành phần:
+`ToolDefinition` is the contract describing a tool as seen by the model. It consists of three parts:
 
-| Thành phần | Ý nghĩa | Model dùng để làm gì |
+| Component | Meaning | What the Model Uses It For |
 |---|---|---|
-| `name` | Tên định danh duy nhất trong tập tool của request | Chọn tool và đặt tên trong tool call |
-| `description` | Mô tả hành động và mục đích | Quyết định khi nào nên gọi tool |
-| `inputSchema` | JSON Schema của tham số đầu vào | Tạo đối số JSON đúng cấu trúc |
+| `name` | Unique identifier within the request's tool set | Selecting the tool and naming it in the tool call |
+| `description` | Description of the action and purpose | Deciding when to call the tool |
+| `inputSchema` | JSON Schema of input parameters | Generating properly structured JSON arguments |
 
-Ví dụ định nghĩa tool tra cứu thời tiết:
+Example of defining a weather lookup tool:
 
 ~~~java
 ToolDefinition definition = ToolDefinition.builder()
         .name("currentWeather")
-        .description("Tra cứu thời tiết hiện tại theo tên thành phố")
+        .description("Look up the current weather by city name")
         .inputSchema("""
                 {
                   "type": "object",
                   "properties": {
                     "location": {
                       "type": "string",
-                      "description": "Tên thành phố cần tra cứu"
+                      "description": "City name to look up"
                     }
                   },
                   "required": ["location"]
@@ -49,7 +49,7 @@ ToolDefinition definition = ToolDefinition.builder()
         .build();
 ~~~
 
-Định nghĩa này là thông tin gửi đến model trong chat request. Nó không tự chứa mã Java để thực thi. Model có thể dựa vào định nghĩa để trả về một tool call có tên `currentWeather` và đối số JSON như:
+This definition is information sent to the model in a chat request. It does not itself contain executable Java code. Based on the definition, the model can return a tool call named `currentWeather` with JSON arguments such as:
 
 ~~~json
 {
@@ -57,11 +57,11 @@ ToolDefinition definition = ToolDefinition.builder()
 }
 ~~~
 
-Model không đọc Spring bean, không gọi trực tiếp method Java và không truy cập `ApplicationContext`. Model chỉ nhận phần định nghĩa được ứng dụng đưa vào request.
+The model does not inspect Spring beans, invoke Java methods directly, or access `ApplicationContext`. The model only sees the definitions included in the request by the application.
 
-### ToolCallbackResolver: tìm implementation ở phía ứng dụng
+### ToolCallbackResolver: Finding the Implementation on the Application Side
 
-`ToolCallbackResolver` là abstraction phía server dùng để tìm `ToolCallback` từ tên tool:
+`ToolCallbackResolver` is a server-side abstraction used to locate a `ToolCallback` from a tool name:
 
 ~~~java
 public interface ToolCallbackResolver {
@@ -71,7 +71,7 @@ public interface ToolCallbackResolver {
 }
 ~~~
 
-Kết quả của `resolve("currentWeather")` là callback có thể thực thi, hoặc `null` nếu resolver không tìm thấy tool tương ứng. Callback cung cấp cả `ToolDefinition` lẫn logic thực thi:
+The result of `resolve("currentWeather")` is an executable callback, or `null` if the resolver finds no matching tool. A callback provides both `ToolDefinition` and execution logic:
 
 ~~~java
 public interface ToolCallback {
@@ -86,85 +86,85 @@ public interface ToolCallback {
 }
 ~~~
 
-Resolver không phải nội dung được gửi cho model. Nó là cơ chế nội bộ giúp ứng dụng tìm implementation. Tùy cách cấu hình, resolver có thể tra cứu callback bean, registry nội bộ hoặc một nguồn tool tùy chỉnh.
+The resolver is not content sent to the model. It is an internal mechanism that helps the application locate an implementation. Depending on configuration, a resolver may look up callback beans, an internal registry, or a custom tool source.
 
-### Điểm khác nhau cần nhớ
+### Key Differences to Remember
 
-| Câu hỏi | ToolDefinition | ToolCallbackResolver |
+| Question | ToolDefinition | ToolCallbackResolver |
 |---|---|---|
-| Nằm ở đâu? | Trong chat request gửi đến model | Trong ứng dụng Spring |
-| Chứa gì? | Tên, mô tả, schema | Quy tắc tìm callback thực thi |
-| Đầu vào chính | Được tạo từ tool/callback hoặc định nghĩa tùy chỉnh | Tên tool |
-| Kết quả | Thông tin để model quyết định và tạo đối số | Một `ToolCallback` hoặc không tìm thấy |
-| Có thực thi nghiệp vụ không? | Không | Không trực tiếp; callback được tìm thấy mới thực thi |
-| Có quyết định quyền không? | Không | Không tự cấp quyền; ứng dụng/service phải kiểm tra |
+| Where does it live? | Inside the chat request sent to the model | Inside the Spring application |
+| What does it contain? | Name, description, schema | Rules for locating an executable callback |
+| Primary input | Built from a tool/callback or custom definition | Tool name |
+| Result | Information for the model to decide and construct arguments | A `ToolCallback` or not found |
+| Does it execute business logic? | No | Not directly; the resolved callback executes |
+| Does it enforce permissions? | No | Does not grant permissions; the app/service must verify |
 
-Tên tool xuất hiện trong cả hai phía nhưng có vai trò khác nhau. `ToolDefinition.name()` là tên model dùng khi yêu cầu gọi tool; `resolve(name)` dùng cùng tên đó làm khóa tra cứu callback trong ứng dụng.
+The tool name appears on both sides but serves different roles. `ToolDefinition.name()` is the name the model uses when requesting a tool call; `resolve(name)` uses that same name as a lookup key to find the callback in the application.
 
-## Luồng hoàn chỉnh: từ định nghĩa đến thực thi
+## Complete Flow: From Definition to Execution
 
-Một luồng tool calling điển hình gồm hai giai đoạn: cung cấp khả năng cho model và xử lý yêu cầu gọi tool do model trả về.
+A typical tool calling flow has two stages: exposing capabilities to the model and handling tool call requests returned by the model.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant Resolver as ToolCallbackResolver
-    participant Model as Mô hình
+    participant Model as Model
     participant Manager as ToolCallingManager
     participant Callback as ToolCallback
-    participant Service as Dịch vụ nghiệp vụ
+    participant Service as Business Service
 
     App->>Resolver: resolve("currentWeather")
     Resolver-->>App: ToolCallback
     App->>Model: Chat request + ToolDefinition
-    Note over Model: Model thấy name, description, inputSchema
+    Note over Model: Model sees name, description, inputSchema
     Model-->>App: Tool call: name + JSON arguments
-    App->>Manager: Xử lý tool call
-    Manager->>Resolver: Tìm callback theo tên (nếu cần)
+    App->>Manager: Process tool call
+    Manager->>Resolver: Look up callback by name (if needed)
     Resolver-->>Manager: ToolCallback
     Manager->>Callback: call(toolInput, toolContext)
-    Callback->>Service: Gọi nghiệp vụ
-    Service-->>Callback: Kết quả
+    Callback->>Service: Invoke business logic
+    Service-->>Callback: Result
     Callback-->>Manager: Tool result
-    Manager-->>Model: Tool result (nếu không returnDirect)
-    Model-->>App: Câu trả lời cuối
+    Manager-->>Model: Tool result (if not returnDirect)
+    Model-->>App: Final answer
 ~~~
 
-Không phải mọi triển khai đều gọi resolver đúng hai lần như sơ đồ khái quát. Callback có thể được resolve và lưu trong danh sách request từ trước, sau đó được sử dụng trực tiếp khi thực thi. Điểm cốt lõi là định nghĩa phải được cung cấp cho model và yêu cầu thực thi phải được ánh xạ đến callback hợp lệ ở phía ứng dụng.
+Not every implementation calls the resolver exactly twice as shown in the conceptual diagram. A callback may be resolved and placed into the request list ahead of time, then used directly at execution time. The core point is that definitions must be supplied to the model, and execution requests must map to a valid callback on the application side.
 
-### Giai đoạn 1: chọn và cung cấp định nghĩa
+### Stage 1: Selecting and Providing Definitions
 
-Ứng dụng xác định tool nào phù hợp với tác vụ. Sau đó, ứng dụng cung cấp callback hoặc định nghĩa tương ứng cho model. Với callback, Spring AI lấy `ToolDefinition` từ `getToolDefinition()`. Nếu dùng tên động, cơ chế phân giải có thể tìm callback để lấy definition.
+The application determines which tools fit the task, then provides the corresponding callbacks or definitions to the model. With a callback, Spring AI reads `ToolDefinition` from `getToolDefinition()`. When using dynamic names, the resolution mechanism can look up the callback to obtain its definition.
 
-Model cần nhận được ít nhất tên, mô tả và schema để hiểu cách sử dụng tool. Chỉ gửi một chuỗi tên tool mà không có definition/schema sẽ không cung cấp đủ thông tin để model biết tool làm gì và tạo tham số thế nào.
+The model needs at least a name, description, and schema to understand how to use a tool. Sending only a string tool name without a definition/schema does not give the model enough information to know what the tool does or how to construct parameters.
 
-### Giai đoạn 2: xử lý tool call
+### Stage 2: Handling Tool Calls
 
-Khi model trả về tool call, ứng dụng nhận tên tool và JSON arguments. `ToolCallingManager` điều phối việc thực thi. Nó tìm callback phù hợp từ tập callback của request hoặc theo cơ chế resolver được cấu hình, gọi callback với dữ liệu đầu vào và context, rồi xử lý kết quả.
+When the model returns a tool call, the application receives the tool name and JSON arguments. `ToolCallingManager` orchestrates execution. It locates the matching callback from the request's callback set or through the configured resolver mechanism, invokes the callback with input data and context, and handles the result.
 
-Ứng dụng chịu trách nhiệm kiểm tra đầu vào và quyền. Việc model đã nhìn thấy definition không chứng minh người dùng có quyền truy cập dữ liệu hoặc thực hiện hành động.
+The application is responsible for validating inputs and enforcing authorization. The fact that the model saw a definition does not prove the user is authorized to access the data or perform the action.
 
-## Phân giải theo tên trong Spring AI 1.0.x
+## Name-Based Resolution in Spring AI 1.0.x
 
-Trong Spring AI 1.0.x, `ChatClient` hỗ trợ `toolNames(...)` và `defaultToolNames(...)`. Ứng dụng có thể cung cấp tên tool thay vì truyền trực tiếp `ToolCallback`. Spring AI dùng `ToolCallbackResolver` để tìm callback tương ứng.
+In Spring AI 1.0.x, `ChatClient` supported `toolNames(...)` and `defaultToolNames(...)`. An application could supply tool names instead of passing `ToolCallback` instances directly. Spring AI used `ToolCallbackResolver` to find the corresponding callbacks.
 
-Cấu hình mặc định có `DelegatingToolCallbackResolver`, chuyển việc tìm kiếm đến các resolver cụ thể. Hai resolver thường gặp:
+The default configuration provided `DelegatingToolCallbackResolver`, delegating lookups to specific resolvers. Two common resolvers were:
 
-| Resolver | Nguồn tìm kiếm | Tên được phân giải |
+| Resolver | Lookup Source | Resolved Name |
 |---|---|---|
-| `SpringBeanToolCallbackResolver` | Spring bean kiểu `Function`, `Supplier`, `Consumer`, `BiFunction` | Tên bean |
-| `StaticToolCallbackResolver` | Các bean kiểu `ToolCallback` | `ToolDefinition.name()` |
+| `SpringBeanToolCallbackResolver` | Spring beans of type `Function`, `Supplier`, `Consumer`, `BiFunction` | Bean name |
+| `StaticToolCallbackResolver` | Beans of type `ToolCallback` | `ToolDefinition.name()` |
 
-### Ví dụ function bean được phân giải theo tên
+### Example of a Function Bean Resolved by Name
 
-Khai báo một function bean:
+Declare a function bean:
 
 ~~~java
 @Configuration(proxyBeanMethods = false)
 public class WeatherToolConfiguration {
 
     @Bean
-    @Description("Tra cứu thời tiết hiện tại theo tên thành phố")
+    @Description("Look up the current weather by city name")
     Function<WeatherRequest, WeatherResponse> currentWeather(
             WeatherService weatherService) {
         return weatherService::getWeather;
@@ -172,21 +172,21 @@ public class WeatherToolConfiguration {
 }
 ~~~
 
-Tên bean mặc định là `currentWeather`. Trong Spring AI 1.0.x, có thể cung cấp tên đó cho request:
+The default bean name is `currentWeather`. In Spring AI 1.0.x, you could pass that name to the request:
 
 ~~~java
 String answer = chatClient.prompt()
-        .user("Thời tiết ở Đà Nẵng hiện nay thế nào?")
+        .user("What is the weather in Da Nang right now?")
         .toolNames("currentWeather")
         .call()
         .content();
 ~~~
 
-Ở phía ứng dụng, `SpringBeanToolCallbackResolver` tìm function bean theo tên và tạo callback phù hợp. Callback cung cấp definition cho model và thực thi function khi tool call được xử lý. Vì vậy, tên `currentWeather` là khóa phân giải ở backend và cũng là tên tool trong definition mà model nhận được.
+On the application side, `SpringBeanToolCallbackResolver` found the function bean by name and built a matching callback. That callback supplied the definition to the model and executed the function when the tool call was processed. Thus, the name `currentWeather` served both as the backend lookup key and as the tool name in the definition received by the model.
 
-### Ví dụ ToolCallback bean được phân giải theo definition name
+### Example of a ToolCallback Bean Resolved by Definition Name
 
-Có thể tạo callback bean tường minh:
+You can declare an explicit callback bean:
 
 ~~~java
 @Configuration(proxyBeanMethods = false)
@@ -196,153 +196,153 @@ public class WeatherCallbackConfiguration {
     ToolCallback currentWeatherCallback(WeatherService weatherService) {
         return FunctionToolCallback
                 .builder("currentWeather", weatherService::getWeather)
-                .description("Tra cứu thời tiết hiện tại theo tên thành phố")
+                .description("Look up the current weather by city name")
                 .inputType(WeatherRequest.class)
                 .build();
     }
 }
 ~~~
 
-Tên bean Spring là `currentWeatherCallback`, nhưng tên tool trong definition là `currentWeather`. Khi dùng `StaticToolCallbackResolver`, tên tra cứu là `ToolDefinition.name()`, tức `currentWeather`.
+The Spring bean name is `currentWeatherCallback`, while the tool name in the definition is `currentWeather`. With `StaticToolCallbackResolver`, the lookup key is `ToolDefinition.name()`, which is `currentWeather`.
 
-Ví dụ này cho thấy bean name và tool name có thể khác nhau. Khi thiết kế registry, hãy xác định rõ resolver đang dùng loại tên nào.
+This example shows that the bean name and tool name can differ. When designing a registry, make sure which type of name your resolver uses.
 
-### toolNames không chỉ gửi tên cho model
+### toolNames Does Not Merely Send Names to the Model
 
-Cách diễn đạt “gửi tên tool cho model” dễ gây hiểu nhầm. Trong Spring AI 1.0.x, `toolNames(...)` là cách ứng dụng yêu cầu framework phân giải các tên đó thành callback. Từ callback, Spring AI có thể lấy `ToolDefinition` để đưa vào request. Model nhận định nghĩa tool, không nhận một lời hứa rằng server có một bean mang tên tương tự.
+Phrasing this as "sending tool names to the model" is misleading. In Spring AI 1.0.x, `toolNames(...)` was how the application instructed the framework to resolve those names into callbacks. From the resolved callbacks, Spring AI extracted `ToolDefinition` objects to include in the request. The model received tool definitions—not a promise that the server had a bean with a similar name.
 
-Nếu tên không resolve được, ứng dụng không thể cung cấp callback hợp lệ để xử lý yêu cầu. Nếu definition không được đưa vào request, model không có thông tin chính thức về schema và mục đích của tool.
+If a name fails to resolve, the application cannot supply a valid callback to handle the call. If the definition is omitted from the request, the model lacks formal schema and purpose information for the tool.
 
-## Cung cấp callback trực tiếp: không cần phân giải theo tên
+## Providing Callbacks Directly: No Name Resolution Needed
 
-Nếu ứng dụng đã có callback, có thể cung cấp trực tiếp cho `ChatClient`:
+If the application already holds the callback, it can pass it directly to `ChatClient`:
 
 ~~~java
 ToolCallback weatherTool = FunctionToolCallback
         .builder("currentWeather", weatherService::getWeather)
-        .description("Tra cứu thời tiết hiện tại theo tên thành phố")
+        .description("Look up the current weather by city name")
         .inputType(WeatherRequest.class)
         .build();
 
 String answer = chatClient.prompt()
-        .user("Thời tiết ở Đà Nẵng hiện nay thế nào?")
+        .user("What is the weather in Da Nang right now?")
         .toolCallbacks(weatherTool)
         .call()
         .content();
 ~~~
 
-Ở cách này, callback đã có cả definition và logic thực thi. Ứng dụng không cần dùng tên để tìm callback trong registry cho request đó. Spring AI có thể lấy definition từ callback và gửi cho model; khi model yêu cầu gọi tool, callback đã được gắn với request.
+In this approach, the callback already contains both the definition and the execution logic. The application does not need to resolve a name in a registry for that request. Spring AI extracts the definition from the callback and sends it to the model; when the model requests a tool call, the callback is already attached to the request.
 
-Cách cung cấp trực tiếp thường phù hợp khi:
+Providing callbacks directly works well when:
 
-- Tập tool nhỏ và biết trước tại nơi xây dựng request.
-- Muốn rõ ràng callback nào được cung cấp cho một tác vụ.
-- Muốn tránh phụ thuộc vào tên chuỗi và resolver toàn cục.
-- Cần chọn callback theo người dùng hoặc tenant trước khi gửi request.
+- The tool set is small and known where the request is constructed.
+- You want clarity about which callbacks are granted for a given task.
+- You want to avoid relying on string names and a global resolver.
+- You need to select callbacks per user or tenant before sending the request.
 
-Với Spring AI 2.x, API phổ biến trên `ChatClient` là `.tools(...)`, nhận object có method `@Tool`, `ToolCallback` hoặc provider phù hợp. Cách đăng ký tường minh này thay thế pattern function bean được phân giải qua `toolNames(...)` của 1.x.
+In Spring AI 2.x, the standard API on `ChatClient` is `.tools(...)`, accepting objects with `@Tool` methods, `ToolCallback` instances, or appropriate providers. This explicit registration style replaces the 1.x pattern of function beans resolved via `toolNames(...)`.
 
-## Spring AI 2.0: resolution fallback không phải quảng bá definition
+## Spring AI 2.0: Resolution Fallback Is Not Definition Advertising
 
-Spring AI 2.0 thay đổi cách phân giải function bean. `SpringBeanToolCallbackResolver` và API `toolNames(...)` dùng để phân giải các bean `Function`, `Supplier`, `Consumer`, `BiFunction` theo tên đã bị loại bỏ. Function-style tool cần được đăng ký thành `ToolCallback` tường minh, thường bằng `FunctionToolCallback`.
+Spring AI 2.0 changed how function beans are resolved. `SpringBeanToolCallbackResolver` and the `toolNames(...)` API for resolving `Function`, `Supplier`, `Consumer`, and `BiFunction` beans by name were removed. Function-style tools must be registered explicitly as `ToolCallback` instances, typically via `FunctionToolCallback`.
 
-Tuy nhiên, `ToolCallbackResolver` vẫn có vai trò trong cơ chế phân giải callback. Spring AI 2.0 có tùy chọn resolution fallback:
+However, `ToolCallbackResolver` still plays a role in callback resolution. Spring AI 2.0 offers a resolution fallback option:
 
 ~~~properties
 spring.ai.tools.resolution.fallback.enabled=true
 ~~~
 
-Mặc định thuộc tính này là `false`. Khi bật, nếu model yêu cầu một tool không nằm trong callback list được gắn vào request, `ToolCallingManager` có thể dùng `ToolCallbackResolver` để tìm callback theo tên và thực thi nó.
+By default, this property is `false`. When enabled, if the model requests a tool not in the callback list attached to the request, `ToolCallingManager` can use `ToolCallbackResolver` to find the callback by name and execute it.
 
-Đây là cơ chế fallback lúc thực thi. Nó không có nghĩa Spring AI tự động quảng bá mọi tool mà resolver biết tới cho model. Hai việc vẫn tách biệt:
+This is an execution-time fallback mechanism. It does not mean Spring AI automatically advertises every tool known to the resolver to the model. The two concerns remain separate:
 
-- **Quảng bá definition:** đưa `ToolDefinition` vào request để model biết tool và schema.
-- **Resolution fallback:** nếu model trả về một tên tool không có trong callback list của request, backend có thể tìm callback theo tên để thực thi.
+- **Advertising definitions:** placing `ToolDefinition` into the request so the model knows the tool and its schema.
+- **Resolution fallback:** if the model returns a tool name absent from the request's callback list, the backend can look up the callback by name to execute it.
 
-Nếu tool chưa được quảng bá, model không có schema chính thức để tạo đối số đúng. Nếu model vẫn trả về tên đó do prompt hoặc do một nguồn thông tin khác, fallback có thể cho phép backend thực thi callback. Đây là lý do cần đặc biệt cẩn trọng với fallback.
+If a tool has not been advertised, the model lacks the formal schema to build valid arguments. If the model still emits that name because of the prompt or another source of context, fallback can allow the backend to execute the callback. That is why fallback requires extra caution.
 
-### Rủi ro khi bật fallback
+### Risks When Enabling Fallback
 
-Tài liệu Spring AI cảnh báo rằng khi bật fallback, mọi tool có thể truy cập qua resolver đều có khả năng được thực thi nếu model yêu cầu đúng tên, bất kể request đã gắn tool nào. Điều này có thể mở rộng quyền thực thi vượt khỏi tập tool mà ứng dụng định cung cấp cho request.
+Spring AI documentation warns that when fallback is enabled, any tool accessible through the resolver becomes eligible for execution if the model requests the matching name, regardless of which tools the request attached. This can widen execution privileges beyond the tool set the application intended to grant for the request.
 
-Không bật fallback chỉ để “làm cho tool tự tìm thấy”. Chỉ cân nhắc khi:
+Never enable fallback simply to "make tools find themselves." Consider it only when:
 
-- Resolver chỉ chứa các tool đã được giới hạn theo chính sách.
-- Ứng dụng kiểm tra quyền ở callback hoặc service cho mỗi lần thực thi.
-- Có kiểm soát rõ ràng tên tool được phép phân giải.
-- Các tool có tác động lớn yêu cầu xác nhận và cơ chế chống lặp.
-- Có log và kiểm thử cho cả trường hợp tên được resolve và không resolve.
+- The resolver contains strictly policy-bounded tools.
+- The application verifies permissions inside the callback or service on every execution.
+- Resolvable tool names are explicitly controlled.
+- High-impact tools require confirmation and loop safeguards.
+- Logging and tests cover both resolved and unresolved name cases.
 
-Trong phần lớn ứng dụng, cung cấp callback tường minh cho từng request dễ kiểm soát hơn. Nếu cần registry động, hãy thiết kế resolver như một điểm thực thi có kiểm soát, không xem nó là danh mục công khai an toàn mặc định.
+In most applications, attaching callbacks explicitly per request is easier to control. If you need a dynamic registry, design the resolver as a controlled execution boundary rather than treating it as a safe public catalog by default.
 
-## Ví dụ so sánh hai đường đi
+## Side-by-Side Example of the Paths
 
-Giả sử ứng dụng có tool tra cứu tài khoản `getAccountSummary`.
+Suppose an application has an account lookup tool `getAccountSummary`.
 
-**Cách A: quảng bá definition và gắn callback tường minh**
+**Approach A: Advertise definition and attach callback explicitly**
 
 ~~~java
 ToolCallback accountTool = FunctionToolCallback
         .builder("getAccountSummary", accountService::getSummary)
-        .description("Tra cứu thông tin tài khoản mà người dùng hiện tại được phép xem")
+        .description("Look up account information that the current user is permitted to view")
         .inputType(AccountLookupRequest.class)
         .build();
 
 chatClient.prompt()
-        .user("Cho tôi biết trạng thái tài khoản AC-102")
+        .user("Show me the status of account AC-102")
         .toolCallbacks(accountTool)
         .call()
         .content();
 ~~~
 
-Callback chứa definition và logic. Definition được cung cấp cho model; callback được gắn với request để thực thi. Không cần name resolver cho đường đi này.
+The callback carries both the definition and the logic. The definition is sent to the model; the callback is attached to the request for execution. No name resolver is needed on this path.
 
-**Cách B: phân giải theo tên trong Spring AI 1.0.x**
+**Approach B: Name-based resolution in Spring AI 1.0.x**
 
 ~~~java
 @Bean
-@Description("Tra cứu thông tin tài khoản mà người dùng hiện tại được phép xem")
+@Description("Look up account information that the current user is permitted to view")
 Function<AccountLookupRequest, AccountSummary> getAccountSummary(
         AccountService accountService) {
     return accountService::getSummary;
 }
 
-// Ở nơi gọi ChatClient:
+// Where ChatClient is called:
 chatClient.prompt()
-        .user("Cho tôi biết trạng thái tài khoản AC-102")
+        .user("Show me the status of account AC-102")
         .toolNames("getAccountSummary")
         .call()
         .content();
 ~~~
 
-Ứng dụng đưa tên bean vào request API. Spring AI dùng resolver để tìm function bean, tạo callback và lấy definition để gửi cho model. Callback thực thi function khi có tool call.
+The application passes the bean name to the request API. Spring AI uses the resolver to find the function bean, construct a callback, and extract its definition to send to the model. The callback invokes the function when a tool call arrives.
 
-**Cách C: resolution fallback trong Spring AI 2.0**
+**Approach C: Resolution fallback in Spring AI 2.0**
 
-Trong 2.0, ứng dụng đăng ký callback tường minh trong registry. Nếu bật fallback, model có thể yêu cầu một tool chưa được gắn trực tiếp vào request và resolver có thể tìm callback để thực thi. Nhưng fallback không thay thế việc thiết kế definition mà model cần biết. Nếu model cần dùng tool một cách đáng tin cậy, hãy cung cấp definition qua request.
+In 2.0, the application registers callbacks explicitly in a registry. If fallback is enabled, the model could request a tool not attached directly to the request, and the resolver can locate the callback for execution. Still, fallback is no substitute for providing the definition the model needs. If the model must use a tool reliably, supply its definition through the request.
 
-## Quảng bá definition có đồng nghĩa cấp quyền thực thi?
+## Does Advertising a Definition Mean Granting Execution Permission?
 
-Không. Đưa một `ToolDefinition` vào request chỉ cho model biết tên, mục đích và schema của tool. Nó không xác thực người dùng và không cấp quyền truy cập dữ liệu. Nếu callback được gắn với request, callback hoặc dịch vụ nghiệp vụ vẫn có thể từ chối thao tác sau khi kiểm tra quyền hoặc yêu cầu xác nhận. Nếu không có callback tương ứng và không có cơ chế resolution fallback, tool call không thể được thực thi thành công.
+No. Placing a `ToolDefinition` in a request only informs the model of the tool's name, purpose, and schema. It does not authenticate the user or authorize data access. Even if a callback is attached to the request, the callback or business service can still reject the operation after checking permissions or requiring confirmation. If no matching callback exists and resolution fallback is unavailable, the tool call cannot execute successfully.
 
-Một definition đơn lẻ không thực thi được nghiệp vụ. Đừng quảng bá một tool mà ứng dụng không có đường xử lý, vì model có thể yêu cầu hành động không có implementation và làm luồng hội thoại thất bại. Ngược lại, đừng để resolver mở rộng tập tool thực thi vượt khỏi chính sách đã dùng để quyết định definition nào được gửi.
+A definition alone cannot perform business logic. Do not advertise a tool for which the application has no handler, because the model might request an unimplemented action and break the conversation flow. Conversely, do not let the resolver widen executable tools beyond the policy used to decide which definitions were sent.
 
-Trong hệ thống có nhiều tenant hoặc nhiều nhóm quyền, nên tạo danh sách callback/definition sau khi xác định ngữ cảnh người dùng. Ví dụ, nhân viên hỗ trợ có thể được xem trạng thái đơn hàng nhưng không được gọi tool hoàn tiền. Việc bỏ definition hoàn tiền khỏi request giới hạn khả năng model nhìn thấy; service hoàn tiền vẫn phải kiểm tra quyền nếu callback có thể được gọi qua đường khác. Nếu dùng fallback, hãy kiểm tra quyền ngay tại callback/service vì tên tool có thể được resolve dù callback không nằm trong danh sách request.
+In multi-tenant or role-based systems, build the callback/definition list after resolving the user context. For example, a support agent may be allowed to view order status but not invoke a refund tool. Omitting the refund definition from the request limits what the model sees; the refund service must still enforce permissions in case the callback is reachable through another path. If using fallback, enforce authorization directly inside the callback/service because a tool name may resolve even when the callback is absent from the request list.
 
-## Kiểm thử riêng hai trách nhiệm
+## Testing the Two Responsibilities Separately
 
-Một test kiểm tra resolver thành công không chứng minh model đã nhận definition. Một test xác nhận definition có trong request cũng không chứng minh callback thực thi đúng. Hãy kiểm tra riêng:
+A test confirming the resolver succeeds does not prove the model received the definition. Likewise, a test verifying the definition is in the request does not prove the callback executes properly. Verify each separately:
 
-| Kiểm thử | Câu hỏi cần trả lời | Bằng chứng |
+| Test | Question to Answer | Evidence |
 |---|---|---|
-| Tool definition | Model được cung cấp tên, mô tả và schema nào? | Kiểm tra `ToolDefinition` gắn với request |
-| Name resolution | Resolver tìm được callback nào với tên này? | Kiểm tra `resolve(name)` và callback trả về |
-| Callback execution | JSON đầu vào được xử lý thế nào? | Gọi callback với fixture và kiểm tra kết quả |
-| Request scope | Tool nào thực sự được cung cấp cho request? | Kiểm tra danh sách tool sau khi hợp nhất default/runtime theo version |
-| Authorization | Người dùng có được thực hiện thao tác không? | Test quyền trong callback/service với user và tenant khác nhau |
-| Resolution fallback | Tool ngoài callback list có được resolve không? | Test fallback tắt và bật, xác minh phạm vi được phép |
+| Tool definition | What name, description, and schema are given to the model? | Inspect `ToolDefinition` attached to the request |
+| Name resolution | Which callback does the resolver return for this name? | Verify `resolve(name)` and the returned callback |
+| Callback execution | How is JSON input processed? | Invoke callback with a fixture and assert output |
+| Request scope | Which tools are actually supplied to the request? | Inspect merged default/runtime tool list for your version |
+| Authorization | Is the user permitted to perform the operation? | Test permissions in callback/service with different users and tenants |
+| Resolution fallback | Are tools outside the callback list resolved? | Test fallback disabled and enabled, verifying allowed scope |
 
-Ví dụ kiểm tra callback definition và resolver:
+Example checking callback definition and resolver:
 
 ~~~java
 @Test
@@ -353,47 +353,46 @@ void shouldExposeDefinitionAndResolveCallback() {
     assertThat(callback.getToolDefinition().name())
             .isEqualTo("currentWeather");
     assertThat(callback.getToolDefinition().description())
-            .contains("thời tiết");
+            .contains("weather");
     assertThat(callback.getToolDefinition().inputSchema())
             .contains("location");
 }
 ~~~
 
-Đây là ví dụ minh họa; test context cần cấu hình resolver và callback bean tương ứng. Để kiểm tra definition thực sự được gửi tới model, có thể dùng mock ChatModel hoặc mock API client và xác minh tool definitions trong request. Để kiểm tra thực thi, gọi callback riêng với JSON fixture hoặc chạy test qua `ToolCallingManager`.
+This is an illustrative example; the test context must configure the corresponding resolver and callback bean. To verify definitions actually sent to the model, use a mock `ChatModel` or mock API client and inspect the tool definitions in the request. To verify execution, invoke the callback directly with JSON fixtures or run tests through `ToolCallingManager`.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-- **Coi tên tool là definition:** tên không cung cấp mô tả và schema. Model cần definition đầy đủ để biết khi nào và cách gọi tool.
-- **Coi resolver là nơi quảng bá tool:** resolver tra cứu callback ở backend; nó không phải nội dung prompt tự động được gửi đến model.
-- **Coi ToolDefinition là implementation:** definition chỉ mô tả; ứng dụng cần callback thực thi tương ứng.
-- **Cho rằng resolver tìm thấy nghĩa là người dùng được phép:** resolver chỉ tìm implementation. Quyền phải được kiểm tra trong ứng dụng/service.
-- **Bật fallback để thay cho việc cung cấp tool:** fallback của 2.0 là cơ chế thực thi dự phòng, không phải cách quảng bá schema.
-- **Để fallback nhìn thấy toàn bộ callback bean:** model có thể yêu cầu tool ngoài tập dự định của request. Giới hạn resolver và kiểm tra quyền.
-- **Dùng toolNames của 1.x trong Spring AI 2.0:** API này và SpringBeanToolCallbackResolver đã bị loại bỏ. Chuyển function bean thành ToolCallback rõ ràng.
-- **Chỉ test resolve hoặc chỉ test schema:** hai kiểm thử xác minh hai trách nhiệm khác nhau. Kiểm tra cả definition, resolver và callback execution.
+- **Treating a tool name as a definition:** a name provides neither description nor schema. The model needs the full definition to know when and how to call the tool.
+- **Treating the resolver as the tool broadcaster:** the resolver looks up callbacks on the backend; it is not prompt content automatically sent to the model.
+- **Treating `ToolDefinition` as an implementation:** a definition only describes; the application needs a corresponding executable callback.
+- **Assuming a resolved callback implies user authorization:** the resolver only locates an implementation. Permissions must be checked in the application/service.
+- **Enabling fallback as a substitute for supplying tools:** 2.0 fallback is an execution safeguard/fallback mechanism, not a way to advertise schemas.
+- **Letting fallback see all callback beans:** the model might invoke tools outside the request's intended scope. Scope the resolver and enforce permissions.
+- **Using 1.x `toolNames` in Spring AI 2.0:** this API and `SpringBeanToolCallbackResolver` were removed. Convert function beans into explicit `ToolCallback` instances.
+- **Testing only resolution or only schemas:** each test verifies a different responsibility. Test definition, resolution, and callback execution.
 
-## Checklist trước khi triển khai phân giải động
+## Checklist Before Implementing Dynamic Resolution
 
-- [ ] Đã xác định phiên bản Spring AI và dùng API tương ứng.
-- [ ] Mỗi tool được quảng bá có tên, mô tả và input schema rõ ràng.
-- [ ] Tập definition được chọn theo tác vụ, user và tenant.
-- [ ] Mỗi tool definition có callback thực thi tương ứng.
-- [ ] Resolver chỉ tra cứu các callback mà ứng dụng cho phép.
-- [ ] Đã phân biệt bean name với `ToolDefinition.name()`.
-- [ ] Không nhầm phân giải theo tên với quảng bá definition cho model.
-- [ ] Nếu dùng resolution fallback 2.0, đã đánh giá rủi ro và giới hạn resolver.
-- [ ] Dịch vụ nghiệp vụ vẫn kiểm tra quyền ở thời điểm thực thi.
-- [ ] Có test cho definition, resolution, execution, request scope và authorization.
+- [ ] Identified the exact Spring AI version and used its matching API.
+- [ ] Every advertised tool has a clear name, description, and input schema.
+- [ ] The definition set is selected per task, user, and tenant.
+- [ ] Every tool definition has a corresponding executable callback.
+- [ ] The resolver looks up only callbacks permitted by the application.
+- [ ] Distinguished bean names from `ToolDefinition.name()`.
+- [ ] Avoided confusing name-based resolution with advertising definitions to the model.
+- [ ] If using 2.0 resolution fallback, assessed risks and constrained the resolver.
+- [ ] Business services still enforce permissions at execution time.
+- [ ] Tests exist for definition, resolution, execution, request scope, and authorization.
 
-## Ghi nhớ khi thiết kế
+## Design Takeaways
 
-`ToolDefinition` trả lời câu hỏi “model được biết những tool nào và phải gọi chúng bằng dữ liệu nào?”. `ToolCallbackResolver` trả lời câu hỏi “ứng dụng tìm implementation nào khi nhận được tên tool này?”. Model cần definition để lựa chọn và tạo đối số; backend cần callback để thực thi.
+`ToolDefinition` answers the question: "Which tools does the model know about, and with what data should it call them?" `ToolCallbackResolver` answers the question: "Which implementation does the application look up when it receives this tool name?" The model needs definitions to select tools and construct arguments; the backend needs callbacks to execute them.
 
-Trong Spring AI 1.0.x, `toolNames(...)` yêu cầu framework phân giải tên thành callback và dùng definition của callback trong request. Trong Spring AI 2.0, pattern function bean theo tên đã bị loại bỏ; resolution fallback mặc định tắt và chỉ là cơ chế tìm callback lúc thực thi. Hãy quảng bá đúng definition, gắn callback phù hợp với request và giữ kiểm tra quyền trong dịch vụ nghiệp vụ.
+In Spring AI 1.0.x, `toolNames(...)` instructed the framework to resolve names into callbacks and include those callbacks' definitions in the request. In Spring AI 2.0, the name-resolved function bean pattern was removed; resolution fallback is off by default and serves purely as an execution-time callback lookup. Advertise the right definitions, attach the appropriate callbacks to requests, and keep authorization checks inside your business services.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 1.0 Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
-- [Spring AI Current Reference — Tool Calling và Tool Resolution](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI Current Reference — Tool Calling and Tool Resolution](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI Upgrade Notes — Tool Calling 1.x to 2.0](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
-

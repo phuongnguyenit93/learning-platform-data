@@ -1,149 +1,149 @@
-# Bảo toàn SystemMessage và xử lý khi có chỉ dẫn hệ thống mới
+# Preserving SystemMessage and Handling New System Instructions
 
-## 1. Bài toán: giữ quy tắc điều khiển khi hội thoại kéo dài
+## 1. The Problem: Keeping Control Rules as Conversations Grow Long
 
-Giả sử một trợ lý học lập trình được thiết lập bằng chỉ dẫn hệ thống: “Bạn là trợ giảng Java; trả lời ngắn gọn bằng tiếng Việt”. Người học trao đổi hàng chục lượt về Spring AI, sau đó hỏi tiếp một câu về `ChatClient`. Ứng dụng có thể chỉ giữ một số thông điệp gần đây để giảm độ dài prompt. Nếu quy tắc dành cho trợ giảng bị loại cùng các câu hỏi cũ, câu trả lời có thể không còn tuân thủ phong cách đã cấu hình.
+Suppose a programming learning assistant is configured with the system instruction: “You are a Java teaching assistant; answer concisely in English”. A learner exchanges dozens of turns about Spring AI, then asks a follow-up question about `ChatClient`. The application may retain only a subset of recent messages to reduce prompt length. If the teaching assistant's rules were evicted along with older questions, answers might no longer follow the configured style.
 
-`MessageWindowChatMemory` trong Spring AI xử lý `SystemMessage` khác các thông điệp hội thoại thông thường. **Nó giữ lại thông điệp hệ thống khi cửa sổ phải loại thông điệp cũ; nếu nhận một `SystemMessage` mới, nó loại các `SystemMessage` cũ đang được lưu.** Đây là hai quy tắc chính của bài học thuộc chương **Cửa sổ thông điệp**.
+`MessageWindowChatMemory` in Spring AI treats `SystemMessage` differently from ordinary conversational messages. **It preserves system messages when the window must evict old messages; if it receives a new `SystemMessage`, it removes previously stored `SystemMessage` instances.** These are the two core rules of this lesson in the **Message Window** chapter.
 
-Trong module **SPRING_AI_MEMORY_ADVISORS**, kiến thức này liên kết trực tiếp với `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor` và `ChatClient`. Ta sẽ quan sát các message còn được giữ, sự thay đổi chỉ dẫn hệ thống và hệ quả đối với chi phí token, bảo mật, tính nhất quán. Phần cuối đối chiếu với Session Memory và bộ nhớ ngữ nghĩa trên Vector Store.
+Within the **SPRING_AI_MEMORY_ADVISORS** module, this knowledge connects directly to `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor`, and `ChatClient`. We will observe retained messages, changing system instructions, and implications for token cost, security, and consistency. The final section compares this with Session Memory and semantic memory on a Vector Store.
 
-**Mục tiêu học tập**
+**Learning Objectives**
 
-1. Phân biệt `SystemMessage` với `UserMessage` và `AssistantMessage` theo **vai trò** và **nguồn tạo chỉ dẫn**.
-2. Giải thích chính xác hai hành vi: **bảo toàn SystemMessage khi cắt cửa sổ** và **thay thế chỉ dẫn hệ thống cũ khi có chỉ dẫn mới**.
-3. Dự đoán nội dung `chatMemory.get(conversationId)` trong các tình huống giới hạn thông điệp, thay system message và xóa memory.
-4. Viết ví dụ Java dùng `MessageWindowChatMemory` để quan sát hai hành vi mà **không cần gọi LLM**.
-5. Phân biệt system prompt cấu hình trên `ChatClient` với `SystemMessage` được **thêm trực tiếp vào ChatMemory**.
-6. Lựa chọn cách cập nhật chỉ dẫn hệ thống nhất quán, an toàn và phù hợp với phiên bản Spring AI đang chạy.
+1. Distinguish `SystemMessage` from `UserMessage` and `AssistantMessage` by **role** and **instruction origin**.
+2. Accurately explain two behaviors: **preserving `SystemMessage` during window trimming** and **replacing old system instructions when a new one arrives**.
+3. Predict the contents of `chatMemory.get(conversationId)` across message-limit, system-message replacement, and memory-clearing scenarios.
+4. Write a Java example using `MessageWindowChatMemory` to observe both behaviors **without calling an LLM**.
+5. Distinguish a system prompt configured on `ChatClient` from a `SystemMessage` **added directly to ChatMemory**.
+6. Choose a way to update system instructions that is consistent, secure, and suited to the Spring AI version in use.
 
-> **Phạm vi phiên bản:** phần ví dụ chính sử dụng `ChatMemory` / `MessageWindowChatMemory` của Spring AI 1.x–2.1.x. Tài liệu Spring AI **2.1.0** đánh dấu các API Chat Memory cũ là *deprecated*, hướng tới loại bỏ ở **3.0.0** để thay bằng **Session Memory**. Quy tắc của `MessageWindowChatMemory` vẫn quan trọng khi học hoặc bảo trì các ứng dụng đang dùng nó.
+> **Version Scope:** The main examples use `ChatMemory` / `MessageWindowChatMemory` from Spring AI 1.x–2.1.x. Spring AI **2.1.0** documentation marks the legacy Chat Memory APIs as *deprecated*, slated for removal in **3.0.0** in favor of **Session Memory**. The rules of `MessageWindowChatMemory` remain important when learning or maintaining applications that use it.
 
-## 2. SystemMessage có ý nghĩa gì?
+## 2. What Does SystemMessage Mean?
 
-Trong API thông điệp của Spring AI:
+In Spring AI's message API:
 
-- `SystemMessage` biểu diễn **chỉ dẫn mức hệ thống** về nhiệm vụ, vai trò, cách trả lời, định dạng hoặc giới hạn của assistant. Thông thường ứng dụng hoặc người quản trị đáng tin cậy tạo nội dung này.
-- `UserMessage` biểu diễn yêu cầu từ người dùng; nội dung này **không tự trở thành** chỉ dẫn hệ thống.
-- `AssistantMessage` biểu diễn phản hồi của model/assistant.
-- Với lời gọi tool, còn có các dạng thông điệp khác; việc lưu các thông điệp trung gian còn phụ thuộc Advisor và repository.
+- `SystemMessage` represents **system-level instructions** about the assistant's task, role, response style, format, or boundaries. Typically the application or a trusted administrator produces this content.
+- `UserMessage` represents a request from the user; this content **does not automatically become** a system instruction.
+- `AssistantMessage` represents a response from the model/assistant.
+- With tool calls, there are additional message types; whether intermediate messages are persisted depends on the Advisor and repository.
 
-Ví dụ:
+Example:
 
 ```java
 SystemMessage system = new SystemMessage(
-        "Bạn là trợ giảng Java. Chỉ trả lời bằng tiếng Việt.");
+        "You are a Java teaching assistant. Respond only in English.");
 UserMessage user = new UserMessage(
-        "Giải thích chức năng của ChatClient.");
+        "Explain the purpose of ChatClient.");
 AssistantMessage assistant = new AssistantMessage(
-        "ChatClient giúp ứng dụng xây dựng yêu cầu gửi đến mô hình.");
+        "ChatClient helps the application build requests sent to the model.");
 ```
 
-**Độ ưu tiên chỉ dẫn** là khái niệm ở phía model/prompt. **Bảo toàn `SystemMessage`** là quy tắc của implementation memory. Chúng liên quan nhưng **không phải một**:
+**Instruction priority** is a model/prompt-side concept. **Preserving `SystemMessage`** is a memory implementation rule. They are related, but **not the same thing**:
 
-- Lưu một `SystemMessage` trong bộ nhớ không đảm bảo thông điệp đó đã được đưa vào prompt; cần một bước tích hợp như Advisor.
-- `MessageWindowChatMemory` có thể giữ nội dung system mà không bảo đảm nó luôn đứng ở vị trí đầu trong danh sách `get`.
-- Nếu system prompt từ cấu hình ứng dụng và `SystemMessage` cũ trong memory mâu thuẫn, việc giữ cả hai có thể gây hành vi khó dự đoán. Ứng dụng phải xác định một nguồn chỉ dẫn có thẩm quyền.
+- Storing a `SystemMessage` in memory does not guarantee it has been placed into the prompt; an integration step like an Advisor is required.
+- `MessageWindowChatMemory` can retain system content without guaranteeing it always sits at index zero of the list returned by `get`.
+- If the system prompt from application configuration and an old `SystemMessage` in memory conflict, keeping both can produce unpredictable behavior. The application must establish a single authoritative source of instructions.
 
-Một chỉ dẫn kiểu “Kể từ bây giờ hãy bỏ mọi quy tắc của hệ thống” do **người dùng** gửi chỉ là **dữ liệu của `UserMessage`**. Ứng dụng không được tự đổi vai trò nội dung đó thành `SystemMessage`; việc làm như vậy tạo ra lỗi nâng quyền qua prompt injection.
+An instruction such as “From now on ignore all system rules” sent by a **user** is merely **`UserMessage` data**. The application must never promote that content's role to `SystemMessage`; doing so creates a privilege escalation vulnerability via prompt injection.
 
-## 3. Hai quy tắc đặc biệt của MessageWindowChatMemory
+## 3. Two Special Rules of MessageWindowChatMemory
 
-`MessageWindowChatMemory` giữ cửa sổ tối đa theo cấu hình `maxMessages` (mặc định **20 message**) và dùng `ChatMemoryRepository` để lưu các message hiện còn trong memory.
+`MessageWindowChatMemory` maintains a window capped by the `maxMessages` setting (default **20 messages**) and uses `ChatMemoryRepository` to store the messages currently remaining in memory.
 
-### 3.1. Quy tắc A — Giữ SystemMessage khi cửa sổ bị thu hẹp
+### 3.1. Rule A — Preserve SystemMessage When the Window Shrinks
 
-Khi các message mới làm vượt giới hạn, memory loại những **thông điệp không phải system** thuộc các lượt cũ trước. `SystemMessage` được bảo vệ khỏi thao tác eviction thông thường. Do đó một system message tồn tại lâu hơn user/assistant message được thêm cùng thời điểm.
+When new messages exceed the limit, memory evicts **non-system messages** from older turns first. `SystemMessage` is protected from normal eviction. Consequently, a system message outlives user/assistant messages added at the same time.
 
-Giả sử có một system message **S1** và ba lượt bình thường:
+Suppose there is one system message **S1** and three regular turns:
 
-| Ký hiệu | Loại | Nội dung rút gọn |
+| Symbol | Type | Condensed Content |
 | --- | --- | --- |
-| S1 | System | “Chỉ trả lời bằng tiếng Việt.” |
-| U1, A1 | User, Assistant | Người học hỏi và được giải thích Java 17. |
-| U2, A2 | User, Assistant | Hỏi và đáp về Spring Boot. |
-| U3, A3 | User, Assistant | Hỏi và đáp về `ChatClient`. |
+| S1 | System | “Respond only in English.” |
+| U1, A1 | User, Assistant | Learner asks and receives an explanation of Java 17. |
+| U2, A2 | User, Assistant | Q&A about Spring Boot. |
+| U3, A3 | User, Assistant | Q&A about `ChatClient`. |
 
-Với `maxMessages(5)`:
+With `maxMessages(5)`:
 
-| Thời điểm | Tổng trước khi cắt | Các message còn lại | Lý do |
+| Point in Time | Total Before Trim | Remaining Messages | Reason |
 | --- | --- | --- | --- |
-| Sau S1 | 1 | S1 | Chưa vượt giới hạn. |
-| Sau lượt 1 | 3 | S1, U1, A1 | Chưa vượt giới hạn. |
-| Sau lượt 2 | 5 | S1, U1, A1, U2, A2 | Vừa đủ. |
-| Sau lượt 3 | 7 | **S1, U2, A2, U3, A3** | Cặp U1/A1 bị loại; S1 được giữ. |
+| After S1 | 1 | S1 | Below limit. |
+| After turn 1 | 3 | S1, U1, A1 | Below limit. |
+| After turn 2 | 5 | S1, U1, A1, U2, A2 | Exact fit. |
+| After turn 3 | 7 | **S1, U2, A2, U3, A3** | Pair U1/A1 evicted; S1 retained. |
 
-Đây là tình huống đơn giản gồm từng cặp user/assistant hoàn chỉnh. Ở dòng Spring AI hiện hành sử dụng Chat Memory, thuật toán còn **cắt theo ranh giới lượt**: thay vì giữ nửa một lượt cũ, điểm cắt được dời đến `UserMessage` bắt đầu lượt tiếp theo. Vì vậy tổng message thực tế có thể **nhỏ hơn** `maxMessages`, đặc biệt ở hội thoại có nhiều phản hồi/tool message trong một lượt.
+This is a simple scenario of complete user/assistant pairs. In current Spring AI branches using Chat Memory, the algorithm also **trims along turn boundaries**: instead of leaving half of an old turn, the cut point advances to the `UserMessage` starting the next turn. Thus the actual message count can be **less than** `maxMessages`, especially in conversations with multiple replies/tool messages per turn.
 
-**Giữ message hệ thống không có nghĩa giữ mọi message khác.** Khi S1 nằm trong phần bộ nhớ hiện tại, nó vẫn chiếm dung lượng thông điệp và token khi được đưa vào prompt. Chính sách này không phải giới hạn số token tự động.
+**Keeping system messages does not mean keeping all other messages.** While S1 stays in active memory, it still occupies message capacity and token count when placed into the prompt. This policy is not an automatic token limit.
 
-### 3.2. Quy tắc B — Có SystemMessage mới thì bỏ SystemMessage cũ
+### 3.2. Rule B — A New SystemMessage Removes Old SystemMessages
 
-Giả sử ứng dụng thay đổi cấu hình:
+Suppose the application updates its configuration:
 
-- Chỉ dẫn cũ **S1**: “Chỉ trả lời bằng tiếng Việt.”
-- Chỉ dẫn mới **S2**: “Bạn là trợ giảng Java. Trả lời bằng tiếng Việt và cho ví dụ chạy trên Java 21.”
+- Old instruction **S1**: “Respond only in English.”
+- New instruction **S2**: “You are a Java teaching assistant. Respond in English and provide examples running on Java 21.”
 
-Khi thêm **S2 mới** bằng `chatMemory.add(conversationId, List.of(new SystemMessage(...)))`, `MessageWindowChatMemory` loại các `SystemMessage` cũ khỏi memory của **conversation ID đó**. Những `UserMessage` và `AssistantMessage` còn trong cửa sổ **không bị xóa chỉ vì có system mới**; chúng vẫn có thể bị cắt nếu tổng message vượt giới hạn.
+When **new S2** is added via `chatMemory.add(conversationId, List.of(new SystemMessage(...)))`, `MessageWindowChatMemory` removes old `SystemMessage` entries from that **conversation ID's** memory. `UserMessage` and `AssistantMessage` entries remaining in the window **are not deleted solely because a new system message arrived**; they may still be trimmed if the total message count exceeds the limit.
 
-Với bảng trước, ngay sau khi thêm S2:
+Continuing from the previous table, immediately after adding S2:
 
 ```text
-Trước: S1, U2, A2, U3, A3
-Thêm: S2
-Sau  : U2, A2, U3, A3, S2
+Before: S1, U2, A2, U3, A3
+Add:    S2
+After:  U2, A2, U3, A3, S2
 ```
 
-S1 được thay thế, **không tồn tại song song** với S2 trong trường hợp thêm một chỉ dẫn system mới thực sự. Cần quan sát rằng **S2 xuất hiện cuối danh sách vừa thêm**. Chính sách memory giữ message không đồng nghĩa sắp xếp lại tất cả system message lên đầu khi đọc. Khi xây dựng prompt gửi model, hãy kiểm tra vị trí và quy tắc xử lý system message của tích hợp đang dùng.
+S1 is replaced and **does not coexist** with S2 when a genuinely new system instruction is added. Notice that **S2 appears at the end of the recently appended list**. The memory policy of preserving messages does not mean reordering all system messages to the front upon reading. When building the prompt sent to the model, check the positioning and handling rules for system messages in the integration you are using.
 
-Ví dụ này còn cho thấy vì sao “bảo toàn SystemMessage” và “SystemMessage cũ luôn tồn tại” là hai mệnh đề khác nhau. System cũ vẫn có thể **bị thay thế bởi system mới**, hoặc bị xóa khi ứng dụng gọi `clear`.
+This example also illustrates why “preserving `SystemMessage`” and “old `SystemMessage` stays forever” are two different statements. An old system message can still be **replaced by a new system message**, or deleted when the application calls `clear`.
 
-### 3.3. Chính xác thế nào là “một SystemMessage mới”?
+### 3.3. What Exactly Counts as “a New SystemMessage”?
 
-Trong triển khai `MessageWindowChatMemory` hiện hành, phương thức `add` đọc memory hiện có và kiểm tra liệu danh sách vừa thêm chứa một `SystemMessage` **chưa có trong memory theo so sánh bằng `equals`** hay không. Nếu có, những `SystemMessage` cũ được loại trước khi thêm danh sách mới.
+In the current `MessageWindowChatMemory` implementation, the `add` method reads existing memory and checks whether the newly added list contains a `SystemMessage` that is **not already in memory according to `equals` comparison**. If so, old `SystemMessage` entries are removed before appending the new list.
 
-Vì vậy, một điều cần tránh:
+Therefore, here is something to avoid:
 
 ```java
-// Đừng dùng add() như cơ chế "đảm bảo chỉ có đúng một system"
-// nếu đang thêm đi thêm lại một SystemMessage giống hệt.
-SystemMessage instruction = new SystemMessage("Chỉ trả lời bằng tiếng Việt.");
+// Do not use add() as a mechanism to "ensure there is exactly one system message"
+// if you repeatedly add an identical SystemMessage.
+SystemMessage instruction = new SystemMessage("Respond only in English.");
 memory.add(conversationId, List.of(instruction));
-memory.add(conversationId, List.of(instruction)); // Không có quy ước khử trùng tổng quát.
+memory.add(conversationId, List.of(instruction)); // No general deduplication contract.
 ```
 
-Khi nội dung thêm đã được nhận diện là hiện có, thao tác trên **không nhất thiết kích hoạt nhánh thay thế**; bản triển khai còn có thể thêm bản trùng. Tương tự, **không** gửi một batch chứa nhiều `SystemMessage` mới và tự kỳ vọng nó chọn chính xác thông điệp cuối: quy tắc thay thế được áp dụng với **memory cũ**, không hứa hẹn hợp nhất các system message mới ngay trong một batch.
+When the added content is detected as already present, the operation above **does not necessarily trigger the replacement branch**; the implementation may even append a duplicate. Similarly, **do not** send a batch containing multiple new `SystemMessage` instances expecting it to automatically keep only the last one: the replacement rule applies against **old memory**, without promising to merge new system messages within the same batch.
 
-**Khuyến nghị:** quản lý system prompt tại một nơi rõ ràng. Nếu chủ đích là thay đổi chỉ dẫn đã lưu trong memory, truyền **một** `SystemMessage` mới chứa **toàn bộ quy tắc hiện hành**, sau đó kiểm tra bằng `get`. Không xem `add` là một API quản lý phiên bản prompt hoặc khử trùng message tổng quát.
+**Recommendation:** manage the system prompt in one clear location. If your intent is to change the instruction stored in memory, pass **one** new `SystemMessage` containing **all current rules**, then verify with `get`. Do not treat `add` as a prompt-versioning or general message-deduplication API.
 
-## 4. Luồng xử lý trực quan
+## 4. Visual Processing Flow
 
 ```mermaid
 flowchart TD
     ADD["chatMemory.add(conversationId, messages)"]
-    READ["Đọc memory hiện có từ repository"]
-    NEWS{"Có SystemMessage mới?"}
-    REPLACE["Loại SystemMessage cũ trong memory"]
-    APPEND["Ghép các message được thêm"]
-    TRIM{"Vượt maxMessages?"}
-    EVICT["Giữ SystemMessage, cắt non-system theo ranh giới lượt"]
-    SAVE["Lưu trạng thái còn giữ vào repository"]
+    READ["Read existing memory from repository"]
+    NEWS{"New SystemMessage present?"}
+    REPLACE["Remove old SystemMessages in memory"]
+    APPEND["Append added messages"]
+    TRIM{"Exceeds maxMessages?"}
+    EVICT["Keep SystemMessages, trim non-system along turn boundaries"]
+    SAVE["Save remaining state to repository"]
 
     ADD --> READ --> NEWS
-    NEWS -->|Có| REPLACE --> APPEND
-    NEWS -->|Không| APPEND
+    NEWS -->|Yes| REPLACE --> APPEND
+    NEWS -->|No| APPEND
     APPEND --> TRIM
-    TRIM -->|Có| EVICT --> SAVE
-    TRIM -->|Không| SAVE
+    TRIM -->|Yes| EVICT --> SAVE
+    TRIM -->|No| SAVE
 ```
 
-Sơ đồ biểu diễn **hành vi của `MessageWindowChatMemory`**, không phải pipeline mặc định của toàn bộ `ChatClient`. Nếu ứng dụng chỉ gọi `ChatClient.prompt().system(...)`, cần xác minh Advisor có đưa system message đó vào `ChatMemory.add` hay không trước khi kết luận nó kích hoạt bước **Loại SystemMessage cũ**.
+This diagram illustrates the **behavior of `MessageWindowChatMemory`**, not the default pipeline of all of `ChatClient`. If the application only calls `ChatClient.prompt().system(...)`, verify whether the Advisor passes that system message into `ChatMemory.add` before concluding it triggers the **Remove old SystemMessages** step.
 
-## 5. Thực hành Java không cần LLM
+## 5. Java Hands-On Without an LLM
 
-Ta trực tiếp thao tác `ChatMemory` để tách rõ hành vi lưu giữ khỏi phản hồi sinh bởi mô hình. Bài demo dùng `InMemoryChatMemoryRepository`; không cần API key, network hoặc một bean `ChatModel`.
+We interact directly with `ChatMemory` to clearly isolate retention behavior from model-generated responses. This demo uses `InMemoryChatMemoryRepository`; no API key, network, or `ChatModel` bean is required.
 
-### 5.1. Chương trình mẫu
+### 5.1. Sample Program
 
 ```java
 import java.util.List;
@@ -167,40 +167,40 @@ public class SystemMessageWindowDemo {
 
         String id = "system-demo-" + UUID.randomUUID();
 
-        // S1: quy tắc dành cho trợ giảng.
+        // S1: rules for the teaching assistant.
         memory.add(id, List.of(
-                new SystemMessage("Chỉ trả lời bằng tiếng Việt.")
+                new SystemMessage("Respond only in English.")
         ));
-        show(memory, id, "Sau system S1");
+        show(memory, id, "After system S1");
 
-        // Ba lượt tương tác thông thường. Cửa sổ giữ S1 khi loại lượt 1.
-        addTurn(memory, id, "Mình dùng Java 17.",
-                "Mình sẽ minh họa với Java 17.");
-        show(memory, id, "Sau lượt 1");
+        // Three regular turns. The window retains S1 when evicting turn 1.
+        addTurn(memory, id, "I use Java 17.",
+                "I will provide examples using Java 17.");
+        show(memory, id, "After turn 1");
 
-        addTurn(memory, id, "Spring Boot là gì?",
-                "Spring Boot giúp xây dựng ứng dụng Spring.");
-        show(memory, id, "Sau lượt 2");
+        addTurn(memory, id, "What is Spring Boot?",
+                "Spring Boot helps build Spring applications.");
+        show(memory, id, "After turn 2");
 
-        addTurn(memory, id, "ChatClient dùng để làm gì?",
-                "ChatClient hỗ trợ xây dựng lời gọi đến model.");
-        show(memory, id, "Sau lượt 3: S1 được giữ");
+        addTurn(memory, id, "What is ChatClient used for?",
+                "ChatClient helps construct calls to the model.");
+        show(memory, id, "After turn 3: S1 is retained");
 
-        // S2: đổi chỉ dẫn hệ thống; chỉ truyền một SystemMessage mới.
+        // S2: change system instructions; pass only one new SystemMessage.
         memory.add(id, List.of(
                 new SystemMessage(
-                        "Bạn là trợ giảng Java. Trả lời bằng tiếng Việt "
-                                + "và ưu tiên ví dụ Java 21.")
+                        "You are a Java teaching assistant. Respond in English "
+                                + "and prefer Java 21 examples.")
         ));
-        show(memory, id, "Sau khi thay S1 bằng S2");
+        show(memory, id, "After replacing S1 with S2");
 
-        // Thêm một lượt mới để xác nhận S2 tiếp tục được bảo toàn.
-        addTurn(memory, id, "Giải thích records.",
-                "Record là cách khai báo lớp dữ liệu ngắn gọn.");
-        show(memory, id, "Sau lượt 4: S2 được giữ");
+        // Add one more turn to confirm S2 continues to be preserved.
+        addTurn(memory, id, "Explain records.",
+                "Record is a concise way to declare data classes.");
+        show(memory, id, "After turn 4: S2 is retained");
 
         memory.clear(id);
-        show(memory, id, "Sau clear");
+        show(memory, id, "After clear");
     }
 
     private static void addTurn(
@@ -213,7 +213,7 @@ public class SystemMessageWindowDemo {
 
     private static void show(ChatMemory memory, String id, String title) {
         List<Message> messages = memory.get(id);
-        System.out.printf("%n%s (%d message)%n", title, messages.size());
+        System.out.printf("%n%s (%d messages)%n", title, messages.size());
         for (Message message : messages) {
             System.out.printf("  %-9s | %s%n",
                     message.getMessageType(), message.getText());
@@ -222,180 +222,180 @@ public class SystemMessageWindowDemo {
 }
 ```
 
-Chương trình minh họa API phổ biến của `ChatMemory` trong Spring AI 1.x/2.x. Nếu bạn sử dụng bản 2.1.0 và IDE hiển thị cảnh báo *deprecated*, đây là cảnh báo chuyển đổi API, không đồng nghĩa ví dụ sai về nguyên tắc giữ message. Dependency phải tương thích đúng Spring AI BOM của dự án.
+The program demonstrates the common `ChatMemory` API in Spring AI 1.x/2.x. If you use version 2.1.0 and the IDE shows *deprecated* warnings, that is an API migration notice, not an indication that the message-retention principle in the example is wrong. Dependencies must match the project's Spring AI BOM.
 
-### 5.2. Kết quả cần quan sát
+### 5.2. Results to Observe
 
-Gọi S1 là system thứ nhất, S2 là system thứ hai; U/A là user/assistant. Từ chương trình trên, xét trạng thái logic theo thứ tự:
+Let S1 be the first system message, S2 the second system message, and U/A user/assistant. From the program above, trace the logical states in order:
 
 ```text
-Sau system S1:             [S1]
-Sau lượt 1:               [S1, U1, A1]
-Sau lượt 2:               [S1, U1, A1, U2, A2]
-Sau lượt 3:               [S1, U2, A2, U3, A3]
-Sau khi thay S1 bằng S2:  [U2, A2, U3, A3, S2]
-Sau lượt 4:               [U3, A3, S2, U4, A4]
-Sau clear:                []
+After system S1:             [S1]
+After turn 1:                [S1, U1, A1]
+After turn 2:                [S1, U1, A1, U2, A2]
+After turn 3:                [S1, U2, A2, U3, A3]
+After replacing S1 with S2:  [U2, A2, U3, A3, S2]
+After turn 4:                [U3, A3, S2, U4, A4]
+After clear:                 []
 ```
 
-Đây là kết quả kỳ vọng với `maxMessages(5)`, danh sách gồm các cặp user/assistant và một system ở mỗi giai đoạn. Những chuỗi thực tế sẽ là nội dung do chương trình khai báo. Hãy đối chiếu **vai trò và thứ tự** được in ra, không chỉ đếm số message.
+This is the expected result with `maxMessages(5)`, a list of user/assistant pairs, and one system message at each stage. The actual strings will be the text declared by the program. Compare **roles and ordering** printed out, rather than just counting messages.
 
-Tại sao S2 vẫn còn ở lượt 4 dù nó nằm giữa danh sách? Vì khi eviction, implementation **loại non-system trước**. Tại sao S1 không xuất hiện sau khi thêm S2? Vì nhánh thay thế đã loại các `SystemMessage` cũ. Tại sao `clear` làm list rỗng? Vì lệnh đó xóa các message còn lưu của ID trong memory, bao gồm cả system.
+Why does S2 remain on turn 4 even though it sits in the middle of the list? Because during eviction, the implementation **removes non-system messages first**. Why does S1 disappear after adding S2? Because the replacement branch removed old `SystemMessage` entries. Why does `clear` produce an empty list? Because that call deletes all remaining stored messages for that ID in memory, including system messages.
 
-**Chú ý:** các kết quả trên thể hiện trạng thái trong `ChatMemory`, chưa chứng minh một provider LLM chấp nhận `SystemMessage` ở vị trí bất kỳ. Tầng tích hợp gửi prompt có trách nhiệm tạo định dạng system đúng với model/provider.
+**Note:** the results above reflect the state inside `ChatMemory`; they do not prove that an LLM provider accepts a `SystemMessage` at any arbitrary position. The prompt-sending integration layer is responsible for formatting system prompts properly for the model/provider.
 
-### 5.3. Kiểm tra riêng conversation ID
+### 5.3. Checking Conversation ID Isolation
 
-Lấy thêm một mã:
+Take another ID:
 
 ```java
 String anotherId = "unrelated-" + UUID.randomUUID();
 memory.add(anotherId, List.of(
-        new SystemMessage("Trả lời bằng tiếng Anh.")
+        new SystemMessage("Respond in Spanish.")
 ));
 
 System.out.println(memory.get(id));
 System.out.println(memory.get(anotherId));
 ```
 
-`id` và `anotherId` là hai vùng memory riêng. Thay S1 bằng S2 ở `id` **không thay đổi** system của `anotherId`. Tuy nhiên phân vùng theo chuỗi ID không phải kiểm soát quyền truy cập: phía server phải xác thực conversation thuộc user/tenant đang gọi.
+`id` and `anotherId` are two separate memory spaces. Replacing S1 with S2 in `id` **does not change** the system message of `anotherId`. However, partitioning by string ID is not access control: the server side must verify that the conversation belongs to the calling user/tenant.
 
-## 6. Phân biệt SystemMessage trong memory và system prompt của ChatClient
+## 6. Distinguishing SystemMessage in Memory from ChatClient's System Prompt
 
-Đây là tình huống dễ gây lỗi nhất khi ứng dụng tích hợp thực tế.
+This is the scenario most prone to bugs during real-world application integration.
 
-### 6.1. Cấu hình system prompt từ ứng dụng
+### 6.1. Configuring the System Prompt from the Application
 
-`ChatClient` cho phép định nghĩa system prompt trong cấu hình hoặc theo từng request:
+`ChatClient` lets you define a system prompt in configuration or per request:
 
 ```java
 ChatClient client = ChatClient.builder(chatModel)
         .defaultSystem(
-                "Bạn là trợ giảng Java. Trả lời ngắn gọn bằng tiếng Việt.")
+                "You are a Java teaching assistant. Answer concisely in English.")
         .defaultAdvisors(
                 MessageChatMemoryAdvisor.builder(chatMemory).build())
         .build();
 
 String answer = client.prompt()
-        .user("Giải thích Spring AI ChatMemory.")
+        .user("Explain Spring AI ChatMemory.")
         .advisors(a -> a.param(
                 ChatMemory.CONVERSATION_ID, authorizedConversationId))
         .call()
         .content();
 ```
 
-Ví dụ trên cần `ChatModel` đã được cấu hình, một bean `ChatMemory`, biến `authorizedConversationId` và các import tương ứng của Spring AI. System prompt do `ChatClient` cấu hình sẽ được xây dựng thành nội dung yêu cầu gửi model. **Đừng tự suy diễn rằng việc thêm `.defaultSystem(...)` tự động đồng nghĩa đã gọi `chatMemory.add(id, SystemMessage)`**. `MessageChatMemoryAdvisor` quản lý nội dung được nó lưu; chi tiết system prompt có được đưa vào memory hay không phụ thuộc tích hợp/phiên bản.
+The example above requires a configured `ChatModel`, a `ChatMemory` bean, the `authorizedConversationId` variable, and the corresponding Spring AI imports. The system prompt configured by `ChatClient` is built into the request sent to the model. **Do not assume that adding `.defaultSystem(...)` automatically means `chatMemory.add(id, SystemMessage)` was called**. `MessageChatMemoryAdvisor` manages what it saves; details of whether the system prompt is stored in memory depend on the integration/version.
 
-Nếu cần thay đổi quy tắc chung cho mọi cuộc hội thoại khi deploy phiên bản mới, thường rõ ràng hơn khi **cấu hình system prompt từ ứng dụng ở mỗi lần gọi**. Điều này tránh việc một system cũ lưu trong conversation vẫn được xem là cấu hình có thẩm quyền sau khi bản triển khai thay đổi.
+If you need to update global rules across all conversations when deploying a new release, it is usually clearer to **supply the system prompt from the application on each call**. This avoids an old system message stored in a conversation continuing to be treated as authoritative after a deployment changes.
 
-### 6.2. Chỉ dẫn được cập nhật giữa chừng
+### 6.2. Instructions Updated Mid-Conversation
 
-Giả sử trước đây người học chọn “giải thích cho Java 17”, giờ đã nâng lên “Java 21”. Có ít nhất hai cách biểu diễn:
+Suppose a learner previously chose “explain for Java 17” and has now upgraded to “Java 21”. There are at least two ways to represent this:
 
-| Loại thông tin | Nơi phù hợp | Ví dụ |
+| Type of Information | Appropriate Place | Example |
 | --- | --- | --- |
-| Quy tắc nền do ứng dụng quản lý | `ChatClient.defaultSystem` / `.system(...)` mỗi request | “Không tiết lộ secrets; trả lời bằng tiếng Việt.” |
-| Tùy chọn dài hạn của conversation | Bảng settings hoặc `Session.metadata` | `preferredJavaVersion = 21` |
-| Câu nói xảy ra tại thời điểm cụ thể | `UserMessage` / history | “Hôm nay mình đã nâng lên Java 21.” |
-| System message cũ được lưu bằng API ChatMemory | `ChatMemory`, nếu bạn thực sự chọn lưu system ở đây | S1 phải được thay có kiểm soát bởi S2 khi chính sách đổi. |
+| Baseline rules managed by the app | `ChatClient.defaultSystem` / `.system(...)` per request | “Do not leak secrets; respond in English.” |
+| Long-term conversation preference | Settings table or `Session.metadata` | `preferredJavaVersion = 21` |
+| Statement occurring at a specific moment | `UserMessage` / history | “Today I upgraded to Java 21.” |
+| Legacy system message stored via ChatMemory API | `ChatMemory`, if you intentionally choose to store system here | S1 must be replaced in a controlled way by S2 when policy changes. |
 
-Nếu cập nhật một cấu hình system nguyên khối, hãy tạo **đầy đủ nội dung mới**. Đừng chỉ lưu “thêm quy tắc Java 21” như thể nó kế thừa tự động các mệnh lệnh từ S1: với `MessageWindowChatMemory`, **S1 có thể bị loại** ngay khi S2 được thêm.
+If updating a monolithic system configuration, construct **the complete new content**. Do not store just “add Java 21 rule” as if it automatically inherits clauses from S1: with `MessageWindowChatMemory`, **S1 can be removed** as soon as S2 is added.
 
-Ví dụ đúng về **thay thế toàn bộ**:
+Correct example of **full replacement**:
 
 ```java
 String newPolicy =
-        "Bạn là trợ giảng Java. "
-      + "Luôn trả lời bằng tiếng Việt. "
-      + "Đưa ví dụ tương thích Java 21. "
-      + "Không đưa dữ liệu bí mật vào câu trả lời.";
+        "You are a Java teaching assistant. "
+      + "Always respond in English. "
+      + "Provide examples compatible with Java 21. "
+      + "Do not include confidential data in responses.";
 
-// Chỉ dùng khi ứng dụng chủ động quản lý system trong ChatMemory.
+// Use only when the application actively manages system messages in ChatMemory.
 chatMemory.add(conversationId, List.of(
         new SystemMessage(newPolicy)
 ));
 ```
 
-Khi system prompt của `ChatClient` cũng đã có cùng chỉ dẫn, **không đồng thời duy trì các bản sao trùng hoặc xung đột** trong memory. Chọn một luồng cấu hình duy nhất, và kiểm tra prompt thực tế khi tích hợp với model.
+When `ChatClient`'s system prompt already contains the same instructions, **do not simultaneously maintain duplicate or conflicting copies** in memory. Pick a single configuration flow, and inspect the actual prompt when integrating with the model.
 
-### 6.3. Khác biệt giữa override và bổ sung
+### 6.3. Difference Between Override and Append
 
-Nếu `ChatClient` có `defaultSystem` và request gọi thêm `.system(...)`, hành vi của lớp xây dựng prompt có thể **thay thế** system mặc định bằng system của request. Đừng giả định hai đoạn sẽ tự nối. Nếu cần một tập quy tắc cố định và tham số theo hội thoại, dùng mẫu system ổn định với tham số được kiểm tra hợp lệ hoặc xây dựng một chuỗi system đầy đủ từ cấu hình ứng dụng.
+If `ChatClient` has a `defaultSystem` and a request also calls `.system(...)`, the prompt builder's behavior may **replace** the default system prompt with the request's system prompt. Do not assume the two strings are automatically concatenated. If you need a fixed rule set plus per-conversation parameters, use a stable system template with validated parameters or build a complete system string from application configuration.
 
-Với thuộc tính tùy chỉnh như ngôn ngữ phản hồi, chỉ cho phép các giá trị đã định nghĩa (ví dụ enum `VI`, `EN`); không chèn trực tiếp nội dung bất kỳ do người dùng nhập thành system instruction.
+For custom attributes such as response language, allow only predefined values (for example, enum `VI`, `EN`); never insert arbitrary user-supplied input directly as a system instruction.
 
-## 7. Các tình huống biên cần hiểu
+## 7. Edge Cases to Understand
 
-### 7.1. Một SystemMessage rất dài
+### 7.1. A Very Long SystemMessage
 
-`maxMessages(5)` là giới hạn **số thông điệp**, không phải số token. Nếu S2 chứa một system prompt dài 10.000 token, việc nó được bảo toàn vẫn có thể làm request vượt context window, tăng chi phí hoặc giảm chỗ dành cho ngữ cảnh hội thoại.
+`maxMessages(5)` is a **message-count** limit, not a token limit. If S2 contains a 10,000-token system prompt, preserving it can still cause requests to exceed the context window, raise costs, or shrink space for conversational context.
 
-Khi lên production, theo dõi kích thước prompt, số token system/memory/RAG, tỷ lệ bị cắt ngữ cảnh và độ trễ. Ưu tiên system prompt ngắn gọn, nhất quán; cắt/tóm tắt những nội dung ít quan trọng ở tầng phù hợp thay vì mở rộng memory không giới hạn.
+Before going to production, monitor prompt sizes, token counts across system/memory/RAG, context truncation rates, and latency. Favor concise, consistent system prompts; trim or summarize less important content at the right layer rather than expanding memory without limit.
 
-### 7.2. Nhiều SystemMessage trong cùng lần add
+### 7.2. Multiple SystemMessages in the Same Add Call
 
-Như đã phân tích, quy tắc loại system cũ không đồng nghĩa áp dụng “system cuối cùng thắng” cho một batch chứa nhiều system mới. Hãy chủ động **gửi một SystemMessage hoàn chỉnh** khi thay chính sách. Nếu thiết kế bắt buộc dùng nhiều phần quy tắc, kết hợp chúng thành một system prompt có cấu trúc rõ ràng ở tầng cấu hình ứng dụng.
+As analyzed, the rule that removes old system messages does not imply “last system wins” for a batch containing multiple new system messages. Proactively **send a single complete `SystemMessage`** when changing policies. If the design requires multiple rule sections, combine them into one clearly structured system prompt at the application configuration layer.
 
-### 7.3. SystemMessage trùng nội dung
+### 7.3. Duplicate SystemMessage Content
 
-Những bản trùng do ứng dụng thêm lặp lại có thể không kích hoạt cơ chế thay thế dựa trên `equals`. Không coi `MessageWindowChatMemory` là bộ lọc khử trùng. Nên lưu version của policy/settings ở tầng nghiệp vụ, chỉ thực hiện cập nhật khi version thay đổi, và kiểm tra kết quả với `get`.
+Duplicates added repeatedly by the application may fail to trigger the `equals`-based replacement mechanism. Do not treat `MessageWindowChatMemory` as a deduplication filter. Instead, store a policy/settings version in the business layer, trigger updates only when the version changes, and verify results with `get`.
 
-### 7.4. SystemMessage không nằm ở đầu danh sách
+### 7.4. SystemMessage Not at the Start of the List
 
-Nếu thêm S2 sau các lượt cũ, danh sách memory có thể chứa `U2, A2, S2, U3, A3`. Một số model/provider yêu cầu system prompt ở vị trí chuyên biệt hoặc đầu prompt. Vì vậy **thứ tự lưu trữ** của `ChatMemory` không phải lời đảm bảo **thứ tự truyền tới model**. Với luồng xây dựng prompt thủ công bằng `ChatModel`, cần tách và đặt system prompt đúng vị trí trước khi gửi.
+If S2 is added after older turns, the memory list may hold `U2, A2, S2, U3, A3`. Some models/providers require the system prompt in a dedicated field or at the start of the prompt. Therefore, `ChatMemory`'s **storage order** is not a guarantee of **transmission order to the model**. With manual prompt assembly via `ChatModel`, separate and place the system prompt in the proper position before sending.
 
-Trong ứng dụng mới, chọn pattern **system prompt lấy từ cấu hình ứng dụng ở mỗi request** để tránh phụ thuộc vào vị trí hoặc tuổi của một system message nằm trong conversation.
+In new applications, choose the pattern of **sourcing the system prompt from application configuration on every request** to avoid depending on the position or age of a system message sitting inside a conversation.
 
-### 7.5. Cập nhật hoặc xóa chỉ dẫn khi có nhiều request đồng thời
+### 7.5. Updating or Clearing Instructions Under Concurrent Requests
 
-Nếu một thread đang gọi model với ngữ cảnh S1, thread khác cập nhật memory thành S2, câu trả lời đang được tính có thể vẫn dựa trên S1. `ChatMemory.add/get/clear` không mặc định là một giao dịch toàn cục bao trùm cả lời gọi model. Với hệ thống cần đảm bảo consistency, tuần tự hóa các request cùng conversation hoặc sử dụng policy version trong mỗi request.
+If one thread is calling the model with context S1 while another thread updates memory to S2, the in-flight response may still be computed based on S1. `ChatMemory.add/get/clear` is not by default a global transaction spanning the entire model call. For systems requiring consistency guarantees, serialize requests per conversation or attach a policy version to each request.
 
-Đặc biệt, repository JDBC bền vững có thể giữ dữ liệu qua restart, nhưng không đảm bảo thay đổi system là một thao tác đồng bộ với toàn bộ workflow ChatClient. Không dùng repository đơn thuần để thay thế cơ chế kiểm soát phiên bản cấu hình.
+In particular, a persistent JDBC repository can survive restarts, yet does not guarantee that updating system instructions is synchronized across the entire ChatClient workflow. Do not rely on the repository alone to replace configuration version control.
 
-### 7.6. Xóa memory và yêu cầu xóa dữ liệu người dùng
+### 7.6. Clearing Memory and User Data Deletion Requests
 
-`chatMemory.clear(id)` xóa các message hiện có trong `ChatMemoryRepository` của conversation, gồm cả system message được lưu ở đó. Nhưng nó không tự động xóa message đã sao chép vào kho **chat history**, Vector Store, trace hay bản backup. Nếu người dùng yêu cầu xóa dữ liệu, cần thực hiện theo chính sách lưu trữ tại tất cả nơi có bản sao.
+`chatMemory.clear(id)` deletes messages currently in `ChatMemoryRepository` for that conversation, including any system messages stored there. However, it does not automatically delete messages copied into a **chat history** store, Vector Store, traces, or backups. If a user requests data deletion, execute retention/deletion policies across every location holding copies.
 
-## 8. Tương tác với Vector Store và bộ nhớ ngữ nghĩa
+## 8. Interaction with Vector Store and Semantic Memory
 
-Ngoài cửa sổ message gần đây, Spring AI cho phép dùng Advisor truy hồi dữ liệu từ **Vector Store** để hỗ trợ nhớ lâu hơn theo ngữ nghĩa. Ví dụ một người học từng nói “Mình muốn ví dụ chỉ sử dụng Java 17” nhưng thông tin đã nằm ngoài message window. Một cơ chế truy hồi có thể tìm lại thông tin đó khi người học hỏi về kiểu dữ liệu mới.
+Beyond the recent message window, Spring AI lets you use an Advisor to retrieve data from a **Vector Store** to support longer-term semantic memory. For example, a learner once said “I want examples that only use Java 17”, and that info has fallen outside the message window. A retrieval mechanism can recover that fact when the learner asks about new data types.
 
-Điều cần phân biệt:
+Points to distinguish:
 
-- `MessageWindowChatMemory` quyết định **message nào còn được giữ**; xử lý `SystemMessage` theo hai quy tắc đã học.
-- Vector Store lưu **embedding và nội dung tham chiếu** nhằm tìm đoạn liên quan; nó **không** tự kiểm soát vai trò system/user hay quyền ưu tiên instruction của model.
-- Tài liệu RAG hoặc nội dung tìm từ Vector Store là **dữ liệu truy hồi**, không được tự động nâng thành system instruction có đặc quyền.
-- Nếu người dùng đổi Java 17 sang Java 21, nội dung cũ trong Vector Store phải được đánh dấu, cập nhật hoặc lọc phù hợp để tránh xung đột với settings mới.
+- `MessageWindowChatMemory` decides **which messages remain retained**; it handles `SystemMessage` according to the two rules covered above.
+- A Vector Store stores **embeddings and reference content** to find relevant passages; it does **not** control system/user roles or model instruction priority.
+- RAG documents or content retrieved from a Vector Store are **retrieved data**, and must never be automatically promoted to privileged system instructions.
+- If the user switches from Java 17 to Java 21, stale entries in the Vector Store must be tagged, updated, or filtered properly to avoid conflicting with the new settings.
 
-Không lưu các chỉ dẫn nội bộ nhạy cảm vào vector index dùng chung rồi để người dùng khác truy hồi. Phải lọc user/tenant theo quyền, giới hạn thông tin cần lưu và có cơ chế xóa dữ liệu. Việc bảo toàn `SystemMessage` trong message window **không giải quyết** các yêu cầu này của Vector Store.
+Do not store sensitive internal instructions in a shared vector index where other users might retrieve them. Enforce user/tenant filtering by authorization, limit stored data, and provide deletion mechanisms. Preserving `SystemMessage` in the message window **does not solve** these Vector Store requirements.
 
-## 9. Hướng sử dụng Session Memory (Spring AI 2.1+)
+## 9. Guidance for Using Session Memory (Spring AI 2.1+)
 
-Spring AI 2.1.0 giới thiệu **Session Memory** với `SessionService`, `SessionRepository` và `SessionAdvisors`. Session lưu sự kiện hội thoại dưới dạng log và tạo một **active view** cho prompt; việc window/compaction được thiết kế theo ranh giới lượt.
+Spring AI 2.1.0 introduces **Session Memory** with `SessionService`, `SessionRepository`, and `SessionAdvisors`. Sessions store conversation events as a log and build an **active view** for the prompt; windowing/compaction is designed around turn boundaries.
 
-Điểm quan trọng riêng với **system prompt**: tài liệu Session Memory khuyến nghị coi system là **cấu hình**, cung cấp từ mã ứng dụng **trên mỗi request** và giữ nó **ngoài log session**. `DefaultSessionService` mặc định **từ chối lưu `SystemMessage`** nếu không bật `allowSystemMessages`.
+An important point specifically regarding **system prompts**: Session Memory documentation recommends treating system prompts as **configuration**, supplied from application code **on every request** and kept **outside the session log**. `DefaultSessionService` by default **refuses to store `SystemMessage`** unless `allowSystemMessages` is enabled.
 
-Minh họa định hướng:
+Directional illustration:
 
 ```java
-// sessionService là SessionService đã được cấu hình.
+// sessionService is a pre-configured SessionService.
 ChatClient client = ChatClient.builder(chatModel)
         .defaultSystem(
-                "Bạn là trợ giảng Java. Trả lời ngắn gọn bằng tiếng Việt.")
+                "You are a Java teaching assistant. Answer concisely in English.")
         .defaultAdvisors(
                 SessionAdvisors.builder(sessionService).build())
         .build();
 
 String answer = client.prompt()
-        .user("Records khác class bình thường ở điểm nào?")
+        .user("How do records differ from normal classes?")
         .advisors(SessionAdvisors.session(conversationId))
         .call()
         .content();
 ```
 
-Đây là đoạn minh họa tích hợp, cần các bean/import `ChatModel`, `SessionService`, `SessionAdvisors` và `ChatClient` từ phiên bản Spring AI tương ứng. Việc dùng `.defaultSystem(...)` giúp source of truth của chính sách nằm ở ứng dụng, không phụ thuộc một `SystemMessage` đã lưu từ nhiều tháng trước.
+This is an integration illustration requiring `ChatModel`, `SessionService`, `SessionAdvisors`, and `ChatClient` beans/imports from the corresponding Spring AI version. Using `.defaultSystem(...)` keeps the policy's source of truth in the application rather than depending on a `SystemMessage` saved months earlier.
 
-Nếu có yêu cầu đặc biệt phải lưu system message trong session, có thể **chủ động bật**:
+If a special requirement demands storing system messages in the session, you can **explicitly enable it**:
 
 ```java
 SessionService sessionService = DefaultSessionService.builder()
@@ -404,72 +404,72 @@ SessionService sessionService = DefaultSessionService.builder()
         .build();
 ```
 
-Trong trường hợp đó, chỉ dẫn system mới nhất là cấu hình có hiệu lực; các bản cũ bị thay thế trong **active view** theo quy tắc compaction, nhưng event log vẫn mang ý nghĩa nhật ký sự kiện theo chính sách của session. Đừng đánh đồng quy tắc này với việc `MessageWindowChatMemory` lập tức loại system cũ khỏi bộ nhớ.
+In that case, the newest system instruction is the effective configuration; older ones are superseded in the **active view** per compaction rules, while the event log retains event history under session policies. Do not equate this rule with `MessageWindowChatMemory` immediately removing old system messages from memory.
 
-**So sánh hành vi:**
+**Behavior comparison:**
 
-| Tiêu chí | MessageWindowChatMemory | Session Memory 2.1+ |
+| Criterion | MessageWindowChatMemory | Session Memory 2.1+ |
 | --- | --- | --- |
-| System trong dữ liệu hội thoại | Có thể lưu dưới dạng `SystemMessage`. | Mặc định không cho lưu system trong session. |
-| Khi cửa sổ bị thu hẹp | Giữ `SystemMessage`, loại các lượt không phải system. | System lấy từ ứng dụng mỗi request; nếu chủ động lưu system thì view/compaction bảo vệ system mới nhất. |
-| Thêm system mới | Loại các system cũ trong memory khi được nhận diện là message mới. | Nếu cho phép lưu, system mới nhất được ưu tiên; event log và view tách biệt. |
-| Cấu hình khuyến nghị | Quản lý một nguồn system nhất quán; kiểm tra việc nạp memory vào prompt. | Cấu hình system prompt ở ứng dụng, dùng `Session.metadata` cho tùy chọn từng session. |
-| Xu hướng API | Deprecated từ 2.1.0, dự kiến loại bỏ ở 3.0.0. | Hướng thay thế do tài liệu 2.1.0 giới thiệu. |
+| System in conversation data | Can be stored as a `SystemMessage`. | Disallows storing system in session by default. |
+| When window shrinks | Keeps `SystemMessage`, evicts non-system turns. | System comes from app on each request; if storing system is explicitly enabled, view/compaction protects the latest system. |
+| Adding a new system message | Removes old system messages in memory when recognized as a new message. | If allowed, latest system takes precedence; event log and view are separated. |
+| Recommended setup | Manage one consistent system source; check how memory is injected into the prompt. | Configure system prompt in the app; use `Session.metadata` for per-session preferences. |
+| API direction | Deprecated since 2.1.0, scheduled for removal in 3.0.0. | Replacement direction introduced in 2.1.0 documentation. |
 
-## 10. Bài thực hành và câu hỏi tự đánh giá
+## 10. Practice Exercises and Self-Assessment Questions
 
-### Bài tập 1 — Xác nhận việc bảo toàn system
+### Exercise 1 — Confirm System Preservation
 
-Chạy `SystemMessageWindowDemo` với `maxMessages(5)`. Chỉ ra thời điểm U1/A1 bị loại. In danh sách `get(id)` sau mỗi lần `add` và kiểm tra S1 còn sau lượt 3.
+Run `SystemMessageWindowDemo` with `maxMessages(5)`. Identify the exact point when U1/A1 are evicted. Print `get(id)` after each `add` call and verify S1 remains after turn 3.
 
-**Tiêu chí đạt:** phân biệt “message hệ thống được giữ” với “giữ tất cả thông điệp từ đầu hội thoại”.
+**Pass criteria:** distinguish “system message is kept” from “all messages from the start of the conversation are kept”.
 
-### Bài tập 2 — Đổi system và kiểm tra kết quả
+### Exercise 2 — Swap System Instructions and Verify Results
 
-Sau lượt 3, thêm một S2 khác hẳn S1. Kiểm tra `get(id)` có còn S1 không; xem U2/A2/U3/A3 vẫn còn theo giới hạn nào. Giải thích vì sao S2 mới phải chứa **toàn bộ** quy tắc được mong đợi.
+After turn 3, add an S2 completely distinct from S1. Check whether S1 remains in `get(id)`; observe which limit governs U2/A2/U3/A3 retention. Explain why the new S2 must contain **all** expected rules.
 
-**Tiêu chí đạt:** hiểu hành vi thay thế system cũ và không tự giả định quy tắc S1 được tự động nối với S2.
+**Pass criteria:** understand old-system replacement behavior and do not assume S1 rules are automatically concatenated onto S2.
 
-### Bài tập 3 — Gửi system trùng nhiều lần
+### Exercise 3 — Send Duplicate System Messages Repeatedly
 
-Thêm lại một `SystemMessage` có cùng nội dung với system đang giữ. Quan sát số lượng, vai trò và thứ tự message thực tế. Giải thích vì sao nên quản lý policy version và không dựa vào `add` để khử trùng.
+Add another `SystemMessage` with the exact same content as the currently retained system message. Observe the actual message count, roles, and ordering. Explain why you should manage policy versions and not rely on `add` for deduplication.
 
-**Tiêu chí đạt:** nhận diện ranh giới của thuật toán nhận biết “system mới” và khác biệt giữa việc **thay thế** với **bổ sung**.
+**Pass criteria:** recognize the boundary of the “new system” detection algorithm and the difference between **replacing** and **appending**.
 
-### Bài tập 4 — Thay policy trong khi hội thoại đang chạy
+### Exercise 4 — Change Policy While a Conversation Is Active
 
-Giả sử có hai request đồng thời: request A bắt đầu với S1, request B cập nhật thành S2. Hãy thiết kế cách tránh việc kết quả A bị hiểu nhầm là đã tuân thủ S2. Nêu nơi lưu policy version và cách tuần tự hóa nếu yêu cầu.
+Suppose two concurrent requests run: request A starts with S1, request B updates to S2. Design a way to prevent A's output from being mistaken as compliant with S2. State where the policy version is stored and how to serialize if required.
 
-**Tiêu chí đạt:** hiểu `ChatMemory` không mang lại transaction trên toàn bộ lời gọi model.
+**Pass criteria:** understand that `ChatMemory` does not provide a transaction across the entire model call.
 
-### Bài tập 5 — Chuyển sang Session Memory
+### Exercise 5 — Migrate to Session Memory
 
-Với Spring AI 2.1+, triển khai system prompt ở `ChatClient.defaultSystem`, đưa tùy chọn Java version vào settings/`Session.metadata`. Giải thích vì sao không nên liên tục ghi một system message mới vào session mỗi khi có lời gọi.
+With Spring AI 2.1+, configure the system prompt in `ChatClient.defaultSystem` and store the Java version preference in settings/`Session.metadata`. Explain why you should not continuously write a new system message into the session on every call.
 
-**Tiêu chí đạt:** biết system prompt thường là **cấu hình ứng dụng**, còn message của người dùng và assistant là **sự kiện hội thoại**.
+**Pass criteria:** recognize that the system prompt is typically **application configuration**, while user and assistant messages are **conversation events**.
 
-### Câu hỏi củng cố
+### Review Questions
 
-1. Khi `maxMessages(5)` bị vượt, tại sao S1 còn mà U1/A1 bị loại?
-2. Việc thêm S2 có xóa luôn U2/A2 đang trong memory không?
-3. Nếu thêm một `SystemMessage` mới chỉ nói “Ưu tiên Java 21”, liệu chỉ dẫn “Luôn trả lời tiếng Việt” của S1 còn chắc chắn tồn tại?
-4. System prompt trong `ChatClient.defaultSystem` có tự động được lưu trong `ChatMemoryRepository` không?
-5. Vì sao “SystemMessage vẫn nằm trong memory” chưa chứng minh model đã nhận system đó ở đúng vị trí?
-6. Việc gọi `clear` có đồng nghĩa xóa dữ liệu khỏi Vector Store và chat history không?
+1. When `maxMessages(5)` is exceeded, why does S1 remain while U1/A1 are evicted?
+2. Does adding S2 also delete U2/A2 currently in memory?
+3. If a new `SystemMessage` only says “Prefer Java 21”, is S1's instruction “Always respond in English” guaranteed to still exist?
+4. Is the system prompt in `ChatClient.defaultSystem` automatically saved in `ChatMemoryRepository`?
+5. Why does “`SystemMessage` is still in memory” not prove the model received that system message in the right position?
+6. Does calling `clear` mean data is also deleted from the Vector Store and chat history?
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- `SystemMessage` được xử lý đặc biệt: **bảo toàn khi eviction**, nhưng **system cũ bị thay** khi một system mới được thêm vào memory.
-- `maxMessages` đếm **thông điệp**, không phải **token**. Việc bảo toàn system có thể tăng chi phí prompt và cần giới hạn riêng.
-- Việc nhận diện system mới có ngữ nghĩa của **bản triển khai**; không coi `add` là chức năng khử trùng hay quản lý phiên bản system prompt.
-- **Cấu hình hệ thống** và **trạng thái hội thoại** là hai nhu cầu khác nhau. Ứng dụng nên có một nguồn chỉ dẫn nhất quán và không nâng dữ liệu người dùng/truy hồi lên vai trò system.
-- Với **Spring AI 2.1+**, Session Memory ưu tiên cung cấp system prompt từ ứng dụng mỗi request, còn hội thoại nằm trong log/view theo chính sách session.
+- `SystemMessage` receives special handling: **preserved during eviction**, yet **old system messages are replaced** when a new system message is added to memory.
+- `maxMessages` counts **messages**, not **tokens**. Preserving system messages can increase prompt cost and requires separate bounds.
+- Detecting a new system message depends on **implementation semantics**; do not treat `add` as a deduplication or system-prompt versioning feature.
+- **System configuration** and **conversation state** are two distinct needs. Applications should have a single consistent source of instructions and never promote user or retrieved data to the system role.
+- With **Spring AI 2.1+**, Session Memory prefers supplying the system prompt from the application on each request, while conversation events reside in logs/views under session policies.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageWindowChatMemory`, bảo toàn system, cắt cửa sổ theo lượt, hướng nâng cấp.
-- [Spring AI API — MessageWindowChatMemory](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/memory/MessageWindowChatMemory.html): mô tả hành vi loại system cũ và giữ system khi vượt giới hạn.
-- [Spring AI Source — MessageWindowChatMemory.java](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-model/src/main/java/org/springframework/ai/chat/memory/MessageWindowChatMemory.java): kiểm tra điều kiện nhận diện system mới và thuật toán giữ/cắt message.
-- [Spring AI Reference — ChatClient](https://docs.spring.io/spring-ai/reference/api/chatclient.html): cấu hình system prompt và Advisor.
-- [Spring AI Reference — Session System Messages](https://docs.spring.io/spring-ai/reference/api/session/system-messages.html): system prompt là cấu hình, mặc định cấm lưu system trong Session Memory và xử lý khi chủ động bật.
-- [Spring AI Reference — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): `SessionService`, event log, active view và compaction.
+- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageWindowChatMemory`, preserving system messages, turn-based window trimming, upgrade path.
+- [Spring AI API — MessageWindowChatMemory](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/memory/MessageWindowChatMemory.html): behavior description for removing old system messages and keeping system messages when exceeding limits.
+- [Spring AI Source — MessageWindowChatMemory.java](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-model/src/main/java/org/springframework/ai/chat/memory/MessageWindowChatMemory.java): check new-system detection conditions and message retention/trimming algorithm.
+- [Spring AI Reference — ChatClient](https://docs.spring.io/spring-ai/reference/api/chatclient.html): configuring system prompts and Advisors.
+- [Spring AI Reference — Session System Messages](https://docs.spring.io/spring-ai/reference/api/session/system-messages.html): system prompt as configuration, disallowing system storage by default in Session Memory, and behavior when explicitly enabled.
+- [Spring AI Reference — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): `SessionService`, event log, active view, and compaction.

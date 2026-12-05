@@ -1,123 +1,123 @@
-# Phân biệt xóa khỏi kho bộ nhớ với chỉ rút gọn ngữ cảnh gửi đi trong Spring AI
+# Distinguishing Deleting from Memory Storage vs. Only Trimming Sent Context in Spring AI
 
-## 1. Cùng là “cửa sổ thông điệp”, nhưng có hai kết quả rất khác nhau
+## 1. Same “Message Window,” Two Very Different Outcomes
 
-Một trợ lý hội thoại đã trao đổi với người dùng 100 thông điệp, nhưng ở lượt hỏi tiếp theo chỉ gửi 12 thông điệp gần đây đến mô hình. Khi đó, **98 thông điệp còn lại đã bị xóa khỏi nơi lưu trữ, hay chúng vẫn tồn tại nhưng tạm thời không được đưa vào prompt?**
+A conversational assistant has exchanged 100 messages with a user, yet on the next turn sends only the 12 most recent messages to the model. At that point, **have the remaining 98 messages been deleted from storage, or do they still exist while temporarily omitted from the prompt?**
 
-Đây là hai cách quản lý dữ liệu khác nhau về kiến trúc, hành vi và nghĩa vụ bảo vệ thông tin:
+These are two distinct ways of managing data in terms of architecture, behavior, and data-protection obligations:
 
-- **Cắt cửa sổ tại bộ nhớ lưu trữ (retention/eviction):** thông điệp cũ không còn thuộc tập thông điệp mà `ChatMemory` duy trì trong repository tương ứng. Khi thao tác lưu gây vượt giới hạn, cơ chế cửa sổ có thể loại các thông điệp cũ khỏi trạng thái được lưu.
-- **Rút gọn ngữ cảnh khi gọi mô hình (prompt-time trimming):** lịch sử gốc vẫn được lưu trong kho có thẩm quyền; ứng dụng chỉ **chọn một phần** lịch sử để gửi cho `ChatModel` ở lượt hiện tại.
+- **Window trimming at storage memory (retention/eviction):** older messages no longer belong to the message set maintained by `ChatMemory` in its corresponding repository. When a write triggers an overflow, the window mechanism can remove older messages from the stored state.
+- **Trimming context when calling the model (prompt-time trimming):** the original history remains stored in an authoritative repository; the application merely **selects a subset** of history to send to `ChatModel` for the current turn.
 
-Kết quả mô hình nhìn thấy có thể giống nhau, nhưng khả năng truy xuất về sau, chi phí lưu trữ, quyền xóa dữ liệu và tính nhất quán **khác nhau căn bản**.
+What the model sees may look identical, but future retrievability, storage cost, data deletion rights, and consistency **differ fundamentally**.
 
-Bài thuộc chương **Cửa sổ thông điệp** của module **SPRING_AI_MEMORY_ADVISORS**. Phạm vi module là quản lý ngữ cảnh hội thoại trong Spring AI bằng `ChatMemory`, `ChatMemoryRepository` và Advisor của `ChatClient`; thực hành đọc/ghi lịch sử, giới hạn cửa sổ, bổ sung truy hồi ngữ nghĩa bằng Vector Store và kiểm soát quyền riêng tư, chi phí, tính nhất quán.
+This lesson belongs to the **Message Window** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. The module covers managing conversational context in Spring AI using `ChatMemory`, `ChatMemoryRepository`, and `ChatClient` Advisors; practicing reading/writing history, window limits, supplementing semantic retrieval via a Vector Store, and controlling privacy, cost, and consistency.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Phân biệt **lịch sử được lưu**, **lịch sử `ChatMemory` trả về** và **ngữ cảnh mô hình nhận được**.
-2. Giải thích cách `MessageWindowChatMemory` giới hạn lịch sử và tại sao đây không đơn thuần là thao tác cắt prompt.
-3. Thiết kế cơ chế rút gọn ngữ cảnh nhưng vẫn giữ bản ghi hội thoại đầy đủ khi nghiệp vụ yêu cầu.
-4. Đánh giá lựa chọn theo quyền riêng tư, chính sách lưu giữ, ngân sách token và chi phí hạ tầng.
-5. Kiểm tra được thông điệp bị loại khỏi repository thật hay chỉ bị loại khỏi prompt.
-6. Nhận diện các sai lầm khi kết hợp Memory Advisor, transcript archive, tóm tắt và Vector Store.
+1. Distinguish **stored history**, **history returned by `ChatMemory`**, and **context received by the model**.
+2. Explain how `MessageWindowChatMemory` limits history and why it is not merely a prompt-slicing operation.
+3. Design a context-trimming mechanism while retaining a complete conversation record when business requirements demand it.
+4. Evaluate choices across privacy, retention policies, token budgets, and infrastructure costs.
+5. Verify whether messages were actually removed from the repository or only omitted from the prompt.
+6. Recognize common mistakes when combining Memory Advisors, transcript archives, summaries, and a Vector Store.
 
-## 2. Ba phạm vi dữ liệu phải tách riêng
+## 2. Three Data Scopes to Keep Separate
 
-Hãy tưởng tượng hệ thống có ba tập dữ liệu liên quan:
+Imagine a system with three related datasets:
 
-| Phạm vi | Định nghĩa | Ai điều khiển? | Có nhất thiết đầy đủ? |
+| Scope | Definition | Who Controls It? | Guaranteed Complete? |
 | --- | --- | --- | --- |
-| **Transcript gốc** | Những lượt trao đổi ứng dụng chủ động lưu làm bản ghi hệ thống | Tầng lưu trữ lịch sử riêng nếu ứng dụng thiết kế | Có thể đầy đủ, tùy chính sách ghi nhận và xóa |
-| **Trạng thái `ChatMemory`** | Các `Message` ứng dụng có thể đọc theo `conversationId` qua API bộ nhớ | `ChatMemory` và `ChatMemoryRepository` | Không; có thể chỉ giữ cửa sổ mới nhất |
-| **Prompt gửi mô hình** | Các message/instruction/context được chọn cho một lần gọi | `ChatClient`, Advisor và logic ghép ngữ cảnh | Thường là tập con của dữ liệu sẵn có |
+| **Original transcript** | Exchanges actively persisted by the application as the system record | A dedicated history storage layer if designed by the application | Can be complete, depending on capture and deletion policies |
+| **`ChatMemory` state** | `Message` objects the application can read by `conversationId` via the memory API | `ChatMemory` and `ChatMemoryRepository` | No; may retain only the latest window |
+| **Prompt sent to model** | Messages/instructions/context selected for a single call | `ChatClient`, Advisors, and context assembly logic | Typically a subset of available data |
 
-**Không phải ứng dụng nào cũng có ba lớp độc lập.** Nếu chỉ triển khai `MessageWindowChatMemory` trên một repository, tập thông điệp của repository đó có thể chính là lịch sử duy nhất đang được lưu cho `ChatMemory`. Nếu muốn vừa giữ lịch sử đầy đủ vừa chỉ gửi một phần, ứng dụng phải **thiết kế thêm cơ chế lưu transcript** hoặc một `ChatMemory` tùy biến có quy tắc lưu đầy đủ và truy xuất có giới hạn.
+**Not every application has three independent layers.** If you only deploy `MessageWindowChatMemory` over a single repository, that repository's message set may be the only history stored for `ChatMemory`. If you want to both keep full history and send only a subset, the application must **additionally design a transcript storage mechanism** or a custom `ChatMemory` with rules for full persistence and bounded retrieval.
 
-Hai đẳng thức dễ gây nhầm lẫn cần bác bỏ:
+Two misleading equations to reject:
 
 ```text
-"Không có trong prompt"        != "Đã bị xóa khỏi storage"
-"Không có trong ChatMemory.get" != "Đã bị xóa khỏi mọi nơi lưu trữ"
+"Not in the prompt"        != "Deleted from storage"
+"Not in ChatMemory.get"    != "Deleted from every storage location"
 ```
 
-Trái lại, nếu đã xác nhận repository duy nhất bị cắt khi ghi và không có archive, bản sao, index hay backup nào khác thì dữ liệu cũ không còn được truy xuất qua repository đó.
+Conversely, if you have confirmed that the sole repository is trimmed on write and there is no other archive, copy, index, or backup, then old data is no longer retrievable through that repository.
 
-## 3. Hai luồng xử lý: cắt lúc ghi và cắt lúc đọc
+## 3. Two Processing Flows: Trimming on Write vs. Trimming on Read
 
-### 3.1. Cắt cửa sổ của bộ nhớ khi ghi
+### 3.1. Trimming the Memory Window on Write
 
 ```mermaid
 flowchart TD
-    A[Nhận lượt hội thoại mới] --> B[ChatMemory đọc trạng thái hiện có]
-    B --> C[Ghép các message mới]
-    C --> D{Vượt giới hạn maxMessages?}
-    D -->|Có| E[Áp dụng chính sách giữ cửa sổ]
-    D -->|Không| F[Giữ toàn bộ trạng thái hợp lệ]
-    E --> G[ChatMemoryRepository lưu trạng thái sau cắt]
+    A[Receive new conversation turn] --> B[ChatMemory reads existing state]
+    B --> C[Append new messages]
+    C --> D{Exceeds maxMessages limit?}
+    D -->|Yes| E[Apply window retention policy]
+    D -->|No| F[Keep full valid state]
+    E --> G[ChatMemoryRepository saves post-trim state]
     F --> G
-    G --> H[ChatMemory.get ở lượt sau]
-    H --> I[Advisor bổ sung phần lịch sử còn lại]
+    G --> H[ChatMemory.get on next turn]
+    H --> I[Advisor appends remaining history]
     I --> J[ChatModel]
 ```
 
-Đây là mô hình tư duy cho bộ nhớ có **giới hạn lưu giữ**. Với `MessageWindowChatMemory` trong Spring AI, giới hạn message là một phần của **chính sách quản lý bộ nhớ**. Khi ghi các message mới, cửa sổ có thể loại những message cũ và cập nhật trạng thái trong `ChatMemoryRepository`; `get(conversationId)` về sau trả lại tập hiện được giữ. Không nên xem `maxMessages` là bộ lọc chỉ chạy ở phút cuối trước khi gọi model.
+This is the mental model for **retention-bounded** memory. With `MessageWindowChatMemory` in Spring AI, the message limit is part of the **memory management policy**. When writing new messages, the window can remove older messages and update the state in `ChatMemoryRepository`; subsequent `get(conversationId)` calls return the currently retained set. Do not view `maxMessages` as a filter running only at the last second before calling the model.
 
-Chi tiết về cách xử lý `SystemMessage`, ranh giới cửa sổ và thao tác repository có thể khác theo phiên bản/implementation; khi cần cam kết dữ liệu có còn lưu hay không, phải kiểm chứng hành vi của phiên bản đang triển khai **và kiểm tra chính repository**.
+Details regarding `SystemMessage` handling, window boundaries, and repository operations may vary by version/implementation; when guaranteeing whether data remains stored, verify the behavior of the deployed version **and inspect the repository itself**.
 
-### 3.2. Chỉ rút gọn khi xây prompt
+### 3.2. Trimming Only When Building the Prompt
 
 ```mermaid
 flowchart TD
-    A[Nhận lượt hội thoại mới] --> B[Đọc lịch sử gốc từ Transcript Store]
-    B --> C[Chọn các lượt gần đây hoặc theo ngân sách token]
-    C --> D[Thêm system instruction và câu hỏi mới]
-    D --> E[ChatModel chỉ thấy ngữ cảnh đã chọn]
-    E --> F[Nhận AssistantMessage]
-    F --> G[Append câu hỏi và phản hồi vào Transcript Store]
-    G --> H[Transcript Store vẫn giữ lịch sử theo retention policy]
+    A[Receive new conversation turn] --> B[Read original history from Transcript Store]
+    B --> C[Select recent turns or within token budget]
+    C --> D[Add system instruction and new question]
+    D --> E[ChatModel sees only selected context]
+    E --> F[Receive AssistantMessage]
+    F --> G[Append question and reply to Transcript Store]
+    G --> H[Transcript Store keeps history per retention policy]
 ```
 
-Ở chiến lược này, thao tác chọn `history.subList(...)` hoặc truy vấn `LIMIT N` chỉ quyết định **phần đi vào prompt**; nó không thay đổi toàn bộ lịch sử gốc. Một luồng ghi riêng lưu các message mới vào kho dài hạn, trừ khi ứng dụng chủ động xóa theo chính sách.
+In this strategy, operations like `history.subList(...)` or querying `LIMIT N` decide only **what enters the prompt**; they do not alter the full original history. A separate write path appends new messages to the long-term store, unless the application explicitly deletes them per policy.
 
-Hai sơ đồ có thể cùng gửi 6 message đến model, nhưng trong sơ đồ thứ hai vẫn có thể truy vấn 100 message từ transcript store. Ngay cả khi không gửi lịch sử cũ vào prompt, nó vẫn phát sinh chi phí lưu, yêu cầu phân quyền và trách nhiệm xóa.
+Both diagrams can end up sending the same 6 messages to the model, yet in the second diagram you can still query 100 messages from the transcript store. Even without sending old history in the prompt, it still incurs storage costs, authorization requirements, and deletion obligations.
 
-## 4. Thí dụ bằng dữ liệu cụ thể: 10 thông điệp và cửa sổ 6
+## 4. Concrete Data Example: 10 Messages and a Window of 6
 
-Giả sử hội thoại có 5 lượt thành công. Mỗi lượt đơn giản gồm một `UserMessage` và một `AssistantMessage`:
+Suppose a conversation has 5 successful turns. Each simple turn consists of one `UserMessage` and one `AssistantMessage`:
 
 ```text
-Lượt 1: U1 A1
-Lượt 2: U2 A2
-Lượt 3: U3 A3
-Lượt 4: U4 A4
-Lượt 5: U5 A5
+Turn 1: U1 A1
+Turn 2: U2 A2
+Turn 3: U3 A3
+Turn 4: U4 A4
+Turn 5: U5 A5
 
-Tổng: 10 message (không tính system/tool)
+Total: 10 messages (excluding system/tool)
 ```
 
-Sau khi dùng giới hạn 6 message, trong tình huống thông thường không có ràng buộc giữ message đặc biệt:
+After applying a 6-message limit, in a typical scenario without special message-retention constraints:
 
-| Câu hỏi | Cửa sổ được áp dụng khi lưu | Chỉ rút gọn ngữ cảnh gửi đi |
+| Question | Window Applied on Save | Prompt-Time Context Trimming Only |
 | --- | --- | --- |
-| Model được cung cấp lịch sử nào ở lượt sau? | `U3,A3,U4,A4,U5,A5` | Có thể cùng tập `U3,A3,U4,A4,U5,A5` |
-| Kho dùng làm lịch sử chính còn dữ liệu gì? | Có thể chỉ còn cửa sổ 6 message | Vẫn giữ `U1,A1,...,U5,A5` |
-| `get(conversationId)` của một bộ nhớ cửa sổ trả gì? | Tập message còn trong cửa sổ | Tùy cách viết adapter; transcript gốc vẫn đủ 10 |
-| Có thể khôi phục nội dung lượt 1 từ chính kho này? | Không, nếu kho đã loại và không có bản khác | Có, nếu retention policy còn cho phép |
-| Chi phí token của prompt giống nhau? | Có thể | Có thể |
-| Nghĩa vụ bảo vệ thông tin cũ kết thúc chưa? | Chỉ khi dữ liệu thật sự không còn ở mọi nơi thuộc phạm vi cần xóa | Chưa; transcript cũ vẫn tồn tại |
+| Which history is supplied to the model on the next turn? | `U3,A3,U4,A4,U5,A5` | Can be the same set `U3,A3,U4,A4,U5,A5` |
+| What data remains in the store used as primary history? | May retain only the 6-message window | Still retains `U1,A1,...,U5,A5` |
+| What does `get(conversationId)` of a windowed memory return? | Messages remaining in the window | Depends on adapter implementation; original transcript still has all 10 |
+| Can turn 1's content be recovered from this store itself? | No, if the store evicted it and no other copy exists | Yes, if retention policy still permits |
+| Are prompt token costs the same? | Possibly | Possibly |
+| Have obligations to protect old data ended? | Only when data truly no longer exists anywhere within deletion scope | No; the old transcript still exists |
 
-Bảng dùng hai **thiết kế minh họa** và cố tình tách “kho lịch sử chính” khỏi backup, log, event store, summary hoặc Vector Store. Trong một hệ thống production, phải kiểm tra tất cả nơi có bản sao để xác định dữ liệu đã bị xóa hoàn toàn hay chưa.
+The table uses two **illustrative designs** and intentionally separates the “primary history store” from backups, logs, event stores, summaries, or Vector Stores. In a production system, inspect all locations holding copies to determine whether data has been completely deleted.
 
-### Vì sao không nói “cửa sổ 6 = ba lượt”?
+### Why Shouldn't You Say “Window of 6 = Three Turns”?
 
-Một message có thể rất dài, một lượt có thể có tool call, tool result, nhiều phản hồi hoặc system message. Chính sách của `MessageWindowChatMemory` dựa trên **số lượng message**, không tự bảo đảm luôn giữ trọn ba cặp hỏi–đáp hay vừa đúng một ngân sách token cố định. Nếu bắt buộc giữ toàn bộ lượt trao đổi hoặc chuỗi tool call có liên hệ, hãy thiết kế phép chọn phù hợp cấu trúc giao dịch.
+A single message can be very long, and a turn can contain tool calls, tool results, multiple replies, or system messages. `MessageWindowChatMemory`'s policy is based on **message count**, without automatically guaranteeing three complete Q&A pairs or a fixed token budget. If preserving full exchange turns or linked tool-call chains is mandatory, design selection logic aligned with the transaction structure.
 
-## 5. MessageWindowChatMemory thực sự là thành phần nào?
+## 5. What Component Is MessageWindowChatMemory Actually?
 
-`MessageWindowChatMemory` là một implementation của `ChatMemory`; nó áp dụng cửa sổ thông điệp lên dữ liệu mà bộ nhớ quản lý. `ChatMemoryRepository` là lớp chịu trách nhiệm lưu trữ message theo `conversationId`. `MessageChatMemoryAdvisor` là thành phần đưa lịch sử phù hợp vào luồng `ChatClient`.
+`MessageWindowChatMemory` is an implementation of `ChatMemory`; it applies a message window over the data managed by memory. `ChatMemoryRepository` is the layer responsible for persisting messages by `conversationId`. `MessageChatMemoryAdvisor` is the component that feeds the appropriate history into the `ChatClient` flow.
 
 ```java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -133,23 +133,23 @@ ChatMemory memory = MessageWindowChatMemory.builder()
         .build();
 ```
 
-Ở cấu hình trên:
+In the configuration above:
 
-- `repository` là nơi lưu dữ liệu mà `ChatMemory` dùng.
-- `memory.add(conversationId, messages)` áp dụng chính sách cập nhật bộ nhớ, có thể loại message cũ khi vượt giới hạn.
-- `memory.get(conversationId)` lấy những message **hiện được bộ nhớ giữ**; nó không đảm bảo trả toàn bộ lịch sử từ đầu cuộc đời hội thoại.
-- `maxMessages(6)` không phải `maxTokens(6)` và không phải “sáu message được gửi, trong khi kho chắc chắn giữ tất cả”.
-- Repository in-memory không duy trì dữ liệu khi ứng dụng khởi động lại. Việc lưu bền vững phụ thuộc loại repository được cấu hình.
+- `repository` is where `ChatMemory` stores its data.
+- `memory.add(conversationId, messages)` applies the memory update policy, potentially evicting old messages when exceeding the limit.
+- `memory.get(conversationId)` retrieves the messages **currently retained by memory**; it does not guarantee returning the entire lifetime history of the conversation.
+- `maxMessages(6)` is not `maxTokens(6)`, nor does it mean “six messages are sent while the store surely keeps everything”.
+- An in-memory repository does not preserve data across application restarts. Durability depends on the configured repository type.
 
-Khi chuyển sang repository bền vững như JDBC, `MessageWindowChatMemory` vẫn là lớp thực thi chính sách cửa sổ. **Chuyển từ in-memory sang JDBC không tự biến bộ nhớ cửa sổ thành kho lưu transcript vĩnh viễn.**
+When switching to a persistent repository such as JDBC, `MessageWindowChatMemory` remains the class enforcing the window policy. **Switching from in-memory to JDBC does not automatically turn windowed memory into a permanent transcript archive.**
 
-### Một ngoại lệ cần chú ý: SystemMessage
+### An Exception to Watch: SystemMessage
 
-Một số implementation cửa sổ có quy tắc đặc biệt để giữ hoặc thay thế system message. Vì vậy không nên khẳng định cứ đủ `maxMessages` thì **chính xác N message mới nhất theo timestamp** luôn được giữ trong mọi trường hợp. Khi nghiên cứu hành vi xóa, hãy kiểm tra loại message, thông điệp hệ thống được quản trị thế nào và phiên bản Spring AI đang dùng.
+Some window implementations have special rules to preserve or replace system messages. Therefore, do not assert that given `maxMessages`, **the exact N newest messages by timestamp** are always kept in every case. When investigating deletion behavior, inspect message types, how system messages are managed, and the Spring AI version in use.
 
-## 6. Ví dụ A: bộ nhớ cửa sổ gắn với ChatClient
+## 6. Example A: Windowed Memory Attached to ChatClient
 
-Cấu hình theo API Spring AI 1.x, giả sử môi trường đã có `ChatClient.Builder` và dependency model:
+Configuration using the Spring AI 1.x API, assuming `ChatClient.Builder` and model dependencies are already present in the environment:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -180,7 +180,7 @@ class BoundedMemoryConfig {
     @Bean
     ChatClient boundedChatClient(ChatClient.Builder builder, ChatMemory memory) {
         return builder
-                .defaultSystem("Bạn là trợ lý học Spring AI; trả lời tiếng Việt.")
+                .defaultSystem("You are a Spring AI learning assistant; respond in English.")
                 .defaultAdvisors(MessageChatMemoryAdvisor.builder(memory).build())
                 .build();
     }
@@ -201,7 +201,7 @@ class ConversationService {
         this.chatClient = chatClient;
     }
 
-    // Caller phải kiểm tra quyền sở hữu conversationId trước khi gọi.
+    // Caller must verify conversationId ownership before invoking.
     String reply(String conversationId, String text) {
         return chatClient.prompt()
                 .user(text)
@@ -214,11 +214,11 @@ class ConversationService {
 }
 ```
 
-Ở đây Memory Advisor tự đọc/ghi message qua `ChatMemory`. **Nếu chỉ có repository này, ứng dụng chưa triển khai kho transcript dài hạn độc lập.** Đừng kỳ vọng sau khi vượt ngưỡng có thể truy hồi mọi phát ngôn cũ từ chính `ChatMemory.get(...)`.
+Here the Memory Advisor automatically reads/writes messages via `ChatMemory`. **With only this repository, the application has not implemented an independent long-term transcript store.** Do not expect to retrieve every past utterance from `ChatMemory.get(...)` once the threshold is exceeded.
 
-### Quan sát kết quả
+### Observing the Result
 
-Sau mỗi lượt thành công, có thể đọc số message còn lưu qua API:
+After each successful turn, you can read the remaining stored message count via the API:
 
 ```java
 String id = "demo-window";
@@ -226,20 +226,20 @@ int currentMessages = memory.get(id).size();
 System.out.println("Messages in ChatMemory: " + currentMessages);
 ```
 
-Ví dụ này chỉ dùng để quan sát trong môi trường thử nghiệm. Trong thực tế, để chứng minh dữ liệu bị xóa **khỏi repository**, cần kiểm tra cơ sở dữ liệu/repository theo hành vi thật của implementation, không kết luận chỉ từ số lượng message được trả về ở một lớp wrapper có thể áp dụng filter khi đọc.
+This example is only for observation in a test environment. In practice, to prove data was deleted **from the repository**, inspect the database/repository according to actual implementation behavior rather than concluding solely from the message count returned by a wrapper that might filter on read.
 
-## 7. Ví dụ B: lưu transcript đầy đủ, chỉ chọn cửa sổ lúc gọi mô hình
+## 7. Example B: Saving Full Transcripts, Selecting a Window Only at Model Call Time
 
-Nếu nghiệp vụ cần tra cứu, xuất, kiểm toán hoặc tái xử lý toàn bộ lịch sử theo thời hạn lưu trữ được phép, hãy tách kho transcript dài hạn và bước chọn context.
+If business logic needs to query, export, audit, or reprocess full history within permitted retention periods, separate the long-term transcript store from the context selection step.
 
-Thiết kế minh họa:
+Illustrative design:
 
 ```text
 Authenticated Request
     |
-    +--> TranscriptStore.read(conversationId)  [đủ lịch sử được phép lưu]
+    +--> TranscriptStore.read(conversationId)  [full history permitted for retention]
     |        |
-    |        +--> ContextSelector.select(...)   [chỉ các message cần gửi]
+    |        +--> ContextSelector.select(...)   [only messages needed to send]
     |                      |
     |               ChatModel / Prompt
     |
@@ -248,7 +248,7 @@ Authenticated Request
              +--> TranscriptStore.append(user + assistant)
 ```
 
-Mẫu mã dưới đây dùng `TranscriptStore` là **giao diện do ứng dụng tự thiết kế**, không phải lớp có sẵn trong Spring AI. Để mã ngắn và nhấn mạnh cơ chế chọn context, `lastMessages(...)` chọn theo số lượng; trong production cần xét ngân sách token, thứ tự cặp message và tính toàn vẹn của tool message.
+The code sample below uses `TranscriptStore` as an **application-defined custom interface**, not a built-in Spring AI class. To keep the snippet brief and emphasize context selection, `lastMessages(...)` selects by count; in production, account for token budgets, message pair ordering, and tool message integrity.
 
 ```java
 import java.util.ArrayList;
@@ -262,7 +262,7 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 
-// Giao diện tùy biến do ứng dụng triển khai trên một kho lưu bền vững.
+// Custom interface implemented by the application over a persistent store.
 interface TranscriptStore {
     List<Message> read(String conversationId);
     void append(String conversationId, List<Message> messages);
@@ -279,14 +279,14 @@ class FullTranscriptAssistant {
     }
 
     String reply(String conversationId, String question) {
-        // Tầng gọi phải xác thực và phân quyền với conversationId.
+        // Calling layer must authenticate and authorize conversationId.
         List<Message> persisted = transcriptStore.read(conversationId);
         int start = Math.max(0, persisted.size() - 6);
         List<Message> recent = persisted.subList(start, persisted.size());
 
         List<Message> prompt = new ArrayList<>();
         prompt.add(new SystemMessage(
-                "Bạn là trợ lý học Spring AI; trả lời bằng tiếng Việt."
+                "You are a Spring AI learning assistant; respond in English."
         ));
         prompt.addAll(recent);
         UserMessage currentQuestion = new UserMessage(question);
@@ -295,7 +295,7 @@ class FullTranscriptAssistant {
         ChatResponse response = model.call(new Prompt(prompt));
         AssistantMessage answer = response.getResult().getOutput();
 
-        // Chỉ thêm lượt mới; không ghi đè toàn bộ transcript.
+        // Append only the new turn; do not overwrite the full transcript.
         transcriptStore.append(
                 conversationId, List.of(currentQuestion, answer)
         );
@@ -304,158 +304,158 @@ class FullTranscriptAssistant {
 }
 ```
 
-**Ý nghĩa quan trọng:**
+**Key significance:**
 
-- `persisted` vẫn chứa lịch sử đầy đủ mà kho đang giữ, ví dụ 100 message.
-- `recent` chỉ là phần dùng để dựng `Prompt`; `subList(...)` không xóa dữ liệu trong `TranscriptStore`.
-- Sau câu trả lời, `append(...)` lưu thêm message mới, **không thay thế transcript bằng tập `recent`**.
-- Đoạn mã **không gắn Memory Advisor**; ứng dụng đang tự điều phối đọc/ghép prompt/lưu để tránh cơ chế ghi trùng.
-- `append` cần được triển khai theo chính sách bền vững, xử lý lỗi và idempotency của ứng dụng. Một method tên `append` tự nó chưa bảo đảm atomicity hoặc tính nhất quán dưới tải đồng thời.
+- `persisted` still holds the full history kept by the store, e.g., 100 messages.
+- `recent` is only the slice used to assemble the `Prompt`; `subList(...)` does not delete data in `TranscriptStore`.
+- After the reply, `append(...)` adds the new messages, **without replacing the transcript with `recent`**.
+- The snippet **does not attach a Memory Advisor**; the application orchestrates reading/prompt assembly/saving itself to prevent duplicate writes.
+- `append` must be implemented according to the application's durability, error handling, and idempotency policies. A method named `append` does not by itself guarantee atomicity or consistency under concurrent load.
 
-Trong production, nên truy vấn đúng phần history cần thiết (theo lượt, token hoặc thời gian) ngay tại storage thay vì luôn tải hàng chục nghìn message rồi cắt trong bộ nhớ JVM. Nếu vẫn phải giữ transcript đầy đủ, hãy có API riêng để đọc toàn bộ với phân trang và quyền truy cập rõ ràng.
+In production, query only the needed portion of history (by turn, token, or time) directly at storage rather than always loading tens of thousands of messages and slicing in JVM heap. If full transcripts must still be retained, expose a separate API to read them with pagination and explicit access control.
 
-### Nếu vẫn muốn dùng ChatClient/Advisor?
+### What If You Still Want to Use ChatClient/Advisor?
 
-Có thể viết một `ChatMemory` tùy biến hoặc một Advisor điều phối đọc transcript, chỉ lựa chọn message để ghép prompt nhưng không xóa bản ghi đầy đủ. Trọng tâm thiết kế là tách **write policy** (append/retention của kho) và **read policy** (chọn ngữ cảnh cho lần gọi). Cần chắc chắn Advisor được dùng không đồng thời ghi/cắt vào kho transcript gốc theo cách trái với mục tiêu lưu đầy đủ.
+You can write a custom `ChatMemory` or a coordinating Advisor that reads the transcript, selects only the messages needed to build the prompt, and never deletes the full record. The design emphasis is separating the **write policy** (append/retention of the store) from the **read policy** (context selection per call). Ensure the Advisor in use does not simultaneously write/trim into the original transcript store in a way that violates full-retention goals.
 
-## 8. So sánh quyết định thiết kế
+## 8. Comparing Design Decisions
 
-| Tiêu chí | Cắt/xóa trạng thái trong repository của ChatMemory | Chỉ rút gọn prompt, giữ transcript đủ |
+| Criterion | Trim/Delete State in ChatMemory Repository | Trim Prompt Only, Keep Full Transcript |
 | --- | --- | --- |
-| Khi nào loại thông điệp khỏi tập đang dùng? | Khi cập nhật bộ nhớ theo chính sách cửa sổ | Khi chọn ngữ cảnh cho mỗi lần gọi |
-| Kho lịch sử gốc | Có thể chỉ còn cửa sổ; bản cũ đã bị loại khỏi kho này | Vẫn còn theo chính sách retention độc lập |
-| Khả năng tìm lại lượt rất cũ | Không nếu đã bị loại và không có kho khác | Có khi bản ghi vẫn còn và người gọi được phân quyền |
-| Token gửi model | Có thể giảm | Cũng có thể giảm tương đương |
-| Chi phí lưu trữ | Thường thấp hơn ở kho bộ nhớ cửa sổ | Cao hơn vì giữ nhiều transcript |
-| Chi phí đọc prompt | Đơn giản nếu memory đã giới hạn | Cần truy vấn/chọn context hiệu quả |
-| Hỗ trợ kiểm toán lịch sử đầy đủ | Chưa đủ nếu không có archive | Phù hợp hơn, nhưng cần quản trị retention và quyền |
-| Quyền xóa dữ liệu | Xóa khỏi kho window không chứng minh mọi bản sao đã xóa | Phải xóa cả archive và các bản sao/index |
-| Tóm tắt/RAG dài hạn | Cần thiết kế bổ sung vì message cũ có thể mất | Có thể dựng từ transcript được phép lưu |
-| Độ phức tạp triển khai | Ít hơn nếu chỉ cần trí nhớ ngắn hạn | Lớn hơn: lưu bền vững, truy vấn, phân quyền, retention |
+| When are messages removed from the active set? | When updating memory per the window policy | When selecting context for each call |
+| Original history store | May keep only the window; old entries evicted from this store | Retained according to an independent retention policy |
+| Ability to recover very old turns | No, if evicted and no other store exists | Yes, while records remain and caller is authorized |
+| Tokens sent to model | Can be reduced | Can be reduced equivalently |
+| Storage cost | Generally lower in the windowed memory store | Higher due to keeping extensive transcripts |
+| Prompt read cost | Simple if memory is already bounded | Requires efficient querying/context selection |
+| Supports full history auditing | Insufficient without an archive | Better suited, though requires governing retention and access |
+| Data deletion rights | Deleting from window store does not prove all copies are deleted | Must delete across archive and all replicas/indexes |
+| Long-term summarization/RAG | Requires supplemental design since old messages may be lost | Can be built from permitted stored transcripts |
+| Implementation complexity | Lower if only short-term memory is needed | Higher: durable storage, querying, authorization, retention |
 
-**Không có một lựa chọn đúng cho mọi ứng dụng.** Chatbot hỏi–đáp đơn giản có thể chỉ cần bộ nhớ cửa sổ, trong khi hệ thống chăm sóc khách hàng phải tra soát hội thoại thường cần transcript archive riêng với chính sách lưu giữ rõ ràng.
+**There is no single right choice for every application.** A simple Q&A chatbot may only need windowed memory, whereas a customer support system requiring conversation audits usually needs a separate transcript archive with an explicit retention policy.
 
-## 9. Prompt-time trimming khác gì “tóm tắt rồi ghi đè”?
+## 9. How Does Prompt-Time Trimming Differ from “Summarize and Overwrite”?
 
-Có ít nhất ba cách giảm lượng ngữ cảnh:
+There are at least three ways to shrink context volume:
 
-1. **Loại khỏi prompt:** vẫn giữ transcript gốc, nhưng không gửi một số message cũ. Đây là **rút gọn chọn lọc**.
-2. **Tóm tắt để gửi:** giữ hoặc truy xuất được lịch sử gốc, tạo bản tóm tắt và chỉ gửi tóm tắt cùng cửa sổ gần đây. Bản tóm tắt cần có nguồn/thời điểm và có thể sai hoặc thiếu chi tiết.
-3. **Tóm tắt rồi thay thế dữ liệu lưu:** xóa hoặc ghi đè các message chi tiết trong kho bằng bản tóm tắt. Đây là **biến đổi trạng thái lưu trữ** và có thể mất khả năng phục hồi nguyên văn hội thoại.
+1. **Omit from prompt:** retain the original transcript, but do not send certain old messages. This is **selective trimming**.
+2. **Summarize for sending:** retain or retrieve original history, generate a summary, and send only the summary plus the recent window. Summaries require provenance/timestamps and may contain errors or miss details.
+3. **Summarize and replace stored data:** delete or overwrite detailed messages in the store with the summary. This is **storage-state mutation** and can lose the ability to recover verbatim conversation records.
 
-Cả ba đều có thể tạo prompt ngắn, nhưng chỉ hai cách đầu **có thể** giữ nguyên bản ghi gốc nếu retention policy không xóa nó.
+All three can yield short prompts, yet only the first two **can** preserve the original record if retention policies do not delete it.
 
-Một rủi ro khác: thông tin đã bị loại khỏi phần lịch sử gần đây có thể vẫn xuất hiện trong bản tóm tắt hoặc kết quả truy hồi Vector Store. Vì vậy, “không còn trong cửa sổ message” không có nghĩa mô hình **không thể** nhìn thấy dữ liệu đó qua kênh ngữ cảnh khác.
+Another risk: information removed from recent history might still appear in a summary or Vector Store retrieval results. Therefore, “no longer in the message window” does not mean the model **cannot** see that data through another context channel.
 
-## 10. Tương tác với Vector Store và bộ nhớ ngữ nghĩa
+## 10. Interaction with Vector Store and Semantic Memory
 
-`ChatMemoryRepository` chủ yếu phục vụ lịch sử theo `conversationId` và thứ tự message; Vector Store phục vụ truy hồi các mẩu tri thức liên quan về mặt ngữ nghĩa. Chúng có thể được kết hợp nhưng là **những kho khác nhau với vòng đời dữ liệu khác nhau**.
+`ChatMemoryRepository` primarily serves history by `conversationId` and message order; a Vector Store serves retrieval of semantically relevant knowledge chunks. They can be combined, yet they are **different stores with different data lifecycles**.
 
-Ví dụ trợ lý đã quên trong cửa sổ rằng người dùng chọn PostgreSQL ở lượt đầu. Nếu ứng dụng trước đó lưu quyết định này dưới dạng tri thức ngữ nghĩa, truy vấn “Lúc trước tôi chọn cơ sở dữ liệu nào?” có thể truy hồi lại mẩu ký ức “đã chọn PostgreSQL” dù các `UserMessage` cũ đã bị loại khỏi `MessageWindowChatMemory`.
+For example, the assistant may have forgotten within the window that the user picked PostgreSQL on the first turn. If the application previously saved that decision as semantic knowledge, querying “Which database did I choose earlier?” can retrieve the memory snippet “chose PostgreSQL” even though old `UserMessage` entries were evicted from `MessageWindowChatMemory`.
 
 ```mermaid
 flowchart LR
-    A[Người dùng hỏi hiện tại] --> C[Context Builder]
-    M[ChatMemory gần đây] --> C
-    V[Vector Store: tri thức liên quan có phân quyền] --> C
+    A[User asks current question] --> C[Context Builder]
+    M[Recent ChatMemory] --> C
+    V[Vector Store: relevant authorized knowledge] --> C
     S[System instructions] --> C
-    C --> P[Prompt có giới hạn token]
+    C --> P[Token-bounded Prompt]
     P --> L[ChatModel]
 ```
 
-Lưu ý:
+Notes:
 
-- Cắt `MessageWindowChatMemory` không tự xóa embedding hoặc tài liệu trong Vector Store.
-- Chỉ bỏ mẩu ký ức vector khỏi một kết quả tìm kiếm **không** phải xóa khỏi Vector Store.
-- Muốn “quên” một thông tin theo yêu cầu hợp lệ của người dùng, phải xem xét repository, transcript archive, tóm tắt, semantic memory, cache, logs và backup theo quy trình lưu/xóa đã định.
-- Dữ liệu truy hồi có thể đã lỗi thời hoặc mâu thuẫn với lời người dùng mới; chỉ đưa vào prompt như dữ liệu tham khảo, kèm lọc tenant/quyền và ưu tiên thông tin cập nhật khi thích hợp.
+- Trimming `MessageWindowChatMemory` does not automatically delete embeddings or documents in the Vector Store.
+- Simply dropping a vector memory snippet from a search result is **not** deleting it from the Vector Store.
+- To “forget” information upon a valid user request, inspect repositories, transcript archives, summaries, semantic memory, caches, logs, and backups according to defined retention/deletion workflows.
+- Retrieved data may be outdated or contradict newer user statements; inject it into the prompt only as reference data, with tenant/permission filtering and preference for updated facts when appropriate.
 
-## 11. Tác động đến chi phí và hiệu năng
+## 11. Impact on Cost and Performance
 
-### 11.1. Token và độ trễ của mô hình
+### 11.1. Model Tokens and Latency
 
-Chi phí lần gọi model phụ thuộc lượng token thực sự đi vào prompt và token đầu ra, không chỉ số dòng repository đang chứa. Nếu cả hai thiết kế đều gửi 6 message tương tự nhau, chi phí **phần lịch sử gửi model** có thể gần nhau.
+Model call cost depends on the actual tokens entering the prompt and output tokens generated, not solely on how many rows a repository holds. If both designs send 6 similar messages, the cost of **the history portion sent to the model** may be nearly identical.
 
-Ngân sách cần tính toàn bộ:
+Budgeting must account for the whole prompt:
 
 ```text
 Input tokens = system instructions
-             + lịch sử đang chọn
-             + tóm tắt và dữ liệu RAG (nếu có)
-             + câu hỏi hiện tại
-             + overhead của format/tool/multimodal
+             + selected history
+             + summary and RAG data (if any)
+             + current question
+             + format/tool/multimodal overhead
 ```
 
-`maxMessages(6)` chỉ là giới hạn **số message**, không bảo đảm mô hình nhận tối đa một số token cố định. Một `UserMessage` có thể chứa tài liệu dài hàng nghìn token. Nếu có ngân sách token nghiêm ngặt, cần đo/ước lượng token theo model và dành chỗ cho đầu ra.
+`maxMessages(6)` is only a **message-count** limit, not a guarantee that the model receives at most a fixed number of tokens. A single `UserMessage` can contain a document thousands of tokens long. If there is a strict token budget, measure/estimate tokens per model and reserve headroom for output.
 
-### 11.2. Chi phí kho dữ liệu và truy vấn
+### 11.2. Datastore and Query Costs
 
-- **Cắt tại repository:** ít bản ghi trong bộ nhớ hội thoại hơn, đọc nhanh hơn và ít tốn dung lượng hơn nếu không có kho khác.
-- **Giữ transcript đầy đủ:** tốn dung lượng lưu, backup, mã hóa, quyền truy cập, truy vấn phân trang và dọn dẹp theo retention policy.
-- **Truy hồi theo ngữ nghĩa:** thêm chi phí tạo embedding, lưu vector và truy vấn, nhưng hỗ trợ tìm kiến thức cũ theo độ liên quan.
-- **Tóm tắt:** thêm chi phí gọi mô hình hoặc thuật toán tạo summary, đồng thời cần kiểm soát sai lệch nội dung.
+- **Trimming at repository:** fewer records in conversation memory, faster reads, and less storage if no other store exists.
+- **Keeping full transcripts:** consumes storage space, backups, encryption, access control, paginated queries, and retention-policy cleanup.
+- **Semantic retrieval:** adds embedding generation, vector storage, and query costs, while enabling relevance-based recall of older knowledge.
+- **Summarization:** adds model-call or algorithmic summarization costs, alongside the need to control content drift.
 
-Đừng tối ưu chỉ trên số message đang nằm trong prompt. Nếu mỗi lượt tải toàn bộ lịch sử dài nhiều năm rồi `subList(...)`, ứng dụng vẫn chịu chi phí truy vấn, băng thông và heap; hãy giới hạn kết quả ở database hoặc tạo chỉ mục phù hợp.
+Do not optimize solely on the number of messages inside the prompt. If every turn loads years of full history and then calls `subList(...)`, the application still pays query, bandwidth, and heap costs; bound results at the database or create appropriate indexes.
 
-## 12. Quyền riêng tư: “không gửi” và “đã xóa” là hai khái niệm pháp lý/kỹ thuật khác nhau
+## 12. Privacy: “Not Sent” and “Deleted” Are Different Legal/Technical Concepts
 
-Khi người dùng yêu cầu “hãy quên thông tin trước đó”, ứng dụng phải xác định mục tiêu của yêu cầu:
+When a user asks to “forget previous information,” the application must identify the goal of the request:
 
-- **Không dùng trong các phản hồi sắp tới:** ngừng đưa thông tin liên quan vào prompt, summary hoặc retrieval. Thông tin có thể vẫn đang lưu theo chính sách retention.
-- **Xóa dữ liệu đã lưu:** thực hiện quy trình xóa tại các kho nằm trong phạm vi xóa, bao gồm ChatMemoryRepository, transcript archive, summary/vector index và dữ liệu dẫn xuất; xử lý bản sao lưu theo chính sách và yêu cầu pháp lý áp dụng.
-- **Kết thúc phiên hội thoại:** có thể dùng `chatMemory.clear(conversationId)` để xóa trạng thái bộ nhớ của hội thoại trong phạm vi implementation; nó không tự xóa các hệ thống lưu trữ khác.
+- **Do not use in upcoming responses:** stop injecting the relevant info into prompts, summaries, or retrieval. The info may still remain stored under retention policy.
+- **Delete stored data:** execute deletion workflows across every store within deletion scope, including ChatMemoryRepository, transcript archives, summary/vector indexes, and derived data; handle backups per policy and applicable legal requirements.
+- **End conversation session:** you can call `chatMemory.clear(conversationId)` to clear the conversation's memory state within the implementation's scope; it does not automatically delete other storage systems.
 
-Về mặt kiến trúc, **chỉ rút gọn prompt không đáp ứng yêu cầu xóa khỏi kho**. Ngược lại, **xóa cửa sổ khỏi ChatMemoryRepository cũng chưa chứng minh mọi dữ liệu liên quan đã được xóa** nếu có lưu log, archive, vector hoặc backup.
+Architecturally, **prompt-time trimming alone does not satisfy a storage deletion request**. Conversely, **deleting a window from ChatMemoryRepository does not prove all related data is gone** if logs, archives, vectors, or backups exist.
 
-### Ví dụ với dữ liệu nhạy cảm
+### Example with Sensitive Data
 
-Người dùng từng cung cấp số tài khoản ngân hàng, sau đó hội thoại dài đến mức message ấy không còn trong prompt. Nếu transcript archive vẫn lưu nguyên văn, dữ liệu vẫn cần được bảo vệ như thông tin cá nhân có thể truy cập lại. Nếu một bộ nhớ ngữ nghĩa đã trích xuất thông tin đó, chỉ xóa message khỏi ChatMemory chưa đủ.
+A user once supplied a bank account number, and later the conversation grew long enough that the message dropped out of the prompt. If the transcript archive still keeps it verbatim, the data still needs protection as retrievable personal information. If a semantic memory extracted that info, deleting the message from ChatMemory alone is insufficient.
 
-Các kiểm soát căn bản gồm phân quyền theo `conversationId` và tenant, tối thiểu hóa dữ liệu, mã hóa khi phù hợp, giới hạn thời gian lưu, che dữ liệu nhạy cảm trong log và quy trình xóa có thể kiểm chứng.
+Baseline controls include authorization by `conversationId` and tenant, data minimization, encryption where appropriate, retention limits, masking sensitive data in logs, and verifiable deletion workflows.
 
-## 13. Tính nhất quán khi có retry, lỗi và hội thoại đồng thời
+## 13. Consistency Under Retries, Errors, and Concurrent Conversations
 
-Cắt ở lúc ghi hoặc chỉ cắt lúc đọc đều cần quy tắc xử lý các trường hợp ngoại lệ.
+Both write-time trimming and read-time trimming need rules for handling exceptional cases.
 
-| Tình huống | Nếu cắt ở ChatMemory | Nếu giữ transcript đủ và cắt prompt |
+| Scenario | When Trimming in ChatMemory | When Keeping Full Transcript and Trimming Prompt |
 | --- | --- | --- |
-| Gọi model lỗi | Có thể có trạng thái đầu vào đã được lưu hoặc chưa, tùy Advisor | Cần quyết định ghi yêu cầu lỗi hay chỉ ghi khi có phản hồi hợp lệ |
-| Ghi dữ liệu lỗi | Lượt sau có thể không thấy phản hồi | Transcript thiếu lượt hoặc có partial record nếu append không bảo đảm atomicity |
-| Hai request cùng conversationId | Cả hai có thể cùng đọc lịch sử cũ; thứ tự cập nhật không như mong đợi | Cả hai có thể chọn cùng snapshot, sau đó append chồng chéo |
-| Client retry | Có nguy cơ lặp UserMessage/AssistantMessage | Cũng có nguy cơ append trùng |
-| Stream bị ngắt | Trạng thái memory sau stream phụ thuộc Advisor/implementation | Phải định nghĩa rõ có append response dở dang hay không |
-| Đổi chính sách cửa sổ | Dữ liệu đã bị loại trước đó không tự quay lại | Có thể chọn cửa sổ lớn hơn nếu archive còn chứa dữ liệu |
+| Model call fails | Input state may or may not already be saved, depending on Advisor | Must decide whether to record failed requests or only valid responses |
+| Data write fails | Next turn may miss the reply | Transcript misses a turn or has a partial record if append lacks atomicity |
+| Two requests with same conversationId | Both may read stale history; update order becomes unpredictable | Both may select the same snapshot, then append overlapping entries |
+| Client retries | Risk of duplicating UserMessage/AssistantMessage | Also risks duplicate appends |
+| Stream interrupted | Post-stream memory state depends on Advisor/implementation | Must explicitly define whether partial responses are appended |
+| Window policy changed | Previously evicted data does not automatically return | Can select a larger window if the archive still holds the data |
 
-Với sản phẩm cần thứ tự chính xác, nên tuần tự hóa xử lý theo `conversationId` hoặc dùng cơ chế version/checkpoint. Dùng `requestId`/idempotency key ở tầng nghiệp vụ để nhận diện retry; `conversationId` là khóa hội thoại nên **không thay thế** khóa chống trùng request.
+For products requiring strict ordering, serialize processing by `conversationId` or use a versioning/checkpoint mechanism. Use `requestId`/idempotency keys at the business layer to detect retries; `conversationId` is a conversation key and **must not replace** request deduplication keys.
 
-Nếu muốn lưu transcript đầy đủ mà vẫn dùng một Memory Advisor tự động ghi, hãy kiểm tra có đúng **một đường ghi chính** hoặc dùng thiết kế đồng bộ có kiểm soát. Việc vừa để Advisor ghi `ChatMemory` vừa append vào archive có thể hợp lệ nếu đó là **hai mục đích lưu khác nhau**, nhưng cần xác định thứ tự, khả năng lỗi từng bên và quy trình hòa giải dữ liệu.
+If you want to store full transcripts while still using an auto-writing Memory Advisor, ensure there is **one primary write path** or use controlled synchronization. Letting the Advisor write to `ChatMemory` while also appending to an archive can be valid if those serve **two distinct storage purposes**, provided ordering, per-side failure modes, and data reconciliation procedures are defined.
 
-## 14. Quy trình kiểm thử để phân biệt thật sự xóa hay chỉ ẩn khỏi prompt
+## 14. Testing Procedure to Distinguish Real Deletion from Prompt Hiding
 
-Một bài kiểm tra đáng tin phải quan sát ít nhất ba nơi:
+A reliable test must observe at least three places:
 
-1. **Prompt gửi đến ChatModel:** xác minh danh sách message thực tế đã ghép, tránh log toàn văn dữ liệu nhạy cảm.
-2. **Kết quả API `ChatMemory.get(conversationId)`:** cho biết bộ nhớ đang trả gì, nhưng một wrapper có thể lọc khi đọc.
-3. **Kho dữ liệu gốc mà ứng dụng coi là authoritative:** query trực tiếp repository/transcript store bằng phương thức hợp lệ để biết message cũ còn tồn tại hay không.
+1. **Prompt sent to ChatModel:** verify the actual assembled message list, avoiding logging full sensitive data.
+2. **`ChatMemory.get(conversationId)` API result:** shows what memory returns, though a wrapper may filter on read.
+3. **Underlying datastore the application treats as authoritative:** query the repository/transcript store directly through valid methods to see whether old messages still exist.
 
-### Kịch bản kiểm thử
+### Test Scenario
 
-Giả sử dùng `conversationId = "window-test-A"`, thực hiện 5 lượt hỏi–đáp thành công (10 message) với `maxMessages(6)`:
+Suppose we use `conversationId = "window-test-A"`, running 5 successful Q&A turns (10 messages) with `maxMessages(6)`:
 
-| Phép kiểm tra | Kết quả cần xác minh | Kết luận hợp lệ |
+| Check | Result to Verify | Valid Conclusion |
 | --- | --- | --- |
-| Sau 2 lượt, quan sát `ChatMemory.get(id)` | Có các message của hai lượt theo chính sách | Bộ nhớ đang giữ lịch sử gần đây |
-| Sau 5 lượt, quan sát `ChatMemory.get(id)` | Chỉ còn cửa sổ phù hợp, có thể có ngoại lệ loại message | Bộ nhớ có giới hạn về số message |
-| Query repository của `MessageWindowChatMemory` | Các message cũ đã bị loại hay còn ở repository? | Cho biết chính sách thật sự cập nhật storage như thế nào |
-| Query transcript archive (nếu có) | Liệu U1/A1 vẫn còn không? | Xác định đã giữ bản ghi lịch sử độc lập hay chưa |
-| Quan sát prompt đã tạo | Thông điệp nào thực sự được gửi model? | Xác định rút gọn context hoạt động đúng |
-| Thử tăng giới hạn từ 6 lên 12 | U1/A1 có thể đọc trở lại không? | Chỉ khôi phục được khi dữ liệu gốc vẫn tồn tại |
+| After 2 turns, inspect `ChatMemory.get(id)` | Contains messages from both turns per policy | Memory is retaining recent history |
+| After 5 turns, inspect `ChatMemory.get(id)` | Only the matching window remains, possibly with message-type exceptions | Memory enforces a message-count limit |
+| Query `MessageWindowChatMemory`'s repository | Are older messages gone or still in the repository? | Shows how the policy actually updates storage |
+| Query transcript archive (if present) | Do U1/A1 still exist? | Confirms whether an independent history record is maintained |
+| Inspect generated prompt | Which messages were actually sent to the model? | Confirms context trimming works properly |
+| Try increasing limit from 6 to 12 | Can U1/A1 be read back again? | Recoverable only if original data still exists |
 
-**Sai lầm về kiểm thử:** chỉ hỏi chatbot “Bạn có nhớ câu đầu tiên không?” rồi kết luận dữ liệu đã bị xóa. Mô hình có thể trả lời bằng suy đoán, bằng summary/RAG khác hoặc không nhớ dù repository còn nguyên. Cần kiểm tra trạng thái storage và prompt bằng quan sát kỹ thuật.
+**Testing mistake:** merely asking the chatbot “Do you remember my first sentence?” and concluding data was deleted. The model might answer by guessing, via another summary/RAG source, or fail to recall despite an intact repository. Verify storage and prompt state through technical inspection.
 
-### Đặt hai chiến lược cạnh nhau
+### Putting Both Strategies Side by Side
 
-**Thử nghiệm A — bounded memory:**
+**Experiment A — bounded memory:**
 
 ```java
 ChatMemory boundedMemory = MessageWindowChatMemory.builder()
@@ -464,9 +464,9 @@ ChatMemory boundedMemory = MessageWindowChatMemory.builder()
         .build();
 ```
 
-Sau các lượt ghi, gọi `boundedMemory.get(id)` và kiểm tra repository đang dùng. Chú ý chính sách đặc biệt dành cho `SystemMessage` nếu có.
+After write turns, call `boundedMemory.get(id)` and inspect the underlying repository. Watch for special rules for `SystemMessage` if present.
 
-**Thử nghiệm B — prompt-time trimming:**
+**Experiment B — prompt-time trimming:**
 
 ```java
 List<Message> fullHistory = transcriptStore.read(id);
@@ -474,58 +474,58 @@ int start = Math.max(0, fullHistory.size() - 6);
 List<Message> selectedForPrompt =
         fullHistory.subList(start, fullHistory.size());
 
-// Không gọi delete, replace hoặc saveAll với selectedForPrompt.
-// Transcript gốc vẫn do lớp lưu trữ quản lý.
+// Do not call delete, replace, or saveAll with selectedForPrompt.
+// The original transcript remains managed by the storage layer.
 ```
 
-Sau lời gọi, truy vấn lại `transcriptStore.read(id)` để chứng minh `fullHistory` vẫn tồn tại. Nếu code riêng vô tình dùng `selectedForPrompt` để ghi đè archive thì thiết kế đã biến thành **cắt trạng thái lưu trữ**, dù tên chức năng là `trimPrompt`.
+After the call, query `transcriptStore.read(id)` again to prove `fullHistory` still exists. If custom code accidentally uses `selectedForPrompt` to overwrite the archive, the design has turned into **storage-state trimming**, even if the function is named `trimPrompt`.
 
-### Tiêu chí chấp nhận
+### Acceptance Criteria
 
-- Cùng `conversationId` mới đọc được lịch sử đúng phạm vi; ID khác không có dữ liệu chéo.
-- Có thể chỉ ra rõ đâu là bản lưu dài hạn, đâu là bản bộ nhớ cửa sổ, đâu là prompt.
-- Khi đổi giới hạn cửa sổ, dữ liệu chỉ khôi phục được nếu kho nguồn còn bản gốc.
-- Nếu có yêu cầu xóa, kết quả được xác minh ở tất cả kho/index thuộc phạm vi.
-- Các log phục vụ kiểm thử không tiết lộ toàn bộ transcript nhạy cảm.
+- Only the matching `conversationId` reads its properly scoped history; different IDs have no cross-data.
+- You can clearly identify which copy is long-term storage, which is windowed memory, and which is the prompt.
+- When changing window limits, data is recoverable only if the source store still holds the original.
+- When deletion is requested, results are verified across every store/index in scope.
+- Test logs do not expose full sensitive transcripts.
 
-## 15. Khi nào nên chọn cách nào?
+## 15. When Should You Choose Which Approach?
 
-### Trường hợp A: trợ lý luyện tập ngắn hạn
+### Case A: Short-Term Practice Assistant
 
-Người dùng học một chủ đề trong một phiên, không có yêu cầu truy xuất lại mọi câu hỏi cũ. `MessageWindowChatMemory` với giới hạn phù hợp có thể đủ để giúp model nhớ các lượt gần nhất và giới hạn trạng thái bộ nhớ. Cần nêu rõ thời hạn lưu và không hứa lưu transcript đầy đủ nếu thực tế không có.
+Users study a topic within one session, with no need to retrieve every past question. `MessageWindowChatMemory` with a suitable limit can suffice to help the model remember recent turns and bound memory state. Clearly state retention limits and do not promise full transcript archival when none exists.
 
-### Trường hợp B: hỗ trợ khách hàng cần tra soát lịch sử
+### Case B: Customer Support Requiring History Audits
 
-Ứng dụng cần nhân viên được phép truy xuất các cuộc trò chuyện quá khứ hoặc xuất lịch sử theo quy định nội bộ. Khi đó cần một transcript store có chính sách lưu bền vững/retention, trong khi prompt chỉ chọn các message cần thiết cho mỗi lượt. `ChatMemory` dạng cửa sổ có thể được dùng **song song** cho trí nhớ ngắn hạn, nhưng không được nhầm nó với archive.
+The application requires authorized staff to inspect past conversations or export history under internal regulations. This calls for a transcript store with durable persistence/retention policies, while the prompt selects only the messages needed per turn. Windowed `ChatMemory` may be used **alongside** it for short-term recall, but must not be mistaken for an archive.
 
-### Trường hợp C: trợ lý dài hạn ghi nhớ các quyết định
+### Case C: Long-Term Assistant Remembering Decisions
 
-Ứng dụng cần nhớ “người dùng từng chọn phương án B” sau nhiều tuần. Có thể kết hợp transcript archive, tóm tắt và Vector Store theo quyền truy cập; khi gọi model chỉ chọn phần phù hợp và đặt ngân sách token. Thiết kế cần bảo vệ dữ liệu cũ, giải quyết mâu thuẫn và thực thi quyền xóa trên các kho liên quan.
+The application needs to remember “the user previously chose Option B” weeks later. You can combine a transcript archive, summarization, and an access-controlled Vector Store; on model calls, select only relevant parts and enforce a token budget. The design must protect old data, resolve contradictions, and execute deletion rights across all related stores.
 
-### Khung quyết định ngắn
+### Short Decision Framework
 
-Trước khi chọn một cơ chế, trả lời bốn câu hỏi:
+Before selecting a mechanism, answer four questions:
 
-1. **Có cần truy xuất lại nguyên văn thông điệp cũ không?** Nếu có, đừng dùng bộ nhớ cửa sổ làm nơi lưu đầy đủ duy nhất.
-2. **Yêu cầu “quên” nghĩa là ngừng dùng làm ngữ cảnh hay xóa dữ liệu đã lưu?** Hai mục tiêu cần hai cơ chế khác nhau.
-3. **Mô hình cần bao nhiêu ngữ cảnh cho một lượt?** Giới hạn theo token và các message liên quan, không chỉ theo số lượt.
-4. **Thông điệp cũ còn tồn tại ở đâu khác?** Xem xét archive, log, cache, summary, vector index và backup.
+1. **Do you need to retrieve old messages verbatim?** If yes, do not use windowed memory as the sole full-history store.
+2. **Does a “forget” request mean stop using as context or delete stored data?** The two goals require two different mechanisms.
+3. **How much context does the model need for one turn?** Bound by tokens and relevant messages, not just turn count.
+4. **Where else do old messages exist?** Consider archives, logs, caches, summaries, vector indexes, and backups.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-1. Một `MessageWindowChatMemory` có `maxMessages(6)`, và bạn muốn lấy lại lời nói đầu tiên sau 50 lượt. Vì sao chỉ tăng `maxMessages` lên 100 chưa đủ nếu dữ liệu cũ đã bị loại khỏi repository?
-2. Nếu một `TranscriptStore` chứa 1.000 message nhưng ứng dụng chỉ gửi 10 message gần nhất vào `ChatModel`, điều gì đã được rút gọn và điều gì chưa bị xóa?
-3. Khi `ChatMemory.get(id)` chỉ trả về 6 message, tại sao vẫn cần quan sát repository và các kho bản sao trước khi khẳng định hệ thống đã “quên” dữ liệu?
-4. Có gì khác nhau giữa **cắt khỏi prompt**, **tóm tắt rồi giữ bản gốc** và **tóm tắt rồi ghi đè bản gốc**?
-5. Vì sao `maxMessages(12)` không bảo đảm prompt dưới một ngân sách 4.000 token?
-6. Nếu người dùng yêu cầu xóa thông tin cá nhân, việc loại message khỏi cửa sổ gần nhất đã đáp ứng yêu cầu xóa toàn bộ chưa?
-7. Trong ứng dụng có nhiều người dùng, tại sao cả `TranscriptStore` và `ChatMemory` đều cần ranh giới `conversationId`/tenant và phân quyền?
-8. Nếu hai request đồng thời chọn cùng một snapshot lịch sử, điều gì có thể xảy ra với thứ tự transcript được append?
-9. Nếu Vector Store đã lưu một mẩu ký ức từ message cũ, vì sao chỉ xóa khỏi `MessageWindowChatMemory` chưa đủ?
-10. Trong ví dụ prompt-time trimming, điều gì sẽ xảy ra nếu lập trình viên thay `append(newMessages)` bằng `replaceAll(selectedForPrompt)`?
+1. A `MessageWindowChatMemory` has `maxMessages(6)`, and you want to recover the very first utterance after 50 turns. Why is simply raising `maxMessages` to 100 insufficient if old data was already evicted from the repository?
+2. If a `TranscriptStore` holds 1,000 messages yet the application sends only the 10 most recent messages to `ChatModel`, what has been trimmed and what has not been deleted?
+3. When `ChatMemory.get(id)` returns only 6 messages, why must you still inspect the repository and replica stores before claiming the system has “forgotten” the data?
+4. What differs between **omitting from prompt**, **summarizing while keeping the original**, and **summarizing and overwriting the original**?
+5. Why does `maxMessages(12)` not guarantee the prompt stays under a 4,000-token budget?
+6. If a user requests deletion of personal information, does removing the message from the recent window satisfy a full deletion request?
+7. In a multi-user application, why do both `TranscriptStore` and `ChatMemory` need `conversationId`/tenant boundaries and authorization?
+8. If two concurrent requests pick the same history snapshot, what can happen to the ordering of appended transcripts?
+9. If a Vector Store already stored a memory snippet from an old message, why is deleting only from `MessageWindowChatMemory` insufficient?
+10. In the prompt-time trimming example, what happens if a developer replaces `append(newMessages)` with `replaceAll(selectedForPrompt)`?
 
-## 17. Những nguyên tắc cần ghi nhớ
+## 17. Principles to Remember
 
-**Cửa sổ thông điệp có thể tồn tại ở hai tầng khác nhau: tầng lưu trữ bộ nhớ và tầng chọn ngữ cảnh cho mô hình.** `MessageWindowChatMemory` thực thi chính sách giữ số message hữu hạn của `ChatMemory`; khi quá giới hạn, thông điệp cũ có thể không còn trong repository mà bộ nhớ này quản lý. Ngược lại, prompt-time trimming chỉ chọn một phần lịch sử để gửi đi; kho transcript gốc vẫn được giữ nếu ứng dụng không chủ động xóa hoặc ghi đè nó.
+**A message window can exist at two distinct layers: the memory storage layer and the model context-selection layer.** `MessageWindowChatMemory` enforces `ChatMemory`'s bounded message-count policy; when the limit is exceeded, old messages may no longer exist in the repository managed by that memory. Conversely, prompt-time trimming merely selects a subset of history to send; the original transcript store remains intact unless the application actively deletes or overwrites it.
 
-Khi dùng `ChatMemoryRepository`, Memory Advisor và `ChatClient`, hãy luôn xác định **nguồn dữ liệu có thẩm quyền**, **thời điểm cắt**, **cách chọn prompt**, **nơi lưu bản sao** và **quy trình xóa**. Rút gọn prompt giúp giảm token, còn giới hạn lưu giữ giúp hạn chế trạng thái bộ nhớ; hai việc có thể bổ sung cho nhau nhưng không thể dùng thay thế nhau. Kết luận “đã xóa dữ liệu” chỉ có cơ sở khi kiểm tra đúng các kho lưu trữ liên quan theo chính sách hệ thống.
+When using `ChatMemoryRepository`, Memory Advisors, and `ChatClient`, always identify the **authoritative data source**, **when trimming occurs**, **how prompts are selected**, **where copies are stored**, and **deletion workflows**. Trimming prompts reduces tokens, while limiting storage caps memory state; the two can complement each other, yet cannot substitute for one another. Concluding “data has been deleted” is justified only after verifying every relevant datastore according to system policy.

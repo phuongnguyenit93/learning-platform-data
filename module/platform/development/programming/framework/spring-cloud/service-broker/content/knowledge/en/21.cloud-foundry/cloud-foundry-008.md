@@ -1,131 +1,131 @@
-# Service key và ứng dụng của binding ngoài quy trình gắn ứng dụng
+# Service Keys and Binding Outside the Application Attachment Flow
 
-Cloud Foundry cho phép ứng dụng sử dụng service thông qua service binding, nhưng không phải mọi consumer đều là một ứng dụng đang chạy trên Cloud Foundry. Một pipeline CI/CD, công cụ quản trị, máy phát triển, hệ thống giám sát hoặc workload chạy ở nền tảng khác cũng có thể cần credentials để truy cập service instance. Với các trường hợp đó, Cloud Foundry cung cấp **service key**: một bộ thông tin truy cập được tạo từ service instance nhưng không gắn với vòng đời của một ứng dụng Cloud Foundry cụ thể.
+Cloud Foundry lets applications consume services through service bindings, yet not every consumer is an application running on Cloud Foundry. A CI/CD pipeline, administrative tool, developer workstation, monitoring system, or workload running on another platform may also need credentials to access a service instance. For those cases, Cloud Foundry provides a **service key**: a set of access credentials created from a service instance that is not tied to the lifecycle of a specific Cloud Foundry application.
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, service key vẫn đi qua vòng đời binding của Open Service Broker API (OSB API). Cloud Controller quản lý tên key và liên kết key với service instance; broker nhận yêu cầu tạo binding, cấp credentials và xử lý thu hồi khi key bị xóa. Spring Cloud Open Service Broker (SCOSB) cung cấp service abstraction cho thao tác bind/unbind, còn ứng dụng broker cần phân biệt binding dành cho app với binding được tạo để dùng như service key.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, a service key still goes through the Open Service Broker API (OSB API) binding lifecycle. Cloud Controller manages key names and associates keys with service instances; the broker receives binding creation requests, issues credentials, and handles revocation when keys are deleted. Spring Cloud Open Service Broker (SCOSB) provides service abstractions for bind/unbind operations, while the broker application must distinguish app bindings from bindings created for service keys.
 
-Bài học này giải thích service key là gì, cách tạo và quản lý bằng Cloud Foundry CLI, luồng xử lý qua OSB API, khác biệt với app binding, cách triển khai trong Spring Cloud Service Broker, quản lý credentials và kiểm thử vòng đời.
+This lesson explains what a service key is, how to create and manage it using the Cloud Foundry CLI, the processing flow over the OSB API, differences from app bindings, how to implement it in Spring Cloud Service Broker, credential management, and lifecycle testing.
 
-## 1. Service key là gì?
+## 1. What Is a Service Key?
 
-**Service key** là một bộ credentials được tạo cho một service instance để một consumer bên ngoài quy trình bind ứng dụng có thể truy cập service. Key không yêu cầu một app GUID làm consumer và không tự động được đưa vào môi trường của một ứng dụng Cloud Foundry.
+A **service key** is a set of credentials created for a service instance so a consumer outside the application-binding workflow can access the service. A key does not require an app GUID as a consumer and is not automatically injected into any Cloud Foundry application's environment.
 
-Ví dụ, một service instance PostgreSQL tên **orders-db** đang được một ứng dụng Cloud Foundry sử dụng. Đội vận hành muốn một pipeline migration chạy từ hệ thống CI bên ngoài Cloud Foundry kết nối tới database đó. Họ có thể tạo service key riêng cho pipeline thay vì bind database vào một app giả chỉ để lấy credentials.
+For example, a PostgreSQL service instance named **orders-db** is being used by a Cloud Foundry application. The operations team wants a migration pipeline running on a CI system outside Cloud Foundry to connect to that database. They can create a dedicated service key for the pipeline rather than binding the database to a dummy app just to extract credentials.
 
-Service key có các đặc điểm:
+Characteristics of a service key:
 
-- Thuộc về một service instance cụ thể.
-- Có tên do người vận hành hoặc automation chọn trong Cloud Foundry.
-- Được broker hiện thực hóa thành một service binding với binding ID riêng.
-- Chứa credentials hoặc thông tin kết nối dành cho consumer ngoài app lifecycle.
-- Có thể được liệt kê, đọc và xóa qua Cloud Foundry CLI/API.
-- Có vòng đời độc lập với việc start, stop, restage hoặc xóa một ứng dụng.
-- Khi bị xóa, broker cần thu hồi đúng quyền truy cập được cấp cho key đó.
+- Belongs to a specific service instance.
+- Has a name chosen by the operator or automation in Cloud Foundry.
+- Is materialized by the broker as a service binding with its own binding ID.
+- Contains credentials or connection details for a consumer outside the app lifecycle.
+- Can be listed, read, and deleted via the Cloud Foundry CLI/API.
+- Has a lifecycle independent of starting, stopping, restaging, or deleting an application.
+- When deleted, the broker must revoke the exact access permissions granted for that key.
 
-Service key không phải một service instance mới. Nó không provision thêm database, queue hay bucket; nó tạo một cách truy cập vào service instance đã tồn tại.
+A service key is not a new service instance. It does not provision an extra database, queue, or bucket; it creates a way to access an already existing service instance.
 
-## 2. Phân biệt app binding và service key
+## 2. Distinguishing App Binding from Service Key
 
-Cả app binding và service key đều dựa trên thao tác bind của OSB API. Điểm khác nhau nằm ở consumer và cách platform quản lý credentials.
+Both app bindings and service keys rely on the OSB API bind operation. The difference lies in the consumer and how the platform manages credentials.
 
-| Tiêu chí | App binding | Service key |
+| Criterion | App Binding | Service Key |
 |---|---|---|
-| Consumer | Ứng dụng Cloud Foundry | Pipeline, developer, công cụ hoặc workload bên ngoài |
-| Liên kết app | Có app association | Không gắn với app cụ thể |
-| Mục tiêu | Cung cấp credentials cho app runtime | Cung cấp credentials cho consumer độc lập |
-| Nơi app nhận credentials | Thường qua **VCAP_SERVICES** | Không tự xuất hiện trong VCAP_SERVICES của một app |
-| Vòng đời | Gắn với thao tác bind/unbind và lifecycle app/platform | Được quản lý tường minh bằng create/delete service key |
-| Cách sử dụng | App đọc credentials trong runtime | Consumer lấy key và cấu hình vào hệ thống của mình |
-| Ví dụ | orders-api kết nối PostgreSQL | Pipeline chạy migration kết nối PostgreSQL |
+| Consumer | Cloud Foundry application | Pipeline, developer, tool, or external workload |
+| App association | Has an app association | Not attached to a specific app |
+| Purpose | Provide credentials to app runtime | Provide credentials to an independent consumer |
+| Where consumer receives credentials | Typically via **VCAP_SERVICES** | Does not automatically appear in an app's VCAP_SERVICES |
+| Lifecycle | Tied to bind/unbind operations and app/platform lifecycle | Explicitly managed via create/delete service key |
+| Usage | App reads credentials at runtime | Consumer retrieves the key and configures its own system |
+| Example | `orders-api` connecting to PostgreSQL | Migration pipeline connecting to PostgreSQL |
 
-### App binding
+### App Binding
 
-Khi bind service instance vào app, Cloud Foundry quản lý liên kết giữa app và service. Credentials được cung cấp cho ứng dụng qua cơ chế môi trường của platform, thường là biến **VCAP_SERVICES**. Ứng dụng có thể đọc thông tin kết nối khi chạy mà không cần người vận hành sao chép credentials thủ công vào cấu hình riêng.
+When binding a service instance to an app, Cloud Foundry manages the link between app and service. Credentials are delivered to the application through the platform's environment mechanism, usually the **VCAP_SERVICES** variable. The application can read connection details at runtime without operators manually copying credentials into separate configuration.
 
-Ví dụ:
+Example:
 
 ~~~bash
 cf bind-service orders-api orders-db
 cf restage orders-api
 ~~~
 
-Sau khi app được restage/restart theo quy trình của platform, ứng dụng có thể đọc service credentials từ VCAP_SERVICES.
+After the app is restaged/restarted per platform workflow, the application can read service credentials from `VCAP_SERVICES`.
 
-### Service key
+### Service Key
 
-Với service key, không có app đích để Cloud Foundry đưa credentials vào môi trường runtime. Người dùng hoặc automation tạo key, sau đó đọc thông tin bằng CLI và cấu hình cho consumer bên ngoài theo chính sách bảo mật.
+With a service key, there is no target app for Cloud Foundry to inject credentials into. A user or automation creates the key, reads the details via CLI, and configures the external consumer per security policy.
 
 ~~~bash
 cf create-service-key orders-db ci-migration
 cf service-key orders-db ci-migration
 ~~~
 
-Kết quả **cf service-key** chứa thông tin truy cập do broker trả về. Không đưa output này vào log CI công khai, ticket không kiểm soát hoặc shell transcript được chia sẻ.
+The output of **cf service-key** contains access details returned by the broker. Never put this output into public CI logs, uncontrolled tickets, or shared shell transcripts.
 
-## 3. Tạo và quản lý service key bằng Cloud Foundry CLI
+## 3. Creating and Managing Service Keys with Cloud Foundry CLI
 
-Các lệnh phổ biến:
+Common commands:
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 |---|---|
-| **cf create-service-key SERVICE_INSTANCE KEY_NAME** | Tạo key cho service instance |
-| **cf create-service-key SERVICE_INSTANCE KEY_NAME -c PARAMETERS** | Tạo key với tham số bổ sung nếu offering hỗ trợ |
-| **cf service-keys SERVICE_INSTANCE** | Liệt kê các key của instance |
-| **cf service-key SERVICE_INSTANCE KEY_NAME** | Đọc credentials của một key |
-| **cf delete-service-key SERVICE_INSTANCE KEY_NAME** | Xóa key và yêu cầu broker thu hồi binding |
+| **cf create-service-key SERVICE_INSTANCE KEY_NAME** | Create a key for a service instance |
+| **cf create-service-key SERVICE_INSTANCE KEY_NAME -c PARAMETERS** | Create a key with extra parameters if supported by the offering |
+| **cf service-keys SERVICE_INSTANCE** | List keys of an instance |
+| **cf service-key SERVICE_INSTANCE KEY_NAME** | Read credentials of a key |
+| **cf delete-service-key SERVICE_INSTANCE KEY_NAME** | Delete a key and ask the broker to revoke the binding |
 
-Ví dụ tạo key cho pipeline:
+Example creating a key for a pipeline:
 
 ~~~bash
 cf create-service-key orders-db ci-migration
 ~~~
 
-Nếu broker hỗ trợ tham số binding, có thể truyền parameters:
+If the broker supports binding parameters, you can pass parameters:
 
 ~~~bash
 cf create-service-key orders-db reporting-tool -c '{"role":"read-only"}'
 ~~~
 
-**role** trong ví dụ là tham số riêng của offering minh họa. Broker phải validate nó theo schema và policy; không được mặc định rằng mọi service hỗ trợ cùng một bộ tham số.
+**role** in the example is a parameter specific to the illustrative offering. The broker must validate it against schema and policy; never assume every service supports the same parameter set.
 
-Liệt kê key:
+List keys:
 
 ~~~bash
 cf service-keys orders-db
 ~~~
 
-Đọc một key:
+Read a key:
 
 ~~~bash
 cf service-key orders-db ci-migration
 ~~~
 
-Xóa key:
+Delete a key:
 
 ~~~bash
 cf delete-service-key orders-db ci-migration
 ~~~
 
-Một số lệnh có thể có tùy chọn xác nhận hoặc force tùy phiên bản CLI. Hãy kiểm tra **cf help create-service-key** và **cf help delete-service-key** trên môi trường đang dùng.
+Some commands may have confirmation or force flags depending on CLI version. Check **cf help create-service-key** and **cf help delete-service-key** in your target environment.
 
-### Bảo vệ output credentials
+### Protecting Credential Output
 
-Lệnh đọc service key có thể in password, token hoặc endpoint riêng tư ra terminal. Trong pipeline:
+The command to read a service key may print passwords, tokens, or private endpoints to the terminal. In pipelines:
 
-- Chỉ cấp quyền đọc key cho job và người cần sử dụng.
-- Mask output trong CI logs; tốt nhất không in toàn bộ JSON ra log.
-- Truyền credentials qua secret store của CI hoặc biến môi trường được bảo vệ.
-- Không commit file credentials vào repository.
-- Không gửi output qua chat hoặc ticket công khai.
-- Thu hồi key ngay khi pipeline hoặc integration không còn cần truy cập.
+- Grant key-read permissions only to jobs and people who need them.
+- Mask output in CI logs; ideally avoid printing the full JSON to logs at all.
+- Pass credentials via your CI secret store or protected environment variables.
+- Never commit credential files to repositories.
+- Never send output over chat or public tickets.
+- Revoke keys promptly when a pipeline or integration no longer needs access.
 
-Service key là credential thực sự có thể truy cập tài nguyên. Tên key không phải secret, nhưng nội dung response cần được bảo vệ như password.
+A service key is an actual credential capable of accessing resources. The key name is not a secret, yet the response content must be protected like a password.
 
-## 4. Luồng service key từ Cloud Foundry tới broker
+## 4. Service Key Flow from Cloud Foundry to Broker
 
-Cloud Foundry quản lý service key như một loại binding không gắn với app. Khi người dùng chạy **cf create-service-key**, Cloud Controller xác thực quyền trên service instance, ghi nhận yêu cầu và gọi broker theo hợp đồng OSB API.
+Cloud Foundry manages a service key as a binding not attached to an app. When a user runs **cf create-service-key**, Cloud Controller authorizes permissions on the service instance, records the request, and calls the broker per the OSB API contract.
 
-Luồng khái quát:
+Conceptual flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -151,21 +151,21 @@ sequenceDiagram
     CC-->>CLI: Stored credentials
 ~~~
 
-Cloud Controller quản lý tên service key và ánh xạ nó tới binding do broker tạo. Broker cần dùng **binding ID** mà platform gửi làm định danh binding trong kho dữ liệu. Không nên giả định tên **KEY_NAME** của CLI chính là **binding_id**; hai định danh thuộc hai lớp khác nhau.
+Cloud Controller manages the service key name and maps it to the binding created by the broker. The broker must use the **binding ID** sent by the platform as the binding identifier in its data store. Do not assume the CLI **KEY_NAME** is the **binding_id**; the two identifiers belong to different layers.
 
-Khi xóa service key, Cloud Controller gọi thao tác unbind tương ứng. Broker cần thu hồi đúng principal/credential của binding đó và cập nhật trạng thái trước khi xác nhận hoàn tất theo hợp đồng platform.
+When deleting a service key, Cloud Controller invokes the corresponding unbind operation. The broker must revoke that exact binding's principal/credentials and update state before confirming completion per the platform contract.
 
-## 5. Request bind khác nhau ở đâu?
+## 5. Where Do Bind Requests Differ?
 
-Trong OSB API, thao tác bind dùng endpoint dạng:
+In the OSB API, the bind operation uses an endpoint of the form:
 
 ~~~http
 PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}
 ~~~
 
-Request có thể mang **bind_resource**, context và parameters tùy platform cùng offering. Với app binding, bind_resource có thể chứa thông tin ứng dụng, chẳng hạn **app_guid**. Với service key, không có ứng dụng Cloud Foundry làm consumer, vì vậy broker không nên yêu cầu app_guid phải hiện diện để cho phép bind.
+The request may carry **bind_resource**, context, and parameters depending on the platform and offering. For an app binding, `bind_resource` may contain application details such as **app_guid**. For a service key, there is no Cloud Foundry application consumer, so the broker must not require `app_guid` to be present to permit binding.
 
-Ví dụ request app binding minh họa:
+Illustrative app binding request example:
 
 ~~~json
 {
@@ -177,7 +177,7 @@ Ví dụ request app binding minh họa:
 }
 ~~~
 
-Ví dụ request cho service key minh họa, không có app association:
+Illustrative service key request example, without app association:
 
 ~~~json
 {
@@ -189,39 +189,39 @@ Ví dụ request cho service key minh họa, không có app association:
 }
 ~~~
 
-Hình dạng request thực tế phụ thuộc phiên bản OSB API và cách Cloud Foundry triển khai. Broker nên xử lý **bind_resource** theo tính tùy chọn của hợp đồng, không suy luận rằng request thiếu app GUID là request sai. Đồng thời, broker không nên tự tạo app GUID giả để lấp chỗ trống.
+Actual request shape depends on OSB API version and Cloud Foundry implementation. The broker should treat **bind_resource** according to the optionality of the contract, not inferring that a request missing an app GUID is invalid. At the same time, the broker must not fabricate a dummy app GUID to fill the gap.
 
-### Không nhầm service key với binding parameters
+### Do Not Confuse Service Keys with Binding Parameters
 
-**parameters** là dữ liệu cấu hình do consumer/platform truyền theo offering. **bind_resource** mô tả tài nguyên liên quan tới binding, ví dụ app association. Tên service key do Cloud Foundry quản lý không nhất thiết được truyền như một field OSB chuẩn trong request bind.
+**parameters** are configuration data passed by the consumer/platform per offering. **bind_resource** describes resources related to the binding, such as app association. The Cloud Foundry-managed service key name is not necessarily passed as a standard OSB field in the bind request.
 
-Vì vậy:
+Therefore:
 
-- Dùng **binding_id** làm khóa ổn định của binding trong broker.
-- Lưu consumer type như APP hoặc KEY khi có thể xác định từ request/context đã được platform xác thực.
-- Chỉ lưu app GUID khi request thực sự có app association.
-- Không lấy tên key từ parameters tùy ý rồi coi đó là định danh đã xác thực.
-- Nếu platform cung cấp metadata riêng trong context, chỉ sử dụng theo contract và policy đã biết.
+- Use **binding_id** as the stable key of the binding in the broker.
+- Store consumer type such as `APP` or `KEY` when determinable from the platform-authenticated request/context.
+- Store app GUID only when the request genuinely has an app association.
+- Do not extract a key name from arbitrary parameters and treat it as a verified identifier.
+- If the platform supplies dedicated metadata in `context`, use it only according to known contracts and policies.
 
-## 6. Thiết kế dữ liệu để phân biệt binding loại APP và KEY
+## 6. Data Design to Distinguish APP and KEY Bindings
 
-Một service instance có thể có nhiều app binding và nhiều service key. Broker nên lưu mỗi binding như một bản ghi riêng, cùng loại consumer và secret reference.
+A single service instance can have multiple app bindings and multiple service keys. The broker should persist each binding as a separate record, along with consumer type and secret reference.
 
-Ví dụ cấu trúc nội bộ:
+Example internal structure:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| **binding_id** | ID binding do platform gửi |
-| **instance_id** | Service instance được bind |
-| **binding_type** | APP hoặc KEY nếu xác định được |
-| **app_guid** | App GUID, nullable với service key |
-| **consumer_reference** | Tham chiếu consumer nếu platform cung cấp |
-| **parameters** | Parameters đã validate, không chứa secret |
-| **credentials_secret_ref** | Secret reference riêng của binding |
-| **state** | CREATING, ACTIVE, REVOKING, REVOKED hoặc FAILED |
-| **created_at, revoked_at** | Mốc thời gian |
+| **binding_id** | Binding ID sent by the platform |
+| **instance_id** | Bound service instance |
+| **binding_type** | `APP` or `KEY` if determinable |
+| **app_guid** | App GUID, nullable for service keys |
+| **consumer_reference** | Consumer reference if provided by the platform |
+| **parameters** | Validated parameters, containing no secrets |
+| **credentials_secret_ref** | Binding-specific secret reference |
+| **state** | `CREATING`, `ACTIVE`, `REVOKING`, `REVOKED`, or `FAILED` |
+| **created_at, revoked_at** | Timestamps |
 
-Ví dụ record:
+Example record:
 
 ~~~json
 {
@@ -235,15 +235,15 @@ Ví dụ record:
 }
 ~~~
 
-**consumer_reference** trong ví dụ là metadata nội bộ minh họa. Không được giả định Cloud Foundry luôn gửi tên key **ci-migration** trong OSB request. Nếu platform không cung cấp tên đó qua contract được hỗ trợ, broker chỉ lưu binding ID và các context field thực sự nhận được.
+**consumer_reference** in the example is illustrative internal metadata. Never assume Cloud Foundry always sends the key name **ci-migration** in the OSB request. If the platform does not supply that name via a supported contract, the broker stores only the binding ID and the context fields actually received.
 
-Không dùng một credential chung cho mọi binding của instance. Khi **ci-migration** bị xóa, broker phải thu hồi credential của **binding-8f31** mà không ảnh hưởng app binding **orders-api** hoặc service key khác.
+Do not share one credential across all bindings of an instance. When **ci-migration** is deleted, the broker must revoke the credential of **binding-8f31** without impacting the **orders-api** app binding or other service keys.
 
-## 7. Triển khai bind trong Spring Cloud Service Broker
+## 7. Implementing Bind in Spring Cloud Service Broker
 
-SCOSB cung cấp **ServiceInstanceBindingService** để triển khai nghiệp vụ tạo, đọc và xóa binding. Với service key, broker vẫn thực hiện thao tác create binding; điểm khác biệt là không có app association bắt buộc.
+SCOSB provides **ServiceInstanceBindingService** to implement creating, reading, and deleting bindings. For a service key, the broker still executes the create binding operation; the difference is that there is no mandatory app association.
 
-Ví dụ component xử lý nghiệp vụ:
+Example business service component:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -307,46 +307,46 @@ enum BindingType {
 }
 ~~~
 
-Đây là ví dụ kiến trúc rút gọn. Tên accessor, package và builder cần được đối chiếu với phiên bản SCOSB đang dùng. Việc phân loại KEY bằng cách không có app GUID chỉ phù hợp khi platform contract xác định rõ kiểu request này; nếu một platform có dạng binding khác cũng không có app GUID, cần dùng context/metadata đáng tin cậy để phân biệt thay vì suy đoán.
+This is a simplified architectural example. Accessor names, packages, and builders must be checked against the SCOSB version in use. Classifying `KEY` by the absence of an app GUID is appropriate only when the platform contract clearly defines this request pattern; if a platform has another binding type that also lacks an app GUID, rely on trustworthy context/metadata to distinguish them rather than guessing.
 
-Trong triển khai đầy đủ, adapter triển khai **ServiceInstanceBindingService** sẽ ủy quyền cho application service và đồng thời xử lý các phương thức lifecycle còn lại của interface. Không đặt toàn bộ logic provider, secret storage và persistence vào controller.
+In a full implementation, the adapter implementing **ServiceInstanceBindingService** delegates to application services while also implementing the remaining lifecycle methods of the interface. Do not put all provider, secret storage, and persistence logic inside controllers.
 
-### Tại sao phải lưu binding trước khi trả credentials?
+### Why Persist the Binding Before Returning Credentials?
 
-Nếu provider đã tạo user nhưng broker chưa lưu secret reference, platform có thể nhận credentials mà broker không thể truy xuất lại. Luồng cần quản lý các bước tạo principal, ghi secret, commit binding và xử lý lỗi một cách nhất quán.
+If the provider created a user yet the broker has not saved the secret reference, the platform may receive credentials the broker can no longer retrieve. The flow must coordinate principal creation, secret writing, binding commit, and error handling consistently.
 
-Nếu provider tạo credential thành công nhưng secret manager hoặc database gặp lỗi:
+If the provider succeeds in creating credentials but the secret manager or database fails:
 
-- Giữ binding ở trạng thái chưa ACTIVE.
-- Retry bước có thể retry an toàn.
-- Nếu không thể hoàn tất, thu hồi principal đã tạo hoặc đưa vào reconciliation.
-- Không trả success response với credentials chưa được lưu theo thiết kế.
-- Không log credentials trong quá trình xử lý lỗi.
+- Keep the binding in a non-ACTIVE state.
+- Retry steps that are safe to retry.
+- If completion is impossible, revoke the created principal or schedule reconciliation.
+- Never return a success response with credentials not persisted per design.
+- Never log credentials during error handling.
 
-## 8. Đọc service key và hỗ trợ bindings_retrievable
+## 8. Reading Service Keys and Supporting bindings_retrievable
 
-Cloud Foundry CLI có lệnh đọc key đã tạo:
+The Cloud Foundry CLI has a command to read a created key:
 
 ~~~bash
 cf service-key orders-db ci-migration
 ~~~
 
-Cloud Controller lấy credentials đã lưu cho service key. Broker có thể được gọi qua GET binding nếu offering và platform sử dụng capability retrieval tương ứng.
+Cloud Controller fetches the stored credentials for the service key. The broker may be called via GET binding if the offering and platform use the corresponding retrieval capability.
 
-Trong catalog OSB API, **bindings_retrievable** cho biết broker hỗ trợ đọc lại service binding. Nếu công bố capability này, broker cần triển khai **getServiceInstanceBinding()** để trả đúng credentials hiện hành của binding.
+In the OSB API catalog, **bindings_retrievable** indicates whether the broker supports retrieving service bindings. If advertising this capability, the broker must implement **getServiceInstanceBinding()** to return the binding's current valid credentials.
 
-Các nguyên tắc:
+Principles:
 
-- Tra cứu theo cả instance ID và binding ID.
-- Xác minh binding thuộc đúng tenant và service instance.
-- Kiểm tra trạng thái binding trước khi đọc secret.
-- Đọc đúng secret version đã lưu.
-- Không tạo credentials mới khi GET.
-- Không trả provider credential hoặc secret của binding khác.
-- Không yêu cầu app GUID đối với service key.
-- Nếu không thể khôi phục credentials an toàn, không công bố capability retrieval cho offering đó.
+- Look up by both instance ID and binding ID.
+- Verify the binding belongs to the right tenant and service instance.
+- Check binding state before reading the secret.
+- Read the exact stored secret version.
+- Do not generate new credentials on GET.
+- Never return provider credentials or another binding's secret.
+- Do not require an app GUID for service keys.
+- If credentials cannot be safely recovered, do not advertise retrieval capability for that offering.
 
-Ví dụ response minh họa:
+Illustrative response example:
 
 ~~~json
 {
@@ -360,114 +360,113 @@ Ví dụ response minh họa:
 }
 ~~~
 
-Service key không tự động xuất hiện trong **VCAP_SERVICES** của app. Consumer ngoài Cloud Foundry nhận credentials qua quy trình đọc key được phân quyền, sau đó lưu vào secret store riêng của mình.
+Service keys do not automatically appear in an app's **VCAP_SERVICES**. Consumers outside Cloud Foundry obtain credentials through an authorized key-reading workflow and store them in their own secret store.
 
-## 9. Xóa service key và thu hồi quyền
+## 9. Deleting Service Keys and Revoking Access
 
-Khi không còn cần key, người vận hành xóa nó:
+When a key is no longer needed, an operator deletes it:
 
 ~~~bash
 cf delete-service-key orders-db ci-migration
 ~~~
 
-Cloud Foundry sẽ yêu cầu broker unbind binding tương ứng. Broker cần:
+Cloud Foundry asks the broker to unbind the corresponding binding. The broker must:
 
-1. Xác định đúng instance ID và binding ID.
-2. Chuyển binding sang REVOKING hoặc trạng thái tương đương.
-3. Thu hồi user, role, token hoặc quyền provider đã tạo cho binding.
-4. Xác nhận credentials không còn truy cập được.
-5. Xóa hoặc đánh dấu secret hết hiệu lực theo retention policy.
-6. Đánh dấu binding REVOKED và trả response theo hợp đồng OSB API.
+1. Identify the exact instance ID and binding ID.
+2. Transition the binding to `REVOKING` or an equivalent state.
+3. Revoke the user, role, token, or provider permissions created for the binding.
+4. Confirm the credentials can no longer access the service.
+5. Delete or mark the secret expired according to retention policy.
+6. Mark the binding `REVOKED` and return a response per the OSB API contract.
 
-Xóa service key không đồng nghĩa deprovision service instance. Database hoặc queue vẫn tồn tại cho các app binding và key khác. Broker không được xóa tài nguyên chính chỉ vì một key bị xóa.
+Deleting a service key does not mean deprovisioning the service instance. The database or queue remains intact for app bindings and other keys. The broker must never delete the primary resource just because one key was deleted.
 
-Nếu provider revoke thành công nhưng database update thất bại, cần reconciliation để hoàn tất trạng thái. Nếu provider timeout và chưa rõ quyền đã bị thu hồi hay chưa, không được đánh dấu thành công giả; hãy truy vấn trạng thái provider hoặc retry theo idempotency policy.
+If provider revocation succeeds yet the database update fails, reconciliation is needed to finalize state. If the provider times out and it is unclear whether permissions were revoked, never falsely mark success; query provider state or retry according to idempotency policy.
 
-## 10. Bảo mật service key
+## 10. Securing Service Keys
 
-Service key thường được dùng ngoài app runtime nên credentials có thể xuất hiện trong pipeline, máy phát triển hoặc hệ thống quản trị. Cần bảo vệ từ lúc tạo tới lúc thu hồi.
+Because service keys are often used outside the app runtime, credentials may reside in pipelines, developer machines, or administrative systems. Protect them from creation to revocation.
 
-- Tạo key riêng cho từng consumer hoặc mục đích sử dụng.
-- Cấp quyền tối thiểu, ví dụ read-only cho pipeline chỉ cần đọc dữ liệu.
-- Không chia sẻ một key giữa nhiều hệ thống không liên quan.
-- Lưu credentials trong secret manager của CI hoặc workload.
-- Hạn chế quyền chạy **cf service-key** và **cf delete-service-key**.
-- Không ghi output lệnh đọc key vào log.
-- Xoay key khi thay đổi người sở hữu, nghi ngờ bị lộ hoặc theo lịch.
-- Xóa key khi integration ngừng hoạt động.
-- Audit người tạo, đọc và xóa key nếu platform cung cấp sự kiện phù hợp.
-- Không lưu key name hoặc binding ID như thể chúng là password.
+- Create a separate key per consumer or purpose.
+- Grant least privilege—for instance, read-only for a pipeline that only reads data.
+- Do not share one key across unrelated systems.
+- Store credentials in the CI or workload secret manager.
+- Restrict permissions to run **cf service-key** and **cf delete-service-key**.
+- Never write key-reading command output to logs.
+- Rotate keys when ownership changes, exposure is suspected, or on a schedule.
+- Delete keys when an integration is retired.
+- Audit who creates, reads, and deletes keys if the platform emits suitable events.
+- Do not store key names or binding IDs as though they were passwords.
 
-Service key không gắn với app lifecycle, vì vậy platform không thể dựa vào việc xóa app để thu hồi key của một công cụ bên ngoài. Đội vận hành cần quản lý danh sách key và vòng đời của chúng một cách tường minh.
+Because service keys are not tied to an app lifecycle, the platform cannot rely on deleting an app to revoke an external tool's key. Operations teams must explicitly manage the key inventory and lifecycle.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-**Dùng app binding giả chỉ để lấy credentials.** Điều này tạo app association không cần thiết và có thể làm phức tạp lifecycle. Dùng service key cho consumer ngoài app.
+**Creating a dummy app binding just to obtain credentials.** This introduces unnecessary app association and complicates the lifecycle. Use a service key for non-app consumers.
 
-**Giả định service key là service instance mới.** Key chỉ tạo một binding vào instance đã có; không gọi provision hoặc tạo resource chính lần nữa.
+**Assuming a service key is a new service instance.** A key only creates a binding to an existing instance; do not call provision or recreate the primary resource.
 
-**Bắt buộc app GUID trong mọi bind request.** Service key không gắn với app. Hãy xử lý app association theo tính tùy chọn của request và contract platform.
+**Requiring an app GUID on every bind request.** Service keys are not tied to apps. Handle app association according to request optionality and the platform contract.
 
-**Dùng chung credentials giữa app binding và service key.** Khi xóa key, broker có thể vô tình thu hồi quyền của app. Mỗi binding cần principal/credential và secret reference riêng.
+**Sharing credentials between app bindings and service keys.** When deleting a key, the broker could accidentally revoke app access. Each binding needs its own principal/credentials and secret reference.
 
-**Nhầm tên service key với binding ID.** Cloud Foundry quản lý tên key, còn OSB request có binding ID. Lưu đúng từng định danh và không tự ánh xạ bằng giả định.
+**Confusing the service key name with the binding ID.** Cloud Foundry manages the key name, whereas the OSB request carries the binding ID. Persist each identifier accurately without mapping by assumption.
 
-**Cho rằng key credentials xuất hiện trong VCAP_SERVICES.** Service key không được inject vào app như app binding. Consumer phải đọc key qua lệnh/API được cấp quyền.
+**Assuming key credentials appear in VCAP_SERVICES.** Service keys are not injected into apps like app bindings. Consumers must read keys via authorized commands/APIs.
 
-**Xóa service key rồi deprovision cả instance.** Unbind chỉ thu hồi một binding. Chỉ deprovision instance khi platform yêu cầu xóa service instance và các điều kiện vòng đời đã được thỏa mãn.
+**Deprovisioning the entire instance after deleting a service key.** Unbind only revokes one binding. Only deprovision an instance when the platform requests deleting the service instance and lifecycle preconditions are satisfied.
 
-**Để credentials trong CI log.** Output của **cf service-key** có thể chứa password. Cần mask hoặc chuyển thẳng vào secret store được bảo vệ.
+**Leaving credentials in CI logs.** Output from **cf service-key** can contain passwords. Mask it or pipe directly into a protected secret store.
 
-## 12. Kiểm thử service key trong broker
+## 12. Testing Service Keys in the Broker
 
-Bộ kiểm thử nên chứng minh broker xử lý được binding không có app association và thu hồi đúng một key.
+The test suite should prove the broker handles bindings without app association and accurately revokes a single key.
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Bind request có app GUID | Tạo APP binding |
-| Bind request không có app GUID theo service-key flow | Tạo KEY binding |
-| Service key có parameters hợp lệ | Provider tạo credentials theo policy |
-| Parameters không hợp lệ | Từ chối trước provider side effect |
-| Hai service key trên cùng instance | Có binding ID và credentials riêng |
-| GET binding cho KEY | Trả credentials đúng key nếu retrieval được hỗ trợ |
-| GET binding với instance ID sai | Không trả credentials |
-| Delete một KEY binding | Chỉ revoke principal của key đó |
-| Xóa key không có app association | Không yêu cầu app GUID |
-| Delete key lặp lại | Xử lý idempotent theo contract |
-| Provider revoke timeout | Giữ trạng thái chưa kết luận và reconcile |
-| Secret store lỗi sau provider create | Không đánh dấu binding ACTIVE; cleanup/reconcile |
-| App binding vẫn hoạt động sau khi xóa key khác | Credentials app không bị ảnh hưởng |
-| Service instance có nhiều key | Xóa một key không ảnh hưởng key còn lại |
-| Log/trace | Không chứa password hoặc token |
+| Bind request with app GUID | Creates `APP` binding |
+| Bind request without app GUID per service-key flow | Creates `KEY` binding |
+| Service key with valid parameters | Provider creates credentials per policy |
+| Invalid parameters | Rejected before provider side effects |
+| Two service keys on the same instance | Separate binding IDs and credentials |
+| GET binding for KEY | Returns credentials for the right key if retrieval is supported |
+| GET binding with wrong instance ID | Does not return credentials |
+| Delete one KEY binding | Revokes only that key's principal |
+| Delete key without app association | Does not require app GUID |
+| Repeated key deletion | Handled idempotently per contract |
+| Provider revoke timeout | Keeps inconclusive state and reconciles |
+| Secret store fails after provider create | Does not mark binding `ACTIVE`; cleans up/reconciles |
+| App binding continues working after deleting another key | App credentials remain unaffected |
+| Service instance with multiple keys | Deleting one key does not affect remaining keys |
+| Logs/traces | Contain no passwords or tokens |
 
-Nên có unit test cho application service, repository và provider adapter; integration test cho endpoint OSB bind/unbind; và kiểm thử trên Cloud Foundry sandbox để xác nhận CLI, Cloud Controller và broker phối hợp đúng.
+Include unit tests for application services, repositories, and provider adapters; integration tests for OSB bind/unbind endpoints; and tests on a Cloud Foundry sandbox to confirm CLI, Cloud Controller, and broker work together properly.
 
-## 13. Quy trình vận hành đề xuất
+## 13. Recommended Operational Procedure
 
-Một quy trình sử dụng service key cho pipeline có thể gồm:
+A workflow for using a service key for a pipeline may include:
 
-1. Người quản trị xác nhận pipeline cần truy cập service instance nào.
-2. Chọn quyền tối thiểu và parameters được offering hỗ trợ.
-3. Tạo key riêng, ví dụ **ci-migration**.
-4. Đọc credentials bằng **cf service-key** qua phiên chạy được bảo vệ.
-5. Lưu credentials vào secret store của CI.
-6. Cấu hình pipeline lấy secret tại runtime.
-7. Theo dõi lần sử dụng và lỗi xác thực.
-8. Rotate key khi cần hoặc khi credential có dấu hiệu bị lộ.
-9. Xóa key khi pipeline ngừng hoạt động.
-10. Xác nhận broker đã revoke principal và secret không còn hiệu lực.
+1. Administrator confirms which service instance the pipeline needs to access.
+2. Select least-privilege permissions and parameters supported by the offering.
+3. Create a dedicated key, such as **ci-migration**.
+4. Read credentials with **cf service-key** in a protected execution session.
+5. Store credentials in the CI secret store.
+6. Configure the pipeline to fetch the secret at runtime.
+7. Monitor usage and authentication errors.
+8. Rotate the key when needed or when credential exposure is suspected.
+9. Delete the key when the pipeline is decommissioned.
+10. Verify the broker revoked the principal and the secret is no longer valid.
 
-Với mỗi môi trường dev, staging và production, nên dùng service key riêng. Không sao chép key production sang máy phát triển hoặc môi trường thử nghiệm.
+Use separate service keys for dev, staging, and production environments. Never copy a production key to a developer workstation or test environment.
 
-## Kết luận
+## Conclusion
 
-Service key của Cloud Foundry cung cấp credentials cho consumer không gắn với một ứng dụng Cloud Foundry cụ thể. Platform vẫn sử dụng vòng đời service binding của OSB API, nhưng broker không được yêu cầu app GUID cho service-key flow và phải cấp một bộ credentials riêng cho binding đó. Các lệnh **cf create-service-key**, **cf service-key**, **cf service-keys** và **cf delete-service-key** giúp người vận hành tạo, đọc, liệt kê và thu hồi key. Trong Spring Cloud Service Broker, cần lưu binding ID, phân biệt loại consumer khi contract cho phép, quản lý secret riêng, triển khai GET binding nếu công bố **bindings_retrievable**, và bảo đảm xóa key chỉ thu hồi đúng quyền truy cập của key mà không deprovision service instance.
+Cloud Foundry service keys provide credentials for consumers not tied to a specific Cloud Foundry application. The platform still uses the OSB API service binding lifecycle, yet the broker must not require an app GUID for the service-key flow and must issue dedicated credentials for that binding. The **cf create-service-key**, **cf service-key**, **cf service-keys**, and **cf delete-service-key** commands enable operators to create, read, list, and revoke keys. In Spring Cloud Service Broker, persist the binding ID, distinguish consumer types when the contract allows, manage separate secrets, implement GET binding if advertising **bindings_retrievable**, and ensure deleting a key revokes only that key's access without deprovisioning the service instance.
 
-## Tài liệu tham khảo
+## References
 
-- [Cloud Foundry Documentation — Managing Service Instances](https://docs.cloudfoundry.org/devguide/services/managing-services.html) — tạo, bind và quản lý service instance.
-- [Cloud Foundry CLI Reference](https://cli.cloudfoundry.org/en-US/v8/) — lệnh create-service-key, service-key, service-keys và delete-service-key.
-- [Cloud Foundry Cloud Controller API](https://v3-apidocs.cloudfoundry.org/) — service instances, service credential bindings và API platform.
-- [Open Service Broker API Specification](https://github.com/openservicebrokerapi/servicebroker/blob/master/spec.md) — bind/unbind, bind_resource và binding retrieval.
-- [Spring Cloud Open Service Broker Reference Documentation](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/) — ServiceInstanceBindingService và request/response model.
-
+- [Cloud Foundry Documentation — Managing Service Instances](https://docs.cloudfoundry.org/devguide/services/managing-services.html) — creating, binding, and managing service instances.
+- [Cloud Foundry CLI Reference](https://cli.cloudfoundry.org/en-US/v8/) — `create-service-key`, `service-key`, `service-keys`, and `delete-service-key` commands.
+- [Cloud Foundry Cloud Controller API](https://v3-apidocs.cloudfoundry.org/) — service instances, service credential bindings, and platform APIs.
+- [Open Service Broker API Specification](https://github.com/openservicebrokerapi/servicebroker/blob/master/spec.md) — bind/unbind, `bind_resource`, and binding retrieval.
+- [Spring Cloud Open Service Broker Reference Documentation](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/) — `ServiceInstanceBindingService` and request/response models.

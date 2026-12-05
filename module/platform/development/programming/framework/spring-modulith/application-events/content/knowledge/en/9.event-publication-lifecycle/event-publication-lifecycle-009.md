@@ -1,40 +1,40 @@
-# Kết thúc vòng đời Event Publication trong Spring Modulith
+# Completing the Event Publication Lifecycle in Spring Modulith
 
-## 1. Khi nào một event publication thực sự kết thúc?
+## 1. When does an event publication truly end?
 
-Trong ứng dụng modular monolith, module `order` phát sự kiện `OrderPlaced` sau khi tạo đơn hàng; module `billing` nhận sự kiện để tạo bản ghi hóa đơn; module `notification` nhận cùng sự kiện để gửi thông báo. Các module giao tiếp qua **application events** nhằm giảm phụ thuộc trực tiếp và bảo vệ ranh giới nghiệp vụ.
+In a modular monolith application, the `order` module emits `OrderPlaced` after creating an order; `billing` receives the event to create an invoice record; `notification` receives the same event to send a notification. Modules communicate via **application events** to reduce direct coupling and protect business boundaries.
 
-Sẽ có ít nhất ba mốc khác nhau:
+There are at least three distinct milestones:
 
-1. **Event được phát:** `ApplicationEventPublisher.publishEvent(...)` được gọi.
-2. **Event publication được đăng ký:** Event Publication Registry, nếu được cấu hình, ghi nhận phần việc gửi cùng event tới **từng transactional listener**.
-3. **Publication hoàn tất:** listener tương ứng chạy thành công và hạ tầng ghi nhận kết quả theo chính sách completion.
+1. **Event emitted:** `ApplicationEventPublisher.publishEvent(...)` is called.
+2. **Event publication registered:** the Event Publication Registry, if configured, records the task of delivering the event to **each transactional listener**.
+3. **Publication completed:** the corresponding listener runs successfully and infrastructure records the outcome per the completion policy.
 
-Ba mốc này **không đồng nghĩa**. Việc publisher trả về từ `publishEvent(...)` không chứng minh mọi listener bất đồng bộ đã xử lý. Việc order transaction commit cũng không chứng minh email đã gửi. Và việc một publication của `billing` hoàn tất không đồng nghĩa publication khác dành cho `notification` cũng đã hoàn tất.
+These three milestones are **not synonymous**. The publisher returning from `publishEvent(...)` does not prove asynchronous listeners have processed it. The order transaction committing does not prove an email was sent. And one publication for `billing` completing does not mean another publication for `notification` has completed.
 
-**Kết thúc vòng đời publication** trong Spring Modulith chủ yếu là việc ghi nhận **một lượt giao event tới một listener đích** đã xử lý thành công, hoặc quản lý những trường hợp cuối cùng không tiếp tục giao lại. Sau đó ứng dụng quyết định giữ, chuyển vào kho lưu hoặc xóa bản ghi để cân bằng khả năng audit và tài nguyên vận hành.
+**Ending the publication lifecycle** in Spring Modulith primarily means recording that **one delivery of an event to one target listener** succeeded, or managing cases where delivery is permanently halted. The application then decides whether to keep, archive, or delete the record to balance auditability and operational resources.
 
-> Bài này thuộc chương **Chu kỳ phát hành** của dịch vụ học **SPRING_MODULITH_APPLICATION_EVENTS**. Trọng tâm là completion, trạng thái cuối, transaction và lưu trữ publication. Các chủ đề publisher, after-commit, registry, retry, kiểm thử và quan sát được dùng như bối cảnh để giải thích khi nào có thể kết luận một publication đã hoàn tất.
+> This lesson belongs to the **Event Publication Lifecycle** chapter of **SPRING_MODULITH_APPLICATION_EVENTS**. Its focus is completion, terminal states, transactions, and publication storage. Publishers, after-commit execution, the registry, retries, testing, and observability serve as context to explain when a publication can be declared completed.
 
-### 1.1. Phân biệt domain event và publication
+### 1.1. Distinguishing domain events from publications
 
-- **Domain event** `OrderPlaced`: sự thật nghiệp vụ “đơn hàng đã được tạo”, do module `order` sở hữu; có thể mang `eventId`, `orderId` và dữ liệu cần cho consumer.
-- **Event publication**: bản ghi hạ tầng cho việc chuyển **một event cụ thể** đến **một listener cụ thể**. Cùng một event có thể sinh nhiều publication.
-- **Completion**: kết quả hạ tầng ghi nhận một publication đã được listener xử lý thành công theo ngữ nghĩa quản lý đã cấu hình.
-- **Business completion**: một quy trình kinh doanh rộng hơn đã hoàn tất, ví dụ đơn đã thu tiền, xuất hóa đơn và giao hàng. Không nên suy ra business completion chỉ từ một publication completed.
+- **Domain event** `OrderPlaced`: the business fact "an order was created," owned by `order`; may carry `eventId`, `orderId`, and data needed by consumers.
+- **Event publication**: an infrastructure record for delivering **one specific event** to **one specific listener**. The same event can produce multiple publications.
+- **Completion**: the infrastructure outcome recording that a publication was processed successfully by its listener per configured management semantics.
+- **Business completion**: a broader business workflow has finished, such as payment captured, invoice issued, and goods shipped. Never infer business completion solely from one completed publication.
 
-Giả sử event `E-101` có hai listener:
+Suppose event `E-101` has two listeners:
 
-| Publication | Event nguồn | Listener đích | Trạng thái |
+| Publication | Source event | Target listener | Status |
 | --- | --- | --- | --- |
 | `P-1` | `OrderPlaced(E-101)` | `BillingOnOrderPlaced` | `COMPLETED` |
 | `P-2` | `OrderPlaced(E-101)` | `NotificationOnOrderPlaced` | `FAILED` |
 
-Kết luận đúng: `billing` đã xử lý thành công publication của mình; `notification` chưa hoàn tất và cần điều tra hoặc khôi phục. Không thể đánh dấu **cả event** là “mọi việc đã xong” chỉ vì `P-1` thành công.
+Accurate conclusion: `billing` processed its publication successfully; `notification` is incomplete and needs investigation or recovery. You cannot mark **the whole event** "all done" simply because `P-1` succeeded.
 
-## 2. Vòng đời từ publish đến completion
+## 2. Lifecycle from publish to completion
 
-Trong cấu hình có Event Publication Registry và transactional listener được theo dõi, luồng chuẩn:
+When configured with the Event Publication Registry and tracked transactional listeners, the standard flow is:
 
 ```mermaid
 sequenceDiagram
@@ -44,41 +44,41 @@ sequenceDiagram
     participant R as Event Publication Registry
     participant B as billing / Listener
 
-    O->>DB: Bắt đầu transaction, lưu đơn hàng
+    O->>DB: Begin transaction, save order
     O->>O: publishEvent(OrderPlaced)
-    O->>R: Đăng ký publication cho billing
-    Note over O,R: Publication ghi trong transaction nguồn
-    O->>DB: Commit transaction nguồn
-    DB-->>B: Kích hoạt listener AFTER_COMMIT
-    B->>R: Bắt đầu xử lý publication
-    B->>B: Tạo hóa đơn / projection
-    alt Listener xử lý thành công
-        B->>R: Hoàn tất publication theo completion policy
-    else Listener gặp lỗi
-        B--xR: Ghi nhận chưa hoàn tất / FAILED
-        Note over R: Có thể resubmit theo chính sách
+    O->>R: Register publication for billing
+    Note over O,R: Publication written in source transaction
+    O->>DB: Commit source transaction
+    DB-->>B: Trigger AFTER_COMMIT listener
+    B->>R: Begin processing publication
+    B->>B: Create invoice / projection
+    alt Listener succeeds
+        B->>R: Complete publication per completion policy
+    else Listener hits error
+        B--xR: Record incomplete / FAILED
+        Note over R: Can resubmit per policy
     end
 ```
 
-**Điều kiện vận hành:** Event Publication Registry cần implementation lưu trữ phù hợp (ví dụ Spring Modulith starter JDBC/JPA, kèm database và transaction). Nếu chỉ gọi `publishEvent(...)` với listener Spring thông thường mà **không có registry persistence**, ứng dụng không tự có publication log bền vững để truy vấn hoặc khôi phục.
+**Operational prerequisite:** the Event Publication Registry requires a suitable persistence implementation (such as Spring Modulith's JDBC/JPA starter, plus database and transactions). Simply calling `publishEvent(...)` with regular Spring listeners **without registry persistence** does not give the application a durable publication log to query or recover.
 
-Spring Modulith mặc định xét các listener được (meta-)annotate bằng `@TransactionalEventListener` khi tạo publication. `@ApplicationModuleListener` là annotation tiện lợi kết hợp transactional listener sau commit, xử lý bất đồng bộ và transaction riêng. Có thể giới hạn annotation kích hoạt registry bằng cấu hình `spring.modulith.events.registry-trigger-annotation`; khi đó listener ngoài phạm vi sẽ không có bản ghi được quản lý như sơ đồ trên.
+By default, Spring Modulith considers listeners (meta-)annotated with `@TransactionalEventListener` when creating publications. `@ApplicationModuleListener` is a convenience annotation combining an after-commit transactional listener, asynchronous execution, and a separate transaction. You can restrict the annotation triggering the registry via `spring.modulith.events.registry-trigger-annotation`; listeners outside that scope will not have managed records as shown above.
 
-### 2.1. Transaction nguồn có thể rollback
+### 2.1. The source transaction can roll back
 
-Event publication log được ghi cùng **transaction nghiệp vụ nguồn** trong trường hợp hỗ trợ giao dịch phù hợp:
+The event publication log is written within **the originating business transaction** when supported by an appropriate transactional backend:
 
-- Nếu tạo đơn và publication commit thành công, publication trở thành công việc còn phải hoàn tất.
-- Nếu transaction nguồn rollback, bản ghi publication gắn với transaction đó cũng rollback; listener theo `AFTER_COMMIT` không thực hiện như một giao dịch thành công.
-- Nếu không có transaction nguồn, `@TransactionalEventListener` mặc định **không chạy** trừ khi có cấu hình fallback phù hợp. Cần thử tình huống này thay vì giả định mọi lần gọi `publishEvent(...)` đều tạo kết quả như nhau.
+- If order creation and the publication commit successfully, the publication becomes pending work to complete.
+- If the source transaction rolls back, publication records tied to that transaction roll back as well; `AFTER_COMMIT` listeners do not execute as a successful transaction.
+- If there is no source transaction, `@TransactionalEventListener` **does not run** by default unless fallback configuration allows it. Test this scenario rather than assuming every `publishEvent(...)` call yields identical results.
 
-Một điểm quan trọng: lời gọi `publishEvent(...)` diễn ra trong code đồng bộ, nhưng việc hoàn tất listener `@ApplicationModuleListener` xảy ra **sau commit**, có thể trên thread khác. Không được dùng thời điểm phương thức publisher kết thúc làm thời điểm hoàn tất listener.
+One critical detail: `publishEvent(...)` runs in synchronous code, whereas `@ApplicationModuleListener` completion occurs **after commit**, possibly on another thread. Never use the moment the publisher method returns as the listener's completion time.
 
-## 3. Cơ chế xác định completion
+## 3. Mechanism determining completion
 
-Khi Event Publication Registry đã đăng ký một publication cho một transactional listener được theo dõi, Spring Modulith gắn cơ chế quản lý quanh lời gọi listener. Khi xử lý thành công, registry chuyển publication sang trạng thái hoàn tất hoặc cập nhật/xóa/chuyển lưu trữ theo completion mode. Khi lỗi được phát hiện, publication không được coi là thành công; phiên bản Spring Modulith mới có trạng thái lỗi tường minh.
+Once the Event Publication Registry registers a publication for a tracked transactional listener, Spring Modulith wraps management logic around the listener invocation. On success, the registry transitions the publication to completed or updates/deletes/archives it per the completion mode. When a failure is detected, the publication is not treated as succeeded; newer Spring Modulith versions provide explicit failure statuses.
 
-### 3.1. Thành công phải gắn với việc hoàn thành công việc thật
+### 3.1. Success must correspond to completing real work
 
 ```java
 package com.example.shop.billing.internal;
@@ -98,13 +98,13 @@ class BillingOnOrderPlaced {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Hành động có thể retry an toàn.
+        // Action that can be safely retried.
         invoices.createOnce(event.eventId(), event.orderId());
     }
 }
 ```
 
-Ở đây, listener chỉ nên kết thúc bình thường khi `createOnce(...)` đã đạt yêu cầu nghiệp vụ. Nếu lỗi DB tạm thời khiến thao tác không hoàn tất, để exception được ném ra ngoài sẽ giúp hạ tầng nhận biết publication còn cần xử lý lại.
+Here, the listener should return normally only when `createOnce(...)` has satisfied the business requirement. If a transient database error prevents the operation from completing, letting the exception propagate tells infrastructure the publication still needs reprocessing.
 
 **Anti-pattern:**
 
@@ -115,215 +115,215 @@ void on(OrderPlaced event) {
         invoiceService.issueInvoice(event.orderId());
     } catch (Exception failure) {
         log.error("Invoice creation failed", failure);
-        // Sai nếu cố ý nuốt lỗi và vẫn để method trả về thành công.
+        // Wrong if intentionally swallowing errors while letting the method return normally.
     }
 }
 ```
 
-Nếu listener nuốt exception và trả về thành công, hạ tầng có thể đánh dấu publication **COMPLETED**, dù nghiệp vụ tạo hóa đơn chưa hoàn tất. Nếu muốn chủ động chấp nhận một lỗi không cần retry, phải xác định rõ kết quả này có thực sự là **xử lý thành công theo hợp đồng** hay cần trạng thái từ bỏ/điều tra riêng.
+If a listener swallows the exception and returns normally, infrastructure may mark the publication **COMPLETED** even though invoicing failed. If you intentionally accept an error without retrying, clearly determine whether that outcome truly constitutes **contractually successful processing** or needs an explicit abandonment/investigation state.
 
-### 3.2. Không nên tự gọi markCompleted trong logic thường
+### 3.2. Avoid manually calling markCompleted in regular logic
 
-Spring Modulith cung cấp các API hạ tầng như `EventPublicationRegistry.markCompleted(...)`, nhưng với listener `@ApplicationModuleListener` được registry quản lý, đánh dấu hoàn tất **thường được framework thực hiện tự động**. Việc tự gọi `markCompleted` trước khi transaction hoặc side effect kết thúc có thể khiến publication biến mất khỏi hàng chờ phục hồi quá sớm.
+Spring Modulith exposes infrastructure APIs such as `EventPublicationRegistry.markCompleted(...)`, yet for registry-managed `@ApplicationModuleListener` handlers, completion marking **is normally handled automatically by the framework**. Calling `markCompleted` manually before transactions or side effects finish can remove a publication from recovery queues prematurely.
 
-Đối với ứng dụng, hướng ưu tiên là:
+For application code, prefer:
 
-1. Định nghĩa listener đúng transaction và annotation.
-2. Thực hiện logic idempotent, đảm bảo exception xuất hiện khi thất bại.
-3. Chọn completion strategy ở cấu hình hạ tầng.
-4. Dùng các API quan sát/quản lý publication cho nhiệm vụ vận hành, không tự thao túng trạng thái thành công trong nhánh nghiệp vụ thông thường.
+1. Defining listeners with the right transaction and annotations.
+2. Implementing idempotent logic and ensuring exceptions surface on failure.
+3. Choosing a completion strategy in infrastructure configuration.
+4. Using publication observation/management APIs for operational tasks rather than manipulating success states inside regular business branches.
 
-## 4. Trạng thái publication qua các phiên bản Spring Modulith
+## 4. Publication states across Spring Modulith versions
 
-**Spring Modulith 2.0 trở lên** có mô hình vòng đời tường minh `EventPublication.Status`. **Spring Modulith 2.2 trở lên** bổ sung trạng thái `ABANDONED`. Dự án dùng 1.x có thể có mô hình completion và API quản lý khác; cần tra đúng tài liệu phiên bản đang chạy, không áp nguyên máy trạng thái 2.2 cho 1.x.
+**Spring Modulith 2.0 and later** have an explicit `EventPublication.Status` lifecycle model. **Spring Modulith 2.2 and later** add the `ABANDONED` status. Projects on 1.x have different completion models and management APIs; consult the docs for your exact running version rather than applying 2.2's state machine to 1.x.
 
-| Trạng thái | Ý nghĩa | Có thể coi xử lý nghiệp vụ đã thành công? |
+| Status | Meaning | Can business processing be considered succeeded? |
 | --- | --- | --- |
-| `PUBLISHED` | Publication đã được ghi, đang chờ hoặc sắp được listener xử lý | Chưa |
-| `PROCESSING` | Listener đang được gọi để xử lý | Chưa |
-| `COMPLETED` | Lời gọi listener thành công và được ghi nhận hoàn tất | Có, trong **phạm vi contract listener** |
-| `FAILED` | Lời gọi listener lỗi hoặc bị đánh dấu lỗi do quá thời gian theo cấu hình | Chưa |
-| `RESUBMITTED` | Publication lỗi đã được đưa vào quy trình xử lý lại | Chưa |
-| `ABANDONED` *(từ 2.2)* | Chính sách quyết định ngừng cố gắng xử lý tiếp | **Không**; đây là kết thúc do từ bỏ |
+| `PUBLISHED` | Publication has been recorded, waiting or about to be handled by listener | Not yet |
+| `PROCESSING` | Listener is actively being invoked | Not yet |
+| `COMPLETED` | Listener invocation succeeded and was marked completed | Yes, within **the listener contract's scope** |
+| `FAILED` | Listener invocation errored or was marked failed due to configured timeout | Not yet |
+| `RESUBMITTED` | Failed publication was re-queued for reprocessing | Not yet |
+| `ABANDONED` *(since 2.2)* | Policy decided to stop further processing attempts | **No**; this is termination by abandonment |
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PUBLISHED: Ghi publication
-    PUBLISHED --> PROCESSING: Listener bắt đầu
-    PROCESSING --> COMPLETED: Thành công
-    PROCESSING --> FAILED: Lỗi
+    [*] --> PUBLISHED: Record publication
+    PUBLISHED --> PROCESSING: Listener starts
+    PROCESSING --> COMPLETED: Success
+    PROCESSING --> FAILED: Error
     FAILED --> RESUBMITTED: Resubmit
-    RESUBMITTED --> PROCESSING: Xử lý lại
-    FAILED --> ABANDONED: Chính sách từ bỏ (2.2+)
+    RESUBMITTED --> PROCESSING: Reprocess
+    FAILED --> ABANDONED: Abandon policy (2.2+)
     PUBLISHED --> FAILED: Staleness monitor (2.0+)
     PROCESSING --> FAILED: Staleness monitor (2.0+)
     RESUBMITTED --> FAILED: Staleness monitor (2.0+)
     COMPLETED --> [*]: Retention / cleanup
-    ABANDONED --> [*]: Retention / cleanup riêng
+    ABANDONED --> [*]: Separate retention / cleanup
 ```
 
-Sơ đồ chỉ mô tả các chuyển trạng thái đáng quan tâm. Từng đường chuyển chịu ảnh hưởng của version, staleness configuration, resubmission policy, persistence và transaction. Không nên suy diễn từ sơ đồ rằng monitor hoặc retry đã tự được bật trong một dự án cụ thể.
+The diagram depicts only notable state transitions. Each transition depends on version, staleness settings, resubmission policy, persistence, and transactions. Never infer from the diagram that monitors or retries are automatically enabled in a given project.
 
-### 4.1. Hai kiểu kết thúc rất khác nhau
+### 4.1. Two very different endings
 
-**`COMPLETED`:** listener đã được thực thi thành công theo contract của nó. Ví dụ projection của `billing` được ghi vào database và completion được lưu lại.
+**`COMPLETED`:** the listener executed successfully according to its contract. For example, `billing`'s projection was saved to the database and completion was recorded.
 
-**`ABANDONED`:** sự kiện **không được xử lý thành công**, nhưng hệ thống có quyết định rõ rằng publication sẽ không được tự đưa lại vào luồng retry. Ví dụ payload đã lỗi schema không thể deserialize, hoặc hệ thống đích trả lỗi vĩnh viễn. Trạng thái này có từ Spring Modulith 2.2 và thường cần kênh điều tra/bù trừ nghiệp vụ.
+**`ABANDONED`:** the event **did not process successfully**, yet the system explicitly decided not to re-enter the publication into normal retry flows—for example, a schema-incompatible payload that cannot deserialize, or a permanent error from the target system. This status exists since Spring Modulith 2.2 and usually requires business investigation or compensation channels.
 
-**Không được trình bày cả hai là “thành công”.** `ABANDONED` là trạng thái cuối về chính sách xử lý, không chứng minh yêu cầu kinh doanh đã đạt.
+**Never present both as "success."** `ABANDONED` is a terminal policy decision, not proof that business requirements were fulfilled.
 
-### 4.2. Số lần thử và lần resubmit cuối
+### 4.2. Attempt counts and last resubmission timestamp
 
-Từ 2.0, publication có thể cung cấp `getCompletionAttempts()` và `getLastResubmissionDate()`. Số lần thử tăng khi bắt đầu lần gọi listener ở trạng thái `PROCESSING`; điều này có ích khi listener crash giữa chừng. Chính sách hồi phục có thể xét khoảng thời gian từ lần thử cuối, số attempt và loại event.
+Since 2.0, publications can expose `getCompletionAttempts()` and `getLastResubmissionDate()`. Attempt counts increment when listener execution begins in `PROCESSING`; this helps when a listener crashes mid-flight. Recovery policies can evaluate time elapsed since the last attempt, attempt count, and event type.
 
-Lưu ý `completionAttempts` là **số lần thử thực thi listener**, không phải số lần một giao dịch nghiệp vụ được hoàn tất, cũng không thay thế `eventId` bất biến của event.
+Note that `completionAttempts` counts **listener execution attempts**, not how many times a business transaction succeeded, nor does it replace an event's immutable `eventId`.
 
-## 5. Completion mode: UPDATE, DELETE và ARCHIVE
+## 5. Completion modes: UPDATE, DELETE, and ARCHIVE
 
-Spring Modulith hỗ trợ thuộc tính:
+Spring Modulith supports the property:
 
 ```properties
 spring.modulith.events.completion-mode=update
 ```
 
-Đây là giá trị mặc định. Từ Spring Modulith 1.3, có ba cách lưu kết quả hoàn tất:
+This is the default. Since Spring Modulith 1.3, there are three ways to handle completed records:
 
-| Chế độ | Khi listener hoàn tất | Có truy vấn được completed qua `CompletedEventPublications`? | Tác động vận hành |
+| Mode | When listener completes | Queryable via `CompletedEventPublications`? | Operational impact |
 | --- | --- | --- | --- |
-| `UPDATE` *(mặc định)* | Đặt completion date và cập nhật bản ghi publication hiện tại | Có | Cần dọn bản ghi cũ theo retention |
-| `DELETE` | Xóa bản ghi publication khi hoàn tất | Không còn bản ghi completed để truy vấn | Ít phải dọn completed ở registry, giảm lịch sử audit |
-| `ARCHIVE` | Di chuyển publication đã hoàn tất sang vùng lưu trữ archive và ghi completion date | Có, qua abstraction hoàn tất | Giảm tải dữ liệu active, cần quản lý kích thước archive |
+| `UPDATE` *(default)* | Sets completion date and updates existing publication record | Yes | Requires purging old records per retention |
+| `DELETE` | Deletes publication record on completion | No completed records remain to query | Less registry cleanup needed; reduced audit history |
+| `ARCHIVE` | Moves completed publication to archive storage and records completion date | Yes, through the completion abstraction | Keeps active storage lean; requires managing archive growth |
 
-### 5.1. UPDATE: giữ dấu vết để quan sát
+### 5.1. UPDATE: keep traces for observability
 
 ```properties
 spring.modulith.events.completion-mode=update
 ```
 
-Ví dụ sau listener thành công:
+Example after a listener succeeds:
 
 ```text
-EVENT_PUBLICATION (minh họa)
+EVENT_PUBLICATION (illustrative)
 id             = P-1
 event_type     = OrderPlaced
 listener_id    = BillingOnOrderPlaced...
 publication_at = 2026-11-25T08:00:00Z
 completion_at  = 2026-11-25T08:00:02Z
-status         = COMPLETED       (mô hình 2.0+)
+status         = COMPLETED       (2.0+ model)
 ```
 
-Đây là sơ đồ logic của bản ghi, **không phải tên cột SQL chính xác áp dụng cho mọi backend**. Tên bảng/cột, cấu trúc archived và thông tin status khác theo technology/phiên bản. Không viết ứng dụng phụ thuộc cứng vào hình minh họa này.
+This is a logical record layout, **not exact SQL column names across every backend**. Table/column names, archive layout, and status metadata vary by technology and version. Never hardcode application dependencies against this illustration.
 
-**Ưu điểm:** truy được listener nào đã xử lý event khi nào, đo thời gian hoàn tất và điều tra hành vi sau triển khai.
+**Advantage:** trace which listener processed an event and when, measure completion latency, and investigate post-deployment behavior.
 
-**Giá phải trả:** nếu không purge các publication đã hoàn tất, bảng/collection sẽ tăng mãi, khiến truy vấn, index và backup ngày càng tốn tài nguyên. Cần policy lưu trữ, backup và lịch dọn dữ liệu định kỳ.
+**Trade-off:** without purging completed publications, tables/collections grow indefinitely, making queries, indexes, and backups increasingly expensive. Retention policies, backups, and periodic cleanup jobs are needed.
 
-### 5.2. DELETE: xóa ngay khi hoàn tất
+### 5.2. DELETE: delete immediately upon completion
 
 ```properties
 spring.modulith.events.completion-mode=delete
 ```
 
-Khi listener thành công, registry xóa bản ghi tương ứng. Vì vậy, `CompletedEventPublications` thường không có bản ghi hoàn tất để trả về. Đây là **lựa chọn về retention**, không phải lời hứa listener chạy nhanh hơn hay bảo đảm exactly-once.
+When the listener succeeds, the registry deletes the corresponding record. Consequently, `CompletedEventPublications` generally has no completed entries to return. This is a **retention choice**, not a promise that listeners run faster or guarantee exactly-once.
 
-Phù hợp khi:
+Suitable when:
 
-- Hệ thống không cần tra cứu lịch sử publication completed trong registry.
-- Lịch sử nghiệp vụ cần thiết đã có ở bảng chuyên dụng, audit log hoặc telemetry được quản lý riêng.
-- Dữ liệu completed chiếm dung lượng lớn và không có yêu cầu giữ trong registry.
+- The system does not need to query completed publication history in the registry.
+- Necessary business history already lives in dedicated domain tables, audit logs, or separately managed telemetry.
+- Completed data volume is large and has no requirement to stay in the registry.
 
-Hạn chế: khi điều tra “listener `billing` xử lý sự kiện `E-101` lúc nào?”, bản ghi publication có thể đã bị xóa. Không thể suy ra rằng “không tìm thấy publication” có nghĩa mọi thứ thành công; có thể do completion mode, retention, rollback, registry không hoạt động hoặc sai identifier.
+Limitation: when investigating "when did `billing`'s listener process event `E-101`?", the publication record may already be gone. You cannot conclude "no publication found" means everything succeeded; it could stem from completion mode, retention, rollback, an inactive registry, or the wrong identifier.
 
-### 5.3. ARCHIVE: chuyển lịch sử ra khỏi kho active
+### 5.3. ARCHIVE: move history out of active storage
 
 ```properties
 spring.modulith.events.completion-mode=archive
 ```
 
-Registry chuyển một publication đã hoàn tất từ vùng lưu active sang vùng archive tương ứng. Với relational database, thường có bảng archive; backend khác có thể sử dụng collection hoặc node. `CompletedEventPublications` vẫn có thể đọc những bản completed được lưu trữ.
+The registry moves a completed publication from active storage to a corresponding archive area. Relational databases typically use an archive table; other backends may use a collection or node. `CompletedEventPublications` can still read archived completed records.
 
-Phù hợp khi cần:
+Suitable when you need to:
 
-- Giữ lịch sử để kiểm toán, đối soát hoặc phân tích lỗi lâu dài.
-- Giảm khối lượng dữ liệu hoàn tất trong bảng active.
-- Có chính sách dọn archive theo thời gian, chẳng hạn dữ liệu cũ hơn 90 ngày.
+- Retain history for auditing, reconciliation, or long-term error analysis.
+- Keep completed record volume small in active tables.
+- Apply time-based archive cleanup, such as purging records older than 90 days.
 
-**ARCHIVE không đồng nghĩa “lưu vĩnh viễn”.** Nếu archive không có retention, nó cũng phình lớn. Cần phân biệt archive publication kỹ thuật với kho audit nghiệp vụ có yêu cầu pháp lý và schema riêng.
+**ARCHIVE does not mean "keep forever."** Without archive retention, archives also bloat. Distinguish technical publication archives from legally governed business audit logs with dedicated schemas.
 
-### 5.4. Chọn chế độ theo mục tiêu
+### 5.4. Choosing a mode by goal
 
-| Nhu cầu | Gợi ý | Cần chú ý |
+| Requirement | Recommendation | What to watch |
 | --- | --- | --- |
-| Phát triển, điều tra dễ dàng | `UPDATE` | Dùng retention để dọn bản ghi cũ |
-| Sản phẩm không cần lịch sử completed | `DELETE` | Phải có metrics/log nếu muốn xác minh lịch sử |
-| Vận hành cần lịch sử nhưng bảng active phải gọn | `ARCHIVE` | Quản lý schema, index và retention archive |
-| Hệ thống cần audit nghiệp vụ lâu dài | Chọn mode theo nhu cầu kỹ thuật và lưu audit riêng | Publication registry không thay thế nhật ký nghiệp vụ chuẩn |
+| Development, easy investigation | `UPDATE` | Use retention to purge old records |
+| Production needing no completed history | `DELETE` | Maintain metrics/logs if historical verification is needed |
+| Operations needing history while keeping active table lean | `ARCHIVE` | Manage archive schema, indexes, and retention |
+| Long-term business auditing required | Choose mode for technical needs and store dedicated audit logs | Publication registry does not replace proper business audit trails |
 
-**Lưu ý phiên bản:** trong Spring Modulith 2.2, completion mode cũng ảnh hưởng cách lưu các publication `ABANDONED`. Vì vậy, nếu chọn `DELETE` và kỳ vọng tra cứu lịch sử “từ bỏ”, cần kiểm tra chính xác behavior tương ứng; đừng đánh đồng xóa dữ liệu với xử lý thành công.
+**Version note:** in Spring Modulith 2.2, completion mode also affects how `ABANDONED` publications are persisted. Therefore, if you pick `DELETE` and expect to query "abandoned" history, verify the exact corresponding behavior; never equate deleting data with successful processing.
 
-## 6. Khi nào ghi completion: in-listener và in-interceptor
+## 6. When completion is written: in-listener vs. in-interceptor
 
-Ngoài câu hỏi **sau khi hoàn tất có giữ bản ghi không**, còn câu hỏi **thao tác cập nhật completion được thực hiện trong transaction nào**. Đây là hai chiều cấu hình khác nhau.
+Beyond **whether to keep records after completion**, there is the question of **which transaction writes the completion update**. These are two orthogonal configuration dimensions.
 
-Tài liệu Spring Modulith 2.2 có:
+Spring Modulith 2.2 documentation includes:
 
 ```properties
 spring.modulith.events.completion=in-listener
 ```
 
-`in-listener` là lựa chọn mặc định trong phiên bản tài liệu này. Với transactional listener phù hợp, completion được ghi ngay trước lúc transaction của listener commit, giúp cập nhật trạng thái publication **nguyên tử cùng công việc của listener** khi chúng dùng cùng tài nguyên giao dịch được hỗ trợ.
+`in-listener` is the default in that version's documentation. For matching transactional listeners, completion is recorded right before the listener's transaction commits, updating publication status **atomically with the listener's work** when both share a supported transactional resource.
 
-Một lựa chọn khác:
+Another option:
 
 ```properties
 spring.modulith.events.completion=in-interceptor
 ```
 
-`in-interceptor` đánh dấu publication hoàn tất trong một transaction riêng sau khi listener kết thúc. Việc này có thể tạo một khoảng thời gian: công việc nghiệp vụ đã commit, nhưng dấu completion chưa được ghi. Nếu process crash ở khoảng đó, publication có thể được phát lại.
+`in-interceptor` marks the publication completed in a separate transaction after the listener finishes. This can open a gap: business work committed, yet completion was not yet written. If the process crashes in that gap, the publication may be redelivered.
 
-| Nội dung | `in-listener` | `in-interceptor` |
+| Aspect | `in-listener` | `in-interceptor` |
 | --- | --- | --- |
-| Thời điểm hoàn tất | Trước commit listener transaction | Sau khi listener xong, trong transaction riêng |
-| Khi nghiệp vụ và registry dùng chung transaction | Có thể commit công việc và completion nguyên tử | Có khoảng trống giữa hai transaction |
-| Khi ghi completion lỗi | Có thể làm rollback transaction listener | Công việc listener có thể đã commit |
-| Có loại bỏ mọi khả năng xử lý lặp? | Không | Không |
-| Bắt buộc vẫn cần idempotency? | Có | Có |
+| Completion timing | Before listener transaction commits | After listener exits, in a separate transaction |
+| When business logic & registry share a transaction | Can commit work and completion atomically | Gap exists between the two transactions |
+| When writing completion fails | Can roll back listener transaction | Listener work may already have committed |
+| Eliminates all duplicate processing? | No | No |
+| Still requires idempotency? | Yes | Yes |
 
-**Ranh giới áp dụng:** nếu listener ghi ra API ngoài, gửi email hoặc ghi database khác không chung transaction, `in-listener` **không biến các side effect đó thành atomic** với registry. Cần khóa idempotency, outbox hoặc trạng thái đối soát ở hệ thống ngoài. Hành vi chính xác phụ thuộc transaction manager, persistence backend và version; phải kiểm tra trên cấu hình thật.
+**Scope limit:** if the listener calls an external API, sends an email, or writes to another database outside the transaction, `in-listener` **does not make those side effects atomic** with the registry. You still need idempotency keys, outboxes, or external reconciliation state. Exact behavior depends on the transaction manager, persistence backend, and version; verify against real configuration.
 
-### 6.1. Những gì không đủ để khẳng định “đã xong”
+### 6.1. What is insufficient to claim "done"
 
-Không nên coi các dấu hiệu sau là chứng cứ hoàn tất mọi nghiệp vụ:
+Never treat these signals as proof all business work finished:
 
-- Logger đã in “start processing”.
-- Listener bắt đầu chạy trên executor.
-- `publishEvent(...)` đã return.
-- Transaction đơn hàng nguồn đã commit.
-- Broker trả ACK rằng message **đã được chấp nhận gửi đi**, nhưng consumer đích chưa xử lý.
-- Một listener thành công, dù event có nhiều listeners.
-- Một publication bị `ABANDONED` do chính sách từ bỏ.
+- Logger printed "start processing."
+- Listener began running on an executor.
+- `publishEvent(...)` returned.
+- Originating order transaction committed.
+- Broker returned an ACK that a message **was accepted for sending**, before the target consumer processed it.
+- One listener succeeded, when the event has multiple listeners.
+- A publication became `ABANDONED` under an abandon policy.
 
-Điểm “hoàn tất” phải được định nghĩa **theo consumer và side effect thực tế**.
+"Completion" must be defined **by actual consumer and side-effect outcomes**.
 
-## 7. Ví dụ xuyên suốt: OrderPlaced → Billing projection → COMPLETED
+## 7. End-to-end example: OrderPlaced → Billing projection → COMPLETED
 
-Ví dụ này dùng **Spring Boot, Spring Modulith, PostgreSQL và JDBC** để minh họa một publication kết thúc bằng cách tạo projection có thể retry an toàn. Mỗi module vẫn nằm trong một ứng dụng, không cần HTTP call giữa `order` và `billing`.
+This example uses **Spring Boot, Spring Modulith, PostgreSQL, and JDBC** to illustrate a publication ending by creating a safely retryable projection. All modules still live in one application, needing no HTTP calls between `order` and `billing`.
 
-### 7.1. Tổ chức package
+### 7.1. Package layout
 
 ```text
 com.example.shop
 ├── ShopApplication.java
 ├── order/
-│   ├── OrderPlaced.java                API event công khai
+│   ├── OrderPlaced.java                Public API event
 │   └── OrderManagement.java            publisher
 └── billing/
     └── internal/
         ├── BillingOnOrderPlaced.java  listener
-        └── InvoiceProjection.java     persistence nội bộ
+        └── InvoiceProjection.java     internal persistence
 ```
 
-Chọn phiên bản Spring Modulith tương thích với Spring Boot của dự án. Ví dụ Gradle (dependency versions qua BOM/dependency management tương thích):
+Choose a Spring Modulith version compatible with your Spring Boot version. Gradle example (dependency versions managed via compatible BOM/dependency management):
 
 ```groovy
 dependencies {
@@ -336,11 +336,11 @@ dependencies {
 }
 ```
 
-Starter JDBC của Spring Modulith cung cấp registry persistence qua JDBC và event serializer phù hợp trong các bản được hỗ trợ. Ứng dụng vẫn cần cấu hình `DataSource`, transaction manager, schema cho domain tables và schema của registry theo cấu hình/version. Nếu quản lý schema bằng Flyway/Liquibase, cần khai báo migration phù hợp.
+Spring Modulith's JDBC starter provides JDBC registry persistence and a suitable event serializer in supported versions. The application still needs `DataSource`, transaction manager, domain table schemas, and registry schema configuration per version/settings. If managing schemas via Flyway/Liquibase, declare appropriate migrations.
 
-### 7.2. Tạo bảng minh họa cho nghiệp vụ
+### 7.2. Creating illustrative business tables
 
-Với PostgreSQL:
+With PostgreSQL:
 
 ```sql
 CREATE TABLE shop_order (
@@ -355,11 +355,11 @@ CREATE TABLE invoice_projection (
 );
 ```
 
-Đây chỉ là **hai bảng nghiệp vụ của ví dụ**. Bảng publication của Spring Modulith là **hạ tầng riêng**, có schema/version riêng và không được tự tạo tùy ý bằng cách sao chép bảng `invoice_projection`.
+These are solely **the two business tables of the example**. Spring Modulith's publication table is **separate infrastructure** with its own versioned schema and must never be hand-rolled by copying `invoice_projection`.
 
-Khóa `source_event_id` UNIQUE (PRIMARY KEY) ngăn listener tạo trùng projection cho cùng một event dù publication được giao lại.
+The UNIQUE (`PRIMARY KEY`) constraint on `source_event_id` prevents the listener from creating duplicate projections for the same event even if the publication is redelivered.
 
-### 7.3. Event công khai và publisher
+### 7.3. Public event and publisher
 
 File `order/OrderPlaced.java`:
 
@@ -408,9 +408,9 @@ public class OrderManagement {
 }
 ```
 
-Khi sử dụng transactional listeners được registry theo dõi, publication được đăng ký trong **transaction nguồn** của `placeOrder()`. Nếu SQL insert thất bại và transaction rollback, không thể coi việc tạo đơn thành công; các publication tương ứng không được commit để xử lý sau đó.
+When using registry-tracked transactional listeners, publications register inside `placeOrder()`'s **source transaction**. If the SQL insert fails and the transaction rolls back, order creation cannot be considered successful; corresponding publications are not committed for later processing.
 
-### 7.4. Listener hoàn tất phần việc của billing
+### 7.4. Listener completing billing's work
 
 File `billing/internal/InvoiceProjection.java`:
 
@@ -443,7 +443,7 @@ class InvoiceProjection {
 }
 ```
 
-`ON CONFLICT ... DO NOTHING` là cú pháp **PostgreSQL** trong ví dụ. Hệ quản trị khác cần UPSERT tương đương hoặc cách xử lý unique constraint phù hợp với transaction. Không thay `ON CONFLICT` bằng kiểm tra `SELECT` rồi `INSERT` thiếu unique constraint, vì hai attempt đồng thời có thể cùng thấy “chưa tồn tại”.
+`ON CONFLICT ... DO NOTHING` is **PostgreSQL** syntax for this example. Other databases require an equivalent UPSERT or transaction-safe unique constraint handling. Never replace `ON CONFLICT` with a `SELECT` check followed by `INSERT` lacking a unique constraint, because two concurrent attempts can both see "not found."
 
 File `billing/internal/BillingOnOrderPlaced.java`:
 
@@ -466,18 +466,18 @@ class BillingOnOrderPlaced {
     @ApplicationModuleListener
     void on(OrderPlaced event) {
         projection.createOnce(event.eventId(), event.orderId());
-        // Method trả về bình thường khi DB đã chấp nhận ghi projection.
+        // Method returns normally once DB accepts writing the projection.
     }
 }
 ```
 
-Đây là ví dụ về một việc có ý nghĩa rõ ràng và có thể lặp an toàn. Listener không cần gọi repository nội bộ của `order`, mà chỉ tham chiếu `OrderPlaced` ở **API công khai** của module nguồn.
+This illustrates a well-defined task that can be safely repeated. The listener does not call `order`'s internal repository; it references only `OrderPlaced` in the source module's **public API**.
 
-**Đường thành công:** transaction `order` commit → listener được kích hoạt → PostgreSQL ghi projection hoặc nhận diện event đã xử lý → listener hoàn tất bình thường → publication được đánh dấu completed theo cấu hình.
+**Success path:** `order` transaction commits → listener triggers → PostgreSQL inserts projection or recognizes event already handled → listener returns normally → publication is marked completed per configuration.
 
-**Đường thất bại:** PostgreSQL không thể kết nối hoặc câu SQL ném exception → listener không hoàn tất thành công → publication chưa thể được coi là completed; hệ thống có thể resubmit theo chính sách. Cần điều tra nếu listener lỗi liên tục do dữ liệu hoặc schema không tương thích.
+**Failure path:** PostgreSQL is unreachable or SQL throws an exception → listener does not complete normally → publication cannot be considered completed; system can resubmit per policy. Investigate if the listener repeatedly fails due to data or incompatible schemas.
 
-### 7.5. Đăng ký scheduling khi cần retention
+### 7.5. Enabling scheduling when retention is needed
 
 File `ShopApplication.java`:
 
@@ -498,18 +498,18 @@ public class ShopApplication {
 }
 ```
 
-`@EnableScheduling` phục vụ job dọn retention ở phần 8; nó **không tự kích hoạt resubmit publication** và không nên được hiểu là bảo đảm việc kiểm tra staleness của framework đã được cấu hình.
+`@EnableScheduling` supports the retention cleanup job in Section 8; it **does not automatically enable publication resubmission** and must not be mistaken for proof that framework staleness checks are configured.
 
-## 8. Quản lý bản ghi đã hoàn tất
+## 8. Managing completed records
 
-Spring Modulith cung cấp API `CompletedEventPublications` trong `spring-modulith-events-api`, thường có sẵn khi dùng starter registry phù hợp. Hai phương thức thường dùng:
+Spring Modulith provides the `CompletedEventPublications` API in `spring-modulith-events-api`, typically available when using a suitable registry starter. Two common methods:
 
-- `findAll()`: xem các publication đã hoàn tất còn được lưu.
-- `deletePublicationsOlderThan(Duration)`: xóa publication hoàn tất có **completion date** cũ hơn khoảng thời gian chỉ định.
+- `findAll()`: inspect retained completed publications.
+- `deletePublicationsOlderThan(Duration)`: delete completed publications whose **completion date** is older than the specified duration.
 
-### 8.1. Job dọn completed cũ theo chính sách
+### 8.1. Scheduled cleanup job for old completed records per policy
 
-Ví dụ chính sách **30 ngày sau completion**, chạy vào 03:00 UTC mỗi ngày:
+Example policy of **30 days after completion**, running daily at 03:00 UTC:
 
 ```java
 package com.example.shop;
@@ -535,42 +535,42 @@ class CompletedPublicationCleanup {
 }
 ```
 
-Phương thức trên có tác dụng khi có completed publications được lưu theo `UPDATE` hoặc `ARCHIVE`. Với `DELETE`, completed entries đã bị xóa ngay nên việc dọn loại này thường không còn dữ liệu để tác động.
+This method acts on completed publications retained under `UPDATE` or `ARCHIVE`. With `DELETE`, completed entries are removed immediately, so this cleanup generally finds nothing to delete.
 
-**Trước khi áp dụng production**, cần xác định retention thật, quan hệ với audit, thủ tục backup, thời gian điều tra lỗi và chính sách dữ liệu nhạy cảm. Nhiều instance cùng chạy `@Scheduled` có thể cùng thực hiện cleanup; nên bố trí một job/lock phân tán hoặc cơ chế chạy một lần phù hợp với hệ thống.
+**Before deploying to production**, define real retention windows, audit interactions, backup procedures, incident investigation windows, and sensitive-data policies. Multiple instances running `@Scheduled` could execute cleanup concurrently; coordinate with a single-runner job or distributed lock suited to your system.
 
-### 8.2. Completion date khác publication date
+### 8.2. Completion date differs from publication date
 
-Một publication phát ngày 1 nhưng chỉ được xử lý thành công ngày 10 vì lỗi và retry. Nếu retention là **30 ngày sau completion**, thời gian tính từ **ngày 10**, không phải ngày 1. `CompletedEventPublications.deletePublicationsOlderThan(Duration)` xét completion date theo API này.
+A publication emitted on day 1 might only succeed on day 10 after failures and retries. If retention is **30 days after completion**, the clock starts on **day 10**, not day 1. `CompletedEventPublications.deletePublicationsOlderThan(Duration)` evaluates the completion date per this API.
 
-Không nên dùng điều kiện “event đã publish lâu hơn 30 ngày” để dọn **incomplete/failed** vì có thể xóa nhiệm vụ chưa xử lý. Mọi tác vụ dọn phải phân biệt rõ **trạng thái** và **loại timestamp**.
+Never use "published more than 30 days ago" to purge **incomplete/failed** publications, as that risks deleting unfinished work. Every cleanup job must distinguish **status** and **timestamp type**.
 
-### 8.3. Giữ audit nghiệp vụ độc lập
+### 8.3. Keeping business auditing independent
 
-Publication registry là hạ tầng quản lý việc giao event. Nó không thay thế:
+The publication registry is event-delivery infrastructure. It does not replace:
 
-- Nhật ký nghiệp vụ về đơn hàng/hóa đơn đã được quyết định.
-- Bảng idempotency của từng consumer.
-- Audit trail theo yêu cầu tuân thủ hoặc đối soát.
-- Observability với trace, log và metrics có retention riêng.
+- Business logs of finalized orders/invoices.
+- Per-consumer idempotency tables.
+- Audit trails required for compliance or reconciliation.
+- Observability with traces, logs, and metrics carrying their own retention.
 
-Nếu chọn `DELETE`, dữ liệu publication completed không còn, nhưng dữ liệu nghiệp vụ cần thiết vẫn phải được lưu ở nơi phù hợp. Nếu chọn `ARCHIVE`, vẫn cần xác định retention và phương án truy vấn/backup cho vùng archive.
+If `DELETE` is chosen, completed publication rows disappear, yet essential business records must still persist elsewhere. If `ARCHIVE` is chosen, still define retention and query/backup plans for the archive area.
 
-## 9. Khi không thể completion: FAILED, retry và ABANDONED
+## 9. When completion is impossible: FAILED, retry, and ABANDONED
 
-Không phải publication nào cũng kết thúc thành công ngay lần đầu:
+Not every publication finishes successfully on the first try:
 
 ```text
 E-101 → billing publication:
    PUBLISHED → PROCESSING → FAILED → RESUBMITTED → PROCESSING → COMPLETED
 
 E-101 → email publication:
-   PUBLISHED → PROCESSING → FAILED → ABANDONED (2.2+ nếu policy cho phép)
+   PUBLISHED → PROCESSING → FAILED → ABANDONED (2.2+ if policy allows)
 ```
 
-### 9.1. Resubmit publication lỗi
+### 9.1. Resubmitting failed publications
 
-Từ Spring Modulith 2.0, ứng dụng có thể sử dụng `FailedEventPublications` cùng `ResubmissionOptions`. Một ví dụ vận hành đơn giản:
+Since Spring Modulith 2.0, applications can use `FailedEventPublications` with `ResubmissionOptions`. A simple operational example:
 
 ```java
 package com.example.shop;
@@ -589,21 +589,21 @@ class FailedPublicationRecovery {
     }
 
     void retryFailed() {
-        // Chỉ gọi từ một job/đường quản trị có giới hạn tần suất phù hợp.
+        // Invoke only from a properly rate-limited admin endpoint or job.
         failed.resubmit(ResubmissionOptions.defaults());
     }
 }
 ```
 
-Không nên tự gọi `retryFailed()` trong mọi request HTTP; số lượng publication lỗi lớn có thể gây tải cao hoặc làm trầm trọng thêm sự cố. Với production cần điều chỉnh `ResubmissionOptions` (batch size, max in-flight, min age, filter) theo mức chịu tải và số lần thử, tránh lặp vô hạn với lỗi cố định.
+Never call `retryFailed()` inside arbitrary HTTP requests; large failed backlogs can spike load or worsen an outage. In production, tune `ResubmissionOptions` (batch size, max in-flight, min age, filters) to match load capacity and attempt budgets, avoiding infinite loops on permanent errors.
 
-API `IncompleteEventPublications` vẫn hữu ích trong các phiên bản cũ. Tuy nhiên, trong API Spring Modulith 2.2, abstraction này đã được đánh dấu **deprecated** cho kế hoạch loại bỏ sau này. Khi nhắm phiên bản mới, nên ưu tiên các API `FailedEventPublications`/`CompletedEventPublications`/`AbandonedEventPublications` phù hợp mục tiêu, và kiểm tra lại release notes trước nâng cấp.
+The `IncompleteEventPublications` API remains useful in older releases. However, in Spring Modulith 2.2, that abstraction is marked **deprecated** for future removal. When targeting newer releases, prefer `FailedEventPublications`/`CompletedEventPublications`/`AbandonedEventPublications` as appropriate, and review release notes before upgrading.
 
-### 9.2. Staleness không tự bật mặc định
+### 9.2. Staleness is not enabled by default
 
-Từ 2.0 có **Staleness Monitor**: những publication ở `PUBLISHED`, `PROCESSING` hoặc `RESUBMITTED` vượt ngưỡng thời gian đã cấu hình có thể được đánh dấu `FAILED` để tiến hành hồi phục. Các ngưỡng `spring.modulith.events.staleness.published`, `processing` và `resubmitted` mặc định bằng zero; nếu cả ba vẫn zero thì monitor không tự chạy đánh dấu lỗi.
+Since 2.0, the **Staleness Monitor** can mark publications stuck in `PUBLISHED`, `PROCESSING`, or `RESUBMITTED` past configured durations as `FAILED` for recovery. The thresholds `spring.modulith.events.staleness.published`, `processing`, and `resubmitted` default to zero; if all three stay zero, the monitor does not automatically mark failures.
 
-Ví dụ cấu hình **chỉ để minh họa**:
+**Illustrative** configuration example:
 
 ```properties
 spring.modulith.events.staleness.published=PT10M
@@ -612,23 +612,23 @@ spring.modulith.events.staleness.resubmitted=PT10M
 spring.modulith.events.staleness.check-interval=PT1M
 ```
 
-Ngưỡng phải lớn hơn thời gian xử lý hợp lệ của listener. Nếu một listener thường xử lý 45 phút mà đặt `processing=PT5M`, monitor có thể đánh dấu FAILED trong khi công việc thực tế vẫn đang chạy; resubmit sớm có nguy cơ **xử lý đồng thời** và tạo side effect lặp.
+Thresholds must exceed the listener's legitimate runtime. If a listener normally takes 45 minutes and `processing=PT5M` is configured, the monitor may mark it `FAILED` while work is still running; early resubmission risks **concurrent execution** and duplicate side effects.
 
-### 9.3. ABANDONED: từ bỏ có chủ đích (2.2+)
+### 9.3. ABANDONED: intentional abandonment (2.2+)
 
-Trong Spring Modulith 2.2, `AbandonPolicy` có thể quyết định publication đang lỗi sẽ chuyển sang `ABANDONED` thay vì tiếp tục xuất hiện trong nhóm lỗi được resubmit. Framework cũng có thuộc tính:
+In Spring Modulith 2.2, an `AbandonPolicy` can transition a failing publication to `ABANDONED` instead of keeping it in the resubmission pool. The framework also provides:
 
 ```properties
 spring.modulith.events.resubmission.abandon-after-attempts=5
 ```
 
-Ví dụ này đặt ngưỡng theo chính sách giả định; **mặc định là `-1`**, tức không tự từ bỏ theo số attempt nếu không có chính sách riêng. Việc quyết định abandon được đánh giá khi **listener thực sự thất bại**, không tự động áp dụng hồi tố cho mọi bản ghi FAILED trước khi cấu hình được bật.
+This example sets a hypothetical policy limit; **the default is `-1`**, meaning no automatic abandonment by attempt count unless another policy is configured. Abandonment decisions are evaluated when **a listener actually fails**, not applied retroactively to pre-existing `FAILED` records before enabling the setting.
 
-Publication `ABANDONED` không có nghĩa nghiệp vụ đã xong. Cần kênh điều tra, đối soát hoặc bù trừ; chỉ purge những bản abandoned sau khi đã thực hiện quy trình vận hành phù hợp. `AbandonedEventPublications` (2.2+) hỗ trợ xem và quản lý các publication đó.
+An `ABANDONED` publication does not mean business work finished. Provide investigation, reconciliation, or compensation channels; purge abandoned records only after completing the appropriate operational procedure. `AbandonedEventPublications` (2.2+) supports inspecting and managing them.
 
-## 10. Completion không tương đương exactly-once
+## 10. Completion does not equal exactly-once
 
-Giả sử listener gọi cổng thanh toán, cổng đã nhận yêu cầu, rồi process Java crash trước khi registry kịp ghi completion. Khi publication được resubmit, cổng thanh toán có thể nhận yêu cầu **lần thứ hai**.
+Suppose a listener calls a payment gateway, the gateway accepts the request, and then the Java process crashes before the registry records completion. When the publication is resubmitted, the payment gateway may receive the request **a second time**.
 
 ```mermaid
 sequenceDiagram
@@ -636,51 +636,51 @@ sequenceDiagram
     participant L as Listener
     participant X as External payment API
 
-    R->>L: Giao OrderPlaced(E-101)
-    L->>X: Yêu cầu giao dịch (idempotency key = E-101)
-    X-->>L: Đã nhận và thực hiện
-    Note over L,R: Process crash trước khi completion được ghi
-    R->>L: Sau recovery, giao lại E-101
-    L->>X: Yêu cầu lại với cùng idempotency key
-    X-->>L: Trả về kết quả giao dịch đã có
-    L-->>R: Listener hoàn tất, đánh dấu completed
+    R->>L: Deliver OrderPlaced(E-101)
+    L->>X: Request transaction (idempotency key = E-101)
+    X-->>L: Accepted and executed
+    Note over L,R: Process crashes before completion is recorded
+    R->>L: After recovery, redeliver E-101
+    L->>X: Retry with the same idempotency key
+    X-->>L: Return existing transaction result
+    L-->>R: Listener completes, marked completed
 ```
 
-Để xử lý an toàn:
+To handle this safely:
 
-1. **Event ID bất biến:** cùng domain event bị giao lại giữ cùng `eventId`.
-2. **Consumer idempotency:** kiểm tra đã xử lý theo `(listener, eventId)` hoặc khóa nghiệp vụ thích hợp; dùng unique constraint/UPSERT bảo vệ trước race.
-3. **External side effects:** nếu cổng thanh toán/email hỗ trợ idempotency key, gửi cùng key cho những attempt của cùng tác vụ; nếu không, cần chiến lược đối soát.
-4. **Atomic completion khi có thể:** ưu tiên completion cùng transaction với thay đổi database nội bộ; hiểu rõ các trường hợp không dùng chung resource.
-5. **Retry có giới hạn:** theo dõi số attempt và thời gian lỗi; không resubmit không kiểm soát.
+1. **Immutable Event ID:** redelivering the same domain event keeps the same `eventId`.
+2. **Consumer idempotency:** check processed status by `(listener, eventId)` or an appropriate business key; use unique constraints/UPSERTs to guard against races.
+3. **External side effects:** if the payment/email gateway supports idempotency keys, pass the same key across attempts for the same task; otherwise, build reconciliation.
+4. **Atomic completion when possible:** prefer completing within the same transaction as internal database changes; recognize cases that do not share resources.
+5. **Bounded retries:** track attempt counts and error timestamps; never resubmit uncontrollably.
 
-Sự hiện diện của `COMPLETED` không phải một bằng chứng toán học rằng side effect bên ngoài chỉ diễn ra đúng một lần. Nó chứng minh **hạ tầng đã ghi nhận listener thành công theo contract và transaction hiện có**. Exactly-once xuyên hai hệ thống độc lập đòi hỏi cơ chế bổ sung hoặc giới hạn rõ ràng.
+The presence of `COMPLETED` is not mathematical proof an external side effect happened strictly once. It proves **infrastructure recorded listener success per the existing contract and transaction**. Exactly-once across two independent systems requires additional mechanisms or explicitly stated boundaries.
 
-### 10.1. Một publication có thể hoàn tất nhưng workflow vẫn chưa hoàn tất
+### 10.1. A publication can complete while the workflow is still unfinished
 
-Module `notification` có thể chỉ ghi một hàng `outgoing_email` vào outbox và trả về thành công. Khi đó publication từ `OrderPlaced` tới `notification` đã completed vì nhiệm vụ của listener là **xếp hàng gửi email**. Việc SMTP provider thực sự chấp nhận/giao email xảy ra sau đó, theo workflow khác.
+The `notification` module might simply insert an `outgoing_email` row into an outbox and return normally. In that case, the publication from `OrderPlaced` to `notification` completed because the listener's job was **enqueuing the email**. Actual SMTP provider acceptance and delivery happen afterward in a separate workflow.
 
-Nếu hợp đồng listener cam kết “email đã được gửi”, việc chỉ đưa vào hàng chờ chưa đủ. Hãy đặt tên sự kiện, trách nhiệm listener, tiêu chí completion và trạng thái nghiệp vụ sao cho không gây hiểu nhầm.
+If the listener contract promises "the email was sent," merely enqueueing is not enough. Align event names, listener responsibilities, completion criteria, and business statuses so nothing is misleading.
 
-## 11. Quan sát vòng đời đã kết thúc
+## 11. Observing the completed lifecycle
 
-Hệ thống nên theo dõi đủ để biết **publication đang tồn đọng ở đâu và đã kết thúc thế nào**:
+The system should expose enough telemetry to know **where publications are backlogged and how they ended**:
 
-| Chỉ số/tín hiệu đề xuất | Câu hỏi được trả lời | Lưu ý |
+| Suggested metric/signal | Question answered | Note |
 | --- | --- | --- |
-| Số publication `PUBLISHED` | Có bao nhiêu publication đang chờ? | Cần phân biệt traffic bình thường và stuck |
-| Số publication `PROCESSING` | Đang có bao nhiêu listener chạy? | So với số worker và thời gian chạy |
-| Số `FAILED` và tuổi bản ghi lỗi | Có nhiệm vụ nào cần xử lý lại? | Alert theo tuổi và mức nghiêm trọng |
-| Số `ABANDONED` (2.2+) | Có công việc đã bị từ bỏ không? | Cần quy trình xử lý thủ công/bù trừ |
-| Completed latency | Publication mất bao lâu từ publish tới hoàn tất? | Dùng publication/completion date khi được lưu |
-| Completion attempts | Listener mất bao nhiêu lần để thành công? | Có thể chỉ rõ điểm nóng lỗi |
-| Tốc độ tăng completed/archived | Retention có đủ giữ dữ liệu gọn? | Phụ thuộc completion mode |
-| Kết quả job cleanup | Có đang xóa đúng bản completed cũ? | Không dọn nhầm bản chưa xử lý |
-| Lỗi serializer khi recovery | Event cũ có còn đọc được không? | Quan trọng sau deploy/đổi schema |
+| Count of `PUBLISHED` | How many publications are waiting? | Distinguish normal traffic from stuck work |
+| Count of `PROCESSING` | How many listeners are currently running? | Compare against worker capacity and runtime |
+| Count of `FAILED` and error age | Are tasks needing recovery? | Alert by age and severity |
+| Count of `ABANDONED` (2.2+) | Was any work abandoned? | Requires manual/compensation handling |
+| Completion latency | How long from publish to completion? | Use publication/completion dates when persisted |
+| Completion attempts | How many tries did the listener need? | Pinpoints failure hotspots |
+| Completed/archived growth rate | Is retention keeping storage lean? | Depends on completion mode |
+| Cleanup job results | Is it deleting only eligible old completed rows? | Never purge pending work by mistake |
+| Serializer errors on recovery | Are legacy events still readable? | Critical after deploys or schema changes |
 
-Đây là **đề xuất observability của ứng dụng**, không khẳng định Spring Modulith tự phát sẵn mọi metric theo đúng tên bảng trên. Có thể tích hợp Micrometer/Actuator, log và truy vấn registry riêng tùy khả năng phiên bản/deployment.
+These are **application observability suggestions**, not a claim that Spring Modulith automatically emits every metric under these exact names. Integrate Micrometer/Actuator, logs, and custom registry queries as supported by your version and deployment.
 
-### 11.1. Log nên chứa những gì?
+### 11.1. What should logs contain?
 
 ```json
 {
@@ -694,36 +694,36 @@ Hệ thống nên theo dõi đủ để biết **publication đang tồn đọng
 }
 ```
 
-JSON trên là **cấu trúc log giả định do nhóm phát triển thiết kế**; tên trường/ID không phải hợp đồng log mặc định Spring Modulith. `publicationId` là ID hạ tầng, khác `eventId` của domain event. Thêm `correlationId` và `causationId` vào **event contract** nếu hệ thống cần truy vết chuỗi nghiệp vụ qua nhiều module.
+The JSON above is a **hypothetical log structure designed by the development team**; field names and IDs are not a default Spring Modulith log contract. `publicationId` is an infrastructure ID, distinct from the domain event's `eventId`. Include `correlationId` and `causationId` in the **event contract** if end-to-end multi-module tracing is needed.
 
-Không log payload nhạy cảm hoặc token chỉ để điều tra completion; log ID an toàn và kiểm soát retention/truy cập.
+Never log sensitive payloads or tokens just to investigate completion; log safe IDs and enforce log retention and access controls.
 
-## 12. Kiểm thử hoàn tất vòng đời
+## 12. Testing lifecycle completion
 
-Để khẳng định một publication **thực sự được đánh dấu hoàn tất**, unit test listener đơn lẻ là chưa đủ. Cần integration test có transaction nguồn, registry backend và listener thật, đặc biệt nếu đang chọn `in-listener`/`in-interceptor` hoặc `ARCHIVE`.
+To prove a publication is **genuinely marked completed**, unit-testing a listener alone is insufficient. You need integration tests with real source transactions, a registry backend, and real listeners—especially if configuring `in-listener`/`in-interceptor` or `ARCHIVE`.
 
-### 12.1. Ma trận kiểm thử cần có
+### 12.1. Required test matrix
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Source transaction commit; listener thành công | Publication của listener chuyển thành completed hoặc được lưu theo mode |
-| Source transaction rollback | Publication không còn commit để giao sau commit |
-| Listener throw exception | Không có completion thành công; có trạng thái lỗi/chờ phục hồi |
-| Hai listener cùng nhận event, một thành công một lỗi | Chỉ publication của listener thành công hoàn tất |
-| Listener chết giữa xử lý | Có cơ chế phát hiện/tái xử lý theo version, staleness và recovery policy |
-| Retry sau lỗi tạm thời | Cùng event ID; listener idempotent; publication cuối cùng hoàn tất |
-| `UPDATE` | Completed entry còn, có completion date |
-| `DELETE` | Completed entry bị xóa; `CompletedEventPublications` không còn thấy nó |
-| `ARCHIVE` | Completed entry xuất hiện ở archive và có thể đọc qua abstraction phù hợp |
-| Cleanup 30 ngày | Chỉ bản completed đủ cũ bị dọn |
-| `ABANDONED` (2.2+) | Không bị coi completed; loại khỏi vòng resubmit tự động |
-| Sau nâng cấp code/serializer | Publication cũ còn có thể deserialize/recover |
+| Source transaction commits; listener succeeds | Listener's publication transitions to completed or is handled per mode |
+| Source transaction rolls back | No committed publication remains for after-commit delivery |
+| Listener throws exception | No false completion; failure/pending-recovery state observable |
+| Two listeners receive event; one succeeds, one fails | Only the succeeding listener's publication completes |
+| Listener dies mid-processing | Detection/reprocessing works per version, staleness, and recovery policy |
+| Retry after transient error | Same event ID; idempotent listener; publication ultimately completes |
+| `UPDATE` | Completed entry retained with completion date |
+| `DELETE` | Completed entry removed; `CompletedEventPublications` no longer finds it |
+| `ARCHIVE` | Completed entry appears in archive and is readable via appropriate abstraction |
+| 30-day cleanup | Only sufficiently old completed records are purged |
+| `ABANDONED` (2.2+) | Not treated as completed; excluded from automatic resubmission loops |
+| After code/serializer upgrade | Legacy publications still deserialize/recover |
 
-**Tránh test chỉ bằng `Thread.sleep()` cố định.** Vì listener bất đồng bộ, dùng cơ chế chờ có timeout và điều kiện có thể quan sát, rồi kiểm tra registry lẫn side effect.
+**Avoid tests relying solely on fixed `Thread.sleep()`.** Because listeners run asynchronously, wait with a timeout on an observable condition, then inspect both the registry and side effects.
 
-### 12.2. Test idempotency cho phần việc của listener
+### 12.2. Testing idempotency of the listener's work
 
-Từ ví dụ PostgreSQL ở phần 7, một thử nghiệm có thể **gọi trực tiếp phần persistence hai lần** cho cùng event:
+Building on the PostgreSQL example in Section 7, a test can **invoke the persistence layer twice directly** for the same event:
 
 ```java
 package com.example.shop.billing.internal;
@@ -759,83 +759,83 @@ class InvoiceProjectionIdempotencyTests {
 }
 ```
 
-Ví dụ này cần **PostgreSQL/schema/database test thực** theo phần 7 (có thể dùng Testcontainers để dựng môi trường test). Nó kiểm tra tính idempotent của projection, **chưa kiểm tra registry completion**.
+This example requires a **real PostgreSQL/schema/test database** as in Section 7 (Testcontainers can spin up the test environment). It verifies projection idempotency; **it does not yet verify registry completion**.
 
-Một integration test thứ hai phải publish event **trong transaction thật**, đợi listener hoàn tất, rồi đối chiếu kết quả theo completion mode. Nếu chọn `UPDATE`, có thể dùng `CompletedEventPublications.findAll()` để quan sát bản completed còn lưu; nếu chọn `DELETE`, phải dựa vào side effect, trạng thái incomplete và log/telemetry phù hợp vì completed record đã bị xóa.
+A second integration test must publish the event **inside a real transaction**, wait for listener completion, and verify outcomes per completion mode. With `UPDATE`, query `CompletedEventPublications.findAll()` to inspect retained completed records; with `DELETE`, rely on side effects, incomplete-publication queries, and suitable logs/telemetry since completed records are deleted.
 
-### 12.3. Kiểm chứng độ nguyên tử
+### 12.3. Verifying atomicity
 
-Để thử `spring.modulith.events.completion=in-listener` trên backend hỗ trợ:
+To test `spring.modulith.events.completion=in-listener` on a supported backend:
 
-1. Gây lỗi ở phần ghi projection trước commit listener: projection không commit và publication không được ghi nhận completed.
-2. Thử listener thành công: projection và completion được ghi cùng transaction khi sử dụng cùng transaction manager/resource theo cấu hình.
-3. Thử ngoại lệ hoặc crash ở các ranh giới khác nhau; xác nhận cơ chế phục hồi không mất công việc.
-4. Lặp lại với `in-interceptor` để hiểu khoảng trống giữa commit listener và commit trạng thái completion.
+1. Induce an error during projection write before listener commit: the projection does not commit and the publication is not marked completed.
+2. Test a succeeding listener: projection and completion persist within the same transaction when sharing the configured transaction manager/resource.
+3. Induce exceptions or crashes at different boundaries; confirm recovery does not lose work.
+4. Repeat with `in-interceptor` to observe the window between listener commit and completion-status commit.
 
-Không nên giả lập crash bằng cách giết tiến trình trên database dùng chung nếu bài test có thể làm hỏng dữ liệu quan trọng; hãy dùng database test riêng và môi trường có thể khôi phục.
+Never simulate crashes by killing processes against a shared database where tests could corrupt vital data; use dedicated test databases and recoverable environments.
 
-## 13. Những lỗi thiết kế và vận hành thường gặp
+## 13. Common design and operational mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tưởng `publishEvent()` return nghĩa mọi listener đã xong | Đọc sai tình trạng xử lý sau commit/async | Quan sát từng publication/side effect |
-| Một listener thành công nên đánh dấu toàn event complete | Bỏ sót publication lỗi của listener khác | Theo dõi theo từng listener đích |
-| Nuốt exception sau khi tạo hóa đơn thất bại | Registry có thể ghi completed giả | Chỉ return thành công khi công việc thực sự xong |
-| Tự `markCompleted` quá sớm | Publication không còn được retry khi nghiệp vụ chưa xong | Để framework quản lý completion của listener |
-| Dùng `DELETE` nhưng đòi query lịch sử completed | Không có record để truy vấn | Chọn `UPDATE`/`ARCHIVE` hoặc audit riêng |
-| Dùng `UPDATE`/`ARCHIVE` nhưng không có retention | Registry/archive tăng không giới hạn | Job dọn theo completion date và chính sách |
-| Xóa mọi publication cũ theo publication date | Có nguy cơ xóa cả công việc chưa xử lý | Chỉ dọn completed/abandoned theo chính sách |
-| Gộp `ABANDONED` vào `COMPLETED` | Báo cáo sai mức độ hoàn thành nghiệp vụ | Giữ hai trạng thái và quy trình riêng |
-| Cấu hình staleness quá ngắn | Resubmit khi listener vẫn đang làm | Dùng ngưỡng theo worst-case runtime |
-| Bật resubmit khi startup trên nhiều node mà không xem concurrency | Nhiều instance có thể xử lý cạnh tranh | Kiểm soát resubmission, cluster policy và idempotency |
-| Coi registry là cơ chế exactly-once cho API ngoài | Dễ gửi email/thanh toán lặp | Dùng idempotency, outbox/đối soát |
-| Đổi class/serializer làm bản ghi cũ không đọc được | Khó resubmit publication lịch sử | Kiểm thử backward compatibility trên registry |
-| Chỉ test method listener rồi khẳng định completion | Không kiểm chứng registry/transaction | Integration test có DB, commit/rollback và chế độ lưu |
+| Assuming `publishEvent()` return means all listeners finished | Misreads post-commit/async processing status | Observe each publication and side effect |
+| Marking the entire event complete because one listener succeeded | Drops failing publications of other listeners | Track per target listener |
+| Swallowing exceptions after invoice creation fails | Registry may falsely mark completed | Return normally only when work actually succeeds |
+| Manually calling `markCompleted` too early | Publication can no longer retry unfinished business work | Let framework manage listener completion |
+| Choosing `DELETE` while expecting completed-history queries | No records remain to query | Use `UPDATE`/`ARCHIVE` or separate audit logs |
+| Using `UPDATE`/`ARCHIVE` without retention | Registry/archive grows unboundedly | Schedule cleanup by completion date and policy |
+| Deleting old publications by publication date | Risks deleting still-pending work | Purge only completed/abandoned per policy |
+| Grouping `ABANDONED` into `COMPLETED` | Overstates business completion rates | Keep both states and workflows separate |
+| Setting staleness thresholds too short | Resubmits while listener is still legitimately running | Set thresholds above worst-case runtime |
+| Enabling startup resubmission across nodes without concurrency checks | Multiple instances compete and duplicate work | Control resubmission, cluster policy, and idempotency |
+| Treating the registry as exactly-once for external APIs | Risks duplicate emails/payments | Use idempotency keys, outboxes, or reconciliation |
+| Changing classes/serializers making legacy records unreadable | Historical publications cannot be resubmitted | Test backward compatibility against persisted registry data |
+| Testing only the listener method and claiming completion | Fails to verify registry and transactions | Write integration tests with DB, commit/rollback, and completion modes |
 
-## 14. Bài thực hành: kết thúc vòng đời của một publication
+## 14. Hands-on exercise: completing a publication's lifecycle
 
-**Bối cảnh:** một ứng dụng đặt hàng có module `order` phát `OrderPlaced` tới hai module `billing` và `notification`. Registry đã lưu được publication cho từng transactional listener. Ban đầu, `billing` xử lý thành công nhưng `notification` lỗi khi gửi email.
+**Context:** an ordering application has `order` emitting `OrderPlaced` to `billing` and `notification`. The registry stores publications for each transactional listener. Initially, `billing` succeeds while `notification` fails to send the email.
 
-### Nhiệm vụ
+### Tasks
 
-1. Vẽ sơ đồ **hai publication** của cùng event và điền trạng thái riêng cho từng bản sau lần giao đầu tiên.
-2. Cho listener `billing` lưu projection trong database và đưa `eventId` vào unique key để chống tạo bản ghi trùng.
-3. Bật `completion-mode=update` và kiểm tra rằng publication thành công có completion date; publication lỗi không được coi là completed.
-4. Dùng `FailedEventPublications` với policy phù hợp để xử lý lại publication của `notification` khi lỗi là tạm thời.
-5. Thử chuyển sang `completion-mode=delete` rồi giải thích vì sao không còn query được completed history.
-6. Thử `completion-mode=archive` ở môi trường hỗ trợ, xác nhận bản completed rời kho active nhưng còn truy vấn qua abstraction completed.
-7. Đề xuất retention cho completed publications, ví dụ 30 ngày, và thiết kế job dọn không ảnh hưởng publication chưa hoàn tất.
-8. Với Spring Modulith 2.2+, giả lập lỗi không thể phục hồi và đề xuất cách dùng `ABANDONED`, cơ chế cảnh báo và đối soát.
-9. Giải thích tại sao “notification publication completed” không nhất thiết đồng nghĩa email được giao đến hộp thư người nhận nếu listener chỉ đẩy yêu cầu sang SMTP provider.
+1. Draw a diagram showing **two publications** of the same event and label each publication's individual state after the initial delivery attempt.
+2. Have `billing`'s listener save a projection in the database using `eventId` in a unique key to prevent duplicate records.
+3. Enable `completion-mode=update` and verify the succeeded publication has a completion date while the failing one is not marked completed.
+4. Use `FailedEventPublications` with an appropriate policy to reprocess `notification`'s publication when the outage is transient.
+5. Switch to `completion-mode=delete` and explain why completed history can no longer be queried.
+6. Test `completion-mode=archive` in a supporting environment, verifying completed records leave active storage yet remain queryable via the completed abstraction.
+7. Propose a retention policy for completed publications (e.g., 30 days) and design a cleanup job that never touches incomplete publications.
+8. On Spring Modulith 2.2+, simulate an unrecoverable error and propose how to use `ABANDONED`, alerting, and reconciliation.
+9. Explain why "notification publication completed" does not necessarily mean the email reached the recipient's inbox if the listener merely handed the request to an SMTP provider.
 
-### Gợi ý đối chiếu
+### Reference check
 
-Sau lần xử lý đầu, có thể là `P-billing = COMPLETED`, `P-notification = FAILED`. Nếu notification retry thành công, publication của nó mới đạt `COMPLETED`. Với `UPDATE` giữ bản completed; `DELETE` xóa bản completed; `ARCHIVE` chuyển bản completed sang archive. `ABANDONED` là quyết định từ bỏ retry, **không phải** trạng thái hoàn thành thành công. Một bản completed không chứng minh business workflow của toàn đơn hàng đã hoàn tất.
+After the first pass, you may have `P-billing = COMPLETED` and `P-notification = FAILED`. Only once `notification` retries successfully does its publication reach `COMPLETED`. `UPDATE` retains completed records; `DELETE` deletes them; `ARCHIVE` moves them to archive storage. `ABANDONED` represents a decision to stop retrying, **not** successful completion. One completed publication does not prove the entire order's business workflow has completed.
 
-## 15. Checklist triển khai kết thúc vòng đời an toàn
+## 15. Checklist for safely ending the publication lifecycle
 
-- [ ] Xác định rõ completion có nghĩa là gì đối với **từng listener**.
-- [ ] Có Event Publication Registry persistence và transaction nguồn nếu cần độ tin cậy.
-- [ ] Hiểu version Spring Modulith đang dùng: 1.x, 2.0 lifecycle hay 2.2 có `ABANDONED`.
-- [ ] Có cơ chế phân biệt `PUBLISHED`, `PROCESSING`, `FAILED`, `COMPLETED`, `RESUBMITTED` và `ABANDONED` khi được hỗ trợ.
-- [ ] Listener chỉ return thành công khi đạt đúng trách nhiệm; exception không bị nuốt.
-- [ ] Chọn `completion-mode` (`UPDATE`/`DELETE`/`ARCHIVE`) theo yêu cầu audit và retention.
-- [ ] Hiểu `completion=in-listener`/`in-interceptor` và tính nguyên tử với resource thật.
-- [ ] Có idempotency theo `eventId`/consumer hoặc business key cho mọi side effect có thể lặp.
-- [ ] Recovery, staleness và resubmission được cấu hình có giới hạn; không mặc định auto retry đã bật.
-- [ ] Không coi `ABANDONED` là thành công; có đường xử lý và đối soát riêng.
-- [ ] Có retention job chỉ dọn dữ liệu đủ điều kiện, xét đúng **completion date**.
-- [ ] Có quan sát latency, số attempts, tồn đọng và lỗi serialize/replay.
-- [ ] Integration test bao phủ commit, rollback, listener failure, duplicate delivery, cleanup và schema cũ.
-- [ ] Tài liệu nêu ranh giới giữa hoàn tất **publication** và hoàn tất **nghiệp vụ end-to-end**.
+- [ ] Clearly define what completion means for **each listener**.
+- [ ] Configure Event Publication Registry persistence and source transactions when reliability is required.
+- [ ] Know which Spring Modulith version is running: 1.x, 2.0 lifecycle, or 2.2 with `ABANDONED`.
+- [ ] Distinguish `PUBLISHED`, `PROCESSING`, `FAILED`, `COMPLETED`, `RESUBMITTED`, and `ABANDONED` where supported.
+- [ ] Listeners return normally only when fulfilling their responsibility; exceptions are not swallowed.
+- [ ] Choose `completion-mode` (`UPDATE`/`DELETE`/`ARCHIVE`) matching audit and retention needs.
+- [ ] Understand `completion=in-listener`/`in-interceptor` and atomicity with real resources.
+- [ ] Enforce idempotency by `eventId`/consumer or business key for all repeatable side effects.
+- [ ] Bound recovery, staleness, and resubmission; never assume automatic retries are enabled by default.
+- [ ] Never treat `ABANDONED` as success; provide dedicated handling and reconciliation.
+- [ ] Run retention jobs purging only eligible records using **completion date**.
+- [ ] Monitor latency, attempt counts, backlogs, and serialization/replay errors.
+- [ ] Cover commit, rollback, listener failure, duplicate delivery, cleanup, and legacy schemas in integration tests.
+- [ ] Document the boundary between **publication** completion and **end-to-end business** completion.
 
-**Kết luận:** trong Spring Modulith, kết thúc vòng đời publication là việc ghi nhận một **listener cụ thể** đã xử lý thành công một event và quản lý dấu vết sau đó. `UPDATE`, `DELETE` và `ARCHIVE` quyết định số phận bản ghi hoàn tất; `FAILED`/`RESUBMITTED`/`ABANDONED` xử lý những nhánh không thành công theo chính sách. Thiết kế completion đúng phải đi cùng transaction, idempotency, retry, quan sát và retention để application events vừa giảm phụ thuộc giữa module vừa được giao đáng tin cậy.
+**Conclusion:** in Spring Modulith, ending the publication lifecycle means recording that a **specific listener** successfully processed an event and managing the resulting trace afterward. `UPDATE`, `DELETE`, and `ARCHIVE` govern the fate of completed records; `FAILED`/`RESUBMITTED`/`ABANDONED` handle unsuccessful branches by policy. Proper completion design must pair with transactions, idempotency, retries, observability, and retention so application events both reduce module coupling and deliver reliably.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith Reference — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): Event Publication Registry, publication lifecycle, completion modes và quản lý publication.
-- [Spring Modulith Reference — Configuration Properties](https://docs.spring.io/spring-modulith/reference/appendix.html): `spring.modulith.events.completion-mode`, `completion`, staleness, republish và abandon.
-- [Spring Modulith API — CompletedEventPublications](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/CompletedEventPublications.html): `findAll()` và `deletePublicationsOlderThan(Duration)`.
-- [Spring Modulith API — FailedEventPublications](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/FailedEventPublications.html): resubmit các publication lỗi từ 2.0.
-- [Spring Modulith API — AbandonedEventPublications](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/AbandonedEventPublications.html): xem và dọn publication từ bỏ trong 2.2+.
-- [Spring Framework Reference — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener`, commit/rollback và fallback.
+- [Spring Modulith Reference — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): Event Publication Registry, publication lifecycle, completion modes, and publication management.
+- [Spring Modulith Reference — Configuration Properties](https://docs.spring.io/spring-modulith/reference/appendix.html): `spring.modulith.events.completion-mode`, `completion`, staleness, republish, and abandon.
+- [Spring Modulith API — CompletedEventPublications](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/CompletedEventPublications.html): `findAll()` and `deletePublicationsOlderThan(Duration)`.
+- [Spring Modulith API — FailedEventPublications](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/FailedEventPublications.html): resubmitting failed publications since 2.0.
+- [Spring Modulith API — AbandonedEventPublications](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/AbandonedEventPublications.html): inspecting and purging abandoned publications in 2.2+.
+- [Spring Framework Reference — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener`, commit/rollback, and fallback.

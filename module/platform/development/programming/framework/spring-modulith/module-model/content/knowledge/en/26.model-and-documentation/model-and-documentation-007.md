@@ -1,14 +1,14 @@
-# Kiểm tra tài liệu sau khi đổi package
+# Verifying Documentation After Renaming Packages
 
-Đổi tên package của một application module có thể làm thay đổi nhiều hơn các câu lệnh `package` và `import`. Spring Modulith suy ra mô hình module từ cấu trúc package, package metadata và các tham chiếu kiểu Java. Vì vậy, sau khi refactor package, cần kiểm tra lại module nào được phát hiện, module identifier nào đang được dùng, các dependency còn hợp lệ hay không và tài liệu kiến trúc được sinh ra có phản ánh cấu trúc mới không.
+Renaming an application module's package can affect more than `package` and `import` statements. Spring Modulith infers the module model from package structure, package metadata, and Java type references. Therefore, after refactoring packages, you need to re-verify which modules are detected, which module identifiers are in use, whether dependencies are still valid, and whether generated architecture documentation reflects the new structure.
 
-Tài liệu được tạo trước khi refactor có thể tiếp tục chứa tên package cũ, tên module cũ hoặc các cạnh dependency không còn đúng. `ApplicationModules.verify()` kiểm tra quy tắc kiến trúc của mô hình hiện tại; `Documenter` tạo lại các tài liệu từ mô hình đó. Hai bước có mục tiêu khác nhau và nên được thực hiện cùng nhau sau khi đổi package.
+Documentation generated prior to refactoring may continue to contain old package names, old module names, or outdated dependency edges. `ApplicationModules.verify()` checks architectural rules against the current model; `Documenter` regenerates documentation from that model. The two steps serve different goals and should be performed together after renaming packages.
 
-Trong `SPRING_MODULITH_MODULE_MODEL`, bài học này trình bày quy trình kiểm tra sau package rename: xác nhận module detection, metadata, identifier, dependency, Spring component scan, sinh lại tài liệu và review các thay đổi trước khi chấp nhận refactor.
+Within `SPRING_MODULITH_MODULE_MODEL`, this lesson presents the verification workflow after a package rename: confirming module detection, metadata, identifiers, dependencies, Spring component scanning, regenerating documentation, and reviewing changes before accepting the refactor.
 
-## 1. Vì sao đổi package ảnh hưởng tới tài liệu module?
+## 1. Why Does Renaming Packages Affect Module Documentation?
 
-Spring Modulith sử dụng package structure để xác định ranh giới application module và phân loại package API hoặc internal. Ví dụ, ứng dụng có root package `com.example.shop`:
+Spring Modulith uses package structure to define application module boundaries and classify API or internal packages. For example, an application with root package `com.example.shop`:
 
 ```text
 com.example.shop
@@ -22,48 +22,48 @@ com.example.shop
     └── internal
 ```
 
-Theo cách phát hiện module mặc định, các package con trực tiếp của root package có thể được nhận diện là application module. Module `inventory` có base package `com.example.shop.inventory` và identifier mặc định thường là `inventory`.
+Under default module detection, direct subpackages of the root package can be recognized as application modules. The `inventory` module has base package `com.example.shop.inventory` and its default identifier is typically `inventory`.
 
-Giả sử nhóm đổi package:
+Suppose the team renames the package:
 
 ```text
 com.example.shop.inventory
 ```
 
-thành:
+to:
 
 ```text
 com.example.shop.stock
 ```
 
-Thay đổi này có thể ảnh hưởng đến:
+This change can affect:
 
-- Package declaration và các import trong source code.
-- Package gốc mà Spring Modulith dùng để phát hiện module.
-- Module identifier mặc định nếu identifier được suy ra từ tên package.
-- `allowedDependencies` và named-interface dependency tham chiếu identifier cũ.
-- Vị trí và nội dung `package-info.java` chứa `@ApplicationModule` hoặc `@NamedInterface`.
-- Component scan nếu package mới nằm ngoài phạm vi scan của ứng dụng.
-- Tên package hiển thị trong module model, sơ đồ và module canvas.
-- Các tài liệu thủ công hoặc ví dụ code còn ghi package cũ.
+- `package` declarations and `import` statements in source code.
+- The root package Spring Modulith uses to detect the module.
+- The default module identifier if the identifier is derived from the package name.
+- `allowedDependencies` and named-interface dependencies referencing the old identifier.
+- The location and content of `package-info.java` containing `@ApplicationModule` or `@NamedInterface`.
+- Component scanning if the new package falls outside the application's scan scope.
+- Package names displayed in the module model, diagrams, and module canvases.
+- Manual documentation or code examples still mentioning the old package.
 
-Do đó, một lần đổi package chỉ hoàn tất khi source, module model, dependency metadata và tài liệu đều nhất quán.
+Thus, a package rename is only complete when source code, the module model, dependency metadata, and documentation are all consistent.
 
-## 2. Phân biệt các loại tên trước khi refactor
+## 2. Distinguishing Types of Names Before Refactoring
 
-Trước khi đổi package, ghi nhận ba giá trị riêng biệt:
+Before renaming packages, record three distinct values:
 
-| Khái niệm | Ví dụ trước refactor | Vai trò |
+| Concept | Example before refactor | Role |
 |---|---|---|
-| Base package | `com.example.shop.inventory` | Namespace Java của module |
-| Module identifier | `inventory` | Tên logic dùng trong mô hình và dependency metadata |
-| Display name | `Inventory Management` | Nhãn dành cho người đọc trong tài liệu |
+| Base package | `com.example.shop.inventory` | Java namespace of the module |
+| Module identifier | `inventory` | Logical name used in the model and dependency metadata |
+| Display name | `Inventory Management` | Human-readable label in documentation |
 
-Nếu không có `id` tường minh, identifier mặc định có thể được suy ra từ tên module/package. Vì vậy, đổi package từ `inventory` sang `stock` có thể làm identifier mặc định đổi theo.
+Without an explicit `id`, the default identifier may be derived from the module/package name. Consequently, renaming the package from `inventory` to `stock` may change the default identifier as well.
 
-Display name là metadata trình bày. Nếu khai báo `displayName = "Inventory Management"`, nhãn này có thể giữ nguyên khi package đổi. Nhưng giữ display name không tự giữ module identifier. Nếu consumer đang tham chiếu identifier `inventory`, hãy quyết định có cần khai báo `id = "inventory"` để giữ danh tính logic hay không.
+Display name is presentation metadata. If `displayName = "Inventory Management"` is declared, that label can stay unchanged when the package changes. However, keeping the display name does not preserve the module identifier. If consumers reference the identifier `inventory`, decide whether declaring `id = "inventory"` is needed to preserve the logical identity.
 
-Ví dụ sau refactor:
+Example after refactoring:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -73,11 +73,11 @@ Ví dụ sau refactor:
 package com.example.shop.stock;
 ```
 
-Ở đây base package đã đổi thành `com.example.shop.stock`, identifier vẫn là `inventory` và display name vẫn là `Inventory Management`. Thuộc tính `id` cần phiên bản Spring Modulith có hỗ trợ; hãy kiểm tra phiên bản dependency của dự án trước khi dùng.
+Here the base package changed to `com.example.shop.stock`, the identifier remains `inventory`, and the display name remains `Inventory Management`. The `id` attribute requires a Spring Modulith version that supports it; check your project's dependency version before using it.
 
-## 3. Xác nhận root package và module detection
+## 3. Confirming Root Package and Module Detection
 
-`ApplicationModules` tạo mô hình từ lớp ứng dụng được truyền vào:
+`ApplicationModules` creates the model from the passed application class:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -86,34 +86,34 @@ ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 modules.forEach(System.out::println);
 ```
 
-Trước và sau package rename, hãy xác nhận `ShopApplication` vẫn nằm ở root package phù hợp và các module vẫn được phát hiện theo chiến lược dự án đang sử dụng.
+Before and after renaming packages, confirm that `ShopApplication` remains in an appropriate root package and modules are still detected under the strategy the project uses.
 
-### Trường hợp chỉ đổi package module con
+### When only a child module package is renamed
 
-Nếu `ShopApplication` vẫn ở `com.example.shop` và module được chuyển từ `com.example.shop.inventory` sang `com.example.shop.stock`, module mới vẫn nằm dưới root package. Với chiến lược phát hiện module dựa trên package con trực tiếp, nó vẫn có thể được phát hiện như một module; tên mặc định có thể đổi theo package mới.
+If `ShopApplication` stays in `com.example.shop` and the module moves from `com.example.shop.inventory` to `com.example.shop.stock`, the new module still resides under the root package. With a detection strategy based on direct subpackages, it can still be detected as a module; the default name may change to match the new package.
 
-### Trường hợp di chuyển module ra ngoài root package
+### When a module is moved outside the root package
 
-Nếu module được chuyển thành `com.example.stock`, nó không còn là package con của `com.example.shop`. Với cấu hình discovery dựa trên root package cũ, module có thể không còn được phát hiện trong mô hình.
+If the module is moved to `com.example.stock`, it is no longer a subpackage of `com.example.shop`. With discovery configured around the old root package, the module may no longer be detected in the model.
 
-Khi đó cần xem lại thiết kế root package, vị trí lớp `@SpringBootApplication` và detection strategy. Không nên chỉ sửa tài liệu để ghi nhận package mới trong khi module đã biến mất khỏi mô hình.
+In that case, revisit the root package design, the location of the `@SpringBootApplication` class, and the detection strategy. Do not merely update documentation to mention the new package while the module has disappeared from the model.
 
-### Trường hợp dùng explicit module detection
+### When using explicit module detection
 
-Nếu dự án sử dụng chiến lược `explicitly-annotated`, hãy xác nhận package mới vẫn có metadata `@ApplicationModule` cần thiết để được phát hiện. Việc di chuyển source mà bỏ quên `package-info.java` có thể khiến module không còn xuất hiện như mong đợi.
+If the project uses the `explicitly-annotated` strategy, confirm that the new package still carries the required `@ApplicationModule` metadata to be detected. Moving sources while forgetting `package-info.java` can cause the module to stop appearing as expected.
 
-## 4. Di chuyển `package-info.java` cùng package
+## 4. Moving `package-info.java` Along with the Package
 
-Package metadata là một phần của mô hình kiến trúc. Khi đổi package, cần di chuyển và cập nhật mọi file `package-info.java` tương ứng.
+Package metadata is part of the architectural model. When renaming packages, move and update every corresponding `package-info.java` file.
 
-Ví dụ trước refactor:
+Example before refactoring:
 
 ```text
 src/main/java/com/example/shop/inventory/package-info.java
 src/main/java/com/example/shop/inventory/spi/package-info.java
 ```
 
-Metadata module:
+Module metadata:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -122,14 +122,14 @@ Metadata module:
 package com.example.shop.inventory;
 ```
 
-Metadata named interface:
+Named interface metadata:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.example.shop.inventory.spi;
 ```
 
-Sau khi chuyển sang `com.example.shop.stock`, các file metadata phải khai báo package mới:
+After moving to `com.example.shop.stock`, the metadata files must declare the new package:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -144,25 +144,25 @@ package com.example.shop.stock;
 package com.example.shop.stock.spi;
 ```
 
-Kiểm tra cả package gốc và package con. Nếu `package-info.java` vẫn khai báo tên cũ, metadata có thể không gắn với package mà nhóm định expose.
+Check both the root package and subpackages. If `package-info.java` still declares the old name, the metadata may not attach to the package the team intends to expose.
 
-## 5. Kiểm tra Named Interface sau khi đổi package
+## 5. Checking Named Interfaces After Renaming Packages
 
-Tên named interface và package chứa nó là hai giá trị khác nhau. Ví dụ, package `com.example.shop.inventory.spi` được công bố bằng tên `spi`:
+A named interface name and the package containing it are two different values. For example, package `com.example.shop.inventory.spi` is exposed under the name `spi`:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.example.shop.inventory.spi;
 ```
 
-Sau khi đổi package thành `com.example.shop.stock.spi`, tên named interface vẫn có thể là `spi`:
+After renaming the package to `com.example.shop.stock.spi`, the named interface name can still remain `spi`:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.example.shop.stock.spi;
 ```
 
-Nếu module identifier được giữ là `inventory`, consumer tiếp tục dùng:
+If the module identifier is kept as `inventory`, consumers continue to use:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -171,7 +171,7 @@ Nếu module identifier được giữ là `inventory`, consumer tiếp tục d�
 package com.example.shop.order;
 ```
 
-Nếu identifier mặc định đổi thành `stock`, consumer cần tham chiếu identifier mới:
+If the default identifier changes to `stock`, consumers must reference the new identifier:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -180,19 +180,19 @@ Nếu identifier mặc định đổi thành `stock`, consumer cần tham chiế
 package com.example.shop.order;
 ```
 
-Khi review, xác nhận ba phần khớp nhau:
+During review, confirm that three elements match:
 
-1. Provider có `@NamedInterface("spi")` trên package mới.
-2. Consumer tham chiếu đúng module identifier.
-3. Tên sau dấu `::` khớp chính xác với tên named interface được công bố.
+1. The provider has `@NamedInterface("spi")` on the new package.
+2. Consumers reference the correct module identifier.
+3. The name after `::` matches the exposed named interface name exactly.
 
-Đừng đổi tên named interface chỉ vì package Java đổi tên nếu hợp đồng logic của nhóm API không thay đổi.
+Do not rename a named interface solely because the Java package was renamed if the logical contract of that API group has not changed.
 
-## 6. Kiểm tra `allowedDependencies` và các tham chiếu module
+## 6. Checking `allowedDependencies` and Module References
 
-`allowedDependencies` dùng module identifier, không dùng fully qualified package name. Khi package rename làm identifier mặc định thay đổi, các consumer cần được cập nhật.
+`allowedDependencies` uses module identifiers, not fully qualified package names. When a package rename changes the default identifier, consumers must be updated.
 
-Ví dụ trước refactor:
+Example before refactoring:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -201,7 +201,7 @@ Ví dụ trước refactor:
 package com.example.shop.order;
 ```
 
-Nếu provider đổi identifier từ `inventory` thành `stock`, consumer cần đổi thành:
+If the provider changes its identifier from `inventory` to `stock`, the consumer needs to update to:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -210,49 +210,49 @@ Nếu provider đổi identifier từ `inventory` thành `stock`, consumer cần
 package com.example.shop.order;
 ```
 
-Nếu provider khai báo `id = "inventory"` để giữ identifier, consumer tiếp tục dùng `inventory`.
+If the provider declares `id = "inventory"` to keep the identifier, the consumer continues to use `inventory`.
 
-Hãy tìm các tham chiếu không chỉ trong `allowedDependencies`, mà còn trong:
+Search for references not only in `allowedDependencies`, but also in:
 
-- Các chuỗi `module::interface`.
-- Test hoặc helper gọi `getModuleByName(...)`.
-- Script, cấu hình hoặc công cụ nội bộ tham chiếu module identifier.
-- Tài liệu kiến trúc, sơ đồ và ví dụ code.
+- `module::interface` strings.
+- Tests or helpers calling `getModuleByName(...)`.
+- Scripts, configurations, or internal tools referencing module identifiers.
+- Architecture documentation, diagrams, and code examples.
 
-Không thay thế hàng loạt chuỗi `inventory` bằng `stock` mà không phân loại. Một số vị trí là package path, một số là module identifier, một số là display name hoặc thuật ngữ nghiệp vụ. Chúng có thể cần giá trị khác nhau sau refactor.
+Do not blindly replace every occurrence of `inventory` with `stock` without classifying them. Some occurrences are package paths, some are module identifiers, and some are display names or domain terms. They may require different values after refactoring.
 
-## 7. Kiểm tra Java references và package imports
+## 7. Checking Java References and Package Imports
 
-IDE refactoring hoặc compiler có thể giúp cập nhật các tham chiếu kiểu Java. Sau khi đổi package, kiểm tra:
+IDE refactoring or the compiler can help update Java type references. After renaming packages, check:
 
-- `package` declaration của mọi lớp đã chuyển.
-- Các câu lệnh `import` trong consumer.
-- Fully qualified class name được dùng trực tiếp trong annotation hoặc cấu hình.
-- Generic type, method parameter, return type và inheritance.
-- Test fixture, test slice và cấu hình test tham chiếu package cũ.
-- Resource path hoặc file cấu hình được đặt theo package nếu dự án có sử dụng.
+- `package` declarations of all moved classes.
+- `import` statements in consumers.
+- Fully qualified class names used directly in annotations or configurations.
+- Generic types, method parameters, return types, and inheritance.
+- Test fixtures, test slices, and test configurations referencing the old package.
+- Resource paths or package-aligned configuration files if used by the project.
 
-Ví dụ import cũ:
+Example old import:
 
 ```java
 import com.example.shop.inventory.InventoryAvailability;
 ```
 
-Sau khi chuyển interface sang package mới:
+After moving the interface to the new package:
 
 ```java
 import com.example.shop.stock.InventoryAvailability;
 ```
 
-Nếu identifier vẫn là `inventory`, import Java vẫn dùng package `stock`, trong khi `allowedDependencies` vẫn dùng identifier `inventory`. Đây là ví dụ điển hình cho việc package name và module identifier không thể thay thế nhau.
+If the identifier remains `inventory`, Java imports still use the `stock` package, while `allowedDependencies` still uses the `inventory` identifier. This is a classic illustration of why package names and module identifiers are not interchangeable.
 
-## 8. Kiểm tra Spring component scan
+## 8. Checking Spring Component Scanning
 
-Spring Boot thường quét component từ package chứa lớp `@SpringBootApplication` và các package con. Nếu module chỉ được chuyển giữa các package con của root hiện tại, component scan mặc định thường vẫn bao phủ module mới.
+Spring Boot typically scans components starting from the package containing the `@SpringBootApplication` class and its subpackages. If the module is only moved among subpackages of the existing root, default component scanning usually still covers the new module.
 
-Nhưng nếu module được chuyển ra ngoài package root, bean có thể không còn được quét. Khi đó, Spring context có thể thiếu service, repository hoặc listener dù module model của Spring Modulith đã được cấu hình lại.
+However, if the module is moved outside the root package, beans may no longer be scanned. In that case, the Spring context may miss services, repositories, or listeners even if the Spring Modulith module model has been reconfigured.
 
-Ví dụ lớp ứng dụng:
+Example application class:
 
 ```java
 package com.example.shop;
@@ -265,9 +265,9 @@ public class ShopApplication {
 }
 ```
 
-Nếu module vẫn ở `com.example.shop.stock`, nó vẫn là package con của `com.example.shop`. Nếu chuyển sang `com.example.stock`, hãy đánh giá lại component scan và vị trí root application class. Không nên thêm `@ComponentScan` rộng một cách máy móc; hãy chọn root package phản ánh phạm vi ứng dụng.
+If the module stays at `com.example.shop.stock`, it remains a subpackage of `com.example.shop`. If moved to `com.example.stock`, re-evaluate component scanning and the root application class location. Do not add a broad `@ComponentScan` mechanically; choose a root package that reflects the application's scope.
 
-Sau refactor, dùng context test để xác nhận bean được đăng ký và inject:
+After refactoring, use a context test to confirm beans are registered and injected:
 
 ```java
 @SpringBootTest
@@ -275,16 +275,16 @@ class ApplicationContextTests {
 
     @Test
     void applicationContextStarts() {
-        // Spring phải tạo được context với các bean sau refactor.
+        // Spring must be able to create the context with the beans after refactoring.
     }
 }
 ```
 
-`ApplicationModules.verify()` và Spring context test kiểm tra hai khía cạnh khác nhau: một bên là ranh giới module, bên kia là khả năng khởi tạo bean runtime.
+`ApplicationModules.verify()` and a Spring context test verify two different aspects: one checks module boundaries, while the other verifies runtime bean instantiation.
 
-## 9. Kiểm tra lại module model trước khi sinh tài liệu
+## 9. Re-checking the Module Model Before Generating Documentation
 
-Sau khi cập nhật source và metadata, tạo lại mô hình:
+After updating sources and metadata, rebuild the model:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -293,23 +293,23 @@ ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 modules.forEach(System.out::println);
 ```
 
-So sánh kết quả với cấu trúc dự kiến:
+Compare the output against the expected structure:
 
-| Điều cần kiểm tra | Kết quả mong đợi |
+| Item to verify | Expected result |
 |---|---|
-| Module được phát hiện | Module xuất hiện đúng một lần trong mô hình |
-| Base package | Hiển thị package mới |
-| Logical name/identifier | Giữ nguyên hoặc đổi theo quyết định refactor |
-| Display name | Giữ nhãn nghiệp vụ nếu trách nhiệm module không đổi |
-| Named Interface | Vẫn có đúng tên và package được công bố |
-| Spring beans | Component thuộc module mới được nhận diện |
-| Dependencies | Consumer tham chiếu đúng provider và interface |
+| Detected module | The module appears exactly once in the model |
+| Base package | Displays the new package |
+| Logical name/identifier | Kept or changed per the refactoring decision |
+| Display name | Keeps the business label if module responsibility did not change |
+| Named Interface | Retains the right name and exposed package |
+| Spring beans | Components belonging to the new module are recognized |
+| Dependencies | Consumers reference the right providers and interfaces |
 
-Nếu module không xuất hiện, kiểm tra root package, detection strategy và metadata trước khi sinh tài liệu. Nếu module xuất hiện với identifier mới ngoài dự kiến, xem lại `id` và các dependency references.
+If a module does not appear, inspect the root package, detection strategy, and metadata before generating documentation. If a module appears with an unexpected new identifier, review `id` and dependency references.
 
-## 10. Chạy `ApplicationModules.verify()` sau package rename
+## 10. Running `ApplicationModules.verify()` After Renaming Packages
 
-Đưa kiểm tra kiến trúc vào test:
+Put architecture checks into a test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -324,20 +324,20 @@ class ModularityTests {
 }
 ```
 
-Kiểm tra này giúp phát hiện:
+This check helps catch:
 
-- Dependency cycle phát sinh do thay đổi package hoặc reference.
-- Consumer truy cập package nội bộ chưa được expose.
-- Dependency trực tiếp không nằm trong `allowedDependencies`.
-- Named interface hoặc module identifier được tham chiếu không đúng.
+- Dependency cycles introduced by package or reference changes.
+- Consumers accessing unexposed internal packages.
+- Direct dependencies not listed in `allowedDependencies`.
+- Misreferenced named interfaces or module identifiers.
 
-`verify()` không đánh giá tiêu đề tài liệu có dễ hiểu hay không và cũng không khởi tạo toàn bộ Spring context. Sau khi verification thành công, vẫn cần kiểm tra component scan và tài liệu sinh ra.
+`verify()` does not judge whether documentation titles are readable, nor does it bootstrap the entire Spring context. After verification passes, you still need to check component scanning and generated documentation.
 
-## 11. Sinh lại tài liệu từ module model mới
+## 11. Regenerating Documentation from the New Module Model
 
-Tài liệu được sinh trước package rename phản ánh mô hình tại thời điểm cũ. Sau khi xác nhận mô hình mới, dùng `Documenter` để tạo lại các tài liệu cần thiết.
+Documentation generated before the package rename reflects the model at the earlier point in time. After confirming the new model, use `Documenter` to regenerate the needed documents.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -351,121 +351,121 @@ new Documenter(modules)
         .writeModuleCanvases();
 ```
 
-Các đầu ra có thể gồm sơ đồ module tổng thể, sơ đồ riêng cho từng module và Application Module Canvas. Chúng được tạo từ module model hiện tại, nên package và quan hệ dependency thể hiện trong tài liệu sẽ phản ánh cấu trúc sau refactor.
+Outputs can include the overview module diagram, individual module diagrams, and Application Module Canvases. Because they are generated from the current module model, packages and dependency relationships displayed in the documentation will reflect the post-refactor structure.
 
-Chỉ gọi các phương thức sinh tài liệu sau khi module model đã được kiểm tra. Nếu mô hình vẫn thiếu module hoặc có dependency sai, việc sinh tài liệu có thể tạo ra một sơ đồ nhất quán với mô hình sai đó.
+Only invoke documentation generation methods after the module model has been checked. If the model is still missing modules or has invalid dependencies, generating documentation can produce diagrams that are consistent with that broken model.
 
-## 12. Review tài liệu được sinh và phát hiện nội dung cũ
+## 12. Reviewing Generated Documentation and Spotting Stale Content
 
-Sau khi sinh lại tài liệu, review các đầu ra thay vì giả định việc chạy `Documenter` đã làm sạch mọi dấu vết cũ.
+After regenerating documentation, review the outputs rather than assuming running `Documenter` cleaned up all old traces.
 
-Kiểm tra:
+Check:
 
-- Package cũ còn xuất hiện trong sơ đồ PlantUML hoặc module canvas không?
-- Module có xuất hiện hai lần dưới tên cũ và tên mới không?
-- Dependency arrow có đúng hướng consumer → provider không?
-- Named Interface có tên đúng và nằm dưới đúng module không?
-- Các bean được phân loại API/internal có còn đúng sau khi di chuyển package không?
-- Display name có còn phản ánh trách nhiệm nghiệp vụ không?
-- Các đường dẫn và liên kết trong tài liệu có trỏ tới source/package mới không?
+- Do old packages still appear in PlantUML diagrams or module canvases?
+- Does a module appear twice under both old and new names?
+- Do dependency arrows point in the right consumer → provider direction?
+- Do Named Interfaces have the correct names and sit under the right module?
+- Are beans still classified accurately as API/internal after moving packages?
+- Do display names still reflect business responsibilities?
+- Do paths and links in documentation point to the new source/packages?
 
-Tài liệu cũ có thể còn tồn tại trong output directory hoặc trong thư mục tài liệu được commit, tùy quy trình dự án. Hãy xác định rõ file nào do `Documenter` tạo, file nào được chỉnh thủ công, rồi cập nhật hoặc loại bỏ bản generated stale theo quy trình quản lý tài liệu của repository. Không xóa thủ công các file chưa xác định nguồn gốc.
+Old documentation may remain in the output directory or in committed documentation folders, depending on project workflow. Clearly distinguish which files are created by `Documenter` and which are hand-edited, then update or remove stale generated files according to the repository's documentation management workflow. Do not manually delete files whose origin is unknown.
 
-## 13. So sánh diff trước và sau refactor
+## 13. Comparing Diffs Before and After Refactoring
 
-Git diff giúp nhận ra thay đổi tài liệu ngoài dự kiến:
+Git diff helps spot unexpected documentation changes:
 
 ```bash
 git diff --stat
 git diff -- path/to/generated/module-documentation
 ```
 
-Khi review diff, phân loại thay đổi:
+When reviewing diffs, classify each change:
 
-| Loại thay đổi | Có thể hợp lý sau package rename? | Điều cần xác nhận |
-|---|---:|---|
-| Base package đổi | Có | Package mới đúng vị trí và module vẫn được phát hiện |
-| Module identifier đổi | Có thể | Consumer metadata và công cụ tham chiếu đã cập nhật |
-| Display name giữ nguyên | Thường nên giữ nếu trách nhiệm không đổi | Nhãn vẫn đúng ngữ nghĩa nghiệp vụ |
-| Dependency edge thay đổi | Có thể | Thay đổi có phản ánh reference thực tế và thiết kế mới không |
-| Named Interface biến mất | Cần điều tra | Package metadata có bị bỏ quên hoặc đổi tên không |
-| Spring bean biến mất khỏi canvas | Cần điều tra | Component scan, stereotype và module scope có thay đổi không |
-| Sơ đồ cũ vẫn còn | Cần điều tra | Output stale chưa được thay thế hoặc dọn theo quy trình chưa? |
+| Change type | Likely valid after package rename? | What to confirm |
+|---|---|---|
+| Base package changed | Yes | New package is in the right place and module is still detected |
+| Module identifier changed | Possibly | Consumer metadata and referencing tools were updated |
+| Display name unchanged | Usually keep if responsibility unchanged | Label remains semantically accurate for the business |
+| Dependency edges changed | Possibly | Change reflects actual references and intended new design |
+| Named Interface disappeared | Investigate | Package metadata was forgotten or renamed |
+| Spring bean vanished from canvas | Investigate | Component scan, stereotype, and module scope changed |
+| Old diagram still present | Investigate | Stale output was not replaced or cleaned per workflow |
 
-Đừng chấp nhận một diff chỉ vì số lượng file thay đổi nhỏ. Một module biến mất khỏi sơ đồ có thể là dấu hiệu root package hoặc detection strategy đã sai.
+Do not approve a diff solely because few files changed. A module disappearing from a diagram can signal a broken root package or detection strategy.
 
-## 14. Cập nhật tài liệu thủ công và ví dụ code
+## 14. Updating Manual Documentation and Code Examples
 
-`Documenter` không thể biết mọi tài liệu thủ công trong repository. Sau package rename, tìm và review các nội dung có thể chứa tên cũ:
+`Documenter` cannot know about every manual document in the repository. After renaming packages, search and review content that might contain old names:
 
-- Hướng dẫn onboarding và tài liệu kiến trúc.
-- README của module hoặc ví dụ code trong tài liệu nội bộ.
-- Diagram được vẽ thủ công.
-- Cấu hình, script hoặc test helper tham chiếu package cũ.
-- Link tới source code trong wiki hoặc hệ thống tài liệu.
-- Mẫu cấu hình component scan và test package.
+- Onboarding guides and architecture documentation.
+- Module READMEs or code examples in internal docs.
+- Hand-drawn diagrams.
+- Configurations, scripts, or test helpers referencing old packages.
+- Links to source code in wikis or documentation portals.
+- Sample component scan and test package configurations.
 
-Khi cập nhật tài liệu, phân biệt package path với module identifier. Ví dụ package mới có thể là `com.example.shop.stock`, trong khi identifier được giữ là `inventory` và display name vẫn là `Inventory Management`. Tài liệu phải dùng đúng giá trị theo từng ngữ cảnh.
+When updating docs, distinguish package paths from module identifiers. For example, the new package may be `com.example.shop.stock`, while the identifier remains `inventory` and the display name remains `Inventory Management`. Documentation must use the right value for each context.
 
-## 15. Quy trình kiểm tra đầy đủ sau package rename
+## 15. Complete Post-Package-Rename Verification Workflow
 
-Có thể áp dụng quy trình sau cho một lần refactor:
+The following workflow can be applied to a refactoring:
 
-1. **Ghi nhận trạng thái trước refactor.** Lưu base package, identifier, display name, named interfaces và dependency graph.
-2. **Đổi package bằng refactoring tool.** Di chuyển source, test và resource liên quan.
-3. **Cập nhật package metadata.** Di chuyển `package-info.java`, sửa `@ApplicationModule` và `@NamedInterface` theo package mới.
-4. **Quyết định identifier.** Giữ `id` nếu cần ổn định logical identity; nếu dùng tên mặc định, cập nhật consumer references khi identifier đổi.
-5. **Giữ hoặc cập nhật display name.** Giữ nhãn nếu trách nhiệm nghiệp vụ không đổi; đổi khi phạm vi module thực sự thay đổi.
-6. **Cập nhật dependency metadata.** Kiểm tra `allowedDependencies` và `module::interface` ở consumer.
-7. **Kiểm tra module detection.** Xác nhận root package và chiến lược phát hiện vẫn bao phủ module mới.
-8. **Kiểm tra component scan.** Xác nhận Spring vẫn tìm thấy component, repository và listener sau khi di chuyển.
-9. **Tạo module model mới.** Dùng `ApplicationModules.of(...)` và quan sát module, package, bean, dependency.
-10. **Chạy verification.** Gọi `ApplicationModules.verify()` để kiểm tra cycle, encapsulation và whitelist.
-11. **Sinh lại tài liệu.** Dùng `Documenter` tạo PlantUML và module canvas từ mô hình mới.
-12. **Review generated diff.** Tìm package cũ, module trùng, cạnh sai và file generated stale.
-13. **Cập nhật tài liệu thủ công.** Sửa ví dụ, link và hướng dẫn còn chứa package cũ.
-14. **Kiểm tra Spring context và nghiệp vụ.** Xác nhận bean wiring và luồng module vẫn hoạt động.
+1. **Record the pre-refactor state.** Save base packages, identifiers, display names, named interfaces, and the dependency graph.
+2. **Rename packages using a refactoring tool.** Move sources, tests, and related resources.
+3. **Update package metadata.** Move `package-info.java` and update `@ApplicationModule` and `@NamedInterface` to match the new packages.
+4. **Decide on identifiers.** Keep `id` if logical identity stability is needed; if using default naming, update consumer references when identifiers change.
+5. **Keep or update display names.** Keep labels if business responsibilities stay the same; change them when module scope genuinely changes.
+6. **Update dependency metadata.** Check `allowedDependencies` and `module::interface` in consumers.
+7. **Check module detection.** Confirm root packages and detection strategy still cover the new module.
+8. **Check component scanning.** Confirm Spring still finds components, repositories, and listeners after the move.
+9. **Build the new module model.** Use `ApplicationModules.of(...)` and inspect modules, packages, beans, and dependencies.
+10. **Run verification.** Call `ApplicationModules.verify()` to check cycles, encapsulation, and whitelists.
+11. **Regenerate documentation.** Use `Documenter` to produce PlantUML diagrams and module canvases from the new model.
+12. **Review generated diffs.** Look for old packages, duplicate modules, wrong edges, and stale generated files.
+13. **Update manual documentation.** Fix examples, links, and guides still referencing old packages.
+14. **Verify Spring context and business behavior.** Confirm bean wiring and module flows still work.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| Đổi package chỉ cần sửa import | Cần kiểm tra module detection, package metadata, identifier, dependency, component scan và tài liệu. |
-| Module identifier luôn giữ nguyên khi package đổi | Identifier mặc định có thể đổi theo tên module/package; dùng `id` tường minh nếu cần giữ. |
-| Giữ `displayName` sẽ giữ module identity | Display name chỉ là nhãn trình bày; identifier cần được quản lý riêng. |
-| `@NamedInterface` không cần di chuyển cùng package | `package-info.java` của named interface phải theo package mới và khai báo đúng package. |
-| `allowedDependencies` dùng package đầy đủ | Nó dùng module identifier hoặc `module::interface`. |
-| `verify()` tự sinh tài liệu mới | `verify()` kiểm tra quy tắc; `Documenter` mới tạo tài liệu. |
-| Tài liệu cũ tự biến mất khi sinh tài liệu mới | Cần review output directory và xử lý generated stale theo quy trình dự án. |
-| Module xuất hiện trong sơ đồ là đủ | Cần xác nhận base package, identifier, display name, API, bean và dependency đều đúng. |
-| `ApplicationModules.verify()` xác nhận component scan | Cần Spring context test để kiểm tra bean được đăng ký và inject lúc chạy. |
-| Package nằm ngoài root vẫn tự động được phát hiện | Kết quả phụ thuộc root package và detection strategy đang dùng. |
+| Renaming a package only requires fixing imports | You must check module detection, package metadata, identifiers, dependencies, component scanning, and documentation. |
+| Module identifiers always stay the same when packages change | Default identifiers can change with the module/package name; use an explicit `id` if it must stay fixed. |
+| Keeping `displayName` preserves module identity | Display name is only a presentation label; identifiers must be managed separately. |
+| `@NamedInterface` does not need to move with the package | The named interface's `package-info.java` must follow the new package and declare the right package name. |
+| `allowedDependencies` uses full package names | It uses module identifiers or `module::interface`. |
+| `verify()` automatically generates new documentation | `verify()` checks rules; `Documenter` is what generates documentation. |
+| Old documentation vanishes automatically when generating new docs | You must inspect the output directory and handle stale generated files per project workflow. |
+| Seeing the module in a diagram is enough | Confirm base package, identifier, display name, APIs, beans, and dependencies are all accurate. |
+| `ApplicationModules.verify()` verifies component scanning | A Spring context test is needed to confirm beans are registered and injected at runtime. |
+| Packages outside the root are still auto-detected | Detection depends on the root package and active detection strategy. |
 
-## 17. Checklist review sau khi đổi package
+## 17. Post-Package-Rename Review Checklist
 
-- [ ] Root application class vẫn xác định đúng phạm vi ứng dụng.
-- [ ] Module mới được phát hiện đúng một lần.
-- [ ] Base package trong module model là package mới.
-- [ ] `package-info.java` của module đã được di chuyển và cập nhật.
-- [ ] `@NamedInterface` vẫn gắn với đúng package con.
-- [ ] Module identifier được giữ hoặc đổi theo quyết định rõ ràng.
-- [ ] `displayName` phản ánh đúng trách nhiệm nghiệp vụ.
-- [ ] `allowedDependencies` và named-interface references dùng identifier đúng.
-- [ ] Các Java import và test references không còn package cũ ngoài chủ đích.
-- [ ] Component scan vẫn tìm thấy các Spring component.
-- [ ] `ApplicationModules.verify()` thành công.
-- [ ] Spring context test khởi tạo được ứng dụng.
-- [ ] PlantUML và module canvas đã được sinh lại từ module model mới.
-- [ ] Generated diff không còn package cũ hoặc module trùng ngoài chủ đích.
-- [ ] Tài liệu thủ công và ví dụ code đã được cập nhật.
+- [ ] The root application class still defines the application scope properly.
+- [ ] The new module is detected exactly once.
+- [ ] The base package in the module model is the new package.
+- [ ] The module's `package-info.java` has been moved and updated.
+- [ ] `@NamedInterface` remains attached to the right subpackage.
+- [ ] The module identifier is kept or changed per an explicit decision.
+- [ ] `displayName` accurately reflects business responsibilities.
+- [ ] `allowedDependencies` and named-interface references use the right identifiers.
+- [ ] Java imports and test references no longer contain unintended old packages.
+- [ ] Component scanning still discovers Spring components.
+- [ ] `ApplicationModules.verify()` succeeds.
+- [ ] The Spring context test starts the application.
+- [ ] PlantUML diagrams and module canvases have been regenerated from the new module model.
+- [ ] Generated diffs contain no unintended old packages or duplicate modules.
+- [ ] Manual documentation and code examples have been updated.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Sau khi đổi package, cần xác minh lại cả module model và tài liệu kiến trúc. Package rename có thể làm thay đổi module detection, identifier mặc định, package metadata, named interface, dependency references và phạm vi component scan. Display name có thể được giữ ổn định để tài liệu tiếp tục dùng cùng nhãn nghiệp vụ; nếu cần giữ logical identity, hãy quản lý `id` riêng.
+After renaming packages, both the module model and architecture documentation must be re-verified. A package rename can affect module detection, default identifiers, package metadata, named interfaces, dependency references, and component scan scope. Display names can be kept stable so documentation continues to use the same business labels; if logical identity must stay unchanged, manage `id` separately.
 
-Quy trình an toàn là cập nhật source và `package-info.java`, xác nhận module model bằng `ApplicationModules`, chạy `verify()`, kiểm tra Spring context, rồi sinh lại tài liệu bằng `Documenter`. Cuối cùng, review PlantUML, module canvas, diff và tài liệu thủ công để tìm package cũ, module trùng hoặc dependency sai. `verify()` bảo vệ quy tắc kiến trúc; `Documenter` phản ánh mô hình hiện tại; review tài liệu xác nhận người đọc đang nhìn thấy đúng cấu trúc sau refactor.
+A safe workflow is to update sources and `package-info.java`, confirm the module model with `ApplicationModules`, run `verify()`, verify the Spring context, and regenerate documentation with `Documenter`. Finally, review PlantUML diagrams, module canvases, diffs, and manual docs for old packages, duplicate modules, or invalid dependencies. `verify()` protects architectural rules; `Documenter` reflects the current model; documentation review confirms readers see the accurate post-refactor structure.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html)

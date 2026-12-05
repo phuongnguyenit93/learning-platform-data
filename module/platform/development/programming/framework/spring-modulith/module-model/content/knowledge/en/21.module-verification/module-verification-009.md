@@ -1,14 +1,14 @@
-# Đọc thông báo vi phạm và vị trí nguyên nhân
+# Reading Violation Messages and Locating the Root Cause
 
-Khi `ApplicationModules.verify()` thất bại, thông báo vi phạm là đầu mối để xác định module nào đang tạo dependency sai, module nào bị tham chiếu và kiểu hoặc package nào làm phát sinh quan hệ đó. Đọc đúng diagnostic giúp sửa chính xác cạnh dependency hoặc ranh giới API gây lỗi, thay vì nới quy tắc kiến trúc để làm cho bài kiểm tra chạy qua.
+When `ApplicationModules.verify()` fails, the violation message is the clue for identifying which module creates an invalid dependency, which module is referenced, and which type or package introduces that relationship. Reading diagnostics accurately helps you fix the exact dependency edge or API boundary causing the error, instead of relaxing architectural rules just to make the test pass.
 
-Trong Spring Modulith, một vi phạm thường có thể được phân tích theo ba thành phần: **consumer** là module tạo tham chiếu, **provider** là module sở hữu kiểu được tham chiếu, và **reference** là kiểu/package cụ thể nối hai module. Với dependency cycle, cần lần theo nhiều cạnh cho tới khi đường đi quay lại module ban đầu. Định dạng thông báo có thể thay đổi theo phiên bản Spring Modulith, ArchUnit và test runner; vì vậy hãy đọc tên module, lớp và package trong diagnostic thay vì phụ thuộc vào một chuỗi thông báo cố định.
+In Spring Modulith, a violation can usually be broken down into three parts: **consumer** (the module creating the reference), **provider** (the module owning the referenced type), and **reference** (the specific type/package connecting the two modules). For dependency cycles, you must trace across multiple edges until the path returns to the starting module. Message formatting can vary across versions of Spring Modulith, ArchUnit, and test runners; therefore, read the module, class, and package names in the diagnostic rather than relying on a fixed message format.
 
-Trong `SPRING_MODULITH_MODULE_MODEL`, kỹ năng đọc lỗi verification giúp xác định nguyên nhân ở đúng lớp kiến trúc: dependency cycle, truy cập internal package hoặc dependency ngoài whitelist `allowedDependencies`.
+In `SPRING_MODULITH_MODULE_MODEL`, knowing how to read verification errors helps pinpoint the root cause at the right architectural layer: dependency cycles, internal package access, or dependencies outside the `allowedDependencies` whitelist.
 
-## 1. Bắt đầu từ nơi `verify()` thất bại
+## 1. Starting from Where `verify()` Fails
 
-Thông thường, kiểm tra kiến trúc được đặt trong một JUnit test:
+Typically, the architecture check is placed inside a JUnit test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -23,68 +23,68 @@ class ModularityTests {
 }
 ```
 
-Khi mô hình vi phạm quy tắc, `verify()` ném lỗi tổng hợp các vi phạm và làm test thất bại. IDE hoặc build report thường hiển thị stack trace, thông báo vi phạm và vị trí test gọi `verify()`.
+When the model violates rules, `verify()` throws an aggregated violations error and fails the test. The IDE or build report typically displays a stack trace, violation messages, and the test location calling `verify()`.
 
-Điểm cần nhớ: dòng stack trace trỏ tới `ModularityTests.verifiesModuleStructure()` thường chỉ là nơi kiểm tra được gọi. Nó chưa chắc là dòng mã nguồn tạo ra dependency sai. Muốn tìm nguyên nhân, cần đọc phần diagnostic mô tả module và kiểu liên quan.
+One thing to keep in mind: the stack trace line pointing to `ModularityTests.verifiesModuleStructure()` is usually just where the check was invoked. It is rarely the source line creating the invalid dependency. To find the root cause, read the diagnostic section describing the involved modules and types.
 
-Một quy trình đọc nhanh:
+A quick reading workflow:
 
-1. Tìm loại vi phạm hoặc cụm từ mô tả quy tắc bị phá vỡ.
-2. Ghi lại module consumer và module provider.
-3. Ghi lại fully qualified class name hoặc package xuất hiện trong thông báo.
-4. Tìm nơi consumer tham chiếu kiểu của provider.
-5. Đối chiếu tham chiếu đó với API package, Named Interface và whitelist.
+1. Identify the violation type or phrase describing the broken rule.
+2. Note the consumer module and provider module.
+3. Note the fully qualified class name or package appearing in the message.
+4. Locate where the consumer references the provider's type.
+5. Compare that reference against the API package, Named Interface, and whitelist.
 
-## 2. Phân biệt vị trí test thất bại và vị trí nguyên nhân
+## 2. Distinguishing Test Failure Location from Root Cause Location
 
-Một báo cáo lỗi thường chứa nhiều lớp thông tin:
+An error report usually contains several layers of information:
 
-| Thông tin | Ý nghĩa | Có phải nguyên nhân trực tiếp không? |
+| Information | Meaning | Is it the direct root cause? |
 |---|---|---|
-| Tên test method | Test đang chạy `verify()` | Không; chỉ là điểm kích hoạt kiểm tra |
-| Stack trace của `verify()` | Đường gọi dẫn tới lỗi | Thường không; chủ yếu chỉ ra nơi kiểm tra được gọi |
-| Tên module consumer | Module tạo dependency | Là một đầu mối quan trọng |
-| Tên module provider | Module sở hữu kiểu được tham chiếu | Là đầu mối quan trọng thứ hai |
-| Tên lớp hoặc package | Kiểu hoặc package liên quan đến vi phạm | Thường là đầu mối gần nhất để tìm mã nguồn |
-| Mô tả quy tắc | Cycle, internal access hoặc dependency không được phép | Xác định loại nguyên nhân cần xử lý |
+| Test method name | The test running `verify()` | No; it is only the check trigger point |
+| Stack trace of `verify()` | Call path leading to the error | Usually not; mainly indicates where the check was called |
+| Consumer module name | Module creating the dependency | An important clue |
+| Provider module name | Module owning the referenced type | The second important clue |
+| Class or package name | Type or package involved in the violation | Usually the closest clue to locate source code |
+| Rule description | Cycle, internal access, or disallowed dependency | Determines the kind of root cause to address |
 
-Ví dụ, stack trace có thể trỏ tới dòng:
+For example, the stack trace may point to the line:
 
 ```java
 ApplicationModules.of(ShopApplication.class).verify();
 ```
 
-Nhưng dependency thực tế có thể đến từ một constructor trong `PlaceOrderService`, một field, kiểu tham số hoặc một interface mà lớp này implement. Hãy dùng tên kiểu trong diagnostic để lần ngược về reference trong mã nguồn.
+Yet the actual dependency may come from a constructor in `PlaceOrderService`, a field, a parameter type, or an interface implemented by that class. Use the type name in the diagnostic to trace back to the reference in source code.
 
-## 3. Nhận diện ba nhóm vi phạm thường gặp
+## 3. Identifying the Three Common Violation Groups
 
-Trước khi mở IDE hoặc tìm kiếm toàn repository, hãy phân loại diagnostic:
+Before opening the IDE or searching the entire repository, classify the diagnostic:
 
-| Nhóm vi phạm | Dấu hiệu cần tìm | Câu hỏi đầu tiên |
+| Violation group | Clue to look for | First question |
 |---|---|---|
-| Dependency cycle | Chuỗi module tạo thành vòng hoặc thông báo cycle | Đường đi nào quay về module bắt đầu? |
-| Internal package access | Consumer tham chiếu package con chưa được expose | Kiểu đích có nằm trong API package hoặc Named Interface không? |
-| Dependency không được cho phép | Consumer tạo dependency trực tiếp ngoài whitelist | Module hoặc named interface đó đã được khai báo trong `allowedDependencies` chưa? |
+| Dependency cycle | Sequence of modules forming a loop or cycle message | Which path returns to the starting module? |
+| Internal package access | Consumer references an unexposed sub-package | Is the target type in an API package or Named Interface? |
+| Disallowed dependency | Consumer creates a direct dependency outside its whitelist | Has that module or named interface been declared in `allowedDependencies`? |
 
-Một lỗi có thể đồng thời thuộc nhiều nhóm. Ví dụ, `order` có thể vừa truy cập `inventory.internal`, vừa có dependency tới `inventory` không nằm trong whitelist. Khi đó, cần sửa cả phạm vi API và quy tắc dependency tương ứng.
+A single error may belong to multiple groups simultaneously. For example, `order` might both access `inventory.internal` and hold a dependency on `inventory` not listed in its whitelist. In that case, fix both the API scope and the corresponding dependency rule.
 
-## 4. Đọc lỗi truy cập internal package
+## 4. Reading an Internal Package Access Error
 
-Giả sử diagnostic cho biết module `order` tham chiếu một kiểu thuộc `inventory.internal`. Ví dụ dưới đây là cách diễn đạt minh họa, không phải định dạng thông báo cố định của mọi phiên bản:
+Suppose the diagnostic indicates that module `order` references a type in `inventory.internal`. The example below is an illustrative phrasing, not a fixed message format across all versions:
 
 ```text
 Module 'order' depends on non-exposed type
 'com.example.shop.inventory.internal.InventoryRepository'
 ```
 
-Hãy phân tích thông tin:
+Break down the details:
 
-- `order` là consumer: module có mã nguồn tạo reference.
-- `inventory` là provider: module sở hữu kiểu đích.
-- `inventory.internal` là package đích: package con chưa được expose.
-- `InventoryRepository` là kiểu cụ thể cần tìm trong source.
+- `order` is the consumer: the module whose source code creates the reference.
+- `inventory` is the provider: the module owning the target type.
+- `inventory.internal` is the target package: an unexposed sub-package.
+- `InventoryRepository` is the concrete type to locate in source.
 
-Ví dụ reference gây lỗi:
+Example offending reference:
 
 ```java
 package com.example.shop.order.internal;
@@ -101,23 +101,23 @@ class PlaceOrderService {
 }
 ```
 
-Nếu `inventory` là closed module, package con `internal` không tự trở thành API chỉ vì `InventoryRepository` được khai báo `public`. Java visibility và module encapsulation là hai lớp quy tắc khác nhau.
+If `inventory` is a closed module, the `internal` sub-package does not become part of the API simply because `InventoryRepository` is declared `public`. Java visibility and module encapsulation are two separate rule layers.
 
-### Cách lần tới source reference
+### How to Trace to the Source Reference
 
-Từ fully qualified class name trong diagnostic:
+From the fully qualified class name in the diagnostic:
 
-1. Mở lớp `InventoryRepository` để xác nhận package khai báo.
-2. Tìm các import `com.example.shop.inventory.internal.InventoryRepository` trong module consumer.
-3. Kiểm tra field, constructor parameter, method parameter/return type, generic type, `extends`, `implements`, annotation attribute và static import có tham chiếu kiểu đó không.
-4. Xác định lớp consumer thuộc package/module nào.
-5. Kiểm tra package đích có được expose bằng `@NamedInterface` hay provider có phải `OPEN` module không.
+1. Open the `InventoryRepository` class to verify its declared package.
+2. Search for imports of `com.example.shop.inventory.internal.InventoryRepository` in the consumer module.
+3. Check fields, constructor parameters, method parameters/return types, generic types, `extends`, `implements`, annotation attributes, and static imports referencing that type.
+4. Identify which package/module the consumer class belongs to.
+5. Check whether the target package is exposed via `@NamedInterface` or whether the provider is an `OPEN` module.
 
-Nếu consumer chỉ cần khả năng kiểm tra tồn kho, hướng sửa thường là phụ thuộc vào interface công khai như `InventoryAvailability` ở package gốc `inventory`, còn repository vẫn ở trong provider.
+If the consumer only needs stock-checking capability, the usual fix is to depend on a public interface such as `InventoryAvailability` in the `inventory` root package while keeping the repository inside the provider.
 
-## 5. Đọc lỗi dependency không nằm trong `allowedDependencies`
+## 5. Reading a Dependency Outside `allowedDependencies` Error
 
-Giả sử `order` khai báo:
+Suppose `order` declares:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -126,131 +126,131 @@ Giả sử `order` khai báo:
 package com.example.shop.order;
 ```
 
-Nhưng một lớp trong `order` tham chiếu trực tiếp `PaymentProcessing` thuộc module `payment`. Diagnostic có thể mô tả dependency không được cho phép, chẳng hạn:
+Yet a class in `order` directly references `PaymentProcessing` belonging to the `payment` module. The diagnostic may describe an unauthorized dependency, for example:
 
 ```text
 Module 'order' depends on module 'payment',
 but only 'inventory' is allowed.
 ```
 
-Đây là thông báo minh họa để nhận diện ý nghĩa. Cách diễn đạt thực tế có thể khác. Cách đọc:
+This is an illustrative message to help recognize the meaning. Actual wording may vary. How to read it:
 
 - Consumer: `order`.
 - Provider: `payment`.
-- Dependency trực tiếp: `order → payment`.
-- Whitelist hiện tại: chỉ cho phép `inventory`.
+- Direct dependency: `order → payment`.
+- Current whitelist: only allows `inventory`.
 
-Tìm reference tới kiểu thuộc `payment` trong source của `order`. Sau đó quyết định:
+Locate the reference to the type belonging to `payment` in `order`'s source. Then decide:
 
-- Nếu dependency là có chủ đích, bổ sung đúng identifier hoặc named interface vào `allowedDependencies`.
-- Nếu dependency không nên tồn tại, chuyển consumer sang API của module mà nó đã được phép sử dụng hoặc tái cấu trúc trách nhiệm.
-- Nếu chỉ cần một phần API, dùng `payment::processing` thay vì cho phép rộng toàn module.
+- If the dependency is intentional, add the proper identifier or named interface to `allowedDependencies`.
+- If the dependency should not exist, switch the consumer to an API of a module it is already permitted to use or refactor responsibilities.
+- If only part of an API is needed, use `payment::processing` instead of broadly allowing the whole module.
 
-Whitelist kiểm soát dependency trực tiếp. Module xuất hiện ở cuối đường phụ thuộc bắc cầu không cần được liệt kê nếu consumer không tham chiếu trực tiếp module đó.
+The whitelist controls direct dependencies. A module appearing at the end of a transitive dependency path does not need to be listed if the consumer does not directly reference that module.
 
-## 6. Phân biệt lỗi whitelist và lỗi encapsulation
+## 6. Distinguishing Whitelist Errors from Encapsulation Errors
 
-Hai lỗi này dễ bị nhầm vì cùng liên quan tới dependency giữa hai module, nhưng chúng kiểm tra hai điều kiện khác nhau.
+These two errors are easily confused because both involve dependencies between two modules, yet they check two different conditions.
 
-| Câu hỏi | `allowedDependencies` | Encapsulation |
+| Question | `allowedDependencies` | Encapsulation |
 |---|---|---|
-| Kiểm tra điều gì? | Consumer được phép phụ thuộc module/interface nào? | Provider đã expose package chứa kiểu được tham chiếu chưa? |
-| Khai báo ở đâu? | Package gốc của consumer | Package metadata của provider hoặc kiểu module của provider |
-| Ví dụ hợp lệ | `order` được phép phụ thuộc `inventory` | `InventoryAvailability` nằm trong API package gốc `inventory` |
-| Ví dụ vi phạm | `order` tham chiếu `payment` nhưng whitelist không có `payment` | `order` import `inventory.internal.InventoryRepository` khi provider đóng |
+| What does it check? | Which modules/interfaces is the consumer allowed to depend on? | Has the provider exposed the package containing the referenced type? |
+| Where is it declared? | Consumer's root package | Provider's package metadata or provider's module type |
+| Valid example | `order` is allowed to depend on `inventory` | `InventoryAvailability` resides in the root API package `inventory` |
+| Violation example | `order` references `payment` without `payment` in its whitelist | `order` imports `inventory.internal.InventoryRepository` while provider is closed |
 
-Một dependency có thể vượt qua whitelist nhưng vẫn vi phạm encapsulation. Ví dụ, `order` được phép phụ thuộc `inventory`, nhưng lại import `inventory.internal.InventoryRepository`. Khi đó, whitelist cho phép module provider, còn package đích vẫn chưa được expose.
+A dependency can pass the whitelist yet still violate encapsulation. For example, `order` is allowed to depend on `inventory`, yet imports `inventory.internal.InventoryRepository`. In that case, the whitelist permits the provider module, while the target package remains unexposed.
 
-Ngược lại, provider có thể công bố một Named Interface, nhưng consumer vẫn phải khai báo dependency tương ứng nếu đang sử dụng whitelist. Hai phía cần khớp nhau.
+Conversely, a provider may expose a Named Interface, yet the consumer must still declare the corresponding dependency if it uses a whitelist. Both sides must align.
 
-## 7. Đọc lỗi dependency cycle
+## 7. Reading a Dependency Cycle Error
 
-Diagnostic về cycle có thể liệt kê các module tham gia hoặc các cạnh tạo thành chu kỳ. Hãy đọc theo thứ tự mũi tên, không chỉ nhìn tập tên module.
+A cycle diagnostic may list the participating modules or the edges forming the cycle. Read following the arrow order rather than just looking at the set of module names.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 order → inventory → catalog → pricing → order
 ```
 
-Các cạnh có nghĩa:
+The edges mean:
 
-1. `order` tham chiếu kiểu thuộc `inventory`.
-2. `inventory` tham chiếu kiểu thuộc `catalog`.
-3. `catalog` tham chiếu kiểu thuộc `pricing`.
-4. `pricing` tham chiếu ngược kiểu thuộc `order`.
+1. `order` references a type in `inventory`.
+2. `inventory` references a type in `catalog`.
+3. `catalog` references a type in `pricing`.
+4. `pricing` references back to a type in `order`.
 
-Để tìm nguyên nhân, lần từng cạnh về source reference tương ứng. Không giả định cạnh cuối cùng được báo là cạnh duy nhất sai; cả vòng là cấu trúc cần xử lý. Chọn cạnh cần loại bỏ dựa trên quyền sở hữu nghiệp vụ và hợp đồng đang bị tham chiếu.
+To find the root cause, trace each edge back to its corresponding source reference. Do not assume the last edge reported is the only wrong edge; the entire loop is the structure to address. Choose which edge to remove based on business ownership and the referenced contract.
 
-### Bảng lần theo chu kỳ
+### Cycle Tracing Table
 
-| Cạnh | Consumer | Provider | Reference cần tìm |
+| Edge | Consumer | Provider | Reference to locate |
 |---|---|---|---|
-| `order → inventory` | `order` | `inventory` | API tồn kho được order sử dụng |
-| `inventory → catalog` | `inventory` | `catalog` | Kiểu tra cứu sản phẩm |
-| `catalog → pricing` | `catalog` | `pricing` | Hợp đồng tính giá |
-| `pricing → order` | `pricing` | `order` | Kiểu ngữ cảnh đơn hàng bị tham chiếu ngược |
+| `order → inventory` | `order` | `inventory` | Inventory API used by order |
+| `inventory → catalog` | `inventory` | `catalog` | Product lookup type |
+| `catalog → pricing` | `catalog` | `pricing` | Pricing contract |
+| `pricing → order` | `pricing` | `order` | Order context type referenced in reverse |
 
-Sau khi xác định reference tạo cạnh không hợp lý, cân nhắc truyền dữ liệu qua API, chuyển hợp đồng về module sở hữu đúng trách nhiệm hoặc dùng event theo chiều phù hợp. Chỉ đổi package name hoặc chuyển module sang `OPEN` không loại bỏ dependency edge.
+After identifying the reference creating an unreasonable edge, consider passing data through an API, moving the contract to the module owning that responsibility, or using events in the right direction. Merely renaming packages or switching a module to `OPEN` does not remove dependency edges.
 
-## 8. Tìm source reference hiệu quả
+## 8. Finding Source References Effectively
 
-Khi diagnostic cung cấp fully qualified class name, có thể dùng các khả năng tìm kiếm của IDE hoặc công cụ tìm kiếm mã nguồn để xác định reference.
+When the diagnostic gives a fully qualified class name, you can use IDE search capabilities or code search tools to pinpoint the reference.
 
-Ví dụ tên kiểu cần tìm:
+Example type name to search for:
 
 ```text
 com.example.shop.inventory.internal.InventoryRepository
 ```
 
-Các điểm cần kiểm tra trong consumer:
+Places to check in the consumer:
 
-- Dòng `import` trực tiếp.
-- Field hoặc property có kiểu provider.
-- Constructor hoặc setter parameter.
-- Method parameter và return type.
-- Generic argument như `List<ProviderType>` hoặc `Optional<ProviderType>`.
-- Superclass, implemented interface hoặc nested type.
-- Annotation có thuộc tính tham chiếu tới kiểu provider.
-- Static import hoặc constant được khai báo trong provider.
+- Direct `import` statements.
+- Fields or properties typed with the provider type.
+- Constructor or setter parameters.
+- Method parameters and return types.
+- Generic type arguments such as `List<ProviderType>` or `Optional<ProviderType>`.
+- Superclasses, implemented interfaces, or nested types.
+- Annotations with attributes referencing a provider type.
+- Static imports or constants declared in the provider.
 
-Không phải mọi dependency đều xuất hiện dưới dạng một field được inject. Một method signature hoặc interface inheritance cũng có thể tạo tham chiếu giữa các module. Vì vậy, nếu không tìm thấy constructor injection, hãy mở rộng việc tìm kiếm sang toàn bộ cách sử dụng kiểu.
+Not every dependency shows up as an injected field. A method signature or interface inheritance can also create a cross-module reference. Therefore, if no constructor injection is found, widen the search to all type usages.
 
-Nếu diagnostic chỉ nêu package thay vì lớp, tìm mọi kiểu trong package đó được import hoặc tham chiếu từ consumer. Nếu diagnostic nêu lớp consumer, bắt đầu từ lớp đó rồi lần tới kiểu provider.
+If the diagnostic names only a package instead of a class, search for any types in that package imported or referenced by the consumer. If the diagnostic names a consumer class, start from that class and trace to provider types.
 
-## 9. Diagnostic không phải lúc nào cũng có số dòng source
+## 9. Diagnostics Do Not Always Include Source Line Numbers
 
-`ApplicationModules.verify()` phân tích mô hình kiểu và dependency. Diagnostic có thể chỉ nêu tên module, lớp và package, không nhất thiết luôn cung cấp số dòng giống compiler error.
+`ApplicationModules.verify()` analyzes the type and dependency model. Diagnostics may state only module, class, and package names without always providing line numbers like a compiler error.
 
-Phân biệt:
+Distinguish them:
 
-| Loại thông báo | Thường chỉ ra | Cách tìm vị trí mã nguồn |
+| Message type | Usually points to | How to locate source |
 |---|---|---|
-| Java compiler error | File và dòng không biên dịch được | Mở trực tiếp vị trí compiler chỉ ra |
-| Spring context startup error | Bean hoặc dependency injection point không khởi tạo được | Đọc nguyên nhân gốc trong chuỗi `Caused by` và mở constructor/configuration liên quan |
-| Modulith architecture violation | Module, kiểu hoặc package tạo quan hệ kiến trúc không hợp lệ | Tìm source reference từ consumer tới provider |
-| Test assertion failure | Test method và assertion thất bại | Đọc assertion; nếu gọi `verify()`, tiếp tục đọc phần violations bên dưới |
+| Java compiler error | File and line that failed to compile | Open the exact line reported by the compiler |
+| Spring context startup error | Bean or dependency injection point that failed to initialize | Read the root cause in the `Caused by` chain and open the related constructor/configuration |
+| Modulith architecture violation | Module, type, or package creating an invalid architectural relationship | Search for the source reference from consumer to provider |
+| Test assertion failure | Failed test method and assertion | Read the assertion; if calling `verify()`, read the violations section underneath |
 
-Nếu IDE chỉ đưa bạn tới dòng `verify()`, đó là bình thường. Dùng tên lớp/package trong diagnostic để tìm vị trí reference thực tế.
+If the IDE only navigates to the `verify()` line, that is normal. Use the class/package names in the diagnostic to find the actual reference site.
 
-## 10. Một diagnostic có thể chứa nhiều vi phạm
+## 10. A Single Diagnostic May Contain Multiple Violations
 
-`verify()` có thể báo nhiều vi phạm trong một lần chạy. Không nên xử lý tất cả như các lỗi độc lập mà chưa nhóm theo nguyên nhân.
+`verify()` can report multiple violations in a single run. Do not treat all of them as independent errors without grouping them by root cause.
 
-Ví dụ, một lớp trong `order` tham chiếu cả `inventory.internal.InventoryRepository` và `payment.PaymentProcessing`, trong khi whitelist chỉ cho phép `inventory`. Có thể xuất hiện cả lỗi encapsulation và lỗi dependency không được phép.
+For example, a class in `order` references both `inventory.internal.InventoryRepository` and `payment.PaymentProcessing`, while the whitelist only allows `inventory`. Both an encapsulation error and a disallowed dependency error may appear.
 
-Hãy lập bảng theo dõi:
+Create a tracking table:
 
-| Consumer | Provider | Reference | Loại vi phạm | Quyết định |
+| Consumer | Provider | Reference | Violation type | Decision |
 |---|---|---|---|---|
-| `order` | `inventory` | `InventoryRepository` | Internal package access | Chuyển sang API `InventoryAvailability` |
-| `order` | `payment` | `PaymentProcessing` | Dependency not allowed | Xác nhận nghiệp vụ; nếu hợp lệ thì thêm whitelist/interface |
+| `order` | `inventory` | `InventoryRepository` | Internal package access | Switch to `InventoryAvailability` API |
+| `order` | `payment` | `PaymentProcessing` | Dependency not allowed | Confirm business need; if valid, add to whitelist/interface |
 
-Sau khi sửa một nguyên nhân gốc, chạy lại verification. Một thay đổi có thể loại bỏ nhiều dòng diagnostic hoặc làm lộ ra một vi phạm khác trước đó bị che khuất.
+After fixing one root cause, re-run verification. A single change can eliminate multiple diagnostic lines or uncover another violation previously hidden behind an earlier error.
 
-## 11. Đọc lỗi liên quan đến Named Interface
+## 11. Reading Errors Related to Named Interfaces
 
-Nếu consumer khai báo:
+If the consumer declares:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -259,105 +259,105 @@ Nếu consumer khai báo:
 package com.example.shop.order;
 ```
 
-nhưng provider chưa đánh dấu package `spi`, hoặc tên khai báo không khớp, verification có thể báo dependency tới named interface không hợp lệ.
+yet the provider has not annotated the `spi` package, or the declared name does not match, verification may report an invalid dependency on a named interface.
 
-Kiểm tra phía provider:
+Check the provider side:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.example.shop.inventory.spi;
 ```
 
-Đối chiếu bốn yếu tố:
+Cross-check four elements:
 
-1. Module identifier trước `::` có đúng không?
-2. Tên sau `::` có khớp giá trị `@NamedInterface` không?
-3. Annotation có nằm trong `package-info.java` của đúng package không?
-4. Kiểu được consumer tham chiếu có thực sự thuộc package đã expose không?
+1. Is the module identifier before `::` accurate?
+2. Does the name after `::` match the `@NamedInterface` value?
+3. Is the annotation inside `package-info.java` of the right package?
+4. Does the type referenced by the consumer actually belong to the exposed package?
 
-Nếu consumer cần API package gốc, dependency phải tham chiếu module identifier phù hợp. Nếu cần named interface, cả provider và consumer đều phải khai báo đúng tên và phạm vi.
+If the consumer needs the root package API, the dependency must reference the appropriate module identifier. If a named interface is needed, both provider and consumer must declare matching names and scopes.
 
-## 12. Kiểm tra ảnh hưởng của detection và exclusion
+## 12. Checking the Impact of Detection and Exclusions
 
-Trước khi kết luận một dependency không xuất hiện trong diagnostic là hợp lệ, hãy xác nhận kiểu và module liên quan có nằm trong mô hình đang được kiểm tra.
+Before concluding that a dependency absent from diagnostics is valid, confirm that the relevant types and modules are included in the model under verification.
 
-Kết quả phụ thuộc vào:
+Results depend on:
 
-- Root class truyền vào `ApplicationModules.of(...)`.
-- Detection strategy đang dùng.
-- Package metadata đã được biên dịch và có trên classpath.
-- Các package gốc bổ sung nếu ứng dụng cấu hình thêm.
-- Ignored predicate dùng để loại trừ class hoặc package khỏi inspection.
+- The root class passed to `ApplicationModules.of(...)`.
+- The active detection strategy.
+- Compiled package metadata present on the classpath.
+- Additional root packages if configured by the application.
+- Ignored predicates used to exclude classes or packages from inspection.
 
-Ví dụ, nếu một lớp bị ignored predicate loại trừ, các tham chiếu từ lớp đó có thể không xuất hiện trong kết quả verification. Điều này không có nghĩa dependency đã được sửa; nó có nghĩa lớp đó không tham gia phạm vi inspection hiện tại.
+For example, if a class is excluded by an ignored predicate, references from that class may not appear in verification output. That does not mean the dependency was fixed; it means that class does not participate in the current inspection scope.
 
-Hãy xem lại phạm vi exclusion khi diagnostic dường như thiếu một cạnh mà bạn biết đang tồn tại trong source. Chỉ loại trừ mã generated hoặc legacy khi có lý do rõ ràng và phạm vi đủ hẹp.
+Review exclusion scope whenever diagnostics appear to miss an edge you know exists in source. Exclude generated or legacy code only when there is a clear justification and the scope is sufficiently narrow.
 
-## 13. Không sửa lỗi bằng cách nới quy tắc một cách máy móc
+## 13. Do Not Fix Errors by Mechanically Relaxing Rules
 
-Một số thay đổi có thể làm mất một thông báo cụ thể nhưng làm suy yếu kiến trúc:
+Some changes can silence a specific message while weakening the architecture:
 
-| Cách sửa vội | Rủi ro | Hướng xử lý tốt hơn |
+| Quick workaround | Risk | Better resolution |
 |---|---|---|
-| Đổi provider thành `OPEN` | Mở mọi package của module | Expose API package gốc hoặc Named Interface cần thiết |
-| Thêm `**` hoặc wildcard rộng | Consumer có quyền dùng nhiều API hơn nhu cầu | Khai báo đúng module/interface được sử dụng |
-| Thêm mọi module vào `allowedDependencies` | Whitelist không còn thể hiện ranh giới | Chỉ cho phép dependency trực tiếp có chủ đích |
-| Loại trừ cả package nghiệp vụ | Diagnostic biến mất nhưng dependency vẫn còn trong code | Sửa reference hoặc giới hạn exclusion vào mã ngoài phạm vi |
-| Di chuyển lớp sang package khác mà không đổi owner | Có thể chỉ che dấu vị trí, không sửa quan hệ nghiệp vụ | Xác định module sở hữu hợp đồng và hướng phụ thuộc đúng |
+| Switching provider to `OPEN` | Exposes all packages of the module | Expose the root API package or required Named Interface |
+| Adding `**` or broad wildcards | Consumer gets access to more APIs than needed | Declare the exact module/interface used |
+| Adding every module to `allowedDependencies` | Whitelist stops reflecting real boundaries | Permit only intentional direct dependencies |
+| Excluding an entire business package | Diagnostic disappears while dependency remains in code | Fix the reference or limit exclusions to out-of-scope code |
+| Moving a class to another package without changing owner | May only hide location without fixing business relationship | Determine which module owns the contract and proper dependency direction |
 
-Mục tiêu là làm cho dependency phản ánh đúng trách nhiệm nghiệp vụ, không phải chỉ làm cho báo cáo lỗi ngắn hơn.
+The goal is making dependencies reflect actual business responsibilities, not simply shortening error reports.
 
-## 14. Quy trình xử lý một lần verification thất bại
+## 14. Workflow for Handling a Verification Failure
 
-Có thể áp dụng quy trình sau mỗi khi test kiến trúc báo lỗi:
+You can apply the following workflow whenever an architecture test reports errors:
 
-1. **Đọc toàn bộ diagnostic.** Không dừng ở dòng đầu tiên hoặc stack trace của test.
-2. **Phân loại vi phạm.** Cycle, internal access, whitelist hay Named Interface.
-3. **Ghi consumer và provider.** Dùng tên module trong thông báo.
-4. **Tìm reference.** Dùng fully qualified type hoặc package để tìm import, field, signature và inheritance.
-5. **Kiểm tra metadata.** Xem `@ApplicationModule`, `@NamedInterface`, `allowedDependencies` và module type.
-6. **Xác định ý định kiến trúc.** Dependency có thực sự cần thiết? Ai sở hữu hợp đồng?
-7. **Chọn thay đổi nhỏ nhất đúng nguyên nhân.** Sửa reference, expose API phù hợp hoặc điều chỉnh whitelist có chủ đích.
-8. **Chạy lại verification.** Xác nhận lỗi cũ biến mất và không phát sinh vi phạm mới.
-9. **Chạy test phù hợp khác.** Context test xác nhận bean wiring; unit/integration test xác nhận nghiệp vụ.
-10. **Ghi lại quyết định nếu có ngoại lệ.** Đặc biệt với open module hoặc exclusion predicate.
+1. **Read the entire diagnostic.** Do not stop at the first line or the test stack trace.
+2. **Classify the violation.** Cycle, internal access, whitelist, or Named Interface.
+3. **Note consumer and provider.** Use the module names from the message.
+4. **Find the reference.** Use the fully qualified type or package to search imports, fields, signatures, and inheritance.
+5. **Check metadata.** Inspect `@ApplicationModule`, `@NamedInterface`, `allowedDependencies`, and module type.
+6. **Clarify architectural intent.** Is the dependency genuinely needed? Who owns the contract?
+7. **Choose the smallest root-cause fix.** Fix the reference, expose the right API, or adjust the whitelist intentionally.
+8. **Re-run verification.** Confirm the old error is gone and no new violations were introduced.
+9. **Run other relevant tests.** Context tests verify bean wiring; unit/integration tests verify business behavior.
+10. **Document exceptions if any.** Especially for open modules or exclusion predicates.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| Dòng stack trace của `verify()` là dòng source gây lỗi | Đó thường chỉ là nơi test gọi kiểm tra; tìm consumer và target type trong diagnostic. |
-| Mọi lỗi đều là dependency cycle | Cần phân loại cycle, internal access và dependency ngoài whitelist. |
-| Kiểu `public` không thể gây lỗi encapsulation | Kiểu `public` trong package con chưa expose vẫn có thể vi phạm module boundary. |
-| Thêm provider vào whitelist sẽ mở package internal | Whitelist và API exposure là hai điều kiện độc lập. |
-| Module bắc cầu phải có trong `allowedDependencies` | Whitelist kiểm soát dependency trực tiếp của consumer. |
-| Diagnostic luôn có số dòng source | Có thể chỉ nêu tên module, lớp hoặc package; cần tìm reference bằng IDE/search. |
-| Một dòng diagnostic tương ứng một nguyên nhân độc lập | Nhiều vi phạm có thể bắt nguồn từ cùng một reference hoặc quyết định thiết kế. |
-| Loại trừ lớp làm dependency biến mất khỏi ứng dụng | Lớp chỉ bị bỏ khỏi inspection; source và bytecode vẫn tồn tại. |
-| Chuyển module sang `OPEN` là cách sửa mọi lỗi | Open không giải quyết cycle và không thay thế whitelist. |
+| The `verify()` stack trace line is the offending source line | That is usually just where the test invokes verification; look for consumer and target type in the diagnostic. |
+| Every failure is a dependency cycle | Classify cycles, internal access, and out-of-whitelist dependencies separately. |
+| A `public` type cannot cause an encapsulation error | A `public` type in an unexposed sub-package can still violate module boundaries. |
+| Adding the provider to the whitelist opens internal packages | Whitelisting and API exposure are two independent conditions. |
+| Transitive modules must be in `allowedDependencies` | The whitelist governs direct dependencies of the consumer. |
+| Diagnostics always contain source line numbers | They may mention only module, class, or package names; locate references via IDE/search. |
+| One diagnostic line equals one independent cause | Multiple violations can stem from a single reference or design decision. |
+| Excluding a class removes its dependency from the application | The class is only omitted from inspection; source and bytecode still exist. |
+| Switching a module to `OPEN` fixes every error | Open does not resolve cycles and does not replace whitelists. |
 
-## 16. Checklist đọc diagnostic
+## 16. Diagnostic Reading Checklist
 
-- [ ] Đọc toàn bộ phần violations, không chỉ stack trace.
-- [ ] Xác định test method nào gọi `ApplicationModules.verify()`.
-- [ ] Ghi loại vi phạm được mô tả.
-- [ ] Xác định module consumer và module provider.
-- [ ] Ghi fully qualified class name hoặc package đích.
-- [ ] Tìm reference trong import, field, constructor, method signature và inheritance.
-- [ ] Kiểm tra provider có expose API package gốc hoặc Named Interface phù hợp không.
-- [ ] Kiểm tra whitelist `allowedDependencies` ở consumer.
-- [ ] Nếu là cycle, lần đủ các cạnh cho tới khi quay về module bắt đầu.
-- [ ] Kiểm tra detection strategy, classpath và ignored predicate nếu kết quả bất thường.
-- [ ] Sửa nguyên nhân kiến trúc, không nới quy tắc chỉ để test qua.
-- [ ] Chạy lại verification và các test runtime liên quan.
+- [ ] Read the full violations output, not just the stack trace.
+- [ ] Identify which test method calls `ApplicationModules.verify()`.
+- [ ] Record the described violation type.
+- [ ] Identify the consumer module and provider module.
+- [ ] Record the target fully qualified class name or package.
+- [ ] Locate references across imports, fields, constructors, method signatures, and inheritance.
+- [ ] Verify whether the provider exposes the root API package or an appropriate Named Interface.
+- [ ] Check the consumer's `allowedDependencies` whitelist.
+- [ ] If it is a cycle, trace all edges until returning to the starting module.
+- [ ] Check detection strategy, classpath, and ignored predicates if results look unusual.
+- [ ] Fix the architectural root cause instead of relaxing rules just to make tests pass.
+- [ ] Re-run verification and relevant runtime tests.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Đọc thông báo vi phạm của `ApplicationModules.verify()` cần bắt đầu từ loại quy tắc bị phá vỡ, sau đó xác định consumer, provider và kiểu/package tạo reference. Stack trace thường chỉ ra nơi gọi kiểm tra; tên module và fully qualified class name trong diagnostic mới là manh mối để lần về source code thực tế.
+Reading violation messages from `ApplicationModules.verify()` starts with identifying the violated rule type, then pinpointing the consumer, provider, and type/package creating the reference. Stack traces usually point only to where verification was called; module names and fully qualified class names in the diagnostic are the clues that lead back to the actual source code.
 
-Với internal access, kiểm tra package đã được expose chưa. Với dependency không được phép, đối chiếu reference trực tiếp với `allowedDependencies`. Với dependency cycle, lần theo toàn bộ đường có hướng cho tới khi quay lại module bắt đầu. Sau khi sửa, chạy lại verification và bổ sung context hoặc business tests khi cần. Cách làm này giữ nguyên mục tiêu của Spring Modulith: bảo vệ ranh giới module bằng các hợp đồng rõ ràng và dependency có chủ đích.
+For internal access, check whether the package is exposed. For disallowed dependencies, compare direct references against `allowedDependencies`. For dependency cycles, trace the entire directed path until it returns to the starting module. After fixing, re-run verification and add context or business tests as needed. This practice preserves Spring Modulith's core goal: protecting module boundaries through clear contracts and intentional dependencies.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith — Fundamentals: Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

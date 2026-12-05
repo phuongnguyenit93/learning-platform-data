@@ -1,49 +1,49 @@
-# Quản lý trạng thái theo yêu cầu thay vì trường có thể thay đổi dùng chung
+# Managing Per-Request State Instead of Shared Mutable Fields
 
-## 1. Bài toán: hai người cùng hỏi, một Advisor vô tình trộn dữ liệu
+## 1. Problem: Two Concurrent Users, One Advisor Accidentally Mixes Data
 
-Giả sử ứng dụng có một `ChatClient` phục vụ nhiều người học Spring AI. Người dùng A hỏi về `ChatMemory` trong conversation A; gần như đồng thời, người dùng B hỏi về Vector Store trong conversation B. Ứng dụng đăng ký một custom Advisor để đo độ trễ, truy xuất tài liệu và gắn mã hội thoại vào kết quả.
+Suppose an application has a single `ChatClient` serving multiple Spring AI learners. User A asks about `ChatMemory` in conversation A; nearly simultaneously, User B asks about Vector Store in conversation B. The application registers a custom Advisor to measure latency, retrieve documents, and attach the conversation ID to the result.
 
-Nếu Advisor giữ `currentConversationId`, `startTime` hoặc `lastRetrievedDocuments` trong **trường có thể thay đổi của đối tượng dùng chung**, hai lượt gọi có thể ghi đè trạng thái của nhau. Lượt A có thể nhận số liệu của B; nghiêm trọng hơn, tài liệu thuộc B có thể bị đưa vào prompt của A. Lỗi này khó tái hiện khi test tuần tự nhưng xuất hiện khi ứng dụng phục vụ nhiều request, chạy `Flux` trên các luồng khác nhau hoặc sử dụng tool calling.
+If the Advisor holds `currentConversationId`, `startTime`, or `lastRetrievedDocuments` in **mutable fields of a shared object**, the two calls can overwrite each other's state. Turn A may receive B's metrics; worse, B's documents could leak into A's prompt. This bug rarely surfaces in sequential tests yet appears when the app serves concurrent requests, runs a `Flux` across threads, or uses tool calling.
 
-Bài thuộc chương **Tùy biến Advisor** của module **SPRING_AI_MEMORY_ADVISORS**. Module học quản lý ngữ cảnh hội thoại bằng `ChatMemory`, `ChatMemoryRepository` và Advisor của `ChatClient`; kết hợp cửa sổ thông điệp, Vector Store; đồng thời kiểm soát riêng tư, chi phí và tính nhất quán. Chủ đề trực tiếp ở đây là **trạng thái thuộc về một lần gọi phải đi theo lần gọi đó**, không nằm trong biến được mọi lượt gọi dùng chung.
+This lesson belongs to the **Advisor Customization** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. The module teaches managing conversation context using `ChatMemory`, `ChatMemoryRepository`, and `ChatClient` Advisors; combining message windows and Vector Stores; while controlling privacy, cost, and consistency. The direct theme here is that **state belonging to a single call must travel with that call**, never residing in variables shared across all calls.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Will Be Able To
 
-1. Phân loại trạng thái **cấu hình**, **mỗi lần gọi**, **mỗi subscription**, **mỗi vòng tool** và **nhiều lượt hội thoại**.
-2. Giải thích vì sao custom Advisor thường phải **stateless** và an toàn khi một instance được gọi đồng thời.
-3. Sử dụng `ChatClientRequest.context()`, `ChatClientResponse.context()` và `mutate().context(...).build()` theo Spring AI 2.1.
-4. Chuyển metadata qua Advisor chain mà không ghi dữ liệu từng request vào trường mutable.
-5. Viết Advisor đồng bộ và streaming có trạng thái tách biệt, kể cả khi `Flux` có nhiều subscription.
-6. Hiểu ranh giới của context với `ToolCallingAdvisor`, Session Memory và các retry.
-7. Thiết kế kiểm thử đồng thời, cô lập tenant, vòng đời trạng thái và observability.
+1. Classify **configuration**, **per-call**, **per-subscription**, **per-tool-round**, and **multi-turn conversation** state.
+2. Explain why custom Advisors must generally be **stateless** and safe under concurrent calls to a single instance.
+3. Use `ChatClientRequest.context()`, `ChatClientResponse.context()`, and `mutate().context(...).build()` per Spring AI 2.1.
+4. Pass metadata through the Advisor chain without storing per-request data in mutable fields.
+5. Write synchronous and streaming Advisors with isolated state, even when a `Flux` has multiple subscriptions.
+6. Understand context boundaries with `ToolCallingAdvisor`, Session Memory, and retries.
+7. Design tests for concurrency, tenant isolation, state lifecycles, and observability.
 
-## 2. Phân loại trạng thái theo vòng đời
+## 2. Classifying State by Lifecycle
 
-Không phải mọi loại trạng thái đều cần giữ ở cùng một chỗ. Trước khi thêm một biến vào Advisor, hãy hỏi: “Biến này **thuộc về cái gì, được tạo khi nào và kết thúc khi nào**?”
+Not every kind of state belongs in the same place. Before adding a variable to an Advisor, ask: “What does this variable **belong to, when is it created, and when does it end**?”
 
-| Loại trạng thái | Ví dụ | Nơi lưu phù hợp | Thời gian sống |
+| State category | Example | Appropriate storage | Lifetime |
 | --- | --- | --- | --- |
-| **Cấu hình Advisor** | `order`, template an toàn, tên metric | `private final` field, immutable bean config | Vòng đời Advisor |
-| **Mỗi lần gọi ChatClient** | Mốc bắt đầu, trace ID, kết quả retrieval của lượt hiện tại | Biến cục bộ + `ChatClientRequest.context()` | Một lần `.call()` |
-| **Mỗi subscription streaming** | Thời điểm subscribe, bộ đếm chunk, trạng thái cancel | Biến cục bộ **bên trong `Flux.defer(...)`** | Một subscription |
-| **Mỗi vòng tool/recursive Advisor** | Số thứ tự round, context của một lần model call | Context của round / biến cục bộ trong orchestrator | Một vòng downstream |
-| **Một turn nhiều model rounds** | Tool-call IDs đang chờ, tổng usage, kết quả đã chạy | Orchestrator/Session event log có ranh giới rõ | Một turn |
-| **Nhiều turn của một conversation** | Lịch sử, summary, memory window | `ChatMemory` / `SessionRepository` / transcript DB | Nhiều request |
-| **Hồ sơ người dùng xuyên hội thoại** | Sở thích đã xác minh, quyền, retention | Kho nghiệp vụ/profile có kiểm soát | Theo chính sách sản phẩm |
-| **Trạng thái nghiệp vụ bền vững** | Đơn hàng, quyền truy cập, idempotency key | Database/hệ thống có thẩm quyền | Theo nghiệp vụ |
+| **Advisor configuration** | `order`, safe templates, metric names | `private final` fields, immutable bean config | Advisor lifecycle |
+| **Per ChatClient call** | Start timestamp, trace ID, retrieval results for current turn | Local variables + `ChatClientRequest.context()` | Single `.call()` |
+| **Per streaming subscription** | Subscribe time, chunk counter, cancel state | Local variables **inside `Flux.defer(...)`** | Single subscription |
+| **Per tool/recursive Advisor round** | Round number, context for one model call | Round context / local variables in orchestrator | Single downstream round |
+| **Single turn with multiple model rounds** | Pending tool-call IDs, total usage, executed results | Orchestrator / Session event log with clear boundaries | Single turn |
+| **Multiple turns of a conversation** | History, summary, memory window | `ChatMemory` / `SessionRepository` / transcript DB | Multiple requests |
+| **Cross-conversation user profile** | Verified preferences, permissions, retention | Controlled business/profile store | Per product policy |
+| **Durable business state** | Orders, access rights, idempotency keys | Authoritative database/system | Per business rules |
 
-**Phân biệt quan trọng:** “mỗi HTTP request” không nhất thiết là “mỗi ChatClient call”. Một HTTP request có thể gọi model nhiều lần; một `Flux` có thể được subscribe nhiều lần; một `ChatClient.call()` có thể kích hoạt nhiều **model rounds** do tool calling. Hãy chọn phạm vi dựa trên **đơn vị thực thi** cần tách, không chỉ dựa vào tên class.
+**Important distinction:** “per HTTP request” does not necessarily equal “per ChatClient call”. One HTTP request can call the model multiple times; one `Flux` can be subscribed to multiple times; one `ChatClient.call()` can trigger multiple **model rounds** via tool calling. Pick scope based on the **execution unit** you need to isolate, not merely by class name.
 
-### 2.1. Một nguyên tắc thiết kế ngắn
+### 2.1. A Concise Design Principle
 
-> **State của lần gọi nằm trong biến cục bộ hoặc context của lần gọi; state cần tồn tại qua các lượt phải ở kho được quản lý và phân quyền; cấu hình Advisor dùng chung chỉ nên bất biến.**
+> **Per-call state lives in local variables or call context; state that must survive across turns belongs in managed, permission-checked storage; shared Advisor configuration should be immutable.**
 
-`ChatClient` và Advisor đăng ký ở `defaultAdvisors(...)` thường được tái sử dụng trên nhiều request, nên giữ metadata của user A trong field của Advisor là không an toàn.
+`ChatClient` and Advisors registered in `defaultAdvisors(...)` are typically reused across many requests, so keeping user A's metadata in an Advisor field is unsafe.
 
-## 3. Phản ví dụ: field mutable biến Advisor thành kho dữ liệu chung
+## 3. Anti-Pattern: Mutable Fields Turn an Advisor into a Shared Data Store
 
-Code dưới đây **cố ý sai**:
+The code below is **intentionally wrong**:
 
 ```java
 import org.springframework.ai.chat.client.ChatClientRequest;
@@ -53,7 +53,7 @@ import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
 
 public final class UnsafeAuditAdvisor implements CallAdvisor {
 
-    // SAI: một instance có thể phục vụ hàng trăm request đồng thời.
+    // WRONG: one instance can serve hundreds of concurrent requests.
     private String currentConversationId;
     private long startedNanos;
 
@@ -86,50 +86,50 @@ public final class UnsafeAuditAdvisor implements CallAdvisor {
 }
 ```
 
-### 3.1. Race condition có thể xảy ra
+### 3.1. Possible Race Condition
 
 ```text
-Thời điểm       Thread A / conversation A          Thread B / conversation B
+Time            Thread A / conversation A          Thread B / conversation B
 ----------------------------------------------------------------------------
 t1              currentConversationId = A
-t2              startedNanos = 1.000
-t3              nextCall(A) chờ model
+t2              startedNanos = 1,000
+t3              nextCall(A) awaits model
 t4                                                    currentConversationId = B
-t5                                                    startedNanos = 2.000
-t6                                                    nextCall(B) chờ model
-t7              response A về
-t8              đọc currentConversationId = B
-t9              elapsed A tính từ startedNanos = 2.000
-t10             log sai: conversation B + thời gian của A
+t5                                                    startedNanos = 2,000
+t6                                                    nextCall(B) awaits model
+t7              response A returns
+t8              reads currentConversationId = B
+t9              elapsed A computed from startedNanos = 2,000
+t10             wrong log: conversation B + A's elapsed time
 ```
 
-Với truy xuất RAG, nếu field chứa `lastDocuments` thay vì mốc thời gian, hậu quả có thể là **lộ tài liệu B vào prompt của A**, không chỉ sai metrics.
+With RAG retrieval, if the field holds `lastDocuments` instead of a timestamp, the consequence can be **leaking document B into A's prompt**, not just skewed metrics.
 
-### 3.2. Các cách chữa lỗi không đúng bản chất
+### 3.2. Fixes That Miss the Root Cause
 
-- Thêm `volatile` cho field: chỉ làm một số thao tác đọc/ghi có khả năng quan sát giá trị mới; **không cô lập theo request** và không giữ bộ trạng thái nhiều trường nhất quán.
-- Dùng `AtomicReference<String>`: phép gán nguyên tử nhưng **vẫn chỉ có một ô nhớ chung** cho mọi người dùng.
-- Đặt `synchronized` cho toàn bộ `adviseCall`: có thể ngăn ghi đè nhưng **tuần tự hóa mọi request**, giữ lock trong lúc chờ LLM, giảm throughput và dễ gây nghẽn.
-- Khai báo Advisor ở scope `@RequestScope`: có thể đổi vòng đời bean theo HTTP nhưng **không giải quyết mọi dạng gọi nền, multi-round, stream hay subscription**; tăng phức tạp không cần thiết.
-- Chỉ dùng `ThreadLocal`: với Reactor, `publishOn`, `subscribeOn` hoặc async callbacks, xử lý có thể chuyển thread; thread của pool còn được tái sử dụng cho user khác.
+- Adding `volatile` to the field: only makes reads/writes more likely to observe recent values; it **does not isolate per request** and cannot keep multiple fields consistent as a unit.
+- Using `AtomicReference<String>`: atomic assignment, yet **still a single shared memory slot** across all users.
+- Marking the entire `adviseCall` `synchronized`: prevents overwrites yet **serializes all requests**, holds a lock while waiting on the LLM, degrades throughput, and invites bottlenecks.
+- Declaring the Advisor `@RequestScope`: ties bean lifecycle to HTTP requests, yet **does not cover background calls, multi-round calls, streams, or subscriptions**; adds needless complexity.
+- Using only `ThreadLocal`: with Reactor, `publishOn`, `subscribeOn`, or async callbacks, execution can hop threads; pool threads are also reused for other users.
 
-**Giải pháp đúng:** làm Advisor không giữ state riêng của lần gọi trong field. Sử dụng biến cục bộ, context đi theo request/response, hoặc kho bền vững khi state phải sống lâu hơn một lần gọi.
+**Right solution:** keep the Advisor free of per-call state in fields. Use local variables, context traveling with request/response, or durable storage when state must outlive a single call.
 
-## 4. Spring AI 2.1: request và response đều có context riêng
+## 4. Spring AI 2.1: Both Request and Response Carry Their Own Context
 
-Các API chính:
+Core APIs:
 
-| Kiểu | Package | Dữ liệu chính |
+| Type | Package | Key data |
 | --- | --- | --- |
-| `CallAdvisor`, `CallAdvisorChain` | `org.springframework.ai.chat.client.advisor.api` | Chuỗi Advisor đồng bộ |
-| `StreamAdvisor`, `StreamAdvisorChain` | `org.springframework.ai.chat.client.advisor.api` | Chuỗi Advisor streaming |
-| `ChatClientRequest` | `org.springframework.ai.chat.client` | `Prompt` và `Map<String, Object> context` |
-| `ChatClientResponse` | `org.springframework.ai.chat.client` | `ChatResponse` và context |
-| `BaseAdvisor` | `org.springframework.ai.chat.client.advisor.api` | Mẫu `before(...)`/`after(...)` cho cả call/stream |
+| `CallAdvisor`, `CallAdvisorChain` | `org.springframework.ai.chat.client.advisor.api` | Synchronous Advisor chain |
+| `StreamAdvisor`, `StreamAdvisorChain` | `org.springframework.ai.chat.client.advisor.api` | Streaming Advisor chain |
+| `ChatClientRequest` | `org.springframework.ai.chat.client` | `Prompt` and `Map<String, Object> context` |
+| `ChatClientResponse` | `org.springframework.ai.chat.client` | `ChatResponse` and context |
+| `BaseAdvisor` | `org.springframework.ai.chat.client.advisor.api` | `before(...)`/`after(...)` pattern for both call/stream |
 
-**Lưu ý import:** `ChatClientRequest` và `ChatClientResponse` nằm ở package `org.springframework.ai.chat.client`, không nằm trong `...advisor.api`. Interface Advisor mới nằm ở `...advisor.api`.
+**Import note:** `ChatClientRequest` and `ChatClientResponse` reside in `org.springframework.ai.chat.client`, not in `...advisor.api`. Advisor interfaces reside in `...advisor.api`.
 
-Hai record được giản lược:
+The two records simplified:
 
 ```java
 public record ChatClientRequest(
@@ -141,7 +141,7 @@ public record ChatClientResponse(
     Map<String, Object> context) {}
 ```
 
-Đây là **mẫu chữ ký diễn giải**, không phải mã nguồn định nghĩa lại class; API thật có chú thích nullability và các builder. Hai accessor có thể sử dụng là:
+These are **explanatory signature sketches**, not source code redefining the classes; the real APIs include nullability annotations and builders. The accessors you can use are:
 
 ```java
 request.prompt();
@@ -151,11 +151,11 @@ response.chatResponse();
 response.context();
 ```
 
-Context là **advisor context**, không phải nội dung message mô hình tự động nhìn thấy. Một Advisor có thể đưa dữ liệu từ context vào prompt khi được thiết kế như vậy, nhưng gọi `request.context().get(...)` tự nó không làm dữ liệu này xuất hiện trong `SystemMessage`.
+Context is **advisor context**, not message content automatically seen by the model. An Advisor can copy context data into the prompt if designed to do so, yet calling `request.context().get(...)` by itself does not place that data into `SystemMessage`.
 
-### 4.1. Context được tạo khi nào?
+### 4.1. When Is Context Created?
 
-Khi bạn gọi:
+When you call:
 
 ```java
 ChatClient client = ChatClient.builder(chatModel)
@@ -163,7 +163,7 @@ ChatClient client = ChatClient.builder(chatModel)
     .build();
 
 String answer = client.prompt()
-    .user("Giải thích ChatMemory.")
+    .user("Explain ChatMemory.")
     .advisors(a -> a.param(
         ScopedDurationAdvisor.TRACE_TAG,
         "lesson-request-123"))
@@ -171,18 +171,18 @@ String answer = client.prompt()
     .content();
 ```
 
-`.advisors(a -> a.param(key, value))` đưa **tham số cho lượt gọi đó** vào context. Một request khác dùng client này **không mặc nhiên kế thừa trace tag của lượt trước**.
+`.advisors(a -> a.param(key, value))` injects **parameters for that call** into context. Another request using the same client **does not inherit the previous turn's trace tag**.
 
-### 4.2. Context là bản đồ không đổi ở cấp cấu trúc
+### 4.2. Context Is Structurally Immutable at the Map Level
 
-Không nên cập nhật như sau:
+Do not update it like this:
 
 ```java
-// SAI: không được giả định map do API trả cho phép put trực tiếp.
+// WRONG: never assume the API-returned map allows direct put.
 request.context().put("com.example.started", System.nanoTime());
 ```
 
-Spring AI cung cấp builder để tạo bản request đã thay đổi:
+Spring AI provides a builder to create a modified copy of the request:
 
 ```java
 ChatClientRequest changed = request.mutate()
@@ -192,7 +192,7 @@ ChatClientRequest changed = request.mutate()
 return chain.nextCall(changed);
 ```
 
-Tương tự với response:
+Likewise for the response:
 
 ```java
 ChatClientResponse changedResponse = response.mutate()
@@ -200,11 +200,11 @@ ChatClientResponse changedResponse = response.mutate()
     .build();
 ```
 
-**Bất biến ở cấp map không đồng nghĩa bất biến sâu.** Nếu đặt `ArrayList<Document>` có thể thay đổi vào context, một Advisor khác vẫn có thể sửa chính danh sách đó. Hãy ưu tiên `String`, `Long`, `record` bất biến hoặc `List.copyOf(...)` của phần metadata an toàn; không chuyền reference tới đối tượng request/session có thể bị mutate tùy tiện.
+**Map-level immutability does not imply deep immutability.** If you place a mutable `ArrayList<Document>` into context, another Advisor can still mutate that list. Prefer `String`, `Long`, immutable `record` types, or `List.copyOf(...)` for safe metadata; never pass references to mutable request/session objects that could be altered arbitrarily.
 
-## 5. Ví dụ chuẩn: Advisor đồng bộ dùng biến cục bộ và context
+## 5. Standard Example: Synchronous Advisor Using Locals and Context
 
-Ví dụ sau đo duration của phần downstream và trả `elapsedMs` trong `ChatClientResponse.context()`. Nó không lưu bất kỳ thông tin nào của từng user vào field của Advisor.
+The example below measures downstream duration and returns `elapsedMs` in `ChatClientResponse.context()`. It stores no per-user data in any Advisor field.
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -222,7 +222,7 @@ public final class ScopedDurationAdvisor implements CallAdvisor {
     private static final Logger log =
         LoggerFactory.getLogger(ScopedDurationAdvisor.class);
 
-    // Key cố định, có namespace để tránh đụng với Advisor khác.
+    // Fixed, namespaced keys to avoid colliding with other Advisors.
     public static final String TRACE_TAG =
         ScopedDurationAdvisor.class.getName() + ".traceTag";
     public static final String ELAPSED_MS =
@@ -238,7 +238,7 @@ public final class ScopedDurationAdvisor implements CallAdvisor {
 
     @Override
     public int getOrder() {
-        // Đặt trước vòng tool để đo cả lượt ChatClient call.
+        // Place before tool loop to time the full ChatClient call.
         return Ordered.HIGHEST_PRECEDENCE + 100;
     }
 
@@ -259,13 +259,13 @@ public final class ScopedDurationAdvisor implements CallAdvisor {
             long elapsedMs = TimeUnit.NANOSECONDS.toMillis(
                 System.nanoTime() - started);
 
-            // Xem giá trị request-scoped trong context.
+            // Inspect request-scoped value in context.
             Object traceTag = result.context().get(TRACE_TAG);
 
             log.info("advisor={} hasTraceTag={} elapsedMs={}",
                 getName(), traceTag != null, elapsedMs);
 
-            // Đính kèm số liệu, không ghi lại vào field của Advisor.
+            // Attach measurement without storing it in an Advisor field.
             return result.mutate()
                 .context(ELAPSED_MS, elapsedMs)
                 .build();
@@ -281,13 +281,13 @@ public final class ScopedDurationAdvisor implements CallAdvisor {
 }
 ```
 
-### 5.1. Cách gọi và cách đọc kết quả
+### 5.1. How to Call and Read the Result
 
 ```java
 import org.springframework.ai.chat.client.ChatClientResponse;
 
 ChatClientResponse full = client.prompt()
-    .user("Nhắc lại bài học về Advisor chain.")
+    .user("Recap the Advisor chain lesson.")
     .advisors(a -> a.param(
         ScopedDurationAdvisor.TRACE_TAG, "trace-abc"))
     .call()
@@ -297,50 +297,50 @@ Object duration = full.context()
     .get(ScopedDurationAdvisor.ELAPSED_MS);
 
 if (duration instanceof Long millis) {
-    System.out.println("Thời gian downstream (ms): " + millis);
+    System.out.println("Downstream duration (ms): " + millis);
 }
 ```
 
-**Chọn `.chatClientResponse()` nếu caller cần context.** `.call().content()` chỉ lấy văn bản; đừng gọi tiếp `.chatResponse()` hoặc `.chatClientResponse()` trên cùng response spec chỉ để đọc thêm metadata vì mỗi terminal method có thể kích hoạt một lần thực thi khác.
+**Choose `.chatClientResponse()` if the caller needs context.** `.call().content()` returns only text; never invoke `.chatResponse()` or `.chatClientResponse()` again on the same response spec just to inspect metadata, because each terminal method can trigger another execution.
 
-### 5.2. Tại sao ví dụ an toàn hơn?
+### 5.2. Why Is This Example Safer?
 
-- Các field là `static final` hoặc không tồn tại; không có `currentRequest`, `currentUser` hay `lastElapsed` dùng chung.
-- `started` là biến cục bộ: mỗi invocation có bản riêng, kể cả khi cùng một Advisor instance đang chạy trên nhiều thread.
-- `request.mutate().context(...)` tạo bản request mới mang state tương ứng lượt gọi.
-- `result.mutate().context(...)` đưa kết quả đo về đúng response của lượt đó.
-- `try/catch` ghi nhận lỗi rồi **ném tiếp**; không nuốt exception của Memory Advisor/Vector Store.
-- Log chỉ chứa metadata an toàn, không in nguyên prompt, khóa API hay nội dung truy xuất.
+- Fields are `static final` or absent; there are no shared `currentRequest`, `currentUser`, or `lastElapsed`.
+- `started` is a local variable: each invocation gets its own copy, even when one Advisor instance runs across multiple threads.
+- `request.mutate().context(...)` produces a fresh request carrying that invocation's state.
+- `result.mutate().context(...)` attaches measurements to that invocation's exact response.
+- `try/catch` logs the failure and **rethrows**, never swallowing exceptions from Memory Advisor/Vector Store.
+- Logs contain only safe metadata, never raw prompts, API keys, or retrieved content.
 
-Lưu ý rằng số đo bao gồm những gì **nằm phía sau Advisor theo order**: nếu tool loop và Memory Advisor ở downstream thì độ trễ có thể bao gồm cả các vòng model/tool, đọc/ghi memory. Không gọi nó là “thời gian thuần của Chat Model” khi phạm vi thực tế rộng hơn.
+Note that the measurement includes everything **after the Advisor by order**: if the tool loop and Memory Advisor sit downstream, latency includes model/tool rounds and memory reads/writes. Do not label it “pure ChatModel time” when its actual scope is wider.
 
-## 6. Chia sẻ state giữa hai Advisor qua context
+## 6. Sharing State Between Two Advisors via Context
 
-Không phải lúc nào logic tạo và logic đọc metadata nằm trong cùng Advisor. Có thể dùng một Advisor đặt sớm ở đường request, Advisor khác đặt gần model để ghi các quan sát kỹ thuật, rồi để kết quả đi lên.
+The logic creating metadata and the logic reading it do not always live in the same Advisor. One Advisor placed early on the request path and another placed near the model can record technical observations and let results flow back up.
 
 ```text
 ChatClientRequest (traceTag=abc)
    │
    ▼
-Advisor A (order=100): thêm startedNanos vào request.context
+Advisor A (order=100): puts startedNanos into request.context
    │
    ▼
-Advisor B (order=200): đọc startedNanos, gắn retrieval metadata
+Advisor B (order=200): reads startedNanos, attaches retrieval metadata
    │
    ▼
 Chat Model
    │
    ▼
-Advisor B (response): bổ sung metadata của lượt
+Advisor B (response): adds per-turn metadata
    │
    ▼
-Advisor A (response): đọc context + tính duration
+Advisor A (response): reads context + computes duration
    │
    ▼
 ChatClientResponse
 ```
 
-### 6.1. Ghi key với namespace
+### 6.1. Writing Keys with a Namespace
 
 ```java
 public final class AdvisorKeys {
@@ -354,11 +354,11 @@ public final class AdvisorKeys {
 }
 ```
 
-Đừng dùng key quá chung như `"id"`, `"docs"` hoặc `"started"` vì một Advisor khác có thể dùng cùng key. Key cố định nên có namespace theo class hoặc tổ chức. Khi phối hợp plugin/Advisor bên thứ ba, đọc hợp đồng key mà thư viện định nghĩa thay vì tự bịa key giống tên và mong được hỗ trợ.
+Avoid overly generic keys such as `"id"`, `"docs"`, or `"started"` because another Advisor might pick the same key. Constant keys should be namespaced by class or organization. When integrating third-party plugins/Advisors, read the key contract defined by the library instead of inventing similar-looking keys and expecting support.
 
-### 6.2. Chỉ truyền thông tin phù hợp
+### 6.2. Passing Only Appropriate Information
 
-Ví dụ một Advisor đã truy hồi ba document từ Vector Store có thể gửi **danh sách ID nguồn** xuống chain:
+For example, an Advisor that retrieved three documents from a Vector Store can pass a **list of source IDs** down the chain:
 
 ```java
 import java.util.List;
@@ -376,11 +376,11 @@ ChatClientRequest nextRequest = request.mutate()
 return chain.nextCall(nextRequest);
 ```
 
-Đoạn này là **một phần bên trong custom Advisor**, giả định `documents` đã được truy hồi **sau khi kiểm tra quyền theo tenant**. Nó không có ý nghĩa rằng `Document` tự động được phép hiển thị ra ngoài.
+This snippet is **part of a custom Advisor**, assuming `documents` were retrieved **after tenant permission checks**. It does not imply a `Document` is automatically authorized for external display.
 
-Khi caller cần nguồn RAG, hãy ánh xạ sang DTO chứa những field cho phép công khai. Không trả nguyên `response.context()` vì map có thể chứa tham số nội bộ hoặc đối tượng chứa dữ liệu nhạy cảm.
+When callers need RAG sources, map them to a DTO containing only publicly allowed fields. Never return raw `response.context()` because the map may hold internal parameters or objects with sensitive data.
 
-### 6.3. Đường response cũng có thể bổ sung context
+### 6.3. The Response Path Can Also Enrich Context
 
 ```java
 ChatClientResponse downstream = chain.nextCall(request);
@@ -392,36 +392,36 @@ ChatClientResponse enriched = downstream.mutate()
 return enriched;
 ```
 
-Trong code này, `qualityChecked=true` chỉ nên được gắn khi **ứng dụng thật sự đã chạy bước kiểm tra**. Không gắn cờ “verified” vì model tự khẳng định câu trả lời đúng. Trạng thái an toàn/ủy quyền phải được xác nhận bởi hệ thống có thẩm quyền.
+In this code, `qualityChecked=true` should only be set when **the application has genuinely executed the check step**. Never set a “verified” flag just because the model claimed its answer is correct. Security/authorization status must be confirmed by an authoritative system.
 
-## 7. Context không phải `ChatMemory` và không tồn tại qua các lượt
+## 7. Context Is Not ChatMemory and Does Not Persist Across Turns
 
-Một lỗi hay gặp là hiểu rằng vì context được truyền dọc Advisor chain nên nó sẽ trở thành memory dài hạn.
+A common mistake is thinking that because context travels along the Advisor chain, it becomes long-term memory.
 
 ```mermaid
 flowchart LR
     A["Call 1: request.context"] --> B["Advisor chain 1"]
-    B --> C["response.context của call 1"]
-    D["Call 2: request.context mới"] --> E["Advisor chain 2"]
-    C -. "Không tự sao chép" .-> D
+    B --> C["response.context of call 1"]
+    D["Call 2: new request.context"] --> E["Advisor chain 2"]
+    C -. "Not auto-copied" .-> D
     F[("ChatMemory / SessionRepository")] <--> B
     F <--> E
 ```
 
-**Context của một lần gọi** phù hợp với thời gian, trace metadata, lựa chọn retrieval hoặc state tạm. Khi `.call()` kết thúc, context đó không tự được lưu cho lần `.call()` tiếp theo.
+**Per-call context** fits timing, trace metadata, retrieval choices, or transient state. Once `.call()` finishes, that context is not automatically persisted for the next `.call()`.
 
-| Cần nhớ gì? | Dùng gì? |
+| What needs to be remembered? | What to use? |
 | --- | --- |
-| Đã bắt đầu lượt hiện tại lúc nào? | Biến cục bộ/context |
-| Lượt này đang dùng `traceTag` nào? | Context, correlation ID |
-| Tin nhắn user/assistant từ hôm qua | `ChatMemoryRepository`/Session event log |
-| Những message được chọn vào cửa sổ prompt | `ChatMemory`/Session active view |
-| Sở thích dài hạn đã được xác minh | Profile memory có quyền và vòng đời rõ |
-| Đoạn ký ức tương đồng từ hội thoại | Vector Store với lọc nguồn/tenant |
-| Idempotency khi HTTP retry hoặc chạy tool lại | Kho bền vững ngoài context |
-| Trạng thái phê duyệt tool sau khi server restart | Workflow/session/event store bền vững |
+| When did the current turn start? | Local variable/context |
+| Which `traceTag` is this turn using? | Context, correlation ID |
+| User/assistant messages from yesterday | `ChatMemoryRepository`/Session event log |
+| Messages selected into the prompt window | `ChatMemory`/Session active view |
+| Verified long-term preferences | Profile memory with explicit permissions and lifecycle |
+| Similar memory snippets from past chats | Vector Store with source/tenant filtering |
+| Idempotency across HTTP retries or tool re-runs | Durable store outside context |
+| Tool approval state across server restarts | Durable workflow/session/event store |
 
-### 7.1. Với `MessageChatMemoryAdvisor`
+### 7.1. With `MessageChatMemoryAdvisor`
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -435,7 +435,7 @@ ChatClient chatClient = ChatClient.builder(chatModel)
     .build();
 
 String answer = chatClient.prompt()
-    .user("Tôi đang học chủ đề nào?")
+    .user("What topic am I studying?")
     .advisors(a -> a
         .param(ChatMemory.CONVERSATION_ID, verifiedConversationId)
         .param(ScopedDurationAdvisor.TRACE_TAG, safeTraceTag))
@@ -443,11 +443,11 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-`verifiedConversationId` phải do backend kiểm tra quyền sở hữu. Việc đặt `ChatMemory.CONVERSATION_ID` vào Advisor context **không tự cấp quyền** truy cập history. `ScopedDurationAdvisor` đọc trace tag cho lượt hiện tại; `MessageChatMemoryAdvisor` đọc conversation ID để tải/lưu hội thoại. Hai key có mục đích riêng.
+`verifiedConversationId` must pass ownership checks on the backend. Putting `ChatMemory.CONVERSATION_ID` into Advisor context **does not grant permission** to access history. `ScopedDurationAdvisor` reads the trace tag for the current turn; `MessageChatMemoryAdvisor` reads the conversation ID to load/save conversation history. The two keys serve separate roles.
 
-**Lưu ý phiên bản:** `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` được đánh dấu deprecated từ Spring AI 2.1.0, hướng thay thế là Session Memory; ví dụ này vẫn hữu ích khi bảo trì mã hiện hữu.
+**Version note:** `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` are marked deprecated starting in Spring AI 2.1.0, replaced by Session Memory; this example remains helpful when maintaining existing code.
 
-### 7.2. Với `SessionAdvisors` của Spring AI 2.1
+### 7.2. With `SessionAdvisors` in Spring AI 2.1
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -460,7 +460,7 @@ ChatClient client = ChatClient.builder(chatModel)
     .build();
 
 String answer = client.prompt()
-    .user("Ở lượt trước tôi đã hỏi điều gì?")
+    .user("What did I ask in the previous turn?")
     .advisors(SessionAdvisors.session(verifiedSessionId))
     .advisors(a -> a.param(
         ScopedDurationAdvisor.TRACE_TAG, safeTraceTag))
@@ -468,16 +468,16 @@ String answer = client.prompt()
     .content();
 ```
 
-Session Memory lưu sự kiện hội thoại ở `SessionRepository` và xây active view; context request chỉ truyền session ID và metadata của **lượt thực thi hiện tại**. Không nên gắn event log/`SessionService` vào một static mutable field của Advisor rồi cho mọi user dùng chung khóa truy cập mà không kiểm tra quyền.
+Session Memory stores conversation events in `SessionRepository` and builds an active view; request context only carries the session ID and metadata for **the current execution turn**. Never bind the event log/`SessionService` to a static mutable Advisor field or let all users share an access key without permission checks.
 
-## 8. Streaming: trạng thái phải thuộc từng subscription
+## 8. Streaming: State Must Belong to Each Subscription
 
-Trong Reactor, `.stream()` trả `Flux<ChatClientResponse>` tại mức `StreamAdvisor`. Một `Flux` thường là **cold publisher**: tạo được object `Flux` chưa chứng minh đã gọi model; mỗi subscription có thể kích hoạt một lần thực thi mới.
+In Reactor, `.stream()` returns `Flux<ChatClientResponse>` at the `StreamAdvisor` level. A `Flux` is typically a **cold publisher**: constructing the `Flux` object does not prove the model was called; each subscription can trigger a new execution.
 
-Nếu một custom StreamAdvisor khai báo:
+If a custom `StreamAdvisor` declares:
 
 ```java
-// PHẢN VÍ DỤ: bộ đếm là field dùng chung cho mọi subscriber.
+// ANTI-PATTERN: counter is a shared field across all subscribers.
 private final java.util.concurrent.atomic.AtomicLong chunkCount =
     new java.util.concurrent.atomic.AtomicLong();
 
@@ -489,9 +489,9 @@ public Flux<ChatClientResponse> adviseStream(
 }
 ```
 
-thì dù `AtomicLong` thread-safe, số đếm là **tổng chung nhiều request/subscription**, không phải số chunk của một lần gọi. Không thể sửa bằng cách reset `chunkCount.set(0)` lúc subscribe: subscriber khác có thể đang chạy.
+then even though `AtomicLong` is thread-safe, the counter is a **shared total across multiple requests/subscriptions**, not the chunk count of a single call. You cannot fix it by resetting `chunkCount.set(0)` at subscription time: another subscriber may already be running.
 
-### 8.1. Ví dụ StreamAdvisor dùng `Flux.defer(...)`
+### 8.1. StreamAdvisor Example Using `Flux.defer(...)`
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -531,7 +531,7 @@ public final class ScopedStreamStatsAdvisor implements StreamAdvisor {
             ChatClientRequest request,
             StreamAdvisorChain chain) {
 
-        // Mỗi subscription được cấp thời gian và bộ đếm mới.
+        // Each subscription gets a fresh start time and counter.
         return Flux.defer(() -> {
             long started = System.nanoTime();
             AtomicLong chunks = new AtomicLong();
@@ -546,7 +546,7 @@ public final class ScopedStreamStatsAdvisor implements StreamAdvisor {
                     long ms = TimeUnit.NANOSECONDS.toMillis(
                         System.nanoTime() - started);
 
-                    // Không in chunks, prompt hay dữ liệu từ context.
+                    // Do not print chunks, prompt, or context data.
                     log.info("advisor={} endSignal={} chunks={} elapsedMs={}",
                         getName(), signal, chunks.get(), ms);
                 });
@@ -555,103 +555,103 @@ public final class ScopedStreamStatsAdvisor implements StreamAdvisor {
 }
 ```
 
-**Đặc điểm an toàn:** `started` và `chunks` được tạo **bên trong `Flux.defer(...)`**, nên mỗi subscription nhận đối tượng riêng. Advisor chỉ giữ logger và key hằng số; cùng một instance có thể phục vụ nhiều luồng.
+**Safety properties:** `started` and `chunks` are created **inside `Flux.defer(...)`**, so each subscription receives its own objects. The Advisor holds only a logger and constant keys; one instance can safely serve many streams.
 
-### 8.2. Không đánh đồng tín hiệu hoàn tất
+### 8.2. Do Not Equate All Terminal Signals
 
-- `SignalType.ON_COMPLETE`: publisher đang được quan sát hoàn tất bình thường.
-- `SignalType.ON_ERROR`: publisher có lỗi.
-- `SignalType.CANCEL`: subscriber ngừng nhận, chẳng hạn client SSE đóng kết nối hoặc dùng `take(n)`.
-- `doFinally` chạy trong cả ba trường hợp, nên **không** được coi mọi lần callback này chạy là “trả lời đầy đủ”.
-- Chỉ có chunk `onNext` không chứng minh đã lưu assistant message hoàn chỉnh trong Memory Advisor.
+- `SignalType.ON_COMPLETE`: the observed publisher completed normally.
+- `SignalType.ON_ERROR`: the publisher errored.
+- `SignalType.CANCEL`: the subscriber stopped receiving, e.g., SSE client disconnected or `take(n)` stopped early.
+- `doFinally` runs in all three cases, so **never** treat every run of this callback as “complete answer”.
+- Seeing `onNext` chunks alone does not prove a complete assistant message was saved in the Memory Advisor.
 
-`ScopedStreamStatsAdvisor` chỉ đo vòng đời **publisher tại vị trí nó quan sát**. Muốn xác minh memory đã commit, cần đọc repository/session log sau normal completion theo hợp đồng của Memory Advisor; không dùng duration log làm chứng từ persistence.
+`ScopedStreamStatsAdvisor` only measures the lifecycle of **the publisher at its observation point**. To verify memory was committed, read the repository/session log after normal completion per the Memory Advisor's contract; never use duration logs as proof of persistence.
 
-### 8.3. Tại sao không chỉ dùng `ThreadLocal`?
+### 8.3. Why Not Just Use `ThreadLocal`?
 
-Một pipeline có thể chuyển thread:
+A pipeline can switch threads:
 
 ```java
 return chain.nextStream(request)
     .publishOn(reactor.core.scheduler.Schedulers.boundedElastic())
     .map(response -> {
-        // Không tự giả định ThreadLocal ở HTTP thread còn tồn tại.
+        // Never assume HTTP-thread ThreadLocals still exist here.
         return response;
     });
 ```
 
-`ThreadLocal` ràng buộc dữ liệu với **thread**, không với subscription. Khi Reactor hoặc scheduler chuyển thread, nó có thể bị mất; trên thread pool, dữ liệu không được cleanup còn có nguy cơ lẫn request. Dùng context của Spring AI cho metadata Advisor; khi cần Reactor `Context`, phải truyền/đọc nó theo API Reactor và kiểm tra bridge của từng thư viện, không mặc định hai loại context là một.
+`ThreadLocal` binds data to a **thread**, not to a subscription. When Reactor or a scheduler switches threads, it can vanish; on a thread pool, uncleaned values risk leaking across requests. Use Spring AI's advisor context for Advisor metadata; when Reactor `Context` is needed, pass/read it using Reactor APIs and verify library bridging rather than assuming the two contexts are the same.
 
-### 8.4. `BaseAdvisor` và streamed chunks
+### 8.4. `BaseAdvisor` and Streamed Chunks
 
-`BaseAdvisor` cung cấp `before(...)`/`after(...)` dùng được cho `call()` và `stream()`, phù hợp khi logic chỉ kiểm tra/đổi request/response đơn giản. Nhưng trong streaming, các response có thể đến theo **nhiều chunks**. Nếu mục đích là “đo **một lần** khi toàn bộ stream kết thúc”, không nên trông chờ `after(...)` luôn chỉ chạy đúng một lần: hãy dùng `StreamAdvisor` với lifecycle signal hoặc bộ tổng hợp response được thiết kế cho streaming.
+`BaseAdvisor` provides `before(...)`/`after(...)` usable for both `call()` and `stream()`, fitting simple request/response inspection or transformation. Yet in streaming, responses arrive across **multiple chunks**. If the goal is “measure **once** when the entire stream ends”, do not rely on `after(...)` always firing once: use `StreamAdvisor` with lifecycle signals or a response aggregator built for streaming.
 
-Nếu cần phản hồi assistant hoàn chỉnh, `ChatClientMessageAggregator` có thể tổng hợp stream để quan sát một response cuối, nhưng không nên ép `Flux` thành `block()` trong reactive pipeline. Lưu ý aggregator không phải nơi thích hợp để tùy tiện chỉnh response đang được phát theo từng chunk.
+If a complete assistant response is needed, `ChatClientMessageAggregator` can aggregate the stream to observe a final response, while avoiding calling `block()` on a `Flux` inside a reactive pipeline. Note that an aggregator is not the right place to arbitrarily edit chunks already being streamed downstream.
 
-## 9. Nhiều vòng tool: mỗi round có thể có context riêng
+## 9. Multiple Tool Rounds: Each Round May Have Its Own Context
 
-Một `ChatClient.call()` có thể dẫn đến nhiều lời gọi model nếu `ToolCallingAdvisor` thực thi công cụ và tiếp tục hội thoại. Trong Spring AI 2.1, một số Advisor nằm **bên trong** vòng tool và có thể chạy cho từng model round.
+A single `ChatClient.call()` can cause multiple model calls if `ToolCallingAdvisor` executes tools and continues the conversation. In Spring AI 2.1, some Advisors sit **inside** the tool loop and can run on every model round.
 
 ```text
-Custom Advisor (order nhỏ, chạy ngoài loop)
-  ├─ Khởi tạo trace cho lượt ChatClient
+Custom Advisor (small order, runs outside loop)
+  ├─ Initialize trace for the ChatClient turn
   │
   └─ ToolCallingAdvisor
-       ├─ Round 1: Advisor bên trong + Model → tool call
-       ├─ Round 2: Advisor bên trong + Model → tool call
-       └─ Round 3: Advisor bên trong + Model → final
+       ├─ Round 1: Inner Advisor + Model → tool call
+       ├─ Round 2: Inner Advisor + Model → tool call
+       └─ Round 3: Inner Advisor + Model → final
   │
-  └─ Kết thúc trace ở tầng ngoài
+  └─ Finish outer-layer trace
 ```
 
-**Điểm quan trọng:** context mà một Advisor bên trong tool loop tạo ở **round 1** chỉ nên được xem là dữ liệu của round đó. Recursive Advisor tạo request cho những vòng sau; **không bảo đảm key mới của round 1 được mang sang round 2**.
+**Important point:** context added by an inner Advisor in **round 1** should only be considered data for that round. A recursive Advisor constructs requests for subsequent rounds; **a new key from round 1 is not guaranteed to carry into round 2**.
 
-### 9.1. Chọn order theo mục tiêu
+### 9.1. Choosing Order by Goal
 
-| Mục tiêu | Đặt Advisor ở đâu? | Điều cần kiểm tra |
+| Goal | Where to place the Advisor? | What to verify |
 | --- | --- | --- |
-| Đo một lần cho **toàn bộ ChatClient call** | Trước `ToolCallingAdvisor`, order nhỏ hơn | Có bao gồm các vòng tool và các Advisor downstream |
-| Quan sát **mỗi model round** | Sau `ToolCallingAdvisor`, order lớn hơn | Có thể nhận prompt kết thúc bằng tool results, không phải user text |
-| Áp dụng giới hạn cho **toàn turn** | Outside loop + state trong orchestrator có scope phù hợp | Không lặp side effect |
-| Kiểm tra/biến đổi từng response của model | Inside loop | Phân biệt intermediate tool-call response và final assistant |
-| Ghi event durable | Session repository/workflow DB | Không trùng khi retry, restart hoặc callback lặp |
+| Measure once for the **entire ChatClient call** | Before `ToolCallingAdvisor`, smaller order | Includes tool rounds and downstream Advisors |
+| Observe **every model round** | After `ToolCallingAdvisor`, larger order | May receive prompts ending with tool results, not user text |
+| Enforce limits across the **entire turn** | Outside loop + orchestrator state with matching scope | No repeated side effects |
+| Inspect/transform each model response | Inside loop | Distinguish intermediate tool-call responses from final assistant |
+| Write durable events | Session repository/workflow DB | No duplicates on retries, restarts, or repeated callbacks |
 
-`ToolCallingAdvisor.DEFAULT_ORDER` trong 2.1 có mức tương đối `Ordered.HIGHEST_PRECEDENCE + 300`. Khi có nhiều recursive advisors, một Advisor càng ở sâu có thể chạy nhiều lần hơn nữa.
+`ToolCallingAdvisor.DEFAULT_ORDER` in 2.1 sits around `Ordered.HIGHEST_PRECEDENCE + 300`. With multiple recursive advisors, an Advisor placed even deeper can execute even more times.
 
-### 9.2. Vì sao `getLastUserMessage()` có thể đánh lừa?
+### 9.2. Why Can `getLastUserMessage()` Mislead You?
 
-Ở round đầu, request có thể chứa câu hỏi của user. Nhưng ở round tiếp theo, request có thể kết thúc bằng `ToolResponseMessage` và không có user message mới. Một custom Advisor luôn đọc `request.prompt().getUserMessage().getText()` rồi giả định đó là yêu cầu hiện tại có thể xử lý sai.
+In the first round, the request likely contains the user's question. In the next round, however, the request may end with a `ToolResponseMessage` and have no new user message. A custom Advisor that always reads `request.prompt().getUserMessage().getText()` assuming it is the current request can behave incorrectly.
 
-Hãy xác định rõ khi nào cần xử lý **câu hỏi gốc của turn**. Nếu phải biết nó qua nhiều rounds, dùng state do orchestrator ngoài loop cung cấp có hợp đồng rõ ràng hoặc lấy message có nguồn đã được lưu ở session; không gán lại trường mutable `lastUserQuestion` trong Advisor.
+Define clearly when you need **the turn's original question**. If it must be known across rounds, obtain it from orchestrator state outside the loop with an explicit contract or from sourced messages stored in the session; never store a mutable `lastUserQuestion` field on the Advisor.
 
-### 9.3. Retry và các side effect
+### 9.3. Retries and Side Effects
 
-Context của một lần gọi không bền qua HTTP retry, server restart hay nhiều model rounds trừ khi ứng dụng truyền lại có chủ đích. Vì vậy:
+Per-call context does not survive HTTP retries, server restarts, or multiple model rounds unless the application deliberately propagates it. Therefore:
 
-- Dùng `requestId`/idempotency key trong **kho bền vững** nếu có gửi email, thanh toán, đặt hàng, xóa dữ liệu.
-- Không dùng `context.put("alreadySent", true)` như cơ chế duy nhất ngăn thực thi tool hai lần.
-- Khi custom recursive Advisor dùng `CallAdvisorChain.copy(this)`, đặt giới hạn vòng, tổng hợp usage và xác định rõ state nào thuộc vòng hay toàn lượt.
-- Với Session Memory 2.1, event log giúp quản lý tool call/result và active view; context không thay thế event log.
+- Use a `requestId`/idempotency key in a **durable store** for sending emails, payments, orders, or data deletion.
+- Never use `context.put("alreadySent", true)` as the sole guard against executing a tool twice.
+- When a custom recursive Advisor uses `CallAdvisorChain.copy(this)`, set round limits, aggregate usage, and distinguish round-scoped vs. turn-scoped state.
+- With Session Memory 2.1, the event log manages tool calls/results and the active view; context does not replace the event log.
 
-## 10. Context mutable ở bên trong vẫn có thể gây race
+## 10. Context with Mutable Values Inside Can Still Race
 
-Một map không cho `put` trực tiếp không đồng nghĩa các **giá trị** an toàn khi chia sẻ. Xét ví dụ:
+A map that forbids direct `put` does not guarantee its **values** are safe to share. Consider:
 
 ```java
-// PHẢN VÍ DỤ: object được gắn vào context vẫn là mutable.
+// ANTI-PATTERN: the object placed in context is still mutable.
 List<String> sharedSourceIds = new ArrayList<>();
 
 ChatClientRequest scoped = request.mutate()
     .context("com.example.sourceIds", sharedSourceIds)
     .build();
 
-// Một nơi khác:
+// Elsewhere:
 sharedSourceIds.add("document-owned-by-another-request");
 ```
 
-Nếu giá trị này được lưu ở trường singleton hoặc được tái dùng giữa các request, dữ liệu vẫn lẫn nhau. `Map<String,Object>` không tự deep-copy mọi object.
+If that value is held in a singleton field or reused across requests, data still bleeds across calls. `Map<String, Object>` does not automatically deep-copy objects.
 
-### 10.1. Ưu tiên snapshot bất biến
+### 10.1. Prefer Immutable Snapshots
 
 ```java
 List<String> stableSourceIds = List.copyOf(sourceIds);
@@ -661,7 +661,7 @@ ChatClientRequest scoped = request.mutate()
     .build();
 ```
 
-Với metadata nhiều thuộc tính, có thể dùng `record`:
+For multi-attribute metadata, use a `record`:
 
 ```java
 public record RetrievalAudit(
@@ -675,17 +675,17 @@ public record RetrievalAudit(
 }
 ```
 
-`record` giúp đối tượng không bị đổi bằng setter, nhưng nếu một thành phần vẫn trỏ tới list mutable thì cần copy như trên. Đừng nhét `DataSource`, `HttpServletRequest`, user credential, access token, connection hoặc đối tượng có vòng đời riêng vào context chỉ để tiện gọi lại ở một Advisor khác.
+A `record` prevents setter mutations, though if a component still points to a mutable list, copy it as above. Never stuff `DataSource`, `HttpServletRequest`, user credentials, access tokens, connections, or lifecycle-managed objects into context merely for convenience in another Advisor.
 
-### 10.2. Khi nào dùng `ConcurrentHashMap`?
+### 10.2. When to Use `ConcurrentHashMap`?
 
-Chỉ khi bạn **thực sự cần một registry lâu hơn một request** như tác vụ nền đang chờ hủy, và bạn có cơ chế giới hạn kích thước, TTL, cleanup, phân quyền và ID ổn định. Khi đó nó đã là một **subsystem** riêng, không phải giải pháp mặc định cho state của Advisor. Trên nhiều JVM/pod, `ConcurrentHashMap` không chia sẻ trạng thái giữa instance; dùng kho bền vững/phân tán theo yêu cầu sản phẩm.
+Only when you **genuinely need a registry outliving a single request**, such as in-flight background tasks awaiting cancellation, and you implement size caps, TTL, cleanup, authorization, and stable IDs. At that point it is a dedicated **subsystem**, not a default solution for Advisor state. Across multiple JVMs/pods, `ConcurrentHashMap` does not share state across instances; use durable/distributed storage per product requirements.
 
-## 11. Bảo vệ quyền riêng tư và metadata theo request
+## 11. Protecting Privacy and Per-Request Metadata
 
-Context có thể giữ `tenantId`, `conversationId`, `sessionId`, trace ID và thông tin về retrieval. Nhưng **đặt một giá trị vào context không đồng nghĩa đã xác thực giá trị đó**.
+Context can hold `tenantId`, `conversationId`, `sessionId`, trace IDs, and retrieval metadata. Yet **putting a value into context does not mean that value was authenticated**.
 
-### 11.1. Quy trình an toàn
+### 11.1. Safe Workflow
 
 ```mermaid
 sequenceDiagram
@@ -695,69 +695,69 @@ sequenceDiagram
     participant R as Memory/Vector Store
     participant M as Chat Model
     U->>B: question + appConversationId
-    B->>B: Xác thực principal / kiểm tra quyền conversation
+    B->>B: Authenticate principal / check conversation access
     B->>A: question + verifiedConversationId + safeTraceTag
-    A->>R: Truy cập theo tenant và conversation đã xác thực
-    R-->>A: Đúng phạm vi dữ liệu
-    A->>M: Prompt đã chọn ngữ cảnh có quyền
+    A->>R: Access by verified tenant and conversation
+    R-->>A: Properly scoped data
+    A->>M: Prompt with authorized context
     M-->>A: ChatResponse
-    A-->>B: Content + context metadata nội bộ
-    B-->>U: DTO chỉ chứa field được phép hiển thị
+    A-->>B: Content + internal context metadata
+    B-->>U: DTO containing only display-permitted fields
 ```
 
-`.advisors(a -> a.param(...))` là cách truyền tham số, **không tự kiểm tra principal**, không ngăn người dùng tự khai ID và không bảo đảm Vector Store có filter tenant.
+`.advisors(a -> a.param(...))` is a parameter-passing mechanism; it **does not authenticate principals**, does not stop users from forging IDs, and does not guarantee Vector Store tenant filtering.
 
-### 11.2. Những điều không nên ghi vào context/log
+### 11.2. What Should Never Enter Context/Logs
 
-| Loại dữ liệu | Vấn đề | Hướng xử lý |
+| Data type | Problem | How to handle |
 | --- | --- | --- |
-| API key/access token | Có thể lộ qua debug/log/exception | Giữ trong secret manager và service bảo vệ |
-| Nguyên văn prompt/hội thoại | Dễ chứa PII và nội dung nhạy cảm | Ghi metric tối thiểu; nếu cần log phải kiểm soát quyền/retention |
-| Toàn bộ `List<Document>` | Có thể chứa nội dung nội bộ không được phép hiển thị | Chỉ giữ các ID đã kiểm tra, tối thiểu hóa |
-| `tenantId` lấy từ model output | Model có thể bị prompt injection | Lấy từ principal đã xác thực |
-| Trace tag không kiểm soát | Tăng cardinality và vô tình lộ định danh | Tạo correlation ID ở server, đặt quy tắc format |
-| Kết quả tool có side effect | Không phải state tạm vô hại | Lưu event/transaction có idempotency |
+| API keys/access tokens | Can leak via debug/logs/exceptions | Keep in secret manager and protected services |
+| Verbatim prompts/conversations | Often contain PII and sensitive content | Log minimal metrics; if logging text, enforce access/retention |
+| Full `List<Document>` | May include internal unauthorized content | Keep only verified IDs, minimize |
+| `tenantId` taken from model output | Model is vulnerable to prompt injection | Derive from authenticated principal |
+| Unbounded trace tags | High cardinality and accidental ID exposure | Generate correlation IDs server-side with format rules |
+| Tool results with side effects | Not harmless transient state | Persist events/transactions with idempotency |
 
-Không dùng `request.toString()` hay `response.toString()` để log nguyên record ở production: các biểu diễn này có thể chứa prompt, context và dữ liệu liên quan.
+Never use `request.toString()` or `response.toString()` to log whole records in production: those representations can expose prompts, context, and related data.
 
-### 11.3. Xóa hội thoại khi một lượt còn đang chạy
+### 11.3. Deleting a Conversation While a Turn Is Still Running
 
-Nếu user xóa conversation A đúng lúc một Advisor đang truy hồi/đợi model, **context của lượt A vẫn còn trong RAM**. Khi response muộn về, ứng dụng không được tự động ghi memory và “hồi sinh” dữ liệu đã xóa.
+If a user deletes conversation A at the exact moment an Advisor is retrieving or awaiting the model, **turn A's context still resides in RAM**. When the late response arrives, the app must not automatically write memory and “resurrect” deleted data.
 
-Hãy dùng trạng thái bền vững `ACTIVE/DELETING/DELETED`, kiểm tra trước khi append vào Session/ChatMemory/Vector Store, điều phối tối đa một active turn theo chính sách và đối soát các tác vụ đang chạy. Một boolean trong context không đủ để thực thi quyết định xóa xuyên nhiều instance.
+Use durable states `ACTIVE/DELETING/DELETED`, check before appending to Session/ChatMemory/Vector Store, allow at most one active turn per policy, and reconcile in-flight tasks. A boolean in context cannot enforce deletion across multiple instances.
 
-## 12. Quan sát/metrics: tránh nhầm tổng số lần với trạng thái của từng lượt
+## 12. Observability/Metrics: Avoid Confusing Total Counts with Per-Turn Status
 
-Một Advisor đo lường nên trả lời rõ:
+A measurement Advisor should answer clearly:
 
-- **Gọi nào?** correlation/request ID đã được kiểm soát.
-- **Đo phần nào?** toàn `ChatClient.call()` hay từng model round.
-- **Kết thúc thế nào?** success, error, cancel.
-- **Số token và số model rounds?** lấy từ usage/observability đúng phạm vi.
-- **Có lưu memory không?** xác minh từ repository/session event, không suy ra từ `doFinally`.
-- **Lỗi gì?** model/provider, vector search, DB, timeout hay quyền truy cập.
+- **Which call?** controlled correlation/request ID.
+- **Which scope?** entire `ChatClient.call()` vs. single model round.
+- **How did it end?** success, error, cancel.
+- **Token count and model rounds?** taken from properly scoped usage/observability.
+- **Was memory saved?** verified from repository/session events, never inferred from `doFinally`.
+- **Which failure?** model/provider, vector search, DB, timeout, or access denied.
 
-### 12.1. Bảng phân biệt
+### 12.1. Differentiation Table
 
-| Bộ đếm/số liệu | Scope | Cách diễn giải |
+| Counter/metric | Scope | How to interpret |
 | --- | --- | --- |
-| `requestDurationMs` | Một ChatClient call | Gồm các Advisor phía sau và tool rounds nếu được bao quanh |
-| `roundDurationMs` | Một model round | Có thể có nhiều lần trong một ChatClient call |
-| `streamChunkCount` | Một subscription | Không tương đương token hoặc số lần model gọi |
-| `memoryMessagesWritten` | Một repository/session write | Chịu ảnh hưởng filter, window eviction, lỗi ghi |
-| `retrievedDocumentCount` | Một truy vấn Vector Store | Không bảo đảm mọi document đều đúng hoặc được phép hiển thị |
-| `tokenUsage` | Phản hồi theo hợp đồng provider/Spring AI | Cần xét usage qua nhiều rounds, caching, output |
-| `errorCount` | Một nhánh cụ thể | Phải nói rõ có bắt/chuyển đổi error hay không |
+| `requestDurationMs` | One `ChatClient` call | Includes downstream Advisors and tool rounds if wrapped |
+| `roundDurationMs` | One model round | Can occur multiple times within one `ChatClient` call |
+| `streamChunkCount` | One subscription | Not equivalent to tokens or model call count |
+| `memoryMessagesWritten` | One repository/session write | Affected by filters, window eviction, write errors |
+| `retrievedDocumentCount` | One Vector Store query | Does not guarantee every document is accurate or authorized |
+| `tokenUsage` | Response per provider/Spring AI contract | Must account for usage across rounds, caching, output |
+| `errorCount` | Specific branch | Must clarify whether errors are caught/translated |
 
-Một số métric có thể được framework cung cấp qua Micrometer Observation. Không nhất thiết viết custom Advisor chỉ để tự tạo lại những span/timer đã có; khi viết hãy đối chiếu trước để tránh cộng dồn duration của các span lồng nhau.
+Some metrics may already be supplied by the framework via Micrometer Observation. You do not always need a custom Advisor just to recreate existing spans/timers; cross-check first to avoid double-counting nested span durations.
 
-### 12.2. Không dùng `getName()` làm nhãn ID của request
+### 12.2. Never Use `getName()` as a Per-Request ID Label
 
-`getName()` nên là tên Advisor **cố định, phân biệt được lớp**. Nếu đặt `getName()` trả cả user ID hoặc trace ID, tên span/metric trở nên nhiều giá trị (high cardinality), khó quan sát và có thể lộ thông tin. Dùng thuộc tính observability an toàn ở đúng kênh; không coi context có thể đưa thẳng hết vào telemetry.
+`getName()` should be a **fixed, class-distinguishing Advisor name**. Returning a user ID or trace ID from `getName()` creates high-cardinality span/metric names, hinders observability, and risks leaking info. Attach safe observability attributes via proper channels; never assume context can be dumped straight into telemetry.
 
-## 13. Kiểm thử unit: xác nhận context và không có field ghi đè
+## 13. Unit Testing: Verify Context Propagation and Absence of Field Overwrites
 
-Ví dụ dùng Mockito và JUnit 5, **không gọi Chat Model thật**. `CallAdvisorChain` giả trả `ChatClientResponse` có context của request nó nhận, giúp kiểm tra context được chuyển tiếp và response có thêm duration.
+Example using Mockito and JUnit 5, **without calling a real Chat Model**. A mocked `CallAdvisorChain` returns a `ChatClientResponse` carrying the context of the request it received, verifying that context propagates and the response gains duration metadata.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -786,7 +786,7 @@ class ScopedDurationAdvisorTest {
             });
 
         ChatClientRequest request = new ChatClientRequest(
-            new Prompt("Giải thích bộ nhớ."),
+            new Prompt("Explain memory."),
             Map.of(ScopedDurationAdvisor.TRACE_TAG, "trace-A")
         );
 
@@ -798,7 +798,7 @@ class ScopedDurationAdvisorTest {
         assertTrue(response.context()
             .get(ScopedDurationAdvisor.ELAPSED_MS) instanceof Long);
 
-        // Context ban đầu của caller không bị thêm key timing.
+        // Caller's original context does not get the timing key added.
         assertFalse(request.context()
             .containsKey(ScopedDurationAdvisor.ELAPSED_MS));
 
@@ -807,9 +807,9 @@ class ScopedDurationAdvisorTest {
 }
 ```
 
-Kỳ vọng test: callback downstream nhận request có thêm `startedNanos`, response trả về giữ `traceTag` và có `elapsedMs`; input `request` ban đầu không bị sửa tại chỗ.
+Test expectation: the downstream callback receives a request containing `startedNanos`, the returned response keeps `traceTag` and gains `elapsedMs`, and the original input `request` is not mutated in place.
 
-### 13.1. Kiểm thử lỗi phải đi ra ngoài
+### 13.1. Testing That Errors Propagate Outward
 
 ```java
 @Test
@@ -828,25 +828,25 @@ void rethrowsDownstreamFailure() {
 }
 ```
 
-Đây là ví dụ phương thức test nằm trong class kiểm thử có các import Mockito/JUnit ở trên. Không nuốt exception rồi tự trả câu “thành công” khi bước ghi memory hay kiểm tra quyền bị lỗi.
+This is an example test method inside a test class using the Mockito/JUnit imports above. Never swallow exceptions and return a fake “success” reply when memory writes or permission checks fail.
 
-## 14. Kiểm thử đồng thời: cố tình xen kẽ hai cuộc gọi
+## 14. Concurrency Testing: Intentionally Overlapping Two Calls
 
-Unit test chỉ gọi lần lượt A rồi B chưa phát hiện lỗi field mutable. Cần mô phỏng **overlap** khi cả hai invocation đang ở `chain.nextCall(...)`.
+A unit test calling A and then B sequentially cannot catch mutable-field bugs. You must simulate **overlap** where both invocations are inside `chain.nextCall(...)` simultaneously.
 
-### 14.1. Kịch bản dùng CountDownLatch
+### 14.1. Scenario Using CountDownLatch
 
 ```text
-1. Dùng cùng MỘT instance ScopedDurationAdvisor.
-2. Tạo request A với traceTag=A, request B với traceTag=B.
-3. Hai thread bắt đầu adviseCall gần như cùng lúc.
-4. Fake chain chặn tới khi cả hai request đã đi vào nextCall.
-5. Cho hai thread chạy tiếp rồi trả response với context riêng.
-6. Xác nhận result A giữ tag A, result B giữ tag B.
-7. Lặp với UnsafeAuditAdvisor để thấy field dùng chung bị ghi đè.
+1. Use the SAME ScopedDurationAdvisor instance.
+2. Create request A with traceTag=A, request B with traceTag=B.
+3. Two threads start adviseCall nearly simultaneously.
+4. Fake chain blocks until both requests have entered nextCall.
+5. Let both threads proceed and return responses with their respective contexts.
+6. Verify result A retains tag A and result B retains tag B.
+7. Repeat with UnsafeAuditAdvisor to observe shared-field overwrites.
 ```
 
-### 14.2. Ví dụ kiểm thử đồng thời có kết quả xác định
+### 14.2. Deterministic Concurrency Test Example
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -918,157 +918,157 @@ class ScopedDurationConcurrencyTest {
 }
 ```
 
-Mục đích phép thử là xác nhận **dữ liệu không lẫn dù các lời gọi chồng lên nhau**, không phải benchmark throughput. Trong môi trường CI rất chậm, điều chỉnh timeout cho phù hợp. Với kiểm thử tích hợp, cần thêm Chat Model giả và kiểm tra prompt từng request, vì một unit test context không chứng minh toàn bộ Memory Advisor/Vector Store đã được phân quyền.
+This test verifies **data does not mix even when calls overlap**, rather than benchmarking throughput. In slow CI environments, adjust timeouts accordingly. For integration tests, add a fake Chat Model and inspect each request's prompt, because a unit context test does not prove the entire Memory Advisor/Vector Store is properly authorized.
 
-### 14.3. Streaming test nên kiểm tra từng subscription
+### 14.3. Streaming Tests Should Verify Each Subscription
 
-Một kịch bản tương tự có thể dùng `StepVerifier` với hai subscriber độc lập. Tạo cùng một `Flux` do Advisor xử lý rồi subscribe hai lần:
-- Mỗi subscription phải có start time/chunk count riêng.
-- Cả hai phải có event kết thúc riêng, kể cả một luồng cancel.
-- Không khẳng định hai subscription này là **cùng một model execution**; nếu publisher cold, có thể gọi model hai lần.
-- Nếu có tool có side effect, không được dựa trên double-subscription để “test” với hệ thống thật.
+A similar scenario can use `StepVerifier` with two independent subscribers. Construct one Advisor-processed `Flux` and subscribe twice:
+- Each subscription must have its own start time/chunk count.
+- Both must emit their own terminal events, including when one stream cancels.
+- Never claim the two subscriptions share **one model execution**; if the publisher is cold, the model may run twice.
+- If side-effecting tools exist, never use double-subscription to “test” against live systems.
 
-## 15. Ma trận kiểm thử hồi quy
+## 15. Regression Testing Matrix
 
-| Tình huống | Cách tạo | Điều cần xác nhận |
+| Scenario | How to reproduce | What to confirm |
 | --- | --- | --- |
-| Hai `.call()` đồng thời | Overlap ở `nextCall` | Trace và elapsed gắn đúng lượt |
-| `request.context()` bất biến | Thử `put` trực tiếp | Không dùng được để mutate; chuyển sang builder |
-| Mutable value trong map | Đặt `ArrayList` rồi sửa sau | Bộc lộ nhu cầu defensive copy |
-| Hai Advisor dùng cùng key | Cố ý trùng `"started"` | Key bị ghi đè; dùng namespace |
-| Một request không có key | Không truyền `traceTag` | Advisor xử lý được metadata tùy chọn |
-| Call downstream ném lỗi | Fake chain `throw` | Không nuốt exception, log an toàn |
-| `.call().content()` | Đọc response dạng String | Không kỳ vọng trả advisor context |
-| `.call().chatClientResponse()` | Trả record đầy đủ | Có metadata custom nếu chain giữ key |
-| Hai subscription | Subscribe cùng cold Flux hai lần | State riêng từng subscription; nhận biết hai executions |
-| Streaming `cancel` | `StepVerifier.thenCancel()` | Không đánh dấu completion bình thường |
-| Streaming `onError` | Fake model phát lỗi | Có error signal riêng, cleanup trạng thái |
-| Tool loop nhiều rounds | Advisor trước/sau loop | Số lần chạy theo `getOrder()` |
-| Context round 1 | Thêm key sau một recursive Advisor | Không giả định tự có ở round 2 |
-| HTTP retry | Gọi lại cùng request ID | Side effect không lặp nhờ durable idempotency |
-| Lượt mới cùng conversation ID | ChatMemory/Session thực | History vẫn đúng, context tạm không được tái sử dụng |
-| Nhiều tenant | B cố dùng ID A | Backend chặn trước retrieval/memory |
-| Xóa khi model còn chạy | Mark conversation DELETING | Không cho ghi lại dữ liệu đã xóa |
-| Request quá dài / RAG quá rộng | Nhiều document | Context không chứa dữ liệu vượt quyền và token budget |
-| Metrics cardinality | Nhiều trace ID | Không đưa ID tùy ý vào tên span/Advisor |
+| Two concurrent `.call()`s | Overlap inside `nextCall` | Trace and elapsed stay bound to their turn |
+| Immutable `request.context()` | Attempt direct `put` | Unsupported for mutation; use builder |
+| Mutable value inside map | Insert `ArrayList` then mutate later | Demonstrates need for defensive copying |
+| Two Advisors share key | Intentionally collide `"started"` | Key overwritten; use namespaces |
+| Request omits optional key | Omit `traceTag` | Advisor handles optional metadata cleanly |
+| Downstream call throws | Fake chain throws | Never swallows exception; safe logging |
+| `.call().content()` | Read String response | Do not expect advisor context returned |
+| `.call().chatClientResponse()` | Return full record | Carries custom metadata if chain preserves key |
+| Two subscriptions | Subscribe to same cold `Flux` twice | Per-subscription state; recognize two executions |
+| Streaming `cancel` | `StepVerifier.thenCancel()` | Never marked as normal completion |
+| Streaming `onError` | Fake model emits error | Distinct error signal, state cleaned up |
+| Multi-round tool loop | Advisor before/after loop | Invocation count matches `getOrder()` |
+| Round 1 context | Add key after a recursive Advisor | Never assume it survives automatically into round 2 |
+| HTTP retry | Resend same request ID | Side effects do not repeat thanks to durable idempotency |
+| New turn same conversation ID | Real ChatMemory/Session | History stays accurate; transient context not reused |
+| Multi-tenant | B tries using A's ID | Backend blocks before retrieval/memory |
+| Delete while model still runs | Mark conversation `DELETING` | Deleted data is not written back |
+| Oversized request / broad RAG | Many documents | Context holds neither unauthorized data nor over-budget content |
+| Metrics cardinality | Many trace IDs | Arbitrary IDs never placed in span/Advisor names |
 
-## 16. Các lỗi điển hình khi tùy biến Advisor
+## 16. Typical Mistakes When Customizing Advisors
 
-### Lỗi 1 — Giữ `currentConversationId` trong field
+### Mistake 1 — Holding `currentConversationId` in a Field
 
-**Hậu quả:** hội thoại A/B có thể bị trộn khi gọi đồng thời. **Sửa:** đọc ID từ context đã được backend kiểm tra trong từng invocation; conversation history ở kho có quyền.
+**Consequence:** conversations A and B can mix under concurrent calls. **Fix:** read the backend-verified ID from context in each invocation; keep conversation history in an authorized store.
 
-### Lỗi 2 — Tưởng `AtomicReference` biến state thành riêng cho từng request
+### Mistake 2 — Thinking `AtomicReference` Makes State Per-Request
 
-**Hậu quả:** mỗi thao tác ghi an toàn ở mức primitive nhưng vẫn chia sẻ một giá trị. **Sửa:** dùng biến cục bộ hoặc context.
+**Consequence:** individual writes are atomic at the primitive level, yet one value is still shared. **Fix:** use local variables or context.
 
-### Lỗi 3 — Dùng `synchronized` để giữ lock khi LLM gọi mạng
+### Mistake 3 — Using `synchronized` to Hold a Lock Across LLM Network Calls
 
-**Hậu quả:** mọi user bị xếp hàng sau một request chậm. **Sửa:** thiết kế stateless; nếu cần tuần tự hóa **một conversation**, dùng queue/lease theo conversation thay vì lock toàn Advisor.
+**Consequence:** all users queue behind one slow request. **Fix:** design statelessly; if serializing **one conversation**, use a per-conversation queue/lease rather than locking the entire Advisor.
 
-### Lỗi 4 — Viết `request.context().put(...)`
+### Mistake 4 — Writing `request.context().put(...)`
 
-**Hậu quả:** map không cho sửa trực tiếp hoặc làm sai hợp đồng biến đổi. **Sửa:** `request.mutate().context(key,value).build()`.
+**Consequence:** map forbids direct mutation or breaks transformation contracts. **Fix:** `request.mutate().context(key,value).build()`.
 
-### Lỗi 5 — Đặt `ArrayList` mutable trong context
+### Mistake 5 — Placing a Mutable `ArrayList` into Context
 
-**Hậu quả:** code khác thay đổi dữ liệu khi request đang chạy. **Sửa:** defensive copy/snapshot, immutable record.
+**Consequence:** other code mutates data while the request is in flight. **Fix:** defensive copy/snapshot, immutable records.
 
-### Lỗi 6 — Dùng `ThreadLocal` để truyền ID qua streaming
+### Mistake 6 — Using `ThreadLocal` to Pass IDs Across Streaming
 
-**Hậu quả:** mất context khi đổi thread hoặc rò rỉ qua pool nếu quên cleanup. **Sửa:** Spring AI advisor context/Reactor Context theo đúng scope.
+**Consequence:** context disappears on thread switches or leaks across pool threads if cleanup is missed. **Fix:** Spring AI advisor context / properly scoped Reactor `Context`.
 
-### Lỗi 7 — Lưu state per-request ở field của một `@Component` singleton
+### Mistake 7 — Storing Per-Request State in Fields of a Singleton `@Component`
 
-**Hậu quả:** test độc lập pass, production trộn dữ liệu. **Sửa:** final config + context, test overlap.
+**Consequence:** isolated tests pass while production mixes data. **Fix:** final config + context, plus overlap tests.
 
-### Lỗi 8 — Hiểu context của round trước sẽ có ở mọi tool round
+### Mistake 8 — Assuming Previous-Round Context Exists in Every Tool Round
 
-**Hậu quả:** thiếu state hoặc xử lý lặp giữa rounds. **Sửa:** xác định order, dùng state do orchestrator/Session nắm giữ theo hợp đồng.
+**Consequence:** missing state or duplicated processing across rounds. **Fix:** define order and keep orchestrator/Session state per contract.
 
-### Lỗi 9 — Dùng context để ngăn tool chạy hai lần sau retry
+### Mistake 9 — Using Context to Prevent a Tool Running Twice After Retry
 
-**Hậu quả:** process restart hoặc retry mới mất flag, tool thực thi trùng. **Sửa:** idempotency bền vững và đối soát hệ thống đích.
+**Consequence:** process restarts or retries lose the flag, causing duplicate tool execution. **Fix:** durable idempotency and target-system reconciliation.
 
-### Lỗi 10 — Trả nguyên `ChatClientResponse.context()` cho client
+### Mistake 10 — Returning Raw `ChatClientResponse.context()` to Clients
 
-**Hậu quả:** lộ metadata, document, conversation ID hoặc dữ liệu nội bộ. **Sửa:** ánh xạ thành DTO nhỏ, kiểm tra quyền nguồn.
+**Consequence:** leaks metadata, documents, conversation IDs, or internal data. **Fix:** map to a small DTO and verify source permissions.
 
-### Lỗi 11 — Coi `BaseAdvisor.after(...)` luôn là callback một lần cuối stream
+### Mistake 11 — Treating `BaseAdvisor.after(...)` as a Guaranteed End-of-Stream Callback
 
-**Hậu quả:** đo duration/ghi event nhiều lần trên streamed chunks. **Sửa:** StreamAdvisor có `Flux.defer`/`doFinally` hoặc cơ chế aggregation đúng mục đích.
+**Consequence:** measures duration or records events inconsistently across streamed chunks. **Fix:** `StreamAdvisor` with `Flux.defer`/`doFinally` or dedicated aggregation.
 
-### Lỗi 12 — Tin rằng trace ID khó đoán đồng nghĩa quyền truy cập
+### Mistake 12 — Believing an Unpredictable Trace ID Equals Access Permission
 
-**Hậu quả:** truy xuất sai tenant nếu backend không xác minh. **Sửa:** kiểm tra principal/tenant/owner trước khi vào Advisor, lọc Vector Store và kiểm soát tool.
+**Consequence:** cross-tenant retrieval if the backend skips verification. **Fix:** verify principal/tenant/owner before entering Advisors, filter Vector Stores, and guard tools.
 
-## 17. Bài thực hành có đáp án kiểm chứng
+## 17. Lab Exercises with Verifiable Outcomes
 
-### Bài tập A — Chuyển Advisor nguy hiểm sang stateless
+### Exercise A — Refactor an Unsafe Advisor to Stateless
 
-Lấy `UnsafeAuditAdvisor` ở phần 3. Loại bỏ tất cả field có thể thay đổi. Dùng `System.nanoTime()` local và `request.mutate().context(...)` để ghi thời gian bắt đầu. Chạy hai thread cùng lúc, mô phỏng model A trả về chậm hơn B. Kiểm tra log và context của A/B không bị lẫn.
+Take `UnsafeAuditAdvisor` from section 3. Remove all mutable fields. Use a local `System.nanoTime()` and `request.mutate().context(...)` to record the start time. Run two threads simultaneously, simulating model A responding slower than B. Confirm A/B logs and contexts never mix.
 
-**Tiêu chí đạt:** cùng một instance Advisor chịu được gọi đồng thời; không phải `synchronized` toàn phương thức.
+**Pass criteria:** a single Advisor instance withstands concurrent calls without `synchronized` on the entire method.
 
-### Bài tập B — Chuyển metadata giữa hai Advisor
+### Exercise B — Passing Metadata Between Two Advisors
 
-Tạo `RetrievalMetadataAdvisor` đưa một `List.copyOf(sourceIds)` vào context. Tạo `DisplaySourceAdvisor` đọc key đó để ghi số lượng nguồn được phép hiển thị. Thử đảo `getOrder()` và giải thích tại sao nếu Advisor đọc trước khi key được thêm thì không có dữ liệu.
+Create `RetrievalMetadataAdvisor` putting `List.copyOf(sourceIds)` into context. Create `DisplaySourceAdvisor` reading that key to record how many sources are permitted for display. Swap `getOrder()` values and explain why reading before the key is added finds no data.
 
-**Tiêu chí đạt:** dùng key namespace, không lưu documents trong field, không làm lộ nội dung nguồn.
+**Pass criteria:** uses namespaced keys, stores no documents in fields, and leaks no source content.
 
-### Bài tập C — Subscription-local streaming
+### Exercise C — Subscription-Local Streaming
 
-Dùng một `Flux` phát ba `ChatClientResponse` giả và một `ScopedStreamStatsAdvisor`. Subscribe hai lần; một lần hoàn tất, một lần cancel sau hai chunk. Ghi `chunkCount` và `SignalType` của mỗi subscription.
+Use a `Flux` emitting three fake `ChatClientResponse` items and a `ScopedStreamStatsAdvisor`. Subscribe twice: let one complete and cancel the other after two chunks. Record `chunkCount` and `SignalType` for each subscription.
 
-**Tiêu chí đạt:** hai bộ đếm độc lập, không coi cancel là complete, không cần `ThreadLocal`.
+**Pass criteria:** two independent counters, never treating cancel as complete, no `ThreadLocal` needed.
 
-### Bài tập D — RAG và quyền nhiều tenant
+### Exercise D — RAG and Multi-Tenant Authorization
 
-Tạo hai nhóm document giả thuộc tenant A/B, viết Advisor truy vấn Vector Store bằng tenant ID do backend xác minh. Chạy hai yêu cầu cùng lúc với câu hỏi tương tự, capture prompt.
+Create two sets of mock documents for tenants A and B, and write an Advisor querying the Vector Store with a backend-verified tenant ID. Run two concurrent requests with similar questions and capture the prompts.
 
-**Tiêu chí đạt:** không có document B trong request A và ngược lại; không dùng `lastDocuments` trên singleton Advisor.
+**Pass criteria:** no document B appears in request A and vice versa; no `lastDocuments` field on a singleton Advisor.
 
-### Bài tập E — Nhiều vòng tool và state bền vững
+### Exercise E — Multi-Round Tools and Durable State
 
-Đăng ký `ToolCallingAdvisor` với một tool chỉ đọc, đặt một custom Advisor ở trước và một ở sau vòng tool. Cho model sinh hai tool rounds, đếm số lần mỗi Advisor chạy. Sau đó mô phỏng một yêu cầu lặp sau timeout và thiết kế `requestId` bền vững để ngăn side effect trùng nếu đổi sang tool có tác động.
+Register `ToolCallingAdvisor` with a read-only tool, placing one custom Advisor before and one after the tool loop. Have the model run two tool rounds and count how many times each Advisor executes. Next, simulate a duplicate request after timeout and design a durable `requestId` to prevent duplicate side effects if switched to a mutating tool.
 
-**Tiêu chí đạt:** phân biệt một `ChatClient.call()` với nhiều model calls; không dựa vào context một round để quyết định một thao tác đã chạy trên toàn hệ thống.
+**Pass criteria:** distinguishes one `ChatClient.call()` from multiple model calls; never relies on single-round context to decide whether an operation already ran system-wide.
 
-### Tự đánh giá
+### Self-Assessment
 
-**1. Vì sao một singleton Advisor có field `currentUserId` là nguy hiểm?** Vì nhiều request dùng cùng instance và có thể ghi đè giá trị của nhau.
+**1. Why is a singleton Advisor with a `currentUserId` field dangerous?** Because multiple concurrent requests share the same instance and can overwrite each other's values.
 
-**2. `volatile` hoặc `AtomicReference` có giúp field trở thành state per-request không?** Không. Chúng không tạo bản state riêng cho từng invocation.
+**2. Do `volatile` or `AtomicReference` turn a field into per-request state?** No. They do not create a separate state instance per invocation.
 
-**3. Nên ghi dữ liệu một lượt qua API nào?** `ChatClientRequest.mutate().context(key,value).build()`, với giá trị có vòng đời phù hợp.
+**3. Which API should be used to attach per-turn data?** `ChatClientRequest.mutate().context(key,value).build()`, with properly scoped values.
 
-**4. `ChatClientResponse` cung cấp gì mà `content()` không có?** `ChatResponse` cùng advisor context của lượt thực thi, để đọc metadata do Advisor thêm.
+**4. What does `ChatClientResponse` provide that `content()` does not?** Both `ChatResponse` and the execution turn's advisor context, allowing callers to read Advisor-added metadata.
 
-**5. Vì sao `Flux.defer(...)` hữu ích với streaming?** Nó tạo state mới cho mỗi subscription, tránh dùng chung bộ đếm và thời điểm bắt đầu.
+**5. Why is `Flux.defer(...)` useful in streaming?** It creates fresh state per subscription, avoiding shared counters and start timestamps.
 
-**6. `SignalType.CANCEL` có nghĩa assistant đã hoàn tất và lưu memory không?** Không. Hủy không phải kết thúc bình thường của upstream.
+**6. Does `SignalType.CANCEL` mean the assistant completed and saved memory?** No. Cancellation is not normal upstream completion.
 
-**7. Context ở model round thứ nhất có tự tồn tại ở round tiếp theo không?** Không được giả định; recursive Advisor có thể dựng request mới từng round.
+**7. Does context from the first model round automatically survive into the next round?** Do not assume so; recursive Advisors may construct new requests per round.
 
-**8. Nên giữ sở thích người dùng qua nhiều hội thoại ở context không?** Không. Dùng profile/kho nghiệp vụ có quyền và retention.
+**8. Should cross-conversation user preferences be stored in context?** No. Use a profile/business store with clear permissions and retention.
 
-**9. Metadata tenant ID lấy từ câu trả lời của model có đáng tin không?** Không. Phải lấy từ danh tính và backend có thẩm quyền.
+**9. Is tenant ID metadata taken from a model's answer trustworthy?** No. Derive it from authenticated identity and an authoritative backend.
 
-**10. Khi nào `ConcurrentHashMap` là lựa chọn có thể chấp nhận?** Khi cần registry được thiết kế với ID/cleanup/TTL và phạm vi một instance rõ ràng; không phải mặc định cho state mỗi request.
+**10. When is `ConcurrentHashMap` an acceptable option?** When you need an explicitly designed registry with IDs/cleanup/TTL and clear single-instance scope; never as the default for per-request state.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [Spring AI 2.1 — Advisors API: `CallAdvisor`, `StreamAdvisor`, context và thứ tự](https://docs.spring.io/spring-ai/reference/api/advisors.html)
+- [Spring AI 2.1 — Advisors API: `CallAdvisor`, `StreamAdvisor`, context, and ordering](https://docs.spring.io/spring-ai/reference/api/advisors.html)
 - [Spring AI 2.1 — `ChatClientRequest` Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/ChatClientRequest.html)
 - [Spring AI 2.1 — `ChatClientRequest.Builder`: `context(...)`](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/ChatClientRequest.Builder.html)
 - [Spring AI 2.1 — `ChatClientResponse` Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/ChatClientResponse.html)
 - [Spring AI 2.1 — `BaseAdvisor` Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/advisor/api/BaseAdvisor.html)
 - [Spring AI 2.1 — `ChatClient.AdvisorSpec` Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/ChatClient.AdvisorSpec.html)
-- [Spring AI 2.1 — Recursive Advisors và `CallAdvisorChain.copy(this)`](https://docs.spring.io/spring-ai/reference/api/advisors-recursive.html)
-- [Spring AI 2.1 — ToolCallingAdvisor, tool-loop ordering và state](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
-- [Spring AI 2.1 — Session Memory và Session Advisors](https://docs.spring.io/spring-ai/reference/api/session.html)
+- [Spring AI 2.1 — Recursive Advisors and `CallAdvisorChain.copy(this)`](https://docs.spring.io/spring-ai/reference/api/advisors-recursive.html)
+- [Spring AI 2.1 — ToolCallingAdvisor, tool-loop ordering, and state](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
+- [Spring AI 2.1 — Session Memory and Session Advisors](https://docs.spring.io/spring-ai/reference/api/session.html)
 - [Project Reactor — `Flux.defer`](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html#defer-java.util.function.Supplier-)
-- [Project Reactor — `doFinally` và terminal signal](https://projectreactor.io/docs/core/release/reference/coreFeatures/side-effect.html)
+- [Project Reactor — `doFinally` and terminal signals](https://projectreactor.io/docs/core/release/reference/coreFeatures/side-effect.html)
 - [Spring Framework — `Ordered` Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/Ordered.html)
 
-> **Ghi nhớ:** **Một instance Advisor có thể phục vụ nhiều lượt gọi cùng lúc**, nên field mutable không phải nơi đặt `conversationId`, mốc thời gian, danh sách tài liệu hay trạng thái người dùng. Với `.call()`, sử dụng **biến cục bộ và context của request/response**. Với `.stream()`, khởi tạo state **bên trong mỗi subscription**. Với state phải sống qua nhiều lượt, tool rounds, retry hoặc restart, dùng **Session/ChatMemory, repository hoặc kho nghiệp vụ có phân quyền và idempotency**, không dùng một biến chung trong Advisor.
+> **Remember:** **One Advisor instance can serve many calls concurrently**, so mutable fields are never the place for `conversationId`, timestamps, document lists, or user state. For `.call()`, use **local variables and request/response context**. For `.stream()`, initialize state **inside each subscription**. For state that must survive across turns, tool rounds, retries, or restarts, use **Session/ChatMemory, repositories, or business stores with authorization and idempotency**, never a shared variable inside an Advisor.

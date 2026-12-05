@@ -1,14 +1,14 @@
-# Phân biệt Spring Cloud Vault trực tiếp với Vault backend của Config Server
+# Distinguishing Direct Spring Cloud Vault from Config Server's Vault Backend
 
-Spring Cloud Vault và Spring Cloud Config Server đều có thể đưa secret từ HashiCorp Vault vào Spring `Environment`, nhưng hai cách tích hợp có kiến trúc và ranh giới tin cậy khác nhau. Với **Spring Cloud Vault trực tiếp**, từng ứng dụng Spring Boot kết nối tới Vault và xác thực bằng danh tính của chính ứng dụng. Với **Vault backend của Config Server**, Config Server kết nối tới Vault, đọc secret thay cho các client và phân phối property source qua Config Server API.
+Both Spring Cloud Vault and Spring Cloud Config Server can bring secrets from HashiCorp Vault into the Spring `Environment`, but the two integration approaches have different architectures and trust boundaries. With **direct Spring Cloud Vault**, each Spring Boot application connects to Vault and authenticates using its own identity. With **Config Server's Vault backend**, Config Server connects to Vault, reads secrets on behalf of clients, and distributes property sources through the Config Server API.
 
-Lựa chọn này quyết định ứng dụng nào cần quyền truy cập Vault, credential được cấp ở đâu, ai chịu trách nhiệm refresh secret, cách áp dụng policy theo workload và cách xử lý khi Config Server hoặc Vault không sẵn sàng. Không nên chọn chỉ dựa trên việc cấu hình nào có ít dòng YAML hơn.
+This choice determines which applications need access to Vault, where credentials are provisioned, who is responsible for refreshing secrets, how policies are applied per workload, and how failures are handled when Config Server or Vault is unavailable. You should not choose solely based on which configuration has fewer lines of YAML.
 
-## 1. Hai kiến trúc khác nhau
+## 1. Two Different Architectures
 
-### Spring Cloud Vault trực tiếp
+### Direct Spring Cloud Vault
 
-Ứng dụng có `spring-cloud-starter-vault-config`, khai báo `spring.config.import: vault://` và tự kết nối tới Vault. Vault xác thực danh tính của workload, áp dụng policy cho ứng dụng đó rồi trả secret. Config Server có thể vẫn được dùng cho cấu hình thông thường từ Git, nhưng luồng lấy secret đi trực tiếp từ ứng dụng tới Vault.
+The application includes `spring-cloud-starter-vault-config`, declares `spring.config.import: vault://`, and connects to Vault on its own. Vault authenticates the workload's identity, applies the policy for that application, and returns the secrets. Config Server can still be used for standard configuration from Git, while the secret-fetching flow goes directly from the application to Vault.
 
 ```mermaid
 flowchart TD
@@ -20,11 +20,11 @@ flowchart TD
     V --> PB[Policy inventory-service]
 ```
 
-Mỗi ứng dụng cần network access tới Vault và một cơ chế xác thực phù hợp, ví dụ Kubernetes Auth, AppRole hoặc cloud IAM. Vault có thể cấp policy chỉ cho path secret mà ứng dụng đó cần đọc.
+Each application needs network access to Vault and an appropriate authentication mechanism, such as Kubernetes Auth, AppRole, or cloud IAM. Vault can grant a policy scoped only to the secret paths that the specific application needs to read.
 
-### Vault backend của Config Server
+### Config Server's Vault Backend
 
-Config Server có `VaultEnvironmentRepository` và kết nối tới Vault. Config Client chỉ cần gọi Config Server để lấy Environment; client không cần trực tiếp kết nối Vault cho luồng này.
+Config Server has `VaultEnvironmentRepository` and connects to Vault. Config Client only needs to call Config Server to fetch the Environment; the client does not need to connect directly to Vault for this flow.
 
 ```mermaid
 flowchart TD
@@ -36,27 +36,27 @@ flowchart TD
     C -->|Environment response| B
 ```
 
-Trong mô hình này, Config Server giữ trách nhiệm xác thực và đọc secret từ Vault. Các client tin cậy Config Server như một nguồn phân phối cấu hình. Quyền đọc Vault tập trung ở server, vì vậy phải kiểm soát cẩn thận ứng dụng nào được phép yêu cầu cấu hình nào.
+In this model, Config Server holds the responsibility for authenticating and reading secrets from Vault. Clients trust Config Server as a configuration distribution source. Vault read permissions are centralized on the server, so you must carefully control which applications are allowed to request which configurations.
 
-## 2. So sánh nhanh
+## 2. Quick Comparison
 
-| Tiêu chí | Spring Cloud Vault trực tiếp | Vault backend của Config Server |
+| Criterion | Direct Spring Cloud Vault | Config Server's Vault Backend |
 |---|---|---|
-| Thành phần kết nối Vault | Từng ứng dụng | Config Server |
-| Dependency chính | `spring-cloud-starter-vault-config` | `spring-cloud-config-server` với Vault backend |
-| Khai báo nguồn | `spring.config.import: vault://` | Client dùng `configserver:`; server cấu hình `spring.cloud.config.server.vault.*` |
-| Danh tính Vault | Mỗi workload có identity/policy riêng | Identity của Config Server hoặc token được chuyển tiếp theo request |
-| Network | Mỗi ứng dụng cần kết nối Vault | Config Server cần kết nối Vault; client chỉ cần Config Server |
-| Ranh giới quyền | Có thể cấp policy rất cụ thể theo ứng dụng | Cần kiểm soát quyền ở Config Server và phạm vi token server |
-| Secret backend | KV và các backend được Spring Cloud Vault hỗ trợ khi thêm module | Vault Environment Repository chủ yếu cung cấp property source từ KV |
-| Lease/dynamic secret | Có tích hợp lifecycle cho các secret backend được hỗ trợ; cần xử lý vòng đời credential ở ứng dụng | Không nên mặc định có cùng lifecycle/rotation behavior như Spring Cloud Vault trực tiếp |
-| Profile | Được dùng để chọn context path trong Vault | Được dùng để chọn các Vault path tương ứng |
-| Label | Không phải Git label; dùng Vault context/path và versioning của Vault | Mặc định không dùng label; có thể bật `enable-label` để đưa label vào path |
-| Điểm tập trung | Vault policy và auth được phân tán theo workload | Config Server trở thành điểm trung gian và điểm cần bảo vệ cao |
+| Component connecting to Vault | Each application | Config Server |
+| Main dependency | `spring-cloud-starter-vault-config` | `spring-cloud-config-server` with Vault backend |
+| Source declaration | `spring.config.import: vault://` | Client uses `configserver:`; server configures `spring.cloud.config.server.vault.*` |
+| Vault identity | Each workload has its own identity/policy | Config Server's identity or a token forwarded per request |
+| Network | Each application needs connectivity to Vault | Config Server needs connectivity to Vault; clients only need Config Server |
+| Permission boundary | Can grant very granular policies per application | Requires permission controls at Config Server and scoping the server token |
+| Secret backend | KV and other backends supported by Spring Cloud Vault when adding modules | Vault Environment Repository mainly provides property sources from KV |
+| Lease/dynamic secret | Has lifecycle integration for supported secret backends; credential lifecycle must be handled in the application | Should not be assumed to have the same lifecycle/rotation behavior as direct Spring Cloud Vault |
+| Profile | Used to select context paths in Vault | Used to select the corresponding Vault paths |
+| Label | Not a Git label; uses Vault context/path and Vault versioning | Does not use labels by default; can enable `enable-label` to include the label in the path |
+| Centralization point | Vault policies and auth are distributed per workload | Config Server becomes an intermediary and a high-value target requiring strong protection |
 
-## 3. Spring Cloud Vault trực tiếp với Config Data API
+## 3. Direct Spring Cloud Vault with the Config Data API
 
-Với Spring Boot Config Data, ứng dụng khai báo Vault như một nguồn cấu hình import. Dependency thường dùng là:
+With Spring Boot Config Data, the application declares Vault as an imported configuration source. The commonly used dependency is:
 
 ```xml
 <dependency>
@@ -65,7 +65,7 @@ Với Spring Boot Config Data, ứng dụng khai báo Vault như một nguồn c
 </dependency>
 ```
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -86,9 +86,9 @@ spring:
         default-context: application
 ```
 
-Trong ví dụ này, ứng dụng có tên `order-service`, dùng Kubernetes Auth với role tương ứng và đọc KV v2 từ mount `secret`. Token đăng nhập được tạo từ danh tính Kubernetes theo cấu hình Vault; không cần đặt root token trong file cấu hình.
+In this example, the application is named `order-service`, uses Kubernetes Auth with the corresponding role, and reads KV v2 from the `secret` mount. The login token is generated from the Kubernetes identity according to the Vault configuration; there is no need to place a root token in the configuration file.
 
-`spring.config.import: vault://` là vị trí mặc định. Có thể dùng contextual location để chỉ rõ path:
+`spring.config.import: vault://` is the default location. A contextual location can be used to specify an explicit path:
 
 ```yaml
 spring:
@@ -96,11 +96,11 @@ spring:
     import: "vault:///team/commerce/order-service"
 ```
 
-Một contextual location được mount thành property source riêng. Có thể kết hợp nhiều location hoặc kết hợp Vault với Config Server, miễn là thứ tự property source và quy tắc xử lý khi nguồn không sẵn sàng được thiết kế rõ ràng.
+A contextual location is mounted as a separate property source. You can combine multiple locations or combine Vault with Config Server, provided that property source ordering and the handling rules when a source is unavailable are clearly designed.
 
-### Path KV và profile
+### KV Paths and Profiles
 
-Với cấu hình mặc định, Spring Cloud Vault dùng application name và profile để tính các context path. Với KV mount tên `secret`, các path thường có dạng:
+With the default configuration, Spring Cloud Vault uses the application name and profiles to compute context paths. For a KV mount named `secret`, the paths typically look like:
 
 ```text
 secret/order-service
@@ -109,9 +109,9 @@ secret/application
 secret/application/production
 ```
 
-Path profile-specific có thể ghi đè giá trị từ path chung theo thứ tự property source của Spring Cloud Vault. Tên context mặc định, application name, profile và profile separator có thể cấu hình qua `spring.cloud.vault.kv.*`.
+Profile-specific paths can override values from common paths according to Spring Cloud Vault's property source order. The default context name, application name, profiles, and profile separator can be configured via `spring.cloud.vault.kv.*`.
 
-Ví dụ secret KV:
+Example KV secrets:
 
 ```bash
 vault kv put secret/application platform.region=ap-southeast-1
@@ -119,19 +119,19 @@ vault kv put secret/order-service checkout.timeout=2s
 vault kv put secret/order-service/production checkout.timeout=5s
 ```
 
-Đây là ví dụ lệnh CLI; policy của Vault phải giới hạn ứng dụng vào đúng path được phép. Không cấp quyền đọc toàn bộ `secret/*` chỉ để ứng dụng khởi động thuận tiện.
+These are example CLI commands; Vault policies must restrict each application to only the paths it is allowed to access. Do not grant read access to all of `secret/*` just to make application startup convenient.
 
-### KV v1 và KV v2
+### KV v1 and KV v2
 
-Spring Cloud Vault hiện hỗ trợ KV v1 và KV v2. Thuộc tính `spring.cloud.vault.kv.backend-version` xác định phiên bản mount. Config Data API có thể tự xây dựng request path phù hợp với API của backend đã cấu hình.
+Spring Cloud Vault currently supports KV v1 and KV v2. The `spring.cloud.vault.kv.backend-version` property specifies the mount version. The Config Data API can automatically construct the request path matching the configured backend API.
 
-KV v2 có versioning cho dữ liệu secret và API path khác KV v1; API KV v2 thêm đoạn `data/` sau mount path. Không tự ghép `data/` vào context path khi thư viện đã xử lý phiên bản backend. Hãy xác minh mount thực tế và khai báo đúng `backend-version`.
+KV v2 provides versioning for secret data and uses a different API path than KV v1; the KV v2 API inserts a `data/` segment after the mount path. Do not manually prepend `data/` to the context path when the library already handles the backend version. Verify the actual mount and declare the correct `backend-version`.
 
-## 4. Vault backend trong Spring Cloud Config Server
+## 4. Vault Backend in Spring Cloud Config Server
 
-Ở mô hình này, Config Server dùng Vault như một `EnvironmentRepository`. Có thể bật Vault backend bằng profile `vault` hoặc khai báo Vault trong composite repository tùy kiến trúc.
+In this model, Config Server uses Vault as an `EnvironmentRepository`. You can enable the Vault backend using the `vault` profile or declare Vault inside a composite repository depending on the architecture.
 
-Ví dụ dependency phía Config Server:
+Example dependency on the Config Server side:
 
 ```xml
 <dependency>
@@ -140,7 +140,7 @@ Ví dụ dependency phía Config Server:
 </dependency>
 ```
 
-Với cơ chế xác thực ngoài token đơn giản hoặc `X-Config-Token`, Config Server cần Spring Vault Core để ủy quyền xác thực cho Spring Vault:
+For authentication mechanisms beyond a simple token or `X-Config-Token`, Config Server needs Spring Vault Core to delegate authentication to Spring Vault:
 
 ```xml
 <dependency>
@@ -149,7 +149,7 @@ Với cơ chế xác thực ngoài token đơn giản hoặc `X-Config-Token`, C
 </dependency>
 ```
 
-Ví dụ cấu hình Config Server dùng token được cấp từ môi trường triển khai:
+Example Config Server configuration using a token provided by the deployment environment:
 
 ```yaml
 spring:
@@ -171,13 +171,13 @@ spring:
           skip-ssl-validation: false
 ```
 
-Config Server có các giá trị mặc định như host `127.0.0.1`, port `8200`, scheme `http`, backend `secret`, default key `application`, `kv-version` là `1`, và label bị tắt mặc định. Trong production nên khai báo rõ host, HTTPS, backend và KV version thay vì dựa vào mặc định.
+Config Server has defaults such as host `127.0.0.1`, port `8200`, scheme `http`, backend `secret`, default key `application`, `kv-version` as `1`, and labels disabled by default. In production, explicitly declare the host, HTTPS, backend, and KV version instead of relying on defaults.
 
-Token phải được cấp từ secret manager hoặc injection an toàn của môi trường. Không commit `VAULT_TOKEN`, không dùng root token và không ghi token vào log. Nếu dùng AppRole, Kubernetes Auth hoặc phương thức khác, cấu hình `spring.cloud.config.server.vault.authentication` cùng các thuộc tính Spring Vault tương ứng và thêm Spring Vault Core theo yêu cầu phiên bản.
+The token must be supplied from a secret manager or secure environment injection. Do not commit `VAULT_TOKEN`, do not use a root token, and do not write the token to logs. If using AppRole, Kubernetes Auth, or another method, configure `spring.cloud.config.server.vault.authentication` along with the corresponding Spring Vault properties and add Spring Vault Core as required by your version.
 
-## 5. Config Client gọi Config Server khi Vault là backend
+## 5. Config Client Calling Config Server When Vault Is the Backend
 
-Config Client không cần `spring-cloud-starter-vault-config` nếu chỉ lấy secret thông qua Config Server Vault backend. Client dùng Config Client như bình thường:
+Config Client does not need `spring-cloud-starter-vault-config` if it only fetches secrets through Config Server's Vault backend. The client uses Config Client as usual:
 
 ```xml
 <dependency>
@@ -186,7 +186,7 @@ Config Client không cần `spring-cloud-starter-vault-config` nếu chỉ lấy
 </dependency>
 ```
 
-Ví dụ `application.yml` phía client:
+Example client-side `application.yml`:
 
 ```yaml
 spring:
@@ -198,31 +198,31 @@ spring:
     import: "configserver:https://config.internal"
 ```
 
-Client yêu cầu Config Server theo application, profile và label. Ví dụ:
+The client queries Config Server by application, profile, and label. For example:
 
 ```text
 GET /order-service/production
 ```
 
-Config Server dùng các thông tin đó để tìm Vault context và trả property source trong Environment response. Client không cần biết mount path, KV version hay token Vault của server.
+Config Server uses those details to locate the Vault contexts and return property sources in the Environment response. The client does not need to know the server's mount path, KV version, or Vault token.
 
-### Token truyền từ client bằng `X-Config-Token`
+### Token Passed from the Client via `X-Config-Token`
 
-Vault backend của Config Server hỗ trợ cách client gửi Vault token qua header `X-Config-Token`. Config Server dùng token đó để đọc Vault trong request tương ứng. Cách này có thể giúp mỗi client dùng token/policy riêng, nhưng token phải đi qua Config Server.
+Config Server's Vault backend supports clients sending a Vault token via the `X-Config-Token` header. Config Server uses that token to read from Vault for that specific request. This approach allows each client to use its own token/policy, but the token must pass through Config Server.
 
-Nếu dùng cách này, cần bảo đảm:
+If you use this approach, ensure that:
 
-- Client chỉ gửi token có policy tối thiểu cho đúng path.
-- TLS được bật từ client tới Config Server.
-- Reverse proxy, tracing, access log và APM không ghi header `X-Config-Token`.
-- Config Server không lưu hoặc phát tán token sang log, event hay response.
-- Token có TTL và cơ chế thu hồi phù hợp.
+- Clients only send tokens with least-privilege policies for the exact required paths.
+- TLS is enabled from the client to Config Server.
+- Reverse proxies, tracing, access logs, and APM do not record the `X-Config-Token` header.
+- Config Server does not store or leak the token into logs, events, or responses.
+- Tokens have an appropriate TTL and revocation mechanism.
 
-Không dùng một Vault token rộng quyền cho tất cả client. Trong nhiều tổ chức, cách dễ vận hành hơn là Config Server xác thực bằng workload identity của chính nó, nhưng khi đó cần giới hạn quyền đọc và kiểm soát ứng dụng được phép truy cập Config Server.
+Do not use a single broad-permission Vault token for all clients. In many organizations, a more operationally manageable approach is for Config Server to authenticate using its own workload identity, while restricting read permissions and controlling which applications are allowed to access Config Server.
 
-## 6. Đường dẫn Vault, default context và thứ tự ưu tiên
+## 6. Vault Paths, Default Context, and Precedence Order
 
-Vault backend của Config Server có thể cung cấp nhiều property source theo application và profile. Ví dụ với backend `secret` và profile separator là dấu phẩy:
+Config Server's Vault backend can provide multiple property sources by application and profile. For example, with backend `secret` and a comma as the profile separator:
 
 ```text
 secret/order-service,production
@@ -231,24 +231,24 @@ secret/application,production
 secret/application
 ```
 
-Các path cụ thể được xây dựng từ application name, profile, default key và profile separator. Nguồn chuyên biệt cho ứng dụng/profile có ưu tiên cao hơn nguồn chung. Ví dụ `secret/order-service,production` có thể ghi đè cùng key trong `secret/application`.
+Specific paths are constructed from the application name, profile, default key, and profile separator. Sources specific to an application/profile have higher precedence than shared sources. For example, `secret/order-service,production` can override the same key in `secret/application`.
 
-Đối với Spring Cloud Vault trực tiếp, quy ước context path mặc định thường là `secret/{application}` và `secret/{application}/{profile}`, cùng default context. Dù hai mô hình đều hỗ trợ application/profile, đừng giả định path convention hoàn toàn giống nhau: direct integration dùng các thuộc tính `spring.cloud.vault.kv.*`, còn Config Server backend dùng `spring.cloud.config.server.vault.*` và `profile-separator` riêng.
+For direct Spring Cloud Vault, the default context path conventions are typically `secret/{application}` and `secret/{application}/{profile}`, along with the default context. Even though both models support application/profile, do not assume the path conventions are identical: direct integration uses `spring.cloud.vault.kv.*` properties, whereas the Config Server backend uses `spring.cloud.config.server.vault.*` and its own `profile-separator`.
 
-Đặt tên path nhất quán, tránh lặp cùng key ở nhiều context nếu không cần. Nếu nhiều nguồn có cùng key, ghi lại nguồn nào có thẩm quyền và kiểm tra property source order qua response Environment.
+Name paths consistently and avoid repeating the same key across multiple contexts unless necessary. If multiple sources define the same key, document which source is authoritative and verify the property source order through the Environment response.
 
-## 7. Label không có cùng ý nghĩa trong hai mô hình
+## 7. Labels Do Not Have the Same Meaning in Both Models
 
-Với Git backend, label thường là branch, tag hoặc commit. Vault không phải Git repository, do đó label không tự nhiên tương đương một Git reference.
+With a Git backend, a label is usually a branch, tag, or commit. Vault is not a Git repository, so a label does not naturally correspond to a Git reference.
 
-Đối với Config Server Vault backend:
+For Config Server's Vault backend:
 
-- `enable-label` mặc định là `false`; khi đó Vault backend không dùng label để tìm secret.
-- Có thể bật `enable-label: true` để đưa label thành một đoạn trong Vault path.
-- Nếu bật label, cần lưu đủ các segment application, profile và label cho từng context.
-- `default-label` mặc định là `main` khi label được bật và không khai báo giá trị khác.
+- `enable-label` defaults to `false`; when disabled, the Vault backend does not use the label to look up secrets.
+- You can set `enable-label: true` to turn the label into a segment in the Vault path.
+- If labels are enabled, you must store all application, profile, and label segments for each context.
+- `default-label` defaults to `main` when labels are enabled and no other value is declared.
 
-Ví dụ khi bật label, các path có thể theo quy ước:
+For example, when labels are enabled, paths can follow the convention:
 
 ```text
 secret/order-service,production,release-2026-11
@@ -257,30 +257,30 @@ secret/application,production,release-2026-11
 secret/application,default,release-2026-11
 ```
 
-Đây là cách ánh xạ label thành path, không phải Git checkout. Vault KV v2 có version history riêng cho secret data; version của KV v2 và label của Config Server là hai khái niệm khác nhau. Cần quyết định rõ quy ước phát hành, rollback và cách lưu path nếu muốn dùng label.
+This is a mapping of a label into a path, not a Git checkout. Vault KV v2 has its own version history for secret data; KV v2 versions and Config Server labels are two distinct concepts. You need to clearly decide on release, rollback, and path-storage conventions if you want to use labels.
 
-Với Spring Cloud Vault trực tiếp, ứng dụng thường chọn context path và profile; không có Git label trong `vault://`. Nếu cần pin phiên bản, phải thiết kế dựa trên tính năng versioning của Vault KV hoặc một path/version convention cụ thể.
+With direct Spring Cloud Vault, applications typically select a context path and profile; there is no Git label in `vault://`. If version pinning is needed, you must design it based on Vault KV's versioning feature or a specific path/version convention.
 
-## 8. KV v1/v2 có mặc định khác nhau
+## 8. KV v1/v2 Have Different Defaults
 
-Một điểm dễ gây lỗi khi chuyển giữa hai mô hình là mặc định KV version không giống nhau:
+A common source of errors when switching between the two models is that the default KV versions differ:
 
-| Tích hợp | Thuộc tính | Mặc định theo tài liệu hiện hành |
+| Integration | Property | Current Documented Default |
 |---|---|---|
-| Spring Cloud Vault trực tiếp | `spring.cloud.vault.kv.backend-version` | `2` |
+| Direct Spring Cloud Vault | `spring.cloud.vault.kv.backend-version` | `2` |
 | Config Server Vault backend | `spring.cloud.config.server.vault.kv-version` | `1` |
 
-Vì vậy, cùng một mount `secret` có thể hoạt động với direct Spring Cloud Vault nhưng Config Server lại gọi sai API nếu không khai báo `kv-version: 2`. Hãy xác minh mount trong Vault trước khi cấu hình.
+Therefore, the same `secret` mount might work with direct Spring Cloud Vault while Config Server calls the wrong API if `kv-version: 2` is not declared. Always verify the mount in Vault before configuring.
 
-KV v1 lưu key-value không có version history theo cơ chế KV v2. KV v2 có versioning, soft delete và metadata; đường dẫn API cần đoạn `data/` cho thao tác đọc/ghi secret. Client library xử lý chi tiết API khi `backend-version`/`kv-version` được đặt đúng.
+KV v1 stores key-value pairs without KV v2's version history mechanism. KV v2 supports versioning, soft deletes, and metadata; its API path requires the `data/` segment for reading/writing secrets. The client library handles the API details when `backend-version`/`kv-version` is set properly.
 
-## 9. Dynamic secrets và lease lifecycle
+## 9. Dynamic Secrets and Lease Lifecycle
 
-Vault không chỉ lưu secret tĩnh trong KV. Vault còn có các secrets engine tạo credential động, chẳng hạn username/password database có TTL và lease.
+Vault does not only store static secrets in KV. Vault also provides secrets engines that generate dynamic credentials, such as database usernames/passwords with a TTL and lease.
 
-Spring Cloud Vault trực tiếp có tích hợp thêm các backend khi cài module phù hợp, ví dụ `spring-cloud-vault-config-databases`. Spring Cloud Vault quản lý lease lifecycle cho các secret được hỗ trợ: renew lease trước khi hết hạn và xử lý revoke khi ứng dụng shutdown theo cấu hình. Tuy nhiên, việc lấy được credential mới không đồng nghĩa mọi connection pool đã tự động thay thế credential đang dùng. Cần thiết kế cách cập nhật DataSource/client, kiểm thử thời điểm lease hết hạn và có phương án restart/rotation an toàn.
+Direct Spring Cloud Vault integrates additional backends when the corresponding modules are installed, such as `spring-cloud-vault-config-databases`. Spring Cloud Vault manages the lease lifecycle for supported secrets: renewing leases before expiration and handling revocation on application shutdown according to configuration. However, obtaining new credentials does not automatically mean every connection pool replaces the credentials currently in use. You must design how the DataSource/client is updated, test lease expiration boundaries, and establish safe restart/rotation strategies.
 
-Ví dụ bật database backend cho ứng dụng:
+Example of enabling the database backend for an application:
 
 ```yaml
 spring:
@@ -294,15 +294,15 @@ spring:
         password-property: spring.datasource.password
 ```
 
-Với cách này, Vault có thể tạo credential theo role và Spring Cloud Vault đưa username/password vào property names được cấu hình. Cần thêm dependency database backend tương ứng và cấp policy cho đúng role/path.
+With this setup, Vault can generate credentials for the role and Spring Cloud Vault populates the username/password into the configured property names. You must add the corresponding database backend dependency and grant policies for the right role/path.
 
-Vault backend của Config Server chủ yếu được dùng như EnvironmentRepository để đọc KV property sources. Không nên mặc định nó cung cấp cùng các bean, lease renewal, secret rotation lifecycle và tích hợp DataSource như Spring Cloud Vault trực tiếp. Nếu yêu cầu là dynamic database credentials theo từng workload, direct integration thường phù hợp hơn; nếu vẫn muốn đi qua Config Server, cần xác minh cụ thể tính năng và tự thiết kế phần lifecycle còn thiếu.
+Config Server's Vault backend is primarily used as an `EnvironmentRepository` to read KV property sources. You should not assume it provides the same beans, lease renewal, secret rotation lifecycle, and DataSource integration as direct Spring Cloud Vault. If the requirement is dynamic database credentials per workload, direct integration is usually more appropriate; if you still want to route through Config Server, verify the exact capabilities and design any missing lifecycle handling yourself.
 
 ## 10. Composite Git + Vault
 
-Hai mô hình không nhất thiết loại trừ nhau ở cấp toàn hệ thống. Config Server có thể ghép Git với Vault: Git chứa cấu hình không nhạy cảm, Vault chứa secret. Config Client vẫn gọi một endpoint Config Server.
+The two models are not mutually exclusive at the system level. Config Server can combine Git with Vault: Git holds non-sensitive configuration, and Vault holds secrets. Config Client still calls a single Config Server endpoint.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```yaml
 spring:
@@ -325,111 +325,111 @@ spring:
             token: ${VAULT_TOKEN}
 ```
 
-Đây là ví dụ định hướng; cấu trúc composite và thứ tự property source cần khớp phiên bản Spring Cloud Config đang dùng. Nếu Git và Vault cùng khai báo một key, nguồn ưu tiên cao hơn theo thứ tự composite sẽ quyết định giá trị. Tránh khai báo trùng secret ở Git và Vault.
+This is a guiding example; the composite structure and property source ordering must match the Spring Cloud Config version in use. If both Git and Vault define the same key, the higher-precedence source according to the composite order determines the value. Avoid duplicating secrets in both Git and Vault.
 
-Với composite, `full-key-path` có thể cần bật cho Vault backend khi nhiều Vault repository có cùng key name để tránh trùng tên property source. Hãy kiểm tra response và thứ tự nguồn thực tế.
+With composite repositories, `full-key-path` may need to be enabled for the Vault backend when multiple Vault repositories share the same key name to avoid property source name collisions. Inspect the actual response and source order.
 
-Mô hình composite làm Config Server trở thành điểm trung gian cho cả Git và Vault. Vì vậy, quyền truy cập Config Server phải đủ chặt để client không thể yêu cầu secret ngoài phạm vi của mình.
+The composite model turns Config Server into an intermediary for both Git and Vault. Consequently, access controls on Config Server must be strict enough so that clients cannot request secrets outside their scope.
 
-## 11. Bảo mật theo từng kiến trúc
+## 11. Security by Architecture
 
-### Khi ứng dụng kết nối Vault trực tiếp
+### When Applications Connect Directly to Vault
 
-- Mỗi workload có identity riêng, ví dụ Kubernetes ServiceAccount/role riêng hoặc AppRole riêng.
-- Policy chỉ cho phép đọc path của ứng dụng và môi trường đó.
-- Không cấp root token hoặc policy `read` toàn bộ mount.
-- Dùng TLS và xác minh certificate Vault.
-- Ưu tiên workload identity ngắn hạn thay cho static token dài hạn.
-- Giám sát audit log Vault theo entity, role và path.
-- Không ghi secret vào log hoặc expose qua Actuator `env`/`configprops`.
+- Each workload has its own identity, such as its own Kubernetes ServiceAccount/role or its own AppRole.
+- Policies only allow reading the paths for that specific application and environment.
+- Never grant a root token or a `read` policy for the entire mount.
+- Use TLS and verify Vault certificates.
+- Prefer short-lived workload identities over long-lived static tokens.
+- Monitor Vault audit logs by entity, role, and path.
+- Do not log secrets or expose them via Actuator `env`/`configprops`.
 
-Ưu điểm là Vault có thể phân biệt rõ workload nào đọc secret nào. Đổi lại, mỗi ứng dụng cần được cấp quyền, network và cấu hình authentication tới Vault.
+The advantage is that Vault can clearly distinguish which workload reads which secret. In return, each application must be provisioned with permissions, network access, and authentication configuration to Vault.
 
-### Khi Config Server kết nối Vault
+### When Config Server Connects to Vault
 
-- Dùng một identity riêng cho Config Server, với policy hẹp nhất có thể.
-- Bảo vệ Config Server bằng TLS, authentication và authorization theo application/profile.
-- Không để client tùy ý yêu cầu application name khác để đọc secret của dịch vụ khác.
-- Nếu dùng `X-Config-Token`, bảo vệ header như credential và không log nó.
-- Không dùng root token hoặc token có quyền đọc toàn bộ Vault mount.
-- Tách Config Server hoặc backend theo trust boundary nếu nhóm ứng dụng có quyền khác nhau.
-- Audit cả request client tới Config Server và request Config Server tới Vault.
+- Use a dedicated identity for Config Server with the narrowest possible policy.
+- Protect Config Server with TLS, authentication, and authorization by application/profile.
+- Do not let clients arbitrarily request another application name to read another service's secrets.
+- If using `X-Config-Token`, protect the header like a credential and do not log it.
+- Never use a root token or a token with read permissions over the entire Vault mount.
+- Separate Config Servers or backends by trust boundary if application groups have different privilege levels.
+- Audit both client requests to Config Server and Config Server requests to Vault.
 
-Điểm rủi ro của mô hình tập trung là Config Server có thể có quyền đọc nhiều secret hơn một ứng dụng đơn lẻ. Nếu endpoint không giới hạn client theo application/profile, một client có thể tìm cách yêu cầu cấu hình của ứng dụng khác. Tên application trong URL không phải cơ chế authorization.
+The risk of the centralized model is that Config Server may have read access to more secrets than any single application. If endpoints do not restrict clients by application/profile, a client could attempt to request configuration belonging to another application. The application name in the URL is not an authorization mechanism.
 
-## 12. Khả năng sẵn sàng và xử lý lỗi
+## 12. Availability and Failure Handling
 
-| Tình huống | Vault trực tiếp | Vault backend Config Server |
+| Scenario | Direct Vault | Config Server Vault Backend |
 |---|---|---|
-| Vault không sẵn sàng lúc khởi động | Mỗi client bị ảnh hưởng nếu Vault là import bắt buộc; optional/fail-fast policy quyết định startup | Config Server không lấy được Vault property source; client nhận lỗi từ Config Server tùy fail-fast và backend behavior |
-| Một ứng dụng mất quyền | Chỉ ứng dụng đó có thể bị ảnh hưởng nếu identity/policy tách riêng | Có thể ảnh hưởng request của ứng dụng đó; nếu server dùng identity chung, cần authorization ở lớp Config Server |
-| Credential Vault hết hạn | Spring Cloud Vault quản lý token/lease theo cấu hình hỗ trợ | Config Server phải quản lý token/identity và renew/re-auth theo phương thức cấu hình |
-| Config Server không sẵn sàng | Luồng Vault trực tiếp vẫn có thể hoạt động nếu client không phụ thuộc Config Server cho secret | Client không lấy được secret qua Config Server |
-| Cần dynamic secret | Có backend integration và lease lifecycle ở client | Cần xác minh tính năng backend; không mặc định có cùng lifecycle |
-| Nhiều replica | Mỗi workload cần identity và network tương ứng | Tất cả Config Server replica cần cấu hình auth, policy và kết nối Vault nhất quán |
+| Vault unavailable at startup | Each client is affected if Vault is a mandatory import; optional/fail-fast policy determines startup | Config Server fails to retrieve Vault property sources; clients receive errors from Config Server depending on fail-fast and backend behavior |
+| One application loses permissions | Only that application is affected if identities/policies are isolated | May affect requests for that application; if the server uses a shared identity, authorization is needed at the Config Server layer |
+| Vault credentials expire | Spring Cloud Vault manages tokens/leases according to supported configuration | Config Server must manage tokens/identities and renew/re-authenticate according to the configured method |
+| Config Server unavailable | Direct Vault flow can still operate if the client does not depend on Config Server for secrets | Clients cannot retrieve secrets through Config Server |
+| Dynamic secrets needed | Has backend integration and lease lifecycle on the client | Backend capabilities must be verified; does not have the same lifecycle by default |
+| Multiple replicas | Each workload requires corresponding identity and network access | All Config Server replicas require consistent auth, policy, and Vault connectivity configuration |
 
-Nên xác định startup policy rõ ràng. Secret bắt buộc không nên được đánh dấu optional nếu ứng dụng không thể hoạt động an toàn khi thiếu secret. Với secret tùy chọn, phải có fallback được thiết kế và kiểm tra trước khi nhận traffic.
+You should define an explicit startup policy. Mandatory secrets should not be marked optional if the application cannot operate safely without them. For optional secrets, a fallback must be designed and tested before serving traffic.
 
-## 13. Khi nào nên chọn mô hình nào?
+## 13. When to Choose Which Model?
 
-Chọn **Spring Cloud Vault trực tiếp** khi:
+Choose **direct Spring Cloud Vault** when:
 
-- Cần policy và identity riêng theo từng workload.
-- Ứng dụng cần dùng nhiều Vault secret engines, dynamic credentials hoặc lease lifecycle.
-- Mạng và hạ tầng cho phép từng ứng dụng kết nối Vault.
-- Muốn giảm phạm vi quyền tập trung ở Config Server.
-- Nhóm nền tảng có thể quản lý auth/policy cho từng ứng dụng.
+- Per-workload policies and identities are required.
+- Applications need multiple Vault secret engines, dynamic credentials, or lease lifecycles.
+- Network and infrastructure allow each application to connect to Vault.
+- You want to reduce centralized privilege scope at Config Server.
+- The platform team can manage auth/policies for each application.
 
-Chọn **Vault backend của Config Server** khi:
+Choose **Config Server's Vault backend** when:
 
-- Tổ chức muốn client chỉ giao tiếp với Config Server.
-- Đã có quy trình authorization chặt chẽ theo application/profile tại Config Server.
-- Muốn ghép cấu hình Git và Vault qua một Environment API.
-- Có thể quản lý an toàn identity của Config Server và phạm vi secret nó được đọc.
-- Secret chủ yếu là KV property source và không cần client-side lease lifecycle phức tạp.
+- The organization wants clients to communicate only with Config Server.
+- Strict authorization controls by application/profile are already in place at Config Server.
+- You want to combine Git and Vault configuration through a single Environment API.
+- Config Server's identity and the scope of secrets it can read can be securely managed.
+- Secrets are mainly KV property sources and do not require complex client-side lease lifecycles.
 
-Chọn **mô hình kết hợp** khi:
+Choose a **hybrid model** when:
 
-- Cấu hình thông thường nằm trong Git/Config Server.
-- Các secret tĩnh hoặc nhóm secret được kiểm soát tập trung đi qua Vault backend.
-- Một số workload cần dynamic credentials hoặc lease rotation riêng thì dùng Spring Cloud Vault trực tiếp.
+- General configuration lives in Git/Config Server.
+- Static secrets or centrally controlled secret groups go through the Vault backend.
+- Specific workloads that need dynamic credentials or independent lease rotation use direct Spring Cloud Vault.
 
-Không nên dùng hai cơ chế cùng ghi một key nếu chưa xác định thứ tự ưu tiên. Ví dụ Config Server trả `spring.datasource.password` từ Vault, còn direct Vault cũng ghi cùng key; kết quả cuối phụ thuộc thứ tự property source import và có thể khác theo profile. Hãy chọn một nguồn có thẩm quyền cho mỗi secret.
+Do not use both mechanisms to write the same key without defining precedence order. For example, if Config Server returns `spring.datasource.password` from Vault and direct Vault also writes the same key, the final value depends on the property source import order and may vary by profile. Choose a single authoritative source for each secret.
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-- [ ] Đã xác định ứng dụng kết nối Vault trực tiếp hay chỉ qua Config Server.
-- [ ] Đã chọn đúng dependency cho vai trò: `spring-cloud-starter-vault-config` hoặc Config Server Vault backend.
-- [ ] Đã xác định KV mount và version; khai báo rõ v1/v2.
-- [ ] Đã xác định path convention cho application, default context và profile.
-- [ ] Đã xác định label có được dùng trong Config Server Vault backend hay không.
-- [ ] Đã tạo identity/role và policy tối thiểu cho từng workload hoặc Config Server.
-- [ ] Đã dùng TLS và xác minh certificate; không bật skip SSL validation trong production.
-- [ ] Không lưu token, AppRole secret hoặc root credential trong Git.
-- [ ] Nếu dùng `X-Config-Token`, đã bảo vệ header khỏi log/tracing/proxy.
-- [ ] Config Server authorization không cho phép client đọc secret của application khác.
-- [ ] Đã kiểm thử fallback, fail-fast, Vault unavailable và token/lease expiry.
-- [ ] Nếu dùng dynamic secrets, đã thiết kế cách cập nhật connection pool/client khi credential đổi.
-- [ ] Đã kiểm tra property source order và tránh trùng key giữa Git/Vault.
-- [ ] Đã kiểm tra audit log và khả năng thu hồi credential.
+- [ ] Determined whether applications connect directly to Vault or only through Config Server.
+- [ ] Selected the right dependency for the role: `spring-cloud-starter-vault-config` or Config Server Vault backend.
+- [ ] Identified the KV mount and version; explicitly declared v1/v2.
+- [ ] Defined the path convention for application, default context, and profile.
+- [ ] Determined whether labels are used in Config Server's Vault backend.
+- [ ] Created least-privilege identities/roles and policies for each workload or Config Server.
+- [ ] Enabled TLS and certificate verification; did not enable skip SSL validation in production.
+- [ ] Stored no tokens, AppRole secrets, or root credentials in Git.
+- [ ] If using `X-Config-Token`, protected the header from logs/tracing/proxies.
+- [ ] Config Server authorization prevents clients from reading secrets of other applications.
+- [ ] Tested fallback, fail-fast, Vault unavailable, and token/lease expiry scenarios.
+- [ ] If using dynamic secrets, designed how connection pools/clients update when credentials change.
+- [ ] Verified property source order and avoided duplicate keys between Git/Vault.
+- [ ] Verified audit logging and credential revocation capabilities.
 
-## 15. Mục tiêu cần đạt sau bài học
+## 15. Learning Objectives
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Giải thích được khác biệt kiến trúc giữa Spring Cloud Vault trực tiếp và Vault backend của Config Server.
-- Cấu hình `spring.config.import: vault://` và xác định application/profile context path.
-- Cấu hình Config Server Vault backend bằng `spring.cloud.config.server.vault.*`.
-- Phân biệt nơi xác thực Vault và nơi giữ credential trong từng mô hình.
-- Giải thích KV v1/v2 và vì sao mặc định version giữa hai integration khác nhau.
-- Phân biệt Git label với label được ánh xạ thành Vault path và version history của KV v2.
-- Phân tích lợi ích của per-workload policy so với identity tập trung ở Config Server.
-- Nhận diện yêu cầu dynamic secret/lease lifecycle và giới hạn của mỗi mô hình.
-- Chọn direct, Config Server backend hoặc composite theo ranh giới bảo mật và vận hành.
+- Explain the architectural differences between direct Spring Cloud Vault and Config Server's Vault backend.
+- Configure `spring.config.import: vault://` and determine application/profile context paths.
+- Configure Config Server's Vault backend using `spring.cloud.config.server.vault.*`.
+- Distinguish where Vault authentication occurs and where credentials are held in each model.
+- Explain KV v1/v2 and why the default versions differ between the two integrations.
+- Distinguish Git labels from labels mapped to Vault paths and KV v2 version history.
+- Analyze the benefits of per-workload policies versus a centralized identity on Config Server.
+- Identify dynamic secret/lease lifecycle requirements and the limitations of each model.
+- Choose direct, Config Server backend, or composite based on security and operational boundaries.
 
-**Tự kiểm tra:** `order-service` cần credential database động theo role riêng, còn mười dịch vụ khác chỉ cần secret KV tĩnh. Hãy đề xuất kiến trúc cho hai nhóm, mô tả nơi xác thực Vault, policy/path cần giới hạn, dependency và cách xử lý lease/connection pool. Nếu dùng Vault backend của Config Server cho cả mười một dịch vụ, rủi ro nào xuất hiện khi Config Server dùng một token có quyền đọc tất cả secret?
+**Self-check:** `order-service` needs dynamic database credentials with its own role, while ten other services only need static KV secrets. Propose an architecture for the two groups, describing where Vault authentication happens, which policies/paths should be restricted, dependencies, and how to handle leases/connection pools. If you use Config Server's Vault backend for all eleven services, what risks arise when Config Server uses a single token with permission to read all secrets?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Vault — Config Data API](https://docs.spring.io/spring-cloud-vault/reference/config-data.html)
 - [Spring Cloud Vault — Secret Backends](https://docs.spring.io/spring-cloud-vault/reference/secret-backends.html)

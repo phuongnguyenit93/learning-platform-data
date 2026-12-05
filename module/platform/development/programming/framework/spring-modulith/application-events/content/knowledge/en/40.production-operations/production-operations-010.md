@@ -1,84 +1,84 @@
-# Kiểm tra sau phát hành
+# Post-Release Verification
 
-Sau khi phát hành một phiên bản của module **SPRING_MODULITH_APPLICATION_EVENTS**, việc deployment thành công mới xác nhận artifact đã được triển khai. Nó chưa chứng minh application events đang được publish, listener nhận đúng event, transaction được xử lý đúng phase hoặc message đã tới consumer. Một release có thể trả HTTP 200 nhưng publication vẫn incomplete, outbox tăng backlog, consumer lag kéo dài hoặc event mới không tương thích với phiên bản consumer đang chạy.
+After releasing a version of the **SPRING_MODULITH_APPLICATION_EVENTS** module, a successful deployment only confirms the artifact is running. It does not prove application events are being published, listeners are receiving the right events, transactions execute in the proper phase, or messages reach consumers. A release can return HTTP 200 while leaving incomplete publications behind, growing outbox backlogs, lengthening consumer lag, or emitting new events incompatible with running consumers.
 
-**Kiểm tra sau phát hành** là quy trình xác nhận phiên bản mới hoạt động đúng trong môi trường production sau khi rollout. Quy trình phải kiểm tra cả sức khỏe kỹ thuật và kết quả nghiệp vụ theo từng boundary: producer, transaction, publication registry, externalization, broker, consumer và hệ thống đích. Mỗi kết luận cần dựa trên số liệu, trace hoặc một hành vi có thể quan sát.
+**Post-release verification** is the process of confirming a new release operates correctly in production after rollout. It must verify both technical health and business outcomes across every boundary: producer, transaction, publication registry, externalization, broker, consumer, and target system. Every conclusion must rest on metrics, traces, or observable behavior.
 
-Mục tiêu là phát hiện sớm regression, xác định phạm vi ảnh hưởng và quyết định tiếp tục rollout, dừng rollout, rollback hay sửa tiến. Các ngưỡng cần lấy từ SLO, baseline và chính sách vận hành của hệ thống; không dùng một con số chung cho mọi ứng dụng hoặc broker.
+The goal is to catch regressions early, bound blast radius, and decide whether to continue the rollout, pause it, roll back, or roll forward. Thresholds must come from the system's SLOs, baselines, and operational policies; never apply a one-size-fits-all number across every application or broker.
 
-## 1. Xác định mục tiêu và phạm vi release
+## 1. Defining release goals and scope
 
-Trước khi kiểm tra, xác định chính xác phiên bản vừa phát hành và những luồng event bị ảnh hưởng:
+Before verifying, identify the exact released version and which event flows are affected:
 
-- Artifact, image digest, commit hoặc release identifier.
-- Module/service producer và consumer đã được nâng cấp.
-- Event type, schema version hoặc listener thay đổi.
-- Transaction phase, executor, retry policy hoặc registry configuration thay đổi.
-- Adapter, exchange, queue, topic, routing key hoặc consumer group liên quan.
-- Migration database, outbox/inbox hoặc publication persistence.
-- Feature flag và cấu hình được bật/tắt trong release.
+- Artifact, image digest, commit, or release identifier.
+- Upgraded producer and consumer modules/services.
+- Modified event types, schema versions, or listeners.
+- Modified transaction phases, executors, retry policies, or registry configurations.
+- Relevant adapters, exchanges, queues, topics, routing keys, or consumer groups.
+- Database, outbox/inbox, or publication persistence migrations.
+- Feature flags and configuration toggles enabled/disabled in the release.
 
-Không kiểm tra toàn bộ hệ thống một cách không định hướng. Hãy chọn các luồng nghiệp vụ quan trọng và boundary thay đổi trong release. Nếu chỉ thay đổi serializer của OrderConfirmed, ưu tiên kiểm tra producer serialization, externalization, consumer deserialization và event history liên quan.
+Do not inspect the entire system aimlessly. Target the critical business flows and boundaries altered in the release. If only the `OrderConfirmed` serializer changed, prioritize verifying producer serialization, externalization, consumer deserialization, and related event history.
 
-Một release có thể ảnh hưởng tới nhiều producer hoặc consumer cùng đọc một contract. Liệt kê các bên liên quan để không bỏ sót consumer độc lập, instance cũ trong rolling deployment hoặc luồng replay từ DLQ/archive.
+One release can impact multiple producers or consumers sharing a contract. List all stakeholders so you do not overlook independent consumers, legacy instances in a rolling deployment, or replay flows from DLQs/archives.
 
-## 2. Chuẩn bị baseline trước khi rollout
+## 2. Capturing a pre-rollout baseline
 
-Để biết hệ thống có regression hay không, cần có số liệu trước release hoặc từ một khoảng thời gian ổn định gần nhất.
+To tell whether the system regressed, gather metrics from before the release or from the most recent steady-state window.
 
-Baseline nên bao gồm:
+A baseline should capture:
 
-| Nhóm | Số liệu cần lưu |
+| Category | Metrics to record |
 |---|---|
-| Application | instance count, startup, readiness, error rate |
-| Producer | số event publish, publish failure, latency |
-| Publication registry | incomplete count, publication age, listener failure |
-| Outbox | pending count, oldest pending age, dispatch rate |
-| Broker | queue depth/consumer lag, redelivery, publish confirm, DLQ |
-| Consumer | throughput, processing latency, exception rate |
-| Database | connection pool, transaction latency, lock wait, replication lag |
-| JVM | heap, allocation, GC pause, thread/executor saturation |
-| Business | số đơn xác nhận, reservation thành công, notification hoàn tất |
+| Application | Instance count, startup, readiness, error rate |
+| Producer | Published event count, publish failures, latency |
+| Publication registry | Incomplete count, publication age, listener failures |
+| Outbox | Pending count, oldest pending age, dispatch rate |
+| Broker | Queue depth/consumer lag, redeliveries, publish confirms, DLQ |
+| Consumer | Throughput, processing latency, exception rate |
+| Database | Connection pools, transaction latency, lock waits, replication lag |
+| JVM | Heap, allocation rate, GC pauses, thread/executor saturation |
+| Business | Confirmed orders, successful reservations, completed notifications |
 
-Dùng cùng cách lọc theo event type, destination, consumer và time window trước/sau release. Khi có thể, so sánh canary với instance hoặc nhóm consumer chưa nâng cấp. Nếu không có baseline, ghi rõ giới hạn và dựa vào SLO, xu hướng lịch sử hoặc ngưỡng cảnh báo đã được phê duyệt.
+Apply consistent filters across event type, destination, consumer, and time windows before and after the release. Where possible, compare canary instances against un-upgraded instances or consumer groups. If no baseline exists, document that limitation and rely on SLOs, historical trends, or approved alert thresholds.
 
-Không chỉ so sánh trung bình. p95/p99, maximum, backlog age và tỷ lệ lỗi thường bộc lộ regression rõ hơn. Một lượng event nhỏ có thể khiến average latency trông bình thường trong khi một nhóm consumer bị treo.
+Do not compare averages alone. p95/p99, maxima, backlog age, and error rates reveal regressions far more clearly. A handful of fast events can keep average latency looking normal while a group of consumers stalls.
 
-## 3. Kiểm tra rollout và phiên bản đang chạy
+## 3. Verifying rollout and running versions
 
-Xác nhận phiên bản mới đã chạy ở đúng môi trường, đúng số instance và đúng cấu hình dự kiến:
+Confirm the new version is running in the intended environment, at the right replica count, and with the expected configuration:
 
-- Release identifier hoặc image digest khớp với bản được duyệt.
-- Instance mới đã khởi động và readiness thành công.
-- Không còn instance cũ ngoài kế hoạch rollout.
-- Profile, environment variables và feature flags đúng.
-- Secret, credential và certificate cần cho broker/database đã được nạp.
-- Database migration hoàn tất và schema ở trạng thái tương thích.
-- Consumer group hoặc queue subscription vẫn hoạt động.
-- Không có restart loop, crash hoặc OOM sau startup.
+- Release identifier or image digest matches the approved artifact.
+- New instances started cleanly and pass readiness checks.
+- No unintended legacy instances remain outside the rollout plan.
+- Profiles, environment variables, and feature flags are correct.
+- Required secrets, credentials, and certificates for brokers/databases are loaded.
+- Database migrations completed and schemas are in a compatible state.
+- Consumer groups or queue subscriptions remain active.
+- No restart loops, crashes, or OOMs occurred after startup.
 
-Trong rolling deployment, có thể tồn tại producer mới và consumer cũ cùng lúc. Xác nhận contract tương thích với tất cả phiên bản còn nhận event. Đừng bắt đầu phát schema mới chỉ vì một instance consumer mới đã sẵn sàng; phải biết toàn bộ consumer liên quan đã đáp ứng điều kiện rollout.
+During rolling deployments, new producers and legacy consumers may coexist. Confirm contracts remain compatible with every version still receiving events. Never begin emitting a new schema just because one new consumer instance is ready; verify all relevant consumers meet rollout prerequisites.
 
-Readiness chỉ xác nhận những dependency và điều kiện được cấu hình trong health check. Nó không tự chứng minh một event cụ thể đã đi qua toàn pipeline.
+Readiness only checks the dependencies and conditions wired into health checks. It does not prove a specific event traversed the entire pipeline.
 
-## 4. Kiểm tra health, readiness và dependency
+## 4. Checking health, readiness, and dependencies
 
-Kiểm tra sức khỏe ứng dụng theo cơ chế health check đang dùng. Xác nhận application context khởi tạo thành công, database connection pool có thể phục vụ, broker connection/channel hoạt động và executor cần thiết không bị bão hòa.
+Verify application health via your configured health-check mechanisms. Confirm the application context initialized cleanly, database connection pools can serve queries, broker connections/channels are active, and required executors are not saturated.
 
-Phân biệt:
+Distinguish:
 
-- **Liveness:** process còn sống và không ở trạng thái cần restart.
-- **Readiness:** instance có thể nhận traffic hoặc công việc theo điều kiện cấu hình.
-- **Dependency health:** database, broker, schema registry hoặc service ngoài có thể truy cập.
-- **Business health:** các luồng event thực sự tạo được kết quả nghiệp vụ.
+- **Liveness:** the process is alive and does not require a restart.
+- **Readiness:** the instance can receive traffic or work per configured conditions.
+- **Dependency health:** databases, brokers, schema registries, or external services are reachable.
+- **Business health:** event flows actually produce valid business outcomes.
 
-Một dependency tạm thời không sẵn sàng có thể không nên làm toàn bộ ứng dụng mất readiness nếu hệ thống có outbox hoặc cơ chế lưu bền vững để tiếp tục xử lý sau. Ngược lại, nếu consumer không thể nhận message và backlog đang tăng vượt khả năng phục hồi, cần phản ánh rủi ro đó trong trạng thái vận hành.
+A temporarily unavailable dependency might not warrant failing readiness across the whole application if an outbox or durable persistence lets processing catch up later. Conversely, if consumers cannot receive messages and backlogs climb past recovery bounds, reflect that risk in operational status.
 
-Không đánh dấu ứng dụng healthy chỉ vì endpoint health trả UP. Hãy kết hợp health với publication state, broker metrics và business outcome.
+Never mark an application healthy solely because its health endpoint returns `UP`. Combine health checks with publication state, broker metrics, and business outcomes.
 
-## 5. Kiểm tra luồng event end-to-end
+## 5. Tracing an end-to-end event flow
 
-Chọn một hoặc vài luồng nghiệp vụ đại diện cho thay đổi vừa phát hành. Với mỗi luồng, lần theo event từ producer tới kết quả cuối.
+Pick one or a few business flows representative of the release changes. For each flow, trace an event from producer through final outcome.
 
 ~~~mermaid
 sequenceDiagram
@@ -98,38 +98,38 @@ sequenceDiagram
     C-->>B: ACK/offset commit
 ~~~
 
-Sơ đồ là khung tham chiếu; ứng dụng có thể dùng registry, outbox hoặc một cơ chế khác. Hãy thay các participant theo kiến trúc thật.
+This diagram is a reference framework; an application may use the registry, an outbox, or another mechanism. Substitute participants matching your actual architecture.
 
-Với từng event, kiểm tra:
+For each event, verify:
 
-1. Producer tạo đúng event type và schema version.
-2. Payload có eventId, aggregateId và metadata cần thiết.
-3. Event được publish tại thời điểm transaction đúng.
-4. Publication/outbox được ghi theo thiết kế.
-5. Externalization hoặc broker nhận message.
-6. Consumer nhận và deserialize thành công.
-7. Handler thực hiện đúng use case.
-8. Database đích commit kết quả.
-9. ACK/offset hoặc publication state được cập nhật.
-10. Trace/correlation liên kết được các bước.
+1. Producer emits the right event type and schema version.
+2. Payload contains `eventId`, `aggregateId`, and required metadata.
+3. Event is published at the right transaction phase.
+4. Publication/outbox record persists as designed.
+5. Externalization or broker receives the message.
+6. Consumer receives and deserializes it cleanly.
+7. Handler executes the expected use case.
+8. Target database commits the result.
+9. ACK/offset or publication state updates.
+10. Traces/correlations link every step.
 
-Không kết luận end-to-end thành công chỉ từ log “published”. Producer publish thành công và consumer hoàn tất là hai mốc khác nhau.
+Never declare end-to-end success solely from a "published" log line. Producer publish success and consumer completion are two separate milestones.
 
-## 6. Kiểm tra transaction và AFTER_COMMIT
+## 6. Verifying transactions and `AFTER_COMMIT`
 
-Nếu release thay đổi listener transaction phase hoặc cách publish event, xác nhận transaction behavior trong môi trường thực tế.
+If the release alters listener transaction phases or event publishing behavior, verify transaction behavior in the live environment.
 
-Kiểm tra:
+Check:
 
-- Event được publish trong đúng transaction nghiệp vụ.
-- Listener AFTER_COMMIT chỉ xử lý sau commit thành công.
-- Rollback không tạo tác dụng phụ ở consumer theo thiết kế.
-- Listener không giả định transaction nguồn vẫn còn mở sau commit.
-- Các thao tác ghi của listener có transaction riêng phù hợp.
-- Async listener không đọc dữ liệu trước khi dữ liệu nguồn sẵn sàng.
-- Không có self-invocation hoặc cấu hình proxy làm mất semantics mong đợi.
+- Events are published within the proper business transaction.
+- `AFTER_COMMIT` listeners run only after a successful commit.
+- Rollbacks produce no consumer side effects as designed.
+- Listeners do not assume the source transaction remains open after commit.
+- Listener writes execute inside their own appropriate transactions.
+- Async listeners do not read data before source data becomes visible.
+- No self-invocation or proxy misconfiguration bypasses expected semantics.
 
-Một luồng điển hình:
+A typical flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -148,318 +148,317 @@ sequenceDiagram
     T-->>L: Commit target transaction
 ~~~
 
-Trong production, xác nhận bằng trace, log có correlation ID và trạng thái dữ liệu đích. Nếu listener chạy bất đồng bộ, theo dõi thời gian từ source commit tới target commit; không dùng thời điểm publish làm đại diện cho thời điểm hoàn tất.
+In production, verify using traces, logs carrying correlation IDs, and target database state. If listeners run asynchronously, track latency from source commit to target commit; never use publish time as a proxy for completion time.
 
-## 7. Kiểm tra Event Publication Registry
+## 7. Verifying the Event Publication Registry
 
-Nếu ứng dụng dùng Spring Modulith Event Publication Registry, kiểm tra publication state theo listener và event type sau release.
+If the application uses the Spring Modulith Event Publication Registry, inspect publication state by listener and event type after release.
 
-Các tín hiệu cần theo dõi:
+Signals to watch:
 
-- Số publication incomplete.
-- Tuổi của publication incomplete lâu nhất.
-- Tốc độ publication được đánh dấu completed.
-- Listener có exception mới hoặc failure lặp lại không.
-- Publication có bị giữ lại do listener không được đăng ký hoặc context không phù hợp không.
-- Resubmit có làm publication tiến triển không.
-- Publication completed có được retention/cleanup theo chính sách không.
+- Count of incomplete publications.
+- Age of the oldest incomplete publication.
+- Rate at which publications are marked completed.
+- New listener exceptions or recurring failures.
+- Whether publications stay stuck because a listener failed to register or mismatched context.
+- Whether resubmission advances stuck publications.
+- Whether completed publications undergo retention/cleanup per policy.
 
-So sánh với baseline. Một vài publication incomplete trong khoảng thời gian ngắn có thể là bình thường trong lúc xử lý. Backlog tăng liên tục hoặc publication cũ vượt retry/SLO window là dấu hiệu cần điều tra.
+Compare against baseline. A small number of transient incomplete publications during active processing can be normal. A continuously climbing backlog or aged publications exceeding retry/SLO windows warrants investigation.
 
-Không xóa publication incomplete để làm dashboard sạch. Trước khi resubmit, xác định listener đã thực hiện tác dụng phụ hay chưa và consumer có idempotent không. Việc resubmit có thể chạy lại listener; thao tác không idempotent có thể tạo kết quả lặp.
+Never delete incomplete publications just to make dashboards look clean. Before resubmitting, determine whether the listener already executed side effects and whether the consumer is idempotent. Resubmitting can re-invoke the listener; non-idempotent handlers can produce duplicate effects.
 
-API quan sát và tên trạng thái cụ thể phụ thuộc phiên bản Spring Modulith cùng persistence adapter. Dùng API/endpoint được hỗ trợ trong phiên bản ứng dụng; không phụ thuộc trực tiếp vào schema nội bộ nếu không cần.
+Exact observation APIs and status names depend on the Spring Modulith version and persistence adapter. Use APIs/endpoints supported by your application version; avoid coupling directly to internal schemas unless strictly necessary.
 
-## 8. Kiểm tra transactional outbox và dispatcher
+## 8. Verifying transactional outbox and dispatcher
 
-Nếu release dùng outbox, xác nhận message được ghi cùng transaction nghiệp vụ và dispatcher gửi được message pending.
+If the release uses an outbox, confirm messages persist within the business transaction and the dispatcher delivers pending records.
 
-Theo dõi:
+Watch:
 
-- Pending count và oldest pending age.
-- Tốc độ insert so với tốc độ dispatch.
-- Số lần publish thất bại.
-- Thời gian từ outbox commit tới broker confirm.
-- Số bản ghi bị claim quá lâu hoặc lease hết hạn.
-- Số bản ghi SENT và cleanup theo retention.
-- Database I/O, lock wait và replication lag.
+- Pending count and oldest pending age.
+- Insert rate versus dispatch rate.
+- Failed publish attempts.
+- Duration from outbox commit to broker confirmation.
+- Records claimed too long or with expired leases.
+- `SENT` record counts and retention cleanup.
+- Database I/O, lock waits, and replication lag.
 
-Nếu pending backlog tăng, xác định producer đang tạo event nhanh hơn dispatcher, broker đang unavailable hay dispatcher gặp lỗi mapping/serialization. Không xóa pending row để giảm dung lượng. Không đánh dấu SENT khi chưa có xác nhận publish theo semantics của adapter.
+If the pending backlog grows, determine whether producers emit faster than the dispatcher drains, the broker is unavailable, or the dispatcher hits mapping/serialization errors. Never delete pending rows to reclaim storage. Never mark records `SENT` without publish confirmation per adapter semantics.
 
-Có cửa sổ lỗi khi broker đã nhận message nhưng dispatcher chưa kịp đánh dấu outbox SENT. Khi restart, message có thể được gửi lại. Kiểm tra consumer deduplication và event identity trước khi replay hoặc resubmit.
+An error window exists when the broker receives a message before the dispatcher updates the outbox to `SENT`. Upon restart, the message may be resent. Verify consumer deduplication and event identity before replaying or resubmitting.
 
-## 9. Kiểm tra broker và transport
+## 9. Verifying broker and transport
 
-Broker là boundary riêng với producer và consumer. Sau release, kiểm tra các tín hiệu phù hợp với transport đang dùng.
+The broker is a distinct boundary between producer and consumer. After release, inspect signals appropriate to your transport.
 
 **RabbitMQ/AMQP:**
 
-- Connection, channel và publisher confirm.
-- Exchange, queue, binding và routing key.
-- Message unroutable/returned nếu có cấu hình.
-- Queue depth, unacknowledged messages và consumer count.
-- Redelivery, NACK/requeue và dead-letter routing.
-- Memory/disk alarm và connection churn.
+- Connections, channels, and publisher confirms.
+- Exchanges, queues, bindings, and routing keys.
+- Unroutable/returned messages, if configured.
+- Queue depth, unacknowledged messages, and consumer counts.
+- Redeliveries, NACK/requeues, and dead-letter routing.
+- Memory/disk alarms and connection churn.
 
 **Kafka:**
 
-- Producer error và broker availability.
-- Topic, partition và replication health.
-- Consumer group membership và rebalance.
-- Consumer lag theo partition.
-- Offset commit và processing failure.
-- Record/batch size cùng schema compatibility.
+- Producer errors and broker availability.
+- Topic, partition, and replication health.
+- Consumer group membership and rebalances.
+- Consumer lag per partition.
+- Offset commits and processing failures.
+- Record/batch sizes and schema compatibility.
 
-Không dùng thuật ngữ ACK của RabbitMQ để mô tả chính xác offset commit của Kafka. Mỗi transport có semantics khác nhau; dashboard và runbook cần dùng tên metric đúng với broker.
+Never use RabbitMQ ACK terminology to describe Kafka offset commit semantics precisely. Each transport has distinct semantics; dashboards and runbooks must use metric names accurate to the broker.
 
-Nếu publish confirm thất bại, kiểm tra xem message có thể đã được broker nhận hay không trước khi gửi lại. Consumer cần idempotency để xử lý tình huống kết quả publish không rõ ràng.
+If publish confirms fail, verify whether the broker might already have received the message before resending. Consumers require idempotency to handle ambiguous publish outcomes.
 
-## 10. Kiểm tra consumer và tác dụng nghiệp vụ
+## 10. Verifying consumers and business effects
 
-Consumer có thể nhận message nhưng không tạo được kết quả nghiệp vụ. Vì vậy, kiểm tra cả transport delivery và handler outcome.
+A consumer may receive messages without producing valid business outcomes. Verify both transport delivery and handler outcomes.
 
-Với từng consumer:
+For each consumer:
 
-- Instance đang hoạt động và tham gia đúng queue/topic hoặc consumer group.
-- Event type/schema version được hỗ trợ.
-- Deserialize và validation thành công.
-- Handler hoàn tất trong thời gian dự kiến.
-- Database transaction commit.
-- Inbox/dedup state được cập nhật đúng.
-- ACK/offset chỉ được commit theo chính sách sau khi xử lý đạt điều kiện.
-- Không có duplicate side effect hoặc event bị bỏ qua ngoài dự kiến.
+- Instances are active and subscribed to the right queue/topic or consumer group.
+- Event types/schema versions are supported.
+- Deserialization and validation succeed.
+- Handlers finish within expected durations.
+- Database transactions commit.
+- Inbox/dedup state updates accurately.
+- ACKs/offsets commit per policy only after valid completion.
+- No duplicate side effects or unexpected dropped events occur.
 
-Theo dõi throughput và processing latency theo event type/consumer. Nếu broker queue depth thấp nhưng business outcome không tăng, có thể consumer đang ACK quá sớm, bỏ qua message hoặc xử lý sai nhánh. Nếu consumer lag tăng, xem concurrency, database pool, lock contention và dependency ngoài.
+Monitor throughput and processing latency by event type/consumer. If broker queue depth stays low while business outcomes stop climbing, consumers may be ACKing too early, skipping messages, or executing the wrong branch. If consumer lag climbs, inspect concurrency, database pools, lock contention, and external dependencies.
 
-Một smoke test chỉ nên dùng event an toàn, có định danh riêng và tác dụng được kiểm soát. Không tạo giao dịch giả có thể gửi email, thanh toán hoặc thay đổi tồn kho thật nếu chưa có quy trình sandbox/canary tương ứng.
+A smoke test must use safe events with dedicated identifiers and bounded side effects. Never generate synthetic transactions that send real emails, charge real payments, or alter real inventory without an approved sandbox/canary process.
 
-## 11. Kiểm tra retry, redelivery và DLQ
+## 11. Verifying retries, redeliveries, and DLQs
 
-Sau release, retry rate tăng có thể chỉ ra dependency chập chờn, timeout mới, exception handler hoặc thay đổi payload. Cần phân biệt lỗi tạm thời với lỗi vĩnh viễn.
+Post-release spikes in retry rates can point to flaky dependencies, new timeouts, exception handlers, or payload changes. Separate transient errors from permanent errors.
 
-Kiểm tra:
+Check:
 
-- Số lần retry theo event type và consumer.
-- Backoff/delay có hoạt động đúng.
-- Redelivery có tăng đột biến.
-- Poison message có bị retry vô hạn không.
-- DLQ/quarantine có message mới không.
-- Retry exhausted có tạo alert hoặc ticket theo runbook không.
-- Operator replay có giữ eventId/correlation metadata và bảo đảm idempotency không.
+- Retry counts by event type and consumer.
+- Whether backoff/delay behaves as configured.
+- Whether redeliveries spike suddenly.
+- Whether poison messages retry indefinitely.
+- Whether new messages land in the DLQ/quarantine.
+- Whether exhausted retries trigger alerts or tickets per runbook.
+- Whether operator replays preserve `eventId`/correlation metadata and enforce idempotency.
 
-Không replay toàn bộ DLQ chỉ để kiểm tra hệ thống sau release. Chọn message đã hiểu nguyên nhân, xác nhận consumer đã được sửa và chạy thử với một nhóm nhỏ. Theo dõi tác dụng nghiệp vụ trước khi mở rộng replay.
+Never replay the entire DLQ solely to test the system after a release. Select messages with understood root causes, confirm the consumer fix is live, and test on a small batch first. Verify business outcomes before widening the replay.
 
-Nếu lỗi là schema incompatibility hoặc validation permanent, retry liên tục thường không giúp. Chuyển quarantine/DLQ theo policy và nâng cấp consumer hoặc adapter trước khi replay.
+If failures stem from schema incompatibility or permanent validation errors, continuous retries usually do not help. Route to quarantine/DLQ per policy and upgrade the consumer or adapter before replaying.
 
-## 12. Kiểm tra duplicate và idempotency
+## 12. Verifying duplicates and idempotency
 
-Trong giao nhận at-least-once, duplicate có thể xuất hiện sau timeout, mất ACK, restart consumer hoặc resubmit publication. Sau release, cần xác nhận một event được giao nhiều lần không tạo nhiều tác dụng phụ.
+Under at-least-once delivery, duplicates can occur after timeouts, lost ACKs, consumer restarts, or publication resubmissions. After release, verify that delivering an event multiple times produces no duplicate side effects.
 
-Kiểm tra:
+Check:
 
-- eventId ổn định qua retry/redelivery.
-- Inbox/dedup key có đúng scope consumer không.
-- Unique constraint hoặc atomic claim hoạt động.
-- Inbox state và business effect được commit nhất quán.
-- Duplicate đã COMPLETED được ACK/skip an toàn.
-- PROCESSING/lease cũ được recovery theo chính sách.
-- External side effect có idempotency key hoặc reconciliation.
+- `eventId` remains stable across retries/redeliveries.
+- Inbox/dedup keys are properly scoped per consumer.
+- Unique constraints or atomic claims function properly.
+- Inbox state and business effects commit together consistently.
+- Duplicates for already `COMPLETED` events are ACKed/skipped safely.
+- Stale `PROCESSING` states/leases recover per policy.
+- External side effects use idempotency keys or reconciliation.
 
-Nếu consumer xử lý thanh toán, gửi thông báo hoặc gọi API ngoài, kiểm tra idempotency ở chính hệ thống đích. Inbox database không tự bảo đảm external API chỉ thực hiện một lần nếu process dừng sau khi API thành công nhưng trước khi lưu trạng thái hoàn tất.
+If consumers process payments, send notifications, or call external APIs, verify idempotency on the target system itself. A local inbox table alone cannot guarantee an external API executes only once if the process crashes after the API succeeds but before saving completion state.
 
-Không tạo duplicate test bằng cách replay event production tùy tiện. Dùng fixture hoặc canary đã được phê duyệt để xác minh behavior.
+Never trigger duplicate tests by arbitrarily replaying live production events. Use fixtures or approved canaries to validate behavior.
 
-## 13. Kiểm tra schema và tương thích phiên bản
+## 13. Verifying schemas and version compatibility
 
-Trong rolling deployment, producer và consumer có thể chạy các version khác nhau. Sau release, xác nhận:
+During rolling deployments, producers and consumers may run different versions. After release, confirm:
 
-- Producer phát đúng eventType và schemaVersion.
-- Consumer đang chạy hỗ trợ schema mới.
-- Field mới có default/optional semantics đúng.
-- Unknown enum hoặc event type được xử lý theo policy.
-- Serializer/deserializer dùng cùng encoding và schema rules.
-- Event lịch sử vẫn đọc được nếu có replay.
-- Publication chưa hoàn tất từ version cũ có thể deserialize sau upgrade.
-- Schema Registry compatibility check đã pass nếu sử dụng.
+- Producers emit the expected `eventType` and `schemaVersion`.
+- Running consumers support the new schema.
+- New fields carry valid default/optional semantics.
+- Unknown enums or event types follow policy.
+- Serializers/deserializers share identical encoding and schema rules.
+- Historical events remain readable if replayed.
+- Incomplete publications from prior versions deserialize cleanly after upgrade.
+- Schema Registry compatibility checks passed, if used.
 
-Không coi deploy thành công là bằng chứng contract tương thích. Hãy quan sát deserialize failure, quarantine/DLQ và handler fallback theo version. Nếu consumer cũ không đọc được event mới, dừng mở rộng producer rollout hoặc route event version mới tới consumer tương thích.
+Never treat deployment success as proof of contract compatibility. Watch deserialization failures, quarantine/DLQ inflow, and versioned handler fallbacks. If legacy consumers cannot read new events, halt producer rollout expansion or route new event versions to compatible consumers.
 
-Khi thay đổi breaking, dùng expand-contract: nâng cấp consumer để đọc cả schema cũ và mới, xác nhận toàn bộ instance sẵn sàng, rồi mới cho producer phát schema mới.
+For breaking changes, use expand-contract: upgrade consumers to read both old and new schemas, confirm all instances are ready, and only then let producers emit the new schema.
 
-## 14. Kiểm tra hiệu năng và capacity sau release
+## 14. Checking post-release performance and capacity
 
-So sánh hệ thống với baseline để phát hiện regression:
+Compare the system against baseline to spot regressions:
 
-- Publish latency và serialization time.
+- Publish latency and serialization time.
 - Consumer processing p50/p95/p99.
-- Event throughput và backlog growth.
-- Queue depth hoặc Kafka lag.
+- Event throughput and backlog growth.
+- Queue depth or Kafka lag.
 - Outbox/registry storage growth.
-- Database transaction time, lock wait và connection pool usage.
-- JVM heap, allocation rate, GC pause và executor queue.
-- Network bytes và payload size.
-- Retry/redelivery rate.
+- Database transaction duration, lock waits, and connection pool usage.
+- JVM heap, allocation rate, GC pauses, and executor queues.
+- Network bytes and payload sizes.
+- Retry/redelivery rates.
 
-Một release có thể tăng payload size hoặc thêm listener khiến latency và heap usage tăng dù error rate vẫn thấp. Hãy kiểm tra cả xu hướng và mức sử dụng tài nguyên khi tải tăng.
+A release can inflate payload sizes or add listeners, driving latency and heap growth even while error rates stay low. Inspect trends and resource utilization as load climbs.
 
-Nếu throughput đầu vào lớn hơn throughput xử lý trong thời gian kéo dài, backlog sẽ tăng. Xác định bottleneck trước khi tăng concurrency: database pool, broker partition, lock, executor hoặc external API có thể là giới hạn. Tăng concurrency không kiểm soát có thể làm hệ thống nghẽn nặng hơn.
+If ingress throughput exceeds processing throughput over an extended period, backlogs grow. Pinpoint the bottleneck before raising concurrency: database pools, broker partitions, locks, executors, or external APIs may be the true limit. Uncontrolled concurrency spikes can worsen congestion.
 
-## 15. Kiểm tra bảo mật và dữ liệu
+## 15. Checking security and data handling
 
-Event có thể chứa dữ liệu nghiệp vụ nhạy cảm và được sao chép sang broker, log, trace, DLQ hoặc archive. Sau release, xác nhận:
+Events can carry sensitive business data copied across brokers, logs, traces, DLQs, and archives. After release, confirm:
 
-- Producer chỉ phát field cần thiết.
-- Không có token, password hoặc secret trong payload.
-- Broker ACL/credential và TLS đúng.
-- Consumer chỉ subscribe destination được phép.
-- Log/trace không ghi toàn bộ payload nhạy cảm.
-- DLQ và publication store có quyền truy cập phù hợp.
-- Encryption và key configuration hoạt động.
-- Retention/cleanup không bị thay đổi ngoài ý muốn.
-- Event mới không làm lộ field nội bộ hoặc PII ngoài contract.
+- Producers emit only necessary fields.
+- No tokens, passwords, or secrets appear in payloads.
+- Broker ACLs/credentials and TLS are properly configured.
+- Consumers subscribe only to authorized destinations.
+- Logs/traces do not print full sensitive payloads.
+- DLQs and publication stores enforce proper access controls.
+- Encryption and key configurations function properly.
+- Retention/cleanup settings were not altered unintentionally.
+- New events do not expose internal fields or PII outside contracts.
 
-Nếu release thay đổi schema, kiểm tra field mới trong log, metric và trace. Không dùng eventId hoặc customerId làm metric tag có cardinality cao. Nếu phát hiện dữ liệu nhạy cảm bị công bố sai, xử lý như incident dữ liệu theo quy trình tổ chức; dừng phát event bị ảnh hưởng và xác định bản sao cần thu hồi/xóa.
+If the release modified schemas, check newly added fields across logs, metrics, and traces. Never use `eventId` or `customerId` as high-cardinality metric tags. If sensitive data is found published in error, handle it as a data incident per organizational procedure; halt emitting affected events and identify copies needing revocation/deletion.
 
-## 16. Canary và smoke test an toàn
+## 16. Safe canaries and smoke tests
 
-Canary cho phép xác nhận phiên bản mới trên một phần traffic hoặc một tập consumer nhỏ trước khi rollout toàn bộ. Chọn luồng có thể quan sát và giới hạn tác dụng.
+Canaries validate a new version on a slice of traffic or small consumer subset before full rollout. Choose observable flows with bounded impact.
 
-Một smoke test an toàn nên:
+A safe smoke test should:
 
-1. Dùng business key hoặc tenant được dành riêng cho kiểm tra.
-2. Dùng event type đã có consumer tương thích.
-3. Có eventId và correlationId riêng.
-4. Không kích hoạt thanh toán, gửi thông báo thật hoặc side effect không thể đảo ngược nếu chưa có phê duyệt.
-5. Có tiêu chí kết quả rõ: source commit, consumer outcome và target state.
-6. Có thời hạn cleanup dữ liệu kiểm tra.
-7. Không dùng payload giả không hợp lệ với contract production.
+1. Use a business key or tenant dedicated to testing.
+2. Use an event type with a compatible consumer ready.
+3. Carry distinct `eventId` and `correlationId` values.
+4. Never trigger payments, real notifications, or irreversible side effects without approval.
+5. Define clear pass criteria: source commit, consumer outcome, and target state.
+6. Enforce a cleanup deadline for test data.
+7. Never send malformed fake payloads incompatible with production contracts.
 
-Nếu không thể tạo canary nghiệp vụ an toàn, dùng trace/metric của traffic thật và kiểm tra log đã được kiểm soát. Không tạo event trực tiếp vào broker nếu cách đó bỏ qua producer contract hoặc transaction behavior mà release cần xác minh.
+If a safe business canary cannot be constructed, rely on traces/metrics from live traffic and controlled log checks. Never inject events directly into the broker if doing so bypasses producer contracts or transaction behavior the release needs to verify.
 
-## 17. Quyết định tiếp tục, dừng hoặc rollback
+## 17. Deciding to continue, pause, or roll back
 
-Đặt release gate trước khi rollout để tránh quyết định theo cảm tính. Ví dụ tiêu chí:
+Set release gates before rolling out to avoid gut-feel decisions. Example criteria:
 
-| Tín hiệu | Tiếp tục | Dừng rollout/điều tra |
+| Signal | Continue | Pause rollout / investigate |
 |---|---|---|
-| Application readiness | Ổn định theo yêu cầu | Instance crash/restart hoặc thiếu dependency |
-| Producer errors | Trong baseline/SLO | Tăng bất thường hoặc publish thất bại |
-| Publication/outbox | Backlog ổn định, tuổi trong giới hạn | Incomplete/pending tăng liên tục |
-| Broker | Queue/lag ổn định | Unroutable, lag hoặc redelivery tăng |
-| Consumer | Throughput và business outcome bình thường | Deserialize/handler failure hoặc outcome giảm |
-| DLQ | Không tăng bất thường | Có message mới thuộc luồng trọng yếu |
-| Performance | p95/p99 và resource trong budget | Latency, heap hoặc database load vượt ngưỡng |
-| Data integrity | Không duplicate/loss ngoài policy | Tác dụng phụ lặp hoặc thiếu dữ liệu |
+| Application readiness | Stable as required | Instance crashes/restarts or missing dependencies |
+| Producer errors | Within baseline/SLO | Abnormal spike or publish failures |
+| Publication/outbox | Backlog stable, age within limits | Incomplete/pending climbing steadily |
+| Broker | Queue/lag stable | Unroutable messages, lag, or redeliveries climbing |
+| Consumer | Normal throughput and business outcomes | Deserialization/handler failures or outcome drop |
+| DLQ | No abnormal growth | New messages in critical flows |
+| Performance | p95/p99 and resources within budget | Latency, heap, or database load breaching thresholds |
+| Data integrity | No out-of-policy duplicates/losses | Duplicate side effects or missing data |
 
-**Tiếp tục** khi các chỉ số nằm trong ngưỡng đã định và canary xác nhận kết quả nghiệp vụ.
+**Continue** when metrics sit within defined gates and canaries confirm business outcomes.
 
-**Dừng rollout** khi có tín hiệu bất thường chưa rõ nguyên nhân. Giữ phạm vi ảnh hưởng nhỏ, thu thập trace và kiểm tra boundary.
+**Pause rollout** when unexplained anomalies appear. Keep blast radius small, gather traces, and inspect boundaries.
 
-**Rollback** khi phiên bản mới gây lỗi có thể khắc phục bằng cách quay lại và rollback an toàn. Trước khi rollback, kiểm tra schema/database migration, event đã phát và consumer version. Rollback binary không xóa message mới đã vào broker và không tự đảo ngược tác dụng nghiệp vụ đã commit.
+**Roll back** when the new version causes failures resolvable by reverting and rollback is safe. Before rolling back, inspect schema/database migrations, emitted events, and consumer versions. Rolling back a binary does not erase new messages already in the broker, nor does it undo already-committed business effects.
 
-**Roll-forward** có thể phù hợp hơn khi event mới đã được phát hoặc migration không thể đảo ngược. Khi đó, phát hành consumer/adapter tương thích và xử lý backlog theo runbook.
+**Roll forward** may be safer when incompatible new events have already been emitted or migrations cannot be reversed. In that case, deploy a compatible consumer/adapter and work through the backlog per runbook.
 
-## 18. Quy trình rollback và phục hồi dữ liệu event
+## 18. Rollback and event data recovery workflow
 
-Rollback phải xét cả producer, consumer, contract và message đang tồn tại:
+Rollbacks must account for producers, consumers, contracts, and in-flight messages:
 
-- Dừng hoặc giới hạn producer phát schema mới nếu consumer cũ không tương thích.
-- Xác định message mới đã nằm trong broker, outbox, registry hoặc DLQ.
-- Giữ lại event cần xử lý; không purge để làm sạch backlog.
-- Xác nhận consumer cũ có thể đọc event đang chờ.
-- Nếu không tương thích, route/quarantine message theo policy.
-- Kiểm tra database migration có rollback an toàn không.
-- Đối chiếu business effect đã commit trước khi chạy lại.
-- Dùng idempotency khi replay hoặc resubmit.
-- Sau khi sửa, chạy canary nhỏ rồi mới mở rộng rollout.
+- Stop or restrict producers emitting new schemas if legacy consumers are incompatible.
+- Locate newly emitted messages sitting in brokers, outboxes, registry, or DLQs.
+- Preserve events needing processing; never purge to clear backlogs.
+- Confirm legacy consumers can parse pending events.
+- If incompatible, route/quarantine messages per policy.
+- Verify database migrations can roll back safely.
+- Reconcile committed business effects before reprocessing.
+- Enforce idempotency when replaying or resubmitting.
+- After fixing, validate on a small canary before widening rollout.
 
-Nếu source transaction đã commit nhưng consumer chưa xử lý, rollback producer không tự hủy event đã lưu. Nếu consumer đã tạo tác dụng phụ, cần compensation nghiệp vụ khi thích hợp. Không dùng replay như một cách thay thế cho reconciliation.
+If the source transaction committed while consumers have not yet processed, rolling back the producer does not automatically cancel saved events. If consumers already produced side effects, apply business compensation where appropriate. Never use replay as a substitute for reconciliation.
 
-## 19. Alert và runbook sau phát hành
+## 19. Post-release alerts and runbooks
 
-Alert nên gắn với triệu chứng ảnh hưởng tới khả năng giao event và kết quả nghiệp vụ, không chỉ CPU hoặc memory.
+Alerts should tie to symptoms affecting event delivery and business outcomes, not just CPU or memory.
 
-Các alert có thể gồm:
+Alerts can include:
 
-- Publication incomplete vượt tuổi cho phép.
-- Outbox oldest pending age tăng.
-- Broker queue depth hoặc consumer lag tăng liên tục.
-- Consumer error/deserialization failure tăng.
-- DLQ có message mới thuộc event type trọng yếu.
-- Publish confirm hoặc routing failure tăng.
-- Consumer throughput giảm trong khi input rate không giảm.
-- p95/p99 processing latency vượt SLO.
-- Database connection pool, lock wait hoặc executor queue bão hòa.
-- Business outcome rate giảm so với baseline.
+- Incomplete publications exceeding age thresholds.
+- Growing outbox oldest pending age.
+- Continuously climbing broker queue depth or consumer lag.
+- Rising consumer error or deserialization failure rates.
+- New DLQ messages for critical event types.
+- Rising publish confirm or routing failures.
+- Falling consumer throughput while ingress rate stays steady.
+- Processing latency p95/p99 breaching SLO.
+- Saturated database connection pools, lock waits, or executor queues.
+- Business outcome rate dropping below baseline.
 
-Runbook cho mỗi alert cần nêu owner, dashboard, log/trace query, bước xác định phạm vi, điều kiện retry/replay, điều kiện rollback và cách xác nhận phục hồi. Tránh alert theo một spike đơn lẻ nếu không có ý nghĩa; dùng cửa sổ thời gian và ngưỡng theo SLO để giảm noise.
+Each alert's runbook should specify the owner, dashboards, log/trace queries, scoping steps, retry/replay criteria, rollback conditions, and recovery verification steps. Avoid alerting on brief, meaningless single spikes; use time windows and SLO-aligned thresholds to cut noise.
 
-## 20. Ghi nhận bằng chứng kiểm tra sau phát hành
+## 20. Recording post-release verification evidence
 
-Mỗi release nên có một record ngắn để biết đã kiểm tra gì và ai chịu trách nhiệm:
+Every release should leave a brief record showing what was verified and who owns sign-off:
 
-| Trường | Nội dung |
+| Field | Contents |
 |---|---|
-| Release | Version, commit/image digest và thời điểm |
-| Scope | Module, producer, consumer, event type và schema version |
-| Baseline | Khoảng thời gian và dashboard dùng để so sánh |
-| Health | Readiness, dependency và instance status |
-| Event flow | EventId/correlationId hoặc canary reference |
-| Publication | Registry/outbox state và backlog age |
-| Broker | Queue/topic, confirm, lag, redelivery, DLQ |
-| Consumer | Deserialize, handler result và target state |
+| Release | Version, commit/image digest, and timestamp |
+| Scope | Modules, producers, consumers, event types, and schema versions |
+| Baseline | Time window and dashboards used for comparison |
+| Health | Readiness, dependencies, and instance status |
+| Event flow | `eventId`/`correlationId` or canary reference |
+| Publication | Registry/outbox state and backlog age |
+| Broker | Queues/topics, confirms, lag, redeliveries, DLQ |
+| Consumer | Deserialization, handler results, and target state |
 | Performance | p95/p99, throughput, heap, database |
-| Decision | Continue, pause, rollback hoặc roll-forward |
-| Follow-up | Owner, action, deadline và rủi ro còn lại |
+| Decision | Continue, pause, roll back, or roll forward |
+| Follow-up | Owner, action, deadline, and remaining risk |
 
-Phân biệt rõ PASS, FAIL, NOT CHECKED và NOT APPLICABLE. Không đánh dấu PASS khi chỉ có log publish mà chưa quan sát consumer outcome. Nếu một hệ thống ngoài không thể truy cập trong cửa sổ kiểm tra, ghi NOT CHECKED cùng rủi ro và owner xử lý.
+Clearly distinguish `PASS`, `FAIL`, `NOT CHECKED`, and `NOT APPLICABLE`. Never mark `PASS` when only publish logs exist without observed consumer outcomes. If an external system is unreachable during the verification window, record `NOT CHECKED` along with associated risk and an assigned owner.
 
-Không đưa payload hoặc dữ liệu cá nhân vào release record. Dùng eventId/correlationId có kiểm soát và liên kết tới log/trace theo quyền truy cập.
+Never put payloads or personal data into release records. Use controlled `eventId`/`correlationId` references and links to access-controlled logs/traces.
 
-## 21. Checklist kiểm tra sau phát hành
+## 21. Post-release verification checklist
 
-### Trước khi bắt đầu kiểm tra
+### Before starting verification
 
-- [ ] Xác định release identifier và các module liên quan.
-- [ ] Ghi baseline và SLO cho luồng event.
-- [ ] Xác nhận consumer/version/schema tương thích.
-- [ ] Xác nhận dashboard, log, trace và alert hoạt động.
-- [ ] Xác định canary hoặc smoke test an toàn.
+- [ ] Identify release identifier and affected modules.
+- [ ] Capture baseline and SLOs for event flows.
+- [ ] Confirm consumer/version/schema compatibility.
+- [ ] Confirm dashboards, logs, traces, and alerts are operational.
+- [ ] Define a safe canary or smoke test.
 
-### Sau rollout
+### After rollout
 
-- [ ] Instance mới healthy và ready theo cấu hình.
-- [ ] Database migration và dependency connection thành công.
-- [ ] Producer phát đúng event type/schema version.
-- [ ] Transaction commit/rollback đúng semantics.
-- [ ] Registry/outbox không có backlog bất thường.
-- [ ] Broker routing, confirm, queue/lag và DLQ bình thường.
-- [ ] Consumer deserialize và xử lý event thành công.
-- [ ] Business effect được commit và ACK/offset phù hợp.
-- [ ] Retry, duplicate và idempotency hoạt động đúng.
-- [ ] p95/p99, throughput, heap, GC và database trong budget.
-- [ ] Security, payload minimization và retention không bị ảnh hưởng.
-- [ ] Quyết định rollout được ghi nhận cùng bằng chứng.
+- [ ] New instances are healthy and ready per configuration.
+- [ ] Database migrations and dependency connections succeeded.
+- [ ] Producers emit expected event types/schema versions.
+- [ ] Transaction commits/rollbacks follow expected semantics.
+- [ ] Registry/outbox shows no abnormal backlog.
+- [ ] Broker routing, confirms, queues/lag, and DLQs look normal.
+- [ ] Consumers deserialize and process events successfully.
+- [ ] Business effects commit and ACKs/offsets advance appropriately.
+- [ ] Retries, duplicates, and idempotency behave properly.
+- [ ] p95/p99, throughput, heap, GC, and database stay within budget.
+- [ ] Security, payload minimization, and retention remain intact.
+- [ ] Rollout decision is recorded with supporting evidence.
 
-## 22. Quy trình kiểm tra sau phát hành theo thứ tự
+## 22. Ordered post-release verification workflow
 
-Một quy trình có thể áp dụng cho mỗi release:
+A workflow applicable to every release:
 
-1. Chốt release version, phạm vi event và owner.
-2. So sánh baseline trước/sau với cùng time window và filter.
-3. Xác nhận rollout, instance version, configuration và migration.
-4. Kiểm tra health/readiness cùng dependency.
-5. Kiểm tra một luồng event đại diện từ source commit tới target commit.
-6. Đối chiếu publication registry hoặc outbox.
-7. Kiểm tra broker delivery, routing, lag và consumer membership.
-8. Kiểm tra consumer result, inbox/dedup và business outcome.
-9. Kiểm tra retry, redelivery, DLQ và publication incomplete.
-10. Kiểm tra schema compatibility và event lịch sử cần replay.
-11. So sánh latency, throughput, payload, database và JVM resource.
-12. Kiểm tra security/data handling và retention.
-13. Áp dụng release gate: tiếp tục, dừng, rollback hoặc roll-forward.
-14. Ghi bằng chứng, owner và follow-up.
-15. Tiếp tục theo dõi backlog và business outcome trong cửa sổ ổn định sau release.
+1. Lock down release version, event scope, and owners.
+2. Compare pre/post baselines using identical time windows and filters.
+3. Confirm rollout completion, instance versions, configuration, and migrations.
+4. Check health/readiness and dependencies.
+5. Trace a representative event flow from source commit to target commit.
+6. Inspect the publication registry or outbox.
+7. Inspect broker delivery, routing, lag, and consumer membership.
+8. Inspect consumer outcomes, inbox/dedup records, and business effects.
+9. Check retries, redeliveries, DLQs, and incomplete publications.
+10. Verify schema compatibility and replayability of historical events.
+11. Compare latency, throughput, payload sizes, database metrics, and JVM resources.
+12. Check security/data handling and retention settings.
+13. Evaluate release gate: continue, pause, roll back, or roll forward.
+14. Record evidence, owners, and follow-ups.
+15. Continue monitoring backlogs and business outcomes through the post-release stabilization window.
 
-Kiểm tra sau phát hành chỉ hoàn tất khi phiên bản mới không chỉ khởi động thành công mà còn duy trì được luồng event và kết quả nghiệp vụ theo SLO. Hãy lần theo từng boundary từ producer tới consumer, đối chiếu registry/outbox và broker, kiểm tra duplicate/retry/schema, rồi so sánh hiệu năng với baseline. Quyết định rollout cần dựa trên bằng chứng và có tính đến event đã commit hoặc đang chờ, vì rollback ứng dụng không tự đảo ngược dữ liệu và message đã phát.
-
+Post-release verification is complete only when the new version not only starts cleanly, but also sustains event flows and business outcomes within SLOs. Trace every boundary from producer to consumer, cross-check the registry/outbox and broker, verify duplicate/retry/schema behavior, and compare performance against baseline. Rollout decisions must rest on evidence and account for already-committed or in-flight events, because rolling back application binaries does not automatically undo persisted data or already-emitted messages.

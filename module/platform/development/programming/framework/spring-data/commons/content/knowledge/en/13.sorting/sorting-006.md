@@ -1,38 +1,38 @@
-# Sắp xếp tĩnh trong tên phương thức và sắp xếp động
+# Static Sorting in Method Names and Dynamic Sorting
 
-Trong Spring Data, điều kiện lọc và thứ tự kết quả là hai phần riêng của hợp đồng truy vấn. Phương thức tìm đúng các đơn hàng có trạng thái `PAID` chưa trả lời đơn hàng nào đứng trước, nhất là khi kết quả được giới hạn hoặc phân trang.
+In Spring Data, filter conditions and result ordering are two separate parts of the query contract. A method that finds orders with status `PAID` does not specify which order comes first, especially when results are limited or paginated.
 
-Có hai cách thường gặp trong repository:
+There are two common approaches in repositories:
 
-- **Sắp xếp tĩnh:** ghi đường dẫn thuộc tính và hướng sắp xếp vào tên phương thức suy diễn bằng `OrderBy`.
-- **Sắp xếp động:** truyền một mô tả `Sort`, hoặc truyền `Pageable` có chứa `Sort`, khi gọi phương thức.
+- **Static sorting:** embed the property path and sort direction into the derived method name using `OrderBy`.
+- **Dynamic sorting:** pass a `Sort` specification, or pass a `Pageable` containing a `Sort`, when calling the method.
 
-Spring Data Commons cung cấp abstraction như `Sort`, `Sort.Order` và `Pageable`. Module của từng store chịu trách nhiệm chuyển mô tả đó thành truy vấn thực tế. Không phải mọi loại truy vấn hoặc store đều hỗ trợ mọi dạng sắp xếp.
+Spring Data Commons provides abstractions such as `Sort`, `Sort.Order`, and `Pageable`. Each store module is responsible for translating that specification into an actual query. Not every query type or store supports every form of sorting.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Đọc đúng phần `OrderBy` trong tên phương thức.
-- Tạo thứ tự nhiều tiêu chí bằng `Sort`.
-- Chọn nơi đặt thứ tự mặc định và khóa phân xử.
-- Hiểu cách kết hợp thứ tự tĩnh và động trong bối cảnh có hỗ trợ.
-- Tránh sắp xếp sai phạm vi dữ liệu khi phân trang.
-- Giới hạn các trường sắp xếp động từ API theo một hợp đồng rõ ràng.
+- Read the `OrderBy` portion of a method name accurately.
+- Build multi-criteria ordering using `Sort`.
+- Choose where to place default ordering and tie-breaker keys.
+- Understand how static and dynamic ordering combine in contexts that support both.
+- Avoid sorting the wrong scope of data during pagination.
+- Constrain dynamic sort fields from an API under an explicit contract.
 
-## 1. Mô hình và dữ liệu dùng trong bài
+## 1. Model and data used in this lesson
 
-Giả sử domain `PurchaseOrder` có các thuộc tính:
+Suppose the `PurchaseOrder` domain has the following properties:
 
-| Thuộc tính Java | Kiểu minh họa | Vai trò |
+| Java property | Illustrative type | Role |
 |---|---|---|
-| `id` | `Long` | Định danh duy nhất, không null |
-| `status` | `String` | Trạng thái đơn hàng |
-| `createdAt` | `Instant` | Thời điểm tạo |
-| `total` | `BigDecimal` | Tổng tiền |
-| `customer` | `Customer` | Đối tượng/association có mapping riêng |
+| `id` | `Long` | Unique identifier, non-null |
+| `status` | `String` | Order status |
+| `createdAt` | `Instant` | Creation timestamp |
+| `total` | `BigDecimal` | Total amount |
+| `customer` | `Customer` | Object/association with separate mapping |
 
-Các ví dụ repository chính đặt trong bối cảnh Spring Data JPA có mapping, kết nối và repository scanning phù hợp. Những khái niệm dùng chung được tách khỏi giới hạn của từng store ở phần sau.
+The main repository examples are placed in a Spring Data JPA context with appropriate mapping, connectivity, and repository scanning. Shared concepts are separated from store-specific constraints in later sections.
 
-Dữ liệu minh họa, tất cả cùng trạng thái `PAID`:
+Illustrative data, all with status `PAID`:
 
 | id | createdAt | total |
 |---:|---|---:|
@@ -41,25 +41,25 @@ Dữ liệu minh họa, tất cả cùng trạng thái `PAID`:
 | 103 | 10:12 | 100 |
 | 102 | 10:10 | 300 |
 
-Ba yêu cầu khác nhau cho ba thứ tự:
+Three different requirements produce three different orders:
 
-| Yêu cầu | Tiêu chí | Thứ tự id |
+| Requirement | Criteria | id order |
 |---|---|---|
-| Mới nhất trước, phân xử bằng id giảm dần | `createdAt DESC, id DESC` | 105, 104, 103, 102 |
-| Tổng tiền cao nhất trước | `total DESC, id DESC` | 102, 104, 103, 105 |
-| Mới nhất trước, cùng thời điểm thì ưu tiên tổng tiền | `createdAt DESC, total DESC, id DESC` | 104, 105, 103, 102 |
+| Newest first, break ties by id descending | `createdAt DESC, id DESC` | 105, 104, 103, 102 |
+| Highest total first | `total DESC, id DESC` | 102, 104, 103, 105 |
+| Newest first, when same timestamp prioritize total | `createdAt DESC, total DESC, id DESC` | 104, 105, 103, 102 |
 
-Các tiêu chí được xét từ trái sang phải. Tiêu chí sau chỉ phân xử những bản ghi bằng nhau theo các tiêu chí trước.
+Criteria are evaluated left to right. Subsequent criteria only break ties among records equal on preceding criteria.
 
-### 1.1. Không có thứ tự được khai báo thì không có hợp đồng thứ tự
+### 1.1. No declared order means no ordering contract
 
-Một truy vấn không có sắp xếp có thể tình cờ trả kết quả theo id hoặc theo cách dữ liệu được đọc ở một lần chạy. Không nên dựa vào quan sát đó làm hợp đồng.
+A query without sorting may happen to return results by id or by how data was read on a single run. Do not rely on that observation as a contract.
 
-Không mặc định “thứ tự tự nhiên” là thứ tự chèn, thứ tự khóa chính hoặc thứ tự mới nhất. Kế hoạch truy cập và dữ liệu thay đổi có thể làm thứ tự quan sát được thay đổi.
+Do not assume "natural order" means insertion order, primary-key order, or newest-first order. Access plans and data modifications can change the observed order.
 
-## 2. Sắp xếp tĩnh bằng OrderBy trong tên phương thức
+## 2. Static sorting via OrderBy in method names
 
-Một phương thức suy diễn:
+A derived method:
 
 ```java
 import java.util.List;
@@ -74,7 +74,7 @@ public interface OrderRepository
 }
 ```
 
-Có thể đọc thành:
+Can be read as:
 
 ```text
 find
@@ -83,17 +83,17 @@ find
           Id        Desc
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. Lọc theo `status` bằng giá trị đối số.
-2. Sắp xếp giảm dần theo `createdAt`.
-3. Nếu cùng thời điểm, sắp xếp giảm dần theo `id`.
+1. Filter by `status` using the argument value.
+2. Sort descending by `createdAt`.
+3. If timestamps are equal, sort descending by `id`.
 
-Phương thức chỉ nhận một đối số `status`. `CreatedAt` và `Id` ở sau `OrderBy` là thuộc tính dùng để sắp xếp, không tạo thêm tham số lọc.
+The method accepts only one argument, `status`. `CreatedAt` and `Id` after `OrderBy` are sorting properties and do not create extra filter parameters.
 
-### 2.1. Một thuộc tính có thể xuất hiện ở hai vai trò
+### 2.1. A property can appear in both roles
 
-Ví dụ:
+Example:
 
 ```java
 List<PurchaseOrder>
@@ -103,39 +103,39 @@ findByStatusAndTotalGreaterThanOrderByTotalAscIdAsc(
 );
 ```
 
-Ở đây:
+Here:
 
-- `TotalGreaterThan` là điều kiện lọc, cần giá trị `minimumTotal`.
-- `TotalAsc` là thứ tự, không cần thêm một đối số tổng tiền.
-- `IdAsc` phân xử khi nhiều đơn hàng có cùng tổng tiền.
+- `TotalGreaterThan` is a filter condition, requiring the `minimumTotal` value.
+- `TotalAsc` is ordering, requiring no extra total argument.
+- `IdAsc` breaks ties when multiple orders have the same total.
 
-Hai vai trò độc lập dù cùng nhắc tới thuộc tính `total`.
+The two roles are independent even though both mention the `total` property.
 
-### 2.2. Giới hạn kết quả vẫn cần thứ tự
+### 2.2. Limiting results still needs ordering
 
 ```java
 List<PurchaseOrder>
 findTop10ByStatusOrderByCreatedAtDescIdDesc(String status);
 ```
 
-Trong module hỗ trợ cách suy diễn này, phương thức thể hiện “lấy tối đa 10 đơn hàng theo thứ tự mới nhất đã xác định”.
+In modules supporting this derivation, the method expresses "fetch at most 10 orders according to the defined newest-first order."
 
-Chỉ viết `findTop10ByStatus` không đủ để diễn đạt “10 đơn hàng mới nhất”. `Top10` giới hạn số lượng; `OrderBy` mới mô tả thứ tự.
+Writing only `findTop10ByStatus` is not enough to express "the 10 newest orders." `Top10` limits the count; `OrderBy` describes the order.
 
-### 2.3. Khi nào thứ tự tĩnh phù hợp?
+### 2.3. When is static ordering appropriate?
 
-Sắp xếp tĩnh phù hợp khi thứ tự là một phần ổn định của use case:
+Static sorting is appropriate when the order is a stable part of the use case:
 
-- Lấy các đơn mới nhất cho một chức năng cụ thể.
-- Duyệt hàng chờ theo độ ưu tiên cố định.
-- Trả lịch sử theo thời gian với một quy tắc phân xử rõ.
-- Tạo phương thức mà mọi caller đều cần cùng một thứ tự.
+- Fetching the newest orders for a specific feature.
+- Polling a queue by a fixed priority.
+- Returning chronological history with a clear tie-breaking rule.
+- Creating a method where every caller needs the exact same order.
 
-Đổi thứ tự tĩnh cần thay đổi khai báo repository. Nó dễ đọc khi số tiêu chí ít, nhưng tên phương thức có thể dài nếu đồng thời chứa nhiều điều kiện và nhiều tiêu chí sort.
+Changing static ordering requires changing the repository declaration. It is easy to read when there are few criteria, though method names can grow long if they combine many predicates and many sort criteria.
 
-## 3. Sắp xếp động bằng Sort
+## 3. Dynamic sorting with Sort
 
-Khi cùng một tập điều kiện cần nhiều cách xem, có thể nhận `Sort`:
+When the same set of filter conditions needs multiple views, accept `Sort`:
 
 ```java
 import java.util.List;
@@ -145,7 +145,7 @@ import org.springframework.data.domain.Sort;
 List<PurchaseOrder> findByStatus(String status, Sort sort);
 ```
 
-Lời gọi:
+Invocation:
 
 ```java
 Sort newestFirst = Sort.by(
@@ -157,9 +157,9 @@ List<PurchaseOrder> orders =
     repository.findByStatus("PAID", newestFirst);
 ```
 
-`Sort` là tham số điều khiển truy vấn. Nó không trở thành một giá trị cần so sánh với field tên `sort`.
+`Sort` is a query control parameter. It does not become a value compared against a field named `sort`.
 
-Một caller khác có thể dùng:
+Another caller can use:
 
 ```java
 Sort highestTotalFirst = Sort.by(
@@ -171,17 +171,17 @@ List<PurchaseOrder> orders =
     repository.findByStatus("PAID", highestTotalFirst);
 ```
 
-Điều kiện lọc không đổi, nhưng ưu tiên kết quả đổi từ thời điểm tạo sang tổng tiền.
+The filter condition stays the same, while result priority changes from creation timestamp to total amount.
 
-### 3.1. Cùng hướng cho nhiều thuộc tính
+### 3.1. Same direction for multiple properties
 
 ```java
 Sort sort = Sort.by("createdAt", "id").descending();
 ```
 
-Dạng này đặt hướng giảm dần cho cả hai thuộc tính. Nó không có nghĩa chỉ đảo hướng thuộc tính cuối.
+This form sets descending direction for both properties. It does not mean reversing only the last property's direction.
 
-### 3.2. Khác hướng cho từng thuộc tính
+### 3.2. Different directions for individual properties
 
 ```java
 Sort sort = Sort.by(
@@ -190,35 +190,35 @@ Sort sort = Sort.by(
 );
 ```
 
-Khi cùng thời điểm, id nhỏ hơn đứng trước. Đây là một hợp đồng khác với `id DESC`; hãy chọn có chủ đích.
+When timestamps match, smaller id comes first. This is a different contract from `id DESC`; choose intentionally.
 
-### 3.3. Ghép Sort không phải sửa tại chỗ
+### 3.3. Combining Sort is not in-place mutation
 
 ```java
 Sort primary = Sort.by("createdAt").descending();
 Sort combined = primary.and(Sort.by("id").descending());
 ```
 
-`combined` có hai tiêu chí. `primary` vẫn là mô tả ban đầu.
+`combined` has two criteria. `primary` remains the original specification.
 
-Nếu chỉ gọi `primary.and(...)` rồi bỏ giá trị trả về, không nên kỳ vọng biến `primary` đã được thay đổi.
+If you only call `primary.and(...)` and discard the return value, do not expect the `primary` variable to have been modified.
 
-### 3.4. Không yêu cầu sort động
+### 3.4. Requesting no dynamic sort
 
 ```java
 List<PurchaseOrder> orders =
     repository.findByStatus("PAID", Sort.unsorted());
 ```
 
-Dùng đối tượng `Sort.unsorted()` thay vì truyền null cho tham số đặc biệt theo hợp đồng API.
+Use `Sort.unsorted()` instead of passing null for the special parameter per the API contract.
 
-Với phương thức chỉ có sort động, điều này nghĩa là không đưa ra yêu cầu thứ tự động. Nó không tự chọn id hoặc thời điểm tạo làm thứ tự mặc định.
+For a method with only dynamic sorting, this means issuing no dynamic ordering request. It does not automatically choose id or creation timestamp as a default order.
 
-Nếu phương thức còn có `OrderBy` tĩnh, `Sort.unsorted()` không phải yêu cầu xóa bỏ thứ tự tĩnh.
+If the method also has a static `OrderBy`, `Sort.unsorted()` is not a request to remove the static ordering.
 
-## 4. Khi phương thức có cả OrderBy tĩnh và Sort động
+## 4. When a method has both static OrderBy and dynamic Sort
 
-Ví dụ trong derived query của Spring Data JPA sử dụng cơ chế tạo truy vấn từ `PartTree`:
+Example in Spring Data JPA derived queries using the `PartTree` query-creation mechanism:
 
 ```java
 List<PurchaseOrder> findByStatusOrderByCreatedAtDesc(
@@ -227,7 +227,7 @@ List<PurchaseOrder> findByStatusOrderByCreatedAtDesc(
 );
 ```
 
-Lời gọi:
+Invocation:
 
 ```java
 Sort extraOrder = Sort.by(
@@ -238,7 +238,7 @@ Sort extraOrder = Sort.by(
 repository.findByStatusOrderByCreatedAtDesc("PAID", extraOrder);
 ```
 
-Trong cơ chế này, thứ tự tĩnh được đặt trước, rồi ghép thứ tự động phía sau:
+In this mechanism, static ordering is placed first, and dynamic ordering is appended afterwards:
 
 ```text
 createdAt DESC
@@ -246,17 +246,17 @@ total     DESC
 id        DESC
 ```
 
-Kết quả theo bảng dữ liệu đầu bài là `104, 105, 103, 102`.
+The result against the table at the top of the lesson is `104, 105, 103, 102`.
 
-`total DESC` chỉ phân xử các đơn có cùng `createdAt`. Nó không đưa đơn id 102 lên đầu dù đơn đó có tổng tiền lớn nhất.
+`total DESC` only breaks ties among orders sharing the same `createdAt`. It does not move order id 102 to the front even though it has the largest total.
 
-Đối với module hoặc loại query khác, cần xác nhận cách áp dụng sort thực tế. Không mở rộng quy tắc của derived query JPA thành lời cam kết cho mọi truy vấn khai báo hoặc native query.
+For other modules or query types, verify how sorting is actually applied. Do not extrapolate JPA derived query rules into a promise for every declared query or native query.
 
-### 4.1. Sort động không có nghĩa ghi đè thứ tự tĩnh
+### 4.1. Dynamic Sort does not mean overriding static ordering
 
-Nếu caller muốn tổng tiền là tiêu chí chính, phương thức có `OrderByCreatedAtDesc` không diễn đạt đúng yêu cầu đó theo quy tắc ghép trên.
+If the caller wants total amount as the primary criterion, a method with `OrderByCreatedAtDesc` cannot express that requirement under the combination rule above.
 
-Một thiết kế rõ hơn là dùng phương thức chỉ nhận `Sort`, rồi truyền toàn bộ thứ tự mong muốn:
+A cleaner design is using a method that only accepts `Sort`, then passing the complete desired order:
 
 ```java
 repository.findByStatus(
@@ -268,11 +268,11 @@ repository.findByStatus(
 );
 ```
 
-Thứ tự mặc định lúc này có thể được đặt ở service hoặc lớp chuyển đổi tham số API. Caller có thể chọn một thứ tự khác mà không bị một tiêu chí tĩnh đứng trước.
+The default order can then live in the service or API parameter conversion layer. Callers can choose a different order without a static criterion sitting ahead of it.
 
-### 4.2. Đặt khóa duy nhất quá sớm làm tiêu chí phía sau mất tác dụng
+### 4.2. Placing a unique key too early renders later criteria ineffective
 
-Xét phương thức:
+Consider the method:
 
 ```java
 List<PurchaseOrder> findByStatusOrderByCreatedAtDescIdDesc(
@@ -281,34 +281,34 @@ List<PurchaseOrder> findByStatusOrderByCreatedAtDescIdDesc(
 );
 ```
 
-Nếu truyền thêm `total ASC`, thứ tự logic là:
+If `total ASC` is also passed, the logical order is:
 
 ```text
 createdAt DESC, id DESC, total ASC
 ```
 
-Do `id` duy nhất, không còn hai đơn hàng bằng nhau sau tiêu chí id để `total` phân xử. Thứ tự động vẫn được mô tả nhưng không thay đổi thứ tự các đơn.
+Because `id` is unique, there are no two orders tied after the id criterion for `total` to distinguish. Dynamic ordering is still described, yet it cannot alter order rankings.
 
-Nếu yêu cầu là “mới nhất trước, cùng thời điểm thì tổng tiền thấp trước, cuối cùng mới tới id”, khóa id phải nằm sau tổng tiền.
+If the requirement is "newest first, when same timestamp then lowest total first, and finally by id," the id key must come after total.
 
-Đừng đặt một khóa phân xử duy nhất tĩnh trước các tiêu chí mà caller kỳ vọng còn có ảnh hưởng.
+Do not place a static unique tie-breaker key ahead of criteria that callers still expect to have an effect.
 
-### 4.3. Không dùng Sort.and như một map ghi đè
+### 4.3. Do not use Sort.and as an overriding map
 
 ```java
 Sort conflicting = Sort.by("createdAt").descending()
     .and(Sort.by("createdAt").ascending());
 ```
 
-`and` ghép các mô tả thứ tự, không có nghĩa “thay hướng cũ của createdAt bằng hướng mới”.
+`and` appends ordering specifications; it does not mean "replace the old direction of createdAt with the new direction."
 
-Một yêu cầu cùng thuộc tính với hai hướng đối lập không phải cách ghi đè rõ ràng. Module có thể chuyển nó thành thứ tự dư thừa hoặc xử lý theo giới hạn riêng; không nên dựa vào việc đó để điều khiển ưu tiên.
+A request containing the same property with two opposite directions is not a clean override. A module may turn it into redundant ordering or handle it under its own limits; do not rely on that to control priority.
 
-Hãy xây một danh sách tiêu chí đã thống nhất, không trùng thuộc tính ngoài chủ đích.
+Build a unified list of criteria without unintended duplicate properties.
 
-### 4.4. Unsorted chỉ bỏ phần yêu cầu động
+### 4.4. Unsorted only omits the dynamic request
 
-Với phương thức có `OrderByCreatedAtDesc`:
+For a method with `OrderByCreatedAtDesc`:
 
 ```java
 repository.findByStatusOrderByCreatedAtDesc(
@@ -317,38 +317,38 @@ repository.findByStatusOrderByCreatedAtDesc(
 );
 ```
 
-Thứ tự tĩnh vẫn còn. Nếu API cần một lựa chọn thật sự không áp dụng thứ tự mặc định, hợp đồng service/repository phải được thiết kế để biểu diễn lựa chọn đó, không chỉ truyền `Sort.unsorted()` vào một phương thức vốn đã có thứ tự tĩnh.
+Static ordering remains. If the API needs an option that truly applies no default order, the service/repository contract must be designed to represent that choice, rather than just passing `Sort.unsorted()` into a method that already has static ordering.
 
-## 5. Tên thuộc tính domain và đường dẫn lồng nhau
+## 5. Domain property names and nested paths
 
-### 5.1. Dùng thuộc tính Java trong query derivation
+### 5.1. Use Java properties in query derivation
 
-Nếu thuộc tính Java là `createdAt`, còn cột quan hệ là `created_at`:
+If the Java property is `createdAt`, while the relational column is `created_at`:
 
 ```java
 Sort.by("createdAt").descending();
 ```
 
-là cách diễn đạt theo domain trong ví dụ derived query JPA.
+is the domain-oriented expression in the JPA derived query example.
 
-Không tự đổi thành `Sort.by("created_at")` vì nhìn thấy tên cột trong database. Việc chuyển tên thuộc tính sang định danh lưu trữ thuộc mapping của module.
+Do not switch to `Sort.by("created_at")` simply from seeing the column name in the database. Translating property names to storage identifiers belongs to the module's mapping.
 
-Với truy vấn khai báo có alias hoặc cơ chế sort đặc thù, phải xem hợp đồng của loại query đó; không lấy quy tắc alias để suy ngược rằng mọi `Sort` đều nhận tùy ý tên cột.
+For declared queries with aliases or specialized sort mechanisms, check that query type's contract; do not generalize an alias rule into assuming every `Sort` accepts arbitrary column names.
 
-### 5.2. Đường dẫn lồng nhau
+### 5.2. Nested paths
 
-Giả sử `Customer` có thuộc tính `name`, và mapping cho phép truy vấn qua `PurchaseOrder.customer`.
+Suppose `Customer` has property `name`, and mapping permits querying through `PurchaseOrder.customer`.
 
-Một tên phương thức có thể viết:
+A method name can be written as:
 
 ```java
 List<PurchaseOrder>
 findByStatusOrderByCustomer_NameAscIdAsc(String status);
 ```
 
-Dấu `_` chỉ rõ ranh giới giữa `customer` và `name`. Nó không yêu cầu một field Java tên `customer_name`.
+The `_` explicitly marks the boundary between `customer` and `name`. It does not require a Java field named `customer_name`.
 
-Với API sort động hỗ trợ đường dẫn dấu chấm:
+With a dynamic sort API supporting dot paths:
 
 ```java
 Sort byCustomer = Sort.by(
@@ -357,23 +357,23 @@ Sort byCustomer = Sort.by(
 );
 ```
 
-Hai cách đều có ý định sắp xếp theo tên khách hàng, rồi theo id đơn hàng, trong bối cảnh module hỗ trợ.
+Both approaches intend to sort by customer name, then by order id, in a supported module context.
 
-### 5.3. Đường dẫn đúng chưa bảo đảm mọi hành vi
+### 5.3. A valid path does not guarantee all behaviors
 
-Cần kiểm tra thêm:
+You should also check:
 
-- Đường dẫn thuộc tính có mơ hồ hoặc viết sai không.
-- Store hỗ trợ đi qua embedded object, association hay reference đó không.
-- Nếu đối tượng trung gian thiếu/null, bản ghi được xử lý thế nào.
-- Sắp xếp có tạo thêm join hoặc làm tăng chi phí truy vấn không.
-- Nếu đi qua collection, một đơn hàng có nhiều giá trị con sẽ được sắp xếp theo quy tắc nào.
+- Whether the property path is ambiguous or misspelled.
+- Whether the store supports traversing that embedded object, association, or reference.
+- If an intermediate object is missing/null, how records are handled.
+- Whether sorting introduces extra joins or increases query cost.
+- If traversing a collection, what rule determines how an order with multiple child values is sorted.
 
-Sắp xếp qua association không đồng nghĩa đã fetch toàn bộ association cho caller. Trong JPA, fetch plan vẫn là một vấn đề riêng.
+Sorting through an association does not mean the entire association has been fetched for the caller. In JPA, fetch plans remain a separate concern.
 
-## 6. Sắp xếp với Pageable
+## 6. Sorting with Pageable
 
-Một hợp đồng phân trang:
+A pagination contract:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -385,7 +385,7 @@ Page<PurchaseOrder> findByStatus(
 );
 ```
 
-Lời gọi:
+Invocation:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -401,14 +401,14 @@ Page<PurchaseOrder> page =
     repository.findByStatus("PAID", request);
 ```
 
-Chỉ số trang trong `PageRequest` bắt đầu từ 0. Sort trong `Pageable` là yêu cầu thứ tự đi cùng giới hạn/phân trang.
+Page index in `PageRequest` starts at 0. Sort inside `Pageable` is the ordering requirement accompanying limit/pagination.
 
-### 6.1. Đặt sort ở một nơi trong chữ ký phân trang
+### 6.1. Place sort in one place in pagination signatures
 
-Không thêm một tham số `Sort` riêng bên cạnh `Pageable` chỉ để mong có hai nguồn điều khiển thứ tự:
+Do not add a separate `Sort` parameter alongside `Pageable` expecting two ordering control sources:
 
 ```java
-// Không dùng mẫu này làm hợp đồng phân trang:
+// Do not use this pattern as a pagination contract:
 Page<PurchaseOrder> findByStatus(
     String status,
     Pageable pageable,
@@ -416,33 +416,33 @@ Page<PurchaseOrder> findByStatus(
 );
 ```
 
-`Pageable` đã chứa sort. Các tổ hợp tham số đặc biệt còn phải tuân theo quy tắc của Spring Data; không giả định framework sẽ tự chọn ưu tiên giữa chúng.
+`Pageable` already contains sort. Special parameter combinations must still obey Spring Data rules; do not assume the framework automatically resolves priority between them.
 
-Hãy tạo `Pageable` với thứ tự cuối cùng mà API cần.
+Build `Pageable` with the final ordering the API needs.
 
-### 6.2. Thứ tự ổn định cần khóa phân xử
+### 6.2. Stable ordering requires a tie-breaker key
 
-Chỉ sắp xếp theo `createdAt DESC` chưa xác định thứ tự giữa id 105 và 104 trong dữ liệu ví dụ, vì chúng có cùng thời điểm.
+Sorting solely by `createdAt DESC` does not determine the order between id 105 and 104 in the example data, because they share the same timestamp.
 
-Thêm `id DESC` cho phép xác định thứ tự giữa các bản ghi đó. Trong mô hình giả định id duy nhất và không null, đây là tiêu chí phân xử phù hợp.
+Adding `id DESC` establishes the order between those records. In a model assuming id is unique and non-null, this is a suitable tie-breaker criterion.
 
-Điều này giúp trang và tập kết quả giới hạn có ý nghĩa rõ hơn. Tuy nhiên, thứ tự xác định không tự tạo snapshot bất biến. Khi dữ liệu được thêm/xóa/thay đổi giữa hai lần đọc, offset pagination vẫn có thể có phần tử bị lặp hoặc bị bỏ qua.
+This gives pages and limited result sets well-defined meaning. However, deterministic ordering does not create an immutable snapshot. When data is inserted/deleted/updated between two reads, offset pagination can still exhibit duplicate or skipped items.
 
-Nếu use case cần cuộn theo cursor/keyset hoặc một snapshot nhất quán, phải chọn cơ chế phù hợp với module và yêu cầu dữ liệu.
+If the use case requires cursor/keyset scrolling or a consistent snapshot, choose a mechanism aligned with the module and data requirements.
 
-### 6.3. Sắp xếp sau khi đã lấy một trang chỉ đổi thứ tự trong trang
+### 6.3. Sorting after fetching a page only reorders within the page
 
-Giả sử repository đã chọn 20 bản ghi của trang đầu mà chưa áp dụng thứ tự tổng tiền mong muốn. Sau đó service sort 20 phần tử đó trong Java.
+Suppose the repository already selected 20 records for the first page without applying the desired total-amount order. Then the service sorts those 20 elements in Java.
 
-Kết quả chỉ là “20 bản ghi đã lấy được, sắp lại theo tổng tiền”. Nó không phải “20 đơn có tổng tiền cao nhất trong toàn bộ tập thỏa điều kiện”.
+The result is merely "20 already-fetched records, reordered by total." It is not "the 20 orders with the highest total across the entire matching set."
 
-Thứ tự cần ảnh hưởng tới việc chọn trang phải được áp dụng ở truy vấn trước giới hạn dữ liệu. Tải toàn bộ rồi sort trong bộ nhớ có chi phí và phạm vi khác, cần được chủ động thiết kế.
+Ordering that must affect which records belong in the page must be applied in the query before limiting data. Loading everything and sorting in memory has a different cost and scope, which must be intentionally designed.
 
-## 7. Hướng sắp xếp, chữ hoa/thường và null
+## 7. Sort direction, letter case, and nulls
 
-`Sort.Order` không chỉ chứa tên thuộc tính. Nó còn có thể mang các yêu cầu về hướng, xử lý chữ hoa/thường và vị trí null.
+`Sort.Order` holds more than a property name. It can also carry requirements for direction, case handling, and null placement.
 
-Ví dụ tạo một mô tả:
+Example creating a specification:
 
 ```java
 Sort.Order nameOrder = Sort.Order.asc("customer.name")
@@ -450,46 +450,46 @@ Sort.Order nameOrder = Sort.Order.asc("customer.name")
     .nullsLast();
 ```
 
-Đây là mô tả mong muốn. Nó chưa chứng minh module và store sẽ thực thi đầy đủ các tùy chọn.
+This is a desired specification. It does not prove the module and store will execute every option completely.
 
-### 7.1. IgnoreCase không phải quy tắc collation chung
+### 7.1. IgnoreCase is not a universal collation rule
 
-Cách sắp xếp chữ hoa/thường, dấu tiếng Việt và ký tự Unicode phụ thuộc store, collation và cách module tạo biểu thức.
+How uppercase/lowercase, Vietnamese diacritics, and Unicode characters sort depends on the store, collation, and how the module generates expressions.
 
-`ignoreCase()` có thể cần biến đổi biểu thức hoặc một cơ chế đặc thù. Nó không tự cung cấp một thứ tự ngôn ngữ học đúng cho mọi ngôn ngữ, và có thể làm thay đổi khả năng dùng index.
+`ignoreCase()` may require transforming expressions or a specialized mechanism. It does not automatically deliver linguistically accurate sorting for every language, and it can alter index usage.
 
-Nếu nghiệp vụ yêu cầu sắp tên tiếng Việt, hãy xem collation và những trường hợp dữ liệu cụ thể thay vì chỉ kiểm tra một cặp chữ hoa/chữ thường.
+If the business requires sorting Vietnamese names, examine collation and concrete data cases rather than checking only a single uppercase/lowercase pair.
 
-### 7.2. NullsFirst/NullsLast là yêu cầu cần được đối chiếu
+### 7.2. NullsFirst/NullsLast are requests requiring verification
 
-Các tùy chọn `nullsFirst()`, `nullsLast()`, `nullsNative()` thể hiện chính sách null handling trong mô tả sort.
+The options `nullsFirst()`, `nullsLast()`, and `nullsNative()` express null-handling policy in the sort specification.
 
-Module có thể hỗ trợ, có thể không áp dụng được, hoặc từ chối một tùy chọn trong loại truy vấn đang dùng. Chẳng hạn, không mặc định mọi đường tạo truy vấn Criteria trong JPA có thể chuyển các null handling hint này thành biểu thức tương ứng.
+A module may support, be unable to apply, or reject an option in the query type in use. For example, do not assume every JPA Criteria query-building path can translate these null-handling hints into corresponding expressions.
 
-`nullsNative()` để store quyết định theo hành vi native; nó không có nghĩa null luôn đứng cuối.
+`nullsNative()` lets the store decide per native behavior; it does not mean nulls always appear last.
 
-### 7.3. Kiểu dữ liệu ảnh hưởng thứ tự
+### 7.3. Data types affect ordering
 
-Một tổng tiền được lưu đúng kiểu số không có cùng thứ tự như chuỗi biểu diễn số. Tương tự, thời gian lưu dưới dạng chuỗi có định dạng không thống nhất có thể không cho thứ tự thời gian mong muốn.
+A total amount stored with a proper numeric type does not sort the same way as a string representing numbers. Similarly, timestamps stored as strings with inconsistent formats may fail to produce chronological ordering.
 
-Đổi từ sort tĩnh sang sort động không sửa được mapping dữ liệu sai kiểu.
+Switching from static sort to dynamic sort cannot fix incorrectly typed data mappings.
 
-## 8. Thiết kế sort động cho API có giới hạn
+## 8. Designing constrained dynamic sorting for APIs
 
-Không nên nhận một chuỗi thuộc tính bất kỳ từ client rồi dùng nó làm hợp đồng truy vấn công khai mà không kiểm soát. Client cần một tập lựa chọn ổn định; domain có thể thay đổi.
+Do not accept an arbitrary property string from clients and use it unchecked as a public query contract. Clients need a stable set of choices; the domain can evolve.
 
-Một cách làm là ánh xạ khóa công khai sang thuộc tính nội bộ:
+One approach is mapping public keys to internal properties:
 
-| Khóa công khai | Thuộc tính domain | Mục đích |
+| Public key | Domain property | Purpose |
 |---|---|---|
-| `created` | `createdAt` | Thời điểm tạo |
-| `amount` | `total` | Tổng tiền |
+| `created` | `createdAt` | Creation timestamp |
+| `amount` | `total` | Total amount |
 
-Khóa id được thêm ở server làm tiêu chí phân xử, thay vì để xuất hiện lặp lại tùy ý trong đầu vào.
+The id key is appended on the server as a tie-breaker criterion, rather than allowing it to repeat arbitrarily in inputs.
 
-### 8.1. Factory tạo thứ tự hoàn chỉnh
+### 8.1. Factory producing complete ordering
 
-Ví dụ sau dùng switch expression, giả định dự án Java 17 trở lên:
+The following example uses a switch expression, assuming Java 17 or later:
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -525,7 +525,7 @@ public final class OrderSorts {
 }
 ```
 
-Lời gọi:
+Invocation:
 
 ```java
 Sort defaultSort = OrderSorts.from(null, null);
@@ -535,13 +535,13 @@ Sort amountAscending = OrderSorts.from("amount", "asc");
 // total ASC, id DESC
 ```
 
-Trong ví dụ, id luôn giảm dần theo chính sách của API. Nó không bắt buộc phải cùng hướng với tiêu chí chính; điều quan trọng là quy tắc rõ ràng và xác định.
+In this example, id is always descending per the API policy. It does not have to share the same direction as the primary criterion; what matters is an explicit, deterministic rule.
 
-Các khóa không có trong danh sách được từ chối. Hướng không hợp lệ cũng bị từ chối theo API `Sort.Direction`. Lớp HTTP cần ánh xạ lỗi đầu vào thành phản hồi phù hợp với hợp đồng ứng dụng.
+Keys outside the list are rejected. Invalid directions are also rejected by the `Sort.Direction` API. The HTTP layer should map input errors to responses matching the application contract.
 
-### 8.2. Đặt mặc định tại một ranh giới đã chọn
+### 8.2. Placing defaults at a chosen boundary
 
-Service sử dụng phương thức chỉ có sort động:
+The service uses a method with only dynamic sorting:
 
 ```java
 Sort sort = OrderSorts.from(sortKey, sortDirection);
@@ -550,7 +550,7 @@ List<PurchaseOrder> result =
     repository.findByStatus(status, sort);
 ```
 
-Hoặc dùng cùng sort cho phân trang:
+Or uses the same sort for pagination:
 
 ```java
 Pageable request = PageRequest.of(
@@ -563,120 +563,120 @@ Page<PurchaseOrder> result =
     repository.findByStatus(status, request);
 ```
 
-Trong thiết kế này:
+In this design:
 
-- Repository nhận toàn bộ thứ tự đã giải quyết.
-- Mặc định nằm ở factory/service.
-- Thứ tự do client chọn có thể là tiêu chí chính.
-- Khóa phân xử được bổ sung một lần.
+- The repository receives the full resolved ordering.
+- Defaults live in the factory/service.
+- Client-selected ordering can act as the primary criterion.
+- The tie-breaker key is added once.
 
-Đừng vừa đặt một thứ tự mặc định tĩnh không thể thay thế trong tên phương thức, vừa diễn giải sort động là quyền ghi đè hoàn toàn mặc định đó.
+Do not simultaneously put an unreplaceable static default order in the method name and interpret dynamic sort as the ability to completely override that default.
 
-### 8.3. Đầu vào sort là cấu hình truy vấn
+### 8.3. Sort input is query configuration
 
-Cần giới hạn theo use case:
+Constrain based on the use case:
 
-- Trường nào được phép sort.
-- Có cho phép đường dẫn lồng nhau không.
-- Có bao nhiêu tiêu chí tối đa.
-- Có loại bỏ hoặc từ chối thuộc tính lặp không.
-- Khi thiếu sort thì dùng mặc định nào.
-- Khi giá trị đầu vào sai thì phản hồi thế nào.
+- Which fields are allowed for sorting.
+- Whether nested paths are permitted.
+- Maximum number of criteria.
+- Whether duplicate properties are stripped or rejected.
+- Which default is used when sort is omitted.
+- How invalid input values are reported.
 
-Không ghép trực tiếp chuỗi đầu vào vào SQL/JPQL hoặc tên biểu thức. Nếu cần sort theo một biểu thức tính toán, đó là khả năng riêng của loại query/module và cần được thiết kế tường minh.
+Do not concatenate raw input strings directly into SQL/JPQL or expression names. If sorting by a computed expression is needed, that is a specific capability of the query type/module and must be designed explicitly.
 
-Sort chỉ điều khiển thứ tự. Nó không tự áp dụng điều kiện phân quyền hoặc giới hạn tập dữ liệu; các điều kiện lọc cần được giữ đúng trong query.
+Sort only controls ordering. It does not enforce authorization conditions or restrict the dataset; filter conditions must be maintained properly in the query.
 
-## 9. Phạm vi hỗ trợ theo store và loại truy vấn
+## 9. Support scope by store and query type
 
-| Bối cảnh | Điều cần xác nhận |
+| Context | What to verify |
 |---|---|
-| Derived query JPA | Thuộc tính persistent, đường dẫn, cách ghép static/dynamic và query thực tế |
-| Query khai báo JPA | JPQL/native query, alias, khả năng áp dụng hoặc viết lại sort |
-| MongoDB | Trường theo mapping, dữ liệu nhúng/reference, collation, mảng và index |
-| JDBC/R2DBC | Derived query hay SQL tự khai báo; dialect và hỗ trợ tham số sort |
-| Cassandra | Giới hạn ORDER BY theo clustering và phạm vi partition của CQL |
-| Neo4j | Mapping thuộc tính/node/relationship và query Cypher tương ứng |
-| Elasticsearch | Trường có mapping phù hợp để sort, chẳng hạn keyword cho chuỗi; nested/multi-value nếu có |
+| JPA derived query | Persistent properties, paths, static/dynamic combination, and actual query |
+| JPA declared query | JPQL/native query, aliases, ability to apply or rewrite sort |
+| MongoDB | Mapped fields, embedded/reference data, collation, arrays, and indexes |
+| JDBC/R2DBC | Derived query vs. declared SQL; dialect and sort parameter support |
+| Cassandra | ORDER BY restrictions by CQL clustering columns and partition scope |
+| Neo4j | Property/node/relationship mapping and corresponding Cypher queries |
+| Elasticsearch | Fields with sortable mappings, e.g., keyword for strings; nested/multi-value if any |
 
-### 9.1. Query khai báo không lấy toàn bộ ngữ nghĩa từ tên phương thức
+### 9.1. Declared queries do not derive full semantics from method names
 
-Khi một truy vấn khai báo được chọn, chuỗi query hoặc cơ chế khai báo đó là nguồn quan trọng của truy vấn. Không mặc định phần `OrderBy` nằm trong tên phương thức vẫn được dùng như trong derived query.
+When a declared query is used, that query string or declaration mechanism is the primary source of the query. Do not assume an `OrderBy` fragment in the method name is still applied as in a derived query.
 
-Tương tự, một tham số `Sort` không phải cam kết rằng module có thể tự viết lại mọi câu SQL phức tạp. Native query, hàm, alias, phép nhóm và union có thể có giới hạn khác.
+Similarly, a `Sort` parameter is not a guarantee that the module can automatically rewrite every complex SQL statement. Native queries, functions, aliases, groupings, and unions may have different limitations.
 
-Phải phân biệt “sort tĩnh trong tên suy diễn” với “ORDER BY cố định trong query khai báo”. Hai trường hợp không có cùng quy tắc xử lý chỉ vì đều cố định ở source code.
+Distinguish "static sort in a derived name" from "fixed ORDER BY in a declared query." Both are static in source code, yet they do not share identical processing rules.
 
-### 9.2. Sort không tạo ra phép truy cập mà store không cung cấp
+### 9.2. Sort does not create access operations the store does not offer
 
-CQL không trở thành một engine sắp xếp toàn cục theo cột bất kỳ khi phương thức nhận `Sort`. Một document reference cũng không tự trở thành join để sort theo trường ở document khác.
+CQL does not become an engine capable of global sorting on arbitrary columns just because a method accepts `Sort`. A document reference does not automatically become a join to sort by fields in another document.
 
-Nếu yêu cầu vượt khỏi khả năng của query derivation, cần API hoặc fragment phù hợp, hoặc xem lại mô hình dữ liệu.
+If requirements exceed query derivation capabilities, use an appropriate API or fragment, or revisit the data model.
 
-### 9.3. Projection không tự định nghĩa đường dẫn lưu trữ
+### 9.3. Projections do not automatically define storage paths
 
-Một DTO có thuộc tính hiển thị `displayAmount` không có nghĩa domain có thuộc tính truy vấn được với tên đó.
+A DTO having a display property `displayAmount` does not mean the domain has a queryable property with that name.
 
-Khi sort kết quả projection, cần xem module nhận tên thuộc tính domain, alias hay biểu thức nào. Hãy ánh xạ lựa chọn API tới định danh được loại query hỗ trợ, thay vì dùng mọi tên getter của DTO làm sort key.
+When sorting projection results, check whether the module accepts domain property names, aliases, or expressions. Map API choices to identifiers supported by the query type, rather than exposing every DTO getter name as a sort key.
 
-## 10. Hiệu năng: sort động cũng cần một ngân sách truy vấn
+## 10. Performance: dynamic sorting also needs a query budget
 
-Thứ tự tĩnh giúp dự đoán một số đường truy cập thường dùng. Sort động mở nhiều khả năng hơn, đồng thời có thể tạo những truy vấn khó dùng index.
+Static ordering helps predict common access paths. Dynamic sorting opens up more possibilities, while also potentially generating queries that struggle to use indexes.
 
-Với store quan hệ, một truy vấn lọc trạng thái rồi sort theo thời điểm/id có thể cần index phù hợp với cả bộ lọc và thứ tự. Thiết kế cụ thể còn phụ thuộc hệ quản trị, hướng sort, độ chọn lọc và kế hoạch thực thi.
+With relational stores, a query filtering on status and sorting by timestamp/id may need an index aligned with both the filter and the ordering. Exact design depends on the DBMS, sort directions, selectivity, and execution plan.
 
-Không cần tạo index cho mọi hoán vị do client nghĩ ra. Tập khóa sort được phép nên phản ánh nhu cầu và khả năng vận hành của ứng dụng.
+You do not need to create indexes for every permutation a client could invent. The set of allowed sort keys should reflect application needs and operational capacity.
 
-Cần quan sát:
+What to observe:
 
-- Số bản ghi phải đọc trước khi lấy đủ kết quả.
-- Sort có được hỗ trợ bởi index hay phải xử lý một tập trung gian lớn.
-- Chi phí join cho đường dẫn lồng nhau.
-- Độ trễ ở các trang sâu.
-- Tùy chọn ignore-case/collation có ảnh hưởng kế hoạch truy cập không.
+- Number of records scanned before gathering enough results.
+- Whether sorting is index-backed or processes a large intermediate set.
+- Join costs for nested paths.
+- Latency on deep pages.
+- Whether ignore-case/collation options affect the access plan.
 
-Việc một đối tượng `Sort` được tạo thành công chỉ chứng minh mô tả đã được dựng. Nó chưa đánh giá chi phí thực thi.
+Successfully constructing a `Sort` object only proves the specification was built. It does not evaluate execution cost.
 
-## 11. Chọn cách đặt thứ tự theo use case
+## 11. Choosing an ordering approach by use case
 
-| Use case | Cách tổ chức phù hợp |
+| Use case | Suitable organization |
 |---|---|
-| Mọi caller luôn cần cùng thứ tự | Phương thức suy diễn có `OrderBy` tĩnh rõ ràng |
-| Caller có quyền chọn tiêu chí chính | Phương thức nhận `Sort`, mặc định được giải quyết ở service/API |
-| Một ưu tiên cố định, caller chỉ chọn cách phân xử phía sau | Có thể ghép static/dynamic nếu module hỗ trợ và thứ tự ưu tiên được mô tả rõ |
-| Kết quả có phân trang | Đưa thứ tự cuối cùng vào `Pageable`, có khóa phân xử phù hợp |
-| Sort theo biểu thức hoặc cấu trúc phức tạp | Query khai báo hoặc API/fragment đặc thù được module hỗ trợ |
+| Every caller always needs the same order | Derived method with explicit static `OrderBy` |
+| Callers can choose the primary criterion | Method accepting `Sort`, default resolved in service/API |
+| One fixed priority, callers only choose secondary tie-breaking | Can combine static/dynamic if module supports it and priority order is clearly documented |
+| Paginated results | Put final ordering into `Pageable`, with an appropriate tie-breaker key |
+| Sorting by expressions or complex structures | Declared query or specialized API/fragment supported by the module |
 
-Một ứng dụng có thể dùng nhiều cách cho các use case khác nhau. Không cần buộc mọi phương thức trong repository phải theo cùng một kiểu nếu hợp đồng nghiệp vụ khác nhau.
+An application can use different approaches for different use cases. There is no need to force every repository method into one style if business contracts differ.
 
-Điều quan trọng là caller biết mình đang chọn toàn bộ thứ tự hay chỉ thêm tiêu chí phụ. Tên phương thức, factory tạo sort và tài liệu API cần nhất quán về điểm này.
+What matters is that callers know whether they are choosing the entire order or only adding secondary criteria. Method names, sort factories, and API documentation must be consistent on this point.
 
-## 12. Chẩn đoán các lỗi thường gặp
+## 12. Diagnosing common issues
 
-| Hiện tượng | Nguyên nhân có thể có | Điều cần kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Chọn sort động nhưng kết quả vẫn ưu tiên ngày tạo | Thứ tự tĩnh được ghép trước | Phần `OrderBy` và quy tắc ghép của query |
-| Thêm sort động nhưng không thấy tác dụng | Khóa duy nhất đã đứng trước | Vị trí id trong danh sách tiêu chí |
-| Gọi `and` nhưng thiếu tiêu chí mới | Bỏ giá trị trả về | Biến Sort cuối cùng được truyền vào query |
-| Tên cột đúng trong DB nhưng sort lỗi | Dùng tên cột thay cho thuộc tính domain | Mapping và hợp đồng tên của loại query |
-| Hai bản ghi cùng thời điểm đổi vị trí | Chưa có thứ tự phân xử đầy đủ | Thêm một khóa phù hợp, thường là định danh |
-| Top/Page chứa sai nhóm bản ghi theo yêu cầu | Sort chỉ được thực hiện sau khi đã lấy dữ liệu | Vị trí sort so với giới hạn/phân trang |
-| Null không đứng như mong muốn hoặc query bị từ chối | Hint không được hỗ trợ hoặc hành vi native khác | Module, loại query và chính sách null |
-| Tên tiếng Việt sắp khác mong muốn | Collation hoặc quy tắc chuỗi khác | Cấu hình store và dữ liệu đại diện |
-| Sort lồng nhau làm query chậm | Join/truy cập dữ liệu phát sinh | Query thực tế và index |
-| `Sort.unsorted()` vẫn còn thứ tự | Thứ tự có sẵn trong tên/query | Các nguồn thứ tự ngoài tham số động |
+| Chose dynamic sort yet results still prioritize creation date | Static ordering is prepended | `OrderBy` portion and query combination rules |
+| Added dynamic sort yet saw no effect | Unique key already appears earlier | Position of id in the criteria list |
+| Called `and` yet new criterion is missing | Return value discarded | Final Sort variable passed to the query |
+| Column name matches DB yet sort errors | Column name used instead of domain property | Mapping and naming contract of the query type |
+| Two records with the same timestamp swap positions | Incomplete tie-breaking order | Add a suitable key, usually the identifier |
+| Top/Page contains the wrong group of records | Sorting only occurred after fetching data | Placement of sort relative to limit/pagination |
+| Nulls do not appear as desired or query rejected | Hint unsupported or native behavior differs | Module, query type, and null policy |
+| Vietnamese names sort unexpectedly | Different collation or string rules | Store configuration and representative data |
+| Nested sort slows down query | Joins/data traversal incurred | Actual query and indexes |
+| `Sort.unsorted()` still produces ordered results | Ordering already embedded in name/query | Sources of ordering outside the dynamic parameter |
 
-### 12.1. Phân biệt lỗi dựng mô tả và lỗi thực thi
+### 12.1. Distinguish specification errors from execution errors
 
-`Sort.by("unknownProperty")` có thể tạo được một mô tả chuỗi. Điều này không chứng minh domain có thuộc tính đó.
+`Sort.by("unknownProperty")` can build a string specification. That does not prove the domain has that property.
 
-Lỗi có thể xuất hiện khi module phân giải đường dẫn hoặc tạo/thực thi query. Một kiểm tra chỉ tạo đối tượng `Sort` không xác nhận toàn bộ hợp đồng repository.
+Errors may arise when the module resolves paths or builds/executes the query. A check that merely constructs a `Sort` object does not verify the full repository contract.
 
-Ngược lại, lỗi dữ liệu không đúng thứ tự có thể xảy ra dù query hợp lệ: tiêu chí đã được ghép theo ưu tiên khác với kỳ vọng của caller.
+Conversely, out-of-order data bugs can happen even when the query is valid: criteria were combined with a different priority than the caller expected.
 
-### 12.2. Đọc thứ tự cuối cùng từ trái sang phải
+### 12.2. Read the final order from left to right
 
-Khi cần chẩn đoán, hãy viết ra toàn bộ thứ tự logic:
+When diagnosing, write out the full logical order:
 
 ```text
 1. createdAt DESC
@@ -684,108 +684,108 @@ Khi cần chẩn đoán, hãy viết ra toàn bộ thứ tự logic:
 3. id DESC
 ```
 
-Sau đó hỏi:
+Then ask:
 
-- Tiêu chí đầu có đúng thứ cần ưu tiên toàn cục không?
-- Hai bản ghi nào còn bằng nhau sau mỗi bước?
-- Một tiêu chí trước đã duy nhất chưa?
-- Có thuộc tính bị lặp với hướng đối lập không?
-- Phần nào đến từ tên phương thức, phần nào từ caller?
+- Is the first criterion the one that needs global priority?
+- Which two records remain tied after each step?
+- Is an earlier criterion already unique?
+- Is a property repeated with opposing directions?
+- Which part comes from the method name, and which part from the caller?
 
-Cách đọc này thường cho thấy nguyên nhân trước khi cần thay đổi query.
+Reading this way often reveals the cause before any query changes are needed.
 
-## 13. Kiểm chứng hành vi trong dự án thực tế
+## 13. Verifying behavior in real projects
 
-Với bốn đơn hàng đầu bài, có thể dùng các kỳ vọng:
+With the four orders at the start of the lesson, you can use these expectations:
 
-| Trường hợp | Thứ tự mong đợi |
+| Case | Expected order |
 |---|---|
 | Static `CreatedAtDescIdDesc` | 105, 104, 103, 102 |
 | Dynamic `total DESC, id DESC` | 102, 104, 103, 105 |
 | Dynamic `total ASC, id DESC` | 105, 103, 104, 102 |
-| Static `createdAt DESC` rồi dynamic `total DESC, id DESC` trong bối cảnh JPA đã nêu | 104, 105, 103, 102 |
-| Lấy tối đa 2 theo `createdAt DESC, id DESC` | 105, 104 |
+| Static `createdAt DESC` then dynamic `total DESC, id DESC` in the stated JPA context | 104, 105, 103, 102 |
+| Fetch at most 2 by `createdAt DESC, id DESC` | 105, 104 |
 
-Dữ liệu có hai đơn cùng thời điểm giúp phát hiện lỗi thứ tự phân xử. Nếu mọi giá trị đều khác nhau, tiêu chí phụ sai hoặc bị thiếu có thể không lộ ra.
+Data with two orders sharing the same timestamp helps catch tie-breaking bugs. If every value is distinct, a wrong or missing secondary criterion may go unnoticed.
 
-Ngoài ra cần xem các trường hợp:
+Additionally, cover these cases:
 
-- Không có kết quả.
-- Một phần tử.
-- Nhiều phần tử cùng tiêu chí chính.
-- Khóa sort không hợp lệ và hướng không hợp lệ.
-- Không truyền lựa chọn sort, dùng chính sách mặc định.
-- Collection rỗng hoặc giá trị null ở thuộc tính có liên quan nếu domain cho phép.
-- Truy vấn phân trang, đặc biệt ranh giới giữa hai trang.
-- Loại query/store thực tế có giới hạn sort riêng.
+- No results.
+- Single element.
+- Multiple elements sharing the primary criterion.
+- Invalid sort keys and invalid directions.
+- No sort selection passed, using the default policy.
+- Empty collections or null values on relevant properties if allowed by the domain.
+- Paginated queries, especially boundaries between two pages.
+- Real query types/stores with their own sort limitations.
 
-Một mock repository không tự chứng minh cách module ghép static/dynamic. Kiểm chứng quy tắc ghép và query cần đi qua repository thật phù hợp với dự án.
+A mock repository does not prove how the module combines static and dynamic sorting. Verifying combination rules and queries must go through a real repository appropriate for the project.
 
-Không cần kỳ vọng truy vấn thiếu khóa phân xử phải luôn đổi thứ tự giữa hai lần chạy mới được coi là chưa xác định. Việc hai lần tình cờ giống nhau không tạo ra bảo đảm mới.
+Do not expect a query missing a tie-breaker key to change order between two runs before considering it nondeterministic. Two runs happening to match does not create a new guarantee.
 
-## 14. Bài tập vận dụng
+## 14. Practice exercises
 
-### Bài tập 1: Đọc đúng tham số và thứ tự
+### Exercise 1: Reading parameters and ordering correctly
 
-Phương thức:
+Does the method:
 
 ```java
 findByStatusOrderByCreatedAtDescIdDesc(String status)
 ```
 
-có cần nhận thêm `createdAt` và `id` làm đối số không?
+need to accept `createdAt` and `id` as extra arguments?
 
-**Gợi ý lời giải:** Không. Hai thuộc tính sau `OrderBy` mô tả thứ tự. Đối số `status` phục vụ điều kiện lọc trước `OrderBy`.
+**Solution hint:** No. The two properties after `OrderBy` describe ordering. The `status` argument serves the filter condition before `OrderBy`.
 
-### Bài tập 2: Sort động có thay được ưu tiên tĩnh không?
+### Exercise 2: Can dynamic Sort replace static priority?
 
-Trong derived query JPA theo cơ chế đã nêu, phương thức có `OrderByCreatedAtDesc`. Caller truyền `Sort.by("total").descending()` và mong đơn tổng tiền lớn nhất đứng đầu toàn bộ kết quả.
+In a JPA derived query under the mechanism described, a method has `OrderByCreatedAtDesc`. The caller passes `Sort.by("total").descending()` and expects the order with the largest total at the top of the entire result set.
 
-**Gợi ý lời giải:** Kỳ vọng đó không khớp cách ghép. `createdAt DESC` vẫn là tiêu chí chính, `total DESC` chỉ phân xử sau. Muốn caller chọn tiêu chí chính, dùng phương thức chỉ nhận Sort và giải quyết mặc định ở service/API.
+**Solution hint:** That expectation does not match the combination rule. `createdAt DESC` remains the primary criterion, and `total DESC` only breaks ties afterwards. To let callers choose the primary criterion, use a method taking only Sort and resolve defaults in the service/API.
 
-### Bài tập 3: Tiêu chí không còn cơ hội phân xử
+### Exercise 3: A criterion with no chance to break ties
 
-Thứ tự cuối cùng là:
+The final order is:
 
 ```text
 createdAt DESC, id DESC, total ASC
 ```
 
-Với id duy nhất, `total ASC` có thể đổi thứ tự giữa hai đơn không?
+With a unique id, can `total ASC` ever change the order between two orders?
 
-**Gợi ý lời giải:** Không. Sau tiêu chí id không còn hai đơn khác nhau bằng nhau để total phân xử. Đặt id sau những tiêu chí nghiệp vụ cần có ảnh hưởng.
+**Solution hint:** No. After the id criterion, no two distinct orders remain tied for total to differentiate. Place id after business criteria that still need to have an effect.
 
-### Bài tập 4: Sort trong Java sau khi lấy trang
+### Exercise 4: Sorting in Java after fetching a page
 
-Service lấy trang đầu 20 đơn theo một thứ tự khác, rồi sort 20 đơn đó theo tổng tiền giảm dần. Có thể gọi đây là 20 đơn tổng tiền cao nhất của toàn bộ tập không?
+The service fetches the first page of 20 orders in a different order, then sorts those 20 orders by total descending. Can this be called the 20 highest-total orders of the entire set?
 
-**Gợi ý lời giải:** Không. Service chỉ sắp lại phần dữ liệu đã được chọn. Thứ tự cần quyết định nhóm bản ghi trong trang phải được áp dụng trước giới hạn kết quả ở query phù hợp.
+**Solution hint:** No. The service only reorders the already-selected subset of data. Ordering that determines which records enter the page must be applied before result limiting in an appropriate query.
 
-### Bài tập 5: Phân biệt tên cột và thuộc tính
+### Exercise 5: Distinguishing column names and properties
 
-Cột là `created_at`, thuộc tính Java là `createdAt`. Trong derived query JPA thông thường, nên truyền tên nào vào Sort?
+The column is `created_at`, and the Java property is `createdAt`. In a standard JPA derived query, which name should be passed to Sort?
 
-**Gợi ý lời giải:** Dùng `createdAt`. Mapping chuyển nó sang tên cột. Không áp dụng tùy ý quy tắc tên cột hoặc alias của một query đặc thù cho mọi repository.
+**Solution hint:** Use `createdAt`. Mapping translates it to the column name. Do not arbitrarily apply column-name or alias rules from a specialized query to all repositories.
 
-### Bài tập 6: NullsLast đã được mô tả
+### Exercise 6: NullsLast has been specified
 
-Code tạo được `Sort.Order.asc("customer.name").nullsLast()`. Có thể kết luận mọi store/query sẽ đưa null xuống cuối không?
+Code constructs `Sort.Order.asc("customer.name").nullsLast()`. Can you conclude every store/query will place nulls at the end?
 
-**Gợi ý lời giải:** Không. Đây là yêu cầu trong mô tả sort. Cần xác nhận khả năng của module, loại query và store; có trường hợp tùy chọn không được áp dụng hoặc bị từ chối.
+**Solution hint:** No. This is a request inside the sort specification. You must verify the capability of the module, query type, and store; in some cases the option is not applied or is rejected.
 
-### Bài tập 7: Thứ tự xác định và dữ liệu thay đổi
+### Exercise 7: Deterministic ordering and changing data
 
-Đã có `createdAt DESC, id DESC`. Có thể cam kết offset pagination không bao giờ lặp hoặc bỏ qua phần tử khi dữ liệu liên tục được thêm/xóa không?
+`createdAt DESC, id DESC` is in place. Can you guarantee offset pagination will never duplicate or skip elements when data is continuously inserted/deleted?
 
-**Gợi ý lời giải:** Không. Khóa phân xử làm rõ thứ tự trên tập dữ liệu đang xét, nhưng không tạo snapshot. Yêu cầu cuộn nhất quán cần được thiết kế theo cơ chế phân trang và tính nhất quán của store.
+**Solution hint:** No. A tie-breaker key clarifies ordering over the current dataset, but does not create a snapshot. Consistent scrolling requirements must be designed around the store's pagination mechanism and consistency guarantees.
 
-## 15. Những điều cần ghi nhớ
+## 15. Points to remember
 
-- `OrderBy` trong tên phương thức đặt thứ tự tĩnh cho query được suy diễn.
-- `Sort` hoặc sort trong `Pageable` cho phép caller đưa ra yêu cầu thứ tự động trong phạm vi module hỗ trợ.
-- Tiêu chí được xét từ trái sang phải; khóa duy nhất nên đặt sau những tiêu chí còn cần phân xử.
-- Trong derived query JPA đã minh họa, phần động nối sau phần tĩnh, không tự ghi đè nó.
-- `Sort.and` ghép mô tả và trả giá trị mới; hãy dùng đối tượng kết quả.
-- Thứ tự phải được áp dụng trước giới hạn/phân trang nếu nó quyết định nhóm bản ghi cần lấy.
-- Dùng tên thuộc tính/domain path theo hợp đồng query, giới hạn lựa chọn công khai và thêm khóa phân xử có chủ đích.
-- Mapping, null handling, collation, index và khả năng từng store vẫn quyết định hành vi thực tế.
+- `OrderBy` in a method name sets static ordering for a derived query.
+- `Sort` or sort inside `Pageable` lets callers supply dynamic ordering requirements within what the module supports.
+- Criteria are evaluated left to right; unique keys should be placed after criteria that still need to break ties.
+- In the illustrated JPA derived query, the dynamic part is appended after the static part rather than overriding it.
+- `Sort.and` combines specifications and returns a new value; use the returned object.
+- Ordering must be applied before limit/pagination if it determines which group of records is retrieved.
+- Use property/domain path names per the query contract, constrain public choices, and add tie-breaker keys deliberately.
+- Mapping, null handling, collation, indexes, and each store's capabilities still determine actual runtime behavior.

@@ -1,44 +1,44 @@
-# Xác minh nghiệp vụ chưa được thực hiện khi kiểm tra trước bị từ chối
+# Verifying Business Logic Was Not Executed When Pre-Checks Deny Access
 
-Trong ứng dụng Spring Security, một phản hồi **403 Forbidden** cho biết yêu cầu bị từ chối, nhưng chưa đủ chứng minh thao tác nghiệp vụ đã được ngăn chặn trước khi chạy. Với các thao tác nhạy cảm như xác nhận đơn hàng, trừ tiền hoặc phát sự kiện, bài kiểm thử cần xác nhận đồng thời hai điều: người dùng thiếu quyền nhận kết quả bị từ chối, và **các lời gọi gây tác dụng phụ không xảy ra**.
+In a Spring Security application, a **403 Forbidden** response shows the request was denied, yet it is not enough to prove the business operation was prevented before running. For sensitive operations such as confirming an order, charging a payment, or emitting an event, tests need to confirm two things simultaneously: the user lacking permission receives a denied response, and **calls causing side effects never occur**.
 
-Bài học tập trung vào `@PreAuthorize` của **method security** và cách kiểm chứng bằng `spring-security-test`, `MockMvc`, `@WithMockUser` và Mockito. Cuối bài có cách áp dụng cùng nguyên tắc cho `WebTestClient` trong ứng dụng Reactive.
+This lesson focuses on `@PreAuthorize` in **method security** and how to verify it with `spring-security-test`, `MockMvc`, `@WithMockUser`, and Mockito. At the end, we show how to apply the same principle to `WebTestClient` in a Reactive application.
 
-## 1. Tại sao chỉ kiểm tra mã HTTP là chưa đủ?
+## 1. Why Checking Only the HTTP Status Code Is Not Enough
 
-Giả sử một API xác nhận đơn hàng gọi cổng thanh toán, sau đó cập nhật trạng thái trong cơ sở dữ liệu. Quy tắc nghiệp vụ là chỉ người có authority `ORDER_CONFIRM` mới được phép thực hiện.
+Suppose an order confirmation API calls a payment gateway and then updates the status in a database. The business rule is that only callers with the `ORDER_CONFIRM` authority may perform this action.
 
-Một bài kiểm thử như sau mới kiểm tra được **kết quả HTTP**:
+A test like the following only verifies the **HTTP result**:
 
 ```java
 mockMvc.perform(post("/api/orders/42/confirm").with(csrf()))
         .andExpect(status().isForbidden());
 ```
 
-Nó chưa chứng minh `paymentGateway.capture("42")` hoặc `orderRepository.markConfirmed("42")` không được gọi. Thậm chí phản hồi 403 có thể đến từ cơ chế khác, chẳng hạn thiếu CSRF token, URL authorization hoặc một bộ lọc tùy chỉnh, trong khi bài kiểm thử chưa thực sự đi đến `@PreAuthorize`.
+It does not prove that `paymentGateway.capture("42")` or `orderRepository.markConfirmed("42")` was never invoked. In fact, a 403 response could originate from another mechanism—such as a missing CSRF token, URL authorization, or a custom filter—without the test ever reaching `@PreAuthorize`.
 
-Với **kiểm tra trước** (`@PreAuthorize`), điều cần chứng minh là authorization được đánh giá trước khi thực thi thân phương thức được bảo vệ. Nếu bị từ chối, thân phương thức không chạy, do đó những lời gọi nằm hoàn toàn trong thân phương thức cũng không chạy.
+With **pre-authorization** (`@PreAuthorize`), what must be proven is that authorization is evaluated before executing the protected method body. If denied, the method body does not run, so calls contained entirely within that method body do not run either.
 
 ```mermaid
 flowchart TD
     A[POST /api/orders/42/confirm] --> B[Security filter chain]
-    B --> C{Đã xác thực và CSRF hợp lệ?}
-    C -- Không --> D[Từ chối tại tầng HTTP]
-    C -- Có --> E[Controller gọi Spring proxy của OrderService]
-    E --> F{"@PreAuthorize: có ORDER_CONFIRM?"}
-    F -- Không --> G[403 Forbidden]
-    F -- Có --> H[Chạy thân confirm]
-    H --> I[Capture thanh toán]
-    I --> J[Cập nhật trạng thái đơn hàng]
+    B --> C{Authenticated and valid CSRF?}
+    C -- No --> D[Denied at HTTP layer]
+    C -- Yes --> E[Controller calls OrderService Spring proxy]
+    E --> F{"@PreAuthorize: has ORDER_CONFIRM?"}
+    F -- No --> G[403 Forbidden]
+    F -- Yes --> H[Run confirm body]
+    H --> I[Capture payment]
+    I --> J[Update order status]
 ```
 
-> Điểm cần phân biệt: Với việc chặn ở **method security**, controller có thể đã bắt đầu xử lý và gọi phương thức qua proxy. Điều bị ngăn là **thân phương thức được `@PreAuthorize` bảo vệ**, không nhất thiết là toàn bộ quá trình xử lý HTTP.
+> Key distinction: With blocking at **method security**, the controller may already have begun handling the request and invoked the method through its proxy. What is prevented is **the method body protected by `@PreAuthorize`**, not necessarily all prior HTTP handling.
 
-## 2. Dựng tình huống kiểm thử rõ ràng
+## 2. Setting Up a Clear Test Scenario
 
-Ví dụ sử dụng ứng dụng Spring Boot Servlet với `spring-boot-starter-security`, `spring-boot-starter-test` và `spring-security-test` thuộc bộ dependencies kiểm thử. Để sử dụng `@MockitoBean` trong ví dụ, cần Spring Framework **6.2+** (thường đi cùng Spring Boot **3.4+**). Với phiên bản cũ hơn, thay bằng cơ chế mock bean tương ứng của dự án.
+The example uses a Spring Boot Servlet application with `spring-boot-starter-security`, `spring-boot-starter-test`, and `spring-security-test` in test dependencies. To use `@MockitoBean` in the example, Spring Framework **6.2+** (typically paired with Spring Boot **3.4+**) is required. On older versions, substitute your project's equivalent mock-bean mechanism.
 
-**Cấu hình security:** mọi lời gọi `/api/orders/**` phải được xác thực ở tầng HTTP; quyền `ORDER_CONFIRM` được kiểm tra **riêng tại phương thức nghiệp vụ**. Cấu hình tách biệt này giúp bài test xác định nguyên nhân từ chối là `@PreAuthorize`.
+**Security configuration:** all calls to `/api/orders/**` must be authenticated at the HTTP layer; the `ORDER_CONFIRM` authority is checked **solely on the business method**. This separation lets the test isolate `@PreAuthorize` as the cause of denial.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -63,9 +63,9 @@ class SecurityConfig {
 }
 ```
 
-`@EnableMethodSecurity` kích hoạt khả năng xử lý `@PreAuthorize`. Cấu hình mặc định ở đây vẫn bật CSRF cho yêu cầu thay đổi dữ liệu, vì vậy test `POST` cần gửi CSRF token giả lập hợp lệ với `.with(csrf())`.
+`@EnableMethodSecurity` enables `@PreAuthorize` processing. The default configuration here keeps CSRF enabled for state-changing requests, so `POST` tests must submit a valid mock CSRF token via `.with(csrf())`.
 
-**Nghiệp vụ và cộng tác viên:**
+**Business service and collaborators:**
 
 ```java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -98,7 +98,7 @@ class OrderService {
 }
 ```
 
-Hai interface trên biểu diễn các cổng tới hệ thống ngoài và cơ sở dữ liệu. Trong bài kiểm thử, chúng được thay bằng Mockito mock; `OrderService` vẫn phải là **bean thật do Spring quản lý** để method-security interceptor có cơ hội chạy.
+The two interfaces represent gateways to external systems and the database. In the test, they are replaced by Mockito mocks; `OrderService` must remain a **real Spring-managed bean** so the method-security interceptor has a chance to run.
 
 **HTTP controller:**
 
@@ -126,11 +126,11 @@ class OrderController {
 }
 ```
 
-Khi thiếu authority, Spring Security chặn ở proxy của `OrderService` và đưa ra `AccessDeniedException` để tầng HTTP chuyển thành 403 theo cấu hình này. Khi đủ quyền, hai hành động nghiệp vụ chạy và endpoint trả **204 No Content**.
+When the authority is missing, Spring Security blocks at the `OrderService` proxy and raises `AccessDeniedException`, which the HTTP layer maps to 403 under this configuration. When authorized, both business actions execute and the endpoint returns **204 No Content**.
 
-## 3. Kiểm thử 403 đi kèm xác minh không có tác dụng phụ
+## 3. Testing 403 Alongside Verifying Zero Side Effects
 
-Kiểm thử tích hợp với `@SpringBootTest` và `@AutoConfigureMockMvc` giữ nguyên wiring thực tế của controller, filter chain, service và method security. Chúng ta mock **chỉ các dependency tạo tác dụng phụ**.
+Integration tests with `@SpringBootTest` and `@AutoConfigureMockMvc` keep the real wiring of the controller, filter chain, service, and method security intact. We mock **only the dependencies that produce side effects**.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -195,42 +195,42 @@ class OrderMethodSecurityTest {
 }
 ```
 
-Các assertion có mục đích khác nhau:
+Each assertion serves a distinct purpose:
 
-| Assertion | Điều được chứng minh |
+| Assertion | What is proven |
 |---|---|
-| `status().isForbidden()` | Người dùng đã đăng nhập nhưng thiếu `ORDER_CONFIRM` bị từ chối. |
-| `verifyNoInteractions(paymentGateway, orderRepository)` | Hai dependency gây tác dụng phụ không nhận bất kỳ lời gọi nào trong ca bị từ chối. |
-| `status().isNoContent()` | Người dùng đủ quyền đi tới nhánh thành công. |
-| `InOrder.verify(...)` | Các lời gọi nghiệp vụ dự kiến thực sự chạy và theo thứ tự mong muốn. |
-| `status().isUnauthorized()` | Người dùng chưa xác thực nhận 401 với HTTP Basic entry point của ví dụ. |
+| `status().isForbidden()` | Logged-in user lacking `ORDER_CONFIRM` is denied. |
+| `verifyNoInteractions(paymentGateway, orderRepository)` | Neither side-effect dependency receives any call in the denied case. |
+| `status().isNoContent()` | Qualified user reaches the success branch. |
+| `InOrder.verify(...)` | Expected business calls actually execute in the expected order. |
+| `status().isUnauthorized()` | Unauthenticated caller receives 401 with the example's HTTP Basic entry point. |
 
-Việc chạy **cả nhánh bị từ chối và nhánh được phép** là thiết yếu: nếu service vô tình không được gọi ở cả hai nhánh, bài test chỉ kiểm tra `verifyNoInteractions` vẫn có thể cho cảm giác an toàn giả. Nhánh thành công giúp chứng minh wiring HTTP → controller → service hoạt động.
+Running **both the denied branch and the allowed branch** is essential: if the service were accidentally never called in either branch, a test checking only `verifyNoInteractions` could give a false sense of security. The success branch proves the `HTTP → controller → service` wiring works.
 
-Đừng mock `OrderService` trong chính bài test này. Nếu dùng `@MockitoBean OrderService`, mock có thể thay thế bean mang `@PreAuthorize`, khiến phép kiểm tra không còn đại diện cho method security thực.
+Do not mock `OrderService` in this test. Using `@MockitoBean OrderService` replaces the bean carrying `@PreAuthorize`, so the test no longer represents real method security.
 
-## 4. Phân biệt 401, 403 và nguyên nhân chặn
+## 4. Distinguishing 401, 403, and Denial Causes
 
-Các cơ chế bảo vệ có thể trả mã lỗi tương tự nhưng chứng minh các điều khác nhau:
+Different security layers can produce similar status codes while proving different facts:
 
-| Tình huống | Kỳ vọng ở ví dụ | Vì sao chưa hoặc đã vào thân phương thức? |
+| Situation | Expectation in example | Why the method body did or did not run |
 |---|---|---|
-| Chưa đăng nhập, CSRF hợp lệ | `401` | Bị chặn bởi yêu cầu `.authenticated()` và HTTP Basic entry point. |
-| Đăng nhập, thiếu `ORDER_CONFIRM`, CSRF hợp lệ | `403` | Đi qua kiểm tra HTTP, bị `@PreAuthorize` từ chối trước thân `confirm`. |
-| Đăng nhập, đủ `ORDER_CONFIRM`, CSRF hợp lệ | `204` | Được vào thân phương thức và chạy nghiệp vụ. |
-| Đăng nhập, đủ quyền nhưng thiếu CSRF token | `403` | Có thể bị chặn bởi CSRF filter trước khi tới controller và `@PreAuthorize`. |
+| Unauthenticated, valid CSRF | `401` | Blocked by `.authenticated()` and the HTTP Basic entry point. |
+| Authenticated, missing `ORDER_CONFIRM`, valid CSRF | `403` | Passed HTTP checks, denied by `@PreAuthorize` before `confirm` body. |
+| Authenticated, has `ORDER_CONFIRM`, valid CSRF | `204` | Entered method body and executed business logic. |
+| Authenticated, has permission, missing CSRF token | `403` | Likely blocked by the CSRF filter before reaching the controller and `@PreAuthorize`. |
 
-Trong các ứng dụng có entry point, exception handler hoặc cấu hình xác thực khác, mã HTTP cụ thể có thể khác. Điều quyết định để chứng minh **method security** là test phải chủ động đáp ứng các điều kiện ở tầng filter (đăng nhập và CSRF), đồng thời thay đổi **riêng authority** của người gọi.
+In applications with different entry points, exception handlers, or authentication setups, exact HTTP codes may differ. What decisively proves **method security** is having tests satisfy filter-layer preconditions (authentication and CSRF) while varying **only the caller's authorities**.
 
-`@WithMockUser(authorities = "ORDER_CONFIRM")` cấp authority đúng chuỗi. Cú pháp `@WithMockUser(roles = "ADMIN")` thường sinh authority `ROLE_ADMIN`; nó không tự biến thành `ORDER_CONFIRM`. Hãy viết test theo biểu thức chính xác trong `@PreAuthorize` (`hasRole` hay `hasAuthority`) thay vì suy đoán quyền tương đương.
+`@WithMockUser(authorities = "ORDER_CONFIRM")` grants the exact authority string. `@WithMockUser(roles = "ADMIN")` normally generates `ROLE_ADMIN`; it does not automatically become `ORDER_CONFIRM`. Write tests matching the exact expression in `@PreAuthorize` (`hasRole` vs. `hasAuthority`) instead of guessing equivalence.
 
-## 5. Kiểm tra lớp service trực tiếp khi cần khoanh vùng lỗi
+## 5. Testing the Service Layer Directly to Isolate Failures
 
-`MockMvc` xác minh đầy đủ luồng HTTP. Khi muốn chẩn đoán riêng method security, có thể inject **bean service thật từ ApplicationContext** rồi kiểm tra exception và tương tác:
+`MockMvc` verifies the full HTTP flow. When diagnosing method security on its own, inject the **real service bean from `ApplicationContext`** and verify both the exception and interactions:
 
 ```java
 @Autowired
-OrderService orderService; // Bean do Spring quản lý, qua method-security proxy
+OrderService orderService; // Spring-managed bean via method-security proxy
 
 @Test
 @WithMockUser(authorities = "ORDER_READ")
@@ -242,11 +242,11 @@ void directServiceCall_isDeniedBeforeSideEffects() {
 }
 ```
 
-Đoạn này dùng `assertThatThrownBy` từ AssertJ và `AccessDeniedException` của Spring Security. Nó là **một phương thức kiểm thử bổ sung** trong lớp có cùng mock và context như trên, không thay thế cho kiểm thử HTTP. Nếu trực tiếp tạo `new OrderService(...)`, lời gọi không đi qua proxy của Spring; `@PreAuthorize` không được áp dụng và phép thử sẽ sai mục đích.
+This snippet uses AssertJ's `assertThatThrownBy` and Spring Security's `AccessDeniedException`. It is an **additional test method** inside a class sharing the same mocks and context above, not a replacement for HTTP testing. Directly calling `new OrderService(...)` bypasses the Spring proxy; `@PreAuthorize` is not applied and the test proves the wrong thing.
 
-## 6. Áp dụng cho JWT/OAuth2 và Reactive
+## 6. Applying to JWT/OAuth2 and Reactive
 
-Trong ứng dụng OAuth2 Resource Server, nguyên tắc vẫn là **giả lập một Authentication với authority thiếu quyền**, gửi yêu cầu qua security chain và xác minh nghiệp vụ không chạy. Trên Servlet, `spring-security-test` cung cấp `.with(jwt())`:
+In an OAuth2 Resource Server application, the principle remains **mocking an `Authentication` lacking the required authority**, sending the request through the security chain, and verifying business logic does not execute. On Servlet, `spring-security-test` provides `.with(jwt())`:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -261,9 +261,9 @@ mockMvc.perform(post("/api/orders/{id}/confirm", "42")
 verifyNoInteractions(paymentGateway, orderRepository);
 ```
 
-Ở đây `jwt()` dựng authentication giả lập cho test; nó **không chứng minh** việc giải mã JWT thật, kiểm tra chữ ký, issuer, audience hay ánh xạ claims của cấu hình production. Nếu biểu thức quyền yêu cầu `SCOPE_orders.confirm`, test phải cấp hoặc thiếu chính authority đó; nếu cần kiểm thử việc ánh xạ scope, phải dùng test riêng cho converter hoặc luồng resource server thực.
+Here `jwt()` builds a mock authentication for the test; it **does not prove** real JWT decoding, signature verification, issuer, audience, or production claims mapping. If the permission expression requires `SCOPE_orders.confirm`, the test must grant or withhold that exact authority; to test scope mapping, write separate tests for the converter or real resource server flow.
 
-Với **WebFlux**, cấu hình thường dùng `@EnableReactiveMethodSecurity` và `WebTestClient`. Thân phương thức nghiệp vụ nên trả về `Mono`/`Flux`, để side effect chỉ xảy ra khi publisher được subscribe:
+With **WebFlux**, configuration typically uses `@EnableReactiveMethodSecurity` and `WebTestClient`. The business method body should return a `Mono`/`Flux` so side effects occur only when the publisher is subscribed:
 
 ```java
 @Service
@@ -293,7 +293,7 @@ interface ReactiveOrderRepository {
 }
 ```
 
-Ví dụ trên giả định `@EnableReactiveMethodSecurity` đã được bật, service được gọi qua Spring proxy và endpoint WebFlux trả publisher từ `confirm`. Trong một bài test `WebTestClient` đã bind với Spring Security, có thể kiểm tra:
+The example above assumes `@EnableReactiveMethodSecurity` is enabled, the service is called via a Spring proxy, and a WebFlux endpoint returns the publisher from `confirm`. In a `WebTestClient` test bound with Spring Security, you can verify:
 
 ```java
 webTestClient
@@ -308,38 +308,38 @@ webTestClient
 verifyNoInteractions(paymentGateway, orderRepository);
 ```
 
-Trong đoạn WebFlux, `mockUser` và `csrf` là các hàm từ `SecurityMockServerConfigurers`, còn `paymentGateway` và `orderRepository` là mock reactive. Khi kiểm thử nhánh được phép, stub các phương thức mock trả về `Mono.empty()` rồi xác minh chúng đã được gọi; nếu để mock trả `null`, phép thử có thể thất bại do publisher không hợp lệ thay vì do phân quyền.
+In this WebFlux snippet, `mockUser` and `csrf` come from `SecurityMockServerConfigurers`, and `paymentGateway` and `orderRepository` are reactive mocks. When testing the allowed branch, stub mock methods to return `Mono.empty()` and verify they were called; leaving mocks returning `null` can cause tests to fail due to an invalid publisher rather than authorization.
 
-Đặc biệt với Reactive, không đặt tác dụng phụ **eager** bên ngoài `Mono.defer(...)` hoặc tương đương rồi cho rằng method security luôn bảo đảm chúng chưa xảy ra. Publisher và thời điểm chạy là một phần cần kiểm chứng.
+Specifically in Reactive code, avoid placing **eager** side effects outside `Mono.defer(...)` or equivalent and assuming method security always guarantees they did not happen. The publisher structure and execution timing are part of what must be verified.
 
-## 7. Những sai lầm khiến bài test báo xanh nhưng không chứng minh được yêu cầu
+## 7. Mistakes That Make Tests Green Without Proving the Requirement
 
-1. **Chỉ assert 403:** Có thể lỗi đến từ CSRF, URL rule hoặc exception handler. Đảm bảo test đi qua tầng trước và `verifyNoInteractions` đúng các dependency.
-2. **Mock cả service được bảo vệ:** Test có thể bỏ qua method-security proxy. Giữ service thật, chỉ mock cổng bên ngoài.
-3. **Gọi `new OrderService(...)` hoặc self-invocation `this.confirm(...)`:** Cả hai có thể không đi qua proxy Spring. Gọi từ controller/bean khác qua bean được inject.
-4. **Chỉ test nhánh bị từ chối:** Nên có một nhánh hợp lệ chứng minh nghiệp vụ thực sự chạy với cùng luồng.
-5. **Kiểm tra nhầm `@PostAuthorize`:** Kiểm tra sau (`@PostAuthorize`) diễn ra sau khi phương thức thực thi; không thể suy ra nghiệp vụ chưa chạy từ một lần từ chối sau.
-6. **Nhầm zero interactions với zero dữ liệu thay đổi:** Mockito chỉ đo tương tác trên những mock mà nó theo dõi. Với code ghi cơ sở dữ liệu trực tiếp, gửi message bất đồng bộ hoặc phát sự kiện ở nơi khác, cần thêm integration test kiểm tra trạng thái thực tế, event/outbox và ranh giới giao dịch.
-7. **Không phân biệt kiểm tra quyền và tác dụng phụ khi đánh giá quyền:** Biểu thức `@PreAuthorize` có thể gọi permission evaluator hoặc bean tra cứu dữ liệu để quyết định quyền. Khi đó không nên `verifyNoInteractions` một dependency phục vụ *đánh giá quyền*; hãy kiểm tra `never()` trên chính các lời gọi *ghi/capture/publish* cần ngăn.
+1. **Asserting only 403:** The error could come from CSRF, URL rules, or an exception handler. Ensure tests pass prior layers and `verifyNoInteractions` on the right dependencies.
+2. **Mocking the protected service itself:** The test bypasses the method-security proxy. Keep the real service and mock only external gateways.
+3. **Calling `new OrderService(...)` or self-invocation `this.confirm(...)`:** Both skip the Spring proxy. Call from a controller/another bean through the injected bean.
+4. **Testing only the denied branch:** Always include a valid branch proving the business logic actually executes along the same flow.
+5. **Testing `@PostAuthorize` by mistake:** Post-authorization (`@PostAuthorize`) runs after the method executes; you cannot infer that business logic did not run from a post-check denial.
+6. **Confusing zero mock interactions with zero state change:** Mockito tracks interactions only on mocks it manages. When code writes directly to a database, sends async messages, or emits events elsewhere, add integration tests checking real state, events/outbox, and transaction boundaries.
+7. **Failing to separate permission checks from side effects during evaluation:** A `@PreAuthorize` expression may invoke a permission evaluator or lookup bean to decide access. In that case, do not `verifyNoInteractions` on a dependency used for *evaluating permissions*; assert `never()` specifically on the *write/capture/publish* calls that must be prevented.
 
-### Chọn assertion phù hợp
+### Choosing the Right Assertion
 
-Nếu một dependency được dùng cả để **đọc chính sách** lẫn **ghi dữ liệu**, tránh khẳng định không có tương tác nào. Thay bằng assertion nhắm đúng hành động:
+If a dependency is used both to **read policy data** and to **write data**, avoid asserting zero interactions across the whole mock. Instead, target the exact action:
 
 ```java
 verify(orderRepository, never()).markConfirmed("42");
 verify(paymentGateway, never()).capture("42");
 ```
 
-`never()` là cách viết rõ ràng cho lời gọi phải bằng 0. Có thể kết hợp `verifyNoMoreInteractions` sau khi đã xác nhận các lượt đọc hợp lệ. Đối với kiểm thử trạng thái thực, nên chuẩn bị dữ liệu ban đầu, gọi request với người dùng thiếu quyền, sau đó truy vấn lại trạng thái đơn hàng và các bản ghi tác dụng phụ. Đừng chỉ dựa vào việc một transaction trong test tự rollback, vì rollback không chứng minh thân phương thức chưa chạy.
+`never()` explicitly asserts zero calls for that operation. You can pair it with `verifyNoMoreInteractions` after verifying legitimate reads. For real-state testing, seed initial state, send a request as a user lacking permission, and then query order status and side-effect records again. Do not rely solely on a test transaction rolling back automatically, because rollback does not prove the method body never ran.
 
-## 8. Checklist hoàn thành bài kiểm thử
+## 8. Test Completion Checklist
 
-- [ ] `@EnableMethodSecurity` hoặc `@EnableReactiveMethodSecurity` có hiệu lực; endpoint gọi service qua Spring-managed proxy.
-- [ ] Với ca method security bị từ chối, người dùng đã xác thực và CSRF hợp lệ; authority thiếu đúng quyền trong `@PreAuthorize`.
-- [ ] Kết quả HTTP là 403 (theo cấu hình đang test) và các dependency tạo tác dụng phụ được kiểm tra bằng Mockito.
-- [ ] Nhánh đủ quyền trả kết quả thành công và thực sự thực hiện các lời gọi nghiệp vụ dự kiến.
-- [ ] Có phân biệt giữa thiếu đăng nhập, thiếu quyền, thiếu CSRF và những điều kiện filter khác.
-- [ ] Nếu có cơ sở dữ liệu, message broker, sự kiện hoặc công việc async ngoài mock, đã bổ sung assertion về trạng thái thật tương ứng.
+- [ ] `@EnableMethodSecurity` or `@EnableReactiveMethodSecurity` is active; the endpoint calls the service through a Spring-managed proxy.
+- [ ] For the denied method security case, the user is authenticated and CSRF is valid; only the authority required by `@PreAuthorize` is missing.
+- [ ] The HTTP status is 403 (under the configuration being tested) and side-effect dependencies are verified with Mockito.
+- [ ] The authorized branch returns success and genuinely performs the expected business calls.
+- [ ] Missing authentication, missing permission, missing CSRF, and other filter conditions are clearly distinguished.
+- [ ] If databases, message brokers, events, or async jobs exist outside mocks, assertions verify actual persisted/emitted state as well.
 
-**Ghi nhớ:** Đối với kiểm tra trước, mệnh đề cần bảo vệ là **“người dùng không đủ quyền thì thân phương thức nghiệp vụ không thực thi”**. Một phép kiểm tra tốt kết hợp việc quan sát phản hồi bảo mật với bằng chứng không có các lời gọi hoặc thay đổi trạng thái nghiệp vụ ngoài ý muốn.
+**Remember:** For pre-checks, the invariant to protect is **"when a caller lacks permission, the business method body never executes."** A strong test pairs observing the security response with proof that no unintended business calls or state mutations occurred.

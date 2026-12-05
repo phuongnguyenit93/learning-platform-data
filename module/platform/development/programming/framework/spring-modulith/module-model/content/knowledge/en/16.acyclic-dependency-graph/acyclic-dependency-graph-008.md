@@ -1,34 +1,34 @@
-# Đảo chiều dependency bằng event hoặc port
+# Inverting Dependencies with Events or Ports
 
-Một chu trình trong module graph thường xuất hiện khi hai mô-đun cần gọi hoặc tham chiếu lẫn nhau. Cách xử lý hiệu quả là xem lại chiều phụ thuộc: mô-đun nào sở hữu hợp đồng, mô-đun nào cần sử dụng hợp đồng đó, và có thật sự cần một lời gọi trực tiếp hay chỉ cần thông báo một sự kiện?
+A cycle in the module graph usually appears when two modules need to call or reference each other. An effective fix is to re-examine the dependency direction: which module owns the contract, which module needs to use that contract, and is a direct call truly needed or is an event notification sufficient?
 
-Trong Spring Modulith, có hai kỹ thuật thường dùng để làm rõ chiều phụ thuộc. Event giúp mô-đun phát thông báo mà không cần biết listener. Port (interface được mô-đun sở hữu nhu cầu khai báo) cho phép mô-đun gọi một khả năng thông qua abstraction, trong khi implementation nằm ở mô-đun adapter. Cả hai kỹ thuật đều có thể giúp module graph trở thành DAG nếu hợp đồng được đặt đúng nơi và không tạo thêm cạnh ngược.
+In Spring Modulith, two techniques are commonly used to clarify dependency direction. Events let a module emit notifications without knowing its listeners. Ports (interfaces declared by the module that owns the need) let a module invoke a capability through an abstraction while the implementation resides in an adapter module. Both techniques can help keep the module graph a DAG when contracts are placed in the right location and no reverse edges are introduced.
 
-## 1. Bắt đầu từ chiều dependency trong module graph
+## 1. Starting from the Dependency Direction in the Module Graph
 
-Một cạnh `A → B` nghĩa là mã nguồn trong mô-đun `A` tham chiếu kiểu hoặc API thuộc mô-đun `B`. Đây là chiều phụ thuộc kiến trúc; nó có thể khác với chiều lời gọi khi ứng dụng chạy.
+An edge `A → B` means source code in module `A` references a type or API belonging to module `B`. This is the architectural dependency direction; it can differ from the runtime call direction when the application runs.
 
-Giả sử `orders` cần thông tin từ `inventory` bằng cách gọi trực tiếp service:
+Suppose `orders` needs information from `inventory` by calling a service directly:
 
 ```mermaid
 flowchart LR
     orders[orders] --> inventory[inventory]
 ```
 
-Nếu `inventory` đồng thời tham chiếu một lớp nghiệp vụ của `orders`, đồ thị sẽ có chu trình:
+If `inventory` also references a business class in `orders`, the graph will contain a cycle:
 
 ```mermaid
 flowchart LR
     orders[orders] <--> inventory[inventory]
 ```
 
-Trước khi sửa code, hãy xác định quan hệ nào là thông báo một chiều và quan hệ nào thật sự cần trả kết quả. Event phù hợp khi một mô-đun thông báo điều gì đã xảy ra. Port phù hợp khi mô-đun cần gọi một khả năng và nhận kết quả, nhưng muốn giữ hợp đồng thuộc về chính mô-đun sử dụng khả năng đó.
+Before changing code, identify which relationship is a one-way notification and which genuinely requires returning a result. Events fit when a module announces something that happened. Ports fit when a module needs to invoke a capability and receive a result while keeping ownership of the contract inside the module using that capability.
 
-## 2. Dùng event để publisher không phụ thuộc vào listener
+## 2. Using Events So the Publisher Does Not Depend on Listeners
 
-Giả sử khi đơn hàng hoàn tất, `orders` cần thông báo để `inventory` cập nhật quy trình giữ hàng. Nếu `orders` gọi trực tiếp `InventoryService`, mã nguồn tạo cạnh `orders → inventory`. Thay vào đó, `orders` có thể sở hữu event contract `OrderCompleted` và phát sự kiện qua Spring.
+Suppose when an order completes, `orders` needs to notify `inventory` to update its stock reservation workflow. If `orders` calls `InventoryService` directly, the code creates the edge `orders → inventory`. Instead, `orders` can own the `OrderCompleted` event contract and publish the event via Spring.
 
-Đặt event trong Named Interface của mô-đun `orders`:
+Place the event in a Named Interface of the `orders` module:
 
 ```java
 @org.springframework.modulith.NamedInterface("events")
@@ -44,7 +44,7 @@ import java.util.UUID;
 public record OrderCompleted(UUID orderId, Instant completedAt) {}
 ```
 
-Publisher chỉ cần `ApplicationEventPublisher`:
+The publisher only needs `ApplicationEventPublisher`:
 
 ```java
 package com.acme.shop.orders;
@@ -68,13 +68,13 @@ public class OrderService {
 
     @Transactional
     public void complete(UUID orderId) {
-        // Cập nhật trạng thái đơn hàng trong transaction hiện tại.
+        // Update order state within the current transaction.
         events.publishEvent(new OrderCompleted(orderId, Instant.now()));
     }
 }
 ```
 
-Listener thuộc `inventory` tham chiếu event contract:
+The listener in `inventory` references the event contract:
 
 ```java
 package com.acme.shop.inventory;
@@ -88,21 +88,21 @@ public class InventoryOnOrderCompleted {
 
     @ApplicationModuleListener
     void on(OrderCompleted event) {
-        // Cập nhật quy trình giữ hàng theo event.orderId().
+        // Update the reservation workflow according to event.orderId().
     }
 }
 ```
 
-Vì listener cần import `OrderCompleted`, cạnh kiến trúc là `inventory → orders`. `orders` không tham chiếu `InventoryOnOrderCompleted`, nên không có cạnh ngược chỉ vì event được phát:
+Because the listener needs to import `OrderCompleted`, the architectural edge is `inventory → orders`. `orders` does not reference `InventoryOnOrderCompleted`, so there is no reverse edge merely from publishing the event:
 
 ```mermaid
 flowchart LR
-    inventory[inventory] -->|tham chiếu event contract| orders[orders]
+    inventory[inventory] -->|references event contract| orders[orders]
 ```
 
-Luồng runtime vẫn là publisher `orders` phát sự kiện và listener `inventory` xử lý nó. Chiều runtime không làm thay đổi chiều dependency của mã nguồn.
+At runtime, the flow is still the `orders` publisher emitting the event and the `inventory` listener handling it. The runtime flow direction does not alter the source-code dependency direction.
 
-Nếu dùng Named Interface `orders::events`, có thể giới hạn dependency ở package của `inventory`:
+When using the Named Interface `orders::events`, you can restrict dependencies in `inventory`'s package declaration:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -111,17 +111,17 @@ Nếu dùng Named Interface `orders::events`, có thể giới hạn dependency 
 package com.acme.shop.inventory;
 ```
 
-Event nên mô tả một sự việc đã xảy ra và mang dữ liệu đủ để consumer xử lý. Không đưa bean, callback hoặc entity nội bộ vào payload. Nếu listener cần chạy sau khi transaction nguồn commit, hãy dùng cơ chế listener transaction phù hợp; `@ApplicationModuleListener` cung cấp cách xử lý event giữa mô-đun với hành vi bất đồng bộ và transaction theo cấu hình của Spring Modulith. Nếu cần theo dõi trạng thái publication và xử lý lại event khi gặp lỗi, hãy cấu hình event publication registry và kiểm thử khả năng phục hồi.
+An event should describe a fact that happened and carry enough data for consumers to process it. Do not put beans, callbacks, or internal entities into the payload. If the listener needs to run after the source transaction commits, use an appropriate transactional listener mechanism; `@ApplicationModuleListener` provides cross-module event handling with asynchronous and transactional behavior according to Spring Modulith's configuration. If you need to track publication status and retry events on failure, configure the event publication registry and test recovery behavior.
 
-Event phù hợp cho thông báo một chiều. Nếu publisher cần câu trả lời ngay để quyết định có tiếp tục nghiệp vụ hay không, event bất đồng bộ thường không phải lựa chọn phù hợp; hãy xem xét port hoặc API đồng bộ.
+Events suit one-way notifications. If the publisher needs an immediate answer to decide whether to continue the business flow, asynchronous events are usually not the right choice; consider a port or a synchronous API.
 
-## 3. Dùng port để mô-đun sở hữu nhu cầu
+## 3. Using a Port So the Module Owns Its Needs
 
-Giả sử `orders` cần tính thuế khi tạo đơn hàng. Một cách đơn giản là để `orders` gọi trực tiếp `TaxService` trong mô-đun `taxintegration`. Cách đó tạo cạnh `orders → taxintegration`. Nếu `taxintegration` cũng cần tham chiếu API của `orders`, module graph có thể hình thành chu trình.
+Suppose `orders` needs to calculate tax when creating an order. A simple way is for `orders` to call `TaxService` in the `taxintegration` module directly. That creates the edge `orders → taxintegration`. If `taxintegration` also needs to reference an API in `orders`, the module graph can form a cycle.
 
-Thay vào đó, `orders` khai báo interface mô tả khả năng mà nó cần: `TaxRateProvider`. Đây là port thuộc về mô-đun `orders`. Adapter ở mô-đun `taxintegration` triển khai interface này và chứa chi tiết giao tiếp với hệ thống thuế.
+Instead, `orders` declares an interface describing the capability it needs: `TaxRateProvider`. This is a port owned by the `orders` module. An adapter in the `taxintegration` module implements this interface and encapsulates the details of talking to the tax system.
 
-Đặt port trong Named Interface `orders::ports`:
+Place the port in the Named Interface `orders::ports`:
 
 ```java
 @org.springframework.modulith.NamedInterface("ports")
@@ -139,7 +139,7 @@ public interface TaxRateProvider {
 }
 ```
 
-Mô-đun `orders` sử dụng port như một dependency nội bộ của chính nó:
+The `orders` module uses the port as its own internal dependency:
 
 ```java
 package com.acme.shop.orders;
@@ -164,7 +164,7 @@ public class OrderPricingService {
 }
 ```
 
-Adapter trong `taxintegration` triển khai port. Ví dụ dưới đây giả định `TaxRateClient` là client nội bộ của adapter để gọi hệ thống thuế bên ngoài:
+The adapter in `taxintegration` implements the port. The example below assumes `TaxRateClient` is an internal client used by the adapter to call the external tax system:
 
 ```java
 package com.acme.shop.taxintegration;
@@ -190,7 +190,7 @@ public class RemoteTaxRateAdapter implements TaxRateProvider {
 }
 ```
 
-Mô-đun adapter khai báo rằng nó chỉ phụ thuộc vào port được công khai:
+The adapter module declares that it depends only on the exposed port:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -199,50 +199,50 @@ Mô-đun adapter khai báo rằng nó chỉ phụ thuộc vào port được cô
 package com.acme.shop.taxintegration;
 ```
 
-Đồ thị kiến trúc chỉ có cạnh từ adapter tới mô-đun sở hữu port:
+The architectural graph only has an edge from the adapter to the port-owning module:
 
 ```mermaid
 flowchart LR
     taxintegration[taxintegration] -->|implements TaxRateProvider| orders[orders]
 ```
 
-Khi chạy, `OrderPricingService` gọi phương thức trên `TaxRateProvider`; Spring tiêm bean `RemoteTaxRateAdapter` làm implementation. Nhưng mã nguồn của `orders` chỉ biết interface trong module của mình, không import `RemoteTaxRateAdapter`. Vì thế, lời gọi runtime đi từ `orders` sang adapter, trong khi dependency kiến trúc đi từ `taxintegration` về `orders`.
+At runtime, `OrderPricingService` invokes the method on `TaxRateProvider`; Spring injects the `RemoteTaxRateAdapter` bean as the implementation. However, `orders`'s source code only knows the interface inside its own module and does not import `RemoteTaxRateAdapter`. Therefore, the runtime call flows from `orders` to the adapter, while the architectural dependency goes from `taxintegration` back to `orders`.
 
-Đây là dependency inversion: mô-đun nghiệp vụ định nghĩa abstraction mà nó cần; adapter phụ thuộc vào abstraction đó và cung cấp implementation. Trong ứng dụng Spring Boot, component scan hoặc cấu hình bean phải đăng ký adapter để Spring phân giải port. `ApplicationModules.verify()` kiểm tra quan hệ mô-đun, còn integration test cần xác nhận bean implementation thực sự được tiêm và hoạt động.
+This is dependency inversion: the business module defines the abstraction it needs; the adapter depends on that abstraction and provides the implementation. In a Spring Boot application, component scanning or bean configuration must register the adapter so Spring can resolve the port. `ApplicationModules.verify()` verifies module relationships, while integration tests should verify that the implementation bean is actually injected and works.
 
-## 4. Chọn event hay port?
+## 4. Choosing an Event or a Port?
 
-Hai kỹ thuật có mục đích khác nhau. Chọn dựa trên cách nghiệp vụ cần giao tiếp:
+The two techniques serve different purposes. Choose based on how the business domain needs to communicate:
 
-| Tiêu chí | Event | Port |
+| Criterion | Event | Port |
 |---|---|---|
-| Ý nghĩa | Thông báo một sự kiện đã xảy ra | Yêu cầu một khả năng hoặc kết quả |
-| Mô-đun sở hữu hợp đồng | Mô-đun phát sự kiện | Mô-đun cần khả năng đó |
-| Dependency tĩnh điển hình | Listener → module sở hữu event | Adapter → module sở hữu port |
-| Luồng runtime | Publisher phát, listener xử lý | Consumer gọi interface, adapter thực thi |
-| Kết quả trả về ngay | Không phải mục tiêu chính | Có thể trả kết quả đồng bộ |
-| Ví dụ | `OrderCompleted` để inventory cập nhật | `TaxRateProvider` để orders tính thuế |
+| Meaning | Announce that an event happened | Request a capability or result |
+| Contract-owning module | Event-publishing module | Module needing the capability |
+| Typical static dependency | Listener → event-owning module | Adapter → port-owning module |
+| Runtime flow | Publisher emits, listener handles | Consumer invokes interface, adapter executes |
+| Immediate return result | Not the primary goal | Can return a synchronous result |
+| Example | `OrderCompleted` for inventory to update | `TaxRateProvider` for orders to calculate tax |
 
-Hãy dùng event khi consumer chỉ cần phản ứng với sự kiện và publisher không cần biết kết quả xử lý của consumer. Hãy dùng port khi use case cần gọi một khả năng, truyền tham số và nhận kết quả theo hợp đồng rõ ràng.
+Use an event when consumers only need to react to an occurrence and the publisher does not need to know the consumers' processing results. Use a port when a use case needs to invoke a capability, pass arguments, and receive a result according to an explicit contract.
 
-Không nên dùng event để thay một truy vấn đồng bộ cần kết quả ngay. Ngược lại, cũng không nên tạo port và adapter chỉ để thông báo cho một mô-đun rằng sự kiện đã xảy ra nếu listener event đã đáp ứng yêu cầu. Mỗi abstraction bổ sung đều cần có chủ sở hữu và mục đích nghiệp vụ rõ ràng.
+Do not use events to replace a synchronous query that needs an immediate result. Conversely, do not create a port and adapter just to notify a module that an event occurred if an event listener already satisfies the requirement. Every additional abstraction should have a clear owner and business purpose.
 
-## 5. Những điều kiện để module graph vẫn là DAG
+## 5. Conditions for Keeping the Module Graph a DAG
 
-Đảo chiều một cạnh chỉ có ích khi không tạo ra cạnh ngược ở nơi khác. Trước khi hoàn tất refactor, hãy kiểm tra các điều kiện:
+Inverting an edge only helps if it does not introduce a reverse edge elsewhere. Before wrapping up a refactoring, verify these conditions:
 
-1. Event contract được đặt trong API công khai hoặc Named Interface của mô-đun publisher.
-2. Listener chỉ tham chiếu event contract, không truy cập service, repository hoặc entity nội bộ của publisher.
-3. Port được đặt trong mô-đun sở hữu nhu cầu; adapter phụ thuộc vào port đó.
-4. Mô-đun sở hữu port không import implementation hoặc package của adapter.
-5. `allowedDependencies` chỉ cho phép Named Interface hoặc mô-đun thực sự cần dùng.
-6. Toàn bộ module graph không có đường phụ thuộc quay lại node ban đầu.
+1. The event contract is placed in the publisher module's public API or Named Interface.
+2. Listeners reference only the event contract and do not access internal services, repositories, or entities of the publisher.
+3. The port is placed in the module owning the need; the adapter depends on that port.
+4. The port-owning module does not import the adapter's implementation or packages.
+5. `allowedDependencies` permits only the Named Interfaces or modules genuinely needed.
+6. The entire module graph contains no dependency path returning to the starting node.
 
-Một lỗi thường gặp là đặt interface trong module adapter rồi để module nghiệp vụ import interface đó. Khi ấy dependency vẫn đi từ nghiệp vụ tới adapter, nên chưa đạt mục tiêu đảo chiều. Một lỗi khác là port được đặt đúng trong `orders`, nhưng `orders` lại import một class cấu hình từ `taxintegration`; cạnh ngược này có thể tái tạo chu trình.
+A common mistake is placing the interface in the adapter module and letting the business module import it. In that case, the dependency still points from business to adapter, so inversion was not achieved. Another mistake is placing the port properly in `orders`, yet `orders` imports a configuration class from `taxintegration`; that reverse edge can recreate the cycle.
 
-## 6. Kiểm chứng bằng Spring Modulith
+## 6. Verifying with Spring Modulith
 
-Sau khi thay đổi event hoặc port, tạo bài kiểm tra kiến trúc:
+After switching to events or ports, write an architecture test:
 
 ```java
 package com.acme.shop;
@@ -259,20 +259,20 @@ class ModularityTests {
 }
 ```
 
-`verify()` kiểm tra dependency graph và các quy tắc boundary, bao gồm quyền truy cập API và chu trình mô-đun. Nếu test thất bại, đọc đường đi của chu trình, xác định từng cạnh được tạo ra bởi kiểu nào hoặc package nào, rồi kiểm tra xem hợp đồng có được đặt đúng module sở hữu không.
+`verify()` checks the dependency graph and boundary rules, including API access permissions and module cycles. If the test fails, read the cycle path, identify which type or package creates each edge, and verify whether contracts reside in the right owning module.
 
-Với event, bổ sung integration test phát event và xác nhận listener xử lý đúng. Với port, bổ sung integration test khởi động Spring context và xác nhận adapter được tiêm vào service. Hai loại kiểm tra bổ sung cho nhau: kiểm tra kiến trúc xác nhận chiều phụ thuộc, integration test xác nhận wiring và hành vi runtime.
+For events, add integration tests that publish the event and assert the listener handles it properly. For ports, add integration tests that boot the Spring context and verify the adapter is injected into the service. The two kinds of tests complement each other: architecture tests verify dependency directions, while integration tests verify wiring and runtime behavior.
 
-## 7. Bài tập tự kiểm tra
+## 7. Self-Check Exercise
 
-Với `orders`, `inventory` và `taxintegration`, hãy đánh giá các tình huống:
+With `orders`, `inventory`, and `taxintegration`, evaluate these scenarios:
 
-| Tình huống | Cạnh kiến trúc | Kết quả |
+| Scenario | Architectural edge | Result |
 |---|---|---|
-| `orders` publish `OrderCompleted`; listener ở `inventory` tham chiếu event contract của `orders` | `inventory → orders` | Không tạo cạnh `orders → inventory` chỉ từ việc publish |
-| `orders` tiêm trực tiếp `InventoryService` và `inventory` tham chiếu `OrderService` | `orders ↔ inventory` | Có chu trình |
-| `orders` khai báo `TaxRateProvider`; adapter ở `taxintegration` triển khai port | `taxintegration → orders` | Dependency được đảo chiều qua abstraction |
-| Interface `TaxRateProvider` đặt trong `taxintegration`, `orders` import interface đó | `orders → taxintegration` | Chưa đảo chiều dependency |
-| Adapter triển khai port nhưng `orders` cũng import class adapter | `taxintegration → orders` và `orders → taxintegration` | Chu trình được tạo lại |
+| `orders` publishes `OrderCompleted`; a listener in `inventory` references `orders`'s event contract | `inventory → orders` | Does not create an `orders → inventory` edge merely from publishing |
+| `orders` directly injects `InventoryService` and `inventory` references `OrderService` | `orders ↔ inventory` | Contains a cycle |
+| `orders` declares `TaxRateProvider`; an adapter in `taxintegration` implements the port | `taxintegration → orders` | Dependency is inverted through the abstraction |
+| The `TaxRateProvider` interface lives in `taxintegration`, and `orders` imports it | `orders → taxintegration` | Dependency is not inverted yet |
+| The adapter implements the port, but `orders` also imports the adapter class | `taxintegration → orders` and `orders → taxintegration` | Cycle is recreated |
 
-Hãy chọn một quan hệ trực tiếp giữa hai mô-đun trong ứng dụng mẫu. Nếu đó là thông báo một chiều, chuyển sang event; nếu đó là yêu cầu cần kết quả, thử chuyển sang port. Sau đó vẽ lại module graph, kiểm tra chiều cạnh, chạy `ApplicationModules.verify()` và viết integration test phù hợp. Mục tiêu là giữ được hợp đồng ở đúng module sở hữu và tạo ra một đồ thị không có chu trình.
+Pick a direct relationship between two modules in a sample application. If it is a one-way notification, convert it to an event; if it is a request needing a result, try converting it to a port. Then redraw the module graph, verify edge directions, run `ApplicationModules.verify()`, and write appropriate integration tests. The goal is to keep contracts in the rightful owning module and produce an acyclic graph.

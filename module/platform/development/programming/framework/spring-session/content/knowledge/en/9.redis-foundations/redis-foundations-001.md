@@ -1,28 +1,28 @@
-# Spring Session Data Redis và đường đi từ yêu cầu đến dữ liệu trong Redis
+# Spring Session Data Redis and the Path from Request to Data in Redis
 
-Spring Session Data Redis cho phép ứng dụng Spring lưu trạng thái `HttpSession` trong Redis thay vì chỉ giữ session trong bộ nhớ của một Servlet container. Khi nhiều instance cùng kết nối tới một Redis dùng chung, mỗi instance có thể đọc và cập nhật phiên tương ứng với cookie session ID của trình duyệt. Điều này giúp người dùng tiếp tục phiên làm việc khi load balancer chuyển request giữa các instance.
+Spring Session Data Redis allows a Spring application to store `HttpSession` state in Redis instead of keeping sessions only in the memory of a single Servlet container. When multiple instances connect to a shared Redis, each instance can read and update the session corresponding to the browser's session ID cookie. This allows users to continue their session seamlessly when a load balancer routes requests across instances.
 
-Để hiểu cách tích hợp, cần theo dõi trọn đường đi của một request: trình duyệt gửi cookie, `SessionRepositoryFilter` đọc session ID, repository tìm dữ liệu trong Redis, mã ứng dụng thao tác với `HttpSession`, rồi Spring Session lưu thay đổi và cập nhật thời hạn. Redis là kho lưu trữ phía máy chủ; cookie chỉ mang định danh để tìm phiên.
+To understand how the integration works, you need to trace the full path of a request: the browser sends a cookie, `SessionRepositoryFilter` reads the session ID, the repository looks up the data in Redis, application code interacts with `HttpSession`, and then Spring Session saves changes and updates the expiration. Redis is the server-side store; the cookie only carries the identifier used to look up the session.
 
-## 1. Các thành phần tham gia
+## 1. Participating Components
 
-Một ứng dụng Spring Session Data Redis thường có các thành phần sau:
+A Spring Session Data Redis application typically includes the following components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Trình duyệt và cookie | Giữ session ID và gửi lại trong request tiếp theo |
-| `SessionRepositoryFilter` | Bọc request/response để API Servlet sử dụng session do Spring Session quản lý |
-| `HttpSessionIdResolver` | Đọc session ID từ cookie hoặc header và ghi/xóa ID trên response |
-| `SessionRepository` | Cung cấp API tạo, tìm, lưu và xóa session |
-| Redis repository implementation | Chuyển thao tác session thành thao tác đọc/ghi dữ liệu trong Redis |
-| `RedisConnectionFactory` | Cung cấp kết nối Redis cho Spring Data Redis và repository |
-| Redis server/cluster | Lưu dữ liệu phiên và các cấu trúc hỗ trợ thời hạn, chỉ mục hoặc sự kiện tùy repository |
+| Browser and cookie | Holds the session ID and sends it back on subsequent requests |
+| `SessionRepositoryFilter` | Wraps the request/response so Servlet APIs use sessions managed by Spring Session |
+| `HttpSessionIdResolver` | Reads the session ID from a cookie or header and writes/clears the ID on the response |
+| `SessionRepository` | Provides the API to create, find, save, and delete sessions |
+| Redis repository implementation | Translates session operations into read/write operations on data in Redis |
+| `RedisConnectionFactory` | Provides Redis connections for Spring Data Redis and the repository |
+| Redis server/cluster | Stores session data and auxiliary structures for expiration, indexing, or events depending on the repository |
 
-Ứng dụng thường tiếp tục dùng `HttpServletRequest.getSession()`, `HttpSession.getAttribute()` và `HttpSession.setAttribute()`. Repository phía dưới có thể thay đổi mà phần lớn controller không cần biết dữ liệu nằm trong Redis.
+The application typically continues to use `HttpServletRequest.getSession()`, `HttpSession.getAttribute()`, and `HttpSession.setAttribute()`. The underlying repository can change without most controllers needing to know that the data resides in Redis.
 
-## 2. Thêm dependency và cấu hình kết nối Redis
+## 2. Adding Dependencies and Configuring the Redis Connection
 
-Với ứng dụng Maven dùng Spring Boot, cần dependency Spring Session Data Redis và Spring Data Redis. Phiên bản thư viện nên được quản lý bởi Spring Boot dependency management hoặc BOM tương thích của dự án.
+For a Maven application using Spring Boot, you need the Spring Session Data Redis and Spring Data Redis dependencies. Library versions should be managed by Spring Boot dependency management or the project's compatible BOM.
 
 ```xml
 <dependencies>
@@ -38,7 +38,7 @@ Với ứng dụng Maven dùng Spring Boot, cần dependency Spring Session Data
 </dependencies>
 ```
 
-Trong Spring Boot, cấu hình kết nối và session có thể đặt trong `application.yml`:
+In Spring Boot, connection and session configuration can be placed in `application.yml`:
 
 ```yaml
 spring:
@@ -55,11 +55,11 @@ spring:
       namespace: storefront:sessions
 ```
 
-`spring.data.redis.*` cấu hình kết nối Redis của Spring Data Redis. `spring.session.timeout` đặt idle timeout mặc định cho session. `spring.session.redis.namespace` xác định tiền tố namespace để phân tách dữ liệu phiên của ứng dụng hoặc môi trường trong cùng Redis. Không ghi password trực tiếp vào source control; dùng secret manager hoặc biến môi trường. Với production, cấu hình TLS, xác thực, network policy và quyền truy cập Redis theo môi trường triển khai.
+`spring.data.redis.*` configures the Redis connection for Spring Data Redis. `spring.session.timeout` sets the default idle timeout for sessions. `spring.session.redis.namespace` defines the namespace prefix to isolate session data for an application or environment within the same Redis. Never commit passwords directly to source control; use a secret manager or environment variables. For production, configure TLS, authentication, network policies, and Redis access permissions according to the deployment environment.
 
-Spring Boot có thể tự cấu hình Redis connection factory và Spring Session repository khi các dependency phù hợp có mặt. Cơ chế cụ thể phụ thuộc phiên bản Spring Boot và Spring Session. Hãy kiểm tra auto-configuration và bean thực tế của ứng dụng để biết repository nào được tạo.
+Spring Boot can auto-configure the Redis connection factory and Spring Session repository when the appropriate dependencies are present. The exact mechanism depends on the Spring Boot and Spring Session versions. Check your application's auto-configuration and actual beans to see which repository is created.
 
-Nếu cấu hình Java tường minh, có thể bật tích hợp Servlet bằng annotation:
+If using explicit Java configuration, you can enable Servlet integration with an annotation:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -68,55 +68,55 @@ import org.springframework.session.data.redis.config.annotation.web.http.EnableR
 @Configuration
 @EnableRedisHttpSession(maxInactiveIntervalInSeconds = 1800)
 class RedisSessionConfiguration {
-    // RedisConnectionFactory phải có trong application context.
+    // RedisConnectionFactory must be present in the application context.
 }
 ```
 
-Ví dụ annotation đặt idle timeout 30 phút. Chọn một cơ chế cấu hình phù hợp với ứng dụng: auto-configuration của Spring Boot hoặc cấu hình Java tường minh. Không vô tình đăng ký hai `SessionRepositoryFilter` hay hai repository cạnh tranh nhau.
+The example annotation sets a 30-minute idle timeout. Choose one configuration mechanism appropriate for your application: Spring Boot auto-configuration or explicit Java configuration. Do not accidentally register two `SessionRepositoryFilter` beans or two competing repositories.
 
-## 3. Đường đi của request từ trình duyệt đến Redis
+## 3. Request Flow from Browser to Redis
 
-Khi người dùng gửi request kèm cookie session, luồng khái quát như sau:
+When a user sends a request with a session cookie, the high-level flow is as follows:
 
 ```mermaid
 sequenceDiagram
-    participant Browser as Trình duyệt
+    participant Browser as Browser
     participant Filter as SessionRepositoryFilter
     participant Resolver as HttpSessionIdResolver
     participant Repo as Spring Session Redis Repository
     participant Redis as Redis
     participant App as Spring Security / Controller
 
-    Browser->>Filter: HTTP request + cookie SESSION
-    Filter->>Resolver: Đọc session ID
+    Browser->>Filter: HTTP request + SESSION cookie
+    Filter->>Resolver: Read session ID
     Resolver-->>Filter: sessionId
     Filter->>Repo: findById(sessionId)
-    Repo->>Redis: Đọc dữ liệu phiên
-    Redis-->>Repo: Metadata và session attributes
-    Repo-->>Filter: Session hoặc không tìm thấy
-    Filter->>App: Request/response đã được bọc
+    Repo->>Redis: Read session data
+    Redis-->>Repo: Metadata and session attributes
+    Repo-->>Filter: Session or not found
+    Filter->>App: Wrapped request/response
     App->>App: getSession(), getAttribute(), setAttribute()
-    App-->>Filter: Hoàn tất filter chain
-    Filter->>Repo: Lưu thay đổi / xóa session
-    Repo->>Redis: Ghi dữ liệu và cập nhật expiration
-    Filter-->>Browser: Response + cookie nếu cần
+    App-->>Filter: Complete filter chain
+    Filter->>Repo: Save changes / delete session
+    Repo->>Redis: Write data and update expiration
+    Filter-->>Browser: Response + cookie if needed
 ```
 
-Các bước quan trọng:
+Key steps:
 
-1. **Trình duyệt gửi cookie:** cookie chứa session ID, thường có tên `SESSION` theo cấu hình Spring Session mặc định. Tên cookie có thể được tùy chỉnh.
-2. **Filter đọc ID:** `SessionRepositoryFilter` dùng `HttpSessionIdResolver` để lấy ID từ cookie hoặc header.
-3. **Repository tìm session:** filter yêu cầu repository tìm session theo ID. Repository chuyển yêu cầu thành thao tác Redis.
-4. **Request được bọc:** nếu tìm thấy session, ứng dụng nhìn thấy một `HttpSession` đại diện cho session lưu trong Redis. Nếu không tìm thấy, `getSession(false)` trả `null`; `getSession()` có thể tạo session mới.
-5. **Mã ứng dụng thao tác:** controller hoặc Spring Security đọc/ghi session thông qua Servlet API.
-6. **Lưu thay đổi:** khi request hoàn tất theo cơ chế flush/save, repository ghi metadata và attributes vào Redis, đồng thời cập nhật thời hạn.
-7. **Response trả về:** nếu tạo hoặc thay đổi session ID, resolver ghi cookie phù hợp vào response.
+1. **Browser sends the cookie:** The cookie contains the session ID, typically named `SESSION` under Spring Session's default configuration. The cookie name can be customized.
+2. **Filter reads the ID:** `SessionRepositoryFilter` uses `HttpSessionIdResolver` to extract the ID from a cookie or header.
+3. **Repository looks up the session:** The filter asks the repository to find the session by ID. The repository translates this request into Redis operations.
+4. **Request is wrapped:** If the session is found, the application sees an `HttpSession` representing the session stored in Redis. If not found, `getSession(false)` returns `null`; `getSession()` can create a new session.
+5. **Application code operates:** Controllers or Spring Security read/write the session via the Servlet API.
+6. **Changes are saved:** When the request completes according to the flush/save mechanism, the repository writes metadata and attributes to Redis while updating the expiration.
+7. **Response is returned:** If a session ID was created or changed, the resolver writes the appropriate cookie to the response.
 
-Nếu ứng dụng không gọi `getSession()` hoặc không có thành phần nào cần session, request có thể không tạo session mới. Đây là lý do nên dùng `getSession(false)` cho endpoint chỉ kiểm tra trạng thái để tránh tạo session rỗng ngoài ý muốn.
+If the application does not call `getSession()` or no component requires a session, the request may not create a new session. This is why you should use `getSession(false)` for status-check endpoints to avoid creating empty sessions unintentionally.
 
-## 4. Ví dụ đọc và ghi session trong controller
+## 4. Example of Reading and Writing a Session in a Controller
 
-Controller không cần gọi Redis trực tiếp. Nó thao tác qua `HttpSession`, còn Spring Session đảm nhiệm lưu trữ:
+A controller does not need to call Redis directly. It interacts through `HttpSession`, while Spring Session handles storage:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -153,40 +153,40 @@ class ShoppingSessionController {
 }
 ```
 
-Request đầu tiên tạo session và ghi `cartId`. Trình duyệt nhận cookie chứa session ID. Request kế tiếp gửi cookie đó; filter nạp session từ Redis và controller đọc lại `cartId`. Nếu load balancer chuyển request thứ hai sang instance khác, instance đó vẫn có thể đọc cùng dữ liệu vì repository dùng chung.
+The first request creates a session and writes `cartId`. The browser receives a cookie containing the session ID. The next request sends that cookie; the filter loads the session from Redis and the controller reads `cartId` back. If the load balancer routes the second request to another instance, that instance can still read the same data because the repository is shared.
 
-Trong ứng dụng thực tế, không nên lưu thông tin nhạy cảm hoặc object lớn trong session. Ví dụ trên chỉ minh họa một định danh giỏ hàng. Dữ liệu nghiệp vụ quan trọng nên nằm trong cơ sở dữ liệu nghiệp vụ; session chỉ nên giữ thông tin cần thiết để liên kết request với trạng thái người dùng.
+In real-world applications, avoid storing sensitive information or large objects in the session. The example above only illustrates a cart identifier. Important business data should live in the business database; the session should only hold the information needed to associate requests with user state.
 
-## 5. Dữ liệu session được tổ chức trong Redis
+## 5. How Session Data Is Organized in Redis
 
-Spring Session không lưu nguyên một đối tượng Java trong một biến Redis đơn giản. Repository chuyển metadata và session attributes thành các cấu trúc dữ liệu Redis phù hợp với implementation. Repository có thể duy trì thêm cấu trúc phục vụ expiration, tra cứu principal hoặc phát sự kiện.
+Spring Session does not store an entire Java object in a single simple Redis variable. The repository converts metadata and session attributes into Redis data structures appropriate for the implementation. The repository may maintain additional structures for expiration, principal lookups, or event publishing.
 
-Ở mức logic, dữ liệu phiên bao gồm:
+Logically, session data includes:
 
-- **Session ID:** khóa định danh để tìm phiên.
-- **Creation time:** thời điểm tạo phiên.
-- **Last accessed time:** lần truy cập cuối được ghi nhận.
-- **Max inactive interval:** idle timeout của phiên.
-- **Session attributes:** các cặp tên/giá trị do ứng dụng hoặc Spring Security lưu.
-- **Expiration metadata:** thông tin giúp repository xác định phiên hết hạn và dọn dữ liệu.
+- **Session ID:** The identifier key used to look up the session.
+- **Creation time:** The timestamp when the session was created.
+- **Last accessed time:** The last recorded access timestamp.
+- **Max inactive interval:** The idle timeout of the session.
+- **Session attributes:** Name/value pairs stored by the application or Spring Security.
+- **Expiration metadata:** Information that helps the repository identify expired sessions and clean up data.
 
-Namespace giúp nhóm các key của ứng dụng. Ví dụ `storefront:sessions` là namespace do ứng dụng đặt; tên key và cách chia cấu trúc cụ thể do phiên bản repository quản lý. Không xây logic nghiệp vụ dựa trên tên key nội bộ, vì cấu trúc lưu trữ có thể thay đổi giữa các phiên bản Spring Session.
+A namespace groups an application's keys. For example, `storefront:sessions` is a namespace set by the application; exact key names and structural partitioning are managed by the repository implementation version. Do not build business logic around internal key names, because the storage layout may change across Spring Session versions.
 
-Với repository hỗ trợ chỉ mục như `RedisIndexedSessionRepository`, Spring Session có thể duy trì thêm chỉ mục principal để tìm các phiên theo người dùng. Nếu ứng dụng cần tra cứu theo principal, phải chọn indexed repository và bảo đảm principal được resolver xác định. Repository lưu session cơ bản không mặc nhiên hỗ trợ mọi thao tác tra cứu chỉ mục.
+With an index-supporting repository such as `RedisIndexedSessionRepository`, Spring Session can maintain an additional principal index to look up sessions by user. If the application needs to query by principal, you must choose an indexed repository and ensure the principal is resolved by the resolver. Basic session repositories do not inherently support all index lookup operations.
 
-## 6. TTL và hết hạn phiên trong Redis
+## 6. TTL and Session Expiration in Redis
 
-TTL (time to live) là thời gian một key còn được Redis giữ trước khi hết hạn. Trong Spring Session, idle timeout được dùng để xác định khi nào session không còn hợp lệ. Repository Redis quản lý expiration metadata và TTL phù hợp để dữ liệu hết hạn được xử lý.
+TTL (time to live) is the duration a key is retained by Redis before expiring. In Spring Session, the idle timeout is used to determine when a session is no longer valid. The Redis repository manages expiration metadata and appropriate TTLs so that expired data is handled properly.
 
-Khi request hợp lệ sử dụng session, `lastAccessedTime` được cập nhật. Deadline inactivity được tính lại dựa trên `maxInactiveInterval`. Repository cập nhật expiration tương ứng khi lưu session. Khi không có request trong thời gian timeout, session hết hạn về mặt logic và Redis/repository có thể dọn dữ liệu theo cơ chế expiration.
+When a valid request uses the session, `lastAccessedTime` is updated. The inactivity deadline is recalculated based on `maxInactiveInterval`. The repository updates the corresponding expiration when saving the session. When there are no requests within the timeout period, the session expires logically and Redis/the repository can clean up the data according to the expiration mechanism.
 
-Không nên giả định rằng mọi key hỗ trợ một session đều có cùng TTL hoặc bị xóa vật lý cùng một thời điểm. Một số implementation duy trì key phụ để hỗ trợ phát hiện và phát sự kiện hết hạn. Repository có thể cần xử lý sự kiện expiration để dọn các cấu trúc liên quan. Vì vậy, dữ liệu phụ có thể còn xuất hiện trong Redis trong một khoảng thời gian sau khi session không còn hợp lệ.
+Do not assume that all keys supporting a session share the same TTL or are physically deleted at the exact same moment. Some implementations maintain auxiliary keys to support detecting and publishing expiration events. The repository may need to handle expiration events to clean up related structures. Therefore, auxiliary data may still appear in Redis for some time after the session becomes invalid.
 
-Idle timeout khác absolute timeout. Nếu người dùng gửi request đều đặn, idle timeout được làm mới và session có thể sống lâu hơn khoảng timeout ban đầu. Nếu nghiệp vụ yêu cầu giới hạn tổng tuổi đăng nhập, ứng dụng phải triển khai absolute timeout riêng dựa trên `creationTime` hoặc timestamp xác thực.
+Idle timeout differs from absolute timeout. If a user sends requests regularly, the idle timeout is refreshed and the session can live longer than the initial timeout interval. If business requirements demand a cap on total login age, the application must implement a separate absolute timeout based on `creationTime` or an authentication timestamp.
 
-## 7. Kiểm tra Redis khi vận hành
+## 7. Inspecting Redis in Operations
 
-Có thể dùng `redis-cli` để kiểm tra kết nối và quan sát dữ liệu ở mức vận hành. Ví dụ:
+You can use `redis-cli` to verify connectivity and inspect data at an operational level. For example:
 
 ```text
 PING
@@ -195,112 +195,112 @@ INFO memory
 SCAN 0 MATCH 'storefront:sessions:*' COUNT 100
 ```
 
-`PING` kiểm tra Redis phản hồi; `INFO` cung cấp thông tin server và bộ nhớ; `SCAN` duyệt key theo từng đợt để kiểm tra namespace. Trong production, tránh dùng `KEYS *` vì lệnh này có thể chặn Redis khi có lượng key lớn. Cũng không truy vấn hoặc in toàn bộ session attributes vào terminal/log vì chúng có thể chứa dữ liệu xác thực.
+`PING` checks whether Redis responds; `INFO` provides server and memory details; `SCAN` iterates through keys in batches to inspect a namespace. In production, avoid using `KEYS *` because it can block Redis when there is a large number of keys. Also do not query or print all session attributes to terminals/logs because they may contain authentication data.
 
-Khi đã xác định một key cụ thể qua công cụ vận hành được phép, có thể dùng `TYPE` hoặc `TTL` để hiểu loại dữ liệu và thời hạn của key đó. Kết quả TTL cần được diễn giải theo đúng cấu trúc repository; không kết luận session còn hợp lệ chỉ vì một key phụ vẫn tồn tại. Cách kiểm tra đáng tin cậy cho trạng thái session là dùng API Spring Session hoặc thực hiện request thử nghiệm có cookie phù hợp.
+Once a specific key is identified via authorized operational tooling, you can use `TYPE` or `TTL` to understand the data type and remaining lifetime of that key. TTL results must be interpreted according to the specific repository structure; do not conclude a session is still valid merely because an auxiliary key still exists. The reliable way to check session state is through the Spring Session API or by making a test request with the appropriate cookie.
 
-Các chỉ số nên theo dõi gồm:
+Metrics to monitor include:
 
-- Redis availability, connection pool usage, timeout và latency.
-- Memory usage, eviction count và số lượng key theo namespace.
-- Tỷ lệ request không tìm thấy session hoặc tạo session mới bất thường.
-- Lỗi serialization/deserialization và lỗi ghi session.
-- Tỷ lệ timeout, failover và reconnect của Redis client.
-- Số session active/expired nếu repository hoặc hệ thống metrics cung cấp chỉ số phù hợp.
+- Redis availability, connection pool usage, timeouts, and latency.
+- Memory usage, eviction count, and key count per namespace.
+- Rates of requests failing to find a session or unexpectedly creating new sessions.
+- Serialization/deserialization errors and session write errors.
+- Redis client timeout, failover, and reconnect rates.
+- Active/expired session counts if the repository or metrics system provides suitable metrics.
 
-Không đưa session ID thô vào metrics label vì tạo cardinality lớn và làm lộ credential. Hãy dùng metric tổng hợp theo ứng dụng, môi trường hoặc loại kết quả.
+Do not include raw session IDs in metrics labels, as this causes high cardinality and exposes credentials. Use aggregated metrics by application, environment, or outcome type.
 
-## 8. Lưu ý về serialization của session attributes
+## 8. Serialization Considerations for Session Attributes
 
-Redis lưu dữ liệu dưới dạng byte/string và cấu trúc dữ liệu, vì vậy session attributes phải được chuyển đổi bằng serializer của repository. Khả năng lưu một object Java phụ thuộc serializer được cấu hình và phiên bản thư viện.
+Redis stores data as bytes/strings and data structures, so session attributes must be converted by the repository's serializer. Whether a Java object can be stored depends on the configured serializer and library versions.
 
-Nếu dùng serializer dựa trên Java serialization, thuộc tính thường cần triển khai `Serializable` và các lớp phải tương thích khi deserialize. Nếu dùng JSON hoặc serializer khác, kiểu dữ liệu phải phù hợp với serializer và cần quản lý schema/version cẩn thận. Tránh lưu:
+If using a serializer based on Java serialization, attributes generally need to implement `Serializable` and classes must remain compatible during deserialization. If using JSON or another serializer, data types must fit the serializer and schema/version changes must be managed carefully. Avoid storing:
 
-- `HttpServletRequest`, `HttpServletResponse` hoặc đối tượng gắn với request.
-- Socket, stream, file handle, connection hoặc tài nguyên đang mở.
-- Object lớn, object có đồ thị tham chiếu phức tạp hoặc dữ liệu thay đổi liên tục.
-- Class nội bộ thay đổi thường xuyên mà không có kế hoạch tương thích khi rolling deployment.
+- `HttpServletRequest`, `HttpServletResponse`, or request-bound objects.
+- Sockets, streams, file handles, connections, or open resources.
+- Large objects, objects with complex reference graphs, or data that mutates continuously.
+- Internal classes that change frequently without a compatibility plan for rolling deployments.
 
-Nên lưu các giá trị nhỏ, ổn định như user ID, cart ID, locale hoặc metadata cần thiết. Với dữ liệu có thể thay đổi độc lập, lưu trong database nghiệp vụ và chỉ giữ khóa tham chiếu trong session.
+Store small, stable values such as user ID, cart ID, locale, or essential metadata. For data that can change independently, store it in the business database and keep only a reference key in the session.
 
-Khi triển khai phiên bản ứng dụng mới trong lúc các session cũ vẫn tồn tại, serializer và model phải có khả năng đọc dữ liệu được ghi bởi phiên bản trước trong khoảng thời gian rolling deployment. Nếu thay đổi class hoặc format không tương thích, cần kế hoạch hết hạn/migrate session hoặc dùng định dạng dữ liệu có version.
+When deploying a new application version while old sessions still exist, the serializer and model must be able to read data written by the previous version during the rolling deployment window. If an incompatible class or format change is introduced, plan for session expiration/migration or use a versioned data format.
 
-## 9. Vận hành Redis cho session dùng chung
+## 9. Operating Redis for Shared Sessions
 
-Redis trở thành một dependency quan trọng đối với luồng xác thực và trạng thái người dùng. Nếu Redis không khả dụng, ứng dụng có thể không nạp hoặc lưu session. Cần thiết kế Redis như một dịch vụ production có giám sát, capacity và phương án phục hồi.
+Redis becomes a critical dependency for authentication flows and user state. If Redis is unavailable, the application may be unable to load or save sessions. Design Redis as a production service with monitoring, capacity planning, and recovery procedures.
 
-### Availability và kết nối
+### Availability and Connectivity
 
-- Dùng Redis deployment có HA phù hợp, ví dụ managed Redis, Sentinel hoặc Redis Cluster theo yêu cầu hạ tầng.
-- Cấu hình timeout kết nối/command và connection pool hợp lý; tránh để request web chờ Redis quá lâu.
-- Dùng TLS và xác thực khi kết nối qua mạng không tin cậy.
-- Giới hạn quyền Redis của ứng dụng vào database/namespace và command cần thiết theo khả năng nền tảng.
-- Kiểm thử hành vi ứng dụng khi Redis restart, failover, network partition hoặc connection pool cạn.
+- Use a Redis deployment with appropriate HA, such as managed Redis, Sentinel, or Redis Cluster depending on infrastructure requirements.
+- Configure reasonable connection/command timeouts and connection pools; avoid letting web requests wait too long on Redis.
+- Use TLS and authentication when connecting over untrusted networks.
+- Restrict the application's Redis permissions to the necessary database/namespace and commands according to platform capabilities.
+- Test application behavior during Redis restarts, failovers, network partitions, or connection pool exhaustion.
 
-### Memory và eviction
+### Memory and Eviction
 
-Session là dữ liệu phục vụ xác thực và trạng thái người dùng. Nếu Redis chạm `maxmemory` và eviction policy loại bỏ key session trước thời hạn, người dùng có thể bị đăng xuất bất ngờ. Hãy ước lượng dung lượng dựa trên số session đồng thời, kích thước attributes và thời gian lưu; đặt cảnh báo memory headroom và eviction.
+Sessions are data supporting authentication and user state. If Redis hits `maxmemory` and the eviction policy removes session keys prematurely, users can be logged out unexpectedly. Estimate capacity based on concurrent session counts, attribute sizes, and retention times; set alerts on memory headroom and evictions.
 
-Không dùng chung Redis session với workload có thể làm eviction session ngoài dự kiến nếu chưa đánh giá chính sách bộ nhớ. Tách instance, cluster, database hoặc ít nhất namespace theo yêu cầu cô lập và vận hành.
+Do not share session Redis with workloads that could cause unexpected session evictions without evaluating memory policies. Separate instances, clusters, databases, or at least namespaces according to isolation and operational requirements.
 
-### Persistence và phục hồi
+### Persistence and Recovery
 
-Tùy yêu cầu, Redis có thể dùng RDB snapshot, AOF hoặc dịch vụ managed có cơ chế backup/restore. Session thường có thể được tạo lại khi người dùng đăng nhập lại, nhưng mất toàn bộ session có thể gây đăng xuất diện rộng. Hãy xác định mức độ chấp nhận được, mục tiêu phục hồi và tác động tới người dùng. Không mặc định persistence của Redis thay thế backup/HA hoặc bảo đảm không mất dữ liệu.
+Depending on requirements, Redis can use RDB snapshots, AOF, or a managed service with backup/restore mechanisms. Sessions can typically be recreated when users log in again, but losing all sessions can cause widespread logouts. Define acceptable risk, recovery objectives, and user impact. Do not assume Redis persistence alone replaces backups/HA or guarantees zero data loss.
 
-## 10. Nhiều instance cùng dùng Redis
+## 10. Multiple Instances Sharing Redis
 
-Để session hoạt động nhất quán sau load balancer, mọi instance cần dùng:
+For sessions to work consistently behind a load balancer, all instances must use:
 
-- Cùng Redis deployment hoặc endpoint logic tương đương.
-- Cùng database/namespace và cách cấu hình repository.
-- Cùng cookie name, cookie path/domain, SameSite và cách resolver đọc ID.
-- Serializer tương thích và cùng quy tắc phiên bản dữ liệu.
-- Chính sách idle timeout, absolute timeout và bảo mật giống nhau.
+- The same Redis deployment or equivalent logical endpoint.
+- The same database/namespace and repository configuration.
+- The same cookie name, cookie path/domain, SameSite setting, and ID resolver strategy.
+- Compatible serializers and the same data versioning rules.
+- Identical idle timeout, absolute timeout, and security policies.
 
-Ví dụ, instance A tạo session và lưu `cartId` trong Redis. Request kế tiếp có thể tới instance B. B nhận cookie session ID, tìm cùng session trong Redis và đọc `cartId`. Nếu B trỏ sang Redis database hoặc namespace khác, repository không tìm thấy phiên và người dùng có thể bị xem như chưa đăng nhập.
+For example, instance A creates a session and stores `cartId` in Redis. The next request may arrive at instance B. B receives the session ID cookie, looks up the same session in Redis, and reads `cartId`. If B points to a different Redis database or namespace, the repository will not find the session and the user may be treated as unauthenticated.
 
-Sticky session ở load balancer không thay thế Redis dùng chung. Sticky session chỉ cố gắng giữ request trên một node; nó không bảo vệ dữ liệu khi node bị restart hoặc mất kết nối. Spring Session Data Redis giúp session không phụ thuộc vào bộ nhớ riêng của một instance.
+Sticky sessions at the load balancer do not replace shared Redis. Sticky sessions only attempt to keep requests on one node; they do not protect data when a node restarts or loses connectivity. Spring Session Data Redis keeps sessions independent of a single instance's local memory.
 
-## 11. Kiểm thử tích hợp đường đi đến Redis
+## 11. Integration Testing the Path to Redis
 
-Kiểm thử controller bằng mock session chỉ xác minh logic ứng dụng, không xác minh repository Redis. Nên có kiểm thử tích hợp dùng Redis thực tế, chẳng hạn Redis Testcontainers hoặc môi trường test riêng.
+Testing controllers with mock sessions only verifies application logic, not the Redis repository. You should have integration tests using a real Redis instance, such as Redis Testcontainers or a dedicated test environment.
 
-Một kịch bản kiểm thử có thể gồm:
+A test scenario might include:
 
-1. Khởi động ứng dụng với Spring Session Data Redis và Redis test instance.
-2. Gửi request tạo session và ghi một attribute.
-3. Lấy cookie session ID từ response.
-4. Gửi request tiếp theo với cookie đó; xác nhận attribute được đọc lại.
-5. Gửi request thứ hai qua instance khác dùng cùng Redis; xác nhận session vẫn được tìm thấy.
-6. Gọi `invalidate()` và xác nhận request sau không còn truy cập được session cũ.
-7. Đặt idle timeout ngắn trong test và xác nhận session hết hạn sau khoảng không hoạt động.
-8. Kiểm tra dữ liệu attributes có thể deserialize sau khi repository lưu và nạp lại.
-9. Kiểm thử lỗi Redis hoặc restart trong môi trường cô lập để xác định ứng dụng phản ứng thế nào.
+1. Start the application with Spring Session Data Redis and a Redis test instance.
+2. Send a request that creates a session and writes an attribute.
+3. Extract the session ID cookie from the response.
+4. Send a follow-up request with that cookie; verify the attribute is read back.
+5. Send a second request through another instance using the same Redis; verify the session is still found.
+6. Call `invalidate()` and verify subsequent requests can no longer access the old session.
+7. Set a short idle timeout in the test and verify the session expires after the inactivity period.
+8. Verify that attribute data can be deserialized after being saved and reloaded by the repository.
+9. Test Redis failures or restarts in an isolated environment to observe how the application responds.
 
-Không nên dùng `Thread.sleep()` dài để kiểm tra nhiều thời hạn. Có thể cấu hình timeout ngắn trong test, kiểm tra trạng thái qua repository và sử dụng clock/test abstraction khi kiểm tra logic absolute timeout. Test phải dọn dữ liệu namespace riêng sau khi chạy để không ảnh hưởng môi trường dùng chung.
+Avoid using long `Thread.sleep()` calls to test multiple timeouts. You can configure short timeouts in tests, inspect state via the repository, and use clock/test abstractions when testing absolute timeout logic. Tests must clean up their own namespace data after running so they do not affect shared environments.
 
-## 12. Lỗi thường gặp và hướng điều tra
+## 12. Common Issues and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Mỗi request tạo session mới | Cookie không được gửi, resolver sai hoặc Redis repository không tìm thấy ID | Kiểm tra `Set-Cookie`, request Cookie, cookie path/domain và repository |
-| Request chậm khi đọc session | Redis latency, connection pool cạn hoặc network timeout | Theo dõi latency, pool metrics, timeout và log Redis client |
-| Người dùng bị đăng xuất bất ngờ | Redis eviction, timeout ngắn, failover hoặc instance dùng namespace khác | Kiểm tra memory/eviction, session timeout và cấu hình giữa các instance |
-| Lỗi deserialize sau khi deploy | Class/serializer thay đổi không tương thích với session cũ | Kiểm tra stack trace, serializer và tương thích dữ liệu qua rolling deployment |
-| Session hết hạn nhưng key phụ còn | Repository có cấu trúc expiration/index phụ và cleanup chưa hoàn tất | Kiểm tra trạng thái qua API Spring Session; không kết luận từ một key riêng lẻ |
-| Redis đầy bộ nhớ | Session nhiều hoặc attributes quá lớn, workload dùng chung | Kiểm tra memory, số session, kích thước attribute và eviction policy |
-| Redis mất kết nối | Redis restart/failover, DNS/network hoặc credentials sai | Kiểm tra health, connection factory, TLS, authentication và retry policy |
-| Chỉ một số node không thấy session | Khác database, namespace, cookie serializer hoặc version dữ liệu | So sánh cấu hình và kiểm thử luân phiên request giữa các node |
+| Every request creates a new session | Cookie not sent, wrong resolver, or Redis repository cannot find the ID | Check `Set-Cookie`, request Cookie header, cookie path/domain, and repository |
+| Slow requests when reading session | Redis latency, exhausted connection pool, or network timeouts | Monitor latency, pool metrics, timeouts, and Redis client logs |
+| Users logged out unexpectedly | Redis eviction, short timeout, failover, or instances using different namespaces | Check memory/eviction, session timeout, and configuration across instances |
+| Deserialization errors after deploy | Incompatible class/serializer changes with existing sessions | Check stack traces, serializer, and data compatibility across rolling deployments |
+| Session expired but auxiliary keys remain | Repository has auxiliary expiration/index structures and cleanup is incomplete | Check state via Spring Session API; do not judge from a single key |
+| Redis out of memory | Many sessions or oversized attributes, shared workloads | Check memory, session count, attribute sizes, and eviction policy |
+| Redis connection lost | Redis restart/failover, DNS/network issue, or wrong credentials | Check health, connection factory, TLS, authentication, and retry policy |
+| Only some nodes fail to see sessions | Different database, namespace, cookie serializer, or data version | Compare configurations and test alternating requests across nodes |
 
-Khi xử lý sự cố, không xóa hàng loạt key session để “làm sạch” nếu chưa xác định tác động. Không dùng `FLUSHDB`/`FLUSHALL` trên Redis dùng chung. Thao tác xóa phiên nên đi qua API Spring Session hoặc quy trình vận hành đã kiểm soát.
+When troubleshooting incidents, do not bulk-delete session keys to "clean up" without understanding the impact. Never run `FLUSHDB`/`FLUSHALL` on a shared Redis. Session deletion should go through the Spring Session API or controlled operational procedures.
 
-## 13. Nguyên tắc triển khai
+## 13. Implementation Principles
 
-- Spring Session Data Redis chuyển API `HttpSession` thành dữ liệu session trong Redis thông qua `SessionRepositoryFilter` và repository.
-- Cookie chỉ mang session ID; metadata và attributes được lưu ở phía server.
-- Cấu hình dependency, Redis connection, namespace và idle timeout nhất quán giữa các instance.
-- Dùng API Servlet/Spring Session để thao tác session; không phụ thuộc trực tiếp vào key nội bộ của Redis repository.
-- Hiểu TTL và expiration metadata; thời điểm key phụ bị dọn không nhất thiết trùng với thời điểm session mất hiệu lực.
-- Chọn serializer và session attributes nhỏ, an toàn, tương thích qua các lần deploy.
-- Giám sát Redis availability, latency, memory, eviction, serialization error và tỷ lệ session lookup thất bại.
-- Kiểm thử bằng Redis thực tế và ít nhất hai instance để xác nhận đường đi từ cookie đến dữ liệu Redis.
+- Spring Session Data Redis translates `HttpSession` APIs into session data in Redis via `SessionRepositoryFilter` and a repository.
+- The cookie carries only the session ID; metadata and attributes are stored server-side.
+- Configure dependencies, Redis connection, namespace, and idle timeout consistently across instances.
+- Use Servlet/Spring Session APIs to manipulate sessions; do not depend directly on internal Redis repository keys.
+- Understand TTL and expiration metadata; the time auxiliary keys are cleaned up does not necessarily match the moment a session becomes invalid.
+- Choose serializers and session attributes that are small, safe, and compatible across deployments.
+- Monitor Redis availability, latency, memory, eviction, serialization errors, and failed session lookup rates.
+- Test with a real Redis instance and at least two application instances to verify the path from cookie to Redis data.

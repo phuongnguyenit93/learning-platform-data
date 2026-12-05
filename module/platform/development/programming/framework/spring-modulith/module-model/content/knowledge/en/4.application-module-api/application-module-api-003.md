@@ -1,51 +1,51 @@
-# Đọc named interfaces của module
+# Reading a Module's Named Interfaces
 
-Trong một modular monolith, một mô-đun có thể chứa nhiều package nhưng chỉ một phần trong số đó được phép trở thành API cho mô-đun khác. Spring Modulith biểu diễn những bề mặt công khai này bằng `NamedInterface`. Khi cần kiểm tra một mô-đun đang công khai những gì, ta có thể đọc `NamedInterfaces` từ `ApplicationModule`, xem tên từng interface, liệt kê các kiểu nằm trong đó và tra cứu một interface theo tên.
+In a modular monolith, a module can contain multiple packages, yet only a subset of them is allowed to serve as the API for other modules. Spring Modulith represents these public surfaces using `NamedInterface`. When you need to check what a module exposes, you can read `NamedInterfaces` from `ApplicationModule`, inspect each interface's name, list the types contained in it, and look up an interface by name.
 
-Trong phạm vi **SPRING_MODULITH_MODULE_MODEL**, việc đọc named interfaces giúp hiểu ranh giới nghiệp vụ và hợp đồng giữa các package trong ứng dụng Spring Boot. Đây là bước hữu ích khi rà soát phụ thuộc, thiết kế `allowedDependencies`, viết kiểm thử kiến trúc hoặc tạo tài liệu mô-đun. Ta đang truy vấn mô hình mà Spring Modulith khám phá từ cấu trúc package và metadata của ứng dụng.
+Within the scope of **SPRING_MODULITH_MODULE_MODEL**, reading named interfaces helps you understand business boundaries and contracts between packages in a Spring Boot application. This is a useful step when reviewing dependencies, designing `allowedDependencies`, writing architecture tests, or generating module documentation. You are querying the model that Spring Modulith discovers from the application's package structure and metadata.
 
-## 1. Named interface là gì?
+## 1. What is a Named Interface?
 
-Một application module thường có package gốc và một số package con. Theo quy ước, package gốc của mô-đun tạo thành API mặc định (unnamed interface). Các package con được xem là phần triển khai nội bộ. Nếu muốn công khai thêm một package cụ thể, ta đánh dấu package đó bằng annotation `@NamedInterface`.
+An application module typically has a root package and several subpackages. By convention, the module's root package forms the default API (the unnamed interface). Subpackages are treated as internal implementation details. If you want to expose an additional specific package, you mark that package with the `@NamedInterface` annotation.
 
-Ví dụ, mô-đun `inventory` có cấu trúc:
+For example, the `inventory` module has the structure:
 
 ```text
 com.acme.shop.inventory
-├── InventoryManagement.java       // API mặc định của module
+├── InventoryManagement.java       // Default API of the module
 ├── api
 │   ├── package-info.java           // Named Interface "api"
 │   └── InventoryOperations.java
 └── internal
-    └── InventoryRepository.java   // chi tiết nội bộ
+    └── InventoryRepository.java   // internal detail
 ```
 
-Trong `api/package-info.java`:
+In `api/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.inventory.api;
 ```
 
-Khai báo này đưa các kiểu thuộc package `com.acme.shop.inventory.api` vào named interface có tên `api`. Mô-đun khác có thể được cho phép phụ thuộc vào bề mặt đó. Các kiểu trong `internal` vẫn là chi tiết triển khai và không được công khai chỉ vì chúng có modifier `public`.
+This declaration places the types in the `com.acme.shop.inventory.api` package into a named interface called `api`. Other modules can be permitted to depend on that surface. Types in `internal` remain implementation details and are not exposed merely because they have the `public` modifier.
 
-Một named interface không nhất thiết phải là một Java `interface`. Nó là một nhóm kiểu (types) được công khai cùng nhau, có thể bao gồm class, interface, enum hoặc các kiểu khác được Spring Modulith phát hiện trong package được đánh dấu.
+A named interface does not have to be a Java `interface`. It is a group of types exposed together, which may include classes, interfaces, enums, or other types discovered by Spring Modulith in the marked package.
 
-## 2. Phân biệt ba kiểu API có tên gần nhau
+## 2. Distinguishing Three Similarly Named API Types
 
-Spring Modulith có ba kiểu thường gặp khi làm việc với khái niệm này:
+Spring Modulith has three commonly encountered types when working with this concept:
 
-| Kiểu | Package | Vai trò |
+| Type | Package | Role |
 |---|---|---|
-| `@NamedInterface` | `org.springframework.modulith` | Annotation dùng để đánh dấu package hoặc metadata cho package được công khai |
-| `NamedInterface` | `org.springframework.modulith.core` | Đại diện cho một interface cụ thể trong mô hình, gồm tên và các kiểu thành viên |
-| `NamedInterfaces` | `org.springframework.modulith.core` | Tập hợp các `NamedInterface` của một application module |
+| `@NamedInterface` | `org.springframework.modulith` | Annotation used to mark a package or provide metadata for an exposed package |
+| `NamedInterface` | `org.springframework.modulith.core` | Represents a specific interface in the model, including its name and member types |
+| `NamedInterfaces` | `org.springframework.modulith.core` | The collection of `NamedInterface` instances belonging to an application module |
 
-Điểm cần nhớ: annotation dùng lúc khai báo cấu trúc mã nguồn; hai lớp trong package `core` dùng lúc đọc mô hình đã được khám phá. `ApplicationModule.getNamedInterfaces()` trả về một `NamedInterfaces`, không trả về annotation.
+Key point to remember: the annotation is used when declaring source code structure; the two classes in the `core` package are used when reading the discovered model. `ApplicationModule.getNamedInterfaces()` returns a `NamedInterfaces`, not annotations.
 
-## 3. Lấy ApplicationModule cần đọc
+## 3. Retrieving the ApplicationModule to Read
 
-Trước hết, tạo mô hình ứng dụng bằng `ApplicationModules.of(...)`, sau đó tìm mô-đun theo tên:
+First, create the application model with `ApplicationModules.of(...)`, then find the module by name:
 
 ```java
 import org.springframework.modulith.core.ApplicationModule;
@@ -57,9 +57,9 @@ ApplicationModule inventory = modules.getModuleByName("inventory")
     .orElseThrow(() -> new IllegalStateException("Module inventory not found"));
 ```
 
-`getModuleByName()` trả về `Optional<ApplicationModule>` vì mô-đun có thể không tồn tại trong mô hình. Xử lý trường hợp không tìm thấy ngay tại điểm tra cứu giúp tránh lỗi null và làm rõ giả định của đoạn code. Thay `ShopApplication.class` bằng lớp Spring Boot application gốc của dự án và dùng đúng logical name của mô-đun.
+`getModuleByName()` returns an `Optional<ApplicationModule>` because the module might not exist in the model. Handling the missing case right at the lookup point avoids null errors and clarifies the snippet's assumptions. Replace `ShopApplication.class` with your project's root Spring Boot application class and use the module's exact logical name.
 
-Nếu chưa biết tên mô-đun, có thể duyệt mô hình trước:
+If you do not yet know the module names, you can traverse the model first:
 
 ```java
 modules.stream()
@@ -68,9 +68,9 @@ modules.stream()
     .forEach(System.out::println);
 ```
 
-## 4. Đọc tất cả named interfaces của một module
+## 4. Reading All Named Interfaces of a Module
 
-Sau khi lấy được `ApplicationModule`, gọi `getNamedInterfaces()` để nhận tập hợp interface mà mô-đun công khai:
+After retrieving `ApplicationModule`, call `getNamedInterfaces()` to obtain the collection of interfaces exposed by the module:
 
 ```java
 import java.util.Comparator;
@@ -93,13 +93,13 @@ interfaces.stream()
     });
 ```
 
-`NamedInterfaces` là một tập hợp có thể duyệt và cũng cung cấp `stream()`. Mỗi phần tử là một `NamedInterface`. Ta đọc tên bằng `getName()`, dùng `isUnnamed()` để nhận diện API mặc định, rồi duyệt các kiểu thành viên của interface. Mỗi phần tử kiểu ở đây là `JavaClass` của ArchUnit; `getName()` trả về tên đầy đủ của kiểu.
+`NamedInterfaces` is an iterable collection and also provides `stream()`. Each element is a `NamedInterface`. You read the name with `getName()`, use `isUnnamed()` to identify the default API, and iterate over the interface's member types. Each type element here is an ArchUnit `JavaClass`; `getName()` returns the fully qualified name of the type.
 
-Sắp xếp theo tên giúp đầu ra ổn định và dễ so sánh giữa các lần chạy. Điều này hữu ích khi tạo báo cáo, snapshot hoặc kiểm tra kết quả trong test. Nếu chỉ cần in nhanh, có thể dùng `interfaces.forEach(...)` mà không cần tạo stream.
+Sorting by name keeps the output deterministic and easy to compare across runs. This is helpful when generating reports, snapshots, or checking results in tests. If you only need to print quickly, you can use `interfaces.forEach(...)` without creating a stream.
 
-## 5. Đọc riêng API mặc định và các interface được đặt tên
+## 5. Reading the Default API and Named Interfaces Separately
 
-`NamedInterfaces` bao gồm unnamed interface đại diện cho API mặc định của package gốc. Có thể truy cập nó trực tiếp:
+`NamedInterfaces` includes the unnamed interface representing the root package's default API. You can access it directly:
 
 ```java
 NamedInterface defaultApi = inventory.getNamedInterfaces().getUnnamedInterface();
@@ -108,15 +108,15 @@ System.out.println("Default API:");
 defaultApi.forEach(type -> System.out.println(type.getName()));
 ```
 
-Để biết mô-đun có khai báo ít nhất một named interface tường minh hay không, dùng `hasExplicitInterfaces()`:
+To check whether the module declares at least one explicit named interface, use `hasExplicitInterfaces()`:
 
 ```java
 boolean hasAdditionalApi = inventory.getNamedInterfaces().hasExplicitInterfaces();
 ```
 
-Phương thức này nói về các interface được khai báo tường minh. Giá trị `false` không có nghĩa mô-đun không có API; package gốc vẫn là API mặc định theo quy ước.
+This method checks for explicitly declared interfaces. A value of `false` does not mean the module has no API; the root package still serves as the default API by convention.
 
-Có thể lọc các interface tường minh khi duyệt:
+You can filter for explicit interfaces when iterating:
 
 ```java
 inventory.getNamedInterfaces().stream()
@@ -126,11 +126,11 @@ inventory.getNamedInterfaces().stream()
     );
 ```
 
-`isNamed()` và `isUnnamed()` là hai cách diễn đạt rõ ràng khi báo cáo loại interface. Không nên suy luận rằng một interface là nội bộ chỉ vì tên của nó không phải `api`; trạng thái công khai được quyết định bởi mô hình và cách khai báo, không phải bởi tên gọi tự do.
+`isNamed()` and `isUnnamed()` are two clear ways to report the interface kind. You should not infer that an interface is internal merely because its name is not `api`; public visibility is determined by the model and declarations, not by arbitrary naming.
 
-## 6. Tra cứu một named interface theo tên
+## 6. Looking Up a Named Interface by Name
 
-Khi biết trước tên, dùng `getByName()` thay vì duyệt toàn bộ tập hợp:
+When the name is known in advance, use `getByName()` instead of scanning the entire collection:
 
 ```java
 NamedInterface api = inventory.getNamedInterfaces()
@@ -142,15 +142,15 @@ NamedInterface api = inventory.getNamedInterfaces()
 api.forEach(type -> System.out.println(type.getName()));
 ```
 
-`getByName()` trả về `Optional<NamedInterface>`. Điều này cho phép chương trình phân biệt rõ hai trường hợp: mô-đun có công khai interface cần tìm, hoặc tên đó không có trong mô hình. Nếu việc thiếu interface là lỗi cấu hình kiến trúc, `orElseThrow()` là lựa chọn phù hợp. Nếu interface là tùy chọn, có thể dùng `ifPresent()` hoặc `orElse(...)` theo nghiệp vụ.
+`getByName()` returns an `Optional<NamedInterface>`. This lets the program clearly distinguish between two cases: the module exposes the requested interface, or that name does not exist in the model. If the missing interface is an architectural configuration error, `orElseThrow()` is the appropriate choice. If the interface is optional, you can use `ifPresent()` or `orElse(...)` according to your logic.
 
-Ví dụ kiểm tra một kiểu cụ thể có thuộc interface `api` hay không:
+Example checking whether a specific type belongs to the `api` interface:
 
 ```java
 boolean isExposed = api.contains(InventoryOperations.class);
 ```
 
-Phương thức `contains(Class<?>)` kiểm tra kiểu đã cho có nằm trong named interface hay không. Ta cũng có thể tìm interface chứa kiểu đó bằng cách duyệt:
+The `contains(Class<?>)` method checks whether the given type is part of the named interface. You can also find which interface contains that type by filtering:
 
 ```java
 inventory.getNamedInterfaces().stream()
@@ -159,11 +159,11 @@ inventory.getNamedInterfaces().stream()
     .forEach(System.out::println);
 ```
 
-Một kiểu có thể được kiểm tra trong tập interface để hiểu nó được công khai ở bề mặt nào. Khi thiết kế, nên tránh đưa cùng một kiểu vào nhiều interface trừ khi có chủ đích rõ ràng, vì điều đó có thể khiến hợp đồng giữa các mô-đun khó diễn giải.
+A type can be checked across the set of interfaces to understand which surfaces expose it. By design, avoid placing the same type in multiple interfaces unless there is a clear intention, as doing so can make contracts between modules harder to interpret.
 
-## 7. Liên hệ named interface với quy tắc phụ thuộc
+## 7. Connecting Named Interfaces with Dependency Rules
 
-Đọc named interface có ích nhất khi kết quả được đối chiếu với quy tắc phụ thuộc. Giả sử `orders` chỉ được phép dùng API `api` của `inventory`, có thể khai báo trong `orders/package-info.java`:
+Reading named interfaces is most useful when the results are cross-checked against dependency rules. Suppose `orders` is only allowed to use the `api` interface of `inventory`, which can be declared in `orders/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -172,19 +172,19 @@ Một kiểu có thể được kiểm tra trong tập interface để hiểu n�
 package com.acme.shop.orders;
 ```
 
-Tên `inventory` là logical name của mô-đun đích; `api` là tên named interface trong mô-đun đó. Cú pháp `module :: interface` giới hạn phụ thuộc vào phần API đã công khai. Khi không khai báo phụ thuộc tường minh, mô-đun khác vẫn có thể dùng API mặc định ở package gốc theo quy tắc mặc định của Spring Modulith.
+The name `inventory` is the target module's logical name; `api` is the named interface name within that module. The `module :: interface` syntax restricts dependencies to the exposed API surface. When no explicit dependency is declared, other modules can still use the default API in the root package under Spring Modulith's default rules.
 
-Khi đọc kết quả, hãy kiểm tra ba điều:
+When reading the results, check three things:
 
-1. Mô-đun đích có tồn tại trong `ApplicationModules` hay không.
-2. `getNamedInterfaces()` có trả về interface mang đúng tên được khai báo hay không.
-3. Kiểu mà mô-đun gọi đang nằm trong interface được phép hay thuộc package nội bộ.
+1. Whether the target module exists in `ApplicationModules`.
+2. Whether `getNamedInterfaces()` returns an interface with the exact declared name.
+3. Whether the type being called by the consuming module belongs to an allowed interface or an internal package.
 
-Việc nhìn thấy một kiểu trong danh sách named interface chỉ cho biết kiểu đó thuộc bề mặt được công khai của mô-đun. Nó không tự chứng minh rằng mọi phụ thuộc hiện tại đều hợp lệ; việc xác minh quy tắc phải được thực hiện riêng.
+Seeing a type in the named interface list only indicates that the type belongs to the module's exposed surface. It does not by itself prove that all existing dependencies are valid; rule verification must be performed separately.
 
-## 8. Ví dụ kiểm thử đọc named interface
+## 8. Example Test for Reading a Named Interface
 
-Ta có thể viết kiểm thử để bảo vệ hợp đồng công khai quan trọng. Ví dụ sau giả định mô-đun `inventory` khai báo interface `api` và đặt `InventoryOperations` trong đó:
+You can write a test to guard an important public contract. The following example assumes the `inventory` module declares the `api` interface and places `InventoryOperations` inside it:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -212,30 +212,30 @@ class NamedInterfaceTests {
 }
 ```
 
-Kiểm thử này sẽ báo lỗi khi mô-đun không còn công khai interface `api` hoặc kiểu `InventoryOperations` bị chuyển ra khỏi bề mặt đó. Đây là kiểm thử hợp đồng ở mức mô hình, giúp thay đổi package hoặc annotation có chủ đích hơn.
+This test will fail if the module no longer exposes the `api` interface or if `InventoryOperations` is moved out of that surface. This is a model-level contract test, making package or annotation changes more intentional.
 
-Để kiểm tra toàn bộ cấu trúc và các phụ thuộc, bổ sung kiểm thử kiến trúc riêng:
+To check the overall structure and dependencies, add a dedicated architecture verification test:
 
 ```java
 ApplicationModules.of(ShopApplication.class).verify();
 ```
 
-Kiểm thử đọc named interface xác nhận một API cụ thể tồn tại. `verify()` kiểm tra các quy tắc kiến trúc mà Spring Modulith áp dụng, bao gồm những vi phạm phụ thuộc giữa mô-đun. Hai kiểm tra bổ trợ nhau và phục vụ các mục tiêu khác nhau.
+A test that reads named interfaces confirms a specific API exists. `verify()` checks the architectural rules enforced by Spring Modulith, including inter-module dependency violations. The two checks complement each other and serve different goals.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-- **Nhầm annotation với lớp mô hình.** `org.springframework.modulith.NamedInterface` là annotation khai báo; `org.springframework.modulith.core.NamedInterface` là đối tượng mô hình được trả về khi đọc cấu trúc.
-- **Cho rằng mọi package con đều là API.** Package con thường là nội bộ cho đến khi được công khai bằng named interface hoặc cấu hình mô-đun phù hợp.
-- **Cho rằng unnamed interface nghĩa là không có API.** Unnamed interface chính là API mặc định ở package gốc của mô-đun.
-- **Cho rằng named interface chỉ chứa Java interface.** Nó có thể chứa nhiều loại Java type; tên gọi mô tả bề mặt công khai theo nhóm.
-- **Dùng tên package thay cho tên interface.** Trong `allowedDependencies`, phần sau `::` phải khớp với tên named interface được mô hình nhận diện.
-- **Coi việc liệt kê interface là kiểm chứng kiến trúc.** Đọc mô hình giúp quan sát API; hãy chạy `ApplicationModules.verify()` để kiểm tra quy tắc phụ thuộc.
+- **Confusing the annotation with the model class.** `org.springframework.modulith.NamedInterface` is the declaration annotation; `org.springframework.modulith.core.NamedInterface` is the model object returned when reading the structure.
+- **Assuming every subpackage is an API.** Subpackages are normally internal unless exposed via a named interface or appropriate module configuration.
+- **Assuming an unnamed interface means there is no API.** The unnamed interface is precisely the default API in the module's root package.
+- **Assuming a named interface only contains Java interfaces.** It can contain various kinds of Java types; the name describes a grouped public surface.
+- **Using a package name instead of an interface name.** In `allowedDependencies`, the part after `::` must match the named interface name recognized by the model.
+- **Treating listing interfaces as architectural verification.** Reading the model helps inspect APIs; run `ApplicationModules.verify()` to check dependency rules.
 
-## Kết luận
+## Conclusion
 
-Để đọc API công khai của một mô-đun, hãy lấy `ApplicationModule` từ `ApplicationModules`, gọi `getNamedInterfaces()` và duyệt hoặc tra cứu các `NamedInterface` cần thiết. `getUnnamedInterface()` cho biết API mặc định, `getByName()` tìm interface tường minh, còn `contains()` giúp xác nhận một kiểu có thuộc bề mặt đó hay không. Kết hợp việc đọc mô hình với `allowedDependencies` và `verify()`, nhóm có thể hiểu rõ mô-đun đang công khai những hợp đồng nào và bảo vệ ranh giới đó trong quá trình phát triển.
+To inspect a module's public API, retrieve `ApplicationModule` from `ApplicationModules`, call `getNamedInterfaces()`, and iterate over or look up the needed `NamedInterface` instances. `getUnnamedInterface()` provides the default API, `getByName()` finds explicit interfaces, and `contains()` confirms whether a type belongs to that surface. Combining model inspection with `allowedDependencies` and `verify()` enables a team to clearly understand which contracts a module exposes and protect those boundaries during development.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Javadoc: ApplicationModule](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html)

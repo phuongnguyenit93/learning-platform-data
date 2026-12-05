@@ -1,41 +1,41 @@
-# Remote chunking qua Spring Integration
+# Remote chunking via Spring Integration
 
-## 1. Mục tiêu và bài toán
+## 1. Goal and problem statement
 
-Trong Spring Batch, một **chunk-oriented step** thường có ba thành phần `ItemReader`, `ItemProcessor` và `ItemWriter` nằm trong cùng một ứng dụng. Khi xử lý dữ liệu lớn, nếu đọc nhanh nhưng xử lý/ghi chậm, chúng ta có thể giữ reader ở **manager** và chuyển những chunk đã đọc sang nhiều **worker** chạy ở tiến trình khác.
+In Spring Batch, a **chunk-oriented step** usually places its three components—`ItemReader`, `ItemProcessor`, and `ItemWriter`—in the same application. When processing large datasets, if reading is fast while processing/writing is slow, we can keep the reader on the **manager** and ship read chunks to multiple **workers** running in separate processes.
 
-**Remote chunking qua Spring Integration** là cách thực hiện mô hình đó bằng các `MessageChannel` và `IntegrationFlow`. Spring Batch Integration cung cấp giao thức `ChunkRequest`/`ChunkResponse` cùng builder của manager/worker. Spring Integration chuyển request và reply qua middleware (ví dụ JMS broker), đồng thời cho phép cấu hình adapter, channel, routing và monitoring.
+**Remote chunking via Spring Integration** implements that model using `MessageChannel`s and `IntegrationFlow`s. Spring Batch Integration provides the `ChunkRequest`/`ChunkResponse` protocol along with manager/worker builders. Spring Integration transfers requests and replies over middleware (such as a JMS broker), while letting you configure adapters, channels, routing, and monitoring.
 
-Ví dụ: một job có 1.000.000 sự kiện cần phân loại và cập nhật database. Reader lấy ID nhanh, nhưng mỗi ID cần tra cứu và ghi khá tốn thời gian. Nếu gửi 100 ID/request tới một hàng đợi chung, ba worker có thể tiêu thụ chunk đồng thời mà manager không phải chỉ định “chunk nào thuộc worker nào”.
+For example: a job has 1,000,000 events that must be classified and updated in a database. The reader fetches IDs quickly, but each ID requires an expensive lookup and write. By sending 100 IDs per request to a shared queue, three workers can consume chunks concurrently without the manager having to assign “which chunk goes to which worker.”
 
-Bài thuộc chương **Spring Batch Integration** của module `SPRING_BATCH_SCALING_OPERATIONS`. Mục tiêu module là mở rộng Spring Batch bằng multi-threaded step, parallel steps, partitioning và các mô hình phân tán; đo bottleneck, bảo đảm thread safety, retry/restart và chọn kiến trúc theo tài nguyên thực tế. Remote chunking phù hợp khi muốn mở rộng **process/write** mà nguồn đọc tập trung vẫn đáp ứng tốc độ cần thiết.
+This lesson belongs to the **Spring Batch Integration** chapter of the `SPRING_BATCH_SCALING_OPERATIONS` module. The module's goal is to scale Spring Batch using multi-threaded steps, parallel steps, partitioning, and distributed models; measure bottlenecks; ensure thread safety, retry/restart; and select an architecture based on real resources. Remote chunking fits when you want to scale **processing/writing** while a centralized reader can still keep up with the required rate.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích đường đi của `ChunkRequest` và `ChunkResponse` giữa manager, middleware và worker.
-- Kết nối `RemoteChunkingManagerStepBuilderFactory` và `RemoteChunkingWorkerBuilder` với `IntegrationFlow` của Spring Integration.
-- Phân biệt channel trong JVM với queue/broker, cũng như adapter một chiều với gateway hai chiều.
-- Nhận diện các giới hạn của serialization, correlation, timeout, transaction và restart.
-- Thiết kế kiểm thử lỗi, idempotency, quan sát backlog và lựa chọn mức concurrency theo tài nguyên thực tế.
+- Explain the flow of `ChunkRequest` and `ChunkResponse` between the manager, middleware, and workers.
+- Wire `RemoteChunkingManagerStepBuilderFactory` and `RemoteChunkingWorkerBuilder` with Spring Integration `IntegrationFlow`s.
+- Distinguish in-JVM channels from broker queues, as well as unidirectional adapters from bidirectional gateways.
+- Identify limitations around serialization, correlation, timeouts, transactions, and restarts.
+- Design failure tests, idempotency, backlog observability, and concurrency tuning based on actual resources.
 
-> **Phiên bản:** ví dụ Java phía dưới dùng **Spring Batch 5.2.x**, **Spring Integration 6.x**, **Spring Framework 6.x**, Java 17+ và `jakarta.jms`. Spring Batch 6.1 sử dụng cấu trúc builder mới cho remote chunking; cần đối chiếu API theo phiên bản ứng dụng trước khi chuyển mã.
+> **Version:** The Java examples below use **Spring Batch 5.2.x**, **Spring Integration 6.x**, **Spring Framework 6.x**, Java 17+, and `jakarta.jms`. Spring Batch 6.1 introduces a new builder structure for remote chunking; verify the API for your application's version before adapting code.
 
-## 2. Hai hệ thống hợp tác: Spring Batch Integration và Spring Integration
+## 2. Two collaborating systems: Spring Batch Integration and Spring Integration
 
-| Thành phần | Trách nhiệm chính |
+| Component | Primary responsibility |
 | --- | --- |
-| **Spring Batch Core** | `Job`/`Step`, reader, processor, writer, transaction, checkpoint, `JobRepository` và restart |
-| **Spring Batch Integration** | `ChunkMessageChannelItemWriter`, `ChunkRequest`, `ChunkResponse`, manager/worker builders và việc tổng hợp đóng góp của chunk |
-| **Spring Integration** | `MessageChannel`, `IntegrationFlow`, service activator, adapter/gateway, routing và nối với middleware |
-| **Middleware** như JMS | Hàng đợi cross-process, delivery/ACK, consumer concurrency, lưu message và redelivery theo cấu hình |
-| **Ứng dụng worker** | Process/write chunk, quản lý transaction nghiệp vụ và phát reply |
+| **Spring Batch Core** | `Job`/`Step`, reader, processor, writer, transactions, checkpoints, `JobRepository`, and restarts |
+| **Spring Batch Integration** | `ChunkMessageChannelItemWriter`, `ChunkRequest`, `ChunkResponse`, manager/worker builders, and aggregating chunk contributions |
+| **Spring Integration** | `MessageChannel`, `IntegrationFlow`, service activators, adapters/gateways, routing, and middleware connectivity |
+| **Middleware** such as JMS | Cross-process queues, delivery/ACK, consumer concurrency, message persistence, and configured redelivery |
+| **Worker application** | Processes/writes chunks, manages business transactions, and emits replies |
 
-### Sơ đồ tương tác
+### Interaction diagram
 
 ```mermaid
 flowchart LR
-    subgraph M["Ứng dụng manager"]
-        R["ItemReader"] --> C["Gom chunk"]
+    subgraph M["Manager application"]
+        R["ItemReader"] --> C["Batch into chunks"]
         C --> BW["ChunkMessageChannelItemWriter"]
         BW --> OUT["requestsToWorkers · DirectChannel"]
         IN["repliesFromWorkers · PollableChannel"] --> BW
@@ -46,9 +46,9 @@ flowchart LR
     end
     OUT -->|"Outbound adapter"| Q1
     Q1 -->|"Inbound adapter"| WI["requestsFromManager · DirectChannel"]
-    subgraph W["Một ứng dụng worker (có thể scale nhiều bản sao)"]
+    subgraph W["A worker application (scalable to multiple instances)"]
         WI --> H["ChunkProcessorChunkHandler"]
-        H --> P["ItemProcessor (tùy chọn)"]
+        H --> P["ItemProcessor (optional)"]
         P --> WR["ItemWriter"]
         H --> WO["repliesToManager · DirectChannel"]
     end
@@ -56,49 +56,49 @@ flowchart LR
     Q2 -->|"Inbound adapter"| IN
 ```
 
-Sơ đồ trình bày **một worker instance**. Khi chạy thêm instance, mỗi instance có inbound adapter riêng cùng subscribe `batch.chunks.requests`. Broker phân phối các delivery cho competing consumers, vì vậy worker rảnh nhận việc mới. Dù một message chỉ được giao cho một consumer *ở một lượt delivery*, broker vẫn có thể gửi lại khi session rollback hoặc consumer crash.
+The diagram shows **a single worker instance**. When running additional instances, each instance has its own inbound adapter subscribing to `batch.chunks.requests`. The broker distributes deliveries across competing consumers so idle workers pick up new work. Even though a message is delivered to only one consumer *per delivery attempt*, the broker can still redeliver it when a session rolls back or a consumer crashes.
 
-### Trình tự một chunk
+### Sequence of a chunk
 
-1. Manager đọc item, gom tối đa `chunkSize` item.
-2. `ChunkMessageChannelItemWriter` gửi `ChunkRequest` qua Spring Integration `outputChannel`.
-3. Outbound adapter đưa request vào broker; inbound adapter của worker nhận request từ queue và chuyển vào `inputChannel`.
-4. Worker xử lý/ghi chunk rồi tạo `ChunkResponse`; outbound adapter gửi reply vào broker.
-5. Inbound adapter phía manager chuyển reply đến một `PollableChannel`; manager nhận, đối chiếu, cập nhật kết quả và chỉ kết thúc khi việc chờ phản hồi được giải quyết.
+1. The manager reads items and groups up to `chunkSize` items.
+2. `ChunkMessageChannelItemWriter` sends a `ChunkRequest` over the Spring Integration `outputChannel`.
+3. The outbound adapter puts the request into the broker; a worker's inbound adapter receives the request from the queue and forwards it to `inputChannel`.
+4. The worker processes/writes the chunk and creates a `ChunkResponse`; its outbound adapter sends the reply to the broker.
+5. The manager's inbound adapter delivers the reply to a `PollableChannel`; the manager receives, correlates, and updates results, finishing only once waiting for replies is resolved.
 
-Manager chịu trách nhiệm đọc. Worker chịu trách nhiệm xử lý/ghi; không bắt buộc có một `JobRepository` hoặc một `Job` riêng ở từng worker khi chỉ làm remote chunking. Cấu hình này khác **remote partitioning**, trong đó manager chia các vùng dữ liệu và worker thường tự chạy một batch step để đọc vùng được giao.
+The manager is responsible for reading. Workers are responsible for processing/writing; each worker does not strictly need its own `JobRepository` or `Job` when only performing remote chunking. This setup differs from **remote partitioning**, where the manager divides data regions and workers typically run a batch step themselves to read their assigned region.
 
-## 3. Hiểu đúng các loại channel và endpoint
+## 3. Understanding channel and endpoint types properly
 
-### 3.1. Channel nội bộ không phải hàng đợi của broker
+### 3.1. Internal channels are not broker queues
 
-| API/điểm nối | Vị trí | Tính chất |
+| API / endpoint | Location | Characteristics |
 | --- | --- | --- |
-| `DirectChannel` | Trong một Spring ApplicationContext | Gửi message trực tiếp cho subscriber; xử lý thông thường diễn ra đồng bộ trên thread gửi |
-| `QueueChannel` | Trong một JVM (nếu dùng store mặc định) | `PollableChannel`, giữ message trong bộ đệm RAM để bên nhận poll |
-| JMS queue | Ngoài JVM, trên broker | Chuyển message giữa tiến trình, hỗ trợ persistence và redelivery tùy broker |
-| `IntegrationFlow` | Trong Spring Integration | Khai báo chuỗi endpoint/channel xử lý message |
-| Inbound channel adapter | Ranh giới ngoài → ứng dụng | Đọc/nhận message từ nguồn ngoài và đẩy vào channel |
-| Outbound channel adapter | Ranh giới ứng dụng → ngoài | Nhận message từ channel rồi gửi tới hệ thống ngoài |
-| Inbound/outbound gateway | Ranh giới giao tiếp hai chiều | Bao gói mô hình request-reply ở một endpoint |
+| `DirectChannel` | Inside one Spring ApplicationContext | Sends messages directly to subscribers; processing normally runs synchronously on the sender's thread |
+| `QueueChannel` | Inside one JVM (when using the default store) | `PollableChannel` holding messages in an in-memory buffer for the receiver to poll |
+| JMS queue | Outside the JVM, on the broker | Moves messages across processes; supports persistence and redelivery depending on the broker |
+| `IntegrationFlow` | Inside Spring Integration | Declares a chain of endpoints/channels processing messages |
+| Inbound channel adapter | External → application boundary | Reads/receives messages from an external source and pushes them into a channel |
+| Outbound channel adapter | Application → external boundary | Takes messages from a channel and sends them to an external system |
+| Inbound/outbound gateway | Bidirectional communication boundary | Encapsulates a request-reply pattern at a single endpoint |
 
-Ví dụ `QueueChannel(256)` của manager chỉ là bộ đệm của ứng dụng; nó **không trở thành durable queue chỉ vì dữ liệu vừa đi qua JMS**. Nếu reply đã bị ACK khỏi broker nhưng chưa được manager poll, JVM crash có thể khiến reply bị mất.
+For example, the manager's `QueueChannel(256)` is only an in-application buffer; it **does not become a durable queue simply because the data just passed through JMS**. If a reply has already been ACKed off the broker before the manager polls it, a JVM crash can lose that reply.
 
-### 3.2. Tại sao dùng channel adapters hai chiều thay vì một JMS gateway?
+### 3.2. Why use two unidirectional channel adapters instead of a JMS gateway?
 
-Remote chunking đã có giao thức request/reply riêng: manager gửi nhiều chunk và có thể nhận response theo thứ tự khác với thứ tự gửi. Với mẫu này, ta thường tạo **hai integration flow một chiều** cho mỗi phía: request đi ra, reply đi vào. Spring Batch Integration xử lý mối tương quan chunk; Spring Integration chỉ làm nhiệm vụ vận chuyển.
+Remote chunking already has its own request/reply protocol: the manager sends multiple chunks and may receive responses out of send order. With this pattern, we normally build **two unidirectional integration flows** per side: outbound requests and inbound replies. Spring Batch Integration handles chunk correlation; Spring Integration only handles transport.
 
-`Jms.outboundAdapter(...)` khác `Jms.outboundGateway(...)`. Gateway JMS riêng thường gửi một request rồi chờ một reply theo semantics của gateway; nếu dùng tùy tiện trong flow remote chunking, có thể vô tình thêm tầng blocking/timeout và correlation không ăn khớp với `ChunkMessageChannelItemWriter`. Hãy chọn endpoint theo đúng hợp đồng giao thức đã được Spring Batch Integration cung cấp.
+`Jms.outboundAdapter(...)` differs from `Jms.outboundGateway(...)`. A standalone JMS gateway typically sends one request and waits for one reply under gateway semantics; using it arbitrarily in a remote chunking flow can accidentally introduce an extra blocking/timeout layer and correlation mismatch with `ChunkMessageChannelItemWriter`. Choose endpoints according to the protocol contract provided by Spring Batch Integration.
 
-### 3.3. Spring Integration là tầng trung gian có thể thay transport
+### 3.3. Spring Integration is a transport-swappable intermediary layer
 
-Ở phía Batch, builder nhận `MessageChannel` và `PollableChannel`, không buộc code manager biết JMS queue name. Tầng integration adapter có thể đổi sang công nghệ khác (ví dụ AMQP) nếu thay đúng inbound/outbound endpoints và bảo đảm payload, độ bền, consumer semantics, correlation và transaction được kiểm thử.
+On the Batch side, the builders accept a `MessageChannel` and a `PollableChannel`, without forcing manager code to know JMS queue names. The integration adapter layer can be swapped to another technology (such as AMQP) if you replace the inbound/outbound endpoints appropriately and test payload handling, durability, consumer semantics, correlation, and transactions.
 
-Điều này **không đồng nghĩa đổi adapter là đủ** trong mọi trường hợp. Mỗi broker có ACK, ordering, prefetch, TTL, header mapping và codec khác nhau; muốn thay transport, phải kiểm chứng lại giao thức end-to-end, không chỉ thay dependency.
+This **does not mean swapping the adapter alone is enough** in every case. Every broker has different ACK semantics, ordering, prefetch, TTL, header mapping, and codecs; to switch transports, you must re-verify the protocol end-to-end, not just swap dependencies.
 
-## 4. Dependency, dữ liệu và điều kiện chạy thử
+## 4. Dependencies, data, and runtime prerequisites
 
-Với Spring Boot và broker JMS ActiveMQ Artemis, có thể dùng:
+With Spring Boot and an ActiveMQ Artemis JMS broker, you can use:
 
 ```groovy
 dependencies {
@@ -111,9 +111,9 @@ dependencies {
 }
 ```
 
-Đây là một **tổ hợp tham khảo**; các phiên bản nên để Spring Boot BOM quản lý và bảo đảm Spring Batch/Spring Integration tương thích. Worker không nhất thiết cần `spring-boot-starter-batch` khi chỉ chạy integration flow và logic nghiệp vụ, nhưng phải có `spring-batch-integration` và các lớp item/ChunkRequest tương thích với manager.
+This is a **reference combination**; versions should be managed by the Spring Boot BOM while ensuring Spring Batch and Spring Integration compatibility. Workers do not necessarily need `spring-boot-starter-batch` when only running integration flows and business logic, but they must have `spring-batch-integration` and item/`ChunkRequest` classes compatible with the manager.
 
-Giả sử bảng nguồn/đích là:
+Suppose the source/target table is:
 
 ```sql
 CREATE TABLE import_event (
@@ -122,9 +122,9 @@ CREATE TABLE import_event (
 );
 ```
 
-Manager chỉ đọc danh sách `event_id` trong một khoảng ID đã chốt. Worker nhận `Long` và thực hiện cập nhật có điều kiện. Đối với hệ thống thực, cần xác định phiên bản/snapshot input và quy tắc không sửa ID trong cùng lần chạy để reader có thể restart an toàn.
+The manager only reads the list of `event_id` values within a fixed ID range. Workers receive `Long` values and perform conditional updates. For a real system, establish an input snapshot/version and a rule against mutating IDs during the run so the reader can restart safely.
 
-Ví dụ cấu hình kết nối JMS (đặt ở **cả manager và worker**, thay hostname theo môi trường):
+Example JMS connection configuration (placed in **both manager and worker**, replacing the hostname per environment):
 
 ```yaml
 spring:
@@ -135,13 +135,13 @@ spring:
     password: ${JMS_PASSWORD}
 ```
 
-Hai queue `batch.chunks.requests` và `batch.chunks.replies` phải được provisioning hoặc tự tạo theo chính sách broker; không mặc định rằng queue luôn tồn tại. Các thông tin đăng nhập lấy từ biến môi trường/secret store. Production cần TLS và ACL theo từng queue.
+The two queues `batch.chunks.requests` and `batch.chunks.replies` must be provisioned or auto-created according to broker policy; do not assume queues always exist. Credentials come from environment variables or a secret store. Production requires TLS and per-queue ACLs.
 
-## 5. Ví dụ manager Spring Batch 5.2 + Spring Integration
+## 5. Manager example with Spring Batch 5.2 + Spring Integration
 
-Các bean dưới đây nằm trong **ứng dụng manager**. `@EnableBatchIntegration` kích hoạt cấu hình Spring Batch Integration và cung cấp `RemoteChunkingManagerStepBuilderFactory`. Spring Boot hoặc cấu hình riêng vẫn phải cung cấp `JobRepository`, transaction manager, `DataSource` và `JobLauncher`.
+The beans below live in the **manager application**. `@EnableBatchIntegration` enables Spring Batch Integration configuration and provides `RemoteChunkingManagerStepBuilderFactory`. Spring Boot or custom configuration must still provide `JobRepository`, transaction manager, `DataSource`, and `JobLauncher`.
 
-### 5.1. Cấu hình manager step và các channel
+### 5.1. Configuring the manager step and channels
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -179,7 +179,7 @@ public class ManagerIntegrationConfig {
 
     @Bean
     public QueueChannel repliesFromWorkers() {
-        // Demo: PollableChannel trong RAM, chưa đáp ứng durable reply.
+        // Demo: in-memory PollableChannel; does not yet provide durable replies.
         return new QueueChannel(256);
     }
 
@@ -258,27 +258,27 @@ public class ManagerIntegrationConfig {
 }
 ```
 
-### 5.2. Phân tích các API đã nối
+### 5.2. Analyzing the wired APIs
 
-| Lời gọi | Ý nghĩa |
+| Call | Meaning |
 | --- | --- |
-| `factory.<Long, Long>get("remoteChunkManagerStep")` | Tạo manager builder đã gắn `JobRepository` và transaction manager |
-| `.chunk(100)` | Tối đa 100 item được gửi trong mỗi chunk, trừ chunk cuối |
-| `.reader(eventIdReader)` | Chọn reader duy nhất của manager; dữ liệu được checkpoint theo `StepExecution` |
-| `.outputChannel(requests)` | Chọn kênh gửi `ChunkRequest` tới middleware |
-| `.inputChannel(replies)` | Chọn `PollableChannel` mà manager lấy `ChunkResponse` từ worker |
-| `.throttleLimit(8)` | Giới hạn số request chunk còn pending; giúp tạo backpressure |
-| `.maxWaitTimeouts(40)` | Giới hạn **số lần đợi không có reply tại cuối step**, không tự đồng nghĩa 40 giây |
-| `Jms.outboundAdapter` | Gửi message từ channel Spring Integration đến request queue |
-| `Jms.messageDrivenChannelAdapter` | Lắng nghe reply queue rồi đưa message vào Spring Integration channel |
+| `factory.<Long, Long>get("remoteChunkManagerStep")` | Creates a manager builder wired with `JobRepository` and the transaction manager |
+| `.chunk(100)` | Up to 100 items sent per chunk, except possibly the final chunk |
+| `.reader(eventIdReader)` | Selects the manager's single reader; state is checkpointed per `StepExecution` |
+| `.outputChannel(requests)` | Selects the channel for sending `ChunkRequest`s to middleware |
+| `.inputChannel(replies)` | Selects the `PollableChannel` from which the manager retrieves `ChunkResponse`s from workers |
+| `.throttleLimit(8)` | Limits the number of pending chunk requests; provides backpressure |
+| `.maxWaitTimeouts(40)` | Caps **the number of wait timeouts without a reply at the end of the step**, not automatically 40 seconds |
+| `Jms.outboundAdapter` | Sends messages from the Spring Integration channel to the request queue |
+| `Jms.messageDrivenChannelAdapter` | Listens on the reply queue and feeds messages into the Spring Integration channel |
 
-Điểm quan trọng: manager builder **tự cung cấp `ChunkMessageChannelItemWriter`**. Không gọi `.writer(customWriter)` trên builder đó; phương thức này của `RemoteChunkingManagerStepBuilder` không hỗ trợ thay writer theo kiểu chunk step thông thường. `ItemProcessor` và `ItemWriter` nghiệp vụ thường được đặt ở worker.
+Important point: the manager builder **provides `ChunkMessageChannelItemWriter` itself**. Do not call `.writer(customWriter)` on that builder; this method on `RemoteChunkingManagerStepBuilder` does not support replacing the writer like a standard chunk step. Business `ItemProcessor` and `ItemWriter` normally live on the workers.
 
-`@StepScope` cho reader có trạng thái riêng theo execution và lấy `upperBoundExclusive` ở runtime. Với ví dụ, ID được đọc theo thứ tự tăng; việc worker cập nhật cột `processed` **không làm thay đổi điều kiện lọc**. Tuy nhiên, ứng dụng thật vẫn phải chốt/snapshot nguồn nếu ID có thể chèn hoặc xóa trong khoảng đang chạy.
+`@StepScope` gives the reader isolated state per execution and resolves `upperBoundExclusive` at runtime. In this example, IDs are read in ascending order; workers updating the `processed` column **do not alter the filter condition**. Still, real applications must lock/snapshot the source if IDs could be inserted or deleted within the active range.
 
-`QueueChannel(256)` là lựa chọn ngắn gọn để minh họa kênh nhận reply, vì manager builder cần `PollableChannel`. Nó **không phải giải pháp khôi phục reply đầy đủ khi JVM crash**; phần 9 giải thích cách đánh giá rủi ro đó.
+`QueueChannel(256)` is a concise choice to illustrate the reply channel because the manager builder requires a `PollableChannel`. It is **not a complete reply-recovery solution if the JVM crashes**; Section 9 explains how to evaluate that risk.
 
-### 5.3. Luồng logic trong manager, nhìn theo từng message
+### 5.3. Logical flow inside the manager, message by message
 
 ```text
 Batch reader
@@ -290,17 +290,17 @@ Batch reader
 batch.chunks.replies (broker)
   -> JMS message-driven inbound adapter
       -> repliesFromWorkers (QueueChannel)
-          -> ChunkMessageChannelItemWriter nhận kết quả
-              -> StepContribution / trạng thái StepExecution
+          -> ChunkMessageChannelItemWriter receives result
+              -> StepContribution / StepExecution status
 ```
 
-Spring Integration chịu trách nhiệm kết nối message endpoints; Spring Batch Integration chịu trách nhiệm đối chiếu reply với chunk tương ứng. Đừng tự tạo một flow trả lời khác bỏ qua `ChunkResponse` và các thông tin tương quan mà Batch Integration cần.
+Spring Integration is responsible for connecting message endpoints; Spring Batch Integration is responsible for matching replies to their corresponding chunks. Do not create an alternative reply flow that bypasses `ChunkResponse` and the correlation metadata Batch Integration requires.
 
-## 6. Ví dụ worker: Spring Integration xử lý ChunkRequest
+## 6. Worker example: Spring Integration processing ChunkRequest
 
-Ứng dụng worker **không cần khởi chạy một Batch Job cho mỗi chunk**. Nó khởi động listener trên request queue, xử lý message và publish reply. Có thể triển khai nhiều instance cùng một cấu hình để cạnh tranh nhận công việc.
+The worker application **does not need to launch a Batch Job per chunk**. It starts a listener on the request queue, processes messages, and publishes replies. Multiple instances with the same configuration can be deployed to compete for work.
 
-### 6.1. Cấu hình một worker
+### 6.1. Configuring a worker
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -390,44 +390,44 @@ public class WorkerIntegrationConfig {
 }
 ```
 
-`RemoteChunkingWorkerBuilder` dựng `IntegrationFlow` có `ChunkProcessorChunkHandler` làm service activator: lấy request, gọi processor/writer rồi gửi `ChunkResponse`. Nếu không truyền `itemProcessor(...)`, builder dùng cơ chế pass-through. Khi cần biến đổi dữ liệu, thêm `.itemProcessor(...)` phù hợp trước `.itemWriter(...)`.
+`RemoteChunkingWorkerBuilder` builds an `IntegrationFlow` with `ChunkProcessorChunkHandler` as a service activator: it takes the request, invokes the processor/writer, and sends a `ChunkResponse`. If `itemProcessor(...)` is not provided, the builder uses a pass-through mechanism. When data transformation is needed, add an appropriate `.itemProcessor(...)` before `.itemWriter(...)`.
 
-Ví dụ writer dùng `TransactionTemplate` để cập nhật một chunk trong **một DB transaction**. `JdbcTemplate` có thể dùng chung giữa nhiều thread sau khi cấu hình, nhưng processor/writer có state thay đổi theo chunk không được dùng singleton mutable tùy tiện. Ghi trạng thái bằng `WHERE processed = FALSE` giảm hiệu ứng khi cùng ID bị xử lý lại; với nghiệp vụ cộng tiền hoặc gọi API bên ngoài, cần cơ chế idempotency đầy đủ hơn.
+The example writer uses `TransactionTemplate` to update a chunk within **one DB transaction**. `JdbcTemplate` can be shared across threads once configured, but a processor/writer with per-chunk mutable state must not be an uncontrolled mutable singleton. Writing state with `WHERE processed = FALSE` reduces the effect of reprocessing the same ID; for operations like crediting/debiting balances or calling external APIs, a fuller idempotency mechanism is required.
 
-### 6.2. Khi chạy thêm worker
+### 6.2. When running more workers
 
-Một queue request được nhiều worker instance lắng nghe theo cơ chế **competing consumers**. Mỗi lần broker giao request, một worker nhận nó; worker xử lý nhanh thường có cơ hội lấy thêm chunk. Thực tế vẫn phụ thuộc chính sách dispatch, prefetch và concurrency của broker, nên không bảo đảm chia đều chính xác số chunk.
+A single request queue is consumed by multiple worker instances using **competing consumers**. Each time the broker dispatches a request, one worker receives it; faster workers tend to pull more chunks. In practice, distribution still depends on broker dispatch policies, prefetch, and concurrency, so exact equal chunk counts per worker are not guaranteed.
 
-Các instance worker phải dùng **cùng phiên bản hợp đồng message**; số worker/consumer cần được giới hạn theo CPU, thread, memory, DB connection pool và độ trễ hệ thống đích. Nếu source reader hoặc broker đã là nút thắt, tăng worker có thể không cải thiện throughput.
+Worker instances must use **the same message contract version**; worker/consumer counts must be bounded by CPU, threads, memory, DB connection pool, and target-system latency. If the source reader or broker is already the bottleneck, adding workers may not improve throughput.
 
-### 6.3. Giữ module worker độc lập với Batch metadata
+### 6.3. Keeping worker modules independent of Batch metadata
 
-Một worker remote chunking chỉ cần nhận request, thực hiện logic và gửi response. Không phải mỗi request tương ứng một `StepExecution` worker được quản lý như trong remote partitioning. Manager giữ `JobRepository` và tổng hợp số liệu `READ_COUNT`/`WRITE_COUNT` theo phản hồi. Nếu cần theo dõi chi tiết từng worker, sử dụng thêm log có cấu trúc, metrics và audit thay vì trông đợi `BATCH_STEP_EXECUTION` có một dòng cho từng chunk.
+A remote chunking worker only needs to receive a request, run its logic, and send a response. Unlike remote partitioning, each request does not correspond to a managed worker `StepExecution`. The manager holds `JobRepository` and aggregates `READ_COUNT`/`WRITE_COUNT` from replies. If you need per-worker observability, rely on structured logs, metrics, and audits rather than expecting one `BATCH_STEP_EXECUTION` row per chunk.
 
-## 7. Hợp đồng message: payload, serializer và correlation
+## 7. Message contract: payload, serializer, and correlation
 
-### 7.1. Không được đánh mất `ChunkRequest`/`ChunkResponse`
+### 7.1. Do not lose `ChunkRequest`/`ChunkResponse`
 
-Trước khi đi qua adapter, manager đưa `ChunkRequest<Long>` vào Spring Integration message. Khi worker xử lý xong, `ChunkResponse` quay về. Đây là **giao thức nội bộ của Spring Batch Integration**; manager dùng nội dung phản hồi để biết chunk nào được xử lý và tổng hợp `StepContribution`.
+Before crossing the adapter, the manager wraps `ChunkRequest<Long>` inside a Spring Integration message. Once the worker finishes, `ChunkResponse` comes back. This is **Spring Batch Integration's internal protocol**; the manager uses the response content to determine which chunk was processed and to aggregate `StepContribution`.
 
-Nếu cần ghi log, gắn thêm trace ID hoặc chuyển đổi format để đi qua broker, phải bảo toàn các dữ liệu cần thiết. Không tùy ý đổi payload `ChunkRequest` thành chuỗi JSON không có converter đối xứng rồi đưa trực tiếp vào worker builder.
+If you need to log, attach a trace ID, or convert formats to traverse a broker, preserve all required data. Do not arbitrarily convert a `ChunkRequest` payload into a JSON string without a symmetric converter and feed it straight into the worker builder.
 
-Các điều kiện hợp đồng cần thống nhất:
+Contract conditions that must align:
 
-| Thành phần | Ràng buộc |
+| Element | Constraint |
 | --- | --- |
-| Kiểu item | Item/DTO có cấu trúc và schema tương thích ở manager và worker |
-| Chunk request/response | Hai phía dùng phiên bản `spring-batch-integration` tương thích |
-| Serializer/converter | Mã hóa ở bên gửi phải giải được ở bên nhận, và ngược lại |
-| Header | Giữ các header tương quan/sequence mà flow sử dụng |
-| Dung lượng | Chunk không vượt giới hạn message size, broker memory/disk và timeout |
-| Độ tin cậy | Message quan trọng cần persistent delivery, ACK/redelivery và chính sách recovery |
+| Item type | Items/DTOs have compatible structure and schema across manager and workers |
+| Chunk request/response | Both sides use compatible versions of `spring-batch-integration` |
+| Serializer/converter | What the sender encodes must decode identically on the receiver, and vice versa |
+| Headers | Preserve correlation/sequence headers used by the flow |
+| Size | Chunks stay within message size limits, broker memory/disk limits, and timeouts |
+| Reliability | Critical messages need persistent delivery, ACK/redelivery, and recovery policies |
 
-Với Spring Batch 5.x, các lớp chunk message hỗ trợ serialization. Demo sử dụng JMS `ObjectMessage` có thể hoạt động khi item serializable và converter phù hợp. Nhưng Java object deserialization phụ thuộc classpath/version và có rủi ro bảo mật nếu broker nhận message từ nguồn không đáng tin. Production nên dùng **codec có version/schema rõ ràng**, kiểm soát các loại được deserialize và thử rolling deployment trước khi nâng cấp worker.
+In Spring Batch 5.x, chunk message classes support serialization. Demos using JMS `ObjectMessage` can work when items are serializable and converters match. However, Java object deserialization depends on classpath/version and carries security risks if a broker accepts untrusted messages. Production systems should use **a versioned/schema-defined codec**, restrict allowed deserializable types, and test rolling deployments before upgrading workers.
 
-### 7.2. Header Spring Integration khác header JMS
+### 7.2. Spring Integration headers differ from JMS headers
 
-`correlationId` của Spring Integration và `JMSCorrelationID` thuộc JMS **không nhất thiết cùng một giá trị hay tự được map đối xứng**. Ngoài ra, một số flow dùng `sequenceNumber`/`sequenceSize` để tổng hợp message. Hãy kiểm tra mapper hai phía:
+Spring Integration's `correlationId` and JMS's `JMSCorrelationID` are **not necessarily the same value or automatically mapped symmetrically**. In addition, some flows use `sequenceNumber`/`sequenceSize` for message aggregation. Inspect mappers on both sides:
 
 ```text
 Manager output channel:
@@ -441,48 +441,48 @@ Broker message
 JMS inbound converter/header mapper
       ↓
 Worker input channel:
-  payload vẫn là ChunkRequest
-  headers cần cho routing/correlation vẫn còn
+  payload is still ChunkRequest
+  headers needed for routing/correlation are still intact
 ```
 
-Đường reply phải bảo toàn các thông tin tương tự theo chiều ngược lại. Trong Spring Integration 6.x, `DefaultJmsHeaderMapper` thường map user properties phù hợp; từ **Spring Integration 7.0.6+**, việc map inbound user properties có thay đổi, nên tài liệu Spring Batch yêu cầu allowlist rõ `correlationId`, `sequenceNumber` và `sequenceSize` (hoặc cho phép các header phù hợp chính sách). Nếu mất các header này, bộ xử lý phản hồi có thể báo `Null correlation not allowed` hay chờ reply cho tới timeout.
+The reply path must preserve equivalent metadata in the reverse direction. In Spring Integration 6.x, `DefaultJmsHeaderMapper` generally maps user properties appropriately; starting in **Spring Integration 7.0.6+**, inbound user property mapping changed, so Spring Batch documentation requires explicitly allowlisting `correlationId`, `sequenceNumber`, and `sequenceSize` (or allowing headers per policy). If these headers are lost, the reply handler may fail with `Null correlation not allowed` or wait until timeout.
 
-Điều quan trọng hơn tên header cụ thể là **kiểm tra thực tế message sau khi qua adapter** trên đúng tổ hợp phiên bản. Khi thay message converter, transformer, router hoặc bridge, hãy xác minh cả payload type và headers; một flow lọc/sửa header vô tình có thể làm mất khả năng đối chiếu reply.
+More important than specific header names is **inspecting actual messages after they pass through the adapter** on your exact version stack. Whenever changing a message converter, transformer, router, or bridge, verify both payload type and headers; a flow that unintentionally strips or rewrites headers can break reply correlation.
 
-### 7.3. Một reply queue chung cho nhiều manager là rủi ro
+### 7.3. A shared reply queue across multiple managers is risky
 
-Nếu hai manager đang chạy hai job khác nhau và cùng subscribe một reply queue với competing consumers, manager A có thể **lấy/ACK** một `ChunkResponse` thuộc manager B. Tên correlation trong payload không khiến broker tự lựa đúng consumer trừ khi bạn có **selector/router** tương ứng.
+If two managers are running two different jobs and subscribe to the same reply queue as competing consumers, manager A may **consume/ACK** a `ChunkResponse` belonging to manager B. A correlation field inside the payload does not make the broker route to the right consumer unless you have a matching **selector/router**.
 
-Cách vận hành an toàn hơn là định tuyến response theo manager/run, chẳng hạn dùng reply destination riêng hoặc một tầng router/selector đã được kiểm thử. Khi dùng một queue chung, phải xử lý cả trường hợp response đến trễ sau khi job cũ đã restart hoặc kết thúc.
+A safer operational pattern is routing responses per manager/run—for instance, using separate reply destinations or a tested router/selector layer. When sharing one queue, you must also handle late responses arriving after an earlier job has restarted or ended.
 
-## 8. Độ tin cậy giữa Spring Integration và JMS
+## 8. Reliability between Spring Integration and JMS
 
-### 8.1. Khi worker nhận lại cùng message
+### 8.1. When a worker receives the same message again
 
-Middleware có thể redeliver một request khi listener ném exception, session rollback, consumer crash hoặc mất ACK. Ví dụ:
+Middleware can redeliver a request when a listener throws an exception, a session rolls back, a consumer crashes, or an ACK is lost. For example:
 
 ```text
-Manager gửi ChunkRequest #42
-Broker giao #42 cho Worker A
-Worker A ghi DB và COMMIT
-Worker A crash trước JMS ACK / publish reply
-Broker redeliver #42 cho Worker B
-Worker B xử lý lại cùng #42
+Manager sends ChunkRequest #42
+Broker delivers #42 to Worker A
+Worker A writes to DB and COMMITS
+Worker A crashes before JMS ACK / publishing reply
+Broker redelivers #42 to Worker B
+Worker B reprocesses the same #42
 ```
 
-Tính chất **“một consumer nhận một lần delivery”** không đồng nghĩa **“nghiệp vụ được thực hiện đúng một lần trong mọi sự cố”**. `TransactionTemplate` trong ví dụ bảo đảm transaction DB của worker, nhưng không có nghĩa DB commit và JMS ACK/reply được commit nguyên tử.
+**“One consumer receives one delivery”** does not mean **“business logic executes once across all failures.”** `TransactionTemplate` in the example guarantees the worker's DB transaction, not that the DB commit and JMS ACK/reply commit atomically together.
 
-| Lỗi ở thời điểm | Điều có thể xảy ra | Lớp bảo vệ |
+| Failure timing | What can happen | Protection layer |
 | --- | --- | --- |
-| Manager gửi request nhưng chưa được broker nhận bền vững | Chưa chắc request được xử lý | Persistent delivery, ranh giới transaction/commit và restart reader |
-| Worker crash trước DB commit | DB rollback; broker có thể giao lại request | Retry có giới hạn, reader/input ổn định |
-| Worker commit DB rồi crash trước reply/ACK | Message được giao lại dù DB đã thay đổi | Idempotency key + constraint + audit |
-| Reply đã vào manager `QueueChannel` RAM nhưng manager crash | Reply có thể mất sau khi broker ACK | Durable reply path và reconciliation |
-| Manager timeout khi worker vẫn chạy | Có thể ghi DB xong sau khi manager báo lỗi | Timeout hợp lý và tra trạng thái trước khi phát lại |
+| Manager sends request before broker persists it | Request is not guaranteed to be processed | Persistent delivery, transaction/commit boundaries, and reader restart |
+| Worker crashes before DB commit | DB rolls back; broker may redeliver request | Bounded retries, stable reader/input |
+| Worker commits DB then crashes before reply/ACK | Message is redelivered even though DB already changed | Idempotency key + constraints + audit |
+| Reply enters manager's in-memory `QueueChannel` then manager crashes | Reply may be lost after broker ACK | Durable reply path and reconciliation |
+| Manager times out while worker is still running | DB write may finish after manager reports failure | Reasonable timeouts and state checks before replaying |
 
-### 8.2. Idempotency theo công việc logic
+### 8.2. Idempotency by logical work unit
 
-Khi worker chỉ đặt cờ `processed = TRUE`, thêm `WHERE processed = FALSE` thường ngăn thay đổi lặp sau khi đã thành công. Với các thao tác **không idempotent** như trừ tiền, tạo hóa đơn, phát notification hoặc cộng tổng, cần định danh nghiệp vụ ổn định:
+When a worker only sets a flag `processed = TRUE`, adding `WHERE processed = FALSE` typically prevents repeated updates after success. For **non-idempotent** actions such as debiting funds, generating invoices, sending notifications, or incrementing totals, a stable business identifier is required:
 
 ```sql
 CREATE TABLE processed_operation (
@@ -493,160 +493,160 @@ CREATE TABLE processed_operation (
 );
 ```
 
-Trong cùng **DB transaction** với thay đổi nghiệp vụ, worker chèn khóa `(batchRunId, eventId, operationType)`; chỉ xử lý khi khóa chưa được ghi thành công. Cú pháp insert-if-absent phụ thuộc DB, và hai consumer cạnh tranh cùng operation key cần được ràng buộc bởi unique constraint thật.
+Within the **same DB transaction** as the business mutation, the worker inserts the key `(batchRunId, eventId, operationType)`; it executes the mutation only when the key has not yet been recorded. Exact insert-if-absent syntax depends on the database, and two consumers racing on the same operation key must be guarded by a real unique constraint.
 
-`JMSMessageID` không nên là khóa duy nhất cho idempotency: manager có thể tái tạo request khi restart, tạo ID message vận chuyển mới cho cùng công việc. Nếu worker còn phát message hoặc gọi API ngoài DB transaction, thêm transactional outbox và idempotency của hệ thống đích.
+`JMSMessageID` should not be the sole idempotency key: the manager can recreate requests on restart, generating new transport message IDs for the same logical work. If the worker also publishes messages or calls APIs outside the DB transaction, add a transactional outbox and target-system idempotency.
 
-### 8.3. ACK, transaction và error channel
+### 8.3. ACK, transactions, and error channels
 
-Một inbound message-driven adapter thường dựa vào `MessageListenerContainer`. Cấu hình session transacted/ACK phải phù hợp cách flow xử lý exception. Ví dụ worker ném lỗi DB chưa commit:
+An inbound message-driven adapter typically relies on a `MessageListenerContainer`. Transacted/ACK session configuration must match how the flow handles exceptions. Suppose a worker throws an uncommitted DB error:
 
-- Nếu exception truyền ngược lên container, session JMS có thể rollback và message được redeliver theo chính sách broker.
-- Nếu một error flow **nuốt exception** rồi báo xử lý hoàn tất, container có thể ACK/commit delivery dù nghiệp vụ đã lỗi.
-- Nếu DB commit thành công nhưng outgoing JMS reply lỗi, bản thân DB không tự rollback trừ khi có transaction phối hợp phù hợp; phải xử lý failure window bằng idempotency và reconciliation.
+- If the exception propagates back up to the container, the JMS session can roll back and the message is redelivered per broker policy.
+- If an error flow **swallows the exception** and reports completion, the container may ACK/commit the delivery even though the business step failed.
+- If the DB commit succeeds but the outgoing JMS reply fails, the DB itself does not roll back unless coordinated via a matching transaction; you must cover that failure window with idempotency and reconciliation.
 
-Đừng giả định chỉ thêm `@Transactional` vào một hàm Java sẽ làm JMS, DB và metadata Spring Batch cùng tham gia **một atomic transaction**. Nếu yêu cầu gộp nhiều resource, cần kiến trúc transaction phân tán/JTA-XA tương thích và chấp nhận chi phí vận hành; nhiều hệ thống chọn at-least-once + idempotency có kiểm chứng.
+Do not assume simply adding `@Transactional` to a Java method makes JMS, the DB, and Spring Batch metadata join **one atomic transaction**. If you require spanning multiple resources atomically, you need a compatible distributed/JTA-XA transaction architecture and must accept its operational cost; many systems choose at-least-once delivery plus verified idempotency instead.
 
-### 8.4. Tránh ACK reply trước khi được lưu bền
+### 8.4. Avoiding reply ACKs before durable storage
 
-Trong ví dụ, inbound reply adapter chuyển message vào `QueueChannel` RAM. Khi broker coi reply đã tiêu thụ nhưng manager chưa poll, JVM crash có thể làm mất reply. Để đáp ứng mục tiêu khôi phục ở production, cần đánh giá một phương án:
+In the example, the inbound reply adapter places messages into an in-memory `QueueChannel`. Once the broker considers a reply consumed before the manager polls it, a JVM crash can lose the reply. To meet production recovery goals, evaluate one of these options:
 
-1. Kênh reply backed bởi message store bền vững hoặc nguồn poll trực tiếp từ middleware, nếu phiên bản hỗ trợ và đã kiểm tra lifecycle.
-2. Cấu hình transaction/ACK của consumer sao cho phản hồi không bị loại khỏi broker trước mốc xử lý được coi là bền.
-3. Có chiến lược replay/reconciliation nếu worker đã commit nhưng manager không nhận được reply.
-4. Tách reply destination theo manager/run hoặc bảo đảm selector/router gửi đúng phản hồi tới consumer có thẩm quyền.
+1. A reply channel backed by a durable message store or polling directly from middleware, if supported by your version and lifecycle-tested.
+2. Consumer transaction/ACK configuration such that responses are not removed from the broker before a durable processing point.
+3. A replay/reconciliation strategy if workers already committed but the manager missed replies.
+4. Isolating reply destinations per manager/run or ensuring selectors/routers route replies strictly to the rightful consumer.
 
-Không có một cấu hình channel adapter đơn lẻ nào biến toàn bộ pipeline thành exactly-once qua mọi loại crash và mất mạng. Mức độ recovery phải được kiểm tra trên broker/JVM/DB thực tế.
+No single channel adapter setting turns the entire pipeline into exactly-once across all crashes and network partitions. Recovery guarantees must be tested on your real broker/JVM/DB stack.
 
-### 8.5. Retry, timeout và dead-letter queue
+### 8.5. Retries, timeouts, and dead-letter queues
 
-Có ít nhất ba cấp độ cần phân biệt:
+There are at least three levels to distinguish:
 
-- Retry ở **Spring Batch manager** khi đọc/gửi chunk hoặc xử lý kết quả theo chính sách step.
-- Retry/recover ở **worker** khi processor/writer thất bại.
-- **Broker redelivery** khi một JMS delivery bị rollback, disconnect hoặc không ACK.
+- Retries on the **Spring Batch manager** when reading/sending chunks or handling results per step policy.
+- Retries/recovery on the **worker** when processor/writer fails.
+- **Broker redelivery** when a JMS delivery is rolled back, disconnected, or unACKed.
 
-Nếu cả ba cấp đều retry không giới hạn, một lỗi DB tạm thời có thể tạo retry storm. Đặt giới hạn, backoff và DLQ rõ ràng; lỗi dữ liệu cố định như payload sai schema nên được cách ly để điều tra. Giữ log có `jobExecutionId`/chunk ID/attempt và nguyên nhân lỗi, tránh log dữ liệu nhạy cảm.
+If all three levels retry without bounds, a transient DB outage can trigger a retry storm. Set clear limits, backoff, and a DLQ; permanent data errors such as malformed schemas should be quarantined for investigation. Include `jobExecutionId`, chunk ID, attempt count, and failure cause in logs while avoiding sensitive payloads.
 
-`maxWaitTimeouts` của manager là **số lần chờ tại cuối step**, không phải số giây. Thời gian thực còn phụ thuộc receive timeout của `MessagingTemplate` và độ trễ của adapter/broker. Timeout thông báo manager chưa biết kết quả, **không chứng minh** worker chưa commit dữ liệu.
+The manager's `maxWaitTimeouts` is **a count of wait intervals at step end**, not a number of seconds. Actual elapsed wait time also depends on `MessagingTemplate`'s receive timeout and adapter/broker latency. A timeout indicates the manager does not yet know the outcome—it **does not prove** workers have not committed data.
 
-## 9. Restart, checkpoint và dữ liệu ổn định
+## 9. Restarts, checkpoints, and stable data
 
-Manager vẫn là nơi đọc input nên khả năng restart của reader rất quan trọng. Với `JdbcCursorItemReader`, `saveState(true)` ghi state theo `StepExecutionContext` và transaction/chunk commit của Batch; khi restart đúng `JobInstance`, manager dựa vào metadata để tiếp tục theo cơ chế của framework.
+Because the manager still reads the input, reader restartability is critical. With `JdbcCursorItemReader`, `saveState(true)` persists state in `StepExecutionContext` alongside Batch's transaction/chunk commits; when restarting the same `JobInstance`, the manager uses metadata to resume according to framework mechanics.
 
-Tuy nhiên, checkpoint không tự giữ nguyên **tập bản ghi** nếu ứng dụng vẫn cho phép thay đổi source. Ví dụ, `SELECT ... WHERE processed = FALSE ORDER BY event_id` sẽ đổi tập kết quả khi worker cập nhật `processed`, dễ dẫn tới bỏ sót/trùng khi reader hoặc job phải restart.
+However, checkpoints do not automatically freeze the **set of records** if the application still allows source mutations. For instance, `SELECT ... WHERE processed = FALSE ORDER BY event_id` changes its result set as workers update `processed`, easily causing skipped or duplicated items on reader or job restart.
 
-Các quy tắc thiết kế:
+Design rules:
 
-- Chốt **identifying JobParameters**, mốc cutoff hoặc manifest để miền đầu vào ổn định.
-- Giữ cùng ordering/cách ánh xạ dữ liệu khi restart; không thay đổi nguồn, schema/serialization và ý nghĩa item trong lúc job chạy.
-- Đừng thay đổi tùy tiện chunk size, thuật toán tạo request hoặc version converter giữa một lần chạy lỗi và restart khi vẫn còn request/reply của lần chạy cũ trong broker.
-- Gắn operation key theo công việc logic, vì chunk request được tái tạo có thể dùng ID message khác.
-- Khi có stale request/reply, quyết định rõ replay, dedup, cách ly hay cleanup theo trạng thái `JobInstance` đã xác minh; tránh xóa message thủ công khi chưa đối soát DB.
-- Đảm bảo job không được đánh dấu hoàn thành chỉ vì queue request đã rỗng; phải nhận/tổng hợp được kết quả của các chunk theo giao thức Batch Integration.
+- Fix **identifying JobParameters**, a cutoff watermark, or a manifest so the input domain stays stable.
+- Keep ordering and data mapping identical across restarts; do not alter sources, schemas/serialization, or item semantics while a job is running.
+- Do not arbitrarily change chunk size, request-generation logic, or converter versions between a failed run and its restart while old requests/replies are still sitting in the broker.
+- Tie operation keys to logical work units, because recreated chunk requests may carry different transport message IDs.
+- When stale requests/replies exist, decide explicitly whether to replay, deduplicate, quarantine, or clean up based on verified `JobInstance` state; avoid deleting messages manually without reconciling the DB first.
+- Ensure a job is never marked completed just because the request queue is empty; chunk results must be received and aggregated according to the Batch Integration protocol.
 
-## 10. Tối ưu hiệu năng dựa trên tài nguyên thực tế
+## 10. Performance tuning based on real resources
 
-### 10.1. Những nút thắt có thể tồn tại
+### 10.1. Where bottlenecks can exist
 
-| Chặng | Bottleneck thường gặp | Chỉ số cần đo |
+| Stage | Common bottleneck | Metrics to measure |
 | --- | --- | --- |
-| Manager reader | SQL chậm, thiếu index, I/O hoặc một luồng đọc không đủ | `READ_COUNT`/s, DB read latency, CPU |
-| Chunk serialization | Item quá lớn, class graph phức tạp, GC cao | Byte/message, serialize time, GC pause |
-| Broker/network | Queue backlog, disk quota, throughput hoặc ACK chậm | Ready/unacked, publish rate, consume rate, broker disk |
-| Worker processor | CPU, gọi HTTP/DB ngoài, lock nội bộ | Chunk latency, busy ratio, p95 service latency |
-| Worker writer | Connection pool, index update, lock contention | DB connection wait, TPS, deadlock/rollback |
-| Reply path | Correlation sai, kênh reply thiếu bền, timeout | Replies pending, mismatched response, timeout count |
+| Manager reader | Slow SQL, missing indexes, I/O, or single-threaded reading limit | `READ_COUNT`/s, DB read latency, CPU |
+| Chunk serialization | Oversized items, complex class graphs, high GC | Bytes/message, serialization time, GC pauses |
+| Broker/network | Queue backlog, disk quota, throughput, or slow ACKs | Ready/unacked counts, publish rate, consume rate, broker disk |
+| Worker processor | CPU, external HTTP/DB calls, internal locks | Chunk latency, busy ratio, p95 service latency |
+| Worker writer | Connection pool, index updates, lock contention | DB connection wait, TPS, deadlocks/rollbacks |
+| Reply path | Broken correlation, non-durable reply channel, timeouts | Pending replies, mismatched responses, timeout count |
 
-Tăng số worker chỉ có tác dụng khi tổng tốc độ process/write còn là giới hạn và các chặng khác đủ năng lực. Nếu reader manager chỉ phát 800 item/giây thì thêm worker để xử lý lý thuyết 5.000 item/giây cũng không thể tạo thêm input.
+Adding more workers only helps when aggregate processing/writing speed is still the limiting factor and other stages have spare headroom. If the manager reader only emits 800 items/sec, adding workers capable of 5,000 items/sec in theory cannot generate more input.
 
-### 10.2. Công thức trực giác về throughput
+### 10.2. Intuitive throughput formula
 
-Gọi `R_m` là tốc độ manager (item/s), `R_w` là tổng năng lực worker, `R_q` là throughput vận chuyển quy đổi item/s và `R_d` là năng lực của database/downstream:
+Let `R_m` be manager speed (items/s), `R_w` be total worker capacity, `R_q` be transport throughput expressed in items/s, and `R_d` be database/downstream capacity:
 
 \[
 R_{\text{job}} \lesssim \min(R_m, R_w, R_q, R_d)
 \]
 
-Giả sử manager đọc `1.500 item/s`, có bốn worker mỗi worker xử lý `300 item/s`, broker xử lý được `2.000 item/s` và DB cho phép `900 item/s`:
+Suppose the manager reads `1,500 items/s`, there are four workers each processing `300 items/s`, the broker handles `2,000 items/s`, and the DB allows `900 items/s`:
 
 \[
 R_{\text{job}} \lesssim \min(1500,1200,2000,900)=900
 \]
 
-Nếu tăng worker từ bốn lên tám mà DB không tăng năng lực, throughput tối đa về lý thuyết vẫn gần `900 item/s`. Trong thực tế kết quả có thể thấp hơn vì chi phí mạng, serialization, lock và lệch tải giữa các chunk.
+Increasing workers from four to eight without scaling DB capacity still caps theoretical max throughput near `900 items/s`. In practice, actual throughput may be even lower due to network, serialization, locking, and chunk-size skew.
 
-### 10.3. Chunk size, pending limit, số worker
+### 10.3. Chunk size, pending limit, and worker count
 
-Với `1.000.000` item:
+With `1,000,000` items:
 
-| Chunk size | Số request dự kiến | Đánh đổi |
+| Chunk size | Expected requests | Trade-off |
 | --- | ---: | --- |
-| 10 | 100.000 | Nhiều cơ hội chia tải; overhead message lớn |
-| 100 | 10.000 | Điểm khởi đầu hợp lý để benchmark |
-| 1.000 | 1.000 | Ít request; payload lớn, chi phí replay cao |
-| 10.000 | 100 | Nguy cơ đuôi xử lý dài và broker từ chối message quá lớn |
+| 10 | 100,000 | More load-balancing granularity; high messaging overhead |
+| 100 | 10,000 | Reasonable starting point for benchmarking |
+| 1,000 | 1,000 | Fewer requests; large payloads, high replay cost |
+| 10,000 | 100 | Risk of long processing tails and broker rejecting oversized messages |
 
-Số request xấp xỉ `ceil(totalItems / chunkSize)`. Nhưng chunk size không chỉ là số item: nếu một item cỡ 40 KB, chunk 1.000 item đã khoảng 40 MB trước serialization overhead; cần đo byte thực tế và giới hạn message của broker.
+The request count is roughly `ceil(totalItems / chunkSize)`. But chunk size is not just item count: if one item is around 40 KB, a 1,000-item chunk is already roughly 40 MB before serialization overhead; measure actual byte sizes and broker message limits.
 
-Khi điều chỉnh:
+When tuning:
 
-1. Đo baseline với một worker và một chunk size, ghi thời gian đọc, gửi, xử lý, ghi và tổng thời gian job.
-2. Tăng worker 1 → 2 → 4 → 8, so throughput và độ chờ DB trên cùng input snapshot.
-3. Giữ số worker, thử thay chunk size vừa phải để cân bằng overhead request với latency/replay.
-4. Chỉnh `throttleLimit` để đủ request pending giữ worker bận nhưng không làm queue và bộ nhớ tăng không kiểm soát.
-5. Đo prefetch/consumer credit của broker; worker chậm giữ nhiều message chưa ACK có thể làm worker nhanh bị đói việc.
-6. Chọn cấu hình theo **tổng thời gian hoàn tất job, độ chính xác và khả năng phục hồi**, không chỉ theo số chunk/giây.
+1. Measure a baseline with one worker and one chunk size, recording read, send, process, write, and total job times.
+2. Scale workers 1 → 2 → 4 → 8, comparing throughput and DB wait times on the same input snapshot.
+3. Holding worker count steady, adjust chunk size moderately to balance request overhead against latency/replay cost.
+4. Tune `throttleLimit` so enough pending requests keep workers busy without unbounded queue and memory growth.
+5. Measure broker prefetch/consumer credit; a slow worker holding many unACKed messages can starve fast workers.
+6. Choose the configuration based on **total job completion time, accuracy, and recoverability**, not just chunks/sec.
 
-`QueueChannel` RAM của manager cũng có capacity. Nếu adapter đẩy reply vào kênh đã đầy, nó có thể block hoặc lỗi tùy cách flow cấu hình; vì vậy phải theo dõi tốc độ manager tiêu thụ reply và không coi bộ đệm RAM vô hạn.
+The manager's in-memory `QueueChannel` also has a capacity. If the inbound adapter pushes replies into a full channel, it may block or error depending on flow configuration; monitor how fast the manager drains replies and do not treat in-memory buffers as infinite.
 
-## 11. Kiểm thử remote chunking qua Spring Integration
+## 11. Testing remote chunking via Spring Integration
 
-### 11.1. Happy path với nhiều worker
+### 11.1. Happy path with multiple workers
 
-Chuẩn bị 250 hàng `import_event` có ID 1–250 và `processed = FALSE`. Khởi chạy broker, manager và hai worker cùng dùng hai queue đã định. Dùng identifying parameter `upperBoundExclusive = 251` và chunk size `100`.
+Prepare 250 `import_event` rows with IDs 1–250 and `processed = FALSE`. Start the broker, manager, and two workers sharing the two configured queues. Use identifying parameter `upperBoundExclusive = 251` and chunk size `100`.
 
-Các kỳ vọng chính:
+Key expectations:
 
-- Manager đọc đúng **250 item**; tạo ba chunk có 100, 100 và 50 item.
-- Hai worker có thể xử lý các chunk theo thứ tự và phân bố khác nhau; **không assert mỗi worker nhận cùng số chunk**.
-- Manager nhận đủ phản hồi đúng loại, tương quan đúng `StepExecution`; job chuyển sang `COMPLETED`.
-- `import_event` có đúng 250 dòng `processed = TRUE`, không có sự kiện ngoài miền input bị cập nhật.
-- Không còn request/reply treo không rõ nguồn gốc thuộc job sau khi đã đối soát kết quả.
+- The manager reads exactly **250 items** and produces three chunks of 100, 100, and 50 items.
+- The two workers may process chunks in different orders and distributions; **do not assert that each worker receives the exact same chunk count**.
+- The manager receives all replies of the expected type correlated to the right `StepExecution`; the job transitions to `COMPLETED`.
+- `import_event` has exactly 250 rows with `processed = TRUE`, and no events outside the input domain are updated.
+- No orphaned requests/replies belonging to the job remain stuck after reconciling results.
 
-Không nên khẳng định số `WRITE_COUNT` chính xác chỉ bằng số câu `UPDATE`: writer trả `StepContribution` và thống kê tùy logic `ItemWriter`; hãy kiểm tra cả metadata lẫn kết quả DB. Việc dùng `UPDATE ... WHERE processed = FALSE` có thể khiến một replay cập nhật 0 dòng dù chunk vẫn được nhận và xử lý.
+Do not assert `WRITE_COUNT` strictly from `UPDATE` row counts alone: the writer reports `StepContribution` and statistics depending on `ItemWriter` logic; check both metadata and database state. Using `UPDATE ... WHERE processed = FALSE` can cause a replay to update 0 rows even though the chunk was received and processed.
 
-### 11.2. Kiểm tra contract ở ranh giới adapter
+### 11.2. Contract testing at adapter boundaries
 
-Một bài kiểm tra hữu ích là quan sát hoặc chặn message có kiểm soát ở bốn điểm:
+A useful test is observing or intercepting messages in a controlled way at four points:
 
 ```text
-A. requestsToWorkers (manager trước adapter)
-B. requestsFromManager (worker sau adapter)
-C. repliesToManager (worker trước adapter)
-D. repliesFromWorkers (manager sau adapter)
+A. requestsToWorkers (manager before adapter)
+B. requestsFromManager (worker after adapter)
+C. repliesToManager (worker before adapter)
+D. repliesFromWorkers (manager after adapter)
 ```
 
-Ở A và B, kiểm tra payload được giải mã thành `ChunkRequest<Long>` tương ứng; ở C và D kiểm tra `ChunkResponse`. Với từng cặp, đối chiếu thông tin sequence, execution identity và các header correlation mà implementation đang dùng. Nếu dùng logging, chỉ ghi mã chunk/trace và kích thước payload, tránh in dữ liệu cá nhân.
+At A and B, verify the payload decodes to the expected `ChunkRequest<Long>`; at C and D, verify `ChunkResponse`. For each pair, verify sequence metadata, execution identity, and correlation headers used by the implementation. If logging, only log chunk/trace IDs and payload sizes—avoid printing personal data.
 
-### 11.3. Diễn tập từng failure window
+### 11.3. Rehearsing each failure window
 
-| Tình huống | Cách thử trong môi trường test | Kết quả cần chứng minh |
+| Scenario | How to test in a test environment | Outcome to prove |
 | --- | --- | --- |
-| Worker lỗi **trước** DB commit | Cố ý ném exception trong writer | DB rollback, request được retry/redeliver có giới hạn |
-| Worker lỗi **sau** DB commit | Dừng worker trước JMS reply/ACK | Request replay không tạo side effect trùng |
-| Broker mất kết nối | Ngắt broker khi có in-flight request | Message recovery, reconnect, timeout và DLQ đúng chính sách |
-| Manager crash khi có reply chờ | Dừng JVM sau inbound reply, trước khi manager poll | Reply path/reconciliation không làm job “thành công giả” hoặc mất công việc |
-| Poison payload | Gửi message sai schema tại queue test | Bounded redelivery, DLQ, log và cảnh báo rõ ràng |
-| Hai manager chạy đồng thời | Cho hai run dùng reply infrastructure thực tế | Không manager nào nhận nhầm/ACK mất phản hồi của run khác |
-| Workload lệch | Worker A xử lý chậm gấp 5 lần worker B | Broker vẫn phân phối được phần lớn chunk tới worker sẵn sàng, không có long-tail bất thường |
-| Restart cùng `JobInstance` | Cho job fail rồi chạy lại với input cố định | Tiến độ không bị mất/bị lặp hiệu ứng, stale message được xử lý đúng |
+| Worker fails **before** DB commit | Intentionally throw an exception inside the writer | DB rolls back; request is retried/redelivered within bounds |
+| Worker fails **after** DB commit | Kill worker before JMS reply/ACK | Request replay produces no duplicate side effects |
+| Broker disconnects | Drop broker connection while requests are in-flight | Message recovery, reconnect, timeouts, and DLQ follow policy |
+| Manager crashes with pending replies | Stop JVM after inbound reply arrives, before manager polls | Reply path/reconciliation neither marks a “false success” nor loses work |
+| Poison payload | Send a malformed-schema message to the test queue | Bounded redelivery, DLQ routing, clear logs and alerts |
+| Two managers running concurrently | Run two jobs sharing real reply infrastructure | Neither manager steals/ACKs another run's replies |
+| Skewed workload | Worker A runs 5x slower than Worker B | Broker still routes most chunks to the ready worker without abnormal long-tail stalls |
+| Restart same `JobInstance` | Force job failure, then restart with fixed input | No lost progress or duplicated effects; stale messages handled properly |
 
-Đừng chỉ kiểm tra “có reply”: cần **xác minh dữ liệu nghiệp vụ cuối cùng**, vì worker có thể commit rồi reply thất lạc.
+Do not just check “a reply arrived”: **verify the final business data**, because a worker can commit and then lose the reply.
 
-### 11.4. Đọc metadata và metrics
+### 11.4. Reading metadata and metrics
 
-Truy vấn tham khảo schema metadata Spring Batch thông dụng:
+Reference query against the standard Spring Batch metadata schema:
 
 ```sql
 SELECT STEP_NAME, STATUS, READ_COUNT, WRITE_COUNT,
@@ -656,67 +656,67 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_NAME;
 ```
 
-Kết hợp với dashboard middleware:
+Combine with middleware dashboards:
 
-- `requests published/s`, `requests delivered/s`, số message sẵn sàng, unacked và redelivered.
-- `replies published/s`, reply pending, wrong-correlation replies và số lần timeout.
-- Thời gian gửi → worker bắt đầu, worker xử lý, worker commit → manager nhận reply.
-- CPU/GC/memory của manager và worker; database connection wait, lock wait và TPS.
-- Số operation key được commit, số duplicate bị từ chối, DLQ và số item đích duy nhất.
+- `requests published/s`, `requests delivered/s`, ready, unacked, and redelivered counts.
+- `replies published/s`, pending replies, wrong-correlation replies, and timeout counts.
+- Latency from send → worker start, worker processing, worker commit → manager receiving reply.
+- Manager and worker CPU/GC/memory; database connection waits, lock waits, and TPS.
+- Committed operation keys, rejected duplicates, DLQ count, and distinct target items.
 
-Một message đang **unacked** vẫn là công việc chưa hoàn tất, dù dashboard “ready queue depth” bằng 0. Tương tự, reply queue rỗng không chứng minh manager đã nhận và lưu bền mọi kết quả.
+An **unacked** message is still unfinished work, even if the dashboard's “ready queue depth” is 0. Likewise, an empty reply queue does not prove the manager has received and durably recorded every result.
 
-## 12. Bảng chẩn đoán lỗi cấu hình
+## 12. Configuration troubleshooting table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible cause | Remediation |
 | --- | --- | --- |
-| Manager gửi request nhưng worker không chạy | Sai JMS queue, listener inactive, ACL/network/broker lỗi | Kiểm tra destination ở hai adapter, consumer registration, kết nối |
-| Worker nhận request nhưng không gọi writer | Sai `inputChannel`, flow chưa đăng ký, converter lỗi | Kiểm tra `IntegrationFlow`, payload type, handler và error channel |
-| Manager không nhận reply dù worker ghi xong | Sai reply destination, inbound adapter không hoạt động, reply bị ACK vào RAM | Theo dõi reply path từ worker output đến manager `PollableChannel` |
-| `Null correlation not allowed` hoặc không ghép reply | Header tương quan bị mapper/transformer loại | Kiểm tra payload, `correlationId`, `sequenceNumber`, `sequenceSize` theo version |
-| Có nhiều worker nhưng job vẫn chậm | Reader manager, broker, serialization hoặc DB là bottleneck | Đo từng chặng, cân chunk size, pending limit và số worker |
-| Sau worker crash DB có dữ liệu trùng | JMS redelivery với side effect không idempotent | Unique constraint, operation ledger, transactional outbox |
-| Hai manager cùng chạy bị chờ mãi | Competing consumer trên reply queue nhận nhầm run | Dùng reply queue theo run/manager hoặc selector/router chặt chẽ |
-| Reply về rất nhiều nhưng manager bị đầy kênh | `QueueChannel` capacity nhỏ, manager consume chậm | Đo reply rate, thiết kế channel bền vững và backpressure |
-| Khởi động lại job làm đọc thiếu/trùng | Tập input/ordering khác, checkpoint không tương thích | Chốt snapshot/watermark và identifying parameters |
-| Message không deserialize được | Manager/worker dùng khác class, converter, schema/version | Kiểm thử contract, nâng cấp tương thích, allowlist kiểu |
-| Poison message bị phát lại vô hạn | Thiếu giới hạn redelivery hoặc error flow nuốt lỗi | Bounded retry, backoff, DLQ và cảnh báo |
+| Manager sends requests but workers never run | Wrong JMS queue, inactive listener, ACL/network/broker issue | Verify destinations on both adapters, consumer registration, connectivity |
+| Worker receives requests but never invokes writer | Wrong `inputChannel`, unregistered flow, converter failure | Inspect `IntegrationFlow`, payload type, handler, and error channel |
+| Manager receives no replies even though workers wrote data | Wrong reply destination, inactive inbound adapter, reply ACKed into RAM | Trace reply path from worker output to manager `PollableChannel` |
+| `Null correlation not allowed` or replies fail to correlate | Correlation headers stripped by mapper/transformer | Check payload, `correlationId`, `sequenceNumber`, `sequenceSize` per version |
+| Many workers running yet job stays slow | Manager reader, broker, serialization, or DB is the bottleneck | Measure each stage; tune chunk size, pending limit, and worker count |
+| Duplicate DB data after worker crash | JMS redelivery combined with non-idempotent side effects | Unique constraints, operation ledger, transactional outbox |
+| Two concurrent managers hang waiting | Competing consumers on shared reply queue stealing each other's runs | Use per-run/manager reply queues or strict selectors/routers |
+| Many replies arrive and overflow manager channel | Small `QueueChannel` capacity, slow manager consumption | Measure reply rate; design durable channels and backpressure |
+| Job restart misses or duplicates items | Changing input set/ordering, incompatible checkpoints | Fix snapshot/watermark and identifying parameters |
+| Messages fail to deserialize | Manager/worker class, converter, or schema/version mismatch | Contract testing, compatible rollouts, type allowlists |
+| Poison message loops infinitely | Missing redelivery limits or error flow swallowing exceptions | Bounded retries, backoff, DLQ, and alerting |
 
-## 13. Khi nào nên và không nên dùng remote chunking?
+## 13. When to use and not use remote chunking?
 
-| Bối cảnh | Cách tiếp cận thường hợp lý | Lý do |
+| Context | Usually sensible approach | Reason |
 | --- | --- | --- |
-| Reader nhanh, process/write nặng, item vừa phải | **Remote chunking** | Worker chia tải động theo chunk; manager chỉ tập trung đọc |
-| Nguồn dữ liệu chia được theo file/range và từng worker có thể tự đọc | **Remote partitioning** | Message nhỏ hơn, tránh manager trở thành reader bottleneck |
-| Một máy còn dư CPU, IO, memory và worker đơn giản | **Multi-threaded step / local partitioning** | Ít thành phần vận hành hơn |
-| Các step độc lập có thể chạy song song trong một job | **Parallel steps** | Tách nhánh nghiệp vụ rõ, quản lý bằng Spring Batch flow |
-| Item quá lớn hoặc network hạn chế | Đưa dữ liệu tới gần worker hoặc partition tại nguồn | Tránh serialize/chuyển cả payload qua broker |
-| Cần độ đúng cao cho side effects ngoài DB | Bổ sung idempotency/ledger/outbox/reconciliation | Broker queue không cung cấp exactly-once xuyên hệ thống |
+| Fast reader, heavy process/write, moderate items | **Remote chunking** | Workers share load dynamically per chunk; manager focuses on reading |
+| Data source splittable by file/range and each worker can read itself | **Remote partitioning** | Smaller messages; avoids making manager a reader bottleneck |
+| Single machine has spare CPU, I/O, memory and simple workers | **Multi-threaded step / local partitioning** | Fewer moving parts to operate |
+| Independent steps can run concurrently within one job | **Parallel steps** | Clean separation of business branches managed by Spring Batch flow |
+| Items too large or network constrained | Move compute closer to data or partition at source | Avoid serializing/shipping full payloads through the broker |
+| Strict correctness required for non-DB side effects | Add idempotency/ledger/outbox/reconciliation | Broker queues do not provide cross-system exactly-once |
 
-Spring Integration hữu ích khi cần **tách giao thức xử lý chunk khỏi middleware**. Đổi broker có thể thay adapter và cấu hình routing, nhưng không được bỏ qua kiểm thử serialization, correlation, ordering, ACK và độ bền vì mỗi công nghệ có semantics vận hành khác nhau.
+Spring Integration is helpful when you want to **decouple chunk-processing protocol from middleware**. Switching brokers can swap adapters and routing configuration, but never skip testing serialization, correlation, ordering, ACKs, and durability because each technology has distinct operational semantics.
 
-## 14. Checklist thiết kế trước production
+## 14. Pre-production design checklist
 
-- [ ] Đã xác định nút thắt thật ở process/write; reader manager có đủ tốc độ.
-- [ ] `ChunkRequest`/`ChunkResponse` dùng đúng version và serializer được quản lý chặt chẽ.
-- [ ] Manager có `MessageChannel` request và `PollableChannel` reply được nối đúng.
-- [ ] Worker `IntegrationFlow` đăng ký đúng inbound adapter, handler và outbound adapter.
-- [ ] Request dùng hàng đợi với competing consumers; không phát cùng chunk tới tất cả worker.
-- [ ] Reply được route đúng manager/run, bảo toàn header tương quan và recovery khi crash.
-- [ ] JMS persistent delivery, listener ACK/transaction, redelivery/backoff, DLQ và quota rõ ràng.
-- [ ] Worker processor/writer thread-safe theo số consumer; DB pool không bị quá tải.
-- [ ] Side effects có idempotency/ledger/outbox; đã thử worker crash sau DB commit.
-- [ ] Input của manager có watermark/snapshot và checkpoint an toàn khi restart.
-- [ ] `chunkSize`, `throttleLimit`, consumer count và prefetch được điều chỉnh bằng benchmark.
-- [ ] Có metrics end-to-end, cảnh báo queue backlog, DLQ, timeouts và đối soát dữ liệu.
+- [ ] Real bottleneck confirmed in processing/writing; manager reader has sufficient speed.
+- [ ] `ChunkRequest`/`ChunkResponse` use matching versions and strictly managed serializers.
+- [ ] Manager has request `MessageChannel` and reply `PollableChannel` wired properly.
+- [ ] Worker `IntegrationFlow` registers inbound adapter, handler, and outbound adapter properly.
+- [ ] Requests use a queue with competing consumers; do not broadcast the same chunk to every worker.
+- [ ] Replies route strictly to the right manager/run, preserving correlation headers and crash recovery.
+- [ ] JMS persistent delivery, listener ACK/transactions, redelivery/backoff, DLQ, and quotas are explicit.
+- [ ] Worker processors/writers are thread-safe for the consumer count; DB pools are not overloaded.
+- [ ] Side effects use idempotency/ledger/outbox; worker crash after DB commit has been tested.
+- [ ] Manager input uses watermarks/snapshots and safe checkpoints across restarts.
+- [ ] `chunkSize`, `throttleLimit`, consumer count, and prefetch are tuned via benchmarks.
+- [ ] End-to-end metrics, queue backlog alerts, DLQ monitoring, timeouts, and data reconciliation are in place.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-**Spring Batch Integration** cung cấp cơ chế tách một chunk step thành manager đọc dữ liệu và worker xử lý/ghi từ xa; **Spring Integration** cung cấp kênh và flow để kết nối hai phía với JMS hoặc middleware khác. Một cấu hình chạy được cần **hai đường message**: request từ manager đến worker, và response từ worker trở lại manager.
+**Spring Batch Integration** provides the mechanism to split a chunk step into a data-reading manager and remote processing/writing workers; **Spring Integration** provides channels and flows connecting both sides to JMS or other middleware. A working setup requires **two message paths**: requests from manager to workers, and responses from workers back to manager.
 
-Những yếu tố quyết định khả năng mở rộng bền vững không chỉ là số worker mà còn gồm tốc độ reader, kích thước message, broker/network, transaction, correlation, idempotency, restart và khả năng quan sát. Khi đã thiết kế đúng hợp đồng message và khôi phục lỗi, có thể tăng worker theo số liệu throughput và tài nguyên thực tế mà vẫn kiểm soát được tính đúng của dữ liệu.
+Sustainable scaling depends not just on worker count, but also on reader speed, message size, broker/network, transactions, correlation, idempotency, restarts, and observability. Once the message contract and failure recovery are properly designed, you can scale workers according to measured throughput and actual resources while keeping data correctness under control.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
 - [Spring Batch 5.2 Reference — Scaling and Parallel Processing / Remote Chunking](https://docs.spring.io/spring-batch/reference/5.2/scalability.html).
 - [Spring Batch Reference — Externalizing Batch Process Execution](https://docs.spring.io/spring-batch/reference/spring-batch-integration/externalizing-execution.html).

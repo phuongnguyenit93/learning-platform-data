@@ -1,68 +1,68 @@
-# Đo ảnh hưởng của rewrite, multi-query, hybrid search và reranker
+# Measuring the Impact of Rewrite, Multi-Query, Hybrid Search, and Rerankers
 
-## Vì sao phải đánh giá từng kỹ thuật truy xuất?
+## Why Evaluate Each Retrieval Technique Separately?
 
-Một pipeline Retrieval-Augmented Generation (RAG) có thể kết hợp nhiều kỹ thuật để cải thiện khả năng tìm bằng chứng: viết lại câu hỏi (query rewriting), tạo nhiều truy vấn (multi-query), kết hợp tìm kiếm ngữ nghĩa với từ khóa (hybrid search) và xếp hạng lại kết quả (reranking). Mỗi kỹ thuật xử lý một điểm yếu khác nhau, nhưng cũng có thể làm tăng độ trễ, chi phí hoặc đưa thêm kết quả nhiễu vào context.
+A Retrieval-Augmented Generation (RAG) pipeline can combine multiple techniques to improve evidence discovery: query rewriting, generating multiple queries (multi-query), combining semantic and keyword search (hybrid search), and reranking results. Each technique addresses a different weakness, yet each can also increase latency, cost, or inject noisy results into the context.
 
-Không thể kết luận pipeline tốt hơn chỉ vì nó trả về nhiều Document hơn hoặc câu trả lời trông thuyết phục hơn trên vài ví dụ. Cần đo riêng tác động của từng kỹ thuật trên cùng một tập câu hỏi, corpus, quyền truy cập và cấu hình nền. Sau đó mới đánh giá tác động kết hợp và chi phí vận hành.
+You cannot conclude a pipeline is better merely because it returns more `Document` objects or produces answers that look convincing on a few examples. You must measure the impact of each technique independently on the same question set, corpus, access permissions, and baseline configuration. Only afterward should you evaluate combined effects and operational costs.
 
-Ví dụ, một câu hỏi tiếp nối như “Còn trường hợp khóa cũ bị lộ thì sao?” có thể hưởng lợi từ rewrite theo lịch sử hội thoại. Multi-query có thể tìm thêm tài liệu bằng các cách diễn đạt khác nhau. Hybrid search giúp tìm chính xác tên API hoặc mã lỗi mà embedding có thể bỏ sót. Reranker có thể đưa đoạn thực sự trả lời câu hỏi lên đầu. Tuy nhiên, nếu rewrite làm mất điều kiện quan trọng, multi-query sinh truy vấn trùng lặp, hybrid fusion không cân bằng hoặc reranker đánh giá sai, chất lượng có thể giảm.
+For example, a follow-up question like “What about the case where an old key was leaked?” can benefit from rewriting using conversation history. Multi-query can retrieve additional documents via different phrasings. Hybrid search helps locate exact API names or error codes that embeddings may miss. A reranker can push the passage that truly answers the question to the top. However, if rewriting drops critical conditions, multi-query generates duplicate queries, hybrid fusion is imbalanced, or the reranker misjudges relevance, quality can degrade.
 
-Trong module **SPRING_AI_RAG**, đánh giá truy xuất cần trả lời được bốn câu hỏi: bằng chứng có được tìm thấy không, kết quả có được xếp đúng thứ tự không, kỹ thuật nào tạo ra thay đổi và mức cải thiện có xứng đáng với chi phí không?
+In the **SPRING_AI_RAG** module, retrieval evaluation must answer four questions: was the evidence found, are results ranked in the right order, which technique produced the change, and is the improvement worth the cost?
 
-## Phân biệt các giai đoạn và vai trò của chúng
+## Distinguishing Pipeline Stages and Their Roles
 
-Bốn kỹ thuật hoạt động ở các vị trí khác nhau trong pipeline:
+The four techniques operate at different points in the pipeline:
 
-- **Query rewriting:** chuyển câu hỏi thành dạng rõ nghĩa hoặc độc lập hơn trước khi tìm kiếm, thường dùng lịch sử hội thoại để bổ sung chủ thể và thuật ngữ.
-- **Multi-query:** tạo nhiều truy vấn thể hiện các góc nhìn hoặc cách diễn đạt khác nhau, sau đó kết hợp các tập kết quả.
-- **Hybrid search:** kết hợp tín hiệu tìm kiếm ngữ nghĩa (vector) và tìm kiếm từ khóa (lexical/BM25) để tận dụng ưu điểm của cả hai.
-- **Reranking:** nhận tập ứng viên đã truy xuất và sắp xếp lại theo mức độ phù hợp với câu hỏi cụ thể.
+- **Query rewriting:** transforms a question into a clearer or standalone form before searching, often using conversation history to supply missing subjects and terminology.
+- **Multi-query:** generates multiple queries representing different perspectives or phrasings, then merges the resulting document sets.
+- **Hybrid search:** combines semantic search signals (vector) with keyword search signals (lexical/BM25) to leverage the strengths of both.
+- **Reranking:** takes the retrieved candidate set and reorders it by relevance to the specific question.
 
 ~~~mermaid
 flowchart TD
-    Q[Câu hỏi gốc] --> R[Query rewriting]
-    R --> M[Tạo nhiều truy vấn]
+    Q[Original question] --> R[Query rewriting]
+    R --> M[Multi-query generation]
     M --> V[Vector search]
     M --> L[Keyword search]
-    V --> F[Hợp nhất ứng viên]
+    V --> F[Candidate fusion]
     L --> F
     F --> D[Deduplicate]
     D --> RR[Reranker]
-    RR --> K[Top K cuối]
-    K --> C[Context và citation]
+    RR --> K[Final Top K]
+    K --> C[Context and citations]
     C --> A[ChatModel]
 ~~~
 
-Không nhất thiết mọi ứng dụng đều chạy cả bốn kỹ thuật. Có thể chỉ dùng hybrid search, hoặc chỉ rewrite câu hỏi phụ thuộc lịch sử. Mỗi kỹ thuật cần được bật có điều kiện và đánh giá trên nhóm truy vấn mà nó được thiết kế để cải thiện.
+Not every application needs all four techniques. You might use only hybrid search, or rewrite only history-dependent questions. Each technique should be enabled conditionally and evaluated on the query groups it is designed to improve.
 
-Cần phân biệt chất lượng retrieval với chất lượng generation. Nếu bằng chứng đúng không xuất hiện trong tập ứng viên, ChatModel không thể dựa vào nó. Nếu bằng chứng đã có nhưng câu trả lời sai, nguyên nhân có thể nằm ở prompt, model sinh, cách định dạng context hoặc việc tổng hợp nhiều nguồn.
+Distinguish retrieval quality from generation quality. If the right evidence never enters the candidate set, `ChatModel` cannot ground its answer in it. If the evidence is present yet the answer is wrong, the root cause may lie in the prompt, generative model, context formatting, or multi-source synthesis.
 
-## Xây dựng bộ dữ liệu đánh giá có nhãn
+## Building a Labeled Evaluation Dataset
 
-Đánh giá có ý nghĩa cần một tập câu hỏi đại diện và nhãn bằng chứng chuẩn (qrels). Mỗi mẫu nên ghi câu hỏi, ngữ cảnh hội thoại nếu có, phạm vi người dùng, các Document hoặc chunk liên quan và mức độ liên quan của từng kết quả.
+Meaningful evaluation requires a representative question set and ground-truth evidence labels (qrels). Each sample should record the question, conversation context if any, user scope, relevant `Document` objects or chunks, and the relevance level of each result.
 
-Một bản ghi đánh giá có thể gồm:
+An evaluation record can include:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| `query_id` | Định danh ổn định của câu hỏi |
-| `question` | Câu hỏi gốc |
-| `conversation_history` | Các lượt lịch sử cần thiết, nếu thử rewrite |
-| `tenant_scope` | Phạm vi dữ liệu đã được phép dùng trong test |
-| `relevant_document_ids` | ID các Document có thể hỗ trợ câu trả lời |
-| `relevance_grade` | Mức liên quan, ví dụ 0–3 |
-| `expected_facts` | Các dữ kiện cần có để trả lời đúng |
-| `query_category` | Nhóm câu hỏi như hội thoại, identifier, đa ý hoặc đa ngôn ngữ |
+| `query_id` | Stable identifier of the question |
+| `question` | Original question |
+| `conversation_history` | Required history turns, if testing rewrite |
+| `tenant_scope` | Data scope permitted in the test |
+| `relevant_document_ids` | IDs of `Document` items capable of supporting the answer |
+| `relevance_grade` | Relevance level, e.g., 0–3 |
+| `expected_facts` | Facts required to answer accurately |
+| `query_category` | Question group such as conversational, identifier, multi-intent, or multilingual |
 
-Ví dụ:
+Example:
 
 ~~~json
 {
   "query_id": "q-014",
-  "question": "Nếu khóa cũ bị lộ thì cần làm gì?",
+  "question": "What should be done if an old key is leaked?",
   "conversation_history": [
-    "Tôi đang tìm hiểu quy trình xoay vòng API key của dịch vụ thanh toán."
+    "I am learning about the API key rotation process for the payment service."
   ],
   "relevant_document_ids": [
     "api-key-policy-v3-chunk-12",
@@ -76,211 +76,211 @@ Ví dụ:
 }
 ~~~
 
-Nhãn 0–3 là một quy ước ví dụ: 0 không liên quan, 1 có liên quan nhẹ, 2 hữu ích, 3 trực tiếp hỗ trợ trả lời. Nhóm đánh giá cần thống nhất hướng dẫn gán nhãn và có thể dùng hai người đánh giá độc lập cho câu hỏi quan trọng. Bất đồng cần được rà soát thay vì tự động coi nhãn do một người tạo là chân lý.
+Grades 0–3 are an illustrative convention: 0 irrelevant, 1 weakly related, 2 useful, 3 directly supports the answer. The evaluation team must agree on labeling guidelines and may use two independent annotators for critical questions. Disagreements should be reviewed rather than treating one person's labels as absolute truth.
 
-Tập đánh giá nên có cả truy vấn dễ và khó:
+The evaluation set should cover both easy and hard queries:
 
-- Câu hỏi độc lập, câu hỏi tiếp nối và câu hỏi có đại từ mơ hồ.
-- Tên class, method, endpoint, mã lỗi và chuỗi cấu hình cần khớp chính xác.
-- Câu hỏi cần tổng hợp nhiều tài liệu hoặc nhiều phần bằng chứng.
-- Câu hỏi tiếng Việt tìm trong tài liệu tiếng Anh và ngược lại nếu hệ thống hỗ trợ.
-- Câu hỏi ngoài phạm vi corpus, câu hỏi thiếu thông tin và câu hỏi có giả định sai.
-- Tài liệu mới/cũ, phiên bản khác nhau và các trường hợp filter metadata.
+- Standalone questions, follow-up questions, and questions with ambiguous pronouns.
+- Class names, method names, endpoints, error codes, and configuration strings requiring exact matching.
+- Questions requiring synthesis across multiple documents or evidence passages.
+- Vietnamese queries searching English documents and vice versa if the system supports it.
+- Out-of-corpus questions, under-specified questions, and questions with false premises.
+- New/old documents, different versions, and metadata filtering cases.
 
-Không chỉ tạo câu hỏi bằng cách sao chép tiêu đề tài liệu. Bộ test cần phản ánh cách người dùng thực sự đặt câu hỏi, bao gồm cách diễn đạt lại, từ viết tắt, lỗi gõ và truy vấn không có đáp án trong kho.
+Do not create questions solely by copying document headings. The test suite must reflect how users actually ask questions, including paraphrases, abbreviations, typos, and queries with no answer in the repository.
 
-## Thiết lập baseline và giữ điều kiện so sánh
+## Establishing a Baseline and Holding Conditions Constant
 
-Trước khi thử kỹ thuật mới, cần có một baseline đơn giản và có thể tái lập. Ví dụ: dùng câu hỏi gốc, vector search, một cấu hình topN cố định, không rewrite, không multi-query, không hybrid và không reranker.
+Before testing new techniques, establish a simple, reproducible baseline. For example: original query, vector search, a fixed `topN` configuration, no rewrite, no multi-query, no hybrid, and no reranker.
 
-Sau đó tạo các biến thể chỉ thay đổi một yếu tố:
+Then create variants that change only one factor at a time:
 
-| Biến thể | Rewrite | Multi-query | Retrieval | Reranker |
+| Variant | Rewrite | Multi-query | Retrieval | Reranker |
 |---|---|---|---|---|
-| B0 – Baseline | Tắt | Tắt | Vector | Tắt |
-| B1 – Rewrite | Bật | Tắt | Vector | Tắt |
-| B2 – Multi-query | Tắt | Bật | Vector | Tắt |
-| B3 – Hybrid | Tắt | Tắt | Vector + keyword | Tắt |
-| B4 – Rerank | Tắt | Tắt | Vector | Bật |
-| B5 – Kết hợp | Theo policy | Bật | Hybrid | Bật |
+| B0 – Baseline | Off | Off | Vector | Off |
+| B1 – Rewrite | On | Off | Vector | Off |
+| B2 – Multi-query | Off | On | Vector | Off |
+| B3 – Hybrid | Off | Off | Vector + keyword | Off |
+| B4 – Rerank | Off | Off | Vector | On |
+| B5 – Combined | Policy-based | On | Hybrid | On |
 
-Bảng này là ma trận thử nghiệm minh họa. Cần xác định rõ B5 bật những thành phần nào và không dùng nó thay cho các thử nghiệm đơn lẻ. Nếu B5 tốt hơn baseline, chưa thể biết kỹ thuật nào tạo ra cải thiện hoặc có tương tác giữa chúng hay không.
+This table is an illustrative experiment matrix. Define clearly which components B5 enables and do not use it in place of single-variable experiments. If B5 beats the baseline, you cannot yet tell which technique drove the improvement or whether interactions occurred among them.
 
-Giữ cố định các điều kiện sau trong từng so sánh:
+Hold the following conditions constant across each comparison:
 
-- Cùng snapshot corpus, Document ID, metadata và phiên bản tài liệu.
-- Cùng embedding model và cấu hình chunking, trừ khi đó là biến đang thử.
-- Cùng tenant/filter và chính sách quyền truy cập.
-- Cùng số ứng viên hoặc cùng ngân sách tài nguyên khi mục tiêu là so sánh công bằng.
-- Cùng bộ câu hỏi, nhãn relevance và quy tắc loại dữ liệu.
-- Cùng model generation, prompt và context budget khi đo end-to-end.
-- Ghi lại model ID, tham số, phiên bản adapter và cấu hình index.
+- Same corpus snapshot, `Document` IDs, metadata, and document versions.
+- Same embedding model and chunking configuration, unless that is the variable under test.
+- Same tenant/filters and access-control policies.
+- Same candidate count or resource budget when the goal is a fair comparison.
+- Same question set, relevance labels, and data exclusion rules.
+- Same generation model, prompt, and context budget when measuring end-to-end.
+- Record model IDs, parameters, adapter versions, and index configurations.
 
-Nếu thay topK, chunk size, embedding model và reranker cùng lúc, kết quả không thể quy cho một kỹ thuật cụ thể. Mỗi run cần lưu cấu hình để tái lập và đối chiếu.
+If you change `topK`, chunk size, embedding model, and reranker simultaneously, results cannot be attributed to any single technique. Each run must save its configuration for reproducibility and comparison.
 
-## Các metric đánh giá retrieval
+## Retrieval Evaluation Metrics
 
-### Hit Rate và Recall@K
+### Hit Rate and Recall@K
 
-**Hit Rate@K** đo tỷ lệ câu hỏi có ít nhất một tài liệu liên quan xuất hiện trong K kết quả đầu. Chỉ số này trả lời câu hỏi “có tìm thấy ít nhất một bằng chứng không?”.
+**Hit Rate@K** measures the proportion of queries where at least one relevant document appears in the top K results. This metric answers “was at least one piece of evidence found?”.
 
-**Recall@K** đo tỷ lệ bằng chứng liên quan được tìm thấy trong K kết quả đầu so với tổng số bằng chứng liên quan đã gán nhãn:
+**Recall@K** measures the proportion of relevant evidence found in the top K results relative to all labeled relevant evidence:
 
-`Recall@K = số tài liệu liên quan trong top K / tổng số tài liệu liên quan`
+`Recall@K = relevant documents in top K / total relevant documents`
 
-Nếu một câu hỏi có bốn Document liên quan và top 10 chứa ba Document trong số đó, Recall@10 là 0,75. Recall quan trọng khi câu trả lời cần nhiều nguồn hoặc nhiều phần bằng chứng.
+If a question has four relevant `Document` items and the top 10 contains three of them, Recall@10 is 0.75. Recall matters when the answer requires multiple sources or multiple pieces of evidence.
 
 ### Precision@K
 
-Precision@K đo tỷ lệ kết quả trong top K thực sự liên quan:
+Precision@K measures the proportion of top K results that are genuinely relevant:
 
-`Precision@K = số tài liệu liên quan trong top K / K`
+`Precision@K = relevant documents in top K / K`
 
-Nếu hệ thống trả ít hơn K kết quả, cần thống nhất cách tính: có thể dùng số kết quả thực tế làm mẫu số và báo thêm result count. Không trộn các quy ước giữa các run.
+If the system returns fewer than K results, standardize the calculation: you can use the actual returned count as the denominator and report result count alongside. Never mix conventions across runs.
 
-Precision cao nghĩa là tập kết quả ít nhiễu hơn; Recall cao nghĩa là tìm được nhiều bằng chứng liên quan hơn. Hai mục tiêu có thể đánh đổi. Reranker thường được kỳ vọng cải thiện Precision ở top nhỏ; candidate retrieval cần giữ Recall ở tập rộng.
+High Precision means the result set has less noise; high Recall means more relevant evidence was found. The two goals can trade off against each other. Rerankers are usually expected to improve Precision at small top-k; candidate retrieval needs to preserve Recall across a broader pool.
 
 ### MRR
 
-Mean Reciprocal Rank (MRR) đo vị trí của kết quả liên quan đầu tiên:
+Mean Reciprocal Rank (MRR) measures the position of the first relevant result:
 
-`RR(q) = 1 / rank của kết quả liên quan đầu tiên`
+`RR(q) = 1 / rank of first relevant result`
 
-`MRR = trung bình RR(q) trên các câu hỏi`
+`MRR = mean of RR(q) across all questions`
 
-Nếu bằng chứng đầu tiên xuất hiện ở vị trí 1, reciprocal rank là 1; ở vị trí 4 là 0,25. MRR hữu ích khi người dùng hoặc pipeline cần thấy ít nhất một bằng chứng tốt ở vị trí cao.
+If the first piece of evidence appears at rank 1, reciprocal rank is 1; at rank 4, it is 0.25. MRR is useful when the user or pipeline needs at least one solid piece of evidence near the top.
 
 ### nDCG@K
 
-Normalized Discounted Cumulative Gain (nDCG@K) đánh giá thứ hạng khi các tài liệu có nhiều mức độ liên quan khác nhau. Kết quả rất liên quan ở đầu danh sách có giá trị hơn kết quả tương tự ở cuối.
+Normalized Discounted Cumulative Gain (nDCG@K) evaluates ranking when documents have varying degrees of relevance. A highly relevant result at the top of the list is worth more than the same result at the bottom.
 
-Có thể tính DCG với gain dựa trên relevance grade, thường dùng công thức gain giảm dần theo thứ hạng và chuẩn hóa theo thứ hạng lý tưởng (IDCG). nDCG nằm trong khoảng 0–1 theo quy ước phổ biến; càng gần 1, thứ tự càng gần lý tưởng.
+DCG can be computed with gains based on relevance grades, typically using a position-discounted formula normalized against the ideal ranking (IDCG). By common convention, nDCG falls in the range 0–1; the closer to 1, the closer the order is to ideal.
 
-### Metric bổ sung
+### Additional metrics
 
-| Metric | Dùng để trả lời |
+| Metric | Answers What Question |
 |---|---|
-| MAP@K | Toàn bộ các kết quả liên quan được xếp tốt đến mức nào qua nhiều truy vấn? |
-| Candidate coverage | Có bao nhiêu câu hỏi có ít nhất một bằng chứng trong tập ứng viên trước reranking? |
-| Unique document ratio | Multi-query/hybrid tạo ra bao nhiêu kết quả duy nhất sau deduplication? |
-| Duplicate rate | Bao nhiêu kết quả lặp lại giữa các truy vấn hoặc nguồn? |
-| No-result rate | Bao nhiêu truy vấn hoàn tất nhưng không tìm thấy kết quả? |
-| Citation support rate | Citation có trỏ đến tài liệu thực sự hỗ trợ phát biểu không? |
+| MAP@K | How well are all relevant results ranked across queries? |
+| Candidate coverage | How many queries have at least one piece of evidence in the candidate set before reranking? |
+| Unique document ratio | How many unique results do multi-query/hybrid produce after deduplication? |
+| Duplicate rate | How many duplicate results repeat across queries or sources? |
+| No-result rate | How many queries finish with zero results found? |
+| Citation support rate | Do citations point to documents that truly support the statements? |
 
-Không chỉ báo cáo một metric. Ví dụ, Recall@20 tăng nhưng Precision@5 giảm có thể cho thấy candidate set rộng hơn nhưng thứ hạng đầu nhiễu hơn. Cần xem nhiều K và kết hợp với chi phí.
+Never report just one metric. For instance, Recall@20 rising while Precision@5 drops may indicate a broader candidate set with noisier top ranks. Inspect multiple values of K alongside cost.
 
-## Đo tác động của query rewriting
+## Measuring the Impact of Query Rewriting
 
-Rewrite nhằm làm rõ câu hỏi trước retrieval. Đánh giá nên tập trung vào nhóm truy vấn phụ thuộc ngữ cảnh, nhưng vẫn kiểm tra các câu hỏi đã độc lập để phát hiện tác dụng phụ.
+Rewriting aims to clarify a question before retrieval. Evaluation should focus on context-dependent queries while still checking already standalone queries to detect side effects.
 
-Thiết kế thử nghiệm:
+Experiment design:
 
-1. Chạy baseline bằng câu hỏi gốc.
-2. Chạy cùng câu hỏi với rewrite dựa trên lịch sử đã được xác thực.
-3. Dùng cùng retriever, filter, topK và corpus.
-4. Lưu cả câu hỏi gốc và rewritten query trong trace được bảo vệ.
-5. Đo Recall@K, MRR, nDCG và tỷ lệ truy vấn bị viết lại sai.
-6. Đánh giá thêm thời gian và token của model rewrite.
+1. Run the baseline with original questions.
+2. Run the same questions with rewrites based on verified history.
+3. Use the same retriever, filters, `topK`, and corpus.
+4. Save both the original question and the rewritten query in protected traces.
+5. Measure Recall@K, MRR, nDCG, and the rate of mis-rewritten queries.
+6. Also measure latency and tokens of the rewrite model.
 
-Ngoài metric retrieval, cần đánh giá **rewrite preservation**: truy vấn mới có giữ đúng chủ thể, ý định, phiên bản, thời gian và điều kiện trong câu hỏi gốc không? Một truy vấn dài hơn không đồng nghĩa tốt hơn. Có thể chấm các thuộc tính như:
+Beyond retrieval metrics, evaluate **rewrite preservation**: does the new query retain the exact subject, intent, version, timeframe, and conditions of the original question? A longer query does not automatically mean a better one. You can score attributes such as:
 
-- Chủ thể được bổ sung có thực sự xuất hiện trong lịch sử không?
-- Điều kiện mới nhất có được giữ nguyên không?
-- Identifier chính xác như tên method hoặc mã lỗi có bị sửa không?
-- Rewrite có thêm giả định hoặc dữ kiện không có căn cứ không?
-- Câu hỏi vốn đã độc lập có bị biến đổi không cần thiết không?
+- Does the added subject actually appear in the history?
+- Are the latest conditions preserved intact?
+- Were exact identifiers like method names or error codes altered?
+- Did the rewrite introduce ungrounded assumptions or facts?
+- Were already standalone questions altered unnecessarily?
 
-Nên báo cáo riêng kết quả trên contextual follow-up và standalone query. Nếu rewrite chỉ cải thiện nhóm hội thoại mà làm giảm nhóm identifier, có thể chỉ bật rewrite khi phát hiện câu hỏi phụ thuộc ngữ cảnh. Khi đầu ra không hợp lệ hoặc model rewrite timeout, dùng câu hỏi gốc theo chính sách fallback đã định nghĩa.
+Report results separately for contextual follow-up queries and standalone queries. If rewriting improves conversational queries while hurting identifier queries, enable rewriting only when context dependency is detected. When output is invalid or the rewrite model times out, fall back to the original question per a defined policy.
 
-## Đo tác động của multi-query
+## Measuring the Impact of Multi-Query
 
-Multi-query tạo nhiều truy vấn từ một câu hỏi, thường để bao phủ các cách diễn đạt hoặc khía cạnh khác nhau. Các tập kết quả được hợp nhất và khử trùng lặp trước khi reranking hoặc chọn context.
+Multi-query generates multiple queries from one question, typically to cover different phrasings or aspects. Result sets are merged and deduplicated before reranking or context selection.
 
-Ví dụ câu hỏi “Làm sao xử lý API key bị lộ?” có thể tạo truy vấn con:
+For example, the question “How do I handle a leaked API key?” might generate sub-queries:
 
-- Quy trình thu hồi API key bị lộ.
-- Cách cấp và phân phối credential thay thế.
-- Cách cập nhật dịch vụ đang sử dụng key cũ.
-- Cách kiểm tra và giám sát sau khi rotate key.
+- Procedure for revoking a leaked API key.
+- How to issue and distribute replacement credentials.
+- How to update services still using the old key.
+- How to verify and monitor after key rotation.
 
-Cần đánh giá:
+Evaluate:
 
-- **Recall của hợp tập:** union các kết quả có tìm thêm bằng chứng liên quan không?
-- **Marginal recall gain:** mỗi truy vấn bổ sung tìm thêm bao nhiêu bằng chứng mới?
-- **Duplicate rate:** các truy vấn có trả lại cùng chunk quá nhiều không?
-- **Query diversity:** các truy vấn có thực sự bao phủ các khía cạnh khác nhau không?
-- **Question drift:** truy vấn con có rời khỏi ý định ban đầu không?
-- **Cost per query:** số lần search và token tạo truy vấn tăng bao nhiêu?
+- **Union recall:** does the union of results uncover additional relevant evidence?
+- **Marginal recall gain:** how much new evidence does each added query uncover?
+- **Duplicate rate:** do the queries return the exact same chunks too often?
+- **Query diversity:** do the queries genuinely cover distinct aspects?
+- **Question drift:** do sub-queries drift away from the original intent?
+- **Cost per query:** how much do search calls and query-generation tokens increase?
 
-Có thể đo recall sau khi hợp nhất các danh sách trước rerank. Nếu multi-query chỉ tăng số Document nhưng không tăng số bằng chứng liên quan duy nhất, lợi ích có thể thấp. Nếu truy vấn con tìm các tài liệu khác nhau nhưng đều hữu ích cho câu hỏi nhiều phần, recall và coverage có thể tăng rõ.
+You can measure recall after merging lists prior to reranking. If multi-query only increases `Document` counts without increasing unique relevant evidence, the benefit may be small. If sub-queries locate distinct documents that are all useful for a multi-part question, recall and coverage can rise noticeably.
 
-Khi tạo nhiều truy vấn, cần giới hạn số lượng, loại bỏ truy vấn trùng hoặc gần trùng và giữ nguyên các identifier quan trọng. Không cho model tự tạo điều kiện tenant hoặc filter quyền. Mọi truy vấn con phải dùng cùng retrieval scope đã được xác thực.
+When generating multiple queries, cap their count, remove duplicate or near-duplicate queries, and preserve critical identifiers intact. Never let the model invent tenant conditions or permission filters. Every sub-query must use the exact same authenticated retrieval scope.
 
-## Đo tác động của hybrid search
+## Measuring the Impact of Hybrid Search
 
-Hybrid search kết hợp vector retrieval và lexical retrieval. Vector search phù hợp với diễn đạt tương đương về ngữ nghĩa; keyword search hữu ích với tên API, mã lỗi, từ viết tắt và cụm từ chính xác.
+Hybrid search combines vector retrieval and lexical retrieval. Vector search suits semantically equivalent phrasings; keyword search excels at API names, error codes, abbreviations, and exact phrases.
 
-Có thể so sánh ba nhánh:
+You can compare three branches:
 
 1. Vector-only.
 2. Keyword-only.
 3. Hybrid vector + keyword.
 
-Không nên chỉ cộng trực tiếp score vector và BM25 nếu chúng có thang đo khác nhau. Một phương pháp phổ biến là Reciprocal Rank Fusion (RRF), kết hợp thứ hạng của từng danh sách:
+Do not simply add raw vector and BM25 scores if they sit on different scales. A common method is Reciprocal Rank Fusion (RRF), combining ranks from each list:
 
 `RRF(d) = Σ 1 / (k + rank_i(d))`
 
-Trong đó rank_i(d) là thứ hạng Document d trong danh sách của nguồn i; k là hằng số làm giảm ảnh hưởng của các vị trí đầu. RRF dùng thứ hạng thay vì giả định score của các nguồn cùng thang đo.
+Where `rank_i(d)` is the rank of `Document d` in source `i`'s list; `k` is a constant dampening the influence of top positions. RRF uses ranks rather than assuming scores across sources share the same scale.
 
-Đánh giá hybrid cần đo:
+Hybrid evaluation should measure:
 
-- Recall@N của vector-only, keyword-only và hybrid.
-- Precision@K và nDCG@K sau fusion.
-- Tỷ lệ truy vấn identifier được cải thiện.
-- Số Document duy nhất sau deduplication.
-- Tác động của trọng số hoặc tham số fusion nếu có.
-- Độ trễ của từng nhánh và tổng độ trễ.
+- Recall@N for vector-only, keyword-only, and hybrid.
+- Precision@K and nDCG@K after fusion.
+- Improvement rate on identifier queries.
+- Unique `Document` count after deduplication.
+- Sensitivity to weights or fusion parameters, if applicable.
+- Per-branch latency and total latency.
 
-Phân nhóm truy vấn rất quan trọng. Hybrid có thể cải thiện mạnh câu hỏi chứa mã lỗi, method hoặc tên cấu hình, nhưng ít thay đổi với câu hỏi khái niệm chung. Kết quả trung bình toàn tập có thể che khuất khác biệt này.
+Query slicing is crucial. Hybrid can strongly improve queries containing error codes, method names, or configuration keys while barely changing general conceptual queries. Dataset-wide averages can obscure this distinction.
 
-## Đo tác động của reranker
+## Measuring the Impact of Rerankers
 
-Reranker nhận tập ứng viên topN và sắp xếp lại theo mức phù hợp với query. Cần đánh giá cả candidate set trước rerank và thứ hạng sau rerank.
+A reranker takes a topN candidate set and reorders it by relevance to the query. Evaluate both the pre-rerank candidate set and the post-rerank ordering.
 
-Thử nghiệm cơ bản:
+Basic experiment:
 
-1. Chạy retriever để tạo cùng một tập ứng viên cho hai nhánh.
-2. Nhánh A giữ thứ tự retrieval ban đầu.
-3. Nhánh B chạy reranker trên đúng tập ứng viên đó.
-4. So sánh MRR, nDCG@K, Precision@K và answer evidence rate ở K cuối.
-5. Đo thời gian rerank, số lượt gọi, token hoặc chi phí model.
+1. Run the retriever to produce the exact same candidate set for both branches.
+2. Branch A keeps the original retrieval ordering.
+3. Branch B runs the reranker on that exact candidate set.
+4. Compare MRR, nDCG@K, Precision@K, and answer evidence rate at final K.
+5. Measure rerank latency, call count, tokens, or model cost.
 
-Giữ nguyên candidate set là điều kiện quan trọng. Nếu nhánh rerank cũng dùng retriever khác hoặc topN khác, không thể biết cải thiện đến từ tập ứng viên hay thuật toán xếp hạng.
+Holding the candidate set constant is critical. If the rerank branch also uses a different retriever or different `topN`, you cannot tell whether improvements came from the candidate set or the ranking algorithm.
 
-Reranker không thể phục hồi tài liệu không có trong topN. Vì vậy, luôn đo Recall@N trước rerank. Nếu Recall@N thấp, cần cải thiện query, filter, chunking, embedding, hybrid hoặc tăng N có kiểm soát trước khi kết luận reranker kém.
+A reranker cannot recover documents absent from `topN`. Therefore, always measure Recall@N before reranking. If Recall@N is low, improve queries, filters, chunking, embeddings, hybrid search, or increase N in a controlled way before concluding the reranker is poor.
 
-Cũng cần đo trường hợp reranker làm giảm chất lượng: bằng chứng đúng bị đẩy xuống dưới topK, tài liệu có thẩm quyền bị đánh giá thấp hoặc passage chứa identifier chính xác bị coi là ít liên quan vì câu chữ ngắn. Hãy phân tích lỗi theo loại query và nguồn.
+Also measure cases where the reranker degrades quality: true evidence pushed below topK, authoritative documents down-ranked, or passages with exact identifiers rated low due to brief wording. Analyze errors by query type and source.
 
-## Đo tương tác giữa các kỹ thuật
+## Measuring Interactions Between Techniques
 
-Các kỹ thuật có thể bổ trợ hoặc triệt tiêu nhau. Rewrite có thể giúp vector search nhưng làm mất identifier cần cho keyword search. Multi-query có thể tăng recall cho hybrid nhưng cũng nhân bản nhiều kết quả. Reranker có thể sắp xếp tập hợp nhất tốt hơn, nhưng chi phí tăng theo số ứng viên.
+Techniques can complement or cancel each other out. Rewriting can help vector search yet strip identifiers needed by keyword search. Multi-query can boost hybrid recall yet multiply duplicate results. A reranker can order a fused pool better, yet its cost scales with candidate count.
 
-Không chỉ thử từng kỹ thuật riêng lẻ; sau khi có kết quả đơn lẻ, hãy thử các tổ hợp có lý do:
+Do not test each technique solely in isolation; once single-factor results are in, test justified combinations:
 
-| Tổ hợp | Giả thuyết cần kiểm chứng |
+| Combination | Hypothesis to Verify |
 |---|---|
-| Rewrite + vector | Câu hỏi tiếp nối rõ hơn giúp embedding truy xuất tốt hơn |
-| Multi-query + vector | Nhiều cách diễn đạt tăng candidate recall |
-| Vector + keyword | Bù điểm yếu ngữ nghĩa và exact match |
-| Hybrid + reranker | Tập ứng viên đa dạng được xếp hạng theo query |
-| Rewrite + hybrid | Query rõ hơn cải thiện cả semantic và lexical retrieval |
-| Multi-query + hybrid + reranker | Bao phủ rộng rồi chọn bằng chứng tốt nhất, nhưng có thể tăng mạnh chi phí |
+| Rewrite + vector | Clarified follow-up questions help embeddings retrieve better |
+| Multi-query + vector | Multiple phrasings increase candidate recall |
+| Vector + keyword | Offsets semantic and exact-match weaknesses |
+| Hybrid + reranker | Diverse candidate pool gets reordered for the query |
+| Rewrite + hybrid | Clearer query improves both semantic and lexical retrieval |
+| Multi-query + hybrid + reranker | Broad coverage followed by selecting the best evidence, though cost may spike |
 
-Nếu nguồn lực cho phép, dùng thiết kế factorial để đo hiệu ứng chính và tương tác. Ví dụ, bật/tắt bốn thành phần tạo thành nhiều cấu hình. Không nhất thiết chạy mọi tổ hợp nếu chi phí cao; có thể chọn ablation theo giả thuyết và nhóm truy vấn quan trọng. Ghi rõ tổ hợp nào đã được thử để tránh suy diễn từ một cấu hình sang cấu hình khác.
+If resources permit, use a factorial design to measure main effects and interactions. For example, toggling four components creates multiple configurations. You do not have to run every combination if cost is high; choose hypothesis-driven ablations and critical query groups. Clearly document which combinations were tested to avoid extrapolating from one setup to another.
 
-## Ví dụ khung chạy đánh giá bằng Java
+## Example Evaluation Harness in Java
 
-Có thể xây một harness độc lập với service production. Harness chạy cùng bộ query qua nhiều chiến lược, ghi kết quả retrieval và tính metric offline. Các interface dưới đây do ứng dụng định nghĩa để cô lập implementation Spring AI và provider cụ thể.
+You can build an evaluation harness independent of production services. The harness runs the same query set across multiple strategies, logs retrieval results, and computes metrics offline. The interfaces below are defined by the application to decouple specific Spring AI and provider implementations.
 
 ~~~java
 import java.util.List;
@@ -314,7 +314,7 @@ public interface RetrievalStrategy {
 }
 ~~~
 
-Một runner chạy mọi chiến lược trên cùng query set:
+A runner executes all strategies across the same query set:
 
 ~~~java
 import java.util.ArrayList;
@@ -339,19 +339,19 @@ public class RetrievalEvaluationRunner {
 }
 ~~~
 
-Harness có thể được tích hợp với Spring AI theo từng strategy:
+The harness can integrate with Spring AI per strategy:
 
-- Vector-only strategy gọi `VectorStore.similaritySearch(SearchRequest)`.
-- Rewrite strategy gọi query rewriter rồi chuyển truy vấn mới đến retriever.
-- Multi-query strategy tạo danh sách query, gọi retriever cho từng query và hợp nhất ID.
-- Hybrid strategy gọi vector và keyword adapters rồi dùng fusion.
-- Rerank strategy nhận candidate set đã cố định và sắp xếp lại trước khi ghi run.
+- Vector-only strategy calls `VectorStore.similaritySearch(SearchRequest)`.
+- Rewrite strategy invokes the query rewriter and passes the new query to the retriever.
+- Multi-query strategy generates a query list, invokes the retriever per query, and merges IDs.
+- Hybrid strategy invokes vector and keyword adapters and applies fusion.
+- Rerank strategy takes a fixed candidate set and reorders before recording the run.
 
-Không cần đưa các thành phần đánh giá vào request production. Tách harness giúp chạy lặp trên snapshot dữ liệu, không ảnh hưởng người dùng và có thể so sánh nhiều cấu hình.
+Do not put evaluation components into production request paths. Separating the harness enables repeatable runs on data snapshots without affecting users while comparing multiple configurations.
 
-## Tính metric từ kết quả đã gán nhãn
+## Computing Metrics from Labeled Results
 
-Ví dụ hàm tính Recall@K cho một query:
+Example function computing Recall@K for a single query:
 
 ~~~java
 import java.util.HashSet;
@@ -395,121 +395,121 @@ public class RetrievalMetrics {
 }
 ~~~
 
-Đây là ví dụ metric nhị phân, phù hợp khi chỉ biết Document có liên quan hay không. Nếu dùng relevance grade 0–3, hãy triển khai nDCG với gain theo grade và IDCG. Cần xử lý rõ query không có tài liệu liên quan: báo riêng nhóm no-answer hoặc dùng quy ước metric đã thống nhất, tránh để mẫu số bằng 0 làm sai trung bình.
+This is a binary metric example suited when you only know whether a `Document` is relevant. If using relevance grades 0–3, implement nDCG with grade-based gains and IDCG. Handle queries with no relevant documents explicitly: report the no-answer group separately or apply an agreed metric convention so zero denominators do not distort averages.
 
-Khi tổng hợp kết quả, tính metric theo từng query rồi lấy trung bình macro để mỗi câu hỏi có trọng số như nhau. Nếu muốn đo theo tổng số tài liệu, báo riêng micro metric. Không gộp tất cả kết quả vào một danh sách duy nhất rồi tính tỷ lệ vì query có nhiều kết quả sẽ chi phối kết quả chung.
+When aggregating results, compute per-query metrics and take the macro average so each question carries equal weight. If you want totals by document volume, report micro metrics separately. Never dump all results into one giant list and compute a single ratio, because queries with many hits will dominate overall results.
 
-## Đo chất lượng câu trả lời sau retrieval
+## Measuring Answer Quality After Retrieval
 
-Metric retrieval chưa đủ để chứng minh RAG đầu cuối tốt hơn. Sau khi cố định context budget và model sinh, cần đánh giá:
+Retrieval metrics alone cannot prove end-to-end RAG is better. After locking context budget and the generative model, evaluate:
 
-- **Correctness:** câu trả lời có đúng với sự thật và yêu cầu không?
-- **Groundedness:** các phát biểu có được context hỗ trợ không?
-- **Citation validity:** mã citation có thuộc tập nguồn của request không?
-- **Citation support:** nguồn được gắn có thực sự hỗ trợ claim không?
-- **Completeness:** các phần quan trọng của câu hỏi có được trả lời không?
-- **Abstention quality:** hệ thống có nói rõ khi corpus không có bằng chứng không?
+- **Correctness:** is the answer factually right and aligned with requirements?
+- **Groundedness:** are claims supported by the context?
+- **Citation validity:** do citation IDs belong to the request's source set?
+- **Citation support:** do cited sources actually support the claims?
+- **Completeness:** are key parts of the question answered?
+- **Abstention quality:** does the system clearly state when the corpus lacks evidence?
 
-Có thể dùng đánh giá tự động bằng model judge, nhưng cần kiểm tra bằng người trên một mẫu đại diện, đặc biệt với câu hỏi nghiệp vụ hoặc rủi ro cao. Judge model cũng có thể thiên lệch hoặc bỏ sót lỗi. Không dùng một điểm tổng hợp duy nhất để che việc citation sai hoặc câu trả lời thiếu căn cứ.
+You can use automated evaluation via a judge model, but verify with humans on a representative sample, especially for business-critical or high-risk questions. Judge models can also exhibit bias or miss errors. Never use a single composite score to mask wrong citations or unsupported answers.
 
-Giữ cùng model sinh và prompt giữa các cấu hình retrieval khi so sánh. Nếu thay cả ChatModel, prompt và retrieval strategy, không thể xác định nguyên nhân thay đổi chất lượng.
+Keep the generative model and prompt fixed across retrieval configurations being compared. If you change `ChatModel`, prompt, and retrieval strategy together, you cannot determine what caused quality shifts.
 
-## Đo độ trễ và chi phí
+## Measuring Latency and Cost
 
-Mỗi kỹ thuật thêm công việc vào pipeline:
+Every technique adds work to the pipeline:
 
-| Kỹ thuật | Chi phí bổ sung thường gặp |
+| Technique | Common Additional Cost |
 |---|---|
-| Rewrite | Một lần gọi model hoặc một bước xử lý bổ sung |
-| Multi-query | Nhiều lần truy xuất và bước merge/deduplicate |
-| Hybrid search | Hai nhánh search hoặc nhiều backend |
-| Reranker | Chấm điểm từng candidate hoặc theo batch |
-| Tổ hợp nhiều kỹ thuật | Nhiều bước nối tiếp, nhiều tài nguyên và context có thể lớn hơn |
+| Rewrite | One extra model call or processing step |
+| Multi-query | Multiple retrievals plus merge/deduplicate step |
+| Hybrid search | Two search branches or multiple backends |
+| Reranker | Scoring each candidate or batch |
+| Multi-technique combination | Sequential stages, higher resources, and potentially larger context |
 
-Theo dõi ít nhất:
+Track at minimum:
 
-- p50, p95 và p99 latency cho từng stage và toàn request.
-- Số lần gọi model và search backend.
-- Input/output tokens của rewrite, rerank và generation.
-- Số ứng viên trước/sau deduplication và reranking.
-- Chi phí ước tính theo provider pricing/configuration.
-- Timeout, retry, lỗi provider và tỷ lệ fallback.
-- Chất lượng trên mỗi đơn vị chi phí, ví dụ số câu hỏi đạt tiêu chí groundedness trên 1.000 request hoặc trên một đơn vị ngân sách.
+- p50, p95, and p99 latency per stage and end-to-end request.
+- Number of model calls and search backend calls.
+- Input/output tokens for rewrite, rerank, and generation.
+- Candidate counts before/after deduplication and reranking.
+- Estimated cost based on provider pricing/configuration.
+- Timeouts, retries, provider errors, and fallback rates.
+- Quality per unit cost, such as queries meeting groundedness criteria per 1,000 requests or per budget unit.
 
-Không chỉ đo latency trung bình; p95/p99 cho thấy tác động với request chậm. Với multi-query hoặc parallel search, tổng thời gian phụ thuộc cả concurrency, giới hạn backend và bước chờ kết quả cuối. Cần ghi nhận thời gian từng nhánh để phát hiện nguồn gây chậm.
+Do not measure average latency alone; p95/p99 reveal the impact on slow requests. With multi-query or parallel search, total time depends on concurrency, backend limits, and tail waiting. Log per-branch timings to pinpoint slowdowns.
 
-Chi phí nên được tính theo toàn pipeline, không chỉ số lần gọi. Một chiến lược có thể giảm số token generation nhờ context gọn hơn nhưng tăng chi phí rerank; quyết định cuối cần dựa trên chi phí tổng và chất lượng.
+Cost should be calculated across the full pipeline, not just call counts. A strategy might trim generation tokens via tighter context while increasing rerank costs; final decisions must weigh total cost against quality.
 
-## Phân tích thống kê và độ tin cậy của kết quả
+## Statistical Analysis and Result Confidence
 
-Hai cấu hình cần được so sánh trên cùng query set để có phép so sánh theo cặp (paired comparison). Với mỗi query, tính chênh lệch metric giữa cấu hình mới và baseline. Điều này giúp giảm nhiễu do độ khó câu hỏi khác nhau.
+Two configurations must be compared on the same query set for a paired comparison. For each query, compute the metric delta between the new configuration and the baseline. This reduces noise from varying question difficulty.
 
-Có thể dùng bootstrap theo query để ước lượng khoảng tin cậy cho chênh lệch Recall@K, MRR hoặc nDCG@K. Nếu số mẫu nhỏ, một vài query khó có thể làm thay đổi mạnh trung bình; cần báo số lượng mẫu và khoảng tin cậy thay vì chỉ đưa một con số.
+You can use query-level bootstrapping to estimate confidence intervals for Recall@K, MRR, or nDCG@K differences. With small sample sizes, a few hard queries can swing the mean sharply; report sample sizes and confidence intervals instead of giving a single number.
 
-Nên kiểm tra:
+Check:
 
-- Số lượng query trong toàn tập và từng nhóm.
-- Chênh lệch trung bình hoặc trung vị theo cặp.
-- Khoảng tin cậy và độ ổn định giữa các lần chạy.
-- Tác động trên nhóm query quan trọng, không chỉ trung bình chung.
-- Tỷ lệ trường hợp cải thiện, không đổi và suy giảm.
-- Sai khác do model rewrite/reranker không deterministic.
+- Query counts overall and per group.
+- Mean or median paired difference.
+- Confidence intervals and run-to-run stability.
+- Impact on critical query groups, not just overall averages.
+- Proportion of improved, unchanged, and regressed cases.
+- Variance due to non-deterministic rewrite/reranker models.
 
-Nếu một kỹ thuật cải thiện 0,01 nDCG nhưng tăng p95 latency gấp đôi, cần xem lợi ích đó có đáng với trải nghiệm và ngân sách không. Nếu cải thiện lớn chỉ xuất hiện ở một nhóm truy vấn nhỏ, có thể bật kỹ thuật theo route thay vì bật toàn cục.
+If a technique improves nDCG by 0.01 while doubling p95 latency, weigh whether the gain justifies the user-experience and budget cost. If large gains appear only in a narrow query slice, consider enabling the technique per route rather than globally.
 
-## Kiểm soát rò rỉ dữ liệu và tính công bằng của đánh giá
+## Controlling Data Leakage and Evaluation Fairness
 
-Tập đánh giá cần dùng cùng chính sách quyền như production. Không để query của tenant A tìm thấy Document tenant B chỉ vì bộ đánh giá chạy bằng service account có quyền rộng. Mỗi query test cần có scope tương ứng và qrels chỉ tham chiếu tài liệu mà người dùng giả lập được phép truy cập.
+Evaluation sets must enforce the exact same permission policies as production. Never let tenant A's query find tenant B's `Document` simply because the evaluator runs under an overly privileged service account. Every test query must carry its corresponding scope, and qrels must reference only documents the simulated user is permitted to access.
 
-Tránh rò rỉ dữ liệu đánh giá:
+Prevent evaluation leakage:
 
-- Không dùng cùng câu hỏi hoặc đáp án gán nhãn để tối ưu prompt rồi đánh giá trên chính tập đó mà không có holdout.
-- Tách tập phát triển, validation và test theo tài liệu hoặc thời gian khi phù hợp.
-- Tránh để các chunk gần như trùng nhau xuất hiện ở cả train/dev và test.
-- Ghi phiên bản corpus và qrels để kết quả không thay đổi âm thầm.
-- Không gửi nội dung nhạy cảm đến model judge hoặc dịch vụ ngoài chính sách.
-- Ẩn hoặc mã hóa định danh tenant và người dùng trong báo cáo.
+- Never optimize prompts on labeled questions/answers and evaluate on that same set without a holdout.
+- Split development, validation, and test sets by document or time where appropriate.
+- Avoid placing near-duplicate chunks across both train/dev and test sets.
+- Version the corpus and qrels so results do not shift silently.
+- Never send sensitive content to external judge models or out-of-policy services.
+- Anonymize or mask tenant and user identifiers in reports.
 
-Với dữ liệu thay đổi thường xuyên, có thể có tập đánh giá theo snapshot và tập truy vấn gần đây. Snapshot giúp tái lập; tập gần đây phản ánh drift của corpus và cách người dùng hỏi.
+For frequently changing data, maintain both a snapshot evaluation set and a recent-query set. Snapshots enable reproducibility; recent sets reflect corpus drift and evolving user queries.
 
-## Quy trình đánh giá và quyết định đưa vào production
+## Evaluation Workflow and Production Rollout Decisions
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Xác định vấn đề cần cải thiện, ví dụ câu hỏi tiếp nối thiếu ngữ cảnh hoặc truy vấn chứa identifier.
-2. Chọn nhóm query và xây qrels có nhãn.
-3. Đo baseline với cấu hình đã khóa.
-4. Bật từng kỹ thuật riêng và đo metric retrieval, answer quality, latency và cost.
-5. Phân tích lỗi và nhóm query được cải thiện hoặc suy giảm.
-6. Thử tổ hợp các kỹ thuật có giả thuyết bổ trợ.
-7. Chọn cấu hình theo mục tiêu chất lượng và ngân sách.
-8. Chạy shadow hoặc canary trên traffic phù hợp, giữ khả năng quay lại baseline.
-9. Theo dõi drift, no-result rate, citation và chi phí sau triển khai.
+1. Identify the target problem to improve, such as context-lacking follow-ups or identifier-heavy queries.
+2. Select query groups and build labeled qrels.
+3. Measure the baseline with locked configurations.
+4. Enable each technique individually and measure retrieval metrics, answer quality, latency, and cost.
+5. Analyze failures and which query groups improved or regressed.
+6. Test combinations of techniques backed by complementary hypotheses.
+7. Pick the configuration meeting quality targets and budget constraints.
+8. Run shadow or canary traffic as appropriate, preserving rollback to baseline.
+9. Monitor drift, no-result rates, citations, and costs post-deployment.
 
-Không triển khai chỉ vì offline metric tăng. Traffic thật có thể khác tập đánh giá, corpus có thể thay đổi và provider có thể cập nhật model. Giai đoạn shadow/canary giúp kiểm tra độ trễ, lỗi và hành vi thực tế trước khi mở rộng.
+Never deploy solely because offline metrics rose. Production traffic may differ from the evaluation set, the corpus may evolve, and providers may update models. Shadow/canary phases verify real-world latency, errors, and behavior before scaling up.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-**Chỉ so sánh câu trả lời cuối bằng cảm nhận.** Không biết retrieval có tốt hơn hay model chỉ diễn đạt khác. Đo metric retrieval và generation riêng.
+**Comparing final answers solely by feel.** You cannot tell whether retrieval improved or the model simply rephrased differently. Measure retrieval and generation metrics separately.
 
-**Thay nhiều thành phần cùng lúc.** Không thể quy kết cải thiện cho rewrite, multi-query, hybrid hay reranker. Dùng baseline và ablation có kiểm soát.
+**Changing multiple components at once.** Improvements cannot be attributed to rewrite, multi-query, hybrid, or reranker. Use a baseline and controlled ablations.
 
-**Chỉ đo Precision@K.** Kết quả đầu có thể tốt nhưng bỏ sót nhiều bằng chứng. Theo dõi cả Recall@N và thứ hạng.
+**Measuring only Precision@K.** Top results may look clean while missing substantial evidence. Track Recall@N and ranking metrics too.
 
-**Đánh giá reranker mà không cố định candidate set.** Không tách được tác động retrieval và reranking. Dùng cùng tập ứng viên khi so sánh.
+**Evaluating a reranker without fixing the candidate set.** Fails to separate retrieval impact from reranking impact. Use the exact same candidate pool when comparing.
 
-**Đếm số Document thay cho recall.** Nhiều kết quả hơn có thể chỉ là trùng lặp hoặc nhiễu. Đo số ID liên quan duy nhất và qrels.
+**Counting Document volume instead of recall.** More results may just mean duplicates or noise. Measure unique relevant IDs and qrels.
 
-**Cộng trực tiếp score vector với BM25.** Hai score có thể khác thang đo. Dùng rank fusion hoặc phương pháp chuẩn hóa đã được đánh giá.
+**Summing raw vector and BM25 scores directly.** The two scores can sit on different scales. Use rank fusion or calibrated normalization methods.
 
-**Bỏ qua query drift của rewrite/multi-query.** Truy vấn mới có thể thay đổi ý định hoặc mất identifier. Đo preservation và kiểm tra theo nhóm.
+**Ignoring query drift in rewrite/multi-query.** Rewritten queries can alter intent or drop identifiers. Measure preservation and slice-level checks.
 
-**Không đo latency p95 và chi phí.** Một kỹ thuật có thể cải thiện chất lượng nhưng làm hệ thống quá chậm hoặc đắt. Theo dõi từng stage và tổng pipeline.
+**Skipping p95 latency and cost.** A technique may lift quality while making the system too slow or expensive. Monitor per stage and full pipeline.
 
-**Dùng tập test để liên tục điều chỉnh.** Kết quả trở nên lạc quan do overfitting. Giữ một holdout chưa dùng cho quyết định cuối.
+**Tuning continually on the test set.** Results grow artificially optimistic from overfitting. Keep an untouched holdout for final decisions.
 
-**Không giữ snapshot corpus và cấu hình.** Không thể tái lập kết quả. Ghi version của index, model, prompt, qrels và tham số.
+**Failing to preserve corpus and configuration snapshots.** Results become impossible to reproduce. Version indexes, models, prompts, qrels, and parameters.
 
-## Ghi nhớ
+## Takeaways
 
-Đánh giá rewrite, multi-query, hybrid search và reranker cần baseline có thể tái lập, bộ câu hỏi có nhãn và thử nghiệm tách biệt trước khi đánh giá tổ hợp. Dùng Recall@N và candidate coverage để đo khả năng tìm thấy bằng chứng; Precision@K, MRR và nDCG@K để đo chất lượng thứ hạng; sau đó đánh giá groundedness, citation, độ trễ và chi phí đầu cuối. Rewrite cần giữ ý định, multi-query cần tăng bằng chứng duy nhất, hybrid cần kết hợp đúng tín hiệu và reranker chỉ có thể sắp xếp những ứng viên đã tìm được. Chọn kỹ thuật theo nhóm truy vấn mà nó cải thiện, xác minh bằng so sánh theo cặp và triển khai có quan sát thay vì tối ưu một metric đơn lẻ.
+Evaluating rewrite, multi-query, hybrid search, and rerankers requires a reproducible baseline, a labeled question set, and isolated experiments before testing combinations. Use Recall@N and candidate coverage to measure evidence discovery; Precision@K, MRR, and nDCG@K to measure ranking quality; and then evaluate groundedness, citations, latency, and end-to-end cost. Rewriting must preserve intent, multi-query must increase unique evidence, hybrid search must combine signals properly, and rerankers can only reorder candidates already retrieved. Choose techniques based on the query slices they improve, verify via paired comparisons, and roll out with observability instead of optimizing a single metric blindly.

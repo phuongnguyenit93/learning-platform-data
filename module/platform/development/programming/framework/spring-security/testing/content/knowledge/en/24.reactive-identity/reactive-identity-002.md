@@ -1,37 +1,37 @@
-# mockAuthentication với loại Authentication riêng
+# mockAuthentication with Custom Authentication Type
 
-## 1. Khi mockUser không đại diện đúng danh tính của ứng dụng
+## 1. When mockUser Does Not Represent the Application's Real Identity
 
-`mockUser()` rất tiện khi ứng dụng dùng principal kiểu `UserDetails` với username, role và authority thông thường. Nhưng không phải ứng dụng Reactive nào cũng nhận `UsernamePasswordAuthenticationToken`:
+`mockUser()` is very convenient when the application uses a `UserDetails` principal with standard username, roles, and authorities. However, not every Reactive application receives a `UsernamePasswordAuthenticationToken`:
 
-- Resource Server dùng `JwtAuthenticationToken` và cần claim `sub`, `tenant_id` hoặc thông tin từ JWT.
-- OAuth2 Login dùng `OAuth2AuthenticationToken` và principal là `OAuth2User`.
-- OIDC Login dùng `OidcUser` cùng `OidcUserAuthority`.
-- Ứng dụng tích hợp hệ thống nội bộ có thể dùng `PreAuthenticatedAuthenticationToken` hoặc một lớp `Authentication` riêng.
-- Service có thể kiểm tra kiểu principal cụ thể thay vì chỉ đọc `Authentication.getName()`.
+- A Resource Server uses `JwtAuthenticationToken` and needs claims such as `sub`, `tenant_id`, or information from the JWT.
+- OAuth2 Login uses `OAuth2AuthenticationToken` with an `OAuth2User` principal.
+- OIDC Login uses `OidcUser` together with `OidcUserAuthority`.
+- An application integrating with an internal system may use `PreAuthenticatedAuthenticationToken` or a custom `Authentication` class.
+- A service may check a specific principal type rather than just reading `Authentication.getName()`.
 
-Nếu test luôn dùng `mockUser("alice")`, principal được tạo có thể sai kiểu so với production. Code ép kiểu sang `JwtAuthenticationToken` hoặc truy cập claim của JWT sẽ thất bại, dù test đang cố kiểm tra một luồng JWT.
+If tests always use `mockUser("alice")`, the created principal may have the wrong type compared to production. Code casting to `JwtAuthenticationToken` or accessing JWT claims will fail, even though the test is trying to verify a JWT flow.
 
-Trong module **SPRING_SECURITY_TESTING**, người học dùng `spring-security-test` để kiểm chứng xác thực, phân quyền và bảo vệ HTTP trên Servlet/Reactive với `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và JWT/OAuth2/OIDC giả lập. Bài này tập trung vào `SecurityMockServerConfigurers.mockAuthentication(Authentication)` để gắn trực tiếp loại Authentication mà ứng dụng mong đợi vào request WebFlux.
+In the **SPRING_SECURITY_TESTING** module, learners use `spring-security-test` to verify authentication, authorization, and HTTP protection on Servlet/Reactive with `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and mocked JWT/OAuth2/OIDC. This lesson focuses on `SecurityMockServerConfigurers.mockAuthentication(Authentication)` to directly attach the Authentication type expected by the application to a WebFlux request.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Dùng `mockAuthentication(authentication)` với một đối tượng `Authentication` dựng sẵn.
-- Chọn đúng loại token như `TestingAuthenticationToken`, `UsernamePasswordAuthenticationToken`, `JwtAuthenticationToken` hoặc custom token.
-- Kiểm tra principal, credentials, authorities, tên người dùng và trạng thái `isAuthenticated`.
-- Viết test khi controller/service phụ thuộc kiểu Authentication cụ thể.
-- Phân biệt việc dựng SecurityContext với quá trình xác thực thật.
-- Biết khi nào nên dùng `mockUser`, `mockJwt`, `mockOAuth2Login`, `mockOidcLogin` hoặc `mockAuthentication`.
+- Use `mockAuthentication(authentication)` with a pre-built `Authentication` object.
+- Choose the appropriate token type such as `TestingAuthenticationToken`, `UsernamePasswordAuthenticationToken`, `JwtAuthenticationToken`, or a custom token.
+- Verify the principal, credentials, authorities, username, and `isAuthenticated` status.
+- Write tests when a controller/service depends on a specific Authentication type.
+- Distinguish constructing SecurityContext from real authentication.
+- Know when to use `mockUser`, `mockJwt`, `mockOAuth2Login`, `mockOidcLogin`, or `mockAuthentication`.
 
-## 2. mockAuthentication(Authentication) làm gì?
+## 2. What Does mockAuthentication(Authentication) Do?
 
-`mockAuthentication` thuộc `SecurityMockServerConfigurers`:
+`mockAuthentication` belongs to `SecurityMockServerConfigurers`:
 
 ```java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockAuthentication;
 ```
 
-Nó nhận một đối tượng triển khai `org.springframework.security.core.Authentication` và dùng đối tượng đó làm danh tính của request kiểm thử. Cách sử dụng:
+It accepts an object implementing `org.springframework.security.core.Authentication` and uses it as the identity for the test request. Usage:
 
 ```java
 Authentication authentication = new TestingAuthenticationToken(
@@ -47,26 +47,26 @@ client.mutateWith(mockAuthentication(authentication))
     .expectStatus().isOk();
 ```
 
-Đối tượng Authentication được đặt vào ngữ cảnh bảo mật Reactive cho request đó. Các thành phần như `AuthorizationWebFilter`, controller và service có thể đọc danh tính thông qua cơ chế SecurityContext của WebFlux.
+The Authentication object is placed into the Reactive security context for that request. Components such as `AuthorizationWebFilter`, controllers, and services can read the identity via WebFlux's SecurityContext mechanism.
 
-### Những thuộc tính được giữ từ Authentication
+### Properties Preserved from Authentication
 
-Về nguyên tắc, ứng dụng nhận đúng đối tượng Authentication mà test truyền vào. Những thông tin quan trọng gồm:
+In principle, the application receives the exact Authentication object passed by the test. Important information includes:
 
-| Thành phần | API | Ý nghĩa |
+| Component | API | Meaning |
 | --- | --- | --- |
-| Principal | `getPrincipal()` | Danh tính hoặc đối tượng principal |
-| Tên | `getName()` | Tên định danh do Authentication cung cấp |
-| Credentials | `getCredentials()` | Thông tin xác thực; test nên dùng giá trị giả |
-| Authorities | `getAuthorities()` | Role/scope/permission dùng cho authorization |
-| Trạng thái | `isAuthenticated()` | Authentication có được đánh dấu đã xác thực không |
-| Details | `getDetails()` | Metadata bổ sung nếu token hỗ trợ |
+| Principal | `getPrincipal()` | Identity or principal object |
+| Name | `getName()` | Identifier name provided by Authentication |
+| Credentials | `getCredentials()` | Authentication credentials; tests should use dummy values |
+| Authorities | `getAuthorities()` | Roles/scopes/permissions used for authorization |
+| Status | `isAuthenticated()` | Whether Authentication is marked authenticated |
+| Details | `getDetails()` | Additional metadata if supported by the token |
 
-`mockAuthentication` không tự chuyển đổi chuỗi role, không tự thêm tiền tố `ROLE_` và không suy ra scope từ claim. Hãy tạo Authentication với authorities chính xác mà ứng dụng cần kiểm tra.
+`mockAuthentication` does not automatically convert role strings, does not automatically prepend `ROLE_`, and does not derive scopes from claims. Create the Authentication with the exact authorities the application needs to check.
 
-## 3. Dùng TestingAuthenticationToken cho test authorization
+## 3. Using TestingAuthenticationToken for Authorization Tests
 
-`TestingAuthenticationToken` là token tiện ích dành cho test. Constructor có authorities tạo một Authentication đã authenticated:
+`TestingAuthenticationToken` is a convenience token for tests. The constructor with authorities creates an authenticated Authentication:
 
 ```java
 Authentication reviewer = new TestingAuthenticationToken(
@@ -83,14 +83,14 @@ client.mutateWith(mockAuthentication(reviewer))
     .expectStatus().isOk();
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `getName()` trả `alice`.
-- Authorities có `ROLE_REVIEWER` và `invoice:read`.
-- `isAuthenticated()` là `true`.
-- Credentials chỉ là chuỗi giả dùng trong test, không phải password được xác minh.
+- `getName()` returns `alice`.
+- Authorities include `ROLE_REVIEWER` and `invoice:read`.
+- `isAuthenticated()` is `true`.
+- Credentials is just a dummy string used in tests, not a verified password.
 
-Constructor hai tham số không có authorities tạo token chưa authenticated:
+The two-argument constructor without authorities creates an unauthenticated token:
 
 ```java
 Authentication pending = new TestingAuthenticationToken(
@@ -101,18 +101,18 @@ Authentication pending = new TestingAuthenticationToken(
 assertThat(pending.isAuthenticated()).isFalse();
 ```
 
-Đây là cách hữu ích để kiểm tra code có phân biệt Authentication đã xác thực và chưa xác thực. Tuy nhiên, việc tiêm trực tiếp một token chưa authenticated không tái hiện đầy đủ challenge/entry point của một request không có credentials. Nếu mục tiêu là kiểm tra hành vi anonymous, gửi request không dùng mutator; nếu mục tiêu là kiểm tra login thất bại, chạy authentication flow thực tế.
+This is a useful way to check whether code distinguishes between authenticated and unauthenticated Authentication. However, injecting an unauthenticated token directly does not fully reproduce the challenge/entry point of a request without credentials. If the goal is to test anonymous behavior, send the request without a mutator; if the goal is to test login failure, run the real authentication flow.
 
-### Test role và permission chính xác
+### Testing Exact Roles and Permissions
 
-Giả sử security rule:
+Suppose the security rules are:
 
 ```java
 .pathMatchers("/api/review").hasRole("REVIEWER")
 .pathMatchers("/api/invoices").hasAuthority("invoice:read")
 ```
 
-Các ca:
+Cases:
 
 ```java
 Authentication reviewer = new TestingAuthenticationToken(
@@ -137,11 +137,11 @@ client.mutateWith(mockAuthentication(reader))
     .expectStatus().isOk();
 ```
 
-`hasRole("REVIEWER")` kiểm tra `ROLE_REVIEWER` theo tiền tố mặc định. `hasAuthority("invoice:read")` so sánh chính xác chuỗi permission.
+`hasRole("REVIEWER")` checks for `ROLE_REVIEWER` using the default prefix. `hasAuthority("invoice:read")` compares the exact permission string.
 
-## 4. Khi controller yêu cầu JwtAuthenticationToken
+## 4. When a Controller Requires JwtAuthenticationToken
 
-Resource Server thường tạo `JwtAuthenticationToken` sau khi JWT decoder xác minh token. Controller hoặc service có thể phụ thuộc vào kiểu này để đọc claims:
+A Resource Server normally creates a `JwtAuthenticationToken` after the JWT decoder verifies a token. A controller or service may depend on this type to read claims:
 
 ```java
 @RestController
@@ -157,7 +157,7 @@ class OrderIdentityController {
 }
 ```
 
-Nếu dùng `mockUser("alice")`, principal là `UserDetails` và Authentication là `UsernamePasswordAuthenticationToken`. Phép `cast(JwtAuthenticationToken.class)` sẽ thất bại. Dùng `mockAuthentication` với đúng token type:
+If you use `mockUser("alice")`, the principal is `UserDetails` and Authentication is `UsernamePasswordAuthenticationToken`. The `cast(JwtAuthenticationToken.class)` call will fail. Use `mockAuthentication` with the right token type:
 
 ```java
 Instant now = Instant.now();
@@ -183,19 +183,19 @@ client.mutateWith(mockAuthentication(jwtAuthentication))
     .expectBody(String.class).isEqualTo("alice");
 ```
 
-Đối tượng `Jwt` ở đây được tạo trực tiếp trong bộ nhớ; header `alg` không được dùng để xác minh chữ ký. `mockAuthentication` đặt sẵn `JwtAuthenticationToken` vào SecurityContext, nên test này xác minh code phía sau nhận đúng kiểu token và claim, **không** kiểm tra `JwtDecoder`, issuer, audience, chữ ký hoặc thời hạn token thực tế.
+The `Jwt` object here is constructed directly in memory; the `alg` header is not used for signature verification. `mockAuthentication` places the `JwtAuthenticationToken` directly into SecurityContext, so this test verifies that downstream code receives the right token type and claims, **not** the actual `JwtDecoder`, issuer, audience, signature, or token expiration.
 
-Nếu muốn kiểm tra mapping claim và authority do ứng dụng cấu hình, dùng `mockJwt()` khi phù hợp hoặc gửi Bearer token qua decoder thật trong integration test. Chọn cách test theo mục tiêu:
+If you want to test claim and authority mapping configured by the application, use `mockJwt()` when appropriate or send a Bearer token through a real decoder in an integration test. Choose the test approach by goal:
 
-| Mục tiêu | Cách phù hợp |
+| Goal | Appropriate Approach |
 | --- | --- |
-| Controller cần đúng kiểu `JwtAuthenticationToken` | `mockAuthentication(jwtAuthentication)` |
-| Kiểm tra endpoint với JWT principal giả lập, authority tùy chỉnh | `mockJwt()` |
-| Kiểm tra decoder, chữ ký, issuer, audience và expiry | Bearer token qua Resource Server/decoder thật |
+| Controller needs exact `JwtAuthenticationToken` type | `mockAuthentication(jwtAuthentication)` |
+| Test endpoint with mocked JWT principal, custom authorities | `mockJwt()` |
+| Test decoder, signature, issuer, audience, and expiry | Bearer token through real Resource Server/decoder |
 
-## 5. Khi ứng dụng dùng OAuth2AuthenticationToken
+## 5. When the Application Uses OAuth2AuthenticationToken
 
-OAuth2 Login tạo `OAuth2AuthenticationToken` với principal triển khai `OAuth2User`. Nếu code phụ thuộc kiểu Authentication hoặc thuộc tính registration ID, có thể dựng token trực tiếp:
+OAuth2 Login creates `OAuth2AuthenticationToken` with a principal implementing `OAuth2User`. If code depends on the Authentication type or the registration ID attribute, you can construct the token directly:
 
 ```java
 Map<String, Object> attributes = Map.of(
@@ -224,7 +224,7 @@ client.mutateWith(mockAuthentication(oauthAuthentication))
     .expectStatus().isOk();
 ```
 
-`OAuth2AuthenticationToken` giữ registration ID `corporate-login` và principal `DefaultOAuth2User`. Test có thể xác minh:
+`OAuth2AuthenticationToken` retains registration ID `corporate-login` and principal `DefaultOAuth2User`. The test can verify:
 
 ```java
 OAuth2AuthenticationToken authentication =
@@ -234,13 +234,13 @@ String registrationId = authentication.getAuthorizedClientRegistrationId();
 String subject = authentication.getPrincipal().getAttribute("sub");
 ```
 
-Token được dựng trực tiếp không chứng minh authorization code flow, redirect URI, state, PKCE, token endpoint hoặc việc tải user info. Khi kiểm tra các bước đó, cần test OAuth2 Login flow riêng.
+A directly constructed token does not prove the authorization code flow, redirect URI, state, PKCE, token endpoint, or user info loading. When testing those steps, a separate OAuth2 Login flow test is needed.
 
-## 6. Khi ứng dụng dùng OidcUser và OidcAuthenticationToken
+## 6. When the Application Uses OidcUser and OidcAuthenticationToken
 
-OIDC Login thường cung cấp `OidcUser` với `OidcIdToken` và có thể có `OidcUserInfo`. Nếu ứng dụng truy cập ID token hoặc claim OIDC cụ thể, hãy tạo Authentication tương ứng.
+OIDC Login typically provides an `OidcUser` with `OidcIdToken` and optionally `OidcUserInfo`. If the application accesses the ID token or specific OIDC claims, create the corresponding Authentication.
 
-Ví dụ dựng principal:
+Example constructing the principal:
 
 ```java
 Instant now = Instant.now();
@@ -272,9 +272,9 @@ OAuth2AuthenticationToken oidcAuthentication =
     );
 ```
 
-`OidcUser` triển khai `OAuth2User`; Authentication sau login vẫn là `OAuth2AuthenticationToken`. Khác biệt nằm ở principal có thông tin OIDC như `getIdToken()`.
+`OidcUser` extends `OAuth2User`; the post-login Authentication is still `OAuth2AuthenticationToken`. The difference lies in the principal containing OIDC details such as `getIdToken()`.
 
-Tiêm token:
+Injecting the token:
 
 ```java
 client.mutateWith(mockAuthentication(oidcAuthentication))
@@ -284,13 +284,13 @@ client.mutateWith(mockAuthentication(oidcAuthentication))
     .expectStatus().isOk();
 ```
 
-Đây là principal OIDC được dựng trong test. Nó không xác minh chữ ký ID token, nonce, issuer hoặc quy trình discovery/JWKS. Nếu mục tiêu là kiểm tra OIDC login, dùng `mockOidcLogin()` cho test authorization phù hợp và integration test riêng cho flow thật.
+This is a test-constructed OIDC principal. It does not verify ID token signatures, nonce, issuer, or the discovery/JWKS process. If the goal is to test OIDC login, use `mockOidcLogin()` for appropriate authorization tests and a separate integration test for the real flow.
 
-## 7. Custom Authentication và custom principal
+## 7. Custom Authentication and Custom Principal
 
-Một số hệ thống có token riêng, ví dụ principal chứa employee code, tenant hoặc client application. Trong trường hợp đó, `mockAuthentication` giúp test đúng hợp đồng kiểu dữ liệu.
+Some systems have custom tokens, for example a principal holding an employee code, tenant, or client application. In that case, `mockAuthentication` helps test the exact data type contract.
 
-Ví dụ principal:
+Principal example:
 
 ```java
 record EmployeePrincipal(
@@ -305,7 +305,7 @@ record EmployeePrincipal(
 }
 ```
 
-Tạo token:
+Creating the token:
 
 ```java
 final class EmployeeAuthentication
@@ -338,7 +338,7 @@ final class EmployeeAuthentication
 }
 ```
 
-Tạo Authentication và dùng:
+Creating and using the Authentication:
 
 ```java
 EmployeePrincipal principal =
@@ -356,9 +356,9 @@ client.mutateWith(mockAuthentication(employeeAuthentication))
     .expectStatus().isOk();
 ```
 
-Trong ứng dụng thực, chỉ authentication provider đáng tin cậy mới được tạo token đã authenticated. Constructor trên phục vụ minh họa cho test fixture; không cung cấp API cho client tự tạo Authentication. Nếu custom token cần thêm dữ liệu, hãy làm bất biến và xác định rõ cách provider xác minh danh tính.
+In a real application, only a trusted authentication provider should create an authenticated token. The constructor above serves as an illustration for a test fixture; do not expose an API that allows clients to self-create Authentication. If the custom token needs additional data, make it immutable and clearly define how the provider verifies identity.
 
-### Kiểm tra principal type trong controller
+### Checking the Principal Type in the Controller
 
 ```java
 @GetMapping("/api/employee")
@@ -371,11 +371,11 @@ Mono<String> employeeCode() {
 }
 ```
 
-Test với `mockAuthentication(employeeAuthentication)` xác minh code nhận đúng custom principal. Nếu dùng `mockUser`, principal sẽ là UserDetails và phép cast trên không phù hợp.
+Testing with `mockAuthentication(employeeAuthentication)` verifies that the code receives the expected custom principal. If `mockUser` were used, the principal would be UserDetails and the cast above would not match.
 
-## 8. Kiểm tra Authentication và SecurityContext trong Reactive
+## 8. Inspecting Authentication and SecurityContext in Reactive
 
-WebFlux lưu SecurityContext trong Reactor Context thay vì dựa vào ThreadLocal. Có thể truy cập trong pipeline:
+WebFlux stores SecurityContext in the Reactor Context rather than relying on ThreadLocal. It can be accessed in the pipeline:
 
 ```java
 Mono<Authentication> currentAuthentication() {
@@ -384,9 +384,9 @@ Mono<Authentication> currentAuthentication() {
 }
 ```
 
-Không đọc `SecurityContextHolder.getContext()` trong reactive service rồi mong nhận principal của request hiện tại. Khi publisher chuyển thread, ThreadLocal có thể không còn đúng hoặc không tồn tại.
+Do not read `SecurityContextHolder.getContext()` in a reactive service expecting to get the current request's principal. When a publisher switches threads, ThreadLocal may no longer be accurate or present.
 
-Một endpoint chẩn đoán trong test có thể trả về các thuộc tính:
+A diagnostic endpoint in tests can return the attributes:
 
 ```java
 @GetMapping("/api/auth-info")
@@ -404,11 +404,11 @@ Mono<Map<String, Object>> authInfo() {
 }
 ```
 
-Không tạo endpoint chẩn đoán này công khai trong production nếu nó làm lộ thông tin nội bộ. Trong test, nó hữu ích để xác minh đúng loại Authentication và principal đã được tiêm.
+Do not expose such a diagnostic endpoint publicly in production if it leaks internal details. In tests, it is useful to verify that the exact Authentication and principal types were injected.
 
-## 9. Cấu hình WebTestClient và security chain
+## 9. Configuring WebTestClient and the Security Chain
 
-Ví dụ test slice:
+Test slice example:
 
 ```java
 @WebFluxTest(IdentityController.class)
@@ -428,16 +428,16 @@ class MockAuthenticationTest {
 }
 ```
 
-Static import:
+Static imports:
 
 ```java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockAuthentication;
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.springSecurity;
 ```
 
-Khi dùng `@WebFluxTest` hoặc `@SpringBootTest`, xác minh test context có `SecurityWebFilterChain` phù hợp. Khi tự dựng `WebTestClient`, `springSecurity()` tích hợp các thành phần kiểm thử Spring Security.
+When using `@WebFluxTest` or `@SpringBootTest`, verify that the test context contains the appropriate `SecurityWebFilterChain`. When manually building `WebTestClient`, `springSecurity()` integrates Spring Security testing support.
 
-Một ví dụ cấu hình:
+An example configuration:
 
 ```java
 @Configuration
@@ -457,76 +457,76 @@ class ReactiveIdentitySecurityConfig {
 }
 ```
 
-Các endpoint GET trong ví dụ không cần thay đổi dữ liệu. Nếu test POST/PATCH/DELETE trong ứng dụng bật CSRF, hãy gửi CSRF token hợp lệ để cô lập authorization; không tắt CSRF chỉ để test vượt qua.
+The GET endpoints in the example do not mutate data. If testing POST/PATCH/DELETE in an application with CSRF enabled, send a valid CSRF token to isolate authorization; do not disable CSRF just to make a test pass.
 
-## 10. So sánh các mutator Authentication Reactive
+## 10. Comparing Reactive Authentication Mutators
 
-Chọn mutator theo loại Authentication mà ứng dụng mong đợi:
+Choose the mutator based on the Authentication type the application expects:
 
-| Mutator | Authentication/principal | Dùng khi |
+| Mutator | Authentication/principal | When to Use |
 | --- | --- | --- |
-| `mockUser()` | `UsernamePasswordAuthenticationToken`, principal kiểu `UserDetails` | Username, role, authority thông thường |
-| `mockAuthentication(auth)` | Chính đối tượng `Authentication` được truyền vào | Custom token hoặc token type cụ thể |
-| `mockJwt()` | `JwtAuthenticationToken` giả lập | API Resource Server cần claims/scopes |
-| `mockOAuth2Login()` | `OAuth2AuthenticationToken` với `OAuth2User` | OAuth2 Login |
-| `mockOidcLogin()` | `OAuth2AuthenticationToken` với `OidcUser` | OIDC Login |
+| `mockUser()` | `UsernamePasswordAuthenticationToken`, `UserDetails` principal | Standard username, roles, authorities |
+| `mockAuthentication(auth)` | The exact `Authentication` object passed in | Custom token or specific token type |
+| `mockJwt()` | Mocked `JwtAuthenticationToken` | Resource Server APIs needing claims/scopes |
+| `mockOAuth2Login()` | `OAuth2AuthenticationToken` with `OAuth2User` | OAuth2 Login |
+| `mockOidcLogin()` | `OAuth2AuthenticationToken` with `OidcUser` | OIDC Login |
 
-`mockAuthentication` linh hoạt vì chấp nhận Authentication trực tiếp, nhưng bạn phải tự tạo principal và authorities chính xác. Các mutator chuyên biệt thường tiện hơn khi cần dựng claim/attribute theo API test của chúng.
+`mockAuthentication` is flexible because it accepts an Authentication directly, but you have to construct the principal and authorities accurately yourself. Specialized mutators are often more convenient when you need to build claims/attributes using their test APIs.
 
-### Chọn cách test theo câu hỏi
+### Choosing a Test Approach by Question
 
-- Code có ép kiểu `JwtAuthenticationToken`? Dùng `mockAuthentication(jwtToken)` hoặc `mockJwt()`.
-- Code cần `OidcUser.getIdToken()`? Dùng `mockOidcLogin()` hoặc một `OAuth2AuthenticationToken` có `OidcUser`.
-- Code chỉ cần username/role? Dùng `mockUser()`.
-- Ứng dụng có custom Authentication? Dùng `mockAuthentication(customToken)`.
-- Cần kiểm tra password, account status hoặc provider? Chạy authentication manager thật.
+- Does the code cast to `JwtAuthenticationToken`? Use `mockAuthentication(jwtToken)` or `mockJwt()`.
+- Does the code need `OidcUser.getIdToken()`? Use `mockOidcLogin()` or an `OAuth2AuthenticationToken` with `OidcUser`.
+- Does the code only need username/roles? Use `mockUser()`.
+- Does the application have a custom Authentication? Use `mockAuthentication(customToken)`.
+- Need to verify password, account status, or provider? Run the real authentication manager.
 
-## 11. Kiểm tra ca âm và các lỗi thường gặp
+## 11. Testing Negative Cases and Common Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Handle |
 | --- | --- | --- |
-| Controller cast lỗi từ `UsernamePasswordAuthenticationToken` sang `JwtAuthenticationToken` | Test dùng `mockUser` nhưng production dùng JWT | Dùng `mockAuthentication(jwtAuthentication)` hoặc `mockJwt` |
-| `hasRole("ADMIN")` trả `403` | Authorities không có `ROLE_ADMIN` | Dùng authority chính xác hoặc token builder thêm role |
-| `hasAuthority("SCOPE_orders.read")` trả `403` | Test chỉ gán role | Gán đúng scope authority |
-| `getPrincipal()` không có thuộc tính domain | Dùng principal mặc định | Dùng custom Authentication/UserDetails phù hợp |
-| Service không thấy SecurityContext | Đọc ThreadLocal trong reactive pipeline hoặc client không tích hợp security | Dùng `ReactiveSecurityContextHolder` và `springSecurity()` |
-| Test pass nhưng JWT thật vẫn lỗi | Test tiêm token trực tiếp, bỏ qua decoder | Thêm integration test với Bearer token và decoder thật |
-| Account disabled vẫn được phép trong test | Token đã được dựng authenticated | Kiểm tra account status qua authentication provider thật |
-| Một request ảnh hưởng request tiếp theo | Tái sử dụng mutable Authentication hoặc chia sẻ state | Dựng token mới cho mỗi test/request |
+| Controller cast fails from `UsernamePasswordAuthenticationToken` to `JwtAuthenticationToken` | Test uses `mockUser` while production uses JWT | Use `mockAuthentication(jwtAuthentication)` or `mockJwt` |
+| `hasRole("ADMIN")` returns `403` | Authorities do not include `ROLE_ADMIN` | Use exact authority or token builder adding the role |
+| `hasAuthority("SCOPE_orders.read")` returns `403` | Test only assigned a role | Assign the exact scope authority |
+| `getPrincipal()` lacks domain attributes | Used default principal | Use an appropriate custom Authentication/UserDetails |
+| Service does not see SecurityContext | Reading ThreadLocal in reactive pipeline or client lacks security integration | Use `ReactiveSecurityContextHolder` and `springSecurity()` |
+| Test passes but real JWT still fails | Test injects token directly, bypassing decoder | Add integration test with Bearer token and real decoder |
+| Disabled account is still allowed in test | Token was constructed as authenticated | Check account status via real authentication provider |
+| One request affects the next request | Reusing mutable Authentication or shared state | Construct a fresh token for each test/request |
 
-### Không chia sẻ Authentication mutable giữa test song song
+### Do Not Share Mutable Authentication Across Parallel Tests
 
-Một số implementation Authentication có thể thay đổi trạng thái hoặc chứa details mutable. Tạo Authentication mới trong từng test hoặc factory method. Không lưu một token dùng chung ở static field rồi thay đổi authorities/principal giữa các request song song.
+Some Authentication implementations may mutate state or hold mutable details. Create a new Authentication in each test or factory method. Do not store a shared token in a static field and modify authorities/principal across parallel requests.
 
-### Không đưa credentials thật vào test
+### Do Not Put Real Credentials in Tests
 
-`getCredentials()` thường không cần cho authorization test. Dùng giá trị giả hoặc để trống theo token phù hợp; không sao chép password, access token hay secret production vào fixture. Nếu test xác thực credentials, hãy dùng secret giả dành riêng cho test environment.
+`getCredentials()` is usually unnecessary for authorization tests. Use dummy values or leave empty according to the token; do not copy production passwords, access tokens, or secrets into fixtures. If a test verifies credentials, use dummy secrets dedicated to the test environment.
 
-## 12. Thực hành: kiểm thử API nhiều loại Authentication
+## 12. Practice: Testing an API with Multiple Authentication Types
 
-Một ứng dụng Reactive có bốn endpoint:
+A Reactive application has four endpoints:
 
-| Endpoint | Yêu cầu |
+| Endpoint | Requirement |
 | --- | --- |
-| `GET /api/me` | Đã xác thực |
+| `GET /api/me` | Authenticated |
 | `GET /api/admin` | `ROLE_ADMIN` |
-| `GET /api/orders` | `SCOPE_orders.read` và principal JWT |
-| `GET /api/employee` | Custom `EmployeeAuthentication` với `ROLE_REVIEWER` |
-| Request còn lại | Từ chối |
+| `GET /api/orders` | `SCOPE_orders.read` and JWT principal |
+| `GET /api/employee` | Custom `EmployeeAuthentication` with `ROLE_REVIEWER` |
+| Remaining requests | Denied |
 
-Hãy thực hiện:
+Perform the following:
 
-1. Dùng `TestingAuthenticationToken` để tạo reviewer có role và permission chính xác.
-2. Dùng `UsernamePasswordAuthenticationToken.authenticated(...)` hoặc token phù hợp để kiểm tra principal kiểu `UserDetails`/domain principal.
-3. Dựng `JwtAuthenticationToken` với subject và tenant claim; xác minh service đọc đúng claim.
-4. Dựng `OAuth2AuthenticationToken` và `OidcUser` cho endpoint phụ thuộc OAuth2/OIDC principal.
-5. Tạo custom `Authentication` và kiểm tra principal type trong controller/service.
-6. Với mỗi endpoint, viết ca đúng quyền và thiếu quyền; kiểm tra role và scope không tự thay thế nhau.
-7. Bổ sung integration test riêng cho JWT decoder hoặc OAuth2/OIDC login nếu cần xác minh authentication flow thật.
+1. Use `TestingAuthenticationToken` to create a reviewer with exact role and permission.
+2. Use `UsernamePasswordAuthenticationToken.authenticated(...)` or a suitable token to test a `UserDetails`/domain principal.
+3. Construct `JwtAuthenticationToken` with subject and tenant claim; verify the service reads the claim properly.
+4. Construct `OAuth2AuthenticationToken` and `OidcUser` for endpoints depending on OAuth2/OIDC principals.
+5. Create a custom `Authentication` and verify the principal type in the controller/service.
+6. For each endpoint, write a valid-permission case and a missing-permission case; verify roles and scopes do not substitute for one another.
+7. Add separate integration tests for the JWT decoder or OAuth2/OIDC login if verifying the real authentication flow is required.
 
-**Tiêu chí hoàn thành:** WebTestClient tiêm đúng loại Authentication; principal và authorities giữ đúng dữ liệu; authorization hoạt động theo role/scope; Reactive SecurityContext được đọc trong Reactor pipeline; test giả lập không bị nhầm là bằng chứng xác thực credentials/token thật.
+**Completion criteria:** WebTestClient injects the correct Authentication type; principal and authorities preserve accurate data; authorization operates according to roles/scopes; Reactive SecurityContext is read inside the Reactor pipeline; mocked tests are not mistaken for proof of real credentials/token authentication.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
 - [Spring Security Reference — Testing Authentication for WebFlux](https://docs.spring.io/spring-security/reference/reactive/test/web/authentication.html)
 - [Spring Security API — SecurityMockServerConfigurers](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/test/web/reactive/server/SecurityMockServerConfigurers.html)

@@ -1,45 +1,45 @@
-# Version qua media type
+# Versioning via media types
 
-## Mục tiêu
+## Objectives
 
-Một API có thể giữ nguyên URI của tài nguyên nhưng cung cấp nhiều phiên bản representation. Ví dụ, cùng một đơn hàng có thể được trả về theo hợp đồng V1 hoặc V2: V1 dùng trường customerName, còn V2 chuyển sang cấu trúc customer lồng nhau và bổ sung thông tin currency. Version qua media type cho phép client chọn hợp đồng representation bằng header HTTP, thay vì bắt buộc phải thay đổi đường dẫn tài nguyên.
+An API can keep a resource's URI unchanged while providing multiple representation versions. For example, the same order can be returned under a V1 or V2 contract: V1 uses a `customerName` field, while V2 switches to a nested `customer` structure and adds currency information. Versioning via media types lets clients choose a representation contract via HTTP headers instead of forcing resource path changes.
 
-Trong Spring MVC, content negotiation có thể chọn handler dựa trên media type mà client chấp nhận. Spring HATEOAS bổ sung yêu cầu về serializer: nếu media type phiên bản là vendor-specific nhưng body vẫn cần HAL, ứng dụng phải đăng ký cấu hình hypermedia tương ứng.
+In Spring MVC, content negotiation can select handlers based on the media type accepted by the client. Spring HATEOAS adds a serializer requirement: if the versioned media type is vendor-specific yet the body still requires HAL, the application must register the corresponding hypermedia configuration.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích version qua media type và phân biệt nó với version qua URI.
-- Phân biệt Accept và Content-Type khi chọn phiên bản.
-- Thiết kế vendor media type hoặc version parameter.
-- Dùng produces và consumes để định tuyến tới representation phù hợp.
-- Tổ chức DTO và assembler riêng cho từng phiên bản.
-- Đăng ký custom hypermedia media type khi cần serialize HAL dưới vendor media type.
-- Xử lý 406, 415, cache và kiểm thử hợp đồng phiên bản.
+- Explain versioning via media types and distinguish it from URI versioning.
+- Distinguish `Accept` and `Content-Type` when selecting versions.
+- Design vendor media types or version parameters.
+- Use `produces` and `consumes` to route to the appropriate representation.
+- Organize separate DTOs and assemblers per version.
+- Register custom hypermedia media types when serializing HAL under a vendor media type.
+- Handle 406, 415, caching, and version contract testing.
 
-## Version qua media type là gì?
+## What is versioning via media type?
 
-Media type mô tả định dạng và ngữ nghĩa của nội dung HTTP. Ví dụ:
+A media type describes the format and semantics of HTTP content. For example:
 
 ~~~http
 Content-Type: application/json
 Accept: application/hal+json
 ~~~
 
-Version qua media type dùng media type để nhận diện một phiên bản hợp đồng representation. Cùng một tài nguyên và URI có thể trả về nội dung khác nhau tùy media type client yêu cầu:
+Versioning via media type uses the media type to identify a version of the representation contract. The same resource and URI can return different content depending on the media type the client requests:
 
 ~~~http
 GET /api/orders/42
 Accept: application/vnd.acme.order-v1+json
 ~~~
 
-hoặc:
+or:
 
 ~~~http
 GET /api/orders/42
 Accept: application/vnd.acme.order-v2+json
 ~~~
 
-Server chọn representation tương ứng và trả media type thực tế trong Content-Type:
+The server selects the corresponding representation and returns the actual media type in `Content-Type`:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -47,64 +47,64 @@ Content-Type: application/vnd.acme.order-v2+json
 Vary: Accept
 ~~~
 
-URI /api/orders/42 vẫn định danh cùng một đơn hàng. Media type quyết định cấu trúc representation mà client nhận được. Vì vậy, version qua media type chủ yếu version hóa hợp đồng biểu diễn dữ liệu, không tạo một tài nguyên nghiệp vụ khác.
+The URI `/api/orders/42` still identifies the same order. The media type determines the representation structure the client receives. Thus, versioning via media type primarily versions the data representation contract without creating a different domain resource.
 
-## Hai cách đưa version vào media type
+## Two ways to put a version into a media type
 
-Có hai quy ước thường gặp.
+There are two common conventions.
 
-### Version trong vendor subtype
+### Version in the vendor subtype
 
 ~~~text
 application/vnd.acme.order-v1+json
 application/vnd.acme.order-v2+json
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- application là top-level type.
-- vnd.acme.order-v1 là vendor-specific subtype.
-- +json là structured syntax suffix, cho biết nội dung dùng cú pháp JSON.
+- `application` is the top-level type.
+- `vnd.acme.order-v1` is the vendor-specific subtype.
+- `+json` is the structured syntax suffix, indicating the content uses JSON syntax.
 
-Ưu điểm là mỗi phiên bản có một media type riêng, dễ nhận diện và định tuyến. Nhược điểm là nếu dùng Spring HATEOAS, media type vendor không tự động được xem là HAL chỉ vì nó kết thúc bằng +json.
+The advantage is that each version has its own media type, making it easy to identify and route. The disadvantage is that with Spring HATEOAS, a vendor media type is not automatically treated as HAL just because it ends with `+json`.
 
-### Version trong media type parameter
+### Version in a media type parameter
 
-Một quy ước khác là giữ nguyên media type HAL và thêm parameter:
+Another convention is keeping the HAL media type and adding a parameter:
 
 ~~~text
 application/hal+json;version=1
 application/hal+json;version=2
 ~~~
 
-Client gửi:
+The client sends:
 
 ~~~http
 Accept: application/hal+json;version=2
 ~~~
 
-Cách này giữ nguyên subtype HAL và chỉ thay đổi parameter version. Tuy nhiên, tên parameter version và cách hiểu giá trị 1/2 là quy ước của API, không phải một chuẩn versioning chung áp dụng cho mọi media type.
+This approach preserves the HAL subtype and only varies the `version` parameter. However, the parameter name `version` and how values `1`/`2` are interpreted are API conventions, not a universal versioning standard applicable to every media type.
 
-| Tiêu chí | Vendor subtype | Version parameter |
+| Criterion | Vendor subtype | Version parameter |
 |---|---|---|
-| Ví dụ | application/vnd.acme.order-v2+json | application/hal+json;version=2 |
-| Nhận diện phiên bản | Mỗi version có subtype riêng. | Cùng media type, khác parameter. |
-| Tích hợp HAL | Cần đăng ký hỗ trợ vendor media type nếu muốn serializer HAL. | Có thể tận dụng HAL media type cơ sở; vẫn phải kiểm thử content negotiation và converter. |
-| Độ rõ ràng | Media type thể hiện rõ tên sản phẩm và version. | Ngắn gọn, giữ nguyên định dạng HAL. |
-| Rủi ro | Dễ nhầm +json với hỗ trợ HAL tự động. | Parameter version là quy ước riêng; wildcard hoặc Accept thiếu parameter cần chính sách mặc định rõ ràng. |
+| Example | application/vnd.acme.order-v2+json | application/hal+json;version=2 |
+| Version identification | Each version has its own subtype. | Same media type, different parameter. |
+| HAL integration | Must register vendor media type support if a HAL serializer is desired. | Can leverage the base HAL media type; still must test content negotiation and converters. |
+| Clarity | Media type explicitly shows product name and version. | Concise, preserves HAL format. |
+| Risk | Easy to confuse `+json` with automatic HAL support. | The `version` parameter is a custom convention; wildcards or `Accept` missing the parameter need a clear default policy. |
 
-Chọn một quy ước cho toàn API và ghi rõ trong tài liệu client. Không trộn vendor subtype cho một số endpoint với version parameter cho endpoint khác nếu không có lý do tương thích cụ thể.
+Choose one convention for the entire API and document it clearly in client docs. Do not mix vendor subtypes for some endpoints with version parameters for others without a specific compatibility reason.
 
-## Accept và Content-Type chọn hai chiều khác nhau
+## Accept and Content-Type select two different directions
 
-Hai header này thường bị nhầm khi version hóa API:
+These two headers are often confused when versioning APIs:
 
-| Header | Hướng nội dung | Câu hỏi |
+| Header | Content direction | Question |
 |---|---|---|
-| Accept | Response từ server về client. | Client muốn nhận phiên bản representation nào? |
-| Content-Type | Request body từ client lên server. | Client đang gửi payload theo phiên bản media type nào? |
+| Accept | Response from server to client. | Which representation version does the client want to receive? |
+| Content-Type | Request body from client to server. | Which media type version is the client sending the payload in? |
 
-Ví dụ client gửi payload V1 nhưng muốn nhận response V2:
+Example of a client sending a V1 payload while wanting a V2 response:
 
 ~~~http
 POST /api/orders
@@ -112,13 +112,13 @@ Content-Type: application/vnd.acme.order-v1+json
 Accept: application/vnd.acme.order-v2+json
 ~~~
 
-Server dùng Content-Type để chọn cách đọc request body, còn Accept để chọn cách tạo response. Hai phiên bản này không bắt buộc phải giống nhau, nhưng API phải định nghĩa rõ tổ hợp nào được hỗ trợ.
+The server uses `Content-Type` to choose how to read the request body, and `Accept` to choose how to build the response. The two versions do not have to match, though the API must clearly define which combinations are supported.
 
-Với GET không có request body, Accept là header chính để chọn representation. Với POST, PUT hoặc PATCH có body, Content-Type và Accept có thể cùng tham gia định tuyến.
+For GET requests without a request body, `Accept` is the primary header for selecting a representation. For POST, PUT, or PATCH requests with a body, both `Content-Type` and `Accept` can participate in routing.
 
-## Khai báo media type constants
+## Declaring media type constants
 
-Nên tập trung tên media type vào một lớp để controller, assembler và test dùng thống nhất:
+Centralize media type names in a class so controllers, assemblers, and tests use them consistently:
 
 ~~~java
 import org.springframework.http.MediaType;
@@ -142,11 +142,11 @@ public final class OrderMediaTypes {
 }
 ~~~
 
-Đặt constants giúp tránh lỗi chính tả và cho phép test sử dụng cùng giá trị với controller. Nếu chọn cách version parameter, có thể khai báo các MediaType tương ứng như application/hal+json;version=1 và application/hal+json;version=2.
+Defining constants prevents typos and lets tests use the exact same values as controllers. If using the version parameter approach, you can declare corresponding `MediaType` constants such as `application/hal+json;version=1` and `application/hal+json;version=2`.
 
-## Dùng produces để chọn representation version
+## Using produces to select a representation version
 
-Spring MVC hỗ trợ điều kiện produces trên handler mapping. Spring so khớp Accept của request với danh sách media type mà method có thể trả về. Hai handler cùng path và HTTP method có thể phân biệt bằng produces:
+Spring MVC supports `produces` conditions on handler mappings. Spring matches the request's `Accept` against the list of media types a method can return. Two handlers with the same path and HTTP method can be distinguished via `produces`:
 
 ~~~java
 import java.util.UUID;
@@ -186,13 +186,13 @@ class OrderController {
 }
 ~~~
 
-Khi client gửi Accept: application/vnd.acme.order-v1+json, Spring chọn findV1. Khi gửi Accept: application/vnd.acme.order-v2+json, Spring chọn findV2. Cùng một URI và HTTP method nhưng mỗi handler trả một kiểu representation khác.
+When a client sends `Accept: application/vnd.acme.order-v1+json`, Spring selects `findV1`. When sending `Accept: application/vnd.acme.order-v2+json`, Spring selects `findV2`. Same URI and HTTP method, yet each handler returns a different representation type.
 
-Không nên tạo hai controller method trùng mapping mà không có produces khác nhau. Nếu các điều kiện mapping không phân biệt được request, Spring có thể báo ambiguous handler mapping.
+Do not create two controller methods with duplicate mappings lacking distinct `produces`. If mapping conditions cannot distinguish a request, Spring may report an ambiguous handler mapping.
 
-## Dùng consumes để chọn phiên bản request body
+## Using consumes to select the request body version
 
-Với endpoint nhận payload, consumes ràng buộc Content-Type:
+For endpoints receiving payloads, `consumes` constrains `Content-Type`:
 
 ~~~java
 import org.springframework.http.ResponseEntity;
@@ -222,13 +222,13 @@ ResponseEntity<EntityModel<OrderV2>> createV2(
 }
 ~~~
 
-consumes chọn handler theo Content-Type của request. produces chọn media type response theo Accept. Khi client gửi media type không được hỗ trợ, Spring MVC có thể trả 415 Unsupported Media Type cho request body hoặc 406 Not Acceptable khi không có representation phù hợp với Accept.
+`consumes` selects the handler based on the request's `Content-Type`. `produces` selects the response media type based on `Accept`. When the client sends an unsupported media type, Spring MVC can return `415 Unsupported Media Type` for the request body or `406 Not Acceptable` when no representation matches `Accept`.
 
-Ví dụ trên minh họa hai hợp đồng request/response tương ứng. Ứng dụng có thể hỗ trợ các tổ hợp khác, chẳng hạn nhận V1 nhưng trả V2; khi đó cần khai báo mapping và quy tắc chuyển đổi riêng thay vì giả định version request và response luôn giống nhau.
+The example above illustrates two matching request/response contracts. An application can support other combinations, such as accepting V1 while returning V2; in that case, declare separate mappings and conversion rules rather than assuming request and response versions always match.
 
-## Tách representation và assembler theo phiên bản
+## Separating representations and assemblers by version
 
-Không nên thay đổi cùng một DTO theo version bằng các nhánh điều kiện rải rác. Tạo representation riêng cho mỗi hợp đồng giúp kiểm soát trường dữ liệu và links:
+Do not alter the same DTO across versions using scattered conditional branches. Creating dedicated representations for each contract helps control data fields and links:
 
 ~~~java
 public record OrderV1(
@@ -245,7 +245,7 @@ public record OrderV2(
 }
 ~~~
 
-V1 trả customerName dạng chuỗi. V2 trả CustomerSummary có cấu trúc riêng, dùng Money để biểu diễn số tiền và thêm fulfillmentStatus. Domain model vẫn có thể là một Order duy nhất; assembler chịu trách nhiệm ánh xạ domain sang representation version tương ứng.
+V1 returns `customerName` as a string. V2 returns a structured `CustomerSummary`, uses `Money` to represent the amount, and adds `fulfillmentStatus`. The domain model can remain a single `Order`; the assembler is responsible for mapping the domain to the corresponding representation version.
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -274,32 +274,32 @@ class OrderV2Assembler
 }
 ~~~
 
-Các link relation nên giữ ngữ nghĩa nhất quán giữa các version nếu hành động vẫn có cùng ý nghĩa. Client V1 và V2 có thể đọc cùng relation self, customer hoặc cancel, dù trường dữ liệu và URI chi tiết có thể khác. Không đổi relation chỉ vì tên DTO hoặc tên controller method thay đổi.
+Link relations should keep consistent semantics across versions when the action retains the same meaning. V1 and V2 clients can read the same `self`, `customer`, or `cancel` relations, even if detailed fields and URIs differ. Do not change relations merely because DTO names or controller method names changed.
 
-Nếu affordance được công bố, mỗi version cần mô tả input model và thao tác tương ứng với hợp đồng version đó. Không để V1 quảng bá một affordance nhưng endpoint lại chỉ chấp nhận payload V2.
+If affordances are exposed, each version needs to describe the input model and operations corresponding to that version's contract. Do not let V1 advertise an affordance when the endpoint only accepts a V2 payload.
 
-## Lưu ý quan trọng khi dùng Spring HATEOAS với vendor media type
+## Important notes when using Spring HATEOAS with vendor media types
 
-Tên media type application/vnd.acme.order-v2+json cho biết nội dung dùng cú pháp JSON. Structured syntax suffix +json không có nghĩa Spring HATEOAS sẽ tự serialize EntityModel thành HAL.
+The media type name `application/vnd.acme.order-v2+json` indicates the content uses JSON syntax. The `+json` structured syntax suffix does not mean Spring HATEOAS will automatically serialize `EntityModel` as HAL.
 
-Spring HATEOAS mặc định có mapping cho các media type hypermedia được hỗ trợ, chẳng hạn application/hal+json. Nếu controller trả RepresentationModel dưới một vendor media type riêng, cần đăng ký custom hypermedia mapping phù hợp.
+Spring HATEOAS has built-in mappings for supported hypermedia media types such as `application/hal+json`. If a controller returns a `RepresentationModel` under a custom vendor media type, an appropriate custom hypermedia mapping must be registered.
 
-Spring HATEOAS cung cấp SPI HypermediaMappingInformation. Một implementation custom thường cần:
+Spring HATEOAS provides the `HypermediaMappingInformation` SPI. A custom implementation typically needs to:
 
-1. Trả về danh sách media type mà mapping hỗ trợ qua getMediaTypes().
-2. Cung cấp Jackson module hoặc cấu hình JSON mapper để serialize/deserialize RepresentationModel, EntityModel, CollectionModel và PagedModel theo cấu trúc hypermedia mong muốn.
-3. Đăng ký LinkDiscoverer bean nếu client-side link discovery cần nhận diện link trong định dạng đó.
-4. Đăng ký implementation như Spring bean để Spring HATEOAS phát hiện và cấu hình converter.
+1. Return the list of media types supported by the mapping via `getMediaTypes()`.
+2. Provide a Jackson module or JSON mapper configuration to serialize/deserialize `RepresentationModel`, `EntityModel`, `CollectionModel`, and `PagedModel` into the desired hypermedia structure.
+3. Register a `LinkDiscoverer` bean if client-side link discovery needs to recognize links in that format.
+4. Register the implementation as a Spring bean so Spring HATEOAS discovers it and configures converters.
 
-Đây là công việc định nghĩa một hypermedia media type thực sự. Chỉ thêm produces = "application/vnd.acme.order-v2+json" hoặc dùng Jackson converter mặc định không đủ để đảm bảo các trường _links và _embedded được serialize theo HAL.
+This is the work of defining an actual hypermedia media type. Merely adding `produces = "application/vnd.acme.order-v2+json"` or using the default Jackson converter is not enough to ensure `_links` and `_embedded` fields are serialized per HAL.
 
-Nếu mục tiêu chỉ là version hóa JSON DTO không dùng HAL, Jackson JSON converter thông thường có thể xử lý vendor media type có hậu tố +json. Nếu mục tiêu là version hóa representation HATEOAS, phải kiểm tra message converter và hypermedia mapping được chọn trong runtime.
+If the goal is merely to version JSON DTOs without using HAL, the standard Jackson JSON converter can handle vendor media types with the `+json` suffix. If the goal is to version HATEOAS representations, inspect the message converters and hypermedia mappings selected at runtime.
 
-Một lựa chọn đơn giản hơn là dùng application/hal+json;version=1 và application/hal+json;version=2, giữ HAL làm media type gốc. Dù vậy, cần kiểm thử mapping produces, Content-Type thực tế và converter trong ứng dụng, đặc biệt khi có nhiều version cùng media type cơ sở.
+A simpler option is using `application/hal+json;version=1` and `application/hal+json;version=2`, keeping HAL as the base media type. Even so, test `produces` mappings, actual `Content-Type`, and converters in the application, especially when multiple versions share the same base media type.
 
-## Link và URI khi version hóa qua media type
+## Links and URIs when versioning via media types
 
-Version qua media type không bắt buộc version phải xuất hiện trong href. Ví dụ V1 và V2 có thể cùng trả:
+Versioning via media type does not require the version to appear in `href`. For example, V1 and V2 can both return:
 
 ~~~json
 {
@@ -314,41 +314,41 @@ Version qua media type không bắt buộc version phải xuất hiện trong hr
 }
 ~~~
 
-Client tiếp tục theo link và gửi Accept tương ứng để nhận representation version mong muốn. Không nên tự thêm /v1 hoặc /v2 vào href nếu API đã chọn media type làm cơ chế versioning; điều đó sẽ trộn hai chiến lược và làm client khó dự đoán.
+Clients continue following links and sending the corresponding `Accept` header to receive the desired representation version. Do not manually prepend `/v1` or `/v2` to `href` if the API has chosen media types as its versioning mechanism; doing so mixes two strategies and makes the API harder for clients to predict.
 
-Nếu hai version có khả năng tương tác khác nhau, server có thể công bố affordances hoặc links phù hợp trong từng representation. Relation vẫn nên phản ánh ý nghĩa nghiệp vụ, còn media type xác định cấu trúc representation.
+If two versions have different interaction capabilities, the server can advertise appropriate affordances or links in each representation. Relations should still reflect business meaning, while the media type determines representation structure.
 
-## Content negotiation và chính sách mặc định
+## Content negotiation and default policy
 
-Client có thể gửi một hoặc nhiều media type trong Accept, kèm quality value q để biểu thị mức ưu tiên:
+Clients can send one or more media types in `Accept`, accompanied by quality values `q` indicating priority:
 
 ~~~http
 Accept: application/vnd.acme.order-v2+json;q=1.0, application/vnd.acme.order-v1+json;q=0.8
 ~~~
 
-Spring MVC dùng content negotiation để chọn handler phù hợp với media type được chấp nhận. Nếu client không gửi Accept rõ ràng hoặc gửi */*, API cần có chính sách mặc định:
+Spring MVC uses content negotiation to select a handler matching the accepted media type. If a client does not send an explicit `Accept` or sends `*/*`, the API needs a default policy:
 
-- Chọn một version mặc định và công bố rõ trong tài liệu.
-- Hoặc yêu cầu client chỉ định version, từ chối request không xác định được version.
-- Không để nhiều handler cùng khớp wildcard mà không có quy tắc ưu tiên rõ ràng.
+- Choose a default version and document it clearly.
+- Or require clients to specify a version, rejecting requests where a version cannot be determined.
+- Do not allow multiple handlers to match wildcards without a clear precedence rule.
 
-Với version parameter, cần chú ý quy tắc matching của Spring: nếu media type trong mapping có parameter nhưng media type client gửi không có parameter đó, parameter có thể được bỏ qua khi matching. Vì vậy, nếu version parameter là bắt buộc, hãy kiểm thử trường hợp Accept thiếu parameter và bổ sung chính sách mặc định hoặc validation phù hợp để tránh chọn version ngoài ý muốn.
+With version parameters, pay attention to Spring's matching rules: if a media type in a mapping has a parameter while the media type sent by the client lacks that parameter, the parameter may be ignored during matching. Therefore, if the version parameter is mandatory, test requests where `Accept` omits the parameter and add an appropriate default policy or validation to avoid selecting an unintended version.
 
-Khi không có representation nào phù hợp với Accept, trả 406 Not Acceptable. Khi Content-Type của request body không được endpoint chấp nhận, trả 415 Unsupported Media Type. Không âm thầm trả một version khác với version client đã yêu cầu.
+When no representation matches `Accept`, return `406 Not Acceptable`. When the request body's `Content-Type` is not accepted by the endpoint, return `415 Unsupported Media Type`. Do not silently return a version different from the one the client requested.
 
-## Cache và Vary: Accept
+## Caching and Vary: Accept
 
-Khi cùng một URI trả nhiều representation tùy theo Accept, cache phải phân biệt response theo header này. Response nên có:
+When the same URI returns multiple representations depending on `Accept`, caches must distinguish responses by this header. Responses should include:
 
 ~~~http
 Vary: Accept
 ~~~
 
-Header Vary cho cache biết rằng nội dung response phụ thuộc vào Accept. Nếu representation còn phụ thuộc Accept-Language, có thể cần Vary: Accept, Accept-Language. Hãy xác minh cấu hình cache, reverse proxy và CDN tôn trọng Vary; nếu không, client có thể nhận nhầm representation V1 từ cache khi đang yêu cầu V2.
+The `Vary` header tells caches that the response content depends on `Accept`. If the representation also depends on `Accept-Language`, `Vary: Accept, Accept-Language` may be needed. Verify that cache, reverse proxy, and CDN configurations honor `Vary`; otherwise, a client could receive a V1 representation from cache when requesting V2.
 
-ETag cũng cần được tính theo representation thực tế. Cùng một tài nguyên nhưng body V1 và V2 khác nhau thì validator không nên khiến cache coi hai representation là cùng một nội dung nếu chúng không tương đương.
+ETags must also be computed per actual representation. For the same resource with differing V1 and V2 bodies, validators should not cause caches to treat the two representations as identical content when they are not equivalent.
 
-Ví dụ với ResponseEntity:
+Example with `ResponseEntity`:
 
 ~~~java
 import org.springframework.http.HttpHeaders;
@@ -360,26 +360,26 @@ return ResponseEntity.ok()
         .body(v2Assembler.toModel(order));
 ~~~
 
-Khi handler đã khai báo produces tương ứng, Spring MVC chọn media type theo content negotiation. Việc đặt Content-Type tường minh trong ví dụ giúp minh họa response version và có thể hữu ích khi xây response qua ResponseEntity; giá trị phải khớp với media type đã thương lượng.
+When the handler declares matching `produces`, Spring MVC selects the media type via content negotiation. Explicitly setting `Content-Type` in the example illustrates the versioned response and can be helpful when constructing responses via `ResponseEntity`; the value must match the negotiated media type.
 
-## Vòng đời phiên bản
+## Version lifecycle
 
-Versioning không chỉ là thêm một handler. API cần chính sách duy trì và kết thúc hỗ trợ version:
+Versioning is not just adding another handler. An API needs a policy for maintaining and retiring versions:
 
-1. Xác định thay đổi nào là breaking change và cần version mới.
-2. Giữ representation cũ ổn định trong thời gian client chuyển đổi.
-3. Công bố version mới và tài liệu migration.
-4. Theo dõi mức sử dụng version cũ trước khi lên lịch ngừng hỗ trợ.
-5. Thông báo deprecation và sunset theo chính sách của API.
-6. Xóa handler, assembler và media type cũ khi đã kết thúc thời gian hỗ trợ.
+1. Identify which changes are breaking changes and require a new version.
+2. Keep older representations stable while clients migrate.
+3. Announce the new version and migration documentation.
+4. Monitor usage of older versions before scheduling end-of-support.
+5. Announce deprecation and sunset according to the API's policy.
+6. Remove old handlers, assemblers, and media types once the support period ends.
 
-Không tạo version mới chỉ vì thêm một trường optional có thể tương thích ngược. Ngược lại, đổi ý nghĩa trường, xóa trường bắt buộc hoặc thay đổi cấu trúc payload thường là thay đổi cần đánh giá version mới.
+Do not create a new version solely because an optional backward-compatible field was added. Conversely, changing field meanings, removing required fields, or altering payload structure are typically changes requiring evaluation for a new version.
 
-Không duy trì vô hạn nhiều representation nếu không có client sử dụng. Mỗi version làm tăng chi phí kiểm thử, tài liệu, cache và bảo trì.
+Do not maintain an unlimited number of representations if no clients use them. Each version increases testing, documentation, caching, and maintenance costs.
 
-## Kiểm thử version qua media type
+## Testing versioning via media types
 
-MockMvc có thể xác minh cùng URI trả về representation khác nhau theo Accept:
+MockMvc can verify that the same URI returns different representations depending on `Accept`:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -401,7 +401,7 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
         .andExpect(jsonPath("$.fulfillmentStatus").exists());
 ~~~
 
-Nếu body là HAL, kiểm tra thêm link structure:
+If the body is HAL, also verify the link structure:
 
 ~~~java
 mockMvc.perform(get("/api/orders/{id}", orderId)
@@ -411,7 +411,7 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
         .andExpect(jsonPath("$._links.collection.href").exists());
 ~~~
 
-Kiểm thử media type không được hỗ trợ:
+Test an unsupported media type:
 
 ~~~java
 mockMvc.perform(get("/api/orders/{id}", orderId)
@@ -419,7 +419,7 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
         .andExpect(status().isNotAcceptable());
 ~~~
 
-Với POST hoặc PUT, kiểm thử Content-Type không được hỗ trợ:
+For POST or PUT, test an unsupported `Content-Type`:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -431,45 +431,45 @@ mockMvc.perform(post("/api/orders")
         .andExpect(status().isUnsupportedMediaType());
 ~~~
 
-Các test nên xác minh:
+Tests should verify:
 
-- Accept V1 chọn đúng handler và Content-Type V1.
-- Accept V2 chọn đúng handler và Content-Type V2.
-- Cùng resource URI vẫn giữ link relation đúng.
-- Vendor media type được serialize đúng cấu trúc hypermedia nếu dùng HAL.
-- Content-Type request chọn đúng input model.
-- Accept version không hỗ trợ trả 406.
-- Content-Type không hỗ trợ trả 415.
-- Accept thiếu version hoặc wildcard tuân theo chính sách mặc định.
-- Response có Vary: Accept và cache phân biệt các representation.
+- `Accept` V1 selects the right handler and V1 `Content-Type`.
+- `Accept` V2 selects the right handler and V2 `Content-Type`.
+- The same resource URI preserves proper link relations.
+- Vendor media types serialize with the right hypermedia structure when using HAL.
+- Request `Content-Type` selects the right input model.
+- Accepting an unsupported version returns 406.
+- Sending an unsupported `Content-Type` returns 415.
+- `Accept` missing a version or using a wildcard obeys the default policy.
+- Responses include `Vary: Accept` and caches distinguish representations.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-- **Nhầm Accept với Content-Type:** Accept chọn response; Content-Type mô tả request body.
-- **Cho rằng +json đồng nghĩa HAL:** hậu tố +json chỉ biểu thị cú pháp JSON. Cần hypermedia mapping để serialize HATEOAS đúng định dạng.
-- **Chỉ đổi produces nhưng dùng chung một DTO:** hai handler có thể chọn đúng nhưng representation vẫn không khác theo hợp đồng. Dùng DTO và assembler phù hợp từng version.
-- **Để link thay đổi không cần thiết giữa các version:** giữ relation ổn định khi ngữ nghĩa không đổi để client tái sử dụng logic điều hướng.
-- **Không xử lý wildcard Accept:** nhiều handler có thể cùng khớp; xác định default version hoặc yêu cầu client chỉ định.
-- **Coi version parameter là chuẩn chung:** tên version và giá trị version là quy ước API; phải ghi tài liệu và kiểm thử matching.
-- **Trả version khác khi client yêu cầu version không hỗ trợ:** trả 406 thay vì âm thầm fallback sai hợp đồng.
-- **Không cấu hình Vary: Accept:** cache có thể trả nhầm representation của version khác.
-- **Không kiểm thử converter:** mapping có thể chọn đúng handler nhưng serializer không hỗ trợ vendor hypermedia media type.
-- **Tạo version mới cho mọi thay đổi nhỏ:** chỉ version hóa khi cần thay đổi hợp đồng có tính phá vỡ tương thích.
+- **Confusing Accept with Content-Type:** `Accept` selects the response; `Content-Type` describes the request body.
+- **Assuming +json is synonymous with HAL:** the `+json` suffix only indicates JSON syntax. Hypermedia mappings are needed to serialize HATEOAS in the right format.
+- **Changing only produces while sharing one DTO:** two handlers may be routed properly while the representation still does not differ per contract. Use DTOs and assemblers tailored to each version.
+- **Letting links change unnecessarily across versions:** keep relations stable when semantics do not change so clients can reuse navigation logic.
+- **Not handling wildcard Accept:** multiple handlers can match together; define a default version or require clients to specify one.
+- **Treating version parameters as a universal standard:** version parameter names and values are API conventions; document and test matching behavior.
+- **Returning another version when the client requests an unsupported version:** return 406 instead of silently falling back against the contract.
+- **Omitting Vary: Accept:** caches can return the wrong version's representation.
+- **Not testing converters:** mappings may select the right handler while the serializer fails to support the vendor hypermedia media type.
+- **Creating a new version for every minor change:** version only when breaking compatibility contract changes are needed.
 
-## Quy trình triển khai version qua media type
+## Workflow for implementing versioning via media types
 
-1. Xác định breaking changes và hợp đồng representation cho từng version.
-2. Chọn vendor subtype hoặc version parameter; định nghĩa MediaType constants tập trung.
-3. Tạo DTO và RepresentationModelAssembler riêng cho từng version cần hỗ trợ.
-4. Dùng produces để chọn response version theo Accept.
-5. Dùng consumes để chọn request body version theo Content-Type.
-6. Nếu dùng vendor media type cho HAL, đăng ký HypermediaMappingInformation, Jackson module và LinkDiscoverer phù hợp.
-7. Quy định version mặc định, hành vi 406/415, cache Vary và chính sách deprecation.
-8. Kiểm thử handler selection, Content-Type, representation fields, links và custom hypermedia converter.
+1. Identify breaking changes and representation contracts for each version.
+2. Choose vendor subtypes or version parameters; define centralized `MediaType` constants.
+3. Create separate DTOs and `RepresentationModelAssembler` classes for each version to support.
+4. Use `produces` to select response versions by `Accept`.
+5. Use `consumes` to select request body versions by `Content-Type`.
+6. If using a vendor media type for HAL, register `HypermediaMappingInformation`, Jackson modules, and a matching `LinkDiscoverer`.
+7. Define default version behavior, 406/415 handling, `Vary` caching, and deprecation policy.
+8. Test handler selection, `Content-Type`, representation fields, links, and custom hypermedia converters.
 
-Version qua media type cho phép API giữ URI tài nguyên ổn định trong khi cung cấp nhiều hợp đồng representation. Khi Spring MVC định tuyến bằng produces/consumes và Spring HATEOAS serialize đúng hypermedia media type, client có thể chọn version qua header HTTP và tiếp tục điều hướng bằng các links do server công bố.
+Versioning via media types allows an API to keep resource URIs stable while providing multiple representation contracts. When Spring MVC routes via `produces`/`consumes` and Spring HATEOAS serializes the proper hypermedia media types, clients can choose a version through HTTP headers and continue navigating via links advertised by the server.
 
-## Tài liệu tham khảo
+## References
 
 - Spring Framework Reference, Mapping Requests: https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html
 - Spring HATEOAS Reference, Registering a custom media type: https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.custom

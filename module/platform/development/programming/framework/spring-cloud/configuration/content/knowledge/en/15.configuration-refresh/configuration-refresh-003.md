@@ -1,42 +1,42 @@
-# Phân biệt cập nhật kho Git với làm mới ứng dụng client
+# Distinguishing Git Repository Updates from Client Application Refreshes
 
-## 1. Ba giai đoạn thường bị nhầm lẫn
+## 1. Three Commonly Confused Stages
 
-Trong hệ thống Spring Cloud Config, thay đổi cấu hình không đi thẳng từ Git vào các biến đang được sử dụng trong ứng dụng. Có ba giai đoạn riêng:
+In a Spring Cloud Config system, configuration changes do not flow directly from Git into the variables used inside an application. There are three distinct stages:
 
-1. **Cập nhật kho Git**: người vận hành commit và push thay đổi lên branch hoặc tag của repository cấu hình.
-2. **Config Server nhận revision mới**: server fetch repository từ xa và cập nhật working copy/cache mà nó dùng để tạo `Environment`.
-3. **Config Client nạp lại cấu hình**: ứng dụng client gửi yêu cầu mới đến Config Server, cập nhật Spring `Environment` và làm mới những bean có hỗ trợ refresh.
+1. **Git repository update**: the operator commits and pushes changes to a branch or tag of the configuration repository.
+2. **Config Server picks up the new revision**: the server fetches the remote repository and updates the working copy/cache it uses to build the `Environment`.
+3. **Config Client reloads configuration**: the client application sends a new request to the Config Server, updates the Spring `Environment`, and refreshes the beans that support refreshing.
 
-Ba giai đoạn này có thể xảy ra ở các thời điểm khác nhau. Push commit thành công chỉ chứng minh Git đã nhận thay đổi. Nó không tự bảo đảm Config Server đã fetch commit mới, và càng không tự cập nhật các bean trong những client đang chạy.
+These three stages can occur at different times. Successfully pushing a commit only proves that Git has received the change. It does not automatically guarantee that the Config Server has fetched the new commit, and it certainly does not automatically update beans inside running clients.
 
-Ví dụ, nhóm Payments đổi `payment.timeout` từ `5s` thành `8s` rồi push lên branch `main`. Config Server có thể vẫn đang giữ bản clone/cache cũ. Ngay cả khi server đã fetch revision mới, `order-service` đang chạy vẫn giữ giá trị đã nạp lúc khởi động cho đến khi client refresh hoặc restart theo quy trình triển khai.
+For example, the Payments team changes `payment.timeout` from `5s` to `8s` and pushes to the `main` branch. The Config Server may still hold an old clone/cache. Even after the server fetches the new revision, a running `order-service` still holds the value loaded at startup until the client refreshes or restarts according to the deployment workflow.
 
-## 2. Luồng dữ liệu từ Git đến bean đang chạy
+## 2. Data Flow from Git to Running Beans
 
 ```mermaid
 flowchart LR
-    G[(Git repository)] -->|commit / push| R[Remote branch hoặc tag]
-    R -->|fetch theo refresh-rate| S[Config Server working copy / cache]
+    G[(Git repository)] -->|commit / push| R[Remote branch or tag]
+    R -->|fetch per refresh-rate| S[Config Server working copy / cache]
     S -->|GET application / profile / label| C[Config Client Environment]
-    C -->|rebind / invalidate scope| B[Beans trong ứng dụng]
-    U[POST actuator refresh hoặc Bus event] --> C
+    C -->|rebind / invalidate scope| B[Beans in application]
+    U[POST actuator refresh or Bus event] --> C
 ```
 
-Mỗi thành phần có trách nhiệm riêng:
+Each component has its own responsibility:
 
-| Thành phần | Việc thực hiện | Điều chưa tự xảy ra |
+| Component | What it does | What does not happen automatically |
 |---|---|---|
-| Git | Lưu revision mới sau commit/push. | Không thông báo trực tiếp cho mọi client đang chạy. |
-| Config Server | Fetch Git và tạo `Environment` theo application/profile/label. | Không tự thay đổi Spring `Environment` bên trong client đang chạy. |
-| Config Client | Lấy lại property sources, cập nhật `Environment`, rebind hoặc refresh bean phù hợp. | Không thể cập nhật an toàn mọi đối tượng hoặc tài nguyên trong ứng dụng. |
-| Spring Cloud Bus | Phát sự kiện để nhiều client cùng refresh. | Không thay thế Git, Config Server hoặc cơ chế refresh của client. |
+| Git | Stores the new revision after commit/push. | Does not notify all running clients directly. |
+| Config Server | Fetches Git and builds `Environment` by application/profile/label. | Does not automatically mutate the Spring `Environment` inside running clients. |
+| Config Client | Re-fetches property sources, updates `Environment`, and rebinds or refreshes eligible beans. | Cannot safely update every object or resource in the application. |
+| Spring Cloud Bus | Broadcasts events so multiple clients refresh together. | Does not replace Git, the Config Server, or the client's refresh mechanism. |
 
-Khi điều tra một thay đổi chưa có hiệu lực, hãy xác định nó dừng ở giai đoạn nào thay vì chỉ kiểm tra xem commit đã xuất hiện trên Git hay chưa.
+When investigating why a change has not taken effect, identify which stage it stopped at rather than only checking whether the commit has appeared in Git.
 
-## 3. Giai đoạn 1: Cập nhật kho Git
+## 3. Stage 1: Updating the Git Repository
 
-Giả sử repository có file `payment-service-prod.yml`:
+Suppose the repository has the file `payment-service-prod.yml`:
 
 ```yaml
 payment:
@@ -44,7 +44,7 @@ payment:
   retry-count: 2
 ```
 
-Nhóm vận hành sửa thành:
+The operations team updates it to:
 
 ```yaml
 payment:
@@ -52,24 +52,24 @@ payment:
   retry-count: 3
 ```
 
-Sau khi review, commit và push lên branch `main`, Git đã lưu revision mới. Có thể xác minh bằng lịch sử commit hoặc xem file trực tiếp trên Git provider.
+After reviewing, committing, and pushing to the `main` branch, Git has stored the new revision. You can verify this via the commit history or by viewing the file directly on the Git provider.
 
-Ở giai đoạn này cần xác nhận:
+At this stage, confirm:
 
-- Đúng repository mà Config Server đang đọc đã được cập nhật.
-- Commit được push lên đúng branch hoặc tag mà client yêu cầu.
-- Application và profile của file khớp với request, ví dụ `payment-service` và `prod`.
-- Client có dùng label di động như `main`, hay đang ghim tag/commit cố định.
+- The exact repository the Config Server reads from has been updated.
+- The commit was pushed to the exact branch or tag the client requests.
+- The file's application and profile match the request, e.g., `payment-service` and `prod`.
+- Whether the client uses a moving label such as `main`, or pins a fixed tag/commit.
 
-Nếu client dùng label `release-2026-11` là tag bất biến, việc push thêm commit vào branch `main` không làm nội dung tag thay đổi. Muốn client nhận cấu hình mới, phải tạo/phát hành label mới hoặc chủ động cập nhật label của client theo chính sách release.
+If the client uses the label `release-2026-11`, which is an immutable tag, pushing additional commits to the `main` branch does not change the tag's contents. For the client to receive the new configuration, you must create/release a new label or proactively update the client's label according to the release policy.
 
-Git là nguồn lưu trữ có phiên bản. Nó không phải kênh refresh của ứng dụng. Commit mới không tự gửi lệnh đến các tiến trình Spring Boot.
+Git is a versioned storage source. It is not an application refresh channel. A new commit does not automatically send commands to Spring Boot processes.
 
-## 4. Giai đoạn 2: Config Server fetch Git và cập nhật cache
+## 4. Stage 2: Config Server Fetches Git and Updates Cache
 
-Config Server đọc repository qua Git backend. Với remote repository, server thường giữ một bản clone local và fetch cập nhật theo chính sách `refresh-rate`.
+The Config Server reads the repository via its Git backend. For remote repositories, the server typically maintains a local clone and fetches updates according to the `refresh-rate` policy.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 spring:
@@ -84,35 +84,35 @@ spring:
           refresh-rate: 0
 ```
 
-Các thuộc tính có ý nghĩa:
+Meaning of these properties:
 
-- `uri`: repository nguồn trên Git server.
-- `default-label`: branch mặc định khi request không chỉ định label.
-- `basedir`: vị trí local để lưu bản clone/cache của repository remote.
-- `clone-on-start`: yêu cầu server clone repository khi khởi động để phát hiện sớm một số lỗi kết nối hoặc quyền truy cập.
-- `refresh-rate`: khoảng thời gian tối thiểu giữa các lần fetch cập nhật repository, tính bằng giây.
+- `uri`: the source repository on the Git server.
+- `default-label`: the default branch when a request does not specify a label.
+- `basedir`: local location to store the clone/cache of the remote repository.
+- `clone-on-start`: instructs the server to clone the repository on startup to catch certain connection or permission errors early.
+- `refresh-rate`: minimum interval between repository fetch updates, in seconds.
 
-Với `refresh-rate: 0` (mặc định), Config Server fetch từ Git theo từng request cấu hình. Với giá trị dương, server có thể dùng bản clone đã fetch cho đến khi khoảng thời gian cấu hình trôi qua; vì vậy thay đổi trên remote có thể chưa xuất hiện ngay trong phản hồi tiếp theo.
+With `refresh-rate: 0` (the default), the Config Server fetches from Git on each configuration request. With a positive value, the server may serve from the previously fetched clone until the configured interval elapses; therefore, changes on the remote may not appear immediately in the next response.
 
-Ví dụ, nếu `refresh-rate: 60`, server có thể tiếp tục trả nội dung từ revision đã fetch cho đến lần refresh Git tiếp theo. Một yêu cầu từ client trong khoảng thời gian đó chưa chắc nhận commit mới.
+For example, if `refresh-rate: 60`, the server may continue returning content from the already-fetched revision until the next Git refresh. A client request during that window may not receive the new commit yet.
 
-`refresh-rate` điều khiển việc Config Server cập nhật bản sao Git. Nó không điều khiển tần suất Config Client refresh. Hai cơ chế này độc lập.
+`refresh-rate` controls how the Config Server updates its Git copy. It does not control how often the Config Client refreshes. These two mechanisms are independent.
 
-### Kiểm tra Config Server đã thấy revision mới chưa
+### Checking Whether the Config Server Sees the New Revision
 
-Gọi endpoint theo application/profile/label:
+Call the endpoint by application/profile/label:
 
 ```text
 GET http://config-server:8888/payment-service/prod/main
 ```
 
-Phản hồi `Environment` cho biết application, profile, label và property sources mà server đang cung cấp. Tìm khóa `payment.timeout` và xác nhận giá trị là `8s`. Nếu server vẫn trả `5s`, kiểm tra repository URI, label, thời điểm fetch, `refresh-rate`, quyền Git và log backend.
+The `Environment` response shows the application, profile, label, and property sources the server is providing. Locate the key `payment.timeout` and confirm the value is `8s`. If the server still returns `5s`, check the repository URI, label, fetch timing, `refresh-rate`, Git permissions, and backend logs.
 
-Không nên gọi refresh ở client liên tục nếu Config Server vẫn trả revision cũ. Trước tiên phải giải quyết giai đoạn fetch/cache ở server.
+Do not keep calling refresh on the client if the Config Server still returns the old revision. Resolve the fetch/cache stage on the server first.
 
-## 5. Giai đoạn 3: Client lấy lại cấu hình
+## 5. Stage 3: Client Re-fetches Configuration
 
-Config Client thường lấy cấu hình từ xa trong quá trình khởi động. Ví dụ với Config Data:
+The Config Client typically fetches remote configuration during startup. Example with Config Data:
 
 ```yaml
 spring:
@@ -127,19 +127,19 @@ spring:
       label: main
 ```
 
-Sau khi khởi động, client có một `Environment` gồm property sources được nạp từ Config Server và các nguồn khác của Spring Boot. Nếu Git thay đổi, `Environment` trong tiến trình đang chạy không tự biết revision mới.
+After startup, the client has an `Environment` consisting of property sources loaded from the Config Server and other Spring Boot sources. If Git changes, the `Environment` inside the running process does not automatically know about the new revision.
 
-Để nạp lại cấu hình, có thể:
+To reload configuration, you can:
 
-- Gọi endpoint refresh trên từng client.
-- Phát sự kiện Spring Cloud Bus để nhiều client refresh.
-- Khởi động lại client để nó lấy cấu hình mới trong lần bootstrap tiếp theo.
+- Call the refresh endpoint on each client.
+- Publish a Spring Cloud Bus event so multiple clients refresh.
+- Restart the client so it fetches the new configuration during its next bootstrap.
 
-Lựa chọn phụ thuộc số lượng instance, mức độ cần cập nhật nhanh và việc các bean có thể thay đổi an toàn trong lúc chạy hay không.
+The choice depends on the number of instances, how quickly the update is needed, and whether beans can be safely changed at runtime.
 
-## 6. Refresh một client bằng Actuator
+## 6. Refreshing a Single Client with Actuator
 
-Ứng dụng client cần Spring Boot Actuator và endpoint refresh của Spring Cloud Context. Cấu hình ví dụ:
+The client application needs Spring Boot Actuator and the Spring Cloud Context refresh endpoint. Example configuration:
 
 ```yaml
 management:
@@ -149,29 +149,29 @@ management:
         include: health,info,refresh
 ```
 
-Sau khi Config Server đã trả revision mới, gửi yêu cầu `POST` đến client:
+Once the Config Server returns the new revision, send a `POST` request to the client:
 
 ```bash
 curl -X POST http://payment-service:8080/actuator/refresh
 ```
 
-Endpoint refresh yêu cầu client làm mới cấu hình từ các nguồn đã khai báo. Quá trình này cập nhật `Environment`, tính lại các thuộc tính liên quan và trả về danh sách khóa được làm mới theo phiên bản framework. Nó không có nghĩa mọi đối tượng Java trong tiến trình đều tự động được xây dựng lại.
+The refresh endpoint instructs the client to reload configuration from the declared sources. This process updates the `Environment`, recomputes related properties, and returns the list of refreshed keys depending on the framework version. It does not mean every Java object in the process is automatically reconstructed.
 
-Một số lưu ý:
+A few notes:
 
-- Đây là endpoint trên **Config Client**, không phải endpoint trên Git provider.
-- Client cần gọi lại Config Server; vì vậy server phải nhìn thấy revision mới trước đó.
-- Refresh cần được bảo vệ bằng xác thực, phân quyền và giới hạn mạng.
-- Chỉ expose endpoint cần thiết; không mở toàn bộ Actuator endpoint công khai.
-- Nếu có nhiều instance của cùng một dịch vụ, gọi endpoint trên một instance chỉ làm mới instance đó.
+- This is an endpoint on the **Config Client**, not an endpoint on the Git provider.
+- The client must call the Config Server again; therefore, the server must see the new revision beforehand.
+- Refresh must be protected with authentication, authorization, and network restrictions.
+- Expose only the necessary endpoints; do not expose all Actuator endpoints publicly.
+- If there are multiple instances of the same service, calling the endpoint on one instance refreshes only that instance.
 
-## 7. Bean nào nhận cấu hình mới?
+## 7. Which Beans Receive New Configuration?
 
-Spring Cloud Context hỗ trợ hai cơ chế thường dùng:
+Spring Cloud Context supports two commonly used mechanisms:
 
 ### `@ConfigurationProperties`
 
-Các bean được bind bằng `@ConfigurationProperties` có thể được rebind khi refresh. Ví dụ:
+Beans bound with `@ConfigurationProperties` can be rebound upon refresh. Example:
 
 ```java
 @Validated
@@ -198,11 +198,11 @@ public class PaymentProperties {
 }
 ```
 
-Sau refresh, các thuộc tính được quản lý bởi rebinder có thể nhận giá trị mới. Tuy nhiên, nếu bean đã tạo một client HTTP, connection pool hoặc cấu trúc nội bộ dựa trên giá trị cũ, việc rebind field không tự động cấu hình lại tài nguyên đó. Cần có logic cập nhật hoặc tạo lại tài nguyên một cách an toàn.
+After refresh, properties managed by the rebinder can receive new values. However, if the bean has already created an HTTP client, connection pool, or internal structure based on the old values, rebinding the fields does not automatically reconfigure that resource. Logic to update or recreate the resource safely is required.
 
 ### `@RefreshScope`
 
-Với bean cần được tạo lại khi cấu hình thay đổi, có thể dùng `@RefreshScope`:
+For beans that need to be recreated when configuration changes, you can use `@RefreshScope`:
 
 ```java
 @Component
@@ -217,39 +217,39 @@ public class PaymentGatewaySettings {
 }
 ```
 
-Refresh scope giữ một proxy và loại bỏ target bean hiện tại khi refresh. Khi bean được truy cập lại, target mới được tạo với cấu hình hiện hành. Vì vậy, việc tạo lại diễn ra theo cơ chế lazy khi có lần truy cập tiếp theo, không nhất thiết ngay tại thời điểm gửi POST refresh.
+Refresh scope holds a proxy and evicts the current target bean on refresh. When the bean is accessed again, a new target is created with the current configuration. Thus, recreation happens lazily on the next access, not necessarily at the exact moment the POST refresh is sent.
 
-Không phải mọi bean đều nên đặt trong `@RefreshScope`. Nếu việc khởi tạo lại bean có side effect, mở kết nối hoặc tiêu tốn tài nguyên, cần đánh giá vòng đời và khả năng đóng tài nguyên cũ. Một số bean hoặc thành phần hạ tầng có thể cần restart ứng dụng để thay đổi được áp dụng an toàn.
+Not every bean belongs in `@RefreshScope`. If re-instantiating the bean has side effects, opens connections, or consumes resources, evaluate its lifecycle and the ability to close old resources. Some beans or infrastructure components may require an application restart for changes to apply safely.
 
-## 8. Khi nào cần restart thay vì refresh?
+## 8. When Is a Restart Required Instead of a Refresh?
 
-Refresh cập nhật Spring `Environment` và các bean hỗ trợ refresh. Nó không thể bảo đảm mọi cấu hình được áp dụng động.
+Refresh updates the Spring `Environment` and refresh-capable beans. It cannot guarantee that every configuration will be applied dynamically.
 
-Các thay đổi có thể cần restart hoặc quy trình triển khai riêng gồm:
+Changes that may require a restart or a dedicated deployment process include:
 
-- Cổng HTTP, địa chỉ bind hoặc cấu hình listener được đọc khi web server khởi động.
-- Thay đổi cấu trúc thread pool hoặc executor mà thư viện không hỗ trợ cập nhật an toàn.
-- Thay đổi datasource, connection pool hoặc client bên thứ ba nếu đối tượng đang chạy không có cơ chế reconfigure.
-- Thay đổi cấu hình khởi tạo một lần trong static field, singleton không refresh hoặc thành phần chỉ đọc property ở constructor.
-- Thay đổi yêu cầu tạo bean/auto-configuration hoặc dependency wiring mới.
+- HTTP ports, bind addresses, or listener configurations read when the web server starts.
+- Changes to thread pool or executor structures that the underlying library does not support updating safely.
+- Changes to datasources, connection pools, or third-party clients if the running object has no reconfigure mechanism.
+- Changes to configurations initialized once in static fields, non-refreshable singletons, or components that only read properties in their constructor.
+- Changes requiring new bean creation/auto-configuration or dependency wiring.
 
-Ví dụ, `payment.timeout` chỉ được đọc trong một bean refresh-scoped có thể được cập nhật sau refresh. Nhưng nếu timeout đã được truyền vào một SDK client khi khởi tạo và SDK không có API đổi timeout, ứng dụng cần tạo lại client hoặc restart theo quy trình phù hợp.
+For example, `payment.timeout` read solely within a refresh-scoped bean can be updated after refresh. But if the timeout was passed into an SDK client at initialization and the SDK has no API to change the timeout, the application needs to recreate the client or restart according to the appropriate workflow.
 
-Trước khi đưa refresh vào production, cần phân loại mỗi thuộc tính:
+Before enabling refresh in production, classify each property:
 
-| Loại cấu hình | Hành vi dự kiến |
+| Configuration category | Expected behavior |
 |---|---|
-| Giá trị được đọc mỗi lần xử lý request | Có thể nhận giá trị mới sau khi `Environment` refresh. |
-| `@ConfigurationProperties` có thể rebind | Bean có thể nhận giá trị mới; cần kiểm tra các tài nguyên phụ thuộc. |
-| Bean `@RefreshScope` | Target bị loại bỏ và tạo lại khi truy cập tiếp theo. |
-| Cấu hình hạ tầng chỉ đọc lúc startup | Thường cần restart hoặc cơ chế reconfigure riêng. |
-| Secret/credential dùng để mở kết nối | Cần luân chuyển kết nối hoặc tài nguyên đang sử dụng theo quy trình an toàn. |
+| Value read on every request | Can receive the new value after the `Environment` refreshes. |
+| Rebindable `@ConfigurationProperties` | Bean can receive new values; verify dependent resources. |
+| `@RefreshScope` bean | Target is evicted and recreated on next access. |
+| Infrastructure configuration read only at startup | Usually requires a restart or a dedicated reconfigure mechanism. |
+| Secret/credential used to establish connections | Requires rotating active connections or resources via a safe procedure. |
 
-## 9. Refresh nhiều instance bằng Spring Cloud Bus
+## 9. Refreshing Multiple Instances with Spring Cloud Bus
 
-Với nhiều instance, gọi `/actuator/refresh` từng instance là khó quản lý. Spring Cloud Bus dùng message broker như RabbitMQ hoặc Kafka để phát sự kiện refresh đến các ứng dụng đã tham gia Bus.
+With multiple instances, calling `/actuator/refresh` on each instance individually is hard to manage. Spring Cloud Bus uses a message broker such as RabbitMQ or Kafka to broadcast refresh events to applications connected to the Bus.
 
-Kiến trúc tổng quát:
+Overall architecture:
 
 ```mermaid
 flowchart LR
@@ -263,35 +263,35 @@ flowchart LR
     C3 --> S
 ```
 
-Các client cần dependency Bus phù hợp và cấu hình kết nối broker. Khi endpoint Bus được expose và bảo vệ, gửi:
+Clients need the appropriate Bus dependency and broker connection configuration. Once the Bus endpoint is exposed and secured, send:
 
 ```bash
 curl -X POST http://config-client:8080/actuator/busrefresh
 ```
 
-Sự kiện được truyền qua broker để các ứng dụng/instance tham gia Bus xử lý refresh. Có thể định tuyến sự kiện đến một dịch vụ hoặc nhóm instance theo destination được hỗ trợ.
+The event is transmitted via the broker so applications/instances participating in the Bus process the refresh. Events can be routed to a specific service or group of instances using supported destinations.
 
-Bus chỉ phát thông báo refresh. Mỗi client vẫn phải lấy lại cấu hình từ Config Server, nên nếu server chưa fetch Git revision mới, các client có thể cùng nhận lại giá trị cũ. Bus cũng không thay thế việc kiểm tra bean nào hỗ trợ refresh hoặc thành phần nào cần restart.
+Bus only broadcasts the refresh notification. Each client must still re-fetch configuration from the Config Server, so if the server has not fetched the new Git revision yet, clients may all receive the old values again. Bus also does not replace checking which beans support refreshing or which components require a restart.
 
-## 10. Tự động hóa bằng webhook từ Git
+## 10. Automating with Git Webhooks
 
-Spring Cloud Config Monitor có thể nhận webhook từ Git provider qua endpoint `/monitor`. Khi nhận thông báo thay đổi repository, monitor xác định các ứng dụng bị ảnh hưởng và phát sự kiện refresh qua Spring Cloud Bus nếu hệ thống đã cấu hình Bus.
+Spring Cloud Config Monitor can receive webhooks from Git providers via the `/monitor` endpoint. Upon receiving a repository change notification, the monitor identifies the affected applications and broadcasts a refresh event over Spring Cloud Bus if the system has Bus configured.
 
-Luồng điển hình:
+Typical flow:
 
-1. Developer merge và push commit vào Git.
-2. Git provider gửi webhook đến Config Server Monitor.
-3. Config Server xử lý payload và xác định các ứng dụng có cấu hình bị thay đổi.
-4. Monitor phát sự kiện refresh qua Bus.
-5. Các client nhận sự kiện, gọi lại Config Server và cập nhật cấu hình.
+1. A developer merges and pushes a commit to Git.
+2. The Git provider sends a webhook to Config Server Monitor.
+3. The Config Server processes the payload and identifies applications whose configuration changed.
+4. Monitor broadcasts a refresh event via the Bus.
+5. Clients receive the event, call back to the Config Server, and update their configuration.
 
-Webhook giảm thao tác thủ công nhưng cần được cấu hình đúng provider, endpoint, mạng, xác thực và chính sách lọc sự kiện. Không để endpoint monitor mở công khai mà không xác thực hoặc giới hạn nguồn gửi. Cũng cần xác minh Config Server đã có revision mới trước khi client refresh; nếu server cache chưa cập nhật, cần điều chỉnh refresh policy hoặc cơ chế đồng bộ tương ứng.
+Webhooks reduce manual steps, but must be configured with the proper provider, endpoint, networking, authentication, and event filtering policy. Do not leave the monitor endpoint publicly open without authentication or sender restrictions. Also verify that the Config Server already has the new revision before clients refresh; if the server cache is stale, adjust the refresh policy or corresponding sync mechanism.
 
-Webhook, Bus và client refresh là ba mắt xích khác nhau. Webhook thông báo có thay đổi, Bus phân phối sự kiện, còn Config Client thực hiện việc nạp lại cấu hình.
+Webhooks, Bus, and client refresh are three distinct links in the chain. The webhook notifies of a change, Bus distributes the event, and the Config Client performs the configuration reload.
 
-## 11. Label quyết định revision nào được nạp lại
+## 11. Labels Determine Which Revision Is Reloaded
 
-Refresh không tự thay đổi label mà client đang yêu cầu. Nếu client dùng:
+Refresh does not automatically change the label a client requests. If a client uses:
 
 ```yaml
 spring:
@@ -300,9 +300,9 @@ spring:
       label: main
 ```
 
-thì mỗi lần lấy lại cấu hình, client tiếp tục yêu cầu branch `main`. Khi branch có commit mới và Config Server fetch revision đó, client có thể nhận nội dung mới.
+then each time it re-fetches configuration, the client continues requesting the `main` branch. When the branch gets a new commit and the Config Server fetches that revision, the client can receive the new content.
 
-Nếu client dùng tag:
+If the client uses a tag:
 
 ```yaml
 spring:
@@ -311,109 +311,109 @@ spring:
       label: config-release-2.4.0
 ```
 
-thì refresh tiếp tục đọc tag `config-release-2.4.0`. Nếu tag không đổi, nội dung cũng không đổi. Muốn dùng cấu hình release mới, cần cập nhật label sang tag mới theo quy trình phát hành.
+then refresh continues reading tag `config-release-2.4.0`. If the tag does not change, the content does not change either. To adopt a new release configuration, update the label to the new tag according to the release workflow.
 
-Với nhiều repository hoặc composite backend, cần bảo đảm các nguồn có revision/label tương thích. Việc một repository có branch `main` không có nghĩa tất cả repository thành phần đều đang ở cùng một commit hoặc cùng nội dung.
+With multiple repositories or composite backends, ensure sources have compatible revisions/labels. One repository having a `main` branch does not mean all component repositories are at the same commit or share the same content.
 
-## 12. Quy trình phát hành thay đổi cấu hình an toàn
+## 12. Safe Configuration Release Workflow
 
-Một quy trình thực tế có thể gồm:
+A practical workflow may include:
 
-1. **Review thay đổi**: tạo pull request, kiểm tra YAML/schema, khóa bắt buộc và phạm vi ứng dụng/profile bị ảnh hưởng.
-2. **Merge hoặc tạo tag**: ghi nhận commit SHA và label phát hành.
-3. **Đợi Config Server đồng bộ**: kiểm tra fetch/cache, refresh-rate và quyền truy cập Git.
-4. **Kiểm tra endpoint server**: gọi `/{application}/{profile}/{label}` và xác nhận property source, giá trị và revision.
-5. **Refresh có kiểm soát**: gọi `/actuator/refresh`, `/actuator/busrefresh` hoặc webhook theo quy trình đã chọn.
-6. **Xác minh client**: kiểm tra giá trị bind, log, metric và hành vi nghiệp vụ.
-7. **Restart khi cần**: triển khai lại những instance có thuộc tính không thể cập nhật an toàn bằng refresh.
-8. **Rollback**: quay về commit/tag đã xác nhận tốt, bảo đảm Config Server fetch revision rollback rồi refresh client.
+1. **Review changes**: create a pull request, validate YAML/schema, required keys, and affected applications/profiles.
+2. **Merge or tag**: record the commit SHA and release label.
+3. **Wait for Config Server sync**: check fetch/cache, `refresh-rate`, and Git access permissions.
+4. **Verify server endpoint**: call `/{application}/{profile}/{label}` and confirm property sources, values, and revision.
+5. **Controlled refresh**: call `/actuator/refresh`, `/actuator/busrefresh`, or trigger the webhook per the chosen workflow.
+6. **Verify clients**: check bound values, logs, metrics, and business behavior.
+7. **Restart when needed**: redeploy instances with properties that cannot be safely updated by refresh.
+8. **Rollback**: revert to a known-good commit/tag, ensure Config Server fetches the rollback revision, then refresh clients.
 
-Nên phát hành theo nhóm hoặc canary nếu thay đổi ảnh hưởng đến nhiều dịch vụ. Với khóa liên quan bảo mật, thanh toán, kết nối hoặc giới hạn tài nguyên, cần có xác nhận rõ ràng sau refresh.
+Release in batches or via canary if the change impacts multiple services. For keys related to security, payments, connectivity, or resource limits, require explicit post-refresh verification.
 
-## 13. Ví dụ xử lý khi client vẫn nhận giá trị cũ
+## 13. Example Troubleshooting When Clients Still Use Old Values
 
-Giả sử Git đã có `payment.timeout: 8s` nhưng client vẫn dùng `5s`. Kiểm tra theo thứ tự:
+Suppose Git already has `payment.timeout: 8s`, but the client still uses `5s`. Check in order:
 
-| Bước | Kiểm tra | Nếu chưa đúng |
+| Step | Check | If incorrect |
 |---|---|---|
-| 1 | File đã được commit/push lên đúng repository chưa? | Hoàn tất merge/push và xác nhận branch/tag. |
-| 2 | Client có yêu cầu đúng application/profile/label không? | Sửa tên ứng dụng, profile hoặc label. |
-| 3 | Config Server endpoint đã trả `8s` chưa? | Kiểm tra Git URI, fetch, `refresh-rate`, cache và log server. |
-| 4 | Client đã refresh hoặc restart chưa? | Gọi endpoint refresh hoặc triển khai lại. |
-| 5 | Client Environment đã có `8s` chưa? | Kiểm tra property source và các nguồn ghi đè local/env/CLI. |
-| 6 | Bean đang sử dụng giá trị mới chưa? | Kiểm tra rebind, `@RefreshScope` hoặc tài nguyên cần tạo lại. |
+| 1 | Has the file been committed/pushed to the right repository? | Complete merge/push and verify branch/tag. |
+| 2 | Is the client requesting the right application/profile/label? | Fix application name, profile, or label. |
+| 3 | Does the Config Server endpoint return `8s` yet? | Check Git URI, fetch, `refresh-rate`, cache, and server logs. |
+| 4 | Has the client refreshed or restarted yet? | Call the refresh endpoint or redeploy. |
+| 5 | Does the client Environment contain `8s` yet? | Check property sources and local/env/CLI overrides. |
+| 6 | Are beans using the new value yet? | Check rebinding, `@RefreshScope`, or resources needing recreation. |
 
-Phân loại lỗi theo từng bước sẽ giúp tránh gọi Bus nhiều lần trong khi Config Server vẫn trả cấu hình cũ, hoặc restart toàn bộ hệ thống khi vấn đề chỉ là một property source local đang ghi đè remote.
+Isolating failures step by step prevents repeatedly invoking Bus while the Config Server still serves stale configuration, or restarting the entire system when the issue is simply a local property source overriding the remote one.
 
-## 14. Bảo mật endpoint refresh
+## 14. Securing Refresh Endpoints
 
-Các endpoint refresh có thể thay đổi hành vi dịch vụ đang chạy. Cần:
+Refresh endpoints can alter the behavior of running services. You must:
 
-- Chỉ expose `refresh`, `busrefresh` hoặc `monitor` khi thật sự cần.
-- Bật xác thực và phân quyền cho người dùng hoặc service account được phép kích hoạt.
-- Giới hạn endpoint trong mạng quản trị hoặc qua gateway có policy phù hợp.
-- Không ghi payload webhook hoặc phản hồi cấu hình chứa secret vào log không được bảo vệ.
-- Theo dõi ai kích hoạt refresh, thời điểm, ứng dụng/instance và kết quả.
-- Tránh cho phép một client bất kỳ refresh tất cả dịch vụ nếu không có quyền tương ứng.
+- Expose `refresh`, `busrefresh`, or `monitor` only when truly required.
+- Enable authentication and authorization for users or service accounts permitted to trigger refreshes.
+- Restrict endpoints to a management network or through a gateway with appropriate policies.
+- Do not log webhook payloads or configuration responses containing secrets to unprotected logs.
+- Audit who triggered the refresh, timestamp, application/instance, and outcome.
+- Avoid allowing any arbitrary client to refresh all services without appropriate authorization.
 
-## 15. Bài thực hành
+## 15. Hands-On Lab
 
-### Bước 1: Quan sát thay đổi Git
+### Step 1: Observe Git Changes
 
-Tạo một khóa `demo.refresh-value` trong repository, khởi động Config Server và Config Client. Ghi lại giá trị ban đầu.
+Create a key `demo.refresh-value` in the repository, start the Config Server and Config Client, and record the initial value.
 
-**Kết quả cần đạt:** xác định revision và giá trị client nhận khi khởi động.
+**Expected outcome:** identify the revision and value the client receives on startup.
 
-### Bước 2: Commit giá trị mới
+### Step 2: Commit a New Value
 
-Sửa giá trị trong Git từ `before` sang `after`, commit và push. Gọi endpoint Config Server theo đúng application/profile/label.
+Update the value in Git from `before` to `after`, commit, and push. Call the Config Server endpoint with the matching application/profile/label.
 
-**Kết quả cần đạt:** xác nhận thời điểm Config Server nhìn thấy commit mới; thử `refresh-rate: 0` và một giá trị dương.
+**Expected outcome:** determine when the Config Server sees the new commit; test `refresh-rate: 0` and a positive value.
 
-### Bước 3: Refresh một client
+### Step 3: Refresh a Single Client
 
-Expose Actuator refresh trong môi trường thử nghiệm, gọi `POST /actuator/refresh` và kiểm tra Environment cùng bean được bind.
+Expose Actuator refresh in a test environment, call `POST /actuator/refresh`, and inspect both the Environment and bound beans.
 
-**Kết quả cần đạt:** phân biệt server đã có giá trị mới với client đã nạp giá trị mới.
+**Expected outcome:** distinguish between the server having the new value and the client having loaded the new value.
 
-### Bước 4: Thử `@RefreshScope`
+### Step 4: Test `@RefreshScope`
 
-Tạo bean đọc `demo.refresh-value` bằng `@Value` và `@RefreshScope`. Gọi refresh, truy cập bean lại và quan sát target được tạo lại.
+Create a bean that reads `demo.refresh-value` with `@Value` and `@RefreshScope`. Call refresh, access the bean again, and observe the target being recreated.
 
-**Kết quả cần đạt:** hiểu refresh scope và giới hạn của các bean singleton thông thường.
+**Expected outcome:** understand refresh scope and the limitations of regular singleton beans.
 
-### Bước 5: Refresh nhiều instance
+### Step 5: Refresh Multiple Instances
 
-Chạy hai instance client, cấu hình Spring Cloud Bus với broker thử nghiệm và gửi `POST /actuator/busrefresh`. Kiểm tra cả hai instance nhận revision mới.
+Run two client instances, configure Spring Cloud Bus with a test broker, and send `POST /actuator/busrefresh`. Verify both instances receive the new revision.
 
-**Kết quả cần đạt:** hiểu Bus phân phối sự kiện nhưng client vẫn lấy dữ liệu từ Config Server.
+**Expected outcome:** understand that Bus distributes the event while clients still fetch data from the Config Server.
 
-### Bước 6: Thử webhook hoặc restart
+### Step 6: Test Webhooks or Restarts
 
-Nếu môi trường có Git webhook, cấu hình Config Server Monitor và kiểm tra luồng push → monitor → Bus → client. Sau đó thử một thuộc tính yêu cầu restart để xác định giới hạn refresh.
+If the environment has Git webhooks, configure Config Server Monitor and verify the push → monitor → Bus → client flow. Then test a property requiring a restart to identify refresh boundaries.
 
-**Kết quả cần đạt:** xây dựng quy trình phát hành và xác minh thay đổi phù hợp với từng loại cấu hình.
+**Expected outcome:** establish a release and verification workflow suited to each type of configuration.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. Vì sao commit/push Git không tự làm mới các ứng dụng client đang chạy?
-2. Config Server cần thực hiện thao tác gì sau khi remote branch có commit mới?
-3. `refresh-rate` điều khiển giai đoạn nào và khác gì client refresh?
-4. Làm sao xác minh Config Server đã trả revision mới trước khi gọi refresh client?
-5. `POST /actuator/refresh` được gọi trên server hay client?
-6. `@ConfigurationProperties` và `@RefreshScope` có cách cập nhật khác nhau thế nào?
-7. Vì sao một số thay đổi vẫn cần restart ứng dụng?
-8. Spring Cloud Bus giúp ích gì khi có nhiều instance?
-9. Git webhook, Bus và client refresh đảm nhiệm những vai trò nào?
-10. Nếu client ghim tag bất biến, refresh có tự chuyển sang tag mới không?
-11. Cần kiểm tra những gì khi client vẫn sử dụng giá trị cũ?
+1. Why do Git commits/pushes not automatically refresh running client applications?
+2. What operation must the Config Server perform after a remote branch gets a new commit?
+3. Which stage does `refresh-rate` control, and how does it differ from client refresh?
+4. How do you verify that the Config Server returns the new revision before calling client refresh?
+5. Is `POST /actuator/refresh` called on the server or the client?
+6. How do `@ConfigurationProperties` and `@RefreshScope` differ in how they update?
+7. Why do some changes still require an application restart?
+8. How does Spring Cloud Bus help when running multiple instances?
+9. What roles do Git webhooks, Bus, and client refresh each perform?
+10. If a client pins an immutable tag, does refresh automatically switch to a new tag?
+11. What should be checked when a client continues using the old value?
 
-Khi hoàn thành bài thực hành, người học có thể phân biệt thay đổi ở Git, cập nhật cache của Config Server và refresh Environment của Config Client; lựa chọn refresh đơn lẻ, Bus, webhook hoặc restart; và xác minh thay đổi đã thực sự có hiệu lực trong ứng dụng.
+Upon completing this lab, learners can distinguish Git changes, Config Server cache updates, and Config Client Environment refreshes; choose between single-instance refresh, Bus, webhooks, or restarts; and verify that changes have genuinely taken effect in the application.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Cloud Config – Git Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html): Git repository, clone/cache và `refresh-rate`.
-- [Spring Cloud Config Client](https://docs.spring.io/spring-cloud-config/reference/client.html): Config Data import và cách client lấy cấu hình.
-- [Spring Cloud Commons – Application Context Services](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html): `/actuator/refresh`, `@RefreshScope` và refresh các bean.
-- [Spring Cloud Bus](https://docs.spring.io/spring-cloud-bus/reference/): phân phối sự kiện refresh qua message broker.
-- [Spring Cloud Config – Push Notifications and Spring Cloud Bus](https://docs.spring.io/spring-cloud-config/reference/server/push-notifications-and-spring-cloud-bus.html): Config Monitor, webhook và refresh event.
+- [Spring Cloud Config – Git Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html): Git repositories, clone/cache, and `refresh-rate`.
+- [Spring Cloud Config Client](https://docs.spring.io/spring-cloud-config/reference/client.html): Config Data import and how clients fetch configuration.
+- [Spring Cloud Commons – Application Context Services](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html): `/actuator/refresh`, `@RefreshScope`, and bean refreshing.
+- [Spring Cloud Bus](https://docs.spring.io/spring-cloud-bus/reference/): distributing refresh events via a message broker.
+- [Spring Cloud Config – Push Notifications and Spring Cloud Bus](https://docs.spring.io/spring-cloud-config/reference/server/push-notifications-and-spring-cloud-bus.html): Config Monitor, webhooks, and refresh events.

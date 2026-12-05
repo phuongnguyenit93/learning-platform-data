@@ -1,12 +1,12 @@
-# Phân biệt rule Modulith với rule jMolecules
+# Distinguishing Modulith Rules from jMolecules Rules
 
-Spring Modulith và jMolecules đều có thể kiểm tra kiến trúc của một ứng dụng Java, nhưng chúng tập trung vào những câu hỏi khác nhau. **Rule của Spring Modulith kiểm tra ranh giới giữa các application module**; **rule DDD của jMolecules kiểm tra cách mô hình hóa các building block trong domain**; còn **rule kiến trúc của jMolecules kiểm tra hướng phụ thuộc giữa các layer, ring hoặc port/adapter**.
+Spring Modulith and jMolecules can both verify the architecture of a Java application, but they focus on different questions. **Spring Modulith rules verify boundaries between application modules**; **jMolecules DDD rules verify how building blocks are modeled within a domain**; and **jMolecules architecture rules verify dependency directions between layers, rings, or ports/adapters**.
 
-Ba nhóm rule có thể bổ sung cho nhau trong cùng một bài kiểm thử. Tuy nhiên, không nên coi chúng là cùng một bộ kiểm tra hoặc cho rằng Spring Modulith tự động chạy tất cả rule mà jMolecules cung cấp.
+The three rule groups can complement each other in the same test. However, they should not be treated as the same verification suite, nor should one assume Spring Modulith automatically runs every rule that jMolecules provides.
 
-## 1. Ba phạm vi kiểm tra khác nhau
+## 1. Three distinct verification scopes
 
-Giả sử ứng dụng bán hàng có các application module `orders`, `catalog` và `inventory`. Bên trong mỗi module, code còn được chia thành domain, application và infrastructure.
+Suppose an e-commerce application has application modules `orders`, `catalog`, and `inventory`. Inside each module, code is further divided into domain, application, and infrastructure.
 
 ```text
 com.example.shop
@@ -22,25 +22,25 @@ com.example.shop
     └── infrastructure
 ```
 
-Ta có thể đặt câu hỏi ở ba cấp độ:
+We can ask questions at three levels:
 
-| Nhóm rule | Câu hỏi chính | Phạm vi |
+| Rule group | Main question | Scope |
 |---|---|---|
-| Spring Modulith | Module nào được phụ thuộc vào module nào? Consumer có truy cập internal package không? Có chu trình module không? | Application module và package boundary |
-| jMolecules DDD | Aggregate, entity, identity, association và value object có tuân theo quan hệ DDD đã khai báo không? | Domain model và quan hệ giữa các building block |
-| jMolecules Architecture | Domain, application, infrastructure hoặc port/adapter có phụ thuộc đúng chiều không? | Layer, onion ring hoặc hexagonal role |
+| Spring Modulith | Which module may depend on which module? Do consumers access internal packages? Are there module cycles? | Application modules and package boundaries |
+| jMolecules DDD | Do aggregates, entities, identities, associations, and value objects follow the declared DDD relationships? | Domain model and relationships between building blocks |
+| jMolecules Architecture | Do domain, application, infrastructure, or ports/adapters depend in the right direction? | Layers, onion rings, or hexagonal roles |
 
-Ví dụ, `orders` import `catalog.internal.ProductRepository` là vấn đề boundary của Spring Modulith. `Order` giữ tham chiếu trực tiếp đến một aggregate `Customer` khác là vấn đề mô hình DDD. Một class domain phụ thuộc vào adapter cơ sở dữ liệu là vấn đề hướng phụ thuộc của kiến trúc layered/onion/hexagonal.
+For example, `orders` importing `catalog.internal.ProductRepository` is a Spring Modulith boundary issue. `Order` holding a direct reference to another `Customer` aggregate is a DDD modeling issue. A domain class depending on a database adapter is a dependency direction issue in layered/onion/hexagonal architecture.
 
-## 2. Spring Modulith kiểm tra ranh giới application module
+## 2. Spring Modulith verifies application module boundaries
 
-`ApplicationModules.verify()` kiểm tra mô hình module được phát hiện từ package của ứng dụng. Các quy tắc cốt lõi gồm:
+`ApplicationModules.verify()` verifies the module model discovered from the application's packages. Core rules include:
 
-1. **Không có chu trình ở cấp module:** dependency giữa các application module phải tạo thành directed acyclic graph (DAG).
-2. **Truy cập module khác qua API:** module không được tham chiếu type trong sub-package nội bộ của một closed module. Base package là API mặc định; named interface có thể công khai một sub-package có chọn lọc.
-3. **Tuân thủ allow-list nếu có khai báo:** khi module đặt `allowedDependencies`, dependency thực tế phải nằm trong danh sách module hoặc named interface được cho phép.
+1. **No module-level cycles:** dependencies between application modules must form a directed acyclic graph (DAG).
+2. **Accessing other modules via API:** a module must not reference types inside internal sub-packages of a closed module. The base package is the default API; named interfaces can selectively expose a sub-package.
+3. **Adhering to the allow-list when declared:** when a module specifies `allowedDependencies`, actual dependencies must be within the list of permitted modules or named interfaces.
 
-Ví dụ, `orders` chỉ được phép dùng API truy vấn của `catalog`:
+For example, `orders` is only permitted to use the query API of `catalog`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -49,22 +49,22 @@ Ví dụ, `orders` chỉ được phép dùng API truy vấn của `catalog`:
 package com.example.shop.orders;
 ```
 
-Nếu `orders` import type trong `catalog.internal`, verification có thể báo lỗi vì consumer đang truy cập phần triển khai nội bộ. Nếu `orders` tạo dependency tới module không nằm trong allow-list, verification cũng báo vi phạm. Nếu `orders` và `catalog` phụ thuộc lẫn nhau, kiểm tra DAG phát hiện chu trình.
+If `orders` imports a type in `catalog.internal`, verification can report an error because the consumer is accessing internal implementation details. If `orders` creates a dependency on a module not in the allow-list, verification also reports a violation. If `orders` and `catalog` depend on each other, DAG checking detects a cycle.
 
-Đây là các quy tắc về **module arrangement và dependency giữa module**. Chúng không kiểm tra một aggregate có identity hay một value object có tham chiếu entity khác hay không.
+These are rules about **module arrangement and inter-module dependencies**. They do not check whether an aggregate has an identity or whether a value object references another entity.
 
-## 3. jMolecules DDD rules kiểm tra mô hình miền
+## 3. jMolecules DDD rules verify the domain model
 
-jMolecules cung cấp annotation và type để diễn đạt các khái niệm DDD như `@AggregateRoot`, `@Entity`, `@ValueObject`, `@Identity`, `Association`, `Identifier` và `Repository`. Những metadata này cho phép công cụ phân tích các quan hệ trong domain model.
+jMolecules provides annotations and types to express DDD concepts such as `@AggregateRoot`, `@Entity`, `@ValueObject`, `@Identity`, `Association`, `Identifier`, and `Repository`. This metadata enables tools to analyze relationships in the domain model.
 
-`JMoleculesDddRules.all()` là bộ ArchUnit rule dành cho các ràng buộc DDD. Những vi phạm điển hình gồm:
+`JMoleculesDddRules.all()` is the ArchUnit rule suite for DDD constraints. Typical violations include:
 
-- Entity hoặc aggregate root thiếu khai báo identity.
-- Entity khai báo không đúng aggregate root sở hữu nó.
-- Aggregate root hoặc entity tham chiếu trực tiếp aggregate root khác thay vì dùng identifier hoặc `Association`.
-- Value object hoặc identifier tham chiếu tới identifiable/entity, làm rò rỉ quan hệ identity vào một kiểu dữ liệu vốn nên biểu đạt giá trị.
+- An entity or aggregate root lacks an identity declaration.
+- An entity declares an incorrect owning aggregate root.
+- An aggregate root or entity directly references another aggregate root instead of using an identifier or `Association`.
+- A value object or identifier references an identifiable/entity, leaking identity relationships into a data type meant to represent values.
 
-Ví dụ, mô hình sau có tham chiếu trực tiếp giữa hai aggregate:
+For example, the following model has a direct reference between two aggregates:
 
 ```java
 @AggregateRoot
@@ -73,12 +73,12 @@ class Order {
     @Identity
     private OrderId id;
 
-    // Không nên giữ trực tiếp một aggregate khác.
+    // Should not hold another aggregate directly.
     private Customer customer;
 }
 ```
 
-Có thể biểu diễn quan hệ bằng identifier hoặc `Association`:
+The relationship can be expressed using an identifier or `Association`:
 
 ```java
 @AggregateRoot
@@ -91,72 +91,72 @@ class Order {
 }
 ```
 
-Với mô hình type-based, jMolecules còn diễn đạt quan hệ aggregate ownership và identifier trong generic type:
+With the type-based model, jMolecules also expresses aggregate ownership and identifiers in generic types:
 
 ```java
 class Order implements AggregateRoot<Order, OrderId> {
-    // Aggregate root có identifier riêng.
+    // Aggregate root with its own identifier.
 }
 
 class OrderLine implements Entity<Order, OrderLineId> {
-    // Entity khai báo aggregate root mà nó thuộc về.
+    // Entity declaring the aggregate root it belongs to.
 }
 ```
 
-Những quy tắc này giúp domain model giữ được consistency boundary và tránh liên kết object graph trực tiếp giữa các aggregate. Chúng không thay thế quy tắc Spring Modulith về module nào được phép import package của module khác.
+These rules help the domain model preserve consistency boundaries and avoid direct object graph links between aggregates. They do not replace Spring Modulith rules governing which modules are allowed to import packages from other modules.
 
-## 4. jMolecules Architecture rules kiểm tra layering, onion và hexagonal
+## 4. jMolecules Architecture rules verify layering, onion, and hexagonal
 
-Ngoài DDD building block rules, jMolecules cung cấp các rule kiến trúc riêng trong `JMoleculesArchitectureRules`. Các rule này sử dụng stereotype/annotation để xác định vai trò của class và kiểm tra hướng phụ thuộc.
+In addition to DDD building block rules, jMolecules provides dedicated architectural rules in `JMoleculesArchitectureRules`. These rules use stereotypes/annotations to identify class roles and check dependency directions.
 
 ### Layered architecture
 
-Với layered architecture, jMolecules có các stereotype như:
+For layered architecture, jMolecules provides stereotypes such as:
 
 - `@InterfaceLayer`
 - `@ApplicationLayer`
 - `@DomainLayer`
 - `@InfrastructureLayer`
 
-`JMoleculesArchitectureRules.ensureLayering()` kiểm tra dependency theo thứ tự layer đã khai báo. Biến thể `ensureLayeringStrict()` áp dụng hướng phụ thuộc chặt hơn, chỉ cho phép truy cập layer kế tiếp trong chuỗi.
+`JMoleculesArchitectureRules.ensureLayering()` checks dependencies according to the declared layer order. The `ensureLayeringStrict()` variant enforces stricter dependency directions, allowing access only to the immediately adjacent layer in the chain.
 
-Ví dụ, nếu domain layer phụ thuộc trực tiếp vào controller hoặc adapter của infrastructure, rule layering có thể báo lỗi tùy theo cách các class được đánh dấu.
+For example, if the domain layer depends directly on a controller or an infrastructure adapter, the layering rule can report an error depending on how the classes are annotated.
 
 ### Onion architecture
 
-Với onion architecture, các ring thường được biểu diễn bằng `@DomainRing`, `@ApplicationRing` và `@InfrastructureRing` (hoặc các stereotype tương ứng của classical onion). `ensureOnionSimple()` và `ensureOnionClassical()` kiểm tra quy tắc dependency giữa các ring và ranh giới của architectural unit.
+For onion architecture, rings are typically represented with `@DomainRing`, `@ApplicationRing`, and `@InfrastructureRing` (or the corresponding classical onion stereotypes). `ensureOnionSimple()` and `ensureOnionClassical()` verify dependency rules between rings and architectural unit boundaries.
 
-Mô hình onion hướng dependency từ vòng ngoài vào lõi: infrastructure có thể phụ thuộc application, application có thể phụ thuộc domain; domain không nên phụ thuộc ngược vào infrastructure.
+The onion model directs dependencies from outer rings toward the core: infrastructure may depend on application, and application may depend on domain; domain should not depend back on infrastructure.
 
 ### Hexagonal architecture
 
-Với hexagonal architecture, jMolecules cung cấp các stereotype như `@Application`, `@Port`, `@PrimaryPort`, `@SecondaryPort`, `@Adapter`, `@PrimaryAdapter` và `@SecondaryAdapter`. `ensureHexagonal()` kiểm tra cách application, port và adapter tham chiếu nhau, bao gồm các quy tắc exposure/referrer giữa những hexagon được đánh dấu.
+For hexagonal architecture, jMolecules provides stereotypes such as `@Application`, `@Port`, `@PrimaryPort`, `@SecondaryPort`, `@Adapter`, `@PrimaryAdapter`, and `@SecondaryAdapter`. `ensureHexagonal()` checks how application, port, and adapter reference one another, including exposure/referrer rules between marked hexagons.
 
-Các rule này trả lời câu hỏi về **cấu trúc bên trong một module hoặc một architectural unit**. Spring Modulith không thể tự suy ra dự án muốn áp dụng layered, onion hay hexagonal chỉ từ package module, nên những rule đó cần được chọn và đăng ký tường minh.
+These rules answer questions about **the internal structure of a module or architectural unit**. Spring Modulith cannot infer on its own whether a project intends to follow layered, onion, or hexagonal architecture solely from module packages, so those rules must be selected and registered explicitly.
 
-## 5. Điều gì được Spring Modulith tự động tích hợp từ jMolecules?
+## 5. What does Spring Modulith automatically integrate from jMolecules?
 
-Spring Modulith có tích hợp tùy chọn với thư viện `jmolecules-archunit`. Khi thư viện phù hợp có mặt trên classpath, `VerificationOptions.defaults()` đưa các **DDD verification rules** của jMolecules vào nhóm kiểm tra bổ sung mặc định.
+Spring Modulith has an optional integration with the `jmolecules-archunit` library. When the appropriate library is present on the classpath, `VerificationOptions.defaults()` includes jMolecules' **DDD verification rules** in the default additional verifications group.
 
-Điểm cần nhớ: tích hợp mặc định này không có nghĩa Spring Modulith tự chạy mọi phương thức của `JMoleculesArchitectureRules`. Các rule như `ensureLayering()`, `ensureOnionSimple()` hoặc `ensureHexagonal()` là lựa chọn kiến trúc cụ thể của dự án và phải được đăng ký riêng.
+Key point to remember: this default integration does not mean Spring Modulith automatically runs every method of `JMoleculesArchitectureRules`. Rules such as `ensureLayering()`, `ensureOnionSimple()`, or `ensureHexagonal()` are specific architectural choices of the project and must be registered separately.
 
-Có thể tóm tắt:
+This can be summarized as:
 
-| Rule | Được chạy bởi `ApplicationModules.verify()` mặc định? | Cách bật |
+| Rule | Run by `ApplicationModules.verify()` by default? | How to enable |
 |---|---|---|
-| Module graph không chu kỳ | Có | Quy tắc cốt lõi Spring Modulith |
-| Không truy cập internal package của closed module | Có | Quy tắc cốt lõi Spring Modulith |
-| `allowedDependencies` | Có, nếu module khai báo allow-list | `@ApplicationModule(allowedDependencies = …)` |
-| jMolecules DDD rules | Có, nếu tích hợp `jmolecules-archunit` có mặt và được nhận diện trên classpath | `VerificationOptions.defaults()` |
-| jMolecules layered rules | Không tự động | Đăng ký `JMoleculesArchitectureRules.ensureLayering()` hoặc biến thể strict |
-| jMolecules onion rules | Không tự động | Đăng ký `ensureOnionSimple()` hoặc `ensureOnionClassical()` |
-| jMolecules hexagonal rules | Không tự động | Đăng ký `ensureHexagonal()` |
+| Acyclic module graph | Yes | Core Spring Modulith rule |
+| No access to internal packages of closed modules | Yes | Core Spring Modulith rule |
+| `allowedDependencies` | Yes, if the module declares an allow-list | `@ApplicationModule(allowedDependencies = …)` |
+| jMolecules DDD rules | Yes, if `jmolecules-archunit` integration is present and detected on the classpath | `VerificationOptions.defaults()` |
+| jMolecules layered rules | Not automatic | Register `JMoleculesArchitectureRules.ensureLayering()` or the strict variant |
+| jMolecules onion rules | Not automatic | Register `ensureOnionSimple()` or `ensureOnionClassical()` |
+| jMolecules hexagonal rules | Not automatic | Register `ensureHexagonal()` |
 
-Vì vậy, một dự án dùng `@DomainLayer` hoặc `@Hexagon` không nên cho rằng chỉ gọi `ApplicationModules.verify()` là các quan hệ layer/port/adapter đã được kiểm tra. Hãy thêm rule kiến trúc tương ứng vào `VerificationOptions`.
+Therefore, a project using `@DomainLayer` or `@Hexagon` should not assume that merely calling `ApplicationModules.verify()` already verifies layer/port/adapter relationships. Add the corresponding architectural rule to `VerificationOptions`.
 
-## 6. Kết hợp rule Modulith và jMolecules trong một lần kiểm tra
+## 6. Combining Modulith and jMolecules rules in a single check
 
-Giả sử dự án muốn kiểm tra module boundary của Spring Modulith và đồng thời áp dụng onion architecture. Ta có thể thêm onion rule vào các verification mặc định:
+Suppose a project wants to check Spring Modulith module boundaries while also enforcing onion architecture. We can add the onion rule to the default verifications:
 
 ```java
 package com.example.shop;
@@ -179,17 +179,17 @@ class ArchitectureTests {
 }
 ```
 
-Kết quả bao gồm:
+The result includes:
 
-- Quy tắc module của Spring Modulith: DAG, API/internal package và allow-list.
-- jMolecules DDD rules mặc định nếu tích hợp có mặt trên classpath.
-- Onion architecture rule do dự án chủ động đăng ký.
+- Spring Modulith module rules: DAG, API/internal packages, and allow-lists.
+- Default jMolecules DDD rules if the integration is present on the classpath.
+- The onion architecture rule explicitly registered by the project.
 
-Nếu dự án theo layered architecture, có thể thay `ensureOnionSimple()` bằng `ensureLayering()` hoặc `ensureLayeringStrict()`. Nếu theo hexagonal architecture, hãy dùng `ensureHexagonal()` và khai báo các stereotype port/adapter phù hợp. Chỉ chọn rule phản ánh kiến trúc mà nhóm thực sự muốn duy trì; không cần bật đồng thời các kiểu kiến trúc có quy tắc xung đột.
+If the project follows layered architecture, you can replace `ensureOnionSimple()` with `ensureLayering()` or `ensureLayeringStrict()`. If following hexagonal architecture, use `ensureHexagonal()` and declare the appropriate port/adapter stereotypes. Only choose rules reflecting the architecture the team genuinely wants to maintain; there is no need to simultaneously enable architectural styles with conflicting rules.
 
-## 7. Cẩn thận với andAdditionalVerifications và withAdditionalVerifications
+## 7. Be careful with andAdditionalVerifications and withAdditionalVerifications
 
-Hai phương thức này ảnh hưởng trực tiếp đến các rule jMolecules mặc định:
+These two methods directly affect the default jMolecules rules:
 
 ```java
 VerificationOptions options = VerificationOptions.defaults()
@@ -197,9 +197,9 @@ VerificationOptions options = VerificationOptions.defaults()
                 JMoleculesArchitectureRules.ensureLayering());
 ```
 
-`andAdditionalVerifications(...)` thêm rule mới trên tập kiểm tra bổ sung mặc định. Đây là cách phù hợp nếu muốn giữ DDD rules được Spring Modulith tích hợp và bổ sung layered/onion/hexagonal rule.
+`andAdditionalVerifications(...)` appends new rules on top of the default additional verifications. This is the right approach if you want to retain the DDD rules integrated by Spring Modulith and add layered/onion/hexagonal rules.
 
-Ngược lại:
+Conversely:
 
 ```java
 VerificationOptions options = VerificationOptions.defaults()
@@ -207,15 +207,15 @@ VerificationOptions options = VerificationOptions.defaults()
                 JMoleculesArchitectureRules.ensureLayering());
 ```
 
-`withAdditionalVerifications(...)` thay thế tập kiểm tra bổ sung mặc định bằng rule được truyền vào. Nếu jMolecules DDD rules đang được tự động đưa vào từ classpath, cách này có thể làm chúng không còn được chạy trong lần verification đó.
+`withAdditionalVerifications(...)` replaces the default additional verification set with the passed-in rule. If jMolecules DDD rules were being automatically included from the classpath, this approach can prevent them from running during that verification.
 
-Nếu chỉ muốn tắt nhóm kiểm tra bổ sung mặc định, `withoutAdditionalVerifications()` sẽ làm việc đó; các quy tắc cốt lõi của Spring Modulith vẫn được thực thi. Không dùng phương thức này nếu mục tiêu là bỏ kiểm tra module cycle hoặc internal package, vì nó không tắt những quy tắc cốt lõi đó.
+If you only want to turn off the default additional verification group, `withoutAdditionalVerifications()` does that; core Spring Modulith rules are still executed. Do not use this method if your goal is to skip module cycle or internal package checks, because it does not disable those core rules.
 
-## 8. Dependency cần thiết và phạm vi classpath
+## 8. Required dependencies and classpath scope
 
-Để Spring Modulith tích hợp jMolecules DDD rules, `jmolecules-archunit` cần có trên classpath kiểm tra. Khi dùng DDD rules, hãy bảo đảm các annotation/type DDD tương ứng như `jmolecules-ddd` cũng có mặt. Các artifact architecture như layered, onion hoặc hexagonal cần được thêm tương ứng nếu dự án sử dụng rule của kiểu kiến trúc đó.
+For Spring Modulith to integrate jMolecules DDD rules, `jmolecules-archunit` needs to be on the test classpath. When using DDD rules, ensure the corresponding DDD annotations/types such as `jmolecules-ddd` are also present. Architecture artifacts such as layered, onion, or hexagonal must be added accordingly if the project uses rules for that architectural style.
 
-Ví dụ Gradle cho một test suite dùng DDD và onion:
+Gradle example for a test suite using DDD and onion:
 
 ```kotlin
 dependencies {
@@ -225,52 +225,52 @@ dependencies {
 }
 ```
 
-Hãy quản lý phiên bản thông qua BOM tương thích của Spring Modulith/jMolecules hoặc dependency management hiện có. Không thêm artifact chỉ để làm cho test chạy qua nếu dự án không sử dụng các annotation và mô hình tương ứng.
+Manage versions through a compatible Spring Modulith/jMolecules BOM or existing dependency management. Do not add artifacts just to make tests pass if the project does not use the corresponding annotations and model.
 
-Nếu rule không xuất hiện như mong đợi, hãy kiểm tra test runtime classpath, phiên bản `jmolecules-archunit`, artifact chứa annotation DDD/architecture và cách tạo `VerificationOptions`. Annotation có trong source code nhưng thiếu thư viện ArchUnit tích hợp sẽ không tự tạo ra một lần kiểm tra.
+If rules do not appear as expected, check the test runtime classpath, the `jmolecules-archunit` version, the artifacts containing DDD/architecture annotations, and how `VerificationOptions` is constructed. Annotations in source code without the ArchUnit integration library will not automatically trigger verification.
 
-## 9. Ví dụ: một lỗi, hai góc nhìn
+## 9. Example: one bug, two perspectives
 
-Giả sử `orders` dùng `catalog.ProductCatalog` ở API công khai và tuân thủ allow-list. Tuy nhiên, trong domain model, `Order` giữ trực tiếp một tham chiếu tới aggregate `Customer`.
+Suppose `orders` uses `catalog.ProductCatalog` in the public API and complies with the allow-list. However, in the domain model, `Order` directly holds a reference to the `Customer` aggregate.
 
-Kết quả có thể là:
+The outcome could be:
 
-| Kiểm tra | Kết quả | Lý do |
+| Check | Result | Reason |
 |---|---|---|
-| Spring Modulith module boundary | PASS | `orders` truy cập API hợp lệ của module được cho phép |
-| jMolecules DDD | FAIL | `Order` tham chiếu trực tiếp aggregate khác thay vì identifier/`Association` |
-| jMolecules layered/onion | Tùy cấu trúc | Phụ thuộc vào stereotype layer/ring và hướng dependency thực tế |
+| Spring Modulith module boundary | PASS | `orders` accesses a valid API of a permitted module |
+| jMolecules DDD | FAIL | `Order` directly references another aggregate instead of an identifier/`Association` |
+| jMolecules layered/onion | Depends on structure | Depends on layer/ring stereotypes and actual dependency directions |
 
-Chiều ngược lại cũng có thể xảy ra. Domain model tuân thủ các DDD rule, nhưng module `orders` import `catalog.internal.ProductRepository`. jMolecules DDD có thể không phát hiện vi phạm đó, trong khi Spring Modulith báo lỗi internal package access.
+The reverse can also happen. The domain model complies with DDD rules, yet the `orders` module imports `catalog.internal.ProductRepository`. jMolecules DDD may not detect that violation, while Spring Modulith reports an internal package access error.
 
-Đây là lý do cần kết hợp các nhóm rule theo mục tiêu: không có một bộ rule đơn lẻ nào thay thế được các phạm vi còn lại.
+This is why rule groups must be combined according to goals: no single rule set replaces the remaining scopes.
 
-## 10. Cách đọc và xử lý violation
+## 10. How to read and handle violations
 
-Khi verification thất bại, hãy xác định rule nào phát hiện vấn đề trước khi sửa code:
+When verification fails, identify which rule detected the issue before modifying code:
 
-| Dấu hiệu violation | Nhóm rule cần xem | Hướng xử lý |
+| Violation symptom | Rule group to inspect | Resolution |
 |---|---|---|
-| Dependency cycle giữa `orders` và `inventory` | Spring Modulith | Phá chu trình, xem lại quyền sở hữu use case và hướng event/call |
-| Import `catalog.internal.*` | Spring Modulith | Dùng base package API hoặc named interface được công khai |
-| Dependency tới module không có trong allow-list | Spring Modulith | Điều chỉnh hướng phụ thuộc hoặc khai báo quyền cần thiết một cách có chủ đích |
-| Aggregate thiếu identity | jMolecules DDD | Khai báo identity đúng theo mô hình domain |
-| Aggregate tham chiếu trực tiếp aggregate khác | jMolecules DDD | Dùng identifier hoặc `Association` |
-| Domain layer phụ thuộc infrastructure | jMolecules layered/onion | Đảo chiều phụ thuộc qua port/interface hoặc chuyển trách nhiệm về đúng layer |
-| Primary/secondary adapter dùng sai vai trò | jMolecules hexagonal | Sửa stereotype và quan hệ port/adapter theo use case |
+| Dependency cycle between `orders` and `inventory` | Spring Modulith | Break the cycle; review use case ownership and event/call directions |
+| Importing `catalog.internal.*` | Spring Modulith | Use base package API or an exposed named interface |
+| Dependency on a module not in the allow-list | Spring Modulith | Adjust dependency direction or intentionally declare the needed allowance |
+| Aggregate missing identity | jMolecules DDD | Declare identity properly according to the domain model |
+| Aggregate directly references another aggregate | jMolecules DDD | Use an identifier or `Association` |
+| Domain layer depends on infrastructure | jMolecules layered/onion | Invert dependency direction via port/interface or move responsibility to the right layer |
+| Primary/secondary adapter used in the wrong role | jMolecules hexagonal | Fix stereotypes and port/adapter relationships according to the use case |
 
-Nếu dùng `ApplicationModules.detectViolations(options)`, có thể lấy kết quả violation để phân tích trước khi gọi `throwIfPresent()`. Tuy nhiên, việc lọc bỏ violation chỉ nên dùng khi có lý do và phạm vi ngoại lệ rõ ràng; nó không sửa nguyên nhân kiến trúc.
+If using `ApplicationModules.detectViolations(options)`, you can retrieve violation results for analysis before calling `throwIfPresent()`. However, filtering out violations should only be used when there is a clear reason and exception scope; it does not fix the architectural root cause.
 
-## 11. Quy trình lựa chọn rule cho dự án
+## 11. Workflow for choosing rules for a project
 
-1. Xác định ranh giới nghiệp vụ và package của application module.
-2. Dùng `ApplicationModules.verify()` để bảo vệ DAG, API/internal package và allow-list.
-3. Nếu domain dùng jMolecules, thêm `jmolecules-archunit` cùng artifact DDD cần thiết để chạy DDD rules mặc định.
-4. Chọn kiểu kiến trúc bên trong module: layered, onion hoặc hexagonal.
-5. Đăng ký rule tương ứng bằng `andAdditionalVerifications(...)` để giữ các kiểm tra bổ sung mặc định.
-6. Chỉ dùng `withAdditionalVerifications(...)` khi chủ ý thay thế toàn bộ nhóm kiểm tra bổ sung mặc định.
-7. Đọc violation theo đúng nhóm rule và sửa boundary, domain model hoặc hướng dependency ở nơi sở hữu trách nhiệm.
+1. Define business boundaries and packages for application modules.
+2. Use `ApplicationModules.verify()` to protect the DAG, API/internal packages, and allow-lists.
+3. If the domain uses jMolecules, add `jmolecules-archunit` along with the required DDD artifacts to run default DDD rules.
+4. Choose the internal architectural style for modules: layered, onion, or hexagonal.
+5. Register the corresponding rule using `andAdditionalVerifications(...)` to preserve default additional checks.
+6. Only use `withAdditionalVerifications(...)` when intentionally replacing the entire default additional verification group.
+7. Read violations according to the appropriate rule group and fix boundaries, the domain model, or dependency directions where responsibility belongs.
 
-Spring Modulith bảo vệ cách các module cộng tác với nhau. jMolecules DDD giúp giữ mô hình miền nhất quán, còn jMolecules Architecture rules bảo vệ cấu trúc layer/ring/port-adapter mà nhóm đã lựa chọn. Kết hợp đúng ba phạm vi này giúp kiểm tra kiến trúc từ ranh giới modular monolith đến cấu trúc bên trong từng module.
+Spring Modulith protects how modules collaborate with one another. jMolecules DDD keeps the domain model consistent, while jMolecules Architecture rules protect the layer/ring/port-adapter structure the team has chosen. Properly combining these three scopes verifies architecture from modular monolith boundaries down to the internal structure of each module.
 
-Tài liệu tham khảo: [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html), [VerificationOptions Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/VerificationOptions.html), [Issue làm rõ phạm vi tích hợp jMolecules DDD của Spring Modulith](https://github.com/spring-projects/spring-modulith/issues/228), [jMolecules README](https://github.com/xmolecules/jmolecules), [JMoleculesArchitectureRules source](https://github.com/xmolecules/jmolecules-integrations/blob/main/jmolecules-archunit/src/main/java/org/jmolecules/archunit/JMoleculesArchitectureRules.java).
+References: [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html), [VerificationOptions Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/VerificationOptions.html), [Issue clarifying Spring Modulith's jMolecules DDD integration scope](https://github.com/spring-projects/spring-modulith/issues/228), [jMolecules README](https://github.com/xmolecules/jmolecules), [JMoleculesArchitectureRules source](https://github.com/xmolecules/jmolecules-integrations/blob/main/jmolecules-archunit/src/main/java/org/jmolecules/archunit/JMoleculesArchitectureRules.java).

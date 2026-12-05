@@ -1,50 +1,50 @@
-# Bảo vệ endpoint trả đồ thị khỏi truy vấn sâu hoặc dữ liệu quá lớn
+# Protecting Graph Endpoints from Deep Queries and Oversized Payloads
 
-Endpoint trả graph có thể tạo tải lớn dù request ban đầu rất nhỏ. Một client chỉ cần gửi ID của một node rồi yêu cầu mở rộng qua nhiều tầng relationship; nếu mỗi node có nhiều hàng xóm, số node cần duyệt tăng rất nhanh theo độ sâu. Kết quả có thể làm database tốn CPU và bộ nhớ, tăng dữ liệu truyền qua Bolt, khiến SDN hydrate nhiều object và làm response HTTP quá lớn.
+Graph-returning endpoints can generate heavy load even from a tiny initial request. A client only needs to send a single node ID and request expansion across multiple relationship hops; if each node has many neighbors, the number of traversed nodes grows rapidly with depth. This can exhaust database CPU and memory, inflate Bolt network traffic, force SDN to hydrate large object graphs, and produce oversized HTTP responses.
 
-Khi xây dựng API trên Spring Data Neo4j (SDN), cần kiểm soát đồng thời **đầu vào request**, **phạm vi traversal trong Cypher**, **số node/relationship trả về**, **quyền truy cập từng nhánh graph** và **thời gian thực thi**. Không nên chỉ giới hạn số phần tử ở Java sau khi database đã duyệt một graph không giới hạn.
+When building APIs on Spring Data Neo4j (SDN), you must simultaneously control **request inputs**, **Cypher traversal scope**, **returned node/relationship counts**, **access rights across every branch of the graph**, and **execution time**. Do not merely cap element counts in Java after the database has already traversed an unbounded graph.
 
-## 1. Vì sao endpoint graph dễ bị quá tải?
+## 1. Why Are Graph Endpoints Easily Overloaded?
 
-Giả sử một node có trung bình 20 relationship đi ra. Nếu endpoint mở rộng 4 tầng, số node được xét theo lý thuyết có thể tăng theo cấp số nhân:
+Suppose each node has an average of 20 outgoing relationships. If an endpoint expands 4 hops, the number of nodes inspected can theoretically grow exponentially:
 
 ```text
-Độ sâu 0:       1 node
-Độ sâu 1:      20 node
-Độ sâu 2:     400 node
-Độ sâu 3:   8.000 node
-Độ sâu 4: 160.000 node
+Depth 0:       1 node
+Depth 1:      20 nodes
+Depth 2:     400 nodes
+Depth 3:   8,000 nodes
+Depth 4: 160,000 nodes
 ```
 
-Đây chỉ là mô hình minh họa, vì graph thực tế có thể có node trùng, chu trình và độ rộng không đồng đều. Tuy nhiên, nó cho thấy một tham số `depth` không giới hạn có thể khiến một request tạo ra lượng công việc rất lớn.
+This is only an illustrative model, since real graphs have overlapping nodes, cycles, and uneven degree distributions. Nevertheless, it demonstrates how an unbounded `depth` parameter can cause one request to trigger massive work.
 
-Các nguồn rủi ro thường gặp:
+Common sources of risk:
 
-- Variable-length path không có giới hạn trên, ví dụ `[:KNOWS*]`.
-- Trả toàn bộ entity graph dù màn hình chỉ cần vài property.
-- Cho client tự chọn relationship type, label, sort field hoặc Cypher fragment.
-- Không giới hạn page size, số path hoặc số node trong response.
-- Chỉ kiểm tra quyền truy cập node gốc, bỏ qua node trung gian và node đích.
-- Cho phép nhiều request graph nặng chạy đồng thời mà không có rate limit hoặc timeout.
+- Unbounded variable-length paths, such as `[:KNOWS*]`.
+- Returning the full entity graph when the UI needs only a few properties.
+- Letting clients freely pick relationship types, labels, sort fields, or Cypher fragments.
+- Missing limits on page size, path count, or node count in the response.
+- Checking permissions only on the root node while skipping intermediate and target nodes.
+- Allowing many heavy graph requests to run concurrently without rate limits or timeouts.
 
-## 2. Đặt ngân sách cho mỗi request
+## 2. Setting a Per-Request Budget
 
-Trước khi viết query, hãy xác định ngân sách tối đa mà endpoint được phép sử dụng. Ví dụ dưới đây dùng giới hạn minh họa; hãy điều chỉnh theo kích thước graph, SLA và tải thực tế của hệ thống.
+Before writing queries, define the maximum budget an endpoint may consume. The examples below use illustrative limits; adjust them to your graph size, SLA, and real system load.
 
-| Hạng mục | Giới hạn minh họa | Mục đích |
+| Item | Illustrative Limit | Purpose |
 |---|---:|---|
-| Độ sâu traversal | 0–3 | Giới hạn số tầng relationship |
-| Số path trả về | 1–32 | Giới hạn số đường đi được trả về |
-| Node tối đa trong response | 97 | 1 root + tối đa 32 path × 3 bước |
-| Relationship tối đa | 96 | Tối đa 32 path × 3 relationship |
-| Thời gian transaction | 3 giây | Ngắt thao tác vượt ngân sách thời gian |
-| Page size cho danh sách root | 1–100 | Không tải danh sách không giới hạn |
+| Traversal depth | 0–3 | Bounds the number of relationship hops |
+| Returned paths | 1–32 | Bounds how many paths are returned |
+| Maximum nodes in response | 97 | 1 root + at most 32 paths × 3 hops |
+| Maximum relationships | 96 | At most 32 paths × 3 relationships |
+| Transaction duration | 3 seconds | Cuts off operations exceeding the time budget |
+| Page size for root listings | 1–100 | Prevents loading unbounded lists |
 
-Ngân sách phải được áp dụng ở nhiều lớp. Controller xác thực tham số, Cypher giới hạn traversal, service giới hạn cấu trúc response, còn transaction timeout và rate limiting bảo vệ tài nguyên khi có nhiều request đồng thời.
+The budget must be enforced across layers. Controllers validate parameters, Cypher bounds traversal, services cap response structure, and transaction timeouts plus rate limiting protect resources under concurrent load.
 
-## 3. Không để client tự quyết định giới hạn tối đa
+## 3. Never Let Clients Choose the Maximum Limit
 
-Client có thể yêu cầu độ sâu nhỏ hơn giới hạn hệ thống, nhưng không được tự nâng giới hạn. Một cách đơn giản là định nghĩa hằng số dùng chung:
+Clients may request a smaller depth than the system limit, but must never be allowed to raise the ceiling. A simple approach is defining shared constants:
 
 ```java
 public final class GraphLimits {
@@ -59,13 +59,13 @@ public final class GraphLimits {
 }
 ```
 
-Các giá trị này là giới hạn cứng của API. Nếu muốn thay đổi theo môi trường, có thể đưa chúng vào `@ConfigurationProperties`, nhưng vẫn phải kiểm tra giá trị cấu hình lúc khởi động để không vô tình cho phép giới hạn quá lớn.
+These values serve as hard API limits. If they need to vary by environment, bind them via `@ConfigurationProperties`, while still validating configured values at startup so overly large ceilings are not accidentally permitted.
 
-Không nhận một tham số `maxDepth` tùy ý rồi truyền thẳng vào query. API chỉ nên nhận giá trị trong khoảng đã được server phê duyệt.
+Never accept an arbitrary `maxDepth` parameter and pass it straight into a query. The API should accept only values within a server-approved range.
 
-## 4. Xác thực tham số ngay tại controller
+## 4. Validating Parameters Right at the Controller
 
-Spring MVC có thể dùng Jakarta Bean Validation để từ chối request sai trước khi gọi service. Ví dụ endpoint nhận ID, độ sâu và số path tối đa:
+Spring MVC can use Jakarta Bean Validation to reject invalid requests before invoking the service. Example endpoint accepting ID, depth, and max paths:
 
 ```java
 import jakarta.validation.constraints.Max;
@@ -108,17 +108,17 @@ public class PersonGraphController {
 }
 ```
 
-`CurrentTenant` là abstraction do ứng dụng định nghĩa để lấy tenant từ principal đã xác thực. Tenant không được lấy từ query parameter do client tự gửi, vì client có thể sửa giá trị đó để thử truy cập graph của tenant khác.
+`CurrentTenant` is an application-defined abstraction that resolves the tenant from the authenticated principal. Never read the tenant from a client-supplied query parameter, since a client could alter it to probe another tenant's graph.
 
-Ứng dụng cần có dependency Bean Validation và cấu hình method validation phù hợp với phiên bản Spring đang dùng. Khi tham số vượt `@Min` hoặc `@Max`, trả lỗi `400 Bad Request` với thông báo ngắn, không gọi database. Không tự động clamp mọi giá trị sai về giới hạn tối đa; trả lỗi giúp client biết hợp đồng API.
+The application needs the Bean Validation dependency and method validation configured for your Spring version. When parameters violate `@Min` or `@Max`, return `400 Bad Request` with a concise message without hitting the database. Do not silently clamp invalid inputs down to the max limit; returning an error informs clients of the API contract.
 
-## 5. Trả DTO thay vì serialize entity graph trực tiếp
+## 5. Returning DTOs Instead of Serializing Entity Graphs Directly
 
-Không nên trả thẳng entity SDN từ endpoint graph nếu client chỉ cần một read model cụ thể. Entity có thể chứa relationship không liên quan, vòng tham chiếu và property nội bộ.
+Do not return SDN entities directly from graph endpoints when clients need only a specific read model. Entities can carry unrelated relationships, reference cycles, and internal properties.
 
-Định nghĩa response DTO nhỏ:
+Define compact response DTOs:
 
-Mỗi record dưới đây được đặt trong file Java riêng (`GraphNode.java`, `GraphEdge.java` và `GraphResponse.java`):
+Each record below resides in its own Java file (`GraphNode.java`, `GraphEdge.java`, and `GraphResponse.java`):
 
 ```java
 import java.util.List;
@@ -136,20 +136,20 @@ public record GraphResponse(
 ) {}
 ```
 
-DTO giúp endpoint công bố chính xác các trường được phép trả về. Không đưa password hash, token, internal flags, tenant metadata hoặc property nhạy cảm vào node projection chỉ vì chúng tồn tại trên entity.
+DTOs allow the endpoint to expose precisely the permitted fields. Do not include password hashes, tokens, internal flags, tenant metadata, or sensitive properties in node projections simply because they exist on the entity.
 
-Nếu client chỉ cần một số trường, hãy chọn projection hoặc scalar property trong Cypher. Tránh `RETURN p` rồi serialize toàn bộ object graph cho một màn hình chỉ cần `personId` và `name`.
+If the client needs only a few fields, select projections or scalar properties in Cypher. Avoid `RETURN p` and serializing the full object graph for a screen that only displays `personId` and `name`.
 
-## 6. Giới hạn traversal ngay trong Cypher
+## 6. Bounding Traversal Directly in Cypher
 
-Giả sử graph có node `Person` và relationship `KNOWS`. Một query không giới hạn như:
+Suppose the graph has `Person` nodes and `KNOWS` relationships. An unbounded query like:
 
 ```cypher
 MATCH p = (root:Person {personId: $personId})-[:KNOWS*]-(target:Person)
 RETURN p
 ```
 
-có thể duyệt rất sâu. Hãy đặt giới hạn trên cố định trong pattern và dùng tham số đã validate để yêu cầu độ sâu nhỏ hơn hoặc bằng giới hạn đó:
+can traverse arbitrarily deep. Place a fixed upper bound in the pattern and use a validated parameter to request a depth less than or equal to that bound:
 
 ```cypher
 MATCH (root:Person {personId: $personId, tenantId: $tenantId})
@@ -168,21 +168,21 @@ RETURN [n IN nodes(p) | {id: n.personId, name: n.name}] AS nodes,
        length(p) AS hops;
 ```
 
-Trong query này:
+In this query:
 
-1. `*1..3` đặt giới hạn traversal cứng ở database, không phụ thuộc client.
-2. `$depth` chỉ thu hẹp giới hạn cứng, ví dụ client yêu cầu 1 hoặc 2 tầng.
-3. `all(n IN nodes(p) ...)` kiểm tra tenant trên mọi node trong path, gồm cả node trung gian.
-4. `LIMIT $pathLimit` giới hạn số path trả về.
-5. Projection map trong `RETURN` chỉ lấy ID, tên và thông tin cạnh cần cho response.
+1. `*1..3` sets a hard traversal ceiling in the database independent of the client.
+2. `$depth` only narrows the hard ceiling, e.g., when the client asks for 1 or 2 hops.
+3. `all(n IN nodes(p) ...)` checks the tenant on every node in the path, including intermediate nodes.
+4. `LIMIT $pathLimit` caps how many paths are returned.
+5. Map projections in `RETURN` extract only the IDs, names, and edge metadata needed for the response.
 
-`depth = 0` có nghĩa chỉ trả root node; service vẫn thêm root vào response dù query tìm path từ 1 đến 3 bước không trả dòng nào. `LIMIT` ở đây giới hạn số path, không phải số node duy nhất. Service cần loại trùng node và edge khi hợp nhất nhiều path.
+`depth = 0` means returning only the root node; the service still includes the root in the response even if the 1-to-3-hop path query returns no rows. Here, `LIMIT` caps path count rather than unique node count. The service deduplicates nodes and edges when merging paths.
 
-Lưu ý: `LIMIT` không thay thế giới hạn độ sâu. Query có thể vẫn phải khám phá nhiều candidate path trước khi chọn đủ kết quả. Hãy kết hợp độ sâu nhỏ, relationship type cố định, tenant predicate, index cho root lookup, timeout và kiểm tra query plan.
+Note: `LIMIT` does not replace a depth bound. A query may still explore many candidate paths before collecting enough results. Combine shallow depth, fixed relationship types, tenant predicates, indexes for root lookup, timeouts, and query plan inspection.
 
-## 7. Ánh xạ kết quả Cypher bằng Neo4jClient
+## 7. Mapping Cypher Results with `Neo4jClient`
 
-Tạo DTO nội bộ cho từng path trả về:
+Create an internal DTO for each returned path row:
 
 ```java
 import java.util.List;
@@ -194,7 +194,7 @@ public record GraphPathRow(
 ) {}
 ```
 
-DAO dùng `Neo4jClient` để bind tham số và ánh xạ record:
+The DAO uses `Neo4jClient` to bind parameters and map records:
 
 ```java
 import java.util.List;
@@ -259,13 +259,13 @@ public class PersonGraphDao {
 }
 ```
 
-Tên label `Person` và relationship type `KNOWS` được cố định trong query. Chỉ các giá trị dữ liệu như ID, tenant, depth và limit được bind thành tham số. Không nối label, relationship type hoặc một đoạn Cypher do client gửi vào query.
+The `Person` label and `KNOWS` relationship type are fixed in the query. Only data values such as IDs, tenant, depth, and limit are bound as parameters. Never concatenate client-submitted labels, relationship types, or Cypher fragments into the query.
 
-## 8. Hợp nhất path và áp dụng giới hạn response
+## 8. Merging Paths and Applying Response Limits
 
-Một node có thể xuất hiện trong nhiều path. Hãy dùng map theo ID để loại trùng và giới hạn số node/edge được trả về.
+A node may appear in multiple paths. Use ID-keyed maps to deduplicate and enforce limits on returned nodes and edges.
 
-Repository root:
+Root repository:
 
 ```java
 import java.util.Optional;
@@ -277,7 +277,7 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Entity tối thiểu dùng cho bước kiểm tra root:
+Minimal entity used for the root verification step:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -305,7 +305,7 @@ public class Person {
 }
 ```
 
-Service chỉ trả root thuộc tenant hiện tại, lấy tối đa `maxPaths` path và hợp nhất các node/edge:
+The service returns only a root belonging to the current tenant, retrieves at most `maxPaths` paths, and merges nodes/edges:
 
 ```java
 import java.util.LinkedHashMap;
@@ -337,7 +337,7 @@ public class PersonGraphService {
 
         if (depth < 0 || depth > GraphLimits.MAX_DEPTH
                 || maxPaths < 1 || maxPaths > GraphLimits.MAX_PATHS) {
-            throw new InvalidGraphRequestException("Giới hạn graph không hợp lệ");
+            throw new InvalidGraphRequestException("Invalid graph limits");
         }
 
         Person root = personRepository
@@ -376,34 +376,34 @@ public class PersonGraphService {
 }
 ```
 
-Vì `depth <= 3` và `maxPaths <= 32`, số node lý thuyết tối đa sau khi loại trùng là `1 + 32 × 3 = 97`; số edge tối đa là `32 × 3 = 96`. Query lấy thêm một path (`maxPaths + 1`) để xác định có thể còn kết quả bị cắt hay không, nhưng service chỉ đưa tối đa `maxPaths` path vào response.
+Since `depth <= 3` and `maxPaths <= 32`, the theoretical maximum unique nodes is `1 + 32 × 3 = 97`; maximum edges is `32 × 3 = 96`. The query fetches one extra path (`maxPaths + 1`) to detect whether additional results were truncated, while the service includes at most `maxPaths` paths in the response.
 
-`timeout = 3` là transaction timeout tính bằng giây trong cấu hình Spring transaction. Cần xác nhận transaction manager/driver đang dùng áp dụng timeout như mong muốn; vẫn nên có giới hạn thời gian ở driver/server hoặc gateway. Timeout không thay thế giới hạn depth và response size.
+`timeout = 3` is a transaction timeout in seconds in Spring's transaction configuration. Confirm that your transaction manager/driver honors the timeout as expected; still enforce time limits at the driver/server or gateway. Timeouts do not replace depth and response size limits.
 
-`PersonNotFoundException` và `CurrentTenant` là thành phần nghiệp vụ do ứng dụng định nghĩa. Trả cùng một kết quả not-found cho root không tồn tại và root không thuộc tenant hiện tại giúp tránh tiết lộ sự tồn tại của dữ liệu tenant khác.
+`PersonNotFoundException` and `CurrentTenant` are application-defined business components. Returning the same not-found result for a nonexistent root and a root belonging to another tenant avoids leaking the existence of another tenant's data.
 
-## 9. Bảo vệ mọi node trên đường đi, không chỉ root
+## 9. Protecting Every Node Along the Path, Not Just the Root
 
-Kiểm tra quyền ở root là chưa đủ. Một path có thể bắt đầu từ node mà người dùng được phép xem nhưng đi qua node trung gian hoặc node đích thuộc tenant khác.
+Checking permissions on the root is not enough. A path can start at a node the user is allowed to see yet traverse an intermediate or target node belonging to another tenant.
 
-Query ví dụ dùng:
+The example query uses:
 
 ```cypher
 AND all(n IN nodes(p) WHERE n.tenantId = $tenantId)
 ```
 
-Điều kiện này yêu cầu mọi node trên path có cùng tenant. Với mô hình phân quyền phức tạp hơn, có thể cần kiểm tra:
+This predicate requires every node in the path to share the same tenant. For richer authorization models, you may also need to check:
 
-- Tenant hoặc organization của từng node.
-- Quyền truy cập relationship, nếu relationship có ACL hoặc trạng thái riêng.
-- Trạng thái node đã bị ẩn, xóa mềm hoặc chưa được publish.
-- Người dùng có quyền xem loại dữ liệu nhạy cảm trong từng nhánh hay không.
+- Each node's tenant or organization.
+- Relationship access permissions, if relationships carry their own ACL or status.
+- Whether nodes are hidden, soft-deleted, or unpublished.
+- Whether the user is authorized to view sensitive data classes along each branch.
 
-Không tải graph trước rồi lọc node bị cấm ở Java nếu database có thể áp dụng điều kiện ngay trong query. Lọc sau khi tải có thể đã làm lộ dữ liệu qua log, cache, metric hoặc chi phí xử lý, đồng thời tạo ra response graph không nhất quán.
+Never load the graph first and filter forbidden nodes in Java when the database can enforce the predicate inside the query. Filtering after loading can leak data via logs, caches, metrics, or processing costs, and produces inconsistent graph responses.
 
-## 10. Giới hạn relationship type và property được trả về
+## 10. Restricting Returned Relationship Types and Properties
 
-Không cho client truyền tự do tên relationship type hoặc label vào pattern. Nếu API cần hỗ trợ nhiều kiểu traversal, dùng allowlist phía server:
+Do not allow clients to freely pass relationship type or label names into patterns. If the API supports multiple traversal modes, use a server-side allowlist:
 
 ```java
 public enum GraphView {
@@ -413,15 +413,15 @@ public enum GraphView {
 }
 ```
 
-Mỗi `GraphView` được ánh xạ tới một query hoặc một nhánh query cố định đã được kiểm tra. Không nối `request.getRelationshipType()` vào Cypher.
+Each `GraphView` maps to a vetted fixed query or fixed query branch. Never concatenate `request.getRelationshipType()` into Cypher.
 
-Tương tự, chỉ trả các property cần cho use case. Ví dụ node response chỉ có `id` và `name`; không trả toàn bộ `properties(n)` nếu graph chứa email, số điện thoại, access token hoặc metadata nội bộ.
+Similarly, return only properties needed by the use case. For instance, node responses contain only `id` and `name`; do not return full `properties(n)` if the graph contains emails, phone numbers, access tokens, or internal metadata.
 
-## 11. Giới hạn page size cho endpoint liệt kê graph root
+## 11. Limiting Page Size on Graph Root Listing Endpoints
 
-Endpoint liệt kê nhiều node gốc cũng cần giới hạn page size. Không nhận `size` tùy ý hoặc gọi `findAll()` cho dữ liệu lớn.
+Endpoints listing multiple root nodes must also cap page size. Never accept an arbitrary `size` or call `findAll()` on large datasets.
 
-Ví dụ dùng `Pageable` với giới hạn tối đa:
+Example using `Pageable` with a maximum bound:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -431,7 +431,7 @@ public class GraphPagePolicy {
 
     public PageRequest safePageRequest(int page, int size) {
         if (page < 0 || size < 1 || size > 100) {
-            throw new InvalidGraphRequestException("Page hoặc size không hợp lệ");
+            throw new InvalidGraphRequestException("Invalid page or size");
         }
 
         return PageRequest.of(
@@ -443,17 +443,17 @@ public class GraphPagePolicy {
 }
 ```
 
-Chỉ cho phép sort theo field đã allowlist. Không truyền tên property tùy ý từ client vào `Sort.by` nếu property đó không thuộc hợp đồng API. Với danh sách rất lớn, cân nhắc keyset scrolling thay vì page number sâu.
+Allow sorting only by allowlisted fields. Never pass arbitrary client property names into `Sort.by` if those properties are not part of the API contract. For very large lists, consider keyset scrolling instead of deep page numbers.
 
-## 12. Không dùng `@Depth` của Neo4j-OGM cũ để bảo vệ SDN hiện đại
+## 12. Do Not Use Legacy Neo4j-OGM `@Depth` to Protect Modern SDN
 
-Các ví dụ cũ của Neo4j-OGM có thể dùng `@Depth` hoặc tham số depth của session để giới hạn graph mapping. Spring Data Neo4j hiện đại dùng entity mapping, aggregate boundary, projection và custom Cypher; không nên sao chép annotation `@Depth` của OGM vào ứng dụng SDN.
+Legacy Neo4j-OGM examples may use `@Depth` or session depth parameters to limit graph mapping. Modern Spring Data Neo4j uses entity mapping, aggregate boundaries, projections, and custom Cypher; do not copy OGM's `@Depth` annotation into SDN applications.
 
-Đặc biệt, giới hạn mapping ở Java không thay thế giới hạn traversal trong Cypher. Nếu query đã duyệt hàng triệu path rồi mapper chỉ giữ một vài node, database vẫn phải trả chi phí tìm kiếm và xử lý các path đó.
+In particular, capping mapping in Java does not replace bounding traversal in Cypher. If a query traverses millions of paths and the mapper keeps only a few nodes, the database still pays the full cost of finding and processing those paths.
 
-## 13. Dùng projection cho endpoint chỉ cần một góc nhìn
+## 13. Using Projections for Endpoints Needing a Single View
 
-Nếu endpoint chỉ cần vài property và một relationship cụ thể, hãy định nghĩa projection thay vì tải aggregate đầy đủ:
+If an endpoint needs only a few properties and a specific relationship, define a projection instead of loading the full aggregate:
 
 ```java
 public interface PersonCard {
@@ -469,7 +469,7 @@ public interface PersonCard {
 }
 ```
 
-Repository có thể trả projection:
+The repository can return the projection:
 
 ```java
 import java.util.List;
@@ -477,15 +477,15 @@ import java.util.List;
 List<PersonCard> findByTenantId(String tenantId);
 ```
 
-Đây là method bổ sung vào `PersonRepository` đã khai báo ở phần 8, không phải một repository thứ hai cùng tên.
+This is an additional method on the `PersonRepository` declared in section 8, not a second repository with the same name.
 
-Projection giới hạn property và relationship mà SDN cần hydrate theo hợp đồng đọc. Nó phù hợp với màn hình hoặc API có cấu trúc ổn định. Với graph traversal tùy biến theo depth và fan-out, custom Cypher thường dễ đặt giới hạn hơn.
+Projections bound the properties and relationships SDN hydrates to match the read contract. They fit screens or APIs with fixed structure. For variable graph traversals parameterized by depth and fan-out, custom Cypher is usually easier to bound explicitly.
 
-## 14. Giới hạn query complexity trong GraphQL endpoint
+## 14. Limiting Query Complexity in GraphQL Endpoints
 
-Nếu graph được trả qua GraphQL, ngoài giới hạn depth của graph database còn phải giới hạn độ sâu và độ phức tạp của chính GraphQL selection set.
+When returning graphs over GraphQL, in addition to database-level depth bounds, you must bound the depth and complexity of the GraphQL selection set itself.
 
-Ví dụ client có thể yêu cầu:
+For example, a client can request:
 
 ```graphql
 query {
@@ -502,63 +502,63 @@ query {
 }
 ```
 
-Ngay cả khi từng resolver có pagination, nhiều tầng nested field vẫn có thể tạo lượng truy vấn lớn. GraphQL endpoint nên áp dụng:
+Even when each resolver supports pagination, multiple levels of nested fields can trigger massive query fan-out. GraphQL endpoints should enforce:
 
 - Maximum query depth.
-- Query complexity/cost limit có trọng số cho field collection.
-- Maximum page size cho mọi connection/list field.
-- Resolver batching hoặc DataLoader để tránh N+1 query.
-- Timeout, rate limit và giới hạn concurrency.
-- Authorization trong từng resolver và database query, không chỉ ở root resolver.
+- Query complexity/cost limits weighted by collection fields.
+- Maximum page size on every connection/list field.
+- Resolver batching or DataLoader to prevent N+1 queries.
+- Timeouts, rate limits, and concurrency caps.
+- Authorization inside every resolver and database query, not only the root resolver.
 
-Các API GraphQL library có cơ chế instrumentation/validation riêng; cấu hình cụ thể phụ thuộc phiên bản thư viện. Dù dùng REST hay GraphQL, giới hạn traversal và quyền truy cập ở Cypher vẫn cần được áp dụng.
+GraphQL libraries provide their own instrumentation/validation mechanisms; exact configuration depends on the library version. Whether using REST or GraphQL, traversal bounds and authorization in Cypher must still be enforced.
 
-## 15. Timeout và hủy truy vấn
+## 15. Timeouts and Query Cancellation
 
-Một request có giới hạn depth vẫn có thể tốn thời gian nếu root node có degree rất lớn hoặc query plan không hiệu quả. Cần nhiều lớp bảo vệ thời gian:
+A depth-bounded request can still take a long time if a root node has very high degree or an inefficient query plan is chosen. Layer multiple time safeguards:
 
-1. Transaction timeout trong Spring transaction definition.
-2. Transaction/query timeout ở driver hoặc server nếu cấu hình triển khai hỗ trợ.
-3. HTTP request timeout ở reverse proxy/API gateway.
-4. Cancellation khi client ngắt kết nối, nếu stack web và driver hỗ trợ truyền cancellation tới thao tác database.
+1. Transaction timeout in the Spring transaction definition.
+2. Driver or server transaction/query timeout where supported by the deployment configuration.
+3. HTTP request timeout at the reverse proxy or API gateway.
+4. Cancellation when the client disconnects, if your web stack and driver propagate cancellation to the database operation.
 
-Không đặt timeout quá dài chỉ để tránh lỗi. Một endpoint graph nên có SLA rõ ràng và trả lỗi timeout phù hợp khi vượt ngân sách. Với query nặng, kiểm tra `EXPLAIN` và `PROFILE` để sửa nguyên nhân thay vì chỉ tăng timeout.
+Do not set overly long timeouts just to hide errors. A graph endpoint should have a clear SLA and return an appropriate timeout error when exceeding its budget. For heavy queries, inspect `EXPLAIN` and `PROFILE` to fix the root cause instead of merely raising timeouts.
 
-## 16. Rate limit và giới hạn concurrency
+## 16. Rate Limiting and Concurrency Limits
 
-Giới hạn mỗi request không đủ nếu một client có thể gửi hàng trăm request graph cùng lúc. Nên áp dụng rate limit theo user, API key hoặc tenant ở gateway/application layer.
+Per-request limits are insufficient if one client can fire hundreds of graph requests simultaneously. Apply rate limits by user, API key, or tenant at the gateway or application layer.
 
-Một chính sách minh họa:
+Illustrative policy:
 
-| Loại request | Chính sách ví dụ |
+| Request Type | Example Policy |
 |---|---|
-| Graph depth 0–1 | Quota cao hơn |
-| Graph depth 2–3 | Quota thấp hơn hoặc tính cost cao hơn |
-| Request có `maxPaths` lớn | Tính thêm vào request cost |
-| Tenant vượt concurrency limit | Trả `429 Too Many Requests` hoặc `503` theo chính sách |
-| Request lặp lại cùng tham số | Có thể dùng cache nếu dữ liệu và quyền truy cập cho phép |
+| Graph depth 0–1 | Higher quota |
+| Graph depth 2–3 | Lower quota or higher cost weight |
+| Request with large `maxPaths` | Adds extra weight to request cost |
+| Tenant exceeding concurrency limit | Return `429 Too Many Requests` or `503` per policy |
+| Repeated requests with identical parameters | Caching allowed if data and access rules permit |
 
-Không dùng một quota giống nhau cho request chỉ đọc một node và request mở rộng graph ba tầng. Có thể tính cost đơn giản từ `depth`, `maxPaths` và page size, sau đó dùng cost đó trong rate limiter.
+Do not assign the same quota to a single-node lookup and a three-hop graph expansion. You can compute a simple cost from `depth`, `maxPaths`, and page size, then feed that cost into the rate limiter.
 
-## 17. Cache response graph có điều kiện
+## 17. Conditional Caching of Graph Responses
 
-Cache có thể giảm tải cho các graph ít thay đổi, nhưng cần đưa quyền truy cập vào cache key. Nếu cache chỉ theo `personId`, người dùng tenant A có thể nhận response đã cache của tenant B.
+Caching reduces load for infrequently changing graphs, provided access rights are part of the cache key. If cached solely by `personId`, a user in tenant A could receive tenant B's cached response.
 
-Cache key nên bao gồm các yếu tố ảnh hưởng kết quả, ví dụ:
+Cache keys should include every factor affecting the output, such as:
 
-- Tenant và authorization scope.
+- Tenant and authorization scope.
 - Root ID.
 - Graph view/relationship allowlist.
-- Depth và maxPaths/page size.
-- Phiên bản dữ liệu hoặc cache invalidation token.
+- Depth and `maxPaths`/page size.
+- Data version or cache invalidation token.
 
-Không cache response chứa dữ liệu cá nhân nhạy cảm ở phạm vi dùng chung nếu chưa có chính sách phù hợp. Khi node hoặc relationship thay đổi, cần invalidation hoặc TTL ngắn đủ để chấp nhận độ trễ dữ liệu.
+Do not cache responses containing sensitive personal data in shared caches without an explicit policy. When nodes or relationships change, use proper invalidation or a short TTL matching acceptable staleness.
 
-## 18. Index và query plan cho root lookup
+## 18. Indexes and Query Plans for Root Lookup
 
-Graph traversal thường bắt đầu từ một root node. Hãy bảo đảm điều kiện tìm root dùng ID hoặc property có index/constraint phù hợp.
+Graph traversals normally start from a root node. Ensure the root lookup condition uses an ID or property backed by an appropriate index or constraint.
 
-Ví dụ constraint cho `personId`:
+Example constraint for `personId`:
 
 ```cypher
 CREATE CONSTRAINT person_id_unique IF NOT EXISTS
@@ -566,75 +566,75 @@ FOR (p:Person)
 REQUIRE p.personId IS UNIQUE;
 ```
 
-Constraint giúp tìm root theo `personId` và bảo vệ uniqueness. Nếu tenant lookup là một điều kiện thường xuyên khác, hãy đánh giá index phù hợp với truy vấn thực tế; không tạo index tùy tiện cho mọi property.
+Constraints speed up root lookup by `personId` and enforce uniqueness. If tenant lookup is another frequent predicate, evaluate an appropriate index based on real queries; avoid creating indexes indiscriminately on every property.
 
-Dùng `PROFILE` với dữ liệu gần production để xem:
+Run `PROFILE` on production-like data to check:
 
-- Root lookup có dùng index/constraint seek không.
-- Số row trung gian sau mỗi relationship expansion.
-- Số DB hits và thời gian từng operator.
-- Query có tạo Cartesian product hoặc lặp path không cần thiết.
-- `LIMIT` được áp dụng ở giai đoạn nào của execution plan.
+- Whether root lookup uses an index/constraint seek.
+- Intermediate row counts after each relationship expansion.
+- DB hits and elapsed time per operator.
+- Whether the query produces Cartesian products or redundant path traversals.
+- At which stage of the execution plan `LIMIT` is applied.
 
-`LIMIT` trong Cypher là một giới hạn kết quả, không bảo đảm mọi operator phía trước chỉ làm việc với số lượng tương ứng. Hãy kiểm tra plan và kiểm soát fan-out bằng pattern, filter và query design.
+In Cypher, `LIMIT` caps output rows—it does not guarantee upstream operators only process that many items. Inspect plans and control fan-out via patterns, filters, and query design.
 
-## 19. Kiểm thử giới hạn và quyền truy cập
+## 19. Testing Limits and Access Controls
 
-Integration test nên xác nhận endpoint từ chối request vượt giới hạn và không trả dữ liệu ngoài phạm vi quyền.
+Integration tests should verify that endpoints reject out-of-bounds requests and never return data outside authorized scopes.
 
-Các trường hợp nên kiểm tra:
+Cases to test:
 
-1. `depth = 0` chỉ trả root node.
-2. `depth = 1` không trả node ở tầng thứ hai.
-3. `depth` lớn hơn `MAX_DEPTH` bị từ chối trước khi truy vấn.
-4. `maxPaths` lớn hơn `MAX_PATHS` bị từ chối.
-5. Một root có nhiều path không làm response vượt giới hạn node/edge đã đặt.
-6. Path đi qua node thuộc tenant khác không xuất hiện trong response.
-7. Root ID thuộc tenant khác trả not-found hoặc kết quả không tiết lộ sự tồn tại.
-8. Property nhạy cảm không xuất hiện trong DTO/JSON.
-9. Request timeout và rate limit được xử lý theo hợp đồng API.
-10. Query plan với dữ liệu lớn không tạo số row trung gian vượt ngân sách vận hành.
-11. GraphQL selection set quá sâu hoặc quá phức tạp bị từ chối trước khi resolver thực thi.
-12. Cache không trả dữ liệu giữa các tenant hoặc authorization scope khác nhau.
+1. `depth = 0` returns only the root node.
+2. `depth = 1` does not return second-hop nodes.
+3. `depth` greater than `MAX_DEPTH` is rejected before querying.
+4. `maxPaths` greater than `MAX_PATHS` is rejected.
+5. A root with many paths does not cause the response to exceed configured node/edge limits.
+6. Paths traversing nodes belonging to another tenant do not appear in the response.
+7. A root ID belonging to another tenant returns not-found or a response that does not reveal existence.
+8. Sensitive properties never appear in DTO/JSON output.
+9. Request timeouts and rate limits behave according to the API contract.
+10. Query plans on large data do not generate intermediate row counts exceeding operational budgets.
+11. Overly deep or complex GraphQL selection sets are rejected before resolvers run.
+12. Caches never serve data across tenants or differing authorization scopes.
 
-Không chỉ kiểm tra status code. Hãy kiểm tra số node, edge, property trả về và log query để xác nhận database cũng được giới hạn.
+Do not check status codes alone. Inspect returned node, edge, and property counts, and verify query logs to confirm the database itself was bounded.
 
-## 20. Lỗi thường gặp
+## 20. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| Request nhỏ nhưng query chạy rất lâu | Variable-length path không giới hạn hoặc fan-out lớn | Đặt depth cứng, relationship allowlist và timeout. |
-| Response JSON quá lớn | Trả entity graph đầy đủ hoặc page size không giới hạn | Dùng DTO/projection, giới hạn node/edge và page size. |
-| Client gửi `depth=1000` | Không validate tham số ở controller | Áp dụng `@Min`/`@Max` và giới hạn cứng trong Cypher. |
-| Node tenant khác xuất hiện trong graph | Chỉ kiểm tra quyền ở root | Kiểm tra tenant/ACL trên mọi node và relationship trong path. |
-| Query vẫn tốn CPU dù response có `LIMIT` | Database phải mở rộng nhiều candidate path trước khi giới hạn kết quả | Giảm depth/fan-out, lọc sớm, kiểm tra `PROFILE`. |
-| Có thể truyền relationship type tùy ý | Nối chuỗi request vào Cypher | Dùng enum/allowlist và query cố định. |
-| Nhiều request graph đồng thời làm nghẽn DB | Chỉ giới hạn mỗi request, không có quota tổng | Thêm rate limit và concurrency limit theo user/tenant. |
-| Cache trả nhầm dữ liệu tenant | Cache key thiếu tenant hoặc authorization scope | Đưa tenant/scope và tham số graph vào cache key. |
-| Dùng `@Depth` nhưng không giới hạn query | Nhầm API Neo4j-OGM cũ với SDN hiện đại | Dùng projection, aggregate boundary và Cypher bounded traversal. |
+| Small request causes a very slow query | Unbounded variable-length path or high fan-out | Set hard depth bounds, relationship allowlists, and timeouts. |
+| Oversized JSON response | Returning full entity graphs or unbounded page sizes | Use DTOs/projections, bound nodes/edges and page size. |
+| Client sends `depth=1000` | Missing controller parameter validation | Enforce `@Min`/`@Max` and hard upper bounds in Cypher. |
+| Foreign tenant nodes appear in graph | Permissions checked only at the root | Enforce tenant/ACL checks on every node and relationship in the path. |
+| Query burns CPU despite `LIMIT` | Database explores many candidate paths before limiting | Reduce depth/fan-out, filter early, and inspect `PROFILE`. |
+| Arbitrary relationship types can be passed | Concatenating request strings into Cypher | Use enums/allowlists and fixed queries. |
+| Concurrent graph requests stall the DB | Only per-request bounds, no aggregate quota | Add per-user/tenant rate limits and concurrency caps. |
+| Cache returns wrong tenant's data | Cache key omits tenant or authorization scope | Include tenant/scope and graph parameters in the cache key. |
+| Using `@Depth` without bounding the query | Confusing legacy Neo4j-OGM APIs with modern SDN | Use projections, aggregate boundaries, and Cypher bounded traversal. |
 
-## 21. Quy trình bảo vệ endpoint graph
+## 21. Workflow for Securing Graph Endpoints
 
-1. Xác định graph view và property cần trả về cho từng endpoint.
-2. Đặt giới hạn cứng cho depth, paths, nodes, edges và page size.
-3. Validate tham số ở controller trước khi gọi service.
-4. Lấy tenant/authorization scope từ principal đã xác thực, không nhận từ client.
-5. Giới hạn relationship type, label và filter bằng allowlist.
-6. Dùng Cypher có upper bound cố định, filter quyền trên mọi node trong path và `LIMIT` số path.
-7. Ánh xạ DTO nhỏ; loại trùng node/edge và xác nhận response không vượt ngân sách.
-8. Đặt transaction/query timeout và HTTP timeout phù hợp.
-9. Áp dụng rate limit/concurrency limit theo user hoặc tenant.
-10. Kiểm tra index và execution plan bằng `PROFILE` với dữ liệu đủ lớn.
-11. Nếu dùng GraphQL, thêm query depth/complexity limit và pagination cho từng list field.
-12. Kiểm thử boundary, tenant isolation, response size, timeout, rate limit và cache isolation.
+1. Define the graph view and properties returned for each endpoint.
+2. Set hard limits for depth, paths, nodes, edges, and page size.
+3. Validate parameters at the controller before calling the service.
+4. Obtain tenant/authorization scope from the authenticated principal, never from the client.
+5. Restrict relationship types, labels, and filters via allowlists.
+6. Use Cypher with fixed upper bounds, per-node path authorization filters, and path `LIMIT`.
+7. Map to compact DTOs; deduplicate nodes/edges and verify responses stay within budget.
+8. Configure appropriate transaction/query timeouts and HTTP timeouts.
+9. Enforce per-user or per-tenant rate limits and concurrency caps.
+10. Verify indexes and execution plans using `PROFILE` on sufficiently large datasets.
+11. If using GraphQL, add query depth/complexity limits and pagination on every list field.
+12. Test boundaries, tenant isolation, response sizes, timeouts, rate limits, and cache isolation.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-Endpoint trả graph cần giới hạn dữ liệu từ lúc nhận request tới khi truy vấn và tạo response. Hãy validate depth/page size, đặt upper bound cố định trong Cypher, giới hạn số path và số node/edge, dùng DTO/projection để chỉ trả property cần thiết, đồng thời kiểm tra quyền trên mọi node của đường đi. Không cho client tự gửi label, relationship type hoặc Cypher fragment.
+Graph-returning endpoints must bound data from request intake through query execution and response assembly. Validate depth and page size, enforce fixed upper bounds in Cypher, cap path and node/edge counts, use DTOs/projections to return only required properties, and verify access permissions on every node along the path. Never allow clients to supply labels, relationship types, or Cypher fragments.
 
-`LIMIT` chỉ giới hạn số kết quả, không bảo đảm toàn bộ traversal phía trước rẻ; hãy kết hợp depth nhỏ, fan-out có kiểm soát, root index, timeout và `PROFILE`. Rate limit, concurrency limit và cache key có tenant scope bảo vệ hệ thống trước nhiều request nặng. Nếu dùng GraphQL, cần thêm giới hạn query depth/complexity ở tầng GraphQL. Các lớp kiểm soát này giúp endpoint giữ response nhỏ, không lộ graph ngoài quyền và duy trì hiệu năng ổn định khi dữ liệu tăng.
+`LIMIT` only caps returned results and does not guarantee cheap upstream traversal; combine shallow depth, controlled fan-out, root indexes, timeouts, and `PROFILE`. Rate limits, concurrency caps, and tenant-scoped cache keys protect the system against heavy concurrent traffic. If using GraphQL, add query depth/complexity limits at the GraphQL layer as well. Together, these controls keep responses small, prevent unauthorized graph exposure, and sustain stable performance as data grows.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Projections](https://docs.spring.io/spring-data/neo4j/reference/projections/sdn-projections.html)
 - [Spring Data Neo4j – Custom Queries](https://docs.spring.io/spring-data/neo4j/reference/appendix/custom-queries.html)

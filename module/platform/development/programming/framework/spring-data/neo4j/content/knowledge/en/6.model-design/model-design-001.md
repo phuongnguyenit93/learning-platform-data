@@ -1,98 +1,98 @@
-# Từ câu hỏi nghiệp vụ đến node, relationship và property
+# From Business Questions to Nodes, Relationships, and Properties
 
-Thiết kế mô hình Neo4j nên bắt đầu từ những câu hỏi mà ứng dụng cần trả lời, sau đó mới quyết định dữ liệu nào là node, dữ liệu nào là relationship và dữ liệu nào chỉ cần lưu thành property. Cách làm này giúp đồ thị phản ánh đúng nghiệp vụ, đồng thời tạo ra các đường đi tự nhiên cho truy vấn Cypher và ánh xạ entity bằng Spring Data Neo4j (SDN).
+Neo4j model design should start from the questions the application needs to answer, and only then decide which data becomes a node, which data becomes a relationship, and which data only needs to be stored as a property. This approach helps the graph accurately reflect the business domain, while creating natural paths for Cypher queries and entity mapping with Spring Data Neo4j (SDN).
 
-Trong một tầng dữ liệu đồ thị dùng SDN, node thường được ánh xạ thành lớp `@Node`, relationship được mô tả bằng `@Relationship` hoặc lớp `@RelationshipProperties`, còn các giá trị đơn giản được ánh xạ thành property. Mỗi lựa chọn ảnh hưởng đến cách lưu dữ liệu, cách truy vấn, ranh giới transaction và khả năng thay đổi mô hình về sau.
+In a graph data layer using SDN, nodes are typically mapped to `@Node` classes, relationships are described using `@Relationship` or `@RelationshipProperties` classes, and simple values are mapped as properties. Each choice affects how data is stored, how it is queried, transaction boundaries, and how easily the model can evolve later.
 
-## 1. Bắt đầu bằng câu hỏi nghiệp vụ
+## 1. Start with business questions
 
-Giả sử xây dựng hệ thống bán hàng. Thay vì bắt đầu bằng danh sách bảng hoặc lớp Java, hãy ghi lại những câu hỏi cụ thể mà người dùng và nghiệp vụ cần trả lời:
+Suppose you are building a sales system. Instead of starting with a list of tables or Java classes, write down the specific questions users and the business need answered:
 
-- Một khách hàng đã đặt những đơn hàng nào?
-- Đơn hàng gồm những sản phẩm nào và mỗi sản phẩm có số lượng bao nhiêu?
-- Sản phẩm nào thường được mua cùng nhau?
-- Doanh thu theo sản phẩm trong một khoảng thời gian là bao nhiêu?
-- Những khách hàng nào đã mua một sản phẩm thuộc cùng danh mục với sản phẩm X?
+- Which orders has a customer placed?
+- Which products are in an order, and what is the quantity of each product?
+- Which products are frequently bought together?
+- What is the revenue per product over a given time period?
+- Which customers have bought a product in the same category as product X?
 
-Các câu hỏi này hé lộ những đường đi cần có trong đồ thị. Ví dụ, để trả lời câu hỏi về sản phẩm trong đơn hàng, ứng dụng cần đi từ `Customer` qua `Order` đến `Product`. Số lượng và đơn giá thuộc về lần xuất hiện của sản phẩm trong một đơn hàng, vì vậy chúng mô tả mối liên kết giữa `Order` và `Product`.
+These questions reveal the paths needed in the graph. For example, to answer the question about products in an order, the application needs to traverse from `Customer` through `Order` to `Product`. Quantity and unit price belong to a product's occurrence in a specific order, so they describe the link between `Order` and `Product`.
 
-Nên phân loại câu hỏi theo ba nhóm:
+You should classify questions into three groups:
 
-| Nhóm câu hỏi | Điều cần tìm trong mô hình |
+| Question group | What to look for in the model |
 | --- | --- |
-| Tìm một đối tượng theo định danh hoặc thuộc tính | Node và property dùng để nhận diện, lọc |
-| Tìm mối liên hệ giữa các đối tượng | Relationship, type và direction |
-| Tìm thông tin chỉ có ý nghĩa trong một mối liên hệ | Property của relationship |
+| Find an object by identifier or attribute | Node and properties used for identification and filtering |
+| Find connections between objects | Relationship, type, and direction |
+| Find information meaningful only within a connection | Relationship properties |
 
-Hãy ưu tiên các truy vấn quan trọng, thường xuyên và có yêu cầu hiệu năng rõ ràng. Một mô hình tốt phải biểu diễn được nghiệp vụ, nhưng cũng phải giúp các truy vấn chính đi qua số bước hợp lý và không cần quét dữ liệu không liên quan.
+Prioritize queries that are important, frequent, and have clear performance requirements. A good model must represent the business domain, while also allowing key queries to traverse a reasonable number of hops without scanning unrelated data.
 
-## 2. Quyết định điều gì trở thành node
+## 2. Decide what becomes a node
 
-Một khái niệm nghiệp vụ thường phù hợp làm node khi nó có định danh riêng, có vòng đời hoặc trạng thái riêng, được nhiều đối tượng khác tham chiếu, hoặc cần kết nối với nhiều loại đối tượng khác.
+A business concept is usually a good fit for a node when it has its own identifier, has its own lifecycle or state, is referenced by many other objects, or needs to connect with multiple types of objects.
 
-Trong ví dụ bán hàng:
+In the sales example:
 
-- `Customer` có mã khách hàng, thông tin liên hệ và lịch sử hoạt động riêng.
-- `Order` có mã đơn, thời điểm đặt, trạng thái và vòng đời xử lý riêng.
-- `Product` có SKU, tên, giá niêm yết và có thể xuất hiện trong nhiều đơn hàng.
+- `Customer` has a customer ID, contact details, and its own activity history.
+- `Order` has an order number, placement timestamp, status, and its own processing lifecycle.
+- `Product` has an SKU, name, list price, and can appear in many orders.
 
-Ba khái niệm này nên là ba loại node. Chúng có danh tính độc lập và có thể được truy vấn hoặc liên kết từ nhiều ngữ cảnh khác nhau.
+These three concepts should be three node types. They have independent identities and can be queried or linked from many different contexts.
 
-Ngược lại, không phải mọi danh từ trong yêu cầu đều cần một node. Một `phoneNumber` đơn giản có thể là property của `Customer` nếu nó chỉ là giá trị liên hệ. Một `quantity` không phải đối tượng độc lập; nó là thuộc tính của một dòng sản phẩm trong đơn hàng.
+Conversely, not every noun in the requirements needs a node. A simple `phoneNumber` can be a property on `Customer` if it is just a contact value. A `quantity` is not an independent object; it is an attribute of a product line item in an order.
 
-Một cách kiểm tra hữu ích là đặt các câu hỏi:
+A helpful check is to ask these questions:
 
-1. Khái niệm này có cần ID riêng hay cần được tham chiếu từ nhiều nơi không?
-2. Nó có trạng thái hoặc vòng đời độc lập không?
-3. Nó có tham gia vào nhiều loại quan hệ hoặc nhiều truy vấn đường đi không?
-4. Nếu xóa hoặc thay đổi nó, có cần xử lý một đối tượng nghiệp vụ riêng không?
+1. Does this concept need its own ID or need to be referenced from multiple places?
+2. Does it have an independent state or lifecycle?
+3. Does it participate in multiple types of relationships or multiple path queries?
+4. When deleting or modifying it, do you need to handle it as a separate business object?
 
-Nếu phần lớn câu trả lời là có, node có thể là lựa chọn phù hợp. Nếu không, property hoặc relationship property thường đơn giản hơn. Đây là nguyên tắc định hướng, không phải quy tắc cứng: quyết định cuối cùng vẫn phải dựa trên ngữ nghĩa và truy vấn thực tế.
+If most of the answers are yes, a node is likely the right choice. Otherwise, a property or relationship property is usually simpler. These are guiding principles, not rigid rules: the final decision should still be based on semantics and actual queries.
 
-## 3. Dùng relationship để mô tả sự kết nối
+## 3. Use relationships to describe connections
 
-Relationship biểu diễn một sự kiện hoặc liên kết có ý nghĩa giữa hai node. Ví dụ:
+A relationship represents a meaningful event or link between two nodes. For example:
 
 ```cypher
 (:Customer)-[:PLACED]->(:Order)
 (:Order)-[:CONTAINS]->(:Product)
 ```
 
-`PLACED` diễn đạt khách hàng đã đặt đơn hàng; `CONTAINS` diễn đạt đơn hàng có sản phẩm. Relationship có type và direction. Hướng đi nên thống nhất theo cách diễn đạt nghiệp vụ, để đường đi trong Cypher dễ đọc và ít gây nhầm lẫn.
+`PLACED` expresses that a customer placed an order; `CONTAINS` expresses that an order contains a product. Relationships have a type and a direction. The direction should be consistent with how the business expresses it, so paths in Cypher are easy to read and less error-prone.
 
-Neo4j lưu relationship có hướng. Khi truy vấn, Cypher có thể khớp theo hướng đã chỉ định hoặc dùng mẫu không chỉ định hướng nếu nghiệp vụ chỉ cần biết có kết nối. Tuy nhiên, khi thiết kế schema và ánh xạ SDN, vẫn nên chọn một hướng chuẩn. Không tạo hai relationship ngược chiều chỉ để thuận tiện cho hai cách truy vấn; có thể duyệt cùng relationship theo chiều ngược lại trong Cypher.
+Neo4j stores directed relationships. When querying, Cypher can match along the specified direction or use an undirected pattern if the business only cares whether a connection exists. However, when designing the schema and SDN mapping, you should still pick one canonical direction. Do not create two opposite-direction relationships merely for the convenience of two query patterns; you can traverse the same relationship in reverse in Cypher.
 
-Các câu hỏi giúp quyết định có cần relationship riêng:
+Questions that help decide whether a separate relationship is needed:
 
-- Hai đối tượng có liên hệ nghiệp vụ trực tiếp không?
-- Liên hệ đó có tên và ý nghĩa riêng không, ví dụ `PLACED`, `MANAGES`, `BELONGS_TO`?
-- Ứng dụng có cần duyệt qua liên hệ đó để tìm đối tượng liên quan không?
-- Liên hệ có thể mang dữ liệu riêng như thời điểm bắt đầu, vai trò, số lượng hoặc điểm đánh giá không?
+- Do the two objects have a direct business association?
+- Does that association have its own name and meaning, such as `PLACED`, `MANAGES`, or `BELONGS_TO`?
+- Does the application need to traverse through that association to find related objects?
+- Can the association carry its own data, such as a start time, role, quantity, or rating?
 
-Đặt tên relationship theo hành động hoặc ý nghĩa nghiệp vụ, thường dùng dạng chữ hoa có dấu gạch dưới như `PLACED`, `REPORTS_TO`, `CONTAINS`. Duy trì cùng một quy ước trong toàn bộ graph để truy vấn và mã Java dễ đọc.
+Name relationships after actions or business meanings, typically using uppercase with underscores such as `PLACED`, `REPORTS_TO`, and `CONTAINS`. Maintain the same convention across the entire graph so queries and Java code remain readable.
 
-## 4. Dùng property cho dữ liệu mô tả
+## 4. Use properties for descriptive data
 
-Property là giá trị mô tả node hoặc relationship. Một property phù hợp khi giá trị không cần danh tính độc lập và không cần được duyệt như một đối tượng trong đồ thị.
+A property is a value that describes a node or relationship. A property is appropriate when the value does not need an independent identity and does not need to be traversed as an object in the graph.
 
-Ví dụ, node `Product` có thể lưu `sku`, `name`, `brand`, `active` và `listPrice`. Node `Order` có thể lưu `orderNumber`, `placedAt` và `status`. Những dữ liệu này mô tả chính đối tượng đó.
+For example, a `Product` node can store `sku`, `name`, `brand`, `active`, and `listPrice`. An `Order` node can store `orderNumber`, `placedAt`, and `status`. This data describes the object itself.
 
 ```cypher
 CREATE (p:Product {
     sku: "KB-204",
-    name: "Bàn phím cơ",
+    name: "Mechanical Keyboard",
     brand: "KeyWorks",
     active: true
 })
 ```
 
-Không nên tạo node chỉ để chứa một giá trị đơn giản như `name`, `status` hoặc `createdAt` nếu giá trị đó không có vòng đời, định danh hay quan hệ độc lập. Việc tạo quá nhiều node nhỏ khiến truy vấn phải đi qua nhiều relationship mà không tăng thêm ý nghĩa của mô hình.
+Avoid creating a node just to hold a simple value like `name`, `status`, or `createdAt` if that value has no independent lifecycle, identifier, or relationships. Creating too many tiny nodes forces queries to traverse many relationships without adding semantic value to the model.
 
-Tuy nhiên, một giá trị có thể bắt đầu là property rồi trở thành node khi yêu cầu nghiệp vụ thay đổi. Ví dụ, `Category` chỉ là chuỗi trong phiên bản đầu, nhưng khi cần phân cấp danh mục, mô tả riêng, người quản lý và quan hệ giữa các danh mục, nó trở thành một node phù hợp hơn.
+However, a value can start as a property and later become a node when business requirements evolve. For example, `Category` may just be a string in the initial version, but once you need category hierarchies, dedicated descriptions, owners, and relationships between categories, it becomes a better fit as a node.
 
-## 5. Khi nào dữ liệu thuộc về relationship?
+## 5. When does data belong to a relationship?
 
-Một câu hỏi quan trọng là dữ liệu mô tả node nào, hay mô tả chính mối quan hệ giữa hai node. Với đơn hàng, `quantity` và `unitPrice` không phải thuộc tính cố định của `Product`: cùng một sản phẩm có thể có số lượng và giá bán khác nhau trong các đơn hàng khác nhau. Vì vậy, chúng thuộc về relationship `CONTAINS` giữa `Order` và `Product`.
+A key question is whether a piece of data describes a node or describes the relationship itself between two nodes. For orders, `quantity` and `unitPrice` are not fixed attributes of `Product`: the same product can have different quantities and selling prices across different orders. Therefore, they belong to the `CONTAINS` relationship between `Order` and `Product`.
 
 ```cypher
 MATCH (o:Order {orderNumber: "SO-1008"})
@@ -103,17 +103,17 @@ CREATE (o)-[:CONTAINS {
 }]->(p)
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `Order` và `Product` là node vì mỗi đối tượng có định danh và vòng đời riêng.
-- `CONTAINS` là relationship vì nó mô tả sản phẩm xuất hiện trong một đơn hàng.
-- `quantity` và `unitPrice` là relationship properties vì chúng phụ thuộc vào lần xuất hiện đó.
+- `Order` and `Product` are nodes because each object has its own identifier and lifecycle.
+- `CONTAINS` is a relationship because it describes a product appearing in an order.
+- `quantity` and `unitPrice` are relationship properties because they depend on that specific occurrence.
 
-Nếu đưa `quantity` lên node `Product`, số lượng của một đơn hàng sẽ bị nhầm với một thuộc tính toàn cục của sản phẩm. Nếu đưa `unitPrice` lên node `Product`, lịch sử giá tại thời điểm đặt hàng cũng bị mất ý nghĩa. Mô hình hóa đúng vị trí dữ liệu giúp tránh các lỗi ngữ nghĩa này.
+If you place `quantity` on the `Product` node, the quantity for one order gets confused with a global product attribute. If you place `unitPrice` on the `Product` node, the price history at the time of ordering also loses its meaning. Modeling data in the right place prevents these semantic bugs.
 
-### Ánh xạ relationship properties trong SDN
+### Mapping relationship properties in SDN
 
-SDN hỗ trợ lớp `@RelationshipProperties` để ánh xạ relationship có thuộc tính. `@TargetNode` chỉ node ở đầu kia của relationship; `@RelationshipId` có thể dùng để lưu định danh relationship do Neo4j quản lý.
+SDN supports `@RelationshipProperties` classes to map relationships with attributes. `@TargetNode` points to the node at the other end of the relationship; `@RelationshipId` can be used to store the Neo4j-managed relationship identifier.
 
 ```java
 import java.math.BigDecimal;
@@ -137,7 +137,7 @@ public class OrderItem {
 }
 ```
 
-Node `PurchaseOrder` khai báo collection của các relationship properties:
+The `PurchaseOrder` node declares a collection of relationship properties:
 
 ```java
 import java.util.List;
@@ -159,13 +159,13 @@ public class PurchaseOrder {
 }
 ```
 
-`OrderItem` không phải node entity. Nó là lớp mô tả relationship `CONTAINS`, gồm sản phẩm đích, số lượng và đơn giá tại thời điểm đặt. Với mô hình này, mỗi dòng trong `items` tương ứng một relationship từ đơn hàng đến sản phẩm.
+`OrderItem` is not a node entity. It is a class describing the `CONTAINS` relationship, containing the target product, quantity, and unit price at order time. With this model, each entry in `items` corresponds to one relationship from the order to the product.
 
-Nếu dòng đơn hàng cần có định danh nghiệp vụ riêng, được tham chiếu từ nhiều nơi, có trạng thái xử lý riêng hoặc có nhiều quan hệ riêng, hãy cân nhắc mô hình nó thành node `OrderLine`. Khi đó, đường đi có thể là `Order -[:HAS_LINE]-> OrderLine -[:FOR_PRODUCT]-> Product`. Không nên tạo node trung gian chỉ để thay thế một relationship property đơn giản.
+If an order line needs its own business identifier, needs to be referenced from multiple places, has its own processing state, or has multiple separate relationships, consider modeling it as an `OrderLine` node. Then the path can be `Order -[:HAS_LINE]-> OrderLine -[:FOR_PRODUCT]-> Product`. Do not create an intermediate node just to replace a simple relationship property.
 
-## 6. Ghép các thành phần thành mô hình đồ thị
+## 6. Combining the parts into a graph model
 
-Từ các quyết định trên, mô hình bán hàng có thể biểu diễn như sau:
+From the decisions above, the sales model can be represented as follows:
 
 ```mermaid
 flowchart LR
@@ -173,15 +173,15 @@ flowchart LR
     O -->|CONTAINS quantity, unitPrice| P[Product]
 ```
 
-| Thành phần | Loại | Dữ liệu tiêu biểu |
+| Element | Kind | Typical data |
 | --- | --- | --- |
 | `Customer` | Node | `customerId`, `name`, `email` |
 | `Order` | Node | `orderNumber`, `placedAt`, `status` |
 | `Product` | Node | `sku`, `name`, `listPrice` |
-| `PLACED` | Relationship | Có thể có `channel` hoặc `source` nếu chúng mô tả lần đặt hàng |
+| `PLACED` | Relationship | May include `channel` or `source` if they describe the order placement event |
 | `CONTAINS` | Relationship | `quantity`, `unitPrice` |
 
-Ví dụ truy vấn tìm các sản phẩm trong đơn hàng của một khách hàng:
+Example query to find products in a customer's orders:
 
 ```cypher
 MATCH (c:Customer {customerId: $customerId})
@@ -195,9 +195,9 @@ RETURN o.orderNumber AS orderNumber,
 ORDER BY orderNumber, sku
 ```
 
-Truy vấn thể hiện trực tiếp câu hỏi nghiệp vụ: bắt đầu từ khách hàng, đi theo các đơn đã đặt, rồi lấy sản phẩm và dữ liệu của từng dòng hàng. Tham số `$customerId` tách dữ liệu đầu vào khỏi câu Cypher.
+The query directly expresses the business question: start from the customer, follow the placed orders, and retrieve the product and line-item data. The `$customerId` parameter separates input data from the Cypher statement.
 
-Ví dụ tính doanh thu theo SKU trong một khoảng thời gian:
+Example calculating revenue by SKU within a time range:
 
 ```cypher
 MATCH (:Customer)-[:PLACED]->(o:Order)
@@ -208,13 +208,13 @@ RETURN p.sku AS sku,
 ORDER BY revenue DESC
 ```
 
-Khi một câu hỏi nghiệp vụ không thể diễn đạt bằng một đường đi dễ hiểu, hãy xem lại mô hình: có thiếu node trung gian, thiếu relationship hoặc đặt property sai vị trí không? Ngược lại, nếu một câu hỏi đơn giản cần quá nhiều bước chỉ để lấy vài giá trị, có thể mô hình đang bị chia nhỏ quá mức.
+When a business question cannot be expressed as an understandable path, review the model: is an intermediate node missing, is a relationship missing, or is a property placed in the wrong location? Conversely, if a simple question requires too many hops just to fetch a few values, the model may be over-fragmented.
 
-## 7. Chọn định danh, ràng buộc và index
+## 7. Choosing identifiers, constraints, and indexes
 
-Node cần một cách nhận diện ổn định. Với dữ liệu nghiệp vụ, thường nên chọn business key như `customerId`, `orderNumber` hoặc `sku`. Business key giúp truy vấn và tích hợp hệ thống dễ hiểu hơn. Không dùng tên hiển thị hoặc email làm định danh nếu chúng có thể thay đổi hoặc không được bảo đảm duy nhất.
+Nodes need a stable way to be identified. For business data, it is usually best to choose a business key such as `customerId`, `orderNumber`, or `sku`. Business keys make queries and system integrations easier to understand. Do not use a display name or email as an identifier if it can change or is not guaranteed to be unique.
 
-Trong SDN, một business key có thể được đánh dấu bằng `@Id`:
+In SDN, a business key can be marked with `@Id`:
 
 ```java
 @Node("Customer")
@@ -227,7 +227,7 @@ public class Customer {
 }
 ```
 
-Định nghĩa `@Id` trong entity không thay thế constraint ở database. Hãy tạo uniqueness constraint cho business key để ngăn dữ liệu trùng khi có nhiều luồng ghi hoặc nhiều ứng dụng cùng truy cập Neo4j. Ví dụ với cú pháp Neo4j 5:
+Defining `@Id` on an entity does not replace a database constraint. Create a uniqueness constraint for the business key to prevent duplicate data when multiple write threads or multiple applications access Neo4j concurrently. Example using Neo4j 5 syntax:
 
 ```cypher
 CREATE CONSTRAINT customer_id_unique IF NOT EXISTS
@@ -235,33 +235,33 @@ FOR (c:Customer)
 REQUIRE c.customerId IS UNIQUE
 ```
 
-Tạo index cho các property thường xuyên được dùng để tìm node hoặc lọc kết quả, sau khi xem xét truy vấn thực tế. Không nên tạo index cho mọi property; index làm tăng chi phí lưu trữ và cập nhật. Với truy vấn quan trọng, dùng `EXPLAIN` hoặc `PROFILE` để kiểm tra kế hoạch thực thi và xác nhận index được sử dụng như mong đợi.
+Create indexes for properties frequently used to look up nodes or filter results, after examining actual queries. Avoid indexing every property; indexes increase storage and update overhead. For important queries, use `EXPLAIN` or `PROFILE` to inspect the execution plan and confirm that indexes are used as expected.
 
-## 8. Kiểm tra cardinality và các trường hợp biên
+## 8. Checking cardinality and edge cases
 
-Trước khi chốt mô hình, cần xác định số lượng liên kết hợp lệ trong nghiệp vụ:
+Before finalizing the model, determine the valid connection multiplicities in the business domain:
 
-- Một khách hàng có thể đặt nhiều đơn hàng; một đơn hàng thuộc về một khách hàng hay có thể có nhiều người mua chung?
-- Một đơn hàng có thể chứa nhiều sản phẩm; một sản phẩm có thể xuất hiện trong nhiều đơn hàng không?
-- Một sản phẩm có thể xuất hiện nhiều lần trong cùng đơn hàng dưới các dòng hàng khác nhau không?
-- Một nhân viên có thể báo cáo cho một quản lý hay nhiều quản lý theo từng giai đoạn?
+- A customer can place many orders; does an order belong to one customer, or can it have multiple co-buyers?
+- An order can contain many products; can a product appear in many orders?
+- Can the same product appear multiple times in the same order as separate line items?
+- Does an employee report to one manager or to multiple managers across different periods?
 
-Neo4j không áp đặt quan hệ một-nhiều hoặc nhiều-nhiều như một số cơ sở dữ liệu quan hệ. Mô hình và tầng nghiệp vụ phải bảo đảm các quy tắc cardinality cần thiết. Nếu nghiệp vụ yêu cầu một node chỉ có một relationship trong một ngữ cảnh, hãy kiểm tra điều đó trong service, transaction hoặc bằng các constraint phù hợp với schema.
+Neo4j does not enforce one-to-many or many-to-many relationships the way some relational databases do. The model and business layer must enforce the required cardinality rules. If the business requires a node to have only one relationship in a given context, enforce that in the service, transaction, or with schema-appropriate constraints.
 
-Hãy nghĩ cả trường hợp thiếu dữ liệu, dữ liệu trùng, node bị xóa, relationship hết hiệu lực và thay đổi trạng thái. Ví dụ, nếu một nhân viên chuyển bộ phận, nghiệp vụ cần lưu lịch sử chuyển đổi hay chỉ cần biết bộ phận hiện tại? Nếu cần lịch sử, relationship `WORKED_IN` có thể mang `startDate` và `endDate`; nếu chỉ cần trạng thái hiện tại, một relationship hiện hành có thể đủ.
+Consider missing data, duplicate data, deleted nodes, expired relationships, and state changes as well. For example, if an employee transfers departments, does the business need to retain transfer history or only know the current department? If history is needed, a `WORKED_IN` relationship can carry `startDate` and `endDate`; if only the current state is needed, a single current relationship may suffice.
 
-## 9. Ánh xạ mô hình vào Spring Data Neo4j
+## 9. Mapping the model into Spring Data Neo4j
 
-Sau khi mô hình đồ thị rõ ràng, ánh xạ sang SDN theo các nguyên tắc:
+Once the graph model is clear, map it to SDN following these principles:
 
-- Dùng `@Node` cho loại node và khai báo label ổn định.
-- Dùng `@Id` cho định danh entity; chọn business key hoặc chiến lược ID phù hợp với hệ thống.
-- Dùng `@Property` khi tên property trong Neo4j khác tên field Java.
-- Dùng `@Relationship` để khai báo type, direction và thuộc tính quan hệ cần thiết.
-- Dùng `@RelationshipProperties` cùng `@TargetNode` khi relationship có dữ liệu riêng.
-- Dùng repository cho thao tác entity thông thường; dùng `Neo4jClient` hoặc `@Query` khi truy vấn Cypher cần thể hiện rõ đường đi nghiệp vụ.
+- Use `@Node` for node types and declare stable labels.
+- Use `@Id` for the entity identifier; choose a business key or ID strategy that fits the system.
+- Use `@Property` when the Neo4j property name differs from the Java field name.
+- Use `@Relationship` to declare the type, direction, and required relationship attributes.
+- Use `@RelationshipProperties` with `@TargetNode` when a relationship carries its own data.
+- Use repositories for standard entity operations; use `Neo4jClient` or `@Query` when Cypher queries need to explicitly express business paths.
 
-Ví dụ về node khách hàng và relationship đặt đơn:
+Example of a customer node and order-placement relationship:
 
 ```java
 import java.util.Set;
@@ -283,33 +283,33 @@ public class Customer {
 }
 ```
 
-Đây là một góc nhìn hướng entity của cùng mô hình đồ thị. Khi thiết kế collection relationship, hãy cân nhắc số lượng liên kết có thể lớn và cách ứng dụng thực sự cần đọc chúng. Không nên tải một tập quan hệ khổng lồ nếu API chỉ cần một phần nhỏ; dùng truy vấn tùy chỉnh hoặc projection để lấy đúng dữ liệu cần thiết.
+This is an entity-oriented view of the same graph model. When designing relationship collections, consider whether the number of links could grow large and how the application actually needs to read them. Avoid loading a huge relationship set if the API only needs a small subset; use custom queries or projections to fetch only the necessary data.
 
-Các thao tác thay đổi nhiều node và relationship thuộc cùng một nghiệp vụ nên được đặt trong ranh giới transaction phù hợp, thường ở service Spring. Như vậy, nếu tạo đơn hàng, liên kết khách hàng và thêm các dòng sản phẩm thất bại giữa chừng, transaction có thể rollback toàn bộ thay đổi thay vì để lại đồ thị dở dang.
+Operations that modify multiple nodes and relationships belonging to the same business action should be placed within an appropriate transaction boundary, typically in a Spring service. That way, if creating an order, linking the customer, and adding product line items fails partway through, the transaction can roll back all changes instead of leaving an incomplete graph.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common design mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tạo node cho mọi thuộc tính | Đồ thị quá vụn, truy vấn phải đi qua nhiều bước vô ích | Giữ giá trị mô tả đơn giản thành property |
-| Đặt dữ liệu của mối quan hệ lên một node đầu mút | Dữ liệu bị dùng chung sai ngữ nghĩa, ví dụ giá bán của sản phẩm bị nhầm với giá trong từng đơn | Chuyển dữ liệu phụ thuộc liên kết thành relationship property |
-| Dùng property dạng chuỗi để lưu danh sách ID liên quan | Khó duyệt quan hệ, khó kiểm tra tính toàn vẹn và khó truy vấn theo đường đi | Biểu diễn liên kết bằng relationship thật |
-| Tạo hai relationship ngược chiều cho cùng một sự kiện | Dữ liệu trùng và phải đồng bộ hai phía | Chọn một hướng chuẩn, truy vấn theo hướng cần thiết |
-| Không có business key hoặc uniqueness constraint | Có thể sinh node trùng khi ghi đồng thời | Chọn định danh ổn định và tạo constraint |
-| Chỉ thiết kế theo cấu trúc Java hiện tại | Mô hình khó trả lời câu hỏi nghiệp vụ mới | Kiểm tra mô hình bằng các truy vấn quan trọng và trường hợp biên |
-| Tải toàn bộ neighborhood lớn cho mọi thao tác | Tốn bộ nhớ và thời gian, API trả dữ liệu thừa | Dùng query/projection có phạm vi rõ ràng |
+| Creating a node for every attribute | Overly fragmented graph; queries must traverse many unnecessary hops | Keep simple descriptive values as properties |
+| Placing relationship data on an endpoint node | Data is shared with wrong semantics, e.g., product list price confused with per-order price | Move link-dependent data to relationship properties |
+| Using a string property to store a list of related IDs | Hard to traverse relationships, hard to enforce integrity, and hard to run path queries | Represent links with real relationships |
+| Creating two opposite-direction relationships for the same event | Duplicate data that must be kept synchronized on both sides | Choose one canonical direction and query in the direction needed |
+| No business key or uniqueness constraint | Duplicate nodes can be created during concurrent writes | Choose a stable identifier and create a constraint |
+| Designing solely around the current Java class structure | Model struggles to answer new business questions | Validate the model against key queries and edge cases |
+| Loading an entire large neighborhood for every operation | Wastes memory and time; API returns excess data | Use scoped queries or projections |
 
-## 11. Quy trình thực hành
+## 11. Practical workflow
 
-Khi bắt đầu một tính năng mới, có thể đi theo trình tự sau:
+When starting a new feature, you can follow this sequence:
 
-1. Viết các câu hỏi nghiệp vụ cần trả lời, ưu tiên những câu hỏi thường xuyên và quan trọng.
-2. Xác định các khái niệm có định danh hoặc vòng đời riêng để tạo node.
-3. Xác định hành động hoặc liên kết có ý nghĩa giữa các node để tạo relationship và chọn hướng chuẩn.
-4. Phân loại dữ liệu còn lại: property của node hay property của relationship.
-5. Ghi lại cardinality, định danh, ràng buộc và các trường hợp thiếu hoặc trùng dữ liệu.
-6. Viết vài truy vấn Cypher đại diện cho các câu hỏi ban đầu để kiểm tra đường đi.
-7. Ánh xạ node và relationship vào SDN, rồi kiểm tra cách repository hoặc custom query trả dữ liệu.
-8. Đo truy vấn quan trọng bằng dữ liệu gần với thực tế; bổ sung index hoặc điều chỉnh mô hình khi có bằng chứng.
+1. Write down the business questions to answer, prioritizing frequent and critical ones.
+2. Identify concepts with their own identity or lifecycle to create nodes.
+3. Identify meaningful actions or links between nodes to create relationships and choose canonical directions.
+4. Classify the remaining data: node property or relationship property.
+5. Document cardinality, identifiers, constraints, and missing or duplicate data edge cases.
+6. Write a few representative Cypher queries for the initial questions to test the paths.
+7. Map nodes and relationships into SDN, then verify how repositories or custom queries return data.
+8. Measure critical queries with near-production data; add indexes or refine the model based on evidence.
 
-Mô hình đồ thị không cần hoàn hảo ngay từ đầu. Nó cần phản ánh đúng nghiệp vụ hiện tại, hỗ trợ truy vấn chính và có thể thay đổi có kiểm soát khi yêu cầu mới xuất hiện. Hãy để câu hỏi nghiệp vụ dẫn đường cho cấu trúc node, relationship và property; sau đó dùng Cypher và mapping của Spring Data Neo4j để xác minh mô hình đó trong ứng dụng.
+A graph model does not need to be perfect from day one. It needs to accurately reflect the current business domain, support key queries, and evolve in a controlled way as new requirements emerge. Let business questions guide the structure of nodes, relationships, and properties; then use Cypher and Spring Data Neo4j mapping to verify that model in the application.

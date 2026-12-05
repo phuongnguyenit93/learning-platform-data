@@ -1,16 +1,16 @@
-# Đo riêng thao tác theo partition key và truy vấn qua chỉ mục
+# Measuring Partition-Key Operations and Indexed Queries Separately
 
-Trong **Spring Data Cassandra**, một truy vấn chạy thành công hoặc trả đúng dữ liệu chưa đủ để kết luận nó có hiệu năng tốt. **Apache Cassandra** phân phối dữ liệu theo **partition key**; các thao tác định vị chính xác partition thường có đặc điểm chi phí khác với truy vấn dựa vào **secondary index**, đặc biệt khi chỉ mục phải tìm dữ liệu ở nhiều partition hoặc giá trị lọc có độ chọn lọc thấp.
+In **Spring Data Cassandra**, a query that runs without errors or returns the right data is not enough to conclude it has good performance. **Apache Cassandra** distributes data by **partition key**; operations that pinpoint an exact partition generally have a different cost profile from queries relying on a **secondary index**, especially when the index must search across many partitions or the filter value has low selectivity.
 
-Bài học thuộc chương **Hiệu năng** của module **SPRING_DATA_CASSANDRA**, tập trung vào cách **đo riêng hai read path**: truy cập bảng được thiết kế trực tiếp theo partition key và truy vấn sử dụng chỉ mục. Mục tiêu là xây dựng thí nghiệm có thể tái lập, đọc đúng các chỉ số latency/throughput/paging, và ra quyết định thiết kế bảng phù hợp với mô hình dữ liệu phân tán. Những ví dụ sử dụng **CQL**, **Java Driver / CqlSession**, đồng thời chỉ ra cách diễn giải kết quả khi đi qua **CassandraTemplate** hoặc **repository** của Spring Data.
+This lesson belongs to the **Performance** chapter of the **SPRING_DATA_CASSANDRA** module and focuses on **measuring the two read paths separately**: accessing a table designed directly around the partition key versus querying via an index. The goal is to build reproducible experiments, read latency/throughput/paging metrics accurately, and make table design decisions aligned with a distributed data model. The examples use **CQL** and **Java Driver / CqlSession**, while also showing how to interpret results when going through Spring Data's **CassandraTemplate** or **repositories**.
 
-## 1. Hai read path có gì khác nhau?
+## 1. How Do the Two Read Paths Differ?
 
-### 1.1. Đọc theo partition key
+### 1.1. Reading by Partition Key
 
-Cassandra dùng partition key để xác định token và những replica sở hữu dữ liệu. Khi câu truy vấn cung cấp đầy đủ khóa phân vùng, coordinator có thể định tuyến request tới các replica liên quan; clustering key tiếp tục xác định phạm vi và thứ tự dữ liệu **trong partition**.
+Cassandra uses the partition key to compute a token and identify the replicas that own the data. When a query provides the full partition key, the coordinator can route the request directly to the relevant replicas; clustering keys then define the range and ordering of data **within the partition**.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT event_id, occurred_at, payload
@@ -20,11 +20,11 @@ WHERE tenant_id = ?
   AND event_type = ?;
 ```
 
-Ở bảng ví dụ, ba cột trong điều kiện `WHERE` cùng cấu thành **composite partition key**. Truy vấn định vị một logical partition; chi phí còn tùy kích thước partition, tombstone, số hàng trả về, cache, consistency, page size và trạng thái cụm.
+In this example table, the three columns in the `WHERE` clause together form the **composite partition key**. The query targets a single logical partition; cost still depends on partition size, tombstones, row count returned, caches, consistency, page size, and cluster state.
 
-### 1.2. Đọc qua secondary index
+### 1.2. Reading via a Secondary Index
 
-Secondary index duy trì cấu trúc tra cứu bổ sung để tìm hàng theo một cột không nằm trong khóa chính của bảng. Chẳng hạn `event_type` là cột thường nhưng được lập chỉ mục trong bảng còn lại:
+A secondary index maintains an auxiliary lookup structure to find rows by a column outside the table's primary key. For instance, `event_type` is a regular column that is indexed on another table:
 
 ```sql
 SELECT event_id, occurred_at, payload
@@ -34,32 +34,32 @@ WHERE tenant_id = ?
   AND event_type = ?;
 ```
 
-Với một index thích hợp, Cassandra có thể dùng điều kiện `event_type` để chọn các hàng phù hợp. Tuy vậy, truy vấn index vẫn cần phối hợp tra cứu, lọc và đọc dữ liệu; chi phí phụ thuộc **độ chọn lọc**, phân bố dữ liệu theo partition, loại index, cỡ kết quả và hoạt động của replica.
+With a suitable index, Cassandra can use the `event_type` predicate to select matching rows. Even so, an indexed query still coordinates index lookup, filtering, and data reads; its cost depends on **selectivity**, data distribution across partitions, index type, result size, and replica activity.
 
-Không có quy tắc rằng “truy vấn qua index luôn chậm”. **Một index có tính chọn lọc cao trên workload phù hợp** có thể rất hữu ích. Cũng không có quy tắc rằng “biết partition key là luôn nhanh”: đọc một partition cực lớn với nhiều tombstone vẫn có thể chậm.
+There is no rule saying "indexed queries are always slow." **A highly selective index on a well-suited workload** can be very useful. Nor is there a rule saying "knowing the partition key is always fast": reading a huge partition full of tombstones can still be slow.
 
-### 1.3. Phải nói rõ đang đo loại index nào
+### 1.3. Always Specify Which Index Type Is Being Measured
 
-Apache Cassandra có các cơ chế chỉ mục khác nhau theo phiên bản và bản phân phối. **Storage-Attached Indexing (SAI)** trong Apache Cassandra 5.0 không có cùng chi phí vận hành với legacy secondary index (2i) hoặc những cơ chế indexing khác. Khi báo cáo benchmark, cần ghi chính xác:
+Apache Cassandra provides different indexing mechanisms across versions and distributions. **Storage-Attached Indexing (SAI)** in Apache Cassandra 5.0 does not have the same operational cost as legacy secondary indexes (2i) or other indexing implementations. When reporting benchmarks, state precisely:
 
-- Phiên bản Cassandra và kiểu chỉ mục (ví dụ **SAI**, không viết chung chung “index”).
-- Schema và câu lệnh tạo index, trạng thái index đã build xong.
-- Cấu hình replica/consistency, phần cứng, cấu hình driver và dữ liệu thử.
+- The Cassandra version and index type (for example **SAI**, not a generic "index").
+- The schema, `CREATE INDEX` statement, and confirmation that the index build has completed.
+- Replica/consistency configuration, hardware, driver settings, and test dataset.
 
-Ví dụ của bài dùng **SAI với Apache Cassandra 5.0**. Nếu hệ thống đang chạy Cassandra phiên bản hoặc bản phân phối khác, hãy điều chỉnh cú pháp và đánh giá khả năng hỗ trợ indexing trước khi áp dụng. Không lấy số đo của SAI để kết luận trực tiếp cho 2i.
+The examples in this lesson use **SAI with Apache Cassandra 5.0**. If your system runs a different Cassandra version or distribution, adjust the syntax and evaluate indexing support before applying it. Do not take SAI measurements as a direct conclusion for 2i.
 
-## 2. Thiết kế thí nghiệm với cùng một access pattern
+## 2. Designing an Experiment for the Same Access Pattern
 
-Giả sử sản phẩm thu thập sự kiện của nhiều tenant. Màn hình giám sát cần tra cứu:
+Suppose a product collects events for many tenants. A monitoring screen needs to look up:
 
-> “Cho một tenant, một ngày và một loại sự kiện, đọc các sự kiện tương ứng.”
+> "For a given tenant, a given day, and a given event type, read the corresponding events."
 
-Để đo công bằng, hai bảng phải chứa **cùng dữ liệu logic**, trả cùng cột và xử lý cùng bộ lọc. Ta sẽ dùng hai thiết kế vật lý:
+To measure fairly, both tables must hold the **same logical data**, return the same columns, and apply the same filter. We will use two physical designs:
 
-1. **Bảng A:** đưa `event_type` vào partition key, tối ưu truy vấn bằng key.
-2. **Bảng B:** dùng partition key theo tenant/ngày, thêm SAI cho `event_type`.
+1. **Table A:** includes `event_type` in the partition key, optimizing the query by key.
+2. **Table B:** partitions by tenant/day and adds an SAI index on `event_type`.
 
-### 2.1. Schema của hai bảng
+### 2.1. Schema for the Two Tables
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS perf
@@ -68,7 +68,7 @@ WITH replication = {
     'datacenter1': 3
 };
 
--- A: Thiết kế bảng phục vụ trực tiếp truy vấn đã biết.
+-- A: Table designed directly for the known query.
 CREATE TABLE IF NOT EXISTS perf.events_by_tenant_day_type (
     tenant_id   uuid,
     day_bucket  date,
@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS perf.events_by_tenant_day_type (
     occurred_at DESC, event_id ASC
 );
 
--- B: Phân vùng theo tenant/ngày, event_type là cột thường.
+-- B: Partitioned by tenant/day, with event_type as a regular column.
 CREATE TABLE IF NOT EXISTS perf.events_by_tenant_day (
     tenant_id   uuid,
     day_bucket  date,
@@ -102,26 +102,26 @@ CREATE TABLE IF NOT EXISTS perf.events_by_tenant_day (
     occurred_at DESC, event_id ASC
 );
 
--- Apache Cassandra 5.0: SAI trên cột cần lọc.
+-- Apache Cassandra 5.0: SAI on the filtered column.
 CREATE CUSTOM INDEX IF NOT EXISTS events_event_type_sai
 ON perf.events_by_tenant_day (event_type)
 USING 'StorageAttachedIndex';
 ```
 
-Đoạn DDL minh họa **cụm có ít nhất 3 replica trong datacenter1**. Không sử dụng cấu hình RF=3 nguyên xi trên Testcontainers một node: với thử nghiệm cục bộ một node, tạo keyspace riêng RF=1 và ghi rõ rằng kết quả không đại diện cho cụm production. Điều chỉnh tên datacenter và replication theo hệ thống thật.
+This DDL assumes a **cluster with at least 3 replicas in datacenter1**. Do not copy `RF=3` verbatim onto a single-node Testcontainers setup: for local single-node experiments, create a separate keyspace with `RF=1` and explicitly note that the results do not represent a production cluster. Adjust datacenter names and replication to match your real system.
 
-| Tiêu chí | Bảng A: partition-key read | Bảng B: indexed read |
+| Criterion | Table A: partition-key read | Table B: indexed read |
 | --- | --- | --- |
 | Partition key | `(tenant_id, day_bucket, event_type)` | `(tenant_id, day_bucket)` |
-| `event_type` | Thành phần của khóa phân vùng | Cột thường có SAI |
-| Cách định vị | Câu truy vấn cung cấp đủ partition key | Partition key tenant/ngày và index predicate |
-| Độ rộng partition | Phân nhỏ thêm theo event type | Có thể chứa nhiều loại sự kiện trong cùng ngày |
-| Bảo trì | Duy trì thêm bảng tối ưu access pattern | Duy trì index gắn với bảng |
-| Khả năng đáp ứng access pattern khác | Cần bảng/query khác nếu không biết type | Có thể hỗ trợ thêm các điều kiện index phù hợp, cần xác minh riêng |
+| `event_type` | Part of the partition key | Regular column with SAI |
+| Lookup method | Query supplies the full partition key | Tenant/day partition key plus index predicate |
+| Partition width | Split further by event type | May contain many event types within the same day |
+| Maintenance | Maintain an extra table tailored to the access pattern | Maintain an index attached to the table |
+| Flexibility for other access patterns | Needs another table/query if type is unknown | Can support additional indexed predicates, subject to separate verification |
 
-**Không được xem bảng A là “miễn phí”**: nếu ứng dụng phải ghi cùng sự kiện vào cả bảng A và B hoặc các bảng materialized theo access pattern, chi phí ghi, lưu trữ, sửa/xóa và đồng bộ dữ liệu sẽ tăng. Index cũng có chi phí lưu trữ, xây dựng và cập nhật khi ghi; benchmark đọc chỉ là một phần quyết định.
+**Never treat Table A as "free"**: if the application must write the same event to both Table A and Table B or multiple query-specific materialized tables, write amplification, storage, update/delete complexity, and synchronization overhead increase. Indexes also carry storage, build, and write-update costs; read benchmarks are only part of the decision.
 
-### 2.2. Hai câu truy vấn tương đương về logic
+### 2.2. Two Logically Equivalent Queries
 
 ```sql
 -- Query A: partition-key read
@@ -131,7 +131,7 @@ WHERE tenant_id = ?
   AND day_bucket = ?
   AND event_type = ?;
 
--- Query B: read với SAI trên event_type
+-- Query B: read with SAI on event_type
 SELECT event_id, occurred_at, payload
 FROM perf.events_by_tenant_day
 WHERE tenant_id = ?
@@ -139,82 +139,82 @@ WHERE tenant_id = ?
   AND event_type = ?;
 ```
 
-Với dữ liệu seed đồng nhất và không có cập nhật đồng thời, cả hai query phải trả **cùng tập event_id**. Nếu một truy vấn trả ít hoặc nhiều hơn, việc so sánh latency chưa đáng tin: có thể lỗi ingest, khác TTL, khác dữ liệu hoặc mapping sai.
+With uniformly seeded data and no concurrent updates, both queries must return the **same set of `event_id` values**. If one query returns fewer or more rows, latency comparisons cannot be trusted: there may be ingestion errors, TTL differences, mismatched data, or wrong mapping.
 
-Để giữ cùng lượng kết quả, bài thử đầu tiên **không dùng LIMIT** và đọc hết một tập kết quả đã được giới hạn kích thước từ khâu tạo dữ liệu. Ở benchmark của API thực tế, nên đo thêm từng kịch bản `LIMIT 20`, `LIMIT 100` và paging với cùng hợp đồng trả về. Không lấy phép đo “A trả 20 hàng” so với “B trả 20.000 hàng” để kết luận về tốc độ của cơ chế định vị.
+To keep result sizes identical, the first test run **does not use `LIMIT`** and consumes a result set whose size was bounded during data generation. In benchmarks for a real API, also measure scenarios like `LIMIT 20`, `LIMIT 100`, and paging under the same return contract. Do not compare "A returning 20 rows" against "B returning 20,000 rows" to draw conclusions about lookup speed.
 
-### 2.3. Một query index qua nhiều partition là bài toán khác
+### 2.3. An Indexed Query Across Multiple Partitions Is a Different Problem
 
-Có thể thử thêm:
+You can also test:
 
 ```sql
--- Query C: tìm cùng event_type trên nhiều tenant/ngày
+-- Query C: find the same event_type across many tenants/days
 SELECT event_id, occurred_at, payload
 FROM perf.events_by_tenant_day
 WHERE event_type = ?
 LIMIT 100;
 ```
 
-Câu C nhằm đo **tìm kiếm dựa trên index không chỉ định partition**; số partition có thể tham gia hoàn toàn khác Query A/B. Hãy báo cáo C thành **workload riêng**, không so trực tiếp với Query A rồi tuyên bố index thua hoặc thắng. Với giá trị phổ biến xuất hiện ở hàng triệu partition, một câu truy vấn rộng có thể khiến coordinator/replica làm nhiều việc. `LIMIT 100` chỉ giới hạn hàng trả về, không đảm bảo công việc tìm kiếm luôn nhỏ.
+Query C measures **index-based search without specifying a partition**; the number of partitions involved can be completely different from Queries A and B. Report C as a **separate workload**, never compare it directly with Query A to declare the index a winner or loser. For a common value appearing across millions of partitions, a broad query can force the coordinator/replicas to do substantial work. `LIMIT 100` only caps returned rows; it does not guarantee search work stays small.
 
-## 3. Chuẩn bị dữ liệu để tránh benchmark sai lệch
+## 3. Preparing Data to Avoid Skewed Benchmarks
 
-Khi đo Cassandra, dữ liệu giả có phân bố đồng đều quá mức thường che giấu hotspot. Nên tạo ít nhất ba nhóm:
+When benchmarking Cassandra, overly uniform synthetic data often hides hotspots. Create at least three cohorts:
 
-| Nhóm thử | Phân bố | Điều cần quan sát |
+| Test Cohort | Distribution | What to Observe |
 | --- | --- | --- |
-| Giá trị hiếm | Một `event_type` chỉ chiếm khoảng 1% bản ghi trong mỗi partition | SAI có lợi thế lựa chọn bản ghi khi ít kết quả hay không? |
-| Giá trị phổ biến | Một `event_type` chiếm khoảng 40–60% bản ghi | Index còn đáng dùng khi độ chọn lọc giảm? |
-| Tenant nóng | Một số ít tenant có số sự kiện cao hơn nhiều tenant khác | Partition size, p99, request đến replica có bị lệch? |
+| Rare value | An `event_type` accounts for only ~1% of records in each partition | Does SAI gain a strong filtering advantage when matches are sparse? |
+| Common value | An `event_type` accounts for ~40–60% of records | Is the index still worthwhile when selectivity drops? |
+| Hot tenant | A few tenants have far more events than other tenants | Partition size, `p99`, and whether replica request load becomes skewed? |
 
-Ví dụ: sinh 100 tenant, 14 ngày, khoảng 500–2.000 sự kiện mỗi tenant/ngày ở thử nghiệm chức năng/ban đầu; tạo thêm kịch bản tenant lớn để kiểm tra giới hạn. Con số chỉ là **đầu vào đề xuất để thiết kế test**, không phải thông số chuẩn của Cassandra. Trước khi dùng kết quả để quyết định production, hãy mô phỏng đúng cardinality, payload size, write rate, TTL và phân phối dữ liệu của hệ thống.
+For example: generate 100 tenants, 14 days, roughly 500–2,000 events per tenant/day for functional or initial tests; add a large-tenant scenario to probe limits. These numbers are **suggested test inputs**, not Cassandra standards. Before using results for production decisions, model your system's real cardinality, payload size, write rate, TTL, and data distribution.
 
-Yêu cầu khi seed:
+Seeding requirements:
 
-1. Mỗi sự kiện có cùng `tenant_id`, `day_bucket`, `event_type`, `occurred_at`, `event_id` và `payload` trong **cả hai bảng**.
-2. Bảo đảm `event_id` phân biệt hàng có cùng timestamp; lưu ý khóa chính khác nhau nên cùng dữ liệu được phân nhóm khác nhau.
-3. Sinh payload có kích thước đại diện; không chỉ ghi các chuỗi 1 byte nếu production có payload hàng KB.
-4. Hoàn tất toàn bộ ghi **trước khi đo đọc**; nếu đo mixed workload, đó là benchmark riêng.
-5. Đợi quá trình tạo index hoàn tất và dữ liệu có thể truy vấn; việc vừa tạo index vừa benchmark khiến kết quả không ổn định.
-6. Nếu có TTL, delete và tombstone, dựng kịch bản riêng; không pha trộn ngẫu nhiên khiến hai bảng có trạng thái khác nhau.
-7. Lưu seed, cấu hình và tham số random để chạy lại cùng tập test.
+1. Each event has the exact same `tenant_id`, `day_bucket`, `event_type`, `occurred_at`, `event_id`, and `payload` in **both tables**.
+2. Ensure `event_id` distinguishes rows sharing the same timestamp; note that different primary keys group the same data differently.
+3. Generate representative payload sizes; do not write 1-byte strings if production uses multi-KB payloads.
+4. Complete all writes **before measuring reads**; if measuring a mixed workload, treat that as a separate benchmark.
+5. Wait until index creation finishes and the data is queryable; benchmarking while indexes are still building produces unstable results.
+6. If testing TTL, deletes, and tombstones, build a dedicated scenario; do not mix them randomly in a way that leaves the two tables in different states.
+7. Save the random seed, configuration, and generation parameters so the exact test suite can be re-run.
 
-Với hai bảng duy trì bằng application-side dual writes, phải kiểm tra dữ liệu đã nhất quán trước benchmark. Cassandra không tự tạo transaction ACID nhiều bảng cho mọi chuỗi ghi ứng dụng; dữ liệu thiếu ở một bảng sẽ làm sai cả kết quả lẫn số đo.
+When maintaining two tables via application-side dual writes, verify data consistency before benchmarking. Cassandra does not provide multi-table ACID transactions for arbitrary application write sequences; missing data in one table invalidates both correctness and measurements.
 
-## 4. Xác minh tính đúng trước khi bấm đồng hồ
+## 4. Verify Correctness Before Starting the Clock
 
-Trước phép đo, chọn một tập key mẫu (`tenantId`, `dayBucket`, `eventType`) và kiểm tra:
+Before measuring, pick a sample set of keys (`tenantId`, `dayBucket`, `eventType`) and verify:
 
 ```text
-Seed 2 bảng cùng logical events
+Seed 2 tables with the same logical events
                |
                v
-Đọc A + đọc B với cùng key
+Read A + read B with the same key
                |
                v
-So sánh tập event_id, các cột và số hàng
+Compare event_id sets, columns, and row counts
        |                         |
-      Khớp                     Không khớp
+     Match                   Mismatch
        |                         |
        v                         v
-Đo latency               Dừng, sửa dữ liệu/query
+Measure latency           Stop, fix data/query
 ```
 
-Trong khi benchmark đo thời gian, không cần so toàn bộ payload mỗi request vì thao tác so tập dữ liệu có thể làm nhiễu số đo; có thể xác minh đầy đủ trước mỗi đợt chạy và đếm số hàng trong timed path. Việc kiểm tra trước benchmark cũng nên xác minh Query B thực sự đi qua **index hợp lệ**, không có `ALLOW FILTERING`, và SQL thực tế đang chạy đúng schema đã định nghĩa.
+During the timed benchmark loop, you do not need to compare full payloads on every request because set-comparison overhead would distort measurements; verify full equivalence before each run and check row counts on the timed path. Pre-benchmark checks should also confirm Query B actually uses a **valid index**, has no `ALLOW FILTERING`, and the executed CQL targets the intended schema.
 
-Những lỗi hay gặp khi chỉ viết mock test hoặc gọi repository giả:
+Common mistakes when relying only on mock tests or fake repositories:
 
-- Repository mock trả 100 entity không chứng minh CQL có đủ partition key.
-- Một điều kiện `WHERE` trên cột không thuộc khóa hay chỉ mục có thể bị Cassandra từ chối.
-- Sự tương đương về kết quả không chứng minh hai đường truy vấn có cùng lượng I/O.
-- Entity mapping có thể thêm chi phí converter/DTO mà driver benchmark trực tiếp không phản ánh.
-- Kết quả từ vài chục hàng không thể đại diện cho partition lớn với tombstone.
+- A mocked repository returning 100 entities does not prove the CQL includes the full partition key.
+- A `WHERE` clause on an unkeyed, unindexed column may be rejected by Cassandra at runtime.
+- Result equivalence does not prove two query paths perform the same amount of I/O.
+- Entity mapping can add converter/DTO overhead not visible in direct driver benchmarks.
+- Results over a few dozen rows cannot represent large partitions containing tombstones.
 
-## 5. Đo riêng từ Java Driver bằng cùng một harness
+## 5. Measuring Separately from the Java Driver with the Same Harness
 
-Để tập trung vào **chi phí truy vấn + truyền dữ liệu + driver**, trước tiên đo bằng `CqlSession`, dùng prepared statements cho cả hai đường. Đặt cùng mức consistency, page size và request timeout (nếu thay đổi mặc định) để tránh khác biệt do cấu hình client.
+To isolate **query + transport + driver cost**, measure first via `CqlSession` using prepared statements for both paths. Apply the same consistency level, page size, and request timeout (if overriding defaults) to avoid client-config discrepancies.
 
-Ví dụ dưới đây là phần benchmark tối giản cho Java 17+, DataStax Java Driver 4 và Cassandra 5.0. Giả sử đã tạo schema, nạp cùng dữ liệu và có `CqlSession session` kết nối đến đúng cụm:
+The example below is a minimal benchmark harness for Java 17+, DataStax Java Driver 4, and Cassandra 5.0. Assume the schema is created, identical data is loaded, and `CqlSession session` is connected to the target cluster:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -266,7 +266,7 @@ public final class CassandraReadBenchmark {
 
         int rowCount = 0;
         for (Row row : result) {
-            // Đọc giá trị thật để bao gồm cả decode và fetch các trang.
+            // Read actual values to include decoding and page fetching.
             row.getUuid("event_id");
             row.getInstant("occurred_at");
             row.getString("payload");
@@ -288,7 +288,7 @@ public final class CassandraReadBenchmark {
             CqlSession session, List<Key> validKeys) {
 
         if (validKeys.isEmpty()) {
-            throw new IllegalArgumentException("Cần key thử nghiệm");
+            throw new IllegalArgumentException("Test keys are required");
         }
 
         PreparedStatement byKey = session.prepare(BY_KEY);
@@ -296,7 +296,7 @@ public final class CassandraReadBenchmark {
 
         Random random = new Random(20261125L);
 
-        // Warmup cả hai đường, dữ liệu phải được seed từ trước.
+        // Warm up both paths; data must already be seeded beforehand.
         for (int i = 0; i < 1_000; i++) {
             Key key = validKeys.get(
                     random.nextInt(validKeys.size()));
@@ -307,7 +307,7 @@ public final class CassandraReadBenchmark {
         List<Long> keyNs = new ArrayList<>();
         List<Long> indexNs = new ArrayList<>();
 
-        // Đảo thứ tự A/B để tránh luôn ưu tiên A trong cache.
+        // Alternate A/B order to avoid consistently favoring A in cache.
         for (int i = 0; i < 10_000; i++) {
             Key key = validKeys.get(
                     random.nextInt(validKeys.size()));
@@ -323,7 +323,7 @@ public final class CassandraReadBenchmark {
 
             if (a.rows() != b.rows()) {
                 throw new IllegalStateException(
-                        "Số hàng A/B không khớp cho " + key);
+                        "A/B row count mismatch for " + key);
             }
 
             keyNs.add(a.nanos());
@@ -345,23 +345,23 @@ public final class CassandraReadBenchmark {
 }
 ```
 
-Ví dụ đặt `pageSize=128` và **duyệt hết ResultSet**, tức thời gian tính cả fetch các page tiếp theo khi có hơn 128 hàng. Nếu chỉ đo thời gian `session.execute(...)` rồi bỏ qua việc lấy hết dữ liệu, phép đo có thể chỉ phản ánh thời gian lấy trang đầu; không phù hợp khi API thực cần toàn bộ kết quả.
+The example sets `pageSize=128` and **iterates through the entire `ResultSet`**, so the timing includes fetching subsequent pages when there are more than 128 rows. Measuring only `session.execute(...)` without consuming all rows may only capture first-page latency, which is unsuitable when the real API needs the entire result.
 
-Các giới hạn của harness này:
+Limitations of this harness:
 
-- **Đo tuần tự một luồng**, phù hợp cho baseline latency, **không đo throughput khi concurrency cao**.
-- Dùng `System.nanoTime()` để đo duration trong process, không suy từ timestamp đồng hồ hệ thống.
-- Đã có warmup nhưng không tạo được một “cold-cache run” thật sự; Cassandra, OS và driver có nhiều lớp cache.
-- `Random(20261125L)` giúp lặp thứ tự workload, nhưng không biến dữ liệu thành workload production.
-- `rows()` chỉ so sánh số hàng trong vòng đo; bước kiểm thử đúng dữ liệu phải so `event_id` và giá trị trước đó.
-- Số vòng 1.000 và 10.000 là **ví dụ khởi đầu**; p99 cần đủ sample, chạy nhiều lần và đọc thêm khoảng biến thiên. Không xem một kết quả duy nhất là định luật.
-- Trong benchmark ở tải cao, nên dùng công cụ workload/load test chuyên dụng hoặc harness bất đồng bộ có concurrency kiểm soát để tránh giới hạn của một thread.
+- **Sequential single-threaded execution**, suitable for baseline latency, **not for measuring high-concurrency throughput**.
+- Uses `System.nanoTime()` for in-process duration, not wall-clock timestamps.
+- Includes warmup, so it does not produce a true "cold-cache run"; Cassandra, the OS, and the driver have multiple caching layers.
+- `Random(20261125L)` makes the workload sequence reproducible, but does not turn synthetic data into a production workload.
+- `rows()` only checks row counts inside the timed loop; full correctness checks must compare `event_id` and column values beforehand.
+- Iteration counts of 1,000 and 10,000 are **starting examples**; `p99` requires enough samples, repeated runs, and variance inspection. Never treat a single run as a law.
+- For high-load benchmarks, use a dedicated load-testing tool or an asynchronous harness with controlled concurrency to avoid single-thread bottlenecks.
 
-### Thêm read path của Spring Data
+### Adding the Spring Data Read Path
 
-Khi dùng `CassandraRepository`, `CassandraTemplate` hoặc `CassandraOperations` trong code sản xuất, nên đo thêm **độ trễ tại API/service** vì Java Driver benchmark chưa bao gồm mọi chi phí Spring mapping, conversion, validation và xây DTO.
+When using `CassandraRepository`, `CassandraTemplate`, or `CassandraOperations` in production code, also measure **API/service-layer latency** because direct Java Driver benchmarks omit Spring mapping, conversion, validation, and DTO construction costs.
 
-Ví dụ fragment có hai phương thức:
+Example fragment with two methods:
 
 ```java
 public interface EventSearchFragment {
@@ -374,9 +374,9 @@ public interface EventSearchFragment {
 }
 ```
 
-Implementation có thể sử dụng `CassandraOperations` (khi mapping/Query API phù hợp) hoặc `CqlSession` để kiểm soát CQL, consistency và page size chi tiết. Trong test đo hiệu năng, gọi **implementation thật trên Cassandra thật**; mock repository chỉ phù hợp kiểm tra tham số hoặc nhánh nghiệp vụ, không đo chi phí database.
+The implementation can use `CassandraOperations` (when mapping/Query API fits) or `CqlSession` for fine-grained control over CQL, consistency, and page size. In performance tests, call the **real implementation against real Cassandra**; mocked repositories only test parameters or business branches and do not measure database cost.
 
-Một cách đo latency nhìn từ ứng dụng với Micrometer:
+One way to measure application-side latency with Micrometer:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -397,68 +397,68 @@ public List<EventView> fetchByIndex(
 }
 ```
 
-Trong ví dụ trên, `registry` là `MeterRegistry` được inject, và `eventSearch` là fragment thực. Mã chỉ minh họa phương pháp đo; cần đưa vào một class có dependency phù hợp. Một đường đo tương tự với tag `path=partition_key` giúp so ở tầng ứng dụng. Nên cấu hình histogram/percentiles đúng nhu cầu quan sát của hệ thống và giới hạn tag có cardinality thấp; **không đưa tenant_id hoặc raw CQL vào metric tags**.
+In this snippet, `registry` is an injected `MeterRegistry`, and `eventSearch` is the real fragment. The code only illustrates the measurement pattern; place it inside a class with proper dependencies. A parallel measurement with tag `path=partition_key` enables application-layer comparison. Configure histograms/percentiles to match observability needs and keep tag cardinality low; **never put `tenant_id` or raw CQL into metric tags**.
 
-## 6. Những biến số phải giữ ổn định
+## 6. Variables That Must Be Held Constant
 
-Một benchmark có ý nghĩa cần cố định hoặc ghi rõ các biến sau:
+A meaningful benchmark must fix or explicitly record the following variables:
 
-| Biến số | Vì sao ảnh hưởng kết quả? | Cách kiểm soát |
+| Variable | Why Does It Affect Results? | How to Control |
 | --- | --- | --- |
-| Cùng dataset logic | Khác số hàng/bytes làm latency không tương đương | Seed đồng nhất; so count và event IDs trước test |
-| Độ chọn lọc `event_type` | Loại hiếm và loại phổ biến tạo số candidate khác nhau | Tách cohort 1%, 10%, 50%, không trộn số |
-| Partition size | Đọc partition lớn khác partition nhỏ | Ghi phân phối kích thước và bucket |
-| Payload/projection | Trả nhiều byte làm thay đổi truyền mạng và deserialize | Dùng cùng danh sách cột, cùng cỡ payload |
-| Consistency level | `LOCAL_ONE` và `LOCAL_QUORUM` có chi phí/đảm bảo khác nhau | Chọn theo workload, áp dụng giống nhau cho cả hai |
-| Page size và `LIMIT` | Xác định số lần fetch và hàng trả | Thiết lập giống nhau, đếm toàn bộ hàng đã tiêu thụ |
-| Driver và pool | Connection pool, warmup, speculative execution tác động latency | Dùng cùng session/config; ghi cấu hình |
-| Cache/memtable | Dữ liệu mới ghi khác dữ liệu đã flush/compaction | Tách warm/cold-ish workloads; ghi điều kiện |
-| Concurrent writes | Ghi và index maintenance có thể làm tăng read latency | Đo read-only và mixed load thành hai đợt |
-| Node placement | Replica, network, rack, coordinator ảnh hưởng thời gian | Dùng cùng cụm và topology đại diện |
-| Tenant skew | Hot tenant gây tail latency | Tạo cohort tenant thường/tenant nóng riêng |
-| Timeout/errors | Loại bỏ các request lỗi làm kết quả “đẹp” giả | Ghi error rate, timeout count và retry cùng latency |
+| Same logical dataset | Different row/byte counts make latencies non-comparable | Seed identically; verify counts and event IDs before testing |
+| `event_type` selectivity | Rare vs. common types produce different candidate counts | Separate 1%, 10%, 50% cohorts; do not mix numbers |
+| Partition size | Reading large partitions differs from small ones | Record size distribution and buckets |
+| Payload/projection | Returning more bytes alters network transfer and deserialization | Use identical column projections and payload sizes |
+| Consistency level | `LOCAL_ONE` and `LOCAL_QUORUM` differ in cost and guarantees | Choose per workload and apply equally to both paths |
+| Page size and `LIMIT` | Determines fetch round-trips and returned rows | Configure identically; count all consumed rows |
+| Driver and pool | Connection pools, warmup, and speculative execution affect latency | Reuse identical session/config; record settings |
+| Cache/memtable state | Newly written data differs from flushed/compacted data | Separate warm/cold-ish runs; document state |
+| Concurrent writes | Writes and index maintenance can raise read latency | Measure read-only and mixed loads in separate phases |
+| Node placement | Replicas, network, racks, and coordinators affect timing | Use the same cluster and representative topology |
+| Tenant skew | Hot tenants drive tail latency | Create separate normal-tenant and hot-tenant cohorts |
+| Timeouts/errors | Excluding failed requests makes metrics look artificially "clean" | Report error rate, timeout count, and retries alongside latency |
 
-**Đừng vô tình thay đổi đồng thời nhiều biến** khi muốn biết hiệu ứng của chỉ mục. Chẳng hạn, nếu thay page size, kích thước payload và consistency trong cùng một lần, không thể biết yếu tố nào làm p99 tăng.
+**Do not accidentally change multiple variables at once** when trying to isolate the effect of an index. For example, changing page size, payload size, and consistency together makes it impossible to tell which factor pushed `p99` up.
 
-## 7. Không chỉ nhìn thời gian trung bình
+## 7. Do Not Look Only at Average Time
 
-Chỉ số cần ghi lại cho mỗi đường truy cập:
+Metrics to record for every access path:
 
-- **p50**: trường hợp thường gặp của latency.
-- **p95, p99**: độ trễ của nhóm request chậm; quan trọng với API có SLA.
-- **Throughput**: request/giây ở mức concurrency xác định.
-- **Error/timeout rate**: số request thất bại hoặc hết hạn; không bỏ request lỗi khỏi báo cáo.
-- **Rows và bytes/request**: kích thước kết quả và chi phí dữ liệu.
-- **Pages fetched/request**: số lần driver lấy thêm trang.
-- **CPU, disk I/O, GC, compaction, pending tasks, tombstone/read metrics** trên cụm.
-- **Sự phân bố theo coordinator và replica** nếu có hotspot hoặc lệch tải.
+- **p50**: typical latency case.
+- **p95, p99**: latency of slow requests; critical for SLA-bound APIs.
+- **Throughput**: requests/second at a defined concurrency level.
+- **Error/timeout rate**: failed or timed-out requests; never omit errors from reports.
+- **Rows and bytes/request**: result size and data transfer cost.
+- **Pages fetched/request**: number of additional page fetches performed by the driver.
+- **CPU, disk I/O, GC, compaction, pending tasks, tombstone/read metrics** on the cluster.
+- **Distribution across coordinators and replicas** when hotspots or skew occur.
 
-Bảng báo cáo đề xuất (các ô là **chỗ điền số đo thực tế**, không phải kết quả đo):
+Suggested reporting table (cells are **placeholders for real measurements**, not benchmark findings):
 
-| Workload | Read path | p50 (ms) | p95 (ms) | p99 (ms) | RPS | Error % | Rows/req | Ghi chú |
+| Workload | Read path | p50 (ms) | p95 (ms) | p99 (ms) | RPS | Error % | Rows/req | Notes |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| Type hiếm, tenant thường | Partition key | ... | ... | ... | ... | ... | ... | RF/CL/page size |
-| Type hiếm, tenant thường | SAI + partition | ... | ... | ... | ... | ... | ... | Cùng bộ key |
-| Type phổ biến, tenant thường | Partition key | ... | ... | ... | ... | ... | ... | Cùng bộ key |
-| Type phổ biến, tenant thường | SAI + partition | ... | ... | ... | ... | ... | ... | Cùng bộ key |
-| Tenant nóng | Partition key | ... | ... | ... | ... | ... | ... | Kích thước partition |
-| Tenant nóng | SAI + partition | ... | ... | ... | ... | ... | ... | Index status/metrics |
+| Rare type, normal tenant | Partition key | ... | ... | ... | ... | ... | ... | RF/CL/page size |
+| Rare type, normal tenant | SAI + partition | ... | ... | ... | ... | ... | ... | Same key set |
+| Common type, normal tenant | Partition key | ... | ... | ... | ... | ... | ... | Same key set |
+| Common type, normal tenant | SAI + partition | ... | ... | ... | ... | ... | ... | Same key set |
+| Hot tenant | Partition key | ... | ... | ... | ... | ... | ... | Partition size |
+| Hot tenant | SAI + partition | ... | ... | ... | ... | ... | ... | Index status/metrics |
 
-Nếu thử các mức concurrency 1, 8, 32, 128, cần **bảng riêng hoặc cột ghi concurrency** để tránh so p99 của tải nhẹ với tải nặng. Khi báo throughput, mô tả driver dùng blocking hay async, số thread, rate target và cách kiểm soát **coordinated omission** (không làm mất các request bị trì hoãn khỏi mẫu). Một hệ thống có p50 đẹp nhưng tỷ lệ timeout cao không thể coi là nhanh.
+If testing concurrency levels 1, 8, 32, and 128, use **separate tables or a concurrency column** so light-load `p99` is never compared with heavy-load `p99`. When reporting throughput, state whether the driver uses blocking or async calls, thread count, target rate, and how **coordinated omission** is controlled (so delayed requests are not dropped from samples). A system with a great `p50` and a high timeout rate cannot be considered fast.
 
-### Client metrics và server metrics trả lời hai câu hỏi khác nhau
+### Client Metrics and Server Metrics Answer Different Questions
 
-**Client-side latency** đo người gọi phải chờ bao lâu; nó gồm thời gian network, coordinator, replica, fetch, driver và có thể Spring mapping. **Server metrics** giúp xác định công việc bên trong Cassandra có bị nặng không. Ví dụ:
+**Client-side latency** measures how long the caller waits; it includes network, coordinator, replicas, paging fetches, driver overhead, and potentially Spring mapping. **Server metrics** tell you whether Cassandra internal work is heavy. For example:
 
-- p99 tăng cùng lúc với read latency và CPU/compaction tăng: cần kiểm tra tài nguyên node, partition size, tombstone và maintenance.
-- Client p99 tăng nhưng server read latency ổn định: kiểm tra network, thread pool ứng dụng, connection pool hoặc mapping.
-- Query index dùng ít hàng trả về nhưng chậm khi loại sự kiện phổ biến: kiểm tra độ chọn lọc, số partition liên quan và index metrics tương ứng với phiên bản Cassandra.
+- `p99` rises together with read latency and CPU/compaction: inspect node resources, partition size, tombstones, and maintenance.
+- Client `p99` rises while server read latency stays flat: inspect network, application thread pools, connection pools, or mapping.
+- An indexed query returns few rows yet slows down for a common event type: check selectivity, number of partitions touched, and index metrics for your Cassandra version.
 
-Không suy ra nguyên nhân duy nhất chỉ từ một metric. Cần phối hợp trace request, metrics, cấu hình, dữ liệu và khả năng lặp lại.
+Never infer a single root cause from one metric alone. Correlate request traces, metrics, configuration, data, and repeatability.
 
-## 8. Tracing và phân tích đường truy vấn
+## 8. Tracing and Query Path Analysis
 
-Có thể chạy một số truy vấn đại diện với **tracing** để quan sát hoạt động ở coordinator/replica. Trong `cqlsh`:
+You can run representative queries with **tracing** enabled to observe coordinator/replica execution. In `cqlsh`:
 
 ```sql
 TRACING ON;
@@ -478,93 +478,93 @@ WHERE tenant_id = 00000000-0000-0000-0000-000000000001
 TRACING OFF;
 ```
 
-Các literal trên chỉ là **ví dụ cú pháp**; thay bằng key đã seed trước. Tracing có overhead, nên bật cho **một số query chẩn đoán**, không bật cho toàn bộ đợt benchmark. Thông tin trace có thể khác nhau theo phiên bản Cassandra và loại index; xem đây là nguồn bằng chứng hỗ trợ, không thay thế metrics tổng thể.
+The literals above are **syntax examples only**; replace them with pre-seeded keys. Tracing adds overhead, so enable it only for **a few diagnostic queries**, never for an entire benchmark run. Trace output varies by Cassandra version and index type; treat it as supporting evidence, not a substitute for aggregate metrics.
 
-Nếu có truy vấn bị từ chối do restriction sai hoặc index không tồn tại, hãy sửa CQL/schema hoặc mô hình dữ liệu. Tránh thêm `ALLOW FILTERING` chỉ để phép đo chạy: khi đó bạn có thể đang so query theo partition key với query lọc/quét theo cơ chế khác hẳn.
+If a query is rejected due to invalid restrictions or a missing index, fix the CQL/schema or data model. Avoid adding `ALLOW FILTERING` just to make a measurement run: otherwise you may end up comparing a partition-key query against a filtering/scanning mechanism that behaves completely differently.
 
-## 9. Đo cả chi phí ghi và dung lượng
+## 9. Measure Write Cost and Storage Overhead Too
 
-Chọn giữa bảng tối ưu theo partition key và index không thể chỉ dựa trên latency đọc. Cần đo thêm:
+Choosing between a partition-key table and an index cannot rely solely on read latency. Also measure:
 
-**Write amplification.** Nếu hệ thống dùng hai bảng theo hai access pattern, một sự kiện có thể phải ghi nhiều nơi. Việc cập nhật/xóa cũng cần phản ánh ở mọi bảng đọc; sai lệch giữa các bảng có thể xuất hiện nếu một phần ghi thất bại.
+**Write amplification.** If the system uses two tables for two access patterns, one event may need to be written in multiple places. Updates/deletes must also propagate to every read table; divergence between tables can occur if a partial write fails.
 
-**Index maintenance.** Index cần duy trì cấu trúc riêng và có thể ảnh hưởng thời gian ghi, disk usage, compaction hoặc build/rebuild. Mức ảnh hưởng phụ thuộc kiểu index và phiên bản Cassandra.
+**Index maintenance.** An index maintains its own structures and can affect write latency, disk usage, compaction, or build/rebuild times. The impact depends on the index type and Cassandra version.
 
-**Storage overhead.** Với bảng phục vụ thêm access pattern, dữ liệu lặp lại; với SAI, index chiếm dung lượng riêng. So sánh tổng disk usage, compaction, GC và chi phí vận hành, không chỉ số hàng logic.
+**Storage overhead.** With an extra query-specific table, data is duplicated; with SAI, the index occupies separate disk space. Compare total disk usage, compaction, GC, and operational cost—not just logical row counts.
 
-**Change rate và TTL.** Workload ghi đè, xóa, TTL cao tạo tombstone và có thể tác động đến cả hai đường đọc. Một benchmark chỉ INSERT rồi SELECT không mô tả đầy đủ hệ thống có nhiều delete/update.
+**Change rate and TTL.** Heavy overwrites, deletes, and short TTLs generate tombstones and can impact both read paths. An `INSERT`-then-`SELECT` benchmark does not fully represent systems with frequent deletes/updates.
 
-Có thể tổ chức ba pha độc lập:
+You can structure three independent phases:
 
-1. **Read-only:** seed xong, chờ môi trường ổn định, đo hai read path.
-2. **Mixed read/write:** giữ tỉ lệ ghi/đọc giống thực tế, đo lại p95/p99/error và throughput.
-3. **Maintenance/aging:** đo sau một thời gian TTL/delete/compaction, theo dõi kích thước index và partition.
+1. **Read-only:** seed completely, let the environment stabilize, and measure both read paths.
+2. **Mixed read/write:** maintain a realistic read/write ratio and re-measure `p95`/`p99`/errors and throughput.
+3. **Maintenance/aging:** measure after a period of TTL/deletes/compaction, tracking index and partition sizes.
 
-Không diễn giải chênh lệch chỉ mục khi quá trình build index hoặc seed vẫn đang chạy như trạng thái vận hành bình thường.
+Never interpret index differences observed while index building or seeding is still running as steady-state behavior.
 
-## 10. Khi nào nên chọn partition-key table, khi nào cân nhắc index?
+## 10. When to Choose a Partition-Key Table vs. When to Consider an Index?
 
-| Tình huống | Hướng thiết kế thường phù hợp | Cần xác minh |
+| Situation | Usually Suitable Design Direction | What to Verify |
 | --- | --- | --- |
-| Truy vấn rất phổ biến, điều kiện lọc ổn định và SLA chặt | Bảng đọc theo partition key đúng access pattern | Cỡ partition, số bảng ghi bổ sung và chi phí đồng bộ |
-| Nhiều bộ lọc linh hoạt, thuộc tính có chọn lọc cao | Cân nhắc SAI trên phiên bản hỗ trợ | Độ chọn lọc, số partition, CQL hợp lệ, tail latency |
-| Giá trị indexed xuất hiện gần như mọi hàng | Cân nhắc thiết kế bảng/bucket khác | Index có còn giảm công việc đọc không? |
-| Tenant hoặc bucket có partition quá lớn | Điều chỉnh partitioning/time bucket | Tác động đến truy vấn nhiều bucket, số request |
-| Tìm kiếm toàn văn/xếp hạng phức tạp qua nhiều thuộc tính | Đánh giá hệ tìm kiếm chuyên dụng nếu yêu cầu vượt mô hình CQL | Đồng bộ dữ liệu, độ trễ index, vận hành |
-| Nhiều access pattern cố định và đọc nhiều hơn ghi | Có thể dùng nhiều bảng denormalized | Write amplification, consistency giữa bảng |
-| Khối lượng ghi lớn, chi phí lưu trữ nghiêm ngặt | Đo đầy đủ index maintenance và số bản sao dữ liệu | Tác động ghi, compaction, disk và p99 đọc |
+| Very frequent query, stable filter conditions, tight SLA | Partition-key table tailored to the exact access pattern | Partition size, number of extra write tables, synchronization cost |
+| Many flexible filters on high-selectivity attributes | Consider SAI on supported versions | Selectivity, partition count, valid CQL, tail latency |
+| Indexed value appears in nearly every row | Consider another table/bucket design | Does the index still reduce read work? |
+| Tenant or bucket creates oversized partitions | Adjust partitioning/time bucketing | Impact on multi-bucket queries and request count |
+| Full-text search or complex ranking across many attributes | Evaluate a dedicated search engine if needs exceed CQL's model | Data sync, index lag, operational overhead |
+| Multiple fixed access patterns and read-heavy workload | Multiple denormalized tables may fit | Write amplification, cross-table consistency |
+| High write volume, strict storage budget | Measure full index maintenance and data replication copies | Write impact, compaction, disk, and read `p99` |
 
-Không có một ngưỡng tỷ lệ chọn lọc cố định (ví dụ “dưới 5% luôn dùng index”) áp dụng cho mọi hệ thống. Partition size, mức phân tán của candidate rows, loại index, cache và consistency có thể làm kết quả thay đổi đáng kể.
+There is no fixed selectivity cutoff (such as "always use an index below 5%") that applies to every system. Partition size, spread of candidate rows, index type, caches, and consistency can change the outcome dramatically.
 
-## 11. Những lỗi thường làm benchmark thiếu tin cậy
+## 11. Mistakes That Make Benchmarks Unreliable
 
-| Lỗi thiết kế thí nghiệm | Tại sao sai | Cách khắc phục |
+| Experiment Design Mistake | Why It Is Wrong | How to Fix |
 | --- | --- | --- |
-| Dùng query index toàn cụm so với query theo một partition | Hai access pattern khác nhau, số partition/rows khác nhau | Tách query C thành cohort riêng; so A/B cùng bộ lọc |
-| So dữ liệu vừa INSERT với dữ liệu đã có lâu | Cache, memtable và compaction khác trạng thái | Seed xong, ổn định môi trường, ghi điều kiện |
-| Chỉ đo `session.execute`, không consume hết hàng | Có thể chưa fetch các trang tiếp theo | Duyệt hết kết quả hoặc đo từng page nhất quán |
-| Chỉ lấy average latency | Che khuất tail latency | Báo p50/p95/p99, lỗi và timeout |
-| Chỉ dùng một tenant nhỏ | Bỏ sót skew/hot partition | Tạo cohort tenant lớn và dữ liệu lệch |
-| Không kiểm tra index đã build | Request đầu có hành vi khác thường hoặc query lỗi | Kiểm tra trạng thái index/readiness trước đo |
-| Đổi consistency/page size giữa hai query | So hai cấu hình khác nhau | Cố định config, ghi lại phiên bản/thiết lập |
-| Mock `CassandraRepository` | Không gửi request tới Cassandra | Dùng DB thật, mock chỉ cho unit test logic |
-| Đo trên một node rồi khẳng định production | Không đại diện replica/network/failure | Đo lại với topology, RF và tải đại diện |
-| Chạy tải cao nhưng loại bỏ request timeout | Thống kê đẹp sai lệch | Báo lỗi/timeout và mức tải cùng latency |
+| Comparing a cluster-wide index query against a single-partition query | Different access patterns, partition counts, and row counts | Isolate Query C as its own cohort; compare A/B with identical filters |
+| Comparing freshly inserted data against aged data | Cache, memtable, and compaction states differ | Finish seeding, stabilize the environment, record conditions |
+| Measuring only `session.execute` without consuming all rows | Subsequent pages may not have been fetched | Consume full results or measure each page consistently |
+| Reporting only average latency | Hides tail latency | Report `p50/p95/p99`, errors, and timeouts |
+| Testing only one small tenant | Misses skew/hot partitions | Include large-tenant and skewed cohorts |
+| Not checking whether the index finished building | Early requests behave abnormally or queries fail | Verify index status/readiness before measuring |
+| Changing consistency/page size between two queries | Compares two different configurations | Fix configuration; record versions and settings |
+| Mocking `CassandraRepository` | Sends no requests to Cassandra | Use a real DB; keep mocks for business-logic unit tests |
+| Benchmarking on one node and claiming production readiness | Does not represent replicas/network/failures | Re-test with representative topology, RF, and load |
+| Running high load while dropping timed-out requests | Artificially clean statistics | Report errors/timeouts and load level alongside latency |
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-### Bài 1 — Benchmark cơ bản theo cùng dữ liệu
+### Exercise 1 — Baseline Benchmark on Identical Data
 
-Tạo hai bảng A/B, SAI và 20.000 sự kiện giả lập đã được ghi giống nhau. Lập danh sách key chỉ có một vài chục kết quả mỗi query; xác minh tập `event_id` bằng nhau. Đo latency từng đường qua `CqlSession` với cùng page size, consistency, connection pool và ba lần chạy độc lập. Lập bảng p50/p95/p99; mô tả điều kiện đo thay vì kết luận chỉ từ một con số.
+Create tables A and B, the SAI index, and 20,000 simulated events written identically to both tables. Build a key list returning a few dozen results per query; verify `event_id` sets match. Measure latency of each path through `CqlSession` with identical page size, consistency, connection pool, and three independent runs. Tabulate `p50/p95/p99`; describe measurement conditions rather than concluding from a single number.
 
-### Bài 2 — Thử độ chọn lọc
+### Exercise 2 — Testing Selectivity
 
-Dùng dữ liệu với `event_type` hiếm (~1%), trung bình (~10%) và phổ biến (~50%). Đo A/B và query C tách biệt. Giải thích vì sao số hàng match và số partition liên quan quan trọng; đối chiếu kết quả với metrics/tracing thực tế.
+Use data with rare (~1%), medium (~10%), and common (~50%) `event_type` frequencies. Measure A/B and Query C separately. Explain why matching row count and involved partition count matter; correlate results with actual metrics/tracing.
 
-### Bài 3 — Thay đổi partitioning
+### Exercise 3 — Changing Partitioning
 
-Tăng sự kiện của một tenant lên nhiều lần so với các tenant khác. So bucket theo ngày và bucket theo giờ; nêu số partition tạo ra, số query phải thực hiện để đáp ứng “7 ngày gần nhất”, p99 và chi phí gộp dữ liệu.
+Increase one tenant's event volume many times over other tenants. Compare daily buckets versus hourly buckets; state the number of partitions created, number of queries required to answer "last 7 days," `p99`, and merge cost.
 
-### Bài 4 — Benchmark qua Spring Data
+### Exercise 4 — Benchmarking Through Spring Data
 
-Viết repository fragment dùng `CassandraOperations` hoặc `CqlSession` cho cả hai đường truy cập. Đo thời gian ở tầng service bằng Micrometer, so với driver baseline, giải thích phần overhead có thể đến từ converter, DTO mapping, serialization hoặc business logic.
+Write a repository fragment using `CassandraOperations` or `CqlSession` for both access paths. Time the service layer with Micrometer, compare against the driver baseline, and explain overhead that may come from converters, DTO mapping, serialization, or business logic.
 
-### Bài 5 — Chi phí ghi
+### Exercise 5 — Write Cost
 
-Giữ tỉ lệ ghi/đọc đại diện, đo write latency, read p99 và storage/compaction metrics cho phương án index so với thêm bảng đọc. Chỉ đưa ra khuyến nghị khi có cả bằng chứng chức năng và chi phí vận hành.
+Hold a representative read/write ratio and measure write latency, read `p99`, and storage/compaction metrics for the index approach versus an extra read table. Make a recommendation only with both functional evidence and operational cost.
 
-## 13. Checklist báo cáo kết quả
+## 13. Result Reporting Checklist
 
-- [ ] Cùng access pattern, cùng dataset logic và cùng projection cho hai đường A/B.
-- [ ] Có xác minh cùng tập hàng thực, không chỉ cùng số lượng.
-- [ ] Cassandra version, SAI/2i, schema, index readiness và RF/datacenter được ghi rõ.
-- [ ] Client config (consistency, page size, timeout, retry, pooling) giống nhau.
-- [ ] Đã tách warmup, đo nhiều lần và xáo thứ tự workload để hạn chế thiên lệch.
-- [ ] Có p50/p95/p99, throughput, concurrency, error và timeout.
-- [ ] Có kích thước partition, độ chọn lọc, số hàng/bytes và trang tải.
-- [ ] Có quan sát server CPU/disk/tombstone/index/compaction khi phân tích nguyên nhân.
-- [ ] Đã đo riêng query index qua nhiều partition nếu sản phẩm thực sự cần.
-- [ ] Đã tính chi phí ghi, storage và nhất quán dữ liệu cho bảng denormalized.
-- [ ] Không dựa vào kết quả Mockito, một node hay dữ liệu nhỏ để kết luận hiệu năng production.
+- [ ] Same access pattern, same logical dataset, and same projection for paths A and B.
+- [ ] Verified identical actual row sets, not just identical row counts.
+- [ ] Cassandra version, SAI/2i, schema, index readiness, and RF/datacenter are documented.
+- [ ] Client configuration (consistency, page size, timeout, retry, pooling) is identical.
+- [ ] Warmup is separated, runs are repeated, and workload order is shuffled to reduce bias.
+- [ ] `p50/p95/p99`, throughput, concurrency, errors, and timeouts are reported.
+- [ ] Partition sizes, selectivity, row/byte counts, and pages fetched are recorded.
+- [ ] Server CPU/disk/tombstone/index/compaction metrics were inspected during root-cause analysis.
+- [ ] Multi-partition indexed queries were measured separately if the product actually needs them.
+- [ ] Write cost, storage, and data consistency overhead were accounted for on denormalized tables.
+- [ ] Production performance is not inferred from Mockito, a single node, or tiny datasets.
 
-**Ghi nhớ:** trong **Spring Data Cassandra**, tối ưu query bắt đầu từ **mô hình dữ liệu theo access pattern**. Đo riêng truy cập theo partition key và truy vấn qua index bằng **cùng workload, cùng kết quả và cùng cấu hình** giúp tìm ra chi phí thật của từng read path. Thêm các phép đo về độ chọn lọc, partition size, paging, p99, metrics cụm và chi phí ghi sẽ cho phép lựa chọn giữa bảng denormalized và chỉ mục một cách có căn cứ, thay vì dựa vào giả định “có index là nhanh” hoặc “truy vấn theo key luôn tốt”.
+**Remember:** in **Spring Data Cassandra**, query optimization starts from **query-driven data modeling**. Measuring partition-key access and indexed queries separately using **the same workload, the same results, and the same configuration** reveals the true cost of each read path. Adding measurements of selectivity, partition size, paging, `p99`, cluster metrics, and write costs lets you choose between denormalized tables and indexes based on evidence—rather than assuming "indexes are fast" or "key lookups are always better."

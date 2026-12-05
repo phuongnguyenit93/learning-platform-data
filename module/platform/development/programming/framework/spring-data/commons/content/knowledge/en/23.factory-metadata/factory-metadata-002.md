@@ -1,52 +1,52 @@
-# RepositoryMetadata và RepositoryInformation
+# RepositoryMetadata and RepositoryInformation
 
-Một repository Spring Data xuất hiện trong mã ứng dụng dưới dạng interface, nhưng đối tượng được inject thường là proxy do repository factory tạo. Để nối khai báo interface với domain type, định danh, các method CRUD, query method và phần triển khai mở rộng, framework cần thông tin có cấu trúc về repository.
+A Spring Data repository appears in application code as an interface, but the injected object is typically a proxy created by a repository factory. To connect the interface declaration with the domain type, identifier, CRUD methods, query methods, and custom extension implementations, the framework needs structured information about the repository.
 
-`RepositoryMetadata` và `RepositoryInformation` là hai abstraction trong Spring Data Commons phục vụ việc đó. `RepositoryMetadata` mô tả hợp đồng kiểu của repository. `RepositoryInformation` kế thừa hợp đồng ấy và bổ sung thông tin liên quan đến lớp triển khai cơ sở, cách phân loại method và method đích trong ngữ cảnh factory.
+`RepositoryMetadata` and `RepositoryInformation` are two abstractions in Spring Data Commons for that purpose. `RepositoryMetadata` describes the repository's type contract. `RepositoryInformation` extends that contract and adds information related to the backing base implementation class, method classification, and target methods in a factory context.
 
-Bài học tập trung vào cách đọc và sử dụng hai interface này để hiểu cơ chế tạo repository, chẩn đoán cấu hình và xây dựng phần mở rộng. Metadata không thay thế mapping của store và không tự cung cấp khả năng truy vấn mà module đang dùng chưa hỗ trợ.
+This lesson focuses on how to read and use these two interfaces to understand repository creation mechanics, diagnose configuration, and build extensions. Metadata does not replace store mapping and does not automatically provide query capabilities that the module in use does not support.
 
-## 1. Hai lớp thông tin cần phân biệt
+## 1. Two Layers of Information to Distinguish
 
-Có thể bắt đầu bằng hai câu hỏi:
+You can start with two questions:
 
-| Câu hỏi | Abstraction phù hợp |
+| Question | Appropriate Abstraction |
 | --- | --- |
-| Repository interface này quản lý domain type nào và ID có kiểu gì? | `RepositoryMetadata` |
-| Trong cấu hình factory này, method nào thuộc base class, custom implementation hoặc cơ chế query? | `RepositoryInformation` |
+| Which domain type does this repository interface manage, and what is its ID type? | `RepositoryMetadata` |
+| In this factory configuration, which methods belong to the base class, custom implementation, or query mechanism? | `RepositoryInformation` |
 
-Quan hệ kế thừa:
+Inheritance relationship:
 
 ```java
 public interface RepositoryInformation extends RepositoryMetadata {
-    // Bổ sung thông tin về triển khai và method.
+    // Adds information about implementation and methods.
 }
 ```
 
-Vì vậy, một `RepositoryInformation` cũng có thể được dùng ở nơi chỉ cần `RepositoryMetadata`:
+Therefore, a `RepositoryInformation` instance can also be used wherever only `RepositoryMetadata` is needed:
 
 ```java
 RepositoryMetadata metadata = repositoryInformation;
 ```
 
-Chiều ngược lại không tự hợp lệ. Một đối tượng chỉ được tạo để mô tả interface không mặc nhiên biết base class và các fragment mà một factory thực tế sẽ sử dụng.
+The reverse direction is not automatically valid. An object created solely to describe the interface does not automatically know the base class and fragments that an actual factory will use.
 
-Không nên xem đây là hai tên cho cùng một tập dữ liệu, hoặc cố ép một metadata bất kỳ sang `RepositoryInformation` để lấy thêm thông tin chưa được tạo.
+Do not treat these as two names for the same data set, or force-cast arbitrary metadata to `RepositoryInformation` to extract additional information that was never created.
 
-## 2. Ví dụ repository dùng trong bài
+## 2. Example Repository Used in This Lesson
 
-Giả sử `Customer` là kiểu miền có các thuộc tính Java:
+Suppose `Customer` is a domain type with the following Java properties:
 
-| Thuộc tính | Kiểu | Vai trò |
+| Property | Type | Role |
 | --- | --- | --- |
-| `id` | `Long` | Định danh |
+| `id` | `Long` | Identifier |
 | `email` | `String` | Email |
-| `city` | `String` | Thành phố |
-| `createdAt` | `Instant` | Metadata thời gian tạo |
+| `city` | `String` | City |
+| `createdAt` | `Instant` | Creation timestamp metadata |
 
-Mapping của `Customer` phải phù hợp với store. Các ví dụ introspection chỉ cần biết kiểu Java; ví dụ sử dụng repository bean thực tế giả định ứng dụng đã có mapping và cấu hình repository hợp lệ.
+`Customer` mapping must be appropriate for the store. Introspection examples only need Java types; examples using an actual repository bean assume the application has valid mappings and repository configuration.
 
-Một interface cơ sở generic:
+A generic base interface:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -58,9 +58,9 @@ public interface BusinessRepository<T, ID>
 }
 ```
 
-`@NoRepositoryBean` thể hiện interface này là hợp đồng nền, không phải một repository cụ thể cần tạo bean độc lập trong quá trình quét thông thường.
+`@NoRepositoryBean` indicates that this interface is a base contract, not a concrete repository for which an independent bean should be created during normal scanning.
 
-Một fragment mở rộng:
+An extension fragment:
 
 ```java
 import java.util.List;
@@ -70,7 +70,7 @@ public interface CustomerSearch {
 }
 ```
 
-Repository cụ thể:
+Concrete repository:
 
 ```java
 import java.util.List;
@@ -89,31 +89,31 @@ public interface CustomerRepository
 }
 ```
 
-Phần phân loại custom method bên dưới giả định `CustomerSearch` có implementation đã được factory phát hiện và ghép vào repository. Chỉ thêm một interface fragment vào `extends` không tự tạo phần triển khai.
+The custom method classification below assumes `CustomerSearch` has an implementation discovered and composed into the repository by the factory. Merely adding a fragment interface to `extends` does not automatically create an implementation.
 
-Đây là giả định quan trọng: cùng một chữ ký method có thể được xử lý khác nếu composition hoặc cấu hình factory khác. Không dùng riêng tên `searchActiveByCity` để kết luận đó chắc chắn là một derived query hoặc chắc chắn là custom method.
+This is an important assumption: the same method signature can be handled differently if the composition or factory configuration differs. Do not rely on the name `searchActiveByCity` alone to conclude that it is definitely a derived query or definitely a custom method.
 
-## 3. RepositoryMetadata mô tả hợp đồng kiểu
+## 3. RepositoryMetadata Describes the Type Contract
 
-Interface nằm trong package:
+The interface resides in package:
 
 ```java
 import org.springframework.data.repository.core.RepositoryMetadata;
 ```
 
-Các khả năng thường cần dùng:
+Commonly needed capabilities:
 
-| API | Thông tin được trả lời |
+| API | Information Returned |
 | --- | --- |
-| `getRepositoryInterface()` | Interface repository được mô tả |
-| `getDomainType()` | Domain type gắn với repository |
-| `getIdType()` | Kiểu định danh của domain trong hợp đồng repository |
-| `getReturnType(method)` | Thông tin kiểu trả về của method trong ngữ cảnh repository |
-| `getReturnedDomainClass(method)` | Lớp kết quả sau khi xử lý kiểu bao theo quy tắc framework |
-| `getCrudMethods()` | Thông tin về những method CRUD mà metadata xác định |
-| `isReactiveRepository()` | Repository có được nhận diện là reactive theo metadata hay không |
+| `getRepositoryInterface()` | The repository interface being described |
+| `getDomainType()` | The domain type associated with the repository |
+| `getIdType()` | The domain's identifier type in the repository contract |
+| `getReturnType(method)` | Framework type information for the method's return type in the repository context |
+| `getReturnedDomainClass(method)` | Result class after unwrapping wrapper types per framework rules |
+| `getCrudMethods()` | Information about CRUD methods identified by metadata |
+| `isReactiveRepository()` | Whether the repository is identified as reactive per metadata |
 
-Với `CustomerRepository`, các giá trị hợp đồng mong đợi là:
+For `CustomerRepository`, the expected contract values are:
 
 ```text
 repositoryInterface = CustomerRepository
@@ -121,7 +121,7 @@ repositoryInterface = CustomerRepository
  idType             = Long
 ```
 
-Domain type được suy ra qua chuỗi generic:
+The domain type is inferred through the generic chain:
 
 ```text
 CustomerRepository
@@ -129,13 +129,13 @@ CustomerRepository
     -> CrudRepository<Customer, Long>
 ```
 
-Đây là lý do không nên chỉ lấy `getGenericInterfaces()[0]` rồi tự ép kiểu phản chiếu để tìm domain type. Interface trung gian, nhiều cấp kế thừa và biến kiểu generic có thể làm cách đọc thủ công đó sai hoặc thiếu thông tin.
+This is why you should not just grab `getGenericInterfaces()[0]` and manually reflectively cast to find the domain type. Intermediate interfaces, multi-level inheritance, and generic type variables can cause manual lookup to be wrong or incomplete.
 
-Metadata cũng không chứng minh rằng `Customer` đã có mapping hợp lệ, có chỉ mục email hoặc được lưu trong một loại cơ sở dữ liệu cụ thể. Những câu hỏi ấy thuộc cấu hình và metadata của store.
+Metadata also does not prove that `Customer` has a valid mapping, an email index, or is stored in a specific database kind. Those questions belong to store configuration and metadata.
 
-## 4. Lấy RepositoryMetadata từ interface
+## 4. Obtaining RepositoryMetadata From an Interface
 
-Khi chỉ cần introspection hợp đồng, có thể dùng API hỗ trợ của Commons:
+When you only need contract introspection, you can use Commons helper APIs:
 
 ```java
 import org.springframework.data.repository.core.RepositoryMetadata;
@@ -149,39 +149,39 @@ System.out.println(metadata.getDomainType().getName());
 System.out.println(metadata.getIdType().getName());
 ```
 
-Thao tác này không tạo một repository bean hoàn chỉnh và không thực thi `findByEmail` hay một truy vấn nghiệp vụ. Nó đọc hợp đồng của kiểu repository được cung cấp.
+This operation does not create a full repository bean and does not execute `findByEmail` or a business query. It reads the contract of the provided repository type.
 
-Hai dạng khai báo đáng phân biệt:
+Two declaration forms are worth distinguishing:
 
-- Interface kế thừa cây `Repository<T, ID>`: generic của hợp đồng là nguồn thông tin chính.
-- Interface sử dụng `@RepositoryDefinition`: domain class và ID class được khai báo qua annotation tương ứng.
+- Interfaces extending the `Repository<T, ID>` hierarchy: contract generics are the primary source of information.
+- Interfaces using `@RepositoryDefinition`: domain class and ID class are declared via the corresponding annotation.
 
-`AbstractRepositoryMetadata.getMetadata(...)` chọn cách đọc metadata thích hợp cho dạng khai báo được hỗ trợ. Không mặc định một interface Java bất kỳ đều là repository hợp lệ để truyền vào đây.
+`AbstractRepositoryMetadata.getMetadata(...)` chooses the appropriate metadata reader for the supported declaration form. Do not assume any arbitrary Java interface is valid to pass here.
 
-Có thể gặp lớp như `DefaultRepositoryMetadata` khi tìm hiểu framework, nhưng ứng dụng cần xác định đúng dạng hợp đồng trước khi lựa chọn implementation. Dùng API chung để đọc metadata giúp tránh tự giả định rằng mọi repository đều được mô tả bằng cùng một cấu trúc generic trực tiếp.
+You may encounter a class like `DefaultRepositoryMetadata` when exploring the framework, but applications should identify the declaration contract form before choosing an implementation. Using the common API to read metadata avoids assuming all repositories are described with the same direct generic structure.
 
-### Những gì chưa có ở bước này
+### What Is Not Available at This Step
 
-Kết quả trên chưa phải bằng chứng về:
+The result above is not evidence of:
 
-- Base class thực tế mà một store factory sẽ chọn.
-- Fragment implementation đã được phát hiện trong application context.
-- Query đã được biên dịch, kiểm tra hoặc thực thi thành công.
-- Chiến lược nạp quan hệ, phân trang hoặc projection được store áp dụng.
+- The actual base class that a store factory will choose.
+- Fragment implementations discovered in the application context.
+- Queries having been compiled, validated, or successfully executed.
+- Relationship loading, pagination, or projection strategies applied by the store.
 
-Nếu cần các thông tin về triển khai repository, phải đọc `RepositoryInformation` từ ngữ cảnh factory thích hợp.
+If you need repository implementation details, you must read `RepositoryInformation` from the appropriate factory context.
 
-## 5. Kiểu trả về của method khác domain type của repository
+## 5. Method Return Types Differ From the Repository Domain Type
 
-Một repository quản lý `Customer` nhưng method của nó có thể trả `Optional<Customer>`, danh sách, page, projection hoặc một giá trị scalar.
+A repository manages `Customer`, yet its methods can return `Optional<Customer>`, a list, a page, a projection, or a scalar value.
 
-Xét method:
+Consider the method:
 
 ```java
 Optional<Customer> findByEmail(String email);
 ```
 
-Có ba câu hỏi khác nhau:
+There are three different questions:
 
 ```java
 import java.lang.reflect.Method;
@@ -194,21 +194,21 @@ Class<?> repositoryDomainType = metadata.getDomainType();
 Class<?> returnedClass = metadata.getReturnedDomainClass(method);
 ```
 
-Trong ví dụ:
+In this example:
 
-| Giá trị | Kết quả điển hình |
+| Value | Typical Result |
 | --- | --- |
 | `rawReturnType` | `Optional` |
 | `repositoryDomainType` | `Customer` |
 | `returnedClass` | `Customer` |
 
-`getReturnType(method)` cung cấp thông tin kiểu của framework để xử lý generic trong ngữ cảnh repository. Nó khác với `Method.getReturnType()`, vốn chỉ trả về một `Class<?>` của kiểu thô.
+`getReturnType(method)` provides framework type info to handle generics in the repository context. It differs from `Method.getReturnType()`, which only returns a raw `Class<?>`.
 
-Với các kiểu bao được hỗ trợ, framework có thể xác định kiểu phần tử thay vì coi `List` hoặc `Page` là domain type. Tuy nhiên, không viết một quy tắc tự bóc mọi lớp generic tùy ý rồi cho rằng nó giống cách Spring Data nhận diện mọi kiểu trả về.
+For supported wrapper types, the framework can determine the element type instead of treating `List` or `Page` as the domain type. However, do not write a custom rule that unwraps arbitrary generic classes and assume it matches how Spring Data recognizes all return types.
 
-### Khi method trả projection
+### When a Method Returns a Projection
 
-Ví dụ một interface đầu ra:
+Example output interface:
 
 ```java
 public interface CustomerCard {
@@ -217,53 +217,53 @@ public interface CustomerCard {
 }
 ```
 
-Một method có thể khai báo `List<CustomerCard>` nếu cơ chế truy vấn và store hỗ trợ projection đó. Domain type của repository vẫn là `Customer`, trong khi kiểu phần tử được khai báo cho kết quả là `CustomerCard`.
+A method can declare `List<CustomerCard>` if the query mechanism and store support that projection. The repository's domain type remains `Customer`, while the declared element type for the result is `CustomerCard`.
 
-Vì vậy, không dùng `getReturnedDomainClass(method)` như một tên khác của `getDomainType()`. Với projection hoặc scalar, hai khái niệm có thể khác nhau. Metadata về kiểu cũng chưa bảo đảm phép ánh xạ projection sẽ thành công trên mọi store.
+Therefore, do not use `getReturnedDomainClass(method)` as an alias for `getDomainType()`. With projections or scalars, the two concepts can differ. Type metadata also does not guarantee that projection mapping will succeed on every store.
 
-Điều này đặc biệt hữu ích khi xây công cụ introspection: cần ghi riêng repository domain, kiểu bao và kiểu kết quả, thay vì gộp tất cả thành một cột “entity”.
+This is especially useful when building introspection tools: record repository domain, wrapper type, and result type separately rather than collapsing everything into a single "entity" column.
 
-## 6. RepositoryInformation bổ sung thông tin triển khai
+## 6. RepositoryInformation Adds Implementation Details
 
-Interface nằm trong package:
+The interface resides in package:
 
 ```java
 import org.springframework.data.repository.core.RepositoryInformation;
 ```
 
-Ngoài những API kế thừa từ `RepositoryMetadata`, các API quan trọng gồm:
+In addition to APIs inherited from `RepositoryMetadata`, key APIs include:
 
-| API | Công dụng |
+| API | Purpose |
 | --- | --- |
-| `getRepositoryBaseClass()` | Lớp triển khai cơ sở của repository trong ngữ cảnh được mô tả |
-| `isBaseClassMethod(method)` | Method có thuộc phần xử lý của base class hay không |
-| `isCustomMethod(method)` | Method có được nhận diện thuộc phần triển khai custom hay không |
-| `isQueryMethod(method)` | Method có được nhận diện là query method hay không |
-| `getQueryMethods()` | Tập method được nhận diện cho cơ chế query |
-| `getTargetClassMethod(method)` | Method đích tương ứng mà thông tin triển khai xác định |
+| `getRepositoryBaseClass()` | The backing base implementation class of the repository in the described context |
+| `isBaseClassMethod(method)` | Whether the method belongs to base class handling |
+| `isCustomMethod(method)` | Whether the method is recognized as belonging to a custom implementation |
+| `isQueryMethod(method)` | Whether the method is recognized as a query method |
+| `getQueryMethods()` | The set of methods recognized for the query mechanism |
+| `getTargetClassMethod(method)` | The corresponding target method identified by implementation info |
 
-Tên “custom method” trong API không có nghĩa là mọi method do lập trình viên tự viết trong interface. Một `findByEmail` được khai báo bởi ứng dụng vẫn có thể là query method để framework xử lý, không phải custom implementation method.
+The term "custom method" in the API does not mean every method written by a developer in the interface. An application-declared `findByEmail` can still be a query method handled by the framework, not a custom implementation method.
 
-Ngược lại, `searchActiveByCity` có thể được fragment triển khai trực tiếp. Khi composition hợp lệ nhận diện phần triển khai đó, nó không cần được diễn giải thành derived query chỉ vì tên trông giống một câu tìm kiếm.
+Conversely, `searchActiveByCity` can be implemented directly by a fragment. When valid composition recognizes that implementation, it does not need to be interpreted as a derived query just because its name looks like a search clause.
 
-Base class cũng là khái niệm khác với proxy class. Trong một cấu hình JPA thông thường, base class có thể là `SimpleJpaRepository`, nhưng ứng dụng có thể thay base class và store khác có implementation khác. Không hard-code tên lớp này như một hợp đồng chung của Spring Data Commons.
+Base class is also a different concept from proxy class. In a typical JPA setup, the base class may be `SimpleJpaRepository`, but an application can swap the base class and other stores have different implementations. Do not hard-code this class name as a universal Spring Data Commons contract.
 
-## 7. Phân loại method trong ví dụ
+## 7. Method Classification in the Example
 
-Với repository và fragment đã cấu hình hợp lệ như phần đầu, có thể diễn giải các method như sau:
+With the validly configured repository and fragment from the beginning, the methods can be interpreted as follows:
 
-| Method | Vai trò thông thường trong ví dụ |
+| Method | Typical Role in the Example |
 | --- | --- |
-| `findById` kế thừa từ CrudRepository | Method CRUD do base implementation xử lý |
-| `save` kế thừa từ CrudRepository | Method CRUD do base implementation xử lý |
-| `findByEmail` | Query method được cơ chế truy vấn của store xử lý |
-| `findByCity` | Query method được cơ chế truy vấn của store xử lý |
-| `searchActiveByCity` | Custom method do fragment đã đăng ký triển khai |
-| `isSearchTextUsable` | Default method có phần thân Java trong interface |
+| `findById` inherited from CrudRepository | CRUD method handled by the base implementation |
+| `save` inherited from CrudRepository | CRUD method handled by the base implementation |
+| `findByEmail` | Query method handled by the store's query mechanism |
+| `findByCity` | Query method handled by the store's query mechanism |
+| `searchActiveByCity` | Custom method implemented by the registered fragment |
+| `isSearchTextUsable` | Default method with a Java body on the interface |
 
-Bảng là mô tả của cấu hình minh họa, không phải thuật toán phân loại mọi method chỉ bằng tiền tố tên.
+This table describes the illustrative configuration, not an algorithm for classifying any method solely by name prefix.
 
-Có thể kiểm tra method cụ thể:
+You can inspect a specific method:
 
 ```java
 Method method = CustomerRepository.class.getMethod(
@@ -274,21 +274,21 @@ System.out.println(information.isCustomMethod(method));
 System.out.println(information.isQueryMethod(method));
 ```
 
-Với `information` lấy từ factory thích hợp, các câu trả lời phản ánh thông tin mà framework đã xây dựng cho repository đó.
+With `information` retrieved from the appropriate factory, the answers reflect the metadata the framework built for that repository.
 
-### Những trường hợp cần đọc ngữ cảnh thật
+### Cases Requiring Inspection of Actual Context
 
-Khi redeclare method CRUD, thêm annotation truy vấn đặc thù, thay base class hoặc có fragment chồng lên một method nền, không tự áp đặt quy tắc rằng các nhãn trên luôn là một phân hoạch độc quyền. Cần kiểm tra thông tin và hành vi của đúng factory cùng phiên bản đang dùng.
+When redeclaring CRUD methods, adding store-specific query annotations, changing the base class, or having a fragment overlap a base method, do not assume the labels above are always a mutually exclusive partition. Inspect the information and behavior of the exact factory and version in use.
 
-Default method có phần thân Java không tự trở thành derived query chỉ vì được nhìn thấy qua reflection. Nếu phần thân default gọi một query method khác, lời gọi bên trong đó vẫn có thể thực thi truy vấn; hai cấp xử lý không nên bị gộp làm một.
+A default method with a Java body does not automatically become a derived query just because it is visible via reflection. If the default body invokes another query method, that inner call can still execute a query; the two levels of handling should not be conflated.
 
-Bridge method và các chi tiết sinh bởi compiler cũng là lý do nên dùng API phân loại của framework thay vì đếm toàn bộ `getMethods()` rồi coi mỗi method là một query nghiệp vụ riêng.
+Bridge methods and compiler-generated members are another reason to use the framework's classification APIs rather than counting all `getMethods()` entries and treating each one as a separate business query.
 
-## 8. Lấy RepositoryInformation từ factory bean
+## 8. Obtaining RepositoryInformation From the Factory Bean
 
-Trong ứng dụng Spring, repository thường là sản phẩm của một `FactoryBean`. Tên bean bình thường trả sản phẩm repository; tiền tố `&` dùng để lấy chính factory bean đó.
+In a Spring application, a repository is typically the product of a `FactoryBean`. The normal bean name returns the repository product; the `&` prefix retrieves the factory bean itself.
 
-Ví dụ giả định bean repository có tên `customerRepository`:
+Example assuming the repository bean is named `customerRepository`:
 
 ```java
 import org.springframework.beans.factory.BeanFactory;
@@ -303,14 +303,14 @@ static RepositoryInformation repositoryInformation(
 
     if (!(factoryBean instanceof RepositoryFactoryInformation<?, ?> factory)) {
         throw new IllegalStateException(
-                "Bean không cung cấp RepositoryFactoryInformation");
+                "Bean does not provide RepositoryFactoryInformation");
     }
 
     return factory.getRepositoryInformation();
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 RepositoryInformation information = repositoryInformation(
@@ -322,25 +322,25 @@ System.out.println(information.getDomainType().getName());
 System.out.println(information.getRepositoryBaseClass().getName());
 ```
 
-Ví dụ dùng pattern matching của `instanceof`, giả định Java 17 trở lên. `beanFactory` là BeanFactory của application context chứa repository.
+The example uses pattern matching for `instanceof`, assuming Java 17 or later. `beanFactory` is the BeanFactory of the application context containing the repository.
 
-Cần dùng đúng tên bean đã được cấu hình. Tên mặc định, alias, cách đăng ký và việc có nhiều repository đều có thể làm một chuỗi hard-code không còn đúng với ứng dụng khác.
+You must use the exact configured bean name. Default naming, aliases, registration style, and multiple repositories can all cause a hard-coded string to break in another application.
 
-Việc lấy factory có thể làm quá trình khởi tạo liên quan diễn ra nếu bean chưa sẵn sàng. Không nhầm introspection này với một lời gọi nghiệp vụ đọc bản ghi, nhưng cũng không giả định nó luôn tách biệt khỏi mọi bước bootstrap, kiểm tra query hoặc chuẩn bị tài nguyên của store.
+Retrieving the factory may trigger associated initialization if the bean is not yet ready. Do not confuse this introspection with a business call reading records, nor assume it is always isolated from every bootstrap, query validation, or store resource preparation step.
 
-### Vì sao không gọi repository.getClass()?
+### Why Not Call repository.getClass()?
 
 ```java
 Class<?> runtimeClass = repository.getClass();
 ```
 
-Giá trị này có thể là class proxy do Spring tạo. Nó không tự cho biết domain type theo generic đã giải quyết, base class được cấu hình hay tập fragment composition.
+This value may be a Spring-generated proxy class. It does not by itself tell you the resolved generic domain type, the configured base class, or the fragment composition set.
 
-Không ép proxy về một base implementation cụ thể để lấy thông tin. Repository contract, lớp proxy và target implementation là các lớp khái niệm khác nhau; `RepositoryInformation` giúp quan sát chúng ở mức abstraction phù hợp hơn.
+Do not cast a proxy to a specific base implementation to extract information. Repository contract, proxy class, and target implementation are distinct conceptual layers; `RepositoryInformation` lets you inspect them at the appropriate abstraction level.
 
-## 9. Duyệt query method và tìm method đích
+## 9. Iterating Query Methods and Finding the Target Method
 
-Một hàm chẩn đoán đơn giản:
+A simple diagnostic helper:
 
 ```java
 static void describeRepository(RepositoryInformation information) {
@@ -361,13 +361,13 @@ static void describeRepository(RepositoryInformation information) {
 }
 ```
 
-`getQueryMethods()` phục vụ việc quan sát những method được nhận diện cho cơ chế query. Nó không phải danh sách mọi method public của proxy và cũng không phải danh sách các query đã được chạy trên dữ liệu.
+`getQueryMethods()` is for inspecting methods recognized for the query mechanism. It is not a list of all public proxy methods, nor a list of queries that have executed against data.
 
-Thông tin này có ích để giải thích vì sao một method được framework xem như query cần xử lý. Nó không tự cung cấp SQL, pipeline tài liệu, query plan hoặc số lần gọi thực tế.
+This information helps explain why the framework treats a method as a query to process. It does not by itself supply SQL, document pipelines, query plans, or actual invocation counts.
 
-### getTargetClassMethod để làm gì?
+### What Is getTargetClassMethod For?
 
-Có thể bắt đầu từ một method CRUD của hợp đồng:
+You can start from a contract CRUD method:
 
 ```java
 import java.lang.reflect.Method;
@@ -382,106 +382,106 @@ System.out.println(exposed.toGenericString());
 System.out.println(target.toGenericString());
 ```
 
-Tham số phản chiếu là `Object.class` vì ID trong chữ ký generic của `CrudRepository` bị xóa kiểu ở cấp method phản chiếu đó. Không lấy `Long.class` để tìm chính method generic gốc chỉ vì repository cụ thể dùng ID kiểu Long.
+The reflection parameter is `Object.class` because the ID in `CrudRepository`'s generic signature is type-erased at that reflective method level. Do not pass `Long.class` to look up the original generic method merely because the concrete repository uses a `Long` ID.
 
-Method đích có thể giúp nối chữ ký được công bố với method triển khai mà framework tìm được. Với method được xử lý bởi cơ chế query, không suy luận rằng lúc nào cũng tồn tại một method Java cụ thể trong base class chứa phần thân truy vấn đó. Tùy trường hợp, kết quả tra cứu có thể vẫn là method được cung cấp hoặc method tương ứng theo composition.
+The target method helps connect the exposed signature to the implementation method found by the framework. For methods handled by the query mechanism, do not infer that there is always a concrete Java method in the base class containing that query body. Depending on the case, the lookup result may still be the provided method or the corresponding composed method.
 
-Không dùng kết quả này để tự gọi `Method.invoke` nhằm thay thế toàn bộ proxy dispatch. Transaction advice, interceptor truy vấn, default method và fragment composition có các trách nhiệm mà một lần reflection invoke trực tiếp không tự tái tạo.
+Do not use this result to manually call `Method.invoke` as a substitute for full proxy dispatch. Transaction advice, query interceptors, default methods, and fragment composition carry responsibilities that a direct reflective invoke does not recreate.
 
-## 10. Vai trò của hai abstraction trong vòng đời factory
+## 10. Role of Both Abstractions in the Factory Lifecycle
 
-Có thể hình dung các bước khái niệm như sau:
+The conceptual steps can be pictured as follows:
 
 ```text
 Repository interface
-    -> đọc domain type, ID type và hợp đồng method
+    -> reads domain type, ID type, and method contract
     -> RepositoryMetadata
 
-Cấu hình store + base class + fragments/composition
-    -> bổ sung thông tin triển khai và phân loại method
+Store configuration + base class + fragments/composition
+    -> adds implementation info and method classification
     -> RepositoryInformation
 
-Factory và các thành phần hỗ trợ
-    -> chuẩn bị target, query handling và proxy
-    -> repository bean cho ứng dụng sử dụng
+Factory and supporting components
+    -> prepares target, query handling, and proxy
+    -> repository bean for application use
 ```
 
-Sơ đồ mô tả trách nhiệm, không cam kết một thứ tự lời gọi nội bộ bất biến giữa mọi phiên bản hoặc mọi store factory.
+This diagram describes responsibilities; it does not guarantee an immutable internal call order across all versions or store factories.
 
-Metadata của interface là đầu vào quan trọng để framework biết repository quản lý kiểu nào. Thông tin triển khai giúp framework nhận diện các method cần xử lý theo cơ chế query, method nền và phần mở rộng.
+Interface metadata is a key input so the framework knows which type the repository manages. Implementation info helps the framework identify methods needing query-mechanism handling, base methods, and extensions.
 
-`RepositoryInformation` không phải toàn bộ proxy pipeline. Nó cung cấp thông tin để các thành phần khác làm việc; việc tạo query, mở transaction, ánh xạ kết quả và truy cập kho dữ liệu vẫn thuộc các thành phần tương ứng.
+`RepositoryInformation` is not the entire proxy pipeline. It supplies information for other components to work; creating queries, opening transactions, mapping results, and accessing the data store remain the responsibilities of their respective components.
 
-Khi viết repository factory hoặc phần mở rộng theo store, nên lấy thông tin từ API mà extension point cung cấp. Không tự dựng một lớp information giả định base class và composition chỉ để có giá trị cho công cụ quan sát, vì nó có thể không phản ánh repository bean thật.
+When writing a repository factory or store-level extension, obtain information from the API provided by the extension point. Do not construct a synthetic information object assuming a base class and composition just to feed an observation tool, as it may not reflect the real repository bean.
 
-## 11. Phân biệt với metadata của entity và store
+## 11. Distinguishing From Entity and Store Metadata
 
-Từ “metadata” xuất hiện ở nhiều tầng trong Spring Data:
+The word "metadata" appears at multiple layers in Spring Data:
 
-| Abstraction | Đối tượng được mô tả | Câu hỏi điển hình |
+| Abstraction | Subject Described | Typical Question |
 | --- | --- | --- |
-| `RepositoryMetadata` | Hợp đồng repository | Repository quản lý Customer và ID Long hay kiểu nào khác? |
-| `RepositoryInformation` | Repository trong ngữ cảnh triển khai | Method nào được xem là query, custom hoặc base method? |
-| `EntityInformation` | Thông tin hỗ trợ thao tác trên domain object | Lấy ID hoặc xác định đối tượng mới theo cơ chế nào? |
-| `PersistentEntity` và mapping metadata liên quan | Cấu trúc domain được mapping | Thuộc tính nào là ID, version hoặc được mapping theo store? |
+| `RepositoryMetadata` | Repository contract | Does the repository manage Customer with ID Long, or another type? |
+| `RepositoryInformation` | Repository in implementation context | Which methods are treated as query, custom, or base methods? |
+| `EntityInformation` | Info supporting operations on domain objects | How is the ID extracted or is an object detected as new? |
+| `PersistentEntity` and related mapping metadata | Mapped domain structure | Which properties are ID, version, or mapped per store? |
 
-`metadata.getIdType()` trả kiểu ID trong hợp đồng repository, không đọc ID của một instance Customer. `metadata.getDomainType()` cũng không trả tên bảng hay collection.
+`metadata.getIdType()` returns the ID type in the repository contract; it does not read the ID of a `Customer` instance. `metadata.getDomainType()` also does not return a table or collection name.
 
-Tương tự, trường `createdAt` có thể tham gia auditing ở tầng mapping và entity lifecycle. Hai interface repository trong bài không tự mô tả toàn bộ cấu hình auditing hoặc cập nhật giá trị thời gian cho entity.
+Similarly, a `createdAt` field may participate in auditing at the mapping and entity lifecycle layer. The two repository interfaces in this lesson do not describe the full auditing configuration or update timestamp values on entities.
 
-Một công cụ chẩn đoán có thể cần kết hợp nhiều tầng metadata, nhưng nên ghi rõ nguồn của từng thông tin. Nếu cần tên cột, tên collection, chiến lược ID hoặc thuộc tính auditing, phải dùng API mapping phù hợp của module, không suy từ tên repository.
+A diagnostic tool may need to combine multiple metadata layers, but it should clearly note the source of each piece of information. If you need column names, collection names, ID strategies, or auditing properties, use the module's appropriate mapping API rather than inferring from repository names.
 
-## 12. Những tình huống chẩn đoán thực tế
+## 12. Practical Troubleshooting Scenarios
 
-### Domain type hoặc ID type không như mong đợi
+### Unexpected Domain Type or ID Type
 
-Đọc `getRepositoryInterface()`, `getDomainType()` và `getIdType()` trên repository cụ thể. Kiểm tra hợp đồng generic đã được khai báo có đủ thông tin hay không.
+Read `getRepositoryInterface()`, `getDomainType()`, and `getIdType()` on the concrete repository. Check whether the declared generic contract provides sufficient information.
 
-Các interface raw hoặc base generic chưa gắn kiểu cụ thể có thể làm việc xác định domain thất bại hoặc thiếu ý nghĩa cần thiết cho factory. Đặt `@NoRepositoryBean` cho hợp đồng nền phù hợp và dùng repository cụ thể có kiểu đầy đủ.
+Raw interfaces or generic base interfaces without concrete type bindings can cause domain resolution to fail or lack the information needed by the factory. Place `@NoRepositoryBean` on appropriate base contracts and use concrete repositories with fully bound types.
 
-Không sửa metadata bằng cách ghi đè một giá trị quan sát được ở nơi khác; cần sửa nguồn khai báo hoặc cấu hình tạo repository.
+Do not fix metadata by overriding an observed value elsewhere; fix the declaration source or repository creation configuration.
 
-### Method đáng lẽ là fragment lại bị xem như query
+### A Method Intended as a Fragment Is Treated as a Query
 
-Kiểm tra fragment implementation có thực sự được phát hiện và ghép vào composition không. Sau đó đọc `isCustomMethod` và `isQueryMethod` trong thông tin của factory thực tế.
+Verify whether the fragment implementation was actually discovered and composed. Then inspect `isCustomMethod` and `isQueryMethod` in the actual factory's information.
 
-Một method tự đặt tên nghiệp vụ nhưng không có implementation phù hợp có thể bị cơ chế query xem xét, dẫn đến lỗi phân tích tên hoặc dựng query ở store. Đổi tên method chỉ để tránh lỗi không giải quyết việc thiếu fragment nếu yêu cầu ban đầu là thực thi code custom.
+A method given a business name without a matching implementation can be picked up by the query mechanism, causing name-parsing or store query-building errors. Renaming the method just to avoid the error does not solve the missing fragment if the original requirement was executing custom code.
 
-### Base class khác dự kiến
+### Unexpected Base Class
 
-Đọc `getRepositoryBaseClass()` thay vì nhìn tên class proxy. Kiểm tra cấu hình store hoặc base repository class đã được áp dụng cho đúng nhóm repository.
+Read `getRepositoryBaseClass()` instead of looking at the proxy class name. Check whether the store configuration or base repository class was applied to the intended group of repositories.
 
-Một application context có thể chứa nhiều repository factory hoặc nhiều module. Không giả định mọi repository đều dùng cùng base implementation chỉ vì cùng kế thừa CrudRepository.
+An application context can contain multiple repository factories or multiple modules. Do not assume all repositories use the same base implementation merely because they all extend `CrudRepository`.
 
-### Danh sách query method không giống getMethods()
+### Query Method List Differs From getMethods()
 
-Điều này có thể là bình thường vì các method CRUD, custom, default và chi tiết compiler không đều thuộc nhóm query method. Cần so sánh theo vai trò và cấu hình thay vì theo tổng số method public.
+This can be normal because CRUD, custom, default, and compiler-generated members do not all belong to the query method group. Compare by role and configuration rather than total public method count.
 
-Nếu công cụ introspection cần hiển thị mọi method, hãy tách phần chữ ký phản chiếu với phần phân loại do framework cung cấp. Không tự biến method chưa được hiểu thành query chỉ vì nó xuất hiện trong reflection.
+If an introspection tool needs to display all methods, separate reflective signatures from framework-provided classification. Do not turn an unrecognized method into a query merely because it appears via reflection.
 
-## 13. Tái sử dụng và cache thông tin đúng ngữ cảnh
+## 13. Reusing and Caching Information in the Right Context
 
-Nên coi metadata đọc được như thông tin chỉ đọc. Hai interface này không phải nơi để đăng ký thêm fragment, đổi domain type hay sửa base class của một repository đang hoạt động.
+Treat read metadata as read-only information. These two interfaces are not the place to register additional fragments, change domain types, or alter the base class of an active repository.
 
-Nếu cần cache kết quả quan sát trong một application context ổn định, khóa cache phải nhận diện được repository và ngữ cảnh liên quan. Chỉ dùng domain class làm khóa có thể không đủ: nhiều repository có thể cùng quản lý một domain nhưng có interface, composition hoặc cấu hình khác nhau.
+If you need to cache observation results within a stable application context, the cache key must identify both the repository and its relevant context. Using only the domain class as a key may be insufficient: multiple repositories can manage the same domain while having different interfaces, compositions, or configurations.
 
-Một khóa có thể dựa trên tên bean hoặc repository interface kết hợp với phạm vi factory/context của công cụ. Khi context được tạo lại hoặc cấu hình thay đổi, không dùng lại thông tin triển khai cũ như thể nó vẫn mô tả bean mới.
+A key can be based on the bean name or repository interface combined with the tool's factory/context scope. When the context is recreated or configuration changes, do not reuse stale implementation info as if it still describes the new bean.
 
-Cũng không chia sẻ một `RepositoryInformation` từ factory của store này để áp đặt cách phân loại cho một repository tương tự ở store khác. Hợp đồng Commons tạo điểm truy cập thống nhất, không xóa khác biệt trong implementation.
+Nor should you share a `RepositoryInformation` from one store's factory to impose classification rules on a similar repository in another store. The Commons contract creates a unified access point; it does not erase implementation differences.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Cách hiểu hoặc cách làm | Vấn đề | Cách điều chỉnh |
+| Understanding or Practice | Problem | Adjustment |
 | --- | --- | --- |
-| RepositoryMetadata và RepositoryInformation là cùng một mức thông tin | Bỏ qua base class và composition | Tách hợp đồng kiểu với thông tin triển khai |
-| Lấy domain từ repository.getClass() | Nhận class proxy thay vì hợp đồng repository | Dùng metadata theo interface hoặc thông tin từ factory |
-| Tự đọc interface generic đầu tiên | Không xử lý đầy đủ kế thừa và biến kiểu | Dùng API metadata của Commons |
-| Mọi method do ứng dụng khai báo đều là custom method | Nhầm query method với custom implementation | Dùng phân loại trong RepositoryInformation |
-| Tên bắt đầu bằng find luôn phải là derived query | Có thể là base method, default hoặc được custom xử lý | Kiểm tra ngữ cảnh và method thực tế |
-| getReturnedDomainClass luôn bằng getDomainType | Projection hoặc scalar có kiểu kết quả khác | Ghi riêng domain repository và kiểu kết quả |
-| getQueryMethods là danh sách truy vấn đã chạy | Đây là thông tin phân loại, không phải thống kê thực thi | Dùng cơ chế quan sát runtime nếu cần số lần truy vấn |
-| Lấy bean không có dấu & rồi ép về factory | Đang lấy sản phẩm repository | Truy cập đúng factory bean trong context phù hợp |
-| Có metadata nghĩa là mapping và mọi query hợp lệ | Metadata không thay thế kiểm tra store | Phân biệt introspection hợp đồng với bootstrap và thực thi |
-| Cache information chỉ bằng domain class | Nhiều repository hoặc factory có thể khác nhau | Giữ khóa và vòng đời theo repository/context |
+| Treating RepositoryMetadata and RepositoryInformation as the same level of info | Ignores base class and composition | Separate type contract from implementation info |
+| Getting domain from repository.getClass() | Gets proxy class instead of repository contract | Use interface metadata or factory info |
+| Manually reading the first generic interface | Fails to fully handle inheritance and type variables | Use Commons metadata APIs |
+| Every application-declared method is a custom method | Confuses query methods with custom implementations | Use classification in RepositoryInformation |
+| Names starting with find must always be derived queries | Could be base, default, or custom-handled methods | Inspect actual context and method |
+| getReturnedDomainClass always equals getDomainType | Projections or scalars have different result types | Record repository domain and result type separately |
+| getQueryMethods is a list of executed queries | This is classification info, not execution statistics | Use runtime observability if query counts are needed |
+| Fetching bean without & and casting to factory | Fetching the repository product instead | Access the proper factory bean in the right context |
+| Having metadata means mappings and all queries are valid | Metadata does not replace store validation | Distinguish contract introspection from bootstrap and execution |
+| Caching information solely by domain class | Multiple repositories or factories may differ | Key and scope lifecycle by repository/context |
 
-Khi cần hiểu một repository, hãy bắt đầu từ interface, domain type và ID type, rồi chuyển sang base class và phân loại method của factory thực tế. Cách đọc theo hai lớp này giúp chẩn đoán lỗi generic, fragment và query handling rõ ràng, đồng thời giữ đúng ranh giới giữa abstraction Commons với khả năng của từng store.
+When you need to understand a repository, start from its interface, domain type, and ID type, then move to the base class and method classification of the actual factory. Reading in these two layers clarifies generic, fragment, and query handling issues while keeping a clean boundary between Commons abstractions and individual store capabilities.

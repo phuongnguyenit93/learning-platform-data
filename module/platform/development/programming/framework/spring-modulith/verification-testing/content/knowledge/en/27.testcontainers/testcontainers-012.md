@@ -1,113 +1,113 @@
-# Chọn dependency thật theo bằng chứng cần thu
+# Selecting Real Dependencies Based on the Evidence to Collect
 
-## 1. Bắt đầu từ mệnh đề cần chứng minh, không bắt đầu từ Docker
+## 1. Start from the Claim to Prove, Not from Docker
 
-Trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**, chúng ta dùng `ApplicationModules` và các quy tắc phụ thuộc để kiểm chứng ranh giới kiến trúc của Spring Modulith; dùng `@ApplicationModuleTest`, kiểm thử sự kiện, database và tích hợp, cùng quality gate CI để ngăn hồi quy. Ở chương **Testcontainers**, một quyết định quan trọng là **dependency nào cần thật trong từng bài test**.
+In the **SPRING_MODULITH_VERIFICATION_TESTING** module, we use `ApplicationModules` and dependency rules to verify Spring Modulith architectural boundaries; and use `@ApplicationModuleTest`, event, database, and integration tests alongside CI quality gates to prevent regressions. In the **Testcontainers** chapter, a key decision is **which dependencies must be real in each test**.
 
-Câu hỏi “có nên dùng PostgreSQL/Kafka Testcontainer không?” chưa đủ chặt. Hãy đặt câu hỏi có thể phản chứng:
+Asking "should we use a PostgreSQL/Kafka Testcontainer?" is not rigorous enough. Ask a falsifiable question:
 
-> **Khi dependency thực sự vi phạm hợp đồng đang kiểm chứng, assertion nào sẽ fail, và dữ liệu quan sát được đến từ đâu?**
+> **When the dependency actually violates the contract under test, which assertion fails, and where does the observed data come from?**
 
-Ví dụ:
+For example:
 
-- “`ShippingService` có gọi repository một lần” là mệnh đề về **interaction**. Mockito có thể đủ.
-- “PostgreSQL không chấp nhận hai shipment có cùng `order_id`” là mệnh đề về **ràng buộc database**. Cần PostgreSQL/schema thật.
-- “Event `ShipmentRequested` được ghi vào topic Kafka với đúng key” là mệnh đề về **broker record**. Cần Kafka thật và một consumer/probe độc lập.
-- “Nhà vận chuyển ngoài hệ thống luôn trả lời thành công” là mệnh đề về **dịch vụ bên thứ ba**, mà một stub HTTP không thể chứng minh.
+- "`ShippingService` calls the repository once" is a claim about **interaction**. Mockito may suffice.
+- "PostgreSQL rejects two shipments with the same `order_id`" is a claim about a **database constraint**. Real PostgreSQL/schema is required.
+- "Event `ShipmentRequested` is written to the Kafka topic with the right key" is a claim about a **broker record**. Real Kafka and an independent consumer/probe are required.
+- "The external carrier always succeeds" is a claim about a **third-party service**, which an HTTP stub cannot prove.
 
-**Bằng chứng** trong bài này có năm thành phần:
+**Evidence** in this lesson consists of five components:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to Answer | Example |
 | --- | --- | --- |
-| **Claim** | Ta khẳng định điều gì? | “`shipments.order_id` là duy nhất.” |
-| **Failure mode** | Lỗi nào cần bị phát hiện? | Migration bỏ `PRIMARY KEY`. |
-| **System under observation** | Thành phần thật nào quyết định claim? | PostgreSQL engine + schema. |
-| **Stimulus** | Kích hoạt hành vi nào? | INSERT hai row trùng `order_id`. |
-| **Oracle** | Dữ liệu độc lập nào phân định pass/fail? | INSERT thứ hai bị DB từ chối. |
+| **Claim** | What are we asserting? | "`shipments.order_id` is unique." |
+| **Failure mode** | Which defect must be caught? | Migration omitted `PRIMARY KEY`. |
+| **System under observation** | Which real component decides the claim? | PostgreSQL engine + schema. |
+| **Stimulus** | What triggers the behavior? | INSERT two rows with the same `order_id`. |
+| **Oracle** | What independent observation decides pass/fail? | Second INSERT is rejected by the DB. |
 
-Nếu không chỉ ra được failure mode và oracle, việc thêm container có thể chỉ tăng thời gian CI mà không thêm độ tin cậy.
+If you cannot pinpoint the failure mode and oracle, adding containers may only increase CI time without adding confidence.
 
-**Giới hạn của bài:** không đề nghị luôn khởi động mọi dependency; tập trung cách chọn **ít dependency thật nhất nhưng vẫn đủ sức bác bỏ claim sai**. Phần Mockito và Testcontainers nhập môn được giả định đã nắm; ví dụ chỉ giải thích các API cần thiết.
+**Scope of this lesson:** we do not advocate booting every dependency everywhere; we focus on choosing **the fewest real dependencies still strong enough to falsify false claims**. Introductory Mockito and Testcontainers are assumed; examples explain only the APIs needed.
 
-## 2. Ma trận bằng chứng: real dependency tối thiểu theo từng rủi ro
+## 2. Evidence Matrix: Minimal Real Dependency per Risk
 
-Thay vì chia test thành hai nhãn “unit” và “integration” rồi dừng lại, hãy map từng rủi ro sang **thành phần quyết định sự thật**.
+Rather than stopping at two labels—"unit" and "integration"—map each risk to the **component that determines truth**.
 
-| Claim cần chứng minh | Failure mode mục tiêu | Cần thật đến mức nào? | Oracle đủ mạnh |
+| Claim to Prove | Target Failure Mode | How Real Must It Be? | Strong Enough Oracle |
 | --- | --- | --- | --- |
-| Quy tắc chọn hãng `STANDARD` khi đơn nội địa | Nhánh `if` sai | Class/domain logic thật; gateway có thể mock | Giá trị trả về và tham số quan trọng |
-| Shipping chỉ gọi carrier một lần | Gọi thừa / sai ID | Service thật; mock carrier | `verify(carrier).choose(orderId)` |
-| JDBC `ON CONFLICT` chạy trên PostgreSQL | SQL dialect sai | **PostgreSQL + repository JDBC thật** | Row sau câu SQL, không exception |
-| `order_id` không được trùng | Thiếu unique/primary key | **PostgreSQL + migration thật** | Insert trùng bị DB từ chối |
-| Sau `OrderPaid`, shipment đạt `READY` đã commit | Listener chưa chạy/rollback | **Spring module listener + DB + transaction manager thật** | Query row `READY` theo đúng ID từ transaction khác |
-| Kafka producer thực sự gửi đúng topic/key/value | Sai topic, key hoặc serializer | **Kafka broker + producer + independent consumer thật** | Consumer đọc đúng record theo correlation ID |
-| Consumer xử lý message và commit DB | Deserializer/handler sai | **Kafka + consumer production + DB** | Query downstream state và offset/ack đúng contract |
-| Client tạo HTTP method/path/header đúng | Mapping URL sai | HTTP client thật + local stub server đủ | Server nhận request đúng trên socket |
-| TLS, proxy và certificate chain tương thích | Handshake/proxy sai | Endpoint/proxy/TLS tương ứng thật | TLS handshake, status, certificate validation |
-| Provider bên ngoài tuân thủ contract đã ký | Provider triển khai lệch | Provider sandbox/contract verification ở phạm vi được cho phép | Phản hồi thật từ môi trường provider kiểm soát |
-| Module shipping import `order.internal` trái luật | Phụ thuộc package sai | **Không cần container** | `ApplicationModules.verify()` fail |
+| Rule selects `STANDARD` for domestic orders | Wrong `if` branch | Real class/domain logic; gateway can be mocked | Return value and key arguments |
+| Shipping calls carrier only once | Extra calls / wrong ID | Real service; mock carrier | `verify(carrier).choose(orderId)` |
+| JDBC `ON CONFLICT` runs on PostgreSQL | Bad SQL dialect | **Real PostgreSQL + JDBC repository** | Row after SQL, no exception |
+| `order_id` cannot duplicate | Missing unique/primary key | **Real PostgreSQL + migrations** | Duplicate insert rejected by DB |
+| After `OrderPaid`, shipment commits `READY` | Listener didn't run / rolled back | **Real Spring module listener + DB + transaction manager** | Query `READY` row by ID from another transaction |
+| Kafka producer sends right topic/key/value | Wrong topic, key, or serializer | **Real Kafka broker + producer + independent consumer** | Consumer reads matching record by correlation ID |
+| Consumer processes message and commits DB | Wrong deserializer/handler | **Kafka + production consumer + DB** | Query downstream state and offsets/acks per contract |
+| Client builds right HTTP method/path/headers | Bad URL mapping | Real HTTP client + local stub server suffice | Server receives expected request on socket |
+| TLS, proxies, and certificate chains are compatible | Broken handshake/proxy | Matching real endpoint/proxy/TLS | TLS handshake, status, certificate validation |
+| External provider adheres to signed contract | Provider implementation drift | Provider sandbox / contract verification within allowed scope | Real responses from controlled provider environment |
+| Shipping module illegally imports `order.internal` | Bad package dependency | **No container needed** | `ApplicationModules.verify()` fails |
 
-**Quan trọng:** “real” là tính chất theo **biên**. Một test có **PostgreSQL thật và carrier port được mock** vẫn đủ để chứng minh primary key/SQL, nhưng **không** đủ để chứng minh API carrier. Tương tự, chạy Kafka container mà chỉ `verify(kafkaTemplate).send(...)` trên mock thì Kafka không tạo thêm bằng chứng delivery nào.
+**Important:** "real" is a per-**boundary** property. A test with **real PostgreSQL and a mocked carrier port** suffices to prove primary keys/SQL, yet **does not** prove the carrier API. Likewise, booting a Kafka container while only asserting `verify(kafkaTemplate).send(...)` on a mock adds zero delivery evidence from Kafka.
 
-### Chọn scope với một sơ đồ quyết định
+### Choosing Scope with a Decision Flow
 
 ```mermaid
 flowchart TD
-    A["Viết claim + failure mode"] --> B{"Điều gì quyết định đúng/sai?"}
-    B -->|"Branch/interaction"| C["Unit + Mockito; không Docker"]
+    A["Write claim + failure mode"] --> B{"What determines pass/fail?"}
+    B -->|"Branches/interactions"| C["Unit + Mockito; no Docker"]
     B -->|"Package/API dependencies"| D["ApplicationModules.verify()"]
-    B -->|"JDBC/schema/commit"| E["PostgreSQL thật + JDBC + migration"]
-    B -->|"Broker record/consumer"| F["Kafka/RabbitMQ thật + probe"]
-    B -->|"HTTP request mapping"| G["HTTP client thật + local server stub"]
-    B -->|"Provider bên ngoài"| H["Sandbox/contract test có kiểm soát"]
-    E --> I["Mock các biên không liên quan"]
+    B -->|"JDBC/schema/commit"| E["Real PostgreSQL + JDBC + migrations"]
+    B -->|"Broker record/consumer"| F["Real Kafka/RabbitMQ + probe"]
+    B -->|"HTTP request mapping"| G["Real HTTP client + local stub server"]
+    B -->|"External provider"| H["Controlled sandbox / contract test"]
+    E --> I["Mock unrelated boundaries"]
     F --> I
     G --> I
-    I --> J["Assert tại đúng biên + kiểm thử âm tính"]
+    I --> J["Assert at the exact boundary + negative check"]
 ```
 
-Không được nhầm số lượng container với số lượng claim đã chứng minh. **Một assertion nhìn vào kết quả nghiệp vụ thật thường giá trị hơn nhiều container chỉ được start thành công.**
+Never confuse container count with proven claim count. **One assertion inspecting a real business outcome is usually worth far more than several containers that merely started successfully.**
 
-## 3. Thiết kế “evidence sheet” trước khi lập trình test
+## 3. Designing an "Evidence Sheet" Before Writing Test Code
 
-Giả sử ứng dụng có module `order` và `shipping`. `order` công bố `OrderPaid(UUID orderId)`; `shipping` phải chọn carrier, lưu shipment và có thể phát một message tới broker.
+Suppose the application has `order` and `shipping` modules. `order` publishes `OrderPaid(UUID orderId)`; `shipping` selects a carrier, persists a shipment, and may publish a message to a broker.
 
-Ta tách các mệnh đề:
+We separate the claims:
 
-| ID | Claim cụ thể | Dependency cần thật | Có thể giả lập | Dấu vết để assert |
+| ID | Specific Claim | Dependencies That Must Be Real | Can Be Mocked/Stubbed | Trace to Assert |
 | --- | --- | --- | --- | --- |
-| **E1** | Nhận `OrderPaid(A)`, shipping chọn `STANDARD` khi port trả `STANDARD` | Spring listener/service | Carrier port | Row hoặc invocation với `orderId=A` |
-| **E2** | Shipping lưu `READY` vào PostgreSQL, không mất khi transaction kết thúc | PostgreSQL, JDBC, transaction manager, listener | Carrier port | Query `SELECT ... WHERE order_id=A` |
-| **E3** | DB từ chối `status='GARBAGE'` và khóa trùng | PostgreSQL với schema/migration | Không có ở tầng constraint | `DataIntegrityViolationException`/`DuplicateKeyException` |
-| **E4** | Một record `ShipmentRequested(A)` thực sự qua Kafka | Kafka, serializer, producer, consumer probe | Downstream carrier HTTP | Consumer record topic/key/payload có `A` |
-| **E5** | Consumer production ghi receipt vào DB | Kafka + consumer production + DB | Provider HTTP nếu ngoài claim | DB receipt committed theo `eventId` |
-| **E6** | Module shipping không truy cập `order.internal.*` | Spring Modulith structure | Mọi external dependency | `ApplicationModules.verify()` |
+| **E1** | On `OrderPaid(A)`, shipping picks `STANDARD` when port returns `STANDARD` | Spring listener/service | Carrier port | Row or invocation with `orderId=A` |
+| **E2** | Shipping persists `READY` to PostgreSQL, retained after transaction ends | PostgreSQL, JDBC, transaction manager, listener | Carrier port | Query `SELECT ... WHERE order_id=A` |
+| **E3** | DB rejects `status='GARBAGE'` and duplicate keys | PostgreSQL with schema/migrations | Nothing at constraint layer | `DataIntegrityViolationException`/`DuplicateKeyException` |
+| **E4** | A `ShipmentRequested(A)` record actually traverses Kafka | Kafka, serializer, producer, consumer probe | Downstream carrier HTTP | Consumer record topic/key/payload containing `A` |
+| **E5** | Production consumer persists receipt to DB | Kafka + production consumer + DB | Provider HTTP if outside claim | Committed DB receipt by `eventId` |
+| **E6** | Shipping module never accesses `order.internal.*` | Spring Modulith structure | Every external dependency | `ApplicationModules.verify()` |
 
-**Đừng gộp E1–E6 thành một test khổng lồ.** Thử nghiệm khi fail cần trả lời được **claim nào sai**. E2 và E3 có thể dùng chung PostgreSQL test context; E4 nên có test Kafka riêng trước khi xây E5 end-to-end; E6 chạy không Docker.
+**Never cram E1–E6 into one giant test.** When a check fails, it must reveal **which claim broke**. E2 and E3 can share a PostgreSQL test context; E4 deserves its own Kafka test before building end-to-end E5; E6 runs without Docker.
 
-### Ba nguyên tắc chọn dependency
+### Three Rules for Choosing Dependencies
 
-1. **Giữ thật thành phần có hành vi mà oracle muốn đánh giá.** Muốn chứng minh SQL thì repository, datasource, migration và database phải thật.
-2. **Giả lập biên không ảnh hưởng claim**, nhưng ghi rõ nó đã được giả lập. Muốn kiểm chứng DB không nhất thiết gọi provider HTTP đang ở ngoài hệ thống.
-3. **Nâng mức tích hợp theo lỗ hổng bằng chứng.** Khi claim chuyển từ “producer gọi send” sang “consumer độc lập đọc record”, mới cần broker thật; khi claim chuyển tiếp sang “consumer ghi DB”, mới cần thêm consumer và DB downstream.
+1. **Keep real whatever component implements the behavior the oracle evaluates.** To prove SQL, repository, datasource, migrations, and database must be real.
+2. **Fake boundaries that do not affect the claim**, and document clearly that they are faked. To verify the DB, you do not need to call an external HTTP provider.
+3. **Raise integration fidelity to close evidence gaps.** Only when the claim moves from "producer called send" to "independent consumer reads record" do you need a real broker; only when it moves to "consumer writes DB" do you add the downstream consumer and DB.
 
-### Ví dụ đối chứng âm
+### Negative Counterexample
 
-Một `ShipmentRepository` bị thay bằng mock:
+Suppose `ShipmentRepository` is replaced with a mock:
 
 ```java
 @MockitoBean ShipmentRepository repository;
 ```
 
-Nếu test vẫn “pass” sau khi xóa bảng `shipments`, ta vừa chứng minh rằng **nó không đo schema**. Việc thêm PostgreSQL container vào context mà repository vẫn là mock cũng không thay đổi kết luận đó.
+If the test still "passes" after dropping the `shipments` table, you just proved **it does not measure the schema**. Adding a PostgreSQL container to the context while the repository remains mocked does not alter that conclusion.
 
-## 4. E2 + E3: chọn PostgreSQL thật vì bằng chứng nằm ở DB
+## 4. E2 + E3: Choosing Real PostgreSQL Because the Evidence Lives in the DB
 
-Ta triển khai một module shipping tối thiểu để kiểm chứng **đã commit** và **ràng buộc DB**. Carrier selection được mock có chủ đích; listener, repository, transaction manager và PostgreSQL đều thật.
+We implement a minimal shipping module to verify **committed persistence** and **DB constraints**. Carrier selection is intentionally mocked; listener, repository, transaction manager, and PostgreSQL are all real.
 
-### 4.1. Schema do Flyway/Liquibase quản lý
+### 4.1. Schema Managed by Flyway/Liquibase
 
-Migration SQL minh họa (chọn version chưa dùng trong dự án):
+Illustrative migration SQL (pick an unused version in your project):
 
 ```sql
 CREATE TABLE shipping_requests (
@@ -118,9 +118,9 @@ CREATE TABLE shipping_requests (
 );
 ```
 
-Nếu test chỉ chạy `SELECT 1`, nó **không** chứng minh bảng hay constraint ở trên tồn tại. Test E3 phải cố ý chạm vào các ràng buộc này.
+If a test only runs `SELECT 1`, it **does not** prove the table or constraints above exist. Test E3 must deliberately exercise those constraints.
 
-### 4.2. Public event contract và carrier port
+### 4.2. Public Event Contract and Carrier Port
 
 `src/main/java/com/acme/order/OrderPaid.java`:
 
@@ -144,9 +144,9 @@ public interface CarrierSelector {
 }
 ```
 
-`CarrierSelector` là một port; adapter gọi carrier provider ngoài ứng dụng không nằm trong claim E2/E3. Vì thế ta sẽ mock đúng port đó trong module test, thay vì khởi động một HTTP service không liên quan.
+`CarrierSelector` is a port; the adapter calling an external carrier provider sits outside claim E2/E3. So we mock that exact port in the module test instead of booting an unrelated HTTP service.
 
-### 4.3. Repository JDBC thật, truy vấn đúng business key
+### 4.3. Real JDBC Repository Querying the Right Business Key
 
 `src/main/java/com/acme/shipping/ShippingState.java`:
 
@@ -214,9 +214,9 @@ class ShippingProjection {
 }
 ```
 
-**Bằng chứng mục tiêu:** `find(orderId)` đọc qua `JdbcTemplate` thật, từ một transaction quan sát riêng; `markReady(...)` thực thi `INSERT ... ON CONFLICT` của PostgreSQL. Nếu test mock `ShippingProjection`, mọi khẳng định về SQL sẽ mất giá trị.
+**Target evidence:** `find(orderId)` reads via real `JdbcTemplate` from a separate observing transaction; `markReady(...)` executes PostgreSQL's `INSERT ... ON CONFLICT`. If the test mocks `ShippingProjection`, all SQL claims lose validity.
 
-### 4.4. Listener sau commit
+### 4.4. After-Commit Listener
 
 `src/main/java/com/acme/shipping/ShippingReaction.java`:
 
@@ -248,11 +248,11 @@ class ShippingReaction {
 }
 ```
 
-`@ApplicationModuleListener` xử lý sự kiện **sau commit**, bất đồng bộ và trong transaction riêng. Nó cần transaction infrastructure phù hợp; một Kafka container đơn lẻ không thay thế được yêu cầu này. Vì vậy E2 dùng PostgreSQL thật, đồng thời tạo **điều kiện quan sát DB đã commit** thay vì chỉ kiểm tra event được phát.
+`@ApplicationModuleListener` handles events **after commit**, asynchronously, and in its own transaction. It needs proper transaction infrastructure; a standalone Kafka container cannot satisfy this requirement. That is why E2 uses real PostgreSQL while asserting **committed DB state** rather than merely checking an emitted event.
 
-### 4.5. PostgreSQL Testcontainer do Spring quản lý
+### 4.5. Spring-Managed PostgreSQL Testcontainer
 
-Ví dụ dùng Spring Boot với Testcontainers Java **2.x**.
+Example using Spring Boot with Testcontainers Java **2.x**.
 
 `src/test/java/com/acme/shipping/ShippingDbTestConfig.java`:
 
@@ -278,11 +278,11 @@ class ShippingDbTestConfig {
 }
 ```
 
-Ở cấu hình này, Spring Boot cung cấp connection details cho `DataSource`; container sống cùng Spring `ApplicationContext` và có thể được cache qua test classes dùng cấu hình tương đương. **Không** đăng ký thêm `@Testcontainers`/`@Container` hoặc `start()/stop()` thủ công cho bean này.
+In this configuration, Spring Boot supplies `ConnectionDetails` for `DataSource`; the container lives alongside the Spring `ApplicationContext` and can be cached across test classes sharing an equivalent setup. **Do not** add `@Testcontainers`/`@Container` or manual `start()/stop()` on this bean.
 
-Dependencies liên quan cần có: `spring-modulith-starter-test`, `spring-boot-starter-test`, `spring-boot-starter-jdbc`, PostgreSQL JDBC driver, `spring-boot-testcontainers` và `org.testcontainers:testcontainers-postgresql`, cùng Flyway/Liquibase nếu dự án dùng migration. Spring Boot/Spring Modulith/Testcontainers versions phải tương thích theo BOM. Dự án còn dùng Testcontainers 1.x phải đổi artifact và import `PostgreSQLContainer` cho đúng phiên bản.
+Required dependencies: `spring-modulith-starter-test`, `spring-boot-starter-test`, `spring-boot-starter-jdbc`, PostgreSQL JDBC driver, `spring-boot-testcontainers`, and `org.testcontainers:testcontainers-postgresql`, plus Flyway/Liquibase if the project uses migrations. Spring Boot/Spring Modulith/Testcontainers versions must align via BOM. Projects still on Testcontainers 1.x must adjust the artifact and `PostgreSQLContainer` import accordingly.
 
-### 4.6. `@ApplicationModuleTest`: chờ row đã commit
+### 4.6. `@ApplicationModuleTest`: Waiting for the Committed Row
 
 `src/test/java/com/acme/shipping/ShippingDbEvidenceTests.java`:
 
@@ -370,23 +370,23 @@ class ShippingDbEvidenceTests {
 }
 ```
 
-**Đây là phép kiểm evidence-first:**
+**This is an evidence-first check:**
 
-- **E2:** `Scenario.publish` kích hoạt event trong transaction phù hợp; listener ghi row trong transaction riêng; supplier poll `projection.find(id)` đến khi `READY` được **đọc từ PostgreSQL thật**. Matcher và cleanup dùng **đúng `id`**.
-- **E3:** cố ý insert `status='GARBAGE'`; PostgreSQL `CHECK` constraint phải từ chối; `JdbcTemplate` dịch exception sang họ `DataIntegrityViolationException`. Nếu thiếu constraint trong migration, test thất bại vì không có exception.
-- `@MockitoBean CarrierSelector` **có chủ đích** để tránh phụ thuộc carrier HTTP ở một test chỉ cần E2/E3. Không mock `ShippingProjection`.
-- `DataSource` metadata xác nhận đúng DB engine. `SELECT 1` riêng lẻ không chứng minh constraint; vì thế có assertion E3.
-- Dữ liệu đã commit được dọn bằng transaction riêng. Trong failure path của Scenario, callback cleanup được đăng ký trước terminal operation; tuy vậy task async/retry đến muộn vẫn cần chiến lược isolation riêng.
+- **E2:** `Scenario.publish` triggers the event in an appropriate transaction; the listener writes the row in its own transaction; the supplier polls `projection.find(id)` until `READY` is **read from real PostgreSQL**. Matchers and cleanup use **that exact `id`**.
+- **E3:** deliberately inserts `status='GARBAGE'`; PostgreSQL's `CHECK` constraint must reject it; `JdbcTemplate` translates the error into `DataIntegrityViolationException`. If the constraint is missing from migrations, the test fails because no exception is thrown.
+- `@MockitoBean CarrierSelector` is **intentional** to avoid carrier HTTP dependency in a test targeting only E2/E3. `ShippingProjection` is never mocked.
+- `DataSource` metadata confirms the right DB engine. `SELECT 1` alone does not prove constraints; hence assertion E3.
+- Committed data is cleaned up in a separate transaction. On `Scenario`'s failure path, the cleanup callback is registered before the terminal operation; nonetheless, late async tasks/retries still need dedicated isolation strategies.
 
-**Điều test chưa chứng minh:** Kafka record được gửi, HTTP provider hoạt động, không có retry từ publication registry về sau, và mọi quy tắc module boundary đều đúng. Các claim đó cần test khác.
+**What this test does not yet prove:** that a Kafka record was sent, that an HTTP provider works, that no later retries fire from the publication registry, or that all module boundary rules hold. Those claims require separate tests.
 
-## 5. E4: chọn Kafka thật khi bằng chứng là record do consumer nhận
+## 5. E4: Choosing Real Kafka When Evidence Is a Consumer-Observed Record
 
-Nếu claim chỉ là “adapter gọi `KafkaTemplate.send(topic, key, payload)`”, Mockito có thể kiểm tra tham số. Nếu claim nâng thành “record **đã đi qua broker** với đúng topic, key, value”, cần Kafka thật và **consumer độc lập**. Việc chỉ kiểm tra producer method gọi thành công hoặc `PublishedEvents` thấy event nội bộ chưa đủ.
+If the claim is merely "the adapter calls `KafkaTemplate.send(topic, key, payload)`," Mockito can check arguments. If the claim steps up to "the record **traversed the broker** with the right topic, key, and value," real Kafka and an **independent consumer** are required. Checking that the producer method succeeded or that `PublishedEvents` saw an internal event is insufficient.
 
-### 5.1. Một phép kiểm transport độc lập với Spring
+### 5.1. A Transport Check Independent of Spring
 
-Ví dụ sau là JUnit 5 **Kafka transport smoke/contract test**. Nó **không** tự kiểm chứng Spring Modulith externalization; đó là tầng tiếp theo.
+The example below is a JUnit 5 **Kafka transport smoke/contract test**. It does **not** verify Spring Modulith externalization on its own; that is the next layer.
 
 `src/test/java/com/acme/integration/KafkaTransportEvidenceTests.java`:
 
@@ -498,38 +498,38 @@ class KafkaTransportEvidenceTests {
 }
 ```
 
-Dependencies: Kafka client thông qua `spring-kafka` hoặc `org.apache.kafka:kafka-clients`, `org.testcontainers:testcontainers-kafka` và `testcontainers-junit-jupiter` (Testcontainers Java 2.x), JUnit/AssertJ. Image dùng `org.testcontainers.kafka.KafkaContainer` phù hợp `apache/kafka-native`; không trộn với `ConfluentKafkaContainer` cho image Confluent.
+Dependencies: Kafka client via `spring-kafka` or `org.apache.kafka:kafka-clients`, `org.testcontainers:testcontainers-kafka` and `testcontainers-junit-jupiter` (Testcontainers Java 2.x), JUnit/AssertJ. The image uses `org.testcontainers.kafka.KafkaContainer` matching `apache/kafka-native`; do not mix with `ConfluentKafkaContainer` intended for Confluent images.
 
-### 5.2. Bằng chứng của phép kiểm này
+### 5.2. Evidence Provided by This Check
 
-1. Kafka container start thật theo JUnit extension.
-2. `AdminClient` tạo **topic riêng cho test**, không phụ thuộc topic cũ.
-3. Producer dùng String serializers và lấy broker bootstrap servers từ container.
-4. `send(...).get(...)` chờ producer acknowledgment trong timeout.
-5. Consumer với group riêng và `auto.offset.reset=earliest` đọc record qua Kafka, kể cả record xuất hiện trước assignment đầu tiên.
-6. Assertion kiểm tra **topic, key, payload theo cùng ID**, không chấp nhận record còn từ test trước.
+1. Real Kafka container started by the JUnit extension.
+2. `AdminClient` creates a **test-specific topic**, independent of stale topics.
+3. Producer uses String serializers and reads bootstrap servers from the container.
+4. `send(...).get(...)` waits for producer acknowledgment within timeout.
+5. Consumer with its own group and `auto.offset.reset=earliest` reads the record via Kafka, even if the record arrived before initial assignment.
+6. Assertions verify **topic, key, and payload matching the same ID**, rejecting leftover records from earlier tests.
 
-**Không có `Thread.sleep(...)`:** `poll(Duration.ofMillis(200))` là thao tác Kafka consumer thực thụ, lặp tới deadline hữu hạn. Broker record được quan sát khác với việc mock `KafkaTemplate` hoặc chỉ xem log producer.
+**No `Thread.sleep(...)`:** `poll(Duration.ofMillis(200))` is a real Kafka consumer operation looped up to a finite deadline. Observing a broker record differs fundamentally from mocking `KafkaTemplate` or merely checking producer logs.
 
-**Giới hạn:** đây là một transport test với payload chuỗi cố định, **không gọi shipping module**, không chứng minh cấu hình `@Externalized`, serializer JSON/Avro của production, consumer production hoặc downstream DB commit. Khi muốn chứng minh *module shipping thật sự externalize event*:
+**Limitation:** this is a transport test with a fixed string payload; it **does not invoke the shipping module**, prove `@Externalized` configuration, production JSON/Avro serializers, production consumers, or downstream DB commits. To prove *the shipping module really externalizes the event*:
 
-- Khởi động đúng module/adapter (hoặc `spring-modulith-events-kafka` với `@Externalized` nếu ứng dụng dùng nó);
-- Cấu hình Kafka client từ container qua `@ServiceConnection`;
-- Phát event production đã định nghĩa, trong transaction phù hợp;
-- Dùng consumer probe độc lập đọc **record do ứng dụng gửi**, không tự gọi producer trong test như ví dụ smoke;
-- Assert topic/key/headers/payload/schema và correlation ID.
+- Boot the right module/adapter (or `spring-modulith-events-kafka` with `@Externalized` if the app uses it);
+- Wire the Kafka client to the container via `@ServiceConnection`;
+- Publish the production-defined event in an appropriate transaction;
+- Use an independent consumer probe reading **records sent by the application**, rather than calling the producer directly in the test like the smoke example;
+- Assert topic/key/headers/payload/schema and correlation ID.
 
-Lúc đó claim E4 mới thực sự bao phủ **production publication path**. Để đạt E5, giữ consumer production và DB thật, rồi kiểm tra state đã commit.
+Only then does claim E4 truly cover the **production publication path**. To reach E5, run the real production consumer and real DB, then query committed state.
 
-## 6. HTTP: cần request thật, chưa chắc cần container thật
+## 6. HTTP: Needs Real Requests, Not Necessarily a Real Container
 
-Bài toán “carrier adapter dùng đúng HTTP method, path và headers” **khác** với “provider carrier production luôn hoạt động”.
+"The carrier adapter uses the right HTTP method, path, and headers" is a **different** problem from "the production carrier provider is always up."
 
-Nếu chỉ muốn chứng minh **client code** tạo request đúng, có thể dùng local HTTP server stub. Nó giúp thực thi **HTTP client, serialization và socket thật** mà không phải dựng Docker container hoặc gọi dịch vụ Internet không kiểm soát.
+If you only want to prove **client code** builds the right request, a local HTTP server stub suffices. It exercises **real HTTP client code, serialization, and sockets** without spinning up a Docker container or calling an uncontrolled internet service.
 
-### 6.1. JUnit với HTTP server trong JVM
+### 6.1. JUnit with an In-JVM HTTP Server
 
-Ví dụ độc lập sử dụng `jdk.httpserver` của JDK 17+ (một số môi trường module-path cần khai báo module `jdk.httpserver`):
+Standalone example using JDK 17+'s `jdk.httpserver` (some module-path environments must declare module `jdk.httpserver`):
 
 ```java
 package com.acme.integration;
@@ -596,39 +596,39 @@ class CarrierHttpEvidenceTests {
 }
 ```
 
-**Phép kiểm chứng minh** Java `HttpClient` đã thực hiện request HTTP qua loopback socket với method/path đúng, và xử lý response từ server stub. **Nó không gọi adapter carrier thực của module shipping**, vì ví dụ tạo `HttpRequest` trực tiếp. Muốn chứng minh adapter production, hãy inject base URL của stub vào **adapter thật**, gọi method adapter, rồi quan sát request trên stub server.
+**This check proves** Java's `HttpClient` sent an HTTP request over a loopback socket with the right method/path and handled the stub server's response. **It does not call the `shipping` module's real carrier adapter**, because the example constructs `HttpRequest` directly. To prove the production adapter, inject the stub's base URL into the **real adapter**, invoke the adapter method, and inspect the request on the stub server.
 
-**Nó cũng không chứng minh** provider carrier thật sẽ trả JSON tương thích, đáp ứng SLA hoặc xử lý lỗi theo contract. Đó là lý do cần contract tests (OpenAPI/consumer-driven contract khi phù hợp) và một số test trên provider sandbox có kiểm soát.
+**It also does not prove** the real carrier provider returns compatible JSON, meets SLAs, or handles errors per contract. That is why contract tests (OpenAPI / consumer-driven contracts where fitting) and controlled provider sandbox checks are needed.
 
-### 6.2. Khi nào chọn HTTP container?
+### 6.2. When to Choose an HTTP Container
 
-Chọn một HTTP server/Testcontainer hoặc proxy tương ứng khi **chính behavior của môi trường chạy** là rủi ro:
+Pick an HTTP server/Testcontainer or corresponding proxy when **the runtime environment's own behavior** is the risk:
 
-- Reverse proxy routing, HTTP/2, TLS/certificate hoặc container networking;
-- Server framework production cần được kiểm chứng, không chỉ client mapping;
-- DNS/port exposure giữa nhiều containers;
-- Chính image build/deployment là artifact cần test.
+- Reverse proxy routing, HTTP/2, TLS/certificates, or container networking;
+- Production server framework behavior needing verification beyond client mapping;
+- DNS/port exposure across multiple containers;
+- The built image/deployment itself is the artifact under test.
 
-**Lưu ý:** đặt một stub server trong container làm HTTP transport thật hơn, nhưng **response vẫn là giả lập**. Không được ghi “provider đã được kiểm thử end-to-end” chỉ vì stub được chạy trong Docker.
+**Note:** putting a stub server inside a container makes HTTP transport more realistic, yet **responses remain simulated**. Never report "provider tested end-to-end" merely because a stub ran inside Docker.
 
-## 7. Tăng độ tin cậy bằng phép kiểm âm tính có mục tiêu
+## 7. Raising Confidence with Targeted Negative Controls
 
-Một test mạnh cần **không thể pass** khi đúng loại lỗi nó được sinh ra để bắt xuất hiện. Thay vì hỏi “test đã xanh chưa?”, hãy đặt câu hỏi “nếu tôi phá một thành phần, test nào đỏ?”.
+A strong test **must be unable to pass** when the exact defect it was built to catch is injected. Instead of asking "is the test green?", ask "if I break one component, which test turns red?".
 
-| Thay đổi giả định trong code/schema/config | Test phải fail | Nếu vẫn pass thì nghi ngờ |
+| Hypothetical Mutation in Code/Schema/Config | Test That Must Fail | If It Still Passes, Suspect |
 | --- | --- | --- |
-| Đổi `status='READY'` thành `'PENDING'` trong handler | E2 — chờ DB `READY` | Predicate chỉ kiểm tra row tồn tại; state cũ từ test khác |
-| Bỏ `CHECK (status IN (...))` | E3 — insert `'GARBAGE'` | Không chạy migration/schema thật hoặc assert quá yếu |
-| Bỏ `PRIMARY KEY(order_id)` | Test duplicate-key riêng | DB chưa bị kiểm tra constraint |
-| Đổi PostgreSQL thành H2 | Metadata DB engine phải fail | Test không xác nhận DB đang dùng |
-| Đổi Kafka topic production thành tên sai | Integration E4 với producer production + consumer probe | Chỉ mock producer hoặc đọc mọi topic |
-| Đổi Kafka key thành UUID khác | Kafka E4 theo correlation ID | Chỉ assert có “một message” bất kỳ |
-| Thay carrier adapter real bằng mock | HTTP adapter integration phải fail/mất đường gọi | Test thực tế chỉ gọi client/stub giả |
-| Shipping import `order.internal.*` | Architecture verification | Chỉ chạy runtime integration, bỏ `ApplicationModules.verify()` |
+| Change `status='READY'` to `'PENDING'` in handler | E2 — waiting for DB `READY` | Predicate only checks row existence; stale state from another test |
+| Remove `CHECK (status IN (...))` | E3 — insert `'GARBAGE'` | Not running real migrations/schema or overly weak assertion |
+| Remove `PRIMARY KEY(order_id)` | Dedicated duplicate-key test | DB constraints never exercised |
+| Swap PostgreSQL for H2 | DB engine metadata check must fail | Test never verified which DB it uses |
+| Change production Kafka topic to wrong name | E4 integration with real producer + consumer probe | Only mocked producer or reading all topics |
+| Change Kafka key to a different UUID | Kafka E4 by correlation ID | Asserting only that "some message" arrived |
+| Replace real carrier adapter with mock | HTTP adapter integration must fail / lose call path | Test only called fake client/stub directly |
+| Shipping imports `order.internal.*` | Architecture verification | Only ran runtime integration, skipped `ApplicationModules.verify()` |
 
-### Ví dụ kiểm tra ràng buộc khóa trùng
+### Example Duplicate-Key Constraint Check
 
-Cùng bảng `shipping_requests`, dùng `JdbcTemplate` thật trong PostgreSQL module test:
+On the same `shipping_requests` table, using real `JdbcTemplate` inside the PostgreSQL module test:
 
 ```java
 @Test
@@ -656,20 +656,20 @@ void duplicateOrderIdIsRejectedByPostgres() {
 }
 ```
 
-Đoạn là **method bổ sung** vào `ShippingDbEvidenceTests` ở mục 4, dùng các field đã inject và các static imports hiện có. Không tự bọc test này bằng transaction rollback ngoài nếu muốn chứng minh database đã commit bản ghi đầu và constraint được áp dụng cho thao tác thứ hai.
+This snippet is an **additional method** in `ShippingDbEvidenceTests` from Section 4, using the existing injected fields and static imports. Never wrap this test in an outer rollback transaction if you want to prove the database committed the first record and enforced the constraint on the second operation.
 
-### Kiểm tra âm tính an toàn
+### Safe Negative Verification
 
-- Phân tích những thay đổi giả định trên **branch thử nghiệm** hoặc trong bài tập riêng; luôn khôi phục sau khi kiểm thử.
-- Không tắt constraint của database production hoặc phá Kafka topic đang được đồng đội dùng.
-- Một test failure do **Docker unavailable** không chứng minh mutation nghiệp vụ đã bị phát hiện. Khi thử mutation, trước hết xác nhận dependency **đã thực sự chạy**.
-- Với event async, một timeout cũng có thể do listener chưa được bootstrap, transaction chưa commit hoặc predicate sai; cần logs/traces để giải thích **đúng nguyên nhân**.
+- Test hypothetical mutations on a **scratch branch** or isolated exercise; always revert afterward.
+- Never drop constraints on a production database or break Kafka topics shared by teammates.
+- A failure caused by **Docker unavailable** does not prove a business mutation was caught. When testing mutations, first confirm the dependency **actually ran**.
+- For async events, a timeout can also stem from an unbootstrapped listener, uncommitted transaction, or wrong predicate; use logs/traces to confirm the **true cause**.
 
-**Oracle độc lập:** assert response được echo từ mock mà chính test vừa stub không phải bằng chứng adapter production chạy đúng; assert một row tồn tại trong PostgreSQL sau method production thực thi là bằng chứng mạnh hơn cho persistence.
+**Independent oracle:** asserting a response echoed by a mock you just stubbed does not prove the production adapter works; asserting a row exists in PostgreSQL after executing the production method is stronger evidence of persistence.
 
-## 8. Ghép nhiều dependency thật theo chuỗi bằng chứng, không theo thói quen
+## 8. Combining Multiple Real Dependencies Along the Evidence Chain, Not Out of Habit
 
-Một flow thật có thể là:
+A real flow may look like:
 
 ```mermaid
 sequenceDiagram
@@ -687,74 +687,74 @@ sequenceDiagram
     S->>K: Publish ShipmentRequested(id)
     K-->>S: Producer acknowledgment
     K->>C: Deliver record
-    C-->>T: Receipt/state theo eventId
+    C-->>T: Receipt/state by eventId
 ```
 
-**Không xem sơ đồ là lời bảo đảm tự động.** Đặc biệt nếu publish Kafka nằm trong listener khác transaction, có thể xảy ra:
+**Never treat the diagram as an automatic guarantee.** In particular, if Kafka publishing occurs in another listener or transaction, any of these can happen:
 
-- DB commit thành công nhưng Kafka send fail;
-- Kafka nhận record nhưng consumer chưa đọc;
-- Consumer đọc nhưng cập nhật downstream DB rollback;
-- Retry/resubmission phát bản ghi trùng;
-- Event publication registry đánh dấu completed theo listener semantics, **không tương đương mọi downstream đã xử lý**.
+- DB commit succeeds yet Kafka send fails;
+- Kafka receives the record yet the consumer hasn't read it;
+- Consumer reads yet downstream DB update rolls back;
+- Retries/resubmissions emit duplicate records;
+- Event publication registry marks completed per listener semantics, **not equivalent to all downstream systems finishing**.
 
-### Thang bằng chứng của cùng một flow
+### Evidence Ladder for the Same Flow
 
-| Tầng | Claim hẹp | Dependency cần thật | Điều chưa chứng minh |
+| Tier | Narrow Claim | Real Dependencies Needed | What Remains Unproven |
 | --- | --- | --- | --- |
-| **S1** | Shipping chọn carrier và xây payload đúng | Service, mock ports | DB/broker |
-| **S2** | Shipping row `READY` commit được | Spring module + PostgreSQL | Kafka record |
-| **S3** | Record do producer production gửi tới Kafka | Spring module + Kafka + producer + probe | Downstream consumer xử lý |
-| **S4** | Consumer production ghi receipt sau message | Kafka + consumer + downstream DB | External carrier API thành công |
-| **S5** | Retry/recovery duy trì idempotency sau lỗi | Registry/outbox DB + Kafka + consumer | Mọi failure mode toàn hệ thống |
-| **S6** | Module dependency rules hợp lệ | `ApplicationModules.verify()` | Runtime integration |
+| **S1** | Shipping picks carrier and builds right payload | Service, mocked ports | DB/broker |
+| **S2** | Shipping row `READY` commits | Spring module + PostgreSQL | Kafka record |
+| **S3** | Record sent by production producer reaches Kafka | Spring module + Kafka + producer + probe | Downstream consumer processing |
+| **S4** | Production consumer persists receipt after message | Kafka + consumer + downstream DB | External carrier API success |
+| **S5** | Retries/recovery maintain idempotency after failure | Registry/outbox DB + Kafka + consumer | Every system-wide failure mode |
+| **S6** | Module dependency rules are valid | `ApplicationModules.verify()` | Runtime integration |
 
-**Chỉ nâng lên S4/S5 khi claim yêu cầu.** Một PR chỉ sửa SQL mapping có thể được bảo vệ tốt bằng E2/E3 + architecture gate; không cần Kafka và provider HTTP trong **mọi** test. Nhưng PR sửa event externalization, serializer hoặc consumer handler phải có S3/S4 tương ứng.
+**Step up to S4/S5 only when the claim requires it.** A PR touching only SQL mapping is well protected by E2/E3 + the architecture gate; you do not need Kafka and provider HTTP in **every** test. Conversely, a PR editing event externalization, serializers, or consumer handlers must include S3/S4 accordingly.
 
-### Quy tắc chọn khi một bài test cần cả DB và broker
+### Rules When a Test Needs Both DB and Broker
 
-1. Xác định **commit boundary**: DB transaction nào commit trước publish? Có outbox/registry hay không?
-2. Xác định **tín hiệu cuối**: producer ack, consumer record hay downstream DB state?
-3. Chọn container thật cho **mọi thành phần nằm giữa stimulus và tín hiệu cuối đó** mà hành vi cần kiểm chứng.
-4. Mock biên ngoài claim, nhưng đừng mock mất producer/consumer/repository là phần claim.
-5. Dùng cùng `orderId` hoặc `eventId` ở event, Kafka key, DB row và cleanup.
-6. Thêm test duplicate/retry riêng khi giao hàng **at-least-once** có thể tạo side effect lặp.
+1. Identify the **commit boundary**: which DB transaction commits before publishing? Is there an outbox/registry?
+2. Identify the **final signal**: producer ack, consumer record, or downstream DB state?
+3. Provision real containers for **every component between the stimulus and that final signal** whose behavior needs verification.
+4. Mock boundaries outside the claim, without mocking away the producer/consumer/repository inside the claim.
+5. Share the same `orderId` or `eventId` across events, Kafka keys, DB rows, and cleanup.
+6. Add dedicated duplicate/retry tests when **at-least-once** delivery could cause repeated side effects.
 
-**Ví dụ:** muốn chứng minh “consumer lưu receipt `APPLIED`”, một consumer probe đọc record là chưa đủ; phải chạy consumer production và repository thật rồi query receipt đã commit. Ngược lại, muốn chứng minh key/topic/serialization của producer, việc dựng thêm database downstream có thể chỉ tăng thời gian mà không tăng bằng chứng cho claim đó.
+**Example:** to prove "consumer saves `APPLIED` receipt," a consumer probe reading the record is insufficient; run the real production consumer and repository, then query the committed receipt. Conversely, to prove producer key/topic/serialization, spinning up a downstream database may only add runtime without adding evidence for that claim.
 
-## 9. CI quality gate: tối ưu bằng chứng trên mỗi chi phí
+## 9. CI Quality Gate: Optimizing Evidence per Unit Cost
 
-Trong CI, một số loại test rất nhanh, số khác cần pull image, start container, migration hoặc broker assignment. Thay vì chọn **tất cả real** hoặc **tất cả mock**, nên xây một **portfolio chứng cứ**.
+In CI, some test classes are instant while others pay image pulls, container startup, migrations, or broker assignments. Instead of choosing **all real** or **all mock**, build an **evidence portfolio**.
 
-| Stage / nhóm test | Claim trọng tâm | Runtime | Điều kiện PASS |
+| Stage / Test Group | Core Claim | Runtime | PASS Condition |
 | --- | --- | --- | --- |
-| **Architecture** | Module API/allowed dependencies | JVM, không Docker | `ApplicationModules.verify()` thành công |
-| **Fast module/unit** | Quy tắc domain, event nội bộ, input validation | JVM/Spring, mock ports khi phù hợp | Assert trên output/side effects mong đợi |
-| **DB integration** | SQL dialect, migration, constraint, transaction | PostgreSQL Testcontainer | SQL thật, row/constraint/commit đúng |
-| **Broker integration** | Topic/key/payload/consumer | Kafka/RabbitMQ Testcontainer | Consumer/probe quan sát record đúng |
-| **Cross-resource recovery** | Outbox/registry/retry/idempotency | DB + broker + real handlers | State cuối đúng sau failure/retry |
-| **Provider contract** | API của dịch vụ ngoài | Contract stub/sandbox được kiểm soát | Request/response đúng phiên bản contract |
+| **Architecture** | Module APIs / allowed dependencies | JVM, no Docker | `ApplicationModules.verify()` succeeds |
+| **Fast module/unit** | Domain rules, internal events, input validation | JVM/Spring, mock ports as appropriate | Assertions on expected outputs/side effects |
+| **DB integration** | SQL dialects, migrations, constraints, transactions | PostgreSQL Testcontainer | Real SQL, rows/constraints/commits valid |
+| **Broker integration** | Topics/keys/payloads/consumers | Kafka/RabbitMQ Testcontainer | Consumer/probe observes expected records |
+| **Cross-resource recovery** | Outbox/registry/retries/idempotency | DB + broker + real handlers | Final state right after failure/retry |
+| **Provider contract** | External service API | Controlled contract stub/sandbox | Request/response matches contract version |
 
-### Chọn test suite theo rủi ro của thay đổi
+### Selecting Suites Based on Change Risk
 
-- Thay đổi pure domain logic: **fast tests và architecture** phải chạy; DB/broker suite có thể là stage dùng chung theo policy.
-- Thay SQL/migration/transaction: **DB integration** là bằng chứng bắt buộc.
-- Thay Kafka routing/serializer/externalization: **broker integration** là bằng chứng bắt buộc.
-- Thay retry/outbox và idempotency: **cross-resource recovery** là bằng chứng bắt buộc.
-- Thay HTTP adapter: **client contract** là bằng chứng bắt buộc; thêm provider sandbox nếu chính provider behavior cần kiểm chứng.
+- Pure domain logic changes: **fast tests and architecture** must run; DB/broker suites can run in shared policy stages.
+- SQL/migration/transaction changes: **DB integration** is mandatory evidence.
+- Kafka routing/serializer/externalization changes: **broker integration** is mandatory evidence.
+- Retry/outbox and idempotency changes: **cross-resource recovery** is mandatory evidence.
+- HTTP adapter changes: **client contract** is mandatory evidence; add provider sandbox checks if provider behavior itself is at risk.
 
-**Không tự động skip một stage bắt buộc** chỉ vì Docker không có. CI phải fail khi không thể chạy bằng chứng mà thay đổi yêu cầu. Trên local, có thể chạy fast suite không Docker và để nhóm tích hợp tùy chọn bị skip/không được chọn, nhưng báo cáo phải thể hiện rõ **chưa có bằng chứng integration**.
+**Never auto-skip a mandatory stage** merely because Docker is absent. CI must fail when it cannot produce the evidence a change requires. Locally, you may run the Docker-free fast suite and leave optional integration skipped/unselected, provided reporting clearly states **integration evidence was not collected**.
 
-### Chi phí và độ ổn định
+### Cost and Stability
 
-- Spring-managed `@Bean @ServiceConnection` có thể dùng lại container theo `ApplicationContext` cache; vẫn phải cleanup dữ liệu theo test ID.
-- Không đặt PostgreSQL/Kafka Testcontainer vào base class của toàn bộ unit tests.
-- Container image nên pin tag; runner có Docker-compatible runtime đủ CPU/RAM.
-- Không bật experimental `withReuse(true)` xuyên nhiều CI jobs để “tiết kiệm” mà làm state không tái lập.
-- Với async event/broker, chờ theo predicate có deadline, không `Thread.sleep` tùy ý.
-- Đo số lần container start, p50/p95 job duration, flaky/retry rate **cùng** mức phủ claim, không chỉ nhìn thời gian nhanh nhất.
+- Spring-managed `@Bean @ServiceConnection` can reuse containers via `ApplicationContext` caching; still clean up data by test ID.
+- Never place PostgreSQL/Kafka Testcontainers into a base class shared by all unit tests.
+- Pin container image tags; runners need a Docker-compatible runtime with sufficient CPU/RAM.
+- Never enable experimental `withReuse(true)` across CI jobs to "save time" at the cost of unreproducible state.
+- For async events/brokers, wait with bounded predicates instead of arbitrary `Thread.sleep`.
+- Measure container starts, p50/p95 job duration, and flaky/retry rates **alongside** claim coverage rather than chasing raw speed alone.
 
-### Bài test kiến trúc độc lập
+### Independent Architecture Test
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -769,58 +769,58 @@ class ModuleBoundaryTests {
 }
 ```
 
-`Application.class` là Spring Boot application class thật. Test này không chứng minh database/broker chạy đúng, và database/broker tests cũng không thay thế phép kiểm cấu trúc module.
+`Application.class` is the real Spring Boot application class. This test does not prove databases/brokers work, and database/broker tests do not replace module structural verification.
 
-## 10. Quy trình review, bài tập và tài liệu tham khảo
+## 10. Review Workflow, Practice Exercises, and References
 
-### Checklist “real dependency có tạo thêm bằng chứng không?”
+### Checklist: "Does the Real Dependency Add Evidence?"
 
-- [ ] Test đã viết **claim có thể phản chứng**, không chỉ “chạy tích hợp”.
-- [ ] Đã chỉ ra failure mode cụ thể và oracle sẽ fail khi lỗi xảy ra.
-- [ ] Dependency thật **nằm trên đường thực thi** từ stimulus tới observation.
-- [ ] Nếu claim là SQL/schema/transaction, repository, datasource và database là **real**.
-- [ ] Nếu claim là Kafka delivery, đã có **record qua broker** với key/topic/payload cụ thể.
-- [ ] Nếu claim là consumer downstream, đã chạy consumer production và kiểm tra state cuối.
-- [ ] Nếu claim là HTTP mapping, adapter/client production thực sự phát request tới server quan sát được.
-- [ ] External provider được stub **không bị báo cáo thành provider thật**.
-- [ ] `@MockitoBean` chỉ thay thế port ngoài claim; không che bean mà test cần đánh giá.
-- [ ] `@ApplicationModuleTest` đặt đúng package module, bootstrap mode đúng.
-- [ ] Assertion lọc `orderId`/`eventId` riêng, tránh đọc state của test khác.
-- [ ] Với event async, chờ DB commit/consumer state phù hợp thay vì input event.
-- [ ] Có cleanup dữ liệu commit và phương án xử lý retry đến muộn.
-- [ ] Test kiến trúc `ApplicationModules.verify()` không bị phụ thuộc Docker.
-- [ ] CI reports xác nhận **required integration tests được thực thi**, không chỉ discovered/skipped.
-- [ ] Đã thử ít nhất một phép **kiểm âm tính** an toàn cho claim quan trọng.
+- [ ] The test states a **falsifiable claim**, not merely "runs integration."
+- [ ] Identified the exact failure mode and an oracle that fails when the defect occurs.
+- [ ] Real dependencies **sit directly on the execution path** from stimulus to observation.
+- [ ] For SQL/schema/transaction claims, repository, datasource, and database are **real**.
+- [ ] For Kafka delivery claims, a **record actually traversed the broker** with specific key/topic/payload.
+- [ ] For downstream consumer claims, the production consumer ran and final state was checked.
+- [ ] For HTTP mapping claims, the production adapter/client sent requests to an observable server.
+- [ ] Stubbed external providers are **never reported as real provider verification**.
+- [ ] `@MockitoBean` replaces only ports outside the claim, never hiding beans under evaluation.
+- [ ] `@ApplicationModuleTest` sits in the right module package with the right bootstrap mode.
+- [ ] Assertions filter by unique `orderId`/`eventId`, avoiding reading other tests' state.
+- [ ] For async events, tests wait on committed DB / consumer state rather than the input event.
+- [ ] Committed data cleanup and late-retry handling are in place.
+- [ ] Architecture test `ApplicationModules.verify()` stays Docker-independent.
+- [ ] CI reports confirm **required integration tests actually executed**, not merely discovered/skipped.
+- [ ] Performed at least one safe **negative control** check on key claims.
 
-### Bài tập thực hành
+### Practice Exercises
 
-1. **Viết evidence sheet:** Với claim “`shipping_requests.order_id` duy nhất”, nêu failure mode, stimulus, real dependency và assertion.
-2. **Chọn mock:** Test shipping chọn carrier từ input và không chạm SQL. Có cần PostgreSQL không? Nêu oracle nhanh nhất.
-3. **Bằng chứng thiếu:** Một test `verify(repository).save(any())` pass. Tại sao nó không chứng minh migration?
-4. **Real database:** Sửa query `ShippingProjection.find(id)` thành query không lọc ID. Bài E2 có thể pass giả thế nào? Làm sao phát hiện?
-5. **CHECK constraint:** Xóa `CHECK(status ...)` trên migration **trong branch thử nghiệm**. Phép kiểm nào trong mục 4 phải đỏ?
-6. **Kafka transport:** Vì sao `send(...).get(...)` và `consumer.poll(...)` cho bằng chứng mạnh hơn `verify(kafkaTemplate).send(...)`?
-7. **Kafka module path:** Test ở mục 5 tự tạo producer record. Điều gì còn thiếu để kết luận Spring Modulith `@Externalized` đang hoạt động?
-8. **HTTP:** Local `HttpServer` có chứng minh carrier provider production trả JSON đúng không? Cần loại test nào tiếp theo?
-9. **Async listener:** Khi `Scenario` đã thấy `OrderPaid`, đã chắc shipping DB commit chưa? Nên chờ predicate nào?
-10. **Cross-resource:** DB commit xong nhưng Kafka producer fail. Những test cấp S2/S3/S5 nào giúp phát hiện và phục hồi?
-11. **Isolation:** Hai test dùng chung PostgreSQL container; một test gọi `DELETE FROM shipping_requests` toàn bảng. Vì sao bài test khác có thể timeout?
-12. **Quality gate:** PR chỉ đổi Kafka serializer nhưng CI chỉ chạy Mockito và PostgreSQL tests. Claim nào chưa được bảo vệ?
-13. **Negative control:** Đổi Kafka key thành một UUID khác rồi chạy consumer probe. Oracle nào phải đỏ và tại sao?
-14. **Architecture:** Shipping import `order.internal.*` nhưng toàn bộ DB/Kafka tests pass. Phép kiểm nào còn thiếu?
+1. **Writing an evidence sheet:** For the claim "`shipping_requests.order_id` is unique," list the failure mode, stimulus, real dependencies, and assertion.
+2. **Choosing mocks:** A test selects a carrier from input without touching SQL. Do you need PostgreSQL? Identify the fastest oracle.
+3. **Missing evidence:** A `verify(repository).save(any())` test passes. Why doesn't it prove migrations?
+4. **Real database:** Alter `ShippingProjection.find(id)` to drop the ID filter. How could E2 falsely pass? How do you catch it?
+5. **CHECK constraint:** Remove `CHECK(status ...)` from the migration **on a scratch branch**. Which test in Section 4 must turn red?
+6. **Kafka transport:** Why do `send(...).get(...)` and `consumer.poll(...)` provide stronger evidence than `verify(kafkaTemplate).send(...)`?
+7. **Kafka module path:** Section 5's test constructs the producer record directly. What is still missing to prove Spring Modulith `@Externalized` works?
+8. **HTTP:** Does a local `HttpServer` prove the production carrier provider returns valid JSON? What test tier comes next?
+9. **Async listeners:** Once `Scenario` sees `OrderPaid`, is the shipping DB commit guaranteed? Which predicate should you wait on?
+10. **Cross-resource:** DB commits successfully yet the Kafka producer fails. Which S2/S3/S5 tests detect and verify recovery?
+11. **Isolation:** Two tests share a PostgreSQL container; one runs full-table `DELETE FROM shipping_requests`. Why can the other test time out?
+12. **Quality gate:** A PR changes only the Kafka serializer, yet CI runs only Mockito and PostgreSQL tests. Which claim is unprotected?
+13. **Negative control:** Change the Kafka key to another UUID and run the consumer probe. Which oracle must turn red and why?
+14. **Architecture:** `Shipping` imports `order.internal.*`, yet all DB/Kafka tests pass. Which check is missing?
 
-**Định hướng:** (1) INSERT trùng/`PRIMARY KEY`; (2) domain/mock; (3) không thực thi SQL; (4) correlation ID; (5) insert `GARBAGE`; (6) producer ack + broker consumer; (7) kích hoạt production adapter/externalizer; (8) provider sandbox/contract; (9) `forStateChange` với `READY`; (10) DB/broker/recovery theo tầng; (11) cleanup vượt scope; (12) S3; (13) match key/event ID; (14) `ApplicationModules.verify()`.
+**Guidance:** (1) duplicate INSERT / `PRIMARY KEY`; (2) domain/mock; (3) no SQL executed; (4) correlation ID; (5) insert `GARBAGE`; (6) producer ack + broker consumer; (7) trigger production adapter/externalizer; (8) provider sandbox/contract; (9) `forStateChange` with `READY`; (10) layered DB/broker/recovery tests; (11) out-of-scope cleanup; (12) S3; (13) key/event ID match; (14) `ApplicationModules.verify()`.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): module bootstrap scope, `@ApplicationModuleTest`, `Scenario` và mocking dependencies ngoài module.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, event publication registry và externalization.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` và dependency rules.
-- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection`, Spring-managed PostgreSQL/Kafka container và lifecycle.
-- [Testcontainers Java — PostgreSQL Module](https://java.testcontainers.org/modules/databases/postgres/): PostgreSQL container/JDBC và dependency tương thích.
-- [Testcontainers Java — Kafka Module](https://java.testcontainers.org/modules/kafka/): Kafka container, bootstrap servers, artifact `testcontainers-kafka`.
-- [Testcontainers Java — JUnit Jupiter](https://java.testcontainers.org/test_framework_integration/junit_5/): `@Testcontainers`, `@Container`, lifecycle.
-- [Spring Framework — @MockitoBean](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html): thay/cấp bean mock theo scope test.
-- [Spring Framework — TestContext Cache](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): reuse context và ảnh hưởng tới container lifecycle.
-- [Spring Kafka — Serialization](https://docs.spring.io/spring-kafka/reference/kafka/serdes.html): serializer/deserializer của record.
-- [Apache Kafka — Producer and Consumer APIs](https://kafka.apache.org/documentation/#producerapi): producer acknowledgments, consumer groups và offsets.
+- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): module bootstrap scope, `@ApplicationModuleTest`, `Scenario`, and mocking out-of-module dependencies.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, event publication registry, and externalization.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` and dependency rules.
+- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection`, Spring-managed PostgreSQL/Kafka containers, and lifecycles.
+- [Testcontainers Java — PostgreSQL Module](https://java.testcontainers.org/modules/databases/postgres/): PostgreSQL container/JDBC and compatible dependencies.
+- [Testcontainers Java — Kafka Module](https://java.testcontainers.org/modules/kafka/): Kafka container, bootstrap servers, and `testcontainers-kafka` artifact.
+- [Testcontainers Java — JUnit Jupiter](https://java.testcontainers.org/test_framework_integration/junit_5/): `@Testcontainers`, `@Container`, and lifecycle.
+- [Spring Framework — @MockitoBean](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html): replacing/providing mock beans per test scope.
+- [Spring Framework — TestContext Cache](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): context reuse and effects on container lifecycles.
+- [Spring Kafka — Serialization](https://docs.spring.io/spring-kafka/reference/kafka/serdes.html): record serializers/deserializers.
+- [Apache Kafka — Producer and Consumer APIs](https://kafka.apache.org/documentation/#producerapi): producer acknowledgments, consumer groups, and offsets.

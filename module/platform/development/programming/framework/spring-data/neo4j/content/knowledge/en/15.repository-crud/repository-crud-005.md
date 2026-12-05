@@ -1,25 +1,25 @@
-# existsById và count
+# existsById and count
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Sử dụng `existsById()` để kiểm tra một entity có tồn tại theo định danh hay không.
-- Phân biệt kiểm tra tồn tại với việc tải entity bằng `findById()`.
-- Dùng `count()` và các truy vấn đếm theo điều kiện để thống kê node.
-- Hiểu sự khác nhau giữa đếm node và đếm số đường đi khi truy vấn qua relationship.
-- Thiết kế index hoặc constraint phù hợp và nhận biết giới hạn của thao tác kiểm tra trước khi ghi.
+- Use `existsById()` to check whether an entity exists by its identifier.
+- Distinguish between existence checking and loading an entity with `findById()`.
+- Use `count()` and conditional count queries to aggregate node statistics.
+- Understand the difference between counting nodes and counting paths when querying across relationships.
+- Design appropriate indexes or constraints and recognize the limitations of pre-write existence checks.
 
-## 1. Kiểm tra tồn tại và đếm dữ liệu trong Repository
+## 1. Checking Existence and Counting Data in a Repository
 
-Spring Data Neo4j cung cấp các thao tác CRUD thông qua `Neo4jRepository<T, ID>`. Bên cạnh việc lưu, tìm và xóa entity, repository còn có hai thao tác hữu ích khi xử lý dữ liệu:
+Spring Data Neo4j provides CRUD operations through `Neo4jRepository<T, ID>`. Besides saving, finding, and deleting entities, repositories offer two useful operations for working with data:
 
-- `existsById(ID id)`: trả về `true` nếu entity có định danh tương ứng tồn tại, ngược lại trả về `false`.
-- `count()`: trả về tổng số entity thuộc loại mà repository quản lý.
+- `existsById(ID id)`: returns `true` if an entity with the corresponding identifier exists, otherwise `false`.
+- `count()`: returns the total number of entities of the type managed by the repository.
 
-Hai thao tác này trả về thông tin tổng quát thay vì tải toàn bộ entity về ứng dụng. Chúng phù hợp khi service chỉ cần biết một đối tượng có tồn tại hay cần thống kê số lượng node.
+These two operations return summary information instead of loading entire entities into the application. They fit well when a service only needs to know whether an object exists or needs node count statistics.
 
-Ví dụ repository:
+Repository example:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -31,7 +31,7 @@ public interface CustomerRepository
 }
 ```
 
-Entity `Customer` có thể được ánh xạ như sau:
+The `Customer` entity can be mapped as follows:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -81,33 +81,33 @@ public class Customer {
 }
 ```
 
-Trong ví dụ, kiểu ID của repository là `String`, khớp với trường `@Id` của entity. Nếu entity dùng kiểu định danh khác, tham số kiểu `ID` của repository cũng phải thay đổi tương ứng.
+In this example, the repository's ID type is `String`, matching the `@Id` field of the entity. If the entity uses a different identifier type, the repository's `ID` type parameter must change accordingly.
 
-## 2. Sử dụng existsById()
+## 2. Using existsById()
 
-`existsById()` kiểm tra một entity theo định danh mà SDN ánh xạ từ trường `@Id`.
+`existsById()` checks an entity by the identifier that SDN maps from the `@Id` field.
 
 ```java
 boolean exists = customerRepository.existsById("C-100");
 
 if (exists) {
-    System.out.println("Khách hàng đã tồn tại");
+    System.out.println("Customer already exists");
 } else {
-    System.out.println("Không tìm thấy khách hàng");
+    System.out.println("Customer not found");
 }
 ```
 
-Kết quả là một giá trị boolean. Ứng dụng không nhận về một object `Customer` và không cần ánh xạ toàn bộ các thuộc tính hay relationship của entity chỉ để trả lời câu hỏi tồn tại.
+The result is a boolean value. The application does not receive a `Customer` object and does not need to map all properties or relationships of the entity merely to answer an existence question.
 
-Điều này hữu ích khi:
+This is useful when:
 
-- Kiểm tra một mã tham chiếu trước khi hiển thị thông báo cho người dùng.
-- Xác định một node có còn tồn tại trước khi thực hiện một luồng nghiệp vụ.
-- Kiểm tra dữ liệu đầu vào có trỏ đến một entity đã được tạo hay chưa.
+- Checking a reference code before displaying a message to the user.
+- Verifying whether a node still exists before running a business workflow.
+- Checking whether input data points to an already created entity.
 
-### 2.1. existsById() khác findById() như thế nào?
+### 2.1. How Does existsById() Differ from findById()?
 
-Hai phương thức có mục tiêu khác nhau:
+The two methods serve different goals:
 
 ```java
 boolean exists = customerRepository.existsById("C-100");
@@ -116,45 +116,45 @@ Optional<Customer> customer =
     customerRepository.findById("C-100");
 ```
 
-| Phương thức | Kiểu trả về | Mục đích |
+| Method | Return type | Purpose |
 | --- | --- | --- |
-| `existsById(id)` | `boolean` | Chỉ xác định có entity theo ID hay không |
-| `findById(id)` | `Optional<Customer>` | Tải entity nếu tồn tại để sử dụng dữ liệu |
-| `count()` | `long` | Đếm tổng entity thuộc repository |
+| `existsById(id)` | `boolean` | Only determines whether an entity with the ID exists |
+| `findById(id)` | `Optional<Customer>` | Loads the entity if present so its data can be used |
+| `count()` | `long` | Counts total entities belonging to the repository |
 
-Nếu service chỉ cần kiểm tra tồn tại, dùng `existsById()` giúp diễn đạt ý định rõ ràng và tránh yêu cầu ánh xạ entity không cần thiết. Nếu cần đọc tên, trạng thái hoặc relationship, dùng `findById()` để lấy dữ liệu.
+If a service only needs an existence check, using `existsById()` expresses intent clearly and avoids unnecessary entity mapping. If you need to read the name, status, or relationships, use `findById()` to retrieve the data.
 
-Không nên gọi cả hai liên tiếp cho cùng một quyết định nếu không có lý do cụ thể:
+Avoid calling both back-to-back for the same decision without a specific reason:
 
 ```java
 if (customerRepository.existsById(id)) {
     Customer customer = customerRepository.findById(id).orElseThrow();
-    // Xử lý customer
+    // Process customer
 }
 ```
 
-Đoạn code trên có thể tạo hai lượt truy vấn. Nếu bước tiếp theo cần entity, chỉ cần gọi `findById()` rồi xử lý trường hợp `Optional.empty()`.
+The code above can trigger two query round-trips. If the next step needs the entity, simply call `findById()` and handle `Optional.empty()`.
 
-## 3. existsById() không phải là khóa hay bảo đảm dữ liệu còn tồn tại
+## 3. existsById() Is Neither a Lock Nor a Guarantee That Data Still Exists
 
-Một kết quả `true` chỉ phản ánh trạng thái tại thời điểm truy vấn được thực thi. Một transaction khác vẫn có thể xóa node sau khi kiểm tra và trước khi ứng dụng sử dụng nó.
+A `true` result only reflects the state at the moment the query executed. Another transaction can still delete the node after the check and before the application uses it.
 
-Ví dụ:
+Example:
 
 ```java
 if (customerRepository.existsById(customerId)) {
-    // Một transaction khác có thể xóa node ở khoảng thời gian này.
+    // Another transaction could delete the node in the meantime.
     orderService.createOrderFor(customerId);
 }
 ```
 
-Không nên xem kiểm tra tồn tại như một cơ chế khóa. Nếu nghiệp vụ cần đọc và ghi dựa trên cùng một trạng thái, hãy tổ chức các thao tác trong transaction phù hợp và vẫn xử lý tình huống dữ liệu thay đổi đồng thời.
+Do not treat an existence check as a locking mechanism. If business logic requires reading and writing based on a consistent state, structure the operations within an appropriate transaction and still handle concurrent data changes.
 
-Tương tự, `existsById()` không bảo đảm một ID mới chưa bị transaction khác sử dụng ngay sau khi kiểm tra. Với ID hoặc business key cần duy nhất, hãy dùng unique constraint trong Neo4j. Constraint mới là cơ chế bảo vệ tính duy nhất ở cấp cơ sở dữ liệu.
+Similarly, `existsById()` does not guarantee that a new ID has not been claimed by another transaction immediately after the check. For IDs or business keys that must be unique, use a unique constraint in Neo4j. A constraint is the mechanism that protects uniqueness at the database level.
 
-## 4. Kiểm tra tồn tại theo thuộc tính khác ID
+## 4. Checking Existence by a Property Other Than ID
 
-Đôi khi ứng dụng cần kiểm tra theo mã khách hàng, email hoặc một thuộc tính nghiệp vụ. Có thể khai báo derived query trong repository nếu tên property được SDN hỗ trợ:
+Sometimes an application needs to check by customer code, email, or another business property. You can declare a derived query in the repository if the property name is supported by SDN:
 
 ```java
 public interface CustomerRepository
@@ -166,9 +166,9 @@ public interface CustomerRepository
 }
 ```
 
-Các phương thức trên minh họa truy vấn dẫn xuất theo property Java `customerCode` và `email`. Entity cần có các property tương ứng được ánh xạ vào node.
+These methods demonstrate derived queries against the Java properties `customerCode` and `email`. The entity must have the corresponding properties mapped onto the node.
 
-Nếu thuộc tính dùng để nhận diện duy nhất, hãy tạo constraint phù hợp. Ví dụ:
+If the property is used for unique identification, create an appropriate constraint. For example:
 
 ```cypher
 CREATE CONSTRAINT customer_code_unique IF NOT EXISTS
@@ -176,9 +176,9 @@ FOR (c:Customer)
 REQUIRE c.customerCode IS UNIQUE
 ```
 
-Sau đó, `existsByCustomerCode()` có thể được dùng để kiểm tra trước khi hiển thị thông báo hoặc xử lý nghiệp vụ. Tuy nhiên, constraint vẫn cần thiết vì hai request đồng thời có thể cùng kiểm tra một mã chưa tồn tại rồi cùng thử tạo dữ liệu.
+Then `existsByCustomerCode()` can be used to check before showing a notification or running business logic. However, the constraint is still necessary because two concurrent requests could both check an unused code and then both attempt to create data.
 
-Nếu tên phương thức dẫn xuất không thể diễn đạt truy vấn mong muốn, có thể viết Cypher bằng `@Query`:
+If a derived method name cannot express the desired query, you can write Cypher using `@Query`:
 
 ```java
 import org.springframework.data.neo4j.repository.query.Query;
@@ -191,32 +191,32 @@ import org.springframework.data.repository.query.Param;
 boolean existsCustomerWithCode(@Param("code") String code);
 ```
 
-Truy vấn dùng `count(c) > 0` để trả về một giá trị boolean ngay cả khi không có node khớp.
+The query uses `count(c) > 0` to return a boolean value even when no matching node exists.
 
-## 5. Sử dụng count()
+## 5. Using count()
 
-`count()` trả về tổng số entity thuộc loại mà repository quản lý. Với `CustomerRepository`, phương thức này đếm node `Customer` theo mapping của entity.
+`count()` returns the total number of entities of the type managed by the repository. With `CustomerRepository`, this method counts `Customer` nodes according to the entity mapping.
 
 ```java
 long totalCustomers = customerRepository.count();
 
-System.out.println("Tổng khách hàng: " + totalCustomers);
+System.out.println("Total customers: " + totalCustomers);
 ```
 
-Kiểu trả về là `long` để biểu diễn số lượng lớn. Không nên chuyển sang `int` nếu chưa kiểm tra phạm vi giá trị, vì số node có thể vượt giới hạn của kiểu `int`.
+The return type is `long` to represent large counts. Do not cast it to `int` without checking value bounds, because the node count may exceed the `int` range.
 
-Một số tình huống phù hợp:
+Appropriate situations include:
 
-- Hiển thị tổng số khách hàng trên trang quản trị.
-- Thống kê số node thuộc một loại entity.
-- Kiểm tra dữ liệu sau một quy trình import.
-- Lấy số lượng làm đầu vào cho báo cáo hoặc nghiệp vụ phân trang.
+- Displaying the total number of customers on an admin dashboard.
+- Gathering node counts for an entity type.
+- Verifying data after an import pipeline.
+- Obtaining counts as input for reports or pagination logic.
 
-`count()` không trả về danh sách entity và không đếm relationship. Nó đếm entity thuộc loại repository quản lý.
+`count()` does not return a list of entities and does not count relationships. It counts entities of the type managed by the repository.
 
-## 6. Đếm theo điều kiện với countBy...
+## 6. Conditional Counting with countBy...
 
-Khi cần đếm một nhóm dữ liệu, có thể khai báo derived count query theo property:
+When you need to count a subset of data, you can declare derived count queries by property:
 
 ```java
 public interface CustomerRepository
@@ -228,7 +228,7 @@ public interface CustomerRepository
 }
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 long activeCustomers =
@@ -238,11 +238,11 @@ long matchingNames =
     customerRepository.countByNameContaining("An");
 ```
 
-`countByStatus` đếm các entity có property `status` khớp giá trị được truyền vào. `countByNameContaining` minh họa điều kiện chứa chuỗi trên property tên.
+`countByStatus` counts entities whose `status` property matches the supplied value. `countByNameContaining` illustrates a substring-containment condition on the name property.
 
-Các phương thức dẫn xuất cần tuân theo tên property Java và các predicate mà SDN hỗ trợ. Với điều kiện phức tạp, truy vấn qua relationship hoặc phép tổng hợp đặc thù, dùng `@Query` để kiểm soát Cypher rõ ràng hơn.
+Derived methods must follow Java property names and predicates supported by SDN. For complex conditions, traversals across relationships, or specialized aggregations, use `@Query` for clearer control over Cypher.
 
-Ví dụ đếm khách hàng theo trạng thái bằng Cypher:
+Example counting customers by status with Cypher:
 
 ```java
 import org.springframework.data.neo4j.repository.query.Query;
@@ -256,7 +256,7 @@ import org.springframework.data.repository.query.Param;
     long countCustomersByStatus(@Param("status") String status);
 ```
 
-Truy vấn tương đương trực tiếp trong Neo4j:
+Equivalent direct query in Neo4j:
 
 ```cypher
 MATCH (c:Customer)
@@ -264,13 +264,13 @@ WHERE c.status = $status
 RETURN count(c)
 ```
 
-Nếu không có node phù hợp, phép tổng hợp `count(c)` trả về `0`.
+If no nodes match, the `count(c)` aggregation returns `0`.
 
-## 7. Phân biệt count node và count đường đi
+## 7. Distinguishing Node Counts from Path Counts
 
-Đây là điểm đặc biệt quan trọng khi làm việc với dữ liệu đồ thị. Một truy vấn có relationship có thể tạo nhiều dòng cho cùng một node.
+This is especially important when working with graph data. A query involving relationships can produce multiple rows for the same node.
 
-Giả sử một khách hàng đã mua ba sản phẩm:
+Suppose one customer has purchased three products:
 
 ```mermaid
 graph LR
@@ -279,38 +279,38 @@ graph LR
     C -->|"PURCHASED"| P3["Product C"]
 ```
 
-Truy vấn:
+The query:
 
 ```cypher
 MATCH (c:Customer)-[:PURCHASED]->(p:Product)
 RETURN count(c)
 ```
 
-có thể trả về `3`, vì pattern tạo ba dòng khớp và `count(c)` đếm giá trị `c` trong từng dòng.
+can return `3`, because the pattern produces three matching rows and `count(c)` counts the `c` value in each row.
 
-Nếu mục tiêu là đếm khách hàng duy nhất đã mua sản phẩm, hãy dùng `DISTINCT`:
+If the goal is to count distinct customers who purchased a product, use `DISTINCT`:
 
 ```cypher
 MATCH (c:Customer)-[:PURCHASED]->(:Product)
 RETURN count(DISTINCT c)
 ```
 
-Kết quả của ví dụ là `1`.
+The result of this example is `1`.
 
-Phân biệt các biểu thức:
+Distinguishing the expressions:
 
-| Biểu thức | Ý nghĩa |
+| Expression | Meaning |
 | --- | --- |
-| `count(*)` | Đếm số dòng trong kết quả pattern |
-| `count(c)` | Đếm số giá trị không null của biến `c` trên các dòng |
-| `count(DISTINCT c)` | Đếm số giá trị node `c` khác nhau |
-| `count(p)` | Đếm số giá trị relationship hoặc node được gán cho biến `p`, tùy pattern |
+| `count(*)` | Counts the number of rows in the pattern result |
+| `count(c)` | Counts non-null values of variable `c` across the rows |
+| `count(DISTINCT c)` | Counts distinct `c` node values |
+| `count(p)` | Counts relationship or node values bound to variable `p`, depending on the pattern |
 
-Khi truy vấn đi qua nhiều relationship, hãy xác định mình muốn đếm node duy nhất, relationship hay số đường đi. Chọn biểu thức `count` tương ứng để tránh báo cáo sai số liệu.
+When a query traverses multiple relationships, decide whether you want to count unique nodes, relationships, or paths. Choose the corresponding `count` expression to avoid reporting inaccurate numbers.
 
-## 8. Kết hợp exists và count trong service
+## 8. Combining exists and count in a Service
 
-Có thể sử dụng hai thao tác này trong service để kiểm tra điều kiện và cung cấp số liệu:
+You can use these two operations in a service to check conditions and provide statistics:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -335,7 +335,7 @@ public class CustomerStatisticsService {
 }
 ```
 
-DTO đơn giản:
+Simple DTO:
 
 ```java
 public record CustomerStatistics(
@@ -345,17 +345,17 @@ public record CustomerStatistics(
 }
 ```
 
-Ví dụ này thể hiện mục đích đọc dữ liệu. Transaction `readOnly = true` giúp diễn đạt rằng service không dự định ghi dữ liệu; nó không thay thế các truy vấn cần thiết để tính kết quả.
+This example expresses read-only intent. A `readOnly = true` transaction indicates that the service does not intend to write data; it does not eliminate the queries required to compute the result.
 
-Nếu chỉ cần biết khách hàng có tồn tại và tổng số khách hàng, đây là cách tách bạch giữa kiểm tra và thống kê. Nếu sau đó cần dữ liệu chi tiết của khách hàng, hãy tải entity bằng `findById()`.
+If you only need to know whether a customer exists and the total customer count, this cleanly separates checking from aggregation. If you later need detailed customer data, load the entity with `findById()`.
 
-## 9. Index, constraint và hiệu năng
+## 9. Indexes, Constraints, and Performance
 
-Các thao tác tồn tại hoặc đếm có thể được gọi thường xuyên, vì vậy cần quan tâm đến cách Neo4j tìm node và tính kết quả.
+Existence and count operations can be called frequently, so pay attention to how Neo4j locates nodes and computes results.
 
-### 9.1. Index cho thuộc tính tìm kiếm
+### 9.1. Indexes for Lookup Properties
 
-Nếu thường xuyên kiểm tra theo một business key, hãy tạo index hoặc unique constraint cho property đó. Ví dụ:
+If you frequently check by a business key, create an index or unique constraint for that property. For example:
 
 ```cypher
 CREATE INDEX customer_status_index IF NOT EXISTS
@@ -363,11 +363,11 @@ FOR (c:Customer)
 ON (c.status)
 ```
 
-Index giúp Neo4j tìm node theo property hiệu quả hơn trong các truy vấn phù hợp. Index không có nghĩa mọi phép đếm đều miễn phí; chi phí còn phụ thuộc số lượng node, điều kiện lọc và kế hoạch thực thi.
+Indexes help Neo4j look up nodes by property more efficiently in matching queries. An index does not make every count free; cost still depends on node count, filter predicates, and the execution plan.
 
-### 9.2. Unique constraint cho identity
+### 9.2. Unique Constraints for Identity
 
-Nếu `customerCode` phải duy nhất, dùng unique constraint thay vì chỉ dựa vào câu lệnh `existsByCustomerCode()`:
+If `customerCode` must be unique, use a unique constraint instead of relying only on `existsByCustomerCode()`:
 
 ```cypher
 CREATE CONSTRAINT customer_code_unique IF NOT EXISTS
@@ -375,53 +375,53 @@ FOR (c:Customer)
 REQUIRE c.customerCode IS UNIQUE
 ```
 
-Unique constraint vừa bảo đảm tính toàn vẹn dữ liệu vừa tạo backing index cho property theo cơ chế Neo4j. Ứng dụng vẫn cần xử lý lỗi constraint khi hai thao tác ghi cạnh tranh.
+A unique constraint both guarantees data integrity and creates a backing index for the property via Neo4j's mechanism. The application must still handle constraint violation errors when two writes race.
 
-### 9.3. Đừng dùng count để thay cho exists
+### 9.3. Do Not Use count as a Substitute for exists
 
-Nếu mục tiêu chỉ là kiểm tra có ít nhất một node, dùng `existsById()` hoặc `existsBy...` diễn đạt ý định tốt hơn việc đếm tất cả bản ghi rồi so sánh với 0.
+If the goal is only to check whether at least one node exists, using `existsById()` or `existsBy...` expresses intent better than counting all records and comparing to 0.
 
-Ví dụ không cần thiết:
+Unnecessary example:
 
 ```java
 boolean exists = customerRepository.countByStatus("ACTIVE") > 0;
 ```
 
-Nếu repository có method phù hợp:
+If the repository has an appropriate method:
 
 ```java
 boolean exists = customerRepository.existsByStatus("ACTIVE");
 ```
 
-Cách thứ hai diễn đạt rõ câu hỏi tồn tại. Hiệu năng thực tế phụ thuộc cách SDN sinh truy vấn và kế hoạch Neo4j; hãy dùng `EXPLAIN` hoặc `PROFILE` khi cần phân tích truy vấn quan trọng.
+The second approach clearly expresses the existence question. Actual performance depends on how SDN generates the query and Neo4j's plan; use `EXPLAIN` or `PROFILE` when analyzing critical queries.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 | --- | --- | --- |
-| Dùng `findById()` chỉ để biết entity có tồn tại | Tải và ánh xạ dữ liệu không cần thiết | Dùng `existsById()` |
-| Gọi `existsById()` rồi `findById()` ngay sau đó | Tạo hai lượt truy vấn cho cùng quyết định | Dùng `findById()` và xử lý `Optional.empty()` nếu cần entity |
-| Nghĩ `existsById()` khóa node khỏi bị xóa | Dữ liệu có thể thay đổi sau khi kiểm tra | Dùng transaction phù hợp và xử lý cạnh tranh |
-| Dùng exists để bảo đảm mã duy nhất | Hai request đồng thời vẫn có thể tạo trùng | Tạo unique constraint |
-| Dùng `count()` để đếm relationship | Kết quả không phản ánh số relationship | Viết Cypher đếm biến relationship |
-| Đếm node sau khi MATCH nhiều relationship mà quên DISTINCT | Một node có thể bị đếm nhiều lần | Dùng `count(DISTINCT node)` khi cần node duy nhất |
-| Lưu số đếm vào `int` | Có thể tràn số | Dùng `long` |
-| Tạo index cho mọi property động | Tăng chi phí lưu trữ và cập nhật index | Chỉ index các property được truy vấn thường xuyên |
+| Using `findById()` just to know if an entity exists | Unnecessary data loading and mapping | Use `existsById()` |
+| Calling `existsById()` followed immediately by `findById()` | Issues two query round-trips for the same decision | Use `findById()` and handle `Optional.empty()` if the entity is needed |
+| Assuming `existsById()` locks the node against deletion | Data can change after the check | Use appropriate transactions and handle concurrency |
+| Using exists to guarantee code uniqueness | Two concurrent requests can still create duplicates | Create a unique constraint |
+| Using `count()` to count relationships | Result does not reflect relationship count | Write Cypher counting the relationship variable |
+| Counting nodes after MATCHing multiple relationships without DISTINCT | A single node may be counted multiple times | Use `count(DISTINCT node)` when unique nodes are needed |
+| Storing a count in an `int` | Can overflow | Use `long` |
+| Creating indexes on every dynamic property | Increases storage and index maintenance overhead | Index only frequently queried properties |
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. `existsById()` trả về kiểu dữ liệu gì và dùng để trả lời câu hỏi nào?
-2. Khi nào nên dùng `existsById()` thay cho `findById()`?
-3. Vì sao kết quả `existsById() == true` không bảo đảm node vẫn còn tồn tại ở thời điểm ghi?
-4. `count()` đếm loại dữ liệu nào trong một repository?
-5. Vì sao các phương thức `countByStatus()` thường trả về `long`?
-6. Trong truy vấn có nhiều relationship, vì sao `count(c)` có thể đếm một node nhiều lần?
-7. Khi nào cần dùng `count(DISTINCT c)`?
-8. Unique constraint bổ sung điều gì mà `existsByCustomerCode()` không thể bảo đảm?
-9. Khi nào nên dùng Cypher qua `@Query` thay cho derived count query?
+1. What data type does `existsById()` return and what question does it answer?
+2. When should you use `existsById()` instead of `findById()`?
+3. Why does `existsById() == true` not guarantee the node still exists at write time?
+4. What kind of data does `count()` count in a repository?
+5. Why do methods like `countByStatus()` usually return `long`?
+6. In a query spanning multiple relationships, why can `count(c)` count a single node multiple times?
+7. When is `count(DISTINCT c)` needed?
+8. What does a unique constraint add that `existsByCustomerCode()` cannot guarantee?
+9. When should you use Cypher via `@Query` instead of a derived count query?
 
-## Kết luận
+## Conclusion
 
-`existsById()` giúp kiểm tra sự tồn tại của entity theo định danh mà không cần tải entity về ứng dụng. `count()` đếm tổng số entity thuộc repository; các phương thức `existsBy...` và `countBy...` có thể dùng để kiểm tra hoặc thống kê theo property khi truy vấn dẫn xuất đáp ứng yêu cầu.
+`existsById()` checks entity existence by identifier without loading the entity into the application. `count()` counts the total number of entities belonging to the repository; `existsBy...` and `countBy...` methods can check or aggregate by property when derived queries fit the requirements.
 
-Khi đếm dữ liệu đồ thị, cần phân biệt số node duy nhất với số dòng hoặc số đường đi được tạo ra bởi relationship. Dùng `DISTINCT` khi cần đếm node duy nhất, tạo index cho các property thường xuyên được tra cứu và dùng unique constraint để bảo vệ khóa nghiệp vụ. Cuối cùng, xem thao tác kiểm tra tồn tại là một kết quả tại thời điểm truy vấn, không phải cơ chế khóa hay bảo đảm cho lần ghi tiếp theo.
+When counting graph data, distinguish unique node counts from row or path counts produced by relationships. Use `DISTINCT` when counting unique nodes, create indexes for frequently looked-up properties, and use unique constraints to protect business keys. Finally, treat an existence check as a point-in-time query result, not a locking mechanism or guarantee for a subsequent write.

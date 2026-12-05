@@ -1,14 +1,14 @@
-# API package và cách module khác được phép truy cập
+# API Package and How Other Modules Are Allowed Access
 
-Trong Spring Modulith, mỗi Application Module có một phần giao diện công khai (API) để module khác sử dụng và một phần triển khai nội bộ để giữ kín chi tiết nghiệp vụ. Quy tắc mặc định dựa trên package: **package gốc của module là API package; các subpackage là nội bộ**. Khi cần công khai thêm một nhóm kiểu dữ liệu ở subpackage, ta khai báo Named Interface bằng **@NamedInterface**.
+In Spring Modulith, each Application Module has a public interface (API) for other modules to use and an internal implementation to keep business details encapsulated. The default rule is package-based: **the module's root package is the API package; subpackages are internal**. When you need to expose an additional group of types in a subpackage, you declare a Named Interface using **@NamedInterface**.
 
-Bài học này giải thích cách xác định API package, cách module tiêu thụ API của module khác, cách giới hạn phụ thuộc bằng **allowedDependencies** và cách kiểm chứng các ranh giới đó.
+This lesson explains how to identify the API package, how a module consumes another module's API, how to restrict dependencies with **allowedDependencies**, and how to verify those boundaries.
 
-## 1. API package mặc định của một module
+## 1. Default API package of a module
 
-Theo cấu trúc mặc định, Spring Modulith lấy package chứa lớp ứng dụng Spring Boot làm package gốc. Mỗi package con trực tiếp của package gốc được xem là một Application Module.
+Under the default structure, Spring Modulith treats the package containing the Spring Boot application class as the root package. Each direct subpackage of the root package is treated as an Application Module.
 
-Ví dụ, ứng dụng có package gốc **com.acme.shop** và hai module **orders**, **inventory**:
+For example, the application has the root package **com.acme.shop** and two modules **orders** and **inventory**:
 
 ~~~text
 com.acme.shop
@@ -23,34 +23,34 @@ com.acme.shop
     └── InventoryReservationService.java
 ~~~
 
-Trong cấu trúc này:
+In this structure:
 
-- **com.acme.shop.orders** là package gốc (base package) của module **orders**. Các kiểu public đặt trực tiếp trong package này tạo nên API mặc định của module.
-- **com.acme.shop.orders.internal** là subpackage. Spring Modulith xem đây là phần triển khai nội bộ của **orders**.
-- **com.acme.shop.inventory** là package gốc của module **inventory**.
+- **com.acme.shop.orders** is the root package (base package) of the **orders** module. Public types placed directly in this package form the module's default API.
+- **com.acme.shop.orders.internal** is a subpackage. Spring Modulith treats this as the internal implementation of **orders**.
+- **com.acme.shop.inventory** is the root package of the **inventory** module.
 
-Nếu module có subpackage, chỉ package gốc được mở cho module khác theo mặc định. Việc đặt một lớp vào subpackage không làm lớp đó trở thành API, kể cả khi lớp được khai báo **public**.
+If a module has subpackages, only the root package is open to other modules by default. Placing a class in a subpackage does not make that class part of the API, even when the class is declared **public**.
 
-| Vị trí | Vai trò mặc định | Module khác được tham chiếu? |
+| Location | Default role | Can other modules reference it? |
 |---|---|---|
-| **orders** | API package | Có, với các kiểu có thể truy cập theo Java |
-| **orders.internal** | Triển khai nội bộ | Không |
-| **orders.persistence** | Triển khai nội bộ | Không |
-| **orders.spi** | Nội bộ cho đến khi được khai báo Named Interface | Không |
+| **orders** | API package | Yes, for Java-accessible types |
+| **orders.internal** | Internal implementation | No |
+| **orders.persistence** | Internal implementation | No |
+| **orders.spi** | Internal until declared as a Named Interface | No |
 
-### Vì sao từ khóa public chưa đủ?
+### Why isn't the public keyword enough?
 
-Java kiểm soát khả năng truy cập ở cấp ngôn ngữ. Một lớp **public** trong **orders.internal** có thể được mã nguồn của **inventory** import và biên dịch thành công. Nhưng điều đó không có nghĩa lớp ấy thuộc API của module **orders**.
+Java controls access at the language level. A **public** class in **orders.internal** can be imported by **inventory**'s source code and compile successfully. However, that does not mean the class belongs to the **orders** module's API.
 
-Spring Modulith áp dụng thêm quy tắc kiến trúc: module khác chỉ được tham chiếu package API đã công bố. Vì vậy, một tham chiếu đến **orders.internal.JpaOrderRepository** có thể qua được bước biên dịch Java nhưng sẽ bị phát hiện khi chạy kiểm chứng cấu trúc module.
+Spring Modulith enforces an additional architectural rule: other modules may only reference exposed API packages. Therefore, a reference to **orders.internal.JpaOrderRepository** may pass Java compilation but will be detected when running module structure verification.
 
-Điều này cho phép module giữ các lớp public để những package bên trong cùng module sử dụng, đồng thời vẫn bảo vệ chúng khỏi phụ thuộc từ module khác.
+This allows a module to keep classes public for use by other packages within the same module, while still protecting them from dependencies by other modules.
 
-## 2. Module khác sử dụng API như thế nào?
+## 2. How do other modules use the API?
 
-Module tiêu thụ API bằng cách tham chiếu các kiểu được công bố trong package gốc của module cung cấp. Với Spring bean, cách sử dụng thường là constructor injection.
+A module consumes an API by referencing types exposed in the providing module's root package. For Spring beans, the typical usage is constructor injection.
 
-Ví dụ, module **orders** công bố hợp đồng nghiệp vụ:
+For example, the **orders** module exposes a business contract:
 
 ~~~java
 package com.acme.shop.orders;
@@ -61,7 +61,7 @@ public interface OrderManagement {
 }
 ~~~
 
-Các kiểu **OrderId** và **CreateOrder** cũng nằm trong package **com.acme.shop.orders** và được công bố như một phần của hợp đồng. Mỗi kiểu public được đặt trong file Java riêng:
+The types **OrderId** and **CreateOrder** also reside in the **com.acme.shop.orders** package and are exposed as part of the contract. Each public type is placed in its own Java file:
 
 ~~~java
 package com.acme.shop.orders;
@@ -75,7 +75,7 @@ package com.acme.shop.orders;
 public record CreateOrder(String customerId) {}
 ~~~
 
-Module **orders** có thể đặt lớp triển khai trong subpackage nội bộ:
+The **orders** module can place the implementation class in an internal subpackage:
 
 ~~~java
 package com.acme.shop.orders.internal;
@@ -90,13 +90,13 @@ public class DefaultOrderManagement implements OrderManagement {
 
     @Override
     public OrderId placeOrder(CreateOrder command) {
-        // Ví dụ rút gọn: ứng dụng thực tế thực hiện nghiệp vụ và lưu đơn hàng.
+        // Abbreviated example: a real application executes business logic and persists the order.
         return new OrderId("demo");
     }
 }
 ~~~
 
-Module **inventory** chỉ cần biết hợp đồng **OrderManagement**:
+The **inventory** module only needs to know the **OrderManagement** contract:
 
 ~~~java
 package com.acme.shop.inventory;
@@ -115,24 +115,24 @@ public class InventoryReservationService {
 }
 ~~~
 
-Spring Dependency Injection tìm bean triển khai **OrderManagement** khi khởi tạo **InventoryReservationService**. Module **inventory** không cần biết **DefaultOrderManagement** được đặt ở đâu, dùng repository nào hoặc lưu dữ liệu ra sao. Các chi tiết đó thuộc quyền sở hữu của **orders**.
+Spring Dependency Injection locates the bean implementing **OrderManagement** when instantiating **InventoryReservationService**. The **inventory** module does not need to know where **DefaultOrderManagement** is located, which repository it uses, or how it persists data. Those details are owned by **orders**.
 
-Một Application Module cũng có thể công bố application event như một phần giao diện được cung cấp. Khi module khác chỉ cần phản ứng với một sự kiện nghiệp vụ, module phát sự kiện có thể công bố kiểu event trong package API; module nhận đăng ký listener theo kiểu event đó. Cách này giúp giảm phụ thuộc trực tiếp vào service của module phát sự kiện. Kiểu event dùng liên module vẫn phải nằm trong package được công bố.
+An Application Module can also publish application events as part of its provided interface. When another module only needs to react to a business event, the publishing module can expose the event type in its API package; the receiving module registers a listener for that event type. This approach helps reduce direct dependencies on the publishing module's services. Cross-module event types must still reside in an exposed package.
 
-## 3. Công khai thêm package bằng Named Interface
+## 3. Exposing additional packages with a Named Interface
 
-Đôi khi package gốc không đủ để tổ chức các hợp đồng công khai. Ví dụ, module **orders** muốn cung cấp một nhóm kiểu dành cho tích hợp mà không đưa chúng vào package gốc. Ta có thể đánh dấu subpackage đó bằng **@NamedInterface**.
+Sometimes the root package is not sufficient for organizing public contracts. For example, the **orders** module may want to provide a group of types for integration without putting them into the root package. You can mark that subpackage with **@NamedInterface**.
 
-Tạo file **package-info.java** trong **com.acme.shop.orders.spi**:
+Create **package-info.java** in **com.acme.shop.orders.spi**:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.orders.spi;
 ~~~
 
-Sau khai báo này, **com.acme.shop.orders.spi** trở thành một Named Interface có tên **spi**. Các kiểu trong package đó có thể được module khác tham chiếu theo hợp đồng đã công bố.
+After this declaration, **com.acme.shop.orders.spi** becomes a Named Interface named **spi**. Types in that package can be referenced by other modules as an exposed contract.
 
-Ví dụ, module **orders** đặt một kiểu đọc trạng thái đơn hàng trong package này:
+For example, the **orders** module places an order status view type in this package:
 
 ~~~java
 package com.acme.shop.orders.spi;
@@ -142,21 +142,21 @@ import java.util.UUID;
 public record OrderStatusView(UUID orderId, String status) {}
 ~~~
 
-Module **inventory** có thể import **OrderStatusView** nếu phụ thuộc của nó cho phép Named Interface **spi**:
+The **inventory** module can import **OrderStatusView** if its dependencies allow the **spi** Named Interface:
 
 ~~~java
 import com.acme.shop.orders.spi.OrderStatusView;
 ~~~
 
-Named Interface vẫn thuộc module **orders**; nó không tạo ra một Application Module mới. Nó chỉ công bố thêm một vùng API có tên, giúp phân biệt các hợp đồng mà module cung cấp. Có thể dùng các tên như **spi**, **integration** hoặc **events** tùy ý nghĩa của hợp đồng.
+A Named Interface still belongs to the **orders** module; it does not create a new Application Module. It simply exposes an additional named API region, helping distinguish the contracts the module provides. Names such as **spi**, **integration**, or **events** can be used depending on the meaning of the contract.
 
-Với Java, khai báo thường được đặt trong **package-info.java** của package cần công bố. Kotlin không có **package-info.java**; Spring Modulith hỗ trợ cách khai báo tương ứng bằng **@PackageInfo** và một lớp metadata trong package.
+In Java, the declaration is typically placed in **package-info.java** of the package to be exposed. Kotlin does not have **package-info.java**; Spring Modulith supports an equivalent declaration using **@PackageInfo** and a metadata class in the package.
 
-## 4. Giới hạn module được phép phụ thuộc bằng allowedDependencies
+## 4. Restricting allowed module dependencies with allowedDependencies
 
-Mặc định, một module có thể tham chiếu các API đã công bố của những module khác. Nếu muốn khai báo rõ module nào được phép phụ thuộc, hãy đặt **@ApplicationModule(allowedDependencies = ...)** trên package gốc của **module tiêu thụ**.
+By default, a module can reference the exposed APIs of other modules. If you want to explicitly declare which modules are allowed as dependencies, place **@ApplicationModule(allowedDependencies = ...)** on the root package of the **consuming module**.
 
-Ví dụ, **inventory** chỉ được phép dùng API mặc định của **orders**. Tạo hoặc cập nhật **package-info.java** trong **com.acme.shop.inventory**:
+For example, **inventory** is only allowed to use the default API of **orders**. Create or update **package-info.java** in **com.acme.shop.inventory**:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -165,9 +165,9 @@ Ví dụ, **inventory** chỉ được phép dùng API mặc định của **ord
 package com.acme.shop.inventory;
 ~~~
 
-Tên **orders** là logical name mặc định của module có base package **com.acme.shop.orders**. Với cấu hình này, **inventory** được phép tham chiếu package API gốc của **orders**; nó không được tự ý truy cập các package nội bộ hoặc Named Interface chưa được cho phép.
+The name **orders** is the default logical name of the module with base package **com.acme.shop.orders**. With this configuration, **inventory** is allowed to reference the root API package of **orders**; it cannot arbitrarily access internal packages or unpermitted Named Interfaces.
 
-Khi chỉ muốn cho phép một Named Interface, dùng cú pháp **module :: interface**:
+When you want to allow only a Named Interface, use the **module :: interface** syntax:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -176,17 +176,17 @@ Khi chỉ muốn cho phép một Named Interface, dùng cú pháp **module :: in
 package com.acme.shop.inventory;
 ~~~
 
-Các dạng khai báo thường gặp:
+Common declaration forms:
 
-| Giá trị | Phạm vi được phép |
+| Value | Allowed scope |
 |---|---|
-| **"orders"** | API package gốc của **orders** |
-| **"orders :: spi"** | Named Interface có tên **spi** của **orders** |
-| **"orders :: &#42;"** | Tất cả Named Interface đã khai báo của **orders**, không bao gồm API package gốc |
-| **"orders :: &#42;&#42;"** | API package gốc và tất cả Named Interface đã khai báo của **orders** |
-| **{ "orders", "orders :: spi" }** | API package gốc và riêng Named Interface **spi** |
+| **"orders"** | Root API package of **orders** |
+| **"orders :: spi"** | The Named Interface named **spi** of **orders** |
+| **"orders :: &#42;"** | All declared Named Interfaces of **orders**, excluding the root API package |
+| **"orders :: &#42;&#42;"** | Root API package and all declared Named Interfaces of **orders** |
+| **{ "orders", "orders :: spi" }** | Root API package and specifically the **spi** Named Interface |
 
-Nếu module cần cả API mặc định lẫn Named Interface **spi**, có thể khai báo:
+If a module needs both the default API and the **spi** Named Interface, you can declare:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -195,13 +195,13 @@ Nếu module cần cả API mặc định lẫn Named Interface **spi**, có th�
 package com.acme.shop.inventory;
 ~~~
 
-Điểm quan trọng là **allowedDependencies** mô tả quyền phụ thuộc của module tiêu thụ. Khai báo này không làm package nội bộ của module cung cấp trở thành API. Nó chỉ chọn những module và giao diện công khai mà module tiêu thụ được phép dùng.
+The key point is that **allowedDependencies** describes the dependency permissions of the consuming module. This declaration does not turn an internal package of the providing module into an API. It only selects which modules and public interfaces the consuming module is allowed to use.
 
-## 5. Kiểm chứng ranh giới bằng ApplicationModules.verify()
+## 5. Verifying boundaries with ApplicationModules.verify()
 
-Các quy tắc package giúp mô tả ý định, còn kiểm chứng kiến trúc giúp phát hiện khi mã nguồn đi lệch khỏi ý định đó. Spring Modulith cung cấp **ApplicationModules** để phân tích cấu trúc ứng dụng và **verify()** để kiểm tra các ràng buộc.
+Package conventions help describe intent, while architectural verification detects when source code drifts away from that intent. Spring Modulith provides **ApplicationModules** to analyze the application structure and **verify()** to check constraints.
 
-Có thể tạo một bài kiểm thử kiến trúc:
+You can create an architecture test:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -216,39 +216,39 @@ class ModularityTests {
 }
 ~~~
 
-Khi chạy bài kiểm thử, Spring Modulith kiểm tra các vấn đề chính:
+When the test runs, Spring Modulith checks key issues:
 
-1. Không có chu trình phụ thuộc giữa các Application Module.
-2. Module không tham chiếu kiểu thuộc package nội bộ của module khác.
-3. Nếu module khai báo **allowedDependencies**, các phụ thuộc thực tế phải nằm trong danh sách được cho phép.
+1. There are no dependency cycles between Application Modules.
+2. Modules do not reference types belonging to internal packages of other modules.
+3. If a module declares **allowedDependencies**, its actual dependencies must be within the allowed list.
 
-Nếu phát hiện vi phạm, **verify()** ném exception để bài kiểm thử thất bại. Nhờ đó, quy tắc kiến trúc trở thành một phần của vòng đời kiểm thử và có thể được chạy tự động trong CI.
+If a violation is detected, **verify()** throws an exception so the test fails. As a result, architectural rules become part of the test lifecycle and can be run automatically in CI.
 
-## 6. Những lỗi thiết kế thường gặp
+## 6. Common design mistakes
 
-**Đặt API trong subpackage nhưng quên khai báo Named Interface.** Một kiểu như **orders.api.OrderManagement** vẫn thuộc package nội bộ theo mặc định. Hãy thêm **@NamedInterface** vào package đó hoặc chuyển hợp đồng về package gốc nếu nó là API chính của module.
+**Placing an API in a subpackage but forgetting to declare a Named Interface.** A type such as **orders.api.OrderManagement** still belongs to an internal package by default. Add **@NamedInterface** to that package or move the contract to the root package if it is the module's primary API.
 
-**Cho module khác gọi thẳng repository hoặc lớp triển khai.** Việc import một lớp public từ **orders.internal** tạo phụ thuộc vào chi tiết triển khai. Hãy công bố một hợp đồng nghiệp vụ trong API package và để module sở hữu tự thực hiện hợp đồng đó.
+**Letting other modules call repositories or implementation classes directly.** Importing a public class from **orders.internal** creates a dependency on implementation details. Expose a business contract in the API package and let the owning module fulfill that contract itself.
 
-**Chỉ khai báo allowedDependencies ở module cung cấp.** Danh sách này cần đặt ở module tiêu thụ vì nó mô tả module đó được phép phụ thuộc vào đâu.
+**Declaring allowedDependencies only on the providing module.** This list needs to be placed on the consuming module because it describes what that module is allowed to depend on.
 
-**Dùng Named Interface cho mọi package.** Mỗi Named Interface làm tăng bề mặt API mà module phải duy trì. Chỉ công bố những hợp đồng thực sự cần dùng từ bên ngoài; các package còn lại nên tiếp tục là nội bộ.
+**Using a Named Interface for every package.** Every Named Interface increases the API surface that the module must maintain. Only expose contracts that genuinely need to be used externally; the remaining packages should stay internal.
 
-**Mở toàn bộ module để bỏ qua vi phạm.** Spring Modulith có hỗ trợ Open Application Module, thường hữu ích khi chuyển đổi một hệ thống cũ. Tuy nhiên, cách này cho phép truy cập rộng vào các kiểu nội bộ và làm yếu ranh giới module. Với module mới hoặc đã được phân chia rõ ràng, nên ưu tiên API package và Named Interface tường minh.
+**Opening the entire module to bypass violations.** Spring Modulith supports Open Application Modules, which is often useful when migrating a legacy system. However, this approach allows broad access to internal types and weakens module boundaries. For new or cleanly partitioned modules, prefer explicit API packages and Named Interfaces.
 
-## 7. Quy trình áp dụng
+## 7. Adoption workflow
 
-Khi một module cần sử dụng chức năng của module khác, hãy đi theo các bước sau:
+When a module needs to use functionality from another module, follow these steps:
 
-1. Xác định module sở hữu nghiệp vụ và package gốc của module đó.
-2. Kiểm tra hợp đồng cần dùng đã nằm trong API package hay chưa.
-3. Nếu hợp đồng thuộc một subpackage, quyết định có cần công khai nó bằng **@NamedInterface** hay nên chuyển hợp đồng về API package.
-4. Khai báo **allowedDependencies** trong package gốc của module tiêu thụ nếu dự án đang quản lý phụ thuộc tường minh.
-5. Chạy **ApplicationModules.of(ShopApplication.class).verify()** để xác nhận không có tham chiếu nội bộ, phụ thuộc ngoài danh sách hoặc chu trình module.
+1. Identify the module that owns the business capability and its root package.
+2. Check whether the required contract is already in the API package.
+3. If the contract resides in a subpackage, decide whether to expose it with **@NamedInterface** or move the contract to the API package.
+4. Declare **allowedDependencies** in the root package of the consuming module if the project explicitly manages dependencies.
+5. Run **ApplicationModules.of(ShopApplication.class).verify()** to confirm there are no internal references, unlisted dependencies, or module cycles.
 
-Ranh giới tốt giúp module cung cấp tự thay đổi cách triển khai mà không buộc module tiêu thụ thay đổi theo. API package và Named Interface chính là phần hợp đồng mà module cam kết duy trì; các package còn lại là không gian để module tự do tổ chức mã nguồn.
+Good boundaries allow the providing module to change its implementation without forcing consuming modules to change as well. The API package and Named Interfaces are the contract that the module commits to maintaining; the remaining packages are space for the module to organize its source code freely.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): Application Modules, API package, Named Interfaces và **allowedDependencies**.
-- [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): các quy tắc và cách chạy kiểm chứng bằng **ApplicationModules.verify()**.
+- [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): Application Modules, API package, Named Interfaces, and **allowedDependencies**.
+- [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): rules and how to run verification with **ApplicationModules.verify()**.

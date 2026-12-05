@@ -1,197 +1,197 @@
-# Đặt ngân sách, hạn mức và ngưỡng cảnh báo cho ứng dụng
+# Setting Budgets, Quotas, and Alert Thresholds for Applications
 
-Một ứng dụng Spring AI có thể tạo chi phí và tải hệ thống qua nhiều loại hoạt động: gọi chat model, tạo embedding, truy xuất dữ liệu, moderation, sinh ảnh, tool calling và retry. Nếu chỉ theo dõi hóa đơn cuối tháng hoặc đặt một giới hạn request chung, nhóm vận hành khó biết tenant nào đang tiêu thụ nhiều tài nguyên, tính năng nào vượt ngân sách hoặc khi nào cần giảm tải trước khi provider trả lỗi.
+A Spring AI application can generate costs and system load across many types of operations: chat model calls, embedding generation, data retrieval, moderation, image generation, tool calling, and retries. If you only monitor the end-of-month invoice or set a single global request limit, operations teams struggle to tell which tenant is consuming excessive resources, which feature is over budget, or when to shed load before the provider returns errors.
 
-Ngân sách và hạn mức cần được thiết kế từ cấp request tới tenant và toàn hệ thống. Ứng dụng phải quyết định trước khi gọi model: request có đủ quota, token budget, thời gian và concurrency hay không; sau khi gọi xong phải ghi nhận usage thực tế hoặc trạng thái ước lượng. Metrics và alert thresholds giúp phát hiện xu hướng vượt ngân sách, latency xấu đi, quota cạn hoặc provider bị quá tải.
+Budgets and limits must be designed from the request level up to the tenant and system-wide levels. Before calling the model, the application must decide whether a request has sufficient quota, token budget, time, and concurrency; after the call completes, it must record actual usage or an estimated state. Metrics and alert thresholds help detect budget overrun trends, degrading latency, quota exhaustion, or overloaded providers.
 
-Bài học này trình bày cách đặt latency/cost/token budget, giới hạn số request và tài nguyên, quản lý quota theo tenant/provider, kiểm soát concurrency và queue, áp dụng admission control, đo usage bằng Micrometer và xây cảnh báo dựa trên SLO, error budget cùng mức sử dụng thực tế.
+This lesson covers setting latency/cost/token budgets, bounding request counts and resources, managing tenant/provider quotas, controlling concurrency and queues, applying admission control, recording usage with Micrometer, and building alerts based on SLOs, error budgets, and actual consumption.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt budget, quota, rate limit, concurrency limit và timeout.
-- Xác định giới hạn ở cấp request, user/tenant, provider/model và toàn hệ thống.
-- Đặt token, cost, latency, context, media và workflow budget.
-- Reservation quota trước request và đối soát usage sau response.
-- Ngăn request đồng thời vượt quota hoặc ngân sách.
-- Thiết kế admission control, queue bound và degraded mode.
-- Ghi usage, latency, error và quota metrics bằng Micrometer.
-- Đặt cảnh báo theo ngưỡng sử dụng, SLO và error-budget burn rate.
-- Tránh metric cardinality cao và cảnh báo gây nhiễu.
+- Distinguish budgets, quotas, rate limits, concurrency limits, and timeouts.
+- Define limits at the request, user/tenant, provider/model, and global system levels.
+- Set token, cost, latency, context, media, and workflow budgets.
+- Reserve quota before requests and reconcile usage after responses.
+- Prevent concurrent requests from exceeding quotas or budgets.
+- Design admission control, queue bounds, and degraded modes.
+- Record usage, latency, error, and quota metrics with Micrometer.
+- Configure alerts based on consumption thresholds, SLOs, and error-budget burn rates.
+- Avoid high metric cardinality and noisy alerts.
 
-## 1. Phân biệt budget và limit
+## 1. Distinguishing Budgets and Limits
 
-Các khái niệm thường được dùng cùng nhau nhưng có mục đích khác nhau:
+These concepts are often used together but serve different purposes:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Budget | Phần tài nguyên/chi phí được phép tiêu thụ trong một phạm vi | Tối đa 5 USD cho một workflow hoặc 500 USD mỗi ngày |
-| Quota | Lượng sử dụng được cấp cho một chủ thể trong một kỳ | 1.000 request/ngày cho tenant |
-| Rate limit | Giới hạn tốc độ request trong một cửa sổ thời gian | 20 request/giây |
-| Concurrency limit | Giới hạn số tác vụ đang chạy cùng lúc | Tối đa 8 generation đồng thời |
-| Timeout/deadline | Giới hạn thời gian chờ | Một request tối đa 30 giây |
-| Resource limit | Giới hạn kích thước hoặc khối lượng đầu vào/đầu ra | 20.000 input tokens, 2 ảnh/request |
-| Alert threshold | Ngưỡng kích hoạt cảnh báo hoặc hành động | Báo động khi quota ngày đã dùng 85% |
+| Budget | Resources/cost permitted within a scope | Max 5 USD per workflow or 500 USD per day |
+| Quota | Usage allocation granted to an entity for a period | 1,000 requests/day per tenant |
+| Rate limit | Request rate cap over a time window | 20 requests/second |
+| Concurrency limit | Cap on simultaneously active tasks | Max 8 concurrent generations |
+| Timeout/deadline | Wait time cap | Max 30 seconds per request |
+| Resource limit | Cap on input/output size or volume | 20,000 input tokens, 2 images/request |
+| Alert threshold | Threshold triggering a warning or action | Alert when daily quota reaches 85% |
 
-Một tenant có thể còn quota tháng nhưng vẫn bị rate limit trong một phút. Một request có thể còn token budget nhưng bị từ chối vì concurrency đã đầy. Một tác vụ có thể hoàn tất trong timeout nhưng vượt cost budget. Vì vậy, không thay thế các giới hạn này bằng một con số duy nhất.
+A tenant may still have monthly quota remaining yet hit a per-minute rate limit. A request may fit within the token budget yet be rejected because concurrency is full. A task may finish within its timeout yet exceed its cost budget. Therefore, do not replace these distinct controls with a single number.
 
-### Hard limit và soft limit
+### Hard Limits and Soft Limits
 
-- **Hard limit**: request vượt giới hạn sẽ bị từ chối hoặc dừng theo policy.
-- **Soft limit**: request vẫn được xử lý nhưng tạo cảnh báo, yêu cầu xác nhận hoặc áp dụng chế độ giảm chất lượng.
+- **Hard limit**: requests exceeding the limit are rejected or stopped per policy.
+- **Soft limit**: requests are still processed while emitting an alert, requiring confirmation, or switching to a reduced-quality mode.
 
-Ví dụ, ngưỡng 80% ngân sách tháng có thể là cảnh báo soft; 100% là hard limit. Với tác vụ quan trọng, có thể cho phép vượt nhẹ theo cơ chế approval hoặc emergency budget, nhưng phải ghi nhận người/luồng đã cho phép và thời gian hiệu lực.
+For example, 80% of the monthly budget can be a soft alert; 100% is a hard limit. For critical tasks, a slight overrun may be permitted via an approval mechanism or emergency budget, provided the approver/flow and validity window are logged.
 
-## 2. Xác định phạm vi ngân sách
+## 2. Defining Budget Scopes
 
-Một ứng dụng AI thường cần nhiều cấp budget cùng tồn tại.
+An AI application typically needs multiple levels of budgets coexisting:
 
-| Phạm vi | Mục đích | Ví dụ giới hạn |
+| Scope | Purpose | Example Limits |
 |---|---|---|
-| Per request | Không để một request tiêu thụ quá nhiều | Max input/output token, cost cap, deadline |
-| Per user | Ngăn một người dùng chiếm dụng tài nguyên | Request/ngày, generation đồng thời |
-| Per tenant | Phân bổ công bằng theo khách hàng/gói dịch vụ | Cost/tháng, token/ngày, media storage |
-| Per feature | Kiểm soát tính năng có chi phí khác nhau | Image generation quota, RAG context budget |
-| Per provider/model | Tôn trọng quota và capacity của upstream | Requests/minute, token/minute, concurrency |
-| Global application | Bảo vệ tổng ngân sách và hạ tầng | Tổng cost/ngày, queue size, active calls |
+| Per request | Prevent one request from consuming too much | Max input/output tokens, cost cap, deadline |
+| Per user | Prevent one user from monopolizing resources | Requests/day, concurrent generations |
+| Per tenant | Allocate fairly by customer/plan | Cost/month, tokens/day, media storage |
+| Per feature | Control features with distinct cost profiles | Image generation quota, RAG context budget |
+| Per provider/model | Respect upstream quotas and capacity | Requests/minute, tokens/minute, concurrency |
+| Global application | Protect overall budget and infrastructure | Total cost/day, queue size, active calls |
 
-Giới hạn theo tenant phải được áp dụng ở backend dựa trên identity đã xác thực. Không nhận tenant ID, gói dịch vụ hoặc quota từ request body rồi tin trực tiếp.
+Tenant limits must be enforced on the backend based on authenticated identity. Never accept a tenant ID, service tier, or quota from the request body and trust it directly.
 
-### Tách budget nghiệp vụ và budget kỹ thuật
+### Separating Business Budgets from Technical Budgets
 
-Budget nghiệp vụ biểu diễn số tiền hoặc mức sử dụng được cấp cho khách hàng. Budget kỹ thuật biểu diễn capacity của ứng dụng/provider như connection, concurrency, queue và timeout. Hai loại này liên quan nhưng không đồng nhất.
+Business budgets represent the spend or usage allocation granted to customers. Technical budgets represent application/provider capacity such as connections, concurrency, queues, and timeouts. The two are related but not identical.
 
-Ví dụ, tenant có thể còn ngân sách tiền nhưng provider đang rate limit toàn vùng. Ngược lại, provider còn capacity nhưng tenant đã hết quota tháng. Ứng dụng cần kiểm tra cả hai trước khi nhận request.
+For example, a tenant may still have monetary budget left while the provider is rate-limiting the entire region. Conversely, the provider may have spare capacity while the tenant has exhausted its monthly quota. The application must check both before admitting a request.
 
-## 3. Lập danh mục tài nguyên cần kiểm soát
+## 3. Cataloging Resources to Control
 
-Không phải mọi model đều tính phí hoặc tiêu thụ tài nguyên theo cùng cách. Hãy lập danh mục theo abstraction và provider.
+Not every model bills or consumes resources the same way. Catalog resources by abstraction and provider:
 
-| Tác vụ | Tài nguyên cần theo dõi |
+| Task | Resources to Track |
 |---|---|
 | `ChatModel` | Input/output tokens, request count, latency, output length, retry attempts |
-| `EmbeddingModel` | Số input tokens hoặc số item, batch size, vector count, latency |
-| `ImageModel` | Số ảnh, kích thước, quality/model tier, byte size, generation latency |
-| `ModerationModel` | Số item/characters/tokens hoặc đơn vị provider tính phí, latency, outcome |
-| RAG/`VectorStore` | Số query, topK, số chunks, embedding calls, storage và retrieval latency |
-| Tool calling | Số tool calls, thời gian tool, side effects, external API quota |
-| Streaming | Active streams, duration, chunks/bytes, cancellation và buffer size |
-| Media storage | Byte lưu trữ, request GET/PUT, egress, retention và số object |
+| `EmbeddingModel` | Input tokens or item count, batch size, vector count, latency |
+| `ImageModel` | Image count, dimensions, quality/model tier, byte size, generation latency |
+| `ModerationModel` | Items/characters/tokens or provider billing units, latency, outcome |
+| RAG/`VectorStore` | Query count, `topK`, chunk count, embedding calls, storage, and retrieval latency |
+| Tool calling | Tool call count, tool duration, side effects, external API quotas |
+| Streaming | Active streams, duration, chunks/bytes, cancellations, and buffer size |
+| Media storage | Stored bytes, GET/PUT requests, egress, retention, and object count |
 
-Đơn vị tính phí phải lấy từ hợp đồng và usage metadata của provider hiện hành. Không suy ra giá hoặc usage từ số ký tự, số chunk hay số lần gọi nếu provider tính theo một đơn vị khác.
+Billing units must come from the current provider contract and usage metadata. Never infer price or usage from character count, chunk count, or call count if the provider bills by another unit.
 
-### Đặt resource cap trước khi gọi model
+### Setting Resource Caps Before Calling the Model
 
-Các giới hạn thường cần có:
+Commonly required caps:
 
-- Độ dài văn bản đầu vào và số message trong history.
-- Input token estimate và output token tối đa.
-- Context/RAG token budget, `topK` và số query mở rộng.
-- Số ảnh, kích thước ảnh, tổng byte media và định dạng được phép.
-- Số tool calls và số vòng lặp model-tool.
-- Số attempt/retry và tổng deadline.
-- Concurrency, queue depth và thời gian chờ queue.
+- Input text length and number of messages in history.
+- Input token estimate and maximum output tokens.
+- Context/RAG token budget, `topK`, and query expansion count.
+- Image count, image resolution, total media bytes, and allowed formats.
+- Tool call count and model-tool iteration loops.
+- Attempt/retry count and overall deadline.
+- Concurrency, queue depth, and queue wait time.
 
-Các giá trị cụ thể cần được chọn theo model, provider, tính năng và workload. Một giới hạn hợp lý cho phân loại ticket có thể quá thấp với tóm tắt tài liệu dài.
+Specific values must be chosen per model, provider, feature, and workload. A limit reasonable for ticket classification may be far too low for long-document summarization.
 
-## 4. Đặt latency budget cho request và workflow
+## 4. Setting Latency Budgets for Requests and Workflows
 
-Latency budget chia tổng thời gian cho các giai đoạn trước, trong và sau model call. Ví dụ một endpoint có mục tiêu hoàn tất trong 5 giây:
+A latency budget splits total allowed time across pre-model, model, and post-model stages. Example of an endpoint targeting 5-second completion:
 
-| Giai đoạn | Budget minh họa |
+| Stage | Illustrative Budget |
 |---|---:|
-| Admission, xác thực và đọc session | 150 ms |
-| RAG, moderation và chuẩn bị prompt | 700 ms |
-| Kết nối và gửi request | 250 ms |
-| Provider/model response | 3.300 ms |
-| Validation và response | 300 ms |
-| Dự phòng | 300 ms |
-| **Tổng** | **5.000 ms** |
+| Admission, authentication, and session read | 150 ms |
+| RAG, moderation, and prompt preparation | 700 ms |
+| Connection and request transmission | 250 ms |
+| Provider/model response | 3,300 ms |
+| Validation and response delivery | 300 ms |
+| Buffer | 300 ms |
+| **Total** | **5,000 ms** |
 
-Đây là ví dụ phân bổ, không phải SLA mặc định của Spring AI. Hãy đo p50/p95/p99 và xây budget từ dữ liệu thực tế.
+This is an allocation example, not a default Spring AI SLA. Measure p50/p95/p99 and build budgets from real data.
 
-### Per-stage timeout và overall deadline
+### Per-Stage Timeouts and Overall Deadlines
 
-- Connection timeout giới hạn thời gian thiết lập kết nối.
-- Per-attempt timeout giới hạn một lần gọi provider.
-- Stage timeout giới hạn retrieval, moderation hoặc một bước workflow.
-- Overall deadline giới hạn toàn bộ request, bao gồm queue, retry và backoff.
+- Connection timeout bounds connection establishment.
+- Per-attempt timeout bounds a single provider call.
+- Stage timeout bounds retrieval, moderation, or a workflow step.
+- Overall deadline bounds the entire request, including queueing, retries, and backoff.
 
-Các timeout phải tương thích với deadline còn lại. Không cho mỗi stage một timeout đầy đủ độc lập nếu tổng workflow cần tuân thủ SLA ngắn hơn.
+Timeouts must align with remaining deadline time. Do not give every stage a full independent timeout if the total workflow must satisfy a shorter SLA.
 
-### Budget cho streaming
+### Budgets for Streaming
 
-Với streaming, một con số completion time không phản ánh toàn bộ trải nghiệm. Có thể đặt:
+With streaming, a single completion time figure does not reflect the full experience. You can define:
 
-- TTFT target: thời gian tối đa tới chunk đầu tiên.
-- Idle timeout: thời gian tối đa giữa các chunk.
-- Maximum stream duration: thời gian stream tồn tại tối đa.
-- Maximum output tokens/chunks/bytes: giới hạn lượng dữ liệu.
-- Maximum concurrent streams: số stream active đồng thời.
+- TTFT target: maximum time to the first chunk.
+- Idle timeout: maximum gap between chunks.
+- Maximum stream duration: maximum lifetime of a stream.
+- Maximum output tokens/chunks/bytes: cap on emitted data volume.
+- Maximum concurrent streams: cap on simultaneously active streams.
 
-Client disconnect phải hủy subscription và giải phóng resource. Không giữ stream vô hạn chỉ vì chưa có tín hiệu hoàn tất từ provider.
+Client disconnect must cancel the subscription and release resources. Never keep a stream open indefinitely simply because no completion signal has arrived from the provider.
 
-## 5. Đặt token budget và context budget
+## 5. Setting Token Budgets and Context Budgets
 
-### Input và output budget
+### Input and Output Budgets
 
-Một request chat có thể đặt:
+A chat request can define:
 
-- Input token ceiling để giới hạn prompt, history và context.
-- Output token ceiling để giới hạn generation.
-- Total token budget theo user/tenant trong một kỳ.
-- Token budget cho từng bước trong workflow nhiều model.
+- Input token ceiling to bound prompts, history, and context.
+- Output token ceiling to bound generation.
+- Total token budget per user/tenant within a period.
+- Per-step token budgets in multi-model workflows.
 
-Input token estimate cần dùng tokenizer phù hợp với model nếu có. Nếu chỉ ước lượng từ ký tự, ghi rõ đó là estimate thô. Sau response, ưu tiên usage metadata provider trả về để đối soát.
+Input token estimates should use a model-compatible tokenizer when available. If estimating only from characters, mark it clearly as a rough estimate. After the response arrives, prefer provider-returned usage metadata for reconciliation.
 
-### Phân bổ context budget
+### Allocating a Context Budget
 
-Với RAG, context window cần chia cho system instruction, lịch sử hội thoại, câu hỏi, retrieved documents, tool definitions và output budget. Có thể đặt một bảng ngân sách:
+With RAG, the context window must be partitioned among system instructions, conversation history, the question, retrieved documents, tool definitions, and output budget. You can define a budget table:
 
-| Thành phần | Token budget ví dụ |
+| Component | Example Token Budget |
 |---|---:|
-| System/developer instructions | 1.000 |
-| History | 2.000 |
-| User input | 1.000 |
-| Retrieved context | 5.000 |
-| Tool/schema overhead | 1.000 |
-| Output reserve | 2.000 |
-| **Tổng** | **12.000** |
+| System/developer instructions | 1,000 |
+| History | 2,000 |
+| User input | 1,000 |
+| Retrieved context | 5,000 |
+| Tool/schema overhead | 1,000 |
+| Output reserve | 2,000 |
+| **Total** | **12,000** |
 
-Tổng budget phải thấp hơn context limit thực tế của model, dành chỗ cho format overhead và sai số tokenizer. Không dùng hết context window chỉ vì model cho phép; context quá dài có thể làm tăng latency và giảm chất lượng retrieval.
+The total budget must stay below the model's actual context limit, leaving room for formatting overhead and tokenizer variance. Do not fill the entire context window merely because the model permits it; excessively long context can raise latency and degrade retrieval quality.
 
-### Khi vượt token budget
+### When Exceeding the Token Budget
 
-Ứng dụng có thể:
+The application can:
 
-1. Từ chối input quá lớn với thông báo rõ ràng.
-2. Tóm tắt history cũ theo policy.
-3. Giảm số chunk RAG hoặc rerank để chọn đoạn liên quan hơn.
-4. Rút gọn dữ liệu đầu vào theo schema, không xóa trường bắt buộc.
-5. Chọn model có context lớn hơn nếu capability, privacy và cost cho phép.
-6. Chuyển tác vụ dài sang job bất đồng bộ.
+1. Reject oversized inputs with a clear error message.
+2. Summarize older history according to policy.
+3. Reduce RAG chunk counts or rerank to select more relevant passages.
+4. Trim input data according to schema without dropping required fields.
+5. Select a model with a larger context window if capabilities, privacy, and cost permit.
+6. Offload long tasks to asynchronous jobs.
 
-Không âm thầm cắt chuỗi ở giữa dữ liệu cấu trúc hoặc bằng chứng quan trọng. Nếu phải rút gọn, nên lưu trạng thái và metadata để biết phần nào đã bị loại.
+Never silently slice strings in the middle of structured data or critical evidence. If truncation is necessary, retain status and metadata indicating what was omitted.
 
-## 6. Đặt cost budget và ước lượng chi phí
+## 6. Setting Cost Budgets and Estimating Cost
 
-### Ước lượng chi phí chat
+### Estimating Chat Cost
 
-Nếu provider tính theo input/output token, ước lượng đơn giản:
+If the provider bills by input/output tokens, a simple estimate is:
 
 \[
 C_{chat} = \frac{T_{in}}{10^6}P_{in} +
            \frac{T_{out}}{10^6}P_{out}
 \]
 
-Trong đó `T_in`, `T_out` là token được tính phí và `P_in`, `P_out` là giá cho một triệu token theo bảng giá provider tại thời điểm sử dụng. Có thể có thêm cached tokens, reasoning tokens, media, tool hoặc request charges.
+Where `T_in` and `T_out` are billable tokens and `P_in` and `P_out` are prices per million tokens from the provider's schedule at the time of use. Additional charges may apply for cached tokens, reasoning tokens, media, tools, or per-request fees.
 
-Không hard-code giá vào logic nghiệp vụ nếu có thể quản lý bảng giá có version và ngày hiệu lực. Giá provider có thể thay đổi theo model, region, tier và loại token.
+Do not hard-code prices inside business logic when you can maintain versioned pricing tables with effective dates. Provider prices can vary by model, region, tier, and token type.
 
-### Chi phí nhiều bước
+### Multi-Step Cost
 
-Với workflow nhiều lời gọi:
+For multi-call workflows:
 
 \[
 C_{workflow} = \sum_{i=1}^{n} C_{attempt_i} +
@@ -199,134 +199,134 @@ C_{workflow} = \sum_{i=1}^{n} C_{attempt_i} +
                C_{media} + C_{storage} + C_{tools}
 \]
 
-Chỉ đưa các thành phần thực sự có trong workflow vào phép tính. Mỗi retry/fallback có thể phát sinh chi phí mới; không chỉ tính attempt cuối cùng thành công.
+Include only components actually present in the workflow. Each retry/fallback can incur fresh charges; never count only the final successful attempt.
 
-### Per-request cost cap
+### Per-Request Cost Cap
 
-Trước khi gọi model, backend có thể ước lượng chi phí từ input size, output token limit, model profile và số bước dự kiến. Nếu estimate vượt cap, có thể:
+Before calling the model, the backend can estimate cost from input size, output token limit, model profile, and expected steps. If the estimate exceeds the cap, it can:
 
-- Giảm output budget hoặc context nếu vẫn đáp ứng yêu cầu.
-- Chọn model rẻ hơn nhưng đủ capability và quality threshold.
-- Yêu cầu xác nhận hoặc nâng gói.
-- Từ chối request với lý do quota/budget.
+- Lower output budget or context if requirements are still met.
+- Select a cheaper model that meets capability and quality thresholds.
+- Request user confirmation or plan upgrade.
+- Reject the request due to quota/budget limits.
 
-Sau khi provider trả usage, tính actual cost theo bảng giá đang có hiệu lực. Nếu provider không trả đủ usage, đánh dấu estimate và đối soát với dữ liệu hóa đơn; không ghi estimate thành actual.
+After the provider returns usage, compute actual cost using the active pricing schedule. If the provider omits sufficient usage, mark it as estimated and reconcile against billing data; never record an estimate as actual.
 
-### Không dùng một đơn vị chi phí cho mọi model
+### Do Not Use One Cost Unit for All Models
 
-Embedding, image generation, moderation, vector storage và egress có thể tính theo token, ảnh, request, byte, thời gian hoặc tier. Tạo bộ cost adapter theo provider/service để quy đổi về đơn vị nội bộ, đồng thời giữ lại raw usage và currency/source để kiểm toán.
+Embeddings, image generation, moderation, vector storage, and egress may bill by tokens, images, requests, bytes, duration, or tiers. Create per-provider/service cost adapters to convert into an internal accounting unit while preserving raw usage and currency/source for auditing.
 
-## 7. Quota và reservation trước khi gọi model
+## 7. Quotas and Pre-Call Reservation
 
-Nếu chỉ kiểm tra quota sau khi response về, request đã tiêu thụ tài nguyên trước khi biết tenant có vượt hạn mức hay không. Với request tốn kém, nên reserve một phần quota trước khi gọi provider.
+If you check quotas only after the response arrives, the request has already consumed resources before discovering the tenant exceeded its limit. For costly requests, reserve a portion of quota before calling the provider.
 
-Một quy trình tổng quát:
+A general workflow:
 
-1. Xác thực tenant và xác định plan/quota từ backend.
-2. Ước lượng mức sử dụng tối đa có thể phát sinh.
-3. Reserve request slot, token/cost allowance hoặc concurrency permit một cách nguyên tử.
-4. Nếu reservation thất bại, từ chối hoặc đưa request vào queue theo policy.
-5. Gọi model/provider.
-6. Ghi actual usage và tính phần chênh lệch so với reservation.
-7. Commit phần đã dùng và release phần dư.
-8. Nếu request lỗi trước khi phát sinh usage, release reservation; nếu usage không rõ do timeout, giữ trạng thái pending để đối soát.
+1. Authenticate the tenant and determine plan/quota from the backend.
+2. Estimate maximum potential usage.
+3. Atomically reserve a request slot, token/cost allowance, or concurrency permit.
+4. If reservation fails, reject or enqueue the request per policy.
+5. Call the model/provider.
+6. Record actual usage and compute the delta against the reservation.
+7. Commit the consumed portion and release the remainder.
+8. If the request fails before incurring usage, release the reservation; if usage is unknown due to timeout, keep a pending state for reconciliation.
 
-### Vì sao cần reservation nguyên tử?
+### Why Must Reservations Be Atomic?
 
-Giả sử tenant còn quota 100 đơn vị. Hai request đồng thời cùng đọc số dư 100 và mỗi request reserve 70. Nếu không có transaction/atomic update, cả hai có thể được chấp nhận và tổng reservation thành 140.
+Suppose a tenant has 100 quota units remaining. Two concurrent requests both read a balance of 100 and each reserves 70. Without a transaction/atomic update, both could be admitted, resulting in 140 total reserved units.
 
-Giải pháp có thể là:
+Solutions include:
 
-- Transaction database với điều kiện cập nhật `used + reserved + requested <= limit`.
-- Atomic counter hoặc script transaction tại quota store.
-- Reservation record có trạng thái và expiration.
-- Idempotency key để cùng request không reserve nhiều lần.
+- Database transactions with conditional updates `used + reserved + requested <= limit`.
+- Atomic counters or transaction scripts in the quota store.
+- Reservation records with explicit states and expirations.
+- Idempotency keys so the same request does not reserve multiple times.
 
-Với nhiều application instance, counter trong memory của một JVM không đủ để enforce quota toàn tenant.
+With multiple application instances, in-memory counters within a single JVM cannot enforce tenant-wide quotas.
 
-### Trạng thái reservation
+### Reservation States
 
-Có thể mô hình hóa:
+These can be modeled as:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `RESERVED` | Đã giữ quota, chưa có kết quả usage cuối |
-| `COMMITTED` | Actual usage đã được đối soát |
-| `RELEASED` | Reservation được giải phóng |
-| `PENDING_RECONCILIATION` | Kết quả không rõ, cần đối soát provider |
-| `EXPIRED` | Reservation quá hạn và được xử lý theo policy |
+| `RESERVED` | Quota held, final usage result not yet received |
+| `COMMITTED` | Actual usage has been reconciled |
+| `RELEASED` | Reservation has been released |
+| `PENDING_RECONCILIATION` | Outcome unclear, needs provider reconciliation |
+| `EXPIRED` | Reservation timed out and was handled per policy |
 
-Reservation cần TTL và tác vụ reconciliation để request bị crash không giữ quota vĩnh viễn.
+Reservations need a TTL and a reconciliation job so crashed requests do not hold quota forever.
 
-## 8. Rate limit, concurrency và queue bound
+## 8. Rate Limits, Concurrency, and Queue Bounds
 
-Ba cơ chế này bảo vệ hệ thống theo những chiều khác nhau.
+These three mechanisms protect the system along different dimensions.
 
-### Rate limit
+### Rate Limit
 
-Rate limit giới hạn tốc độ request trong một cửa sổ thời gian. Có thể dùng token bucket hoặc leaky bucket để cho phép burst có kiểm soát và duy trì tốc độ trung bình.
+Rate limits cap request velocity over a time window. Token buckets or leaky buckets allow controlled bursts while enforcing an average rate.
 
-Giới hạn nên đặt theo:
+Apply limits by:
 
-- Tenant/user: bảo đảm công bằng.
-- Provider/model: tuân thủ quota upstream.
-- Feature: bảo vệ tác vụ đắt tiền.
-- Global: giữ tải tổng trong capacity.
+- Tenant/user: ensures fairness.
+- Provider/model: respects upstream quotas.
+- Feature: protects expensive operations.
+- Global: keeps total load within capacity.
 
-### Concurrency limit
+### Concurrency Limit
 
-Concurrency limit giới hạn số tác vụ active cùng lúc. Dùng semaphore/bulkhead hoặc concurrency control trong reactive pipeline. Ví dụ `flatMap(..., 4)` giới hạn bốn inner publisher trong một pipeline; nó không tự giới hạn tổng request trên nhiều HTTP request hoặc nhiều instance.
+Concurrency limits cap simultaneously active tasks. Use semaphores/bulkheads or concurrency controls in reactive pipelines. For example, `flatMap(..., 4)` bounds four inner publishers within one pipeline; it does not automatically cap total requests across multiple HTTP requests or instances.
 
-### Queue bound
+### Queue Bound
 
-Queue cho phép hấp thụ burst ngắn, nhưng queue không giới hạn sẽ làm latency tăng liên tục và giữ nhiều request/resource. Đặt:
+Queues absorb short bursts, but unbounded queues steadily raise latency and tie up requests/resources. Configure:
 
-- Queue capacity tối đa.
+- Maximum queue capacity.
 - Queue wait timeout.
-- Deadline tổng tính cả thời gian chờ.
-- Chính sách reject hoặc chuyển job bất đồng bộ khi queue đầy.
-- Metric cho queue depth và oldest item age.
+- Overall deadline inclusive of wait time.
+- Policy to reject or convert to an async job when the queue is full.
+- Metrics for queue depth and oldest item age.
 
-### Ước lượng concurrency ban đầu
+### Estimating Initial Concurrency
 
-Định luật Little cho hệ thống ổn định:
+Little's Law for a steady-state system:
 
 \[
 L = \lambda W
 \]
 
-Trong đó `L` là số request trung bình đang hoạt động, `λ` là arrival rate (request/giây) và `W` là thời gian xử lý trung bình (giây). Ví dụ 5 request/giây với thời gian xử lý trung bình 2 giây tạo khoảng 10 request active trung bình.
+Where `L` is average active requests, `λ` is arrival rate (requests/second), and `W` is average processing time (seconds). For example, 5 requests/second with an average processing time of 2 seconds yields roughly 10 average active requests.
 
-Đây là ước lượng tải trung bình, không phải concurrency limit tối ưu. Cần tính tail latency, burst, provider quota, memory, connection pool và headroom trước khi đặt giới hạn production.
+This is an average load estimate, not the optimal concurrency limit. Account for tail latency, bursts, provider quotas, memory, connection pools, and headroom before setting production limits.
 
-## 9. Admission control và degraded mode
+## 9. Admission Control and Degraded Mode
 
-Admission control quyết định request nào được nhận vào xử lý khi capacity hoặc quota có giới hạn. Có thể kiểm tra lần lượt:
+Admission control decides which requests are accepted for processing when capacity or quota is constrained. Check sequentially:
 
-1. Request hợp lệ và user có quyền sử dụng tính năng không?
-2. Tenant còn quota và budget không?
-3. Provider/model còn rate/concurrency capacity không?
-4. Queue còn chỗ và deadline đủ dài không?
-5. Request có đáp ứng input/media/context limit không?
+1. Is the request valid and is the user authorized to use the feature?
+2. Does the tenant have remaining quota and budget?
+3. Does the provider/model have remaining rate/concurrency capacity?
+4. Does the queue have space and is sufficient deadline remaining?
+5. Does the request satisfy input/media/context limits?
 
-Nếu không đủ điều kiện, ứng dụng có thể trả lỗi 429/503 hoặc mã nghiệp vụ phù hợp, kèm thông tin retry khi biết chắc thời điểm có thể thử lại. Không giữ request trong queue vô hạn.
+If conditions fail, return HTTP 429/503 or an appropriate business error code, including retry guidance when a retry window is reliably known. Never hold requests in an unbounded queue.
 
-### Degraded mode
+### Degraded Mode
 
-Khi gần chạm ngưỡng, có thể áp dụng chế độ giảm tải đã được thiết kế:
+When approaching thresholds, activate pre-designed load-shedding modes:
 
-- Chọn model nhanh/rẻ hơn nếu vẫn đáp ứng capability và quality threshold.
-- Giảm số bước phân tích tùy chọn.
-- Giảm `topK` hoặc giới hạn context RAG sau khi kiểm tra chất lượng.
-- Tắt tính năng không thiết yếu như tạo nhiều biến thể ảnh.
-- Chuyển tác vụ batch sang queue.
-- Trả trạng thái tạm thời unavailable cho tính năng không thể giảm chất lượng an toàn.
+- Switch to a faster/cheaper model if capabilities and quality thresholds are still met.
+- Skip optional analysis steps.
+- Lower `topK` or tighten RAG context after quality validation.
+- Disable non-essential features such as generating multiple image variants.
+- Move batch work to background queues.
+- Return temporarily unavailable for features that cannot safely degrade quality.
 
-Không tự động bỏ qua moderation bắt buộc, kiểm tra quyền hoặc validation chỉ để giảm latency/chi phí. Degraded mode cần có tên, điều kiện kích hoạt, hành vi cụ thể và metric theo dõi.
+Never automatically bypass mandatory moderation, permission checks, or validation solely to reduce latency/cost. A degraded mode needs a name, trigger condition, concrete behavior, and tracking metric.
 
-## 10. Cấu hình giới hạn trong Spring Boot
+## 10. Configuring Limits in Spring Boot
 
-Có thể gom giới hạn ứng dụng vào một nhóm configuration properties để tránh hard-code rải rác.
+Group application limits into configuration properties instead of scattering hard-coded constants:
 
 ```java
 @ConfigurationProperties(prefix = "app.ai.limits")
@@ -341,7 +341,7 @@ public record AiLimitsProperties(
 ) {}
 ```
 
-Ví dụ YAML:
+YAML example:
 
 ```yaml
 app:
@@ -355,9 +355,9 @@ app:
       max-estimated-cost: 0.25
 ```
 
-Các con số chỉ minh họa cho một ứng dụng giả định. Hãy chọn giá trị theo provider quota, model, loại tác vụ, tenant plan và load test. Dùng validation để fail-fast nếu cấu hình âm, bằng 0 hoặc không hợp lệ; với cấu hình phức tạp, bổ sung kiểm tra quan hệ như `requestDeadline` phải lớn hơn timeout từng stage.
+These numbers illustrate a hypothetical application. Choose values based on provider quotas, model, task type, tenant plan, and load tests. Use validation to fail fast if settings are negative, zero, or invalid; for complex configurations, add cross-field checks such as requiring `requestDeadline` to exceed individual stage timeouts.
 
-### Kiểm tra trước khi gọi
+### Pre-Call Validation
 
 ```java
 public void validateRequest(AiRequest request, TenantQuota quota) {
@@ -375,36 +375,36 @@ public void validateRequest(AiRequest request, TenantQuota quota) {
 }
 ```
 
-Đây là ví dụ validation ở mức ứng dụng. `quota.hasAvailableBudget()` cần dựa trên reservation nguyên tử ở quota store, không chỉ đọc một giá trị cache có thể stale. Không nhận `maxOutputTokens` hoặc quota từ client làm quyền vượt giới hạn; backend phải clamp hoặc từ chối theo policy.
+This is an example of application-level validation. `quota.hasAvailableBudget()` should rely on an atomic reservation in the quota store rather than reading a potentially stale cache value. Never accept `maxOutputTokens` or quota from the client as authority to bypass limits; the backend must clamp or reject per policy.
 
-## 11. Ghi usage và quota metrics bằng Micrometer
+## 11. Recording Usage and Quota Metrics with Micrometer
 
-Metrics giúp trả lời các câu hỏi:
+Metrics help answer:
 
-- Bao nhiêu request được nhận, từ chối hoặc chuyển queue?
-- Token và chi phí đang tăng nhanh tới đâu?
-- Tenant/provider nào gần quota?
-- Concurrency và queue có chạm giới hạn không?
-- p95/p99 latency và error rate có vượt SLO không?
+- How many requests are accepted, rejected, or queued?
+- How fast are tokens and costs growing?
+- Which tenant/provider is approaching quota?
+- Are concurrency and queues hitting limits?
+- Are p95/p99 latency and error rates breaching SLOs?
 
-Một bộ metric có thể gồm:
+A starter metric set can include:
 
-| Metric | Loại dữ liệu | Mục đích |
+| Metric | Type | Purpose |
 |---|---|---|
-| `ai.requests` | Counter | Số logical request theo outcome/task |
-| `ai.provider.attempts` | Counter | Số attempt tới provider, bao gồm retry |
-| `ai.tokens.input` / `ai.tokens.output` | Counter | Usage token tích lũy nếu có |
-| `ai.cost.estimated` / `ai.cost.actual` | Counter | Chi phí estimate và actual |
-| `ai.request.duration` | Timer | Latency end-to-end |
-| `ai.provider.duration` | Timer | Thời gian mỗi provider attempt |
-| `ai.request.active` | Gauge | Số request active |
-| `ai.queue.depth` | Gauge | Số tác vụ đang chờ |
-| `ai.quota.remaining` | Gauge | Quota còn lại theo bucket được chọn |
-| `ai.request.rejected` | Counter | Số request bị từ chối do limit |
+| `ai.requests` | Counter | Logical requests by outcome/task |
+| `ai.provider.attempts` | Counter | Provider attempts, including retries |
+| `ai.tokens.input` / `ai.tokens.output` | Counter | Cumulative token usage when available |
+| `ai.cost.estimated` / `ai.cost.actual` | Counter | Estimated and actual costs |
+| `ai.request.duration` | Timer | End-to-end latency |
+| `ai.provider.duration` | Timer | Duration per provider attempt |
+| `ai.request.active` | Gauge | Active in-flight requests |
+| `ai.queue.depth` | Gauge | Queued tasks waiting |
+| `ai.quota.remaining` | Gauge | Remaining quota for selected bucket |
+| `ai.request.rejected` | Counter | Requests rejected due to limits |
 
-Tên metric cần tuân theo convention của hệ thống metrics hiện tại. Với token/cost counters, ghi rõ đơn vị và currency; không cộng các đơn vị khác nhau vào cùng một metric mà không có nhãn/chuẩn hóa phù hợp.
+Metric names should follow your existing observability conventions. For token/cost counters, specify units and currency clearly; never add differing units into a single metric without proper tags or normalization.
 
-### Ví dụ ghi counter và timer
+### Example Recording Counters and Timers
 
 ```java
 public class AiUsageMetrics {
@@ -431,233 +431,233 @@ public class AiUsageMetrics {
 }
 ```
 
-Đoạn code minh họa Micrometer Counter; trong production có thể đăng ký meter một lần hoặc dùng helper/Observation convention của ứng dụng. `task`, `outcome` và `modelProfile` phải lấy từ tập giá trị giới hạn, không lấy prompt, request ID hoặc user ID.
+This snippet illustrates Micrometer `Counter`; in production, pre-register meters or use your application's helper/Observation conventions. `task`, `outcome`, and `modelProfile` must come from bounded value sets—never prompts, request IDs, or user IDs.
 
-### Actual usage và estimate
+### Actual Usage vs. Estimates
 
-Trước khi gọi, ứng dụng thường chỉ có estimate. Sau response, provider có thể trả usage thực tế. Lưu hai loại riêng:
+Before calling, the application usually has only an estimate. After the response, the provider may return actual usage. Store them separately:
 
-- `estimated`: dùng để admission/reservation và dự báo.
-- `actual`: lấy từ usage metadata/hóa đơn provider nếu có.
+- `estimated`: used for admission/reservation and forecasting.
+- `actual`: taken from provider usage metadata/invoices when available.
 
-Nếu actual chưa có, giữ trạng thái `UNKNOWN` hoặc `PENDING_RECONCILIATION`. Không thay bằng estimate rồi ghi nhãn actual.
+If actual usage is missing, keep `UNKNOWN` or `PENDING_RECONCILIATION`. Never substitute an estimate and label it as actual.
 
-## 12. Cardinality và dữ liệu nhạy cảm trong metrics
+## 12. Cardinality and Sensitive Data in Metrics
 
-Không dùng các giá trị có số lượng gần như không giới hạn làm metric tags:
+Never use nearly unbounded values as metric tags:
 
-- User ID, tenant ID nếu có quá nhiều tenant.
+- User ID, or tenant ID if there are very many tenants.
 - Request ID, conversation ID, operation ID.
-- Prompt text, file name, document ID, URL.
-- Exception message hoặc tool arguments.
+- Prompt text, file names, document IDs, URLs.
+- Exception messages or tool arguments.
 
-Những giá trị này có thể được ghi trong log/trace có kiểm soát nếu cần điều tra. Metrics nên dùng nhãn có tập giá trị giới hạn như `task`, `provider`, `model_profile`, `outcome`, `region` hoặc `limit_type`.
+These values can appear in controlled logs/traces when needed for investigation. Metrics should use bounded labels such as `task`, `provider`, `model_profile`, `outcome`, `region`, or `limit_type`.
 
-Nếu cần xem quota theo từng tenant, dùng bảng quota/dashboard phân trang hoặc log analytics có kiểm soát thay vì tạo một time series metric cho mỗi tenant không giới hạn.
+If you need per-tenant quota views, use paginated quota tables/dashboards or controlled log analytics rather than creating an unbounded metric time series per tenant.
 
-## 13. Đặt alert thresholds
+## 13. Setting Alert Thresholds
 
-Alert cần phản ánh tác động tới người dùng và khả năng cạn tài nguyên. Một số nhóm cảnh báo:
+Alerts should reflect user impact and resource exhaustion risk. Common alert groups:
 
-### Usage và cost alerts
+### Usage and Cost Alerts
 
-| Điều kiện ví dụ | Mức độ | Hành động |
+| Example Condition | Severity | Action |
 |---|---|---|
-| 70% ngân sách kỳ đã dùng | Warning | Thông báo chủ sở hữu budget, xem xu hướng |
-| 85% ngân sách kỳ đã dùng | High | Kiểm tra forecast, cân nhắc giảm tải tùy chọn |
-| 95% ngân sách kỳ đã dùng | Critical | Chuẩn bị hard limit/approval theo policy |
-| Forecast vượt 100% trước cuối kỳ | High | Điều chỉnh quota, capacity hoặc plan |
-| Chi phí tăng nhanh bất thường so với baseline | Warning/High | Kiểm tra retry storm, prompt size và traffic |
+| 70% of period budget consumed | Warning | Notify budget owner, inspect trend |
+| 85% of period budget consumed | High | Check forecast, consider shedding optional load |
+| 95% of period budget consumed | Critical | Prepare hard limit/approval per policy |
+| Forecast exceeds 100% before period end | High | Adjust quotas, capacity, or plans |
+| Abnormal spend spike vs. baseline | Warning/High | Check retry storms, prompt size, and traffic |
 
-Các tỷ lệ là ví dụ để minh họa. Chọn ngưỡng theo chu kỳ billing, thời gian cần phản ứng và mức dự phòng của sản phẩm.
+Percentages are illustrative examples. Choose thresholds based on billing cycle, response lead time, and product headroom.
 
-### Latency và reliability alerts
+### Latency and Reliability Alerts
 
-- p95/p99 end-to-end latency vượt SLO liên tục.
-- TTFT tăng vượt mục tiêu với endpoint streaming.
-- Timeout hoặc provider error rate tăng.
-- Retry attempts/request tăng bất thường.
-- Connection pool pending, queue depth hoặc oldest queue age vượt ngưỡng.
-- Circuit breaker mở hoặc bulkhead rejection tăng.
+- p95/p99 end-to-end latency consistently exceeds the SLO.
+- TTFT rises above target for streaming endpoints.
+- Timeout or provider error rate increases.
+- Retry attempts/request climb abnormally.
+- Connection pool pending count, queue depth, or oldest queue age crosses thresholds.
+- Circuit breakers open or bulkhead rejections rise.
 
-### Quota và capacity alerts
+### Quota and Capacity Alerts
 
-- Provider RPM/TPM/concurrency tiến gần quota.
-- Tenant quota còn dưới mức cảnh báo.
-- Active requests duy trì gần concurrency cap.
-- Queue liên tục đầy hoặc queue wait vượt deadline budget.
-- Storage/media byte tăng nhanh hoặc object cleanup backlog tăng.
+- Provider RPM/TPM/concurrency approaches quota.
+- Remaining tenant quota drops below warning level.
+- Active requests remain close to the concurrency cap.
+- Queue stays full or queue wait exceeds deadline budget.
+- Storage/media bytes grow rapidly or object cleanup backlog builds up.
 
-### Cảnh báo theo mức sử dụng cần kết hợp tốc độ
+### Usage Alerts Must Incorporate Consumption Velocity
 
-Chỉ báo “đã dùng 80% ngân sách” có thể quá muộn nếu còn 2 ngày trong kỳ nhưng cũng có thể quá sớm nếu mới đầu tháng. Nên kết hợp:
+Alerting only on "80% of budget used" may be too late with 2 days left or too noisy at the start of the month. Combine:
 
-- Tỷ lệ budget đã dùng.
-- Thời gian còn lại của kỳ.
-- Tốc độ tiêu thụ gần đây.
-- Forecast cuối kỳ.
-- Mức biến động so với baseline.
+- Percentage of budget consumed.
+- Time remaining in the period.
+- Recent consumption rate.
+- End-of-period forecast.
+- Variance against baseline.
 
-Ví dụ, tenant dùng 60% ngân sách tháng trong 20% thời gian đã trôi qua có nguy cơ vượt hạn mức dù chưa chạm ngưỡng 80%.
+For example, a tenant consuming 60% of its monthly budget in 20% of the elapsed period is at risk of overrun even before reaching 80%.
 
-## 14. SLO, error budget và burn rate
+## 14. SLOs, Error Budgets, and Burn Rate
 
-SLO mô tả mục tiêu reliability/latency trong một cửa sổ thời gian. Error budget là phần lỗi còn được phép trước khi vi phạm SLO.
+An SLO defines reliability/latency targets over a time window. An error budget is the allowable amount of failures before breaching the SLO.
 
-Ví dụ SLO availability 99,9% trong 30 ngày cho phép khoảng 0,1% request không đạt điều kiện thành công theo định nghĩa SLI. Nếu tỷ lệ lỗi hiện tại tiêu thụ phần error budget quá nhanh, cần cảnh báo trước khi hết kỳ.
+For example, a 99.9% availability SLO over 30 days allows about 0.1% of requests to miss success criteria as defined by the SLI. If the current error rate burns through that error budget too fast, alert before the period ends.
 
-### Burn rate
+### Burn Rate
 
-Burn rate so sánh tốc độ tiêu thụ error budget hiện tại với tốc độ cần thiết để giữ SLO trong cả kỳ. Nếu burn rate bằng 1, hệ thống đang tiêu thụ error budget đúng tốc độ cho phép; nếu bằng 5, đang tiêu thụ nhanh gấp năm lần tốc độ đó.
+Burn rate compares current error-budget consumption speed against the steady rate sustainable across the entire window. A burn rate of 1 means the system consumes error budget right at the sustainable rate; a burn rate of 5 means five times faster.
 
-Có thể dùng nhiều cửa sổ thời gian:
+Multiple windows can be used:
 
-- Cửa sổ ngắn để phát hiện sự cố nghiêm trọng đang diễn ra.
-- Cửa sổ dài để tránh cảnh báo do spike rất ngắn.
+- Short windows to detect severe ongoing incidents.
+- Long windows to avoid paging on brief spikes.
 
-Ngưỡng cụ thể phụ thuộc SLO, lượng traffic và khả năng phản ứng của đội vận hành. Không sao chép nguyên ngưỡng từ dịch vụ khác mà không đánh giá.
+Exact thresholds depend on the SLO, traffic volume, and team response capacity. Never copy thresholds verbatim from another service without evaluation.
 
-### Định nghĩa SLI đúng cho AI
+### Defining Meaningful SLIs for AI
 
-Không chỉ đo HTTP 200. Một request có thể trả HTTP 200 nhưng nội dung không parse được hoặc không đáp ứng output contract. SLI có thể gồm:
+Do not measure only HTTP 200. A request can return HTTP 200 while producing unparseable content or violating the output contract. SLIs can include:
 
-- Request hoàn tất trong deadline.
-- Output parse/validation thành công.
-- Moderation/policy hoàn tất khi bắt buộc.
-- RAG có nguồn phù hợp theo rubric nếu có thể đo.
-- Không bị từ chối do lỗi nội bộ ngoài policy.
+- Request completes within deadline.
+- Output parsing/validation succeeds.
+- Required moderation/policy checks complete.
+- RAG returns relevant sources per rubric where measurable.
+- Not rejected due to internal non-policy errors.
 
-Chất lượng ngữ nghĩa khó quy về một metric online duy nhất. Có thể kết hợp reliability SLI với offline evaluation và human review.
+Semantic quality is difficult to reduce to a single online metric. Combine reliability SLIs with offline evaluation and human review.
 
-## 15. Alert fatigue và hành động tự động
+## 15. Alert Fatigue and Automated Actions
 
-Quá nhiều cảnh báo hoặc cảnh báo không có hành động rõ ràng khiến đội vận hành bỏ qua chúng. Mỗi alert nên trả lời:
+Too many alerts or alerts lacking clear actions train operations teams to ignore them. Every alert should answer:
 
-1. Điều gì đang xảy ra?
-2. Tác động tới người dùng hoặc ngân sách là gì?
-3. Ngưỡng đã vượt trong bao lâu?
-4. Ai chịu trách nhiệm?
-5. Dashboard/runbook nào cần mở?
-6. Hành động nào an toàn để thực hiện?
+1. What is happening?
+2. What is the impact on users or budget?
+3. How long has the threshold been breached?
+4. Who owns it?
+5. Which dashboard/runbook should be opened?
+6. What action is safe to take?
 
-Không tự động thay đổi model, giảm chất lượng hoặc khóa tenant chỉ dựa trên một spike metric ngắn. Dùng cửa sổ xác nhận, hysteresis hoặc nhiều điều kiện để tránh bật/tắt liên tục.
+Never automatically switch models, degrade quality, or lock out tenants based on a single brief metric spike. Use confirmation windows, hysteresis, or multi-condition rules to avoid flapping.
 
-Các hành động tự động có thể gồm:
+Automated actions can include:
 
-- Từ chối request mới khi hard concurrency cap đã đầy.
-- Tạm dừng batch job khi provider quota gần cạn.
-- Chuyển sang degraded mode đã phê duyệt.
-- Mở circuit breaker khi lỗi provider kéo dài.
-- Gửi cảnh báo khi forecast vượt budget.
+- Rejecting new requests when hard concurrency caps are full.
+- Pausing batch jobs when provider quota is nearly exhausted.
+- Switching to an approved degraded mode.
+- Opening a circuit breaker during prolonged provider errors.
+- Dispatching notifications when forecasts exceed budgets.
 
-Hành động thay đổi quota, billing hoặc quyền tenant nên có policy và audit rõ ràng.
+Actions altering quotas, billing, or tenant permissions should follow explicit policies and audit trails.
 
-## 16. Quy trình xử lý khi chạm ngưỡng
+## 16. Handling Threshold Breaches Consistently
 
-Khi request gần hoặc vượt giới hạn, cần phản hồi nhất quán:
+When requests approach or breach limits, respond consistently:
 
-| Tình huống | Hành vi gợi ý |
+| Situation | Suggested Behavior |
 |---|---|
-| Vượt input size | Trả lỗi validation với giới hạn cho phép |
-| Hết quota tenant | Từ chối theo mã quota, cung cấp thời điểm reset nếu biết |
-| Provider rate limit | Backoff theo `Retry-After`, queue hoặc trả 429 phù hợp |
-| Hết concurrency slot | Chờ trong queue bounded hoặc từ chối nhanh |
-| Vượt cost estimate | Giảm option an toàn, yêu cầu xác nhận hoặc từ chối |
-| Deadline không đủ | Không bắt đầu thêm attempt; trả timeout/deadline result |
-| Global budget gần cạn | Giảm tác vụ tùy chọn hoặc chuyển batch sang lịch xử lý |
+| Exceeds input size | Return validation error stating allowed limit |
+| Tenant quota exhausted | Reject with quota error code; provide reset time if known |
+| Provider rate limit | Back off per `Retry-After`, queue, or return appropriate 429 |
+| Concurrency slots full | Wait in bounded queue or fail fast |
+| Exceeds cost estimate | Safely reduce options, require confirmation, or reject |
+| Insufficient remaining deadline | Do not start another attempt; return timeout/deadline result |
+| Global budget nearly exhausted | Shed optional tasks or defer batches to scheduled windows |
 
-Không retry một request đã bị từ chối vì hard quota như thể đó là lỗi mạng. Trả mã lỗi ổn định để client có thể hiển thị thông báo phù hợp.
+Do not retry a request rejected for hard quota exhaustion as if it were a network glitch. Return stable error codes so clients can display appropriate messages.
 
-## 17. Bảo mật và công bằng quota
+## 17. Quota Security and Fairness
 
-Quota là một phần của kiểm soát truy cập và bảo vệ chi phí:
+Quotas are part of access control and cost protection:
 
-- Lấy tenant/user từ security context đã xác thực.
-- Không cho client tự sửa plan, limit hoặc usage.
-- Phân biệt quota giữa feature và model/provider.
-- Ngăn một tenant chiếm toàn bộ concurrency bằng per-tenant bulkhead.
-- Bảo vệ quota store bằng authorization và audit.
-- Không để response lỗi tiết lộ quota hoặc usage của tenant khác.
-- Có cơ chế override khẩn cấp với người phê duyệt, lý do và thời hạn.
+- Extract tenant/user from the authenticated security context.
+- Never allow clients to modify plans, limits, or usage.
+- Separate quotas across features and models/providers.
+- Prevent one tenant from monopolizing concurrency via per-tenant bulkheads.
+- Protect quota stores with authorization and auditing.
+- Never leak another tenant's quota or usage in error responses.
+- Provide an emergency override mechanism with approver, reason, and expiration.
 
-Nếu quota dùng chung cho nhiều instance, storage/counter phải hỗ trợ cập nhật nguyên tử. Cần có chiến lược khi quota service không khả dụng: fail-closed cho tác vụ tốn kém hoặc dùng một local emergency budget nhỏ, có giới hạn và được phê duyệt.
+When sharing quotas across multiple instances, storage/counters must support atomic updates. Have a fallback strategy when the quota service is unavailable: fail closed for expensive operations, or use a small, bounded, pre-approved local emergency budget.
 
-## 18. Kiểm thử ngân sách, hạn mức và cảnh báo
+## 18. Testing Budgets, Limits, and Alerts
 
-### Unit test quota và reservation
+### Unit Testing Quotas and Reservations
 
-- Request nằm trong quota được reserve.
-- Request vượt quota bị từ chối.
-- Hai request đồng thời không thể cùng chiếm vượt số dư.
-- Actual usage thấp hơn reservation thì phần dư được release.
-- Timeout với usage chưa rõ chuyển sang reconciliation.
-- Retry cùng idempotency key không reserve trùng.
+- Requests within quota reserve successfully.
+- Requests exceeding quota are rejected.
+- Two concurrent requests cannot both over-reserve the remaining balance.
+- When actual usage is lower than the reservation, the excess is released.
+- Timeouts with unknown usage transition to reconciliation.
+- Retries with the same idempotency key do not double-reserve.
 
-### Unit test limits
+### Unit Testing Limits
 
-- Input/output token vượt ngưỡng.
-- Context/RAG topK vượt giới hạn.
-- Media count/byte size vượt giới hạn.
-- Concurrency và rate limit.
-- Queue đầy hoặc queue wait timeout.
-- Deadline hết trước attempt tiếp theo.
+- Input/output tokens exceeding thresholds.
+- Context/RAG `topK` exceeding limits.
+- Media count/byte size exceeding limits.
+- Concurrency and rate limits.
+- Full queue or queue wait timeout.
+- Deadline expiring before the next attempt.
 
-### Kiểm thử metrics và alerts
+### Testing Metrics and Alerts
 
-- Counter tăng đúng theo logical request và provider attempt.
-- Estimate và actual cost được ghi tách biệt.
-- Tag không chứa user ID, request ID hoặc prompt.
-- Alert kích hoạt đúng khi vượt threshold trong cửa sổ yêu cầu.
-- Hysteresis tránh alert flapping.
-- Burn-rate alert phản ánh error budget theo SLO.
+- Counters increment accurately per logical request and provider attempt.
+- Estimated and actual costs are recorded separately.
+- Tags contain no user IDs, request IDs, or prompts.
+- Alerts fire accurately when thresholds are breached over the required window.
+- Hysteresis prevents alert flapping.
+- Burn-rate alerts reflect the SLO error budget.
 
-### Load test
+### Load Testing
 
-Tạo tải tăng dần và burst để kiểm tra:
+Generate ramping load and bursts to verify:
 
-- Admission control có giữ active concurrency trong giới hạn không.
-- Queue có bounded và reject đúng khi đầy không.
-- Provider RPM/TPM không vượt quota cấu hình.
-- p95/p99 latency và error rate thay đổi thế nào.
-- Một tenant không làm ảnh hưởng tenant khác ngoài mức thiết kế.
-- Reservation/usage accounting không bị lệch dưới tải đồng thời.
+- Admission control keeps active concurrency within bounds.
+- Queues remain bounded and reject properly when full.
+- Provider RPM/TPM stay within configured quotas.
+- How p95/p99 latency and error rates behave.
+- One tenant cannot degrade other tenants beyond design limits.
+- Reservation/usage accounting does not drift under concurrent load.
 
-Không cần gọi model thật cho mọi unit test. Dùng fake provider và controllable clock để kiểm thử quota, backoff, reset window và alert logic có tính xác định; dùng integration/load test có giới hạn chi phí cho provider thật.
+You do not need to call real models for every unit test. Use fake providers and controllable clocks to deterministically test quotas, backoff, reset windows, and alert logic; use cost-bounded integration/load tests against real providers.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-| Lỗi | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ đặt quota request count | Request dài/đắt có thể tiêu thụ quá nhiều token hoặc tiền | Kết hợp request, token, cost và resource limits |
-| Chỉ kiểm tra quota sau response | Đã tiêu thụ tài nguyên trước khi phát hiện vượt hạn mức | Reservation trước và reconcile sau |
-| Dùng counter trong một JVM cho quota cluster | Nhiều instance cùng vượt quota | Dùng atomic/distributed quota store |
-| Chỉ có concurrency limit | Vẫn có thể vượt RPM/TPM | Kết hợp rate limit và token budget |
-| Queue không giới hạn | Latency tăng và giữ resource | Queue bound, wait timeout và admission control |
-| Dùng estimate như actual billing | Báo cáo chi phí sai | Lưu estimate/actual với nguồn và trạng thái riêng |
-| Cùng một alert threshold cho mọi tenant | Cảnh báo không phù hợp plan/workload | Threshold theo policy và baseline |
-| Metric tag là tenant/request ID | Cardinality và chi phí monitoring tăng | Dùng tag hữu hạn, định danh ở log có kiểm soát |
-| Chỉ cảnh báo theo % budget | Bỏ qua tốc độ tiêu thụ và forecast | Kết hợp usage ratio, time remaining và burn rate |
-| Tự giảm chất lượng khi quá tải | Output có thể không còn đáp ứng nghiệp vụ | Degraded mode được đánh giá và phê duyệt |
+| Setting only request-count quotas | Long/expensive requests consume excessive tokens or money | Combine request, token, cost, and resource limits |
+| Checking quota only after response | Resources already consumed before detecting overrun | Reserve beforehand and reconcile afterward |
+| Using a single-JVM counter for cluster quotas | Multiple instances collectively exceed quota | Use an atomic/distributed quota store |
+| Having only a concurrency limit | Can still exceed RPM/TPM | Combine with rate limits and token budgets |
+| Unbounded queues | Latency climbs and ties up resources | Queue bounds, wait timeouts, and admission control |
+| Treating estimates as actual billing | Inaccurate cost reporting | Store estimate/actual with separate sources and statuses |
+| Same alert threshold for every tenant | Alerts do not fit plans or workloads | Tailor thresholds to policy and baseline |
+| Putting tenant/request IDs in metric tags | Monitoring cardinality and costs explode | Use bounded tags; place IDs in controlled logs |
+| Alerting only on % of budget | Ignores burn velocity and forecasts | Combine usage ratio, remaining time, and burn rate |
+| Silently degrading quality under load | Outputs may fail business requirements | Use evaluated and approved degraded modes |
 
-## 20. Quy trình triển khai ngân sách và cảnh báo
+## 20. Workflow for Implementing Budgets and Alerts
 
-Khi đưa kiểm soát usage vào ứng dụng Spring AI, có thể làm theo thứ tự:
+When adding usage controls to a Spring AI application, proceed in order:
 
-1. Liệt kê abstraction, provider, feature và tài nguyên phát sinh.
-2. Xác định hard/soft limits theo request, user/tenant, provider và global.
-3. Đặt latency, token, cost, context, media, retry và concurrency budgets.
-4. Tạo cấu hình có validation và version hóa; không hard-code rải rác.
-5. Xây quota reservation nguyên tử trước provider call.
-6. Ghi actual usage sau response; xử lý unknown usage bằng reconciliation.
-7. Áp dụng rate limiter, bulkhead, bounded queue và admission control.
-8. Định nghĩa degraded mode và hành vi khi từng loại limit bị chạm.
-9. Instrument request/attempt/usage/latency/quota metrics với cardinality thấp.
-10. Đặt cảnh báo theo budget usage, forecast, SLO và error-budget burn rate.
-11. Kiểm thử concurrency, reservation, reset window, load và alert behavior.
-12. Rà soát threshold theo workload, provider pricing và dữ liệu vận hành định kỳ.
+1. Inventory abstractions, providers, features, and generated resources.
+2. Define hard/soft limits per request, user/tenant, provider, and globally.
+3. Set latency, token, cost, context, media, retry, and concurrency budgets.
+4. Centralize validated, versioned configuration; avoid scattered hard-coding.
+5. Implement atomic quota reservations before provider calls.
+6. Record actual usage after responses; handle unknown usage via reconciliation.
+7. Apply rate limiters, bulkheads, bounded queues, and admission control.
+8. Define degraded modes and exact behavior when each limit is hit.
+9. Instrument request/attempt/usage/latency/quota metrics with low cardinality.
+10. Configure alerts based on budget usage, forecasts, SLOs, and error-budget burn rates.
+11. Test concurrency, reservations, reset windows, load, and alert behavior.
+12. Periodically review thresholds against workloads, provider pricing, and operational data.
 
-## Kết luận
+## Conclusion
 
-Ngân sách và hạn mức giúp ứng dụng Spring AI kiểm soát cả chi phí lẫn capacity. Hãy phân biệt budget, quota, rate limit, concurrency, timeout và resource limit; đặt chúng ở cấp request, tenant, provider và toàn hệ thống. Với tác vụ tốn kém, reserve quota trước khi gọi, ghi usage thực tế sau response và đối soát các trường hợp timeout không rõ kết quả.
+Budgets and limits let a Spring AI application control both cost and capacity. Distinguish budgets, quotas, rate limits, concurrency, timeouts, and resource limits; enforce them at the request, tenant, provider, and global levels. For expensive operations, reserve quota before calling, record actual usage after responses, and reconcile ambiguous timeout outcomes.
 
-Micrometer metrics và alert thresholds cần phản ánh usage, latency, reliability và tốc độ tiêu thụ ngân sách. Kết hợp ngưỡng phần trăm với forecast, SLO và error-budget burn rate; giữ metric labels có cardinality thấp; và xác định hành động an toàn khi chạm ngưỡng. Khi các giới hạn, accounting và cảnh báo được thiết kế cùng nhau, ứng dụng có thể bảo vệ provider capacity, phân bổ công bằng cho tenant và tránh chi phí AI vượt dự kiến.
+Micrometer metrics and alert thresholds must reflect usage, latency, reliability, and budget burn velocity. Combine percentage thresholds with forecasts, SLOs, and error-budget burn rates; keep metric labels low-cardinality; and define safe actions when thresholds are hit. When limits, accounting, and alerts are designed together, the application protects provider capacity, allocates fairly across tenants, and prevents unexpected AI spend.

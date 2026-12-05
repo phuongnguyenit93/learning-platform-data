@@ -1,30 +1,30 @@
-# Phân biệt state change với event publication trong Spring Modulith
+# Distinguishing State Changes From Event Publication in Spring Modulith
 
-## 1. Bối cảnh: phát sự kiện có đồng nghĩa với hoàn thành nghiệp vụ không?
+## 1. Context: Does Publishing an Event Mean Completing Business Processing?
 
-Một hệ thống Spring Modulith thường sử dụng application event để phối hợp các module. Ví dụ, module `payments` xác nhận thanh toán rồi phát `PaymentCaptured`; module `orders` nhận sự kiện và chuyển trạng thái đơn hàng từ `AWAITING_PAYMENT` sang `PAID`.
+A Spring Modulith system commonly uses application events to coordinate modules. For example, the `payments` module confirms a payment and publishes `PaymentCaptured`; the `orders` module receives the event and transitions the order status from `AWAITING_PAYMENT` to `PAID`.
 
-Ta có thể kiểm tra sự kiện `PaymentCaptured` đã được publish. Nhưng **event được phát không tự chứng minh rằng đơn hàng đã trở thành `PAID`**. Listener có thể chưa được gọi, đang chạy bất đồng bộ, đã ném exception, bị rollback hoặc chỉ cập nhật một read model chưa kịp đồng bộ. Ngược lại, một đơn hàng có trạng thái `PAID` cũng chưa đủ để kết luận producer đã publish đúng sự kiện của giao dịch *đang được kiểm thử*.
+You can check that `PaymentCaptured` was published. Yet **an event being published does not prove the order became `PAID`**. The listener may not have been invoked yet, may be running asynchronously, may have thrown an exception, rolled back, or only updated a read model that hasn't synchronized yet. Conversely, an order in the `PAID` state is not enough to conclude the producer published the right event for the transaction *under test*.
 
-Đó là hai hợp đồng khác nhau:
+These are two distinct contracts:
 
-- **Event publication contract:** module phát sự kiện **đúng loại, đúng nội dung và đúng thời điểm nghiệp vụ** để module khác có thể phản ứng.
-- **State change contract:** sau khi hành vi và các xử lý liên quan hoàn tất, **trạng thái nghiệp vụ có thể quan sát** đạt kết quả mong đợi, với các invariant liên quan.
+- **Event publication contract:** the module publishes an event of the **right type, right payload, and right business timing** so other modules can react.
+- **State change contract:** after the behavior and related handlers finish, the **observable business state** reaches the expected outcome along with its related invariants.
 
-Bài này thuộc chương *State change* của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Mục tiêu của học phần là kiểm chứng ranh giới kiến trúc bằng `ApplicationModules` và các quy tắc phụ thuộc module, thực hành `@ApplicationModuleTest`, event, database và tích hợp; sau đó đặt các phép kiểm chứng trong CI quality gate để chặn hồi quy.
+This lesson belongs to the *State change* chapter of `SPRING_MODULITH_VERIFICATION_TESTING`. The module's goal is verifying architectural boundaries with `ApplicationModules` and module dependency rules, practicing `@ApplicationModuleTest`, events, databases, and integration, and then placing those checks into CI quality gates to block regressions.
 
-Sau bài học, bạn sẽ biết cách:
+After this lesson, you will know how to:
 
-1. Phân biệt các mốc **publish → dispatch → listener xử lý → commit → state visible**.
-2. Chọn test phù hợp khi yêu cầu là *sự kiện đã phát* hoặc *dữ liệu đã đổi*.
-3. Sử dụng `PublishedEvents` để kiểm tra event contract và `Scenario.andWaitForStateChange(...)` để kiểm tra state contract.
-4. Phân tích transaction, listener `@Async` / `@TransactionalEventListener` và publication registry khi điều tra timeout.
-5. Thiết kế bài test xuyên module đúng API công khai, không phụ thuộc repository nội bộ.
-6. Kết hợp event test, state test, kiểm tra kiến trúc và CI gate.
+1. Distinguish the milestones **publish → dispatch → listener execution → commit → state visible**.
+2. Choose the right test when the requirement is *event was published* versus *data changed*.
+3. Use `PublishedEvents` to verify event contracts and `Scenario.andWaitForStateChange(...)` to verify state contracts.
+4. Analyze transactions, `@Async` / `@TransactionalEventListener` listeners, and the publication registry when investigating timeouts.
+5. Design cross-module tests using public APIs without depending on internal repositories.
+6. Combine event tests, state tests, architecture checks, and CI gates.
 
-## 2. Một chuỗi xử lý có nhiều mốc khác nhau
+## 2. A Processing Pipeline Has Multiple Distinct Milestones
 
-Giả sử service thanh toán tạo bản ghi capture và publish event. Đường đi có thể như sau:
+Suppose the payment service creates a capture record and publishes an event. The flow may look like this:
 
 ```mermaid
 sequenceDiagram
@@ -37,61 +37,61 @@ sequenceDiagram
 
     Test->>Pay: capturePayment(orderId)
     Pay->>Bus: publish PaymentCaptured
-    Note over Pay,Bus: Mốc A: sự kiện được publish
-    Bus-->>Handler: Dispatch theo cấu hình
-    Note over Handler: Mốc B: listener nhận và bắt đầu
-    Handler->>DB: Update order = PAID trong transaction
-    Note over Handler,DB: Mốc C: commit ghi thành công
+    Note over Pay,Bus: Milestone A: event is published
+    Bus-->>Handler: Dispatch per configuration
+    Note over Handler: Milestone B: listener receives and starts
+    Handler->>DB: Update order = PAID inside transaction
+    Note over Handler,DB: Milestone C: write commit succeeds
     Test->>API: paymentOf(orderId)
-    API->>DB: SELECT state đã commit
+    API->>DB: SELECT committed state
     DB-->>API: PaymentView(status = PAID)
-    API-->>Test: Snapshot mới
-    Note over Test,API: Mốc D: state đã quan sát được
+    API-->>Test: Fresh snapshot
+    Note over Test,API: Milestone D: state is observable
 ```
 
-Sơ đồ mô tả thứ tự nghiệp vụ, **không hàm ý mốc A, B, C, D luôn xảy ra ngay lập tức**. Với listener đồng bộ, một số mốc có thể nằm trong cùng thread/transaction; với `@Async`, `AFTER_COMMIT` hoặc projection được cập nhật gián tiếp, chúng có thể cách nhau đáng kể.
+The diagram describes logical business ordering, **not implying Milestones A, B, C, and D always happen instantaneously**. With a synchronous listener, several milestones may occur in the same thread/transaction; with `@Async`, `AFTER_COMMIT`, or indirectly updated projections, they can be separated significantly in time.
 
-| Mốc | Bằng chứng thường có | Điều chưa được bảo đảm |
+| Milestone | Typical evidence | What is not yet guaranteed |
 | --- | --- | --- |
-| **A — publish** | Có event loại `PaymentCaptured` với dữ liệu đúng; test thu nhận publication. | Listener phù hợp đã hoàn tất. |
-| **B — dispatch/receive** | Log hoặc công cụ kiểm thử xác nhận handler được gọi. | Transaction của handler đã commit. |
-| **C — handler commit** | Dữ liệu writer đã được commit thành công tại database nguồn. | Tất cả API đọc, cache, replica hoặc read model đều thấy dữ liệu mới. |
-| **D — state visible** | Public query API trả `PAID` và invariant phù hợp. | Không có chuyển trạng thái khác về sau, trừ khi quy tắc nghiệp vụ bảo đảm. |
+| **A — publish** | An event of type `PaymentCaptured` with right data exists; test captures publication. | That appropriate listeners have finished. |
+| **B — dispatch/receive** | Logs or test tools confirm the handler was invoked. | That the handler's transaction committed. |
+| **C — handler commit** | Writer data committed successfully in the source database. | That every read API, cache, replica, or read model sees the new data. |
+| **D — state visible** | Public query API returns `PAID` and matching invariants. | That no further transitions occur later, unless business rules guarantee it. |
 
-**Kết luận quan trọng:** mỗi mốc cần một phép kiểm chứng tương ứng. Không dùng assertion trên event để thay thế assertion trên state, hoặc ngược lại.
+**Key takeaway:** each milestone requires its own matching verification. Never use event assertions to replace state assertions, or vice versa.
 
-### 2.1. Spring application event không mặc nhiên là hàng đợi bên ngoài
+### 2.1. Spring Application Events Are Not Automatically an External Queue
 
-`ApplicationEventPublisher` của Spring trước hết là cơ chế công bố event trong ngữ cảnh ứng dụng. Việc dùng application event **không tự đồng nghĩa** đã có message broker bền vững, nhận event chính xác một lần, giao dịch xuyên module hay retry thành công. Spring Modulith có các cơ chế tăng độ tin cậy như Event Publication Registry và khả năng externalization, nhưng chúng phụ thuộc dependency, cấu hình và phiên bản đang dùng.
+Spring's `ApplicationEventPublisher` is primarily an in-context event publication mechanism. Using application events **does not automatically mean** you have a durable message broker, exactly-once delivery, cross-module transactions, or guaranteed retries. Spring Modulith provides reliability features such as the Event Publication Registry and externalization capabilities, yet they depend on starters, configuration, and the version in use.
 
-Do đó, cần mô tả chính xác loại sự kiện mà bài test bảo vệ: **in-process application event**, publication được theo dõi bởi registry, hay message đã được chuyển đến hệ thống ngoài. Những hợp đồng này không giống nhau.
+Therefore, specify accurately what kind of event a test protects: an **in-process application event**, a publication tracked by the registry, or a message delivered to an external system. These contracts are not identical.
 
-## 3. Hai câu hỏi test khác nhau
+## 3. Two Different Test Questions
 
-Trước khi viết test, hãy viết một câu bằng ngôn ngữ nghiệp vụ.
+Before writing a test, state a sentence in business language.
 
-**Câu hỏi 1 — event publication:** “Khi thanh toán được capture thành công, module `payments` có công bố `PaymentCaptured` mang đúng `orderId`, `transactionId` và số tiền hay không?”
+**Question 1 — event publication:** "When a payment is captured successfully, does the `payments` module publish `PaymentCaptured` carrying the right `orderId`, `transactionId`, and amount?"
 
-Câu này quan tâm đến **producer**. Test có thể dừng sau khi xác minh sự kiện được publish. Không cần phụ thuộc vào cách module `orders` lưu đơn hàng nếu mục tiêu chỉ là event contract.
+This focuses on the **producer**. The test can stop after verifying the event was published. There is no need to depend on how the `orders` module persists orders if the goal is solely the event contract.
 
-**Câu hỏi 2 — state change:** “Khi module `orders` nhận `PaymentCaptured`, liệu trạng thái thanh toán của đúng đơn hàng có trở thành `PAID` sau khi handler commit, đồng thời mã giao dịch và số tiền được ghi đúng hay không?”
+**Question 2 — state change:** "When the `orders` module receives `PaymentCaptured`, does the right order's payment status become `PAID` after the handler commits, with the transaction code and amount recorded accurately?"
 
-Câu này quan tâm đến **consumer/handler**. Test phải đọc state được cập nhật, không chỉ quan sát event đã có mặt.
+This focuses on the **consumer/handler**. The test must read the updated state, not merely observe that the event arrived.
 
-**Câu hỏi 3 — end-to-end:** “Khi gọi use case capture thanh toán thật, kết quả cuối nhìn qua public API của `orders` có phù hợp hay không?”
+**Question 3 — end-to-end:** "When calling the real payment capture use case, is the final outcome seen through `orders`'s public API accurate?"
 
-Câu này cần test tích hợp kết nối producer, dispatch và consumer; nó không thể được chứng minh chỉ bằng một test producer hoặc một test consumer dùng event giả lập riêng lẻ.
+This requires an integration test connecting producer, dispatch, and consumer; it cannot be proven by an isolated producer test or an isolated consumer test using a synthetic event alone.
 
-| Cấp kiểm thử | Kích hoạt | Quan sát | Hồi quy có thể bắt |
+| Test level | Trigger | Observation | Regressions caught |
 | --- | --- | --- | --- |
-| Producer event contract | Gọi use case của `payments`. | `PublishedEvents` hoặc cơ chế kiểm tra publication tương ứng. | Không phát event, sai payload, sai correlation ID. |
-| Consumer state contract | `Scenario.publish(new PaymentCaptured(...))` trong test module `orders`. | `OrderQueries.paymentOf(id)` và predicate state. | Listener xử lý sai, không commit, mapping/read API sai. |
-| E2E/integration | Gọi public API capture thật. | State consumer có thể nhìn thấy; có thể thêm event evidence. | Wiring xuyên module, transaction, event contract, dữ liệu cuối. |
-| Architecture verification | Phân tích mô hình module. | `ApplicationModules.of(...).verify()`. | Phụ thuộc sai ranh giới, dùng package API không được phép. |
+| Producer event contract | Call `payments` use case. | `PublishedEvents` or matching publication assertion mechanism. | Missing event, wrong payload, wrong correlation ID. |
+| Consumer state contract | `Scenario.publish(new PaymentCaptured(...))` in `orders` module test. | `OrderQueries.paymentOf(id)` and state predicate. | Broken listener logic, missing commit, broken mapping/read API. |
+| E2E/integration | Call real public capture API. | Consumer-visible state; optionally plus event evidence. | Cross-module wiring, transactions, event contract, final data. |
+| Architecture verification | Analyze module model. | `ApplicationModules.of(...).verify()`. | Boundary-violating dependencies, unauthorized package/API usage. |
 
-## 4. Hợp đồng minh họa: payment event và order state
+## 4. Illustrative Contract: Payment Event and Order State
 
-Các kiểu sau do **ứng dụng ví dụ tự định nghĩa**, không phải kiểu có sẵn trong Spring Modulith. Các khai báo `public` được đặt trong **những file Java khác nhau**:
+The following types are **defined by the example application**, not built-in Spring Modulith types. Each `public` declaration belongs in **a separate Java file**:
 
 ```java
 // com/example/shop/payments/events/PaymentCaptured.java
@@ -154,13 +154,13 @@ public interface OrderQueries {
 }
 ```
 
-Trong test cụ thể, `isCaptured()` mới là **điều kiện tối thiểu**. Để chứng minh đúng giao dịch, assertion còn cần đối chiếu `transactionId`, `capturedAmount` và `currency` với stimulus. Nếu nghiệp vụ yêu cầu capture phải bằng tổng tiền đơn hàng, API hoặc test nội bộ module cần có dữ liệu và invariant tương ứng.
+In a concrete test, `isCaptured()` is only the **minimum condition**. To prove the exact transaction, assertions must also cross-check `transactionId`, `capturedAmount`, and `currency` against the stimulus. If business rules require the captured amount to match the order total, the API or module-internal tests need the corresponding fields and invariants.
 
-Sự kiện `PaymentCaptured` là contract của module `payments`; `OrderQueries` và `PaymentView` thuộc quyền sở hữu module `orders`. Mỗi module được tự do thay đổi repository/entity nội bộ mà không buộc consumer sửa test miễn là hợp đồng công khai không đổi.
+The `PaymentCaptured` event is the `payments` module's contract; `OrderQueries` and `PaymentView` belong to the `orders` module. Each module is free to refactor its internal repositories/entities without breaking consumer tests as long as the public contract stays intact.
 
-## 5. Kiểm thử **producer**: event được công bố đúng hay không?
+## 5. Testing the **Producer**: Was the Right Event Published?
 
-Spring Modulith cung cấp hỗ trợ thu nhận các application event được publish trong test module, qua `PublishedEvents`. Dưới đây là ví dụ test *producer contract*: gọi API nghiệp vụ để phát event và lọc event theo `orderId`.
+Spring Modulith provides support for capturing application events published during a module test via `PublishedEvents`. Below is an example *producer contract* test: calling the business API to emit the event and filtering events by `orderId`.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -197,19 +197,19 @@ class PaymentPublicationTests {
 }
 ```
 
-`PaymentApplicationService`, `PaymentFixture` và `capture(...)` là thành phần ví dụ của ứng dụng. Phương thức `PublishedEvents.ofType(...).matching(...)` thể hiện cách chọn các event phù hợp trong phạm vi test. Nếu ứng dụng công bố event ở pha bất đồng bộ **sau** khi use case trả về, test phải dùng cơ chế chờ event phù hợp với phiên bản Spring Modulith đang dùng, thay vì giả định publication đã xuất hiện ngay.
+`PaymentApplicationService`, `PaymentFixture`, and `capture(...)` are illustrative application components. `PublishedEvents.ofType(...).matching(...)` selects matching events within test scope. If the application publishes events in an asynchronous phase **after** the use case returns, the test must use an event-waiting mechanism matching its Spring Modulith version rather than assuming the publication appears immediately.
 
-**Test này chứng minh:** có ít nhất một event `PaymentCaptured` phù hợp đã được quan sát khi test kiểm tra, với những dữ liệu mà assertion nêu. Nó **không chứng minh** module `orders` đã xử lý event hay database `orders` đã commit. Ngoài ra, `anySatisfy` chấp nhận một hoặc nhiều event phù hợp; nếu hợp đồng đòi **chính xác một publication**, phải kiểm tra số lượng và tránh để event không liên quan từ setup làm nhiễu kết quả.
+**What this test proves:** at least one matching `PaymentCaptured` event was observed when the test checked, carrying the fields asserted. It **does not prove** `orders` handled the event or that `orders`'s database committed. Furthermore, `anySatisfy` accepts one or more matching events; if the contract requires **exactly one publication**, assert the count and prevent unrelated setup events from polluting the result.
 
-### 5.1. Event payload là hợp đồng, không phải state của consumer
+### 5.1. Event Payload Is a Contract, Not Consumer State
 
-Giả sử module `orders` vẫn `AWAITING_PAYMENT`. Event publication test có thể pass nếu `payments` đã publish đúng. Điều này **không mâu thuẫn**: sự kiện được phát là trách nhiệm producer, còn chuyển state là trách nhiệm listener của consumer.
+Suppose `orders` is still `AWAITING_PAYMENT`. The event publication test can still pass if `payments` published properly. There is **no contradiction**: publishing the event is the producer's responsibility, while updating state is the consumer listener's responsibility.
 
-Ngược lại, nếu module `orders` bị sửa trực tiếp thành `PAID` mà không có `PaymentCaptured`, một bài test state có thể pass trong khi producer event contract bị vi phạm. Vì vậy, hai test không dư thừa cho nhau.
+Conversely, if `orders` is directly mutated to `PAID` without any `PaymentCaptured`, a state test can pass while the producer event contract is violated. Thus, the two tests are not redundant.
 
-## 6. Kiểm thử **consumer**: event có gây thay đổi state thật không?
+## 6. Testing the **Consumer**: Did the Event Cause a Real State Change?
 
-Trong test module `orders`, hãy tạo order `AWAITING_PAYMENT` đã commit và publish `PaymentCaptured` như stimulus. Sau đó, đợi đúng snapshot nghiệp vụ qua public query API.
+In an `orders` module test, create a committed `AWAITING_PAYMENT` order and publish `PaymentCaptured` as the stimulus. Then wait for the right domain snapshot via the public query API.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -260,49 +260,49 @@ class PaymentStateChangeTests {
 }
 ```
 
-Trong ví dụ, `OrderFixture` là helper do ứng dụng triển khai. Tên `awaitingPaymentAndCommit()` yêu cầu **thực sự commit** trước khi listener chạy trong transaction khác; gọi `saveAndFlush(...)` khi transaction test chưa commit là chưa đủ.
+In this example, `OrderFixture` is an application-implemented helper. The name `awaitingPaymentAndCommit()` requires **genuinely committing** before the listener runs in another transaction; calling `saveAndFlush(...)` inside an uncommitted test transaction is insufficient.
 
-Bài test diễn đạt các bước rõ ràng:
+The test spells out each step clearly:
 
-1. **Arrange:** order được lưu ở `AWAITING_PAYMENT` và đọc lại để xác minh.
-2. **Stimulate:** `Scenario.publish(...)` gửi `PaymentCaptured` vào cơ chế sự kiện của test context.
-3. **Await:** `Supplier` đọc state qua `OrderQueries.paymentOf(orderId)` mỗi lần cần quan sát.
-4. **Predicate:** `PaymentView::isCaptured` chỉ trả đúng khi trạng thái và các trường cơ bản hợp lệ.
-5. **Verify:** assertion đối chiếu đúng `orderId`, transaction, số tiền và currency của event.
-6. **Timeout:** nếu không thấy snapshot mong đợi trong giới hạn, test thất bại. Giá trị 5 giây chỉ minh họa.
+1. **Arrange:** the order is persisted in `AWAITING_PAYMENT` and read back to confirm.
+2. **Stimulate:** `Scenario.publish(...)` sends `PaymentCaptured` into the test context's event infrastructure.
+3. **Await:** `Supplier` reads state via `OrderQueries.paymentOf(orderId)` on each observation.
+4. **Predicate:** `PaymentView::isCaptured` returns true only when status and core fields are valid.
+5. **Verify:** assertions cross-check the exact `orderId`, transaction, amount, and currency of the event.
+6. **Timeout:** if the expected snapshot does not appear within the limit, the test fails. 5 seconds is illustrative.
 
-**Chú ý phạm vi module:** `@ApplicationModuleTest` không mặc định bootstrap mọi module. Consumer test cần có event listener thực sự thuộc test context, còn việc kích hoạt trực tiếp `Scenario.publish(...)` **không kiểm chứng** rằng producer production đã phát event đúng lúc. Để chứng minh toàn luồng, cần bài test tích hợp bổ sung.
+**Module scope note:** `@ApplicationModuleTest` does not bootstrap every module by default. Consumer tests require the real event listener in the test context, while triggering `Scenario.publish(...)` directly **does not verify** that the production producer actually emits the event at the right time. To prove the full flow, add an integration test.
 
-### 6.1. Vì sao không chỉ chờ một event xuất hiện?
+### 6.1. Why Not Just Wait for an Event to Appear?
 
-Đoạn ý tưởng sau kiểm tra một điều kiện khác:
+This approach tests a different condition:
 
 ```text
 Stimulus -> event published -> assert event type
 ```
 
-Nó trả lời “hệ thống có công bố sự kiện không?”, chứ không trả lời “listener đã cập nhật đơn hàng chưa?”. Với state change, test cần thêm đường đọc:
+It answers "did the system publish the event?", not "did the listener update the order?" For state changes, the test needs the read path as well:
 
 ```text
 Stimulus -> event dispatch -> listener -> commit
          -> OrderQueries.paymentOf(orderId) -> predicate -> assertion
 ```
 
-Một listener có thể đã **nhận** event nhưng không ghi gì, hoặc ghi rồi rollback. Assertion trên event không nhìn thấy những lỗi ấy.
+A listener may have **received** the event yet written nothing, or written and rolled back. Event assertions cannot see those faults.
 
-## 7. Event publication, listener invocation và database commit
+## 7. Event Publication, Listener Invocation, and Database Commit
 
-Cơ chế listener của Spring ảnh hưởng quan trọng đến mốc nào là đồng bộ.
+Spring's listener mechanics heavily determine which milestones are synchronous.
 
-### 7.1. Listener đồng bộ theo cơ chế mặc định
+### 7.1. Synchronous Listener Under Default Dispatch
 
-Một `@EventListener` thông thường được xử lý đồng bộ theo event multicaster mặc định nếu không cấu hình async ở nơi khác. Khi listener cập nhật và commit trước lúc publish trả về, test có thể thấy state mới ngay. Tuy nhiên, điều này phụ thuộc vào transaction boundary: một handler chạy **trong transaction của publisher** có thể thực hiện cập nhật nhưng transaction vẫn chưa commit khi lời gọi `publishEvent(...)` kết thúc.
+A standard `@EventListener` is processed synchronously by the default event multicaster unless async is configured elsewhere. When the listener updates and commits before publish returns, tests may see new state immediately. However, this depends on transaction boundaries: a handler running **inside the publisher's transaction** can perform updates while the transaction still has not committed when `publishEvent(...)` returns.
 
-Do đó, ngay cả với listener đồng bộ, câu hỏi quan trọng là **khi nào reader nhìn thấy commit** chứ không chỉ “cùng thread hay khác thread”.
+Thus, even for synchronous listeners, the critical question is **when the reader sees the commit**, not merely "same thread or different thread".
 
-### 7.2. Listener bất đồng bộ
+### 7.2. Asynchronous Listener
 
-Khi `@Async` được kích hoạt và cấu hình thích hợp, listener có thể chạy trên worker thread:
+When `@Async` is enabled and configured, the listener can execute on a worker thread:
 
 ```java
 import org.springframework.context.event.EventListener;
@@ -317,11 +317,11 @@ public void on(PaymentCaptured event) {
 }
 ```
 
-Đây là thân phương thức minh họa trong một Spring bean; `orderPaymentService` là bean nghiệp vụ. Trong trường hợp này, `publishEvent(...)` có thể trả về trước khi handler bắt đầu hoặc kết thúc. Transaction của publisher không tự lan sang thread khác. Hãy dùng test chờ state thay vì assertion ngay lập tức hoặc `Thread.sleep(...)` cố định.
+This is an illustrative method body inside a Spring bean; `orderPaymentService` is a domain bean. Here `publishEvent(...)` can return before the handler starts or finishes. The publisher's transaction does not automatically propagate across threads. Use state-waiting tests instead of immediate assertions or fixed `Thread.sleep(...)`.
 
-### 7.3. Listener xử lý sau commit
+### 7.3. Post-Commit Listener
 
-Một ví dụ khác:
+Another example:
 
 ```java
 import org.springframework.scheduling.annotation.Async;
@@ -337,51 +337,51 @@ public void on(PaymentCaptured event) {
 }
 ```
 
-Listener `AFTER_COMMIT` chỉ được gọi sau pha commit của transaction đã publish event, theo ngữ nghĩa của Spring. Nếu không có transaction, listener mặc định không chạy, trừ khi có `fallbackExecution` phù hợp. Thao tác cập nhật order của handler cần transaction ghi riêng/rõ ràng, đặc biệt khi chạy sau transaction của publisher hoặc trên thread async.
+An `AFTER_COMMIT` listener is invoked only after the commit phase of the transaction that published the event, per Spring semantics. Without a transaction, the listener does not run by default unless `fallbackExecution` is configured accordingly. The handler's order update requires its own explicit write transaction, especially when running after the publisher's transaction or on an async thread.
 
-Spring Modulith cũng có `@ApplicationModuleListener` hỗ trợ một kiểu listener phù hợp với application module. Khi sử dụng, cần kiểm tra các semantics transaction/async theo **phiên bản Spring Modulith của dự án**, thay vì giả định mọi annotation có cùng thời điểm xử lý.
+Spring Modulith also offers `@ApplicationModuleListener` supporting module-oriented listener semantics. When using it, verify the transaction/async semantics for **your project's Spring Modulith version** rather than assuming every annotation shares identical execution timing.
 
-| Cấu hình | Khi publish trả về, có thể khẳng định state đã commit? | Hướng kiểm thử |
+| Configuration | When publish returns, can we assume state committed? | Testing direction |
 | --- | --- | --- |
-| Listener đồng bộ, cập nhật và commit đã hoàn tất | Có thể, nếu hợp đồng/ràng buộc transaction thực sự bảo đảm. | Assertion state hoặc scenario tùy mục tiêu. |
-| `@Async @EventListener` | Không. | Chờ state qua query API. |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Không chỉ từ việc publish trả về. | Bảo đảm transaction gốc commit, rồi quan sát state writer. |
-| Event được externalize qua broker | Không; còn phụ thuộc externalization và consumer ngoài. | Test publisher/externalizer riêng và test consumer/E2E riêng. |
+| Synchronous listener, update and commit completed | Possibly, if contract/transaction constraints truly guarantee it. | State assertion or scenario depending on goal. |
+| `@Async @EventListener` | No. | Wait for state via query API. |
+| `@TransactionalEventListener(AFTER_COMMIT)` | Not from publish returning alone. | Ensure originating transaction commits, then observe writer state. |
+| Event externalized via broker | No; also depends on externalization and external consumer. | Test publisher/externalizer and consumer/E2E separately. |
 
-## 8. Event Publication Registry là gì và không phải là gì?
+## 8. What the Event Publication Registry Is—and Is Not
 
-Spring Modulith có **Event Publication Registry** để theo dõi publication đối với những listener hỗ trợ cơ chế publication phù hợp, giúp nhận diện publication chưa được đánh dấu hoàn tất và hỗ trợ những chiến lược xử lý lại theo cấu hình.
+Spring Modulith includes an **Event Publication Registry** to track publications for listeners supporting the publication mechanism, identifying incomplete publications and enabling configured reprocessing strategies.
 
-Khái niệm cần tách bạch:
+Concepts to keep distinct:
 
-- **Event published:** ứng dụng đã thực hiện publication qua cơ chế sự kiện.
-- **Publication recorded:** registry đã lưu thông tin publication theo cơ chế được cấu hình; khả năng lưu bền tùy implementation/persistence.
-- **Publication completed:** cơ chế registry đánh dấu publication đã được xử lý hoàn tất theo quy tắc của listener/publication tracking.
-- **Business state visible:** API đọc của consumer trả state mong đợi, sau khi những update có liên quan đã được commit và có thể đọc được.
+- **Event published:** the application emitted the publication via the event infrastructure.
+- **Publication recorded:** the registry stored publication metadata per configuration; durability depends on implementation/persistence.
+- **Publication completed:** the registry marked the publication as processed according to listener/publication-tracking rules.
+- **Business state visible:** the consumer's read API returns the expected state after relevant updates have committed and become readable.
 
-**Publication được đánh dấu completed không phải một bằng chứng tổng quát rằng mọi dữ liệu business của tất cả module hoặc dịch vụ bên ngoài đã hội tụ.** Chẳng hạn listener có thể chỉ chuyển công việc sang một hàng đợi khác; trạng thái cuối ở downstream vẫn chưa hình thành. Mặt khác, khi một listener thực sự cập nhật DB và báo hoàn thành sau commit, các mốc có thể gần nhau nhưng phải được xác định theo thiết kế cụ thể.
+**A publication marked completed is not universal proof that business data across every module or external service has converged.** For instance, a listener might merely forward work to another queue while downstream final state is not yet formed. Conversely, when a listener directly updates a DB and marks completion post-commit, the milestones may sit close together, yet must be verified against the actual design.
 
-Bảng so sánh:
+Comparison table:
 
-| Bằng chứng | Có thể chứng minh | Không nên suy luận thêm |
+| Evidence | What it can prove | What not to over-infer |
 | --- | --- | --- |
-| Sự kiện xuất hiện trong `PublishedEvents` test | Event phù hợp được công bố trong test context. | Listener đã commit state. |
-| Có bản ghi publication trong registry | Hệ thống đã theo dõi một publication theo cấu hình. | Payload đã được mọi consumer xử lý. |
-| Registry đánh dấu publication hoàn tất | Công việc publication/listener đã hoàn tất theo cơ chế tracking. | Mọi read model, replica, downstream đã có state cuối. |
-| `OrderQueries` trả snapshot `PAID` đúng ID | Bên đọc nhìn thấy state nghiệp vụ tương ứng. | Event không bị phát trùng, không có side effect khác. |
-| Registry còn publication chưa hoàn tất | Cần điều tra trạng thái xử lý/retry tương ứng. | Chắc chắn business state chưa đổi; có thể có lỗi ở bước xác nhận hoàn tất. |
+| Event appears in test `PublishedEvents` | Matching event was published in the test context. | That the listener committed state. |
+| Publication record exists in registry | System tracked a publication per configuration. | That every consumer processed the payload. |
+| Registry marks publication completed | Publication/listener work finished per tracking mechanism. | That all read models, replicas, or downstream systems reflect final state. |
+| `OrderQueries` returns `PAID` snapshot for right ID | Reader sees the corresponding business state. | That event wasn't duplicated or free of other side effects. |
+| Registry still has incomplete publications | Need to investigate processing/retry status. | That business state certainly didn't change; completion marking itself may have failed. |
 
-**Không nên** viết một test chỉ hỏi “registry còn pending không?” rồi thay nó cho bài test `PaymentView.isCaptured()`. Hai phép kiểm chứng quan sát các tầng khác nhau. Cũng không nên dùng mỗi trạng thái `PAID` để kết luận publication registry không có dữ liệu chưa hoàn tất.
+**Do not** write a test asking only "is the registry still pending?" to replace `PaymentView.isCaptured()`. The two checks inspect different layers. Nor should `PAID` status alone be used to conclude the publication registry has no incomplete entries.
 
-### 8.1. Retry, duplicate event và at-least-once
+### 8.1. Retries, Duplicate Events, and At-Least-Once
 
-Nếu publication chưa hoàn tất được xử lý lại, listener có thể nhận cùng một event nhiều hơn một lần. Thiết kế phải tính đến **idempotency**, ví dụ dùng `transactionId`/event ID làm khóa nghiệp vụ, unique constraint hoặc optimistic locking để tránh ghi hai receipt hay trừ tiền hai lần.
+If incomplete publications are reprocessed, a listener may receive the same event more than once. Design must account for **idempotency**, such as using `transactionId`/event ID as a business key, unique constraints, or optimistic locking to avoid creating two receipts or charging twice.
 
-Một bài test chỉ kiểm tra order cuối là `PAID` có thể bỏ sót việc tạo **hai ledger entry** từ một event bị replay. Cần bài test riêng theo dõi invariant tác động phụ sau khi cả lần xử lý đầu và lần replay đã hoàn tất. Không dùng trạng thái `PAID` hiện có làm tín hiệu rằng lần replay đã chạy xong.
+A test checking only that the final order is `PAID` can miss **two ledger entries** created by a replayed event. Write dedicated tests verifying side-effect invariants after both the initial run and replay have completed. Never use the pre-existing `PAID` status as a signal that replay finished.
 
-## 9. Điều kiện chờ của `Scenario` khác với assertion publication
+## 9. `Scenario` Wait Conditions vs. Publication Assertions
 
-Đối với state change, `Scenario.andWaitForStateChange(...)` kết hợp một **nguồn đọc** và một **predicate**.
+For state changes, `Scenario.andWaitForStateChange(...)` pairs a **read source** with a **predicate**.
 
 ```java
 scenario.publish(new PaymentCaptured(orderId, "TX-603", amount, "VND"))
@@ -391,36 +391,36 @@ scenario.publish(new PaymentCaptured(orderId, "TX-603", amount, "VND"))
         .andVerify(state -> assertThat(state).isPresent());
 ```
 
-Những lỗi thiết kế phổ biến:
+Common design mistakes:
 
-| Cách kiểm tra | Lỗi có thể xảy ra | Sửa theo đúng hợp đồng |
+| Check | Potential flaw | Fix aligned with contract |
 | --- | --- | --- |
-| Chỉ `assertThat(events...).isNotEmpty()` | Consumer không xử lý vẫn pass. | Có thêm state contract test. |
-| `state -> state.isPresent()` | `Optional.of(AWAITING_PAYMENT)` đã tồn tại trước event. | Predicate đòi `PAID` và invariant. |
-| `oldEntity::isPaid` | Đọc một object JPA cũ đã giữ từ trước. | Supplier gọi query service mỗi lần poll. |
-| `Thread.sleep(1000)` rồi assert | Flaky nếu handler chậm hơn hoặc đã hoàn tất sớm. | Chờ theo điều kiện với timeout hữu hạn. |
-| Đợi một event loại đúng nhưng không so ID | Event của test khác có thể bị tính nhầm. | Lọc theo `orderId`/correlation ID. |
-| Chờ `PAID` nhưng bỏ qua amount/reference | State enum đúng, dữ liệu nghiệp vụ sai. | Assertion đối chiếu payload với snapshot. |
+| Only `assertThat(events...).isNotEmpty()` | Passes even if consumer never processes. | Add a state contract test. |
+| `state -> state.isPresent()` | `Optional.of(AWAITING_PAYMENT)` already existed before the event. | Predicate requires `PAID` and invariants. |
+| `oldEntity::isPaid` | Reads a stale JPA object retained beforehand. | Supplier invokes query service on every poll. |
+| `Thread.sleep(1000)` then assert | Flaky if handler is slower, wasteful if finished early. | Conditional wait with a finite timeout. |
+| Wait for right event type without checking ID | Another test's event may be counted accidentally. | Filter by `orderId`/correlation ID. |
+| Wait for `PAID` while ignoring amount/reference | Status enum right, domain data wrong. | Assertions cross-check payload against snapshot. |
 
-**Timeout của state change** chỉ cho biết predicate chưa đúng trong thời gian chờ. Nó không tự trả lời liệu event đã được publish đúng hay chưa. Phải thu thập thêm bằng chứng từ producer, listener, transaction và reader.
+A **state-change timeout** only tells you the predicate did not become true within the wait limit. By itself, it does not answer whether the event was published properly. Gather evidence across producer, listener, transaction, and reader.
 
-## 10. Khi chỉ muốn kiểm tra event: đừng ép sang state change
+## 10. When You Only Want to Test Events: Don't Force It Into a State Change
 
-Không phải event nào cũng trực tiếp dẫn đến một thay đổi database ở cùng module. Một sự kiện có thể là thông báo kiểm toán, publication cho hệ thống ngoài, hay kích hoạt việc gửi email. Trong các tình huống đó, ép bài test thành “đợi một field state đổi” có thể khiến test kiểm tra một chi tiết triển khai không tồn tại trong hợp đồng.
+Not every event directly causes a database change in the same module. An event might be an audit notification, a publication for an external system, or an email trigger. In those scenarios, forcing a test into "wait for a state field to change" can make the test assert an implementation detail outside the contract.
 
-Thay vào đó, chọn loại bằng chứng phù hợp:
+Instead, pick the right evidence:
 
-- **Producer publish event:** `PublishedEvents` hoặc bước chờ event của `Scenario` khi phù hợp.
-- **Handler cập nhật aggregate:** `Scenario.andWaitForStateChange(...)` trên một public read API.
-- **Consumer phát tiếp một event:** kiểm tra event đầu ra của consumer; nếu cần chứng minh state, kiểm tra riêng.
-- **Externalization:** xác nhận theo cơ chế publication/message boundary của hệ thống ngoài.
-- **Không phát event khi điều kiện không hợp lệ:** kiểm tra *không có publication phù hợp* sau một hành vi đồng bộ và một điểm đồng bộ rõ; tránh assertion âm tại thời điểm chưa biết async work đã kết thúc.
+- **Producer publishes event:** `PublishedEvents` or `Scenario`'s event-waiting step where appropriate.
+- **Handler updates aggregate:** `Scenario.andWaitForStateChange(...)` on a public read API.
+- **Consumer publishes a follow-up event:** verify the consumer's output event; if state also matters, test separately.
+- **Externalization:** verify at the external system's publication/message boundary.
+- **No event published when condition is invalid:** verify *absence of matching publication* after synchronous behavior and a clear synchronization point; avoid negative assertions at an arbitrary time when async work might still be running.
 
-Bài test cần trung thành với **mục tiêu nghiệp vụ** hơn là cố dùng một API chỉ vì nó xuất hiện trong chương kiểm thử state.
+Tests should stay faithful to the **business goal** rather than forcing an API just because it appears in the state-testing chapter.
 
-## 11. Khi chỉ muốn kiểm tra state: không phải lúc nào cũng cần quan sát event
+## 11. When You Only Want to Test State: You Don't Always Need to Observe Events
 
-Một bài test aggregate `Order.markPaid(...)` có thể kiểm chứng quy tắc domain mà không cần Spring event infrastructure. Ví dụ:
+An `Order.markPaid(...)` aggregate test can verify domain rules without Spring's event infrastructure. For example:
 
 ```java
 @Test
@@ -434,17 +434,17 @@ void markingPaymentUpdatesOrderInvariant() {
 }
 ```
 
-`Order`, `OrderFixtures` và các method ở đây là API domain **giả định**. Đây là một **unit test**, có mục tiêu khác với test event publication. Nếu sửa handler để không nhận event, unit test vẫn pass: nó chỉ bảo vệ logic chuyển state **khi method được gọi**.
+`Order`, `OrderFixtures`, and the methods here are **hypothetical** domain APIs. This is a **unit test**, serving a different purpose from event publication tests. If you break the handler so it never receives events, the unit test still passes: it only protects state-transition logic **when the method is invoked**.
 
-Nhờ phân tầng, một suite đầy đủ có thể xác định lỗi nằm ở business rule, producer event contract, wiring listener, transaction hay read adapter — thay vì dồn tất cả vào một test E2E khó chẩn đoán.
+Through layering, a well-structured suite pinpoints whether a fault lies in business rules, producer event contract, listener wiring, transactions, or read adapters—instead of lumping everything into a hard-to-diagnose E2E test.
 
-## 12. Test tích hợp toàn luồng mà không trộn các trách nhiệm
+## 12. End-to-End Integration Tests Without Mixing Responsibilities
 
-Khi mục tiêu là “capture thật dẫn đến order PAID”, test tích hợp có thể gọi API nghiệp vụ producer và chờ state consumer:
+When the goal is "a real capture leads to a PAID order", an integration test can invoke the producer's business API and wait for consumer state:
 
 ```java
-// Pseudocode minh họa cách sắp xếp một bài integration test
-// có cả producer, listener và query API trong test context.
+// Pseudocode illustrating how to structure an integration test
+// with producer, listener, and query API all present in the test context.
 
 UUID orderId = fixture.prepareOrderAndPaymentAndCommit();
 BigDecimal amount = new BigDecimal("125000.00");
@@ -463,31 +463,31 @@ scenario.stimulate(
         });
 ```
 
-Đây là **mẫu tích hợp minh họa**; cần thiết lập transactional semantics của `capture(...)`, bootstrap đầy đủ listener và các dependency tương ứng. Nếu use case `capture(...)` được gọi trong transaction bị rollback bởi test, listener `AFTER_COMMIT` có thể không chạy.
+This is an **illustrative integration pattern**; you must configure transactional semantics for `capture(...)`, full listener bootstrapping, and required dependencies. If `capture(...)` is called inside a transaction rolled back by the test, an `AFTER_COMMIT` listener may never run.
 
-Tại sao bài test này khác consumer test ở mục 6?
+Why does this test differ from the consumer test in Section 6?
 
-- Consumer test **phát sự kiện trực tiếp**: kiểm tra module nhận xử lý event contract.
-- E2E test **gọi use case thật**: kiểm tra cả đường producer tạo event, dispatch và consumer cập nhật state.
-- Producer publication test kiểm tra **payload của sự kiện** ngay tại nơi phát.
+- Consumer test **publishes the event directly**: verifies the receiving module handles the event contract.
+- E2E test **calls the real use case**: verifies producer emission, dispatch, and consumer state update together.
+- Producer publication test verifies **the event's payload** right at the source.
 
-Nên giữ cả các test nhỏ và bài E2E quan trọng. Khi bài E2E fail, test nhỏ giúp khoanh vùng: producer không publish, payload sai, listener không cập nhật, transaction rollback hay reader stale.
+Keep both focused tests and critical E2E tests. When an E2E test fails, smaller tests isolate the fault: producer failed to publish, wrong payload, listener failed to update, transaction rolled back, or stale reader.
 
-## 13. Transaction visibility: event có rồi nhưng state vẫn cũ
+## 13. Transaction Visibility: Event Exists Yet State Remains Stale
 
-Trong `@ApplicationModuleTest` hoặc integration test, nguyên nhân phổ biến của “event đã publish nhưng state chưa đổi” là **transaction visibility**.
+In `@ApplicationModuleTest` or integration tests, a common reason for "event published yet state unchanged" is **transaction visibility**.
 
-### 13.1. `saveAndFlush` không đồng nghĩa commit
+### 13.1. `saveAndFlush` Does Not Equal Commit
 
 ```java
-repository.saveAndFlush(order); // SQL có thể được flush.
+repository.saveAndFlush(order); // SQL may be flushed.
 ```
 
-Lệnh này **không bảo đảm transaction đã commit**. Listener ở thread/transaction khác có thể chưa thấy bản ghi; một listener `AFTER_COMMIT` còn phụ thuộc transaction gốc thực sự commit. Fixture nên tạo dữ liệu và commit đúng thời điểm trước khi kịch bản bất đồng bộ cần quan sát.
+This call **does not guarantee the transaction committed**. A listener on another thread/transaction may not see the record yet; an `AFTER_COMMIT` listener also depends on the originating transaction actually committing. Fixtures should create data and commit at the right boundary before an asynchronous scenario observes it.
 
-### 13.2. JPA first-level cache và transaction đọc kéo dài
+### 13.2. JPA First-Level Cache and Long-Lived Read Transactions
 
-Nếu supplier dùng một entity được giữ từ trước:
+If a supplier uses a previously retained entity:
 
 ```java
 Order cached = orderRepository.findById(orderId).orElseThrow();
@@ -496,9 +496,9 @@ scenario.publish(event)
         .andWaitForStateChange(cached::isPaid, paid -> paid);
 ```
 
-thì callback được chạy lại nhiều lần vẫn có thể chỉ đọc **cùng object stale**. Ngay cả khi gọi lại `findById(...)` trong cùng JPA persistence context, provider có thể trả entity đang managed. Với snapshot isolation, transaction đọc kéo dài còn có thể không thấy commit từ transaction khác.
+then repeated callbacks keep reading the **same stale object**. Even when calling `findById(...)` again inside the same JPA persistence context, the provider may return the managed entity. Under snapshot isolation, a long-running read transaction can also miss commits from other transactions.
 
-Nên đọc snapshot mới qua query service có transaction/isolation phù hợp:
+Read fresh snapshots via a query service with appropriate transactions/isolation:
 
 ```java
 scenario.publish(event)
@@ -508,11 +508,11 @@ scenario.publish(event)
         .andVerify(view -> assertThat(view).isPresent());
 ```
 
-Public API giúp bảo vệ **ranh giới module**, nhưng tự nó không xóa cache hay mở transaction mới. Adapter thực tế phải bảo đảm phép đọc có cơ hội thấy commit mới, không giữ JPA context cũ hoặc đọc read replica không theo yêu cầu của test.
+A public API protects **module boundaries**, yet does not by itself clear caches or open new transactions. The real adapter must ensure reads can observe fresh commits, without holding stale JPA contexts or reading unexpected lagging replicas.
 
-### 13.3. Hai chiến lược chờ khác nhau
+### 13.3. Two Different Waiting Strategies
 
-Khi listener trả `PAYMENT_FAILED` là terminal state, chỉ chờ `PAID` có thể timeout dù xử lý nghiệp vụ đã kết thúc bằng từ chối. Có thể chờ một trong hai terminal states, rồi assert thành công:
+When the listener writes `PAYMENT_FAILED` as a terminal state, waiting only for `PAID` can time out even though business processing ended in rejection. You can wait for either terminal state, then assert success:
 
 ```java
 scenario.publish(event)
@@ -527,45 +527,45 @@ scenario.publish(event)
                         .isEqualTo(OrderStatus.PAID));
 ```
 
-Chỉ áp dụng nếu `PAYMENT_FAILED` thực sự terminal trong workflow. Nếu retry có thể chuyển lỗi tạm sang thành công, điều kiện dừng sớm không phù hợp.
+Apply this only if `PAYMENT_FAILED` is truly terminal in the workflow. If retries can turn a transient error into success, stopping early is inappropriate.
 
-## 14. Trường hợp đối chiếu: publication và state cho kết quả khác nhau
+## 14. Cross-Check Case: Publication and State Yield Different Outcomes
 
-Bảng sau giúp chẩn đoán theo **hai chiều quan sát**, thay vì suy luận một chiều từ event:
+The table below supports **two-dimensional diagnosis**, instead of inferring everything solely from events:
 
-| Event publication test | State change test | Cách hiểu khả dĩ |
+| Event publication test | State change test | Likely interpretation |
 | --- | --- | --- |
-| PASS | PASS | Producer phát đúng; consumer cũng tạo state phù hợp trong các bài test tương ứng. |
-| PASS | FAIL/timeout | Producer phát event, nhưng consumer có thể thiếu handler, rollback, đọc stale hoặc predicate sai. |
-| FAIL | PASS khi consumer test publish event trực tiếp | Listener xử lý event hợp lệ, nhưng producer thực tế chưa chắc phát event đúng. |
-| FAIL | PASS khi E2E vẫn cho state đúng | Có thể update state qua một đường khác, publication assertion lọc sai, hoặc event contract bị thiếu. |
-| PASS | State `PAYMENT_FAILED` | Event đã phát; consumer xử lý nhưng cho kết quả thất bại nghiệp vụ. |
-| Registry còn incomplete | State `PAID` | Cần điều tra cơ chế đánh dấu hoàn tất/retry; không mặc định state chưa được ghi. |
-| Registry báo completed | Read model vẫn cũ | Có thể consumer projection cập nhật chậm hoặc publication completion chỉ bao phủ một bước. |
+| PASS | PASS | Producer publishes properly; consumer also produces expected state in its respective tests. |
+| PASS | FAIL/timeout | Producer emitted event, yet consumer may lack handler, rolled back, read stale data, or used a wrong predicate. |
+| FAIL | PASS when consumer test publishes event directly | Listener handles valid events, yet real producer may not be emitting correctly. |
+| FAIL | PASS while E2E still shows right state | State may be updated via another path, publication assertion filtered wrong, or event contract is missing. |
+| PASS | `PAYMENT_FAILED` state | Event was published; consumer processed it and reached business failure. |
+| Registry shows incomplete | `PAID` state | Investigate completion-marking/retry mechanics; do not assume state wasn't written. |
+| Registry reports completed | Read model still stale | Consumer projection may update with lag or publication completion only covers one hop. |
 
-**Giới hạn của bảng:** producer test và consumer test có thể dùng fixture/test context khác nhau. Hai kết quả PASS riêng không chứng minh mọi mối nối runtime đều hoạt động; bài E2E/integration vẫn cần khi muốn bảo vệ đường đi toàn luồng.
+**Limitation of this table:** producer tests and consumer tests may use different fixtures/test contexts. Two separate PASS results do not prove every runtime link works together; E2E/integration tests remain essential to protect full-flow paths.
 
-### 14.1. Kịch bản lỗi thực tế
+### 14.1. Realistic Failure Scenario
 
-Giả sử event xuất hiện trong `PublishedEvents` và listener ghi log “đã xử lý”, nhưng `OrderQueries.paymentOf(id)` vẫn trả `AWAITING_PAYMENT`. Điều tra theo thứ tự:
+Suppose the event appears in `PublishedEvents` and the listener logs "processed", yet `OrderQueries.paymentOf(id)` keeps returning `AWAITING_PAYMENT`. Investigate in order:
 
-1. Payload có đúng `orderId` và `transactionId` mà test đang đọc?
-2. Listener được bootstrap trong test context và nhận **đúng event class**?
-3. Listener có chạy async hoặc after-commit; transaction publisher đã commit chưa?
-4. Service ghi state có transaction đúng; có exception/rollback?
-5. Primary database đã thấy `PAID` hay vẫn `AWAITING_PAYMENT`?
-6. Nếu DB đúng, reader có cache, snapshot, read replica hoặc query mapping sai?
-7. Predicate có kiểm tra đích nghiệp vụ, hay đang đòi một giá trị không thể đạt?
-8. Timeout có dựa trên độ trễ hợp lệ, không quá ngắn cho CI?
+1. Does the payload carry the exact `orderId` and `transactionId` the test is reading?
+2. Is the listener bootstrapped in the test context and receiving **the right event class**?
+3. Is the listener running async or after-commit; did the publisher transaction commit?
+4. Does the state-writing service have a proper transaction; any exceptions or rollbacks?
+5. Does the primary database show `PAID` or still `AWAITING_PAYMENT`?
+6. If DB is right, does the reader have stale cache, snapshot, read replica, or broken query mapping?
+7. Does the predicate test the business target, or demand an unreachable value?
+8. Is the timeout grounded in valid latency, not too short for CI?
 
-Nếu event test FAIL, hãy điều tra phía producer trước. Nếu event PASS và DB không đổi, tập trung vào listener/transaction. Nếu DB đã đổi và query stale, tập trung vào visibility/read adapter. Đây là lợi ích thực tế của việc **tách event publication khỏi state change**.
+If the event test FAILS, investigate the producer side first. If the event PASSES and DB never changed, focus on listener/transactions. If DB changed and queries see stale state, focus on visibility/read adapters. This is the practical payoff of **separating event publication from state change**.
 
-## 15. Bảo vệ ranh giới module khi viết cả hai loại test
+## 15. Protecting Module Boundaries When Writing Both Test Types
 
-Một bẫy phổ biến là dùng repository của module khác để “bổ sung bằng chứng” rằng event đã được xử lý:
+A common trap is using another module's repository to "add extra proof" that an event was processed:
 
 ```java
-// Anti-pattern nếu mã nằm ngoài module orders:
+// Anti-pattern if this code resides outside the orders module:
 import com.example.shop.orders.internal.OrderRepository;
 
 @Autowired OrderRepository repository;
@@ -574,9 +574,9 @@ assertThat(repository.findById(orderId).orElseThrow().getStatus())
         .isEqualTo(OrderStatus.PAID);
 ```
 
-Lúc đó test phụ thuộc vào persistence nội bộ, có thể vi phạm quy tắc của Spring Modulith và không kiểm tra hợp đồng public query API. Hãy sử dụng `OrderQueries.paymentOf(orderId)` được module `orders` công khai, hoặc đặt bài kiểm thử persistence ở **chính module sở hữu** nếu mục tiêu là mapping/internal state.
+Then the test depends on internal persistence, may violate Spring Modulith rules, and fails to verify the public query API contract. Use `OrderQueries.paymentOf(orderId)` exposed by `orders`, or place persistence tests inside **the owning module itself** if the goal is mapping/internal state.
 
-Với contract event nằm ở package con, có thể công bố bằng named interface:
+For event contracts located in a subpackage, expose them with a named interface:
 
 ```java
 // File: com/example/shop/payments/events/package-info.java
@@ -584,7 +584,7 @@ Với contract event nằm ở package con, có thể công bố bằng named in
 package com.example.shop.payments.events;
 ```
 
-Và trong module `orders` giới hạn những dependency được phép:
+And in the `orders` module, constrain allowed dependencies:
 
 ```java
 // File: com/example/shop/orders/package-info.java
@@ -593,9 +593,9 @@ Và trong module `orders` giới hạn những dependency được phép:
 package com.example.shop.orders;
 ```
 
-Tên `payments::events` chỉ là ví dụ; phải tương ứng module và named interface thực tế. Test consumer cần event contract công khai, không cần repository/payment service nội bộ của producer.
+`payments::events` is only an example; it must match actual module and named interface names. Consumer tests need the public event contract, not the producer's internal repositories or payment services.
 
-Xác minh kiến trúc riêng:
+Separate architecture verification:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -610,60 +610,60 @@ class ModulithBoundariesTests {
 }
 ```
 
-`ShopApplication` là application class giả định. `ApplicationModules.verify()` giúp kiểm tra dependency graph và các quy tắc công bố/allowed dependencies. Nó **không** thay thế test event, state hay giao dịch; ngược lại, event/state test PASS không bảo đảm kiến trúc không có import sai ranh giới.
+`ShopApplication` is a hypothetical application class. `ApplicationModules.verify()` checks the dependency graph and exposure/allowed-dependencies rules. It **does not** replace event, state, or transaction tests; conversely, passing event/state tests do not guarantee the architecture lacks boundary-violating imports.
 
-## 16. Quality gate trên CI: không thay thế test này bằng test kia
+## 16. Quality Gate in CI: Do Not Substitute One Test for Another
 
-Một chuỗi kiểm chứng cân bằng cho pull request:
+A balanced verification pipeline for pull requests:
 
-1. **Architecture:** `ApplicationModules.of(...).verify()` để bắt dependency sai giữa module.
-2. **Producer publication:** `@ApplicationModuleTest` xác minh `PaymentCaptured` được công bố với payload đúng.
-3. **Consumer state:** `@ApplicationModuleTest` + `Scenario.andWaitForStateChange(...)` xác minh snapshot của `orders` chuyển `PAID` và thỏa invariant.
-4. **Failure and retry:** xác minh `PAYMENT_FAILED`, rollback, event duplicate/idempotency và tình huống publisher không công bố khi điều kiện nghiệp vụ không đạt.
-5. **Integration/E2E cần thiết:** gọi use case thật, bao gồm listener, DB, async executor, registry hoặc broker tùy kiến trúc.
-6. **Reporting:** timeout, assertion sai hoặc dependency vi phạm phải làm CI thất bại; giữ log correlation ID và state cuối để điều tra.
+1. **Architecture:** `ApplicationModules.of(...).verify()` to catch invalid dependencies between modules.
+2. **Producer publication:** `@ApplicationModuleTest` verifying `PaymentCaptured` is published with the right payload.
+3. **Consumer state:** `@ApplicationModuleTest` + `Scenario.andWaitForStateChange(...)` verifying `orders`'s snapshot transitions to `PAID` and satisfies invariants.
+4. **Failure and retry:** verify `PAYMENT_FAILED`, rollbacks, duplicate events/idempotency, and cases where the publisher must not emit when business preconditions fail.
+5. **Integration/E2E as needed:** invoke real use cases, covering listeners, DB, async executors, registry, or brokers depending on architecture.
+6. **Reporting:** timeouts, failed assertions, or dependency violations must fail CI; retain correlation ID logs and final state for investigation.
 
-Ví dụ dự án Gradle đã cấu hình JUnit test trong task `test`:
+Example Gradle project with JUnit tests configured in the `test` task:
 
 ```bash
 ./gradlew test
 ```
 
-Nếu integration test chạy ở task riêng, phải bổ sung task đó trong pipeline. Không mặc định mọi bài test tích hợp được thực thi bằng `test`.
+If integration tests run in a separate task, add that task to the pipeline. Do not assume all integration tests execute via `test`.
 
-**Một quality gate tốt không chỉ hỏi “có event không?”** Nó còn hỏi liệu state mong đợi có được quan sát sau commit, có đúng nội dung hay không và code có tôn trọng API module hay không. Mỗi câu hỏi có bằng chứng khác nhau và một lỗi có thể chỉ xuất hiện ở một tầng.
+**A solid quality gate does not just ask "was an event emitted?"** It also asks whether the expected state is observable after commit, whether its contents are accurate, and whether code respects module APIs. Each question relies on different evidence, and a defect may surface in only one layer.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-**Bài A — publication không đồng nghĩa state:** viết producer test dùng `PublishedEvents` cho `PaymentCaptured`, sau đó tạm tắt listener của `orders` trong bài tập. Xác nhận event test vẫn có thể PASS trong khi state test timeout. Khôi phục listener sau đó.
+**Exercise A — Publication does not imply state:** write a producer test using `PublishedEvents` for `PaymentCaptured`, then temporarily disable `orders`'s listener in the exercise. Confirm the event test can still PASS while the state test times out. Re-enable the listener afterward.
 
-**Bài B — state không đồng nghĩa publication:** tạo một consumer test phát `PaymentCaptured` trực tiếp qua `Scenario.publish(...)` và đợi `PAID`. Cố ý sửa `PaymentApplicationService` của producer để không publish event trong nhánh thử nghiệm. Phân tích vì sao consumer test vẫn có thể PASS; bổ sung producer test để phát hiện lỗi.
+**Exercise B — State does not imply publication:** create a consumer test publishing `PaymentCaptured` directly via `Scenario.publish(...)` and waiting for `PAID`. Temporarily edit the producer's `PaymentApplicationService` on a practice branch to skip publishing the event. Analyze why the consumer test can still PASS; add a producer test to catch the bug.
 
-**Bài C — sai payload:** để producer phát event với `orderId` đúng nhưng `transactionId` hoặc amount sai. Viết assertion trên `PublishedEvents` và `PaymentView`; so sánh lỗi nào xuất hiện trước và vì sao cần cả hai bằng chứng.
+**Exercise C — Wrong payload:** make the producer emit an event with the right `orderId` yet wrong `transactionId` or amount. Write assertions on `PublishedEvents` and `PaymentView`; compare which failure triggers first and why both pieces of evidence are needed.
 
-**Bài D — transaction sau commit:** cho listener dùng `@TransactionalEventListener(AFTER_COMMIT)`, tạo stimulus trong transaction test bị rollback. Quan sát publication và state dưới các điều kiện giao dịch khác nhau; sau đó tổ chức transaction gốc commit thật.
+**Exercise D — Post-commit transaction:** have a listener use `@TransactionalEventListener(AFTER_COMMIT)` and trigger the stimulus inside a test transaction that rolls back. Observe publication and state under differing transaction setups; then arrange for the originating transaction to genuinely commit.
 
-**Bài E — listener nhận event nhưng rollback:** cho handler ném exception trước commit trong một nhánh bài tập. Xác minh sự kiện có thể đã được publish, nhưng state reader không thấy `PAID`. Kiểm tra log và bằng chứng rollback.
+**Exercise E — Listener receives event then rolls back:** make the handler throw an exception before commit on an exercise branch. Verify the event may have been published while the state reader never sees `PAID`. Inspect logs and rollback evidence.
 
-**Bài F — registry và replay:** với dự án đã bật Event Publication Registry, khảo sát trạng thái publication incomplete/completed bằng cơ chế dự án cung cấp. Thử xử lý lại event chưa hoàn tất, kiểm tra idempotency: không được tạo receipt hoặc ledger entry thứ hai. Không chỉ dựa vào `PAID` đã có để khẳng định replay đã kết thúc.
+**Exercise F — Registry and replay:** in a project with Event Publication Registry enabled, inspect incomplete/completed publication status using project-provided tools. Reprocess an incomplete event and verify idempotency: no second receipt or ledger entry is created. Never rely solely on an existing `PAID` status to claim replay finished.
 
-**Bài G — hướng phụ thuộc:** giữ `payments.events` là named interface và giới hạn module `orders` chỉ phụ thuộc contract event cần thiết. Thử import repository `payments.internal` vào `orders` rồi chạy `ApplicationModules.verify()`; sửa lại và hoàn nguyên thay đổi thử nghiệm.
+**Exercise G — Dependency direction:** keep `payments.events` as a named interface and restrict `orders` to depend only on the required event contract. Try importing a `payments.internal` repository into `orders` and run `ApplicationModules.verify()`; fix and revert the experimental change.
 
-**Bài H — E2E:** gọi public use case capture thật; đợi state `PAID` qua `orders.OrderQueries`. Đối chiếu kết quả với producer/consumer tests độc lập để xác nhận mỗi test đang bảo vệ mắt xích nào.
+**Exercise H — E2E:** call the real public capture use case; wait for `PAID` via `orders.OrderQueries`. Compare against standalone producer/consumer tests to confirm which link each test protects.
 
-**Tiêu chí đạt:** có thể giải thích bằng ví dụ tại sao publish event không chứng minh state change; xác định đúng mốc commit/visibility; dùng event assertions và state assertions riêng; liên kết chúng bằng correlation ID; và cấu hình CI chặn cả regression hành vi lẫn vi phạm kiến trúc.
+**Passing criteria:** you can explain with examples why publishing an event does not prove a state change; pinpoint commit/visibility milestones; separate event assertions from state assertions; link them with correlation IDs; and configure CI to block both behavioral regressions and architectural violations.
 
-## 18. Ghi nhớ và tài liệu tham khảo
+## 18. Takeaways and References
 
-**Event publication là sự kiện được công bố; state change là kết quả nghiệp vụ được cập nhật và có thể đọc.** Ở giữa là dispatch, listener, transaction, commit, cache và đôi khi read model/broker. Một phép kiểm tra publication không thay thế phép kiểm tra state; một trạng thái cuối đúng cũng không tự chứng minh event contract đã được phát chính xác.
+**Event publication is an announced event; state change is an updated, readable business outcome.** Between them lie dispatch, listeners, transactions, commits, caches, and sometimes read models or brokers. A publication check never replaces a state check; likewise, a valid final state alone never proves the event contract was emitted accurately.
 
-Đối với ứng dụng Spring Modulith, hãy chọn `PublishedEvents` khi muốn bảo vệ **producer contract**, chọn `Scenario.andWaitForStateChange(...)` khi muốn bảo vệ **consumer state**, kết hợp kiểm thử tích hợp khi cần bảo vệ toàn luồng, và luôn chạy `ApplicationModules.verify()` để giữ ranh giới module. Những lớp kiểm chứng bổ trợ nhau tạo nên một quality gate CI có khả năng chẩn đoán và ngăn hồi quy.
+For Spring Modulith applications, choose `PublishedEvents` to protect **producer contracts**, choose `Scenario.andWaitForStateChange(...)` to protect **consumer state**, combine integration tests to protect end-to-end flows, and always run `ApplicationModules.verify()` to preserve module boundaries. These complementary verification layers form a CI quality gate capable of diagnosing and preventing regressions.
 
-Tài liệu tham khảo:
+References:
 
-- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `PublishedEvents`, `Scenario` và kiểm thử event/state.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event publication, listener, Event Publication Registry và xử lý lại.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` và các quy tắc dependency.
-- [Spring Framework — Application Events](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html): publication và xử lý application events trong application context.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener`, `AFTER_COMMIT` và `fallbackExecution`.
-- [Spring Framework — Scheduling and Asynchronous Execution](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@Async` và cấu hình xử lý bất đồng bộ.
+- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `PublishedEvents`, `Scenario`, and testing events/state.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event publication, listeners, Event Publication Registry, and reprocessing.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` and dependency rules.
+- [Spring Framework — Application Events](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html): publishing and handling application events in the application context.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener`, `AFTER_COMMIT`, and `fallbackExecution`.
+- [Spring Framework — Scheduling and Asynchronous Execution](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@Async` and configuring asynchronous execution.

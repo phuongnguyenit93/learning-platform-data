@@ -1,24 +1,24 @@
-# Phân biệt property đơn giản, map kết quả và đối tượng miền cần ánh xạ
+# Distinguishing Simple Properties, Result Maps, and Mapped Domain Objects
 
-Trong Spring Data Neo4j (SDN), dữ liệu Java có thể xuất hiện ở nhiều hình thức: thuộc tính đơn giản của node hoặc relationship, map được tạo ra trong kết quả Cypher, và đối tượng miền được ánh xạ thành node cùng các relationship. Các hình thức này có mục đích khác nhau. Một map trong kết quả truy vấn không tự động trở thành một property của node; một đối tượng Java cũng không thể được lưu nguyên khối như một property Neo4j.
+In Spring Data Neo4j (SDN), Java data can appear in several forms: simple properties on nodes or relationships, maps produced in Cypher query results, and domain objects mapped to nodes along with their relationships. These forms serve different purposes. A map in a query result does not automatically become a node property; likewise, a Java object cannot be stored monolithically as a single Neo4j property.
 
-Hiểu rõ sự khác biệt giúp chọn đúng kiểu entity, kiểu trả về của repository và cách viết Cypher. Bài học sử dụng ví dụ `Person` có tên, tuổi, nhãn sở thích và các mối quan hệ theo dõi.
+Understanding the difference clearly helps you choose the right entity types, repository return types, and Cypher query styles. This lesson uses a `Person` example with a name, age, interest tags, and follow relationships.
 
-## 1. Ba hình thức dữ liệu cần phân biệt
+## 1. Three Data Forms to Distinguish
 
-| Hình thức | Vai trò | Ví dụ |
+| Form | Role | Example |
 | --- | --- | --- |
-| Property đơn giản | Lưu một giá trị thuộc node hoặc relationship | `name`, `age`, `active`, `createdAt` |
-| Map kết quả | Gom nhiều giá trị thành một cấu trúc tạm thời khi truy vấn | `RETURN {id: p.id, name: p.name} AS person` |
-| Đối tượng miền | Mô hình hóa node, relationship và hành vi nghiệp vụ trong Java | `Person`, `Product`, `Order` |
+| Simple property | Stores a value on a node or relationship | `name`, `age`, `active`, `createdAt` |
+| Result map | Groups multiple values into a temporary structure during a query | `RETURN {id: p.id, name: p.name} AS person` |
+| Domain object | Models nodes, relationships, and business behavior in Java | `Person`, `Product`, `Order` |
 
-Property đơn giản thuộc dữ liệu được lưu trong graph. Map kết quả thuộc hình dạng dữ liệu mà một câu truy vấn trả về. Đối tượng miền là mô hình Java mà SDN dùng để ánh xạ graph. Cùng một thông tin có thể xuất hiện trong cả ba hình thức, nhưng không nên coi chúng là tương đương.
+Simple properties belong to the data stored in the graph. Result maps belong to the shape of data returned by a query. Domain objects are the Java model that SDN uses to map the graph. The same information can appear in all three forms, but they should not be treated as equivalent.
 
-## 2. Property đơn giản trong Neo4j và SDN
+## 2. Simple Properties in Neo4j and SDN
 
-Neo4j lưu property dưới dạng cặp tên và giá trị trên node hoặc relationship. Các kiểu phổ biến gồm chuỗi, boolean, số, kiểu ngày giờ và một số kiểu không gian. Các collection property phải tuân theo giới hạn kiểu dữ liệu của Neo4j; chúng không phải danh sách object Java tùy ý.
+Neo4j stores properties as name-and-value pairs on nodes or relationships. Common types include strings, booleans, numbers, date/time types, and certain spatial types. Collection properties must obey Neo4j data type limitations; they are not lists of arbitrary Java objects.
 
-Một entity đơn giản có thể khai báo như sau:
+A simple entity can be declared as follows:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -46,13 +46,13 @@ public class Person {
     @Property("display_name")
     private String displayName;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ~~~
 
-SDN ánh xạ các trường đơn giản thành property trên node `Person`. Trường `displayName` được lưu dưới tên property `display_name` nhờ `@Property`. Các trường còn lại dùng tên được suy ra theo quy ước mapping của SDN.
+SDN maps simple fields to properties on the `Person` node. The `displayName` field is stored under the property name `display_name` thanks to `@Property`. The remaining fields use names derived from SDN's mapping conventions.
 
-Ví dụ Cypher tương ứng với hình dạng dữ liệu có thể là:
+A corresponding Cypher example matching this data shape could be:
 
 ~~~cypher
 CREATE (p:Person {
@@ -66,29 +66,29 @@ CREATE (p:Person {
 })
 ~~~
 
-Khi đọc node này thành `Person`, SDN chuyển các property sang kiểu Java tương ứng. Hãy chọn kiểu Java tương thích với kiểu property Neo4j và giữ quy ước tên property ổn định giữa các phiên bản ứng dụng.
+When reading this node into `Person`, SDN converts properties to the corresponding Java types. Choose Java types compatible with Neo4j property types and keep property naming conventions stable across application versions.
 
-### 2.1. Property đơn giản không phải object lồng nhau
+### 2.1. Simple Properties Are Not Nested Objects
 
-Neo4j không lưu trực tiếp một object Java tùy ý hoặc một map lồng nhau thành một property đơn. Ví dụ, trường `Address` chứa `street`, `city`, `postalCode` không thể được coi như một property scalar chỉ bằng cách khai báo `private Address address;` rồi mong Neo4j tự lưu toàn bộ object.
+Neo4j does not directly store an arbitrary Java object or a nested map as a single property. For example, an `Address` field containing `street`, `city`, and `postalCode` cannot be treated as a scalar property merely by declaring `private Address address;` and expecting Neo4j to store the entire object automatically.
 
-Có ba cách thường dùng tùy ý nghĩa dữ liệu:
+There are three common approaches depending on data semantics:
 
-- Nếu các giá trị là những thuộc tính cố định của node, tách chúng thành các property đơn giản như `street`, `city`, `postalCode`.
-- Nếu cần một nhóm thuộc tính động dạng map, cân nhắc `@CompositeProperty` để ánh xạ các mục trong map thành các property riêng trên node.
-- Nếu đối tượng có định danh, vòng đời hoặc quan hệ riêng, mô hình hóa nó thành node và relationship.
+- If the values are fixed attributes of the node, split them into simple properties such as `street`, `city`, and `postalCode`.
+- If you need a dynamic group of map-like attributes, consider `@CompositeProperty` to map map entries into individual properties on the node.
+- If the object has its own identity, lifecycle, or relationships, model it as a node and relationships.
 
-Với kiểu Java đặc thù nhưng vẫn biểu diễn được thành một giá trị property, có thể đăng ký custom converter của SDN. Converter cần xác định rõ dạng lưu trữ và cách khôi phục kiểu Java khi đọc.
+For a specialized Java type that can still be represented as a single property value, you can register a custom SDN converter. The converter must clearly define the stored format and how to restore the Java type when reading.
 
-### 2.2. Giá trị null
+### 2.2. Null Values
 
-Neo4j không lưu một property có giá trị `null`. Trong Cypher, gán `null` cho property sẽ xóa property đó khỏi node hoặc relationship. Vì vậy, cần phân biệt property không tồn tại với một giá trị chuỗi rỗng hoặc giá trị mặc định như `0` và `false`.
+Neo4j does not store a property with a `null` value. In Cypher, assigning `null` to a property removes that property from the node or relationship. Therefore, distinguish a missing property from an empty string or default values such as `0` and `false`.
 
-Khi lưu entity, hãy xác định rõ ý nghĩa của trường Java có giá trị `null`. Nếu trường được ghi thành `null` trong Neo4j, property tương ứng có thể bị loại bỏ. Nếu nghiệp vụ cần phân biệt “chưa biết”, “không áp dụng” và “giá trị rỗng”, hãy biểu diễn các trạng thái đó bằng quy ước dữ liệu rõ ràng thay vì dựa vào một property `null` không tồn tại.
+When saving an entity, clearly define the meaning of a Java field with a `null` value. If the field is written as `null` in Neo4j, the corresponding property may be removed. If business logic needs to distinguish "unknown", "not applicable", and "empty value", represent those states with explicit data conventions rather than relying on a missing `null` property.
 
-## 3. Map thuộc tính với @CompositeProperty
+## 3. Property Maps with @CompositeProperty
 
-Một số domain có nhóm thuộc tính thay đổi theo loại node, ví dụ metadata tùy chọn hoặc các đặc điểm mở rộng của hồ sơ. Nếu những giá trị này vẫn là property đơn giản được Neo4j hỗ trợ, SDN có thể ánh xạ `Map` thành tập property phẳng bằng `@CompositeProperty`.
+Some domains have groups of properties that vary by node type, such as optional metadata or extensible profile attributes. If these values remain simple properties supported by Neo4j, SDN can map a `Map` to a set of flat properties using `@CompositeProperty`.
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -110,15 +110,15 @@ public class Product {
 }
 ~~~
 
-Map `metadata` ở đây là cách tổ chức dữ liệu trong Java. SDN ánh xạ các entry thành những property riêng trên node với tiền tố đã cấu hình, thay vì lưu một map lồng nhau như một giá trị property Neo4j. Các giá trị trong map vẫn phải là kiểu property mà Neo4j hỗ trợ.
+The `metadata` map here is a way of organizing data in Java. SDN maps entries into separate properties on the node with the configured prefix, rather than storing a nested map as a single Neo4j property value. Values inside the map must still be Neo4j-supported property types.
 
-Ví dụ map có các entry `color = "blue"` và `material = "steel"` sẽ được biểu diễn thành những property phẳng có tiền tố `metadata_` theo quy tắc composite property. Tên key trở thành một phần tên property, vì vậy hãy kiểm soát key hợp lệ, cách đặt tên và nguy cơ trùng key với property cố định của entity.
+For example, a map with entries `color = "blue"` and `material = "steel"` will be represented as flat properties prefixed with `metadata_` according to composite property rules. Key names become part of property names, so control valid keys, naming conventions, and the risk of key collisions with fixed entity properties.
 
-`@CompositeProperty` phù hợp với nhóm thuộc tính mở rộng có cấu trúc tương đối đơn giản. Nó không biến map thành một node riêng và không tự biểu diễn quan hệ giữa các phần tử. Nếu mỗi phần tử cần định danh, liên kết hoặc truy vấn độc lập, hãy mô hình hóa bằng node và relationship.
+`@CompositeProperty` suits extensible attribute groups with relatively simple structure. It does not turn the map into a separate node and does not automatically represent relationships between elements. If each element needs its own identity, links, or independent queries, model it with nodes and relationships.
 
-## 4. Map kết quả từ Cypher là gì?
+## 4. What Is a Result Map from Cypher?
 
-Cypher có thể tạo map tạm thời trong phần `RETURN`. Map này mô tả hình dạng kết quả của truy vấn; nó không có nghĩa map đó đã được lưu vào node.
+Cypher can construct temporary maps in the `RETURN` clause. This map describes the shape of the query result; it does not mean that the map was stored on the node.
 
 ~~~cypher
 MATCH (p:Person {id: $personId})
@@ -130,16 +130,16 @@ RETURN {
 } AS profile
 ~~~
 
-Biểu thức `{ id: ..., name: ..., followerCount: ... }` tạo một map trong kết quả. Map có thể gom property từ nhiều node, kết quả tổng hợp hoặc giá trị tính toán. Đây là cách hữu ích để trả dữ liệu theo hình dạng mà API hoặc màn hình cần.
+The expression `{ id: ..., name: ..., followerCount: ... }` constructs a map in the result. A map can combine properties from multiple nodes, aggregated results, or computed values. This is a useful way to return data in the shape needed by an API or screen.
 
-Một truy vấn cũng có thể trả về từng cột riêng:
+A query can also return individual columns:
 
 ~~~cypher
 MATCH (p:Person {id: $personId})
 RETURN p.id AS id, p.name AS name
 ~~~
 
-Trong trường hợp này, mỗi dòng kết quả có các cột `id` và `name`. Khi dùng `Neo4jClient`, các cột được trả về dưới dạng map có key là tên cột hoặc bí danh:
+In this case, each result row has columns `id` and `name`. When using `Neo4jClient`, columns are returned as a map whose keys are column names or aliases:
 
 ~~~java
 import org.springframework.data.neo4j.core.Neo4jClient;
@@ -169,36 +169,36 @@ public class PersonReadService {
 }
 ~~~
 
-`fetch().one()` trả về một kết quả tùy chọn; `fetch().all()` có thể dùng khi truy vấn trả về nhiều dòng. Kiểu giá trị trong map phụ thuộc vào biểu thức Cypher được trả về: có thể là chuỗi, số, boolean, danh sách, map lồng nhau hoặc kiểu dữ liệu graph mà Driver cung cấp.
+`fetch().one()` returns an optional result; `fetch().all()` can be used when the query returns multiple rows. Value types inside the map depend on the returned Cypher expressions: they can be strings, numbers, booleans, lists, nested maps, or graph data types provided by the Driver.
 
-Hãy dùng bí danh rõ ràng và ổn định. Khi đổi tên `followerCount` trong Cypher, các đoạn code đọc map theo key đó cũng cần được cập nhật. Với map động, nên kiểm tra kiểu và xử lý trường hợp key không có trong kết quả trước khi ép kiểu.
+Use clear and stable aliases. When renaming `followerCount` in Cypher, code reading the map by that key must also be updated. With dynamic maps, check types and handle missing keys in the result before casting.
 
-## 5. Phân biệt map kết quả với map được lưu thành property
+## 5. Distinguishing Result Maps from Maps Stored as Properties
 
-Hai ví dụ sau có ý nghĩa khác nhau:
+The following two examples have different meanings:
 
 ~~~cypher
-// Tạo map chỉ trong kết quả truy vấn
+// Create a map only in the query result
 MATCH (p:Person {id: $id})
 RETURN {id: p.id, name: p.name} AS person
 ~~~
 
 ~~~cypher
-// Ghi từng entry của map tham số thành property trên node
+// Write each entry of the parameter map as a property on the node
 MATCH (p:Person {id: $id})
 SET p += $properties
 RETURN p
 ~~~
 
-Trong truy vấn thứ nhất, map là một giá trị kết quả tạm thời. Trong truy vấn thứ hai, `SET p += $properties` áp dụng các cặp key-value của map vào property của node. Nó không tạo một property duy nhất tên `properties` chứa map lồng nhau.
+In the first query, the map is a temporary result value. In the second query, `SET p += $properties` applies the map's key-value pairs as properties of the node. It does not create a single property named `properties` containing a nested map.
 
-Không dùng dạng `SET p.metadata = $properties` để lưu map tùy ý thành một property đơn; Neo4j property model không hỗ trợ map lồng nhau như một property value. Nếu muốn gom nhiều thuộc tính động trên node, hãy dùng composite property hoặc cập nhật từng property. Nếu muốn lưu cấu trúc lồng nhau có ý nghĩa miền, hãy cân nhắc các node và relationship riêng.
+Do not use `SET p.metadata = $properties` to store an arbitrary map as a single property; the Neo4j property model does not support nested maps as a property value. If you want to group dynamic attributes on a node, use composite properties or update individual properties. If you want to store nested structures with domain meaning, consider separate nodes and relationships.
 
-Khi dùng map làm tham số ghi, cần kiểm soát các key được phép cập nhật. Không nên cho phép dữ liệu đầu vào tùy ý ghi đè những property hệ thống như ID, version hoặc trường kiểm soát quyền truy cập.
+When using a map as a write parameter, control which keys are allowed to be updated. Do not allow arbitrary input data to overwrite system properties such as ID, version, or access-control fields.
 
-## 6. Đối tượng miền cần ánh xạ thành node và relationship
+## 6. Domain Objects Mapped to Nodes and Relationships
 
-Khi một khái niệm có định danh và quan hệ trong miền nghiệp vụ, hãy biểu diễn nó bằng entity SDN. Ví dụ `Person` có thể theo dõi nhiều người khác:
+When a concept has identity and relationships in the business domain, represent it with an SDN entity. For example, a `Person` can follow multiple other people:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -218,13 +218,13 @@ public class Person {
     @Relationship(type = "FOLLOWS", direction = Relationship.Direction.OUTGOING)
     private Set<Person> follows = new HashSet<>();
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ~~~
 
-SDN dùng `@Node` để xác định nhãn node, `@Id` để xác định thuộc tính định danh của entity và `@Relationship` để mô tả quan hệ. Khi lưu entity, SDN ánh xạ mô hình Java thành cấu trúc graph tương ứng. Khi đọc node được trả về, SDN có thể tạo lại object domain theo mapping metadata.
+SDN uses `@Node` to identify the node label, `@Id` to identify the entity's identifier property, and `@Relationship` to describe relationships. When saving the entity, SDN maps the Java model to the corresponding graph structure. When reading returned nodes, SDN can reconstruct the domain object according to mapping metadata.
 
-Repository có thể trả về entity khi truy vấn trả về node tương ứng:
+A repository can return an entity when the query returns the corresponding node:
 
 ~~~java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -240,15 +240,15 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ~~~
 
-Ở đây, `RETURN p` trả về node `Person` để SDN ánh xạ thành entity. Nếu truy vấn chỉ trả về `p.id AS id` và `p.name AS name`, đó là kết quả projection hoặc map theo cột; SDN không thể tự suy ra toàn bộ quan hệ của entity chỉ từ vài scalar này.
+Here, `RETURN p` returns the `Person` node for SDN to map into an entity. If the query only returns `p.id AS id` and `p.name AS name`, that is a projection or column-based map result; SDN cannot infer all relationships of the entity solely from a few scalars.
 
-Nếu entity có các trường `@Relationship` và cần chúng được ánh xạ trong kết quả tùy chỉnh, truy vấn phải trả về dữ liệu graph cần thiết theo hình dạng mà SDN mapper có thể xử lý, chẳng hạn node, relationship hoặc path liên quan. Đừng giả định `RETURN p` sẽ tải mọi tầng quan hệ của graph; chỉ dữ liệu truy vấn trả về và mapping được cấu hình mới có thể được ánh xạ.
+If an entity has `@Relationship` fields and needs them mapped in a custom query result, the query must return the required graph data in a shape the SDN mapper can process, such as related nodes, relationships, or paths. Do not assume `RETURN p` loads every relationship layer of the graph; only the data returned by the query and configured in the mapping can be mapped.
 
-### 6.1. Relationship có thuộc tính riêng
+### 6.1. Relationships with Their Own Properties
 
-Nếu relationship cũng có dữ liệu miền như thời điểm bắt đầu theo dõi hoặc nguồn tạo quan hệ, hãy mô hình hóa relationship properties:
+If a relationship also carries domain data such as when following started or the source that created the relationship, model relationship properties:
 
-Trong entity `Person`, trường quan hệ lúc này tham chiếu đến lớp chứa thuộc tính relationship:
+In the `Person` entity, the relationship field now references the class holding relationship properties:
 
 ~~~java
 @Relationship(type = "FOLLOWS", direction = Relationship.Direction.OUTGOING)
@@ -276,39 +276,39 @@ public class FollowRelationship {
 }
 ~~~
 
-`@RelationshipProperties` đánh dấu lớp chứa thuộc tính của relationship; `@TargetNode` chỉ node ở đầu đích của quan hệ được ánh xạ. Kiểu định danh relationship và cách sinh ID cần tuân theo yêu cầu của phiên bản SDN đang dùng. Những thuộc tính như `source` và `followedAt` thuộc relationship, không phải property của node `Person`.
+`@RelationshipProperties` marks the class holding relationship properties; `@TargetNode` points to the target node of the mapped relationship. The relationship identifier type and ID generation must follow the requirements of the SDN version in use. Properties such as `source` and `followedAt` belong to the relationship, not to the `Person` node.
 
-## 7. Khi nào chọn entity, projection hay map?
+## 7. When to Choose Entity, Projection, or Map?
 
-| Nhu cầu | Kiểu trả về nên cân nhắc | Lý do |
+| Need | Return Type to Consider | Reason |
 | --- | --- | --- |
-| Đọc hoặc lưu một node theo mô hình miền | Entity `@Node` | SDN quản lý mapping và định danh |
-| Cần quan hệ graph đã mô hình hóa | Entity có `@Relationship` hoặc relationship properties | Giữ được ngữ nghĩa graph trong domain |
-| Màn hình chỉ cần một số trường cố định | Interface projection hoặc DTO | Hợp đồng dữ liệu rõ và dễ kiểm tra |
-| Kết quả tổng hợp hoặc hình dạng động | `Map<String, Object>` từ `Neo4jClient` | Phù hợp với cột và map do Cypher tạo ra |
-| Nhóm thuộc tính mở rộng trên một node | Map với `@CompositeProperty` | Các entry được ánh xạ thành property phẳng |
-| Cấu trúc lồng nhau có định danh hoặc quan hệ riêng | Nhiều entity `@Node` và `@Relationship` | Mô hình hóa đúng cấu trúc graph |
+| Reading or saving a node per the domain model | `@Node` entity | SDN manages mapping and identity |
+| Requiring modeled graph relationships | Entity with `@Relationship` or relationship properties | Preserves graph semantics in the domain |
+| Screen needing only a fixed set of fields | Interface projection or DTO | Clear data contract and easy to verify |
+| Aggregated results or dynamic shape | `Map<String, Object>` from `Neo4jClient` | Matches columns and maps created by Cypher |
+| Extensible group of properties on a node | Map with `@CompositeProperty` | Entries are mapped to flat properties |
+| Nested structure with its own identity or relationships | Multiple `@Node` and `@Relationship` entities | Models the graph structure accurately |
 
-Không nên chọn map chỉ vì nó linh hoạt nếu cấu trúc kết quả đã ổn định và được dùng ở nhiều nơi. Projection hoặc DTO giúp tên trường và kiểu dữ liệu được kiểm tra rõ hơn. Ngược lại, không cần tạo entity chỉ cho một kết quả thống kê tạm thời không có định danh hoặc vòng đời miền riêng.
+Do not choose a map merely for flexibility when the result structure is already stable and used in many places. Projections or DTOs make field names and data types easier to verify. Conversely, there is no need to create an entity solely for a temporary statistical result without its own domain identity or lifecycle.
 
-## 8. Lỗi thường gặp khi ánh xạ property và kết quả
+## 8. Common Mistakes When Mapping Properties and Results
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Không lưu được trường object phức tạp | Neo4j không hỗ trợ object tùy ý làm property value | Tách thành property, dùng converter, composite property hoặc mô hình hóa thành node |
-| Truy vấn trả về map nhưng repository mong entity | Hình dạng kết quả không chứa node mà mapper cần | Trả node/path phù hợp hoặc dùng projection/map |
-| Không đọc được key trong map | Bí danh Cypher khác key Java đang truy cập | Chuẩn hóa alias và kiểm tra key trước khi ép kiểu |
-| Map động ghi đè dữ liệu không mong muốn | Dùng `SET n += $map` với key đầu vào không được kiểm soát | Whitelist key và loại bỏ trường hệ thống khỏi payload |
-| Property không xuất hiện sau khi lưu | Giá trị `null` làm property bị xóa hoặc tên property mapping sai | Kiểm tra giá trị, `@Property` và dữ liệu trong Neo4j |
-| Dữ liệu miền bị dẹt thành nhiều property dù cần quan hệ | Dùng map cho dữ liệu có định danh và liên kết riêng | Thiết kế node và relationship tương ứng |
+| Cannot save a complex object field | Neo4j does not support arbitrary objects as property values | Split into properties, use a converter, composite property, or model as nodes |
+| Query returns a map but repository expects an entity | Result shape does not contain the node needed by the mapper | Return appropriate nodes/paths or use a projection/map |
+| Cannot read a key from a map | Cypher alias differs from the key accessed in Java | Standardize aliases and check keys before casting |
+| Dynamic map overwrites unwanted data | Using `SET n += $map` with uncontrolled input keys | Whitelist keys and strip system fields from the payload |
+| Property does not appear after saving | `null` value causes property deletion or wrong property mapping name | Check values, `@Property`, and data in Neo4j |
+| Domain data flattened into many properties despite needing relationships | Using a map for data with its own identity and links | Design corresponding nodes and relationships |
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercises
 
-1. Phân biệt property `name` của node với map được tạo bởi `RETURN {id: p.id, name: p.name}`.
-2. Vì sao một object Java tùy ý không thể được lưu trực tiếp thành một property Neo4j?
-3. `@CompositeProperty` giải quyết trường hợp nào và các entry trong map được biểu diễn ra sao?
-4. Khi nào nên dùng `Neo4jClient` trả về `Map<String, Object>` thay vì repository trả về entity?
-5. Vì sao `RETURN p` và `RETURN p.id AS id, p.name AS name` có hình dạng dữ liệu khác nhau đối với SDN?
-6. Nếu một cấu trúc có định danh và relationship riêng, vì sao nên mô hình hóa nó thành node thay vì map?
+1. Distinguish a node's `name` property from the map created by `RETURN {id: p.id, name: p.name}`.
+2. Why cannot an arbitrary Java object be stored directly as a single Neo4j property?
+3. What case does `@CompositeProperty` solve and how are map entries represented?
+4. When should you use `Neo4jClient` returning `Map<String, Object>` instead of a repository returning an entity?
+5. Why do `RETURN p` and `RETURN p.id AS id, p.name AS name` have different data shapes for SDN?
+6. If a structure has its own identity and relationships, why should it be modeled as a node instead of a map?
 
-Khi hoàn thành bài học, bạn cần nhận diện được dữ liệu nào là property lưu trữ, dữ liệu nào chỉ là map kết quả của Cypher và dữ liệu nào cần một entity miền được SDN ánh xạ. Việc chọn đúng hình thức giúp mô hình graph rõ ràng, truy vấn dễ kiểm soát và API chỉ nhận dữ liệu cần thiết.
+Upon completing this lesson, you should be able to identify which data is a stored property, which data is merely a Cypher result map, and which data requires a domain entity mapped by SDN. Choosing the right form keeps the graph model clear, queries controllable, and APIs receiving only the data they need.

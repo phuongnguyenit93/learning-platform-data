@@ -1,67 +1,67 @@
-# Trạng thái bắt buộc trong hợp đồng sự kiện Spring Modulith
+# Required State in Spring Modulith Event Contracts
 
-## 1. Hiểu đúng “trạng thái bắt buộc”
+## 1. Understanding "Required State" Properly
 
-Trong hệ thống theo kiến trúc module, một **domain event** là thông tin về sự thật nghiệp vụ đã xảy ra. Khi module `ordering` công bố `OrderConfirmed`, module `notification` có thể gửi thư xác nhận mà không phải đọc trực tiếp bảng đơn hàng. Điều này chỉ an toàn nếu `OrderConfirmed` luôn có cùng ý nghĩa: **đơn hàng đã được xác nhận thành công**.
+In a modular system, a **domain event** conveys a business fact that has already happened. When the `ordering` module publishes `OrderConfirmed`, the `notification` module can send a confirmation email without directly reading the orders table. This is safe only if `OrderConfirmed` always carries the same meaning: **the order has been successfully confirmed**.
 
-Trong chương **Hợp đồng sự kiện**, “trạng thái bắt buộc” là tập hợp các **điều kiện về trạng thái nghiệp vụ và dữ liệu trạng thái mà publisher/consumer phải tôn trọng** để một sự kiện có nghĩa hợp lệ. Có bốn câu hỏi cần trả lời:
+In the **Event Contracts** chapter, "required state" is the set of **conditions on business state and state data that publishers and consumers must respect** for an event to have valid meaning. Four questions must be answered:
 
-1. **Tiền điều kiện:** đối tượng nghiệp vụ phải ở trạng thái nào mới thực hiện được hành động?
-2. **Hậu điều kiện:** sau khi hành động thành công, trạng thái nào được xác lập?
-3. **Hợp đồng dữ liệu:** trạng thái có phải một trường bắt buộc của payload không? Giá trị nào được chấp nhận?
-4. **Điều kiện áp dụng ở consumer:** nếu event đến trễ, đến trùng hoặc ngoài thứ tự, consumer vẫn bảo vệ được trạng thái cục bộ như thế nào?
+1. **Precondition:** what state must the business entity be in before the action can execute?
+2. **Postcondition:** after the action succeeds, what state is established?
+3. **Data contract:** is status a required payload field? Which values are accepted?
+4. **Consumer application conditions:** if an event arrives late, duplicated, or out of order, how does the consumer still protect its local state?
 
-**Không phải event nào cũng bắt buộc có trường `status`.** Event chuyên biệt `OrderConfirmed` đã hàm ý trạng thái xác nhận; event tổng quát `OrderStatusChanged` cần trường `newStatus` để nói rõ trạng thái mới. Yêu cầu bắt buộc ở đây thuộc **ngữ nghĩa nghiệp vụ của hợp đồng**, không đơn thuần là annotation validation trên một field Java.
+**Not every event is required to have a `status` field.** A dedicated event `OrderConfirmed` already implies the confirmed state; a generic event `OrderStatusChanged` needs a `newStatus` field to state the new status explicitly. The requirement here belongs to **the business semantics of the contract**, not merely validation annotations on a Java field.
 
-Với phạm vi học **SPRING_MODULITH_APPLICATION_EVENTS**, việc thống nhất trạng thái là nền tảng để tổ chức giao tiếp giữa các application module Spring Modulith bằng publisher/listener, xử lý sau commit, Event Publication Registry, retry, kiểm thử và quan sát. Application event giúp giảm phụ thuộc vào implementation của module khác, nhưng không tự xác minh rằng sự kiện đang mô tả một trạng thái nghiệp vụ có thật.
+Within the **SPRING_MODULITH_APPLICATION_EVENTS** learning scope, aligning on state is the foundation for organizing communication among Spring Modulith application modules via publishers/listeners, after-commit processing, the Event Publication Registry, retries, testing, and observability. Application events reduce coupling to other modules' implementations, yet do not automatically verify that an event describes a real business state.
 
-## 2. Mô hình trạng thái phải được xác định trước event
+## 2. The State Model Must Be Defined Before the Event
 
-Ví dụ hệ thống đặt hàng gồm các module `ordering`, `inventory`, `notification`. Module `ordering` sở hữu vòng đời đơn hàng với các trạng thái:
+Consider an ordering system consisting of `ordering`, `inventory`, and `notification`. The `ordering` module owns the order lifecycle with these states:
 
-- `DRAFT`: đơn mới được tạo, chưa được gửi đi xử lý.
-- `PENDING_STOCK`: đơn đã được tiếp nhận, đang chờ kết quả giữ tồn kho.
-- `CONFIRMED`: đơn được xác nhận sau khi đáp ứng điều kiện nghiệp vụ.
-- `REJECTED`: đơn không thể được chấp nhận, chẳng hạn không đủ tồn kho.
+- `DRAFT`: newly created order, not yet submitted for processing.
+- `PENDING_STOCK`: order accepted, awaiting stock reservation outcome.
+- `CONFIRMED`: order confirmed after meeting business conditions.
+- `REJECTED`: order cannot be accepted, such as insufficient stock.
 
-Trong ví dụ giản lược, `CONFIRMED` và `REJECTED` là trạng thái kết thúc; hệ thống thực tế có thể có thêm `CANCELLED`, `PAID` hoặc `SHIPPED`, kèm các quy tắc chuyển tiếp riêng.
+In this simplified example, `CONFIRMED` and `REJECTED` are terminal states; real systems may also have `CANCELLED`, `PAID`, or `SHIPPED`, along with their own transition rules.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> DRAFT: Tạo bản nháp
+    [*] --> DRAFT: Create draft
     DRAFT --> PENDING_STOCK: Submit order
-    PENDING_STOCK --> CONFIRMED: Giữ hàng thành công
-    PENDING_STOCK --> REJECTED: Từ chối giữ hàng
+    PENDING_STOCK --> CONFIRMED: Stock reserved successfully
+    PENDING_STOCK --> REJECTED: Stock reservation rejected
     CONFIRMED --> [*]
     REJECTED --> [*]
 ```
 
-Đối với mỗi thay đổi, cần định nghĩa **trạng thái trước, trạng thái sau và sự kiện được phép phát**:
+For every change, define **the required prior state, post state, and permitted event**:
 
-| Hành động | Trạng thái trước bắt buộc | Trạng thái sau | Event phát |
+| Action | Required Prior State | Post State | Emitted Event |
 | --- | --- | --- | --- |
 | Submit | `DRAFT` | `PENDING_STOCK` | `OrderSubmitted` |
-| Xác nhận | `PENDING_STOCK` | `CONFIRMED` | `OrderConfirmed` |
-| Từ chối | `PENDING_STOCK` | `REJECTED` | `OrderRejected` |
-| Retry xác nhận đơn đã xác nhận | `CONFIRMED` | Không đổi | Không phát event mới |
-| Xác nhận đơn đã bị từ chối | `REJECTED` | Không được phép | Báo vi phạm, không phát `OrderConfirmed` |
+| Confirm | `PENDING_STOCK` | `CONFIRMED` | `OrderConfirmed` |
+| Reject | `PENDING_STOCK` | `REJECTED` | `OrderRejected` |
+| Retry confirming an already-confirmed order | `CONFIRMED` | Unchanged | Do not emit a new event |
+| Confirm a rejected order | `REJECTED` | Disallowed | Report violation, do not emit `OrderConfirmed` |
 
-Một command được gọi **không đồng nghĩa** với một sự thật nghiệp vụ đã xảy ra. Chỉ phát event sau khi kiểm tra tiền điều kiện và thực hiện thành công chuyển trạng thái tương ứng.
+Invoking a command is **not synonymous** with a business fact having happened. Only emit an event after checking preconditions and successfully executing the corresponding state transition.
 
-### 2.1. Bốn tầng trạng thái cần phân biệt
+### 2.1. Four State Layers to Distinguish
 
-| Tầng | Ví dụ | Điều cần kiểm chứng |
+| Layer | Example | What to Verify |
 | --- | --- | --- |
-| Trạng thái gốc | Đơn đang `PENDING_STOCK` | Điều kiện chuyển đổi đã thỏa |
-| Trạng thái đã xác lập | Đơn chuyển sang `CONFIRMED` | Thay đổi thực sự thành công |
-| Trạng thái được event cam kết | `OrderConfirmed` | Event nhất quán với lần chuyển đổi |
-| Trạng thái lúc consumer xử lý | Đơn có thể tiếp tục thay đổi | Không ngầm coi event lịch sử là dữ liệu hiện tại |
+| Prior state | Order is in `PENDING_STOCK` | Transition conditions are satisfied |
+| Established state | Order transitions to `CONFIRMED` | Change actually succeeded |
+| State committed by the event | `OrderConfirmed` | Event is consistent with the transition |
+| State at consumer processing time | Order may have continued changing | Do not implicitly treat historical events as current data |
 
-Tầng cuối đặc biệt quan trọng đối với event bất đồng bộ: một listener có thể xử lý `OrderSubmitted` sau khi đơn đã đạt `CONFIRMED`. Event `OrderSubmitted` vẫn đúng về mặt lịch sử, nhưng **không mô tả trạng thái mới nhất**.
+The final layer is especially critical for asynchronous events: a listener might process `OrderSubmitted` after the order has already reached `CONFIRMED`. The `OrderSubmitted` event remains historically accurate, yet **does not describe the latest state**.
 
-## 3. Trạng thái ngầm trong event chuyên biệt
+## 3. Implicit State in Dedicated Events
 
-Một event có tên rõ nghĩa thường không cần lặp lại giá trị trạng thái. Ví dụ:
+A clearly named event typically does not need to repeat the status value. Example:
 
 ```java
 // com/example/shop/ordering/OrderConfirmed.java
@@ -88,17 +88,17 @@ public record OrderConfirmed(
 }
 ```
 
-Record này công bố một sự thật: **đơn được xác nhận**. Vì vậy không bắt buộc phải thêm `status = CONFIRMED`. Việc xuất hiện đồng thời `OrderConfirmed` và `status = PENDING_STOCK` thậm chí tạo hai nguồn thông tin mâu thuẫn.
+This record publishes one fact: **the order was confirmed**. Thus adding `status = CONFIRMED` is not mandatory. Having `OrderConfirmed` alongside `status = PENDING_STOCK` would even create two contradicting sources of truth.
 
-Các trường trong ví dụ có ý nghĩa khác nhau: `eventId` nhận diện một lần sự kiện xảy ra; `orderId` xác định đối tượng nghiệp vụ; `aggregateVersion` là phiên bản trạng thái của đơn tại thời điểm chuyển đổi; `occurredAt` là thời điểm tạo sự kiện, **không đồng nhất với thời điểm transaction commit**.
+The fields in the example carry distinct meanings: `eventId` identifies a single event occurrence; `orderId` identifies the business entity; `aggregateVersion` is the order's state version at the transition; `occurredAt` is when the event was created, **not identical to the transaction commit time**.
 
-Các trường chỉ cần có mặt khi phục vụ được mục đích của contract. Ví dụ nếu consumer không cần version, một event nhỏ có thể chỉ chứa `orderId` và `eventId`. Ngược lại, khi consumer phải xây dựng bản sao trạng thái hoặc đối chiếu event đến trễ, version là thông tin hữu ích.
+Fields only need to be present when they serve a contract purpose. For example, if consumers do not need a version, a minimal event might carry only `orderId` and `eventId`. Conversely, when consumers build a state projection or reconcile late events, the version is valuable information.
 
-Một event có tên theo cột mốc nghiệp vụ thường rõ nghĩa hơn event tổng quát trong các trường hợp consumer chỉ quan tâm một cột mốc cụ thể. Chẳng hạn `notification` lắng nghe `OrderConfirmed` và không cần biết các trạng thái `DRAFT`, `PENDING_STOCK`, `REJECTED`.
+An event named after a business milestone is usually clearer than a generic event when consumers only care about a specific milestone. For instance, `notification` listens to `OrderConfirmed` and does not need to know about `DRAFT`, `PENDING_STOCK`, or `REJECTED`.
 
-## 4. Trạng thái tường minh trong event tổng quát
+## 4. Explicit State in Generic Events
 
-Khi công bố một hợp đồng tổng quát như `OrderStatusChanged`, event cần đủ thông tin để nói **đã thay đổi từ đâu sang đâu**.
+When publishing a generic contract like `OrderStatusChanged`, the event needs enough information to say **what changed from where to where**.
 
 ```java
 // com/example/shop/ordering/OrderStatus.java
@@ -142,37 +142,37 @@ public record OrderStatusChanged(
 }
 ```
 
-Đối với contract này, `previousStatus`, `newStatus` và `aggregateVersion` được **quy định là bắt buộc**. Constructor kiểm tra không rỗng, có thay đổi, version hợp lệ. Nhưng nó chưa chứng minh chuyển trạng thái `REJECTED → CONFIRMED` được phép: quy tắc ấy phải nằm tại **module `ordering` sở hữu nghiệp vụ**, trong domain service hoặc aggregate.
+For this contract, `previousStatus`, `newStatus`, and `aggregateVersion` are **specified as required**. The constructor checks non-nullness, an actual change, and a valid version. Yet it does not prove that a `REJECTED → CONFIRMED` transition is legal: that rule must live inside **the `ordering` module owning the domain**, within a domain service or aggregate.
 
-Không thể coi việc “`newStatus` khác `previousStatus`” là điều kiện đủ để phát event. Hợp đồng phải có cả kiểm tra hình dạng dữ liệu lẫn invariant nghiệp vụ.
+"`newStatus` differs from `previousStatus`" cannot be treated as a sufficient condition to publish an event. The contract needs both structural data checks and domain invariants.
 
-### 4.1. Bắt buộc theo ngữ nghĩa, không bắt buộc cho mọi loại event
+### 4.1. Semantically Required, Not Required for Every Event Type
 
-| Trường | Khi nào cần | Lưu ý |
+| Field | When Needed | Notes |
 | --- | --- | --- |
-| `newStatus` | Event tổng quát cần mô tả trạng thái vừa đạt | Có thể thừa với event chuyên biệt |
-| `previousStatus` | Consumer cần lý do hoặc loại chuyển đổi | Có thể không cần nếu event đã có nghĩa rõ ràng |
-| `aggregateVersion` | Consumer cần loại event cũ, bảo vệ projection | Không suy từ UUID hoặc timestamp |
-| `eventId` | Cần định danh, truy vết hoặc dedup theo event | Khác với `orderId` và publication ID |
-| `orderId` | Cần định vị đối tượng nghiệp vụ | Một đối tượng có thể có nhiều event |
-| `occurredAt` | Cần timestamp nghiệp vụ | Không phải bảo đảm thứ tự xử lý |
-| `correlationId` | Cần liên kết workflow xuyên nhiều module | Khác với `causationId` và trace ID |
+| `newStatus` | Generic event needs to describe the newly reached status | May be redundant on dedicated events |
+| `previousStatus` | Consumers need the transition context or reason | May be unnecessary if the event already has clear meaning |
+| `aggregateVersion` | Consumers need to reject stale events and protect projections | Do not infer from UUID or timestamp |
+| `eventId` | Need event-level identity, tracing, or deduplication | Distinct from `orderId` and publication ID |
+| `orderId` | Need to locate the business entity | One entity may have multiple events |
+| `occurredAt` | Need business timestamp | Not a processing-order guarantee |
+| `correlationId` | Need to link workflows across multiple modules | Distinct from `causationId` and trace ID |
 
-Đối với consumer chỉ quan tâm sự kiện xác nhận, `OrderConfirmed` là contract đơn giản hơn. Đối với một consumer đồng bộ hóa mọi trạng thái của đơn, `OrderStatusChanged` mang trạng thái trước/sau và version có thể hữu ích hơn. Hai kiểu thiết kế phải có mục đích rõ, tránh phát **cả hai** một cách không kiểm soát làm consumer xử lý trùng cùng một chuyển đổi.
+For a consumer that only cares about confirmation, `OrderConfirmed` is a simpler contract. For a consumer synchronizing every order state, `OrderStatusChanged` carrying previous/new status and version can be more useful. Both designs should have a clear purpose; avoid emitting **both** indiscriminately and causing consumers to process the same transition twice.
 
-## 5. Publisher phải xác lập trạng thái trước khi phát event
+## 5. The Publisher Must Establish State Before Emitting the Event
 
-Một lỗi phổ biến là phát `OrderConfirmed` ngay khi nhận command xác nhận, rồi mới thử cập nhật dữ liệu. Nếu cập nhật thất bại nhưng transaction không báo lỗi, event sẽ nói điều không xảy ra.
+A common mistake is publishing `OrderConfirmed` immediately upon receiving the confirmation command, then attempting to update data afterward. If the update fails without the transaction failing loudly, the event announces something that never happened.
 
 ```java
-// Sai về ý nghĩa nếu tryConfirm() không bảo đảm cập nhật thành công.
+// Semantically wrong if tryConfirm() does not guarantee the update succeeded.
 events.publishEvent(new OrderConfirmed(eventId, orderId, version, now));
 orders.tryConfirm(orderId);
 ```
 
-Publisher tốt thực hiện các bước sau **trong transaction**: kiểm tra tiền điều kiện, cập nhật trạng thái một cách nguyên tử, xác nhận kết quả cập nhật, rồi công bố event tương ứng.
+A well-designed publisher performs these steps **inside the transaction**: check preconditions, atomically update state, verify the update outcome, and then publish the corresponding event.
 
-### 5.1. Service cập nhật có điều kiện
+### 5.1. Conditional Update Service
 
 ```java
 // com/example/shop/ordering/internal/OrderConfirmationService.java
@@ -208,7 +208,7 @@ class OrderConfirmationService {
                     result.newVersion(),
                     Instant.now()));
             case ALREADY_CONFIRMED -> {
-                // Retry cùng kết quả: không phát event mới.
+                // Retry with same result: do not emit a new event.
             }
             case UNEXPECTED_STATE -> throw new IllegalStateException(
                     "Cannot confirm order from its current state");
@@ -217,9 +217,9 @@ class OrderConfirmationService {
 }
 ```
 
-`OrderRepository`, `ConfirmationResult` cùng các giá trị `CHANGED`, `ALREADY_CONFIRMED`, `UNEXPECTED_STATE` là các kiểu **nội bộ minh họa**, cần được khai báo/cài đặt trong dự án thực tế. Mục đích đoạn mã là thể hiện thứ tự kiểm tra trạng thái và thời điểm phát event.
+`OrderRepository`, `ConfirmationResult`, and the values `CHANGED`, `ALREADY_CONFIRMED`, `UNEXPECTED_STATE` are **illustrative internal types** that must be declared/implemented in a real project. The code demonstrates the order of state checks and event emission timing.
 
-Với hệ cơ sở dữ liệu quan hệ, `confirmIfPending()` có thể dùng cập nhật có điều kiện:
+With a relational database, `confirmIfPending()` can use a conditional update:
 
 ```sql
 UPDATE orders
@@ -229,21 +229,21 @@ WHERE id = :order_id
   AND status = 'PENDING_STOCK';
 ```
 
-Số dòng cập nhật bằng 1 nghĩa là một chuyển đổi thành công. Repository cần đọc/trả version mới và bảo vệ tính nhất quán khi nhiều transaction cạnh tranh. Nếu cập nhật 0 dòng, phải phân biệt đơn **đã xác nhận**, **đã từ chối** và **không tồn tại**; không được coi cả ba đều là lần xử lý thành công lặp lại.
+An updated row count of 1 means one successful transition. The repository should read/return the new version and preserve consistency across competing transactions. If 0 rows are updated, distinguish between **already confirmed**, **already rejected**, and **not found**; never treat all three as idempotent success.
 
-Chỉ khi thật sự chuyển `PENDING_STOCK → CONFIRMED`, publisher mới phát một `OrderConfirmed`. Nếu client hoặc listener gửi lệnh xác nhận lại sau khi đã thành công, không tạo thêm sự kiện mới cho cùng một cột mốc.
+Only upon a genuine `PENDING_STOCK → CONFIRMED` transition does the publisher emit `OrderConfirmed`. If a client or listener re-sends the confirmation command after prior success, do not generate another event for the same milestone.
 
-## 6. Commit và trạng thái được bảo đảm với listener
+## 6. Commit and Guaranteed State for Listeners
 
-Spring Framework và Spring Modulith có các cơ chế listener khác nhau:
+Spring Framework and Spring Modulith offer different listener mechanisms:
 
-| Cơ chế | Thời điểm xử lý mặc định | Quan hệ với trạng thái publisher |
+| Mechanism | Default Processing Timing | Relationship to Publisher State |
 | --- | --- | --- |
-| `@EventListener` | Với multicaster mặc định thường đồng bộ khi publish | Có thể chạy trước khi transaction gốc commit |
-| `@TransactionalEventListener` | Mặc định ở pha `AFTER_COMMIT` | Phù hợp khi cần dữ liệu transaction đã commit |
-| `@ApplicationModuleListener` | Shortcut Spring Modulith cho transactional listener bất đồng bộ, giao dịch riêng | Phù hợp phản ứng sau commit giữa các module |
+| `@EventListener` | With the default multicaster, usually synchronous on publish | May run before the source transaction commits |
+| `@TransactionalEventListener` | Defaults to `AFTER_COMMIT` phase | Suitable when committed transaction data is required |
+| `@ApplicationModuleListener` | Spring Modulith shortcut for asynchronous transactional listener with its own transaction | Suitable for post-commit reactions across modules |
 
-Ví dụ về ranh giới transaction:
+Example of transaction boundaries:
 
 ```mermaid
 sequenceDiagram
@@ -254,20 +254,20 @@ sequenceDiagram
     O->>DB: PENDING_STOCK → CONFIRMED (TX-A)
     O->>P: publish(OrderConfirmed)
     O->>DB: Commit TX-A
-    Note over P,N: @ApplicationModuleListener chạy sau commit
+    Note over P,N: @ApplicationModuleListener runs after commit
     P-->>N: OrderConfirmed
-    N->>DB: Ghi yêu cầu thông báo (TX-B)
+    N->>DB: Record notification request (TX-B)
 ```
 
-Listener sau commit có thể tin rằng **transaction gốc đã commit thành công** trước khi nhận event. Tuy nhiên, dữ liệu có thể thay đổi thêm sau commit; event vẫn mô tả **trạng thái tại lần chuyển đổi**, không cam kết trạng thái mới nhất ở thời điểm listener đang chạy.
+An after-commit listener can trust that **the source transaction committed successfully** before receiving the event. However, data may change further after commit; the event still describes **state at the transition**, not a guarantee of the latest state at the moment the listener executes.
 
-Nếu publisher chạy **không có transaction**, listener `@TransactionalEventListener` mặc định không được kích hoạt trừ khi đã bật `fallbackExecution`. Vì thế, phải xác minh `@Transactional` thực sự bao quanh hành động và lệnh publish (ví dụ lời gọi từ ngoài proxy Spring, không nhầm với self-invocation không được AOP áp dụng).
+If the publisher runs **without a transaction**, a `@TransactionalEventListener` is not triggered by default unless `fallbackExecution` is enabled. Therefore, verify that `@Transactional` actually wraps the action and the `publishEvent` call (for instance, called from outside the Spring proxy rather than an unproxied self-invocation).
 
-**Khác biệt quan trọng:** Trạng thái nghiệp vụ của publisher và trạng thái giao nhận của listener thuộc **hai transaction**. Nếu TX-B lỗi, TX-A không tự động rollback; event `OrderConfirmed` vẫn đúng nghĩa nếu TX-A đã commit.
+**Crucial distinction:** the publisher's business state and the listener's delivery state belong to **two separate transactions**. If TX-B fails, TX-A does not automatically roll back; `OrderConfirmed` remains valid once TX-A has committed.
 
-## 7. Consumer phải dựa vào public contract
+## 7. Consumers Must Rely on Public Contracts
 
-Module `notification` có thể nhận `OrderStatusChanged` để lựa chọn thông báo theo trạng thái mới, nhưng không được trực tiếp truy cập `ordering.internal.OrderRepository`.
+The `notification` module can listen to `OrderStatusChanged` to choose notifications by new status, without directly accessing `ordering.internal.OrderRepository`.
 
 ```java
 // com/example/shop/notification/internal/OrderNotificationListener.java
@@ -294,40 +294,40 @@ class OrderNotificationListener {
             case REJECTED -> requests.scheduleOnce(
                     event.orderId(), "ORDER_REJECTED", event.eventId());
             case DRAFT, PENDING_STOCK -> {
-                // Chưa cần thông báo cuối.
+                // No final notification needed yet.
             }
         }
     }
 }
 ```
 
-`NotificationRequests` là service **nội bộ cần triển khai**. `scheduleOnce()` được giả định ghi một yêu cầu thông báo với khóa nghiệp vụ duy nhất `(orderId, notificationType)`. Phần gửi email thực tế cần chính sách retry/idempotency riêng khi gọi dịch vụ ngoài.
+`NotificationRequests` is an **internal service to be implemented**. `scheduleOnce()` is assumed to persist a notification request keyed by a unique business constraint `(orderId, notificationType)`. Actual email sending still requires its own retry/idempotency policy when calling an external service.
 
-Nguyên tắc thiết kế:
+Design principles:
 
-1. Module phát **sở hữu** trạng thái và quy tắc chuyển đổi.
-2. Module nhận chỉ hiểu public contract để quyết định hành vi thuộc trách nhiệm của nó.
-3. Nếu cần trạng thái hiện tại, consumer gọi **public query API** của owner hoặc dùng projection có version, không đọc repository `internal`.
-4. Không coi việc có một event trong log là quyền để consumer tự chỉnh sửa trạng thái aggregate của publisher.
+1. The publishing module **owns** the state and transition rules.
+2. Receiving modules read only the public contract to decide behaviors under their responsibility.
+3. If current state is needed, the consumer calls the owner's **public query API** or uses a versioned projection instead of reading `internal` repositories.
+4. Never treat seeing an event in a log as authorization for a consumer to directly mutate the publisher's aggregate state.
 
-Nếu chỉ cần phản ứng khi xác nhận, một listener cho `OrderConfirmed` có thể đơn giản hơn switch trên mọi trạng thái.
+If you only need to react on confirmation, a listener on `OrderConfirmed` can be simpler than switching across every status.
 
-## 8. Bất đồng bộ: event được nhận muộn hoặc ngoài thứ tự
+## 8. Asynchrony: Events Received Late or Out of Order
 
-Khi listener chạy bất đồng bộ, cùng một đơn có thể phát nhiều event trước khi consumer xử lý tất cả:
+When listeners execute asynchronously, the same order may emit multiple events before consumers process all of them:
 
 ```text
-T1: ordering phát OrderStatusChanged(new=PENDING_STOCK, version=2).
-T2: ordering phát OrderStatusChanged(new=CONFIRMED, version=3).
-T3: analytics nhận version=3 trước, projection → CONFIRMED.
-T4: analytics nhận version=2 sau.
+T1: ordering emits OrderStatusChanged(new=PENDING_STOCK, version=2).
+T2: ordering emits OrderStatusChanged(new=CONFIRMED, version=3).
+T3: analytics receives version=3 first, projection → CONFIRMED.
+T4: analytics receives version=2 afterward.
 ```
 
-Nếu `analytics` cứ ghi `newStatus` mới nhận vào projection ở T4, trạng thái sẽ bị kéo lùi về `PENDING_STOCK`. Event ở T4 vẫn **hợp lệ**, nhưng nó là sự thật **cũ hơn**.
+If `analytics` blindly writes the newly received `newStatus` into its projection at T4, the state regresses to `PENDING_STOCK`. The event at T4 is still **valid**, yet it represents an **older** fact.
 
-### 8.1. Aggregate version bảo vệ projection
+### 8.1. Aggregate Version Protects Projections
 
-Khi consumer giữ **trạng thái hiện tại** của đơn trong bảng riêng, có thể áp dụng event nếu version đến lớn hơn version đã ghi:
+When a consumer stores **current order state** in its own table, it can apply an event only if the incoming version exceeds the recorded version:
 
 ```sql
 UPDATE order_projection
@@ -337,118 +337,118 @@ WHERE order_id = :order_id
   AND aggregate_version < :incoming_version;
 ```
 
-Với đơn chưa có trong projection, cần hỗ trợ insert/upsert có bảo vệ concurrency. Version phải do **module sở hữu aggregate** tạo và tăng nhất quán tại lần thay đổi trạng thái. Không suy ra thứ tự nghiệp vụ từ UUID, thứ tự enum hoặc timestamp.
+For orders not yet in the projection, support concurrency-safe insert/upsert. The version must be generated and monotonically incremented by **the module owning the aggregate** upon each state change. Never infer business order from UUIDs, enum ordinals, or timestamps.
 
-**Giới hạn:** Bỏ qua event version thấp chỉ phù hợp với consumer giữ **ảnh chụp trạng thái mới nhất**. Consumer audit log hoặc tính toán mọi lần chuyển trạng thái có thể phải xử lý từng sự kiện (theo thứ tự/đối soát phù hợp), không bỏ qua mọi event cũ.
+**Limitation:** skipping lower-version events is only appropriate for consumers maintaining **the latest state snapshot**. An audit log or a consumer counting every transition may need to process each event (with appropriate ordering/reconciliation) rather than discarding older events.
 
-### 8.2. Trạng thái trong event là sự thật lịch sử
+### 8.2. Event State Is a Historical Fact
 
-Khi nhận `OrderStatusChanged(new=CONFIRMED, version=3)`, consumer biết đơn **đã được xác nhận tại lần chuyển đổi version 3**. Consumer không được suy ra rằng trạng thái hiện tại *chắc chắn* vẫn là `CONFIRMED` nếu nghiệp vụ cho phép các thay đổi tiếp theo.
+Upon receiving `OrderStatusChanged(new=CONFIRMED, version=3)`, the consumer knows the order **was confirmed at transition version 3**. The consumer must not assume the current state is *definitely* still `CONFIRMED` if business rules permit subsequent transitions.
 
-Nếu hành vi đòi hỏi trạng thái mới nhất, cần truy vấn API công khai thích hợp và quyết định cách xử lý race condition giữa lúc query và lúc thực thi. Không có event contract nào tự loại bỏ được mọi cạnh tranh đồng thời.
+If an action requires the latest state, query an appropriate public API and decide how to handle race conditions between query time and execution time. No event contract eliminates all concurrency races on its own.
 
-## 9. Trạng thái thiếu, không hợp lệ và thay đổi hợp đồng
+## 9. Missing State, Invalid State, and Contract Changes
 
-Khi `newStatus` là trường bắt buộc, consumer không nên tự đoán một giá trị mặc định để “chạy cho xong”.
+When `newStatus` is a required field, consumers should never guess a default value just to "keep going."
 
-| Tình huống | Hành vi cần cân nhắc |
+| Scenario | Behavior to Consider |
 | --- | --- |
-| `newStatus == null` | Từ chối sự kiện sai contract, ghi nhận lỗi để xử lý |
-| `previousStatus == newStatus` trong event “Changed” | Không chấp nhận một chuyển đổi không thực sự xảy ra |
-| `aggregateVersion <= 0` | Từ chối nếu contract quy định version dương |
-| Giá trị trạng thái mới mà consumer chưa hiểu | Xử lý tương thích có kiểm soát; cảnh báo, điều chỉnh version hoặc cập nhật consumer |
-| Event hợp lệ nhưng đã xử lý | Bỏ qua hiệu ứng trùng một cách idempotent |
-| Event đúng nhưng cũ hơn projection hiện tại | Giữ projection mới hơn theo chính sách version |
+| `newStatus == null` | Reject the contract-violating event and record the error for handling |
+| `previousStatus == newStatus` in a "Changed" event | Reject a transition that did not actually happen |
+| `aggregateVersion <= 0` | Reject if the contract requires positive versions |
+| New status value unknown to consumer | Controlled compatibility handling: alert, adjust versions, or update consumer |
+| Valid event already processed | Idempotently ignore duplicate effects |
+| Valid event older than current projection | Preserve the newer projection per version policy |
 
-Java record với `Objects.requireNonNull()` hỗ trợ ngăn một số payload sai hình dạng ngay lúc tạo. Nhưng validation ở constructor không thay thế **state machine của aggregate**. Payload có thể mang `REJECTED → CONFIRMED` mà vẫn qua kiểm tra “hai trạng thái khác nhau”; publisher phải chặn trước khi phát.
+Java records with `Objects.requireNonNull()` help reject malformed payloads at construction time. However, constructor validation does not replace **the aggregate's state machine**. A payload could still pass `REJECTED → CONFIRMED` past a "two statuses differ" check; the publisher must block illegal transitions before emitting.
 
-### 9.1. Khi thêm một trạng thái mới
+### 9.1. When Adding a New Status
 
-Giả sử `ordering` thêm `ON_HOLD`. Với contract công khai mang Java enum:
+Suppose `ordering` adds `ON_HOLD`. With a public contract carrying a Java enum:
 
-- Các consumer có switch bao phủ toàn enum có thể cần logic mới.
-- Publication chưa hoàn tất được lưu từ trước có thể phải được deserialize khi ứng dụng nâng cấp.
-- Nếu event đi qua broker cho hệ thống triển khai riêng, consumer cũ có thể không hỗ trợ giá trị mới.
-- Sự thay đổi trạng thái có thể kéo theo thay đổi nghiệp vụ của notification và analytics.
+- Consumers with exhaustive switches over the enum may need new logic.
+- Previously persisted incomplete publications may need deserialization after the application upgrades.
+- If events traverse a broker to independently deployed systems, older consumers may not support the new value.
+- Status additions may require business changes in `notification` and `analytics`.
 
-Trong modular monolith, phần lớn module được build cùng nhau nên bất tương thích Java dễ bị phát hiện sớm; tuy nhiên sự kiện lưu bền vững **có thể sống qua lần triển khai**. Cần lên kế hoạch tương thích serialization và xử lý event cũ.
+In a modular monolith, most modules build together so Java incompatibilities surface early; nevertheless, durably persisted events **can outlive deployments**. Plan serialization compatibility and handling for legacy events.
 
-Không nên dùng `UNKNOWN` làm giá trị mặc định rồi đi vào nhánh gửi email thành công. Nếu cần tương thích với trạng thái chưa biết, phải mô tả rõ **bỏ qua, giữ pending, cảnh báo hay yêu cầu migration**, tùy trách nhiệm của từng consumer.
+Do not default unknown values to `UNKNOWN` and fall into a branch that sends a success email. When handling unknown statuses for compatibility, explicitly specify whether to **skip, hold pending, alert, or require migration**, depending on each consumer's responsibility.
 
-## 10. State của nghiệp vụ khác state của Event Publication Registry
+## 10. Business State Differs from Event Publication Registry State
 
-Spring Modulith cung cấp **Event Publication Registry** để theo dõi publication đến các transactional event listeners. Một event có thể có nhiều listener, và việc giao cho từng listener có trạng thái hoàn tất riêng.
+Spring Modulith provides the **Event Publication Registry** to track publications to transactional event listeners. One event can have multiple listeners, and delivery to each listener has its own completion state.
 
-Ví dụ:
+Example:
 
 ```text
-Đơn hàng:
+Order:
     status = CONFIRMED
 
 OrderConfirmed(eventId=E1, orderId=O1):
-    publication đến analytics      = COMPLETED
-    publication đến notification   = CHƯA HOÀN TẤT
+    publication to analytics      = COMPLETED
+    publication to notification   = INCOMPLETE
 ```
 
-Một publication chưa hoàn tất **không làm trạng thái đơn trở lại `PENDING_STOCK`**. Nó chỉ cho biết cơ chế giao nhận/công việc của listener đó chưa được ghi nhận thành công.
+An incomplete publication **does not revert the order's status back to `PENDING_STOCK`**. It merely indicates that delivery/execution for that listener has not yet been recorded as successful.
 
 ```mermaid
 flowchart TD
     A["TX ordering commit: CONFIRMED"] --> B["OrderConfirmed event E1"]
-    B --> C["Registry publication P1 cho analytics"]
-    B --> D["Registry publication P2 cho notification"]
-    C --> E["P1 hoàn tất"]
-    D --> F{"Gửi thông báo thành công?"}
-    F -->|Không| G["P2 chưa hoàn tất: xử lý lại theo chính sách"]
-    F -->|Có| H["P2 hoàn tất"]
+    B --> C["Registry publication P1 for analytics"]
+    B --> D["Registry publication P2 for notification"]
+    C --> E["P1 completed"]
+    D --> F{"Notification sent successfully?"}
+    F -->|No| G["P2 incomplete: reprocess per policy"]
+    F -->|Yes| H["P2 completed"]
     G --> F
 ```
 
-Với triển khai registry bền vững phù hợp, thông tin về publication chưa hoàn tất có thể phục vụ khôi phục sau sự cố. Cơ chế resubmission, retry tự động, lưu trữ và các API xử lý cụ thể **phụ thuộc phiên bản/cấu hình**, không nên suy ra rằng chỉ dùng `@ApplicationModuleListener` thì đã tự động có giao sự kiện exactly once.
+With an appropriately configured persistent registry, information about incomplete publications supports recovery after failures. Specific resubmission mechanisms, automatic retries, storage, and handling APIs **depend on version and configuration**; do not infer that merely adding `@ApplicationModuleListener` automatically yields exactly-once event delivery.
 
-### 10.1. Trạng thái nghiệp vụ và idempotency
+### 10.1. Business State and Idempotency
 
-Khi publication được xử lý lại:
+When a publication is reprocessed:
 
-- Dùng lại **cùng `eventId`** của sự kiện nguồn.
-- Một hiệu ứng nghiệp vụ không được lặp chỉ vì listener chạy lại.
-- Nếu đã xác nhận đơn, publisher không phát `OrderConfirmed` mới cho cùng chuyển đổi.
-- Nếu đã gửi hoặc lên lịch thư xác nhận, consumer cần nhận biết bằng khóa như `(orderId, notificationType)`.
+- Reuse **the same `eventId`** from the source event.
+- A business effect must not repeat simply because the listener re-ran.
+- If the order is already confirmed, the publisher does not emit a new `OrderConfirmed` for the same transition.
+- If a confirmation email has already been sent or scheduled, the consumer must detect it via a key such as `(orderId, notificationType)`.
 
-Có hai mức chống trùng khác nhau:
+There are two distinct levels of deduplication:
 
-| Khóa | Nhận diện | Ví dụ |
+| Key | Identifies | Example |
 | --- | --- | --- |
-| `(consumerName, eventId)` | Một consumer đã xử lý cùng một event | Tránh áp dụng lại `E1` |
-| `(orderId, notificationType)` | Một hiệu ứng nghiệp vụ không được nhân đôi | Hai event khác ID không tạo hai thư cùng loại |
+| `(consumerName, eventId)` | A consumer already processed the same event | Avoid reapplying `E1` |
+| `(orderId, notificationType)` | A business effect must not be duplicated | Two events with different IDs do not create two emails of the same type |
 
-Đối với cập nhật local, dấu “đã xử lý” và thay đổi nghiệp vụ cần nằm trong **cùng transaction** nếu có thể. Khi gửi email hoặc gọi API ngoài, transaction database không bao phủ hiệu ứng ngoài; có thể cần outbox, idempotency key phía nhà cung cấp và đối soát.
+For local updates, the "processed" marker and business change should share **the same transaction** whenever possible. When sending emails or calling external APIs, the database transaction does not cover external effects; you may need an outbox, provider-side idempotency keys, and reconciliation.
 
-## 11. Trạng thái bắt buộc khi một bước sau commit thất bại
+## 11. Required State When an After-Commit Step Fails
 
-Xét luồng:
+Consider the flow:
 
 ```text
 TX-A (ordering):
     PENDING_STOCK → CONFIRMED
     publish OrderConfirmed
-    commit thành công
+    commit succeeds
 
 TX-B (notification):
-    nhận OrderConfirmed sau commit
-    gửi email xác nhận
-    gặp lỗi kỹ thuật
+    receive OrderConfirmed after commit
+    send confirmation email
+    encounter technical error
 ```
 
-TX-B lỗi không tự rollback TX-A: **đơn vẫn `CONFIRMED`**. Biện pháp là xử lý lại việc gửi thông báo hoặc báo lỗi vận hành, không thay đổi trạng thái đơn chỉ để che giấu lỗi delivery.
+TX-B failing does not roll back TX-A: **the order remains `CONFIRMED`**. The remedy is retrying notification delivery or raising an operational alert, not altering order status just to hide delivery errors.
 
-Với bước nghiệp vụ cốt lõi như giữ tồn kho, hệ thống có thể duy trì `PENDING_STOCK` trong khi chờ. Khi `inventory` phát hiện hết hàng, event kết quả như `StockReservationRejected` thể hiện **kết quả nghiệp vụ hợp lệ**, từ đó một module điều phối yêu cầu `ordering` chuyển trạng thái sang `REJECTED` qua API công khai.
+For a core business step such as stock reservation, the system can hold the order in `PENDING_STOCK` while waiting. When `inventory` detects out-of-stock, an outcome event like `StockReservationRejected` expresses a **valid business result**, from which an orchestrating module asks `ordering` to transition to `REJECTED` via a public API.
 
-Ngược lại, database timeout khi kiểm tra tồn kho là **lỗi kỹ thuật**, chưa chứng minh hàng không đủ và không nên được biến thành `StockReservationRejected` chỉ để listener hoàn tất. Cần phân biệt kết quả nghiệp vụ với lỗi hạ tầng khi định nghĩa các trạng thái “bắt buộc” của quy trình.
+Conversely, a database timeout while checking inventory is a **technical error**; it does not prove insufficient stock and must not be turned into `StockReservationRejected` merely to let the listener finish. Distinguish business outcomes from infrastructure errors when defining "required" workflow states.
 
-## 12. Kiểm soát quyền sở hữu trạng thái giữa các module
+## 12. Controlling State Ownership Across Modules
 
-Ví dụ cấu trúc package:
+Example package structure:
 
 ```text
 com.example.shop
@@ -469,9 +469,9 @@ com.example.shop
         └── OrderProjectionListener.java
 ```
 
-`ordering` quyết định quy tắc `PENDING_STOCK → CONFIRMED`. `notification` và `analytics` chỉ sử dụng public contract do `ordering` cung cấp để cập nhật dữ liệu thuộc module mình.
+`ordering` governs the `PENDING_STOCK → CONFIRMED` rule. `notification` and `analytics` use only the public contracts exposed by `ordering` to update data belonging to their own modules.
 
-Kiểm tra ranh giới bằng Spring Modulith:
+Boundary verification with Spring Modulith:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -486,25 +486,25 @@ class ModulithArchitectureTest {
 }
 ```
 
-Test kiến trúc giúp phát hiện phụ thuộc vào lớp nội bộ và các vòng phụ thuộc module. Nếu cần truy cập dữ liệu mới nhất của đơn, hãy công bố public query API, **không** để consumer import trực tiếp `ordering.internal.OrderRepository`.
+Architecture tests detect dependencies on internal classes and module dependency cycles. If consumers need access to the latest order data, expose a public query API rather than letting consumers directly import `ordering.internal.OrderRepository`.
 
-## 13. Kiểm thử hợp đồng trạng thái bắt buộc
+## 13. Testing Required State Contracts
 
-Một bộ test có ích cần kiểm tra **tiền điều kiện, trạng thái sau, thời điểm phát, payload và khi nhận lại**:
+A thorough test suite should verify **preconditions, post state, emission timing, payload, and redelivery**:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Xác nhận đơn `PENDING_STOCK` | Chuyển `CONFIRMED`, phát một `OrderConfirmed` |
-| Xác nhận lại đơn đã `CONFIRMED` | Không phát event mới cho cùng chuyển đổi |
-| Xác nhận đơn `REJECTED` | Không đổi trạng thái, không phát `OrderConfirmed` |
-| Tạo `OrderStatusChanged` thiếu `newStatus` | Bị constructor/validation từ chối |
-| Transaction publisher rollback | Listener `AFTER_COMMIT` không chạy |
-| Consumer nhận version 3 rồi version 2 | Projection không lùi về trạng thái cũ |
-| Consumer nhận lại cùng `eventId` | Không tạo tác động trùng |
-| Publication còn chưa hoàn tất | Trạng thái đơn vẫn đúng; có khả năng kiểm tra và replay |
-| Một consumer import repository `internal` | Kiểm tra kiến trúc phát hiện |
+| Confirm a `PENDING_STOCK` order | Transitions to `CONFIRMED`, emits one `OrderConfirmed` |
+| Re-confirm an already `CONFIRMED` order | Emits no new event for the same transition |
+| Confirm a `REJECTED` order | Does not change state, emits no `OrderConfirmed` |
+| Construct `OrderStatusChanged` missing `newStatus` | Rejected by constructor/validation |
+| Publisher transaction rolls back | `AFTER_COMMIT` listener does not execute |
+| Consumer receives version 3 then version 2 | Projection does not regress to older state |
+| Consumer receives the same `eventId` again | Produces no duplicate side effects |
+| Publication remains incomplete | Order status stays intact; can be inspected and replayed |
+| A consumer imports an `internal` repository | Caught by architecture test |
 
-### 13.1. Unit test ràng buộc payload
+### 13.1. Unit Testing Payload Constraints
 
 ```java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -528,35 +528,35 @@ class OrderStatusChangedContractTest {
 }
 ```
 
-Test giả định các public contract được import từ module `ordering`. Nó chỉ chứng minh một **trường bắt buộc không bị thiếu**; để xác minh nghiệp vụ phải test service thực hiện chuyển trạng thái và event publication thực tế.
+This test assumes public contracts are imported from the `ordering` module. It only proves a **required field cannot be omitted**; to verify business rules, test the service executing the transition and actual event publication.
 
-### 13.2. Integration test sau commit và retry
+### 13.2. Integration Tests for After-Commit and Retries
 
-Spring Modulith hỗ trợ `@ApplicationModuleTest` và các công cụ kiểm thử event như `Scenario` trong các phiên bản phù hợp. Một test đầy đủ nên:
+Spring Modulith supports `@ApplicationModuleTest` and event testing utilities such as `Scenario` in supported versions. A complete test suite should:
 
-1. Tạo đơn ở `PENDING_STOCK` và xác nhận qua public API.
-2. Chờ event/điều kiện với **timeout rõ ràng**; assert trạng thái `CONFIRMED` và payload hợp lệ.
-3. Thử xác nhận lại; assert không có event mới về cùng lần chuyển.
-4. Cố tình rollback transaction publisher; assert transactional listener không chạy.
-5. Mô phỏng listener lỗi rồi replay khi có registry bền vững; assert không tạo thông báo trùng.
-6. Cố tình gửi event trạng thái ngoài thứ tự; assert projection giữ version mới nhất.
+1. Create an order in `PENDING_STOCK` and confirm it via the public API.
+2. Await the event/condition with an **explicit timeout**; assert `CONFIRMED` status and valid payload.
+3. Retry confirmation; assert no new event is emitted for the same transition.
+4. Intentionally roll back the publisher transaction; assert transactional listeners do not run.
+5. Simulate listener failure followed by replay when using a persistent registry; assert no duplicate notifications are created.
+6. Intentionally deliver status events out of order; assert the projection retains the latest version.
 
-Không nên dùng `Thread.sleep()` cố định như cơ chế đồng bộ chính của test bất đồng bộ. Với event publication bền vững, cần kiểm thử bằng adapter lưu trữ và cấu hình retry thực sự được chọn cho dự án.
+Do not rely on fixed `Thread.sleep()` calls as the primary synchronization mechanism in asynchronous tests. With persistent event publications, test using the actual storage adapter and retry configuration selected for the project.
 
-## 14. Quan sát đồng thời trạng thái nghiệp vụ và trạng thái xử lý event
+## 14. Observing Both Business State and Event Processing State
 
-Giao tiếp bất đồng bộ đòi hỏi hai góc nhìn vận hành:
+Asynchronous communication requires two operational perspectives:
 
-| Thông tin | Câu hỏi vận hành |
+| Information | Operational Question |
 | --- | --- |
-| Số đơn `PENDING_STOCK` quá hạn | Workflow nào đang bị kẹt? |
-| Số đơn `CONFIRMED` chưa gửi thông báo | Listener nào còn công việc? |
-| Số publication chưa hoàn tất | Event nào cần điều tra hoặc tái xử lý? |
-| Số payload thiếu trường bắt buộc | Consumer có đang nhận event sai contract? |
-| Số event đến cũ hoặc trùng | Có đang gặp race hoặc retry nhiều lần? |
-| Thời gian từ phát event đến hoàn tất listener | Độ trễ của phối hợp xuyên module ra sao? |
+| Count of overdue `PENDING_STOCK` orders | Which workflows are stuck? |
+| Count of `CONFIRMED` orders without sent notifications | Which listeners still have pending work? |
+| Count of incomplete publications | Which events require investigation or reprocessing? |
+| Count of payloads missing required fields | Are consumers receiving contract-violating events? |
+| Count of stale or duplicate events | Are races or frequent retries occurring? |
+| Time from event emission to listener completion | What is cross-module coordination latency? |
 
-Ví dụ log:
+Example log:
 
 ```json
 {
@@ -571,42 +571,42 @@ Ví dụ log:
 }
 ```
 
-Có thể ghép `correlationId`, trace/span và metrics của Spring Boot Actuator hoặc Micrometer nếu hệ thống đã cấu hình. Không mặc định Spring Modulith tự xuất toàn bộ thông tin này. Tránh đưa dữ liệu cá nhân hoặc thông tin thanh toán vào log khi không cần thiết.
+You can correlate `correlationId`, trace/span IDs, and Spring Boot Actuator or Micrometer metrics if configured. Do not assume Spring Modulith outputs all of this information automatically. Avoid logging personal data or payment details unnecessarily.
 
-## 15. Sai lầm thường gặp
+## 15. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách giải quyết |
+| Mistake | Consequence | Resolution |
 | --- | --- | --- |
-| Bắt mọi event chứa `status` | Contract dư thừa, có thể mâu thuẫn với tên event | Chọn event chuyên biệt hoặc tổng quát có lý do |
-| Phát `OrderConfirmed` trước khi chuyển trạng thái thành công | Gửi thông báo xác nhận sai | Kiểm tra state machine, phát sau kết quả update |
-| Cho phép `newStatus = null` | Consumer buộc phải đoán trạng thái | Ràng buộc constructor và xử lý lỗi contract |
-| Enum nằm trong `ordering.internal` | Rò rỉ phụ thuộc implementation | Đưa kiểu công khai vào API/named interface |
-| Dùng `enum.ordinal()` làm thứ tự nghiệp vụ | Sai khi thêm/sắp xếp enum | Dùng transition rule và aggregate version |
-| Xem event nhận được là trạng thái mới nhất | Projection có thể lùi khi event đến trễ | Dùng version và quy tắc xử lý rõ |
-| Retry command luôn phát event mới | Nhân đôi các hành vi consumer | Chống lặp command và kiểm tra trạng thái |
-| Retry listener không idempotent | Email hoặc tồn kho bị xử lý lặp | Dedup event ID và khóa hiệu ứng nghiệp vụ |
-| Coi publication chưa hoàn tất là đơn `REJECTED` | Nhầm trạng thái delivery với nghiệp vụ | Theo dõi hai nguồn trạng thái riêng |
-| Chỉ test happy path | Không phát hiện rollback, trùng, ngoài thứ tự | Kiểm thử trạng thái lỗi và replay |
+| Forcing every event to include `status` | Redundant contract, potentially conflicting with event name | Choose dedicated or generic events intentionally |
+| Emitting `OrderConfirmed` before state transition succeeds | Sends false confirmation notices | Enforce state machine; emit after update succeeds |
+| Allowing `newStatus = null` | Forces consumers to guess state | Enforce constructor checks and contract error handling |
+| Placing enums in `ordering.internal` | Leaks implementation dependencies | Put public types in API/named interface |
+| Using `enum.ordinal()` as business ordering | Breaks when adding/reordering enums | Use transition rules and aggregate versions |
+| Treating received event as latest state | Projections may regress on late events | Use versions and clear handling rules |
+| Retrying commands always emits a new event | Duplicates consumer actions | Deduplicate commands and check current state |
+| Retrying non-idempotent listeners | Emails or stock updates execute twice | Deduplicate by event ID and guard business effects |
+| Treating incomplete publication as `REJECTED` order | Confuses delivery state with business state | Track both state sources separately |
+| Testing only the happy path | Misses rollback, duplicates, and out-of-order bugs | Test failure states and replay |
 
-## 16. Bài tập thực hành
+## 16. Hands-On Exercise
 
-**Bối cảnh:** Một hệ thống có ba application module: `ordering` sở hữu đơn hàng, `notification` gửi thông báo và `analytics` lưu trạng thái đơn cho báo cáo. Vòng đời là `DRAFT → PENDING_STOCK → CONFIRMED/REJECTED`.
+**Context:** A system has three application modules: `ordering` owns orders, `notification` sends notifications, and `analytics` stores order state for reporting. The lifecycle is `DRAFT → PENDING_STOCK → CONFIRMED/REJECTED`.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Vẽ state machine và ghi trạng thái trước/sau bắt buộc cho từng action.
-2. Định nghĩa `OrderConfirmed` không có field `status` và `OrderStatusChanged` có `previousStatus`, `newStatus`, `aggregateVersion`.
-3. Viết constructor validation cho mọi trường bắt buộc của `OrderStatusChanged`.
-4. Tạo service dùng cập nhật có điều kiện để xác nhận đơn; chỉ phát event khi transition thành công.
-5. Viết `@ApplicationModuleListener` ở `notification`, chỉ gửi xác nhận khi contract cho phép; bảo vệ hiệu ứng lặp.
-6. Trong `analytics`, thử nhận `OrderStatusChanged(version=3, CONFIRMED)` trước `OrderStatusChanged(version=2, PENDING_STOCK)`; projection phải giữ version mới nhất.
-7. Gây lỗi ở listener sau commit và thử resubmit publication; chứng minh trạng thái `CONFIRMED` của publisher không tự rollback.
-8. Chạy `ApplicationModules.of(ShopApplication.class).verify()` để bảo đảm consumer không phụ thuộc vào repository `internal`.
+1. Draw the state machine and list required prior/post states for each action.
+2. Define `OrderConfirmed` without a `status` field and `OrderStatusChanged` with `previousStatus`, `newStatus`, and `aggregateVersion`.
+3. Write constructor validation for all required fields of `OrderStatusChanged`.
+4. Build a service using conditional updates to confirm orders; emit events only when the transition succeeds.
+5. Write an `@ApplicationModuleListener` in `notification` that sends confirmations only when the contract permits, guarding against duplicate effects.
+6. In `analytics`, simulate receiving `OrderStatusChanged(version=3, CONFIRMED)` before `OrderStatusChanged(version=2, PENDING_STOCK)`; the projection must retain the latest version.
+7. Trigger a failure in an after-commit listener and resubmit the publication; demonstrate that the publisher's `CONFIRMED` status does not roll back automatically.
+8. Run `ApplicationModules.of(ShopApplication.class).verify()` to ensure consumers do not depend on `internal` repositories.
 
-**Câu hỏi kiểm tra:** Nếu có event tên `OrderConfirmed` nhưng payload lại ghi `PENDING_STOCK`, lỗi thuộc phía nào? Nếu một listener gửi email thành công nhưng ghi nhận publication hoàn tất thất bại, việc retry phải bảo vệ trạng thái nào? Nếu analytics cần audit mọi lần chuyển, có được bỏ qua tất cả event mang version nhỏ hơn version đã xử lý không?
+**Check Questions:** If an event named `OrderConfirmed` has payload status `PENDING_STOCK`, whose bug is it? If a listener sends an email successfully but fails to mark the publication complete, what state must retries protect? If `analytics` must audit every transition, may it skip all events carrying a lower version than the latest processed version?
 
-**Tiêu chí hoàn thành:** Học viên giải thích được tiền điều kiện, hậu điều kiện và trạng thái cần có trong payload; biết khi nào field trạng thái là bắt buộc; xây dựng được publisher thực thi invariant, listener bảo vệ idempotency, projection dùng version; phân biệt rõ trạng thái nghiệp vụ với publication status.
+**Completion Criteria:** Learners can explain preconditions, postconditions, and required payload state; know when a status field is mandatory; implement invariant-enforcing publishers, idempotent listeners, and versioned projections; and clearly separate business state from publication status.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-“Trạng thái bắt buộc” của hợp đồng sự kiện là **sự cam kết chính xác về một lần thay đổi nghiệp vụ**. Event chuyên biệt như `OrderConfirmed` có thể hàm ý trạng thái mà không cần field `status`; event tổng quát như `OrderStatusChanged` phải truyền trạng thái cần thiết để consumer hiểu đúng. Với Spring Modulith, publisher phải xác lập chuyển đổi hợp lệ trong transaction, listener sau commit phải hiểu event là sự thật tại một thời điểm, và các module phải bảo vệ trạng thái trước retry, nhận trùng, nhận ngoài thứ tự bằng version, idempotency, Event Publication Registry, kiểm thử và khả năng quan sát.
+"Required state" in an event contract is **an exact commitment about a single business change**. Dedicated events such as `OrderConfirmed` can imply status without a `status` field; generic events such as `OrderStatusChanged` must transmit the necessary state for consumers to interpret correctly. With Spring Modulith, publishers must establish valid transitions inside a transaction, after-commit listeners must treat events as point-in-time facts, and modules must protect state against retries, duplicates, and out-of-order delivery using versions, idempotency, the Event Publication Registry, testing, and observability.

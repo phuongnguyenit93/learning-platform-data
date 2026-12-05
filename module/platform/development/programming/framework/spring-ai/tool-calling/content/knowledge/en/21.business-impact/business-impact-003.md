@@ -1,79 +1,79 @@
-# Thiết kế khóa lũy đẳng để ngăn xử lý trùng
+# Designing Idempotency Keys to Prevent Duplicate Processing
 
-Một tool có thể tạo thanh toán, hoàn tiền, đặt chỗ, gửi thông báo hoặc thay đổi trạng thái nghiệp vụ. Nếu model gọi lại tool sau timeout, nếu người dùng gửi lại request hoặc nếu hai request đến đồng thời, cùng một ý định có thể bị thực thi nhiều lần. Với thao tác ghi, hậu quả có thể là tạo hai đơn hàng, trừ tiền hai lần hoặc gửi cùng một thông báo nhiều lần.
+A tool may create a payment, issue a refund, make a booking, send a notification, or change business state. If the model re-invokes the tool after a timeout, if the user resubmits a request, or if two requests arrive concurrently, the same intent may be executed multiple times. For write operations, the consequences can include creating two orders, charging twice, or sending the same notification repeatedly.
 
-Idempotency key (khóa lũy đẳng) giúp ứng dụng nhận diện những lần gửi lại thuộc cùng một thao tác nghiệp vụ. Backend lưu key cùng dấu vân tay của request và kết quả xử lý. Khi nhận lại cùng key và cùng nội dung, hệ thống trả kết quả đã có hoặc báo thao tác vẫn đang chạy thay vì thực hiện lại. Khi key bị dùng với nội dung khác, hệ thống từ chối.
+An idempotency key helps the application recognize resubmissions belonging to the same business operation. The backend stores the key along with a request fingerprint and the processing outcome. When receiving the same key with the same content again, the system returns the stored result or reports that the operation is still running instead of executing it again. When a key is reused with different content, the system rejects the request.
 
-Trong Spring AI, việc model yêu cầu gọi tool không tự bảo đảm thao tác chỉ chạy một lần. Callback và service nghiệp vụ phải áp dụng idempotency tại nơi phát sinh side effect. Đây là lớp bảo vệ cần thiết khi tool có thể bị gọi lại do retry, timeout, nhiều vòng hội thoại hoặc nhiều request đồng thời.
+In Spring AI, having the model request a tool call does not guarantee the operation runs only once. Callbacks and business services must enforce idempotency wherever side effects occur. This is an essential safeguard whenever tools can be invoked repeatedly due to retries, timeouts, multi-turn conversations, or concurrent requests.
 
-## Sau bài học, bạn có thể
+## After This Lesson, You Will Be Able To
 
-- Phân biệt tính lũy đẳng của thao tác với việc chống xử lý trùng bằng idempotency key.
-- Chọn phạm vi và nguồn tạo key cho từng ý định nghiệp vụ.
-- Tính request fingerprint để phát hiện key bị dùng với payload khác.
-- Dùng unique constraint và thao tác insert nguyên tử để giành quyền xử lý.
-- Thiết kế trạng thái `IN_PROGRESS`, `SUCCEEDED`, `FAILED` và kết quả replay.
-- Xử lý request trùng đồng thời, request retry sau khi hoàn tất và key bị tái sử dụng sai.
-- Kết hợp idempotency với transaction, outbox và idempotency của dịch vụ bên ngoài.
-- Truyền operation ID đáng tin cậy đến tool qua `ToolContext`.
-- Xác định thời hạn lưu key, bảo mật và các trường hợp cần đối soát.
-- Kiểm thử race condition và bảo đảm side effect không bị lặp.
+- Distinguish operation idempotency from duplicate prevention using an idempotency key.
+- Choose the scope and generation source for each business intent's key.
+- Compute a request fingerprint to detect when a key is reused with a different payload.
+- Use a unique constraint and atomic insert to claim processing ownership.
+- Design `IN_PROGRESS`, `SUCCEEDED`, `FAILED` states and replay responses.
+- Handle concurrent duplicate requests, retries after completion, and invalid key reuse.
+- Combine idempotency with transactions, outbox patterns, and external service idempotency.
+- Pass trusted operation IDs to tools via `ToolContext`.
+- Define key retention periods, security controls, and reconciliation scenarios.
+- Test race conditions and ensure side effects are not duplicated.
 
-## Tình huống gây xử lý trùng
+## Scenarios That Cause Duplicate Processing
 
-Giả sử người dùng yêu cầu hoàn tiền cho thanh toán `PAY-2048). Model gọi tool `createRefund`, ứng dụng gửi lệnh đến dịch vụ thanh toán. Dịch vụ đã tạo refund thành công nhưng response bị timeout trên đường về. Model hoặc ứng dụng không nhận được kết quả nên thử lại.
+Suppose a user requests a refund for payment `PAY-2048`. The model calls the `createRefund` tool, and the application sends the command to the payment service. The service successfully creates the refund, but the response times out on the way back. Neither the model nor the application receives the result, so they retry.
 
-Nếu callback gọi lại dịch vụ với một request mới, hệ thống có thể tạo refund thứ hai. Một tình huống khác là người dùng nhấn nút hai lần, gateway retry POST hoặc hai worker cùng nhận một message.
+If the callback calls the service again with a new request, the system could create a second refund. Other scenarios include a user clicking a button twice, a gateway retrying a POST, or two workers receiving the same message.
 
-| Tình huống | Vì sao có thể xử lý trùng |
+| Scenario | Why Duplicate Processing Can Happen |
 |---|---|
-| HTTP client retry sau timeout | Không biết server đã commit hay chưa |
-| Model yêu cầu gọi tool lại | Tool call mới có thể có call ID khác dù cùng ý định |
-| Người dùng gửi hai request | Hai request cùng mô tả một hành động |
-| Hai worker nhận message trùng | Broker thường có thể giao lại message |
-| Callback timeout nhưng service vẫn chạy | Caller thử lại trong khi lần đầu chưa kết thúc |
-| Worker khởi động lại | Công việc đã commit side effect nhưng chưa ghi nhận trạng thái hoàn tất |
+| HTTP client retries after timeout | Unclear whether the server committed |
+| Model requests the tool call again | New tool call may have a different call ID despite the same intent |
+| User sends two requests | Both requests describe the same action |
+| Two workers receive duplicate messages | Message brokers often redeliver messages |
+| Callback times out while service still runs | Caller retries before the first attempt finishes |
+| Worker restarts | Work committed the side effect before recording completion state |
 
-Không thể dựa vào việc “model thường chỉ gọi tool một lần”. Backend cần bảo vệ thao tác ở nơi thực thi nghiệp vụ, vì retry có thể xuất hiện ở nhiều tầng.
+You cannot rely on "the model usually calls the tool only once." The backend must protect the operation where business execution occurs, because retries can happen at many layers.
 
-## Idempotent operation và idempotency key
+## Idempotent Operations vs. Idempotency Keys
 
-Một thao tác là lũy đẳng khi thực hiện nhiều lần với cùng ý định không làm thay đổi kết quả nghiệp vụ vượt quá lần đầu.
+An operation is idempotent when executing it multiple times with the same intent produces no business outcome beyond the first execution.
 
-Ví dụ:
+For example:
 
-- `PUT /profile/42` đặt hồ sơ về cùng một trạng thái có thể có tính lũy đẳng theo HTTP semantics.
-- `POST /payments` tạo giao dịch mới thường không lũy đẳng nếu mỗi lần gọi đều sinh giao dịch mới.
-- `POST /refunds` có thể được làm lũy đẳng bằng key gắn với một yêu cầu hoàn tiền cụ thể.
-- `sendEmail` không tự lũy đẳng vì mỗi lần gọi có thể gửi thêm một email.
+- `PUT /profile/42` setting a profile to the exact same state can be idempotent under HTTP semantics.
+- `POST /payments` creating a new transaction is typically not idempotent if every call generates a new transaction.
+- `POST /refunds` can be made idempotent using a key bound to a specific refund request.
+- `sendEmail` is not naturally idempotent because each call can send another email.
 
-Idempotency key là định danh opaque của một ý định thao tác. Client hoặc application layer tạo key và gửi cùng key trong mọi lần retry của cùng thao tác. Server dùng key đó để tra cứu trạng thái và kết quả đã lưu.
+An idempotency key is an opaque identifier for a single operation intent. The client or application layer creates the key and sends the same key across all retries of that operation. The server uses that key to look up the stored state and result.
 
-Một key không phải là authorization token. Biết key không đồng nghĩa có quyền xem kết quả hoặc thực hiện hành động. Mỗi request, kể cả request trùng, vẫn phải xác thực người gọi và kiểm tra quyền truy cập tài nguyên trước khi trả lại dữ liệu.
+A key is not an authorization token. Knowing the key does not grant permission to view the result or perform the action. Every request—including duplicate requests—must still authenticate the caller and verify resource permissions before returning data.
 
-## Chọn phạm vi và tạo key
+## Choosing Scope and Generating Keys
 
-Khóa cần duy nhất trong phạm vi mà hệ thống định nghĩa. Chỉ lưu một chuỗi key toàn cục mà không có tenant hoặc loại thao tác có thể gây va chạm hoặc làm lộ kết quả giữa các người dùng.
+A key must be unique within a defined system scope. Storing a global key string without tenant or operation type can cause collisions or leak results across users.
 
-Một khóa tra cứu thường gồm:
+A lookup key scope typically includes:
 
-- `tenantId` hoặc chủ thể sở hữu thao tác.
-- `operationName` hoặc loại nghiệp vụ, ví dụ `refund.create.v1`.
-- `idempotencyKey` do client hoặc backend tạo.
+- `tenantId` or the owning principal of the operation.
+- `operationName` or business action type, such as `refund.create.v1`.
+- `idempotencyKey` generated by the client or backend.
 
-Ví dụ unique scope:
+Example unique scope:
 
 ~~~text
 (tenant_id, operation_name, idempotency_key)
 ~~~
 
-Nếu key được tạo ngẫu nhiên, dùng UUID có entropy đủ cao hoặc một giá trị ngẫu nhiên an toàn tương đương. Nếu API nhận header `Idempotency-Key`, hãy xác định định dạng, giới hạn độ dài và chính sách hết hạn trong hợp đồng API.
+If keys are generated randomly, use a high-entropy UUID or an equivalent cryptographically secure random value. If the API accepts an `Idempotency-Key` header, specify format, length limits, and expiration policies in the API contract.
 
-### Key phải đại diện cho một ý định nghiệp vụ
+### A Key Must Represent One Business Intent
 
-Key cần được tạo một lần cho một hành động cụ thể và được giữ nguyên qua mọi lần gửi lại của hành động đó.
+A key should be generated once for a specific action and kept unchanged across every resubmission of that action.
 
-Ví dụ:
+For example:
 
 ~~~http
 POST /api/refunds
@@ -87,13 +87,13 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu response bị timeout, client gửi lại đúng key và cùng payload. Nếu người dùng chủ động tạo một yêu cầu hoàn tiền mới, ứng dụng tạo key mới sau khi xác nhận đó là ý định mới.
+If the response times out, the client resends the exact same key and payload. If the user intentionally initiates a new refund request, the application generates a new key after confirming it is a new intent.
 
-Không dùng một key cố định cho mọi thao tác của người dùng. Không dùng riêng `conversationId` làm key vì một cuộc hội thoại có thể có nhiều thao tác hợp lệ cùng loại. Không dùng `toolCallId` của model làm key vì lần model gọi lại có thể có ID mới. Không tạo UUID mới bên trong mỗi lần callback chạy, vì như vậy retry sẽ luôn trông như một thao tác mới.
+Do not use one fixed key across all of a user's operations. Do not use `conversationId` alone as the key because one conversation can contain multiple valid operations of the same type. Do not use the model's `toolCallId` as the key because a retried model call can have a new ID. Do not generate a fresh UUID inside the callback on every run, or every retry will look like a brand-new operation.
 
-### Tạo operation ID trong luồng Spring AI
+### Generating Operation IDs in a Spring AI Flow
 
-Với tool có side effect, backend nên tạo hoặc tiếp nhận operation ID ở application layer trước khi gọi model, sau khi đã xác định ý định và quyền của người dùng. Truyền ID qua `ToolContext` để callback dùng lại:
+For side-effecting tools, the backend should generate or accept an operation ID at the application layer before invoking the model, after determining the user's intent and permissions. Pass the ID via `ToolContext` so the callback reuses it:
 
 ~~~java
 UUID operationId = operationRegistry.createFor(
@@ -113,10 +113,10 @@ String answer = chatClient.prompt()
         .content();
 ~~~
 
-Tool lấy operation ID từ context do ứng dụng tạo:
+The tool retrieves the operation ID from the application-supplied context:
 
 ~~~java
-@Tool(description = "Tạo hoàn tiền cho một thanh toán")
+@Tool(description = "Create a refund for a payment")
 public RefundResult createRefund(
         RefundRequest request,
         ToolContext toolContext) {
@@ -134,32 +134,32 @@ public RefundResult createRefund(
 }
 ~~~
 
-Ví dụ này giả định một request đang xử lý một ý định hoàn tiền. Nếu một response có nhiều thao tác ghi độc lập, mỗi thao tác cần operation ID riêng. Đừng dùng chung một ID cho hai refund khác nhau. Nếu model có thể tự quyết định nhiều hành động, orchestration layer cần ánh xạ từng hành động đã được phê duyệt sang một operation ID ổn định trước khi callback tạo side effect.
+This example assumes one request handles a single refund intent. If a single response involves multiple independent write operations, each operation needs its own operation ID. Never share one ID across two different refunds. If the model can decide on multiple actions, the orchestration layer must map each approved action to a stable operation ID before callbacks create side effects.
 
-Không để model tự chọn tenant ID, user ID hoặc idempotency key tùy ý. Các giá trị đó phải được xác thực, kiểm tra phạm vi và tạo bởi backend hoặc client đáng tin cậy theo hợp đồng API.
+Never allow the model to pick an arbitrary tenant ID, user ID, or idempotency key. Those values must be authenticated, scope-checked, and generated by the backend or a trusted client per the API contract.
 
-## Request fingerprint để phát hiện key dùng sai
+## Request Fingerprinting to Detect Key Misuse
 
-Chỉ kiểm tra key đã tồn tại chưa là chưa đủ. Nếu cùng key được gửi lại với payload khác, server không thể biết caller đang retry hay vô tình tái sử dụng key cho một ý định khác.
+Simply checking whether a key exists is not enough. If the same key is sent again with a different payload, the server cannot tell whether the caller is retrying or accidentally reusing a key for another intent.
 
-Request fingerprint là hash của phần dữ liệu có ý nghĩa nghiệp vụ. Khi key đã tồn tại:
+A request fingerprint is a hash of the business-meaningful data. When the key already exists:
 
-- Fingerprint giống nhau: đây là retry của cùng thao tác; trả kết quả cũ hoặc trạng thái đang xử lý.
-- Fingerprint khác nhau: key bị dùng cho payload khác; từ chối request.
+- Matching fingerprint: this is a retry of the same operation; return the stored result or in-progress status.
+- Different fingerprint: the key is being used for a different payload; reject the request.
 
-Fingerprint nên bao gồm các trường ảnh hưởng đến side effect, ví dụ:
+The fingerprint should include fields affecting the side effect, such as:
 
-- Operation name và version.
-- Payment ID hoặc resource ID.
-- Số tiền và loại tiền.
-- Lý do hoặc loại hành động.
-- Các lựa chọn nghiệp vụ làm thay đổi kết quả.
+- Operation name and version.
+- Payment ID or resource ID.
+- Monetary amount and currency.
+- Reason or action type.
+- Business options that change the outcome.
 
-Không đưa các giá trị thay đổi giữa các lần retry vào fingerprint, ví dụ trace ID, request timestamp, thứ tự thuộc tính JSON không có ý nghĩa, hoặc header theo dõi. Nếu không, hai lần gửi lại cùng ý định có thể tạo hash khác nhau.
+Exclude values that vary across retries from the fingerprint, such as trace IDs, request timestamps, insignificant JSON property ordering, or tracking headers. Otherwise, two resubmissions of the same intent could yield different hashes.
 
-### Chuẩn hóa trước khi hash
+### Canonicalize Before Hashing
 
-Không hash trực tiếp JSON thô nếu thứ tự field, format số hoặc cách biểu diễn ngày có thể thay đổi. Hãy chuẩn hóa dữ liệu nghiệp vụ rồi serialize theo một cấu trúc ổn định.
+Do not hash raw JSON directly if field ordering, number formatting, or date representation may vary. Canonicalize the business data and serialize it into a stable structure.
 
 ~~~java
 public record RefundFingerprintV1(
@@ -201,15 +201,15 @@ public class RequestFingerprint {
 }
 ~~~
 
-Trong dự án thực tế, cấu trúc `RefundFingerprintV1` là một phần của hợp đồng idempotency. Khi thay đổi quy tắc chuẩn hóa hoặc trường ảnh hưởng đến nghiệp vụ, hãy version fingerprint để các key cũ vẫn được so sánh theo đúng quy tắc lúc tạo.
+In a real project, `RefundFingerprintV1` is part of the idempotency contract. Whenever canonicalization rules or business-affecting fields change, version the fingerprint so older keys continue to be compared under the rules used when they were created.
 
-Với payload chứa dữ liệu nhạy cảm hoặc có entropy thấp, cân nhắc dùng HMAC-SHA-256 với secret được quản lý an toàn thay cho hash không khóa. Không lưu payload thô chỉ để so sánh nếu hash đã đáp ứng yêu cầu kiểm chứng.
+For payloads containing sensitive or low-entropy data, consider using HMAC-SHA-256 with a securely managed secret instead of an unkeyed hash. Avoid storing raw payloads solely for comparison when a hash satisfies verification needs.
 
-## Lưu trạng thái idempotency
+## Storing Idempotency State
 
-Backend cần lưu key đủ lâu để nhận diện retry, cùng fingerprint, trạng thái và kết quả có thể trả lại.
+The backend must persist keys long enough to recognize retries, along with the fingerprint, status, and replayable result.
 
-Ví dụ schema PostgreSQL:
+Example PostgreSQL schema:
 
 ~~~sql
 CREATE TABLE idempotency_record (
@@ -238,38 +238,38 @@ CREATE INDEX idempotency_record_expiry_idx
     ON idempotency_record (expires_at);
 ~~~
 
-Các cột quan trọng:
+Key columns:
 
-| Cột | Mục đích |
+| Column | Purpose |
 |---|---|
-| `tenant_id` | Phân vùng dữ liệu theo tenant |
-| `operation_name` | Tách phạm vi giữa các loại thao tác |
-| `idempotency_key` | Định danh một ý định |
-| `request_hash` | Phát hiện cùng key nhưng payload khác |
-| `status` | Trạng thái thực thi |
-| `response_body` | Kết quả đã hoàn tất để replay |
-| `resource_id` | ID nghiệp vụ được tạo hoặc thay đổi |
-| `created_at`, `completed_at` | Thời điểm bắt đầu và hoàn tất |
-| `expires_at` | Mốc có thể dọn record theo retention policy |
+| `tenant_id` | Partition data by tenant |
+| `operation_name` | Isolate scopes across operation types |
+| `idempotency_key` | Identifier for a single intent |
+| `request_hash` | Detect same key with different payload |
+| `status` | Execution status |
+| `response_body` | Completed result for replay |
+| `resource_id` | Business ID created or updated |
+| `created_at`, `completed_at` | Start and completion timestamps |
+| `expires_at` | Threshold for purging records under retention policy |
 
-Không nhất thiết lưu toàn bộ response nếu response chứa dữ liệu nhạy cảm hoặc lớn. Có thể lưu resource ID và tái tạo response từ dữ liệu nghiệp vụ, miễn kết quả trả cho retry vẫn nhất quán với hợp đồng API.
+You do not necessarily have to store the entire response if it contains sensitive or large data. You can store the resource ID and reconstruct the response from business data, provided the response returned on retry stays consistent with the API contract.
 
-## Dùng unique constraint để giành quyền xử lý nguyên tử
+## Using a Unique Constraint to Claim Ownership Atomically
 
-Kiểm tra kiểu `SELECT rồi INSERT` không an toàn khi có hai request đồng thời:
+A `SELECT then INSERT` check is unsafe under two concurrent requests:
 
 ~~~text
-Request A: SELECT -> không thấy key
-Request B: SELECT -> không thấy key
+Request A: SELECT -> key not found
+Request B: SELECT -> key not found
 Request A: INSERT
 Request B: INSERT
-Request A: thực thi nghiệp vụ
-Request B: thực thi nghiệp vụ
+Request A: execute business logic
+Request B: execute business logic
 ~~~
 
-Cả hai request đều có thể vượt qua bước kiểm tra và cùng thực hiện side effect. Một khóa lũy đẳng cần thao tác giành quyền xử lý nguyên tử.
+Both requests can pass the check and execute the side effect together. An idempotency key requires an atomic ownership claim.
 
-Unique constraint ở database là điểm phân xử giữa các request. Với PostgreSQL, có thể dùng:
+A database unique constraint acts as the arbiter between requests. With PostgreSQL, you can use:
 
 ~~~sql
 INSERT INTO idempotency_record (
@@ -292,50 +292,50 @@ ON CONFLICT (tenant_id, operation_name, idempotency_key)
 DO NOTHING;
 ~~~
 
-Nếu số row được insert là 1, request hiện tại giành được quyền xử lý. Nếu số row là 0, key đã tồn tại; ứng dụng đọc record hiện có, so sánh fingerprint và quyết định replay hoặc trả trạng thái đang xử lý.
+If the inserted row count is 1, the current request owns processing. If the row count is 0, the key already exists; the application reads the existing record, compares the fingerprint, and decides whether to replay or return an in-progress status.
 
-Unique index của PostgreSQL phối hợp với transaction đang ghi key để xử lý xung đột đồng thời. Request thứ hai phải chờ transaction đang giữ key kết thúc rồi mới xác định insert có được phép hay không. Điều này tránh race condition mà một bước SELECT riêng lẻ không giải quyết được.
+PostgreSQL's unique index coordinates with the transaction inserting the key to resolve concurrent conflicts. The second request must wait for the transaction holding the key to finish before determining whether its insert is allowed. This prevents race conditions that a standalone `SELECT` cannot solve.
 
-## Luồng xử lý chuẩn
+## Standard Processing Flow
 
 ~~~mermaid
 flowchart TD
-    A[Nhận yêu cầu ghi] --> B[Xác thực user và tenant]
-    B --> C[Đọc operation ID / Idempotency-Key]
-    C --> D[Chuẩn hóa payload và tính fingerprint]
-    D --> E[INSERT key với unique constraint]
-    E --> F{Insert thành công?}
-    F -->|Có| G[Thực thi nghiệp vụ]
-    G --> H[Lưu kết quả và SUCCEEDED]
+    A[Receive write request] --> B[Authenticate user and tenant]
+    B --> C[Read operation ID / Idempotency-Key]
+    C --> D[Canonicalize payload and compute fingerprint]
+    D --> E[INSERT key with unique constraint]
+    E --> F{Insert succeeded?}
+    F -->|Yes| G[Execute business logic]
+    G --> H[Save result and SUCCEEDED]
     H --> I[Commit transaction]
-    I --> J[Trả kết quả]
-    F -->|Không| K[Đọc record hiện có]
-    K --> L{Fingerprint giống?}
-    L -->|Không| M[Trả lỗi key bị tái sử dụng]
-    L -->|Có| N{Trạng thái}
-    N -->|SUCCEEDED| O[Replay kết quả cũ]
-    N -->|IN_PROGRESS| P[Trả trạng thái đang xử lý]
-    N -->|FAILED_FINAL| Q[Replay lỗi cuối]
-    N -->|UNKNOWN| R[Đối soát trước khi chạy lại]
+    I --> J[Return result]
+    F -->|No| K[Read existing record]
+    K --> L{Fingerprint matches?}
+    L -->|No| M[Return key-reuse error]
+    L -->|Yes| N{Status}
+    N -->|SUCCEEDED| O[Replay stored result]
+    N -->|IN_PROGRESS| P[Return in-progress status]
+    N -->|FAILED_FINAL| Q[Replay final failure]
+    N -->|UNKNOWN| R[Reconcile before retrying]
 ~~~
 
-Thứ tự quan trọng:
+Ordering matters:
 
-1. Xác thực người dùng và quyền truy cập.
-2. Xác định operation scope và key.
-3. Tính fingerprint từ payload đã chuẩn hóa.
-4. Thử insert key bằng unique constraint.
-5. Nếu request sở hữu key, thực thi side effect trong ranh giới an toàn.
-6. Lưu kết quả và trạng thái cuối.
-7. Nếu key đã tồn tại, kiểm tra fingerprint rồi replay hoặc trả trạng thái tương ứng.
+1. Authenticate the user and verify access permissions.
+2. Determine operation scope and key.
+3. Compute fingerprint from canonicalized payload.
+4. Attempt to insert the key via the unique constraint.
+5. If this request owns the key, execute the side effect within a safe boundary.
+6. Persist the result and terminal status.
+7. If the key already exists, check the fingerprint and replay or return the corresponding status.
 
-Không trả kết quả cũ trước khi xác thực caller hiện tại. Nếu quyền truy cập đã bị thu hồi sau lần đầu, ứng dụng vẫn phải từ chối việc xem lại response nhạy cảm.
+Never return a stored result before authenticating the current caller. If access permissions were revoked after the first attempt, the application must still deny replaying a sensitive response.
 
-## Ví dụ transaction cho thao tác chỉ ghi trong cùng database
+## Transaction Example for Writes Within the Same Database
 
-Nếu thay đổi nghiệp vụ và idempotency record nằm trong cùng một database, có thể ghi chúng trong một transaction ngắn. Khi transaction commit, cả side effect và kết quả idempotency cùng tồn tại. Nếu transaction rollback, cả hai cùng rollback.
+If the business change and idempotency record reside in the same database, they can be written within one short transaction. When the transaction commits, both the side effect and idempotency outcome exist together. If the transaction rolls back, both roll back.
 
-Repository có thể dùng `JdbcTemplate`:
+The repository can use `JdbcTemplate`:
 
 ~~~java
 @Repository
@@ -376,7 +376,7 @@ public class IdempotencyRepository {
 }
 ~~~
 
-Service điều phối:
+Orchestrating service:
 
 ~~~java
 @Service
@@ -428,7 +428,7 @@ public class RefundApplicationService {
             );
         }
 
-        // Chỉ thực hiện thay đổi trong cùng database transaction.
+        // Only perform changes inside the same database transaction.
         RefundResult result = refundRepository.createRefund(request, tenantId);
 
         idempotencyRepository.markSucceeded(
@@ -486,82 +486,82 @@ public class RefundApplicationService {
 }
 ~~~
 
-Đây là khung minh họa. Repository cần triển khai `findRequired`, `markSucceeded` và mapping trạng thái theo schema. Cần bảo đảm `RefundRepository.createRefund` chỉ thay đổi dữ liệu trong cùng database transaction. Nếu gọi nhà cung cấp thanh toán qua HTTP, transaction database không thể rollback side effect đã commit ở hệ thống bên ngoài.
+This is an illustrative skeleton. The repository needs to implement `findRequired`, `markSucceeded`, and status mapping matching the schema. Ensure `RefundRepository.createRefund` only modifies data within the same database transaction. If calling a payment provider over HTTP, a database transaction cannot roll back a side effect already committed in an external system.
 
-Trong mô hình transaction ngắn này, request thứ hai có thể phải chờ unique insert của request đầu kết thúc. Nếu request đầu commit, request thứ hai đọc trạng thái `SUCCEEDED` và replay kết quả. Nếu request đầu rollback, request thứ hai có thể giành quyền insert và thực thi. Không giữ transaction mở trong lúc chờ một dịch vụ bên ngoài phản hồi lâu.
+In this short-transaction model, the second request may wait for the first request's unique insert to finish. If the first request commits, the second reads `SUCCEEDED` and replays the result. If the first rolls back, the second can claim the insert and execute. Never hold a transaction open while waiting on a slow external service response.
 
-Vì row `IN_PROGRESS` trong ví dụ chưa commit cho đến khi toàn bộ transaction hoàn tất, request thứ hai thường chờ ở unique insert rồi mới đọc được trạng thái cuối. Nếu nghiệp vụ kéo dài và cần công bố trạng thái đang chạy, hãy tách bước reserve thành transaction ngắn: insert `IN_PROGRESS` kèm `owner_id` và `lease_until`, commit, rồi worker xử lý ở transaction khác. Request trùng đọc được `IN_PROGRESS` và trả 409 hoặc 202 kèm URL theo dõi. Khi lease hết hạn, không tự động chạy lại nếu chưa xác định side effect cũ đã xảy ra hay chưa; trước tiên phải kiểm tra trạng thái downstream hoặc chuyển sang `UNKNOWN` để đối soát.
+Because the `IN_PROGRESS` row in the example does not commit until the entire transaction finishes, a second request usually blocks on the unique insert and then reads the final status. If the operation is long-running and must publish an in-progress status, split the reserve step into a short transaction: insert `IN_PROGRESS` with `owner_id` and `lease_until`, commit, and let a worker process in a separate transaction. Duplicate requests read `IN_PROGRESS` and receive 409 or 202 with a status URL. When a lease expires, do not automatically rerun without confirming whether the prior side effect occurred; first inspect downstream status or transition to `UNKNOWN` for reconciliation.
 
-## Xử lý trạng thái và request trùng
+## Handling States and Duplicate Requests
 
-Các trạng thái nên có ý nghĩa rõ ràng:
+States should have unambiguous semantics:
 
-| Trạng thái | Ý nghĩa | Hành vi khi nhận lại cùng key và hash |
+| Status | Meaning | Behavior on Same Key and Hash |
 |---|---|---|
-| `IN_PROGRESS` | Đã giành quyền xử lý, chưa có kết quả cuối | Trả 409/202 hoặc thông tin theo dõi |
-| `SUCCEEDED` | Side effect và kết quả đã được ghi nhận | Replay kết quả đã lưu |
-| `FAILED_FINAL` | Lỗi cuối, không được tự chạy lại | Replay lỗi cuối theo hợp đồng |
-| `UNKNOWN` | Không xác định side effect đã xảy ra chưa | Đối soát trước khi quyết định |
+| `IN_PROGRESS` | Ownership claimed, no final outcome yet | Return 409/202 or tracking details |
+| `SUCCEEDED` | Side effect and outcome persisted | Replay saved result |
+| `FAILED_FINAL` | Terminal failure; must not auto-rerun | Replay terminal failure per contract |
+| `UNKNOWN` | Uncertain whether side effect occurred | Reconcile before deciding |
 
-Không dùng một trạng thái `FAILED` chung cho mọi lỗi. Một lỗi validation trước khi có side effect khác với timeout sau khi gửi lệnh đến nhà cung cấp. Với lỗi tạm thời chắc chắn chưa tạo side effect, hệ thống có thể cho phép chuyển về trạng thái retryable theo chính sách. Với kết quả không xác định, phải giữ trạng thái để đối soát thay vì chạy lại mù.
+Do not use a single generic `FAILED` state for all errors. A validation error before any side effect differs from a timeout after sending a command to a provider. For transient errors guaranteed to have produced no side effect, policy may allow transitioning to a retryable state. For undetermined outcomes, preserve the state for reconciliation instead of blindly re-executing.
 
-### Ba tình huống duplicate phổ biến
+### Three Common Duplicate Scenarios
 
-| Tình huống | Điều kiện | Hành vi khuyến nghị |
+| Scenario | Condition | Recommended Behavior |
 |---|---|---|
-| Retry sau khi đã hoàn tất | Cùng key, cùng hash, trạng thái SUCCEEDED | Trả lại response đã lưu |
-| Request trùng khi thao tác đang chạy | Cùng key, cùng hash, trạng thái IN_PROGRESS | Trả 409 Conflict hoặc 202 kèm URL trạng thái theo hợp đồng API |
-| Dùng lại key với payload khác | Cùng key, hash khác | Trả 422 và không thực thi |
+| Retry after completion | Same key, same hash, status `SUCCEEDED` | Return stored response |
+| Duplicate request while operation is running | Same key, same hash, status `IN_PROGRESS` | Return 409 Conflict or 202 with status URL per API contract |
+| Key reused with different payload | Same key, different hash | Return 422 and do not execute |
 
-Một Internet-Draft của IETF về `Idempotency-Key` hiện mô tả cách xử lý tương tự: request trùng đã hoàn tất nhận kết quả nhất quán, request đồng thời nhận conflict, còn key bị dùng với payload khác nhận 422. Đây là Internet-Draft đang phát triển, không phải RFC đã được công bố; hãy xem hợp đồng API của chính ứng dụng là nguồn quy định cuối cùng.
+An IETF Internet-Draft on `Idempotency-Key` currently describes similar handling: completed duplicates receive a consistent result, concurrent requests receive conflict, and key reuse with a different payload receives 422. This is a developing Internet-Draft rather than a published RFC; treat your application's own API contract as the final specification.
 
-## Tách transaction ngắn và công việc bên ngoài
+## Separating Short Transactions from External Work
 
-Một transaction database không thể bảo đảm atomicity với HTTP API, hệ thống thanh toán hoặc broker nếu không có giao thức phân tán tương ứng. Ví dụ:
+A database transaction cannot guarantee atomicity across HTTP APIs, payment systems, or brokers without an appropriate distributed protocol. For example:
 
-1. Database ghi idempotency record.
-2. Ứng dụng gọi payment provider.
-3. Provider tạo refund thành công.
-4. Ứng dụng bị crash trước khi cập nhật record thành SUCCEEDED.
+1. Database records the idempotency record.
+2. Application calls the payment provider.
+3. Provider creates the refund successfully.
+4. Application crashes before updating the record to `SUCCEEDED`.
 
-Khi request retry, record có thể vẫn ở `IN_PROGRESS` hoặc `UNKNOWN`. Nếu ứng dụng gọi provider lần nữa với một key mới, refund có thể bị tạo trùng.
+When the request retries, the record may remain `IN_PROGRESS` or `UNKNOWN`. If the application calls the provider again with a new key, a duplicate refund may be created.
 
-Có hai cơ chế cần phối hợp:
+Two mechanisms need to work together:
 
-- Gửi cùng operation key làm idempotency key cho provider nếu provider hỗ trợ.
-- Lưu ý định phát lệnh và dữ liệu nghiệp vụ trong một transaction, sau đó dùng outbox worker gửi lệnh ra ngoài.
+- Send the same operation key as the provider's idempotency key if the provider supports it.
+- Persist the dispatch intent and business data inside one transaction, then use an outbox worker to send the command externally.
 
-### Transactional outbox
+### Transactional Outbox
 
-Trong transaction database:
+Inside the database transaction:
 
-- Tạo bản ghi nghiệp vụ hoặc operation.
-- Lưu idempotency record.
-- Thêm outbox event có event ID ổn định.
-- Commit tất cả cùng nhau.
+- Create the business or operation record.
+- Save the idempotency record.
+- Insert an outbox event with a stable event ID.
+- Commit everything together.
 
-Worker đọc outbox và gửi lệnh đến provider. Nếu worker gửi thành công nhưng crash trước khi đánh dấu event đã xử lý, worker có thể gửi lại. Khi đó provider cần nhận cùng idempotency key hoặc consumer phải có bảng dedupe riêng.
+A worker reads the outbox and sends the command to the provider. If the worker sends successfully but crashes before marking the event processed, the worker may resend. In that case, the provider must receive the same idempotency key, or the consumer must maintain its own deduplication table.
 
 ~~~mermaid
 flowchart TD
-    A[Nhận command + key] --> B[Transaction DB]
+    A[Receive command + key] --> B[DB Transaction]
     B --> C[Insert idempotency record]
-    B --> D[Update nghiệp vụ]
+    B --> D[Update business data]
     B --> E[Insert outbox event]
     C --> F[Commit]
     D --> F
     E --> F
     F --> G[Outbox worker]
-    G --> H[Gọi provider với cùng operation key]
-    H --> I[Provider dedupe]
-    I --> J[Worker lưu kết quả]
+    G --> H[Call provider with same operation key]
+    H --> I[Provider deduplicates]
+    I --> J[Worker saves result]
 ~~~
 
-Outbox bảo đảm ý định gửi message được lưu cùng transaction nghiệp vụ. Nó không tự bảo đảm provider chỉ thực hiện một lần. Consumer và provider vẫn cần idempotency hoặc cơ chế đối soát để xử lý giao nhận lặp.
+The outbox guarantees that the intent to send a message is persisted atomically with the business transaction. It does not by itself guarantee the provider executes only once. Consumers and providers still need idempotency or reconciliation mechanisms to handle redelivery.
 
-## Dùng cùng key khi gọi hệ thống bên ngoài
+## Using the Same Key When Calling External Systems
 
-Nếu downstream hỗ trợ idempotency key, truyền operation ID ổn định của ứng dụng:
+If downstream supports an idempotency key, pass the application's stable operation ID:
 
 ~~~java
 PaymentProviderResult result = paymentClient.createRefund(
@@ -570,23 +570,23 @@ PaymentProviderResult result = paymentClient.createRefund(
 );
 ~~~
 
-Mỗi lần worker retry cùng một refund phải gửi cùng key. Không tạo UUID mới mỗi attempt. Nếu provider có thời gian lưu key riêng, retention của ứng dụng phải được thiết kế phù hợp với cửa sổ retry và đối soát của provider.
+Every worker retry for the same refund must send the exact same key. Never generate a new UUID per attempt. If the provider has its own key retention period, design the application's retention to align with the provider's retry and reconciliation window.
 
-Nếu downstream không hỗ trợ idempotency, timeout sau khi gửi request tạo ra trạng thái không xác định. Ứng dụng cần:
+If downstream does not support idempotency, a timeout after sending the request produces an unknown state. The application needs to:
 
-- Tra cứu giao dịch bằng merchant reference hoặc operation ID.
-- Đối soát trước khi gửi lại.
-- Lưu `UNKNOWN` hoặc `RECONCILIATION_REQUIRED`.
-- Chuyển trường hợp không thể xác minh sang xử lý thủ công.
-- Không khẳng định timeout đồng nghĩa provider chưa thực hiện thao tác.
+- Look up the transaction using a merchant reference or operation ID.
+- Reconcile before resending.
+- Record `UNKNOWN` or `RECONCILIATION_REQUIRED`.
+- Route unverifiable cases to manual handling.
+- Never assume a timeout means the provider did not execute the operation.
 
-Không có một transaction local nào có thể tự rollback side effect đã được hệ thống bên ngoài commit.
+No local transaction can automatically roll back a side effect already committed by an external system.
 
-## Kết hợp idempotency với Spring AI tool execution
+## Combining Idempotency with Spring AI Tool Execution
 
-Tool callback là điểm vào của nghiệp vụ, nhưng idempotency nên nằm ở application service hoặc domain service để mọi đường gọi đều được bảo vệ. Không chỉ kiểm tra key trong method `@Tool` rồi để REST endpoint hoặc message consumer gọi service mà không có cùng cơ chế.
+The tool callback is an entry point into business logic, but idempotency belongs in the application service or domain service so every caller path is protected. Do not check the key only inside the `@Tool` method while allowing REST endpoints or message consumers to call the service without the same safeguard.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Component
@@ -598,10 +598,10 @@ public class RefundTools {
         this.refundService = refundService;
     }
 
-    @Tool(description = "Tạo yêu cầu hoàn tiền cho thanh toán")
+    @Tool(description = "Create a refund request for a payment")
     public RefundResult createRefund(
-            @ToolParam(description = "Mã thanh toán") String paymentId,
-            @ToolParam(description = "Số tiền hoàn") BigDecimal amount,
+            @ToolParam(description = "Payment ID") String paymentId,
+            @ToolParam(description = "Refund amount") BigDecimal amount,
             ToolContext toolContext) {
 
         Map<String, Object> context = toolContext.getContext();
@@ -620,7 +620,7 @@ public class RefundTools {
 }
 ~~~
 
-Service kiểm tra quyền trước khi replay hoặc tạo mới:
+The service checks permissions before replaying or creating a new record:
 
 ~~~java
 @Transactional
@@ -645,67 +645,67 @@ public RefundResult createRefund(
 }
 ~~~
 
-Ví dụ này cho thấy callback chỉ chuyển dữ liệu và context đến service. `idempotentRefundProcessor` chịu trách nhiệm fingerprint, unique claim, transaction và replay. Việc kiểm tra quyền được thực hiện cả khi key đã tồn tại, để người dùng không thể dùng key cũ để đọc lại response của người khác.
+This example shows the callback merely forwarding data and context to the service. `idempotentRefundProcessor` handles fingerprinting, unique claim, transactions, and replay. Authorization is checked even when the key already exists so a user cannot use an old key to read someone else's response.
 
-Nếu model gọi lại tool với cùng operation ID, service nhận ra cùng ý định. Nếu người dùng bắt đầu một yêu cầu hoàn tiền mới, application layer phải cấp operation ID mới. Không dùng conversation ID hoặc tool call ID thay cho operation ID nghiệp vụ.
+If the model invokes the tool again with the same operation ID, the service recognizes the same intent. If the user starts a new refund request, the application layer must issue a new operation ID. Never substitute conversation ID or tool call ID for a business operation ID.
 
-## TTL và vòng đời của key
+## TTL and Key Lifecycle
 
-Idempotency record không nhất thiết phải lưu vĩnh viễn, nhưng xóa quá sớm có thể cho phép request retry cũ tạo side effect lần nữa.
+Idempotency records do not necessarily need to live forever, but deleting them too early can allow delayed retries to trigger the side effect again.
 
-Retention nên bao phủ:
+Retention should cover:
 
-- Thời gian client có thể retry.
-- Thời gian gateway, queue và worker có thể giao lại.
-- Retry window của provider bên ngoài.
-- Thời gian cần để đối soát và xử lý khiếu nại.
-- Yêu cầu lưu trữ của nghiệp vụ hoặc kiểm toán.
+- How long clients may retry.
+- How long gateways, queues, and workers may redeliver.
+- The external provider's retry window.
+- Time needed for reconciliation and dispute handling.
+- Business or audit retention requirements.
 
-Ví dụ một API hoàn tiền có thể giữ key ít nhất trong toàn bộ cửa sổ retry và đối soát đã công bố. Một thao tác thanh toán có rủi ro cao có thể cần giữ operation ledger lâu hơn thời gian cache response.
+For instance, a refund API might retain keys for at least its full published retry and reconciliation window. High-risk payment operations may need to keep an operation ledger longer than response cache retention.
 
-Quy tắc dọn dẹp:
+Cleanup rules:
 
-- Không xóa record `IN_PROGRESS` khi worker còn có thể đang chạy.
-- Không xóa record `UNKNOWN` trước khi đối soát.
-- Chỉ dọn record terminal đã qua thời hạn retention.
-- Có thể giữ tombstone gồm scope, key hash, fingerprint và resource ID sau khi xóa response chi tiết.
-- Công bố rõ key hết hạn có thể được xem là thao tác mới hay bị từ chối.
+- Never delete `IN_PROGRESS` records while a worker might still be running.
+- Never delete `UNKNOWN` records prior to reconciliation.
+- Purge only terminal records past their retention window.
+- Consider keeping a tombstone with scope, key hash, fingerprint, and resource ID after purging detailed responses.
+- Document clearly whether expired keys are treated as new operations or rejected.
 
-Nếu key hết hạn và record bị xóa, server có thể không còn nhận ra retry cũ. TTL là một phần của hợp đồng idempotency, không chỉ là công việc dọn cache.
+Once a key expires and its record is deleted, the server can no longer recognize delayed retries. TTL is part of the idempotency contract, not merely cache housekeeping.
 
-## Bảo mật và quyền truy cập
+## Security and Access Control
 
-Idempotency store có thể chứa kết quả thanh toán, refund hoặc thông tin cá nhân. Cần kiểm soát:
+An idempotency store may contain payment results, refunds, or personal data. Enforce:
 
-- Key có định dạng và giới hạn độ dài cố định.
-- Dùng UUID hoặc giá trị ngẫu nhiên đủ entropy; không dùng số tăng tuần tự dễ đoán.
-- Scope unique bao gồm tenant hoặc principal phù hợp.
-- Không cho phép đoán key để lấy response của người khác.
-- Xác thực và authorization trước khi replay.
-- Không ghi raw key, access token hoặc payload nhạy cảm vào log nếu không cần.
-- Lưu fingerprint hoặc HMAC thay vì bản sao payload đầy đủ khi phù hợp.
-- Phân quyền truy cập bảng idempotency và đặt retention theo chính sách dữ liệu.
+- Fixed key format and length limits.
+- High-entropy UUIDs or secure random values; never predictable sequential numbers.
+- Unique scope including the appropriate tenant or principal.
+- No guessing keys to retrieve another user's response.
+- Authentication and authorization before replay.
+- Avoid logging raw keys, access tokens, or sensitive payloads unnecessarily.
+- Store fingerprints or HMACs rather than full payload copies where appropriate.
+- Restrict access to the idempotency table and align retention with data policies.
 
-Key chỉ là khóa nhận diện thao tác, không thay thế xác thực. Nếu dùng header `Idempotency-Key`, hãy kiểm tra format trước khi đưa vào SQL và luôn bind parameter, không nối chuỗi vào câu lệnh.
+A key is only an operation identifier, not a replacement for authentication. If accepting an `Idempotency-Key` header, validate its format before touching SQL and always bind parameters rather than concatenating strings into queries.
 
-## Kiểm thử idempotency
+## Testing Idempotency
 
-Unit test cho một lần retry thành công chưa đủ. Cần kiểm tra nhiều request đồng thời và các tình huống không chắc chắn.
+A unit test for one successful retry is not enough. You must test concurrent requests and uncertain outcomes.
 
-| Trường hợp | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Lần đầu với key mới | Thực hiện nghiệp vụ một lần và lưu kết quả |
-| Gửi lại cùng key, cùng payload sau khi hoàn tất | Replay kết quả, không gọi service nghiệp vụ lần hai |
-| Cùng key nhưng payload khác | Từ chối, không thực hiện side effect |
-| Hai request đồng thời cùng key | Chỉ một request giành quyền thực thi |
-| Request thứ hai đến khi thao tác còn chạy | Nhận trạng thái in-progress/conflict theo hợp đồng |
-| Transaction đầu rollback | Request sau có thể giành key và xử lý |
-| Timeout sau side effect bên ngoài | Chuyển sang đối soát hoặc dùng cùng downstream key |
-| Key đã hết hạn | Hành vi đúng theo retention policy |
-| User khác hoặc tenant khác dùng key cũ | Không thể đọc response trái quyền |
-| Worker nhận outbox event lặp | Side effect downstream vẫn được dedupe |
+| First attempt with new key | Executes business logic once and stores result |
+| Resend same key, same payload after completion | Replays result; business service not called a second time |
+| Same key with different payload | Rejects; no side effects performed |
+| Two concurrent requests with same key | Only one request claims execution |
+| Second request arrives while operation is running | Receives in-progress/conflict status per contract |
+| First transaction rolls back | Subsequent request can claim key and process |
+| Timeout after external side effect | Moves to reconciliation or reuses same downstream key |
+| Expired key | Behaves according to retention policy |
+| Different user or tenant uses old key | Cannot read response without authorization |
+| Worker receives duplicate outbox event | Downstream side effect remains deduplicated |
 
-Ví dụ kiểm thử cùng key không tạo refund lần hai:
+Example test verifying the same key does not create a second refund:
 
 ~~~java
 @Test
@@ -734,21 +734,21 @@ void retryWithSameKeyShouldReplayStoredResult() {
 }
 ~~~
 
-Test này giả định repository idempotency và refund repository dùng cùng transaction manager/database. Test tích hợp nên dùng database thật hoặc Testcontainers để xác minh unique constraint và transaction behavior, không chỉ mock repository.
+This test assumes the idempotency repository and refund repository share the same transaction manager/database. Integration tests should use a real database or Testcontainers to verify unique constraint and transaction behavior rather than mocking repositories alone.
 
-### Kiểm thử hai request đồng thời
+### Testing Two Concurrent Requests
 
-Dùng hai thread/barrier để gửi cùng key gần như cùng lúc. Xác minh:
+Use two threads and a barrier to submit the same key nearly simultaneously. Verify:
 
-- Chỉ một lần insert key thành công.
-- Side effect nghiệp vụ chỉ xảy ra một lần.
-- Request còn lại replay kết quả hoặc nhận trạng thái in-progress.
-- Không có hai resource ID được tạo cho cùng operation.
-- Không có deadlock hoặc lock chờ vô hạn.
+- Only one key insert succeeds.
+- The business side effect occurs only once.
+- The other request replays the result or receives an in-progress status.
+- Two resource IDs are never created for the same operation.
+- No deadlock or unbounded lock wait occurs.
 
-Nên kiểm thử trên database production tương đương vì hành vi unique constraint và isolation có thể khác giữa H2 và PostgreSQL.
+Test against a production-equivalent database because unique constraint and isolation behavior can differ between H2 and PostgreSQL.
 
-### Kiểm thử key bị tái sử dụng với payload khác
+### Testing Key Reuse with a Different Payload
 
 ~~~java
 @Test
@@ -770,48 +770,48 @@ void sameKeyWithDifferentPayloadShouldBeRejected() {
 }
 ~~~
 
-Test này bảo đảm key không thể bị tái sử dụng cho một số tiền hoàn khác. Fingerprint phải tính trên những trường ảnh hưởng đến nghiệp vụ.
+This test ensures a key cannot be reused for a different refund amount. The fingerprint must cover all business-affecting fields.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-- **Tạo UUID mới trong mỗi lần retry:** mỗi lần gửi lại bị xem là thao tác mới. Giữ cùng key cho cùng một ý định.
-- **Dùng toolCallId làm idempotency key:** model có thể tạo call ID khác khi thử lại. Dùng operation ID do backend quản lý.
-- **Dùng conversationId làm key duy nhất:** một hội thoại có thể có nhiều hành động hợp lệ. Tạo key theo từng ý định nghiệp vụ.
-- **Chỉ SELECT rồi INSERT:** hai request đồng thời đều có thể thấy key chưa tồn tại. Dùng unique constraint và insert nguyên tử.
-- **Không lưu request fingerprint:** cùng key với payload khác có thể bị replay nhầm kết quả.
-- **Hash JSON thô:** thứ tự field hoặc format số có thể làm cùng payload sinh hash khác. Chuẩn hóa trước khi hash.
-- **Chỉ bảo vệ trong ToolCallback:** các đường gọi REST, job hoặc message khác có thể bỏ qua. Đặt idempotency ở application service.
-- **Replay response trước khi kiểm tra quyền:** có thể làm lộ dữ liệu giữa tenant hoặc user.
-- **Giữ transaction DB trong khi gọi provider lâu:** giữ lock và connection quá lâu, nhưng vẫn không tạo transaction phân tán. Dùng outbox hoặc workflow.
-- **Xóa key đang xử lý:** request retry có thể tạo side effect lần nữa. Không dọn trạng thái chưa terminal.
-- **Cho rằng timeout đồng nghĩa chưa commit:** server hoặc provider có thể đã thực hiện. Đối soát trước khi retry.
-- **Cho rằng idempotency tạo exactly-once tuyệt đối:** hiệu quả phụ thuộc vào store bền vững, phạm vi key, retention và sự hỗ trợ của downstream.
+- **Generating a new UUID on every retry:** every resubmission looks like a new operation. Keep the same key for the same intent.
+- **Using `toolCallId` as the idempotency key:** the model may emit a different call ID on retry. Use a backend-managed operation ID.
+- **Using `conversationId` as the sole key:** a single conversation can have multiple valid actions. Issue a key per business intent.
+- **Using `SELECT` then `INSERT`:** two concurrent requests can both observe the key missing. Use a unique constraint and atomic insert.
+- **Not storing a request fingerprint:** the same key with a different payload can mistakenly replay the wrong result.
+- **Hashing raw JSON:** field ordering or number formatting can produce different hashes for identical payloads. Canonicalize before hashing.
+- **Guarding only inside `ToolCallback`:** REST routes, jobs, or message handlers could bypass it. Enforce idempotency in the application service.
+- **Replaying responses before checking permissions:** can leak data across tenants or users.
+- **Holding a DB transaction open across slow provider calls:** holds locks and connections too long without providing distributed atomicity. Use an outbox or workflow.
+- **Deleting in-progress keys:** retries can re-trigger the side effect. Never purge non-terminal states.
+- **Assuming timeout means uncommitted:** the server or provider may already have executed. Reconcile before retrying.
+- **Assuming idempotency delivers absolute exactly-once:** effectiveness depends on durable storage, key scope, retention, and downstream support.
 
-## Checklist trước khi phát hành
+## Pre-Release Checklist
 
-- [ ] Mỗi thao tác có side effect xác định được operation name và key scope.
-- [ ] Key được tạo một lần cho một ý định và giữ nguyên qua retry.
-- [ ] Key không dựa riêng vào conversation ID hoặc tool call ID.
-- [ ] Scope unique có tenant/principal và operation phù hợp.
-- [ ] Payload được chuẩn hóa trước khi tạo fingerprint.
-- [ ] Cùng key nhưng payload khác bị từ chối.
-- [ ] Database có unique constraint trên composite scope.
-- [ ] Việc giành quyền xử lý dùng insert nguyên tử.
-- [ ] Trạng thái IN_PROGRESS/SUCCEEDED/FAILED_FINAL/UNKNOWN có hành vi rõ.
-- [ ] Kết quả thành công được lưu để replay.
-- [ ] Request trùng vẫn phải qua xác thực và authorization.
-- [ ] Transaction bao trùm idempotency record và side effect local.
-- [ ] External side effect dùng downstream idempotency key hoặc outbox/đối soát.
-- [ ] TTL bao phủ retry window và không xóa record chưa terminal.
-- [ ] Có test duplicate, concurrent request, key mismatch, rollback và timeout.
+- [ ] Every side-effecting operation defines an explicit operation name and key scope.
+- [ ] Keys are generated once per intent and preserved across retries.
+- [ ] Keys do not rely solely on conversation ID or tool call ID.
+- [ ] Unique scope includes the appropriate tenant/principal and operation.
+- [ ] Payloads are canonicalized before computing fingerprints.
+- [ ] Same key with a different payload is rejected.
+- [ ] Database enforces a unique constraint on the composite scope.
+- [ ] Ownership claims use an atomic insert.
+- [ ] `IN_PROGRESS`/`SUCCEEDED`/`FAILED_FINAL`/`UNKNOWN` states have clear behaviors.
+- [ ] Successful results are persisted for replay.
+- [ ] Duplicate requests still pass authentication and authorization.
+- [ ] Transactions wrap the idempotency record and local side effects together.
+- [ ] External side effects use downstream idempotency keys or outbox/reconciliation.
+- [ ] TTL covers the retry window and never deletes non-terminal records.
+- [ ] Tests cover duplicates, concurrent requests, key mismatches, rollbacks, and timeouts.
 
-## Ghi nhớ khi thiết kế
+## Design Takeaways
 
-Idempotency key nhận diện một ý định nghiệp vụ qua nhiều lần gửi. Request fingerprint xác nhận key đó vẫn đi cùng nội dung đã dùng lần đầu. Unique constraint giúp database chỉ cho một request giành quyền xử lý; record trạng thái và kết quả cho phép replay an toàn khi request được gửi lại.
+An idempotency key identifies a business intent across multiple submissions. A request fingerprint confirms the key still corresponds to the payload used originally. A unique constraint lets the database grant processing ownership to only one request; persisted state and results enable safe replay when a request is resubmitted.
 
-Trong Spring AI, operation ID phải do backend quản lý và được truyền đến tool qua context đáng tin cậy. Đặt idempotency ở application service, kiểm tra quyền cả khi replay, và dùng transaction cho side effect trong cùng database. Với dịch vụ bên ngoài, kết hợp downstream idempotency key, outbox và đối soát. Cơ chế này giảm xử lý trùng trong phạm vi key và retention đã định nghĩa; nó không thay thế transaction phân tán hoặc bảo đảm exactly-once tuyệt đối.
+In Spring AI, operation IDs must be managed by the backend and passed to tools via trusted context. Place idempotency in the application service, verify permissions even during replay, and use transactions for side effects within the same database. For external services, combine downstream idempotency keys, outbox patterns, and reconciliation. This mechanism prevents duplicate processing within the defined key scope and retention window; it does not replace distributed transactions or guarantee absolute exactly-once semantics.
 
-## Tài liệu tham khảo
+## References
 
 - [IETF Internet-Draft — The Idempotency-Key HTTP Header Field (draft-ietf-httpapi-idempotency-key-header-09, November 2026)](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/)
 - [PostgreSQL 19 — INSERT and ON CONFLICT](https://www.postgresql.org/docs/19/sql-insert.html)
@@ -820,4 +820,3 @@ Trong Spring AI, operation ID phải do backend quản lý và được truyền
 - [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html)
 - [Spring AI — Tool Calling and ToolContext](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Stripe — Designing robust and predictable APIs with idempotency](https://stripe.com/blog/idempotency)
-

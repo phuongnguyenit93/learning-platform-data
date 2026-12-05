@@ -1,43 +1,43 @@
-# Retry event publication và khả năng quan sát
+# Event Publication Retries and Observability
 
-## 1. Vì sao cần retry và quan sát event publication?
+## 1. Why Are Retries and Observability Needed for Event Publications?
 
-Trong một ứng dụng Spring Modulith, module `orders` có thể hoàn tất transaction đặt hàng và phát `OrderPlaced`. Các module `inventory`, `billing` hoặc `notifications` xử lý sự kiện này sau commit. Khi listener gặp lỗi tạm thời, ví dụ database hết kết nối hoặc một dịch vụ bên ngoài trả HTTP 503, dữ liệu đơn hàng **vẫn đã commit**, nhưng công việc ở module nhận có thể chưa hoàn tất.
+In a Spring Modulith application, the `orders` module can complete an order placement transaction and publish `OrderPlaced`. The `inventory`, `billing`, or `notifications` modules process this event after commit. When a listener encounters a transient failure, such as database connection exhaustion or an external service returning HTTP 503, the order data **remains committed**, yet work in the receiving module may be incomplete.
 
-Nếu chỉ ghi log exception mà không theo dõi lần giao event chưa hoàn tất, hệ thống sẽ có trạng thái nghiệp vụ lệch nhau:
+If you only log the exception without tracking incomplete event deliveries, the system ends up with divergent business state:
 
-- Module `orders` đã xác nhận đơn hàng.
-- Module `inventory` chưa giữ tồn kho.
-- Module `notifications` có thể đã gửi email hoặc chưa gửi.
-- Người vận hành không biết target nào đang chờ, target nào đã lỗi và có nên thử lại hay không.
+- `orders` has confirmed the order.
+- `inventory` has not reserved stock.
+- `notifications` may or may not have sent the email.
+- Operators do not know which targets are pending, which failed, or whether retrying is safe.
 
-**Retry event publication** là việc cố gắng **giao/xử lý lại một publication chưa được xác nhận hoàn tất**, thường theo **từng transactional listener target**. Nó **không có nghĩa gọi lại `OrderService.place(...)`** để sinh một đơn hàng hoặc một event hoàn toàn mới.
+**Event publication retry** means attempting to **redeliver/reprocess a publication not yet confirmed completed**, typically **per transactional listener target**. It **does not mean re-invoking `OrderService.place(...)`** to create a brand-new order or event.
 
-**Khả năng quan sát (observability)** là khả năng trả lời bằng bằng chứng: publication nào được tạo, giao cho listener nào, khi nào bắt đầu, đã hoàn tất chưa, lỗi ở đâu, đã thử lại mấy lần và tác động nghiệp vụ cuối cùng là gì.
+**Observability** is the ability to answer with evidence: which publications were created, which listeners they target, when they started, whether they completed, where they failed, how many times they were retried, and what final business effect occurred.
 
-Chủ đề thuộc chương **Event publication** của học phần **SPRING_MODULITH_VERIFICATION_TESTING**. Mục tiêu là kết hợp kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`, kiểm thử module bằng `@ApplicationModuleTest`, kiểm thử event/database và đặt quality gate trong CI để ngăn hồi quy.
+This topic belongs to the **Event publication** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** module. The goal is to combine architectural boundary verification via `ApplicationModules`, module testing via `@ApplicationModuleTest`, event/database testing, and CI quality gates to prevent regressions.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Can
 
-1. Giải thích vì sao `publishEvent`, publication được lưu và listener completed là ba bước khác nhau.
-2. Phân loại publication đang chờ, đang xử lý, thất bại, đã resubmit và hoàn tất theo khả năng của phiên bản Spring Modulith.
-3. Thiết kế chính sách retry an toàn theo tuổi publication, target, loại lỗi, số lần thử và thời gian chờ.
-4. Dùng các API quan sát và resubmission của Spring Modulith với lưu trữ bền vững.
-5. Thiết kế **idempotent consumer** để retry không nhân đôi dữ liệu nghiệp vụ.
-6. Xây dựng log, metric, trace và cảnh báo theo từng target thay vì chỉ đếm tổng số event.
-7. Kiểm thử đường lỗi → incomplete → retry → completed, song song với kiến trúc module và tích hợp CI.
+1. Explain why `publishEvent`, persisting a publication, and listener completion are three distinct steps.
+2. Classify pending, processing, failed, resubmitted, and completed publications according to your Spring Modulith version's capabilities.
+3. Design a safe retry policy using publication age, target, error category, attempt count, and timeouts.
+4. Use Spring Modulith's observation and resubmission APIs with durable persistence.
+5. Design **idempotent consumers** so retries never duplicate business data.
+6. Build per-target logs, metrics, traces, and alerts instead of only counting total events.
+7. Test the failure → incomplete → retry → completed path alongside module architecture and CI integration.
 
-## 2. Cần phân biệt ba giai đoạn của một event
+## 2. Distinguish the Three Stages of an Event
 
-`ApplicationEventPublisher.publishEvent(event)` đưa sự kiện vào cơ chế phân phối event của Spring. Với transactional listener, thời điểm callback được gọi phụ thuộc pha transaction; mặc định `@TransactionalEventListener` dùng `AFTER_COMMIT`.
+`ApplicationEventPublisher.publishEvent(event)` submits an event to Spring's event dispatch infrastructure. For transactional listeners, callback timing depends on the transaction phase; `@TransactionalEventListener` defaults to `AFTER_COMMIT`.
 
-| Giai đoạn | Điều xảy ra | Bằng chứng kiểm chứng |
+| Stage | What happens | Verification evidence |
 | --- | --- | --- |
-| **Publish** | Module nguồn gọi `publishEvent` với payload. | `PublishedEvents` trong `@ApplicationModuleTest`. |
-| **Register publication** | Registry ghi lần giao event tới từng transactional listener, trong transaction nguồn nếu cấu hình đúng. | Kho publication và API `EventPublicationRegistry`. |
-| **Process + complete** | Listener đích xử lý thành công, registry ghi nhận hoàn tất. | Side effect, completion status, completion time. |
+| **Publish** | Source module calls `publishEvent` with payload. | `PublishedEvents` in `@ApplicationModuleTest`. |
+| **Register publication** | Registry records delivery to each transactional listener, inside the source transaction when properly configured. | Publication store and `EventPublicationRegistry` API. |
+| **Process + complete** | Target listener succeeds and registry records completion. | Side effects, completion status, completion timestamp. |
 
-Một event nghiệp vụ có thể có nhiều publication:
+One business event can produce multiple publications:
 
 ~~~text
 OrderPlaced(eventId = E-101, orderId = O-42)
@@ -49,9 +49,9 @@ OrderPlaced(eventId = E-101, orderId = O-42)
 +-- Publication P-3 --> analytics.OrderListener         PROCESSING
 ~~~
 
-Ở đây **một lời gọi publish** không đồng nghĩa ba lời gọi publish; có ba **listener target**, nên có ba publication. Việc target tồn kho completed không làm publication gửi email hoặc phân tích dữ liệu tự completed.
+Here, **one publish call** does not mean three publish calls; there are three **target listeners**, so there are three publications. The inventory target completing does not automatically complete the email or analytics publications.
 
-### 2.1. Transaction nguồn và transaction listener
+### 2.1. Source Transaction and Listener Transactions
 
 ~~~mermaid
 sequenceDiagram
@@ -63,94 +63,94 @@ sequenceDiagram
     participant Mail as notifications.Listener
 
     API->>Orders: place(orderId)
-    Orders->>DB: Lưu order trong transaction nguồn
+    Orders->>DB: Persist order in source transaction
     Orders->>Registry: publishEvent(OrderPlaced)
-    Registry->>DB: Ghi publication theo target
-    Orders->>DB: COMMIT nguồn
-    par Từng target xử lý sau commit
-        Registry-->>Stock: Giao event
-        Stock-->>Registry: Thành công → completed
+    Registry->>DB: Persist publications per target
+    Orders->>DB: Source COMMIT
+    par Each target processes after commit
+        Registry-->>Stock: Deliver event
+        Stock-->>Registry: Succeed → completed
     and
-        Registry-->>Mail: Giao event
-        Mail-->>Registry: Ném lỗi → chưa completed
+        Registry-->>Mail: Deliver event
+        Mail-->>Registry: Throw error → incomplete
     end
-    Note over DB,Registry: Order đã commit dù email listener lỗi
+    Note over DB,Registry: Order stays committed even if email listener fails
 ~~~
 
-Nếu transaction nguồn **rollback trước commit**, bản ghi publication lưu trong cùng transaction cũng rollback và `AFTER_COMMIT` listener không được kích hoạt. Nếu nguồn đã commit nhưng listener sau commit thất bại, **không thể đơn giản rollback transaction nguồn đã hoàn tất**.
+If the source transaction **rolls back before commit**, publication records persisted in the same transaction roll back too and `AFTER_COMMIT` listeners are never triggered. If the source commits yet a post-commit listener fails, **you cannot simply roll back the already-completed source transaction**.
 
-Một `@EventListener` thông thường được xử lý đồng bộ trong lúc phát theo cấu hình mặc định. Nó **không mặc nhiên** được registry theo dõi như transactional listener và có thể tạo side effect trước khi transaction nguồn hoàn tất. `@ApplicationModuleListener` của Spring Modulith kết hợp transactional event listener, xử lý bất đồng bộ và transaction mới; vì vậy test phải tính đến thời điểm hoàn thành không đồng bộ.
+A plain `@EventListener` executes synchronously at publish time by default. It is **not automatically** tracked by the registry as a transactional listener and can produce side effects before the source transaction completes. Spring Modulith's `@ApplicationModuleListener` combines transactional event listening, asynchronous execution, and a fresh transaction; therefore, tests must account for asynchronous completion timing.
 
-## 3. Event Publication Registry và các đối tượng cần theo dõi
+## 3. Event Publication Registry and What to Track
 
-Khi có persistence starter và transaction phù hợp, Event Publication Registry theo dõi những lần giao sự kiện tới transactional listener. Những khái niệm quan trọng:
+With a persistence starter and proper transactions, the Event Publication Registry tracks deliveries to transactional listeners. Key components:
 
-| Thành phần | Vai trò | Lưu ý |
+| Component | Role | Notes |
 | --- | --- | --- |
-| `EventPublicationRegistry` | Tra cứu và cập nhật publication ở tầng registry. | Mã nghiệp vụ thông thường không tự đánh dấu completed. |
-| `TargetEventPublication` | Bản ghi publication có event, UUID publication, ngày phát và target identifier. | Mỗi target có bản ghi riêng. |
-| `PublicationTargetIdentifier` | Giá trị định danh listener đích. | Không mặc nhiên là tên module. |
-| `IncompleteEventPublications` | API cho việc resubmit các publication chưa hoàn tất. | Phải chọn tuổi/phạm vi phù hợp, tránh retry mù. |
-| `CompletedEventPublications` | Truy vấn/dọn publication đã completed theo cấu hình. | Có thể không giữ bản ghi khi completion mode là `DELETE`. |
-| `FailedEventPublications` *(phiên bản hỗ trợ)* | Làm việc với publication ở trạng thái `FAILED`. | Đối chiếu API của phiên bản đang dùng. |
+| `EventPublicationRegistry` | Query and update publications at the registry level. | Normal business code does not manually mark completed. |
+| `TargetEventPublication` | Publication record with event, publication UUID, publication date, and target identifier. | Each target has its own record. |
+| `PublicationTargetIdentifier` | Value identifying the destination listener. | Not automatically a module name. |
+| `IncompleteEventPublications` | API for resubmitting incomplete publications. | Must choose appropriate age/filters; avoid blind retries. |
+| `CompletedEventPublications` | Query/purge completed publications per configuration. | May retain no records when completion mode is `DELETE`. |
+| `FailedEventPublications` *(supported versions)* | Work specifically with `FAILED` publications. | Check your exact version's API. |
 
-### 3.1. Incomplete không nhất thiết là lỗi
+### 3.1. Incomplete Does Not Necessarily Mean Error
 
-`findIncompletePublications()` và `findIncompletePublicationsOlderThan(Duration)` giúp tìm publication chưa hoàn tất. Tuy nhiên một bản ghi chưa completed có thể:
+`findIncompletePublications()` and `findIncompletePublicationsOlderThan(Duration)` locate publications that are not completed yet. However, an incomplete record may be:
 
-- Vừa được tạo và **chưa đến lượt xử lý**.
-- Đang **PROCESSING** trên một thread hoặc instance khác.
-- Đã lỗi nhưng chưa được đánh dấu rõ trạng thái trong phiên bản đang sử dụng.
-- Đang chờ một lần **RESUBMIT** hợp lệ.
-- Bị kẹt vì listener đã đổi tên, không còn được đăng ký hoặc deserialize thất bại.
+- Newly created and **waiting for its turn**.
+- Actively **`PROCESSING`** on another thread or instance.
+- Failed, though not yet distinguished by status in the version in use.
+- Awaiting a valid **RESUBMIT**.
+- Stuck because the listener was renamed, is no longer registered, or fails deserialization.
 
-Không được suy ra “cứ incomplete là gọi lại ngay”. Cần một **chính sách đủ điều kiện retry**, gồm tuổi tối thiểu, trạng thái, số lần thử, thông tin lỗi và khả năng có xử lý đồng thời.
+Never infer "incomplete means retry immediately." You need a **retry eligibility policy** covering minimum age, status, attempt count, error details, and potential concurrent processing.
 
-### 3.2. Trạng thái lifecycle khi phiên bản hỗ trợ
+### 3.2. Lifecycle Statuses in Supported Versions
 
-Các bản Spring Modulith có lifecycle chi tiết cung cấp trạng thái như:
+Spring Modulith versions with detailed lifecycles expose statuses such as:
 
-| Trạng thái | Ý nghĩa vận hành | Xử lý thường phù hợp |
+| Status | Operational meaning | Typical handling |
 | --- | --- | --- |
-| `PUBLISHED` | Đã có publication, đang chờ thực thi. | Theo dõi tuổi hàng chờ, không retry ngay. |
-| `PROCESSING` | Listener đã bắt đầu xử lý. | Theo dõi timeout/staleness thay vì giao lại đồng thời. |
-| `COMPLETED` | Listener được ghi nhận hoàn tất thành công. | Đo độ trễ, áp dụng chính sách lưu trữ. |
-| `FAILED` | Listener xử lý thất bại hoặc publication được xác định stale theo cơ chế hỗ trợ. | Phân loại lỗi rồi chọn retry/bỏ qua/can thiệp. |
-| `RESUBMITTED` | Publication đã được gửi lại. | Theo dõi số lần thử và tránh retry chồng. |
-| `ABANDONED` *(phiên bản hỗ trợ)* | Hệ thống quyết định ngừng resubmit. | Báo động/can thiệp; **không coi là xử lý thành công**. |
+| `PUBLISHED` | Publication persisted, awaiting execution. | Monitor queue age; do not retry immediately. |
+| `PROCESSING` | Listener began processing. | Monitor timeouts/staleness rather than redelivering concurrently. |
+| `COMPLETED` | Listener recorded as successfully completed. | Measure latency, apply retention policy. |
+| `FAILED` | Listener failed or publication marked stale by supported mechanism. | Classify error then retry, ignore, or escalate. |
+| `RESUBMITTED` | Publication was resubmitted. | Track attempt counts and prevent overlapping retries. |
+| `ABANDONED` *(supported versions)* | System decided to stop resubmitting. | Alert/intervene; **do not treat as succeeded**. |
 
-Ở các bản Spring Modulith cũ hơn, cách diễn đạt và API có thể chủ yếu xoay quanh **incomplete/completed**; không copy nguyên mã `getStatus()` từ phiên bản mới vào bản cũ. Cần đối chiếu dependency và tài liệu API tương ứng trước khi triển khai.
+In older Spring Modulith versions, terminology and APIs focus mainly on **incomplete/completed**; do not copy `getStatus()` code from newer versions into older projects. Verify dependencies and corresponding API documentation before implementation.
 
-### 3.3. Completion mode ảnh hưởng observability
+### 3.3. Completion Modes Affect Observability
 
-Property `spring.modulith.events.completion-mode` quy định cách lưu publication sau khi listener completed:
+The `spring.modulith.events.completion-mode` property controls how publications are stored once a listener completes:
 
-| Mode | Khi completed | Ảnh hưởng đến metric/test |
+| Mode | On completion | Impact on metrics/tests |
 | --- | --- | --- |
-| `UPDATE` (mặc định) | Giữ bản ghi, cập nhật thời điểm hoàn tất. | Có thể phân tích completed còn lưu; cần purge lịch sử. |
-| `DELETE` | Xóa publication đã completed. | “Không thấy bản ghi” **không tự chứng minh** đã xử lý thành công. |
-| `ARCHIVE` | Chuyển/lưu bản ghi đã hoàn tất vào vùng archive. | Truy vấn lịch sử đúng API/kho archive, quản lý dung lượng. |
+| `UPDATE` (default) | Retains record, updates completion timestamp. | Allows analyzing retained completed records; requires history purging. |
+| `DELETE` | Deletes the completed publication. | "Record not found" **does not prove** processing succeeded. |
+| `ARCHIVE` | Moves/stores completed records in an archive area. | Query history via archive store/API, manage storage capacity. |
 
-Ví dụ:
+Example:
 
 ~~~properties
-# Ví dụ cần giữ dấu hoàn tất để phân tích.
+# Example when keeping completion records for analysis.
 spring.modulith.events.completion-mode=UPDATE
 ~~~
 
-Nếu chuyển sang `DELETE`, dashboard cần ghi metric **tại lúc hoàn tất** hoặc sử dụng nguồn dữ liệu khác; không thể dựa vào bảng chính để đếm mọi publication từng hoàn tất.
+If switching to `DELETE`, dashboards must record metrics **at completion time** or use another data source; you cannot query the primary table to count every publication that ever completed.
 
-## 4. Chuẩn bị persistence và payload cho khả năng retry
+## 4. Preparing Persistence and Payloads for Retryability
 
-Registry chỉ có thể hỗ trợ **khôi phục sau restart** khi publication được lưu bền vững theo cấu hình phù hợp. Ứng dụng cần:
+The registry can only support **post-restart recovery** when publications are durably persisted with proper configuration. The application needs:
 
-1. Một Spring Modulith event registry starter tương ứng với persistence, ví dụ JDBC/JPA.
-2. Database, transaction manager và schema publication.
-3. Event payload có thể serialize và deserialize lại sau khi tiến trình khởi động lại.
-4. Transaction nguồn chứa thao tác nghiệp vụ và lời gọi `publishEvent`.
-5. Transactional listener thuộc phạm vi theo dõi của registry.
+1. A Spring Modulith event registry starter matching its persistence layer, such as JDBC/JPA.
+2. A database, transaction manager, and publication schema.
+3. Event payloads that can serialize and deserialize across process restarts.
+4. A source transaction enclosing business work and the `publishEvent` call.
+5. Transactional listeners within the registry's tracking scope.
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~groovy
 dependencies {
@@ -159,9 +159,9 @@ dependencies {
 }
 ~~~
 
-Đoạn ví dụ giả định dự án đã quản lý phiên bản Spring Modulith bằng BOM/Spring Boot, có JDBC datasource, driver, transaction manager và schema tương ứng. **Chỉ thêm dependency không có nghĩa persistence đã chạy đúng**.
+This snippet assumes Spring Modulith versions are managed via the BOM/Spring Boot, with a JDBC datasource, driver, transaction manager, and matching schema already present. **Adding the dependency alone does not guarantee persistence is working.**
 
-### 4.1. Event đủ ổn định để xử lý lại
+### 4.1. Events Stable Enough to Reprocess
 
 File `orders/events/OrderPlaced.java`:
 
@@ -185,13 +185,13 @@ public record OrderPlaced(
 }
 ~~~
 
-`eventId` là ID nghiệp vụ ổn định cho **lần phát sự kiện**, không phải ID của bản ghi publication. Một `OrderPlaced` được giao lại cho cùng listener vẫn giữ `eventId`. Không sinh `eventId` mới **bên trong listener** hoặc mỗi lần retry, vì như vậy consumer mất khả năng nhận diện sự kiện đã xử lý.
+`eventId` is the stable business identifier for **the event emission**, not the publication record's ID. An `OrderPlaced` redelivered to the same listener keeps the same `eventId`. Never generate a new `eventId` **inside the listener** or on each retry, as that destroys the consumer's ability to recognize already-processed events.
 
-Không chuyển JPA entity, Hibernate proxy, repository hoặc Spring service vào payload. Nếu thay đổi cấu trúc record giữa hai bản deploy, cần kiểm tra khả năng **đọc lại các publication còn tồn** bằng serializer đang cấu hình.
+Do not put JPA entities, Hibernate proxies, repositories, or Spring services into the payload. If changing the record structure between deployments, verify that **existing pending publications remain deserializable** with the configured serializer.
 
-### 4.2. Ranh giới module không phụ thuộc cơ chế retry
+### 4.2. Module Boundaries Stay Independent of Retry Mechanics
 
-Với `ShopApplication` ở `com.example.shop`, hai module `orders` và `inventory`:
+With `ShopApplication` in `com.example.shop`, two modules `orders` and `inventory`:
 
 ~~~text
 com.example.shop
@@ -222,7 +222,7 @@ File `inventory/package-info.java`:
 package com.example.shop.inventory;
 ~~~
 
-Sự kiện được phát từ `orders`:
+Event published from `orders`:
 
 ~~~java
 @Service
@@ -246,9 +246,9 @@ class OrderService {
 }
 ~~~
 
-Đây là đoạn rút gọn nằm trong module `orders`: `OrderEntity`, `OrderRepository` và các import cần được triển khai theo dự án. Event chỉ dùng API công khai, còn các chi tiết persistence nằm bên trong module nguồn.
+This is an abbreviated snippet inside `orders`: `OrderEntity`, `OrderRepository`, and imports must be implemented per project. The event uses only the public API while persistence details stay inside the source module.
 
-Listener ở module `inventory`:
+Listener in the `inventory` module:
 
 ~~~java
 @Component
@@ -267,45 +267,45 @@ class StockListener {
 }
 ~~~
 
-`StockReservationService` là bean nội bộ có nhiệm vụ cập nhật tồn kho một cách idempotent. Annotation `@ApplicationModuleListener` kết hợp xử lý theo transaction, bất đồng bộ và transaction mới. Khi listener ném exception, publication chưa được coi là hoàn tất; nếu được resubmit, cùng event có thể đi qua listener lần nữa.
+`StockReservationService` is an internal bean responsible for updating inventory idempotently. `@ApplicationModuleListener` combines transactional handling, async execution, and a fresh transaction. When the listener throws an exception, the publication is not marked completed; if resubmitted, the same event passes through the listener again.
 
-**Không gọi lại `OrderService.place(orderId)` để retry `StockListener`**: làm vậy có nguy cơ tạo một sự kiện mới hoặc thao tác đặt hàng lần hai. Retry đúng tầng là xử lý lại publication hiện có tới target phù hợp.
+**Never call `OrderService.place(orderId)` again to retry `StockListener`**: doing so risks creating a new event or duplicating the order action. Retrying at the right layer reprocesses the existing publication for the appropriate target.
 
-## 5. Xây dựng chính sách retry thay vì retry mù
+## 5. Designing a Retry Policy Instead of Blind Retries
 
-Một chính sách retry an toàn phải trả lời được năm câu hỏi:
+A safe retry policy must answer five questions:
 
-1. **Retry cái gì?** Publication theo `eventId` và **target**, không phải toàn bộ use case nguồn.
-2. **Retry lúc nào?** Sau một khoảng chờ tối thiểu; cân nhắc trạng thái `PROCESSING` và lỗi stale.
-3. **Retry bao nhiêu lần?** Có giới hạn hoặc cơ chế can thiệp khi lỗi kéo dài.
-4. **Retry bằng cách nào?** Dùng API resubmission phù hợp với phiên bản Spring Modulith; theo dõi kết quả.
-5. **Nếu retry gây trùng side effect thì sao?** Consumer phải idempotent hoặc có idempotency key ở provider ngoài.
+1. **What to retry?** The publication by `eventId` and **target**, not the entire source use case.
+2. **When to retry?** After a minimum wait; account for `PROCESSING` state and staleness rules.
+3. **How many times?** Bounded limits or operational escalation when failures persist.
+4. **How to retry?** Use resubmission APIs matching your Spring Modulith version; monitor outcomes.
+5. **What if retries duplicate side effects?** Consumers must be idempotent or use external provider idempotency keys.
 
-### 5.1. Phân loại lỗi
+### 5.1. Error Classification
 
-| Lỗi | Ví dụ | Hướng xử lý |
+| Error | Example | Handling strategy |
 | --- | --- | --- |
-| **Tạm thời** | Database connection reset, HTTP 503, timeout. | Retry có backoff và giới hạn, quan sát tỷ lệ phục hồi. |
-| **Quá tải** | Downstream rate limit/HTTP 429. | Tôn trọng thời gian chờ phù hợp, giới hạn concurrency. |
-| **Payload không hợp lệ** | Bản ghi cũ không deserialize được, thiếu field bắt buộc. | Sửa serializer/migration; không retry vô hạn cùng payload hỏng. |
-| **Sai quy tắc nghiệp vụ** | SKU không tồn tại, trạng thái không cho giữ hàng. | Can thiệp hoặc quy trình bù trừ; cần phân loại có thể phục hồi không. |
-| **Không rõ side effect đã xảy ra** | Timeout sau khi gọi email provider hoặc thanh toán. | Kiểm tra idempotency key/trạng thái đối tác trước khi gọi lại. |
-| **Target không còn tồn tại** | Listener bị đổi tên hoặc không được nạp sau deploy. | Kiểm tra target identifier/phiên bản và chiến lược migration. |
+| **Transient** | Database connection reset, HTTP 503, timeout. | Retry with backoff and cap; track recovery rate. |
+| **Overload** | Downstream rate limit / HTTP 429. | Respect wait windows, limit concurrency. |
+| **Invalid payload** | Legacy record fails deserialization, missing required field. | Fix serializer/migration; do not infinitely retry broken payloads. |
+| **Business rule error** | Nonexistent SKU, state forbids reservation. | Manual intervention or compensation workflow; classify recoverability. |
+| **Unknown side-effect outcome** | Timeout after calling email provider or payment gateway. | Query partner status / idempotency key before retrying. |
+| **Target no longer exists** | Listener renamed or removed after deploy. | Check target identifier/version and migration plan. |
 
-Một quy tắc minh họa (không phải mặc định của Spring Modulith) cho lỗi tạm thời:
+An illustrative policy (not a Spring Modulith built-in default) for transient errors:
 
 ~~~text
-Lần thử 1: chờ 1 phút
-Lần thử 2: chờ 2 phút
-Lần thử 3: chờ 4 phút
-Lần thử 4: chờ 8 phút
-Các lần sau: giới hạn tối đa 30 phút và thêm jitter
-Vượt ngưỡng/không phục hồi: cảnh báo và chuyển sang xử lý vận hành
+Attempt 1: wait 1 minute
+Attempt 2: wait 2 minutes
+Attempt 3: wait 4 minutes
+Attempt 4: wait 8 minutes
+Subsequent attempts: cap at 30 minutes and add jitter
+Beyond cap / unrecoverable: alert and route to operational handling
 ~~~
 
-Đây là **chính sách ứng dụng tự thiết kế**, không hàm ý `IncompleteEventPublications` tự cung cấp exponential backoff. Với phiên bản hỗ trợ trạng thái và số lần thử, có thể dùng các trường lifecycle để quyết định khi nào đủ điều kiện resubmit.
+This is an **application-designed policy**, not an implication that `IncompleteEventPublications` provides exponential backoff out of the box. In versions exposing status and attempt counts, use lifecycle fields to determine resubmission eligibility.
 
-### 5.2. Truy vấn publication cũ trước khi hành động
+### 5.2. Querying Old Publications Before Acting
 
 ~~~java
 package com.example.shop.operations;
@@ -352,11 +352,11 @@ class PublicationDiagnostics {
 }
 ~~~
 
-Đây là **API chỉ đọc**, hữu ích để chẩn đoán và tạo dashboard. Không trả toàn bộ `p.getEvent()` ra API quản trị công khai, vì payload có thể mang dữ liệu nhạy cảm. Khi cần phân nhóm theo module, hãy ánh xạ **target listener** đến module tương ứng bằng tri thức kiến trúc thay vì tùy tiện đoán chuỗi target là tên module.
+This is a **read-only API**, useful for diagnostics and dashboards. Do not return the full `p.getEvent()` on public admin APIs, as payloads may contain sensitive data. When grouping by module, map **target listeners** to modules using architectural knowledge instead of assuming the target string is a module name.
 
-### 5.3. Resubmit bằng API của Spring Modulith
+### 5.3. Resubmitting via Spring Modulith APIs
 
-Ví dụ một service thao tác recovery **có chủ đích**:
+Example of an **intentional** recovery service:
 
 ~~~java
 package com.example.shop.operations;
@@ -382,46 +382,46 @@ class PublicationRecovery {
 }
 ~~~
 
-Lời gọi này minh họa API cho publication chưa hoàn tất **quá một ngưỡng tuổi**. Không có nghĩa đây là bộ retry hoàn chỉnh:
+This call illustrates the API for incomplete publications **older than an age threshold**. It is not by itself a complete retry engine:
 
-- Cần xem bản Spring Modulith đang dùng và API resubmission/selection thực tế.
-- Một publication “cũ” có thể vẫn đang được xử lý trong một job dài; phải xác định chính sách stale.
-- Trong hệ thống nhiều instance, không để nhiều scheduler resubmit cùng publication không kiểm soát.
-- Cần giới hạn batch, concurrency, số lần thử và theo dõi lỗi từ downstream.
-- Với các phiên bản có `FailedEventPublications` và cấu hình resubmission, có thể chọn riêng publication `FAILED` và dùng các tùy chọn lọc hỗ trợ.
+- Verify your Spring Modulith version and available resubmission/selection APIs.
+- An "old" publication might still be running in a long job; define a staleness policy.
+- In multi-instance deployments, prevent multiple schedulers from resubmitting the same publication uncontrollably.
+- Bound batch sizes, concurrency, attempt counts, and monitor downstream errors.
+- In versions providing `FailedEventPublications` and resubmission options, target `FAILED` publications specifically with supported filter options.
 
-**Không gọi phương thức này trực tiếp sau mỗi request đặt hàng.** Recovery nên thuộc công việc vận hành có giám sát, có thể chạy định kỳ hoặc qua thao tác quản trị được phân quyền.
+**Never call this method directly after every order request.** Recovery belongs in supervised operational jobs running periodically or via authorized admin actions.
 
-### 5.4. Phát lại khi restart
+### 5.4. Republishing on Restart
 
-Spring Modulith có tùy chọn:
+Spring Modulith offers the option:
 
 ~~~properties
 spring.modulith.events.republish-outstanding-events-on-restart=true
 ~~~
 
-Nó có thể được dùng để xử lý lại các publication còn tồn khi ứng dụng khởi động. Không bật một cách máy móc trong triển khai nhiều replica: instance vừa restart có thể nhìn thấy publication vẫn đang được instance khác xử lý, khiến side effect trùng. Cần kiểm tra chính sách recovery, vòng đời trạng thái và thiết kế idempotency trước khi bật.
+It can reprocess outstanding publications when the application starts. Never enable this blindly in multi-replica deployments: a newly started instance can observe publications still actively running on another instance, causing duplicate side effects. Review recovery policies, status lifecycles, and idempotency design before enabling it.
 
-**Restart không phải phương án duy nhất:** một publication lỗi trong hệ thống chạy liên tục vẫn cần được phát hiện, cảnh báo và xử lý mà không đòi hỏi restart ứng dụng.
+**Restart is not the only path:** a failed publication in a continuously running system still needs detection, alerting, and recovery without requiring an application restart.
 
-## 6. Idempotency là điều kiện bắt buộc để retry an toàn
+## 6. Idempotency Is Mandatory for Safe Retries
 
-Một tình huống nguy hiểm:
+A dangerous scenario:
 
-1. Listener gửi email thành công.
-2. Tiến trình dừng trước khi registry kịp ghi nhận publication completed.
-3. Registry vẫn thấy publication chưa hoàn tất.
-4. Recovery giao lại event; listener gửi thêm email.
+1. The listener sends the email successfully.
+2. The process stops before the registry marks the publication completed.
+3. The registry still sees an incomplete publication.
+4. Recovery redelivers the event; the listener sends another email.
 
-Do đó, registry hỗ trợ **at-least-once style recovery** cho những publication còn tồn nhưng **không tự bảo đảm exactly-once side effect**. Cần thiết kế consumer lặp an toàn.
+Thus, the registry provides **at-least-once style recovery** for remaining publications, yet **does not guarantee exactly-once side effects**. Consumers must be designed to handle redelivery safely.
 
-### 6.1. Sử dụng event ID ổn định
+### 6.1. Using a Stable Event ID
 
-`OrderPlaced` cần có một `eventId` ổn định từ lúc được phát. Các lần retry publication không sinh `eventId` mới. Nếu mỗi lần retry dùng ID mới, cơ chế chống trùng dựa vào ID sẽ không hoạt động.
+`OrderPlaced` needs a stable `eventId` assigned at publication time. Publication retries must not generate a new `eventId`. If every retry used a new ID, ID-based deduplication would fail.
 
-### 6.2. Ghi dữ liệu và marker trong cùng transaction
+### 6.2. Persisting Data and Markers in the Same Transaction
 
-Ví dụ phần xử lý ở `inventory`:
+Example handler in `inventory`:
 
 ~~~java
 @Service
@@ -448,13 +448,13 @@ class StockReservationService {
 }
 ~~~
 
-Đây là mẫu rút gọn: `ProcessedEvent` có khóa chính `eventId`, còn `StockReservation` và các repository cần được định nghĩa. Hai thao tác phải thuộc **cùng transaction** để khi một thao tác lỗi, transaction không để lại trạng thái nửa vời.
+This is an abbreviated pattern: `ProcessedEvent` has `eventId` as primary key, and `StockReservation` plus repositories must be defined. Both writes must share **the same transaction** so if either fails, no partial state remains.
 
-**Cạnh tranh:** kiểm tra `existsById` một mình không chống được hai transaction đồng thời đều thấy `false`. Cần unique constraint (khóa chính `eventId`), xử lý lỗi ràng buộc và đảm bảo transaction rollback đúng; có thể dùng update có điều kiện hoặc lock tùy bài toán.
+**Concurrency:** checking `existsById` alone does not prevent two concurrent transactions from both seeing `false`. Require a unique constraint (the `eventId` primary key), handle constraint errors, and ensure clean rollback; conditional updates or locks may also be used as needed.
 
-Với side effect ngoài database như email, HTTP call hoặc charge, một transaction JPA **không rollback được lời gọi ngoài**. Ưu tiên idempotency key do đối tác hỗ trợ hoặc mô hình outbox/dispatcher phù hợp với mức độ bảo đảm nghiệp vụ.
+For non-database side effects such as emails, HTTP calls, or payment charges, a JPA transaction **cannot roll back external calls**. Prefer partner-supported idempotency keys or an outbox/dispatcher model suited to your consistency requirements.
 
-### 6.3. Đừng nuốt exception của listener
+### 6.3. Never Swallow Listener Exceptions
 
 ~~~java
 @ApplicationModuleListener
@@ -463,42 +463,42 @@ void on(OrderPlaced event) {
         reservations.reserveOnce(event);
     } catch (Exception ex) {
         log.warn("Reservation failed", ex);
-        // Sai nếu trả về bình thường rồi kỳ vọng registry tự retry.
+        // Wrong if returning normally while expecting the registry to retry.
     }
 }
 ~~~
 
-Nếu listener bắt lỗi rồi trả về bình thường, hạ tầng có thể coi invocation thành công và đánh dấu publication completed. Hãy để lỗi cần retry được phản ánh theo chính sách; lỗi vĩnh viễn cần được phân loại và can thiệp có chủ đích, không giấu trong một khối `catch`.
+If a listener catches an error and returns normally, infrastructure may consider the invocation successful and mark the publication completed. Let retryable errors surface per policy; permanent errors should be classified and escalated deliberately rather than hidden inside a `catch` block.
 
-## 7. Khả năng quan sát: từ một exception đến câu trả lời vận hành
+## 7. Observability: From an Exception to Operational Answers
 
-Một hệ thống có observability tốt cần trả lời:
+A well-observed system can answer:
 
-1. Event và target nào đang bị tồn đọng?
-2. Tồn đọng bao lâu so với SLA nghiệp vụ?
-3. Có bao nhiêu publication đang `PROCESSING`, `FAILED` hoặc `RESUBMITTED`?
-4. Publication nào đã được retry, retry bao nhiêu lần và kết quả lần mới?
-5. Side effect ở database hoặc dịch vụ ngoài có thành công không?
-6. Có lỗi tăng bất thường sau khi deploy một phiên bản mới không?
+1. Which events and targets are currently backlogged?
+2. How old is the backlog relative to business SLAs?
+3. How many publications are `PROCESSING`, `FAILED`, or `RESUBMITTED`?
+4. Which publications were retried, how many times, and with what outcome?
+5. Did side effects in the database or external services succeed?
+6. Did failures spike unexpectedly after a new deployment?
 
-### 7.1. Metric/SLI nên đo
+### 7.1. Metrics/SLIs Worth Measuring
 
-| Metric hoặc SLI | Cách diễn giải | Lưu ý |
+| Metric or SLI | Interpretation | Notes |
 | --- | --- | --- |
-| **Incomplete publication count theo target** | Backlog của từng consumer. | Tăng đột biến có thể là lỗi downstream hoặc lượng event tăng. |
-| **Oldest incomplete age** | Publication tồn đọng lâu nhất. | So sánh với SLA; tránh coi mọi incomplete là lỗi. |
-| **Completion latency** | Khoảng từ `publicationDate` tới `completionDate`. | Với mode `DELETE`, cần ghi metric khi hoàn tất. |
-| **Retry attempts / resubmission rate** | Tần suất thử lại theo target. | Tăng cao mà completion không tăng là dấu hiệu retry storm. |
-| **Failure rate theo loại lỗi** | Lỗi network/database/payload/nghiệp vụ. | Phân loại để chọn backoff hoặc xử lý vĩnh viễn. |
-| **Recovery success rate** | Tỷ lệ publication failed được xử lý thành công sau retry. | Cần định nghĩa cửa sổ đo và tập mẫu rõ ràng. |
-| **Abandoned count (nếu hỗ trợ)** | Publication đã ngừng tự retry. | Cần cảnh báo hoặc quy trình can thiệp. |
-| **Business convergence** | Đơn hàng đã commit nhưng inventory chưa giữ hàng quá ngưỡng. | Đo hệ quả nghiệp vụ, không chỉ tình trạng hạ tầng. |
+| **Incomplete publication count per target** | Backlog per consumer. | Sudden growth can indicate downstream failure or event spikes. |
+| **Oldest incomplete age** | Oldest lingering publication. | Compare against SLAs; avoid treating every incomplete item as an error. |
+| **Completion latency** | Duration from `publicationDate` to `completionDate`. | Under `DELETE` mode, record metrics at completion time. |
+| **Retry attempts / resubmission rate** | Retry frequency per target. | Rising retries without completions signals a retry storm. |
+| **Failure rate by error type** | Network/database/payload/business errors. | Categorize to choose backoff vs. permanent handling. |
+| **Recovery success rate** | Share of failed publications succeeding after retry. | Requires a clear measurement window and sample definition. |
+| **Abandoned count (if supported)** | Publications stopped from automatic retries. | Needs alerts or manual intervention workflows. |
+| **Business convergence** | Committed orders lacking inventory reservation beyond threshold. | Measures business impact, not just infrastructure health. |
 
-Không dùng mỗi metric “số event được publish” để kết luận độ tin cậy. Một luồng phát rất nhiều event có thể tạo backlog mà các consumer không xử lý kịp.
+Never rely solely on an "events published" metric to judge reliability. High publish rates can create backlogs that consumers are failing to drain.
 
-### 7.2. Ví dụ xuất gauge bằng Micrometer
+### 7.2. Example: Exposing Gauges with Micrometer
 
-Đây là ví dụ đơn giản cho môi trường nhỏ hoặc test. Nó **đọc toàn bộ incomplete publications** nên có thể tốn chi phí trong hệ thống lớn; production cần giới hạn kết quả hoặc truy vấn aggregate được tối ưu:
+This is a simple example for small environments or tests. It **reads all incomplete publications**, which can be expensive in large systems; production setups should limit results or use optimized aggregate queries:
 
 ~~~java
 package com.example.shop.operations;
@@ -548,20 +548,20 @@ class PublicationMetrics {
 }
 ~~~
 
-Cần có dependency Micrometer và bật scheduling (ví dụ `@EnableScheduling`) trong ứng dụng. Gauge chỉ phản ánh **snapshot gần nhất**, không lưu lịch sử publication. Trong hệ thống lớn, không poll toàn bộ payload mỗi phút: nên truy vấn `COUNT` và `MIN(publication_date)` qua storage phù hợp hoặc dùng cơ chế instrumentation ít tốn tài nguyên hơn.
+Requires Micrometer dependencies and scheduling enabled (e.g., `@EnableScheduling`). Gauges reflect only the **latest snapshot**, not publication history. In large systems, do not load full payloads every minute: query `COUNT` and `MIN(publication_date)` directly via the store or use lightweight instrumentation.
 
-Nếu dashboard cần **theo target**, cần aggregate thêm nhóm target. Đừng đưa `eventId`, `orderId` hoặc publication ID làm **label của metric** vì cardinality sẽ tăng liên tục; chúng phù hợp với log/trace có phân quyền hơn.
+If dashboards need **per-target** breakdowns, aggregate by target group. Never put `eventId`, `orderId`, or publication IDs as **metric labels** because cardinality grows unboundedly; those belong in authorized logs and traces.
 
-### 7.3. Structured logging: đủ điều tra mà không lộ payload
+### 7.3. Structured Logging: Enough Detail to Debug Without Leaking Payloads
 
-Khi ghi log một publication chưa hoàn tất, tối thiểu nên có:
+When logging an incomplete publication, include at least:
 
 - `publicationId`, `eventType`, `targetIdentifier`.
-- `eventId` hoặc correlation ID nếu payload cung cấp.
-- `publishedAt`, tuổi publication, trạng thái, số lần thử (nếu có).
-- Nhóm lỗi và mã lỗi, **không in toàn bộ event payload** hoặc thông tin cá nhân.
+- `eventId` or correlation ID if supplied by the payload.
+- `publishedAt`, publication age, status, attempt count (if available).
+- Error category and error code, **without printing the full event payload** or personal data.
 
-Ví dụ một log message:
+Example log entry:
 
 ~~~text
 WARN publication_incomplete
@@ -573,63 +573,63 @@ WARN publication_incomplete
      errorCategory=DATABASE_TIMEOUT
 ~~~
 
-Số liệu chỉ minh họa, không phải kết quả của hệ thống đang chạy. Trước khi xuất log, phải phân quyền, làm sạch dữ liệu nhạy cảm và thống nhất retention. Tên listener/target có thể thay đổi sau deploy; nên lưu đủ thông tin version để đối chiếu.
+These numbers are purely illustrative, not output from a live system. Before emitting logs, enforce access controls, sanitize sensitive data, and align retention policies. Target/listener names can change across deployments, so include version context for correlation.
 
-### 7.4. Distributed tracing cho listener async
+### 7.4. Distributed Tracing for Async Listeners
 
-Một event có thể được xử lý trên thread khác hoặc sau khi ứng dụng restart. MDC/thread-local context của request nguồn **không tự động đảm bảo tồn tại** trong listener async hoặc đợt resubmit. Muốn trace liên kết được:
+An event may be processed on another thread or after an application restart. MDC/thread-local context from the originating request **is not guaranteed to survive** into async listeners or resubmissions. To preserve linked traces:
 
-1. Đưa correlation ID/tracing context cần thiết vào metadata hoặc event contract theo chính sách bảo mật.
-2. Cấu hình context propagation cho executor khi phù hợp.
-3. Tạo observation/span riêng cho lần xử lý listener, ghi target, kết quả, thời gian, số lần thử.
-4. Với replay sau restart, dùng span mới và liên kết theo event/correlation ID; không giả định span gốc còn đang mở.
-5. Tránh đưa dữ liệu nghiệp vụ nhạy cảm thành trace attribute.
+1. Include necessary correlation IDs/tracing metadata in metadata or the event contract per security policy.
+2. Configure context propagation on executors when appropriate.
+3. Create dedicated observations/spans for each listener execution, tagging target, outcome, duration, and attempt count.
+4. For replays after restart, start a new span and link via event/correlation ID; do not assume the original span is still open.
+5. Avoid attaching sensitive business data as trace attributes.
 
-Một trace hữu ích không chỉ cho biết `orders` đã gọi publisher, mà còn thể hiện `inventory` xử lý lần 1 lỗi, publication được resubmit và lần 2 thành công.
+A useful trace shows not only that `orders` called the publisher, but also that `inventory` failed attempt 1, the publication was resubmitted, and attempt 2 succeeded.
 
-### 7.5. Cảnh báo theo SLA, không cảnh báo theo mọi incomplete
+### 7.5. Alert on SLAs, Not Every Incomplete Record
 
-Ví dụ chính sách vận hành (phải điều chỉnh theo ứng dụng):
+Example operational policy (must be tuned per application):
 
-| Điều kiện | Mức độ | Hành động |
+| Condition | Severity | Action |
 | --- | --- | --- |
-| Publication `inventory` chưa complete quá 5 phút | Warning | Kiểm tra queue/backlog và dependency. |
-| Lỗi `DATABASE_TIMEOUT` tăng đột biến | Warning/Critical tùy ngưỡng | Kiểm tra database, rate limit retry. |
-| Backlog tăng liên tục 15 phút | Critical nếu ảnh hưởng SLA | Tạm dừng retry hàng loạt, điều tra bottleneck. |
-| Một event bị retry nhiều lần mà không tiến triển | Critical | Chặn retry vô hạn, can thiệp/migration. |
-| Lỗi deserialize sau deploy | Critical | Kiểm tra tương thích payload, rollback/migrate có kiểm soát. |
+| `inventory` publication incomplete > 5 minutes | Warning | Inspect queue/backlog and downstream dependencies. |
+| `DATABASE_TIMEOUT` error spike | Warning/Critical by threshold | Inspect database health, throttle retries. |
+| Backlog growing continuously for 15 minutes | Critical if SLA impacted | Pause bulk retries, investigate bottleneck. |
+| Single event retried repeatedly with no progress | Critical | Stop infinite retries, intervene/migrate. |
+| Deserialization errors after deploy | Critical | Check payload compatibility, perform controlled rollback/migration. |
 
-Các ngưỡng trên là **ví dụ thiết kế**, không phải mức mặc định do Spring Modulith cung cấp.
+These thresholds are **design examples**, not defaults provided by Spring Modulith.
 
-## 8. Nhiều instance: retry có thể tạo cạnh tranh
+## 8. Multiple Instances: Retries Can Create Contention
 
-Trong deployment có nhiều replica, instance A có thể đang xử lý `P-42`, còn instance B đọc thấy `P-42` là incomplete. Nếu B resubmit ngay, hai listener invocation có thể chạy đồng thời.
+In multi-replica deployments, instance A might be processing `P-42` while instance B reads `P-42` as incomplete. If B resubmits immediately, two listener invocations can execute concurrently.
 
 ~~~mermaid
 flowchart TD
-    A["Publication P-42 chưa completed"] --> B{"Có invocation đang chạy?"}
-    B -->|"Có/không chắc"| C["Không resubmit mù; kiểm tra stale/age"]
-    B -->|"Không, đủ điều kiện"| D["Chọn publication để recovery"]
-    D --> E["Giới hạn batch / concurrency"]
-    E --> F["Consumer xử lý idempotent"]
-    F --> G{"Thành công?"}
-    G -->|"Có"| H["Registry ghi completed"]
-    G -->|"Không"| I["Ghi lỗi, backoff hoặc can thiệp"]
+    A["Publication P-42 incomplete"] --> B{"Invocation currently running?"}
+    B -->|"Yes / uncertain"| C["Do not resubmit blindly; check staleness/age"]
+    B -->|"No, eligible"| D["Select publication for recovery"]
+    D --> E["Cap batch size / concurrency"]
+    E --> F["Idempotent consumer processing"]
+    F --> G{"Succeeded?"}
+    G -->|"Yes"| H["Registry marks completed"]
+    G -->|"No"| I["Record error, backoff, or escalate"]
 ~~~
 
-Những nguyên tắc cần giữ:
+Core principles to preserve:
 
-- Không bật scheduler retry trên mọi replica mà không có chiến lược coordination/claim phù hợp.
-- Đánh giá cách phiên bản Spring Modulith và storage đánh dấu `PROCESSING`, `FAILED`, stale hoặc các cơ chế lựa chọn publication.
-- Dùng giới hạn số lượng publication được resubmit mỗi đợt để tránh “thundering herd”.
-- Consumer vẫn phải idempotent: distributed lock không thay thế việc xử lý trùng sau crash.
-- Không đổi tên listener/target identifier tùy tiện khi còn publication cũ; test deploy/upgrade có backlog.
+- Do not run retry schedulers on every replica without proper coordination/claiming strategies.
+- Understand how your Spring Modulith version and storage mark `PROCESSING`, `FAILED`, staleness, and selection criteria.
+- Cap the number of publications resubmitted per batch to prevent a "thundering herd."
+- Consumers must still be idempotent: distributed locks do not replace crash-recovery deduplication.
+- Never rename listeners/target identifiers casually while legacy publications remain; test deployments/upgrades with pending backlogs.
 
-**Retry hoàn toàn không có bảo đảm exactly once** cho email, payment gateway hoặc HTTP call. Nếu kết quả từ đối tác không rõ, cần query trạng thái hoặc idempotency key trước lần thử lại.
+**Retries carry zero exactly-once guarantee** for emails, payment gateways, or HTTP calls. When partner outcomes are ambiguous, query partner status or idempotency keys before retrying.
 
-## 9. Kiểm thử module nguồn bằng @ApplicationModuleTest
+## 9. Testing the Source Module with @ApplicationModuleTest
 
-Kiểm thử nguồn phát nên đặt ở package `com.example.shop.orders`:
+Place publisher tests in `com.example.shop.orders`:
 
 ~~~java
 package com.example.shop.orders;
@@ -666,40 +666,40 @@ class OrderPublicationTests {
 }
 ~~~
 
-Test này bảo vệ **module nguồn có phát đúng event/payload**. Nó **không chứng minh**:
+This test protects **that the source module publishes the right event/payload**. It **does not prove**:
 
-- Registry đã ghi publication cho tất cả listener ở module khác.
-- Listener `inventory` có thể xử lý event thành công.
-- Publication lỗi được resubmit đúng target.
-- Side effect cuối cùng của listener xảy ra một lần.
+- That the registry recorded publications for all listeners in other modules.
+- That the `inventory` listener can process the event successfully.
+- That failed publications are resubmitted to the right target.
+- That the listener's final side effect happens once.
 
-Với bootstrap mặc định `STANDALONE`, module test có thể không nạp listener của module khác. Đây là lý do **integration test có registry và listener thật** cần được tách khỏi `PublishedEvents` test.
+Under default `STANDALONE` bootstrap, module tests may not load listeners from other modules. That is why **integration tests with the real registry and listeners** must remain separate from `PublishedEvents` tests.
 
-## 10. Integration test: thất bại lần đầu, resubmit rồi hoàn tất
+## 10. Integration Test: Fail Once, Resubmit, Then Complete
 
-Một test có giá trị phải kiểm tra **toàn bộ vòng đời**:
+A rigorous test verifies the **full lifecycle**:
 
 ~~~text
-publish trong transaction nguồn
-   -> nguồn commit
-   -> listener đích thử lần 1 và ném lỗi
-   -> publication còn incomplete
-   -> recovery resubmit đúng publication
-   -> listener đích thử lần 2 thành công
-   -> publication không còn incomplete
-   -> side effect nghiệp vụ đúng một lần
+publish in source transaction
+   -> source commits
+   -> target listener attempt 1 throws error
+   -> publication remains incomplete
+   -> recovery resubmits that publication
+   -> target listener attempt 2 succeeds
+   -> publication is no longer incomplete
+   -> business side effect persisted exactly once
 ~~~
 
-### 10.1. Điều kiện test
+### 10.1. Test Prerequisites
 
-- `@SpringBootTest` nạp ứng dụng, registry persistence và test listener.
-- Có datasource/transaction manager và schema tương ứng.
-- Event test serializable với serializer được cấu hình.
-- Không dùng `@Transactional` trên test rồi mặc định rollback cuối test; cần **commit thật**.
-- Dùng listener đồng bộ `@TransactionalEventListener` trong ví dụ để tách khỏi race async; nếu production dùng `@ApplicationModuleListener`, thêm test async riêng.
-- Recovery thử lại trên **database test cô lập**, tránh resubmit publication tồn đọng của test khác.
+- `@SpringBootTest` loading the application, registry persistence, and test listener.
+- Working datasource/transaction manager and matching schema.
+- Test event serializable with the configured serializer.
+- Do not annotate the test with `@Transactional` causing default rollback at test end; a **real commit** is required.
+- This example uses a synchronous `@TransactionalEventListener` to isolate from async races; if production uses `@ApplicationModuleListener`, add dedicated async tests.
+- Run recovery retries on an **isolated test database** to avoid resubmitting leftover publications from other tests.
 
-### 10.2. Test harness cố tình lỗi lần đầu
+### 10.2. Test Harness Failing on First Attempt
 
 ~~~java
 package com.example.shop;
@@ -736,7 +736,7 @@ class PublicationRetryTests {
     @Autowired IncompleteEventPublications incomplete;
     @Autowired FlakyListener listener;
 
-    // Kiểu sự kiện chỉ phục vụ test recovery.
+    // Event type solely for recovery testing.
     public record RetryProbe(UUID eventId) {}
 
     @Test
@@ -748,7 +748,7 @@ class PublicationRetryTests {
             transaction.executeWithoutResult(status ->
                     publisher.publishEvent(new RetryProbe(eventId)));
         } catch (SimulatedListenerFailure expected) {
-            // Listener đồng bộ AFTER_COMMIT cố tình lỗi lần đầu.
+            // Synchronous AFTER_COMMIT listener intentionally fails on attempt 1.
         }
 
         assertThat(listener.attemptsFor(eventId)).isEqualTo(1);
@@ -757,8 +757,8 @@ class PublicationRetryTests {
                         publication.getEvent() instanceof RetryProbe e
                                 && e.eventId().equals(eventId));
 
-        // Chỉ dùng trên test DB cô lập, không có publication
-        // không liên quan cần giữ nguyên.
+        // Only safe on an isolated test DB with no unrelated
+        // pending publications to preserve.
         incomplete.resubmitIncompletePublicationsOlderThan(Duration.ZERO);
 
         await().atMost(Duration.ofSeconds(10))
@@ -816,27 +816,27 @@ class PublicationRetryTests {
 }
 ~~~
 
-**Cách đọc test:** lần đầu listener ném exception sau commit, publication còn incomplete. Recovery giao lại cùng `RetryProbe(eventId)`, listener xử lý thành công và registry xác nhận hoàn tất. `Set` chỉ là probe quan sát trong bộ nhớ test; **không phải** cách thiết kế idempotency bền vững cho production.
+**How to read this test:** on attempt 1 the listener throws after commit, leaving the publication incomplete. Recovery redelivers the same `RetryProbe(eventId)`, the listener succeeds, and the registry marks it completed. The `Set` is merely an in-memory test probe; it is **not** a durable idempotency design for production.
 
-**Giới hạn của ví dụ:** hành vi exception propagation, chuyển trạng thái và API resubmission có thể khác giữa các phiên bản Spring Modulith; cần đối chiếu bản thực tế trước khi chạy. Test dùng `Duration.ZERO` **chỉ an toàn trong môi trường cô lập**; với CI dùng chung database hoặc production, phải lọc/chọn publication theo chính sách và tránh retry mọi incomplete. Nếu resubmit async, Awaitility giúp chờ kết quả thay vì giả định hoàn tất ngay.
+**Example limitations:** exception propagation behavior, status transitions, and resubmission APIs vary across Spring Modulith versions; check your exact version before running. Using `Duration.ZERO` is **safe only in isolated environments**; in shared CI databases or production, filter/select publications by policy and avoid retrying all incomplete records. If resubmission executes asynchronously, Awaitility waits for completion rather than assuming immediate completion.
 
-### 10.3. Bổ sung kiểm tra side effect database
+### 10.3. Adding Database Side-Effect Verification
 
-Một test mạnh hơn không chỉ đo số lần listener vào method, mà còn xác nhận trạng thái bền vững của module nhận:
+A stronger test checks not only how many times the listener entered the method, but also the receiving module's durable database state:
 
 ~~~java
-// Đoạn assertion sau bước resubmit và xử lý thành công.
+// Assertion snippet after resubmission and successful handling.
 assertThat(reservationRepository.countByOrderId(orderId))
         .isEqualTo(1);
 assertThat(processedEventRepository.existsById(eventId))
         .isTrue();
 ~~~
 
-Đây là **đoạn assertion**, cần thêm `reservationRepository`, `processedEventRepository`, entity và logic listener. Hãy thử giao **lại cùng event** thêm một lần trong integration test, rồi xác minh số bản ghi nghiệp vụ vẫn bằng một. Không dùng mỗi bộ đếm invocation để kết luận side effect đúng một lần.
+This is an **assertion snippet**; add `reservationRepository`, `processedEventRepository`, entities, and listener logic. Try redelivering **the same event** one more time in an integration test and assert the business record count stays one. Never rely solely on an invocation counter to prove single-execution side effects.
 
-### 10.4. Test rollback nguồn và commit đối chứng
+### 10.4. Source Rollback and Commit Control Tests
 
-Một integration test khác nên kiểm tra:
+Another integration test should check:
 
 ~~~java
 var tx = new TransactionTemplate(transactionManager);
@@ -852,23 +852,23 @@ assertThat(registry.findIncompletePublications())
                         && e.eventId().equals(eventId));
 ~~~
 
-Với registry cùng transaction nguồn, rollback không để lại publication bền vững. Nhưng test “không tìm thấy publication” **có thể pass giả** nếu registry chưa được cấu hình hoặc listener không tồn tại. Vì vậy phải có nhánh đối chứng **commit rồi listener lỗi** (như mục 10.2) để chứng minh registry thực sự ghi publication.
+With the registry sharing the source transaction, rollback leaves no durable publication. However, a "no publication found" test **can pass falsely** if the registry is unconfigured or the listener does not exist. Always pair it with a **commit + failing listener** control branch (like Section 10.2) to prove the registry actually records publications.
 
-### 10.5. Test restart và payload cũ
+### 10.5. Restart and Legacy Payload Tests
 
-Nếu mục tiêu là phục hồi **sau restart**, test in-memory chưa đủ. Cần integration test nâng cao:
+If the goal is recovery **across restarts**, in-memory tests are insufficient. Write an advanced integration test:
 
-1. Khởi động ứng dụng với registry persistence thật.
-2. Tạo publication incomplete rồi kết thúc tiến trình.
-3. Khởi động lại bằng **cùng database**, với listener phù hợp.
-4. Kích hoạt policy recovery/republication đã cấu hình.
-5. Assert publication được đọc lại và side effect thành công đúng một lần.
+1. Start the application with real registry persistence.
+2. Create an incomplete publication and stop the process.
+3. Restart against the **same database** with matching listeners.
+4. Trigger the configured recovery/republication policy.
+5. Assert the publication is deserialized and the side effect succeeds once.
 
-Kịch bản này còn phát hiện lỗi **serializer compatibility** và listener target bị đổi khi nâng cấp. Nó có thể được chạy ở CI integration stage riêng do chi phí cao hơn unit/module test.
+This scenario also catches **serializer compatibility** bugs and target listener renames during upgrades. It can run in a separate CI integration stage given its higher cost compared to unit/module tests.
 
-## 11. Kiểm chứng ranh giới kiến trúc
+## 11. Verifying Architectural Boundaries
 
-Retry không thay thế nguyên tắc phụ thuộc module. Module `inventory` chỉ nên dùng `OrderPlaced` từ named interface `orders :: events`, không import repository/service nội bộ của `orders`.
+Retries do not replace module dependency rules. The `inventory` module should only use `OrderPlaced` from the `orders :: events` named interface, without importing internal repositories or services from `orders`.
 
 ~~~java
 package com.example.shop;
@@ -885,96 +885,96 @@ class ModuleArchitectureTests {
 }
 ~~~
 
-`verify()` giúp ngăn vòng phụ thuộc và truy cập API không được module khác công bố theo các quy tắc Spring Modulith. Nó **không chạy listener**, không resubmit publication và không đo backlog. Ngược lại, integration test retry pass cũng không chứng minh kiến trúc không vi phạm boundary. Hai nhóm test cần chạy song song trong CI.
+`verify()` prevents cyclic dependencies and access to unexposed module APIs per Spring Modulith rules. It **does not execute listeners**, resubmit publications, or measure backlogs. Conversely, passing retry integration tests do not prove architecture boundaries are clean. Both test groups must run side-by-side in CI.
 
-## 12. Ma trận quality gate CI cho retry và observability
+## 12. CI Quality Gate Matrix for Retries and Observability
 
-| Quality gate | Bảo vệ điều gì? | Assertion/đầu ra tiêu biểu |
+| Quality gate | What does it protect? | Typical assertion / output |
 | --- | --- | --- |
-| **Architecture test** | Module không phụ thuộc vòng hoặc truy cập nội bộ sai. | `ApplicationModules.of(...).verify()` pass. |
-| **Publisher module test** | Event type/payload do use case phát đúng. | `@ApplicationModuleTest` + `PublishedEvents`. |
-| **Commit/rollback test** | Publication bền vững chỉ tồn tại theo kết quả transaction nguồn. | Registry còn publication sau commit + lỗi listener; không còn sau rollback. |
-| **Fail-once / retry test** | Listener lỗi lần đầu và xử lý lại thành công. | Incomplete → resubmit → completed. |
-| **Per-target test** | Một target lỗi không làm target khác bị đánh dấu completed sai. | Kiểm tra từng target cùng event ID. |
-| **Idempotency test** | Giao trùng không tạo side effect trùng. | DB unique marker và số lượng bản ghi nghiệp vụ. |
-| **Serialization test** | Event cũ còn deserialize được khi retry/restart. | Round-trip qua serializer đang dùng. |
-| **Observability contract test** | Metric/log có target, tuổi, retry và không lộ PII. | Assert cấu trúc/nhãn, ngưỡng cảnh báo được áp dụng. |
-| **Recovery after restart** | Registry lưu bền vững qua lifecycle ứng dụng. | Hai lần khởi động dùng chung database test. |
+| **Architecture test** | No cyclic dependencies or invalid internal access. | `ApplicationModules.of(...).verify()` passes. |
+| **Publisher module test** | Use case emits expected event type and payload. | `@ApplicationModuleTest` + `PublishedEvents`. |
+| **Commit/rollback test** | Durable publications exist strictly per source transaction outcome. | Registry retains publication on commit + listener error; none on rollback. |
+| **Fail-once / retry test** | Listener fails first attempt and succeeds on retry. | Incomplete → resubmit → completed. |
+| **Per-target test** | One target failing does not falsely mark others complete. | Check each target for the same event ID. |
+| **Idempotency test** | Redeliveries do not create duplicate side effects. | DB unique marker and business record count. |
+| **Serialization test** | Stored events deserialize cleanly during retry/restart. | Round-trip through active serializer. |
+| **Observability contract test** | Metrics/logs include target, age, retries, without leaking PII. | Assert structure/tags and alert thresholds. |
+| **Recovery after restart** | Registry persists durably across app lifecycles. | Two restarts sharing the same test database. |
 
-Đặt các test trong job CI thích hợp; test kiến trúc/module chạy nhanh, còn integration có DB hoặc restart có thể nằm trong job riêng nhưng **phải là quality gate** trước khi triển khai thay đổi liên quan publication. Với listener bất đồng bộ, dùng điều kiện chờ và timeout rõ ràng thay vì `Thread.sleep` cố định.
+Place tests in appropriate CI jobs; architecture/module tests run fast, while DB or restart integration tests may run in dedicated stages yet **must act as quality gates** before deploying publication changes. For async listeners, use condition-based waits and explicit timeouts instead of fixed `Thread.sleep`.
 
-Đo “đã log exception” hoặc “đã gọi resubmit method” là chưa đủ: kết quả cần đạt là **publication hoàn tất và dữ liệu nghiệp vụ đúng sau retry**, đồng thời telemetry phản ánh được các bước.
+Measuring "logged the exception" or "invoked the resubmit method" is not enough: the required outcome is **publication completed and business data converged after retry**, while telemetry accurately reflects every step.
 
-## 13. Những anti-pattern cần tránh
+## 13. Anti-Patterns to Avoid
 
-1. **Retry bằng cách gọi lại use case nguồn.** Có nguy cơ sinh order/event mới; nên resubmit publication hiện có cho đúng target.
-2. **Retry mọi incomplete ngay lập tức.** Có thể giao lặp công việc đang `PROCESSING`; cần age/status/coordination.
-3. **Không giới hạn batch hoặc concurrency.** Downstream đang lỗi có thể bị quá tải nặng hơn do retry storm.
-4. **Dùng `@EventListener` thường rồi kỳ vọng registry theo dõi mặc định.** Registry tập trung vào transactional listener theo cấu hình.
-5. **Nuốt exception rồi trả về bình thường.** Publication có thể bị đánh dấu completed dù side effect lỗi.
-6. **Lưu idempotency trong một `HashSet` trong RAM.** Không bền vững qua restart hoặc nhiều instance.
-7. **Dùng publication ID thay business event ID một cách thiếu suy xét.** Một event có thể có nhiều publication theo nhiều target; khóa chống trùng phải phù hợp nghiệp vụ.
-8. **Chỉ xem số incomplete toàn hệ thống.** Không biết target nào lỗi, tuổi bao lâu hoặc bao nhiêu lần đã retry.
-9. **Gắn event ID, order ID làm metric label.** Cardinality tăng không kiểm soát; dùng log/trace có phân quyền.
-10. **Cho rằng không thấy completed record nghĩa là lỗi.** Mode `DELETE` có thể xóa bản ghi hoàn tất.
-11. **Cho rằng restart tự sửa mọi lỗi.** Payload/target không tương thích hoặc dependency vẫn hỏng thì restart không giải quyết vấn đề.
-12. **Cho rằng registry bảo đảm đúng một lần với API ngoài.** Side effect có thể thành công trước khi registry ghi completed; consumer cần idempotency.
+1. **Retrying by re-invoking the source use case.** Risks creating duplicate orders or new events; resubmit the existing publication for the target instead.
+2. **Retrying every incomplete publication immediately.** Can redeliver work actively `PROCESSING`; check age, status, and coordination.
+3. **Unbounded batch sizes or concurrency.** A struggling downstream dependency can be overwhelmed by a retry storm.
+4. **Using a plain `@EventListener` expecting default registry tracking.** The registry focuses on transactional listeners per configuration.
+5. **Swallowing exceptions and returning normally.** Publications get marked completed even though side effects failed.
+6. **Storing idempotency state in an in-memory `HashSet`.** Fails across restarts and multiple instances.
+7. **Blindly substituting publication ID for business event ID.** One event can have multiple publications across targets; deduplication keys must fit business semantics.
+8. **Monitoring only a global incomplete count.** Hides which target is failing, how old it is, and how many retries occurred.
+9. **Using event IDs or order IDs as metric labels.** Causes unbounded cardinality explosion; put those in authorized logs/traces.
+10. **Assuming missing completed rows mean failure.** `DELETE` completion mode removes completed records.
+11. **Assuming restarts fix all errors.** Incompatible payloads/targets or broken dependencies remain broken after restart.
+12. **Assuming the registry guarantees exactly-once calls to external APIs.** Side effects can succeed before the registry marks completion; consumers need idempotency.
 
-## 14. Bài tập tình huống
+## 14. Practice Scenario
 
-Một hệ thống có `checkout` phát `PaymentAccepted` trong transaction. Ba transactional listener:
+A system has `checkout` publishing `PaymentAccepted` inside a transaction. Three transactional listeners exist:
 
-- `ledger`: cập nhật sổ cái thành công.
-- `inventory`: gọi database giữ hàng, lỗi timeout ở lần đầu.
-- `email`: nhà cung cấp báo timeout dù có thể email đã gửi.
+- `ledger`: updates accounting ledger successfully.
+- `inventory`: calls stock database, hits a timeout on attempt 1.
+- `email`: provider times out even though the email may already have been sent.
 
-Ứng dụng chạy hai replica và lưu publication trong JDBC. Dashboard chỉ hiển thị tổng số publication chưa hoàn tất.
+The application runs two replicas and persists publications in JDBC. The dashboard currently displays only the total count of incomplete publications.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Với một `PaymentAccepted`, có thể có mấy publication và vì sao?
-2. Nếu `ledger` completed, điều đó có làm publication `inventory` completed theo không?
-3. Vì sao `inventory` có thể retry, còn `email` cần kiểm tra idempotency key/kết quả provider trước?
-4. Vì sao không nên bật job trên cả hai replica để resubmit mọi incomplete mỗi giây?
-5. Nên thêm metric và log field nào để dashboard giúp điều tra nhanh hơn?
-6. Test `PublishedEvents` ở `checkout` đã đủ chứng minh recovery sau restart chưa?
-7. Nếu application nâng cấp và đổi tên listener, publication tồn đọng có rủi ro gì?
+1. For one `PaymentAccepted`, how many publications can exist and why?
+2. If `ledger` completes, does that mark `inventory`'s publication completed too?
+3. Why can `inventory` safely retry while `email` must check an idempotency key/provider status first?
+4. Why should you not schedule a job on both replicas to resubmit every incomplete record every second?
+5. Which metrics and log fields should be added so the dashboard speeds up troubleshooting?
+6. Is a `PublishedEvents` test in `checkout` enough to prove post-restart recovery?
+7. If an upgrade renames a listener, what risk do pending publications face?
 
-**Gợi ý đáp án:**
+**Suggested Answers:**
 
-1. Có thể có **ba publication**, mỗi transactional listener target một bản ghi, mặc dù chỉ một event được phát.
-2. Không. Completion là theo **target**; inventory có thể vẫn incomplete hoặc failed.
-3. Timeout database thường có thể retry khi cơ sở dữ liệu phục hồi. Với email, side effect có thể đã xảy ra nên cần chống gửi trùng.
-4. Hai instance có thể cùng xử lý một publication đang chạy; gây tải và tác động trùng. Cần age/status, coordination và rate limit.
-5. Đếm incomplete/failed theo target, tuổi lâu nhất, retry attempts, completion latency; log publication ID, target, event type, correlation ID và nhóm lỗi, không log PII.
-6. Không. Nó chỉ chứng minh event được phát; cần DB, registry, serializer, listener và restart test thực sự.
-7. Target identifier cũ có thể không còn ánh xạ được đến listener hiện tại; cần kế hoạch tương thích/migration và thử nghiệm recovery.
+1. There can be **three publications**, one per transactional listener target, even though only one event was published.
+2. No. Completion is **per target**; `inventory` can remain incomplete or failed.
+3. Database timeouts can normally retry once the DB recovers (with idempotency). For email, the external side effect may already have occurred, requiring deduplication.
+4. Both instances could process an active publication concurrently, causing extra load and duplicate effects. Enforce age/status checks, coordination, and rate limits.
+5. Track incomplete/failed counts per target, oldest age, retry attempts, and completion latency; log publication ID, target, event type, correlation ID, and error category without logging PII.
+6. No. It only proves the event was published; real DB, registry, serializer, listener, and restart tests are required.
+7. Legacy target identifiers may no longer map to current listeners; plan compatibility/migration strategies and test recovery.
 
-## 15. Checklist triển khai và vận hành
+## 15. Implementation and Operations Checklist
 
-- [ ] Event được phát trong transaction nguồn khi yêu cầu publication gắn với commit.
-- [ ] Có registry persistence starter, schema, transaction manager và serializer hoạt động.
-- [ ] Event payload bất biến, có ID nghiệp vụ ổn định và deserialize được sau upgrade.
-- [ ] Phân biệt số lời gọi publish với số publication theo target.
-- [ ] Không coi mọi incomplete là lỗi; theo dõi trạng thái, tuổi và target.
-- [ ] Chính sách retry nêu rõ trường hợp đủ điều kiện, backoff, batch, concurrency và điểm dừng.
-- [ ] Không resubmit bằng cách gọi lại use case nguồn.
-- [ ] Consumer idempotent qua khóa bền vững hoặc cơ chế của provider ngoài.
-- [ ] Listener không nuốt lỗi cần retry; không tự đánh dấu completed khi side effect chưa thành công.
-- [ ] Observability có backlog, oldest age, completion latency, failure/retry rate theo target.
-- [ ] Log/trace có correlation phù hợp, không làm lộ payload và không tạo metric label cardinality cao.
-- [ ] Với nhiều replica, đã đánh giá nguy cơ retry đồng thời và chính sách recovery khi restart.
-- [ ] Có `@ApplicationModuleTest` + `PublishedEvents` cho module phát.
-- [ ] Có integration test fail-once → incomplete → resubmit → completed và kiểm tra side effect thực.
-- [ ] Có test rollback, serialization/restart khi hệ thống yêu cầu, và `ApplicationModules.verify()` trong CI.
+- [ ] Events are published inside source transactions when publications must tie to commit.
+- [ ] Registry persistence starter, schema, transaction manager, and serializer are working.
+- [ ] Event payloads are immutable, carry stable business IDs, and deserialize across upgrades.
+- [ ] Distinguish publish call counts from per-target publication counts.
+- [ ] Do not treat every incomplete publication as an error; inspect status, age, and target.
+- [ ] Retry policy defines eligibility, backoff, batching, concurrency, and stop conditions.
+- [ ] Never retry by re-calling the source use case.
+- [ ] Consumers are idempotent via durable keys or external provider mechanisms.
+- [ ] Listeners do not swallow retryable errors or mark completed before side effects succeed.
+- [ ] Observability covers backlog, oldest age, completion latency, and failure/retry rates per target.
+- [ ] Logs/traces include proper correlation without leaking payloads or high-cardinality metric labels.
+- [ ] For multi-replica setups, evaluate concurrent retry risks and restart recovery policies.
+- [ ] Include `@ApplicationModuleTest` + `PublishedEvents` for publishing modules.
+- [ ] Include fail-once → incomplete → resubmit → completed integration tests checking real side effects.
+- [ ] Include rollback tests, serialization/restart tests as needed, and `ApplicationModules.verify()` in CI.
 
-**Kết luận:** Retry an toàn không phải là gọi lại chức năng đã phát event, mà là **xử lý lại publication chưa hoàn tất đúng listener target, đúng điều kiện và có kiểm soát**. Observability phải cho biết publication nào đang chờ, lỗi ở đâu, đã thử lại bao nhiêu lần và liệu dữ liệu nghiệp vụ đã hội tụ hay chưa. Kết hợp registry bền vững, idempotency, metrics/log/tracing, `@ApplicationModuleTest`, integration test và quality gate CI giúp Spring Modulith phục hồi từ lỗi downstream mà không đánh đổi tính nhất quán.
+**Conclusion:** Safe retries do not mean re-invoking the operation that originally emitted the event; they mean **reprocessing an incomplete publication for the right target listener under controlled conditions**. Observability must reveal which publications are waiting, where failures occurred, how many retries ran, and whether business data converged. Combining durable registry persistence, idempotency, metrics/logs/tracing, `@ApplicationModuleTest`, integration tests, and CI quality gates enables Spring Modulith applications to recover from downstream failures without sacrificing consistency.
 
-### Tài liệu đối chiếu
+### References
 
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): transactional listener, registry, lifecycle và resubmission.
-- [EventPublicationRegistry API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/core/EventPublicationRegistry.html): phương thức quan sát publication.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): các pha `@TransactionalEventListener`.
-- [Micrometer Documentation](https://docs.micrometer.io/micrometer/reference/): mô hình gauge, counter và các nguyên tắc instrumentation.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): transactional listeners, registry, lifecycle, and resubmission.
+- [EventPublicationRegistry API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/core/EventPublicationRegistry.html): publication observation methods.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` phases.
+- [Micrometer Documentation](https://docs.micrometer.io/micrometer/reference/): gauge/counter models and instrumentation principles.
 
-> Ghi chú tương thích: API resubmission, trạng thái chi tiết và cơ chế staleness có thể khác nhau theo phiên bản Spring Modulith. Mẫu mã và property phải được đối chiếu với dependency/transaction manager đang dùng trước khi đưa vào production.
+> Compatibility note: Resubmission APIs, detailed statuses, and staleness mechanisms vary by Spring Modulith version. Verify code samples and properties against your project's dependencies and transaction manager before deploying to production.

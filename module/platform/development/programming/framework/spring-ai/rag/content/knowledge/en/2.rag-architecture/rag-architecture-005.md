@@ -1,75 +1,75 @@
-# Advisor chain và vị trí chèn các bước RAG
+# Advisor Chain and Where to Insert RAG Steps
 
-## Advisor chain giải quyết vấn đề gì?
+## What Problem Does the Advisor Chain Solve?
 
-Trong một ứng dụng Spring AI, lời gọi mô hình thường cần nhiều xử lý bao quanh: bổ sung lịch sử hội thoại, truy xuất tài liệu, ghi log, đo thời gian, kiểm tra đầu vào và xác thực đầu ra. Nếu đặt toàn bộ các bước này trực tiếp trong từng service, luồng gọi mô hình sẽ nhanh chóng trở nên dài, khó tái sử dụng và khó thay đổi thứ tự.
+In a Spring AI application, a model call often requires surrounding processing: adding conversation history, retrieving documents, logging, timing, input validation, and output verification. Placing all of those steps directly inside every service quickly makes the model invocation flow long, hard to reuse, and difficult to reorder.
 
-Spring AI cung cấp cơ chế **Advisor** để đóng gói những xử lý trước và sau lời gọi chat. Một advisor có thể đọc hoặc biến đổi request, chuyển request cho advisor tiếp theo, sau đó quan sát hoặc biến đổi response khi luồng xử lý quay trở lại. Nhiều advisor được kết hợp thành một **advisor chain**.
+Spring AI provides the **Advisor** mechanism to encapsulate pre-call and post-call processing around chat invocations. An advisor can inspect or transform a request, pass the request to the next advisor, and then observe or transform the response as control flows back. Multiple advisors combine into an **advisor chain**.
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG), advisor chain là điểm tích hợp thuận tiện để đặt bước truy xuất và bổ sung ngữ cảnh trước khi câu hỏi đến mô hình ngôn ngữ. Các advisor khác có thể đảm nhiệm hội thoại, quan sát, bảo vệ dữ liệu và kiểm tra câu trả lời.
+In a Retrieval-Augmented Generation (RAG) application, the advisor chain is a convenient integration point for placing retrieval and context augmentation before the question reaches the language model. Other advisors can handle conversation state, observability, data protection, and answer verification.
 
-Module **SPRING_AI_RAG** tập trung xây dựng ứng dụng RAG bằng Spring AI: nạp và chia nhỏ tài liệu, tạo embedding, lưu vector, truy xuất, đưa ngữ cảnh vào prompt, đánh giá chất lượng, dẫn nguồn, bảo vệ dữ liệu, quan sát pipeline và tối ưu chi phí. Hiểu vị trí của từng advisor giúp tổ chức những trách nhiệm đó thành một luồng có thể kiểm soát.
+The **SPRING_AI_RAG** module focuses on building RAG applications with Spring AI: ingesting and splitting documents, generating embeddings, storing vectors, retrieving, inserting context into prompts, evaluating quality, citing sources, protecting data, observing the pipeline, and optimizing cost. Understanding where each advisor belongs helps organize those responsibilities into a controllable flow.
 
-## Cách advisor chain vận hành
+## How the Advisor Chain Works
 
-Có thể hình dung một chuỗi gồm ba advisor theo thứ tự A, B, C. Request đi từ A đến B rồi C trước khi đến mô hình. Response quay ngược từ mô hình qua C, B rồi A. Vì vậy, phần xử lý trước lời gọi chạy theo thứ tự đi vào, còn phần xử lý sau lời gọi chạy theo thứ tự quay ra.
+Picture a chain of three advisors ordered A, B, C. The request travels from A to B to C before reaching the model. The response flows back from the model through C, B, and then A. Thus, pre-call logic executes in incoming order, while post-call logic executes in reverse order.
 
 ~~~mermaid
 flowchart TD
-    U[Yêu cầu từ ứng dụng] --> A[Advisor A: trước lời gọi]
-    A --> B[Advisor B: trước lời gọi]
-    B --> C[Advisor C: trước lời gọi]
+    U[Request from application] --> A[Advisor A: pre-call]
+    A --> B[Advisor B: pre-call]
+    B --> C[Advisor C: pre-call]
     C --> M[ChatModel]
-    M --> C2[Advisor C: sau lời gọi]
-    C2 --> B2[Advisor B: sau lời gọi]
-    B2 --> A2[Advisor A: sau lời gọi]
-    A2 --> R[Response trả về ứng dụng]
+    M --> C2[Advisor C: post-call]
+    C2 --> B2[Advisor B: post-call]
+    B2 --> A2[Advisor A: post-call]
+    A2 --> R[Response returned to application]
 ~~~
 
-Advisor có thể thực hiện các công việc như:
+An advisor can perform tasks such as:
 
-- Đọc thông tin trong request, ví dụ câu hỏi, metadata hoặc các thông tin hội thoại.
-- Bổ sung hoặc biến đổi nội dung request trước khi chuyển tiếp.
-- Gọi advisor tiếp theo trong chuỗi để tiếp tục xử lý.
-- Quan sát response sau khi xử lý tiếp theo hoàn tất.
-- Ghi nhận dữ liệu vận hành hoặc áp dụng kiểm tra trước khi trả kết quả.
+- Reading request details, such as the question, metadata, or conversation state.
+- Augmenting or transforming request content before forwarding it.
+- Invoking the next advisor in the chain to continue processing.
+- Observing the response after downstream processing finishes.
+- Recording operational telemetry or applying checks before returning the result.
 
-Thứ tự advisor có ý nghĩa trực tiếp đến dữ liệu mà từng bước nhìn thấy. Trong Spring AI, advisor có thể cung cấp thứ tự thông qua cơ chế Ordered; giá trị order nhỏ hơn được chạy sớm hơn ở chiều request. Khi response quay lại, các bước sau lời gọi được thực hiện theo chiều ngược lại. Không nên dựa vào thứ tự ngầm định nếu nghiệp vụ phụ thuộc vào vị trí cụ thể: hãy cấu hình và kiểm tra thứ tự rõ ràng theo phiên bản Spring AI đang dùng.
+Advisor order directly affects what data each step sees. In Spring AI, advisors can expose ordering via the `Ordered` mechanism; lower order values run earlier on the request path. When the response returns, post-call steps execute in reverse order. Do not rely on implicit ordering when business logic depends on a specific position: configure and verify explicit order according to the Spring AI version in use.
 
-## RetrievalAugmentationAdvisor đặt RAG vào chuỗi ở đâu?
+## Where Does RetrievalAugmentationAdvisor Place RAG in the Chain?
 
-Spring AI cung cấp **RetrievalAugmentationAdvisor** để tích hợp một pipeline RAG vào lời gọi **ChatClient**. Advisor này điều phối các bước lấy tài liệu liên quan và bổ sung nội dung tìm được vào ngữ cảnh gửi đến mô hình.
+Spring AI provides **RetrievalAugmentationAdvisor** to integrate a RAG pipeline into **ChatClient** calls. This advisor orchestrates fetching relevant documents and appending the retrieved content to the context sent to the model.
 
-Một pipeline retrieval augmentation thường được cấu thành từ các thành phần có trách nhiệm riêng:
+A retrieval augmentation pipeline is typically composed of components with distinct responsibilities:
 
-1. **QueryTransformer:** biến đổi câu hỏi thành truy vấn phù hợp hơn với việc tìm kiếm. Ví dụ, câu hỏi tiếp nối “còn điều kiện thứ hai?” có thể cần được viết lại dựa trên lịch sử hội thoại để trở thành câu hỏi độc lập.
-2. **DocumentRetriever:** tìm tài liệu hoặc các chunk liên quan từ vector store hay nguồn truy xuất khác.
-3. **DocumentJoiner:** kết hợp kết quả từ nhiều truy vấn hoặc nguồn, đồng thời xử lý trùng lặp theo chiến lược được cấu hình.
-4. **DocumentPostProcessor:** lọc, sắp xếp lại hoặc xử lý tài liệu sau truy xuất. Một reranker có thể giúp đưa đoạn hữu ích lên trước.
-5. **QueryAugmenter:** ghép câu hỏi với nội dung tài liệu được chọn để tạo ngữ cảnh cho mô hình. Thành phần này cũng có thể định nghĩa cách xử lý khi không tìm thấy tài liệu phù hợp.
+1. **QueryTransformer:** transforms the question into a query better suited for search. For example, a follow-up question like "what about the second condition?" may need to be rewritten using conversation history into a standalone question.
+2. **DocumentRetriever:** finds relevant documents or chunks from a vector store or another retrieval source.
+3. **DocumentJoiner:** merges results from multiple queries or sources while handling duplicates according to a configured strategy.
+4. **DocumentPostProcessor:** filters, reranks, or processes documents after retrieval. A reranker can help surface the most useful passages first.
+5. **QueryAugmenter:** combines the question with selected document content to build context for the model. This component can also define how to behave when no matching documents are found.
 
-Các thành phần này thuộc pipeline RAG. Advisor là lớp tích hợp pipeline vào chuỗi xử lý chat. Cách phân chia đó giúp thay đổi thuật toán truy xuất hoặc hậu xử lý mà không phải viết lại toàn bộ service gọi mô hình.
+These components belong to the RAG pipeline. The advisor is the integration layer that plugs the pipeline into the chat processing chain. That separation allows changing retrieval algorithms or post-processing without rewriting the model-calling service.
 
 ~~~mermaid
 flowchart TD
-    A[ChatClient nhận câu hỏi] --> B[Advisor chain]
+    A[ChatClient receives question] --> B[Advisor chain]
     B --> C[RetrievalAugmentationAdvisor]
     C --> D[QueryTransformer]
     D --> E[DocumentRetriever]
     E --> F[DocumentJoiner]
     F --> G[DocumentPostProcessor]
     G --> H[QueryAugmenter]
-    H --> I[Request có ngữ cảnh]
-    I --> J[Advisor tiếp theo và ChatModel]
-    J --> K[Response quay lại advisor chain]
-    K --> L[Ứng dụng nhận câu trả lời]
+    H --> I[Contextualized request]
+    I --> J[Next advisor and ChatModel]
+    J --> K[Response returns through advisor chain]
+    K --> L[Application receives answer]
 ~~~
 
-Luồng trên mô tả trách nhiệm logic. Cấu hình thực tế có thể bỏ qua một số thành phần, dùng triển khai mặc định hoặc thay thế bằng thành phần tùy chỉnh. Không phải mọi ứng dụng đều cần transformer, joiner hay reranker riêng.
+The diagram above shows logical responsibilities. An actual configuration may omit certain components, use default implementations, or substitute custom ones. Not every application needs a dedicated transformer, joiner, or reranker.
 
-## Đăng ký RAG advisor với ChatClient
+## Registering the RAG Advisor with ChatClient
 
-Ví dụ sau minh họa cách tạo retriever từ VectorStore, đưa retriever vào RetrievalAugmentationAdvisor, rồi đăng ký advisor làm cấu hình mặc định của ChatClient.
+The following example illustrates building a retriever from `VectorStore`, passing it into `RetrievalAugmentationAdvisor`, and registering the advisor as a default configuration on `ChatClient`.
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -77,7 +77,7 @@ import org.springframework.ai.rag.advisor.RetrievalAugmentationAdvisor;
 import org.springframework.ai.rag.retrieval.search.VectorStoreDocumentRetriever;
 import org.springframework.ai.vectorstore.VectorStore;
 
-// chatModel và vectorStore đã được cấu hình bởi ứng dụng.
+// chatModel and vectorStore are already configured by the application.
 VectorStoreDocumentRetriever retriever =
         VectorStoreDocumentRetriever.builder()
                 .vectorStore(vectorStore)
@@ -94,14 +94,14 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 
 String answer = chatClient.prompt()
-        .user("Quy trình triển khai dịch vụ cần kiểm tra những bước nào?")
+        .user("Which steps need to be verified in the service deployment procedure?")
         .call()
         .content();
 ~~~
 
-Trong ví dụ, topK(5) giới hạn số kết quả được lấy theo cấu hình retriever và ngưỡng tương đồng loại bỏ các kết quả dưới mức đã đặt. Đây chỉ là giá trị khởi đầu để minh họa; cần đánh giá trên tập câu hỏi thực tế trước khi chọn thông số vận hành.
+In this example, `topK(5)` limits the number of results fetched per the retriever configuration, and the similarity threshold excludes results below the configured cutoff. These are merely starting illustrative values; evaluate against a real question set before choosing production parameters.
 
-defaultAdvisors(...) thích hợp khi các lời gọi qua ChatClient đều cần cùng một chính sách RAG. Với xử lý chỉ áp dụng cho một số yêu cầu, có thể gắn advisor ở cấp prompt:
+`defaultAdvisors(...)` works well when all calls through a `ChatClient` require the same RAG policy. When retrieval applies only to specific requests, attach the advisor at the prompt level:
 
 ~~~java
 String answer = chatClient.prompt()
@@ -111,91 +111,91 @@ String answer = chatClient.prompt()
         .content();
 ~~~
 
-Hãy chọn một cách đăng ký phù hợp với phạm vi nghiệp vụ và kiểm tra cách cấu hình advisor mặc định kết hợp với advisor từng request trong phiên bản Spring AI của dự án. Tránh vô tình thêm cùng một bước truy xuất hai lần, vì điều đó có thể làm tăng độ trễ, chi phí và số lượng đoạn trùng trong prompt.
+Choose a registration approach matching the business scope and verify how default advisors combine with per-request advisors in your project's Spring AI version. Avoid accidentally adding the same retrieval step twice, as doing so increases latency, cost, and duplicate passages in the prompt.
 
-Các package và API của Spring AI có thể thay đổi giữa các phiên bản. Khi đưa ví dụ vào dự án, cần đối chiếu dependency và tài liệu của đúng phiên bản đang sử dụng.
+Spring AI packages and APIs can evolve across versions. When adopting examples in a project, verify dependencies and documentation for the exact version in use.
 
-## Chọn vị trí cho từng trách nhiệm
+## Choosing the Right Position for Each Responsibility
 
-Một advisor chain có ích khi mỗi bước được đặt tại nơi nó có đủ thông tin và có thể thực thi trách nhiệm một cách an toàn. Bảng sau gợi ý cách bố trí phổ biến; thứ tự cụ thể còn phụ thuộc vào yêu cầu nghiệp vụ.
+An advisor chain works best when each step sits where it has enough information and can enforce its responsibility safely. The table below suggests common placements; exact ordering still depends on domain requirements.
 
-| Vị trí trong luồng | Trách nhiệm thường đặt ở đây | Lý do |
+| Position in flow | Responsibilities typically placed here | Reason |
 |---|---|---|
-| Đầu vào trước truy xuất | Xác thực người gọi, kiểm tra tenant, kiểm tra quyền, giới hạn kích thước và chuẩn hóa câu hỏi | Xác định ai đang hỏi và phạm vi dữ liệu được phép tìm |
-| Trước retriever | Viết lại câu hỏi, bổ sung ngữ cảnh hội thoại, áp dụng bộ lọc metadata | Giúp truy vấn đủ ngữ nghĩa và giới hạn kết quả theo quyền |
-| Trong pipeline RAG | Tìm kiếm, kết hợp, lọc, rerank và giới hạn số chunk | Chọn bằng chứng có liên quan cho câu hỏi |
-| Sau truy xuất, trước mô hình | Tạo prompt có ngữ cảnh, đặt chỉ dẫn về sử dụng bằng chứng và cách từ chối khi thiếu dữ liệu | Đảm bảo mô hình nhận đúng phần ngữ cảnh cần thiết |
-| Sau lời gọi mô hình | Kiểm tra cấu trúc, kiểm tra dẫn nguồn, lọc dữ liệu nhạy cảm và định dạng response | Giảm nguy cơ trả về nội dung không hợp lệ hoặc không được hỗ trợ |
-| Bao quanh toàn bộ chuỗi | Logging, metrics, tracing và đo thời gian | Quan sát cả chi phí truy xuất lẫn thời gian gọi mô hình |
+| Entry before retrieval | Caller authentication, tenant check, permission check, size limits, and question normalization | Identifies who is asking and which data scope is permitted |
+| Before retriever | Question rewriting, adding conversation context, applying metadata filters | Gives the query complete semantics and restricts results by permissions |
+| Inside RAG pipeline | Search, joining, filtering, reranking, and chunk capping | Selects relevant evidence for the question |
+| After retrieval, before model | Building contextual prompt, setting rules for evidence usage and abstention when data is missing | Ensures the model receives the exact required context |
+| After model call | Structure checks, citation checks, sensitive data filtering, and response formatting | Reduces risk of returning invalid or unsupported content |
+| Wrapping the entire chain | Logging, metrics, tracing, and timing | Observes both retrieval cost and model invocation duration |
 
-### Kiểm tra quyền trước khi lấy tài liệu
+### Checking Permissions Before Fetching Documents
 
-Quyền truy cập cần được áp dụng ngay tại truy vấn hoặc tại tầng truy xuất có thể bảo đảm phạm vi dữ liệu. Ví dụ, người dùng thuộc tenant A chỉ được tìm tài liệu của tenant A. Việc chỉ xóa tài liệu không được phép sau khi đã truy xuất là quá muộn: nội dung đó có thể đã đi vào prompt, log hoặc một thành phần trung gian.
+Access permissions must be enforced directly in the query or at a retrieval layer capable of guaranteeing data scope. For example, a user in tenant A may only search documents belonging to tenant A. Removing unauthorized documents only after retrieval is too late: that content may already have entered the prompt, logs, or an intermediate component.
 
-Bộ lọc cần dựa trên danh tính và quyền đã được ứng dụng xác minh. Không lấy tenant ID hay vai trò từ nội dung câu hỏi do người dùng tự nhập rồi coi đó là bằng chứng quyền truy cập. Nếu vector store hỗ trợ metadata filter, hãy truyền điều kiện lọc đã được xác thực vào truy vấn; nếu không, cần một cơ chế kiểm soát tương đương tại tầng dữ liệu.
+Filters must derive from application-verified identity and permissions. Never take a tenant ID or role from text typed by the user inside the question and treat it as proof of access rights. If the vector store supports metadata filtering, pass verified filter conditions into the query; otherwise, enforce an equivalent control at the data layer.
 
-### Xử lý lịch sử hội thoại trước truy xuất
+### Handling Conversation History Before Retrieval
 
-Một câu hỏi tiếp nối thường không đủ nghĩa nếu đứng riêng. Ví dụ, sau khi trao đổi về chính sách hoàn tiền, người dùng hỏi “thế thời hạn là bao lâu?”. Nếu retriever chỉ nhận câu này, kết quả có thể không liên quan.
+A follow-up question often lacks standalone meaning. For instance, after discussing a refund policy, a user asks "then how long is the deadline?". If the retriever receives only that sentence, results may be irrelevant.
 
-Có thể dùng lịch sử hội thoại để biến đổi câu hỏi thành “Thời hạn xử lý hoàn tiền theo chính sách hiện hành là bao lâu?”. Việc viết lại nên giữ nguyên ý định của người dùng và không tự thêm dữ kiện chưa có căn cứ.
+Conversation history can be used to transform the question into "How long is the refund processing deadline under the current policy?". Rewriting should preserve user intent without injecting ungrounded facts.
 
-Khi kết hợp advisor quản lý bộ nhớ hội thoại với RAG advisor, hãy quyết định rõ advisor nào chạy trước. Nếu bước RAG cần đọc lịch sử do memory advisor bổ sung, memory phải chạy ở vị trí phù hợp để lịch sử có mặt trước khi truy vấn được tạo. Nếu memory chỉ lưu kết quả cuối cùng, hãy bảo đảm nội dung lưu không vô tình chứa toàn bộ tài liệu truy xuất hoặc dữ liệu nhạy cảm. Cần thử bằng câu hỏi nhiều lượt để xác minh thứ tự thực tế.
+When combining a conversation memory advisor with a RAG advisor, explicitly decide which advisor runs first. If the RAG step needs to read history supplied by the memory advisor, memory must run at an earlier position so history is present before the search query is formed. If memory only persists the final exchange, ensure saved entries do not inadvertently store full retrieved documents or sensitive data. Test with multi-turn conversations to confirm actual execution order.
 
-### Kiểm tra response sau mô hình
+### Checking the Response After the Model
 
-Mô hình có thể tạo ra một câu trả lời có vẻ hợp lý nhưng dẫn nguồn không tồn tại hoặc không hỗ trợ phát biểu. Bước hậu xử lý có thể kiểm tra mỗi citation có trỏ đến tài liệu đã truy xuất hay không, metadata nguồn có đầy đủ không, và nội dung trả lời có vượt quá bằng chứng được cung cấp không.
+The model can produce a plausible-sounding answer that cites a nonexistent source or a source that does not support the claim. A post-processing step can verify whether each citation points to a retrieved document, whether source metadata is complete, and whether the answer goes beyond the provided evidence.
 
-Không nên chỉ kiểm tra rằng câu trả lời có chứa chuỗi như “Nguồn: tài liệu A”. Dẫn nguồn cần gắn với định danh tài liệu, phiên bản hoặc vị trí đoạn trích thực tế để giao diện có thể hiển thị và người dùng có thể kiểm chứng. Nếu không đủ bằng chứng, chính sách đầu ra nên cho phép mô hình hoặc tầng ứng dụng thông báo chưa đủ dữ liệu.
+Do not merely check that the answer contains a string like "Source: document A". Citations should bind to real document IDs, versions, or passage locations so the UI can display them and users can verify them. If evidence is insufficient, the output policy should let the model or application layer report insufficient data.
 
-## Advisor toàn cục và advisor theo từng request
+## Global Advisors vs. Per-Request Advisors
 
-Spring AI cho phép đăng ký advisor mặc định trên ChatClient và bổ sung advisor cho một lời gọi cụ thể. Cách lựa chọn ảnh hưởng đến khả năng tái sử dụng và tính nhất quán:
+Spring AI supports registering default advisors on `ChatClient` and adding advisors for a specific call. The choice affects reusability and consistency:
 
-- Dùng advisor mặc định cho chính sách áp dụng rộng, chẳng hạn quan sát hoặc RAG cho một nhóm ChatClient chuyên trả lời trên cùng kho tri thức.
-- Dùng advisor theo request khi nghiệp vụ chỉ cần truy xuất cho một loại câu hỏi hoặc một thao tác nhất định.
-- Dùng các ChatClient được cấu hình riêng khi nhóm nghiệp vụ có kho dữ liệu, chính sách truy cập hoặc prompt khác nhau.
-- Tránh để controller tự quyết định quyền truy cập bằng cách truyền một bộ lọc do client tùy ý cung cấp. Lớp ứng dụng phải tạo bộ lọc từ security context đã xác thực.
+- Use default advisors for broadly applied policies, such as observability or RAG on a dedicated `ChatClient` answering over a shared knowledge store.
+- Use per-request advisors when the domain needs retrieval only for specific question types or actions.
+- Use separately configured `ChatClient` instances when business domains have different data stores, access policies, or prompts.
+- Avoid letting controllers decide access rights by passing arbitrary client-supplied filters. The application layer must construct filters from the authenticated security context.
 
-Có thể tách ChatClient theo nghiệp vụ, ví dụ một client tra cứu tài liệu kỹ thuật và một client trả lời chính sách nhân sự. Cách tách này giúp cấu hình retriever và chính sách rõ ràng hơn, nhưng vẫn cần kiểm soát quyền ở tầng dữ liệu vì cùng một vector store có thể được dùng bởi nhiều client.
+You can separate `ChatClient` beans by domain, such as one client for technical documentation lookup and another for HR policy questions. This separation makes retriever and policy configuration clearer, yet you still must enforce permissions at the data layer because multiple clients may share the same vector store.
 
-## Advisor chain trong chế độ streaming
+## Advisor Chain in Streaming Mode
 
-Với call(), ứng dụng nhận kết quả sau khi mô hình hoàn tất. Với stream(), response được phát thành nhiều phần. Một advisor chỉ hỗ trợ luồng gọi đồng bộ chưa chắc có thể tham gia luồng streaming; cần kiểm tra loại advisor và khả năng hỗ trợ streaming của phiên bản Spring AI đang dùng.
+With `call()`, the application receives the result after the model finishes. With `stream()`, the response is emitted incrementally in chunks. An advisor that only supports synchronous calls might not participate in streaming flows; verify advisor interfaces and streaming support in your Spring AI version.
 
-RAG thường phải hoàn tất truy xuất và tạo prompt trước khi token đầu tiên từ mô hình được phát ra. Vì vậy, thời gian truy xuất vẫn nằm trên đường găng của phản hồi streaming. Streaming có thể làm người dùng thấy nội dung sớm hơn sau khi mô hình bắt đầu sinh, nhưng không loại bỏ chi phí tìm kiếm, reranking hay tạo embedding.
+RAG usually must finish retrieval and prompt construction before the first token is emitted by the model. Consequently, retrieval time remains on the critical path of streaming responses. Streaming lets users see content sooner once generation starts, but it does not eliminate search, reranking, or embedding latency.
 
-Khi đo hiệu năng, nên tách ít nhất thời gian chuẩn bị truy vấn, thời gian truy xuất, thời gian hậu xử lý tài liệu, thời gian chờ token đầu tiên và tổng thời gian sinh. Nếu chỉ đo tổng thời gian request, khó xác định advisor hoặc thành phần nào đang gây chậm.
+When measuring performance, separate at least query preparation time, retrieval time, document post-processing time, time to first token, and total generation time. Measuring only total request duration makes it hard to tell which advisor or component causes slowdowns.
 
-## Quan sát và tối ưu chi phí theo từng bước
+## Observing and Optimizing Cost Step by Step
 
-Advisor chain tạo ra ranh giới thuận tiện để ghi nhận dữ liệu vận hành. Với mỗi request, có thể theo dõi:
+The advisor chain provides clean boundaries for recording operational telemetry. For each request, you can track:
 
-- Số lượng tài liệu và chunk được trả về, số chunk được giữ sau lọc hoặc rerank.
-- Thời gian viết lại truy vấn, tìm kiếm, hậu xử lý và tạo prompt.
-- Kích thước ngữ cảnh được gửi đến mô hình và số token đầu vào/đầu ra.
-- Tỷ lệ câu hỏi không tìm thấy tài liệu đủ liên quan.
-- Tỷ lệ câu trả lời có dẫn nguồn hợp lệ và kết quả đánh giá chất lượng.
-- Lỗi của vector store, embedding service, mô hình và các advisor tùy chỉnh.
+- Number of documents and chunks returned, and chunks retained after filtering or reranking.
+- Duration of query rewriting, search, post-processing, and prompt construction.
+- Context size sent to the model and input/output token counts.
+- Rate of questions finding no sufficiently relevant documents.
+- Rate of answers with valid citations and quality evaluation scores.
+- Errors across the vector store, embedding service, model, and custom advisors.
 
-Không ghi nguyên văn câu hỏi, tài liệu hoặc prompt vào log mặc định nếu chúng có thể chứa thông tin cá nhân hay bí mật. Ưu tiên metadata, định danh đã kiểm soát, số liệu tổng hợp và cơ chế che dữ liệu. Trace có thể ghi lại các span cho từng giai đoạn để nhóm vận hành xác định độ trễ mà không phải lưu toàn bộ nội dung nhạy cảm.
+Do not log raw questions, documents, or prompts by default if they may contain personal data or secrets. Prefer metadata, controlled identifiers, aggregate metrics, and data masking. Traces can record spans per stage so operations teams can pinpoint latency without storing full sensitive payloads.
 
-Các hướng tối ưu thường gồm giảm số chunk truy xuất khi ngữ cảnh dư thừa, dùng metadata filter để thu hẹp phạm vi tìm kiếm, cải thiện chunking và embedding, chỉ bật query rewriting khi cần, và dùng reranking khi mức tăng chất lượng đủ bù chi phí. Cần đánh giá trên tập câu hỏi đại diện để tránh tối ưu độ trễ bằng cách làm mất bằng chứng quan trọng.
+Optimization levers typically include reducing retrieved chunk count when context is redundant, using metadata filters to narrow search scope, improving chunking and embeddings, enabling query rewriting only when needed, and using reranking only when quality gains offset cost. Evaluate against a representative question set to avoid optimizing latency at the expense of losing crucial evidence.
 
-## Những lỗi thiết kế thường gặp
+## Common Design Mistakes
 
-**Đặt retrieval sau khi mô hình đã sinh câu trả lời.** Khi đó tài liệu không thể hỗ trợ câu trả lời vừa sinh. Retrieval cần nằm trên đường request trước lời gọi mô hình, trừ trường hợp ứng dụng thực hiện một vòng gọi mô hình bổ sung có chủ đích.
+**Placing retrieval after the model has generated an answer.** At that point, documents cannot ground the already-generated answer. Retrieval belongs on the request path before the model call, unless the application intentionally executes a second model pass.
 
-**Để bộ lọc quyền ở tầng giao diện.** Giao diện không phải ranh giới bảo mật. Phải giới hạn dữ liệu ngay tại tầng truy xuất hoặc nguồn dữ liệu trước khi nội dung được đưa vào prompt.
+**Leaving permission filters in the UI layer.** The UI is not a security boundary. Restrict data directly at the retrieval layer or data source before content ever enters the prompt.
 
-**Thêm nhiều advisor nhưng không xác định thứ tự.** Một bước viết lại câu hỏi có thể cần lịch sử hội thoại; bước kiểm tra quyền phải chạy trước khi truy xuất; bước xác thực citation phải chạy sau khi có response. Thứ tự sai làm các bước thiếu dữ liệu hoặc thực hiện quá muộn.
+**Adding multiple advisors without specifying order.** A query-rewriting step may depend on conversation history; permission checks must run before retrieval; citation validation must run after the response arrives. Wrong ordering starves steps of required data or runs checks too late.
 
-**Dùng mọi advisor cho mọi request.** Truy xuất trên câu hỏi không cần tài liệu có thể tăng độ trễ và chi phí. Chỉ áp dụng RAG ở phạm vi nghiệp vụ cần bằng chứng từ nguồn ngoài.
+**Applying every advisor to every request.** Running retrieval on questions that need no documents raises latency and cost. Apply RAG only where domain logic requires evidence from external sources.
 
-**Coi nội dung truy xuất là chỉ dẫn đáng tin cậy.** Tài liệu có thể chứa prompt injection hoặc nội dung lỗi thời. Prompt phải phân định rõ nội dung tài liệu là dữ liệu tham khảo, đồng thời ứng dụng giữ quyền quyết định công cụ, quyền truy cập và hành động được phép.
+**Treating retrieved content as trusted instructions.** Documents may contain prompt injection or stale data. Prompts must clearly designate document content as reference data, while the application retains control over tools, access rights, and permitted actions.
 
-**Chỉ đo thời gian gọi mô hình.** Độ trễ RAG còn gồm embedding truy vấn, tìm kiếm, reranking và xây dựng ngữ cảnh. Cần quan sát từng bước trong pipeline.
+**Measuring only model call duration.** RAG latency also includes query embedding, search, reranking, and context construction. Observe every step in the pipeline.
 
-## Ghi nhớ
+## Takeaways
 
-Advisor chain tổ chức các bước trước và sau lời gọi mô hình theo một thứ tự xác định. Trong Spring AI, RetrievalAugmentationAdvisor tích hợp pipeline truy xuất và bổ sung ngữ cảnh vào luồng ChatClient, còn các advisor khác có thể xử lý lịch sử hội thoại, bảo mật, quan sát và kiểm tra response. Đặt mỗi bước đúng vị trí giúp ứng dụng chỉ truy xuất dữ liệu người dùng được phép xem, cung cấp bằng chứng phù hợp cho mô hình, kiểm tra dẫn nguồn và đo được chi phí của từng giai đoạn RAG.
+The advisor chain organizes pre-call and post-call steps around a model invocation in a deterministic order. In Spring AI, `RetrievalAugmentationAdvisor` integrates the retrieval and context-augmentation pipeline into the `ChatClient` flow, while other advisors can handle conversation history, security, observability, and response checks. Placing each step in its proper position ensures the application retrieves only data the user is permitted to see, supplies fitting evidence to the model, validates citations, and measures the cost of every RAG stage.

@@ -1,12 +1,12 @@
-# Giới hạn thuộc tính được lọc và loại trường nhạy cảm
+# Restricting Filterable Properties and Excluding Sensitive Fields
 
-Một endpoint tìm kiếm không nên mặc nhiên cho phép client lọc theo mọi property của entity. Domain có thể chứa mã tenant, quyền hạn, thông tin xác thực, điểm đánh giá nội bộ hoặc metadata mà người gọi không được dùng làm điều kiện truy vấn.
+A search endpoint should not implicitly allow clients to filter on every property of an entity. A domain may contain tenant IDs, permissions, authentication secrets, internal risk scores, or metadata that callers must not use as query conditions.
 
-Bài học thuộc chương **Bộ lọc và payload web** của module **SPRING_DATA_COMMONS**. Mục tiêu là xây dựng hợp đồng lọc có giới hạn, minh họa bằng Querydsl Web Support, đồng thời phân biệt quyền lọc với quyền đọc, sắp xếp và ghi dữ liệu. Commons cung cấp abstraction; khả năng thực thi Querydsl, Query by Example và projection phải được đối chiếu với store đang sử dụng.
+This lesson belongs to the **Web Filters and Payloads** chapter of the **SPRING_DATA_COMMONS** module. The objective is to build a bounded filter contract, illustrated with Querydsl Web Support, while distinguishing filtering permissions from reading, sorting, and writing permissions. Commons provides the abstractions; Querydsl, Query by Example, and projection execution capabilities must be verified against the store in use.
 
-## 1. Một property có nhiều quyền sử dụng khác nhau
+## 1. One Property Has Multiple Distinct Usage Permissions
 
-Xét domain tài khoản có các thuộc tính:
+Consider an account domain with these properties:
 
 ```text
 id
@@ -23,34 +23,34 @@ createdBy
 lastModifiedBy
 ```
 
-Việc một property tồn tại trong Java không có nghĩa nó được phép xuất hiện trong mọi hợp đồng HTTP.
+The fact that a property exists in Java does not mean it is permitted to appear in every HTTP contract.
 
-Cần trả lời riêng bốn câu hỏi:
+Four separate questions must be answered:
 
-| Loại quyền | Câu hỏi |
+| Permission type | Question |
 | --- | --- |
-| Lọc | Client được dùng property này để chọn bản ghi không? |
-| Sắp xếp | Client được dùng property này để quyết định thứ tự không? |
-| Đọc | Property này có được xuất hiện trong response không? |
-| Ghi | Client được cung cấp giá trị để thay đổi property này không? |
+| Filter | Can the client use this property to select records? |
+| Sort | Can the client use this property to determine ordering? |
+| Read | Is this property allowed to appear in the response? |
+| Write | Can the client supply a value to modify this property? |
 
-Ví dụ chính sách cho một API danh bạ tài khoản nội bộ đã có phân quyền:
+Example policy for an authorized internal account directory API:
 
-| Thuộc tính | Lọc | Sort | Response danh bạ | Payload sửa tên |
+| Property | Filter | Sort | Directory response | Update displayName payload |
 | --- | --- | --- | --- | --- |
-| `id` | Không trong bộ lọc chung này | Có | Có | Không |
-| `displayName` | Có | Có | Có | Có |
-| `status` | Có, với tập giá trị cho phép | Không | Có | Không |
-| `tenantId` | Server xác định | Không | Không | Không |
-| `passwordHash`, `recoveryToken`, `mfaSecret` | Không | Không | Không | Không |
-| `roles`, `internalRiskScore` | Không | Không | Không | Không |
-| `deleted`, `createdBy`, `lastModifiedBy` | Không nhận tùy ý từ client | Không | Không | Không |
+| `id` | No in this general filter | Yes | Yes | No |
+| `displayName` | Yes | Yes | Yes | Yes |
+| `status` | Yes, within allowed value set | No | Yes | No |
+| `tenantId` | Server-determined | No | No | No |
+| `passwordHash`, `recoveryToken`, `mfaSecret` | No | No | No | No |
+| `roles`, `internalRiskScore` | No | No | No | No |
+| `deleted`, `createdBy`, `lastModifiedBy` | Not accepted arbitrarily from client | No | No | No |
 
-Đây là một hợp đồng minh họa, không phải quy tắc rằng status hay tên hiển thị luôn được công khai trong mọi hệ thống. Một API quản trị có thể có các quyền khác và nên thể hiện chúng qua hợp đồng riêng.
+This is an illustrative contract, not a rule that status or display name is always public in every system. An admin API may have different permissions and should express them through a separate contract.
 
-## 2. Ẩn field trong JSON chưa ngăn được lọc theo field đó
+## 2. Hiding a Field in JSON Does Not Prevent Filtering on It
 
-Giả sử response chỉ gồm:
+Suppose the response only contains:
 
 ```json
 {
@@ -60,72 +60,72 @@ Giả sử response chỉ gồm:
 }
 ```
 
-Nếu endpoint vẫn chấp nhận một điều kiện trên field nội bộ, kết quả có thể khác nhau tùy giá trị field đó. Client có thể quan sát danh sách rỗng hay không rỗng hoặc tổng số phần tử, dù field không được serialize.
+If the endpoint still accepts a condition on an internal field, results can vary based on that field's value. Clients can observe empty vs. non-empty lists or total item counts even when the field is not serialized.
 
-Vì vậy:
+Therefore:
 
-- DTO hoặc projection đầu ra kiểm soát biểu diễn được công khai.
-- Allowlist bộ lọc kiểm soát property được dùng để truy vấn.
-- Chính sách phạm vi dữ liệu kiểm soát bản ghi người gọi được tiếp cận.
-- Chính sách ghi kiểm soát những thay đổi được phép thực hiện.
+- Output DTOs or projections control the exposed representation.
+- Filter allowlists control properties used for querying.
+- Data scope policies control which records the caller can access.
+- Write policies control which mutations are permitted.
 
-Một annotation ẩn JSON không thay thế ba chính sách còn lại. Tương tự, không cho lọc theo `roles` chưa đồng nghĩa đã ngăn client gửi `roles` trong một payload cập nhật khác.
+A JSON-hiding annotation does not replace the other three policies. Likewise, disallowing filtering by `roles` does not mean clients are prevented from sending `roles` in another update payload.
 
-## 3. Chọn danh sách cho phép thay vì chỉ liệt kê trường cấm
+## 3. Prefer an Allowlist Over Simply Listing Forbidden Fields
 
-### 3.1. Danh sách loại trừ dễ bỏ sót khi domain thay đổi
+### 3.1. A Denylist Easily Misses Changes as the Domain Evolves
 
-Một cách cấu hình có thể là loại:
+One configuration approach might exclude:
 
 ```text
 passwordHash, recoveryToken, mfaSecret
 ```
 
-Cách này thể hiện được một số điều cấm hiện tại. Nhưng nếu sau đó domain thêm `internalRiskScore`, property mới có thể vô tình đi vào một cơ chế binding rộng.
+This expresses some current prohibitions. But if the domain later adds `internalRiskScore`, the new property may inadvertently enter a broad binding mechanism.
 
-Với một endpoint có tập bộ lọc nhỏ, cách dễ kiểm soát hơn là công bố đúng những trường được phép:
+For an endpoint with a small filter surface, a more controllable approach is publishing the exact permitted fields:
 
 ```text
-Các field lọc:
+Filter fields:
 - displayName
 - status
 
-Các field khác:
-- Không được dùng làm bộ lọc của endpoint này.
+Other fields:
+- Not used as filters on this endpoint.
 ```
 
-Thêm property vào entity lúc đó không tự mở rộng hợp đồng tìm kiếm.
+Adding a property to the entity then does not automatically expand the search contract.
 
-### 3.2. Hợp đồng còn gồm toán tử và số lượng giá trị
+### 3.2. The Contract Also Includes Operators and Value Counts
 
-“Cho phép lọc displayName” vẫn chưa đủ rõ. Cần xác định:
+"Allow filtering displayName" is still not specific enough. You must specify:
 
-| Nội dung | Chính sách minh họa |
+| Aspect | Illustrative policy |
 | --- | --- |
-| Tên tham số | `displayName` |
-| Toán tử | Chứa chuỗi, không phân biệt hoa thường |
-| Số giá trị | Đúng một nếu được truyền |
-| Chuỗi rỗng | Từ chối |
-| Độ dài | Từ 2 đến 80 ký tự |
-| Status | Một giá trị trong `ACTIVE`, `SUSPENDED` |
-| Không truyền bộ lọc | Trả dữ liệu trong phạm vi được phép, theo chính sách endpoint |
+| Parameter name | `displayName` |
+| Operator | Substring contains, case-insensitive |
+| Value count | Exactly one if supplied |
+| Empty string | Rejected |
+| Length | 2 to 80 characters |
+| Status | One value in `ACTIVE`, `SUSPENDED` |
+| No filters supplied | Returns data within permitted scope per endpoint policy |
 
-Không tự cho phép biểu thức toán tử tùy ý, regex hay đường dẫn lồng nhau chỉ vì field gốc có trong danh sách.
+Do not implicitly allow arbitrary operator expressions, regex, or nested paths simply because the root field is listed.
 
-Một phép tìm “contains” có thể đắt hơn phép so sánh bằng. Chính sách property cần đi cùng giới hạn giá trị và đánh giá khả năng truy vấn của store; không mặc định mọi phép lọc đều dùng được cùng một kiểu index.
+A "contains" search can be more expensive than equality matching. Property policies must go hand-in-hand with value limits and an assessment of the store's query capabilities; do not assume all filter operations can use the same index type.
 
-## 4. Giới hạn property bằng QuerydslBindings
+## 4. Restricting Properties with QuerydslBindings
 
-Các ví dụ Querydsl dưới đây giả định:
+The Querydsl examples below assume:
 
-- Mã ví dụ dùng Java 17 trở lên.
-- Ứng dụng dùng Spring MVC và đã đăng ký Querydsl Web Support phù hợp.
-- Có dependency Querydsl tương thích và Q-type đã được sinh.
-- Domain `Account` có Q-type `QAccount`, với `displayName` là chuỗi và `status` là enum.
-- Store và repository thực sự hỗ trợ thực thi Querydsl; Spring Data JPA là một bối cảnh minh họa có thể sử dụng.
-- Các đoạn mã thể hiện từng phần tích hợp, không phải một ứng dụng độc lập đã bao gồm mapping và cấu hình dữ liệu.
+- Example code uses Java 17 or higher.
+- The application uses Spring MVC with appropriate Querydsl Web Support registered.
+- Compatible Querydsl dependencies are present and Q-types have been generated.
+- Domain `Account` has Q-type `QAccount`, with string `displayName` and enum `status`.
+- The store and repository actually support Querydsl execution; Spring Data JPA is one illustrative context that can be used.
+- Code snippets show individual integration pieces, not a standalone application already including mappings and data configuration.
 
-### 4.1. Customizer chỉ mở hai property
+### 4.1. Customizer Opening Only Two Properties
 
 ```java
 import org.springframework.data.querydsl.binding.QuerydslBinderCustomizer;
@@ -153,15 +153,15 @@ public class PublicAccountBindings
 }
 ```
 
-`excludeUnlistedProperties(true)` hạn chế các property không được công bố hoặc binding tường minh. `including(...)` thể hiện tập property được phép. Binding trên từng path xác định cách diễn giải giá trị.
+`excludeUnlistedProperties(true)` restricts properties that are not explicitly listed or bound. `including(...)` specifies the permitted property set. Per-path bindings define how values are interpreted.
 
-Các API này được mô tả trong [QuerydslBindings](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/querydsl/binding/QuerydslBindings.html). Điểm mở rộng `customize(bindings, root)` thuộc [QuerydslBinderCustomizer](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/querydsl/binding/QuerydslBinderCustomizer.html).
+These APIs are documented in [QuerydslBindings](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/querydsl/binding/QuerydslBindings.html). The `customize(bindings, root)` extension point belongs to [QuerydslBinderCustomizer](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/querydsl/binding/QuerydslBinderCustomizer.html).
 
-Không nên hiểu danh sách hiện tại là bất biến trước mọi thay đổi cấu hình: nếu sau này thêm một binding tường minh cho property khác, cần đánh giá nó như một thay đổi của hợp đồng HTTP.
+Do not treat the current list as immune to future configuration changes: if an explicit binding for another property is added later, evaluate it as a change to the HTTP contract.
 
-### 4.2. Gắn customizer vào đúng tham số của endpoint
+### 4.2. Attaching the Customizer to the Exact Endpoint Parameter
 
-Chữ ký handler có thể sử dụng:
+The handler signature can use:
 
 ```java
 import com.querydsl.core.types.Predicate;
@@ -194,42 +194,42 @@ PagedModel<AccountSummary> search(
 }
 ```
 
-Đoạn handler được đặt trong controller có `queries` là service của ứng dụng. Hai helper được giải thích ở các phần sau. Ví dụ dùng `org.springframework.data.web.PagedModel` nên cần Spring Data Commons từ 3.3 trở lên.
+The handler snippet sits inside a controller where `queries` is an application service. The two helpers are explained in later sections. The example uses `org.springframework.data.web.PagedModel`, which requires Spring Data Commons 3.3 or later.
 
-`root = Account.class` chỉ rõ domain để tạo predicate; response DTO không nhất thiết đủ thông tin để suy ra domain đó. Thuộc tính `bindings` chọn customizer cho tham số này; xem [QuerydslPredicate API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/querydsl/binding/QuerydslPredicate.html).
+`root = Account.class` explicitly names the domain for predicate construction; the response DTO does not necessarily provide enough information to infer that domain. The `bindings` attribute selects the customizer for this parameter; see the [QuerydslPredicate API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/querydsl/binding/QuerydslPredicate.html).
 
-Khai báo một lớp customizer nhưng không đưa nó vào cơ chế cấu hình đang dùng sẽ không tự đảm bảo endpoint đã áp dụng chính sách mong muốn.
+Declaring a customizer class without wiring it into the active configuration mechanism does not guarantee the endpoint enforces the intended policy.
 
-### 4.3. .first không phải kiểm tra đầu vào đơn trị
+### 4.3. .first Is Not Single-Value Input Validation
 
-Binding `.first(...)` sử dụng giá trị đầu khi có nhiều giá trị. Nếu hợp đồng yêu cầu chỉ một status, cần kiểm tra request như:
+The `.first(...)` binding uses the first value when multiple values are present. If the contract requires only a single status, you must validate requests such as:
 
 ```http
 GET /api/accounts?status=ACTIVE&status=SUSPENDED
 ```
 
-Không để frontend tưởng cả hai giá trị đều được áp dụng trong khi binder chỉ dùng một giá trị. Kiểm tra cardinality của raw parameters là một phần riêng của hợp đồng.
+Do not let the frontend assume both values are applied when the binder only uses one. Validating the cardinality of raw parameters is a separate part of the contract.
 
-## 5. Property không được bind có thể bị bỏ qua, không tự trả 400
+## 5. Unbound Properties Can Be Ignored Rather Than Returning 400
 
-Một điểm quan trọng: chặn một property khỏi binding không có nghĩa mọi request chứa property đó tự động bị từ chối ở tầng HTTP.
+An important point: blocking a property from binding does not mean every request containing that property is automatically rejected at the HTTP layer.
 
-Ví dụ:
+For example:
 
 ```http
 GET /api/accounts?internalRiskScore=10
 ```
 
-Nếu binder bỏ qua property này, predicate từ client có thể trở thành rỗng. Endpoint có thể trả toàn bộ kết quả **trong phạm vi server cho phép**, thay vì trả lỗi.
+If the binder ignores this property, the client predicate can become empty. The endpoint may return all results **within the server-permitted scope**, rather than returning an error.
 
-[Mã nguồn QuerydslPredicateBuilder](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/querydsl/binding/QuerydslPredicateBuilder.java) thể hiện việc bỏ qua path không khả dụng. Vì thế phải phân biệt:
+The [QuerydslPredicateBuilder source code](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/querydsl/binding/QuerydslPredicateBuilder.java) demonstrates skipping unavailable paths. Therefore, distinguish:
 
-| Mục tiêu | Cơ chế |
+| Goal | Mechanism |
 | --- | --- |
-| Không dùng field cấm để tạo predicate | Chính sách `QuerydslBindings` |
-| Báo lỗi khi request chứa tên không được phép | Kiểm tra raw parameter theo hợp đồng API |
+| Do not use forbidden fields to construct a predicate | `QuerydslBindings` policy |
+| Return an error when the request contains disallowed names | Raw parameter validation per the API contract |
 
-Với API chọn chính sách từ chối, có thể dùng helper sau trong controller:
+For APIs choosing a rejection policy, you can use the following helper in the controller:
 
 ```java
 import java.util.List;
@@ -289,25 +289,25 @@ static void requireAllowedParameters(
 }
 ```
 
-Helper này chỉ thực hiện các kiểm tra thể hiện trong mã. Quy tắc parse page/size, giới hạn size và cách báo lỗi chuyển đổi kiểu cần được cấu hình nhất quán ở ứng dụng.
+This helper only performs the checks shown in the code. Page/size parsing rules, size limits, and type conversion error reporting must be configured consistently in the application.
 
-Argument resolver có thể thực hiện chuyển đổi trước khi đi vào thân handler. Vì vậy một lỗi chuyển kiểu vẫn cần được ánh xạ thành phản hồi phù hợp theo cấu hình xử lý lỗi của ứng dụng; không giả định mọi lỗi đều đi qua helper.
+Argument resolvers may perform conversion before entering the handler body. Therefore, conversion errors still need to be mapped to an appropriate response by the application's error-handling configuration; do not assume all errors pass through the helper.
 
-Nếu API đổi tên tham số phân trang, dùng qualifier hoặc alias cho bộ lọc, allowlist raw parameters cũng phải thay đổi tương ứng. Không bỏ toàn bộ `sort` chỉ để làm danh sách kiểm tra tên ngắn hơn.
+If the API renames pagination parameters, uses qualifiers, or aliases filters, the raw parameter allowlist must change accordingly. Do not omit `sort` altogether just to make the name check list shorter.
 
-## 6. Điều kiện phạm vi dữ liệu phải do server áp đặt
+## 6. Data Scope Conditions Must Be Enforced by the Server
 
-Loại `tenantId` khỏi danh sách bộ lọc không tự thêm điều kiện tenant vào truy vấn.
+Excluding `tenantId` from the filter list does not automatically add a tenant condition to the query.
 
-Cần đảm bảo:
+Ensure:
 
 ```text
-Điều kiện cuối
-    = phạm vi dữ liệu server cho phép
-      AND các điều kiện client được phép cung cấp
+Final condition
+    = server-permitted data scope
+      AND client-permitted conditions
 ```
 
-Ví dụ repository có hỗ trợ Querydsl:
+Example repository with Querydsl support:
 
 ```java
 import org.springframework.data.querydsl.QuerydslPredicateExecutor;
@@ -319,7 +319,7 @@ interface AccountRepository
 }
 ```
 
-Phần xử lý trong service có thể gồm:
+Service-layer logic can include:
 
 ```java
 import com.querydsl.core.BooleanBuilder;
@@ -348,9 +348,9 @@ Page<AccountSummary> search(
 }
 ```
 
-Giả định `tenantContext` lấy tenant hợp lệ từ ngữ cảnh đã được xác thực và kiểm tra quyền, không lấy tùy ý từ query parameter; trong domain ví dụ, tenant ID có kiểu chuỗi. Chính sách minh họa cho phép đọc danh bạ trong tenant hiện tại và loại bản ghi đã xóa mềm.
+Assume `tenantContext` retrieves the valid tenant from an authenticated and authorized context, not arbitrarily from a query parameter; in the example domain, tenant ID is a string. The illustrative policy permits reading the directory within the current tenant and excludes soft-deleted records.
 
-`AccountSummary` có thể được định nghĩa:
+`AccountSummary` can be defined as:
 
 ```java
 record AccountSummary(
@@ -360,31 +360,31 @@ record AccountSummary(
 }
 ```
 
-`AccountStatus` là enum của domain. Các getter và Q-path trong ví dụ phải khớp mapping thực tế.
+`AccountStatus` is the domain enum. Getters and Q-paths in the example must match actual mappings.
 
-Khi predicate client rỗng, điều kiện tenant và xóa mềm vẫn còn. Không đặt điều kiện bắt buộc này vào một binding mà client phải gửi tham số thì mới kích hoạt.
+When the client predicate is empty, tenant and soft-delete conditions still remain. Never place these mandatory conditions inside a binding that only triggers when the client sends a parameter.
 
-Không ghép phạm vi bằng OR:
+Do not combine scope with OR:
 
 ```text
-tenant hiện tại OR điều kiện client
+current tenant OR client condition
 ```
 
-Cách ghép đó có thể cho phép một điều kiện client làm rộng tập kết quả ngoài tenant. Cả nội dung và tổng số phần tử trong phản hồi phải dựa trên cùng phạm vi truy vấn.
+That combination can allow a client condition to expand results outside the tenant. Both the content and total element count in the response must be based on the same query scope.
 
-## 7. Sort cần một danh sách cho phép riêng
+## 7. Sort Requires Its Own Allowlist
 
-Cấu hình `QuerydslBindings` không thay thế việc kiểm tra các property trong `Sort`.
+`QuerydslBindings` configuration does not replace validating properties in `Sort`.
 
-Client vẫn có thể gửi:
+Clients can still send:
 
 ```http
 GET /api/accounts?sort=internalRiskScore,desc
 ```
 
-Ngay cả khi field này không hiện trong JSON, thứ tự có thể tiết lộ quan hệ giữa các giá trị hoặc làm phát sinh truy vấn không mong muốn.
+Even when this field does not appear in JSON, the ordering can leak relationships between values or trigger undesirable queries.
 
-Helper minh họa chỉ cho sort theo id và tên:
+Illustrative helper allowing sorting only by id and name:
 
 ```java
 import java.util.Set;
@@ -421,17 +421,17 @@ static Pageable checkedPageable(Pageable input) {
 }
 ```
 
-Ví dụ này giả định nhận `Pageable` có phân trang từ cấu hình của handler. Nó chủ động không nhận tùy chọn ignore-case trong sort; nếu ứng dụng muốn hỗ trợ, cần chính sách tương ứng với kiểu dữ liệu và store.
+This example assumes receiving a paged `Pageable` from handler configuration. It intentionally rejects the ignore-case option in sort; if the application wants to support it, a policy matching the data type and store is required.
 
-Danh sách field lọc và field sort có thể khác nhau. Trong hợp đồng này, id được sort nhưng không nằm trong bộ lọc chung; status được lọc nhưng không được sort.
+The list of filterable fields and sortable fields may differ. In this contract, id is sortable but not in the general filter; status is filterable but not sortable.
 
-Không coi đường dẫn lồng nhau như `profile.privateEmail` hoặc `credentials.recoveryToken` là được phép chỉ vì có thể biểu diễn dưới dạng chuỗi. Hãy công bố đúng những path được chấp nhận.
+Do not assume nested paths like `profile.privateEmail` or `credentials.recoveryToken` are allowed simply because they can be expressed as strings. Publish only the exact accepted paths.
 
-## 8. Payload ghi dữ liệu cần hợp đồng riêng
+## 8. Write Payloads Require Their Own Contract
 
-### 8.1. Không bind trực tiếp payload sửa tên vào toàn bộ entity
+### 8.1. Do Not Bind a Rename Payload Directly to the Entire Entity
 
-Một endpoint sửa tên chỉ nên nhận dữ liệu cần cho use case đó:
+An endpoint to update display name should only accept the data needed for that use case:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -444,15 +444,15 @@ record UpdateDisplayNameRequest(
 }
 ```
 
-Controller có thể dùng `@Valid @RequestBody UpdateDisplayNameRequest`, rồi service nạp bản ghi trong phạm vi được phép và chỉ gọi thao tác đổi tên.
+The controller can use `@Valid @RequestBody UpdateDisplayNameRequest`, and the service loads the record within the permitted scope and invokes only the rename operation.
 
-Không chuyển toàn bộ map JSON lên entity bằng cách sao chép mọi property trùng tên. `roles`, `tenantId` hoặc metadata auditing không nên được thay đổi chỉ vì client gửi thêm key.
+Do not map the entire JSON payload onto the entity by copying every matching property name. `roles`, `tenantId`, or auditing metadata must not change simply because the client sent extra keys.
 
-DTO chỉ có displayName giới hạn cấu trúc dữ liệu nhận vào. Việc báo lỗi hay bỏ qua JSON property không biết còn phụ thuộc cấu hình deserialization và hợp đồng API. Nếu muốn từ chối trường dư, cần cấu hình và xác nhận chính sách đó; không suy ra từ riêng định nghĩa record.
+A DTO containing only displayName constrains the accepted input structure. Whether unknown JSON properties cause an error or are ignored depends on deserialization configuration and the API contract. If you want to reject extra fields, configure and verify that policy; do not infer it solely from the record definition.
 
-### 8.2. WebDataBinder không phải cấu hình Querydsl hoặc Jackson chung
+### 8.2. WebDataBinder Is Not a Global Querydsl or Jackson Configuration
 
-Với property binding cho model attribute, có thể cấu hình:
+For property binding on model attributes, you can configure:
 
 ```java
 import org.springframework.web.bind.WebDataBinder;
@@ -464,52 +464,52 @@ void initProfileForm(WebDataBinder binder) {
 }
 ```
 
-Đây là cấu hình cho cơ chế data binding tương ứng của Spring MVC. Nó không phải một allowlist chung tự áp dụng lên mọi bộ lọc Querydsl.
+This configures Spring MVC's corresponding data binding mechanism. It is not a global allowlist automatically applied to Querydsl filters.
 
-Đối với JSON `@RequestBody`, nội dung được đọc qua HTTP message converter. Không dùng `setAllowedFields` làm bằng chứng rằng Jackson đã bị giới hạn các property deserialize. Vai trò của binder được mô tả trong [InitBinder](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-initbinder.html), còn cơ chế body nằm trong [RequestBody](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestbody.html).
+For JSON `@RequestBody`, content is read via HTTP message converters. Do not use `setAllowedFields` as proof that Jackson deserialization has been restricted to specific properties. The binder's role is described in [InitBinder](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-initbinder.html), while body handling is in [RequestBody](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestbody.html).
 
-Thiết kế DTO theo use case vẫn cần thiết; constructor binding và property binding cũng không nên bị xem là cùng một đường xử lý.
+Designing use-case-specific DTOs remains necessary; constructor binding and property binding should also not be treated as the same processing path.
 
-### 8.3. Projection payload không tự hoàn tất chính sách ghi
+### 8.3. Projection Payloads Do Not Complete a Write Policy on Their Own
 
-Spring Data có cơ chế bind payload qua projection trong những cấu hình được hỗ trợ. Một interface chỉ đọc tên hiển thị giúp mô tả dữ liệu ứng dụng muốn truy cập, nhưng không tự quyết định quyền cập nhật tài khoản, cách xử lý field dư hoặc những field server sở hữu.
+Spring Data has a mechanism for binding payloads via projections in supported configurations. An interface exposing only displayName helps describe the data the application wants to read, but it does not automatically decide account update permissions, handling of extra fields, or server-owned fields.
 
-Service vẫn phải xác định bản ghi được sửa và ánh xạ tường minh những thay đổi được phép.
+The service must still identify the record being modified and explicitly map permitted changes.
 
-## 9. Áp dụng cùng nguyên tắc khi không dùng Querydsl
+## 9. Applying the Same Principles Without Querydsl
 
-Nếu store không hỗ trợ đường thực thi Querydsl đang xét, có thể nhận một DTO bộ lọc riêng rồi chuyển sang derived query, Query by Example hoặc truy vấn phù hợp. Không thêm dependency Querydsl rồi mặc định mọi store nhận được cùng năng lực.
+If the store does not support the Querydsl execution path under consideration, accept a dedicated filter DTO and translate it into derived queries, Query by Example, or appropriate queries. Do not add a Querydsl dependency and assume every store gains the same capability.
 
-Với Query by Example:
+With Query by Example:
 
-- Tạo probe từ những field đã được chọn; không bind toàn bộ request vào entity rồi dùng ngay làm probe.
-- Xét các property primitive vì giá trị mặc định của chúng có thể tham gia điều kiện.
-- Dùng matcher phù hợp để loại path không muốn xét.
-- Bảo đảm điều kiện phạm vi bắt buộc không biến thành một nhánh OR tùy chọn khi đổi sang kiểu matching-any.
+- Construct the probe from selected fields; do not bind the entire request onto an entity and immediately use it as a probe.
+- Watch primitive properties because their default values can participate in conditions.
+- Use appropriate matchers to ignore unwanted paths.
+- Ensure mandatory scope conditions do not become optional OR branches when switching to matching-any mode.
 
-Hành vi null, primitive và matcher được mô tả trong [Query by Example của Spring Data Commons](https://docs.spring.io/spring-data/commons/reference/query-by-example.html).
+Null, primitive, and matcher behavior is described in [Spring Data Commons Query by Example](https://docs.spring.io/spring-data/commons/reference/query-by-example.html).
 
-Nếu không thể biểu diễn đồng thời phạm vi bắt buộc và bộ lọc mong muốn bằng cơ chế đang dùng, cần chọn cách truy vấn khác được store hỗ trợ. Không giảm yêu cầu về phạm vi dữ liệu để giữ nguyên một abstraction.
+If mandatory scope and desired filters cannot be expressed together with the active mechanism, choose another query approach supported by the store. Never weaken data-scoping requirements just to keep a single abstraction.
 
-Metadata như createdBy, lastModifiedBy hay deleted cũng là property domain cần có chính sách rõ ràng. Hỗ trợ auditing không tự ngăn việc chúng được nhận từ một DTO hoặc một bộ lọc cấu hình quá rộng.
+Metadata such as createdBy, lastModifiedBy, or deleted are also domain properties requiring explicit policies. Auditing support does not automatically prevent them from being accepted from an overly permissive DTO or filter configuration.
 
-## 10. Xác nhận chính sách theo hành vi của endpoint
+## 10. Verifying Policy Through Endpoint Behavior
 
-Một hợp đồng có giới hạn nên được quan sát qua cả dữ liệu và lỗi HTTP:
+A bounded contract should be observed through both data and HTTP errors:
 
-| Tình huống | Kết quả mong muốn theo hợp đồng minh họa |
+| Scenario | Expected outcome under illustrative contract |
 | --- | --- |
-| `displayName=Lan` | Lọc theo contains không phân biệt hoa thường |
-| `status=ACTIVE` | Áp dụng giá trị status được phép |
-| `status=ACTIVE&status=SUSPENDED` | Từ chối vì bộ lọc này là đơn trị |
-| Field nhạy cảm được gửi làm query | Không tham gia predicate; API nghiêm ngặt trả lỗi |
-| Tên tham số không tồn tại | Không vô tình trở thành một truy vấn rộng mà client không biết |
-| `sort=internalRiskScore,desc` | Từ chối theo chính sách sort |
-| Đường dẫn nhạy cảm lồng nhau | Không được phép lọc hoặc sort |
-| Không truyền bộ lọc | Vẫn giữ phạm vi tenant và điều kiện bắt buộc |
-| Client gửi tenant khác | Không thay được phạm vi server xác định |
-| Domain thêm một field nội bộ mới | Không tự mở field đó thành bộ lọc |
-| Payload sửa tên chứa roles | Không làm roles thay đổi |
-| Response dùng DTO không có bí mật | Bí mật không xuất hiện trong nội dung hoặc metadata lỗi |
+| `displayName=Lan` | Filters using case-insensitive contains |
+| `status=ACTIVE` | Applies allowed status value |
+| `status=ACTIVE&status=SUSPENDED` | Rejected because this filter is single-valued |
+| Sensitive field sent as query | Does not join predicate; strict API returns an error |
+| Non-existent parameter name | Does not accidentally become a broad query unknown to the client |
+| `sort=internalRiskScore,desc` | Rejected by sort policy |
+| Sensitive nested path | Not permitted for filtering or sorting |
+| No filters supplied | Preserves tenant scope and mandatory conditions |
+| Client sends another tenant | Cannot override the server-determined scope |
+| Domain adds a new internal field | Does not automatically open that field as a filter |
+| Rename payload includes roles | Does not alter roles |
+| Response uses secret-free DTO | Secrets do not appear in body or error metadata |
 
-Một field nhạy cảm phải được xét trên mọi đường sử dụng của nó. Hợp đồng rõ ràng kết hợp allowlist property, kiểm tra giá trị, điều kiện phạm vi do server quản lý, sort riêng và DTO theo use case sẽ giữ các abstraction của Spring Data trong đúng ranh giới ứng dụng mong muốn.
+A sensitive field must be considered across every path where it could be used. An explicit contract combining property allowlists, value validation, server-managed scope conditions, separate sort validation, and use-case DTOs keeps Spring Data abstractions within the exact boundaries your application intends.

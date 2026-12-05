@@ -1,69 +1,69 @@
-# Query parameter ổn định
+# Stable Query Parameters
 
-Một API tìm kiếm đơn hàng thường nhận các điều kiện như trạng thái, khách hàng, khoảng ngày, thứ tự sắp xếp và trang cần xem. Nếu tên hoặc ý nghĩa của các query parameter thay đổi tùy endpoint, client phải ghi nhớ nhiều quy tắc riêng và rất dễ tạo request sai. Một query parameter ổn định giúp API giữ hợp đồng dễ dự đoán qua các lần phát triển: cùng một tên luôn mang cùng ý nghĩa, kiểu dữ liệu và quy tắc xử lý được công bố rõ ràng.
+An order search API typically accepts criteria such as status, customer, date range, sort order, and target page. If query parameter names or meanings vary across endpoints, clients have to memorize many ad-hoc rules and easily send malformed requests. Stable query parameters keep the API contract predictable as it evolves: the same name always carries the same meaning, data type, and clearly documented processing rules.
 
-Trong Spring MVC, query parameter thường được ánh xạ bằng `@RequestParam`; Spring Data Web có thể ánh xạ `page`, `size`, `sort` thành `Pageable`. Với Spring HATEOAS, server có thể tạo link hoặc URI template để client khám phá cách lọc và điều hướng. Khi trả collection có phân trang, các link `self`, `next`, `prev` cần giữ đúng filter và sort của truy vấn hiện tại.
+In Spring MVC, query parameters are commonly mapped with `@RequestParam`; Spring Data Web can bind `page`, `size`, and `sort` into `Pageable`. With Spring HATEOAS, the server can generate links or URI templates so clients can discover how to filter and navigate. When returning paginated collections, `self`, `next`, and `prev` links must preserve the filters and sort order of the current query.
 
-## Query parameter là một phần của hợp đồng API
+## Query Parameters Are Part of the API Contract
 
-Query component nằm sau dấu `?` trong URI. Ví dụ:
+The query component appears after `?` in a URI. Example:
 
 ```http
 GET /api/orders?status=PENDING&customerId=cus-73&page=0&size=20&sort=createdAt,desc
 ```
 
-Trong request này:
+In this request:
 
-- `status` lọc đơn hàng theo trạng thái.
-- `customerId` giới hạn kết quả theo khách hàng.
-- `page` xác định trang cần đọc.
-- `size` giới hạn số item trong trang.
-- `sort` xác định thứ tự kết quả.
+- `status` filters orders by status.
+- `customerId` restricts results to a customer.
+- `page` identifies the page to read.
+- `size` limits the number of items per page.
+- `sort` determines the result order.
 
-Một parameter được xem là ổn định khi API giữ được các cam kết như tên, kiểu dữ liệu, cardinality, format, default, semantics của giá trị bị thiếu và cách kết hợp với các parameter khác. Ổn định không có nghĩa là không bao giờ được bổ sung parameter mới; nó có nghĩa client hiện tại vẫn hiểu đúng những parameter mà nó đang sử dụng.
+A parameter is considered stable when the API preserves commitments such as its name, data type, cardinality, format, default value, missing-value semantics, and how it combines with other parameters. Stability does not mean you can never add new parameters; it means existing clients continue to interpret the parameters they already use correctly.
 
-Query parameter là một phần của URI và thường ảnh hưởng đến kết quả GET. Vì vậy, thay đổi tên hoặc ý nghĩa của nó có thể là thay đổi hợp đồng công khai, ảnh hưởng đến client, bookmark, cache, log, monitoring và các link hypermedia đã phát hành.
+Query parameters are part of the URI and typically affect GET results. Changing their names or meanings can therefore break the public contract, impacting clients, bookmarks, caches, logs, monitoring, and previously published hypermedia links.
 
-## Xác định hợp đồng cho từng parameter
+## Defining the Contract for Each Parameter
 
-Trước khi viết controller, hãy mô tả rõ từng parameter:
+Before writing a controller, document each parameter clearly:
 
-| Thuộc tính | Câu hỏi cần trả lời | Ví dụ |
+| Property | Question to answer | Example |
 | --- | --- | --- |
-| Name | Tên chính xác trong URI là gì? | `customerId` |
-| Type | Giá trị được parse thành kiểu nào? | UUID |
-| Format | Chuỗi được biểu diễn theo quy ước nào? | UUID chuẩn, ngày ISO `yyyy-MM-dd` |
-| Cardinality | Một giá trị hay nhiều giá trị? | Một `customerId`, nhiều `status` |
-| Required | Có bắt buộc xuất hiện không? | `status` tùy chọn |
-| Default | Khi không gửi thì xử lý thế nào? | Mặc định sort theo ngày tạo giảm dần |
-| Empty/null | Giá trị rỗng hoặc chuỗi `null` có ý nghĩa gì? | `status=` bị từ chối hoặc được xem như không lọc |
-| Combination | Kết hợp với parameter khác bằng AND hay OR? | Nhiều status được hiểu là OR |
-| Error | Giá trị sai trả lỗi nào? | UUID không hợp lệ trả `400 Bad Request` |
+| Name | What is the exact name in the URI? | `customerId` |
+| Type | What type is the value parsed into? | UUID |
+| Format | Which string convention is used? | Standard UUID, ISO date `yyyy-MM-dd` |
+| Cardinality | Single value or multiple values? | Single `customerId`, multiple `status` |
+| Required | Must it be present? | `status` optional |
+| Default | How is it handled when omitted? | Default sort by creation date descending |
+| Empty/null | What does an empty value or literal `null` mean? | `status=` is rejected or treated as no filter |
+| Combination | Combined with other parameters using AND or OR? | Multiple `status` values mean OR |
+| Error | Which error is returned for invalid values? | Invalid UUID returns `400 Bad Request` |
 
-Không để client phải đoán những quy tắc này từ implementation. Tài liệu API và response hypermedia cần phản ánh cùng một hợp đồng.
+Do not force clients to guess these rules from the implementation. API documentation and hypermedia responses must reflect the same contract.
 
-## Dùng tên rõ nghĩa và ổn định
+## Use Clear and Stable Names
 
-Chọn tên theo ngữ nghĩa nghiệp vụ hoặc khái niệm API, không dựa trên tên biến tạm hay tên cột database. Ví dụ `customerId` dễ hiểu hơn `cust_fk`; `createdAfter` dễ hiểu hơn `ts1`.
+Choose names based on business semantics or API concepts rather than temporary variable names or database column names. For instance, `customerId` is clearer than `cust_fk`; `createdAfter` is clearer than `ts1`.
 
-Một bộ tên có thể dùng nhất quán trên các endpoint:
+A consistent naming set across endpoints might look like:
 
-| Mục đích | Tên gợi ý |
+| Purpose | Suggested name |
 | --- | --- |
-| Lọc theo trạng thái | `status` |
-| Lọc theo khách hàng | `customerId` |
-| Từ ngày | `createdFrom` |
-| Đến ngày | `createdTo` |
-| Tìm chuỗi | `q` hoặc `query` |
-| Sắp xếp | `sort` |
-| Trang | `page` |
-| Kích thước trang | `size` |
+| Filter by status | `status` |
+| Filter by customer | `customerId` |
+| Start date | `createdFrom` |
+| End date | `createdTo` |
+| String search | `q` or `query` |
+| Sorting | `sort` |
+| Page | `page` |
+| Page size | `size` |
 
-Không đổi `customerId` thành `customer` ở một endpoint khác nếu cả hai đều có cùng ý nghĩa. Cũng không tái sử dụng `status` để mang nghĩa khác nhau giữa collection đơn hàng và collection thanh toán mà không có tài liệu rõ ràng.
+Do not switch `customerId` to `customer` on another endpoint when both carry the same meaning. Likewise, do not reuse `status` with different meanings across the orders collection and the payments collection without clear documentation.
 
-## Ánh xạ query parameter bằng @RequestParam
+## Mapping Query Parameters with @RequestParam
 
-Khai báo tên parameter tường minh để giữ hợp đồng độc lập với tên biến Java:
+Declare parameter names explicitly to decouple the contract from Java variable names:
 
 ```java
 import java.time.LocalDate;
@@ -96,13 +96,13 @@ class OrderSearchController {
 }
 ```
 
-Ví dụ giả định `orderService` được inject và `OrderSearchResult` là kiểu response của ứng dụng. Tên trong `@RequestParam(name = ...)` là tên client phải gửi, dù sau này tên biến Java được đổi.
+This example assumes `orderService` is injected and `OrderSearchResult` is the application's response type. The name in `@RequestParam(name = ...)` is what clients must send, even if the Java parameter name changes later.
 
-Với ngày, dùng format rõ ràng như ISO-8601 thay vì phụ thuộc locale của máy chủ. Ví dụ `createdFrom=2026-11-01` luôn có cùng cách hiểu. Không dùng chuỗi ngày kiểu `01/11/2026` nếu API không định nghĩa rõ thứ tự ngày/tháng.
+For dates, use an explicit format like ISO-8601 instead of relying on the server's locale. For example, `createdFrom=2026-11-01` always has a single interpretation. Avoid ambiguous date strings like `01/11/2026` unless the API explicitly defines day/month ordering.
 
-## Giá trị bị thiếu, rỗng và mặc định
+## Missing, Empty, and Default Values
 
-Ba trường hợp sau có thể khác nhau:
+These three cases can differ:
 
 ```http
 GET /api/orders
@@ -110,15 +110,15 @@ GET /api/orders?status=
 GET /api/orders?status=null
 ```
 
-- Parameter bị thiếu: client không đưa ra điều kiện lọc.
-- Parameter có chuỗi rỗng: client gửi parameter nhưng không có giá trị.
-- Parameter có literal `null`: client gửi bốn ký tự `n`, `u`, `l`, `l`, trừ khi API tự định nghĩa quy ước khác.
+- Missing parameter: the client provides no filter condition.
+- Empty string parameter: the client sends the parameter with no value.
+- Literal `null` parameter: the client sends the four characters `n`, `u`, `l`, `l`, unless the API defines a different convention.
 
-Không tự động coi ba trường hợp là tương đương. Chọn một quy tắc và kiểm thử nó. Nếu giá trị rỗng không hợp lệ, hãy trả lỗi validation rõ ràng; nếu nó có nghĩa là bỏ filter, hãy công bố điều đó.
+Do not assume these three cases are equivalent. Pick one rule and test it. If an empty value is invalid, return a clear validation error; if it means omitting the filter, document that behavior.
 
-`@RequestParam(defaultValue = "...")` cung cấp giá trị mặc định khi parameter không có hoặc có giá trị rỗng theo cơ chế binding của Spring MVC. Khi cần phân biệt missing với empty, không nên dựa vào `defaultValue`; hãy nhận giá trị thô hoặc dùng một lớp binding/validation phù hợp.
+`@RequestParam(defaultValue = "...")` supplies a default when the parameter is absent or empty under Spring MVC's binding rules. When you need to distinguish missing from empty, do not rely on `defaultValue`; read the raw value or use an appropriate binding/validation layer.
 
-Ví dụ default cho một parameter:
+Example of a default for a parameter:
 
 ```java
 @GetMapping("/api/orders")
@@ -129,40 +129,40 @@ OrderPage search(
 }
 ```
 
-Default `size=20` cần được công bố trong tài liệu API và giữ ổn định. Thay đổi default có thể làm cùng một URI trả về số lượng item hoặc thứ tự kết quả khác trước, dù client không thay đổi request.
+The default `size=20` must be documented in the API documentation and kept stable. Changing a default can make the exact same URI return a different item count or order even when the client did not change its request.
 
-## Kiểu dữ liệu và format nên ổn định
+## Data Types and Formats Should Be Stable
 
-Query parameter thường được truyền dưới dạng chuỗi trong URI, sau đó Spring chuyển đổi sang kiểu Java. Nên chọn kiểu có format rõ ràng:
+Query parameters are passed as strings in the URI, and Spring converts them into Java types. Choose types with unambiguous formats:
 
-| Ý nghĩa | Kiểu Java thường dùng | Format công khai |
+| Meaning | Common Java type | Public format |
 | --- | --- | --- |
-| Định danh | `UUID` | UUID dạng chuỗi chuẩn |
-| Ngày | `LocalDate` | `yyyy-MM-dd` |
-| Thời điểm | `Instant` | ISO-8601 UTC, ví dụ `2026-11-26T08:30:00Z` |
-| Số nguyên | `Integer` hoặc `Long` | Chữ số thập phân, không có dấu phân cách hàng nghìn |
-| Trạng thái | Enum hoặc value object | Mã ổn định như `PENDING` |
-| Boolean | `Boolean` | `true` hoặc `false` theo quy ước API |
+| Identifier | `UUID` | Standard string UUID |
+| Date | `LocalDate` | `yyyy-MM-dd` |
+| Timestamp | `Instant` | ISO-8601 UTC, e.g. `2026-11-26T08:30:00Z` |
+| Integer | `Integer` or `Long` | Decimal digits, no thousands separators |
+| Status | Enum or value object | Stable code such as `PENDING` |
+| Boolean | `Boolean` | `true` or `false` per API convention |
 
-Không dùng tên enum Java làm hợp đồng nếu tên đó có thể bị đổi mà không có kế hoạch tương thích. Có thể dùng converter riêng để ánh xạ mã API ổn định sang enum nội bộ.
+Do not expose Java enum constant names as a contract if they might be renamed without a compatibility plan. You can use a dedicated converter to map stable API codes to internal enums.
 
-Với khoảng thời gian, định nghĩa rõ múi giờ và tính bao gồm của hai đầu mút. Ví dụ `createdFrom` và `createdTo` có thể biểu diễn ngày theo UTC hoặc theo timezone nghiệp vụ; client phải biết chính xác. Tránh để server dùng timezone mặc định của máy chạy ứng dụng.
+For time ranges, define the timezone and boundary inclusivity explicitly. For example, `createdFrom` and `createdTo` may represent dates in UTC or in a business timezone; clients must know which one applies. Avoid relying on the host machine's default timezone on the server.
 
-## Một giá trị hay nhiều giá trị?
+## Single Value or Multiple Values?
 
-API cần quy định cardinality của parameter. Một trạng thái đơn có thể được gửi như:
+An API must define parameter cardinality. A single status can be sent as:
 
 ```http
 GET /api/orders?status=PENDING
 ```
 
-Nếu cần lọc theo nhiều trạng thái, có thể dùng parameter lặp:
+When filtering by multiple statuses, repeated parameters can be used:
 
 ```http
 GET /api/orders?status=PENDING&status=PAID
 ```
 
-Spring MVC có thể bind parameter lặp vào collection:
+Spring MVC can bind repeated parameters into a collection:
 
 ```java
 import java.util.List;
@@ -178,21 +178,21 @@ OrderSearchResult search(
 }
 ```
 
-Trong ví dụ, nhiều status được hiểu là tập lựa chọn; service có thể dùng điều kiện OR để lấy đơn hàng có một trong các trạng thái. Nếu API muốn semantics khác, phải mô tả rõ.
+In this example, multiple statuses represent a set of choices; the service can apply an OR condition to match orders having any of those statuses. If your API expects different semantics, document them clearly.
 
-Một số API dùng giá trị phân tách bằng dấu phẩy, ví dụ `status=PENDING,PAID`. Hai dạng `status=PENDING&status=PAID` và `status=PENDING,PAID` không nên bị trộn lẫn mà không công bố. Hãy chọn một cách, giữ nhất quán và kiểm thử binding cũng như URI encoding.
+Some APIs use comma-separated values, such as `status=PENDING,PAID`. Do not mix `status=PENDING&status=PAID` and `status=PENDING,PAID` without documenting it. Pick one convention, stay consistent, and test both binding and URI encoding.
 
-## Query parameter sort ổn định
+## Stable Sort Query Parameters
 
-Spring Data Web thường nhận `sort` theo dạng:
+Spring Data Web typically accepts `sort` in the form:
 
 ```http
 GET /api/orders?sort=createdAt,desc&sort=id,desc
 ```
 
-Mỗi giá trị `sort` có thể mô tả một thuộc tính và hướng sắp xếp. Có thể khai báo nhiều sort order để tạo thứ tự xác định, ví dụ `createdAt DESC` rồi `id DESC` làm tie-breaker.
+Each `sort` value can describe a property and sort direction. Multiple sort orders can be provided for a deterministic order, such as `createdAt DESC` followed by `id DESC` as a tie-breaker.
 
-Controller có thể nhận `Pageable`:
+A controller can receive `Pageable`:
 
 ```java
 import org.springframework.data.domain.Pageable;
@@ -209,31 +209,31 @@ OrderPage all(
 }
 ```
 
-Tên property trong `sort` phải nằm trong danh sách API cho phép. Không chuyển một sort expression tùy ý từ client xuống SQL. Hãy whitelist sort fields và direction; với thuộc tính API khác tên domain property, dùng mapping rõ ràng.
+Property names in `sort` must belong to an API allowlist. Never pass an arbitrary client-supplied sort expression straight to SQL. Whitelist sort fields and directions; when public API property names differ from domain properties, use an explicit mapping.
 
-Nếu thay đổi tên sort field công khai, hãy duy trì alias cũ trong thời gian chuyển tiếp hoặc phát hành thay đổi versioned. Đừng đổi ngữ nghĩa của `sort=createdAt` từ “ngày tạo” sang “ngày cập nhật” mà không đổi tên/phiên bản hợp đồng.
+If you rename a public sort field, keep the old alias during a transition period or release a versioned change. Never change the semantics of `sort=createdAt` from "created date" to "updated date" without changing the name or contract version.
 
-## Query parameter pagination
+## Pagination Query Parameters
 
-Các parameter `page`, `size` và `sort` cần có quy tắc ổn định:
+The `page`, `size`, and `sort` parameters need stable rules:
 
-- `page` xác định trang; Spring Data thường dùng index bắt đầu từ `0`.
-- `size` xác định số item tối đa trong trang.
-- `sort` xác định thứ tự; có thể lặp để khai báo nhiều sort order.
+- `page` selects the page; Spring Data typically uses a zero-based index.
+- `size` limits the maximum number of items per page.
+- `sort` defines ordering; it can be repeated for multiple sort orders.
 
-Đặt default và maximum cho size. Không cho client yêu cầu một page size không giới hạn. Nếu API đổi page numbering hoặc tên parameter, phải cập nhật cả controller binding, link pagination, tài liệu và test contract.
+Set both a default and a maximum for `size`. Never allow clients to request an unbounded page size. If the API changes page numbering or parameter names, update controller binding, pagination links, documentation, and contract tests together.
 
-Khi kết hợp với filter, cùng một filter phải được giữ trên tất cả link điều hướng. Ví dụ:
+When combined with filters, the same filters must be preserved across all navigation links. For example:
 
 ```http
 GET /api/orders?status=PENDING&customerId=cus-73&page=1&size=20&sort=createdAt,desc
 ```
 
-Link `next` cần tiếp tục truy vấn `status=PENDING` và `customerId=cus-73`; nếu chỉ giữ `page` và `size`, client sẽ rời khỏi tập kết quả ban đầu.
+The `next` link must continue querying `status=PENDING` and `customerId=cus-73`; if only `page` and `size` are kept, the client leaves the original result set.
 
-## Giữ query context khi tạo link bằng Spring HATEOAS
+## Preserving Query Context When Building Links with Spring HATEOAS
 
-Với endpoint có mapping rõ ràng, `WebMvcLinkBuilder` có thể tạo link theo method controller:
+For endpoints with explicit mappings, `WebMvcLinkBuilder` can generate links from the controller method:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -246,15 +246,15 @@ Link filtered = linkTo(methodOn(OrderSearchController.class)
     .withRel("search");
 ```
 
-Ví dụ giả định phương thức `search(...)` có các `@RequestParam` tương ứng. Việc tham chiếu qua `methodOn(...)` giúp URI được tạo theo mapping của controller, thay vì viết cứng path và tên query parameter ở nhiều nơi.
+This example assumes `search(...)` declares the corresponding `@RequestParam` annotations. Referencing via `methodOn(...)` builds the URI from the controller mapping rather than hardcoding paths and query parameter names in multiple places.
 
-Với pagination dựa trên `Page<T>`, ưu tiên `PagedResourcesAssembler` để tạo `PagedModel` và page links. Assembler dùng request hiện tại cùng cấu hình pageable resolver để xây link `self`, `next`, `prev` và các link biên phù hợp. Các filter bổ sung cần được kiểm thử để bảo đảm chúng vẫn có mặt trong link.
+For `Page<T>`-based pagination, prefer `PagedResourcesAssembler` to build `PagedModel` and page links. The assembler uses the current request and pageable resolver configuration to build `self`, `next`, `prev`, and boundary links appropriately. Test additional filters to ensure they remain present in generated links.
 
-Không tự ghép chuỗi query bằng `"?page=" + page` hoặc `"&status=" + status`. Cách này dễ làm mất filter, sai encoding, trùng dấu `?`, hoặc làm hỏng URI khi giá trị có dấu cách, `&`, `+` hay ký tự Unicode.
+Do not manually concatenate query strings with `"?page=" + page` or `"&status=" + status`. That easily drops filters, breaks encoding, duplicates `?`, or corrupts URIs when values contain spaces, `&`, `+`, or Unicode characters.
 
-## URI template cho filter có thể khám phá
+## URI Templates for Discoverable Filters
 
-Một API hypermedia có thể công bố link tìm kiếm dưới dạng URI template để client biết các biến query có thể điền:
+A hypermedia API can publish a search link as a URI template so clients know which query variables can be populated:
 
 ```java
 Link search = linkTo(methodOn(OrderSearchController.class)
@@ -262,15 +262,15 @@ Link search = linkTo(methodOn(OrderSearchController.class)
     .withRel("search");
 ```
 
-Khi các tham số query được đánh dấu là tùy chọn và serializer hỗ trợ URI template, link có thể được biểu diễn với biến query tương ứng. Client có thể mở rộng template bằng giá trị `status`, `createdFrom` hoặc `createdTo`.
+When query parameters are marked optional and the serializer supports URI templates, the link can be rendered with the corresponding query variables. Clients can expand the template with values for `status`, `createdFrom`, or `createdTo`.
 
-URI template chỉ mô tả cấu trúc URI. Nó không thay thế tài liệu về kiểu dữ liệu, format, default hoặc semantics của parameter. Hãy công bố metadata phù hợp trong tài liệu API hoặc media type có khả năng mô tả input, và kiểm thử template được serialize đúng.
+A URI template only describes URI structure. It does not replace documentation for parameter data types, formats, defaults, or semantics. Publish appropriate metadata in your API documentation or an input-capable media type, and test that the template serializes properly.
 
-## Encoding và thứ tự query parameter
+## Encoding and Query Parameter Ordering
 
-Query parameter phải được encode theo quy tắc URI. Ví dụ, dấu cách, dấu `&`, dấu `+` hoặc ký tự tiếng Việt trong giá trị cần được xử lý đúng để không bị hiểu nhầm thành delimiter.
+Query parameters must be encoded according to URI rules. For example, spaces, `&`, `+`, or Vietnamese characters in values must be handled properly so they are not misinterpreted as delimiters.
 
-Không tự encode một phần rồi ghép với URL đã encode vì có thể tạo double encoding. Hãy dùng `UriComponentsBuilder`, `UriBuilder` hoặc API link của Spring để tạo URI:
+Do not manually encode part of a string and append it to an already-encoded URL, as that can cause double encoding. Use `UriComponentsBuilder`, `UriBuilder`, or Spring's link APIs to construct URIs:
 
 ```java
 import java.net.URI;
@@ -279,62 +279,62 @@ import org.springframework.web.util.UriComponentsBuilder;
 
 URI uri = UriComponentsBuilder
     .fromPath("/api/orders/search")
-    .queryParam("q", "giao hàng & đổi địa chỉ")
+    .queryParam("q", "delivery & address change")
     .queryParam("status", "PENDING")
     .build()
     .encode()
     .toUri();
 ```
 
-`encode()` giúp encode query value theo quy tắc URI. Hãy kiểm thử URI kết quả và cách framework parse lại giá trị để bảo đảm round-trip chính xác.
+`encode()` encodes query values according to URI rules. Test both the resulting URI and how the framework parses values back to guarantee accurate round-tripping.
 
-Thứ tự các cặp query parameter thường không làm thay đổi semantics của request, nhưng có thể ảnh hưởng cache key, chữ ký URL hoặc hệ thống logging. Nếu API ký request hoặc dùng canonical URL, cần định nghĩa cách sắp xếp và chuẩn hóa parameter rõ ràng. Không yêu cầu client tự sắp xếp query string nếu server không công bố quy tắc đó.
+The order of query parameter pairs usually does not change request semantics, but it can affect cache keys, URL signatures, or logging systems. If an API signs requests or relies on canonical URLs, define parameter sorting and normalization rules explicitly. Do not require clients to sort query strings manually unless the server documents that rule.
 
-## Tương thích ngược khi thay đổi query parameter
+## Backward Compatibility When Changing Query Parameters
 
-Các thay đổi sau có thể phá vỡ client:
+The following changes can break clients:
 
-- Đổi tên parameter.
-- Đổi kiểu hoặc format, ví dụ UUID sang mã nội bộ khác.
-- Đổi default khiến cùng URI trả kết quả khác.
-- Đổi cardinality từ một giá trị sang nhiều giá trị nhưng không giữ tương thích.
-- Đổi semantics từ OR sang AND khi gửi nhiều giá trị.
-- Đổi timezone hoặc tính bao gồm của `createdFrom`/`createdTo`.
-- Đổi sort field hoặc hướng mặc định.
-- Đổi tên `page`/`size` hoặc page index từ zero-based sang one-based.
+- Renaming a parameter.
+- Changing type or format, such as UUID to another internal code.
+- Changing a default so the same URI returns different results.
+- Changing cardinality from single-valued to multi-valued without maintaining compatibility.
+- Changing semantics from OR to AND when multiple values are sent.
+- Changing the timezone or boundary inclusivity of `createdFrom`/`createdTo`.
+- Changing the default sort field or direction.
+- Changing `page`/`size` names or switching page indexing from zero-based to one-based.
 
-Khi cần thay đổi:
+When a change is necessary:
 
-1. Thêm parameter mới với tên và semantics rõ ràng.
-2. Duy trì parameter cũ trong giai đoạn chuyển tiếp nếu có thể.
-3. Nếu hai dạng cùng được hỗ trợ, định nghĩa ưu tiên khi client gửi cả hai.
-4. Đánh dấu parameter cũ deprecated trong tài liệu và response documentation.
-5. Cập nhật link/URI template để client mới khám phá cách dùng mới.
-6. Chỉ loại bỏ parameter cũ trong một thay đổi versioned hoặc sau thời gian deprecation đã công bố.
+1. Introduce a new parameter with a clear name and semantics.
+2. Keep the old parameter during a transition period whenever possible.
+3. If both forms are supported, define precedence when a client sends both.
+4. Mark the old parameter deprecated in documentation and response notes.
+5. Update links and URI templates so new clients discover the new usage.
+6. Remove the old parameter only in a versioned change or after the announced deprecation period.
 
-Không dùng cùng một parameter name cho hai ý nghĩa khác nhau tùy ngữ cảnh ngầm định. Nếu semantics thay đổi căn bản, hãy dùng tên mới hoặc version API.
+Never reuse the same parameter name for two different meanings depending on implicit context. If semantics change fundamentally, use a new name or version the API.
 
-## Validation và bảo mật
+## Validation and Security
 
-Query parameter đến từ client là dữ liệu đầu vào không đáng tin cậy. Cần kiểm tra:
+Query parameters from clients are untrusted input. Validate:
 
-- Kiểu và format có parse được không.
-- Khoảng ngày có hợp lệ và `createdFrom` có trước `createdTo` không.
-- Page size có nằm trong giới hạn không.
-- Sort field có thuộc allowlist không.
-- Enum hoặc danh sách giá trị có thuộc tập cho phép không.
-- Nhiều parameter có bị lặp quá mức hoặc tạo truy vấn quá nặng không.
-- Filter có được áp dụng trong phạm vi tenant và quyền truy cập hiện tại không.
+- Whether types and formats parse successfully.
+- Whether date ranges are valid and `createdFrom` precedes `createdTo`.
+- Whether page size stays within bounds.
+- Whether sort fields belong to the allowlist.
+- Whether enum or list values belong to allowed sets.
+- Whether excessive repeated parameters can trigger overly expensive queries.
+- Whether filters are enforced within the current tenant and authorization scope.
 
-Không nối trực tiếp query value vào SQL. Dùng repository query parameterization, Criteria API hoặc query builder an toàn. Không dựa vào việc client chỉ sử dụng URI template do server cung cấp; client có thể gửi request tùy ý.
+Never concatenate query values into SQL. Use parameterized repository queries, Criteria API, or safe query builders. Never assume clients only follow server-provided URI templates; clients can send arbitrary requests.
 
-Nếu query parameter ảnh hưởng đến dữ liệu theo người dùng/tenant, không để cache dùng chung trả kết quả của một phạm vi truy cập cho người khác. Cache key và authorization phải được thiết kế phù hợp với phạm vi dữ liệu.
+If query parameters affect user- or tenant-scoped data, never let shared caches serve one scope's results to another. Cache keys and authorization must match the data scope.
 
-## Kiểm thử hợp đồng query parameter
+## Testing the Query Parameter Contract
 
-Kiểm thử cần xác nhận controller binding và link hypermedia giữ đúng tên, kiểu, default và query context.
+Tests should verify that controller binding and hypermedia links preserve names, types, defaults, and query context.
 
-### Kiểm tra tên và binding
+### Checking Names and Binding
 
 ```java
 mockMvc.perform(get("/api/orders/search")
@@ -344,9 +344,9 @@ mockMvc.perform(get("/api/orders/search")
     .andExpect(status().isOk());
 ```
 
-Test này xác nhận các tên công khai được binding. Có thể verify service nhận đúng `UUID` và `LocalDate` bằng mock hoặc kiểm tra kết quả.
+This test confirms that public parameter names bind properly. You can verify that the service receives the expected `UUID` and `LocalDate` via mocks or by asserting the results.
 
-### Kiểm tra nhiều giá trị
+### Checking Multiple Values
 
 ```java
 mockMvc.perform(get("/api/orders")
@@ -354,9 +354,9 @@ mockMvc.perform(get("/api/orders")
     .andExpect(status().isOk());
 ```
 
-Test cần xác nhận nhiều giá trị được hiểu theo semantics đã công bố, ví dụ OR giữa các trạng thái. Đừng chỉ kiểm tra status 200 nếu điều quan trọng là query đã nhận đúng danh sách.
+Tests should verify that multiple values follow the documented semantics, such as OR across statuses. Do not assert only HTTP 200 when what matters is that the query received the full list.
 
-### Kiểm tra query context trong page links
+### Checking Query Context in Page Links
 
 ```java
 mockMvc.perform(get(
@@ -370,48 +370,48 @@ mockMvc.perform(get(
         .value(org.hamcrest.Matchers.containsString("customerId=" + customerId)));
 ```
 
-Ví dụ giả định endpoint trả HAL pagination và có trang tiếp theo. Trong test thực tế, dùng URI builder hoặc MockMvc `.param(...)` để tránh ghép chuỗi không an toàn. Nếu framework encode giá trị, hãy parse query của `href` rồi kiểm tra decoded parameter thay vì so sánh chuỗi thô.
+This example assumes the endpoint returns HAL pagination and has a next page. In real tests, use a URI builder or MockMvc `.param(...)` to avoid unsafe string concatenation. If the framework encodes values, parse the query of `href` and assert decoded parameters rather than raw string matching.
 
-### Những trường hợp cần kiểm thử thêm
+### Additional Cases to Test
 
-- Parameter bị thiếu, rỗng và literal `null`.
-- Default `size`, `sort` và trạng thái khi parameter không xuất hiện.
-- UUID, ngày hoặc enum sai format.
-- Khoảng ngày không hợp lệ.
-- Sort field không được phép và page size vượt giới hạn.
-- Parameter lặp và parameter có dấu phẩy.
-- Giá trị có dấu cách, ký tự Unicode, `&`, `+` và `%`.
-- Filter/sort được giữ trên link `self`, `next`, `prev`.
-- Alias parameter cũ và mới trong giai đoạn deprecation.
+- Missing, empty, and literal `null` parameters.
+- Default `size`, `sort`, and status when parameters are omitted.
+- Malformed UUID, date, or enum formats.
+- Invalid date ranges.
+- Disallowed sort fields and out-of-bounds page sizes.
+- Repeated parameters and comma-separated parameters.
+- Values with spaces, Unicode characters, `&`, `+`, and `%`.
+- Filters and sort preserved on `self`, `next`, and `prev` links.
+- Old and new parameter aliases during deprecation.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | How to Fix |
 | --- | --- | --- |
-| Dùng tên query parameter khác nhau cho cùng ý nghĩa | Client phải duy trì nhiều quy tắc không cần thiết. | Chuẩn hóa tên và giữ tên ổn định. |
-| Không khai báo tên `@RequestParam` tường minh | Đổi tên biến Java có thể làm thay đổi binding nếu metadata tên tham số không được giữ. | Dùng `name`/`value` rõ ràng. |
-| Không định nghĩa missing, empty và `null` | Client và server hiểu khác nhau về filter. | Công bố semantics và kiểm thử cả ba trường hợp. |
-| Đổi default âm thầm | Cùng URI trả về kết quả khác trước. | Coi default là một phần hợp đồng và deprecate/version khi thay đổi. |
-| Không quy định cardinality | Client không biết lặp parameter hay dùng dấu phẩy. | Chọn một format và giữ nhất quán. |
-| Tự ghép query string | URI dễ lỗi encoding hoặc mất filter. | Dùng API URI builder và link builder. |
-| Page link làm mất filter/sort | Client rời khỏi tập kết quả đang duyệt. | Giữ query context và kiểm thử link HAL. |
-| Cho phép sort field tùy ý | Truy vấn tốn kém hoặc lộ thuộc tính nội bộ. | Whitelist sort fields. |
-| Thay đổi timezone hoặc semantics date range | Kết quả lọc khác với client kỳ vọng. | Dùng format và timezone rõ ràng, có test biên. |
+| Using different query parameter names for the same meaning | Clients must maintain unnecessary rules. | Standardize names and keep them stable. |
+| Omitting explicit `@RequestParam` names | Renaming Java variables can alter binding if parameter name metadata is not retained. | Use explicit `name`/`value`. |
+| Not defining missing, empty, and `null` | Client and server interpret filters differently. | Document semantics and test all three cases. |
+| Changing defaults silently | Same URI returns different results than before. | Treat defaults as part of the contract and deprecate/version changes. |
+| Not specifying cardinality | Clients do not know whether to repeat parameters or use commas. | Pick one format and stay consistent. |
+| Concatenating query strings manually | URIs easily break encoding or lose filters. | Use URI builder and link builder APIs. |
+| Page links dropping filters or sorting | Clients leave the result set they are browsing. | Preserve query context and test HAL links. |
+| Allowing arbitrary sort fields | Expensive queries or internal property exposure. | Whitelist sort fields. |
+| Changing timezone or date range semantics | Filter results differ from client expectations. | Use explicit formats and timezones with boundary tests. |
 
-## Ghi nhớ
+## Key Takeaways
 
-- Query parameter là một phần của hợp đồng URI; giữ ổn định tên, kiểu, format, cardinality, default và semantics.
-- Dùng `@RequestParam(name = ...)` để tên công khai không phụ thuộc tên biến Java.
-- Phân biệt parameter bị thiếu, rỗng và literal `null`; định nghĩa default rõ ràng.
-- Chọn format ổn định cho UUID, ngày, thời điểm, enum và boolean.
-- Công bố cách gửi nhiều giá trị: parameter lặp hay chuỗi phân tách.
-- Giữ `page`, `size`, `sort` và các filter nhất quán; page links phải bảo toàn query context.
-- Dùng `WebMvcLinkBuilder`, `PagedResourcesAssembler` và `UriComponentsBuilder` thay vì ghép URL thủ công.
-- Thay đổi query parameter cần kế hoạch tương thích ngược và deprecation.
-- Validate sort, page size, date range, tenant scope và mọi query input ở server.
-- Kiểm thử binding, encoding, repeated values, default và link hypermedia đã serialize.
+- Query parameters are part of the URI contract; keep names, types, formats, cardinality, defaults, and semantics stable.
+- Use `@RequestParam(name = ...)` so public names do not depend on Java variable names.
+- Distinguish missing, empty, and literal `null` parameters; define defaults explicitly.
+- Choose stable formats for UUIDs, dates, timestamps, enums, and booleans.
+- Document how to send multiple values: repeated parameters or delimited strings.
+- Keep `page`, `size`, `sort`, and filters consistent; page links must preserve query context.
+- Use `WebMvcLinkBuilder`, `PagedResourcesAssembler`, and `UriComponentsBuilder` instead of manual URL concatenation.
+- Query parameter changes require backward compatibility and deprecation plans.
+- Validate sorting, page size, date ranges, tenant scope, and all query inputs on the server.
+- Test binding, encoding, repeated values, defaults, and serialized hypermedia links.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework – @RequestParam](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestparam.html)
 - [Spring Data Commons – Web support and Pageable](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html)

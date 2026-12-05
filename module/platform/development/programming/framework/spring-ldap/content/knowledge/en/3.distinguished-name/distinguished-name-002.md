@@ -1,159 +1,159 @@
-# Escaping ký tự đặc biệt trong DN
+# Escaping Special Characters in DNs
 
-Trong LDAP, **Distinguished Name (DN)** biểu diễn vị trí của một entry trong cây thư mục (Directory Information Tree, DIT). DN có cú pháp riêng: dấu phẩy phân tách các thành phần tên, dấu cộng có thể nối nhiều cặp thuộc tính–giá trị trong một RDN, còn dấu bằng ngăn cách tên thuộc tính với giá trị. Vì vậy, khi **giá trị thuộc tính chứa chính các ký tự có ý nghĩa cú pháp**, ta phải *escape* để LDAP hiểu đó là **dữ liệu** thay vì dấu phân tách.
+In LDAP, a **Distinguished Name (DN)** represents the position of an entry in the Directory Information Tree (DIT). A DN has its own syntax: commas separate name components, plus signs can join multiple attribute–value pairs within one RDN, and equals signs separate attribute names from values. Therefore, when **an attribute value contains characters that have syntactic meaning**, you must *escape* them so LDAP interprets them as **data** rather than delimiters.
 
-Bài thuộc chương **DN và Name** của mô-đun **SPRING_LDAP**. Đây là kiến thức nền để đọc và ghi entry, xác định search base, tìm kiếm, xác thực và thao tác với `LdapTemplate`, `LdapClient` hoặc Object-Directory Mapping (ODM) trong Spring LDAP. Một DN viết sai có thể gây lỗi “No Such Object”, tìm sai entry hoặc tạo rủi ro chèn cú pháp DN khi ứng dụng nối chuỗi từ dữ liệu đầu vào.
+This lesson belongs to the **DN and Name** chapter of the **SPRING_LDAP** module. This is foundational knowledge for reading and writing entries, specifying a search base, searching, authenticating, and working with `LdapTemplate`, `LdapClient`, or Object-Directory Mapping (ODM) in Spring LDAP. A malformed DN can cause a "No Such Object" error, return the wrong entry, or introduce DN syntax injection risks when an application concatenates input data into strings.
 
-**Mục tiêu:** sau bài này, bạn có thể:
+**Objectives:** after this lesson, you will be able to:
 
-- Nhận ra các ký tự đặc biệt theo RFC 4514 và escape đúng vị trí.
-- Phân biệt giá trị gốc, RDN, DN, Java string và cú pháp LDIF.
-- Dựng DN an toàn bằng `LdapNameBuilder` hoặc `Rdn` thay vì tự nối chuỗi.
-- Phân biệt **DN escaping** (RFC 4514) với **LDAP filter escaping** (RFC 4515).
-- Tìm nguyên nhân lỗi khi DN có dấu phẩy, dấu cộng, dấu gạch chéo ngược, ký tự Unicode hoặc khoảng trắng đầu/cuối.
+- Recognize special characters according to RFC 4514 and escape them in the right positions.
+- Distinguish the raw value, RDN, DN, Java string, and LDIF syntax.
+- Build DNs safely with `LdapNameBuilder` or `Rdn` instead of concatenating strings manually.
+- Distinguish **DN escaping** (RFC 4514) from **LDAP filter escaping** (RFC 4515).
+- Diagnose errors when a DN contains commas, plus signs, backslashes, Unicode characters, or leading/trailing spaces.
 
-## 1. DN chứa cấu trúc, RDN chứa giá trị
+## 1. DNs Hold Structure, RDNs Hold Values
 
-Xét một entry dưới nhánh `ou=People,dc=example,dc=com`:
+Consider an entry under the branch `ou=People,dc=example,dc=com`:
 
 ```text
 cn=Lan Nguyen,ou=People,dc=example,dc=com
-└── RDN     └─ các RDN của entry cha ─────┘
+└── RDN     └─ RDNs of the parent entries ─┘
 ```
 
-- `cn=Lan Nguyen` là **Relative Distinguished Name (RDN)** của entry.
-- Dấu `=` thứ nhất phân tách **loại thuộc tính** (`cn`) và **giá trị** (`Lan Nguyen`).
-- Các dấu `,` chưa escape ngăn cách những RDN trong DN.
-- Dấu `+` chưa escape có thể ngăn cách hai cặp thuộc tính–giá trị **trong cùng một RDN**.
+- `cn=Lan Nguyen` is the **Relative Distinguished Name (RDN)** of the entry.
+- The first `=` separates the **attribute type** (`cn`) from the **value** (`Lan Nguyen`).
+- Unescaped `,` characters separate the RDNs in a DN.
+- An unescaped `+` can separate two attribute–value pairs **within the same RDN**.
 
-Nếu tên hiển thị là **`Doe, Jane`**, không thể viết DN theo kiểu:
+If the display name is **`Doe, Jane`**, you cannot write the DN like this:
 
 ```text
 cn=Doe, Jane,ou=People,dc=example,dc=com
 ```
 
-LDAP có thể hiểu dấu phẩy sau `Doe` là điểm kết thúc RDN và bắt đầu phân tích ` Jane` như một RDN khác, khiến DN không hợp lệ. Cách viết đúng là:
+LDAP may interpret the comma after `Doe` as the end of the RDN and start parsing ` Jane` as another RDN, making the DN invalid. The correct form is:
 
 ```text
 cn=Doe\, Jane,ou=People,dc=example,dc=com
 ```
 
-Ký tự `\` ngay trước dấu phẩy báo rằng **dấu phẩy này thuộc giá trị `cn`**. Những dấu phẩy phân tách RDN vẫn giữ nguyên.
+The `\` immediately before the comma signals that **this comma belongs to the `cn` value**. The commas that separate RDNs remain unchanged.
 
-> **Quy tắc cốt lõi:** chỉ escape ký tự đặc biệt **bên trong giá trị của RDN** khi cần biểu diễn chúng như dữ liệu. Không escape nhầm các dấu phân tách `=`, `,`, `+` được dùng có chủ đích để tạo cấu trúc DN.
+> **Core rule:** only escape special characters **inside an RDN value** when they need to be represented as data. Do not accidentally escape `=`, `,`, or `+` delimiters that are intentionally used to form the DN structure.
 
-## 2. Những ký tự cần escape theo RFC 4514
+## 2. Characters Requiring Escaping Under RFC 4514
 
-Theo [RFC 4514, mục 2.4](https://www.rfc-editor.org/rfc/rfc4514.html#section-2.4), trong biểu diễn chuỗi DN phổ biến, các ký tự sau phải được escape khi chúng xuất hiện trong **giá trị** theo vị trí tương ứng.
+According to [RFC 4514, Section 2.4](https://www.rfc-editor.org/rfc/rfc4514.html#section-2.4), in the standard DN string representation, the following characters must be escaped when they appear in a **value** in their respective positions.
 
-| Giá trị chứa | Quy tắc | Ví dụ giá trị gốc | Phần RDN đã escape |
+| Value contains | Rule | Raw value example | Escaped RDN part |
 | --- | --- | --- | --- |
-| Dấu phẩy `,` | Escape | `Doe, Jane` | `cn=Doe\, Jane` |
-| Dấu cộng `+` | Escape | `Ops+Dev` | `cn=Ops\+Dev` |
-| Dấu ngoặc kép `"` | Escape | `"Sales"` | `cn=\"Sales\"` |
-| Dấu chấm phẩy `;` | Escape | `East;West` | `cn=East\;West` |
-| Dấu nhỏ hơn `<` và lớn hơn `>` | Escape | `A<B>` | `cn=A\<B\>` |
-| Dấu bằng `=` | Escape khi nằm trong giá trị | `Tier=1` | `cn=Tier\=1` |
-| Dấu gạch chéo ngược `\` | Escape chính nó | `C:\Data` | `cn=C:\\Data` |
-| Dấu `#` ở **đầu giá trị** | Escape | `#Archive` | `cn=\#Archive` |
-| Dấu cách ở **đầu giá trị** | Escape | ` Team` | `cn=\ Team` |
-| Dấu cách ở **cuối giá trị** | Escape | `Team ` | `cn=Team\ ` |
-| Ký tự NUL (U+0000) | Escape bằng byte hex | `A` + NUL + `B` | `cn=A\00B` |
+| Comma `,` | Escape | `Doe, Jane` | `cn=Doe\, Jane` |
+| Plus sign `+` | Escape | `Ops+Dev` | `cn=Ops\+Dev` |
+| Double quote `"` | Escape | `"Sales"` | `cn=\"Sales\"` |
+| Semicolon `;` | Escape | `East;West` | `cn=East\;West` |
+| Less-than `<` and greater-than `>` | Escape | `A<B>` | `cn=A\<B\>` |
+| Equals sign `=` | Escape when inside a value | `Tier=1` | `cn=Tier\=1` |
+| Backslash `\` | Escape itself | `C:\Data` | `cn=C:\\Data` |
+| `#` at the **start of a value** | Escape | `#Archive` | `cn=\#Archive` |
+| Space at the **start of a value** | Escape | ` Team` | `cn=\ Team` |
+| Space at the **end of a value** | Escape | `Team ` | `cn=Team\ ` |
+| NUL character (U+0000) | Escape as hex bytes | `A` + NUL + `B` | `cn=A\00B` |
 
-**Không phải mọi dấu cách hoặc dấu `#` đều cần escape.** Ví dụ `cn=Sales Team` hợp lệ vì dấu cách nằm **giữa** giá trị; `cn=Ref#12` hợp lệ vì `#` không nằm đầu giá trị. Dấu sao `*` cũng **không phải ký tự bắt buộc escape trong DN**, dù nó mang ý nghĩa riêng trong *LDAP search filter*.
+**Not every space or `#` needs escaping.** For example, `cn=Sales Team` is valid because the space is in the **middle** of the value; `cn=Ref#12` is valid because `#` is not at the start of the value. The asterisk `*` is also **not a character required to be escaped in a DN**, even though it has special meaning in an *LDAP search filter*.
 
-### 2.1. Escaping bằng dấu gạch chéo ngược
+### 2.1. Escaping with a Backslash
 
-Cách thường gặp là đặt `\` trước ký tự cần escape:
+The common approach is placing `\` before the character to escape:
 
 ```text
-Giá trị gốc:    Smith, John
+Raw value:      Smith, John
 RDN:            cn=Smith\, John
-DN đầy đủ:      cn=Smith\, John,ou=People,dc=example,dc=com
+Full DN:        cn=Smith\, John,ou=People,dc=example,dc=com
 ```
 
-Nếu giá trị chứa dấu gạch chéo ngược thật, escape chính nó:
+If the value contains a literal backslash, escape the backslash itself:
 
 ```text
-Giá trị gốc:    C:\Data
+Raw value:      C:\Data
 RDN:            cn=C:\\Data
 ```
 
-Ở ví dụ thứ hai, `\\` trong **chuỗi DN** biểu diễn **một** dấu gạch chéo ngược trong giá trị gốc.
+In the second example, `\\` in the **DN string** represents **one** backslash in the raw value.
 
-### 2.2. Escaping bằng cặp byte hex
+### 2.2. Escaping with Hex Byte Pairs
 
-RFC 4514 còn cho phép dùng `\HH`, trong đó `HH` là hai chữ số hexa biểu diễn **một byte**. Chẳng hạn:
-
-```text
-cn=Doe\, Jane       # escape dấu phẩy bằng ký tự
-cn=Doe\2C Jane      # cùng giá trị, escape byte 0x2C
-```
-
-Hai cách trên cùng biểu diễn giá trị `Doe, Jane`. Dạng hex đặc biệt hữu ích cho các byte điều khiển, ví dụ NUL phải viết `\00`.
-
-Với Unicode, chuỗi DN có thể hiển thị ký tự Unicode trực tiếp nếu được mã hóa và truyền đúng. Nếu dùng dạng hex cho ký tự không thuộc ASCII, phải escape **từng byte UTF-8**, không dùng điểm mã Unicode như một byte đơn:
+RFC 4514 also allows `\HH`, where `HH` is two hexadecimal digits representing **one byte**. For instance:
 
 ```text
-Giá trị:         Müller
-DN thông thường: cn=Müller,ou=People,dc=example,dc=com
-Dạng UTF-8 hex:  cn=M\C3\BCller,ou=People,dc=example,dc=com
+cn=Doe\, Jane       # escape comma by character
+cn=Doe\2C Jane      # same value, escape byte 0x2C
 ```
 
-Chữ `ü` được mã hóa UTF-8 thành hai byte `C3 BC` nên cần `\C3\BC`. Đừng lấy mã điểm Unicode `U+00FC` rồi ghi thành `\00FC` trong DN: `\00` biểu diễn NUL, không phải chữ `ü`.
+Both forms represent the value `Doe, Jane`. The hex form is especially useful for control bytes; for example, NUL must be written `\00`.
 
-### 2.3. Khoảng trắng đầu và cuối có ý nghĩa
+For Unicode, a DN string can represent Unicode characters directly if properly encoded and transmitted. If you use hex form for non-ASCII characters, you must escape **each UTF-8 byte**, not treat a Unicode code point as a single byte:
 
-So sánh ba giá trị (dấu ngoặc kép chỉ dùng để làm rõ vị trí khoảng trắng):
+```text
+Value:           Müller
+Normal DN:       cn=Müller,ou=People,dc=example,dc=com
+UTF-8 hex form:  cn=M\C3\BCller,ou=People,dc=example,dc=com
+```
 
-| Giá trị thực | RDN tương ứng |
+The character `ü` is UTF-8 encoded as two bytes `C3 BC`, so it requires `\C3\BC`. Do not take the Unicode code point `U+00FC` and write `\00FC` in the DN: `\00` represents NUL, not `ü`.
+
+### 2.3. Significant Leading and Trailing Spaces
+
+Compare three values (quotes are only used to make whitespace positions visible):
+
+| Actual value | Corresponding RDN |
 | --- | --- |
 | `"Team"` | `cn=Team` |
-| `" Team"` — có dấu cách ở đầu | `cn=\20Team` |
-| `"Team "` — có dấu cách ở cuối | `cn=Team\20` |
+| `" Team"` — leading space | `cn=\20Team` |
+| `"Team "` — trailing space | `cn=Team\20` |
 
-Dấu cách đầu/cuối cũng có thể được escape bằng **dấu `\` đặt ngay trước dấu cách** (như `cn=\ Team` hoặc `cn=Team\ `). Tuy nhiên, cú pháp `\20` biểu diễn một byte space rõ ràng hơn trong tài liệu vì trình soạn thảo có thể cắt khoảng trắng ở cuối dòng.
+Leading/trailing spaces can also be escaped by placing a **`\` directly before the space** (such as `cn=\ Team` or `cn=Team\ `). However, `\20` represents a space byte more clearly in documentation because editors can strip trailing whitespace at the end of a line.
 
-Lưu ý: dấu cách *giữa* hai từ như `cn=Sales Team` không cần escape. Khi cần giữ chính xác dữ liệu, không tự ý `trim()` đầu vào chỉ để tránh phải escape: cắt khoảng trắng có thể biến giá trị cần lưu thành giá trị khác.
+Note: a space *between* two words like `cn=Sales Team` does not need escaping. When exact data preservation is required, do not blindly `trim()` input just to avoid escaping: stripping whitespace can turn the intended value into a different value.
 
-### 2.4. Dấu `#` đầu giá trị và RDN nhiều thuộc tính
+### 2.4. Leading `#` and Multi-Valued RDNs
 
-Dấu `#` ở **đầu giá trị** phải escape; nếu không, nó có thể được hiểu là điểm bắt đầu của biểu diễn dạng hex (`BER-encoded value`) theo cú pháp DN:
+A `#` at the **start of a value** must be escaped; otherwise, it can be interpreted as the start of a hex representation (`BER-encoded value`) under DN syntax:
 
 ```text
 cn=\#Finance,ou=Groups,dc=example,dc=com
 ```
 
-Dấu cộng có thể là ký tự **cú pháp** tạo *multi-valued RDN*:
+A plus sign can be a **syntactic** character creating a *multi-valued RDN*:
 
 ```text
 cn=Jane+uid=42,ou=People,dc=example,dc=com
 ```
 
-Ở đây RDN có **hai cặp thuộc tính–giá trị** là `cn=Jane` và `uid=42`. Nhưng nếu toàn bộ `Jane+uid=42` là **giá trị của `cn`**, phải escape cả dấu cộng và dấu bằng xuất hiện trong giá trị:
+Here the RDN has **two attribute–value pairs**, `cn=Jane` and `uid=42`. However, if the entire `Jane+uid=42` is the **value of `cn`**, both the plus sign and equals sign inside the value must be escaped:
 
 ```text
 cn=Jane\+uid\=42,ou=People,dc=example,dc=com
 ```
 
-Hai DN trên khác nghĩa; escape không đơn thuần là làm đẹp chuỗi.
+The two DNs above have different meanings; escaping is not merely string formatting.
 
-## 3. Phân biệt giá trị gốc, DN string, Java string và LDIF
+## 3. Distinguishing Raw Value, DN String, Java String, and LDIF
 
-Dễ nhầm vì mỗi môi trường lại có **một tầng cú pháp** riêng.
+Confusion is easy because each environment adds **its own syntax layer**.
 
-Giả sử entry có giá trị `cn` thực tế là `Doe, Jane`, nằm dưới `ou=People`.
+Suppose an entry has an actual `cn` value of `Doe, Jane`, under `ou=People`.
 
-| Ngữ cảnh | Cách biểu diễn | Lý do |
+| Context | Representation | Reason |
 | --- | --- | --- |
-| Giá trị attribute trong LDAP | `Doe, Jane` | Bản thân dữ liệu không chứa ký tự escape thêm vào |
-| RDN dưới dạng chuỗi LDAP | `cn=Doe\, Jane` | Escape dấu phẩy thuộc giá trị |
-| DN dưới dạng chuỗi LDAP | `cn=Doe\, Jane,ou=People,dc=example,dc=com` | Dấu phẩy giữa các RDN là cú pháp |
-| Java string literal chứa DN | `"cn=Doe\\, Jane,ou=People,dc=example,dc=com"` | Java cần `\\` để biểu diễn một `\` |
-| LDIF: dòng `dn:` | `dn: cn=Doe\, Jane,ou=People,dc=example,dc=com` | DN sử dụng cú pháp RFC 4514 |
-| LDIF: giá trị `cn:` | `cn: Doe, Jane` | Attribute value thực là `Doe, Jane` |
+| Attribute value in LDAP | `Doe, Jane` | The data itself does not contain added escape characters |
+| RDN as an LDAP string | `cn=Doe\, Jane` | Escape the comma belonging to the value |
+| DN as an LDAP string | `cn=Doe\, Jane,ou=People,dc=example,dc=com` | Commas between RDNs are syntax |
+| Java string literal holding the DN | `"cn=Doe\\, Jane,ou=People,dc=example,dc=com"` | Java needs `\\` to represent a single `\` |
+| LDIF: `dn:` line | `dn: cn=Doe\, Jane,ou=People,dc=example,dc=com` | DN uses RFC 4514 syntax |
+| LDIF: `cn:` value | `cn: Doe, Jane` | The actual attribute value is `Doe, Jane` |
 
-Ví dụ LDIF nhất quán:
+Consistent LDIF example:
 
 ```ldif
 dn: cn=Doe\, Jane,ou=People,dc=example,dc=com
@@ -162,36 +162,36 @@ objectClass: organizationalRole
 cn: Doe, Jane
 ```
 
-Dấu `\` trong dòng `dn:` **không phải** một phần của giá trị `cn` lưu trong LDAP; nó chỉ phục vụ cú pháp DN dạng chuỗi. Trong LDIF, các giá trị có ký tự không an toàn theo quy tắc LDIF (ví dụ nhiều trường hợp chứa ký tự ngoài ASCII) cần được biểu diễn qua `::` và Base64 theo RFC 2849. Quy tắc Base64 của LDIF là **một tầng khác** với DN escaping.
+The `\` on the `dn:` line is **not** part of the `cn` value stored in LDAP; it only serves the string DN syntax. In LDIF, values containing characters that are unsafe under LDIF rules (for example, many cases containing non-ASCII characters) must be represented using `::` and Base64 per RFC 2849. LDIF Base64 rules are **a separate layer** from DN escaping.
 
-### 3.1. Java cần thêm tầng escaping cho dấu `\`
+### 3.1. Java Adds Another Escaping Layer for `\`
 
-Để tạo một `String` trong mã nguồn Java chứa ký tự `\`, phải viết `\\` trong *string literal*:
+To create a `String` in Java source code containing a `\` character, you must write `\\` in the *string literal*:
 
 ```java
 String ldapDn = "cn=Doe\\, Jane,ou=People,dc=example,dc=com";
 System.out.println(ldapDn);
-// In ra: cn=Doe\, Jane,ou=People,dc=example,dc=com
+// Prints: cn=Doe\, Jane,ou=People,dc=example,dc=com
 ```
 
-Nếu nhập `"cn=Doe\, Jane"` trong mã nguồn Java, chương trình **không biên dịch** vì `\,` không phải escape sequence hợp lệ của Java.
+If you write `"cn=Doe\, Jane"` in Java source code, the program **will not compile** because `\,` is not a valid Java escape sequence.
 
-Ngược lại, nếu DN được nhận từ API, biến môi trường hay cấu hình ở runtime, **đừng tự động nhân đôi mọi dấu `\`**. Việc có cần viết `\\` hay không là vấn đề **cú pháp string literal của ngôn ngữ lập trình**, không phải quy tắc sửa DN ở runtime.
+Conversely, if a DN is received from an API, environment variable, or configuration at runtime, **do not automatically double every `\`**. Whether you need `\\` is a matter of **programming language string literal syntax**, not a rule for modifying DNs at runtime.
 
-## 4. Cách dựng DN an toàn trong Spring LDAP
+## 4. Building DNs Safely in Spring LDAP
 
-Khi một tên người dùng, tên nhóm hoặc mã đối tượng đến từ form/API, **không nối trực tiếp giá trị đó vào chuỗi DN**:
+When a username, group name, or object identifier comes from a form or API, **do not concatenate that value directly into a DN string**:
 
 ```java
-// Không an toàn: input có dấu phẩy, dấu cộng, dấu bằng... làm đổi cú pháp DN.
+// Unsafe: input with commas, plus signs, equals signs, etc. alters DN syntax.
 String dn = "cn=" + commonName + ",ou=People,dc=example,dc=com";
 ```
 
-Ví dụ `commonName = "Doe, Jane"` sẽ gây DN sai vì dấu phẩy trong tên bị hiểu như ký tự phân tách. Thay vào đó, dựng DN theo từng cặp **loại thuộc tính / giá trị** để thư viện escape đúng khi chuyển sang chuỗi.
+For example, `commonName = "Doe, Jane"` produces a broken DN because the comma in the name is treated as a delimiter. Instead, construct the DN from **attribute type / value** pairs so the library escapes them properly when serializing to a string.
 
-### 4.1. Dùng `LdapNameBuilder`
+### 4.1. Using `LdapNameBuilder`
 
-`LdapNameBuilder` là tiện ích của Spring LDAP để ghép DN và xử lý escaping cho **giá trị**. Ví dụ:
+`LdapNameBuilder` is Spring LDAP's utility for assembling DNs and handling escaping for **values**. Example:
 
 ```java
 import javax.naming.Name;
@@ -209,19 +209,19 @@ public final class DnFactory {
 }
 ```
 
-Với `commonName = "Doe, Jane"`, `personDn(commonName).toString()` trả về DN tương ứng:
+With `commonName = "Doe, Jane"`, `personDn(commonName).toString()` returns the corresponding DN:
 
 ```text
 cn=Doe\, Jane,ou=People,dc=example,dc=com
 ```
 
-Nhờ API nhận riêng `"cn"` và `commonName`, dấu phẩy trong **giá trị** sẽ được escape khi tuần tự hóa tên. Cũng cần phân biệt với đoạn `.add("cn=Doe, Jane")`: khi API nhận *cả chuỗi RDN*, nó sẽ phân tích chuỗi theo cú pháp RDN, không thể tự đoán dấu phẩy nào là dữ liệu chưa escape. Ưu tiên overload nhận **loại thuộc tính và giá trị riêng**.
+Because the API receives `"cn"` and `commonName` separately, the comma in the **value** is escaped when serializing the name. Contrast this with `.add("cn=Doe, Jane")`: when an API takes *an entire RDN string*, it parses that string according to RDN syntax and cannot guess which comma is unescaped data. Prefer overloads that accept **attribute type and value separately**.
 
-**Quan trọng về thứ tự:** Các lệnh `.add(...)` ở ví dụ này xây đường dẫn từ gốc (`dc=com`) đến nút con (`cn=...`). Chuỗi DN kết quả hiển thị theo thứ tự ngược, từ RDN của entry ở bên trái đến RDN cấp cha ở bên phải.
+**Important note on order:** The `.add(...)` calls in this example build the path from the root (`dc=com`) down to the child node (`cn=...`). The resulting DN string is displayed in reverse order, from the entry's RDN on the left to parent RDNs on the right.
 
-### 4.2. Dùng `javax.naming.ldap.Rdn` nếu làm việc ở tầng JNDI
+### 4.2. Using `javax.naming.ldap.Rdn` at the JNDI Layer
 
-Java chuẩn cung cấp `Rdn` để biểu diễn một RDN. Bạn có thể truyền tên thuộc tính và **giá trị gốc**:
+Standard Java provides `Rdn` to represent a single RDN. You can pass the attribute name and the **raw value**:
 
 ```java
 import javax.naming.ldap.Rdn;
@@ -231,17 +231,17 @@ Rdn rdn = new Rdn("cn", commonName);
 System.out.println(rdn.toString()); // cn=Doe\, Jane
 ```
 
-Nếu cần thao tác một DN gồm nhiều RDN, `javax.naming.ldap.LdapName` cung cấp mô hình đối tượng cho tên LDAP. Hãy dùng API thay vì viết hàm replace thủ công như `value.replace(",", "\\,")`, vì còn nhiều ký tự và trường hợp khác phải xử lý đúng.
+If you need to manipulate a DN with multiple RDNs, `javax.naming.ldap.LdapName` provides an object model for LDAP names. Use the API instead of writing manual replacement functions like `value.replace(",", "\\,")`, because there are many other characters and edge cases to handle properly.
 
-### 4.3. Chú ý DN tương đối khi cấu hình `ContextSource.base`
+### 4.3. Note on Relative DNs When Configuring `ContextSource.base`
 
-Một cấu hình Spring LDAP thường đặt base DN:
+A Spring LDAP configuration commonly sets a base DN:
 
 ```java
 contextSource.setBase("dc=example,dc=com");
 ```
 
-Khi đó, `LdapTemplate` thường nhận **DN tương đối với base này** cho các thao tác entry và search. Ví dụ, nếu lookup người có `cn = "Doe, Jane"` dưới `ou=People`, chỉ dựng phần tương đối:
+When configured this way, `LdapTemplate` typically accepts **DNs relative to this base** for entry and search operations. For example, to look up a person with `cn = "Doe, Jane"` under `ou=People`, build only the relative part:
 
 ```java
 import javax.naming.Name;
@@ -271,54 +271,54 @@ public class PersonRepository {
 }
 ```
 
-`relativeDn` lúc này biểu diễn `cn=Doe\, Jane,ou=People`; `ContextSource` xử lý phần base `dc=example,dc=com` trong các thao tác thông thường. Nếu truyền thêm cả `dc=example,dc=com` vào `relativeDn`, ứng dụng có thể nối lặp base, dẫn đến sai DN và lỗi không tìm thấy entry.
+`relativeDn` here represents `cn=Doe\, Jane,ou=People`; `ContextSource` handles the `dc=example,dc=com` base in normal operations. If you also pass `dc=example,dc=com` into `relativeDn`, the application can append the base twice, resulting in the wrong DN and entry-not-found errors.
 
-**Đừng nhầm hai hành động khác nhau:** tạo DN dùng để *định vị entry* (có thể tương đối với base cấu hình) và lưu một **giá trị attribute dạng DN**, chẳng hạn `member` của nhóm. Giá trị `member` thường cần **DN đầy đủ của thành viên** theo schema; cấu hình base của Spring LDAP không tự động biến các giá trị attribute thành DN đầy đủ.
+**Do not confuse two different actions:** building a DN used to *locate an entry* (which may be relative to the configured base) and storing a **DN-typed attribute value**, such as a group's `member`. A `member` value usually requires the **member's full DN** per the schema; Spring LDAP's base configuration does not automatically turn attribute values into full DNs.
 
-### 4.4. Đầu vào có vẻ giống cú pháp DN vẫn là một giá trị
+### 4.4. Input That Looks Like DN Syntax Is Still a Value
 
-Giả sử người dùng nhập tên:
+Suppose a user enters the name:
 
 ```text
 Ops,ou=Admins
 ```
 
-Với API `.add("cn", input)`, toàn bộ nội dung trên được coi là **giá trị `cn`** và dấu phẩy/dấu bằng trong nó được escape:
+With `.add("cn", input)`, the entire content above is treated as the **`cn` value**, and the comma and equals sign inside it are escaped:
 
 ```text
 cn=Ops\,ou\=Admins,ou=People
 ```
 
-Dữ liệu người dùng **không tự ý tạo thêm cấp `ou=Admins`**. Escaping giúp giữ đúng cấu trúc tên; thao tác ghi/đọc vẫn phải tuân thủ xác thực, quyền truy cập và schema của LDAP server.
+User input **does not create an extra `ou=Admins` level**. Escaping preserves the name structure; read and write operations must still obey authentication, access permissions, and the LDAP server's schema.
 
-## 5. DN escaping khác LDAP filter escaping
+## 5. DN Escaping Differs from LDAP Filter Escaping
 
-Đây là hai cú pháp riêng, có **bộ ký tự đặc biệt khác nhau**. Việc một giá trị an toàn khi đặt vào DN **không đồng nghĩa** nó đã an toàn khi nhúng vào filter.
+These are two separate syntaxes with **different sets of special characters**. A value that is safe in a DN is **not automatically safe** when embedded in a filter.
 
-| Ngữ cảnh | Chuẩn | Ký tự cần chú ý | Ví dụ |
+| Context | Standard | Characters to watch | Example |
 | --- | --- | --- | --- |
-| DN/RDN string | RFC 4514 | `,`, `+`, `"`, `\`, `<`, `>`, `;`, `=`; `#`/space ở đầu; space ở cuối; NUL | `cn=Doe\, Jane` |
-| LDAP filter assertion value | RFC 4515 | `*`, `(`, `)`, `\`, NUL (và các byte UTF-8 không hợp lệ) | `(cn=A\2aB)` để tìm giá trị đúng `A*B` |
+| DN/RDN string | RFC 4514 | `,`, `+`, `"`, `\`, `<`, `>`, `;`, `=`; leading `#`/space; trailing space; NUL | `cn=Doe\, Jane` |
+| LDAP filter assertion value | RFC 4515 | `*`, `(`, `)`, `\`, NUL (and invalid UTF-8 bytes) | `(cn=A\2aB)` to match the literal value `A*B` |
 
-Ví dụ, dấu phẩy trong giá trị `Doe, Jane` **phải escape trong DN**, nhưng là dữ liệu bình thường khi dùng trong filter:
+For example, the comma in `Doe, Jane` **must be escaped in a DN**, yet it is ordinary data when used in a filter:
 
 ```text
 DN:      cn=Doe\, Jane,ou=People,dc=example,dc=com
 Filter:  (cn=Doe, Jane)
 ```
 
-Ngược lại, dấu sao `*` trong filter là wildcard:
+Conversely, the asterisk `*` in a filter is a wildcard:
 
 ```text
-(cn=A*B)       # có thể khớp các tên bắt đầu A, kết thúc B
-(cn=A\2aB)     # khớp giá trị chứa dấu * thật: "A*B"
+(cn=A*B)       # may match names starting with A and ending with B
+(cn=A\2aB)     # matches a value containing a literal *: "A*B"
 ```
 
-Không dùng `\*` để thay thế `\2a` trong cú pháp filter của RFC 4515. Và đừng dùng `\2a` như một “bộ lọc DN” chung: chức năng escaping phụ thuộc ngữ cảnh.
+Do not use `\*` in place of `\2a` in RFC 4515 filter syntax. And do not use `\2a` as a universal "DN filter": escaping behavior depends on context.
 
-### 5.1. Tìm kiếm qua Spring LDAP: dùng filter builder
+### 5.1. Searching Through Spring LDAP: Use the Filter Builder
 
-Khi tìm entry theo giá trị `cn` được nhập từ người dùng, hãy để bộ dựng query thực hiện escaping filter:
+When searching for entries by a `cn` value entered by a user, let the query builder perform filter escaping:
 
 ```java
 import java.util.List;
@@ -340,79 +340,79 @@ public List<String> findNames(LdapTemplate ldapTemplate, String input) {
 }
 ```
 
-Ví dụ này giả sử `ContextSource.base = dc=example,dc=com`. API `.where("cn").is(input)` xử lý **giá trị filter** theo ngữ cảnh của filter. Nếu `input = "A*B"` và bạn muốn tìm giá trị `cn` thực sự chứa ký tự `*`, query builder sẽ escape ký tự đó như dữ liệu.
+This example assumes `ContextSource.base = dc=example,dc=com`. `.where("cn").is(input)` handles the **filter value** in the filter context. If `input = "A*B"` and you want to find a `cn` value that actually contains the `*` character, the query builder escapes that character as data.
 
-Khi cần truy cập **đúng một entry đã biết DN**, dựng `Name` bằng `LdapNameBuilder` rồi dùng `lookup`. Khi cần **tìm theo điều kiện**, dùng filter builder và chọn base/scope thích hợp. Hai nghiệp vụ đòi hỏi cách escaping khác nhau.
+When you need to access **a single entry whose DN is already known**, build a `Name` with `LdapNameBuilder` and use `lookup`. When you need to **search by condition**, use the filter builder and choose an appropriate base and scope. The two use cases require different escaping rules.
 
-## 6. Những trường hợp dễ mắc lỗi
+## 6. Error-Prone Edge Cases
 
-### 6.1. Escape toàn bộ DN như một giá trị duy nhất
+### 6.1. Escaping an Entire DN as a Single Value
 
-Sai cách tư duy:
+Wrong mental model:
 
 ```text
-Giá trị nhập vào API: cn=Doe, Jane,ou=People,dc=example,dc=com
+Value passed to API: cn=Doe, Jane,ou=People,dc=example,dc=com
 ```
 
-Nếu mục tiêu là **địa chỉ của entry**, cần phân tích một DN đã hợp lệ (hoặc dựng từng RDN từ các giá trị gốc). Không đưa nguyên **chuỗi DN hoàn chỉnh** vào `.add("cn", value)`: điều đó sẽ tạo một **giá trị `cn` rất dài** chứa dấu bằng và dấu phẩy, không phải đường dẫn đến entry mong muốn.
+If the goal is the **address of the entry**, parse an already-valid DN (or build each RDN from raw values). Do not pass an entire **complete DN string** into `.add("cn", value)`: that creates a **very long `cn` value** containing equals signs and commas, not a path to the target entry.
 
-### 6.2. Escape hai lần (double escaping)
+### 6.2. Double Escaping
 
-Nếu đã có DN string hợp lệ `cn=Doe\, Jane,ou=People,...` mà lại coi toàn bộ `Doe\, Jane` là **giá trị thô** để đưa vào bộ dựng DN, dấu `\` sẵn có sẽ bị escape thêm. Kết quả biểu diễn một tên khác có **dấu gạch chéo ngược thật** trong giá trị.
+If you already have a valid DN string `cn=Doe\, Jane,ou=People,...` and treat the entire `Doe\, Jane` as a **raw value** passed to a DN builder, the existing `\` gets escaped again. The result represents a different name containing a **literal backslash** in the value.
 
-Quy ước nên dùng:
+Recommended convention:
 
-- Dữ liệu lấy từ form/API: giữ dạng **giá trị gốc**, đưa vào `add(attribute, value)`.
-- DN string nhận từ nguồn đáng tin và đã đúng cú pháp: dùng API phân tích DN/RDN tương ứng.
-- Không vừa tự escape dấu phẩy rồi lại nhờ thư viện escape lần nữa.
+- Data from forms/APIs: keep in **raw value** form and pass to `add(attribute, value)`.
+- A DN string received from a trusted source and already syntactically valid: use the appropriate DN/RDN parsing API.
+- Never escape commas manually and then let the library escape them a second time.
 
-### 6.3. Tự động xóa khoảng trắng
+### 6.3. Stripping Whitespace Automatically
 
-Đổi giá trị `" Jane"` thành `"Jane"` bằng `trim()` sẽ thay đổi nội dung. Nếu dấu cách ở đầu/cuối thực sự thuộc dữ liệu, giữ nguyên và escape (`cn=\ Jane` hoặc `cn=Jane\ `). Nếu nghiệp vụ quy định bỏ khoảng trắng, hãy chuẩn hóa theo **quy tắc nghiệp vụ có chủ đích**, trước khi dựng DN.
+Changing `" Jane"` to `"Jane"` with `trim()` alters the content. If leading/trailing spaces actually belong to the data, preserve them and escape (`cn=\ Jane` or `cn=Jane\ `). If business rules specify dropping whitespace, normalize according to an **intentional business rule** before building the DN.
 
-### 6.4. So sánh DN bằng chuỗi văn bản
+### 6.4. Comparing DNs as Text Strings
 
-Cùng một giá trị có thể được biểu diễn khác nhau:
+The same value can be represented differently:
 
 ```text
 cn=Doe\, Jane,ou=People,dc=example,dc=com
 cn=Doe\2C Jane,ou=People,dc=example,dc=com
 ```
 
-So sánh từng ký tự sẽ báo khác dù hai chuỗi có thể biểu diễn cùng tên. RFC 4514 không quy định một dạng chuỗi DN *canonical* duy nhất. Ưu tiên mô hình `Name`/`LdapName` để phân tích tên; khi cần quyết định hai tên có tham chiếu cùng entry hay không, vẫn phải tôn trọng quy tắc so khớp tên/schema và hành vi của LDAP server.
+Character-by-character comparison reports them as different even though both strings can represent the same name. RFC 4514 does not mandate a single *canonical* DN string form. Prefer the `Name`/`LdapName` model to parse names; when deciding whether two names refer to the same entry, still respect name/schema matching rules and LDAP server behavior.
 
-### 6.5. Nhầm escaping với bảo mật kết nối và phân quyền
+### 6.5. Confusing Escaping with Connection Security and Authorization
 
-Escaping ngăn một giá trị đầu vào bị diễn giải thành cấu trúc DN/filter sai. Nó **không** xác thực người dùng, cấp quyền sửa entry, mã hóa đường truyền hay kiểm tra schema. Trong ứng dụng Spring LDAP thực tế vẫn phải sử dụng bind account với quyền tối thiểu, kết nối TLS (LDAPS hoặc StartTLS, kiểm tra chứng chỉ), kiểm soát dữ liệu đầu vào và xử lý lỗi LDAP theo ngữ cảnh.
+Escaping prevents an input value from being misinterpreted as broken DN/filter syntax. It does **not** authenticate users, grant permissions to modify entries, encrypt the transport, or validate schema. A real Spring LDAP application still requires a least-privilege bind account, TLS connections (LDAPS or StartTLS with certificate verification), input validation, and contextual LDAP error handling.
 
-## 7. Bảng kiểm khi xử lý DN có ký tự đặc biệt
+## 7. Checklist When Handling DNs with Special Characters
 
-| Triệu chứng | Khả năng cao | Hướng xử lý |
+| Symptom | Likely cause | Resolution |
 | --- | --- | --- |
-| DN báo lỗi cú pháp khi tên có dấu phẩy | `,` trong giá trị chưa escape | Dùng `LdapNameBuilder.add("cn", rawValue)` |
-| Tên `Ops+Dev` bị coi là RDN nhiều thuộc tính | `+` chưa escape | Trong giá trị dùng `\+` |
-| Tên bắt đầu bằng `#` gây lỗi parse | `#` ở đầu chưa escape | Dùng `\#` hoặc bộ dựng DN |
-| Dấu `\` trong dữ liệu biến mất hoặc bị hiểu sai | Chưa escape `\` trong DN hoặc nhầm Java literal | Phân biệt `\\` ở DN và `\\\\` trong mã nguồn Java |
-| Dấu cách đầu/cuối không còn | Dữ liệu bị `trim()` hoặc chưa escape | Kiểm tra giá trị thô và biểu diễn `\20` |
-| Search tìm `A*B` trả nhiều kết quả | `*` được hiểu là wildcard filter | Dùng filter builder hoặc escape `\2a` trong filter |
-| `No Such Object` dù DN có vẻ đúng | Dựng RDN sai, escape hai lần hoặc nối lặp `ContextSource.base` | In dạng DN đã dựng, phân tích từng RDN và đối chiếu base |
-| Cùng entry nhưng hai chuỗi DN trông khác | Khác dạng escape hoặc cách biểu diễn | Parse bằng API tên LDAP; xét quy tắc so khớp của server |
+| DN throws syntax error when a name has a comma | Unescaped `,` inside the value | Use `LdapNameBuilder.add("cn", rawValue)` |
+| Name `Ops+Dev` is treated as a multi-valued RDN | Unescaped `+` | Use `\+` inside the value |
+| Name starting with `#` fails to parse | Unescaped leading `#` | Use `\#` or a DN builder |
+| `\` in data disappears or is misinterpreted | Unescaped `\` in DN or Java literal confusion | Distinguish `\\` in a DN from `\\\\` in Java source code |
+| Leading/trailing spaces disappear | Data was `trim()`med or not escaped | Check raw value and `\20` representation |
+| Search for `A*B` returns too many results | `*` was interpreted as a filter wildcard | Use the filter builder or escape `\2a` in the filter |
+| `No Such Object` even though the DN looks right | Wrong RDN construction, double escaping, or duplicated `ContextSource.base` | Log the constructed DN, inspect each RDN, and verify against base |
+| Same entry but two DN strings look different | Different escape forms or representation | Parse with LDAP name APIs; consider server matching rules |
 
-**Mẹo kiểm tra:** ghi log dạng DN **đã dựng** (khi phù hợp với chính sách dữ liệu nhạy cảm), giá trị `ContextSource.base` và search base/scope. Đừng ghi log mật khẩu bind hoặc các giá trị cá nhân không cần thiết.
+**Debugging tip:** log the **constructed** DN (when permitted by sensitive-data policies), the `ContextSource.base` value, and the search base/scope. Do not log bind passwords or unnecessary personal values.
 
-## 8. Thực hành và tự kiểm tra
+## 8. Practice and Self-Check
 
-Giả sử base DN của `ContextSource` là `dc=example,dc=com` và entry nằm dưới `ou=People`.
+Assume the `ContextSource` base DN is `dc=example,dc=com` and the entry resides under `ou=People`.
 
-**Bài 1.** Viết DN đầy đủ cho một entry có `cn` gốc là `Nguyen, An`.
+**Exercise 1.** Write the full DN for an entry whose raw `cn` is `Nguyen, An`.
 
-**Bài 2.** Viết RDN tương ứng cho giá trị `cn` gốc là `#2026`, rồi cho giá trị gốc ` Sales ` (có một dấu cách ở đầu và một dấu cách ở cuối).
+**Exercise 2.** Write the corresponding RDN for a raw `cn` value of `#2026`, and then for the raw value ` Sales ` (one leading space and one trailing space).
 
-**Bài 3.** Hai chuỗi `cn=Ops+uid=42,...` và `cn=Ops\+uid\=42,...` có ý nghĩa giống nhau không? Vì sao?
+**Exercise 3.** Do the two strings `cn=Ops+uid=42,...` and `cn=Ops\+uid\=42,...` mean the same thing? Why?
 
-**Bài 4.** Bạn nhận đầu vào `A*B`. Hãy viết biểu diễn tương ứng để tìm **chính xác** giá trị `cn` qua LDAP filter. Có bắt buộc escape dấu `*` nếu dùng đầu vào này làm RDN `cn` không?
+**Exercise 4.** You receive the input `A*B`. Write the corresponding expression to search for the **exact** `cn` value via an LDAP filter. Is escaping `*` required if this input is used as the `cn` RDN?
 
-**Bài 5.** Trong Java, hãy chọn cách đúng để dựng DN khi `commonName` đến từ người dùng:
+**Exercise 5.** In Java, choose the right way to build a DN when `commonName` comes from a user:
 
 ```java
 // A
@@ -425,26 +425,26 @@ Name dnB = LdapNameBuilder.newInstance()
     .build();
 ```
 
-### Đáp án gợi ý
+### Suggested Answers
 
 1. `cn=Nguyen\, An,ou=People,dc=example,dc=com`.
-2. `cn=\#2026`; và `cn=\ Sales\ ` (hoặc dạng hex `cn=\20Sales\20`).
-3. **Không.** Chuỗi thứ nhất dùng `+` làm dấu nối hai cặp thuộc tính–giá trị của một RDN; chuỗi thứ hai có toàn bộ `Ops+uid=42` là giá trị của riêng `cn`.
-4. Filter đúng là `(cn=A\2aB)`. Trong **DN**, `cn=A*B` hợp lệ theo RFC 4514 vì `*` không bắt buộc escape.
-5. **B**: dùng API nhận riêng loại attribute và giá trị để escape đúng. Kết quả ở đây là DN **tương đối** với `dc=example,dc=com` nếu dùng qua `ContextSource` đã cấu hình base đó.
+2. `cn=\#2026`; and `cn=\ Sales\ ` (or hex form `cn=\20Sales\20`).
+3. **No.** The first string uses `+` to join two attribute–value pairs of one RDN; the second string has the entire `Ops+uid=42` as the value of `cn` alone.
+4. The right filter is `(cn=A\2aB)`. In a **DN**, `cn=A*B` is valid under RFC 4514 because `*` does not require escaping.
+5. **B**: use an API that accepts the attribute type and value separately so escaping is handled properly. Here the result is a DN **relative** to `dc=example,dc=com` when used through a `ContextSource` configured with that base.
 
-## 9. Ghi nhớ
+## 9. Takeaways
 
-- **RFC 4514** quy định cách biểu diễn **DN/RDN**: dấu `,`, `+`, `=` và các ký tự cú pháp khác cần escape nếu nằm trong giá trị; `#` đầu và dấu cách đầu/cuối là trường hợp theo vị trí.
-- **RFC 4515** quy định **LDAP filter**: `*`, `(`, `)`, `\`, NUL cần escaping phù hợp khi dùng như ký tự dữ liệu.
-- Dùng **`LdapNameBuilder` hoặc `Rdn` để dựng tên**, **query builder để dựng filter**; không ghép chuỗi từ đầu vào chưa được xử lý.
-- DN tương đối phải khớp với **`ContextSource.base`** khi truy cập thư mục qua Spring LDAP; escaping đúng vẫn chưa đủ nếu base hoặc quyền truy cập sai.
+- **RFC 4514** specifies **DN/RDN** representation: `,`, `+`, `=`, and other syntax characters must be escaped if they appear in a value; leading `#` and leading/trailing spaces are position-dependent cases.
+- **RFC 4515** specifies **LDAP filters**: `*`, `(`, `)`, `\`, and NUL require appropriate escaping when used as data characters.
+- Use **`LdapNameBuilder` or `Rdn` to build names**, and the **query builder to build filters**; do not concatenate raw input into strings.
+- Relative DNs must match **`ContextSource.base`** when accessing the directory via Spring LDAP; proper escaping alone is not enough if the base or permissions are wrong.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html): quy tắc DN/RDN và escaping.
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html): mô hình entry, DN và DIT.
-- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html): ký tự đặc biệt trong filter.
-- [RFC 2849 — LDAP Data Interchange Format (LDIF)](https://www.rfc-editor.org/rfc/rfc2849.html): cách biểu diễn attribute và DN trong LDIF.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): cấu hình ContextSource, tìm kiếm và thao tác LDAP.
-- [Spring LDAP Javadoc — LdapNameBuilder](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/support/LdapNameBuilder.html): dựng DN bằng Java.
+- [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html): DN/RDN rules and escaping.
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html): entry, DN, and DIT model.
+- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html): special characters in filters.
+- [RFC 2849 — LDAP Data Interchange Format (LDIF)](https://www.rfc-editor.org/rfc/rfc2849.html): representing attributes and DNs in LDIF.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): ContextSource configuration, searching, and LDAP operations.
+- [Spring LDAP Javadoc — LdapNameBuilder](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/support/LdapNameBuilder.html): building DNs in Java.

@@ -1,40 +1,40 @@
-# Assembler cho collection
+# Assembler for Collections
 
-Một API quản lý đơn hàng thường trả về hai dạng representation: một đơn hàng và một tập hợp đơn hàng. Mỗi item cần dữ liệu cùng link `self`; collection cần link riêng để client nhận biết danh sách hiện tại, quay lại kết quả tìm kiếm hoặc khám phá thao tác áp dụng cho cả tập hợp. Nếu controller tự ánh xạ từng item và tự thêm link ở nhiều endpoint, logic dễ bị lặp và không nhất quán.
+An order management API typically returns two kinds of representations: a single order and a collection of orders. Each item needs data along with a `self` link; the collection needs its own links so clients can identify the current list, return to search results, or discover operations applicable to the entire collection. If controllers map each item and build links separately across multiple endpoints, logic easily becomes duplicated and inconsistent.
 
-Spring HATEOAS cung cấp `RepresentationModelAssembler` để gom việc chuyển đổi một đối tượng miền thành representation model. Interface này có `toModel(...)` cho một item và `toCollectionModel(...)` cho một tập hợp. Khi cần bổ sung link ở cả cấp item lẫn cấp collection, có thể dùng `SimpleRepresentationModelAssembler<T>` với hai hook `addLinks(...)`. Nhờ vậy, controller chỉ cần lấy dữ liệu và yêu cầu assembler tạo representation cho collection.
+Spring HATEOAS provides `RepresentationModelAssembler` to centralize converting a domain object into a representation model. This interface has `toModel(...)` for a single item and `toCollectionModel(...)` for a collection. When you need to add links at both the item level and the collection level, you can use `SimpleRepresentationModelAssembler<T>` with two `addLinks(...)` hooks. That way, the controller only needs to fetch data and ask the assembler to build the collection representation.
 
-## RepresentationModelAssembler làm nhiệm vụ gì?
+## What Is the Role of RepresentationModelAssembler?
 
-`RepresentationModelAssembler<T, D>` là interface chuyển đổi một đối tượng nguồn kiểu `T` thành một representation model kiểu `D`, trong đó `D` kế thừa `RepresentationModel<?>`.
+`RepresentationModelAssembler<T, D>` is an interface that converts a source object of type `T` into a representation model of type `D`, where `D` extends `RepresentationModel<?>`.
 
-Interface có hai phương thức chính:
+The interface has two main methods:
 
-| Phương thức | Vai trò |
+| Method | Role |
 | --- | --- |
-| `toModel(T entity)` | Chuyển một đối tượng nguồn thành representation model của một item. |
-| `toCollectionModel(Iterable<? extends T> entities)` | Chuyển nhiều đối tượng nguồn thành các model item rồi bọc chúng trong `CollectionModel<D>`. |
+| `toModel(T entity)` | Converts a single source object into an item representation model. |
+| `toCollectionModel(Iterable<? extends T> entities)` | Converts multiple source objects into item models and wraps them in a `CollectionModel<D>`. |
 
-`toCollectionModel(...)` là phương thức mặc định. Nó gọi `toModel(...)` cho từng phần tử và tạo `CollectionModel` chứa kết quả. Như vậy, logic ánh xạ item chỉ cần viết một lần và được tái sử dụng khi trả về collection.
+`toCollectionModel(...)` is a default method. It calls `toModel(...)` for each element and creates a `CollectionModel` containing the results. Thus, item mapping logic only needs to be written once and is reused when returning a collection.
 
-Ví dụ, nếu assembler khai báo:
+For example, if an assembler declares:
 
 ```java
 RepresentationModelAssembler<Order, EntityModel<OrderView>>
 ```
 
-thì kiểu nguồn là `Order`, kiểu model item là `EntityModel<OrderView>`, và kết quả của `toCollectionModel(...)` là `CollectionModel<EntityModel<OrderView>>`.
+then the source type is `Order`, the item model type is `EntityModel<OrderView>`, and the result of `toCollectionModel(...)` is `CollectionModel<EntityModel<OrderView>>`.
 
-## Tách link của item và link của collection
+## Separating Item Links and Collection Links
 
-Một collection representation có thể chứa hai cấp liên kết độc lập:
+A collection representation can contain two independent levels of links:
 
-- **Link của item:** nằm trong từng `EntityModel` hoặc model tùy chỉnh, ví dụ `self` trỏ đến `/api/orders/{id}`.
-- **Link của collection:** nằm trên `CollectionModel`, ví dụ `self` trỏ đến `/api/orders`, hoặc `search` trỏ đến điểm tìm kiếm.
+- **Item links:** placed on each `EntityModel` or custom model, such as `self` pointing to `/api/orders/{id}`.
+- **Collection links:** placed on the `CollectionModel`, such as `self` pointing to `/api/orders`, or `search` pointing to a search endpoint.
 
-Hai cấp này không tự động thay thế nhau. Việc mỗi item có link `self` không có nghĩa collection đã có link `self`. Ngược lại, link `self` của collection không giúp client mở chi tiết từng đơn hàng.
+These two levels do not automatically replace each other. Having a `self` link on each item does not mean the collection has a `self` link. Conversely, a collection `self` link does not help clients open individual order details.
 
-Ví dụ HAL rút gọn:
+Abbreviated HAL example:
 
 ```json
 {
@@ -60,13 +60,13 @@ Ví dụ HAL rút gọn:
 }
 ```
 
-Trong ví dụ, `._links.self` ở gốc là link của collection; `._embedded.orders[n]._links.self` là link của item thứ `n`.
+In this example, `._links.self` at the root is the collection link; `._embedded.orders[n]._links.self` is the link of the `n`-th item.
 
-## Cách 1: Dùng RepresentationModelAssembler<T, D>
+## Approach 1: Using RepresentationModelAssembler<T, D>
 
-Đây là cách linh hoạt khi item cần DTO riêng hoặc model tùy chỉnh. Assembler triển khai `toModel(...)`; phương thức mặc định `toCollectionModel(...)` sẽ tái sử dụng logic đó cho mọi phần tử.
+This is the flexible approach when an item needs a dedicated DTO or custom model. The assembler implements `toModel(...)`; the default `toCollectionModel(...)` method reuses that logic for every element.
 
-Giả sử ứng dụng có DTO dành cho API:
+Suppose the application has a DTO for the API:
 
 ```java
 import java.math.BigDecimal;
@@ -80,7 +80,7 @@ public record OrderView(
 }
 ```
 
-Assembler chuyển `Order` thành `EntityModel<OrderView>`:
+Assembler converting `Order` to `EntityModel<OrderView>`:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -108,9 +108,9 @@ class OrderModelAssembler
 }
 ```
 
-Assembler chỉ chịu trách nhiệm biểu diễn một item. Link `self` được tạo từ mapping của `OrderController`, còn DTO chọn những trường cần công bố ra API. Domain entity không bị trả trực tiếp ra ngoài.
+The assembler is only responsible for representing a single item. The `self` link is generated from `OrderController`'s mapping, while the DTO selects the fields to expose to the API. The domain entity is not returned directly to clients.
 
-Controller có thể gọi `toCollectionModel(...)`, sau đó thêm link ở cấp collection:
+The controller can call `toCollectionModel(...)` and then add collection-level links:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -132,20 +132,20 @@ CollectionModel<EntityModel<OrderView>> all() {
 }
 ```
 
-Mỗi item được ánh xạ qua `toModel(...)`; sau đó controller thêm self link cho collection. Cách này phù hợp khi collection link phụ thuộc vào ngữ cảnh request như filter, sort hoặc phân trang, vì controller đang nắm các tham số của endpoint.
+Each item is mapped via `toModel(...)`; then the controller adds the self link for the collection. This approach works well when collection links depend on request context such as filters, sorting, or pagination, because the controller holds the endpoint parameters.
 
-## Cách 2: Dùng SimpleRepresentationModelAssembler<T>
+## Approach 2: Using SimpleRepresentationModelAssembler<T>
 
-Nếu representation item chỉ cần bọc chính đối tượng nguồn bằng `EntityModel<T>`, có thể dùng `SimpleRepresentationModelAssembler<T>`. Interface này mở rộng `RepresentationModelAssembler<T, EntityModel<T>>` và cung cấp hai hook:
+If the item representation only needs to wrap the source object itself in `EntityModel<T>`, you can use `SimpleRepresentationModelAssembler<T>`. This interface extends `RepresentationModelAssembler<T, EntityModel<T>>` and provides two hooks:
 
-| Hook | Khi được dùng | Mục đích |
+| Hook | When Used | Purpose |
 | --- | --- | --- |
-| `addLinks(EntityModel<T> resource)` | Khi tạo representation cho từng item | Thêm link vào từng item. |
-| `addLinks(CollectionModel<EntityModel<T>> resources)` | Khi tạo representation cho collection | Thêm link ở cấp collection. |
+| `addLinks(EntityModel<T> resource)` | When building the representation for each item | Adds links to each item. |
+| `addLinks(CollectionModel<EntityModel<T>> resources)` | When building the representation for the collection | Adds collection-level links. |
 
-Các phương thức mặc định `toModel(...)` và `toCollectionModel(...)` gọi những hook tương ứng. Điều này cho phép assembler tập trung cả link item và link collection mà controller không cần tự bổ sung từng link chung.
+The default `toModel(...)` and `toCollectionModel(...)` methods call these corresponding hooks. This allows the assembler to centralize both item links and collection links so the controller does not need to add common links manually.
 
-Ví dụ:
+Example:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -176,7 +176,7 @@ class OrderModelAssembler
 }
 ```
 
-Với assembler này, controller chỉ cần:
+With this assembler, the controller only needs:
 
 ```java
 @GetMapping
@@ -185,25 +185,25 @@ CollectionModel<EntityModel<OrderView>> all() {
 }
 ```
 
-Khi `toCollectionModel(...)` chạy, assembler tạo `EntityModel` cho từng `OrderView`, gọi `addLinks(EntityModel<T>)` để thêm link item, bọc các model vào `CollectionModel`, rồi gọi `addLinks(CollectionModel<...>)` để thêm link collection.
+When `toCollectionModel(...)` runs, the assembler creates an `EntityModel` for each `OrderView`, calls `addLinks(EntityModel<T>)` to add item links, wraps the models into a `CollectionModel`, and then calls `addLinks(CollectionModel<...>)` to add collection links.
 
-`SimpleRepresentationModelAssembler` phù hợp khi representation item chính là đối tượng nguồn. Nếu cần chuyển `Order` thành `OrderView` với cấu trúc khác, dùng `RepresentationModelAssembler<Order, EntityModel<OrderView>>` sẽ linh hoạt hơn.
+`SimpleRepresentationModelAssembler` is suitable when the item representation is the source object itself. If you need to convert `Order` into an `OrderView` with a different structure, using `RepresentationModelAssembler<Order, EntityModel<OrderView>>` is more flexible.
 
-## Chọn giữa hai kiểu assembler
+## Choosing Between the Two Assembler Types
 
-| Tiêu chí | `RepresentationModelAssembler<T, D>` | `SimpleRepresentationModelAssembler<T>` |
+| Criterion | `RepresentationModelAssembler<T, D>` | `SimpleRepresentationModelAssembler<T>` |
 | --- | --- | --- |
-| Kiểu item model | Bất kỳ kiểu `D` kế thừa `RepresentationModel<?>` | Cố định là `EntityModel<T>` |
-| Ánh xạ DTO | Có thể chuyển domain entity sang DTO hoặc custom model | Thường bọc trực tiếp đối tượng nguồn `T` |
-| Link item | Viết trong `toModel(...)` | Viết trong `addLinks(EntityModel<T>)` |
-| Link collection | Thêm sau khi gọi `toCollectionModel(...)`, hoặc override phương thức này | Viết trong `addLinks(CollectionModel<EntityModel<T>>)`. |
-| Khi nên chọn | Cần kiểm soát kiểu model đích hoặc cấu trúc dữ liệu | Item đơn giản, chỉ cần bọc nguồn và thêm link. |
+| Item model type | Any type `D` extending `RepresentationModel<?>` | Fixed as `EntityModel<T>` |
+| DTO mapping | Can convert domain entities to DTOs or custom models | Typically wraps the source object `T` directly |
+| Item links | Written in `toModel(...)` | Written in `addLinks(EntityModel<T>)` |
+| Collection links | Added after calling `toCollectionModel(...)`, or by overriding this method | Written in `addLinks(CollectionModel<EntityModel<T>>)`. |
+| When to choose | Need control over the target model type or data structure | Simple items, only need to wrap the source and add links. |
 
-Không cần tạo một assembler phức tạp nếu DTO đã phù hợp và chỉ cần thêm vài link. Ngược lại, không nên ép `SimpleRepresentationModelAssembler` khi cần custom model hoặc chuyển đổi domain object đáng kể.
+There is no need to create a complex assembler if a DTO already fits and only needs a few links. Conversely, do not force `SimpleRepresentationModelAssembler` when you need a custom model or significant domain-object transformation.
 
-## Tùy chỉnh toCollectionModel trong RepresentationModelAssembler
+## Customizing toCollectionModel in RepresentationModelAssembler
 
-`toCollectionModel(...)` là phương thức mặc định nên có thể override khi mọi collection do assembler tạo đều cần cùng một nhóm link cấp collection.
+`toCollectionModel(...)` is a default method, so it can be overridden when every collection produced by the assembler needs the same set of collection-level links.
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -240,19 +240,19 @@ class OrderModelAssembler
 }
 ```
 
-Lời gọi `RepresentationModelAssembler.super.toCollectionModel(orders)` dùng triển khai mặc định để ánh xạ từng item qua `toModel(...)`. Sau đó assembler thêm link cấp collection. Cách này tránh viết lại vòng lặp ánh xạ item.
+The call `RepresentationModelAssembler.super.toCollectionModel(orders)` uses the default implementation to map each item via `toModel(...)`. Then the assembler adds collection-level links. This avoids rewriting the item-mapping loop.
 
-Chỉ nên override khi link cấp collection là quy tắc chung cho mọi lần dùng assembler. Nếu self link cần giữ filter, sort, page hoặc cursor riêng của request hiện tại, controller thường là nơi phù hợp hơn để bổ sung link vì assembler không tự biết đầy đủ ngữ cảnh request.
+You should only override it when the collection-level link is a universal rule for every use of the assembler. If the self link needs to preserve filters, sorting, page, or cursor specific to the current request, the controller is usually the better place to add the link because the assembler does not automatically know the full request context.
 
-## Tích hợp với controller và service
+## Integrating with Controllers and Services
 
-Một controller thường có ba trách nhiệm rõ ràng:
+A controller typically has three clear responsibilities:
 
-1. Nhận tham số request và xác định truy vấn cần thực hiện.
-2. Gọi service để lấy dữ liệu domain hoặc DTO.
-3. Dùng assembler để tạo representation model rồi trả response.
+1. Receive request parameters and determine the query to execute.
+2. Call the service to retrieve domain data or DTOs.
+3. Use the assembler to build the representation model and return the response.
 
-Ví dụ controller:
+Controller example:
 
 ```java
 @RestController
@@ -279,11 +279,11 @@ class OrderController {
 }
 ```
 
-Ví dụ giả định `OrderService.findAll()` trả về `Iterable<Order>` và `get(...)` trả về `Order`. Nếu dùng `SimpleRepresentationModelAssembler<OrderView>`, controller truyền `Iterable<OrderView>` tương ứng. Chữ ký generic của assembler phải khớp với kiểu dữ liệu thực tế mà service trả về.
+The example assumes `OrderService.findAll()` returns `Iterable<Order>` and `get(...)` returns `Order`. If using `SimpleRepresentationModelAssembler<OrderView>`, the controller passes an `Iterable<OrderView>` accordingly. The assembler's generic signature must match the actual data type returned by the service.
 
-## Link collection có ngữ cảnh truy vấn
+## Collection Links with Query Context
 
-Assembler có thể thêm link collection chung, nhưng link `self` của request có filter hoặc sort cần giữ đúng tham số hiện tại. Ví dụ:
+An assembler can add generic collection links, while the `self` link for a filtered or sorted request needs to preserve the current parameters. For example:
 
 ```java
 @GetMapping
@@ -302,28 +302,28 @@ CollectionModel<EntityModel<OrderView>> all(
 }
 ```
 
-Trong trường hợp này, controller thêm self link theo tham số request thay vì dùng một link mặc định không có filter. Nếu assembler đã thêm self link chung, tránh tạo hai link cùng relation `self` với các URI khác nhau; hãy thống nhất nơi chịu trách nhiệm tạo link collection.
+In this case, the controller adds the self link according to request parameters instead of using a default unfiltered link. If the assembler already adds a generic self link, avoid creating two links with the same `self` relation and different URIs; standardize on one place responsible for creating collection links.
 
-Các link khác ở cấp collection như `search`, `create` hoặc `profile` có thể được thêm trong assembler nếu chúng luôn có cùng ý nghĩa và điều kiện. Link phụ thuộc quyền người dùng, trạng thái hoặc tham số request nên được tạo tại nơi có đủ ngữ cảnh.
+Other collection-level links such as `search`, `create`, or `profile` can be added in the assembler if they always share the same meaning and conditions. Links depending on user permissions, state, or request parameters should be built where full context is available.
 
-## Collection rỗng và fallback type
+## Empty Collections and Fallback Types
 
-Collection rỗng vẫn là representation hợp lệ. Khi gọi `toCollectionModel(...)` với iterable không có phần tử, assembler không có item nào để ánh xạ nhưng vẫn có thể tạo collection model và thêm link cấp collection.
+An empty collection is still a valid representation. When calling `toCollectionModel(...)` with an iterable that has no elements, the assembler has no items to map, yet it can still build the collection model and add collection-level links.
 
 ```java
 CollectionModel<EntityModel<OrderView>> empty =
     assembler.toCollectionModel(List.of());
 ```
 
-Một lưu ý nâng cao: `RepresentationModelProcessor` thường được chọn dựa trên kiểu model và kiểu phần tử. Với collection rỗng, do Java type erasure, hạ tầng có thể không suy ra kiểu payload từ item; processor cho collection có thể không được gọi theo mặc định. Nếu ứng dụng phụ thuộc vào processor cho collection rỗng, hãy khai báo fallback payload type bằng API `withFallbackType(...)` hoặc khởi tạo collection model với fallback type thích hợp.
+An advanced note: `RepresentationModelProcessor` is usually selected based on model type and element type. For an empty collection, due to Java type erasure, the infrastructure may not be able to infer the payload type from items; a collection processor might not be invoked by default. If the application relies on a processor for empty collections, declare a fallback payload type using the `withFallbackType(...)` API or initialize the collection model with an appropriate fallback type.
 
-Đây là vấn đề liên quan đến việc lựa chọn processor theo generic, không phải lý do để collection rỗng mất link. Nếu link `self` là bắt buộc, assembler vẫn nên thêm link trực tiếp hoặc controller bổ sung nó trước khi trả response.
+This is an issue related to generic-based processor selection, not a reason for an empty collection to lose links. If the `self` link is required, the assembler should still add it directly or the controller should append it before returning the response.
 
-## Phân trang: khi nào cần PagedModel?
+## Pagination: When Do You Need PagedModel?
 
-`toCollectionModel(...)` nhận một `Iterable` và tạo `CollectionModel`. Nó không tự thêm metadata phân trang như số trang hiện tại, kích thước trang, tổng số phần tử hoặc tổng số trang.
+`toCollectionModel(...)` accepts an `Iterable` and builds a `CollectionModel`. It does not automatically add pagination metadata such as current page number, page size, total elements, or total pages.
 
-Nếu service trả về `Page<Order>`, hãy dùng `PagedResourcesAssembler` của Spring Data để tạo `PagedModel` và tận dụng cùng item assembler:
+If the service returns `Page<Order>`, use Spring Data's `PagedResourcesAssembler` to create a `PagedModel` and reuse the same item assembler:
 
 ```java
 @GetMapping
@@ -333,15 +333,15 @@ PagedModel<EntityModel<OrderView>> all(Pageable pageable) {
 }
 ```
 
-Ví dụ giả định `assembler` triển khai `RepresentationModelAssembler<Order, EntityModel<OrderView>>` và controller được tiêm `PagedResourcesAssembler<Order>`. Paged assembler dùng item assembler để tạo từng phần tử, đồng thời thêm metadata và link điều hướng trang.
+The example assumes `assembler` implements `RepresentationModelAssembler<Order, EntityModel<OrderView>>` and the controller has `PagedResourcesAssembler<Order>` injected. The paged assembler uses the item assembler to build each element while adding page metadata and navigation links.
 
-Không nên gọi `toCollectionModel(page.getContent())` rồi trả như một collection đầy đủ nếu client cần biết trang hiện tại và cách đi đến trang kế tiếp. Làm như vậy sẽ mất thông tin phân trang trong hợp đồng.
+Do not call `toCollectionModel(page.getContent())` and return it as a complete collection if clients need to know the current page and how to reach the next page. Doing so drops pagination information from the contract.
 
-## Relation cho embedded collection
+## Relations for Embedded Collections
 
-Khi serialize thành HAL, `CollectionModel` thường biểu diễn các phần tử bên trong `_embedded`. Tên relation của tập hợp nhúng nên ổn định và dễ hiểu, chẳng hạn `orders`.
+When serialized as HAL, `CollectionModel` typically represents elements inside `_embedded`. The relation name of the embedded collection should be stable and clear, such as `orders`.
 
-Có thể cấu hình relation cho model bằng `@Relation`:
+You can configure the relation for a model with `@Relation`:
 
 ```java
 import java.math.BigDecimal;
@@ -354,13 +354,13 @@ public record OrderView(UUID id, String status, BigDecimal total) {
 }
 ```
 
-`itemRelation` mô tả tên relation cho từng phần tử khi nhúng; `collectionRelation` mô tả tên collection trong `_embedded`. Tên này khác với link relation trong `_links`. Hãy kiểm thử JSON HAL thực tế để bảo đảm client dùng đúng tên đã công bố.
+`itemRelation` describes the relation name for an individual item when embedded; `collectionRelation` describes the collection name in `_embedded`. This name differs from link relations inside `_links`. Test the actual HAL JSON to ensure clients use the exact published name.
 
-## Kiểm thử assembler cho collection
+## Testing an Assembler for Collections
 
-Nên kiểm tra riêng hai lớp hành vi: ánh xạ item và tạo collection. Unit test assembler giúp xác nhận mỗi item có dữ liệu và link phù hợp, collection có link riêng.
+You should test two layers of behavior separately: item mapping and collection creation. Assembler unit tests verify that each item has the appropriate data and links, and that the collection has its own links.
 
-Ví dụ kiểm tra bằng AssertJ:
+Example assertion using AssertJ:
 
 ```java
 CollectionModel<EntityModel<OrderView>> model =
@@ -374,9 +374,9 @@ for (EntityModel<OrderView> item : model.getContent()) {
 }
 ```
 
-Test trên giả định assembler chịu trách nhiệm thêm self link cho cả collection và item. Nếu controller mới thêm collection self link, hãy kiểm tra link đó trong test controller thay vì kỳ vọng assembler tự tạo.
+The test above assumes the assembler is responsible for adding the self link for both the collection and the items. If the controller adds the collection self link instead, verify that link in controller tests rather than expecting the assembler to add it automatically.
 
-Với MockMvc, kiểm tra response HAL đã serialize:
+With MockMvc, verify the serialized HAL response:
 
 ```java
 mockMvc.perform(get("/api/orders")
@@ -387,33 +387,33 @@ mockMvc.perform(get("/api/orders")
     .andExpect(jsonPath("$._embedded.orders[0]._links.self.href").exists());
 ```
 
-`orders` là embedded relation minh họa; nếu ứng dụng dùng tên khác hoặc collection rỗng, điều chỉnh JSON path theo hợp đồng. Ngoài ra, nên kiểm thử collection rỗng, filter/sort, link không khả dụng theo quyền và trường hợp phân trang.
+`orders` is an illustrative embedded relation; if the application uses another name or an empty collection, adjust the JSON path according to the contract. Additionally, test empty collections, filters/sorting, links unavailable due to permissions, and pagination cases.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Solution |
 | --- | --- | --- |
-| Viết logic ánh xạ item trong từng controller | Các endpoint tạo representation và link không nhất quán. | Đưa logic dùng chung vào `RepresentationModelAssembler`. |
-| Nghĩ `toCollectionModel()` tự tạo mọi link collection | Collection có thể chỉ chứa item links mà thiếu `self` cấp tập hợp. | Bổ sung collection links trong hook, override hoặc controller. |
-| Nhầm link item với link collection | Client không có URI đúng cho tập hợp hoặc từng item. | Kiểm tra link ở cả hai cấp representation. |
-| Dùng `SimpleRepresentationModelAssembler` dù cần DTO khác | Kiểu model bị ép thành `EntityModel<T>` và khó chuyển đổi dữ liệu. | Dùng `RepresentationModelAssembler<T, D>` với kiểu đích phù hợp. |
-| Thêm self link ở cả assembler và controller | Response có thể có nhiều link cùng relation `self` với URI khác nhau. | Chọn một nơi tạo self link collection và giữ quy tắc nhất quán. |
-| Dùng CollectionModel cho Page mà bỏ metadata | Client không biết tổng số phần tử hoặc trang kế tiếp. | Dùng `PagedResourcesAssembler` và `PagedModel`. |
-| Không kiểm thử collection rỗng | Lỗi chỉ xuất hiện khi không có item hoặc processor không được gọi. | Kiểm thử empty collection và khai báo fallback type nếu cần processor. |
-| Dựa vào tên embedded relation mặc định | Thay đổi kiểu Java có thể làm đổi cấu trúc HAL. | Cấu hình `@Relation` và kiểm thử hợp đồng JSON. |
+| Writing item mapping logic in each controller | Endpoints produce inconsistent representations and links. | Move shared logic into `RepresentationModelAssembler`. |
+| Assuming `toCollectionModel()` generates all collection links | Collection may only contain item links and miss collection-level `self`. | Add collection links in hooks, an override, or the controller. |
+| Confusing item links with collection links | Clients lack the right URI for the collection or individual items. | Verify links at both representation levels. |
+| Using `SimpleRepresentationModelAssembler` when a different DTO is needed | Model type is forced to `EntityModel<T>`, making data transformation awkward. | Use `RepresentationModelAssembler<T, D>` with the appropriate target type. |
+| Adding the self link in both the assembler and the controller | Response may have multiple `self` links with different URIs. | Choose one place to create the collection self link and keep the rule consistent. |
+| Using `CollectionModel` for `Page` and dropping metadata | Clients do not know total elements or the next page. | Use `PagedResourcesAssembler` and `PagedModel`. |
+| Not testing empty collections | Bugs only appear when there are no items or processors are skipped. | Test empty collections and declare a fallback type if using a processor. |
+| Relying on default embedded relation names | Java type changes can alter the HAL structure. | Configure `@Relation` and test the JSON contract. |
 
-## Ghi nhớ
+## Key Takeaways
 
-- `RepresentationModelAssembler<T, D>` chuyển một đối tượng nguồn thành model item qua `toModel(...)`.
-- `toCollectionModel(...)` mặc định gọi `toModel(...)` cho từng item rồi bọc kết quả trong `CollectionModel<D>`.
-- Link của item và link của collection nằm ở hai cấp khác nhau; cần tạo cả hai nếu hợp đồng yêu cầu.
-- `SimpleRepresentationModelAssembler<T>` có hook `addLinks(...)` cho item và collection khi dùng `EntityModel<T>`.
-- Override `toCollectionModel(...)` khi mọi collection cần cùng quy tắc link; giữ link phụ thuộc request trong controller.
-- Collection rỗng vẫn cần được biểu diễn và có thể cần fallback type nếu dùng `RepresentationModelProcessor`.
-- Dùng `PagedResourcesAssembler` và `PagedModel` khi cần metadata và link phân trang.
-- Kiểm thử cả model trong unit test lẫn response HAL đã serialize bằng MockMvc.
+- `RepresentationModelAssembler<T, D>` converts a source object into an item model via `toModel(...)`.
+- `toCollectionModel(...)` by default calls `toModel(...)` for each item and wraps the results in `CollectionModel<D>`.
+- Item links and collection links belong to two different levels; create both if required by the contract.
+- `SimpleRepresentationModelAssembler<T>` provides `addLinks(...)` hooks for items and collections when using `EntityModel<T>`.
+- Override `toCollectionModel(...)` when every collection shares the same link rules; keep request-dependent links in the controller.
+- Empty collections still need to be represented and may need a fallback type when using `RepresentationModelProcessor`.
+- Use `PagedResourcesAssembler` and `PagedModel` when pagination metadata and links are needed.
+- Test both the model in unit tests and the serialized HAL response with MockMvc.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation – Representation Model Assembler](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.representation-model-assembler)
 - [Spring HATEOAS API – RepresentationModelAssembler](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/RepresentationModelAssembler.html)

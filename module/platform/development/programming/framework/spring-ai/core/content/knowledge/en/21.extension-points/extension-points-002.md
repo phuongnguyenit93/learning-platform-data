@@ -1,10 +1,10 @@
-# Điểm mở rộng
+# Extension Points
 
-## Phân biệt Advisor với lớp dịch vụ nghiệp vụ
+## Distinguishing Advisors from the Business Service Layer
 
-Trong ứng dụng Spring AI, một lời gọi mô hình thường cần nhiều bước dùng chung: bổ sung ngữ cảnh, truy xuất tài liệu, quản lý phiên hội thoại, kiểm tra an toàn, ghi nhận thời gian và xử lý response. Spring AI cung cấp **Advisor** để bao quanh lời gọi `ChatClient` và tổ chức các bước đó thành một chuỗi có thứ tự.
+In a Spring AI application, a model call often requires several shared steps: adding context, retrieving documents, managing conversation sessions, running safety checks, recording timing, and processing responses. Spring AI provides **Advisor** to wrap `ChatClient` calls and organize those steps into an ordered chain.
 
-Lớp dịch vụ nghiệp vụ (application/domain service) giải quyết một mục tiêu của sản phẩm: tra cứu đơn hàng, tạo bản tóm tắt hồ sơ, phân loại yêu cầu hỗ trợ hoặc đề xuất bước tiếp theo. Service điều phối repository, quyền truy cập, quy tắc nghiệp vụ và các lời gọi AI cần thiết. Advisor xử lý một mối quan tâm tái sử dụng quanh lần gọi AI, còn service quyết định khi nào và vì sao cần gọi AI trong quy trình.
+The business service layer (application/domain service) fulfills a product goal: looking up an order, summarizing a record, classifying a support ticket, or recommending next steps. The service orchestrates repositories, access permissions, business rules, and the necessary AI calls. An advisor handles a reusable concern around the AI call, whereas the service decides when and why to call AI within the workflow.
 
 ```mermaid
 flowchart TD
@@ -21,20 +21,20 @@ flowchart TD
     I --> J[DTO / Domain result]
 ```
 
-### 1. Advisor là gì?
+### 1. What Is an Advisor?
 
-Advisor là thành phần tham gia vào vòng đời của một request `ChatClient`. Nó có thể xem request trước khi gửi đến model, bổ sung hoặc biến đổi prompt, chuyển tiếp đến advisor kế tiếp, đọc response sau khi model trả về, hoặc chặn request và tự tạo response phù hợp.
+An advisor is a component that participates in the lifecycle of a `ChatClient` request. It can inspect the request before it is sent to the model, enrich or transform the prompt, forward to the next advisor, read the response after the model returns, or block the request and produce an appropriate response itself.
 
-Spring AI tổ chức các advisor thành một **advisor chain**. Mỗi advisor tập trung vào một mối quan tâm có thể tái sử dụng ở nhiều lời gọi AI. Ví dụ:
+Spring AI organizes advisors into an **advisor chain**. Each advisor focuses on a concern that can be reused across multiple AI calls. For example:
 
-- Bổ sung lịch sử hội thoại từ session.
-- Truy xuất tài liệu liên quan và thêm vào ngữ cảnh (RAG).
-- Kiểm tra hoặc lọc nội dung trước/sau khi gọi model.
-- Ghi nhận thời gian, tên advisor và trạng thái xử lý.
-- Áp dụng một chiến lược biến đổi prompt dùng chung.
-- Điều phối vòng lặp tool calling.
+- Adding conversation history from a session.
+- Retrieving relevant documents and injecting them into context (RAG).
+- Checking or filtering content before/after calling the model.
+- Recording timing, advisor names, and processing status.
+- Applying a shared prompt transformation strategy.
+- Orchestrating the tool-calling loop.
 
-Advisor thường được đăng ký trên `ChatClient.Builder` bằng `defaultAdvisors(...)`, hoặc được bổ sung cho một request bằng `.advisors(...)`. Các advisor mặc định phù hợp với những bước cần chạy trên mọi lời gọi qua client đó; advisor theo request phù hợp khi một use-case cần thêm hành vi riêng.
+Advisors are typically registered on `ChatClient.Builder` with `defaultAdvisors(...)`, or attached to a single request with `.advisors(...)`. Default advisors suit steps that should run on every call through that client; per-request advisors fit cases where a specific use case needs extra behavior.
 
 ```java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -48,41 +48,41 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-Đoạn code minh họa việc đăng ký advisor dùng chung và truyền tham số lúc gọi. Tên tham số cụ thể phải theo hợp đồng của advisor đang sử dụng; không dùng một session ID cố định cho tất cả người dùng.
+This snippet illustrates registering shared advisors and passing a parameter at call time. The exact parameter name must match the contract of the advisor in use; do not reuse a fixed session ID across all users.
 
-### 2. Lớp dịch vụ nghiệp vụ là gì?
+### 2. What Is the Business Service Layer?
 
-Service nghiệp vụ biểu diễn một hành động hoặc quy trình của ứng dụng. Nó biết các khái niệm miền như khách hàng, đơn hàng, hóa đơn, quyền truy cập, trạng thái xử lý và điều kiện hoàn tất. Service thường gọi nhiều thành phần theo một trình tự có ý nghĩa nghiệp vụ:
+A business service represents an application action or workflow. It knows domain concepts such as customer, order, invoice, permissions, processing state, and completion criteria. A service typically coordinates multiple components in a domain-meaningful sequence:
 
-1. Kiểm tra input và quyền của người gọi.
-2. Tải dữ liệu cần thiết từ repository hoặc service khác.
-3. Áp dụng quy tắc nghiệp vụ và xác định dữ liệu được phép đưa vào prompt.
-4. Gọi `ChatClient` nếu tác vụ cần khả năng của model.
-5. Kiểm tra kết quả AI theo hợp đồng và dữ liệu có thẩm quyền.
-6. Lưu thay đổi hoặc trả kết quả cho tầng gọi.
+1. Validate input and caller permissions.
+2. Load required data from repositories or other services.
+3. Apply business rules and determine what data is allowed in the prompt.
+4. Call `ChatClient` if the task requires model capabilities.
+5. Validate the AI result against the contract and authoritative data.
+6. Persist changes or return the result to the caller.
 
-Service không nên phụ thuộc vào chi tiết thứ tự của các advisor để thực thi quy tắc cốt lõi. Ví dụ, việc người dùng có quyền xem đơn hàng phải được xác minh bởi ứng dụng trước khi gửi thông tin đơn hàng vào prompt. Một `SafeGuardAdvisor` có thể hỗ trợ kiểm soát nội dung model, nhưng không thay thế authorization trên dữ liệu thật.
+A service should not rely on advisor ordering details to enforce core business rules. For example, whether a user has permission to view an order must be verified by the application before placing order information into a prompt. A `SafeGuardAdvisor` can help control model content, but it does not replace authorization over real data.
 
-### 3. So sánh trách nhiệm
+### 3. Comparing Responsibilities
 
-| Tiêu chí | Advisor | Business service |
+| Criterion | Advisor | Business service |
 | --- | --- | --- |
-| Phạm vi | Quanh một lời gọi `ChatClient` | Một use-case hoặc quy trình nghiệp vụ |
-| Câu hỏi chính | Request/response AI cần được xử lý chung như thế nào? | Người dùng đang thực hiện hành động nghiệp vụ nào? |
-| Dữ liệu | Prompt, response, advisor context và metadata của lần gọi | Entity, repository, quyền, trạng thái và quy tắc domain |
-| Tái sử dụng | Qua nhiều request/client có cùng concern | Qua nhiều controller, job hoặc entry point của cùng use-case |
-| Thứ tự | Được điều khiển bởi `getOrder()` trong chain | Được điều khiển bởi luồng nghiệp vụ trong service |
-| Gọi model | Thường tiếp tục chain để model được gọi; một số advisor có thể chặn hoặc gọi lại | Quyết định có cần gọi model hay không và sử dụng kết quả ra sao |
-| Kiểm thử | Chain, biến đổi request/response, order, call/stream | Quy tắc nghiệp vụ, quyền, persistence và kết quả use-case |
-| Ví dụ | Session memory, RAG, logging, guardrail | Tạo báo cáo, tra cứu đơn hàng, duyệt yêu cầu hoàn tiền |
+| Scope | Around a `ChatClient` invocation | A use case or business workflow |
+| Core question | How should AI requests/responses be handled consistently? | What business action is the user performing? |
+| Data | Prompt, response, advisor context, and invocation metadata | Entities, repositories, permissions, state, and domain rules |
+| Reuse | Across multiple requests/clients sharing the same concern | Across controllers, jobs, or entry points for the same use case |
+| Ordering | Controlled by `getOrder()` in the chain | Controlled by business flow inside the service |
+| Model invocation | Usually continues the chain so the model is called; some advisors can short-circuit or re-invoke | Decides whether the model is needed and how the result is used |
+| Testing | Chain behavior, request/response transformation, order, call/stream | Business rules, authorization, persistence, and use-case outcomes |
+| Examples | Session memory, RAG, logging, guardrails | Report generation, order lookup, refund approval |
 
-Một advisor có thể gọi service hoặc một component hỗ trợ, nhưng không nên trở thành nơi chứa toàn bộ use-case. Ngược lại, service có thể cấu hình tham số advisor cho một lần gọi mà không cần tự triển khai lại logic của advisor.
+An advisor may call a service or helper component, but it should not become the home for an entire use case. Conversely, a service can configure advisor parameters for a call without reimplementing advisor logic itself.
 
-### 4. Một request đi qua Advisor chain như thế nào?
+### 4. How a Request Traverses the Advisor Chain
 
-Với một lần gọi `ChatClient`, Spring AI tạo `ChatClientRequest` từ prompt và tạo ngữ cảnh advisor cho lần gọi. Các advisor được sắp theo thứ tự; mỗi advisor xử lý request rồi gọi phần tiếp theo trong chain. Advisor cuối do framework cung cấp gửi request đến `ChatModel`.
+For each `ChatClient` call, Spring AI creates a `ChatClientRequest` from the prompt and establishes the advisor context for that invocation. Advisors are sorted by order; each advisor processes the request and invokes the next element in the chain. The final advisor provided by the framework sends the request to `ChatModel`.
 
-Khi model trả kết quả, response đi ngược qua chain dưới dạng `ChatClientResponse`. Mỗi advisor có thể quan sát hoặc biến đổi response trước khi trả lại cho tầng gọi. Vì vậy, advisor có thể thực hiện cả công việc trước và sau model call.
+When the model returns a result, the response unwinds back through the chain as a `ChatClientResponse`. Each advisor can observe or transform the response before returning it to the caller. Thus, an advisor can perform work both before and after the model call.
 
 ```mermaid
 sequenceDiagram
@@ -94,37 +94,37 @@ sequenceDiagram
 
     S->>C: prompt().call()
     C->>A1: ChatClientRequest
-    Note over A1: Kiểm tra / bổ sung context
+    Note over A1: Inspect / enrich context
     A1->>A2: nextCall(request)
     Note over A2: RAG / guardrail / metrics
-    A2->>M: Request đã chuẩn bị
+    A2->>M: Prepared request
     M-->>A2: ChatResponse
     A2-->>A1: ChatClientResponse
-    Note over A1: Xử lý response
+    Note over A1: Process response
     A1-->>C: ChatClientResponse
-    C-->>S: Kết quả
+    C-->>S: Result
 ```
 
-Một advisor có thể không gọi advisor kế tiếp. Ví dụ, guardrail có thể chặn request và tạo response từ chối. Advisor cũng có thể gọi phần còn lại của chain nhiều lần, như vòng lặp tool calling hoặc retry có kiểm soát. Vì vậy, không nên giả định mỗi advisor hoặc model chỉ chạy đúng một lần trong mọi use-case.
+An advisor can choose not to call the next advisor. For example, a guardrail can block the request and return a refusal response. An advisor can also call the rest of the chain multiple times, such as a tool-calling loop or controlled retry. Therefore, never assume every advisor or the model executes exactly once in every use case.
 
-Các advisor đứng sau một advisor đệ quy có thể chạy lại ở mỗi vòng lặp. Ví dụ, trong tool calling, phần chain phía sau `ToolCallingAdvisor` có thể được thực thi cho từng vòng model/tool. Khi đo latency, usage hoặc ghi log, hãy phân biệt thời gian của toàn bộ use-case với số lần model call thực tế.
+Advisors positioned downstream of a recursive advisor may run again on each iteration. For example, during tool calling, the portion of the chain after `ToolCallingAdvisor` can execute for each model/tool round. When measuring latency, usage, or logging, distinguish total use-case duration from the actual number of model calls.
 
-### 5. Thứ tự Advisor và chiều xử lý response
+### 5. Advisor Ordering and Response Unwinding
 
-Thứ tự được xác định bởi `getOrder()` theo hợp đồng `Ordered` của Spring:
+Ordering is determined by `getOrder()` following Spring's `Ordered` contract:
 
-- Giá trị order thấp hơn được chạy trước khi request đi xuống chain.
-- Advisor đầu tiên xử lý request đầu tiên và xử lý response cuối cùng.
-- Advisor cuối cùng xử lý request sau cùng và xử lý response đầu tiên.
-- Nếu hai advisor có cùng order, thứ tự tương đối không được bảo đảm.
+- Lower order values run earlier as the request moves down the chain.
+- The first advisor processes the request first and the response last.
+- The last advisor processes the request last and the response first.
+- If two advisors share the same order, their relative order is not guaranteed.
 
-Ví dụ: advisor A có order `0`, advisor B có order `100`. Request đi A → B → model; response quay lại model → B → A. Hãy chọn order dựa trên dữ liệu mà advisor cần đọc và kết quả mà advisor cần quan sát.
+Example: advisor A has order `0`, advisor B has order `100`. The request flows A → B → model; the response returns model → B → A. Choose order values based on the data an advisor needs to read and the output it needs to observe.
 
-Không dùng order như một cơ chế bảo mật duy nhất. Nếu dữ liệu không được phép gửi tới model, phải loại bỏ hoặc từ chối ở service/authorization layer trước khi tạo request. Advisor có thể thêm lớp bảo vệ cho luồng AI, nhưng không nên là nơi duy nhất enforce quyền truy cập hệ thống.
+Do not rely on ordering as a sole security mechanism. If data is not permitted to reach the model, filter or reject it in the service/authorization layer before constructing the request. Advisors can add a layer of protection to the AI flow, but they should not be the only place enforcing system access control.
 
-### 6. Ví dụ Advisor tập trung vào đo thời gian
+### 6. Example of a Timing-Focused Advisor
 
-Một concern dùng chung là đo thời gian advisor chain xử lý request. Advisor sau đây chỉ ghi nhận thời gian và lỗi, không ghi nội dung prompt hoặc response để tránh lộ dữ liệu:
+A common cross-cutting concern is measuring how long the advisor chain takes to handle a request. The following advisor logs only duration and errors, avoiding prompt or response contents to prevent data exposure:
 
 ```java
 import org.slf4j.Logger;
@@ -165,13 +165,13 @@ public final class TimingAdvisor implements CallAdvisor {
 }
 ```
 
-Advisor này đo thời gian của phần chain nằm phía sau nó, bao gồm các advisor chạy sau và model call. Nếu muốn đo riêng thời gian của model hoặc từng concern, đặt các advisor đo lường ở những vị trí phù hợp và dùng trace/correlation ID chung.
+This advisor measures the duration of the portion of the chain downstream of it, including subsequent advisors and the model call. To measure model time or individual concerns separately, place measurement advisors at the appropriate positions and share a common trace/correlation ID.
 
-`CallAdvisor` chỉ áp dụng cho `.call()`. Nếu `ChatClient` còn dùng `.stream()`, cần triển khai thêm `StreamAdvisor` với `adviseStream(...)` và xử lý `Flux<ChatClientResponse>` phù hợp. Không thể giả định một advisor chỉ triển khai call sẽ tự quan sát streaming.
+`CallAdvisor` applies only to `.call()`. If `ChatClient` also uses `.stream()`, implement `StreamAdvisor` with `adviseStream(...)` and handle `Flux<ChatClientResponse>` properly. You cannot assume a call-only advisor will automatically observe streaming.
 
-### 7. Đăng ký Advisor trên ChatClient
+### 7. Registering Advisors on ChatClient
 
-Advisor dùng chung có thể được đăng ký lúc tạo client:
+Shared advisors can be registered when building the client:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -190,7 +190,7 @@ public class AiClientConfiguration {
 }
 ```
 
-Nếu cần advisor cho một request riêng, dùng `.advisors(...)` ở request spec:
+If an advisor is needed for a single request, use `.advisors(...)` on the request spec:
 
 ```java
 String answer = chatClient.prompt()
@@ -200,11 +200,11 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-Giữ cấu hình dùng chung ở builder giúp các lời gọi qua client có hành vi nhất quán. Advisor theo request phù hợp với một tính năng chỉ xuất hiện trong một use-case. Tham số runtime như conversation ID, tenant context hoặc retrieval filter nên được truyền bằng API parameter/context đã được advisor định nghĩa, không lưu vào field mutable của một advisor singleton.
+Keeping shared configuration on the builder ensures consistent behavior across calls through that client. Per-request advisors suit features that appear only in one use case. Runtime parameters such as conversation ID, tenant context, or retrieval filters should be passed through the API parameter/context defined by the advisor, never stored in a mutable field of a singleton advisor.
 
-### 8. Service nghiệp vụ điều phối AI như thế nào?
+### 8. How Does a Business Service Orchestrate AI?
 
-Ví dụ một use-case hỗ trợ khách hàng cần giải thích trạng thái đơn hàng. Service phải kiểm tra quyền đọc đơn hàng, tải dữ liệu có thẩm quyền, sau đó dùng `ChatClient` để diễn đạt thông tin theo cách dễ hiểu.
+Consider a customer support use case that explains an order's status. The service must verify read permission for the order, load authoritative data, and then use `ChatClient` to present the information clearly.
 
 ```java
 @Service
@@ -233,15 +233,15 @@ public class OrderExplanationService {
 
         return chatClient.prompt()
             .system("""
-                Bạn là trợ lý hỗ trợ khách hàng.
-                Chỉ diễn đạt thông tin được cung cấp.
-                Không tự suy đoán thời gian giao hàng hoặc trạng thái đơn.
+                You are a customer support assistant.
+                Only communicate the information provided.
+                Do not speculate about delivery times or order status.
                 """)
             .user(user -> user.text("""
-                Giải thích trạng thái đơn hàng cho khách hàng.
-                Mã đơn: {orderId}
-                Trạng thái: {status}
-                Cập nhật gần nhất: {lastUpdate}
+                Explain the order status to the customer.
+                Order ID: {orderId}
+                Status: {status}
+                Last updated: {lastUpdate}
                 """)
                 .param("orderId", facts.orderId())
                 .param("status", facts.status())
@@ -252,165 +252,165 @@ public class OrderExplanationService {
 }
 ```
 
-`OrderRepository`, `OrderAuthorization`, `OrderFacts`, `UserId` và `OrderNotFoundException` là kiểu minh họa thuộc ứng dụng. Service kiểm soát dữ liệu nào được phép gửi đi và khi nào model được gọi. Advisor đo thời gian hoặc thêm chính sách RAG/guardrail có thể bao quanh lời gọi này, nhưng không quyết định người dùng có quyền xem đơn hàng.
+`OrderRepository`, `OrderAuthorization`, `OrderFacts`, `UserId`, and `OrderNotFoundException` are illustrative application types. The service controls which data is allowed to be sent and when the model is called. Advisors that measure timing or apply RAG/guardrail policies can wrap this call, but they do not decide whether the user is permitted to view the order.
 
-Không nên giữ một database transaction mở trong suốt thời gian chờ model nếu không cần. Hãy tải và kiểm tra dữ liệu trong phạm vi transaction ngắn, sau đó gọi provider ngoài transaction; nếu cần ghi kết quả, mở transaction riêng và xác minh lại điều kiện cập nhật.
+Avoid holding a database transaction open while waiting on the model unnecessarily. Load and validate data within a short transaction, then call the provider outside the transaction; if results need to be persisted, open a separate transaction and re-verify update preconditions.
 
-### 9. Ví dụ Advisor và service phối hợp
+### 9. Example of Advisors and Service Working Together
 
-Một cách tổ chức dễ bảo trì:
+A maintainable layout:
 
 ```text
 OrderExplanationService
-  ├─ kiểm tra quyền đọc Order
-  ├─ tải OrderFacts
-  └─ gọi ChatClient
+  ├─ verify Order read permission
+  ├─ load OrderFacts
+  └─ call ChatClient
        ├─ TimingAdvisor
        ├─ SessionAdvisor
-       ├─ RetrievalAdvisor (nếu use-case cần tri thức ngoài)
+       ├─ RetrievalAdvisor (if the use case needs external knowledge)
        ├─ SafeGuardAdvisor
        └─ ChatModel
 ```
 
-Service quyết định use-case cần dữ liệu đơn hàng nào, có cần tra cứu tài liệu hay không và kết quả sẽ được trả hoặc lưu ra sao. Advisor thực hiện các concern AI đã được cấu hình cho client. Không thêm `RetrievalAdvisor` vào mọi lời gọi chỉ vì ứng dụng có vector store; chỉ use-case cần tri thức truy xuất mới nên bật retrieval phù hợp.
+The service decides which order data the use case needs, whether document lookup is required, and how the result is returned or persisted. Advisors execute the AI concerns configured for the client. Do not attach `RetrievalAdvisor` to every request by default simply because the application has a vector store; only use cases needing retrieved knowledge should enable the appropriate retrieval.
 
-### 10. Các Advisor có sẵn trong Spring AI
+### 10. Built-in Advisors in Spring AI
 
-Spring AI cung cấp nhiều advisor cho những pattern thường gặp. Một số ví dụ trong Spring AI 2.1.0:
+Spring AI provides multiple advisors for common patterns. Examples in Spring AI 2.1.0:
 
-| Advisor / nhóm | Trách nhiệm | Service vẫn phải làm gì? |
+| Advisor / Group | Responsibility | What Must the Service Still Do? |
 | --- | --- | --- |
-| `SessionAdvisors` | Đưa ngữ cảnh hội thoại của session vào prompt và quản lý lượt theo cấu hình | Xác thực chủ sở hữu session, chọn session ID từ server, áp dụng retention và quyền truy cập |
-| `QuestionAnswerAdvisor` | Thực hiện RAG cơ bản bằng cách truy xuất từ `VectorStore` và bổ sung context | Chọn nguồn tri thức được phép, kiểm soát tenant/filter, xác minh hành động nghiệp vụ |
-| `RetrievalAugmentationAdvisor` | Điều phối pipeline RAG theo các building block | Xác định use-case cần retrieval và chính sách nguồn dữ liệu |
-| `ReReadingAdvisor` | Bổ sung prompt theo chiến lược đọc lại câu hỏi | Quyết định tác vụ nào cần chiến lược này và đánh giá chất lượng |
-| `ToolCallingAdvisor` | Điều phối vòng gọi tool và đưa tool result trở lại model | Cung cấp tool có giới hạn, kiểm tra quyền và áp dụng quy tắc domain trong tool/service |
-| `SafeGuardAdvisor` | Chặn hoặc từ chối nội dung theo chính sách guardrail | Enforce authorization, kiểm tra dữ liệu và quy tắc pháp lý/nghiệp vụ |
-| `StructuredOutputValidationAdvisor` | Kiểm tra structured output và có thể yêu cầu model sửa dữ liệu không đạt schema | Validate quy tắc nghiệp vụ, đối chiếu nguồn dữ liệu và quyết định có lưu hay không |
+| `SessionAdvisors` | Inject session conversation context into the prompt and manage turns per configuration | Verify session ownership, select session ID server-side, enforce retention and access control |
+| `QuestionAnswerAdvisor` | Perform basic RAG by retrieving from `VectorStore` and adding context | Select authorized knowledge sources, control tenant/filters, verify business actions |
+| `RetrievalAugmentationAdvisor` | Orchestrate a RAG pipeline using modular building blocks | Determine which use cases need retrieval and data source policies |
+| `ReReadingAdvisor` | Augment the prompt using the question re-reading strategy | Decide which tasks benefit from this strategy and evaluate quality |
+| `ToolCallingAdvisor` | Orchestrate the tool-calling loop and pass tool results back to the model | Expose scoped tools, validate permissions, and enforce domain rules inside tools/services |
+| `SafeGuardAdvisor` | Block or refuse content based on guardrail policy | Enforce authorization, validate data, and apply legal/business rules |
+| `StructuredOutputValidationAdvisor` | Validate structured output and optionally prompt the model to fix schema errors | Validate business rules, cross-check data sources, and decide whether to persist |
 
-Từ Spring AI 2.1.0, `ChatMemory` và `MessageChatMemoryAdvisor` đã deprecated để chuyển sang Session Memory. Với code mới, ưu tiên `SessionAdvisors` và tài liệu Session Memory của đúng release thay vì bắt đầu bằng API memory cũ.
+As of Spring AI 2.1.0, `ChatMemory` and `MessageChatMemoryAdvisor` are deprecated in favor of Session Memory. For new code, prefer `SessionAdvisors` and the Session Memory documentation for your release rather than starting with the legacy memory API.
 
-`ToolCallingAdvisor` được `ChatClient` tự đăng ký trong cấu hình mặc định, trừ khi bị tắt hoặc đã có một `ToolAdvisor` phù hợp. Không đăng ký trùng một tool calling advisor. Dù model yêu cầu gọi tool, phần triển khai tool vẫn phải kiểm tra tham số, danh tính người gọi, quyền và trạng thái domain trước khi thực hiện.
+`ToolCallingAdvisor` is auto-registered by `ChatClient` in the default configuration unless disabled or a matching `ToolAdvisor` is already present. Avoid registering a duplicate tool-calling advisor. Even when the model requests a tool call, the tool implementation itself must validate parameters, caller identity, permissions, and domain state before executing.
 
-`SafeGuardAdvisor` tích hợp sẵn là một lớp lọc từ nhạy cảm đơn giản. Nó hữu ích như ví dụ về advisor có thể chặn request, nhưng không phải hệ thống moderation toàn diện và không thay thế kiểm soát quyền, kiểm tra dữ liệu hoặc quy trình đánh giá rủi ro của sản phẩm.
+The built-in `SafeGuardAdvisor` is a simple sensitive-word filter. It is useful as an example of an advisor that can block requests, but it is not a comprehensive moderation system and does not replace access control, data validation, or product risk-review processes.
 
-### 11. Khi nào logic nên nằm trong Advisor?
+### 11. When Should Logic Live in an Advisor?
 
-Hãy cân nhắc Advisor khi logic có hầu hết các đặc điểm sau:
+Consider an Advisor when the logic exhibits most of these traits:
 
-- Áp dụng quanh request/response của `ChatClient`.
-- Có thể tái sử dụng ở nhiều service hoặc nhiều lời gọi AI.
-- Không phụ thuộc sâu vào một quy trình nghiệp vụ cụ thể.
-- Có thể mô tả như một bước xử lý request, response hoặc stream.
-- Có cấu hình rõ ràng và có thể kiểm thử độc lập.
+- Applies around `ChatClient` requests/responses.
+- Is reusable across multiple services or AI calls.
+- Does not depend deeply on one specific business workflow.
+- Can be described as a request, response, or stream processing step.
+- Has clear configuration and can be tested independently.
 
-Ví dụ: thêm correlation metadata, đo thời gian, chuẩn hóa một phần prompt, truy xuất context dùng chung, kiểm tra nội dung AI hoặc quản lý session context.
+Examples: adding correlation metadata, measuring timing, normalizing part of a prompt, retrieving shared context, validating AI content, or managing session context.
 
-Nếu logic cần biết “đơn hàng nào được hoàn tiền”, “khách hàng nào đủ điều kiện”, “hạn mức nào còn lại” hoặc “có cần ghi một giao dịch hay không”, đó là logic nghiệp vụ. Đặt nó trong service/domain layer và để Advisor chỉ cung cấp context hoặc guardrail hỗ trợ.
+If the logic needs to know "which order qualifies for a refund", "which customer is eligible", "what quota remains", or "whether to record a transaction", that is business logic. Put it in the service/domain layer and let Advisors provide supporting context or guardrails only.
 
-### 12. Khi nào không nên đưa logic vào Advisor?
+### 12. When Should Logic NOT Live in an Advisor?
 
-Tránh dùng Advisor làm nơi chứa:
+Avoid using an Advisor to hold:
 
-- Quy tắc nghiệp vụ quyết định trạng thái entity hoặc quyền lợi khách hàng.
-- Quy trình transaction nhiều bước hoặc cập nhật nhiều aggregate.
-- Authorization duy nhất cho repository, object storage hoặc API bên ngoài.
-- Logic điều phối workflow không gắn với một lần gọi `ChatClient`.
-- Logic controller như HTTP status, request binding hoặc response DTO.
-- Trạng thái mutable dùng chung giữa nhiều request trong một singleton advisor.
+- Business rules determining entity state or customer entitlements.
+- Multi-step transactional workflows or updates across multiple aggregates.
+- Primary authorization for repositories, object storage, or external APIs.
+- Workflow orchestration logic not tied to a single `ChatClient` invocation.
+- Controller concerns such as HTTP status codes, request binding, or response DTOs.
+- Shared mutable state across concurrent requests in a singleton advisor.
 
-Một Advisor có thể gọi component khác để thực hiện một concern, nhưng nếu nó điều phối nhiều repository, transaction và domain event, nó đã trở thành service nghiệp vụ bị đặt sai tầng. Khi đó hãy chuyển quy trình về service và giữ advisor tập trung vào request/response AI.
+An Advisor can call another component to handle a single concern, but if it orchestrates multiple repositories, transactions, and domain events, it has become a business service placed in the wrong layer. Move that workflow to a service and keep the advisor focused on AI requests/responses.
 
-### 13. Advisor chỉ bao quanh ChatClient
+### 13. Advisors Only Wrap ChatClient
 
-Advisor chain được thực thi cho lời gọi `ChatClient`. Nếu code gọi trực tiếp `ChatModel.call(prompt)` hoặc gọi API provider bằng SDK riêng, advisor đã đăng ký trên `ChatClient` không tự chạy. Vì vậy:
+The advisor chain executes for `ChatClient` calls. If code calls `ChatModel.call(prompt)` directly or calls a provider API via a separate SDK, advisors registered on `ChatClient` do not run automatically. Therefore:
 
-- Dùng `ChatClient` khi muốn tận dụng Advisor chain và các tính năng cấp client.
-- Nếu service dùng `ChatModel` trực tiếp, gọi riêng các component cần thiết hoặc tạo abstraction dùng chung phù hợp.
-- Không giả định mọi request đến provider đều được guardrail, logging hoặc retrieval advisor xử lý.
-- Kiểm tra tất cả đường gọi model khi đánh giá bảo mật và observability.
+- Use `ChatClient` when you want to leverage the advisor chain and client-level features.
+- If a service uses `ChatModel` directly, invoke the required components explicitly or create an appropriate shared abstraction.
+- Do not assume every request to a provider goes through guardrail, logging, or retrieval advisors.
+- Audit all model invocation paths when evaluating security and observability.
 
-Đây là điểm quan trọng khi ứng dụng có cả `ChatClient`, `ChatModel` được inject trực tiếp và các integration gọi provider bên ngoài.
+This is critical when an application mixes `ChatClient`, directly injected `ChatModel`, and integrations calling external providers.
 
-### 14. Advisor cho call và streaming
+### 14. Advisors for Call and Streaming
 
-Spring AI tách interface theo hai kiểu thực thi:
+Spring AI separates interfaces by execution style:
 
-| Interface | Phương thức | Dùng cho |
+| Interface | Method | Used For |
 | --- | --- | --- |
-| `CallAdvisor` | `adviseCall(ChatClientRequest, CallAdvisorChain)` | `.call()` với response hoàn chỉnh |
-| `StreamAdvisor` | `adviseStream(ChatClientRequest, StreamAdvisorChain)` | `.stream()` với `Flux<ChatClientResponse>` |
+| `CallAdvisor` | `adviseCall(ChatClientRequest, CallAdvisorChain)` | `.call()` with a complete response |
+| `StreamAdvisor` | `adviseStream(ChatClientRequest, StreamAdvisorChain)` | `.stream()` with `Flux<ChatClientResponse>` |
 
-Nếu advisor chỉ quan sát hoặc biến đổi response hoàn chỉnh, triển khai call advisor là đủ cho các request đồng bộ. Nếu client hỗ trợ streaming, hãy triển khai stream advisor tương ứng. Với stream, không gom toàn bộ response về bộ nhớ chỉ để xử lý một thao tác có thể thực hiện theo từng phần; nếu cần tổng hợp để ghi log cuối stream, dùng utility phù hợp và chú ý dữ liệu nhạy cảm.
+If an advisor only observes or transforms a complete response, implementing a call advisor is sufficient for synchronous requests. If the client supports streaming, implement the corresponding stream advisor. For streaming, do not buffer the entire response into memory just to perform an operation that can run incrementally; if aggregation is needed for end-of-stream logging, use an appropriate utility and watch out for sensitive data.
 
-Một số advisor có thể cần giữ state giữa request và response. Dùng advisor context được truyền trong request/response chain cho trạng thái theo lần gọi; không dùng field mutable trong singleton để lưu prompt hoặc user ID của request hiện tại.
+Some advisors need to retain state between request and response. Use the advisor context passed along the request/response chain for per-call state; never use mutable fields in a singleton to store the prompt or user ID of the current request.
 
-### 15. Xử lý lỗi đúng tầng
+### 15. Handling Errors at the Right Layer
 
-Phân loại lỗi theo nơi chịu trách nhiệm:
+Classify errors by responsibility:
 
-| Loại lỗi | Nơi xử lý chính | Ví dụ |
+| Error Type | Primary Handling Layer | Example |
 | --- | --- | --- |
-| Input không hợp lệ | Controller / validation layer | Thiếu order ID hoặc câu hỏi rỗng |
-| Không có quyền | Security / business service | Người dùng đọc đơn hàng của tenant khác |
-| Quy tắc domain vi phạm | Domain/application service | Đơn hàng đã hủy nên không thể yêu cầu thay đổi địa chỉ |
-| Lỗi kỹ thuật quanh model call | Advisor hoặc AI gateway | Ghi metrics, thêm context, chuyển đổi lỗi provider theo chính sách |
-| Model từ chối hoặc output sai schema | Guardrail/validation advisor và service | Phản hồi bị lọc hoặc DTO không đạt schema |
-| Không thể hoàn tất use-case | Application service / controller | Trả lỗi nghiệp vụ hoặc trạng thái xử lý phù hợp |
+| Invalid input | Controller / validation layer | Missing order ID or blank question |
+| Unauthorized | Security / business service | User reads an order belonging to another tenant |
+| Domain rule violation | Domain/application service | Order is already canceled so address change cannot be requested |
+| Technical error around model call | Advisor or AI gateway | Record metrics, attach context, translate provider errors per policy |
+| Model refusal or invalid output schema | Guardrail/validation advisor and service | Filtered response or DTO failing schema validation |
+| Unable to complete use case | Application service / controller | Return appropriate business error or processing status |
 
-Advisor có thể chặn request và tạo response từ chối. Nếu nó làm vậy, cần dùng cấu trúc refusal phù hợp để `ChatClient` và các advisor khác nhận diện đây là từ chối, không nhầm thành câu trả lời bình thường. Service vẫn phải quyết định cách chuyển trạng thái này thành kết quả use-case.
+An advisor can block a request and build a refusal response. When it does, it must use the proper refusal structure so `ChatClient` and other advisors recognize it as a refusal rather than mistaking it for a normal answer. The service still decides how to translate that state into a use-case outcome.
 
-Không retry vô hạn trong advisor. Retry có thể lặp lại tool call, phát sinh chi phí hoặc nhân đôi tác động nếu downstream có side effect. Chỉ retry lỗi tạm thời, giới hạn số lần và bảo đảm tính idempotent khi cần.
+Never retry indefinitely inside an advisor. Retries can repeat tool calls, incur costs, or double side effects if downstream actions are non-idempotent. Only retry transient errors, cap retry attempts, and ensure idempotency when required.
 
-### 16. Kiểm thử Advisor và service riêng biệt
+### 16. Testing Advisors and Services Separately
 
-Kiểm thử hai thành phần theo hợp đồng riêng của chúng:
+Test both components against their respective contracts:
 
-| Test | Nội dung nên xác minh |
+| Test | What to Verify |
 | --- | --- |
-| Advisor unit test | Request được xử lý đúng, chain được gọi đúng số lần, response/error được xử lý, order đúng |
-| Stream advisor test | Chunk được chuyển tiếp đúng thứ tự, lỗi và cancellation được xử lý |
-| Advisor chain integration test | Các advisor chạy theo order, context và parameter đến đúng advisor |
-| Service unit test | Authorization, domain rule, dữ liệu truyền vào ChatClient và cách xử lý output |
-| Service integration test | Repository, transaction boundary và kết quả use-case |
-| End-to-end test | Request thật đi qua controller, service, advisor chain và provider test/stub |
+| Advisor unit test | Request is processed properly, chain is called the expected number of times, response/errors are handled, order is correct |
+| Stream advisor test | Chunks are forwarded in order, errors and cancellations are handled |
+| Advisor chain integration test | Advisors run in order, context and parameters reach the right advisor |
+| Service unit test | Authorization, domain rules, data passed to ChatClient, and output handling |
+| Service integration test | Repositories, transaction boundaries, and use-case outcomes |
+| End-to-end test | Real request flowing through controller, service, advisor chain, and test/stub provider |
 
-Với service, nên kiểm tra rằng không có lời gọi model nếu authorization thất bại hoặc dữ liệu đầu vào không đạt điều kiện. Với advisor, kiểm tra cả trường hợp chain thành công, phát exception và trả response từ chối. Có thể mock `CallAdvisorChain` để xác minh advisor gọi `nextCall(...)` đúng một lần đối với advisor đo thời gian đơn giản.
+For services, verify that no model call occurs if authorization fails or input validation does not pass. For advisors, test chain success, exception propagation, and refusal responses. You can mock `CallAdvisorChain` to verify that a simple timing advisor invokes `nextCall(...)` exactly once.
 
-Không nên dùng một test tích hợp provider thật để kiểm tra mọi quy tắc domain. Tách test deterministic của service khỏi test có đầu ra LLM không tất định; ở integration test AI, kiểm tra cấu trúc, trạng thái, metadata và tiêu chí chấp nhận thay vì so sánh nguyên văn toàn bộ câu trả lời.
+Do not use a single live-provider integration test to verify every domain rule. Separate deterministic service tests from tests involving non-deterministic LLM outputs; in AI integration tests, assert structure, status, metadata, and acceptance criteria rather than exact full-text string equality.
 
-### 17. Các lỗi thiết kế thường gặp
+### 17. Common Design Mistakes
 
-| Thiết kế chưa phù hợp | Hệ quả | Cách điều chỉnh |
+| Poor Design | Consequence | How to Fix |
 | --- | --- | --- |
-| Đặt kiểm tra quyền đơn hàng trong Advisor | Đường gọi không qua client hoặc service khác có thể bỏ qua kiểm tra | Authorization trong service/security layer trước khi tạo prompt |
-| Đặt toàn bộ workflow vào một Advisor | Advisor khó tái sử dụng và khó kiểm thử theo use-case | Tách workflow vào application service |
-| Đưa RAG vào mọi request mặc định | Tăng latency/token và thêm dữ liệu không liên quan | Chỉ bật retrieval cho use-case cần nguồn tri thức |
-| Lưu user/session ID trong field của Advisor singleton | Request đồng thời có thể dùng nhầm context | Truyền tham số theo từng request và advisor context |
-| Chỉ triển khai `CallAdvisor` nhưng dùng streaming | Concern không chạy cho `.stream()` | Triển khai `StreamAdvisor` và kiểm thử stream |
-| Dựa vào Advisor để bảo vệ mọi lời gọi model | Gọi `ChatModel` trực tiếp có thể bỏ qua chain | Kiểm tra mọi đường gọi model và enforce quyền ở tầng ứng dụng |
-| Retry model call không giới hạn | Chi phí tăng và có thể lặp side effect | Giới hạn retry, phân loại lỗi và bảo đảm idempotency |
+| Placing order authorization checks inside an Advisor | Direct paths bypassing the client or other services may skip checks | Enforce authorization in the service/security layer before building the prompt |
+| Putting an entire workflow inside an Advisor | Advisor becomes hard to reuse and hard to test per use case | Move the workflow into an application service |
+| Enabling RAG on every request by default | Increases latency/tokens and injects irrelevant data | Enable retrieval only for use cases needing external knowledge |
+| Storing user/session ID in a singleton Advisor field | Concurrent requests can mix up contexts | Pass per-request parameters and use advisor context |
+| Implementing only `CallAdvisor` while using streaming | The concern never runs for `.stream()` | Implement `StreamAdvisor` and test streaming |
+| Relying on Advisors to guard all model calls | Direct `ChatModel` calls bypass the chain | Audit all model call paths and enforce permissions at the application layer |
+| Retrying model calls without limits | Inflates cost and risks repeating side effects | Cap retries, classify errors, and ensure idempotency |
 
-### 18. Checklist quyết định vị trí đặt logic
+### 18. Logic Placement Decision Checklist
 
-- [ ] Logic có áp dụng quanh nhiều lời gọi `ChatClient` không? Nếu có, cân nhắc Advisor.
-- [ ] Logic có biểu diễn một use-case hoặc quy tắc domain không? Đặt trong service/domain layer.
-- [ ] Logic có cần truy cập repository hoặc cập nhật trạng thái nghiệp vụ không? Service điều phối.
-- [ ] Logic có chỉ xử lý prompt, response, context hoặc stream không? Có thể là Advisor.
-- [ ] Logic bảo mật có được enforce trước khi dữ liệu đi vào prompt không?
-- [ ] Đã xác định call, stream hay cả hai?
-- [ ] Đã xác định advisor order và dữ liệu cần chia sẻ qua context chưa?
-- [ ] Đã tránh trạng thái mutable dùng chung giữa các request chưa?
-- [ ] Các đường gọi `ChatModel` trực tiếp đã được kiểm tra vì chúng không chạy qua ChatClient advisor chain?
-- [ ] Advisor và service có unit test riêng cùng integration test phù hợp không?
+- [ ] Does the logic apply across multiple `ChatClient` calls? If yes, consider an Advisor.
+- [ ] Does the logic represent a use case or domain rule? Place it in the service/domain layer.
+- [ ] Does the logic need repository access or business state updates? Let the service orchestrate it.
+- [ ] Does the logic only handle prompts, responses, context, or streams? It can be an Advisor.
+- [ ] Are security checks enforced before data enters the prompt?
+- [ ] Have call, stream, or both modes been identified?
+- [ ] Are advisor order and context-shared data clearly defined?
+- [ ] Have shared mutable fields across concurrent requests been avoided?
+- [ ] Have direct `ChatModel` call paths been audited since they bypass the ChatClient advisor chain?
+- [ ] Do advisors and services each have dedicated unit tests and appropriate integration tests?
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AI 2.1.0 — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html)
 - [Spring AI 2.1.0 — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
 - [Spring AI 2.1.0 — Session Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
 - [Spring AI 2.1.0 — Writing an Advisor](https://docs.spring.io/spring-ai/reference/api/advisors/custom.html)
 
-### Tóm tắt
+### Summary
 
-Advisor là extension point bao quanh lời gọi `ChatClient`, phù hợp với concern AI dùng chung như session context, retrieval, guardrail, logging và xử lý response. Business service điều phối use-case, kiểm tra quyền, tải dữ liệu, áp dụng domain rule và quyết định cách sử dụng kết quả model. Advisor chain có thứ tự riêng, request đi xuôi và response đi ngược; call và streaming dùng các interface tương ứng. Giữ ranh giới này giúp advisor tái sử dụng được, service vẫn thể hiện rõ quy trình nghiệp vụ và các quy tắc quan trọng không phụ thuộc vào việc một lời gọi có đi qua advisor chain hay không.
+Advisors are extension points wrapping `ChatClient` invocations, suited for shared AI concerns such as session context, retrieval, guardrails, logging, and response processing. Business services orchestrate use cases, verify permissions, load data, apply domain rules, and decide how to use model outputs. The advisor chain follows a defined order where requests flow forward and responses unwind backward; call and streaming use their respective interfaces. Preserving this boundary keeps advisors reusable, keeps business workflows explicit in services, and ensures critical rules do not depend on whether a call passed through the advisor chain.

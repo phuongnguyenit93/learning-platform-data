@@ -1,14 +1,14 @@
-# Cơ chế ánh xạ của MappingCassandraConverter
+# Mapping Mechanism of MappingCassandraConverter
 
-Khi một repository của **Spring Data Cassandra** trả về `OrderRow`, Cassandra không gửi sẵn một đối tượng Java hoàn chỉnh. Database trả kết quả CQL gồm cột và giá trị; driver giải mã dữ liệu ở mức giao thức, sau đó lớp ánh xạ của Spring Data phải xác định **cột nào tương ứng với thuộc tính nào, kiểu Java nào cần tạo và cách dựng entity**. Thành phần trung tâm của bước này là **`MappingCassandraConverter`**.
+When a **Spring Data Cassandra** repository returns `OrderRow`, Cassandra does not send a ready-made Java object. The database returns a CQL result consisting of columns and values; the driver decodes the data at the protocol level, and then Spring Data's mapping layer must determine **which column corresponds to which property, which Java type to create, and how to construct the entity**. The central component of this step is **`MappingCassandraConverter`**.
 
-Trong chương **Chuyển đổi kiểu**, chúng ta sẽ lần theo luồng đọc và ghi của `MappingCassandraConverter`, xem vai trò của metadata `@Table`, `@PrimaryKey`, `@Column`, cách ánh xạ kiểu dữ liệu thông thường, cách đăng ký **custom conversions**, và cách chẩn đoán lỗi khi entity không khớp schema. Chủ đề liên quan trực tiếp tới repository, `CassandraTemplate` và truy vấn CQL, nhưng khác với những quyết định về partition key, consistency level, paging và hiệu năng của mô hình dữ liệu phân tán.
+In the **Type Conversion** chapter, we will trace the read and write flows of `MappingCassandraConverter`, examine the role of `@Table`, `@PrimaryKey`, and `@Column` metadata, see how standard data types are mapped, how to register **custom conversions**, and how to diagnose errors when an entity does not match the schema. This topic is directly related to repositories, `CassandraTemplate`, and CQL queries, yet distinct from decisions about partition keys, consistency levels, paging, and performance of the distributed data model.
 
-> **Mục tiêu:** Sau bài này, bạn có thể giải thích vì sao một hàng CQL trở thành một entity Java, vì sao một value object cần converter tùy chỉnh, và làm thế nào để kiểm chứng cả hai chiều chuyển đổi trên schema Cassandra thật.
+> **Goal:** After this lesson, you can explain why a CQL row becomes a Java entity, why a value object needs a custom converter, and how to verify both conversion directions against a real Cassandra schema.
 
-## 1. MappingCassandraConverter giải quyết bài toán gì?
+## 1. What problem does MappingCassandraConverter solve?
 
-Giả sử ứng dụng đọc một hàng:
+Suppose the application reads a row:
 
 ```text
 tenant_id     : uuid       = 11111111-1111-1111-1111-111111111111
@@ -19,7 +19,7 @@ created_at    : timestamp  = 2026-11-25T03:00:00Z
 tags          : set<text>  = {"mobile", "priority"}
 ```
 
-Ứng dụng lại muốn nhận:
+Meanwhile, the application wants to receive:
 
 ```java
 OrderRow order = repository.findById(orderKey).orElseThrow();
@@ -29,106 +29,106 @@ BigDecimal amount = order.getTotalAmount();
 Instant createdAt = order.getCreatedAt();
 ```
 
-Có nhiều việc phải làm hơn thao tác đọc một chuỗi từ CQL:
+There is much more work involved than just reading a string from CQL:
 
-1. Tìm định nghĩa entity `OrderRow` được Spring Data quản lý.
-2. Ghép tên cột `state_code` với thuộc tính Java `state`, `total_amount` với `totalAmount`.
-3. Tạo một đối tượng `OrderKey` từ hai cột khóa `tenant_id` và `order_id`.
-4. Chuyển các giá trị cơ bản như `decimal` thành `BigDecimal` và `timestamp` thành kiểu thời gian Java phù hợp.
-5. Chuyển mã `"PAID"` thành value object `OrderState` nếu ứng dụng đã khai báo custom converter.
-6. Chọn constructor hoặc cơ chế property population để tạo entity.
-7. Trả entity cho repository hoặc lớp service.
+1. Locate the `OrderRow` entity definition managed by Spring Data.
+2. Match the column name `state_code` to the Java property `state`, and `total_amount` to `totalAmount`.
+3. Create an `OrderKey` object from the two key columns `tenant_id` and `order_id`.
+4. Convert basic values such as `decimal` to `BigDecimal` and `timestamp` to the appropriate Java temporal type.
+5. Convert the code `"PAID"` into the `OrderState` value object if the application has declared a custom converter.
+6. Select a constructor or property population mechanism to instantiate the entity.
+7. Return the entity to the repository or service layer.
 
-**`MappingCassandraConverter` là phần ánh xạ object–column ở cấp Spring Data**. Nó không quyết định Cassandra lưu partition trên node nào, không cấp thêm replica, không biến một truy vấn thiếu partition key thành truy vấn hiệu quả, cũng không làm mọi phép `ORDER BY` trở nên hợp lệ.
+**`MappingCassandraConverter` handles object–column mapping at the Spring Data level**. It does not decide which node Cassandra stores a partition on, does not add replicas, does not turn a query missing a partition key into an efficient query, and does not make every `ORDER BY` valid.
 
-### So sánh ba tầng dễ bị nhầm
+### Comparing three easily confused layers
 
-| Tầng | Xử lý chính | Ví dụ |
+| Layer | Primary responsibility | Examples |
 | --- | --- | --- |
-| **Apache Cassandra / CQL schema** | Cột, kiểu dữ liệu CQL, primary key, partition/clustering, replication | `state_code text`, `total_amount decimal` |
-| **DataStax/Apache Cassandra Java Driver** | Kết nối, prepared statements, request routing, codec CQL ↔ giá trị driver/Java | Giá trị cột `timestamp` được đọc qua API driver; `Row`, `UdtValue` |
-| **Spring Data MappingCassandraConverter** | Mapping metadata, entity instantiation, thuộc tính và custom conversions | `state_code` → `OrderState`; `tenant_id` + `order_id` → `OrderKey` |
+| **Apache Cassandra / CQL schema** | Columns, CQL data types, primary key, partition/clustering, replication | `state_code text`, `total_amount decimal` |
+| **DataStax/Apache Cassandra Java Driver** | Connections, prepared statements, request routing, CQL ↔ driver/Java value codecs | `timestamp` column value read via driver API; `Row`, `UdtValue` |
+| **Spring Data MappingCassandraConverter** | Mapping metadata, entity instantiation, properties, and custom conversions | `state_code` → `OrderState`; `tenant_id` + `order_id` → `OrderKey` |
 
-Trong tài liệu và mã nguồn, từ **converter** có thể dùng cho cả driver codec lẫn Spring Data converter. Chúng chạy ở **các tầng khác nhau**: thêm một `Converter` của Spring Data không đồng nghĩa cài một codec mới cho mọi câu lệnh `CqlSession.execute(...)`.
+In documentation and source code, the term **converter** can be used for both driver codecs and Spring Data converters. They operate at **different layers**: adding a Spring Data `Converter` does not mean installing a new codec for every `CqlSession.execute(...)` statement.
 
-## 2. Kiến trúc luồng đọc và luồng ghi
+## 2. Read and write flow architecture
 
 ```mermaid
 flowchart TB
-    subgraph Read["Chiều đọc từ Cassandra"]
+    subgraph Read["Read path from Cassandra"]
         C1["CQL response"]
-        D1["Java Driver: Row / giá trị qua codec"]
+        D1["Java Driver: Row / values via codec"]
         M1["MappingCassandraConverter"]
-        E1["Entity Java"]
+        E1["Java Entity"]
         C1 --> D1 --> M1 --> E1
     end
-    subgraph Write["Chiều ghi xuống Cassandra"]
-        E2["Entity Java"]
+    subgraph Write["Write path to Cassandra"]
+        E2["Java Entity"]
         M2["MappingCassandraConverter"]
         D2["Spring Data operations + Driver binding / codec"]
-        C2["CQL request tới Cassandra"]
+        C2["CQL request to Cassandra"]
         E2 --> M2 --> D2 --> C2
     end
 ```
 
-Sơ đồ là mô hình khái niệm. Tên lớp trung gian và cách chuẩn bị statement có thể khác theo phương thức repository/template và phiên bản Spring Data Cassandra. Nhưng hai ranh giới cần nhớ là ổn định:
+This diagram is a conceptual model. Intermediate class names and how statements are prepared may vary depending on the repository/template method and the Spring Data Cassandra version. However, two boundaries remain constant:
 
-- **Đọc:** metadata + giá trị từ driver → entity.
-- **Ghi:** entity + metadata → các giá trị/cột dùng để tạo/bind statement.
+- **Read:** metadata + values from the driver → entity.
+- **Write:** entity + metadata → values/columns used to build/bind the statement.
 
-### Đọc một hàng thành entity
+### Reading a row into an entity
 
-Ở mức khái niệm:
+At a conceptual level:
 
 ```text
 CqlSession / ResultSet / Row
-    -> xác định CassandraPersistentEntity và CassandraPersistentProperty
-    -> tra tên cột qua @Table, @Column, @PrimaryKeyColumn, naming strategy
-    -> lấy giá trị qua driver và chuyển sang kiểu đích
-    -> áp dụng @ReadingConverter nếu phù hợp
-    -> tạo entity qua persistence constructor
-    -> điền những property còn lại theo metadata
-    -> trả về object
+    -> resolve CassandraPersistentEntity and CassandraPersistentProperty
+    -> look up column names via @Table, @Column, @PrimaryKeyColumn, naming strategy
+    -> retrieve value via driver and convert to target type
+    -> apply @ReadingConverter if applicable
+    -> instantiate entity via persistence constructor
+    -> populate remaining properties according to metadata
+    -> return object
 ```
 
-Với entity bất biến, các thuộc tính `final` nên có mặt trong persistence constructor. Nếu constructor yêu cầu trường mà truy vấn không trả về hoặc metadata không tìm được tên tham số, quá trình materialization có thể thất bại.
+For immutable entities, `final` properties should be present in the persistence constructor. If the constructor requires a field that the query does not return or whose parameter name cannot be resolved by metadata, materialization may fail.
 
-### Ghi entity thành statement
+### Writing an entity to a statement
 
-Ở chiều ngược lại:
+In the reverse direction:
 
 ```text
-Entity Java
-    -> đọc metadata persistent properties và các giá trị object
-    -> áp dụng @WritingConverter phù hợp
-    -> xác định cột CQL và kiểu biểu diễn khi ghi
-    -> Spring Data Cassandra tạo/điền statement cho thao tác insert/update
-    -> Driver codec mã hóa tham số
-    -> Cassandra xử lý câu lệnh CQL
+Java Entity
+    -> read persistent properties metadata and object values
+    -> apply matching @WritingConverter
+    -> determine CQL columns and write representation types
+    -> Spring Data Cassandra builds/populates statement for insert/update operation
+    -> Driver codec encodes parameters
+    -> Cassandra processes the CQL statement
 ```
 
-Converter **không tự cấp consistency level** và không đảm bảo optimistic locking. Ghi vào Cassandra còn phụ thuộc primary key, request options, replica và cách ứng dụng xử lý đồng thời.
+A converter **does not automatically provide a consistency level** and does not guarantee optimistic locking. Writing to Cassandra also depends on primary keys, request options, replicas, and how the application handles concurrency.
 
-## 3. Những thành phần tham gia mapping
+## 3. Components involved in mapping
 
-| Thành phần | Công việc | Điều cần kiểm tra khi lỗi |
+| Component | Role | What to check on error |
 | --- | --- | --- |
-| `MappingCassandraConverter` | Triển khai chuyển đổi giữa đối tượng và dạng dữ liệu Cassandra mà Spring Data sử dụng | Có thực sự đi qua Spring Data converter không? |
-| `CassandraMappingContext` | Giữ metadata của các kiểu persistent được quản lý | Entity có được scan/nhận diện không? |
-| `CassandraPersistentEntity` | Mô tả entity, table, primary key và đặc tính mapping | `@Table`, constructor, ID |
-| `CassandraPersistentProperty` | Mô tả property và cột tương ứng | `@Column`, `@PrimaryKeyColumn`, kiểu đích |
-| `CassandraCustomConversions` | Chứa/đăng ký các converter tùy chỉnh bên cạnh cơ chế mặc định | Converter có đúng chiều, đúng source/target type? |
-| `@ReadingConverter` | Đánh dấu chuyển đổi dùng khi đọc giá trị vào model | Có được chọn cho kiểu nguồn từ driver? |
-| `@WritingConverter` | Đánh dấu chuyển đổi dùng khi ghi model ra kiểu lưu trữ | Target có phải loại CQL/driver hỗ trợ? |
-| **Driver codec registry** | Giải mã/mã hóa giá trị CQL ở tầng driver | Driver có codec cho kiểu CQL và Java tương ứng? |
+| `MappingCassandraConverter` | Implements conversion between objects and the Cassandra data representation used by Spring Data | Does execution actually go through the Spring Data converter? |
+| `CassandraMappingContext` | Holds metadata for managed persistent types | Is the entity scanned/recognized? |
+| `CassandraPersistentEntity` | Describes the entity, table, primary key, and mapping characteristics | `@Table`, constructor, ID |
+| `CassandraPersistentProperty` | Describes a property and its corresponding column | `@Column`, `@PrimaryKeyColumn`, target type |
+| `CassandraCustomConversions` | Holds/registers custom converters alongside default mechanisms | Does the converter have the right direction and source/target types? |
+| `@ReadingConverter` | Marks a conversion used when reading values into the model | Is it selected for the source type returned by the driver? |
+| `@WritingConverter` | Marks a conversion used when writing the model to a storage type | Is the target a type supported by CQL/driver? |
+| **Driver codec registry** | Decodes/encodes CQL values at the driver layer | Does the driver have a codec for the corresponding CQL and Java types? |
 
-Trong Spring Data Cassandra, `CassandraMappingContext` và `MappingCassandraConverter` phối hợp để xử lý metadata. Chỉ khai báo một class Java cùng tên bảng không có nghĩa framework sẽ tự ánh xạ nếu entity nằm ngoài phạm vi scanning hoặc cấu hình mapping không nhất quán.
+In Spring Data Cassandra, `CassandraMappingContext` and `MappingCassandraConverter` work together to process metadata. Simply declaring a Java class with the same name as a table does not mean the framework will automatically map it if the entity is outside the scanning scope or the mapping configuration is inconsistent.
 
-Các tên API được trình bày theo hệ Spring Data Cassandra hiện đại. Với phiên bản cũ, chữ ký constructor/configuration và khả năng mapping có thể khác; luôn đối chiếu tài liệu của phiên bản ứng dụng đang dùng.
+The API names shown follow modern Spring Data Cassandra conventions. In older versions, constructor/configuration signatures and mapping capabilities may differ; always consult the documentation for the version your application uses.
 
-## 4. Bảng CQL mẫu để theo dõi chuyển đổi
+## 4. Sample CQL table to trace conversions
 
-Ta dùng một read model đơn giản, tìm đơn hàng bằng tenant và order ID. Keyspace `orders_ks` được giả định đã tạo bằng migration trước đó:
+We use a simple read model that looks up orders by tenant and order ID. The `orders_ks` keyspace is assumed to have been created by a previous migration:
 
 ```sql
 CREATE TABLE IF NOT EXISTS orders_ks.orders_by_id (
@@ -142,15 +142,15 @@ CREATE TABLE IF NOT EXISTS orders_ks.orders_by_id (
 );
 ```
 
-Lưu ý:
+Notes:
 
-- `(tenant_id, order_id)` là **composite partition key**: mỗi cặp định danh tương ứng với một partition logic chứa một hàng ở bảng này.
-- Không có clustering column; không phải mọi bảng đều cần clustering key.
-- `state_code` lưu mã trạng thái nghiệp vụ dưới dạng CQL `text`.
-- `total_amount` là `decimal`; `created_at` là `timestamp`; `tags` là `set<text>`.
-- Cassandra schema quyết định cách lưu; Java mapping quyết định cách biểu diễn thành object.
+- `(tenant_id, order_id)` is a **composite partition key**: each pair of identifiers corresponds to a logical partition containing one row in this table.
+- There are no clustering columns; not every table needs a clustering key.
+- `state_code` stores the business status code as CQL `text`.
+- `total_amount` is `decimal`; `created_at` is `timestamp`; `tags` is `set<text>`.
+- The Cassandra schema determines how data is stored; Java mapping determines how it is represented as an object.
 
-Một truy vấn đại diện:
+A representative query:
 
 ```sql
 SELECT tenant_id, order_id, state_code, total_amount, created_at, tags
@@ -159,11 +159,11 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND order_id = 22222222-2222-2222-2222-222222222222;
 ```
 
-Truy vấn này có **đầy đủ partition key**. Nó phù hợp với yêu cầu tìm một đơn cụ thể và giúp phân biệt lỗi chuyển đổi kiểu với lỗi truy cập bảng. Đừng chẩn đoán converter bằng cách thay câu truy vấn thành quét toàn bảng hoặc thêm `ALLOW FILTERING`.
+This query includes the **full partition key**. It fits the requirement of looking up a specific order and helps distinguish type conversion errors from table access errors. Do not diagnose a converter by changing the query into a full table scan or adding `ALLOW FILTERING`.
 
-## 5. Ánh xạ metadata bằng @Table, @PrimaryKey và @Column
+## 5. Mapping metadata with @Table, @PrimaryKey, and @Column
 
-Ví dụ một khóa composite bất biến:
+Example of an immutable composite key:
 
 ```java
 import java.io.Serializable;
@@ -221,9 +221,9 @@ public final class OrderKey implements Serializable {
 }
 ```
 
-Hai trường `tenantId` và `orderId` đều được đánh dấu `PARTITIONED`. Khi entity được materialize, hai cột CQL của partition key được gom thành property khóa kiểu `OrderKey`.
+Both `tenantId` and `orderId` are marked as `PARTITIONED`. When the entity is materialized, the two CQL partition key columns are grouped into the `OrderKey` key property.
 
-Ví dụ entity:
+Example entity:
 
 ```java
 import java.math.BigDecimal;
@@ -277,51 +277,51 @@ public final class OrderRow {
 }
 ```
 
-Property `state` có kiểu nghiệp vụ `OrderState`, trong khi cột CQL `state_code` có kiểu `text`. Đây là chỗ cần **custom converter** ở phần tiếp theo.
+The `state` property has the domain type `OrderState`, while the CQL column `state_code` has type `text`. This is where a **custom converter** is needed in the next section.
 
-Mẫu dùng `@PersistenceCreator` minh họa việc framework bind property vào constructor. **Tên tham số Java** như `totalAmount` phải khớp persistent property Java; `@Column("total_amount")` dùng để ghép property với **tên cột CQL**. Khi dùng Java compiler, hãy bảo đảm metadata tên tham số (chẳng hạn `-parameters`) có thể được Spring Data tìm thấy. Các trường `final` nên được khởi tạo trong constructor thay vì trông chờ gán về sau.
+The `@PersistenceCreator` pattern illustrates how the framework binds properties to a constructor. The **Java parameter name** such as `totalAmount` must match the Java persistent property; `@Column("total_amount")` is used to map the property to the **CQL column name**. When using the Java compiler, ensure that parameter name metadata (such as `-parameters`) is discoverable by Spring Data. `final` fields should be initialized in the constructor rather than expecting assignment afterward.
 
-**Về dữ liệu null:** ví dụ chọn `state` và `key` là bắt buộc ở cấp Java, nhưng Cassandra không tự áp đặt quy tắc non-null tương đương trên mọi regular column. Nếu dữ liệu lịch sử thiếu `state_code`, constructor có thể từ chối materialization. Chính sách nullable cần dựa vào miền nghiệp vụ và cách migration dữ liệu.
+**Regarding null data:** the example chooses `state` and `key` as required at the Java level, but Cassandra does not automatically enforce an equivalent non-null rule on regular columns. If historical data is missing `state_code`, the constructor may reject materialization. Nullability policies must be based on the business domain and data migration approach.
 
-## 6. Chuyển đổi kiểu cơ bản: những gì thường không cần custom converter
+## 6. Basic type conversions: what usually does not need a custom converter
 
-Các kiểu CQL thông dụng đã có cơ chế hỗ trợ qua driver và Spring Data:
+Common CQL types already have support mechanisms through the driver and Spring Data:
 
-| CQL | Kiểu Java thường gặp | Chú ý |
+| CQL | Common Java type | Notes |
 | --- | --- | --- |
-| `uuid` | `UUID` | Phân biệt với các yêu cầu đặc biệt của `timeuuid` |
-| `text` / `varchar` | `String` | Phải tự quy định mã trạng thái nếu muốn domain type |
-| `int` | `Integer` / `int` | Dùng wrapper khi có thể thiếu/null |
-| `bigint` | `Long` / `long` | Kiểm tra phạm vi số |
-| `boolean` | `Boolean` / `boolean` | Wrapper phù hợp với trạng thái chưa có giá trị |
-| `decimal` | `BigDecimal` | Hữu ích cho số thập phân cần độ chính xác |
-| `double` | `Double` / `double` | Là floating point, không lý tưởng cho tiền |
-| `timestamp` | `Instant` hoặc kiểu thời gian được converter hỗ trợ | Tránh nhầm với múi giờ hiển thị |
-| `date` | `LocalDate` hoặc kiểu được phiên bản hỗ trợ | Chỉ chứa ngày, không phải thời điểm tuyệt đối |
-| `blob` | `ByteBuffer` hoặc cách biểu diễn được codec hỗ trợ | Cẩn thận với vị trí/khả năng sửa `ByteBuffer` |
-| `list<text>` | `List<String>` | Thứ tự list có nghĩa; xem semantics cập nhật collection |
-| `set<text>` | `Set<String>` | Không dựa vào thứ tự lặp của `Set` |
-| `map<text, int>` | `Map<String, Integer>` | Converter nested types cần xác minh theo phiên bản |
+| `uuid` | `UUID` | Distinguish from the special requirements of `timeuuid` |
+| `text` / `varchar` | `String` | Must define status codes explicitly if a domain type is desired |
+| `int` | `Integer` / `int` | Use the wrapper when values may be missing/null |
+| `bigint` | `Long` / `long` | Check numeric range |
+| `boolean` | `Boolean` / `boolean` | Wrapper is suitable when a value is not yet set |
+| `decimal` | `BigDecimal` | Useful for decimal numbers requiring precision |
+| `double` | `Double` / `double` | Floating point; not ideal for currency |
+| `timestamp` | `Instant` or a converter-supported temporal type | Avoid confusion with display timezones |
+| `date` | `LocalDate` or a version-supported type | Contains only a date, not an absolute point in time |
+| `blob` | `ByteBuffer` or a codec-supported representation | Be careful with `ByteBuffer` position and mutability |
+| `list<text>` | `List<String>` | List order is significant; understand collection update semantics |
+| `set<text>` | `Set<String>` | Do not rely on `Set` iteration order |
+| `map<text, int>` | `Map<String, Integer>` | Converters for nested types must be verified per version |
 
-Đây là **bảng định hướng**, không phải khẳng định mọi cặp kiểu Java đều được hỗ trợ bởi mọi phiên bản driver. Một số kiểu như `timeuuid`, tuple, UDT, duration, vector hoặc custom scalar cần kiểm tra thêm codec và mapping của hệ phiên bản triển khai.
+This is a **reference guide**, not a guarantee that every Java type pair is supported by every driver version. Certain types such as `timeuuid`, tuples, UDTs, durations, vectors, or custom scalars require checking the codecs and mappings of your deployed version stack.
 
-Ví dụ `decimal` → `BigDecimal` thường nên **giữ độ chính xác**. Không chuyển tiền tệ từ `BigDecimal` sang `double` chỉ vì code Java ngắn hơn. Với `timestamp`, dùng `Instant` thể hiện một thời điểm; nếu UI cần múi giờ Hà Nội/Hồ Chí Minh, thực hiện chuyển đổi hiển thị ở biên ứng dụng bằng `ZoneId` phù hợp.
+For example, `decimal` → `BigDecimal` should generally **preserve precision**. Do not convert currency from `BigDecimal` to `double` just to make Java code shorter. For `timestamp`, use `Instant` to represent a point in time; if the UI needs the Hanoi/Ho Chi Minh City timezone, perform display conversion at the application boundary using an appropriate `ZoneId`.
 
-### Chuyển kiểu không thay đổi mô hình truy vấn
+### Type conversion does not change the query model
 
-Ví dụ một cột `total_amount decimal` đã ánh xạ được `BigDecimal` không có nghĩa bảng `orders_by_id` hỗ trợ:
+For example, just because a `total_amount decimal` column maps to `BigDecimal` does not mean the `orders_by_id` table supports:
 
 ```sql
--- Không phù hợp với thiết kế partition key ở ví dụ:
+-- Not suitable for the partition key design in this example:
 SELECT * FROM orders_ks.orders_by_id
 WHERE total_amount > 100000;
 ```
 
-Converter chỉ quyết định biểu diễn `decimal` thành `BigDecimal` sau khi hàng được lấy. Cassandra vẫn cần read model, index thích hợp hoặc công cụ truy vấn khác nếu nghiệp vụ thật sự cần lọc theo tổng tiền. Tương tự, converter không tự sắp xếp xuyên partition và không giải quyết paging.
+The converter only determines how `decimal` is represented as `BigDecimal` after the row is retrieved. Cassandra still requires an appropriate read model, index, or another query engine if the business genuinely needs to filter by total amount. Likewise, converters do not sort across partitions or solve paging.
 
-## 7. Tạo một value object nghiệp vụ thay cho String
+## 7. Creating a domain value object instead of String
 
-Giả sử `state_code` chỉ nhận các mã `"NEW"`, `"PAID"` và `"CANCELLED"`. Nếu Java dùng `String` ở mọi nơi, lập trình viên có thể vô tình tạo `"PADI"` mà compiler không cảnh báo. Ta định nghĩa kiểu riêng:
+Suppose `state_code` only accepts the codes `"NEW"`, `"PAID"`, and `"CANCELLED"`. If Java uses `String` everywhere, developers could accidentally construct `"PADI"` without any compiler warning. We define a dedicated type:
 
 ```java
 import java.util.Set;
@@ -345,18 +345,18 @@ public record OrderState(String code) {
 }
 ```
 
-Trong Java, đây là value object bất biến. Cassandra vẫn lưu `text`. Ta cần chỉ định:
+In Java, this is an immutable value object. Cassandra still stores `text`. We need to specify:
 
-- **Đọc:** một `String` lấy từ cột `state_code` trở thành `OrderState`.
-- **Ghi:** `OrderState` trở thành `String` để bind vào cột `text`.
+- **Read:** a `String` retrieved from the `state_code` column becomes `OrderState`.
+- **Write:** `OrderState` becomes a `String` to bind to the `text` column.
 
-Điểm hay của cách này là tách **quy tắc nghiệp vụ** khỏi định dạng lưu trữ. Nếu domain muốn một kiểu có validation, service không buộc phải truyền các chuỗi thô quanh hệ thống.
+The advantage of this approach is separating **business rules** from the storage format. If the domain wants a validated type, services are not forced to pass raw strings around the system.
 
-Tuy nhiên, value object và hai converter không làm Cassandra tự có constraint danh sách giá trị. Những ứng dụng khác ghi trực tiếp CQL vẫn có thể đưa mã khác vào cùng cột; hãy có chính sách dữ liệu và tương thích mã trạng thái qua các phiên bản service.
+However, a value object and two converters do not give Cassandra a built-in value-list constraint. Other applications writing raw CQL can still insert different codes into the same column; maintain a data policy and status-code compatibility across service versions.
 
-## 8. @ReadingConverter: từ String thành OrderState
+## 8. @ReadingConverter: from String to OrderState
 
-Tạo converter đọc:
+Create the reading converter:
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -373,22 +373,22 @@ public final class StringToOrderState
 }
 ```
 
-Converter này nhận **`String` đã được đọc từ dạng CQL text** và tạo `OrderState`. Nó không tự chạy trên mọi câu lệnh driver; nó tham gia khi Spring Data sử dụng hệ thống chuyển đổi đã đăng ký.
+This converter accepts a **`String` read from CQL text** and constructs `OrderState`. It does not run automatically on every driver statement; it participates when Spring Data uses its registered conversion system.
 
-Nếu database có mã lạ như `"UNKNOWN"`, constructor của `OrderState` sẽ ném exception. Điều đó có thể hữu ích để phát hiện dữ liệu sai, nhưng với hệ thống có nhiều phiên bản ứng dụng, cần cân nhắc **forward compatibility**: phiên bản mới có thể ghi mã mà phiên bản cũ chưa biết.
+If the database contains an unfamiliar code such as `"UNKNOWN"`, the `OrderState` constructor will throw an exception. That can be useful for catching bad data, but in a system with multiple application versions, you should consider **forward compatibility**: a newer version may write a code that an older version does not yet recognize.
 
-Các chiến lược thường dùng:
+Common strategies:
 
-1. Từ chối mã không hợp lệ khi luật nghiệp vụ bắt buộc.
-2. Dùng trạng thái “unknown” có chủ đích và log/metric nếu màn hình cần chịu được mã mới.
-3. Lập kế hoạch rollout schema/data contract sao cho consumer cũ không đọc giá trị mới ngoài khả năng.
-4. Không tự chuyển mã lạ thành `"NEW"` nếu điều đó làm sai ý nghĩa trạng thái thật.
+1. Reject invalid codes when business rules strictly require it.
+2. Use an intentional "unknown" state with logging/metrics if screens must tolerate new codes.
+3. Plan schema/data contract rollouts so older consumers do not read new values beyond their capability.
+4. Do not silently turn unknown codes into `"NEW"` if doing so distorts the true meaning of the state.
 
-`@ReadingConverter` cần đúng source/target type. Nếu driver trả một kiểu nguồn khác `String` vì cột/codec cấu hình khác, converter có thể không được chọn.
+`@ReadingConverter` requires exact source/target types. If the driver returns a source type other than `String` due to a different column or codec configuration, the converter may not be selected.
 
-## 9. @WritingConverter: từ OrderState thành String
+## 9. @WritingConverter: from OrderState to String
 
-Tạo converter ghi:
+Create the writing converter:
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -405,27 +405,27 @@ public final class OrderStateToString
 }
 ```
 
-Khi Spring Data chuẩn bị một thao tác lưu entity, nó có thể dùng converter này để đưa property `state` về giá trị `String` tương thích CQL `text`.
+When Spring Data prepares an entity save operation, it can use this converter to turn the `state` property into a `String` value compatible with CQL `text`.
 
-### Vì sao cần đánh dấu chiều converter?
+### Why mark the converter direction?
 
-Trong một số trường hợp, cả source lẫn target đều là kiểu Java mà framework chưa biết nên coi bên nào là **giá trị lưu trữ**. Đánh dấu `@ReadingConverter` và `@WritingConverter` giúp phân biệt mục đích. Điều này đặc biệt hữu ích khi source/target đều là các kiểu không rõ ràng với hệ thống default conversions.
+In some cases, both source and target are Java types and the framework does not know which side should be treated as the **stored value**. Marking `@ReadingConverter` and `@WritingConverter` disambiguates the intent. This is especially useful when neither source nor target is obvious to the default conversion system.
 
-Một cặp converter thông thường nên đáp ứng ý tưởng **round trip**:
+A standard converter pair should satisfy the **round-trip** property:
 
 \[
 \operatorname{read}(\operatorname{write}(x)) = x
 \]
 
-Nếu `OrderState("PAID")` ghi thành `"PAID"`, đọc lại nên tạo một `OrderState` tương đương. Tính tương đương ở đây có thể là `equals` của value object, không bắt buộc cùng object reference.
+If `OrderState("PAID")` is written as `"PAID"`, reading it back should produce an equivalent `OrderState`. Equivalence here can mean `equals` on the value object, not necessarily the same object reference.
 
-Đừng viết converter đọc và ghi có logic không đối xứng trừ khi đó là quy tắc nghiệp vụ được ghi rõ và kiểm thử, vì có thể làm dữ liệu thay đổi ý nghĩa sau một vòng save/read.
+Do not write reading and writing converters with asymmetric logic unless it is a documented and tested business rule, because doing so can alter the meaning of data after a save/read cycle.
 
-## 10. Đăng ký CassandraCustomConversions
+## 10. Registering CassandraCustomConversions
 
-Chỉ tạo các lớp converter trong project chưa đủ để khẳng định chúng được sử dụng. Cần đăng ký vào hệ thống custom conversions của Spring Data Cassandra.
+Merely creating converter classes in the project is not enough to ensure they are used. They must be registered with Spring Data Cassandra's custom conversions system.
 
-Ví dụ cấu hình Java minh họa theo API Spring Data Cassandra hiện đại:
+Illustrative Java configuration following modern Spring Data Cassandra APIs:
 
 ```java
 import java.util.List;
@@ -449,25 +449,25 @@ public class CassandraConversionConfig {
 }
 ```
 
-Điều cần hiểu:
+Key things to understand:
 
-- `CassandraCustomConversions` tập hợp các chuyển đổi tùy chỉnh dành cho tầng mapping.
-- Khi configuration được Spring sử dụng, Spring Data Cassandra cần nhận đúng instance custom conversions này khi tạo converter/mapping infrastructure.
-- Một ứng dụng có thể tùy chỉnh hạ tầng Cassandra theo cách riêng; nếu tự xây bean `MappingCassandraConverter` hoặc `CassandraMappingContext`, cần bảo đảm wiring custom conversions đúng.
-- Hình thức constructor/factory/adapter để cấu hình có thể khác giữa các **phiên bản Spring Data Cassandra**. Hãy kiểm tra chữ ký API, auto-configuration Spring Boot và tránh tạo nhiều bean custom conversions mâu thuẫn.
-- Chỉ đăng ký các chuyển đổi thật sự cần. Một converter quá tổng quát, ví dụ `String` → kiểu khác được dùng ở nhiều property không mong muốn, có thể gây nhầm phạm vi ánh xạ.
+- `CassandraCustomConversions` aggregates custom conversions for the mapping layer.
+- When the configuration is picked up by Spring, Spring Data Cassandra needs to receive this exact custom conversions instance when building its converter/mapping infrastructure.
+- An application may customize Cassandra infrastructure in its own way; if manually constructing a `MappingCassandraConverter` or `CassandraMappingContext` bean, ensure custom conversions are wired properly.
+- The constructor/factory/adapter signature for configuration may vary across **Spring Data Cassandra versions**. Check the API signatures, Spring Boot auto-configuration, and avoid creating multiple conflicting custom conversions beans.
+- Register only the conversions you truly need. An overly broad converter, such as `String` → another type applied to unintended properties, can cause incorrect mapping scope.
 
-**Điểm kiểm thử bắt buộc:** một bài test thực hiện `repository.save(...)` rồi `repository.findById(...)` với `OrderState`. Việc bean converter được tạo thành công chỉ là bước đầu; kết quả round trip mới xác nhận cả hai chiều đã được framework sử dụng đúng.
+**Mandatory test checkpoint:** a test that performs `repository.save(...)` followed by `repository.findById(...)` with `OrderState`. Successful creation of the converter bean is only the first step; a round-trip result confirms both directions are actually used by the framework.
 
-### Kiểm tra phạm vi áp dụng
+### Checking the scope of application
 
-Nếu `OrderState` xuất hiện ở nhiều entity, conversion có thể được tái sử dụng cho những property được Spring Data nhận diện cùng cặp kiểu. Điều này thường là mong muốn với value object thống nhất toàn hệ thống. Nếu chỉ một bảng dùng representation đặc biệt, phải cân nhắc phạm vi converter hoặc mô hình dữ liệu để tránh áp dụng logic không mong muốn.
+If `OrderState` appears in multiple entities, the conversion can be reused for properties recognized by Spring Data with the same type pair. This is usually desirable for a system-wide value object. If only one table uses a special representation, consider the converter's scope or the data model to avoid applying unintended logic.
 
-Ví dụ: bảng A lưu `OrderState` dưới `text`, bảng B lại dùng `int` làm mã. Đăng ký một converter global `OrderState` → `String` không tự cung cấp quy tắc ghi `int` cho B. Cần thống nhất representation hoặc thiết kế chuyển đổi rõ ràng theo schema thật.
+For example: table A stores `OrderState` as `text`, whereas table B uses `int` as a code. Registering a global `OrderState` → `String` converter does not automatically provide an `int` writing rule for B. You must standardize the representation or design explicit conversions matching the actual schema.
 
-## 11. Dùng repository và CassandraTemplate với converter
+## 11. Using repositories and CassandraTemplate with converters
 
-Repository minh họa:
+Illustrative repository:
 
 ```java
 import org.springframework.data.cassandra.repository.CassandraRepository;
@@ -477,7 +477,7 @@ public interface OrderRepository
 }
 ```
 
-Đọc một hàng:
+Reading a row:
 
 ```java
 OrderKey key = new OrderKey(tenantId, orderId);
@@ -488,9 +488,9 @@ OrderRow row = repository.findById(key)
 OrderState state = row.getState();
 ```
 
-Khi repository thực hiện mapping entity, dữ liệu từ cột `state_code` có thể đi qua `StringToOrderState`. Khi lưu object chứa `OrderState`, hệ thống ghi có thể dùng `OrderStateToString` để bind giá trị `text`.
+When the repository performs entity mapping, data from the `state_code` column can flow through `StringToOrderState`. When saving an object containing `OrderState`, the write path can use `OrderStateToString` to bind the `text` value.
 
-`CassandraTemplate` cũng là một API Spring Data Cassandra làm việc với entity và metadata mapping. Ví dụ đọc một entity bằng khóa:
+`CassandraTemplate` is also a Spring Data Cassandra API that works with entities and mapping metadata. Example of reading an entity by key:
 
 ```java
 import org.springframework.data.cassandra.core.CassandraTemplate;
@@ -501,11 +501,11 @@ OrderRow row = cassandraTemplate.selectOneById(
 );
 ```
 
-Với API phù hợp của phiên bản Spring Data Cassandra, template và repository thường sử dụng cùng hạ tầng converter đã cấu hình. **Việc chuyển từ repository sang `CassandraTemplate` không tự sửa lỗi thiếu bảng, sai kiểu CQL hoặc query thiếu partition key.**
+With the appropriate API of your Spring Data Cassandra version, the template and repository typically share the configured converter infrastructure. **Switching from a repository to `CassandraTemplate` will not fix missing tables, wrong CQL types, or queries missing a partition key.**
 
-### Truy vấn CQL trực tiếp qua CqlSession có khác không?
+### Are direct CQL queries via CqlSession different?
 
-Có. Nếu dùng Java Driver trực tiếp:
+Yes. If using the Java Driver directly:
 
 ```java
 import com.datastax.oss.driver.api.core.cql.Row;
@@ -521,15 +521,15 @@ String stateCode = raw == null
     : raw.getString("state_code");
 ```
 
-Đây là **driver Row**, không phải `OrderRow` qua Spring Data. Các `Converter` đã đăng ký với `CassandraCustomConversions` không nhất thiết được gọi trong lệnh `Row.getString(...)` này. Nếu cần `OrderState`, service phải tự chuyển hoặc đưa kết quả qua cơ chế mapping của Spring Data phù hợp.
+This is a **driver `Row`**, not an `OrderRow` mapped via Spring Data. `Converter` instances registered in `CassandraCustomConversions` are not automatically invoked in this `Row.getString(...)` call. If `OrderState` is needed, the service must convert it manually or pass the result through an appropriate Spring Data mapping mechanism.
 
-Do đó, trước khi nói “converter không chạy”, hãy xem đường thực thi: repository, template entity mapping, query projection hay raw driver API.
+Therefore, before claiming "the converter is not running", inspect the execution path: repository, template entity mapping, query projection, or raw driver API.
 
-## 12. @CassandraType và những trường hợp kiểu Java chưa đủ rõ
+## 12. @CassandraType and cases where the Java type is ambiguous
 
-Nhiều kiểu Java có thể tương ứng với hơn một cách biểu diễn trong CQL. Ví dụ `UUID` có thể được dùng với cột `uuid`; một số trường hợp dùng `timeuuid` có yêu cầu riêng. Với collection, cần biết kiểu phần tử/khóa/giá trị. Spring Data Cassandra cung cấp annotation như **`@CassandraType`** để khai báo thông tin kiểu Cassandra khi cần.
+Many Java types can correspond to more than one CQL representation. For example, `UUID` can be used with a `uuid` column; some use cases using `timeuuid` have distinct requirements. For collections, element/key/value types must be known. Spring Data Cassandra provides annotations such as **`@CassandraType`** to declare Cassandra type information when needed.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 import java.util.UUID;
@@ -537,32 +537,32 @@ import java.util.UUID;
 import org.springframework.data.cassandra.core.mapping.CassandraType;
 import org.springframework.data.cassandra.core.mapping.Column;
 
-// Trong một entity đã khai báo @Table:
+// Inside an entity annotated with @Table:
 @CassandraType(type = CassandraType.Name.TIMEUUID)
 @Column("event_id")
 private UUID eventId;
 ```
 
-Annotation này diễn đạt kiểu Cassandra kỳ vọng cho property. Nó **không** đổi một cột `uuid` đã có thành `timeuuid` hoặc tự biến `UUID` bất kỳ thành UUID version 1 hợp lệ. Phải thống nhất schema và giá trị được tạo ở ứng dụng.
+This annotation expresses the expected Cassandra type for the property. It **does not** alter an existing `uuid` column into `timeuuid` or turn an arbitrary `UUID` into a valid version 1 UUID. The schema and the values generated by the application must agree.
 
-Với custom converter như `OrderState` → `String`, cột `state_code text` đã có kiểu lưu trữ rõ ràng. Một số phiên bản/cấu hình có thể cần thông tin kiểu cụ thể khi sinh DDL hoặc bind value; hãy xác minh trên schema và driver thực tế thay vì mặc định annotation luôn được suy ra đúng.
+With a custom converter like `OrderState` → `String`, the `state_code text` column already has a clear storage type. Some versions/configurations may require explicit type information during DDL generation or value binding; verify against the actual schema and driver instead of assuming annotations are always inferred correctly.
 
-### Giá trị cụ thể từ Cassandra vẫn quan trọng
+### Concrete values from Cassandra still matter
 
-Hãy phân biệt:
+Distinguish between:
 
-- **Kiểu Java**: `UUID`, `String`, `BigDecimal`, `Instant`, `OrderState`.
-- **Kiểu CQL**: `uuid`, `text`, `decimal`, `timestamp`, `timeuuid`.
-- **Kiểu trung gian driver**: giá trị Java mà driver codec đang expose cho một cột cụ thể.
-- **Kiểu đích khi mapping entity**: persistent property sau khi Spring Data conversions đã chạy.
+- **Java type**: `UUID`, `String`, `BigDecimal`, `Instant`, `OrderState`.
+- **CQL type**: `uuid`, `text`, `decimal`, `timestamp`, `timeuuid`.
+- **Intermediate driver type**: the Java value exposed by the driver codec for a specific column.
+- **Target type during entity mapping**: the persistent property after Spring Data conversions run.
 
-Nếu lỗi cho biết “không có codec” hoặc “invalid type”, nguồn lỗi có thể nằm ở tầng driver binding. Nếu lỗi cho biết không thể convert property sang `OrderState`, hãy kiểm tra `CassandraCustomConversions` và mapping metadata. Hai trường hợp có thể cùng xuất hiện nhưng cần cách sửa khác nhau.
+If an error indicates "no codec found" or "invalid type", the root cause may be at the driver binding layer. If an error states that the property cannot be converted to `OrderState`, inspect `CassandraCustomConversions` and the mapping metadata. Both issues can occur together, yet require different fixes.
 
-## 13. UDT, tuple và collection đi qua converter ra sao?
+## 13. How UDTs, tuples, and collections pass through converters
 
-Dữ liệu Cassandra không chỉ có scalar. Nó có collection, user-defined type (UDT), tuple và các kiểu phức hợp khác. Những đối tượng này cần metadata chính xác và khả năng hỗ trợ của phiên bản driver/Spring Data Cassandra.
+Cassandra data is not limited to scalars. It includes collections, user-defined types (UDTs), tuples, and other composite types. These constructs require accurate metadata and support from the driver and Spring Data Cassandra versions in use.
 
-### Ví dụ user-defined type
+### User-defined type example
 
 CQL:
 
@@ -580,7 +580,7 @@ CREATE TABLE IF NOT EXISTS orders_ks.orders_shipping_by_id (
 );
 ```
 
-Java mapping minh họa:
+Illustrative Java mapping:
 
 ```java
 import org.springframework.data.cassandra.core.mapping.Column;
@@ -595,33 +595,33 @@ public class ShippingAddress {
     @Column("postal_code")
     private String postalCode;
 
-    // Constructor, getter/setter theo thiết kế entity.
+    // Constructor, getters/setters according to entity design.
 }
 ```
 
-Ứng dụng có thể dùng kiểu `ShippingAddress` làm một property của entity tương ứng, với metadata UDT phù hợp. Ở mức driver, một UDT được biểu diễn bằng cơ chế giá trị/codec như `UdtValue`; Spring Data có thể materialize kiểu Java được mapping.
+The application can use `ShippingAddress` as a property of the corresponding entity with appropriate UDT metadata. At the driver level, a UDT is represented via a value/codec mechanism such as `UdtValue`; Spring Data can materialize the mapped Java type.
 
-**Chú ý:** ví dụ chưa trình bày toàn bộ annotation và schema entity chứa `destination`. Tùy phiên bản, thông tin type, frozen UDT, nested UDT và collection-of-UDT có yêu cầu mapping khác nhau. Cần integration test CQL ↔ Java trước khi đưa vào hệ thống thực.
+**Note:** this example does not show all annotations or the entity schema containing `destination`. Depending on the version, type information, frozen UDTs, nested UDTs, and collections of UDTs have different mapping requirements. Always run CQL ↔ Java integration tests before putting them into production.
 
-### Collection
+### Collections
 
-Với `tags set<text>`, một property `Set<String>` là lựa chọn tự nhiên. Nhưng:
+For `tags set<text>`, a `Set<String>` property is a natural choice. However:
 
-- `Set` không hứa hẹn thứ tự hiển thị; nếu UI cần thứ tự, phải xác định quy tắc riêng.
-- `Map<K,V>` yêu cầu cả key và value có kiểu tương thích.
-- Collection có thể lớn, tạo chi phí đọc/ghi và tombstones nếu cập nhật liên tục.
-- Custom conversion của các **phần tử bên trong collection** không nên được suy đoán là luôn chạy giống scalar property; kiểm tra API và test trên kiểu collection/UDT cụ thể.
-- Với immutable entity, `Set.copyOf(...)` hoặc các defensive copy có thể giúp bảo vệ state Java, nhưng không thay đổi semantics collection trong Cassandra.
+- `Set` does not guarantee display order; if the UI needs ordering, define explicit rules.
+- `Map<K,V>` requires both key and value to have compatible types.
+- Collections can grow large, creating read/write overhead and tombstones if updated repeatedly.
+- Custom conversion for **elements inside collections** should not be assumed to always run identically to scalar properties; verify the API and test with your specific collection/UDT types.
+- For immutable entities, `Set.copyOf(...)` or defensive copies help protect Java state, but do not alter collection semantics in Cassandra.
 
-### Tuple
+### Tuples
 
-Tuple CQL là dạng có vị trí phần tử. Driver có cơ chế `TupleValue` và codec tương ứng. Nếu dùng tuple trong entity, cần metadata và conversion hỗ trợ cho kiểu tuple thực tế. Không tự coi nó là một Java record mà Spring Data sẽ tự suy ra trong mọi phiên bản.
+A CQL tuple is positional. The driver has a `TupleValue` mechanism and corresponding codecs. If using tuples in an entity, you need metadata and conversion support for the actual tuple type. Do not assume a Java record will be inferred automatically across all versions of Spring Data.
 
-## 14. Chọn constructor và ảnh hưởng của null khi đọc
+## 14. Constructor selection and the impact of null on reads
 
-`MappingCassandraConverter` cần dựng entity. Với lớp có một persistence constructor được đánh dấu `@PersistenceCreator`, framework dùng thông tin property để cung cấp đối số. Nếu tham số `createdAt` không có dữ liệu hoặc tên không khớp, object có thể không tạo được.
+`MappingCassandraConverter` needs to instantiate the entity. For a class with a persistence constructor annotated with `@PersistenceCreator`, the framework uses property information to supply arguments. If the `createdAt` parameter lacks data or its name does not match, the object may fail to construct.
 
-Ví dụ truy vấn thiếu cột:
+Example of a query missing columns:
 
 ```sql
 SELECT tenant_id, order_id, state_code
@@ -630,103 +630,103 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND order_id = 22222222-2222-2222-2222-222222222222;
 ```
 
-Nếu dùng truy vấn này để materialize toàn bộ `OrderRow`:
+If this query is used to materialize a full `OrderRow`:
 
-- `total_amount`, `created_at` và `tags` không được trả về.
-- Một số property có thể nhận null/default theo mapping; điều này không tự có nghĩa entity đã hợp lệ.
-- Nếu persistence constructor yêu cầu non-null, materialization có thể báo lỗi.
-- Nếu entity dùng wrapper/default khiến nó vẫn tạo được, ứng dụng có thể nhầm **cột chưa được truy vấn** với **cột thật sự thiếu dữ liệu**.
+- `total_amount`, `created_at`, and `tags` are not returned.
+- Some properties may receive null/defaults according to mapping; this does not mean the entity is valid.
+- If the persistence constructor requires non-null values, materialization may throw an error.
+- If the entity uses wrappers/defaults that still allow construction, the application can confuse **columns that were not queried** with **columns genuinely missing data**.
 
-Giải pháp là chọn đủ cột cho entity đầy đủ hoặc dùng **projection/DTO phù hợp với tập cột được chọn**. Cách Spring Data Cassandra hỗ trợ projections cần kiểm tra theo phiên bản, và DTO mapping cũng có quy tắc constructor riêng.
+The solution is to select all columns required for the full entity or use a **projection/DTO matching the selected column set**. How Spring Data Cassandra supports projections must be verified per version, and DTO mapping also has its own constructor rules.
 
-### Null, unset và tombstone không giống nhau
+### Null, UNSET, and tombstones are not the same
 
-Cần tách ba khái niệm:
+Keep three concepts distinct:
 
-| Khái niệm | Ý nghĩa thực tế |
+| Concept | Practical meaning |
 | --- | --- |
-| **Null trong Java** | Property không có giá trị trong object |
-| **Null trong CQL write** | Tùy statement/driver, ghi null có thể mang ý nghĩa xóa giá trị cột và tạo tombstone |
-| **UNSET khi bind prepared statement** | Tín hiệu không cung cấp giá trị cho tham số/không cập nhật cột tương ứng theo semantics của Cassandra |
+| **Null in Java** | A property has no value in the object |
+| **Null in a CQL write** | Depending on the statement/driver, writing null may mean deleting the column value and creating a tombstone |
+| **UNSET when binding a prepared statement** | A signal not to provide a value for the parameter / not to update the corresponding column according to Cassandra semantics |
 
-Không nên mặc định `repository.save(entity)` với `null` luôn là “giữ nguyên cột cũ”, cũng không nên mặc định mọi biến `null` đều tạo tombstone trong tất cả cách xây statement. **Hành vi phụ thuộc thao tác, phiên bản framework, cách bind và cấu hình null-handling**; cần integration test kiểm chứng cho đường ghi của dự án.
+Do not assume `repository.save(entity)` with `null` always means "keep the old column value", nor assume every `null` field creates a tombstone across all statement-building paths. **Behavior depends on the operation, framework version, binding mechanism, and null-handling configuration**; write integration tests to verify your project's write path.
 
-Một converter thường không được gọi khi giá trị nguồn là null theo quy ước của hệ thống chuyển đổi; đừng dựa vào converter để biến mọi null thành một giá trị business mặc định nếu chưa kiểm tra cơ chế null handling. Những thay đổi mặc định có thể che lỗi dữ liệu lịch sử.
+A converter is typically not invoked when the source value is null per conversion system conventions; do not rely on a converter to turn every null into a default business value without checking null-handling behavior. Silent defaults can mask historical data errors.
 
-## 15. Ghi cập nhật: chuyển đổi kiểu khác với kiểm soát đồng thời
+## 15. Write updates: type conversion vs. concurrency control
 
-Một entity có thể bất biến và custom converter chạy hoàn hảo, nhưng vẫn mất cập nhật nếu hai request ghi cùng primary key.
+An entity may be immutable and custom converters may work flawlessly, yet updates can still be lost if two requests write to the same primary key.
 
-Ví dụ:
+Example:
 
 ```text
-Request A đọc: state = NEW
-Request B đọc: state = NEW
-A tạo OrderState(PAID) rồi ghi
-B tạo OrderState(CANCELLED) rồi ghi
+Request A reads: state = NEW
+Request B reads: state = NEW
+A creates OrderState(PAID) and writes
+B creates OrderState(CANCELLED) and writes
 ```
 
-`OrderStateToString` chỉ quyết định cách biến `OrderState` thành chuỗi mã lưu trữ. Nó không kiểm tra “trạng thái cũ có còn NEW không?” và không khóa hàng.
+`OrderStateToString` only decides how to turn `OrderState` into a stored code string. It does not check "is the old state still NEW?" and does not lock the row.
 
-Cassandra xử lý các bản ghi theo timestamp và quy tắc giải quyết xung đột của nó. Nếu cần thay đổi trạng thái có điều kiện, ứng dụng có thể phải dùng **lightweight transaction (LWT)/CAS**, thiết kế idempotency hoặc một workflow xử lý tranh chấp được kiểm soát. Việc dùng repository, `CassandraTemplate` hay custom conversions không thay đổi nhu cầu này.
+Cassandra processes writes according to timestamps and its conflict-resolution rules. If conditional state transitions are needed, the application may have to use **lightweight transactions (LWT)/CAS**, idempotent design, or a controlled contention-handling workflow. Using a repository, `CassandraTemplate`, or custom conversions does not eliminate this requirement.
 
-Tương tự, **đổi partition key** của entity là đổi danh tính/vị trí lưu trữ của hàng, không phải một phép cập nhật cột thông thường. Converter có thể chuyển đúng kiểu `UUID` nhưng không tự di chuyển và xóa bản ghi cũ.
+Similarly, **changing an entity's partition key** changes the row's identity and storage location, rather than performing an ordinary column update. A converter can properly convert `UUID` types, but it will not automatically move and delete the old record.
 
-## 16. Conversion, SchemaAction và migration là ba chuyện khác nhau
+## 16. Conversion, SchemaAction, and migrations are three different things
 
-| Câu hỏi | Thành phần liên quan |
+| Question | Relevant component |
 | --- | --- |
-| Object Java được chuyển sang/đọc từ cột thế nào? | `MappingCassandraConverter` và custom conversions |
-| Framework có thử tạo bảng từ entity lúc startup không? | `SchemaAction` và cấu hình schema |
-| Bảng production được thêm cột/đổi schema ra sao? | Migration CQL có kiểm soát |
-| Dữ liệu lịch sử được chuyển sang read model mới thế nào? | Backfill, đối soát, dual-write nếu cần |
-| Partition nào được truy vấn? | CQL + partition key |
-| Bao nhiêu replica cần trả lời? | Replication factor và consistency level |
+| How is a Java object converted to/read from columns? | `MappingCassandraConverter` and custom conversions |
+| Does the framework attempt to create tables from entities at startup? | `SchemaAction` and schema configuration |
+| How are columns added or schemas changed on production tables? | Controlled CQL migrations |
+| How is historical data moved to a new read model? | Backfill, reconciliation, dual-write if needed |
+| Which partition is queried? | CQL + partition key |
+| How many replicas must respond? | Replication factor and consistency level |
 
-Ví dụ đổi cách lưu trạng thái từ `text` sang một cấu trúc khác:
+For example, when changing how state is stored from `text` to another structure:
 
-- Thay Java converter **không** tự đổi kiểu CQL của cột đã tồn tại.
-- Thay `SchemaAction.CREATE_IF_NOT_EXISTS` **không** tự chạy `ALTER TABLE` cho bảng cũ.
-- Nếu thay dữ liệu/schema, cần migration, kế hoạch tương thích ứng dụng cũ, backfill và kiểm tra query.
-- Nếu muốn lưu cùng domain object vào bảng khác có kiểu cột khác, cần thiết kế representation phù hợp từng đường đọc.
+- Changing the Java converter **does not** alter the CQL type of an existing column.
+- Setting `SchemaAction.CREATE_IF_NOT_EXISTS` **does not** run `ALTER TABLE` on existing tables.
+- When changing data or schema, you need migrations, an application backward-compatibility plan, backfill, and query verification.
+- If storing the same domain object in another table with a different column type, design appropriate representations per read path.
 
-Một bài toán mapping được giải quyết tốt phải thống nhất cả **giá trị trong Cassandra**, **entity được Spring Data materialize** và **hợp đồng của các endpoint nghiệp vụ**.
+A well-solved mapping problem must align **the values in Cassandra**, **the entities materialized by Spring Data**, and **the contracts of business endpoints**.
 
-## 17. Quy trình chẩn đoán lỗi conversion
+## 17. Workflow for diagnosing conversion errors
 
-Khi gặp exception lúc đọc hoặc ghi, đừng thay đổi đồng thời schema, converter và consistency level. Hãy đi từng lớp:
+When encountering an exception during read or write, do not change the schema, converter, and consistency level all at once. Go layer by layer:
 
-1. **Kiểm tra câu CQL và schema thật.** `DESCRIBE TABLE` hoặc `system_schema.columns` cho biết tên cột, kind và type.
-2. **Kiểm tra query có trả đúng cột không.** Một projection thiếu cột cần cho constructor có thể làm entity lỗi.
-3. **Xác định đường truy cập.** Repository/template entity mapping hay raw `CqlSession`?
-4. **Xem kiểu nguồn từ driver.** `text` thường trả `String`; `decimal` thường trả `BigDecimal`. Nếu codec không tồn tại, kiểm tra driver/type/binding.
-5. **Kiểm tra persistent property.** Tên Java, `@Column`, khóa composite, constructor parameter và metadata `-parameters`.
-6. **Kiểm tra converter.** Đúng `@ReadingConverter`/`@WritingConverter`, generic types và đăng ký `CassandraCustomConversions` chưa?
-7. **Thử một round trip nhỏ.** Ghi một hàng test với giá trị rõ ràng rồi đọc lại bằng cùng repository.
-8. **Bổ sung test cho null và phiên bản cũ.** Giá trị code lạ, cột mới, collection rỗng và dữ liệu lịch sử là nguồn lỗi phổ biến.
+1. **Inspect the CQL query and actual schema.** `DESCRIBE TABLE` or `system_schema.columns` shows column names, kinds, and types.
+2. **Check whether the query returns the right columns.** A projection missing a column needed by the constructor can break entity instantiation.
+3. **Identify the access path.** Repository/template entity mapping or raw `CqlSession`?
+4. **Check the source type from the driver.** `text` usually returns `String`; `decimal` usually returns `BigDecimal`. If no codec exists, inspect the driver/type/binding.
+5. **Check the persistent property.** Java name, `@Column`, composite key, constructor parameters, and `-parameters` metadata.
+6. **Check the converter.** Are `@ReadingConverter`/`@WritingConverter`, generic types, and `CassandraCustomConversions` registration correct?
+7. **Try a small round trip.** Write a test row with explicit values and read it back through the same repository.
+8. **Add tests for nulls and older versions.** Unfamiliar codes, new columns, empty collections, and historical data are common sources of failure.
 
-### Bảng triệu chứng và khả năng nguyên nhân
+### Table of symptoms and likely causes
 
-| Biểu hiện | Nguyên nhân cần kiểm tra | Hướng sửa |
+| Symptom | Causes to check | Resolution |
 | --- | --- | --- |
-| `CodecNotFound` hoặc lỗi codec | Driver không có codec phù hợp giữa kiểu CQL và Java bind | Kiểm tra kiểu cột, Java type, codec và statement |
-| Lỗi không convert từ `String` sang `OrderState` | Converter đọc chưa đăng ký hoặc sai cặp kiểu | Kiểm tra `@ReadingConverter` và `CassandraCustomConversions` |
-| Lưu entity lỗi kiểu `OrderState` | Converter ghi chưa chạy, target không tương thích CQL | Thêm/đăng ký `@WritingConverter` phù hợp |
-| `state` null sau khi đọc | Cột null/thiếu, query không select cột, tên mapping sai | Kiểm tra row, `@Column("state_code")` và constructor |
-| Mã trạng thái mới làm app cũ lỗi | Validation converter không biết mã mới | Kế hoạch version compatibility hoặc unknown handling |
-| Đọc đúng cột nhưng constructor không chạy | Metadata tham số, nhiều constructor hoặc creator mơ hồ | `@PersistenceCreator` và `-parameters` |
-| Kiểu `decimal` bị mất độ chính xác | Chuyển qua `double` hoặc format không phù hợp | Giữ `BigDecimal`, kiểm tra conversion |
-| `set<text>` đọc được nhưng hiển thị thứ tự thay đổi | `Set` không bảo đảm thứ tự trong UI | Sắp ở tầng hiển thị hoặc chọn mô hình phù hợp |
-| Converter chạy trong repository nhưng không chạy trong driver trực tiếp | Raw driver không dùng Spring Data mapping layer | Tự chuyển hoặc đi qua API mapping của Spring Data |
-| Thêm converter mà bảng vẫn sai kiểu | Converter không phải migration | Chạy DDL/migration phù hợp và kiểm tra dữ liệu |
+| `CodecNotFound` or codec error | Driver lacks a matching codec between the CQL type and Java bind type | Check column type, Java type, codec, and statement |
+| Error failing to convert `String` to `OrderState` | Reading converter not registered or mismatched type pair | Check `@ReadingConverter` and `CassandraCustomConversions` |
+| Saving entity fails on `OrderState` type | Writing converter did not run, or target is incompatible with CQL | Add/register an appropriate `@WritingConverter` |
+| `state` is null after reading | Column is null/missing, query does not select column, wrong mapping name | Check row, `@Column("state_code")`, and constructor |
+| New status code breaks old app | Converter validation does not recognize the new code | Plan version compatibility or unknown handling |
+| Columns are read properly but constructor fails | Parameter metadata, multiple constructors, or ambiguous creator | `@PersistenceCreator` and `-parameters` |
+| `decimal` type loses precision | Converted through `double` or improper formatting | Keep `BigDecimal`, verify conversion |
+| `set<text>` reads fine but display order changes | `Set` does not guarantee order in the UI | Sort at the presentation layer or choose an appropriate model |
+| Converter runs in repository but not in direct driver calls | Raw driver does not use the Spring Data mapping layer | Convert manually or route through Spring Data's mapping API |
+| Added converter yet table still has wrong type | Converters are not migrations | Run appropriate DDL/migrations and verify data |
 
-Có thể bật logging ở phạm vi phù hợp để xem CQL và lỗi converter; tránh log bí mật, dữ liệu cá nhân, giá trị nhạy cảm hoặc toàn bộ bản ghi production. Nếu cần log parameter, dùng dữ liệu test/sanitized và giới hạn tần suất.
+You can enable logging at an appropriate scope to inspect CQL and converter errors; avoid logging secrets, personal data, sensitive values, or full production records. If parameter logging is necessary, use test/sanitized data and rate-limit the output.
 
-## 18. Kiểm thử MappingCassandraConverter đúng cách
+## 18. Testing MappingCassandraConverter properly
 
-Một unit test của `StringToOrderState` là hữu ích nhưng chưa đủ. Nó không chứng minh entity scan, constructor binding, schema CQL và driver codec hoạt động cùng nhau.
+A unit test for `StringToOrderState` is useful, but not sufficient. It does not prove that entity scanning, constructor binding, the CQL schema, and driver codecs all work together.
 
-### Lớp 1 — unit test hai chiều chuyển đổi
+### Layer 1 — unit test for bidirectional conversion
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -753,13 +753,13 @@ class OrderStateConverterTest {
 }
 ```
 
-Test này kiểm tra logic thuần Java, không cần Cassandra.
+This test checks pure Java logic without requiring Cassandra.
 
-### Lớp 2 — integration test lưu và đọc entity
+### Layer 2 — integration test saving and reading the entity
 
-Trên Cassandra test đã chuẩn bị schema `orders_by_id`, sử dụng repository thực và configuration custom conversions.
+On a test Cassandra instance with the `orders_by_id` schema prepared, using the real repository and custom conversions configuration.
 
-Ví dụ phần thân test minh họa:
+Illustrative test body:
 
 ```java
 OrderKey key = new OrderKey(
@@ -785,11 +785,11 @@ assertEquals(expected.getCreatedAt(), actual.getCreatedAt());
 assertEquals(expected.getTags(), actual.getTags());
 ```
 
-Đoạn code giả định có repository, imports, test context và schema test phù hợp; cần bổ sung setup/cleanup và cấu hình CL theo môi trường. Nếu giá trị timestamp bị làm tròn theo độ chính xác của CQL/driver, so sánh theo độ chính xác hỗ trợ của kiểu lưu trữ thay vì yêu cầu nanosecond không thể lưu.
+This snippet assumes the repository, imports, test context, and test schema are set up; add setup/cleanup and CL configuration appropriate for your environment. If timestamp values are rounded to the precision supported by CQL/driver, compare at the precision supported by the storage type rather than requiring unstorable nanoseconds.
 
-### Lớp 3 — xác minh dữ liệu thực tế ở CQL
+### Layer 3 — verify actual data in CQL
 
-Sau khi lưu, dùng `cqlsh` hoặc driver kiểm tra:
+After saving, inspect via `cqlsh` or the driver:
 
 ```sql
 SELECT state_code, total_amount, created_at, tags
@@ -798,136 +798,136 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND order_id = 22222222-2222-2222-2222-222222222222;
 ```
 
-Cặp UUID này chỉ minh họa; trong test hãy sử dụng key vừa tạo. Mục tiêu là xác minh **Cassandra thật sự lưu `"PAID"` dưới dạng `text`**, không phải một object `OrderState` hoặc một biểu diễn ngầm khác.
+This UUID pair is illustrative only; use the newly generated key in your test. The goal is to verify that **Cassandra actually stores `"PAID"` as `text`**, rather than an `OrderState` object or another implicit representation.
 
-### Những edge case nên có
+### Edge cases to include
 
-- `state_code` có một mã hợp lệ khác, ví dụ `NEW`.
-- `state_code` null hoặc thiếu nếu schema/data migration có thể tạo ra trường hợp này.
-- `state_code` chứa mã mới mà phiên bản cũ chưa biết.
-- `tags` rỗng, null và có nhiều phần tử.
-- `total_amount` mang phần thập phân, giá trị lớn hoặc scale khác nhau.
-- `created_at` có độ chính xác dưới mili giây nếu ứng dụng tạo `Instant` như vậy.
-- Một hàng được đọc bằng **raw driver** để xác minh ranh giới converter.
-- Bảng và entity không khớp tên cột để bảo đảm test phát hiện lỗi mapping.
-- Ghi/đọc theo consistency level tương thích với RF của môi trường kiểm thử.
+- `state_code` has another valid code, such as `NEW`.
+- `state_code` is null or missing if schema/data migrations could produce this case.
+- `state_code` contains a new code unknown to older versions.
+- `tags` is empty, null, or contains multiple elements.
+- `total_amount` has fractional digits, large values, or varying scales.
+- `created_at` has sub-millisecond precision if the application generates such `Instant` values.
+- A row read via the **raw driver** to verify the converter boundary.
+- A table and entity with mismatched column names to ensure the test catches mapping errors.
+- Writes/reads with a consistency level compatible with the test environment's RF.
 
-## 19. Đánh giá hiệu năng khi mapping nhiều hàng
+## 19. Evaluating performance when mapping many rows
 
-Mỗi hàng đọc từ Cassandra phải được giải mã và có thể được materialize thành entity. Việc tạo object, chuyển kiểu, defensive copy và converter phức tạp đều tiêu tốn CPU/bộ nhớ.
+Every row read from Cassandra must be decoded and potentially materialized into an entity. Object creation, type conversion, defensive copying, and complex converters all consume CPU and memory.
 
-Nhưng trước khi tối ưu converter, hãy kiểm tra **mô hình truy vấn**:
+However, before optimizing a converter, examine the **query model**:
 
-| Triệu chứng | Điều nên đo trước |
+| Symptom | What to measure first |
 | --- | --- |
-| Truy vấn list trả hàng trăm nghìn hàng | Page size, LIMIT, số partition và dữ liệu trả về |
-| Độ trễ cao dù convert đơn giản | Network, replica, CL, hot partition, query pattern |
-| CPU JVM cao khi materialize | Profile converter, tạo object, parse string, collection copy |
-| GC tăng khi đọc collection lớn | Cỡ collection, projection, số entity mỗi page |
-| Thời gian tăng khi ghi cùng dữ liệu nhiều lần | Cập nhật collection/UDT, write amplification, tombstone |
-| Mapping phản hồi chậm khi dữ liệu thay đổi | Schema drift, converter validation/exception và retry không phù hợp |
+| List query returns hundreds of thousands of rows | Page size, LIMIT, number of partitions, and returned payload |
+| High latency despite simple conversion | Network, replicas, CL, hot partitions, query pattern |
+| High JVM CPU during materialization | Profile converter, object allocation, string parsing, collection copies |
+| Increased GC when reading large collections | Collection size, projections, entities per page |
+| Increasing latency when writing the same data repeatedly | Collection/UDT updates, write amplification, tombstones |
+| Mapping slows down when data changes | Schema drift, converter validation/exceptions, and inappropriate retries |
 
-Những gợi ý:
+Recommendations:
 
-- Không đặt lời gọi network, truy vấn DB thứ hai hoặc xử lý tốn kém vào `Converter.convert(...)`; converter nên là hàm ngắn gọn và xác định.
-- Tránh parse JSON lớn từ một cột `text` cho mỗi row nếu mô hình bảng có thể biểu diễn dữ liệu bằng kiểu CQL phù hợp.
-- Dùng projection khi API chỉ cần một phần dữ liệu, nhưng phải bảo đảm DTO/constructor mapping đúng.
-- Chọn page size và giới hạn truy vấn phù hợp; Spring Data hỗ trợ paging thông qua cơ chế driver và API tương ứng, không có nghĩa có `OFFSET` rẻ cho dữ liệu phân tán.
-- Không dùng custom converter để thay thế việc thiết kế partition key hoặc index.
+- Do not place network calls, secondary DB queries, or expensive processing inside `Converter.convert(...)`; converters should be concise and deterministic functions.
+- Avoid parsing large JSON payloads from a `text` column on every row when the table model can represent the data using proper CQL types.
+- Use projections when an API only needs a subset of data, while ensuring DTO/constructor mapping is correct.
+- Choose appropriate page sizes and query limits; Spring Data supports paging via driver mechanisms and corresponding APIs, which does not mean cheap `OFFSET` exists for distributed data.
+- Do not use custom converters as a substitute for partition key or index design.
 
-**Độ đúng của dữ liệu quan trọng hơn một tối ưu vi mô.** Converter tự ý bỏ phần thập phân, đổi timezone hay mặc định trạng thái không hợp lệ có thể tạo lỗi nghiệp vụ khó phát hiện hơn vài mili giây xử lý.
+**Data correctness matters more than micro-optimizations.** A converter that silently drops decimal places, shifts timezones, or defaults invalid states can create business bugs far harder to detect than a few milliseconds of processing.
 
-## 20. Bài tập áp dụng
+## 20. Practice exercises
 
-### Bài 1 — tìm đúng tầng xử lý
+### Exercise 1 — find the right processing layer
 
-Một ứng dụng dùng `CqlSession.execute(...)` để đọc `Row` rồi gọi `row.getString("state_code")`. Nó đã khai báo `StringToOrderState` trong `CassandraCustomConversions`, nhưng API vẫn nhận `String`.
+An application uses `CqlSession.execute(...)` to read a `Row` and calls `row.getString("state_code")`. It has declared `StringToOrderState` in `CassandraCustomConversions`, yet the API still receives a `String`.
 
-**Câu hỏi:** Có phải converter bị lỗi không?
+**Question:** Is the converter broken?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Chưa đủ cơ sở kết luận lỗi converter. Đường raw driver `Row.getString(...)` không tự chạy toàn bộ Spring Data entity mapping. Muốn nhận `OrderState`, gọi converter theo cách có kiểm soát hoặc sử dụng repository/`CassandraTemplate` với mapping đã cấu hình.
+There is not enough evidence to conclude the converter is broken. The raw driver path `Row.getString(...)` does not automatically run the full Spring Data entity mapping pipeline. To obtain `OrderState`, invoke the converter explicitly or use a repository/`CassandraTemplate` with configured mapping.
 
 </details>
 
-### Bài 2 — phân biệt tên CQL và property
+### Exercise 2 — distinguish CQL column names from properties
 
-Cột CQL là `total_amount decimal`. Java entity có:
+The CQL column is `total_amount decimal`. The Java entity has:
 
 ```java
 @Column("total_amount")
 private final BigDecimal totalAmount;
 ```
 
-Constructor nhận tham số tên `total_amount`.
+The constructor accepts a parameter named `total_amount`.
 
-**Câu hỏi:** Rủi ro nào xuất hiện?
+**Question:** What risk arises?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Persistence constructor binding thường ghép theo tên **persistent property Java**, tức `totalAmount`, chứ không phải tên cột `total_amount`. Hãy đổi tên tham số thành `totalAmount`, giữ `@Column` để ánh xạ cột, và bảo đảm metadata tham số có thể được framework phát hiện.
+Persistence constructor binding typically matches by the **Java persistent property name**, namely `totalAmount`, rather than the column name `total_amount`. Rename the parameter to `totalAmount`, keep `@Column` for column mapping, and ensure parameter metadata is discoverable by the framework.
 
 </details>
 
-### Bài 3 — chọn đúng hai chiều chuyển đổi
+### Exercise 3 — choose both conversion directions
 
-Ứng dụng lưu `Temperature` dưới cột `temperature_celsius double` và muốn Java không sử dụng số `double` trực tiếp ở service.
+An application stores `Temperature` in a `temperature_celsius double` column and wants to avoid using raw `double` directly in Java services.
 
-**Yêu cầu:** Nêu cặp converter cần có.
+**Requirement:** Specify the required converter pair.
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Một converter đọc nhận kiểu số do driver/Spring Data hỗ trợ (chẳng hạn `Double`) và trả `Temperature`; một converter ghi nhận `Temperature` và trả `Double`. Đánh dấu chiều bằng `@ReadingConverter` và `@WritingConverter`, đăng ký vào `CassandraCustomConversions`, kiểm thử cả hai chiều. Cần xác nhận đơn vị đo và không làm tròn ngoài ý muốn.
+A reading converter that accepts a numeric type supported by the driver/Spring Data (such as `Double`) and returns `Temperature`; and a writing converter that accepts `Temperature` and returns `Double`. Mark the directions with `@ReadingConverter` and `@WritingConverter`, register them in `CassandraCustomConversions`, and test both directions. Verify measurement units and avoid unintended rounding.
 
 </details>
 
-### Bài 4 — schema thay đổi, converter vẫn cũ
+### Exercise 4 — schema changed, converter stayed the same
 
-Bảng `orders_by_id` đổi cột `state_code` từ `text` sang representation khác thông qua migration. Ứng dụng vẫn dùng `Converter<OrderState, String>`.
+The `orders_by_id` table changes the `state_code` column from `text` to a different representation via migration. The application still uses `Converter<OrderState, String>`.
 
-**Câu hỏi:** Chỉ nâng version Spring Data Cassandra có sửa được không?
+**Question:** Can simply upgrading the Spring Data Cassandra version fix this?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Không. Kiểu CQL thực tế, driver codec và converter ghi phải thống nhất. Cần thiết kế migration dữ liệu/schema và cập nhật cặp converter phù hợp, sau đó chạy integration test. Nâng version framework không tự suy diễn conversion nghiệp vụ giữa các representation.
+No. The actual CQL type, driver codec, and writing converter must agree. You must design a data/schema migration, update the converter pair accordingly, and run integration tests. Upgrading the framework version does not automatically infer business conversions between representations.
 
 </details>
 
-### Bài 5 — giá trị null khi cập nhật
+### Exercise 5 — null values on update
 
-Service load một entity, thay một property thành `null` và gọi `save`. Developer cho rằng mọi field null nghĩa là “không thay đổi gì” trong Cassandra.
+A service loads an entity, sets a property to `null`, and calls `save`. A developer assumes any null field means "leave unchanged" in Cassandra.
 
-**Câu hỏi:** Nhận định đó có chắc chắn đúng?
+**Question:** Is that assumption guaranteed to be true?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Không. Semantics của null trong CQL write khác với UNSET; ghi null có thể thể hiện xóa cột và tạo tombstone tùy statement/driver/framework. Cần xác nhận cách repository/template bind null của phiên bản đang dùng và test dữ liệu trước/sau update. Không suy từ việc Java property nullable.
+No. Null semantics in CQL writes differ from UNSET; writing null may represent deleting the column and creating a tombstone depending on the statement, driver, and framework. Verify how your version's repository/template binds nulls and test data before and after an update. Do not infer behavior merely from a Java property being nullable.
 
 </details>
 
-## 21. Checklist khi dùng MappingCassandraConverter
+## 21. Checklist when using MappingCassandraConverter
 
-- [ ] Đã biết cột và kiểu CQL thực tế của bảng, không chỉ tên property Java.
-- [ ] Entity được scan và ánh xạ đúng `@Table`, `@PrimaryKey`, `@PrimaryKeyColumn` và `@Column`.
-- [ ] Đã phân biệt tầng driver codec với tầng Spring Data custom conversions.
-- [ ] Những kiểu CQL thường dùng được biểu diễn bằng kiểu Java phù hợp, nhất là `BigDecimal` và `Instant`.
-- [ ] Kiểu domain tùy chỉnh có converter đọc/ghi đúng source và target types.
-- [ ] Converter được đăng ký đúng trong `CassandraCustomConversions` và wiring của ứng dụng.
-- [ ] Constructor/`@PersistenceCreator` nhận đủ property cần thiết; tên tham số có metadata đúng.
-- [ ] Quy tắc non-null, dữ liệu cũ và forward compatibility của giá trị nghiệp vụ đã được xác định.
-- [ ] Collection, UDT và tuple được test theo schema/driver/framework thực tế nếu sử dụng.
-- [ ] Đã kiểm tra tính đối xứng của chuyển đổi đọc/ghi và dữ liệu thực trong Cassandra.
-- [ ] Không giả định raw `CqlSession` tự dùng Spring Data converter.
-- [ ] Không dùng converter để giải quyết filter, sort, partition key hoặc consistency level.
-- [ ] Đã hiểu khác biệt giữa null, UNSET và hành vi tombstone khi ghi.
-- [ ] Có integration test repository/`CassandraTemplate`, kể cả null, sai mapping và kiểu dữ liệu biên.
-- [ ] Khi thay kiểu CQL hoặc read model, có migration và backfill phù hợp.
-- [ ] Đã đo page size, số hàng, độ trễ và CPU trước khi tối ưu converter.
+- [ ] Known the actual CQL columns and types of the table, not just Java property names.
+- [ ] Entities are scanned and mapped properly with `@Table`, `@PrimaryKey`, `@PrimaryKeyColumn`, and `@Column`.
+- [ ] Distinguished the driver codec layer from the Spring Data custom conversions layer.
+- [ ] Common CQL types are represented with appropriate Java types, especially `BigDecimal` and `Instant`.
+- [ ] Custom domain types have reading/writing converters with accurate source and target types.
+- [ ] Converters are properly registered in `CassandraCustomConversions` and the application's wiring.
+- [ ] Constructors/`@PersistenceCreator` accept all required properties; parameter names have proper metadata.
+- [ ] Non-null rules, legacy data handling, and forward compatibility of domain values are defined.
+- [ ] Collections, UDTs, and tuples are tested against the actual schema/driver/framework if used.
+- [ ] Verified symmetry of read/write conversions and actual stored data in Cassandra.
+- [ ] Do not assume raw `CqlSession` automatically applies Spring Data converters.
+- [ ] Do not use converters to solve filtering, sorting, partition keys, or consistency levels.
+- [ ] Understood the difference between null, UNSET, and tombstone behavior on writes.
+- [ ] Have repository/`CassandraTemplate` integration tests, including nulls, mapping mismatches, and boundary data types.
+- [ ] When changing CQL types or read models, have appropriate migrations and backfills.
+- [ ] Measured page size, row count, latency, and CPU before optimizing converters.
 
-**Ghi nhớ:** `MappingCassandraConverter` nối **metadata entity của Spring Data** với **giá trị CQL do driver cung cấp**. Nó đảm nhiệm ánh xạ cột ↔ property và phối hợp những converter được cấu hình, còn driver codec xử lý biểu diễn dữ liệu ở tầng CQL. Dùng đúng hai tầng này giúp repository và `CassandraTemplate` trả về domain object có ý nghĩa; dùng đúng schema, partition key, paging và consistency level mới giúp ứng dụng truy cập Apache Cassandra hiệu quả và chính xác trong môi trường phân tán.
+**Key takeaway:** `MappingCassandraConverter` bridges **Spring Data entity metadata** with **CQL values provided by the driver**. It handles column ↔ property mapping and coordinates configured converters, while driver codecs handle data representation at the CQL layer. Using both layers properly lets repositories and `CassandraTemplate` return meaningful domain objects; using proper schemas, partition keys, paging, and consistency levels enables applications to access Apache Cassandra efficiently and accurately in a distributed environment.

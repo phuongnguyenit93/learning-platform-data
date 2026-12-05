@@ -1,25 +1,25 @@
-# Kiểm thử hợp đồng sau khi thêm module mới
+# Contract Testing After Adding a New Module
 
-Khi thêm một Application Module vào modular monolith, việc ứng dụng biên dịch thành công chưa chứng minh module mới tuân thủ kiến trúc hoặc giao tiếp đúng với các module hiện có. Một import có thể trỏ nhầm vào package nội bộ; một dependency mới có thể vượt khỏi danh sách cho phép; một listener có thể nhận event nhưng không tạo ra kết quả nghiệp vụ mong đợi.
+When adding an Application Module to a modular monolith, the fact that the application compiles does not prove the new module conforms to the architecture or communicates properly with existing modules. An import might accidentally point to an internal package; a new dependency might exceed the allowed list; a listener might receive an event without producing the expected business outcome.
 
-Vì vậy, sau khi thêm module, cần kiểm tra ở nhiều mức:
+Therefore, after adding a module, verification is needed at multiple levels:
 
-1. **Kiểm thử cấu trúc kiến trúc** để xác nhận module graph và quy tắc phụ thuộc vẫn hợp lệ.
-2. **Kiểm thử tích hợp module** để kiểm tra module mới hoạt động trong phạm vi Spring context của nó.
-3. **Kiểm thử hợp đồng consumer/provider** để bảo đảm module tiêu thụ chỉ dựa vào API được công bố và module cung cấp vẫn giữ đúng hành vi.
-4. **Kiểm thử luồng sự kiện** nếu module mới giao tiếp qua application event.
+1. **Architecture structure tests** to confirm the module graph and dependency rules remain valid.
+2. **Module integration tests** to verify the new module works within its own Spring context.
+3. **Consumer/provider contract tests** to ensure the consuming module relies only on exposed APIs and the providing module preserves expected behavior.
+4. **Event flow tests** if the new module communicates via application events.
 
-Bài học này sử dụng ví dụ thêm module **shipping** vào ứng dụng có **orders** và **inventory**, sau đó xây dựng các kiểm thử giúp phát hiện lỗi kiến trúc và lỗi tích hợp.
+This lesson uses the example of adding a **shipping** module to an application with **orders** and **inventory**, then builds tests that catch architectural and integration errors.
 
-## 1. Xác định hợp đồng bị ảnh hưởng khi thêm module
+## 1. Identifying Affected Contracts When Adding a Module
 
-Giả sử ứng dụng hiện có:
+Suppose the application currently has:
 
-- **orders**: quản lý đơn hàng và công bố event **OrderPlaced**.
-- **inventory**: giữ hàng và quản lý số lượng tồn.
-- **shipping**: module mới, tiếp nhận đơn hàng đã được xác nhận để lên kế hoạch giao hàng.
+- **orders**: manages orders and publishes the **OrderPlaced** event.
+- **inventory**: reserves stock and manages inventory quantities.
+- **shipping**: a new module that receives confirmed orders to schedule delivery.
 
-Module **shipping** cần tham chiếu event **OrderPlaced** của **orders**. Nếu event nằm trong Named Interface **events**, module mới cần khai báo phụ thuộc đúng vào giao diện đó:
+The **shipping** module needs to reference the **OrderPlaced** event from **orders**. If the event resides in the **events** Named Interface, the new module must declare a dependency on that exact interface:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -28,19 +28,19 @@ Module **shipping** cần tham chiếu event **OrderPlaced** của **orders**. N
 package com.acme.shop.shipping;
 ~~~
 
-Sau khi thêm module, các câu hỏi cần được trả lời:
+After adding the module, the questions that need answers are:
 
-- Spring Modulith có nhận diện **shipping** là một Application Module không?
-- **shipping** có chỉ sử dụng hợp đồng được **orders** công bố không?
-- Dependency mới có tạo chu trình hoặc truy cập package nội bộ không?
-- Listener trong **shipping** có phản ứng đúng với **OrderPlaced** không?
-- Những API hoặc event hiện có của **orders** có còn đáp ứng consumer cũ không?
+- Does Spring Modulith recognize **shipping** as an Application Module?
+- Does **shipping** only use contracts exposed by **orders**?
+- Does the new dependency create a cycle or access an internal package?
+- Does the listener in **shipping** react properly to **OrderPlaced**?
+- Do existing APIs or events of **orders** still satisfy existing consumers?
 
-Mỗi câu hỏi cần loại kiểm thử phù hợp. Một bài test duy nhất không thể thay thế tất cả các mức xác minh.
+Each question requires the right type of test. No single test can replace all levels of verification.
 
-## 2. Kiểm thử cấu trúc bằng ApplicationModules.verify()
+## 2. Structure Testing with ApplicationModules.verify()
 
-Đầu tiên, tạo một bài test kiến trúc ở cấp ứng dụng:
+First, create an architecture test at the application level:
 
 ~~~java
 package com.acme.shop;
@@ -57,34 +57,34 @@ class ModularityTests {
 }
 ~~~
 
-**ApplicationModules.of(ShopApplication.class)** phân tích cấu trúc package để xây dựng mô hình module. **verify()** kiểm tra các quy tắc kiến trúc quan trọng, bao gồm:
+**ApplicationModules.of(ShopApplication.class)** analyzes the package structure to build the module model. **verify()** checks critical architectural rules, including:
 
-- Không có chu trình phụ thuộc giữa các Application Module.
-- Module không truy cập type thuộc package nội bộ của module khác theo quy tắc module đóng.
-- Các outgoing dependency thực tế tuân thủ **allowedDependencies** nếu module khai báo allowlist.
+- No dependency cycles between Application Modules.
+- Modules do not access types belonging to internal packages of another module under closed-module rules.
+- Actual outgoing dependencies conform to **allowedDependencies** if the module declares an allowlist.
 
-Khi thêm **shipping**, bài test này có thể phát hiện các lỗi như:
+When **shipping** is added, this test can catch errors such as:
 
 ~~~java
-// Không nên: shipping tham chiếu implementation nội bộ của orders.
+// Don't do this: shipping references orders' internal implementation.
 import com.acme.shop.orders.internal.OrderRepository;
 ~~~
 
-Hoặc một dependency chưa được cho phép:
+Or an unpermitted dependency:
 
 ~~~java
-// shipping khai báo chỉ dùng orders :: events,
-// nhưng mã nguồn lại import API của inventory.
+// shipping declares only using orders :: events,
+// yet the source code imports inventory's API.
 import com.acme.shop.inventory.StockReservation;
 ~~~
 
-Khi đó, cần xác định module mới có thực sự cần hợp đồng đó hay không. Nếu cần, hãy công bố một API phù hợp và cập nhật **allowedDependencies** có chủ đích. Không nên mở rộng quyền phụ thuộc chỉ để làm cho test qua mà chưa xem xét thiết kế.
+In that case, determine whether the new module actually needs that contract. If it does, expose an appropriate API and intentionally update **allowedDependencies**. Do not broaden dependency permissions just to make the test pass without reviewing the design.
 
-**verify()** kiểm tra cấu trúc và dependency rule. Nó không kiểm tra nội dung nghiệp vụ của một event, kết quả tính toán của API hoặc việc một bean có thực sự tạo được kết quả đúng lúc chạy.
+**verify()** checks structural and dependency rules. It does not check the business payload of an event, the calculation result of an API, or whether a bean actually produces the right outcome at runtime.
 
-## 3. Kiểm thử tích hợp riêng cho module mới
+## 3. Isolated Integration Testing for the New Module
 
-Spring Modulith cung cấp **@ApplicationModuleTest** để khởi tạo Spring context giới hạn theo Application Module đang kiểm thử. Thêm test starter vào cấu hình build:
+Spring Modulith provides **@ApplicationModuleTest** to bootstrap a Spring context scoped to the Application Module under test. Add the test starter to your build configuration:
 
 ~~~xml
 <dependency>
@@ -94,7 +94,7 @@ Spring Modulith cung cấp **@ApplicationModuleTest** để khởi tạo Spring 
 </dependency>
 ~~~
 
-Đặt test class trong package của module cần kiểm thử hoặc subpackage của nó. Ví dụ:
+Place the test class in the package of the module under test or one of its sub-packages. For example:
 
 ~~~java
 package com.acme.shop.shipping;
@@ -104,23 +104,23 @@ import org.springframework.modulith.test.ApplicationModuleTest;
 @ApplicationModuleTest
 class ShippingModuleTests {
 
-    // Các test tích hợp của module shipping.
+    // Integration tests for the shipping module.
 }
 ~~~
 
-Test này khởi tạo module **shipping** theo cơ chế module slicing của Spring Modulith. Component scan, auto-configuration và entity scan được giới hạn theo module đang kiểm thử. Nhờ đó, test có thể phát hiện module vô tình dựa vào bean chỉ được tạo bởi cấu hình nằm ngoài ranh giới của nó.
+This test initializes the **shipping** module via Spring Modulith's module slicing mechanism. Component scanning, auto-configuration, and entity scanning are restricted to the module under test. As a result, the test can catch cases where a module accidentally relies on beans only created by configuration outside its boundaries.
 
-### Chọn bootstrap mode phù hợp
+### Choosing the Right Bootstrap Mode
 
-**@ApplicationModuleTest** hỗ trợ ba bootstrap mode:
+**@ApplicationModuleTest** supports three bootstrap modes:
 
-| Mode | Phạm vi Spring context |
+| Mode | Spring Context Scope |
 |---|---|
-| **STANDALONE** | Chỉ module đang kiểm thử; đây là mặc định |
-| **DIRECT_DEPENDENCIES** | Module đang kiểm thử và các module mà nó phụ thuộc trực tiếp |
-| **ALL_DEPENDENCIES** | Module đang kiểm thử cùng toàn bộ cây dependency, bao gồm phụ thuộc bắc cầu |
+| **STANDALONE** | Only the module under test; this is the default |
+| **DIRECT_DEPENDENCIES** | The module under test and the modules it directly depends on |
+| **ALL_DEPENDENCIES** | The module under test along with the entire dependency tree, including transitive dependencies |
 
-Ví dụ muốn kiểm thử **shipping** cùng các module mà nó phụ thuộc trực tiếp:
+For example, to test **shipping** together with the modules it directly depends on:
 
 ~~~java
 package com.acme.shop.shipping;
@@ -134,17 +134,17 @@ class ShippingIntegrationTests {
 }
 ~~~
 
-Chọn mode theo mục tiêu kiểm thử:
+Choose the mode according to the test objective:
 
-- Dùng **STANDALONE** để kiểm tra module độc lập và thay thế các bean bên ngoài bằng mock khi cần.
-- Dùng **DIRECT_DEPENDENCIES** khi cần xác minh tích hợp với các module mà module hiện tại gọi trực tiếp.
-- Dùng **ALL_DEPENDENCIES** khi kịch bản thực sự cần toàn bộ cây module phụ thuộc.
+- Use **STANDALONE** to test a module in isolation and replace external beans with mocks when needed.
+- Use **DIRECT_DEPENDENCIES** when verifying integration with modules the current module calls directly.
+- Use **ALL_DEPENDENCIES** when a scenario genuinely requires the entire dependent module tree.
 
-Không nên mở rộng context lên toàn bộ ứng dụng theo thói quen. Nếu một module cần quá nhiều bean từ module khác chỉ để khởi tạo, đó có thể là dấu hiệu coupling cao. Hãy xem xét mock các dependency bên ngoài hoặc thiết kế lại hợp đồng.
+Do not expand the context to the entire application out of habit. If a module requires too many beans from other modules just to start up, that may be a sign of high coupling. Consider mocking external dependencies or redesigning the contracts.
 
-## 4. Mock dependency ngoài module khi kiểm thử độc lập
+## 4. Mocking Out-of-Module Dependencies in Isolated Tests
 
-Giả sử **shipping** gọi API **OrderManagement** của **orders**. Trong test **STANDALONE**, Spring chỉ khởi tạo module **shipping**; bean **OrderManagement** ở module khác không được nạp vào context. Có thể thay bean đó bằng mock:
+Suppose **shipping** calls the **OrderManagement** API of **orders**. In a **STANDALONE** test, Spring only boots the **shipping** module; the **OrderManagement** bean in the other module is not loaded into the context. That bean can be replaced with a mock:
 
 ~~~java
 package com.acme.shop.shipping;
@@ -179,13 +179,13 @@ class ShippingModuleTests {
 }
 ~~~
 
-Ví dụ minh họa cách cô lập consumer bằng hợp đồng công khai. **OrderManagement**, **OrderDetails** và **ShippingService** là các kiểu minh họa; trong ứng dụng thực tế, thay bằng API và nghiệp vụ đang có. Phần quan trọng của test là **shipping** chỉ biết **OrderManagement**, không cần biết class triển khai của **orders**.
+This example illustrates isolating the consumer via the public contract. **OrderManagement**, **OrderDetails**, and **ShippingService** are illustrative types; in a real application, replace them with your actual APIs and business logic. The key aspect of the test is that **shipping** only knows **OrderManagement**, without needing to know **orders**' implementation classes.
 
-Nếu cần kiểm thử tích hợp thực với bean **OrderManagement**, có thể chọn **DIRECT_DEPENDENCIES**. Khi đó, context sẽ nạp thêm module **orders** nếu đây là dependency trực tiếp của **shipping**.
+If real integration testing with the **OrderManagement** bean is needed, you can choose **DIRECT_DEPENDENCIES**. In that case, the context will also load the **orders** module if it is a direct dependency of **shipping**.
 
-## 5. Kiểm thử hành vi của API công khai
+## 5. Testing Public API Behavior
 
-Kiểm thử hợp đồng consumer/provider cần tập trung vào hành vi mà API cam kết. Ví dụ, nếu **orders** công bố:
+Consumer/provider contract testing should focus on the behavior promised by the API. For example, if **orders** exposes:
 
 ~~~java
 package com.acme.shop.orders;
@@ -196,20 +196,20 @@ public interface OrderManagement {
 }
 ~~~
 
-Consumer chỉ nên dựa vào chữ ký và ý nghĩa của **findOrder**. Khi thêm **shipping**, cần xác nhận:
+Consumers should rely only on the signature and semantics of **findOrder**. When adding **shipping**, verify that:
 
-- **findOrder** vẫn trả về đơn hàng đúng theo mã được yêu cầu.
-- Trạng thái đơn hàng không hợp lệ được xử lý theo hợp đồng đã định nghĩa.
-- Dữ liệu trả về không vô tình phơi bày entity hoặc repository nội bộ.
-- Thay đổi implementation của **orders** không buộc **shipping** sửa mã nguồn nếu hợp đồng công khai không đổi.
+- **findOrder** still returns the matching order for the requested ID.
+- Invalid order states are handled according to the defined contract.
+- Returned data does not accidentally expose internal entities or repositories.
+- Changing **orders**' implementation does not force **shipping** to modify its source code if the public contract remains unchanged.
 
-Test của module cung cấp nên xác nhận các kết quả nghiệp vụ và các trường hợp biên. Test của consumer nên xác nhận nó sử dụng API công khai đúng cách. Khi hợp đồng thay đổi, chạy cả hai nhóm test để phát hiện thay đổi không tương thích.
+Tests of the providing module should verify business results and edge cases. Consumer tests should verify that it uses the public API properly. When a contract changes, run both sets of tests to catch incompatible changes.
 
-## 6. Kiểm thử event contract bằng Scenario
+## 6. Testing Event Contracts with Scenario
 
-Nếu **shipping** nhận event **OrderPlaced**, chỉ kiểm tra module graph là chưa đủ. Cần xác nhận event được phát và listener tạo ra kết quả mong đợi.
+If **shipping** receives the **OrderPlaced** event, checking the module graph alone is not enough. You must confirm the event is published and the listener produces the expected result.
 
-Spring Modulith cung cấp **Scenario** trong các test dùng **@ApplicationModuleTest**. Có thể kiểm thử một luồng event như sau:
+Spring Modulith provides **Scenario** inside tests using **@ApplicationModuleTest**. You can test an event flow as follows:
 
 ~~~java
 package com.acme.shop.shipping;
@@ -236,75 +236,75 @@ class ShippingEventTests {
 }
 ~~~
 
-Kịch bản gồm:
+The scenario consists of:
 
-1. Phát event **OrderPlaced** làm stimulus.
-2. Chờ event **ShipmentScheduled** phù hợp được phát.
-3. Xác minh event nhận được có mã đơn hàng đúng.
+1. Publishing the **OrderPlaced** event as the stimulus.
+2. Waiting for the matching **ShipmentScheduled** event to be published.
+3. Verifying the received event has the expected order ID.
 
-**Scenario** cũng hỗ trợ bắt đầu bằng lời gọi một Spring bean và chờ event hoặc trạng thái thay đổi. Với event listener bất đồng bộ hoặc transactional, API này giúp quản lý việc chờ kết quả thay vì dùng **Thread.sleep()** tùy tiện.
+**Scenario** also supports starting with a call to a Spring bean and waiting for an event or state change. For asynchronous or transactional event listeners, this API manages waiting for results instead of resorting to arbitrary **Thread.sleep()** calls.
 
-Lưu ý: stimulus của **Scenario** được thực hiện trong transaction callback để bảo đảm event và transactional listener được xử lý theo cơ chế phù hợp. Callback có thể mở transaction mới; thay đổi database phát sinh từ stimulus không mặc nhiên được rollback cùng transaction của test. Hãy dọn dữ liệu test rõ ràng, có thể dùng các thao tác cleanup mà Scenario cung cấp.
+Note: **Scenario**'s stimulus runs within a transaction callback to ensure events and transactional listeners are processed through the proper mechanism. The callback may open a new transaction; database changes caused by the stimulus are not rolled back by default with the test transaction. Clean up test data explicitly, for example using the cleanup operations provided by Scenario.
 
-## 7. Kiểm tra dependency contract sau khi thêm module
+## 7. Reviewing Dependency Contracts After Adding a Module
 
-Ngoài test cấu trúc chung, có thể tạo bảng rà soát dependency cho module mới:
+In addition to general structure tests, you can create a dependency review table for the new module:
 
-| Hạng mục | Điều cần xác nhận | Cách kiểm thử |
+| Item | What to confirm | How to test |
 |---|---|---|
-| Module được nhận diện | Package gốc đúng và module xuất hiện trong mô hình | **ApplicationModules.of(...).verify()** |
-| API được sử dụng đúng | Consumer import type trong API package hoặc Named Interface | Review import và module test |
-| Dependency được cho phép | Outgoing dependency phù hợp **allowedDependencies** | **verify()** |
-| Không có chu trình | Dependency graph không có cycle | **verify()** |
-| Bean được kết nối | Provider/consumer khởi tạo được trong context phù hợp | **@ApplicationModuleTest** |
-| Hành vi API ổn định | Kết quả nghiệp vụ đáp ứng hợp đồng | Unit/integration contract test |
-| Event được xử lý đúng | Listener tạo event hoặc state mong đợi | **Scenario** |
+| Module discovered | Correct root package and module appears in the model | **ApplicationModules.of(...).verify()** |
+| Proper API usage | Consumer imports types from API package or Named Interface | Import review and module tests |
+| Allowed dependencies | Outgoing dependencies match **allowedDependencies** | **verify()** |
+| No cycles | Dependency graph has no cycles | **verify()** |
+| Beans wired | Provider/consumer boot properly in the right context | **@ApplicationModuleTest** |
+| Stable API behavior | Business results satisfy the contract | Unit/integration contract tests |
+| Events handled properly | Listener produces expected event or state | **Scenario** |
 
-Một module mới có thể hợp lệ về cấu trúc nhưng sai hành vi. Ngược lại, test nghiệp vụ có thể chạy qua trong khi module đang import một package nội bộ. Cần giữ cả kiểm thử kiến trúc và kiểm thử hành vi.
+A new module can be structurally valid yet behave incorrectly. Conversely, business tests might pass while the module is importing an internal package. Maintain both architectural tests and behavioral tests.
 
-## 8. Đưa kiểm thử vào CI
+## 8. Integrating Tests into CI
 
-Một pipeline kiểm tra module có thể chạy theo trình tự:
+A module verification pipeline can run in this sequence:
 
-1. Biên dịch source và test để phát hiện lỗi type, import hoặc chữ ký API.
-2. Chạy test kiến trúc có **ApplicationModules.verify()**.
-3. Chạy unit test cho logic nghiệp vụ của module mới.
-4. Chạy **@ApplicationModuleTest** cho module mới và các consumer chịu ảnh hưởng.
-5. Chạy các kịch bản event hoặc integration test cần thiết.
+1. Compile source and tests to catch type, import, or API signature errors.
+2. Run architecture tests containing **ApplicationModules.verify()**.
+3. Run unit tests for the new module's business logic.
+4. Run **@ApplicationModuleTest** for the new module and affected consumers.
+5. Run necessary event scenarios or integration tests.
 
-Khi thêm module, hãy bảo đảm test của các module đang phụ thuộc vào API bị thay đổi cũng được chạy. Nếu dùng change-aware test execution của Spring Modulith, có thể cấu hình **spring-modulith-junit** để chọn test dựa trên các module bị thay đổi và các module phụ thuộc vào chúng. Cơ chế này tối ưu phạm vi chạy test; nó không thay thế việc cấu hình pipeline và kiểm tra kết quả build.
+When adding a module, ensure tests of modules depending on modified APIs are also run. If using Spring Modulith's change-aware test execution, you can configure **spring-modulith-junit** to select tests based on modified modules and modules depending on them. This mechanism optimizes test execution scope; it does not replace pipeline configuration and checking build results.
 
-## 9. Các lỗi kiểm thử thường gặp
+## 9. Common Testing Mistakes
 
-**Chỉ chạy verify() rồi kết luận hợp đồng đúng.** **verify()** kiểm tra cấu trúc module và dependency rule, không xác minh kết quả nghiệp vụ. Hãy thêm test API hoặc event cho hành vi cần bảo vệ.
+**Running only verify() and concluding the contract is sound.** **verify()** checks module structure and dependency rules; it does not verify business outcomes. Add API or event tests for behavior you need to protect.
 
-**Dùng @SpringBootTest cho mọi module test.** Context toàn ứng dụng có thể che khuất việc module đang dựa vào bean ngoài ranh giới. Dùng **@ApplicationModuleTest** để nhìn rõ phạm vi module và chọn dependency cần đưa vào.
+**Using @SpringBootTest for every module test.** An application-wide context can mask the fact that a module relies on beans outside its boundaries. Use **@ApplicationModuleTest** to see the module's scope clearly and choose which dependencies to include.
 
-**Mở rộng bootstrap mode để test hết lỗi bean.** Việc thêm toàn bộ dependency có thể khiến test trở nên rộng và khó cô lập. Nếu chỉ cần kiểm tra cách consumer gọi một hợp đồng, mock bean ngoài module bằng **@MockitoBean**.
+**Widening the bootstrap mode just to fix missing-bean errors.** Including all dependencies can make tests overly broad and hard to isolate. If you only need to check how a consumer calls a contract, mock out-of-module beans with **@MockitoBean**.
 
-**Mock cả API đang cần kiểm thử.** Nếu mục tiêu là xác minh provider thực thi đúng hợp đồng, không mock provider đó trong test. Hãy test module cung cấp riêng, rồi test consumer với mock ở ranh giới phù hợp.
+**Mocking the very API under test.** If the goal is to verify the provider fulfills the contract properly, do not mock that provider in the test. Test the providing module separately, then test the consumer with mocks at the appropriate boundary.
 
-**Chỉ test implementation class.** Consumer phụ thuộc API công khai. Test nên gọi qua API hoặc event contract để việc thay implementation không làm test mất ý nghĩa.
+**Testing only implementation classes.** Consumers depend on public APIs. Tests should invoke through the API or event contract so changing implementations does not render the tests meaningless.
 
-**Bỏ qua cleanup của event test.** Kịch bản transactional có thể tạo dữ liệu tồn tại sau test. Thiết kế cleanup rõ ràng để test có thể chạy lặp lại ổn định.
+**Skipping cleanup in event tests.** Transactional scenarios can leave behind data after the test finishes. Design explicit cleanup so tests can run repeatedly and reliably.
 
-## 10. Quy trình thực hiện sau khi thêm module
+## 10. Post-Addition Workflow for a New Module
 
-Khi đưa một module mới vào ứng dụng, thực hiện lần lượt:
+When introducing a new module into the application, execute in order:
 
-1. Xác nhận module mới có package gốc và hợp đồng công khai phù hợp.
-2. Khai báo **allowedDependencies** theo đúng API package hoặc Named Interface mà module cần dùng.
-3. Chạy **ApplicationModules.of(ShopApplication.class).verify()** để kiểm tra cấu trúc toàn ứng dụng.
-4. Viết **@ApplicationModuleTest** trong package của module mới để kiểm tra module slice.
-5. Mock các dependency ngoài module khi muốn kiểm thử độc lập; chọn bootstrap mode mở rộng khi thật sự cần tích hợp dependency thật.
-6. Viết test consumer/provider cho các API bị ảnh hưởng.
-7. Nếu giao tiếp qua event, dùng **Scenario** để kiểm tra stimulus và outcome.
-8. Chạy toàn bộ nhóm test liên quan trong CI trước khi chấp nhận thay đổi.
+1. Confirm the new module has an appropriate root package and public contracts.
+2. Declare **allowedDependencies** matching the exact API packages or Named Interfaces the module needs to use.
+3. Run **ApplicationModules.of(ShopApplication.class).verify()** to check the application-wide structure.
+4. Write **@ApplicationModuleTest** in the new module's package to test the module slice.
+5. Mock out-of-module dependencies when testing in isolation; choose an expanded bootstrap mode when real dependency integration is genuinely needed.
+6. Write consumer/provider tests for affected APIs.
+7. If communicating via events, use **Scenario** to verify stimulus and outcome.
+8. Run the entire relevant test suite in CI before accepting the change.
 
-Khi các mức kiểm thử này cùng đạt, đội ngũ có bằng chứng rõ hơn rằng module mới được kết nối đúng qua hợp đồng công khai, tuân thủ dependency rule và giữ được hành vi mà các module khác đang dựa vào.
+When all these levels of testing pass together, the team has strong evidence that the new module is wired properly through public contracts, obeys dependency rules, and preserves the behavior other modules rely on.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): kiểm tra module graph, truy cập package nội bộ và dependency rules.
-- [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): spring-modulith-starter-test, @ApplicationModuleTest, bootstrap modes, @MockitoBean và Scenario.
-- [Javadoc — ApplicationModuleTest](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/ApplicationModuleTest.html): cấu hình bootstrap cho module integration tests.
+- [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): checking the module graph, internal package access, and dependency rules.
+- [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): spring-modulith-starter-test, @ApplicationModuleTest, bootstrap modes, @MockitoBean, and Scenario.
+- [Javadoc — ApplicationModuleTest](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/ApplicationModuleTest.html): bootstrap configuration for module integration tests.

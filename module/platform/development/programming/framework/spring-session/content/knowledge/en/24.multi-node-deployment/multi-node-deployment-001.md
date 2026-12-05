@@ -1,25 +1,25 @@
-# Chia sẻ kho phiên giữa các bản chạy ứng dụng
+# Sharing a Session Store Across Application Instances
 
-Khi một ứng dụng Spring được triển khai thành nhiều instance phía sau load balancer, mỗi request có thể được chuyển đến một instance khác nhau. Nếu session chỉ nằm trong bộ nhớ của servlet container, instance nhận request tiếp theo có thể không tìm thấy trạng thái đăng nhập hoặc dữ liệu phiên đã tạo ở instance trước. Spring Session giải quyết vấn đề này bằng cách lưu session trong một kho dùng chung như Redis hoặc JDBC để mọi instance cùng đọc và cập nhật.
+When a Spring application is deployed across multiple instances behind a load balancer, each request can be routed to a different instance. If sessions reside only in the servlet container's memory, the instance receiving the next request may not find the login state or session data created on the previous instance. Spring Session solves this problem by storing sessions in a shared store such as Redis or JDBC so every instance can read and update them.
 
-Mục tiêu là để session có vòng đời độc lập với một tiến trình ứng dụng. Instance A có thể tạo session, instance B có thể đọc session đó, và instance C có thể xử lý request tiếp theo mà vẫn nhận được cùng trạng thái. Điều này giúp scale ngang, rolling deployment và thay thế instance khi có lỗi mà không buộc người dùng đăng nhập lại chỉ vì request chuyển sang máy khác.
+The goal is for sessions to have a lifecycle independent of any single application process. Instance A can create a session, instance B can read that session, and instance C can handle the subsequent request while still receiving the same state. This enables horizontal scaling, rolling deployments, and replacing failed instances without forcing users to log in again just because a request landed on a different machine.
 
-## 1. Vì sao nhiều instance cần kho session dùng chung?
+## 1. Why Do Multiple Instances Need a Shared Session Store?
 
-Trong triển khai một instance, servlet container thường giữ session trong bộ nhớ của chính tiến trình. Cách này đơn giản nhưng tạo ra sự phụ thuộc vào instance:
+In a single-instance deployment, the servlet container typically keeps sessions in the memory of the process itself. This approach is simple, but it creates an instance dependency:
 
-- Người dùng đăng nhập qua instance A và session được lưu trong RAM của A.
-- Load balancer chuyển request tiếp theo đến instance B.
-- B không có session trong bộ nhớ riêng nên không khôi phục được trạng thái đăng nhập.
-- Người dùng có thể bị xem như chưa đăng nhập hoặc nhận trạng thái ứng dụng không nhất quán.
+- A user logs in through instance A, and the session is stored in A's RAM.
+- The load balancer routes the next request to instance B.
+- B does not have the session in its local memory, so it cannot restore the login state.
+- The user may appear logged out or observe inconsistent application state.
 
-Có thể cấu hình sticky session để load balancer cố gắng gửi một người dùng về cùng instance. Tuy nhiên, sticky routing không giải quyết đầy đủ lỗi instance, restart, rolling deployment hoặc nhu cầu truy cập session từ tác vụ chạy ở instance khác.
+Sticky sessions can be configured so the load balancer tries to route a user back to the same instance. However, sticky routing does not fully handle instance failures, restarts, rolling deployments, or the need to access sessions from tasks running on other instances.
 
-Với Spring Session, ứng dụng sử dụng SessionRepository thay cho bộ nhớ session cục bộ. Các instance cùng kết nối đến một repository bên ngoài. Session ID vẫn được gửi từ client, thường qua cookie; dữ liệu session được tải từ kho dùng chung.
+With Spring Session, the application uses a SessionRepository instead of local session memory. Instances connect together to an external repository. The session ID is still sent by the client, typically via a cookie; the session data is loaded from the shared store.
 
-## 2. Kiến trúc tổng thể
+## 2. Overall Architecture
 
-Một triển khai điển hình có load balancer, nhiều instance Spring và một kho session chung:
+A typical deployment includes a load balancer, multiple Spring instances, and a shared session store:
 
 ~~~mermaid
 flowchart TD
@@ -30,7 +30,7 @@ flowchart TD
     A --> F["SessionRepositoryFilter"]
     B --> G["SessionRepositoryFilter"]
     D --> H["SessionRepositoryFilter"]
-    F --> R[("Shared SessionRepository<br/>Redis hoặc JDBC")]
+    F --> R[("Shared SessionRepository<br/>Redis or JDBC")]
     G --> R
     H --> R
     R --> A
@@ -38,41 +38,41 @@ flowchart TD
     R --> D
 ~~~
 
-Luồng xử lý:
+Processing flow:
 
-1. Client gửi cookie hoặc header có session ID đến load balancer.
-2. Load balancer chuyển request đến một instance bất kỳ.
-3. SessionRepositoryFilter đọc session ID qua HttpSessionIdResolver.
-4. Filter dùng SessionRepository để tải session từ kho dùng chung.
-5. Controller, service và Spring Security làm việc với HttpSession như thông thường.
-6. Khi request kết thúc, filter lưu các thay đổi cần thiết vào repository và cập nhật định danh ở response nếu có thay đổi.
-7. Request sau có thể đến instance khác và tải cùng session từ kho chung.
+1. The client sends a cookie or header containing the session ID to the load balancer.
+2. The load balancer forwards the request to any instance.
+3. SessionRepositoryFilter reads the session ID via HttpSessionIdResolver.
+4. The filter uses SessionRepository to load the session from the shared store.
+5. Controllers, services, and Spring Security interact with HttpSession as usual.
+6. When the request finishes, the filter saves the required changes to the repository and updates the identifier in the response if it changed.
+7. Subsequent requests can go to a different instance and load the same session from the shared store.
 
-Spring Session giữ API HttpSession quen thuộc cho ứng dụng Servlet. Phần lưu trữ được thay đổi phía dưới; controller không cần tự gọi Redis hoặc SQL để quản lý từng thuộc tính session.
+Spring Session preserves the familiar HttpSession API for Servlet applications. Storage is swapped underneath; controllers do not need to call Redis or SQL directly to manage individual session attributes.
 
-## 3. Các điều kiện để mọi instance dùng cùng một session
+## 3. Requirements for Every Instance to Use the Same Session
 
-Chỉ cấu hình cùng loại backend là chưa đủ. Tất cả instance phải thống nhất những thông tin quyết định cách tìm, đọc, giải mã và cập nhật session:
+Simply configuring the same backend type is not enough. All instances must agree on the details that determine how a session is located, read, decoded, and updated:
 
-- Cùng Redis deployment hoặc cùng database/schema.
-- Cùng namespace hoặc tên bảng session.
-- Cùng cookie name, Path, Domain và chính sách SameSite nếu dùng cookie.
-- Cùng header name nếu dùng HeaderHttpSessionIdResolver.
-- Cùng timeout và cách áp dụng expiration.
-- Cùng serializer hoặc định dạng dữ liệu tương thích.
-- Cùng cấu hình principal index nếu cần tra cứu session theo người dùng.
-- Cùng cách xử lý session fixation, logout và security context.
-- Cùng phiên bản Spring Session tương thích trong giai đoạn triển khai.
+- The same Redis deployment or the same database/schema.
+- The same namespace or session table name.
+- The same cookie name, Path, Domain, and SameSite policy if using cookies.
+- The same header name if using HeaderHttpSessionIdResolver.
+- The same timeout and expiration enforcement behavior.
+- The same serializer or compatible data format.
+- The same principal index configuration if looking up sessions by user is needed.
+- The same handling of session fixation, logout, and security context.
+- Compatible Spring Session versions during deployment rollouts.
 
-Nếu một instance dùng namespace Redis khác, instance đó sẽ không tìm thấy session dù kết nối đến cùng Redis server. Nếu cookie name hoặc Domain khác nhau, client có thể gửi định danh không giống nhau đến các instance. Nếu serializer khác nhau, instance này có thể ghi dữ liệu mà instance kia không đọc được.
+If one instance uses a different Redis namespace, it will not find the session even when connected to the same Redis server. If the cookie name or Domain differs, the client may send different identifiers to different instances. If serializers differ, one instance may write data that another instance cannot read.
 
-Hãy quản lý các giá trị này bằng cấu hình dùng chung, biến môi trường hoặc hệ thống quản lý cấu hình. Tránh để mỗi replica có file cấu hình độc lập được chỉnh thủ công.
+Manage these values through shared configuration, environment variables, or a configuration management system. Avoid leaving each replica with an independent configuration file edited manually.
 
-## 4. Cấu hình Spring Session với Redis
+## 4. Configuring Spring Session with Redis
 
-Redis thường phù hợp khi cần truy cập session nhanh và có thể vận hành một dịch vụ dữ liệu phân tán riêng. Ứng dụng cần dependency Spring Session Data Redis và Redis client tương thích với phiên bản Spring Boot/Spring Session.
+Redis is often suitable when fast session access is required and operating a separate distributed data service is feasible. The application needs the Spring Session Data Redis dependency and a Redis client compatible with the Spring Boot/Spring Session version.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~yaml
 spring:
@@ -91,23 +91,23 @@ spring:
         enabled: true
 ~~~
 
-Các tên property và cấu trúc TLS có thể khác theo phiên bản Spring Boot; hãy dùng cấu hình được tài liệu của phiên bản dự án hỗ trợ. Không đưa password hoặc secret vào file cấu hình được commit. Lấy thông tin xác thực từ secret manager hoặc biến môi trường được bảo vệ.
+Property names and TLS configuration structure may vary by Spring Boot version; use the configuration supported by your project version's documentation. Do not put passwords or secrets into committed configuration files. Retrieve credentials from a secret manager or protected environment variables.
 
-Trong nhiều ứng dụng Spring Boot, auto-configuration tạo Redis-backed SessionRepository khi dependency và cấu hình phù hợp có mặt. Với cấu hình thủ công, Spring Session cung cấp annotation như EnableRedisHttpSession. Chọn một cách cấu hình rõ ràng và tránh đồng thời tạo nhiều repository hoặc filter cạnh tranh.
+In many Spring Boot applications, auto-configuration creates a Redis-backed SessionRepository when the appropriate dependencies and settings are present. For manual configuration, Spring Session provides annotations such as EnableRedisHttpSession. Pick one clear configuration approach and avoid creating multiple competing repositories or filters at the same time.
 
-Namespace tách dữ liệu session của ứng dụng khỏi ứng dụng khác dùng chung Redis. Mọi instance của cùng ứng dụng phải dùng cùng namespace. Các ứng dụng khác nên dùng namespace riêng để tránh xung đột key, cấu hình expiration và kiểu dữ liệu.
+The namespace separates an application's session data from other applications sharing the same Redis instance. Every instance of the same application must use the same namespace. Other applications should use their own namespaces to avoid key, expiration configuration, and data type collisions.
 
-### Redis deployment và HA
+### Redis Deployment and HA
 
-Kho Redis cần được triển khai với độ sẵn sàng phù hợp. Tùy yêu cầu, hệ thống có thể dùng managed Redis, Sentinel hoặc Redis Cluster. Cần kiểm tra Spring Data Redis client và Spring Session version có tương thích với topology đó hay không.
+The Redis store should be deployed with appropriate availability. Depending on requirements, the system can use managed Redis, Sentinel, or Redis Cluster. Verify that the Spring Data Redis client and Spring Session version are compatible with that topology.
 
-Redis replica hoặc cluster không tự động bảo đảm mọi loại lỗi đều không mất dữ liệu. Hãy hiểu chính sách replication, failover, persistence, backup và consistency của dịch vụ đang dùng. Nếu Redis mất dữ liệu session, người dùng có thể phải đăng nhập lại; không có cấu hình sticky session nào khôi phục được dữ liệu đã mất khỏi kho chung.
+A Redis replica or cluster does not automatically guarantee zero data loss across all failure modes. Understand the replication, failover, persistence, backup, and consistency policies of the service in use. If Redis loses session data, users may have to log in again; no sticky session configuration can recover data lost from the shared store.
 
-## 5. Cấu hình Spring Session với JDBC
+## 5. Configuring Spring Session with JDBC
 
-JDBC phù hợp khi tổ chức muốn lưu session trong database quan hệ hiện có hoặc cần quản lý schema và backup theo quy trình database. Ứng dụng cần dependency Spring Session JDBC và một DataSource được cấu hình.
+JDBC fits when an organization wants to store sessions in an existing relational database or needs to manage schemas and backups using database workflows. The application needs the Spring Session JDBC dependency and a configured DataSource.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spring:
@@ -123,17 +123,17 @@ spring:
     password: <secret-from-environment>
 ~~~
 
-Trong production, nên quản lý schema bằng Flyway, Liquibase hoặc quy trình migration của tổ chức. Dùng schema mẫu phù hợp với phiên bản Spring Session; khi đổi tên bảng, phải cập nhật đầy đủ các bảng và cấu trúc liên quan. Tài khoản runtime chỉ nên có quyền cần thiết để đọc/ghi/xóa session.
+In production, manage the schema with Flyway, Liquibase, or your organization's migration workflow. Use the template schema matching your Spring Session version; when renaming tables, update all related tables and structures completely. The runtime account should only have the permissions needed to read, write, and delete sessions.
 
-Mọi instance phải dùng cùng database, schema và tên bảng. Nếu một node trỏ sang database replica chỉ đọc, database khác hoặc schema riêng, session sẽ không được chia sẻ đúng cách.
+Every instance must use the same database, schema, and table name. If a node points to a read-only database replica, a different database, or a separate schema, sessions will not be shared properly.
 
-JDBC cung cấp transaction và độ bền theo khả năng database, nhưng session read/write vẫn tạo truy vấn. Cần đo connection pool, số lần ghi, thời gian truy vấn, index và tác vụ cleanup trước khi chọn JDBC cho lưu lượng lớn.
+JDBC provides transactions and durability according to database capabilities, though session reads and writes still generate queries. Measure connection pool usage, write counts, query latency, indexes, and cleanup jobs before choosing JDBC for high-traffic workloads.
 
-## 6. Cookie và định danh session phải nhất quán
+## 6. Cookies and Session Identifiers Must Be Consistent
 
-Trong mô hình cookie, browser gửi session ID theo domain, path và các thuộc tính cookie. Spring Session thường dùng cookie resolver để đọc/ghi ID. Tất cả instance phục vụ cùng ứng dụng phải hiểu cùng một cookie.
+In the cookie model, the browser sends the session ID based on domain, path, and cookie attributes. Spring Session typically uses a cookie resolver to read and write the ID. All instances serving the same application must understand the same cookie.
 
-Ví dụ cấu hình cookie dùng chung:
+Example shared cookie configuration:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -157,195 +157,195 @@ class SharedSessionCookieConfiguration {
 }
 ~~~
 
-Ví dụ này giả định ứng dụng được truy cập qua HTTPS và cookie cần dùng trong cùng site. Với frontend cross-site, cần đánh giá SameSite=None cùng Secure, CORS credentials và CSRF protection. Không bật một chính sách cookie khác nhau trên từng instance.
+This example assumes the application is accessed over HTTPS and cookies are used within the same site. For cross-site frontends, evaluate SameSite=None with Secure, CORS credentials, and CSRF protection. Do not enable a different cookie policy on individual instances.
 
-Nếu dùng HeaderHttpSessionIdResolver cho API client, mọi instance cũng phải dùng cùng tên header và cùng quy tắc ghi/xóa định danh. Client phải gửi header trong mọi request cần session và phải xóa ID khi nhận tín hiệu logout/expiration.
+If using HeaderHttpSessionIdResolver for API clients, every instance must also use the same header name and the same rules for writing/clearing the identifier. The client must send the header on every request requiring a session and must clear the ID upon receiving a logout or expiration signal.
 
-Không dùng đồng thời cookie resolver và header resolver theo cách không có quy tắc ưu tiên rõ ràng. Một request đi đến node A có thể được hiểu khác với request đến node B nếu hai node chọn nguồn session ID khác nhau.
+Do not use both a cookie resolver and a header resolver simultaneously without clear precedence rules. A request hitting node A could be interpreted differently from a request hitting node B if the two nodes choose different session ID sources.
 
-## 7. Load balancing và sticky session
+## 7. Load Balancing and Sticky Sessions
 
-Khi session đã được lưu trong repository dùng chung, request có thể được chuyển đến bất kỳ instance tương thích nào. Sticky session không còn là yêu cầu để giữ tính đúng đắn của HttpSession.
+Once sessions are stored in a shared repository, requests can be routed to any compatible instance. Sticky sessions are no longer required for HttpSession correctness.
 
-Sticky session vẫn có thể được dùng như một tối ưu nhằm giảm số lần đọc repository hoặc giữ một số trạng thái kết nối cục bộ. Tuy nhiên:
+Sticky sessions may still be used as an optimization to reduce repository reads or keep certain local connection state. However:
 
-- Không được dựa vào sticky routing để thay thế shared repository.
-- Khi instance bị restart hoặc mất kết nối, request vẫn phải được xử lý bởi node khác.
-- Không lưu trạng thái xác thực quan trọng chỉ trong RAM của một instance.
-- Nếu dùng cache session cục bộ, phải hiểu invalidation và consistency giữa các node.
+- Do not rely on sticky routing as a replacement for a shared repository.
+- When an instance restarts or loses connectivity, requests must still be handled by other nodes.
+- Do not store critical authentication state solely in a single instance's RAM.
+- If using a local session cache, understand invalidation and cross-node consistency.
 
-Với load balancer, cần bật hỗ trợ WebSocket nếu ứng dụng có WebSocket endpoint và cấu hình timeout phù hợp. Cũng cần kiểm tra forwarded headers, HTTPS termination và cookie Domain/Path khi ứng dụng chạy sau reverse proxy.
+For the load balancer, enable WebSocket support if the application has WebSocket endpoints and configure appropriate timeouts. Also check forwarded headers, HTTPS termination, and cookie Domain/Path when running behind a reverse proxy.
 
-## 8. Vòng đời request và lưu session giữa các node
+## 8. Request Lifecycle and Saving Sessions Across Nodes
 
-SessionRepositoryFilter là thành phần kết nối Servlet API với repository. Filter cần được đăng ký đúng thứ tự trước các filter bảo mật và filter ứng dụng cần dùng HttpSession. Spring Boot và Spring Session thường quản lý thứ tự đăng ký khi dùng auto-configuration phù hợp.
+SessionRepositoryFilter is the component that bridges the Servlet API and the repository. The filter must be registered in the right order before security filters and application filters that use HttpSession. Spring Boot and Spring Session normally manage registration order when using appropriate auto-configuration.
 
-Trong một request:
+During a request:
 
-1. Filter đọc session ID từ cookie/header.
-2. Repository tải session nếu ID hợp lệ và chưa hết hạn.
-3. Ứng dụng đọc hoặc cập nhật thuộc tính qua HttpSession.
-4. Filter lưu thay đổi theo flush/save mode và hợp đồng của repository.
-5. Resolver cập nhật cookie/header nếu session mới được tạo, ID được đổi hoặc session bị invalidate.
+1. The filter reads the session ID from the cookie/header.
+2. The repository loads the session if the ID is valid and not expired.
+3. The application reads or updates attributes via HttpSession.
+4. The filter persists changes according to the flush/save mode and repository contract.
+5. The resolver updates the cookie/header if a new session was created, the ID changed, or the session was invalidated.
 
-Không cần tự gọi Redis hoặc SQL trong controller để lưu mỗi thuộc tính session. Việc ghi thủ công có thể tạo dữ liệu không đồng nhất với repository và bỏ qua cơ chế lifecycle của Spring Session.
+You do not need to call Redis or SQL manually inside controllers to save each session attribute. Manual writes can leave data inconsistent with the repository and bypass Spring Session's lifecycle mechanisms.
 
-Nếu request chỉ đọc session, số lần ghi có thể khác với request cập nhật thuộc tính. FlushMode và SaveMode ảnh hưởng thời điểm và phạm vi ghi; cấu hình cần được thống nhất trên mọi instance.
+If a request only reads the session, write counts can differ from a request that updates attributes. FlushMode and SaveMode determine when and how much is written; configuration must be consistent across all instances.
 
-## 9. Timeout và expiration trong kho dùng chung
+## 9. Timeouts and Expiration in a Shared Store
 
-Session thường có idle timeout. Khi không được truy cập trong khoảng thời gian đó, session hết hạn và không còn được xem là hợp lệ. Spring Session ghi nhận thời gian truy cập và phối hợp với backend để thực thi expiration.
+Sessions typically have an idle timeout. When not accessed within that duration, the session expires and is no longer considered valid. Spring Session records the last accessed time and coordinates with the backend to enforce expiration.
 
-Với Redis, repository quản lý TTL và các key phụ trợ theo implementation. Với JDBC, repository kiểm tra thời hạn và có thể dọn các bản ghi hết hạn bằng tác vụ cleanup. Không tự đặt TTL ở tầng Redis hoặc job SQL ngắn hơn timeout session của ứng dụng.
+With Redis, the repository manages TTL and auxiliary keys according to its implementation. With JDBC, the repository checks expiration timestamps and can remove expired records via a cleanup job. Do not set a Redis-layer TTL or SQL job interval shorter than the application's session timeout.
 
-Các instance phải dùng timeout thống nhất. Nếu node A đặt timeout 30 phút còn node B đặt 10 phút, việc một request đi qua từng node có thể làm kết quả khó dự đoán. Cấu hình timeout theo môi trường nên được quản lý tập trung.
+Instances must use a uniform timeout. If node A sets a 30-minute timeout while node B sets 10 minutes, routing requests across nodes can produce unpredictable behavior. Environment-specific timeout configuration should be centrally managed.
 
-Phân biệt:
+Distinguish between:
 
-- Idle timeout: thời gian tối đa session không được truy cập.
-- Absolute lifetime: tổng thời gian tối đa từ lúc đăng nhập, bất kể có hoạt động hay không.
-- Cookie Max-Age/Expires: thời gian browser giữ cookie.
-- Backend TTL/cleanup: thời gian dữ liệu được giữ hoặc dọn trong Redis/JDBC.
+- Idle timeout: the maximum time a session can go without being accessed.
+- Absolute lifetime: the maximum total time since login, regardless of activity.
+- Cookie Max-Age/Expires: how long the browser retains the cookie.
+- Backend TTL/cleanup: how long data is kept or when it is purged in Redis/JDBC.
 
-Nếu cần absolute lifetime, lưu mốc xác thực riêng và kiểm tra ở tầng bảo mật. Không dùng idle timeout làm giới hạn tuyệt đối.
+If an absolute lifetime is needed, store the authentication timestamp separately and check it in the security layer. Do not use idle timeout as an absolute limit.
 
-## 10. Cập nhật session đồng thời từ nhiều instance
+## 10. Concurrent Session Updates from Multiple Instances
 
-Khi nhiều request cùng dùng một session, chúng có thể được xử lý đồng thời trên các node khác nhau. Ví dụ hai tab cùng đọc giá trị cart, mỗi tab thêm một sản phẩm rồi ghi lại. Nếu cả hai cùng cập nhật từ một trạng thái cũ, thay đổi của request ghi sau có thể ghi đè thay đổi của request kia.
+When multiple requests share a session, they can be processed concurrently on different nodes. For example, two tabs read the same cart value, each adds an item, and both write it back. If both update from the same stale state, the second write can overwrite the first request's changes.
 
-Shared repository không tự động biến mọi thao tác trên thuộc tính session thành transaction nghiệp vụ nguyên tử. FlushMode và SaveMode quyết định thời điểm/phạm vi lưu, nhưng không thay thế cơ chế khóa hoặc cập nhật nguyên tử cho dữ liệu có tranh chấp.
+A shared repository does not automatically turn every operation on session attributes into an atomic business transaction. FlushMode and SaveMode control when and what is saved, but they do not replace locking or atomic updates for contended data.
 
-Nguyên tắc:
+Principles:
 
-- Chỉ lưu dữ liệu nhỏ, tạm thời và ít tranh chấp trong session.
-- Không dùng session làm bộ đếm tiền, số lượng tồn kho hoặc trạng thái đơn hàng cần tính đúng khi cập nhật đồng thời.
-- Dữ liệu nghiệp vụ quan trọng nên nằm trong database/service có transaction hoặc optimistic locking.
-- Với object mutable trong session, cập nhật rõ ràng và đặt lại attribute khi SaveMode yêu cầu.
-- Kiểm thử hai request đồng thời trên hai instance để phát hiện lost update.
+- Only store small, temporary, low-contention data in the session.
+- Do not use the session for monetary balances, inventory counts, or order states that require accuracy under concurrent updates.
+- Important business data should live in a database/service with transactions or optimistic locking.
+- For mutable objects in the session, update them explicitly and re-set the attribute when required by SaveMode.
+- Test concurrent requests across two instances to detect lost updates.
 
-Nếu cần giới hạn số session cho một principal, tra cứu index rồi tạo session mới có thể phát sinh race khi hai lần đăng nhập cùng lúc. Cần cơ chế điều phối hoặc kiểm tra lại sau khi tạo; không giả định một lần đọc index rồi ghi session là thao tác nguyên tử.
+If you need to limit the number of sessions per principal, querying the index and then creating a new session can race when two logins occur at the same time. Use coordination or re-verify after creation; do not assume an index read followed by a session write is atomic.
 
-## 11. Session fixation, đăng nhập và logout trên nhiều node
+## 11. Session Fixation, Login, and Logout Across Multiple Nodes
 
-Sau khi đăng nhập, Spring Security có thể đổi session ID theo chiến lược chống session fixation. Session ID mới phải được lưu và dùng chung qua repository để request tiếp theo ở node khác vẫn hợp lệ.
+After login, Spring Security can change the session ID as part of session fixation protection. The new session ID must be saved and shared through the repository so subsequent requests on other nodes remain valid.
 
-Logout qua Spring Security hoặc HttpSession.invalidate() phải xóa session ở kho chung. Khi một node thu hồi session, request tiếp theo đến node khác phải bị từ chối vì repository không còn phiên hợp lệ.
+Logging out through Spring Security or HttpSession.invalidate() must delete the session in the shared store. When one node revokes a session, subsequent requests to other nodes must be rejected because the repository no longer holds a valid session.
 
-Đối với logout mọi thiết bị, cần tra cứu session theo principal và thu hồi từng phiên bằng repository API. Nếu cần ngăn cả phiên mới được tạo đồng thời, có thể dùng authentication version/session generation hoặc trạng thái thu hồi ở cấp tài khoản.
+To log out across all devices, look up sessions by principal and revoke each session through the repository API. If you also need to prevent new sessions from being created concurrently, use an authentication version/session generation or an account-level revocation state.
 
-Không chỉ xóa cookie ở browser. Cookie bị xóa không làm session phía server biến mất. Ngược lại, xóa session trong repository không thể xóa ngay cookie đang nằm trên thiết bị khác; thiết bị đó cần nhận response hoặc phát hiện ID cũ không còn hợp lệ ở request tiếp theo.
+Do not merely delete the cookie in the browser. Deleting the cookie does not remove the server-side session. Conversely, deleting the session in the repository cannot immediately remove cookies sitting on other devices; those devices will either receive a response update or see the old ID rejected on their next request.
 
-## 12. Rolling deployment và tương thích dữ liệu
+## 12. Rolling Deployments and Data Compatibility
 
-Trong rolling deployment, phiên bản ứng dụng cũ và mới có thể cùng truy cập repository trong một khoảng thời gian. Vì vậy, session được ghi bởi phiên bản này có thể được đọc bởi phiên bản kia.
+During a rolling deployment, old and new application versions can access the repository simultaneously for a period of time. Therefore, a session written by one version can be read by the other version.
 
-Rủi ro thường gặp:
+Common risks:
 
-- Class hoặc DTO lưu trong session đổi package, tên hoặc cấu trúc.
-- Serializer mới không đọc được dữ liệu đã ghi theo định dạng cũ.
-- Enum hoặc kiểu thuộc tính thay đổi.
-- Một node dùng SaveMode/FlushMode khác node còn lại.
-- Cookie name, namespace hoặc principal resolver thay đổi giữa các bản phát hành.
+- A class or DTO stored in the session changes its package, name, or structure.
+- A new serializer cannot read data written in the old format.
+- An enum or attribute type changes.
+- One node uses a different SaveMode/FlushMode than the remaining nodes.
+- Cookie name, namespace, or principal resolver changes between releases.
 
-Hãy lưu DTO nhỏ và ổn định, tránh lưu trực tiếp entity ORM hoặc object graph phụ thuộc nhiều class nội bộ. Khi cần thay đổi định dạng session, thiết kế tương thích ngược trong giai đoạn rollout, chờ session cũ hết hạn hoặc dùng migration/namespace mới theo kế hoạch.
+Store small, stable DTOs and avoid storing ORM entities or object graphs tied to many internal classes directly. When changing the session format, design backward compatibility during rollout, wait for old sessions to expire, or use a planned migration/new namespace.
 
-Trước khi triển khai phiên bản mới, kiểm thử khả năng đọc dữ liệu do phiên bản cũ ghi. Nếu cần rolling back, kiểm tra chiều ngược lại: phiên bản cũ có đọc được dữ liệu mà phiên bản mới đã cập nhật hay không.
+Before deploying a new version, test its ability to read data written by the previous version. If a rollback might be needed, verify the reverse direction as well: whether the old version can read data updated by the new version.
 
-## 13. Xử lý lỗi instance và lỗi kho session
+## 13. Handling Instance Failures and Session Store Failures
 
-Shared session store giúp ứng dụng chịu được lỗi một instance web, nhưng kho session trở thành thành phần quan trọng của đường xử lý request.
+A shared session store helps the application survive the failure of a web instance, but the session store becomes a critical component on the request processing path.
 
-| Sự cố | Hành vi mong đợi | Việc cần kiểm tra |
+| Incident | Expected Behavior | What to Check |
 | --- | --- | --- |
-| Instance A dừng | Load balancer chuyển request sang B; B tải session từ repository | Health check, kết nối B đến store và cookie |
-| Instance restart | Session tiếp tục tồn tại nếu store còn khỏe | Không lưu trạng thái phiên quan trọng trong RAM |
-| Redis/JDBC tạm mất kết nối | Request cần session có thể lỗi hoặc không xác thực được | Timeout, retry có giới hạn, circuit breaker và cảnh báo |
-| Redis failover | Client kết nối lại endpoint hợp lệ; có thể có gián đoạn ngắn | Topology, reconnect, replication và durability |
-| Database quá tải | Đọc/ghi session chậm hoặc timeout | Connection pool, query latency và tải cleanup |
-| Một node cấu hình sai namespace | Node đó không tìm thấy session của các node khác | So sánh cấu hình runtime giữa replicas |
+| Instance A stops | Load balancer routes requests to B; B loads the session from the repository | Health checks, B's connectivity to the store, and cookies |
+| Instance restarts | Sessions persist as long as the store remains healthy | No critical session state stored in RAM |
+| Temporary Redis/JDBC disconnect | Requests requiring a session may fail or be unable to authenticate | Timeouts, bounded retries, circuit breakers, and alerts |
+| Redis failover | Client reconnects to a valid endpoint; brief interruption may occur | Topology, reconnect, replication, and durability |
+| Database overload | Session reads/writes slow down or time out | Connection pool, query latency, and cleanup load |
+| One node misconfigured namespace | That node cannot find sessions from other nodes | Compare runtime configuration across replicas |
 
-Với chức năng xác thực, không nên fail-open bằng cách coi lỗi repository là một session mới vô danh rồi tiếp tục cho phép thao tác được bảo vệ. Khi không thể xác minh session, ứng dụng nên từ chối request được bảo vệ hoặc trả lỗi có kiểm soát.
+For authentication features, do not fail open by treating a repository error as a new anonymous session and continuing to allow protected operations. When the session cannot be verified, the application should reject protected requests or return a controlled error.
 
-Không retry vô hạn các thao tác ghi session. Retry cần có giới hạn và phải hiểu khả năng lặp lại an toàn của thao tác. Theo dõi lỗi repository để phân biệt session không tồn tại với backend không truy cập được.
+Do not retry session writes indefinitely. Retries must be bounded and aligned with whether the operation is safe to repeat. Monitor repository errors to distinguish a missing session from an unreachable backend.
 
-## 14. Bảo mật kho session dùng chung
+## 14. Securing a Shared Session Store
 
-Kho session chứa trạng thái xác thực và có thể chứa dữ liệu cá nhân. Mọi node có quyền truy cập repository đều có khả năng đọc hoặc sửa trạng thái phiên. Cần bảo vệ backend và đường truyền:
+The session store holds authentication state and may contain personal data. Any node with repository access can read or modify session state. Protect both the backend and the transport path:
 
-- Dùng TLS giữa ứng dụng và Redis/database khi hạ tầng hỗ trợ.
-- Dùng authentication và ACL tối thiểu cho từng ứng dụng.
-- Đặt Redis/database trong mạng riêng; không mở trực tiếp ra Internet.
-- Tách namespace hoặc schema giữa các ứng dụng.
-- Không ghi cookie, session ID hoặc toàn bộ session attributes vào log.
-- Dùng cookie HttpOnly, Secure và SameSite phù hợp.
-- Duy trì CSRF protection nếu browser xác thực bằng cookie.
-- Hạn chế quyền truy cập kho session từ các công cụ quản trị và môi trường phát triển.
-- Bảo vệ backup, snapshot và dump vì chúng có thể chứa dữ liệu session.
+- Use TLS between the application and Redis/database when supported by the infrastructure.
+- Use authentication and least-privilege ACLs per application.
+- Place Redis/databases on a private network; do not expose them directly to the Internet.
+- Separate namespaces or schemas between applications.
+- Do not log cookies, session IDs, or full session attributes.
+- Use HttpOnly, Secure, and appropriate SameSite cookie flags.
+- Maintain CSRF protection if browsers authenticate via cookies.
+- Restrict access to the session store from admin tools and development environments.
+- Protect backups, snapshots, and dumps because they may contain session data.
 
-Không dùng namespace như một ranh giới bảo mật duy nhất. ACL và quyền database phải ngăn ứng dụng không liên quan đọc hoặc ghi dữ liệu session của ứng dụng khác.
+Do not rely on a namespace as the sole security boundary. ACLs and database permissions must prevent unrelated applications from reading or writing another application's session data.
 
-## 15. Giám sát vận hành
+## 15. Operational Monitoring
 
-Theo dõi cả ứng dụng và kho session:
+Monitor both the application and the session store:
 
-- Số session đang hoạt động và tốc độ tạo/xóa session.
-- Tỷ lệ request không tìm thấy session và số lần người dùng bị yêu cầu đăng nhập lại bất thường.
-- Độ trễ đọc/ghi repository.
-- Redis memory, evictions, connections, replication lag hoặc trạng thái cluster.
-- JDBC connection pool, query latency, lock contention và kích thước bảng session.
-- Số session hết hạn và thời gian cleanup.
-- Lỗi serialization/deserialization.
-- Sự khác biệt cấu hình giữa các replica.
+- Active session count and session creation/deletion rates.
+- Rate of requests with missing sessions and unexpected re-login prompts.
+- Repository read/write latency.
+- Redis memory, evictions, connections, replication lag, or cluster health.
+- JDBC connection pool usage, query latency, lock contention, and session table size.
+- Number of expired sessions and cleanup duration.
+- Serialization/deserialization errors.
+- Configuration drift across replicas.
 
-Đặt cảnh báo cho repository unavailable, connection pool cạn, Redis memory pressure, replication/failover bất thường và tỷ lệ session miss tăng đột ngột. Không log session ID để điều tra; dùng request correlation ID và principal đã được bảo vệ.
+Set alerts for repository unavailability, connection pool exhaustion, Redis memory pressure, abnormal replication/failover events, and sudden spikes in session misses. Do not log session IDs for investigation; use request correlation IDs and protected principal identifiers.
 
-## 16. Kiểm thử chia sẻ session giữa các instance
+## 16. Testing Session Sharing Across Instances
 
-Kiểm thử quan trọng nhất là chứng minh session tạo ở một node có thể được đọc và cập nhật ở node khác.
+The most important test is proving that a session created on one node can be read and updated on another node.
 
-| Kịch bản | Thực hiện | Kết quả cần xác nhận |
+| Scenario | Execution | Expected Result to Verify |
 | --- | --- | --- |
-| Đăng nhập ở A, đọc ở B | Gửi request login đến A, giữ cookie rồi gửi request đến B | B nhận đúng principal và thuộc tính session |
-| Cập nhật ở B, đọc ở A | B thay đổi một attribute; A đọc ở request sau | Thay đổi được lưu theo repository |
-| Logout ở A, request đến B | Invalidate session ở A rồi gửi cookie cũ đến B | B không chấp nhận session cũ |
-| Không sticky session | Luân phiên request qua A, B, C | Người dùng giữ trạng thái trong suốt chuỗi request |
-| Instance crash | Dừng node đang xử lý sau khi session đã lưu | Node còn lại tiếp tục đọc session |
-| Backend outage | Ngắt Redis/database trong test | Request bảo vệ được xử lý fail-closed và có lỗi quan sát được |
-| Timeout | Chờ quá idle timeout | Session hết hạn trên mọi instance |
-| Concurrent update | Hai node cập nhật cùng session | Phát hiện và xử lý lost update theo thiết kế |
-| Rolling deployment | Phiên bản cũ và mới cùng đọc session | Serializer và cấu hình tương thích |
-| Cookie/header mismatch | Cố ý cấu hình resolver khác nhau trong test | Test phát hiện node không đọc được định danh |
+| Log in on A, read on B | Send login request to A, keep the cookie, then send a request to B | B receives the correct principal and session attributes |
+| Update on B, read on A | B modifies an attribute; A reads it on the next request | The change is persisted according to the repository |
+| Log out on A, request to B | Invalidate the session on A, then send the old cookie to B | B rejects the old session |
+| No sticky session | Alternate requests across A, B, and C | The user retains state throughout the request sequence |
+| Instance crash | Stop the handling node after the session is saved | Remaining nodes continue reading the session |
+| Backend outage | Disconnect Redis/database in the test | Protected requests fail closed with observable errors |
+| Timeout | Wait past the idle timeout | The session expires across all instances |
+| Concurrent update | Two nodes update the same session | Lost updates are detected and handled as designed |
+| Rolling deployment | Old and new versions read sessions concurrently | Serializers and configurations are compatible |
+| Cookie/header mismatch | Intentionally configure different resolvers in a test | The test catches that a node cannot read the identifier |
 
-Nên dùng Testcontainers hoặc môi trường integration có Redis/database thật. Mock SessionRepository chỉ kiểm tra logic ứng dụng, không chứng minh serializer, TTL, failover hoặc chia sẻ dữ liệu hoạt động.
+Prefer Testcontainers or integration environments with a real Redis/database instance. Mocking SessionRepository only tests application logic and does not prove that serialization, TTL, failover, or data sharing actually work.
 
-## 17. Lỗi thường gặp
+## 17. Common Issues
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Người dùng bị đăng xuất khi request đổi node | Các instance dùng repository hoặc namespace khác nhau | Đồng bộ store, namespace và cấu hình |
-| Chỉ một số node đọc được session | Một node dùng sai cookie resolver, serializer hoặc database schema | So sánh cấu hình runtime giữa các replica |
-| Session mất khi restart web instance | Ứng dụng vẫn dùng local in-memory session | Xác nhận Spring Session repository và filter đã được kích hoạt |
-| Logout ở node A nhưng node B vẫn chấp nhận session | Xóa không đến shared store hoặc node B dùng store khác | Kiểm tra repository endpoint, namespace và cache cục bộ |
-| Session hết hạn không đồng nhất | Timeout hoặc TTL khác nhau giữa các node | Quản lý timeout tập trung và kiểm thử backend expiration |
-| Thuộc tính bị mất khi hai request chạy song song | Lost update do cả hai ghi từ trạng thái cũ | Đưa dữ liệu tranh chấp vào kho có transaction/locking |
-| Lỗi deserialize sau rollout | Các phiên bản không tương thích class/serializer | Giữ định dạng tương thích và triển khai migration |
-| Tăng độ trễ sau khi bỏ sticky routing | Tải repository tăng hoặc pool chưa đủ | Đo latency, tối ưu store và connection pool |
+| Users get logged out when requests switch nodes | Instances use different repositories or namespaces | Synchronize store, namespace, and configuration |
+| Only some nodes can read the session | A node uses the wrong cookie resolver, serializer, or database schema | Compare runtime configuration across replicas |
+| Sessions are lost on web instance restart | Application is still using local in-memory sessions | Verify the Spring Session repository and filter are active |
+| Logout on node A, yet node B still accepts the session | Deletion did not reach the shared store or node B uses another store | Check repository endpoint, namespace, and local caches |
+| Inconsistent session expiration | Timeout or TTL differs across nodes | Centralize timeout configuration and test backend expiration |
+| Attributes lost during parallel requests | Lost update from both writing stale state | Move contended data into a store with transactions/locking |
+| Deserialization errors after rollout | Incompatible classes/serializers between versions | Keep formats compatible and plan migrations |
+| Latency increase after disabling sticky routing | Higher repository load or undersized pool | Measure latency, tune the store and connection pool |
 
-Khi chẩn đoán, ghi nhận request đã đến node nào, node đó dùng repository nào, namespace/schema nào và resolver nào. So sánh các giá trị cấu hình đã được bind trong runtime thay vì chỉ nhìn file cấu hình nguồn.
+When diagnosing, record which node handled the request, which repository it used, which namespace/schema it targeted, and which resolver ran. Compare the actual runtime-bound configuration values rather than looking only at source config files.
 
-## 18. Checklist triển khai nhiều instance
+## 18. Multi-Instance Deployment Checklist
 
-- [ ] Chọn Redis hoặc JDBC theo yêu cầu độ trễ, durability, vận hành và tải.
-- [ ] Dùng dependency Spring Session tương thích với Spring Boot/Spring Security.
-- [ ] Bảo đảm mọi instance sử dụng cùng repository, namespace/schema và serializer.
-- [ ] Đồng bộ cookie name, Path, Domain, Secure, HttpOnly, SameSite hoặc header resolver.
-- [ ] Đặt timeout và expiration nhất quán.
-- [ ] Xác nhận SessionRepositoryFilter được đăng ký đúng thứ tự.
-- [ ] Không dựa vào sticky session để giữ tính đúng đắn của session.
-- [ ] Kiểm tra logout, session fixation và thu hồi session từ xa.
-- [ ] Kiểm thử cập nhật đồng thời và tương thích dữ liệu khi rolling deployment.
-- [ ] Thiết kế HA, backup, network security và quyền truy cập cho Redis/database.
-- [ ] Đặt cảnh báo cho lỗi repository, độ trễ, memory/connection pool và session expiration.
-- [ ] Kiểm thử failover của node ứng dụng và backend trước khi đưa vào production.
+- [ ] Choose Redis or JDBC based on latency, durability, operational, and load requirements.
+- [ ] Use Spring Session dependencies compatible with Spring Boot/Spring Security.
+- [ ] Ensure every instance uses the same repository, namespace/schema, and serializer.
+- [ ] Align cookie name, Path, Domain, Secure, HttpOnly, SameSite, or header resolver settings.
+- [ ] Set consistent timeouts and expiration rules.
+- [ ] Verify SessionRepositoryFilter is registered in the proper order.
+- [ ] Do not depend on sticky sessions for session correctness.
+- [ ] Verify logout, session fixation handling, and remote session revocation.
+- [ ] Test concurrent updates and data compatibility for rolling deployments.
+- [ ] Design HA, backups, network security, and access control for Redis/databases.
+- [ ] Configure alerts for repository errors, latency, memory/connection pools, and session expiration.
+- [ ] Test application node and backend failover before going to production.
 
-Chia sẻ kho phiên giúp các instance Spring hoạt động như một nhóm xử lý request có thể thay thế lẫn nhau. Điều kiện cốt lõi là mọi instance cùng đọc và ghi một repository với cấu hình cookie/header, namespace, timeout và serialization tương thích. Khi kết hợp kiểm thử không sticky session, xử lý cập nhật đồng thời, triển khai tương thích dữ liệu và giám sát backend, Spring Session giúp duy trì trạng thái người dùng ổn định trong môi trường scale ngang.
+Sharing a session store allows Spring instances to operate as an interchangeable pool of request handlers. The core requirement is that every instance reads from and writes to a single repository with compatible cookie/header settings, namespace, timeout, and serialization. Combined with non-sticky testing, concurrent-update handling, compatible deployments, and backend monitoring, Spring Session keeps user state stable in horizontally scaled environments.

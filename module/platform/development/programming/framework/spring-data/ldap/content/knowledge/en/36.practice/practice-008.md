@@ -1,26 +1,26 @@
-# Đồng bộ dữ liệu vào ứng dụng bằng định danh ổn định
+# Synchronizing Data into Applications Using Stable Identifiers
 
-> **Chương:** Thực hành  
-> **Module:** SPRING_DATA_LDAP — truy cập dịch vụ thư mục LDAP qua Spring Data LDAP repository và Spring LDAP `LdapTemplate`, ánh xạ entry phân cấp sang Java; hiểu DN, `objectClass`, schema, truy vấn repository/LdapTemplate, CRUD, filter an toàn, bảo mật kết nối và kiểm thử với directory.
+> **Chapter:** Practice  
+> **Module:** SPRING_DATA_LDAP — accessing LDAP directory services via Spring Data LDAP repositories and Spring LDAP `LdapTemplate`, mapping hierarchical entries to Java; understanding DNs, `objectClass`, schemas, repository/`LdapTemplate` queries, CRUD, safe filters, connection security, and testing with a directory.
 
-## Mục tiêu thực hành
+## Lab Objectives
 
-Trong bài lab này, bạn sẽ xây dựng luồng đồng bộ danh bạ nhân viên từ LDAP vào bảng dữ liệu mà ứng dụng Spring Boot quản lý. Sau khi hoàn thành, bạn có thể:
+In this lab, you will build a synchronization flow that imports an employee directory from LDAP into a table managed by a Spring Boot application. Upon completion, you will be able to:
 
-1. Chọn một **định danh ổn định** để liên kết một người giữa LDAP và database ứng dụng.
-2. Giải thích vì sao DN, `uid` và email thường là locator/attribute có thể đổi, không phải khóa liên kết lâu dài.
-3. Đọc snapshot nhân viên bằng `LdapTemplate` và map LDAP entries sang DTO.
-4. Kiểm tra dữ liệu đầu vào, phát hiện thiếu/trùng stable ID trước khi ghi.
-5. Dùng PostgreSQL upsert để cập nhật projection mà không tạo bản ghi mới khi DN/email thay đổi.
-6. Chỉ vô hiệu hóa bản ghi vắng mặt sau khi xác nhận snapshot LDAP đầy đủ.
-7. Giữ cập nhật database trong một transaction cục bộ và hiểu LDAP + SQL không có transaction phân tán tự động.
-8. Kiểm thử đồng bộ lần đầu, chạy lặp, rename/move, đổi email, thiếu ID, duplicate ID, lỗi đọc và xóa entry.
+1. Choose a **stable identifier** to link a person between LDAP and the application database.
+2. Explain why DN, `uid`, and email are typically mutable locators/attributes rather than long-term linkage keys.
+3. Read an employee snapshot using `LdapTemplate` and map LDAP entries to DTOs.
+4. Validate input data and detect missing or duplicate stable IDs before writing.
+5. Use PostgreSQL upsert to update projections without creating duplicate records when DN or email changes.
+6. Deactivate absent records only after verifying a complete LDAP snapshot.
+7. Keep database updates inside a local transaction and understand that LDAP + SQL have no automatic distributed transaction.
+8. Test initial sync, repeated runs, renames/moves, email updates, missing IDs, duplicate IDs, read failures, and entry removals.
 
-## 1. Bài toán: cùng một người nhưng DN và email có thể thay đổi
+## 1. Problem Statement: Same Person, Mutable DN and Email
 
-Một ứng dụng nội bộ cần hiển thị tên và email nhân viên trong màn hình phê duyệt. Hồ sơ gốc nằm trong LDAP; thông tin nghiệp vụ như yêu cầu mua sắm và lịch sử phê duyệt nằm trong PostgreSQL.
+An internal application needs to display employee names and emails on approval screens. Authoritative profile records reside in LDAP; business data such as purchase requests and approval history reside in PostgreSQL.
 
-Ban đầu, entry của một nhân viên có thể là:
+Initially, an employee's entry might look like:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -35,9 +35,9 @@ sn: Nguyen
 mail: linh@example.org
 ```
 
-Bảng ứng dụng cần giữ liên kết tới nhân viên này ngay cả khi IT đổi login name, email hoặc chuyển người đó sang OU khác.
+Application tables must maintain the link to this employee even when IT changes their login name, email, or moves them to another OU.
 
-Sau vài tháng, entry có thể được đổi thành:
+Months later, the entry might change to:
 
 ```ldif
 dn: uid=linh.nguyen,ou=engineering,dc=example,dc=org
@@ -52,39 +52,39 @@ sn: Nguyen
 mail: linh.nguyen@example.org
 ```
 
-Đây vẫn là nhân viên có mã `EMP-1001`. Nếu database dùng DN hoặc email làm khóa chính, ứng dụng có thể tạo một người thứ hai, làm đứt lịch sử phê duyệt hoặc gán nhầm đơn hàng.
+This is still the same employee with ID `EMP-1001`. If the database used DN or email as the primary key, the application could create a second person record, breaking approval history or misattributing orders.
 
-**Mục tiêu của lab:** dùng `employeeNumber` làm stable subject ID theo chính sách giả định của doanh nghiệp: được HR cấp, duy nhất trong nguồn, không đổi trong vòng đời nhân viên và không tái sử dụng cho người khác.
+**Lab goal:** use `employeeNumber` as the stable subject ID under an assumed enterprise policy: issued by HR, unique within the source, immutable over the employee's lifecycle, and never recycled for another person.
 
-> `employeeNumber` không tự nhiên trở thành bất biến chỉ vì nó có trong schema. Tổ chức phải cam kết ownership, uniqueness, không tái sử dụng và quy trình sửa sai. Nếu không có cam kết đó, hãy chọn một identifier khác đã được quản trị.
+> `employeeNumber` does not become immutable merely because it exists in the schema. The organization must guarantee ownership, uniqueness, non-recycling, and correction workflows. Without that commitment, choose another governed identifier.
 
-## 2. Chọn stable ID đúng cách
+## 2. Choosing the Right Stable ID
 
-| Giá trị | Có thể đổi? | Dùng làm khóa liên kết lâu dài? | Ghi chú |
+| Value | Can it change? | Use as long-term linkage key? | Notes |
 | --- | --- | --- | --- |
-| **DN** | Có, khi rename hoặc move entry | Không nên | Định vị entry trong DIT; là locator |
-| **`uid`** | Có thể đổi theo login policy | Chỉ khi có hợp đồng bất biến rõ ràng | Thường là login name |
-| **`mail`** | Có thể đổi, có thể tái sử dụng | Không nên | Attribute liên hệ, có thể thiếu hoặc đổi |
-| **`cn` / tên hiển thị** | Có thể đổi | Không | Không unique và không phải identity key |
-| **`employeeNumber`** | Phụ thuộc chính sách HR | Có thể, nếu immutable/non-recycled | Phù hợp ví dụ lab khi HR quản trị |
-| **`entryUUID`** | Ổn định trong vòng đời entry theo server hỗ trợ | Tốt cho identity của entry trong directory | Operational attribute; migration/copy behavior tùy server |
-| **`objectGUID`** | Ổn định trong Active Directory | Tốt cho identity của AD object | Attribute đặc thù AD, dạng binary |
-| **OIDC `iss + sub`** | Theo contract của IdP | Tốt trong phạm vi issuer | Dùng cặp issuer + subject; không giả định `sub` duy nhất giữa các issuer |
+| **DN** | Yes, on entry rename or move | No | Locates an entry in the DIT; acts as a locator |
+| **`uid`** | Can change per login policy | Only under an explicit immutability contract | Usually a login username |
+| **`mail`** | Can change and be recycled | No | Contact attribute; may be absent or reassigned |
+| **`cn` / display name** | Can change | No | Not unique and not an identity key |
+| **`employeeNumber`** | Depends on HR policy | Yes, if immutable and non-recycled | Suitable for this lab when governed by HR |
+| **`entryUUID`** | Stable for the entry's lifetime on supporting servers | Good for directory entry identity | Operational attribute; migration/copy behavior varies by server |
+| **`objectGUID`** | Stable in Active Directory | Good for AD object identity | AD-specific attribute in binary format |
+| **OIDC `iss + sub`** | Per IdP contract | Good within issuer scope | Use issuer + subject pair; never assume `sub` is unique across issuers |
 
-### 2.1. Stable business identity và directory object identity
+### 2.1. Stable Business Identity vs. Directory Object Identity
 
-Có hai khái niệm cần tách:
+Two concepts should be separated:
 
-- **Business subject ID:** nhận diện một nhân viên trong nghiệp vụ, ví dụ mã nhân viên do HR quản trị. Có thể tồn tại qua việc chuyển OU, thay login hoặc di chuyển directory.
-- **Directory object ID:** nhận diện một entry cụ thể trong một directory server, ví dụ `entryUUID` hoặc `objectGUID`. Nó gắn với vòng đời object của sản phẩm directory.
+- **Business subject ID:** identifies an employee in business processes, such as an HR-managed employee number. It survives OU moves, login changes, or directory migrations.
+- **Directory object ID:** identifies a specific entry inside a directory server, such as `entryUUID` or `objectGUID`. It is tied to the directory product's object lifecycle.
 
-Nếu ứng dụng chỉ cần theo dõi cùng một entry trong một directory, `entryUUID` hoặc `objectGUID` có thể phù hợp. Nếu cần liên kết nhân viên xuyên hệ thống HR, LDAP, IdP và ứng dụng, một business ID có hợp đồng ổn định thường dễ quản trị hơn.
+If an application only tracks the same entry within a single directory, `entryUUID` or `objectGUID` may fit well. When linking employees across HR, LDAP, IdP, and applications, a governed business ID with an explicit stability contract is often easier to manage.
 
-`entryUUID` là operational attribute theo RFC 4530 ở những server hỗ trợ; client thường phải yêu cầu tường minh khi search. Không giả định mọi LDAP server đều cung cấp cùng attribute. `objectGUID` của Active Directory có representation binary; cần chuyển đổi theo quy tắc của AD, không tùy tiện dùng `byte[].toString()`.
+`entryUUID` is an operational attribute per RFC 4530 on supporting servers; clients usually must request it explicitly in searches. Do not assume every LDAP server provides the same attribute. Active Directory's `objectGUID` uses a binary representation; decode it per AD conventions rather than arbitrarily calling `byte[].toString()`.
 
-### 2.2. Đặt namespace cho ID
+### 2.2. Namespacing Identifiers
 
-Một mã có thể trùng giữa hai directory. Vì vậy khóa liên kết của lab dùng cặp:
+An ID can collide across two directories. Therefore, the lab's linkage key uses a pair:
 
 ```text
 (source_system, source_subject_id)
@@ -93,11 +93,11 @@ Một mã có thể trùng giữa hai directory. Vì vậy khóa liên kết c�
 ("PARTNER_LDAP", "EMP-1001")
 ```
 
-Đây là hai subject khác nhau vì đến từ hai nguồn. Nếu dùng OIDC, cặp `issuer + sub` có vai trò tương tự.
+These represent two distinct subjects because they come from two sources. With OIDC, the `issuer + sub` pair serves the same role.
 
-**Không fallback sang email hoặc DN khi stable ID thiếu.** Nếu entry không có `employeeNumber`, đồng bộ phải dừng và báo dữ liệu không hợp lệ; tự dùng email làm ID sẽ tạo một quy tắc identity khác mà không ai kiểm soát.
+**Never fall back to email or DN when the stable ID is missing.** If an entry lacks `employeeNumber`, synchronization must stop and report invalid data; falling back to email silently invents an ungoverned identity rule.
 
-## 3. Kiến trúc lab
+## 3. Lab Architecture
 
 ```mermaid
 flowchart LR
@@ -113,34 +113,34 @@ flowchart LR
     APP -->|"Stable source key"| APPDB
 ```
 
-Các thành phần:
+Components:
 
-- **LDAP directory:** nguồn dữ liệu có thẩm quyền cho các thuộc tính nhân viên được lab đồng bộ.
-- **Snapshot reader:** tìm entries trong một base DN đã cấu hình và map thành DTO.
-- **Validator:** kiểm tra ID bắt buộc, trùng ID và số lượng tối thiểu.
-- **Sync service:** tạo run ID, điều phối upsert và reconciliation.
-- **PostgreSQL projection:** bản sao phục vụ truy vấn ứng dụng; không sở hữu identity gốc.
-- **Application:** liên kết dữ liệu nghiệp vụ bằng `(source_system, source_subject_id)`.
+- **LDAP directory:** authoritative source for the employee attributes synced by the lab.
+- **Snapshot reader:** searches entries within a configured base DN and maps them to DTOs.
+- **Validator:** checks required IDs, duplicate IDs, and minimum record counts.
+- **Sync service:** creates a run ID and orchestrates upsert and reconciliation.
+- **PostgreSQL projection:** read-optimized copy for application queries; does not own the authoritative identity.
+- **Application:** links business records via `(source_system, source_subject_id)`.
 
-Luồng đọc LDAP chạy **trước** transaction PostgreSQL. Chỉ khi đã có snapshot hợp lệ mới mở transaction database để upsert và đánh dấu những projection không còn xuất hiện. Nhờ đó không giữ SQL transaction/connection trong lúc chờ LDAP.
+The LDAP read executes **before** opening the PostgreSQL transaction. Only once a valid snapshot is obtained does the service open a database transaction to upsert and mark missing projections inactive. This avoids holding SQL transactions or connections open while waiting on LDAP.
 
-**Ranh giới transaction:** transaction PostgreSQL chỉ bảo đảm các thay đổi trong PostgreSQL cùng commit/rollback. Nó không rollback LDAP, HR, IdP hoặc email service.
+**Transaction boundary:** a PostgreSQL transaction only ensures PostgreSQL changes commit or roll back together. It does not roll back LDAP, HR, IdP, or email services.
 
-## 4. Chuẩn bị môi trường
+## 4. Environment Setup
 
-Lab dùng Java 17+, Spring Boot, Spring LDAP và PostgreSQL. Bạn cần:
+The lab uses Java 17+, Spring Boot, Spring LDAP, and PostgreSQL. You need:
 
-- Một LDAP test server có schema hỗ trợ `inetOrgPerson` và attribute `employeeNumber`.
-- Một base DN test: `dc=example,dc=org`.
-- OU `ou=people` chứa những nhân viên được đồng bộ.
-- Một PostgreSQL database riêng cho lab.
-- Một bind account chỉ có quyền đọc các attributes cần thiết trong OU đó.
+- A test LDAP server whose schema supports `inetOrgPerson` and the `employeeNumber` attribute.
+- A test base DN: `dc=example,dc=org`.
+- An `ou=people` branch containing the employees to synchronize.
+- A dedicated PostgreSQL database for the lab.
+- A bind account with read-only permissions for the required attributes in that OU.
 
-Không chạy thử nghiệm xóa/đổi dữ liệu trên directory production. Dùng dữ liệu giả, endpoint test và credentials có quyền tối thiểu.
+Never test deletions or data modifications against a production directory. Use synthetic data, test endpoints, and least-privilege credentials.
 
-### 4.1. Dependency
+### 4.1. Dependencies
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
 <dependencies>
@@ -168,11 +168,11 @@ Ví dụ Maven:
 </dependencies>
 ```
 
-Dùng Spring Boot dependency management để chọn version tương thích; không nâng riêng Spring LDAP hoặc JDBC driver ngoài BOM mà chưa kiểm tra dependency tree.
+Use Spring Boot dependency management for compatible versions; do not upgrade Spring LDAP or the JDBC driver independently outside the BOM without inspecting the dependency tree.
 
-### 4.2. Cấu hình kết nối
+### 4.2. Connection Configuration
 
-Ví dụ `application.yml`:
+Sample `application.yml`:
 
 ```yaml
 spring:
@@ -196,13 +196,13 @@ sync:
     minimum-records: 1
 ```
 
-Biến môi trường chỉ là ví dụ. Dùng LDAPS hoặc StartTLS theo chính sách tổ chức, cấu hình truststore/CA và hostname verification. Không tắt kiểm tra chứng chỉ để “sửa nhanh” lỗi TLS. Bind account chỉ cần đọc `employeeNumber`, `uid`, `cn` và `mail`; không cấp quyền sửa/xóa nếu job chỉ đọc.
+Environment variables are illustrative. Use LDAPS or StartTLS per organizational policy, configuring truststore/CA and hostname verification. Never disable certificate checks as a "quick fix" for TLS errors. The bind account only needs read access to `employeeNumber`, `uid`, `cn`, and `mail`; do not grant modify/delete rights for a read-only sync job.
 
-`people-base` là DN tương đối với `spring.ldap.base`. Nếu base là `dc=example,dc=org` thì search base hiệu lực là `ou=people,dc=example,dc=org`.
+`people-base` is relative to `spring.ldap.base`. With base `dc=example,dc=org`, the effective search base is `ou=people,dc=example,dc=org`.
 
-### 4.3. Nạp dữ liệu thử bằng LDIF
+### 4.3. Loading Test Data with LDIF
 
-Tạo hai entry fixture trong directory test:
+Create two fixture entries in the test directory:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -228,11 +228,11 @@ sn: Tran
 mail: mai@example.org
 ```
 
-Đảm bảo OU `ou=people` đã tồn tại. `employeeNumber` được định nghĩa trong schema `inetOrgPerson`, nhưng vẫn cần kiểm tra server test có schema tương ứng và ACL cho phép đọc attribute đó.
+Ensure `ou=people` already exists. `employeeNumber` is defined in the `inetOrgPerson` schema, yet you should still verify that your test server enables the schema and grants ACL read access to that attribute.
 
-## 5. Tạo bảng projection và bảng sync run
+## 5. Creating the Projection and Sync Run Tables
 
-Bảng projection giữ dữ liệu nhân viên mà ứng dụng cần đọc. Bảng sync run ghi lại mỗi lần đồng bộ.
+The projection table stores employee data read by the application. The sync run table records each synchronization execution.
 
 ```sql
 CREATE TABLE directory_person_projection (
@@ -272,20 +272,20 @@ CREATE TABLE directory_sync_run (
 );
 ```
 
-### Vì sao không đặt unique constraint trên email hoặc DN?
+### Why Not Place a Unique Constraint on Email or DN?
 
-- Email có thể đổi và đôi khi được tái sử dụng.
-- DN có thể đổi khi rename/move entry.
-- `uid` cũng có thể đổi theo policy đăng nhập; index giúp tra cứu, nhưng không làm nó trở thành khóa identity.
-- Khóa chính là cặp `source_system` + `source_subject_id`.
+- Emails can change and are sometimes recycled.
+- DNs change when entries are renamed or moved.
+- `uid` can also change under login policies; an index speeds up lookups without making it the identity key.
+- The primary key is the `(source_system, source_subject_id)` pair.
 
-`relative_dn` chỉ lưu DN tương đối được dùng để định vị entry trong directory hiện tại. Trong ví dụ, giá trị được biểu diễn tương đối với `spring.ldap.base`; nó là locator để hỗ trợ tra cứu/đối soát, không phải foreign key của bảng nghiệp vụ.
+`relative_dn` only stores the relative DN locating the entry in the current directory. In this example, it is relative to `spring.ldap.base`; it serves as a locator for lookups and reconciliation, not as a foreign key for business tables.
 
-Nếu một nguồn thực sự cam kết `uid` duy nhất và bất biến, có thể thêm constraint phù hợp sau khi có dữ liệu và migration plan. Không thêm unique constraint chỉ vì fixture hiện tại không có duplicate.
+If a source truly guarantees `uid` is unique and immutable, you may add an appropriate constraint once data and migration plans are validated. Never add a unique constraint merely because the current fixture has no duplicates.
 
-## 6. Tạo DTO và đọc LDAP snapshot
+## 6. Creating the DTO and Reading the LDAP Snapshot
 
-Không đưa JNDI `Attributes` hoặc `DirContextOperations` ra ngoài adapter. Hãy map thành DTO Java chỉ chứa các trường ứng dụng cần.
+Do not leak JNDI `Attributes` or `DirContextOperations` outside the adapter. Map entries to a Java DTO containing only the fields the application requires.
 
 ```java
 package com.example.directory.sync;
@@ -360,13 +360,13 @@ public class DirectorySnapshotReader {
                 "Directory entry is missing required attribute: "
                     + attribute);
         }
-        // Giữ nguyên quy tắc viết hoa/thường của nguồn; không tự lowercase ID.
+        // Preserve source casing; do not lowercase the ID automatically.
         return value.strip();
     }
 }
 ```
 
-`DirectorySyncProperties` là cấu hình typed của ứng dụng, ví dụ dùng `@ConfigurationProperties(prefix = "sync.directory")`. Có thể tạo record:
+`DirectorySyncProperties` is the application's typed configuration, for example using `@ConfigurationProperties(prefix = "sync.directory")`. You can define the record:
 
 ```java
 package com.example.directory.sync;
@@ -382,31 +382,31 @@ public record DirectorySyncProperties(
 ) {}
 ```
 
-Bật configuration properties bằng `@ConfigurationPropertiesScan` trên application class hoặc `@EnableConfigurationProperties`.
+Enable configuration properties via `@ConfigurationPropertiesScan` on the application class or `@EnableConfigurationProperties`.
 
-### Những điểm cần hiểu trong reader
+### Key Points in the Reader
 
-- `LdapOperations` là abstraction; Spring Boot có thể cung cấp `LdapTemplate` làm implementation.
-- `base(properties.peopleBase())` giới hạn search vào OU nhân viên.
-- Filter `objectClass=inetOrgPerson` chọn đúng loại entry.
-- `attributes(...)` yêu cầu đúng bốn attributes cần thiết, không tải toàn bộ directory entry.
-- `employeeNumber`, `uid` và `cn` là bắt buộc trong lab; `mail` là tùy chọn.
-- `entry.getDn()` lưu locator hiện tại. Khi entry được move/rename, giá trị này thay đổi trong lần sync kế tiếp.
-- `countLimit` và `timeLimit` đặt giới hạn cho search của lab. Nếu dataset vượt giới hạn hoặc server trả partial/limit error, snapshot phải bị coi là thất bại, không được dùng để deactivate dữ liệu cũ.
+- `LdapOperations` is the abstraction; Spring Boot supplies `LdapTemplate` as the implementation.
+- `base(properties.peopleBase())` restricts the search to the employee OU.
+- Filter `objectClass=inetOrgPerson` selects the expected entry type.
+- `attributes(...)` requests only the four needed attributes instead of loading the full directory entry.
+- `employeeNumber`, `uid`, and `cn` are required in this lab; `mail` is optional.
+- `entry.getDn()` captures the current locator. When an entry is moved or renamed, this value updates on the next sync.
+- `countLimit` and `timeLimit` bound the lab search. If the dataset exceeds the cap or the server returns a partial/limit error, treat the snapshot as failed and never use it to deactivate existing records.
 
-**Không bật `ignorePartialResultException` để job tiếp tục như thể đã đọc đủ dữ liệu.** Nếu directory dùng referrals, hãy xác định rõ naming contexts được phép và bảo đảm snapshot bao gồm đúng phạm vi. Nếu có paging, chỉ đánh dấu snapshot hoàn tất sau khi tất cả page/cookie được xử lý thành công.
+**Never enable `ignorePartialResultException` so the job proceeds as if it read complete data.** If the directory uses referrals, define the permitted naming contexts explicitly and ensure the snapshot covers the exact intended scope. When using paging, mark the snapshot complete only after all pages and cookies finish cleanly.
 
-## 7. Validate snapshot trước khi ghi database
+## 7. Validating the Snapshot Before Writing to the Database
 
-Trước khi upsert, cần kiểm tra:
+Before upserting, verify:
 
-1. Snapshot không rỗng theo policy của lab.
-2. Số record không thấp hơn ngưỡng tối thiểu được cấu hình.
-3. Mỗi entry có stable ID, `uid`, DN và display name hợp lệ.
-4. Stable ID không trùng trong cùng source.
-5. Không có lỗi mapping, size/time limit, referral hoặc partial result chưa xử lý.
+1. Snapshot is non-empty per lab policy.
+2. Record count is not below the configured minimum threshold.
+3. Every entry has a valid stable ID, `uid`, DN, and display name.
+4. Stable IDs are unique within the source.
+5. No unhandled mapping errors, size/time limits, referrals, or partial results occurred.
 
-Ví dụ validator:
+Example validator:
 
 ```java
 package com.example.directory.sync;
@@ -462,17 +462,17 @@ public class DirectorySnapshotValidator {
 }
 ```
 
-Validator dừng toàn bộ run nếu có một entry thiếu hoặc trùng stable ID. Đây là chủ ý: nếu bỏ qua entry lỗi rồi đánh dấu những bản ghi khác là snapshot đầy đủ, một nhân viên hợp lệ có thể bị vô hiệu hóa nhầm.
+The validator aborts the entire run if any entry has a missing or duplicate stable ID. This is intentional: skipping a malformed entry and treating the rest as a complete snapshot could wrongly deactivate a valid employee.
 
-### Ngưỡng số lượng không phải chứng minh snapshot đầy đủ
+### A Minimum Record Count Does Not Prove Completeness
 
-`minimumRecords` chỉ là guard chống trường hợp đột ngột đọc được 0 hoặc quá ít entries. Nó **không chứng minh** không có partial result, replica lag hoặc ACL thay đổi. Cần cả trạng thái hoàn tất của search/paging, đúng endpoint, đúng base/scope và quyền đọc đầy đủ.
+`minimumRecords` is only a guard against suddenly reading 0 or far too few entries. It **does not prove** there were no partial results, replica lag, or ACL changes. You still need clean search/paging completion, the right endpoint, the right base/scope, and full read permissions.
 
-Nếu tổ chức có biến động nhân sự lớn, chọn ngưỡng theo policy có giám sát; không hardcode một số lượng bất biến theo ví dụ lab.
+If your organization has large workforce fluctuations, tune thresholds via monitored policy rather than hardcoding an invariant count from a lab example.
 
-## 8. Viết upsert theo stable key
+## 8. Writing Upserts by Stable Key
 
-Repository JDBC đơn giản dùng `JdbcTemplate`:
+Simple JDBC repository using `JdbcTemplate`:
 
 ```java
 package com.example.directory.sync;
@@ -551,30 +551,30 @@ public class DirectoryProjectionRepository {
 }
 ```
 
-Cú pháp `ON CONFLICT` là của PostgreSQL. Với database khác, dùng cơ chế upsert/merge tương ứng và kiểm tra isolation/locking.
+The `ON CONFLICT` syntax is PostgreSQL-specific. For other databases, use the corresponding upsert/merge mechanism and verify isolation/locking semantics.
 
-**Điểm mấu chốt:** conflict target là `(source_system, source_subject_id)`. Khi `uid`, `relative_dn` hoặc `email` đổi, database cập nhật cùng một row vì stable key không đổi.
+**Key point:** the conflict target is `(source_system, source_subject_id)`. When `uid`, `relative_dn`, or `email` changes, the database updates the same row because the stable key has not changed.
 
-Không dùng `INSERT ... ON CONFLICT(email)` hoặc `ON CONFLICT(dn)` làm identity link.
+Never use `INSERT ... ON CONFLICT(email)` or `ON CONFLICT(dn)` as the identity link.
 
-## 9. Chỉ đánh dấu vắng mặt sau một snapshot đầy đủ
+## 9. Deactivating Missing Records Only After a Complete Snapshot
 
-Nếu một nhân viên không xuất hiện trong snapshot, có thể họ đã rời tổ chức, nhưng cũng có thể:
+If an employee is absent from a snapshot, they may have left the organization—but it could also mean:
 
-- LDAP search bị partial result;
-- Referral bị ignore;
-- Bind account mất quyền đọc một OU;
-- Job chạm read replica đang lag;
-- Search bị size/time limit;
-- Một page của paged search bị lỗi;
-- Cấu hình base DN bị thay đổi;
-- Mạng bị ngắt giữa quá trình đọc.
+- LDAP search hit a partial result;
+- A referral was ignored;
+- The bind account lost read permissions on an OU;
+- The job hit a lagging read replica;
+- The search hit a size or time limit;
+- A page in a paged search failed;
+- The base DN configuration changed;
+- Network connectivity dropped mid-read.
 
-Vì vậy, **vắng mặt trong một lần đọc chưa đủ để kết luận đã nghỉ việc**.
+Therefore, **absence in a single read is never enough on its own to conclude someone left the company**.
 
-Trong lab, ta dùng một quy tắc rõ: OU `ou=people` là snapshot đầy đủ của các nhân viên đang được ứng dụng quản lý. Chỉ khi reader trả về hoàn chỉnh và validator pass mới dùng nó để reconciliation. Trong production, nguồn có thể cần thêm trạng thái employment/account riêng thay vì suy ra active chỉ từ việc entry còn trong OU.
+In this lab, we adopt a clear rule: `ou=people` is the complete snapshot of employees managed by the application. Only when the reader returns cleanly and the validator passes do we reconcile absent rows. In production, the source may also provide explicit employment or account-status attributes rather than inferring active status solely from presence in an OU.
 
-### SQL đánh dấu những row không còn xuất hiện
+### SQL to Deactivate Unseen Rows
 
 ```sql
 UPDATE directory_person_projection
@@ -586,29 +586,29 @@ WHERE source_system = ?
   AND last_seen_run_id <> ?;
 ```
 
-Câu lệnh này chỉ chạy **sau khi toàn bộ snapshot đã được upsert thành công** và trong cùng transaction PostgreSQL. Những row được nhìn thấy trong run hiện tại có `last_seen_run_id` bằng run ID hiện tại nên vẫn active.
+This statement executes **only after the full snapshot has been upserted successfully** and within the same PostgreSQL transaction. Rows seen in the current run have `last_seen_run_id` equal to the current run ID, so they remain active.
 
-Không xóa vật lý dữ liệu nghiệp vụ. `active=false` là trạng thái projection; đơn hàng, phê duyệt và audit cần giữ theo retention policy.
+Do not physically delete business records. `active=false` is a projection state; orders, approvals, and audit trails must be retained according to retention policies.
 
-### Trường hợp snapshot rỗng
+### Empty Snapshot Case
 
-Trong lab, snapshot rỗng bị từ chối. Trong một hệ thống thực, một OU có thể hợp lệ khi rỗng sau đợt tái cơ cấu. Khi đó cần một quy trình được phê duyệt riêng, xác nhận endpoint/base/scope và số lượng dự kiến trước khi deactivate toàn bộ projection. Không biến empty snapshot thành mass deactivation tự động.
+In this lab, empty snapshots are rejected. In real systems, an OU might legitimately become empty after a reorganization. That requires an explicitly approved workflow confirming the endpoint, base, scope, and expected count before deactivating all projections. Never let an empty snapshot trigger automatic mass deactivation.
 
-## 10. Điều phối sync run và transaction PostgreSQL
+## 10. Coordinating the Sync Run and PostgreSQL Transaction
 
-Mỗi lần đồng bộ có một UUID riêng. Bảng `directory_sync_run` giúp phân biệt run đang chạy, hoàn tất hoặc thất bại.
+Each sync execution gets its own UUID. The `directory_sync_run` table distinguishes running, completed, and failed runs.
 
-Luồng:
+Flow:
 
-1. Ghi run `STARTED`.
-2. Đọc snapshot LDAP ngoài SQL transaction.
-3. Validate snapshot và completeness.
-4. Mở transaction PostgreSQL.
-5. Upsert toàn bộ entries với run ID.
-6. Deactivate projection không được nhìn thấy trong run.
-7. Đánh dấu run `COMPLETED` và lưu record count.
+1. Record run as `STARTED`.
+2. Read the LDAP snapshot outside any SQL transaction.
+3. Validate snapshot and completeness.
+4. Open the PostgreSQL transaction.
+5. Upsert all entries with the run ID.
+6. Deactivate projections not seen in this run.
+7. Mark the run `COMPLETED` and save the record count.
 8. Commit.
-9. Nếu có lỗi, rollback các thay đổi projection; cập nhật run thành `FAILED` sau rollback.
+9. On error, roll back projection changes; update the run status to `FAILED` after rollback.
 
 ```mermaid
 sequenceDiagram
@@ -627,7 +627,7 @@ sequenceDiagram
     Note over Job,DB: On failure: rollback projection transaction, mark run FAILED
 ```
 
-Ví dụ service:
+Service example:
 
 ```java
 package com.example.directory.sync;
@@ -675,7 +675,7 @@ public class DirectorySyncService {
             """, runId, source);
 
         try {
-            // Đọc LDAP trước khi mở transaction SQL.
+            // Read LDAP before opening the SQL transaction.
             List<DirectoryPerson> snapshot = reader.readSnapshot();
             validator.validate(snapshot);
 
@@ -705,8 +705,8 @@ public class DirectorySyncService {
             return new SyncResult(runId, snapshot.size(), true);
 
         } catch (RuntimeException ex) {
-            // TransactionTemplate đã rollback trước khi control về catch.
-            // Chỉ lưu mã lỗi tổng quát; không ghi DN/attributes/secret.
+            // TransactionTemplate has already rolled back before control enters catch.
+            // Store only a generic error code; never record DNs/attributes/secrets.
             try {
                 jdbc.update("""
                     UPDATE directory_sync_run
@@ -730,25 +730,25 @@ public class DirectorySyncService {
 }
 ```
 
-`SOURCE` trong ví dụ được hardcode để bài lab ngắn. Trong ứng dụng thật, inject `sourceSystem` từ cấu hình; không cho HTTP caller tự chọn nguồn. Cũng cần cấu hình khóa chống hai sync run cùng source chạy đồng thời (scheduler lock, database advisory lock hoặc job coordinator) để tránh hai snapshot cũ/mới ghi đè nhau.
+`SOURCE` in early discussions is simplified for brevity; here `sourceSystem` is injected from configuration—never let HTTP callers choose the source system. You should also configure a lock preventing two sync runs for the same source from running concurrently (scheduler lock, database advisory lock, or job coordinator) so an older snapshot cannot overwrite a newer one.
 
-### Tại sao không đặt `@Transactional` cho cả phương thức rồi đọc LDAP?
+### Why Not Annotate the Whole Method with `@Transactional` While Reading LDAP?
 
-Không nên giữ transaction SQL trong lúc gọi LDAP/network. Nếu LDAP mất 10 giây, connection PostgreSQL và transaction lock có thể bị giữ suốt 10 giây. Tách read snapshot khỏi transaction giúp giảm thời gian giữ tài nguyên database.
+Avoid holding a SQL transaction open across LDAP/network calls. If LDAP takes 10 seconds, the PostgreSQL connection and transaction locks remain held for 10 seconds. Separating snapshot reading from the database transaction reduces database resource hold times.
 
-TransactionTemplate trong ví dụ chỉ bọc **upsert + deactivation + mark complete**. LDAP không tham gia transaction đó.
+`TransactionTemplate` in this example wraps only **upsert + deactivation + completion marking**. LDAP is not part of that transaction.
 
-## 11. Chạy lab và kiểm tra kết quả
+## 11. Running the Lab and Inspecting Results
 
-Sau khi cấu hình LDAP test và PostgreSQL:
+Once the test LDAP server and PostgreSQL are configured:
 
-1. Tạo bảng bằng migration SQL.
-2. Import hai LDAP entries `EMP-1001` và `EMP-1002`.
-3. Chạy ứng dụng với đúng environment variables.
-4. Gọi job/service `synchronize()` một lần.
-5. Kiểm tra bảng projection và sync run.
+1. Create the tables via SQL migration.
+2. Import the two LDAP entries `EMP-1001` and `EMP-1002`.
+3. Start the application with the proper environment variables.
+4. Invoke the `synchronize()` job/service once.
+5. Inspect the projection and sync run tables.
 
-Ví dụ truy vấn:
+Example query:
 
 ```sql
 SELECT
@@ -764,14 +764,14 @@ FROM directory_person_projection
 ORDER BY source_subject_id;
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 | source_system | source_subject_id | uid | display_name | active |
 | --- | --- | --- | --- | --- |
 | CORP_LDAP | EMP-1001 | linh | Linh Nguyen | true |
 | CORP_LDAP | EMP-1002 | mai | Mai Tran | true |
 
-Kiểm tra run:
+Check the run record:
 
 ```sql
 SELECT run_id, source_system, status, record_count,
@@ -780,13 +780,13 @@ FROM directory_sync_run
 ORDER BY started_at DESC;
 ```
 
-Run thành công có `status=COMPLETED`, `record_count=2` và `deactivated_count=0`.
+A successful run shows `status=COMPLETED`, `record_count=2`, and `deactivated_count=0`.
 
-## 12. Thử nghiệm quan trọng: đổi DN, uid và email
+## 12. Key Test: Changing DN, uid, and Email
 
-Đây là bước chứng minh stable key hoạt động.
+This step demonstrates the stable key in action.
 
-Sửa entry `EMP-1001` trong LDAP test để chuyển từ:
+Modify entry `EMP-1001` in the test LDAP server from:
 
 ```text
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -795,7 +795,7 @@ mail: linh@example.org
 employeeNumber: EMP-1001
 ```
 
-thành:
+to:
 
 ```text
 dn: uid=linh.nguyen,ou=people,dc=example,dc=org
@@ -804,19 +804,19 @@ mail: linh.nguyen@example.org
 employeeNumber: EMP-1001
 ```
 
-Nếu RDN thay đổi, cần dùng LDAP ModifyDN để rename entry và đảm bảo entry cũ không còn; LDIF/command cụ thể tùy server test. Ví dụ này giữ entry trong subtree `ou=people` để search snapshot tiếp tục nhìn thấy nó. Nếu chuyển entry ra ngoài base/scope được đồng bộ, job sẽ coi nó là vắng mặt và có thể deactivate projection theo policy. Không tạo thêm entry thứ hai có cùng `employeeNumber` rồi kết luận rename thành công.
+When the RDN changes, use LDAP ModifyDN to rename the entry and ensure the old entry no longer exists; exact LDIF/CLI syntax depends on your test server. This example keeps the entry inside the `ou=people` subtree so snapshot searches continue to see it. Moving an entry outside the synced base/scope causes the job to treat it as absent and deactivate the projection per policy. Do not create a second entry with the same `employeeNumber` and mistake that for a rename.
 
-Chạy sync lần hai. Kết quả mong đợi:
+Run the sync a second time. Expected results:
 
-| Trường | Trước | Sau |
+| Field | Before | After |
 | --- | --- | --- |
 | `source_subject_id` | EMP-1001 | **EMP-1001** |
 | `uid` | linh | linh.nguyen |
 | `relative_dn` | uid=linh,ou=people | uid=linh.nguyen,ou=people |
 | `email` | linh@example.org | linh.nguyen@example.org |
-| Số row của EMP-1001 | 1 | **1** |
+| Row count for EMP-1001 | 1 | **1** |
 
-SQL kiểm tra:
+Verification SQL:
 
 ```sql
 SELECT COUNT(*)
@@ -825,22 +825,22 @@ WHERE source_system = 'CORP_LDAP'
   AND source_subject_id = 'EMP-1001';
 ```
 
-Kết quả phải là **1**. Nếu thành 2, ứng dụng có thể đang dùng DN/email làm khóa hoặc mapping stable ID chưa đúng.
+The count must be **1**. If it becomes 2, the application may be keying on DN/email or mis-mapping the stable ID.
 
-Đây cũng là lý do không nên giữ DN cũ trong bảng như khóa liên kết. Nếu cần lịch sử rename, tạo bảng audit/event riêng; không biến lịch sử locator thành primary identity.
+This is also why old DNs should not be kept in the table as the linkage key. If rename history is needed, write to a separate audit/event table rather than turning locator history into primary identity.
 
-## 13. Thử nghiệm entry biến mất khỏi nguồn
+## 13. Testing an Entry Disappearing from the Source
 
-Trong directory test, xóa entry `EMP-1002` khỏi OU nguồn hoặc chuyển nó sang một naming context không thuộc snapshot được định nghĩa. Chỉ làm trên dữ liệu lab.
+In the test directory, delete entry `EMP-1002` from the source OU or move it to a naming context outside the configured snapshot. Perform this only on lab data.
 
-Chạy sync lần ba. Vì snapshot hoàn chỉnh không còn `EMP-1002`, projection của nó chuyển sang `active=false`:
+Run the sync a third time. Because the complete snapshot no longer includes `EMP-1002`, its projection flips to `active=false`:
 
-| source_subject_id | active | Ý nghĩa |
+| source_subject_id | active | Meaning |
 | --- | --- | --- |
-| EMP-1001 | true | Vẫn xuất hiện trong snapshot |
-| EMP-1002 | false | Không còn trong snapshot đầy đủ |
+| EMP-1001 | true | Still present in snapshot |
+| EMP-1002 | false | Absent from complete snapshot |
 
-Kiểm tra:
+Verify:
 
 ```sql
 SELECT source_subject_id, active, deactivated_at
@@ -849,55 +849,55 @@ WHERE source_system = 'CORP_LDAP'
 ORDER BY source_subject_id;
 ```
 
-Không xóa row vật lý. Bảng đơn hàng/phê duyệt vẫn tham chiếu `source_system + source_subject_id`. Nếu ứng dụng cần hiển thị tên lịch sử, giữ snapshot tối thiểu theo retention policy.
+Do not physically delete the row. Order and approval tables still reference `source_system + source_subject_id`. If the application needs historical display names, keep a minimal snapshot per retention policy.
 
-**Trong production, “entry không còn trong OU” chỉ là tín hiệu theo policy của nguồn.** Nếu directory giữ entry nhưng khóa account bằng một attribute trạng thái, phải đọc trạng thái đó và áp dụng mapping riêng. Không suy diễn trạng thái nghỉ việc từ việc entry tồn tại hoặc biến mất nếu HR/IdP mới là nguồn authoritative.
+**In production, "entry no longer in OU" is only a source-policy signal.** If the directory keeps entries while disabling accounts via a status attribute, read that attribute and apply explicit mapping. Do not infer employment termination solely from entry presence or absence when HR/IdP is the authoritative source.
 
-## 14. Kiểm thử lỗi: không được deactivate nhầm
+## 14. Failure Testing: Never Deactivate Erroneously
 
-Đây là phần quan trọng nhất của lab. Cần chứng minh những lỗi sau **không** chạy bước reconciliation.
+This is the most critical part of the lab. Prove that the following failure cases **never** trigger reconciliation.
 
-### 14.1. Snapshot rỗng
+### 14.1. Empty Snapshot
 
-Giả lập reader trả list rỗng. Validator phải ném exception. Không có transaction upsert/deactivation; các projection hiện tại giữ nguyên trạng thái.
+Simulate the reader returning an empty list. The validator must throw an exception. No upsert/deactivation transaction executes; existing projections retain their state.
 
-### 14.2. Thiếu stable ID
+### 14.2. Missing Stable ID
 
-Một entry có `uid` và `mail` nhưng không có `employeeNumber`. Reader/validator phải fail toàn bộ run. Không fallback sang mail.
+An entry has `uid` and `mail` but lacks `employeeNumber`. The reader/validator must fail the entire run. Never fall back to `mail`.
 
-### 14.3. Stable ID trùng
+### 14.3. Duplicate Stable ID
 
-Hai entries có cùng `employeeNumber=EMP-1001` trong một source. Validator phải fail trước DB transaction. Không chọn entry đầu và bỏ entry sau.
+Two entries share `employeeNumber=EMP-1001` within one source. The validator must fail before any DB transaction. Never pick the first entry and ignore the second.
 
-### 14.4. Search bị partial hoặc referral chưa xử lý
+### 14.4. Partial Search or Unhandled Referral
 
-Nếu search có referral, ACL hạn chế, time/size limit hoặc một page bị lỗi, snapshot không được coi là đầy đủ. Không bật ignore partial exception để job tiếp tục và deactivate những người chưa được đọc.
+If a search hits a referral, restrictive ACL, time/size limit, or failed page, the snapshot must not be treated as complete. Never enable ignoring partial exceptions so the job continues and deactivates unread people.
 
-### 14.5. Đọc từ replica lag
+### 14.5. Reading from a Lagging Replica
 
-Nếu job dùng replica và replica chưa nhận thay đổi mới, snapshot có thể thiếu hoặc chứa trạng thái cũ. Chọn endpoint có semantics phù hợp, kiểm tra replication lag và có grace period/reconciliation trước khi deactivate.
+If a job queries a replica that has not received recent updates, the snapshot may miss entries or return stale state. Choose an endpoint with appropriate consistency semantics, monitor replication lag, and apply grace periods/reconciliation before deactivation.
 
-### Ma trận kết quả
+### Outcome Matrix
 
-| Tình huống | Có upsert? | Có deactivate row vắng mặt? | Kết quả run |
+| Scenario | Upsert executed? | Missing rows deactivated? | Run Outcome |
 | --- | --- | --- | --- |
-| Snapshot đầy đủ, hợp lệ | Có | Có, trong cùng transaction | COMPLETED |
-| Snapshot rỗng ngoài policy | Không | Không | FAILED |
-| Thiếu stable ID | Không | Không | FAILED |
-| Duplicate stable ID | Không | Không | FAILED |
-| Search timeout/size limit | Không | Không | FAILED |
-| Referral/partial result chưa xử lý | Không | Không | FAILED hoặc trạng thái partial riêng |
-| PostgreSQL lỗi giữa batch | Rollback toàn transaction | Rollback | FAILED |
-| LDAP mất kết nối trước snapshot | Không | Không | FAILED |
-| Replica lag vượt ngưỡng | Không hoặc chờ đối soát | Không | FAILED/DEFERRED theo policy |
+| Complete, valid snapshot | Yes | Yes, in the same transaction | COMPLETED |
+| Unexpected empty snapshot | No | No | FAILED |
+| Missing stable ID | No | No | FAILED |
+| Duplicate stable ID | No | No | FAILED |
+| Search timeout/size limit | No | No | FAILED |
+| Unhandled referral/partial result | No | No | FAILED or dedicated partial state |
+| PostgreSQL error mid-batch | Whole transaction rolled back | Rolled back | FAILED |
+| LDAP disconnected before snapshot | No | No | FAILED |
+| Replica lag exceeds threshold | No, or deferred for reconciliation | No | FAILED/DEFERRED per policy |
 
-Trong code lab, `SyncResult` chỉ có completed true/false; production nên có trạng thái chi tiết hơn như `FAILED_SOURCE_READ`, `FAILED_VALIDATION`, `FAILED_DATABASE`, `PARTIAL` và `DEFERRED_REPLICA_LAG`.
+In the lab code, `SyncResult` only has boolean `completed`; production systems should record richer statuses such as `FAILED_SOURCE_READ`, `FAILED_VALIDATION`, `FAILED_DATABASE`, `PARTIAL`, and `DEFERRED_REPLICA_LAG`.
 
-## 15. Integration test với Spring Boot
+## 15. Integration Testing with Spring Boot
 
-Mock có ích để kiểm tra validator và orchestration, nhưng không chứng minh LDAP schema, base DN, ACL, DN mapping hoặc paging hoạt động. Nên có test directory riêng và PostgreSQL test database.
+Mocks are helpful for testing validators and orchestration, yet they cannot prove LDAP schemas, base DNs, ACLs, DN mappings, or paging work. Use a dedicated test directory and a test PostgreSQL database.
 
-Ví dụ kiểm thử stable ID sau khi thay đổi thuộc tính locator:
+Example test verifying stable ID preservation after locator attributes change:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -944,53 +944,53 @@ class DirectorySyncIntegrationTest {
 }
 ```
 
-Test này chứng minh chạy lặp không tạo duplicate row trong database. Để kiểm chứng rename/email change, test fixture cần cập nhật LDAP entry giữa hai lần gọi rồi assert primary key giữ nguyên, locator/email được cập nhật.
+This test proves repeated sync runs do not create duplicate rows in the database. To test renames and email changes, update the LDAP entry in the test fixture between two sync calls and assert that the primary key stays the same while the locator and email update.
 
-### Các test cần viết thêm
+### Additional Tests to Write
 
-| Test | Thao tác | Kỳ vọng |
+| Test | Action | Expectation |
 | --- | --- | --- |
-| **T1 — Initial sync** | Nạp hai fixture và chạy sync | Tạo hai projection rows |
-| **T2 — Idempotent rerun** | Chạy lại cùng snapshot | Không tạo thêm row |
-| **T3 — Rename RDN** | Đổi `uid` và DN, giữ employeeNumber | Cùng row được update |
-| **T4 — Move OU** | Chuyển entry vào OU con nằm trong subtree `ou=people` được đồng bộ | Stable key không đổi; locator cập nhật |
-| **T5 — Email change** | Đổi `mail` | Cùng row được update, không tạo person mới |
-| **T6 — Missing entry** | Xóa một fixture rồi đọc snapshot đầy đủ | Projection chuyển inactive |
-| **T7 — Empty snapshot** | Reader trả 0 entries | Run failed; không deactivate |
-| **T8 — Missing stable ID** | Bỏ `employeeNumber` | Run failed trước SQL transaction |
-| **T9 — Duplicate ID** | Hai entries cùng stable ID | Run failed; không upsert/deactivate |
-| **T10 — LDAP timeout** | Ngắt server trong lúc search | Run failed; projection giữ nguyên |
-| **T11 — Partial/referral** | Search không đầy đủ | Không reconciliation |
-| **T12 — SQL failure** | Gây lỗi trong batch upsert | Toàn transaction projection rollback |
-| **T13 — Two sources** | Hai source có cùng employeeNumber | Hai row tách theo source_system |
-| **T14 — Rehire policy** | Tái tuyển một nhân viên cũ | Stable identity theo policy; không tự tái sử dụng ID nếu nguồn cấm |
-| **T15 — Concurrent runs** | Hai job cùng source chạy đồng thời | Lock ngăn snapshot cũ ghi đè run mới |
-| **T16 — Disabled account** | Entry vẫn tồn tại nhưng account bị disable | Áp dụng status attribute/policy, không suy từ presence |
+| **T1 — Initial sync** | Load two fixtures and run sync | Creates two projection rows |
+| **T2 — Idempotent rerun** | Re-run with the same snapshot | Creates no additional rows |
+| **T3 — Rename RDN** | Change `uid` and DN while keeping `employeeNumber` | Same row is updated |
+| **T4 — Move OU** | Move entry into a child OU inside the synced `ou=people` subtree | Stable key unchanged; locator updated |
+| **T5 — Email change** | Change `mail` | Same row updated, no new person created |
+| **T6 — Missing entry** | Delete one fixture, then read complete snapshot | Projection becomes inactive |
+| **T7 — Empty snapshot** | Reader returns 0 entries | Run failed; no deactivation |
+| **T8 — Missing stable ID** | Omit `employeeNumber` | Run fails before SQL transaction |
+| **T9 — Duplicate ID** | Two entries share the same stable ID | Run fails; no upsert/deactivation |
+| **T10 — LDAP timeout** | Stop server mid-search | Run fails; projections unchanged |
+| **T11 — Partial/referral** | Incomplete search | No reconciliation |
+| **T12 — SQL failure** | Inject error in batch upsert | Entire projection transaction rolls back |
+| **T13 — Two sources** | Two sources share the same `employeeNumber` | Two separate rows keyed by `source_system` |
+| **T14 — Rehire policy** | Rehire a former employee | Stable identity follows policy; never reuse ID if source forbids it |
+| **T15 — Concurrent runs** | Two jobs for the same source run concurrently | Lock prevents stale snapshot from overwriting newer run |
+| **T16 — Disabled account** | Entry remains present while account is disabled | Apply status attribute/policy rather than inferring from presence |
 
-## 16. Mở rộng cho directory lớn: paging và staging
+## 16. Scaling to Large Directories: Paging and Staging
 
-Bài lab dùng snapshot nhỏ và nạp vào List để dễ theo dõi. Với hàng chục nghìn hoặc hàng triệu entries, không nên mặc định giữ toàn bộ snapshot trong heap.
+This lab uses a small snapshot loaded into a `List` for clarity. With tens of thousands or millions of entries, do not hold the entire snapshot on the JVM heap by default.
 
 ### Paging
 
-Dùng LDAP Simple Paged Results Control (RFC 2696) nếu server hỗ trợ. Mỗi page lấy một nhóm entries cùng cookie để tiếp tục. Chuỗi paging có thể yêu cầu giữ cùng context/connection tùy server và provider; nếu connection mất, cookie có thể không dùng tiếp được.
+Use the LDAP Simple Paged Results Control (RFC 2696) if supported by the server. Each page fetches a batch of entries along with a continuation cookie. A paging sequence may require holding the same context/connection depending on server and provider; if the connection drops, the cookie may no longer be usable.
 
-Quy tắc quan trọng: **chưa đọc xong trang cuối thì chưa có complete snapshot**. Nếu page 7/10 lỗi, không deactivate các records không xuất hiện trong 6 page đầu. LDAP search qua nhiều page cũng không mặc định cung cấp snapshot isolation tại một thời điểm; nếu directory thay đổi trong lúc paging, cần change sequence/watermark theo khả năng server, grace period hoặc lần reconciliation tiếp theo trước khi thu hồi dữ liệu quan trọng.
+Critical rule: **until the last page is read, you do not have a complete snapshot**. If page 7 of 10 fails, never deactivate records absent from the first 6 pages. Multi-page LDAP searches also do not provide point-in-time snapshot isolation by default; if the directory changes during paging, rely on server change sequences/watermarks where supported, grace periods, or a subsequent reconciliation pass before revoking critical state.
 
-### Staging table
+### Staging Table
 
-Với dataset lớn, một thiết kế bền vững hơn:
+For large datasets, a more resilient design:
 
-1. Tạo `sync_run` ở trạng thái STARTED.
-2. Đọc từng page LDAP.
-3. Validate stable IDs trong từng page và trên toàn run (dùng unique constraint ở staging).
-4. Batch insert/update vào bảng staging gắn `run_id`.
-5. Khi cookie kết thúc và mọi page thành công, xác nhận snapshot complete.
-6. Trong một transaction DB, merge staging vào projection.
-7. Deactivate các row không có trong staging của run hiện tại.
-8. Mark run COMPLETED và dọn staging theo retention.
+1. Create `sync_run` with status STARTED.
+2. Read each LDAP page.
+3. Validate stable IDs within each page and across the whole run (enforced via staging unique constraints).
+4. Batch insert/update into a staging table tagged with `run_id`.
+5. Once the cookie ends and every page succeeds, confirm snapshot completeness.
+6. Inside a single DB transaction, merge staging into the projection table.
+7. Deactivate projection rows absent from the current run's staging rows.
+8. Mark the run COMPLETED and prune staging per retention rules.
 
-Ví dụ staging key:
+Example staging key:
 
 ```sql
 CREATE TABLE directory_person_stage (
@@ -1005,101 +1005,101 @@ CREATE TABLE directory_person_stage (
 );
 ```
 
-Unique key trên staging giúp phát hiện stable ID trùng trong toàn bộ snapshot. Nếu insert duplicate, run phải thất bại; không dùng `ON CONFLICT DO NOTHING` để che duplicate source identity.
+The staging unique key catches duplicate stable IDs across the entire snapshot. If a duplicate insert occurs, the run must fail; never use `ON CONFLICT DO NOTHING` to hide duplicate source identities.
 
-### Incremental sync
+### Incremental Sync
 
-Một số directory có cơ chế change tracking riêng như Active Directory DirSync hoặc OpenLDAP syncrepl/accesslog tùy kiến trúc. Không có một API incremental change feed đồng nhất cho mọi LDAP server. Dù dùng incremental sync, vẫn nên có full reconciliation định kỳ để phát hiện missed changes và drift.
+Some directories provide dedicated change-tracking mechanisms such as Active Directory DirSync or OpenLDAP syncrepl/accesslog depending on architecture. There is no single uniform incremental change-feed API across all LDAP servers. Even when using incremental sync, schedule periodic full reconciliations to detect missed changes and drift.
 
-## 17. Ownership, bảo mật và dữ liệu cá nhân
+## 17. Ownership, Security, and Personal Data
 
-Projection là **bản sao phục vụ ứng dụng**, không tự trở thành nguồn có thẩm quyền.
+A projection is an **application-serving copy**, never an authoritative source of truth.
 
-| Field | Nguồn có thẩm quyền ví dụ | Ứng dụng nên làm gì |
+| Field | Example Authoritative Source | What the Application Should Do |
 | --- | --- | --- |
-| Stable employee ID | HR | Dùng làm liên kết, không tự sửa |
-| Tên hiển thị | HR/directory theo governance | Cập nhật projection |
-| Email | HR/IdP/directory theo policy | Coi là thuộc tính có thể đổi |
-| DN | LDAP directory | Coi là locator hiện tại |
-| Role/group membership | Directory/IdP hoặc policy service | Map theo authorization contract, có freshness policy |
-| Đơn hàng/phê duyệt | Application database | Giữ theo domain và retention |
+| Stable employee ID | HR | Use as linkage key; never edit locally |
+| Display name | HR/directory per governance | Update projection |
+| Email | HR/IdP/directory per policy | Treat as a mutable attribute |
+| DN | LDAP directory | Treat as current locator |
+| Role/group membership | Directory/IdP or policy service | Map per authorization contract with freshness policy |
+| Orders/approvals | Application database | Maintain per domain rules and retention |
 
-Các nguyên tắc:
+Core principles:
 
-- Chỉ sync attributes ứng dụng thực sự cần.
-- Không đọc hoặc sao chép `userPassword`, token, secret hoặc credential.
-- Bind account có quyền read-only trên OU cần thiết.
-- TLS phải xác minh certificate/hostname.
-- Không log toàn bộ LDAP entry, email hoặc DN nếu không cần; dùng source key đã mask khi phù hợp.
-- Có retention và quy trình xóa/anonymize projection theo yêu cầu dữ liệu.
-- Khi employee nghỉ việc, deactivation trong projection không thay thế revoke session/token hoặc cập nhật authorization ở IdP.
-- Không cho ứng dụng sửa LDAP fields chỉ vì đã có projection table; mọi write-back phải có owner và API/policy riêng.
+- Sync only attributes the application genuinely needs.
+- Never read or copy `userPassword`, tokens, secrets, or credentials.
+- Restrict the bind account to read-only access on the required OU.
+- Enforce TLS with certificate and hostname verification.
+- Avoid logging full LDAP entries, emails, or DNs unnecessarily; use masked source keys where appropriate.
+- Define retention and deletion/anonymization workflows for projections per data compliance requirements.
+- When an employee leaves, deactivating the projection does not replace revoking sessions/tokens or updating authorization at the IdP.
+- Never let an application mutate LDAP fields simply because it maintains a projection table; any write-back needs its own owner, API, and policy.
 
-### Quyền và dữ liệu stale
+### Permissions and Stale Data
 
-Nếu LDAP là nguồn authoritative nhưng job chạy mỗi giờ, ứng dụng có thể thấy email hoặc trạng thái cũ tối đa gần một chu kỳ đồng bộ cộng thời gian xử lý. Với authorization, khoảng trễ đó có thể không chấp nhận được. Hãy xác định:
-- Dữ liệu nào được cache/projection;
-- Thời gian stale tối đa;
-- Khi nào cần đọc trực tiếp authoritative endpoint;
-- Cơ chế invalidation hoặc event;
-- Cách xử lý khi LDAP không sẵn sàng.
+If LDAP is authoritative while the sync job runs hourly, the application may observe stale emails or statuses for up to one sync interval plus processing time. For authorization decisions, that lag may be unacceptable. Explicitly define:
+- Which data may be cached or projected;
+- Maximum acceptable staleness;
+- When to query the authoritative endpoint directly;
+- Invalidation or event mechanisms;
+- Behavior when LDAP is unavailable.
 
-Không dùng projection nhân viên cũ để cấp quyền nhạy cảm vô thời hạn.
+Never rely indefinitely on a stale employee projection to grant sensitive privileges.
 
-## 18. Checklist hoàn thành lab
+## 18. Lab Completion Checklist
 
-- [ ] LDAP test có OU và entries đúng schema `inetOrgPerson`.
-- [ ] Stable ID được chọn theo contract immutable, unique và non-recycled của nguồn.
-- [ ] Khóa database là `(source_system, source_subject_id)`.
-- [ ] DN, `uid`, `mail` được lưu như locator/attributes có thể cập nhật.
-- [ ] Reader chỉ lấy attributes cần thiết và dùng base DN hẹp.
-- [ ] Thiếu/trùng stable ID làm snapshot fail; không fallback sang email/DN.
-- [ ] Snapshot completeness được xác minh: không partial, không referral bị bỏ qua, paging hoàn tất, đúng endpoint.
-- [ ] Upsert dùng stable key và chạy trong transaction PostgreSQL.
-- [ ] Deactivation chỉ chạy sau snapshot complete và trong cùng transaction với upsert.
-- [ ] Empty/too-small snapshot có guard/approval.
-- [ ] Run history lưu STARTED/COMPLETED/FAILED và record counts.
-- [ ] Rename, move, email change không tạo duplicate identity.
-- [ ] Missing entry chỉ deactivate projection theo policy; không xóa lịch sử nghiệp vụ.
-- [ ] Hai source có cùng ID không đụng nhau vì source namespace.
-- [ ] Có lock ngăn sync runs cùng source chạy đồng thời.
-- [ ] Có test LDAP + PostgreSQL, test failure và test partial/referral.
-- [ ] Có metrics duration, count, deactivated count, failure reason và stale age.
-- [ ] Credentials, PII và TLS được quản lý đúng chính sách.
+- [ ] Test LDAP server has the OU and entries matching the `inetOrgPerson` schema.
+- [ ] Stable ID follows an immutable, unique, non-recycled source contract.
+- [ ] Database linkage key is `(source_system, source_subject_id)`.
+- [ ] DN, `uid`, and `mail` are stored as updatable locators/attributes.
+- [ ] Reader fetches only required attributes and uses a narrow base DN.
+- [ ] Missing or duplicate stable IDs fail the snapshot; no fallback to email or DN.
+- [ ] Snapshot completeness is verified: no partial results, no ignored referrals, complete paging, right endpoint.
+- [ ] Upsert uses the stable key and runs inside a PostgreSQL transaction.
+- [ ] Deactivation runs only after a complete snapshot and inside the same transaction as upsert.
+- [ ] Empty or suspiciously small snapshots have guards and approval gates.
+- [ ] Run history records STARTED/COMPLETED/FAILED and record counts.
+- [ ] Renames, moves, and email changes do not create duplicate identities.
+- [ ] Missing entries only deactivate projections per policy; business history is never deleted.
+- [ ] Two sources sharing the same ID do not collide thanks to source namespacing.
+- [ ] A lock prevents concurrent sync runs for the same source.
+- [ ] Tests cover LDAP + PostgreSQL, failure modes, and partial/referral cases.
+- [ ] Metrics track duration, counts, deactivated count, failure reasons, and staleness age.
+- [ ] Credentials, PII, and TLS are managed according to policy.
 
-## 19. Câu hỏi tự đánh giá
+## 19. Self-Assessment Questions
 
-**Câu 1.** Vì sao không nên dùng DN làm primary key trong bảng đơn hàng?  
-**Đáp án:** DN thay đổi khi entry rename hoặc move. Lịch sử nghiệp vụ cần liên kết bằng stable subject ID, không phụ thuộc vị trí hiện tại trong DIT.
+**Question 1.** Why should DN not be used as the primary key in an orders table?  
+**Answer:** DNs change when entries are renamed or moved. Business history must link via a stable subject ID independent of current DIT location.
 
-**Câu 2.** Email đổi từ `linh@example.org` sang `linh.nguyen@example.org`. Ứng dụng nên tạo row mới hay cập nhật row cũ?  
-**Đáp án:** Cập nhật row cũ vì `(source_system, source_subject_id)` không đổi; email chỉ là attribute liên hệ.
+**Question 2.** An email changes from `linh@example.org` to `linh.nguyen@example.org`. Should the application insert a new row or update the existing row?  
+**Answer:** Update the existing row because `(source_system, source_subject_id)` has not changed; email is only a contact attribute.
 
-**Câu 3.** `employeeNumber` có chắc chắn bất biến trong mọi directory không?  
-**Đáp án:** Không. Nó chỉ là stable ID nếu HR/organization có policy đảm bảo uniqueness, không thay đổi và không tái sử dụng.
+**Question 3.** Is `employeeNumber` guaranteed to be immutable in every directory?  
+**Answer:** No. It is a valid stable ID only if HR/organization policy guarantees uniqueness, immutability, and non-recycling.
 
-**Câu 4.** Vì sao phải namespace ID bằng `source_system`?  
-**Đáp án:** Hai directory/identity provider có thể cấp cùng một mã. Namespace ngăn collision giữa các nguồn.
+**Question 4.** Why namespace identifiers with `source_system`?  
+**Answer:** Two directories or identity providers can issue the same ID string. Namespacing prevents cross-source collisions.
 
-**Câu 5.** Snapshot trả về rỗng sau khi LDAP bind account bị mất quyền đọc OU. Có nên deactivate toàn bộ projection không?  
-**Đáp án:** Không. Đây là lỗi/partial visibility, không chứng minh mọi nhân viên đã biến mất. Run phải fail và không reconciliation.
+**Question 5.** A snapshot returns empty after the LDAP bind account loses read access to the OU. Should all projections be deactivated?  
+**Answer:** No. That is an error or partial visibility, not proof that all employees disappeared. The run must fail without reconciliation.
 
-**Câu 6.** Một page trong paged search lỗi sau khi đã ghi 6 page staging. Có được merge/deactivate không?  
-**Đáp án:** Không. Snapshot chưa complete; giữ staging để điều tra/dọn sau, không áp dụng reconciliation.
+**Question 6.** Page 7 of a paged search fails after 6 staging pages were written. May we merge and deactivate?  
+**Answer:** No. The snapshot is incomplete; retain staging for investigation/cleanup without applying reconciliation.
 
-**Câu 7.** Transaction PostgreSQL có rollback được LDAP search hoặc LDAP Modify không?  
-**Đáp án:** Không. Đây là hai resource khác nhau. Lab chỉ bọc các thay đổi PostgreSQL trong transaction cục bộ.
+**Question 7.** Can a PostgreSQL transaction roll back an LDAP search or LDAP Modify?  
+**Answer:** No. They are separate resources. This lab only wraps PostgreSQL changes in a local transaction.
 
-**Câu 8.** Vì sao không fallback sang `mail` khi `employeeNumber` bị thiếu?  
-**Đáp án:** Email có thể đổi hoặc tái sử dụng. Fallback tạo identity rule không ổn định và có thể gộp nhầm hai người.
+**Question 8.** Why not fall back to `mail` when `employeeNumber` is missing?  
+**Answer:** Emails can change or be recycled. Falling back creates an unstable identity rule and risks merging two different people.
 
-**Câu 9.** Nếu nhân viên rời công ty nhưng entry vẫn tồn tại trong LDAP, projection có tự biết phải inactive không?  
-**Đáp án:** Không, trừ khi nguồn cung cấp status attribute hoặc policy rõ ràng. Presence của entry không nhất thiết bằng employment status.
+**Question 9.** If an employee leaves the company while their LDAP entry still exists, will the projection automatically know to become inactive?  
+**Answer:** No, unless the source provides an explicit status attribute or policy. Entry presence does not necessarily equal active employment status.
 
-**Câu 10.** Nếu hai sync runs cùng source chạy đồng thời, rủi ro là gì?  
-**Đáp án:** Snapshot cũ có thể ghi sau snapshot mới và deactivate nhầm. Cần scheduler/database lock hoặc cơ chế single-flight theo source.
+**Question 10.** What is the risk if two sync runs for the same source execute concurrently?  
+**Answer:** An older snapshot may write after a newer snapshot and erroneously deactivate records. Use a scheduler/database lock or per-source single-flight coordination.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring LDAP — LdapOperations API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapOperations.html)
 - [Spring LDAP — Query Builder](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html)
@@ -1113,5 +1113,3 @@ Không dùng projection nhân viên cũ để cấp quyền nhạy cảm vô th�
 - [Microsoft — objectGUID attribute](https://learn.microsoft.com/en-us/windows/win32/adschema/a-objectguid)
 - [PostgreSQL — INSERT / ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html)
 - [Spring Framework — TransactionTemplate](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html)
-
-

@@ -1,54 +1,54 @@
-# Phân loại lỗi handler
+# Handler Error Classification
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module Spring Modulith giao tiếp qua sự kiện nghiệp vụ, giảm phụ thuộc trực tiếp và bảo vệ ranh giới nghiệp vụ. Khi listener nhận event, quá trình xử lý có thể thất bại vì nhiều nguyên nhân: dependency tạm thời không sẵn sàng, payload không hợp lệ, nghiệp vụ từ chối yêu cầu, xung đột đồng thời hoặc lỗi lập trình. Mỗi loại lỗi cần cách phản ứng khác nhau.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events help Spring Modulith modules communicate via business events, reducing direct dependencies and protecting business boundaries. When a listener receives an event, processing can fail for many reasons: a dependency is temporarily unavailable, the payload is invalid, business logic rejects the request, concurrency conflicts occur, or a programming error happens. Each error type requires a different response.
 
-**Phân loại lỗi handler** là bước xác định bản chất, khả năng phục hồi và hành động tiếp theo khi một event listener ném exception hoặc không thể hoàn thành nghiệp vụ. Phân loại đúng giúp retry có giới hạn, tránh lặp side effect, không che giấu lỗi dữ liệu và cung cấp thông tin rõ ràng cho vận hành.
+**Handler error classification** is the step of identifying the nature, recoverability, and next action when an event listener throws an exception or cannot complete the business operation. Proper classification enables bounded retries, avoids duplicate side effects, prevents hiding data errors, and provides clear information for operations.
 
-## 1. Vì sao phải phân loại lỗi?
+## 1. Why Classify Errors?
 
-Giả sử module Inventory nhận OrderConfirmed để giữ hàng. Nếu database tạm thời mất kết nối, thử lại sau một khoảng chờ có thể thành công. Nếu event thiếu orderId, retry cùng payload sẽ tiếp tục thất bại. Nếu hàng không đủ, đó có thể là kết quả nghiệp vụ cần phát InventoryUnavailable thay vì xem là lỗi hạ tầng. Nếu handler đã giữ hàng nhưng process dừng trước khi publication được xác nhận hoàn tất, event có thể được giao lại và handler phải nhận diện thao tác đã thực hiện.
+Suppose the Inventory module receives `OrderConfirmed` to reserve stock. If the database temporarily loses connection, retrying after a short delay may succeed. If the event is missing `orderId`, retrying with the same payload will continue to fail. If stock is insufficient, that may be a business outcome requiring publishing `InventoryUnavailable` rather than treating it as an infrastructure error. If the handler has already reserved stock but the process stops before the publication is confirmed completed, the event may be redelivered and the handler must recognize the operation already performed.
 
-Một chính sách chung kiểu bắt mọi exception rồi retry sẽ tạo ra nhiều vấn đề:
+A blanket policy that catches every exception and retries creates many problems:
 
-- Lỗi vĩnh viễn bị thử lại vô hạn, chiếm tài nguyên và làm backlog tăng.
-- Lỗi nghiệp vụ bình thường bị ghi nhận như lỗi kỹ thuật, gây cảnh báo sai.
-- Lỗi lập trình bị che khuất bởi retry, làm chậm việc tìm nguyên nhân.
-- Side effect có thể bị thực hiện nhiều lần nếu kết quả lần trước không rõ.
-- Người vận hành không biết lỗi nào có thể tự phục hồi và lỗi nào cần can thiệp.
+- Permanent errors are retried endlessly, consuming resources and growing the backlog.
+- Normal business errors are recorded as technical errors, causing false alerts.
+- Programming errors are masked by retries, slowing down root-cause investigation.
+- Side effects may be executed multiple times if the outcome of the previous attempt is unclear.
+- Operators do not know which errors can self-recover and which require intervention.
 
-Mỗi handler nên xác định rõ lỗi nào có thể retry, lỗi nào cần kết thúc xử lý, lỗi nào phải chuyển sang quy trình nghiệp vụ khác và lỗi nào cần điều tra.
+Each handler should clearly identify which errors can be retried, which should terminate processing, which must transition to another business workflow, and which require investigation.
 
-## 2. Các nhóm lỗi thường gặp
+## 2. Common Error Categories
 
-Không có một taxonomy duy nhất phù hợp với mọi hệ thống. Bảng dưới đây là mô hình thực hành để phân loại lỗi khi xử lý application events:
+There is no single taxonomy that fits every system. The table below provides a practical model for classifying errors when handling application events:
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý thường dùng |
+| Error Category | Examples | Common Handling Approach |
 | --- | --- | --- |
-| Hạ tầng tạm thời | Timeout database, connection reset, broker hoặc service tạm mất kết nối. | Retry có backoff và giới hạn; kiểm tra dependency. |
-| Giới hạn tải | HTTP 429, rate limit, pool cạn, service quá tải. | Tôn trọng Retry-After nếu có, giảm tốc độ và retry có kiểm soát. |
-| Lỗi hợp đồng/dữ liệu | Payload thiếu field bắt buộc, schema không hỗ trợ, deserialize thất bại. | Dừng retry tự động; quarantine hoặc dead-letter để điều tra. |
-| Từ chối nghiệp vụ | Hàng không đủ, đơn đã hủy, thanh toán bị từ chối. | Biểu diễn kết quả nghiệp vụ bằng state/event phù hợp. |
-| Xung đột đồng thời | Optimistic lock conflict, deadlock, unique constraint do race. | Đánh giá có thể retry transaction hay cần xử lý xung đột. |
-| Lỗi lập trình | NullPointerException, invariant bị vi phạm, lỗi mapping. | Ghi nhận lỗi, sửa code; tránh retry mù quáng. |
-| Kết quả không xác định | Request timeout sau khi hệ thống ngoài có thể đã thực hiện side effect. | Đối soát trạng thái và dùng idempotency key trước khi gửi lại. |
-| Lỗi cấu hình/quyền | Credentials hết hạn, thiếu quyền truy cập, endpoint sai. | Dừng vòng retry nhanh; cảnh báo và sửa cấu hình/quyền. |
+| Transient infrastructure | Database timeout, connection reset, broker or service temporarily disconnected. | Retry with backoff and limits; check the dependency. |
+| Load throttling | HTTP 429, rate limit, exhausted pool, overloaded service. | Respect `Retry-After` if present, slow down, and retry in a controlled manner. |
+| Contract/data error | Payload missing required fields, unsupported schema, deserialization failure. | Stop automatic retries; quarantine or dead-letter for investigation. |
+| Business rejection | Insufficient stock, order already cancelled, payment declined. | Represent the business outcome with an appropriate state or event. |
+| Concurrency conflict | Optimistic lock conflict, deadlock, unique constraint violation due to race condition. | Evaluate whether the transaction can be retried or the conflict must be handled. |
+| Programming error | `NullPointerException`, violated invariant, mapping bug. | Record the error, fix the code; avoid blind retries. |
+| Unknown outcome | Request timeout after the external system may have already executed the side effect. | Reconcile state and use an idempotency key before resending. |
+| Configuration/permission error | Expired credentials, missing access permissions, wrong endpoint. | Stop the retry loop quickly; alert and fix configuration/permissions. |
 
-Tên nhóm không quyết định hành vi một cách máy móc. Ví dụ lỗi kết nối có thể tạm thời, nhưng DNS sai hoặc firewall chặn kéo dài có thể không tự hết. HTTP 5xx thường có thể retry, nhưng một số response 5xx vẫn có thể xảy ra sau khi hệ thống đích đã commit side effect. Luôn xét ngữ cảnh và hợp đồng của dependency.
+Category names do not determine behavior mechanically. For example, a connection error may be transient, whereas incorrect DNS or a persistent firewall block will not resolve on its own. HTTP 5xx is often retryable, yet some 5xx responses can still occur after the target system has committed the side effect. Always consider the context and the dependency's contract.
 
-## 3. Phân biệt lỗi kỹ thuật và kết quả nghiệp vụ
+## 3. Distinguishing Technical Errors from Business Outcomes
 
-Một listener không phải lúc nào cũng cần ném exception khi không thể thực hiện một hành động. Nếu kết quả là một nhánh hợp lệ của nghiệp vụ, hãy mô hình hóa nó thành kết quả hoặc event riêng.
+A listener does not always need to throw an exception when it cannot perform an action. If the result is a valid branch of the business logic, model it as a dedicated result or event.
 
-Ví dụ, Inventory nhận ReserveInventoryRequested:
+For example, Inventory receives `ReserveInventoryRequested`:
 
-- Database tạm mất kết nối: lỗi kỹ thuật, có thể retry.
-- Reservation ID không tồn tại: có thể là lỗi dữ liệu hoặc yêu cầu không hợp lệ.
-- Hàng không đủ: kết quả nghiệp vụ, có thể phát InventoryUnavailable.
-- Đơn hàng đã bị hủy: kiểm tra trạng thái và trả kết quả phù hợp theo quy tắc domain.
+- Database temporarily disconnected: technical error, retryable.
+- Reservation ID does not exist: may be a data error or an invalid request.
+- Insufficient stock: business outcome, can publish `InventoryUnavailable`.
+- Order already cancelled: check state and return an appropriate result according to domain rules.
 
-Không nên ném RuntimeException cho mọi trường hợp hàng không đủ rồi để error handler retry liên tục. Điều đó không làm hàng xuất hiện thêm và cũng không giúp process manager hiểu cần chuyển saga sang nhánh nào.
+Do not throw `RuntimeException` for every insufficient-stock case and let the error handler retry repeatedly. That does not create more inventory and does not help a process manager understand which branch the saga should take.
 
-Một kiểu kết quả tường minh có thể giúp tách outcome nghiệp vụ khỏi exception kỹ thuật:
+An explicit result type can help separate business outcomes from technical exceptions:
 
 ~~~java
 public sealed interface ReservationResult {
@@ -58,7 +58,7 @@ public sealed interface ReservationResult {
 }
 ~~~
 
-Listener xử lý kết quả:
+Listener handling the result:
 
 ~~~java
 @Component
@@ -95,24 +95,24 @@ class ReserveInventoryListener {
 }
 ~~~
 
-Các record và service trong ví dụ là mô hình minh họa. Điều quan trọng là kết quả nghiệp vụ được biểu đạt bằng kiểu dữ liệu hoặc event có ý nghĩa, còn exception dành cho tình huống xử lý không thể hoàn tất theo hợp đồng kỹ thuật.
+The records and service in the example are illustrative models. What matters is expressing business outcomes using meaningful data types or events, while reserving exceptions for situations where processing cannot complete under the technical contract.
 
-## 4. Phân loại theo khả năng phục hồi
+## 4. Classification by Recoverability
 
-Một câu hỏi thực tế hơn tên exception là: nếu gửi lại cùng event, khả năng thành công có tăng lên không và có gây side effect lặp không?
+A more practical question than the exception name is: if the same event is sent again, does the chance of success increase, and could it cause duplicate side effects?
 
-| Khả năng | Dấu hiệu | Chính sách |
+| Recoverability | Indicators | Policy |
 | --- | --- | --- |
-| Retryable | Nguyên nhân có thể tự hết sau thời gian ngắn và thao tác có thể lặp an toàn. | Retry có backoff, jitter và giới hạn. |
-| Non-retryable | Payload hoặc điều kiện cố định khiến lần thử sau vẫn thất bại. | Dừng retry; lưu thông tin lỗi và chuyển xử lý thủ công/DLT. |
-| Business outcome | Hệ thống xử lý đúng nhưng kết quả nghiệp vụ là từ chối hoặc không đủ điều kiện. | Phát event kết quả hoặc chuyển state nghiệp vụ. |
-| Reconciliation required | Không biết side effect ở hệ thống đích đã xảy ra chưa. | Tra cứu trạng thái trước khi retry hoặc bù trừ. |
+| Retryable | The cause may resolve on its own after a short time and the operation can be safely repeated. | Retry with backoff, jitter, and limits. |
+| Non-retryable | Fixed payload or condition causes subsequent attempts to keep failing. | Stop retrying; store error details and route to manual handling/DLT. |
+| Business outcome | The system processed correctly, but the business outcome is rejection or unmet condition. | Publish an outcome event or transition business state. |
+| Reconciliation required | Unknown whether the side effect at the target system has already occurred. | Look up state before retrying or compensating. |
 
-Retryable không có nghĩa là retry vô hạn. Một lỗi tạm thời vẫn có thể kéo dài; cần giới hạn số lần thử, tổng thời gian và mức tải. Non-retryable cũng không có nghĩa là xóa event. Event có thể được giữ trong dead-letter/quarantine để sửa dữ liệu hoặc replay có kiểm soát.
+Retryable does not mean infinite retries. A transient error can still persist; limit the number of attempts, total duration, and load. Non-retryable also does not mean deleting the event. The event can be kept in a dead-letter/quarantine store for data correction or controlled replay.
 
-## 5. Xây dựng exception taxonomy rõ ràng
+## 5. Building a Clear Exception Taxonomy
 
-Tạo các exception theo ý nghĩa xử lý giúp handler và error policy dễ đọc hơn. Ví dụ:
+Creating exceptions aligned with handling semantics makes handlers and error policies easier to read. For example:
 
 ~~~java
 public class RetryableEventException extends RuntimeException {
@@ -134,11 +134,11 @@ public class EventContractException extends NonRetryableEventException {
 }
 ~~~
 
-Đoạn code minh họa một hierarchy đơn giản; trong Java, constructor của lớp cha cần được thiết kế phù hợp với cách kế thừa và API exception của dự án. Có thể dùng các lớp riêng cho lỗi kết nối, schema không hỗ trợ, lỗi nghiệp vụ hoặc kết quả không xác định.
+The code snippet illustrates a simple hierarchy; in Java, the parent class constructors should be designed to match the project's inheritance model and exception API. Separate classes can be used for connection errors, unsupported schemas, business errors, or unknown outcomes.
 
-Không nên phân loại chỉ bằng cách so khớp chuỗi message. Message có thể thay đổi theo phiên bản thư viện hoặc ngôn ngữ. Ưu tiên exception type, mã lỗi có cấu trúc và thông tin từ dependency. Nếu phải kiểm tra cause chain, hãy giới hạn phạm vi và giữ nguyên exception gốc làm cause khi wrap.
+Do not classify solely by matching message strings. Messages can change across library versions or locales. Prefer exception types, structured error codes, and information from dependencies. If you must inspect the cause chain, limit the scope and preserve the original exception as the cause when wrapping.
 
-Ví dụ chuyển lỗi dependency:
+Example of translating dependency errors:
 
 ~~~java
 try {
@@ -156,116 +156,116 @@ try {
 }
 ~~~
 
-Trong thực tế, SDK có thể ném exception tổng quát hơn hoặc wrap lỗi socket trong nhiều lớp. Hãy dùng loại exception và mã trạng thái mà client chính thức cung cấp, đồng thời phân biệt timeout trước khi gửi request với timeout sau khi request có thể đã được xử lý.
+In practice, an SDK may throw a more generic exception or wrap socket errors across multiple layers. Use the exception types and status codes provided by the official client, and distinguish timeouts before sending a request from timeouts after the request may have already been processed.
 
-## 6. Lỗi trong listener đồng bộ và bất đồng bộ
+## 6. Errors in Synchronous and Asynchronous Listeners
 
-Hành vi quan sát được phụ thuộc cách listener được gọi:
+Observed behavior depends on how the listener is invoked:
 
-| Cách listener | Đặc điểm lỗi |
+| Listener Style | Error Characteristics |
 | --- | --- |
-| @EventListener đồng bộ | Listener thường chạy trong luồng dispatch của publisher; exception có thể truyền ngược về nơi publish tùy multicaster và cấu hình. |
-| @TransactionalEventListener | Listener được ràng buộc với transaction phase; exception xảy ra khi listener được gọi ở phase tương ứng. |
-| @Async listener | Listener chạy bất đồng bộ; exception không thể truyền ngược như lời gọi đồng bộ thông thường. Cần cấu hình và quan sát lỗi async phù hợp. |
-| @ApplicationModuleListener | Listener module của Spring Modulith được xử lý bất đồng bộ và sau commit theo cấu hình của annotation; publication registry có thể theo dõi completion và publication chưa hoàn tất. |
+| Synchronous `@EventListener` | The listener typically runs on the publisher's dispatch thread; exceptions may propagate back to the publishing site depending on the multicaster and configuration. |
+| `@TransactionalEventListener` | The listener is bound to a transaction phase; exceptions occur when the listener is invoked in the corresponding phase. |
+| `@Async` listener | The listener runs asynchronously; exceptions cannot propagate back like a normal synchronous call. Requires appropriate async error configuration and observability. |
+| `@ApplicationModuleListener` | Spring Modulith's module listener is processed asynchronously and after commit as configured by the annotation; the publication registry can track completion and incomplete publications. |
 
-Không giả định publisher nhận được mọi exception từ listener bất đồng bộ. publishEvent có thể trả về trước khi listener hoàn tất. Nếu cần theo dõi giao event nội bộ đáng tin cậy, dùng transactional listener phù hợp và cấu hình Event Publication Registry với persistent repository theo yêu cầu durability.
+Do not assume the publisher receives every exception from an asynchronous listener. `publishEvent` may return before the listener finishes. If reliable internal event delivery tracking is needed, use an appropriate transactional listener and configure the Event Publication Registry with a persistent repository according to durability requirements.
 
-Với listener đồng bộ, việc exception truyền về publisher có thể làm luồng gọi thất bại; điều đó không tự động có nghĩa event đã được lưu bền vững để retry sau restart. Với listener bất đồng bộ, cần dựa vào error handling và cơ chế theo dõi riêng, không chỉ dựa vào log của publisher.
+With synchronous listeners, an exception propagating back to the publisher can fail the calling flow; that does not automatically mean the event has been durably stored for retry after a restart. With asynchronous listeners, rely on dedicated error handling and tracking mechanisms rather than only the publisher's logs.
 
-## 7. Phân loại lỗi trong Spring Modulith
+## 7. Error Classification in Spring Modulith
 
-Spring Modulith Event Publication Registry theo dõi publication đến transactional listener. Khi listener xử lý thành công, publication được đánh dấu completed. Nếu listener thất bại và completion không được ghi nhận, publication có thể còn incomplete để ứng dụng tìm và recovery/resubmit theo API, cấu hình và phiên bản đang sử dụng.
+The Spring Modulith Event Publication Registry tracks publications to transactional listeners. When a listener processes successfully, the publication is marked completed. If the listener fails and completion is not recorded, the publication may remain incomplete so the application can find and recover/resubmit it according to the API, configuration, and version in use.
 
-Registry giúp nhận biết lần giao nào chưa được xác nhận hoàn tất. Nó không tự quyết định mọi exception là retryable hay non-retryable, không phân biệt kết quả nghiệp vụ thay cho domain và không cung cấp một chính sách retry vô hạn an toàn.
+The registry helps identify which deliveries have not been confirmed completed. It does not automatically decide whether every exception is retryable or non-retryable, does not distinguish business outcomes on behalf of the domain, and does not provide a safe infinite retry policy.
 
-Một quy trình phân loại có thể là:
+A classification flow might look like:
 
 ~~~mermaid
 flowchart TD
-    A[Listener nhận event] --> B[Thực hiện xử lý]
-    B --> C{Có exception?}
-    C -->|Không| D[Commit xử lý và xác nhận publication]
-    C -->|Có| E[Phân loại nguyên nhân]
-    E --> F{Kết quả nghiệp vụ hợp lệ?}
-    F -->|Có| G[Phát event kết quả hoặc cập nhật state]
-    F -->|Không| H{Có thể retry an toàn?}
-    H -->|Có| I[Retry có giới hạn và backoff]
-    H -->|Không| J[Quarantine/DLT hoặc cần can thiệp]
-    I --> K{Đã đạt giới hạn?}
-    K -->|Chưa| B
-    K -->|Rồi| J
+    A[Listener receives event] --> B[Execute processing]
+    B --> C{Exception thrown?}
+    C -->|No| D[Commit processing and confirm publication]
+    C -->|Yes| E[Classify root cause]
+    E --> F{Valid business outcome?}
+    F -->|Yes| G[Publish outcome event or update state]
+    F -->|No| H{Safe to retry?}
+    H -->|Yes| I[Retry with limit and backoff]
+    H -->|No| J[Quarantine/DLT or intervention needed]
+    I --> K{Limit reached?}
+    K -->|No| B
+    K -->|Yes| J
 ~~~
 
-Nếu dùng persistent publication repository, hãy kiểm thử việc ghi publication và completion trên cùng transaction boundary thích hợp. Nếu dùng store chỉ trong bộ nhớ, trạng thái incomplete có thể mất khi process dừng; khả năng recovery sau restart sẽ bị giới hạn.
+If using a persistent publication repository, test writing the publication and completion within the appropriate transaction boundaries. If using an in-memory store, incomplete state may be lost when the process stops; recovery capabilities after restart will be limited.
 
-## 8. Retry có kiểm soát
+## 8. Controlled Retries
 
-Retry phù hợp với lỗi tạm thời, nhưng cần có chính sách rõ ràng:
+Retries are suitable for transient errors, but require a clear policy:
 
-- Giới hạn số lần thử hoặc tổng thời gian retry.
-- Dùng exponential backoff và jitter khi phù hợp.
-- Tôn trọng Retry-After hoặc rate limit từ dependency.
-- Không retry lỗi hợp đồng hoặc lỗi nghiệp vụ cố định.
-- Tránh retry đồng thời quá nhiều event khi dependency đang quá tải.
-- Ghi nhận attempt, nguyên nhân và thời điểm thử lại.
+- Limit the number of attempts or total retry duration.
+- Use exponential backoff and jitter where appropriate.
+- Respect `Retry-After` or rate limits from the dependency.
+- Do not retry fixed contract errors or permanent business errors.
+- Avoid retrying too many events concurrently when a dependency is overloaded.
+- Record attempts, causes, and retry timestamps.
 
-Ví dụ, với lỗi database tạm thời, có thể thử lại sau 1 giây, 2 giây, 4 giây rồi dừng hoặc chuyển sang xử lý thủ công. Đây chỉ là ví dụ; backoff phải được điều chỉnh theo latency và SLA của hệ thống.
+For example, for a transient database error, you might retry after 1 second, 2 seconds, 4 seconds, and then stop or move to manual handling. This is only an example; backoff must be tuned to the system's latency and SLA.
 
-Retry tại listener và retry publication là hai cấp khác nhau. Một error handler có thể thử lại cùng invocation trước khi ném lỗi ra ngoài; publication registry có thể giúp recovery một publication chưa hoàn tất sau đó. Cần tránh cấu hình hai lớp retry nhân lên ngoài dự kiến. Ví dụ 3 lần retry ở listener kết hợp 5 lần resubmit có thể tạo ra nhiều lần thực thi hơn con số người vận hành nghĩ.
+Listener-level retries and publication retries are two different layers. An error handler may retry the same invocation before throwing the error out; the publication registry can help recover an incomplete publication afterward. Avoid configuring two retry layers that multiply unexpectedly. For example, 3 retries at the listener combined with 5 resubmits can produce far more executions than operators expect.
 
-## 9. Dead-letter và quarantine cho lỗi không thể retry
+## 9. Dead-Letter and Quarantine for Non-Retryable Errors
 
-Khi event không thể xử lý tự động, hệ thống cần giữ thông tin để điều tra. Với broker, có thể chuyển record sang dead-letter topic/queue. Với application events nội bộ, có thể dùng bảng quarantine hoặc một quy trình lưu lỗi riêng tùy kiến trúc.
+When an event cannot be processed automatically, the system needs to retain information for investigation. With a broker, records can be routed to a dead-letter topic/queue. With internal application events, a quarantine table or a dedicated error-storage workflow can be used depending on the architecture.
 
-Thông tin nên lưu:
+Information that should be stored:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| eventId | Nhận diện event gốc và hỗ trợ replay idempotent. |
-| eventType/schemaVersion | Xác định hợp đồng payload. |
-| listener/module | Xác định nơi xử lý thất bại. |
-| failureCategory/errorCode | Phân loại lỗi mà không phụ thuộc message text. |
-| firstFailedAt/lastFailedAt | Theo dõi thời gian tồn tại của lỗi. |
-| attemptCount | Biết số lần đã thử. |
-| correlationId | Nối event với quy trình nghiệp vụ. |
-| payload reference | Tham chiếu đến payload được lưu an toàn nếu cần điều tra. |
+| `eventId` | Identifies the original event and supports idempotent replay. |
+| `eventType`/`schemaVersion` | Identifies the payload contract. |
+| `listener`/`module` | Identifies where processing failed. |
+| `failureCategory`/`errorCode` | Classifies the error without depending on message text. |
+| `firstFailedAt`/`lastFailedAt` | Tracks how long the error has existed. |
+| `attemptCount` | Shows how many attempts have been made. |
+| `correlationId` | Links the event to the business process. |
+| `payload reference` | Reference to a safely stored payload if needed for investigation. |
 
-Không ghi token, mật khẩu hoặc dữ liệu nhạy cảm vào DLT/quarantine nếu không có kiểm soát truy cập và retention phù hợp. Nếu payload chứa dữ liệu cá nhân, cần xác định thời hạn lưu và quy trình xóa.
+Do not write tokens, passwords, or sensitive data to DLT/quarantine without proper access control and retention policies. If the payload contains personal data, define a retention period and deletion process.
 
-Replay chỉ nên thực hiện sau khi đã sửa nguyên nhân hoặc có quyết định nghiệp vụ. Giữ eventId gốc để chống tác động trùng; ghi lại ai replay, vì sao, lúc nào và kết quả ra sao.
+Replay should only be performed after fixing the root cause or making a business decision. Preserve the original `eventId` to prevent duplicate effects; record who replayed it, why, when, and what the result was.
 
-## 10. Idempotency khi handler có thể chạy lại
+## 10. Idempotency When Handlers Can Re-run
 
-Một publication chưa hoàn tất có thể được giao lại. Cũng có thể listener thực hiện side effect thành công rồi process dừng trước khi registry ghi completion. Do đó, retry an toàn cần đi cùng idempotency.
+An incomplete publication may be redelivered. A listener may also execute a side effect successfully and then the process stops before the registry records completion. Therefore, safe retries must go hand in hand with idempotency.
 
-Các cách thường dùng:
+Common approaches:
 
-- Dùng eventId ổn định để nhận diện một event.
-- Lưu eventId đã xử lý trong cùng transaction với thay đổi nghiệp vụ.
-- Dùng unique constraint hoặc inbox table để chống insert trùng.
-- Với API bên ngoài, dùng idempotency key ổn định cho cùng một hành động.
-- Trước khi tạo side effect, kiểm tra trạng thái nghiệp vụ hiện tại.
+- Use a stable `eventId` to identify an event.
+- Store the processed `eventId` in the same transaction as the business state change.
+- Use a unique constraint or an inbox table to prevent duplicate inserts.
+- For external APIs, use a stable idempotency key for the same action.
+- Before creating a side effect, check the current business state.
 
-Không nên tạo eventId mới mỗi lần retry cùng một event. Nếu eventId thay đổi, hệ thống nhận có thể coi lần retry là một nghiệp vụ mới và thực hiện tác động lần nữa.
+Do not generate a new `eventId` on each retry of the same event. If `eventId` changes, the receiving system may treat the retry as a new business operation and perform the effect again.
 
-## 11. Xử lý lỗi không xác định từ hệ thống ngoài
+## 11. Handling Unknown Outcomes from External Systems
 
-Timeout hoặc mất kết nối có thể xảy ra sau khi hệ thống đích đã thực hiện side effect. Đây là nhóm lỗi đặc biệt cần phân loại riêng, ví dụ payment request timeout nhưng chưa biết giao dịch đã được capture hay chưa.
+Timeouts or connection drops can occur after the target system has already executed the side effect. This is a special error category that needs separate classification, such as a payment request timing out when it is unknown whether the transaction was captured.
 
-Không nên lập tức đánh dấu thất bại rồi gửi lại lệnh với idempotency key mới. Thay vào đó:
+Do not immediately mark it failed and resend the command with a new idempotency key. Instead:
 
-1. Lưu trạng thái step là UNKNOWN hoặc RECONCILIATION_REQUIRED.
-2. Tra cứu giao dịch bằng business key hoặc idempotency key đã dùng.
-3. Nếu đã thành công, ghi nhận kết quả thành công.
-4. Nếu chưa thực hiện, retry cùng khóa theo hợp đồng provider.
-5. Nếu vẫn không rõ, giữ trạng thái cần can thiệp và cảnh báo.
+1. Store the step state as `UNKNOWN` or `RECONCILIATION_REQUIRED`.
+2. Look up the transaction using the business key or the idempotency key already used.
+3. If it succeeded, record the success outcome.
+4. If it was not executed, retry with the same key according to the provider's contract.
+5. If still unknown, keep the state requiring intervention and raise an alert.
 
-Phân biệt lỗi request chưa gửi được với lỗi response bị mất sau khi request đã đến hệ thống đích. Hai trường hợp có mức độ an toàn khi retry khác nhau.
+Distinguish errors where the request could not be sent from errors where the response was lost after the request reached the target system. The two cases have different safety levels for retrying.
 
-## 12. Không nuốt exception và không đánh dấu hoàn tất sai
+## 12. Do Not Swallow Exceptions or Falsely Mark Completion
 
-Một lỗi nguy hiểm là bắt exception rồi chỉ ghi log:
+A dangerous mistake is catching an exception and only logging it:
 
 ~~~java
 @ApplicationModuleListener
@@ -278,64 +278,64 @@ void on(OrderConfirmed event) {
 }
 ~~~
 
-Trong ví dụ này, listener kết thúc bình thường sau khi bắt exception. Framework có thể xem invocation đã hoàn tất, trong khi nghiệp vụ giữ hàng chưa thành công. Publication có thể được đánh dấu completed và cơ chế recovery không còn biết cần giao lại event.
+In this example, the listener finishes normally after catching the exception. The framework may consider the invocation completed, while the inventory reservation has not succeeded. The publication may be marked completed and the recovery mechanism will no longer know the event needs to be redelivered.
 
-Nếu lỗi phải được retry hoặc cần giữ publication incomplete, hãy để exception phù hợp truyền ra ngoài listener sau khi ghi log cần thiết, hoặc chuyển lỗi sang một quy trình nghiệp vụ/quarantine rõ ràng. Chỉ kết thúc bình thường khi handler đã xử lý thành công hoặc đã ghi nhận một kết quả nghiệp vụ hợp lệ.
+If the error must be retried or the publication needs to remain incomplete, let an appropriate exception propagate out of the listener after necessary logging, or route the error to an explicit business/quarantine workflow. Only finish normally when the handler has succeeded or recorded a valid business outcome.
 
-Không nên bắt Throwable để che cả lỗi nghiêm trọng của JVM. Nếu cần bổ sung ngữ cảnh, wrap exception nhưng giữ cause gốc. Tránh log cùng một exception ở nhiều lớp với stack trace lặp; chọn nơi có đủ thông tin để ghi một lần rõ ràng.
+Do not catch `Throwable` and hide severe JVM errors. If adding context is needed, wrap the exception while preserving the original cause. Avoid logging the same exception across multiple layers with repeated stack traces; choose a place with sufficient context to log it clearly once.
 
-## 13. Kiểm thử phân loại lỗi
+## 13. Testing Error Classification
 
-Unit test nên xác minh từng exception hoặc outcome được phân loại đúng. Integration test cần kiểm tra listener, transaction và publication registry trên cấu hình tương tự môi trường chạy thật.
+Unit tests should verify that each exception or outcome is classified correctly. Integration tests need to check listeners, transactions, and the publication registry under configurations similar to production.
 
-Các trường hợp nên bao phủ:
+Cases to cover:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Dependency tạm thời lỗi | Exception được phân loại retryable và retry có giới hạn. |
-| Payload sai schema | Không retry vô hạn; event được quarantine hoặc báo lỗi hợp đồng. |
-| Từ chối nghiệp vụ | Phát event kết quả phù hợp thay vì coi là lỗi hạ tầng. |
-| Optimistic lock conflict | Transaction được retry có kiểm soát hoặc xung đột được xử lý rõ. |
-| Lỗi lập trình | Không bị che bởi retry vô hạn; có log và alert. |
-| Timeout sau side effect | Đối soát trước khi gửi lại thao tác. |
-| Listener bắt và nuốt exception | Test phát hiện publication bị đánh dấu hoàn tất sai hoặc handler phải được sửa. |
-| Listener ném exception | Publication chưa hoàn tất theo cơ chế registry và có thể recovery theo cấu hình. |
-| Retry thành công | Side effect chỉ xuất hiện một lần nhờ idempotency. |
-| Hết giới hạn retry | Event được chuyển sang DLT/quarantine hoặc trạng thái cần can thiệp. |
+| Dependency temporarily fails | Exception is classified as retryable and retried with limits. |
+| Payload has wrong schema | No infinite retries; event is quarantined or contract error is reported. |
+| Business rejection | Publishes an appropriate outcome event instead of treating it as an infrastructure error. |
+| Optimistic lock conflict | Transaction is retried in a controlled way or conflict is handled explicitly. |
+| Programming error | Not masked by infinite retries; logged and alerted. |
+| Timeout after side effect | Reconciled before resending the operation. |
+| Listener catches and swallows exception | Test detects publication is falsely marked complete or handler must be fixed. |
+| Listener throws exception | Publication remains incomplete per registry behavior and can recover per configuration. |
+| Retry succeeds | Side effect appears only once thanks to idempotency. |
+| Retry limit exhausted | Event is moved to DLT/quarantine or requires-intervention state. |
 
-Nên kiểm thử crash window: side effect đã commit nhưng completion chưa được ghi. Khi event được giao lại, handler phải nhận diện duplicate và kết thúc an toàn.
+Test the crash window: the side effect has committed but completion has not been recorded. When the event is redelivered, the handler must detect the duplicate and finish safely.
 
-## 14. Quan sát lỗi handler trong môi trường chạy thật
+## 14. Observing Handler Errors in Production
 
-Log và metric cần thể hiện cả loại lỗi lẫn vị trí xảy ra. Các trường hữu ích gồm eventId, eventType, listenerId, module, correlationId, failureCategory, errorCode, attemptCount và publication identifier nếu có.
+Logs and metrics need to reflect both the error type and where it occurred. Useful fields include `eventId`, `eventType`, `listenerId`, `module`, `correlationId`, `failureCategory`, `errorCode`, `attemptCount`, and the publication identifier if available.
 
-Các chỉ số nên theo dõi:
+Metrics to track:
 
-- Tỷ lệ thành công/thất bại theo listener và event type.
-- Số lỗi retryable, non-retryable và business outcome.
-- Số lần retry, tuổi của publication incomplete và thời gian xử lý.
-- Số event trong DLT/quarantine và tuổi của event lâu nhất.
-- Tỷ lệ lỗi deserialize/schema mismatch.
-- Số lỗi kết quả không xác định đang chờ đối soát.
-- Số lần replay và tỷ lệ replay thành công.
+- Success/failure rates by listener and event type.
+- Counts of retryable errors, non-retryable errors, and business outcomes.
+- Retry counts, age of incomplete publications, and processing latency.
+- Number of events in DLT/quarantine and age of the oldest event.
+- Deserialization/schema mismatch error rate.
+- Number of unknown-outcome errors awaiting reconciliation.
+- Replay count and replay success rate.
 
-Alert nên dựa trên ngưỡng và xu hướng, không chỉ tổng số exception. Một spike lỗi timeout có thể báo dependency đang suy giảm; một event schema mismatch duy nhất sau deploy cũng có thể chỉ ra publisher và consumer không tương thích.
+Alerts should be based on thresholds and trends, not just total exception counts. A spike in timeout errors may indicate a degrading dependency; a single schema mismatch event after a deploy can indicate an incompatible publisher and consumer.
 
-Khi điều tra, xác định event và listener trước, sau đó xem exception type/cause, failure category, trạng thái transaction, publication status và side effect có thể đã xảy ra hay chưa. Tránh log toàn bộ payload nếu có dữ liệu nhạy cảm.
+When investigating, identify the event and listener first, then examine the exception type/cause, failure category, transaction state, publication status, and whether side effects may have already occurred. Avoid logging the full payload if it contains sensitive data.
 
-## 15. Checklist phân loại lỗi handler
+## 15. Handler Error Classification Checklist
 
-- Mỗi handler có danh sách lỗi kỹ thuật và outcome nghiệp vụ có thể gặp.
-- Lỗi hạ tầng tạm thời được phân biệt với lỗi dữ liệu, cấu hình và lỗi lập trình.
-- Từ chối nghiệp vụ được biểu đạt bằng kết quả/event domain phù hợp.
-- Exception taxonomy dựa trên type hoặc error code, không dựa vào chuỗi message.
-- Retry có giới hạn, backoff, jitter khi phù hợp và không retry lỗi cố định.
-- Kết quả UNKNOWN được đối soát trước khi retry hoặc bù trừ.
-- Handler không nuốt exception khi publication cần được recovery.
-- Listener idempotent để chịu được duplicate và crash window.
-- DLT/quarantine giữ đủ metadata để điều tra và replay có kiểm soát.
-- Event Publication Registry được phân biệt với trạng thái nghiệp vụ và chính sách retry domain.
-- Integration test bao phủ các nhóm lỗi, transaction, retry, replay và side effect.
-- Dashboard/alert phân loại lỗi theo listener, event type, dependency và tuổi backlog.
+- Each handler has a list of possible technical errors and business outcomes.
+- Transient infrastructure errors are distinguished from data, configuration, and programming errors.
+- Business rejections are expressed with appropriate domain results/events.
+- Exception taxonomy is based on type or error code, not message strings.
+- Retries have limits, backoff, jitter where appropriate, and do not retry permanent errors.
+- `UNKNOWN` outcomes are reconciled before retrying or compensating.
+- Handlers do not swallow exceptions when publications require recovery.
+- Listeners are idempotent to tolerate duplicates and crash windows.
+- DLT/quarantine retains enough metadata for investigation and controlled replay.
+- Event Publication Registry is distinguished from business state and domain retry policies.
+- Integration tests cover error categories, transactions, retries, replays, and side effects.
+- Dashboards/alerts categorize errors by listener, event type, dependency, and backlog age.
 
-Phân loại lỗi handler giúp hệ thống chọn đúng phản ứng cho từng nguyên nhân: retry khi có khả năng phục hồi, chuyển nhánh khi đó là kết quả nghiệp vụ, quarantine khi payload không thể xử lý và đối soát khi side effect chưa rõ. Kết hợp exception taxonomy, listener idempotent, publication registry, retry có giới hạn và quan sát theo event sẽ giúp giao tiếp bằng application events đáng tin cậy mà không che giấu lỗi hoặc lặp tác động nghiệp vụ.
+Handler error classification helps the system choose the right response for each root cause: retry when recoverable, branch when it is a business outcome, quarantine when the payload cannot be processed, and reconcile when the side effect is unclear. Combining an exception taxonomy, idempotent listeners, the publication registry, bounded retries, and event-level observability makes application-event communication reliable without hiding errors or duplicating business effects.

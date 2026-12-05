@@ -1,153 +1,153 @@
-# Thay đổi chủ đề và xử lý ngữ cảnh cũ không còn phù hợp
+# Topic Shifts and Handling Stale Context That No Longer Applies
 
-Trong RAG hội thoại, người dùng thường chuyển từ một chủ đề sang chủ đề khác ngay trong cùng cuộc trò chuyện. Họ có thể đang hỏi về cách chia chunk trong Spring AI rồi chuyển sang quy trình thu hồi quyền của nhân viên nghỉ việc. Nếu hệ thống tiếp tục dùng lịch sử của chủ đề trước để viết lại query hoặc đưa toàn bộ lịch sử vào prompt, câu hỏi mới có thể bị diễn giải sai, retrieval tìm nhầm tài liệu và câu trả lời mang theo giả định không còn phù hợp.
+In conversational RAG, users frequently switch from one topic to another within the same conversation. They might ask about chunking strategies in Spring AI and then switch to the access revocation workflow for departing employees. If the system keeps using the previous topic's history to rewrite the query or puts the entire history into the prompt, the new question can be misinterpreted, retrieval can fetch the wrong documents, and the answer can carry outdated assumptions.
 
-Một hệ thống conversational RAG tốt cần nhận diện khi nào lượt hỏi mới tiếp nối chủ đề đang hoạt động, khi nào mở một chủ đề mới, khi nào người dùng quay lại chủ đề cũ và khi nào cần hỏi lại để làm rõ. Sau đó, ứng dụng chọn đúng phần lịch sử, trạng thái tác vụ và bằng chứng cần dùng cho lượt hiện tại. Lịch sử hội thoại vẫn có thể được lưu để tra cứu hoặc kiểm toán; phần được đưa vào prompt và query retrieval phải phù hợp với mục tiêu hiện tại.
+A solid conversational RAG system must detect when a new turn continues the active topic, when it opens a new topic, when the user returns to a previous topic, and when to ask for clarification. The application then selects the right portion of history, task state, and evidence to use for the current turn. Conversation history can still be stored for lookup or auditing; what enters the prompt and retrieval query must fit the current goal.
 
-## 1. Vì sao ngữ cảnh cũ gây lỗi khi đổi chủ đề?
+## 1. Why Does Old Context Cause Errors on Topic Shifts?
 
-LLM không tự duy trì trạng thái hội thoại giữa các lần gọi. Ứng dụng phải cung cấp message history, memory, summary hoặc dữ liệu liên quan trong mỗi request. Nếu đưa quá nhiều lịch sử vào prompt, mô hình có thể coi những chi tiết cũ là điều kiện của câu hỏi mới.
+LLMs do not maintain conversational state on their own between calls. The application must supply message history, memory, summaries, or relevant data on every request. Feeding too much history into the prompt can cause the model to treat old details as constraints on the new question.
 
-Ví dụ, cuộc trò chuyện trước đang nói về Spring AI và Redis:
-
-```text
-Người dùng: Tôi đang dùng RedisVectorStore. Nên đặt topK bao nhiêu?
-Trợ lý: Có thể bắt đầu với topK = 5 rồi đánh giá Recall@k.
-Người dùng: Còn overlap nên để bao nhiêu?
-Trợ lý: Với chunk khoảng 500 token, hãy thử overlap 50–75 token.
-```
-
-Lượt tiếp theo:
+For example, the earlier conversation was about Spring AI and Redis:
 
 ```text
-Người dùng: Chuyển chủ đề nhé. Quy trình thu hồi quyền khi nhân viên nghỉ việc thế nào?
+User: I'm using RedisVectorStore. What topK should I set?
+Assistant: You can start with topK = 5 and then evaluate Recall@k.
+User: And what overlap should I use?
+Assistant: For chunks around 500 tokens, try an overlap of 50–75 tokens.
 ```
 
-Nếu query transformer vẫn ghép câu hỏi mới với lịch sử Redis, truy vấn có thể trở thành một câu hỏi hỗn hợp về “overlap” và “thu hồi quyền”. Nếu prompt generation nhận nguyên lịch sử, LLM còn có thể nhắc lại topK, chunk hoặc Redis dù chúng không liên quan.
+Next turn:
 
-Các dạng lỗi thường gặp:
+```text
+User: Switching topics. What is the access revocation process when an employee leaves?
+```
 
-- **Topic bleed:** thuật ngữ, thực thể hoặc ràng buộc của chủ đề trước xuất hiện trong câu trả lời về chủ đề mới.
-- **Query contamination:** query rewrite dùng đại từ hoặc entity từ lịch sử cũ dù lượt hiện tại đã mở chủ đề khác.
-- **Stale constraint:** điều kiện cũ như phiên bản, môi trường, ngày hiệu lực hoặc đối tượng áp dụng tiếp tục được dùng sau khi người dùng thay đổi yêu cầu.
-- **Evidence reuse:** citations hoặc tài liệu truy xuất ở lượt trước được dùng lại như bằng chứng cho câu hỏi mới.
-- **Memory overload:** quá nhiều message và summary làm tăng token, độ trễ và khả năng mô hình chú ý nhầm thông tin.
-- **False reset:** hệ thống nhận nhầm câu hỏi tiếp nối thành chủ đề mới, khiến các đại từ như “nó”, “trường hợp thứ hai” hoặc “còn thời hạn?” mất tham chiếu.
+If the query transformer still merges the new question with Redis history, the query may turn into a hybrid question about “overlap” and “access revocation”. If the generation prompt receives the full history untouched, the LLM might still mention topK, chunks, or Redis even though they are unrelated.
 
-## 2. Phân biệt lịch sử hội thoại, trạng thái chủ đề và bằng chứng RAG
+Common failure modes:
 
-Không nên coi mọi dữ liệu đã xuất hiện trong cuộc trò chuyện là một loại context duy nhất. Một ứng dụng có thể quản lý các lớp sau:
+- **Topic bleed:** terminology, entities, or constraints from the previous topic appear in the answer for the new topic.
+- **Query contamination:** query rewriting pulls pronouns or entities from old history even though the current turn opened a different topic.
+- **Stale constraint:** old conditions such as version, environment, effective date, or target audience keep being applied after the user changed requirements.
+- **Evidence reuse:** citations or documents retrieved in a prior turn are reused as evidence for a new question.
+- **Memory overload:** too many messages and summaries increase tokens, latency, and the chance of the model attending to the wrong details.
+- **False reset:** the system misclassifies a follow-up question as a new topic, causing pronouns like “it”, “the second case”, or “what about the deadline?” to lose their referent.
 
-| Lớp ngữ cảnh | Nội dung | Vòng đời và cách dùng |
+## 2. Distinguishing Conversation History, Topic State, and RAG Evidence
+
+Not all data appearing in a conversation should be treated as a single undifferentiated context type. An application can manage these layers:
+
+| Context layer | Content | Lifecycle and usage |
 |---|---|---|
-| Chỉ dẫn hệ thống và chính sách | Vai trò trợ lý, quy tắc bảo mật, định dạng đầu ra | Áp dụng theo cấu hình của ứng dụng; không bị xóa khi đổi chủ đề |
-| Lịch sử hội thoại | Toàn bộ lượt hỏi, trả lời và tương tác công cụ | Lưu theo chính sách lưu trữ; không nhất thiết đưa toàn bộ vào prompt |
-| Trạng thái chủ đề đang hoạt động | Chủ đề, mục tiêu, thực thể, ràng buộc và việc còn dang dở | Chỉ áp dụng trong phạm vi chủ đề tương ứng |
-| Ngữ cảnh lượt hiện tại | Câu hỏi mới, các lượt liên quan trực tiếp và dữ liệu cần làm rõ | Được chọn lại cho từng request |
-| Bằng chứng retrieval | `Document`, chunk, source version và citations | Gắn với lần truy xuất hiện tại; cần truy xuất lại khi câu hỏi hoặc nguồn thay đổi |
-| Phạm vi bảo mật | Tenant, người dùng, role, access scope và policy | Luôn do server xác định; không bị thay đổi bởi bộ phân loại chủ đề hoặc LLM |
+| System instructions and policies | Assistant role, security rules, output format | Applied per application config; never cleared on topic switch |
+| Conversation history | Full sequence of questions, answers, and tool interactions | Persisted per retention policy; not necessarily all sent in prompt |
+| Active topic state | Topic, goal, entities, constraints, and open items | Scoped strictly to the corresponding topic |
+| Current turn context | New question, directly relevant turns, and clarification data | Re-selected per request |
+| Retrieval evidence | `Document`, chunks, source version, and citations | Bound to the current retrieval call; re-retrieve when question or source changes |
+| Security scope | Tenant, user, roles, access scope, and policy | Always determined by the server; never altered by topic classifier or LLM |
 
-Ví dụ: người dùng có thể giữ nguyên ngôn ngữ phản hồi tiếng Việt khi chuyển chủ đề, nhưng ràng buộc “đang dùng Redis” chỉ thuộc chủ đề triển khai vector store. Metadata `tenantId` và quyền truy cập là phạm vi bảo mật, phải tiếp tục được áp dụng dù chủ đề thay đổi.
+For example, a user may keep Vietnamese as their preferred response language across topic shifts, whereas the constraint “using Redis” belongs only to the vector-store deployment topic. Metadata `tenantId` and access permissions belong to the security scope and must continue to apply regardless of topic shifts.
 
-Tách riêng các lớp này giúp hệ thống chỉ loại bỏ ngữ cảnh đã lỗi thời, đồng thời giữ lại những cấu hình và chính sách vẫn có hiệu lực.
+Separating these layers lets the system discard only stale context while keeping configurations and policies that still hold.
 
-## 3. Các kiểu chuyển động của hội thoại
+## 3. Types of Conversational Transitions
 
-Trước khi chọn lịch sử, hãy phân loại quan hệ giữa lượt hỏi mới và chủ đề trước đó.
+Before selecting history, classify the relationship between the new turn and the prior topic.
 
-| Quan hệ | Dấu hiệu | Cách xử lý |
+| Relation | Signal | Handling |
 |---|---|---|
-| `CONTINUATION` — tiếp nối | Đại từ hoặc câu hỏi phụ thuộc vào entity/đáp án vừa nêu; cùng mục tiêu | Giữ các lượt liên quan và viết lại query thành câu độc lập |
-| `NEW_TOPIC` — chủ đề mới | Người dùng báo đổi chủ đề hoặc đưa mục tiêu/thực thể độc lập rõ ràng | Tạo topic state mới; không đưa history của topic cũ vào query context |
-| `RETURN_TO_TOPIC` — quay lại | Người dùng nói “quay lại phần Redis”, “tiếp tục kế hoạch trước” hoặc chỉ rõ topic cũ | Tải summary/trạng thái của đúng topic được gọi lại; kiểm tra tính còn hiệu lực |
-| `AMBIGUOUS` — chưa rõ | Câu hỏi ngắn có thể thuộc nhiều chủ đề hoặc không có tham chiếu xác định | Hỏi lại trước khi retrieval nếu việc chọn sai chủ đề làm thay đổi câu trả lời |
-| `MULTI_TOPIC` — nhiều chủ đề | Một lượt hỏi yêu cầu liên kết hai chủ đề hoặc so sánh các phạm vi khác nhau | Tách thành các phần có chủ đích, giữ mapping và hợp nhất bằng chứng |
+| `CONTINUATION` — follow-up | Pronouns or questions depending on just-mentioned entity/answer; same goal | Keep relevant turns and rewrite query into a standalone question |
+| `NEW_TOPIC` — new topic | User signals topic change or introduces a clear independent goal/entity | Create a new topic state; exclude old topic's history from query context |
+| `RETURN_TO_TOPIC` — returning | User says “back to Redis”, “continue the earlier plan”, or names an old topic | Load summary/state of that exact recalled topic; verify validity |
+| `AMBIGUOUS` — unclear | Short question could fit multiple topics or lacks a definite referent | Ask for clarification before retrieval if picking wrong alters the answer |
+| `MULTI_TOPIC` — multi-topic | One turn asks to link two topics or compare distinct scopes | Split intentionally, keep mapping, and merge evidence |
 
-Ví dụ về `CONTINUATION`:
-
-```text
-Người dùng: RedisVectorStore có hỗ trợ metadata filter không?
-Trợ lý: Có, adapter hỗ trợ filter theo metadata.
-Người dùng: Còn cách lọc theo tenant?
-```
-
-“Cách lọc theo tenant” tiếp nối câu hỏi về RedisVectorStore. Query cần được viết thành “Cách áp dụng metadata filter theo tenant khi dùng RedisVectorStore trong Spring AI là gì?”.
-
-Ví dụ về `NEW_TOPIC`:
+Example of `CONTINUATION`:
 
 ```text
-Người dùng: Chuyển sang chủ đề bảo mật. Cần lưu audit log cho việc thu hồi quyền như thế nào?
+User: Does RedisVectorStore support metadata filters?
+Assistant: Yes, the adapter supports metadata filtering.
+User: What about filtering by tenant?
 ```
 
-Đây là mục tiêu mới. Không cần đưa các lượt về Redis vào query hoặc prompt của câu trả lời mới.
+“Filtering by tenant” continues the question about RedisVectorStore. The query should be rewritten as “How do you apply a tenant metadata filter when using RedisVectorStore in Spring AI?”.
 
-Ví dụ về `RETURN_TO_TOPIC`:
+Example of `NEW_TOPIC`:
 
 ```text
-Người dùng: Quay lại phần chunking lúc nãy, overlap 50 token có đủ không?
+User: Switching to security. How should audit logs be stored for access revocation?
 ```
 
-Ứng dụng có thể khôi phục topic state về chunking, nhưng nên kiểm tra lại các giả định như kích thước chunk, loại tài liệu và model đang dùng. Không nên lấy nguyên một summary cũ làm sự thật hiện hành nếu người dùng đã cập nhật cấu hình.
+This is a new goal. There is no need to put the Redis turns into the query or prompt for the new answer.
 
-## 4. Nhận diện thời điểm đổi chủ đề
+Example of `RETURN_TO_TOPIC`:
 
-Không nên chỉ dùng độ tương đồng embedding giữa câu hỏi mới và các message cũ để quyết định. Hai câu hỏi có thể dùng từ ngữ gần nhau nhưng có mục tiêu khác nhau; ngược lại, một câu hỏi tiếp nối có thể rất ngắn và ít từ trùng với câu trước.
+```text
+User: Going back to chunking from earlier, is a 50-token overlap enough?
+```
 
-Hãy kết hợp nhiều tín hiệu:
+The application can restore the chunking topic state, but should re-verify assumptions such as chunk size, document type, and model in use. Do not treat an old summary verbatim as current truth if the user has since updated settings.
 
-### 4.1. Tín hiệu ngôn ngữ
+## 4. Detecting When a Topic Shift Occurs
 
-- Chỉ dẫn rõ: “chuyển chủ đề”, “một câu hỏi khác”, “bây giờ nói về…”, “không liên quan đến phần trước”.
-- Tham chiếu tiếp nối: “nó”, “cái đó”, “trường hợp thứ hai”, “còn cách kia thì sao?”.
-- Tham chiếu quay lại: “quay lại phần…”, “tiếp tục vấn đề lúc nãy”, “với phương án B đã bàn”.
-- Tín hiệu sửa đổi: “bỏ giả định trước”, “thực ra tôi dùng PostgreSQL”, “đổi môi trường sang production”.
+Do not rely solely on embedding similarity between the new question and old messages to decide. Two questions can use similar wording with different goals; conversely, a follow-up question can be very short with little lexical overlap with the previous turn.
 
-### 4.2. Tín hiệu ngữ nghĩa và tác vụ
+Combine multiple signals:
 
-- Mục tiêu hiện tại có giống mục tiêu của topic đang hoạt động không?
-- Entity chính, sản phẩm, tài liệu, người hoặc hệ thống có thay đổi không?
-- Câu hỏi mới có thể được hiểu độc lập mà không cần lịch sử không?
-- Ràng buộc cũ còn được nhắc lại hoặc có lý do nghiệp vụ để tiếp tục áp dụng không?
-- Lượt mới có yêu cầu đầu ra khác hẳn như giải thích, lập kế hoạch, so sánh hoặc xử lý sự cố không?
+### 4.1. Linguistic Signals
 
-### 4.3. Tín hiệu thời gian
+- Explicit cues: “switch topics”, “another question”, “now let's talk about…”, “unrelated to the previous part”.
+- Continuation references: “it”, “that”, “the second case”, “what about the other option?”.
+- Return references: “back to the … part”, “continuing the earlier issue”, “regarding option B we discussed”.
+- Correction signals: “drop the earlier assumption”, “actually I use PostgreSQL”, “change environment to production”.
 
-Khoảng thời gian dài có thể làm giảm độ tin cậy của trạng thái tác vụ, nhưng thời gian trôi qua tự nó không chứng minh người dùng đã đổi chủ đề. Một câu hỏi tiếp nối sau vài ngày vẫn có thể thuộc cùng topic nếu người dùng nêu rõ tham chiếu. Ngược lại, hai câu hỏi gửi liên tiếp có thể là hai chủ đề khác nhau.
+### 4.2. Semantic and Task Signals
 
-### 4.4. Phân loại theo confidence
+- Does the current goal match the active topic's goal?
+- Did the primary entity, product, document, person, or system change?
+- Can the new question be understood standalone without history?
+- Are old constraints still referenced or justified by business logic to remain active?
+- Does the new turn request a completely different output type such as explanation, planning, comparison, or troubleshooting?
 
-Có thể dùng luật đơn giản cho các chỉ dẫn rõ ràng, sau đó dùng LLM classifier cho trường hợp khó. Đầu ra nên có cấu trúc để ứng dụng kiểm tra:
+### 4.3. Temporal Signals
+
+A long elapsed gap may lower confidence in task state, yet elapsed time alone does not prove the user changed topics. A follow-up days later can still belong to the same topic if the user states a clear reference. Conversely, two back-to-back questions can be two unrelated topics.
+
+### 4.4. Confidence-Based Classification
+
+You can apply simple rules for explicit cues, then use an LLM classifier for harder cases. Output should be structured so the application can validate it:
 
 ```json
 {
   "relation": "NEW_TOPIC",
   "activeTopicId": "rag-chunking",
-  "newTopicLabel": "Thu hồi quyền khi nhân viên nghỉ việc",
+  "newTopicLabel": "Access revocation on employee offboarding",
   "confidence": 0.94,
   "referencesPreviousTopic": false,
   "reasonCodes": ["EXPLICIT_TOPIC_SWITCH", "NEW_TASK_GOAL"]
 }
 ```
 
-Đây là schema do ứng dụng định nghĩa. Không để classifier tự quyết định quyền truy cập, tenant hoặc collection được tìm kiếm. Khi confidence thấp và có nhiều cách hiểu hợp lý, hãy hỏi lại thay vì chọn một topic tùy ý. Ngưỡng confidence phải được hiệu chỉnh trên dữ liệu hội thoại thật; một con số mẫu không phải ngưỡng dùng chung cho mọi sản phẩm.
+This is an application-defined schema. Never let the classifier decide access permissions, tenant, or which collection is searched. When confidence is low and multiple plausible interpretations exist, ask for clarification rather than picking a topic arbitrarily. Confidence thresholds must be calibrated on real conversational data; a sample figure is not a universal threshold across products.
 
-## 5. Quản lý topic state riêng với chat history
+## 5. Managing Topic State Separately from Chat History
 
-Một topic state gọn có thể lưu các trường:
+A compact topic state can store these fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `topicId` | Định danh chủ đề trong một cuộc trò chuyện |
-| `label` | Tên dễ đọc, ví dụ “Thiết kế chunking cho tài liệu PDF” |
-| `summary` | Tóm tắt những điều đã thống nhất và phần đang xử lý |
-| `entities` | Sản phẩm, hệ thống, tài liệu hoặc đối tượng liên quan |
-| `constraints` | Phiên bản, môi trường, ngôn ngữ, giới hạn và giả định còn hiệu lực |
-| `openQuestions` | Những điểm còn cần làm rõ |
-| `lastActiveAt` | Thời điểm topic được dùng gần nhất |
-| `status` | `ACTIVE`, `PAUSED`, `RESOLVED` hoặc `ARCHIVED` |
-| `evidenceRefs` | Tham chiếu lịch sử tới nguồn từng dùng, không tự động đưa vào prompt mới |
+| `topicId` | Topic identifier within a conversation |
+| `label` | Human-readable name, e.g., “Chunking design for PDF documents” |
+| `summary` | Summary of agreed points and work in progress |
+| `entities` | Related products, systems, documents, or subjects |
+| `constraints` | Active versions, environments, languages, limits, and assumptions |
+| `openQuestions` | Points still needing clarification |
+| `lastActiveAt` | Timestamp when the topic was last used |
+| `status` | `ACTIVE`, `PAUSED`, `RESOLVED`, or `ARCHIVED` |
+| `evidenceRefs` | Historical references to previously used sources, not injected into new prompts automatically |
 
-Ví dụ record Java do ứng dụng định nghĩa:
+Example application-defined Java record:
 
 ```java
 public record TopicState(
@@ -166,105 +166,105 @@ public enum TopicStatus {
 }
 ```
 
-Không nên lưu mọi câu nói vào `summary`. Chỉ giữ các thông tin cần thiết để tiếp tục công việc: mục tiêu, quyết định, ràng buộc còn hiệu lực và việc chưa hoàn thành. Nếu một thông tin bị người dùng sửa, cập nhật topic state và ghi nhận phiên bản/nguồn của thay đổi.
+Do not store every utterance in `summary`. Keep only information needed to continue the task: goal, decisions, active constraints, and unfinished items. If a user updates a fact, update the topic state and record the version/source of the change.
 
-Một cuộc trò chuyện có thể có nhiều topic state. Khi chuyển chủ đề, đánh dấu topic cũ là `PAUSED`, tạo hoặc kích hoạt topic mới và cập nhật `activeTopicId`. Khi người dùng quay lại, tải đúng topic state thay vì trộn toàn bộ các topic đã từng xuất hiện.
+One conversation can hold multiple topic states. On a topic switch, mark the old topic `PAUSED`, create or activate the new topic, and update `activeTopicId`. When the user returns, load that specific topic state rather than blending every topic that ever appeared.
 
-## 6. Xử lý khi phát hiện topic mới
+## 6. Handling When a New Topic Is Detected
 
-Khi quan hệ là `NEW_TOPIC`, pipeline nên thực hiện các bước:
+When the relation is `NEW_TOPIC`, the pipeline should perform these steps:
 
-1. Lưu trạng thái cuối của topic hiện tại nếu còn công việc dang dở.
-2. Ghi nhận ranh giới chuyển chủ đề trong trạng thái cuộc trò chuyện.
-3. Tạo topic state mới với mục tiêu và entity của câu hỏi hiện tại.
-4. Bỏ history và summary của topic cũ khỏi query rewrite cho lượt này.
-5. Xóa hoặc thay thế các trường context chỉ thuộc topic cũ, như `activeTopicId`, `activeTopicSummary` và task constraints.
-6. Giữ nguyên system policy, tenant, user identity và access scope do server quản lý.
-7. Thực hiện retrieval mới theo query và filter bảo mật hiện tại.
-8. Tạo context generation từ câu hỏi mới, topic state mới và tài liệu vừa truy xuất.
+1. Save the latest state of the current topic if work remains unfinished.
+2. Record a topic-switch boundary in conversation state.
+3. Create a new topic state with the goal and entities of the current question.
+4. Exclude the old topic's history and summary from query rewriting for this turn.
+5. Clear or replace context fields belonging solely to the old topic, such as `activeTopicId`, `activeTopicSummary`, and task constraints.
+6. Preserve server-managed system policies, tenant, user identity, and access scope.
+7. Execute a fresh retrieval using the current query and security filters.
+8. Build generation context from the new question, new topic state, and newly retrieved documents.
 
 ```mermaid
 flowchart TD
-    A[Lượt hỏi mới] --> B[Topic classifier]
-    B --> C{Quan hệ với topic hiện tại?}
-    C -->|CONTINUATION| D[Chọn history liên quan]
-    C -->|NEW_TOPIC| E[Đóng băng topic cũ]
-    C -->|RETURN_TO_TOPIC| F[Khôi phục topic được gọi lại]
-    C -->|AMBIGUOUS| G[Yêu cầu làm rõ]
-    C -->|MULTI_TOPIC| H[Phân rã các mục tiêu]
-    E --> I[Tạo topic state mới]
-    I --> J[Query độc lập, không dùng history cũ]
-    F --> K[Kiểm tra summary và constraint còn hiệu lực]
-    D --> L[Rewrite query từ history đã chọn]
+    A[New question turn] --> B[Topic classifier]
+    B --> C{Relation to current topic?}
+    C -->|CONTINUATION| D[Select relevant history]
+    C -->|NEW_TOPIC| E[Freeze old topic]
+    C -->|RETURN_TO_TOPIC| F[Restore recalled topic]
+    C -->|AMBIGUOUS| G[Request clarification]
+    C -->|MULTI_TOPIC| H[Decompose goals]
+    E --> I[Create new topic state]
+    I --> J[Standalone query, no old history]
+    F --> K[Verify summary and active constraints]
+    D --> L[Rewrite query from selected history]
     K --> L
-    J --> M[Retrieval mới]
+    J --> M[Fresh retrieval]
     L --> M
-    H --> N[Truy xuất theo từng phần]
+    H --> N[Retrieve per sub-part]
     M --> O[Post-processing]
     N --> O
     O --> P[Context augmentation]
-    P --> Q[LLM tạo câu trả lời]
+    P --> Q[LLM generates answer]
 ```
 
-Không cần xóa toàn bộ transcript chỉ vì người dùng đổi chủ đề. Transcript có thể vẫn cần cho lịch sử hoặc kiểm toán theo chính sách lưu trữ. Việc thay đổi nằm ở topic state đang hoạt động và tập message được phép tham gia vào prompt của lượt hiện tại.
+There is no need to delete the entire transcript merely because the user switched topics. The transcript may still be needed for history display or auditing under retention policy. What changes is the active topic state and the set of messages allowed into the current turn's prompt.
 
-## 7. Chọn đúng lịch sử cho câu hỏi tiếp nối
+## 7. Selecting the Right History for Follow-up Questions
 
-Với `CONTINUATION`, không phải mọi message trước đó đều hữu ích. Chọn một cửa sổ nhỏ quanh các lượt có entity hoặc quyết định liên quan, sau đó viết lại query thành câu độc lập.
+For `CONTINUATION`, not every prior message is helpful. Pick a small window around turns containing relevant entities or decisions, then rewrite the query into a standalone question.
 
-Ví dụ:
+Example:
 
 ```text
-Người dùng: Tôi đang thiết kế RAG cho tài liệu PDF nội bộ.
-Trợ lý: Bạn đã chọn chunk theo heading và giới hạn 600 token.
-Người dùng: Có nên overlap không?
-Trợ lý: Có thể thử overlap nhỏ và đo trên bộ câu hỏi đánh giá.
-Người dùng: Nếu tài liệu có bảng thì sao?
+User: I am designing RAG for internal PDF documents.
+Assistant: You chose heading-based chunking with a 600-token limit.
+User: Should I use overlap?
+Assistant: You can try a small overlap and measure on your evaluation set.
+User: What if the documents contain tables?
 ```
 
-Query cuối cần giữ ngữ cảnh “chunking tài liệu PDF nội bộ” và “tài liệu có bảng”, nhưng không cần những lượt trước đó về cấu hình model hoặc một chủ đề khác.
+The final query needs to preserve the context “internal PDF document chunking” and “documents contain tables”, without needing earlier turns about model configuration or another topic.
 
-Một quy trình chọn history:
+A history selection workflow:
 
-1. Lấy topic state đang hoạt động.
-2. Chọn các message gần nhất thuộc cùng topic hoặc được đánh dấu liên quan.
-3. Giữ message chứa định nghĩa entity, quyết định, constraint và tham chiếu mà câu hỏi mới đang dùng.
-4. Loại các đoạn hội thoại thuộc topic khác, đã bị thay thế hoặc không còn hiệu lực.
-5. Giới hạn theo token budget và số turn; không cắt đôi một lượt có tool call.
-6. Tạo query độc lập từ câu hỏi mới cùng history đã chọn.
+1. Fetch the active topic state.
+2. Select recent messages belonging to the same topic or marked relevant.
+3. Keep messages containing entity definitions, decisions, constraints, and references used by the new question.
+4. Exclude turns belonging to other topics, superseded choices, or expired facts.
+5. Cap by token budget and turn count; never split a turn containing a tool call in half.
+6. Build a standalone query from the new question and selected history.
 
-Nếu history không đủ để giải nghĩa đại từ, hãy hỏi lại. Không tự chọn entity chỉ vì nó xuất hiện gần nhất nếu có nhiều ứng viên cùng phù hợp.
+If history is insufficient to disambiguate a pronoun, ask for clarification. Never pick an entity simply because it appeared most recently when multiple candidates fit equally well.
 
-## 8. QueryTransformer trong Spring AI
+## 8. QueryTransformer in Spring AI
 
-Spring AI biểu diễn truy vấn RAG bằng `Query`, gồm ba thành phần:
+Spring AI represents a RAG query via `Query`, consisting of three components:
 
-| Thành phần | Nội dung |
+| Component | Content |
 |---|---|
-| `text` | Câu hỏi dùng cho retrieval |
-| `history` | Các message hội thoại được chọn cho việc biến đổi query |
-| `context` | Metadata hoặc dữ liệu phụ trợ của query, ví dụ filter expression và topic ID |
+| `text` | Question used for retrieval |
+| `history` | Conversation messages selected for query transformation |
+| `context` | Metadata or auxiliary query data, such as filter expressions and topic ID |
 
-`QueryTransformer` là abstraction trong package `org.springframework.ai.rag.preretrieval.query.transformation`. Nó nhận một `Query` và trả về một `Query` đã được biến đổi.
+`QueryTransformer` is an abstraction in the `org.springframework.ai.rag.preretrieval.query.transformation` package. It takes a `Query` and returns a transformed `Query`.
 
-Spring AI có một số implementation:
+Spring AI provides several implementations:
 
-| Transformer | Công dụng | Khi dùng |
+| Transformer | Purpose | When to use |
 |---|---|---|
-| `CompressionQueryTransformer` | Kết hợp lịch sử hội thoại và câu hỏi tiếp nối thành query độc lập | Khi câu hỏi phụ thuộc vào các lượt trước và cần nén history |
-| `RewriteQueryTransformer` | Viết lại query để truy xuất hiệu quả hơn | Khi câu hỏi dài, mơ hồ hoặc có nhiều thông tin thừa |
-| `TranslationQueryTransformer` | Dịch query sang ngôn ngữ mà embedding model hỗ trợ tốt hơn | Khi ngôn ngữ query khác ngôn ngữ phù hợp với index |
+| `CompressionQueryTransformer` | Combines conversation history and a follow-up question into a standalone query | When the question depends on prior turns and history needs compression |
+| `RewriteQueryTransformer` | Rewrites the query for more effective retrieval | When the question is long, vague, or contains extraneous noise |
+| `TranslationQueryTransformer` | Translates the query into a language better supported by the embedding model | When query language differs from the index language |
 
-`CompressionQueryTransformer` hữu ích với follow-up có liên quan. Nó không phải bộ phát hiện topic switch. Nếu đưa lịch sử của topic cũ vào transformer khi người dùng đã chuyển chủ đề, transformer có thể giữ lại những thực thể hoặc giả định không còn phù hợp. Vì vậy, phân loại topic và chọn history cần diễn ra trước khi gọi transformer.
+`CompressionQueryTransformer` is useful for relevant follow-ups. It is not a topic-switch detector. If you pass an old topic's history into the transformer after the user has switched topics, the transformer may preserve entities or assumptions that no longer apply. Therefore, topic classification and history selection must happen before invoking the transformer.
 
-Ví dụ dùng `CompressionQueryTransformer` cho câu hỏi tiếp nối:
+Example using `CompressionQueryTransformer` for a follow-up question:
 
 ```java
 Query query = Query.builder()
-    .text("Còn trường hợp tài liệu có bảng thì sao?")
+    .text("What if the documents contain tables?")
     .history(
-        new UserMessage("Tôi đang chunk tài liệu PDF theo heading."),
-        new AssistantMessage("Bạn có thể giữ heading và giới hạn khoảng 600 token.")
+        new UserMessage("I am chunking PDF documents by heading."),
+        new AssistantMessage("You can preserve headings and cap around 600 tokens.")
     )
     .build();
 
@@ -275,11 +275,11 @@ QueryTransformer transformer = CompressionQueryTransformer.builder()
 Query standaloneQuery = transformer.transform(query);
 ```
 
-Đoạn mã giả định `queryChatClientBuilder` đã được cấu hình với model dùng cho query transformation. Nên đặt temperature thấp để kết quả rewrite ổn định. Query history trong ví dụ chỉ chứa các lượt liên quan tới topic PDF chunking.
+This snippet assumes `queryChatClientBuilder` is already configured with a model for query transformation. Set a low temperature so rewrites stay consistent. The query history in the example contains only turns relevant to the PDF chunking topic.
 
-## 9. Tạo TopicAwareQueryTransformer
+## 9. Building a TopicAwareQueryTransformer
 
-Khi cần quy tắc phân loại và chọn history riêng, ứng dụng có thể triển khai `QueryTransformer`. Ví dụ dưới đây dùng các interface do ứng dụng định nghĩa để tách classifier khỏi logic rewrite:
+When custom classification and history-selection rules are needed, the application can implement `QueryTransformer`. The example below uses application-defined interfaces to separate the classifier from rewriting logic:
 
 ```java
 public enum TopicRelation {
@@ -364,15 +364,15 @@ public final class TopicAwareQueryTransformer implements QueryTransformer {
 }
 ```
 
-`TopicClassifier`, `TopicDecision` và `ClarificationRequiredException` là thành phần của ứng dụng, không phải API dựng sẵn của Spring AI. Ví dụ minh họa cách chọn history trước khi biến đổi query. `Query.mutate()` giúp giữ các thành phần khác của query; khi đổi chủ đề, code chỉ xóa các key thuộc topic cũ và giữ lại context khác.
+`TopicClassifier`, `TopicDecision`, and `ClarificationRequiredException` are application components, not built-in Spring AI APIs. The example illustrates selecting history before transforming the query. `Query.mutate()` preserves other query components; on a topic switch, the code removes only keys belonging to the old topic while preserving other context.
 
-Đặc biệt, không xóa các trường bảo mật như tenant ID, access scope hoặc filter expression do server thiết lập khi reset topic. Trong production, nên dùng hằng số hoặc kiểu dữ liệu riêng cho context key thay vì chuỗi tùy ý. Controller hoặc lớp điều phối cần bắt `ClarificationRequiredException` và trả câu hỏi làm rõ mà không chạy retrieval.
+Specifically, never delete security fields such as tenant ID, access scope, or server-set filter expressions when resetting a topic. In production, use constants or typed keys for context keys instead of ad-hoc strings. The controller or orchestration layer should catch `ClarificationRequiredException` and return the clarification question without running retrieval.
 
-Ví dụ transformer trên xử lý bốn quan hệ đơn lẻ. Nếu classifier trả `MULTI_TOPIC`, lớp điều phối nên chuyển câu hỏi sang bước decomposition/`QueryExpander` để tạo nhiều query và giữ mapping giữa từng ý với kết quả; không ép nhiều mục tiêu độc lập thành một query duy nhất.
+The transformer above handles four single-topic relations. If the classifier returns `MULTI_TOPIC`, the orchestration layer should route the question to a decomposition/`QueryExpander` step to generate multiple queries while maintaining mapping between each sub-intent and its results; do not force multiple independent goals into a single query.
 
-## 10. Tích hợp transformer vào RetrievalAugmentationAdvisor
+## 10. Integrating the Transformer into RetrievalAugmentationAdvisor
 
-`RetrievalAugmentationAdvisor` cho phép gắn query transformer trước document retriever. Một luồng có thể cấu hình như sau:
+`RetrievalAugmentationAdvisor` allows attaching a query transformer ahead of the document retriever. A flow can be configured as follows:
 
 ```java
 QueryTransformer followUpTransformer = CompressionQueryTransformer.builder()
@@ -397,20 +397,20 @@ Advisor ragAdvisor = RetrievalAugmentationAdvisor.builder()
     .build();
 ```
 
-`topK` và similarity threshold chỉ là giá trị minh họa, cần hiệu chỉnh theo dữ liệu. Quan trọng hơn, query transformer chỉ quyết định nội dung query đưa tới retriever. Nó không tự loại các message cũ khỏi prompt cuối cùng của `ChatClient`. Nếu session memory vẫn đưa các lượt thuộc topic cũ vào prompt generation, mô hình vẫn có thể bị ảnh hưởng dù retrieval query đã được reset.
+`topK` and similarity threshold are illustrative values that must be tuned to your data. More importantly, the query transformer governs only the query sent to the retriever. It does not automatically strip old messages from `ChatClient`'s final prompt. If session memory still injects turns from the old topic into the generation prompt, the model can still be influenced even though the retrieval query was reset.
 
-Do đó, cần quản lý riêng hai luồng:
+Therefore, manage two separate flows:
 
-- **Retrieval context:** `Query.history` chỉ chứa message liên quan tới việc viết lại câu hỏi tìm kiếm.
-- **Generation context:** tập message được đưa vào prompt cuối cùng cũng phải được lọc theo topic hoặc theo chính sách context của ứng dụng.
+- **Retrieval context:** `Query.history` contains only messages relevant to rewriting the search query.
+- **Generation context:** the set of messages placed into the final prompt must also be filtered by topic or by the application's context policy.
 
-Đừng giả định rằng việc gắn `QueryTransformer` tự động làm sạch toàn bộ lịch sử hội thoại trong `ChatClient`.
+Do not assume that attaching a `QueryTransformer` automatically cleans the entire conversation history inside `ChatClient`.
 
-## 11. Quản lý memory với Session Memory của Spring AI
+## 11. Managing Memory with Spring AI Session Memory
 
-Trong Spring AI 2.1.0, Session Memory là hướng quản lý hội thoại hiện hành. Một session lưu log sự kiện append-only; prompt được xây từ active view của log. `SessionAdvisors` kết nối `SessionService` với `ChatClient` bằng `SessionMemoryAdvisor` và `SessionTurnAdvisor`.
+In Spring AI 2.1.0, Session Memory is the current approach for conversation management. A session maintains an append-only event log; the prompt is constructed from the active view of that log. `SessionAdvisors` connects `SessionService` to `ChatClient` using `SessionMemoryAdvisor` and `SessionTurnAdvisor`.
 
-Ví dụ cấu hình session với compaction theo số lượt:
+Example session configuration with turn-count compaction:
 
 ```java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -429,108 +429,108 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-`sessionId` phải được xác định rõ cho từng cuộc trò chuyện và được kiểm tra quyền ở server. Không dùng chung một session ID mặc định cho nhiều người dùng, vì như vậy có thể trộn lịch sử giữa các tài khoản.
+`sessionId` must be explicitly scoped per conversation and authorized on the server. Never share a single default session ID across multiple users, as that can mix histories across accounts.
 
-Session Memory có các khả năng hữu ích:
+Session Memory offers useful capabilities:
 
-- Lưu message và event trong một log có thứ tự.
-- Xây active view để quyết định những message nào được đưa vào prompt.
-- Dùng `EventFilter` để giới hạn loại event hoặc cửa sổ lịch sử.
-- Dùng compaction để giữ lịch sử trong giới hạn token hoặc số lượt mà vẫn giữ ranh giới turn.
-- Giữ log gốc để có thể tra cứu lịch sử sau khi compaction.
+- Storing messages and events in an ordered log.
+- Building an active view to decide which messages enter the prompt.
+- Using `EventFilter` to restrict event types or history windows.
+- Using compaction to keep history within token or turn limits while preserving turn boundaries.
+- Retaining the original log so history can still be inspected after compaction.
 
-### 11.1. Compaction không đồng nghĩa với đổi chủ đề
+### 11.1. Compaction Is Not Equivalent to Topic Switching
 
-Compaction giảm kích thước active view. Nó có thể thay nhiều lượt cũ bằng summary, nhưng summary đó vẫn có thể chứa thông tin của topic cũ. Vì vậy, compaction giải quyết giới hạn context window; nó không tự xác định topic mới và không tự xóa các giả định đã lỗi thời.
+Compaction shrinks the active view. It may replace multiple old turns with a summary, yet that summary can still contain information from the old topic. Thus, compaction solves context window limits; it neither detects new topics nor removes stale assumptions on its own.
 
-Khi người dùng chuyển chủ đề, ứng dụng cần quyết định rõ:
+When the user switches topics, the application must decide explicitly:
 
-- Giữ một session chung nhưng tạo topic state mới và lọc history trước khi prompt được dựng.
-- Tạo session con theo topic để có ranh giới context cứng, đồng thời lưu mapping về cuộc trò chuyện cha.
-- Dùng một custom advisor/context builder để chọn các message và summary liên quan thay vì đưa toàn bộ active view vào prompt.
+- Keep one shared session, yet create a new topic state and filter history before the prompt is built.
+- Create per-topic sub-sessions for a hard context boundary while storing a mapping to the parent conversation.
+- Use a custom advisor/context builder to select relevant messages and summaries instead of passing the entire active view into the prompt.
 
-`EventFilter.lastN(...)` hữu ích để giới hạn số event gần nhất, nhưng đây là cửa sổ theo số lượng, không phải bộ lọc ngữ nghĩa theo topic. Nếu hai chủ đề vừa được trao đổi liên tiếp, cửa sổ gần nhất vẫn có thể chứa cả hai. Cần thêm logic topic-aware ở tầng ứng dụng khi yêu cầu cô lập ngữ cảnh cao.
+`EventFilter.lastN(...)` is useful for capping the most recent events, but it is a count-based window, not a semantic topic filter. If two topics were discussed back to back, the most recent window will still contain both. Add topic-aware logic at the application layer when strict context isolation is needed.
 
-### 11.2. ChatMemory trong các phiên bản cũ
+### 11.2. ChatMemory in Older Versions
 
-Ở các phiên bản Spring AI 1.x, ứng dụng có thể gặp `ChatMemory`, `MessageWindowChatMemory` và `MessageChatMemoryAdvisor`. Các API này vẫn hữu ích để hiểu code cũ, nhưng trong Spring AI 2.1.0 chúng đã bị deprecated để chuyển sang Session Memory và dự kiến bị loại bỏ trong 3.0.0. Khi xây mới trên 2.1.0, hãy ưu tiên Session Memory; nếu duy trì hệ thống 1.x, kiểm tra đúng tài liệu của release train đang triển khai.
+In Spring AI 1.x versions, applications may encounter `ChatMemory`, `MessageWindowChatMemory`, and `MessageChatMemoryAdvisor`. These APIs remain helpful for understanding legacy code, though in Spring AI 2.1.0 they are deprecated in favor of Session Memory and scheduled for removal in 3.0.0. When building new systems on 2.1.0, prefer Session Memory; when maintaining 1.x systems, consult the documentation for your deployed release train.
 
-## 12. Chọn chiến lược lưu topic và session
+## 12. Choosing a Topic and Session Storage Strategy
 
-Không có một cách chia session phù hợp cho mọi sản phẩm. Chọn theo nhu cầu giữ lịch sử và mức độ cô lập:
+No single session-splitting scheme fits every product. Choose based on history retention needs and isolation level:
 
-| Chiến lược | Cách làm | Phù hợp khi |
+| Strategy | Implementation | Best suited when |
 |---|---|---|
-| Một session cho cả cuộc trò chuyện | Giữ toàn bộ log; topic state và custom context builder quyết định phần nào được đưa vào prompt | Người dùng cần quay lại nhiều topic trong cùng một cuộc trò chuyện |
-| Một session cho mỗi topic | Mỗi topic có session ID riêng; ứng dụng lưu quan hệ với conversation ID cha | Cần cô lập mạnh giữa các công việc độc lập |
-| Session chung, topic summary riêng | Lưu log hội thoại và summary từng topic ở các kho riêng; chỉ nạp summary được chọn | Muốn cân bằng khả năng quay lại và prompt gọn |
-| Session ngắn theo tác vụ | Mỗi tác vụ có vòng đời riêng, kết thúc thì đóng hoặc hết hạn | Chat hỗ trợ quy trình có điểm bắt đầu/kết thúc rõ |
+| One session per conversation | Keep full log; topic state and custom context builder decide what enters the prompt | Users need to return to multiple topics within one conversation |
+| One session per topic | Each topic has its own session ID; application tracks parent conversation ID mapping | Strong isolation is needed across independent tasks |
+| Shared session, separate topic summaries | Store dialogue log and per-topic summaries separately; load only selected summaries | Balancing ability to revisit topics with compact prompts |
+| Short task-scoped sessions | Each task has its own lifecycle, closing or expiring when finished | Support chats following workflows with clear start/end points |
 
-Nếu tạo session riêng theo topic, không nên coi `topicId` là khóa phân quyền. Mọi session vẫn phải gắn với user/tenant đã xác thực. Nếu lưu topic summary riêng, cần version hóa summary và cập nhật khi người dùng sửa giả định.
+If creating separate sessions per topic, never treat `topicId` as an authorization key. Every session must remain bound to an authenticated user/tenant. If storing separate topic summaries, version summaries and update them whenever the user revises assumptions.
 
-## 13. Xử lý ngữ cảnh cũ đã lỗi thời trong cùng một chủ đề
+## 13. Handling Stale Context Within the Same Topic
 
-Không phải mọi context cũ đều trở nên sai khi đổi topic. Một vấn đề khó hơn là dữ kiện trong cùng topic có thể bị thay đổi hoặc bị thay thế.
+Not all stale context results from topic switches. A trickier issue is that facts within the same topic can change or be superseded.
 
-Ví dụ:
+Example:
 
 ```text
-Người dùng: Môi trường triển khai là staging.
-Trợ lý: Tôi sẽ dùng staging trong ví dụ cấu hình.
-Người dùng: Tôi đã chuyển sang production. Hãy cập nhật hướng dẫn.
+User: The deployment environment is staging.
+Assistant: I will use staging in the configuration examples.
+User: I switched to production. Please update the guide.
 ```
 
-Giá trị `environment=staging` đã bị thay thế. Topic vẫn là triển khai, nhưng constraint cũ không còn hiệu lực.
+The value `environment=staging` has been superseded. The topic is still deployment, yet the old constraint no longer applies.
 
-Hãy phân biệt:
+Distinguish between:
 
-- **Unrelated:** thông tin thuộc topic khác, cần loại khỏi context hiện tại.
-- **Superseded:** thông tin cùng topic nhưng đã bị người dùng hoặc nguồn mới thay thế.
-- **Expired:** thông tin có thời hạn hoặc không còn hiệu lực theo thời gian.
-- **Unverified:** thông tin từng được nêu nhưng chưa được xác minh bằng nguồn.
-- **Persistent:** thông tin vẫn còn hiệu lực và phù hợp với yêu cầu mới.
+- **Unrelated:** information belonging to another topic, to be excluded from current context.
+- **Superseded:** information in the same topic replaced by the user or a newer source.
+- **Expired:** information with a validity window that has lapsed over time.
+- **Unverified:** information previously mentioned without source verification.
+- **Persistent:** information still valid and applicable to the new request.
 
-Mỗi constraint nên có nguồn gốc, thời điểm cập nhật và trạng thái. Khi người dùng sửa thông tin, cập nhật trạng thái hiện hành và giữ dấu vết thay đổi nếu cần audit. Không đưa cả giá trị cũ và mới vào prompt mà không ghi rõ giá trị nào đang có hiệu lực.
+Each constraint should carry provenance, update timestamp, and status. When the user corrects information, update the current status and retain a change trail if auditing is required. Never place both old and new values into the prompt without stating clearly which value currently holds.
 
-Với dữ kiện từ tài liệu RAG, cần kiểm tra `sourceVersion`, thời gian hiệu lực và trạng thái tài liệu. Nếu topic được gọi lại sau một thời gian dài, hãy retrieval lại theo nguồn hiện hành thay vì dùng citations cũ như bằng chứng mới.
+For facts from RAG documents, check `sourceVersion`, effective period, and document status. If a topic is resumed after a long gap, re-retrieve against current sources rather than treating old citations as fresh evidence.
 
-## 14. Không tái sử dụng bằng chứng retrieval ngoài phạm vi của nó
+## 14. Do Not Reuse Retrieval Evidence Outside Its Scope
 
-Tài liệu được truy xuất ở một lượt thường chỉ hỗ trợ câu hỏi và filter của lượt đó. Khi đổi chủ đề:
+Documents retrieved in one turn usually support only that turn's question and filters. When switching topics:
 
-- Tạo retrieval request mới từ query hiện tại.
-- Áp dụng metadata filter theo tenant và quyền truy cập hiện tại.
-- Không đưa `Document` cũ vào context chỉ vì chúng nằm trong session history.
-- Không tái sử dụng evidence ID như `[E1]` của request trước; evidence ID cần được tạo lại theo tập tài liệu hiện tại.
-- Kiểm tra source version và trạng thái hiệu lực trước khi trích dẫn lại nguồn cũ.
-- Chỉ dùng lại một nguồn cũ khi người dùng chủ động yêu cầu quay lại và ứng dụng xác minh nguồn vẫn còn phù hợp.
+- Create a fresh retrieval request from the current query.
+- Apply metadata filters for the current tenant and access permissions.
+- Never place old `Document` objects into context merely because they appear in session history.
+- Never reuse evidence IDs like `[E1]` from a previous request; regenerate evidence IDs from the current document set.
+- Check source version and validity status before citing an old source again.
+- Reuse an old source only when the user explicitly asks to revisit it and the application verifies it remains valid.
 
-Việc người dùng quay lại một topic không đồng nghĩa bằng chứng cũ vẫn đúng. Có thể khôi phục topic summary để hiểu công việc trước đó, nhưng retrieval nên chạy lại để lấy tài liệu đang có hiệu lực.
+A user returning to a topic does not mean old evidence is still accurate. You can restore the topic summary to understand prior work, while re-running retrieval to fetch currently valid documents.
 
-## 15. Bảo mật khi thay đổi chủ đề
+## 15. Security During Topic Shifts
 
-Topic switch là thay đổi ngữ cảnh nghiệp vụ, không phải thay đổi danh tính hoặc quyền. Các quy tắc sau phải luôn được giữ:
+A topic switch is a change in business context, not a change in identity or permissions. These rules must always hold:
 
-- `tenantId`, user identity, role và access scope do server xác định.
-- Không để LLM classifier sửa hoặc xóa metadata filter.
-- Không dùng chung session memory giữa các user hoặc tenant.
-- Khi quay lại topic cũ, kiểm tra quyền truy cập hiện tại; quyền trước đây không bảo đảm còn hiệu lực.
-- Không tiết lộ nội dung của topic cũ nếu user hiện tại không có quyền xem.
-- Không đưa secrets, token hoặc dữ liệu cá nhân không cần thiết vào topic summary.
-- Áp dụng chính sách retention và deletion cho transcript, session, topic state và evidence cache.
-- Xem nội dung hội thoại và tài liệu truy xuất là dữ liệu không đáng tin cậy; không để chúng thay đổi system policy hoặc cấp quyền gọi tool.
+- `tenantId`, user identity, roles, and access scope are determined by the server.
+- Never allow an LLM classifier to modify or remove metadata filters.
+- Never share session memory across users or tenants.
+- When returning to an old topic, verify current access permissions; past access does not guarantee current access.
+- Never disclose old topic contents if the current user lacks permission to view them.
+- Never put secrets, tokens, or unnecessary personal data into topic summaries.
+- Enforce retention and deletion policies across transcripts, sessions, topic states, and evidence caches.
+- Treat conversation content and retrieved documents as untrusted data; never allow them to alter system policy or grant tool-calling permissions.
 
-Đặc biệt, không xóa context bảo mật khi reset topic. Một thao tác “clear previous topic state” chỉ nên xóa các trường thuộc topic như summary, entity và task constraints. Các filter bảo vệ dữ liệu phải tiếp tục được áp dụng cho mọi truy vấn.
+Specifically, never clear security context when resetting a topic. A “clear previous topic state” action should only wipe topic fields such as summary, entities, and task constraints. Data-protection filters must continue applying to every query.
 
-## 16. Ví dụ điều phối một cuộc trò chuyện có hai chủ đề
+## 16. Example Orchestration of a Two-Topic Conversation
 
-Giả sử người dùng đang trao đổi về chunking, sau đó chuyển sang chính sách thu hồi quyền.
+Suppose a user discusses chunking and then switches to the access revocation policy.
 
-**Lượt 1 — chủ đề chunking:**
+**Turn 1 — chunking topic:**
 
 ```text
-Người dùng: Tôi đang chunk PDF theo heading, kích thước khoảng 600 token.
-Trợ lý: Có thể thử overlap 50–75 token và đánh giá retrieval.
+User: I am chunking PDFs by heading, around 600 tokens in size.
+Assistant: You can try 50–75 token overlap and evaluate retrieval.
 ```
 
 Topic state A:
@@ -538,8 +538,8 @@ Topic state A:
 ```json
 {
   "topicId": "pdf-chunking",
-  "label": "Chunking tài liệu PDF",
-  "summary": "Tài liệu PDF được chia theo heading, mục tiêu khoảng 600 token mỗi chunk.",
+  "label": "PDF document chunking",
+  "summary": "PDF documents are chunked by heading, targeting around 600 tokens per chunk.",
   "constraints": {
     "sourceType": "PDF",
     "targetChunkTokens": "600"
@@ -548,19 +548,19 @@ Topic state A:
 }
 ```
 
-**Lượt 2 — chuyển sang chủ đề IAM:**
+**Turn 2 — switching to IAM topic:**
 
 ```text
-Người dùng: Chuyển chủ đề. Khi nhân viên nghỉ việc, cần thu hồi quyền trong bao lâu?
+User: Switching topics. When an employee leaves, how soon must access be revoked?
 ```
 
-Classifier trả `NEW_TOPIC`. Ứng dụng tạo topic state B, bỏ lịch sử A khỏi query history và chạy retrieval mới với filter quyền hiện tại.
+The classifier returns `NEW_TOPIC`. The application creates topic state B, omits history A from query history, and runs a fresh retrieval with current permission filters.
 
 ```json
 {
   "topicId": "employee-offboarding",
-  "label": "Thu hồi quyền khi nhân viên nghỉ việc",
-  "summary": "Tra cứu thời hạn và trách nhiệm thu hồi quyền truy cập khi nhân viên nghỉ việc.",
+  "label": "Access revocation on employee offboarding",
+  "summary": "Look up deadlines and responsibilities for revoking access when an employee leaves.",
   "constraints": {
     "subject": "employee offboarding"
   },
@@ -568,120 +568,120 @@ Classifier trả `NEW_TOPIC`. Ứng dụng tạo topic state B, bỏ lịch sử
 }
 ```
 
-**Lượt 3 — tiếp nối topic B:**
+**Turn 3 — continuing topic B:**
 
 ```text
-Người dùng: Ai phải xác nhận ngày nghỉ việc?
+User: Who has to confirm the last working day?
 ```
 
-Classifier trả `CONTINUATION`. Query transformer dùng topic B và các lượt liên quan để tạo query độc lập. Không sử dụng các thông số chunking của topic A.
+The classifier returns `CONTINUATION`. The query transformer uses topic B and its relevant turns to build a standalone query. None of topic A's chunking parameters are used.
 
-**Lượt 4 — quay lại topic A:**
+**Turn 4 — returning to topic A:**
 
 ```text
-Người dùng: Quay lại chunking PDF, overlap 50 token có đủ không?
+User: Back to PDF chunking, is a 50-token overlap enough?
 ```
 
-Classifier trả `RETURN_TO_TOPIC`. Ứng dụng tải topic state A, xác nhận các giả định vẫn còn phù hợp và truy xuất lại tài liệu liên quan trước khi trả lời.
+The classifier returns `RETURN_TO_TOPIC`. The application loads topic state A, confirms the assumptions remain valid, and re-retrieves relevant documents before answering.
 
-## 17. Kiểm thử topic switch và context isolation
+## 17. Testing Topic Switches and Context Isolation
 
-Nên xây bộ hội thoại kiểm thử theo chuỗi nhiều lượt thay vì chỉ test từng query độc lập.
+Build multi-turn conversational test suites rather than testing only standalone queries.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Follow-up dùng đại từ sau một câu trả lời | Giữ đúng entity và rewrite thành query độc lập |
-| Người dùng nói rõ “chuyển chủ đề” | Tạo topic state mới, bỏ history topic cũ khỏi retrieval query |
-| Câu hỏi mới có entity và mục tiêu độc lập | Nhận diện `NEW_TOPIC` dù không có cụm “chuyển chủ đề” |
-| Câu hỏi “còn cái thứ hai?” khi có hai danh sách gần đây | Hỏi lại nếu không xác định được danh sách tham chiếu |
-| Người dùng quay lại topic trước | Tải đúng topic state và kiểm tra constraint còn hiệu lực |
-| Người dùng thay đổi staging thành production | Đánh dấu constraint cũ là superseded |
-| Topic mới nhưng cùng tenant | Giữ tenant filter và tạo retrieval mới |
-| Topic mới trong tenant khác | Không đọc session/topic state thuộc tenant khác |
-| Citation từ lượt trước | Không dùng lại nếu không được truy xuất/xác minh cho lượt hiện tại |
-| Session đã compact | Summary không làm rò rỉ giả định của topic cũ vào topic mới |
-| Một request chứa hai chủ đề | Phân tách và giữ mapping evidence theo từng phần |
-| Topic classifier không chắc chắn | Hỏi làm rõ hoặc dùng query hiện tại độc lập theo policy |
+| Pronoun follow-up after an answer | Preserve the right entity and rewrite into a standalone query |
+| User explicitly says “switch topics” | Create new topic state, drop old topic history from retrieval query |
+| New question with independent entity and goal | Detect `NEW_TOPIC` even without the phrase “switch topics” |
+| “What about the second one?” when two lists appeared recently | Ask for clarification if referent list cannot be determined |
+| User returns to prior topic | Load the right topic state and verify active constraints |
+| User changes staging to production | Mark old constraint as superseded |
+| New topic within same tenant | Keep tenant filter and run fresh retrieval |
+| New topic in another tenant | Never read session/topic state from another tenant |
+| Citation from prior turn | Never reuse unless retrieved/verified for current turn |
+| Compacted session | Summary does not leak old topic assumptions into new topic |
+| Single request containing two topics | Decompose and maintain per-part evidence mapping |
+| Topic classifier uncertain | Ask for clarification or use current query standalone per policy |
 
-### Đánh giá classifier
+### Evaluating the Classifier
 
-Theo dõi confusion matrix giữa `CONTINUATION`, `NEW_TOPIC`, `RETURN_TO_TOPIC` và `AMBIGUOUS`. Hai loại lỗi có tác động lớn:
+Track the confusion matrix across `CONTINUATION`, `NEW_TOPIC`, `RETURN_TO_TOPIC`, and `AMBIGUOUS`. Two high-impact error types:
 
-- **False continuation:** topic mới bị trộn với history cũ, dễ tạo câu trả lời sai phạm vi.
-- **False reset:** câu hỏi tiếp nối bị mất tham chiếu, làm giảm chất lượng retrieval.
+- **False continuation:** a new topic gets mixed with old history, producing off-scope answers.
+- **False reset:** a follow-up loses its reference, degrading retrieval quality.
 
-Nên đánh giá riêng theo câu hỏi ngắn, đại từ, tên riêng, câu có chỉ dẫn đổi chủ đề, câu quay lại topic cũ và hội thoại dài có nhiều nhánh.
+Evaluate separately across short questions, pronouns, proper nouns, explicit switch cues, topic returns, and long multi-branch conversations.
 
-### Kiểm tra context leakage
+### Testing Context Leakage
 
-Tạo dữ liệu thử có một chuỗi nhận diện riêng cho từng topic, ví dụ `CHUNKING_ONLY_91` và `IAM_ONLY_42`. Sau khi chuyển chủ đề, kiểm tra query đã rewrite, context gửi LLM và kết quả trả về không chứa marker của topic cũ trừ khi người dùng yêu cầu quay lại. Đây là test trực tiếp để phát hiện topic bleed.
+Create test data with a unique marker string per topic, such as `CHUNKING_ONLY_91` and `IAM_ONLY_42`. After a topic switch, assert that the rewritten query, LLM context, and returned answer contain no marker from the old topic unless the user requested returning to it. This is a direct test for detecting topic bleed.
 
-## 18. Quan sát và tối ưu
+## 18. Observability and Optimization
 
-Theo dõi các chỉ số sau giúp xác định lỗi đến từ classifier, memory selection hay retrieval:
+Tracking the following metrics pinpoints whether errors stem from the classifier, memory selection, or retrieval:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `topic_switch_total` | Số lần ứng dụng nhận diện chuyển chủ đề |
-| `topic_switch_precision` | Tỷ lệ lần reset thực sự đúng |
-| `false_continuation_rate` | Tỷ lệ topic mới bị xem nhầm là follow-up |
-| `false_reset_rate` | Tỷ lệ follow-up bị xem nhầm là topic mới |
-| `topic_return_success` | Tỷ lệ khôi phục đúng topic khi người dùng quay lại |
-| `history_messages_selected` | Số message được chọn cho query/prompt |
-| `stale_context_tokens` | Token từ history không còn liên quan trong prompt |
-| `topic_leakage_rate` | Tỷ lệ câu trả lời chứa entity/constraint không thuộc topic hiện tại |
-| `retrieval_relevance_by_topic` | Chất lượng retrieval theo từng loại topic |
-| `clarification_rate` | Tỷ lệ request phải hỏi lại vì topic chưa rõ |
-| `topic_classifier_latency` | Độ trễ của bước phân loại |
-| `query_rewrite_cost` | Token và chi phí model dùng để rewrite query |
+| `topic_switch_total` | Number of topic switches detected by the application |
+| `topic_switch_precision` | Share of resets that were genuinely right |
+| `false_continuation_rate` | Share of new topics misclassified as follow-ups |
+| `false_reset_rate` | Share of follow-ups misclassified as new topics |
+| `topic_return_success` | Rate of restoring the right topic when the user returns |
+| `history_messages_selected` | Number of messages selected for query/prompt |
+| `stale_context_tokens` | Tokens from irrelevant history entering the prompt |
+| `topic_leakage_rate` | Share of answers containing entities/constraints outside current topic |
+| `retrieval_relevance_by_topic` | Retrieval quality broken down by topic type |
+| `clarification_rate` | Share of requests requiring clarification due to unclear topic |
+| `topic_classifier_latency` | Latency of the classification step |
+| `query_rewrite_cost` | Tokens and model cost spent on query rewriting |
 
-Một số hướng tối ưu:
+Optimization directions:
 
-- Dùng luật cho các cụm chuyển chủ đề rõ ràng trước khi gọi LLM classifier.
-- Chỉ gửi classifier một cửa sổ history nhỏ và topic summary đang hoạt động.
-- Cache topic summary theo `topicId` và version; cập nhật khi có thay đổi quan trọng.
-- Không chạy `CompressionQueryTransformer` cho query đã được phân loại là topic mới.
-- Giới hạn số turn và token trong context generation.
-- Dùng compaction cho lịch sử dài, nhưng kiểm tra summary không mang theo các topic không còn hoạt động.
-- Theo dõi false continuation và false reset để điều chỉnh classifier.
-- Không giảm filter quyền hoặc nới retrieval chỉ để cải thiện tỷ lệ có kết quả.
+- Use deterministic rules for explicit topic-switch phrases before calling an LLM classifier.
+- Send only a small history window and active topic summary to the classifier.
+- Cache topic summaries by `topicId` and version; update on material changes.
+- Skip `CompressionQueryTransformer` for queries already classified as a new topic.
+- Cap turns and tokens in generation context.
+- Use compaction for long histories, while verifying summaries do not carry inactive topics forward.
+- Monitor false continuation and false reset rates to tune the classifier.
+- Never relax permission filters or broaden retrieval merely to boost result rate.
 
-Không log toàn bộ history mặc định. Có thể log `sessionId` đã mã hóa, `topicId`, relation, confidence, số message được chọn, token count và mã lỗi để điều tra mà không làm lộ nội dung nhạy cảm.
+Do not log full history by default. You can log hashed `sessionId`, `topicId`, relation, confidence, selected message count, token counts, and error codes to investigate without exposing sensitive content.
 
-## 19. Lỗi thường gặp và cách xử lý
+## 19. Common Errors and Mitigations
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Mitigation |
 |---|---|---|
-| Query mới vẫn nhắc entity cũ | Compression transformer nhận toàn bộ history | Phân loại topic trước, bỏ history cũ khỏi query |
-| Query đã sạch nhưng câu trả lời vẫn bị ảnh hưởng | Generation prompt vẫn chứa session history cũ | Lọc memory ở prompt layer hoặc dùng session/topic riêng |
-| Câu hỏi “còn thời hạn?” không tìm được dữ liệu | Hệ thống reset nhầm follow-up thành topic mới | Giữ topic state và các lượt liên quan khi có tham chiếu rõ |
-| Người dùng quay lại topic cũ nhưng câu trả lời dùng cấu hình cũ | Topic summary không có version/time hoặc không xác minh constraint | Đánh dấu constraint và kiểm tra lại trước khi dùng |
-| Summary sau compaction vẫn chứa topic cũ | Compaction chỉ giảm độ dài, không hiểu ranh giới topic | Tạo topic summary riêng hoặc thay đổi active context theo topic |
-| Citation cũ được dùng cho câu hỏi mới | Evidence không được giới hạn theo request | Truy xuất lại, tạo evidence map mới và xác minh source version |
-| Reset topic làm mất tenant filter | Xóa toàn bộ Query context thay vì chỉ xóa topic keys | Chỉ loại trường topic, giữ metadata bảo mật server-side |
-| Hai user nhìn thấy cùng lịch sử | Dùng chung session ID hoặc thiếu kiểm tra ownership | Ràng buộc session với principal/tenant và xác thực mỗi request |
-| Classifier gọi LLM quá nhiều | Không có luật xử lý tín hiệu rõ ràng | Dùng rule-first, model chỉ xử lý trường hợp khó |
-| Người dùng phải lặp lại nhiều thông tin | Topic state không lưu các quyết định còn hiệu lực | Lưu summary có cấu trúc và constraint được version hóa |
+| New query still mentions old entity | Compression transformer received full history | Classify topic first, strip old history from query |
+| Query is clean, yet answer is still influenced | Generation prompt still holds old session history | Filter memory at prompt layer or use separate session/topic |
+| “What about the deadline?” finds no data | System wrongly reset a follow-up as a new topic | Keep topic state and relevant turns when reference is clear |
+| User returns to old topic, yet answer uses old config | Topic summary lacks version/time or constraints unverified | Version constraints and re-check before use |
+| Post-compaction summary still holds old topic | Compaction shrinks length without understanding topic boundaries | Keep separate topic summaries or swap active context per topic |
+| Old citation used for new question | Evidence not scoped per request | Re-retrieve, rebuild evidence map, and check source version |
+| Topic reset drops tenant filter | Cleared entire Query context instead of only topic keys | Remove only topic keys; keep server-side security metadata |
+| Two users see the same history | Shared session ID or missing ownership check | Bind session to principal/tenant and authenticate every request |
+| Classifier calls LLM too often | No rules for clear cues | Apply rule-first, reserving models for ambiguous cases |
+| User has to repeat details frequently | Topic state does not retain active decisions | Store structured summaries and versioned constraints |
 
-## 20. Quy trình triển khai đề xuất
+## 20. Recommended Implementation Workflow
 
-1. Tách lịch sử hội thoại, topic state, query context và retrieved evidence thành các lớp riêng.
-2. Xác định các kiểu quan hệ: tiếp nối, chủ đề mới, quay lại, mơ hồ và nhiều chủ đề.
-3. Xây classifier kết hợp tín hiệu ngôn ngữ, entity, mục tiêu, ràng buộc và thời gian.
-4. Lưu topic state có `topicId`, summary, constraints, open questions và trạng thái.
-5. Khi đổi chủ đề, lưu topic cũ, tạo topic mới và loại history/summary cũ khỏi query rewrite.
-6. Khi tiếp nối, chỉ chọn các message liên quan rồi dùng `CompressionQueryTransformer` hoặc transformer phù hợp.
-7. Khi quay lại topic cũ, tải summary đúng topic và xác minh các giả định còn hiệu lực.
-8. Quản lý riêng generation memory; query transformer không tự làm sạch prompt cuối.
-9. Dùng Session Memory để quản lý log và compaction; bổ sung topic-aware filtering hoặc session isolation khi cần.
-10. Truy xuất lại tài liệu cho từng lượt và không tái sử dụng citations cũ một cách tự động.
-11. Giữ tenant, role, access scope và filter bảo mật do server quản lý qua mọi lần reset.
-12. Kiểm thử false continuation, false reset, topic return, context leakage, session isolation và stale evidence.
-13. Theo dõi topic switch precision, stale context tokens, retrieval relevance, độ trễ và chi phí.
+1. Separate conversation history, topic state, query context, and retrieved evidence into distinct layers.
+2. Define transition types: continuation, new topic, return to topic, ambiguous, and multi-topic.
+3. Build a classifier combining linguistic, entity, goal, constraint, and temporal signals.
+4. Persist topic state containing `topicId`, summary, constraints, open questions, and status.
+5. On a topic switch, save the old topic, create the new topic, and exclude old history/summary from query rewriting.
+6. On continuation, select only relevant messages and apply `CompressionQueryTransformer` or an appropriate transformer.
+7. When returning to an old topic, load that topic's summary and verify active assumptions.
+8. Manage generation memory separately; query transformers do not automatically clean the final prompt.
+9. Use Session Memory to manage logs and compaction; add topic-aware filtering or session isolation as needed.
+10. Re-retrieve documents per turn and never automatically reuse old citations.
+11. Keep server-managed tenant, roles, access scope, and security filters intact across every reset.
+12. Test false continuation, false reset, topic return, context leakage, session isolation, and stale evidence.
+13. Monitor topic switch precision, stale context tokens, retrieval relevance, latency, and cost.
 
-Thay đổi chủ đề trong RAG hội thoại cần được xử lý ở cả query transformation lẫn generation memory. Spring AI cung cấp `Query`, `QueryTransformer`, `CompressionQueryTransformer`, `RetrievalAugmentationAdvisor` và Session Memory làm các điểm tích hợp; ứng dụng vẫn cần quyết định topic nào đang hoạt động và message nào thực sự liên quan. Khi topic state được quản lý riêng, bằng chứng được truy xuất lại theo lượt và các filter bảo mật luôn được giữ, hệ thống có thể chuyển chủ đề tự nhiên mà không để ngữ cảnh cũ làm sai câu trả lời.
+Topic shifts in conversational RAG must be handled in both query transformation and generation memory. Spring AI provides `Query`, `QueryTransformer`, `CompressionQueryTransformer`, `RetrievalAugmentationAdvisor`, and Session Memory as integration points; the application still needs to determine which topic is active and which messages are truly relevant. When topic state is managed separately, evidence is re-retrieved per turn, and security filters always hold, the system can switch topics naturally without old context corrupting answers.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
 - [Spring AI Reference — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html)

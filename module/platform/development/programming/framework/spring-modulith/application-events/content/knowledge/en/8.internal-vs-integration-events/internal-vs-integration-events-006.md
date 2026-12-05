@@ -1,46 +1,46 @@
-# Domain event và integration event
+# Domain Events and Integration Events
 
-> **Chương:** Event nội bộ và tích hợp  
-> **Học phần:** `SPRING_MODULITH_APPLICATION_EVENTS` — tổ chức giao tiếp giữa các module Spring Modulith bằng application events, giảm phụ thuộc trực tiếp và bảo vệ ranh giới nghiệp vụ; thực hành publisher, listener, xử lý sau commit, Event Publication Registry, retry, kiểm thử và quan sát việc giao sự kiện đáng tin cậy.
+> **Chapter:** Internal and Integration Events  
+> **Module:** `SPRING_MODULITH_APPLICATION_EVENTS` — organizing communication between Spring Modulith modules using application events, reducing direct coupling and protecting business boundaries; practicing publishers, listeners, post-commit processing, Event Publication Registry, retries, testing, and observing reliable event delivery.
 
-## 1. Một sự việc, hai ranh giới giao tiếp
+## 1. One Fact, Two Communication Boundaries
 
-Một ứng dụng thương mại điện tử có các application module `Orders`, `Billing` và `Notifications`. Sau khi đơn được xác nhận, Billing lập hóa đơn, Notifications gửi xác nhận. Ngoài ứng dụng còn có dịch vụ kho vận (Fulfillment) chạy trên tiến trình độc lập và cần nhận biết đơn đã được xác nhận.
+An e-commerce application has application modules `Orders`, `Billing`, and `Notifications`. After an order is confirmed, Billing issues an invoice and Notifications sends a confirmation. Outside the application, a Fulfillment service runs in an independent process and needs to know when orders are confirmed.
 
-Tại đây xuất hiện hai loại quan hệ:
+Two types of relationships emerge here:
 
-1. **Bên trong miền nghiệp vụ hoặc ứng dụng:** Orders thông báo một sự thật đã xảy ra cho các module cùng ứng dụng.
-2. **Vượt ranh giới ứng dụng:** hệ thống công bố một hợp đồng ổn định cho một dịch vụ bên ngoài, có thể qua Kafka, RabbitMQ hoặc cơ chế tích hợp khác.
+1. **Inside the business domain or application:** Orders announces a fact that occurred to modules within the same application.
+2. **Crossing application boundaries:** the system publishes a stable contract to an external service, potentially via Kafka, RabbitMQ, or another integration mechanism.
 
 ```mermaid
 flowchart LR
     subgraph APP["Spring Boot / Spring Modulith"]
-        O["Orders\nxác nhận đơn"] --> D(("Domain event\nOrderConfirmed"))
+        O["Orders\nconfirm order"] --> D(("Domain event\nOrderConfirmed"))
         D --> B["Billing"]
         D --> N["Notifications"]
-        D --> A["Integration adapter\nchuyển đổi hợp đồng"]
+        D --> A["Integration adapter\ncontract translation"]
     end
     A --> I(("Integration event\nOrderConfirmedV1"))
     I --> M["Message broker"]
     M --> F["Fulfillment service"]
 ```
 
-**Domain event** ghi nhận một sự việc có ý nghĩa trong mô hình nghiệp vụ. **Integration event** là sự kiện được thiết kế như **hợp đồng trao đổi qua ranh giới hệ thống hoặc bounded context**, để các consumer không cùng triển khai nội bộ vẫn hiểu và xử lý được.
+A **domain event** records a meaningful occurrence in the business model. An **integration event** is an event designed as an **exchange contract across system or bounded-context boundaries**, so consumers without shared internal deployment can still understand and process it.
 
-Hai loại có thể mô tả **cùng một sự việc**, nhưng không nhất thiết có cùng lớp Java, trường dữ liệu, thời điểm công bố, độ chi tiết hoặc cam kết giao nhận.
+The two may describe **the exact same fact**, yet they do not necessarily share the same Java class, data fields, emission timing, granularity, or delivery guarantees.
 
-## 2. Domain event là gì?
+## 2. What Is a Domain Event?
 
-Domain event mô tả **một sự thật nghiệp vụ đã phát sinh** trong một domain hoặc bounded context:
+A domain event describes **a business fact that has occurred** within a domain or bounded context:
 
-- `OrderConfirmed`: một đơn được xác nhận.
-- `PaymentCaptured`: tiền được thu thành công.
-- `StockReserved`: hàng tồn kho đã được giữ.
-- `InvoiceIssued`: hóa đơn được phát hành.
+- `OrderConfirmed`: an order was confirmed.
+- `PaymentCaptured`: funds were successfully captured.
+- `StockReserved`: inventory has been reserved.
+- `InvoiceIssued`: an invoice was issued.
 
-Event được phát bởi thành phần **có thẩm quyền xác định sự thật đó**: Orders sở hữu `OrderConfirmed`, Payments sở hữu `PaymentCaptured`. Tên thường dùng thì quá khứ vì nó diễn tả **điều đã xảy ra**, không phải yêu cầu làm việc gì.
+The event is emitted by the component **with authority to determine that fact**: Orders owns `OrderConfirmed`, Payments owns `PaymentCaptured`. Names typically use past tense because they express **what happened**, not a request to perform work.
 
-### 2.1. Ví dụ domain event trong Orders
+### 2.1. Example Domain Event in Orders
 
 ```java
 package com.acme.shop.orders.events;
@@ -58,43 +58,43 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Các trường có ý nghĩa:
+Meaning of the fields:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| `eventId` | Định danh một lần phát sinh sự kiện; giữ nguyên khi xử lý lại |
-| `orderId` | Định danh aggregate/đối tượng nghiệp vụ |
-| `confirmedAmount` | Giá trị đơn tại thời điểm xác nhận, nếu consumer thực sự cần snapshot này |
-| `currency` | Đơn vị tiền tệ của giá trị đã xác nhận |
-| `occurredAt` | Thời điểm logic nghiệp vụ nhận biết sự việc; không mặc định là commit timestamp |
+| `eventId` | Identifier of a single event emission; preserved on reprocessing |
+| `orderId` | Identifier of the aggregate/business entity |
+| `confirmedAmount` | Order value at confirmation time, if consumers truly need this snapshot |
+| `currency` | Currency unit of the confirmed amount |
+| `occurredAt` | Timestamp when business logic observed the fact; not the commit timestamp by default |
 
-Event nên bất biến, mang **ID và snapshot cần thiết**; tránh truyền trực tiếp entity JPA, repository, lazy proxy hoặc object graph của Orders cho module khác.
+Events should be immutable, carrying **IDs and necessary snapshots**; avoid passing JPA entities, repositories, lazy proxies, or internal Orders object graphs directly to other modules.
 
-Một domain event **không cần** kế thừa `ApplicationEvent` của Spring. Khi ứng dụng dùng `ApplicationEventPublisher`, một `record` Java bình thường cũng có thể được phát.
+A domain event **does not need** to extend Spring's `ApplicationEvent`. When an application uses `ApplicationEventPublisher`, a plain Java `record` can be published directly.
 
-### 2.2. Domain event không đồng nghĩa command
+### 2.2. A Domain Event Is Not a Command
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| **Command** | `ConfirmOrder` | Yêu cầu Orders thử xác nhận đơn; có thể bị từ chối |
-| **Domain event** | `OrderConfirmed` | Orders xác nhận rằng chuyển trạng thái nghiệp vụ đã xảy ra |
-| **Query** | `GetOrderStatus` | Yêu cầu trả về thông tin hiện tại |
+| **Command** | `ConfirmOrder` | Request asking Orders to try confirming an order; can be rejected |
+| **Domain event** | `OrderConfirmed` | Orders confirms that the business state transition occurred |
+| **Query** | `GetOrderStatus` | Request to return current information |
 
-Nếu khách gửi `ConfirmOrder` nhưng đơn không đủ điều kiện xác nhận thì **không được** tạo `OrderConfirmed` chỉ vì method được gọi. Event phải phản ánh một sự việc có thật theo quy tắc domain.
+If a customer sends `ConfirmOrder` but the order is ineligible for confirmation, **never** create `OrderConfirmed` merely because the method was called. Events must reflect a real fact per domain rules.
 
-## 3. Integration event là gì?
+## 3. What Is an Integration Event?
 
-Integration event là thông điệp sự kiện dành cho **consumer nằm ngoài ranh giới triển khai hoặc sở hữu của producer**, thường qua broker hoặc hệ thống tích hợp. Nó cần hợp đồng dữ liệu và ngữ nghĩa có thể sử dụng **không phụ thuộc Java class nội bộ, database schema hoặc vòng đời triển khai của producer**.
+An integration event is an event message intended for **consumers outside the producer's deployment or ownership boundary**, typically via a broker or integration system. It needs a data and semantic contract usable **without depending on internal Java classes, database schemas, or the producer's deployment lifecycle**.
 
-Một integration event có thể chứa:
+An integration event may include:
 
-- **Tên loại và phiên bản hợp đồng:** ví dụ `orders.order-confirmed.v1`.
-- **Định danh và thời điểm:** `eventId`, `occurredAt`, định danh đối tượng.
-- **Dữ liệu cần thiết cho consumer:** snapshot gọn, đơn vị tiền tệ, trạng thái đã công bố.
-- **Thông tin tương quan:** `correlationId`, `causationId` khi workflow cần.
-- **Thông tin truyền tải:** topic/routing key, message key, content type, schema version theo kênh tích hợp.
+- **Contract type name and version:** e.g., `orders.order-confirmed.v1`.
+- **Identity and timing:** `eventId`, `occurredAt`, entity identifiers.
+- **Data needed by consumers:** compact snapshots, currency codes, published statuses.
+- **Correlation metadata:** `correlationId`, `causationId` when workflows require them.
+- **Transport metadata:** topic/routing key, message key, content type, schema version per integration channel.
 
-Ví dụ hợp đồng tách khỏi Java domain model:
+Example contract decoupled from the Java domain model:
 
 ```java
 package com.acme.shop.orders.integration;
@@ -103,7 +103,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
-// Hợp đồng thông điệp bên ngoài phiên bản 1.
+// External message contract version 1.
 public record OrderConfirmedV1(
         UUID eventId,
         UUID orderId,
@@ -113,39 +113,39 @@ public record OrderConfirmedV1(
 ) {}
 ```
 
-Trong thực tế, consumer ngoài Java không cần biết record này. Hợp đồng chính có thể là **JSON Schema, Avro, Protobuf** hoặc định dạng đã thống nhất; lớp Java chỉ là một cách ánh xạ khi producer triển khai.
+In practice, non-Java consumers do not need to know this record. The primary contract may be **JSON Schema, Avro, Protobuf**, or an agreed wire format; the Java class is simply the producer's mapping representation.
 
-**Integration event không nhất thiết bằng việc “đẩy nguyên domain event ra Kafka”.** Domain event có thể chứa chi tiết chỉ phù hợp nội bộ. Contract bên ngoài có vòng đời và tiêu chí tương thích độc lập.
+**An integration event is not necessarily "pushing the raw domain event straight to Kafka."** A domain event may contain details suited only for internal use. External contracts have independent lifecycles and compatibility criteria.
 
-## 4. Bảng so sánh domain event và integration event
+## 4. Comparing Domain Events and Integration Events
 
-| Tiêu chí | Domain event | Integration event |
+| Criterion | Domain event | Integration event |
 |---|---|---|
-| Mục đích | Ghi nhận sự thật trong mô hình nghiệp vụ | Công bố sự thật qua ranh giới hệ thống/bounded context |
-| Phạm vi chính | Domain/module hoặc các module cùng ứng dụng | Consumer bên ngoài ứng dụng hay triển khai độc lập |
-| Chủ sở hữu | Module sở hữu sự thật nghiệp vụ | Producer/nhóm sở hữu hợp đồng tích hợp |
-| Biểu diễn | Java record/value object là lựa chọn tự nhiên | Payload có schema độc lập ngôn ngữ |
-| Độ chi tiết | Gần với ngôn ngữ và mô hình domain | Tối ưu cho nhu cầu và bảo mật của consumer bên ngoài |
-| Versioning | Có thể tiến hóa cùng ứng dụng nếu chỉ dùng nội bộ | Phải xét consumer triển khai không đồng thời |
-| Transport | Spring application event là một lựa chọn | Broker, HTTP/webhook, event stream hoặc cơ chế tích hợp |
-| Transaction | Có thể phát trong transaction nghiệp vụ | Cần giải bài toán commit nguồn và gửi ra ngoài |
-| Delivery | Phụ thuộc loại listener và registry được cấu hình | Phụ thuộc broker, cơ chế gửi, retry, acknowledgement |
-| Độ tin cậy | Không mặc định bền vững chỉ vì là domain event | Không mặc định exactly-once chỉ vì qua broker |
-| Bảo mật | Ranh giới module và quyền xử lý nội bộ | Ranh giới tin cậy, dữ liệu công khai, phân quyền consumer |
+| Purpose | Record a fact in the business model | Broadcast a fact across system/bounded-context boundaries |
+| Primary scope | Domain/module or modules within the same application | Consumers outside the application or deployed independently |
+| Owner | Module owning the business truth | Producer/team owning the integration contract |
+| Representation | Java record/value object is a natural fit | Language-agnostic schema payload |
+| Granularity | Close to domain language and model | Optimized for external consumer needs and security |
+| Versioning | Can evolve with the application if internal-only | Must account for non-simultaneous consumer deployments |
+| Transport | Spring application events are one option | Broker, HTTP/webhook, event stream, or integration mechanism |
+| Transactions | Can be emitted inside the business transaction | Must solve source commit alongside outbound delivery |
+| Delivery | Depends on listener type and configured registry | Depends on broker, sender, retries, and acknowledgements |
+| Reliability | Not durable by default just by being a domain event | Not exactly-once by default just by going through a broker |
+| Security | Module boundaries and internal access rules | Trust boundaries, public data rules, consumer authorization |
 
-Phân loại này nói về **ý định và ranh giới hợp đồng**, không phải bắt buộc mỗi sự kiện phải có hai object. Với hệ thống nhỏ, cùng một loại event có thể đáp ứng cả hai vai trò nếu hợp đồng được thiết kế tương thích và duy trì ổn định; tuy nhiên cần đưa ra quyết định đó một cách có chủ đích.
+This classification is about **intent and contract boundaries**, not a mandate that every event must have two objects. In small systems, the same event type can serve both roles if its contract is designed for compatibility and kept stable; however, make that choice deliberately.
 
-## 5. Application event nằm ở đâu trong bức tranh?
+## 5. Where Do Application Events Fit in the Picture?
 
-Spring Framework dùng `ApplicationEventPublisher` để phát **application events** đến listener trong cùng `ApplicationContext`. Đây là **cơ chế phân phối**, không phải phân loại nghiệp vụ.
+Spring Framework uses `ApplicationEventPublisher` to dispatch **application events** to listeners in the same `ApplicationContext`. This is a **delivery mechanism**, not a business classification.
 
-Một `OrderConfirmed` có thể đồng thời là:
+A single `OrderConfirmed` can simultaneously be:
 
-1. **Domain event** vì mô tả việc đơn đã được xác nhận.
-2. **Spring application event** vì được phát qua `ApplicationEventPublisher`.
-3. **Hợp đồng liên module** nếu Billing nghe event đó qua phần API công khai của Orders.
+1. **A domain event** because it describes that an order was confirmed.
+2. **A Spring application event** because it is published via `ApplicationEventPublisher`.
+3. **An inter-module contract** if Billing listens to it through Orders' public API.
 
-**Nó chỉ trở thành integration event** theo nghĩa kiến trúc khi được dùng làm hợp đồng trao đổi qua ranh giới tích hợp tương ứng, chẳng hạn được chuyển đổi và phát ra broker.
+**It becomes an integration event** in an architectural sense only when used as an exchange contract across a corresponding integration boundary—for example, translated and emitted to a broker.
 
 ```mermaid
 flowchart TB
@@ -156,13 +156,13 @@ flowchart TB
     I --> T["Transport / broker"]
 ```
 
-Việc gọi `publishEvent` **không tự** gửi Kafka, không tự thực thi listener bất đồng bộ và không tự bảo đảm sẽ phát lại sau crash. Các tính chất này do cấu hình và hạ tầng quyết định.
+Calling `publishEvent` **does not by itself** send to Kafka, execute listeners asynchronously, or guarantee replay after a crash. Those properties are determined by configuration and infrastructure.
 
-## 6. Ranh giới module: ai công bố, ai được xem dữ liệu?
+## 6. Module Boundaries: Who Publishes, Who Sees the Data?
 
-Trong Spring Modulith, mỗi application module sở hữu dữ liệu và hành vi của mình. Theo quy ước **closed module**, public types đặt ở base package là API mặc định; package con thường là nội bộ nếu không được xuất qua **named interface**.
+In Spring Modulith, each application module owns its data and behavior. Under the **closed module** convention, public types in the base package form the default API; subpackages are internal unless exported via a **named interface**.
 
-Ví dụ:
+Example:
 
 ```text
 com.acme.shop
@@ -170,12 +170,12 @@ com.acme.shop
 ├── orders
 │   ├── events
 │   │   ├── package-info.java
-│   │   └── OrderConfirmed.java       # Domain event public cho module khác
+│   │   └── OrderConfirmed.java       # Public domain event for other modules
 │   ├── internal
 │   │   ├── OrderService.java
 │   │   └── OrderRepository.java
 │   └── integration
-│       ├── OrderConfirmedV1.java    # Contract chuyển ra bên ngoài
+│       ├── OrderConfirmedV1.java    # Contract published externally
 │       └── OrderEventRelay.java     # Adapter/bridge
 ├── billing
 │   ├── package-info.java
@@ -186,7 +186,7 @@ com.acme.shop
         └── ConfirmationListener.java
 ```
 
-Đánh dấu package domain event được phép truy cập:
+Marking the domain event package as accessible:
 
 ```java
 // orders/events/package-info.java
@@ -194,7 +194,7 @@ com.acme.shop
 package com.acme.shop.orders.events;
 ```
 
-Giới hạn Billing chỉ phụ thuộc hợp đồng `orders::events`:
+Restricting Billing to depend only on the `orders::events` contract:
 
 ```java
 // billing/package-info.java
@@ -204,24 +204,24 @@ Giới hạn Billing chỉ phụ thuộc hợp đồng `orders::events`:
 package com.acme.shop.billing;
 ```
 
-Billing được import `OrderConfirmed` từ API công khai. Nó **không được** import `orders.internal.OrderRepository` chỉ vì repository là `public` trong Java.
+Billing is allowed to import `OrderConfirmed` from the public API. It **must not** import `orders.internal.OrderRepository` merely because the repository happens to be `public` in Java.
 
-Integration adapter thuộc Orders có thể biết cả domain event và contract bên ngoài vì cùng module sở hữu nghiệp vụ. Nếu triển khai adapter ở module tích hợp riêng, cần công bố API liên module và quản lý phụ thuộc một cách tương ứng.
+An integration adapter inside Orders may access both the domain event and the external contract since it belongs to the owning module. If you implement the adapter in a separate integration module, expose the inter-module API and manage dependencies accordingly.
 
-### 6.1. Đừng rò rỉ mô hình nội bộ qua integration event
+### 6.1. Do Not Leak Internal Models via Integration Events
 
-Một hợp đồng không nên chứa:
+A contract should never contain:
 
 ```java
-// Không phù hợp: exposing persistence model ra ngoài.
+// Inappropriate: exposing persistence model externally.
 public record OrderConfirmedExternal(OrderJpaEntity order) {}
 ```
 
-Consumer bên ngoài không nên phải hiểu quan hệ JPA, lazy-loading, tên trường DB hoặc giá trị chỉ dùng trong Orders. Hãy công bố **business identifier** và dữ liệu consumer cần, đi kèm ngữ nghĩa, đơn vị và version rõ ràng.
+External consumers should never have to understand JPA relationships, lazy-loading, DB column names, or internal Orders values. Expose **business identifiers** and data consumers need, paired with clear semantics, units, and versions.
 
-## 7. Phát domain event trong transaction nguồn
+## 7. Publishing Domain Events Inside the Source Transaction
 
-Ví dụ trong module Orders:
+Example in the Orders module:
 
 ```java
 package com.acme.shop.orders.internal;
@@ -255,7 +255,7 @@ public class OrderService {
     public void confirm(UUID orderId) {
         Order order = orders.findById(orderId).orElseThrow();
 
-        // Chỉ true khi thực sự có chuyển trạng thái hợp lệ.
+        // True only when a valid state transition actually occurs.
         if (!order.confirmIfAllowed()) {
             return;
         }
@@ -271,13 +271,13 @@ public class OrderService {
 }
 ```
 
-Giả sử `Order` là entity được quản lý trong transaction. `confirmIfAllowed()` phải kiểm tra bất biến nghiệp vụ và xử lý trạng thái đã xác nhận; nếu yêu cầu bị lặp hoặc trạng thái không đổi, **không nên phát event mới**. Cần tính đến optimistic locking/concurrency để hai request không cùng tạo hai event cho một chuyển trạng thái.
+Assume `Order` is an entity managed within the transaction. `confirmIfAllowed()` must enforce business invariants and handle already-confirmed states; if a request is repeated or state does not change, **do not publish a new event**. Account for optimistic locking/concurrency so two concurrent requests cannot produce two events for a single transition.
 
-Event được **publish trong transaction**, nhưng dữ liệu nguồn lúc đó chưa chắc đã commit. Vì vậy consumer có side effect độc lập — đặc biệt là adapter gửi broker — cần lựa chọn cơ chế **chỉ xử lý sau commit**.
+The event is **published inside the transaction**, while source data is not yet committed. Therefore, consumers with independent side effects—especially broker-sending adapters—must choose a mechanism that **processes only after commit**.
 
-## 8. Listener nội bộ và adapter tích hợp có trách nhiệm khác nhau
+## 8. Internal Listeners and Integration Adapters Have Different Responsibilities
 
-Billing xử lý event để tạo dữ liệu của Billing:
+Billing processes the event to create Billing's own data:
 
 ```java
 package com.acme.shop.billing.internal;
@@ -302,7 +302,7 @@ class OrderConfirmedListener {
 }
 ```
 
-Adapter tích hợp nhận **cùng domain event**, rồi chủ động ánh xạ sang hợp đồng bên ngoài:
+The integration adapter receives **the same domain event**, then deliberately maps it to the external contract:
 
 ```java
 package com.acme.shop.orders.integration;
@@ -330,7 +330,7 @@ class OrderEventRelay {
                 domainEvent.occurredAt()
         );
 
-        // Port do ứng dụng định nghĩa; adapter cụ thể gửi tới broker.
+        // Application-defined port; concrete adapter sends to the broker.
         externalEvents.publish(
                 "orders.order-confirmed.v1",
                 domainEvent.orderId().toString(),
@@ -340,7 +340,7 @@ class OrderEventRelay {
 }
 ```
 
-Interface ví dụ cho port gửi thông điệp:
+Example interface for the outbound message port:
 
 ```java
 package com.acme.shop.orders.integration;
@@ -348,141 +348,141 @@ package com.acme.shop.orders.integration;
 public interface ExternalEventPort {
 
     /**
-     * Chỉ trả về sau khi broker đã xác nhận nhận thông điệp,
-     * hoặc ném exception khi gửi thất bại.
+     * Returns only after the broker confirms receipt of the message,
+     * or throws an exception on send failure.
      */
     void publish(String destination, String messageKey, Object payload);
 }
 ```
 
-`ExternalEventPort` là **abstraction minh họa của ứng dụng**, không phải interface có sẵn trong Spring Modulith. Adapter Kafka/RabbitMQ cụ thể phải hiện thực nó và đảm bảo ý nghĩa acknowledgement được nêu trong contract; nếu method trả về trước khi broker xác nhận nhưng listener đã được đánh dấu hoàn tất, có thể xuất hiện khoảng trống gây mất thông điệp.
+`ExternalEventPort` is an **illustrative application abstraction**, not a built-in Spring Modulith interface. A concrete Kafka/RabbitMQ adapter must implement it and uphold the acknowledgement semantics stated in the contract; if the method returns before broker confirmation and the listener is marked complete, a message-loss window can appear.
 
-`@ApplicationModuleListener` của Spring Modulith kết hợp **transactional event listener sau commit**, xử lý **bất đồng bộ** và **transaction mới**. Cần bật/cấu hình async execution phù hợp, chẳng hạn `@EnableAsync` với executor giới hạn tài nguyên.
+Spring Modulith's `@ApplicationModuleListener` combines a **post-commit transactional event listener**, **asynchronous execution**, and a **new transaction**. Enable/configure appropriate async execution, such as `@EnableAsync` with a bounded executor.
 
-Đoạn mã trên minh họa đường đi, **chưa tự tạo broker adapter, message serializer, registry persistence hoặc recovery job**. Trong ứng dụng triển khai thật, cần cấu hình chúng riêng và kiểm thử failure paths.
+The code above illustrates the path; it **does not automatically provide the broker adapter, message serializer, registry persistence, or recovery job**. In a real application, configure these explicitly and test failure paths.
 
-## 9. Vì sao cần tách mapping domain → integration?
+## 9. Why Separate Domain → Integration Mapping?
 
-Nếu gửi nguyên `OrderConfirmed` ra ngoài, một thay đổi nhỏ trong domain model có thể thành thay đổi hợp đồng của mọi hệ thống tiêu thụ. Một lớp mapping cho phép mỗi bên tiến hóa có kiểm soát.
+If you send raw `OrderConfirmed` externally, a small change in the domain model becomes a breaking contract change for every consuming system. A mapping layer lets each side evolve under control.
 
-Ví dụ Orders sau này đổi cấu trúc nội bộ:
+For instance, Orders later changes its internal structure:
 
 ```text
-Domain event phiên bản mới:
+New domain event version:
 OrderConfirmed(eventId, orderId, pricingSnapshot, confirmedAt)
 
-Integration contract vẫn giữ:
+Integration contract stays unchanged:
 OrderConfirmedV1(eventId, orderId, confirmedAmount, currency, occurredAt)
 ```
 
-Adapter lấy các giá trị ổn định từ `pricingSnapshot` và tạo integration payload tương thích. Consumer bên ngoài không cần triển khai cùng thời điểm với Orders.
+The adapter extracts stable values from `pricingSnapshot` and produces a compatible integration payload. External consumers do not have to deploy simultaneously with Orders.
 
-| Quyết định thiết kế | Lợi ích | Đánh đổi |
+| Design decision | Benefit | Trade-off |
 |---|---|---|
-| Dùng trực tiếp một event type nội bộ và bên ngoài | Ít code mapping; phù hợp hợp đồng nhỏ, ổn định | Domain bị ràng buộc với consumer bên ngoài |
-| Tách domain event và integration event | Quản trị version, bảo mật, payload và tần suất thay đổi riêng | Tốn công mapping, test và tài liệu |
-| Gộp nhiều domain events thành một integration event | Giảm nhiễu, tạo ngữ nghĩa phù hợp bên ngoài | Cần theo dõi trạng thái và thời điểm tổng hợp |
-| Tách một domain event thành nhiều integration events | Phục vụ nhu cầu consumer khác nhau | Tăng số hợp đồng và vòng đời quản trị |
+| Reuse one event type internally and externally | Less mapping code; fits small, stable contracts | Domain becomes coupled to external consumers |
+| Separate domain event and integration event | Independent governance of versions, security, payloads, and change cadence | Extra mapping, test, and documentation effort |
+| Combine multiple domain events into one integration event | Reduces noise; provides externally meaningful semantics | Requires tracking state and aggregation timing |
+| Split one domain event into multiple integration events | Serves diverse consumer needs | Increases number of contracts and lifecycle management |
 
-Với hệ thống có nhiều consumer độc lập hoặc dữ liệu nhạy cảm, tách mapping thường hữu ích. Với ứng dụng nhỏ và hợp đồng có thể kiểm soát hoàn toàn, việc dùng chung một record cũng có thể là lựa chọn hợp lệ.
+For systems with multiple independent consumers or sensitive data, separating mapping is usually worthwhile. For small applications with fully controlled contracts, sharing a single record can still be a valid choice.
 
-### 9.1. Integration event không phải bản chụp toàn bộ database
+### 9.1. An Integration Event Is Not a Full Database Snapshot
 
-Một event `OrderConfirmedV1` không nên chứa tất cả thông tin khách hàng, địa chỉ, token thanh toán hoặc thực thể JPA chỉ vì “sau này có thể cần”. Hãy cung cấp **tối thiểu dữ liệu có ngữ nghĩa ổn định**; dữ liệu nhạy cảm cần có cơ sở chia sẻ và chính sách bảo vệ.
+An `OrderConfirmedV1` event should not include every customer detail, address, payment token, or JPA entity "just in case it's needed later." Provide **the minimum data with stable semantics**; sensitive data requires explicit sharing justification and protection policies.
 
-Nếu Fulfillment cần địa chỉ giao hàng, cân nhắc hợp đồng tích hợp chuyên biệt cho Fulfillment hoặc cơ chế truy cập được phân quyền. Tránh biến event thành kênh phát tán dữ liệu cá nhân đến mọi consumer cùng topic.
+If Fulfillment needs the shipping address, consider a Fulfillment-specific integration contract or authorized access mechanism. Avoid turning events into a broadcast channel exposing personal data to every consumer on the topic.
 
-## 10. Transaction và bài toán dual write
+## 10. Transactions and the Dual-Write Problem
 
-Xét cách triển khai không an toàn:
+Consider an unsafe implementation:
 
 ```java
 @Transactional
 public void confirm(UUID orderId) {
-    orders.confirm(orderId);                  // Ghi database
-    kafkaPublisher.send(orderConfirmedV1);    // Gửi broker ngay
+    orders.confirm(orderId);                  // Write to database
+    kafkaPublisher.send(orderConfirmedV1);    // Send to broker immediately
 }
 ```
 
-Nếu broker nhận event thành công nhưng database rollback, hệ thống ngoài nhận `OrderConfirmedV1` cho một đơn thực tế **chưa confirmed**. Ngược lại, database có thể commit còn việc gửi broker thất bại, khiến Fulfillment không nhận được thông tin.
+If the broker accepts the event while the database rolls back, external systems receive `OrderConfirmedV1` for an order that was **never confirmed**. Conversely, the database might commit while sending to the broker fails, leaving Fulfillment unaware.
 
-Đây là **dual-write problem**: hai hệ thống (database và broker) không tham gia một giao dịch nguyên tử thông thường.
+This is the **dual-write problem**: two systems (database and broker) do not participate in a single ordinary atomic transaction.
 
-### 10.1. Gửi sau commit giải quyết điều gì?
+### 10.1. What Does Post-Commit Sending Solve?
 
-Một listener sau commit không gửi event cho transaction đã rollback. Tuy nhiên, **chỉ gửi sau commit trong bộ nhớ chưa đủ độ bền**: ứng dụng có thể dừng sau khi commit database nhưng trước khi listener kịp gửi.
+A post-commit listener will not send events for rolled-back transactions. However, **in-memory post-commit sending alone is not durable enough**: the application can stop after committing to the database but before the listener finishes sending.
 
 ```mermaid
 sequenceDiagram
     participant O as Orders
     participant DB as Database
-    participant A as Adapter sau commit
+    participant A as Post-commit adapter
     participant K as Broker
-    O->>DB: Ghi Order (transaction A)
-    DB-->>O: Commit thành công
-    Note over O,A: Ứng dụng có thể dừng tại đây
-    O-->>A: Gọi listener sau commit
-    A->>K: Gửi OrderConfirmedV1
+    O->>DB: Write Order (transaction A)
+    DB-->>O: Commit succeeded
+    Note over O,A: Application may crash here
+    O-->>A: Invoke post-commit listener
+    A->>K: Send OrderConfirmedV1
     K-->>A: Ack
 ```
 
-Để đảm bảo công việc hậu commit **có thể được khôi phục**, cần thêm một trạng thái publication/outbox bền vững ghi cùng transaction nguồn.
+To ensure post-commit work **can be recovered**, add durable publication/outbox state persisted inside the source transaction.
 
-### 10.2. Event Publication Registry và transactional outbox
+### 10.2. Event Publication Registry and Transactional Outbox
 
-Spring Modulith cung cấp **Event Publication Registry** để theo dõi publication dành cho transactional event listener khi đã cấu hình cơ chế lưu trữ tương ứng. Với một **persistent event publication store** và transaction đúng, những publication chưa hoàn tất có thể được phát hiện, xử lý lại theo chính sách.
+Spring Modulith provides the **Event Publication Registry** to track publications for transactional event listeners when a corresponding storage mechanism is configured. With a **persistent event publication store** and proper transactions, incomplete publications can be detected and reprocessed per policy.
 
 ```mermaid
 flowchart TD
-    P["Orders đổi trạng thái và publish"] --> R["Ghi publication bền vững\ncùng transaction nguồn"]
-    R --> C{"Commit nguồn thành công?"}
-    C -->|Không| X["Rollback trạng thái và publication"]
-    C -->|Có| A["Listener/adapter xử lý sau commit"]
-    A --> B{"Broker đã xác nhận nhận?"}
-    B -->|Có| D["Đánh dấu publication hoàn tất"]
-    B -->|Không| U["Publication chưa hoàn tất"]
+    P["Orders updates state and publishes"] --> R["Persist durable publication\nin source transaction"]
+    R --> C{"Source commit succeeded?"}
+    C -->|No| X["Roll back state and publication"]
+    C -->|Yes| A["Listener/adapter processes after commit"]
+    A --> B{"Broker confirmed receipt?"}
+    B -->|Yes| D["Mark publication completed"]
+    B -->|No| U["Publication incomplete"]
     U --> Q["Recovery / resubmit"]
     Q --> A
 ```
 
-Cách tiếp cận này gần với **transactional outbox**: ghi nhận ý định gửi thông điệp bền vững cùng việc thay đổi dữ liệu nguồn, rồi gửi ra ngoài sau đó.
+This approach resembles the **transactional outbox**: durably recording the intent to send a message alongside the source data change, then sending externally afterward.
 
-Phân biệt:
+Distinguish:
 
-- **Publication registry** là cơ chế cụ thể Spring Modulith dùng để quản lý publication cho các listener phù hợp.
-- **Transactional outbox** là mẫu thiết kế tổng quát; một outbox triển khai độc lập có thể lưu một bản ghi tích hợp đã serialize và một worker/CDC sẽ chuyển tới broker.
-- Tùy phiên bản, cấu hình externalization, serializer và loại publication store, cách Spring Modulith hiện thực đường đi có thể khác. Cần kiểm thử việc ghi cùng transaction, cách đánh dấu completion và khả năng resubmit trong stack đang dùng.
+- **Publication registry** is Spring Modulith's specific mechanism for managing publications for eligible listeners.
+- **Transactional outbox** is a general design pattern; a standalone outbox may store a serialized integration record that a worker/CDC relays to a broker.
+- Depending on Spring Modulith version, externalization config, serializer, and publication store type, the internal pipeline differs. Test co-transactional persistence, completion marking, and resubmission in your actual stack.
 
-**Không khẳng định “exactly once” chỉ vì có registry hoặc broker.** Nếu broker đã nhận nhưng ứng dụng crash trước khi publication được đánh dấu hoàn tất, lần retry có thể gửi **lại cùng integration event**.
+**Do not claim "exactly once" solely because a registry or broker exists.** If the broker received the message but the app crashed before marking the publication complete, retries can send **the same integration event again**.
 
-### 10.3. Bảng các điểm lỗi
+### 10.3. Failure-Point Matrix
 
-| Điểm lỗi | Tình huống | Cách xử lý kỳ vọng |
+| Failure point | Scenario | Expected handling |
 |---|---|---|
-| Trước commit DB | Orders rollback | Không gửi event ngoài; publication nguồn cũng rollback nếu ghi cùng transaction |
-| Sau commit, trước khi gửi | Process crash | Publication bền vững còn chờ; recovery xử lý lại |
-| Broker từ chối hoặc timeout | Không chắc đã nhận | Publication chưa hoàn tất và retry an toàn |
-| Broker đã nhận, chưa kịp đánh dấu hoàn tất | Process crash | Có thể gửi lại; consumer phải idempotent |
-| Listener xử lý rồi commit nhưng mất ack | Broker/consumer redelivery | Consumer dedup hoặc business idempotency |
-| Schema event cũ không deserialize được | Triển khai code mới | Kiểm thử tương thích, migration hoặc chiến lược xử lý backlog |
+| Before DB commit | Orders rolls back | No external event sent; source publication also rolls back if co-transactional |
+| After commit, before send | Process crashes | Durable publication remains pending; recovery reprocesses |
+| Broker rejects or times out | Receipt uncertain | Publication remains incomplete and retries safely |
+| Broker received, not yet marked complete | Process crashes | May resend; consumer must be idempotent |
+| Listener processed and committed, ack lost | Broker/consumer redelivery | Consumer deduplication or business idempotency |
+| Old event schema fails deserialization | New code deployed | Compatibility tests, migrations, or backlog handling strategy |
 
-Độ tin cậy của **internal Billing listener** và **externalization adapter** cần được đánh giá riêng; mỗi consumer có thể thành công hoặc thất bại độc lập.
+Reliability of the **internal Billing listener** and the **externalization adapter** must be evaluated separately; each consumer can succeed or fail independently.
 
-## 11. Dùng khả năng event externalization của Spring Modulith
+## 11. Using Spring Modulith's Event Externalization Capabilities
 
-Ngoài việc tự viết adapter, Spring Modulith có **cơ chế event externalization** để chọn những application events cần đưa tới các hệ thống thông điệp hỗ trợ. Hướng tích hợp cụ thể (như Kafka, AMQP/RabbitMQ hoặc công nghệ được phiên bản đang dùng hỗ trợ) cần module dependency và cấu hình routing/serialization tương ứng.
+Beyond writing a custom adapter, Spring Modulith offers **event externalization** to select application events destined for supported messaging systems. Specific integrations (such as Kafka, AMQP/RabbitMQ, or others supported by your version) require the corresponding module dependencies and routing/serialization configuration.
 
-Ở mức kiến trúc, quy trình gồm:
+Architecturally, the flow involves:
 
-1. Publisher phát một application event trong transaction nguồn.
-2. Cấu hình externalization **chọn những loại event được phép công bố ra ngoài**.
-3. Hệ thống xác định destination/routing key và chuyển event thành dạng thông điệp phù hợp.
-4. Sau commit, infrastructure gửi qua message broker.
-5. Nếu có publication registry/persistent store phù hợp, publication chưa hoàn tất được theo dõi và có thể resubmit.
+1. The publisher emits an application event in the source transaction.
+2. Externalization configuration **selects which event types are eligible for external emission**.
+3. The system determines destination/routing key and converts the event into an appropriate message form.
+4. After commit, infrastructure sends it via the message broker.
+5. With an appropriate publication registry/persistent store, incomplete publications are tracked and can be resubmitted.
 
-**Không externalize mọi domain event theo mặc định.** Một số sự kiện chứa thông tin nội bộ hoặc chỉ có ý nghĩa đối với một module. Dùng allowlist chọn event, áp dụng mapping hoặc projection sang hợp đồng tích hợp và định nghĩa rõ destination, schema, bảo mật.
+**Do not externalize every domain event by default.** Some events contain internal details or matter only to one module. Use an allowlist to select events, map or project to an integration contract, and explicitly define destinations, schemas, and security.
 
-Chẳng hạn, quyết định thiết kế có thể là:
+For instance, a design specification might look like:
 
 ```text
 Internal event:   com.acme.shop.orders.events.OrderConfirmed
@@ -490,29 +490,29 @@ External event:   orders.order-confirmed.v1
 Destination:      orders.confirmed.v1
 Message key:      orderId
 Payload:          OrderConfirmedV1
-Consumer:         Fulfillment (hệ thống ngoài)
+Consumer:         Fulfillment (external system)
 Reliability:      persistent publication store + recovery + consumer idempotency
 ```
 
-Đây là **mẫu tài liệu cấu hình**, không phải một file YAML mà Spring Modulith tự đọc. API cấu hình, auto-configuration và cách mapping cụ thể cần kiểm tra theo phiên bản framework và integration adapter thực tế; tránh sao chép cú pháp từ một phiên bản khác mà chưa xác nhận.
+This is a **design documentation template**, not a YAML file read automatically by Spring Modulith. Configuration APIs, auto-configuration, and exact mapping mechanisms must be verified against your actual framework version and integration adapter; avoid copying syntax from another version unverified.
 
-### 11.1. Chọn giữa externalization tích hợp và adapter riêng
+### 11.1. Choosing Between Built-In Externalization and a Custom Adapter
 
-| Phương án | Khi phù hợp | Cần kiểm tra |
+| Option | When it fits | What to verify |
 |---|---|---|
-| Spring Modulith event externalization | Chọn event và định tuyến tới broker theo hạ tầng framework hỗ trợ | Version module, routing, serializer, registry, ack, recovery |
-| Listener `@ApplicationModuleListener` + adapter | Cần logic chuyển đổi riêng, enrich, routing hoặc kiểm soát đặc biệt | Transaction, ack, lỗi, retry, ID ổn định |
-| Outbox riêng + worker/CDC | Có yêu cầu tích hợp phức tạp, hạ tầng hoặc chính sách delivery riêng | Atomic write, polling/CDC, relay, dedup, vận hành |
+| Spring Modulith event externalization | Selecting and routing events to a framework-supported broker | Module version, routing, serializer, registry, ack, recovery |
+| `@ApplicationModuleListener` + adapter | Custom transformation logic, enrichment, routing, or specialized control needed | Transactions, ack, errors, retries, stable IDs |
+| Dedicated outbox + worker/CDC | Complex integration requirements, custom infra, or specialized delivery policies | Atomic write, polling/CDC, relay, dedup, operations |
 
-Các lựa chọn có thể đạt mục tiêu tương tự nhưng **không được xem là tương đương về bảo đảm** nếu chưa kiểm thử crash, ack và retry thật.
+These options can achieve similar outcomes, yet **must not be treated as equivalent in guarantees** without actually testing crashes, acks, and retries.
 
-## 12. Thiết kế integration event cho consumer triển khai độc lập
+## 12. Designing Integration Events for Independently Deployed Consumers
 
-Một consumer ngoài ứng dụng có thể đang chạy phiên bản cũ khi producer triển khai phiên bản mới. Vì vậy integration event cần quy tắc **compatibility** rõ.
+An external consumer may still be running an older version when the producer deploys a new one. Integration events therefore require clear **compatibility** rules.
 
-### 12.1. Đặt tên và version
+### 12.1. Naming and Versioning
 
-Ví dụ:
+Example:
 
 ```text
 Event type:       orders.order-confirmed
@@ -524,25 +524,25 @@ Time:             UTC / ISO-8601
 Currency:         ISO 4217
 ```
 
-Không có quy định bắt buộc version phải nằm trong tên topic. Có thể version trong schema/headers hoặc event type. Chọn một quy ước thống nhất theo công nghệ và chính sách vận hành.
+There is no mandatory rule that the version must appear in the topic name. You can version in schema/headers or event types. Pick one consistent convention aligned with your tech stack and operational policies.
 
-### 12.2. Thay đổi tương thích và thay đổi phá vỡ hợp đồng
+### 12.2. Compatible vs. Breaking Contract Changes
 
-| Thay đổi | Nguy cơ | Cách kiểm soát |
+| Change | Risk | Control |
 |---|---|---|
-| Thêm field tùy chọn | Consumer/serializer cũ có thể không chấp nhận field mới | Test backward/forward compatibility theo format |
-| Xóa/đổi tên field | Consumer cũ mất dữ liệu bắt buộc | Version/migration hoặc giai đoạn chuyển tiếp |
-| Đổi đơn vị tiền | Consumer tính sai dù parse thành công | Ghi units rõ, coi thay đổi semantics là breaking |
-| Đổi ý nghĩa “confirmed” | Consumer hiểu sai trigger | Tạo event mới hoặc lộ trình chuyển đổi |
-| Đổi định dạng timestamp | Parsing/độ chính xác khác | Schema rõ và test dữ liệu lịch sử |
-| Đổi partition/message key | Thứ tự theo order thay đổi | Kiểm thử ordering và phân vùng |
-| Thay đổi cách phát lại | Consumer có thể thấy thông điệp trùng | Duy trì eventId và idempotency |
+| Adding an optional field | Older consumers/serializers might reject new fields | Test backward/forward compatibility for the format |
+| Removing/renaming a field | Older consumers lose required data | Versioning/migration or transition period |
+| Changing currency unit | Consumers miscalculate despite valid parsing | Document units explicitly; treat semantic changes as breaking |
+| Changing meaning of "confirmed" | Consumers misinterpret the trigger | Introduce a new event or transition roadmap |
+| Changing timestamp format | Parsing/precision discrepancies | Explicit schema and historical data tests |
+| Changing partition/message key | Per-order ordering changes | Test ordering and partitioning |
+| Changing replay behavior | Consumers may see duplicate messages | Preserve `eventId` and idempotency |
 
-**Event version khác aggregate version.** `schemaVersion` quản lý hợp đồng serialization; `aggregateVersion` biểu diễn thứ tự biến đổi của một aggregate nếu nghiệp vụ cần. Không được dùng `schemaVersion` để suy ra thứ tự xử lý đơn hàng.
+**Event version is different from aggregate version.** `schemaVersion` governs the serialization contract; `aggregateVersion` represents the mutation sequence of an aggregate when needed by business logic. Never use `schemaVersion` to infer order-processing sequence.
 
-### 12.3. Schema theo ví dụ JSON
+### 12.3. Example JSON Schema Payload
 
-Thông điệp gửi broker có thể được serialize như sau:
+A message sent to the broker might serialize as:
 
 ```json
 {
@@ -556,31 +556,31 @@ Thông điệp gửi broker có thể được serialize như sau:
 }
 ```
 
-Đây là **ví dụ payload**, không phải schema chuẩn do Spring Modulith bắt buộc. Trong ví dụ, adapter chuyển `BigDecimal` nội bộ sang chuỗi bằng `toPlainString()` để giữ biểu diễn decimal đã thống nhất; consumer cần quy định cách parse, đơn vị và quy tắc làm tròn. Không suy ra đặc tính chính xác chỉ từ JSON minh họa; phải có schema và test thực tế.
+This is an **illustrative payload**, not a mandatory standard imposed by Spring Modulith. In this example, the adapter converts internal `BigDecimal` to a string using `toPlainString()` to keep a consistent decimal representation; consumers must specify parsing, units, and rounding rules. Do not infer exact specification guarantees solely from sample JSON; maintain real schemas and tests.
 
-## 13. Identity, correlation và idempotency qua ranh giới
+## 13. Identity, Correlation, and Idempotency Across Boundaries
 
-| Giá trị | Vai trò | Quy tắc gợi ý |
+| Value | Role | Suggested rule |
 |---|---|---|
-| `eventId` | Nhận diện một event instance | Giữ ổn định khi gửi lại cùng event |
-| `orderId` | Business key | Dùng làm message key khi cần giữ thứ tự theo order |
-| `correlationId` | Nối các bước cùng workflow | Không thay thế xác thực/quyền truy cập |
-| `causationId` | Chỉ event/command trực tiếp gây ra sự kiện này | Cần khi chuỗi event dài |
-| `traceId` | Theo dõi telemetry | Không dùng làm business idempotency key |
-| `schemaVersion` | Diễn giải contract | Không dùng thay thứ tự aggregate |
+| `eventId` | Identifies one event instance | Keep stable when resending the same event |
+| `orderId` | Business key | Use as message key when per-order ordering is needed |
+| `correlationId` | Links steps in the same workflow | Never replaces authentication/authorization |
+| `causationId` | Points to the direct event/command that caused this event | Useful in long event chains |
+| `traceId` | Telemetry tracing | Do not use as a business idempotency key |
+| `schemaVersion` | Contract interpretation | Never use in place of aggregate sequence |
 
-Producer **có thể** duy trì cùng `eventId` từ domain event đến integration event nếu hai contract mô tả cùng một lần phát sinh. Nếu một domain event được chuyển thành nhiều integration events có ý nghĩa khác nhau, cần quy tắc identity rõ ràng; mỗi thông điệp logic có thể cần ID riêng, và giữ `causationId` để liên kết tới domain event gốc.
+The producer **may** preserve the same `eventId` from domain event to integration event when both contracts describe the exact same occurrence. If one domain event splits into multiple integration events with distinct meanings, establish clear identity rules: each logical message may need its own ID while carrying `causationId` linking back to the originating domain event.
 
-### 13.1. Consumer cần xử lý trùng
+### 13.1. Consumers Must Handle Duplicates
 
-Ví dụ Fulfillment nhận hai lần `OrderConfirmedV1(eventId = E-42, orderId = O-9)` do retry. Tùy nghiệp vụ:
+Suppose Fulfillment receives `OrderConfirmedV1(eventId = E-42, orderId = O-9)` twice due to retries. Depending on business needs:
 
-- Dùng bảng `processed_events(consumer_id, event_id)` có unique constraint.
-- Đặt unique constraint cho tác vụ nghiệp vụ, ví dụ một lệnh giữ hàng cho mỗi `orderId` và loại nghiệp vụ phù hợp.
-- Ghi “đã xử lý event” và side effect DB trong **cùng transaction** nếu có thể.
-- Với tác vụ gửi sang dịch vụ khác, dùng idempotency key và chính sách bù trừ/đối soát.
+- Use a `processed_events(consumer_id, event_id)` table with a unique constraint.
+- Add a unique constraint on the business action, such as one stock reservation per `orderId` and action type.
+- Record "event processed" and DB side effects in the **same transaction** whenever possible.
+- For downstream calls to other services, use idempotency keys and compensation/reconciliation policies.
 
-Một cách chống trùng ở consumer (mã giả):
+One consumer deduplication approach (pseudocode):
 
 ```text
 transaction:
@@ -592,67 +592,67 @@ commit
 acknowledge message only after commit
 ```
 
-**Cần xử lý race condition:** Hai consumer chạy song song có thể cùng thấy event chưa được xử lý. Ràng buộc unique, locking hoặc thao tác insert có tính nguyên tử phải bảo vệ dữ liệu, không chỉ một câu `exists(...)` trước khi ghi.
+**Guard against race conditions:** two concurrent consumers may both observe an event as unprocessed. Unique constraints, locking, or atomic inserts must protect data—not a standalone `exists(...)` check before writing.
 
-Không hứa “exactly once end-to-end” chỉ dựa vào cơ chế một broker; các tác dụng phụ DB và API ngoài vẫn cần bảo đảm riêng.
+Never promise "end-to-end exactly once" relying solely on a broker mechanism; DB side effects and external APIs still need their own protections.
 
-## 14. Thứ tự và nhất quán giữa các sự kiện
+## 14. Ordering and Consistency Across Events
 
-Nếu Orders phát `OrderConfirmed` và sau đó `OrderCancelled`, hệ thống ngoài có thể cần nhận biết **thứ tự theo cùng order**. Khi xử lý bất đồng bộ hoặc nhiều partition:
+If Orders emits `OrderConfirmed` and later `OrderCancelled`, an external system may need to know **the order of events for the same order**. Under async processing or multiple partitions:
 
-- Hai event có thể được gửi/nhận theo thứ tự khác nhau do retry hoặc concurrency.
-- Không thể suy ra thứ tự tuyệt đối chỉ từ `occurredAt` nếu có nhiều nguồn clock.
-- `orderId` làm message key có thể giúp giữ locality/ordering theo partition khi broker hỗ trợ, nhưng không tự giải quyết mọi trường hợp retry hay multi-producer.
-- `aggregateVersion` hoặc sequence nghiệp vụ tăng đều theo aggregate có thể giúp consumer phát hiện event đến trễ hoặc thiếu, nếu được tạo đúng từ domain.
+- Two events may be sent/received out of order due to retries or concurrency.
+- Absolute order cannot be inferred from `occurredAt` alone across multiple clock sources.
+- Using `orderId` as message key helps preserve partition locality/ordering when supported by the broker, yet does not solve every retry or multi-producer case.
+- A monotonically increasing `aggregateVersion` or per-aggregate business sequence helps consumers detect late or missing events if generated faithfully by the domain.
 
-### 14.1. Ví dụ consumer không được cập nhật mù quáng
+### 14.1. Example: Consumers Must Not Update Blindly
 
-Giả sử Fulfillment đã xử lý `OrderCancelled(orderId=O-9, version=12)`. Nếu sau đó nhận lại `OrderConfirmed(orderId=O-9, version=11)`, không nên cập nhật trạng thái thành confirmed vì event này cũ hơn.
+Suppose Fulfillment already processed `OrderCancelled(orderId=O-9, version=12)`. If it later receives a redelivered `OrderConfirmed(orderId=O-9, version=11)`, it must not revert the status to confirmed because that event is stale.
 
-Consumer cần quy tắc:
+Consumers need explicit rules:
 
-1. Kiểm tra version/sequence nếu contract cung cấp.
-2. Bỏ qua event cũ hơn trạng thái đã áp dụng.
-3. Xác định cách xử lý **gap** (nhận version 13 khi chưa thấy 12).
-4. Cân nhắc sự kiện bù trừ hoặc đồng bộ trạng thái khi thiếu event.
+1. Check version/sequence if provided by the contract.
+2. Ignore events older than already-applied state.
+3. Define how to handle **gaps** (receiving version 13 before seeing 12).
+4. Consider compensating events or state resynchronization when events are missing.
 
-Những yêu cầu trên thuộc **ngữ nghĩa luồng tích hợp**; chỉ thêm annotation event listener không tự giải quyết.
+These requirements belong to **integration flow semantics**; merely adding an event listener annotation does not solve them.
 
-## 15. Độ tin cậy và quan sát ở hai phía
+## 15. Reliability and Observability on Both Sides
 
-Với giao tiếp giữa module và dịch vụ ngoài, hãy phân biệt các chỉ số ở từng đoạn:
+For communication between modules and external services, distinguish metrics at each hop:
 
 ```mermaid
 flowchart LR
-    O["Orders\ncommit nguồn"] --> R["Registry / outbox\npublication pending"]
+    O["Orders\nsource commit"] --> R["Registry / outbox\npending publication"]
     R --> A["Externalization\nadapter"]
     A --> K["Broker\nack"]
     K --> F["Fulfillment\nprocess + commit"]
     F --> Q["Consumer ack"]
 ```
 
-| Điểm quan sát | Metric/log hữu ích | Ý nghĩa |
+| Observation point | Useful metric/log | Meaning |
 |---|---|---|
-| Orders | `eventType`, `eventId`, `orderId`, `occurredAt` | Xác định nguồn phát và business trigger |
-| Publication registry | Số publication chưa hoàn tất, tuổi lớn nhất, trạng thái lỗi | Nhận biết backlog nội bộ |
-| Adapter/externalization | Lần thử, độ trễ, broker ack/fail | Chẩn đoán đoạn gửi ra ngoài |
-| Broker | Lag, retry, partition, dead-letter theo hạ tầng | Phát hiện lỗi truyền tải |
-| Fulfillment consumer | `eventId` đã xử lý, trạng thái, latency, side effect | Xác minh kết quả nghiệp vụ bên nhận |
-| Toàn luồng | `correlationId`, trace context | Liên kết nguồn và đích qua nhiều bước |
+| Orders | `eventType`, `eventId`, `orderId`, `occurredAt` | Identifies source emission and business trigger |
+| Publication registry | Incomplete publication count, oldest age, error status | Reveals internal backlog |
+| Adapter/externalization | Attempt count, latency, broker ack/fail | Diagnoses outbound dispatch |
+| Broker | Lag, retries, partitions, dead-letter per infra | Detects transport issues |
+| Fulfillment consumer | Processed `eventId`, status, latency, side effect | Verifies receiver business outcome |
+| End-to-end | `correlationId`, trace context | Connects source and destination across hops |
 
-Không đặt `eventId`, `orderId` hoặc `correlationId` làm label có cardinality rất cao trên metrics; chúng thích hợp trong logs/traces. Metric labels nên ưu tiên `eventType`, consumer, outcome, destination và nhóm lỗi có số giá trị giới hạn.
+Do not use high-cardinality values like `eventId`, `orderId`, or `correlationId` as metric labels; they belong in logs/traces. Metric labels should favor bounded values such as `eventType`, consumer, outcome, destination, and error category.
 
-Khi event được gửi qua broker, tracing context có thể nằm trong message headers; lúc consumer xử lý async/restart, không mặc định MDC của HTTP request nguồn còn tồn tại. Các correlation ID cần cho nghiệp vụ nên là dữ liệu bền vững và được truyền nhất quán.
+When events cross a broker, tracing context may travel in message headers; when consumers run asynchronously or restart, do not assume the source HTTP request's MDC still exists. Correlation IDs required for business tracing should be durable data propagated consistently.
 
-**Phân biệt ack của broker và xử lý xong của consumer:** Broker xác nhận đã nhận thông điệp **không chứng minh** Fulfillment đã giữ hàng hoặc ghi trạng thái thành công. Nên có metric và đối soát ở cả phía producer lẫn consumer.
+**Distinguish broker ack from consumer completion:** broker receipt confirmation **does not prove** Fulfillment reserved inventory or saved state successfully. Maintain metrics and reconciliation on both producer and consumer sides.
 
-## 16. Kiểm thử hợp đồng và những điểm lỗi cần chứng minh
+## 16. Testing Contracts and Failure Modes That Must Be Proven
 
-Một ứng dụng có test đơn giản rằng publisher gọi `publishEvent(...)` vẫn chưa chứng minh integration event được gửi đúng hoặc có khả năng phục hồi.
+An application with a simple test asserting the publisher called `publishEvent(...)` still has not proven that integration events are delivered properly or recoverable.
 
-### 16.1. Kiểm thử domain event và module boundary
+### 16.1. Testing Domain Events and Module Boundaries
 
-Trong Spring Modulith, có thể dùng `@ApplicationModuleTest` và `PublishedEvents` để kiểm tra Orders phát domain event đúng:
+In Spring Modulith, you can use `@ApplicationModuleTest` and `PublishedEvents` to verify Orders emits the right domain event:
 
 ```java
 @ApplicationModuleTest
@@ -672,15 +672,15 @@ class OrderDomainEventTests {
     }
 
     private UUID createConfirmableOrder() {
-        // Cần fixture thực tế của Orders trong dự án.
+        // Requires real Orders fixture in the project.
         throw new UnsupportedOperationException("Provide test fixture");
     }
 }
 ```
 
-Đây là **khung minh họa**, cần thêm fixture và imports phù hợp với dự án. Test trường hợp đơn đã confirmed, trạng thái không hợp lệ và concurrency để tránh tạo event không mong muốn.
+This is an **illustrative skeleton**; add project-appropriate fixtures and imports. Test already-confirmed orders, invalid states, and concurrency to avoid emitting unintended events.
 
-Kiểm tra ranh giới module:
+Verifying module boundaries:
 
 ```java
 @Test
@@ -689,126 +689,126 @@ void modulesRespectTheirBoundaries() {
 }
 ```
 
-Điều này kiểm tra phụ thuộc code theo mô hình Spring Modulith, **không tự chứng minh** event đã được gửi tới broker.
+This verifies code dependencies against the Spring Modulith model; it **does not by itself prove** events reached the broker.
 
-### 16.2. Kiểm thử adapter/domain-to-integration mapping
+### 16.2. Testing the Adapter / Domain-to-Integration Mapping
 
-Với `OrderEventRelay`, kiểm tra rằng:
+For `OrderEventRelay`, verify that:
 
-1. Một `OrderConfirmed` hợp lệ tạo đúng `OrderConfirmedV1`.
-2. `eventId`, `orderId`, `currency` và `occurredAt` không bị đổi sai.
-3. Destination và message key đúng hợp đồng.
-4. Không đưa trường nhạy cảm hoặc entity nội bộ vào payload.
-5. Contract mới đọc được dữ liệu cũ theo chính sách compatibility.
+1. A valid `OrderConfirmed` produces the exact expected `OrderConfirmedV1`.
+2. `eventId`, `orderId`, `currency`, and `occurredAt` are not altered incorrectly.
+3. Destination and message key match the contract.
+4. No sensitive fields or internal entities leak into the payload.
+5. New contracts can read older data per compatibility policy.
 
-Ở mức unit test, có thể fake/mock `ExternalEventPort` để xác minh payload. Ở mức integration test, dùng hạ tầng broker hoặc test container thích hợp để kiểm tra routing, serialization và acknowledgement.
+At the unit-test level, fake/mock `ExternalEventPort` to verify payloads. At the integration-test level, use broker infrastructure or suitable test containers to verify routing, serialization, and acknowledgements.
 
-### 16.3. Kiểm thử commit, crash, retry và recovery
+### 16.3. Testing Commit, Crash, Retry, and Recovery
 
-| Tình huống | Bảo đảm cần xác minh |
+| Scenario | Guarantee to verify |
 |---|---|
-| Orders rollback | Không tạo side effect ngoài cho event chưa commit |
-| Commit Orders, listener chưa kịp chạy | Publication còn tồn nếu đã cấu hình persistent store |
-| Broker gửi thất bại | Publication không bị đánh dấu hoàn tất sai |
-| Broker nhận, app crash trước completion | Resubmit có thể gửi trùng nhưng consumer idempotent |
-| Listener/adapter retry cùng event | Dùng lại identity/contract, không tạo event logic mới |
-| Consumer nhận trùng | Side effect nghiệp vụ đúng một lần theo khóa bảo vệ |
-| Schema v1 còn tồn khi code v2 được deploy | Deserialization/migration hoạt động |
-| Event đến sai thứ tự | Consumer xử lý version/sequence theo thiết kế |
-| Broker ack nhưng consumer lỗi | Có cơ chế quan sát và retry phía consumer |
+| Orders rolls back | No external side effects produced for uncommitted events |
+| Orders commits, listener hasn't run yet | Publication persists when persistent store is configured |
+| Broker send fails | Publication is not mistakenly marked completed |
+| Broker receives, app crashes before completion | Resubmit may send duplicates, yet consumer is idempotent |
+| Listener/adapter retries same event | Reuses identity/contract without creating a new logical event |
+| Consumer receives duplicate | Business side effect occurs once via guarding key |
+| V1 schema still present when V2 code deploys | Deserialization/migration succeeds |
+| Events arrive out of order | Consumer handles version/sequence as designed |
+| Broker acks but consumer fails | Consumer-side observability and retries exist |
 
-Với `@ApplicationModuleListener`, cần integration test có **commit transaction thật**, tránh trường hợp test tự bọc transaction rồi rollback khiến listener `AFTER_COMMIT` không chạy. Với async, chờ điều kiện bằng API `Scenario` của Spring Modulith hoặc cơ chế polling có thời hạn, thay vì `Thread.sleep(...)` cố định.
+For `@ApplicationModuleListener`, write integration tests with a **real committed transaction**, avoiding wrapping the test in a transaction that rolls back and prevents `AFTER_COMMIT` listeners from firing. For async execution, wait on conditions using Spring Modulith's `Scenario` API or bounded polling instead of fixed `Thread.sleep(...)`.
 
-Với registry, dùng **persistence thực tế** và kiểm thử resubmit trên cùng dữ liệu còn tồn sau restart. Test chỉ mock một method `publish` không chứng minh recovery.
+For the registry, use **real persistence** and test resubmitting remaining records after a restart. Tests that merely mock a `publish` method do not prove recovery.
 
-## 17. Khi nào không cần tạo integration event?
+## 17. When Is an Integration Event Unnecessary?
 
-Không phải mọi domain event đều cần được gửi ra ngoài. Hãy cân nhắc:
+Not every domain event needs to go outside. Consider:
 
-| Trường hợp | Lựa chọn gợi ý |
+| Case | Suggested choice |
 |---|---|
-| Billing phản ứng bên trong cùng Spring Modulith | Internal application/domain event với listener phù hợp |
-| Notifications cũng là module trong cùng ứng dụng | Application event nội bộ có thể đủ |
-| Fulfillment chạy riêng và cần biết đơn xác nhận | Integration event qua hạ tầng phù hợp |
-| Hệ thống ngoài cần **truy vấn** trạng thái mới nhất theo yêu cầu | API query có thể thích hợp hơn sự kiện |
-| Thông tin chỉ là chi tiết triển khai của Orders | Giữ event nội bộ, không externalize |
-| Dịch vụ ngoài yêu cầu version/format ổn định | Dùng integration contract được quản trị |
-| Workflow yêu cầu transaction nguyên tử với thao tác khác tiến trình | Đánh giá lại quy trình, saga/orchestration hoặc thiết kế bù trừ; broker event không tự tạo transaction phân tán |
+| Billing reacts inside the same Spring Modulith app | Internal application/domain event with an appropriate listener |
+| Notifications is also a module in the same app | Internal application events may suffice |
+| Fulfillment runs separately and needs order confirmations | Integration event over appropriate infrastructure |
+| External system needs to **query** latest state on demand | A query API may fit better than events |
+| Information is strictly an Orders implementation detail | Keep the event internal; do not externalize |
+| External service requires stable version/format | Use a governed integration contract |
+| Workflow requires an atomic transaction with another process's operation | Re-evaluate workflow, saga/orchestration, or compensation design; broker events do not create distributed transactions |
 
-Sự lựa chọn phụ thuộc vào **owner, mức nhất quán cần thiết, tần suất thay đổi, security boundary và thời gian sống độc lập của consumer**.
+The choice depends on **owner, required consistency, change cadence, trust/security boundaries, and independent consumer lifecycles**.
 
-## 18. Các hiểu lầm phổ biến
+## 18. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 |---|---|
-| “Domain event là tên khác của Spring application event” | Domain event là khái niệm nghiệp vụ; application event là cơ chế Spring để phân phối event |
-| “Integration event phải là cùng object với domain event” | Có thể mapping hoặc dùng chung tùy hợp đồng và ranh giới |
-| “Cứ gọi `publishEvent` là Kafka nhận event” | Cần externalization/adapter, destination và transport thực |
-| “Gửi trong `@Transactional` sẽ rollback cả broker” | DB và broker thường không thuộc một transaction nguyên tử |
-| “Listener sau commit là không thể mất event” | Crash giữa commit và dispatch vẫn là rủi ro nếu không persist publication |
-| “Registry giúp exactly-once end-to-end” | Có thể retry và giao lại; consumer phải idempotent |
-| “Broker ack nghĩa là Fulfillment đã xử lý xong” | Broker ack chỉ chứng minh một giai đoạn truyền tải |
-| “Event có tên giống nhau là cùng ngữ nghĩa ở mọi hệ thống” | Mỗi bounded context có thể có thuật ngữ/định nghĩa riêng |
-| “Đổi field Java là đủ để đổi schema của hệ thống ngoài” | Cần quản lý format, compatibility, serializer và consumer |
-| “Consumer nhận event theo đúng thứ tự phát” | Async, partition, retry và concurrency có thể đảo thứ tự |
-| “Integration event nên mang toàn bộ OrderEntity” | Làm lộ implementation, dữ liệu nhạy cảm và gây coupling |
-| “Event Publication Registry là event sourcing store” | Registry theo dõi publication; event sourcing dùng chuỗi event làm nguồn trạng thái |
+| "Domain event is just another name for Spring application event" | Domain event is a business concept; application event is Spring's delivery mechanism |
+| "Integration event must be the same object as domain event" | You can map or share depending on contracts and boundaries |
+| "Calling `publishEvent` sends directly to Kafka" | Requires externalization/adapter, destination, and real transport |
+| "Sending inside `@Transactional` rolls back the broker too" | DB and broker do not typically share one atomic transaction |
+| "Post-commit listeners can never lose events" | Crashes between commit and dispatch remain a risk without persisted publications |
+| "The registry gives end-to-end exactly-once" | Retries and redeliveries can occur; consumers must be idempotent |
+| "Broker ack means Fulfillment finished processing" | Broker ack only confirms a transport stage |
+| "Events with the same name mean the same thing everywhere" | Each bounded context may have distinct terminology/definitions |
+| "Changing a Java field is enough to change external schemas" | Format, compatibility, serializers, and consumers must be managed |
+| "Consumers receive events in exact emission order" | Async execution, partitions, retries, and concurrency can reorder events |
+| "Integration events should carry the whole OrderEntity" | Exposes implementation, sensitive data, and creates tight coupling |
+| "Event Publication Registry is an event sourcing store" | The registry tracks publications; event sourcing uses event streams as the state store |
 
-## 19. Bài thực hành: tách domain event khỏi integration event
+## 19. Practice Exercise: Separating Domain Events from Integration Events
 
-**Bối cảnh:** ứng dụng Spring Boot/Spring Modulith có Orders, Billing và Notifications. Dịch vụ Fulfillment độc lập cần nhận sự kiện xác nhận đơn qua broker.
+**Context:** a Spring Boot/Spring Modulith application has Orders, Billing, and Notifications. An independent Fulfillment service must receive order confirmation events via a broker.
 
-**Nhiệm vụ thực hành:**
+**Practice tasks:**
 
-1. Xác định owner của `OrderConfirmed` và diễn đạt chính xác điều kiện nghiệp vụ để phát.
-2. Tạo immutable domain event `OrderConfirmed` trong API/named interface của Orders.
-3. Cho `OrderService` phát domain event chỉ khi chuyển trạng thái hợp lệ trong transaction.
-4. Viết `@ApplicationModuleListener` trong Billing để tạo invoice idempotent sau commit.
-5. Tạo integration contract `OrderConfirmedV1` độc lập với entity và repository của Orders.
-6. Viết adapter mapping `OrderConfirmed` sang `OrderConfirmedV1`, xác định destination và message key.
-7. Tích hợp broker bằng Spring Modulith externalization hoặc một port/adapter có contract xác nhận gửi thành công.
-8. Cấu hình persistent Event Publication Registry hoặc cơ chế outbox thích hợp, rồi xác định chính sách retry/recovery.
-9. Đặt unique constraint, processed-event table hoặc khóa idempotency cho Fulfillment.
-10. Viết test commit/rollback, mapping/schema, broker failure, crash, retry, message duplicate và ordering.
-11. Ghi log theo `eventId`/`correlationId` và đặt metric/cảnh báo cho publication backlog, broker delivery và consumer lag.
-12. Tài liệu hóa domain event, integration contract v1, owner, consumer, schema compatibility và quy trình deprecation.
+1. Identify the owner of `OrderConfirmed` and state the exact business conditions for emitting it.
+2. Create an immutable domain event `OrderConfirmed` inside Orders' API/named interface.
+3. Have `OrderService` emit the domain event only on valid state transitions within a transaction.
+4. Implement an `@ApplicationModuleListener` in Billing to issue invoices idempotently after commit.
+5. Create an integration contract `OrderConfirmedV1` independent of Orders' entities and repositories.
+6. Write an adapter mapping `OrderConfirmed` to `OrderConfirmedV1`, specifying destination and message key.
+7. Integrate the broker via Spring Modulith externalization or a port/adapter with a send-confirmation contract.
+8. Configure a persistent Event Publication Registry or suitable outbox mechanism, then define retry/recovery policies.
+9. Add unique constraints, a processed-events table, or idempotency keys for Fulfillment.
+10. Write tests for commit/rollback, mapping/schemas, broker failures, crashes, retries, duplicate messages, and ordering.
+11. Log by `eventId`/`correlationId` and add metrics/alerts for publication backlogs, broker delivery, and consumer lag.
+12. Document the domain event, integration contract v1, owner, consumers, schema compatibility, and deprecation process.
 
-### 19.1. Tiêu chí nghiệm thu
+### 19.1. Acceptance Criteria
 
-| Tiêu chí | Cách xác minh |
+| Criterion | How to verify |
 |---|---|
-| Orders là nguồn sự thật của `OrderConfirmed` | Review domain + test publisher |
-| Billing không phụ thuộc nội bộ Orders | `ApplicationModules.verify()` |
-| Transaction Orders rollback không tạo event ngoài | Integration test rollback |
-| Contract bên ngoài không chứa entity/chi tiết JPA | Contract review và test serializer |
-| Lỗi gửi broker không bị đánh dấu hoàn tất sai | Test broker failure + registry |
-| Publication tồn đọng được xử lý lại | Test persistent registry/recovery |
-| Gửi trùng không làm Fulfillment giữ hàng trùng | Test idempotency và unique constraint |
-| v1 còn đọc được khi code producer nâng phiên bản | Compatibility test với payload lịch sử |
-| Có thể truy được nơi xử lý hỏng | Log, metric, tracing và đối soát producer/consumer |
+| Orders is the source of truth for `OrderConfirmed` | Domain review + publisher tests |
+| Billing does not depend on Orders internals | `ApplicationModules.verify()` |
+| Rolled-back Orders transactions emit no external events | Rollback integration test |
+| External contract contains no JPA entities/details | Contract review and serializer tests |
+| Broker send failures are not falsely marked complete | Broker failure + registry tests |
+| Pending publications are reprocessed | Persistent registry/recovery test |
+| Duplicate deliveries do not cause Fulfillment to double-reserve | Idempotency and unique constraint tests |
+| V1 remains readable when producer code upgrades | Compatibility tests with historical payloads |
+| Failures can be traced to where processing broke | Logs, metrics, tracing, and producer/consumer reconciliation |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Domain event khác integration event ở **mục đích** và **ranh giới hợp đồng** như thế nào?
-2. Vì sao `OrderConfirmed` có thể vừa là domain event vừa là Spring application event?
-3. Trường hợp nào nên tạo `OrderConfirmedV1` riêng thay vì gửi thẳng `OrderConfirmed` ra broker?
-4. Vì sao việc gửi broker ngay trong transaction DB là rủi ro dual write?
-5. Listener `AFTER_COMMIT` giải quyết gì và vẫn còn khoảng trống nào khi process crash?
-6. Event Publication Registry và transactional outbox giống, khác nhau ở điểm nào?
-7. Vì sao broker acknowledgement không chứng minh consumer đã xử lý nghiệp vụ?
-8. Khi broker gửi lại event, vì sao `eventId` phải ổn định và consumer cần idempotency?
-9. `schemaVersion` có thể dùng thay `aggregateVersion` để kiểm tra thứ tự không?
-10. Những kiểm thử nào mới chứng minh được integration event có khả năng khôi phục sau lỗi?
+1. How do domain events differ from integration events in **purpose** and **contract boundary**?
+2. Why can `OrderConfirmed` be both a domain event and a Spring application event?
+3. When should you create a separate `OrderConfirmedV1` instead of sending `OrderConfirmed` straight to a broker?
+4. Why is sending to a broker directly inside a DB transaction a dual-write risk?
+5. What does an `AFTER_COMMIT` listener solve, and what crash gap remains?
+6. How are the Event Publication Registry and a transactional outbox similar and different?
+7. Why does a broker acknowledgement not prove the consumer completed business processing?
+8. When a broker redelivers an event, why must `eventId` stay stable and why do consumers need idempotency?
+9. Can `schemaVersion` replace `aggregateVersion` for checking event order?
+10. Which tests actually prove an integration event can recover after failures?
 
-## 20. Ghi nhớ
+## 20. Summary
 
-**Domain event** công bố một **sự thật thuộc miền nghiệp vụ**; **integration event** trình bày sự thật đó thành một **hợp đồng ổn định để trao đổi qua ranh giới hệ thống**. Spring application events là cơ chế truyền sự kiện trong ứng dụng và có thể được dùng để phân phối domain events giữa các application module của Spring Modulith.
+A **domain event** publishes a **business-domain fact**; an **integration event** presents that fact as a **stable contract exchanged across system boundaries**. Spring application events are the in-application event transport mechanism and can distribute domain events across Spring Modulith application modules.
 
-Muốn giao event ra ngoài đáng tin cậy, cần quyết định rõ **owner, mapping contract, ranh giới commit, độ bền của publication, retry, idempotency, versioning, thứ tự xử lý và observability**. Spring Modulith có các cơ chế hỗ trợ như `@ApplicationModuleListener`, Event Publication Registry và event externalization, nhưng việc cấu hình persistence/broker, kiểm thử crash và xử lý trùng vẫn là trách nhiệm của hệ thống.
+To deliver events externally with reliability, clearly decide **owners, contract mapping, commit boundaries, publication durability, retries, idempotency, versioning, ordering, and observability**. Spring Modulith provides supporting mechanisms like `@ApplicationModuleListener`, the Event Publication Registry, and event externalization, while persistence/broker configuration, crash testing, and duplicate handling remain the system's responsibility.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): giao tiếp sự kiện, transactional listeners, Event Publication Registry và event externalization.
-- [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): application modules, API boundaries, named interfaces và phụ thuộc giữa module.
-- [Spring Framework — Standard and Custom Events](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html#context-functionality-events): `ApplicationEventPublisher` và `@EventListener`.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): các pha xử lý `@TransactionalEventListener`.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event communication, transactional listeners, Event Publication Registry, and event externalization.
+- [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): application modules, API boundaries, named interfaces, and inter-module dependencies.
+- [Spring Framework — Standard and Custom Events](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html#context-functionality-events): `ApplicationEventPublisher` and `@EventListener`.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` processing phases.

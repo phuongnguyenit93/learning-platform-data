@@ -1,20 +1,20 @@
-# Content-Security-Policy và chế độ Report-Only
+# Content-Security-Policy and Report-Only Mode
 
-> **Chương:** Chính sách nội dung CSP  
-> **Mô-đun:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security, từ CSRF, CORS, security headers, CSP, HSTS đến HTTP firewall và bảo vệ session. Người học cấu hình cả Servlet lẫn Reactive, kiểm thử tình huống tấn công web và chẩn đoán xung đột bảo mật khi triển khai.
+> **Chapter:** Content Security Policy (CSP)  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers in Spring Security, from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and session protection. Learners configure both Servlet and Reactive, test web attack scenarios, and diagnose security conflicts during deployment.
 
-## 1. Hai chế độ của CSP giải quyết hai giai đoạn khác nhau
+## 1. Two CSP Modes Solving Two Different Stages
 
-**Content Security Policy (CSP)** là tập các quy tắc mà server công bố để trình duyệt hạn chế nguồn tài nguyên và một số hành vi của tài liệu web. Ví dụ, chính sách có thể cấm JavaScript nội tuyến, chỉ cho phép script cùng origin, giới hạn endpoint gọi API hoặc ngăn trang bị nhúng trong iframe.
+**Content Security Policy (CSP)** is a set of rules published by a server so the browser restricts resource sources and certain behaviors of a web document. For example, a policy can forbid inline JavaScript, allow scripts only from the same origin, limit API call endpoints, or prevent the page from being embedded in an iframe.
 
-Một ứng dụng vừa muốn **ngăn hành vi nguy hiểm ngay** vừa muốn **quan sát ảnh hưởng của chính sách mới trước khi triển khai**. Hai HTTP response header phục vụ các mục tiêu đó:
+An application wants both to **stop dangerous behavior immediately** and to **observe the impact of a new policy before rolling it out**. Two HTTP response headers serve those goals:
 
-| Header | Vai trò | Nếu script vi phạm chính sách này |
+| Header | Role | If a script violates this policy |
 |---|---|---|
-| `Content-Security-Policy` | **Enforcement** — chính sách thực thi | Trình duyệt chặn thực thi/tải theo directive vi phạm và có thể phát sinh thông báo, báo cáo |
-| `Content-Security-Policy-Report-Only` | **Report-Only** — chính sách thử nghiệm, quan sát | Trình duyệt ghi nhận vi phạm, nhưng **không chặn chỉ vì policy Report-Only đó** |
+| `Content-Security-Policy` | **Enforcement** — enforcing policy | Browser blocks execution/loading per the violated directive and may emit notifications and reports |
+| `Content-Security-Policy-Report-Only` | **Report-Only** — experimental, observation policy | Browser logs the violation, but **does not block solely due to this Report-Only policy** |
 
-Ví dụ hai response **riêng biệt**:
+Example of two **separate** responses:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'
@@ -24,125 +24,125 @@ Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'
 ~~~
 
-Giá trị directive trông giống nhau, nhưng tên header quyết định hậu quả: **chặn** hoặc **chỉ quan sát**. Chính sách Report-Only rất hữu ích cho việc thử nghiệm trên hệ thống thực tế mà chưa làm gián đoạn giao diện. Tuy nhiên, nó không phải hàng rào bảo vệ thay cho policy thực thi.
+The directive values look identical, yet the header name determines the consequence: **blocking** or **observing only**. A Report-Only policy is very useful for testing on a live system without breaking the UI yet. However, it is not a defensive barrier in place of an enforcing policy.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chính xác sự khác nhau giữa enforcement và Report-Only khi chỉ có một hoặc đồng thời có cả hai chính sách.
-2. Xây dựng chuỗi directive phù hợp với tài nguyên của một ứng dụng Spring Security.
-3. Cấu hình và kiểm tra hai chế độ trên Servlet và Reactive/WebFlux.
-4. Thu thập, đọc và đánh giá báo cáo vi phạm với hiểu biết về giới hạn và quyền riêng tư.
-5. Lập quy trình chuyển từ quan sát sang chặn, tránh làm hỏng frontend hoặc vô tình nới rộng chính sách.
+1. Explain accurately the difference between enforcement and Report-Only when only one is present or both coexist.
+2. Construct a directive string tailored to a Spring Security application's resources.
+3. Configure and test both modes on Servlet and Reactive/WebFlux.
+4. Collect, read, and evaluate violation reports with an understanding of limitations and privacy.
+5. Plan a transition from observation to blocking, avoiding breaking the frontend or inadvertently loosening the policy.
 
-## 2. Trình duyệt áp dụng từng loại header ra sao?
+## 2. How Does the Browser Apply Each Header Type?
 
-Giả sử trang có đoạn HTML không đáng tin cậy:
+Suppose a page contains an untrusted HTML snippet:
 
 ~~~html
 <img src="/missing-image" onerror="alert('XSS demo')">
 ~~~
 
-Nếu trình duyệt coi đoạn này là HTML và xử lý thuộc tính `onerror`, nó có thể cố chạy JavaScript nội tuyến. Với `script-src 'self'` không kèm cơ chế cho phép inline thích hợp:
+If the browser treats this snippet as HTML and processes the `onerror` attribute, it may attempt to run inline JavaScript. With `script-src 'self'` and no suitable inline allowance mechanism:
 
-- **Chỉ có `Content-Security-Policy`:** handler nội tuyến thường bị chặn; Console có thông báo vi phạm.
-- **Chỉ có `Content-Security-Policy-Report-Only`:** handler không bị chặn bởi policy đó, dù trình duyệt có thể báo vi phạm. Các lớp bảo vệ khác hoặc một policy thực thi khác vẫn có thể ngăn nó chạy.
-- **Có cả hai:** trình duyệt đánh giá **mỗi policy**. Policy thực thi quyết định hành vi có bị chặn không; policy Report-Only cung cấp thêm tín hiệu về chính sách đang thử nghiệm.
+- **Only `Content-Security-Policy`:** the inline handler is typically blocked; the Console shows a violation message.
+- **Only `Content-Security-Policy-Report-Only`:** the handler is not blocked by that policy, even though the browser may report a violation. Other defense layers or another enforcing policy might still stop it from running.
+- **Both present:** the browser evaluates **every policy**. The enforcing policy determines whether the behavior is blocked; the Report-Only policy provides additional signal about the candidate policy under test.
 
 ~~~mermaid
 flowchart TD
-    A[Trang nhận HTTP response] --> B[Trình duyệt đọc các header CSP]
-    B --> C[Trang yêu cầu tải hoặc thực thi nội dung]
-    C --> D[Đánh giá mọi chính sách thực thi]
-    C --> E[Đánh giá chính sách Report-Only]
-    D --> F{Có vi phạm CSP thực thi?}
-    F -- Có --> G[Chặn hành vi theo CSP]
-    F -- Không --> H[Tiếp tục xử lý thông thường]
-    E --> I[Nếu vi phạm: ghi nhận / gửi report khi hỗ trợ và đã cấu hình]
+    A[Page receives HTTP response] --> B[Browser reads CSP headers]
+    B --> C[Page requests to load or execute content]
+    C --> D[Evaluate all enforcing policies]
+    C --> E[Evaluate Report-Only policy]
+    D --> F{Violates enforcing CSP?}
+    F -- Yes --> G[Block behavior per CSP]
+    F -- No --> H[Continue normal processing]
+    E --> I[If violated: log / send report when supported and configured]
     G --> I
 ~~~
 
-Report-Only **không cho phép bỏ qua** policy đang thực thi. Nếu response có:
+Report-Only **does not allow bypassing** an enforcing policy. If a response contains:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' https://cdn.example.net; object-src 'none'
 ~~~
 
-thì một script ở `https://cdn.example.net` **vẫn bị chặn** bởi policy thực thi, mặc dù policy Report-Only xem nguồn đó là hợp lệ. Không thể dùng Report-Only để “mở lại” tài nguyên bị policy thực thi từ chối.
+then a script at `https://cdn.example.net` **is still blocked** by the enforcing policy, even though the Report-Only policy considers that source valid. You cannot use Report-Only to "re-open" a resource rejected by an enforcing policy.
 
-### Một response có thể chứa nhiều chính sách
+### A Single Response Can Contain Multiple Policies
 
-Nếu server, Spring Security và reverse proxy cùng trả nhiều header `Content-Security-Policy`, trình duyệt áp dụng **tất cả chính sách thực thi**; một chính sách không nới lỏng chính sách khác. Đây là nguyên nhân phổ biến khiến frontend bị chặn dù một header đang đọc có vẻ đã cho phép nguồn.
+If the server, Spring Security, and a reverse proxy all return multiple `Content-Security-Policy` headers, the browser applies **all enforcing policies**; one policy does not relax another. This is a common reason a frontend gets blocked even when one header being inspected appears to allow the source.
 
-Tương tự, có thể có nhiều policy Report-Only để quan sát. Khi phân tích vi phạm, phải xác định thông báo thuộc policy nào. Không nên cố giải quyết sự cố bằng cách đoán rằng policy xuất hiện cuối sẽ ghi đè policy xuất hiện trước.
+Similarly, multiple Report-Only policies can exist for observation. When analyzing violations, you must determine which policy the message belongs to. Do not try to troubleshoot by assuming the last-appearing policy overrides earlier ones.
 
-## 3. Viết directive cho chính sách thực thi và thử nghiệm
+## 3. Writing Directives for Enforcing and Experimental Policies
 
-Giá trị của hai header đều dùng cú pháp CSP: các directive ngăn cách bởi dấu `;`, mỗi directive định nghĩa một nhóm nguồn hoặc hành vi.
+Both headers' values use CSP syntax: directives separated by `;`, each defining a group of sources or behaviors.
 
-| Directive | Giới hạn gì? | Lưu ý khi triển khai |
+| Directive | What It Restricts | Deployment Notes |
 |---|---|---|
-| `default-src` | Nguồn dự phòng cho các fetch directive có cơ chế fallback | Không bao phủ mọi directive |
-| `script-src` | Nguồn và cách thực thi JavaScript | `'self'` không tự cho phép inline script hoặc handler |
-| `style-src` | Nguồn CSS và cách dùng style nội tuyến | CSS-in-JS hoặc inline style có thể bị chặn |
-| `img-src` / `font-src` | Nguồn ảnh/font | Xem xét CDN, font ngoài và data URL theo nhu cầu |
-| `connect-src` | Kết nối từ script, ví dụ `fetch`, XHR và WebSocket | Cần kiểm tra đúng API origin hoặc `wss://...` |
-| `object-src` | Nội dung `object`/`embed` | Thường ưu tiên `'none'` |
-| `base-uri` | Giá trị của thẻ `<base>` | Khai báo riêng, không kế thừa `default-src` |
-| `form-action` | Đích gửi form | Khai báo riêng, kiểm tra luồng thanh toán/SSO |
-| `frame-ancestors` | Những trang được phép nhúng **trang hiện tại** | Khác với `frame-src`; không kế thừa `default-src` |
-| `report-to` / `report-uri` | Nơi gửi báo cáo vi phạm | Không phải chỉ thị cấp quyền tải tài nguyên |
+| `default-src` | Fallback source for fetch directives that support fallback | Does not cover all directives |
+| `script-src` | JavaScript sources and execution methods | `'self'` does not automatically allow inline scripts or handlers |
+| `style-src` | CSS sources and inline style usage | CSS-in-JS or inline styles may be blocked |
+| `img-src` / `font-src` | Image/font sources | Evaluate CDNs, external fonts, and data URLs based on need |
+| `connect-src` | Script-initiated connections, e.g., `fetch`, XHR, and WebSocket | Must verify exact API origins or `wss://...` |
+| `object-src` | `object`/`embed` content | Usually prefer `'none'` |
+| `base-uri` | Value of the `<base>` tag | Declare explicitly; does not inherit `default-src` |
+| `form-action` | Form submission targets | Declare explicitly; check payment/SSO flows |
+| `frame-ancestors` | Pages allowed to embed **the current page** | Distinct from `frame-src`; does not inherit `default-src` |
+| `report-to` / `report-uri` | Where violation reports are sent | Not a resource-loading permission directive |
 
-Ví dụ chính sách thực thi cho ứng dụng chỉ dùng tài nguyên cùng origin, gọi API cùng origin và không cho trang khác nhúng:
+Example enforcing policy for an application using only same-origin resources, calling same-origin APIs, and disallowing framing by other pages:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
 ~~~
 
-Chính sách này **không tự cho phép** inline JavaScript, `onerror`, `onclick` hoặc một script từ CDN ngoài. Nhưng script ở chính origin được cho phép vẫn có thể nguy hiểm nếu ứng dụng phân phối tệp không đáng tin. CSP luôn cần đi cùng mã hóa đầu ra đúng ngữ cảnh, tránh DOM API không an toàn và quản lý nguồn script.
+This policy **does not automatically allow** inline JavaScript, `onerror`, `onclick`, or a script from an external CDN. However, scripts on the allowed origin itself can still be dangerous if the application serves untrusted files. CSP must always accompany context-aware output encoding, avoiding unsafe DOM APIs, and managing script sources.
 
-### Những sai sót có ảnh hưởng lớn
+### High-Impact Mistakes
 
-- Thêm `'unsafe-inline'` vào `script-src` có thể làm mất rào chắn với nhiều dạng nội dung script bị chèn. Đừng dùng nó làm cách sửa nhanh giao diện.
-- Dùng `script-src *` hoặc nguồn quá rộng khiến một số script độc hại dễ thỏa chính sách hơn.
-- Quên `form-action`, `base-uri` hoặc `frame-ancestors` vì tưởng `default-src` đã bao phủ.
-- Đặt CSP trên response JSON từ backend API nhưng **không** đặt trên response HTML do frontend server/CDN trả. Chính sách tài liệu phải được trình duyệt nhận cùng tài liệu đó.
-- Dùng thẻ `<meta http-equiv="Content-Security-Policy">` thay cho header HTTP khi cần Report-Only. **Report-Only chỉ được cung cấp qua HTTP header**; cách đặt bằng meta không hỗ trợ chế độ này. Meta cũng có các giới hạn khác, ví dụ không hỗ trợ `frame-ancestors`.
+- Adding `'unsafe-inline'` to `script-src` can strip away the barrier against many forms of injected script content. Do not use it as a quick UI fix.
+- Using `script-src *` or overly broad sources makes it easier for malicious scripts to satisfy the policy.
+- Forgetting `form-action`, `base-uri`, or `frame-ancestors` under the assumption that `default-src` covers them.
+- Putting CSP on JSON responses from a backend API but **not** on HTML responses returned by the frontend server/CDN. The document's policy must be received by the browser along with that document.
+- Using `<meta http-equiv="Content-Security-Policy">` instead of an HTTP header when Report-Only is needed. **Report-Only is only available via HTTP headers**; meta tags do not support this mode. Meta tags also have other limitations, such as not supporting `frame-ancestors`.
 
-## 4. Dùng Report-Only trước khi bật chặn
+## 4. Using Report-Only Before Turning On Blocking
 
-Một trang SPA đang dùng script từ `https://static.example.net`. Đội phát triển muốn dần chuyển mọi script về `'self'`. Bật ngay `script-src 'self'` ở chế độ thực thi có thể làm ứng dụng ngừng hoạt động.
+An SPA page currently uses a script from `https://static.example.net`. The development team wants to gradually move all scripts to `'self'`. Enabling `script-src 'self'` immediately in enforcing mode could break the application.
 
-Thay vào đó, duy trì chính sách thực thi đang dùng và thử chính sách mới:
+Instead, keep the active enforcing policy and test the new policy:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self' https://static.example.net; object-src 'none'; base-uri 'self'
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; report-uri /_csp/report
 ~~~
 
-Khi trang nạp script từ `https://static.example.net`:
+When the page loads the script from `https://static.example.net`:
 
-1. Chính sách **thực thi** cho phép nguồn đó về mặt CSP; trình duyệt có thể tiếp tục tải script.
-2. Chính sách **Report-Only** phát hiện nguồn không phù hợp với `script-src 'self'` và tạo vi phạm.
-3. Nhóm phát triển kiểm tra có thể chuyển script đó sang cùng origin hay cần một ngoại lệ thực sự.
-4. Khi đã xử lý các vi phạm hợp lệ, nhóm thay chính sách thực thi bằng bản nghiêm ngặt hơn.
+1. The **enforcing** policy permits that source from CSP's perspective; the browser can proceed to load the script.
+2. The **Report-Only** policy detects that the source does not match `script-src 'self'` and generates a violation.
+3. The development team checks whether that script can be moved to the same origin or requires a genuine exception.
+4. Once legitimate violations are addressed, the team replaces the enforcing policy with the stricter version.
 
-Điểm quan trọng: **vi phạm trong Report-Only không luôn là một cuộc tấn công**. Vi phạm có thể do script do đội phát triển viết, thư viện bên thứ ba, CSS nội tuyến, công cụ giám sát, extension trình duyệt hoặc cấu hình CDN sai.
+Key takeaway: **a violation in Report-Only is not always an attack**. Violations can stem from developer-written scripts, third-party libraries, inline CSS, monitoring tools, browser extensions, or CDN misconfigurations.
 
-### Hai chế độ trong cùng một đợt triển khai
+### Both Modes in a Single Rollout
 
-Một cách có kiểm soát là dùng:
+A controlled approach is using:
 
-- **Enforced baseline:** chính sách mà ứng dụng đã xác nhận hoạt động ổn định và đang chặn.
-- **Report-Only candidate:** chính sách chặt hơn, cần đo lường trước khi thay thế baseline.
+- **Enforced baseline:** a policy the application has verified as stable and is actively blocking with.
+- **Report-Only candidate:** a stricter policy that needs measurement before replacing the baseline.
 
-Không dùng chính sách Report-Only làm căn cứ kết luận rằng website hiện đã được bảo vệ khỏi mọi payload vi phạm nó. Chỉ chính sách thực thi mới tạo hiệu lực chặn.
+Do not use a Report-Only policy as grounds to conclude the website is already protected against every payload that violates it. Only an enforcing policy provides blocking enforcement.
 
-## 5. Cấu hình enforcement và Report-Only với Spring Security Servlet
+## 5. Configuring Enforcement and Report-Only with Spring Security Servlet
 
-Spring Security cho Servlet cung cấp cấu hình CSP bằng `HttpSecurity.headers(...).contentSecurityPolicy(...)`. Hai ví dụ sau là **hai lựa chọn cho cùng một security chain**, không đặt cả hai nối tiếp lên một DSL như thể lựa chọn sau sẽ tự tạo thêm một header độc lập.
+Spring Security for Servlet provides CSP configuration via `HttpSecurity.headers(...).contentSecurityPolicy(...)`. The next two examples are **two choices for the same security chain**; do not chain both sequentially in a single DSL assuming the second will create an independent extra header.
 
-### 5.1. Chỉ bật CSP thực thi
+### 5.1. Enabling Only Enforcing CSP
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -172,11 +172,11 @@ class SecurityConfig {
 }
 ~~~
 
-Response của tài liệu được chain xử lý có header `Content-Security-Policy`.
+Responses for documents handled by the chain include the `Content-Security-Policy` header.
 
-### 5.2. Chỉ bật CSP Report-Only
+### 5.2. Enabling Only Report-Only CSP
 
-Với cùng cấu trúc nhưng đang thử nghiệm chính sách, thêm `reportOnly()`:
+With the same structure while testing a policy, add `reportOnly()`:
 
 ~~~java
 @Bean
@@ -197,11 +197,11 @@ SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Ví dụ này thuộc cấu hình **Report-Only**: một vi phạm `script-src` sẽ được ghi nhận, nhưng chính header vừa cấu hình sẽ không làm trình duyệt chặn script. Muốn endpoint `/_csp/report` nhận báo cáo, ứng dụng phải triển khai handler và chính sách server phù hợp; Spring Security không tự tạo collector.
+This example is a **Report-Only** configuration: a `script-src` violation will be logged, yet the header configured here will not cause the browser to block the script. For `/_csp/report` to receive reports, the application must implement a handler and appropriate server policies; Spring Security does not automatically create a collector.
 
-### 5.3. Cùng lúc trả hai header để thử chính sách mới
+### 5.3. Returning Both Headers Simultaneously to Test a New Policy
 
-Khi cần enforcement baseline và Report-Only candidate đồng thời, có thể đăng ký hai `ContentSecurityPolicyHeaderWriter` với chế độ khác nhau:
+When you need an enforced baseline and a Report-Only candidate at the same time, you can register two `ContentSecurityPolicyHeaderWriter` instances with different modes:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -240,22 +240,22 @@ class SecurityConfig {
 }
 ~~~
 
-Kết quả kỳ vọng:
+Expected result:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self' https://static.example.net; object-src 'none'; base-uri 'self'
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; report-uri /_csp/report
 ~~~
 
-Đây là ví dụ **một nguồn cấu hình chủ động tạo hai header với hai mục đích**. Nếu ứng dụng còn có CSP mặc định từ một lớp khác hoặc proxy, phải xem toàn bộ response thực tế vì chính sách bổ sung có thể siết chặt hành vi ngoài dự tính.
+This is an example of **a single configuration source intentionally emitting two headers for two purposes**. If the application also receives a default CSP from another layer or a proxy, inspect all actual responses because additional policies can tighten behavior unexpectedly.
 
-### Khi có nhiều SecurityFilterChain
+### When Multiple SecurityFilterChain Beans Exist
 
-Một ứng dụng Servlet có thể phân chain theo URL. Chỉ các response đi qua chain có cấu hình CSP tương ứng mới nhận header từ chain đó. Cần xác nhận trang đăng nhập, trang dashboard, trang lỗi và các route HTML có nằm trong phạm vi mong muốn. Nếu HTML do máy chủ frontend khác trả, hãy cấu hình ở máy chủ đó thay vì chỉ đặt CSP trên API của Spring.
+A Servlet application may split chains by URL. Only responses traversing a chain with the corresponding CSP configuration receive headers from that chain. Confirm that login pages, dashboard pages, error pages, and HTML routes fall within the intended scope. If HTML is returned by another frontend server, configure it on that server instead of putting CSP only on Spring APIs.
 
-## 6. Cấu hình tương ứng với Reactive/WebFlux
+## 6. Corresponding Configuration with Reactive/WebFlux
 
-Trong Spring Security Reactive, sử dụng `ServerHttpSecurity` và `SecurityWebFilterChain`. Ví dụ policy thực thi:
+In Spring Security Reactive, use `ServerHttpSecurity` and `SecurityWebFilterChain`. Enforcing policy example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -283,7 +283,7 @@ class ReactiveSecurityConfig {
 }
 ~~~
 
-Để chạy **Report-Only**, cấu hình policy tương ứng với tùy chọn `reportOnly()` của API CSP trên Reactive:
+To run **Report-Only**, configure the corresponding policy with the `reportOnly()` option of the Reactive CSP API:
 
 ~~~java
 @Bean
@@ -301,26 +301,26 @@ SecurityWebFilterChain springSecurityFilterChain(ServerHttpSecurity http) {
 }
 ~~~
 
-Ví dụ tương ứng dùng trên **một ứng dụng WebFlux riêng**, với các `import` và `@Configuration` như cấu hình đầu tiên. Không dùng `ContentSecurityPolicyHeaderWriter` của Servlet làm writer trực tiếp trong reactive chain: đó là API làm việc với Servlet request/response.
+The corresponding example is for **a separate WebFlux application**, with the same `import` statements and `@Configuration` as the first configuration. Do not use Servlet's `ContentSecurityPolicyHeaderWriter` directly in a reactive chain: that API operates on Servlet requests/responses.
 
-Trong cả hai stack, Spring Security chỉ phát header; **trình duyệt** mới đánh giá nội dung, nguồn script và quyết định chặn hoặc báo cáo. Endpoint API cho phép CORS cũng không tự thiết lập CSP cho trang HTML được phát từ origin frontend khác.
+In both stacks, Spring Security only emits headers; **the browser** evaluates content and script sources and decides whether to block or report. An API endpoint allowing CORS also does not set CSP for an HTML page served from a different frontend origin.
 
-## 7. Báo cáo vi phạm đến đâu? Console, report-uri và Reporting API
+## 7. Where Do Violation Reports Go? Console, report-uri, and Reporting API
 
-Một lỗi thường gặp khi thử Report-Only là kỳ vọng chỉ cần bật header thì backend sẽ tự có danh sách các vi phạm. Thực tế có **hai kênh quan sát**:
+A common mistake when trying Report-Only is expecting that simply enabling the header automatically gives the backend a list of violations. In reality, there are **two observation channels**:
 
-1. **DevTools:** trình duyệt thường ghi thông báo vi phạm vào Console/Issues. Cách hiển thị có thể khác nhau theo trình duyệt và phiên bản.
-2. **Báo cáo gửi qua HTTP:** trình duyệt chỉ gửi về nơi được khai báo thông qua cơ chế reporting được hỗ trợ; ứng dụng cần có endpoint thu thập, xử lý và bảo vệ dữ liệu.
+1. **DevTools:** browsers typically log violation messages in Console/Issues. Display formats may vary by browser and version.
+2. **Reports sent over HTTP:** the browser only sends them to a declared destination via a supported reporting mechanism; the application needs an endpoint to collect, process, and protect the data.
 
-### 7.1. Cách cũ: report-uri
+### 7.1. Legacy Approach: report-uri
 
-Ví dụ:
+Example:
 
 ~~~http
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; object-src 'none'; report-uri /_csp/report
 ~~~
 
-Với cơ chế `report-uri`, trình duyệt hỗ trợ có thể POST báo cáo vi phạm đến `/_csp/report`. Dạng dữ liệu legacy thường là JSON với content type `application/csp-report`, ví dụ rút gọn:
+With the `report-uri` mechanism, supporting browsers can POST violation reports to `/_csp/report`. The legacy data format is typically JSON with content type `application/csp-report`, shown abbreviated below:
 
 ~~~http
 POST /_csp/report HTTP/1.1
@@ -337,96 +337,96 @@ Content-Type: application/csp-report
 }
 ~~~
 
-Mẫu trên minh họa định dạng. Trường thực tế, URL bị lược bỏ và mức chi tiết có thể khác theo trình duyệt và ngữ cảnh quyền riêng tư. Một report cũng không tự chứng minh trang đã bị tấn công: nó có thể xuất phát từ tính năng hợp lệ.
+The sample above illustrates the format. Actual fields, stripped URLs, and detail levels may differ by browser and privacy context. A report also does not prove the page was attacked: it can originate from a legitimate feature.
 
-### 7.2. Cách mới: Reporting API và report-to
+### 7.2. Modern Approach: Reporting API and report-to
 
-Cơ chế Reporting API hiện đại có thể dùng header `Reporting-Endpoints` khai báo tên endpoint và directive `report-to` tham chiếu tới tên đó:
+The modern Reporting API mechanism can use the `Reporting-Endpoints` header to declare an endpoint name and the `report-to` directive referencing that name:
 
 ~~~http
 Reporting-Endpoints: csp-endpoint="https://app.example.com/_csp/reports"
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; object-src 'none'; report-to csp-endpoint
 ~~~
 
-Trong các trình duyệt hỗ trợ, CSP report có thể được gửi theo định dạng Reporting API (chẳng hạn `application/reports+json`, một mảng report), với các trường được tổ chức khác dạng `report-uri`. Hãy triển khai collector đọc theo **content type và schema thực nhận**; không giả định mọi browser cùng gửi một dạng payload.
+In supporting browsers, CSP reports can be sent in the Reporting API format (such as `application/reports+json`, an array of reports), with fields structured differently from `report-uri`. Implement your collector to parse according to the **actual content type and schema received**; do not assume every browser sends the exact same payload shape.
 
-Do mức hỗ trợ Reporting API, `Reporting-Endpoints` và `report-to` khác nhau giữa các trình duyệt, một chính sách có thể ghi cả `report-to` lẫn `report-uri` để tương thích:
+Because support for Reporting API, `Reporting-Endpoints`, and `report-to` varies across browsers, a policy can specify both `report-to` and `report-uri` for compatibility:
 
 ~~~http
 Reporting-Endpoints: csp-endpoint="https://app.example.com/_csp/reports"
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; object-src 'none'; report-to csp-endpoint; report-uri /_csp/report
 ~~~
 
-Các trình duyệt hỗ trợ `report-to` có thể ưu tiên cơ chế đó và bỏ qua `report-uri`, còn trình duyệt khác có thể chỉ dùng `report-uri`. **Không nên dựa vào một cơ chế reporting chưa được kiểm thử trên những trình duyệt mà sản phẩm hỗ trợ.**
+Browsers supporting `report-to` may prefer that mechanism and ignore `report-uri`, while other browsers may only use `report-uri`. **Do not rely on a reporting mechanism that has not been tested on the browsers your product supports.**
 
-### 7.3. Thiết kế endpoint nhận báo cáo
+### 7.3. Designing the Report-Receiving Endpoint
 
-Nếu dùng Spring MVC hoặc WebFlux để thu thập CSP report, endpoint là một HTTP POST do bạn triển khai. Nó không được tạo ra chỉ bằng việc bật CSP header. Các điểm cần xử lý:
+If using Spring MVC or WebFlux to collect CSP reports, the endpoint is an HTTP POST handler you implement. It is not created simply by turning on the CSP header. Key considerations:
 
-- Chấp nhận content type phù hợp với những cơ chế/report mà sản phẩm hỗ trợ; các schema legacy và Reporting API khác nhau.
-- Giới hạn kích thước request, tốc độ gửi, phương thức và thời gian lưu để tránh quá tải hoặc lạm dụng.
-- Xem body report là **dữ liệu không đáng tin**: validate, parse, không render lại dưới dạng HTML, không tin mọi URL hoặc trường do client gửi.
-- Tránh log nguyên vẹn URL, query string, sample script hoặc thông tin trang chứa dữ liệu nhạy cảm; phân quyền truy cập kho báo cáo và áp dụng chính sách lưu giữ.
-- Một số report sẽ thiếu trường, được rút gọn hoặc không bao giờ được gửi. Dữ liệu báo cáo hữu ích cho việc phát hiện vấn đề, nhưng không phải bản ghi đầy đủ của mọi lần vi phạm.
-- Kiểm tra chính sách CSRF đối với endpoint nhận POST từ browser: nếu cần ngoại lệ vì report không mang CSRF token, hãy giới hạn ngoại lệ ở **đúng endpoint**, tuyệt đối không tắt CSRF toàn ứng dụng chỉ vì collector.
+- Accept content types matching the mechanisms/reports your product supports; legacy and Reporting API schemas differ.
+- Limit request size, submission rate, HTTP methods, and retention time to prevent overload or abuse.
+- Treat the report body as **untrusted data**: validate, parse, never re-render as HTML, and do not blindly trust any URL or field sent by the client.
+- Avoid logging full URLs, query strings, script samples, or page details containing sensitive data; restrict access to the report store and apply a retention policy.
+- Some reports will miss fields, be truncated, or never be sent. Report data is useful for discovering issues, but it is not an exhaustive log of every violation.
+- Check the CSRF policy for endpoints receiving browser POSTs: if an exemption is needed because reports do not carry a CSRF token, scope the exemption to **that exact endpoint**, and never disable CSRF application-wide just for the collector.
 
-Một collector tốt thường chuẩn hóa các trường cần phân tích như: thời gian, phiên bản frontend, trang, effective directive, nguồn bị chặn, disposition, user agent đã được giảm định danh và số lượng báo cáo. Phân loại và thống kê theo phiên bản triển khai hữu ích hơn việc lưu vô hạn toàn bộ JSON.
+A good collector typically normalizes fields needed for analysis such as: timestamp, frontend version, page, effective directive, blocked source, disposition, privacy-reduced user agent, and report count. Grouping and counting by deployment version is more useful than storing raw JSON indefinitely.
 
-### Report-Only có cần endpoint mới hoạt động?
+### Does Report-Only Require an Endpoint to Work?
 
-**Không cần collector để thử nghiệm thủ công qua DevTools**, nhưng cần endpoint được cấu hình và browser hỗ trợ nếu mục tiêu là nhận báo cáo tập trung qua HTTP. Một cấu hình chỉ có `Content-Security-Policy-Report-Only` mà không có `report-uri`/`report-to` không tạo ra hệ thống thu thập tự động cho server.
+**A collector is not required for manual testing via DevTools**, though a configured endpoint and browser support are required if the goal is centralized collection over HTTP. A configuration with only `Content-Security-Policy-Report-Only` and no `report-uri`/`report-to` does not create an automatic server-side collection system.
 
-## 8. Từ cảnh báo đến quyết định thực thi
+## 8. From Warnings to Enforcement Decisions
 
-Giả sử đội frontend muốn loại bỏ mọi JavaScript nội tuyến nhưng đang có một số widget cũ. Chính sách thử nghiệm:
+Suppose a frontend team wants to eliminate all inline JavaScript, yet currently has several legacy widgets. Experimental policy:
 
 ~~~http
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; report-uri /_csp/report
 ~~~
 
-Quy trình triển khai có thể chia làm các bước:
+The rollout workflow can be divided into steps:
 
-| Bước | Thực hiện | Tiêu chí xem xét |
+| Step | Action | Review Criteria |
 |---|---|---|
-| 1. Kiểm kê | Liệt kê HTML origin, script, CSS, CDN, API, WebSocket, frame và các trang lỗi/đăng nhập | Có tài liệu về những nguồn đang sử dụng |
-| 2. Quan sát | Bật Report-Only trên response HTML thật; thu thập Console/report theo trình duyệt mục tiêu | Nhận diện được các vi phạm do tính năng hợp lệ |
-| 3. Phân loại | Gắn vi phạm với frontend phiên bản nào, directive nào, tài nguyên nào | Phân biệt false positive, extension, lỗi cấu hình và dấu hiệu tấn công |
-| 4. Khắc phục | Đưa script ra file, bỏ inline handler, cấu hình nonce/hash đúng cách hoặc cho phép chính xác host cần thiết | Tính năng hoạt động với candidate CSP |
-| 5. Thực thi từng phần | Đưa candidate vào `Content-Security-Policy` trên phạm vi kiểm soát được | Kiểm thử trình duyệt, luồng chính và lỗi thực tế đều đạt |
-| 6. Theo dõi | Xem vi phạm, tình trạng giao diện và thông báo người dùng sau triển khai | Điều chỉnh có kiểm soát; không mở wildcard tùy tiện |
+| 1. Inventory | List HTML origins, scripts, CSS, CDNs, APIs, WebSockets, frames, and error/login pages | Documentation of actively used sources exists |
+| 2. Observe | Enable Report-Only on real HTML responses; collect Console/reports across target browsers | Violations from legitimate features are identified |
+| 3. Triage | Correlate violations with frontend version, directive, and resource | Distinguish false positives, extensions, config errors, and attack signals |
+| 4. Remediate | Move scripts to files, remove inline handlers, configure nonces/hashes properly, or allow exact needed hosts | Features work under the candidate CSP |
+| 5. Gradual enforcement | Promote candidate to `Content-Security-Policy` in a controlled scope | Browser tests, core flows, and actual error pages pass |
+| 6. Monitor | Watch violations, UI health, and user reports post-rollout | Adjust intentionally; do not open wildcards arbitrarily |
 
-Không cần **mọi báo cáo** phải biến mất mới được triển khai: các extension, crawler hoặc hành vi không đáng tin có thể tiếp tục sinh ra vi phạm, và việc chặn các vi phạm đó chính là một mục tiêu của CSP. Cần xác nhận không có **vi phạm hợp lệ gây hỏng chức năng** và những cảnh báo còn lại được giải thích.
+**Every single report** does not need to vanish before deployment: extensions, crawlers, or untrusted activity can continue generating violations, and blocking those violations is itself a goal of CSP. What you must confirm is that there are no **legitimate violations breaking functionality** and that remaining alerts are accounted for.
 
-### Quan hệ giữa nonce/hash và Report-Only
+### Relationship Between Nonces/Hashes and Report-Only
 
-Khi ứng dụng có inline script hợp lệ, có thể tạo policy thử nghiệm dùng nonce/hash:
+When the application has legitimate inline scripts, you can create an experimental policy using nonces/hashes:
 
 ~~~http
 Content-Security-Policy-Report-Only: script-src 'self' 'nonce-EXAMPLE_PER_RESPONSE'; object-src 'none'; base-uri 'none'; report-uri /_csp/report
 ~~~
 
-Nonce phải được tạo mới và không thể đoán trước **cho mỗi response HTML**, rồi được gắn đồng nhất vào CSP header và những thẻ script đáng tin cậy của response đó. Ví dụ `EXAMPLE_PER_RESPONSE` chỉ minh họa cú pháp, không phải giá trị dùng trong sản xuất. Cấu hình một nonce cố định có thể làm suy yếu phòng vệ.
+The nonce must be freshly generated and unpredictable **for each HTML response**, then attached consistently to the CSP header and trusted script tags in that response. The `EXAMPLE_PER_RESPONSE` example only illustrates syntax, not a production value. Configuring a static nonce can weaken defenses.
 
-Với script nội tuyến ổn định, có thể dùng hash của nội dung script theo cú pháp CSP. Khi nội dung script thay đổi, hash phải cập nhật. Không thêm `'unsafe-inline'` vào `script-src` chỉ để bỏ các cảnh báo; nó có thể cho phép cả đoạn script bị chèn mà chính sách định chặn.
+For stable inline scripts, a hash of the script content in CSP syntax can be used. When the script content changes, the hash must be updated. Never add `'unsafe-inline'` to `script-src` just to silence warnings; it can permit injected scripts that the policy is meant to block.
 
-## 9. Kiểm thử ở server và ở trình duyệt
+## 9. Testing on the Server and in the Browser
 
-Một kiểm thử đầy đủ phân biệt ba câu hỏi:
+Thorough testing separates three questions:
 
-1. Server đã gửi **đúng tên header** và **đúng chuỗi directive** chưa?
-2. Browser có **chặn** hay chỉ **báo cáo** khi một hành vi thực sự vi phạm không?
-3. Hệ thống báo cáo có **nhận được dữ liệu hợp lệ** từ những trình duyệt được hỗ trợ không?
+1. Did the server send **the right header name** and **the right directive string**?
+2. Does the browser **block** or only **report** when an action actually violates the policy?
+3. Does the reporting system **receive valid data** from supported browsers?
 
-### 9.1. Unit/integration test cho Servlet
+### 9.1. Unit/Integration Test for Servlet
 
-Nếu cấu hình Servlet trả cả enforced và candidate Report-Only như mục 5.3, có thể xác nhận response HTML bằng MockMvc:
+If the Servlet configuration returns both enforced and Report-Only candidate headers as in Section 5.3, you can verify the HTML response with MockMvc:
 
 ~~~java
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 
-// Trong một lớp test đã có MockMvc với Spring Security filters
+// In a test class already configured with MockMvc and Spring Security filters
 mockMvc.perform(get("/dashboard"))
     .andExpect(header().string(
         "Content-Security-Policy",
@@ -438,14 +438,14 @@ mockMvc.perform(get("/dashboard"))
     ));
 ~~~
 
-Route `/dashboard` trong ví dụ phải tồn tại trong ứng dụng thử nghiệm. Test kiểm tra header chứ không chứng minh trình duyệt đã chặn XSS.
+The `/dashboard` route in the example must exist in the test application. The test verifies headers, not that the browser blocked XSS.
 
-### 9.2. Header của WebFlux
+### 9.2. WebFlux Headers
 
-Nếu đang cấu hình **Report-Only** trên WebFlux:
+If configuring **Report-Only** on WebFlux:
 
 ~~~java
-// Trong một lớp test đã cấu hình WebTestClient và route "/dashboard"
+// In a test class configured with WebTestClient and the "/dashboard" route
 webTestClient.get()
     .uri("/dashboard")
     .exchange()
@@ -456,84 +456,84 @@ webTestClient.get()
     );
 ~~~
 
-Với chế độ thực thi, thay header cần kiểm thành `Content-Security-Policy`. Nếu endpoint trả redirect hoặc trang HTML đến từ CDN/front end khác, hãy kiểm tra response cuối cùng mà trình duyệt render.
+For enforcing mode, change the expected header to `Content-Security-Policy`. If the endpoint returns a redirect or HTML pages come from a separate CDN/frontend, inspect the final response rendered by the browser.
 
-### 9.3. Thử sự khác biệt trong browser
+### 9.3. Verifying the Difference in the Browser
 
-Trong một môi trường học tập do bạn kiểm soát:
+In a learning environment you control:
 
-1. Tạo trang thử nghiệm có file script hợp lệ cùng origin và một khu vực nhập HTML minh họa lỗi injection.
-2. Phục vụ trang với CSP **Report-Only** có `script-src 'self'`. Tạo một handler như `<img src="missing" onerror="alert('demo')">` trong điểm chèn thử nghiệm; ghi nhận vi phạm ở Console và xem hành vi có diễn ra không.
-3. Đổi sang CSP **thực thi** cùng chuỗi directive, tải lại trang và thử cùng hành vi. Handler nội tuyến thông thường phải bị chặn do CSP thực thi.
-4. Thử tải script từ origin ngoài danh sách; xem network request, Console và lý do browser báo.
-5. Bật endpoint nhận report; thử các trình duyệt mục tiêu, đối chiếu kiểu payload, directive và disposition.
-6. Lặp lại trên trang đăng nhập, trang dashboard, trang lỗi và sau reverse proxy/CDN nếu triển khai thực tế có các lớp đó.
+1. Create a test page with a legitimate same-origin script file and an HTML input area illustrating an injection bug.
+2. Serve the page with **Report-Only** CSP containing `script-src 'self'`. Trigger a handler such as `<img src="missing" onerror="alert('demo')">` in the test injection point; observe the violation in Console and see whether the behavior still executes.
+3. Switch to **enforcing** CSP with the same directive string, reload the page, and test the same behavior. The regular inline handler must be blocked by the enforcing CSP.
+4. Try loading a script from an unlisted origin; inspect the network request, Console, and the browser's stated reason.
+5. Enable the report-receiving endpoint; test across target browsers and compare payload formats, directives, and disposition values.
+6. Repeat on the login page, dashboard page, error pages, and behind a reverse proxy/CDN if the real deployment includes those layers.
 
-Chú ý rằng hành vi chạy mã trong **DevTools Console** có thể khác việc trình duyệt phân tích script trong trang. Để kiểm chứng CSP, dùng tình huống HTML/DOM được tạo đúng cách trong môi trường test, không kết luận chỉ từ một lệnh chạy thủ công ở Console.
+Note that executing code in the **DevTools Console** can behave differently from the browser parsing scripts inside the page. To verify CSP, use a properly constructed HTML/DOM scenario in a test environment rather than concluding from a manual Console command alone.
 
-### Bảng đối chiếu kỳ vọng
+### Expected Results Comparison Table
 
-Với `script-src 'self'` và không có cấp phép inline:
+With `script-src 'self'` and no inline permission:
 
-| Thử nghiệm | Chỉ CSP thực thi | Chỉ Report-Only |
+| Test | Enforcing CSP Only | Report-Only Only |
 |---|---|---|
-| Script từ origin khác không được khai báo | Bị chặn bởi CSP | Có thể tải/chạy; báo vi phạm nếu browser hỗ trợ |
-| Handler nội tuyến do HTML injection | Bị chặn bởi CSP | Không bị chặn bởi chính policy này; báo vi phạm |
-| File `/js/app.js` cùng origin | Được phép về mặt CSP | Được phép về mặt CSP |
-| Có báo cáo trong DevTools | Thường có khi vi phạm | Thường có khi vi phạm |
-| Server tự nhận báo cáo mà chưa có endpoint | Không | Không |
+| Script from an undeclared different origin | Blocked by CSP | Can load/run; reports violation if browser supports it |
+| Inline handler from HTML injection | Blocked by CSP | Not blocked by this policy itself; reports violation |
+| Same-origin `/js/app.js` file | Allowed by CSP | Allowed by CSP |
+| Report logged in DevTools | Usually yes on violation | Usually yes on violation |
+| Server receives reports automatically without an endpoint | No | No |
 
-“Được phép” chỉ có nghĩa **không bị chính policy CSP này từ chối**; các chính sách thực thi khác, cơ chế trình duyệt và lỗi mạng vẫn có thể ngăn tài nguyên.
+"Allowed" only means **not rejected by this specific CSP policy**; other enforcing policies, browser mechanisms, and network errors can still prevent the resource.
 
-## 10. Chẩn đoán xung đột triển khai
+## 10. Diagnosing Deployment Conflicts
 
-| Triệu chứng | Cách xác định nguyên nhân | Hướng xử lý |
+| Symptom | How to Identify Cause | Resolution |
 |---|---|---|
-| Bật CSP rồi giao diện mất chức năng | Console báo `Refused to execute inline script` hoặc script từ host ngoài | Sửa script/handler, cân nhắc nonce/hash hoặc nguồn cụ thể |
-| Report-Only báo vi phạm nhưng tính năng vẫn chạy | Kiểm tra tên header, `disposition` và các policy thực thi khác | Đây là mục đích của Report-Only; phân tích trước khi bật chặn |
-| Script bị chặn dù Report-Only cho phép | Response còn CSP thực thi nghiêm ngặt hơn | Đọc **tất cả** header CSP từ browser; tìm policy đang chặn |
-| DevTools có vi phạm, server không nhận report | Không khai báo endpoint, sai đường dẫn, trình duyệt không hỗ trợ reporting hoặc endpoint từ chối POST | Kiểm tra `report-uri`/`report-to`, Network, status HTTP và collector |
-| Collector nhận 403 | Endpoint POST bị CSRF/security chain chặn hoặc không đủ quyền | Sửa riêng security của endpoint nhận báo cáo, không tắt CSRF toàn ứng dụng |
-| Staging hoạt động nhưng production lỗi | Origin, port, CDN hoặc proxy khác giữa môi trường | Kiểm kê nguồn thực tế theo môi trường, kiểm tra header cuối cùng |
-| CORS báo lỗi khi frontend gọi API | CSP `connect-src` hoặc CORS ở API có thể chặn ở những bước khác nhau | Xác định lỗi thuộc bước CSP hay CORS; sửa đúng cơ chế |
-| Browser A gửi report, browser B không | Mức hỗ trợ Reporting API/`report-to`/`report-uri` khác nhau | Thử browser matrix và fallback phù hợp |
-| Báo cáo quá nhiều hoặc có URL nhạy cảm | Extension, crawler, lặp lỗi hợp lệ hoặc payload không được kiểm soát | Phân loại, tổng hợp, giới hạn lưu lượng và giảm dữ liệu |
+| Enabling CSP breaks UI functionality | Console logs `Refused to execute inline script` or external host script error | Refactor script/handler, consider nonce/hash or specific sources |
+| Report-Only logs violations yet feature still runs | Check header name, `disposition`, and other enforcing policies | This is the purpose of Report-Only; analyze before enabling blocking |
+| Script is blocked even though Report-Only allows it | Response also has a stricter enforcing CSP | Read **all** CSP headers from the browser; find which policy is blocking |
+| DevTools shows violations, server receives no reports | No endpoint declared, wrong path, browser lacks reporting support, or endpoint rejects POST | Check `report-uri`/`report-to`, Network, HTTP status, and collector |
+| Collector returns 403 | POST endpoint is blocked by CSRF/security chain or lacks authorization | Fix security specifically for the report endpoint; do not disable CSRF globally |
+| Works on staging, fails in production | Origin, port, CDN, or proxy differs between environments | Inventory real sources per environment; inspect final headers |
+| CORS error when frontend calls API | CSP `connect-src` or API CORS may block at different stages | Determine whether the failure is at the CSP or CORS step; fix the right mechanism |
+| Browser A sends reports, browser B does not | Support for Reporting API/`report-to`/`report-uri` differs | Test across the browser matrix and provide appropriate fallback |
+| Too many reports or sensitive URLs appear | Extensions, crawlers, repeated legitimate errors, or uncontrolled payloads | Categorize, aggregate, rate-limit, and minimize data |
 
-**Không đồng nhất CSP với các lớp bảo vệ khác.** CSP kiểm soát hành vi tài nguyên trong tài liệu web; CORS quy định việc JavaScript đọc response cross-origin; CSRF protection bảo vệ các thao tác trạng thái trước yêu cầu giả mạo; HSTS yêu cầu trình duyệt dùng HTTPS cho host. Session, cookie và HTTP firewall cũng xử lý những bề mặt khác. Các lớp này phối hợp, nhưng không thay thế được nhau.
+**Do not equate CSP with other protection layers.** CSP governs resource behavior inside a web document; CORS governs whether JavaScript can read cross-origin responses; CSRF protection defends state-changing operations against forged requests; HSTS instructs browsers to use HTTPS for a host. Sessions, cookies, and HTTP firewalls also address separate surfaces. These layers work together, but they cannot replace one another.
 
-## 11. Bài thực hành tổng hợp
+## 11. Capstone Practice Exercise
 
-Một ứng dụng dashboard dùng:
+A dashboard application uses:
 
-- Script nội bộ: `https://app.example.com/js/app.js`.
-- Một script cũ từ CDN: `https://static.example.net/widget.js`.
+- Internal script: `https://app.example.com/js/app.js`.
+- A legacy script from a CDN: `https://static.example.net/widget.js`.
 - API: `https://api.example.com`.
 - WebSocket: `wss://events.example.com`.
 
-Mục tiêu là chuyển script CDN về cùng origin mà không làm hỏng bản đang dùng.
+The goal is to move the CDN script to the same origin without breaking the live version.
 
-**Yêu cầu thực hành:**
+**Practice requirements:**
 
-1. Thiết lập CSP thực thi cho script cùng origin và CDN hiện tại, đồng thời khai báo `connect-src` phù hợp API/WebSocket.
-2. Thiết lập thêm policy Report-Only chỉ cho phép script cùng origin và cấu hình endpoint nhận report. Kiểm tra cả hai header có mặt trên response HTML.
-3. Thử widget CDN, ghi lại vi phạm Report-Only và xác nhận tính năng vẫn hoạt động khi policy thực thi cho phép CDN.
-4. Chuyển widget sang file do ứng dụng phục vụ. Kiểm tra lại Console, Network và báo cáo; chứng minh tài nguyên hợp lệ không còn vi phạm candidate.
-5. Chuyển candidate thành CSP thực thi. Thử một script từ origin ngoài và một handler nội tuyến trong môi trường test để kiểm chứng chặn.
-6. Kiểm tra `fetch` tới API: nếu CSP cho phép mà browser vẫn báo CORS, tìm cấu hình API thay vì nới `script-src`.
-7. Nếu ứng dụng có Servlet và WebFlux riêng, lập bảng response HTML được phục vụ ở đâu và thành phần nào có trách nhiệm gắn CSP.
+1. Configure enforcing CSP for same-origin scripts and the current CDN, while declaring `connect-src` suitable for the API/WebSocket.
+2. Add a Report-Only policy allowing only same-origin scripts and configure a report-receiving endpoint. Verify both headers appear on the HTML response.
+3. Test the CDN widget, record the Report-Only violation, and confirm the feature still works while the enforcing policy allows the CDN.
+4. Move the widget to a file served by the application. Re-check Console, Network, and reports; prove legitimate resources no longer violate the candidate.
+5. Promote the candidate to enforcing CSP. Test an external-origin script and an inline handler in a test environment to verify blocking.
+6. Test `fetch` to the API: if CSP permits it yet the browser still reports CORS, inspect API configuration rather than loosening `script-src`.
+7. If the application has separate Servlet and WebFlux services, map out where HTML responses are served and which component is responsible for attaching CSP.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-1. Tại sao một script có thể tải thành công dù browser báo vi phạm `Content-Security-Policy-Report-Only`?
-2. Nếu response cùng lúc có CSP thực thi và Report-Only, policy nào có quyền chặn hành vi?
-3. Vì sao thêm `report-uri` không đồng nghĩa server đã có endpoint nhận report?
-4. Sự khác nhau giữa báo cáo legacy `report-uri` và Reporting API `report-to` là gì?
-5. Vì sao số lượng báo cáo CSP không thể xem là số lượng cuộc tấn công thực tế?
-6. Khi nào nên chuyển candidate từ Report-Only sang thực thi? Có cần tất cả cảnh báo biến mất không?
-7. Vì sao CSP trên response API không thay thế được CSP trên tài liệu HTML được phục vụ từ CDN?
+1. Why can a script load successfully even when the browser reports a `Content-Security-Policy-Report-Only` violation?
+2. If a response includes both an enforcing CSP and a Report-Only CSP, which policy has authority to block behavior?
+3. Why does adding `report-uri` not mean the server already has a report-receiving endpoint?
+4. What is the difference between legacy `report-uri` reports and Reporting API `report-to` reports?
+5. Why cannot the number of CSP reports be treated as the number of real attacks?
+6. When should a candidate move from Report-Only to enforcement? Do all warnings need to disappear?
+7. Why cannot CSP on API responses replace CSP on an HTML document served from a CDN?
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-`Content-Security-Policy` là **chính sách thực thi**: khi trình duyệt phát hiện một hành vi vi phạm directive có hiệu lực, nó có thể **chặn** hành vi đó. `Content-Security-Policy-Report-Only` dùng để **thử và quan sát** các vi phạm của một chính sách mà chưa chặn hành vi chỉ vì policy thử nghiệm. Hai chính sách có thể cùng xuất hiện trên một response để duy trì bảo vệ hiện có và đánh giá quy tắc mới.
+`Content-Security-Policy` is the **enforcing policy**: when the browser detects behavior violating an active directive, it can **block** that behavior. `Content-Security-Policy-Report-Only` is used to **test and observe** violations of a policy without blocking behavior solely due to the experimental policy. Both policies can appear together on a response to maintain existing protection while evaluating new rules.
 
-Với Spring Security, cấu hình đúng header ở **nơi phát trang HTML**, dùng DSL Servlet/WebFlux tương ứng, thiết kế reporting endpoint nếu cần thu thập tập trung, phân biệt báo cáo hợp lệ với tín hiệu tấn công và kiểm chứng trên trình duyệt thực tế. CSP là một lớp phòng vệ bổ sung trong mô-đun bảo vệ HTTP; chất lượng của nó phụ thuộc vào việc ứng dụng lựa chọn directive, kiểm thử và quản lý thay đổi có chủ đích.
+With Spring Security, configure the right header **where HTML pages are served**, use the appropriate Servlet/WebFlux DSL, design a reporting endpoint if centralized collection is needed, distinguish legitimate reports from attack signals, and verify in real browsers. CSP is a supplementary defense layer in the HTTP protection module; its effectiveness depends on intentional directive selection, testing, and change management.

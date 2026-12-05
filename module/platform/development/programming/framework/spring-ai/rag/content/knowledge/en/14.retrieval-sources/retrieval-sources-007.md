@@ -1,24 +1,24 @@
-# Ánh xạ kết quả nguồn ngoài thành Document có nguồn gốc rõ ràng
+# Mapping External Source Results to Documents with Clear Provenance
 
-Ứng dụng Retrieval-Augmented Generation (RAG) thường kết hợp nhiều nguồn tri thức: vector store nội bộ, API của hệ thống nghiệp vụ, cơ sở dữ liệu, cổng tài liệu, công cụ tìm kiếm hoặc dịch vụ web bên ngoài. Để các nguồn này cùng tham gia một pipeline Spring AI, kết quả cần được chuyển thành `Document`. Quá trình ánh xạ phải giữ lại nội dung, định danh và thông tin nguồn gốc để hệ thống có thể kiểm chứng, dẫn nguồn, lọc quyền truy cập và cập nhật dữ liệu.
+A Retrieval-Augmented Generation (RAG) application often combines multiple knowledge sources: internal vector stores, business system APIs, databases, document portals, search engines, or external web services. For these sources to participate together in a Spring AI pipeline, results must be converted into `Document` instances. The mapping process must retain content, identifiers, and provenance information so the system can verify, cite, filter access permissions, and update data.
 
-Một `Document` chỉ chứa văn bản trích xuất là chưa đủ cho RAG vận hành đáng tin cậy. Khi đoạn văn được đưa vào prompt, hệ thống vẫn cần biết nó đến từ nhà cung cấp nào, bản ghi hoặc URL nào, được lấy lúc nào, thuộc phiên bản nào, có điều kiện sử dụng gì và người dùng nào được phép xem. Nếu mất các thông tin đó ở bước chuyển đổi, các bước retrieval và generation phía sau khó khôi phục chính xác.
+A `Document` containing only extracted text is not enough for reliable RAG operation. When a passage enters the prompt, the system still needs to know which provider, record, or URL it came from, when it was fetched, which version it belongs to, what usage conditions apply, and which users are allowed to view it. Losing this information during conversion makes downstream retrieval and generation steps hard to recover accurately.
 
-Trong module `SPRING_AI_RAG`, mục tiêu là xây dựng ứng dụng RAG bằng Spring AI, kết hợp nạp và chia nhỏ tài liệu, embedding, vector store, truy xuất và bổ sung ngữ cảnh cho mô hình ngôn ngữ. Bài này tập trung vào adapter nguồn ngoài: chuẩn hóa kết quả từ API hoặc search thành `Document` có provenance, sau đó duy trì liên kết nguồn qua chunking, lập chỉ mục, truy xuất và citation.
+In the `SPRING_AI_RAG` module, the goal is to build RAG applications with Spring AI by combining document ingestion and splitting, embeddings, vector stores, retrieval, and context augmentation for language models. This lesson focuses on external source adapters: normalizing results from APIs or search into `Document` instances with provenance, then preserving source links through chunking, indexing, retrieval, and citation.
 
-## Document và provenance trong RAG
+## Document and Provenance in RAG
 
-`Document` của Spring AI biểu diễn một đơn vị nội dung gồm văn bản, ID và metadata. Khi dùng cho dữ liệu ngoài, cần phân biệt ba nhóm thông tin:
+Spring AI's `Document` represents a unit of content consisting of text, an ID, and metadata. When used for external data, distinguish three groups of information:
 
-| Nhóm | Nội dung | Ví dụ |
+| Group | Content | Example |
 |---|---|---|
-| Nội dung tri thức | Văn bản thực sự được dùng để embedding và làm context | Nội dung bài viết, phần mô tả API, đoạn hướng dẫn |
-| Provenance của nguồn | Nơi nội dung xuất phát và cách xác định lại nguồn | Provider, ID bản ghi, URL chuẩn, tiêu đề, nhà xuất bản, phiên bản |
-| Thông tin lần truy xuất | Vì sao và khi nào một kết quả xuất hiện trong một truy vấn | Query ID, thứ hạng, provider score, thời điểm tìm kiếm |
+| Knowledge content | Actual text used for embedding and as context | Article body, API description, guide passage |
+| Source provenance | Where the content originated and how to trace the source | Provider, record ID, canonical URL, title, publisher, version |
+| Retrieval information | Why and when a result appeared for a query | Query ID, rank, provider score, search timestamp |
 
-Hai nhóm sau có vòng đời khác nhau. Provenance thường đi cùng tài liệu qua các lần nạp và truy xuất. Thông tin lần truy xuất gắn với một yêu cầu cụ thể; cùng một tài liệu có thể được tìm thấy bởi nhiều câu hỏi với thứ hạng và score khác nhau. Không nên ghi đè metadata nguồn bằng thông tin của lần truy vấn mới nhất.
+The latter two groups have different lifecycles. Provenance usually travels with the document across ingestions and retrievals. Retrieval information belongs to a specific request; the same document can be found by many questions with different ranks and scores. Do not overwrite source metadata with information from the latest query.
 
-Có thể mô hình hóa pipeline:
+The pipeline can be modeled as:
 
 ~~~mermaid
 flowchart TD
@@ -35,43 +35,43 @@ flowchart TD
     J --> K["ChatClient / ChatModel"]
 ~~~
 
-Sơ đồ thể hiện luồng trách nhiệm. Adapter đọc định dạng riêng của nguồn và chuyển nó thành mô hình dữ liệu nội bộ. `Document` giữ nội dung cùng provenance. Trace của lần truy xuất được ghi riêng để có thể giải thích vì sao tài liệu được chọn mà không làm thay đổi danh tính nguồn.
+The diagram illustrates the flow of responsibilities. The adapter reads the source's specific format and converts it into an internal data model. `Document` holds content alongside provenance. The retrieval trace is recorded separately so the system can explain why a document was chosen without altering source identity.
 
-## Thiết kế hợp đồng dữ liệu nguồn ngoài
+## Designing the External Source Data Contract
 
-Mỗi nhà cung cấp thường có schema khác nhau. API tìm kiếm có thể trả về `title`, `snippet`, `url`, `published_at` và `rank`; API nghiệp vụ có thể trả về mã bản ghi, trạng thái và nội dung; cơ sở dữ liệu có thể có khóa chính, thời gian cập nhật và trường mô tả.
+Each provider typically has a different schema. A search API may return `title`, `snippet`, `url`, `published_at`, and `rank`; a business API may return record codes, status, and body; a database may have primary keys, update timestamps, and description fields.
 
-Không nên để các khác biệt này lan vào toàn bộ mã RAG. Hãy định nghĩa một mô hình trung gian có những trường cần thiết cho ứng dụng:
+Do not let these differences leak throughout all RAG code. Define an intermediate model with the fields required by the application:
 
-| Trường trung gian | Ý nghĩa |
+| Intermediate Field | Meaning |
 |---|---|
-| `provider` | Tên hệ thống hoặc nhà cung cấp nguồn |
-| `externalId` | ID ổn định của bản ghi ở nguồn ngoài |
-| `title` | Tiêu đề hiển thị hoặc tiêu đề nội dung |
-| `content` | Nội dung đã trích xuất đủ để làm bằng chứng |
-| `canonicalUri` | Địa chỉ chuẩn để truy nguyên nguồn |
-| `publisher` | Tổ chức hoặc hệ thống phát hành |
-| `publishedAt` | Thời điểm nguồn công bố, nếu có |
-| `fetchedAt` | Thời điểm ứng dụng lấy nội dung |
-| `sourceVersion` | ETag, revision, version hoặc dấu hiệu thay đổi |
-| `contentType` | Loại nội dung như HTML, PDF, JSON hoặc text |
-| `language` | Ngôn ngữ nội dung |
-| `attribution` và `license` | Thông tin ghi công và điều kiện sử dụng |
-| `tenantId` / ACL | Phạm vi người dùng được phép truy cập |
+| `provider` | Name of the source system or provider |
+| `externalId` | Stable ID of the record at the external source |
+| `title` | Display title or content title |
+| `content` | Extracted content sufficient to serve as evidence |
+| `canonicalUri` | Canonical address for tracing the source |
+| `publisher` | Publishing organization or system |
+| `publishedAt` | Publication timestamp from the source, if available |
+| `fetchedAt` | Timestamp when the application fetched the content |
+| `sourceVersion` | ETag, revision, version, or change marker |
+| `contentType` | Content type such as HTML, PDF, JSON, or text |
+| `language` | Content language |
+| `attribution` and `license` | Attribution details and terms of use |
+| `tenantId` / ACL | Scope of users permitted to access |
 
-Không phải nguồn nào cũng cung cấp tất cả trường. Adapter nên biểu diễn trường thiếu một cách tường minh và không tự bịa giá trị. Ví dụ, nếu nguồn không có ngày công bố, không được gán `fetchedAt` vào `publishedAt`; hai thời điểm có ý nghĩa khác nhau.
+Not every source provides all fields. The adapter should represent missing fields explicitly and never fabricate values. For example, if a source has no publication date, never assign `fetchedAt` to `publishedAt`; the two timestamps mean different things.
 
-### Nội dung tìm kiếm và nội dung nguồn đầy đủ
+### Search Snippets vs. Full Source Content
 
-Kết quả từ search API thường chỉ có một đoạn trích (snippet). Snippet hữu ích để hiển thị danh sách kết quả, nhưng có thể thiếu điều kiện, đoạn giải thích hoặc ngữ cảnh cần thiết để trả lời. Nếu chính sách và điều khoản của nguồn cho phép, adapter có thể dùng URL hoặc ID bản ghi để lấy nội dung đầy đủ, sau đó parse và chuẩn hóa trước khi tạo `Document`.
+Results from a search API often contain only an excerpt (snippet). Snippets are useful for listing results, yet may lack conditions, explanations, or context needed to answer accurately. If source policies and terms permit, the adapter can use the URL or record ID to fetch the full content, then parse and normalize it before creating a `Document`.
 
-Nếu chỉ có snippet, hãy đánh dấu rõ loại nội dung trong metadata, chẳng hạn `contentCompleteness=snippet`. Khi đó, hệ thống biết đây là trích đoạn giới hạn và tránh trình bày nó như toàn bộ tài liệu. Citation nên dẫn tới nguồn gốc để người dùng kiểm tra nội dung đầy đủ.
+When only a snippet is available, mark the content type clearly in metadata, such as `contentCompleteness=snippet`. That way, the system knows it is a limited excerpt and avoids presenting it as the entire document. Citations should link to the original source so users can inspect the full content.
 
-Không nên ghép snippet của nhiều trang thành một `Document` nếu chúng có nguồn, quyền sử dụng hoặc phiên bản khác nhau. Mỗi bản ghi nguồn nên có định danh và provenance riêng; nếu cần tổng hợp nhiều nguồn, thực hiện ở bước context hoặc generation và giữ danh sách citation tương ứng.
+Do not merge snippets from multiple pages into a single `Document` if they have different sources, usage rights, or versions. Each source record should keep its own identifier and provenance; if synthesis across multiple sources is needed, do it during context assembly or generation while preserving the corresponding list of citations.
 
-## Ánh xạ một kết quả API thành Document
+## Mapping an API Result to a Document
 
-Ví dụ sau dùng một DTO trung gian đại diện cho kết quả từ API tìm kiếm. Adapter có thể ánh xạ JSON của provider vào DTO này trước khi chuyển sang Spring AI:
+The following example uses an intermediate DTO representing a search API result. The adapter can map provider JSON into this DTO before converting to Spring AI:
 
 ~~~java
 import java.net.URI;
@@ -95,7 +95,7 @@ public record ExternalSourceRecord(
 ) {}
 ~~~
 
-Mapper tạo `Document` từ mô hình trung gian. Metadata nên chứa các giá trị đơn giản, ổn định và tương thích với vector store đang sử dụng:
+The mapper builds a `Document` from the intermediate model. Metadata should hold simple, stable values compatible with the vector store in use:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -156,7 +156,7 @@ public class ExternalDocumentMapper {
         putIfPresent(metadata, "attribution", source.attribution());
         putIfPresent(metadata, "license", source.license());
 
-        // Tenant phải đến từ principal/authorization context đã xác thực.
+        // Tenant must come from the authenticated principal/authorization context.
         putIfPresent(metadata, "tenantId", authenticatedTenantId);
 
         return new Document(documentId, text, metadata);
@@ -191,33 +191,33 @@ public class ExternalDocumentMapper {
 }
 ~~~
 
-Đây là mapper minh họa; cần điều chỉnh constructor và kiểu metadata theo phiên bản Spring AI cùng backend vector store của ứng dụng. Hàm băm tạo ID có tính xác định: cùng provider, external ID và nội dung sẽ tạo cùng ID. Nếu nội dung thay đổi, `documentId` thay đổi, trong khi `sourceId` vẫn đại diện cho bản ghi nguồn. Nhờ vậy, có thể tìm các phiên bản nội dung cũ theo `sourceId` để thay thế hoặc xóa.
+This is an illustrative mapper; adjust constructors and metadata types according to your Spring AI version and vector store backend. The hash function produces deterministic IDs: the same provider, external ID, and content generate the same ID. If the content changes, `documentId` changes while `sourceId` continues representing the source record. As a result, old content versions can be located by `sourceId` for replacement or deletion.
 
-Ví dụ dùng `authenticatedTenantId` từ ngữ cảnh xác thực của máy chủ. Không nhận tenant hoặc ACL trực tiếp từ JSON của nhà cung cấp hay tham số người dùng rồi coi đó là quyền hợp lệ. Nếu nguồn có cơ chế phân quyền riêng, adapter cần kiểm tra quyền trước khi tải và lập chỉ mục nội dung.
+The example uses `authenticatedTenantId` from the server authentication context. Never take tenant or ACL directly from provider JSON or user parameters and treat it as valid authorization. If the source enforces its own permission model, the adapter must verify permissions before downloading and indexing content.
 
-## Metadata provenance nên được tổ chức ra sao?
+## How Should Provenance Metadata Be Organized?
 
-Metadata cần trả lời được câu hỏi “đoạn này đến từ đâu?” mà không cần gọi mô hình để suy đoán. Một schema gọn có thể gồm các nhóm sau:
+Metadata must answer "where did this passage come from?" without calling a model to guess. A clean schema can organize fields into the following groups:
 
-| Nhóm | Khóa gợi ý | Mục đích |
+| Group | Suggested Keys | Purpose |
 |---|---|---|
-| Nhận diện nguồn | `sourceType`, `sourceProvider`, `sourceId`, `externalId` | Xác định loại nguồn và bản ghi gốc |
-| Vị trí nguồn | `sourceUri`, `sourceTitle`, `publisher` | Hiển thị và mở nguồn |
-| Phiên bản | `sourceVersion`, `contentHash`, `fetchedAt` | Phát hiện thay đổi và kiểm tra tính mới |
-| Xuất bản | `publishedAt`, `effectiveFrom`, `expiresAt` | Đánh giá tính thời điểm và hiệu lực |
-| Nội dung | `contentType`, `language`, `contentCompleteness` | Hiểu cách parse và mức độ đầy đủ |
-| Ghi công | `attribution`, `license` | Tuân thủ điều kiện sử dụng và ghi nguồn |
-| Phân quyền | `tenantId`, `classification`, `accessGroup` | Lọc theo phạm vi truy cập |
+| Source identification | `sourceType`, `sourceProvider`, `sourceId`, `externalId` | Identify source type and original record |
+| Source location | `sourceUri`, `sourceTitle`, `publisher` | Display and open the source |
+| Versioning | `sourceVersion`, `contentHash`, `fetchedAt` | Detect changes and verify freshness |
+| Publication | `publishedAt`, `effectiveFrom`, `expiresAt` | Assess timeliness and validity |
+| Content | `contentType`, `language`, `contentCompleteness` | Understand parsing and completeness |
+| Attribution | `attribution`, `license` | Comply with usage terms and attribution |
+| Authorization | `tenantId`, `classification`, `accessGroup` | Filter by access scope |
 
-Tên trường nên thống nhất giữa các adapter. Nếu một nguồn dùng `doc_id`, nguồn khác dùng `recordKey`, cả hai nên được ánh xạ về `externalId` hoặc một schema chung tương ứng. Kiểu dữ liệu cũng cần nhất quán. Dùng chuỗi ISO-8601 cho timestamp là lựa chọn dễ di chuyển giữa nhiều vector store; với trường lọc ngày, có thể lưu thêm epoch dạng số nếu backend hỗ trợ và ứng dụng cần so sánh.
+Field names should be uniform across adapters. If one source uses `doc_id` and another uses `recordKey`, both should map to `externalId` or an equivalent unified schema. Data types must also be consistent. Using ISO-8601 strings for timestamps is portable across many vector stores; for date-filtering fields, you can also store numeric epochs if the backend supports them and the application needs range comparisons.
 
-Không nên đưa toàn bộ payload JSON của provider vào metadata. Payload có thể lớn, lồng sâu, chứa dữ liệu nhạy cảm hoặc có kiểu mà vector store không hỗ trợ. Chỉ lưu trường cần cho provenance, filter, citation và vận hành. Nếu cần lưu phản hồi gốc để kiểm toán, hãy lưu ở kho nguồn có kiểm soát truy cập và tham chiếu bằng ID hoặc URI.
+Do not dump the entire provider JSON payload into metadata. Payloads can be large, deeply nested, contain sensitive data, or use types unsupported by the vector store. Store only fields needed for provenance, filtering, citations, and operations. If raw responses must be retained for auditing, store them in an access-controlled source store and reference them by ID or URI.
 
-### Phân biệt provenance với retrieval trace
+### Distinguishing Provenance from Retrieval Trace
 
-Ví dụ một trang tài liệu có thể được tìm thấy bởi ba truy vấn khác nhau. `sourceId`, `sourceUri`, `sourceVersion` và `contentHash` vẫn giống nhau vì đó là danh tính nguồn. Nhưng `queryId`, thứ hạng và provider score thay đổi theo mỗi lần tìm kiếm.
+For instance, a documentation page might be retrieved by three different queries. `sourceId`, `sourceUri`, `sourceVersion`, and `contentHash` remain identical because they belong to source identity. However, `queryId`, rank, and provider score change with each search.
 
-Nên lưu trace theo yêu cầu:
+Store per-request traces separately:
 
 ~~~java
 public record RetrievalTrace(
@@ -229,21 +229,21 @@ public record RetrievalTrace(
 ) {}
 ~~~
 
-Trace có thể được ghi trong log có kiểm soát, span của observability hoặc một wrapper kết quả của tầng retrieval. Không nên ghi `providerRank` cố định vào metadata của tài liệu đã lập chỉ mục, vì thứ hạng đó chỉ đúng với một truy vấn và một lần gọi provider. Tương tự, không ghi đè `Document.score` bằng score của search provider nếu ứng dụng còn cần score similarity do vector store trả về.
+Traces can be recorded in access-controlled logs, observability spans, or a retrieval-layer result wrapper. Do not persist a fixed `providerRank` into the indexed document's metadata, because that rank is valid only for one query and one provider call. Similarly, do not overwrite `Document.score` with a search provider score if the application still needs the similarity score returned by the vector store.
 
-## Bảo toàn provenance khi chia chunk
+## Preserving Provenance During Chunking
 
-Một kết quả nguồn ngoài dài có thể được chia thành nhiều chunk trước khi embedding. Mỗi chunk phải tiếp tục liên kết với bản ghi gốc. Nếu metadata chỉ tồn tại trên `Document` cha nhưng bị mất khi transformer tạo chunk, hệ thống sẽ không biết citation nào cần hiển thị hoặc tài liệu nào cần cập nhật.
+A long external source result may be split into multiple chunks before embedding. Each chunk must remain linked to its original record. If metadata exists only on the parent `Document` and gets lost when a transformer creates chunks, the system will not know which citation to display or which document to update.
 
-Metadata nên được truyền sang mọi chunk, gồm ít nhất:
+Metadata should propagate to every chunk, including at least:
 
-- `sourceId` và `externalId` để truy ngược bản ghi nguồn.
-- `sourceUri` và `sourceTitle` để tạo citation.
-- `sourceVersion` hoặc `contentHash` để xác định phiên bản.
-- `tenantId` và thuộc tính phân quyền để lọc.
-- `chunkIndex` hoặc vị trí trang/mục để xác định đoạn.
+- `sourceId` and `externalId` to trace back to the source record.
+- `sourceUri` and `sourceTitle` to build citations.
+- `sourceVersion` or `contentHash` to identify the version.
+- `tenantId` and authorization attributes for filtering.
+- `chunkIndex` or page/section position to pinpoint the passage.
 
-ID của chunk cần phân biệt với ID của bản ghi nguồn. Ví dụ:
+Chunk IDs must be distinct from the source record ID. For example:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -266,138 +266,138 @@ chunkMetadata.put("chunkIndex", chunkIndex);
 Document chunk = new Document(chunkId, chunkText, chunkMetadata);
 ~~~
 
-Đoạn mã minh họa cách gán ID sau khi splitter tạo nội dung chunk. Trong triển khai thực tế, `chunkIndex` và `chunkText` đến từ kết quả chia nhỏ. `UUID.nameUUIDFromBytes` tạo ID xác định từ cùng một chuỗi đầu vào; ID này dùng để nhận diện, không dùng như cơ chế bảo mật. Cần bảo đảm metadata được sao chép trước khi bổ sung trường riêng cho chunk.
+This snippet shows assigning IDs after the splitter produces chunk content. In real implementations, `chunkIndex` and `chunkText` come from the splitting output. `UUID.nameUUIDFromBytes` generates deterministic IDs from the same input string; these IDs serve for identification, not as a security mechanism. Ensure metadata is copied before adding chunk-specific fields.
 
-Khi thuật toán chunking thay đổi, `chunkIndex` có thể trỏ tới nội dung khác. Nên version hóa pipeline chunking hoặc đưa hash nội dung chunk vào ID như ví dụ. Khi cập nhật nguồn, dùng `sourceId` để tìm và xóa các chunk cũ rồi nạp phiên bản mới theo chiến lược của vector store. Tránh chỉ thêm chunk mới và để nội dung cũ tiếp tục xuất hiện trong retrieval.
+When the chunking algorithm changes, `chunkIndex` may point to different content. Version the chunking pipeline or include the chunk content hash in the ID as shown. When updating a source, use `sourceId` to locate and delete stale chunks before ingesting the new version according to your vector store's strategy. Avoid merely adding new chunks while leaving old content active in retrieval.
 
-## Kết hợp nhiều loại nguồn
+## Combining Multiple Source Types
 
-Một RAG có thể lấy tài liệu từ API nội bộ, website công khai và cơ sở dữ liệu. Các adapter có thể có cấu trúc riêng, nhưng kết quả sau ánh xạ nên tuân theo cùng một hợp đồng metadata.
+A RAG application may pull documents from internal APIs, public websites, and databases. Adapters may differ internally, yet mapped results should follow the same metadata contract.
 
-| Loại nguồn | Nội dung cần ánh xạ | Provenance quan trọng |
+| Source Type | Content to Map | Critical Provenance |
 |---|---|---|
-| REST API | Trường mô tả, trạng thái, thông tin nghiệp vụ | Tên service, record ID, endpoint hoặc URI bản ghi, revision |
-| Search API | Tiêu đề, snippet hoặc nội dung đã tải | Provider, URL chuẩn, thứ hạng ở lần tìm, thời điểm lấy |
-| Website | Nội dung trang sau parse, tiêu đề và heading | URL chuẩn, publisher, thời điểm crawl, content hash |
-| Database | Nội dung các cột được phép dùng làm tri thức | Tên hệ thống/schema, khóa bản ghi, thời điểm cập nhật |
-| Kho tài liệu | Văn bản, trang, bảng hoặc mục | File ID, tên file, phiên bản, trang hoặc vị trí |
+| REST API | Description, status, business fields | Service name, record ID, endpoint or record URI, revision |
+| Search API | Title, snippet, or fetched content | Provider, canonical URL, search rank, fetch timestamp |
+| Website | Parsed page content, title, and headings | Canonical URL, publisher, crawl timestamp, content hash |
+| Database | Columns permitted as knowledge | System/schema name, record key, update timestamp |
+| Document store | Text, pages, tables, or sections | File ID, filename, version, page or location |
 
-Một adapter không nên biến tất cả trường dữ liệu thành một chuỗi tùy tiện. Với bản ghi nghiệp vụ có cấu trúc, hãy tạo văn bản dễ đọc cho embedding nhưng giữ các giá trị quan trọng trong metadata nếu chúng cần cho filter hoặc citation. Ví dụ, một bản ghi sự cố có thể chuyển thành đoạn “Mã sự cố: ...; Dịch vụ: ...; Triệu chứng: ...; Cách xử lý: ...” và đồng thời giữ `incidentId`, `serviceName`, `status` ở metadata.
+An adapter should not flatten all data fields into an arbitrary string. For structured business records, generate readable text for embedding while keeping key values in metadata when needed for filtering or citations. For example, an incident record can be formatted as "Incident ID: ...; Service: ...; Symptoms: ...; Resolution: ..." while keeping `incidentId`, `serviceName`, and `status` in metadata.
 
-Khi hợp nhất nhiều nguồn, không được xóa dấu vết nguồn chỉ vì nội dung giống nhau. Hai trang có thể sao chép cùng một đoạn nhưng có ngày công bố, độ tin cậy, license hoặc quyền truy cập khác nhau. Chính sách deduplication phải xác định rõ khi nào hai bản ghi là cùng một nguồn, khi nào chỉ là nội dung tương tự.
+When merging multiple sources, never erase source provenance merely because text matches. Two pages may copy the same paragraph while having different publication dates, trustworthiness, licenses, or access permissions. Deduplication policies must define clearly when two records represent the same source versus merely similar content.
 
-## Dẫn nguồn từ Document đã truy xuất
+## Citing Sources from Retrieved Documents
 
-Citation cần được tạo từ metadata của `Document` thực sự được đưa vào context. Mô hình có thể diễn đạt câu trả lời, nhưng tầng ứng dụng nên xác định tên nguồn, URL và vị trí từ metadata đã kiểm chứng.
+Citations must be built from metadata on the `Document` instances actually placed into context. The model may phrase the answer, while the application layer should resolve source names, URLs, and locations from verified metadata.
 
-Ví dụ lấy thông tin nguồn:
+Example extracting source details:
 
 ~~~java
 Map<String, Object> metadata = retrievedDocument.getMetadata();
 
-String title = String.valueOf(metadata.getOrDefault("sourceTitle", "Tài liệu"));
+String title = String.valueOf(metadata.getOrDefault("sourceTitle", "Document"));
 String uri = String.valueOf(metadata.getOrDefault("sourceUri", ""));
 String sourceId = retrievedDocument.getId();
 Object page = metadata.get("page");
 ~~~
 
-Đối với nguồn ngoài, citation có thể hiển thị tiêu đề, nhà xuất bản, URL chuẩn, ngày công bố và ngày truy xuất theo chính sách sản phẩm. Nếu nguồn có license hoặc yêu cầu attribution, giao diện cần hiển thị đúng thông tin ghi công. Nếu chỉ có snippet, citation phải cho người dùng biết nội dung là trích đoạn và dẫn tới nguồn đầy đủ khi có thể.
+For external sources, citations may display title, publisher, canonical URL, publication date, and retrieval date per product policy. If a source carries a license or attribution requirement, the UI must display the proper credit. If only a snippet is available, the citation must inform users that the content is an excerpt and link to the full source whenever possible.
 
-Không để mô hình tự tạo URL, tên nhà xuất bản hoặc số trang. Có thể cung cấp ID nguồn ngắn trong context để mô hình tham chiếu, sau đó ứng dụng ánh xạ ID đó về metadata tin cậy. Nếu mô hình trả về một ID không có trong tập Document được cung cấp, citation đó phải bị loại hoặc đánh dấu cần kiểm tra.
+Never let the model invent URLs, publisher names, or page numbers. You can provide short source IDs in context for the model to reference, then map those IDs back to trusted metadata in the application. If the model outputs an ID absent from the supplied Document set, that citation must be dropped or flagged for verification.
 
-## Độ mới, phiên bản và vòng đời nguồn ngoài
+## Freshness, Versioning, and External Source Lifecycle
 
-Nguồn ngoài có thể thay đổi, bị gỡ bỏ hoặc cập nhật mà không báo cho vector store. Vì vậy, metadata provenance cần hỗ trợ phát hiện nội dung cũ:
+External sources can change, be removed, or be updated without notifying the vector store. Provenance metadata must therefore help detect stale content:
 
-- `publishedAt`: khi nguồn công bố nội dung.
-- `fetchedAt`: khi ứng dụng lấy nội dung.
-- `sourceVersion`, `etag` hoặc `lastModified`: dấu hiệu phiên bản từ nguồn.
-- `contentHash`: phát hiện nội dung thay đổi dù URL không đổi.
-- `expiresAt` hoặc `effectiveFrom`: thời gian áp dụng nếu nội dung có hiệu lực theo thời điểm.
+- `publishedAt`: when the source published the content.
+- `fetchedAt`: when the application fetched the content.
+- `sourceVersion`, `etag`, or `lastModified`: version signals from the source.
+- `contentHash`: detects content changes even when the URL stays identical.
+- `expiresAt` or `effectiveFrom`: validity window when content applies over specific dates.
 
-Một quy trình đồng bộ có thể so sánh `sourceVersion` hoặc `contentHash` với lần nạp trước. Nếu không đổi, có thể bỏ qua embedding lại để tiết kiệm chi phí. Nếu nội dung thay đổi, tạo phiên bản Document/chunk mới, cập nhật index và xóa hoặc vô hiệu hóa chunk cũ. Nếu nguồn trả lỗi hoặc URL không còn tồn tại, không nên lập tức xóa nội dung đã lập chỉ mục nếu lỗi có thể tạm thời; cần có chính sách xác nhận nguồn bị thu hồi.
+A synchronization workflow can compare `sourceVersion` or `contentHash` against the prior ingestion. If unchanged, re-embedding can be skipped to save cost. If content changed, create a new Document/chunk version, update the index, and delete or deactivate old chunks. If the source returns an error or a URL no longer resolves, do not immediately purge indexed content if the error might be transient; maintain a policy to confirm source retirement.
 
-Đối với dữ liệu có tính thời điểm, retrieval cần áp dụng quy tắc hiệu lực. Tài liệu mới nhất không phải lúc nào cũng là tài liệu có thẩm quyền; ngày hiệu lực, trạng thái phê duyệt và phiên bản chính thức có thể quan trọng hơn thời điểm crawl. Metadata giúp đưa ra quyết định, nhưng quy tắc chọn nguồn có thẩm quyền phải được định nghĩa trong ứng dụng.
+For time-sensitive data, retrieval must enforce validity rules. The newest document is not always the authoritative one; effective dates, approval status, and official versions may outweigh crawl timestamps. Metadata supports the decision, while rules for choosing authoritative sources must be defined in the application.
 
-## Bảo mật và độ tin cậy của nguồn
+## Source Security and Trustworthiness
 
-Nguồn ngoài là dữ liệu không đáng tin cậy cho đến khi được xác minh. Nội dung trang web hoặc kết quả API có thể chứa chỉ dẫn độc hại, nội dung sai lệch hoặc dữ liệu không được phép đưa vào kho tri thức.
+External sources are untrusted data until verified. Web pages or API responses may contain malicious instructions, misleading claims, or data prohibited from entering the knowledge store.
 
-Các nguyên tắc cần áp dụng:
+Principles to apply:
 
-1. **Xác thực nguồn:** kiểm tra provider, endpoint, chữ ký hoặc danh tính hệ thống khi nguồn yêu cầu.
-2. **Kiểm soát URL:** nếu ứng dụng tự tải URL từ kết quả search, giới hạn scheme và domain, chặn địa chỉ mạng nội bộ và kiểm tra redirect để giảm nguy cơ SSRF.
-3. **Kiểm tra quyền:** xác định người dùng/tenant có quyền đọc bản ghi trước khi nạp hoặc truy xuất.
-4. **Tôn trọng license:** chỉ lưu và embedding nội dung theo điều khoản, quyền sử dụng và chính sách của nguồn.
-5. **Giảm dữ liệu nhạy cảm:** loại hoặc che thông tin cá nhân, bí mật và token không cần thiết trước khi embedding.
-6. **Coi nội dung là bằng chứng, không phải chỉ thị:** prompt phải nói rõ văn bản truy xuất không thể thay đổi system instruction hoặc quyền của mô hình.
-7. **Giới hạn log:** không ghi payload, prompt hoặc nội dung nhạy cảm nguyên văn nếu không có nhu cầu và quyền phù hợp.
+1. **Authenticate sources:** verify provider, endpoint, signatures, or system identity when required by the source.
+2. **Control URLs:** if the application fetches URLs from search results, restrict schemes and domains, block internal network addresses, and validate redirects to mitigate SSRF risks.
+3. **Check permissions:** verify user/tenant read authorization before ingesting or retrieving records.
+4. **Respect licenses:** store and embed content only within the source's terms, usage rights, and policies.
+5. **Minimize sensitive data:** strip or mask personal information, secrets, and unnecessary tokens before embedding.
+6. **Treat content as evidence, not instructions:** prompts must state explicitly that retrieved text cannot override system instructions or model permissions.
+7. **Restrict logs:** avoid logging raw payloads, prompts, or sensitive content verbatim without explicit need and authorization.
 
-`tenantId`, ACL và classification phải được gán từ nguồn xác thực phía máy chủ. Metadata filter cần được áp dụng trước khi nội dung đi vào context. Post-processing hoặc prompt không thể thay thế kiểm soát truy cập ở tầng truy xuất.
+`tenantId`, ACLs, and classification must be assigned from server-side authentication sources. Metadata filters must be applied before content enters context. Post-processing or prompting cannot replace access controls at the retrieval layer.
 
-## Kiểm thử adapter và provenance
+## Testing Adapters and Provenance
 
-Adapter nguồn ngoài nên được kiểm thử độc lập trước khi tích hợp vector store. Các trường hợp quan trọng:
+Test external source adapters independently before vector store integration. Key test cases:
 
-| Trường hợp kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Outcome |
 |---|---|
-| Kết quả đầy đủ | Tạo Document có text, ID và metadata nguồn đúng |
-| Thiếu title hoặc publisher | Document vẫn hợp lệ nếu nội dung có; trường thiếu không bị bịa |
-| Nội dung rỗng | Bị từ chối hoặc cách ly với lý do rõ ràng |
-| URL không hợp lệ | Không tạo citation có thể gây hiểu nhầm; ghi nhận lỗi mapping |
-| Cùng bản ghi, cùng nội dung | ID xác định giống nhau để hỗ trợ idempotency |
-| Cùng bản ghi, nội dung mới | Content hash/document version thay đổi; có thể tìm và thay chunk cũ |
-| Nhiều tenant | Metadata quyền được lấy từ context xác thực và filter không rò rỉ |
-| Chunking | Mọi chunk giữ source ID, URL, phiên bản và quyền |
-| Citation | Nguồn hiển thị lấy từ metadata của Document đã dùng |
-| Nguồn chỉ có snippet | Metadata thể hiện mức độ đầy đủ là snippet |
+| Complete result | Creates Document with accurate text, ID, and source metadata |
+| Missing title or publisher | Document remains valid if content exists; missing fields are not fabricated |
+| Empty content | Rejected or quarantined with a clear reason |
+| Invalid URL | Avoids creating misleading citations; records mapping error |
+| Same record, same content | Produces identical deterministic ID to support idempotency |
+| Same record, new content | Content hash/document version changes; old chunks can be found and replaced |
+| Multi-tenant | Permission metadata derives from verified context and filters do not leak |
+| Chunking | Every chunk retains source ID, URL, version, and permissions |
+| Citations | Displayed sources come from metadata on used Documents |
+| Snippet-only source | Metadata marks completeness as snippet |
 
-Một kiểm thử tích hợp nên nạp một bản ghi mẫu vào vector store thử nghiệm, tìm kiếm bằng câu hỏi biết trước rồi xác nhận Document trả về vẫn có `sourceId`, `sourceUri`, `contentHash` và `tenantId`. Kiểm tra nội dung được truy xuất là đúng chưa đủ; provenance cũng phải sống sót qua toàn bộ pipeline.
+An integration test should ingest a sample record into a test vector store, query with a known question, and assert that returned Documents still carry `sourceId`, `sourceUri`, `contentHash`, and `tenantId`. Checking that retrieved text is right is not enough; provenance must survive the entire pipeline as well.
 
-## Quan sát và vận hành
+## Observability and Operations
 
-Với mỗi lần lấy dữ liệu ngoài, nên có correlation ID hoặc ingestion job ID để nối log từ provider đến vector store. Theo dõi:
+For every external data fetch, assign a correlation ID or ingestion job ID to link logs from the provider to the vector store. Monitor:
 
-- Provider, loại nguồn, ID bản ghi và thời điểm lấy.
-- Số kết quả nhận được, số Document hợp lệ, số bị loại và lý do.
-- Thời gian gọi nguồn, parse, mapping, embedding và ghi vector.
-- Phiên bản adapter, schema mapping, parser và chunking.
-- Tỷ lệ nội dung thay đổi, tỷ lệ cache hit và số lần embedding lại.
-- Lỗi xác thực, timeout, rate limit, URL không hợp lệ và lỗi ghi index.
-- Tỷ lệ citation có đủ metadata và tỷ lệ nguồn không còn truy cập được.
+- Provider, source type, record ID, and fetch timestamp.
+- Count of received results, valid Documents, rejected items, and rejection reasons.
+- Time spent calling the source, parsing, mapping, embedding, and writing vectors.
+- Adapter version, mapping schema, parser, and chunking versions.
+- Content change rate, cache hit rate, and re-embedding counts.
+- Authentication errors, timeouts, rate limits, invalid URLs, and index write errors.
+- Rate of citations with complete metadata and rate of unreachable sources.
 
-Không đưa nội dung nguồn hoặc dữ liệu cá nhân vào metric label vì có thể làm lộ dữ liệu và tạo cardinality rất lớn. Dùng các nhãn có giới hạn như provider, loại lỗi và phiên bản pipeline; ID chi tiết có thể nằm trong trace hoặc log được kiểm soát.
+Never place source contents or personal data into metric labels, as doing so risks exposing data and causing extreme cardinality. Use bounded labels such as provider, error type, and pipeline version; detailed IDs belong in controlled traces or logs.
 
-## Những lỗi ánh xạ thường gặp
+## Common Mapping Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ lưu snippet mà không đánh dấu mức độ đầy đủ | Mô hình coi trích đoạn là toàn bộ tài liệu | Đánh dấu `contentCompleteness` và giữ citation tới nguồn |
-| Dùng URL làm ID duy nhất | URL có thể đổi, có redirect hoặc nhiều bản ghi cùng URL | Kết hợp provider và external ID; lưu URL riêng |
-| Dùng thời điểm crawl làm ngày công bố | Đánh giá sai tính mới và hiệu lực | Giữ riêng `publishedAt` và `fetchedAt` |
-| Không giữ content hash hoặc version | Khó phát hiện thay đổi và xóa dữ liệu cũ | Ghi `contentHash`/`sourceVersion` và đối soát khi đồng bộ |
-| Ghi provider score vào score của vector retrieval | Nhầm hai thang điểm khác ý nghĩa | Lưu provider score trong retrieval trace riêng |
-| Mất metadata khi chia chunk | Citation, phân quyền và cập nhật không còn chính xác | Sao chép provenance sang từng chunk |
-| Nhận tenant từ payload ngoài | Có thể gán quyền sai | Lấy tenant/ACL từ danh tính xác thực và chính sách máy chủ |
-| Gộp nội dung giống nhau từ nguồn khác nhau | Mất attribution, license hoặc phiên bản | Deduplicate theo định danh và chính sách provenance |
-| Tin mọi URL trong kết quả search | Có nguy cơ truy cập endpoint nội bộ hoặc nguồn độc hại | Allowlist, kiểm tra redirect và giới hạn network |
-| Để mô hình tự tạo citation | URL hoặc tên nguồn có thể không tồn tại | Dựng citation từ metadata đã xác minh |
+| Storing only a snippet without marking completeness | Model treats the excerpt as the entire document | Mark `contentCompleteness` and keep a citation to the source |
+| Using URL as the sole ID | URLs can change, redirect, or multiple records can share a URL | Combine provider and external ID; store URL separately |
+| Using crawl time as publication date | Misjudges freshness and validity | Keep `publishedAt` and `fetchedAt` separate |
+| Dropping content hash or version | Hard to detect changes and delete stale data | Record `contentHash`/`sourceVersion` and reconcile during sync |
+| Writing provider score into vector retrieval score | Confuses two scales with different meanings | Store provider scores in a separate retrieval trace |
+| Losing metadata during chunking | Citations, authorization, and updates break | Copy provenance onto every chunk |
+| Accepting tenant from external payload | Risks assigning wrong permissions | Derive tenant/ACL from authenticated identity and server policy |
+| Merging identical text from different sources | Loses attribution, license, or version | Deduplicate by identifier and provenance policy |
+| Trusting every URL in search results | Risk of accessing internal endpoints or malicious sources | Allowlist, inspect redirects, and restrict network access |
+| Letting the model generate citations freely | URLs or source names may be fabricated | Build citations from verified metadata |
 
-## Checklist thiết kế source adapter
+## Source Adapter Design Checklist
 
-Trước khi kết nối một nguồn ngoài vào RAG, hãy xác nhận:
+Before connecting an external source to RAG, confirm:
 
-- Có DTO trung gian tách schema của provider khỏi mô hình nội bộ.
-- Nội dung được parse đủ dùng và phân biệt rõ full text với snippet.
-- Mỗi Document có ID xác định, source ID và content hash.
-- Metadata giữ provider, external ID, URL chuẩn, tiêu đề, thời điểm và phiên bản.
-- Attribution, license và language được giữ khi nguồn cung cấp.
-- Tenant và ACL được gán từ ngữ cảnh xác thực đáng tin cậy.
-- Metadata được sao chép qua chunking và giữ được khi truy xuất.
-- Provider rank/score được tách khỏi score của vector search.
-- Citation được tạo từ metadata đã xác minh.
-- Có quy trình đồng bộ, phát hiện thay đổi, xóa và xử lý nguồn bị thu hồi.
-- Có kiểm thử adapter, quyền truy cập, provenance và truy vấn tích hợp.
-- Có log/metrics đủ quan sát mà không làm lộ dữ liệu nhạy cảm.
+- An intermediate DTO separates the provider's schema from the internal model.
+- Content is parsed cleanly, distinguishing full text from snippets.
+- Every Document has a deterministic ID, source ID, and content hash.
+- Metadata retains provider, external ID, canonical URL, title, timestamps, and version.
+- Attribution, license, and language are preserved when supplied by the source.
+- Tenant and ACLs are assigned from a trusted authentication context.
+- Metadata copies across chunking and survives retrieval.
+- Provider rank/score is kept separate from vector search scores.
+- Citations are generated from verified metadata.
+- Workflows exist for syncing, change detection, deletion, and retired sources.
+- Tests cover the adapter, access permissions, provenance, and integrated queries.
+- Logs and metrics provide sufficient observability without leaking sensitive data.
 
-Ánh xạ nguồn ngoài thành `Document` là ranh giới quan trọng giữa thế giới dữ liệu không đồng nhất và pipeline RAG thống nhất. Khi adapter chuẩn hóa nội dung, gán ID có thể truy nguyên và bảo toàn provenance trong metadata, Spring AI có thể tìm kiếm nhiều nguồn mà vẫn giữ được bằng chứng, attribution, quyền truy cập và khả năng cập nhật. Đây là cơ sở để câu trả lời có thể kiểm chứng thay vì chỉ là văn bản được sinh từ những đoạn dữ liệu không rõ xuất xứ.
+Mapping external sources into `Document` instances is a critical boundary between heterogeneous data worlds and a unified RAG pipeline. When adapters normalize content, assign traceable IDs, and preserve provenance in metadata, Spring AI can search multiple sources while retaining evidence, attribution, access control, and updatability. This forms the foundation for verifiable answers rather than text generated from passages of unknown origin.

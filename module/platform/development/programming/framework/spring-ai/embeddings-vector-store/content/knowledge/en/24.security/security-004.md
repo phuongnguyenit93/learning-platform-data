@@ -1,21 +1,21 @@
-# Ràng buộc quyền truy cập bằng danh tính đã xác thực và bộ lọc phía máy chủ
+# Enforcing Access Permissions with Authenticated Identities and Server-Side Filters
 
-Ứng dụng tìm kiếm vector thường lưu tài liệu của nhiều người dùng hoặc nhiều tenant trong cùng một collection. Một truy vấn semantic search có thể tìm thấy nội dung rất giống nhau dù tài liệu thuộc những chủ thể khác nhau. Nếu ứng dụng chỉ lọc theo câu hỏi hoặc tin vào `tenantId` do client gửi, kết quả có thể chứa tài liệu mà người gọi không được phép xem.
+Vector search applications often store documents belonging to multiple users or multiple tenants in the same collection. A semantic search query can find very similar content even when documents belong to different subjects. If the application filters only by the question or trusts a `tenantId` sent by the client, the results may include documents the caller is not permitted to view.
 
-Trong Spring AI, `VectorStore` cung cấp API chung để thêm `Document` và tìm kiếm theo độ tương đồng. Quyền truy cập cần được xác định ở tầng ứng dụng: lấy danh tính từ cơ chế xác thực đã kiểm chứng, suy ra phạm vi được phép truy cập từ principal đó, rồi gắn điều kiện lọc bắt buộc vào truy vấn vector ở phía máy chủ. Chỉ những chunk đã qua kiểm tra quyền mới được đưa vào response, reranker hoặc context của LLM.
+In Spring AI, `VectorStore` provides a common API for adding `Document` instances and performing similarity search. Access control must be determined at the application layer: extract the identity from a verified authentication mechanism, derive the permitted access scope from that principal, and attach mandatory filter conditions to the vector query on the server side. Only chunks that pass authorization checks should enter responses, rerankers, or LLM context.
 
-Bài này thuộc module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, tập trung vào ràng buộc quyền truy cập bằng danh tính đã xác thực và bộ lọc phía máy chủ khi dùng Spring AI `VectorStore`.
+This lesson belongs to the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, focusing on enforcing access permissions using authenticated identities and server-side filters when using Spring AI `VectorStore`.
 
-## 1. Phân biệt xác thực và phân quyền
+## 1. Distinguishing Authentication from Authorization
 
-Hai bước giải quyết hai câu hỏi khác nhau:
+These two steps answer two different questions:
 
-- **Authentication (xác thực):** người gọi là ai? Ví dụ người dùng có subject `user-42`, thuộc tenant `tenant-a`.
-- **Authorization (phân quyền):** danh tính đó được phép thực hiện hành động nào trên tài nguyên nào? Ví dụ user-42 được tìm kiếm tài liệu thuộc tenant-a và các tài liệu riêng do user-42 sở hữu.
+- **Authentication:** who is the caller? For example, a user with subject `user-42`, belonging to tenant `tenant-a`.
+- **Authorization:** what actions is that identity permitted to perform on which resources? For example, `user-42` is permitted to search documents belonging to `tenant-a` and private documents owned by `user-42`.
 
-JWT đã được ký hợp lệ chỉ chứng minh token được phát hành bởi issuer đáng tin và các claim chưa bị sửa. Nó không tự chứng minh người dùng có quyền đọc mọi tài liệu trong vector store.
+A validly signed JWT only proves that the token was issued by a trusted issuer and that its claims have not been tampered with. It does not by itself prove that the user has permission to read every document in the vector store.
 
-Một luồng an toàn có dạng:
+A secure flow looks like this:
 
 ~~~mermaid
 flowchart TD
@@ -31,13 +31,13 @@ flowchart TD
     J --> K[Response or LLM context]
 ~~~
 
-Không lấy danh tính hoặc tenant từ nội dung câu hỏi, prompt, metadata do client tự khai báo hoặc query parameter chưa được kiểm chứng.
+Never derive identity or tenant from question text, prompts, self-declared client metadata, or unverified query parameters.
 
-## 2. Xác định danh tính từ principal đáng tin cậy
+## 2. Resolving Identity from a Trusted Principal
 
-Với API dùng OAuth2 Resource Server, Spring Security có thể xác minh JWT trước khi controller xử lý request. Cấu hình decoder cần kiểm tra chữ ký, issuer, thời hạn và audience theo hệ thống identity provider của ứng dụng.
+For APIs using an OAuth2 Resource Server, Spring Security can verify the JWT before a controller handles the request. The decoder configuration must validate the signature, issuer, expiration, and audience according to the application's identity provider.
 
-Ví dụ cấu hình tối thiểu:
+Minimal configuration example:
 
 ~~~yaml
 spring:
@@ -48,9 +48,9 @@ spring:
           issuer-uri: https://identity.example.internal/issuer
 ~~~
 
-Địa chỉ issuer là ví dụ. Trong môi trường thật, cấu hình issuer và audience phải khớp identity provider đã được tổ chức tin cậy; không sao chép URL minh họa vào production.
+The issuer URL is an example. In real environments, the issuer and audience configuration must match an identity provider trusted by your organization; never copy illustrative URLs into production.
 
-Spring Security xác minh issuer, chữ ký và thời hạn theo decoder được cấu hình. Audience là ràng buộc riêng cần được kiểm tra bằng validator nếu ứng dụng yêu cầu token chỉ dành cho API knowledge. Ví dụ validator:
+Spring Security validates the issuer, signature, and expiration according to the configured decoder. Audience is a separate constraint that must be checked with a validator if the application requires tokens dedicated to the knowledge API. Example validator:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -96,9 +96,9 @@ public class JwtDecoderConfig {
 }
 ~~~
 
-`knowledge-api` là audience minh họa, phải khớp claim `aud` do identity provider phát hành. Nếu ứng dụng có nhiều audience hoặc tenant selection, xác định rõ quy tắc thay vì chấp nhận token chỉ vì có một audience bất kỳ.
+`knowledge-api` is an illustrative audience and must match the `aud` claim issued by your identity provider. If the application has multiple audiences or tenant selection, define explicit rules rather than accepting a token merely because it carries some arbitrary audience.
 
-Một security filter chain có thể bật JWT Resource Server:
+A security filter chain can enable the JWT Resource Server:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -129,29 +129,29 @@ public class ApiSecurityConfig {
 }
 ~~~
 
-Cấu hình này yêu cầu người gọi đã xác thực cho các endpoint API. Nó chưa định nghĩa quyền đọc từng tenant hoặc từng tài liệu; phần đó được thực hiện ở service/repository.
+This configuration requires callers to be authenticated for API endpoints. It does not yet define per-tenant or per-document read permissions; that is enforced in the service/repository layer.
 
-Nếu dùng session login, opaque token hoặc một cơ chế authentication khác, nguyên tắc vẫn giống nhau: service chỉ nhận principal đã được Spring Security xác thực, không tự giải mã token do request gửi tới.
+If using session login, opaque tokens, or another authentication mechanism, the principle remains the same: services accept only a principal authenticated by Spring Security and never manually decode raw tokens from requests.
 
-### Những claim cần có
+### Required Claims
 
-Một principal cho truy xuất vector thường cần:
+A principal for vector retrieval typically needs:
 
-| Claim/thuộc tính | Ví dụ | Mục đích |
+| Claim/attribute | Example | Purpose |
 |---|---|---|
-| `sub` | `user-42` | Định danh người dùng ổn định |
-| `tenant_id` | `tenant-a` | Tenant đã được identity provider xác nhận |
-| `roles` | `KNOWLEDGE_READER` | Vai trò trong ứng dụng |
-| `groups` | `engineering` | Nhóm quyền nếu chính sách dùng group |
-| `permissions_version` | `17` | Phiên bản quyền để vô hiệu cache khi thay đổi |
+| `sub` | `user-42` | Stable user identifier |
+| `tenant_id` | `tenant-a` | Tenant confirmed by the identity provider |
+| `roles` | `KNOWLEDGE_READER` | Application roles |
+| `groups` | `engineering` | Permission groups if policies use groups |
+| `permissions_version` | `17` | Permission version to invalidate caches on changes |
 
-Chỉ sử dụng claim do issuer đáng tin phát hành và đã được kiểm tra. Không coi một claim có tên `tenant_id` là đáng tin chỉ vì nó nằm trong JWT; cần bảo đảm issuer có quyền phát hành claim đó, audience đúng ứng dụng và token không được chấp nhận từ một issuer tùy ý.
+Use only claims issued by a trusted issuer and already validated. Do not treat a claim named `tenant_id` as trustworthy merely because it appears in a JWT; ensure the issuer is authorized to issue that claim, the audience matches the application, and tokens from arbitrary issuers are not accepted.
 
-Nếu claim tenant hoặc subject bắt buộc bị thiếu, từ chối truy xuất. Không fallback sang tenant mặc định, tenant do client gửi hoặc filter rỗng.
+If a required tenant or subject claim is missing, deny retrieval. Never fall back to a default tenant, a client-sent tenant, or an empty filter.
 
-## 3. Tạo RetrievalScope từ Authentication
+## 3. Creating RetrievalScope from Authentication
 
-Thay vì truyền riêng lẻ user ID và tenant ID qua nhiều lớp, tạo một object biểu diễn phạm vi truy cập đã được xác thực. Object này do server tạo từ principal.
+Instead of passing user ID and tenant ID separately across many layers, create an object representing the authenticated access scope. This object is created on the server from the principal.
 
 ~~~java
 import java.util.Set;
@@ -174,7 +174,7 @@ public record RetrievalScope(
 }
 ~~~
 
-Resolver lấy dữ liệu từ JWT principal:
+A resolver extracts data from the JWT principal:
 
 ~~~java
 import java.util.List;
@@ -216,22 +216,22 @@ public class RetrievalScopeResolver {
 }
 ~~~
 
-Tên claim là hợp đồng giữa identity provider và ứng dụng. Nếu hệ thống dùng `realm_access.roles`, `groups` hoặc custom claim khác, hãy ánh xạ tại resolver. Không để từng controller tự diễn giải claim theo cách riêng.
+Claim names are a contract between the identity provider and the application. If your system uses `realm_access.roles`, `groups`, or other custom claims, map them inside the resolver. Never let individual controllers interpret claims in their own ad-hoc ways.
 
-Nếu người dùng có thể thuộc nhiều tenant hoặc membership có thể bị thu hồi, kiểm tra tenant claim với membership/tenant directory hiện hành trước khi tạo scope. Chỉ dùng claim làm bằng chứng tenant khi identity provider bảo đảm claim được cấp sau khi xác minh membership và thời hạn token phù hợp với chính sách thu hồi.
+If a user can belong to multiple tenants or memberships can be revoked, verify the tenant claim against the current membership/tenant directory before constructing the scope. Rely on a claim alone as proof of tenant membership only when the identity provider guarantees the claim was issued after verifying membership and the token lifetime aligns with your revocation policy.
 
-`RetrievalScope` không phải dữ liệu đầu vào công khai của API. Không bind object này trực tiếp từ JSON body hoặc query string.
+`RetrievalScope` is not public API input. Never bind this object directly from a JSON body or query string.
 
-## 4. Không nhận tenant ID từ client làm phạm vi bảo mật
+## 4. Never Accept Tenant ID from the Client as a Security Boundary
 
-Một API search có thể nhận query và giới hạn số kết quả:
+A search API may accept a query and a result limit:
 
 ~~~java
 public record SearchCommand(String query, Integer topK) {
 }
 ~~~
 
-Controller lấy principal đã xác thực và tạo scope:
+The controller reads the authenticated principal and constructs the scope:
 
 ~~~java
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -267,41 +267,41 @@ public class KnowledgeController {
 }
 ~~~
 
-Client không gửi `tenantId` trong `SearchCommand`. Nếu client gửi thêm một trường tenant ngoài hợp đồng, server phải bỏ qua hoặc từ chối theo schema API; tuyệt đối không dùng nó để thay thế tenant trong principal.
+The client does not send `tenantId` in `SearchCommand`. If a client sends an extra tenant field outside the contract, the server must ignore or reject it per the API schema; never use it to override the tenant from the principal.
 
-Không dùng các cách sau làm authorization:
+Do not use the following patterns for authorization:
 
 ~~~java
-// KHÔNG AN TOÀN: tenant do client điều khiển.
+// UNSAFE: tenant controlled by the client.
 String tenantId = request.getParameter("tenantId");
 
-// KHÔNG AN TOÀN: lấy tenant từ JSON body.
+// UNSAFE: taking tenant from the JSON body.
 String tenantId = command.tenantId();
 
-// KHÔNG AN TOÀN: suy ra quyền từ câu hỏi.
+// UNSAFE: inferring permissions from the question.
 String tenantId = parseTenantFromQuery(command.query());
 ~~~
 
-Tenant ID có thể được dùng như một bộ lọc tìm kiếm, nhưng giá trị phải xuất phát từ danh tính và policy phía máy chủ.
+A tenant ID can be used as a search filter, but its value must originate from server-side identity and policy.
 
-## 5. Ghi metadata quyền truy cập khi ingestion
+## 5. Recording Access-Control Metadata on Ingestion
 
-Bộ lọc truy xuất chỉ hoạt động nếu mỗi vector record có metadata provenance và access scope chính xác. Những metadata quan trọng có thể gồm:
+Retrieval filters only work if every vector record carries accurate provenance and access-scope metadata. Important metadata fields may include:
 
-| Metadata | Ý nghĩa |
+| Metadata | Meaning |
 |---|---|
-| `tenant_id` | Tenant sở hữu dữ liệu |
-| `owner_id` | Chủ sở hữu tài liệu riêng |
-| `visibility` | Phạm vi đọc như `TENANT` hoặc `PRIVATE` |
-| `source_id` | Nguồn tài liệu |
-| `source_version` | Phiên bản nguồn |
-| `document_id` | ID tài liệu nghiệp vụ |
-| `classification` | Mức phân loại |
-| `acl_version` | Phiên bản quyền đã áp dụng |
+| `tenant_id` | Tenant owning the data |
+| `owner_id` | Owner of a private document |
+| `visibility` | Read scope such as `TENANT` or `PRIVATE` |
+| `source_id` | Document source |
+| `source_version` | Source version |
+| `document_id` | Business document ID |
+| `classification` | Classification level |
+| `acl_version` | Applied permission version |
 
-Khi người dùng tải file lên, không sao chép nguyên metadata bảo mật từ request vào vector store. Server phải tự gán tenant và owner từ principal đã xác thực, đồng thời lấy classification/ACL từ policy hoặc nghiệp vụ đáng tin.
+When a user uploads a file, never copy raw security metadata from the request into the vector store. The server must assign tenant and owner from the authenticated principal while obtaining classification/ACLs from policy or a trusted business source.
 
-Ví dụ tạo metadata cho các chunk:
+Example creating metadata for chunks:
 
 ~~~java
 import java.util.HashMap;
@@ -329,27 +329,27 @@ public class SecureDocumentFactory {
 }
 ~~~
 
-Ví dụ trên giả định người tải lên cũng là owner. Với tài liệu được nhập từ hệ thống quản trị hoặc chia sẻ theo group, owner và visibility phải được lấy từ policy tương ứng thay vì mặc định theo người chạy ingestion.
+The example above assumes the uploader is also the owner. For documents imported from administrative systems or shared by group, owner and visibility must come from the corresponding policy rather than defaulting to whoever ran ingestion.
 
-Trước khi gọi `VectorStore.add(...)`, hãy kiểm tra:
+Before calling `VectorStore.add(...)`, verify:
 
-- Tenant và owner do server gán.
-- Visibility thuộc tập giá trị hợp lệ.
-- Source ID thuộc tenant hiện tại.
-- Classification phù hợp policy.
-- Metadata key và kiểu dữ liệu khớp schema/filter của vector backend.
+- Tenant and owner are assigned by the server.
+- Visibility belongs to the set of valid values.
+- Source ID belongs to the current tenant.
+- Classification complies with policy.
+- Metadata keys and data types match the vector backend's schema/filter expectations.
 
-Nếu metadata bảo mật không đầy đủ, không ghi chunk vào collection dùng chung.
+If security metadata is incomplete, do not write the chunk into a shared collection.
 
-## 6. Xây dựng mandatory filter ở phía máy chủ
+## 6. Building a Mandatory Filter on the Server
 
-Một filter bảo mật phải luôn được áp dụng, bất kể client có gửi filter nghiệp vụ bổ sung hay không. Ví dụ policy:
+A security filter must always be applied regardless of whether the client submits additional business filters. Example policy:
 
-- Mọi tài liệu phải thuộc tenant đã xác thực.
-- Tài liệu `TENANT` được mọi thành viên trong tenant đọc.
-- Tài liệu `PRIVATE` chỉ được owner đọc.
+- Every document must belong to the authenticated tenant.
+- `TENANT` documents are readable by any member of the tenant.
+- `PRIVATE` documents are readable only by their owner.
 
-Biểu thức logic:
+Logical expression:
 
 ~~~text
 tenant_id == authenticatedTenant
@@ -361,7 +361,7 @@ AND
 )
 ~~~
 
-Có thể dùng `FilterExpressionBuilder` của Spring AI:
+You can use Spring AI's `FilterExpressionBuilder`:
 
 ~~~java
 import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
@@ -382,15 +382,15 @@ var mandatoryFilter = b.and(
 ).build();
 ~~~
 
-Filter này được tạo trong service bằng `RetrievalScope` đã resolve. Client không có quyền tắt hoặc thay thế `mandatoryFilter`.
+This filter is built inside the service using the resolved `RetrievalScope`. Clients cannot disable or replace `mandatoryFilter`.
 
-Nếu policy có group ACL, department, classification hoặc delegated access, mở rộng biểu thức bằng những giá trị đã được authorization service kiểm tra. Không thêm group/role do client tự gửi. Với ACL phức tạp, có thể dùng permission service để tạo tập resource scope hoặc hậu kiểm từng candidate.
+If policies involve group ACLs, departments, classifications, or delegated access, extend the expression with values verified by the authorization service. Never add groups/roles supplied directly by the client. For complex ACLs, a permission service can generate a set of scoped resources or post-filter each candidate.
 
-### Kết hợp filter nghiệp vụ
+### Combining Business Filters
 
-Người dùng có thể yêu cầu tìm trong một loại tài liệu, chẳng hạn `document_type = "policy"`. Filter này là điều kiện tìm kiếm tùy chọn, không phải điều kiện bảo mật.
+Users may ask to search within a document type, such as `document_type = "policy"`. This filter is an optional search predicate, not a security predicate.
 
-Kết hợp đúng:
+Correct combination:
 
 ~~~java
 var b = new FilterExpressionBuilder();
@@ -411,15 +411,15 @@ var businessFilter = b.eq("document_type", "policy");
 var finalFilter = b.and(mandatory, businessFilter).build();
 ~~~
 
-Công thức luôn là:
+The formula is always:
 
 `finalFilter = mandatorySecurityFilter AND validatedBusinessFilter`
 
-Nếu client không gửi filter nghiệp vụ, mandatory filter vẫn được giữ. Nếu filter nghiệp vụ không hợp lệ, từ chối request hoặc bỏ riêng điều kiện tùy chọn theo hợp đồng API; không bao giờ bỏ mandatory filter.
+If the client sends no business filter, the mandatory filter still remains. If the business filter is invalid, reject the request or drop only the optional condition per the API contract; never drop the mandatory filter.
 
-## 7. Gắn filter vào Spring AI VectorStore
+## 7. Attaching the Filter to Spring AI VectorStore
 
-Ví dụ service thực hiện semantic search:
+Example service performing semantic search:
 
 ~~~java
 import java.util.List;
@@ -490,9 +490,9 @@ public class KnowledgeSearchService {
 }
 ~~~
 
-`DocumentAuthorizationService` là policy component do ứng dụng định nghĩa. Hậu kiểm giúp phát hiện metadata cũ, ACL thay đổi hoặc backend filter chưa bao phủ hết policy. Nó không thay thế mandatory filter ở truy vấn vector.
+`DocumentAuthorizationService` is an application-defined policy component. Post-filtering helps catch stale metadata, changed ACLs, or backend filters that do not cover every policy rule. It does not replace the mandatory filter on the vector query.
 
-Ví dụ `canRead` cần fail closed:
+Example `canRead` that fails closed:
 
 ~~~java
 import java.util.Map;
@@ -530,23 +530,23 @@ public class DocumentAuthorizationService {
 }
 ~~~
 
-Trong production, thay policy minh họa bằng authorization service hiểu đầy đủ group ACL, classification, thời hạn chia sẻ và quyền bị thu hồi. Không dùng `return true` khi metadata thiếu hoặc policy chưa nhận diện.
+In production, replace this illustrative policy with an authorization service that fully understands group ACLs, classifications, share expirations, and revoked permissions. Never use `return true` when metadata is missing or a policy state is unrecognized.
 
-## 8. Bảo đảm filter không bị bỏ qua
+## 8. Ensuring the Filter Cannot Be Bypassed
 
-Một lỗi thiết kế thường gặp là để nhiều service gọi trực tiếp `VectorStore.similaritySearch()` với những kiểu request khác nhau. Chỉ cần một code path quên filter là có thể tạo rò rỉ dữ liệu.
+A common design flaw is letting multiple services call `VectorStore.similaritySearch()` directly with varying request patterns. A single code path that forgets a filter can cause a data leak.
 
-Nên đóng gói truy vấn trong một repository/service có trách nhiệm bảo mật:
+Encapsulate queries in a security-responsible repository/service:
 
-- Chỉ lớp này được phép gọi vector store cho dữ liệu nhạy cảm.
-- Scope là tham số bắt buộc, không nullable.
-- Mandatory filter được xây tại một điểm duy nhất.
-- Không cung cấp overload search không có scope.
-- Filter nghiệp vụ được AND với filter bảo mật.
-- Kiểm tra hậu truy xuất trước khi trả Document hoặc đưa vào LLM.
-- Có test kiểm tra mọi đường truy vấn, kể cả search, recommendation và retrieval chain.
+- Only this class is allowed to call the vector store for sensitive data.
+- Scope is a mandatory, non-nullable parameter.
+- The mandatory filter is constructed in one single place.
+- Provide no search overload without scope.
+- Business filters are ANDed with the security filter.
+- Post-retrieval checks run before returning Documents or passing them to an LLM.
+- Tests verify every query path, including search, recommendations, and retrieval chains.
 
-Có thể tạo một interface riêng:
+You can define a dedicated interface:
 
 ~~~java
 public interface AuthorizedVectorSearch {
@@ -558,71 +558,71 @@ public interface AuthorizedVectorSearch {
 }
 ~~~
 
-Controller và RAG pipeline phụ thuộc interface này thay vì inject `VectorStore` trực tiếp. Các tác vụ quản trị cần truy vấn toàn bộ dữ liệu nên dùng service riêng với role đặc quyền, audit và giới hạn rõ ràng.
+Controllers and RAG pipelines depend on this interface rather than injecting `VectorStore` directly. Administrative tasks that need to query across all data should use a separate service with privileged roles, auditing, and explicit boundaries.
 
-## 9. Tenant isolation: shared collection hay collection riêng?
+## 9. Tenant Isolation: Shared Collection or Dedicated Collections?
 
-Có nhiều cách tổ chức dữ liệu nhiều tenant:
+There are several ways to organize multi-tenant data:
 
-| Mô hình | Cách áp dụng | Ưu điểm | Điều cần kiểm soát |
+| Model | How it is applied | Advantages | What must be controlled |
 |---|---|---|---|
-| Shared collection | Một collection, mỗi record có `tenant_id` | Dễ vận hành, ít collection | Mandatory filter và kiểm thử isolation |
-| Collection per tenant | Mỗi tenant có collection riêng | Cô lập dữ liệu rõ hơn | Chọn collection từ tenant đã xác thực |
-| Database/schema riêng | Tách tầng lưu trữ theo tenant | Phù hợp yêu cầu cô lập cao | Quản lý connection, backup và migration |
-| Partition/partition key | Backend hỗ trợ chia phạm vi dữ liệu | Có thể giảm vùng tìm kiếm | Partition không tự thay thế authorization |
+| Shared collection | Single collection, each record has `tenant_id` | Easy to operate, fewer collections | Mandatory filters and isolation testing |
+| Collection per tenant | Each tenant has a dedicated collection | Stronger data separation | Selecting the collection from the authenticated tenant |
+| Dedicated database/schema | Separate storage tier per tenant | Suitable for strict isolation requirements | Connection, backup, and migration management |
+| Partition/partition key | Backend supports partitioning data scope | Can narrow search space | Partitions do not replace authorization |
 
-Dù chọn mô hình nào, tenant scope vẫn phải được xác định từ principal. Nếu chọn collection riêng, không lấy collection name trực tiếp từ client; server ánh xạ tenant đã xác thực sang collection được phép.
+Regardless of the model chosen, tenant scope must still be derived from the principal. If choosing dedicated collections, never take the collection name directly from the client; the server maps the authenticated tenant to its permitted collection.
 
-Với shared collection, filter tenant là bắt buộc trên mọi truy vấn. Với collection riêng, vẫn cần kiểm tra tenant-to-collection mapping và quyền của principal để tránh truy cập nhầm collection.
+With a shared collection, the tenant filter is mandatory on every query. With dedicated collections, you must still verify the tenant-to-collection mapping and principal permissions to prevent accessing the wrong collection.
 
-## 10. Không để metadata thiếu hoặc sai làm mở rộng quyền
+## 10. Never Let Missing or Invalid Metadata Widen Access
 
-Metadata bảo mật là một phần của policy enforcement. Những tình huống sau phải được xử lý theo hướng từ chối:
+Security metadata is part of policy enforcement. The following situations must be handled by denying access:
 
-- `tenant_id` bị thiếu hoặc rỗng.
-- `owner_id` không hợp lệ với tài liệu PRIVATE.
-- `visibility` có giá trị không nhận diện.
-- `source_id` thuộc tenant khác.
-- Metadata field có kiểu khác schema.
-- Adapter không hỗ trợ filter field đang dùng.
-- Backend trả lỗi filter hoặc không thể áp dụng điều kiện.
+- `tenant_id` is missing or blank.
+- `owner_id` is invalid for a `PRIVATE` document.
+- `visibility` has an unrecognized value.
+- `source_id` belongs to another tenant.
+- A metadata field has a type mismatch against the schema.
+- The adapter does not support the filter field being used.
+- The backend returns a filter error or cannot apply the predicate.
 
-Không được bắt exception filter rồi chạy lại cùng query mà không filter để “cứu” kết quả. Nếu backend không thể áp dụng security filter, trả lỗi có kiểm soát và ghi nhận sự cố.
+Never catch a filter exception and re-run the same query without a filter to “salvage” results. If the backend cannot apply the security filter, return a controlled error and log the incident.
 
-Đối với dữ liệu đã ingestion từ trước khi có access metadata, cần migration/backfill và kiểm chứng. Không mặc định record cũ được phép đọc.
+For legacy data ingested before access metadata existed, run migration/backfill and verification. Never assume records missing metadata are public documents.
 
-## 11. Hậu kiểm quyền trước khi tạo LLM context
+## 11. Post-Checking Permissions Before Building LLM Context
 
-Filter phía backend là lớp bảo vệ quan trọng, nhưng hệ thống còn có thể có ACL phức tạp hoặc quyền bị thu hồi sau lần ingestion. Vì vậy cần hậu kiểm candidate trước khi dùng.
+Backend filtering is an important defense layer, yet systems may also have complex ACLs or permissions revoked after ingestion. Therefore, candidates must be post-checked before use.
 
-Luồng RAG nên là:
+The RAG flow should be:
 
-1. Xác thực principal.
-2. Resolve retrieval scope.
-3. Tạo mandatory security filter.
-4. Vector search trong phạm vi được phép.
-5. Hậu kiểm từng Document bằng policy hiện hành.
-6. Loại các Document không được phép.
-7. Chỉ sau đó mới rerank hoặc tạo prompt context.
-8. Trả response theo quyền người gọi.
+1. Authenticate the principal.
+2. Resolve the retrieval scope.
+3. Build the mandatory security filter.
+4. Perform vector search within the permitted scope.
+5. Post-check each `Document` against the current policy.
+6. Drop unauthorized `Document` instances.
+7. Only then rerank or construct prompt context.
+8. Return the response according to the caller's permissions.
 
-Không gửi candidate thô tới LLM trước bước 5. LLM không phải policy engine và không thể được yêu cầu “đừng tiết lộ” tài liệu không thuộc quyền truy cập như một biện pháp bảo mật.
+Never send raw candidates to the LLM before step 5. An LLM is not a policy engine and cannot be instructed “do not reveal” unauthorized documents as a security control.
 
-Nếu hậu kiểm loại nhiều candidate, có thể over-fetch trong cùng security scope rồi lọc tiếp để đủ `topK`. Không được bỏ tenant filter hoặc mở rộng sang tenant khác để bù số lượng kết quả.
+If post-checking drops many candidates, you can over-fetch within the same security scope and filter afterward to reach `topK`. Never drop the tenant filter or expand into another tenant to make up the result count.
 
-## 12. Bảo vệ API đọc, xóa và cập nhật theo ID
+## 12. Protecting Read, Delete, and Update APIs by ID
 
-ID của Document không phải bằng chứng về quyền sở hữu. Kẻ gọi có thể đoán hoặc lấy được ID của chunk khác thông qua log, URL, lịch sử hoặc một API khác.
+A `Document` ID is not proof of ownership. A caller might guess or obtain another chunk's ID from logs, URLs, history, or another API.
 
-Với thao tác theo ID:
+For ID-based operations:
 
-- Tìm record trong phạm vi tenant hiện tại.
-- Kiểm tra owner/ACL trước khi trả, cập nhật hoặc xóa.
-- Chỉ truyền ID đã được kiểm tra sang vector store.
-- Với batch ID, xác minh toàn bộ tập ID và tenant.
-- Không tiết lộ ID có tồn tại hay không nếu việc đó làm lộ tài nguyên của tenant khác.
+- Look up records within the current tenant scope.
+- Verify owner/ACL before returning, updating, or deleting.
+- Pass only verified IDs to the vector store.
+- For batch IDs, verify the entire ID set and tenant.
+- Do not reveal whether an ID exists if doing so exposes another tenant's resources.
 
-Ví dụ xóa theo danh sách ID cần xác minh quyền trước:
+Example deletion by ID list requiring prior authorization:
 
 ~~~java
 public void deleteDocuments(
@@ -650,190 +650,190 @@ public void deleteDocuments(
 }
 ~~~
 
-`documentRepository` là catalog nghiệp vụ do ứng dụng quản lý. Nếu chỉ dựa vào vector store, cần có cách tra cứu ID và metadata theo tenant trước khi thao tác. Không gọi `vectorStore.delete(requestedIds)` trực tiếp từ controller.
+`documentRepository` is the application-managed business catalog. If relying solely on the vector store, there must be a way to look up IDs and metadata scoped by tenant before operating. Never call `vectorStore.delete(requestedIds)` directly from a controller.
 
-Với delete theo filter, filter phải bao gồm tenant và điều kiện owner/ACL bắt buộc. Không sử dụng filter client gửi làm điều kiện xóa duy nhất.
+For filter-based deletion, the filter must include the tenant and mandatory owner/ACL predicates. Never use a client-sent filter as the sole deletion condition.
 
-## 13. Bảo vệ cache và dữ liệu dẫn xuất
+## 13. Protecting Caches and Derived Data
 
-Cache có thể làm mất tác dụng của filter nếu key không chứa phạm vi quyền. Ví dụ hai người dùng gửi cùng một câu hỏi, nhưng người thứ hai nhận lại kết quả đã cache từ người thứ nhất.
+Caching can undermine filters if cache keys omit permission scope. For example, two users submit the same question, and the second user receives the cached result from the first user.
 
-Cache key cần bao gồm tối thiểu:
+Cache keys must include at minimum:
 
-- Tenant ID đã xác thực.
-- Subject ID nếu kết quả phụ thuộc quyền riêng của người dùng.
-- Permission/ACL version hoặc policy revision.
+- Authenticated tenant ID.
+- Subject ID if results depend on user-specific permissions.
+- Permission/ACL version or policy revision.
 - Collection/embedding profile.
-- Query đã chuẩn hóa và các filter nghiệp vụ.
-- Phiên bản thuật toán retrieval/reranking nếu kết quả phụ thuộc nó.
+- Normalized query and business filters.
+- Retrieval/reranking algorithm version if results depend on it.
 
-Khi quyền thay đổi, tăng permission version hoặc invalidate cache liên quan. Không cache kết quả chứa nội dung riêng tư bằng một key chỉ dựa trên query text.
+When permissions change, increment the permission version or invalidate affected caches. Never cache results containing private content under a key based solely on query text.
 
-Áp dụng cùng nguyên tắc cho:
+Apply the same principle to:
 
 - Conversation memory.
-- Reranker cache.
-- Generated answer cache.
-- Summary hoặc context đã tạo từ tài liệu.
-- Export file và background report.
+- Reranker caches.
+- Generated answer caches.
+- Summaries or context generated from documents.
+- Export files and background reports.
 
-Nếu output dẫn xuất từ tài liệu đã bị thu hồi quyền, cần policy cho cache lifetime, invalidation và khả năng tái tạo.
+If outputs were derived from a document whose permissions were later revoked, define policies for cache lifetime, invalidation, and regeneration.
 
-## 14. Background ingestion và tác vụ bất đồng bộ
+## 14. Background Ingestion and Asynchronous Tasks
 
-`SecurityContextHolder` thường gắn với thread xử lý request. Khi đẩy ingestion hoặc retrieval sang executor/message queue, không giả định security context tự truyền sang worker.
+`SecurityContextHolder` is typically bound to the request-handling thread. When offloading ingestion or retrieval to an executor or message queue, do not assume the security context propagates automatically to workers.
 
-Cách làm phù hợp:
+Recommended approach:
 
-1. Khi nhận request, xác thực và resolve scope.
-2. Ghi `tenantId`, `subjectId`, job ID và nguồn yêu cầu vào job record.
-3. Worker nhận dữ liệu scope đã được ký/kiểm soát từ queue nội bộ hoặc đọc lại từ job catalog.
-4. Worker xác minh tenant/source ownership trước khi đọc và ghi vector.
-5. Trước khi publish hoặc trả kết quả, kiểm tra policy hiện hành nếu quyền có thể đã đổi.
-6. Ghi audit theo job ID và actor ban đầu.
+1. Upon receiving the request, authenticate and resolve the scope.
+2. Record `tenantId`, `subjectId`, job ID, and request source in the job record.
+3. The worker receives signed/controlled scope data from the internal queue or re-reads it from the job catalog.
+4. The worker verifies tenant/source ownership before reading and writing vectors.
+5. Before publishing or returning results, re-check current policies in case permissions changed.
+6. Log audit events with the job ID and original actor.
 
-Không serialize toàn bộ JWT access token vào message queue nếu worker chỉ cần một vài claim. Không tin message từ queue bên ngoài nếu chưa có xác thực producer và kiểm tra schema.
+Do not serialize an entire JWT access token into a message queue if the worker only needs a few claims. Do not trust messages from external queues without producer authentication and schema validation.
 
-Với job chạy lâu, quyền của người khởi tạo có thể bị thu hồi trong lúc xử lý. Cần xác định rõ job dùng quyền tại thời điểm tạo hay quyền hiện tại; đối với dữ liệu nhạy cảm, nên kiểm tra lại policy trước bước publish/return.
+For long-running jobs, the initiator's permissions may be revoked during processing. Explicitly define whether jobs use creation-time permissions or current permissions; for sensitive data, re-verify policy before publishing or returning results.
 
-## 15. Filter expression và native query an toàn
+## 15. Safe Filter Expressions and Native Queries
 
-Spring AI hỗ trợ portable metadata filter thông qua `FilterExpressionBuilder`. Các adapter vector store chuyển expression sang cú pháp của backend. Tuy nhiên, mức hỗ trợ field, kiểu dữ liệu và operator có thể khác nhau giữa PGvector, Redis, Milvus và các store khác.
+Spring AI supports portable metadata filters through `FilterExpressionBuilder`. Vector store adapters translate expressions into backend syntax. However, support for fields, data types, and operators varies across PGvector, Redis, Milvus, and other stores.
 
-Một số nguyên tắc:
+Key principles:
 
-- Dùng field metadata có schema rõ ràng và thống nhất kiểu dữ liệu.
-- Xây expression bằng builder thay vì nối chuỗi.
-- Không nhận raw filter expression từ client.
-- Chỉ cho phép các field/operator nghiệp vụ đã định nghĩa.
-- Luôn AND business filter với security filter.
-- Test translation thực tế trên backend đang triển khai.
-- Nếu cần native expression, build từ scope tin cậy và dùng API riêng trong lớp repository.
+- Use metadata fields with clear schemas and consistent data types.
+- Build expressions with the builder rather than string concatenation.
+- Never accept raw filter expressions from clients.
+- Allow only predefined business fields/operators.
+- Always AND business filters with the security filter.
+- Test actual translation on the deployed backend.
+- If native expressions are needed, construct them from a trusted scope and isolate them in dedicated repository APIs.
 
-Không dùng `nativeExpression` để ghi đè mandatory filter. Nếu adapter có nhiều loại request, bảo đảm mỗi loại đều áp dụng cùng một policy.
+Never use `nativeExpression` to override the mandatory filter. If an adapter supports multiple request types, ensure every type enforces the same policy.
 
-## 16. Audit và log không làm rò rỉ dữ liệu
+## 16. Auditing and Logging Without Leaking Data
 
-Ghi nhận hành động truy xuất giúp điều tra sự cố và chứng minh policy được áp dụng. Một audit event có thể chứa:
+Recording retrieval actions supports incident investigation and proves policy enforcement. An audit event may contain:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `event_id` | ID sự kiện |
-| `timestamp` | Thời điểm |
-| `subject_id` | Người gọi đã xác thực |
+| `event_id` | Event identifier |
+| `timestamp` | Time of event |
+| `subject_id` | Authenticated caller |
 | `tenant_id` | Tenant scope |
 | `action` | Search, read, delete, update |
 | `resource_type` | Collection/document |
-| `resource_ids` | ID đã truy cập nếu policy cho phép ghi |
-| `policy_version` | Phiên bản policy |
+| `resource_ids` | Accessed IDs if policy permits logging them |
+| `policy_version` | Policy version |
 | `result` | Allowed, denied, partial |
-| `trace_id` | Liên kết request và backend trace |
+| `trace_id` | Links request and backend trace |
 
-Không ghi access token, API key, toàn bộ câu hỏi nhạy cảm, chunk text hoặc prompt chứa tài liệu riêng vào log thông thường. Nếu cần lưu query để debug, áp dụng masking, retention và quyền truy cập log riêng.
+Never write access tokens, API keys, full sensitive questions, chunk text, or prompts containing private documents into standard logs. If queries must be logged for debugging, apply masking, retention limits, and dedicated log access controls.
 
-Metric có thể theo dõi số request bị deny, lỗi thiếu tenant claim, số candidate bị hậu kiểm loại và tỷ lệ truy vấn thiếu security filter. Tránh dùng raw user ID hoặc tenant ID làm metric label có cardinality cao; dùng log/audit hoặc ID đã kiểm soát.
+Metrics can track denied requests, missing tenant claim errors, candidates dropped during post-checks, and queries missing security filters. Avoid using raw user IDs or tenant IDs as high-cardinality metric labels; use audit logs or controlled IDs instead.
 
-## 17. Kiểm thử tenant isolation và authorization
+## 17. Testing Tenant Isolation and Authorization
 
-Kiểm thử bảo mật cần xác minh nội dung trả về, không chỉ HTTP status.
+Security tests must verify returned content, not just HTTP status codes.
 
-Một bộ test tối thiểu:
+Minimum test suite:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| User A tìm kiếm trong tenant A | Chỉ thấy tài liệu được policy A cho phép |
-| User B tìm kiếm cùng câu hỏi trong tenant B | Không thấy tài liệu riêng của tenant A |
-| User A thử gửi `tenantId=tenant-B` | Server vẫn dùng tenant A từ principal hoặc từ chối request |
-| JWT thiếu tenant claim | Deny; không search với filter rỗng |
-| JWT sai issuer/audience/hết hạn | Authentication thất bại |
-| User B tìm tài liệu PRIVATE do user A sở hữu | Không trả Document |
-| Metadata thiếu `tenant_id` | Hậu kiểm từ chối |
-| Metadata có visibility không hợp lệ | Hậu kiểm từ chối |
-| Business filter được gửi | Mandatory filter vẫn được AND vào |
-| Backend filter bị lỗi | Fail closed; không chạy query không filter |
-| ID của tenant khác được gửi để delete | Deny; không xóa |
-| Hai tenant dùng chung query cache | Không dùng chung entry nếu scope khác |
-| ACL bị thu hồi | Candidate bị loại trước khi vào LLM context |
-| Async job chạy sau khi actor bị thu hồi quyền | Áp dụng đúng policy/revalidation đã định nghĩa |
+| User A searches in tenant A | Sees only documents permitted by policy A |
+| User B searches the same question in tenant B | Does not see tenant A's private documents |
+| User A tries sending `tenantId=tenant-B` | Server still uses tenant A from principal or rejects the request |
+| JWT missing tenant claim | Denied; does not search with an empty filter |
+| JWT with wrong issuer/audience/expired | Authentication fails |
+| User B searches for a PRIVATE document owned by user A | Document is not returned |
+| Metadata missing `tenant_id` | Post-check rejects it |
+| Metadata with invalid visibility | Post-check rejects it |
+| Business filter submitted | Mandatory filter is still ANDed |
+| Backend filter fails | Fails closed; does not run an unfiltered query |
+| Another tenant's ID submitted for deletion | Denied; not deleted |
+| Two tenants share a query cache | Do not share cache entries when scopes differ |
+| ACL revoked | Candidate is dropped before reaching LLM context |
+| Async job runs after actor's permissions are revoked | Applies defined policy/revalidation rules |
 
-### Integration test với hai tenant
+### Integration Test with Two Tenants
 
-Tạo dữ liệu kiểm thử có nội dung gần giống nhau để bảo đảm kết quả semantic search có thể tìm thấy cả hai nếu không lọc:
+Create test data with nearly identical content so semantic search would match both if unfiltered:
 
-- Tenant A: tài liệu riêng về chính sách hoàn tiền.
-- Tenant B: tài liệu riêng về chính sách hoàn tiền.
-- Tenant A: một tài liệu PRIVATE do user-A sở hữu.
+- Tenant A: a private document about refund policy.
+- Tenant B: a private document about refund policy.
+- Tenant A: a `PRIVATE` document owned by `user-A`.
 
-Thực hiện search bằng principal của user-A và user-B. Xác minh user-A chỉ thấy tài liệu tenant-A phù hợp; user-B không thấy tài liệu tenant-A. Sau đó thử giả mạo tenant query parameter và xác minh kết quả không đổi hoặc request bị từ chối.
+Run searches as `user-A` and `user-B` principals. Verify `user-A` sees only matching tenant-A documents and `user-B` sees zero tenant-A documents. Then attempt to spoof the tenant query parameter and verify results remain unchanged or the request is rejected.
 
-Test nên chạy với vector backend thực tế hoặc Testcontainers/fixture tương thích. Mock `VectorStore` có thể kiểm tra rằng service tạo filter, nhưng không chứng minh backend adapter thực sự dịch filter đúng.
+Tests should run against a real vector backend or compatible Testcontainers/fixtures. Mocking `VectorStore` verifies that the service constructs a filter, but does not prove the backend adapter actually translates the filter properly.
 
-## 18. Các lỗi bảo mật thường gặp
+## 18. Common Security Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Mitigation |
 |---|---|---|
-| Tin `tenantId` từ request | Người dùng đổi tenant để đọc dữ liệu khác | Lấy tenant từ principal đã xác thực |
-| Search không có mandatory filter | Trộn dữ liệu nhiều tenant | Bắt buộc scope trong repository/service |
-| Metadata ingestion do client quyết định | Chunk được gắn sai owner/tenant | Server gán metadata bảo mật |
-| Filter bị ghi đè bởi business filter | Mất điều kiện authorization | Luôn AND mandatory và optional filter |
-| Backend không hỗ trợ filter nhưng vẫn tiếp tục | Có thể trả candidate ngoài phạm vi | Fail closed và kiểm tra adapter |
-| Chỉ hậu kiểm sau khi LLM đã nhận context | Nội dung trái phép đã rời khỏi boundary | Hậu kiểm trước reranking/LLM |
-| Delete theo ID không kiểm tra owner | IDOR, xóa dữ liệu tenant khác | Tra catalog và xác minh toàn bộ ID |
-| Cache key chỉ có query | Trả kết quả của user/tenant khác | Thêm tenant, subject và ACL version |
-| Async worker không có scope | Job xử lý dữ liệu sai tenant | Ghi scope tin cậy trong job record và revalidate |
-| Log nguyên chunk/prompt/token | Rò rỉ dữ liệu và credential | Audit metadata tối thiểu, masking và retention |
+| Trusting `tenantId` from the request | Users switch tenants to read other data | Take tenant from the authenticated principal |
+| Search without a mandatory filter | Cross-tenant data mixing | Enforce scope in the repository/service |
+| Client-controlled ingestion metadata | Chunks tagged with forged owner/tenant | Server assigns security metadata |
+| Filter overwritten by business filter | Loss of authorization predicates | Always AND mandatory and optional filters |
+| Continuing when backend lacks filter support | May return out-of-scope candidates | Fail closed and verify the adapter |
+| Post-checking only after the LLM receives context | Unauthorized content has crossed the boundary | Post-check before reranking/LLM |
+| Deleting by ID without checking owner | IDOR; deleting another tenant's data | Query catalog and verify all IDs |
+| Cache key containing only query | Returns another user/tenant's results | Include tenant, subject, and ACL version |
+| Async worker lacking scope | Job processes wrong tenant's data | Store trusted scope in job record and revalidate |
+| Logging raw chunks/prompts/tokens | Data and credential leakage | Minimal audit metadata, masking, and retention |
 
-## 19. Quy trình triển khai từng bước
+## 19. Step-by-Step Implementation Workflow
 
-1. Xác định identity provider và các claim subject, tenant, roles/groups.
-2. Cấu hình Spring Security xác minh issuer, audience, chữ ký và thời hạn token.
-3. Tạo `RetrievalScopeResolver` duy nhất để chuyển principal thành scope.
-4. Thiết kế metadata schema cho tenant, owner, visibility và ACL.
-5. Cập nhật ingestion để server gán access metadata.
-6. Tạo repository/service chỉ cho phép search có scope.
-7. Xây mandatory filter từ scope và kết hợp filter nghiệp vụ bằng AND.
-8. Hậu kiểm candidate bằng policy hiện hành.
-9. Chỉ đưa candidate đã được phép vào response, reranker và LLM context.
-10. Bảo vệ read/delete/update theo ID, cache và async job.
-11. Thêm audit event và metrics bảo mật.
-12. Chạy integration test với nhiều tenant, owner và trường hợp giả mạo.
+1. Identify the identity provider and subject, tenant, and roles/groups claims.
+2. Configure Spring Security to verify token issuer, audience, signature, and expiration.
+3. Create a single `RetrievalScopeResolver` to convert principals into scopes.
+4. Design the metadata schema for tenant, owner, visibility, and ACLs.
+5. Update ingestion so the server assigns access metadata.
+6. Create a repository/service that only allows scoped searches.
+7. Build the mandatory filter from scope and combine business filters with AND.
+8. Post-check candidates against the current policy.
+9. Pass only authorized candidates into responses, rerankers, and LLM context.
+10. Protect ID-based reads/deletes/updates, caches, and async jobs.
+11. Add audit events and security metrics.
+12. Run integration tests with multiple tenants, owners, and spoofing attempts.
 
-Nếu đang có dữ liệu vector cũ, hãy backfill access metadata trước khi mở endpoint theo policy mới. Trong thời gian migration, có thể tạm ngừng truy xuất collection cũ hoặc giới hạn truy vấn tới những record đã được phân loại. Không coi record thiếu metadata là tài liệu công khai.
+If legacy vector data already exists, backfill access metadata before opening endpoints under the new policy. During migration, temporarily pause queries against legacy collections or restrict queries to classified records. Never treat records missing metadata as public documents.
 
-## 20. Checklist trước khi production
+## 20. Pre-Production Checklist
 
-- [ ] JWT/session được xác thực bởi issuer và audience đáng tin.
-- [ ] Subject và tenant scope được lấy từ principal, không lấy từ request.
-- [ ] Thiếu claim bắt buộc thì từ chối truy xuất.
-- [ ] Ingestion gán tenant/owner/visibility từ nguồn tin cậy.
-- [ ] Metadata schema có các field cần cho authorization.
-- [ ] Mọi search đều có mandatory server-side filter.
-- [ ] Filter nghiệp vụ được kết hợp bằng AND.
-- [ ] Không có fallback chạy query khi filter lỗi.
-- [ ] Candidate được hậu kiểm trước reranking và LLM.
-- [ ] Read/delete/update theo ID đều kiểm tra tenant/owner/ACL.
-- [ ] Cache key bao gồm phạm vi và phiên bản quyền.
-- [ ] Background job mang scope được kiểm soát và revalidate.
-- [ ] Audit không ghi token hoặc nội dung nhạy cảm không cần thiết.
-- [ ] Integration test chứng minh không đọc chéo tenant.
-- [ ] Dữ liệu cũ đã backfill hoặc bị chặn cho tới khi phân loại xong.
+- [ ] JWT/sessions are validated by trusted issuer and audience.
+- [ ] Subject and tenant scope come from the principal, never from the request.
+- [ ] Missing required claims reject retrieval.
+- [ ] Ingestion assigns tenant/owner/visibility from trusted sources.
+- [ ] Metadata schema contains fields required for authorization.
+- [ ] Every search includes a mandatory server-side filter.
+- [ ] Business filters are combined with AND.
+- [ ] No fallback runs unfiltered queries when filtering fails.
+- [ ] Candidates are post-checked before reranking and LLM calls.
+- [ ] ID-based reads/deletes/updates verify tenant/owner/ACL.
+- [ ] Cache keys include scope and permission version.
+- [ ] Background jobs carry controlled scope and revalidate.
+- [ ] Audit logs exclude tokens and unnecessary sensitive content.
+- [ ] Integration tests prove zero cross-tenant reads.
+- [ ] Legacy data is backfilled or blocked until classified.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-- Xác thực cho biết người gọi là ai; phân quyền quyết định người đó được đọc tài liệu nào.
-- Tenant, subject và role phải lấy từ principal đã được Spring Security xác minh.
-- Không dùng `tenantId` do client gửi làm ranh giới bảo mật.
-- Ingestion phải gắn metadata tenant, owner và visibility từ nguồn tin cậy.
-- Mọi truy vấn vector phải có mandatory filter được xây ở phía máy chủ.
-- Filter nghiệp vụ luôn được AND với filter bảo mật.
-- Backend filter cần được kiểm thử; lỗi filter phải fail closed.
-- Hậu kiểm quyền trước khi đưa candidate vào response hoặc LLM context.
-- Bảo vệ thao tác theo ID, cache và background job theo cùng scope.
-- Audit đủ để điều tra nhưng không ghi token hoặc nội dung nhạy cảm không cần thiết.
+- Authentication tells you who the caller is; authorization decides which documents they may read.
+- Tenant, subject, and roles must come from a principal verified by Spring Security.
+- Never use client-sent `tenantId` as a security boundary.
+- Ingestion must attach tenant, owner, and visibility metadata from trusted sources.
+- Every vector query must carry a mandatory server-side filter.
+- Business filters are always ANDed with the security filter.
+- Backend filters must be tested; filter failures must fail closed.
+- Post-check permissions before placing candidates into responses or LLM context.
+- Protect ID-based operations, caches, and background jobs with the same scope.
+- Audit enough for investigation without logging tokens or unnecessary sensitive content.
 
-Khi danh tính đã xác thực được chuyển thành retrieval scope và mandatory filter ở phía máy chủ, ứng dụng Spring AI có thể tìm kiếm semantic trên vector store mà vẫn giữ dữ liệu theo đúng tenant, owner và chính sách truy cập của hệ thống.
+When authenticated identities are translated into a retrieval scope and server-side mandatory filters, a Spring AI application can perform semantic search over a vector store while keeping data aligned with the system's tenants, owners, and access policies.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security – OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html)
 - [Spring AI – Vector Store API](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)

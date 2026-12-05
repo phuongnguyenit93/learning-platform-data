@@ -1,12 +1,12 @@
-# Khi gán quyền trực tiếp làm bỏ qua bộ chuyển đổi quyền của ứng dụng
+# When Direct Authority Assignment Bypasses the Application's Authority Converter
 
-Khi kiểm thử JWT bằng `MockMvc` và `spring-security-test`, cách viết `.with(jwt().authorities(...))` rất tiện: bài test đặt thẳng danh sách `GrantedAuthority` vào đối tượng xác thực. Nhưng cũng chính vì thế, bài test có thể **bỏ qua bộ chuyển đổi quyền JWT mà ứng dụng thực sự cấu hình**. Một test xanh chưa chắc chứng minh claim trong JWT được ánh xạ thành quyền đúng khi request thật đi qua OAuth2 Resource Server.
+When testing JWTs with `MockMvc` and `spring-security-test`, `.with(jwt().authorities(...))` is very convenient: the test puts a list of `GrantedAuthority` instances directly into the authentication object. For that very reason, however, the test can **bypass the JWT authority converter that the application actually configures**. A green test does not necessarily prove that claims inside a JWT are mapped to the right authorities when a real request passes through the OAuth2 Resource Server.
 
-Bài này thuộc phần **JWT với MockMvc** của module `SPRING_SECURITY_TESTING`, tập trung vào việc phát hiện và tránh lỗi kiểm thử đó trên ứng dụng Servlet. Ta sẽ so sánh ba tầng: xác thực giả lập trực tiếp, kiểm thử riêng converter và kiểm thử qua `Authorization: Bearer ...` với `JwtDecoder` được mock. Các nguyên tắc phân biệt này cũng hữu ích khi thiết kế kiểm thử JWT/OAuth2 và phân quyền trên các hệ thống lớn; `WebTestClient` dùng các công cụ tương ứng khi ứng dụng là Reactive.
+This lesson belongs to the **JWT with MockMvc** section of the `SPRING_SECURITY_TESTING` module, focusing on spotting and avoiding this testing pitfall in Servlet applications. We will compare three layers: direct mock authentication, isolated converter testing, and testing via `Authorization: Bearer ...` with a mocked `JwtDecoder`. These boundary distinctions are also useful when designing JWT/OAuth2 and authorization tests on larger systems; `WebTestClient` uses the corresponding tools when the application is Reactive.
 
-## 1. Tình huống: quyền nằm ở claim riêng của ứng dụng
+## 1. Scenario: Permissions Live in a Custom Application Claim
 
-Giả sử API phê duyệt hóa đơn yêu cầu authority chính xác là `PERM_invoices.approve`. Identity provider cấp JWT có claim `permissions`:
+Suppose an invoice approval API requires the exact authority `PERM_invoices.approve`. The identity provider issues JWTs with a `permissions` claim:
 
 ```json
 {
@@ -16,41 +16,41 @@ Giả sử API phê duyệt hóa đơn yêu cầu authority chính xác là `PER
 }
 ```
 
-Ứng dụng muốn chuyển mỗi phần tử trong `permissions` thành một `GrantedAuthority` có tiền tố `PERM_`, chẳng hạn `invoices.approve` → `PERM_invoices.approve`. Đây là **quy tắc của ứng dụng**, khác với quy tắc mặc định của Spring Security: `JwtGrantedAuthoritiesConverter` thường đọc `scope`/`scp` và tạo authority có tiền tố `SCOPE_`.
+The application wants to transform each entry in `permissions` into a `GrantedAuthority` prefixed with `PERM_`, for example `invoices.approve` → `PERM_invoices.approve`. This is an **application-specific rule**, different from Spring Security's default: `JwtGrantedAuthoritiesConverter` normally reads `scope`/`scp` and creates authorities prefixed with `SCOPE_`.
 
-Ta cần kiểm chứng hai điều riêng biệt:
+We need to verify two separate things:
 
-1. **Ánh xạ:** JWT mang `permissions = ["invoices.approve"]` thực sự sinh ra `PERM_invoices.approve`; JWT không mang quyền ấy thì không sinh ra quyền tương đương.
-2. **Tích hợp:** Cấu hình Resource Server thực sự dùng converter nói trên khi request đi qua `BearerTokenAuthenticationFilter`, rồi áp dụng quyền ở endpoint.
+1. **Mapping:** a JWT carrying `permissions = ["invoices.approve"]` actually produces `PERM_invoices.approve`; a JWT lacking that permission does not produce it.
+2. **Integration:** the Resource Server configuration actually uses this converter when requests go through `BearerTokenAuthenticationFilter`, and then enforces the authority at the endpoint.
 
-Nếu test tự điền `PERM_invoices.approve` vào SecurityContext, nó đã **giả định điều số 1 là đúng** và không kiểm chứng điều số 2.
+If a test places `PERM_invoices.approve` directly into the SecurityContext, it has **assumed item 1 is true** and has not verified item 2.
 
-## 2. Hai đường đi xác thực rất khác nhau
+## 2. Two Very Different Authentication Paths
 
 ```mermaid
 flowchart TD
-    A[MockMvc POST /api/invoices/42/approve] --> B{Cách tạo Authentication}
-    B -- "with(jwt().authorities(...))" --> C[Test tự cấp GrantedAuthority]
-    C --> H[AuthorizationFilter kiểm tra quyền]
+    A[MockMvc POST /api/invoices/42/approve] --> B{How Authentication is created}
+    B -- "with(jwt().authorities(...))" --> C[Test grants GrantedAuthority directly]
+    C --> H[AuthorizationFilter checks permission]
     B -- "Authorization: Bearer token" --> D[BearerTokenAuthenticationFilter]
-    D --> E[JwtDecoder giải mã token]
+    D --> E[JwtDecoder decodes token]
     E --> F[JwtAuthenticationProvider]
-    F --> G[JwtAuthenticationConverter của ứng dụng]
+    F --> G[Application's JwtAuthenticationConverter]
     G --> H
-    H --> I{Có PERM_invoices.approve?}
-    I -- Không --> J[403 Forbidden]
-    I -- Có --> K[Controller chạy nghiệp vụ]
+    H --> I{Has PERM_invoices.approve?}
+    I -- No --> J[403 Forbidden]
+    I -- Yes --> K[Controller executes business logic]
 ```
 
-**Đường ngắn – `jwt()` từ `spring-security-test`:** `SecurityMockMvcRequestPostProcessors.jwt()` gắn một `JwtAuthenticationToken` giả lập cho request. Khi gọi `.authorities(...)`, test quyết định trước quyền nào được cấp. Nó **không yêu cầu** `JwtDecoder` giải mã token và **không tự động gọi** `JwtAuthenticationConverter` đang nối vào Resource Server.
+**Shortcut – `jwt()` from `spring-security-test`:** `SecurityMockMvcRequestPostProcessors.jwt()` attaches a mock `JwtAuthenticationToken` to the request. When calling `.authorities(...)`, the test decides upfront which authorities are granted. It **does not require** `JwtDecoder` to decode a token and **does not automatically invoke** the `JwtAuthenticationConverter` wired into the Resource Server.
 
-**Đường thật của tầng HTTP – Bearer header:** Khi request chứa `Authorization: Bearer ...` và đi qua SecurityFilterChain Resource Server, `BearerTokenAuthenticationFilter` lấy token, `JwtAuthenticationProvider` gọi `JwtDecoder`, rồi dùng `JwtAuthenticationConverter` để tạo `Authentication` cho bước phân quyền.
+**Real HTTP path – Bearer header:** When a request carries `Authorization: Bearer ...` and passes through the Resource Server `SecurityFilterChain`, `BearerTokenAuthenticationFilter` extracts the token, `JwtAuthenticationProvider` invokes `JwtDecoder`, and then uses `JwtAuthenticationConverter` to construct the `Authentication` for authorization.
 
-Một điểm tinh tế: ngay cả `jwt().jwt(jwt -> jwt.claim("permissions", ...))`, **khi không tự chỉ định authorities**, cũng không chứng minh converter riêng của ứng dụng được dùng. Test post-processor có cách dựng authorities mặc định của nó; thông thường claim `permissions` riêng sẽ không được hiểu như cấu hình production. Chỉ truyền claim đúng chưa đủ để kiểm tra wiring của converter.
+One subtle point: even `jwt().jwt(jwt -> jwt.claim("permissions", ...))`, **without explicitly specifying authorities**, still does not prove the application's custom converter is used. The test post-processor uses its own default authority-building strategy; a custom `permissions` claim normally will not be interpreted according to your production configuration. Simply passing the right claim is not enough to test converter wiring.
 
-## 3. Cấu hình Resource Server dùng converter quyền tùy chỉnh
+## 3. Resource Server Configuration Using a Custom Authority Converter
 
-Để thấy sự khác biệt, ta tạo một ví dụ Spring Boot Servlet với `spring-boot-starter-security`, `spring-boot-starter-oauth2-resource-server`, `spring-boot-starter-web`, `spring-boot-starter-test` và `spring-security-test`.
+To see the difference, let us create a Spring Boot Servlet example with `spring-boot-starter-security`, `spring-boot-starter-oauth2-resource-server`, `spring-boot-starter-web`, `spring-boot-starter-test`, and `spring-security-test`.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -98,9 +98,9 @@ class ApiSecurityConfig {
 }
 ```
 
-Ở đây ta chủ động giữ cấu hình CSRF mặc định để trong test có thể kiểm tra riêng điều kiện phân quyền. Mọi `POST` trong ví dụ kiểm thử sẽ đính `.with(csrf())`. Với API chỉ chấp nhận bearer token và không sử dụng cookie xác thực, dự án có thể có cấu hình CSRF khác; khi đó phải kiểm thử đúng cấu hình thực tế, không để lỗi CSRF vô tình đóng vai trò của lỗi quyền.
+Here we intentionally retain the default CSRF configuration so tests can verify authorization independently. Every `POST` in the test examples includes `.with(csrf())`. For APIs that accept only bearer tokens and do not use cookie authentication, a project may configure CSRF differently; test your actual configuration so CSRF failures are not mistaken for authorization failures.
 
-Controller minh họa:
+Illustrative controller:
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -113,7 +113,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Service
 class InvoiceApprovalService {
     public void approve(String invoiceId) {
-        // Trong ứng dụng thật: xác nhận hóa đơn, ghi DB, phát sự kiện...
+        // In a real application: confirm invoice, write DB, emit events...
     }
 }
 
@@ -134,11 +134,11 @@ class InvoiceController {
 }
 ```
 
-Trong tình huống này, quyền được kiểm tra **ở cấu hình HTTP** bằng `authorizeHttpRequests`. Vì bài kiểm thử đang tập trung vào converter và HTTP authorization, mock `InvoiceApprovalService` để xác nhận controller được gọi là phù hợp. Nếu thay bằng kiểm tra `@PreAuthorize` nằm trên chính service, cần giữ service là Spring bean thật và chỉ mock các dependency phía sau; mock service được bảo vệ sẽ che khuất method-security interceptor.
+In this setup, authorization is checked **at the HTTP configuration layer** via `authorizeHttpRequests`. Because the test focuses on the converter and HTTP authorization, mocking `InvoiceApprovalService` to confirm the controller was reached is appropriate. If instead you test `@PreAuthorize` placed on the service itself, keep the service as a real Spring bean and mock only its downstream dependencies; mocking a secured service hides the method-security interceptor.
 
-## 4. Vì sao test gán authorities trực tiếp có thể xanh sai?
+## 4. Why a Test Assigning Authorities Directly Can Pass Falsely
 
-Xét JWT chỉ có quyền đọc, nhưng test lại cấp quyền phê duyệt bằng `.authorities(...)`:
+Consider a JWT that only has read permission, yet the test grants approval authority via `.authorities(...)`:
 
 ```java
 import java.util.List;
@@ -167,17 +167,17 @@ mockMvc.perform(post("/api/invoices/42/approve")
         .andExpect(status().isNoContent());
 ```
 
-Kết quả **204** trong test này có thể hoàn toàn đúng với `Authentication` mà test dựng ra, nhưng **sai với ý nghĩa JWT đang được mô phỏng**: token chỉ có `invoices.read`. Test đã đưa thẳng `PERM_invoices.approve` vào `SecurityContext`, nên bộ phân quyền thấy quyền hợp lệ và cho qua. `JwtDecoder` và converter được cấu hình trong `apiSecurity` không bị gọi bởi cơ chế `jwt()` này.
+A **204** result in this test may be completely accurate for the `Authentication` the test built, yet **false relative to the JWT being simulated**: the token only had `invoices.read`. Because the test injected `PERM_invoices.approve` straight into the `SecurityContext`, the authorization filter saw the valid authority and allowed it through. `JwtDecoder` and the converter configured in `apiSecurity` were never invoked by `jwt()`.
 
-Nếu sau này một lập trình viên vô tình đổi `authorities.setAuthoritiesClaimName("permissions")` thành `"roles"`, test trên vẫn xanh vì nó chưa từng phụ thuộc vào ánh xạ claim. Đây là **false positive về độ bao phủ cấu hình**, không phải lỗi của Mockito, MockMvc hay Spring Security.
+If a developer later accidentally changes `authorities.setAuthoritiesClaimName("permissions")` to `"roles"`, the test above still stays green because it never depended on claim mapping. This is a **false positive for configuration coverage**, not a bug in Mockito, MockMvc, or Spring Security.
 
-Tình huống ngược lại cũng có thể xuất hiện: test dùng `jwt().jwt(jwt -> jwt.claim("permissions", ...))` nhưng không cấp authorities rõ ràng. Vì bộ dựng JWT giả lập mặc định không phản ánh converter ứng dụng, test có thể nhận **403 dù request bearer thật đáng lẽ được phép**. Bài test khi ấy đo sai tầng cần kiểm tra.
+The opposite mistake can also happen: a test uses `jwt().jwt(jwt -> jwt.claim("permissions", ...))` without explicitly supplying authorities. Because the mock JWT builder's default does not reflect the application's converter, the test can get **403 even though a real bearer request would succeed**. The test is then measuring the wrong layer.
 
-## 5. Test đi qua converter ứng dụng: Bearer header + mock JwtDecoder
+## 5. Testing Through the Application Converter: Bearer Header + Mock JwtDecoder
 
-Cách phù hợp để xác minh **wiring của converter trong SecurityFilterChain** là gửi bearer token ở request và thay thế `JwtDecoder` bằng Mockito mock. Ta làm cho decoder trả về một `Jwt` đã giải mã với claims cần kiểm tra, trong khi mọi thành phần phía sau decoder vẫn là cấu hình Spring Security thật.
+The right way to verify **converter wiring in the SecurityFilterChain** is to send a bearer token in the request and replace `JwtDecoder` with a Mockito mock. You make the decoder return a decoded `Jwt` carrying the claims under test, while everything downstream of the decoder uses the real Spring Security configuration.
 
-Đoạn kiểm thử sau dùng `@MockitoBean` của Spring Framework 6.2+ (thường là Spring Boot 3.4+). Với dự án phiên bản cũ, có thể dùng cơ chế mock bean tương ứng nhưng giữ nguyên nguyên tắc: mock **decoder**, không mock `JwtAuthenticationConverter` hoặc tự tiêm quyền vào request.
+The test snippet below uses `@MockitoBean` from Spring Framework 6.2+ (typically Spring Boot 3.4+). On older project versions, use the corresponding mock-bean mechanism while keeping the same principle: mock the **decoder**, not `JwtAuthenticationConverter`, and do not manually inject authorities into the request.
 
 ```java
 import java.util.List;
@@ -271,23 +271,23 @@ class JwtConverterHttpTest {
 }
 ```
 
-Ba ca có vai trò bổ trợ nhau:
+These three cases complement each other:
 
-| JWT do decoder trả về | Kết quả kỳ vọng | Điều được kiểm chứng |
+| JWT returned by decoder | Expected outcome | What is verified |
 |---|---|---|
-| `permissions: ["invoices.approve"]` | 204; service được gọi | Converter tạo `PERM_invoices.approve`; HTTP rule chấp nhận. |
-| `permissions: ["invoices.read"]` | 403; service không được gọi | Claim thiếu quyền phê duyệt không bị cấp dư authority. |
-| Chỉ có `scope: "invoices.approve"` | 403; service không được gọi | Ứng dụng đang đọc `permissions`, không tự động lấy `scope` thay cho claim riêng. |
+| `permissions: ["invoices.approve"]` | 204; service called | Converter produces `PERM_invoices.approve`; HTTP rule accepts. |
+| `permissions: ["invoices.read"]` | 403; service not called | Claim lacking approval permission is not over-granted. |
+| Only `scope: "invoices.approve"` | 403; service not called | Application reads `permissions` and does not fall back to `scope` for the custom claim. |
 
-Để các bài test nói trên thực sự có ý nghĩa, `@SpringBootTest` phải nạp cấu hình `ApiSecurityConfig` tương tự production và request phải khớp đúng SecurityFilterChain. Nếu project dùng nhiều chain hoặc profile kiểm thử, cần chắc chắn chain chứa `jwtAuthenticationConverter(invoiceJwtConverter)` là chain áp dụng cho URL đang test.
+For these tests to be meaningful, `@SpringBootTest` must load a production-like `ApiSecurityConfig` and requests must match the right `SecurityFilterChain`. If the project uses multiple chains or test profiles, confirm the chain containing `jwtAuthenticationConverter(invoiceJwtConverter)` applies to the tested URL.
 
-### Điểm giới hạn của bài test dùng mock decoder
+### Limitation of Mock Decoder Tests
 
-Test này chứng minh luồng **Bearer header → converter thật → phân quyền HTTP**. Do `JwtDecoder` bị mock, nó **không chứng minh** chữ ký JWT, thuật toán, thời hạn token, `issuer` hay `audience` được xác thực chính xác. Để kiểm thử mật mã và chính sách token, phải dùng `JwtDecoder` thật cùng token khóa thử phù hợp hoặc môi trường tích hợp riêng.
+This test proves the flow **Bearer header → real converter → HTTP authorization**. Because `JwtDecoder` is mocked, it **does not prove** JWT signatures, algorithms, token expiration, `issuer`, or `audience` are properly validated. To test cryptographic and token validation policies, use a real `JwtDecoder` with appropriate test key tokens or a dedicated integration setup.
 
-## 6. Test converter riêng để khoanh vùng lỗi ánh xạ
+## 6. Testing the Converter Separately to Isolate Mapping Bugs
 
-Một unit test/bean test tập trung vào converter có thể xác định chính xác quyền nào được sinh ra:
+A unit/bean test focused on the converter can verify the exact authorities produced:
 
 ```java
 @Autowired
@@ -310,9 +310,9 @@ void customConverter_mapsPermissionsToConfiguredPrefix() {
 }
 ```
 
-Đoạn này dùng AssertJ `assertThat` và `GrantedAuthority` từ Spring Security, có thể đặt như một test bổ sung trong lớp được Spring cấp bean converter. Nó kiểm chứng **logic ánh xạ**; bài test `MockMvc` dùng bearer token ở mục 5 mới kiểm chứng **wiring thực tế**.
+This snippet uses AssertJ `assertThat` and Spring Security's `GrantedAuthority`, and can be placed as an additional test in a class injected with the converter bean. It verifies **mapping logic**, whereas the bearer-token `MockMvc` test in Section 5 verifies **real wiring**.
 
-Nếu chỉ cần thử logic chuyển claim theo nhiều giá trị, có thể unit test `JwtGrantedAuthoritiesConverter` trực tiếp. Một số test post-processor cũng cho phép truyền converter tường minh:
+If you only need to test claim conversion across multiple values, you can unit-test `JwtGrantedAuthoritiesConverter` directly. Some test post-processors also accept an explicit converter:
 
 ```java
 JwtGrantedAuthoritiesConverter authorities =
@@ -327,52 +327,52 @@ mockMvc.perform(post("/api/invoices/42/approve")
         .andExpect(status().isNoContent());
 ```
 
-Ở ví dụ cuối, `jwtWithPermissions` là một `Jwt` đã dựng trước có claim `permissions` thích hợp. Converter **được truyền thủ công vào test post-processor** sẽ chạy, nhưng cách này vẫn **không chứng minh** application SecurityFilterChain dùng cùng converter đó. Hơn nữa, nó chỉ áp dụng converter authorities, chưa chắc kiểm chứng các tùy chỉnh khác của `JwtAuthenticationConverter` như principal claim hoặc cách dựng authentication.
+In the final example, `jwtWithPermissions` is a pre-built `Jwt` with the appropriate `permissions` claim. The converter **manually passed to the test post-processor** will run, yet this approach still **does not prove** the application's `SecurityFilterChain` uses that same converter. Furthermore, it only applies the authorities converter and may not test other `JwtAuthenticationConverter` customizations like the principal claim or authentication construction.
 
-## 7. Chọn cách giả lập phù hợp với điều muốn chứng minh
+## 7. Choosing the Right Mocking Strategy for What You Want to Prove
 
-| Cách viết trong kiểm thử | Có dùng JwtDecoder thật? | Có tự động dùng converter ứng dụng? | Phù hợp để kiểm tra |
+| Test approach | Uses real JwtDecoder? | Automatically uses app converter? | Suitable for verifying |
 |---|---|---|---|
-| `@WithMockUser(authorities = "...")` | Không | Không | Điều kiện phân quyền với authority đã biết. |
-| `.with(jwt().authorities(...))` | Không | Không | Hành vi endpoint khi đã có authority cụ thể. |
-| `.with(jwt().jwt(...))` | Không | Không | Test nhanh với JWT giả lập và quy tắc authorities mặc định của post-processor. |
-| `.with(jwt().authorities(customConverter))` | Không | Không tự động; chỉ converter được truyền vào test | Logic chuyển claim được chọn thủ công. |
-| `Authorization: Bearer ...` + mock `JwtDecoder` | Không | **Có**, khi chain production được nạp | Tích hợp decoder output, converter, HTTP authorization và controller. |
-| `Authorization: Bearer ...` + decoder thật | **Có** | **Có** | Luồng JWT tích hợp sâu hơn, gồm các điều kiện xác thực token được cấu hình. |
+| `@WithMockUser(authorities = "...")` | No | No | Authorization rules given known authorities. |
+| `.with(jwt().authorities(...))` | No | No | Endpoint behavior given specific authorities. |
+| `.with(jwt().jwt(...))` | No | No | Quick tests with mock JWT and post-processor default authority rules. |
+| `.with(jwt().authorities(customConverter))` | No | Not automatically; only the converter passed in the test | Manually selected claim conversion logic. |
+| `Authorization: Bearer ...` + mock `JwtDecoder` | No | **Yes**, when production chain is loaded | Integration of decoder output, converter, HTTP authorization, and controller. |
+| `Authorization: Bearer ...` + real decoder | **Yes** | **Yes** | Deeper JWT flow integration, including configured token validation checks. |
 
-Lưu ý với `@WithMockUser(roles = "ADMIN")`: Spring Security thường tạo authority `ROLE_ADMIN`. Nó không chứng minh cách JWT `roles` hay `permissions` được ánh xạ ở production. Tương tự, `oauth2Login()` và `oidcLogin()` mô phỏng luồng đăng nhập OAuth2/OIDC, không mặc nhiên là kiểm thử một API Resource Server nhận bearer JWT.
+Note on `@WithMockUser(roles = "ADMIN")`: Spring Security typically creates the `ROLE_ADMIN` authority. It does not prove how JWT `roles` or `permissions` are mapped in production. Similarly, `oauth2Login()` and `oidcLogin()` simulate OAuth2/OIDC login flows and do not automatically test a Resource Server API accepting bearer JWTs.
 
-Khi ứng dụng dùng **method security** bên cạnh HTTP authorization, nguyên tắc chọn tầng kiểm thử không đổi: test nhanh có thể cấp sẵn authority để kiểm tra `@PreAuthorize`, nhưng test ánh xạ JWT thật phải đi qua chain xác thực có converter cấu hình. Không nên dùng cùng một test để tuyên bố đã chứng minh cả hai mục đích nếu một phần của luồng bị thay thế bằng dữ liệu gán tay.
+When an application uses **method security** alongside HTTP authorization, the same layer-selection principle holds: fast tests can grant authorities directly to test `@PreAuthorize`, while real JWT mapping tests must traverse the authentication chain with the configured converter. Do not use a single test to claim both properties are proven if part of the flow was replaced with hand-supplied data.
 
-## 8. Phát hiện bài kiểm thử xanh giả bằng phép thay đổi có kiểm soát
+## 8. Catching False-Positive Tests with Controlled Mutations
 
-Một cách đánh giá độ mạnh của bộ test là giả sử cấu hình converter bị sai: chẳng hạn thay tên claim `permissions` thành `roles` hoặc tiền tố `PERM_` thành `ROLE_`.
+One way to evaluate the strength of a test suite is to imagine breaking the converter configuration—for example, changing the claim name `permissions` to `roles` or changing the prefix `PERM_` to `ROLE_`.
 
-- Với test `.with(jwt().authorities(new SimpleGrantedAuthority("PERM_invoices.approve")))`, phản hồi vẫn có thể là 204 vì test đã tự cấp authority, nên không phát hiện cấu hình bị đổi.
-- Với test bearer token + mock `JwtDecoder`, claim `permissions` không còn được ánh xạ đúng; ca cho phép sẽ chuyển từ 204 thành 403. Đây là tín hiệu bài test đang thực sự phụ thuộc vào cấu hình cần bảo vệ.
-- Với unit test converter, assertion `containsExactly("PERM_invoices.approve")` cũng sẽ thất bại nếu tên claim hoặc tiền tố thay đổi.
+- With `.with(jwt().authorities(new SimpleGrantedAuthority("PERM_invoices.approve")))`, the response may remain 204 because the test granted the authority itself, failing to detect the broken configuration.
+- With the bearer token + mock `JwtDecoder` test, the `permissions` claim is no longer mapped properly; the allow case turns from 204 into 403. This confirms the test genuinely depends on the configuration it protects.
+- With the converter unit test, the `containsExactly("PERM_invoices.approve")` assertion also fails if the claim name or prefix changes.
 
-Đây là một **thí nghiệm tư duy** để chọn test phù hợp, không phải yêu cầu sửa cấu hình production. Kết quả quan sát phụ thuộc vào chain đang nạp và cách application xác định quyền.
+This is a **thought experiment** to pick the right tests, not a request to break production configuration. Observed results depend on the loaded chain and how the application evaluates permissions.
 
-## 9. Các lỗi cần tránh
+## 9. Mistakes to Avoid
 
-1. **Coi `jwt().authorities(...)` là kiểm thử converter:** Nó đặt kết quả chuyển đổi vào `Authentication` trước, khiến bộ chuyển đổi thật không được kiểm tra.
-2. **Coi `jwt().jwt(...claim...)` là kiểm thử wiring production:** Claim mô phỏng không bảo đảm post-processor dùng converter đang cấu hình trong ứng dụng.
-3. **Mock cả `JwtAuthenticationConverter` khi muốn test converter:** Cách này xóa đúng logic cần xác minh. Với kiểm thử tích hợp, mock `JwtDecoder` để kiểm soát claims.
-4. **Quên CSRF khi dùng POST:** 403 có thể phát sinh trước bearer authorization. Ví dụ Servlet ở đây dùng `.with(csrf())` để tránh nhầm nguyên nhân.
-5. **Dùng `@WebMvcTest` mà thiếu SecurityConfig:** Slice test có thể chạy với chain khác production. Cần import đúng cấu hình hoặc dùng `@SpringBootTest` cho mục tiêu tích hợp.
-6. **Chỉ thử nhánh 403:** Một cấu hình từ chối mọi token cũng cho kết quả 403. Luôn có ca quyền hợp lệ được phép và xác minh service nhận lời gọi.
-7. **Kết luận token đã được xác minh chữ ký khi decoder bị mock:** Test bearer với mock decoder chỉ bắt đầu từ JWT đã giải mã; nó chưa kiểm tra tính hợp lệ mật mã của token.
-8. **Mock sai đối tượng ở tầng method security:** Nếu đang kiểm tra `@PreAuthorize` trên service, mock service sẽ bỏ qua interceptor. Chỉ mock service khi mục tiêu test là URL authorization/converter như ví dụ.
+1. **Treating `jwt().authorities(...)` as a converter test:** It populates `Authentication` with pre-computed results, leaving the real converter untested.
+2. **Treating `jwt().jwt(...claim...)` as a production wiring test:** Simulated claims do not guarantee the post-processor uses the application's configured converter.
+3. **Mocking `JwtAuthenticationConverter` when you want to test the converter:** That removes the very logic under verification. For integration tests, mock `JwtDecoder` to control claims.
+4. **Forgetting CSRF on POST requests:** A 403 can occur before bearer authorization runs. The Servlet examples here include `.with(csrf())` to avoid misattributing the cause.
+5. **Using `@WebMvcTest` without `SecurityConfig`:** Slice tests may run with a chain different from production. Import the real configuration or use `@SpringBootTest` for integration goals.
+6. **Testing only the 403 branch:** A configuration that denies every token also yields 403. Always include an allowed case and verify the service is invoked.
+7. **Concluding token signatures are verified when the decoder is mocked:** Bearer tests with a mock decoder start from an already-decoded `Jwt`; they do not test cryptographic token validity.
+8. **Mocking the wrong target for method security:** If testing `@PreAuthorize` on a service, mocking the service bypasses the interceptor. Only mock the service when testing URL authorization/converter wiring as in this example.
 
-## 10. Checklist trước khi kết luận test JWT đã đủ mạnh
+## 10. Checklist Before Concluding JWT Tests Are Strong Enough
 
-- [ ] Biểu thức phân quyền kiểm tra đúng authority mà ứng dụng thật yêu cầu (`hasAuthority` khác với `hasRole`).
-- [ ] Có test claim `permissions` hợp lệ tạo được authority có tiền tố `PERM_` qua converter ứng dụng.
-- [ ] Có test claim thiếu quyền hoặc sai claim bị từ chối, không phát sinh tác vụ nghiệp vụ.
-- [ ] Khi mục tiêu là kiểm tra wiring Resource Server, request dùng `Authorization: Bearer ...` và chỉ decoder được mock.
-- [ ] Test chạy qua đúng `SecurityFilterChain`; CSRF, authentication entry point và URL matcher không che khuất kết quả.
-- [ ] Có test cho nhánh được phép; nếu cần kiểm thử token hợp lệ về mật mã, thêm luồng decoder thật.
-- [ ] Không dùng kết quả test gán thẳng authorities để khẳng định bộ chuyển đổi JWT đã hoạt động.
+- [ ] Authorization expressions check the exact authority required by the real app (`hasAuthority` differs from `hasRole`).
+- [ ] A valid `permissions` claim produces a `PERM_`-prefixed authority through the application's converter.
+- [ ] Claims lacking permission or with wrong claims are rejected without triggering business side effects.
+- [ ] When verifying Resource Server wiring, requests use `Authorization: Bearer ...` and only the decoder is mocked.
+- [ ] Tests execute through the right `SecurityFilterChain`; CSRF, authentication entry points, and URL matchers do not mask results.
+- [ ] An allow branch exists; if cryptographic token validation must be verified, add a real-decoder flow.
+- [ ] Results from directly assigned authorities are never used to claim the JWT converter works.
 
-**Kết luận kỹ thuật:** `jwt().authorities(...)` là công cụ tốt khi chủ đích là **kiểm tra hành vi phân quyền với authority đã được xác định**. Khi mục tiêu là **chứng minh ứng dụng chuyển claims JWT thành authorities đúng cách**, cần thêm kiểm thử converter riêng và đặc biệt là kiểm thử HTTP bearer đi qua converter thật của `SecurityFilterChain`.
+**Technical takeaway:** `jwt().authorities(...)` is a great tool when the goal is **verifying authorization behavior given predetermined authorities**. When the goal is **proving the application converts JWT claims into authorities properly**, add dedicated converter unit tests and especially HTTP bearer tests flowing through the `SecurityFilterChain`'s real converter.

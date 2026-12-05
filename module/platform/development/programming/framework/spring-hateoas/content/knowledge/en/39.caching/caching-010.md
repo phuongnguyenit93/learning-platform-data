@@ -1,14 +1,14 @@
-# Kiểm thử cache response
+# Testing cached responses
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể kiểm thử chính sách HTTP cache cho representation Spring HATEOAS, chọn `Cache-Control` phù hợp với dữ liệu công khai hoặc cá nhân hóa, xác nhận `ETag` và conditional GET trả `304 Not Modified`, kiểm tra `Vary` khi content negotiation thay đổi representation, đồng thời phân biệt HTTP response caching với cache dữ liệu phía server bằng Spring Cache.
+After this lesson, you will be able to test HTTP cache policies for Spring HATEOAS representations, choose `Cache-Control` suited to public or personalized data, verify that `ETag` and conditional GET return `304 Not Modified`, check `Vary` when content negotiation changes the representation, and distinguish HTTP response caching from server-side data caching using Spring Cache.
 
-## 1. Vì sao phải kiểm thử cache response?
+## 1. Why test cached responses?
 
-Một response Spring HATEOAS có thể chứa dữ liệu, embedded resources, links và affordances. Khi response được cache, client hoặc proxy có thể tái sử dụng toàn bộ representation trong một khoảng thời gian. Điều này giảm số request và tải xử lý, nhưng cũng có thể khiến client nhận dữ liệu hoặc links đã cũ.
+A Spring HATEOAS response can contain data, embedded resources, links, and affordances. When a response is cached, a client or proxy can reuse the entire representation for a period of time. This reduces request count and processing load, yet can also cause clients to receive stale data or links.
 
-Ví dụ một đơn hàng có trạng thái `PENDING` và link `cancel`:
+For example, an order in the `PENDING` state with a `cancel` link:
 
 ```json
 {
@@ -25,116 +25,116 @@ Ví dụ một đơn hàng có trạng thái `PENDING` và link `cancel`:
 }
 ```
 
-Sau khi đơn hàng được thanh toán, link `cancel` có thể không còn hợp lệ. Nếu client tiếp tục dùng representation cũ từ cache, nó vẫn nhìn thấy link đó. Endpoint đích vẫn phải kiểm tra trạng thái và quyền, nhưng cache policy hợp lý sẽ giảm thời gian client nhìn thấy khả năng đã hết hiệu lực.
+After the order is paid, the `cancel` link may no longer be valid. If a client keeps using the old representation from cache, it still sees that link. The target endpoint must still check state and permissions, but a proper cache policy reduces how long clients see expired capabilities.
 
-Kiểm thử cache response giúp xác nhận:
+Testing cached responses verifies that:
 
-- Response có chính sách lưu trữ phù hợp với độ nhạy của dữ liệu.
-- Cache không dùng nhầm representation giữa các media type hoặc phiên bản.
-- Validator phản ánh đúng nội dung representation, bao gồm links.
-- Client có thể revalidate bằng `ETag` thay vì tải lại body.
-- Response sau thao tác ghi không bị cache cũ làm sai lệch luồng điều hướng.
+- Responses carry storage policies appropriate to data sensitivity.
+- Caches do not mix up representations across media types or versions.
+- Validators accurately reflect representation content, including links.
+- Clients can revalidate via `ETag` instead of re-downloading the body.
+- Responses after write operations do not suffer from stale cache entries breaking navigation flows.
 
-Trong API hypermedia, cache cần được đánh giá trên toàn bộ representation. Link `self`, `next`, `cancel`, `approve` hoặc link đến tài nguyên nhạy cảm cũng là một phần nội dung được cache.
+In hypermedia APIs, caching must be evaluated across the entire representation. `self`, `next`, `cancel`, `approve`, or links to sensitive resources are also part of the cached content.
 
-## 2. Phân biệt HTTP response cache và Spring Cache
+## 2. Distinguishing HTTP response cache and Spring Cache
 
-Hai cơ chế thường bị nhầm:
+Two mechanisms are often confused:
 
-| Cơ chế | Cache cái gì? | Cách cấu hình thường gặp |
+| Mechanism | What is cached? | Typical configuration |
 |---|---|---|
-| HTTP response caching | HTTP representation và metadata như freshness, validator | `Cache-Control`, `ETag`, `Last-Modified`, `Vary` |
-| Spring Cache abstraction | Kết quả gọi method phía server | `@Cacheable`, `@CachePut`, `@CacheEvict` |
+| HTTP response caching | HTTP representation and metadata such as freshness and validators | `Cache-Control`, `ETag`, `Last-Modified`, `Vary` |
+| Spring Cache abstraction | Server-side method invocation results | `@Cacheable`, `@CachePut`, `@CacheEvict` |
 
-`@Cacheable` có thể tránh truy vấn repository hoặc tính toán lại DTO, nhưng nó không tự động tạo header `Cache-Control`, `ETag` hay `Vary` cho HTTP response. Ngược lại, HTTP cache có thể tái sử dụng response mà không gọi lại controller khi response còn fresh.
+`@Cacheable` can skip repository queries or DTO recomputation, but it does not automatically add `Cache-Control`, `ETag`, or `Vary` headers to an HTTP response. Conversely, an HTTP cache can reuse responses without hitting the controller again while the response remains fresh.
 
-Một ứng dụng có thể dùng cả hai cơ chế, nhưng cần thiết kế chúng độc lập:
+An application can use both mechanisms, but must design them independently:
 
-- Spring Cache kiểm soát việc tái sử dụng dữ liệu hoặc kết quả method phía server.
-- HTTP cache kiểm soát việc client, browser, reverse proxy hoặc CDN lưu và revalidate response.
-- Khi dữ liệu thay đổi, cần cân nhắc cả việc evict server-side cache và cách làm mới HTTP representation.
+- Spring Cache controls reusing data or method results on the server.
+- HTTP caching controls how clients, browsers, reverse proxies, or CDNs store and revalidate responses.
+- When data changes, consider both evicting server-side caches and refreshing HTTP representations.
 
-Bài này tập trung vào HTTP response caching vì đó là cơ chế trực tiếp ảnh hưởng representation hypermedia mà client nhận được.
+This lesson focuses on HTTP response caching because it directly affects the hypermedia representations clients receive.
 
-## 3. Chọn Cache-Control theo loại representation
+## 3. Choosing Cache-Control by representation type
 
-`Cache-Control` xác định response có thể được lưu ở đâu và trong bao lâu.
+`Cache-Control` defines where a response may be stored and for how long.
 
-| Directive | Ý nghĩa | Trường hợp thường dùng |
+| Directive | Meaning | Typical use case |
 |---|---|---|
-| `max-age=60` | Response fresh trong 60 giây kể từ lúc tạo | Dữ liệu thay đổi chậm |
-| `private` | Chỉ private cache như browser được lưu; shared cache không được dùng response | Representation phụ thuộc người dùng |
-| `public` | Cho phép shared cache lưu response nếu các điều kiện khác đáp ứng | Representation thực sự giống nhau giữa người dùng |
-| `no-cache` | Có thể lưu nhưng phải revalidate trước khi tái sử dụng | Muốn cache body nhưng luôn xác nhận với server |
-| `no-store` | Không lưu response vào cache | Dữ liệu nhạy cảm hoặc link ngắn hạn |
-| `must-revalidate` | Khi response stale, cache phải revalidate trước khi dùng lại | Không được tái sử dụng dữ liệu hết freshness |
-| `s-maxage=...` | Freshness lifetime dành cho shared cache | Chính sách riêng cho proxy/CDN |
+| `max-age=60` | Response stays fresh for 60 seconds from generation | Slowly changing data |
+| `private` | Only private caches such as browsers may store; shared caches must not use the response | User-dependent representations |
+| `public` | Allows shared caches to store the response if other conditions are met | Representations genuinely identical across users |
+| `no-cache` | May be stored, but must revalidate before reuse | Want to cache body while always verifying with server |
+| `no-store` | Do not store the response in any cache | Sensitive data or short-lived links |
+| `must-revalidate` | When stale, caches must revalidate before reuse | Must not reuse expired data |
+| `s-maxage=...` | Freshness lifetime for shared caches | Dedicated policy for proxies/CDNs |
 
-Một số lựa chọn điển hình:
+Some typical choices:
 
-**Tài nguyên công khai, ít thay đổi**
+**Public, rarely changing resources**
 
 ```http
 Cache-Control: public, max-age=300
 ```
 
-Chỉ dùng `public` nếu body và links không phụ thuộc principal, tenant, quyền hoặc thông tin xác thực.
+Use `public` only if the body and links do not depend on principal, tenant, permissions, or authentication info.
 
-**Tài nguyên cá nhân hóa**
+**Personalized resources**
 
 ```http
 Cache-Control: private, max-age=30
 ```
 
-Browser có thể lưu response trong thời gian ngắn; shared cache không được tái sử dụng response này cho người khác.
+Browsers can store the response briefly; shared caches must not reuse this response for another user.
 
-**Representation nhạy cảm hoặc chứa link tạm thời**
+**Sensitive representations or temporary links**
 
 ```http
 Cache-Control: no-store
 ```
 
-Không lưu response vào cache. Đây là lựa chọn phù hợp khi representation chứa dữ liệu nhạy cảm hoặc URI ký số có thời hạn.
+Do not store the response in caches. This is appropriate when the representation contains sensitive data or time-limited signed URIs.
 
-**Muốn lưu body nhưng luôn hỏi server trước khi dùng lại**
+**Want to store the body but always check the server before reuse**
 
 ```http
 Cache-Control: private, no-cache
 ```
 
-`no-cache` không có nghĩa là “không lưu”. Cache có thể giữ response, nhưng phải revalidate trước khi sử dụng lại. `no-store` mới là chỉ thị không lưu response.
+`no-cache` does not mean "do not store". Caches may retain the response, but must revalidate before reusing it. `no-store` is what forbids storing the response.
 
-Không chọn `public` chỉ để tăng hiệu năng. Nếu links thay đổi theo quyền, chủ sở hữu, tenant hoặc trạng thái người dùng, response không phải representation công khai dùng chung.
+Do not pick `public` merely to boost performance. If links vary by permissions, owner, tenant, or user state, the response is not a shared public representation.
 
-## 4. Caching ảnh hưởng đến hypermedia links như thế nào?
+## 4. How does caching affect hypermedia links?
 
-Representation HATEOAS công bố các khả năng tại thời điểm server tạo response. Cache có thể tiếp tục cung cấp representation đó sau khi trạng thái nghiệp vụ thay đổi.
+A HATEOAS representation advertises capabilities at the time the server creates the response. Caches may continue serving that representation after business state changes.
 
-Ví dụ:
+For example:
 
-1. Đơn hàng đang `PENDING`; response có link `cancel`.
-2. Người dùng hủy đơn hàng hoặc đơn hàng được thanh toán.
-3. Representation mới không còn link `cancel`.
-4. Client vẫn giữ representation cũ trong cache và nhìn thấy link cũ.
+1. Order is `PENDING`; response contains a `cancel` link.
+2. User cancels the order or the order is paid.
+3. The new representation no longer includes the `cancel` link.
+4. Client still holds the old representation in cache and sees the stale link.
 
-Đây không phải lý do để bỏ kiểm tra quyền hoặc trạng thái ở endpoint đích. Link chỉ mô tả khả năng tại thời điểm representation được tạo. Endpoint phải xác thực và kiểm tra điều kiện nghiệp vụ lại tại thời điểm request thực sự đến.
+This is no reason to skip permission or state checks at the target endpoint. Links only describe capabilities at the moment the representation was produced. Endpoints must re-authenticate and re-check business conditions when a request actually arrives.
 
-Để hạn chế link stale:
+To minimize stale links:
 
-- Dùng `max-age` ngắn cho tài nguyên có trạng thái thay đổi thường xuyên.
-- Dùng `no-cache` nếu cần revalidate trước mỗi lần tái sử dụng.
-- Dùng `no-store` cho representation có dữ liệu nhạy cảm hoặc link tạm thời.
-- Dùng ETag để client revalidate với chi phí truyền tải thấp.
-- Làm mới hoặc purge cache collection khi thao tác ghi ảnh hưởng đến các item hoặc link điều hướng.
-- Không xem sự hiện diện của link là bằng chứng quyền vẫn còn hiệu lực.
+- Use a short `max-age` for resources whose state changes frequently.
+- Use `no-cache` if revalidation is needed before every reuse.
+- Use `no-store` for representations carrying sensitive data or temporary links.
+- Use ETag so clients revalidate with low transfer cost.
+- Refresh or purge collection caches when write operations affect items or navigation links.
+- Never treat the presence of a link as proof that permission is still valid.
 
-Đặc biệt chú ý collection response. Sau khi tạo hoặc xóa item, response collection có thể đã cũ dù URI của collection không thay đổi. Chính sách cache cần tính đến tác động của thao tác ghi lên cả item lẫn collection.
+Pay special attention to collection responses. After creating or deleting an item, the collection response can become stale even though the collection's URI did not change. Cache policies must account for the impact of write operations on both items and collections.
 
-## 5. Dùng CacheControl trong ResponseEntity
+## 5. Using CacheControl in ResponseEntity
 
-Spring Framework cung cấp `CacheControl` để tạo header cache mà không phải tự ghép chuỗi.
+Spring Framework provides `CacheControl` to construct cache headers without concatenating strings manually.
 
-Ví dụ endpoint trả representation công khai, có thể cache trong một phút:
+Example of an endpoint returning a public representation cacheable for one minute:
 
 ```java
 import java.time.Duration;
@@ -164,9 +164,9 @@ public ResponseEntity<OrderModel> getPublicOrder(
 }
 ```
 
-Ví dụ giả định representation công khai giống nhau cho mọi client và assembler chỉ công bố dữ liệu, links được phép chia sẻ. `varyBy("Accept")` cần thiết nếu cùng URI có thể trả representation khác nhau theo media type được yêu cầu.
+The example assumes the public representation is identical for all clients and the assembler only exposes shareable data and links. `varyBy("Accept")` is needed if the same URI can return different representations depending on the requested media type.
 
-Với response phụ thuộc người dùng:
+For user-dependent responses:
 
 ```java
 @GetMapping(
@@ -186,15 +186,15 @@ public ResponseEntity<OrderModel> getOrder(
 }
 ```
 
-Ví dụ dùng `no-store` vì representation có thể chứa links theo quyền của người dùng hiện tại. Nếu ứng dụng cho phép private browser cache và có cơ chế revalidation phù hợp, có thể chọn `private` cùng freshness lifetime hoặc `private, no-cache`. Hãy xác định rõ yêu cầu bảo mật và hành vi mong muốn trước khi nới chính sách.
+The example uses `no-store` because the representation may contain links scoped to the current user's permissions. If the application permits private browser caching with proper revalidation, you can choose `private` with a freshness lifetime or `private, no-cache`. Clarify security requirements and desired behavior before relaxing the policy.
 
-`CacheControl` chỉ tạo chính sách HTTP. Nó không tự evict Spring Cache, không làm mới dữ liệu trong repository và không bảo đảm links đã được tạo đúng theo quyền.
+`CacheControl` only produces HTTP policies. It does not automatically evict Spring Cache, refresh repository data, or guarantee that links were built with the right permissions.
 
-## 6. Dùng ETag làm validator cho representation
+## 6. Using ETag as a representation validator
 
-`ETag` là validator định danh một phiên bản representation. Client lưu ETag cùng response; khi muốn kiểm tra response có thay đổi không, client gửi `If-None-Match`.
+`ETag` is a validator identifying a representation version. Clients store the ETag alongside the response; when checking whether the response changed, clients send `If-None-Match`.
 
-Ví dụ response lần đầu:
+Initial response example:
 
 ```http
 HTTP/1.1 200 OK
@@ -203,7 +203,7 @@ ETag: "order-42-v17"
 Cache-Control: private, max-age=0, must-revalidate
 ```
 
-Khi client revalidate:
+When the client revalidates:
 
 ```http
 GET /orders/42 HTTP/1.1
@@ -211,7 +211,7 @@ Accept: application/hal+json
 If-None-Match: "order-42-v17"
 ```
 
-Nếu representation chưa thay đổi, server trả:
+If the representation has not changed, the server returns:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -219,22 +219,22 @@ ETag: "order-42-v17"
 Cache-Control: private, max-age=0, must-revalidate
 ```
 
-`304 Not Modified` không mang representation body mới. Cache client sử dụng body đã lưu và cập nhật metadata theo response revalidation.
+`304 Not Modified` carries no new representation body. The client cache uses its stored body and updates metadata from the revalidation response.
 
-Nếu representation đã thay đổi, server trả `200 OK`, ETag mới và representation mới.
+If the representation has changed, the server returns `200 OK`, a new ETag, and the new representation.
 
-ETag có thể là strong validator hoặc weak validator:
+An ETag can be a strong validator or a weak validator:
 
-- Strong ETag, ví dụ `"order-42-v17"`, biểu thị representation được xác định chính xác theo validator.
-- Weak ETag, ví dụ `W/"order-42-v17"`, cho phép một số khác biệt không ảnh hưởng ý nghĩa representation theo quy tắc HTTP.
+- Strong ETag, e.g., `"order-42-v17"`, indicates the representation is precisely identified by the validator.
+- Weak ETag, e.g., `W/"order-42-v17"`, allows certain differences that do not affect representation semantics under HTTP rules.
 
-Với response HAL, validator phải tính đến các phần có thể làm body thay đổi: dữ liệu item, embedded resources, links, affordances và media type variant. Chỉ dùng `@Version` của entity làm ETag khi mọi thay đổi ảnh hưởng representation đều làm version đó thay đổi và representation không phụ thuộc vào principal hoặc ngữ cảnh khác.
+For HAL responses, the validator must account for all parts that can change the body: item data, embedded resources, links, affordances, and media type variants. Use an entity's `@Version` as the ETag only when every change affecting the representation increments that version and the representation does not depend on principal or other context.
 
-## 7. Xử lý conditional GET bằng WebRequest
+## 7. Handling conditional GET with WebRequest
 
-Spring MVC cung cấp `WebRequest.checkNotModified(...)` để xử lý validator của request. Khi ETag khớp với `If-None-Match`, Spring đánh dấu response là `304 Not Modified`.
+Spring MVC provides `WebRequest.checkNotModified(...)` to evaluate request validators. When the ETag matches `If-None-Match`, Spring marks the response as `304 Not Modified`.
 
-Ví dụ endpoint có representation ổn định, dùng phiên bản resource làm validator:
+Example endpoint with a stable representation using the resource version as validator:
 
 ```java
 import java.time.Duration;
@@ -264,8 +264,8 @@ public ResponseEntity<OrderModel> getOrder(
     String etag = "\"order-" + id + "-v" + order.getVersion() + "\"";
     String cachePolicy = "public, max-age=0, must-revalidate";
 
-    // checkNotModified có thể kết thúc request bằng 304 trước khi
-    // ResponseEntity được tạo, nên đặt các header cần có trên 304 trước.
+    // checkNotModified may terminate the request with 304 before
+    // ResponseEntity is created, so set headers required on 304 beforehand.
     response.setHeader(HttpHeaders.CACHE_CONTROL, cachePolicy);
     response.setHeader(HttpHeaders.VARY, HttpHeaders.ACCEPT);
 
@@ -285,54 +285,54 @@ public ResponseEntity<OrderModel> getOrder(
 }
 ```
 
-Spring xử lý response 304 khi validator khớp; controller không cần serialize representation trong nhánh đó. Khi validator không khớp hoặc không được gửi, controller tạo model và trả body cùng ETag.
+Spring handles the 304 response when the validator matches; the controller does not need to serialize the representation in that branch. When the validator does not match or is absent, the controller builds the model and returns the body along with the ETag.
 
-Ví dụ này giả định ETag dựa trên version của resource đủ để xác định toàn bộ representation công khai. Nếu assembler thêm link dựa trên quyền, tenant, feature flag hoặc trạng thái ngoài resource version, validator phải tính đến những yếu tố làm thay đổi representation đó. Nếu không thể tạo validator đúng, không nên phát ETag gây hiểu nhầm.
+This example assumes an ETag derived from the resource version suffices to identify the entire public representation. If the assembler adds links based on permissions, tenant, feature flags, or state outside the resource version, the validator must account for those factors that change the representation. If an accurate validator cannot be produced, do not emit a misleading ETag.
 
-`CacheControl.maxAge(Duration.ZERO).mustRevalidate()` yêu cầu response stale ngay và phải revalidate trước khi tái sử dụng. Đây là lựa chọn hữu ích khi muốn client giữ body nhưng server luôn có cơ hội xác nhận validator.
+`CacheControl.maxAge(Duration.ZERO).mustRevalidate()` marks the response immediately stale and requires revalidation before reuse. This is useful when you want clients to retain the body while ensuring the server always has a chance to verify the validator.
 
-## 8. ETag phải phản ánh link và affordance
+## 8. ETag must reflect links and affordances
 
-Với JSON thông thường, một số hệ thống chỉ tính validator dựa trên version của bản ghi. Với HATEOAS, cách đó có thể sai nếu link thay đổi mà entity không đổi.
+With plain JSON, some systems compute validators solely from a record's version. With HATEOAS, that can be wrong if links change without changing the entity.
 
-Ví dụ dữ liệu đơn hàng vẫn như cũ, nhưng quyền của người dùng bị thu hồi:
+For example, order data stays the same, yet a user's permission is revoked:
 
-- Trước đó representation có link `approve`.
-- Sau khi quyền bị thu hồi, assembler bỏ link `approve`.
-- Entity `Order` không thay đổi nên `order.getVersion()` vẫn giữ nguyên.
-- Nếu ETag chỉ dựa vào version entity, server có thể trả 304 và client tiếp tục dùng body cũ có link `approve`.
+- Previously, the representation had an `approve` link.
+- After permission revocation, the assembler omits the `approve` link.
+- The `Order` entity did not change, so `order.getVersion()` remains unchanged.
+- If the ETag relies only on entity version, the server may return 304 and the client continues using the stale body containing the `approve` link.
 
-Có ba hướng xử lý:
+Three ways to handle this:
 
-1. **Không cache response cá nhân hóa:** dùng `Cache-Control: no-store` nếu representation phụ thuộc quyền và không có validator an toàn.
-2. **Tính validator theo representation:** tạo ETag từ nội dung representation cuối cùng hoặc một phiên bản tổng hợp bao gồm dữ liệu và các yếu tố làm thay đổi links.
-3. **Gắn version của policy/visibility:** chỉ phù hợp nếu hệ thống có version rõ ràng cho mọi yếu tố quyền và link tham gia response.
+1. **Do not cache personalized responses:** use `Cache-Control: no-store` if the representation depends on permissions and lacks a safe validator.
+2. **Compute validators from the representation:** derive the ETag from the final representation content or a composite version encompassing data and link-affecting factors.
+3. **Include policy/visibility versions:** suitable only if the system has explicit versions for all permission and link factors participating in the response.
 
-Không dùng ETag của entity như validator của representation nếu nó không phản ánh đầy đủ các thay đổi đó. Đây là lỗi có thể làm client giữ khả năng đã bị thu hồi.
+Never use an entity's ETag as the representation validator if it does not fully reflect those changes. This bug can leave clients holding capabilities that have already been revoked.
 
-## 9. Vary khi response phụ thuộc request header
+## 9. Vary when responses depend on request headers
 
-`Vary` liệt kê các request header ảnh hưởng đến cách chọn representation. Cache dùng các giá trị header đó để phân biệt biến thể response.
+`Vary` lists the request headers that influence representation selection. Caches use those header values to distinguish response variants.
 
-Ví dụ cùng URI hỗ trợ HAL và HAL-FORMS:
+For example, when the same URI supports both HAL and HAL-FORMS:
 
 ```http
 Vary: Accept
 ```
 
-Nếu cùng URI chọn API version bằng header:
+If the same URI selects API version by header:
 
 ```http
 Vary: Accept, X-API-Version
 ```
 
-Nếu representation thay đổi theo ngôn ngữ:
+If the representation varies by language:
 
 ```http
 Vary: Accept, Accept-Language
 ```
 
-Trong Spring MVC:
+In Spring MVC:
 
 ```java
 import org.springframework.http.HttpHeaders;
@@ -345,59 +345,59 @@ return ResponseEntity.ok()
         .body(model);
 ```
 
-Chỉ đưa header thực sự ảnh hưởng representation vào `Vary`. Không dùng `Vary` thay cho chính sách bảo vệ response cá nhân hóa. Với dữ liệu phụ thuộc principal, dùng `private` hoặc `no-store` theo yêu cầu; không dựa vào cache key để cách ly người dùng.
+Include in `Vary` only headers that actually alter the representation. Do not use `Vary` as a substitute for policies protecting personalized responses. For principal-dependent data, use `private` or `no-store` as required; do not rely on cache keys to isolate users.
 
-Nếu version nằm trong URI path như `/v1/orders` và `/v2/orders`, URI đã khác nhau nên không cần `Vary: X-API-Version` chỉ vì path versioning. Nếu version nằm trong request header, phải đưa header đó vào `Vary`.
+If the version is in the URI path such as `/v1/orders` and `/v2/orders`, the URIs already differ, so `Vary: X-API-Version` is unnecessary for path versioning alone. If the version resides in a request header, include that header in `Vary`.
 
-## 10. Last-Modified và If-Modified-Since
+## 10. Last-Modified and If-Modified-Since
 
-Ngoài ETag, HTTP hỗ trợ validator theo thời điểm sửa đổi:
+Besides ETag, HTTP supports modification-time validators:
 
-- Server trả `Last-Modified`.
-- Client gửi `If-Modified-Since` trong request tiếp theo.
-- Server trả 304 nếu representation không thay đổi kể từ thời điểm đó.
+- Server returns `Last-Modified`.
+- Client sends `If-Modified-Since` on the next request.
+- Server returns 304 if the representation has not changed since that time.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
 Last-Modified: Thu, 26 Nov 2026 04:00:00 GMT
 ```
 
-Request revalidation:
+Revalidation request:
 
 ```http
 GET /orders/42 HTTP/1.1
 If-Modified-Since: Thu, 26 Nov 2026 04:00:00 GMT
 ```
 
-Last-Modified dễ triển khai nếu dữ liệu có timestamp cập nhật đáng tin cậy. Tuy nhiên, độ chính xác thời gian HTTP chỉ đến giây và timestamp của entity có thể không phản ánh thay đổi trong link visibility hoặc affordance. ETag thường phù hợp hơn khi representation được tổng hợp từ nhiều nguồn.
+Last-Modified is easy to implement when data has a reliable update timestamp. However, HTTP time precision is only one second, and entity timestamps may not reflect changes in link visibility or affordances. ETag is usually a better fit when representations are composed from multiple sources.
 
-Spring MVC có thể dùng `WebRequest.checkNotModified(lastModified)` hoặc overload kết hợp ETag và thời gian sửa đổi. Nếu dùng cả ETag và Last-Modified, cần kiểm thử ưu tiên validator theo semantics HTTP; không tự viết logic so sánh header rời rạc nếu framework đã hỗ trợ.
+Spring MVC can use `WebRequest.checkNotModified(lastModified)` or the overload combining ETag and modification time. When using both ETag and Last-Modified, test validator precedence per HTTP semantics; do not write custom disconnected header comparisons when the framework already supports it.
 
-## 11. Cache collection, pagination và search links
+## 11. Caching collections, pagination, and search links
 
-Collection representation thường thay đổi theo query parameter:
+Collection representations typically vary by query parameters:
 
 ```http
 GET /orders?page=0&size=20&sort=createdAt,desc
 ```
 
-Các URI khác nhau tạo cache key khác nhau theo URI và query string. Tuy nhiên, cần chú ý:
+Different URIs produce distinct cache keys based on URI and query string. Still, watch out for:
 
-- Trang đầu có thể stale sau khi tạo hoặc xóa item.
-- Link `next` và `prev` có thể thay đổi khi số lượng item thay đổi.
-- Search response có thể phụ thuộc query parameter và quyền truy cập.
-- Link `self` có thể là URI template với các biến pagination.
-- Một số proxy có cấu hình bỏ qua query string hoặc chuẩn hóa query parameter; cần kiểm tra cấu hình cache thực tế.
+- The first page can become stale after items are created or deleted.
+- `next` and `prev` links can change when item counts change.
+- Search responses can depend on query parameters and access permissions.
+- The `self` link may be a URI template with pagination variables.
+- Some proxies are configured to ignore query strings or normalize query parameters; verify your actual cache configuration.
 
-Với collection thay đổi thường xuyên, có thể đặt `max-age` ngắn hoặc yêu cầu revalidation. Sau thao tác ghi, ứng dụng có thể purge cache key của collection bị ảnh hưởng nếu dùng CDN hoặc reverse proxy có hỗ trợ invalidation.
+For frequently changing collections, set a short `max-age` or require revalidation. After write operations, the application can purge cache keys of affected collections if using a CDN or reverse proxy that supports invalidation.
 
-Không nên chỉ evict cache của item vừa cập nhật rồi cho rằng collection tự mới. Hypermedia collection có thể chứa embedded item data, tổng số phần tử và navigation links; tất cả đều có thể đã thay đổi.
+Do not evict only the updated item's cache and assume the collection refreshes itself. Hypermedia collections may contain embedded item data, total element counts, and navigation links; all of those may have changed.
 
-## 12. Kiểm thử Cache-Control và Vary bằng MockMvc
+## 12. Testing Cache-Control and Vary with MockMvc
 
-MockMvc có thể xác nhận response phát đúng cache header:
+MockMvc can verify that responses emit the right cache headers:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -435,9 +435,9 @@ class OrderCacheHeadersTest {
 }
 ```
 
-Test slice thực tế cần mock service và import assembler/configuration mà controller sử dụng. Assertion chỉ kiểm tra những directive thuộc hợp đồng; không nên so sánh nguyên chuỗi `Cache-Control` nếu thứ tự directive không phải điều API cam kết.
+Actual slice tests need to mock services and import the assembler/configuration used by the controller. Assertions should check only directives belonging to the contract; avoid asserting the entire `Cache-Control` string verbatim if directive ordering is not guaranteed by the API.
 
-Kiểm tra response cá nhân hóa không được lưu:
+Checking that personalized responses are not stored:
 
 ```java
 @Test
@@ -452,11 +452,11 @@ void preventsStorageOfSensitiveRepresentation() throws Exception {
 }
 ```
 
-Nếu chính sách chọn `private, no-cache`, hãy assert đúng các directive đó thay vì `no-store`. Test phải phản ánh quyết định bảo mật của API.
+If the policy chooses `private, no-cache`, assert those exact directives instead of `no-store`. Tests must reflect the API's security decisions.
 
-## 13. Kiểm thử ETag và conditional GET
+## 13. Testing ETag and conditional GET
 
-Test đầu tiên lấy ETag từ response 200, sau đó gửi lại ETag trong `If-None-Match`:
+The first test extracts the ETag from a 200 response and sends it back in `If-None-Match`:
 
 ```java
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -492,7 +492,7 @@ void returnsNotModifiedWhenEtagMatches() throws Exception {
 }
 ```
 
-Kiểm tra validator cũ không khớp thì server trả representation mới:
+Checking that a stale non-matching validator causes the server to return a new representation:
 
 ```java
 @Test
@@ -506,23 +506,23 @@ void returnsRepresentationWhenEtagDoesNotMatch() throws Exception {
 }
 ```
 
-Các test giả định controller dùng `WebRequest.checkNotModified(etag)` như ví dụ trước. Nếu dùng `ShallowEtagHeaderFilter`, hành vi ETag được tạo ở filter và test cần cấu hình filter trong test context.
+These tests assume the controller uses `WebRequest.checkNotModified(etag)` as shown earlier. If using `ShallowEtagHeaderFilter`, ETags are generated by the filter and tests must configure the filter in the test context.
 
-Khi test 304, không chỉ kiểm tra status. Hãy xác nhận response không gửi body mới và validator vẫn được trả để cache đối chiếu.
+When testing 304, do not check only the status. Verify that the response sends no new body and that the validator is still returned for caches to compare.
 
-## 14. Kiểm thử cache sau thay đổi trạng thái hoặc quyền
+## 14. Testing caches after state or permission changes
 
-Một bài test quan trọng của API hypermedia là bảo đảm representation mới không giữ link đã hết hiệu lực.
+An essential test for hypermedia APIs ensures new representations do not retain expired links.
 
-Ví dụ:
+For example:
 
-1. Request đầu tiên với principal có quyền nhận link `approve`.
-2. Thay đổi quyền hoặc trạng thái đơn hàng.
-3. Gửi request mới với validator cũ.
-4. Server phải trả representation mới hoặc yêu cầu revalidation, không trả 304 dựa trên validator không phản ánh link visibility.
-5. Representation mới không còn link `approve`.
+1. Initial request with a principal authorized to receive the `approve` link.
+2. Change permissions or order state.
+3. Send a new request with the old validator.
+4. Server must return the new representation or require revalidation, never 304 based on a validator that ignores link visibility.
+5. The new representation no longer contains the `approve` link.
 
-Có thể kiểm tra ở mức integration test:
+This can be tested at the integration test level:
 
 ```java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -541,65 +541,65 @@ mockMvc.perform(get("/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.approve").doesNotExist());
 ```
 
-Đây là pseudocode kiểm thử; `revokeApprovalPermission(...)`, fixture user và security configuration phụ thuộc ứng dụng. Nếu representation cá nhân hóa dùng `no-store`, test không cần gửi validator để kiểm tra cache; vẫn cần xác nhận link bị ẩn sau khi quyền thay đổi.
+This is test pseudocode; `revokeApprovalPermission(...)`, user fixtures, and security configuration depend on the application. If personalized representations use `no-store`, tests do not need to send validators to check caching; still verify that the link is hidden after permissions change.
 
-Nếu ứng dụng dùng ETag cho response theo quyền, test phải chứng minh ETag thay đổi khi tập links thay đổi, kể cả khi entity version không đổi.
+If the application uses ETags for permission-dependent responses, tests must prove the ETag changes when the link set changes, even if the entity version stays the same.
 
-## 15. ShallowEtagHeaderFilter và giới hạn
+## 15. ShallowEtagHeaderFilter and its limitations
 
-Spring Framework cung cấp `ShallowEtagHeaderFilter` để tính ETag dựa trên nội dung response đã render. Filter có thể giúp thêm validator mà không cần tự tính hash trong controller.
+Spring Framework provides `ShallowEtagHeaderFilter` to compute ETags from rendered response content. The filter can add validators without manually computing hashes inside controllers.
 
-Cách này có lợi khi representation nhỏ và có thể buffer trong bộ nhớ. Tuy nhiên:
+This works well when representations are small and can be buffered in memory. However:
 
-- Filter phải đọc nội dung response để tính ETag, nên không tránh được chi phí tạo body ở server.
-- Với response lớn, việc buffer có thể làm tăng bộ nhớ.
-- Không phù hợp với response streaming hoặc nội dung được ghi theo luồng mà không buffer.
-- Cần kiểm tra cách filter được đăng ký và thứ tự filter trong ứng dụng.
-- ETag vẫn chỉ hữu ích nếu cache policy cho phép lưu và revalidate response.
+- The filter must read the response content to compute the ETag, so it does not avoid server-side body construction cost.
+- For large responses, buffering can increase memory usage.
+- Unsuitable for streaming responses or content written progressively without buffering.
+- Check how the filter is registered and ordered among other filters in the application.
+- ETag remains useful only if the cache policy allows storing and revalidating responses.
 
-Với representation lớn hoặc cần validator theo phiên bản domain, có thể tự tạo ETag từ version tổng hợp đã được thiết kế đúng. Dù chọn cách nào, test phải bảo đảm validator thay đổi khi nội dung hypermedia thay đổi.
+For large representations or when domain-version validators are needed, generate ETags manually from a well-designed composite version. Whichever approach you choose, tests must ensure validators change whenever hypermedia content changes.
 
-## 16. Những lỗi thường gặp
+## 16. Common pitfalls
 
-**Dùng `no-cache` với ý nghĩa không lưu response.** `no-cache` cho phép lưu nhưng bắt buộc revalidate; dùng `no-store` khi không được lưu.
+**Using `no-cache` to mean do not store responses.** `no-cache` allows storage but forces revalidation; use `no-store` when storage is forbidden.
 
-**Dùng `public` cho representation có link theo quyền.** Shared cache có thể làm lộ links hoặc dữ liệu của người dùng khác. Dùng `private` hoặc `no-store`.
+**Using `public` for representations with permission-based links.** Shared caches can leak links or data belonging to another user. Use `private` or `no-store`.
 
-**ETag chỉ dựa trên entity version.** Links hoặc affordances có thể đổi mà entity không đổi. Validator phải phản ánh toàn bộ representation variant.
+**Basing ETag solely on entity version.** Links or affordances can change without the entity changing. Validators must reflect the full representation variant.
 
-**Quên `Vary: Accept`.** HAL và HAL-FORMS có thể bị cache nhầm cùng URI. Khai báo `Vary` khi media type response phụ thuộc `Accept`.
+**Forgetting `Vary: Accept`.** HAL and HAL-FORMS may be cached together under the same URI by mistake. Declare `Vary` when the response media type depends on `Accept`.
 
-**Quên `Vary` cho header chọn version.** Cache có thể trả sai phiên bản. Thêm header version vào `Vary` khi cùng URI trả representation khác nhau.
+**Forgetting `Vary` for version selection headers.** Caches may return the wrong version. Add version headers to `Vary` when the same URI serves different representations.
 
-**Cho rằng 304 có body mới.** 304 chỉ xác nhận representation đã lưu còn hợp lệ. Client tái sử dụng body cache.
+**Assuming 304 carries a new body.** 304 only confirms the stored representation is still valid. Clients reuse their cached body.
 
-**Chỉ evict item cache sau thao tác ghi.** Collection, search và pagination links có thể stale. Xác định các representation phụ thuộc cần revalidate hoặc purge.
+**Evicting only item caches after write operations.** Collection, search, and pagination links may be stale. Identify dependent representations needing revalidation or purging.
 
-**Dựa vào link đã cache để quyết định quyền.** Quyền có thể thay đổi sau khi response được tạo. Endpoint phải authorization lại mỗi request.
+**Relying on cached links to determine permissions.** Permissions can change after the response was created. Endpoints must re-authorize every request.
 
-**Nhầm `@Cacheable` với HTTP cache.** Cache method không tự tạo cache header cho response. Kiểm thử riêng cả hai nếu ứng dụng dùng cả hai.
+**Confusing `@Cacheable` with HTTP caching.** Method caching does not automatically add response cache headers. Test both separately if the application uses both.
 
-**Dùng ETag nhưng không kiểm thử If-None-Match.** Header validator có thể xuất hiện nhưng conditional request không được xử lý. Kiểm tra 200, 304 và body.
+**Using ETag without testing If-None-Match.** The validator header may appear while conditional requests go unhandled. Verify 200, 304, and body behavior.
 
-## 17. Nguyên tắc thiết kế
+## 17. Design principles
 
-- Chọn `Cache-Control` theo độ nhạy và mức thay đổi của representation.
-- Chỉ dùng `public` khi dữ liệu và links giống nhau cho mọi người dùng.
-- Dùng `private` cho response chỉ dành cho private cache; dùng `no-store` khi không được lưu.
-- Phân biệt `no-cache` (revalidate) và `no-store` (không lưu).
-- Dùng ETag khi có thể tạo validator phản ánh toàn bộ representation, gồm links và affordances.
-- Dùng `WebRequest.checkNotModified(...)` hoặc cơ chế phù hợp để xử lý conditional GET.
-- Dùng `Vary` cho các request header thực sự làm thay đổi representation.
-- Cập nhật hoặc revalidate collection và item sau thao tác ghi.
-- Không dựa vào link đã cache để thực thi authorization.
-- Phân biệt HTTP response caching với Spring Cache abstraction.
-- Kiểm thử cache header, ETag, 304, stale validator và link visibility bằng MockMvc/integration test.
+- Choose `Cache-Control` according to representation sensitivity and volatility.
+- Use `public` only when data and links are identical for all users.
+- Use `private` for responses intended only for private caches; use `no-store` when storage is forbidden.
+- Distinguish `no-cache` (revalidate) from `no-store` (do not store).
+- Use ETag when you can generate a validator reflecting the entire representation, including links and affordances.
+- Use `WebRequest.checkNotModified(...)` or an equivalent mechanism to handle conditional GETs.
+- Use `Vary` for request headers that genuinely alter the representation.
+- Update or revalidate collections and items after write operations.
+- Never rely on cached links to enforce authorization.
+- Distinguish HTTP response caching from Spring Cache abstraction.
+- Test cache headers, ETag, 304, stale validators, and link visibility with MockMvc/integration tests.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử cache response bảo đảm representation hypermedia được lưu và tái sử dụng đúng chính sách. `Cache-Control` quyết định nơi lưu và freshness; ETag hỗ trợ revalidation; `Vary` phân biệt các representation được chọn theo request header. Với Spring HATEOAS, validator phải tính đến cả dữ liệu, embedded resources, links và affordances. Representation phụ thuộc quyền cần chính sách private hoặc no-store phù hợp, còn endpoint đích luôn phải kiểm tra authorization lại. Dùng MockMvc để xác nhận header cache, conditional GET, 304 và hành vi khi link thay đổi; đồng thời phân biệt rõ HTTP caching với `@Cacheable` phía server.
+Testing cached responses ensures hypermedia representations are stored and reused under the right policy. `Cache-Control` governs storage location and freshness; ETag supports revalidation; `Vary` distinguishes representations selected by request headers. With Spring HATEOAS, validators must account for data, embedded resources, links, and affordances. Permission-dependent representations require appropriate private or no-store policies, while target endpoints must always re-verify authorization. Use MockMvc to verify cache headers, conditional GETs, 304 responses, and behavior when links change, while clearly separating HTTP caching from server-side `@Cacheable`.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework Reference – HTTP Caching](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html)
 - [Spring Framework API – CacheControl](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/CacheControl.html)
@@ -608,4 +608,3 @@ Kiểm thử cache response bảo đảm representation hypermedia được lưu
 - [Spring HATEOAS Reference – Representation models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models)
 - [RFC 9111 – HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html)
 - [RFC 9110 – HTTP Semantics, Conditional Requests](https://www.rfc-editor.org/rfc/rfc9110.html#section-13)
-

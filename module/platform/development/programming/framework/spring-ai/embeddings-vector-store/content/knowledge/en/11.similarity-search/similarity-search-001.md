@@ -1,129 +1,129 @@
-# Từ chuỗi truy vấn đến vector truy vấn và danh sách Document kết quả
+# From Query String to Query Vector and Result Document List
 
-Trong tìm kiếm ngữ nghĩa, người dùng nhập một câu hỏi bằng ngôn ngữ tự nhiên, nhưng VectorStore cần một biểu diễn có thể so sánh với các vector tài liệu đã lưu. Spring AI kết nối hai phía qua EmbeddingModel và VectorStore: câu hỏi được chuyển thành vector truy vấn, vector đó được dùng để tìm các vector gần nhất, rồi nội dung và metadata của những bản ghi phù hợp được trả về dưới dạng danh sách Document.
+In semantic search, the user enters a question in natural language, while the VectorStore needs a representation that can be compared against stored document vectors. Spring AI connects both sides through `EmbeddingModel` and `VectorStore`: the question is converted into a query vector, that vector is used to find the nearest vectors, and then the content and metadata of matching records are returned as a list of `Document` objects.
 
-Luồng này là bước truy xuất cốt lõi của ứng dụng RAG. Chất lượng kết quả phụ thuộc vào cách tạo query embedding, tính tương thích với embedding tài liệu, metric, số lượng kết quả, ngưỡng tương đồng và metadata filter. Hiểu rõ từng bước giúp phân biệt lỗi embedding với lỗi cấu hình tìm kiếm hoặc lỗi dữ liệu trong kho.
+This flow is the core retrieval step of a RAG application. Result quality depends on how the query embedding is generated, compatibility with document embeddings, the metric, result count, similarity threshold, and metadata filter. Understanding each step helps distinguish embedding errors from search configuration errors or data issues in the store.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả luồng từ câu hỏi văn bản đến vector truy vấn và danh sách Document.
-- Giải thích vai trò của EmbeddingModel trong truy vấn similarity search.
-- Sử dụng SearchRequest để cấu hình topK, similarity threshold và metadata filter.
-- Hiểu cách VectorStore xếp hạng và trả kết quả.
-- Phân biệt API tìm kiếm cấp cao nhận query text với API cấp thấp nhận vector.
-- Xử lý trường hợp không có kết quả, kết quả không phù hợp và truy vấn cần giới hạn quyền truy cập.
+- Describe the flow from a text question to a query vector and a list of `Document` results.
+- Explain the role of `EmbeddingModel` in similarity search queries.
+- Use `SearchRequest` to configure `topK`, similarity threshold, and metadata filters.
+- Understand how `VectorStore` ranks and returns results.
+- Distinguish high-level search APIs that accept query text from low-level APIs that accept vectors.
+- Handle cases with no results, irrelevant results, and queries requiring access-control restrictions.
 
-## 1. Bức tranh tổng thể của một truy vấn
+## 1. The Big Picture of a Query
 
-Trước khi tìm kiếm, hệ thống đã đọc tài liệu, chia chúng thành chunk, tạo embedding và lưu vector cùng nội dung/metadata vào VectorStore. Khi người dùng đặt câu hỏi, hệ thống thực hiện luồng ngược lại ở phía truy vấn:
+Before searching, the system has already read documents, split them into chunks, generated embeddings, and stored the vectors along with content/metadata into the `VectorStore`. When a user asks a question, the system performs the reverse flow on the query side:
 
-1. Nhận chuỗi truy vấn và kiểm tra đầu vào.
-2. Áp dụng tiền xử lý cần thiết cho câu hỏi.
-3. Dùng EmbeddingModel tương thích để tạo query vector.
-4. Tìm các vector gần query vector theo metric của VectorStore.
-5. Áp dụng filter và giới hạn số kết quả.
-6. Chuyển các bản ghi phù hợp thành Document.
-7. Trả danh sách Document cho ứng dụng hoặc dùng làm context cho RAG.
+1. Receive the query string and validate the input.
+2. Apply necessary preprocessing to the question.
+3. Use a compatible `EmbeddingModel` to generate the query vector.
+4. Find vectors closest to the query vector according to the `VectorStore` metric.
+5. Apply filters and limit the number of results.
+6. Convert matching records into `Document` objects.
+7. Return the list of `Document` objects to the application or use it as context for RAG.
 
 ~~~mermaid
 flowchart TD
-    A[Câu hỏi người dùng] --> B[Validate và chuẩn hóa query]
+    A[User question] --> B[Validate and normalize query]
     B --> C[EmbeddingModel]
     C --> D[Query vector]
     D --> E[VectorStore similarity search]
-    F[Document vectors và metadata đã lưu] --> E
+    F[Stored document vectors and metadata] --> E
     G[TopK, threshold, metadata filter] --> E
-    E --> H[Danh sách Document]
-    H --> I[Ứng dụng hoặc RAG context]
+    E --> H[Document list]
+    H --> I[Application or RAG context]
 ~~~
 
-Query vector và các vector tài liệu phải thuộc cùng không gian embedding hoặc cặp encoder được thiết kế để tương thích. Cùng số chiều chưa đủ để bảo đảm điều đó. Nếu tài liệu được embedding bằng một model nhưng câu hỏi được embedding bằng model khác không tương thích, phép đo vẫn có thể chạy nhưng thứ hạng không còn đáng tin cậy.
+The query vector and document vectors must belong to the same embedding space or a pair of encoders designed to be compatible. Having the same number of dimensions alone is not enough to guarantee this. If documents are embedded with one model but the question is embedded with another incompatible model, the measurement can still run, but the ranking is no longer reliable.
 
-## 2. Từ câu hỏi văn bản đến query vector
+## 2. From Text Question to Query Vector
 
-Người dùng thường nhập một câu hỏi như:
+Users typically enter a question such as:
 
 ~~~text
-Làm thế nào để giới hạn quyền truy cập tài liệu theo từng tenant?
+How do I restrict document access per tenant?
 ~~~
 
-EmbeddingModel chuyển câu hỏi thành một mảng số thực có số chiều do model quy định. Có thể gọi trực tiếp:
+`EmbeddingModel` converts the question into an array of floating-point numbers with the number of dimensions defined by the model. It can be called directly:
 
 ~~~java
 float[] queryVector = embeddingModel.embed(
-    "Làm thế nào để giới hạn quyền truy cập tài liệu theo từng tenant?"
+    "How do I restrict document access per tenant?"
 );
 ~~~
 
-Vector đầu ra không phải bản dịch từng từ của câu hỏi. Nó là biểu diễn được model học để giữ thông tin ngữ nghĩa trong không gian vector. Câu hỏi có cách diễn đạt khác nhưng cùng ý định có thể tạo ra các vector gần nhau.
+The output vector is not a word-for-word translation of the question. It is a representation learned by the model to preserve semantic information in vector space. Questions with different phrasing but the same intent can produce vectors close to each other.
 
-### 2.1. Tiền xử lý query
+### 2.1. Query Preprocessing
 
-Không nên tự động áp dụng mọi bước làm sạch của tài liệu lên câu hỏi. Query thường ngắn, có thể chứa mã lỗi, tên sản phẩm, tên API hoặc từ khóa chính xác mà người dùng muốn tìm.
+You should not automatically apply every document cleaning step to the question. Queries are usually short and may contain error codes, product names, API names, or exact keywords the user wants to find.
 
-Các bước thường hữu ích:
+Commonly useful steps include:
 
-- Loại khoảng trắng ở đầu/cuối và kiểm tra chuỗi rỗng.
-- Chuẩn hóa Unicode nếu pipeline tài liệu cũng dùng quy tắc tương ứng.
-- Giữ nguyên tên riêng, mã định danh, dấu tiếng Việt và ký hiệu quan trọng.
-- Áp dụng instruction hoặc task type cho query nếu model yêu cầu.
-- Không tự ý xóa stop word hoặc đổi ngôn ngữ nếu model được huấn luyện để xử lý câu hỏi tự nhiên.
+- Trim leading/trailing whitespace and check for empty strings.
+- Normalize Unicode if the document pipeline also uses the corresponding rule.
+- Preserve proper nouns, identifiers, Vietnamese diacritics, and important symbols.
+- Apply an instruction or task type to the query if required by the model.
+- Do not arbitrarily remove stop words or change the language if the model is trained to handle natural questions.
 
-Query preprocessing cần nhất quán với embedding profile. Nếu document pipeline ghép title vào body hoặc thêm instruction riêng, query pipeline phải tuân theo cách dùng mà model quy định. Với mô hình retrieval bất đối xứng, query encoder có thể khác document encoder nhưng phải là cặp được huấn luyện để làm việc cùng nhau.
+Query preprocessing must be consistent with the embedding profile. If the document pipeline concatenates the title into the body or adds a specific instruction, the query pipeline must follow the usage specified by the model. With asymmetric retrieval models, the query encoder may differ from the document encoder, but they must be a pair trained to work together.
 
-### 2.2. Kiểm tra query vector
+### 2.2. Validating the Query Vector
 
-Trước khi gửi vector xuống tầng tìm kiếm, hệ thống nên bảo đảm:
+Before sending the vector down to the search layer, the system should ensure:
 
-- Vector không null và có số chiều như embedding profile.
-- Mọi thành phần là số hữu hạn, không chứa NaN hoặc vô cực.
-- Cách chuẩn hóa phù hợp với model và metric.
-- Model ID, revision và task type tương thích với vector tài liệu đã lưu.
+- The vector is non-null and has the number of dimensions matching the embedding profile.
+- Every element is a finite number, containing no NaN or infinity.
+- The normalization method matches the model and metric.
+- The model ID, revision, and task type are compatible with stored document vectors.
 
-Nếu model trả về vector có số chiều khác schema của collection, cần dừng truy vấn và ghi nhận lỗi cấu hình. Không nên cố cắt hoặc đệm số 0 để làm cho vector vừa kích thước vì phép biến đổi đó không tạo ra không gian embedding tương thích.
+If the model returns a vector with a different dimension count than the collection schema, the query should be halted and a configuration error logged. Do not try to truncate or pad with zeros to make the vector fit the size, because such transformations do not produce a compatible embedding space.
 
-## 3. EmbeddingModel tham gia vào similarity search như thế nào?
+## 3. How Does EmbeddingModel Participate in Similarity Search?
 
-Spring AI cung cấp hai cách nhìn về bước tạo query embedding.
+Spring AI provides two perspectives on the query embedding generation step.
 
-**Cách cấp cao:** ứng dụng truyền chuỗi truy vấn vào VectorStore thông qua SearchRequest. VectorStore đã được cấu hình với EmbeddingModel sẽ tự tạo query embedding trước khi tìm kiếm. Đây là cách thông dụng và giúp ứng dụng không phải quản lý vector thủ công.
+**High-level approach:** the application passes the query string into `VectorStore` via `SearchRequest`. The `VectorStore` configured with an `EmbeddingModel` automatically generates the query embedding before searching. This is the common approach and avoids managing vectors manually in the application.
 
-**Cách tách riêng:** ứng dụng gọi EmbeddingModel trực tiếp để nhận vector, phục vụ kiểm tra, logging số liệu, cache hoặc một API tìm kiếm cấp thấp của backend. Interface VectorStore tổng quát của Spring AI thường nhận query text trong SearchRequest; nó không yêu cầu ứng dụng truyền một mảng vector tùy ý vào phương thức similaritySearch.
+**Separated approach:** the application calls `EmbeddingModel` directly to obtain the vector for inspection, metric logging, caching, or a low-level backend search API. Spring AI's general `VectorStore` interface typically accepts query text in `SearchRequest`; it does not require the application to pass an arbitrary vector array into the `similaritySearch` method.
 
-Ví dụ đường cấp cao:
+Example of the high-level path:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-    .query("Cách giới hạn quyền truy cập theo tenant?")
+    .query("How to restrict access per tenant?")
     .topK(5)
     .build();
 
 List<Document> results = vectorStore.similaritySearch(request);
 ~~~
 
-Trong luồng này, VectorStore dùng embedding model được cấu hình cho nó để tạo vector truy vấn. Ứng dụng không cần gọi embeddingModel.embed(...) lần nữa cho cùng câu hỏi.
+In this flow, `VectorStore` uses its configured embedding model to generate the query vector. The application does not need to call `embeddingModel.embed(...)` again for the same question.
 
-Ví dụ tách riêng để quan sát vector:
+Example of the separated approach to inspect the vector:
 
 ~~~java
 float[] queryVector = embeddingModel.embed(question);
 int dimensions = queryVector.length;
 ~~~
 
-Việc tạo queryVector không tự động gửi vector đó vào VectorStore. Nếu cần tìm kiếm trực tiếp bằng vector, phải dùng API cấp thấp của backend hoặc abstraction cụ thể có hỗ trợ vector query. Cần bảo đảm đường truy vấn đó dùng đúng metric, filter và collection tương ứng.
+Generating `queryVector` does not automatically send that vector into `VectorStore`. If you need to search directly by vector, you must use a low-level backend API or a specific abstraction that supports vector queries. Make sure that query path uses the exact corresponding metric, filter, and collection.
 
-## 4. SearchRequest: mô tả một yêu cầu tìm kiếm
+## 4. SearchRequest: Describing a Search Request
 
-SearchRequest gom câu hỏi và các tham số điều khiển truy xuất. Các thuộc tính thường dùng:
+`SearchRequest` groups the question and retrieval control parameters. Commonly used properties:
 
-| Thuộc tính | Ý nghĩa | Tác động |
+| Property | Meaning | Impact |
 |---|---|---|
-| query | Chuỗi truy vấn | Đầu vào để tạo query embedding |
-| topK | Số kết quả tối đa cần lấy | Điều khiển kích thước tập kết quả |
-| similarityThreshold | Ngưỡng tương đồng tối thiểu theo cách triển khai | Loại các kết quả có điểm dưới ngưỡng |
-| filterExpression | Điều kiện lọc metadata | Giới hạn phạm vi tài liệu được xét |
+| query | Query string | Input used to generate the query embedding |
+| topK | Maximum number of results to retrieve | Controls the size of the result set |
+| similarityThreshold | Minimum similarity threshold per implementation | Filters out results with scores below the threshold |
+| filterExpression | Metadata filtering condition | Restricts the scope of documents considered |
 
-Ví dụ:
+Example:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
@@ -135,41 +135,41 @@ SearchRequest request = SearchRequest.builder()
 List<Document> documents = vectorStore.similaritySearch(request);
 ~~~
 
-Giá trị topK bằng 5 yêu cầu tối đa năm kết quả. Ngưỡng 0.70 chỉ là giá trị minh họa; không có một ngưỡng phù hợp cho mọi model, metric, backend và tập dữ liệu. Cần hiệu chỉnh dựa trên kết quả đánh giá.
+A `topK` value of 5 requests at most five results. The threshold of 0.70 is purely illustrative; there is no single threshold suitable for all models, metrics, backends, and datasets. It must be calibrated based on evaluation results.
 
-### 4.1. Chọn topK
+### 4.1. Choosing topK
 
-topK quyết định số Document tối đa mà bước retrieval trả về. topK thấp giảm lượng context, thời gian xử lý và chi phí ở các bước sau, nhưng có thể bỏ sót tài liệu liên quan. topK cao tăng khả năng thu thập bằng chứng, nhưng có thể đưa nhiều đoạn nhiễu hoặc trùng lặp vào prompt.
+`topK` determines the maximum number of `Document` objects returned by the retrieval step. A low `topK` reduces context size, processing time, and cost in downstream steps, but may miss relevant documents. A high `topK` increases the chance of gathering evidence, but may introduce more noise or duplicate passages into the prompt.
 
-Một số điểm cần cân nhắc:
+Several points to consider:
 
-- Tài liệu ngắn, rõ ràng có thể cần ít kết quả.
-- Câu hỏi nhiều phần có thể cần topK lớn hơn để thu thập đủ bằng chứng.
-- Chunk overlap có thể khiến nhiều kết quả liền kề chứa nội dung gần giống nhau.
-- Context window của ChatModel giới hạn tổng lượng nội dung có thể đưa vào.
-- Reranker có thể nhận một tập ứng viên lớn hơn rồi sắp xếp lại.
+- Short, clear documents may require fewer results.
+- Multi-part questions may require a larger `topK` to gather sufficient evidence.
+- Chunk overlap can cause multiple adjacent results to contain nearly identical content.
+- The `ChatModel` context window limits the total amount of content that can be included.
+- A reranker can receive a larger candidate set and then reorder it.
 
-Không nên tăng topK để bù cho embedding hoặc chunking kém chất lượng. Hãy xem xét các truy vấn thất bại và xác định nguyên nhân trước.
+Do not increase `topK` to compensate for poor-quality embeddings or chunking. Inspect failed queries and identify the root cause first.
 
-### 4.2. Similarity threshold
+### 4.2. Similarity Threshold
 
-Threshold là điều kiện loại kết quả có độ tương đồng thấp hơn ngưỡng. Nó giúp hệ thống trả ít kết quả hơn khi không có tài liệu đủ liên quan, thay vì luôn lấy đủ topK dù điểm thấp.
+The threshold is a condition that excludes results with similarity lower than the cutoff. It helps the system return fewer results when there are no sufficiently relevant documents, instead of always returning all `topK` results despite low scores.
 
-Điểm số có thể là similarity hoặc giá trị được adapter chuyển đổi từ distance tùy backend. Hướng tối ưu và miền giá trị không nhất thiết giống nhau ở mọi implementation. Không so sánh trực tiếp điểm từ hai VectorStore hoặc hai metric khác nhau nếu chưa hiểu cách tính và chuẩn hóa điểm.
+The score can be a similarity or a value converted by an adapter from distance depending on the backend. Optimization direction and value ranges are not necessarily identical across all implementations. Do not directly compare scores from two different `VectorStore` implementations or two different metrics without understanding how scores are calculated and normalized.
 
-Nên hiệu chỉnh threshold bằng tập query có nhãn:
+You should calibrate the threshold using a labeled query set:
 
-1. Thu thập các câu hỏi đại diện, gồm cả câu hỏi có đáp án và không có đáp án trong kho.
-2. Ghi nhận điểm của kết quả đúng và sai.
-3. Chọn ngưỡng cân bằng giữa bỏ sót và nhận nhầm.
-4. Kiểm tra riêng theo loại câu hỏi, ngôn ngữ và tenant nếu phân bố dữ liệu khác nhau.
-5. Theo dõi lại sau khi thay model, chunking, metric hoặc dữ liệu.
+1. Collect representative questions, including both questions with answers and questions without answers in the store.
+2. Record scores of correct and incorrect results.
+3. Choose a threshold that balances missed results against false positives.
+4. Check separately by question type, language, and tenant if data distributions differ.
+5. Re-monitor after changing the model, chunking, metric, or data.
 
-Threshold quá cao gây false negative: tài liệu đúng bị loại. Threshold quá thấp gây false positive: tài liệu không đủ liên quan vẫn được trả về. Với một số tác vụ, trả về danh sách rỗng tốt hơn đưa context sai vào LLM.
+A threshold that is too high causes false negatives: correct documents are excluded. A threshold that is too low causes false positives: insufficiently relevant documents are still returned. For some tasks, returning an empty list is better than feeding wrong context into the LLM.
 
-### 4.3. Metadata filter
+### 4.3. Metadata Filter
 
-Filter giới hạn tập vector được xét dựa trên metadata. Ví dụ, một ứng dụng nhiều tenant chỉ được tìm trong tài liệu của tenant hiện tại:
+Filters restrict the set of vectors considered based on metadata. For example, a multi-tenant application must only search within documents of the current tenant:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
@@ -179,56 +179,56 @@ SearchRequest request = SearchRequest.builder()
     .build();
 ~~~
 
-Biểu thức trên là ví dụ với giá trị tenant cố định. Trong ứng dụng thực tế, tenant phải lấy từ principal hoặc security context đã xác thực ở server. Không ghép trực tiếp chuỗi filter từ input người dùng; cần dùng builder/biểu thức có kiểu hoặc cơ chế escape phù hợp với VectorStore implementation.
+The expression above is an example with a fixed tenant value. In a real application, the tenant must come from the server-side authenticated principal or security context. Do not directly concatenate filter strings from user input; use a typed builder/expression API or escaping mechanism appropriate for the `VectorStore` implementation.
 
-Các filter thường gặp:
+Common filters include:
 
-- tenant_id bằng một tenant cụ thể.
-- document_type thuộc một nhóm cho phép.
-- is_active bằng true.
-- created_at nằm trong một khoảng thời gian.
-- access_group hoặc visibility thỏa quyền của người dùng.
+- `tenant_id` equals a specific tenant.
+- `document_type` belongs to an allowed group.
+- `is_active` equals `true`.
+- `created_at` falls within a time range.
+- `access_group` or `visibility` satisfies user permissions.
 
-Filter expression và toán tử được hỗ trợ phụ thuộc backend. Cần kiểm tra kiểu metadata, cú pháp filter và index tương ứng. Filter sai cú pháp có thể gây lỗi; filter không được áp dụng đúng có thể dẫn đến trả dữ liệu ngoài phạm vi.
+Supported filter expressions and operators depend on the backend. You need to verify metadata types, filter syntax, and corresponding indexes. A syntactically invalid filter can cause errors; a filter not applied properly can lead to returning out-of-scope data.
 
-## 5. VectorStore tìm kiếm và xếp hạng kết quả
+## 5. How VectorStore Searches and Ranks Results
 
-Sau khi có query vector, VectorStore so sánh nó với vector tài liệu trong collection hoặc index. Metric thường gặp:
+After obtaining the query vector, `VectorStore` compares it against document vectors in the collection or index. Common metrics:
 
-- **Cosine similarity:** so sánh góc giữa hai vector; điểm lớn hơn thường biểu thị hướng gần nhau hơn.
-- **Dot product / inner product:** tính tích vô hướng; chịu ảnh hưởng độ lớn nếu vector chưa chuẩn hóa.
-- **Euclidean distance:** đo khoảng cách giữa hai điểm; khoảng cách nhỏ hơn biểu thị gần hơn.
+- **Cosine similarity:** compares the angle between two vectors; a higher score generally indicates closer alignment in direction.
+- **Dot product / inner product:** computes the scalar product; affected by magnitude if vectors are not normalized.
+- **Euclidean distance:** measures the distance between two points; a smaller distance indicates closer proximity.
 
-Nếu cả vector tài liệu và query vector được chuẩn hóa L2, dot product bằng cosine similarity. Euclidean distance cũng cho cùng thứ tự xếp hạng với cosine trên các vector đơn vị, nhưng chiều sắp xếp ngược lại vì đây là khoảng cách.
+If both document vectors and the query vector are L2-normalized, dot product equals cosine similarity. Euclidean distance also produces the same ranking order as cosine on unit vectors, though in reverse order because it is a distance.
 
-Metric phải phù hợp với model embedding và cấu hình index. Khi dùng tìm kiếm ANN như HNSW hoặc IVFFlat, kết quả có thể là xấp xỉ để giảm thời gian truy vấn. Tham số index ảnh hưởng cân bằng giữa tốc độ, bộ nhớ và độ thu hồi ứng viên.
+The metric must match the embedding model and index configuration. When using ANN search such as HNSW or IVFFlat, results may be approximate to reduce query latency. Index parameters affect the trade-off between speed, memory, and candidate recall.
 
-### Quy trình bên trong
+### Internal Process
 
 ~~~mermaid
 flowchart TD
-    A[Query vector] --> B[Áp dụng metadata filter]
-    B --> C[Tìm nearest neighbors]
-    C --> D[Tính điểm hoặc khoảng cách]
-    D --> E[Sắp xếp kết quả]
-    E --> F[Áp dụng threshold và topK]
-    F --> G[Đọc nội dung và metadata]
+    A[Query vector] --> B[Apply metadata filter]
+    B --> C[Find nearest neighbors]
+    C --> D[Compute score or distance]
+    D --> E[Sort results]
+    E --> F[Apply threshold and topK]
+    F --> G[Read content and metadata]
     G --> H[List<Document>]
 ~~~
 
-Thứ tự chính xác giữa filter, ANN search, threshold và topK phụ thuộc backend. Một số backend có pre-filter, post-filter hoặc chiến lược kết hợp. Khi filter rất chọn lọc, cách thực thi có thể ảnh hưởng mạnh đến recall và latency; cần kiểm tra query plan và tài liệu của backend.
+The exact order among filtering, ANN search, threshold, and `topK` depends on the backend. Some backends use pre-filtering, post-filtering, or hybrid strategies. When a filter is highly selective, the execution strategy can strongly impact recall and latency; inspect the query plan and backend documentation.
 
-## 6. Danh sách Document kết quả gồm những gì?
+## 6. What Does the Result Document List Contain?
 
-Spring AI trả kết quả similarity search dưới dạng List<Document>. Mỗi Document thường chứa:
+Spring AI returns similarity search results as `List<Document>`. Each `Document` typically contains:
 
-- ID để nhận diện bản ghi.
-- Text là nội dung chunk được truy xuất.
-- Metadata như source, tenant, page, chunk index hoặc các trường nghiệp vụ.
+- An ID to identify the record.
+- Text, which is the retrieved chunk content.
+- Metadata such as source, tenant, page, chunk index, or business fields.
 
-Ứng dụng có thể dùng nội dung để tạo context, metadata để hiển thị nguồn hoặc truy vết về tài liệu gốc. Metadata cũng giúp loại bỏ kết quả trùng nguồn hoặc nhóm các chunk theo tài liệu cha.
+The application can use the content to build context, and metadata to display citations or trace back to the original document. Metadata also helps deduplicate results from the same source or group chunks by parent document.
 
-Ví dụ duyệt kết quả:
+Example of iterating over results:
 
 ~~~java
 List<Document> results = vectorStore.similaritySearch(request);
@@ -240,29 +240,29 @@ for (Document document : results) {
 }
 ~~~
 
-Trong môi trường production, không nên log toàn bộ text và metadata nếu chúng có thể chứa dữ liệu nhạy cảm. Có thể log document ID, source ID, score nếu response API cung cấp score, profile ID và thời gian truy vấn.
+In production environments, you should avoid logging full text and metadata if they may contain sensitive data. You can log document ID, source ID, score if the response API provides one, profile ID, and query duration.
 
-### 6.1. Score và metadata
+### 6.1. Score and Metadata
 
-Một số implementation có thể gắn điểm similarity hoặc distance vào metadata của Document, một số API/backend cung cấp score riêng trong kết quả tìm kiếm. Cách lưu score không đồng nhất giữa các VectorStore. Không giả định mọi Document đều có một key score giống nhau.
+Some implementations may attach a similarity score or distance into the `Document` metadata, while some APIs/backends provide a separate score in the search result. How scores are stored is not uniform across `VectorStore` implementations. Do not assume every `Document` has the same score key.
 
-Nếu nghiệp vụ cần score để hiển thị hoặc quyết định, hãy kiểm tra hợp đồng của implementation cụ thể. Không tự thêm score giả định vào metadata gốc vì có thể ghi đè field nghiệp vụ hoặc làm lẫn lộn dữ liệu nguồn với dữ liệu phát sinh trong truy vấn.
+If business logic requires a score for display or decision-making, check the contract of the specific implementation. Do not inject an assumed score into the original metadata, as it may overwrite a business field or mix source data with query-time data.
 
-### 6.2. Nhiều chunk từ cùng một tài liệu
+### 6.2. Multiple Chunks from the Same Document
 
-Một câu hỏi có thể trả về nhiều chunk thuộc cùng một tài liệu. Có thể cần:
+A single question may return multiple chunks belonging to the same document. You may need to:
 
-- Nhóm kết quả theo source_id.
-- Loại các chunk trùng chính xác.
-- Giữ chunk trước và sau để bổ sung ngữ cảnh.
-- Giới hạn số chunk trên mỗi tài liệu.
-- Sắp xếp lại bằng reranker.
+- Group results by `source_id`.
+- Remove exact duplicate chunks.
+- Retain preceding and following chunks to supplement context.
+- Limit the number of chunks per document.
+- Reorder using a reranker.
 
-Việc gộp chunk phải bảo toàn ranh giới nội dung và thứ tự. Không ghép các đoạn rời rạc thành một đoạn văn mới nếu không giữ metadata và vị trí nguồn.
+Merging chunks must preserve content boundaries and ordering. Do not concatenate disjoint passages into a new paragraph without preserving metadata and source positions.
 
-## 7. Tạo dịch vụ tìm kiếm trong Spring
+## 7. Creating a Search Service in Spring
 
-Một service có thể nhận VectorStore qua dependency injection và xây dựng SearchRequest cho mỗi câu hỏi:
+A service can receive `VectorStore` via dependency injection and build a `SearchRequest` for each question:
 
 ~~~java
 import java.util.List;
@@ -297,11 +297,11 @@ public class KnowledgeSearchService {
 }
 ~~~
 
-Ví dụ này dùng một threshold minh họa. Trong ứng dụng thật, nên đưa topK và threshold vào cấu hình theo use case hoặc embedding profile. Cần kiểm tra ngưỡng bằng tập đánh giá và không dùng chung một giá trị cho mọi loại query nếu chất lượng khác nhau.
+This example uses an illustrative threshold. In a real application, `topK` and threshold should be externalized into configuration per use case or embedding profile. Validate thresholds against an evaluation set and do not share a single value across all query types if quality differs.
 
-### Dịch vụ có filter tenant
+### Service with Tenant Filter
 
-Khi ứng dụng nhiều tenant, có thể xây filter từ tenant đã được xác thực:
+In a multi-tenant application, you can build a filter from the authenticated tenant:
 
 ~~~java
 public List<Document> searchForTenant(String question) {
@@ -319,100 +319,100 @@ public List<Document> searchForTenant(String question) {
 }
 ~~~
 
-Giá trị tenant-42 trong ví dụ là hằng minh họa. Trong code production, lấy tenant từ security context đã xác thực và dựng biểu thức bằng API Filter.Expression có kiểu nếu implementation hỗ trợ, hoặc escape/validate theo đúng cú pháp filter của backend. Không nối trực tiếp một chuỗi tenant tùy ý vào filter và không nhận tenant từ query string hay body do người dùng tự khai báo.
+The value `tenant-42` in the example is an illustrative constant. In production code, retrieve the tenant from the authenticated security context and build the expression using the typed `Filter.Expression` API if the implementation supports it, or escape/validate according to the backend's exact filter syntax. Never concatenate an arbitrary tenant string directly into the filter, and never accept a self-reported tenant from a query string or request body.
 
-## 8. Xử lý khi không có kết quả hoặc kết quả kém
+## 8. Handling Empty or Poor Results
 
-Similarity search có thể trả danh sách rỗng vì:
+Similarity search may return an empty list because:
 
-- Query không liên quan tới nội dung đã lập chỉ mục.
-- Threshold quá cao.
-- Metadata filter quá chặt hoặc sai kiểu.
-- Tài liệu chưa được ingestion hoặc bị loại trong pipeline.
-- Query embedding không tương thích với embedding tài liệu.
-- Index ANN hoặc cấu hình truy vấn làm bỏ sót ứng viên.
+- The query is unrelated to the indexed content.
+- The threshold is too high.
+- The metadata filter is too strict or has a type mismatch.
+- Documents have not been ingested or were dropped in the pipeline.
+- The query embedding is incompatible with document embeddings.
+- The ANN index or query configuration misses candidates.
 
-Không nên tự động bỏ filter quyền truy cập hoặc giảm threshold mạnh chỉ để ép có kết quả. Cần phân biệt “không có tài liệu phù hợp trong phạm vi được phép” với “truy vấn lỗi cấu hình”.
+You should not automatically drop access-control filters or drastically lower the threshold just to force results. Distinguish between "no matching documents within the authorized scope" and "misconfigured query".
 
-Một chính sách xử lý có thể gồm:
+A handling policy may include:
 
-1. Nếu query rỗng, yêu cầu người dùng nhập câu hỏi hợp lệ.
-2. Nếu không có kết quả, trả thông báo không tìm thấy tài liệu phù hợp.
-3. Nếu có kết quả nhưng điểm thấp, không đưa context đó vào prompt hoặc đánh dấu độ tin cậy thấp.
-4. Ghi nhận filter, topK, threshold, embedding profile và thời gian để điều tra.
-5. Kiểm tra ingestion và query profile nếu nhiều truy vấn bất thường cùng lúc.
+1. If the query is empty, ask the user to enter a valid question.
+2. If there are no results, return a message indicating no matching documents were found.
+3. If results exist but have low scores, do not include that context in the prompt or mark it as low confidence.
+4. Log the filter, `topK`, threshold, embedding profile, and latency for investigation.
+5. Check ingestion and the query profile if multiple abnormal queries occur simultaneously.
 
-Với RAG, nên có quy tắc không trả lời dựa trên context rỗng hoặc không liên quan. Có thể yêu cầu LLM nêu rõ không đủ thông tin thay vì suy diễn.
+For RAG, there should be a rule against answering based on empty or irrelevant context. You can instruct the LLM to clearly state that there is insufficient information instead of speculating.
 
-## 9. Hiệu năng và tối ưu truy vấn
+## 9. Performance and Query Optimization
 
-Độ trễ truy vấn bao gồm nhiều thành phần:
+Query latency consists of several components:
 
-- Thời gian embedding câu hỏi.
-- Thời gian tìm nearest neighbors.
-- Chi phí áp dụng metadata filter.
-- Thời gian đọc text và metadata từ kho.
-- Xử lý hậu kỳ, deduplication hoặc reranking.
+- Time to embed the question.
+- Time to find nearest neighbors.
+- Cost of applying metadata filters.
+- Time to read text and metadata from the store.
+- Post-processing, deduplication, or reranking.
 
-Các cách tối ưu:
+Optimization techniques:
 
-- Giữ embedding model và client được tái sử dụng, tránh khởi tạo cho từng request.
-- Đặt topK phù hợp với context budget.
-- Tạo index ANN đúng metric và cấu hình workload.
-- Tạo metadata index cho field filter thường xuyên nếu backend hỗ trợ.
-- Cache query embedding cho truy vấn lặp khi phù hợp, với cache key chứa embedding profile.
-- Đo latency riêng cho embedding và vector search.
-- Theo dõi recall của ANN so với tìm kiếm chính xác trên tập kiểm tra.
+- Keep the embedding model and client reusable; avoid initializing them per request.
+- Set `topK` appropriately for the context budget.
+- Create ANN indexes with the right metric and workload configuration.
+- Create metadata indexes for frequently filtered fields if supported by the backend.
+- Cache query embeddings for repeated queries when appropriate, with a cache key containing the embedding profile.
+- Measure latency separately for embedding and vector search.
+- Monitor ANN recall compared to exact search on a test set.
 
-Nếu dùng cache, cần cân nhắc quyền truy cập, tenant và nội dung query. Cache query vector có thể dùng chung giữa tenant nếu embedding model không phụ thuộc tenant, nhưng kết quả tìm kiếm phải áp dụng filter quyền truy cập riêng cho từng request. Không cache danh sách Document mà bỏ qua tenant hoặc access scope.
+When using caching, consider permissions, tenant, and query content. A query vector cache can be shared across tenants if the embedding model does not depend on the tenant, but search results must apply per-request access-control filters. Do not cache `Document` lists while ignoring tenant or access scope.
 
-## 10. Đánh giá chất lượng similarity search
+## 10. Evaluating Similarity Search Quality
 
-Một truy vấn chạy thành công không có nghĩa kết quả đúng. Hãy chuẩn bị tập query có nhãn tài liệu liên quan và đo chất lượng theo nhiều khía cạnh.
+A query executing successfully does not mean the results are accurate. Prepare a query set labeled with relevant documents and measure quality across multiple dimensions.
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Recall@k | Tỷ lệ tài liệu liên quan được tìm thấy trong top-k |
-| Precision@k | Tỷ lệ kết quả top-k thực sự liên quan |
-| MRR | Vị trí của kết quả liên quan đầu tiên |
-| nDCG@k | Chất lượng thứ tự xếp hạng khi relevance có nhiều mức |
-| Empty-result rate | Tỷ lệ truy vấn không có kết quả |
-| Latency p50/p95/p99 | Thời gian phản hồi ở các percentile |
+| Recall@k | Proportion of relevant documents found within the top-k |
+| Precision@k | Proportion of top-k results that are actually relevant |
+| MRR | Rank position of the first relevant result |
+| nDCG@k | Ranking order quality when relevance has multiple levels |
+| Empty-result rate | Percentage of queries returning no results |
+| Latency p50/p95/p99 | Response times at percentiles |
 
-Đánh giá riêng các trường hợp:
+Evaluate these cases separately:
 
-- Câu hỏi diễn đạt lại hoặc dùng từ đồng nghĩa.
-- Câu hỏi có tên sản phẩm, mã lỗi hoặc thuật ngữ chính xác.
-- Câu hỏi tiếng Việt và truy vấn đa ngôn ngữ.
-- Câu hỏi không có đáp án trong kho.
-- Filter theo tenant, trạng thái, loại tài liệu và thời gian.
-- Query ngắn, query dài và query nhiều ý.
+- Paraphrased questions or questions using synonyms.
+- Questions containing product names, error codes, or exact terminology.
+- Vietnamese queries and multilingual queries.
+- Questions with no answer in the store.
+- Filters by tenant, status, document type, and time.
+- Short queries, long queries, and multi-intent queries.
 
-Khi thay model, dimensions, chunking, metric hoặc index, chạy lại cùng tập đánh giá để so sánh. Không chỉ dựa vào một vài ví dụ thủ công.
+When changing the model, dimensions, chunking, metric, or index, re-run the same evaluation set to compare. Do not rely on only a few manual examples.
 
-## 11. Các lỗi thường gặp
+## 11. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Mitigation |
 |---|---|---|
-| Query dùng model khác với tài liệu | Điểm similarity không còn đáng tin cậy | Dùng embedding profile tương thích |
-| Tự embed query rồi lại truyền query text vào VectorStore | Có thể tạo embedding hai lần không cần thiết | Chọn một đường truy vấn rõ ràng |
-| Cắt hoặc đệm vector để khớp số chiều | Vector không còn biểu diễn đúng không gian model | Kiểm tra dimensions và profile |
-| topK quá thấp | Bỏ sót tài liệu liên quan | Đánh giá Recall@k và tăng có kiểm soát |
-| topK quá cao | Context nhiều nhiễu và chi phí cao | Chọn topK theo context budget |
-| Threshold không được hiệu chỉnh | Bỏ sót hoặc nhận nhầm tài liệu | Chọn ngưỡng từ tập query có nhãn |
-| Filter lấy trực tiếp từ người dùng | Có thể truy cập sai tenant hoặc sai phạm vi | Xây filter từ security context phía server |
-| Giả định score giống nhau giữa backend | So sánh và threshold sai | Xác minh score/distance semantics của implementation |
-| Không xử lý danh sách rỗng | RAG có thể sinh câu trả lời thiếu căn cứ | Định nghĩa hành vi khi không có context |
-| Cache kết quả không xét quyền | Có thể lộ Document giữa tenant | Đưa tenant/access scope vào cache key hoặc cache vector riêng |
+| Query uses a different model than documents | Similarity scores are no longer reliable | Use a compatible embedding profile |
+| Manually embedding query then passing query text to VectorStore | May generate embeddings twice unnecessarily | Choose one clear query path |
+| Truncating or padding vectors to match dimensions | Vector no longer represents the model's space accurately | Verify dimensions and profile |
+| topK too low | Misses relevant documents | Evaluate Recall@k and increase in a controlled manner |
+| topK too high | Noisy context and high cost | Choose topK according to context budget |
+| Uncalibrated threshold | Misses relevant documents or admits irrelevant ones | Select threshold from a labeled query set |
+| Filter taken directly from user input | May access wrong tenant or unauthorized scope | Build filter from server-side security context |
+| Assuming scores are identical across backends | Wrong comparisons and thresholds | Verify score/distance semantics of the implementation |
+| Not handling empty lists | RAG may generate ungrounded answers | Define behavior when no context is available |
+| Caching results without checking permissions | May leak Documents across tenants | Include tenant/access scope in cache key or cache vectors separately |
 
-## Ghi nhớ
+## Key Takeaways
 
-- Similarity search chuyển câu hỏi thành query vector rồi tìm các vector tài liệu gần nhất.
-- Với SearchRequest cấp cao, VectorStore dùng EmbeddingModel đã cấu hình để embedding query text.
-- EmbeddingModel.embed(...) hữu ích khi cần vector trực tiếp; nó không tự gửi vector vào API VectorStore tổng quát.
-- SearchRequest điều khiển query, topK, similarityThreshold và filterExpression.
-- Metric, score và thứ tự xếp hạng phụ thuộc cấu hình VectorStore/backend.
-- Kết quả thường là List<Document> chứa ID, text và metadata của các đoạn được truy xuất.
-- Filter phân quyền phải được xây dựng từ danh tính đã xác thực ở server.
-- Cần xử lý danh sách rỗng, hiệu chỉnh threshold và đánh giá bằng Recall@k, Precision@k, MRR, nDCG cùng latency.
-- Khi thay model, chunking, metric hoặc index, cần đánh giá lại toàn bộ luồng truy vấn.
+- Similarity search converts a question into a query vector and finds the nearest document vectors.
+- With high-level `SearchRequest`, `VectorStore` uses the configured `EmbeddingModel` to embed query text.
+- `EmbeddingModel.embed(...)` is useful when you need the vector directly; it does not automatically send the vector to the general `VectorStore` API.
+- `SearchRequest` controls `query`, `topK`, `similarityThreshold`, and `filterExpression`.
+- Metrics, scores, and ranking order depend on the `VectorStore`/backend configuration.
+- Results are typically a `List<Document>` containing ID, text, and metadata of retrieved passages.
+- Authorization filters must be built from authenticated server-side identities.
+- Handle empty lists, calibrate thresholds, and evaluate using Recall@k, Precision@k, MRR, nDCG, and latency.
+- When changing the model, chunking, metric, or index, re-evaluate the entire query flow.

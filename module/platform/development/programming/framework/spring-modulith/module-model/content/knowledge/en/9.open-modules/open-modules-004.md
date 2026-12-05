@@ -1,14 +1,14 @@
-# Named interface tường minh trong open module
+# Explicit named interfaces in open modules
 
-Trong Spring Modulith, open module cho phép module khác truy cập rộng vào các kiểu nằm bên trong nó. Cách mở này hữu ích khi đưa một ứng dụng cũ vào quản lý kiến trúc theo từng bước, nhưng cũng khiến ranh giới API trở nên rộng. Named interface giúp đặt tên rõ ràng cho một nhóm package cần được quản lý như một hợp đồng riêng, chẳng hạn SPI mà module khác được phép sử dụng.
+In Spring Modulith, open modules allow other modules broad access to the types inside them. This openness is useful when bringing a legacy application under architectural management incrementally, though it also widens the API boundary. Named interfaces help give an explicit name to a package group that should be managed as a dedicated contract, such as an SPI that other modules are permitted to use.
 
-Hai khai báo giải quyết hai vấn đề khác nhau. `@ApplicationModule(type = OPEN)` quyết định chính sách mở của toàn module. `@NamedInterface("spi")` gán một package cụ thể vào giao diện có tên. Trong open module, các kiểu ở package gốc và package con được gom vào unnamed interface, ngoại trừ những kiểu đã được gán tường minh vào named interface. Nhờ đó, nhóm có thể giữ module mở để tương thích với code cũ nhưng vẫn mô tả một hợp đồng có tên và giới hạn dependency của module sử dụng hợp đồng đó.
+The two declarations solve different problems. `@ApplicationModule(type = OPEN)` determines the openness policy of the entire module. `@NamedInterface("spi")` assigns a specific package to a named interface. In an open module, types in the base package and sub-packages are placed into the unnamed interface, except for types explicitly assigned to a named interface. As a result, a team can keep a module open for compatibility with legacy code while still describing a named contract and restricting dependencies of modules consuming that contract.
 
-## 1. Open module và named interface
+## 1. Open modules and named interfaces
 
-Theo cấu trúc module đóng thông thường, package gốc là API mặc định. Các package con như `internal`, `persistence` hoặc `legacy` được xem là nội bộ. Module khác chỉ nên tham chiếu package gốc hoặc package con được công bố rõ bằng named interface.
+In the standard closed module structure, the base package is the default API. Sub-packages such as `internal`, `persistence`, or `legacy` are considered internal. Other modules should only reference the base package or sub-packages explicitly exposed via a named interface.
 
-Với codebase cũ, quy ước đó đôi khi khó áp dụng ngay vì nhiều module đang tham chiếu các kiểu nằm trong package con của nhau. Spring Modulith cho phép đánh dấu module là open:
+In legacy codebases, that convention can be hard to apply immediately because many modules already reference types located in each other's sub-packages. Spring Modulith allows marking a module as open:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -17,21 +17,21 @@ Với codebase cũ, quy ước đó đôi khi khó áp dụng ngay vì nhiều m
 package com.acme.shop.inventory;
 ~~~
 
-Khi module mở, việc truy cập các kiểu nội bộ từ module khác nhìn chung được cho phép trong quá trình kiểm chứng. Các kiểu ở package gốc và package con được đưa vào unnamed interface của module, trừ những kiểu đã được gán tường minh vào named interface. Điều đó giúp code cũ tiếp tục hoạt động trong lúc nhóm dần xác định hợp đồng ổn định.
+When a module is open, access to internal types from other modules is generally allowed during verification. Types in the base package and sub-packages are included in the module's unnamed interface, except for types explicitly assigned to a named interface. That lets legacy code continue functioning while the team gradually defines stable contracts.
 
-Named interface đặt tên cho một nhóm kiểu được công bố. Ví dụ, package `inventory.spi` có thể chứa các interface mà module `order` cần để tích hợp với năng lực giữ hàng. Khi đánh dấu package bằng `@NamedInterface("spi")`, nhóm có thể khai báo dependency cụ thể đến `inventory::spi`.
+Named interfaces give a name to an exposed group of types. For example, the `inventory.spi` package can contain interfaces that the `order` module needs to integrate with stock reservation capabilities. By annotating the package with `@NamedInterface("spi")`, the team can declare a specific dependency on `inventory::spi`.
 
-Hãy phân biệt:
+Distinguish clearly:
 
-- Open module mô tả chính sách mở của toàn module.
-- Named interface gán một nhóm kiểu vào hợp đồng có tên.
-- Named interface không biến package thành application module lồng nhau.
-- Named interface không tự đóng module hoặc làm các package khác trở thành nội bộ.
-- `allowedDependencies` ở module sử dụng xác định module đó được phép phụ thuộc vào giao diện nào.
+- An open module describes the openness policy of the entire module.
+- A named interface assigns a group of types to a named contract.
+- A named interface does not turn a package into a nested application module.
+- A named interface does not automatically close a module or make other packages internal.
+- `allowedDependencies` on the consuming module determines which interfaces that module is allowed to depend on.
 
-## 2. Cấu trúc package minh họa
+## 2. Illustrative package structure
 
-Giả sử ứng dụng bán hàng có module `inventory` đã tồn tại lâu. Nhiều package con đang được module khác sử dụng. Nhóm muốn chuẩn hóa một SPI để module `order` yêu cầu giữ hàng mà không phụ thuộc vào repository hoặc service nội bộ.
+Suppose an e-commerce application has a long-standing `inventory` module. Several sub-packages are already used by other modules. The team wants to standardize an SPI so that the `order` module can request stock reservations without depending on internal repositories or services.
 
 ~~~text
 com.acme.shop
@@ -55,13 +55,13 @@ com.acme.shop
         └── PlaceOrderService.java
 ~~~
 
-Trong ví dụ, `inventory` là application module; `inventory.spi` là named interface tên `spi`; `inventory.internal` và `inventory.legacy` vẫn thuộc module `inventory`; `order` là module sử dụng SPI.
+In this example, `inventory` is an application module; `inventory.spi` is a named interface named `spi`; `inventory.internal` and `inventory.legacy` still belong to the `inventory` module; and `order` is the module consuming the SPI.
 
-Do `inventory` là open module, các kiểu trong `internal` và `legacy` vẫn thuộc unnamed interface, trừ khi chúng được đánh dấu thành named interface khác. Package `spi` được gán riêng vào named interface `spi` nên không còn nằm trong unnamed interface.
+Because `inventory` is an open module, types in `internal` and `legacy` still belong to the unnamed interface, unless annotated as another named interface. The `spi` package is assigned separately to the `spi` named interface and therefore no longer resides in the unnamed interface.
 
-## 3. Đánh dấu open module
+## 3. Marking an open module
 
-Đặt annotation trên `package-info.java` ở package gốc của module:
+Place the annotation on `package-info.java` in the module's base package:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -70,30 +70,30 @@ Do `inventory` là open module, các kiểu trong `internal` và `legacy` vẫn 
 package com.acme.shop.inventory;
 ~~~
 
-File này nằm trong package `com.acme.shop.inventory`, không phải package gốc ứng dụng `com.acme.shop` và cũng không phải package `inventory.spi`.
+This file resides in `com.acme.shop.inventory`, not the application root package `com.acme.shop` and not `inventory.spi`.
 
-Open module semantics có ba hệ quả cần nhớ:
+Open module semantics have three consequences to remember:
 
-1. Việc truy cập các kiểu nội bộ từ module khác nhìn chung được cho phép trong kiểm chứng.
-2. Các kiểu ở package gốc và package con được đưa vào unnamed interface.
-3. Package hoặc nhóm kiểu được đánh dấu bằng `@NamedInterface` được tách vào named interface tương ứng.
+1. Access to internal types from other modules is generally allowed during verification.
+2. Types in the base package and sub-packages are placed in the unnamed interface.
+3. Packages or type groups annotated with `@NamedInterface` are separated into the corresponding named interface.
 
-Nếu chỉ có annotation OPEN ở package gốc, `InventoryManagement`, `StockRepository` và `LegacyStockFacade` đều thuộc unnamed interface và có thể được module khác tham chiếu theo chính sách mở.
+If only the `OPEN` annotation is present on the base package, `InventoryManagement`, `StockRepository`, and `LegacyStockFacade` all belong to the unnamed interface and can be referenced by other modules under the open policy.
 
-Open module chủ yếu hỗ trợ codebase cũ trong giai đoạn chuyển đổi. Trong ứng dụng đã modularize đầy đủ, việc phải mở toàn bộ module thường cho thấy ranh giới package hoặc API chưa rõ. Open module làm giảm khả năng kiểm chứng: các kiểu nội bộ không còn được bảo vệ như ở module đóng và open module bị loại khỏi thuật toán phát hiện dependency cycle. Vì vậy, cần có kế hoạch thu hẹp phạm vi mở.
+Open modules primarily support legacy codebases during migration. In a fully modularized application, having to open an entire module often indicates unclear package or API boundaries. Open modules reduce verification effectiveness: internal types are no longer protected as in closed modules, and open modules are excluded from the dependency cycle detection algorithm. Therefore, you should have a plan to narrow the open scope.
 
-## 4. Khai báo named interface tường minh
+## 4. Declaring an explicit named interface
 
-Tạo `package-info.java` bên trong package cần công bố:
+Create `package-info.java` inside the package to expose:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.inventory.spi;
 ~~~
 
-Tên `spi` là tên logic của giao diện. Các kiểu trong package `com.acme.shop.inventory.spi` thuộc named interface này.
+The name `spi` is the logical name of the interface. Types in `com.acme.shop.inventory.spi` belong to this named interface.
 
-Ví dụ, SPI giữ hàng có thể khai báo như sau:
+For example, the stock reservation SPI can be declared as follows:
 
 ~~~java
 package com.acme.shop.inventory.spi;
@@ -104,7 +104,7 @@ public interface StockReservation {
 }
 ~~~
 
-Các kiểu xuất hiện trong chữ ký API cũng cần thuộc phạm vi công bố phù hợp. Chúng có thể được đặt trong các file riêng:
+Types appearing in the API signature should also belong to an appropriate exposed scope. They can be placed in separate files:
 
 ~~~java
 // ReserveStockCommand.java
@@ -122,24 +122,24 @@ public record ReservationResult(String reservationId, boolean accepted) {
 }
 ~~~
 
-Đây là hợp đồng mà module gọi cần hiểu: yêu cầu giữ một số lượng hàng và nhận kết quả để tiếp tục quy trình. Module sử dụng không cần biết hệ thống lưu kho bằng JPA, JDBC hay cơ chế khác.
+This is the contract that the calling module needs to understand: requesting to reserve a quantity of stock and receiving a result to continue the workflow. The consuming module does not need to know whether inventory storage uses JPA, JDBC, or another mechanism.
 
-Một số tên giao diện thường gặp:
+Some common interface names:
 
-| Tên | Nội dung phù hợp |
+| Name | Suitable contents |
 | --- | --- |
-| `spi` | Interface để module khác tích hợp hoặc cung cấp phần triển khai |
-| `api` | Các thao tác nghiệp vụ được công bố cho bên sử dụng |
-| `events` | Kiểu sự kiện công khai mà module khác cần tham chiếu |
-| `reporting` | Kiểu truy vấn hoặc mô hình đọc dành cho báo cáo |
+| `spi` | Interfaces for other modules to integrate with or provide implementations for |
+| `api` | Business operations exposed to consumers |
+| `events` | Public event types that other modules need to reference |
+| `reporting` | Query types or read models dedicated to reporting |
 
-Tên nên diễn tả mục đích của nhóm kiểu. Không nên tạo named interface cho mọi package con chỉ để thêm annotation; mỗi giao diện cần đại diện cho một hợp đồng mà nhóm muốn quản lý riêng.
+The name should express the purpose of the type group. Do not create a named interface for every sub-package just to add an annotation; each interface should represent a contract the team wants to manage independently.
 
-## 5. Giới hạn dependency đến named interface
+## 5. Restricting dependencies to a named interface
 
-Named interface có giá trị rõ nhất khi module sử dụng khai báo chính xác phần API mà nó được phép phụ thuộc.
+Named interfaces are most valuable when consuming modules declare the exact part of the API they are permitted to depend on.
 
-Module `order` chỉ cần SPI giữ hàng. Khai báo `package-info.java` của `order` như sau:
+The `order` module only needs the stock reservation SPI. Declare `order`'s `package-info.java` as follows:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -148,9 +148,9 @@ Module `order` chỉ cần SPI giữ hàng. Khai báo `package-info.java` của 
 package com.acme.shop.order;
 ~~~
 
-Cú pháp `inventory::spi` gồm tên module `inventory`, dấu phân cách `::` và tên named interface `spi`. `@NamedInterface` nằm ở phía module cung cấp; `allowedDependencies` nằm ở phía module sử dụng, trên package gốc của module đó.
+The `inventory::spi` syntax consists of the module name `inventory`, the `::` separator, and the named interface name `spi`. `@NamedInterface` sits on the providing module side; `allowedDependencies` sits on the consuming module side, on that module's base package.
 
-Mã bên trong `order` có thể tham chiếu các kiểu của SPI:
+Code inside `order` can reference the SPI types:
 
 ~~~java
 package com.acme.shop.order.internal;
@@ -171,28 +171,28 @@ class PlaceOrderService {
         var result = stockReservation.reserve(command);
 
         if (!result.accepted()) {
-            throw new IllegalStateException("Không thể giữ hàng cho sản phẩm " + sku);
+            throw new IllegalStateException("Cannot reserve stock for product " + sku);
         }
     }
 }
 ~~~
 
-Khi `order` khai báo `allowedDependencies = "inventory::spi"`, dependency của nó được giới hạn vào named interface `spi` của `inventory`. Import trực tiếp `com.acme.shop.inventory.internal.StockRepository` không thuộc giao diện được cho phép và sẽ bị kiểm tra kiến trúc phát hiện.
+When `order` declares `allowedDependencies = "inventory::spi"`, its dependency is restricted to `inventory`'s `spi` named interface. Directly importing `com.acme.shop.inventory.internal.StockRepository` does not belong to the allowed interface and will be caught by architecture verification.
 
-Nếu module sử dụng không khai báo dependency tường minh, nó không có allowlist để giới hạn dependency. Với open module, unnamed interface bao gồm cả các package con chưa được gán vào named interface, nên phạm vi truy cập có thể rất rộng. Vì vậy, module mới hoặc module đang được chuẩn hóa nên khai báo dependency cụ thể.
+If a consuming module does not declare explicit dependencies, it has no allowlist to constrain its dependencies. With an open module, the unnamed interface includes sub-packages not assigned to a named interface, so the access scope can be very broad. Therefore, new modules or modules undergoing standardization should declare specific dependencies.
 
-## 6. Unnamed interface và named interface trong open module
+## 6. Unnamed interface and named interfaces in an open module
 
-Giả sử module `inventory` có các package sau:
+Suppose the `inventory` module has the following packages:
 
-| Package | Khai báo | Giao diện Spring Modulith |
+| Package | Declaration | Spring Modulith interface |
 | --- | --- | --- |
-| `inventory` | Package gốc | Unnamed interface |
-| `inventory.internal` | Không có `@NamedInterface` | Unnamed interface của open module |
-| `inventory.legacy` | Không có `@NamedInterface` | Unnamed interface của open module |
+| `inventory` | Base package | Unnamed interface |
+| `inventory.internal` | No `@NamedInterface` | Unnamed interface of open module |
+| `inventory.legacy` | No `@NamedInterface` | Unnamed interface of open module |
 | `inventory.spi` | `@NamedInterface("spi")` | Named interface `spi` |
 
-Ở module đóng, package gốc là API mặc định; package con không tự được công bố. Ở open module, các package con cũng được đưa vào unnamed interface trừ khi được gán tường minh vào named interface.
+In a closed module, the base package is the default API; sub-packages are not exposed automatically. In an open module, sub-packages are also placed into the unnamed interface unless explicitly assigned to a named interface.
 
 ~~~text
 inventory (OPEN)
@@ -206,16 +206,16 @@ inventory (OPEN)
     └── package inventory.spi
 ~~~
 
-Gán `inventory.spi` vào named interface không làm các package còn lại tự động bị đóng. Nó chỉ tạo một nhóm có tên, có thể được tham chiếu độc lập trong khai báo dependency.
+Assigning `inventory.spi` to a named interface does not automatically close the remaining packages. It simply creates a named group that can be referenced independently in dependency declarations.
 
-Spring Modulith hỗ trợ hai ký hiệu mở rộng trong `allowedDependencies`:
+Spring Modulith supports two wildcard notations in `allowedDependencies`:
 
-- `inventory::*` cho phép phụ thuộc vào tất cả named interface được khai báo tường minh của module `inventory`, không bao gồm unnamed interface.
-- `inventory::**` cho phép phụ thuộc vào unnamed interface và tất cả named interface của module `inventory`. Với open module, unnamed interface có thể chứa nhiều package nội bộ nên cần dùng ký hiệu này thận trọng.
+- `inventory::*` allows depending on all explicitly declared named interfaces of the `inventory` module, excluding the unnamed interface.
+- `inventory::**` allows depending on the unnamed interface and all named interfaces of the `inventory` module. With open modules, the unnamed interface may contain many internal packages, so use this notation with caution.
 
-## 7. Kiểm chứng ranh giới bằng ApplicationModules
+## 7. Verifying boundaries with ApplicationModules
 
-Đưa kiểm tra cấu trúc vào test để Spring Modulith phân tích dependency thực tế:
+Add structural verification to your tests so Spring Modulith analyzes actual dependencies:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -230,63 +230,63 @@ class ModularityTests {
 }
 ~~~
 
-Với cấu hình ví dụ, kết quả mong đợi:
+With the example configuration, the expected results are:
 
-| Tham chiếu từ `order` | Kết quả |
+| Reference from `order` | Result |
 | --- | --- |
-| `inventory.spi.StockReservation` | Được phép |
-| `inventory.spi.ReserveStockCommand` | Được phép |
-| `inventory.internal.StockRepository` | Vi phạm allowlist chỉ cho `inventory::spi` |
-| `inventory.legacy.LegacyStockFacade` | Vi phạm allowlist chỉ cho `inventory::spi` |
+| `inventory.spi.StockReservation` | Allowed |
+| `inventory.spi.ReserveStockCommand` | Allowed |
+| `inventory.internal.StockRepository` | Violates allowlist restricted to `inventory::spi` |
+| `inventory.legacy.LegacyStockFacade` | Violates allowlist restricted to `inventory::spi` |
 
-Nếu bỏ `allowedDependencies` ở `order`, open module có thể cho phép tham chiếu các kiểu trong unnamed interface, bao gồm cả `internal` và `legacy`. Đó là lý do nên khai báo dependency tường minh ở những module mới hoặc module đã bắt đầu được chuẩn hóa.
+If `allowedDependencies` is omitted on `order`, the open module may allow referencing types in the unnamed interface, including `internal` and `legacy`. That is why explicit dependencies should be declared on new modules or modules that have begun standardization.
 
-`ApplicationModules.verify()` kiểm tra quy tắc kiến trúc dựa trên mô hình package và dependency được phát hiện. Nó không thay thế kiểm tra nghiệp vụ, kiểm thử hành vi của SPI hoặc kiểm soát quyền truy cập ở runtime. Các kiểu Java vẫn phải có modifier phù hợp để mã nguồn có thể tham chiếu chúng.
+`ApplicationModules.verify()` checks architectural rules based on the package model and detected dependencies. It does not replace business logic tests, behavioral testing of the SPI, or runtime access control. Java types must still have appropriate modifiers for source code to reference them.
 
-## 8. Chuyển đổi module cũ theo từng bước
+## 8. Migrating legacy modules step by step
 
-Có thể dùng open module như một trạng thái chuyển tiếp:
+You can use an open module as a transitional state:
 
-1. **Giữ tương thích:** đánh dấu module cũ là `OPEN` và ghi nhận các module đang tham chiếu package con của nó.
-2. **Xác định hợp đồng:** chọn thao tác nghiệp vụ mà module khác thực sự cần; đưa interface, command, result hoặc event vào package API riêng.
-3. **Đánh dấu giao diện:** thêm `@NamedInterface` vào `package-info.java` của package hợp đồng và chọn tên phản ánh mục đích như `spi` hoặc `events`.
-4. **Giới hạn bên sử dụng:** khai báo `allowedDependencies` đến named interface cần thiết, ví dụ `inventory::spi`; chuyển các import nội bộ sang hợp đồng đã công bố.
-5. **Đóng module:** khi các module sử dụng không còn truy cập package nội bộ, cân nhắc bỏ `type = OPEN` để quay về quy tắc module đóng.
+1. **Maintain compatibility:** mark the legacy module as `OPEN` and document which modules reference its sub-packages.
+2. **Identify contracts:** choose the business operations other modules genuinely need; place interfaces, commands, results, or events into a dedicated API package.
+3. **Annotate the interface:** add `@NamedInterface` to `package-info.java` of the contract package and choose a name reflecting its purpose, such as `spi` or `events`.
+4. **Restrict consumers:** declare `allowedDependencies` to the required named interface, such as `inventory::spi`; migrate internal imports to the exposed contract.
+5. **Close the module:** once consuming modules no longer access internal packages, consider removing `type = OPEN` to return to closed module rules.
 
-Không cần chuyển tất cả module cùng lúc. Có thể giữ một module legacy ở trạng thái OPEN trong khi các module mới đã đóng và khai báo dependency cụ thể. Hãy theo dõi tiến độ để trạng thái mở không trở thành cấu hình vĩnh viễn.
+Not all modules need to be migrated at once. You can keep a legacy module in the `OPEN` state while new modules are already closed and declare specific dependencies. Track progress so the open state does not become a permanent configuration.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common design mistakes
 
-**Đánh dấu named interface nhưng không giới hạn dependency.** Module sử dụng vẫn có thể phụ thuộc vào phần rộng của open module nếu không có `allowedDependencies`. Hãy thêm allowlist ở phía module sử dụng khi mục tiêu là chỉ dùng SPI.
+**Annotating a named interface without restricting dependencies.** Consuming modules can still depend on the broad part of an open module if `allowedDependencies` is absent. Add an allowlist on the consuming module when the goal is to use only the SPI.
 
-**Cho rằng named interface tự đóng các package còn lại.** Annotation này chỉ phân nhóm package được đánh dấu. Trong open module, các package khác vẫn nằm trong unnamed interface và tiếp tục được mở theo chính sách của module.
+**Assuming a named interface automatically closes remaining packages.** This annotation only groups the annotated package. In an open module, other packages remain in the unnamed interface and stay open according to the module's policy.
 
-**Đặt repository hoặc entity vào SPI.** Điều đó khiến hợp đồng phụ thuộc vào chi tiết lưu trữ và làm thay đổi persistence ảnh hưởng đến module sử dụng. Hãy công bố thao tác nghiệp vụ cùng các kiểu dữ liệu ổn định.
+**Placing repositories or entities in the SPI.** This couples the contract to storage details and causes persistence changes to affect consuming modules. Expose business operations along with stable data types.
 
-**Dùng open module cho mọi module mới.** Cách này làm giảm khả năng kiểm chứng ranh giới và có thể che giấu dependency cycle. Hãy ưu tiên module đóng cho phần mới được thiết kế theo ranh giới rõ ràng.
+**Using open modules for every new module.** This reduces boundary verification effectiveness and can mask dependency cycles. Prefer closed modules for new parts designed with clear boundaries.
 
-**Nhầm named interface với nested module.** Named interface chỉ là một nhóm kiểu được công bố bên trong module. Nested module có ranh giới module riêng và có thể có API, dependency cùng quy tắc nội bộ riêng.
+**Confusing named interfaces with nested modules.** A named interface is simply an exposed group of types within a module. A nested module has its own module boundary and can have its own API, dependencies, and internal rules.
 
-**Xem kiểm tra kiến trúc như cơ chế bảo mật.** Spring Modulith xác minh cấu trúc mã nguồn trong quá trình phát triển và build. Nó không thay thế Java access control, bảo mật ứng dụng hoặc kiểm soát truy cập dữ liệu.
+**Treating architecture checks as a security mechanism.** Spring Modulith verifies source code structure during development and build time. It does not replace Java access control, application security, or data access control.
 
 ## 10. Checklist
 
-- [ ] Xác định lý do module cần ở trạng thái OPEN và phạm vi code legacy đang phụ thuộc vào nó.
-- [ ] Đặt `@ApplicationModule(type = ApplicationModule.Type.OPEN)` tại package gốc của module.
-- [ ] Chọn package chứa hợp đồng ổn định, không chứa implementation hoặc persistence detail.
-- [ ] Đánh dấu package hợp đồng bằng `@NamedInterface("<name>")`.
-- [ ] Đặt `allowedDependencies = "<module>::<name>"` tại module sử dụng nếu muốn giới hạn dependency vào đúng giao diện đó.
-- [ ] Kiểm tra các module sử dụng không còn import package nội bộ ngoài hợp đồng đã cho phép.
-- [ ] Chạy `ApplicationModules.of(ShopApplication.class).verify()` trong bộ kiểm thử kiến trúc.
-- [ ] Có kế hoạch chuyển module từ OPEN về CLOSED khi dependency cũ đã được xử lý.
+- [ ] Identify why the module needs to be in the OPEN state and the extent of legacy code depending on it.
+- [ ] Place `@ApplicationModule(type = ApplicationModule.Type.OPEN)` on the module's base package.
+- [ ] Choose a package containing stable contracts, free of implementations or persistence details.
+- [ ] Annotate the contract package with `@NamedInterface("<name>")`.
+- [ ] Set `allowedDependencies = "<module>::<name>"` on consuming modules if you want to restrict dependencies to that specific interface.
+- [ ] Verify that consuming modules no longer import internal packages outside the allowed contract.
+- [ ] Run `ApplicationModules.of(ShopApplication.class).verify()` in the architecture test suite.
+- [ ] Have a plan to transition the module from OPEN to CLOSED once legacy dependencies have been addressed.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Named interface tường minh trong open module giúp nhóm đặt tên cho một hợp đồng cụ thể ngay cả khi module vẫn đang mở để duy trì tương thích với code cũ. Các kiểu được đánh dấu bằng `@NamedInterface` được tách khỏi unnamed interface; những package còn lại tiếp tục thuộc unnamed interface của open module.
+Explicit named interfaces in open modules help teams name a specific contract even while the module remains open to preserve compatibility with legacy code. Types annotated with `@NamedInterface` are separated from the unnamed interface; the remaining packages continue to belong to the open module's unnamed interface.
 
-Để giới hạn phụ thuộc thực sự, hãy kết hợp named interface ở module cung cấp với `allowedDependencies` ở module sử dụng, chẳng hạn `inventory::spi`. Sau đó dùng `ApplicationModules.verify()` để kiểm tra các tham chiếu thực tế. Khi quá trình chuyển đổi hoàn tất, đóng module lại để ranh giới API và phần nội bộ được bảo vệ rõ ràng.
+To actually restrict dependencies, combine named interfaces on the providing module with `allowedDependencies` on the consuming module, such as `inventory::spi`. Then use `ApplicationModules.verify()` to check actual references. When the migration is complete, close the module so API boundaries and internal parts are clearly protected.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Open Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Fundamentals: Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

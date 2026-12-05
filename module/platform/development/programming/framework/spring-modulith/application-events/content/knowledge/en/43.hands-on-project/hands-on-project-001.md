@@ -1,110 +1,110 @@
-# Chọn miền nghiệp vụ
+# Choosing the Business Domain
 
-*Xác định bài toán thực hành đủ thực tế để thể hiện giao tiếp giữa các module bằng Spring Modulith application events*
+*Define a hands-on problem realistic enough to demonstrate inter-module communication with Spring Modulith application events*
 
-Một dự án thực hành về application events cần có nhiều phần nghiệp vụ độc lập, mỗi phần sở hữu dữ liệu và quy tắc riêng, nhưng vẫn phối hợp để hoàn thành một hành trình chung. Nếu chọn bài toán quá nhỏ, event chỉ trở thành cách gọi vòng vèo giữa vài class. Nếu chọn hệ thống quá lớn, người học dễ dành phần lớn thời gian cho đăng nhập, giao diện, thanh toán thật hoặc hạ tầng thay vì hiểu ranh giới module và vòng đời event.
+A hands-on project about application events needs multiple independent business areas, each owning its own data and rules, yet coordinating to complete a shared journey. If the chosen problem is too small, events become nothing more than a roundabout way of calling a few classes. If the system is too large, learners easily spend most of their time on authentication, UI, real payments, or infrastructure instead of understanding module boundaries and the event lifecycle.
 
-Miền nghiệp vụ được chọn cho dự án này là **quy trình xử lý đơn hàng của một cửa hàng trực tuyến quy mô nhỏ**. Bài toán có các năng lực đặt hàng, giữ tồn kho, thanh toán, giao hàng, thông báo và báo cáo. Mỗi năng lực có thể trở thành một module Spring Modulith, phát ra sự kiện mô tả sự thật nghiệp vụ và phản ứng với sự kiện do module khác sở hữu.
+The business domain chosen for this project is **the order processing workflow of a small-scale online store**. The problem includes ordering, inventory reservation, payment, fulfillment, notifications, and reporting capabilities. Each capability can become a Spring Modulith module that publishes events describing business facts and reacts to events owned by other modules.
 
-## 1. Mục tiêu của việc chọn miền nghiệp vụ
+## 1. Goals of Choosing the Business Domain
 
-Miền nghiệp vụ cần tạo ra đủ tình huống để thực hành:
+The business domain needs to create enough scenarios to practice:
 
-- Xác định module nào sở hữu aggregate, dữ liệu và quy tắc nghiệp vụ.
-- Phát application event sau khi thay đổi nghiệp vụ được commit.
-- Xử lý event bằng listener ở module khác mà không truy cập repository của module nguồn.
-- Phân biệt command yêu cầu hành động với event thông báo sự thật đã xảy ra.
-- Chấp nhận eventual consistency ở những phần không cần cập nhật đồng bộ trong cùng transaction.
-- Xử lý duplicate, retry, lỗi listener và publication chưa hoàn tất.
-- Kiểm thử chuỗi event, trạng thái read model và ranh giới module.
-- Quan sát lưu lượng, độ trễ, backlog và lỗi giao sự kiện.
+- Identifying which module owns each aggregate, data, and business rule.
+- Publishing application events after business changes are committed.
+- Handling events with listeners in other modules without accessing the source module's repository.
+- Distinguishing a command that requests an action from an event that notifies of a fact that has happened.
+- Accepting eventual consistency in parts that do not need synchronous updates in the same transaction.
+- Handling duplicates, retries, listener failures, and incomplete publications.
+- Testing event chains, read model state, and module boundaries.
+- Observing throughput, latency, backlog, and event delivery errors.
 
-Một miền phù hợp phải khiến các câu hỏi trên xuất hiện tự nhiên từ yêu cầu nghiệp vụ. Không nên thêm event chỉ để có thêm event hoặc tách module chỉ để tăng số lượng package.
+A suitable domain should make these questions arise naturally from business requirements. You should not add events just to have more events, nor split modules just to increase the number of packages.
 
-## 2. Tiêu chí đánh giá ứng viên
+## 2. Candidate Evaluation Criteria
 
-Trước khi quyết định, đánh giá các miền ứng viên theo những tiêu chí sau:
+Before deciding, evaluate candidate domains against the following criteria:
 
-| Tiêu chí | Câu hỏi cần trả lời | Dấu hiệu phù hợp |
+| Criterion | Question to Answer | Sign of Fit |
 |---|---|---|
-| Nhiều năng lực nghiệp vụ | Có những phần nào sở hữu quy tắc và dữ liệu riêng? | Có ít nhất ba năng lực có ranh giới rõ |
-| Sự kiện tự nhiên | Có những sự thật nào xảy ra và cần module khác biết? | Event có tên quá khứ, có ý nghĩa nghiệp vụ |
-| Tính độc lập | Các phần có thể thay đổi hoặc triển khai theo nhịp khác nhau không? | Có thể xử lý bất đồng bộ ở một số bước |
-| Tính nhất quán | Phần nào cần transaction ngay, phần nào chấp nhận trễ? | Có invariant rõ và read model eventual consistent |
-| Khả năng kiểm thử | Có thể mô phỏng thành công, lỗi và retry không? | Có kịch bản xác định, dữ liệu test tái lập |
-| Phạm vi thực hiện | Có thể hoàn thành một lát cắt nhỏ mà vẫn thể hiện event flow không? | Có MVP rõ, không cần dịch vụ bên ngoài thật |
-| Giá trị học tập | Bài toán có bộc lộ coupling, duplicate và failure handling không? | Có nhiều consumer và một số nhánh lỗi thực tế |
+| Multiple business capabilities | Which parts own separate rules and data? | At least three capabilities with clear boundaries |
+| Natural events | What facts occur that other modules need to know? | Events are past-tense and carry business meaning |
+| Independence | Can parts change or run at different paces? | Some steps can be processed asynchronously |
+| Consistency | Which parts need immediate transactions, and which accept delay? | Clear invariants and eventually consistent read models |
+| Testability | Can success, failure, and retry be simulated? | Deterministic scenarios and reproducible test data |
+| Implementation scope | Can a small slice be completed while still showing event flow? | Clear MVP without requiring real external services |
+| Learning value | Does the problem reveal coupling, duplicates, and failure handling? | Multiple consumers and realistic failure branches |
 
-Một miền có nhiều event chưa chắc đã phù hợp. Cần có lý do nghiệp vụ để các module phát và tiêu thụ event, đồng thời phải xác định được nơi nào cần giao dịch đồng bộ và nơi nào có thể xử lý sau commit.
+A domain with many events is not automatically a good fit. There must be a business reason for modules to publish and consume events, and it must be clear where synchronous transactions are needed and where post-commit processing is appropriate.
 
-## 3. So sánh một số miền ứng viên
+## 3. Comparing Candidate Domains
 
-| Miền nghiệp vụ | Ưu điểm cho thực hành | Hạn chế | Đánh giá |
+| Business Domain | Pros for Practice | Limitations | Assessment |
 |---|---|---|---|
-| Danh sách việc cần làm | Dễ hiểu, nhanh dựng CRUD | Ít ranh giới nghiệp vụ; event thường chỉ là thông báo thay đổi đơn giản | Quá nhỏ cho dự án chính |
-| Xử lý đơn hàng trực tuyến | Có đặt hàng, tồn kho, thanh toán, giao hàng, thông báo và báo cáo | Cần giới hạn phạm vi để tránh thành hệ thống thương mại điện tử đầy đủ | Phù hợp nhất |
-| Chuyển tiền ngân hàng | Invariant và idempotency rõ; nhiều tình huống lỗi | Rủi ro học sai quy tắc tài chính; yêu cầu đối soát và bảo mật cao | Phù hợp cho bài chuyên sâu riêng |
-| Đặt lịch khám | Có lịch, bệnh nhân, nhắc hẹn và thanh toán | Dữ liệu nhạy cảm và quy tắc lịch phức tạp | Có thể dùng nếu có miền chuyên môn rõ |
-| Quản lý nội dung | Có soạn thảo, xuất bản, tìm kiếm và thông báo | Event flow thường ít ràng buộc xuyên module hơn | Phù hợp cho dự án nhỏ |
+| To-do list | Easy to understand, quick CRUD setup | Few business boundaries; events are usually simple change notifications | Too small for the main project |
+| Online order processing | Includes ordering, inventory, payments, fulfillment, notifications, and reporting | Scope must be bounded to avoid building a full e-commerce platform | Best fit |
+| Bank money transfer | Clear invariants and idempotency; many failure cases | Risk of learning inaccurate financial rules; high reconciliation and security demands | Better for a separate deep-dive exercise |
+| Clinic appointment booking | Includes schedules, patients, reminders, and payments | Sensitive data and complex scheduling rules | Usable if domain expertise is clear |
+| Content management | Includes authoring, publishing, search, and notifications | Event flow usually has fewer cross-module constraints | Suitable for a small project |
 
-**Quyết định:** chọn xử lý đơn hàng trực tuyến. Miền này thể hiện rõ sự phối hợp giữa các module nhưng vẫn có thể xây dựng bằng dữ liệu giả lập, không cần cổng thanh toán hoặc hãng vận chuyển thật.
+**Decision:** choose online order processing. This domain clearly demonstrates coordination across modules while still being buildable with simulated data, without needing real payment gateways or shipping carriers.
 
-## 4. Bối cảnh nghiệp vụ được chọn
+## 4. Chosen Business Context
 
-Một cửa hàng trực tuyến bán các sản phẩm có số lượng tồn kho hữu hạn. Khách hàng tạo đơn hàng gồm một hoặc nhiều dòng sản phẩm. Hệ thống kiểm tra thông tin đơn, giữ tồn kho, mô phỏng việc xác nhận thanh toán và tạo yêu cầu giao hàng. Khách hàng có thể theo dõi trạng thái đơn qua một read model.
+An online store sells products with finite inventory quantities. A customer creates an order containing one or more order lines. The system validates order details, reserves inventory, simulates payment authorization, and creates a shipment request. The customer can track the order status through a read model.
 
-Các vai trò chính:
+Key roles:
 
-- **Khách hàng:** tạo đơn, xem trạng thái và nhận thông báo.
-- **Nhân viên vận hành:** xem đơn bị từ chối, lỗi hoặc cần xử lý thủ công.
-- **Module nghiệp vụ:** sở hữu một phần quy tắc và dữ liệu.
-- **Hệ thống ngoài giả lập:** đại diện cho cổng thanh toán hoặc dịch vụ giao hàng trong phạm vi học tập.
+- **Customer:** places orders, views status, and receives notifications.
+- **Operations staff:** reviews rejected, failed, or manually handled orders.
+- **Business modules:** each owns a portion of the rules and data.
+- **Simulated external systems:** represent a payment gateway or shipping service within the learning scope.
 
-Hành trình chính:
+Main journey:
 
-1. Khách hàng gửi yêu cầu đặt đơn.
-2. Module đơn hàng kiểm tra dữ liệu và tạo đơn ở trạng thái chờ giữ tồn kho.
-3. Module tồn kho nhận sự kiện đơn được tạo và thử giữ số lượng.
-4. Nếu giữ hàng thành công, quy trình yêu cầu module thanh toán xác nhận giao dịch.
-5. Khi thanh toán được xác nhận, module giao hàng tạo lô giao.
-6. Các module thông báo và báo cáo cập nhật dữ liệu riêng từ các sự kiện phù hợp.
-7. Nếu một bước thất bại, quy trình phát sự kiện kết quả và thực hiện hành động bù trừ cần thiết.
+1. The customer submits an order placement request.
+2. The ordering module validates the data and creates the order in a pending-inventory state.
+3. The inventory module receives the order-placed event and attempts to reserve stock.
+4. If stock reservation succeeds, the workflow asks the payments module to authorize the transaction.
+5. When payment is authorized, the fulfillment module creates a shipment.
+6. The notifications and reporting modules update their own data from the appropriate events.
+7. If a step fails, the workflow publishes a result event and performs the necessary compensating action.
 
-## 5. Ranh giới module đề xuất
+## 5. Proposed Module Boundaries
 
-Không chia module theo bảng database hoặc theo tầng kỹ thuật như controller/service/repository. Chia theo năng lực nghiệp vụ và quyền sở hữu dữ liệu:
+Do not split modules by database table or technical layer such as controller/service/repository. Split by business capability and data ownership:
 
-| Module | Trách nhiệm | Dữ liệu sở hữu | Ví dụ sự kiện phát ra |
+| Module | Responsibility | Owned Data | Example Published Events |
 |---|---|---|---|
-| ordering | Tạo đơn, quản lý vòng đời và trạng thái đơn | Order, order line, order status | OrderPlaced, OrderCancelled, OrderCompleted |
-| inventory | Quản lý số lượng và reservation | StockItem, InventoryReservation | InventoryReserved, InventoryReservationRejected, InventoryReleased |
-| payments | Quản lý yêu cầu và kết quả thanh toán | Payment, payment status | PaymentAuthorized, PaymentRejected, PaymentRefunded |
-| fulfillment | Chuẩn bị và theo dõi giao hàng | Shipment, shipment status | ShipmentCreated, ShipmentDispatched, ShipmentDelivered |
-| notifications | Gửi thông báo theo các sự kiện đã đăng ký | Notification delivery/status | NotificationFailed nếu đó là sự thật cần module khác quan tâm |
-| reporting | Xây dựng read model phục vụ tra cứu và thống kê | OrderSummary, SalesProjection | Thường tiêu thụ event; chỉ phát event khi có kết quả nghiệp vụ riêng |
+| ordering | Create orders, manage order lifecycle and status | Order, order line, order status | OrderPlaced, OrderCancelled, OrderCompleted |
+| inventory | Manage stock quantities and reservations | StockItem, InventoryReservation | InventoryReserved, InventoryReservationRejected, InventoryReleased |
+| payments | Manage payment requests and outcomes | Payment, payment status | PaymentAuthorized, PaymentRejected, PaymentRefunded |
+| fulfillment | Prepare and track deliveries | Shipment, shipment status | ShipmentCreated, ShipmentDispatched, ShipmentDelivered |
+| notifications | Send notifications for subscribed events | Notification delivery/status | NotificationFailed if that is a fact other modules care about |
+| reporting | Build read models for lookup and analytics | OrderSummary, SalesProjection | Usually consumes events; only publishes events when it has its own business outcome |
 
-Mỗi module sở hữu repository và mô hình nội bộ của mình. Module khác không truy cập repository hoặc bảng nội bộ để đọc dữ liệu. Khi cần phối hợp, module nguồn công bố event contract hoặc API module được phép sử dụng.
+Each module owns its own repositories and internal model. Other modules do not access internal repositories or tables to read data. When coordination is needed, the source module exposes an event contract or an allowed module API.
 
-notifications và reporting là consumer điển hình: chúng phản ứng với sự kiện mà không trở thành chủ sở hữu dữ liệu đơn hàng, tồn kho hay thanh toán.
+notifications and reporting are typical consumers: they react to events without becoming the owners of order, inventory, or payment data.
 
-## 6. Phân biệt command và event trong quy trình
+## 6. Distinguishing Commands and Events in the Workflow
 
-Command yêu cầu một module thực hiện hành động; event thông báo một sự thật đã xảy ra. Phân biệt hai khái niệm giúp tránh biến event bus thành một RPC bus khó kiểm soát.
+A command asks a module to perform an action; an event announces a fact that has already occurred. Distinguishing the two prevents turning an event bus into an unwieldy RPC bus.
 
-| Nội dung | Loại | Ví dụ |
+| Description | Type | Example |
 |---|---|---|
-| Yêu cầu giữ 2 sản phẩm cho đơn hàng | Command | ReserveInventory |
-| Tồn kho đã được giữ thành công | Event | InventoryReserved |
-| Yêu cầu xác nhận thanh toán | Command | AuthorizePayment |
-| Thanh toán đã được xác nhận | Event | PaymentAuthorized |
-| Yêu cầu tạo lô giao | Command | CreateShipment |
-| Lô giao đã được tạo | Event | ShipmentCreated |
+| Request to reserve 2 items for an order | Command | ReserveInventory |
+| Inventory has been successfully reserved | Event | InventoryReserved |
+| Request to authorize payment | Command | AuthorizePayment |
+| Payment has been authorized | Event | PaymentAuthorized |
+| Request to create a shipment | Command | CreateShipment |
+| Shipment has been created | Event | ShipmentCreated |
 
-Command có người nhận và kết quả xử lý cần được xác định. Event là dữ kiện bất biến mà các consumer quan tâm có thể xử lý độc lập. Có thể dùng API module để gửi command và dùng application event để công bố kết quả. Không đặt tên một yêu cầu như PaymentAuthorizationRequested rồi coi nó là event đã xảy ra nếu thực chất nó vẫn là lệnh phải thực thi.
+A command has a target recipient and an expected processing outcome. An event is an immutable fact that interested consumers can process independently. You can use a module API to send commands and application events to publish outcomes. Do not name a request something like PaymentAuthorizationRequested and treat it as an already-occurred event if it is actually a command to be executed.
 
-## 7. Event contract cho lát cắt đầu tiên
+## 7. Event Contracts for the First Slice
 
-Các event ban đầu nên nhỏ, bất biến và chứa dữ liệu đủ để consumer thực hiện công việc mà không cần đọc bảng nội bộ của module nguồn.
+Initial events should be small, immutable, and carry enough data for consumers to do their work without reading the source module's internal tables.
 
 ~~~java
 import java.time.Instant;
@@ -139,13 +139,13 @@ public record PaymentAuthorized(
 ) {}
 ~~~
 
-Các record chỉ là hợp đồng minh họa cho dự án. Trong code thực tế, đặt event contract ở package/API mà consumer được phép phụ thuộc theo cấu trúc module. Không đưa entity JPA, lazy relation, secret, thông tin thẻ hoặc toàn bộ aggregate vào payload.
+These records are illustrative contracts for the project. In real code, place event contracts in a package/API that consumers are allowed to depend on according to the module structure. Do not include JPA entities, lazy relations, secrets, card details, or entire aggregates in the payload.
 
-eventId định danh một lần phát event và phải giữ nguyên khi retry/resubmit. orderId liên kết các sự kiện thuộc cùng quy trình. occurredAt là thời điểm sự thật nghiệp vụ xảy ra, không phải thời điểm consumer xử lý.
+eventId identifies a single event emission and must stay the same during retry/resubmit. orderId correlates events belonging to the same workflow. occurredAt is when the business fact occurred, not when the consumer processes it.
 
-## 8. Luồng event chính
+## 8. Main Event Flow
 
-Một lát cắt có thể triển khai theo chuỗi sau:
+A slice can be implemented following this sequence:
 
 ~~~mermaid
 sequenceDiagram
@@ -172,28 +172,28 @@ sequenceDiagram
     O-->>R: OrderCompleted
 ~~~
 
-Sơ đồ mô tả quan hệ nghiệp vụ, không bắt buộc mọi lời gọi command đều đi qua event. ordering có thể điều phối các bước bằng application service/process manager: nhận event kết quả, cập nhật trạng thái đơn trong transaction và gọi API module đích cho command tiếp theo. Các module vẫn phát event riêng sau khi dữ liệu của chúng commit.
+The diagram illustrates business relationships; not every command call has to go through an event. ordering can orchestrate steps using an application service/process manager: receiving outcome events, updating order status in a transaction, and calling the target module API for the next command. Modules still publish their own events after their data commits.
 
-Không cần triển khai toàn bộ chuỗi ngay từ đầu. Hãy bắt đầu bằng OrderPlaced → InventoryReserved và một projection đơn giản, sau đó thêm thanh toán và giao hàng.
+You do not need to implement the entire chain right from the start. Begin with OrderPlaced → InventoryReserved and a simple projection, then add payment and fulfillment.
 
-## 9. Quy tắc nghiệp vụ và invariant
+## 9. Business Rules and Invariants
 
-Một miền thực hành cần quy tắc đủ cụ thể để test. Các invariant đề xuất:
+A hands-on domain needs rules concrete enough to test. Proposed invariants:
 
-- Đơn hàng phải có ít nhất một dòng sản phẩm và số lượng mỗi dòng lớn hơn 0.
-- Một reservation không được giữ số lượng vượt quá tồn kho khả dụng.
-- Cùng một orderId không được tạo reservation đang hoạt động trùng lặp.
-- Chỉ đơn đã giữ được hàng mới được chuyển sang bước xác nhận thanh toán.
-- Chỉ payment đã được xác nhận mới cho phép tạo shipment.
-- Một shipment không được chuyển sang trạng thái đã giao trước khi được tạo và xuất kho.
-- Event duplicate không được làm tăng số lượng giữ hàng hoặc tạo thêm payment/shipment.
-- Event đến sai thứ tự phải được từ chối, trì hoãn hoặc xử lý theo version/state rule rõ ràng.
+- An order must have at least one order line and each line's quantity must be greater than 0.
+- A reservation must not reserve more quantity than available stock.
+- The same orderId must not create duplicate active reservations.
+- Only orders with reserved inventory may move to payment authorization.
+- Only an authorized payment allows creating a shipment.
+- A shipment must not transition to delivered before being created and dispatched.
+- Duplicate events must not increase reserved quantities or create extra payments/shipments.
+- Out-of-order events must be rejected, deferred, or handled according to explicit version/state rules.
 
-Invariant thuộc module sở hữu dữ liệu. Ví dụ, chỉ inventory quyết định có đủ hàng và tạo reservation; ordering không tự đọc bảng stock để kết luận. payments quyết định kết quả thanh toán; ordering chỉ phản ứng với PaymentAuthorized hoặc PaymentRejected.
+Invariants belong to the module that owns the data. For example, only inventory decides whether stock is sufficient and creates reservations; ordering does not read the stock table directly to decide. payments decides the payment outcome; ordering only reacts to PaymentAuthorized or PaymentRejected.
 
-## 10. Eventual consistency và trạng thái đơn hàng
+## 10. Eventual Consistency and Order Status
 
-Không phải mọi read model đều cập nhật ngay trong transaction đặt đơn. Sau khi OrderPlaced commit, projection có thể mất một khoảng ngắn để nhận event và hiển thị trạng thái mới. Giao diện hoặc API cần biểu diễn các trạng thái trung gian như:
+Not every read model updates immediately within the order placement transaction. After OrderPlaced commits, a projection may take a short moment to receive the event and display the updated status. The UI or API needs to represent intermediate states such as:
 
 - PENDING_INVENTORY
 - PENDING_PAYMENT
@@ -203,61 +203,61 @@ Không phải mọi read model đều cập nhật ngay trong transaction đặt
 - CANCELLED
 - REQUIRES_ATTENTION
 
-Đây là trạng thái của quy trình đơn hàng, không nhất thiết là enum dùng chung cho mọi module. Inventory, payment và fulfillment có state machine riêng. Không ép các module dùng chung một bảng trạng thái tổng hợp vì điều đó làm mờ quyền sở hữu.
+These are states of the order workflow, not necessarily a shared enum for all modules. Inventory, payment, and fulfillment have their own state machines. Do not force modules to share a single combined status table, as that blurs ownership.
 
-Read model trong reporting có thể cập nhật sau khi nhận event. Người dùng cần biết trạng thái là cuối cùng hay đang chờ; API có thể trả 202 Accepted cho quy trình bất đồng bộ và cung cấp endpoint tra cứu theo orderId.
+Read models in reporting can update after receiving events. Users need to know whether a status is final or still pending; the API can return 202 Accepted for asynchronous workflows and provide a lookup endpoint by orderId.
 
-## 11. Xử lý nhánh thất bại và hành động bù trừ
+## 11. Handling Failure Branches and Compensating Actions
 
-Luồng nghiệp vụ không chỉ có đường thành công. Ví dụ:
+Business flows are not only happy paths. For example:
 
-| Tình huống | Sự kiện/kết quả | Hành động tiếp theo |
+| Scenario | Event/Outcome | Next Action |
 |---|---|---|
-| Không đủ tồn kho | InventoryReservationRejected | Đơn bị từ chối hoặc hủy |
-| Thanh toán bị từ chối | PaymentRejected | Yêu cầu inventory giải phóng reservation |
-| Tạo shipment thất bại tạm thời | Publication/listener chưa hoàn tất | Retry có giới hạn và quan sát |
-| Khách hủy trước khi thanh toán | OrderCancelled | Giải phóng reservation nếu đang giữ |
-| Notification provider lỗi | NotificationFailed hoặc trạng thái delivery lỗi | Retry thông báo độc lập, không rollback đơn hàng |
+| Insufficient stock | InventoryReservationRejected | Order is rejected or cancelled |
+| Payment declined | PaymentRejected | Ask inventory to release the reservation |
+| Temporary shipment creation failure | Incomplete publication/listener | Bounded retry and observability |
+| Customer cancels before payment | OrderCancelled | Release reservation if still held |
+| Notification provider error | NotificationFailed or failed delivery status | Retry notification independently, do not roll back order |
 
-Hành động bù trừ là một nghiệp vụ mới, ví dụ ReleaseInventory, không phải xóa lịch sử event cũ. Khi payment đã được capture, việc hoàn tiền cần một quy trình riêng và có event như PaymentRefunded.
+A compensating action is a new business operation, such as ReleaseInventory, rather than deleting past event history. Once a payment has been captured, refunding requires a separate workflow and an event such as PaymentRefunded.
 
-Không để lỗi gửi email làm transaction đặt hàng thất bại nếu email không phải điều kiện bắt buộc để chấp nhận đơn. Mức độ quan trọng của từng consumer cần được xác định bởi nghiệp vụ.
+Do not let email sending failures roll back an order placement transaction if email is not a mandatory condition for accepting the order. The criticality of each consumer must be determined by the business.
 
-## 12. Phạm vi MVP và phần để sau
+## 12. MVP Scope and Deferred Parts
 
-Để dự án có thể hoàn thành theo từng bước, chia phạm vi thành các lát cắt:
+To complete the project incrementally, divide the scope into slices:
 
 **MVP**
 
-- Tạo đơn hàng và phát OrderPlaced.
-- Inventory nhận event, giữ hàng hoặc phát InventoryReservationRejected.
-- Ordering cập nhật trạng thái theo kết quả inventory.
-- Reporting tạo projection trạng thái đơn.
-- Dùng @ApplicationModuleListener cho listener phù hợp và kiểm tra xử lý sau commit.
-- Kiểm thử duplicate, listener failure và publication chưa hoàn tất.
+- Create an order and publish OrderPlaced.
+- Inventory handles the event, reserves stock, or publishes InventoryReservationRejected.
+- Ordering updates order status based on the inventory outcome.
+- Reporting builds an order status projection.
+- Use @ApplicationModuleListener for appropriate listeners and verify post-commit processing.
+- Test duplicates, listener failures, and incomplete publications.
 
-**Mở rộng**
+**Extensions**
 
-- Thêm payment giả lập và shipment.
-- Thêm notification consumer.
-- Externalize một event đến broker để kiểm thử adapter.
-- Bổ sung retry có giới hạn, DLQ/quarantine và resubmission.
-- Bổ sung event versioning, idempotency inbox và observability.
-- Dựng projection generation mới và replay dữ liệu thử nghiệm.
+- Add simulated payment and shipment.
+- Add a notification consumer.
+- Externalize an event to a broker to test the adapter.
+- Add bounded retries, DLQ/quarantine, and resubmission.
+- Add event versioning, idempotency inbox, and observability.
+- Build a new projection generation and replay test data.
 
-**Ngoài phạm vi ban đầu**
+**Out of Initial Scope**
 
-- Cổng thanh toán thật hoặc lưu dữ liệu thẻ.
-- Tích hợp hãng vận chuyển thật.
-- Thuế, hóa đơn điện tử và kế toán đầy đủ.
-- Multi-warehouse, pricing engine và promotion engine phức tạp.
-- Hệ thống phân quyền doanh nghiệp hoặc giao diện thương mại hoàn chỉnh.
+- Real payment gateways or storing card data.
+- Real shipping carrier integrations.
+- Full taxation, e-invoicing, and accounting.
+- Multi-warehouse, complex pricing engines, and promotion engines.
+- Enterprise authorization systems or a complete e-commerce storefront UI.
 
-Giới hạn này giữ trọng tâm ở application events và ranh giới module. Có thể dùng adapter giả lập cho payment/shipping để kiểm thử các kết quả mà không phụ thuộc dịch vụ bên ngoài.
+This boundary keeps the focus on application events and module boundaries. Simulated adapters can be used for payment/shipping to test outcomes without depending on external services.
 
-## 13. Cấu trúc module trong Spring Modulith
+## 13. Module Structure in Spring Modulith
 
-Một cấu trúc package khái niệm:
+A conceptual package structure:
 
 ~~~text
 com.example.shop
@@ -287,9 +287,9 @@ com.example.shop
     └── OrderProjectionListener.java
 ~~~
 
-Tên package và cách đặt event contract có thể thay đổi theo quy ước dự án. Nguyên tắc là API/event contract được công bố có chủ đích; implementation và repository nội bộ vẫn thuộc module sở hữu.
+Package names and event contract placement can vary by project conventions. The principle is that APIs/event contracts are published intentionally; internal implementations and repositories remain owned by each module.
 
-Có thể dùng ApplicationEventPublisher để phát event trong use case và @ApplicationModuleListener để xử lý bất đồng bộ sau commit:
+You can use ApplicationEventPublisher to publish events in a use case and @ApplicationModuleListener for asynchronous post-commit processing:
 
 ~~~java
 @Service
@@ -308,76 +308,76 @@ class PlaceOrder {
 }
 ~~~
 
-Ví dụ chỉ thể hiện ý tưởng. Event phải được ghi nhận trong đúng transaction publisher; listener được cấu hình theo semantics mong muốn. Không publish event từ code chạy ngoài transaction rồi giả định registry có thể khôi phục một thay đổi nghiệp vụ chưa được commit.
+This example only illustrates the idea. Events must be recorded within the publisher's transaction; listeners are configured with the desired semantics. Do not publish events from code running outside a transaction and expect the registry to recover an uncommitted business change.
 
-## 14. Ranh giới dữ liệu và quyền sở hữu
+## 14. Data Boundaries and Ownership
 
-Mỗi module là nguồn sự thật cho dữ liệu của mình:
+Each module is the source of truth for its own data:
 
-- ordering không cập nhật trực tiếp tồn kho.
-- inventory không sửa trạng thái đơn hàng.
-- payments không truy cập repository đơn hàng để quyết định trạng thái thanh toán.
-- fulfillment không đọc bảng payment nội bộ.
-- reporting chỉ duy trì projection phục vụ truy vấn, không trở thành nguồn sự thật thay thế.
-- notifications không quyết định đơn hàng thành công chỉ vì gửi được email.
+- ordering does not directly update inventory stock.
+- inventory does not modify order status.
+- payments does not access the order repository to decide payment status.
+- fulfillment does not read internal payment tables.
+- reporting only maintains query projections and does not become an alternative source of truth.
+- notifications does not decide an order succeeded just because an email was sent.
 
-Nếu một module cần dữ liệu từ module khác, dùng event contract hoặc API công khai phù hợp. Tránh chia sẻ entity hoặc repository vì điều đó tạo coupling thời gian chạy và làm thay đổi schema nội bộ có thể phá module consumer.
+If a module needs data from another module, use an event contract or an appropriate public API. Avoid sharing entities or repositories because that creates runtime coupling and causes internal schema changes to break consumer modules.
 
-## 15. Dữ liệu và tính riêng tư
+## 15. Data and Privacy
 
-Dự án học tập nên dùng dữ liệu giả lập. Event chỉ mang thông tin cần cho consumer:
+A learning project should use simulated data. Events should only carry information needed by consumers:
 
-- ID khách hàng và đơn hàng thay vì thông tin định danh đầy đủ.
-- Mã sản phẩm, số lượng và giá trị cần thiết theo hợp đồng.
-- Không đưa mật khẩu, token, số thẻ hoặc thông tin xác thực vào event.
-- Hạn chế địa chỉ giao hàng và thông tin cá nhân trong event dùng cho reporting.
-- Log event ID, event type và correlation ID; không log toàn bộ payload.
+- Customer and order IDs instead of full identifying details.
+- Product codes, quantities, and values required by the contract.
+- Do not include passwords, tokens, card numbers, or credentials in events.
+- Limit shipping addresses and personal data in events used for reporting.
+- Log event ID, event type, and correlation ID; do not log the full payload.
 
-Khi thêm externalization, xác định rõ consumer nào được phép nhận từng trường. Message broker và publication registry cũng là nơi lưu dữ liệu cần được kiểm soát quyền truy cập và retention.
+When adding externalization, clearly define which consumers are allowed to receive each field. Message brokers and the publication registry also store data that requires access control and retention policies.
 
-## 16. Kịch bản nghiệm thu miền nghiệp vụ
+## 16. Business Domain Acceptance Scenarios
 
-Trước khi chuyển sang thiết kế chi tiết, xác nhận miền đã chọn đáp ứng được các kịch bản:
+Before moving to detailed design, confirm the chosen domain satisfies these scenarios:
 
-1. Đơn hợp lệ được tạo và phát đúng một OrderPlaced sau commit.
-2. Inventory giữ được hàng và phát InventoryReserved.
-3. Inventory không đủ hàng thì phát kết quả từ chối và đơn không chuyển sang thanh toán.
-4. Listener reporting cập nhật read model sau khi nhận event.
-5. Listener lỗi không làm mất publication và có thể phục hồi theo chính sách.
-6. Giao lại cùng event không tạo reservation hoặc projection duplicate.
-7. Event đến sai thứ tự không làm aggregate chuyển trạng thái bất hợp lệ.
-8. Một consumer lỗi không ngăn consumer độc lập khác xử lý event của nó.
-9. Có thể quan sát số event, listener failure, backlog và thời gian xử lý.
-10. Có thể kiểm thử luồng bằng Spring Modulith test support mà không cần dịch vụ thanh toán/giao hàng thật.
+1. A valid order is created and publishes exactly one OrderPlaced after commit.
+2. Inventory reserves stock and publishes InventoryReserved.
+3. If inventory is insufficient, it publishes a rejection result and the order does not move to payment.
+4. The reporting listener updates the read model after receiving events.
+5. A failing listener does not lose the publication and can recover according to policy.
+6. Redelivering the same event does not create duplicate reservations or projections.
+7. Out-of-order events do not cause an aggregate to transition to an invalid state.
+8. One failing consumer does not prevent another independent consumer from processing its event.
+9. Event counts, listener failures, backlog, and processing time can be observed.
+10. The flow can be tested with Spring Modulith test support without real payment/shipping services.
 
-Nếu các kịch bản này chưa thể mô tả bằng dữ liệu và kết quả kiểm tra cụ thể, cần làm rõ miền nghiệp vụ trước khi viết code.
+If these scenarios cannot yet be described with concrete test data and expected results, clarify the business domain before writing code.
 
-## 17. Kế hoạch triển khai dự án
+## 17. Project Implementation Plan
 
-Một thứ tự triển khai hợp lý:
+A logical implementation order:
 
-1. Viết glossary và quy tắc nghiệp vụ của đơn hàng, tồn kho và thanh toán giả lập.
-2. Xác định aggregate, trạng thái và invariant do từng module sở hữu.
-3. Tạo các module ordering, inventory và reporting với API rõ ràng.
-4. Phát OrderPlaced trong transaction của use case đặt đơn.
-5. Xử lý event bằng listener và phát kết quả inventory.
-6. Cập nhật trạng thái đơn qua event kết quả, không truy cập repository inventory.
-7. Xây dựng projection trong reporting và kiểm thử eventual consistency.
-8. Bổ sung inbox/idempotency, retry và kiểm thử lỗi.
-9. Thêm payment/fulfillment giả lập và hành động bù trừ.
-10. Bổ sung externalization, broker integration, metric, alert và runbook khi lát cắt nội bộ đã ổn định.
+1. Write the glossary and business rules for orders, inventory, and simulated payments.
+2. Define aggregates, states, and invariants owned by each module.
+3. Create the ordering, inventory, and reporting modules with clear APIs.
+4. Publish OrderPlaced inside the order placement use case transaction.
+5. Handle events with listeners and publish inventory results.
+6. Update order status via result events without accessing the inventory repository.
+7. Build projections in reporting and test eventual consistency.
+8. Add inbox/idempotency, retries, and failure testing.
+9. Add simulated payment/fulfillment and compensating actions.
+10. Add externalization, broker integration, metrics, alerts, and runbooks once the internal slice is stable.
 
-Mỗi bước nên có test chứng minh hợp đồng module và hành vi event trước khi mở rộng sang bước tiếp theo.
+Each step should have tests proving module contracts and event behavior before moving on to the next step.
 
-## 18. Những điểm cần nhớ
+## 18. Key Takeaways
 
-- Chọn quy trình xử lý đơn hàng trực tuyến vì có nhiều năng lực nghiệp vụ độc lập và event phát sinh tự nhiên.
-- Chia module theo quyền sở hữu dữ liệu và quy tắc nghiệp vụ, không chia theo bảng hoặc tầng kỹ thuật.
-- Dùng event để thông báo sự thật đã xảy ra; dùng command/API module để yêu cầu hành động.
-- Bắt đầu với lát cắt OrderPlaced → inventory reservation → projection, sau đó mở rộng payment và fulfillment.
-- Xác định invariant, trạng thái trung gian, eventual consistency và hành động bù trừ trước khi viết listener.
-- Event contract cần ID ổn định, payload tối thiểu và không phụ thuộc entity nội bộ.
-- Thiết kế test cho thành công, thất bại, duplicate, sai thứ tự và publication chưa hoàn tất.
-- Giữ payment/shipping ở dạng giả lập trong MVP để trọng tâm vẫn là Spring Modulith application events.
+- Choose online order processing because it has multiple independent business capabilities and naturally occurring events.
+- Split modules by data ownership and business rules, not by database tables or technical layers.
+- Use events to announce facts that happened; use commands/module APIs to request actions.
+- Start with the OrderPlaced → inventory reservation → projection slice, then expand to payment and fulfillment.
+- Define invariants, intermediate states, eventual consistency, and compensating actions before writing listeners.
+- Event contracts need stable IDs, minimal payloads, and no dependency on internal entities.
+- Design tests for success, failure, duplicates, out-of-order delivery, and incomplete publications.
+- Keep payment/shipping simulated in the MVP so the focus stays on Spring Modulith application events.
 
-Miền xử lý đơn hàng cung cấp một bài toán đủ thực tế để thực hành giao tiếp giữa các module mà vẫn có thể giới hạn thành các lát cắt nhỏ. Khi ranh giới nghiệp vụ, event contract và invariant được xác định trước, các phần tiếp theo của dự án có thể tập trung vào publisher, listener, transaction, registry, retry, kiểm thử và quan sát một cách nhất quán.
+The order processing domain provides a problem realistic enough to practice inter-module communication while still being boundable into small slices. Once business boundaries, event contracts, and invariants are defined upfront, the remaining parts of the project can consistently focus on publishers, listeners, transactions, the registry, retries, testing, and observability.

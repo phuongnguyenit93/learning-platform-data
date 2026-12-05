@@ -1,93 +1,93 @@
-# Reload trong tiến trình và tình trạng hỗ trợ theo phiên bản
+# In-Process Reload and Version Support Status
 
-Trong chương **Cập nhật cấu hình** của module **SPRING_CLOUD_KUBERNETES**, một câu hỏi quan trọng là: sau khi ConfigMap hoặc Secret đổi, ứng dụng Spring đang chạy có thực sự sử dụng giá trị mới không? Câu trả lời phụ thuộc đồng thời vào cách nạp nguồn cấu hình, cơ chế phát hiện thay đổi, khả năng refresh của bean và phiên bản thư viện.
+In the **Configuration Updates** chapter of the **SPRING_CLOUD_KUBERNETES** module, a key question is: after a ConfigMap or Secret changes, does the running Spring application actually use the new value? The answer depends simultaneously on how configuration sources are loaded, the change-detection mechanism, bean refreshability, and library versions.
 
-Spring Cloud Kubernetes từng cung cấp cơ chế để từng ứng dụng tự theo dõi nguồn cấu hình rồi kích hoạt cập nhật ngay trong tiến trình. Tài liệu gọi cơ chế này là **PropertySource Reload** và đánh dấu deprecated từ release train Spring Cloud **2020.0**, đồng thời chỉ tới Configuration Watcher như một lựa chọn thay thế. Deprecated không đồng nghĩa đã bị xóa khỏi mọi phiên bản về sau. [Cảnh báo trong tài liệu PropertySource Reload nhánh 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/propertysource-reload.html)
+Spring Cloud Kubernetes previously provided a mechanism for each application to watch configuration sources itself and trigger updates right inside the process. The documentation refers to this as **PropertySource Reload** and marked it deprecated starting with the Spring Cloud **2020.0** release train, pointing to Configuration Watcher as an alternative. Deprecated does not mean removed from every subsequent version. [Warning in PropertySource Reload docs for branch 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/propertysource-reload.html)
 
-Bài phân biệt cơ chế cũ đó với việc refresh bean trong Spring Cloud Context, đối chiếu một số mốc phiên bản và đưa ra cách đánh giá một hệ thống đang vận hành. Ví dụ thực hành là `reload-demo` trong namespace `learning`, chỉ thay đổi một thông điệp và mã revision không nhạy cảm.
+This lesson distinguishes that legacy mechanism from bean refreshing in Spring Cloud Context, compares several version milestones, and explains how to evaluate a running system. The hands-on example is `reload-demo` in namespace `learning`, changing only a non-sensitive message and revision code.
 
-## 1. Tách phát hiện thay đổi khỏi áp dụng thay đổi
+## 1. Separating change detection from applying changes
 
-Một cập nhật cấu hình đi qua nhiều bước:
+A configuration update passes through multiple steps:
 
 ```mermaid
 flowchart LR
-    A["ConfigMap hoặc Secret thay đổi"] --> B["Phát hiện thay đổi"]
-    B --> C["Đọc lại nguồn cấu hình"]
-    C --> D["Environment có giá trị mới"]
-    D --> E["Rebind hoặc tái tạo bean"]
-    E --> F["Consumer sử dụng giá trị mới"]
+    A["ConfigMap or Secret changes"] --> B["Change detection"]
+    B --> C["Re-read configuration source"]
+    C --> D["Environment has new value"]
+    D --> E["Rebind or recreate bean"]
+    E --> F["Consumer uses new value"]
 ```
 
-Mỗi mũi tên là một quan hệ cần được kiểm chứng. Việc Kubernetes API chấp nhận bản cập nhật chỉ xác nhận bước đầu; không xác nhận consumer đã đổi hành vi.
+Each arrow is a relationship that must be verified. The Kubernetes API accepting an update only confirms the first step; it does not confirm the consumer changed behavior.
 
-Cần phân biệt ba thuật ngữ:
+Distinguish three terms:
 
-| Thuật ngữ trong bài | Ý nghĩa |
+| Term in this lesson | Meaning |
 | --- | --- |
-| Reload nội bộ của Spring Cloud Kubernetes | Ứng dụng tự phát hiện thay đổi nguồn Kubernetes và chọn chiến lược cập nhật |
-| Refresh trong tiến trình | Cập nhật môi trường thuộc tính và các bean có cơ chế refresh phù hợp trong ứng dụng đang chạy |
-| Rollout Pod | Kubernetes tạo Pod mới theo Pod template mới hoặc yêu cầu rollout |
+| Spring Cloud Kubernetes internal reload | The application itself detects Kubernetes source changes and chooses an update strategy |
+| In-process refresh | Updating the property environment and beans with supporting refresh mechanisms in the running application |
+| Pod rollout | Kubernetes creates new Pods according to a new Pod template or rollout request |
 
-Configuration Watcher chuyển phần phát hiện và phát tín hiệu sang một controller bên ngoài ứng dụng. Tuy nhiên, nếu tín hiệu dẫn tới refresh, phần áp dụng vẫn diễn ra bên trong tiến trình ứng dụng. Vì vậy, khuyến nghị chuyển khỏi bộ theo dõi nội bộ không có nghĩa mọi hình thức refresh bean trong tiến trình đều bị deprecated.
+Configuration Watcher moves detection and signaling to a controller outside the application. However, if the signal leads to a refresh, applying the change still happens inside the application process. Therefore, recommending moving away from the internal watcher does not mean every form of in-process bean refresh is deprecated.
 
-Tương tự, nạp được một ConfigMap khi startup không chứng minh ứng dụng có bộ theo dõi thay đổi. Một thư viện có thể cung cấp PropertySource nhưng ứng dụng chỉ đọc nó một lần trong vòng đời khởi động.
+Similarly, loading a ConfigMap at startup does not prove the application has a change detector. A library can provide a `PropertySource` while the application reads it only once during the startup lifecycle.
 
-## 2. Đọc đúng tình trạng hỗ trợ theo phiên bản
+## 2. Reading version support status accurately
 
-Khi xem một ví dụ trên mạng, cần biết nó dành cho **Spring Cloud Kubernetes phiên bản nào**, không chỉ biết phiên bản Kubernetes cluster.
+When viewing an example online, determine **which version of Spring Cloud Kubernetes** it targets, not just the Kubernetes cluster version.
 
-Một bộ thông tin tối thiểu gồm:
+A minimal information set includes:
 
-- Spring Boot và Java.
-- Release train Spring Cloud được BOM quản lý.
-- Phiên bản Spring Cloud Kubernetes thực tế sau khi resolve dependency.
-- Client đang dùng, chẳng hạn Fabric8 hay Kubernetes Java Client.
-- Spring Cloud Context, Actuator và cách nạp cấu hình.
-- Môi trường JVM thông thường hay AOT/native image.
+- Spring Boot and Java.
+- The Spring Cloud release train managed by the BOM.
+- The actual resolved Spring Cloud Kubernetes version after dependency resolution.
+- The client in use, such as Fabric8 or Kubernetes Java Client.
+- Spring Cloud Context, Actuator, and configuration loading style.
+- Standard JVM vs. AOT/native image environment.
 
-Spring Cloud công bố bảng tương thích giữa release train và Spring Boot, đồng thời hướng dẫn quản lý dependency qua BOM `spring-cloud-dependencies`. Không chọn độc lập các phiên bản chỉ vì từng artifact đều tải về được. [Hướng dẫn chọn phiên bản Spring Cloud](https://spring.io/projects/spring-cloud/)
+Spring Cloud publishes a compatibility matrix between release trains and Spring Boot, and recommends managing dependencies via the `spring-cloud-dependencies` BOM. Do not pick versions independently merely because individual artifacts are downloadable. [Spring Cloud version selection guide](https://spring.io/projects/spring-cloud/)
 
-### Một số mốc đã đối chiếu
+### Reference milestones verified
 
-Bảng dưới đây trình bày những mốc có dẫn chứng cụ thể, không suy rộng rằng mọi bản vá hoặc mọi client đều có hành vi giống nhau:
+The table below presents milestones with concrete citations; do not extrapolate that every patch or client behaves identically:
 
-| Mốc Spring Cloud Kubernetes | Dẫn chứng về reload nội bộ | Cách diễn giải |
+| Spring Cloud Kubernetes milestone | Evidence regarding internal reload | Interpretation |
 | --- | --- | --- |
-| `1.1.10.RELEASE` | Tài liệu mô tả PropertySource Reload và công tắc bật cơ chế này | Đây là cơ chế đã xuất hiện trong các hệ thống cũ; không dùng tài liệu lịch sử làm hướng dẫn nâng cấp hiện tại |
-| `2.1.9` | Tài liệu vẫn có cơ chế này và ghi cảnh báo deprecated từ release train `2020.0` | Có mô tả không đồng nghĩa còn là hướng ưu tiên cho thiết kế mới |
-| `3.3.3` | Tài liệu nhánh 3.3 vẫn cảnh báo deprecated; tag mã nguồn còn auto-configuration reload Fabric8 | Không thể kết luận cơ chế đã bị xóa chỉ vì ứng dụng dùng 3.x |
-| `5.0.5` | Tài liệu nhánh 5.0 vẫn cảnh báo deprecated; tag mã nguồn còn auto-configuration reload Fabric8 | Không thể kết luận mọi bản mới hơn đã loại bỏ cơ chế này; phải kiểm tra chính phiên bản và classpath được triển khai |
+| `1.1.10.RELEASE` | Docs describe PropertySource Reload and the switch to enable it | Mechanism that appeared in older systems; do not use historical docs as a current upgrade guide |
+| `2.1.9` | Docs still include this mechanism with a deprecation warning since release train `2020.0` | Being documented does not mean it remains the preferred path for new designs |
+| `3.3.3` | Branch 3.3 docs still warn deprecated; source tag still has Fabric8 reload auto-configuration | Cannot conclude the mechanism was deleted just because the app uses 3.x |
+| `5.0.5` | Branch 5.0 docs still warn deprecated; source tag still has Fabric8 reload auto-configuration | Cannot conclude all newer versions removed it; check the exact deployed version and classpath |
 
-Dẫn chứng cho các mốc lịch sử nằm trong [tài liệu 1.1.10.RELEASE](https://docs.spring.io/spring-cloud-kubernetes/docs/1.1.10.RELEASE/reference/html/#_propertysource_reload) và [tài liệu 2.1.9](https://docs.spring.io/spring-cloud-kubernetes/docs/2.1.9/reference/html/#_propertysource_reload). Hai tag có thể đối chiếu trực tiếp ở [auto-configuration Fabric8 v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-fabric8-config/src/main/java/org/springframework/cloud/kubernetes/fabric8/config/reload/Fabric8ConfigReloadAutoConfiguration.java) và [auto-configuration Fabric8 v5.0.5](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.5/spring-cloud-kubernetes-fabric8-config/src/main/java/org/springframework/cloud/kubernetes/fabric8/config/reload/Fabric8ConfigReloadAutoConfiguration.java). [Tài liệu reload nhánh 5.0](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/property-source-config/propertysource-reload.html) ghi rõ trạng thái deprecated.
+Evidence for the historical milestones appears in [1.1.10.RELEASE documentation](https://docs.spring.io/spring-cloud-kubernetes/docs/1.1.10.RELEASE/reference/html/#_propertysource_reload) and [2.1.9 documentation](https://docs.spring.io/spring-cloud-kubernetes/docs/2.1.9/reference/html/#_propertysource_reload). The two tags can be inspected directly in [Fabric8 v3.3.3 auto-configuration](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-fabric8-config/src/main/java/org/springframework/cloud/kubernetes/fabric8/config/reload/Fabric8ConfigReloadAutoConfiguration.java) and [Fabric8 v5.0.5 auto-configuration](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.5/spring-cloud-kubernetes-fabric8-config/src/main/java/org/springframework/cloud/kubernetes/fabric8/config/reload/Fabric8ConfigReloadAutoConfiguration.java). [Branch 5.0 reload documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/property-source-config/propertysource-reload.html) states the deprecated status explicitly.
 
-Có ba loại kết luận khác nhau:
+There are three distinct conclusions:
 
-1. **Còn hiện diện:** tài liệu hoặc mã nguồn của một phiên bản vẫn có cơ chế đó.
-2. **Có thể kích hoạt trong ứng dụng:** classpath, auto-configuration, nguồn cấu hình và điều kiện chạy của ứng dụng đáp ứng yêu cầu.
-3. **Còn được bảo trì hoặc hỗ trợ:** nhánh phát hành và chính sách hỗ trợ tương ứng còn hiệu lực.
+1. **Still present:** docs or source code for a version still contain the mechanism.
+2. **Activatable in the app:** the classpath, auto-configuration, config sources, and runtime conditions meet requirements.
+3. **Still maintained or supported:** the corresponding release branch and support policy remain active.
 
-Một class còn tồn tại không tự chứng minh cả ba điều. Ngược lại, việc một ứng dụng không reload được cũng chưa chứng minh thư viện đã xóa tính năng.
+An existing class does not automatically prove all three. Conversely, an application failing to reload does not prove the library removed the feature.
 
-Mốc `2020.0` trong cảnh báo là tên release train Spring Cloud, không phải số phiên bản `2020.0` của thư viện Spring Cloud Kubernetes. Khi lập kế hoạch nâng cấp, cần kiểm tra cả trạng thái bảo trì của release train tại thời điểm thực hiện, không suy ra từ bảng mốc trong bài.
+The `2020.0` milestone in the warning is the Spring Cloud release train name, not a `2020.0` version number of the Spring Cloud Kubernetes library. When planning upgrades, check the maintenance status of the release train at the time of execution rather than inferring from the milestone table here.
 
-## 3. Hai chiều cấu hình của cơ chế reload cũ
+## 3. Two configuration dimensions of the legacy reload mechanism
 
-Cơ chế cũ tách hai câu hỏi:
+The legacy mechanism separates two questions:
 
-- **Khi nào phát hiện thay đổi?** Điều khiển bằng `mode`.
-- **Phát hiện rồi thì làm gì?** Điều khiển bằng `strategy`.
+- **When are changes detected?** Controlled by `mode`.
+- **Once detected, what happens?** Controlled by `strategy`.
 
-### Chế độ phát hiện: event và polling
+### Detection modes: event and polling
 
-| Chế độ | Cách hoạt động | Điều cần kiểm tra |
+| Mode | How it works | What to verify |
 | --- | --- | --- |
-| `event` | Theo dõi sự kiện từ Kubernetes API rồi kiểm tra thay đổi nguồn liên quan | Kết nối API, namespace, quyền watch/list và nguồn được quan sát |
-| `polling` | Định kỳ đọc lại nguồn và so sánh | Chu kỳ kiểm tra, chi phí đọc, nguồn có thực sự được loader đọc lại không |
+| `event` | Watches events from the Kubernetes API and checks for changes in relevant sources | API connectivity, namespaces, watch/list permissions, and observed sources |
+| `polling` | Periodically re-reads sources and compares | Check interval, read overhead, and whether the loader actually re-reads the source |
 
-Trong tag `3.3.3`, các giá trị mặc định của `ConfigReloadProperties` là: reload tắt, theo dõi ConfigMap bật, theo dõi Secret tắt, mode `EVENT`, strategy `REFRESH` và chu kỳ polling 15 giây. Đây là mô tả của một tag xác định, không phải lời hứa về mọi phiên bản tương lai. [Mã nguồn ConfigReloadProperties v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/reload/ConfigReloadProperties.java)
+In tag `3.3.3`, the default values in `ConfigReloadProperties` are: reload disabled, ConfigMap monitoring enabled, Secret monitoring disabled, `EVENT` mode, `REFRESH` strategy, and a 15-second polling period. This describes a specific tag, not a promise across all future versions. [ConfigReloadProperties v3.3.3 source](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/reload/ConfigReloadProperties.java)
 
-Ví dụ phần lựa chọn polling:
+Example polling selection:
 
 ```yaml
 spring:
@@ -100,45 +100,45 @@ spring:
         strategy: refresh
 ```
 
-Đây chỉ là **đoạn cấu hình cơ chế cũ**, chưa đủ để tạo ứng dụng reload được. Nó không tự bổ sung dependency, không đăng ký nguồn cấu hình và không cấp RBAC.
+This is only a **legacy mechanism configuration snippet**, not enough on its own to make an application reloadable. It does not add dependencies, register configuration sources, or grant RBAC.
 
-Đặc biệt, chuyển sang polling không có nghĩa ứng dụng thoát khỏi mọi yêu cầu quyền API. Nếu polling vẫn đọc ConfigMap qua API, ứng dụng vẫn cần quyền cho cách đọc đó. Polling cũng không phải một trình theo dõi tùy ý cho mọi file trên filesystem.
+In particular, switching to polling does not mean the application escapes all API permission requirements. If polling still reads ConfigMaps via the API, the application still needs permissions for that read path. Polling is also not an arbitrary watcher for every file on the filesystem.
 
-### Chiến lược áp dụng: refresh, restart_context và shutdown
+### Application strategies: refresh, restart_context, and shutdown
 
-| Chiến lược | Tác động chính | Không nên suy diễn |
+| Strategy | Main effect | What must not be assumed |
 | --- | --- | --- |
-| `refresh` | Refresh các bean hoặc thuộc tính theo khả năng của Spring Cloud Context | Không tái tạo mọi singleton và không đổi mọi tài nguyên bên ngoài |
-| `restart_context` | Đóng và tạo lại Spring ApplicationContext theo cơ chế restart tương ứng | Không đồng nghĩa Kubernetes đã tạo Pod mới |
-| `shutdown` | Đóng context để tiến trình và môi trường triển khai thực hiện vòng khởi động lại phù hợp | Không bảo đảm tiến trình thoát sạch nếu còn thread không được quản lý đúng |
+| `refresh` | Refreshes beans or properties according to Spring Cloud Context capabilities | Does not recreate every singleton or update every external resource |
+| `restart_context` | Closes and recreates the Spring `ApplicationContext` via the restart mechanism | Does not mean Kubernetes created a new Pod |
+| `shutdown` | Closes the context so the process and deployment platform perform an appropriate restart cycle | Does not guarantee a clean exit if unmanaged threads remain |
 
-Tài liệu các phiên bản cũ mô tả ba chiến lược này; `restart_context` còn có điều kiện bật restart endpoint tương ứng. Không xem việc expose một endpoint là điều kiện duy nhất để chiến lược chạy đúng. [Mô tả chiến lược reload trong tài liệu 2.1.9](https://docs.spring.io/spring-cloud-kubernetes/docs/2.1.9/reference/html/#_propertysource_reload)
+Legacy version docs describe these three strategies; `restart_context` also requires enabling the corresponding restart endpoint. Do not treat exposing an endpoint as the sole condition for a strategy to work properly. [Reload strategy description in 2.1.9 docs](https://docs.spring.io/spring-cloud-kubernetes/docs/2.1.9/reference/html/#_propertysource_reload)
 
-Với Deployment thông thường, container thoát có thể được kubelet khởi động lại trong **cùng Pod**. Khi đó Pod UID có thể giữ nguyên còn restart count tăng. Một rollout Deployment lại tạo Pod mới. Do vậy, cần ghi nhận cả UID, thời điểm khởi động và restart count khi xác định ứng dụng đã cập nhật bằng cách nào.
+With a standard Deployment, an exiting container can be restarted by kubelet inside the **same Pod**. Then the Pod UID may remain unchanged while the restart count increments. A Deployment rollout, by contrast, creates new Pods. Therefore, record UID, start time, and restart count when determining how an application updated.
 
-Không gọi chung mọi kết quả là “reload không gián đoạn”. Tái tạo context, đóng client, ngắt lịch xử lý hoặc restart container có thể ảnh hưởng tới request đang chạy và trạng thái trong bộ nhớ.
+Do not label every outcome broadly as “zero-downtime reload.” Recreating a context, closing clients, interrupting schedulers, or restarting containers can affect in-flight requests and in-memory state.
 
-## 4. Nguồn cấu hình phải có đường nạp lại tương thích
+## 4. Configuration sources must have a compatible reload path
 
-Cần xác định ứng dụng lấy giá trị từ đâu:
+Identify where the application gets its values:
 
-| Nguồn sử dụng | Điều cần phân biệt |
+| Source in use | What to distinguish |
 | --- | --- |
-| ConfigMap PropertySource đọc qua API | Đọc lúc khởi động và phát hiện/đọc lại khi chạy là hai khả năng riêng |
-| File được mount từ ConfigMap | Kubelet cập nhật file và Spring nạp lại thuộc tính là hai bước khác nhau |
-| Biến môi trường từ ConfigMap hoặc Secret | Giá trị trong tiến trình đang chạy không tự thay đổi theo bản cập nhật nguồn |
-| Secret file | Việc file đổi không tự xoay vòng kết nối hay client đã khởi tạo |
-| Giá trị đã sao chép vào field, cache hoặc đối tượng client | Consumer phải có cơ chế áp dụng lại |
+| ConfigMap PropertySource read via API | Reading at startup vs. detecting/re-reading at runtime are two separate capabilities |
+| File mounted from ConfigMap | Kubelet updating the file vs. Spring reloading properties are two different steps |
+| Environment variables from ConfigMap or Secret | Values inside a running process do not automatically track source updates |
+| Secret file | A changed file does not automatically rotate already-initialized connections or clients |
+| Values copied into fields, caches, or client objects | The consumer must have a mechanism to reapply changes |
 
-Kubernetes cập nhật nội dung volume ConfigMap theo cơ chế có độ trễ; ConfigMap dùng qua biến môi trường cần khởi động lại để tiến trình nhận giá trị mới. Mount bằng `subPath` cũng không nhận cập nhật ConfigMap theo cách mount volume thông thường. [Hành vi sử dụng ConfigMap của Kubernetes](https://kubernetes.io/docs/concepts/configuration/configmap/)
+Kubernetes updates ConfigMap volume contents via delayed propagation; ConfigMaps used via environment variables require restarts for processes to receive new values. `subPath` mounts also do not receive ConfigMap updates the way regular volume mounts do. [Kubernetes ConfigMap usage behavior](https://kubernetes.io/docs/concepts/configuration/configmap/)
 
-Vì vậy, một watcher nhìn thấy sự kiện mới trước khi file trong Pod cập nhật có thể khiến refresh đọc lại nội dung cũ. Cần quan sát đầy đủ thời điểm dữ liệu đến consumer thay vì chỉ tăng số lần gửi tín hiệu refresh.
+Accordingly, a watcher seeing a new event before the file updates inside the Pod can cause a refresh to re-read old content. Observe the full timeline until data reaches the consumer rather than merely sending more refresh signals.
 
-### Không trộn bootstrap với Config Data để thử vận may
+### Do not mix bootstrap and Config Data by trial and error
 
-Tài liệu Spring Cloud Kubernetes nhánh 3.3 mô tả hai cách nạp nguồn Kubernetes: dùng `spring.config.import: "kubernetes:"` hoặc dùng cơ chế bootstrap. Tài liệu yêu cầu chọn một cách, không kết hợp cả hai. [Kubernetes PropertySource implementations nhánh 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html)
+Spring Cloud Kubernetes branch 3.3 documentation describes two ways to load Kubernetes sources: using `spring.config.import: "kubernetes:"` or using the bootstrap mechanism. The docs require picking one approach, not combining both. [Kubernetes PropertySource implementations branch 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html)
 
-Ví dụ cho **cách Config Data**:
+Example for the **Config Data approach**:
 
 ```yaml
 spring:
@@ -148,28 +148,28 @@ spring:
     import: "kubernetes:"
 ```
 
-Đoạn này kích hoạt việc nạp nguồn Kubernetes theo cơ chế tương ứng; bản thân nó không bật bộ theo dõi reload cũ.
+This snippet enables loading Kubernetes sources via the corresponding mechanism; by itself it does not turn on the legacy reload detector.
 
-Một cấu hình kiểu `spring.cloud.kubernetes.reload.enabled=true` có thể được bind nhưng không tạo được detector nếu thiếu các bean điều kiện. Trong tag Fabric8 `3.3.3`, auto-configuration kiểm tra nền tảng Kubernetes, các class refresh cần thiết và PropertySourceLocator tương ứng khi tạo detector. Đây là ví dụ cụ thể cho lý do “có property” chưa đủ để kết luận “có cơ chế đang chạy”. [Điều kiện tạo detector trong Fabric8 v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-fabric8-config/src/main/java/org/springframework/cloud/kubernetes/fabric8/config/reload/Fabric8ConfigReloadAutoConfiguration.java)
+A property like `spring.cloud.kubernetes.reload.enabled=true` may bind without creating a detector if conditional beans are missing. In Fabric8 tag `3.3.3`, auto-configuration checks the Kubernetes platform, required refresh classes, and the corresponding `PropertySourceLocator` when constructing a detector. This illustrates concretely why “property present” is not enough to conclude “mechanism running.” [Detector creation conditions in Fabric8 v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-fabric8-config/src/main/java/org/springframework/cloud/kubernetes/fabric8/config/reload/Fabric8ConfigReloadAutoConfiguration.java)
 
-Không thêm nhiều starter hoặc bật đồng thời nhiều đường nạp chỉ để hết lỗi. Cần chọn mô hình nạp cấu hình rồi xác nhận detector của đúng client có hoạt động với mô hình đó trong phiên bản đã khóa.
+Do not pile on multiple starters or enable multiple loading paths simultaneously just to make errors go away. Choose a configuration loading model and verify that the detector for your exact client works with that model in your pinned version.
 
-## 5. Bean nào thực sự nhận được thay đổi?
+## 5. Which beans actually receive changes?
 
-`Environment` có giá trị mới không có nghĩa mọi đối tượng đã tạo trước đó đều đổi theo.
+`Environment` having a new value does not mean every previously created object follows suit.
 
-| Kiểu sử dụng thuộc tính | Hành vi cần đánh giá |
+| Property usage pattern | Behavior to evaluate |
 | --- | --- |
-| Đọc trực tiếp từ `Environment` lúc xử lý | Có thể nhận giá trị mới nếu nguồn trong Environment thực sự được cập nhật |
-| JavaBean `@ConfigurationProperties` có setter | Có cơ chế rebind; cần xét validation và đọc đồng thời |
-| Bean thuộc `@RefreshScope` | Target được vô hiệu hóa và tạo lại theo vòng đời scope khi được sử dụng |
-| `@Value` trong singleton thông thường | Không mặc định được inject lại chỉ vì nguồn thay đổi |
-| Giá trị được sao chép vào biến `static` hoặc field khác | Bản sao không tự đồng bộ |
-| HTTP client, executor, connection pool | Chỉ đổi khi tài nguyên đó có cơ chế cấu hình lại hoặc tái tạo phù hợp |
+| Reading directly from `Environment` at handling time | Can receive new values if the source in `Environment` genuinely updated |
+| `@ConfigurationProperties` JavaBean with setters | Supports rebinding; consider validation and concurrent reads |
+| Bean in `@RefreshScope` | Target is invalidated and recreated per scope lifecycle when accessed |
+| `@Value` in an ordinary singleton | Not re-injected by default just because a source changed |
+| Value copied into a `static` variable or other field | The copy does not synchronize automatically |
+| HTTP client, executor, connection pool | Changes only if that resource has an appropriate reconfiguration or recreation mechanism |
 
-Spring Cloud Context mô tả refresh scope như proxy với target được tạo khi dùng và có cache. Làm mới scope vô hiệu hóa target cũ để lần sử dụng tiếp theo tạo target mới; nó không phải phép sửa mọi object trong heap. Tài liệu cũng lưu ý đặt `@RefreshScope` trên lớp `@Configuration` không tự đưa tất cả bean của lớp đó vào scope này. [Refresh Scope trong Spring Cloud Commons 4.3](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html#refresh-scope)
+Spring Cloud Context describes refresh scope as a proxy with a lazily created and cached target. Refreshing the scope invalidates the old target so the next access creates a new target; it is not a patch across every object on the heap. The docs also note that placing `@RefreshScope` on a `@Configuration` class does not automatically put all beans from that class into this scope. [Refresh Scope in Spring Cloud Commons 4.3](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html#refresh-scope)
 
-Một lỗi thường gặp:
+A common mistake:
 
 ```java
 public final class PartnerCaller {
@@ -181,27 +181,27 @@ public final class PartnerCaller {
 }
 ```
 
-Dù `PartnerProperties` được cập nhật, `client` trong ví dụ vẫn là đối tượng đã tạo với timeout cũ, trừ khi thư viện client hoặc code chủ động thay đổi nó. Tên lớp `PartnerClient` ở đây chỉ minh họa một consumer đã chụp giá trị cấu hình.
+Even if `PartnerProperties` updates, `client` in the example remains the object created with the old timeout unless the client library or code actively replaces it. The `PartnerClient` class name here simply illustrates a consumer that captured a configuration value.
 
-Với kết nối hoặc tác vụ đang chạy, còn cần quyết định khi nào đóng tài nguyên cũ, có cho phép hoàn tất tác vụ hiện tại không và làm sao ngăn consumer giữ tham chiếu cũ quá lâu.
+For active connections or running tasks, you must also decide when to close old resources, whether in-flight tasks may finish, and how to prevent consumers from holding stale references too long.
 
-### Giới hạn cần kiểm tra theo Spring Cloud Context
+### Limitations to verify in Spring Cloud Context
 
-Tài liệu Commons 4.3 nêu các giới hạn đáng chú ý: record dùng `@ConfigurationProperties` không thể được refresh theo cơ chế được mô tả; `HikariDataSource` thuộc nhóm không refresh; context refresh không được hỗ trợ cho AOT/native image. [Các giới hạn refresh trong Commons 4.3](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html)
+Commons 4.3 documentation lists notable limitations: records using `@ConfigurationProperties` cannot be refreshed via the described mechanism; `HikariDataSource` belongs to the non-refreshable group; context refresh is unsupported for AOT/native images. [Refresh limitations in Commons 4.3](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html)
 
-Không biến các nhận định này thành quy tắc “mọi record của Java đều không thể thay thế”. Chúng nói về cơ chế refresh của framework đang xét. Code tự quản lý snapshot có thể có cách thay thế riêng, nhưng đó là thiết kế khác và cần tự chịu trách nhiệm về vòng đời, validation và đồng bộ.
+Do not turn these statements into a rule that “no Java record can ever be replaced.” They describe the framework's refresh mechanism under discussion. Code that manages snapshots itself can replace records in its own way, though that is a different design responsible for its own lifecycle, validation, and synchronization.
 
-Khi một giá trị chỉ có ý nghĩa lúc khởi tạo tài nguyên, lựa chọn rollout Pod có thể dễ kiểm soát hơn xây thêm logic tái cấu hình trong tiến trình.
+When a value is meaningful only at resource initialization, choosing a Pod rollout may be easier to control than building extra in-process reconfiguration logic.
 
-## 6. Thực hành nhận diện cơ chế legacy trên nhánh 3.3
+## 6. Hands-on identification of the legacy mechanism on branch 3.3
 
-Mục tiêu của ví dụ là nhìn thấy một bean được cập nhật trong tiến trình mà Pod không bị thay thế. Đây là **thí nghiệm cho cơ chế đã deprecated**, không phải cấu hình mặc định được đề xuất cho ứng dụng mới.
+The goal of this example is to observe a bean updating in-process without replacing the Pod. This is an **experiment for a deprecated mechanism**, not a recommended default configuration for new applications.
 
-Ví dụ giới hạn ở JVM thông thường, Java 17 trở lên, Fabric8 và bộ dependency tương thích đã khóa với Spring Cloud Kubernetes `3.3.3`. Không dùng nguyên bộ phụ thuộc này để suy ra cấu hình dành cho `5.0.5`; hai nhánh phải được ghép với hệ Spring Boot và Spring Cloud phù hợp.
+The example is scoped to a standard JVM, Java 17+, Fabric8, and a compatible dependency set pinned to Spring Cloud Kubernetes `3.3.3`. Do not reuse this exact dependency set to infer configuration for `5.0.5`; each branch must pair with its compatible Spring Boot and Spring Cloud versions.
 
-### 6.1. Các dependency cần cho thí nghiệm
+### 6.1. Dependencies required for the experiment
 
-Trong một dự án đã quản lý phiên bản bằng BOM tương thích, các dependency minh họa là:
+In a project whose versions are managed by a compatible BOM, illustrative dependencies are:
 
 ```xml
 <dependencies>
@@ -224,11 +224,11 @@ Trong một dự án đã quản lý phiên bản bằng BOM tương thích, cá
 </dependencies>
 ```
 
-Đây là đoạn dependency, không phải một POM hoàn chỉnh. Cần xác nhận phiên bản artifact thực tế do BOM chọn; không ép riêng một artifact lên `3.3.3` trong khi các artifact liên quan thuộc nhánh khác.
+This is a dependency snippet, not a complete POM. Confirm the actual artifact versions selected by the BOM; do not force a single artifact to `3.3.3` while related artifacts belong to another branch.
 
-Thí nghiệm chọn **bootstrap**, vì vậy không khai báo thêm `spring.config.import: "kubernetes:"`.
+The experiment selects **bootstrap**, so do not also declare `spring.config.import: "kubernetes:"`.
 
-### 6.2. Cấu hình bootstrap nằm trong ứng dụng
+### 6.2. Bootstrap configuration inside the application
 
 ```yaml
 spring:
@@ -258,15 +258,15 @@ management:
         include: health,info
 ```
 
-Đặt các công tắc điều khiển detector ở cấu hình triển khai ổn định. Không thay đổi cơ chế tự theo dõi của ứng dụng thông qua chính ConfigMap đang được reload trong thí nghiệm.
+Place detector control switches in stable deployment configuration. Do not alter the application's self-watching mechanism through the very ConfigMap being reloaded in the experiment.
 
-Ứng dụng chạy trong Pod để đáp ứng điều kiện nền tảng Kubernetes. Chạy cùng cấu hình trên máy cá nhân còn cần kết nối API, namespace, danh tính và các điều kiện auto-configuration tương ứng; không thể chỉ sửa `enabled` rồi giả định môi trường đã giống cluster.
+The application runs in a Pod to satisfy Kubernetes platform conditions. Running the same configuration on a personal machine also requires API connectivity, namespace, identity, and matching auto-configuration conditions; you cannot merely flip `enabled` and assume the environment behaves like a cluster.
 
-Ở mẫu này, refresh được kích hoạt bằng detector trong ứng dụng nên không cần mở HTTP endpoint `/actuator/refresh` để detector tự gọi vào chính nó. Actuator vẫn có vai trò cung cấp các thành phần cần trên classpath. Việc dùng controller bên ngoài gọi HTTP là một kiến trúc khác.
+In this sample, refresh is triggered by the in-app detector, so there is no need to expose the HTTP `/actuator/refresh` endpoint for the detector to call itself. Actuator still serves to provide required components on the classpath. Using an external controller calling HTTP is a different architecture.
 
-### 6.3. ConfigMap chỉ chứa dữ liệu thí nghiệm
+### 6.3. ConfigMap containing only experiment data
 
-Namespace `learning` được giả định đã tồn tại.
+Namespace `learning` is assumed to exist already.
 
 ```yaml
 apiVersion: v1
@@ -278,14 +278,14 @@ data:
   application.yaml: |
     demo:
       revision: r1
-      message: Cau hinh ban dau
+      message: Initial configuration
 ```
 
-Thí nghiệm không bật lọc reload theo label và không triển khai Configuration Watcher. Không cần gắn label dành riêng cho Watcher bên ngoài chỉ để thử detector nội bộ.
+The experiment does not enable label-based reload filtering and does not deploy Configuration Watcher. Do not attach labels meant for an external Watcher just to test the internal detector.
 
-Giữ revision trong cùng nội dung cấu hình với thông điệp giúp quan sát ứng dụng đã nạp bộ giá trị nào. Đây là revision do ứng dụng định nghĩa, không phải Kubernetes `resourceVersion` và không phải token dùng để điều khiển watch.
+Keeping `revision` alongside `message` in the same configuration payload helps observe which value set the application loaded. This is an application-defined revision, not Kubernetes' `resourceVersion` and not a token controlling watch behavior.
 
-### 6.4. Bean có refresh scope và consumer đọc qua proxy
+### 6.4. Refresh-scope bean and consumer reading through proxy
 
 ```java
 package com.example.reload;
@@ -299,7 +299,7 @@ import org.springframework.stereotype.Component;
 @ConfigurationProperties(prefix = "demo")
 public class DemoSettings {
     private String revision = "unconfigured";
-    private String message = "Chua doc duoc nguon cau hinh";
+    private String message = "Configuration source not yet read";
 
     public String getRevision() {
         return revision;
@@ -326,9 +326,9 @@ public class DemoSettings {
 }
 ```
 
-Lớp bean không khai báo `final` để phù hợp với proxy của scope. Record `Snapshot` chỉ là kết quả đọc, không phải record `@ConfigurationProperties` cần rebind.
+The bean class is not declared `final` to remain compatible with scope proxying. The `Snapshot` record is only a return value, not a `@ConfigurationProperties` record requiring rebinding.
 
-Consumer gọi một phương thức lấy cặp giá trị:
+The consumer calls one method to retrieve the pair of values:
 
 ```java
 package com.example.reload;
@@ -359,7 +359,7 @@ public class DemoController {
 }
 ```
 
-Điểm vào ứng dụng:
+Application entry point:
 
 ```java
 package com.example.reload;
@@ -375,11 +375,11 @@ public class ReloadDemoApplication {
 }
 ```
 
-Controller giữ proxy của `DemoSettings` và lấy snapshot lúc xử lý yêu cầu. Nó không sao chép thông điệp vào field riêng trong constructor. Phương thức `snapshot()` gom cặp giá trị vào một lần gọi target; đây không phải giao dịch cập nhật xuyên nhiều bean hay nhiều Pod.
+The controller holds the `DemoSettings` proxy and fetches a snapshot when handling requests. It does not copy the message into its own field in the constructor. The `snapshot()` method bundles the pair into a single call to the target; this is not a cross-bean or cross-Pod update transaction.
 
-### 6.5. Danh tính và quyền đọc ConfigMap
+### 6.5. Identity and permission to read ConfigMaps
 
-Role bên dưới chỉ phục vụ ConfigMap trong namespace thí nghiệm. Nó không cấp quyền đọc Secret, không cấp quyền ghi và không dùng `cluster-admin`.
+The Role below covers only ConfigMaps in the lab namespace. It grants no Secret read permissions, no write permissions, and does not use `cluster-admin`.
 
 ```yaml
 apiVersion: v1
@@ -413,9 +413,9 @@ roleRef:
   name: reload-demo-config-reader
 ```
 
-Role này có thể đọc ConfigMap trong namespace `learning`, không chỉ một tên duy nhất. Namespace thí nghiệm cần được chọn với phạm vi đó trong đầu. Nếu client hoặc detector thực hiện list/watch theo namespace, không thêm `resourceNames` rồi mặc định rằng mọi lệnh list/watch sẽ tự tương thích; cần kiểm tra cách request được xây dựng.
+This Role can read ConfigMaps in the `learning` namespace, not just a single name. Choose the lab namespace with that scope in mind. If the client or detector performs namespace-wide list/watch calls, do not add `resourceNames` and assume every list/watch call will automatically be compatible; verify how requests are constructed.
 
-Một Deployment tối giản để nhìn thấy nhiều instance:
+A minimal Deployment to observe multiple instances:
 
 ```yaml
 apiVersion: apps/v1
@@ -447,56 +447,56 @@ spec:
                   fieldPath: metadata.name
 ```
 
-Image là tên minh họa cần thay bằng image chứa ứng dụng và bootstrap ở trên. Mẫu chưa cấu hình đầy đủ probe, giới hạn tài nguyên hay bảo vệ endpoint cho môi trường vận hành. Nội dung thông điệp ở đây không nhạy cảm; không tạo endpoint tương tự để trả về toàn bộ Secret hoặc Environment thật.
+The image is an illustrative placeholder to replace with the image containing the application and bootstrap config above. The sample does not configure complete probes, resource limits, or endpoint protection for a production environment. The message content here is non-sensitive; do not create similar endpoints returning real Secrets or the entire `Environment`.
 
-### 6.6. Quan sát cập nhật trên từng Pod
+### 6.6. Observing updates on each Pod
 
-Các lệnh dưới đây dành cho môi trường thực hành, không phải kết quả đã chạy sẵn:
+The commands below are for the lab environment, not pre-executed results:
 
 ```shell
 kubectl -n learning get pods -l app.kubernetes.io/name=reload-demo
 kubectl -n learning get configmap reload-demo
 ```
 
-Đầu tiên gọi `/demo/config` trên từng Pod và ghi nhận revision `r1`, Pod UID cùng restart count. Có thể dùng port-forward tới từng Pod để tránh Service hoặc LoadBalancer che khuất instance đang được quan sát:
+First call `/demo/config` on each Pod and record revision `r1`, Pod UID, and restart count. You can port-forward to each Pod individually to avoid a Service or LoadBalancer hiding which instance is being observed:
 
 ```shell
-kubectl -n learning port-forward pod/<ten-pod-a> 18081:8080
+kubectl -n learning port-forward pod/<pod-a-name> 18081:8080
 ```
 
-Từ terminal khác:
+From another terminal:
 
 ```shell
 curl http://localhost:18081/demo/config
 ```
 
-Sau đó sửa manifest ConfigMap để giữ đầy đủ các khóa nhưng đổi nội dung thành:
+Then edit the ConfigMap manifest to keep all keys intact while changing the contents to:
 
 ```yaml
 data:
   application.yaml: |
     demo:
       revision: r2
-      message: Da cap nhat trong tien trinh
+      message: Updated in process
 ```
 
-Áp dụng manifest đã sửa bằng quy trình thực hành, chờ detector xử lý và gọi lại từng Pod. Kết quả mong đợi của chiến lược `refresh` là:
+Apply the edited manifest using your lab workflow, wait for the detector to process it, and call each Pod again. Expected results for the `refresh` strategy are:
 
-| Quan sát | Kỳ vọng |
+| Observation | Expectation |
 | --- | --- |
-| ConfigMap | Chứa `r2` và thông điệp mới |
-| Endpoint của Pod A | Trả revision `r2` |
-| Endpoint của Pod B | Trả revision `r2` sau khi instance đó cập nhật |
-| Pod UID | Không đổi do riêng lần refresh này |
-| Container restart count | Không tăng do riêng lần refresh này |
+| ConfigMap | Contains `r2` and the new message |
+| Pod A endpoint | Returns revision `r2` |
+| Pod B endpoint | Returns revision `r2` after that instance updates |
+| Pod UID | Unchanged by this refresh |
+| Container restart count | Did not increase due to this refresh |
 
-Không chỉ gọi qua một Service vài lần rồi kết luận mọi Pod đã cập nhật. Cơ chế chọn instance có thể khiến nhiều request liên tiếp vào cùng Pod.
+Do not call through a Service a few times and conclude every Pod has updated. Instance selection can route consecutive requests to the same Pod.
 
-Nếu endpoint vẫn trả `unconfigured`, ưu tiên kiểm tra đường nạp nguồn lúc startup. Đừng tiếp tục chỉnh detector khi ứng dụng chưa đọc được ConfigMap ban đầu.
+If the endpoint still returns `unconfigured`, check the startup source-loading path first. Do not keep tweaking the detector while the application cannot yet read the initial ConfigMap.
 
-## 7. Refresh không phải giao dịch cấu hình của cả hệ thống
+## 7. Refresh is not a system-wide configuration transaction
 
-Giả sử có hai thuộc tính liên quan:
+Suppose there are two related properties:
 
 ```yaml
 payment:
@@ -504,119 +504,119 @@ payment:
   api-version: v2
 ```
 
-Nếu consumer đọc từng giá trị ở thời điểm khác nhau trong khi refresh diễn ra, hoặc các giá trị được giữ trong hai bean có vòng đời khác nhau, có thể xuất hiện một tổ hợp không mong muốn. Một số cách rebind còn cập nhật đối tượng đang tồn tại theo từng bước.
+If a consumer reads individual values at different moments while a refresh is occurring, or values live in two beans with different lifecycles, an unwanted combination can arise. Some rebind paths also update existing objects incrementally.
 
-`ConfigurationPropertiesRebinder` là thành phần có trách nhiệm xử lý rebind cho các bean cấu hình liên quan khi nhận thay đổi môi trường; không nên suy từ chữ “rebind” ra tính nguyên tử trên mọi consumer. [Mã nguồn ConfigurationPropertiesRebinder v4.3.3](https://github.com/spring-cloud/spring-cloud-commons/blob/v4.3.3/spring-cloud-context/src/main/java/org/springframework/cloud/context/properties/ConfigurationPropertiesRebinder.java)
+`ConfigurationPropertiesRebinder` is responsible for rebinding relevant configuration beans upon receiving environment changes; do not infer atomicity across all consumers from the word “rebind.” [ConfigurationPropertiesRebinder v4.3.3 source](https://github.com/spring-cloud/spring-cloud-commons/blob/v4.3.3/spring-cloud-context/src/main/java/org/springframework/cloud/context/properties/ConfigurationPropertiesRebinder.java)
 
-Với nhóm thuộc tính cần đi cùng nhau, cân nhắc:
+For property groups that belong together, consider:
 
-- Giữ nhóm thuộc tính thành một hợp đồng có revision rõ ràng.
-- Kiểm tra đầy đủ tính tương thích của bộ giá trị trước khi sử dụng.
-- Đọc một snapshot cho toàn bộ thao tác cần nhất quán.
-- Chuyển tài nguyên theo vòng đời được quản lý, không đóng client cũ khi request còn dùng.
-- Chấp nhận và thiết kế rõ giai đoạn các Pod chạy revision khác nhau, hoặc dùng chiến lược phát hành khác.
+- Keeping the property group as a contract with an explicit revision.
+- Validating full compatibility of the value set before use.
+- Reading a single snapshot for the entire operation requiring consistency.
+- Transitioning resources under a managed lifecycle rather than closing old clients while requests still use them.
+- Accepting and explicitly designing for windows where Pods run different revisions, or choosing a different release strategy.
 
-Refresh scope quản lý việc hủy target và khởi tạo lại theo định nghĩa bean; các callback vòng đời vẫn có ý nghĩa. Điều đó giúp tổ chức một số thay đổi trong tiến trình, nhưng không tạo giao dịch với dịch vụ đối tác hoặc cơ sở dữ liệu. [Vòng đời target trong RefreshScope v4.3.3](https://github.com/spring-cloud/spring-cloud-commons/blob/v4.3.3/spring-cloud-context/src/main/java/org/springframework/cloud/context/scope/refresh/RefreshScope.java)
+Refresh scope manages target destruction and re-initialization according to bean definitions; lifecycle callbacks remain meaningful. That helps organize certain in-process changes, but it does not create a transaction with partner services or databases. [Target lifecycle in RefreshScope v4.3.3](https://github.com/spring-cloud/spring-cloud-commons/blob/v4.3.3/spring-cloud-context/src/main/java/org/springframework/cloud/context/scope/refresh/RefreshScope.java)
 
-Không mặc định rằng validation thất bại sẽ giữ nguyên toàn bộ trạng thái cũ. Tùy đường rebind hoặc tái tạo, lỗi có thể xuất hiện khi xử lý sự kiện hoặc ở lần gọi bean tiếp theo. Nếu cần bảo đảm giữ bản hợp lệ gần nhất, phải có thiết kế kiểm tra, công bố snapshot và phục hồi tương ứng.
+Do not assume failed validation leaves all old state intact. Depending on the rebind or recreation path, errors may appear when handling the event or on the next bean invocation. If retaining the last valid version is required, build corresponding validation, snapshot publication, and recovery logic.
 
-Việc xóa khóa cũng phải được thử riêng. Đừng dùng “xóa khóa rồi refresh” như cách reset chắc chắn về giá trị mặc định; tài liệu Spring Cloud Context có lưu ý về giới hạn của thay đổi bằng cách loại bỏ thuộc tính. [Lưu ý về xóa cấu hình khi refresh](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope)
+Key deletion must also be tested separately. Never use “delete key and refresh” as a guaranteed reset to defaults; Spring Cloud Context docs note limitations around removing properties during refresh. [Notes on removing config on refresh](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope)
 
-## 8. Chuyển sang Configuration Watcher hoặc rollout
+## 8. Migrating to Configuration Watcher or rollout
 
-Deprecated là lý do để đánh giá phương án thay thế có kế hoạch. Nó không yêu cầu xóa gấp cơ chế đang chạy mà chưa xác nhận đường cập nhật mới.
+Deprecation is a reason to plan an evaluation of alternatives. It does not require ripping out a working mechanism hastily before verifying the new update path.
 
-### Configuration Watcher thay đổi nơi phát hiện, không xóa giới hạn của bean
+### Configuration Watcher moves detection, not bean limitations
 
-Luồng tham khảo:
+Reference flow:
 
 ```mermaid
 flowchart LR
-    K["Nguồn cấu hình Kubernetes"] --> W["Configuration Watcher"]
-    W --> S["HTTP refresh hoặc tín hiệu qua Bus"]
-    S --> P1["Ứng dụng A: đọc lại và refresh"]
-    S --> P2["Ứng dụng B: đọc lại và refresh"]
+    K["Kubernetes configuration source"] --> W["Configuration Watcher"]
+    W --> S["HTTP refresh or signal via Bus"]
+    S --> P1["App A: re-read and refresh"]
+    S --> P2["App B: re-read and refresh"]
 ```
 
-Tài liệu Watcher nhánh 3.3 mô tả controller kích hoạt refresh qua HTTP hoặc Spring Cloud Bus. Với nguồn mount thành file, tài liệu còn mô tả độ trễ refresh để tính tới thời gian volume cập nhật. [Configuration Watcher nhánh 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html)
+Branch 3.3 Watcher docs describe the controller triggering refresh via HTTP or Spring Cloud Bus. For file-mounted sources, the docs also describe a refresh delay to account for volume update latency. [Configuration Watcher branch 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html)
 
-Việc chuyển phát hiện ra ngoài không làm cho `@Value` trong mọi singleton, connection pool hoặc record cấu hình tự nhiên trở nên refresh được. Phần đánh giá consumer vẫn giữ nguyên.
+Moving detection outside does not magically make `@Value` in arbitrary singletons, connection pools, or configuration records refreshable. Consumer evaluation stays the same.
 
-Không sao chép nguyên cấu hình `spring.cloud.kubernetes.reload.enabled` của ứng dụng cũ sang controller rồi cho rằng đã di chuyển xong. Phải đối chiếu cấu hình, label chọn nguồn, cách xác định ứng dụng đích và giao thức thông báo của đúng phiên bản Watcher.
+Do not copy the legacy app's `spring.cloud.kubernetes.reload.enabled` configuration verbatim onto the controller and assume migration is done. You must match the configuration, source-selection labels, target-app resolution, and notification protocol of your exact Watcher version.
 
-Trong một kế hoạch chuyển đổi:
+In a migration plan:
 
-1. Xác nhận nguồn cấu hình và revision mà từng instance đang dùng.
-2. Chọn HTTP hoặc messaging và thiết kế danh tính, quyền truy cập tương ứng.
-3. Chuẩn bị controller, phạm vi quan sát và tuyến thông báo tới ứng dụng.
-4. Thử trên một phạm vi nhỏ với giá trị không nhạy cảm.
-5. Tắt detector nội bộ khi chuyển quyền phát hiện sang cơ chế mới.
-6. Theo dõi việc áp dụng thực tế trên từng instance và giữ phương án phục hồi.
+1. Confirm the configuration sources and revisions each instance currently uses.
+2. Choose HTTP or messaging and design corresponding identities and access controls.
+3. Set up the controller, watch scope, and notification route to the application.
+4. Test in a small scope with non-sensitive values.
+5. Disable the internal detector once detection ownership moves to the new mechanism.
+6. Monitor actual adoption per instance and retain a recovery plan.
 
-Tránh để detector cũ và Watcher cùng gây refresh mà không có chủ đích. Hai luồng có thể tạo thông báo lặp, gây khó chẩn đoán hoặc tái tạo tài nguyên nhiều lần.
+Avoid letting both the old detector and the Watcher trigger refreshes unintentionally. Two streams can generate duplicate notifications, obscure diagnostics, or recreate resources multiple times.
 
-### Rollout phù hợp với cấu hình được đọc khi khởi động
+### Rollout fits startup-read configuration
 
-Khi cần thay biến môi trường, đổi tài nguyên khó refresh, chạy native image hoặc cần một vòng khởi tạo mới rõ ràng, có thể chọn cấu hình theo phiên bản và rollout.
+When you need to change environment variables, swap hard-to-refresh resources, run native images, or obtain a clean initialization cycle, choose versioned configuration and rollout.
 
-Một mẫu triển khai thường dùng là tạo ConfigMap mới, đổi tham chiếu trong Pod template, rồi theo dõi các Pod mới vượt qua readiness. Sửa ConfigMap có tên giữ nguyên không tự làm Deployment tạo một rollout.
+A common deployment pattern is creating a new ConfigMap, updating the reference in the Pod template, and watching new Pods pass readiness. Editing a ConfigMap with an unchanged name does not make a Deployment create a rollout.
 
-Rollout cần tính tới startup, thời gian làm ấm cache, readiness và giai đoạn Pod cũ/mới cùng tồn tại. Cách này cũng không tự bảo đảm toàn cluster đổi revision tại cùng một thời điểm, nhưng gắn rõ bộ cấu hình với vòng đời Pod mới.
+Rollouts must account for startup, cache warm-up, readiness, and the window where old and new Pods coexist. Nor does this guarantee cluster-wide simultaneous revision switching, though it cleanly ties a configuration set to new Pod lifecycles.
 
-DiscoveryClient và Spring Cloud LoadBalancer có thể ảnh hưởng cách tìm hoặc chọn instance khi gọi dịch vụ; chúng không thay thế cơ chế cập nhật cấu hình. Khi chẩn đoán, nên kiểm tra từng Pod trực tiếp trước khi kết luận từ hành vi qua discovery hoặc cân bằng tải.
+`DiscoveryClient` and Spring Cloud LoadBalancer can affect how instances are discovered or selected when calling services; they do not replace configuration update mechanisms. When diagnosing, inspect individual Pods directly before drawing conclusions from behavior observed through discovery or load balancing.
 
-## 9. RBAC, endpoint và trạng thái sức khỏe theo đúng kiến trúc
+## 9. RBAC, endpoints, and health status matching the architecture
 
-| Phương án | Chủ thể cần quyền quan sát nguồn Kubernetes | Điểm phải bảo vệ hoặc theo dõi |
+| Approach | Principal needing permission to observe Kubernetes sources | Points to protect or monitor |
 | --- | --- | --- |
-| Detector nội bộ qua API | Từng ứng dụng có detector | Phạm vi đọc/list/watch, xử lý lỗi detector và kết nối API |
-| Watcher + ứng dụng đọc cấu hình qua API | Controller và ứng dụng, theo trách nhiệm riêng | Quyền của controller, quyền loader, danh tính gọi refresh |
-| Watcher + ứng dụng đọc file mount | Controller; ứng dụng có thể không cần quyền API chỉ để đọc file | Thời điểm file cập nhật và tuyến refresh |
-| Rollout với file mount hoặc biến môi trường | Quyền triển khai thuộc chủ thể quản lý workload | Pod mới có đúng nguồn, readiness và tiến trình rollout |
+| Internal detector via API | Each application running a detector | Read/list/watch scope, detector error handling, and API connectivity |
+| Watcher + app reading config via API | Controller and application, per their separate roles | Controller permissions, loader permissions, refresh caller identity |
+| Watcher + app reading mounted files | Controller; app may need no API permissions just to read files | File update timing and refresh route |
+| Rollout with file mounts or env vars | Deployment permissions belong to the workload manager | New Pods receive right source, readiness, and rollout progress |
 
-Không cấp quyền ghi hoặc xóa Secret chỉ vì ứng dụng cần phát hiện thay đổi. Không dùng tên role tích hợp sẵn như một bảo đảm về quyền tối thiểu; quyền cần thiết phụ thuộc loại tài nguyên và request thực tế của client.
+Never grant write or delete permissions on Secrets merely because an application needs to detect changes. Do not treat built-in role names as a guarantee of least privilege; required permissions depend on resource types and actual client requests.
 
-Nếu dùng HTTP refresh, chỉ expose endpoint cần thiết và bảo vệ bằng danh tính cùng chính sách truy cập thích hợp. Mở `/actuator/refresh` ra mạng công khai không phải một yêu cầu của tính năng refresh.
+If using HTTP refresh, expose only the necessary endpoint and protect it with appropriate identity and access policies. Exposing `/actuator/refresh` to public networks is not a requirement of the refresh feature.
 
-Khi một cập nhật lỗi, cần phân biệt:
+When an update fails, distinguish:
 
-- Tiến trình bị treo hoặc không còn hoạt động: xem xét tín hiệu liveness.
-- Tiến trình còn chạy nhưng cấu hình hoặc tài nguyên mới chưa dùng được: xem xét khả năng phục vụ và readiness.
-- Detector mất kết nối nhưng consumer vẫn có bộ cấu hình hợp lệ: theo dõi trạng thái đồng bộ và chính sách độ cũ, không mặc định restart mọi Pod.
+- Process hung or unresponsive: evaluate the liveness signal.
+- Process running yet new config or resources unusable: evaluate serving capability and readiness.
+- Detector lost connectivity while consumers still hold a valid config set: monitor sync status and staleness policy rather than restarting every Pod by default.
 
-Nếu context hoặc container khởi động lại, các tác vụ nền phải đóng đúng vòng đời. Một vòng restart lặp do cấu hình sai có thể làm mất khả năng phục vụ nhanh hơn một lỗi refresh được phát hiện và xử lý có kiểm soát.
+If a context or container restarts, background tasks must shut down cleanly per lifecycle rules. A crash/restart loop caused by bad configuration can take down availability faster than a detected and controlled refresh error.
 
-## 10. Chẩn đoán theo chuỗi, không theo một property duy nhất
+## 10. Diagnosing along the chain, not by a single property
 
-| Hiện tượng | Bước cần xác minh |
+| Symptom | Verification step |
 | --- | --- |
-| ConfigMap đổi nhưng không có log detector | Đúng phiên bản, starter, nền tảng chạy, namespace, điều kiện auto-configuration và RBAC? |
-| Có sự kiện nhưng Environment vẫn cũ | Loader có đọc lại đúng nguồn, có nguồn ưu tiên cao hơn hoặc file chưa cập nhật không? |
-| Environment mới nhưng endpoint vẫn cũ | Bean có refresh được không, consumer có giữ bản sao hoặc client tạo sẵn không? |
-| Chỉ một số Pod đổi | Detector hoặc tuyến thông báo của từng instance, kết nối API và lỗi áp dụng trên Pod đó |
-| Revision mới xuất hiện nhưng request lỗi | Validation, tương thích của nhóm thuộc tính và vòng đời tài nguyên mới |
-| Restart count tăng | Có dùng shutdown, tiến trình crash, lỗi probe hay thay đổi khác đồng thời không? |
-| Nâng cấp xong reload ngừng hoạt động | Dependency thực tế, class điều kiện, đường bootstrap/Config Data và thay đổi của client |
-| Native image không refresh | Đối chiếu giới hạn AOT/native của Spring Cloud Context, chọn cơ chế cập nhật phù hợp |
+| ConfigMap changed, yet no detector logs | Right version, starter, runtime platform, namespace, auto-configuration conditions, and RBAC? |
+| Event fired, yet Environment stays old | Did the loader re-read the right source, is a higher-precedence source overriding, or is the file stale? |
+| Environment is new, yet endpoint stays old | Is the bean refreshable, or does the consumer hold a copy or pre-built client? |
+| Only some Pods changed | Per-instance detector or notification route, API connectivity, and apply errors on that Pod |
+| New revision appears, yet requests fail | Validation, compatibility of the property group, and new resource lifecycle |
+| Restart count increases | Was `shutdown` used, did the process crash, did probes fail, or did another change occur simultaneously? |
+| Reload stops working after upgrade | Actual dependencies, condition classes, bootstrap/Config Data path, and client changes |
+| Native image does not refresh | Check Spring Cloud Context AOT/native limits and pick an appropriate update mechanism |
 
-Một hồ sơ quan sát tối thiểu nên ghi: Pod, thời điểm, revision mong đợi, revision đang dùng, cách phát hiện, kết quả áp dụng và nguyên nhân lỗi nếu có. Không dùng log toàn bộ Secret hoặc dump toàn bộ Environment làm cách xác nhận cập nhật.
+A minimal observation record should capture: Pod, timestamp, expected revision, active revision, detection method, apply result, and error cause if any. Never log full Secrets or dump the entire `Environment` as a way to confirm updates.
 
-Nên thử riêng các tình huống: thay giá trị hợp lệ, giá trị sai kiểu, xóa khóa, mất kết nối API, lỗi quyền và một Pod bỏ lỡ lần cập nhật. Đây là những hành vi của cơ chế cập nhật cần hiểu trước khi đưa nó vào quy trình phát hành.
+Test edge cases separately: valid value change, wrong type, deleted key, API disconnect, permission error, and one Pod missing an update. These are behaviors of the update mechanism you need to understand before putting it into a release workflow.
 
-## 11. Ra quyết định cho một hệ thống cụ thể
+## 11. Making decisions for a concrete system
 
-Khi tiếp nhận ứng dụng đang dùng reload nội bộ, hãy lập một bản ghi ngắn gồm:
+When taking over an application that uses internal reload, write down a short summary covering:
 
-| Mục | Nội dung cần chốt |
+| Item | Content to lock down |
 | --- | --- |
-| Bộ phiên bản | Boot, release train, Kubernetes client, Context và artifact reload thực tế |
-| Trạng thái tính năng | Deprecated, còn trong tag nào, điều kiện kích hoạt có đáp ứng không |
-| Nguồn cấu hình | API, file mount hay biến môi trường; bootstrap hay Config Data |
-| Consumer | Bean nào refresh được, tài nguyên nào cần tái tạo hoặc rollout |
-| Phạm vi quyền | Ai đọc ConfigMap/Secret, ai gửi tín hiệu và ai triển khai |
-| Bằng chứng áp dụng | Cách xác định revision thực tế của từng instance |
-| Phục hồi | Làm gì nếu refresh thất bại hoặc chỉ một phần instance cập nhật |
+| Version stack | Boot, release train, Kubernetes client, Context, and actual reload artifact |
+| Feature status | Deprecated, which tag still includes it, whether activation conditions are met |
+| Config source | API, file mount, or env vars; bootstrap or Config Data |
+| Consumers | Which beans are refreshable, which resources need recreation or rollout |
+| Permission scope | Who reads ConfigMaps/Secrets, who sends signals, and who deploys |
+| Adoption evidence | How to verify the active revision of each individual instance |
+| Recovery | What to do if refresh fails or only a subset of instances update |
 
-Có thể tiếp tục duy trì tạm thời cơ chế cũ trong một hệ thống đã được kiểm chứng, đồng thời lên kế hoạch thay thế. Với thiết kế mới, đánh giá Configuration Watcher nếu cần refresh, hoặc rollout nếu việc áp dụng gắn với khởi tạo ứng dụng.
+You can temporarily retain the legacy mechanism in an already-verified system while planning its replacement. For new designs, evaluate Configuration Watcher if refresh is needed, or rollout if applying configuration belongs to application startup.
 
-Quyết định cuối cùng cần dựa trên phiên bản đã khóa và vòng đời của consumer: biết một property vẫn xuất hiện trong tài liệu là chưa đủ; phải chỉ ra đường phát hiện, đọc lại và áp dụng cấu hình thực sự chạy được trong ứng dụng đó.
+Final decisions must rest on pinned versions and consumer lifecycles: knowing a property still appears in documentation is not enough; you must trace the detection, reloading, and application paths that actually execute in that application.

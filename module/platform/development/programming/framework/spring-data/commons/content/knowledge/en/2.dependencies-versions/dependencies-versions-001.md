@@ -1,12 +1,12 @@
-# Artifact spring-data-commons và cách được kéo vào qua starter
+# The spring-data-commons Artifact and How Starters Pull It In
 
-Trong một ứng dụng Spring Boot, bạn có thể sử dụng `CrudRepository`, `Pageable` hoặc `Sort` dù không khai báo trực tiếp dependency có tên `spring-data-commons`. Nguyên nhân thường là một starter truy cập dữ liệu đã đưa module Spring Data tương ứng vào cây phụ thuộc, và module đó phụ thuộc tiếp vào Commons.
+In a Spring Boot application, you can use `CrudRepository`, `Pageable`, or `Sort` even without directly declaring a dependency named `spring-data-commons`. The usual reason is that a data-access starter has brought the corresponding Spring Data module into the dependency tree, and that module in turn depends on Commons.
 
-Bài thuộc chương **Phụ thuộc và phiên bản** của module `SPRING_DATA_COMMONS`. Mục tiêu là nhận diện đúng artifact chứa các abstraction dùng chung, hiểu đường đi của dependency bắc cầu và biết thành phần nào quyết định phiên bản thực tế. Đây là nền tảng để sử dụng repository, derived query, phân trang, projection, Query by Example, metadata và auditing trong đúng ngữ cảnh lưu trữ.
+This lesson belongs to the **Dependencies and Versions** chapter of the `SPRING_DATA_COMMONS` module. The goal is to accurately identify the artifact containing the shared abstractions, understand the path of transitive dependencies, and know which component determines the actual resolved version. This is the foundation for using repositories, derived queries, pagination, projections, Query by Example, metadata, and auditing in the right datastore context.
 
-## 1. Nhận diện đúng artifact
+## 1. Identifying the Artifact Accurately
 
-Tọa độ Maven của Spring Data Commons là:
+The Maven coordinates of Spring Data Commons are:
 
 ```text
 groupId:    org.springframework.data
@@ -14,15 +14,15 @@ artifactId: spring-data-commons
 packaging:  jar
 ```
 
-Khi có thêm phiên bản cụ thể, tọa độ thường được biểu diễn như sau:
+When a specific version is included, the coordinates are usually represented as follows:
 
 ```text
 org.springframework.data:spring-data-commons:COMMONS_VERSION
 ```
 
-`COMMONS_VERSION` ở đây là ký hiệu minh họa, không phải một phiên bản có thể tải về.
+Here, `COMMONS_VERSION` is an illustrative placeholder, not a downloadable version.
 
-Tên artifact dùng để khai báo dependency khác với tên package trong Java. Chẳng hạn:
+The artifact name used to declare a dependency differs from the Java package name. For example:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -31,47 +31,47 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 ```
 
-Không tìm thấy chuỗi `spring-data-commons` trong các câu import không có nghĩa là ứng dụng không dùng artifact này.
+Not finding the string `spring-data-commons` in import statements does not mean the application is not using this artifact.
 
-Một số API tiêu biểu thuộc Commons:
+Some representative APIs belonging to Commons:
 
-| Nhóm abstraction | Ví dụ API | Ý nghĩa khi xét dependency |
+| Abstraction group | Example APIs | Significance when examining dependencies |
 | --- | --- | --- |
-| Repository và CRUD | `Repository`, `CrudRepository` | Hợp đồng dùng chung cho repository |
-| Phân trang, sắp xếp | `Page`, `Slice`, `Pageable`, `PageRequest`, `Sort` | Các kiểu mô tả yêu cầu và kết quả truy vấn |
-| Query by Example | `Example`, `ExampleMatcher`, `QueryByExampleExecutor` | Hợp đồng và mô hình ví dụ để tìm kiếm |
-| Projection | `ProjectionFactory` | Hạ tầng tạo biểu diễn kết quả theo projection |
-| Auditing | `AuditorAware`, `@CreatedDate`, `@LastModifiedDate` | Hợp đồng và annotation liên quan đến thông tin kiểm toán |
-| Metadata repository | `RepositoryMetadata` | Thông tin về hợp đồng repository để hạ tầng xử lý |
+| Repository and CRUD | `Repository`, `CrudRepository` | Shared contract for repositories |
+| Pagination, sorting | `Page`, `Slice`, `Pageable`, `PageRequest`, `Sort` | Types describing query requests and results |
+| Query by Example | `Example`, `ExampleMatcher`, `QueryByExampleExecutor` | Contract and example model for searching |
+| Projection | `ProjectionFactory` | Infrastructure for creating projection-based result representations |
+| Auditing | `AuditorAware`, `@CreatedDate`, `@LastModifiedDate` | Contracts and annotations related to auditing information |
+| Repository metadata | `RepositoryMetadata` | Information about the repository contract for infrastructure processing |
 
-Có API trên classpath chưa bảo đảm mọi kho dữ liệu thực hiện toàn bộ khả năng của API đó. Ví dụ, việc có `ExampleMatcher` chưa chứng minh một module cụ thể hỗ trợ mọi lựa chọn so khớp; có annotation auditing cũng chưa tự kích hoạt auditing.
+Having an API on the classpath does not guarantee that every datastore implements all capabilities of that API. For example, having `ExampleMatcher` does not prove that a specific module supports all matching options; having auditing annotations also does not automatically enable auditing.
 
-Commons cung cấp nền tảng dùng chung. Triển khai truy cập dữ liệu và cách tích hợp các tính năng vẫn gắn với từng module Spring Data.
+Commons provides the shared foundation. Data-access implementations and how features are integrated remain tied to each individual Spring Data module.
 
-## 2. Phân biệt bốn thành phần dễ bị nhầm
+## 2. Distinguishing Four Easily Confused Components
 
-| Thành phần | Ví dụ | Vai trò chính |
+| Component | Example | Primary role |
 | --- | --- | --- |
-| Thư viện dùng chung | `org.springframework.data:spring-data-commons` | Chứa abstraction và hạ tầng chung |
-| Module theo kho dữ liệu | `org.springframework.data:spring-data-jpa` | Cung cấp repository và cơ chế truy vấn theo JPA |
-| Starter của Spring Boot | `org.springframework.boot:spring-boot-starter-data-jpa` | Tập hợp các dependency để bắt đầu với một nhóm tính năng |
-| BOM | `org.springframework.boot:spring-boot-dependencies` | Quản lý một tập phiên bản dependency |
+| Shared library | `org.springframework.data:spring-data-commons` | Contains shared abstractions and infrastructure |
+| Store-specific module | `org.springframework.data:spring-data-jpa` | Provides repositories and query mechanisms for JPA |
+| Spring Boot starter | `org.springframework.boot:spring-boot-starter-data-jpa` | Collection of dependencies to get started with a feature set |
+| BOM | `org.springframework.boot:spring-boot-dependencies` | Manages a set of dependency versions |
 
-Ba khái niệm cần tách riêng:
+Three concepts need to be kept separate:
 
-- **Có mặt trong cây phụ thuộc:** do dependency trực tiếp hoặc bắc cầu đưa artifact vào.
-- **Được chọn phiên bản nào:** do dependency management, constraints và quy tắc resolution quyết định.
-- **Được cấu hình để chạy:** do cấu hình ứng dụng, auto-configuration và tài nguyên hạ tầng đáp ứng điều kiện.
+- **Present in the dependency tree:** introduced into the graph by direct or transitive dependencies.
+- **Which version is selected:** determined by dependency management, constraints, and resolution rules.
+- **Configured to run:** enabled when application configuration, auto-configuration, and infrastructure resources satisfy the conditions.
 
-Ví dụ, import một BOM chưa làm cho `CrudRepository` xuất hiện trên compile classpath. Ngược lại, có JAR chứa `CrudRepository` chưa tạo ra datasource, kết nối MongoDB hay repository bean hoạt động.
+For instance, importing a BOM does not make `CrudRepository` appear on the compile classpath. Conversely, having the JAR containing `CrudRepository` does not create a datasource, a MongoDB connection, or a working repository bean.
 
-Spring Boot cung cấp danh mục phiên bản được quản lý qua `spring-boot-dependencies`. Khi dự án sử dụng cơ chế quản lý này, các dependency nằm trong danh mục thường có thể bỏ phiên bản riêng trong phần khai báo. [Spring Boot — Build Systems](https://docs.spring.io/spring-boot/reference/using/build-systems.html)
+Spring Boot provides a curated catalog of managed versions via `spring-boot-dependencies`. When a project uses this management mechanism, dependencies included in the catalog can usually omit an explicit version in their declaration. [Spring Boot — Build Systems](https://docs.spring.io/spring-boot/reference/using/build-systems.html)
 
-## 3. Commons được kéo vào qua starter như thế nào?
+## 3. How Commons Is Pulled In Through a Starter
 
-### 3.1. Dependency trực tiếp và dependency bắc cầu
+### 3.1. Direct and Transitive Dependencies
 
-Giả sử ứng dụng khai báo:
+Suppose an application declares:
 
 ```xml
 <dependency>
@@ -80,48 +80,48 @@ Giả sử ứng dụng khai báo:
 </dependency>
 ```
 
-Đối với ứng dụng, starter này là dependency trực tiếp. Nếu starter phụ thuộc vào một module khác, module đó có thể trở thành dependency bắc cầu của ứng dụng. Chuỗi tiếp tục cho đến các thư viện mà những module này cần dùng, trong giới hạn scope, exclusion và metadata công bố.
+For the application, this starter is a direct dependency. If the starter depends on another module, that module can become a transitive dependency of the application. The chain continues to the libraries those modules need, within the limits of scopes, exclusions, and published metadata.
 
-Để nhìn rõ các cạnh phụ thuộc, có thể dùng cấu trúc đã công bố tại mốc Spring Boot 3.5.0 và Spring Data JPA 3.5.0:
+To see the dependency edges clearly, we can use the published structure at the Spring Boot 3.5.0 and Spring Data JPA 3.5.0 milestone:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng"] --> B["spring-boot-starter-data-jpa"]
+    A["Application"] --> B["spring-boot-starter-data-jpa"]
     B --> C["spring-data-jpa"]
     C --> D["spring-data-commons"]
     B --> E["spring-boot-starter-jdbc"]
     B --> F["hibernate-core"]
-    B --> G["Các dependency khác của starter"]
+    B --> G["Other starter dependencies"]
 ```
 
-Tại mốc này, mã nguồn starter khai báo Spring Data JPA; POM của Spring Data JPA khai báo Commons. Đây là ví dụ cụ thể cho cơ chế bắc cầu, không phải yêu cầu mọi dòng Spring Boot giữ nguyên toàn bộ cấu trúc đồ thị. Các dòng khác có thể bổ sung module trung gian. [Starter JPA của Spring Boot 3.5.0](https://github.com/spring-projects/spring-boot/blob/v3.5.0/spring-boot-project/spring-boot-starters/spring-boot-starter-data-jpa/build.gradle), [POM Spring Data JPA 3.5.0](https://github.com/spring-projects/spring-data-jpa/blob/3.5.0/spring-data-jpa/pom.xml)
+At this milestone, the starter source declares Spring Data JPA; the Spring Data JPA POM declares Commons. This is a concrete example of the transitive mechanism, not a requirement that every Spring Boot release line keeps the exact same graph structure. Other release lines may introduce intermediate modules. [Spring Boot 3.5.0 JPA Starter](https://github.com/spring-projects/spring-boot/blob/v3.5.0/spring-boot-project/spring-boot-starters/spring-boot-starter-data-jpa/build.gradle), [Spring Data JPA 3.5.0 POM](https://github.com/spring-projects/spring-data-jpa/blob/3.5.0/spring-data-jpa/pom.xml)
 
-Vì vậy, khi biên dịch một ứng dụng đã có starter JPA phù hợp, các import từ Commons có thể hoạt động mà không cần thêm một khai báo Commons riêng.
+Therefore, when compiling an application that already has an appropriate JPA starter, imports from Commons can work without adding a separate Commons declaration.
 
-### 3.2. Không chỉ có đường đi qua JPA
+### 3.2. JPA Is Not the Only Path
 
-Các module Spring Data khác cũng sử dụng nền tảng chung. Ví dụ, POM của Spring Data MongoDB khai báo dependency đến Commons. Một starter MongoDB phù hợp có thể đưa module này và Commons vào cây dependency của ứng dụng. [POM Spring Data MongoDB 4.5.0](https://github.com/spring-projects/spring-data-mongodb/blob/4.5.0/spring-data-mongodb/pom.xml)
+Other Spring Data modules also use the shared foundation. For example, the Spring Data MongoDB POM declares a dependency on Commons. An appropriate MongoDB starter can bring that module and Commons into the application's dependency tree. [Spring Data MongoDB 4.5.0 POM](https://github.com/spring-projects/spring-data-mongodb/blob/4.5.0/spring-data-mongodb/pom.xml)
 
-Đường đi khái quát là:
+The generalized path is:
 
 ```text
-Ứng dụng
-  -> starter phù hợp với công nghệ
-     -> module Spring Data tương ứng
+Application
+  -> technology-appropriate starter
+     -> corresponding Spring Data module
         -> spring-data-commons
 ```
 
-Đây là sơ đồ rút gọn theo trách nhiệm. Cây dependency đã resolve của dự án mới là bằng chứng chính xác cho đường đi, scope và phiên bản đang được dùng.
+This is a simplified diagram by responsibility. The project's resolved dependency tree is the accurate evidence of the actual path, scope, and version in use.
 
-Không phải starter nào cũng kéo Commons vào. `spring-boot-starter` hoặc một starter web không tự đồng nghĩa với có repository Spring Data.
+Not every starter pulls in Commons. `spring-boot-starter` or a web starter does not automatically imply the presence of Spring Data repositories.
 
-## 4. Maven: khai báo starter và nhận phiên bản từ Spring Boot
+## 4. Maven: Declaring a Starter and Inheriting Versions from Spring Boot
 
-Các cấu hình dưới đây là những mảnh cấu hình dành cho `pom.xml`. Ký hiệu `BOOT_VERSION` phải được thay bằng phiên bản Spring Boot đã chọn cho dự án. Java và build tool phải phù hợp với dòng Boot đó.
+The configurations below are snippets intended for `pom.xml`. The `BOOT_VERSION` placeholder must be replaced with the Spring Boot version chosen for the project. Java and the build tool must be compatible with that Boot release line.
 
-### 4.1. Dùng Spring Boot starter parent
+### 4.1. Using the Spring Boot Starter Parent
 
-Trong một dự án Maven sử dụng parent của Boot:
+In a Maven project using Boot's parent:
 
 ```xml
 <parent>
@@ -139,20 +139,20 @@ Trong một dự án Maven sử dụng parent của Boot:
 </dependencies>
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-1. Parent cung cấp dependency management của Boot.
-2. Dependency starter đưa nhóm thư viện truy cập JPA vào dự án.
-3. Commons xuất hiện qua đường phụ thuộc của module Spring Data.
-4. Phiên bản cuối cùng được xác định khi Maven xây dựng mô hình và resolve dependency.
+1. The parent provides Boot's dependency management.
+2. The starter dependency brings the JPA data-access library group into the project.
+3. Commons appears via the Spring Data module's dependency path.
+4. The final version is determined when Maven builds the model and resolves dependencies.
 
-Không cần ghi một phiên bản Commons tùy ý chỉ để dùng `Pageable`. Nếu muốn khai báo Commons trực tiếp vì quy ước quản lý dependency, vẫn có thể để phiên bản được quản lý chung.
+There is no need to specify an arbitrary Commons version just to use `Pageable`. If you want to declare Commons directly due to dependency-management conventions, you can still leave the version centrally managed.
 
-Starter parent còn cung cấp các mặc định build và quản lý plugin. Khả năng này khác với chỉ import BOM. [Spring Boot Maven Plugin — Using the Plugin](https://docs.spring.io/spring-boot/maven-plugin/using.html)
+The starter parent also provides build defaults and plugin management. This capability differs from merely importing the BOM. [Spring Boot Maven Plugin — Using the Plugin](https://docs.spring.io/spring-boot/maven-plugin/using.html)
 
-### 4.2. Dùng parent riêng và import BOM của Boot
+### 4.2. Using a Custom Parent and Importing the Boot BOM
 
-Nếu dự án phải kế thừa parent của tổ chức, có thể import BOM thay vì đổi parent:
+If the project must inherit from an organization's parent, you can import the BOM instead of changing the parent:
 
 ```xml
 <properties>
@@ -179,15 +179,15 @@ Nếu dự án phải kế thừa parent của tổ chức, có thể import BOM
 </dependencies>
 ```
 
-Đây là một lựa chọn thay thế cho ví dụ dùng starter parent. Import BOM mang lại dependency management, còn plugin management và các thiết lập build khác phải được xử lý theo cấu hình dự án.
+This is an alternative to the starter parent example. Importing the BOM provides dependency management, while plugin management and other build settings must be handled according to the project's configuration.
 
-Nếu chỉ giữ `dependencyManagement` rồi bỏ toàn bộ `dependencies` liên quan, BOM không tự cài nhóm thư viện JPA hoặc Commons vào classpath.
+If you keep only `dependencyManagement` and omit all related `dependencies`, the BOM does not automatically place the JPA libraries or Commons on the classpath.
 
-Cũng không thay thế bước này bằng cách chỉ khai báo `spring-boot-maven-plugin`. Plugin phục vụ các công việc build; khai báo plugin không tương đương thêm starter vào dependency của ứng dụng.
+Nor can you substitute this step by merely declaring `spring-boot-maven-plugin`. The plugin serves build tasks; declaring the plugin is not equivalent to adding the starter to the application's dependencies.
 
-### 4.3. JDBC driver là một quyết định riêng
+### 4.3. The JDBC Driver Is a Separate Decision
 
-Starter JPA không biết trước bạn sẽ dùng PostgreSQL, MySQL hay cơ sở dữ liệu nào khác. Với một ứng dụng PostgreSQL, dự án có thể thêm:
+The JPA starter does not know in advance whether you will use PostgreSQL, MySQL, or another database. For a PostgreSQL application, the project can add:
 
 ```xml
 <dependency>
@@ -197,15 +197,15 @@ Starter JPA không biết trước bạn sẽ dùng PostgreSQL, MySQL hay cơ s�
 </dependency>
 ```
 
-Ví dụ giả định phiên bản driver được BOM đang dùng quản lý. Ngoài JAR driver, ứng dụng vẫn cần thông tin kết nối và môi trường database.
+The example assumes the driver version is managed by the active BOM. Beyond the driver JAR, the application still needs connection details and a database environment.
 
-Việc Commons đã có mặt không phải bằng chứng datasource đã cấu hình xong. Đây là hai yêu cầu khác nhau trong quá trình đưa ứng dụng vào hoạt động.
+The presence of Commons is not proof that the datasource has finished being configured. These are two distinct requirements in getting the application running.
 
-## 5. Gradle: cũng cần cơ chế quản lý phiên bản rõ ràng
+## 5. Gradle: Explicit Version Management Is Also Required
 
-Với Gradle, việc bỏ version của starter cần dựa trên dependency management hoặc platform đã được thiết lập. Chỉ nhìn thấy plugin Boot trong build script chưa đủ kết luận mọi dependency đã được quản lý đúng.
+With Gradle, omitting a starter's version must rely on established dependency management or a platform. Merely seeing the Boot plugin in the build script is not enough to conclude that all dependencies are properly managed.
 
-Một cách dùng hỗ trợ BOM native của Gradle, theo Groovy DSL:
+One way using Gradle's native BOM support, in Groovy DSL:
 
 ```groovy
 plugins {
@@ -227,94 +227,94 @@ dependencies {
 }
 ```
 
-Sau khi thay `BOOT_VERSION` bằng phiên bản phù hợp:
+After replacing `BOOT_VERSION` with an appropriate version:
 
-- Plugin Boot cung cấp hằng `BOM_COORDINATES` theo phiên bản plugin.
-- `platform(...)` đưa constraints phiên bản từ BOM vào các configuration liên quan.
-- Starter vẫn là khai báo đưa nhóm dependency JPA vào dự án.
-- Commons được module Spring Data đưa vào theo đường bắc cầu.
+- The Boot plugin provides the `BOM_COORDINATES` constant matching the plugin version.
+- `platform(...)` brings version constraints from the BOM into the relevant configurations.
+- The starter remains the declaration that brings the JPA dependency group into the project.
+- Commons is brought in transitively by the Spring Data module.
 
-Một lựa chọn khác là kết hợp plugin Boot với `io.spring.dependency-management`. Khi plugin quản lý dependency được áp dụng theo cách Boot hỗ trợ, BOM Boot tương ứng được import tự động. Không cần ghép cả hai cách quản lý chỉ để có Commons.
+Another option is combining the Boot plugin with `io.spring.dependency-management`. When the dependency-management plugin is applied in the way Boot supports, the corresponding Boot BOM is imported automatically. There is no need to combine both management approaches just to obtain Commons.
 
-Với native `platform`, constraints của BOM có thể bị ảnh hưởng bởi các yêu cầu hoặc constraints khác. `enforcedPlatform` có ngữ nghĩa cưỡng chế mạnh hơn; không nên thêm nó chỉ để che một đồ thị phiên bản đang mâu thuẫn. Cần đọc kết quả resolution thay vì coi BOM là một khóa bất biến. [Spring Boot Gradle Plugin — Managing Dependencies](https://docs.spring.io/spring-boot/gradle-plugin/managing-dependencies.html)
+With a native `platform`, BOM constraints can be influenced by other requirements or constraints. `enforcedPlatform` has stronger enforcement semantics; you should not add it just to mask a conflicting version graph. You should inspect the resolution result rather than treating the BOM as an immutable lock. [Spring Boot Gradle Plugin — Managing Dependencies](https://docs.spring.io/spring-boot/gradle-plugin/managing-dependencies.html)
 
-## 6. Ai quyết định phiên bản của Commons?
+## 6. Who Determines the Commons Version?
 
-Có thể hình dung hai luồng khác nhau:
+You can picture two distinct flows:
 
 ```text
-Luồng đưa artifact vào dự án:
-starter -> module Spring Data -> spring-data-commons
+Flow bringing the artifact into the project:
+starter -> Spring Data module -> spring-data-commons
 
-Luồng quản lý phiên bản:
-cấu hình Boot / BOM / constraints
-  -> phiên bản được quản lý
-  -> kết quả resolution cuối cùng
+Version management flow:
+Boot configuration / BOM / constraints
+  -> managed version
+  -> final resolution result
 ```
 
-Một dependency có thể được kéo vào bởi module A nhưng nhận phiên bản được quản lý từ BOM B. Không nên chỉ đọc version trong POM của A rồi kết luận ứng dụng chắc chắn dùng đúng version đó.
+A dependency can be pulled in by module A while receiving a managed version from BOM B. You should not just read the version in A's POM and conclude the application is definitely using that exact version.
 
-Các yếu tố có thể tác động đến kết quả:
+Factors that can affect the outcome:
 
-| Yếu tố | Tác động cần hiểu |
+| Factor | Impact to understand |
 | --- | --- |
-| BOM hoặc parent đang áp dụng | Cung cấp tập phiên bản được quản lý |
-| Version khai báo trực tiếp | Có thể thay đổi phiên bản dự định sử dụng |
-| Nhiều đường phụ thuộc | Có thể đưa vào các yêu cầu version khác nhau |
-| Dependency management hoặc constraints khác | Có thể thay đổi lựa chọn cuối cùng |
-| Exclusion | Loại bỏ một đường đưa artifact vào đồ thị |
-| Scope/configuration | Quyết định artifact có mặt ở compile, runtime hay test |
+| Active BOM or parent | Provides the set of managed versions |
+| Directly declared version | Can change the intended version to use |
+| Multiple dependency paths | Can introduce different version requirements |
+| Other dependency management or constraints | Can alter the final selection |
+| Exclusion | Removes a path bringing the artifact into the graph |
+| Scope/configuration | Determines whether the artifact is present at compile, runtime, or test |
 
-Maven và Gradle có quy tắc chọn phiên bản khác nhau. Maven có dependency mediation và dependency management; Gradle có cơ chế resolution và constraints riêng. Không áp dụng quy tắc “gần nhất” của Maven như một quy tắc chung cho mọi build tool. [Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
+Maven and Gradle have different version-selection rules. Maven uses dependency mediation and dependency management; Gradle has its own resolution mechanism and constraints. Do not apply Maven's "nearest definition" rule as a universal rule across all build tools. [Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 
-### 6.1. Spring Data BOM và Boot BOM không cùng phạm vi
+### 6.1. Spring Data BOM and Boot BOM Do Not Share the Same Scope
 
-Spring Data cung cấp `org.springframework.data:spring-data-bom` để quản lý các module trong release train Spring Data. Spring Boot quản lý một tập dependency rộng hơn cho ứng dụng, bao gồm cả các thư viện ngoài Spring Data.
+Spring Data provides `org.springframework.data:spring-data-bom` to manage the modules within the Spring Data release train. Spring Boot manages a broader set of dependencies for an application, including libraries outside Spring Data.
 
-Số phiên bản của release train không phải số phiên bản artifact Commons. Các module Spring Data cũng không bắt buộc có cùng số major/minor. Để chọn tập tương thích, cần dựa vào BOM và tài liệu của dòng đang dùng, thay vì gán một số version giống nhau cho mọi artifact. [Spring Data Commons — Dependencies](https://docs.spring.io/spring-data/commons/reference/dependencies.html)
+The release train version number is not the Commons artifact version number. Spring Data modules are also not required to share the same major/minor numbers. To choose a compatible set, rely on the BOM and documentation for the release line in use rather than assigning the same version number to every artifact. [Spring Data Commons — Dependencies](https://docs.spring.io/spring-data/commons/reference/dependencies.html)
 
-Nếu ứng dụng đang để Boot quản lý, cách bắt đầu rõ ràng là giữ tập phiên bản Boot lựa chọn. Khi cần nâng cấp để đáp ứng một yêu cầu cụ thể, phải xem xét cả tập module và nền tảng liên quan.
+If the application is already managed by Boot, the clearest starting point is to keep the version set chosen by Boot. When upgrading to meet a specific requirement, you must review the entire set of related modules and underlying platform.
 
-Một thao tác chỉ nâng `spring-data-commons` mà để nguyên `spring-data-jpa`, Spring Framework và các phần khác có thể tạo ra tổ hợp không tương thích. Việc tải được JAR hoặc biên dịch được một phần chưa chứng minh ứng dụng khởi động và chạy đúng.
+An operation that upgrades only `spring-data-commons` while leaving `spring-data-jpa`, Spring Framework, and other parts untouched can produce an incompatible combination. Being able to download the JAR or partially compile does not prove the application will start and run properly.
 
-### 6.2. Đọc đúng lỗi do lệch phiên bản
+### 6.2. Interpreting Version-Mismatch Errors Correctly
 
-Ví dụ, một module được biên dịch với Commons có method A, nhưng lúc chạy classpath chọn Commons không có method đó. Lỗi có thể biểu hiện thành `NoSuchMethodError`.
+For example, a module may be compiled against a Commons version that has method A, yet at runtime the classpath resolves a Commons version without that method. The error may manifest as `NoSuchMethodError`.
 
-`ClassNotFoundException` hoặc `NoClassDefFoundError` cũng cần được xem theo classpath runtime, không chỉ theo việc IDE có gợi ý import hay không. Các lỗi này còn có nguyên nhân khác; phải đọc tên class, cause và đường phụ thuộc trước khi kết luận.
+`ClassNotFoundException` or `NoClassDefFoundError` must also be examined in light of the runtime classpath, not merely whether the IDE suggests the import. These errors also have other causes; read the class name, cause, and dependency paths before drawing conclusions.
 
-Sửa bằng cách thêm một version mới ngẫu nhiên có thể chuyển lỗi sang một chỗ khác. Cần xác định ai yêu cầu version, ai quản lý nó và artifact nào cuối cùng được đóng gói.
+Fixing this by randomly adding a new version can push the error somewhere else. You need to identify who requests the version, who manages it, and which artifact ultimately gets packaged.
 
-## 7. Khi nào nên khai báo Commons trực tiếp?
+## 7. When Should You Declare Commons Directly?
 
-### 7.1. Ứng dụng Boot đã sử dụng starter dữ liệu
+### 7.1. A Boot Application Already Using a Data Starter
 
-Nếu starter và dependency management đã đưa Commons đúng vào classpath, không cần thêm Commons riêng chỉ để các import hoạt động.
+If the starter and dependency management have already placed the right Commons onto the classpath, there is no need to add Commons separately just for imports to work.
 
-Tuy nhiên, khai báo dependency trực tiếp vẫn có thể có ích để diễn tả rằng mã nguồn của module phụ thuộc trực tiếp vào API Commons:
+However, declaring a direct dependency can still be useful to express that the module's source code depends directly on the Commons API:
 
 ```xml
-<!-- Dùng khi phiên bản đã được quản lý bởi parent hoặc BOM. -->
+<!-- Use when the version is already managed by the parent or BOM. -->
 <dependency>
     <groupId>org.springframework.data</groupId>
     <artifactId>spring-data-commons</artifactId>
 </dependency>
 ```
 
-Đây là quyết định về độ rõ của hợp đồng dependency, không phải một yêu cầu bắt buộc để starter hoạt động. Tránh gắn version riêng nếu không có mục đích tương thích đã được xác định.
+This is a decision about clarity of the dependency contract, not a prerequisite for the starter to function. Avoid pinning a separate version unless there is a specifically determined compatibility purpose.
 
-Khai báo trực tiếp và đường bắc cầu cùng trỏ tới một module không tự tạo ra hai bản JAR của module đó trong một classpath đã resolve thông thường. Vấn đề cần kiểm tra là phiên bản được chọn và các quy tắc resolution.
+Having both a direct declaration and a transitive path pointing to the same module does not automatically create two copies of that module's JAR in a normally resolved classpath. What needs checking is the selected version and the resolution rules.
 
-### 7.2. Thư viện chỉ cần các abstraction của Commons
+### 7.2. A Library That Only Needs Commons Abstractions
 
-Giả sử một thư viện định nghĩa API nhận `Pageable` hoặc trả `Page<Result>` nhưng không tự truy cập JPA. Thư viện đó có thể phụ thuộc trực tiếp vào Commons, thay vì thêm cả starter JPA chỉ để lấy các kiểu này.
+Suppose a library defines an API that accepts `Pageable` or returns `Page<Result>` without accessing JPA itself. That library can depend directly on Commons instead of adding the entire JPA starter just to obtain those types.
 
-Với Gradle `java-library`:
+With Gradle `java-library`:
 
-- Dùng `api` nếu kiểu Commons xuất hiện trong API công khai mà consumer phải biên dịch cùng.
-- Dùng `implementation` nếu Commons chỉ là chi tiết triển khai bên trong.
+- Use `api` if Commons types appear in the public API that consumers must compile against.
+- Use `implementation` if Commons is only an internal implementation detail.
 
-Ví dụ sau giả định plugin `java-library` và cơ chế quản lý phiên bản đã có:
+The following example assumes the `java-library` plugin and version management are already in place:
 
 ```groovy
 dependencies {
@@ -322,11 +322,11 @@ dependencies {
 }
 ```
 
-Đối với Maven, dependency compile thông thường của thư viện có thể được truyền tiếp đến consumer theo metadata và quy tắc scope. Việc công bố API có kiểu Commons cũng gắn consumer với dependency này, nên cần cân nhắc thiết kế API của thư viện.
+For Maven, a library's normal compile dependency can be propagated to consumers according to metadata and scope rules. Exposing an API containing Commons types also couples consumers to this dependency, so the library's API design should be weighed carefully.
 
-### 7.3. Dự án không dùng Spring Boot
+### 7.3. Projects Not Using Spring Boot
 
-Không dùng Boot vẫn có thể dùng Spring Data. Ví dụ, một thư viện dùng Commons có thể import Spring Data BOM:
+You can still use Spring Data without using Boot. For example, a library using Commons can import the Spring Data BOM:
 
 ```xml
 <properties>
@@ -353,13 +353,13 @@ Không dùng Boot vẫn có thể dùng Spring Data. Ví dụ, một thư viện
 </dependencies>
 ```
 
-`SPRING_DATA_TRAIN` phải được thay bằng release train phù hợp. Đây là ví dụ cho dự án không dùng Boot, không phải yêu cầu import thêm BOM này vào mọi ứng dụng đã được Boot quản lý.
+`SPRING_DATA_TRAIN` must be replaced with the appropriate release train. This is an example for a non-Boot project, not a requirement to import this BOM additionally into every Boot-managed application.
 
-Nếu dự án thực sự cần repository JPA, nên khai báo module JPA tương ứng và cấu hình hạ tầng cần thiết. Chỉ thêm Commons không thay thế `EntityManagerFactory`, provider, transaction manager hoặc cấu hình repository của module lưu trữ.
+If the project actually needs JPA repositories, you should declare the corresponding JPA module and configure the required infrastructure. Adding Commons alone does not replace `EntityManagerFactory`, the provider, the transaction manager, or the storage module's repository configuration.
 
-## 8. Có lớp trên classpath khác với có repository hoạt động
+## 8. Having Classes on the Classpath Differs from Having Working Repositories
 
-Xét một interface:
+Consider an interface:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -368,39 +368,39 @@ public interface CustomerRepository extends CrudRepository<Customer, Long> {
 }
 ```
 
-Nếu `Customer` là một kiểu Java hợp lệ và Commons có trên compile classpath, phần khai báo hợp đồng có thể biên dịch. Nhưng để inject và sử dụng repository thực tế, còn phải có các điều kiện phù hợp.
+If `Customer` is a valid Java type and Commons is on the compile classpath, the contract declaration can compile. However, to inject and use the repository in practice, appropriate conditions must also be met.
 
-| Mức cần đạt | Những gì phải xác định |
+| Level to achieve | What must be established |
 | --- | --- |
-| Biên dịch được interface | Có các kiểu Java và dependency chứa API |
-| Tạo được repository bean | Có module lưu trữ, phạm vi scan và factory tương ứng |
-| Mapping được domain | Domain được ánh xạ theo công nghệ đang dùng |
-| Đọc/ghi được dữ liệu | Có kết nối, tài nguyên và cấu hình truy cập phù hợp |
-| Có transaction, auditing hoặc tính năng bổ sung | Có tích hợp và cấu hình đáp ứng yêu cầu tính năng |
+| Interface compiles | Java types and the dependency containing the API are present |
+| Repository bean is created | Corresponding storage module, scan scope, and factory are present |
+| Domain is mapped | The domain is mapped according to the technology in use |
+| Data can be read/written | Appropriate connections, resources, and access configuration exist |
+| Transactions, auditing, or extra features work | Integration and configuration satisfy the feature requirements |
 
-Ví dụ với JPA, Commons không tự biến một lớp bất kỳ thành entity. Với auditing, chỉ import `@CreatedDate` chưa chứng minh callback hoặc listener đã được kích hoạt.
+For example, with JPA, Commons does not automatically turn an arbitrary class into an entity. With auditing, merely importing `@CreatedDate` does not prove that callbacks or listeners have been enabled.
 
-Starter thường giúp ứng dụng có một tập dependency hợp lý để auto-configuration phát huy tác dụng. Auto-configuration vẫn cần thỏa mãn điều kiện; nó không thể suy ra mọi thông tin nghiệp vụ và môi trường.
+A starter usually gives the application a sensible set of dependencies for auto-configuration to take effect. Auto-configuration still needs its conditions satisfied; it cannot infer all business and environment details.
 
-## 9. Cách kiểm tra artifact đã đến từ đâu
+## 9. How to Inspect Where the Artifact Came From
 
-Các lệnh dưới đây là ví dụ để người học dùng trong một dự án phù hợp. Kết quả phải được lấy từ đúng module và đúng classpath cần chẩn đoán; các cây minh họa trong bài không phải output đã đo từ một dự án cụ thể.
+The commands below are examples for learners to use in an appropriate project. Results must be taken from the exact module and exact classpath being diagnosed; the illustrative trees in this lesson are not output measured from a specific project.
 
 ### 9.1. Maven
 
-Xem các đường phụ thuộc đến Commons:
+View dependency paths to Commons:
 
 ```shell
 mvn dependency:tree -Dincludes=org.springframework.data:spring-data-commons
 ```
 
-Xem mô hình POM sau khi xử lý kế thừa, property và dependency management:
+View the POM model after inheritance, property, and dependency management processing:
 
 ```shell
 mvn help:effective-pom
 ```
 
-Cách đọc một cây rút gọn:
+How to read a condensed tree:
 
 ```text
 customer-app
@@ -409,76 +409,76 @@ customer-app
       \- spring-data-commons:COMMONS_VERSION
 ```
 
-Các ký hiệu version trên là nhãn minh họa. Khi đọc kết quả thật, cần xem cả groupId, artifactId, version và scope. Nếu có nhiều đường yêu cầu cùng artifact, chú ý thông tin phiên bản bị bỏ qua hoặc được quản lý; một cây đã lọc có thể không thể hiện đầy đủ mọi nguyên nhân.
+The version tokens above are illustrative labels. When reading real output, check the groupId, artifactId, version, and scope together. If multiple paths request the same artifact, pay attention to omitted or managed version details; a filtered tree may not display every cause completely.
 
 ### 9.2. Gradle
 
-Xem cây dependency của runtime classpath:
+View the dependency tree of the runtime classpath:
 
 ```shell
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Xem các đường yêu cầu và lý do chọn phiên bản Commons:
+View request paths and the reason the Commons version was selected:
 
 ```shell
 ./gradlew dependencyInsight --dependency org.springframework.data:spring-data-commons --configuration runtimeClasspath
 ```
 
-Khi chẩn đoán lỗi biên dịch, có thể cần kiểm tra `compileClasspath` thay vì `runtimeClasspath`. Với dự án nhiều module, chọn đúng đường dẫn task, chẳng hạn `:app:dependencyInsight`.
+When diagnosing compilation errors, you may need to inspect `compileClasspath` instead of `runtimeClasspath`. For multi-module projects, choose the right task path, such as `:app:dependencyInsight`.
 
-Gradle cung cấp `dependencies` để nhìn đồ thị và `dependencyInsight` để phân tích nguồn gốc cùng lý do lựa chọn dependency. [Gradle — Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html)
+Gradle provides `dependencies` to view the graph and `dependencyInsight` to analyze provenance along with the reason a dependency was selected. [Gradle — Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html)
 
-### 9.3. Bốn câu hỏi cần trả lời từ kết quả thật
+### 9.3. Four Questions to Answer from Real Output
 
-1. Artifact Commons đã có trong configuration đang xét chưa?
-2. Đường dependency nào đưa nó vào?
-3. Phiên bản cuối cùng là gì, và vì sao version đó được chọn?
-4. Kết quả compile, test và runtime có khác nhau do scope hoặc configuration không?
+1. Is the Commons artifact present in the configuration under inspection?
+2. Which dependency path brings it in?
+3. What is the final version, and why was that version chosen?
+4. Do compile, test, and runtime results differ due to scope or configuration?
 
-IDE nhận diện được `Pageable` chỉ trả lời một phần câu hỏi về compile classpath. Nó chưa chứng minh runtime có cùng đồ thị hoặc repository đã được cấu hình thành công.
+The IDE recognizing `Pageable` answers only part of the question about the compile classpath. It does not prove that runtime has the same graph or that repositories have been configured successfully.
 
-## 10. Các tình huống dễ gặp
+## 10. Common Scenarios
 
-| Hiện tượng | Cách suy luận phù hợp |
+| Symptom | Appropriate reasoning |
 | --- | --- |
-| Không khai báo Commons nhưng import được `Sort` | Tìm đường dependency bắc cầu từ starter hoặc module khác |
-| Import Boot BOM nhưng không import được `CrudRepository` | BOM quản lý version; cần dependency thực sự đưa Commons vào |
-| Đã thêm Commons nhưng không inject được repository | Kiểm tra module lưu trữ, factory, scan và cấu hình liên quan |
-| Chỉ test chạy được, mã main không biên dịch | Kiểm tra dependency có bị đặt trong test scope hoặc test configuration không |
-| Biên dịch được nhưng lỗi thiếu class lúc chạy | Đối chiếu runtime classpath, scope và đóng gói thực tế |
-| Xuất hiện `NoSuchMethodError` sau khi ép version Commons | Kiểm tra tổ hợp version giữa Commons và các module sử dụng nó |
-| Starter JPA có mặt nhưng thiếu JDBC driver phù hợp | Khai báo driver theo database và kiểm tra cấu hình kết nối |
-| Dùng hai module Spring Data và thấy nhiều đường đến Commons | Kiểm tra version cuối cùng; nhiều đường không tự có nghĩa là nhiều bản JAR |
-| Muốn giảm dependency bằng cách exclude Commons khỏi JPA | Đánh giá vai trò bắt buộc của Commons; exclusion có thể làm module JPA hỏng |
-| `Pageable` có mặt nhưng một tính năng truy vấn không được hỗ trợ | Phân biệt hợp đồng chung với mức hỗ trợ của kho dữ liệu |
+| Commons not declared, yet `Sort` can be imported | Trace the transitive dependency path from a starter or another module |
+| Boot BOM imported, yet `CrudRepository` cannot be imported | The BOM manages versions; a dependency that actually pulls in Commons is needed |
+| Commons added, yet the repository cannot be injected | Check the storage module, factory, scanning, and related configuration |
+| Only tests run, main code fails to compile | Check whether the dependency was placed in test scope or a test configuration |
+| Compiles fine, yet missing-class error occurs at runtime | Cross-check the runtime classpath, scope, and actual packaging |
+| `NoSuchMethodError` appears after forcing a Commons version | Check version compatibility between Commons and the modules using it |
+| JPA starter is present, yet a suitable JDBC driver is missing | Declare the driver for your database and verify connection configuration |
+| Two Spring Data modules used and multiple paths to Commons appear | Check the final version; multiple paths do not automatically mean multiple JARs |
+| Wanting to reduce dependencies by excluding Commons from JPA | Evaluate Commons' mandatory role; exclusion can break the JPA module |
+| `Pageable` is present, yet a query feature is unsupported | Distinguish the shared contract from the datastore's level of support |
 
-Nếu cần kiểm soát phụ thuộc của một thư viện nội bộ, hãy khai báo dependency theo API mà thư viện thật sự sử dụng. Nếu cần một ứng dụng truy cập dữ liệu hoàn chỉnh, hãy chọn starter theo công nghệ rồi giữ cơ chế quản lý phiên bản nhất quán.
+If you need to control the dependencies of an internal library, declare dependencies according to the API the library truly uses. If you need a complete data-access application, choose the starter matching your technology and maintain a consistent version-management mechanism.
 
-## 11. Bài tập đọc cấu hình
+## 11. Configuration Reading Exercises
 
-### Tình huống A: chỉ có BOM
+### Scenario A: BOM Only
 
-Một dự án import `spring-boot-dependencies` nhưng chưa khai báo dependency dữ liệu. Lập trình viên kỳ vọng dùng được `CrudRepository` ngay.
+A project imports `spring-boot-dependencies` without declaring any data dependencies. The developer expects to use `CrudRepository` immediately.
 
-**Giải thích:** BOM chưa tạo đường đưa Commons vào classpath. Cần khai báo starter hoặc dependency phù hợp với mục đích sử dụng.
+**Explanation:** The BOM does not create a path bringing Commons onto the classpath. A starter or dependency appropriate to the intended use must be declared.
 
-### Tình huống B: có starter JPA và thêm Commons với version riêng
+### Scenario B: JPA Starter Present and Commons Added with a Separate Version
 
-Ứng dụng trước đó để Boot quản lý. Sau khi thêm Commons với một version khác, ứng dụng phát sinh lỗi liên kết class.
+The application was previously managed by Boot. After adding Commons with a different version, the application develops class-linkage errors.
 
-**Hướng xử lý:** xem cây đã resolve và effective configuration để xác định phiên bản bị thay đổi. Đối chiếu tập phiên bản của Boot và Spring Data trước khi điều chỉnh; không tiếp tục nâng từng JAR theo phỏng đoán.
+**Resolution approach:** inspect the resolved tree and effective configuration to identify which version changed. Cross-reference the version sets of Boot and Spring Data before making adjustments; do not keep bumping individual JARs by guesswork.
 
-### Tình huống C: thư viện chỉ công bố API phân trang
+### Scenario C: Library Exposing Only a Pagination API
 
-Một thư viện dùng `Page` và `Pageable` trong API nhưng không thực hiện truy cập database.
+A library uses `Page` and `Pageable` in its API without performing database access.
 
-**Lựa chọn phù hợp:** khai báo Commons trực tiếp và diễn tả đúng mức độ phụ thuộc công khai. Không cần thêm starter của một kho dữ liệu chỉ để lấy các abstraction này.
+**Appropriate choice:** declare Commons directly and express the right level of public dependency. There is no need to add a datastore starter just to obtain these abstractions.
 
-### Tình huống D: Commons đã có mặt nhưng auditing chưa chạy
+### Scenario D: Commons Present, Yet Auditing Does Not Run
 
-Dự án import được annotation auditing nhưng các trường ngày tạo vẫn chưa được điền.
+The project can import auditing annotations, yet creation-date fields remain unpopulated.
 
-**Giải thích:** bài toán dependency và bài toán kích hoạt tính năng là hai lớp khác nhau. Cần kiểm tra tích hợp auditing theo module lưu trữ và đường ghi dữ liệu đang dùng.
+**Explanation:** the dependency problem and feature activation are two separate layers. You must inspect the auditing integration for the storage module and the write path in use.
 
-Khi đánh giá một cấu hình, hãy nối ba thông tin: artifact nào cung cấp API, đường dependency nào đưa nó vào và cơ chế nào chọn version. Sau đó mới xét hạ tầng cần thiết để những abstraction của Commons hoạt động với kho dữ liệu cụ thể.
+When evaluating a configuration, connect three pieces of information: which artifact provides the API, which dependency path brings it in, and which mechanism selects the version. Only then examine the infrastructure needed for Commons abstractions to work with a specific datastore.

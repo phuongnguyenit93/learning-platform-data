@@ -1,31 +1,31 @@
-# Rà soát telemetry trước khi công khai
+# Reviewing telemetry before public exposure
 
-## 1. Vì sao cần review telemetry trước khi export?
+## 1. Why must telemetry be reviewed before export?
 
-Ứng dụng Spring Boot dùng **Spring Modulith** có thể tạo nhiều tín hiệu quan sát: module entry observations, event metrics, distributed traces, structured logs và dữ liệu Actuator. Các tín hiệu này giúp đội vận hành tìm module chậm, theo dõi event và hiểu luồng xử lý giữa các ranh giới module.
+A Spring Boot application using **Spring Modulith** can emit many observability signals: module entry observations, event metrics, distributed traces, structured logs, and Actuator data. These signals help operations teams locate slow modules, track events, and understand processing flows across module boundaries.
 
-Nhưng telemetry cũng có thể chứa thông tin nội bộ hoặc dữ liệu nhạy cảm. Một log line có thể vô tình ghi email khách hàng; một span attribute có thể chứa order ID; baggage có thể mang tenant ID qua nhiều service; metric label có thể tạo hàng triệu time series; endpoint Prometheus có thể tiết lộ tên module, instance và cấu hình runtime.
+However, telemetry can also contain internal information or sensitive data. A log line might accidentally record a customer email; a span attribute might contain an order ID; baggage might carry a tenant ID across multiple services; a metric label might create millions of time series; a Prometheus endpoint might reveal module names, instances, and runtime configuration.
 
-Trước khi gửi telemetry đến SaaS observability, đối tác, dashboard chia sẻ hoặc một hệ thống bên ngoài, cần xác định rõ dữ liệu nào được thu thập, ai được đọc, dữ liệu được lưu ở đâu và trong bao lâu.
+Before sending telemetry to observability SaaS, partners, shared dashboards, or external systems, you must clearly define what data is collected, who can read it, where it is stored, and for how long.
 
-Ví dụ ứng dụng `shop-service` có module `order`, `payment` và `inventory`. Trace cho thấy order gọi payment và inventory; log giúp điều tra lỗi; metrics đo p95 của module entry. Nếu những tín hiệu này chứa customer email, authorization token, payment reference hoặc payload event, việc export ra backend bên ngoài có thể làm lộ dữ liệu ngoài mục tiêu quan sát.
+For example, the `shop-service` application has `order`, `payment`, and `inventory` modules. Traces show order calling payment and inventory; logs help investigate errors; metrics measure module entry p95 latency. If these signals contain customer email, authorization tokens, payment references, or event payloads, exporting them to an external backend can expose data beyond the observability goal.
 
-Bài **“Rà soát telemetry trước khi công khai”** thuộc chương **Bảo mật** của **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Module này hướng dẫn dùng Spring Modulith sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot qua module graph, Actuator, event metrics, tracing và context propagation.
+The lesson **"Reviewing telemetry before public exposure"** belongs to the **Security** chapter of **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. This module guides you in using Spring Modulith to generate application module boundary documentation and observe interactions between parts of a Spring Boot application via the module graph, Actuator, event metrics, tracing, and context propagation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Lập inventory các nguồn telemetry và nơi chúng được gửi đến.
-2. Phân loại dữ liệu nhạy cảm trong metric labels, span attributes, baggage và logs.
-3. Áp dụng data minimization, allowlist và redaction trước khi export.
-4. Kiểm soát endpoint Actuator, Prometheus scrape và OTLP ingestion.
-5. Giới hạn cardinality và tránh đưa định danh cá nhân vào metric labels.
-6. Thiết lập sampling, retention và quyền truy cập theo mục đích.
-7. Kiểm thử telemetry để phát hiện token, PII hoặc payload bị rò rỉ.
-8. Lập checklist phê duyệt trước khi công khai dashboard hoặc kết nối observability bên ngoài.
+1. Inventory telemetry sources and their destinations.
+2. Classify sensitive data in metric labels, span attributes, baggage, and logs.
+3. Apply data minimization, allowlisting, and redaction before export.
+4. Control Actuator endpoints, Prometheus scraping, and OTLP ingestion.
+5. Limit cardinality and avoid putting personal identifiers into metric labels.
+6. Set sampling, retention, and access permissions according to purpose.
+7. Test telemetry to detect leaked tokens, PII, or payloads.
+8. Create an approval checklist before exposing dashboards or external observability connections.
 
-## 2. Telemetry là một luồng dữ liệu cần được quản trị
+## 2. Telemetry is a data flow that must be governed
 
-Telemetry không chỉ là một biểu đồ. Nó là dữ liệu được tạo trong ứng dụng, xử lý bởi SDK/agent, truyền qua mạng, lưu ở backend và hiển thị cho một nhóm người dùng.
+Telemetry is not just a chart. It is data generated inside the application, processed by SDKs/agents, transmitted over networks, stored in backends, and displayed to a user group.
 
 ```mermaid
 flowchart LR
@@ -34,105 +34,105 @@ flowchart LR
     C --> D["Collector / Agent"]
     D --> E["Observability backend"]
     E --> F["Dashboard / Alert / Export"]
-    F --> G["Người dùng nội bộ hoặc bên ngoài"]
+    F --> G["Internal or external users"]
     C -. "Logs / metrics / traces" .-> D
 ```
 
-Ở mỗi chặng, dữ liệu có thể được:
+At each hop, data can be:
 
-- Tạo thêm thuộc tính từ request, event hoặc security context.
-- Gắn service name, module identifier, instance và environment.
-- Chuyển đổi format hoặc chuẩn hóa key.
-- Gộp, sample, lọc hoặc enrich bởi collector.
-- Lưu trong thời gian dài hơn thời gian request tồn tại.
-- Chia sẻ qua dashboard, alert, API hoặc tài khoản đối tác.
+- Enriched with attributes from requests, events, or security context.
+- Tagged with service name, module identifier, instance, and environment.
+- Reformatted or have keys normalized.
+- Aggregated, sampled, filtered, or enriched by the collector.
+- Retained longer than the lifetime of the originating request.
+- Shared via dashboards, alerts, APIs, or partner accounts.
 
-Review chỉ ở code logger là chưa đủ. Cần xem cả collector processors, exporter configuration, backend access control và dashboard sharing.
+Reviewing only logger code is not enough. You must also inspect collector processors, exporter configuration, backend access control, and dashboard sharing.
 
-### 2.1. Các loại telemetry trong Spring Modulith
+### 2.1. Telemetry types in Spring Modulith
 
-| Loại | Ví dụ | Câu hỏi bảo mật |
+| Type | Example | Security question |
 | --- | --- | --- |
-| Module entry observation | `module.invocations` Timer | Tag nào được đưa vào metric? |
-| Event metrics | `module.events.published` | Có lộ event type hoặc dữ liệu nghiệp vụ trong label không? |
-| Trace span | `MODULE_ENTRY` span | Attribute có chứa ID, payload hoặc dữ liệu cá nhân không? |
-| Trace baggage | Tenant/correlation context | Giá trị nào được propagate qua service boundary? |
-| Application logs | Structured log, MDC | Có log token, request body hoặc exception message nhạy cảm không? |
-| Actuator | `/actuator/metrics`, `/actuator/prometheus`, `/actuator/modulith` | Ai có thể scrape hoặc đọc metadata? |
-| Dashboard/alert | Grafana panels, notification | Ai có thể xem và URL có làm lộ filter/metadata không? |
+| Module entry observation | `module.invocations` Timer | Which tags are emitted into metrics? |
+| Event metrics | `module.events.published` | Does it expose event types or business data in labels? |
+| Trace span | `MODULE_ENTRY` span | Do attributes contain IDs, payloads, or personal data? |
+| Trace baggage | Tenant/correlation context | Which values propagate across service boundaries? |
+| Application logs | Structured logs, MDC | Are tokens, request bodies, or sensitive exception messages logged? |
+| Actuator | `/actuator/metrics`, `/actuator/prometheus`, `/actuator/modulith` | Who can scrape or read metadata? |
+| Dashboards/alerts | Grafana panels, notifications | Who can view them and do URLs leak filters/metadata? |
 
-Spring Modulith cung cấp module-level context cho observability. Nó không tự đảm bảo mọi custom metric, log hoặc span attribute trong ứng dụng đều đã được làm sạch. Phần telemetry do ứng dụng, thư viện và collector thêm vào vẫn cần review.
+Spring Modulith provides module-level context for observability. It does not automatically guarantee that every custom metric, log, or span attribute in the application is sanitized. Telemetry added by the application, libraries, and collectors still requires review.
 
-## 3. Lập inventory trước khi review
+## 3. Build an inventory before reviewing
 
-Trước khi thay đổi cấu hình, lập bảng luồng dữ liệu:
+Before changing configuration, build a data flow table:
 
-| Nguồn | Dữ liệu | Đích | Chủ sở hữu | Người được đọc |
+| Source | Data | Destination | Owner | Readers |
 | --- | --- | --- | --- | --- |
 | Module entry observations | Duration, module identifier, invocation type | Prometheus/metrics backend | Platform team | SRE, developer |
-| Distributed traces | Span, parent relation, attributes | OTLP collector, trace backend | Platform team | On-call, service owner |
-| Application logs | Message, level, MDC, exception | Log collector/backend | Service owner | On-call, security |
-| Event metrics | Publication count/status nếu có | Metrics backend | Event platform owner | Developer, SRE |
+| Distributed traces | Spans, parent relations, attributes | OTLP collector, trace backend | Platform team | On-call, service owner |
+| Application logs | Message, level, MDC, exceptions | Log collector/backend | Service owner | On-call, security |
+| Event metrics | Publication count/status if present | Metrics backend | Event platform owner | Developer, SRE |
 | Actuator endpoints | Health, metrics, module graph | Management network | Service owner | Monitoring/operations |
-| Dashboard | Aggregated metrics and trace links | Grafana hoặc portal | Dashboard owner | Nhóm nội bộ/đối tác |
+| Dashboards | Aggregated metrics and trace links | Grafana or portal | Dashboard owner | Internal team/partner |
 
-Với mỗi luồng, ghi nhận:
+For each flow, document:
 
-1. Nguồn tạo dữ liệu và instrumentation nào gắn thuộc tính.
-2. Processor nào có thể enrich, filter, transform hoặc redact.
-3. Giao thức và endpoint nhận dữ liệu.
-4. Vùng mạng và identity dùng để xác thực.
-5. Backend lưu ở quốc gia/khu vực nào theo chính sách tổ chức.
-6. Retention, backup và deletion policy.
-7. Nhóm người dùng, quyền export/download và khả năng chia sẻ.
-8. Owner chịu trách nhiệm khi dữ liệu bị lộ hoặc cấu hình thay đổi.
+1. Data source and which instrumentation attaches attributes.
+2. Which processors can enrich, filter, transform, or redact.
+3. Protocols and receiving endpoints.
+4. Network zones and identities used for authentication.
+5. Which country/region the backend stores data in per organizational policy.
+6. Retention, backup, and deletion policies.
+7. User groups, export/download permissions, and sharing capabilities.
+8. Owner responsible when data leaks or configuration changes.
 
-Không bỏ qua telemetry của thư viện bên thứ ba. HTTP client, database instrumentation, messaging instrumentation và framework có thể thêm URL, database name, exception hoặc header vào span/log.
+Do not overlook third-party library telemetry. HTTP clients, database instrumentation, messaging instrumentation, and frameworks can add URLs, database names, exceptions, or headers to spans/logs.
 
-## 4. Phân loại dữ liệu trước khi cho phép export
+## 4. Classify data before permitting export
 
-Một cách thực tế là phân loại theo mức độ nhạy cảm:
+A practical approach is classifying by sensitivity level:
 
-| Nhóm | Ví dụ | Cách xử lý mặc định |
+| Category | Examples | Default handling |
 | --- | --- | --- |
-| Public | Service display name đã được duyệt công bố | Có thể chia sẻ theo policy |
-| Internal | Module identifier, environment, dependency name | Chỉ chia sẻ cho nhóm nội bộ được phép |
-| Confidential | Customer ID, order ID, tenant ID, payment reference | Loại bỏ, token hóa hoặc giới hạn nghiêm ngặt theo mục đích |
-| Secret | Password, API key, access token, session cookie, private key | Không ghi hoặc export; nếu lộ phải xử lý như sự cố credential |
-| Regulated/personal data | Email, phone, địa chỉ, thông tin thanh toán hoặc dữ liệu cá nhân khác | Không đưa vào telemetry mặc định; xử lý theo chính sách dữ liệu và pháp lý áp dụng |
+| Public | Service display name approved for publication | Can be shared per policy |
+| Internal | Module identifier, environment, dependency name | Share only with authorized internal teams |
+| Confidential | Customer ID, order ID, tenant ID, payment reference | Remove, tokenize, or strictly restrict by purpose |
+| Secret | Password, API key, access token, session cookie, private key | Never log or export; if leaked, treat as a credential incident |
+| Regulated/personal data | Email, phone, address, payment details, or other personal data | Do not put in default telemetry; handle per applicable data and legal policy |
 
-Tên module như `payment` không nhất thiết là bí mật, nhưng có thể thuộc metadata nội bộ. Việc chia sẻ phải dựa trên audience và threat model, không chỉ dựa trên việc dữ liệu có phải PII hay không.
+A module name like `payment` is not necessarily a secret, yet it can be internal metadata. Sharing decisions must be based on audience and threat model, not solely on whether the data is PII.
 
-### 4.1. Nguyên tắc data minimization
+### 4.1. Data minimization principle
 
-Chỉ thu thập dữ liệu cần để trả lời câu hỏi vận hành:
+Collect only the data needed to answer operational questions:
 
-- Đo thời lượng bằng duration, không cần ghi request body.
-- Nhóm metrics bằng module identifier, không cần customer ID.
-- Điều tra một trace bằng trace ID do tracing system cấp, không cần đưa token xác thực vào baggage.
-- Ghi error type và error code đã chuẩn hóa, không ghi toàn bộ exception message nếu message có thể chứa input nhạy cảm.
-- Ghi route template như `/orders/{id}`, không ghi URL thực có order ID.
+- Measure duration using timing metrics without recording request bodies.
+- Group metrics by module identifier without needing customer IDs.
+- Investigate a trace using the tracing system's trace ID without putting authentication tokens into baggage.
+- Record standardized error types and error codes rather than full exception messages if messages may contain sensitive input.
+- Record route templates such as `/orders/{id}` rather than real URLs containing order IDs.
 
-Nếu một thuộc tính không có use case rõ ràng, không thêm nó vào telemetry. Giảm dữ liệu ngay tại nơi tạo thường an toàn và dễ kiểm soát hơn việc cố xóa sau khi dữ liệu đã đến backend.
+If an attribute lacks a clear use case, do not add it to telemetry. Reducing data right where it is generated is usually safer and easier to control than trying to strip it after it reaches the backend.
 
-## 5. Rà soát metric labels và cardinality
+## 5. Reviewing metric labels and cardinality
 
-Metric labels được lưu cùng time series và thường có thể truy vấn bởi nhiều người có quyền đọc metrics. Vì vậy, labels không phải nơi để đặt định danh từng request hoặc người dùng.
+Metric labels are stored alongside time series and are typically queryable by anyone with permission to read metrics. Therefore, labels are not the place to put per-request or per-user identifiers.
 
-Với module entry Timer, các low-cardinality keys thường dùng gồm:
+For the module entry Timer, common low-cardinality keys include:
 
-| Key | Giá trị mẫu | Đánh giá |
+| Key | Sample value | Assessment |
 | --- | --- | --- |
-| `module.identifier` | `inventory` | Phù hợp để nhóm theo module |
-| `module.name` | `Inventory Management` | Phù hợp nếu tên không chứa thông tin nhạy cảm |
-| `module.invocation-type` | `bean`, `event listener` | Tập giá trị giới hạn |
-| `error` | `none`, loại exception | Kiểm tra số loại exception thực tế |
+| `module.identifier` | `inventory` | Suitable for grouping by module |
+| `module.name` | `Inventory Management` | Suitable if the name contains no sensitive details |
+| `module.invocation-type` | `bean`, `event listener` | Bounded set of values |
+| `error` | `none`, exception type | Check actual number of exception types |
 
-`module.method` là high-cardinality key. Nó hữu ích trong trace để biết method cụ thể, nhưng không nên mặc định đưa thành Prometheus label.
+`module.method` is a high-cardinality key. It is useful in traces to identify a specific method, but should not be promoted to a Prometheus label by default.
 
-### 5.1. Không đưa dữ liệu cá nhân vào label
+### 5.1. Do not put personal data into labels
 
-Tránh các label như:
+Avoid labels such as:
 
 ```text
 customer_id="customer-984132"
@@ -142,11 +142,11 @@ tenant_id="tenant-83"
 trace_id="4bf92f3577b34da6a3ce929d0e0e4736"
 ```
 
-Các giá trị này tạo cardinality cao, làm tăng chi phí lưu trữ và có thể làm lộ dữ liệu. Nếu cần tìm một giao dịch, dùng trace/log có quyền truy cập chặt chẽ và cơ chế truy vấn theo ID phù hợp; không biến ID thành dimension metric mặc định.
+These values create high cardinality, inflate storage costs, and can expose data. If a specific transaction must be located, use tightly access-controlled traces/logs and appropriate ID lookup mechanisms; do not turn IDs into default metric dimensions.
 
-### 5.2. Metric label nên dùng giá trị allowlist
+### 5.2. Metric labels should use allowlisted values
 
-Nếu thêm label nghiệp vụ, hãy dùng tập giá trị hữu hạn đã được review:
+If adding business labels, use a reviewed finite value set:
 
 ```java
 enum PaymentOutcome {
@@ -157,75 +157,75 @@ enum PaymentOutcome {
 }
 ```
 
-Không dùng trực tiếp message từ exception hoặc dữ liệu do client gửi làm tag. Chuẩn hóa lỗi về một tập mã ổn định, giới hạn số lượng giá trị và tránh nhúng thông tin đầu vào vào tên tag.
+Never use exception messages or client-supplied data directly as tags. Normalize errors to a stable code set, cap the number of values, and avoid embedding input data into tag names.
 
-### 5.3. Review meter filters và common tags
+### 5.3. Review meter filters and common tags
 
-Kiểm tra:
+Verify:
 
-- `MeterFilter` có loại bỏ meter/tag ngoài allowlist không.
-- Common tags có chứa hostname, instance ID hoặc environment nhạy cảm không.
-- Custom observation convention có thêm ID nghiệp vụ vào low-cardinality key không.
-- Histogram có được bật trên tất cả meter không cần thiết, làm tăng số series không.
-- Dashboard có cho phép query labels có dữ liệu nhạy cảm không.
+- Whether `MeterFilter` drops meters/tags outside the allowlist.
+- Whether common tags contain sensitive hostnames, instance IDs, or environments.
+- Whether custom observation conventions add business IDs to low-cardinality keys.
+- Whether histograms are enabled unnecessarily on all meters, inflating series counts.
+- Whether dashboards allow querying labels holding sensitive data.
 
-Không dựa vào `MeterFilter` như lớp duy nhất để bảo vệ PII. Tốt nhất là không tạo label nhạy cảm ngay từ đầu; filter là lớp phòng vệ bổ sung.
+Do not rely on `MeterFilter` as the sole layer protecting PII. It is best not to create sensitive labels in the first place; filters are an extra defense layer.
 
-## 6. Rà soát span attributes và trace baggage
+## 6. Reviewing span attributes and trace baggage
 
-Trace giúp theo dõi một request qua nhiều module/service. Chính khả năng liên kết này khiến một thuộc tính được thêm ở đầu request có thể đi theo trace qua nhiều thành phần và đến backend tập trung.
+Traces help follow a request across multiple modules/services. That very linking capability means an attribute added at the start of a request can ride along the trace through many components to a centralized backend.
 
-### 6.1. Span attributes nên có mục đích rõ ràng
+### 6.1. Span attributes should have a clear purpose
 
-Các thuộc tính thường hữu ích:
+Commonly useful attributes:
 
-- `service.name`, `deployment.environment.name` hoặc resource attributes tương đương.
-- Module identifier và invocation type.
+- `service.name`, `deployment.environment.name`, or equivalent resource attributes.
+- Module identifier and invocation type.
 - HTTP method, route template, status code.
-- Database system/operation ở mức cần thiết.
-- Error type đã chuẩn hóa.
+- Database system/operation at the necessary level.
+- Standardized error type.
 
-Rà soát trước khi export:
+Review before export:
 
-| Thuộc tính | Rủi ro | Hướng xử lý |
+| Attribute | Risk | Remediation |
 | --- | --- | --- |
-| `module.identifier` | Tiết lộ metadata nội bộ | Chỉ export cho audience được duyệt |
-| `module.method` | Lộ tên method nội bộ, cardinality cao | Giữ trong trace có kiểm soát; không chuyển thành metric label |
-| `http.url` | Có thể chứa query string hoặc ID trong path | Dùng route template, loại query nhạy cảm |
-| `http.request.header.*` | Có thể chứa Authorization, Cookie, session | Không capture toàn bộ header; allowlist header an toàn |
-| `db.statement` | Có thể chứa literal hoặc dữ liệu nghiệp vụ | Tắt hoặc sanitize statement; ưu tiên operation name |
-| `exception.message` | Có thể chứa input hoặc secret | Dùng exception type/code, làm sạch message |
-| `enduser.id` | Định danh cá nhân | Loại bỏ hoặc token hóa nếu có use case được duyệt |
+| `module.identifier` | Discloses internal metadata | Export only to approved audiences |
+| `module.method` | Exposes internal method names, high cardinality | Keep in controlled traces; do not convert into metric labels |
+| `http.url` | May contain query strings or IDs in paths | Use route templates; strip sensitive query parameters |
+| `http.request.header.*` | May contain Authorization, Cookie, session | Do not capture all headers; allowlist safe headers |
+| `db.statement` | May contain literals or business data | Disable or sanitize statements; prefer operation names |
+| `exception.message` | May contain input or secrets | Use exception type/code; sanitize messages |
+| `enduser.id` | Personal identifier | Remove or tokenize if an approved use case exists |
 
-Đừng bật capture toàn bộ request/response body hoặc toàn bộ HTTP headers chỉ để điều tra lỗi. Những payload này có thể chứa thông tin xác thực, dữ liệu cá nhân và bí mật nghiệp vụ.
+Do not enable capturing full request/response bodies or all HTTP headers just to debug errors. Those payloads can contain authentication credentials, personal data, and business secrets.
 
-### 6.2. Không đưa secret vào baggage
+### 6.2. Do not put secrets into baggage
 
-W3C Baggage có thể được propagate qua nhiều service boundary. Một giá trị baggage được thêm vào request có thể xuất hiện trong process downstream và được instrumentation đưa vào telemetry tùy cấu hình.
+W3C Baggage can propagate across multiple service boundaries. A baggage value added to a request can appear in downstream processes and be recorded into telemetry by instrumentation depending on configuration.
 
-Không đưa các giá trị sau vào baggage:
+Do not put the following values into baggage:
 
-- Authorization token, API key, cookie hoặc session token.
-- Email, phone, địa chỉ hoặc tên khách hàng.
-- Payment card/reference hoặc order payload.
-- Dữ liệu định danh cá nhân không cần cho routing/diagnostics.
+- Authorization tokens, API keys, cookies, or session tokens.
+- Emails, phone numbers, addresses, or customer names.
+- Payment cards/references or order payloads.
+- Personal identifying data unnecessary for routing/diagnostics.
 
-Chỉ propagate context tối thiểu, ví dụ một correlation value ngẫu nhiên đã được thiết kế cho mục đích trace liên service. Nếu ID có thể liên kết trở lại một người hoặc giao dịch, nó vẫn cần được phân loại và kiểm soát quyền truy cập.
+Propagate only minimal context, such as a random correlation value designed for cross-service tracing. If an ID can be linked back to a person or transaction, it still must be classified and access-controlled.
 
-### 6.3. Kiểm soát context propagation
+### 6.3. Control context propagation
 
-Context propagation giúp giữ trace parent/child qua HTTP, messaging hoặc executor. Không đồng nghĩa phải propagate mọi custom context key.
+Context propagation preserves trace parent/child links across HTTP, messaging, or executors. That does not mean propagating every custom context key.
 
-Với Spring Boot/Micrometer Tracing:
+With Spring Boot/Micrometer Tracing:
 
-- Giữ propagation format đã thống nhất, thường là W3C Trace Context.
-- Chỉ bật baggage fields có nhu cầu thực tế.
-- Cấu hình remote fields riêng nếu cần truyền qua service boundary.
-- Tránh copy toàn bộ MDC hoặc security context vào baggage.
-- Kiểm tra instrumentation của HTTP client và messaging có inject/extract đúng header.
-- Không cho client bên ngoài tự do đặt custom baggage key được backend tin cậy như identity.
+- Keep a consistent propagation format, typically W3C Trace Context.
+- Enable only baggage fields with an actual need.
+- Configure remote fields explicitly if propagation across service boundaries is required.
+- Avoid copying the entire MDC or security context into baggage.
+- Verify HTTP client and messaging instrumentation inject/extract headers properly.
+- Do not let external clients freely set custom baggage keys trusted by the backend as identity.
 
-Ví dụ cấu hình chỉ khai báo một correlation field đã được duyệt (tên property có thể khác theo dòng Spring Boot và tracing bridge; kiểm tra application properties đúng phiên bản):
+Example configuration declaring only an approved correlation field (exact property names may vary by Spring Boot line and tracing bridge; verify application properties for your exact version):
 
 ```yaml
 management:
@@ -238,38 +238,38 @@ management:
           - correlation-id
 ```
 
-Đây là ví dụ minh họa cách giới hạn field; chỉ sử dụng nếu ứng dụng thực sự cần correlation ID qua service boundary. Không dùng nó để truyền access token, customer email hoặc dữ liệu nghiệp vụ.
+This example illustrates restricting fields; use it only if the application truly needs a correlation ID across service boundaries. Never use it to pass access tokens, customer emails, or business data.
 
-### 6.4. Trace sampling không phải redaction
+### 6.4. Trace sampling is not redaction
 
-Sampling giảm số lượng trace được giữ hoặc export. Nó không làm sạch nội dung của trace được chọn. Nếu 1% trace được sample nhưng trace đó chứa token, token vẫn bị export.
+Sampling reduces the number of traces retained or exported. It does not sanitize the contents of selected traces. If 1% of traces are sampled and one sampled trace contains a token, that token is still exported.
 
-Không dùng sampling thay cho:
+Do not use sampling in place of:
 
-- Loại bỏ thuộc tính nhạy cảm.
-- Giới hạn header/payload capture.
-- Redaction tại instrumentation/collector.
-- Access control và retention.
+- Removing sensitive attributes.
+- Limiting header/payload capture.
+- Redaction in instrumentation/collectors.
+- Access control and retention.
 
-## 7. Rà soát application logs, MDC và exception
+## 7. Reviewing application logs, MDC, and exceptions
 
-Logs thường chứa nhiều nội dung tự do hơn metrics và traces. Structured logging giúp truy vấn tốt hơn nhưng không tự động an toàn hơn.
+Logs typically contain more free-form content than metrics and traces. Structured logging improves queryability but does not make logs automatically safer.
 
-### 7.1. Các trường log cần review
+### 7.1. Log fields to review
 
-| Trường | Ví dụ rủi ro | Khuyến nghị |
+| Field | Risk example | Recommendation |
 | --- | --- | --- |
-| `message` | Nội dung request hoặc payload event | Viết message theo template, không nối raw input |
-| `traceId`, `spanId` | Liên kết tới trace có quyền hạn khác | Giữ khi cần correlation, kiểm soát quyền đọc backend |
-| `userId`, `customerEmail` | PII hoặc identifier | Không log mặc định; dùng pseudonymous ID nếu được duyệt |
-| `authorization`, `cookie` | Credential | Không log |
-| `exception.message` | SQL, URL, token hoặc input nhạy cảm | Chuẩn hóa error code/type; sanitize message |
-| `request.body`, `response.body` | Payload đầy đủ | Tắt mặc định; chỉ capture có chọn lọc trong môi trường được kiểm soát |
-| `MDC` custom fields | Dữ liệu được copy xuyên request | Allowlist field, review nguồn và lifecycle |
+| `message` | Request contents or event payloads | Write messages from templates; never concatenate raw input |
+| `traceId`, `spanId` | Links to traces with different permission scopes | Keep when needed for correlation; control backend read access |
+| `userId`, `customerEmail` | PII or identifiers | Do not log by default; use approved pseudonymous IDs if needed |
+| `authorization`, `cookie` | Credentials | Never log |
+| `exception.message` | SQL, URLs, tokens, or sensitive input | Standardize error codes/types; sanitize messages |
+| `request.body`, `response.body` | Full payloads | Disabled by default; capture selectively only in controlled environments |
+| `MDC` custom fields | Data copied across requests | Allowlist fields; review sources and lifecycle |
 
-### 7.2. Structured logging không thay thế data review
+### 7.2. Structured logging does not replace data review
 
-Ví dụ log an toàn hơn:
+Safer log example:
 
 ```java
 log.warn(
@@ -280,7 +280,7 @@ log.warn(
 );
 ```
 
-Tránh:
+Avoid:
 
 ```java
 log.warn(
@@ -290,7 +290,7 @@ log.warn(
 );
 ```
 
-Không dùng exception message không kiểm soát:
+Do not use uncontrolled exception messages:
 
 ```java
 catch (RuntimeException ex) {
@@ -299,45 +299,45 @@ catch (RuntimeException ex) {
 }
 ```
 
-Exception message có thể chứa SQL, URL, header hoặc giá trị đầu vào. Nếu cần stack trace để điều tra, giữ quyền truy cập log chặt chẽ và sanitize dữ liệu ở nguồn; không ghi credential vào exception.
+Exception messages can contain SQL, URLs, headers, or input values. When stack traces are needed for investigation, enforce strict log access permissions and sanitize data at the source; never put credentials into exceptions.
 
-### 7.3. MDC và context propagation
+### 7.3. MDC and context propagation
 
-MDC có thể chứa trace ID, span ID và các field do ứng dụng thêm. Khi dùng executor/reactive pipeline, context có thể được propagate sang thread khác. Điều này hữu ích cho correlation nhưng cũng làm tăng phạm vi dữ liệu đi qua hệ thống.
+MDC can hold trace IDs, span IDs, and application-added fields. When using executors/reactive pipelines, context can be propagated to other threads. This aids correlation yet widens the reach of data flowing through the system.
 
 Review:
 
-- Field nào được đưa vào MDC?
-- Field đó được tạo từ nguồn tin cậy hay input bên ngoài?
-- Có chứa PII/secret không?
-- Có được clear khi request kết thúc không?
-- Async task có nhận context cần thiết hay copy cả context không cần thiết?
-- Log encoder có tự export toàn bộ MDC map không?
+- Which fields are placed into MDC?
+- Are those fields created from trusted sources or external input?
+- Do they contain PII/secrets?
+- Are they cleared when the request finishes?
+- Do async tasks receive only needed context, or copy unnecessary context as well?
+- Does the log encoder automatically export the entire MDC map?
 
-Không đưa nguyên `SecurityContext`, JWT claims hoặc toàn bộ request headers vào MDC. Chỉ thêm những field đã được duyệt và cần cho truy vấn vận hành.
+Do not place raw `SecurityContext`, JWT claims, or full request headers into MDC. Add only approved fields needed for operational queries.
 
-## 8. Redaction tại nguồn và tại collector
+## 8. Redaction at the source and at the collector
 
-Ưu tiên loại bỏ dữ liệu nhạy cảm ngay tại nơi tạo telemetry. Collector processor là lớp phòng vệ bổ sung, đặc biệt hữu ích khi nhiều service gửi dữ liệu về cùng một pipeline.
+Prefer removing sensitive data right where telemetry is created. Collector processors are an extra defense layer, especially helpful when multiple services ship data into a shared pipeline.
 
-### 8.1. Redact tại nguồn
+### 8.1. Redact at the source
 
-Ví dụ:
+Examples:
 
-- Không tạo metric label từ email hoặc customer ID.
-- Không thêm token vào span attribute.
-- Không log request/response body mặc định.
-- Không propagate secret qua baggage.
-- Dùng route template thay URL có ID thực.
-- Chuẩn hóa exception thành error type/code.
+- Do not create metric labels from emails or customer IDs.
+- Do not add tokens to span attributes.
+- Do not log request/response bodies by default.
+- Do not propagate secrets via baggage.
+- Use route templates instead of URLs containing real IDs.
+- Standardize exceptions into error types/codes.
 
-Redact tại nguồn giúp dữ liệu không rời process, giảm nguy cơ xuất hiện trong queue, retry buffer hoặc log của collector.
+Source redaction keeps data from leaving the process, reducing the risk of appearing in queues, retry buffers, or collector logs.
 
-### 8.2. Redact tại OpenTelemetry Collector
+### 8.2. Redact at the OpenTelemetry Collector
 
-Collector có thể dùng processor để xóa hoặc biến đổi attribute trước khi export. Với OpenTelemetry Collector Contrib, các processor như `attributes`, `transform` hoặc `filter` có thể hỗ trợ các chính sách khác nhau tùy phiên bản/distribution.
+The Collector can use processors to delete or transform attributes before exporting. With OpenTelemetry Collector Contrib, processors such as `attributes`, `transform`, or `filter` can support different policies depending on version/distribution.
 
-Ví dụ minh họa cấu hình processor xóa một số span attributes:
+Illustrative processor configuration deleting several span attributes:
 
 ```yaml
 processors:
@@ -358,175 +358,175 @@ service:
       exporters: [otlp/secure-backend]
 ```
 
-Đây là ví dụ cấu trúc; xác nhận processor, semantic attribute names và cú pháp đúng với bản Collector đang chạy. Attribute do instrumentation tạo có thể dùng tên khác; phải kiểm tra payload thực tế trước khi viết rule.
+This is a structural example; verify the exact processor, semantic attribute names, and syntax for your running Collector version. Attributes generated by instrumentation may use different names; inspect actual payloads before writing rules.
 
-Đối với log body hoặc attribute lồng nhau, cần processor hỗ trợ đúng cấu trúc và biểu thức. Không giả định xóa một attribute sẽ tự động xóa mọi bản sao của giá trị trong message, exception stack hoặc resource attributes.
+For log bodies or nested attributes, choose a processor supporting the right structure and expressions. Do not assume deleting one attribute automatically deletes every copy of that value inside messages, exception stacks, or resource attributes.
 
-### 8.3. Không chỉ xóa key có tên rõ ràng
+### 8.3. Do not delete only keys with obvious names
 
-Secret có thể bị ghi vào các trường khác nhau:
+Secrets can end up in various fields:
 
-- Header `Authorization` trong span.
-- Query string trong `url.full`.
-- Exception message.
-- Structured log message.
-- Event payload được serialize.
-- Baggage hoặc custom attribute.
+- `Authorization` header inside spans.
+- Query strings inside `url.full`.
+- Exception messages.
+- Structured log messages.
+- Serialized event payloads.
+- Baggage or custom attributes.
 
-Một chính sách redaction tốt kết hợp:
+A strong redaction policy combines:
 
-1. Allowlist attribute được phép export.
-2. Delete các field nhạy cảm đã biết.
-3. Transform hoặc mask dữ liệu theo quy tắc rõ ràng.
-4. Kiểm thử bằng dữ liệu giả có marker nhạy cảm.
-5. Kiểm tra output sau collector, không chỉ input trước collector.
+1. Allowlisting attributes permitted for export.
+2. Deleting known sensitive fields.
+3. Transforming or masking data using clear rules.
+4. Testing with fake data containing sensitive markers.
+5. Inspecting output after the collector, not only input before the collector.
 
-Nếu backend hoặc collector lưu raw payload trước khi processor chạy, phải xem xét cả queue, disk buffer và failure path.
+If the backend or collector persists raw payloads before processors run, inspect queues, disk buffers, and failure paths as well.
 
-## 9. Review dashboard, alert và tài liệu chia sẻ
+## 9. Reviewing dashboards, alerts, and shared documentation
 
-Ngay cả khi raw telemetry đã được bảo vệ, dashboard hoặc alert có thể tạo một đường rò rỉ khác.
+Even when raw telemetry is protected, dashboards or alerts can create another leak path.
 
-### 12.1. Dashboard dành cho nội bộ
+### 12.1. Internal dashboards
 
-Trước khi cấp quyền xem dashboard:
+Before granting dashboard viewing permissions:
 
-- Giới hạn datasource permissions theo team/service.
-- Kiểm tra variables không cho truy vấn tùy ý các label nhạy cảm.
-- Ẩn raw trace/log panel khỏi nhóm không cần điều tra chi tiết.
-- Kiểm tra link từ panel sang trace/log có giữ nguyên access control của backend.
-- Giới hạn download/export nếu dữ liệu có thể chứa định danh.
-- Không dùng dashboard permission rộng hơn datasource permission.
-- Review annotation, dashboard description và query text để loại URL nội bộ hoặc thông tin triển khai không cần thiết.
+- Restrict datasource permissions by team/service.
+- Verify variables do not allow arbitrary querying of sensitive labels.
+- Hide raw trace/log panels from groups that do not need detailed investigation.
+- Verify links from panels to traces/logs preserve backend access controls.
+- Restrict downloads/exports if data may contain identifiers.
+- Never set dashboard permissions broader than datasource permissions.
+- Review annotations, dashboard descriptions, and query text to remove internal URLs or unnecessary deployment details.
 
-### 12.2. Dashboard chia sẻ với đối tác hoặc công chúng
+### 12.2. Dashboards shared with partners or the public
 
-Tạo dashboard riêng, chỉ chứa aggregate đã được duyệt:
+Build separate dashboards containing only approved aggregates:
 
-| Có thể phù hợp sau review | Không nên công khai mặc định |
+| May be suitable after review | Should not be public by default |
 | --- | --- |
-| Availability theo ngày/tuần | Raw trace và span attributes |
-| Latency percentile tổng hợp | Request URL có ID thực |
-| Error rate theo service đã duyệt | Exception message/stack trace |
-| Release status đã được phép chia sẻ | Package/module dependency nội bộ |
-| SLO compliance đã tổng hợp | Customer/tenant/order identifiers |
+| Daily/weekly availability | Raw traces and span attributes |
+| Aggregated latency percentiles | Request URLs with real IDs |
+| Error rates by approved service | Exception messages/stack traces |
+| Release status approved for sharing | Internal package/module dependencies |
+| Aggregated SLO compliance | Customer/tenant/order identifiers |
 
-Nếu đối tác cần thông tin về một module cụ thể, xác định module identifier đó có được phép chia sẻ không. Có thể dùng nhãn logic thay cho tên nội bộ nếu tài liệu công khai không cần lộ cấu trúc triển khai.
+If a partner needs information about a specific module, decide whether that module identifier may be shared. You can use logical labels instead of internal names if public documentation does not need to expose implementation structure.
 
-### 12.3. Alert notification cũng là một bản export
+### 12.3. Alert notifications are also an export
 
-Email, chat, ticket và webhook có thể lưu nội dung lâu hơn trace backend. Review các trường:
+Email, chat, tickets, and webhooks can retain content longer than the trace backend. Review these fields:
 
-- Summary và description.
-- Labels được render trong template.
-- Runbook/dashboard URL.
-- Screenshot hoặc query result đính kèm.
-- Resolved notification và incident notes.
+- Summary and description.
+- Labels rendered in templates.
+- Runbook/dashboard URLs.
+- Attached screenshots or query results.
+- Resolved notifications and incident notes.
 
-Không đưa raw customer ID, token, request body hoặc exception message vào alert annotation. Nếu notification được gửi sang nhà cung cấp bên ngoài, áp dụng cùng data classification và retention review như telemetry backend.
+Do not put raw customer IDs, tokens, request bodies, or exception messages into alert annotations. If notifications are sent to external providers, apply the same data classification and retention review as telemetry backends.
 
-## 10. Quy trình phê duyệt trước khi export
+## 10. Approval workflow before export
 
-Áp dụng quy trình có thể lặp lại mỗi khi thêm exporter, đổi collector, mở dashboard hoặc thay instrumentation:
+Apply a repeatable workflow whenever adding an exporter, changing collectors, opening dashboards, or updating instrumentation:
 
 ```mermaid
 flowchart TD
-    A["Xác định mục đích và audience"] --> B["Lập inventory telemetry"]
-    B --> C["Phân loại attributes, labels và log fields"]
-    C --> D["Loại dữ liệu không cần tại nguồn"]
-    D --> E["Cấu hình collector redaction/allowlist"]
-    E --> F["Thiết lập endpoint security, sampling và retention"]
-    F --> G["Kiểm thử synthetic markers sau export"]
-    G --> H{"Có secret/PII ngoài policy?"}
-    H -- "Có" --> D
-    H -- "Không" --> I["Review quyền backend và dashboard"]
-    I --> J["Owner + Security phê duyệt"]
-    J --> K["Export theo phạm vi đã duyệt"]
+    A["Define purpose and audience"] --> B["Build telemetry inventory"]
+    B --> C["Classify attributes, labels, and log fields"]
+    C --> D["Remove unneeded data at source"]
+    D --> E["Configure collector redaction/allowlist"]
+    E --> F["Configure endpoint security, sampling, and retention"]
+    F --> G["Test synthetic markers post-export"]
+    G --> H{"Any out-of-policy secrets/PII?"}
+    H -- "Yes" --> D
+    H -- "No" --> I["Review backend and dashboard permissions"]
+    I --> J["Owner + Security approval"]
+    J --> K["Export within approved scope"]
 ```
 
-### 13.1. Nội dung của một approval record
+### 13.1. Contents of an approval record
 
-Lưu lại:
+Record:
 
-| Trường | Nội dung |
+| Field | Contents |
 | --- | --- |
-| Purpose | Câu hỏi vận hành cần telemetry trả lời |
+| Purpose | Operational questions the telemetry must answer |
 | Data sources | Metrics, traces, logs, events, Actuator |
-| Attributes | Danh sách key được phép export |
-| Exclusions | Secret/PII/payload không được export |
+| Attributes | List of keys permitted for export |
+| Exclusions | Secrets/PII/payloads excluded from export |
 | Destination | Collector/backend/region |
-| Audience | Nhóm user, service account và đối tác |
+| Audience | User groups, service accounts, and partners |
 | Controls | TLS, authentication, RBAC, redaction, sampling |
-| Retention | Thời hạn lưu, backup, deletion |
-| Owner | Service owner và platform/security reviewer |
-| Review date | Ngày xem xét lại hoặc khi thay đổi lớn |
+| Retention | Retention duration, backups, deletion |
+| Owner | Service owner and platform/security reviewers |
+| Review date | Re-review date or upon major changes |
 
-Không coi việc bật exporter hoặc thêm endpoint là một thay đổi cấu hình nhỏ. Nó có thể thay đổi nơi dữ liệu được xử lý, người có thể đọc và thời gian dữ liệu tồn tại.
+Do not treat enabling an exporter or adding an endpoint as a minor configuration tweak. It can change where data is processed, who can read it, and how long it persists.
 
-### 13.2. Thay đổi cần review lại
+### 13.2. Changes requiring re-review
 
-Review lại khi:
+Re-review when:
 
-- Thêm custom span attribute, metric tag hoặc MDC field.
-- Bật capture HTTP headers, request body hoặc SQL statement.
-- Thêm baggage field hoặc thay propagation format.
-- Thay đổi sampling policy.
-- Thêm collector processor/exporter hoặc backend vendor.
-- Mở dashboard public link hoặc thêm đối tác.
-- Thay đổi retention, region, backup hoặc access roles.
-- Nâng Spring Boot, Micrometer, OpenTelemetry instrumentation hoặc Spring Modulith làm thay đổi telemetry schema.
+- Adding custom span attributes, metric tags, or MDC fields.
+- Enabling capture of HTTP headers, request bodies, or SQL statements.
+- Adding baggage fields or changing propagation formats.
+- Changing sampling policies.
+- Adding collector processors/exporters or backend vendors.
+- Opening public dashboard links or adding partners.
+- Changing retention, region, backups, or access roles.
+- Upgrading Spring Boot, Micrometer, OpenTelemetry instrumentation, or Spring Modulith in ways that alter the telemetry schema.
 
-## 11. Xử lý khi phát hiện telemetry đã bị lộ
+## 11. Handling cases where telemetry has already been exposed
 
-Nếu phát hiện secret hoặc dữ liệu nhạy cảm trong telemetry:
+If secrets or sensitive data are detected in telemetry:
 
-1. **Dừng nguồn phát sinh:** tắt field capture hoặc exporter gây lộ nếu có thể làm an toàn.
-2. **Giới hạn truy cập:** thu hồi public link, giảm backend permissions và khóa token bị lộ.
-3. **Đánh giá phạm vi:** xác định loại dữ liệu, thời gian, service, backend, collector queue, archive và người đã truy cập.
-4. **Xử lý credential:** rotate/revoke token, API key, password hoặc certificate có nguy cơ lộ.
-5. **Xóa/giới hạn bản sao:** làm theo quy trình deletion/retention của backend, replica, backup và nhà cung cấp.
-6. **Thông báo đúng kênh:** phối hợp security, data owner, legal/privacy và incident response theo policy tổ chức.
-7. **Sửa nguyên nhân:** thêm test marker, source-level guard và collector policy.
-8. **Xác nhận khắc phục:** chạy lại test export và kiểm tra backend không còn dữ liệu bị cấm trong phạm vi có thể kiểm chứng.
+1. **Stop the source:** disable the offending field capture or exporter if safe to do so.
+2. **Restrict access:** revoke public links, tighten backend permissions, and disable compromised tokens.
+3. **Assess scope:** identify data types, timeframes, services, backends, collector queues, archives, and who accessed them.
+4. **Handle credentials:** rotate/revoke tokens, API keys, passwords, or certificates at risk of exposure.
+5. **Delete/limit copies:** follow deletion/retention workflows for backends, replicas, backups, and vendors.
+6. **Notify proper channels:** coordinate with security, data owners, legal/privacy, and incident response per organizational policy.
+7. **Fix root cause:** add marker tests, source-level guards, and collector policies.
+8. **Verify remediation:** re-run export tests and confirm no forbidden data remains in the backend within verifiable scope.
 
-Không chỉ xóa một panel hoặc sửa dashboard. Dữ liệu có thể vẫn tồn tại trong raw index, trace archive, collector queue, export file, notification hoặc backup.
+Do not merely delete a panel or edit a dashboard. Data may still reside in raw indexes, trace archives, collector queues, export files, notifications, or backups.
 
-## 12. Checklist thực hành
+## 12. Practical checklist
 
-- [ ] Lập inventory nguồn telemetry, collector, backend, dashboard và audience.
-- [ ] Phân loại dữ liệu public, internal, confidential, secret và personal/regulated.
-- [ ] Chỉ thu thập thuộc tính cần thiết cho mục tiêu vận hành.
-- [ ] Không đưa token, cookie, password hoặc private key vào telemetry.
-- [ ] Không dùng email, customer ID, order ID, tenant ID hoặc trace ID làm metric label.
-- [ ] Giữ `module.method` ở trace khi cần; không biến thành metric label mặc định.
-- [ ] Review span attributes, HTTP headers, URL, database statement và exception.
-- [ ] Giới hạn baggage fields; không propagate security context hoặc credential.
-- [ ] Allowlist MDC fields và bảo đảm context được clear đúng lifecycle.
-- [ ] Redact tại nguồn; dùng collector processor như lớp phòng vệ bổ sung.
-- [ ] Kiểm tra processor thực sự nằm trong pipeline export.
-- [ ] Bảo vệ Actuator, Prometheus scrape và OTLP receiver bằng network boundary, TLS và authentication.
-- [ ] Không public management port hoặc OTLP receiver nếu không có nhu cầu được duyệt.
-- [ ] Xác định sampling, retention, backup, deletion và data region.
-- [ ] Phân quyền backend, dashboard, raw trace/log search và download theo vai trò.
-- [ ] Không dùng public dashboard link cho raw telemetry nội bộ.
-- [ ] Kiểm thử synthetic markers trong logs, metrics, traces, collector output và backend test index.
-- [ ] Kiểm tra cả span con, exception, events, resource attributes và baggage.
-- [ ] Review alert notification, runbook link và webhook như một kênh export dữ liệu.
-- [ ] Lưu approval record và review lại khi instrumentation/exporter thay đổi.
+- [ ] Inventory telemetry sources, collectors, backends, dashboards, and audiences.
+- [ ] Classify data as public, internal, confidential, secret, and personal/regulated.
+- [ ] Collect only attributes necessary for operational goals.
+- [ ] Never put tokens, cookies, passwords, or private keys into telemetry.
+- [ ] Never use emails, customer IDs, order IDs, tenant IDs, or trace IDs as metric labels.
+- [ ] Keep `module.method` in traces when needed; never make it a default metric label.
+- [ ] Review span attributes, HTTP headers, URLs, database statements, and exceptions.
+- [ ] Restrict baggage fields; never propagate security contexts or credentials.
+- [ ] Allowlist MDC fields and ensure context is cleared per lifecycle.
+- [ ] Redact at the source; use collector processors as an extra defense layer.
+- [ ] Verify processors are actually wired into export pipelines.
+- [ ] Protect Actuator, Prometheus scrape, and OTLP receivers with network boundaries, TLS, and authentication.
+- [ ] Do not expose management ports or OTLP receivers publicly without approved need.
+- [ ] Define sampling, retention, backups, deletion, and data regions.
+- [ ] Enforce role-based permissions on backends, dashboards, raw trace/log searches, and downloads.
+- [ ] Never use public dashboard links for internal raw telemetry.
+- [ ] Test synthetic markers in logs, metrics, traces, collector output, and test backend indexes.
+- [ ] Inspect child spans, exceptions, events, resource attributes, and baggage as well.
+- [ ] Review alert notifications, runbook links, and webhooks as data export channels.
+- [ ] Store approval records and re-review when instrumentation/exporters change.
 
-### 8.4. Masking và hashing không tự động làm dữ liệu vô danh
+### 8.4. Masking and hashing do not automatically anonymize data
 
-Ví dụ `sha256(customerId)` vẫn tạo giá trị ổn định có thể liên kết nhiều hoạt động của cùng một khách hàng. Nếu không có salt/key hoặc nếu miền ID nhỏ, giá trị hash có thể bị dò ngược. Pseudonymization giảm khả năng nhận diện trực tiếp nhưng không nhất thiết loại bỏ nghĩa vụ bảo vệ dữ liệu.
+For example, `sha256(customerId)` still yields a stable value capable of linking multiple activities of the same customer. Without a salt/key or if the ID space is small, hash values can be brute-forced. Pseudonymization reduces direct identification risk but does not necessarily remove data protection obligations.
 
-Chỉ dùng tokenization/hash khi có mục đích rõ ràng, quản lý khóa phù hợp và review khả năng liên kết dữ liệu.
+Use tokenization/hashing only with a clear purpose, proper key management, and a review of data linkability.
 
-## 13. Bảo vệ Actuator, Prometheus và OTLP endpoints
+## 13. Protecting Actuator, Prometheus, and OTLP endpoints
 
-Telemetry có thể bị lộ ngay cả khi log/span đã được sanitize nếu endpoint quản trị hoặc collector ingestion mở cho mạng không tin cậy.
+Telemetry can still leak even when logs/spans are sanitized if administrative endpoints or collector ingestion are open to untrusted networks.
 
-### 9.1. Actuator exposure theo allowlist
+### 9.1. Allowlist-based Actuator exposure
 
-Chỉ expose những endpoint cần cho hoạt động:
+Expose only the endpoints needed for operations:
 
 ```yaml
 management:
@@ -536,9 +536,9 @@ management:
         include: "health,metrics,prometheus"
 ```
 
-Nếu cần module graph cho nhóm kiến trúc, cân nhắc cấp riêng `modulith` với authorization tương ứng. Không thêm `env`, `configprops`, `beans` hoặc `heapdump` vào allowlist chỉ để tiện debug.
+If the architecture team needs the module graph, consider enabling `modulith` separately with corresponding authorization. Do not add `env`, `configprops`, `beans`, or `heapdump` to the allowlist just for debugging convenience.
 
-Khi phiên bản Spring Boot hỗ trợ endpoint access properties, có thể đặt access mặc định là `none` và chỉ bật read cho endpoint cần thiết:
+When your Spring Boot version supports endpoint access properties, set default access to `none` and enable read-only access only for needed endpoints:
 
 ```yaml
 management:
@@ -554,11 +554,11 @@ management:
       access: read-only
 ```
 
-Endpoint access và exposure là hai lớp khác nhau. Access `read-only` không xác thực caller; vẫn cần Spring Security và network policy. Kiểm tra đúng phiên bản Spring Boot vì endpoint access properties không có trong mọi dòng cũ.
+Endpoint access and exposure are two separate layers. `read-only` access does not authenticate callers; Spring Security and network policies are still required. Verify your exact Spring Boot version because endpoint access properties do not exist in every older line.
 
-### 9.2. Đặt management server trên network riêng
+### 9.2. Place the management server on a separate network
 
-Ví dụ:
+Example:
 
 ```yaml
 server:
@@ -573,36 +573,36 @@ management:
         include: "health,metrics,prometheus"
 ```
 
-Chỉ cho phép Prometheus/monitoring workloads hoặc operations network truy cập port 9091. Không publish management port qua public ingress hoặc load balancer dành cho người dùng.
+Allow only Prometheus/monitoring workloads or operations networks to access port 9091. Do not publish the management port through a public ingress or user-facing load balancer.
 
-Nếu monitoring chạy trên host/pod khác, không bind loopback một cách máy móc. Chọn bind address và network policy phù hợp topology triển khai.
+If monitoring runs on another host/pod, do not bind loopback mechanically. Choose bind addresses and network policies matching your deployment topology.
 
-### 9.3. Bảo vệ Prometheus scrape
+### 9.3. Protect Prometheus scraping
 
-Prometheus scrape endpoint thường chứa metrics của nhiều subsystem. Nếu có thông tin nội bộ hoặc label không phù hợp, người có thể đọc endpoint sẽ thu thập được nhiều dữ liệu cùng lúc.
+A Prometheus scrape endpoint often exposes metrics from many subsystems. If internal details or unsuitable labels exist, anyone able to read the endpoint collects large amounts of data at once.
 
-Kiểm soát:
+Controls:
 
-- Scrape từ network segment/workload identity được phép.
-- Dùng TLS và authentication phù hợp nếu endpoint đi qua mạng không tin cậy.
-- Cấp credential riêng cho scraper, quyền chỉ đọc đúng endpoint cần thiết.
-- Không tái sử dụng credential của người vận hành hoặc API nghiệp vụ.
-- Giới hạn exposure của các endpoint khác trên cùng management server.
-- Review metric labels trước khi mở dashboard hoặc API query cho nhóm rộng hơn.
+- Scrape from permitted network segments/workload identities.
+- Use TLS and appropriate authentication if the endpoint traverses untrusted networks.
+- Issue dedicated scraper credentials with read-only permissions to exact required endpoints.
+- Do not reuse operator or business API credentials.
+- Restrict exposure of other endpoints on the same management server.
+- Review metric labels before opening dashboards or query APIs to broader groups.
 
-### 9.4. Bảo vệ OTLP receiver và exporter
+### 9.4. Protect OTLP receivers and exporters
 
-OTLP receiver nhận telemetry từ application/agent; exporter gửi telemetry tới backend. Cần bảo vệ cả hai hướng:
+OTLP receivers accept telemetry from applications/agents; exporters send telemetry to backends. Protect both directions:
 
-| Thành phần | Rủi ro | Kiểm soát |
+| Component | Risk | Control |
 | --- | --- | --- |
-| OTLP receiver | Attacker gửi dữ liệu giả, gây DoS hoặc chèn dữ liệu độc hại | Không public receiver; TLS, authentication, network policy, rate limit |
-| Collector exporter | Telemetry gửi nhầm endpoint hoặc lộ credential | TLS, secret management, egress allowlist, endpoint review |
-| Collector queue/buffer | Dữ liệu nhạy cảm lưu tạm trên disk | Quyền filesystem, encryption, retention và cleanup |
-| Collector debug/logging | Payload có thể xuất hiện trong log debug | Không bật verbose payload logging ở production |
-| Backend ingestion API | Token có thể bị lạm dụng để gửi/đọc dữ liệu | Credential riêng, scope tối thiểu, rotate và audit |
+| OTLP receiver | Attackers inject fake data, cause DoS, or insert malicious data | Keep non-public; TLS, authentication, network policy, rate limits |
+| Collector exporter | Telemetry sent to wrong endpoint or credentials leaked | TLS, secret management, egress allowlist, endpoint review |
+| Collector queue/buffer | Sensitive data temporarily stored on disk | Filesystem permissions, encryption, retention, and cleanup |
+| Collector debug/logging | Payloads may appear in debug logs | Do not enable verbose payload logging in production |
+| Backend ingestion API | Tokens abused to send/read data | Dedicated credentials, minimal scope, rotation, and auditing |
 
-Ví dụ cấu hình OTLP receiver không nên mở trên public interface:
+Example OTLP receiver configuration that must not be opened on public interfaces:
 
 ```yaml
 receivers:
@@ -614,68 +614,68 @@ receivers:
         endpoint: 0.0.0.0:4318
 ```
 
-Đoạn này chỉ minh họa listener ports. Bind `0.0.0.0` làm receiver lắng nghe trên mọi interface trong network namespace; nó **không tự bật authentication hoặc TLS**. Chỉ dùng khi network boundary chặn nguồn truy cập không tin cậy và đã cấu hình transport security tương ứng. Nếu không cần public interface, bind vào interface riêng hoặc localhost theo topology.
+This snippet only illustrates listener ports. Binding `0.0.0.0` makes the receiver listen on all interfaces in the network namespace; it **does not enable authentication or TLS automatically**. Use it only when network boundaries block untrusted sources and matching transport security is configured. If public interfaces are unnecessary, bind to private interfaces or localhost per topology.
 
-Không nhúng API key trực tiếp vào file cấu hình version control. Dùng secret store/secret file, giới hạn quyền đọc và rotate credential khi thay đổi owner hoặc nghi ngờ lộ.
+Never embed API keys directly into version-controlled config files. Use secret stores/secret files, restrict read permissions, and rotate credentials on owner changes or suspected exposure.
 
-## 14. Sampling, retention và quyền truy cập backend
+## 14. Sampling, retention, and backend access permissions
 
-### 10.1. Sampling theo mục đích
+### 10.1. Purpose-driven sampling
 
-Sampling giúp kiểm soát lượng trace và chi phí. Một chính sách có thể:
+Sampling controls trace volume and cost. A policy may:
 
-- Giữ tỷ lệ thấp cho traffic thông thường.
-- Giữ nhiều trace hơn cho error hoặc latency cao bằng tail sampling nếu kiến trúc collector hỗ trợ.
-- Dùng sampling deterministic trong test để assertion không ngẫu nhiên.
-- Giữ trace đầy đủ trong thời gian ngắn ở môi trường điều tra được kiểm soát.
+- Keep a low sampling rate for normal traffic.
+- Retain more traces for errors or high latency via tail sampling if the collector architecture supports it.
+- Use deterministic sampling in tests so assertions are not flaky.
+- Retain full traces briefly in controlled investigation environments.
 
-Sampling không phải cơ chế xóa PII/secret. Dữ liệu nhạy cảm phải được loại bỏ trước khi sampling/export. Tail sampling cũng có thể cần buffer trace ở collector; đánh giá buffer, disk queue và quyền truy cập ở đó.
+Sampling is not a PII/secret deletion mechanism. Sensitive data must be removed before sampling/export. Tail sampling may also require buffering traces in the collector; evaluate buffers, disk queues, and access permissions there.
 
-### 10.2. Retention theo loại dữ liệu
+### 10.2. Retention by data category
 
-Không áp dụng một retention duy nhất cho mọi telemetry:
+Do not apply a single retention period to all telemetry:
 
-| Loại dữ liệu | Đặc điểm | Chính sách cần xác định |
+| Data category | Characteristics | Policies to define |
 | --- | --- | --- |
-| Metrics | Aggregated time series, thường ít chi tiết cá nhân hơn | Retention theo nhu cầu SLO/capacity và chi phí |
-| Traces | Chi tiết từng request/span, có thể chứa attributes nhạy cảm | Retention ngắn hơn hoặc phân tầng theo sampling/incident |
-| Logs | Message và exception có thể chứa nội dung tự do | Retention theo điều tra, audit và chính sách dữ liệu |
-| Collector queue | Dữ liệu chờ export/retry | Thời gian tồn tại, encryption, disk access, cleanup |
-| Dashboard/export | Bản sao hoặc snapshot có thể tải xuống | Quyền chia sẻ, expiry và quy trình thu hồi |
+| Metrics | Aggregated time series, typically less personal detail | Retention based on SLO/capacity needs and cost |
+| Traces | Per-request/span details, may carry sensitive attributes | Shorter retention or tiered by sampling/incident |
+| Logs | Messages and exceptions may hold free-form content | Retention per investigation, audit, and data policies |
+| Collector queue | Data awaiting export/retry | Lifetime, encryption, disk access, cleanup |
+| Dashboards/exports | Copies or downloadable snapshots | Sharing rights, expiry, and revocation procedures |
 
-Xác định retention, backup, deletion và legal hold với data owner/security/legal theo chính sách tổ chức. Không mặc định xóa trên dashboard đồng nghĩa dữ liệu đã bị xóa khỏi backend, replica, archive hoặc backup.
+Define retention, backups, deletion, and legal holds with data owners/security/legal per organizational policy. Do not assume deleting from a dashboard deletes data from backends, replicas, archives, or backups.
 
-### 10.3. Phân quyền backend theo vai trò
+### 10.3. Role-based backend authorization
 
-Áp dụng quyền tối thiểu:
+Apply least privilege:
 
-- Developer xem service/module thuộc phạm vi công việc.
-- On-call xem trace/log cần thiết trong ca trực.
-- Security/audit có quyền điều tra theo quy trình được phê duyệt.
-- Dashboard công khai chỉ hiển thị aggregate đã review.
-- Tài khoản export/API token có scope riêng và thời hạn phù hợp.
+- Developers view services/modules within their work scope.
+- On-call staff view traces/logs needed during their shift.
+- Security/audit hold investigation permissions per approved procedures.
+- Public dashboards display only reviewed aggregates.
+- Export accounts/API tokens have dedicated scopes and appropriate lifetimes.
 
-Kiểm tra quyền download CSV/JSON, inspect trace, raw log search, share dashboard và tạo public link. Một dashboard không có dữ liệu PII vẫn có thể tiết lộ module graph, traffic pattern, release timing hoặc incident details.
+Review permissions for CSV/JSON downloads, trace inspection, raw log searches, dashboard sharing, and public link creation. A dashboard without PII can still reveal the module graph, traffic patterns, release timing, or incident details.
 
-### 10.4. Không dùng dashboard public link cho telemetry nội bộ
+### 10.4. Do not use public dashboard links for internal telemetry
 
-Public link hoặc anonymous viewer có thể bỏ qua access control thông thường. Trước khi bật, kiểm tra:
+Public links or anonymous viewers can bypass normal access controls. Before enabling them, verify:
 
-- Dashboard chỉ chứa dữ liệu đã được phê duyệt công khai.
-- Không có variable cho phép query raw labels hoặc internal service names.
-- Panel không hiển thị trace/log snippets có định danh.
-- Annotation/link không chứa credential hoặc URL nội bộ nhạy cảm.
-- Người xem không thể truy cập datasource/query API ngoài phạm vi.
+- The dashboard contains only data approved for public release.
+- No variables allow querying raw labels or internal service names.
+- Panels do not show trace/log snippets with identifiers.
+- Annotations/links contain no credentials or sensitive internal URLs.
+- Viewers cannot access datasources/query APIs outside scope.
 
-Nếu chỉ cần chia sẻ tình trạng dịch vụ, tạo dashboard aggregate riêng thay vì chia sẻ dashboard điều tra nội bộ.
+If only service status needs sharing, create a dedicated aggregate dashboard rather than sharing internal troubleshooting dashboards.
 
-## 15. Kiểm thử telemetry không chứa dữ liệu nhạy cảm
+## 15. Testing that telemetry contains no sensitive data
 
-Review cấu hình bằng mắt là chưa đủ. Tạo test với dữ liệu giả có marker dễ tìm để kiểm tra output sau instrumentation và collector.
+Visual config reviews are insufficient. Write tests using fake data with easy-to-find markers to check output after instrumentation and collectors.
 
-### 11.1. Dùng synthetic markers
+### 11.1. Use synthetic markers
 
-Trong môi trường test, dùng marker không phải dữ liệu thật:
+In test environments, use non-real markers:
 
 ```text
 CUSTOMER_EMAIL_MARKER@example.invalid
@@ -684,75 +684,75 @@ ORDER_ID_MARKER_123456
 PAYLOAD_MARKER_PRIVATE
 ```
 
-Đưa marker vào các nguồn có nguy cơ:
+Inject markers into risky sources:
 
-- Request header/body.
-- Query parameter/path variable.
-- Event payload.
-- Exception message.
-- MDC custom field.
+- Request headers/bodies.
+- Query parameters/path variables.
+- Event payloads.
+- Exception messages.
+- MDC custom fields.
 - Baggage.
 
-Gửi một request test và thu thập log, metrics, traces trước/sau collector. Kết quả mong đợi là marker nhạy cảm không xuất hiện trong dữ liệu được export; nếu marker được giữ dưới dạng giá trị đã token hóa theo policy thì phải xác minh không thể đảo ngược hoặc liên kết ngoài mục tiêu.
+Send a test request and collect logs, metrics, and traces before/after the collector. The expected result is that sensitive markers do not appear in exported data; if a marker is kept as a tokenized value per policy, verify it cannot be reversed or linked outside intended scope.
 
-### 11.2. Kiểm tra span attributes
+### 11.2. Check span attributes
 
-Với in-memory exporter hoặc test collector:
+With an in-memory exporter or test collector:
 
-1. Gọi module API có request test chứa marker.
-2. Thu span đã kết thúc.
-3. Duyệt resource attributes, span attributes, events, links và baggage được propagate.
-4. Assert không có authorization, cookie, email, raw order payload hoặc marker bị cấm.
-5. Xác nhận các attribute hợp lệ như module identifier và invocation type vẫn còn.
+1. Call a module API with a test request containing markers.
+2. Collect finished spans.
+3. Traverse resource attributes, span attributes, events, links, and propagated baggage.
+4. Assert no authorization, cookies, emails, raw order payloads, or forbidden markers appear.
+5. Confirm valid attributes such as module identifier and invocation type remain intact.
 
-Không chỉ kiểm tra span root. Span con từ HTTP client, database hoặc messaging instrumentation cũng có thể chứa dữ liệu.
+Do not check only the root span. Child spans from HTTP client, database, or messaging instrumentation can also carry data.
 
-### 11.3. Kiểm tra log output
+### 11.3. Check log output
 
-Kiểm tra JSON log sau encoder:
+Inspect JSON logs after the encoder:
 
-- Không có header `Authorization` hoặc `Cookie`.
-- Không có request/response body ngoài chính sách.
-- Không có email/phone/customer ID không được duyệt.
-- MDC chỉ chứa field allowlist.
-- Exception message/stack không lộ credential.
-- Trace ID vẫn có thể được dùng để correlation nếu policy cho phép.
+- No `Authorization` or `Cookie` headers.
+- No out-of-policy request/response bodies.
+- No unapproved emails/phones/customer IDs.
+- MDC contains only allowlisted fields.
+- Exception messages/stacks expose no credentials.
+- Trace ID can still be used for correlation if policy permits.
 
-Kiểm tra cả log appender và collector transform vì hai nơi có thể serialize dữ liệu khác nhau.
+Check both log appenders and collector transforms because the two places may serialize data differently.
 
-### 11.4. Kiểm tra metric exposition
+### 11.4. Check metric exposition
 
-Đọc `/actuator/prometheus` trong test/staging và tìm:
+Read `/actuator/prometheus` in test/staging and look for:
 
-- Label có email, order ID, customer ID hoặc trace ID.
-- Label value lấy từ input không kiểm soát.
-- Module/method label vượt cardinality dự kiến.
-- Endpoint có trả metrics ngoài allowlist.
+- Labels containing emails, order IDs, customer IDs, or trace IDs.
+- Label values taken from uncontrolled inputs.
+- Module/method labels exceeding expected cardinality.
+- Endpoints returning metrics outside the allowlist.
 
-Nếu metric không chứa PII nhưng endpoint public, dữ liệu vẫn có thể tiết lộ cấu trúc service và traffic. Kết hợp nội dung metric review với access-control test.
+If metrics contain no PII yet the endpoint is public, data can still disclose service structure and traffic. Combine metric content reviews with access-control tests.
 
-### 11.5. Kiểm tra collector output
+### 11.5. Check collector output
 
-Gửi synthetic marker qua collector, sau đó kiểm tra:
+Send synthetic markers through the collector, then inspect:
 
-- Exported OTLP payload.
-- Debug logs của collector trong test mode.
-- Persistent queue/buffer nếu có.
-- Backend test index.
+- Exported OTLP payloads.
+- Collector debug logs in test mode.
+- Persistent queues/buffers if enabled.
+- Test backend indexes.
 
-Đảm bảo processor thực sự nằm trong pipeline của traces/logs/metrics cần bảo vệ. Một processor khai báo nhưng không được tham chiếu trong pipeline sẽ không lọc dữ liệu.
+Ensure processors are actually wired into the pipelines of the traces/logs/metrics being protected. A processor declared in configuration but unreferenced in a pipeline will not filter data.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module observability, module entry observations và event metrics.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation, tracing, baggage và context propagation.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): metric naming, tags, filters và Actuator metrics endpoint.
-- [Spring Boot — Structured Logging](https://docs.spring.io/spring-boot/reference/features/logging.html): structured console/file logging và correlation fields.
-- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): observation handlers, conventions, filters và lifecycle.
-- [OpenTelemetry — Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): chuẩn hóa resource, span, HTTP, database và log attributes.
-- [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): trace context và baggage propagation.
-- [OpenTelemetry Collector — Transform Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/transformprocessor): biến đổi và xóa telemetry attributes bằng OTTL.
-- [OpenTelemetry Collector — Attributes Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/attributesprocessor): insert, update, hash và delete attributes.
-- [Prometheus — Security Model](https://prometheus.io/docs/operating/security/): bảo vệ endpoints và dữ liệu monitoring.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu không nên log, bảo vệ log và retention.
-- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): quản lý, lưu trữ và xoay vòng secrets.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module observability, module entry observations, and event metrics.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation, tracing, baggage, and context propagation.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): metric naming, tags, filters, and the Actuator metrics endpoint.
+- [Spring Boot — Structured Logging](https://docs.spring.io/spring-boot/reference/features/logging.html): structured console/file logging and correlation fields.
+- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): observation handlers, conventions, filters, and lifecycle.
+- [OpenTelemetry — Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): standardizing resource, span, HTTP, database, and log attributes.
+- [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): trace context and baggage propagation.
+- [OpenTelemetry Collector — Transform Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/transformprocessor): transforming and deleting telemetry attributes with OTTL.
+- [OpenTelemetry Collector — Attributes Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/attributesprocessor): inserting, updating, hashing, and deleting attributes.
+- [Prometheus — Security Model](https://prometheus.io/docs/operating/security/): securing monitoring endpoints and data.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): data to avoid logging, securing logs, and retention.
+- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): managing, storing, and rotating secrets.

@@ -1,28 +1,28 @@
-# Pageable, PageRequest và Sort trong truy vấn suy diễn
+# Pageable, PageRequest, and Sort in derived queries
 
-Khi một ứng dụng Spring Data Neo4j cần hiển thị danh sách sản phẩm, nhân viên hoặc đơn hàng theo từng trang, không nên tải toàn bộ kết quả rồi tự cắt danh sách trong bộ nhớ. Spring Data cung cấp `Pageable`, `PageRequest` và `Sort` để truyền yêu cầu phân trang, sắp xếp trực tiếp vào repository method. Với truy vấn suy diễn, SDN có thể áp dụng các thông tin này khi xây dựng truy vấn Cypher.
+When a Spring Data Neo4j application needs to display a list of products, employees, or orders page by page, it should not load all results and slice the list in memory. Spring Data provides `Pageable`, `PageRequest`, and `Sort` to pass pagination and sorting requirements directly into repository methods. With derived queries, SDN can apply this information when building the Cypher query.
 
-Ba khái niệm có vai trò khác nhau: `Pageable` mô tả trang và kích thước trang, `PageRequest` là một cách tạo đối tượng `Pageable`, còn `Sort` mô tả thứ tự kết quả. Chọn đúng kiểu trả về (`Page`, `Slice` hoặc `List`) giúp cân bằng metadata cần cho giao diện với chi phí truy vấn.
+The three concepts play different roles: `Pageable` describes the page and page size, `PageRequest` is a way to construct a `Pageable` object, and `Sort` describes result ordering. Choosing the right return type (`Page`, `Slice`, or `List`) helps balance the metadata needed by the UI against query cost.
 
-## 1. Vì sao cần phân trang ở repository?
+## 1. Why paginate at the repository layer?
 
-Giả sử hệ thống có hàng trăm nghìn sản phẩm. Một màn hình chỉ cần hiển thị 20 sản phẩm mỗi lần. Nếu repository trả về toàn bộ danh sách, ứng dụng phải truyền và giữ nhiều dữ liệu hơn mức giao diện cần.
+Suppose a system has hundreds of thousands of products. A screen only needs to display 20 products at a time. If the repository returns the entire list, the application must transfer and hold far more data than the UI needs.
 
-Phân trang giới hạn số kết quả lấy cho một lần truy vấn. Với Neo4j, SDN có thể đưa giới hạn và vị trí bắt đầu tương ứng vào truy vấn được sinh ra. Ứng dụng chỉ nhận phần dữ liệu cần cho trang hiện tại.
+Pagination limits the number of results fetched in a single query. With Neo4j, SDN can embed the corresponding limit and starting position into the generated query. The application receives only the subset of data required for the current page.
 
-Các lợi ích chính:
+Key benefits:
 
-- Giảm số node được trả về trong mỗi lần gọi repository.
-- Giảm dữ liệu truyền từ Neo4j đến ứng dụng.
-- Giúp API và giao diện điều hướng theo trang.
-- Cho phép chọn thứ tự ổn định và lặp lại giữa các lần truy vấn.
-- Tránh tải toàn bộ kết quả vào bộ nhớ khi chỉ cần một phần.
+- Reduces the number of nodes returned per repository call.
+- Reduces data transferred from Neo4j to the application.
+- Enables page-based navigation in APIs and UIs.
+- Allows choosing a deterministic and repeatable order across queries.
+- Avoids loading all results into memory when only a portion is needed.
 
-Phân trang không làm cho một truy vấn vốn kém chọn lọc trở nên hiệu quả trong mọi trường hợp. Cần kết hợp điều kiện lọc, index và thứ tự sắp xếp phù hợp.
+Pagination does not make an inherently unselective query efficient in every case. It needs to be combined with appropriate filter conditions, indexes, and sort orders.
 
-## 2. Khai báo Pageable trong repository method
+## 2. Declaring Pageable in a repository method
 
-`Pageable` nằm trong package `org.springframework.data.domain`. Có thể thêm tham số `Pageable` vào method truy vấn suy diễn để nhận trang và kích thước trang từ phía gọi:
+`Pageable` resides in the `org.springframework.data.domain` package. You can add a `Pageable` parameter to a derived query method to receive the page and page size from the caller:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -35,13 +35,13 @@ public interface ProductRepository extends Neo4jRepository<Product, String> {
 }
 ```
 
-Tên method `findByStatus` yêu cầu SDN tìm các node `Product` có property `status` bằng giá trị truyền vào. `Pageable` yêu cầu repository chỉ trả về phần kết quả thuộc trang đã chọn.
+The method name `findByStatus` instructs SDN to find `Product` nodes whose `status` property matches the passed value. `Pageable` instructs the repository to return only the subset of results belonging to the selected page.
 
-`Pageable` là interface mô tả yêu cầu phân trang. Trong ứng dụng thông thường, không cần tự cài đặt interface này; hãy tạo đối tượng bằng `PageRequest`.
+`Pageable` is an interface describing a pagination request. In typical applications, you do not need to implement this interface yourself; create instances using `PageRequest`.
 
-## 3. Tạo yêu cầu trang bằng PageRequest
+## 3. Creating page requests with PageRequest
 
-`PageRequest` là implementation phổ biến của `Pageable`. Phương thức `PageRequest.of(page, size)` nhận chỉ số trang và số phần tử tối đa trong một trang:
+`PageRequest` is the standard implementation of `Pageable`. The `PageRequest.of(page, size)` method takes a page index and the maximum number of elements per page:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -52,16 +52,16 @@ Pageable pageable = PageRequest.of(0, 20);
 Page<Product> result = productRepository.findByStatus("ACTIVE", pageable);
 ```
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- Chỉ số trang bắt đầu từ `0`; `PageRequest.of(0, 20)` là trang đầu tiên.
-- `PageRequest.of(1, 20)` là trang thứ hai.
-- `size` là số phần tử tối đa muốn nhận trong một trang.
-- `page` không được âm và `size` phải lớn hơn `0`.
+- Page indices start at `0`; `PageRequest.of(0, 20)` is the first page.
+- `PageRequest.of(1, 20)` is the second page.
+- `size` is the maximum number of elements desired in a single page.
+- `page` must be non-negative and `size` must be greater than `0`.
 
-Ví dụ, với `size = 20`, trang thứ ba có offset tương đương 40 phần tử đầu tiên. Ứng dụng không cần tự tính offset khi dùng `PageRequest`; Spring Data xử lý thông tin đó.
+For example, with `size = 20`, the third page has an offset corresponding to the first 40 elements. The application does not need to compute the offset manually when using `PageRequest`; Spring Data handles that information.
 
-Có thể tạo `PageRequest` với sắp xếp ngay trong cùng lời gọi:
+You can create a `PageRequest` with sorting in the same call:
 
 ```java
 Pageable pageable = PageRequest.of(
@@ -71,11 +71,11 @@ Pageable pageable = PageRequest.of(
 );
 ```
 
-Không truyền `null` cho tham số `Pageable`. Nếu use case thực sự không cần phân trang, dùng `Pageable.unpaged()` thay cho null.
+Do not pass `null` for a `Pageable` parameter. If a use case genuinely does not need pagination, use `Pageable.unpaged()` instead of null.
 
-## 4. Sắp xếp với Sort
+## 4. Sorting with Sort
 
-`Sort` mô tả thứ tự kết quả theo một hoặc nhiều thuộc tính. Có thể tạo sắp xếp tăng dần hoặc giảm dần:
+`Sort` describes result ordering by one or more properties. You can create ascending or descending sorting:
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -84,7 +84,7 @@ Sort ascendingByName = Sort.by("name").ascending();
 Sort descendingByPrice = Sort.by(Sort.Direction.DESC, "priceMinor");
 ```
 
-Trong truy vấn suy diễn, có thể truyền `Sort` trực tiếp nếu chỉ cần sắp xếp và không cần phân trang:
+In derived queries, you can pass `Sort` directly if you only need sorting without pagination:
 
 ```java
 import java.util.List;
@@ -93,7 +93,7 @@ import org.springframework.data.domain.Sort;
 List<Product> findByStatus(String status, Sort sort);
 ```
 
-Gọi method:
+Calling the method:
 
 ```java
 List<Product> products = productRepository.findByStatus(
@@ -102,11 +102,11 @@ List<Product> products = productRepository.findByStatus(
 );
 ```
 
-Tên thuộc tính trong `Sort` phải tương ứng với property được ánh xạ trong entity, ví dụ `name` hoặc `priceMinor`. Không tùy tiện dùng tên cột trong một bảng quan hệ SQL hoặc tên hiển thị không tồn tại trong entity.
+Property names in `Sort` must correspond to mapped properties on the entity, such as `name` or `priceMinor`. Do not arbitrarily use SQL relational table column names or display names that do not exist on the entity.
 
-### Sắp xếp theo nhiều thuộc tính
+### Sorting by multiple properties
 
-Khi nhiều node có cùng giá trị ở thuộc tính đầu tiên, có thể thêm tiêu chí phụ để thứ tự rõ ràng hơn:
+When multiple nodes share the same value for the first property, you can add secondary criteria to make the ordering deterministic:
 
 ```java
 Sort sort = Sort.by(Sort.Order.asc("status"))
@@ -114,13 +114,13 @@ Sort sort = Sort.by(Sort.Order.asc("status"))
         .and(Sort.by(Sort.Order.asc("sku")));
 ```
 
-Thứ tự trên sắp xếp theo `status` tăng dần, sau đó `createdAt` giảm dần, cuối cùng `sku` tăng dần. Thuộc tính cuối nên có giá trị phân biệt ổn định, thường là định danh nghiệp vụ hoặc ID phù hợp với mô hình.
+The order above sorts by `status` ascending, then `createdAt` descending, and finally `sku` ascending. The last property should have a stable distinguishing value, typically a business identifier or an ID suited to the model.
 
-Sắp xếp nhiều tiêu chí rất hữu ích cho phân trang: nếu nhiều node có cùng giá trị ở tiêu chí chính, tiêu chí phụ giúp tránh thứ tự không xác định giữa các lần truy vấn.
+Multi-criteria sorting is very helpful for pagination: if multiple nodes share the same primary sort value, secondary criteria prevent non-deterministic ordering across queries.
 
-## 5. Kết hợp PageRequest và Sort
+## 5. Combining PageRequest and Sort
 
-`PageRequest` có thể nhận `Sort` làm đối số thứ ba:
+`PageRequest` can accept `Sort` as its third argument:
 
 ```java
 Pageable pageable = PageRequest.of(
@@ -133,41 +133,41 @@ Pageable pageable = PageRequest.of(
 Page<PurchaseOrder> page = orderRepository.findByStatus("OPEN", pageable);
 ```
 
-Trong ví dụ, mỗi trang có tối đa 20 đơn hàng. Đơn mới hơn đứng trước; nếu thời điểm tạo giống nhau, `orderId` được dùng làm tiêu chí phụ.
+In this example, each page has at most 20 orders. Newer orders come first; if creation timestamps match, `orderId` is used as the tie-breaker.
 
-`Pageable` đã bao gồm thông tin `Sort`, vì vậy không truyền thêm một tham số `Sort` riêng cùng method có `Pageable`. Tương tự, `Pageable` đã xác định giới hạn số phần tử nên không kết hợp thêm tham số `Limit` trong cùng method query.
+`Pageable` already includes `Sort` information, so do not pass a separate `Sort` parameter alongside `Pageable` on the same method. Similarly, `Pageable` already defines the element limit, so do not combine it with a `Limit` parameter in the same query method.
 
-## 6. Page, Slice và List khác nhau thế nào?
+## 6. How do Page, Slice, and List differ?
 
-Spring Data hỗ trợ nhiều kiểu kết quả cho method có `Pageable`. Hãy chọn theo metadata mà ứng dụng thực sự cần.
+Spring Data supports multiple result types for methods with `Pageable`. Choose based on the metadata the application actually needs.
 
-| Kiểu trả về | Thông tin có sẵn | Chi phí và cách dùng |
+| Return type | Available information | Cost and usage |
 |---|---|---|
-| `Page<T>` | Nội dung trang, số phần tử toàn bộ, tổng số trang | Cần count query để xác định tổng số; phù hợp khi giao diện cần số trang |
-| `Slice<T>` | Nội dung lát kết quả và thông tin còn trang tiếp theo hay không | Không cần tổng số toàn bộ; phù hợp với nút “Xem thêm” hoặc cuộn tiếp |
-| `List<T>` | Chỉ có các phần tử của phạm vi trang được yêu cầu | Không tạo metadata Page và không cần count query chỉ để tính tổng |
+| `Page<T>` | Page content, total elements, total pages | Requires a count query to determine the total; suitable when the UI needs page counts |
+| `Slice<T>` | Slice content and whether a next page exists | Does not need total count across all results; suitable for "Show more" buttons or infinite scroll |
+| `List<T>` | Only the elements in the requested page range | Does not build Page metadata and does not run a count query just for totals |
 
-### Dùng Page khi cần tổng số trang
+### Using Page when total page count is needed
 
 ```java
 Page<Product> findByStatus(String status, Pageable pageable);
 ```
 
-Một `Page` cung cấp các thông tin như:
+A `Page` provides information such as:
 
 ```java
-page.getContent();       // Danh sách phần tử của trang hiện tại
-page.getNumber();        // Chỉ số trang, bắt đầu từ 0
-page.getSize();          // Kích thước trang được yêu cầu
-page.getTotalElements(); // Tổng số phần tử phù hợp điều kiện
-page.getTotalPages();    // Tổng số trang
-page.hasNext();          // Có trang tiếp theo không
-page.isFirst();          // Có phải trang đầu tiên không
+page.getContent();       // List of elements on the current page
+page.getNumber();        // Zero-based page index
+page.getSize();          // Requested page size
+page.getTotalElements(); // Total elements matching the condition
+page.getTotalPages();    // Total number of pages
+page.hasNext();          // Whether a next page exists
+page.isFirst();          // Whether this is the first page
 ```
 
-Để tính `totalElements` và `totalPages`, Spring Data cần chạy count query. Với truy vấn suy diễn, count query thường được suy ra từ điều kiện truy vấn chính. Trên graph lớn hoặc điều kiện lọc phức tạp, phép đếm này có thể tốn chi phí đáng kể.
+To compute `totalElements` and `totalPages`, Spring Data must run a count query. For derived queries, the count query is normally inferred from the main query conditions. On large graphs or complex filter criteria, this count operation can incur significant cost.
 
-### Dùng Slice khi chỉ cần biết còn dữ liệu hay không
+### Using Slice when you only need to know if more data exists
 
 ```java
 import org.springframework.data.domain.Slice;
@@ -175,11 +175,11 @@ import org.springframework.data.domain.Slice;
 Slice<Product> readByStatus(String status, Pageable pageable);
 ```
 
-`Slice` cho biết có phần kết quả tiếp theo hay không mà không cung cấp tổng số phần tử và tổng số trang. Hạ tầng thường đọc thêm một phần tử ngoài kích thước trang để xác định `hasNext()`.
+`Slice` indicates whether a next slice of results exists without providing total elements or total pages. The infrastructure typically reads one extra element beyond the page size to determine `hasNext()`.
 
-Đây là lựa chọn phù hợp cho giao diện “Tải thêm” hoặc luồng duyệt dữ liệu tuần tự khi không cần hiển thị “Trang 3 trên 18”.
+This is the right choice for a "Load more" UI or sequential data traversal flows that do not need to display "Page 3 of 18".
 
-### Dùng List khi chỉ cần phần dữ liệu
+### Using List when only the data slice is needed
 
 ```java
 import java.util.List;
@@ -187,11 +187,11 @@ import java.util.List;
 List<Product> findAllByStatus(String status, Pageable pageable);
 ```
 
-Với `List`, repository chỉ trả về các phần tử trong phạm vi trang. Ứng dụng không nhận metadata của `Page` và không cần count query chỉ để tính tổng số. Nếu giao diện cần tổng số trang, hãy chọn `Page`.
+With `List`, the repository returns only the elements within the page range. The application does not receive `Page` metadata and does not need a count query just to compute totals. If the UI needs the total page count, choose `Page`.
 
-## 7. Ví dụ hoàn chỉnh với truy vấn suy diễn
+## 7. Complete example with derived queries
 
-Giả sử entity sản phẩm có các property `sku`, `name`, `status`, `priceMinor` và `createdAt`:
+Suppose a product entity has the properties `sku`, `name`, `status`, `priceMinor`, and `createdAt`:
 
 ```java
 import java.time.LocalDateTime;
@@ -215,7 +215,7 @@ public class Product {
 }
 ```
 
-Repository cung cấp các lựa chọn trả về:
+The repository provides multiple return options:
 
 ```java
 import java.util.List;
@@ -238,9 +238,9 @@ public interface ProductRepository extends Neo4jRepository<Product, String> {
 }
 ```
 
-Các method có cùng điều kiện lọc nhưng phục vụ những nhu cầu kết quả khác nhau. Ứng dụng chọn method phù hợp với màn hình hoặc quy trình xử lý.
+The methods share the same filter condition but serve different result requirements. The application chooses the method suited to each screen or workflow.
 
-Ví dụ gọi repository để lấy trang đầu tiên gồm 20 sản phẩm đang hoạt động, sắp xếp theo thời điểm tạo mới nhất:
+Example calling the repository to fetch the first page of 20 active products, sorted by newest creation timestamp:
 
 ```java
 Pageable pageable = PageRequest.of(
@@ -253,26 +253,26 @@ Pageable pageable = PageRequest.of(
 Page<Product> products = productRepository.findByStatus("ACTIVE", pageable);
 ```
 
-Nếu chỉ cần duyệt tiếp:
+If you only need to continue browsing:
 
 ```java
 Slice<Product> products = productRepository.readByStatus("ACTIVE", pageable);
 
 if (products.hasNext()) {
     Pageable nextPage = products.nextPageable();
-    // Gọi repository với nextPage khi người dùng yêu cầu tải tiếp.
+    // Call the repository with nextPage when the user requests more items.
 }
 ```
 
-## 8. Xử lý tham số phân trang từ API
+## 8. Handling pagination parameters from an API
 
-Spring MVC có thể tự bind tham số request thành `Pageable` khi ứng dụng đã có cấu hình Spring Data Web phù hợp. Ví dụ request:
+Spring MVC can automatically bind request parameters into a `Pageable` when the application has appropriate Spring Data Web configuration. Example request:
 
 ```text
 GET /products?status=ACTIVE&page=0&size=20&sort=createdAt,desc&sort=sku,asc
 ```
 
-Controller có thể nhận `Pageable`:
+The controller can accept `Pageable`:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -299,74 +299,74 @@ public class ProductController {
 }
 ```
 
-Các tham số thường dùng:
+Commonly used parameters:
 
-- `page`: chỉ số trang, bắt đầu từ `0`.
-- `size`: số phần tử tối đa trong một trang.
-- `sort`: thuộc tính và hướng sắp xếp; có thể truyền nhiều lần để tạo nhiều tiêu chí.
+- `page`: page index, starting from `0`.
+- `size`: maximum number of elements in a page.
+- `sort`: property and sort direction; can be passed multiple times to form multiple criteria.
 
-Không nên chấp nhận `size` không giới hạn từ client. Hãy đặt kích thước mặc định và giới hạn tối đa ở tầng API hoặc cấu hình resolver. Với `sort`, nên cho phép danh sách property được hỗ trợ thay vì chấp nhận mọi chuỗi do client gửi.
+Do not accept an unbounded `size` from clients. Set a default size and a maximum cap at the API layer or resolver configuration. For `sort`, allowlist supported properties instead of accepting arbitrary strings sent by clients.
 
-## 9. Sắp xếp ổn định và tránh kết quả trùng hoặc bị bỏ qua
+## 9. Deterministic sorting and avoiding duplicate or skipped results
 
-Phân trang theo offset có thể cho kết quả thiếu ổn định nếu thứ tự không xác định. Ví dụ, nhiều sản phẩm có cùng `createdAt`; nếu chỉ sort theo `createdAt`, database có thể trả các node cùng thời điểm theo thứ tự khác nhau giữa hai lần gọi.
+Offset-based pagination can produce unstable results if the ordering is non-deterministic. For example, many products share the same `createdAt`; if you only sort by `createdAt`, the database may return nodes with the same timestamp in different orders across two calls.
 
-Hãy thêm một tiêu chí phụ có giá trị phân biệt ổn định:
+Add a secondary criterion with a stable distinguishing value:
 
 ```java
 Sort sort = Sort.by(Sort.Order.desc("createdAt"))
         .and(Sort.by(Sort.Order.asc("sku")));
 ```
 
-Thứ tự ổn định giúp giảm nguy cơ một node xuất hiện ở hai trang hoặc bị bỏ qua khi dữ liệu không đổi. Tuy nhiên, khi có bản ghi mới được thêm hoặc xóa giữa hai lần gọi, offset vẫn có thể dịch chuyển. Đây là đặc điểm của offset pagination.
+Deterministic ordering reduces the risk of a node appearing on two pages or being skipped when data has not changed. However, when new records are inserted or deleted between two calls, offsets can still shift. This is an inherent characteristic of offset pagination.
 
-Với tập dữ liệu rất lớn hoặc dữ liệu thay đổi liên tục, cân nhắc thiết kế truy vấn theo cursor/keyset dựa trên khóa sắp xếp thay vì tăng offset không giới hạn. Cách triển khai cụ thể cần phù hợp với phiên bản Spring Data Neo4j và mô hình truy vấn của ứng dụng.
+For very large or rapidly changing datasets, consider designing cursor/keyset queries based on sort keys instead of increasing offsets without bound. The exact implementation must fit the Spring Data Neo4j version and query model of the application.
 
-## 10. Hiệu năng và giới hạn của phân trang
+## 10. Performance and limitations of pagination
 
-Phân trang giúp giới hạn số dòng trả về, nhưng không đảm bảo mọi trang đều có chi phí giống nhau.
+Pagination limits the number of returned rows, but it does not guarantee every page has the same cost.
 
-- `Page` có thể cần thêm count query để tính tổng số phần tử.
-- Offset lớn có thể tốn thời gian vì database vẫn phải xử lý phần kết quả trước vị trí bắt đầu.
-- Sắp xếp theo property không có index phù hợp có thể cần xử lý nhiều dữ liệu.
-- Điều kiện lọc nên dùng label và property phù hợp, kết hợp index hoặc constraint khi cần.
-- Kích thước trang quá lớn làm tăng dữ liệu truyền và bộ nhớ ứng dụng.
+- `Page` may require an additional count query to compute the total element count.
+- Large offsets can be time-consuming because the database still has to process results before the starting position.
+- Sorting by a property without a suitable index may require processing large amounts of data.
+- Filter conditions should use appropriate labels and properties, combined with indexes or constraints where needed.
+- Excessively large page sizes increase data transfer and application memory usage.
 
-Hãy dùng `EXPLAIN` hoặc `PROFILE` để đánh giá truy vấn được sinh ra khi cần điều tra hiệu năng. Với `Page`, cũng cần xem chi phí của count query chứ không chỉ query lấy content.
+Use `EXPLAIN` or `PROFILE` to evaluate generated queries when investigating performance. For `Page`, inspect the cost of the count query as well, not just the content query.
 
-## 11. Những kết hợp tham số cần tránh
+## 11. Parameter combinations to avoid
 
-`Pageable` đã chứa cả page, size và sort. Vì vậy, không khai báo thêm `Sort` hoặc `Limit` như một special parameter riêng trong cùng method:
+`Pageable` already contains page, size, and sort. Therefore, do not declare an additional `Sort` or `Limit` as a separate special parameter in the same method:
 
 ```java
-// Không hợp lệ: Pageable đã chứa Sort.
+// Invalid: Pageable already contains Sort.
 Page<Product> findByStatus(String status, Pageable pageable, Sort sort);
 
-// Không hợp lệ: Pageable đã xác định giới hạn kết quả.
+// Invalid: Pageable already defines the result limit.
 List<Product> findByStatus(String status, Pageable pageable, Limit limit);
 ```
 
-Nếu chỉ cần sort, truyền `Sort`. Nếu cần cả trang và sort, truyền `Pageable`. Nếu chỉ cần giới hạn số kết quả cố định, có thể cân nhắc `Top` hoặc `First` trong tên method theo yêu cầu của use case.
+If you only need sorting, pass `Sort`. If you need both paging and sorting, pass `Pageable`. If you only need a fixed result limit, consider `Top` or `First` in the method name depending on the use case.
 
-Khi không muốn sắp xếp, truyền `Sort.unsorted()`. Khi không muốn phân trang, truyền `Pageable.unpaged()`. Các special parameter này không nên là `null`.
+When you do not want sorting, pass `Sort.unsorted()`. When you do not want pagination, pass `Pageable.unpaged()`. These special parameters should not be `null`.
 
-## 12. Những lỗi thường gặp
+## 12. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng page index bắt đầu từ `1` | Lấy sai trang vì Spring Data đánh số từ `0` | Chuyển số trang API về chỉ số zero-based |
-| Đặt `size` bằng `0` hoặc âm | `PageRequest` không hợp lệ | Kiểm tra size lớn hơn `0` và giới hạn tối đa |
-| Dùng `Page` dù không cần tổng số | Phát sinh count query không cần thiết | Dùng `Slice` hoặc `List` |
-| Dùng `List` nhưng giao diện cần tổng số trang | Không có metadata tổng số | Dùng `Page` |
-| Sort theo thuộc tính không có trong entity | Truy vấn có thể lỗi hoặc không thể sắp xếp như mong muốn | Dùng property được ánh xạ và kiểm tra tên chính xác |
-| Sort theo một thuộc tính có nhiều giá trị trùng | Thứ tự giữa các trang có thể không ổn định | Thêm tiêu chí phụ duy nhất và ổn định |
-| Kết hợp `Pageable` với `Sort` riêng | Trùng special parameter | Đưa Sort vào `PageRequest` |
-| Cho client gửi kích thước trang tùy ý | Có thể tạo truy vấn quá lớn | Đặt mặc định và giới hạn size |
-| Dùng offset rất lớn trên graph lớn | Thời gian truy vấn tăng | Cân nhắc cursor/keyset và đo bằng `PROFILE` |
+| Using 1-based page indices | Fetches the wrong page because Spring Data uses 0-based indexing | Convert API page numbers to zero-based indices |
+| Setting `size` to `0` or negative | Invalid `PageRequest` | Validate size > `0` and enforce a maximum cap |
+| Using `Page` when total count is not needed | Triggers an unnecessary count query | Use `Slice` or `List` |
+| Using `List` when the UI needs total pages | Missing total count metadata | Use `Page` |
+| Sorting by a property not on the entity | Query may fail or fail to sort as intended | Use a mapped property and verify the exact name |
+| Sorting by a property with many duplicate values | Order across pages may be unstable | Add a unique and stable secondary criterion |
+| Combining `Pageable` with a separate `Sort` | Duplicate special parameter | Put Sort inside `PageRequest` |
+| Allowing clients to send arbitrary page sizes | Can trigger overly large queries | Configure default and maximum size limits |
+| Using very large offsets on a large graph | Query time increases | Consider cursor/keyset and measure with `PROFILE` |
 
-## 13. Bài tập thực hành
+## 13. Hands-on exercise
 
-Tạo repository tìm sản phẩm theo trạng thái:
+Create a repository to search for products by status:
 
 ```java
 public interface ProductRepository extends Neo4jRepository<Product, String> {
@@ -377,19 +377,19 @@ public interface ProductRepository extends Neo4jRepository<Product, String> {
 }
 ```
 
-Thực hiện các yêu cầu:
+Complete the following tasks:
 
-1. Gọi `findByStatus` với `PageRequest.of(0, 10)` và kiểm tra content cùng metadata của `Page`.
-2. Gọi trang thứ hai bằng `PageRequest.of(1, 10)` và xác nhận chỉ số trang.
-3. Thêm `Sort` theo `createdAt` giảm dần và `sku` tăng dần.
-4. Gọi `readByStatus` và kiểm tra `hasNext()` mà không cần tổng số trang.
-5. Gọi `findAllByStatus` với `Pageable` và so sánh kết quả với kiểu `Page`.
-6. Dùng method chỉ nhận `Sort` để lấy toàn bộ kết quả theo thứ tự yêu cầu.
-7. Thử `PageRequest.of(0, 0)` và giải thích vì sao kích thước trang không hợp lệ.
-8. Dùng `PROFILE` để so sánh truy vấn lấy trang với count query của `Page` trên tập dữ liệu thử nghiệm.
+1. Call `findByStatus` with `PageRequest.of(0, 10)` and inspect the `Page` content and metadata.
+2. Fetch the second page with `PageRequest.of(1, 10)` and verify the page index.
+3. Add `Sort` by `createdAt` descending and `sku` ascending.
+4. Call `readByStatus` and check `hasNext()` without requiring total pages.
+5. Call `findAllByStatus` with `Pageable` and compare the result with `Page`.
+6. Use the method accepting only `Sort` to fetch all results in the requested order.
+7. Try `PageRequest.of(0, 0)` and explain why the page size is invalid.
+8. Use `PROFILE` to compare the page-fetching query with the `Page` count query on a test dataset.
 
-Sau bài tập, hãy giải thích được vai trò của `Pageable`, `PageRequest`, `Sort`, sự khác nhau giữa `Page`, `Slice`, `List` và vì sao một tiêu chí sắp xếp phụ giúp kết quả phân trang ổn định hơn.
+After the exercise, you should be able to explain the roles of `Pageable`, `PageRequest`, and `Sort`, the differences among `Page`, `Slice`, and `List`, and why a secondary sort criterion makes paginated results more deterministic.
 
-## Kết luận
+## Conclusion
 
-Với truy vấn suy diễn của Spring Data Neo4j, thêm `Pageable` để truyền trang và kích thước, tạo yêu cầu bằng `PageRequest`, và dùng `Sort` để xác định thứ tự kết quả. Chọn `Page` khi cần tổng số phần tử và số trang, `Slice` khi chỉ cần biết còn dữ liệu tiếp theo, hoặc `List` khi chỉ cần phần nội dung. Dùng thứ tự sắp xếp ổn định, giới hạn kích thước trang từ API và chú ý chi phí count query cùng offset lớn để phân trang hoạt động hiệu quả trên graph lớn.
+With Spring Data Neo4j derived queries, add `Pageable` to pass page and size, create requests with `PageRequest`, and use `Sort` to define result ordering. Choose `Page` when total elements and page count are needed, `Slice` when you only need to know if more data exists, or `List` when you only need the content slice. Use deterministic sort ordering, cap page sizes from the API, and watch out for count query costs and large offsets so pagination performs well on large graphs.

@@ -1,48 +1,48 @@
-# Lazy link generation
+# Lazy Link Generation
 
-## Mục tiêu
+## Objectives
 
-Khi một API trả về collection có nhiều phần tử, mỗi representation có thể cần self link và một số action links. Nếu assembler luôn tạo tất cả links trước khi quyết định có đưa chúng vào response hay không, server vẫn phải trả chi phí tạo proxy, phân tích mapping, dựng URI và cấp phát object cho những links cuối cùng bị bỏ đi.
+When an API returns a collection with many elements, each representation may need a self link and several action links. If the assembler always builds every link before deciding whether to include it in the response, the server still pays the cost of creating proxies, analyzing mappings, building URIs, and allocating objects for links that end up discarded.
 
-Spring HATEOAS hỗ trợ tạo links có điều kiện bằng RepresentationModel.addIf(...) và addAllIf(...). Hai phương thức nhận Supplier, nhờ đó chỉ gọi logic tạo link khi điều kiện đúng. Đây là cách trì hoãn phần công việc không cần thiết trong quá trình lắp ráp representation.
+Spring HATEOAS supports conditional link creation through `RepresentationModel.addIf(...)` and `addAllIf(...)`. Both methods accept a `Supplier`, invoking the link-building logic only when the condition is true. This is a way to defer unnecessary work during representation assembly.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện chi phí tạo link trong collection và representation có nhiều affordances.
-- Dùng addIf(...) để tạo một link khi cần.
-- Dùng addAllIf(...) để tạo một nhóm links khi cần.
-- Kết hợp Supplier với MvcLink để trì hoãn controller invocation.
-- Phân biệt lazy link generation với việc trì hoãn serialize response.
-- Dùng EntityLinks và assembler support để giảm code tạo link lặp lại.
-- Đo hiệu năng trước và sau tối ưu mà vẫn giữ đúng hợp đồng hypermedia.
+- Identify link-generation costs in collections and representations with many affordances.
+- Use `addIf(...)` to create a single link only when needed.
+- Use `addAllIf(...)` to create a group of links only when needed.
+- Combine `Supplier` with `MvcLink` to defer controller invocation.
+- Distinguish lazy link generation from deferring response serialization.
+- Use `EntityLinks` and assembler support to reduce repetitive link-building code.
+- Measure performance before and after optimization while preserving the hypermedia contract.
 
-## Vì sao cần lazy link generation?
+## Why Is Lazy Link Generation Needed?
 
-Một link được tạo từ controller mapping thường cần nhiều bước: tạo proxy invocation, đọc mapping, ghép path variable và query parameters, tạo URI, rồi tạo đối tượng Link. Một bước riêng lẻ có thể nhỏ, nhưng chi phí nhân lên khi một response chứa hàng trăm item và mỗi item có nhiều links.
+Building a link from a controller mapping typically involves several steps: creating a proxy invocation, reading mapping metadata, binding path variables and query parameters, constructing a URI, and instantiating a `Link` object. A single step may be small, but the cost multiplies when a response contains hundreds of items and each item has many links.
 
-Ví dụ một collection 200 đơn hàng, mỗi đơn hàng có self, customer, invoice, cancel, approve và reject. Nếu assembler tạo đủ sáu links cho mọi item, server có thể dựng 1.200 links dù phần lớn đơn hàng không có invoice hoặc không cho phép cancel, approve, reject.
+For example, consider a collection of 200 orders where each order can have `self`, `customer`, `invoice`, `cancel`, `approve`, and `reject`. If the assembler builds all six links for every item, the server could build 1,200 links even though most orders lack an invoice or do not allow `cancel`, `approve`, or `reject`.
 
-Lazy link generation cho phép quyết định trước xem link có cần xuất hiện không. Khi điều kiện sai, supplier không được gọi và phần việc tạo link không xảy ra.
+Lazy link generation lets you decide first whether a link should appear. When the condition is false, the supplier is not invoked and no link-building work occurs.
 
 ~~~mermaid
 flowchart TD
-    A[Nhận domain object] --> B[Tạo representation cơ bản]
-    B --> C{Điều kiện công bố link?}
-    C -- Không --> D[Bỏ qua Supplier]
-    C -- Có --> E[Gọi Supplier]
-    E --> F[Tạo Link từ mapping]
-    F --> G[Thêm Link vào model]
-    D --> H[Trả representation]
+    A[Receive domain object] --> B[Create base representation]
+    B --> C{Condition to publish link?}
+    C -- No --> D[Skip Supplier]
+    C -- Yes --> E[Invoke Supplier]
+    E --> F[Build Link from mapping]
+    F --> G[Add Link to model]
+    D --> H[Return representation]
     G --> H
 ~~~
 
-Điều này đặc biệt hữu ích với action links phụ thuộc trạng thái, quyền, feature flag hoặc dữ liệu liên quan chỉ có ở một số trường hợp.
+This is especially useful for action links that depend on state, permissions, feature flags, or related data present only in certain cases.
 
-## addIf: chỉ tạo một link khi cần
+## addIf: Building a Single Link Only When Needed
 
-RepresentationModel.addIf(boolean, Supplier<Link>) nhận một điều kiện và một supplier tạo link. Khi điều kiện là false, supplier không được gọi. Khi điều kiện là true, Spring HATEOAS gọi supplier và thêm link trả về vào model.
+`RepresentationModel.addIf(boolean, Supplier<Link>)` takes a condition and a link-creating supplier. When the condition is false, the supplier is never called. When the condition is true, Spring HATEOAS invokes the supplier and adds the returned link to the model.
 
-Ví dụ, đơn hàng chỉ có thể bị hủy khi còn ở trạng thái PENDING và người dùng có quyền tương ứng:
+For example, an order can only be canceled while still in `PENDING` state and when the user holds the required permission:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -81,13 +81,13 @@ class OrderModelAssembler {
 }
 ~~~
 
-Self link luôn được tạo vì mọi item đều cần nó. Cancel link chỉ được tạo khi canCancel là true. Khi điều kiện sai, Spring HATEOAS không thực hiện lời gọi linkTo(methodOn(...)) nằm trong supplier.
+The self link is always created because every item needs it. The cancel link is only built when `canCancel` is true. When the condition is false, Spring HATEOAS does not execute the `linkTo(methodOn(...))` call inside the supplier.
 
-Hãy tính điều kiện một lần rồi truyền vào addIf. Không đặt lời gọi policy tốn kém vào nhiều biểu thức hoặc bên trong supplier nếu điều kiện đã có thể được xác định trước. Supplier nên tập trung vào việc tạo link.
+Compute the condition once and pass it to `addIf`. Avoid placing expensive policy calls inside multiple expressions or inside the supplier if the condition can be determined beforehand. The supplier should focus on building the link.
 
-## addAllIf: tạo một nhóm links khi cần
+## addAllIf: Building a Group of Links Only When Needed
 
-Khi một nhóm links cùng phụ thuộc vào một điều kiện, dùng addAllIf(boolean, Supplier<? extends Iterable<Link>>). Supplier chỉ được gọi khi guard đúng; khi được gọi, nó tạo danh sách links và Spring HATEOAS thêm tất cả vào model.
+When a group of links shares the same condition, use `addAllIf(boolean, Supplier<? extends Iterable<Link>>)`. The supplier is invoked only when the guard is true; when called, it builds the list of links and Spring HATEOAS adds all of them to the model.
 
 ~~~java
 import java.util.List;
@@ -108,9 +108,9 @@ model.addAllIf(canManage, () -> List.of(
                 .withRel("assign")));
 ~~~
 
-Khi người dùng không có quyền quản lý, danh sách không được tạo. Nếu có quyền, cả ba links được dựng trong cùng supplier và thêm vào model.
+When the user lacks management permissions, the list is never constructed. If permitted, all three links are built inside the same supplier and added to the model.
 
-Có thể gom logic tạo links vào một method riêng để assembler dễ đọc:
+You can extract link-building logic into a private helper method to keep the assembler readable:
 
 ~~~java
 private List<Link> managementLinks(Order order) {
@@ -126,19 +126,19 @@ private List<Link> managementLinks(Order order) {
 model.addAllIf(canManage, () -> managementLinks(order));
 ~~~
 
-Không tạo danh sách trước khi gọi addAllIf:
+Do not construct the list before calling `addAllIf`:
 
 ~~~java
-// Cách này vẫn tạo toàn bộ links trước khi guard được kiểm tra.
+// This still creates all links before the guard is checked.
 List<Link> links = managementLinks(order);
 model.addAllIf(canManage, () -> links);
 ~~~
 
-Supplier chỉ trì hoãn công việc được đặt bên trong nó. Nếu link hoặc list đã được tạo trước, addIf và addAllIf không thể hoàn tác chi phí đó.
+A `Supplier` only defers work placed inside it. If a link or list has already been constructed beforehand, `addIf` and `addAllIf` cannot undo that cost.
 
-## Kết hợp addIf với MvcLink
+## Combining addIf with MvcLink
 
-Spring HATEOAS cung cấp MvcLink như cú pháp gọn để tạo Link từ lời gọi MvcUriComponentsBuilder. Lớp này có overload nhận Supplier<Object>:
+Spring HATEOAS provides `MvcLink` as a concise syntax for creating a `Link` from an `MvcUriComponentsBuilder` invocation. This class has an overload accepting `Supplier<Object>`:
 
 ~~~java
 import org.springframework.hateoas.Link;
@@ -150,7 +150,7 @@ Link cancel = MvcLink.of(
         LinkRelation.of("cancel"));
 ~~~
 
-Supplier ở MvcLink.of(...) trì hoãn việc thực hiện lời gọi controller proxy cho đến khi MvcLink xử lý invocation. Overload không nhận Supplier yêu cầu invocation đã được tạo trước:
+The supplier in `MvcLink.of(...)` defers executing the controller proxy call until `MvcLink` processes the invocation. The overload without a `Supplier` requires the invocation to already be created:
 
 ~~~java
 Link cancel = MvcLink.of(
@@ -158,7 +158,7 @@ Link cancel = MvcLink.of(
         LinkRelation.of("cancel"));
 ~~~
 
-Có thể kết hợp với addIf để trì hoãn toàn bộ quá trình tạo link cho tới khi điều kiện đúng:
+You can combine this with `addIf` to defer the entire link creation process until the condition holds:
 
 ~~~java
 model.addIf(canCancel, () -> MvcLink.of(
@@ -166,34 +166,34 @@ model.addIf(canCancel, () -> MvcLink.of(
         LinkRelation.of("cancel")));
 ~~~
 
-Ở đây có hai ranh giới:
+There are two boundaries here:
 
-- addIf quyết định có cần tạo link hay không.
-- MvcLink.of(Supplier, relation) trì hoãn controller invocation cho tới khi link được tạo.
+- `addIf` decides whether the link needs to be created at all.
+- `MvcLink.of(Supplier, relation)` defers the controller invocation until the link is constructed.
 
-Link vẫn được materialize trong lúc assembler chạy khi guard đúng. Nó không đợi đến lúc Jackson serialize response, và không được tính lại ở phía client.
+The link is still materialized while the assembler runs when the guard is true. It does not wait until Jackson serializes the response, and it is not recomputed on the client side.
 
-MvcLink.of(Supplier, ...) có từ Spring HATEOAS 1.3. Nếu dự án dùng phiên bản cũ hơn, có thể dùng WebMvcLinkBuilder với supplier của addIf, hoặc nâng cấp phiên bản theo kế hoạch tương thích của dự án.
+`MvcLink.of(Supplier, ...)` has been available since Spring HATEOAS 1.3. If a project uses an older version, you can use `WebMvcLinkBuilder` inside the `addIf` supplier or upgrade according to the project's compatibility plan.
 
-## Những gì nên và không nên trì hoãn
+## What Should and Should Not Be Deferred
 
-Lazy generation phù hợp với links có chi phí hoặc chỉ xuất hiện trong một số trường hợp:
+Lazy generation fits links that incur cost or appear only in specific cases:
 
-- Action link chỉ khả dụng với một trạng thái nghiệp vụ.
-- Link quản trị chỉ công bố cho người có quyền.
-- Link tới dữ liệu phụ chỉ có khi tài nguyên có quan hệ tương ứng.
-- Nhóm affordances có nhiều metadata cần phân tích.
-- Link chỉ xuất hiện khi feature flag được bật.
+- Action links available only in a particular business state.
+- Administrative links exposed only to authorized users.
+- Links to secondary data present only when the resource has the corresponding relationship.
+- Groups of affordances with substantial metadata to analyze.
+- Links shown only when a feature flag is enabled.
 
-Self link thường cần cho mọi item nên tạo trực tiếp sẽ dễ hiểu hơn. Không cần bọc mọi link trong Supplier nếu nó luôn được tạo; việc thêm lambda và abstraction không cần thiết cũng làm code khó đọc.
+A self link is usually required for every item, so creating it directly is clearer. There is no need to wrap every link in a `Supplier` if it is always generated; unnecessary lambdas and abstractions also make code harder to read.
 
-Supplier chỉ nên thực hiện công việc tạo link. Tránh đặt truy vấn database, gọi HTTP service hoặc thay đổi trạng thái domain vào Supplier. Nếu việc xác định khả năng phụ thuộc dữ liệu ngoài, hãy tải và kiểm tra dữ liệu trước, rồi truyền kết quả thành guard.
+A `Supplier` should only perform link creation work. Avoid placing database queries, HTTP service calls, or domain state mutations inside a `Supplier`. If determining eligibility depends on external data, fetch and evaluate that data up front, then pass the result as the guard.
 
-Lazy link generation cũng không thay thế authorization. Việc bỏ cancel link giúp client hiểu thao tác không được công bố, nhưng endpoint cancel vẫn phải kiểm tra quyền và trạng thái tại thời điểm request đến.
+Lazy link generation also does not replace authorization. Omitting the cancel link tells clients the operation is not advertised, but the cancel endpoint itself must still verify permissions and state when a request arrives.
 
-## Dùng EntityLinks cho các resource links lặp lại
+## Using EntityLinks for Repeated Resource Links
 
-Nếu nhiều assembler thường xuyên tạo link tới collection hoặc item của cùng một entity type, EntityLinks giúp tạo link theo domain type thay vì lặp lại controller invocation:
+If multiple assemblers frequently generate links to the collection or items of the same entity type, `EntityLinks` helps create links by domain type instead of repeating controller invocations:
 
 ~~~java
 import org.springframework.hateoas.Link;
@@ -219,13 +219,13 @@ class OrderLinks {
 }
 ~~~
 
-Để ControllerEntityLinks mặc định phát hiện mapping, controller cần khai báo @ExposesResourceFor(Order.class), mapping cấp class cho collection và mapping cấp method cho item có path variable. EntityLinks được cung cấp khi hypermedia support được bật.
+For the default `ControllerEntityLinks` to discover the mapping, the controller must declare `@ExposesResourceFor(Order.class)`, a class-level mapping for the collection, and a method-level mapping for the item with a path variable. `EntityLinks` is provided when hypermedia support is enabled.
 
-EntityLinks giảm sự phụ thuộc vào class controller và gom cách tạo link theo entity type. Đây là một lựa chọn kiến trúc hữu ích khi có nhiều nơi tạo cùng loại link; không nên mặc định rằng nó luôn nhanh hơn WebMvcLinkBuilder. Hãy đo trong workload thực tế nếu mục tiêu là tối ưu hiệu năng.
+`EntityLinks` reduces coupling to controller classes and centralizes link creation by entity type. It is a useful architectural choice when many places build the same kinds of links; do not assume it is always faster than `WebMvcLinkBuilder`. Measure under real workloads if performance optimization is the goal.
 
-## Dùng RepresentationModelAssemblerSupport
+## Using RepresentationModelAssemblerSupport
 
-RepresentationModelAssemblerSupport có thể tạo representation model và self link theo mapping của controller:
+`RepresentationModelAssemblerSupport` can instantiate a representation model and attach a self link based on the controller's mapping:
 
 ~~~java
 import org.springframework.hateoas.server.mvc.RepresentationModelAssemblerSupport;
@@ -251,62 +251,62 @@ class OrderAssembler
 }
 ~~~
 
-createModelWithId(...) tạo model và thêm self link dựa trên controller mapping cùng ID. Mặc định instantiateModel(...) dùng reflection và yêu cầu model có no-argument constructor. Nếu việc khởi tạo bằng reflection trở thành chi phí đo được, có thể override method này để dùng constructor cụ thể hoặc factory phù hợp.
+`createModelWithId(...)` creates the model and adds a self link from the controller mapping and ID. By default, `instantiateModel(...)` uses reflection and requires the model to have a no-argument constructor. If reflection instantiation becomes a measurable cost, you can override this method to call a specific constructor or an appropriate factory.
 
-Assembler support giảm boilerplate khi mọi entity đều cần cùng quy tắc self link. Nó không tự làm cho mọi action link trở nên lazy; vẫn dùng addIf và addAllIf cho những links chỉ cần trong một số điều kiện.
+Assembler support cuts boilerplate when every entity shares the same self-link rule. It does not automatically make action links lazy; still use `addIf` and `addAllIf` for links needed only under certain conditions.
 
-## Hiểu chi phí trong collection lớn
+## Understanding Cost in Large Collections
 
-Giả sử một trang có 100 đơn hàng và mỗi đơn hàng có 5 action links. Nếu chỉ 15 đơn hàng đủ điều kiện hiển thị action links, cách tạo eager có thể tạo tới 500 link objects, trong khi cách tạo có điều kiện chỉ tạo 75 action links.
+Suppose a page has 100 orders and each order has 5 action links. If only 15 orders qualify to display action links, eager generation can create up to 500 link objects, whereas conditional generation creates only 75 action links.
 
-Đây là mô hình minh họa, không phải benchmark. Chi phí thực tế phụ thuộc số mapping, proxy invocation, path variables, affordances, relation, serializer, JVM warm-up và cấu hình ứng dụng.
+This is an illustrative model, not a benchmark. Actual cost depends on mapping count, proxy invocations, path variables, affordances, relations, serializer, JVM warm-up, and application configuration.
 
-Những yếu tố cần xem khi tối ưu:
+Factors to examine when optimizing:
 
-- Số lượng item trong mỗi response.
-- Số links trên mỗi item.
-- Tỷ lệ links bị loại do trạng thái hoặc quyền.
-- Chi phí policy xác định guard.
-- Chi phí tạo controller invocation và URI.
-- Chi phí serialize HAL hoặc media type khác.
-- Kích thước response trên mạng.
+- Number of items per response.
+- Number of links per item.
+- Percentage of links omitted due to state or permissions.
+- Cost of the policy computing the guard.
+- Cost of creating controller invocations and URIs.
+- Cost of serializing HAL or other media types.
+- Response size over the network.
 
-Lazy generation giảm công việc tạo link không được dùng. Nó không làm nhỏ response của những links vẫn được tạo, không giảm số lượng item được truy vấn và không tự giảm chi phí serialization của body.
+Lazy generation cuts the work of building unused links. It does not shrink the size of links that are still generated, does not reduce the number of queried items, and does not by itself reduce body serialization cost.
 
-## Đo trước và sau khi tối ưu
+## Measuring Before and After Optimization
 
-Không nên kết luận một cách tạo link nhanh hơn chỉ từ cảm nhận hoặc một request đơn lẻ. Tạo benchmark hoặc load test có dữ liệu đại diện và giữ nguyên các điều kiện giữa hai lần chạy.
+Do not conclude one link-building approach is faster from intuition or a single request. Build a benchmark or load test with representative data and keep conditions identical between runs.
 
-Một quy trình đo có thể gồm:
+A measurement workflow may include:
 
-1. Tạo fixture có số lượng item và tỷ lệ action links tương tự production.
-2. Đo assembler tạo tất cả links trước khi kiểm tra điều kiện.
-3. Đo assembler dùng addIf và addAllIf với cùng dữ liệu.
-4. So sánh thời gian tạo representation, allocation/GC và kích thước response.
-5. Đo endpoint qua HTTP để bao gồm serialization và các thành phần Spring MVC.
-6. Chạy nhiều lần sau warm-up và so sánh median cùng p95 thay vì chỉ nhìn một kết quả.
+1. Create fixtures with item counts and action-link ratios similar to production.
+2. Measure an assembler that builds all links before checking conditions.
+3. Measure an assembler using `addIf` and `addAllIf` with the same data.
+4. Compare representation creation time, allocations/GC, and response size.
+5. Measure the endpoint over HTTP to include serialization and Spring MVC components.
+6. Run multiple iterations after warm-up and compare median and p95 rather than looking at a single result.
 
-Nếu cần microbenchmark, dùng JMH để kiểm soát warm-up, fork và phép đo JVM. Nếu cần biết tác động lên người dùng, dùng load test endpoint với concurrency và phân phối dữ liệu gần production. Tránh benchmark chỉ một lời gọi link builder rồi suy ra hiệu năng toàn API.
+If a microbenchmark is needed, use JMH to control warm-up, forks, and JVM measurement. If you need to know user impact, load-test the endpoint with production-like concurrency and data distribution. Avoid benchmarking a single link builder call and extrapolating whole-API performance.
 
-## Không cache Link tuyệt đối giữa các request
+## Do Not Cache Absolute Links Across Requests
 
-Link được tạo từ request context có thể phụ thuộc scheme, host, port, context path và forwarded headers. Nếu cache một Link tuyệt đối rồi tái sử dụng giữa các request, response có thể chứa host hoặc base path của request trước.
+Links built from a request context can depend on scheme, host, port, context path, and forwarded headers. If you cache an absolute `Link` and reuse it across requests, responses may contain the host or base path from an earlier request.
 
-Không cache representation model mutable rồi dùng chung giữa người dùng hoặc request. Links có thể phụ thuộc principal, tenant, trạng thái và feature flag. Hãy cache dữ liệu domain hoặc metadata ổn định ở tầng phù hợp, rồi tạo representation và links theo request hiện tại.
+Do not cache mutable representation models and share them across users or requests. Links can depend on principal, tenant, state, and feature flags. Cache domain data or stable metadata at the appropriate layer, then build representations and links for the current request.
 
-Nếu cần giảm chi phí tra cứu mapping, dùng các abstraction như EntityLinks hoặc assembler chuyên biệt để gom quy tắc tạo URI. Không tự giữ một URL tuyệt đối toàn cục trừ khi nó thực sự là URI công khai cố định và không phụ thuộc request.
+If you need to reduce mapping lookup overhead, use abstractions like `EntityLinks` or dedicated assemblers to consolidate URI rules. Do not hold a global absolute URL unless it is genuinely a fixed public URI independent of the request.
 
-## WebFlux và link generation bất đồng bộ
+## WebFlux and Asynchronous Link Generation
 
-MvcLink và WebMvcLinkBuilder dành cho Spring MVC. Trong ứng dụng WebFlux, dùng WebFluxLinkBuilder; API này cung cấp Mono<Link> để tiếp tục xử lý trong reactive pipeline.
+`MvcLink` and `WebMvcLinkBuilder` are for Spring MVC. In WebFlux applications, use `WebFluxLinkBuilder`; this API returns `Mono<Link>` for continued composition in a reactive pipeline.
 
-Không gọi block() chỉ để lấy link trong luồng reactive. Hãy kết hợp Mono<Link> với map, flatMap hoặc zip theo cách phù hợp. Việc trì hoãn trong reactive pipeline khác với Supplier của RepresentationModel.addIf: một bên mô tả công việc bất đồng bộ, bên kia quyết định có gọi hàm tạo link đồng bộ hay không.
+Do not call `block()` just to obtain a link in a reactive flow. Compose `Mono<Link>` using `map`, `flatMap`, or `zip` as appropriate. Deferral in a reactive pipeline differs from `RepresentationModel.addIf`'s `Supplier`: the former describes asynchronous work, while the latter decides whether to invoke a synchronous link-building function.
 
-## Kiểm thử lazy link generation
+## Testing Lazy Link Generation
 
-Test cần xác minh hai điều: link xuất hiện khi guard đúng và supplier không được gọi khi guard sai.
+Tests need to verify two things: the link appears when the guard is true, and the supplier is not invoked when the guard is false.
 
-Có thể dùng AtomicInteger để quan sát số lần supplier được gọi:
+You can use `AtomicInteger` to observe how many times the supplier is called:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -349,38 +349,38 @@ class LazyLinkGenerationTest {
 }
 ~~~
 
-Với addAllIf, kiểm tra supplier không được gọi khi guard sai và toàn bộ links được thêm khi guard đúng. Với link tạo từ controller mapping, bổ sung MockMvc test để xác minh href cuối cùng vẫn đúng với mapping và request context.
+For `addAllIf`, verify that the supplier is not invoked when the guard is false and all links are added when the guard is true. For links built from controller mappings, add MockMvc tests to verify that the final `href` still matches the mapping and request context.
 
-Test logic lazy không thay thế test hợp đồng HTTP. Một test kiểm tra supplier chỉ chứng minh công việc được bỏ qua; test MockMvc xác nhận response HAL có đúng relation, href và media type.
+Testing lazy logic does not replace HTTP contract tests. A supplier test only proves work was skipped; a MockMvc test confirms the HAL response has the right relations, `href` values, and media type.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-- **Tạo link trước rồi mới gọi addIf:** chi phí đã phát sinh; đặt toàn bộ logic tạo link bên trong Supplier.
-- **Tạo list trước rồi gọi addAllIf:** Supplier chỉ trả list đã tạo không giúp trì hoãn việc tạo từng link.
-- **Dùng Supplier cho mọi link:** self link luôn cần có thể tạo trực tiếp; chỉ trì hoãn links thực sự có điều kiện hoặc tốn kém.
-- **Nghĩ link được tạo khi serialize:** Supplier được gọi lúc assembler gọi addIf hoặc addAllIf và guard đúng.
-- **Đưa truy vấn database vào Supplier:** xác định dữ liệu và guard trước, giữ supplier tập trung vào link construction.
-- **Bỏ kiểm tra authorization ở endpoint:** ẩn link chỉ hỗ trợ discovery; server vẫn phải bảo vệ request trực tiếp.
-- **Cache link tuyệt đối giữa request:** host và base path có thể thay đổi theo request/proxy; tạo link trong request hiện tại.
-- **Cho rằng EntityLinks luôn nhanh hơn:** đây là abstraction theo entity type; đo hiệu năng trước khi chọn vì lý do tốc độ.
-- **Quên chi phí reflection của assembler support:** override instantiateModel(...) nếu phép đo cho thấy khởi tạo reflection là nút thắt.
-- **Benchmark không đại diện:** đo với collection size, tỷ lệ action links, serialization và concurrency gần production.
+- **Creating the link first and then calling `addIf`:** the cost has already been paid; place all link-building logic inside the `Supplier`.
+- **Creating the list first and then calling `addAllIf`:** a `Supplier` returning a prebuilt list fails to defer building individual links.
+- **Using `Supplier` for every link:** an always-needed self link can be built directly; only defer links that are genuinely conditional or expensive.
+- **Assuming links are created during serialization:** the `Supplier` runs when the assembler calls `addIf` or `addAllIf` and the guard is true.
+- **Putting database queries inside a `Supplier`:** resolve data and guards beforehand, keeping the supplier focused on link construction.
+- **Skipping authorization checks on endpoints:** hiding a link only aids discovery; the server must still guard direct requests.
+- **Caching absolute links across requests:** host and base path can vary by request/proxy; build links within the current request.
+- **Assuming `EntityLinks` is always faster:** it is an entity-type abstraction; measure performance before choosing it for speed.
+- **Forgetting reflection cost in assembler support:** override `instantiateModel(...)` if measurements show reflective instantiation is a bottleneck.
+- **Non-representative benchmarks:** measure with collection sizes, action-link ratios, serialization, and concurrency close to production.
 
-## Quy trình áp dụng lazy link generation
+## Workflow for Applying Lazy Link Generation
 
-1. Đo số lượng links được tạo trên mỗi item và xác định những links thường bị loại.
-2. Tính điều kiện quyền và trạng thái trước khi tạo action links.
-3. Dùng addIf(...) cho một link có điều kiện.
-4. Dùng addAllIf(...) cho một nhóm links cùng điều kiện.
-5. Đặt toàn bộ link construction bên trong Supplier; không tạo trước Link hoặc List.
-6. Dùng MvcLink.of(Supplier, relation) khi muốn trì hoãn controller invocation trong Spring MVC.
-7. Dùng EntityLinks hoặc assembler support khi chúng giúp gom quy tắc link dùng chung.
-8. Kiểm thử supplier không chạy khi guard sai và href đúng khi guard đúng.
-9. Benchmark assembler và endpoint sau warm-up để xác nhận tối ưu có lợi.
+1. Measure the number of links generated per item and identify links frequently omitted.
+2. Compute permission and state conditions before building action links.
+3. Use `addIf(...)` for a single conditional link.
+4. Use `addAllIf(...)` for a group of links sharing the same condition.
+5. Put all link construction inside the `Supplier`; do not prebuild `Link` or `List` instances.
+6. Use `MvcLink.of(Supplier, relation)` when you want to defer controller invocations in Spring MVC.
+7. Use `EntityLinks` or assembler support when they help consolidate shared link rules.
+8. Test that the supplier does not run when the guard is false and that `href` is accurate when the guard is true.
+9. Benchmark the assembler and endpoint after warm-up to confirm the optimization helps.
 
-Lazy link generation giúp Spring HATEOAS tránh tạo những links mà representation hiện tại không cần. addIf và addAllIf cung cấp ranh giới trì hoãn rõ ràng: guard sai thì supplier không chạy; guard đúng thì link được tạo và thêm ngay trong lúc lắp ráp model. Kết hợp cách này với assembler gọn, link abstraction phù hợp và phép đo thực tế sẽ giúp giảm công việc không cần thiết mà vẫn giữ nguyên hợp đồng hypermedia.
+Lazy link generation helps Spring HATEOAS avoid creating links that the current representation does not need. `addIf` and `addAllIf` provide a clear deferral boundary: when the guard is false, the supplier never runs; when the guard is true, the link is built and added immediately during model assembly. Combining this technique with lean assemblers, appropriate link abstractions, and real measurements cuts unnecessary work while keeping the hypermedia contract intact.
 
-## Tài liệu tham khảo
+## References
 
 - Spring HATEOAS API, RepresentationModel: https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/RepresentationModel.html
 - Spring HATEOAS API, MvcLink: https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/mvc/MvcLink.html

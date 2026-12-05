@@ -1,88 +1,88 @@
-# Giám sát hạn mức, tài nguyên mồ côi và lỗi đối soát
+# Monitoring Quotas, Orphan Resources, and Reconciliation Errors
 
-Service broker không chỉ cần biết một request provision đã trả về thành công hay chưa. Broker còn phải biết tenant đã dùng bao nhiêu tài nguyên, quota còn lại bao nhiêu, provider đang giữ những resource nào và trạng thái thực tế có còn khớp với dữ liệu broker lưu hay không. Nếu chỉ theo dõi HTTP response và operation status, broker có thể bỏ sót database bị tạo dở, volume không được xóa, binding credential còn tồn tại hoặc quota bị giữ sau khi thao tác thất bại.
+A service broker needs to know more than whether a provision request returned success. The broker also needs to know how much capacity a tenant has consumed, how much quota remains, which resources the provider currently holds, and whether actual state still matches the data stored by the broker. Looking only at HTTP responses and operation statuses can miss half-created databases, uncleaned volumes, lingering binding credentials, or leaked quota reservations after failed operations.
 
-Trong module SPRING_CLOUD_SERVICE_BROKER, giám sát hạn mức và đối soát cần nối ba góc nhìn: **usage/quota trong broker**, **desired state của service instance/binding**, và **actual inventory từ cloud provider**. Reconciliation phát hiện sai lệch giữa các góc nhìn này, phân loại tài nguyên mồ côi và đưa ra hành động phục hồi có kiểm soát. Mục tiêu là tìm ra rò rỉ tài nguyên và sai lệch sớm, giữ accounting chính xác và tránh tự động xóa nhầm tài nguyên hợp lệ.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, quota monitoring and reconciliation must bridge three views: **usage/quota in the broker**, **desired state of service instances/bindings**, and **actual inventory from the cloud provider**. Reconciliation detects discrepancies across these views, classifies orphan resources, and drives controlled recovery actions. The goal is to catch resource leaks and drift early, keep accounting accurate, and avoid accidentally deleting valid resources.
 
-## 1. Ba loại dữ liệu cần giám sát
+## 1. Three Types of Data to Monitor
 
-Một broker thường quản lý ba nhóm dữ liệu liên quan nhưng không thể thay thế cho nhau:
+A broker typically manages three related but non-interchangeable categories of data:
 
-| Nhóm | Nguồn chính | Câu hỏi cần trả lời |
+| Category | Primary Source | Question to Answer |
 |---|---|---|
-| Quota và usage | Broker state store, quota ledger, reservation records | Tenant đã được cấp bao nhiêu, đã reserve bao nhiêu và còn bao nhiêu khả năng? |
-| Desired state | Service instance, binding, operation và ownership metadata trong broker | Broker dự định tài nguyên nào tồn tại, với plan/cấu hình/trạng thái nào? |
-| Actual inventory | API/listing của provider, Kubernetes hoặc cloud control plane | Provider thực sự đang giữ những resource nào và trạng thái của chúng ra sao? |
+| Quota and usage | Broker state store, quota ledger, reservation records | How much has been allocated to the tenant, how much is reserved, and how much capacity remains? |
+| Desired state | Service instance, binding, operation, and ownership metadata in the broker | Which resources does the broker intend to exist, and with what plan/configuration/state? |
+| Actual inventory | Provider API/listing, Kubernetes, or cloud control plane | Which resources does the provider actually hold and what are their statuses? |
 
-Ví dụ, broker có thể lưu instance inst-42 ở trạng thái ACTIVE và ghi nhận storage 100 GB. Provider inventory lại có hai volume cùng gắn tag instance inst-42, tổng dung lượng 200 GB. Usage ledger có thể vẫn chỉ ghi 100 GB. Nếu chỉ xem broker database, broker không phát hiện được resource thừa. Nếu chỉ xem provider, broker có thể không biết resource nào được tạo hợp lệ và resource nào là rò rỉ.
+For example, the broker may record instance `inst-42` as `ACTIVE` with `100 GB` of storage. Meanwhile, provider inventory shows two volumes tagged with instance `inst-42`, totaling `200 GB`. The usage ledger may still record only `100 GB`. Looking only at the broker database fails to detect the extra resource. Looking only at the provider fails to show which resource was legitimately created and which is a leak.
 
-Mỗi nguồn phải có định danh và thời điểm quan sát. Inventory snapshot lúc 10:00 không nhất thiết phản ánh trạng thái provider tại 10:05. Dashboard cần hiển thị độ mới của dữ liệu để operator không nhầm snapshot cũ với trạng thái tức thời.
+Each source must carry an identifier and observation timestamp. An inventory snapshot at 10:00 does not necessarily reflect provider state at 10:05. Dashboards must display data freshness so operators do not mistake a stale snapshot for real-time state.
 
-## 2. Xác định quota theo loại tài nguyên
+## 2. Defining Quotas by Resource Type
 
-Quota không chỉ là số lượng service instance. Tùy service và plan, broker có thể quản lý:
+Quotas are not limited to service instance counts. Depending on the service and plan, the broker may manage:
 
-- Số service instance của mỗi tenant.
-- Tổng storage, memory, CPU hoặc số replica.
-- Số binding hoặc database principal.
-- Số endpoint, route hoặc network attachment.
-- Số operation đang chạy đồng thời.
-- Số lần gọi provider trong một khoảng thời gian.
-- Số snapshot, backup hoặc dung lượng backup.
+- Service instance count per tenant.
+- Total storage, memory, CPU, or replica count.
+- Number of bindings or database principals.
+- Number of endpoints, routes, or network attachments.
+- Concurrent running operations.
+- Number of provider calls within a time window.
+- Snapshot count, backup count, or backup capacity.
 
-Quota nên được định nghĩa theo scope rõ ràng: tenant, service, plan, region, provider account hoặc toàn broker. Ví dụ tenant A có giới hạn 10 instance PostgreSQL, 2 TB storage và 20 binding; giới hạn toàn provider có thể là 500 instance và 100 operation đồng thời.
+Quotas should be defined with explicit scopes: tenant, service, plan, region, provider account, or global broker. For example, tenant A has a limit of 10 PostgreSQL instances, 2 TB of storage, and 20 bindings; the provider-wide limit might be 500 instances and 100 concurrent operations.
 
-| Loại quota | Đơn vị | Scope ví dụ | Cách tính |
+| Quota Type | Unit | Example Scope | Calculation |
 |---|---|---|---|
-| Instance count | instance | Tenant + service | Instance đang được tính quota |
-| Storage | GB | Tenant + plan | Tổng dung lượng đã commit và reservation |
-| Replica | replica | Instance/tenant | Desired replicas theo cấu hình |
-| Binding | binding | Instance | Binding active và reservation đang tạo |
-| Concurrent operation | operation | Provider/tenant | Operation đang giữ slot xử lý |
-| API rate | request/window | Provider account | Số request provider trong cửa sổ thời gian |
+| Instance count | instance | Tenant + service | Instances currently counted against quota |
+| Storage | GB | Tenant + plan | Sum of committed capacity and active reservations |
+| Replica | replica | Instance/tenant | Desired replicas per configuration |
+| Binding | binding | Instance | Active bindings and in-flight reservations |
+| Concurrent operation | operation | Provider/tenant | Operations currently holding processing slots |
+| API rate | request/window | Provider account | Provider requests within a time window |
 
-Không cộng các đơn vị không tương thích vào cùng một quota. Cũng không mặc định mọi trạng thái instance đều tiêu thụ quota giống nhau. Ví dụ, instance PROVISIONING có thể đã giữ reservation; instance DEPROVISIONING có thể vẫn tiêu thụ storage cho tới khi provider xác nhận xóa.
+Do not sum incompatible units into a single quota. Also do not assume all instance states consume quota identically. For instance, a `PROVISIONING` instance may already hold a reservation; a `DEPROVISIONING` instance may still consume storage until the provider confirms deletion.
 
-## 3. Tách reserved, committed và observed usage
+## 3. Separating Reserved, Committed, and Observed Usage
 
-Một phép tính quota dễ hiểu cần phân biệt:
+A clear quota calculation must distinguish:
 
-- **Reserved usage:** quota đã giữ cho operation đang chạy nhưng tài nguyên chưa được xác nhận hoàn tất.
-- **Committed usage:** quota của tài nguyên broker đã xác nhận và đang quản lý.
-- **Observed usage:** mức sử dụng thực tế được provider báo về qua inventory hoặc metrics.
+- **Reserved usage:** quota held for an in-flight operation whose resource is not yet confirmed complete.
+- **Committed usage:** quota for resources the broker has confirmed and actively manages.
+- **Observed usage:** actual consumption reported by the provider via inventory or metrics.
 
-Ví dụ một tenant có quota storage 500 GB:
+Example of a tenant with a `500 GB` storage quota:
 
-| Thành phần | Dung lượng |
+| Component | Capacity |
 |---|---:|
-| Hai instance ACTIVE | 200 GB |
-| Một provision đang chạy, đã reserve | 100 GB |
-| Reservation còn lại | 0 GB |
-| Tổng quota được tính | 300 GB |
-| Provider inventory quan sát | 310 GB |
+| Two ACTIVE instances | 200 GB |
+| One provision in progress, reserved | 100 GB |
+| Other reservations | 0 GB |
+| Total accounted quota | 300 GB |
+| Observed provider inventory | 310 GB |
 
-Khoảng chênh 10 GB có thể do volume tạm, snapshot, metadata overhead hoặc resource mồ côi. Cần phân loại theo mô hình billing/quota của service thay vì tự động cộng hoặc bỏ qua mọi resource phụ.
+The `10 GB` difference may stem from temporary volumes, snapshots, metadata overhead, or orphan resources. Classify auxiliary resources according to the service's billing/quota model rather than blindly adding or ignoring all of them.
 
-Quota usage được tính bằng committed usage cộng active reservations. Observed usage là phép đo đối chiếu riêng. Nếu provider có resource phụ tiêu thụ quota, policy cần quy định rõ chúng được tính vào quota nào.
+Quota usage equals committed usage plus active reservations. Observed usage is a separate reconciliation measurement. If the provider creates auxiliary resources that consume quota, policy must specify which quota they count toward.
 
-## 4. Reservation và cập nhật quota an toàn
+## 4. Safe Quota Reservation and Updates
 
-Quota phải được reserve nguyên tử trước khi bắt đầu tác dụng phụ có thể tạo tài nguyên. Nếu hai request đồng thời cùng đọc quota còn 100 GB rồi mỗi request reserve 80 GB, tổng reservation có thể vượt giới hạn nếu không có transaction/atomic counter.
+Quota must be reserved atomically before starting side effects that can allocate resources. If two concurrent requests both read `100 GB` remaining and each reserves `80 GB`, total reservations can exceed the limit without a transaction or atomic counter.
 
-Luồng reservation:
+Reservation flow:
 
-1. Xác định tenant, service, plan và mức tài nguyên yêu cầu sau validation.
-2. Trong transaction, khóa hoặc cập nhật atomic quota ledger.
-3. Kiểm tra committed + reserved + requested không vượt limit.
-4. Ghi reservation gắn với operation ID.
-5. Commit rồi mới dispatch worker.
-6. Khi provision thành công, chuyển reservation thành committed usage.
-7. Khi thất bại hoàn toàn, giải phóng reservation.
-8. Khi deprovision thành công, giảm committed usage theo resource thực sự đã được thu hồi.
+1. Determine tenant, service, plan, and requested resources after validation.
+2. Inside a transaction, lock or atomically update the quota ledger.
+3. Verify `committed + reserved + requested` does not exceed the limit.
+4. Record the reservation linked to the operation ID.
+5. Commit before dispatching the worker.
+6. When provision succeeds, convert the reservation to committed usage.
+7. When it definitively fails, release the reservation.
+8. When deprovision succeeds, decrement committed usage according to the resources actually reclaimed.
 
-Không release quota chỉ vì HTTP request timeout. Worker có thể đã tạo resource ở provider nhưng chưa ghi kết quả. Cần reconcile operation trước khi quyết định release reservation.
+Do not release quota solely because an HTTP request timed out. The worker may have created the provider resource without recording the outcome yet. Reconcile the operation before deciding to release the reservation.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~java
 @Transactional
@@ -107,269 +107,269 @@ public QuotaReservation reserve(
 }
 ~~~
 
-Đây là pseudocode; kiểu QuotaAmount, repository và transaction manager thuộc ứng dụng. Cần có unique constraint cho operation ID để request retry không tạo reservation thứ hai. Nếu ledger và operation nằm cùng database, có thể ghi chúng trong một transaction.
+This is pseudocode; `QuotaAmount`, repositories, and transaction managers belong to the application. Enforce a unique constraint on `operationId` so retried requests do not create a second reservation. If the ledger and operation reside in the same database, write them in a single transaction.
 
-## 5. Vòng đời reservation và reservation bị kẹt
+## 5. Reservation Lifecycle and Stuck Reservations
 
-Reservation nên có trạng thái rõ ràng:
+Reservations should have explicit states:
 
-| Trạng thái | Ý nghĩa | Quota accounting |
+| State | Meaning | Quota Accounting |
 |---|---|---|
-| ACTIVE | Đã giữ quota cho operation đang xử lý | Tính vào reserved usage |
-| COMMITTED | Tài nguyên đã được xác nhận | Chuyển sang committed usage |
-| RELEASED | Operation thất bại hoặc đã được bù trừ an toàn | Không còn tính |
-| EXPIRED_PENDING_REVIEW | Quá thời gian dự kiến nhưng chưa rõ provider outcome | Tiếp tục giữ hoặc quarantine theo policy |
+| ACTIVE | Quota held for an in-flight operation | Counted in reserved usage |
+| COMMITTED | Resource confirmed | Moved to committed usage |
+| RELEASED | Operation failed or safely compensated | No longer counted |
+| EXPIRED_PENDING_REVIEW | Exceeded expected duration with unclear provider outcome | Kept held or quarantined per policy |
 
-Không đặt TTL rồi xóa reservation đang ACTIVE một cách tự động. Operation có thể đang chạy lâu hoặc worker đang phục hồi sau outage. Reservation quá hạn cần được phát hiện, đối chiếu với operation và provider inventory trước khi release.
+Do not set a TTL and automatically delete `ACTIVE` reservations. An operation may genuinely be long-running or a worker may be recovering from an outage. Overdue reservations must be detected and reconciled against the operation and provider inventory before release.
 
-Một cảnh báo hữu ích là tuổi reservation ACTIVE lớn hơn ngưỡng theo operation type. Ví dụ provision thông thường kéo dài vài phút, nhưng ngưỡng cụ thể phải dựa trên SLA và phân phối thời gian thực tế. Deprovision backup-heavy có thể cần thời gian dài hơn.
+A useful alert is an `ACTIVE` reservation age exceeding a threshold per operation type. For instance, normal provisioning may take a few minutes, though exact thresholds must reflect SLAs and real duration distributions. Backup-heavy deprovisioning may need more time.
 
-## 6. Tài nguyên mồ côi là gì?
+## 6. What Is an Orphan Resource?
 
-Tài nguyên mồ côi (orphan resource) là tài nguyên tồn tại ở provider nhưng không còn được broker quản lý bởi một instance, binding hoặc operation hợp lệ. Một vài trường hợp:
+An orphan resource is a resource existing at the provider that is no longer managed by the broker via a valid instance, binding, or operation. Some examples:
 
-- Database đã tạo thành công nhưng broker chết trước khi lưu provider resource ID.
-- Volume vẫn tồn tại sau khi deprovision thất bại giữa chừng.
-- Binding principal hoặc secret chưa được revoke sau khi unbind.
-- Snapshot tạm không được xóa sau khi update/migration.
-- Resource còn tag instance ID đã bị xóa hoặc không còn trong broker database.
-- Resource được tạo thủ công hoặc bởi một hệ thống khác nhưng vô tình trùng naming convention của broker.
+- A database was created successfully, but the broker crashed before saving the provider resource ID.
+- A volume remained after deprovisioning failed halfway through.
+- A binding principal or secret was not revoked after unbinding.
+- A temporary snapshot was not cleaned up after an update/migration.
+- A resource still carries an instance ID tag that was deleted or is absent from the broker database.
+- A resource was created manually or by another system but happened to match the broker's naming convention.
 
-Không phải mọi resource không có record khớp đều là orphan. Có thể inventory API chưa đồng bộ, record đang được tạo, operation chưa commit, tag thiếu hoặc resource thuộc một broker deployment khác. Vì vậy, orphan detection cần nhiều tín hiệu và trạng thái suspected orphan trước khi có kết luận.
+Not every unmatched resource is an orphan. The inventory API may be lagging, a record may be mid-creation, an operation may not yet have committed, tags may be missing, or the resource may belong to a different broker deployment. Therefore, orphan detection requires multiple signals and a `suspected orphan` state before drawing conclusions.
 
-## 7. Phân loại orphan và drift
+## 7. Classifying Orphans and Drift
 
-Đối soát nên phân biệt ít nhất các dạng sai lệch:
+Reconciliation should distinguish at least these discrepancy types:
 
-| Loại sai lệch | Broker state | Provider inventory | Hướng xử lý |
+| Discrepancy Type | Broker State | Provider Inventory | Handling Approach |
 |---|---|---|---|
-| Orphan candidate | Không có owner/operation hợp lệ | Resource tồn tại | Xác minh ownership và tuổi trước khi quarantine |
-| Missing resource | Instance ACTIVE | Resource không tồn tại | Kiểm tra provider outage/deletion ngoài luồng; reconcile instance |
-| Duplicate resource | Một resource được mong đợi | Nhiều resource cùng ownership | Xác định resource chính và xử lý phần thừa có kiểm soát |
-| Configuration drift | Plan/size mong đợi A | Provider thực tế B | So sánh desired/actual và quyết định sửa hoặc cập nhật broker state |
-| Stale broker record | Broker giữ instance/binding | Provider xác nhận resource đã mất | Đánh dấu drift, phục hồi hoặc cập nhật state theo policy |
-| Stuck transitional state | Operation/instance còn PENDING/RUNNING | Provider đã đạt trạng thái cuối | Reconcile operation và hoàn tất state transition |
-| Untracked child resource | Instance còn hợp lệ | Volume/snapshot/principal không được ghi nhận | Liên kết lại nếu xác minh được, nếu không thì quarantine |
+| Orphan candidate | No valid owner/operation | Resource exists | Verify ownership and age before quarantine |
+| Missing resource | Instance ACTIVE | Resource missing | Check provider outages/out-of-band deletions; reconcile instance |
+| Duplicate resource | One resource expected | Multiple resources with same ownership | Identify primary resource and handle extras safely |
+| Configuration drift | Expected plan/size A | Actual provider B | Compare desired vs. actual and decide to repair or update broker state |
+| Stale broker record | Broker holds instance/binding | Provider confirms resource gone | Mark drift, recover, or update state per policy |
+| Stuck transitional state | Operation/instance still PENDING/RUNNING | Provider reached terminal state | Reconcile operation and complete state transition |
+| Untracked child resource | Instance still valid | Unrecorded volume/snapshot/principal | Re-link if verified, otherwise quarantine |
 
-Orphan detection và quota reconciliation có liên hệ nhưng không đồng nhất. Một volume thừa có thể làm observed usage vượt quota; một reservation kẹt có thể làm broker báo hết quota dù provider không có resource nào tương ứng.
+Orphan detection and quota reconciliation are related but not identical. An extra volume can push observed usage over quota; a stuck reservation can make the broker report quota exhaustion even when no corresponding provider resource exists.
 
-## 8. Ownership metadata để đối chiếu
+## 8. Ownership Metadata for Reconciliation
 
-Mỗi resource do broker tạo nên mang metadata đủ để xác định nguồn gốc và chủ sở hữu, nếu provider hỗ trợ tags/labels:
+Every resource created by the broker should carry enough metadata to identify its origin and owner, if the provider supports tags/labels:
 
-- managed-by: định danh broker deployment hoặc controller.
-- broker-id: định danh broker/service.
-- tenant-ref: mã tham chiếu tenant đã được bảo vệ.
-- instance-id: service instance ID.
-- binding-id: binding ID nếu resource thuộc binding.
-- operation-id: operation đã tạo hoặc thay đổi resource.
-- resource-kind: database, volume, snapshot, principal...
-- created-at hoặc generation/version nếu cần.
+- `managed-by`: broker deployment or controller identifier.
+- `broker-id`: broker/service identifier.
+- `tenant-ref`: protected tenant reference code.
+- `instance-id`: service instance ID.
+- `binding-id`: binding ID if the resource belongs to a binding.
+- `operation-id`: operation that created or modified the resource.
+- `resource-kind`: database, volume, snapshot, principal, etc.
+- `created-at` or generation/version if needed.
 
-Không đưa password, token, thông tin cá nhân hoặc parameters nhạy cảm vào tag. Tag có thể hiển thị cho nhiều operator và thường được provider lưu trong inventory/log.
+Do not place passwords, tokens, personal information, or sensitive parameters in tags. Tags can be visible to many operators and are often stored by the provider in inventories/logs.
 
-Tên resource không đủ làm ownership proof. Hai tenant có thể dùng cùng tên database; một resource có thể được import hoặc tạo thủ công. Hãy kết hợp provider account/project, region, resource ID, broker marker và instance reference.
+A resource name alone is insufficient proof of ownership. Two tenants might use the same database name; a resource might have been imported or created manually. Combine provider account/project, region, resource ID, broker marker, and instance reference.
 
-Nếu provider không hỗ trợ tags, duy trì mapping bền vững trong broker và tận dụng external resource ID. Khi broker mất mapping do lỗi, không tự nhận quyền sở hữu một resource chỉ dựa trên tên gần giống.
+If the provider does not support tags, maintain durable mappings inside the broker and leverage external resource IDs. When the broker loses a mapping due to an error, never claim ownership of a resource based solely on a similar name.
 
-## 9. Reconciliation loop
+## 9. The Reconciliation Loop
 
-Reconciliation là vòng lặp định kỳ so sánh desired state với actual state, sau đó sửa hoặc ghi nhận sai lệch. Một vòng lặp an toàn:
+Reconciliation is a periodic loop comparing desired state with actual state, then repairing or recording discrepancies. A safe loop:
 
-1. Lấy batch instance/operation cần kiểm tra.
-2. Lấy provider inventory theo account/project/region với pagination.
-3. Chuẩn hóa resource type, ID, status, tags và observed timestamp.
-4. Match provider resource với broker record bằng external ID và ownership metadata.
-5. Phân loại missing, orphan candidate, duplicate, drift hoặc transitional state.
-6. Ghi reconciliation finding với evidence và lần quan sát.
-7. Chạy remediation tự động chỉ với trường hợp policy cho phép; còn lại tạo alert/case để operator xem.
-8. Ghi kết quả, retry metadata và metric.
+1. Fetch a batch of instances/operations to inspect.
+2. Fetch provider inventory per account/project/region with pagination.
+3. Normalize resource type, ID, status, tags, and observed timestamp.
+4. Match provider resources to broker records via external ID and ownership metadata.
+5. Classify missing, orphan candidate, duplicate, drift, or transitional state.
+6. Record a reconciliation finding with evidence and observation timestamp.
+7. Run automatic remediation only for policy-approved cases; otherwise create an alert/case for operator review.
+8. Record outcome, retry metadata, and metrics.
 
-Không chạy một vòng quét không giới hạn trên toàn bộ provider inventory trong request HTTP. Dùng background job, batch nhỏ, cursor và giới hạn concurrency. Với account lớn, chia theo provider account, region hoặc resource type.
+Do not run an unbounded scan across the entire provider inventory inside an HTTP request. Use background jobs, small batches, cursors, and concurrency limits. For large accounts, partition by provider account, region, or resource type.
 
-## 10. Đối soát eventual consistency
+## 10. Reconciling with Eventual Consistency
 
-Cloud provider có thể trả thành công trước khi resource xuất hiện trong list API, hoặc trả delete accepted trước khi resource biến mất hoàn toàn. Kubernetes controller cũng có thể mất thời gian để converge desired state.
+Cloud providers may return success before a resource appears in list APIs, or return delete accepted before the resource fully disappears. Kubernetes controllers can also take time to converge to desired state.
 
-Vì vậy, một lần quan sát không đủ để kết luận orphan hoặc missing resource:
+Therefore, a single observation is insufficient to conclude an orphan or missing resource:
 
-- Dùng grace period sau provision/update/deprovision.
-- Lưu observed_at và provider request/operation reference.
-- Retry inventory read khi provider trả lỗi transient.
-- Xác nhận qua nhiều lần scan hoặc truy vấn resource trực tiếp trước remediation.
-- Phân biệt NOT_FOUND chắc chắn với timeout/permission error.
-- Không xem inventory API unavailable là bằng chứng resource đã mất.
+- Apply a grace period after provision/update/deprovision.
+- Store `observed_at` and provider request/operation references.
+- Retry inventory reads when the provider returns transient errors.
+- Confirm across multiple scans or direct resource lookups before remediation.
+- Distinguish definite `NOT_FOUND` from timeout/permission errors.
+- Never treat an unavailable inventory API as proof that resources are missing.
 
-Ví dụ, một volume mới provision được 30 giây nhưng chưa xuất hiện trong list API. Nếu broker đánh dấu missing ngay và chạy compensation, nó có thể xóa hoặc rollback một thao tác đang hoàn tất. Grace period nên theo provider semantics và được cấu hình theo resource type.
+For example, a newly provisioned volume may be 30 seconds old and not yet visible in the list API. If the broker marks it missing immediately and runs compensation, it could delete or roll back an operation that is actively completing. Grace periods should follow provider semantics and be configurable per resource type.
 
-## 11. Phân loại finding trước khi sửa
+## 11. Classifying Findings Before Remediation
 
-Một reconciliation finding nên lưu:
+A reconciliation finding should store:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| finding_id | Định danh lần phát hiện |
-| resource_ref | Provider account/region/resource ID |
-| broker_instance_id | Instance liên quan nếu xác định được |
-| finding_type | ORPHAN_CANDIDATE, MISSING, DUPLICATE, DRIFT... |
-| confidence | Mức độ chắc chắn của kết quả |
-| evidence | Các dấu hiệu đã so sánh, không chứa secret |
-| first_seen_at | Lần đầu phát hiện |
-| last_seen_at | Lần gần nhất còn quan sát |
-| status | OPEN, VERIFYING, QUARANTINED, REMEDIATING, RESOLVED |
-| remediation_id | Tham chiếu hành động nếu có |
+| `finding_id` | Finding identifier |
+| `resource_ref` | Provider account/region/resource ID |
+| `broker_instance_id` | Related instance if identifiable |
+| `finding_type` | ORPHAN_CANDIDATE, MISSING, DUPLICATE, DRIFT, etc. |
+| `confidence` | Confidence level of the finding |
+| `evidence` | Compared signals, containing no secrets |
+| `first_seen_at` | First detection timestamp |
+| `last_seen_at` | Most recent observation timestamp |
+| `status` | OPEN, VERIFYING, QUARANTINED, REMEDIATING, RESOLVED |
+| `remediation_id` | Action reference if any |
 
-Tách finding khỏi operation. Finding là kết quả giám sát; remediation là một workflow riêng có thể được audit và retry. Không dùng một cờ orphan=true trên resource làm nơi lưu toàn bộ lịch sử đối soát.
+Separate findings from operations. A finding is an observation result; remediation is a separate workflow that can be audited and retried. Do not use an `orphan=true` flag on a resource to hold the entire reconciliation history.
 
-## 12. Remediation an toàn
+## 12. Safe Remediation
 
-Không tự động xóa mọi resource bị nghi là orphan. Một lỗi match hoặc một inventory snapshot cũ có thể khiến broker xóa tài nguyên của tenant khác hoặc resource đang được hệ thống ngoài quản lý.
+Do not automatically delete every suspected orphan resource. A matching bug or stale inventory snapshot could cause the broker to delete another tenant's resource or one managed by an external system.
 
-Các mức xử lý:
+Action levels:
 
-1. **Observe:** chỉ ghi finding và metric.
-2. **Verify:** truy vấn trực tiếp provider, kiểm tra ownership, age và operation history.
-3. **Quarantine:** gắn nhãn/đưa vào danh sách cần xem xét; nếu provider hỗ trợ, ngăn cấp phát mới hoặc hạn chế sử dụng mà không xóa.
-4. **Remediate:** chạy cleanup theo policy đã được phê duyệt, có idempotency key và audit record.
-5. **Resolve:** xác minh resource đã được xử lý và finding đóng.
+1. **Observe:** record only findings and metrics.
+2. **Verify:** query the provider directly; verify ownership, age, and operation history.
+3. **Quarantine:** label/place on a review list; if supported by the provider, block new allocations or restrict usage without deleting.
+4. **Remediate:** execute cleanup under an approved policy, with an idempotency key and audit record.
+5. **Resolve:** verify the resource has been handled and close the finding.
 
-Tự động remediation chỉ phù hợp khi ownership chắc chắn, không còn operation active, resource vượt grace period, không có dependency còn dùng và hành động có thể lặp an toàn. Các resource không rõ owner, có dữ liệu khách hàng hoặc có ràng buộc backup nên yêu cầu operator approval theo quy trình của hệ thống.
+Automatic remediation is appropriate only when ownership is certain, no operation is active, the resource has passed the grace period, no active dependencies remain, and the action is safely repeatable. Resources with unclear owners, customer data, or backup constraints should require operator approval per system procedures.
 
-Cleanup action cần có operation ID riêng, trạng thái, attempt, timeout, audit trail và kết quả cuối. Không xóa trực tiếp từ reconciliation scanner bằng một lệnh provider không có record theo dõi.
+Cleanup actions need their own operation ID, state, attempts, timeouts, audit trail, and final outcome. Never delete directly from the reconciliation scanner with an untracked provider command.
 
-## 13. Đối soát quota với provider inventory
+## 13. Reconciling Quotas Against Provider Inventory
 
-Quota ledger là nguồn có thẩm quyền cho quyết định admission vì nó cần hỗ trợ reservation nguyên tử. Provider inventory là nguồn quan sát để phát hiện sai lệch và resource usage thực tế.
+The quota ledger is the authoritative source for admission decisions because it must support atomic reservations. Provider inventory is an observational source to detect discrepancies and actual resource consumption.
 
-Định kỳ so sánh:
+Periodically compare:
 
-- Broker committed usage với tổng resource được xác minh thuộc broker.
-- Active reservations với operation còn hợp lệ.
-- Binding count với số principal/credential resource thực tế.
-- Storage/replica desired values với provider configuration.
-- Resource đã xóa ở provider nhưng vẫn còn committed usage.
-- Resource tồn tại ở provider nhưng không có broker owner.
+- Broker committed usage against total verified broker-owned resources.
+- Active reservations against still-valid operations.
+- Binding counts against actual principals/credential resources.
+- Desired storage/replica values against provider configuration.
+- Resources deleted at the provider that still hold committed usage.
+- Resources existing at the provider without a broker owner.
 
-Không tự ghi đè quota ledger bằng tổng provider inventory một cách mù quáng. Inventory có thể chứa resource do operator hoặc hệ thống khác tạo. Trước khi điều chỉnh usage, cần match ownership và loại trừ resource phụ không tính quota.
+Do not blindly overwrite the quota ledger with total provider inventory. Inventory may contain resources created by operators or other systems. Before adjusting usage, match ownership and exclude auxiliary resources exempt from quota.
 
-Một quy trình reconcile quota:
+A quota reconciliation workflow:
 
-1. Tạo snapshot usage theo tenant/service/plan.
-2. Tạo snapshot provider inventory đã lọc theo broker ownership.
-3. Tính chênh lệch theo đơn vị tương thích.
-4. Phân loại nguyên nhân: reservation stale, orphan, missing, duplicate hoặc drift.
-5. Ghi adjustment ledger có tham chiếu finding/remediation.
-6. Cập nhật metric và cảnh báo.
+1. Snapshot usage by tenant/service/plan.
+2. Snapshot provider inventory filtered by broker ownership.
+3. Compute deltas in compatible units.
+4. Classify causes: stale reservation, orphan, missing, duplicate, or drift.
+5. Write an adjustment ledger entry referencing the finding/remediation.
+6. Update metrics and alerts.
 
-Adjustment phải có audit record, actor/reason và idempotency key. Không sửa trực tiếp con số committed usage mà không có lịch sử giải thích.
+Adjustments must include an audit record, actor/reason, and idempotency key. Never edit committed usage figures directly without an explanatory history.
 
-## 14. Metrics cho quota và reconciliation
+## 14. Metrics for Quotas and Reconciliation
 
-Một bộ metric hữu ích có thể gồm:
+A useful metric set can include:
 
-| Metric | Ý nghĩa | Label nên dùng |
+| Metric | Meaning | Recommended Labels |
 |---|---|---|
-| broker_quota_limit | Quota limit | service, resource_type, scope_tier |
-| broker_quota_committed | Usage đã commit | service, resource_type |
-| broker_quota_reserved | Usage đang reserve | service, resource_type |
-| broker_quota_rejections_total | Số request bị từ chối vì quota | service, plan, reason |
-| broker_orphan_candidates | Số orphan candidate đang mở | provider, resource_type, finding_type |
-| broker_reconciliation_findings | Finding theo trạng thái | provider, finding_type, status |
-| broker_reconciliation_last_success_timestamp | Lần đối soát thành công cuối | provider, region |
-| broker_reconciliation_duration_seconds | Thời gian một vòng đối soát | provider, resource_type |
-| broker_reconciliation_errors_total | Lỗi gọi inventory hoặc reconcile | provider, operation |
-| broker_reservation_age_seconds | Tuổi reservation active | operation_type |
-| broker_inventory_observed_timestamp | Thời điểm snapshot inventory | provider, region |
+| `broker_quota_limit` | Quota limit | `service`, `resource_type`, `scope_tier` |
+| `broker_quota_committed` | Committed usage | `service`, `resource_type` |
+| `broker_quota_reserved` | Reserved usage | `service`, `resource_type` |
+| `broker_quota_rejections_total` | Requests rejected due to quota | `service`, `plan`, `reason` |
+| `broker_orphan_candidates` | Open orphan candidates | `provider`, `resource_type`, `finding_type` |
+| `broker_reconciliation_findings` | Findings by status | `provider`, `finding_type`, `status` |
+| `broker_reconciliation_last_success_timestamp` | Last successful reconciliation | `provider`, `region` |
+| `broker_reconciliation_duration_seconds` | Duration of one reconciliation pass | `provider`, `resource_type` |
+| `broker_reconciliation_errors_total` | Inventory call or reconciliation errors | `provider`, `operation` |
+| `broker_reservation_age_seconds` | Age of active reservations | `operation_type` |
+| `broker_inventory_observed_timestamp` | Inventory snapshot timestamp | `provider`, `region` |
 
-Không dùng tenant ID, instance ID, binding ID hoặc resource ID làm metric label có cardinality không giới hạn. Các định danh đó có thể đặt trong log/tracing hoặc bảng finding có quyền truy cập kiểm soát.
+Do not use tenant ID, instance ID, binding ID, or resource ID as unbounded metric labels. Place those identifiers in controlled logs/traces or findings tables with restricted access.
 
-## 15. Dashboard vận hành
+## 15. Operational Dashboards
 
-Dashboard nên giúp operator trả lời nhanh:
+Dashboards should help operators quickly answer:
 
-- Tenant/service nào đang gần hết quota?
-- Bao nhiêu quota đang committed và bao nhiêu đang reserved?
-- Reservation nào đã tồn tại lâu hơn ngưỡng?
-- Có bao nhiêu orphan candidate theo provider và resource type?
-- Finding nào lặp lại qua nhiều lần scan?
-- Lần reconciliation thành công gần nhất là khi nào?
-- Provider inventory hiện có mới hay đã stale?
-- Có missing resource hoặc duplicate resource nào ảnh hưởng instance ACTIVE?
-- Cleanup/remediation nào đang chạy, thất bại hoặc chờ phê duyệt?
+- Which tenant/service is close to exhausting quota?
+- How much quota is committed vs. reserved?
+- Which reservations have existed longer than the threshold?
+- How many orphan candidates exist per provider and resource type?
+- Which findings recur across multiple scans?
+- When was the last successful reconciliation?
+- Is the current provider inventory fresh or stale?
+- Are any missing or duplicate resources affecting `ACTIVE` instances?
+- Which cleanup/remediation tasks are running, failing, or awaiting approval?
 
-Một bảng tổng quan:
+An overview table:
 
-| Panel | Nội dung | Dùng để |
+| Panel | Contents | Used For |
 |---|---|---|
-| Quota headroom | Limit, committed, reserved, remaining | Phát hiện gần cạn quota |
-| Reservation aging | Tuổi và trạng thái reservation | Tìm operation kẹt |
-| Inventory coverage | Resource được match/unknown/missing | Đánh giá chất lượng đối soát |
-| Orphan findings | Finding theo tuổi, confidence, owner scope | Ưu tiên điều tra |
-| Drift | Desired vs actual plan/size/state | Phát hiện cấu hình sai lệch |
-| Reconciliation health | Last success, duration, errors, backlog | Phát hiện scanner hoặc provider API gặp lỗi |
-| Remediation status | Pending, running, failed, resolved | Theo dõi cleanup an toàn |
+| Quota headroom | Limit, committed, reserved, remaining | Detecting near-exhausted quotas |
+| Reservation aging | Age and status of reservations | Finding stuck operations |
+| Inventory coverage | Matched/unknown/missing resources | Assessing reconciliation quality |
+| Orphan findings | Findings by age, confidence, owner scope | Prioritizing investigations |
+| Drift | Desired vs. actual plan/size/state | Detecting configuration discrepancies |
+| Reconciliation health | Last success, duration, errors, backlog | Detecting failing scanners or provider APIs |
+| Remediation status | Pending, running, failed, resolved | Tracking safe cleanup |
 
-Luôn hiển thị last_success và observed_at. Một dashboard xanh dựa trên inventory snapshot cũ không phải tín hiệu hệ thống đang khỏe.
+Always display `last_success` and `observed_at`. A green dashboard built on a stale inventory snapshot is not a sign of a healthy system.
 
-## 16. Alert và ngưỡng cảnh báo
+## 16. Alerts and Alert Thresholds
 
-Ngưỡng phải dựa trên baseline, quota contract và SLA. Ví dụ:
+Thresholds must reflect baselines, quota contracts, and SLAs. Examples:
 
-- Quota headroom dưới mức cảnh báo hoặc dự báo sẽ cạn trước thời gian cần mở rộng capacity.
-- Reservation ACTIVE vượt thời gian bình thường theo operation type.
-- Orphan candidate tồn tại qua nhiều lần scan và vượt grace period.
-- Instance ACTIVE nhưng provider resource bị missing qua nhiều lần xác minh.
-- Reconciliation không có lần thành công mới trong khoảng thời gian cho phép.
-- Tỷ lệ inventory API lỗi hoặc thời gian scan tăng đột biến.
-- Remediation thất bại hoặc bị lặp quá số lần cho phép.
-- Usage ledger và observed inventory chênh lệch vượt tolerance đã định nghĩa.
+- Quota headroom falls below warning level or is projected to run out before capacity expansion lead time.
+- An `ACTIVE` reservation exceeds normal duration for its operation type.
+- An orphan candidate persists across multiple scans and exceeds the grace period.
+- An `ACTIVE` instance has a missing provider resource across multiple verifications.
+- Reconciliation has no recent success within the allowed interval.
+- Inventory API error rates or scan durations spike sharply.
+- Remediation fails or repeats beyond allowed retries.
+- Usage ledger and observed inventory diverge beyond defined tolerance.
 
-Không cảnh báo chỉ dựa trên một giá trị tuyệt đối giống nhau cho mọi plan. Một tenant quota 10 GB và một tenant quota 10 TB có quy mô khác nhau. Có thể kết hợp phần trăm quota, lượng tuyệt đối và tốc độ tăng usage.
+Do not alert using the exact same absolute value across all plans. A tenant with a `10 GB` quota and a tenant with a `10 TB` quota operate at different scales. Combine quota percentages, absolute amounts, and usage growth rates.
 
-Alert nên có finding ID hoặc link tới dashboard/query, provider account/region đã được che phù hợp, loại resource và hướng điều tra. Không đưa credentials hoặc thông tin nhạy cảm vào notification.
+Alerts should include the finding ID or link to the dashboard/query, appropriately masked provider account/region, resource type, and investigation steps. Never include credentials or sensitive data in notifications.
 
-## 17. Bảo vệ API provider và dữ liệu giám sát
+## 17. Protecting Provider APIs and Monitoring Data
 
-Reconciliation có thể tạo nhiều API call để list/describe resource. Cần:
+Reconciliation can generate many API calls to list and describe resources. You should:
 
-- Dùng credential read-only cho inventory scan khi có thể.
-- Dùng quyền cleanup riêng cho remediation worker.
-- Phân tách provider account/project theo tenant hoặc môi trường.
-- Giới hạn pagination, concurrency và API rate.
-- Dùng backoff khi provider rate limit hoặc unavailable.
-- Không log secret, raw provider response hoặc customer data không cần thiết.
-- Mã hóa finding/evidence nếu có resource metadata nhạy cảm.
-- Giới hạn quyền truy cập dashboard và audit trail.
+- Use read-only credentials for inventory scans whenever possible.
+- Use separate cleanup permissions for remediation workers.
+- Isolate provider accounts/projects by tenant or environment.
+- Limit pagination, concurrency, and API rate.
+- Apply backoff when the provider rate-limits or is unavailable.
+- Never log secrets, raw provider responses, or unnecessary customer data.
+- Encrypt findings/evidence if they include sensitive resource metadata.
+- Restrict access to dashboards and audit trails.
 
-Scanner chỉ cần quyền đọc inventory không nên có quyền xóa resource. Tách role giúp giảm tác động khi logic phát hiện orphan có lỗi. Remediation service phải xác minh ownership lần cuối trước khi gọi delete.
+A scanner that only reads inventory should not have permission to delete resources. Role separation reduces blast radius if orphan detection logic has a bug. The remediation service must perform a final ownership verification before calling delete.
 
-## 18. Kiểm thử quota và reconciliation
+## 18. Testing Quotas and Reconciliation
 
-Test cần bao phủ cả accounting lẫn provider drift:
+Tests must cover both accounting and provider drift:
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Hai request reserve cùng lúc vượt quota | Chỉ reservation hợp lệ được commit |
-| Retry cùng operation ID | Không tạo reservation trùng |
-| Provision thành công | Reservation chuyển thành committed usage đúng một lần |
-| Provision thất bại chắc chắn | Reservation được release |
-| Backend timeout sau side effect | Giữ reservation đến khi reconcile xác định kết quả |
-| Deprovision accepted nhưng provider chưa xóa | Chưa release committed usage nếu policy tính resource đang tồn tại |
-| Provider inventory có resource hợp lệ | Match theo external ID/ownership metadata |
-| Resource không có broker owner | Tạo orphan candidate, không xóa ngay |
-| Resource mới chưa xuất hiện do eventual consistency | Grace period ngăn false positive |
-| Instance ACTIVE nhưng provider resource missing | Finding MISSING, không tự giả định success |
-| Provider inventory API unavailable | Đánh dấu scan lỗi/stale, không tạo hàng loạt orphan |
-| Hai scanner cùng chạy | Claim/partition ngăn duplicate finding hoặc remediation |
-| Resource thuộc broker deployment khác | Không nhận nhầm owner |
-| Remediation chạy lặp | Idempotent, không xóa nhầm resource khác |
-| Quota adjustment | Có audit reference và áp dụng đúng một lần |
+| Two concurrent reservations exceed quota | Only the valid reservation commits |
+| Retry with same operation ID | Does not create a duplicate reservation |
+| Provision succeeds | Reservation converts to committed usage exactly once |
+| Provision definitively fails | Reservation is released |
+| Backend times out after side effect | Reservation held until reconciliation determines outcome |
+| Deprovision accepted but provider hasn't deleted yet | Committed usage not released yet if policy counts existing resources |
+| Provider inventory has valid resource | Matched via external ID/ownership metadata |
+| Resource has no broker owner | Orphan candidate created, not deleted immediately |
+| New resource absent due to eventual consistency | Grace period prevents false positive |
+| Instance ACTIVE but provider resource missing | `MISSING` finding, does not assume success |
+| Provider inventory API unavailable | Marks scan failed/stale, does not flood orphan findings |
+| Two scanners run concurrently | Claim/partition prevents duplicate findings or remediations |
+| Resource belongs to another broker deployment | Does not misclaim ownership |
+| Remediation runs repeatedly | Idempotent, does not delete unrelated resources |
+| Quota adjustment | Includes audit reference and applies exactly once |
 
-Nên dùng fake provider inventory có thể điều khiển thời điểm resource xuất hiện/mất đi, pagination, timeout, duplicate response và eventual consistency. Integration test với provider sandbox có thể xác nhận tag/ownership mapping nhưng không cần chạy cleanup destructive trong môi trường production.
+Use a fake provider inventory that can control when resources appear/disappear, pagination, timeouts, duplicate responses, and eventual consistency. Integration tests against a provider sandbox can confirm tag/ownership mapping without running destructive cleanup in production.
 
-## 19. Ví dụ luồng reconciliation
+## 19. Example Reconciliation Flow
 
-Một reconciliation job có thể được chia thành các bước rõ ràng:
+A reconciliation job can be structured into clear steps:
 
 ~~~java
 public Mono<ReconciliationSummary> reconcile(
@@ -388,9 +388,9 @@ public Mono<ReconciliationSummary> reconcile(
 }
 ~~~
 
-Đây là pseudocode minh họa cho một scope nhỏ. Với inventory lớn, không nên collect toàn bộ dữ liệu vào bộ nhớ; dùng pagination, streaming, partition hoặc external sort/join phù hợp. upsert cần idempotent theo resource reference + finding type + trạng thái quan sát để mỗi lần scan không tạo vô hạn finding trùng.
+This is illustrative pseudocode for a small scope. For large inventories, do not collect all data into memory; use pagination, streaming, partitioning, or external sort/join as appropriate. `upsert` must be idempotent by resource reference + finding type + observed state so each scan does not create endless duplicate findings.
 
-Remediation nên là pipeline riêng:
+Remediation should be a separate pipeline:
 
 ~~~java
 public Mono<RemediationResult> remediate(
@@ -405,25 +405,25 @@ public Mono<RemediationResult> remediate(
 }
 ~~~
 
-Trước khi xóa resource, ownershipVerifier phải kiểm tra broker marker, provider account, external resource ID, không có operation active và grace period đã qua. Nếu bằng chứng không đủ, dừng ở manual review. Không để matcher trực tiếp gọi provider delete.
+Before deleting a resource, `ownershipVerifier` must verify the broker marker, provider account, external resource ID, absence of active operations, and elapsed grace period. If proof is insufficient, stop at manual review. Never let the matcher call provider delete directly.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-- Chỉ giám sát quota limit mà không tách reserved và committed usage.
-- Release reservation ngay khi HTTP timeout.
-- Dùng provider inventory làm quota ledger mà không xác minh ownership.
-- Coi mọi resource không match là orphan và xóa tự động.
-- Không có grace period cho eventual consistency.
-- Nhầm provider API timeout với resource NOT_FOUND.
-- Dùng tên resource thay cho external ID và ownership metadata.
-- Chạy cleanup từ cùng scanner chỉ đọc inventory.
-- Không giới hạn pagination/concurrency nên reconciliation làm provider quá tải.
-- Ghi đè quota usage mà không có adjustment ledger/audit.
-- Dùng tenant/instance/resource ID làm metric label có cardinality cao.
-- Không hiển thị thời điểm snapshot nên operator tin dữ liệu stale.
-- Không kiểm tra operation active trước khi remediation.
-- Không kiểm thử worker restart hoặc hai scanner cùng chạy.
+- Monitoring only quota limits without separating reserved and committed usage.
+- Releasing reservations immediately upon HTTP timeout.
+- Using provider inventory as the quota ledger without verifying ownership.
+- Treating every unmatched resource as an orphan and deleting it automatically.
+- Lacking a grace period for eventual consistency.
+- Confusing provider API timeouts with resource `NOT_FOUND`.
+- Relying on resource names instead of external IDs and ownership metadata.
+- Running cleanup directly from the read-only inventory scanner.
+- Failing to bound pagination/concurrency, causing reconciliation to overload the provider.
+- Overwriting quota usage without an adjustment ledger/audit trail.
+- Using tenant/instance/resource IDs as high-cardinality metric labels.
+- Failing to display snapshot timestamps, causing operators to trust stale data.
+- Skipping active-operation checks before remediation.
+- Failing to test worker restarts or two scanners running concurrently.
 
-## Kết luận
+## Conclusion
 
-Giám sát hạn mức, tài nguyên mồ côi và lỗi đối soát cần kết hợp quota ledger, desired state của broker và actual inventory từ provider. Tách reserved, committed và observed usage giúp admission control chính xác; ownership metadata và reconciliation loop giúp tìm resource missing, duplicate, orphan candidate và configuration drift. Vì provider có eventual consistency, finding phải có evidence, grace period và mức độ chắc chắn trước khi remediation. Cleanup cần workflow riêng, idempotent, audit được và chỉ chạy khi ownership đã xác minh. Metrics về quota headroom, reservation age, inventory freshness, finding backlog và reconciliation health giúp operator phát hiện rò rỉ tài nguyên sớm mà vẫn tránh xóa nhầm tài nguyên hợp lệ.
+Monitoring quotas, orphan resources, and reconciliation errors requires combining the quota ledger, the broker's desired state, and actual inventory from the provider. Separating reserved, committed, and observed usage enables accurate admission control; ownership metadata and a reconciliation loop uncover missing resources, duplicates, orphan candidates, and configuration drift. Because providers exhibit eventual consistency, findings need evidence, grace periods, and confidence levels before remediation. Cleanup requires its own idempotent, auditable workflow that runs only after ownership is verified. Metrics for quota headroom, reservation age, inventory freshness, finding backlog, and reconciliation health enable operators to detect resource leaks early while preventing accidental deletion of valid resources.

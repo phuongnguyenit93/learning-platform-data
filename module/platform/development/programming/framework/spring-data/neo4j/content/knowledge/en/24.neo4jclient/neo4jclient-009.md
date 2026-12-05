@@ -1,31 +1,31 @@
-# Dùng cùng Driver với transaction manager để tham gia giao dịch Spring
+# Sharing the Same Driver with the Transaction Manager to Join Spring Transactions
 
-`Neo4jClient` là lớp truy cập Cypher dựa trên Neo4j Java Driver, đồng thời tích hợp với cơ chế transaction của Spring. Nhờ đó, một phương thức service có thể gọi repository và `Neo4jClient` trong cùng một transaction: nếu một bước thất bại và transaction bị rollback, các thay đổi graph của cả hai bước được hoàn tác cùng nhau.
+`Neo4jClient` is the Cypher access layer built on the Neo4j Java Driver that also integrates with Spring's transaction mechanism. As a result, a service method can invoke both a repository and `Neo4jClient` inside the same transaction: if one step fails and the transaction rolls back, graph changes from both steps are undone together.
 
-Điều kiện quan trọng là client và `Neo4jTransactionManager` phải dùng **cùng một instance `Driver`**. Hai driver kết nối tới cùng URI, database và tài khoản vẫn là hai instance khác nhau; client dùng driver khác sẽ không đồng bộ với transaction đang được Spring quản lý.
+The critical requirement is that the client and `Neo4jTransactionManager` must use **the same `Driver` instance**. Two drivers connecting to the same URI, database, and account are still two separate instances; a client using a different driver will not synchronize with the transaction currently managed by Spring.
 
-Bài học thuộc module **SPRING_DATA_NEO4J**, tập trung xây dựng tầng dữ liệu đồ thị qua node entity, relationship, repository và Cypher. Ta dùng `Person`, `Movie` và `ACTED_IN` để minh họa cách kết hợp thao tác repository với Cypher trong transaction Spring, cách cấu hình cùng Driver và cách kiểm tra rollback.
+This lesson belongs to the **SPRING_DATA_NEO4J** module, focusing on building the graph data layer via node entities, relationships, repositories, and Cypher. We use `Person`, `Movie`, and `ACTED_IN` to illustrate combining repository operations with Cypher inside a Spring transaction, configuring the shared Driver, and testing rollbacks.
 
-## 1. Vì sao cần Neo4jClient?
+## 1. Why Do We Need Neo4jClient?
 
-Neo4j Java Driver cung cấp API trực tiếp để mở session, chạy Cypher và đọc kết quả. Tuy nhiên, khi tự mở session/transaction bằng driver, thao tác đó không tự tham gia transaction ở cấp ứng dụng mà Spring đang quản lý.
+The Neo4j Java Driver provides direct APIs to open sessions, run Cypher, and read results. However, when you open a session/transaction manually with the driver, those operations do not automatically join an application-level transaction managed by Spring.
 
-`Neo4jClient` bổ sung một lớp API mỏng trên driver, với các mục tiêu:
+`Neo4jClient` adds a thin API layer on top of the driver with these goals:
 
-- Tích hợp thao tác imperative và reactive với transaction Spring.
-- Cho phép truy vấn Cypher bằng tham số có tên.
-- Trả kết quả dưới dạng map hoặc cho phép ánh xạ thủ công sang kiểu Java.
-- Cung cấp điểm mở rộng để thực hiện thao tác cấp thấp trong transaction được quản lý.
+- Integrate imperative and reactive operations with Spring transactions.
+- Allow Cypher queries with named parameters.
+- Return results as maps or allow manual mapping to Java types.
+- Provide an extension point for low-level operations inside a managed transaction.
 
-`Neo4jClient` không thay thế mapping entity của `Neo4jTemplate` hay repository. Nó phù hợp khi cần viết Cypher trực tiếp, điều khiển pattern graph, cập nhật relationship hoặc trả dữ liệu theo hình dạng tùy chỉnh.
+`Neo4jClient` does not replace the entity mapping of `Neo4jTemplate` or repositories. It fits when you need to write Cypher directly, control graph patterns, update relationships, or return custom-shaped data.
 
-## 2. Điều kiện cốt lõi: cùng một instance Driver
+## 2. Core Requirement: The Same Driver Instance
 
-Trong ứng dụng imperative, `Neo4jTransactionManager` quản lý session và transaction Neo4j cho Spring. `Neo4jClient` cần dùng chính `Driver` mà transaction manager sử dụng để tìm và tham gia transaction hiện tại.
+In an imperative application, `Neo4jTransactionManager` manages Neo4j sessions and transactions for Spring. `Neo4jClient` must use the exact `Driver` used by the transaction manager in order to look up and join the active transaction.
 
 ```mermaid
 flowchart TD
-    A[Service với @Transactional] --> B[Neo4jTransactionManager]
+    A[Service with @Transactional] --> B[Neo4jTransactionManager]
     B --> C[Driver instance D]
     A --> E[Repository / Neo4jTemplate]
     A --> F[Neo4jClient]
@@ -34,16 +34,16 @@ flowchart TD
     C --> G[Neo4j database]
 ```
 
-Điểm cần nhớ:
+Key points to remember:
 
-- Client và transaction manager phải nhận cùng bean `Driver`.
-- Tạo hai `Driver` riêng dù cùng URI và thông tin xác thực không đáp ứng điều kiện này.
-- Nếu ứng dụng dùng database được chọn theo cấu hình, client và transaction manager phải hướng tới cùng database.
-- Trong ứng dụng Spring Boot dùng starter SDN, thường đã có bean client phù hợp; hãy ưu tiên dùng bean được cấu hình sẵn.
+- The client and transaction manager must receive the same `Driver` bean.
+- Creating two separate `Driver` instances, even with identical URIs and credentials, does not satisfy this requirement.
+- If the application uses a configured database selection, the client and transaction manager must target the same database.
+- In a Spring Boot application using the SDN starter, a properly configured client bean is usually already available; prefer using the preconfigured bean.
 
-## 3. Cấu hình thủ công với cùng Driver
+## 3. Manual Configuration with the Same Driver
 
-Nếu ứng dụng cần tự khai báo bean, hãy inject cùng tham số `Driver` vào cả client và transaction manager:
+If your application needs to declare beans manually, inject the same `Driver` parameter into both the client and the transaction manager:
 
 ```java
 import org.neo4j.driver.Driver;
@@ -68,24 +68,24 @@ public class Neo4jConfiguration {
 }
 ```
 
-Spring inject cùng bean `Driver` vào cả hai phương thức. Constructor một tham số của `Neo4jTransactionManager` dùng database mặc định. Nếu ứng dụng dùng `DatabaseSelectionProvider` để chọn database, hãy dùng constructor tương ứng và bảo đảm lựa chọn database nhất quán với truy vấn của client.
+Spring injects the same `Driver` bean into both methods. The single-argument constructor of `Neo4jTransactionManager` uses the default database. If the application uses `DatabaseSelectionProvider` to pick databases, use the corresponding constructor and ensure the database selection stays consistent with client queries.
 
-Đây là cấu hình thủ công để hiểu mối liên hệ giữa các bean. Nếu Spring Boot starter đã cung cấp `Neo4jClient` và transaction manager, không khai báo thêm bean trùng lặp. Việc tạo client mới bằng `Neo4jClient.create(driver)` chỉ cần thiết khi bạn chủ động thay thế cấu hình tự động.
+This manual configuration helps illustrate how the beans relate. If the Spring Boot starter already provides `Neo4jClient` and the transaction manager, do not declare duplicate beans. Creating a new client via `Neo4jClient.create(driver)` is only necessary when you deliberately replace auto-configuration.
 
-Nếu ứng dụng có nhiều `PlatformTransactionManager`, hãy chỉ rõ manager Neo4j trên phương thức cần transaction graph:
+If the application has multiple `PlatformTransactionManager` beans, specify the Neo4j manager on methods requiring a graph transaction:
 
 ```java
 @Transactional(transactionManager = "neo4jTransactionManager")
 public void updateGraph() {
-    // Repository và Neo4jClient cùng tham gia transaction Neo4j.
+    // Both the repository and Neo4jClient participate in the Neo4j transaction.
 }
 ```
 
-Tên trong annotation phải khớp tên bean thực tế của transaction manager.
+The name in the annotation must match the actual bean name of the transaction manager.
 
-## 4. Đặt ranh giới transaction bằng @Transactional
+## 4. Setting Transaction Boundaries with @Transactional
 
-`@Transactional` xác định phạm vi công việc mà Spring quản lý. Khi phương thức gọi `Neo4jClient` bằng đúng Driver, câu Cypher sẽ tham gia transaction hiện tại thay vì tự tạo một transaction độc lập.
+`@Transactional` defines the scope of work managed by Spring. When a method calls `Neo4jClient` backed by the right Driver, the Cypher statement joins the active transaction instead of starting an independent one.
 
 ```java
 import org.springframework.data.neo4j.core.Neo4jClient;
@@ -114,9 +114,9 @@ public class PersonGraphService {
 }
 ```
 
-Ở ví dụ này, `run()` thực thi câu lệnh imperative và trả về `ResultSummary`. Vì câu lệnh cập nhật không cần đọc hàng kết quả, `run()` là lựa chọn phù hợp.
+In this example, `run()` executes the imperative statement and returns `ResultSummary`. Because the update statement does not need to read result rows, `run()` is the appropriate choice.
 
-Với truy vấn có kết quả, dùng các terminal operation như `fetch().one()`, `fetch().first()` hoặc `fetch().all()`:
+For queries returning results, use terminal operations like `fetch().one()`, `fetch().first()`, or `fetch().all()`:
 
 ```java
 import java.util.Optional;
@@ -131,11 +131,11 @@ Optional<String> name = neo4jClient.query("""
     .one();
 ```
 
-Các terminal operation là thời điểm client thực sự tương tác với database trong imperative API. `one()` yêu cầu đúng một kết quả; `first()` lấy kết quả đầu tiên nếu có; `all()` thu thập toàn bộ kết quả.
+Terminal operations are when the client actually interacts with the database in the imperative API. `one()` requires at most one result; `first()` retrieves the first result if present; `all()` collects all results.
 
-## 5. Kết hợp repository và Neo4jClient trong một transaction
+## 5. Combining Repositories and Neo4jClient in One Transaction
 
-Một use case thường cần cả mapping entity lẫn truy vấn Cypher chuyên biệt. Ví dụ, lưu `Person` bằng repository rồi tạo một node audit và relationship bằng `Neo4jClient`:
+A use case often needs both entity mapping and a specialized Cypher query. For example, saving a `Person` with a repository and then creating an audit node and relationship using `Neo4jClient`:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -174,13 +174,13 @@ public class PersonRegistrationService {
 }
 ```
 
-Khi repository và client dùng chung cấu hình Driver/transaction manager, hai thao tác cùng thuộc transaction do `@Transactional` mở. Nếu câu Cypher tạo audit thất bại, thay đổi do `personRepository.save()` cũng bị rollback. Ngược lại, nếu save thất bại, bước Cypher phía sau không được thực hiện.
+When the repository and client share the same Driver/transaction manager configuration, both operations belong to the transaction opened by `@Transactional`. If the Cypher statement creating the audit event fails, the changes from `personRepository.save()` are also rolled back. Conversely, if the save fails, the subsequent Cypher step does not execute.
 
-Đảm bảo `personId` là khóa nghiệp vụ phù hợp và có uniqueness constraint nếu cần duy nhất. Ví dụ giả định `PersonRepository` và `Neo4jClient` cùng trỏ tới database đích.
+Ensure `personId` is an appropriate business key and has a uniqueness constraint if uniqueness is required. This example assumes `PersonRepository` and `Neo4jClient` point to the same target database.
 
-## 6. Kiểm chứng rollback
+## 6. Verifying Rollback
 
-Có thể kiểm tra transaction bằng cách cố ý phát sinh unchecked exception sau khi client đã ghi dữ liệu:
+You can test transactions by intentionally throwing an unchecked exception after the client has written data:
 
 ```java
 @Transactional
@@ -195,22 +195,22 @@ public void createThenFail(String personId) {
 }
 ```
 
-Với transaction manager phù hợp và lời gọi đi qua proxy Spring, `IllegalStateException` là unchecked exception nên mặc định đánh dấu transaction rollback. Sau khi phương thức kết thúc, node vừa tạo không còn trong database.
+With the proper transaction manager and invocation going through a Spring proxy, `IllegalStateException` is an unchecked exception and therefore marks the transaction for rollback by default. After the method finishes, the newly created node is no longer in the database.
 
-Quy tắc mặc định của Spring là rollback với `RuntimeException` và `Error`. Nếu cần rollback cho checked exception, khai báo rõ:
+Spring's default rule is to roll back on `RuntimeException` and `Error`. If you need rollback on checked exceptions, declare it explicitly:
 
 ```java
 @Transactional(rollbackFor = Exception.class)
 public void importGraph() throws Exception {
-    // Các thao tác Neo4jClient và repository.
+    // Neo4jClient and repository operations.
 }
 ```
 
-Trong production, không để exception mô phỏng này trong luồng nghiệp vụ; dùng nó trong integration test để chứng minh rollback.
+In production, never leave simulated exceptions in business flows; use them in integration tests to prove rollback behavior.
 
-## 7. Tham số hóa Cypher
+## 7. Parameterizing Cypher
 
-Neo4jClient hỗ trợ bind giá trị đơn giản theo tên tham số:
+Neo4jClient supports binding simple values by parameter name:
 
 ```java
 neo4jClient.query("""
@@ -224,7 +224,7 @@ neo4jClient.query("""
     .run();
 ```
 
-Hoặc bind một map tham số:
+Or binding a parameter map:
 
 ```java
 import java.util.Map;
@@ -244,13 +244,13 @@ neo4jClient.query("""
     .run();
 ```
 
-Không nối trực tiếp dữ liệu đầu vào vào chuỗi Cypher. Tham số hóa giúp tránh lỗi escape và giảm nguy cơ Cypher injection. Tên tham số trong `.to("...")` phải khớp với placeholder `$...` trong query.
+Do not concatenate input data directly into Cypher strings. Parameterization avoids escaping bugs and reduces the risk of Cypher injection. Parameter names in `.to("...")` must match the `$...` placeholders in the query.
 
-Với object phức tạp, cần chuyển thành map các giá trị mà Java Driver hiểu được bằng binder function; không mặc định driver tự chuyển một domain object bất kỳ thành map property Neo4j.
+For complex objects, convert them into a map of values understood by the Java Driver using a binder function; do not assume the driver automatically converts an arbitrary domain object into a Neo4j property map.
 
-## 8. Chọn database và bảo đảm cùng transaction
+## 8. Selecting a Database and Ensuring the Same Transaction
 
-Neo4j hỗ trợ nhiều database. Client mặc định dùng database mặc định, nhưng có thể chỉ định database trong fluent API:
+Neo4j supports multiple databases. By default the client uses the default database, but you can specify a database in the fluent API:
 
 ```java
 neo4jClient.query("MATCH (p:Person) RETURN p.name AS name")
@@ -259,13 +259,13 @@ neo4jClient.query("MATCH (p:Person) RETURN p.name AS name")
     .all();
 ```
 
-Khi đang trong transaction Spring, hãy bảo đảm truy vấn hướng tới cùng database mà transaction manager đã chọn. Nếu transaction manager dùng `DatabaseSelectionProvider` để định tuyến theo tenant hoặc request, việc gọi `.in(...)` sang database khác có thể không còn cùng phạm vi transaction mong muốn.
+While inside a Spring transaction, ensure the query targets the same database selected by the transaction manager. If the transaction manager uses `DatabaseSelectionProvider` to route by tenant or request, calling `.in(...)` for a different database may fall outside the intended transaction scope.
 
-Ngoài database, SDN 8.1 cho phép transaction được xác định theo driver, database selection và user selection. Khi ứng dụng dùng cấu hình database/user tùy chỉnh, cần bảo đảm client và transaction manager sử dụng cùng lựa chọn tương ứng.
+Beyond the database, SDN 8.1 allows transactions to be scoped by driver, database selection, and user selection. When an application uses custom database/user selection, ensure the client and transaction manager use matching selections.
 
-## 9. Không mở session driver độc lập bên trong @Transactional
+## 9. Do Not Open Independent Driver Sessions Inside @Transactional
 
-Đoạn code sau mở session trực tiếp bằng driver:
+The following code opens a session directly through the driver:
 
 ```java
 import org.neo4j.driver.Session;
@@ -278,9 +278,9 @@ try (Session session = driver.session()) {
 }
 ```
 
-Đây là transaction do Java Driver quản lý trực tiếp. Nó không tự tham gia transaction Spring hiện tại chỉ vì code được gọi từ một phương thức có `@Transactional`. Kết quả có thể là hai transaction độc lập: một transaction do Spring quản lý và một transaction do session tự mở.
+This is a transaction managed directly by the Java Driver. It does not automatically join the active Spring transaction merely because it is called from a `@Transactional` method. The result can be two independent transactions: one managed by Spring and one opened by the session itself.
 
-Nếu cần API mức thấp hơn nhưng vẫn dùng transaction Spring, `Neo4jClient` cung cấp `delegateTo(...)` với `StatementRunner`:
+If you need a lower-level API while still participating in Spring transactions, `Neo4jClient` offers `delegateTo(...)` with `StatementRunner`:
 
 ```java
 import java.util.Optional;
@@ -298,67 +298,67 @@ Optional<Long> countPeople = neo4jClient
     .run();
 ```
 
-`delegateTo` cho phép tự điều khiển cách gọi statement nhưng vẫn để client quản lý việc tham gia transaction. Chỉ dùng cách này khi API fluent thông thường không đủ; phần lớn truy vấn nên dùng `query(...).bind(...).fetch()` hoặc `run()`.
+`delegateTo` lets you control statement invocation yourself while still letting the client manage transaction participation. Use this only when the normal fluent API is insufficient; most queries should use `query(...).bind(...).fetch()` or `run()`.
 
-## 10. Phân biệt imperative và reactive client
+## 10. Distinguishing Imperative and Reactive Clients
 
-SDN cung cấp hai API riêng:
+SDN provides two separate APIs:
 
 | Imperative | Reactive |
 |---|---|
 | `Neo4jClient` | `ReactiveNeo4jClient` |
 | `Neo4jTransactionManager` | `ReactiveNeo4jTransactionManager` |
 | `Optional<T>`, `Collection<T>`, `ResultSummary` | `Mono<T>`, `Flux<T>` |
-| Thực thi khi gọi terminal operation | Thực thi khi publisher được subscribe |
-| Transaction imperative theo cơ chế Spring tương ứng | Transaction reactive được truyền qua Reactor context |
+| Executes when a terminal operation is called | Executes when the publisher is subscribed to |
+| Imperative transaction via Spring's thread-bound mechanism | Reactive transaction propagated via Reactor context |
 
-Hai client có từ vựng fluent tương tự nhưng không tương thích kiểu API. Không dùng `Neo4jClient` imperative trong chuỗi reactive rồi kỳ vọng transaction reactive được truyền tự động. Ứng dụng reactive cần dùng `ReactiveNeo4jClient`, `ReactiveNeo4jTransactionManager` và kiểu trả về reactive xuyên suốt use case.
+The two clients have similar fluent vocabularies but incompatible API types. Do not use the imperative `Neo4jClient` inside a reactive chain and expect reactive transactions to propagate automatically. A reactive application must use `ReactiveNeo4jClient`, `ReactiveNeo4jTransactionManager`, and reactive return types throughout the use case.
 
-Với imperative transaction, các thao tác cần chạy trong cùng lời gọi đồng bộ và luồng thực thi được Spring quản lý. Không chuyển phần ghi sang thread mới bằng `CompletableFuture` hoặc `@Async` rồi kỳ vọng nó tự tham gia transaction đang mở ở thread ban đầu.
+With imperative transactions, operations must execute within the same synchronous call and execution thread managed by Spring. Do not offload writes to another thread using `CompletableFuture` or `@Async` and expect them to join the transaction open on the original thread.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Tạo hai instance `Driver` cho client và transaction manager | Client không đồng bộ với transaction Spring | Inject cùng bean Driver vào cả hai |
-| Tự mở `driver.session()` bên trong `@Transactional` | Tạo transaction độc lập ngoài Spring | Dùng `Neo4jClient` hoặc `delegateTo` |
-| Dùng sai transaction manager | `@Transactional` không mở transaction Neo4j mong muốn | Chỉ định đúng transaction manager nếu ứng dụng có nhiều manager |
-| Client và transaction manager chọn database khác nhau | Truy vấn có thể chạy ngoài transaction mong đợi | Đồng bộ database selection và user selection |
-| Gọi phương thức transactional qua self-invocation | Spring proxy có thể không áp dụng transaction | Gọi qua Spring bean/proxy khác hoặc tách service |
-| Bắt exception rồi không đánh dấu rollback | Transaction có thể commit dù nghiệp vụ thất bại | Ném exception phù hợp hoặc đánh dấu rollback-only |
-| Dùng checked exception nhưng không cấu hình rollback | Spring mặc định có thể commit | Dùng `rollbackFor` khi cần |
-| Dùng imperative client trong reactive flow | Mất lợi ích non-blocking và transaction context reactive | Dùng `ReactiveNeo4jClient` và reactive transaction manager |
-| Nối chuỗi input vào Cypher | Lỗi cú pháp và nguy cơ injection | Bind tham số có tên |
+| Creating two `Driver` instances for the client and transaction manager | Client does not synchronize with Spring transactions | Inject the same Driver bean into both |
+| Manually opening `driver.session()` inside `@Transactional` | Creates an independent transaction outside Spring | Use `Neo4jClient` or `delegateTo` |
+| Using the wrong transaction manager | `@Transactional` does not open the intended Neo4j transaction | Specify the proper transaction manager when multiple managers exist |
+| Client and transaction manager select different databases | Queries may run outside the expected transaction | Align database selection and user selection |
+| Calling a transactional method via self-invocation | Spring proxy may not apply the transaction | Invoke via another Spring bean/proxy or split services |
+| Catching exceptions without marking rollback | Transaction may commit despite business failure | Throw an appropriate exception or mark rollback-only |
+| Using checked exceptions without configuring rollback | Spring commits by default | Use `rollbackFor` when needed |
+| Using the imperative client in a reactive flow | Loses non-blocking benefits and reactive transaction context | Use `ReactiveNeo4jClient` and the reactive transaction manager |
+| Concatenating input strings into Cypher | Syntax errors and injection risks | Bind named parameters |
 
-## 12. Checklist cấu hình và sử dụng
+## 12. Configuration and Usage Checklist
 
-- Dùng bean `Neo4jClient` do Spring Boot starter cung cấp nếu đã có cấu hình tự động phù hợp.
-- Nếu tự cấu hình, tạo client và `Neo4jTransactionManager` từ cùng một instance `Driver`.
-- Xác định database selection nhất quán giữa client và transaction manager.
-- Inject client vào service qua constructor.
-- Đặt `@Transactional` ở phương thức service bao quanh toàn bộ use case.
-- Gọi `run()`, `fetch().one()`, `fetch().first()` hoặc `fetch().all()` phù hợp với kết quả cần nhận.
-- Bind tham số bằng `.bind(...).to(...)` hoặc `.bindAll(...)`.
-- Kết hợp repository và Neo4jClient trong cùng transaction khi cần nhiều kiểu thao tác.
-- Không mở session driver độc lập nếu mục tiêu là tham gia transaction Spring.
-- Kiểm thử rollback sau khi đã có ít nhất một thao tác ghi.
-- Chọn imperative hoặc reactive client đồng bộ với mô hình transaction của ứng dụng.
+- Use the `Neo4jClient` bean provided by the Spring Boot starter if suitable auto-configuration is already present.
+- If configuring manually, build the client and `Neo4jTransactionManager` from the same `Driver` instance.
+- Keep database selection consistent between the client and transaction manager.
+- Inject the client into services via constructor.
+- Place `@Transactional` on the service method encompassing the entire use case.
+- Call `run()`, `fetch().one()`, `fetch().first()`, or `fetch().all()` matching the expected result.
+- Bind parameters via `.bind(...).to(...)` or `.bindAll(...)`.
+- Combine repositories and `Neo4jClient` in the same transaction when multiple operation styles are needed.
+- Do not open independent driver sessions when the goal is to participate in a Spring transaction.
+- Test rollback behavior after at least one write operation has executed.
+- Choose the imperative or reactive client consistently with the application's transaction model.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercise
 
-1. Inject `Driver` vào hai bean `Neo4jClient` và `Neo4jTransactionManager`; giải thích vì sao phải cùng instance.
-2. Viết service `@Transactional` cập nhật tên `Person` bằng `Neo4jClient` với tham số bind.
-3. Kết hợp `PersonRepository.save()` và một câu Cypher tạo `AuditEvent`; xác nhận cả hai thay đổi cùng commit.
-4. Cố ý ném `IllegalStateException` sau thao tác ghi và viết integration test xác nhận rollback.
-5. Thử dùng một `Driver` instance thứ hai cho client; giải thích vì sao client không tham gia transaction do manager quản lý.
-6. Viết truy vấn trả kết quả bằng `fetchAs(...).mappedBy(...)` và phân biệt `one()`, `first()`, `all()`.
-7. Dùng `delegateTo(StatementRunner)` để đọc `count(p)` trong transaction được quản lý.
-8. So sánh `Neo4jClient` với `driver.session()` khi cùng được gọi bên trong phương thức `@Transactional`.
-9. Mô tả cách thay imperative client bằng `ReactiveNeo4jClient` trong một use case reactive.
+1. Inject `Driver` into both `Neo4jClient` and `Neo4jTransactionManager` beans; explain why they must share the same instance.
+2. Write a `@Transactional` service that updates a `Person` name using `Neo4jClient` with bound parameters.
+3. Combine `PersonRepository.save()` and a Cypher statement creating an `AuditEvent`; verify that both changes commit together.
+4. Intentionally throw `IllegalStateException` after a write operation and write an integration test confirming rollback.
+5. Try creating a second `Driver` instance for the client; explain why the client does not join the manager-controlled transaction.
+6. Write a query returning results with `fetchAs(...).mappedBy(...)` and distinguish `one()`, `first()`, and `all()`.
+7. Use `delegateTo(StatementRunner)` to read `count(p)` inside a managed transaction.
+8. Compare `Neo4jClient` with `driver.session()` when both are called inside a `@Transactional` method.
+9. Describe how to replace the imperative client with `ReactiveNeo4jClient` in a reactive use case.
 
-Khi hoàn thành, bạn cần giải thích được vì sao cùng một `Driver` instance là điều kiện để `Neo4jClient` tham gia transaction Spring, cách kết hợp repository và Cypher trong một transaction và cách kiểm chứng rollback. Đây là nền tảng để các thao tác mapping cấp cao và truy vấn graph tùy chỉnh cùng duy trì tính nhất quán dữ liệu.
+Once finished, you should be able to explain why sharing a single `Driver` instance is required for `Neo4jClient` to join Spring transactions, how to combine repositories and Cypher inside one transaction, and how to verify rollback behavior. This provides the foundation for high-level entity mapping and custom graph queries to maintain data consistency together.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Neo4jClient](https://docs.spring.io/spring-data/neo4j/reference/appendix/neo4j-client.html)
 - [Spring Data Neo4j — Neo4jTransactionManager API 8.1.x](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/transaction/Neo4jTransactionManager.html)

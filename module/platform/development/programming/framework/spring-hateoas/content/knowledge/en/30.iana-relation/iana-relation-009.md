@@ -1,18 +1,18 @@
-# Tra cứu relation chuẩn
+# Looking up standard relations
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể tra cứu link relation trong IANA Link Relations Registry, đọc đúng phần mô tả và tài liệu tham chiếu, xác định chiều quan hệ giữa tài nguyên hiện tại và tài nguyên đích, chọn relation chuẩn phù hợp cho API và sử dụng các hằng số tương ứng trong Spring HATEOAS. Bạn cũng có thể nhận biết khi nào cần extension relation URI và kiểm thử relation đã serialize trong HAL.
+After this lesson, you will be able to look up link relations in the IANA Link Relations Registry, accurately read the description and reference documentation, determine the relationship direction between the current resource and the target resource, choose the right standard relation for an API, and use the corresponding constants in Spring HATEOAS. You will also be able to recognize when an extension relation URI is needed and test serialized relations in HAL.
 
-## 1. Link relation mô tả điều gì?
+## 1. What does a link relation describe?
 
-Một link hypermedia kết nối tài nguyên hiện tại với một tài nguyên đích. Link relation mô tả ý nghĩa của kết nối đó.
+A hypermedia link connects the current resource to a target resource. A link relation describes the meaning of that connection.
 
-Có thể đọc một link như câu:
+A link can be read as a sentence:
 
-> Tài nguyên hiện tại có quan hệ **R** với tài nguyên đích.
+> The current resource has relation **R** to the target resource.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -30,81 +30,81 @@ Ví dụ:
 }
 ```
 
-Trong response trên:
+In the response above:
 
-- `self` xác định URI của chính tài nguyên hiện tại.
-- `collection` cho biết đích là collection chứa tài nguyên hiện tại.
-- `related` là relation chuẩn cho biết target có liên quan đến đơn hàng. Nếu client cần phân biệt rõ đây là khách hàng của đơn hàng, API có thể dùng extension relation URI như phần sau.
+- `self` identifies the URI of the current resource itself.
+- `collection` indicates that the target is the collection containing the current resource.
+- `related` is a standard relation indicating that the target is related to the order. If the client needs to distinguish clearly that this is the order's customer, the API can use an extension relation URI as shown later.
 
-Relation không phải tên endpoint, HTTP method hay media type. Nó mô tả ngữ nghĩa của mối quan hệ giữa link context và link target. Ví dụ, relation `search` nói rằng đích có thể được dùng để tìm kiếm tài nguyên liên quan; bản thân relation không khẳng định endpoint phải dùng GET hay POST. Method và dữ liệu đầu vào có thể được mô tả thêm bằng affordance hoặc định dạng hypermedia phù hợp.
+A relation is not an endpoint name, HTTP method, or media type. It describes the semantics of the relationship between the link context and the link target. For example, the `search` relation states that the target can be used to search related resources; the relation itself does not assert whether the endpoint uses GET or POST. The method and input data can be described further using affordances or an appropriate hypermedia format.
 
-## 2. IANA Link Relations Registry là nguồn tra cứu chính
+## 2. The IANA Link Relations Registry is the primary reference
 
-IANA duy trì **Link Relations Registry** để công bố các relation đã đăng ký. Mỗi mục thường có các trường:
+IANA maintains the **Link Relations Registry** to publish registered relations. Each entry typically has the following fields:
 
-| Trường | Cần đọc để làm gì |
+| Field | Why read it |
 |---|---|
-| Relation Name | Token chính thức dùng trong thuộc tính `rel` |
-| Description | Ý nghĩa của relation, đặc biệt là quan hệ giữa context và target |
-| Reference | RFC hoặc tài liệu đặc tả giải thích semantics |
-| Notes | Ghi chú bổ sung, trường hợp sử dụng hoặc quan hệ với relation khác |
+| Relation Name | Official token used in the `rel` attribute |
+| Description | Meaning of the relation, especially the relationship between context and target |
+| Reference | RFC or specification explaining the semantics |
+| Notes | Additional notes, use cases, or relationships to other relations |
 
-Trang registry: [IANA – Link Relations](https://www.iana.org/assignments/link-relations).
+Registry page: [IANA – Link Relations](https://www.iana.org/assignments/link-relations).
 
-Registry cung cấp các định dạng HTML, CSV, XML và TXT. Khi cần tra cứu nhanh, có thể tìm tên relation trên trang HTML. Khi muốn kiểm tra tự động hoặc so sánh nhiều mục, CSV/XML hữu ích hơn.
+The registry is available in HTML, CSV, XML, and TXT formats. For quick lookups, you can search for a relation name on the HTML page. For automated checks or comparing multiple entries, CSV/XML is more useful.
 
-IANA registry có thể được cập nhật theo thời gian. Hãy tra cứu trực tiếp khi thiết kế một API mới hoặc review relation, thay vì dựa vào danh sách sao chép từ một bài viết cũ.
+The IANA registry may be updated over time. Look it up directly when designing a new API or reviewing relations, rather than relying on a list copied from an old article.
 
-## 3. Quy trình tra cứu một relation
+## 3. Process for looking up a relation
 
-Không nên chọn relation chỉ vì tên tiếng Anh nghe có vẻ phù hợp. Hãy kiểm tra theo trình tự:
+Do not choose a relation merely because its English name sounds fitting. Check in order:
 
-1. **Xác định context:** response hoặc tài nguyên nào đang chứa link?
-2. **Xác định target:** link sẽ đưa client đến tài nguyên nào?
-3. **Viết câu quan hệ:** “Context có quan hệ gì với target?”
-4. **Tìm Relation Name:** tìm token phù hợp trong IANA registry.
-5. **Đọc Description:** kiểm tra mô tả có khớp với chiều quan hệ và mục đích thực tế không.
-6. **Mở Reference:** đọc phần đặc tả nếu semantics còn mơ hồ hoặc có ràng buộc chuyên biệt.
-7. **Kiểm tra Notes:** xem relation có synonym, relation ngược chiều hoặc giới hạn sử dụng không.
-8. **Kiểm tra Spring HATEOAS:** xác định framework có hằng số tương ứng trong `IanaLinkRelations` hay không.
+1. **Identify the context:** which response or resource contains the link?
+2. **Identify the target:** which resource will the link take the client to?
+3. **Write the relationship sentence:** “How does the context relate to the target?”
+4. **Find the Relation Name:** search for a matching token in the IANA registry.
+5. **Read the Description:** verify that the description matches the relationship direction and actual intent.
+6. **Open the Reference:** read the specification if semantics remain ambiguous or have specialized constraints.
+7. **Check Notes:** see whether the relation has synonyms, an inverse relation, or usage restrictions.
+8. **Check Spring HATEOAS:** determine whether the framework provides a corresponding constant in `IanaLinkRelations`.
 
-Ví dụ, nếu một representation đơn hàng cung cấp link đến collection chứa nó, câu quan hệ là:
+For example, if an order representation provides a link to the collection containing it, the relationship sentence is:
 
-> Đơn hàng hiện tại thuộc về collection đơn hàng.
+> The current order belongs to the order collection.
 
-Relation `collection` phù hợp vì registry định nghĩa target là tài nguyên đại diện cho collection của context. Nếu dùng `item` hoặc `related` thay thế, client sẽ nhận semantics khác.
+The `collection` relation fits because the registry defines the target as the resource representing the context's collection. Using `item` or `related` instead would convey different semantics to the client.
 
-## 4. Một số relation thường gặp
+## 4. Some commonly used relations
 
-Bảng dưới đây là điểm bắt đầu khi thiết kế API. Luôn đối chiếu mô tả hiện hành trong registry trước khi sử dụng.
+The table below serves as a starting point when designing an API. Always cross-check the current description in the registry before use.
 
-| Relation | Ý nghĩa khái quát | Ví dụ trong API |
+| Relation | General meaning | Example in an API |
 |---|---|---|
-| `self` | URI định danh cho context | Link đến chính đơn hàng |
-| `collection` | Target là collection chứa context | Từ một đơn hàng đến danh sách đơn hàng |
-| `item` | Target là một item trong collection context | Từ collection đến một phần tử |
-| `related` | Target là tài nguyên có liên quan | Từ đơn hàng đến khách hàng |
-| `up` | Target là tài nguyên cha trong cấu trúc phân cấp | Từ danh mục con đến danh mục cha |
-| `next` | Target là tài nguyên tiếp theo trong chuỗi | Trang kết quả kế tiếp |
-| `prev` | Target là tài nguyên ngay trước trong chuỗi | Trang kết quả trước |
-| `search` | Target dùng để tìm kiếm context và tài nguyên liên quan | Link đến chức năng tìm kiếm đơn hàng |
-| `alternate` | Target là biểu diễn hoặc tài nguyên thay thế cho context | Bản biểu diễn khác của tài liệu |
-| `canonical` | Target là phiên bản được ưu tiên của tài nguyên | URI chuẩn của tài nguyên có alias |
-| `describedby` | Target cung cấp thông tin mô tả context | Từ đơn hàng đến tài liệu schema |
-| `describes` | Target là tài nguyên được context mô tả | Từ tài liệu schema đến tài nguyên được mô tả |
+| `self` | Identifying URI for the context | Link to the order itself |
+| `collection` | Target is the collection containing the context | From an order to the order list |
+| `item` | Target is an item in the context collection | From a collection to a member |
+| `related` | Target is a related resource | From an order to a customer |
+| `up` | Target is a parent resource in a hierarchy | From a subcategory to a parent category |
+| `next` | Target is the next resource in a sequence | Next page of results |
+| `prev` | Target is the immediately preceding resource in a sequence | Previous page of results |
+| `search` | Target is used to search the context and related resources | Link to the order search capability |
+| `alternate` | Target is an alternative representation or resource for the context | Another representation of a document |
+| `canonical` | Target is the preferred version of the resource | Canonical URI for a resource with aliases |
+| `describedby` | Target provides descriptive information about the context | From an order to a schema document |
+| `describes` | Target is the resource described by the context | From a schema document to the described resource |
 
-Đừng suy ra semantics từ tên một cách riêng lẻ. Ví dụ `describedby` và `describes` có hướng ngược nhau:
+Do not infer semantics from the name alone. For example, `describedby` and `describes` point in opposite directions:
 
-- Nếu đơn hàng trỏ đến tài liệu mô tả nó, dùng `describedby`.
-- Nếu tài liệu mô tả trỏ đến đơn hàng được mô tả, dùng `describes`.
+- If an order points to a document describing it, use `describedby`.
+- If a descriptive document points to the order it describes, use `describes`.
 
-Tương tự, `prev` không đồng nghĩa với `first`: `prev` trỏ đến phần tử liền trước, còn `first` trỏ đến phần tử ở đầu chuỗi.
+Similarly, `prev` is not synonymous with `first`: `prev` points to the immediately preceding element, while `first` points to the element at the start of the sequence.
 
-## 5. Xác định chiều context và target
+## 5. Determining the context-to-target direction
 
-Đây là bước dễ nhầm nhất khi chọn relation. Cùng hai tài nguyên nhưng đổi hướng link có thể cần relation khác.
+This is the easiest step to get wrong when choosing a relation. The same two resources may require different relations if the link direction reverses.
 
-Ví dụ với quan hệ tài liệu và đơn hàng:
+Example with the document-and-order relationship:
 
 ```mermaid
 flowchart LR
@@ -112,42 +112,42 @@ flowchart LR
     D -->|describes| O
 ```
 
-Hai link trên không phải hai cách viết cho cùng một chiều. Relation được đọc từ context đang chứa link đến target của link.
+The two links above are not two ways of writing the same direction. A relation is read from the context containing the link toward the link's target.
 
-Một số câu hỏi giúp xác định đúng chiều:
+Several questions help determine the right direction:
 
-- Link đang nằm trong representation của tài nguyên nào?
-- Target có phải collection chứa context hay một item thuộc collection?
-- Target là tài nguyên cha hay tài nguyên con?
-- Target mô tả context, hay context mô tả target?
-- Target là phiên bản chuẩn của context hay một phiên bản thay thế?
+- Which resource's representation contains the link?
+- Is the target a collection containing the context, or an item belonging to a collection?
+- Is the target a parent resource or a child resource?
+- Does the target describe the context, or does the context describe the target?
+- Is the target the canonical version of the context or an alternative version?
 
-Nếu không thể diễn đạt quan hệ bằng một câu rõ ràng, có thể bạn đang chọn relation quá rộng hoặc chưa hiểu đúng vai trò của target.
+If you cannot state the relationship in a clear sentence, you may be choosing an overly broad relation or have not yet understood the target's exact role.
 
-## 6. Registered relation và extension relation
+## 6. Registered relations and extension relations
 
-RFC 8288 chia link relation thành hai nhóm.
+RFC 8288 divides link relations into two categories.
 
-**Registered relation** là token đã được đăng ký trong IANA registry. Ví dụ: `self`, `collection`, `next`, `search`. Các ứng dụng có thể tái sử dụng cùng semantics mà không phải định nghĩa lại.
+A **Registered relation** is a token registered in the IANA registry. Examples: `self`, `collection`, `next`, `search`. Applications can reuse the same semantics without redefining them.
 
-**Extension relation** là URI xác định duy nhất semantics do ứng dụng hoặc tổ chức định nghĩa. Dùng nhóm này khi registry không có relation phù hợp và quan hệ thực sự đặc thù với API.
+An **Extension relation** is a URI uniquely identifying semantics defined by an application or organization. Use this category when the registry has no suitable relation and the relationship is genuinely specific to the API.
 
-Ví dụ extension relation:
+Example extension relations:
 
 ```text
 https://api.example.com/rels/approval
 https://api.example.com/rels/risk-assessment
 ```
 
-URI nên thuộc quyền kiểm soát của tổ chức định nghĩa relation. Tài liệu tại URI đó có thể giải thích semantics cho con người và nhà phát triển. Client không nên mặc định tự động truy cập URI này mỗi lần nhận response; RFC 8288 khuyến nghị tránh việc đó để không tạo tải không cần thiết cho server.
+The URI should be under the control of the organization defining the relation. Documentation at that URI can explain the semantics to humans and developers. Clients should not automatically fetch this URI on every response by default; RFC 8288 advises against doing so to avoid generating unnecessary server load.
 
-Không nên dùng một token tùy ý như `approval` rồi xem nó là relation chuẩn IANA. Spring HATEOAS cho phép tạo `LinkRelation` từ chuỗi, nhưng khả năng tạo đối tượng trong Java không có nghĩa chuỗi đó đã đăng ký hoặc có semantics liên thông giữa các ứng dụng. Khi serialize extension relation trong HAL, hãy dùng URI hoặc CURIE theo quy tắc của định dạng.
+Do not use an arbitrary token such as `approval` and treat it as a standard IANA relation. Spring HATEOAS allows creating a `LinkRelation` from a string, yet being able to construct the object in Java does not mean that string is registered or carries interoperable semantics across applications. When serializing extension relations in HAL, use a URI or CURIE according to the format rules.
 
-## 7. Kiểm tra relation bằng Spring HATEOAS
+## 7. Checking relations with Spring HATEOAS
 
-Spring HATEOAS cung cấp `IanaLinkRelations` để tham chiếu các relation chuẩn dưới dạng hằng số kiểu `LinkRelation`.
+Spring HATEOAS provides `IanaLinkRelations` to reference standard relations as `LinkRelation` constants.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -159,9 +159,9 @@ Link next = Link.of("/orders?page=2", IanaLinkRelations.NEXT);
 Link docs = Link.of("/docs/orders", IanaLinkRelations.DESCRIBED_BY);
 ```
 
-Tên hằng số Java có thể dùng dấu gạch dưới để dễ đọc, trong khi giá trị relation được serialize là token IANA, ví dụ `DESCRIBED_BY` tương ứng với `describedby`.
+Java constant names may use underscores for readability while the serialized relation value is the IANA token, for example `DESCRIBED_BY` corresponds to `describedby`.
 
-Khi cần kiểm tra một relation có thuộc IANA hay không, dùng:
+When you need to check whether a relation belongs to IANA, use:
 
 ```java
 boolean registered =
@@ -172,13 +172,13 @@ boolean custom =
                 LinkRelation.of("https://api.example.com/rels/approval"));
 ```
 
-Kết quả của ví dụ đầu là `true`; ví dụ thứ hai là `false` vì URI extension không phải relation token đã đăng ký trong IANA. API `isIanaRel` hỗ trợ cả chuỗi và `LinkRelation`; việc so sánh registered relation tuân theo quy tắc không phân biệt chữ hoa/chữ thường của RFC 8288.
+The first example returns `true`; the second returns `false` because the extension URI is not a registered relation token in IANA. The `isIanaRel` API accepts both strings and `LinkRelation`; comparing registered relations follows the case-insensitive rules of RFC 8288.
 
-Ưu tiên hằng số `IanaLinkRelations` cho relation chuẩn thay vì tự gõ chuỗi. Cách này giúp IDE gợi ý tên hợp lệ và làm rõ ý định của code.
+Prefer `IanaLinkRelations` constants for standard relations instead of typing strings manually. This enables IDE autocomplete for valid names and makes the code's intent clear.
 
-## 8. Tạo extension relation bằng LinkRelation
+## 8. Creating extension relations with LinkRelation
 
-Khi không tìm được relation chuẩn có semantics phù hợp, có thể tạo extension relation bằng `LinkRelation.of(...)`:
+When no standard relation has matching semantics, an extension relation can be created with `LinkRelation.of(...)`:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -191,17 +191,17 @@ Link approval = Link.of(
 );
 ```
 
-Trong ví dụ, URI relation định danh quan hệ nghiệp vụ “approval”. Tổ chức cần duy trì tài liệu mô tả quan hệ đó, ví dụ:
+In this example, the relation URI identifies the “approval” business relationship. The organization should maintain documentation describing that relationship, for example:
 
-- Context: representation của đơn hàng.
-- Target: endpoint hoặc tài nguyên phê duyệt.
-- Ý nghĩa: target cung cấp quy trình hoặc thông tin để phê duyệt đơn hàng.
-- Quyền và điều kiện: khi nào relation được công bố.
-- Hành vi client có thể thực hiện: theo link hoặc đọc affordance nếu có.
+- Context: the order representation.
+- Target: the approval endpoint or resource.
+- Meaning: the target provides the workflow or information for approving the order.
+- Permissions and conditions: when the relation is advertised.
+- Client behavior: follow the link or read affordances if present.
 
-Relation URI không thay thế target href. URI trong `LinkRelation` định danh **loại quan hệ**; href của `Link` xác định **tài nguyên đích cụ thể**.
+A relation URI does not replace the target href. The URI in `LinkRelation` identifies the **type of relationship**; the `Link`'s href identifies the **specific target resource**.
 
-Nếu dùng extension relation trong HAL, có thể cấu hình CURIE để rút gọn URI relation thành một tên có prefix. HAL response sẽ cung cấp link `curies` để client ánh xạ tên rút gọn về URI gốc:
+When using extension relations in HAL, you can configure a CURIE to shorten relation URIs into prefixed names. The HAL response provides a `curies` link so clients can map the short name back to the original URI:
 
 ```json
 {
@@ -218,41 +218,41 @@ Nếu dùng extension relation trong HAL, có thể cấu hình CURIE để rút
 }
 ```
 
-Trong ví dụ, `ex:approval` đại diện cho URI relation đầy đủ `https://api.example.com/rels/approval`. Prefix và URI template phải được công bố trong response scope để client giải nghĩa relation.
+In this example, `ex:approval` represents the full relation URI `https://api.example.com/rels/approval`. The prefix and URI template must be advertised in the response scope so clients can resolve the relation.
 
-## 9. Khi nào nên dùng relation chuẩn, khi nào cần extension?
+## 9. When to use standard relations vs. extensions
 
-Dùng relation chuẩn khi semantics đã khớp với quan hệ mà API muốn diễn tả. Ví dụ:
+Use standard relations when their semantics already match the relationship the API wants to express. For example:
 
-- Dùng `collection` để trỏ từ item đến collection chứa nó.
-- Dùng `next` và `prev` để điều hướng chuỗi kết quả.
-- Dùng `search` cho tài nguyên tìm kiếm.
-- Dùng `describedby` để trỏ đến tài liệu mô tả context.
+- Use `collection` to point from an item to the collection containing it.
+- Use `next` and `prev` to navigate a result sequence.
+- Use `search` for a search resource.
+- Use `describedby` to point to documentation describing the context.
 
-Dùng extension relation khi semantics đặc thù không thể diễn đạt chính xác bằng relation chuẩn. Ví dụ, một hệ thống nghiệp vụ có quan hệ `approval` với các quy tắc riêng về vòng phê duyệt. Không nên dùng `related` chỉ để tránh định nghĩa relation riêng nếu client thực sự cần phân biệt hành động phê duyệt với các quan hệ liên quan khác.
+Use an extension relation when specialized semantics cannot be accurately expressed by a standard relation. For example, a business system may have an `approval` relation with specific approval-workflow rules. Do not use `related` merely to avoid defining a custom relation if clients genuinely need to distinguish the approval action from other related links.
 
-Ngược lại, không tạo extension relation chỉ để đổi tên một relation chuẩn theo ngôn ngữ nội bộ. Việc tạo `nextPage` khi IANA đã có `next` làm giảm khả năng tái sử dụng của client.
+Conversely, do not create an extension relation just to rename a standard relation into internal terminology. Inventing `nextPage` when IANA already defines `next` reduces client reusability.
 
-## 10. Các bước review một relation trước khi đưa vào API
+## 10. Steps to review a relation before adding it to an API
 
-Trước khi merge thay đổi representation, review relation theo checklist:
+Before merging representation changes, review each relation against this checklist:
 
-1. Relation có tồn tại trong IANA registry không?
-2. Description có khớp với câu quan hệ context → target không?
-3. Reference có đặc tả rõ semantics không?
-4. Nếu dùng relation chuẩn, code có thể dùng hằng `IanaLinkRelations` tương ứng không?
-5. Nếu dùng extension, relation có phải URI ổn định thuộc quyền kiểm soát của tổ chức không?
-6. Nếu HAL dùng CURIE, response có khai báo prefix và template đầy đủ không?
-7. Tên relation có được giữ ổn định qua các phiên bản API không?
-8. Client có thể hiểu relation mà không cần dựa vào tên controller hoặc tên class Java không?
-9. Relation có bị dùng nhầm như HTTP method, media type hoặc tên endpoint không?
-10. Test có xác nhận relation được serialize đúng và href trỏ đến target phù hợp không?
+1. Does the relation exist in the IANA registry?
+2. Does its Description match the context → target relationship sentence?
+3. Does its Reference clearly specify the semantics?
+4. If using a standard relation, can the code use the corresponding `IanaLinkRelations` constant?
+5. If using an extension, is the relation a stable URI under the organization's control?
+6. If HAL uses CURIEs, does the response declare the complete prefix and template?
+7. Will the relation name remain stable across API versions?
+8. Can clients understand the relation without relying on controller or Java class names?
+9. Is the relation being misused as an HTTP method, media type, or endpoint name?
+10. Do tests verify that the relation serializes properly and `href` points to the appropriate target?
 
-Nếu semantics hoặc hướng quan hệ chưa rõ, hãy quay lại mô tả use case trước khi thêm link. Relation là một phần của hợp đồng hypermedia, vì vậy đổi tên hoặc đổi ý nghĩa có thể ảnh hưởng đến client.
+If the semantics or direction remain unclear, revisit the use-case description before adding the link. Relations are part of the hypermedia contract, so renaming or changing their meaning can impact clients.
 
-## 11. Kiểm thử relation đã serialize trong HAL
+## 11. Testing serialized relations in HAL
 
-Unit test có thể xác nhận Spring HATEOAS nhận diện relation chuẩn:
+Unit tests can verify that Spring HATEOAS recognizes standard relations:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -280,7 +280,7 @@ class LinkRelationTest {
 }
 ```
 
-Unit test trên kiểm tra phân loại relation. Để xác nhận hợp đồng thực tế, dùng MockMvc kiểm tra HAL response:
+The unit test above checks relation classification. To verify the actual contract, use MockMvc to inspect the HAL response:
 
 ```java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -293,7 +293,7 @@ mockMvc.perform(get("/orders/{id}", orderId)
             .exists());
 ```
 
-Test này giả định assembler công bố ba relation trên và endpoint trả HAL. Nếu dùng extension relation với CURIE, kiểm tra cả `_links.curies` và khóa relation rút gọn:
+This test assumes the assembler advertises the three relations above and the endpoint returns HAL. When using an extension relation with a CURIE, verify both `_links.curies` and the shortened relation key:
 
 ```java
 .andExpect(jsonPath("$._links.curies.name").value("ex"))
@@ -301,46 +301,45 @@ Test này giả định assembler công bố ba relation trên và endpoint tr�
         .value(endsWith("/orders/" + orderId + "/approval")));
 ```
 
-Không nên chỉ kiểm tra link có tồn tại. Cần xác nhận tên relation và target đúng với semantics đã chọn. Một relation chuẩn nhưng trỏ nhầm tài nguyên vẫn tạo ra hợp đồng sai.
+Do not check only that a link exists. Verify that the relation name and target match the chosen semantics. A standard relation pointing to the wrong resource still creates a broken contract.
 
-## 12. Những lỗi thường gặp
+## 12. Common mistakes
 
-**Chọn relation theo tên nghe hợp lý.** Tên gần nghĩa không bảo đảm semantics giống nhau. Đọc Description và Reference trong IANA registry.
+**Choosing a relation because its name sounds plausible.** Similar-sounding names do not guarantee matching semantics. Read the Description and Reference in the IANA registry.
 
-**Không xác định chiều context và target.** `describedby` và `describes` là hai quan hệ ngược chiều. Xác định tài nguyên đang chứa link trước khi chọn.
+**Failing to determine context and target direction.** `describedby` and `describes` are opposite directions. Identify which resource contains the link before choosing.
 
-**Dùng relation chuẩn cho một semantics quá đặc thù.** Client có thể hiểu sai hành vi target. Dùng extension URI khi không có relation chuẩn phù hợp.
+**Using a standard relation for overly specialized semantics.** Clients may misinterpret the target's behavior. Use an extension URI when no standard relation fits.
 
-**Dùng token tùy ý như thể đã đăng ký.** `LinkRelation.of("approval")` chỉ tạo đối tượng trong Java; nó không đăng ký relation với IANA. Với extension relation trong HAL, dùng URI hoặc CURIE hợp lệ.
+**Treating an arbitrary token as if it were registered.** `LinkRelation.of("approval")` only creates a Java object; it does not register the relation with IANA. For extension relations in HAL, use a valid URI or CURIE.
 
-**Nối tên class hoặc controller vào relation public.** Refactor code có thể vô tình thay đổi hợp đồng. Chọn relation dựa trên semantics nghiệp vụ và giữ ổn định.
+**Coupling class or controller names into public relations.** Code refactoring can accidentally break the contract. Choose relations based on business semantics and keep them stable.
 
-**Tạo extension URI không thuộc quyền kiểm soát.** URI relation cần có tính duy nhất và ổn định. Dùng namespace do tổ chức sở hữu hoặc được ủy quyền.
+**Creating extension URIs outside your control.** Relation URIs must be unique and stable. Use a namespace owned or delegated to your organization.
 
-**Không cung cấp CURIE mapping khi dùng relation URI rút gọn.** Client không thể giải nghĩa prefix nếu response thiếu link `curies`.
+**Omitting CURIE mappings when using shortened relation URIs.** Clients cannot resolve prefixes if the response lacks the `curies` link.
 
-**Nhầm relation với method hoặc media type.** Relation mô tả quan hệ; method và content type là metadata khác của tương tác HTTP.
+**Confusing relations with methods or media types.** Relations describe relationships; methods and content types are separate metadata of an HTTP interaction.
 
-## 13. Nguyên tắc thiết kế
+## 13. Design principles
 
-- Tra cứu IANA registry trước khi tạo relation mới.
-- Đọc cả Description, Reference và Notes, không chỉ tên relation.
-- Xác định rõ context và target để chọn đúng chiều quan hệ.
-- Dùng `IanaLinkRelations` cho relation chuẩn đã có trong Spring HATEOAS.
-- Dùng `LinkRelation.of(uriString)` cho extension relation có semantics riêng.
-- Dùng CURIE khi cần rút gọn extension URI trong HAL và luôn công bố mapping.
-- Giữ relation public ổn định, độc lập với tên class và controller.
-- Kiểm thử relation cùng href sau serialization, không chỉ kiểm tra Java object.
+- Look up the IANA registry before creating a new relation.
+- Read the Description, Reference, and Notes, not only the relation name.
+- Clearly identify context and target to choose the right relationship direction.
+- Use `IanaLinkRelations` for standard relations already provided by Spring HATEOAS.
+- Use `LinkRelation.of(uriString)` for extension relations with custom semantics.
+- Use CURIEs when shortening extension URIs in HAL and always advertise the mapping.
+- Keep public relations stable and independent of class and controller names.
+- Test relations together with hrefs after serialization, not just Java objects.
 
-## Kết luận
+## Conclusion
 
-Tra cứu relation chuẩn bắt đầu từ IANA Link Relations Registry: xác định context và target, đọc Relation Name, Description, Reference và Notes, rồi đối chiếu semantics với mục đích của link. Spring HATEOAS cung cấp `IanaLinkRelations` cho các relation chuẩn và `LinkRelation.of(...)` cho relation do ứng dụng định nghĩa. Khi không có relation chuẩn phù hợp, hãy dùng extension URI ổn định và CURIE nếu cần rút gọn trong HAL. Kiểm thử tên relation và href thực tế để bảo vệ hợp đồng hypermedia mà client sử dụng.
+Looking up standard relations begins with the IANA Link Relations Registry: identify context and target, read the Relation Name, Description, Reference, and Notes, and match the semantics to the link's purpose. Spring HATEOAS provides `IanaLinkRelations` for standard relations and `LinkRelation.of(...)` for application-defined relations. When no standard relation fits, use a stable extension URI and a CURIE if shortening is needed in HAL. Test both the relation names and actual hrefs to protect the hypermedia contract clients rely on.
 
-## Tài liệu tham khảo
+## References
 
 - [IANA – Link Relations Registry](https://www.iana.org/assignments/link-relations)
 - [RFC 8288 – Web Linking, Section 2.1](https://www.rfc-editor.org/rfc/rfc8288.html#section-2.1)
 - [Spring HATEOAS Reference – IANA link relations](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.link-relations.iana)
 - [Spring HATEOAS Reference – CurieProvider](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal.curie-provider)
 - [Spring HATEOAS API – IanaLinkRelations](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/IanaLinkRelations.html)
-

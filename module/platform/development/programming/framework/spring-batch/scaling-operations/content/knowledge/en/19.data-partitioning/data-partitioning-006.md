@@ -1,35 +1,35 @@
-# Chia theo partition vật lý
+# Physical Partition-Based Partitioning
 
-## 1. Partition vật lý là gì và tại sao tận dụng nó?
+## 1. What Is a Physical Partition and Why Leverage It?
 
-Một hệ thống dữ liệu có thể đã phân bố dữ liệu thành nhiều **partition vật lý** ở tầng lưu trữ: các partition của bảng PostgreSQL theo tháng, các shard database trên nhiều máy, hoặc những thư mục/dataset phân vùng trong data lake. Khi xây dựng job Spring Batch, ta có thể tận dụng ranh giới có sẵn này để phân phối công việc thay vì quét toàn bộ nguồn bằng một reader tuần tự.
+A data platform may already distribute records across **physical partitions** at the storage layer: monthly PostgreSQL table partitions, database shards across multiple machines, or partitioned directories/datasets in a data lake. When building a Spring Batch job, we can leverage these existing boundaries to distribute work rather than scanning the entire source with a single sequential reader.
 
-Ví dụ bảng `orders` có 24 partition theo `order_date`. Job cần đối soát dữ liệu của 12 tháng. Mỗi tháng có thể trở thành một đơn vị phân công cho worker, song **không có nghĩa 12 bảng vật lý tự tạo ra 12 Spring Batch StepExecution**. Ứng dụng vẫn phải thiết kế `Partitioner`, mapping input, `PartitionHandler`, worker step và chính sách restart.
+For example, an `orders` table has 24 partitions by `order_date`. A job needs to reconcile 12 months of data. Each month can become a dispatch unit for a worker, though **12 physical tables do not automatically create 12 Spring Batch `StepExecution`s**. The application must still design the `Partitioner`, input mapping, `PartitionHandler`, worker step, and restart policy.
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, nội dung này thuộc chương **Chia dữ liệu**, phục vụ mục tiêu mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và mô hình phân tán. Thiết kế cần cân bằng throughput, tài nguyên CPU/I/O/DB, thread safety, retry/restart và tính đúng dữ liệu.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, this topic belongs to the **Data Partitioning** chapter, serving the goal of scaling Spring Batch for large-data workloads via multi-threaded steps, parallel steps, partitioning, and distributed models. The design must balance throughput, CPU/I/O/DB resources, thread safety, retry/restart behavior, and data accuracy.
 
-> **Nguyên tắc trung tâm:** partition vật lý mô tả **dữ liệu được lưu ở đâu hoặc được cắt theo quy tắc nào**; partition của Spring Batch mô tả **đơn vị công việc và checkpoint**. Hai hệ thống có thể được ánh xạ 1:1, 1:n hoặc n:1, nhưng không nên đánh đồng.
+> **Core principle:** a physical partition describes **where data is stored or how it is sliced**; a Spring Batch partition describes **a unit of work and checkpointing**. The two can be mapped 1:1, 1:n, or n:1, but should never be conflated.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt physical storage partition, logical work partition và worker `StepExecution`.
-2. Tận dụng PostgreSQL range/list/hash partition và nhận biết **partition pruning**.
-3. Tạo manifest bất biến, ánh xạ partition vật lý sang `ExecutionContext` và `@StepScope` reader.
-4. Viết ví dụ local partitioned step có bounded `TaskExecutor`, không tự chạm trực tiếp tên bảng từ dữ liệu không tin cậy.
-5. Xử lý lệch kích thước partition, bão hòa I/O, maintenance DDL và thay đổi dữ liệu khi restart.
-6. Chuyển sang remote partitioning/shards khi đã xác định đúng bottleneck.
+1. Distinguish physical storage partitions, logical work partitions, and worker `StepExecution`s.
+2. Leverage PostgreSQL range/list/hash partitions and recognize **partition pruning**.
+3. Create an immutable manifest, mapping physical partitions into `ExecutionContext` and a `@StepScope` reader.
+4. Write a local partitioned step example with a bounded `TaskExecutor`, without interpolating untrusted table names into SQL.
+5. Handle partition size skew, I/O saturation, DDL maintenance, and data changes across restarts.
+6. Scale out to remote partitioning/shards once the real bottleneck is identified.
 
-## 2. Phân biệt ba tầng partition
+## 2. Distinguishing the Three Partition Layers
 
-| Tầng | Ví dụ | Ai tạo/quản lý? | Điều được bảo đảm |
+| Layer | Example | Who creates/manages it? | What it guarantees |
 | --- | --- | --- | --- |
-| **Physical database partition** | `public.orders_2026_10` chứa đơn tháng 10 | Database/DBA, schema và partition key | Cơ sở dữ liệu quản lý vị trí dữ liệu và định tuyến/pruning theo quy tắc |
-| **Logical partition của Spring Batch** | `month-202610` với `startDate`/`endDateExclusive` | `Partitioner` | Một tập tham số đầu vào cho công việc |
-| **Worker StepExecution** | `ordersWorkerStep:month-202610` | Spring Batch/`JobRepository` | Trạng thái, counters và `ExecutionContext` phục vụ retry/restart |
+| **Physical database partition** | `public.orders_2026_10` holding October orders | Database/DBA, schema, and partition key | The database manages data placement and rule-based routing/pruning |
+| **Spring Batch logical partition** | `month-202610` with `startDate`/`endDateExclusive` | `Partitioner` | A parameter set defining one unit of work |
+| **Worker StepExecution** | `ordersWorkerStep:month-202610` | Spring Batch/`JobRepository` | Status, counters, and `ExecutionContext` for retries/restarts |
 
-Ví dụ mapping:
+Mapping example:
 
 ```mermaid
 flowchart TB
@@ -43,70 +43,70 @@ flowchart TB
     C1 --> W1["Worker StepExecution 1"]
     C2 --> W2["Worker StepExecution 2"]
     C3 --> W3["Worker StepExecution 3"]
-    W1 -->|SQL theo range| S
-    W2 -->|SQL theo range| S
-    W3 -->|SQL theo range| S
+    W1 -->|Range SQL| S
+    W2 -->|Range SQL| S
+    W3 -->|Range SQL| S
     W1 --> G["Manager aggregate"]
     W2 --> G
     W3 --> G
 ```
 
-Ở đây mỗi worker **truy vấn parent table `orders` với predicate trên partition key**, để PostgreSQL tự chọn partition vật lý thích hợp. Không bắt buộc nối chuỗi SQL `FROM orders_2026_10` cho từng worker.
+Here each worker **queries the parent table `orders` with predicates on the partition key**, allowing PostgreSQL to select the appropriate physical partition automatically. You do not need to concatenate SQL like `FROM orders_2026_10` per worker.
 
-### 2.1. Số partition không bằng số thread
+### 2.1. Partition Count Does Not Equal Thread Count
 
-Giả sử database có 120 partition tháng và manifest chọn 12 tháng:
+Suppose the database has 120 monthly partitions and the manifest selects 12 months:
 
-- Database có **120 physical partitions**.
-- `Partitioner` được viết để trả về **12 logical partitions**.
-- Local executor có `core=max=4` nên tối đa **4 worker tasks** do pool đó quản lý chạy đồng thời.
-- Nếu một worker có processor mở thêm executor hoặc gọi API không đồng bộ, số request/transaction nghiệp vụ có thể lớn hơn bốn.
+- The database has **120 physical partitions**.
+- The `Partitioner` is written to return **12 logical partitions**.
+- The local executor has `core=max=4`, so at most **4 worker tasks** managed by that pool execute concurrently.
+- If a worker's processor opens an extra executor or makes async API calls, active business requests/transactions may exceed four.
 
-`gridSize(4)` là **gợi ý** cho partitioner/handler, không phải mệnh lệnh “tạo đúng bốn partition”. Nếu `Partitioner` bỏ qua `gridSize` và trả 12 entries, framework vẫn có thể tạo 12 worker StepExecutions.
+`gridSize(4)` is a **hint** to the partitioner/handler, not a command to "create exactly four partitions." If the `Partitioner` ignores `gridSize` and returns 12 entries, the framework still creates 12 worker `StepExecution`s.
 
-### 2.2. Physical layout không tự tạo parallelism
+### 2.2. Physical Layout Does Not Automatically Create Parallelism
 
-Một bảng partitioned có thể được quét bằng **một** SQL statement và vẫn chạy trong một Spring Batch step tuần tự. Ngược lại, một bảng không partitioned cũng có thể được Spring Batch chia theo các ID ranges. Physical partition chỉ trở thành lợi thế khi giúp **data locality, query pruning, quản lý dữ liệu** hoặc chia việc phù hợp với tài nguyên.
+A partitioned table can be scanned by **one** SQL statement and still run in a sequential Spring Batch step. Conversely, an unpartitioned table can still be partitioned by Spring Batch using ID ranges. Physical partitions become advantageous when they improve **data locality, query pruning, data lifecycle management**, or align work with underlying resources.
 
-## 3. Các dạng partition vật lý phổ biến
+## 3. Common Types of Physical Partitions
 
-### 3.1. Range partitioning
+### 3.1. Range Partitioning
 
-Phân theo khoảng giá trị: ngày, timestamp, thứ tự ID hoặc kỳ nghiệp vụ.
+Splits by value ranges: dates, timestamps, sequential IDs, or business periods.
 
-| Physical partition | Range ví dụ |
+| Physical partition | Example range |
 | --- | --- |
 | `orders_2026_09` | `2026-09-01 ≤ order_date < 2026-10-01` |
 | `orders_2026_10` | `2026-10-01 ≤ order_date < 2026-11-01` |
 | `orders_2026_11` | `2026-11-01 ≤ order_date < 2026-12-01` |
 
-Đây là mô hình tự nhiên cho batch theo tháng vì có **ranh giới xác định** và thường dễ viết predicate để database prune partition.
+This is a natural fit for monthly batch jobs because boundaries are **deterministic** and predicates are easy to write for database partition pruning.
 
-### 3.2. List partitioning
+### 3.2. List Partitioning
 
-Phân theo tập giá trị, ví dụ khu vực `north`, `central`, `south`. Mỗi physical partition chứa một hoặc nhiều giá trị. Nếu số tenant/khu vực quá nhiều, tạo một table partition cho từng tenant có thể gây planning overhead và metadata tăng cao.
+Splits by value sets, such as regions `north`, `central`, `south`. Each physical partition holds one or more discrete values. If there are too many tenants/regions, creating one table partition per tenant can inflate planning overhead and catalog metadata.
 
-Với list partition, manifest có thể dùng **tập region codes tin cậy** thay vì range ngày. Worker phải filter đúng partition key và bảo đảm không có hai logical partitions chồng lên cùng giá trị.
+With list partitions, the manifest can hold a **trusted set of region codes** instead of date ranges. Workers must filter on the exact partition key and ensure no two logical partitions overlap on the same value.
 
-### 3.3. Hash partitioning
+### 3.3. Hash Partitioning
 
-Database phân hàng theo hash của một partition key vào một số partition được cấu hình. Hash partition có thể giúp phân phối dữ liệu tương đối đồng đều, nhưng đừng giả định quy tắc vật lý tương ứng với `id % N`.
+The database distributes rows by hashing a partition key across a configured number of partitions. Hash partitions can spread data fairly evenly, but never assume the physical rule matches `id % N`.
 
-**Đặc biệt với PostgreSQL:** hash partitioning dùng quy tắc hash nội bộ, nên biểu thức ứng dụng `order_id % 8 = k` **không phải** cách xác định chắc chắn hàng nào nằm trong physical hash partition `remainder=k`. Nếu cần ánh xạ chính xác, sử dụng catalog/bounds của hệ quản trị và truy vấn được thiết kế cho loại partition đó, hoặc phân chia lại theo logical ID ranges độc lập.
+**Specifically in PostgreSQL:** hash partitioning uses an internal hash function, so an application predicate like `order_id % 8 = k` is **not** a reliable way to match rows in physical hash partition `remainder=k`. If exact mapping is needed, inspect the DBMS catalog/bounds and write queries tailored to that partition type, or split by independent logical ID ranges instead.
 
-### 3.4. Physical shards và data lake partitions
+### 3.4. Physical Shards and Data Lake Partitions
 
-Cũng có thể dùng “partition vật lý” để chỉ:
+"Physical partition" can also refer to:
 
-- Một shard database nằm trên endpoint/cluster riêng.
-- Một nhóm file theo layout `s3://bucket/orders/year=2026/month=11/...`.
-- Một Parquet dataset có row groups được hỗ trợ đọc theo block.
+- A database shard hosted on a separate endpoint/cluster.
+- A file group laid out as `s3://bucket/orders/year=2026/month=11/...`.
+- A Parquet dataset with row groups supporting block-level reads.
 
-Các loại này **không có cùng API với declarative table partition của PostgreSQL**. Worker cần biết endpoint, quyền, reader và đặc tính checkpoint tương ứng. Phần code chính dưới đây minh họa **PostgreSQL range partition**; mục 11 mở rộng sang shard và object storage.
+These do **not share the same API as PostgreSQL declarative table partitions**. Workers must understand the corresponding endpoints, permissions, readers, and checkpointing semantics. The primary code examples below illustrate **PostgreSQL range partitions**; section 11 extends to shards and object storage.
 
-## 4. Ví dụ schema PostgreSQL đã partition vật lý
+## 4. Example Physically Partitioned PostgreSQL Schema
 
-Giả sử nền tảng lưu hóa đơn/đơn hàng theo ngày và cần đồng bộ từng tháng.
+Suppose a platform stores orders by date and must sync them monthly.
 
 ```sql
 CREATE TABLE orders (
@@ -127,9 +127,9 @@ CREATE TABLE orders_2026_11 PARTITION OF orders
     FOR VALUES FROM ('2026-11-01') TO ('2026-12-01');
 ```
 
-**Vì sao khóa chính gồm `order_date`?** PostgreSQL yêu cầu `UNIQUE`/`PRIMARY KEY` trên một parent partitioned table có các cột partition key, với một số hạn chế về biểu thức. Chỉ dùng `PRIMARY KEY (order_id)` trong ví dụ partition by `order_date` có thể không được chấp nhận ở parent. Nếu nghiệp vụ đòi unique `order_id` toàn cục không phụ thuộc ngày, cần giải pháp riêng và kiểm chứng bằng schema thực, không giả định unique constraint trên từng child đã bảo vệ toàn bộ parent.
+**Why does the primary key include `order_date`?** PostgreSQL requires `UNIQUE`/`PRIMARY KEY` constraints on a partitioned parent table to include all partition key columns, subject to expression restrictions. Using `PRIMARY KEY (order_id)` alone when partitioned by `order_date` is rejected on the parent. If the business requires globally unique `order_id` regardless of date, design a dedicated solution and validate against the real schema rather than assuming per-child unique constraints protect the parent.
 
-### 4.1. Truy vấn nên đi qua parent table với partition predicate
+### 4.1. Queries Should Target the Parent Table with a Partition Predicate
 
 ```sql
 SELECT order_date, order_id, amount
@@ -139,11 +139,11 @@ WHERE order_date >= DATE '2026-10-01'
 ORDER BY order_date, order_id;
 ```
 
-Khi optimizer chứng minh được các partition khác không chứa hàng phù hợp, nó có thể áp dụng **partition pruning**. Truy vấn từ parent giữ cấu trúc SQL ổn định, quyền truy cập đơn giản hơn và tránh việc ứng dụng phải ghép tên child table.
+When the optimizer proves other partitions cannot contain matching rows, it applies **partition pruning**. Querying the parent keeps SQL stable, simplifies permissions, and avoids assembling child table names in application code.
 
-**Không bảo đảm pruning chỉ vì query có `WHERE`:** hiệu quả tùy partition key, dạng predicate, kiểu dữ liệu, tham số prepared statement, version DB và query plan. Cần quan sát thực tế.
+**Having a `WHERE` clause does not guarantee pruning:** effectiveness depends on the partition key, predicate form, data types, prepared statement parameters, DB version, and query plan. Observe actual execution behavior.
 
-### 4.2. Chứng minh pruning bằng EXPLAIN
+### 4.2. Verifying Pruning with EXPLAIN
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -154,14 +154,14 @@ WHERE order_date >= DATE '2026-10-01'
 ORDER BY order_date, order_id;
 ```
 
-- Kiểm tra những child partitions thực sự được scan, `Append`/`Partition Pruning` và buffer I/O.
-- PostgreSQL có thể prune tại **planning** và/hoặc **execution** với tham số phù hợp. Một generic plan có thể khác custom plan; hãy thử bằng JDBC/prepared statement thực tế.
-- `EXPLAIN ANALYZE` **thực thi truy vấn**, có thể nặng: chạy trên staging hoặc trong khung kiểm tra đã quản lý tải. Khi chỉ muốn xem plan sơ bộ có thể dùng `EXPLAIN`.
-- Nếu predicate biến đổi **cột** partition key qua hàm/cast tùy tiện, optimizer có thể khó prune. Ưu tiên bound trực tiếp `order_date >= ? AND order_date < ?` cùng kiểu dữ liệu.
+- Check which child partitions are actually scanned, `Append`/`Partition Pruning`, and buffer I/O.
+- PostgreSQL can prune at **planning** and/or **execution** time with suitable parameters. A generic plan may differ from a custom plan; test with real JDBC/prepared statements.
+- `EXPLAIN ANALYZE` **actually executes the query** and can be heavy: run in staging or under controlled test loads. When you only want to inspect the estimated plan, use `EXPLAIN`.
+- If a predicate transforms the partition key **column** via arbitrary functions or casts, the optimizer may struggle to prune. Prefer direct bounds `order_date >= ? AND order_date < ?` with matching types.
 
-### 4.3. Kiểm kê physical partitions từ catalog
+### 4.3. Inventorying Physical Partitions from the Catalog
 
-Đây là SQL khám phá partition tree của PostgreSQL (đặc thù PostgreSQL):
+This PostgreSQL-specific SQL inspects the partition tree:
 
 ```sql
 SELECT
@@ -174,20 +174,20 @@ JOIN pg_class AS c ON c.oid = t.relid
 ORDER BY t.level, relation_name;
 ```
 
-Kết quả có thể hiển thị `public.orders_2026_10` với bound tương ứng. **Không dùng output là chuỗi `partition_bound` rồi parse bằng regex như một hợp đồng lâu dài**: catalog/format hiển thị không phải manifest nghiệp vụ. Tốt hơn:
+Results show `public.orders_2026_10` with its corresponding bound. **Never parse the display string `partition_bound` with regex as a long-term contract**: catalog display formatting is not a business manifest. Better practice:
 
-1. Hệ thống quản trị lưu một **partition registry** đã xác minh: key, thời gian bắt đầu/kết thúc, child relation và trạng thái.
-2. Job chuẩn bị đối chiếu registry với catalog hiện tại để phát hiện partition thiếu, detach hoặc overlap.
-3. Chốt manifest cho đợt batch.
-4. Worker nhận **range đã kiểm tra**, không nhận SQL fragment hoặc tùy ý tên bảng.
+1. An administration layer maintains a verified **partition registry**: key, start/end dates, child relation, and status.
+2. A prep job reconciles the registry against the live catalog to detect missing, detached, or overlapping partitions.
+3. Freeze the manifest for the batch run.
+4. Workers receive **validated ranges**, never raw SQL fragments or arbitrary table names.
 
-Nếu có `DEFAULT` partition, phải đưa nó vào chính sách phân loại; không im lặng bỏ những hàng không thuộc range dự kiến.
+If a `DEFAULT` partition exists, include it in your classification policy; never silently ignore rows falling outside expected ranges.
 
-## 5. Chốt một manifest bất biến trước khi dispatch
+## 5. Locking an Immutable Manifest Before Dispatch
 
-Partition vật lý có thể thay đổi vì DBA tạo partition tháng mới, detach partition cũ hoặc chuyển data sang archive. Trong lúc Spring Batch chạy/restart, việc scan lại danh sách mới nhất có thể làm **partition name → dữ liệu** khác lần đầu.
+Physical partitions can change as DBAs create new monthly partitions, detach old ones, or move data to archives. Re-scanning the latest catalog during a Spring Batch run or restart can change the **partition name → data** mapping compared to the initial run.
 
-Manifest minh họa:
+Illustrative manifest:
 
 ```json
 {
@@ -213,42 +213,42 @@ Manifest minh họa:
 }
 ```
 
-**`sourceSnapshotId` là ví dụ định danh ảnh chụp logic**, không phải API PostgreSQL mặc định tự tạo ra snapshot tồn tại mãi. Nếu ứng dụng muốn cùng dữ liệu qua nhiều giờ và nhiều lần restart, cần một snapshot/staging **bền vững** hoặc chính sách bất biến khác. Một MVCC snapshot giao dịch thông thường chỉ sống trong phạm vi transaction và **không được mặc định tái sử dụng qua JobExecution mới**.
+**`sourceSnapshotId` is an example logical snapshot identifier**, not a default PostgreSQL API that keeps snapshots alive forever. If an application needs identical data across hours and multiple restarts, use a **durable** snapshot/staging copy or another immutability policy. A standard MVCC transaction snapshot only lives for a single transaction and **cannot be reused across a new `JobExecution`**.
 
-### 5.1. Điều kiện để manifest an toàn
+### 5.1. Requirements for a Safe Manifest
 
-1. `partitionName` **duy nhất, ngắn và ổn định** trong cùng JobInstance.
-2. Mỗi name ánh xạ tới **chính xác cùng range và nguồn dữ liệu** khi restart.
-3. Ranges là nửa mở `[startInclusive, endExclusive)` để hai partition liền kề không trùng ngày biên.
-4. Đã xác minh ranh giới **không chồng lấn**; nếu nghiệp vụ yêu cầu liên tục thì kiểm tra cả **không có lỗ**.
-5. Có chính sách cho `DEFAULT`/NULL/out-of-range records, không tự bỏ qua.
-6. Có cơ chế phát hiện thay đổi schema, child relation, snapshot hoặc input records.
-7. Manifest được lưu bền vững theo `manifestId` và tham chiếu bởi identifying `JobParameters`.
-8. Không chứa credential, query SQL tự do, PII hoặc raw payload.
-9. Các vùng dữ liệu được chốt có lịch bảo lưu để ngăn DDL retention xóa trong khi còn JobInstance có thể restart.
-10. Có cách đối soát số bản ghi kỳ vọng và số kết quả duy nhất.
+1. `partitionName` is **unique, short, and stable** within the same `JobInstance`.
+2. Each name maps to the **exact same range and data source** on restart.
+3. Ranges are half-open `[startInclusive, endExclusive)` so adjacent partitions never double-count boundary dates.
+4. Boundaries are verified **non-overlapping**; if business rules require continuity, verify **no gaps** as well.
+5. Explicit policy for `DEFAULT`/NULL/out-of-range records; never silently drop them.
+6. Mechanism to detect changes in schema, child relations, snapshots, or input records.
+7. Manifest is stored durably by `manifestId` and referenced by identifying `JobParameters`.
+8. Contains no credentials, raw SQL queries, PII, or raw payloads.
+9. Locked partitions have retention holds preventing DDL retention from dropping them while a `JobInstance` may still restart.
+10. Reconciliation exists between expected record counts and unique output results.
 
-**Khác biệt quan trọng:** đóng băng danh sách physical partitions **không tự đóng băng dữ liệu bên trong chúng**. Nếu người dùng cập nhật/xóa đơn hàng ngày cũ, reader khi restart có thể thấy giá trị khác dù range và table name không đổi.
+**Crucial distinction:** freezing the list of physical partitions **does not freeze the rows inside them**. If users update or delete past orders, restarted readers may see different values even when ranges and table names stayed identical.
 
-### 5.2. Watermark, CDC và snapshot
+### 5.2. Watermarks, CDC, and Snapshots
 
-Các phương án giữ đầu vào nhất quán:
+Options for keeping inputs consistent:
 
-| Nguồn | Cách giữ phạm vi | Hạn chế phải giải quyết |
+| Source | How scope is preserved | Limitations to address |
 | --- | --- | --- |
-| Append-only theo `order_date` | Chốt mốc ngày/ID cùng policy không sửa hàng cũ | Late-arriving data và sửa dữ liệu cũ có thể phá giả định |
-| Bảng được cập nhật liên tục | Materialize snapshot sang staging/immutable table | Chi phí lưu trữ, snapshot creation và cleanup |
-| CDC/event log | Chốt sequence/offset, xử lý event có version | Ordering, dedup và replay |
-| Object storage | Pin object generation/version hoặc immutable key | Version retention, quyền đọc đúng phiên bản |
-| MVCC transaction | Snapshot tại thời điểm một transaction | Không mặc định bền qua job restart hoặc chia sẻ xuyên transaction/worker |
+| Append-only by `order_date` | Lock date/ID bounds plus no-edit policy on old rows | Late-arriving data and retroactive edits can break assumptions |
+| Continuously updated table | Materialize snapshot into staging/immutable table | Storage cost, snapshot creation, and cleanup |
+| CDC/event log | Lock sequence/offset; process versioned events | Ordering, deduplication, and replay |
+| Object storage | Pin object generation/version or immutable keys | Version retention and permission to read exact versions |
+| MVCC transaction | Point-in-time snapshot within one transaction | Does not persist across job restarts or span transactions/workers |
 
-Nếu chỉ cần “xử lý các đơn hiện có từ 01/10 đến trước 01/11”, việc ràng buộc theo ngày có thể đủ cho **phạm vi** nhưng không đủ cho **nội dung**. Hãy viết rõ hợp đồng đầu vào trước khi bật parallelism.
+If the requirement is "process existing orders from Oct 01 up to before Nov 01," date predicates may suffice for **scope** but not for **content**. Write down the exact input contract before enabling parallelism.
 
-## 6. Partitioner chuyển physical ranges thành ExecutionContext
+## 6. Partitioner Converting Physical Ranges into ExecutionContexts
 
-Trong Spring Batch, `Partitioner` trả `Map<String, ExecutionContext>`. Mỗi key là tên partition logic; context cung cấp tham số đã được xác nhận. Dùng `LinkedHashMap` giúp giữ thứ tự manifest để dễ vận hành, nhưng **không bảo đảm thứ tự worker thực thi hoặc hoàn thành**.
+In Spring Batch, `Partitioner` returns `Map<String, ExecutionContext>`. Each key is a logical partition name; the context supplies validated parameters. Using `LinkedHashMap` preserves manifest order for operational clarity, yet **does not guarantee worker execution or completion order**.
 
-Ví dụ Java theo Spring Batch 5.x cho phần partition SPI; code nhận manifest đã xác minh từ một bước/registry riêng:
+Spring Batch 5.x Java example for the partition SPI; the code accepts a manifest already verified by a dedicated step/registry:
 
 ```java
 record PhysicalSlice(
@@ -289,37 +289,37 @@ final class FrozenPhysicalPartitioner implements Partitioner {
 }
 ```
 
-Ví dụ này kiểm tra **range hợp lệ và tên trùng**, nhưng giả định trước đó manifest đã được đối chiếu để phát hiện **overlap/gap và mapping tới physical partitions**. Production không nên coi đây là trình kiểm định manifest đầy đủ.
+This example validates **valid ranges and duplicate names**, assuming the manifest was already checked upstream for **overlaps/gaps and mapping to physical partitions**. Production should not treat this alone as a complete manifest validator.
 
-**Điều cần hiểu:**
+**Key details:**
 
-- Nếu `slices` có 12 entries, implementation này tạo 12 partitions dù `gridSize=4`.
-- `ExecutionContext` chứa string dates, đủ nhỏ và có thể serialize qua `JobRepository`. Không cần đưa object JDBC Connection hoặc `DataSource` vào context.
-- Nếu physical partition được detach/thay đổi, không thay range âm thầm rồi dùng lại partitionName.
-- Khi restart, Spring Batch dùng metadata của partition `StepExecution` để quyết định phần cần chạy lại; `PartitionNameProvider` có thể hữu ích khi việc liệt kê partition tốn kém, nhưng tên phải khớp chính xác với partitioner.
+- If `slices` has 12 entries, this implementation creates 12 partitions even with `gridSize=4`.
+- `ExecutionContext` stores string dates—small and cleanly serializable by `JobRepository`. Never put a JDBC `Connection` or `DataSource` into the context.
+- If a physical partition is detached or altered, never silently swap the range while reusing the same `partitionName`.
+- On restart, Spring Batch inspects saved partition `StepExecution` metadata to decide what to re-run; `PartitionNameProvider` helps when enumerating partitions is costly, provided returned names match the partitioner exactly.
 
-### 6.1. Kiểm tra giao nhau trước khi tạo JobExecution
+### 6.1. Checking Intersections Before Creating a JobExecution
 
-Một nguyên tắc có thể áp dụng cho các `PhysicalSlice` đã sắp xếp theo ngày:
+A rule you can run over date-sorted `PhysicalSlice`s:
 
 ```text
-previous.endExclusive <= current.startInclusive  -> không overlap
-previous.endExclusive =  current.startInclusive  -> liền mạch
-previous.endExclusive <  current.startInclusive  -> có gap
-previous.endExclusive >  current.startInclusive  -> overlap (sai)
+previous.endExclusive <= current.startInclusive  -> no overlap
+previous.endExclusive =  current.startInclusive  -> contiguous
+previous.endExclusive <  current.startInclusive  -> gap present
+previous.endExclusive >  current.startInclusive  -> overlap (invalid)
 ```
 
-Gap không phải lúc nào cũng sai: job có thể cố ý chỉ nhập các tháng 10 và 12. Nhưng nếu contract yêu cầu bao phủ toàn quý, khoảng trống của tháng 11 là lỗi preflight. Cần lưu lý do bỏ qua hoặc fail trước khi xử lý dữ liệu, không đợi đến lúc số record đầu ra thiếu mới phát hiện.
+A gap is not always an error: a job might intentionally import only October and December. But if the contract requires full quarter coverage, a gap for November is a preflight failure. Record skip reasons or fail before processing data, rather than discovering missing counts afterward.
 
-## 7. Reader dùng @StepScope và partition pruning
+## 7. @StepScope Reader and Partition Pruning
 
-### 7.1. Dữ liệu đơn hàng
+### 7.1. Order Data Model
 
 ```java
 record OrderRow(LocalDate orderDate, long orderId, BigDecimal amount) {}
 ```
 
-### 7.2. JdbcCursorItemReader theo range
+### 7.2. Range-Based JdbcCursorItemReader
 
 ```java
 @Bean("physicalOrdersReader")
@@ -354,41 +354,41 @@ JdbcCursorItemReader<OrderRow> physicalOrdersReader(
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `@StepScope` tạo reader theo **StepExecution**, nên mỗi partition có bound và checkpoint riêng.
-2. SQL đọc **parent table `orders`** với `order_date >= ? AND order_date < ?`; PostgreSQL có thể áp dụng partition pruning theo plan thực tế.
-3. `ORDER BY order_date, order_id` dùng khóa định thứ tự có tính duy nhất trong ví dụ schema này. Với nguồn khác, phải chọn **unique deterministic order** để cursor/paging và restart không đổi thứ tự ngẫu nhiên.
-4. Bound lấy từ manifest, không phải user request tự do và không ghép tên table.
-5. JDBC driver, fetch size/cursor behavior, transaction isolation và trạng thái reader phải được benchmark; tên `JdbcCursorItemReader` không tự bảo đảm đọc streaming ít RAM trên mọi cấu hình driver.
-6. Nếu dữ liệu nguồn thay đổi sau checkpoint, thứ tự row có thể đổi ngay cả khi parent table vẫn giữ nguyên; cần snapshot hoặc xử lý reprocess có idempotency.
+1. `@StepScope` creates a reader per **`StepExecution`**, giving each partition its own bounds and checkpoint.
+2. SQL queries the **parent table `orders`** with `order_date >= ? AND order_date < ?`; PostgreSQL can apply partition pruning according to the execution plan.
+3. `ORDER BY order_date, order_id` defines a unique ordering key in this schema example. For other sources, choose a **unique deterministic order** so cursor/paging and restarts never shuffle rows randomly.
+4. Bounds come from the manifest, not unvalidated user requests or concatenated table names.
+5. JDBC driver behavior, fetch size/cursor mode, transaction isolation, and reader state must be benchmarked; the name `JdbcCursorItemReader` alone does not guarantee low-memory streaming across every driver setting.
+6. If source data mutates after checkpointing, row order can shift even though the parent table stays the same; pair with snapshots or idempotent reprocessing.
 
-### 7.3. Nếu cần truy cập trực tiếp child table?
+### 7.3. What If You Must Access a Child Table Directly?
 
-Về kỹ thuật có thể query child `orders_2026_10`, nhưng **tên identifier không thể thay thế an toàn bằng JDBC bind parameter `?`**:
+Technically you can query child `orders_2026_10`, yet **identifiers cannot be bound safely with a JDBC `?` parameter**:
 
 ```sql
--- Không hợp lệ nếu muốn bind tên table như một giá trị.
+-- Invalid if attempting to bind a table name as a value.
 SELECT order_id FROM ? WHERE order_date >= ?;
 ```
 
-**Không nối thẳng chuỗi `physicalRelation` từ manifest do client cung cấp vào SQL**. Nếu thực sự phải query child trực tiếp (ví dụ một loại shard/legacy schema không hỗ trợ parent), cần:
+**Never interpolate a client-supplied `physicalRelation` string directly into SQL**. If you truly must query a child directly (e.g., a shard or legacy schema without parent querying), you must:
 
-- Lấy tên relation từ **server-side trusted registry**, đối chiếu catalog và allowlist.
-- Validate schema/relation, quote identifier bằng cơ chế chính xác của driver/framework.
-- Kiểm soát privileges theo service account, ngăn truy cập bảng ngoài phạm vi.
-- Giữ mapping relation/partition ổn định qua restart.
-- Kiểm thử với schema đổi tên, detach hoặc database migration.
+- Resolve the relation name from a **server-side trusted registry**, cross-checked against the catalog and an allowlist.
+- Validate schema/relation names and quote identifiers using proper driver/framework quoting.
+- Restrict service-account privileges to prevent accessing out-of-scope tables.
+- Keep the relation-to-partition mapping stable across restarts.
+- Test against renamed schemas, detached partitions, and database migrations.
 
-**Ưu tiên truy vấn parent với partition key predicate** khi mô hình DB hỗ trợ, vì giảm rủi ro SQL injection và coupling ứng dụng với layout vật lý.
+**Prefer querying the parent with a partition-key predicate** whenever the DB supports it, reducing SQL injection exposure and application coupling to physical layout.
 
-## 8. Worker Step và manager Step cho local partitioning
+## 8. Worker Step and Manager Step for Local Partitioning
 
-Ví dụ dưới đây minh họa **Spring Batch 5.x** vì `chunk(size, transactionManager)` có cú pháp tường minh. Với Spring Batch 6.x, một số builder API đã thay đổi; khi triển khai phải đối chiếu dependency, ví dụ cú pháp `chunk(size).transactionManager(transactionManager)` ở step chunk. Phương pháp `Partitioner → ExecutionContext → worker StepExecution` vẫn là nền tảng chung.
+The snippets below target **Spring Batch 5.x** because `chunk(size, transactionManager)` uses explicit syntax. In Spring Batch 6.x, several builder APIs changed; verify against your dependency version (e.g., `chunk(size).transactionManager(transactionManager)`). The `Partitioner → ExecutionContext → worker StepExecution` pattern remains the same foundation.
 
-### 8.1. Writer phải idempotent
+### 8.1. The Writer Must Be Idempotent
 
-Giả sử sink là bảng kết quả `order_summary` với khóa doanh nghiệp phù hợp:
+Suppose the sink is `order_summary` with an appropriate business key:
 
 ```sql
 CREATE TABLE order_summary (
@@ -399,7 +399,7 @@ CREATE TABLE order_summary (
 );
 ```
 
-Ví dụ `JdbcBatchItemWriter` theo PostgreSQL:
+PostgreSQL `JdbcBatchItemWriter` example:
 
 ```java
 @Bean("orderSummaryWriter")
@@ -423,7 +423,7 @@ JdbcBatchItemWriter<OrderRow> orderSummaryWriter(DataSource dataSource) {
 }
 ```
 
-UPSERT giảm rủi ro duplicate **khi cùng bản ghi được xử lý lại**, nhưng chỉ an toàn về kết quả nếu phép biến đổi ổn định và source version được kiểm soát. Ghi sự kiện ngoài DB hay gọi API cần idempotency key/outbox riêng.
+UPSERT reduces duplicate risks **when the same record is reprocessed**, yet is only output-safe if the transformation is deterministic and source versions are controlled. Out-of-DB event publishing or API calls need dedicated idempotency keys or outboxes.
 
 ### 8.2. Worker Step
 
@@ -443,9 +443,9 @@ Step physicalOrdersWorkerStep(
 }
 ```
 
-`chunk(250)` là số item tối đa mỗi chunk, **không phải số partition hay số thread**. `ItemStreamReader` giữ checkpoint theo StepExecution tương ứng. Một partition chạy lại có thể đọc lại một phần dữ liệu; writer nên có unique constraint và nghiệp vụ đối soát.
+`chunk(250)` is the maximum items per chunk, **not partition count or thread count**. `ItemStreamReader` stores checkpoints per `StepExecution`. A re-run partition can re-read part of its data; the writer needs unique constraints and business reconciliation.
 
-### 8.3. Pool worker có giới hạn
+### 8.3. Bounded Worker Pool
 
 ```java
 @Bean("physicalPartitionExecutor")
@@ -459,9 +459,9 @@ ThreadPoolTaskExecutor physicalPartitionExecutor() {
 }
 ```
 
-Bốn worker là giới hạn của **pool này**. Query tới cùng PostgreSQL instance vẫn cạnh tranh CPU, buffer cache, disk IOPS và DB connections. Tăng từ bốn lên 32 thread không tạo ra 32 đĩa khác nhau.
+Four workers is the limit of **this pool**. Queries hitting the same PostgreSQL instance still contend for CPU, buffer cache, disk IOPS, and DB connections. Scaling from four to 32 threads does not create 32 separate disks.
 
-### 8.4. Partition manager Step
+### 8.4. Partition Manager Step
 
 ```java
 @Bean("physicalOrdersManagerStep")
@@ -480,57 +480,57 @@ Step physicalOrdersManagerStep(
 }
 ```
 
-Bean `physicalOrdersPartitioner` trong ví dụ đại diện cho `FrozenPhysicalPartitioner` đã được tạo từ manifest bất biến. Cấu hình `.gridSize(4)` không ép implementation đó sinh đúng bốn partitions; nó trả về số entries trong manifest.
+The `physicalOrdersPartitioner` bean represents `FrozenPhysicalPartitioner` built from an immutable manifest. Setting `.gridSize(4)` does not force that implementation to emit four partitions; it emits the entries in the manifest.
 
-**Lưu ý khi manifest lớn:** nếu Partitioner tạo hàng nghìn partitions nhưng executor có 4 threads và queue 16, handler có thể submit nhiều task rồi gặp `TaskRejectedException` tùy implementation và thời điểm submit. Không cho rằng `gridSize` hoặc `queueCapacity` tự áp **admission control** cho mọi số lượng partition. Khi số partition rất lớn, cần thiết kế grouping hoặc `PartitionHandler`/dispatch có giới hạn và kiểm thử trên phiên bản Spring Batch thực tế.
+**Note on large manifests:** if the `Partitioner` produces thousands of partitions while the executor has 4 threads and a queue of 16, the handler may submit tasks rapidly and hit `TaskRejectedException` depending on implementation and submission timing. Do not assume `gridSize` or `queueCapacity` automatically applies **admission control** for arbitrary partition counts. When partition counts are huge, design grouping or bounded-dispatch `PartitionHandler`s and test on your target Spring Batch version.
 
-## 9. Physical partition pruning và giới hạn của nó
+## 9. Physical Partition Pruning and Its Limits
 
-Partition pruning chỉ giải quyết một phần bài toán I/O: giảm các physical partitions không liên quan được scan. Nó **không giảm chi phí của các hàng phù hợp nằm trong partition lớn**, cũng không tự loại contention ở writer.
+Partition pruning solves only part of the I/O problem: skipping irrelevant physical partitions. It **does not reduce the cost of matching rows inside a giant partition**, nor does it eliminate writer contention.
 
-### 9.1. Những predicate nên và không nên ưu tiên
+### 9.1. Predicates to Prefer vs. Avoid
 
-| Predicate | Mức phù hợp | Giải thích |
+| Predicate | Suitability | Explanation |
 | --- | --- | --- |
-| `order_date >= ? AND order_date < ?` | Tốt cho range partition by `order_date` | Ranh giới nửa mở trực tiếp, dễ cho optimizer chứng minh |
-| `order_date = ?` | Phù hợp khi lọc một ngày | Có thể chỉ chạm partition chứa ngày đó |
-| `EXTRACT(MONTH FROM order_date) = 10` | Không nên giả định prune tốt | Có phép biến đổi trên partition key, thiếu năm và không mô tả bound |
-| `date_trunc('month', order_date) = ?` | Cần đo; có thể cản trở pruning | Predicate không trực tiếp giống partition constraint |
-| `order_id BETWEEN ? AND ?` | Không đủ để prune theo `order_date` | Order ID không phải partition key trong ví dụ |
-| Query child table có tên literal | Đọc đúng child nếu allowlist đúng | Coupling với layout, quyền truy cập và khó migration |
+| `order_date >= ? AND order_date < ?` | Good for range partitions on `order_date` | Direct half-open bounds, easy for the optimizer to prove |
+| `order_date = ?` | Good when filtering a single day | Can touch only the partition holding that date |
+| `EXTRACT(MONTH FROM order_date) = 10` | Do not assume good pruning | Transforms the partition key, omits year, and lacks range bounds |
+| `date_trunc('month', order_date) = ?` | Needs measurement; can hinder pruning | Predicate does not directly mirror partition constraints |
+| `order_id BETWEEN ? AND ?` | Cannot prune by `order_date` | `order_id` is not the partition key in this example |
+| Querying child table by literal name | Reads exact child if allowlisted | Couples to physical layout, complicates permissions and migrations |
 
-Có những điều kiện phức tạp optimizer vẫn xử lý được theo version/plan, nên bảng trên là **hướng dẫn thiết kế**, không phải cam kết tuyệt đối. Xác minh bằng `EXPLAIN`, `EXPLAIN ANALYZE` và metrics read I/O của database.
+Optimizers can handle certain complex expressions depending on DB version and plans, so this table is a **design guide**, not an absolute guarantee. Verify with `EXPLAIN`, `EXPLAIN ANALYZE`, and database read-I/O metrics.
 
-### 9.2. Đừng nhầm partition pruning và indexing
+### 9.2. Do Not Confuse Partition Pruning with Indexing
 
-- **Partition pruning** loại physical partitions không thể chứa hàng phù hợp.
-- **Index** giúp truy cập một tập hàng **trong partition** hoặc trong quan hệ phù hợp.
-- **Parallel query** là cơ chế PostgreSQL tự dùng nhiều worker trong một SQL statement, **khác** Spring Batch partitioning.
-- **Spring Batch partitioning** tạo nhiều worker StepExecutions, mỗi worker có query và transaction riêng.
+- **Partition pruning** eliminates physical partitions that cannot hold matching rows.
+- **Indexes** speed up accessing a subset of rows **inside a partition** or relation.
+- **Parallel query** is PostgreSQL using multiple workers within a single SQL statement, **distinct from** Spring Batch partitioning.
+- **Spring Batch partitioning** creates multiple worker `StepExecution`s, each running its own query and transactions.
 
-Có thể dùng tất cả các cơ chế này cùng lúc, nhưng cũng có thể dẫn đến **oversubscription**: 8 Spring Batch workers, mỗi query dùng DB parallel workers, cộng với các job khác khiến DB cạn CPU/memory. Cần đo tổng resources, không đánh giá riêng executor pool.
+You can use all of them simultaneously, but doing so risks **oversubscription**: 8 Spring Batch workers, each spawning DB parallel query workers, alongside other jobs can exhaust DB CPU/memory. Measure total resource consumption rather than looking solely at the Java executor pool.
 
-### 9.3. Số physical partitions quá nhiều cũng có giá
+### 9.3. Too Many Physical Partitions Also Carry a Cost
 
-PostgreSQL partitioning không có nghĩa càng chia nhỏ càng nhanh. Hàng nghìn partitions có thể tăng chi phí query planning, quản lý index, catalog và metadata trong backend processes; đặc biệt nếu query không prune hiệu quả.
+PostgreSQL partitioning does not mean smaller splits are always faster. Thousands of partitions inflate query planning time, index management, catalog size, and backend metadata—especially if queries fail to prune cleanly.
 
-Nếu mỗi partition chỉ có vài trăm hàng và có hàng chục nghìn child tables, trước khi thêm nhiều Spring Batch workers nên xem lại **physical partition design** cùng DBA. Không đổi schema production chỉ vì một benchmark batch đơn lẻ: chi phí OLTP, retention, maintenance và migration cũng quan trọng.
+If each partition holds only a few hundred rows across tens of thousands of child tables, review the **physical partition design** with a DBA before adding Spring Batch workers. Never alter a production schema purely for a single batch benchmark: OLTP overhead, retention, maintenance, and migrations matter just as much.
 
-## 10. Cân bằng tải khi các physical partitions không đồng đều
+## 10. Load Balancing When Physical Partitions Are Uneven
 
-Giả sử một bảng có 12 partition tháng:
+Suppose a table has 12 monthly partitions:
 
-| Loại tháng | Số partition | Quy mô mỗi partition | Tác động |
+| Month type | Partition count | Size per partition | Impact |
 | --- | ---: | ---: | --- |
-| Tháng bình thường | 10 | 8 triệu orders | Xử lý tương đối đều |
-| Tháng khuyến mãi | 1 | 90 triệu orders | Một worker chạy rất lâu |
-| Tháng dữ liệu ít | 1 | 100 nghìn orders | Hoàn tất nhanh, overhead tương đối lớn |
+| Normal months | 10 | 8 million orders | Fairly even processing |
+| Promo month | 1 | 90 million orders | One worker runs for a very long time |
+| Low-volume month | 1 | 100 thousand orders | Finishes fast, relatively high overhead |
 
-Nếu **mỗi physical partition → một worker partition**, tháng khuyến mãi trở thành **straggler/critical path**. Khi 11 worker khác xong, thêm worker pool cũng không làm partition 90 triệu orders tự tách ra.
+If **each physical partition → one worker partition**, the promo month becomes the **straggler/critical path**. Once the other 11 workers finish, growing the thread pool will not split the 90-million-order partition on its own.
 
-### 10.1. Một physical partition chia thành nhiều logical ranges
+### 10.1. Splitting One Physical Partition into Multiple Logical Ranges
 
-Giải pháp là phân công theo **physical month + logical order ID range**, ví dụ:
+The solution is assigning work by **physical month + logical order ID range**, for example:
 
 ```text
 month-202611-range-00:
@@ -542,7 +542,7 @@ month-202611-range-01:
     order_id   in [10000000, 20000000)
 ```
 
-Mỗi query cần **cả hai predicate**:
+Each query requires **both predicates**:
 
 ```sql
 SELECT order_date, order_id, amount
@@ -554,44 +554,44 @@ WHERE order_date >= :startDate
 ORDER BY order_date, order_id;
 ```
 
-Điều kiện tháng giúp partition pruning, điều kiện ID phân chia xử lý **trong cùng physical partition**. Ranges phải không chồng lấn, bao phủ đủ dữ liệu cần xử lý và cố định trên manifest. Không được chia `order_id` theo range tùy tiện nếu dữ liệu không dùng được ID đó hoặc nguồn thay đổi giữa các lần chạy.
+The month predicate enables partition pruning, while the ID predicate divides work **inside that physical partition**. Ranges must be non-overlapping, cover all target rows, and remain fixed in the manifest. Never split `order_id` into arbitrary ranges if the data lacks suitable ID distribution or the source mutates between runs.
 
-Với PostgreSQL, hai worker cùng đọc physical partition vẫn có thể cạnh tranh chung disk/cache; lợi ích không đồng nghĩa nhân đôi IOPS. Khi range scan không có index phù hợp, mỗi worker có thể quét một phần lớn physical partition và làm tổng I/O tăng.
+In PostgreSQL, two workers reading the same physical partition still share underlying disk and buffer cache; doubling workers does not double IOPS. Without a proper index for the ID range scan, each worker may scan large portions of the physical partition and multiply total I/O.
 
-### 10.2. Gộp nhiều physical partitions nhỏ
+### 10.2. Grouping Many Small Physical Partitions
 
-Nếu dữ liệu 10 năm có nhiều tháng gần như trống, tạo `StepExecution` cho từng tháng có thể đắt hơn đọc dữ liệu. Có thể gom một **nhóm tháng** vào một logical partition với manifest danh sách ranges đã chốt; worker xử lý lần lượt và checkpoint rõ.
+If 10 years of data contain many nearly empty months, creating a `StepExecution` per month can cost more than reading the rows. You can bundle a **group of months** into one logical partition via a manifest list of fixed ranges; the worker processes them sequentially with explicit checkpoints.
 
-Cần chú ý:
+Watch out for:
 
-- Một query với khoảng rộng có thể chạm nhiều physical partitions; vẫn phải đo pruning.
-- Nếu một logical partition chứa nhiều tháng, phải thiết kế checkpoint theo tháng/record đủ để restart.
-- Đổi nhóm tháng khi restart mà vẫn dùng tên partition cũ có thể làm checkpoint không tương thích.
-- Không gom những partitions có yêu cầu retention, quyền truy cập hay isolation trái nhau.
+- A wide date range query may touch multiple physical partitions; still check pruning.
+- If one logical partition spans multiple months, design checkpoints at month/record granularity sufficient for restart.
+- Changing month groupings on restart while reusing old partition names breaks checkpoint compatibility.
+- Never bundle partitions with conflicting retention, access, or isolation rules.
 
-### 10.3. Chọn granularity theo thời gian xử lý thực
+### 10.3. Choosing Granularity by Actual Processing Time
 
-`estimatedRows` chỉ là tín hiệu sơ bộ. Một partition có 10 triệu hàng dễ xử lý hơn partition 1 triệu hàng nếu mỗi hàng của nhóm sau phải gọi API bên ngoài hoặc thực hiện tính toán nặng. Nên cân bằng theo **estimated seconds**, p95 duration, bytes read, DB latency, index selectivity và dữ liệu lịch sử.
+`estimatedRows` is only a rough signal. A 10-million-row partition can be cheaper than a 1-million-row partition if every row in the latter calls an external API or runs heavy math. Balance by **estimated seconds**, p95 duration, bytes read, DB latency, index selectivity, and historical timings.
 
-## 11. Chia theo shard vật lý, tablespace và data lake
+## 11. Physical Shards, Tablespaces, and Data Lakes
 
-### 11.1. Physical partition trong cùng database không đồng nghĩa nhiều máy
+### 11.1. Physical Partitions in One Database Do Not Equal Multiple Machines
 
-Declarative partitioned tables của PostgreSQL thường vẫn dùng cùng PostgreSQL instance/cluster. Chúng có thể nằm ở các tablespace khác nhau hoặc có physical layout khác, nhưng **không tự tạo ra nhiều DB servers**. Để mở rộng CPU/I/O theo nhiều node, cần xem mô hình sharding/distributed database và routing tương ứng.
+PostgreSQL declarative partitioned tables normally live inside the same PostgreSQL instance/cluster. They can reside on different tablespaces or physical layouts, yet **do not automatically create multiple DB servers**. Scaling CPU/I/O across multiple nodes requires database sharding/distributed databases and corresponding routing.
 
-| Mô hình | Nơi lưu vật lý | Đơn vị Spring Batch phù hợp | Rủi ro |
+| Model | Physical placement | Suitable Spring Batch unit | Risks |
 | --- | --- | --- | --- |
-| PostgreSQL monthly partitions | Một DB cluster, nhiều child tables | Range tháng, có pruning | DB pool/IOPS chung, DDL maintenance |
-| PostgreSQL partitions trên tablespace khác | Có thể phân bố ở disk khác tùy hạ tầng | Range/child theo manifest | Không đảm bảo I/O độc lập nếu storage phía dưới vẫn chung |
-| Database sharding | Shard A/B/C ở endpoint khác | `shardId + range` | Credential/routing, cross-shard consistency |
-| Hive/S3 partitioned dataset | Directory/prefix `date=...` | Manifest file groups/prefix | Listing thay đổi, version/URI, network |
-| Parquet row groups | Các row groups bên trong file | File/row-group identifier | Reader phải hỗ trợ range và row-group semantics |
+| PostgreSQL monthly partitions | One DB cluster, multiple child tables | Monthly range with pruning | Shared DB pool/IOPS, DDL maintenance |
+| PostgreSQL partitions on separate tablespaces | May span disks depending on infra | Manifest ranges/children | Independent I/O not guaranteed if underlying storage is shared |
+| Database sharding | Shards A/B/C on separate endpoints | `shardId + range` | Credentials/routing, cross-shard consistency |
+| Hive/S3 partitioned dataset | Directories/prefixes `date=...` | Manifest file/prefix groups | Mutable listings, versions/URIs, networking |
+| Parquet row groups | Row groups inside files | File/row-group identifiers | Reader must support ranges and row-group semantics |
 
-### 11.2. Với database shards
+### 11.2. With Database Shards
 
-Worker `ExecutionContext` có thể chứa `shardId` và range, nhưng **không chứa JDBC password hoặc URL tùy ý từ người gọi**. Tại worker, một registry tin cậy ánh xạ shard ID sang datasource có quản lý quyền; thiết lập routing trước khi transaction lấy connection. Nếu dùng `ThreadLocal` shard context, phải dọn trong `finally` và không giả định nó truyền tự động qua executor.
+Worker `ExecutionContext` can carry `shardId` and bounds, **never JDBC passwords or caller-supplied URLs**. Inside the worker, a trusted registry maps shard ID to an access-controlled datasource; set routing before the transaction acquires a connection. If using a `ThreadLocal` shard context, clear it in `finally` and never assume it propagates automatically across an executor.
 
-Ví dụ context khái niệm:
+Conceptual context example:
 
 ```json
 {
@@ -602,66 +602,66 @@ Ví dụ context khái niệm:
 }
 ```
 
-Những worker ở shard khác nhau có thể thật sự dùng resource độc lập hơn so với các child tables cùng DB, nhưng transaction đa shard, retry và tính nhất quán snapshot phức tạp hơn. Cần idempotent sink và business reconciliation.
+Workers hitting distinct shards achieve much stronger resource independence than child tables in a single DB, though cross-shard transactions, retries, and snapshot consistency grow harder. Pair with idempotent sinks and business reconciliation.
 
-### 11.3. Với physical partitions trong object storage
+### 11.3. With Physical Partitions in Object Storage
 
-Một layout `s3://lake/orders/year=2026/month=11/` có thể dùng tên partition logic theo tháng. Nhưng prefix/object listing không phải snapshot tự động:
+A layout like `s3://lake/orders/year=2026/month=11/` maps neatly to monthly logical partition names. However, prefix/object listings are not automatic snapshots:
 
-- Chốt manifest object keys, generations/version IDs, size/checksum trước khi dispatch.
-- Remote workers phải có IAM và network truy cập đúng URI; local path trên manager không tự tồn tại ở worker.
-- Reader cần biết file format (CSV, Parquet, ORC) và ranh giới record; không chia byte range tùy ý.
-- Nếu key có thể overwrite, phải pin version hoặc dùng immutable naming.
-- Không đưa access key, signed URL hoặc dữ liệu nhạy cảm vào `ExecutionContext`/metadata.
+- Lock a manifest of object keys, generation/version IDs, sizes, and checksums before dispatching.
+- Remote workers need IAM and network access to exact URIs; manager-local paths do not exist on remote workers.
+- Readers must understand the file format (CSV, Parquet, ORC) and record boundaries; never slice byte ranges blindly.
+- If keys can be overwritten, pin version IDs or enforce immutable naming.
+- Never store access keys, signed URLs, or sensitive payloads in `ExecutionContext`/metadata.
 
-Đây là **định hướng kiến trúc**, không phải mã Spring Batch cho S3. Một `JdbcCursorItemReader` của ví dụ PostgreSQL không thể dùng trực tiếp để đọc URI object storage.
+This is **architectural guidance**, not S3-ready Spring Batch code. The `JdbcCursorItemReader` in the PostgreSQL example cannot read object storage URIs directly.
 
-## 12. DDL maintenance: partition có thể biến mất giữa lúc job chạy
+## 12. DDL Maintenance: Partitions Can Vanish Mid-Job
 
-Lợi ích của physical partitioning là quản lý retention nhanh, ví dụ detach/drop partition tháng cũ. Nhưng đó cũng là rủi ro lớn cho Spring Batch job đang chạy hoặc có thể restart.
+A major benefit of physical partitioning is fast retention management, such as detaching or dropping old monthly partitions. Yet that poses a major risk to running or restartable Spring Batch jobs.
 
-### 12.1. Những thao tác có thể ảnh hưởng
+### 12.1. Operations That Can Interfere
 
-| Thao tác | Rủi ro cho batch | Cách giảm thiểu |
+| Operation | Risk to batch jobs | Mitigation |
 | --- | --- | --- |
-| `CREATE TABLE ... PARTITION OF` | Thêm vùng dữ liệu sau khi manifest chốt | Quy định nguồn mới thuộc đợt chạy kế tiếp |
-| `ATTACH PARTITION` | Đổi topology, kiểm tra constraint và locks | Lập lịch, đối chiếu manifest/catalog |
-| `DETACH PARTITION` | Parent query không còn thấy dữ liệu cũ | Cấm detach trong retention window của job có thể restart |
-| `DROP TABLE child` | Mất đầu vào, restart không thể đọc | Retention gate theo JobInstance và archive |
-| `UPDATE` partition key | Hàng có thể di chuyển partition hoặc đổi phạm vi | Nguồn snapshot/immutability, data correction policy |
-| `REINDEX`/maintenance | Tăng I/O, lock/wait, thay query latency | Cân lịch DBA với batch và đo lock |
-| Dữ liệu rơi vào DEFAULT partition | Bỏ sót nếu manifest chỉ liệt kê tháng | Quarantine và kiểm kê default partition |
+| `CREATE TABLE ... PARTITION OF` | Adds data regions after manifest is locked | Scope new data to the next batch run |
+| `ATTACH PARTITION` | Changes topology, checks constraints, takes locks | Schedule carefully and reconcile manifest/catalog |
+| `DETACH PARTITION` | Parent queries no longer see old data | Prohibit detaching within the restart retention window |
+| `DROP TABLE child` | Data disappears; restarts fail to read | Retention gate tied to `JobInstance`s and archives |
+| `UPDATE` on partition key | Rows can migrate across partitions or leave scope | Immutable source/snapshots and data-correction policies |
+| `REINDEX`/maintenance | Spikes I/O, locks/waits, shifts query latency | Coordinate DBA windows with batch schedules and monitor locks |
+| Rows landing in `DEFAULT` partition | Missed if manifest only lists monthly partitions | Quarantine and inventory the default partition |
 
-Trong PostgreSQL, một số dạng detach/attach hỗ trợ concurrency-friendly locking hơn các thao tác khác, nhưng chi tiết phụ thuộc phiên bản và điều kiện. **Không** kết luận một lệnh DDL là “không lock” chỉ vì có chữ `CONCURRENTLY`.
+In PostgreSQL, certain detach/attach forms support concurrency-friendly locking better than others, though exact locking depends on version and constraints. **Never** assume a DDL command is "lock-free" just because it includes the word `CONCURRENTLY`.
 
-### 12.2. Contract giữa DBA và batch scheduler
+### 12.2. Contract Between DBAs and the Batch Scheduler
 
-Khuyến nghị định nghĩa một **maintenance protocol**:
+Define an explicit **maintenance protocol**:
 
-1. Batch chuẩn bị manifest và ghi `businessBatchId` cùng các physical relations cần đọc.
-2. Hệ thống retention đánh dấu những relation đó đang được giữ đến khi job hoàn thành hoặc hết hạn restart được phê duyệt.
-3. DBA chỉ detach/drop sau khi không còn job active/failed có nhu cầu đọc partition cũ; có phương án archive/restore nếu buộc phải xóa.
-4. Nếu schema/version của một child thay đổi, preflight phải fail với thông tin rõ, không tự chuyển sang child mới.
-5. Sau publish, phát tín hiệu/metadata cho phép giải phóng retention, với kiểm soát thay đổi.
+1. Batch builds the manifest and registers `businessBatchId` along with required physical relations.
+2. The retention system places holds on those relations until the job completes or the approved restart window expires.
+3. DBAs detach/drop only once no active or failed restartable job still needs the old partition, keeping an archive/restore plan if forced drops occur.
+4. If a child's schema/version drifts, preflight fails clearly instead of silently switching to a new child.
+5. After publishing, emit a completion signal/metadata releasing retention holds under change control.
 
-### 12.3. Default partition và late-arriving records
+### 12.3. Default Partition and Late-Arriving Records
 
-Nếu một đơn hàng có `order_date` ngoài các range đang có, PostgreSQL có thể đưa nó vào default partition nếu được cấu hình. Nếu job chỉ đọc các partition tháng, dòng trong default có thể **không được xử lý**.
+If an order arrives with an `order_date` outside existing ranges, PostgreSQL routes it to the default partition if one is configured. If the job only reads monthly partitions, rows in the default partition may go **unprocessed**.
 
-Cần xác định rõ:
+Define clearly:
 
-- Default partition có được phép tồn tại không?
-- Nếu có, nó được kiểm kê thành **partition/quarantine riêng** hay coi là lỗi input?
-- Có quy trình move record vào physical partition đúng khi DBA thêm range không?
-- Late-arriving orders có thuộc batch cũ hay batch mới, theo business cutoff nào?
+- Is a default partition allowed at all?
+- If yes, is it inventoried as a **separate partition/quarantine** or treated as an input error?
+- Is there a workflow to move rows into the proper physical partition once a DBA adds the range?
+- Do late-arriving orders belong to the old batch or the new batch, and under what business cutoff?
 
-Không tự ý đưa dữ liệu vào một physical partition bằng thao tác bypass constraint hoặc update thủ công. Cần giữ invariant DB partition key và chính sách batch thống nhất.
+Never shove rows into a physical partition manually by bypassing constraints or running ad-hoc updates. Preserve DB partition key invariants and a unified batch policy.
 
-## 13. Transaction, checkpoint và restart
+## 13. Transactions, Checkpoints, and Restarts
 
-### 13.1. Mỗi partition có StepExecution và context riêng
+### 13.1. Each Partition Has Its Own StepExecution and Context
 
-Ví dụ manifest ba tháng:
+Three-month manifest example:
 
 ```text
 JobInstance: ordersImport(manifestId=orders-q4-v1)
@@ -670,203 +670,203 @@ physicalOrdersWorkerStep:month-202610    COMPLETED
 physicalOrdersWorkerStep:month-202611    FAILED
 physicalOrdersWorkerStep:month-202612    COMPLETED
 
-Restart cùng JobInstance:
-- month-202610 và month-202612 thường được bỏ qua theo default.
-- month-202611 xử lý lại từ checkpoint/logic recovery hợp lệ.
-- Tên partition và SQL range không được đổi giữa hai JobExecution.
+Restarting the same JobInstance:
+- month-202610 and month-202612 are generally skipped by default.
+- month-202611 re-runs from its valid checkpoint/recovery logic.
+- Partition names and SQL ranges must not change between JobExecutions.
 ```
 
-Cơ chế Spring Batch có thể tái sử dụng thông tin partition đã lưu để xác định phần cần restart. Đừng sinh partition names từ **thứ tự liệt kê catalog hiện tại** nếu catalog có thể thêm/bớt physical partitions: `partition0` hôm qua không được trỏ tháng khác hôm nay.
+Spring Batch reuses persisted partition metadata to determine which slices must restart. Never generate partition names from **current catalog enumeration order** if the catalog can gain or lose physical partitions: yesterday's `partition0` must never point to a different month today.
 
-### 13.2. Nguồn thay đổi có thể phá checkpoint
+### 13.2. Mutating Sources Can Break Checkpoints
 
-`JdbcCursorItemReader` thường lưu vị trí đọc (row count) vào `ExecutionContext` khi checkpoint. Nếu trước restart một hàng cũ bị xóa hoặc INSERT bổ sung vào đầu thứ tự `ORDER BY`, một index vị trí có thể trỏ sang hàng khác. Do vậy, **ổn định ranh giới partition chưa đủ**: cần snapshot bất biến hoặc chiến lược kiểm chứng/reprocess theo business key.
+`JdbcCursorItemReader` typically stores read position (row count) in `ExecutionContext` on checkpoint. If before a restart an older row is deleted or rows are inserted earlier in the `ORDER BY` sequence, a positional index points to the wrong row. Thus, **freezing partition boundaries is not enough**: you need an immutable snapshot or a business-key verification/reprocessing strategy.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```text
-Lần 1: partition tháng 11 đọc và commit 10.000 rows.
-Giữa các lần: 100 rows có order_date cũ được chèn vào giữa thứ tự.
-Lần 2: reader nhảy tới "row thứ 10.001" theo tập đã đổi.
+Run 1: November partition reads and commits 10,000 rows.
+Between runs: 100 rows with older order_date are inserted mid-order.
+Run 2: reader jumps to "row 10,001" against the mutated set.
 
-=> Có thể đọc lại/đi qua item khác kỳ vọng.
+=> May re-read/skip items unexpectedly.
 ```
 
-Đừng hứa exactly-once chỉ vì `JobRepository` có checkpoint. Đối với nguồn mutable, cân nhắc snapshot table, keyset-based checkpoint được thiết kế riêng với watermark đã chốt hoặc chạy lại toàn range bằng writer idempotent. Mỗi lựa chọn có tradeoff và cần kiểm thử.
+Never promise exactly-once just because `JobRepository` stores checkpoints. For mutable sources, consider snapshot tables, custom keyset-based checkpoints paired with a frozen watermark, or re-running the whole range with an idempotent writer. Each option carries trade-offs and requires testing.
 
-### 13.3. Writer và side effect
+### 13.3. Writers and Side Effects
 
-- Với sink DB, unique key/upsert theo `order_date + order_id` giúp giảm ghi trùng trong ví dụ.
-- Với external API, dùng idempotency key hoặc outbox; rollback DB không tự hoàn tác HTTP đã gửi.
-- Nếu partition X đã commit và partition Y fail, transaction của X **không tự rollback**.
-- Nếu output cần nhất quán toàn bộ quý, ghi vào staging theo **businessBatchId** và chỉ publish khi manager đã đối soát mọi partition thành công.
-- Không dùng riêng `JobExecutionId` làm định danh staging bất biến khi muốn cùng snapshot tồn tại qua restart (restart tạo JobExecution mới).
+- For DB sinks, unique keys/upserts on `order_date + order_id` reduce duplicates in this example.
+- For external APIs, use idempotency keys or an outbox; a DB rollback cannot undo an HTTP request already sent.
+- If partition X commits and partition Y fails, X's transaction **does not roll back automatically**.
+- If outputs require whole-quarter consistency, write to staging keyed by `businessBatchId` and publish only after the manager reconciles all partitions as succeeded.
+- Never use a single restart's `JobExecutionId` as an immutable staging key when the same snapshot must survive restarts (each restart gets a new `JobExecution`).
 
-### 13.4. Lỗi quá tải không phải lỗi dữ liệu
+### 13.4. Overload Failures Are Not Data Errors
 
-`TaskRejectedException` khi submit partition, `CannotGetJdbcConnectionException` khi DB pool cạn, lock timeout hoặc disk saturation có thể xảy ra trước khi xử lý item. Chính sách `skip(...)` cho item không tự khắc phục được lỗi ở executor/DB. Xác định tầng lỗi, giảm tải hoặc phục hồi hạ tầng trước khi restart. Không retry vô hạn và gây bão connection.
+`TaskRejectedException` during partition submission, `CannotGetJdbcConnectionException` when the DB pool drains, lock timeouts, or disk saturation can occur outside item processing. Item-level `skip(...)` policies do not cure executor or DB exhaustion. Identify the failing layer, shed load, or restore infrastructure before restarting. Never retry infinitely and trigger a connection storm.
 
-## 14. Thread safety và resource budgeting
+## 14. Thread Safety and Resource Budgeting
 
-Chia theo physical partitions thường tạo nhiều worker cùng đọc một database. **Cùng một parent table có nhiều child partitions không có nghĩa đọc song song hoàn toàn độc lập về phần cứng**.
+Physical partition splitting often puts multiple workers on the same database. **Having multiple child tables under one parent table does not guarantee hardware-independent parallel reads**.
 
-| Resource | Rủi ro khi tăng worker | Biện pháp |
+| Resource | Risk when adding workers | Mitigation |
 | --- | --- | --- |
-| JDBC pool | Cạn connections; reader giữ cursor | Đặt pool bounded, đo active/pending, giữ headroom cho JobRepository |
-| PostgreSQL CPU | Parallel query cộng với nhiều worker vượt quota | Đo CPU/DB active sessions và query plans |
-| Disk/cache | Nhiều scans cạnh tranh IOPS/cache | Giảm concurrency, index/range hợp lý |
-| Lock/DDL | Retention/migration tranh lock với batch | Maintenance window và manifest retention |
-| JVM heap | Queue lớn, kết quả buffer, GC | Bounded queue/fetch size, stream đúng |
-| Network/API | Nhiều worker gọi cùng endpoint | Rate limiter, retry bounded, quota toàn cluster |
-| ExecutionContext | Quá nhiều entries/large payload | Context nhỏ, grouping và manifest ID |
-| Writer | Cùng output key/range bị chồng lấn | Unique key, ownership validator và idempotency |
+| JDBC pool | Connection exhaustion; readers hold cursors | Bound pools, measure active/pending, leave headroom for `JobRepository` |
+| PostgreSQL CPU | Parallel query × many workers exceeds CPU quota | Monitor DB CPU, active sessions, and query plans |
+| Disk/cache | Concurrent scans thrash IOPS/buffer cache | Lower concurrency, tune indexes/ranges |
+| Locks/DDL | Retention/migrations contend on locks with batch | Maintenance windows and manifest retention holds |
+| JVM heap | Large queues, buffered results, GC pressure | Bound queues and fetch sizes; stream cleanly |
+| Network/API | Many workers hit the same endpoint | Rate limiters, bounded retries, cluster-wide quotas |
+| ExecutionContext | Excessive entries or bloated payloads | Keep contexts compact; group partitions and use manifest IDs |
+| Writer | Overlapping output keys or ranges | Unique keys, ownership validators, and idempotency |
 
-### 14.1. Không chia sẻ stateful reader
+### 14.1. Do Not Share Stateful Readers
 
-`@StepScope` cung cấp instance reader theo **StepExecution** cho các partition. Tuy nhiên:
+`@StepScope` isolates reader instances per **`StepExecution`** across partitions. Still:
 
-- Một bean `ItemProcessor` singleton giữ field mutable vẫn có thể bị nhiều worker đồng thời truy cập.
-- `@StepScope` không có nghĩa mỗi **thread** luôn có bean riêng nếu bên trong worker step lại có multi-threaded chunk.
-- Không chia sẻ một `Connection`, `ResultSet`, `EntityManager` hoặc mutable cursor giữa worker threads.
-- `ExecutionContext` của partition không nên được dùng như global concurrent map.
+- A singleton `ItemProcessor` bean holding mutable fields can still be raced by concurrent workers.
+- `@StepScope` does not give each **thread** its own bean if a worker step also enables multi-threaded chunks internally.
+- Never share a `Connection`, `ResultSet`, `EntityManager`, or mutable cursor across worker threads.
+- Never treat a partition's `ExecutionContext` as a global concurrent map.
 
-### 14.2. Tổng concurrency có thể cao hơn pool của manager
+### 14.2. Total Concurrency Can Exceed the Manager's Pool
 
-Bốn partition workers có thể mỗi worker lại chạy asynchronous processor với 8 threads; khi ấy số tác vụ nghiệp vụ có thể vượt xa bốn. Nhiều JobExecution hoặc nhiều pod cũng nhân tổng tải. Vì thế đo **tổng active JDBC connections và request concurrency ở downstream**, không chỉ `TaskExecutor.getActiveCount()` tại một bean.
+Four partition workers might each run an asynchronous processor with 8 threads, pushing downstream business concurrency well past four. Multiple `JobExecution`s or pods multiply total load further. Therefore measure **total active JDBC connections and downstream request concurrency**, not just `TaskExecutor.getActiveCount()` on a single bean.
 
-Với remote partitioning, mỗi worker pod còn có pool/kết nối riêng; số partition thực thi đồng thời phụ thuộc cơ chế phân phối và worker replicas, không chỉ `gridSize`.
+With remote partitioning, every worker pod also maintains its own pools/connections; effective concurrent partitions depend on transport dispatch and worker replicas, not merely `gridSize`.
 
-## 15. Benchmark và chọn số logical partitions
+## 15. Benchmarking and Choosing Logical Partition Counts
 
-Một bảng PostgreSQL có 24 physical partitions, tổng dữ liệu 240 triệu orders. Giả sử job xử lý 12 tháng lịch sử trên một database. Bảng sau **hoàn toàn minh họa**, không phải benchmark chính thức:
+A PostgreSQL table has 24 physical partitions totaling 240 million orders. Suppose a job processes 12 historical months on a single database. The table below is **purely illustrative**, not an official benchmark:
 
-| Local worker threads | Logical partitions | Runtime | Throughput xấp xỉ | Nhận xét |
+| Local worker threads | Logical partitions | Runtime | Approx. throughput | Notes |
 | ---: | ---: | ---: | ---: | --- |
-| 1 | 12 | 240 phút | 16,7k orders/s | Baseline |
-| 2 | 12 | 138 phút | 29,0k orders/s | Tăng tốc |
-| 4 | 12 | 82 phút | 48,8k orders/s | Hiệu quả rõ |
-| 8 | 12 | 67 phút | 59,7k orders/s | Bắt đầu tiệm cận DB limit |
-| 16 | 12 | 73 phút | 54,8k orders/s | Lock/IOPS/GC tăng |
+| 1 | 12 | 240 minutes | 16.7k orders/s | Baseline |
+| 2 | 12 | 138 minutes | 29.0k orders/s | Clear speedup |
+| 4 | 12 | 82 minutes | 48.8k orders/s | Strong efficiency |
+| 8 | 12 | 67 minutes | 59.7k orders/s | Approaching DB limit |
+| 16 | 12 | 73 minutes | 54.8k orders/s | Lock/IOPS/GC pressure climbs |
 
-Ví dụ throughput giả định số hàng cần xử lý là **240 triệu**, không phải 12 tháng bất kỳ luôn chứa đúng số đó. Nếu mục tiêu là hoàn tất dưới 90 phút, bốn worker đã đáp ứng ở môi trường giả định; tám worker chỉ đáng chọn khi có lợi ích deadline/headroom và không làm quá tải DB.
+This throughput example assumes **240 million** target rows, not that any arbitrary 12 months hold that exact count. If the target is under 90 minutes, four workers already meet it in this hypothetical setting; eight workers are only worth choosing if the extra deadline headroom helps without overloading the DB.
 
-### 15.1. Bộ metric nên thu
+### 15.1. Metrics to Collect
 
-- Tổng `JobExecution` duration, manager step duration, từng worker `StepExecution` duration.
-- `readCount`, `writeCount`, `filterCount`, `skipCount`, `commitCount`, retry/rollback counts.
-- Throughput record/s, bytes read/s, row counts/s theo từng physical month.
-- Per-partition latency, **max/median partition time** để phát hiện straggler.
-- PostgreSQL `EXPLAIN (ANALYZE, BUFFERS)`, query duration, buffer hits/reads, active sessions.
-- JDBC connection pool active/pending, thread pool active/queue/rejection.
-- Lock waits, table/DDL maintenance events, disk IOPS, network throughput, CPU/GC.
-- Số record đích **duy nhất** theo `order_date + order_id` và tổng đối soát nghiệp vụ.
+- Total `JobExecution` duration, manager step duration, and individual worker `StepExecution` durations.
+- `readCount`, `writeCount`, `filterCount`, `skipCount`, `commitCount`, and retry/rollback counts.
+- Records/s, bytes read/s, and row counts/s per physical month.
+- Per-partition latency and **max/median partition time** to expose stragglers.
+- PostgreSQL `EXPLAIN (ANALYZE, BUFFERS)`, query durations, buffer hits/reads, and active sessions.
+- JDBC pool active/pending connections, thread pool active/queued/rejected counts.
+- Lock waits, table/DDL maintenance events, disk IOPS, network throughput, and CPU/GC.
+- **Unique** target records by `order_date + order_id` and business control totals.
 
-### 15.2. Quy trình thử tải
+### 15.2. Load-Testing Workflow
 
-1. Chốt manifest với đủ physical ranges và dataset đại diện.
-2. Chạy một worker để lấy baseline, đảm bảo output đúng.
-3. Dùng `EXPLAIN` xác nhận partition pruning và tìm scan/index bottleneck.
-4. Thử 2 → 4 → 8 worker, **giữ chunk size, input và SQL ổn định**.
-5. Nếu một month là straggler, thử **nhiều logical ranges** bên trong month đó; đây là biến chiến lược khác với tăng thread pool.
-6. Thử cùng tải của ứng dụng OLTP/JobRepository và các job khác.
-7. Inject lỗi sau commit, lỗi thiếu physical partition, database failover, detach/DDL race trong môi trường test.
-8. Kiểm thử restart cùng JobInstance và đối soát chính xác dữ liệu, không chỉ thời gian chạy.
+1. Freeze a manifest covering realistic physical ranges and representative data.
+2. Run a single-worker baseline and verify exact output accuracy.
+3. Run `EXPLAIN` to confirm partition pruning and find scan/index bottlenecks.
+4. Test 2 → 4 → 8 workers while **holding chunk size, input, and SQL constant**.
+5. If one month is a straggler, test **multiple logical subranges** inside that month; treat this as a separate variable from thread pool size.
+6. Test alongside concurrent OLTP/`JobRepository` load and other scheduled jobs.
+7. Inject post-commit crashes, missing physical partitions, DB failovers, and DDL detach races in a test environment.
+8. Test restarting the same `JobInstance` and reconcile data correctness—not just runtime.
 
-## 16. Tình huống thực tế: đối soát ba năm giao dịch
+## 16. Real-World Scenario: Reconciling Three Years of Transactions
 
-Một tổ chức xử lý 36 tháng giao dịch tài chính. PostgreSQL lưu mỗi tháng vào một physical partition. Mỗi đêm, job cần đối soát 12 tháng gần nhất; một tháng cuối năm chiếm gần 40% dữ liệu.
+An organization stores 36 months of financial transactions, with PostgreSQL storing each month in a physical partition. Every night, a job reconciles the most recent 12 months; one year-end month accounts for nearly 40% of total volume.
 
-**Thiết kế:**
+**Design:**
 
-1. Scheduler tạo `businessBatchId` cho đợt đối soát và chọn tập tháng cố định.
-2. Preflight đọc partition registry/cataloɡ (nếu cần) để xác nhận 12 physical child tồn tại, bounds không chồng lấn và không có dữ liệu lạc vào default partition.
-3. Ghi manifest bất biến chứa `month-YYYYMM`, start/end exclusive và source snapshot reference. Cần giữ physical relations/đầu vào cho tới khi job không còn nhu cầu restart.
-4. `FrozenPhysicalPartitioner` sinh logical partitions theo manifest; month lớn được chia tiếp theo ID ranges nếu đảm bảo độc lập.
-5. Worker `@StepScope` dùng SQL trên parent `orders` với date bounds và optional ID range, để DB pruning những partitions khác.
-6. Dùng fixed pool 4 worker và bounded dispatch; đo DB connections, query plans và I/O. Không mặc định 12 physical partitions nghĩa có 12 ổ đĩa/DB nodes độc lập.
-7. Writer ghi staging theo `businessBatchId` bằng business unique key và không phát báo cáo cho đến khi mọi partition hoàn thành, đối soát tổng amount và row count hợp lệ.
-8. Nếu partition tháng 11 fail, giữ các partition completed; sửa nguyên nhân, restart **cùng JobInstance** với manifest/ranges đã chốt.
-9. Sau publish mới cho phép chính sách retention tháo physical partition cũ. Không xóa partition đang cần cho retry.
-10. Báo cáo gồm per-partition runtime, skew và khác biệt kết quả trước/sau restart.
+1. The scheduler generates a `businessBatchId` for the reconciliation run and locks the 12 target months.
+2. Preflight inspects the partition registry/catalog (as needed) to confirm all 12 physical children exist, bounds do not overlap, and no stray rows sit in a default partition.
+3. Write an immutable manifest storing `month-YYYYMM`, exclusive start/end dates, and source snapshot references. Hold retention on those physical relations until no restartable job needs them.
+4. `FrozenPhysicalPartitioner` emits logical partitions from the manifest; the giant month is subdivided by ID ranges if record independence is verified.
+5. The `@StepScope` worker queries parent `orders` using date bounds plus optional ID subranges so the DB prunes other partitions.
+6. Use a fixed 4-worker pool and bounded dispatch; monitor DB connections, query plans, and I/O. Never assume 12 physical partitions mean 12 independent disks or DB nodes.
+7. The writer writes to staging under `businessBatchId` with a unique business key, holding report publication until all partitions complete and amount/row-count totals reconcile.
+8. If the November partition fails, retain completed partitions; fix the root cause, restart **the same `JobInstance`** with the frozen manifest/ranges.
+9. Allow retention policies to detach old physical partitions only after publication. Never drop a partition still needed for retries.
+10. Report per-partition runtimes, skew, and pre/post-restart reconciliation deltas.
 
-**Kết luận vận hành:** một physical partition là ranh giới thuận tiện để phân công dữ liệu, nhưng vẫn phải phân tích query plan, tính bất biến nguồn, tài nguyên chung và chi phí restart. Nếu nhóm dữ liệu đã chia theo shard phân tán thật, remote partitioning có thể phù hợp hơn local executor.
+**Operational conclusion:** physical partitions provide convenient boundaries for dividing data, yet you still must analyze query plans, source immutability, shared resources, and restart semantics. When data truly lives across independent distributed shards, remote partitioning may fit better than a local executor.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common Misconceptions
 
-| Nhận định | Điều đúng |
+| Claim | Accurate fact |
 | --- | --- |
-| “Database có 12 physical partitions thì Spring Batch tự tạo 12 workers.” | Sai; cần `Partitioner` và `PartitionHandler`/executor. |
-| “`gridSize(4)` luôn sinh đúng bốn logical partitions.” | Sai; đó là hint và implementation có thể trả số khác. |
-| “Physical partition và Spring Batch partition là một.” | Sai; tầng lưu trữ khác tầng quản lý công việc/checkpoint. |
-| “Nhiều child tables nghĩa dùng nhiều DB servers.” | Sai; PostgreSQL partitions thường cùng DB cluster. |
-| “Query qua parent luôn quét mọi child nên bắt buộc gọi child trực tiếp.” | Sai; database hỗ trợ partition pruning khi predicate phù hợp. |
-| “Bất kỳ `WHERE` nào cũng prune đúng.” | Sai; cần predicate tương thích partition key và kiểm tra plan. |
-| “Hash partition `remainder=2` đồng nghĩa `id % 8 = 2`.” | Không mặc định; quy tắc hash của DB có thể khác phép modulo trực tiếp. |
-| “Đưa table name vào dấu `?` JDBC là đủ chống SQL injection.” | Sai; bind parameter dành cho giá trị, không dành cho SQL identifier. |
-| “Manifest liệt kê tháng cố định nghĩa dữ liệu tháng không đổi.” | Sai nếu source vẫn INSERT/UPDATE/DELETE hàng cũ. |
-| “Restart có thể sinh tên partition bằng thứ tự catalog mới nhất.” | Sai; có thể làm checkpoint cũ trỏ dữ liệu mới. |
-| “Physical partition lớn sẽ tự chia khi tăng thread pool.” | Sai; phải chủ động tách logical subranges phù hợp. |
-| “Xóa child tháng cũ không ảnh hưởng batch đã FAILED.” | Sai nếu restart còn cần dữ liệu đó. |
-| “JdbcCursorItemReader luôn streaming và restart đúng trên nguồn mutable.” | Không; phụ thuộc driver/transaction/checkpoint và nguồn ổn định. |
-| “Writer có unique key nên mọi side effect exactly-once.” | Không; API, broker, file và snapshot consistency vẫn cần riêng. |
-| “Tăng worker luôn tăng throughput.” | Có thể giảm do DB connection, lock, IOPS, query parallelism và GC. |
+| "If the DB has 12 physical partitions, Spring Batch creates 12 workers automatically." | False; you need a `Partitioner` and `PartitionHandler`/executor. |
+| "`gridSize(4)` always produces four logical partitions." | False; it is a hint, and implementations can return any count. |
+| "A physical partition and a Spring Batch partition are the same." | False; storage layout differs from job-work/checkpoint units. |
+| "Many child tables mean multiple DB servers." | False; PostgreSQL partitions typically live on the same DB cluster. |
+| "Querying the parent always scans all children, so you must query children directly." | False; databases perform partition pruning given compatible predicates. |
+| "Any `WHERE` clause prunes properly." | False; predicates must align with the partition key and be verified in query plans. |
+| "Hash partition `remainder=2` means `id % 8 = 2`." | Not by default; DB internal hashing differs from simple modulo. |
+| "Putting the table name in a JDBC `?` prevents SQL injection." | False; bind parameters are for values, not SQL identifiers. |
+| "A manifest listing fixed months means monthly data cannot change." | False if the source still INSERTs/UPDATEs/DELETEs older rows. |
+| "On restart, partition names can be generated from the latest catalog order." | False; old checkpoints can end up pointing at different data. |
+| "A giant physical partition splits automatically when you grow the thread pool." | False; you must explicitly split it into safe logical subranges. |
+| "Dropping an old child month won't affect a `FAILED` batch." | False if restarting still needs to read that data. |
+| "`JdbcCursorItemReader` always streams and restarts cleanly on mutable sources." | False; depends on driver/transactions/checkpoints and source stability. |
+| "Because the writer has a unique key, all side effects are exactly-once." | False; APIs, brokers, files, and snapshot consistency still need separate handling. |
+| "Adding workers always increases throughput." | Throughput can drop due to DB connections, locks, IOPS, parallel query contention, and GC. |
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-**Câu 1.** Bảng có 24 physical monthly partitions, nhưng manifest chọn ba tháng và `FrozenPhysicalPartitioner` trả ba entries. `gridSize(8)` khiến Spring Batch tạo tám StepExecutions không?
+**Question 1.** A table has 24 monthly physical partitions, while the manifest picks three months and `FrozenPhysicalPartitioner` returns three entries. Will `gridSize(8)` make Spring Batch create eight `StepExecution`s?
 
-*Gợi ý:* Không. Partitioner theo manifest tạo ba logical partitions; `gridSize` chỉ là hint trong mô hình này.
+*Hint:* No. The manifest-driven partitioner creates three logical partitions; `gridSize` is merely a hint in this setup.
 
-**Câu 2.** Vì sao nên đọc parent `orders` với `order_date >= ? AND order_date < ?` thay vì ghép chuỗi tên child table?
+**Question 2.** Why prefer reading parent `orders` with `order_date >= ? AND order_date < ?` instead of concatenating child table names?
 
-*Gợi ý:* SQL được bind giá trị an toàn, database có thể prune partition, ứng dụng ít phụ thuộc tên physical relation và hạn chế SQL injection.
+*Hint:* Parameters are bound safely, the database can apply partition pruning, the app stays decoupled from physical relation names, and SQL injection risk is avoided.
 
-**Câu 3.** Một tháng có 90 triệu records, 11 tháng còn lại mỗi tháng dưới 5 triệu. Tăng worker từ 8 lên 32 có chắc giúp không?
+**Question 3.** One month has 90 million records while the other 11 months have under 5 million each. Will bumping workers from 8 to 32 help?
 
-*Gợi ý:* Không. Tháng lớn vẫn là một logical partition/critical path; cần cân nhắc subranges ID an toàn hoặc tối ưu SQL/IOPS.
+*Hint:* No. The huge month remains a single logical partition/critical path; consider safe ID subranges or optimizing SQL/IOPS.
 
-**Câu 4.** Sau JobExecution #1 fail, DBA detach physical partition tháng 10. Có thể restart từ checkpoint cũ mà không thay đổi gì không?
+**Question 4.** After `JobExecution` #1 fails, a DBA detaches October's physical partition. Can you restart from the old checkpoint without changing anything?
 
-*Gợi ý:* Không bảo đảm. Query parent có thể không còn thấy dữ liệu, nên cần phục hồi đúng physical layout/source snapshot trước khi restart hoặc có workflow xử lý khác.
+*Hint:* Not safely. Queries against the parent will no longer see October's rows, so restore the physical layout/source snapshot before restarting or switch to a recovery workflow.
 
-**Câu 5.** Vì sao chốt `startDate/endDate` chưa đủ để bảo đảm reader restart đúng?
+**Question 5.** Why isn't locking `startDate`/`endDate` enough to guarantee clean reader restarts?
 
-*Gợi ý:* Dữ liệu trong range có thể được INSERT/UPDATE/DELETE, thay thứ tự/các row. Cần snapshot bất biến hoặc chiến lược checkpoint/reprocess với idempotency.
+*Hint:* Rows inside the range can still be INSERTed, UPDATEd, or DELETEd, shifting row order. Use an immutable snapshot or checkpoint/reprocessing paired with idempotency.
 
-**Câu 6.** Physical HASH partition `remainder=3` có luôn chứa các hàng có `id % modulus = 3` không?
+**Question 6.** Does a physical HASH partition `remainder=3` always contain rows where `id % modulus = 3`?
 
-*Gợi ý:* Không mặc định; database dùng hàm hash/partition routing riêng. Cần dựa vào semantics/cataloɡ chuẩn thay vì modulo thủ công.
+*Hint:* Not by default; the database uses its own hash/routing function. Rely on official catalog/routing semantics rather than manual modulo math.
 
-## 19. Checklist trước production
+## 19. Pre-Production Checklist
 
-- [ ] Đã phân biệt physical partition/storage shard với logical Spring Batch partition.
-- [ ] Có inventory physical partitions, partition key, bounds và default/quarantine policy.
-- [ ] Truy vấn parent với predicate tương thích; `EXPLAIN` chứng minh pruning thực tế.
-- [ ] Manifest bất biến, partition names/ranges không đổi khi restart.
-- [ ] Nguồn có snapshot/immutability/version phù hợp; range đơn thuần không thay thế snapshot.
-- [ ] Ranges không overlap; nếu cần bao phủ liên tục đã kiểm tra gap.
-- [ ] `ExecutionContext` nhỏ, không chứa credential, SQL fragment hoặc payload nhạy cảm.
-- [ ] `@StepScope` reader tách state; cursor/paging/transaction driver được kiểm thử.
-- [ ] Không dựng SQL identifier từ untrusted data; tên child trực tiếp phải qua allowlist nếu thực sự cần.
-- [ ] Worker writer idempotent; unique business key và đối soát kết quả sau crash.
-- [ ] Pool/dispatch bounded; tổng DB connections, CPU/IOPS và query parallelism còn headroom.
-- [ ] Có xử lý skew: logical ranges bên trong physical partition lớn hoặc gộp partitions nhỏ.
-- [ ] Retention/DDL không detach/drop partition còn cần cho retry/restart.
-- [ ] Có test thiếu partition, DB schema drift, default partition và late-arriving records.
-- [ ] Đã benchmark nhiều mức concurrency trên dữ liệu đại diện và môi trường tải thực.
-- [ ] Publish kết quả chỉ khi tất cả partitions hoàn tất và business reconciliation đạt.
-- [ ] Remote workers có routing/identity/quyền nguồn đúng, không giả định local path luôn dùng được.
+- [ ] Clearly distinguished physical partitions/storage shards from logical Spring Batch partitions.
+- [ ] Inventoried physical partitions, partition keys, bounds, and default/quarantine policies.
+- [ ] Parent queries use pruning-friendly predicates; `EXPLAIN` confirms actual pruning.
+- [ ] Manifest is immutable, and partition names/ranges never change across restarts.
+- [ ] Source has appropriate snapshot/immutability/versioning; date bounds alone do not equal a snapshot.
+- [ ] Ranges do not overlap; gaps are checked if full coverage is required.
+- [ ] `ExecutionContext` is compact and contains no credentials, SQL fragments, or sensitive payloads.
+- [ ] `@StepScope` reader isolates state; cursor/paging/transaction driver behavior is tested.
+- [ ] No SQL identifiers built from untrusted data; direct child queries (if truly required) go through allowlists.
+- [ ] Worker writer is idempotent; unique business keys and crash reconciliation verified.
+- [ ] Pools/dispatch bounded; total DB connections, CPU/IOPS, and query parallelism maintain headroom.
+- [ ] Skew handled: logical subranges inside giant physical partitions or grouping for tiny partitions.
+- [ ] Retention/DDL never detaches/drops partitions still required for retries/restarts.
+- [ ] Tested missing partitions, DB schema drift, default partitions, and late-arriving records.
+- [ ] Benchmarked multiple concurrency levels on representative data and realistic load.
+- [ ] Results published only once all partitions complete and business reconciliation passes.
+- [ ] Remote workers have proper routing, identity, and source access without relying on manager-local paths.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): `Partitioner`, `PartitionHandler`, `gridSize` và worker `StepExecution`.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): Java local partitioning và `TaskExecutorPartitionHandler`.
-- [Spring Batch API — Partitioner](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/core/partition/Partitioner.html): contract `partition(int gridSize)`.
-- [Spring Batch — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/step/late-binding.html): `@StepScope` và `stepExecutionContext`.
-- [Spring Batch — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoint và restart.
-- [PostgreSQL — Table Partitioning](https://www.postgresql.org/docs/current/ddl-partitioning.html): range/list/hash partition, pruning, maintenance và các hạn chế khóa.
-- [PostgreSQL — Query Planning](https://www.postgresql.org/docs/current/runtime-config-query.html): `enable_partition_pruning` và tùy chọn planner.
-- [PostgreSQL — EXPLAIN](https://www.postgresql.org/docs/current/sql-explain.html): kiểm tra plan, `ANALYZE` và `BUFFERS`.
-- [PostgreSQL — pg_partition_tree](https://www.postgresql.org/docs/current/functions-admin.html): kiểm kê hierarchy partition theo catalog.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): `Partitioner`, `PartitionHandler`, `gridSize`, and worker `StepExecution`s.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): Java local partitioning and `TaskExecutorPartitionHandler`.
+- [Spring Batch API — Partitioner](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/core/partition/Partitioner.html): `partition(int gridSize)` contract.
+- [Spring Batch — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/step/late-binding.html): `@StepScope` and `stepExecutionContext`.
+- [Spring Batch — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoints and restarts.
+- [PostgreSQL — Table Partitioning](https://www.postgresql.org/docs/current/ddl-partitioning.html): range/list/hash partitions, pruning, maintenance, and key constraints.
+- [PostgreSQL — Query Planning](https://www.postgresql.org/docs/current/runtime-config-query.html): `enable_partition_pruning` and planner options.
+- [PostgreSQL — EXPLAIN](https://www.postgresql.org/docs/current/sql-explain.html): inspecting plans, `ANALYZE`, and `BUFFERS`.
+- [PostgreSQL — pg_partition_tree](https://www.postgresql.org/docs/current/functions-admin.html): inspecting partition hierarchies in the catalog.
 
-**Điểm cần nhớ:** chia theo partition vật lý chỉ thật sự hữu ích khi Spring Batch **ánh xạ đúng ranh giới dữ liệu đã tồn tại** sang các logical partitions có identity bền vững, để database prune/cấp dữ liệu hiệu quả và worker restart không nhầm tập nguồn. Số physical partitions, `gridSize` và số worker là các đại lượng khác nhau. Hãy chốt manifest, kiểm chứng SQL plan, bảo vệ retention/snapshot và đo bottleneck DB trước khi mở rộng concurrency.
+**Key takeaway:** Physical partition-based partitioning pays off when Spring Batch **accurately maps existing storage boundaries** onto logical partitions with durable identities, allowing the database to prune and serve data efficiently while workers restart safely on the exact same input set. Physical partition count, `gridSize`, and worker count are three separate quantities. Lock the manifest, verify SQL plans, protect retention/snapshots, and measure DB bottlenecks before scaling concurrency.

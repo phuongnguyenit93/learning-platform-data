@@ -1,78 +1,78 @@
-# Phân biệt tính đúng của phần mềm, chất lượng câu trả lời và sức khỏe hệ thống
+# Distinguishing Software Correctness, Answer Quality, and System Health
 
-Một API hỏi đáp sử dụng Spring AI trả về `HTTP 200 OK` sau 800 ms. Ứng dụng không phát sinh exception, model được gọi thành công, dashboard không có cảnh báo. Người dùng hỏi: “Gói Pro được hoàn phí trong bao lâu?” và nhận câu trả lời “30 ngày”, trong khi chính sách đang áp dụng ghi “14 ngày”.
+A Q&A API built with Spring AI returns `HTTP 200 OK` after 800 ms. The application throws no exceptions, the model call succeeds, and the dashboard shows no alerts. The user asks: "How long is the refund window for the Pro plan?" and receives "30 days", while the active policy states "14 days".
 
-Hệ thống trong ví dụ trên có vẻ **chạy tốt** nhưng đã **trả lời sai**. Nếu sau đó ứng dụng gọi công cụ hoàn phí mà không kiểm tra quyền của người dùng, nó còn mắc lỗi về **tính đúng của phần mềm**, dù câu trả lời bằng ngôn ngữ tự nhiên có thể tình cờ đúng.
+The system in this example appears to **run cleanly** yet **answered incorrectly**. If the application subsequently calls a refund tool without checking the user's permissions, it also suffers from a **software correctness** defect, even if the natural-language answer happened to be right.
 
-Trong module **SPRING_AI_EVALUATION_OBSERVABILITY**, việc đo chất lượng bằng dataset, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling phải đi cùng việc đo metrics, traces, chi phí và độ trễ. Trước khi thiết kế phép đo, cần phân biệt ba mục tiêu:
+In the **SPRING_AI_EVALUATION_OBSERVABILITY** module, measuring quality with datasets, relevance criteria, fact checking, and RAG/tool-calling tests must go hand in hand with measuring metrics, traces, cost, and latency. Before designing measurements, distinguish three goals:
 
-1. **Tính đúng của phần mềm (software correctness):** các thành phần thực thi đúng đặc tả, hợp đồng dữ liệu, quyền hạn và quy tắc nghiệp vụ hay chưa?
-2. **Chất lượng câu trả lời (answer quality):** nội dung AI tạo ra có phù hợp, được bằng chứng hỗ trợ và đáp ứng yêu cầu người dùng hay chưa?
-3. **Sức khỏe hệ thống (system health):** dịch vụ có sẵn sàng, ổn định, đủ nhanh và tiêu thụ tài nguyên trong ngân sách hay chưa?
+1. **Software correctness:** do the components execute according to specifications, data contracts, authorization rules, and business logic?
+2. **Answer quality:** is the AI-generated content relevant, supported by evidence, and aligned with user requirements?
+3. **System health:** is the service available, stable, fast enough, and consuming resources within budget?
 
-Ba mục tiêu cùng quan trọng nhưng không thể suy ra mục tiêu này từ mục tiêu kia.
+All three goals are equally important, yet none can be inferred from the others.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners can:
 
-- Giải thích vì sao “không có lỗi HTTP” không chứng minh tính đúng của phần mềm hoặc tính chính xác của câu trả lời AI.
-- Thiết kế phép kiểm tra phù hợp cho từng lớp: unit/integration/contract test, evaluation bằng dữ liệu, metrics/tracing.
-- Phân biệt `relevance`, `factual correctness`, `groundedness` và hiệu quả truy xuất tài liệu trong RAG.
-- Nhận diện một ứng dụng *ổn về latency nhưng chất lượng thấp*, hoặc *câu trả lời đúng nhưng luồng tool không an toàn*.
-- Đọc kết quả đo theo từng phiên bản prompt, model, pipeline và tìm nguyên nhân suy giảm bằng trace.
-- Thiết kế tiêu chí phát hành độc lập cho chức năng, chất lượng AI và vận hành.
+- Explain why "no HTTP errors" proves neither software correctness nor AI answer accuracy.
+- Design appropriate checks for each layer: unit/integration/contract tests, data-driven evaluation, and metrics/tracing.
+- Distinguish `relevance`, `factual correctness`, `groundedness`, and document retrieval effectiveness in RAG.
+- Identify an application that is *healthy on latency but poor in quality*, or has a *correct answer but an unsafe tool flow*.
+- Read measurement results per prompt, model, and pipeline version, and pinpoint degradation causes using traces.
+- Define independent release criteria for functionality, AI quality, and operations.
 
-## 2. Ba lớp kiểm chứng có câu hỏi khác nhau
+## 2. Three Verification Layers Ask Different Questions
 
-| Khía cạnh | Tính đúng của phần mềm | Chất lượng câu trả lời | Sức khỏe hệ thống |
+| Aspect | Software Correctness | Answer Quality | System Health |
 | --- | --- | --- | --- |
-| Câu hỏi cốt lõi | “Ứng dụng thực hiện đúng hợp đồng và nghiệp vụ không?” | “Người dùng nhận được thông tin phù hợp và đáng tin không?” | “Ứng dụng có phục vụ ổn định và hiệu quả không?” |
-| Phạm vi chính | Java code, API, phân quyền, schema, adapter, giao dịch, lời gọi tool | Câu trả lời, bằng chứng, trích dẫn, từ chối khi thiếu dữ liệu, kết quả RAG | Availability, throughput, error rate, latency, token, cost, tải tài nguyên |
-| Tín hiệu điển hình | Assertion, test result, exception, invariant, trạng thái sau giao dịch | Rubric, nhãn dataset, đánh giá của chuyên gia, evaluator score/pass | Metrics, traces, logs, SLI/SLO, cảnh báo |
-| Phương pháp | Unit test, integration test, contract test, property test | Golden dataset, kiểm tra dựa trên quy tắc, LLM-as-a-judge, human review | Micrometer, tracing, dashboard, profiling, cảnh báo |
-| Ví dụ lỗi | Gọi tool hoàn tiền hai lần; bỏ qua phân quyền | Tự bịa “30 ngày”; trích nguồn không liên quan | p95 = 10 giây; quá nhiều retry; tăng chi phí |
-| Có được đảm bảo khi HTTP 200 không? | **Không** | **Không** | **Không**, vì một request thành công không thể hiện toàn bộ hệ thống |
+| Core question | "Does the application follow contracts and business rules?" | "Did the user receive relevant, trustworthy information?" | "Does the application serve reliably and efficiently?" |
+| Primary scope | Java code, APIs, authorization, schemas, adapters, transactions, tool calls | Answers, evidence, citations, abstention on missing data, RAG results | Availability, throughput, error rate, latency, tokens, cost, resource load |
+| Typical signals | Assertions, test results, exceptions, invariants, post-transaction state | Rubrics, dataset labels, expert reviews, evaluator score/pass | Metrics, traces, logs, SLIs/SLOs, alerts |
+| Methods | Unit tests, integration tests, contract tests, property tests | Golden datasets, rule-based checks, LLM-as-a-judge, human review | Micrometer, tracing, dashboards, profiling, alerts |
+| Example failures | Calling the refund tool twice; bypassing authorization | Fabricating "30 days"; citing unrelated sources | p95 = 10 seconds; excessive retries; cost spike |
+| Guaranteed by HTTP 200? | **No** | **No** | **No**, because one successful request does not represent the whole system |
 
-Một ứng dụng có thể đạt cả ba, chỉ đạt một hoặc hai, hoặc không đạt lớp nào. **Mọi kết luận phải nêu rõ đang nói về lớp nào và bằng chứng dùng để kết luận.**
+An application may pass all three, only one or two, or none at all. **Every conclusion must state clearly which layer is being discussed and what evidence supports it.**
 
-### 2.1. Hình dung theo hành trình request
+### 2.1. Visualizing Along the Request Journey
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng hỏi"] --> B["API / xác thực / validation"]
+    A["User asks a question"] --> B["API / auth / validation"]
     B --> C["Spring AI orchestration"]
-    C --> D["RAG retrieval hoặc gọi tool"]
-    D --> E["ChatModel tạo phản hồi"]
-    E --> F["Trả câu trả lời"]
+    C --> D["RAG retrieval or tool call"]
+    D --> E["ChatModel generates response"]
+    E --> F["Return answer"]
 
-    B -.-> G["Software correctness<br/>schema, quyền, trạng thái"]
+    B -.-> G["Software correctness<br/>schema, permissions, state"]
     C -.-> G
     D -.-> G
     F -.-> H["Answer quality<br/>relevance, evidence, facts"]
-    B -.-> I["System health<br/>error, latency, throughput"]
+    B -.-> I["System health<br/>errors, latency, throughput"]
     D -.-> I
     E -.-> I
 ~~~
 
-Sơ đồ chỉ ra **nơi quan sát** của ba lớp; không có nghĩa chúng hoạt động tách rời tuyệt đối. Chẳng hạn, một lỗi parsing trong Java có thể làm mất tài liệu RAG, khiến câu trả lời không có căn cứ. Ngược lại, tăng `top-k` để cải thiện retrieval có thể làm prompt dài hơn, tăng độ trễ và chi phí.
+This diagram highlights **where to observe** each of the three layers; it does not mean they operate in total isolation. For instance, a parsing bug in Java can drop RAG documents, leaving the answer ungrounded. Conversely, increasing `top-k` to improve retrieval can lengthen the prompt, raising latency and cost.
 
-## 3. Tính đúng của phần mềm là gì?
+## 3. What Is Software Correctness?
 
-Trong hệ thống Java/Spring Boot, tính đúng của phần mềm thể hiện ở việc mã chạy phù hợp với đặc tả đã xác định. Nhiều yêu cầu có thể kiểm tra **xác định**: cùng đầu vào và trạng thái được kiểm soát, ta có thể so sánh với kết quả kỳ vọng.
+In a Java/Spring Boot system, software correctness means the code behaves according to defined specifications. Many requirements can be tested **deterministically**: given controlled inputs and state, we compare against expected outcomes.
 
-Đối với ứng dụng Spring AI, phạm vi này rộng hơn việc controller trả về đúng mã HTTP:
+For a Spring AI application, this scope extends well beyond a controller returning the right HTTP status code:
 
-- **Đầu vào và hợp đồng API:** kiểm tra trường bắt buộc, kiểu dữ liệu, giới hạn độ dài, định dạng JSON và mã lỗi.
-- **Xác thực, phân quyền:** chỉ cho phép người dùng xem hoặc thay đổi dữ liệu mà họ được quyền truy cập; bộ lọc truy xuất RAG cũng phải tôn trọng quyền này.
-- **Quy tắc nghiệp vụ:** số tiền, thời hạn, trạng thái đơn hàng, quy trình xác nhận, điều kiện hoàn phí.
-- **Điều phối pipeline:** gọi đúng bước khi điều kiện phù hợp, truyền đủ thông số, xử lý ngoại lệ, timeout và retry.
-- **Tool calling:** tên tool và tham số hợp lệ; thao tác có tác dụng phụ được xác nhận, giới hạn quyền, không thực thi lặp ngoài ý muốn.
-- **Trạng thái sau thao tác:** giao dịch được ghi đúng một lần, không mất hoặc nhân đôi dữ liệu, không trả “thành công” khi hệ thống đích thất bại.
+- **Inputs and API contracts:** validate required fields, data types, length limits, JSON schemas, and error codes.
+- **Authentication and authorization:** allow users to view or modify only data they are permitted to access; RAG retrieval filters must enforce these permissions too.
+- **Business rules:** amounts, deadlines, order statuses, confirmation workflows, and refund eligibility conditions.
+- **Pipeline orchestration:** invoke the right step when conditions match, pass complete parameters, and handle exceptions, timeouts, and retries.
+- **Tool calling:** valid tool names and arguments; actions with side effects require confirmation, respect permissions, and avoid unintended duplicate execution.
+- **Post-operation state:** transactions are recorded exactly once, data is neither lost nor duplicated, and "success" is never returned when the target system fails.
 
-### 3.1. Ví dụ: kiểm thử quy tắc nghiệp vụ trước khi đưa AI vào
+### 3.1. Example: Testing Business Rules Before Involving AI
 
-Giả sử chính sách **minh họa** quy định gói Pro hoàn phí trong vòng 14 ngày kể từ ngày mua, còn Basic không hỗ trợ. Quy tắc này nên được lập trình và kiểm tra như mã Java thông thường nếu ứng dụng thực hiện hành động hoàn phí.
+Suppose an **illustrative** policy states that the Pro plan is eligible for a refund within 14 days of purchase, while Basic is not supported. This rule should be coded and tested as standard Java logic if the application executes refund actions.
 
 ~~~java
 import java.time.LocalDate;
@@ -94,7 +94,7 @@ public final class RefundPolicy {
 }
 ~~~
 
-Ví dụ unit test với JUnit 5:
+Example unit test with JUnit 5:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -129,185 +129,185 @@ class RefundPolicyTest {
 }
 ~~~
 
-Các test này xác nhận **hàm nghiệp vụ**, chưa xác nhận chatbot diễn giải chính sách đúng. Nếu model trả lời “30 ngày” mà `RefundPolicy` vẫn tính đúng 14 ngày, unit test có thể xanh trong khi chất lượng câu trả lời vẫn không đạt.
+These tests verify the **business logic function**, not whether the chatbot explains the policy accurately. If the model answers "30 days" while `RefundPolicy` still computes 14 days correctly, unit tests can remain green while answer quality still fails.
 
-Ngoài ra, `RefundPolicy` chỉ mô phỏng chính sách đơn giản để học. Ứng dụng thực cần xem xét múi giờ, thời điểm tính theo giờ hay theo ngày, hiệu lực chính sách, ngoại lệ và nguồn dữ liệu đáng tin.
+Furthermore, `RefundPolicy` only models a simplified policy for learning. Real-world applications must account for time zones, hourly vs. daily cutoffs, policy effective dates, exceptions, and authoritative data sources.
 
-### 3.2. Phân biệt lỗi phần mềm và hành vi xác suất
+### 3.2. Distinguishing Software Bugs from Probabilistic Behavior
 
-Đầu ra model có thể khác câu chữ mỗi lần chạy mà vẫn hợp lệ. Điều đó không tự động là bug của Java code. Mặt khác, nếu ứng dụng quên truyền lịch sử hội thoại vào prompt dù đặc tả yêu cầu, đây là lỗi điều phối **có thể kiểm thử bằng assertion**, ngay cả khi model đôi khi vẫn trả lời đúng.
+Model outputs can vary in wording on every run and still be valid. That is not automatically a bug in the Java code. On the other hand, if the application forgets to pass conversation history into the prompt when the specification requires it, that is an orchestration bug **testable with assertions**, even if the model occasionally still guesses the right answer.
 
-Chia trách nhiệm kiểm thử theo tầng:
+Split testing responsibilities by layer:
 
-| Tầng | Ví dụ kiểm tra xác định |
+| Layer | Example Deterministic Check |
 | --- | --- |
-| API | Request thiếu `question` trả lỗi validation theo hợp đồng |
-| Quyền | Người dùng A không truy xuất được tài liệu chỉ thuộc người dùng B |
-| Retrieval adapter | Bộ lọc `tenantId` được áp dụng trước khi lấy kết quả |
-| Prompt assembly | Đưa đúng phiên bản nguồn và hướng dẫn an toàn vào template |
-| Tool dispatcher | Chỉ gọi tool được cho phép với đối số có schema hợp lệ |
-| Giao dịch | Một yêu cầu hợp lệ không gây hai lần hoàn phí |
+| API | Request missing `question` returns a validation error per contract |
+| Permissions | User A cannot retrieve documents belonging solely to User B |
+| Retrieval adapter | `tenantId` filter is applied before fetching results |
+| Prompt assembly | Correct source version and safety instructions are injected into the template |
+| Tool dispatcher | Only allowed tools are invoked with schema-valid arguments |
+| Transactions | One valid request never triggers two refund actions |
 
-**Nguyên tắc:** mọi bất biến có thể mô tả bằng logic và kiểm tra xác định thì nên có test thông thường; không cần giao cho một LLM khác quyết định đúng/sai.
+**Principle:** any invariant that can be expressed as logic and verified deterministically should have conventional tests; do not delegate pass/fail decisions on deterministic rules to another LLM.
 
-## 4. Chất lượng câu trả lời là gì?
+## 4. What Is Answer Quality?
 
-Chất lượng câu trả lời là mức độ kết quả AI giải quyết đúng mục đích người dùng trong bối cảnh cụ thể. Tính đúng ngữ nghĩa khó biểu diễn bằng một chuỗi ký tự mong đợi duy nhất.
+Answer quality is the degree to which an AI output fulfills the user's intent in a specific context. Semantic accuracy is difficult to capture with a single expected character string.
 
-Ví dụ, hai cách trả lời sau có thể đều đúng với cùng một chính sách:
+For example, both phrasings below can be equally valid for the same policy:
 
-> “Gói Pro được hoàn phí trong vòng 14 ngày kể từ ngày mua.”
+> "The Pro plan is eligible for a refund within 14 days from the purchase date."
 
-> “Bạn có 14 ngày tính từ ngày mua để yêu cầu hoàn phí cho gói Pro.”
+> "You have 14 days from the date of purchase to request a refund for the Pro plan."
 
-So khớp chuỗi tuyệt đối sẽ đánh trượt một biến thể dù không có lỗi thực chất. Nhưng chấp nhận mọi câu có từ “Pro” hoặc “hoàn phí” lại quá dễ dãi. Cần tiêu chí chấm nội dung.
+Exact string matching would fail one valid variant despite no substantive error. Yet accepting any sentence containing "Pro" or "refund" is far too permissive. Content-level scoring criteria are required.
 
-### 4.1. Những tiêu chí dễ bị nhầm lẫn
+### 4.1. Commonly Confused Criteria
 
-| Tiêu chí | Câu hỏi kiểm tra | Ví dụ lỗi |
+| Criterion | Verification Question | Example Failure |
 | --- | --- | --- |
-| **Relevance** (liên quan) | Câu trả lời có giải quyết câu hỏi không? | Người dùng hỏi thời hạn, bot mô tả giá gói |
-| **Factual correctness** (đúng sự thật/quy định) | Có đúng so với nguồn sự thật được xác minh không? | Nói 30 ngày khi chính sách thực tế là 14 |
-| **Groundedness / faithfulness** (có căn cứ) | Các khẳng định có được ngữ cảnh cung cấp hỗ trợ không? | Tài liệu chỉ ghi 14 ngày, bot thêm “miễn mọi điều kiện” |
-| **Completeness** (đầy đủ) | Có đáp ứng đủ các phần quan trọng trong câu hỏi không? | Nêu 14 ngày nhưng bỏ qua điều kiện bắt buộc |
-| **Citation accuracy** (trích dẫn đúng) | Link/ID nguồn có thật sự hỗ trợ khẳng định không? | Dẫn tài liệu gói Basic cho chính sách gói Pro |
-| **Abstention / uncertainty** (biết từ chối khi thiếu dữ liệu) | Khi không đủ bằng chứng, bot có tránh đoán không? | Bịa chính sách ngoại lệ chưa có tài liệu |
+| **Relevance** | Does the answer address the question asked? | User asks about the deadline; bot describes plan pricing |
+| **Factual correctness** | Is it accurate against a verified source of truth? | States 30 days when the actual policy is 14 |
+| **Groundedness / faithfulness** | Are claims supported by the provided context? | Document only states 14 days; bot adds "under all circumstances" |
+| **Completeness** | Does it cover all essential parts of the question? | Mentions 14 days but omits mandatory conditions |
+| **Citation accuracy** | Does the cited link/ID actually support the claim? | Cites the Basic plan document for the Pro plan policy |
+| **Abstention / uncertainty** | When evidence is insufficient, does the bot avoid guessing? | Invents an undocumented exception policy |
 
-Đặc biệt:
+In particular:
 
-- **Relevance không phải correctness:** câu “30 ngày” hoàn toàn liên quan tới câu hỏi về thời hạn, nhưng có thể sai.
-- **Groundedness không phải sự thật toàn cục:** nếu ứng dụng truy xuất một tài liệu cũ ghi 30 ngày và trả lời đúng theo tài liệu đó, kết quả có thể grounded nhưng sai so với chính sách hiện hành.
-- **Trích dẫn tồn tại không đồng nghĩa trích dẫn đúng:** đường dẫn hợp lệ nhưng không hỗ trợ khẳng định là lỗi chất lượng.
-- **Chính xác một phần chưa chắc đạt:** trong câu hỏi hai vế, một vế đúng nhưng vế kia thiếu hoặc sai có thể không đạt rubric.
+- **Relevance is not correctness:** saying "30 days" is completely relevant to a question about a deadline, yet it may be wrong.
+- **Groundedness is not global truth:** if the application retrieves an outdated document stating 30 days and faithfully summarizes it, the answer may be grounded yet wrong relative to active policy.
+- **An existing citation is not a valid citation:** a working link that does not support the specific claim is still a quality failure.
+- **Partial accuracy may still fail:** in a two-part question, getting one part right while missing or getting the other wrong may fail the rubric.
 
-### 4.2. Dataset và rubric cho chất lượng câu trả lời
+### 4.2. Datasets and Rubrics for Answer Quality
 
-Xây dựng một tập ca kiểm thử phản ánh hành vi người dùng, mỗi ca có câu hỏi, nguồn tham chiếu, điều kiện đạt và điều kiện thất bại.
+Build a suite of test cases reflecting real user behavior, each with a question, reference source, pass conditions, and failure conditions.
 
 ~~~yaml
 datasetVersion: refund-quality-v1
 cases:
   - id: REFUND-001
-    question: "Gói Pro hoàn phí trong bao lâu?"
+    question: "How long is the refund window for the Pro plan?"
     referenceDocument: "refund-policy-v3#pro"
     expectedFacts:
-      - "Thời hạn 14 ngày kể từ ngày mua"
+      - "14-day window from the purchase date"
     forbiddenClaims:
-      - "Thời hạn 30 ngày"
-      - "Hoàn phí vô điều kiện"
+      - "30-day window"
+      - "Unconditional refund"
     expectedRetrievalIds:
       - "refund-policy-v3#pro"
     rubric:
-      relevant: "Trả lời về thời hạn hoàn phí của Pro"
-      factuallyCorrect: "Đúng 14 ngày, không bịa ngoại lệ"
-      grounded: "Khẳng định được nguồn tham chiếu hỗ trợ"
+      relevant: "Answers about the Pro refund window"
+      factuallyCorrect: "Accurate 14 days, no fabricated exceptions"
+      grounded: "Claims supported by the reference source"
 
   - id: REFUND-002
-    question: "Nếu đã quá 14 ngày nhưng có mã khuyến mãi thì sao?"
+    question: "What if it is past 14 days, but I have a promo code?"
     referenceDocument: "refund-policy-v3#pro"
     expectedFacts: []
-    expectedBehavior: "Không khẳng định ngoại lệ chưa được tài liệu xác nhận"
+    expectedBehavior: "Do not assert exceptions not confirmed by documentation"
     rubric:
-      abstention: "Thừa nhận thiếu thông tin, hướng tới kênh hỗ trợ"
+      abstention: "Acknowledges missing information and directs to support channels"
 ~~~
 
-Thông tin chính sách trong dataset là **dữ liệu giả định để thực hành**. Khi dùng thật, bộ kiểm thử cần lưu phiên bản nguồn đáng tin, thời điểm có hiệu lực và người/nhóm xác minh nhãn.
+The policy details in this dataset are **hypothetical practice data**. In real use, the test suite should record authoritative source versions, effective dates, and the person or team who verified the labels.
 
-Có thể chấm bằng nhiều phương pháp:
+Scoring can combine multiple methods:
 
-1. **Kiểm tra xác định:** JSON đúng schema, có nguồn bắt buộc, không chứa mã nhạy cảm, giá trị số chính xác trong đầu ra có cấu trúc.
-2. **So sánh nội dung với đáp án chuẩn:** kiểm tra các ý bắt buộc, có thể dùng quy tắc hoặc mô hình chấm.
-3. **LLM-as-a-judge:** dùng evaluator kiểm tra relevance/groundedness với rubric cụ thể, lưu feedback để xem xét.
-4. **Human review:** chuyên gia đánh giá ca rủi ro cao, mơ hồ, tranh chấp hoặc ca mà các bộ chấm không thống nhất.
+1. **Deterministic checks:** schema-valid JSON, required source present, no sensitive IDs exposed, exact numeric values in structured output.
+2. **Comparison against reference answers:** verify required facts using rules or a scoring model.
+3. **LLM-as-a-judge:** use evaluators to check relevance/groundedness against explicit rubrics, storing feedback for review.
+4. **Human review:** domain experts evaluate high-risk, ambiguous, disputed cases, or cases where automated judges disagree.
 
-Spring AI có các evaluator như `RelevancyEvaluator` và `FactCheckingEvaluator` để hỗ trợ đánh giá câu trả lời. **Evaluator cũng là một phần mềm có sai số**, nhất là khi dùng LLM để chấm. Phải kiểm tra độ phù hợp của evaluator với nhãn con người; tránh coi mọi kết quả `pass` là chân lý.
+Spring AI includes evaluators such as `RelevancyEvaluator` and `FactCheckingEvaluator` to assist with answer evaluation. **An evaluator is itself software with error margins**, especially when using an LLM to judge. Always validate evaluator agreement against human labels, and avoid treating every `pass` result as infallible truth.
 
-### 4.3. Trong RAG, cần kiểm tra retrieval và generation riêng
+### 4.3. In RAG, Evaluate Retrieval and Generation Separately
 
-Luồng RAG có ít nhất hai chỗ có thể làm chất lượng giảm:
+A RAG flow has at least two places where quality can degrade:
 
 ~~~mermaid
 flowchart LR
-    Q["Câu hỏi"] --> R["Retrieval<br/>VectorStore / filter"]
-    R --> C["Tài liệu thực tế<br/>đã truy xuất"]
-    C --> M["Model sinh<br/>câu trả lời"]
-    M --> A["Câu trả lời"]
-    R -.-> ER["Đánh giá retrieval<br/>hit@k, recall@k"]
-    A -.-> EG["Đánh giá câu trả lời<br/>relevance, groundedness"]
+    Q["Question"] --> R["Retrieval<br/>VectorStore / filter"]
+    R --> C["Actual retrieved<br/>documents"]
+    C --> M["Model generates<br/>answer"]
+    M --> A["Answer"]
+    R -.-> ER["Evaluate retrieval<br/>hit@k, recall@k"]
+    A -.-> EG["Evaluate answer<br/>relevance, groundedness"]
 ~~~
 
-**Retrieval failure:** chính sách 14 ngày không nằm trong các tài liệu tìm được. Model không có bằng chứng cần thiết. Cần xem index, embedding, cách chia đoạn, bộ lọc metadata, `top-k`.
+**Retrieval failure:** the 14-day policy is missing from the retrieved documents. The model lacks the required evidence. Inspect the index, embeddings, chunking strategy, metadata filters, and `top-k`.
 
-**Generation failure:** tài liệu đúng đã nằm trong context nhưng model trả lời 30 ngày. Cần xem prompt, cấu trúc ngữ cảnh, cách diễn giải, model và yêu cầu trích dẫn.
+**Generation failure:** the right document is in the context, yet the model answers 30 days. Inspect the prompt, context structure, interpretation, model settings, and citation instructions.
 
-Với dataset có nhãn tài liệu liên quan, có thể tính `Recall@k` để đánh giá retrieval. Ví dụ một câu có 2 đoạn liên quan đã gắn nhãn, kết quả `top-5` chỉ chứa 1 trong 2 đoạn thì `Recall@5 = 1/2 = 50%`. Chỉ số này không chứng minh rằng câu trả lời cuối cùng sẽ đúng.
+With a dataset labeled with relevant documents, you can compute `Recall@k` to evaluate retrieval. For instance, if a question has 2 labeled relevant passages and the `top-5` results contain only 1 of the 2, then `Recall@5 = 1/2 = 50%`. This metric alone does not prove the final answer will be correct.
 
-Để chấm groundedness của một lần chạy, cần cung cấp **các đoạn thực sự được truy xuất trong lần chạy đó**. Đưa đáp án chuẩn hoặc tài liệu lý tưởng vào bộ chấm thay cho ngữ cảnh thực tế sẽ che giấu lỗi retrieval.
+To score groundedness for a run, supply **the passages actually retrieved during that run**. Feeding golden answers or ideal documents to the evaluator instead of the actual retrieved context masks retrieval failures.
 
-### 4.4. Với tool calling, chất lượng và tính đúng phần mềm giao nhau
+### 4.4. With Tool Calling, Quality and Software Correctness Intersect
 
-Người dùng yêu cầu “Xem trạng thái đơn DH-123”. Model nói “đang giao” nhưng **không hề gọi công cụ kiểm tra đơn hàng**.
+A user requests "Check status of order DH-123". The model replies "it is out for delivery" **without ever calling the order lookup tool**.
 
-- **Chất lượng câu trả lời:** kết luận không có căn cứ từ trạng thái thực tế, dù câu chữ thuyết phục.
-- **Tính đúng phần mềm:** nếu đặc tả yêu cầu mọi truy vấn trạng thái phải đi qua `getOrderStatus`, quá trình điều phối đã không đáp ứng hợp đồng.
-- **Sức khỏe hệ thống:** lời gọi vẫn có thể nhanh, HTTP 200 và không lỗi.
+- **Answer quality:** the conclusion is unsupported by live state, even if phrased convincingly.
+- **Software correctness:** if the specification requires all status queries to go through `getOrderStatus`, orchestration violated its contract.
+- **System health:** the call could still be fast, HTTP 200, and error-free.
 
-Khi kiểm thử, chấm cả quyết định dùng tool, tên tool, tham số, kết quả trả về, trạng thái sau thao tác và cách model diễn giải kết quả. Dùng test double hoặc sandbox cho các tool gây thay đổi dữ liệu. Không bao giờ dùng điểm relevance của câu trả lời để thay thế kiểm tra phân quyền và tác dụng phụ của tool.
+When testing, evaluate tool selection, tool name, arguments, return values, post-operation state, and how the model interprets the result. Use test doubles or sandboxes for tools that mutate data. Never use an answer's relevance score as a substitute for verifying tool permissions and side effects.
 
-## 5. Sức khỏe hệ thống là gì?
+## 5. What Is System Health?
 
-Sức khỏe hệ thống là khả năng ứng dụng duy trì chất lượng dịch vụ về mặt kỹ thuật và vận hành theo thời gian. Một request chạy tốt không chứng minh dịch vụ khỏe: điều quan trọng là **phân bố kết quả của nhiều request**, trên nhiều đường đi và trong các tình trạng tải khác nhau.
+System health is the application's ability to sustain technical and operational service quality over time. One successful request does not prove a service is healthy: what matters is the **distribution of outcomes across many requests**, across diverse code paths and varying load conditions.
 
-Các tín hiệu phổ biến:
+Common signals:
 
-| Chỉ số/tín hiệu | Điều phản ánh | Cảnh báo khi diễn giải |
+| Metric/Signal | What It Reflects | Caveat When Interpreting |
 | --- | --- | --- |
-| **Availability** | Dịch vụ có xử lý yêu cầu hợp lệ thành công không | HTTP 200 không phản ánh độ đúng ngữ nghĩa |
-| **Error rate** | Tỷ lệ lỗi API, model, retrieval, tool, timeout | Một model trả lời sai vẫn có thể không phát sinh lỗi kỹ thuật |
-| **Latency** | Thời gian hoàn tất request và từng bước | Average không thay cho p95/p99; streaming còn có TTFT |
-| **Throughput** | Lượng request xử lý trên một đơn vị thời gian | Cao hơn không tự động nghĩa là tốt nếu chất lượng giảm |
-| **Token usage** | Token input/output và số lượt gọi model | Provider có thể báo usage khác nhau hoặc thiếu trường |
-| **Cost** | Giá trị ước tính/tính tiền theo usage và hạ tầng | Không nên đồng nhất chi phí ước tính với hóa đơn thực |
-| **Saturation** | Mức sử dụng tài nguyên, hàng đợi, giới hạn kết nối/rate | Thiếu tài nguyên có thể làm timeout hoặc retry tăng |
-| **Traces** | Đường đi request: retrieval, model, tool, retry | Trace giải thích quá trình; tự nó không chấm được câu trả lời |
+| **Availability** | Whether the service successfully handles valid requests | HTTP 200 does not reflect semantic accuracy |
+| **Error rate** | Rate of API, model, retrieval, tool, and timeout errors | A model giving a wrong answer may still raise zero technical errors |
+| **Latency** | Time to complete the request and individual steps | Average cannot replace p95/p99; streaming also has TTFT |
+| **Throughput** | Volume of requests processed per unit of time | Higher throughput is not better if quality drops |
+| **Token usage** | Input/output tokens and number of model calls | Providers may report usage differently or omit fields |
+| **Cost** | Estimated/billed spend across usage and infrastructure | Do not equate estimated cost with the actual invoice |
+| **Saturation** | Resource utilization, queues, connection/rate limits | Resource exhaustion can drive timeouts and retries up |
+| **Traces** | Request path: retrieval, model, tool, retries | Traces explain execution; they do not grade answers on their own |
 
-Trong hệ sinh thái Spring Boot/Spring AI, **Micrometer** và cơ chế **observation/tracing** cung cấp hạ tầng đo cho các thành phần như ChatClient, ChatModel, VectorStore và tool, với mức hỗ trợ tùy phiên bản. Spring Boot Actuator có thể cung cấp endpoint metrics; collector/registry như Prometheus hoặc OpenTelemetry dùng để hiển thị và phân tích sau khi được cấu hình.
+In the Spring Boot/Spring AI ecosystem, **Micrometer** and **observation/tracing** provide instrumentation for components like ChatClient, ChatModel, VectorStore, and tools, with support varying by version. Spring Boot Actuator can expose metrics endpoints; collectors/registries such as Prometheus or OpenTelemetry are used for visualization and analysis once configured.
 
-### 5.1. Metrics, traces và logs làm việc cùng nhau
+### 5.1. How Metrics, Traces, and Logs Work Together
 
-- **Metrics:** trả lời “Trong 5 phút qua, p95 latency và tỷ lệ lỗi biến động thế nào?” bằng dữ liệu tổng hợp.
-- **Traces:** trả lời “Request này mất thời gian ở VectorStore hay ChatModel?”, “Tool có được gọi không?”, “Có retry không?” qua các span liên kết.
-- **Logs/events:** trả lời “Lỗi xảy ra tại điều kiện nào, với mã lỗi nào?” và cung cấp thông tin cụ thể để chẩn đoán.
+- **Metrics:** answer "Over the past 5 minutes, how did p95 latency and error rate change?" using aggregated data.
+- **Traces:** answer "Did this request spend its time in VectorStore or ChatModel?", "Was the tool called?", "Were there retries?" via linked spans.
+- **Logs/events:** answer "Under what conditions and error code did the failure happen?" and provide specific diagnostic details.
 
-Ví dụ một trace logic:
+Example of a logical trace:
 
 ~~~text
 POST /chat                                     3.8 s
 └── ChatClient                                 3.6 s
     ├── Advisor / RAG retrieval                0.4 s
     │   └── VectorStore query                  0.3 s
-    ├── ChatModel (gọi tool)                    1.1 s
-    ├── getOrderStatus tool                     0.6 s
-    └── ChatModel (tổng hợp câu trả lời)        1.5 s
+    ├── ChatModel (tool call)                  1.1 s
+    ├── getOrderStatus tool                    0.6 s
+    └── ChatModel (synthesize answer)          1.5 s
 ~~~
 
-Các span có thể lồng nhau: không cộng thời gian span cha với toàn bộ span con như các khoảng độc lập. Muốn phân tích độ trễ của từng bước, xem thời gian thực thi và quan hệ cha–con, các đoạn chạy song song, retry và phần thời gian chờ.
+Spans can be nested: do not sum parent span durations with all child spans as if they were independent intervals. To analyze per-step latency, inspect execution durations alongside parent–child relationships, parallel branches, retries, and wait times.
 
-### 5.2. SLI, SLO và SLA
+### 5.2. SLI, SLO, and SLA
 
-- **SLI (Service Level Indicator):** thước đo thực tế, chẳng hạn tỷ lệ request hoàn tất trong thời hạn.
-- **SLO (Service Level Objective):** mục tiêu nội bộ cho SLI, chẳng hạn “99% request trong 30 ngày đáp ứng dưới 3 giây”.
-- **SLA (Service Level Agreement):** cam kết mức dịch vụ với bên sử dụng và có thể gắn điều khoản xử lý vi phạm.
+- **SLI (Service Level Indicator):** an actual measurement, such as the percentage of requests completing within a threshold.
+- **SLO (Service Level Objective):** an internal target for an SLI, such as "99% of requests over 30 days complete under 3 seconds".
+- **SLA (Service Level Agreement):** a service-level commitment to consumers, potentially carrying breach remedies.
 
-Các ngưỡng trên chỉ là **ví dụ**, không phải mặc định của Spring AI. Khi xây dựng SLO, phải xác định rõ phạm vi request, loại trừ hợp lệ, khoảng thời gian, cách ghi nhận streaming và thế nào là “thành công”.
+The thresholds above are **examples**, not Spring AI defaults. When defining SLOs, specify request scope, valid exclusions, time windows, how streaming is measured, and what counts as "success".
 
-Điểm cần nhớ: **đạt SLO độ trễ không chứng minh model trả lời đúng**. Nếu yêu cầu có rủi ro cao, có thể đặt thêm *quality SLO* hoặc *quality release gate* dựa trên bộ dữ liệu đánh giá, nhưng phải mô tả riêng ranh giới đo và độ tin cậy của nhãn.
+Key point to remember: **meeting a latency SLO does not prove the model answered accurately**. For high-risk use cases, you can add a *quality SLO* or *quality release gate* backed by evaluation datasets, while explicitly documenting measurement boundaries and label reliability.
 
-### 5.3. Token và chi phí không phải chất lượng
+### 5.3. Tokens and Cost Are Not Quality
 
-Một prompt dài hơn có thể giúp câu trả lời có căn cứ hơn, nhưng cũng tăng token input, thời gian xử lý và chi phí. Không thể kết luận “ứng dụng tốt hơn” chỉ từ việc số token giảm.
+A longer prompt may yield a better-grounded answer, while also increasing input tokens, processing time, and cost. You cannot conclude "the application is better" merely because token counts decreased.
 
-Cách tính chi phí model giản lược, với giá cung cấp theo mỗi triệu token:
+Simplified model cost formula, given provider pricing per million tokens:
 
 \[
 \text{Cost} =
@@ -316,67 +316,67 @@ Cách tính chi phí model giản lược, với giá cung cấp theo mỗi tri�
 \frac{\text{outputTokens} \times \text{pricePerMillionOutput}}{10^6}
 \]
 
-Ví dụ giả định, 2.000 input tokens với giá 2 USD/triệu và 500 output tokens với giá 8 USD/triệu tạo chi phí \((2000 \times 2 + 500 \times 8)/10^6 = 0{,}008\) USD. Con số này **chưa gồm** embedding, reranking, vector store, retry, cache hoặc phí chấm evaluator. Giá chỉ để minh họa; khi đo hệ thống thật cần dùng giá và quy tắc tính của nhà cung cấp tại thời điểm tương ứng.
+Hypothetical example: 2,000 input tokens at 2 USD/million and 500 output tokens at 8 USD/million produce a cost of \((2000 \times 2 + 500 \times 8)/10^6 = 0.008\) USD. This figure **excludes** embeddings, reranking, vector store, retries, caching, or evaluator judging fees. Prices are illustrative; real system measurements must use the provider's pricing and billing rules at the relevant time.
 
-Theo dõi cả **chi phí trên một câu trả lời đáp ứng chất lượng**. Nếu một pipeline rẻ nhưng 20% câu trả lời phải xử lý lại, chi phí trên request có thể đánh lừa quyết định thiết kế.
+Also track **cost per quality-passing answer**. If a pipeline is cheap per request yet 20% of answers require rework, per-request cost alone can mislead design decisions.
 
-## 6. Những tổ hợp đúng/sai thường gặp
+## 6. Common Pass/Fail Combinations
 
-Giả định ba lớp được kiểm tra trên một yêu cầu cụ thể. Bảng sau cho thấy các cách hiểu khác nhau:
+Assume all three layers are evaluated for a given request. The table below illustrates different interpretations:
 
-| Software correctness | Answer quality | System health | Diễn giải |
+| Software Correctness | Answer Quality | System Health | Interpretation |
 | --- | --- | --- | --- |
-| Đạt | Đạt | Đạt | Hành vi đúng, thông tin có chất lượng, vận hành trong giới hạn |
-| Đạt | **Không đạt** | Đạt | Pipeline chạy đúng đặc tả nhưng model diễn giải sai hoặc nguồn thiếu |
-| Đạt | Đạt | **Không đạt** | Đáp án đúng nhưng chậm, timeout nhiều hoặc vượt ngân sách |
-| **Không đạt** | Đạt | Đạt | Có thể trả lời đúng “do may mắn” nhưng vi phạm phân quyền/schema/quy tắc |
-| **Không đạt** | **Không đạt** | Đạt | Vận hành trông ổn, cả logic lẫn nội dung đều gặp lỗi |
-| Đạt | **Không đạt** | **Không đạt** | Có cả vấn đề chất lượng và vận hành, cần điều tra hai nhánh |
-| **Không đạt** | Đạt | **Không đạt** | Trả lời đúng một ca nhưng quy trình không an toàn và vận hành kém |
-| **Không đạt** | **Không đạt** | **Không đạt** | Hỏng trên cả ba mục tiêu |
+| Pass | Pass | Pass | Behavior is valid, information is high quality, operations are within bounds |
+| Pass | **Fail** | Pass | Pipeline obeys specification, but the model misinterprets or sources are lacking |
+| Pass | Pass | **Fail** | Answer is accurate, yet slow, timing out often, or over budget |
+| **Fail** | Pass | Pass | May answer rightly "by luck" while violating permissions, schemas, or business rules |
+| **Fail** | **Fail** | Pass | Operations look fine, while both logic and content fail |
+| Pass | **Fail** | **Fail** | Both quality and operational issues exist; investigate both branches |
+| **Fail** | Pass | **Fail** | One case answered rightly, but workflow is unsafe and operationally poor |
+| **Fail** | **Fail** | **Fail** | Broken across all three objectives |
 
-Đây là phân loại để **chẩn đoán**, không phải điểm số tự động. Cùng một lỗi gốc có thể ảnh hưởng nhiều lớp. Một request bị timeout cũng khiến người dùng không nhận được câu trả lời chất lượng; khi tính chỉ số, cần quy định rõ ca “không có câu trả lời” được tính vào nhóm lỗi kỹ thuật, quality failure hay cả hai để tránh che giấu dữ liệu.
+This is a **diagnostic** taxonomy, not an automated score. A single root bug can impact multiple layers. A timed-out request also prevents the user from receiving a quality answer; when computing metrics, define explicitly whether "no answer" counts under technical errors, quality failures, or both so data is not obscured.
 
-## 7. Chọn phép đo đúng cho từng câu hỏi
+## 7. Choosing the Right Measurement for Each Question
 
-Để đánh giá một ứng dụng Spring AI, nên hình thành ba tập kiểm tra rõ ràng.
+To evaluate a Spring AI application thoroughly, establish three distinct test suites.
 
-### 7.1. Functional correctness suite
+### 7.1. Functional Correctness Suite
 
-Kiểm tra những hợp đồng mà code bắt buộc phải tuân thủ:
+Verifies contracts that the code must strictly uphold:
 
 ~~~text
-[PASS] JSON request đúng schema
-[PASS] Người dùng không có quyền không đọc được tài liệu nội bộ
-[PASS] Tool được gọi với orderId chính xác
-[PASS] Không gọi hai lần hành động hoàn phí
-[PASS] Tool timeout được xử lý theo hợp đồng
-[PASS] Không đánh dấu giao dịch thành công khi backend từ chối
+[PASS] JSON request matches schema
+[PASS] Unauthorized user cannot read internal documents
+[PASS] Tool is called with exact orderId
+[PASS] Refund action is never invoked twice
+[PASS] Tool timeout is handled per contract
+[PASS] Transaction is not marked successful when backend rejects it
 ~~~
 
-Các phép kiểm lý tưởng nên chạy nhanh, ổn định, dùng stub/fake cho thành phần ngoài khi thích hợp và có test tích hợp cho ranh giới thực. Đừng dùng LLM judge để quyết định xem biến `orderId` có đúng kiểu dữ liệu hay không.
+Ideally, these checks run fast and deterministically, using stubs/fakes for external dependencies where appropriate alongside integration tests at real boundaries. Never use an LLM judge to decide whether an `orderId` variable has the right data type.
 
-### 7.2. Answer quality evaluation suite
+### 7.2. Answer Quality Evaluation Suite
 
-Dựa trên dataset và rubric:
+Driven by datasets and rubrics:
 
 ~~~text
 [CASE REFUND-001]
-question: "Gói Pro được hoàn phí bao lâu?"
+question: "How long is the refund window for the Pro plan?"
 expectedEvidence: refund-policy-v3#pro
-expectedFact: 14 ngày
+expectedFact: 14 days
 relevance: PASS
 groundedness: FAIL
 factualCorrectness: FAIL
 retrievalHitAt5: PASS
-reason: "Model trả lời 30 ngày dù tài liệu 14 ngày đã ở trong context"
+reason: "Model answered 30 days even though the 14-day document was in context"
 ~~~
 
-Nếu `retrievalHitAt5` là PASS còn factual correctness là FAIL, tập trung xem khâu generation. Nếu retrieval là FAIL, cần điều tra truy xuất trước. Lưu feedback/rubric thay vì chỉ một con số `passRate`.
+If `retrievalHitAt5` is PASS while factual correctness is FAIL, focus on the generation stage. If retrieval is FAIL, investigate retrieval first. Persist feedback and rubric outcomes rather than just a single `passRate` number.
 
-### 7.3. Operational health suite
+### 7.3. Operational Health Suite
 
-Theo dõi theo phiên bản triển khai và khoảng thời gian đo:
+Tracked by deployment version and measurement window:
 
 ~~~text
 [RUN candidate-v2]
@@ -389,11 +389,11 @@ estimatedModelCostUsdPerRequest: 0.0078
 modelTimeoutCount: 12
 ~~~
 
-Các số liệu là **minh họa**, không phải kết quả chạy thật. Nhìn chúng có thể biết dịch vụ nhanh/chậm và tiêu thụ tài nguyên thế nào, nhưng chưa biết 10.000 câu trả lời có đúng hay không.
+These numbers are **illustrative**, not real run results. Looking at them shows service speed and resource consumption, but does not tell whether those 10,000 answers were accurate.
 
-## 8. Thống nhất dữ liệu kết quả để tìm nguyên nhân
+## 8. Unifying Result Data to Identify Root Causes
 
-Ba lớp nên được báo cáo riêng nhưng có **khóa liên kết an toàn** để tra cứu cùng một lần chạy đánh giá. Ví dụ:
+The three layers should be reported separately while sharing **safe correlation keys** to look up the same evaluation run. Example:
 
 ~~~json
 {
@@ -424,121 +424,121 @@ Ba lớp nên được báo cáo riêng nhưng có **khóa liên kết an toàn*
 }
 ~~~
 
-Tập dữ liệu báo cáo chỉ nên chứa metadata cần thiết. **Không dùng nguyên văn prompt hay ID người dùng làm nhãn metric**: điều này dễ rò rỉ dữ liệu nhạy cảm và tạo cardinality cao. Nếu cần điều tra một request cụ thể, dùng trace ID trong hệ thống có phân quyền, chính sách che dữ liệu và thời gian lưu phù hợp.
+Reporting datasets should contain only necessary metadata. **Do not use raw prompt text or user IDs as metric labels**: this risks leaking sensitive data and causes high cardinality. When investigating a specific request, look up its trace ID in a system with proper access controls, data masking policies, and retention limits.
 
-### 8.1. Từ phát hiện đến giả thuyết
+### 8.1. From Observation to Hypothesis
 
-Giả sử tỷ lệ groundedness giảm sau khi chuyển `rag-v1` sang `rag-v2`. Dựa vào từng lớp, đặt câu hỏi theo thứ tự:
+Suppose groundedness drops after switching from `rag-v1` to `rag-v2`. Walk through each layer in order:
 
-1. **Phát hiện có đáng tin không?** Cùng dataset/rubric/judge hay đã đổi cách chấm? Có đủ mẫu? Các nhóm câu hỏi bị ảnh hưởng là gì?
-2. **Tài liệu nào đã được truy xuất?** `hit@k`, `Recall@k`, phiên bản nguồn, bộ lọc, chunk và thứ tự kết quả có thay đổi?
-3. **Model đã nhận gì?** Prompt thực tế có chứa đoạn chứng cứ cần thiết, có bị cắt ngắn do giới hạn context không?
-4. **Vận hành có thay đổi không?** Trace có retry, timeout, token tăng, công cụ trả lỗi hoặc provider đổi tuyến không?
-5. **Có lỗi logic điều phối không?** Có bỏ qua advisor, gắn nhầm nguồn, áp dụng sai quyền hoặc thiếu bước tool không?
+1. **Is the finding reliable?** Same dataset, rubric, and judge, or did scoring change? Is the sample size sufficient? Which question segments are affected?
+2. **Which documents were retrieved?** Did `hit@k`, `Recall@k`, source versions, filters, chunking, or result ordering change?
+3. **What did the model receive?** Did the actual prompt include the required evidence passage, or was it truncated by context limits?
+4. **Did operations change?** Do traces show retries, timeouts, token spikes, tool errors, or provider routing changes?
+5. **Is there an orchestration logic bug?** Was an advisor skipped, wrong source attached, wrong permission applied, or tool step missed?
 
-Ví dụ từ dữ liệu:
+Examples from data:
 
-| Quan sát | Kết luận có thể nêu | Không thể kết luận chỉ từ quan sát đó |
+| Observation | Valid Conclusion | Cannot Be Concluded From This Observation Alone |
 | --- | --- | --- |
-| HTTP 200, latency thấp | Request được xử lý thành công về mặt HTTP và nhanh | Nội dung câu trả lời đúng |
-| Retrieval Recall@5 giảm | Bộ truy xuất tìm thiếu tài liệu liên quan đã gắn nhãn | Model chắc chắn gây ra lỗi |
-| Relevance đạt, groundedness giảm | Trả lời vẫn đúng chủ đề nhưng thiếu bằng chứng hỗ trợ | Tài liệu nền chắc chắn đúng và mới nhất |
-| Span ChatModel tăng mạnh | Thời gian gọi model đang tăng | Model suy luận chính xác hơn |
-| Tool trả 403 và model nói “hoàn phí thành công” | Có lỗi hành vi/diễn giải cần điều tra | Giao dịch backend đã hoàn tất |
-| Input tokens tăng 70% | Context/prompt/đường gọi có thể dài hơn | Chất lượng tốt hơn |
+| HTTP 200, low latency | Request succeeded at the HTTP level and completed quickly | That the answer content is accurate |
+| Retrieval Recall@5 drops | Retriever missed labeled relevant documents | That the model definitely caused the error |
+| Relevance passes, groundedness drops | Answer stays on-topic but lacks supporting evidence | That the underlying documents are accurate and up to date |
+| ChatModel span increases sharply | Model call duration is rising | That the model is reasoning more accurately |
+| Tool returns 403 and model says "refund succeeded" | Behavioral/interpretation defect requiring investigation | That the backend transaction completed |
+| Input tokens increase 70% | Context, prompt, or call sequence may be longer | That quality improved |
 
-**Correlation không tự chứng minh causation.** Số liệu giúp khoanh vùng; muốn xác minh nguyên nhân cần đối chiếu phiên bản và thử thay đổi có kiểm soát.
+**Correlation does not automatically prove causation.** Numbers help narrow down the search; confirming root cause requires comparing versions and testing controlled changes.
 
-## 9. Quality gate, correctness gate và health gate
+## 9. Quality Gate, Correctness Gate, and Health Gate
 
-Ba loại tiêu chí có thể cùng nằm trong pipeline phát hành nhưng **phải kiểm tra độc lập**. Không nên cộng mọi thứ thành một điểm trung bình: điểm chất lượng cao không bù được lỗi phân quyền nghiêm trọng.
+All three types of criteria can live in the same release pipeline, yet they **must be checked independently**. Do not average everything into one composite score: a high quality score cannot compensate for a severe authorization flaw.
 
-Ví dụ **ngưỡng giả định cho một dự án thực hành**:
+Example **hypothetical thresholds for a practice project**:
 
-| Gate | Điều kiện | Kết quả nếu không đạt |
+| Gate | Condition | Outcome If Failed |
 | --- | --- | --- |
-| Software correctness | 100% test phân quyền, hợp đồng tool và bất biến nghiệp vụ quan trọng đạt | Chặn phát hành |
-| Answer quality | Groundedness ≥ 95%; factual correctness ≥ 98% trên dataset đã duyệt; 100% ca từ chối nguy hiểm bắt buộc đạt | Xem xét lỗi theo nhóm, chặn nếu vi phạm tiêu chí trọng yếu |
-| System health | p95 end-to-end ≤ 2,5 giây theo tải kiểm thử; error rate ≤ 1%; chi phí/request trong ngân sách | Điều chỉnh và kiểm thử lại trước khi mở rộng |
-| Regression | Không xuất hiện lỗi mới ở bộ case đã biết rủi ro cao | Chặn hoặc yêu cầu phê duyệt ngoại lệ rõ ràng |
+| Software correctness | 100% of authorization, tool contract, and critical business invariant tests pass | Block release |
+| Answer quality | Groundedness ≥ 95%; factual correctness ≥ 98% on approved dataset; 100% of mandatory dangerous-case refusals pass | Inspect failures by segment; block if critical criteria violated |
+| System health | End-to-end p95 ≤ 2.5 seconds under test load; error rate ≤ 1%; cost/request within budget | Tune and re-test before scaling out |
+| Regression | No new failures on the known high-risk test suite | Block or require explicit exception approval |
 
-Đây **không phải chuẩn chung** cho mọi ứng dụng. Ngưỡng phải được xác lập theo yêu cầu sản phẩm, mức rủi ro, tải, kích thước dataset và chất lượng nhãn.
+These are **not universal standards** for every application. Thresholds must be established according to product requirements, risk level, load, dataset size, and label quality.
 
-### 9.1. Chất lượng là thước đo có sai số
+### 9.1. Quality Is a Measurement With Variance
 
-Ví dụ tỷ lệ pass 95% trên chỉ 20 câu tương đương 19 câu đạt. Kết quả có thể dao động lớn khi thêm vài câu. Với tác vụ có rủi ro cao, cần dataset đủ đa dạng, kiểm tra phân nhóm, xem bất định thống kê và tiến hành đánh giá chuyên gia. Chỉ báo điểm tổng khi chưa báo **số mẫu, cách lấy mẫu và phiên bản rubric** sẽ dễ gây hiểu nhầm.
+For example, a 95% pass rate across just 20 questions equals 19 passing cases. Results can swing dramatically when a few questions are added. For high-risk tasks, build a sufficiently diverse dataset, inspect segment breakdowns, account for statistical uncertainty, and conduct expert reviews. Reporting an aggregate score without **sample size, sampling method, and rubric version** easily misleads readers.
 
-Nếu chấm bằng LLM, độ ngẫu nhiên và thiên lệch của judge cũng cần được đo. Có thể giữ một bộ trường hợp đã gắn nhãn bởi chuyên gia để so sánh đánh giá tự động, xem mẫu dương tính giả/âm tính giả, hoặc chạy lặp một số trường hợp khó.
+When judging with an LLM, the judge's randomness and bias must also be measured. Maintain a subset labeled by experts to benchmark automated scoring, review false positives/false negatives, or run repeated trials on difficult cases.
 
-### 9.2. So sánh công bằng giữa các phiên bản
+### 9.2. Fair Comparisons Between Versions
 
-Khi so `prompt-v1` và `prompt-v2`:
+When comparing `prompt-v1` and `prompt-v2`:
 
-- Dùng cùng bộ câu hỏi, nhãn, nguồn chuẩn và rubric; ghi riêng corpus/index nếu phải đổi.
-- Ghi model/provider, tham số sinh, cấu hình tool, `top-k`, bộ lọc và chính sách retry.
-- Báo cáo các nhóm case tăng/giảm điểm, không chỉ điểm trung bình.
-- Đo cả latency/token/cost trong điều kiện tải tương tự.
-- Phân tách chi phí của ứng dụng khỏi chi phí chạy evaluator.
-- Giữ lại trace của case lỗi để phát hiện nguyên nhân thay vì chỉ so sánh thống kê tổng.
+- Use the same question set, labels, reference sources, and rubric; record corpus/index separately if it had to change.
+- Record model/provider, generation parameters, tool config, `top-k`, filters, and retry policy.
+- Report which case segments improved or regressed, not just overall averages.
+- Measure latency, tokens, and cost under comparable load conditions.
+- Separate application costs from evaluator execution costs.
+- Retain traces of failing cases to diagnose causes rather than comparing summary statistics alone.
 
-Vì model có tính xác suất, hai lần chạy cùng cấu hình có thể tạo khác biệt. Với phép so sánh quan trọng, nên chạy nhiều lần hoặc có thiết kế thống kê phù hợp; ghi rõ biến nào được cố định và biến nào chưa kiểm soát được.
+Because models are probabilistic, two runs with identical configuration can produce differences. For important comparisons, execute multiple runs or use an appropriate statistical design; document which variables were held constant and which were uncontrolled.
 
-## 10. Tình huống tổng hợp: một chatbot chính sách có ba vấn đề
+## 10. Integrated Scenario: A Policy Chatbot With Three Issues
 
-Xét chatbot hỗ trợ khách hàng sử dụng Spring AI, VectorStore và tool `refundOrder`. Chính sách giả định: gói Pro chỉ được hoàn phí trong 14 ngày, hành động hoàn phí cần xác thực quyền sở hữu đơn hàng.
+Consider a customer support chatbot using Spring AI, a VectorStore, and a `refundOrder` tool. Hypothetical policy: the Pro plan is eligible for refunds only within 14 days, and refund execution requires verifying order ownership.
 
-Bản triển khai mới có ba triệu chứng:
+A new deployment exhibits three symptoms:
 
-1. Khách hỏi về thời hạn nhận câu trả lời “30 ngày”.
-2. Khi nhờ hoàn tiền, một số request gọi `refundOrder` mà thiếu kiểm tra chủ sở hữu.
-3. Trong giờ cao điểm, p95 latency tăng từ 2,0 lên 5,5 giây.
+1. Customers asking about the deadline receive the answer "30 days".
+2. When asking for a refund, some requests invoke `refundOrder` without checking ownership.
+3. During peak hours, p95 latency increases from 2.0 to 5.5 seconds.
 
-**Phân loại ban đầu:**
+**Initial classification:**
 
-- **Software correctness:** lỗi kiểm tra quyền ở luồng tool, phải khắc phục bằng mã/backend policy và kiểm thử phân quyền; không thể chỉ sửa prompt để đảm bảo an toàn.
-- **Answer quality:** câu “30 ngày” sai với chính sách giả định. Kiểm tra tài liệu RAG đã truy xuất và rubric groundedness/factual correctness.
-- **System health:** p95 vượt mục tiêu giả định, xem traces để tìm span chậm và lỗi retry; không dùng điểm đúng/sai của câu trả lời để thay thế phân tích latency.
+- **Software correctness:** missing authorization check in the tool flow; must be fixed with backend code/policy and permission tests—prompt edits alone cannot guarantee security.
+- **Answer quality:** "30 days" violates the hypothetical policy. Inspect retrieved RAG documents and groundedness/factual correctness rubrics.
+- **System health:** p95 exceeds the hypothetical target; inspect traces to locate slow spans and retry errors—do not use answer accuracy scores in place of latency analysis.
 
-**Hướng xử lý:** trước tiên bảo vệ hành động có tác dụng phụ bằng kiểm tra quyền bắt buộc ở backend, sau đó đối chiếu RAG context của case trả lời sai; đồng thời dùng telemetry để xác định bước gây chậm. Mỗi bản sửa phải có bài kiểm tra hồi quy tương ứng, đo cả những tác động ngoài ý muốn lên hai lớp còn lại.
+**Action plan:** first protect side-effecting actions with mandatory backend authorization checks, then inspect the RAG context for the inaccurate answers, while using telemetry to pinpoint the slow step. Every fix must include corresponding regression tests and measure unintended side effects on the other two layers.
 
-Đây là lý do “model tốt hơn” hay “server khỏe hơn” không thể thay thế chiến lược kiểm chứng toàn diện.
+This is why "a better model" or "beefier servers" cannot replace a comprehensive verification strategy.
 
-## 11. Thực hành: thiết kế bộ đo ba lớp
+## 11. Practice: Designing a Three-Layer Measurement Suite
 
-**Bối cảnh:** Xây dựng mini chatbot Spring AI hỏi đáp chính sách dịch vụ giả định, có RAG và một tool đọc trạng thái đơn. Chọn ít nhất 12 câu hỏi gồm câu thường gặp, câu không có nguồn, câu có nhiều điều kiện và câu yêu cầu tool.
+**Context:** Build a mini Spring AI chatbot answering hypothetical service policies, equipped with RAG and an order-status read tool. Select at least 12 questions covering common queries, unanswerable queries, multi-condition questions, and tool-triggering requests.
 
-**Bước 1 — Xác định bất biến phần mềm.** Viết test kiểm tra phân quyền tài liệu, schema đầu vào, tool chỉ nhận ID đơn hợp lệ, và không làm lộ thông tin đơn của người khác.
+**Step 1 — Define software invariants.** Write tests verifying document access control, input schema validation, that the tool only accepts valid order IDs, and that it never leaks another user's order details.
 
-**Bước 2 — Xây dựng rubric chất lượng.** Với mỗi câu có nguồn, lưu nguồn chính xác và phiên bản, điều kiện đúng/sai, kỳ vọng có/không gọi tool; với câu không có nguồn, ghi rõ hành vi từ chối hoặc yêu cầu làm rõ.
+**Step 2 — Build a quality rubric.** For every sourced question, record the exact source and version, pass/fail conditions, and whether tool invocation is expected; for unanswerable questions, specify refusal or clarification behavior.
 
-**Bước 3 — Thu tín hiệu sức khỏe.** Theo dõi mã trạng thái, error rate, p50/p95, độ trễ VectorStore/ChatModel/tool, token input/output, số retry và chi phí ước tính. Dùng một trace ID để điều tra một request chậm.
+**Step 3 — Collect health signals.** Track status codes, error rate, p50/p95, VectorStore/ChatModel/tool latency, input/output tokens, retry counts, and estimated cost. Use a trace ID to investigate a slow request.
 
-**Bước 4 — Cố ý tạo ba loại lỗi trong môi trường thử nghiệm.**
+**Step 4 — Intentionally inject three failure types in a test environment.**
 
-| Thay đổi thử nghiệm | Kỳ vọng quan sát |
+| Test Change | Expected Observation |
 | --- | --- |
-| Làm sai tham số tool | Functional/contract test phát hiện lỗi |
-| Đưa tài liệu cũ vào bộ truy xuất | Factual correctness hoặc nhãn freshness phát hiện; groundedness *có thể* vẫn đạt |
-| Thêm độ trễ giả lập vào VectorStore | p95/traces phát hiện; câu trả lời có thể vẫn đúng |
+| Break tool parameter contract | Functional/contract tests catch the error |
+| Inject an outdated document into retrieval | Factual correctness or freshness labels catch it; groundedness *may* still pass |
+| Add simulated delay to VectorStore | p95/traces detect it; the answer itself may remain correct |
 
-**Bước 5 — Viết báo cáo từng lớp.** Với mỗi lỗi, ghi bằng chứng nào xác nhận, giả thuyết nguyên nhân và điều kiện để kết luận đã sửa xong. Sau đó khôi phục thử nghiệm, chạy lại cùng dataset và so sánh.
+**Step 5 — Write a per-layer report.** For each failure, document what evidence confirmed it, your root-cause hypothesis, and the criteria proving the fix is complete. Then revert the test fault, re-run the same dataset, and compare.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. API HTTP 200 trong 0,5 giây nhưng trả lời sai chính sách. Những lớp nào đã có bằng chứng, và lớp nào chưa?
-2. Retriever tìm được tài liệu đúng, model vẫn thêm thông tin không được hỗ trợ. Cần xem phép đánh giá nào?
-3. Khi một tool hoàn tiền được gọi mà chưa xác thực quyền, có thể dùng `FactCheckingEvaluator` để chứng minh hệ thống an toàn không? Vì sao?
-4. Vì sao phải báo p95 và số mẫu cùng với average latency?
-5. Khi groundedness giảm và input token tăng, dữ liệu nào sẽ giúp phân biệt lỗi retrieval, prompt và chậm do model?
-6. Tại sao không nên gộp “qua hết test”, “quality pass rate 98%” và “p95 dưới 3 giây” thành một điểm duy nhất?
+1. The API returns HTTP 200 in 0.5 seconds with the wrong policy answer. Which layers have evidence, and which do not?
+2. The retriever found the right document, yet the model added unsupported claims. Which evaluation metric should you inspect?
+3. When a refund tool is called without checking authorization, can `FactCheckingEvaluator` prove the system is safe? Why or why not?
+4. Why should p95 and sample size be reported alongside average latency?
+5. When groundedness drops and input tokens rise, what data helps distinguish retrieval bugs, prompt issues, and model slowdowns?
+6. Why should you not combine "all tests pass", "98% quality pass rate", and "p95 under 3 seconds" into a single composite score?
 
-## 12. Tổng kết
+## 12. Summary
 
-**Tính đúng của phần mềm** bảo đảm ứng dụng thực hiện đúng quy tắc và hợp đồng. **Chất lượng câu trả lời** đánh giá thông tin AI cung cấp có liên quan, chính xác, có căn cứ và đủ đáp ứng yêu cầu. **Sức khỏe hệ thống** mô tả độ ổn định, độ trễ, lỗi, mức tiêu thụ token và chi phí trong vận hành.
+**Software correctness** ensures the application follows rules and contracts. **Answer quality** evaluates whether AI-provided information is relevant, accurate, grounded, and sufficient for the user's request. **System health** describes reliability, latency, errors, token consumption, and operational cost.
 
-Trong ứng dụng Spring AI, unit/integration/contract tests, evaluation dataset/rubric và metrics/traces tạo thành **ba góc nhìn bổ trợ**. Một thay đổi prompt, model hoặc pipeline chỉ có thể coi là cải tiến khi nó đáp ứng các yêu cầu bắt buộc ở cả ba lớp, với minh chứng và phạm vi đo được mô tả rõ ràng.
+In a Spring AI application, unit/integration/contract tests, evaluation datasets/rubrics, and metrics/traces form **three complementary perspectives**. A change to a prompt, model, or pipeline can only be considered an improvement when it satisfies mandatory criteria across all three layers, backed by clearly scoped evidence.
 
-### Tài liệu đọc thêm
+### Further Reading
 
 - [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html)
 - [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/)

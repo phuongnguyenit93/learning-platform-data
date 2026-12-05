@@ -1,227 +1,227 @@
-# DataSource pool theo số worker
+# DataSource Pool Sizing by Worker Count
 
-**Chương:** Resource pool  
-**Module học:** SPRING_BATCH_SCALING_OPERATIONS
+**Chapter:** Resource pool  
+**Learning Module:** SPRING_BATCH_SCALING_OPERATIONS
 
-Khi mở rộng Spring Batch bằng **multi-threaded step**, **parallel steps**, **partitioning** hoặc các worker phân tán, số tác vụ có thể cùng truy cập cơ sở dữ liệu thường tăng. Tuy nhiên, tăng số worker không đồng nghĩa cơ sở dữ liệu có thể phục vụ số truy vấn đồng thời không giới hạn. Trong một hệ thống có **DataSource connection pool**, mỗi tác vụ cần lấy kết nối từ pool trước khi thực hiện thao tác JDBC; nếu thiếu kết nối, tác vụ có thể phải đợi, timeout hoặc kích hoạt retry không cần thiết.
+When scaling Spring Batch with **multi-threaded steps**, **parallel steps**, **partitioning**, or distributed workers, the number of tasks that can access the database concurrently typically increases. However, increasing the number of workers does not mean the database can serve an unlimited number of concurrent queries. In a system with a **DataSource connection pool**, each task must borrow a connection from the pool before executing a JDBC operation; if connections are scarce, tasks may have to wait, time out, or trigger unnecessary retries.
 
-Bài này giải thích cách **tính và kiểm chứng kích thước DataSource pool theo số worker**, nhận diện nút thắt giữa thread pool, connection pool và database, cũng như cấu hình và vận hành an toàn trong Spring Batch. Mục tiêu là đạt thông lượng phù hợp batch window mà vẫn giữ được **thread safety, retry/restart và tính đúng đắn của dữ liệu** trong giới hạn CPU, RAM, I/O và số kết nối thực tế.
+This lesson explains how to **calculate and verify DataSource pool size based on worker count**, identify bottlenecks between the thread pool, connection pool, and database, and configure and operate safely in Spring Batch. The goal is to achieve throughput that fits the batch window while preserving **thread safety, retry/restart capability, and data correctness** within actual CPU, RAM, I/O, and connection limits.
 
-## 1. Ba loại tài nguyên cần phân biệt
+## 1. Three Resource Tiers to Distinguish
 
-Trong một job xử lý dữ liệu lớn, cần phân biệt các tầng concurrency:
+In a large-scale data processing job, it is necessary to distinguish the concurrency tiers:
 
-| Tầng tài nguyên | Chức năng | Giới hạn điển hình |
+| Resource Tier | Function | Typical Limits |
 | --- | --- | --- |
-| **Worker / thread pool** | Quy định bao nhiêu tác vụ Batch có thể thực thi đồng thời | Số thread trong JVM, số worker/replica trong cụm |
-| **DataSource connection pool** | Cấp phát và tái sử dụng kết nối JDBC cho các tác vụ | Kích thước pool, số kết nối đang mượn, thời gian chờ |
-| **Database server** | Thực thi SQL, commit transaction và duy trì connection/session | Cấu hình max connections, CPU, RAM, IOPS, lock, transaction log |
+| **Worker / thread pool** | Controls how many Batch tasks can execute concurrently | Number of threads in the JVM, number of workers/replicas in the cluster |
+| **DataSource connection pool** | Allocates and reuses JDBC connections for tasks | Pool size, active borrowed connections, wait time |
+| **Database server** | Executes SQL, commits transactions, and maintains connections/sessions | Max connections configuration, CPU, RAM, IOPS, locks, transaction log |
 
-Một thread đang chạy **không nhất thiết** sử dụng kết nối JDBC trong toàn bộ vòng đời; nó có thể đang tính toán trên CPU, chờ API hoặc đang xử lý dữ liệu trong bộ nhớ. Ngược lại, một thread **có thể cần nhiều hơn một kết nối** trong một số thiết kế, ví dụ đọc và ghi qua hai DataSource, mở transaction độc lập bằng REQUIRES_NEW hoặc giữ cursor trong khi thao tác trên connection khác.
+A running thread **does not necessarily** use a JDBC connection for its entire lifecycle; it may be computing on the CPU, waiting on an API, or processing data in memory. Conversely, a single thread **may require more than one connection** in certain designs—for example, reading and writing through two DataSources, opening an independent transaction with `REQUIRES_NEW`, or holding a cursor while operating on another connection.
 
-Vì vậy, hai kết luận đều sai nếu áp dụng máy móc:
+Therefore, both conclusions are wrong if applied mechanically:
 
-- “Sáu worker thì pool luôn phải là sáu.”
-- “Pool càng lớn thì job càng nhanh.”
+- "Six workers means the pool must always be six."
+- "The larger the pool, the faster the job."
 
-Cấu hình đúng phụ thuộc vào **bao nhiêu connection được giữ cùng lúc**, thời gian giữ connection, số lần chạy song song và ngân sách kết nối của DB.
+Proper configuration depends on **how many connections are held simultaneously**, connection hold duration, concurrent executions, and the DB's connection budget.
 
-### Luồng cấp phát kết nối
+### Connection Allocation Flow
 
 ~~~mermaid
 flowchart LR
-    A["Spring Batch: các chunk / partition / step"] --> B["Worker thread(s)"]
-    B --> C["DataSource pool (ví dụ HikariCP)"]
+    A["Spring Batch: chunks / partitions / steps"] --> B["Worker thread(s)"]
+    B --> C["DataSource pool (e.g., HikariCP)"]
     C --> D[("Database")]
     D --> C
     C --> B
 ~~~
 
-Khi worker gọi một thao tác cần JDBC, nó yêu cầu kết nối từ pool. Nếu có connection sẵn, worker dùng connection đó theo vòng đời transaction và trả lại pool sau khi hoàn tất công việc tương ứng. Nếu toàn bộ connection trong pool đang được sử dụng, yêu cầu mới phải chờ tối đa đến ngưỡng được cấu hình, hoặc nhận lỗi timeout.
+When a worker invokes an operation requiring JDBC, it requests a connection from the pool. If a connection is available, the worker uses it according to the transaction lifecycle and returns it to the pool after completing the corresponding work. If all connections in the pool are in use, the new request must wait up to the configured threshold, or receive a timeout error.
 
-Cần nhớ **trả connection về pool không phải là đóng kết nối vật lý tới DB**. Pool giữ lại các connection còn hợp lệ để tái sử dụng cho những tác vụ tiếp theo.
+Remember that **returning a connection to the pool does not close the physical connection to the DB**. The pool retains valid connections for reuse by subsequent tasks.
 
-## 2. Các cách Spring Batch làm tăng nhu cầu kết nối
+## 2. Ways Spring Batch Increases Connection Demand
 
 ### 2.1. Multi-threaded step
 
-Khi một step cho phép nhiều thread xử lý chunk, nhiều transaction có thể cùng đọc/ghi DB. Ví dụ pool có tối đa 8 connection, nhưng executor cho phép 24 task hoạt động đồng thời và mỗi task đều cần một connection trong cùng khoảng thời gian; 16 task có thể phải chờ.
+When a step allows multiple threads to process chunks, multiple transactions can read/write to the DB concurrently. For example, if the pool has a maximum of 8 connections, but the executor allows 24 tasks to run concurrently and each task needs a connection during the same interval, 16 tasks may have to wait.
 
-**Lưu ý về thread safety:** mở rộng step bằng nhiều thread không tự làm cho ItemReader/ItemWriter có trạng thái trở nên an toàn. Reader dựa trên cursor hoặc vị trí file có thể đòi hỏi đồng bộ hoặc thiết kế khác. Việc tăng pool chỉ giải quyết một phần nhu cầu JDBC, không giải quyết race condition của state.
+**Note on thread safety:** scaling a step with multiple threads does not automatically make stateful ItemReaders/ItemWriters safe. Readers based on cursors or file positions may require synchronization or a different design. Increasing the pool only addresses part of the JDBC demand, not state race conditions.
 
 ### 2.2. Parallel steps
 
-Hai step chạy song song có thể dùng chung một DataSource trong một JVM. Nếu step A có 5 tác vụ truy cập DB và step B có 4 tác vụ, áp lực kết nối cực đại có thể gần **9**, chưa kể job metadata hay các hoạt động khác. Không nên tính pool chỉ theo số worker của step lớn nhất khi các step có thể cùng chạy.
+Two steps running in parallel may share the same DataSource within a single JVM. If step A has 5 tasks accessing the DB and step B has 4 tasks, peak connection pressure can be near **9**, not counting job metadata or other operations. You should not size the pool based solely on the largest step's worker count when steps can run simultaneously.
 
 ### 2.3. Local partitioning
 
-Mỗi partition có một StepExecution với vùng dữ liệu riêng. Nếu cấu hình executor cho phép 6 partition chạy đồng thời, tối đa 6 partition có thể đang giữ connection, hoặc nhiều hơn tùy reader/transaction. Grid size 100 có thể tạo 100 partition nhưng **không có nghĩa 100 partition đang chạy cùng lúc**: nhu cầu pool phải dựa vào concurrency thực tế của executor và các job khác.
+Each partition has a `StepExecution` with its own data range. If the executor configuration allows 6 partitions to run concurrently, up to 6 partitions may hold connections, or more depending on the reader/transaction. A grid size of 100 may create 100 partitions, but **does not mean 100 partitions run at the same time**: pool demand must be based on the actual concurrency of the executor and other jobs.
 
 ### 2.4. Remote partitioning
 
-Mỗi worker JVM hoặc container thường có DataSource pool **riêng**. Nếu có 4 replica, mỗi replica cấu hình maximumPoolSize = 12, toàn bộ nhóm worker có khả năng mở tối đa **48 connection**, chưa kể manager và các dịch vụ khác.
+Each worker JVM or container typically has its **own** DataSource pool. If there are 4 replicas, each configured with `maximumPoolSize = 12`, the entire worker group can open up to **48 connections**, not counting the manager and other services.
 
-Vì thế cần tính tổng ở cấp **cụm**, không chỉ nhìn file cấu hình của một pod. Ngoài ra, remote partitioning thường cần truy cập JobRepository được chia sẻ để quản lý StepExecution; nếu metadata và dữ liệu nghiệp vụ dùng chung một database, cả hai đều tiêu thụ ngân sách kết nối của database ấy.
+Therefore, you must calculate totals at the **cluster** level, not just inspect a single pod's configuration file. Additionally, remote partitioning typically requires access to a shared `JobRepository` to manage `StepExecution`; if metadata and business data share the same database, both consume that database's connection budget.
 
 ### 2.5. Remote chunking
 
-Trong remote chunking, manager thường đọc dữ liệu và gửi chunk, còn worker xử lý/ghi. Nhu cầu kết nối được phân bố theo vai trò:
+In remote chunking, the manager typically reads data and sends chunks, while workers process/write them. Connection demand is distributed by role:
 
-- Manager có thể giữ connection để đọc nguồn, cập nhật metadata và quản lý trạng thái.
-- Worker có thể cần connection để ghi đích và thực hiện những truy vấn nghiệp vụ bổ sung.
-- Nếu manager và worker dùng **các database khác nhau**, phải tính ngân sách riêng cho từng database.
+- The manager may hold connections to read the source, update metadata, and manage state.
+- Workers may need connections to write to the destination and perform additional business queries.
+- If the manager and workers use **different databases**, separate budgets must be calculated for each database.
 
-Tăng số worker xử lý chunk không nâng throughput nếu **manager đọc quá chậm**, database ghi đã bão hòa hoặc broker đang nghẽn.
+Increasing the number of chunk-processing workers does not improve throughput if **the manager reads too slowly**, the target database is saturated, or the broker is bottlenecked.
 
-## 3. Định nghĩa các biến trước khi tính pool
+## 3. Defining Variables Before Sizing the Pool
 
-Hãy bắt đầu với một DataSource cụ thể trên **một instance ứng dụng**:
+Let us start with a specific DataSource on **one application instance**:
 
-| Biến | Ý nghĩa |
+| Variable | Meaning |
 | --- | --- |
-| \(T\) | Số tác vụ có thể đồng thời cần truy cập DataSource này; xét tất cả job/step đang cùng chạy |
-| \(c\) | Số connection lớn nhất mà một tác vụ có thể giữ đồng thời từ **chính DataSource này** |
-| \(H\) | Khoảng dự phòng cho JobRepository, tác vụ quản trị, health check hoặc hoạt động JDBC ngoài những task đã tính |
-| \(M\) | Giới hạn connection tối đa dự định cấu hình cho pool của instance |
-| \(R\) | Số instance/replica có pool tương tự |
-| \(B_{\mathrm{db}}\) | Ngân sách connection mà database dành được cho toàn bộ nhóm ứng dụng Batch |
+| \(T\) | Number of tasks that can concurrently need access to this DataSource; consider all concurrently running jobs/steps |
+| \(c\) | Maximum number of connections a single task can hold simultaneously from **this exact DataSource** |
+| \(H\) | Headroom for `JobRepository`, administrative tasks, health checks, or JDBC activity outside the counted tasks |
+| \(M\) | Maximum connection limit planned for the instance's pool configuration |
+| \(R\) | Number of instances/replicas with a similar pool |
+| \(B_{\mathrm{db}}\) | Connection budget the database can allocate to the entire Batch application group |
 
-Một **ước lượng cận trên theo concurrency** cho một pool là:
+A **concurrency upper-bound estimate** for a pool is:
 
 \[
-M_{\text{ước lượng}} \approx T \times c + H
+M_{\text{estimate}} \approx T \times c + H
 \]
 
-Đây là **điểm bắt đầu để lập kế hoạch**, không phải công thức tối ưu tuyệt đối. Tài nguyên có thể được tái sử dụng theo thời gian, nên connection hoạt động thực tế có thể thấp hơn. Nhưng nếu đặt pool quá nhỏ so với lúc các transaction chồng lấn, các worker sẽ chờ lấy connection và thông lượng có thể giảm.
+This is a **starting point for planning**, not an absolute optimal formula. Resources can be reused over time, so actual active connections may be lower. However, if the pool is set too small for overlapping transactions, workers will wait for connections and throughput may drop.
 
-Một nguyên tắc bổ sung cho nhiều instance cùng dùng một DB:
+An additional rule for multiple instances sharing one DB:
 
 \[
 \sum_{i=1}^{N} M_i \le B_{\mathrm{db}}
 \]
 
-Trong đó \(M_i\) là giới hạn connection của **từng pool** kết nối đến database này, gồm manager, worker và các dịch vụ batch khác. Nếu các instance cùng dùng cấu hình \(M\), tổng giới hạn của chúng là \(R \times M\). Cần cộng **mọi pool đi tới cùng DB**, kể cả khi chúng nằm trong nhiều ứng dụng hoặc nhiều DataSource bean.
+Where \(M_i\) is the connection limit of **each pool** connecting to this database, including the manager, workers, and other batch services. If instances share the same configuration \(M\), their combined limit is \(R \times M\). You must sum **every pool pointing to the same DB**, even across multiple applications or multiple DataSource beans.
 
-Ngân sách kết nối khả dụng cho Batch có thể ước lượng như sau:
+The available connection budget for Batch can be estimated as follows:
 
 \[
 B_{\mathrm{db}} =
-C_{\text{giới hạn DB}}
-- C_{\text{dịch vụ khác}}
-- C_{\text{dự phòng vận hành}}
+C_{\text{DB limit}}
+- C_{\text{other services}}
+- C_{\text{operational reserve}}
 \]
 
-Không phải cứ database cho phép 100 connection là Batch được sử dụng cả 100. Những kết nối phục vụ giao dịch trực tuyến, quản trị, migration, tác vụ bảo trì hoặc dịch vụ dùng chung cần được dành chỗ.
+Just because a database allows 100 connections does not mean Batch can use all 100. Connections serving online transactions, administration, migrations, maintenance tasks, or shared services must be reserved.
 
-> **Phân biệt giới hạn cấu hình và số đang dùng:** \(M\) là mức pool *có thể* mở tối đa; connection thực tế có thể thấp hơn. Tuy nhiên, khi thiết kế worst case và triển khai tăng replica, phải tính theo giới hạn để tránh trường hợp mọi pool cùng mở đến mức tối đa.
+> **Distinguishing configured limits from active usage:** \(M\) is the maximum level a pool *can* open; actual connections may be lower. However, when designing for the worst case and scaling out replicas, you must calculate using the limit to avoid the scenario where all pools open up to their maximum simultaneously.
 
-## 4. Ví dụ tính pool theo số worker
+## 4. Examples of Pool Sizing by Worker Count
 
-### 4.1. Một JVM chạy sáu worker
+### 4.1. One JVM Running Six Workers
 
-Giả sử một job xử lý độc lập từng nhóm giao dịch:
+Suppose a job processes groups of transactions independently:
 
-- Executor cho phép **6** tác vụ xử lý đồng thời.
-- Mỗi tác vụ ở thời điểm đỉnh giữ **1 connection** đến database nghiệp vụ.
-- Dự phòng **2 connection** cho thao tác Batch metadata và hoạt động DB khác trên cùng pool.
+- The executor allows **6** concurrent processing tasks.
+- Each task at peak holds **1 connection** to the business database.
+- Reserve **2 connections** for Batch metadata operations and other DB activity on the same pool.
 
-Ước lượng ban đầu:
+Initial estimate:
 
 \[
 M \approx 6 \times 1 + 2 = 8
 \]
 
-Vậy **maximumPoolSize = 8** là một cấu hình thí nghiệm hợp lý, **nếu** quan sát và kiểm thử cho thấy giả định \(c=1\) thực sự đúng. Nếu reader giữ connection dài hạn và writer phải mở connection thứ hai từ cùng pool, hoặc một nhánh nghiệp vụ sử dụng REQUIRES_NEW, \(c\) có thể lớn hơn 1 và cần tính lại.
+Thus **maximumPoolSize = 8** is a reasonable experimental configuration, **provided** observation and testing confirm that the assumption \(c=1\) actually holds. If the reader holds a long-lived connection and the writer must open a second connection from the same pool, or a business branch uses `REQUIRES_NEW`, \(c\) may be greater than 1 and must be recalculated.
 
-### 4.2. Bốn replica worker cùng một database
+### 4.2. Four Worker Replicas Sharing One Database
 
-Tiếp tục ví dụ trên, triển khai **4 worker instance**, mỗi instance có pool tối đa **8** connection. Manager có một pool riêng tối đa **4** connection, tất cả cùng kết nối tới một database:
+Continuing the example above, deploy **4 worker instances**, each with a maximum pool of **8** connections. The manager has a separate pool with a maximum of **4** connections, all connecting to the same database:
 
-| Thành phần | Số instance | Pool tối đa/instance | Connection tối đa tổng |
+| Component | Instance Count | Max Pool/Instance | Total Max Connections |
 | --- | ---: | ---: | ---: |
 | Worker | 4 | 8 | 32 |
 | Manager | 1 | 4 | 4 |
-| **Tổng Batch** | | | **36** |
+| **Total Batch** | | | **36** |
 
-Giả sử DB có ngưỡng tối đa 80 connection, hệ thống online có thể cần 22 connection và muốn giữ 14 connection làm dự phòng:
+Suppose the DB has a max threshold of 80 connections, the online system may need 22 connections, and we want to keep 14 connections as reserve:
 
 \[
 B_{\mathrm{db}} = 80 - 22 - 14 = 44
 \]
 
-Tổng giới hạn Batch là **36**, còn dư 8 connection so với ngân sách 44. Đây mới là **đánh giá khả thi sơ bộ**. Để chốt, phải chạy workload đại diện và theo dõi connection đang sử dụng, thời gian đợi pool, độ trễ SQL và lock contention.
+The Batch total limit is **36**, leaving 8 connections of headroom under the budget of 44. This is only a **preliminary feasibility check**. To finalize, you must run a representative workload and monitor active connections, pool wait times, SQL latency, and lock contention.
 
-Nếu mở rộng từ 4 lên 8 worker instance mà vẫn giữ pool size 8, giới hạn kết nối sẽ thành:
+If scaling from 4 to 8 worker instances while keeping pool size at 8, the connection limit becomes:
 
 \[
 8 \times 8 + 4 = 68
 \]
 
-Mức 68 vượt quá ngân sách 44 dù chưa tính các pool khác, nên không thể tự động scale replica mà không kiểm tra lại DB. Có thể giảm worker, giảm concurrency/pool mỗi replica, chia thời gian chạy hoặc nâng năng lực database khi có bằng chứng.
+The level of 68 exceeds the budget of 44 even without counting other pools, so you cannot automatically scale replicas without rechecking the DB. You can reduce workers, lower concurrency/pool per replica, stagger execution schedules, or upgrade database capacity when backed by evidence.
 
-### 4.3. Nếu một worker cần hai connection đồng thời
+### 4.3. If One Worker Needs Two Simultaneous Connections
 
-Giả sử mỗi worker có thể giữ hai connection từ cùng DataSource, ví dụ một transaction ngoài đã giữ connection, trong khi một thao tác **REQUIRES_NEW** cần connection độc lập. Với 6 worker hoạt động đồng thời:
+Suppose each worker can hold two connections from the same DataSource—for example, an outer transaction already holds a connection while a **REQUIRES_NEW** operation needs an independent connection. With 6 concurrently active workers:
 
 \[
-M_{\text{ước lượng}} \approx 6 \times 2 + 2 = 14
+M_{\text{estimate}} \approx 6 \times 2 + 2 = 14
 \]
 
-Nếu giữ bốn replica và manager như trước, tổng mức tối đa thành \(4 \times 14 + 4 = 60\), vượt ngân sách 44. Lúc này phải thay đổi concurrency, cách mở transaction hoặc số replica; chỉ tăng pool mỗi worker sẽ chuyển nút thắt xuống DB.
+If keeping four replicas and the manager as before, the total maximum becomes \(4 \times 14 + 4 = 60\), exceeding the budget of 44. At this point, you must change concurrency, transaction opening patterns, or replica count; merely increasing the pool per worker will push the bottleneck down to the DB.
 
-**Đặc biệt với REQUIRES_NEW:** một transaction ngoài có thể giữ connection trong khi transaction trong xin connection khác. Nếu mọi thread cùng giữ connection ngoài và chờ connection trong, pool có nguy cơ bế tắc chờ tài nguyên. Cần thiết kế đủ dư địa hoặc xem xét lại ranh giới transaction; đừng khắc phục bằng retry vô hạn.
+**Especially with REQUIRES_NEW:** an outer transaction can hold a connection while the inner transaction requests another connection. If all threads hold outer connections and wait for inner connections simultaneously, the pool risks resource-wait deadlock. You must design sufficient headroom or reconsider transaction boundaries; do not work around it with infinite retries.
 
-## 5. Số worker không phải lúc nào cũng bằng số connection đang bận
+## 5. Worker Count Does Not Always Equal Busy Connections
 
-Hai workload có cùng sáu worker nhưng nhu cầu kết nối rất khác nhau:
+Two workloads with the same six workers can have vastly different connection demands:
 
-- **Workload A:** mỗi item tốn 90 ms xử lý CPU, chỉ cần 10 ms để ghi DB. Connection được mượn gần thời điểm ghi; sáu worker có thể hiếm khi cùng giữ connection.
-- **Workload B:** mỗi item cần 10 ms tính toán, nhưng transaction giữ kết nối 300 ms vì truy vấn/giao tiếp chậm. Sáu worker thường xuyên chồng lấn thời gian giữ connection.
+- **Workload A:** each item spends 90 ms on CPU processing and only 10 ms writing to the DB. Connections are borrowed near write time; six workers may rarely hold connections simultaneously.
+- **Workload B:** each item takes 10 ms to compute, but the transaction holds the connection for 300 ms due to slow queries/communication. Six workers frequently overlap in connection hold times.
 
-Khả năng sử dụng pool phụ thuộc vào **thời gian connection bị giữ**. Một ước lượng hữu ích dựa trên định luật Little, khi workload ổn định, là:
+Pool utilization depends on **how long a connection is held**. A useful estimate based on Little's Law, under steady workload, is:
 
 \[
 L \approx \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- \(L\): số connection đang được mượn **trung bình**.
-- \(\lambda\): số hoạt động DB/transaction hoàn thành mỗi giây, tính theo cùng đơn vị với \(W\).
-- \(W\): thời gian trung bình một hoạt động giữ connection, tính bằng giây.
+- \(L\): **average** number of connections currently borrowed.
+- \(\lambda\): number of DB operations/transactions completed per second, in the same time unit as \(W\).
+- \(W\): average duration an operation holds a connection, in seconds.
 
-Ví dụ một job đạt 2.400 item/giây, chunk size 100, và giả định mỗi chunk có một khoảng giữ connection trung bình 0,20 giây:
+For example, a job achieves 2,400 items/second with a chunk size of 100, and assuming each chunk holds a connection for an average of 0.20 seconds:
 
 \[
-\lambda = 2400 / 100 = 24\ \text{chunk/giây}
+\lambda = 2400 / 100 = 24\ \text{chunks/sec}
 \]
 
 \[
-L \approx 24 \times 0{,}20 = 4{,}8\ \text{connection}
+L \approx 24 \times 0.20 = 4.8\ \text{connections}
 \]
 
-Con số 4,8 là **mức bận trung bình**, không phải kích thước pool tối đa cần cấu hình. Đỉnh tải, variance của độ trễ, các truy vấn metadata, partition khác và connection giữ kéo dài đều có thể khiến nhu cầu tức thời cao hơn. Công thức cũng không đúng nếu quy đổi nhầm item/giây thành transaction/giây khi một item phát sinh nhiều transaction.
+The figure 4.8 is the **average busy level**, not the maximum pool size to configure. Load spikes, latency variance, metadata queries, other partitions, and long-held connections can all push instantaneous demand higher. The formula is also invalid if items/second is mistakenly converted to transactions/second when a single item triggers multiple transactions.
 
-### Hiểu đúng về chunk size
+### Understanding Chunk Size Properly
 
-Chunk size ảnh hưởng đến số lần commit, dữ liệu cần giữ trong bộ nhớ và có thể ảnh hưởng đến thời gian giữ connection. Nó **không** trực tiếp quy định số kết nối tối đa.
+Chunk size affects commit frequency, data retained in memory, and potentially connection hold time. It does **not** directly determine the maximum number of connections.
 
-- Chunk quá nhỏ có thể làm tăng overhead commit và cập nhật metadata.
-- Chunk quá lớn có thể làm transaction kéo dài, tăng áp lực lock, log, heap hoặc chi phí rollback.
-- Cùng chunk size nhưng SQL nhanh/chậm khác nhau dẫn đến nhu cầu pool khác nhau.
+- Too small a chunk can increase commit and metadata update overhead.
+- Too large a chunk can prolong transactions and increase lock, log, heap, or rollback pressure.
+- The same chunk size with fast vs. slow SQL leads to different pool demands.
 
-Thay đổi chunk size cần được đo cùng throughput, thời gian transaction, memory và lock; không chỉ đo số chunk đã hoàn thành.
+Changing chunk size should be measured alongside throughput, transaction duration, memory, and locks—not just the count of completed chunks.
 
-## 6. Cấu hình HikariCP trong ứng dụng Spring Batch
+## 6. Configuring HikariCP in a Spring Batch Application
 
-HikariCP là connection pool phổ biến trong ứng dụng Spring Boot. Với một ứng dụng worker dùng **một DataSource** được Spring Boot tự cấu hình, ví dụ:
+HikariCP is the common connection pool in Spring Boot applications. For a worker application using **one DataSource** auto-configured by Spring Boot, for example:
 
 ~~~yaml
 spring:
   datasource:
     url: jdbc:postgresql://db.example.internal:5432/batchdb
     username: batch_worker
-    # Lấy mật khẩu từ hệ thống secret phù hợp, không ghi trực tiếp vào tài liệu.
+    # Retrieve the password from an appropriate secrets system; do not hardcode it in documentation.
     hikari:
       pool-name: batch-worker-pool
       maximum-pool-size: 8
@@ -229,22 +229,22 @@ spring:
       connection-timeout: 30000
 ~~~
 
-Ở đây:
+Here:
 
-| Thuộc tính | Ý nghĩa | Ghi chú |
+| Property | Meaning | Notes |
 | --- | --- | --- |
-| \`maximum-pool-size: 8\` | Số connection vật lý tối đa pool có thể duy trì, gồm đang bận và đang rảnh | Không phải giới hạn số worker hay toàn bộ DB |
-| \`minimum-idle: 2\` | Mục tiêu giữ một số connection nhàn rỗi để sẵn phục vụ yêu cầu | Các instance nhiều replica vẫn có thể chiếm kết nối nhàn rỗi |
-| \`connection-timeout: 30000\` | Thời gian tối đa chờ mượn connection trước khi báo lỗi, đơn vị ms với cấu hình Hikari này | Timeout không giải quyết nguyên nhân nghẽn pool |
-| \`pool-name\` | Tên pool hỗ trợ đọc metrics/log | Nên đặt tên phân biệt vai trò hoặc DataSource |
+| \`maximum-pool-size: 8\` | Maximum physical connections the pool can maintain, including busy and idle | Not the limit on worker count or the entire DB |
+| \`minimum-idle: 2\` | Target number of idle connections kept ready to serve requests | Multiple replica instances can still occupy idle connections |
+| \`connection-timeout: 30000\` | Maximum wait time to borrow a connection before failing, in ms for this Hikari config | Timeout does not fix the cause of pool contention |
+| \`pool-name\` | Pool name to aid reading metrics/logs | Should be named to distinguish roles or DataSources |
 
-Địa chỉ DB và tên đăng nhập trong ví dụ là giá trị minh họa. Trong triển khai thực tế, dùng cấu hình môi trường và secret manager tương ứng.
+The DB address and username in the example are illustrative values. In real deployments, use environment-specific configurations and the corresponding secret manager.
 
-**Chú ý:** nếu tự cấu hình nhiều DataSource bean, các thuộc tính dưới \`spring.datasource.hikari\` không tự nhiên áp dụng cho mọi pool. Mỗi DataSource phải có cấu hình riêng theo cách binding của ứng dụng.
+**Note:** if you manually configure multiple DataSource beans, properties under \`spring.datasource.hikari\` do not automatically apply to every pool. Each DataSource must have its own configuration according to the application's binding setup.
 
-### Giới hạn executor và pool phải được cân nhắc cùng nhau
+### Executor and Pool Limits Must Be Considered Together
 
-Ví dụ khai báo executor với tối đa sáu thread trong Spring:
+Example declaring an executor with up to six threads in Spring:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -267,175 +267,175 @@ public class BatchWorkerExecutorConfig {
 }
 ~~~
 
-Đây là cấu hình **executor độc lập**, chưa tự gắn nó vào Step. Ứng dụng còn phải cấu hình mô hình Spring Batch cụ thể (multi-threaded step, local partitioning hoặc flow) để sử dụng executor. Khi pool có 8 connection và executor có 6 thread, chỉ nên kết luận là **có dư địa 2 connection theo giả định mỗi task cần một connection**; không có bảo đảm mọi Reader/Writer hoặc các JobExecution khác đều dùng đúng một connection.
+This is a **standalone executor** configuration and does not automatically attach it to a Step. The application must also configure a specific Spring Batch model (multi-threaded step, local partitioning, or flow) to use the executor. When the pool has 8 connections and the executor has 6 threads, you should only conclude there is **a 2-connection headroom assuming each task needs one connection**; there is no guarantee every Reader/Writer or other `JobExecution` uses exactly one connection.
 
-**Tránh nhầm lẫn:** việc khai báo một bean TaskExecutor không tự tăng thông lượng job. Nên kiểm tra nơi executor thực sự được nối vào step, số task đang hoạt động và trạng thái chờ kết nối.
+**Avoid confusion:** declaring a `TaskExecutor` bean does not automatically increase job throughput. You should verify where the executor is actually wired into the step, the number of active tasks, and connection wait states.
 
-## 7. Dữ liệu nghiệp vụ và JobRepository có thể dùng các pool khác nhau
+## 7. Business Data and JobRepository Can Use Different Pools
 
-Một ứng dụng Spring Batch có thể dùng:
+A Spring Batch application can use:
 
-1. **DataSource nghiệp vụ:** reader/writer truy cập nguồn và đích.
-2. **DataSource metadata:** JobRepository ghi JobExecution, StepExecution và ExecutionContext.
-3. **DataSource khác:** tra cứu tham chiếu, audit hoặc báo cáo.
+1. **Business DataSource:** readers/writers accessing sources and targets.
+2. **Metadata DataSource:** `JobRepository` recording `JobExecution`, `StepExecution`, and `ExecutionContext`.
+3. **Other DataSources:** reference lookups, auditing, or reporting.
 
-Việc có **bao nhiêu pool** phụ thuộc cấu hình. Nếu tất cả cùng trỏ về một database vật lý, giới hạn kết nối của các pool vẫn cộng dồn tại DB đó. Nếu kết nối đến các database khác nhau, phải tính ngân sách cho từng server/cluster độc lập.
+How **many pools** exist depends on configuration. If all point to one physical database, the connection limits of those pools still accumulate on that DB. If connecting to different databases, budgets must be calculated independently for each server/cluster.
 
 ~~~mermaid
 flowchart TB
-    W["Worker JVM: 6 tác vụ chạy đồng thời"]
-    W --> DP["Pool nghiệp vụ: max 8"]
-    W --> JP["Pool JobRepository: max 3"]
-    DP --> DB1[("DB nghiệp vụ")]
-    JP --> DB2[("DB metadata")]
+    W["Worker JVM: 6 concurrent tasks"]
+    W --> DP["Business pool: max 8"]
+    W --> JP["JobRepository pool: max 3"]
+    DP --> DB1[("Business DB")]
+    JP --> DB2[("Metadata DB")]
 ~~~
 
-Sơ đồ minh họa hai database khác nhau. Nếu cả hai pool trỏ vào cùng một DB server, tổng giới hạn từ JVM này là 11 connection đến server đó. Khi nhân số replica, tổng giới hạn tương ứng cũng nhân theo.
+The diagram illustrates two different databases. If both pools point to the same DB server, the combined limit from this JVM to that server is 11 connections. When multiplying replicas, the corresponding total limit scales accordingly.
 
-### Hai điểm đặc biệt của JobRepository
+### Two Special Considerations for JobRepository
 
-- Khi số partition hoặc chunk và tần suất commit tăng, số thao tác metadata cũng tăng. Một pool dành cho metadata quá nhỏ có thể làm job chờ checkpoint/commit dù database nghiệp vụ vẫn còn dư năng lực.
-- **Không được giả định** metadata luôn cần một connection riêng đang giữ đồng thời với connection nghiệp vụ. Điều này tùy cấu hình transaction manager, DataSource và cách các bước thực thi. Hãy đo acquisition thực tế và dùng mô hình cận trên khi đánh giá worst case.
+- As the number of partitions or chunks and commit frequency increase, metadata operations also increase. A metadata pool that is too small can force the job to wait on checkpoints/commits even when the business database still has spare capacity.
+- **Do not assume** metadata always requires a separate connection held simultaneously with the business connection. This depends on transaction manager configuration, DataSources, and step execution mechanics. Measure actual acquisition and use an upper-bound model when evaluating the worst case.
 
-Nếu thiết kế yêu cầu đồng bộ thay đổi trên hai DB riêng biệt, việc có hai pool không tự tạo transaction nguyên tử liên DB. Cần xác định ranh giới transaction, cơ chế đối soát và cách phục hồi phù hợp.
+If the design requires synchronizing changes across two separate DBs, having two pools does not automatically create an atomic cross-DB transaction. You must define appropriate transaction boundaries, reconciliation mechanisms, and recovery strategies.
 
-## 8. Đo pool để biết đang thiếu kết nối hay DB đã bão hòa
+## 8. Measuring the Pool to Distinguish Connection Shortage from DB Saturation
 
-Trước khi đổi pool size, cần quan sát trong một lần chạy có dữ liệu đại diện.
+Before changing pool size, observe during a run with representative data.
 
-| Chỉ số cần đo | Ý nghĩa | Khi nào đáng chú ý |
+| Metric to Measure | Meaning | When to Pay Attention |
 | --- | --- | --- |
-| **Active / in-use connections** | Kết nối đang được ứng dụng mượn | Thường xuyên chạm giới hạn pool |
-| **Idle connections** | Kết nối rảnh trong pool | Idle nhiều nhưng throughput thấp gợi ý nút thắt khác |
-| **Pending / waiting threads** | Số yêu cầu đang đợi mượn kết nối | Liên tục lớn hơn 0, nhất là đi kèm timeout |
-| **Connection acquire time** | Thời gian từ lúc xin đến lúc lấy được connection | Tăng mạnh khi pool hết kết nối |
-| **Connection usage/hold time** | Thời gian một thao tác giữ connection | Dài do truy vấn/transaction nặng, network hoặc khóa DB |
-| **Connection timeout count** | Số lần chờ mượn connection quá thời hạn | Có tác động trực tiếp tới retry, thất bại hoặc dừng step |
-| **DB active sessions / lock waits** | DB đang bận thực thi và chờ khóa ra sao | DB có thể đã quá tải dù pool vẫn tăng được |
-| **Job throughput, commit, rollback, retry** | Hiệu quả và tính ổn định của Batch | Tăng pool nhưng throughput giảm hoặc rollback tăng |
+| **Active / in-use connections** | Connections currently borrowed by the application | Frequently hitting the pool limit |
+| **Idle connections** | Free connections in the pool | High idle count paired with low throughput suggests another bottleneck |
+| **Pending / waiting threads** | Requests waiting to borrow a connection | Consistently greater than 0, especially accompanied by timeouts |
+| **Connection acquire time** | Time from requesting to obtaining a connection | Spikes sharply when the pool runs out of connections |
+| **Connection usage/hold time** | Duration an operation holds a connection | Long due to heavy queries/transactions, network, or DB locks |
+| **Connection timeout count** | Number of times waiting for a connection exceeded the limit | Directly impacts retries, failures, or step termination |
+| **DB active sessions / lock waits** | How busy the DB is executing and waiting on locks | The DB may already be overloaded even if the pool can still grow |
+| **Job throughput, commits, rollbacks, retries** | Batch efficiency and stability | Increasing pool lowers throughput or increases rollbacks |
 
-Nếu ứng dụng tích hợp Micrometer/Spring Boot Actuator và Hikari được bật metrics, có thể quan sát các metric Hikari cho connection active, idle, pending, max và timeout theo tên/cách export tương ứng. Mỗi worker instance cần có nhãn để phân biệt số liệu; sau đó tổng hợp theo job/step/pod để xác định điểm nghẽn ở cấp cụm.
+If the application integrates Micrometer/Spring Boot Actuator with Hikari metrics enabled, you can observe Hikari metrics for active, idle, pending, max, and timeout connections according to the corresponding exported names. Each worker instance needs labels to distinguish metrics; then aggregate by job/step/pod to identify cluster-level bottlenecks.
 
-### Nhận diện các kịch bản phổ biến
+### Recognizing Common Scenarios
 
-**Kịch bản A — pool cạn, DB còn dư:** active liên tục bằng maximumPoolSize, pending tăng, nhưng DB CPU và lock waits thấp. Có thể thử tăng pool một mức nhỏ **nếu còn ngân sách connection ở DB**; đồng thời kiểm tra connection có bị giữ quá lâu hay có leak không.
+**Scenario A — pool exhausted, DB has headroom:** active is consistently equal to `maximumPoolSize`, pending increases, but DB CPU and lock waits are low. You can try increasing the pool by a small increment **if DB connection budget remains**; at the same time, check whether connections are held too long or leaking.
 
-**Kịch bản B — pool tăng nhưng DB quá tải:** pending trong pool giảm nhưng CPU DB, lock wait, transaction latency tăng và throughput không cải thiện. Tăng pool đang chuyển hàng đợi từ ứng dụng xuống DB. Cần tối ưu SQL/index, giảm số tác vụ đồng thời hoặc điều chỉnh phạm vi partition.
+**Scenario B — pool increased but DB overloaded:** pending in the pool drops, yet DB CPU, lock waits, and transaction latency rise without improving throughput. Increasing the pool is shifting the queue from the application down to the DB. You must optimize SQL/indexes, reduce concurrent tasks, or adjust partition scopes.
 
-**Kịch bản C — idle nhiều, job vẫn chậm:** pool không phải nút thắt chính; hãy đo CPU Processor, độ trễ API, tốc độ reader, phân bố partition và broker backlog.
+**Scenario C — high idle count, job still slow:** the pool is not the main bottleneck; measure Processor CPU, API latency, reader speed, partition distribution, and broker backlog.
 
-**Kịch bản D — timeout sau nhiều phút dù chỉ vài worker:** kiểm tra transaction không kết thúc, reader streaming giữ connection dài, ngoại lệ khiến connection không được trả đúng cách, hoặc thao tác blocking diễn ra **bên trong transaction**.
+**Scenario D — timeout after several minutes despite only a few workers:** check for unclosed transactions, streaming readers holding long-lived connections, exceptions preventing proper connection return, or blocking operations happening **inside a transaction**.
 
-**Kịch bản E — tất cả replica chậm sau autoscaling:** mỗi replica tự tạo pool, khiến tổng connection và truy vấn cùng tăng. Có thể DB hoặc metadata repository bị bão hòa dù metrics của từng JVM trông không bất thường.
+**Scenario E — all replicas slow down after autoscaling:** each replica creates its own pool, causing total connections and queries to surge together. The DB or metadata repository may be saturated even if individual JVM metrics look unremarkable.
 
-### Quy trình phân tích một timeout khi xin connection
+### Procedure for Analyzing a Connection Acquisition Timeout
 
-1. Ghi nhận thời điểm lỗi, pool nào bị timeout và thông lượng job khi đó.
-2. So sánh active/idle/pending tại thời điểm lỗi; xác định có thật sự cạn pool không.
-3. Xem DB sessions, transaction đang mở, câu SQL chậm và lock waits.
-4. Kiểm tra số job/step/partition đồng thời, số replica mới và các workload khác đang dùng DB.
-5. Điều tra transaction quá dài hoặc connection leak; không đổi timeout trước khi biết nguyên nhân.
-6. Thử nghiệm thay đổi một biến mỗi lần, kiểm tra throughput, ổn định và đối soát dữ liệu.
+1. Record the timestamp of the error, which pool timed out, and job throughput at that time.
+2. Compare active/idle/pending at the error timestamp; confirm whether the pool was genuinely exhausted.
+3. Inspect DB sessions, open transactions, slow SQL statements, and lock waits.
+4. Check concurrent jobs/steps/partitions, new replicas, and other workloads using the DB.
+5. Investigate overly long transactions or connection leaks; do not change timeouts before identifying the root cause.
+6. Test changing one variable at a time, verifying throughput, stability, and data reconciliation.
 
-## 9. Pool size, timeout và retry có quan hệ như thế nào?
+## 9. How Pool Size, Timeout, and Retry Relate
 
-Một worker đợi quá lâu để mượn connection có thể phát sinh lỗi từ DataSource và khiến chunk rollback hoặc step thất bại tùy nơi lỗi xuất hiện và cấu hình fault tolerance. Việc đặt **connectionTimeout** thật cao không làm tăng tài nguyên: nó chỉ khiến nhiều thread có thể đợi lâu hơn trước khi báo lỗi.
+A worker waiting too long to borrow a connection may trigger a DataSource error and cause a chunk rollback or step failure depending on where the error occurs and fault-tolerance settings. Setting **connectionTimeout** very high does not add resources: it merely makes more threads wait longer before failing.
 
-Ngược lại, đặt timeout quá ngắn có thể phát sinh lỗi ngay khi database bị tăng latency tạm thời. Cần chọn timeout dựa trên SLO thực tế và kết quả đo thời gian chờ.
+Conversely, setting the timeout too short can cause errors during brief DB latency spikes. Choose the timeout based on actual SLOs and measured wait times.
 
-### Vì sao retry có thể khuếch đại nghẽn?
+### Why Retries Can Amplify Contention
 
 ~~~mermaid
 flowchart TD
-    A["Nhiều worker mượn connection"] --> B["Pool đầy / DB chậm"]
-    B --> C["Connection timeout hoặc transaction lỗi"]
-    C --> D["Retry nếu được cấu hình"]
-    D --> E["Thêm yêu cầu truy cập DB"]
+    A["Many workers borrow connections"] --> B["Pool full / DB slow"]
+    B --> C["Connection timeout or transaction failure"]
+    C --> D["Retry if configured"]
+    D --> E["Additional DB access requests"]
     E --> B
 ~~~
 
-Khi lỗi có nguyên nhân là thiếu capacity, retry lập tức từ nhiều worker có thể làm tình trạng nặng hơn. Những biện pháp thường có ích gồm:
+When failures stem from insufficient capacity, immediate retries from many workers can worsen the situation. Useful countermeasures include:
 
-- Retry **có giới hạn** với backoff, phân biệt lỗi tạm thời và lỗi dữ liệu.
-- Giới hạn concurrency hoặc tạm giảm số partition thực thi đồng thời khi DB căng tải.
-- Thiết kế tác động ghi có tính **idempotent**, vì chunk có thể được xử lý lại sau rollback/restart.
-- Kiểm tra thời điểm transaction bắt đầu để tránh giữ connection trong lúc gọi API chậm hoặc xử lý CPU dài không cần transaction.
-- Điều chỉnh kích thước chunk và batch write trên cơ sở số liệu, không chỉ dựa trên cảm giác.
+- **Bounded** retries with backoff, distinguishing transient failures from data errors.
+- Limiting concurrency or temporarily reducing concurrent partitions when the DB is under heavy load.
+- Designing write side effects to be **idempotent**, since chunks may be reprocessed after rollback/restart.
+- Checking when transactions begin to avoid holding connections during slow API calls or long CPU work that does not require a transaction.
+- Adjusting chunk size and batch writes based on metrics, not guesswork.
 
-**Không nên mặc định** lỗi xin connection là một lỗi nghiệp vụ được phép skip. Bỏ qua một chunk do hết connection có thể làm thiếu dữ liệu cần xử lý; cần có chính sách lỗi và đối soát rõ ràng.
+**Do not default** to treating a connection acquisition failure as a skippable business error. Skipping a chunk due to connection exhaustion can result in missing required data; a clear error and reconciliation policy is essential.
 
-## 10. Những trường hợp cần đặc biệt lưu ý
+## 10. Special Cases Requiring Extra Attention
 
-### 10.1. Reader dùng cursor hoặc streaming
+### 10.1. Readers Using Cursors or Streaming
 
-Một số reader đọc bằng cursor hoặc stream có thể giữ connection trong khoảng thời gian dài. Nếu writer hoặc truy vấn bổ sung cần connection độc lập, nhu cầu có thể cao hơn số worker. Cách cấp phát connection và transaction của reader phụ thuộc implementation; hãy kiểm tra tài liệu của reader cụ thể và đo trạng thái pool khi chạy.
+Some readers reading via cursors or streams can hold a connection for an extended period. If the writer or supplementary queries need an independent connection, demand can exceed the worker count. Connection and transaction allocation behavior depends on the reader implementation; check the documentation for the specific reader and measure pool state at runtime.
 
-Nếu một Reader có trạng thái được dùng chung giữa nhiều thread, vấn đề **thread safety** không được giải quyết bằng cách tăng pool. Partitioning với Reader theo từng StepExecution thường giúp phân định trạng thái rõ ràng hơn.
+If a Reader has state shared across multiple threads, **thread safety** issues cannot be solved by enlarging the pool. Partitioning with a per-`StepExecution` Reader usually establishes clearer state boundaries.
 
-### 10.2. Transaction lồng nhau và REQUIRES_NEW
+### 10.2. Nested Transactions and REQUIRES_NEW
 
-Với transaction ngoài giữ connection mà một nhánh nghiệp vụ mở transaction mới, nhiều task có thể đồng thời đòi thêm connection. Pool size bằng đúng số thread có thể làm chúng cùng chờ nhau. Khi thiết kế cần xét **số connection tối đa đang giữ cùng lúc**, hoặc tránh mở transaction mới ở vị trí gây cạnh tranh cao.
+When an outer transaction holds a connection and a business branch opens a new transaction, multiple tasks may simultaneously demand additional connections. A pool size equal to the exact thread count can cause them to wait on one another. During design, account for **the maximum number of connections held simultaneously**, or avoid opening new transactions in high-contention paths.
 
-### 10.3. Nhiều job chồng lấn
+### 10.3. Overlapping Jobs
 
-Job A có 8 thread và job B có 6 thread không nhất thiết yêu cầu pool 14 nếu lịch chạy không bao giờ chồng lấn. Nhưng nếu hai job **có thể cùng hoạt động** khi retry, chạy bù hoặc restart, sizing phải dựa trên kịch bản đồng thời thực sự được phép. Chỉ dựa vào lịch bình thường của scheduler sẽ bỏ sót tình huống sự cố.
+Job A with 8 threads and Job B with 6 threads do not necessarily require a pool of 14 if their schedules never overlap. However, if the two jobs **can run together** during retries, catch-up runs, or restarts, sizing must be based on actually permitted concurrency scenarios. Relying solely on normal scheduler timelines will miss incident scenarios.
 
-### 10.4. Số replica thay đổi tự động
+### 10.4. Dynamically Scaling Replica Counts
 
-Kubernetes HPA hoặc hệ thống autoscaling có thể tăng worker khi queue dài. Nếu mỗi replica có pool max 10, tăng từ 3 lên 12 replica có thể tăng giới hạn kết nối worker từ 30 lên 120. Trước khi bật autoscaling, cần có **ngân sách DB ở mức số replica cực đại**, concurrency limit và cơ chế bảo vệ downstream.
+Kubernetes HPA or autoscaling systems may scale up workers when queues grow. If each replica has a max pool of 10, scaling from 3 to 12 replicas raises the worker connection limit from 30 to 120. Before enabling autoscaling, you need a **DB budget at the maximum replica count**, concurrency limits, and downstream protection mechanisms.
 
-### 10.5. DB proxy và pool ở nhiều tầng
+### 10.5. DB Proxies and Multi-Tier Pooling
 
-Nếu ứng dụng dùng proxy hoặc connection pool phía database, số client connection phía ứng dụng không luôn bằng số backend connection trên DB. Khả năng multiplex phụ thuộc transaction, session state, prepared statements và cấu hình proxy. Cần đo cả hai phía; không giả định proxy biến DB thành tài nguyên vô hạn.
+If the application uses a database-side proxy or connection pooler, client connections from the application do not always equal backend connections on the DB. Multiplexing capability depends on transactions, session state, prepared statements, and proxy configuration. Measure both sides; do not assume a proxy turns the DB into an infinite resource.
 
-### 10.6. Pool idle cũng tiêu thụ tài nguyên
+### 10.6. Idle Pools Also Consume Resources
 
-Kết nối idle vẫn có thể chiếm slot connection, bộ nhớ và tài nguyên session ở database. Trong cụm có hàng chục replica, cấu hình minimumIdle cao gây áp lực dù job chưa chạy. Ngược lại, minimumIdle quá thấp có thể tăng thời gian khởi tạo connection khi burst; hãy đo và chọn mức cân bằng.
+Idle connections can still occupy connection slots, memory, and session resources on the database. In a cluster with dozens of replicas, a high `minimumIdle` setting creates pressure even when jobs are not running. Conversely, setting `minimumIdle` too low can increase connection initialization overhead during bursts; measure and choose a balanced level.
 
-## 11. Quy trình sizing theo số liệu thực tế
+## 11. Data-Driven Sizing Workflow
 
-Một quy trình phù hợp cho Spring Batch scaling operations:
+A suitable workflow for Spring Batch scaling operations:
 
-1. **Xác định khối lượng và batch window:** ví dụ 12 triệu bản ghi trong 90 phút, có dự phòng cho restart hoặc một vài partition bị chậm.
-2. **Liệt kê nguồn dùng connection:** reader, writer, JobRepository, lookup, audit, từng manager/worker và từng database đích.
-3. **Đặt giới hạn concurrency ban đầu:** số step chạy song song, số thread của mỗi executor, số partition đang xử lý và số replica cực đại.
-4. **Ước lượng pool trên từng instance:** dùng \(T \times c + H\), kiểm tra khả năng giữ nhiều connection đồng thời.
-5. **Kiểm tra tổng quota DB:** tính \(\sum M_i\) trên mọi pool/replica, trừ lưu lượng online và dự phòng.
-6. **Chạy baseline đại diện:** ghi throughput, elapsed time, active/idle/pending, acquire/hold time, DB waits và rollback.
-7. **Tăng một yếu tố mỗi lần:** ví dụ giữ worker = 6 và thử pool = 6/8/10, hoặc giữ pool cố định rồi thay số worker trong giới hạn DB.
-8. **Chọn cấu hình có lợi ích thực:** loại bỏ cấu hình chỉ giảm pending nhưng không cải thiện throughput hoặc làm DB quá tải.
-9. **Kiểm tra fault tolerance:** thử worker restart, retry, mất DB tạm thời, chồng lấn job và đối soát sau chạy lại.
-10. **Giám sát khi vận hành:** đặt cảnh báo theo thời gian chờ connection, pool timeout, DB saturation và batch window; đánh giá lại khi thay số replica hoặc khối lượng dữ liệu.
+1. **Define volume and batch window:** e.g., 12 million records in 90 minutes, with buffer for restarts or a few slow partitions.
+2. **List connection consumers:** readers, writers, `JobRepository`, lookups, audits, each manager/worker, and each target database.
+3. **Set initial concurrency limits:** parallel steps, threads per executor, active partitions, and maximum replicas.
+4. **Estimate pool per instance:** use \(T \times c + H\), checking for simultaneous multi-connection holds.
+5. **Verify total DB quota:** sum \(\sum M_i\) across all pools/replicas, subtracting online traffic and reserve.
+6. **Run a representative baseline:** record throughput, elapsed time, active/idle/pending, acquire/hold time, DB waits, and rollbacks.
+7. **Adjust one factor at a time:** e.g., hold workers = 6 and test pool = 6/8/10, or hold pool fixed and vary workers within DB limits.
+8. **Select the configuration with real gains:** discard settings that only reduce pending without improving throughput or that overload the DB.
+9. **Test fault tolerance:** test worker restarts, retries, transient DB outages, overlapping jobs, and post-rerun reconciliation.
+10. **Monitor in production:** set alerts for connection wait times, pool timeouts, DB saturation, and batch window overruns; re-evaluate when replica counts or data volumes change.
 
-### Ví dụ bảng kết quả đo thử nghiệm
+### Sample Experimental Measurement Table
 
-Giả sử cùng một nguồn DB, cùng workload và cùng cách chia partition; bảng dưới đây chỉ là **số liệu minh họa**, không phải benchmark của Spring Batch:
+Assuming the same DB source, same workload, and same partitioning scheme; the table below contains **illustrative figures only**, not a Spring Batch benchmark:
 
-| Concurrency | Pool max/instance | Throughput (item/giây) | Pending ở đỉnh | Quan sát |
+| Concurrency | Max Pool/Instance | Throughput (items/sec) | Peak Pending | Observations |
 | ---: | ---: | ---: | ---: | --- |
-| 4 | 4 | 900 | 3 | Chờ pool ở một số thời điểm |
-| 4 | 6 | 1.020 | 0 | Cải thiện nhẹ, DB ổn |
-| 6 | 8 | 1.480 | 0–1 | Cân bằng giữa concurrency và DB |
-| 8 | 10 | 1.510 | 0 | Lợi ích nhỏ, DB bắt đầu căng |
-| 12 | 14 | 1.420 | 0 | Lock waits/DB latency tăng |
+| 4 | 4 | 900 | 3 | Pool waits at certain times |
+| 4 | 6 | 1,020 | 0 | Slight improvement, DB stable |
+| 6 | 8 | 1,480 | 0–1 | Balanced between concurrency and DB |
+| 8 | 10 | 1,510 | 0 | Minor gain, DB starting to strain |
+| 12 | 14 | 1,420 | 0 | Lock waits/DB latency increased |
 
-Tăng pool từ 8 lên 14 không đảm bảo tăng throughput. Nếu database đã thành nút thắt, nhiều connection có thể khiến queue nằm bên trong DB và transaction giữ lock lâu hơn.
+Increasing the pool from 8 to 14 does not guarantee higher throughput. If the database has become the bottleneck, more connections can push the queue inside the DB and make transactions hold locks longer.
 
-Khi so sánh các lần chạy, hãy giữ **dữ liệu thử, khối lượng tác vụ, phiên bản job, cấu hình transaction và tải nền** nhất quán nhất có thể. Đối soát số item thành công và kết quả nghiệp vụ ở mỗi lần chạy để tránh kết luận “nhanh hơn” chỉ vì đã bỏ sót bản ghi.
+When comparing runs, keep **test data, task volume, job version, transaction configuration, and background load** as consistent as possible. Reconcile successful item counts and business outcomes on every run to avoid concluding something is "faster" merely because records were missed.
 
-## 12. Tình huống thiết kế thực tế
+## 12. Practical Design Scenario
 
-Một hệ thống đối soát có các thành phần:
+A reconciliation system has the following components:
 
-- **Manager** chia dữ liệu thành 48 partition theo dải ID.
-- **6 worker pod**, mỗi pod tối đa **4 partition chạy đồng thời**.
-- Các worker truy cập một PostgreSQL dùng chung để đọc/ghi và cập nhật metadata.
-- DB cũng phục vụ API trực tuyến; nhóm vận hành chỉ cho phép Batch sử dụng tối đa **50 connection** tính cả manager.
-- Manager có pool tối đa **4 connection**.
+- **Manager** splits data into 48 partitions by ID range.
+- **6 worker pods**, each with up to **4 concurrently running partitions**.
+- Workers access a shared PostgreSQL instance for reads/writes and metadata updates.
+- The DB also serves online APIs; the operations team only allows Batch to use at most **50 connections** including the manager.
+- The manager has a max pool of **4 connections**.
 
-Với 6 pod, ngân sách worker là \(50 - 4 = 46\) connection. Nếu mỗi pod đặt pool 8 connection, toàn bộ worker có giới hạn \(6 \times 8 = 48\), cộng manager thành 52, **vượt ngân sách**.
+With 6 pods, the worker budget is \(50 - 4 = 46\) connections. If each pod configures a pool of 8 connections, total workers have a limit of \(6 \times 8 = 48\), plus the manager equals 52, **exceeding the budget**.
 
-Có thể thử pool **7 connection/pod** trước, cho tổng \(6 \times 7 + 4 = 46\), vẫn trong ngân sách 50. Tuy nhiên, cần kiểm tra trường hợp bốn partition đồng thời ở một pod có thể giữ hơn một connection/partition hay không. Nếu thực tế cần đến 2 connection/partition, mức 7 có nguy cơ nghẽn; lúc đó lựa chọn đúng có thể là **giảm số partition đồng thời hoặc số pod**, thay đổi transaction boundaries hay cấp thêm ngân sách DB, thay vì chỉ ép pool vào một giới hạn thiếu thực tế.
+You can try a pool of **7 connections/pod** first, giving a total of \(6 \times 7 + 4 = 46\), still within the budget of 50. However, you must verify whether four concurrent partitions on one pod can hold more than one connection/partition. If in practice up to 2 connections/partition are needed, 7 risks contention; in that case, the right choice may be **reducing concurrent partitions or pods**, changing transaction boundaries, or allocating more DB budget, rather than forcing the pool into an unrealistic limit.
 
 ~~~mermaid
 flowchart LR
@@ -446,7 +446,7 @@ flowchart LR
     W4["Worker pod 4 pool: 7"]
     W5["Worker pod 5 pool: 7"]
     W6["Worker pod 6 pool: 7"]
-    DB[("DB: ngân sách Batch 50 connections")]
+    DB[("DB: Batch budget 50 connections")]
 
     M --> DB
     W1 --> DB
@@ -457,50 +457,50 @@ flowchart LR
     W6 --> DB
 ~~~
 
-**Phép tính:** \(4 + 6 \times 7 = 46\) connection tối đa theo cấu hình, còn dư 4 connection trong ngân sách Batch. Mức dư này có thể cần tăng nếu workload khác sử dụng cùng DB hoặc retry/restart làm thay đổi concurrency; việc kiểm chứng bằng metrics vẫn bắt buộc.
+**Calculation:** \(4 + 6 \times 7 = 46\) configured max connections, leaving 4 connections of headroom in the Batch budget. This headroom may need to be larger if other workloads share the DB or retries/restarts alter concurrency; verification via metrics remains mandatory.
 
-### Một quyết định khác khi ngân sách DB không tăng được
+### Another Decision When the DB Budget Cannot Grow
 
-Nếu chỉ có thể dành 32 connection cho Batch, manager cần 4, còn worker tối đa 28 connection. Hệ thống có thể cân nhắc:
+If only 32 connections can be allocated to Batch, the manager needs 4, leaving workers at most 28 connections. The system can consider:
 
-- **4 pod, pool 7/pod:** 28 cho worker, 4 cho manager, tổng 32.
-- **7 pod, pool 4/pod:** cũng tổng 32, nhưng nếu mỗi pod đang chạy 4 partition và cần connection cho metadata, pool 4 có thể gây chờ.
-- **Giữ 6 pod nhưng giảm concurrency mỗi pod:** giảm áp lực DB; chỉ nên chọn kích thước pool sau khi đo số connection đang giữ.
+- **4 pods, pool 7/pod:** 28 for workers, 4 for manager, total 32.
+- **7 pods, pool 4/pod:** also totals 32, but if each pod runs 4 partitions and needs connections for metadata, a pool of 4 may cause waits.
+- **Keep 6 pods but lower concurrency per pod:** reduces DB pressure; pool size should only be chosen after measuring held connections.
 
-Với cùng ngân sách, nhiều pod hơn **không tự động tạo thêm năng lực DB**. Lựa chọn phải dựa vào phần chi phí CPU/IO nào có thể song song hóa mà không tăng quá mức số transaction cạnh tranh.
+Under the same budget, more pods **do not automatically create more DB capacity**. The choice must depend on which CPU/IO costs can be parallelized without excessively increasing transaction contention.
 
-## 13. Những nhầm lẫn phổ biến
+## 13. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Worker = pool size là công thức cố định.” | Cần xem các worker giữ connection bao lâu, có mở nhiều connection cùng lúc không và có job khác chạy chung không. |
-| “Pool 20 trên mỗi pod nghĩa là DB dùng tối đa 20 connection.” | Giới hạn mỗi pod nhân với số replica, cộng tất cả manager và pool khác cùng DB. |
-| “Tăng maximumPoolSize luôn tăng throughput.” | Nếu database đã bão hòa, throughput có thể đứng yên hoặc giảm. |
-| “Không có pending nghĩa là database không nghẽn.” | Pool có thể đủ rộng nhưng SQL/lock/IO tại DB vẫn quá tải. |
-| “Tăng connectionTimeout sẽ xử lý được thiếu capacity.” | Timeout chỉ đổi thời gian chờ trước khi lỗi; cần tìm nút thắt thực tế. |
-| “Chunk size bằng 100 thì pool phải có 100 connection.” | Chunk size quyết định số item/giao dịch, không phải số transaction chạy đồng thời. |
-| “Partition grid size 100 nghĩa là 100 connection đang dùng.” | Số partition đang hoạt động phụ thuộc executor và worker; grid size không trực tiếp là concurrency. |
-| “Retry khi hết connection luôn vô hại.” | Retry có thể làm nghẽn thêm và tạo replay của tác động nghiệp vụ. |
-| “Pool dành cho JobRepository không đáng kể.” | Khi nhiều step/partition hoặc tần suất commit cao, metadata có thể trở thành điểm nghẽn riêng. |
-| “Đã dùng remote worker thì không còn race condition.” | Cạnh tranh SQL, khóa nghiệp vụ và ghi trùng vẫn xảy ra qua tài nguyên dùng chung. |
+| "Workers = pool size is a fixed formula." | Must consider how long workers hold connections, whether multiple connections are opened concurrently, and whether other jobs run alongside. |
+| "Pool 20 per pod means the DB uses at most 20 connections." | Per-pod limit multiplies by replica count, plus all managers and other pools on the same DB. |
+| "Increasing maximumPoolSize always increases throughput." | If the database is already saturated, throughput may plateau or drop. |
+| "No pending requests means the database is not bottlenecked." | The pool may be wide enough while SQL/locks/IO at the DB remain overloaded. |
+| "Increasing connectionTimeout fixes capacity shortages." | Timeout only changes wait duration before failure; you must find the actual bottleneck. |
+| "Chunk size 100 means the pool needs 100 connections." | Chunk size determines items per transaction, not concurrent transactions. |
+| "Partition grid size 100 means 100 connections in use." | Active partitions depend on the executor and workers; grid size is not directly concurrency. |
+| "Retrying on connection exhaustion is always harmless." | Retries can worsen congestion and replay business side effects. |
+| "The pool for JobRepository is negligible." | With many steps/partitions or high commit frequency, metadata can become its own bottleneck. |
+| "Using remote workers eliminates race conditions." | SQL contention, business locks, and duplicate writes still happen via shared resources. |
 
-## 14. Checklist trước khi chốt cấu hình
+## 14. Pre-Configuration Finalization Checklist
 
-- [ ] Có thông lượng mục tiêu, batch window và dữ liệu thử đại diện.
-- [ ] Đã liệt kê tất cả job, step và replica **có thể thực thi đồng thời**.
-- [ ] Đã xác định DataSource nào truy cập DB nào, kể cả JobRepository.
-- [ ] Đã phân tích số connection có thể giữ cùng lúc trong transaction, Reader/Writer và REQUIRES_NEW.
-- [ ] Tổng giới hạn pool của toàn cụm nằm trong ngân sách DB có dự phòng.
-- [ ] Đã đo active/idle/pending, acquire/hold time, DB waits và throughput.
-- [ ] Đã thử tăng/giảm pool và worker riêng rẽ để xác định nút thắt thực.
-- [ ] Đã kiểm tra thread safety, tính idempotent và kết quả khi retry/restart.
-- [ ] Có cảnh báo pool timeout, transaction quá dài, DB saturation và batch window bị vượt.
-- [ ] Đã kiểm tra giới hạn số replica tối đa và tài nguyên khi autoscaling.
+- [ ] Target throughput, batch window, and representative test data are defined.
+- [ ] All jobs, steps, and replicas that **can execute concurrently** are listed.
+- [ ] Identified which DataSource accesses which DB, including `JobRepository`.
+- [ ] Analyzed connections that can be held simultaneously across transactions, Readers/Writers, and `REQUIRES_NEW`.
+- [ ] Total cluster pool limits fit within the DB budget with headroom.
+- [ ] Measured active/idle/pending, acquire/hold time, DB waits, and throughput.
+- [ ] Tested increasing/decreasing pool and workers independently to pinpoint the real bottleneck.
+- [ ] Verified thread safety, idempotency, and outcomes under retry/restart.
+- [ ] Alerts configured for pool timeouts, overly long transactions, DB saturation, and batch window overruns.
+- [ ] Verified max replica limits and resources under autoscaling.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-**DataSource pool theo số worker** là bài toán cân bằng giữa năng lực thực thi đồng thời của Spring Batch và khả năng phục vụ transaction của database. Worker/thread quyết định tiềm năng tạo tải; pool điều tiết số connection có thể được mượn; database và các hệ thống downstream mới quyết định mức thông lượng bền vững.
+**DataSource pool sizing by worker count** is a balancing problem between Spring Batch's concurrent execution capacity and the database's transaction-serving capacity. Workers/threads determine load-generation potential; the pool regulates how many connections can be borrowed; the database and downstream systems ultimately determine sustainable throughput.
 
-Hãy bắt đầu bằng mô hình **số tác vụ đồng thời × số connection giữ cùng lúc + dự phòng**, rồi cộng giới hạn của **tất cả replica và các pool** kết nối đến cùng DB. Sau đó dùng metrics để điều chỉnh: pool thiếu sẽ gây pending/timeout, còn pool dư có thể tăng tranh chấp và không cải thiện thời gian job.
+Start with the model **concurrent tasks × simultaneous held connections + headroom**, then sum the limits of **all replicas and pools** connecting to the same DB. Then use metrics to tune: an undersized pool causes pending/timeouts, while an oversized pool can increase contention and fail to improve job duration.
 
-Trong Spring Batch scaling operations, một cấu hình tốt phải đồng thời đáp ứng **batch window, thread safety, đúng dữ liệu, retry/restart có kiểm soát và ngân sách tài nguyên thực tế**. Đó mới là tiêu chí để quyết định có nên tăng worker hay pool, thay vì chạy theo một con số connection lớn nhất.
+In Spring Batch scaling operations, a sound configuration must simultaneously satisfy **the batch window, thread safety, data correctness, controlled retry/restart, and actual resource budgets**. Those are the criteria for deciding whether to increase workers or pool size, rather than chasing the highest connection number.

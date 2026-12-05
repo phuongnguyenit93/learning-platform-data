@@ -1,46 +1,46 @@
-# Partition key đơn và partition key ghép trong Apache Cassandra
+# Single and composite partition keys in Apache Cassandra
 
-Trong Apache Cassandra, **partition key** quyết định các hàng thuộc cùng một *partition* và là đầu vào để xác định những node lưu bản sao dữ liệu. Vì vậy, lựa chọn partition key ảnh hưởng trực tiếp đến cách truy vấn CQL, mức phân tán tải, kích thước partition, khả năng mở rộng và hiệu năng của ứng dụng.
+In Apache Cassandra, the **partition key** determines which rows belong to the same *partition* and serves as the input to determine which nodes store replicas of the data. Therefore, choosing the partition key directly affects CQL query patterns, load distribution, partition size, scalability, and application performance.
 
-Bài học thuộc chương **Khóa và phân vùng** của module **Spring Data Cassandra** phân biệt hai dạng **partition key đơn** (*single-column partition key*) và **partition key ghép** (*composite partition key*). Ta sẽ dùng ví dụ bảng, CQL và entity mapping trong Spring Data Cassandra để hiểu cách chọn khóa theo truy vấn thực tế.
+This lesson in the **Keys and Partitioning** chapter of the **Spring Data Cassandra** module distinguishes between **single-column partition keys** and **composite partition keys**. We will use table examples, CQL, and entity mappings in Spring Data Cassandra to understand how to choose keys based on real-world queries.
 
-## 1. Partition key là gì, khác primary key ở đâu?
+## 1. What is a partition key, and how does it differ from a primary key?
 
-Cassandra không tổ chức truy vấn theo quan hệ và phép JOIN như cơ sở dữ liệu quan hệ. Mỗi bảng thường được thiết kế phục vụ một hoặc một nhóm truy vấn cụ thể. Trong định nghĩa bảng:
+Cassandra does not organize queries around relationships and JOIN operations like relational databases. Each table is typically designed to serve a specific query or group of queries. In a table definition:
 
-- **Partition key** quyết định những hàng nào nằm trong cùng một partition logic, giúp Cassandra xác định token và các replica cần truy cập.
-- **Clustering columns** xác định tính duy nhất và thứ tự sắp xếp của hàng *bên trong* cùng partition.
-- **Primary key** của Cassandra gồm **partition key** cộng với **các clustering columns** (nếu có).
+- **Partition key** determines which rows reside in the same logical partition, helping Cassandra identify the token and the replicas to access.
+- **Clustering columns** determine row uniqueness and sort order *within* the same partition.
+- Cassandra's **primary key** consists of the **partition key** plus **clustering columns** (if any).
 
-Cùng xem các cú pháp dễ nhầm:
+Let's examine easily confused syntaxes:
 
-| CQL định nghĩa khóa | Partition key | Clustering columns | Ý nghĩa |
+| CQL key definition | Partition key | Clustering columns | Meaning |
 | --- | --- | --- | --- |
-| `PRIMARY KEY (user_id)` | `user_id` | Không có | Khóa partition đơn; mỗi partition có tối đa một hàng. |
-| `PRIMARY KEY (user_id, created_at)` | `user_id` | `created_at` | Khóa partition **vẫn là đơn**; nhiều hàng theo thời gian trong một partition. |
-| `PRIMARY KEY ((tenant_id, event_day))` | `(tenant_id, event_day)` | Không có | Khóa partition **ghép** gồm hai cột; mỗi partition có tối đa một hàng. |
-| `PRIMARY KEY ((tenant_id, event_day), event_ts, event_id)` | `(tenant_id, event_day)` | `event_ts`, `event_id` | Khóa partition ghép; mỗi partition chứa nhiều sự kiện theo thứ tự clustering. |
+| `PRIMARY KEY (user_id)` | `user_id` | None | Single partition key; each partition has at most one row. |
+| `PRIMARY KEY (user_id, created_at)` | `user_id` | `created_at` | Partition key is **still single**; multiple rows ordered by time within one partition. |
+| `PRIMARY KEY ((tenant_id, event_day))` | `(tenant_id, event_day)` | None | **Composite** partition key of two columns; each partition has at most one row. |
+| `PRIMARY KEY ((tenant_id, event_day), event_ts, event_id)` | `(tenant_id, event_day)` | `event_ts`, `event_id` | Composite partition key; each partition holds multiple events in clustering order. |
 
-Điểm phân biệt nằm ở **cặp ngoặc kép** bao quanh danh sách thành phần partition key. Với `PRIMARY KEY (a, b)`, **chỉ `a`** là partition key, `b` là clustering column. Với `PRIMARY KEY ((a, b))`, **cả `a` và `b`** tạo thành một partition key ghép.
+The distinction lies in the **double parentheses** surrounding the list of partition key components. With `PRIMARY KEY (a, b)`, **only `a`** is the partition key, and `b` is a clustering column. With `PRIMARY KEY ((a, b))`, **both `a` and `b`** form a composite partition key.
 
 ```mermaid
 flowchart TB
-    P["PRIMARY KEY trong Cassandra"]
-    P --> S["Partition key: một hoặc nhiều cột"]
-    P --> C["Clustering columns: 0 hoặc nhiều cột"]
-    S --> T["Hash partition key thành token"]
-    T --> R["Chọn replica theo token và replication strategy"]
-    C --> O["Sắp xếp các hàng bên trong partition"]
+    P["PRIMARY KEY in Cassandra"]
+    P --> S["Partition key: one or more columns"]
+    P --> C["Clustering columns: 0 or more columns"]
+    S --> T["Hash partition key into a token"]
+    T --> R["Select replicas by token and replication strategy"]
+    C --> O["Order rows inside the partition"]
 ```
 
-**Partition key đơn/ghép** là cách mô tả *số cột tạo nên partition key*; không nói có bao nhiêu replica, và không nói bảng có bao nhiêu clustering columns.
+**Single/composite partition key** describes *the number of columns forming the partition key*; it does not indicate how many replicas exist, nor how many clustering columns the table has.
 
-## 2. Partition key đơn: một cột xác định partition
+## 2. Single partition key: one column identifies the partition
 
-Giả sử ứng dụng cần tìm hồ sơ người dùng theo `user_id`:
+Suppose an application needs to look up a user profile by `user_id`:
 
 ```sql
--- Giả sử keyspace commerce đã được tạo với replication phù hợp.
+-- Assume the commerce keyspace has been created with appropriate replication.
 CREATE TABLE commerce.profile_by_user (
     user_id uuid PRIMARY KEY,
     display_name text,
@@ -48,23 +48,23 @@ CREATE TABLE commerce.profile_by_user (
     registered_at timestamp
 );
 
--- Truy vấn theo khóa partition duy nhất.
+-- Query by the unique partition key.
 SELECT user_id, display_name, email
 FROM commerce.profile_by_user
 WHERE user_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Ở đây, `user_id` vừa là **partition key đơn** vừa là toàn bộ **primary key**. Cùng một `user_id` không tạo ra nhiều hàng có primary key khác nhau; thao tác ghi vào đúng khóa đó là cập nhật các cột của hàng tương ứng theo quy tắc Cassandra.
+Here, `user_id` is both the **single partition key** and the entire **primary key**. The same `user_id` does not produce multiple rows with different primary keys; a write to that key updates the columns of the corresponding row according to Cassandra's rules.
 
-Partition key đơn phù hợp khi:
+A single partition key is suitable when:
 
-- Ứng dụng đã biết chính xác một định danh để truy vấn, chẳng hạn `user_id`, `device_id` hoặc `order_id`.
-- Giá trị khóa có đủ độ phân tán để lưu lượng không dồn lên một vài partition.
-- Kích thước dữ liệu của từng partition được kiểm soát.
+- The application already knows an exact identifier to query, such as `user_id`, `device_id`, or `order_id`.
+- Key values have sufficient distribution so traffic does not concentrate on a few partitions.
+- The data size of each partition is kept under control.
 
-### Một cột partition key vẫn có thể chứa nhiều hàng
+### A single-column partition key can still hold multiple rows
 
-Số cột trong partition key không quyết định số hàng trong partition:
+The number of columns in a partition key does not determine the number of rows in a partition:
 
 ```sql
 CREATE TABLE commerce.events_by_user (
@@ -76,9 +76,9 @@ CREATE TABLE commerce.events_by_user (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-Bảng này vẫn dùng **partition key đơn `user_id`**. Cùng một người dùng có thể có hàng triệu sự kiện, đều thuộc *một partition logic* nếu không có cơ chế chia nhỏ. `occurred_at` và `event_id` chỉ là clustering columns, **không** giúp các sự kiện của cùng người dùng tự động trải sang các partition khác.
+This table still uses a **single partition key `user_id`**. The same user can have millions of events, all belonging to *one logical partition* if there is no splitting mechanism. `occurred_at` and `event_id` are only clustering columns; they do **not** automatically spread the same user's events across different partitions.
 
-Truy vấn được định tuyến tốt:
+A well-routed query:
 
 ```sql
 SELECT occurred_at, event_id, event_type
@@ -87,11 +87,11 @@ WHERE user_id = 11111111-1111-1111-1111-111111111111
 LIMIT 20;
 ```
 
-Nếu một số người dùng tạo lượng sự kiện rất lớn, việc chỉ dựa vào `user_id` có thể gây **large partition** hoặc **hot partition**. Đây là lý do cân nhắc partition key ghép trong bài toán chuỗi sự kiện.
+If certain users generate a very large volume of events, relying solely on `user_id` can cause a **large partition** or **hot partition**. This is the reason to consider a composite partition key for event-stream workloads.
 
-## 3. Partition key ghép: nhiều cột cùng xác định partition
+## 3. Composite partition key: multiple columns together identify the partition
 
-Một sàn thương mại điện tử đa khách hàng (*multi-tenant*) muốn đọc các sự kiện của **một tenant trong một ngày**. Chọn `(tenant_id, event_day)` làm partition key giúp chia dữ liệu của tenant theo từng ngày.
+A multi-tenant e-commerce platform wants to read events for **one tenant on a given day**. Choosing `(tenant_id, event_day)` as the partition key splits a tenant's data by day.
 
 ```sql
 CREATE TABLE commerce.events_by_tenant_day (
@@ -105,25 +105,25 @@ CREATE TABLE commerce.events_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (event_ts DESC, event_id ASC);
 ```
 
-Phân tích khóa:
+Key breakdown:
 
-- **`tenant_id` và `event_day` kết hợp thành một partition key ghép.** Mỗi cặp `('shop-42', '2026-11-25')` là một partition logic.
-- **`event_ts` và `event_id` là clustering columns.** Chúng sắp xếp và định danh hàng bên trong partition, không trực tiếp quyết định node chứa partition.
-- `event_type` và `payload` là cột thông thường, không tham gia định tuyến partition.
+- **`tenant_id` and `event_day` combine into a composite partition key.** Each pair `('shop-42', '2026-11-25')` is a logical partition.
+- **`event_ts` and `event_id` are clustering columns.** They order and identify rows inside the partition, without directly deciding which nodes hold the partition.
+- `event_type` and `payload` are regular columns and do not participate in partition routing.
 
 ```mermaid
 flowchart LR
     A["shop-42 + 2026-11-25"] --> H1["Token hash 1"]
     B["shop-42 + 2026-11-26"] --> H2["Token hash 2"]
     C["shop-99 + 2026-11-25"] --> H3["Token hash 3"]
-    H1 --> P1["Partition 1: sự kiện shop-42 ngày 25"]
-    H2 --> P2["Partition 2: sự kiện shop-42 ngày 26"]
-    H3 --> P3["Partition 3: sự kiện shop-99 ngày 25"]
+    H1 --> P1["Partition 1: shop-42 events on day 25"]
+    H2 --> P2["Partition 2: shop-42 events on day 26"]
+    H3 --> P3["Partition 3: shop-99 events on day 25"]
 ```
 
-Mỗi cặp giá trị tạo ra một khóa đầu vào băm khác nhau, thường phân bố tới các token khác nhau. **Không có đảm bảo rằng hai cặp khác nhau sẽ nằm trên các node khác nhau**, vì token range có thể do cùng node hoặc cùng tập replica nắm giữ.
+Each pair of values produces a different hash input key, typically distributing to different tokens. **There is no guarantee that two different pairs will reside on different nodes**, because token ranges may be owned by the same node or the same replica set.
 
-Ví dụ ghi và đọc:
+Write and read examples:
 
 ```sql
 INSERT INTO commerce.events_by_tenant_day (
@@ -137,7 +137,7 @@ INSERT INTO commerce.events_by_tenant_day (
     '{"orderId":"O-1001"}'
 );
 
--- Lấy sự kiện mới nhất trong partition đã xác định đầy đủ.
+-- Fetch the latest events in the fully specified partition.
 SELECT event_ts, event_id, event_type
 FROM commerce.events_by_tenant_day
 WHERE tenant_id = 'shop-42'
@@ -145,14 +145,14 @@ WHERE tenant_id = 'shop-42'
 LIMIT 20;
 ```
 
-Do `CLUSTERING ORDER BY (event_ts DESC, event_id ASC)`, các sự kiện mới hơn được xếp trước trong partition theo `event_ts`. Nếu nhiều sự kiện cùng timestamp, `event_id` giúp phân biệt các hàng và cung cấp thứ tự tiếp theo.
+Because of `CLUSTERING ORDER BY (event_ts DESC, event_id ASC)`, newer events are ordered first within the partition by `event_ts`. If multiple events share the same timestamp, `event_id` distinguishes the rows and provides the secondary order.
 
-### CQL phải biết đủ thành phần partition key
+### CQL must know all partition key components
 
-Với bảng trên, truy vấn đọc có định tuyến tốt khi chỉ định **đầy đủ** `tenant_id` và `event_day`:
+With the table above, a read query routes properly when **both** `tenant_id` and `event_day` are specified:
 
 ```sql
--- Hợp lý: full partition key, thêm điều kiện range trên clustering column.
+-- Valid: full partition key, plus a range condition on the clustering column.
 SELECT event_ts, event_type
 FROM commerce.events_by_tenant_day
 WHERE tenant_id = 'shop-42'
@@ -161,77 +161,77 @@ WHERE tenant_id = 'shop-42'
 LIMIT 50;
 ```
 
-Ngược lại, những truy vấn sau không khớp với partition key của bảng:
+Conversely, the following queries do not match the table's partition key:
 
 ```sql
--- Thiếu event_day: không thể định vị một partition duy nhất.
+-- Missing event_day: cannot locate a single partition.
 SELECT * FROM commerce.events_by_tenant_day
 WHERE tenant_id = 'shop-42';
 
--- Chỉ biết ngày: không thể truy cập theo prefix còn lại của partition key.
+-- Only the day is known: cannot access by the remaining part of the partition key.
 SELECT * FROM commerce.events_by_tenant_day
 WHERE event_day = '2026-11-25';
 ```
 
-Trong truy vấn CQL thông thường, Cassandra **không hỗ trợ truy xuất hiệu quả bằng một phần** partition key ghép. Một số trường hợp có thể dùng chỉ mục hoặc `ALLOW FILTERING`, nhưng đây không phải cách mặc định để phục vụ truy vấn sản xuất. Nếu yêu cầu nghiệp vụ cần “mọi sự kiện của tenant trong tháng” hoặc “mọi sự kiện của mọi tenant trong ngày”, hãy thiết kế **bảng truy vấn khác** hoặc điều phối đọc nhiều partition theo kế hoạch cụ thể.
+In normal CQL queries, Cassandra **does not support efficient lookup using only part of** a composite partition key. Some cases might use an index or `ALLOW FILTERING`, but this is not the default approach for serving production queries. If business requirements call for "all events of a tenant in a month" or "all events of all tenants on a day", design **another query table** or orchestrate multi-partition reads according to a concrete plan.
 
-## 4. Cassandra băm toàn bộ partition key như một đơn vị
+## 4. Cassandra hashes the entire partition key as a single unit
 
-Một partition không được đặt theo từng thành phần khóa riêng biệt. Cassandra dùng **partitioner** (phổ biến là `Murmur3Partitioner`) để băm *giá trị đã mã hóa của toàn bộ partition key* thành token. Với khóa ghép, các thành phần được mã hóa thành một giá trị khóa theo thứ tự đã định trong schema.
+A partition is not placed by each key component separately. Cassandra uses a **partitioner** (commonly `Murmur3Partitioner`) to hash *the encoded value of the entire partition key* into a token. With a composite key, the components are encoded into a single key value in the order defined in the schema.
 
 ```text
-Partition key đơn:
+Single partition key:
     user_id = U
     → token(U)
     → token range → replica node(s)
 
-Partition key ghép:
+Composite partition key:
     tenant_id = T, event_day = D
     → token(T, D)
     → token range → replica node(s)
 ```
 
-Các lưu ý:
+Notes:
 
-1. `(tenant_id, event_day)` là **một khóa partition gồm hai thành phần**, không phải hai partition key độc lập. Mọi hàng có cùng *cặp giá trị* nằm cùng partition.
-2. Thứ tự các cột trong định nghĩa composite key là một phần của schema, ảnh hưởng đến cách giá trị khóa được mã hóa. Không hoán đổi thứ tự tùy ý giữa CQL schema và entity mapping.
-3. Số node giữ bản sao của partition phụ thuộc vào **replication factor** và chiến lược như `NetworkTopologyStrategy`; không phụ thuộc việc partition key đơn hay ghép.
-4. Nhiều partition có thể cùng do một node và các replica của nó quản lý. Khóa ghép mở rộng **số đơn vị partition logic**, không trực tiếp tăng số node hoặc replica.
+1. `(tenant_id, event_day)` is **one two-component partition key**, not two independent partition keys. All rows with the same *pair of values* reside in the same partition.
+2. The order of columns in the composite key definition is part of the schema and affects how key values are encoded. Do not arbitrarily swap the order between the CQL schema and entity mapping.
+3. The number of nodes holding replicas of a partition depends on the **replication factor** and strategy such as `NetworkTopologyStrategy`; it does not depend on whether the partition key is single or composite.
+4. Many partitions may be managed by the same node and its replicas. A composite key expands the **number of logical partition units**, not directly the number of nodes or replicas.
 
-Đừng dùng tên cột hay giá trị đọc được để đoán partition đang nằm ở node nào. Muốn biết phải xét partitioner, token map, RF và topology hiện thời của cluster.
+Do not use column names or readable values to guess which node holds a partition. To know for sure, you must examine the partitioner, token map, RF, and current cluster topology.
 
-## 5. So sánh trực tiếp: chọn đơn hay ghép?
+## 5. Direct comparison: single or composite?
 
-| Tiêu chí | Partition key đơn | Partition key ghép |
+| Criterion | Single partition key | Composite partition key |
 | --- | --- | --- |
-| Định nghĩa | Một cột: `PRIMARY KEY (user_id, ts)` | Nhiều cột: `PRIMARY KEY ((tenant_id, day), ts)` |
-| Giá trị cần biết để định tuyến | Một giá trị partition key. | Đủ các thành phần tạo nên composite key. |
-| Tập hợp dữ liệu | Nhóm mọi hàng cùng giá trị khóa đơn. | Nhóm mọi hàng cùng **tổ hợp** giá trị khóa. |
-| Ưu thế | Schema và đường truy vấn đơn giản, rất hợp cho tra cứu bằng ID. | Chia dữ liệu theo nhiều chiều nghiệp vụ, ví dụ tenant + ngày. |
-| Rủi ro | Một ID có thể trở thành partition cực lớn/nóng. | Phải biết đủ khóa, nhiều partition có thể gây truy vấn nhiều nơi nếu cần đọc tổng hợp. |
-| Khi dùng | `profile_by_user`, `order_by_id`. | `events_by_tenant_day`, `readings_by_device_hour`. |
+| Definition | One column: `PRIMARY KEY (user_id, ts)` | Multiple columns: `PRIMARY KEY ((tenant_id, day), ts)` |
+| Values required for routing | One partition key value. | All components forming the composite key. |
+| Data grouping | Groups all rows with the same single key value. | Groups all rows with the same **combination** of key values. |
+| Strengths | Simple schema and access path, ideal for ID-based lookups. | Splits data along multiple business dimensions, e.g. tenant + day. |
+| Risks | A single ID can become a huge/hot partition. | Must know all key parts; many partitions can cause scattered reads if aggregate reads are needed. |
+| When to use | `profile_by_user`, `order_by_id`. | `events_by_tenant_day`, `readings_by_device_hour`. |
 
-**Không có dạng nào mặc định nhanh hơn.** Nếu một cột đơn có cardinality cao và mỗi partition vừa phải, nó có thể rất phù hợp. Nếu một khóa như `tenant_id` dồn dữ liệu quá lớn, việc thêm `event_day` vào partition key có thể chia nhỏ và kiểm soát dữ liệu tốt hơn. Quyết định phải theo **truy vấn + phân phối dữ liệu + tải thực tế**.
+**Neither form is inherently faster by default.** If a single column has high cardinality and moderate partition sizes, it can be a great fit. If a key like `tenant_id` accumulates too much data, adding `event_day` to the partition key can split and control data better. The decision must follow **queries + data distribution + real-world load**.
 
-### Ví dụ quyết định theo yêu cầu
+### Examples of requirement-driven decisions
 
-**Yêu cầu A:** “Tra cứu chi tiết một sản phẩm theo `product_id`”.
+**Requirement A:** "Look up details of a product by `product_id`."
 
-Thiết kế `PRIMARY KEY (product_id)` thường đủ. Việc thêm `shop_id` vào partition key có thể buộc caller phải biết cả hai cột dù truy vấn chính chỉ có `product_id`.
+Designing `PRIMARY KEY (product_id)` is usually sufficient. Adding `shop_id` to the partition key can force callers to know both columns even though the main query only has `product_id`.
 
-**Yêu cầu B:** “Hiển thị 50 log gần nhất của một thiết bị trong một ngày”.
+**Requirement B:** "Display the 50 most recent logs of a device in a day."
 
-Nếu dùng `PRIMARY KEY (device_id, logged_at)`, mọi log từ trước tới nay của thiết bị có thể chung một partition. `PRIMARY KEY ((device_id, log_day), logged_at, log_id)` cho phép giới hạn lượng dữ liệu trên một partition theo ngày, miễn ứng dụng biết `log_day`.
+If you use `PRIMARY KEY (device_id, logged_at)`, all logs ever recorded for that device share one partition. `PRIMARY KEY ((device_id, log_day), logged_at, log_id)` bounds the amount of data per partition to a single day, provided the application knows `log_day`.
 
-**Yêu cầu C:** “Tổng hợp số log của mọi thiết bị trong toàn hệ thống”.
+**Requirement C:** "Aggregate log counts across all devices system-wide."
 
-Dù dùng khóa đơn hay ghép, truy vấn này không phù hợp với cách đọc một partition. Nên cân nhắc bảng tổng hợp định kỳ, pipeline phân tích, hoặc cơ chế truy vấn khác phù hợp, thay vì lạm dụng `ALLOW FILTERING`.
+Whether using a single or composite key, this query does not fit a single-partition read pattern. Consider a periodic summary table, analytics pipeline, or another appropriate query mechanism instead of overusing `ALLOW FILTERING`.
 
-## 6. Khi nào cần thêm bucket vào partition key?
+## 6. When do you need to add a bucket to the partition key?
 
-Ghép `(tenant_id, event_day)` giải quyết vấn đề partition tăng vô hạn theo thời gian, nhưng một tenant rất lớn có thể tạo lượng ghi khổng lồ trong **một ngày**. Khi đó, cùng một partition và nhóm replica nhận tải nóng.
+Combining `(tenant_id, event_day)` solves unbounded partition growth over time, yet a very large tenant can still generate massive write volume within **a single day**. In that case, the same partition and replica group absorb a hot load.
 
-Có thể cân nhắc thêm một chiều **bucket**:
+You can consider adding a **bucket** dimension:
 
 ```sql
 CREATE TABLE commerce.events_by_tenant_day_bucket (
@@ -245,24 +245,24 @@ CREATE TABLE commerce.events_by_tenant_day_bucket (
 ) WITH CLUSTERING ORDER BY (event_ts DESC, event_id ASC);
 ```
 
-Ví dụ ứng dụng tính `bucket` trong khoảng 0–7 theo quy tắc xác định từ `event_id`. Từ `(tenant_id, event_day)`, ta có nhiều partition độc lập: `(tenant_id, event_day, 0)`, `(..., 1)`, v.v. Đây là **bucketing/sharding ở cấp partition**, không phải khái niệm replication.
+For example, the application computes `bucket` in the range 0–7 deterministically from `event_id`. From `(tenant_id, event_day)`, we get multiple independent partitions: `(tenant_id, event_day, 0)`, `(..., 1)`, etc. This is **partition-level bucketing/sharding**, not a replication concept.
 
-Đánh đổi quan trọng:
+Important trade-offs:
 
-- **Ghi:** cùng một tenant/ngày có thể phân bố lên nhiều partition/token hơn, giảm áp lực lên một partition nóng.
-- **Đọc một sự kiện:** nếu tính lại được bucket từ `event_id`, ứng dụng có thể truy vấn đúng partition.
-- **Đọc toàn bộ sự kiện trong ngày:** phải đọc nhiều bucket rồi hợp nhất/sắp xếp kết quả phía ứng dụng hoặc dịch vụ tổng hợp. Cassandra không tự hợp nhất nhiều partition thành một luồng sắp xếp toàn cục.
-- **Số bucket:** quá ít có thể chưa giải quyết hot partition; quá nhiều tăng fan-out và chi phí truy vấn. Cần đo và thiết kế dựa trên lưu lượng thực.
+- **Writes:** the same tenant/day can be distributed across more partitions/tokens, reducing pressure on a single hot partition.
+- **Reading a single event:** if the bucket can be recomputed from `event_id`, the application can query the exact partition.
+- **Reading all events in a day:** must read multiple buckets and then merge/sort results in the application or an aggregation service. Cassandra does not automatically merge multiple partitions into a globally ordered stream.
+- **Bucket count:** too few may fail to resolve hot partitions; too many increases fan-out and query cost. Measure and design based on actual traffic.
 
-Thêm bucket chỉ khi dữ liệu đo cho thấy cần. Một partition key ghép hợp lý thường bắt đầu bằng tổ hợp **đủ để truy vấn định tuyến được** và **đủ phân tán để kiểm soát tải**.
+Add a bucket only when measurements show it is needed. A sensible composite partition key usually starts with a combination that is **sufficient for query routing** and **sufficiently distributed to keep load under control**.
 
-## 7. Ánh xạ khóa trong Spring Data Cassandra
+## 7. Key mapping in Spring Data Cassandra
 
-Ở tầng **Spring Data Cassandra**, entity mapping cần giữ đúng sự khác biệt giữa partition key đơn, partition key ghép và clustering columns. `CassandraRepository`, `CassandraTemplate` và CQL cuối cùng đều thao tác trên schema do Cassandra thực thi; annotation Java không làm thay đổi cách Cassandra đặt partition.
+At the **Spring Data Cassandra** layer, entity mapping must preserve the exact distinction between single partition keys, composite partition keys, and clustering columns. `CassandraRepository`, `CassandraTemplate`, and CQL all ultimately operate on the schema enforced by Cassandra; Java annotations do not alter how Cassandra places partitions.
 
-### 7.1. Một partition key đơn với `@PrimaryKey`
+### 7.1. Single partition key with `@PrimaryKey`
 
-Giả sử có bảng `profile_by_user` ở phần 2:
+Suppose we have the `profile_by_user` table from section 2:
 
 ```java
 import java.util.UUID;
@@ -298,11 +298,11 @@ public interface UserProfileRepository
 }
 ```
 
-`findById(userId)` truy vấn một khóa chính đầy đủ, cũng là một partition key đơn. `UUID` ở generic thứ hai là **kiểu khóa chính** của entity.
+`findById(userId)` queries a full primary key, which is also a single partition key. `UUID` in the second generic parameter is the entity's **primary key type**.
 
-### 7.2. Partition key ghép cùng clustering columns với `@PrimaryKeyClass`
+### 7.2. Composite partition key with clustering columns using `@PrimaryKeyClass`
 
-Bảng `events_by_tenant_day` có **full primary key** gồm bốn cột, trong đó **hai cột đầu là composite partition key**. Ta có thể biểu diễn chúng bằng một Java key class:
+The `events_by_tenant_day` table has a **full primary key** of four columns, where **the first two columns form a composite partition key**. We can represent them with a Java key class:
 
 ```java
 import java.io.Serializable;
@@ -361,9 +361,9 @@ public class TenantEventKey implements Serializable {
 }
 ```
 
-`PrimaryKeyType.PARTITIONED` đánh dấu **các cột tham gia partition key**. `PrimaryKeyType.CLUSTERED` đánh dấu clustering columns. `ordinal` thể hiện thứ tự cột trong cấu trúc khóa. Nếu ứng dụng dùng Spring Data để **sinh schema**, cần cấu hình cả thứ tự clustering (`ordering`) tương ứng; ví dụ này giả định bảng đã được tạo bằng CQL với thứ tự `event_ts DESC, event_id ASC`.
+`PrimaryKeyType.PARTITIONED` marks **the columns participating in the partition key**. `PrimaryKeyType.CLUSTERED` marks clustering columns. `ordinal` indicates the column order within the key structure. If the application uses Spring Data to **generate schemas**, you must also configure the corresponding clustering direction (`ordering`); this example assumes the table was already created via CQL with `event_ts DESC, event_id ASC`.
 
-Entity và repository:
+Entity and repository:
 
 ```java
 import java.time.LocalDate;
@@ -402,66 +402,66 @@ public interface TenantEventRepository
 }
 ```
 
-Ví dụ minh họa đặt hai kiểu trong cùng khối mã; khi triển khai Java, mỗi `public` top-level type phải được đặt trong tệp riêng theo quy tắc ngôn ngữ. Key class cần `equals/hashCode` hợp lệ vì khóa chính đại diện **định danh hàng đầy đủ**. Trong dự án thật, nên quản lý schema bằng migration phù hợp và thống nhất tên keyspace với cấu hình `spring.cassandra.keyspace-name`.
+The illustrative example places both types in the same code block; in real Java projects, each `public` top-level type must be placed in its own file per Java language rules. The key class needs valid `equals/hashCode` because the primary key represents **full row identity**. In production projects, manage schemas with appropriate migrations and keep the keyspace name aligned with `spring.cassandra.keyspace-name`.
 
-Cần phân biệt:
+Key distinctions:
 
-- `repository.findById(fullKey)` yêu cầu **cả partition key lẫn clustering columns**, vì truy cập **một hàng duy nhất**.
-- `findByTenantAndDay(tenantId, day)` chỉ yêu cầu **đầy đủ composite partition key**, có thể trả **nhiều hàng trong một partition**.
-- Các thao tác dùng `CassandraTemplate` hoặc CQL cũng phải cung cấp điều kiện partition key phù hợp; dùng repository không khiến truy vấn thiếu thành phần khóa trở nên hiệu quả.
+- `repository.findById(fullKey)` requires **both the partition key and all clustering columns**, since it accesses **a single row**.
+- `findByTenantAndDay(tenantId, day)` only requires the **full composite partition key**, and can return **multiple rows within one partition**.
+- Operations using `CassandraTemplate` or raw CQL must also supply proper partition key conditions; using a repository does not make a query missing key components efficient.
 
-Không nên trả `List` không giới hạn cho partition có thể rất lớn trong production. Khi cần nhiều dữ liệu, áp dụng giới hạn, thời gian, paging hoặc cơ chế xử lý theo luồng phù hợp với phiên bản API đang sử dụng.
+Avoid returning an unbounded `List` for partitions that can grow very large in production. When large datasets are needed, apply limits, time bounds, paging, or streaming mechanisms appropriate for the API version in use.
 
-## 8. Những lỗi thiết kế phổ biến
+## 8. Common design mistakes
 
-### Lỗi 1: Nhầm clustering column là thành phần partition key
+### Mistake 1: Confusing a clustering column for a partition key component
 
 ```sql
 PRIMARY KEY (tenant_id, event_day, event_ts)
 ```
 
-Schema trên chỉ có **`tenant_id` là partition key**; `event_day` và `event_ts` là clustering columns. Nó **không chia** tenant thành các partition theo ngày. Muốn chia theo `tenant_id + event_day`, cần:
+The schema above has **only `tenant_id` as the partition key**; `event_day` and `event_ts` are clustering columns. It **does not split** a tenant into daily partitions. To split by `tenant_id + event_day`, you need:
 
 ```sql
 PRIMARY KEY ((tenant_id, event_day), event_ts)
 ```
 
-### Lỗi 2: Chọn khóa ít giá trị, khiến nhiều ghi dồn về một partition
+### Mistake 2: Choosing a low-cardinality key, concentrating writes into one partition
 
-Ví dụ `PRIMARY KEY (status, created_at)` với `status` chỉ có các giá trị như `NEW`, `DONE`, `FAILED`: tất cả hàng cùng status nằm chung một partition. Ghi nhiều sẽ gây nóng và partition tăng không giới hạn. Không phải cứ có clustering column `created_at` là dữ liệu được phân tán.
+For example, `PRIMARY KEY (status, created_at)` where `status` only has values like `NEW`, `DONE`, `FAILED`: all rows with the same status reside in one partition. Heavy writes cause hotspots and unbounded partition growth. Having a clustering column `created_at` does not distribute the data.
 
-### Lỗi 3: Chọn composite key nhưng ứng dụng chỉ biết một phần
+### Mistake 3: Choosing a composite key when the application only knows part of it
 
-Nếu API chỉ nhận `tenant_id`, còn bảng dùng `(tenant_id, event_day)`, API phải thêm thông tin ngày hoặc có thiết kế truy cập khác. **Không dựa vào `ALLOW FILTERING` làm giải pháp chung** cho việc thiếu partition key.
+If the API only receives `tenant_id` while the table uses `(tenant_id, event_day)`, the API must add date information or have another access design. **Do not rely on `ALLOW FILTERING` as a general solution** for missing partition key components.
 
-### Lỗi 4: Dùng partition key ghép để kỳ vọng thao tác JOIN hoặc GROUP BY tùy ý
+### Mistake 4: Using a composite partition key expecting arbitrary JOIN or GROUP BY behavior
 
-Composite key không tạo secondary index chung trên từng cột thành phần. Nó tạo **một cách phân nhóm partition cụ thể**. Truy vấn theo một chiều khác có thể cần bảng được tổ chức riêng cho truy vấn đó.
+A composite key does not create a general secondary index on each component column. It creates **a specific way of grouping partitions**. Querying along a different dimension may require a separate table organized for that query.
 
-### Lỗi 5: Không kiểm soát kích thước và độ nóng của partition
+### Mistake 5: Not controlling partition size and hotness
 
-Bảng có partition key `device_id` có thể phù hợp cho vài trăm sự kiện mỗi thiết bị, nhưng không phù hợp nếu mỗi thiết bị tạo hàng triệu sự kiện trong một partition. Cần dự báo số hàng/partition, độ lớn mỗi hàng, TTL, tỷ lệ ghi/đọc và các hot key. Không có một ngưỡng dung lượng duy nhất đúng cho mọi workload; cần đo bằng tải đại diện.
+A table with partition key `device_id` may work for a few hundred events per device, but not if each device generates millions of events in one partition. Forecast rows/partition, row size, TTL, read/write ratio, and hot keys. There is no single capacity threshold right for every workload; measure under representative load.
 
-### Lỗi 6: Thay đổi partition key như cập nhật một cột thông thường
+### Mistake 6: Trying to update a partition key like a regular column
 
-Partition key là một phần của định danh và vị trí lưu trữ. Cassandra không cho sửa primary key tại chỗ bằng `UPDATE`. Khi nghiệp vụ thay đổi cột dùng làm partition key, thông thường phải ghi hàng mới ở khóa mới và xử lý/xóa hàng cũ theo quy tắc dữ liệu, hoặc thiết kế mô hình khác phù hợp.
+The partition key is part of row identity and storage placement. Cassandra does not allow modifying a primary key in place with `UPDATE`. When business logic changes a column used as a partition key, you typically write a new row under the new key and process/delete the old row according to data rules, or design a more suitable model.
 
-## 9. Quy trình chọn partition key theo truy vấn
+## 9. Query-driven process for choosing a partition key
 
-Trước khi tạo bảng cho một use case mới, hãy trả lời lần lượt:
+Before creating a table for a new use case, answer these in order:
 
-1. **Truy vấn quan trọng nhất cần biết những tham số nào?** Nếu chỉ biết `product_id`, một khóa partition đơn là lựa chọn dễ hiểu. Nếu luôn biết `tenant_id` và ngày, composite key có thể hợp lý.
-2. **Những hàng nào cần được đọc cùng nhau?** Một partition là đơn vị giúp truy cập hiệu quả khi đọc một nhóm hàng theo clustering columns.
-3. **Bao nhiêu hàng và bao nhiêu byte trong một partition sau 30, 90, 365 ngày?** Dự đoán theo lưu lượng thực, TTL và tốc độ tăng dữ liệu.
-4. **Lưu lượng có bị lệch về một số khóa “hot” không?** Đánh giá tenant lớn nhất, thiết bị nhiều sự kiện nhất, và đỉnh tải chứ không chỉ trung bình.
-5. **Có cần đọc nhiều partition để trả một API không?** Khi buộc phải fan-out, giới hạn số partition, số truy vấn, thời gian và cách gộp kết quả; cân nhắc bảng phục vụ truy vấn khác.
-6. **Cần paging, consistency và xử lý retry như thế nào?** Cấu hình Spring Data Cassandra và Java driver cần tương thích với mô hình partition để tránh timeout/hàng cũ hoặc fan-out khó kiểm soát.
+1. **What parameters does the most important query know?** If only `product_id` is known, a single partition key is an intuitive choice. If `tenant_id` and date are always known, a composite key may make sense.
+2. **Which rows need to be read together?** A partition is the unit that enables efficient reads when fetching a group of rows ordered by clustering columns.
+3. **How many rows and bytes will a partition hold after 30, 90, 365 days?** Estimate from real traffic, TTL, and data growth rate.
+4. **Is traffic skewed toward certain "hot" keys?** Evaluate the largest tenant, the noisiest device, and peak traffic rather than averages alone.
+5. **Does an API response require reading multiple partitions?** When fan-out is unavoidable, bound the partition count, query count, latency, and merge logic; consider another query-serving table.
+6. **How should paging, consistency, and retries be handled?** Spring Data Cassandra and Java driver settings must align with the partition model to avoid timeouts/stale rows or uncontrolled fan-out.
 
-Ví dụ, một endpoint `GET /tenants/{tenantId}/events?day=2026-11-25` có đủ cặp `tenantId + day` để truy cập `events_by_tenant_day`. Endpoint `GET /tenants/{tenantId}/events` không có ngày đòi hỏi cách định nghĩa rõ phạm vi tìm kiếm; chẳng hạn giới hạn 7 ngày gần nhất và gọi tối đa 7 partition hoặc dùng bảng khác hỗ trợ truy vấn này.
+For example, an endpoint `GET /tenants/{tenantId}/events?day=2026-11-25` has the full `tenantId + day` pair to query `events_by_tenant_day`. An endpoint `GET /tenants/{tenantId}/events` without a day requires clearly defining the search scope—such as limiting to the last 7 days and querying at most 7 partitions, or using another table built to support that query.
 
-## 10. Bài tập vận dụng
+## 10. Practice exercises
 
-Cho ba thiết kế:
+Given three designs:
 
 ```sql
 -- A
@@ -474,20 +474,20 @@ PRIMARY KEY ((device_id, recorded_day), recorded_at)
 PRIMARY KEY ((device_id, recorded_day, bucket), recorded_at, reading_id)
 ```
 
-**Câu hỏi:**
+**Questions:**
 
-1. Thiết kế A có bao nhiêu cột partition key? Các bản ghi của cùng thiết bị trong nhiều năm có thuộc cùng partition không?
-2. Thiết kế B yêu cầu tham số nào để truy vấn một partition? `recorded_at` nằm ở vai trò gì?
-3. Khi thiết bị ghi hàng trăm nghìn bản ghi một ngày, thiết kế C có thể giúp gì? Muốn đọc toàn bộ bản ghi trong ngày thì đánh đổi nào xuất hiện?
-4. Nếu repository dùng full primary key có cả `recorded_at`, việc gọi `findById` và đọc mọi bản ghi của một ngày có khác nhau không?
-5. Một yêu cầu “tra cứu mọi thiết bị có sự kiện hôm nay” có dùng B hiệu quả khi chỉ biết `recorded_day` không? Nên xử lý bài toán đó thế nào?
+1. How many partition key columns does design A have? Do records for the same device across multiple years belong to the same partition?
+2. Which parameters does design B require to query a single partition? What role does `recorded_at` play?
+3. When a device writes hundreds of thousands of records per day, how can design C help? What trade-off appears when reading all records for the day?
+4. If the repository uses a full primary key including `recorded_at`, is calling `findById` different from reading all records of a day?
+5. Can a requirement to "look up all devices with events today" use B efficiently when only `recorded_day` is known? How should that problem be handled?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. A có một cột partition key là `device_id`; mọi hàng có cùng thiết bị thuộc cùng logical partition, dù `recorded_at` khác nhau.
-2. B cần đủ `device_id` và `recorded_day`; `recorded_at` là clustering column.
-3. C chia một ngày thành nhiều partition/bucket để giảm hotspot; đọc cả ngày cần fan-out và gộp nhiều bucket.
-4. `findById` định danh một hàng, còn đọc cả ngày theo partition key có thể trả nhiều hàng.
-5. Không; chỉ biết `recorded_day` là thiếu partition key. Cần bảng truy cập theo ngày, dữ liệu tổng hợp hoặc nền tảng phân tích tùy nhu cầu.
+1. A has one partition key column, `device_id`; all rows for the same device belong to the same logical partition, even when `recorded_at` differs.
+2. B requires both `device_id` and `recorded_day`; `recorded_at` is a clustering column.
+3. C splits a day into multiple partitions/buckets to reduce hotspots; reading the whole day requires fan-out and merging multiple buckets.
+4. `findById` identifies a single row, whereas reading the entire day by partition key can return multiple rows.
+5. No; knowing only `recorded_day` omits part of the partition key. You need a daily-lookup table, aggregated data, or an analytics platform depending on the requirement.
 
-**Ghi nhớ:** Partition key đơn dùng **một cột** để định vị partition; partition key ghép dùng **một tổ hợp cột**. Trong cả hai trường hợp, hãy chọn khóa từ **truy vấn cần phục vụ** và **đặc điểm phân phối dữ liệu**. Spring Data Cassandra hỗ trợ biểu diễn hai kiểu khóa bằng entity/repository, nhưng hiệu quả thực tế vẫn do schema CQL, kích thước partition, token distribution và cách ứng dụng đọc/ghi quyết định.
+**Takeaway:** A single partition key uses **one column** to locate a partition; a composite partition key uses **a combination of columns**. In both cases, choose keys based on **the queries to serve** and **data distribution characteristics**. Spring Data Cassandra helps represent both key styles via entities/repositories, but actual effectiveness is still governed by the CQL schema, partition size, token distribution, and how the application reads and writes.

@@ -1,45 +1,45 @@
-# Đo số lượng yêu cầu, độ trễ và tỷ lệ lỗi từng thao tác
+# Measuring Request Count, Latency, and Error Rate per Operation
 
-Service broker theo Open Service Broker API (OSB API) xử lý nhiều loại request có đặc tính khác nhau: đọc catalog, provision, update, deprovision, bind, unbind, fetch instance và polling trạng thái operation. Chỉ theo dõi CPU, memory hoặc tổng số HTTP request không đủ để biết broker có đang phục vụ platform đúng cách hay không. Một broker có thể trả HTTP nhanh nhưng provider xử lý chậm; request có thể trả `202 Accepted` thành công nhưng operation bất đồng bộ thất bại sau đó; hoặc một endpoint provision hoạt động tốt trong khi binding liên tục lỗi.
+A service broker implementing the Open Service Broker API (OSB API) handles several request types with distinct characteristics: reading the catalog, provisioning, updating, deprovisioning, binding, unbinding, fetching instances, and polling operation status. Monitoring only CPU, memory, or total HTTP requests is not enough to know whether the broker is serving the platform properly. A broker might respond over HTTP quickly while the provider processes slowly; a request might return `202 Accepted` successfully while the asynchronous operation fails later; or provisioning works fine while binding repeatedly fails.
 
-Để quan sát chất lượng từng thao tác, cần đo ít nhất ba nhóm dữ liệu:
+To observe the quality of each operation, measure at least three categories of telemetry:
 
-1. **Số lượng request:** mỗi operation nhận bao nhiêu request, bao nhiêu thành công, bị từ chối, được chấp nhận bất đồng bộ hoặc thất bại.
-2. **Độ trễ request:** thời gian broker xử lý HTTP request từ lúc nhận đến lúc trả response.
-3. **Tỷ lệ lỗi:** tỷ lệ request lỗi ở tầng HTTP và tỷ lệ operation nghiệp vụ thất bại sau khi được chấp nhận.
+1. **Request count:** how many requests each operation receives, and how many succeed, are rejected, are accepted asynchronously, or fail.
+2. **Request latency:** how long the broker takes to process an HTTP request from receipt to response.
+3. **Error rate:** the rate of HTTP-level errors and the rate of business operations failing after being accepted.
 
-Hai loại độ trễ và lỗi này không giống nhau. Với operation bất đồng bộ, HTTP request có thể hoàn tất trong vài mili giây bằng `202 Accepted`, trong khi việc tạo database mất vài phút. Vì vậy, broker cần theo dõi cả thời gian chấp nhận request lẫn thời gian hoàn tất operation.
+These two types of latency and error are not the same. For asynchronous operations, the HTTP request can finish in milliseconds with `202 Accepted`, while creating a database takes several minutes. Therefore, the broker must track both request acceptance time and operation completion time.
 
-## 1. Những thao tác cần được đo riêng
+## 1. Operations That Must Be Measured Separately
 
-Một broker nên xác định danh sách operation ổn định và gắn metric với từng operation. Có thể nhóm như sau:
+A broker should define a stable list of operations and attach metrics to each one. They can be grouped as follows:
 
-| Operation | HTTP endpoint điển hình | Mục đích |
+| Operation | Typical HTTP Endpoint | Purpose |
 |---|---|---|
-| `catalog` | `GET /v2/catalog` | Trả danh sách service offering và plan |
-| `provision` | `PUT /v2/service_instances/{instance_id}` | Tạo service instance |
-| `update` | `PATCH /v2/service_instances/{instance_id}` | Cập nhật cấu hình instance |
-| `deprovision` | `DELETE /v2/service_instances/{instance_id}` | Thu hồi instance |
-| `bind` | `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Tạo binding cho consumer |
-| `unbind` | `DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Thu hồi binding |
-| `fetch_instance` | `GET /v2/service_instances/{instance_id}` | Truy xuất thông tin instance khi broker công bố capability |
-| `fetch_binding` | `GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Truy xuất thông tin binding khi được hỗ trợ |
-| `last_operation` | `GET .../last_operation` | Trả trạng thái operation bất đồng bộ |
+| `catalog` | `GET /v2/catalog` | Returns the list of service offerings and plans |
+| `provision` | `PUT /v2/service_instances/{instance_id}` | Creates a service instance |
+| `update` | `PATCH /v2/service_instances/{instance_id}` | Updates instance configuration |
+| `deprovision` | `DELETE /v2/service_instances/{instance_id}` | Deprovisions an instance |
+| `bind` | `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Creates a binding for a consumer |
+| `unbind` | `DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Revokes a binding |
+| `fetch_instance` | `GET /v2/service_instances/{instance_id}` | Retrieves instance details when the broker advertises the capability |
+| `fetch_binding` | `GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Retrieves binding details when supported |
+| `last_operation` | `GET .../last_operation` | Returns asynchronous operation status |
 
-Không nên gộp tất cả vào metric `http_requests_total` rồi chỉ xem tổng. Nếu tổng request tăng nhưng không biết operation nào tăng, khó xác định đó là platform polling bình thường, retry do timeout hay một đợt provision mới.
+Do not lump everything into `http_requests_total` and look only at the aggregate. If total requests spike without knowing which operation increased, it is hard to tell whether it is normal platform polling, timeout retries, or a new wave of provisions.
 
-Ngoài operation, có thể phân loại theo một số chiều có tập giá trị hữu hạn:
+Beyond operation, you can break down by a few bounded-value dimensions:
 
-- Kết quả: `success`, `accepted_async`, `client_error`, `server_error`, `conflict`, `cancelled`.
+- Outcome: `success`, `accepted_async`, `client_error`, `server_error`, `conflict`, `cancelled`.
 - HTTP status family: `2xx`, `4xx`, `5xx`.
 - Provider type: `postgres`, `kubernetes`, `object_storage`.
-- Loại execution: `sync`, `async`.
+- Execution mode: `sync`, `async`.
 
-Chỉ thêm tag nếu nó giúp trả lời một câu hỏi vận hành cụ thể. Mỗi tag mới làm tăng số time series mà hệ thống monitoring phải lưu.
+Add a tag only if it answers a specific operational question. Every new tag multiplies the number of time series the monitoring system must store.
 
-## 2. Phân biệt HTTP request với operation nghiệp vụ
+## 2. Distinguishing HTTP Requests from Business Operations
 
-Một HTTP request là một lần platform gọi broker. Một operation nghiệp vụ có thể kéo dài qua nhiều request và worker:
+An HTTP request is a single platform call to the broker. A business operation can span multiple requests and workers:
 
 ```mermaid
 sequenceDiagram
@@ -50,47 +50,47 @@ sequenceDiagram
     participant P as Provider
 
     CF->>B: PUT provision
-    B->>DB: Lưu operation IN_PROGRESS
+    B->>DB: Save operation IN_PROGRESS
     B-->>CF: 202 Accepted + operation ID
-    Note over B,CF: HTTP request kết thúc
-    W->>P: Tạo database
+    Note over B,CF: HTTP request ends
+    W->>P: Create database
     P-->>W: Provider resource ID
-    W->>DB: Lưu SUCCEEDED
+    W->>DB: Save SUCCEEDED
     CF->>B: GET last_operation
-    B->>DB: Đọc operation
+    B->>DB: Read operation
     DB-->>B: SUCCEEDED
     B-->>CF: 200 OK + state succeeded
 ```
 
-Trong ví dụ này:
+In this example:
 
-- Request `provision` được tính một lần khi broker nhận `PUT`.
-- HTTP request duration đo thời gian từ lúc broker nhận `PUT` đến lúc trả `202`.
-- Operation duration đo thời gian từ lúc operation bắt đầu đến lúc worker ghi trạng thái terminal `SUCCEEDED` hoặc `FAILED`.
-- Mỗi lần platform gọi `last_operation` là một HTTP request riêng; nó không phải một provision mới.
+- The `provision` request is counted once when the broker receives `PUT`.
+- HTTP request duration measures the time from when the broker receives `PUT` until it returns `202`.
+- Operation duration measures the time from when the operation starts until the worker persists the terminal state `SUCCEEDED` or `FAILED`.
+- Each time the platform calls `last_operation` is a separate HTTP request; it is not a new provision.
 
-Nếu chỉ đo `http.server.requests`, dashboard có thể cho thấy provision rất nhanh vì broker trả `202` ngay. Điều đó không cho biết provider có hoàn thành trong SLA hay không. Cần có metric riêng cho lifecycle operation.
+If you only measure `http.server.requests`, dashboards may show provision as very fast because the broker returns `202` immediately. That says nothing about whether the provider completes within the SLA. Separate metrics are needed for the operation lifecycle.
 
-## 3. Bộ metric tối thiểu
+## 3. Minimal Metric Set
 
-Một bộ metric hữu ích cho từng operation gồm:
+A useful metric set for each operation includes:
 
-| Metric logic | Loại | Câu hỏi |
+| Logical Metric | Type | Question Answered |
 |---|---|---|
-| Request count | Counter | Có bao nhiêu request được nhận và kết quả ra sao? |
-| Request duration | Timer/Histogram | Broker mất bao lâu để trả HTTP response? |
-| Operation started | Counter | Có bao nhiêu operation nghiệp vụ được tạo? |
-| Operation duration | Timer/Histogram | Operation mất bao lâu từ lúc bắt đầu đến lúc kết thúc? |
-| Operation outcome | Counter | Có bao nhiêu operation thành công hoặc thất bại? |
-| Active operations | Gauge | Hiện có bao nhiêu operation đang chạy? |
-| Provider call duration | Timer/Histogram | Broker mất bao lâu khi gọi provider? |
-| Provider call errors | Counter | Provider call lỗi theo loại nào? |
+| Request count | Counter | How many requests were received and with what outcome? |
+| Request duration | Timer/Histogram | How long did the broker take to return an HTTP response? |
+| Operation started | Counter | How many business operations were created? |
+| Operation duration | Timer/Histogram | How long did the operation take from start to finish? |
+| Operation outcome | Counter | How many operations succeeded or failed? |
+| Active operations | Gauge | How many operations are currently running? |
+| Provider call duration | Timer/Histogram | How long did the broker spend calling the provider? |
+| Provider call errors | Counter | Which types of errors occurred on provider calls? |
 
-Không phải metric nào cũng cần được tạo ngay trong phiên bản đầu tiên. Có thể bắt đầu bằng request count, request duration, operation duration và outcome, sau đó bổ sung provider metrics khi cần phân tích nguyên nhân.
+Not every metric needs to exist in the first version. You can start with request count, request duration, operation duration, and outcome, then add provider metrics when root-cause analysis requires them.
 
-### 3.1. Tên metric đề xuất
+### 3.1. Suggested Metric Names
 
-Ví dụ tên metric Micrometer:
+Example Micrometer metric names:
 
 ```text
 broker.osb.requests
@@ -103,7 +103,7 @@ broker.provider.request.duration
 broker.provider.errors
 ```
 
-Khi xuất sang Prometheus, tên metric thường được chuẩn hóa thành dạng underscore; Timer thường có hậu tố `_seconds`, Counter thường có hậu tố `_total`. Ví dụ:
+When exported to Prometheus, metric names are typically normalized to underscores; Timers typically get the `_seconds` suffix, and Counters typically get the `_total` suffix. For example:
 
 ```text
 broker_osb_requests_total
@@ -112,13 +112,13 @@ broker_osb_operations_completed_total
 broker_osb_operation_duration_seconds_bucket
 ```
 
-Tên cụ thể có thể phụ thuộc registry và convention đang cấu hình. Hãy kiểm tra endpoint `/actuator/prometheus` của ứng dụng để dùng đúng tên thực tế trong PromQL.
+Exact names depend on the registry and naming conventions configured. Inspect the application's `/actuator/prometheus` endpoint so you use the actual metric names in PromQL.
 
-## 4. Đếm request theo operation và kết quả
+## 4. Counting Requests by Operation and Outcome
 
-Counter phù hợp để đếm số lần một sự kiện xảy ra. Với OSB broker, nên tăng counter cho từng request và gắn tag operation cùng kết quả đã phân loại.
+Counters are suitable for counting how many times an event occurs. For an OSB broker, increment a counter per request tagged with the operation and classified outcome.
 
-Ví dụ metric logic:
+Example logical metric:
 
 ```text
 broker.osb.requests{
@@ -127,35 +127,35 @@ broker.osb.requests{
 }
 ```
 
-Một bộ kết quả có thể được chuẩn hóa như sau:
+A normalized outcome set can be defined as follows:
 
-| Result | Ý nghĩa |
+| Result | Meaning |
 |---|---|
-| `success` | Request hoàn tất đồng bộ thành công |
-| `accepted_async` | Broker chấp nhận operation bất đồng bộ và trả `202` |
-| `client_error` | Request không hợp lệ hoặc không được phép, thường là `4xx` |
-| `conflict` | Request xung đột trạng thái hoặc concurrency |
-| `server_error` | Broker không xử lý được request, thường là `5xx` |
-| `cancelled` | Request bị client hủy hoặc kết nối đóng trước khi hoàn tất |
+| `success` | Request completed synchronously and succeeded |
+| `accepted_async` | Broker accepted an asynchronous operation and returned `202` |
+| `client_error` | Request was invalid or unauthorized, typically `4xx` |
+| `conflict` | Request hit a state or concurrency conflict |
+| `server_error` | Broker failed to process the request, typically `5xx` |
+| `cancelled` | Request was cancelled by the client or the connection closed before completion |
 
-`accepted_async` không phải lỗi. `AsyncRequired` hoặc `ConcurrencyError` có thể được biểu diễn bằng `422` theo OSB, nhưng dashboard nên phân biệt lỗi protocol/validation với lỗi hệ thống. Có thể thêm một tag `error_type` với tập giá trị nhỏ, chẳng hạn `validation`, `not_found`, `concurrency`, `provider_unavailable`, `internal`; không dùng exception message làm tag.
+`accepted_async` is not an error. `AsyncRequired` or `ConcurrencyError` may be represented with `422` under OSB, but dashboards should separate protocol/validation errors from system failures. You can add an `error_type` tag with a small set of values such as `validation`, `not_found`, `concurrency`, `provider_unavailable`, `internal`; never use exception messages as tags.
 
-### 4.1. Đếm theo HTTP layer và business layer
+### 4.1. Counting at the HTTP Layer and Business Layer
 
-Spring Boot Actuator với Micrometer tự động tạo metric HTTP server, thường là `http.server.requests` cho MVC/WebFlux khi instrumentation tương ứng được bật. Metric này giúp theo dõi method, route template, status, outcome và exception ở tầng web.
+Spring Boot Actuator with Micrometer automatically creates HTTP server metrics, typically `http.server.requests` for MVC/WebFlux when the corresponding instrumentation is enabled. This metric tracks method, route template, status, outcome, and exception at the web layer.
 
-Metric nghiệp vụ `broker.osb.requests` bổ sung chiều `operation` theo ngữ nghĩa OSB. Không nên bỏ metric HTTP mặc định; hai metric phục vụ hai câu hỏi khác nhau:
+The business metric `broker.osb.requests` adds the `operation` dimension with OSB semantics. Do not disable the default HTTP metric; the two metrics answer different questions:
 
-- HTTP metric: endpoint nào chậm hoặc trả status lỗi?
-- OSB operation metric: provision, bind hay deprovision đang có vấn đề?
+- HTTP metric: which endpoint is slow or returning error statuses?
+- OSB operation metric: is provision, bind, or deprovision having trouble?
 
-Nếu tự thêm một WebFilter/Servlet filter đếm toàn bộ request, hãy xác định rõ có đang đếm trùng với HTTP server metric hay không. Có thể giữ HTTP metric tự động và chỉ instrument operation tại service/use case.
+If you add a custom `WebFilter`/Servlet filter counting all requests, check whether it duplicates the HTTP server metric. You can keep the automatic HTTP metric and instrument operations at the service/use-case layer.
 
-## 5. Đo độ trễ request
+## 5. Measuring Request Latency
 
-Timer của Micrometer ghi nhận thời gian và số lần thực hiện. Đối với HTTP request, Spring Boot đã có instrumentation tự động. Với metric nghiệp vụ, có thể đo thời gian chạy của service method hoặc use case.
+Micrometer's `Timer` records duration and invocation count. For HTTP requests, Spring Boot already provides automatic instrumentation. For business metrics, you can time the service method or use case.
 
-Ví dụ với một use case reactive:
+Example with a reactive use case:
 
 ```java
 import java.util.concurrent.atomic.AtomicReference;
@@ -220,43 +220,43 @@ public class InstrumentedProvisionUseCase {
 }
 ```
 
-`ProvisionUseCase`, `ProvisionCommand`, `ProvisionResult` và các exception là abstraction của ứng dụng; ví dụ giả định `ProvisionResult.acceptedAsync()` cho biết broker đã chấp nhận xử lý bất đồng bộ. Lớp `Mono.defer()` bên trong cũng bảo đảm lỗi phát sinh đồng bộ khi gọi `delegate.execute()` được đưa vào reactive chain để timer và counter vẫn được ghi. Nếu operation đã được chuyển sang worker, request timer chỉ dừng khi HTTP request hoàn tất; không giữ timer request mở trong toàn bộ thời gian worker chạy.
+`ProvisionUseCase`, `ProvisionCommand`, `ProvisionResult`, and the exceptions are application abstractions; the example assumes `ProvisionResult.acceptedAsync()` indicates the broker accepted asynchronous processing. The inner `Mono.defer()` also ensures that synchronous exceptions thrown when invoking `delegate.execute()` enter the reactive chain so the timer and counter are still recorded. If the operation is handed off to a worker, the request timer stops when the HTTP request finishes; do not keep the request timer open for the entire worker execution time.
 
-Với các endpoint khác, có thể dùng decorator hoặc helper chung nhận operation name từ một enum cố định. Không lấy operation name trực tiếp từ URL tùy ý.
+For other endpoints, use a shared decorator or helper accepting the operation name from a fixed enum. Never derive the operation name directly from an arbitrary URL.
 
-### 5.1. Đo thời gian ở đúng ranh giới
+### 5.1. Timing at the Right Boundaries
 
-Đối với một request provision, các khoảng thời gian có thể được đo riêng:
+For a provision request, separate intervals can be timed individually:
 
-| Khoảng thời gian | Bắt đầu | Kết thúc |
+| Interval | Start | End |
 |---|---|---|
-| HTTP request | Web server nhận request | Response được ghi/xử lý xong |
-| Broker use case | Service method bắt đầu | Use case trả kết quả đồng bộ hoặc async acceptance |
-| Provider call | Trước khi gọi provider | Nhận response hoặc timeout |
-| Async operation | Operation được lưu `IN_PROGRESS` | Operation chuyển `SUCCEEDED`/`FAILED` |
-| Queue wait | Worker enqueue | Worker bắt đầu xử lý |
+| HTTP request | Web server receives request | Response is written/completed |
+| Broker use case | Service method starts | Use case returns sync result or async acceptance |
+| Provider call | Before calling provider | Response received or timeout |
+| Async operation | Operation persisted as `IN_PROGRESS` | Operation transitions to `SUCCEEDED`/`FAILED` |
+| Queue wait | Worker enqueues | Worker starts processing |
 
-Nếu chỉ đo tổng request duration, không thể biết thời gian chậm nằm ở authentication, database, queue hay provider. Instrument các dependency quan trọng giúp tìm nguyên nhân mà không cần ghi quá nhiều log.
+If you only measure total request duration, you cannot tell whether slowness came from authentication, database, queue, or provider. Instrumenting key dependencies pinpoints the cause without excessive logging.
 
-## 6. Đo độ trễ operation bất đồng bộ
+## 6. Measuring Asynchronous Operation Latency
 
-Với operation async, thời điểm bắt đầu và kết thúc phải được lưu bền vững. Worker có thể chạy trên replica khác hoặc process khác với HTTP request ban đầu, nên không thể chỉ giữ `Timer.Sample` trong memory của controller.
+For async operations, start and end timestamps must be persisted durably. The worker may run on a different replica or process than the initial HTTP request, so you cannot hold a `Timer.Sample` only in the controller's memory.
 
-Operation record nên lưu:
+The operation record should store:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| `operation_id` | Định danh operation |
+| `operation_id` | Operation identifier |
 | `operation_type` | `provision`, `update`, `deprovision`, `bind`, `unbind` |
-| `started_at` | Thời điểm operation được chấp nhận/đưa vào xử lý |
-| `completed_at` | Thời điểm đạt trạng thái terminal |
-| `state` | `IN_PROGRESS`, `SUCCEEDED`, `FAILED` hoặc state nội bộ tương đương |
-| `provider_operation_id` | Job ID phía provider nếu có |
-| `failure_code` | Mã lỗi chuẩn hóa nếu thất bại |
+| `started_at` | Timestamp when the operation was accepted/started |
+| `completed_at` | Timestamp when it reached a terminal state |
+| `state` | `IN_PROGRESS`, `SUCCEEDED`, `FAILED`, or internal equivalent |
+| `provider_operation_id` | Provider-side job ID if available |
+| `failure_code` | Normalized error code on failure |
 
-Khi worker hoàn tất, tính duration từ timestamp bền vững và ghi Timer/counter với tag operation và outcome. Nếu broker restart, operation duration vẫn có thể được tính đúng vì timestamp không nằm trong bộ nhớ process.
+When the worker finishes, compute the duration from the persisted timestamps and record the Timer/counter tagged with operation and outcome. If the broker restarts, operation duration can still be computed accurately because timestamps do not live in process memory.
 
-Ví dụ:
+Example:
 
 ```java
 public Mono<Void> recordOperationCompletion(OperationRecord operation) {
@@ -277,55 +277,55 @@ public Mono<Void> recordOperationCompletion(OperationRecord operation) {
 }
 ```
 
-`OperationRecord`, `OperationType` và `OperationState` là model của ứng dụng. Đoạn code chỉ minh họa việc ghi metric tại thời điểm operation chuyển sang trạng thái cuối. Hãy bảo đảm logic completion chỉ chạy một lần cho mỗi transition terminal; nếu worker retry sau crash, cần idempotency hoặc event/outbox deduplication để không tăng counter và ghi Timer hai lần.
+`OperationRecord`, `OperationType`, and `OperationState` are application models. The snippet simply illustrates recording metrics when the operation transitions to its final state. Ensure completion logic runs only once per terminal transition; if a worker retries after a crash, idempotency or event/outbox deduplication is required so counters and timers are not recorded twice.
 
-### 6.1. Theo dõi operation đang chạy
+### 6.1. Tracking In-Progress Operations
 
-Một gauge có thể cho biết số operation hiện đang `IN_PROGRESS`. Có hai cách:
+A gauge can report how many operations are currently `IN_PROGRESS`. There are two approaches:
 
-- Gauge cục bộ đếm số task đang chạy trong một process, hữu ích cho worker utilization.
-- Gauge tổng hợp từ operation store, hữu ích cho tổng backlog của toàn broker.
+- A local gauge counting tasks actively running in one process, useful for worker utilization.
+- An aggregate gauge from the operation store, useful for overall broker backlog.
 
-Không để mọi replica cùng query một tổng số toàn cục rồi expose cùng giá trị dưới metric không phân biệt instance; Prometheus sẽ scrape mỗi replica và có thể cộng lặp số liệu. Nếu cần tổng toàn cục, dùng một exporter/collector chuyên biệt hoặc metric được phân vùng rõ ràng.
+Do not let every replica query the same global total and expose it under an instance-agnostic metric; Prometheus scrapes each replica and may double-count values. If a global total is needed, use a dedicated exporter/collector or clearly scoped metrics.
 
-Có thể bổ sung metric tuổi operation lâu nhất hoặc số operation quá SLA. Đây thường là tín hiệu tốt hơn một gauge tổng đơn thuần vì backlog nhỏ nhưng bị kẹt lâu vẫn là vấn đề.
+You can also add metrics for the oldest in-progress operation age or the count of operations exceeding SLA. These are often stronger signals than a raw total gauge because a small backlog stuck for a long time is still a problem.
 
-## 7. Định nghĩa và tính tỷ lệ lỗi
+## 7. Defining and Calculating Error Rates
 
-Không nên gộp mọi HTTP `4xx` và `5xx` vào một tỷ lệ lỗi duy nhất. Platform gửi parameters sai, request không được phép hoặc operation conflict là những sự kiện khác với broker crash hay provider outage.
+Do not combine all HTTP `4xx` and `5xx` responses into a single error rate. The platform sending invalid parameters, unauthorized requests, or operation conflicts is fundamentally different from a broker crash or provider outage.
 
-Nên theo dõi ít nhất ba tỷ lệ:
+Track at least three rates:
 
-1. **HTTP server error rate:** request kết thúc bằng `5xx` trên tổng request liên quan.
-2. **Client/protocol rejection rate:** request kết thúc bằng `4xx`, chia theo error type.
-3. **Operation failure rate:** operation đã được chấp nhận nhưng cuối cùng chuyển sang `FAILED` trên tổng operation đã kết thúc.
+1. **HTTP server error rate:** requests ending in `5xx` over total relevant requests.
+2. **Client/protocol rejection rate:** requests ending in `4xx`, broken down by error type.
+3. **Operation failure rate:** accepted operations that ultimately transition to `FAILED` over total completed operations.
 
-Ví dụ phân loại:
+Classification examples:
 
-| Tình huống | HTTP result | Operation result |
+| Scenario | HTTP Result | Operation Result |
 |---|---|---|
-| Provision đồng bộ thành công | `2xx` | `succeeded` |
-| Provision async được chấp nhận | `202` | Chưa terminal |
-| Parameters không hợp lệ | `4xx` | Không có operation được bắt đầu hoặc validation failed theo policy |
-| Concurrency conflict | `422` theo OSB error mapping | Operation hiện tại có thể vẫn đang chạy; không tính operation đó là failed chỉ vì retry bị từ chối |
-| Provider timeout sau khi đã nhận request | Có thể `5xx` hoặc async operation tiếp tục `IN_PROGRESS` | `unknown`/retrying trước khi có kết luận |
-| Async provision kết thúc failed | Polling response phản ánh `failed` | `failed` |
-| Deprovision tài nguyên đã biến mất | `410 Gone` theo OSB delete semantics | Mục tiêu xóa đã đạt; không coi là lỗi hệ thống |
+| Synchronous provision succeeds | `2xx` | `succeeded` |
+| Async provision accepted | `202` | Not yet terminal |
+| Invalid parameters | `4xx` | No operation started or validation failed per policy |
+| Concurrency conflict | `422` per OSB error mapping | Existing operation may still be running; do not mark it failed just because a retry was rejected |
+| Provider timeout after accepting request | Possibly `5xx` or async operation stays `IN_PROGRESS` | `unknown`/retrying before final conclusion |
+| Async provision finishes failed | Polling response reflects `failed` | `failed` |
+| Deprovision of already missing resource | `410 Gone` per OSB delete semantics | Deletion goal achieved; do not treat as system error |
 
-`202 Accepted` không phải lỗi và không nên nằm trong numerator của server error rate. `410 Gone` trong delete semantics có thể biểu thị trạng thái đích đã đạt. `ConcurrencyError` hoặc `AsyncRequired` là protocol/business outcome cần theo dõi riêng, không tự động được tính là lỗi hạ tầng.
+`202 Accepted` is not an error and must not be in the numerator of the server error rate. `410 Gone` in delete semantics can represent that the target state is already met. `ConcurrencyError` or `AsyncRequired` are protocol/business outcomes to track separately, not automatically counted as infrastructure errors.
 
-## 8. Histogram và percentile latency
+## 8. Histograms and Latency Percentiles
 
-Average latency có thể che giấu một nhóm request rất chậm. Ví dụ 99 request hoàn tất trong 50 ms và một request mất 10 giây; average không cho biết rõ trải nghiệm của request chậm nhất.
+Average latency can hide a subset of very slow requests. For example, 99 requests finish in 50 ms and one request takes 10 seconds; the average does not reveal the experience of the slowest request.
 
-Percentile giúp quan sát phân phối:
+Percentiles show the distribution:
 
-- **p50:** một nửa request nhanh hơn hoặc bằng giá trị này.
-- **p90:** 90% request nhanh hơn hoặc bằng giá trị này.
-- **p95:** 95% request nhanh hơn hoặc bằng giá trị này.
-- **p99:** 99% request nhanh hơn hoặc bằng giá trị này.
+- **p50:** half of requests are faster than or equal to this value.
+- **p90:** 90% of requests are faster than or equal to this value.
+- **p95:** 95% of requests are faster than or equal to this value.
+- **p99:** 99% of requests are faster than or equal to this value.
 
-Với Prometheus, histogram bucket cho phép tổng hợp percentile giữa nhiều broker replica. Micrometer Timer có thể publish histogram theo cấu hình:
+With Prometheus, histogram buckets allow aggregating percentiles across multiple broker replicas. Micrometer `Timer` can publish histograms via configuration:
 
 ```yaml
 management:
@@ -337,15 +337,15 @@ management:
         http.server.requests: true
 ```
 
-Bucket cần phù hợp với SLA. Request HTTP có thể dùng các ngưỡng mili giây đến vài giây; operation provision/deprovision có thể cần ngưỡng từ vài giây đến nhiều phút. Không dùng cùng một bucket range cho request nhanh và operation dài nếu điều đó khiến phân phối khó đọc.
+Buckets must match the SLA. HTTP requests may use thresholds from milliseconds to a few seconds; provision/deprovision operations may need thresholds from seconds to many minutes. Do not reuse the same bucket range for fast requests and long operations if that makes the distribution unreadable.
 
-Percentile tính trực tiếp trong từng process không thể cộng hoặc lấy trung bình chính xác giữa các replica. Nếu dùng Prometheus, ưu tiên histogram bucket và tính quantile ở server bằng `histogram_quantile()`.
+Percentiles computed locally inside each process cannot be accurately summed or averaged across replicas. With Prometheus, prefer histogram buckets and calculate quantiles server-side using `histogram_quantile()`.
 
-## 9. Truy vấn PromQL cơ bản
+## 9. Basic PromQL Queries
 
-Giả sử Micrometer xuất counter và histogram theo tên đã chuẩn hóa như sau.
+Assume Micrometer exports counters and histograms using the normalized names below.
 
-### 9.1. Số request mỗi giây theo operation
+### 9.1. Requests per Second by Operation
 
 ```promql
 sum by (operation) (
@@ -353,7 +353,7 @@ sum by (operation) (
 )
 ```
 
-`rate()` tính tốc độ tăng counter trung bình trong cửa sổ 5 phút. Có thể dùng `increase()` để xem tổng số request trong khoảng thời gian:
+`rate()` calculates the average counter increase rate over a 5-minute window. You can use `increase()` to inspect the total number of requests over a time range:
 
 ```promql
 sum by (operation, result) (
@@ -361,9 +361,9 @@ sum by (operation, result) (
 )
 ```
 
-### 9.2. Tỷ lệ HTTP server error
+### 9.2. HTTP Server Error Rate
 
-Metric custom `broker_osb_requests_total` chỉ phản ánh những request đi qua điểm instrumentation nghiệp vụ. Để bao gồm lỗi xảy ra trước service layer, chẳng hạn authentication, routing hoặc request parsing, dùng HTTP server metric tự động của Spring Boot:
+The custom metric `broker_osb_requests_total` only reflects requests that reach the business instrumentation point. To include errors occurring before the service layer—such as authentication, routing, or request parsing—use Spring Boot's automatic HTTP server metric:
 
 ```promql
 sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
@@ -371,9 +371,9 @@ sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
 clamp_min(sum(rate(http_server_requests_seconds_count[5m])), 1)
 ```
 
-Tên metric/tag có thể thay đổi theo phiên bản và registry; kiểm tra `/actuator/prometheus` trước khi dùng query. Nếu cần tính error rate riêng cho OSB endpoint, lọc theo route template `uri` sau khi xác nhận tag thực tế.
+Metric/tag names can vary by version and registry; inspect `/actuator/prometheus` before using the query. If you need an error rate specific to OSB endpoints, filter by route template `uri` after verifying the actual tag values.
 
-Tỷ lệ từ business metric có thể tính riêng như sau:
+The rate from the business metric can be calculated separately as:
 
 ```promql
 sum(rate(broker_osb_requests_total{result="server_error"}[5m]))
@@ -381,9 +381,9 @@ sum(rate(broker_osb_requests_total{result="server_error"}[5m]))
 clamp_min(sum(rate(broker_osb_requests_total[5m])), 1)
 ```
 
-Nếu counter chỉ ghi sau khi request kết thúc, mẫu số là các request đã được phân loại. Nếu muốn tính mọi request đã bắt đầu kể cả request bị process kill, cần metric ingress/gateway hoặc instrumentation tăng counter tại thời điểm nhận request.
+If the counter is recorded only after the request finishes, the denominator consists of classified requests. If you want to count every started request including those interrupted by process kill, you need an ingress/gateway metric or instrumentation that increments a counter when the request arrives.
 
-### 9.3. p95 request duration theo operation
+### 9.3. p95 Request Duration by Operation
 
 ```promql
 histogram_quantile(
@@ -394,9 +394,9 @@ histogram_quantile(
 )
 ```
 
-Kết quả cho biết p95 của HTTP/use-case request duration theo operation. Xác nhận Timer được cấu hình publish histogram và tên bucket đúng với endpoint Prometheus.
+The result shows the p95 HTTP/use-case request duration per operation. Confirm that the `Timer` is configured to publish histograms and that bucket names match the Prometheus endpoint.
 
-### 9.4. Tỷ lệ operation thất bại
+### 9.4. Operation Failure Rate
 
 ```promql
 sum(rate(broker_osb_operations_completed_total{outcome="failed"}[15m]))
@@ -404,9 +404,9 @@ sum(rate(broker_osb_operations_completed_total{outcome="failed"}[15m]))
 clamp_min(sum(rate(broker_osb_operations_completed_total[15m])), 1)
 ```
 
-Tỷ lệ này chỉ xét operation đã hoàn tất. Nếu nhiều operation vẫn đang chạy, hãy hiển thị thêm active operation count và tuổi operation để tránh kết luận hệ thống khỏe chỉ vì chưa có kết quả cuối.
+This ratio considers only completed operations. If many operations are still running, also display active operation count and operation age so you do not assume the system is healthy just because final outcomes have not arrived yet.
 
-### 9.5. p99 operation duration
+### 9.5. p99 Operation Duration
 
 ```promql
 histogram_quantile(
@@ -417,22 +417,22 @@ histogram_quantile(
 )
 ```
 
-Dùng cửa sổ đủ dài để có số mẫu phù hợp. Khi lượng operation thấp, percentile có thể dao động mạnh; nên hiển thị sample count cùng percentile.
+Use a window long enough to gather an adequate sample size. When operation volume is low, percentiles can fluctuate sharply; display sample count alongside percentiles.
 
-## 10. Tránh metric cardinality cao
+## 10. Avoiding High Metric Cardinality
 
-Metric label tạo thành các chiều time series. Nếu gắn mỗi service instance ID hoặc binding ID làm tag, số series có thể tăng theo số lượng resource và thời gian.
+Metric labels form time-series dimensions. If you attach each service instance ID or binding ID as a tag, the number of series can grow with resource count and time.
 
-Không dùng các giá trị sau làm label mặc định:
+Do not use the following values as default labels:
 
 - `service_instance_id`, `binding_id`, `app_guid`.
-- Organization, space, tenant hoặc user ID.
-- Provider resource ID, database name hoặc volume ID.
-- Raw URL có path parameter hoặc query string.
-- Exception message, stack trace hoặc request body.
-- Credentials, token hoặc email.
+- Organization, space, tenant, or user IDs.
+- Provider resource ID, database name, or volume ID.
+- Raw URLs containing path parameters or query strings.
+- Exception messages, stack traces, or request bodies.
+- Credentials, tokens, or email addresses.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 Counter.builder("broker.osb.requests")
@@ -442,7 +442,7 @@ Counter.builder("broker.osb.requests")
         .increment();
 ```
 
-Ví dụ an toàn hơn:
+Safer example:
 
 ```java
 Counter.builder("broker.osb.requests")
@@ -453,13 +453,13 @@ Counter.builder("broker.osb.requests")
         .increment();
 ```
 
-Nếu cần truy vết một instance cụ thể, dùng structured log hoặc distributed trace với access control và retention phù hợp. Metric dành cho thống kê tổng hợp, không phải kho lưu danh sách mọi resource.
+If you need to trace a specific instance, use structured logs or distributed traces with proper access controls and retention. Metrics are for aggregate statistics, not a catalog of every resource.
 
-## 11. Tích hợp Micrometer và Spring Boot Actuator
+## 11. Integrating Micrometer and Spring Boot Actuator
 
-Spring Boot Actuator cung cấp endpoint để quan sát metric. Với Prometheus, thêm registry tương ứng và expose endpoint cần thiết.
+Spring Boot Actuator exposes endpoints for observing metrics. For Prometheus, add the corresponding registry and expose the required endpoint.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```groovy
 dependencies {
@@ -468,7 +468,7 @@ dependencies {
 }
 ```
 
-Quản lý version thông qua Spring Boot dependency management/BOM đang dùng. Cấu hình:
+Manage versions through the Spring Boot dependency management/BOM in use. Configuration:
 
 ```yaml
 management:
@@ -487,11 +487,11 @@ management:
         broker.osb.operation.duration: true
 ```
 
-Endpoint Prometheus thường là `/actuator/prometheus`. Không expose endpoint này công khai nếu chưa có network policy hoặc authentication phù hợp. Endpoint health và metrics có thể cần security rule riêng.
+The Prometheus endpoint is typically `/actuator/prometheus`. Do not expose this endpoint publicly without proper network policies or authentication. Health and metrics endpoints may require separate security rules.
 
-### 11.1. Tạo custom metric bằng MeterRegistry
+### 11.1. Creating Custom Metrics with MeterRegistry
 
-Ví dụ ghi counter và timer:
+Example recording counters and timers:
 
 ```java
 @Component
@@ -536,24 +536,24 @@ public class BrokerMetrics {
 }
 ```
 
-`BrokerMetrics` là component do ứng dụng định nghĩa. Nên tập trung tên metric và tag trong một class hoặc convention để các service không tự tạo tag khác nhau cho cùng operation. Nếu request có thể bị cancel, hãy quyết định rõ có đếm request bị cancel và cách phân loại duration.
+`BrokerMetrics` is an application-defined component. Centralize metric names and tags in one class or convention so services do not invent different tags for the same operation. If requests can be cancelled, decide explicitly whether cancelled requests are counted and how their duration is classified.
 
-### 11.2. Tận dụng metric HTTP tự động
+### 11.2. Leveraging Automatic HTTP Metrics
 
-Với Spring MVC/WebFlux, Spring Boot tích hợp Micrometer để ghi nhận request HTTP. Trước khi tự viết filter đo toàn bộ HTTP request, kiểm tra `/actuator/metrics/http.server.requests` hoặc `/actuator/prometheus` đã có metric chưa.
+With Spring MVC/WebFlux, Spring Boot integrates Micrometer to record HTTP requests. Before writing your own filter to time all HTTP requests, check `/actuator/metrics/http.server.requests` or `/actuator/prometheus` to see if metrics are already present.
 
-Metric tự động hữu ích cho:
+Automatic metrics are useful for:
 
-- Phân phối latency theo route template.
-- HTTP status và outcome.
-- Method và exception category.
-- Phát hiện endpoint cụ thể có p95/p99 tăng.
+- Latency distribution by route template.
+- HTTP status and outcome.
+- Method and exception category.
+- Detecting specific endpoints with rising p95/p99.
 
-Custom OSB metrics nên bổ sung operation name, operation outcome và lifecycle duration mà HTTP instrumentation không thể tự suy ra.
+Custom OSB metrics should add operation name, operation outcome, and lifecycle duration that HTTP instrumentation cannot infer on its own.
 
-## 12. Phân biệt provider latency và broker latency
+## 12. Separating Provider Latency from Broker Latency
 
-Một request provision có thể mất thời gian ở nhiều bước:
+A provision request can spend time across multiple steps:
 
 ```mermaid
 flowchart LR
@@ -569,9 +569,9 @@ flowchart LR
     QUEUE -. async worker .-> PROVIDER --> SAVE
 ```
 
-Với synchronous operation, provider latency có thể nằm trực tiếp trong request duration. Với asynchronous operation, provider latency nằm trong operation duration và worker metrics.
+For synchronous operations, provider latency sits directly inside request duration. For asynchronous operations, provider latency sits inside operation duration and worker metrics.
 
-Nên instrument provider call riêng theo provider type và operation:
+Instrument provider calls separately by provider type and operation:
 
 ```java
 Timer.Sample sample = Timer.start(registry);
@@ -585,114 +585,114 @@ return providerClient.createDatabase(command)
                         .register(registry)));
 ```
 
-Đoạn code là ví dụ trong một reactive method; `providerErrors` và `providerClient` là dependency do ứng dụng định nghĩa. Trong production, nên phân loại lỗi provider theo nhóm hữu hạn như `timeout`, `rate_limited`, `auth`, `not_found`, `server_error`, thay vì tag theo exception message.
+This snippet illustrates a reactive method; `providerErrors` and `providerClient` are application-defined dependencies. In production, classify provider errors into a bounded set such as `timeout`, `rate_limited`, `auth`, `not_found`, `server_error`, instead of tagging with exception messages.
 
-Khi request duration tăng nhưng provider duration ổn định, hãy kiểm tra authentication, database, queue wait hoặc serialization. Khi provider duration tăng đồng thời operation duration tăng, nguyên nhân có thể nằm ở provider hoặc network.
+When request duration rises while provider duration stays stable, inspect authentication, database, queue wait, or serialization. When provider duration rises alongside operation duration, the root cause likely lies in the provider or network.
 
-## 13. Dashboard cho service broker
+## 13. Dashboards for a Service Broker
 
-Dashboard nên giúp người trực vận hành trả lời nhanh các câu hỏi:
+Dashboards should help on-call engineers quickly answer:
 
-1. Operation nào đang nhận nhiều request nhất?
-2. p95/p99 request latency của provision, bind và delete có vượt ngưỡng không?
-3. HTTP 5xx rate có tăng không?
-4. Operation async nào thất bại hoặc bị kẹt?
-5. Provider nào đang chậm hoặc trả lỗi?
-6. Request polling có tăng bất thường do operation kéo dài không?
+1. Which operation is receiving the most requests?
+2. Are p95/p99 request latencies for provision, bind, and delete exceeding thresholds?
+3. Is the HTTP 5xx rate rising?
+4. Which async operations are failing or stuck?
+5. Which provider is slow or returning errors?
+6. Are polling requests spiking abnormally due to long-running operations?
 
-Một dashboard có thể chia thành các hàng:
+A dashboard can be organized into rows:
 
-| Panel | Nội dung |
+| Panel | Contents |
 |---|---|
-| Traffic | Request/s theo operation và result |
-| Latency | p50/p95/p99 request duration theo operation |
-| HTTP errors | 4xx và 5xx rate, phân loại theo operation |
-| Operation lifecycle | Started/completed, success/failure, active và oldest pending |
+| Traffic | Requests/s by operation and result |
+| Latency | p50/p95/p99 request duration by operation |
+| HTTP errors | 4xx and 5xx rates, broken down by operation |
+| Operation lifecycle | Started/completed, success/failure, active and oldest pending |
 | Async duration | p95/p99 provision/update/deprovision/bind duration |
-| Provider | Request latency, error rate, timeout và rate limit theo provider |
-| Saturation | CPU, memory, database pool, worker queue depth và concurrency |
+| Provider | Request latency, error rate, timeouts, and rate limits by provider |
+| Saturation | CPU, memory, database pool, worker queue depth, and concurrency |
 
-Đặt traffic, latency và errors ở phần đầu dashboard. Các metric saturation và provider dependency giúp tìm nguyên nhân ở phần dưới.
+Place traffic, latency, and errors at the top of the dashboard. Saturation and provider dependency metrics help diagnose root causes below.
 
-## 14. SLO và cảnh báo
+## 14. SLOs and Alerting
 
-SLO nên phản ánh trải nghiệm của platform và kết quả nghiệp vụ. Không nên đặt một ngưỡng duy nhất cho tất cả operation vì catalog, bind và provision có đặc tính khác nhau.
+SLOs should reflect the platform experience and business outcomes. Do not set a single threshold across all operations because catalog, bind, and provision have different characteristics.
 
-Ví dụ mục tiêu minh họa, cần điều chỉnh theo SLA thực tế:
+Illustrative targets to adjust based on actual SLAs:
 
-| Chỉ số | Mục tiêu mẫu | Phạm vi |
+| Indicator | Sample Target | Scope |
 |---|---|---|
-| Catalog p95 | Dưới 300 ms | HTTP request `catalog` |
-| Provision acceptance p95 | Dưới 1 s | Thời gian trả `200/202`, không phải hoàn tất provider |
-| Bind p95 | Dưới 2 s | Binding đồng bộ hoặc acceptance async |
-| HTTP 5xx rate | Dưới 1% | Request OSB trong cửa sổ đo |
-| Async provision completion | 99% hoàn tất trong 10 phút | Operation lifecycle |
-| Operation stuck | Không có operation `IN_PROGRESS` quá deadline | Operation store |
+| Catalog p95 | Under 300 ms | `catalog` HTTP request |
+| Provision acceptance p95 | Under 1 s | Time to return `200/202`, not provider completion |
+| Bind p95 | Under 2 s | Synchronous binding or async acceptance |
+| HTTP 5xx rate | Under 1% | OSB requests within measurement window |
+| Async provision completion | 99% completed within 10 minutes | Operation lifecycle |
+| Operation stuck | Zero `IN_PROGRESS` operations past deadline | Operation store |
 
-### 14.1. Cảnh báo latency
+### 14.1. Latency Alerts
 
-Cảnh báo khi p95 hoặc p99 tăng liên tục qua nhiều cửa sổ, thay vì alert chỉ từ một spike ngắn. Có thể dùng cả latency threshold và error budget burn rate.
+Alert when p95 or p99 remains elevated across multiple windows, rather than firing on a single brief spike. You can combine latency thresholds with error budget burn rates.
 
-### 14.2. Cảnh báo error rate
+### 14.2. Error Rate Alerts
 
-Tách alert:
+Separate alerts:
 
-- HTTP 5xx rate cao trên provision/bind/deprovision.
-- Operation failure rate cao sau khi async job kết thúc.
-- Provider timeout/rate limit tăng.
-- `UNKNOWN` operation hoặc queue retry tăng bất thường.
-- `4xx` tăng đột biến có thể cho thấy platform gửi request sai version, catalog mismatch hoặc credential bị lỗi.
+- High HTTP 5xx rate on provision/bind/deprovision.
+- High operation failure rate after async jobs complete.
+- Rising provider timeouts/rate limits.
+- `UNKNOWN` operations or abnormal queue retry spikes.
+- Sudden `4xx` spikes, which may indicate the platform sending wrong API versions, catalog mismatches, or bad credentials.
 
-Không alert ở mức nghiêm trọng chỉ vì `202 Accepted`, `410 Gone` trong delete semantics hoặc một số `4xx` expected như validation/concurrency. Cần phân loại theo outcome và business semantics.
+Do not fire critical alerts merely because of `202 Accepted`, `410 Gone` in delete semantics, or certain expected `4xx` responses such as validation/concurrency. Classify by outcome and business semantics.
 
-### 14.3. Alert fatigue
+### 14.3. Alert Fatigue
 
-Mỗi alert cần có:
+Every alert should include:
 
-- Điều kiện kích hoạt và thời gian duy trì.
-- Mức độ nghiêm trọng.
-- Dashboard hoặc log query liên quan.
-- Hành động điều tra đầu tiên.
-- Owner hoặc kênh xử lý.
+- Trigger condition and evaluation duration.
+- Severity level.
+- Related dashboard or log query.
+- Initial investigation action.
+- Owner or escalation channel.
 
-Tránh alert cho từng service instance ID vì số lượng lớn và dễ tạo nhiễu. Alert theo operation/provider/environment với cardinality thấp.
+Avoid alerting per service instance ID because their large count creates noise. Alert by low-cardinality dimensions such as operation/provider/environment.
 
-## 15. Theo dõi polling và retry
+## 15. Tracking Polling and Retries
 
-Platform có thể polling `last_operation` nhiều lần cho một async operation. Nếu operation hoàn tất chậm, số request polling có thể tăng dù số operation mới không tăng.
+Platforms may poll `last_operation` many times for a single async operation. If operations finish slowly, polling traffic can grow even when new operations do not.
 
-Nên đo riêng:
+Measure separately:
 
-- Số request `last_operation` mỗi giây.
-- Số operation async đang hoạt động.
-- Số lần poll trung bình trên mỗi operation.
-- Thời gian từ `202 Accepted` đến terminal state.
-- Số operation vượt deadline.
-- Số request retry/idempotency replay nếu broker có instrumentation.
+- `last_operation` requests per second.
+- Active async operations.
+- Average polls per operation.
+- Time from `202 Accepted` to terminal state.
+- Operations exceeding deadline.
+- Retry/idempotency replay requests if the broker instruments them.
 
-Không tính mỗi lần polling như một operation provision mới. Có thể tạo metric `broker.osb.polls` với tag `operation` và `result` để phân tích hành vi platform.
+Do not count each poll as a new provision operation. You can create a `broker.osb.polls` metric tagged with `operation` and `result` to analyze platform behavior.
 
-Nếu polling rate tăng đột biến, kiểm tra operation duration và response state. Platform có thể polling theo lịch bình thường, nhưng operation stuck hoặc trả `in progress` quá lâu cũng khiến request count tăng. Broker cần trả `last_operation` nhất quán và cập nhật terminal state kịp thời.
+If the polling rate spikes suddenly, inspect operation durations and response states. The platform may be polling on its normal schedule, yet stuck operations or ones returning `in progress` too long still drive up request counts. The broker must serve `last_operation` consistently and update terminal states promptly.
 
-## 16. Kiểm thử metric và instrumentation
+## 16. Testing Metrics and Instrumentation
 
-Metric cần được kiểm thử như một phần của behavior, đặc biệt với reactive flow và async worker.
+Metrics should be tested as part of system behavior, especially with reactive flows and async workers.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Provision đồng bộ thành công | Request counter tăng với `operation=provision`, `result=success`; request timer ghi duration |
-| Provision trả `202` | Request result là `accepted_async`; operation started tăng |
-| Async operation hoàn tất | Operation completed counter và operation duration được ghi một lần |
-| Async operation thất bại | Outcome `failed`; không ghi thành success |
-| Validation trả 4xx | Client error được phân loại riêng, không tính là server error |
-| Provider timeout | Provider error/duration ghi nhận; operation có thể `UNKNOWN` hoặc retrying |
-| Request bị cancel | Có outcome `cancelled` nếu policy instrumentation theo dõi cancellation |
-| Platform polling | Tăng metric `last_operation`/poll, không tăng provision operation count |
-| Hai replica xử lý cùng completion event | Counter/timer terminal không bị ghi hai lần |
-| Instance ID khác nhau | Không tạo metric time series riêng theo instance ID |
-| Route path chứa ID | HTTP metric dùng route template, không dùng raw path |
+| Synchronous provision succeeds | Request counter increments with `operation=provision`, `result=success`; request timer records duration |
+| Provision returns `202` | Request result is `accepted_async`; operation started increments |
+| Async operation completes | Operation completed counter and operation duration are recorded once |
+| Async operation fails | Outcome `failed`; not recorded as success |
+| Validation returns 4xx | Client error classified separately, not counted as server error |
+| Provider timeout | Provider error/duration recorded; operation may be `UNKNOWN` or retrying |
+| Request cancelled | Outcome `cancelled` recorded if instrumentation policy tracks cancellation |
+| Platform polling | Increments `last_operation`/poll metric, does not increment provision operation count |
+| Two replicas handle same completion event | Terminal counter/timer are not recorded twice |
+| Different instance IDs | No separate metric time series created per instance ID |
+| Route path contains IDs | HTTP metric uses route template, not raw path |
 
-Ví dụ test với `SimpleMeterRegistry`:
+Example test with `SimpleMeterRegistry`:
 
 ```java
 class BrokerMetricsTests {
@@ -721,45 +721,45 @@ class BrokerMetricsTests {
 }
 ```
 
-Test minh họa giả định `BrokerMetrics` là class ở phần trước. Cần thêm test cho async lifecycle, failure classification, cancellation và idempotent completion. `SimpleMeterRegistry` hữu ích cho unit test; integration test nên kiểm tra format thực tế của Prometheus registry và endpoint Actuator.
+This illustrative test assumes `BrokerMetrics` is the class from the earlier section. Add tests for the async lifecycle, failure classification, cancellation, and idempotent completion. `SimpleMeterRegistry` is great for unit tests; integration tests should verify the actual Prometheus registry format and Actuator endpoint.
 
-## 17. Lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ đo tổng HTTP request | Không biết operation nào đang có vấn đề | Gắn metric nghiệp vụ theo operation |
-| Xem `202` là thành công cuối cùng | Bỏ sót async failure và operation stuck | Đo acceptance và lifecycle riêng |
-| Xem mọi `4xx` là lỗi broker | Alert sai với validation hoặc concurrency expected | Phân loại client/protocol outcome |
-| Chỉ dùng average latency | Không thấy tail latency | Dùng histogram và p95/p99 |
-| Đo operation duration trong memory | Mất thời gian khi worker restart/đổi replica | Lưu started/completed timestamp bền vững |
-| Ghi metric terminal nhiều lần | Counter và duration bị nhân đôi | Deduplicate terminal transition |
-| Tag theo instance/binding ID | Cardinality tăng rất lớn | Dùng log/trace để truy vết resource cụ thể |
-| Dùng raw URL làm tag | Mỗi path parameter tạo series mới | Dùng route template hoặc operation enum |
-| Gộp provider và broker latency | Khó tìm dependency chậm | Đo provider call riêng |
-| Để mọi replica expose cùng global gauge | Prometheus cộng lặp giá trị | Dùng exporter chuyên biệt hoặc gauge theo instance |
-| Expose Actuator public | Lộ metric và thông tin runtime | Giới hạn network và authentication |
-| Không đo polling | Không phát hiện operation async chậm | Đo last-operation request và poll count riêng |
+| Measuring only total HTTP requests | Unknown which operation has an issue | Attach business metrics per operation |
+| Treating `202` as final success | Misses async failures and stuck operations | Measure acceptance and lifecycle separately |
+| Treating all `4xx` as broker errors | False alerts on expected validation or concurrency | Classify client/protocol outcomes |
+| Using only average latency | Hides tail latency | Use histograms and p95/p99 |
+| Measuring operation duration in memory | Loses timing on worker restart/replica change | Persist started/completed timestamps durably |
+| Recording terminal metrics multiple times | Counters and durations get doubled | Deduplicate terminal transitions |
+| Tagging by instance/binding ID | Cardinality explodes | Use logs/traces to investigate specific resources |
+| Using raw URLs as tags | Every path parameter creates a new series | Use route templates or an operation enum |
+| Merging provider and broker latency | Hard to identify slow dependencies | Measure provider calls separately |
+| Letting every replica expose the same global gauge | Prometheus double-counts values | Use a dedicated exporter or per-instance gauges |
+| Exposing Actuator publicly | Leaks metrics and runtime metadata | Restrict network access and require authentication |
+| Not measuring polling | Slow async operations go unnoticed | Measure `last_operation` requests and poll counts separately |
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-- [ ] Xác định operation list ổn định: catalog, provision, update, deprovision, bind, unbind, fetch và last operation.
-- [ ] Bật Micrometer HTTP server metrics cho MVC/WebFlux.
-- [ ] Bổ sung business counter theo operation và result.
-- [ ] Đo request duration riêng với operation lifecycle duration.
-- [ ] Lưu timestamp bắt đầu/kết thúc operation trong store bền vững.
-- [ ] Phân biệt `success`, `accepted_async`, `client_error`, `conflict`, `server_error` và `cancelled`.
-- [ ] Phân loại HTTP 4xx/5xx theo OSB semantics, không xem 202/410 expected là lỗi hệ thống.
-- [ ] Bật histogram cho request và operation Timer; chọn bucket phù hợp SLA.
-- [ ] Dùng p50/p95/p99 và sample count trên dashboard.
-- [ ] Đo provider latency/error và queue wait nếu có async worker.
-- [ ] Đo polling rate riêng; không tính poll là operation mới.
-- [ ] Tránh tag instance ID, binding ID, tenant ID, raw URL, secret hoặc exception message.
-- [ ] Expose `/actuator/prometheus` chỉ trên mạng monitoring được bảo vệ.
-- [ ] Tạo dashboard traffic, latency, error, operation lifecycle và provider dependency.
-- [ ] Thiết lập SLO/alert riêng cho request acceptance và async completion.
-- [ ] Kiểm thử metrics với success, failure, async, cancellation, retry và multi-replica.
+- [ ] Define a stable operation list: catalog, provision, update, deprovision, bind, unbind, fetch, and last operation.
+- [ ] Enable Micrometer HTTP server metrics for MVC/WebFlux.
+- [ ] Add business counters by operation and result.
+- [ ] Measure request duration separately from operation lifecycle duration.
+- [ ] Persist operation start/end timestamps in a durable store.
+- [ ] Distinguish `success`, `accepted_async`, `client_error`, `conflict`, `server_error`, and `cancelled`.
+- [ ] Classify HTTP 4xx/5xx per OSB semantics; do not treat expected 202/410 as system errors.
+- [ ] Enable histograms for request and operation Timers; choose SLA-appropriate buckets.
+- [ ] Use p50/p95/p99 and sample counts on dashboards.
+- [ ] Measure provider latency/errors and queue wait when using async workers.
+- [ ] Measure polling rate separately; do not count polls as new operations.
+- [ ] Avoid tagging instance ID, binding ID, tenant ID, raw URL, secrets, or exception messages.
+- [ ] Expose `/actuator/prometheus` only on a secured monitoring network.
+- [ ] Build dashboards for traffic, latency, errors, operation lifecycle, and provider dependencies.
+- [ ] Set separate SLOs/alerts for request acceptance and async completion.
+- [ ] Test metrics with success, failure, async, cancellation, retries, and multiple replicas.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
 - [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
 - [Spring Boot — HTTP Server Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html#actuator.metrics.supported.spring-mvc)
@@ -772,4 +772,4 @@ Test minh họa giả định `BrokerMetrics` là class ở phần trước. C�
 - [Open Service Broker API v2.17 Specification](https://github.com/openservicebrokerapi/servicebroker/blob/v2.17/spec.md)
 - [Spring Cloud Open Service Broker 4.4.1 — Reference Guide](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/reference/)
 
-Metric names và cấu hình trong bài là convention đề xuất cho broker. Metric HTTP tự động và cách export phụ thuộc web stack, Spring Boot và Micrometer registry đang dùng. Trước khi viết dashboard hoặc alert, kiểm tra tên metric, tag và histogram bucket thực tế tại endpoint Prometheus của môi trường triển khai.
+Metric names and configurations in this article are recommended broker conventions. Automatic HTTP metrics and export formats depend on the web stack, Spring Boot, and Micrometer registry in use. Before building dashboards or alerts, verify actual metric names, tags, and histogram buckets on the deployment environment's Prometheus endpoint.

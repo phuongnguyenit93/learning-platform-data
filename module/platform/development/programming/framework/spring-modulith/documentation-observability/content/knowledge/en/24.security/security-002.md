@@ -1,45 +1,45 @@
-# Phân quyền dữ liệu module
+# Module data authorization
 
-Trong ứng dụng Spring Boot được chia thành các application module, việc xác định module nào sở hữu dữ liệu và module nào được phép gọi API của module khác giúp kiến trúc dễ kiểm soát. Nhưng **ranh giới module không tự động trở thành ranh giới bảo mật**. Một module có thể được đóng gói đúng theo Spring Modulith mà vẫn trả dữ liệu của tenant khác nếu service hoặc repository không kiểm tra quyền truy cập.
+In a Spring Boot application divided into application modules, defining which module owns which data and which module is allowed to call another module's API helps keep the architecture manageable. However, **a module boundary does not automatically become a security boundary**. A module can be packaged properly according to Spring Modulith and still return another tenant's data if the service or repository does not check access permissions.
 
-Phân quyền dữ liệu module cần trả lời ba câu hỏi:
+Module data authorization must answer three questions:
 
-1. Ai đang thực hiện thao tác?
-2. Người đó có quyền thực hiện loại thao tác này không?
-3. Người đó có quyền truy cập đúng bản ghi, tenant hoặc phạm vi dữ liệu này không?
+1. Who is performing the operation?
+2. Does that person have permission to perform this type of operation?
+3. Does that person have permission to access this specific record, tenant, or data scope?
 
-Spring Security cung cấp authentication và authorization ở request/method level. Spring Modulith giúp giới hạn API và dependency giữa các module. Repository/query layer bảo đảm dữ liệu được lọc theo tenant, owner hoặc chính sách truy cập. Ba lớp này cần phối hợp với nhau.
+Spring Security provides authentication and authorization at the request/method level. Spring Modulith helps restrict APIs and dependencies between modules. The repository/query layer ensures data is filtered by tenant, owner, or access policy. These three layers must work together.
 
-Bài thuộc chương **Bảo mật** của mô-đun **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Mô-đun hướng dẫn dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot qua module graph, Actuator, event metrics, tracing và context propagation. Bài này tập trung vào phân quyền dữ liệu tại ranh giới module, bao gồm cả cách ghi nhận dấu vết truy cập mà không làm lộ thông tin nhạy cảm.
+This lesson belongs to the **Security** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. The module guides you in using Spring Modulith to generate application module boundary documentation and observe interactions between parts of a Spring Boot application via the module graph, Actuator, event metrics, tracing, and context propagation. This lesson focuses on data authorization at module boundaries, including how to record access trails without leaking sensitive information.
 
-> Ví dụ dùng Spring Security theo mô hình Servlet và Spring Modulith 2.2. Hãy chọn API/version tương thích với Spring Boot BOM của dự án. Các tên authority, tenant và module trong ví dụ là giả định để minh họa.
+> Examples use Spring Security in the Servlet model and Spring Modulith 2.2. Choose APIs/versions compatible with your project's Spring Boot BOM. The authority, tenant, and module names in the examples are hypothetical for illustration.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt module encapsulation với runtime authorization.
-2. Xác định nơi kiểm tra quyền ở HTTP request, service method và bản ghi dữ liệu.
-3. Bật method security bằng `@EnableMethodSecurity`.
-4. Dùng `@PreAuthorize` để bảo vệ use case của module.
-5. Giới hạn truy vấn theo tenant và owner ngay tại repository.
-6. Phân biệt quyền đọc dữ liệu của chính mình với quyền đọc toàn bộ dữ liệu trong tenant.
-7. Bảo vệ API module khi module khác gọi qua public interface.
-8. Xử lý identity và tenant khi domain event được xử lý bất đồng bộ.
-9. Kiểm thử cả trường hợp được phép, bị từ chối và truy cập chéo tenant.
-10. Ghi nhận audit/observability mà không đưa token hoặc dữ liệu cá nhân vào metrics.
+1. Distinguish module encapsulation from runtime authorization.
+2. Identify where to enforce permission checks across HTTP requests, service methods, and data records.
+3. Enable method security with `@EnableMethodSecurity`.
+4. Use `@PreAuthorize` to protect module use cases.
+5. Restrict queries by tenant and owner directly at the repository.
+6. Distinguish permission to read one's own data from permission to read all data within a tenant.
+7. Protect module APIs when another module calls through a public interface.
+8. Handle identity and tenant when domain events are processed asynchronously.
+9. Test allowed, denied, and cross-tenant access cases.
+10. Record audit/observability data without putting tokens or personal data into metrics.
 
-## 2. Ranh giới module không phải ranh giới bảo mật
+## 2. Module boundaries are not security boundaries
 
-Spring Modulith mô hình hóa application module như một đơn vị chức năng gồm API được cung cấp, implementation nội bộ và các API mà module phụ thuộc. Theo mặc định, package gốc của module là API; package nội bộ không được module khác tham chiếu trực tiếp nếu chưa được expose qua named interface.
+Spring Modulith models an application module as a functional unit consisting of provided APIs, internal implementation, and the APIs the module depends on. By default, the module's root package is the API; internal packages cannot be referenced directly by other modules unless exposed via a named interface.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 com.example.shop
 ├── orders
-│   ├── OrderManagement.java          // API của module
-│   ├── OrderQuery.java               // API đọc dữ liệu
+│   ├── OrderManagement.java          // Module API
+│   ├── OrderQuery.java               // Data read API
 │   └── internal
 │       ├── OrderRepository.java
 │       ├── OrderEntity.java
@@ -52,76 +52,76 @@ com.example.shop
     └── internal
 ~~~
 
-Spring Modulith có thể kiểm tra các dependency giữa application modules và named interfaces. Việc kiểm tra này giúp module khác không gọi thẳng `orders.internal.OrderRepository` hoặc phụ thuộc vào entity nội bộ.
+Spring Modulith can verify dependencies between application modules and named interfaces. This verification prevents other modules from directly calling `orders.internal.OrderRepository` or depending on internal entities.
 
-Tuy nhiên, điều đó **không xác minh người dùng hiện tại có quyền đọc một đơn hàng cụ thể hay không**. Một method public vẫn có thể trả nhầm dữ liệu nếu không có authorization phù hợp.
+However, that **does not verify whether the current user is allowed to read a specific order**. A public method can still return the wrong data if proper authorization is missing.
 
-| Cơ chế | Bảo vệ điều gì? | Ví dụ |
+| Mechanism | What does it protect? | Example |
 | --- | --- | --- |
-| Spring Modulith module boundary | Cấu trúc phụ thuộc và khả năng truy cập API giữa các module | Module inventory chỉ gọi `OrderManagement` |
-| Spring Security request authorization | Ai được gọi endpoint | Chỉ người đã đăng nhập được gọi `/api/orders/**` |
-| Spring Security method authorization | Ai được gọi use case/service method | Cần authority `orders:read` |
-| Tenant/resource scoping | Người gọi được đọc đúng bản ghi nào | Chỉ đọc order thuộc tenant của mình |
-| Database constraints/policy | Tính toàn vẹn dữ liệu ở tầng lưu trữ | Foreign key hoặc row-level security nếu hệ thống sử dụng |
+| Spring Modulith module boundary | Dependency structure and API accessibility between modules | The inventory module only calls `OrderManagement` |
+| Spring Security request authorization | Who is allowed to call the endpoint | Only authenticated users can call `/api/orders/**` |
+| Spring Security method authorization | Who is allowed to call the use case/service method | Requires authority `orders:read` |
+| Tenant/resource scoping | Which specific records the caller can read | Only read orders belonging to one's own tenant |
+| Database constraints/policy | Data integrity at the storage layer | Foreign keys or row-level security if used by the system |
 
-Không thay một lớp bằng lớp khác. Module boundary không thay authorization; `@PreAuthorize` không tự thêm điều kiện tenant vào SQL; repository filter không thay authentication.
+Do not substitute one layer for another. A module boundary does not replace authorization; `@PreAuthorize` does not automatically add a tenant condition to SQL; a repository filter does not replace authentication.
 
-## 3. Ba lớp phân quyền dữ liệu
+## 3. Three layers of data authorization
 
-Một request đọc đơn hàng có thể đi qua các lớp sau:
+A request to read an order may pass through the following layers:
 
 ~~~mermaid
 flowchart TD
     A["HTTP request"] --> B["Authentication"]
     B --> C["Request authorization"]
-    C --> D["Public API của module Orders"]
+    C --> D["Public API of Orders module"]
     D --> E["Method authorization"]
-    E --> F["Lấy actor và tenant đáng tin cậy"]
-    F --> G["Repository query có tenant/owner scope"]
-    G --> H{"Bản ghi có thuộc phạm vi được phép?"}
-    H -->|"Có"| I["Trả DTO đã được phép"]
-    H -->|"Không"| J["404 hoặc 403 theo policy"]
+    E --> F["Retrieve trusted actor and tenant"]
+    F --> G["Repository query with tenant/owner scope"]
+    G --> H{"Does record belong to allowed scope?"}
+    H -->|"Yes"| I["Return authorized DTO"]
+    H -->|"No"| J["404 or 403 per policy"]
 ~~~
 
-### 3.1. Authentication — xác định actor
+### 3.1. Authentication — identifying the actor
 
-Authentication trả lời “ai đang gọi?”. Spring Security lưu đối tượng `Authentication` trong `SecurityContext`; principal định danh người dùng, còn authorities biểu diễn các quyền được cấp.
+Authentication answers "who is calling?". Spring Security stores the `Authentication` object in `SecurityContext`; the principal identifies the user, while authorities represent granted permissions.
 
-Một principal có thể chứa:
+A principal may contain:
 
-- `userId`: định danh nội bộ của người dùng.
-- `tenantId`: tenant mà người dùng đang hoạt động.
-- Authorities như `orders:read`, `orders:write`, `orders:read:any`.
-- Các thuộc tính định danh khác đã được xác thực từ identity provider.
+- `userId`: the user's internal identifier.
+- `tenantId`: the tenant in which the user is operating.
+- Authorities such as `orders:read`, `orders:write`, `orders:read:any`.
+- Other identity attributes verified by the identity provider.
 
-Không lấy `userId` hoặc `tenantId` từ query parameter hay request body rồi coi đó là danh tính đã xác thực. Client có thể sửa các giá trị này.
+Do not take `userId` or `tenantId` from a query parameter or request body and treat it as an authenticated identity. Clients can tamper with those values.
 
-### 3.2. Authorization — xác định hành động được phép
+### 3.2. Authorization — determining allowed actions
 
-Authorization trả lời “actor có được thực hiện hành động này không?”. Ví dụ:
+Authorization answers "is the actor allowed to perform this action?". For example:
 
-- `orders:read`: đọc đơn hàng trong phạm vi được phép.
-- `orders:write`: cập nhật đơn hàng trong phạm vi được phép.
-- `orders:read:any`: đọc mọi đơn hàng trong tenant.
-- `orders:admin`: thao tác quản trị theo policy của ứng dụng.
+- `orders:read`: read orders within the allowed scope.
+- `orders:write`: update orders within the allowed scope.
+- `orders:read:any`: read all orders within the tenant.
+- `orders:admin`: administrative operations per application policy.
 
-Dùng authority theo capability giúp biểu đạt quyền cụ thể hơn việc chỉ có một role `USER` hoặc `ADMIN`.
+Using capability-based authorities expresses permissions more specifically than having only a `USER` or `ADMIN` role.
 
-### 3.3. Data scope — xác định bản ghi được phép truy cập
+### 3.3. Data scope — determining accessible records
 
-Ngay cả khi actor có `orders:read`, họ chưa chắc được đọc mọi order. Query cần giới hạn theo tenant và owner hoặc một quan hệ chia sẻ được xác định.
+Even when an actor has `orders:read`, they are not necessarily allowed to read every order. Queries must be restricted by tenant and owner or a defined sharing relationship.
 
-Ví dụ:
+For example:
 
-- Người dùng A thuộc tenant X chỉ đọc order do A sở hữu trong X.
-- Quản lý có `orders:read:any` được đọc order của các thành viên trong X.
-- Người dùng thuộc tenant Y không được đọc bất kỳ order nào của X.
+- User A in tenant X only reads orders owned by A in X.
+- A manager with `orders:read:any` can read orders of members in X.
+- A user in tenant Y cannot read any orders of X.
 
-Đây là kiểm soát ở cấp resource/row. Nếu bỏ qua lớp này, endpoint có thể bị IDOR (Insecure Direct Object Reference): người dùng thay ID trên URL và nhận dữ liệu của người khác.
+This is resource/row-level control. Skipping this layer can leave an endpoint vulnerable to IDOR (Insecure Direct Object Reference): a user changes the ID in the URL and receives someone else's data.
 
-## 4. Bảo vệ HTTP endpoint
+## 4. Protecting HTTP endpoints
 
-Spring Security request authorization giúp chặn truy cập ở cửa vào HTTP. Ví dụ:
+Spring Security request authorization helps block access at the HTTP entry point. Example:
 
 ~~~java
 package com.example.shop.security;
@@ -154,21 +154,21 @@ class WebSecurityConfiguration {
 }
 ~~~
 
-Đoạn code minh họa các quy tắc authorization; cơ chế authentication như OAuth2 Resource Server, form login hoặc HTTP Basic cần được cấu hình theo cách ứng dụng thực sự xác thực người dùng.
+This snippet illustrates authorization rules; the authentication mechanism such as OAuth2 Resource Server, form login, or HTTP Basic must be configured according to how the application actually authenticates users.
 
-Một số điểm cần lưu ý:
+Points to note:
 
-- Chỉ expose endpoint Actuator cần thiết. `prometheus`, `metrics` và `modulith` có thể tiết lộ thông tin về cấu trúc, hoạt động và tải của ứng dụng.
-- Health details nên được giới hạn theo quyền phù hợp; không để response công khai tiết lộ host, database hoặc dependency nội bộ.
-- Đặt management endpoint trong management network nếu kiến trúc triển khai hỗ trợ.
-- Không dùng `permitAll()` cho toàn bộ `/actuator/**`.
-- Không tắt CSRF một cách máy móc. Chỉ điều chỉnh CSRF theo cơ chế authentication, loại client và cách credential được gửi.
+- Expose only the Actuator endpoints that are needed. `prometheus`, `metrics`, and `modulith` can reveal information about application structure, activity, and load.
+- Health details should be restricted according to appropriate permissions; do not let public responses disclose hosts, databases, or internal dependencies.
+- Place management endpoints in a management network if the deployment architecture supports it.
+- Do not use `permitAll()` for all of `/actuator/**`.
+- Do not disable CSRF mechanically. Only adjust CSRF according to the authentication mechanism, client type, and how credentials are sent.
 
-Request authorization là lớp đầu tiên. Người gọi vẫn có thể truy cập cùng service từ một endpoint khác, scheduler, message listener hoặc module khác. Vì vậy, use case cần được bảo vệ ở service layer.
+Request authorization is the first layer. Callers may still reach the same service from another endpoint, scheduler, message listener, or another module. Therefore, use cases must be protected at the service layer.
 
-## 5. Bật method security cho service của module
+## 5. Enabling method security for module services
 
-Spring Security không tự bật method-level authorization chỉ vì thêm `spring-boot-starter-security`. Cần khai báo `@EnableMethodSecurity` trong configuration:
+Spring Security does not enable method-level authorization automatically just by adding `spring-boot-starter-security`. You must declare `@EnableMethodSecurity` in a configuration class:
 
 ~~~java
 package com.example.shop.security;
@@ -182,7 +182,7 @@ class MethodSecurityConfiguration {
 }
 ~~~
 
-Sau đó, bảo vệ public use case của module:
+Next, protect the module's public use cases:
 
 ~~~java
 package com.example.shop.orders.internal;
@@ -199,17 +199,17 @@ class OrderQueryService {
     @PreAuthorize("hasAuthority('orders:read')")
     @Transactional(readOnly = true)
     public OrderView findVisibleOrder(UUID orderId) {
-        // Lấy actor từ adapter bảo mật và query theo tenant/owner.
+        // Retrieve actor from security adapter and query by tenant/owner.
         return null;
     }
 }
 ~~~
 
-`@PreAuthorize` kiểm tra quyền trước khi method chạy. Nếu không được phép, Spring Security ném `AccessDeniedException`. Trong HTTP request, exception translation có thể chuyển thành response 403. Khi method được gọi ngoài HTTP request, caller cần xử lý exception theo ngữ cảnh của nó.
+`@PreAuthorize` checks permissions before the method runs. If denied, Spring Security throws `AccessDeniedException`. During an HTTP request, exception translation can convert this into a 403 response. When a method is called outside an HTTP request, the caller must handle the exception according to its context.
 
-### 5.1. Bảo vệ public API, không chỉ controller
+### 5.1. Protect the public API, not just the controller
 
-Ví dụ controller có thể gọi public interface của module:
+For example, a controller may call the module's public interface:
 
 ~~~java
 @RestController
@@ -229,26 +229,26 @@ class OrderController {
 }
 ~~~
 
-Module `orders` nên đặt authorization tại use case/service thực thi truy vấn. Như vậy, endpoint HTTP và các caller khác đều phải đi qua cùng policy.
+The `orders` module should place authorization on the use case/service that executes the query. That way, HTTP endpoints and other callers all pass through the same policy.
 
-### 5.2. Method security dựa trên Spring AOP proxy
+### 5.2. Method security relies on Spring AOP proxies
 
-Method security được thực thi thông qua interceptor/proxy của Spring. Vì vậy:
+Method security is enforced through Spring's interceptor/proxy. Therefore:
 
-- Method cần được gọi thông qua Spring-managed bean.
-- Lời gọi nội bộ kiểu `this.securedMethod()` không đi qua proxy như một lời gọi từ bean khác, nên không kích hoạt interceptor method security theo cách mong đợi.
-- Không đặt policy duy nhất trên private method rồi kỳ vọng mọi caller đều bị kiểm tra.
-- Test phải gọi method qua bean được Spring inject, không tự `new` service rồi gọi trực tiếp.
+- The method must be called through a Spring-managed bean.
+- Internal calls like `this.securedMethod()` do not go through the proxy like a call from another bean, so they do not trigger the method security interceptor as expected.
+- Do not place a policy solely on a private method and expect every caller to be checked.
+- Tests must call the method through a Spring-injected bean, not by instantiating the service with `new` and calling it directly.
 
-Có thể tách method public có security annotation và method private thực hiện logic nội bộ.
+You can separate public methods with security annotations from private methods implementing internal logic.
 
-## 6. Phân quyền theo tenant và owner
+## 6. Authorizing by tenant and owner
 
-Đây là lớp quan trọng nhất khi một bảng chứa dữ liệu của nhiều khách hàng hoặc tổ chức.
+This is the most critical layer when a single table stores data for multiple customers or organizations.
 
-### 6.1. Principal và actor
+### 6.1. Principal and actor
 
-Giả sử ứng dụng có principal tùy chỉnh:
+Suppose the application has a custom principal:
 
 ~~~java
 package com.example.shop.security;
@@ -262,7 +262,7 @@ public record ShopPrincipal(
 }
 ~~~
 
-Adapter đọc principal đã được authentication:
+An adapter reads the authenticated principal:
 
 ~~~java
 package com.example.shop.security;
@@ -293,7 +293,7 @@ class CurrentActor {
 }
 ~~~
 
-Đối tượng actor là dữ liệu nội bộ được tạo từ principal đã xác thực:
+The actor object is internal data built from the authenticated principal:
 
 ~~~java
 package com.example.shop.security;
@@ -312,13 +312,13 @@ public record Actor(
 }
 ~~~
 
-Trong ứng dụng thực tế, có thể định nghĩa một interface `CurrentActor` ở application layer và implementation đọc `SecurityContext` ở adapter. Cách này giúp use case không phụ thuộc trực tiếp vào Spring Security API.
+In a real application, you can define a `CurrentActor` interface in the application layer and an implementation reading `SecurityContext` in an adapter. This keeps use cases from depending directly on Spring Security APIs.
 
-Ví dụ trên dành cho Servlet stack, nơi `SecurityContextHolder` thường dùng thread-local strategy. Với WebFlux, lấy security context từ Reactor context thay vì đọc `SecurityContextHolder` như ví dụ Servlet.
+The example above is for the Servlet stack, where `SecurityContextHolder` typically uses a thread-local strategy. With WebFlux, obtain the security context from the Reactor context instead of reading `SecurityContextHolder` as in the Servlet example.
 
-### 6.2. Repository query phải có scope
+### 6.2. Repository queries must be scoped
 
-Entity đơn hàng có `tenantId` và `ownerId`. Repository định nghĩa các query có phạm vi rõ ràng:
+The order entity has `tenantId` and `ownerId`. The repository defines clearly scoped queries:
 
 ~~~java
 package com.example.shop.orders.internal;
@@ -343,7 +343,7 @@ interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
 }
 ~~~
 
-Service chọn query dựa trên quyền của actor:
+The service chooses the query based on the actor's permissions:
 
 ~~~java
 package com.example.shop.orders.internal;
@@ -387,19 +387,19 @@ class OrderQueryService {
 }
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- Tenant ID được lấy từ actor đã xác thực, không lấy từ request body.
-- Query luôn giới hạn theo tenant.
-- Người có quyền đọc mọi order trong tenant vẫn không đọc được dữ liệu của tenant khác.
-- Người không có quyền đọc toàn tenant phải khớp cả owner ID.
-- DTO chỉ chứa field mà caller được phép xem.
+- Tenant ID is obtained from the authenticated actor, not from the request body.
+- Queries are always restricted by tenant.
+- Users authorized to read all orders in a tenant still cannot read data from another tenant.
+- Users without tenant-wide read permission must also match owner ID.
+- DTOs only contain fields the caller is permitted to view.
 
-Ví dụ dùng `OrderNotFoundException` cho cả trường hợp không tồn tại và không thuộc phạm vi truy cập giúp tránh tiết lộ ID của resource thuộc tenant khác. Nếu sản phẩm cần phân biệt 403 và 404, hãy áp dụng nhất quán và cân nhắc nguy cơ dò tìm resource.
+The example uses `OrderNotFoundException` for both non-existent and out-of-scope cases to avoid disclosing resource IDs belonging to other tenants. If the product needs to distinguish 403 and 404, apply it consistently and evaluate the risk of resource enumeration.
 
-### 6.3. Lọc danh sách ngay trong query
+### 6.3. Filter lists directly in the query
 
-Không tải toàn bộ dữ liệu rồi lọc trong Java:
+Do not load all data and filter it in Java:
 
 ~~~java
 Page<OrderEntity> findByTenantIdAndOwnerId(
@@ -409,7 +409,7 @@ Page<OrderEntity> findByTenantIdAndOwnerId(
 );
 ~~~
 
-Với người quản lý được đọc toàn tenant:
+For managers allowed to read across the entire tenant:
 
 ~~~java
 Page<OrderEntity> findByTenantId(
@@ -418,13 +418,13 @@ Page<OrderEntity> findByTenantId(
 );
 ~~~
 
-Query và count query phải áp dụng cùng một scope. Nếu lọc sau khi phân trang, số lượng kết quả và trang dữ liệu có thể sai, đồng thời dữ liệu ngoài phạm vi vẫn đã được đọc vào application memory.
+Both the query and the count query must apply the same scope. Filtering after pagination can cause result counts and pages to be inaccurate while still loading out-of-scope data into application memory.
 
-### 6.4. Bảo vệ cả thao tác ghi
+### 6.4. Protect write operations as well
 
-Không chỉ truy vấn đọc mới cần tenant scope. Update/delete theo ID đơn thuần có thể sửa nhầm bản ghi của tenant khác.
+Read queries are not the only ones that need tenant scope. Updating or deleting by ID alone can accidentally modify another tenant's record.
 
-Có thể dùng query có điều kiện:
+You can use a conditional query:
 
 ~~~java
 @Modifying
@@ -443,13 +443,13 @@ int updateStatusIfOwned(
 );
 ~~~
 
-Nếu số dòng cập nhật bằng 0, resource không tồn tại hoặc không thuộc phạm vi cho phép. Với nghiệp vụ phức tạp, tải aggregate theo tenant scope rồi kiểm tra invariant trước khi thay đổi trong cùng transaction.
+If the updated row count is 0, the resource does not exist or is outside the allowed scope. For complex business logic, load the aggregate with tenant scope and check invariants before modifying it within the same transaction.
 
-## 7. Kiểm tra quyền trên resource
+## 7. Checking permissions on a resource
 
-Authority tổng quát như `orders:read` chưa đủ cho các policy phức tạp. Một resource có thể có trạng thái, quan hệ chia sẻ hoặc quyền theo dự án.
+General authorities like `orders:read` are not enough for complex policies. A resource may have states, sharing relationships, or per-project permissions.
 
-Có thể dùng authorization bean trong `@PreAuthorize`:
+You can use an authorization bean in `@PreAuthorize`:
 
 ~~~java
 @Service
@@ -457,7 +457,7 @@ class OrderCommandService {
 
     @PreAuthorize("@orderAuthorization.canUpdate(authentication, #orderId)")
     public void updateOrder(UUID orderId, UpdateOrderCommand command) {
-        // Thực thi use case.
+        // Execute use case.
     }
 }
 ~~~
@@ -473,19 +473,19 @@ class OrderAuthorization {
             return false;
         }
 
-        // Kiểm tra authority, tenant và quan hệ với resource.
-        // Dùng repository query có scope; không tin tenant từ request.
+        // Check authority, tenant, and relationship to the resource.
+        // Use a scoped repository query; do not trust tenant from the request.
         return authentication.getAuthorities().stream()
                 .anyMatch(a -> a.getAuthority().equals("orders:write"));
     }
 }
 ~~~
 
-Đoạn code minh họa cuối chỉ kiểm tra capability; trong hệ thống thật, method phải xác minh cả tenant, owner hoặc policy chia sẻ của `orderId`. Không để method tên `canUpdate` chỉ kiểm tra role rồi bỏ qua quyền trên resource.
+The final snippet only illustrates checking a capability; in a real system, the method must also verify the tenant, owner, or sharing policy for `orderId`. Do not leave a method named `canUpdate` checking only a role while skipping resource-level permissions.
 
-### 7.1. Vì sao không chỉ dùng PostAuthorize?
+### 7.1. Why not use PostAuthorize alone?
 
-`@PostAuthorize` có thể kiểm tra giá trị trả về sau khi method thực thi, ví dụ:
+`@PostAuthorize` can check the return value after a method executes, for example:
 
 ~~~java
 @PostAuthorize("returnObject.ownerId == authentication.name")
@@ -494,25 +494,25 @@ public OrderView readOrder(UUID orderId) {
 }
 ~~~
 
-Cách này hữu ích với một số kết quả đã được tính toán, nhưng không nên là lớp duy nhất để bảo vệ dữ liệu tenant:
+This approach is useful for some computed results, but it should not be the sole layer protecting tenant data:
 
-- Method đã đọc resource trước khi policy được đánh giá.
-- Có thể thực hiện side effect hoặc truy vấn nhạy cảm trước khi bị từ chối.
-- Dễ tải dữ liệu không cần thiết.
-- Khó kết hợp với pagination và bulk query.
-- Có thể làm lộ thông tin qua timing hoặc log nếu xử lý không cẩn thận.
+- The method has already read the resource before the policy is evaluated.
+- Side effects or sensitive queries may occur before denial.
+- It is easy to load unnecessary data.
+- It is difficult to combine with pagination and bulk queries.
+- It can leak information via timing or logs if handled carelessly.
 
-Ưu tiên lọc theo tenant/owner ngay trong repository query. Dùng `@PostAuthorize` như lớp bổ sung khi thực sự cần kiểm tra return object.
+Prefer filtering by tenant/owner directly in repository queries. Use `@PostAuthorize` as an additional layer when inspecting the return object is genuinely needed.
 
-### 7.2. Hạn chế PostFilter cho dữ liệu lớn
+### 7.2. Limit PostFilter for large datasets
 
-`@PostFilter` lọc collection sau khi method trả kết quả. Nếu repository đã tải hàng nghìn bản ghi, ứng dụng vẫn phải đọc và xử lý toàn bộ dữ liệu trước khi bỏ các phần tử không được phép.
+`@PostFilter` filters a collection after the method returns a result. If the repository has already loaded thousands of records, the application still reads and processes all data before discarding unauthorized elements.
 
-Với dữ liệu lớn, pagination hoặc tenant isolation, hãy đưa điều kiện vào query. `@PreFilter` có thể phù hợp cho một số collection đầu vào nhỏ, nhưng không thay thế validation và authorization ở use case.
+For large datasets, pagination, or tenant isolation, push conditions into the query. `@PreFilter` can fit certain small input collections, but it does not replace validation and authorization in the use case.
 
-## 8. Gọi API giữa các module
+## 8. Calling APIs across modules
 
-Giả sử module `shipping` cần đọc địa chỉ giao hàng của order. Cách đúng là gọi public API của `orders`:
+Suppose the `shipping` module needs to read an order's shipping address. The proper approach is to call the public API of `orders`:
 
 ~~~java
 package com.example.shop.orders;
@@ -525,7 +525,7 @@ public interface OrderShippingDetails {
 }
 ~~~
 
-Implementation nằm trong module `orders`:
+The implementation lives inside the `orders` module:
 
 ~~~java
 package com.example.shop.orders.internal;
@@ -552,34 +552,34 @@ class OrderShippingDetailsImpl implements OrderShippingDetails {
 }
 ~~~
 
-Module `shipping` không truy cập trực tiếp `OrderRepository` hoặc `OrderEntity` nội bộ. Module `orders` chịu trách nhiệm kiểm tra quyền và trả đúng DTO.
+The `shipping` module does not directly access internal `OrderRepository` or `OrderEntity`. The `orders` module is responsible for checking permissions and returning the appropriate DTO.
 
-Cần phân biệt hai loại caller:
+Two types of callers must be distinguished:
 
-- **User-initiated call:** giữ actor/tenant của người dùng và áp dụng policy của người dùng.
-- **Service-initiated call:** dùng service identity/capability được cấp rõ ràng, có scope giới hạn cho nghiệp vụ cần thực hiện.
+- **User-initiated call:** preserves the user's actor/tenant and applies the user's policy.
+- **Service-initiated call:** uses an explicitly granted service identity/capability with scope limited to the required operation.
 
-Không cấp `ROLE_ADMIN` cho mọi service chỉ để tránh lỗi authorization. Hãy cấp quyền cụ thể như `orders:shipping:read` và kiểm tra tenant/resource phù hợp.
+Do not grant `ROLE_ADMIN` to every service just to avoid authorization errors. Grant specific permissions such as `orders:shipping:read` and check tenant/resource scope appropriately.
 
-### 8.1. Module API không nên trả entity nội bộ
+### 8.1. Module APIs should not return internal entities
 
-Không trả JPA entity hoặc object chứa mọi field của module cho caller khác. Dùng DTO theo use case:
+Do not return JPA entities or objects containing every module field to other callers. Use use-case-specific DTOs:
 
-- `OrderSummary`: mã đơn, trạng thái, thời điểm tạo.
-- `ShippingAddress`: tên người nhận và địa chỉ cần thiết cho vận chuyển.
-- `InvoiceData`: các trường phục vụ lập hóa đơn.
+- `OrderSummary`: order ID, status, creation timestamp.
+- `ShippingAddress`: recipient name and address required for shipping.
+- `InvoiceData`: fields required for invoicing.
 
-Việc tách DTO giúp module owner kiểm soát dữ liệu được expose và giảm nguy cơ caller sử dụng field nội bộ ngoài dự định.
+Separating DTOs helps the module owner control exposed data and reduces the risk of callers relying on unintended internal fields.
 
-## 9. Domain event và identity trong xử lý bất đồng bộ
+## 9. Domain events and identity in asynchronous processing
 
-Một domain event có thể được phát trong request của người dùng rồi được listener xử lý trên thread khác hoặc worker khác. Trong môi trường Servlet, `SecurityContextHolder` thường gắn với thread hiện tại; khi chuyển sang thread mới, context không tự có mặt trừ khi được truyền qua cơ chế hỗ trợ.
+A domain event may be published during a user's request and then processed by a listener on another thread or worker. In a Servlet environment, `SecurityContextHolder` is typically bound to the current thread; when moving to a new thread, the context is not present automatically unless propagated through a supported mechanism.
 
-Vì vậy, listener không nên giả định rằng người dùng ban đầu vẫn có thể lấy được từ `SecurityContextHolder`.
+Therefore, listeners should not assume the original user can still be retrieved from `SecurityContextHolder`.
 
-### 9.1. Event chứa thông tin audit cần thiết
+### 9.1. Events contain necessary audit information
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.example.shop.orders;
@@ -597,23 +597,23 @@ public record OrderPlaced(
 }
 ~~~
 
-Event chứa thông tin định danh cần thiết cho audit và xử lý nghiệp vụ. Không đưa password, bearer token, session cookie hoặc toàn bộ `SecurityContext` vào payload.
+The event contains the identity metadata needed for audit and business processing. Do not put passwords, bearer tokens, session cookies, or an entire `SecurityContext` into the payload.
 
-Consumer có thể dùng `tenantId` và `actorId` để ghi audit, truy xuất policy hoặc gọi một service theo identity rõ ràng. Consumer vẫn cần xác minh event đến từ publisher đáng tin cậy và tenant/resource liên quan thực sự khớp.
+Consumers can use `tenantId` and `actorId` to record audit entries, look up policies, or call a service with an explicit identity. Consumers still need to verify that the event comes from a trusted publisher and that the associated tenant/resource actually matches.
 
-### 9.2. Quyết định semantics của authorization
+### 9.2. Deciding authorization semantics
 
-Với event thể hiện một sự kiện nghiệp vụ đã được chấp nhận, ví dụ `OrderPlaced`, authorization của command thường được kiểm tra tại thời điểm người dùng yêu cầu đặt hàng. Listener xử lý fact đó theo quyền của service consumer và các invariant nghiệp vụ.
+For an event representing an already accepted business fact, such as `OrderPlaced`, command authorization is usually checked when the user requests to place the order. The listener processes that fact under the service consumer's permissions and business invariants.
 
-Nếu consumer thực hiện một hành động mới thay mặt actor, policy có thể yêu cầu kiểm tra lại quyền hiện tại của actor. Khi đó, consumer cần tái dựng actor từ định danh đáng tin cậy và gọi authorization policy một cách tường minh.
+If the consumer performs a new action on behalf of the actor, policy may require re-checking the actor's current permissions. In that case, the consumer must reconstruct the actor from trusted identifiers and invoke the authorization policy explicitly.
 
-Không dựa vào việc thread listener tình cờ còn `SecurityContext` để quyết định quyền.
+Do not rely on a listener thread accidentally still having a `SecurityContext` to make authorization decisions.
 
-### 9.3. Khi nào cần truyền SecurityContext qua executor?
+### 9.3. When should SecurityContext be propagated across an executor?
 
-Với một tác vụ ngắn hạn được submit từ request và có chủ đích thực thi dưới cùng security identity, Spring Security cung cấp `DelegatingSecurityContextRunnable` và `DelegatingSecurityContextExecutor`. Wrapper đặt context cho tác vụ rồi xóa context sau khi chạy.
+For a short-lived task submitted from a request and intentionally executed under the same security identity, Spring Security provides `DelegatingSecurityContextRunnable` and `DelegatingSecurityContextExecutor`. The wrapper sets the context for the task and clears it after execution.
 
-Ví dụ:
+Example:
 
 ~~~java
 Executor securedExecutor =
@@ -624,71 +624,71 @@ securedExecutor.execute(() -> {
 });
 ~~~
 
-Chỉ dùng cách này khi việc kế thừa identity là chủ đích, thời gian sống của task ngắn và policy rõ ràng. Với message queue hoặc event xử lý sau nhiều phút/giờ, hãy dùng actor/service identity được biểu diễn rõ trong message và xác minh lại theo nghiệp vụ; không chuyển nguyên security context hoặc credential đã cũ.
+Only use this approach when identity inheritance is intentional, task lifetime is short, and the policy is clear. For message queues or events processed minutes/hours later, represent actor/service identity explicitly in the message and re-verify according to business rules; do not forward stale security contexts or credentials.
 
-## 10. Tenant isolation ở các điểm dễ bỏ sót
+## 10. Tenant isolation in easily overlooked places
 
-Tenant scope phải được áp dụng nhất quán trong toàn bộ đường truy cập dữ liệu:
+Tenant scope must be enforced consistently across the entire data access path:
 
-| Thành phần | Điều cần kiểm tra |
+| Component | What to check |
 | --- | --- |
-| Repository | Mọi query đọc/ghi có tenant hoặc ownership predicate phù hợp |
-| Pagination | Count query và content query dùng cùng scope |
-| Search | Filter tenant trước khi tính kết quả hoặc highlight |
-| Export/report | Không cho phép export dữ liệu toàn hệ thống bằng cách bỏ filter |
-| Cache | Cache key có tenant và các dimension quyền cần thiết |
-| File/object storage | Kiểm tra quyền trước khi cấp URL tải file |
-| Background job | Job mang tenant scope hoặc service identity được giới hạn |
-| Event listener | Xác minh tenant/resource trước side effect |
-| Batch import | Mỗi dòng được kiểm tra tenant và quyền ghi |
-| Admin/support tooling | Có quyền riêng, audit đầy đủ và phạm vi được phê duyệt |
+| Repository | Every read/write query has an appropriate tenant or ownership predicate |
+| Pagination | Count query and content query use the same scope |
+| Search | Filter by tenant before computing results or highlights |
+| Export/report | Do not allow system-wide data export by omitting filters |
+| Cache | Cache key includes tenant and required permission dimensions |
+| File/object storage | Verify permissions before issuing download URLs |
+| Background job | Job carries tenant scope or a restricted service identity |
+| Event listener | Verify tenant/resource before side effects |
+| Batch import | Every row is validated for tenant and write permission |
+| Admin/support tooling | Dedicated permissions, full audit trail, and approved scope |
 
-### 10.1. Cache key phải chứa security scope
+### 10.1. Cache keys must include security scope
 
-Nếu cache dùng key chỉ là `orderId`, một request của tenant X có thể nhận kết quả đã cache bởi tenant Y nếu ID hoặc cache namespace không được cô lập đúng.
+If a cache uses only `orderId` as the key, a request from tenant X could receive a result cached by tenant Y if IDs or cache namespaces are not properly isolated.
 
-Ví dụ:
+Example:
 
 ~~~java
 String cacheKey =
         actor.tenantId() + ":" + orderId + ":" + actor.userId();
 ~~~
 
-Không phải mọi cache đều cần user ID trong key; chọn các chiều ảnh hưởng tới kết quả được phép. Với dữ liệu chỉ phụ thuộc tenant, tenant ID có thể đủ. Với dữ liệu phụ thuộc owner/role, phải bao gồm scope tương ứng hoặc cache kết quả đã được phân quyền theo cách khác.
+Not every cache needs the user ID in its key; choose the dimensions that affect the permitted result. For tenant-only data, tenant ID may suffice. For owner/role-dependent data, include the corresponding scope or cache authorized results through another mechanism.
 
-### 10.2. Database row-level security là lớp bổ sung
+### 10.2. Database row-level security is an additional layer
 
-Một số database hỗ trợ row-level security hoặc policy theo session. Có thể dùng để bổ sung defense-in-depth, nhất là khi nhiều ứng dụng hoặc job truy cập cùng database.
+Some databases support row-level security or session-based policies. This can be used for defense-in-depth, especially when multiple applications or jobs access the same database.
 
-Nếu dùng, cần bảo đảm transaction luôn thiết lập tenant context đúng, pool connection không rò session state giữa request và policy cũng áp dụng cho background job. RLS không thay authorization ở application layer và phải được kiểm thử với connection pooling/transaction thực tế.
+If used, ensure transactions always set the tenant context accurately, connection pools do not leak session state across requests, and policies also apply to background jobs. RLS does not replace application-layer authorization and must be tested with real connection pooling/transactions.
 
-## 11. Kiểm thử phân quyền dữ liệu module
+## 11. Testing module data authorization
 
-Test bảo mật cần kiểm tra cả quyền chức năng và phạm vi dữ liệu. Một test chỉ xác nhận user có role `USER` truy cập được endpoint chưa đủ để chứng minh tenant isolation.
+Security tests must verify both functional permissions and data scope. A test that only verifies a user with role `USER` can access an endpoint is insufficient to prove tenant isolation.
 
-### 11.1. Test method authorization
+### 11.1. Testing method authorization
 
-Spring Security Test cung cấp `@WithMockUser` để tạo Authentication trong test:
+Spring Security Test provides `@WithMockUser` to create an Authentication in tests:
 
 ~~~java
 @Test
 @WithMockUser(authorities = "orders:read")
 void readerCanCallReadUseCase() {
-    // Gọi Spring-managed OrderQueryService bean.
+    // Call the Spring-managed OrderQueryService bean.
 }
 
 @Test
 @WithMockUser(authorities = "profile:read")
 void userWithoutOrderPermissionIsDenied() {
-    // Kỳ vọng AccessDeniedException.
+    // Expect AccessDeniedException.
 }
 ~~~
 
-Dùng authorities thay vì chỉ dựa trên tên role nếu policy trong code dùng `hasAuthority`. Khi cần principal tùy chỉnh có `userId` và `tenantId`, tạo test annotation với `@WithSecurityContext` hoặc dùng `@WithUserDetails` để dựng đúng principal.
+Use authorities rather than relying only on role names if code policies use `hasAuthority`. When a custom principal with `userId` and `tenantId` is needed, create a test annotation with `@WithSecurityContext` or use `@WithUserDetails` to build the exact principal.
 
-### 11.2. Test tenant isolation
+### 11.2. Testing tenant isolation
 
-Chuẩn bị dữ liệu:
+Prepare data:
 
 | Order | Tenant | Owner |
 | --- | --- | --- |
@@ -696,50 +696,50 @@ Chuẩn bị dữ liệu:
 | O-101 | Tenant A | User B |
 | O-200 | Tenant B | User C |
 
-Các kỳ vọng:
+Expectations:
 
-- User A đọc được O-100.
-- User A không đọc được O-101 nếu không có quyền đọc toàn tenant.
-- User A không đọc được O-200 trong mọi trường hợp thông thường.
-- Manager của Tenant A đọc được O-100 và O-101 nếu có `orders:read:any`.
-- Manager Tenant A vẫn không đọc được O-200.
+- User A can read O-100.
+- User A cannot read O-101 without tenant-wide read permission.
+- User A cannot read O-200 under any normal circumstance.
+- A Manager of Tenant A can read O-100 and O-101 if they have `orders:read:any`.
+- A Manager of Tenant A still cannot read O-200.
 
-Kiểm thử ở service/repository integration layer, không chỉ mock repository rồi assert method được gọi.
+Test at the service/repository integration layer, not merely by mocking the repository and asserting a method was called.
 
-### 11.3. Test HTTP status và data leakage
+### 11.3. Testing HTTP status and data leakage
 
-Gọi endpoint thật qua MockMvc hoặc WebTestClient tùy stack:
+Call the real endpoint via MockMvc or WebTestClient depending on the stack:
 
-- Không authentication: 401 hoặc cơ chế challenge tương ứng.
-- Có authentication nhưng thiếu authority: 403.
-- Có authority nhưng resource ngoài tenant: 404 hoặc 403 theo policy đã chọn.
-- Resource thuộc scope: 200 và DTO chỉ có field được phép.
+- Unauthenticated: 401 or the corresponding challenge mechanism.
+- Authenticated but missing authority: 403.
+- Has authority but resource is outside the tenant: 404 or 403 per chosen policy.
+- Resource within scope: 200 and DTO contains only permitted fields.
 
-Nếu dùng 404 cho resource ngoài phạm vi, test cả trường hợp ID không tồn tại để bảo đảm response không phân biệt hai trường hợp ngoài ý muốn.
+If returning 404 for out-of-scope resources, also test non-existent IDs to ensure responses do not unintentionally distinguish between the two cases.
 
-### 11.4. Test module boundary
+### 11.4. Testing module boundaries
 
-Ngoài authorization test, chạy module verification của Spring Modulith để phát hiện module khác tham chiếu package internal hoặc dependency không được khai báo.
+In addition to authorization tests, run Spring Modulith's module verification to detect modules referencing internal packages or undeclared dependencies.
 
-Module verification xác minh cấu trúc phụ thuộc. Nó không thay thế các test tenant/owner ở trên.
+Module verification validates dependency structure. It does not replace the tenant/owner tests above.
 
-### 11.5. Test event và background job
+### 11.5. Testing events and background jobs
 
-Kiểm thử listener khi không có `SecurityContext` để bảo đảm consumer không phụ thuộc ngầm vào request thread. Test thêm:
+Test listeners without a `SecurityContext` to ensure consumers do not implicitly depend on the request thread. Also test:
 
-- Event có tenant ID hợp lệ.
-- Event mang tenant ID không khớp aggregate.
-- Actor ID được giữ cho audit.
-- Consumer service identity chỉ có capability cần thiết.
-- Retry không làm side effect lặp ngoài dự kiến.
+- Events with a valid tenant ID.
+- Events carrying a tenant ID that does not match the aggregate.
+- Actor ID is preserved for auditing.
+- Consumer service identity has only the required capabilities.
+- Retries do not cause unintended duplicate side effects.
 
-## 12. Ghi nhận authorization và observability an toàn
+## 12. Recording authorization and safe observability
 
-Khi phân quyền bị từ chối, hệ thống cần đủ thông tin để audit và phát hiện hành vi bất thường. Tuy nhiên, log/metric/trace không được biến thành nơi rò rỉ dữ liệu.
+When authorization is denied, the system needs enough information for auditing and detecting anomalous behavior. However, logs/metrics/traces must not become a data leak vector.
 
-### 12.1. Authorization denied event
+### 12.1. Authorization denied events
 
-Spring Security có `AuthorizationDeniedEvent`. Khi cấu hình `AuthorizationEventPublisher`, ứng dụng có thể lắng nghe event này để ghi audit:
+Spring Security provides `AuthorizationDeniedEvent`. When `AuthorizationEventPublisher` is configured, the application can listen to this event for auditing:
 
 ~~~java
 @Bean
@@ -750,7 +750,7 @@ AuthorizationEventPublisher authorizationEventPublisher(
 }
 ~~~
 
-Listener audit chỉ nên ghi metadata cần thiết:
+The audit listener should only record essential metadata:
 
 ~~~java
 @Component
@@ -758,143 +758,143 @@ class AuthorizationAuditListener {
 
     @EventListener
     void onDenied(AuthorizationDeniedEvent<?> event) {
-        // Ghi actor, action, resource type, outcome và correlation ID
-        // theo schema audit của ứng dụng; không ghi credential hoặc payload.
+        // Record actor, action, resource type, outcome, and correlation ID
+        // per the application's audit schema; do not log credentials or payloads.
     }
 }
 ~~~
 
-Đừng ghi access token, password, session cookie, toàn bộ request body hoặc dữ liệu cá nhân không cần thiết. Nếu log actor/resource ID, áp dụng retention và quyền đọc audit log phù hợp.
+Do not log access tokens, passwords, session cookies, full request bodies, or unnecessary personal data. If actor/resource IDs are logged, apply appropriate retention and audit log read permissions.
 
-### 12.2. Metric tags phải có cardinality thấp
+### 12.2. Metric tags must have low cardinality
 
-Tags phù hợp cho metrics:
+Suitable tags for metrics:
 
 - `module=orders|inventory|customers`
 - `operation=read|write|delete`
 - `outcome=granted|denied`
-- `reason=missing_authority|tenant_mismatch` nếu tập giá trị được kiểm soát
+- `reason=missing_authority|tenant_mismatch` if the value set is controlled
 
-Tránh đưa vào metric labels:
+Avoid putting into metric labels:
 
 - `userId`, `tenantId`, `orderId`.
-- Email, số điện thoại hoặc địa chỉ.
+- Email, phone number, or address.
 - `traceId`, session ID.
-- Token hoặc nội dung request.
-- Exception message tùy ý.
+- Tokens or request contents.
+- Arbitrary exception messages.
 
-Các giá trị định danh có thể tạo số lượng time series rất lớn và tiết lộ hoạt động của từng khách hàng. Nếu cần điều tra một lần truy cập, dùng audit log có kiểm soát hoặc trace exemplar/correlation ID theo policy riêng; không biến ID thành metric label.
+Identifying values can create huge numbers of time series and expose individual customer activity. If an individual access event needs investigation, use controlled audit logs or trace exemplars/correlation IDs per policy; do not turn IDs into metric labels.
 
-### 12.3. Trace và log chỉ ghi metadata cần thiết
+### 12.3. Traces and logs only record essential metadata
 
-Với Spring Modulith, module entry observations giúp hiểu module nào được gọi và method nào tham gia tương tác. Có thể dùng các thuộc tính kỹ thuật như module identifier, operation type và outcome.
+With Spring Modulith, module entry observations help show which module was called and which method participated in an interaction. Technical attributes such as module identifier, operation type, and outcome can be used.
 
-Không thêm toàn bộ principal, authorities, payload domain event hoặc tenant profile vào span attributes. Chỉ ghi những field đã được đánh giá là cần thiết và không nhạy cảm. Tracing là công cụ chẩn đoán, không phải kho lưu trữ audit đầy đủ.
+Do not add the entire principal, authorities, domain event payload, or tenant profile into span attributes. Record only fields evaluated as necessary and non-sensitive. Tracing is a diagnostic tool, not a complete audit store.
 
-## 13. Những sai lầm thường gặp
+## 13. Common mistakes
 
-| Sai lầm | Rủi ro | Cách xử lý |
+| Mistake | Risk | How to handle |
 | --- | --- | --- |
-| Chỉ bảo vệ controller | Module API có thể được gọi từ nơi khác | Bảo vệ use case ở service layer |
-| Nghĩ Spring Modulith tự phân quyền user | Module boundary chỉ kiểm soát cấu trúc phụ thuộc | Dùng Spring Security và resource policy |
-| Chỉ kiểm tra `orders:read` | User có thể đọc order của tenant khác | Thêm tenant/owner scope vào query |
-| Lấy tenant ID từ request body | Client có thể sửa tenant | Lấy từ principal đã xác thực |
-| Query theo ID rồi mới kiểm tra tenant ở UI | Dữ liệu đã được tải và có thể rò qua response/log | Query có tenant predicate ngay từ đầu |
-| Dùng `@PostFilter` cho hàng nghìn bản ghi | Tốn bộ nhớ và sai pagination | Lọc trong repository/database |
-| Chỉ dùng `@PostAuthorize` | Method có thể đọc dữ liệu trước khi bị từ chối | Dùng pre-authorization và scoped query |
-| Gọi method bảo vệ qua self-invocation | AOP proxy có thể không được kích hoạt | Gọi qua Spring bean proxy hoặc tách service |
-| Cho service account quyền admin toàn hệ thống | Tăng blast radius khi bị lạm dụng | Least privilege theo capability và tenant |
-| Dựa vào SecurityContext trong event listener | Context có thể mất khi đổi thread/process | Truyền actor metadata có kiểm soát và dùng service identity |
-| Đưa tenant ID vào metric tag | Cardinality tăng và lộ hoạt động khách hàng | Dùng module/operation/outcome; audit ID ở log riêng |
-| Cache chỉ theo resource ID | Có thể trả cache entry của tenant khác | Cache key phản ánh tenant và access scope |
-| Không test tenant chéo | Test role pass nhưng dữ liệu vẫn bị lộ | Test hai tenant và nhiều owner |
-| Expose toàn bộ Actuator | Lộ thông tin vận hành | Chỉ expose endpoint cần thiết và bảo vệ quyền |
+| Protecting only the controller | Module API can be called from elsewhere | Protect use cases at the service layer |
+| Assuming Spring Modulith authorizes users automatically | Module boundaries only control dependency structure | Use Spring Security and resource policies |
+| Checking only `orders:read` | Users can read orders of other tenants | Add tenant/owner scope to queries |
+| Taking tenant ID from the request body | Clients can tamper with the tenant | Obtain from the authenticated principal |
+| Querying by ID first and checking tenant in UI | Data is already loaded and may leak via responses/logs | Query with a tenant predicate from the start |
+| Using `@PostFilter` for thousands of records | Wastes memory and breaks pagination | Filter in the repository/database |
+| Using only `@PostAuthorize` | Method may read data before being denied | Use pre-authorization and scoped queries |
+| Calling protected methods via self-invocation | AOP proxy may not be triggered | Call through a Spring bean proxy or separate services |
+| Granting system-wide admin permissions to service accounts | Increases blast radius when abused | Least privilege by capability and tenant |
+| Relying on SecurityContext in event listeners | Context may be lost across threads/processes | Pass controlled actor metadata and use service identity |
+| Putting tenant ID in metric tags | Increases cardinality and leaks customer activity | Use module/operation/outcome; audit IDs in separate logs |
+| Caching only by resource ID | May return another tenant's cache entry | Cache key reflects tenant and access scope |
+| Skipping cross-tenant tests | Role tests pass while data still leaks | Test two tenants and multiple owners |
+| Exposing all of Actuator | Leaks operational information | Expose only necessary endpoints and protect permissions |
 
-## 14. Quy trình thiết kế policy cho một module
+## 14. Process for designing a module's policy
 
-Khi thêm một use case mới vào module, thực hiện theo trình tự:
+When adding a new use case to a module, follow this sequence:
 
-1. Xác định dữ liệu thuộc module nào và public API nào được expose.
-2. Xác định actor type: người dùng, service account hay scheduled job.
-3. Xác định capability cần có: read, write, approve, export hoặc admin.
-4. Xác định resource scope: tenant, owner, project, team hoặc quan hệ chia sẻ.
-5. Đặt request authorization ở HTTP boundary.
-6. Đặt method authorization tại public use case của module.
-7. Đưa tenant/owner predicate vào repository query và mutation.
-8. Xác định DTO chỉ chứa dữ liệu cần cho caller.
-9. Kiểm tra cache, search, export, file storage và event consumer cùng scope.
-10. Viết positive, negative và cross-tenant tests.
-11. Ghi audit event cho quyết định nhạy cảm.
-12. Xác nhận logs/metrics/traces không chứa credential hoặc dữ liệu thừa.
+1. Identify which module owns the data and which public APIs are exposed.
+2. Identify the actor type: user, service account, or scheduled job.
+3. Identify required capabilities: read, write, approve, export, or admin.
+4. Identify resource scope: tenant, owner, project, team, or sharing relationship.
+5. Place request authorization at the HTTP boundary.
+6. Place method authorization on the module's public use cases.
+7. Include tenant/owner predicates in repository queries and mutations.
+8. Define DTOs containing only the data needed by the caller.
+9. Verify caches, search, exports, file storage, and event consumers share the same scope.
+10. Write positive, negative, and cross-tenant tests.
+11. Record audit events for sensitive decisions.
+12. Confirm logs/metrics/traces contain no credentials or unnecessary data.
 
-## 15. Bài thực hành
+## 15. Practice exercises
 
-### Bài 1 — Bật method security
+### Exercise 1 — Enable method security
 
-Thêm `@EnableMethodSecurity` vào configuration. Tạo method `OrderQueryService.findVisibleOrder` với `@PreAuthorize("hasAuthority('orders:read')")`. Kiểm tra user thiếu authority bị từ chối.
+Add `@EnableMethodSecurity` to configuration. Create `OrderQueryService.findVisibleOrder` with `@PreAuthorize("hasAuthority('orders:read')")`. Verify that a user missing the authority is denied.
 
-### Bài 2 — Tenant-scoped query
+### Exercise 2 — Tenant-scoped query
 
-Tạo hai tenant và ba order. Viết repository method theo `tenantId` và `ownerId`. Xác minh user tenant A không đọc được order của tenant B.
+Create two tenants and three orders. Write repository methods by `tenantId` and `ownerId`. Verify that a Tenant A user cannot read Tenant B's order.
 
-### Bài 3 — Quyền quản lý trong tenant
+### Exercise 3 — Manager permissions within a tenant
 
-Thêm authority `orders:read:any`. Cho phép manager đọc tất cả order trong tenant của mình, nhưng vẫn chặn tenant khác. Kiểm tra cả danh sách và detail query.
+Add the `orders:read:any` authority. Allow a manager to read all orders in their tenant while still blocking other tenants. Test both list and detail queries.
 
-### Bài 4 — Ngăn IDOR
+### Exercise 4 — Prevent IDOR
 
-Thay order ID trên URL bằng ID của user khác. Xác minh response không chứa dữ liệu ngoài scope và không tiết lộ resource existence ngoài policy đã chọn.
+Replace the order ID in the URL with another user's ID. Verify that the response contains no out-of-scope data and does not reveal resource existence beyond the chosen policy.
 
-### Bài 5 — Module API
+### Exercise 5 — Module API
 
-Tạo public interface `OrderShippingDetails`. Đảm bảo module shipping không inject repository nội bộ của orders. Bảo vệ API bằng authority riêng và tenant scope.
+Create the public interface `OrderShippingDetails`. Ensure the shipping module does not inject the internal repository of orders. Protect the API with a dedicated authority and tenant scope.
 
-### Bài 6 — Event listener không có request context
+### Exercise 6 — Event listener without request context
 
-Publish `OrderPlaced` từ request, sau đó xử lý listener bằng executor. Xác minh listener vẫn có actor ID/tenant ID cần thiết cho audit mà không phụ thuộc `SecurityContextHolder` của request.
+Publish `OrderPlaced` from a request, then handle the listener using an executor. Verify the listener still has the actor ID/tenant ID needed for auditing without relying on the request's `SecurityContextHolder`.
 
-### Bài 7 — Authorization audit
+### Exercise 7 — Authorization audit
 
-Cấu hình publisher cho `AuthorizationDeniedEvent`. Ghi actor/action/outcome/correlation ID vào audit record. Xác minh token và request payload không xuất hiện trong log.
+Configure a publisher for `AuthorizationDeniedEvent`. Record actor/action/outcome/correlation ID in the audit record. Verify tokens and request payloads do not appear in logs.
 
-### Bài 8 — Cache isolation
+### Exercise 8 — Cache isolation
 
-Cache `OrderView` theo tenant và resource scope. Gửi hai request từ hai tenant cho cùng một key giả lập; xác minh không có cache hit chéo tenant.
+Cache `OrderView` by tenant and resource scope. Send two requests from two tenants for the same simulated key; verify there is no cross-tenant cache hit.
 
-## 16. Câu hỏi ôn tập
+## 16. Review questions
 
-1. Spring Modulith module boundary khác runtime authorization ở điểm nào?
-2. Vì sao `@EnableMethodSecurity` cần được khai báo tường minh?
-3. `@PreAuthorize` bảo vệ use case ở lớp nào?
-4. Vì sao `orders:read` chưa đủ để cho phép đọc mọi order?
-5. Tại sao tenant ID phải lấy từ principal đã xác thực?
-6. Repository query cần lọc theo những thuộc tính nào trong mô hình tenant/owner?
-7. Vì sao `@PostFilter` không phù hợp cho dữ liệu lớn và pagination?
-8. Self-invocation ảnh hưởng thế nào tới method security proxy?
-9. Module khác nên truy cập dữ liệu qua public API nào?
-10. Vì sao event listener không nên phụ thuộc vào request `SecurityContext`?
-11. Khi nào có thể dùng `DelegatingSecurityContextExecutor`?
-12. Cache key cần phản ánh security scope như thế nào?
-13. `AuthorizationDeniedEvent` có thể dùng để ghi nhận điều gì?
-14. Vì sao không đưa `tenantId` hoặc `userId` vào metric tags?
-15. Cần kiểm thử những trường hợp nào để xác minh tenant isolation?
+1. How does a Spring Modulith module boundary differ from runtime authorization?
+2. Why must `@EnableMethodSecurity` be declared explicitly?
+3. At which layer does `@PreAuthorize` protect use cases?
+4. Why is `orders:read` alone insufficient to allow reading every order?
+5. Why must tenant ID be obtained from the authenticated principal?
+6. Which attributes should repository queries filter by in a tenant/owner model?
+7. Why is `@PostFilter` unsuitable for large datasets and pagination?
+8. How does self-invocation affect method security proxies?
+9. Through which public API should another module access data?
+10. Why should event listeners not depend on the request `SecurityContext`?
+11. When can `DelegatingSecurityContextExecutor` be used?
+12. How should cache keys reflect security scope?
+13. What can `AuthorizationDeniedEvent` be used to record?
+14. Why should `tenantId` or `userId` not be placed in metric tags?
+15. Which cases must be tested to verify tenant isolation?
 
-## 17. Ghi nhớ
+## 17. Key takeaways
 
-**Spring Modulith giữ ranh giới cấu trúc; Spring Security quyết định actor được gọi use case nào; repository query quyết định actor được đọc hoặc sửa bản ghi nào.** Muốn phân quyền dữ liệu module an toàn, phải kết hợp cả ba lớp.
+**Spring Modulith maintains structural boundaries; Spring Security decides which actor can call which use case; repository queries decide which records the actor can read or modify.** Safe module data authorization requires combining all three layers.
 
-Dùng `@EnableMethodSecurity` và `@PreAuthorize` để bảo vệ service API. Lấy tenant/user identity từ principal đã xác thực, rồi đưa tenant và owner scope vào truy vấn đọc/ghi ngay tại database. Không dựa vào controller, `@PostFilter` hoặc UI để cô lập dữ liệu.
+Use `@EnableMethodSecurity` and `@PreAuthorize` to protect service APIs. Obtain tenant/user identity from the authenticated principal, then apply tenant and owner scope to read/write queries directly at the database. Do not rely on controllers, `@PostFilter`, or the UI to isolate data.
 
-Khi module khác gọi qua public API, module sở hữu dữ liệu vẫn chịu trách nhiệm kiểm tra quyền. Với event bất đồng bộ, biểu diễn actor/tenant metadata một cách có chủ đích và dùng service identity giới hạn quyền cho consumer. Cuối cùng, kiểm thử cross-tenant, bảo vệ cache và chỉ ghi audit/telemetry với metadata cần thiết để tránh rò rỉ dữ liệu.
+When another module calls via a public API, the module owning the data remains responsible for checking permissions. For asynchronous events, represent actor/tenant metadata intentionally and use a least-privileged service identity for consumers. Finally, test cross-tenant access, protect caches, and record audit/telemetry data only with essential metadata to prevent data leaks.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
-- [Spring Modulith 2.2 — Fundamentals: Application Modules, Encapsulation và Named Interfaces](https://docs.spring.io/spring-modulith/reference/2.2/fundamentals.html).
-- [Spring Security — Method Security: @EnableMethodSecurity, @PreAuthorize và @PostAuthorize](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html).
+- [Spring Modulith 2.2 — Fundamentals: Application Modules, Encapsulation and Named Interfaces](https://docs.spring.io/spring-modulith/reference/2.2/fundamentals.html).
+- [Spring Security — Method Security: @EnableMethodSecurity, @PreAuthorize and @PostAuthorize](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html).
 - [Spring Security — Authorize HttpServletRequests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html).
-- [Spring Security — Servlet Authentication Architecture: Authentication, Principal và Authorities](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html).
+- [Spring Security — Servlet Authentication Architecture: Authentication, Principal and Authorities](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html).
 - [Spring Security — Spring MVC Integration: @AuthenticationPrincipal](https://docs.spring.io/spring-security/reference/servlet/integrations/mvc.html).
-- [Spring Security — Concurrency Support: DelegatingSecurityContextRunnable và DelegatingSecurityContextExecutor](https://docs.spring.io/spring-security/reference/servlet/integrations/concurrency.html).
+- [Spring Security — Concurrency Support: DelegatingSecurityContextRunnable and DelegatingSecurityContextExecutor](https://docs.spring.io/spring-security/reference/servlet/integrations/concurrency.html).
 - [Spring Security — Authorization Events: AuthorizationDeniedEvent](https://docs.spring.io/spring-security/reference/servlet/authorization/events.html).
 - [Spring Security Test — Method Security Testing](https://docs.spring.io/spring-security/reference/servlet/test/method.html).
-- [Spring Boot — Actuator Endpoints và bảo vệ management endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
+- [Spring Boot — Actuator Endpoints and securing management endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).

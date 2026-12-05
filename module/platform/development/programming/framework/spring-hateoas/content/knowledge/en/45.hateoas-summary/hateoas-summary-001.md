@@ -1,55 +1,55 @@
-# Bản đồ khái niệm Spring HATEOAS
+# Spring HATEOAS Concept Map
 
-## Mục tiêu tổng kết
+## Summary Objectives
 
-Bài học này kết nối các khái niệm chính của Spring HATEOAS thành một bản đồ chung. Sau khi hoàn thành, bạn có thể giải thích một response hypermedia được tạo ra như thế nào, lựa chọn đúng kiểu representation, tổ chức link và relation, công bố affordance, hỗ trợ HAL, cũng như kiểm thử và tiến hóa hợp đồng REST API.
+This lesson connects the core concepts of Spring HATEOAS into a unified map. After completing it, you will be able to explain how a hypermedia response is generated, choose the right representation type, organize links and relations, advertise affordances, support HAL, as well as test and evolve REST API contracts.
 
-Spring HATEOAS hỗ trợ xây dựng REST API trong đó response không chỉ chứa dữ liệu mà còn mô tả các khả năng điều hướng tiếp theo. Server tạo các link gắn với tài nguyên và hành động; client khám phá link rồi sử dụng URI được cung cấp để tiếp tục tương tác.
+Spring HATEOAS helps build REST APIs where responses contain not only data, but also describe next navigation possibilities. The server creates links attached to resources and actions; the client discovers links and then uses the provided URIs to continue interacting.
 
-## 1. Bản đồ tổng thể
+## 1. Overall Map
 
-Các thành phần của Spring HATEOAS liên kết với nhau theo luồng sau:
+The components of Spring HATEOAS connect together according to the following flow:
 
 ~~~mermaid
 flowchart TD
-    A[Domain model hoặc DTO] --> B[Controller và service]
+    A[Domain model or DTO] --> B[Controller and service]
     B --> C[Representation assembler]
     C --> D[RepresentationModel]
     D --> E[EntityModel / CollectionModel / PagedModel]
-    E --> F[Links và relations]
-    E --> G[Affordances nếu cần]
+    E --> F[Links and relations]
+    E --> G[Affordances if needed]
     F --> H[Hypermedia serialization]
     G --> H
-    H --> I[HAL JSON hoặc media type phù hợp]
+    H --> I[HAL JSON or appropriate media type]
     I --> J[HTTP response]
-    J --> K[Client khám phá relation]
-    K --> L[Theo href hoặc mở rộng URI template]
+    J --> K[Client discovers relation]
+    K --> L[Follows href or expands URI template]
     L --> B
 ~~~
 
-Có thể đọc sơ đồ theo bốn lớp:
+The diagram can be read in four layers:
 
-1. **Dữ liệu và nghiệp vụ:** domain model, DTO, repository và service cung cấp dữ liệu cần thiết.
-2. **Representation:** controller và assembler chuyển dữ liệu thành mô hình phản hồi có cấu trúc.
-3. **Hypermedia:** link, relation và affordance mô tả đích đến và hành động khả dụng.
-4. **Trao đổi với client:** serializer chuyển representation thành HAL hoặc định dạng hypermedia được cấu hình; client khám phá và theo link.
+1. **Data and business logic:** domain models, DTOs, repositories, and services provide the required data.
+2. **Representation:** controllers and assemblers convert data into a structured response model.
+3. **Hypermedia:** links, relations, and affordances describe destinations and available actions.
+4. **Client exchange:** the serializer converts the representation into HAL or the configured hypermedia format; the client discovers and follows links.
 
-Spring HATEOAS tập trung vào hai lớp representation và hypermedia, đồng thời tích hợp với Spring MVC, Spring Data và Jackson để hoàn thiện luồng HTTP.
+Spring HATEOAS focuses on the representation and hypermedia layers, while integrating with Spring MVC, Spring Data, and Jackson to complete the HTTP flow.
 
-## 2. Representation: dữ liệu được đóng gói như thế nào?
+## 2. Representation: how data is packaged
 
-Representation là cách server trình bày một tài nguyên cho client. Nó có thể chứa dữ liệu của tài nguyên, link và metadata điều hướng.
+A representation is how the server presents a resource to the client. It can contain the resource's data, links, and navigation metadata.
 
-Các kiểu model thường dùng:
+Commonly used model types:
 
-| Kiểu | Vai trò | Khi sử dụng |
+| Type | Role | When to use |
 |---|---|---|
-| `RepresentationModel<T>` | Lớp cơ sở hỗ trợ gắn link | Khi cần tạo kiểu representation riêng |
-| `EntityModel<T>` | Bọc một đối tượng dữ liệu và các link | Response chi tiết của một tài nguyên |
-| `CollectionModel<T>` | Biểu diễn một tập hợp các model | Danh sách tài nguyên không cần metadata phân trang chuẩn |
-| `PagedModel<T>` | Biểu diễn collection có thông tin trang và link điều hướng | Danh sách lấy từ Spring Data `Page` |
+| `RepresentationModel<T>` | Base class supporting link attachment | When you need to create a custom representation type |
+| `EntityModel<T>` | Wraps a single data object and links | Detailed response of a single resource |
+| `CollectionModel<T>` | Represents a collection of models | Resource list without needing standard pagination metadata |
+| `PagedModel<T>` | Represents a collection with page info and navigation links | Lists retrieved from a Spring Data `Page` |
 
-Ví dụ, một đơn hàng có thể được đóng gói thành `EntityModel<Order>`:
+For example, an order can be wrapped into an `EntityModel<Order>`:
 
 ~~~java
 EntityModel<Order> model = EntityModel.of(
@@ -59,27 +59,27 @@ EntityModel<Order> model = EntityModel.of(
 );
 ~~~
 
-Đối tượng `Order` là dữ liệu nghiệp vụ. `EntityModel` thêm khả năng đính kèm link mà không buộc domain model phải kế thừa lớp của Spring HATEOAS.
+The `Order` object is business data. `EntityModel` adds the ability to attach links without forcing the domain model to extend a Spring HATEOAS class.
 
-Nếu API trả về nhiều đơn hàng, có thể dùng `CollectionModel`:
+If the API returns multiple orders, `CollectionModel` can be used:
 
 ~~~java
 CollectionModel<EntityModel<Order>> model =
     CollectionModel.of(orderModels, catalogLink);
 ~~~
 
-Nếu danh sách có phân trang, `PagedModel` bổ sung thông tin như số trang, kích thước trang và tổng số phần tử. Hãy chọn kiểu model theo hình dạng response mà client cần.
+If the list is paginated, `PagedModel` adds information such as page number, page size, and total elements. Choose the model type according to the response shape the client needs.
 
-Một nguyên tắc tổ chức hữu ích là giữ domain model độc lập với chi tiết HTTP. Controller hoặc assembler tạo representation ở ranh giới API; service vẫn tập trung vào nghiệp vụ.
+A useful organizational principle is keeping domain models independent of HTTP details. Controllers or assemblers create representations at the API boundary; services stay focused on business logic.
 
-## 3. Link và relation: client biết đi đâu tiếp theo
+## 3. Links and relations: how the client knows where to go next
 
-Một hypermedia link có hai phần cốt lõi:
+A hypermedia link has two core parts:
 
-- **Href:** URI đích mà client có thể truy cập.
-- **Relation (rel):** tên mô tả mối quan hệ giữa tài nguyên hiện tại và đích đến.
+- **Href:** the target URI that the client can access.
+- **Relation (rel):** a name describing the relationship between the current resource and the destination.
 
-Ví dụ, representation của đơn hàng có thể chứa:
+For example, an order representation may contain:
 
 ~~~json
 {
@@ -94,11 +94,11 @@ Ví dụ, representation của đơn hàng có thể chứa:
 }
 ~~~
 
-`self` trỏ đến chính đơn hàng. `customer` trỏ đến khách hàng liên quan. Client sử dụng relation để tìm đúng link, sau đó theo href.
+`self` points to the order itself. `customer` points to the related customer. The client uses the relation to find the right link, then follows the href.
 
-### 3.1. Relation chuẩn và relation mở rộng
+### 3.1. Standard relations and extension relations
 
-Với relation đã được IANA đăng ký, Spring HATEOAS cung cấp các hằng trong `IanaLinkRelations`, ví dụ:
+For IANA-registered relations, Spring HATEOAS provides constants in `IanaLinkRelations`, for example:
 
 ~~~java
 linkTo(methodOn(OrderController.class).one(order.id()))
@@ -108,20 +108,20 @@ linkTo(methodOn(OrderController.class).search(null))
     .withRel(IanaLinkRelations.SEARCH);
 ~~~
 
-Với quan hệ riêng của miền nghiệp vụ, có thể định nghĩa relation mở rộng bằng URI ổn định:
+For domain-specific relationships, extension relations can be defined using a stable URI:
 
 ~~~java
 private static final LinkRelation CUSTOMER =
     LinkRelation.of("https://api.example.com/rels/customer");
 ~~~
 
-URI relation tạo định danh rõ ràng và giúp tránh xung đột với relation của hệ thống khác. Tổ chức nên duy trì ý nghĩa relation ổn định và công bố tài liệu mô tả cách sử dụng.
+URI relations create unambiguous identifiers and help avoid collisions with relations from other systems. Organizations should keep relation semantics stable and publish documentation describing how to use them.
 
-Tên relation là một phần của hợp đồng API. Không nên đổi ý nghĩa relation chỉ vì class hoặc method nội bộ được refactor.
+Relation names are part of the API contract. Do not change relation semantics just because internal classes or methods are refactored.
 
-### 3.2. Tạo link từ mapping của controller
+### 3.2. Building links from controller mappings
 
-`WebMvcLinkBuilder` cung cấp `linkTo` và `methodOn` để tạo URI từ mapping Spring MVC:
+`WebMvcLinkBuilder` provides `linkTo` and `methodOn` to build URIs from Spring MVC mappings:
 
 ~~~java
 Link self = linkTo(
@@ -129,13 +129,13 @@ Link self = linkTo(
 ).withSelfRel();
 ~~~
 
-`methodOn` ghi nhận phương thức và đối số trên proxy. Spring HATEOAS dùng thông tin mapping để xây URI tương ứng; phương thức controller không được thực thi như một request thật trong lúc tạo link.
+`methodOn` records the method and arguments on a proxy. Spring HATEOAS uses the mapping information to build the corresponding URI; the controller method is not executed as a real request during link creation.
 
-Cách tạo link từ mapping giúp đường dẫn phản ánh cấu hình controller, kể cả khi có path variable. Với URL phụ thuộc request, host hoặc proxy, cần kiểm tra cấu hình forwarded headers và cách ứng dụng tạo base URI để href được công bố chính xác.
+Building links from mappings ensures paths reflect controller configuration, even when path variables are present. For URLs that depend on requests, hosts, or proxies, check forwarded header configuration and how the application builds the base URI so that published hrefs are accurate.
 
-### 3.3. URI template
+### 3.3. URI templates
 
-Một số link cần client cung cấp tham số, chẳng hạn từ khóa tìm kiếm hoặc số trang. URI template biểu diễn những biến đó:
+Some links require the client to supply parameters, such as search keywords or page numbers. URI templates represent those variables:
 
 ~~~json
 {
@@ -148,15 +148,15 @@ Một số link cần client cung cấp tham số, chẳng hạn từ khóa tìm
 }
 ~~~
 
-`templated: true` cho biết href chứa biến cần được mở rộng. Client sử dụng URI template processor để điền giá trị và mã hóa tham số đúng quy tắc.
+`templated: true` indicates that the href contains variables to be expanded. The client uses a URI template processor to fill in values and encode parameters according to the rules.
 
-Với controller, hãy khai báo tên tham số công khai tường minh bằng annotation như `@RequestParam("q")`. Việc đổi tên query parameter có thể làm thay đổi hợp đồng mà client sử dụng.
+In controllers, explicitly declare public parameter names using annotations like `@RequestParam("q")`. Renaming a query parameter can alter the contract that clients rely on.
 
-## 4. Assembler: tập trung cách tạo representation
+## 4. Assembler: centralizing representation creation
 
-Khi một tài nguyên cần nhiều link hoặc được trả về ở nhiều endpoint, assembler giúp gom quy tắc chuyển đổi vào một nơi.
+When a resource needs multiple links or is returned across multiple endpoints, an assembler helps consolidate conversion rules in one place.
 
-Ví dụ:
+For example:
 
 ~~~java
 @Component
@@ -178,7 +178,7 @@ class OrderModelAssembler
 }
 ~~~
 
-Controller chỉ cần gọi assembler:
+The controller only needs to call the assembler:
 
 ~~~java
 @GetMapping("/{id}")
@@ -187,25 +187,25 @@ EntityModel<Order> one(@PathVariable UUID id) {
 }
 ~~~
 
-Với collection, `RepresentationModelAssembler` có thể chuyển từng phần tử thành model thông qua `toCollectionModel`. Với dữ liệu phân trang từ Spring Data, `PagedResourcesAssembler` có thể chuyển `Page<Order>` thành `PagedModel<EntityModel<Order>>`.
+For collections, `RepresentationModelAssembler` can convert each element into a model via `toCollectionModel`. For paginated data from Spring Data, `PagedResourcesAssembler` can convert a `Page<Order>` into a `PagedModel<EntityModel<Order>>`.
 
-Assembler nên tập trung chuyển dữ liệu đã được chuẩn bị thành representation. Tránh gọi repository cho từng link hoặc truy cập quan hệ lazy trong vòng lặp. Nếu link cần ID của tài nguyên liên quan, hãy tải ID bằng projection hoặc truy vấn phù hợp ở tầng service để tránh N+1.
+An assembler should focus on converting already prepared data into a representation. Avoid calling repositories per link or accessing lazy relationships inside loops. If a link needs the ID of a related resource, load the ID via a projection or appropriate query in the service layer to avoid N+1 queries.
 
-## 5. HAL: cách representation được tuần tự hóa
+## 5. HAL: how representations are serialized
 
-HAL là một định dạng JSON phổ biến để biểu diễn hypermedia. Khi dùng HAL JSON, media type thường là `application/hal+json`.
+HAL is a popular JSON format for representing hypermedia. When using HAL JSON, the media type is typically `application/hal+json`.
 
-Các thành phần thường gặp:
+Common elements:
 
-| Thành phần HAL | Ý nghĩa |
+| HAL Element | Meaning |
 |---|---|
-| `_links` | Các link của representation |
-| `_embedded` | Các representation được nhúng bên trong |
-| `href` | URI đích của link |
-| `templated` | Cho biết href là URI template |
-| `page` | Metadata phân trang trong representation phân trang |
+| `_links` | The representation's links |
+| `_embedded` | Representations embedded inside |
+| `href` | Target URI of the link |
+| `templated` | Indicates that the href is a URI template |
+| `page` | Pagination metadata in paginated representations |
 
-Một collection HAL có thể có hình dạng khái quát:
+A HAL collection can have the general shape:
 
 ~~~json
 {
@@ -232,38 +232,38 @@ Một collection HAL có thể có hình dạng khái quát:
 }
 ~~~
 
-Tên relation trong `_embedded` phụ thuộc cấu hình relation provider và cách ứng dụng mô tả collection. Ví dụ trên minh họa hình dạng dữ liệu, không phải tên bắt buộc cho mọi collection.
+The relation name inside `_embedded` depends on the relation provider configuration and how the application describes the collection. The example above illustrates the data shape, not a mandatory name for every collection.
 
-Trong Spring Boot, cấu hình hypermedia thường được tự động thiết lập khi dependency Spring HATEOAS có mặt. Với cấu hình Spring MVC độc lập, có thể bật hỗ trợ hypermedia bằng `@EnableHypermediaSupport` và chọn loại HAL phù hợp.
+In Spring Boot, hypermedia configuration is typically auto-configured when the Spring HATEOAS dependency is present. In standalone Spring MVC setups, hypermedia support can be enabled with `@EnableHypermediaSupport` and choosing the appropriate HAL type.
 
-HAL CURIE có thể được dùng để rút gọn các URI relation mở rộng. Ví dụ, một relation URI dài có thể xuất hiện dưới dạng `ex:customer`; client tra cứu khai báo CURIE để xác định URI đầy đủ. Hãy dùng CURIE khi nó giúp response dễ đọc mà vẫn giữ định danh relation ổn định.
+HAL CURIEs can be used to shorten extension relation URIs. For example, a long relation URI might appear as `ex:customer`; the client looks up the CURIE declaration to resolve the full URI. Use CURIEs when they make responses easier to read while keeping relation identifiers stable.
 
-## 6. Affordance: mô tả hành động khả dụng
+## 6. Affordances: describing available actions
 
-Link mô tả nơi client có thể điều hướng. Affordance bổ sung metadata về hành động có thể thực hiện tại tài nguyên, chẳng hạn:
+Links describe where the client can navigate. Affordances add metadata about actions that can be performed on a resource, such as:
 
-- Phương thức HTTP được hỗ trợ.
-- Kiểu dữ liệu đầu vào.
-- Các trường mà client cần gửi.
-- Hình thức biểu diễn request và response.
+- Supported HTTP methods.
+- Input data types.
+- Fields that the client needs to send.
+- Request and response representation shapes.
 
-Ví dụ, một đơn hàng đang chờ xử lý có thể cung cấp khả năng hủy. Khi đơn hàng đã giao, affordance hủy không còn phù hợp.
+For example, a pending order may offer a cancel capability. Once the order has been delivered, the cancel affordance is no longer applicable.
 
-Affordance giúp client hiểu cách thực hiện hành động thay vì chỉ biết URI. Để biểu diễn thông tin form hoặc thao tác theo cách có cấu trúc, ứng dụng có thể dùng media type hỗ trợ affordance như HAL-FORMS. HAL JSON cơ bản chủ yếu mô tả link và embedded resource; không nên giả định mọi metadata affordance đều tự xuất hiện trong HAL.
+Affordances help clients understand how to execute an action rather than only knowing the URI. To represent form information or operations in a structured way, applications can use an affordance-supporting media type such as HAL-FORMS. Basic HAL JSON mainly describes links and embedded resources; do not assume all affordance metadata automatically appears in HAL.
 
-Affordance không thực thi hành động và không thay thế xác thực, phân quyền hoặc kiểm tra trạng thái ở endpoint. Server phải xác minh request mỗi khi client gửi hành động.
+Affordances do not execute actions and do not replace authentication, authorization, or state checks at the endpoint. The server must verify requests every time a client submits an action.
 
-## 7. Pagination, sorting, filtering và search links
+## 7. Pagination, sorting, filtering, and search links
 
-Các endpoint danh sách thường cần nhiều khả năng điều hướng:
+List endpoints often need multiple navigation capabilities:
 
-- `first`, `prev`, `self`, `next`, `last` để chuyển trang.
-- `search` để tìm kiếm theo từ khóa.
-- Link template có `sort`, `page`, `size` hoặc bộ lọc phù hợp.
+- `first`, `prev`, `self`, `next`, `last` for moving between pages.
+- `search` for keyword searching.
+- Templated links with `sort`, `page`, `size`, or appropriate filters.
 
-`PagedResourcesAssembler` giúp tạo representation phân trang từ Spring Data `Page` và bổ sung link điều hướng. Khi tạo link, hãy giữ lại các tham số tìm kiếm và lọc đang áp dụng để client có thể chuyển trang mà không mất ngữ cảnh.
+`PagedResourcesAssembler` helps create paginated representations from a Spring Data `Page` and adds navigation links. When building links, preserve the active search and filter parameters so clients can paginate without losing context.
 
-Ví dụ, một response có thể công bố link search dạng template:
+For example, a response can advertise a templated search link:
 
 ~~~json
 {
@@ -276,35 +276,35 @@ Ví dụ, một response có thể công bố link search dạng template:
 }
 ~~~
 
-Search suggestion là một bước riêng trong luồng tìm kiếm. API có thể cung cấp relation gợi ý với URI template nhận một phần từ khóa; mỗi gợi ý sau đó có link `search` đã điền từ khóa được chọn. Client khám phá các relation này thay vì tự ghép URL.
+Search suggestions are a separate step in the search flow. The API can provide a suggestion relation with a URI template accepting a partial keyword; each suggestion then has a `search` link pre-filled with the chosen keyword. Clients discover these relations instead of manually constructing URLs.
 
-Khi thiết kế filter và sort, hãy công bố rõ các biến được hỗ trợ và giới hạn hợp lệ. Không nên tạo link cho tham số mà endpoint không xử lý.
+When designing filters and sorting, clearly advertise supported variables and valid bounds. Do not generate links for parameters that the endpoint does not handle.
 
-## 8. Client điều hướng theo hypermedia
+## 8. Clients navigating via hypermedia
 
-Client hypermedia bắt đầu từ một URI gốc đã biết, đọc representation, tìm relation cần thiết rồi theo href. Với URI template, client mở rộng biến theo đầu vào của người dùng.
+A hypermedia client starts from a known root URI, reads the representation, finds the needed relation, and follows the href. For URI templates, the client expands variables based on user input.
 
-Luồng ví dụ với đơn hàng:
+Example flow with orders:
 
-1. Client gọi URI gốc của API và nhận representation có link `orders`.
-2. Client theo link `orders` để lấy collection.
-3. Client chọn một đơn hàng và theo link `self`.
-4. Client tìm relation `customer` để mở khách hàng liên quan.
-5. Client tìm relation `order-items` để xem các dòng hàng.
-6. Nếu representation cung cấp affordance phù hợp, client có thể hiển thị hành động tương ứng.
+1. The client calls the API root URI and receives a representation containing the `orders` link.
+2. The client follows the `orders` link to fetch the collection.
+3. The client selects an order and follows its `self` link.
+4. The client looks up the `customer` relation to open the related customer.
+5. The client looks up the `order-items` relation to view the line items.
+6. If the representation provides appropriate affordances, the client can render the corresponding actions.
 
-Lợi ích của cách tiếp cận này là client phụ thuộc vào ý nghĩa relation và các URI được server công bố. Server có thể thay đổi cấu trúc đường dẫn trong khi giữ ổn định relation và cập nhật href tương ứng.
+The benefit of this approach is that the client depends on relation semantics and the URIs advertised by the server. The server can change path structures while keeping relations stable and updating the corresponding hrefs.
 
-Hypermedia không tự động làm client độc lập hoàn toàn với mọi thay đổi. Client vẫn cần hiểu relation, cấu trúc dữ liệu, media type và các quy tắc nghiệp vụ mà API công bố.
+Hypermedia does not automatically make clients completely independent of every change. Clients still need to understand the relations, data schemas, media types, and business rules published by the API.
 
-## 9. Kiểm thử hợp đồng hypermedia
+## 9. Testing hypermedia contracts
 
-Một API HATEOAS cần được kiểm thử ở cả hai mức:
+A HATEOAS API needs to be tested at both levels:
 
-- **Kiểm thử dữ liệu:** status HTTP, trường dữ liệu, validation và kết quả nghiệp vụ.
-- **Kiểm thử hypermedia:** relation, href, URI template, embedded resource và affordance nếu có.
+- **Data testing:** HTTP status, data fields, validation, and business outcomes.
+- **Hypermedia testing:** relations, hrefs, URI templates, embedded resources, and affordances if present.
 
-Ví dụ với MockMvc:
+Example with MockMvc:
 
 ~~~java
 mockMvc.perform(get("/api/orders/{id}", orderId)
@@ -314,77 +314,76 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.customer.href").exists());
 ~~~
 
-Với relation mở rộng dùng URI đầy đủ, có thể dùng `ObjectMapper` để đọc JSON thành `JsonNode` rồi truy cập key relation chính xác. Với URI template, kiểm tra cả `templated: true` và các biến cần có. Với link hành động, kiểm tra link chỉ xuất hiện khi điều kiện nghiệp vụ cho phép.
+For extension relations using full URIs, `ObjectMapper` can be used to read JSON into a `JsonNode` and access the exact relation key. For URI templates, verify both `templated: true` and the required variables. For action links, verify that the link only appears when business conditions allow it.
 
-Ngoài việc kiểm tra href, hãy gọi endpoint đích trong integration test để xác nhận link có thể điều hướng đến tài nguyên thực. Tránh phụ thuộc vào host hoặc port tuyệt đối nếu môi trường test có cấu hình động.
+In addition to checking hrefs, call the target endpoints in integration tests to confirm that links actually navigate to real resources. Avoid relying on absolute hosts or ports if the test environment uses dynamic configuration.
 
-## 10. Hiệu năng và bảo trì
+## 10. Performance and maintainability
 
-Mỗi link cần được tạo, đưa vào representation và tuần tự hóa. Với một tài nguyên, chi phí thường nhỏ; với collection lớn, số link tăng theo số phần tử và số relation được tạo cho mỗi phần tử.
+Every link must be created, added to the representation, and serialized. For a single resource, the cost is usually small; for large collections, the number of links grows with the number of items and the number of relations generated per item.
 
-Một số nguyên tắc thực tế:
+Some practical principles:
 
-- Dùng pagination để giới hạn số phần tử trong một response.
-- Chỉ tạo link quan hệ và hành động có ý nghĩa với tài nguyên hiện tại.
-- Tránh tạo cùng một link nhiều lần trong quá trình dựng model.
-- Chuẩn bị ID và trạng thái liên quan ở tầng service, tránh truy vấn N+1 trong assembler.
-- Đo CPU, allocation, số truy vấn, kích thước JSON và thời gian tuần tự hóa trước khi tối ưu.
-- Cẩn trọng khi cache link hoặc representation phụ thuộc host, request, tenant, người dùng, quyền hay trạng thái tài nguyên.
+- Use pagination to limit the number of items in a response.
+- Only generate relationship and action links that are meaningful for the current resource.
+- Avoid creating the same link multiple times during model assembly.
+- Prepare related IDs and states in the service layer, avoiding N+1 queries in assemblers.
+- Measure CPU, allocations, query counts, JSON size, and serialization time before optimizing.
+- Be cautious when caching links or representations that depend on host, request, tenant, user, permissions, or resource state.
 
-Không nên loại bỏ link quan trọng chỉ để giảm kích thước response. Hãy xác định link dư thừa hoặc số phần tử vượt nhu cầu, rồi so sánh hiệu năng trước và sau bằng dữ liệu đại diện.
+Do not remove important links just to reduce response size. Identify redundant links or excessive item counts, and compare performance before and after using representative data.
 
-## 11. Tiến hóa hợp đồng API
+## 11. Evolving API contracts
 
-Relation là một phần của hợp đồng mà client sử dụng để khám phá khả năng của server. Khi tiến hóa API:
+Relations are part of the contract that clients use to discover server capabilities. When evolving an API:
 
-1. Giữ nguyên ý nghĩa của relation đã công bố.
-2. Dùng relation URI ổn định cho các quan hệ mở rộng.
-3. Có thể bổ sung relation mới theo cách tương thích nếu client cũ có thể bỏ qua relation chưa biết.
-4. Tránh xóa hoặc tái sử dụng relation đang được client sử dụng.
-5. Duy trì href đúng với cấu hình triển khai, context path và reverse proxy.
-6. Cập nhật tài liệu và kiểm thử khi thay đổi media type, URI template hoặc affordance.
+1. Preserve the semantics of already published relations.
+2. Use stable URI relations for extension relationships.
+3. New relations may be added in a backwards-compatible way if older clients can ignore unknown relations.
+4. Avoid deleting or repurposing relations that clients actively use.
+5. Keep hrefs accurate with deployment configuration, context paths, and reverse proxies.
+6. Update documentation and tests when changing media types, URI templates, or affordances.
 
-Việc thêm link thường là thay đổi mở rộng, nhưng không tự động đảm bảo tương thích. Nếu client phụ thuộc vào một relation hoặc một dạng dữ liệu cụ thể, hãy giữ hợp đồng đó hoặc cung cấp lộ trình chuyển đổi rõ ràng.
+Adding links is generally an additive change, but does not automatically guarantee compatibility. If clients rely on a specific relation or data shape, preserve that contract or provide a clear migration path.
 
-## 12. Bản đồ lựa chọn nhanh
+## 12. Quick Selection Map
 
-| Nhu cầu | Thành phần nên xem xét |
+| Need | Component to consider |
 |---|---|
-| Một tài nguyên kèm link | `EntityModel<T>` |
-| Collection tài nguyên | `CollectionModel<T>` |
-| Collection phân trang | `PagedModel<T>` và `PagedResourcesAssembler` |
-| Gắn link vào dữ liệu đã có | `RepresentationModelAssembler` |
-| Tạo link theo controller mapping | `linkTo(methodOn(...))` |
-| Quan hệ chuẩn | `IanaLinkRelations` |
-| Quan hệ nghiệp vụ riêng | `LinkRelation` với URI ổn định |
-| Tham số chưa biết trước | URI template |
-| Mô tả hành động khả dụng | Affordance và media type hỗ trợ |
-| JSON hypermedia | HAL và `application/hal+json` |
-| Kiểm tra relation và href | MockMvc, JsonPath hoặc Jackson |
-| Kiểm soát response lớn | Pagination và đo hiệu năng |
+| Single resource with links | `EntityModel<T>` |
+| Resource collection | `CollectionModel<T>` |
+| Paginated collection | `PagedModel<T>` and `PagedResourcesAssembler` |
+| Attaching links to existing data | `RepresentationModelAssembler` |
+| Building links from controller mappings | `linkTo(methodOn(...))` |
+| Standard relationships | `IanaLinkRelations` |
+| Custom business relationships | `LinkRelation` with a stable URI |
+| Parameters not known ahead of time | URI template |
+| Describing available actions | Affordances and supporting media types |
+| Hypermedia JSON | HAL and `application/hal+json` |
+| Verifying relations and hrefs | MockMvc, JsonPath, or Jackson |
+| Controlling large responses | Pagination and performance measurement |
 
-## 13. Bài tập tổng hợp
+## 13. Comprehensive Exercise
 
-Một API bán hàng quản lý sản phẩm và đơn hàng. Hãy phác thảo representation cho hai loại tài nguyên:
+A retail API manages products and orders. Sketch the representations for both resource types:
 
-- Sản phẩm có `self`, link đến danh mục và link `search` để tìm sản phẩm tương tự.
-- Đơn hàng có `self`, link đến khách hàng, link đến dòng hàng và affordance hủy nếu trạng thái cho phép.
+- A product has `self`, a link to its category, and a `search` link to find similar products.
+- An order has `self`, a link to its customer, a link to its line items, and a cancel affordance if status permits.
 
-Trong thiết kế, hãy trả lời:
+In your design, answer:
 
-1. Bạn sẽ dùng `EntityModel`, `CollectionModel` hay `PagedModel` ở từng endpoint?
-2. Relation nào đã có trong IANA và relation nào cần định nghĩa bằng URI?
-3. Link nào cần URI template?
-4. Assembler sẽ lấy những dữ liệu nào từ service để tránh truy vấn N+1?
-5. HAL JSON sẽ biểu diễn link và collection như thế nào?
-6. Những assertion nào cần có trong MockMvc để bảo vệ hợp đồng?
-7. Khi đổi mapping của controller, client có thể tiếp tục điều hướng bằng cách nào?
+1. Will you use `EntityModel`, `CollectionModel`, or `PagedModel` at each endpoint?
+2. Which relations are already in IANA and which ones need to be defined as URIs?
+3. Which links require URI templates?
+4. What data will the assembler obtain from the service to avoid N+1 queries?
+5. How will HAL JSON represent the links and collections?
+6. What assertions are needed in MockMvc to protect the contract?
+7. When a controller mapping changes, how can clients continue navigating?
 
-Một thiết kế tốt giúp client khám phá tài nguyên và hành động từ relation, còn server quản lý việc ánh xạ các relation đó đến endpoint thực tế.
+A good design lets clients discover resources and actions from relations, while the server manages mapping those relations to actual endpoints.
 
-## Kết luận
+## Conclusion
 
-Spring HATEOAS kết nối domain data với representation có khả năng điều hướng. `EntityModel`, `CollectionModel` và `PagedModel` xác định hình dạng dữ liệu; `Link` và relation mô tả các đích đến; assembler tập trung quy tắc tạo model; affordance mô tả hành động; HAL chuyển representation thành JSON hypermedia để client khám phá và sử dụng.
+Spring HATEOAS bridges domain data with navigable representations. `EntityModel`, `CollectionModel`, and `PagedModel` define data shapes; `Link` and relations describe destinations; assemblers centralize model creation rules; affordances describe actions; HAL turns representations into hypermedia JSON for clients to discover and consume.
 
-Khi thiết kế API, hãy giữ relation ổn định, tạo href từ mapping, chọn đúng media type, phân trang collection lớn, kiểm thử hợp đồng hypermedia và xác minh quyền ở endpoint đích. Những nguyên tắc này giúp REST API dễ điều hướng và có thể tiến hóa mà client ít phụ thuộc vào cấu trúc URL nội bộ.
-
+When designing APIs, keep relations stable, build hrefs from mappings, choose appropriate media types, paginate large collections, test hypermedia contracts, and enforce authorization at target endpoints. These principles help make REST APIs easy to navigate and evolve with minimal client coupling to internal URL structures.

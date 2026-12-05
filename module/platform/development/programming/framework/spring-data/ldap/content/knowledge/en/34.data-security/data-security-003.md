@@ -1,23 +1,23 @@
-# Kiểm soát tên thuộc tính, base và scope do người dùng cung cấp
+# Controlling User-Supplied Attribute Names, Base, and Scope
 
-Một API tra cứu nhân viên có thể nhận các tham số như `field=uid`, `value=lan`, `base=ou=people` và `scope=subtree`. Những tham số này trông giống dữ liệu tìm kiếm thông thường, nhưng thực tế chúng không có cùng mức độ rủi ro. **Giá trị** `lan` được so khớp với thuộc tính; **tên thuộc tính**, **search base DN** và **search scope** quyết định *truy vấn kiểm tra điều gì, bắt đầu ở đâu và bao phủ những entry nào*. Nếu người dùng có thể tự chọn ba yếu tố cuối mà không qua chính sách ứng dụng, truy vấn có thể vượt sang nhánh tài khoản dịch vụ, nhóm quản trị hoặc đọc lượng dữ liệu lớn ngoài nhu cầu nghiệp vụ.
+An employee lookup API might accept parameters such as `field=uid`, `value=lan`, `base=ou=people`, and `scope=subtree`. These parameters look like ordinary search data, yet in reality they do not carry the same level of risk. The **value** `lan` is matched against an attribute; the **attribute name**, **search base DN**, and **search scope** determine *what the query checks, where it starts, and which entries it covers*. If users can freely choose the latter three without passing through application policy, a query can reach into service account branches, admin groups, or read large amounts of data beyond business needs.
 
-Trong module **SPRING_DATA_LDAP**, ứng dụng dùng Spring Data LDAP repository hoặc Spring LDAP `LdapTemplate` để tra cứu các entry LDAP phân cấp, ánh xạ `objectClass`/schema thành đối tượng Java và thực hiện CRUD khi được phép. Bài **Bảo mật dữ liệu** này tập trung vào một nguyên tắc: **chỉ nhận dữ liệu đầu vào từ client; cấu trúc truy vấn và ranh giới truy cập do server quyết định**. Query builder giúp escape giá trị filter, còn tên attribute, base DN và scope phải được kiểm soát riêng.
+In the **SPRING_DATA_LDAP** module, applications use Spring Data LDAP repositories or Spring LDAP `LdapTemplate` to query hierarchical LDAP entries, map `objectClass`/schema into Java objects, and perform CRUD operations when permitted. This **Data Security** lesson focuses on one principle: **accept only input data from the client; the query structure and access boundaries are decided by the server**. The query builder escapes filter values, whereas attribute names, base DNs, and scopes must be controlled separately.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `filter value`, `attribute name`, `search base`, `search scope` và **returning attributes** trong một LDAP search.
-2. Giải thích vì sao escape giá trị filter không biến một tên thuộc tính hay base DN tùy ý thành an toàn.
-3. Thiết kế allowlist ánh xạ lựa chọn của client sang attribute và nhánh LDAP do ứng dụng định nghĩa.
-4. Giới hạn `SearchScope.OBJECT`, `SearchScope.ONELEVEL` và `SearchScope.SUBTREE` theo nghiệp vụ và quyền người gọi.
-5. Dùng `LdapQueryBuilder`, `LdapTemplate` và DTO để giới hạn truy vấn cũng như dữ liệu trả ra.
-6. Áp dụng authorization, LDAP ACL, timeout, count limit và kiểm thử đầu vào nhằm chống truy vấn vượt nhánh, lộ thuộc tính và quá tải.
+1. Distinguish among `filter value`, `attribute name`, `search base`, `search scope`, and **returning attributes** in an LDAP search.
+2. Explain why escaping filter values does not make an arbitrary attribute name or base DN safe.
+3. Design an allowlist mapping client choices to application-defined LDAP attributes and branches.
+4. Restrict `SearchScope.OBJECT`, `SearchScope.ONELEVEL`, and `SearchScope.SUBTREE` based on business logic and caller permissions.
+5. Use `LdapQueryBuilder`, `LdapTemplate`, and DTOs to constrain both the query and returned data.
+6. Apply authorization, LDAP ACLs, timeouts, count limits, and input testing to prevent cross-branch queries, attribute disclosure, and overload.
 
-## 2. Một truy vấn LDAP gồm những phần nào?
+## 2. What Components Make Up an LDAP Query?
 
-Directory minh họa:
+Sample directory:
 
 ~~~text
 dc=example,dc=org
@@ -32,10 +32,10 @@ dc=example,dc=org
     └── cn=sync-reader
 ~~~
 
-Ứng dụng được cấu hình `spring.ldap.base=dc=example,dc=org`. Một yêu cầu tra cứu an toàn có thể được mô tả như sau:
+The application is configured with `spring.ldap.base=dc=example,dc=org`. A safe lookup request can be described as follows:
 
 ~~~text
-Base DN:      ou=people                   (tương đối với dc=example,dc=org)
+Base DN:      ou=people                   (relative to dc=example,dc=org)
 Scope:        ONELEVEL
 Filter:       (&(objectClass=inetOrgPerson)(uid=lan))
 Return attrs: uid, cn
@@ -43,29 +43,29 @@ Count limit:  50
 Time limit:   2000 ms
 ~~~
 
-| Thành phần | Ý nghĩa | Khi bị client tự điều khiển |
+| Component | Meaning | When freely controlled by the client |
 | --- | --- | --- |
-| **Giá trị filter** | `lan` trong điều kiện `uid=lan`. | Có thể làm thay đổi biểu thức filter nếu nối chuỗi thiếu escaping. |
-| **Tên thuộc tính tìm kiếm** | `uid`, `cn`, `mail`, `objectClass`… | Có thể chuyển sang thuộc tính nhạy cảm, không cần thiết hoặc tên không hợp lệ. |
-| **Search base DN** | Nhánh bắt đầu tìm, ví dụ `ou=people`. | Có thể mở rộng sang `dc=example,dc=org` hay nhánh `ou=services`. |
-| **Search scope** | Chỉ base, cấp con trực tiếp hoặc toàn bộ cây con. | Có thể mở rộng truy vấn thành quét nhiều OU/tập dữ liệu lớn. |
-| **Returning attributes** | Những trường client được yêu cầu server trả về. | Có thể lộ thêm dữ liệu cá nhân, thuộc tính nhóm hoặc metadata. |
-| **Filter logic** | Tổ hợp AND/OR, wildcard và các điều kiện. | Có thể thành truy vấn quá rộng hoặc vượt mục đích nghiệp vụ. |
+| **Filter value** | `lan` in the condition `uid=lan`. | Can alter the filter expression if concatenated without escaping. |
+| **Search attribute name** | `uid`, `cn`, `mail`, `objectClass`… | Can switch to sensitive, unnecessary, or invalid attribute names. |
+| **Search base DN** | Branch where search starts, e.g., `ou=people`. | Can widen to `dc=example,dc=org` or the `ou=services` branch. |
+| **Search scope** | Base entry only, direct children, or entire subtree. | Can expand the query into scanning multiple OUs/large datasets. |
+| **Returning attributes** | Fields the client asks the server to return. | Can expose extra personal data, group attributes, or metadata. |
+| **Filter logic** | AND/OR combinations, wildcards, and conditions. | Can turn into an overly broad query beyond business intent. |
 
-Không có một thao tác escaping đơn lẻ bảo vệ tất cả các thành phần trên. Spring LDAP xử lý escaping **giá trị filter** khi dùng `LdapQueryBuilder.where(...).is(value)`; ứng dụng phải tự xác định danh sách tên thuộc tính, base, scope và các phép toán mà người dùng được chọn.
+No single escaping operation protects all of the components above. Spring LDAP handles escaping **filter values** when using `LdapQueryBuilder.where(...).is(value)`; the application itself must define the allowed list of attribute names, bases, scopes, and operators users may choose from.
 
-## 3. Mô hình đe dọa
+## 3. Threat Model
 
-Giả sử ứng dụng cung cấp endpoint:
+Suppose the application exposes an endpoint:
 
 ~~~http
 GET /api/directory/search?field=uid&value=lan&base=ou=people&scope=onelevel
 ~~~
 
-Một thiết kế thiếu kiểm soát có thể viết:
+An insufficiently controlled design might write:
 
 ~~~java
-// Ví dụ KHÔNG AN TOÀN: minh họa lỗi thiết kế, không dùng trong ứng dụng.
+// UNSAFE example: illustrates a design flaw, do not use in applications.
 LdapQuery query = LdapQueryBuilder.query()
         .base(userSuppliedBase)
         .searchScope(userSuppliedScope)
@@ -73,46 +73,46 @@ LdapQuery query = LdapQueryBuilder.query()
         .is(userSuppliedValue);
 ~~~
 
-Ngay cả khi `.is(userSuppliedValue)` escape giá trị, ba tham số còn lại vẫn quyết định cấu trúc truy vấn:
+Even when `.is(userSuppliedValue)` escapes the value, the remaining three parameters still determine the query structure:
 
-- Client thay `field` thành một thuộc tính nhạy cảm hoặc thuộc tính mà API không được phép dùng để tìm kiếm.
-- Client đổi `base` từ `ou=people` thành gốc rộng hơn `dc=example,dc=org` hoặc nhánh `ou=services`.
-- Client yêu cầu `SUBTREE` thay cho `ONELEVEL`, tìm cả những nhánh con trước đây không nằm trong phạm vi chức năng.
-- Client yêu cầu trả toàn bộ thuộc tính, kể cả những trường mà người dùng HTTP không cần biết.
+- The client changes `field` to a sensitive attribute or one the API is not allowed to search on.
+- The client changes `base` from `ou=people` to the broader root `dc=example,dc=org` or the `ou=services` branch.
+- The client requests `SUBTREE` instead of `ONELEVEL`, searching sub-branches previously outside the feature's scope.
+- The client requests returning all attributes, including fields the HTTP caller should not see.
 
-**LDAP ACL vẫn là lớp bảo vệ độc lập.** Nếu tài khoản dịch vụ bị giới hạn ACL đúng, server có thể ngăn đọc một số entry/thuộc tính. Nhưng không nên xem ACL là lý do để cho phép client tùy ý tạo truy vấn: ứng dụng vẫn phải bảo vệ ranh giới nghiệp vụ, tài nguyên hệ thống và dữ liệu mà tài khoản dịch vụ *có quyền đọc* nhưng người gọi HTTP *không có quyền xem*.
+**LDAP ACLs remain an independent defense layer.** If the service account has properly restricted ACLs, the server can block reading certain entries/attributes. Still, ACLs are no excuse to let clients build arbitrary queries: the application must still protect business boundaries, system resources, and data that the service account *can read* but the HTTP caller *is not allowed to view*.
 
-## 4. Phân biệt filter escaping, DN escaping và allowlist
+## 4. Distinguishing Filter Escaping, DN Escaping, and Allowlists
 
-LDAP có những cú pháp riêng biệt:
+LDAP has distinct syntaxes:
 
-| Loại dữ liệu | Cách xử lý phù hợp | Điều không được suy ra |
+| Data kind | Appropriate handling | What must not be assumed |
 | --- | --- | --- |
-| Giá trị trong LDAP search filter | `where("uid").is(input)` hoặc filter builder có escaping theo RFC 4515. | Không làm cho **tên attribute** do client đưa vào trở nên được phép. |
-| Giá trị RDN khi tạo DN | `LdapNameBuilder.add("uid", input)` hoặc API `LdapName`. | Không cho phép client tự chọn nhánh DN hay quyền truy cập. |
-| Tên attribute, ví dụ `uid` | Tra cứu từ **allowlist** do server định nghĩa. | Một regex kiểm tra ký tự hợp lệ không xác nhận quyền dùng attribute. |
-| Base DN | Chọn từ tập DN do server cấu hình và gắn với policy. | DN hợp lệ về cú pháp chưa chắc thuộc vùng được quyền tìm. |
-| Search scope | Chọn từ tập giá trị enum/phép ánh xạ do server duyệt. | `SUBTREE` không phù hợp chỉ vì là hằng số hợp lệ của API. |
-| Returned attributes | Danh sách cố định theo DTO và quyền người gọi. | `*` hoặc “lấy tất cả” không phải lựa chọn mặc định an toàn. |
+| Value inside an LDAP search filter | `where("uid").is(input)` or a filter builder with RFC 4515 escaping. | Does not make a client-supplied **attribute name** permissible. |
+| RDN value when building a DN | `LdapNameBuilder.add("uid", input)` or the `LdapName` API. | Does not allow the client to pick a DN branch or gain access rights. |
+| Attribute name, e.g., `uid` | Look up from a server-defined **allowlist**. | A regex checking valid characters does not authorize using the attribute. |
+| Base DN | Select from a server-configured set of DNs bound to policy. | A syntactically valid DN is not necessarily within the permitted search region. |
+| Search scope | Select from a server-approved set of enum values/mappings. | `SUBTREE` is not appropriate just because it is a valid API constant. |
+| Returned attributes | Fixed list per DTO and caller permissions. | `*` or "fetch all" is not a safe default choice. |
 
-Ví dụ, API cho phép tìm `uid` và `cn`. Nếu user gửi `field=userPassword`, tên này có thể đúng cú pháp LDAP attribute description nhưng **không nằm trong yêu cầu nghiệp vụ**. Một regex kiểu `[A-Za-z][A-Za-z0-9-]*` vẫn chấp nhận nó. Vì vậy **allowlist theo nghĩa nghiệp vụ** phải được áp dụng trước khi xây `LdapQuery`.
+For example, an API allows searching `uid` and `cn`. If a user sends `field=userPassword`, that name may be valid LDAP attribute description syntax, yet **outside business requirements**. A regex like `[A-Za-z][A-Za-z0-9-]*` would still accept it. Therefore, a **business-level allowlist** must be applied before building `LdapQuery`.
 
-Việc cố sửa tất cả bằng cách thay ký tự đặc biệt trong một chuỗi tùy ý thường dễ bỏ sót trường hợp DN, filter hoặc attribute options. Tốt hơn là server nhận **mã lựa chọn cấp ứng dụng** (ví dụ `username`, `displayName`), rồi tự ánh xạ sang thành phần LDAP đã kiểm tra.
+Trying to fix everything by replacing special characters in an arbitrary string often misses edge cases in DNs, filters, or attribute options. It is better for the server to accept **application-level selection codes** (e.g., `username`, `displayName`) and map them to verified LDAP components itself.
 
-## 5. Kiểm soát tên thuộc tính tìm kiếm
+## 5. Controlling Search Attribute Names
 
-### 5.1. Dùng mã field cấp API, không công khai toàn bộ schema
+### 5.1. Use API-Level Field Codes Instead of Exposing the Full Schema
 
-Thay vì nhận tên LDAP attribute tự do, API chỉ cho phép:
+Instead of accepting arbitrary LDAP attribute names, the API only permits:
 
-| Giá trị client được gửi | Attribute LDAP cố định | Ý nghĩa |
+| Client-sent value | Fixed LDAP attribute | Meaning |
 | --- | --- | --- |
-| `username` | `uid` | Tìm theo tên đăng nhập. |
-| `displayName` | `cn` | Tìm theo tên hiển thị chính xác. |
+| `username` | `uid` | Search by login username. |
+| `displayName` | `cn` | Search by exact display name. |
 
-Giá trị `userPassword`, `memberOf`, `objectGUID`, `entryUUID` hay tên không biết đều bị từ chối trong endpoint này. Những thuộc tính đó có thể hợp lệ trong directory, nhưng endpoint tra cứu danh bạ không cần nhận chúng làm điều kiện tùy ý.
+Values such as `userPassword`, `memberOf`, `objectGUID`, `entryUUID`, or unknown names are rejected at this endpoint. Those attributes may be valid in the directory, but the directory lookup endpoint does not need to accept them as arbitrary criteria.
 
-Ví dụ enum Java 17+:
+Java 17+ enum example:
 
 ~~~java
 enum SearchField {
@@ -131,52 +131,52 @@ enum SearchField {
 
     static SearchField fromClient(String raw) {
         if (raw == null) {
-            throw new IllegalArgumentException("Thieu truong tim kiem");
+            throw new IllegalArgumentException("Missing search field");
         }
         return switch (raw) {
             case "username" -> USERNAME;
             case "displayName" -> DISPLAY_NAME;
             default -> throw new IllegalArgumentException(
-                    "Truong tim kiem khong duoc ho tro");
+                    "Unsupported search field");
         };
     }
 }
 ~~~
 
-`SearchField.fromClient(...)` chuyển **chuỗi từ client** thành một tập hằng số tin cậy. Dù giá trị client chứa ký tự đặc biệt, nó không thể trở thành tên attribute vì chỉ hai lựa chọn chính xác được chấp nhận.
+`SearchField.fromClient(...)` converts a **client string** into a trusted set of constants. Even if the client value contains special characters, it can never become an attribute name because only two exact options are accepted.
 
-Không xem phép ánh xạ này là bước phân quyền duy nhất: nếu một attribute hợp lệ đối với quản trị viên nhưng nhạy cảm với nhân viên thông thường, hãy kiểm tra **role/quyền** tương ứng trước khi cho phép dùng.
+Do not treat this mapping as the sole authorization step: if an attribute is valid for admins yet sensitive for regular employees, check the corresponding **role/permission** before allowing its use.
 
-### 5.2. Không cho client chọn filter operator tùy ý
+### 5.2. Do Not Let Clients Choose Arbitrary Filter Operators
 
-Cần kiểm soát cả phép toán. Hai lời gọi này có phạm vi kết quả khác nhau:
+Operators must also be controlled. These two calls have different result scopes:
 
 ~~~text
-(uid=lan)          // so khớp theo matching rule của server
-(uid=*)            // mọi entry có thuộc tính uid
+(uid=lan)          // matches per the server's matching rule
+(uid=*)            // every entry that has a uid attribute
 ~~~
 
-Khi dùng `where("uid").is(value)`, một dấu `*` do user nhập là **giá trị literal được escape**, không được tự coi là wildcard. Nếu chức năng thật sự cần tìm theo tiền tố, nên định nghĩa rõ API `startsWith` riêng, validate độ dài tiền tố và giới hạn số kết quả; không chuyển toàn bộ biểu thức filter cho người dùng tùy ý soạn.
+When using `where("uid").is(value)`, a user-entered `*` is **an escaped literal value**, never automatically treated as a wildcard. If a feature genuinely needs prefix search, define an explicit `startsWith` API, validate prefix length, and limit result counts; never hand over the full filter expression for users to compose freely.
 
-Các truy vấn filter tùy ý với AND/OR/NOT lồng nhau, wildcard hoặc substring có thể gây tiết lộ thông tin và tải lớn, ngay cả khi không có injection theo nghĩa cú pháp. Chúng cần một ngôn ngữ truy vấn được giới hạn rất chặt nếu sản phẩm bắt buộc hỗ trợ.
+Arbitrary filter queries with nested AND/OR/NOT, wildcards, or substrings can cause information disclosure and heavy load, even without syntactic injection. They require a tightly constrained query language if the product must support them.
 
-## 6. Kiểm soát search base DN
+## 6. Controlling the Search Base DN
 
-Với cấu hình `spring.ldap.base=dc=example,dc=org`, các nhánh hợp lệ trong ứng dụng có thể là:
+With `spring.ldap.base=dc=example,dc=org`, valid branches in the application might be:
 
 ~~~text
 ou=people           -> ou=people,dc=example,dc=org
 ou=partners         -> ou=partners,dc=example,dc=org
 ~~~
 
-Thay vì nhận raw DN, client gửi **mã vùng**:
+Instead of sending a raw DN, the client sends an **area code**:
 
 ~~~http
 GET /api/directory/search?area=people
 GET /api/directory/search?area=partners
 ~~~
 
-Ánh xạ tại server:
+Server-side mapping:
 
 ~~~java
 enum SearchArea {
@@ -195,55 +195,55 @@ enum SearchArea {
 
     static SearchArea fromClient(String raw) {
         if (raw == null) {
-            throw new IllegalArgumentException("Thieu vung tim kiem");
+            throw new IllegalArgumentException("Missing search area");
         }
         return switch (raw) {
             case "people" -> PEOPLE;
             case "partners" -> PARTNERS;
             default -> throw new IllegalArgumentException(
-                    "Vung tim kiem khong duoc ho tro");
+                    "Unsupported search area");
         };
     }
 }
 ~~~
 
-Như vậy, không có code nào đưa trực tiếp tham số `area` hay chuỗi DN tùy ý của user vào `.base(...)`. Ngay cả chuỗi giống `dc=example,dc=org` cũng bị từ chối nếu client không gửi đúng mã vùng đã định.
+This ensures no code passes the `area` parameter or an arbitrary user DN string directly into `.base(...)`. Even a string like `dc=example,dc=org` is rejected unless the client sends one of the defined area codes.
 
-### 6.1. “Base hợp lệ” vẫn chưa có nghĩa “được quyền”
+### 6.1. "Valid Base" Still Does Not Mean "Authorized"
 
-Ví dụ người dùng bình thường chỉ được tra cứu `people`; nhân viên bộ phận đối tác được tra cứu cả `partners`. Server cần kiểm tra role/permission tương ứng **sau khi chuyển mã area, trước khi gọi LDAP**. Nếu không, việc có enum `PARTNERS` vẫn khiến bất kỳ người đăng nhập nào cũng có thể mở vùng đó.
+For instance, regular users may only search `people`; partner-operations staff may also search `partners`. The server must check the corresponding role/permission **after mapping the area code and before calling LDAP**. Otherwise, having the `PARTNERS` enum still lets any logged-in user open that area.
 
-**Phân quyền theo vùng dữ liệu** phải được áp dụng tại service, cùng các quy tắc ownership/tenant khi cần. Nếu vùng phụ thuộc tenant của người gọi, hãy lấy tenant từ principal hoặc mapping server-side đáng tin cậy; không lấy một `tenantId` tùy ý rồi ghép thành DN để bỏ qua phân quyền.
+**Data-region authorization** must be enforced in the service alongside ownership/tenant rules when needed. If the area depends on the caller's tenant, derive the tenant from the principal or a trusted server-side mapping; never take an arbitrary `tenantId` and concatenate it into a DN to bypass authorization.
 
-### 6.2. Tại sao parse DN hợp lệ vẫn chưa đủ?
+### 6.2. Why Parsing a Valid DN Is Still Not Enough
 
-`LdapName`/`LdapNameBuilder` xử lý cấu trúc và escaping của DN, nhưng chúng không biết doanh nghiệp cho phép tìm `ou=services` hay không. Một DN có thể hoàn toàn hợp lệ mà vẫn ngoài phạm vi chức năng. Kiểm tra chuỗi bằng `startsWith("ou=people")` cũng không phải cách xác minh ranh giới DN đáng tin cậy: chuỗi hiển thị có escaping, thứ tự RDN và quy tắc so khớp riêng.
+`LdapName`/`LdapNameBuilder` handle DN structure and escaping, but they do not know whether the organization permits searching `ou=services`. A DN can be completely valid syntactically while still outside functional scope. String checks like `startsWith("ou=people")` are also not reliable for verifying DN boundaries: display strings have their own escaping, RDN ordering, and matching rules.
 
-Nếu ứng dụng thật sự cần nhiều base động, hãy dùng **danh sách DN từ cấu hình được kiểm soát** hoặc policy gắn với tenant, parse/so sánh theo API DN và kiểm tra quan hệ nhánh trên dữ liệu tin cậy. Không dùng chuỗi DN do client cung cấp làm nguồn thẩm quyền.
+If the application genuinely needs multiple dynamic bases, use a **controlled list of DNs from configuration** or tenant-bound policy, parse/compare via the DN API, and verify branch relationships on trusted data. Never use a client-supplied DN string as an authoritative source.
 
-## 7. Kiểm soát search scope
+## 7. Controlling the Search Scope
 
-LDAP search có ba phạm vi tiêu biểu:
+LDAP search has three standard scopes:
 
-| Scope | Phạm vi | Ví dụ nếu base là `ou=people` |
+| Scope | Coverage | Example if base is `ou=people` |
 | --- | --- | --- |
-| `OBJECT` | Chỉ bản thân entry ở base DN. | Chỉ entry `ou=people`, không lấy `uid=lan` bên dưới. |
-| `ONELEVEL` | Chỉ các entry con trực tiếp của base, không gồm base. | `uid=lan`, `uid=minh` nếu nằm trực tiếp dưới `ou=people`. |
-| `SUBTREE` | Base và toàn bộ entry con ở mọi độ sâu. | Cả người dùng trong các OU con của `ou=people`. |
+| `OBJECT` | Only the entry at the base DN itself. | Only the `ou=people` entry, not `uid=lan` beneath it. |
+| `ONELEVEL` | Only direct child entries of the base, excluding base. | `uid=lan`, `uid=minh` if directly under `ou=people`. |
+| `SUBTREE` | Base and all descendant entries at any depth. | Also includes users in sub-OUs under `ou=people`. |
 
-Ví dụ:
+Example:
 
 ~~~text
 ou=people
-├── uid=lan                 <- ONELEVEL và SUBTREE
-├── uid=minh                <- ONELEVEL và SUBTREE
-└── ou=alumni               <- ONELEVEL và SUBTREE
-    └── uid=an              <- chỉ SUBTREE, không thuộc ONELEVEL
+├── uid=lan                 <- ONELEVEL and SUBTREE
+├── uid=minh                <- ONELEVEL and SUBTREE
+└── ou=alumni               <- ONELEVEL and SUBTREE
+    └── uid=an              <- SUBTREE only, not in ONELEVEL
 ~~~
 
-`SUBTREE` có thể mở rộng phạm vi kết quả rất lớn. Không cho người dùng tùy ý chọn `SUBTREE` trên một base rộng; nếu chức năng cần tìm sâu, giới hạn base, filter, count/time limit và kiểm tra quyền tương ứng.
+`SUBTREE` can expand the result scope enormously. Do not let users freely pick `SUBTREE` over a broad base; if a feature needs deep search, restrict the base, filter, count/time limits, and check corresponding permissions.
 
-Trong API tra cứu nhân viên, server có thể chỉ cho phép hai mã phạm vi:
+In an employee lookup API, the server might permit only two depth codes:
 
 ~~~java
 import org.springframework.ldap.query.SearchScope;
@@ -264,25 +264,25 @@ enum SearchDepth {
 
     static SearchDepth fromClient(String raw) {
         if (raw == null) {
-            throw new IllegalArgumentException("Thieu do sau tim kiem");
+            throw new IllegalArgumentException("Missing search depth");
         }
         return switch (raw) {
             case "direct" -> DIRECT;
             case "nested" -> NESTED;
             default -> throw new IllegalArgumentException(
-                    "Pham vi tim kiem khong duoc ho tro");
+                    "Unsupported search scope");
         };
     }
 }
 ~~~
 
-`OBJECT` vẫn hữu ích khi ứng dụng cần kiểm tra một DN cụ thể, nhưng API tra cứu nhiều người dùng không hỗ trợ mã scope đó vì nó không phù hợp với mục tiêu tìm các entry dưới OU. **Một enum scope hợp lệ trong thư viện chưa tự động là một lựa chọn hợp lệ của API.**
+`OBJECT` remains useful when the application needs to inspect a specific DN, yet a multi-user lookup API does not support that scope code because it does not match the goal of finding entries under an OU. **A valid scope enum in the library is not automatically a valid API option.**
 
-## 8. Ví dụ Spring Boot: endpoint tìm kiếm có kiểm soát
+## 8. Spring Boot Example: Controlled Search Endpoint
 
-### 8.1. Dependency và kết nối
+### 8.1. Dependencies and Connection
 
-Ví dụ Gradle Kotlin DSL:
+Gradle Kotlin DSL example:
 
 ~~~kotlin
 dependencies {
@@ -303,20 +303,20 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Các biến môi trường minh họa:
+Sample environment variables:
 
 ~~~dotenv
 LDAP_URL=ldaps://ldap.example.org:636
 LDAP_BASE_DN=dc=example,dc=org
 LDAP_BIND_DN=cn=directory-reader,ou=services,dc=example,dc=org
-LDAP_BIND_PASSWORD=<secret-cua-moi-truong>
+LDAP_BIND_PASSWORD=<environment-secret>
 ~~~
 
-`LDAP_BIND_DN` là tài khoản dịch vụ, phải được directory cấp **ACL chỉ đọc** những nhánh và thuộc tính cần thiết. Trong production, dùng LDAPS hoặc StartTLS được cấu hình rõ ràng và xác minh chứng chỉ máy chủ. Không dùng tài khoản quản trị LDAP để cho phép mọi phép tra cứu.
+`LDAP_BIND_DN` is a service account and must be granted **read-only ACLs** in the directory covering only the required branches and attributes. In production, use explicitly configured LDAPS or StartTLS with server certificate verification. Never use an LDAP administrator account for everyday lookups.
 
-### 8.2. DTO đầu ra
+### 8.2. Output DTO
 
-Ứng dụng chỉ trả những thuộc tính được thiết kế cho API:
+The application returns only the attributes designed for the API:
 
 ~~~java
 public record PersonSummary(
@@ -325,11 +325,11 @@ public record PersonSummary(
 }
 ~~~
 
-Không trả `DirContextOperations`, toàn bộ `Attributes` hoặc entity chứa các trường mà client không được biết. **Danh sách thuộc tính truy vấn và DTO phản hồi phải được kiểm soát độc lập** với lựa chọn `field` của user.
+Do not return `DirContextOperations`, the full `Attributes`, or entities containing fields the client should not see. **The queried attribute list and the response DTO must be controlled independently** of the user's `field` selection.
 
-### 8.3. Service ghép các điều kiện an toàn
+### 8.3. Service Combining Safe Conditions
 
-Các enum `SearchField`, `SearchArea`, `SearchDepth` đã định nghĩa ở trên được đặt cùng package (hoặc khai báo là kiểu phù hợp với cấu trúc project). Service:
+The `SearchField`, `SearchArea`, and `SearchDepth` enums defined above reside in the same package (or are declared as types fitting the project structure). Service:
 
 ~~~java
 import java.util.List;
@@ -363,7 +363,7 @@ public class SafeDirectorySearchService {
 
         if (value == null || value.isBlank() || value.length() > 128) {
             throw new IllegalArgumentException(
-                    "Gia tri tim kiem khong hop le");
+                    "Invalid search value");
         }
 
         Authentication caller =
@@ -371,11 +371,11 @@ public class SafeDirectorySearchService {
 
         if (area == SearchArea.PARTNERS &&
                 !hasAuthority(caller, "DIRECTORY_PARTNERS_READ")) {
-            throw new AccessDeniedException("Khong du quyen xem partners");
+            throw new AccessDeniedException("Insufficient permission to view partners");
         }
         if (depth == SearchDepth.NESTED &&
                 !hasAuthority(caller, "DIRECTORY_RECURSIVE_SEARCH")) {
-            throw new AccessDeniedException("Khong du quyen tim sau");
+            throw new AccessDeniedException("Insufficient permission for deep search");
         }
 
         LdapQuery query = LdapQueryBuilder.query()
@@ -410,21 +410,21 @@ public class SafeDirectorySearchService {
 }
 ~~~
 
-**Điểm bảo vệ trong ví dụ:**
+**Protections in this example:**
 
-1. `fromClient(...)` chấp nhận **chính xác** các mã field/area/depth nằm trong allowlist.
-2. `@PreAuthorize` yêu cầu quyền tìm kiếm chung; service kiểm tra thêm quyền tìm trong `partners` và tìm sâu.
-3. `.base(area.relativeBase())` dùng DN do ứng dụng định nghĩa. Input raw không được đưa trực tiếp vào DN.
-4. `.searchScope(depth.scope())` dùng enum đã được server chọn và giới hạn theo quyền.
-5. `.where(...).is(value)` escape **giá trị** do user cung cấp theo cú pháp LDAP filter.
-6. `.attributes("uid", "cn")` chỉ yêu cầu hai trường đầu ra đã được duyệt; `countLimit` và `timeLimit` giảm nguy cơ truy vấn quá rộng.
-7. `PersonSummary` chỉ có thông tin cần thiết, không lộ các thuộc tính khác của entry.
+1. `fromClient(...)` accepts **exact** allowlisted field/area/depth codes only.
+2. `@PreAuthorize` requires general search permission; the service additionally checks permissions for `partners` and deep search.
+3. `.base(area.relativeBase())` uses an application-defined DN. Raw input is never placed directly into the DN.
+4. `.searchScope(depth.scope())` uses a server-chosen enum restricted by permissions.
+5. `.where(...).is(value)` escapes the user-supplied **value** per LDAP filter syntax.
+6. `.attributes("uid", "cn")` requests only the two approved output fields; `countLimit` and `timeLimit` reduce the risk of overly broad queries.
+7. `PersonSummary` contains only necessary information, without exposing other entry attributes.
 
-`readString(...)` cố ý cho phép `null` nếu thuộc tính không được trả về do schema, ACL hoặc projection. Ứng dụng thật cần định nghĩa quy tắc dữ liệu bắt buộc, kiểm soát trường tùy chọn và áp dụng chính sách bảo vệ thông tin cá nhân. Ví dụ dùng `timeLimit(2000)` và `countLimit(50)` để minh họa giới hạn, không bảo đảm mọi server luôn trả kết quả đầy đủ hoặc kết thúc đúng SLA.
+`readString(...)` intentionally allows `null` if an attribute is omitted due to schema, ACL, or projection. Real applications must define required-data rules, control optional fields, and apply personal-data protection policies. The example uses `timeLimit(2000)` and `countLimit(50)` to illustrate limits, without guaranteeing every server always returns complete results or finishes within SLA.
 
-### 8.4. Kích hoạt bảo vệ phương thức
+### 8.4. Enabling Method Security
 
-Để `@PreAuthorize` được xử lý khi service được gọi qua Spring proxy, cần bật method security:
+For `@PreAuthorize` to be processed when the service is called through a Spring proxy, enable method security:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -436,11 +436,11 @@ public class MethodSecurityConfiguration {
 }
 ~~~
 
-Ứng dụng còn cần cấu hình một cơ chế **authentication** phù hợp (LDAP bind authentication, OIDC hoặc cơ chế khác) để có `Authentication` và các authority chính xác; thêm dependency Spring Security **không tự tạo các quyền** `DIRECTORY_SEARCH`/`DIRECTORY_PARTNERS_READ`/`DIRECTORY_RECURSIVE_SEARCH`. Cần cấu hình authorization cho HTTP endpoint, tránh mở toàn bộ API mặc định.
+The application also needs to configure an appropriate **authentication** mechanism (LDAP bind authentication, OIDC, or another mechanism) to obtain an accurate `Authentication` and authorities; adding the Spring Security dependency **does not automatically create the authorities** `DIRECTORY_SEARCH`/`DIRECTORY_PARTNERS_READ`/`DIRECTORY_RECURSIVE_SEARCH`. Configure authorization for HTTP endpoints as well, avoiding leaving all APIs open by default.
 
-`@PreAuthorize` chỉ áp dụng khi qua Spring-managed proxy; lời gọi nội bộ (*self-invocation*) có thể bỏ qua proxy. Hãy bố trí kiểm tra quyền tại ranh giới service có thể được gọi từ nhiều controller hoặc tác vụ nội bộ, và kiểm thử những đường gọi thật.
+`@PreAuthorize` applies only when invoked through a Spring-managed proxy; internal calls (*self-invocation*) can bypass the proxy. Place permission checks at service boundaries callable from multiple controllers or internal tasks, and test the real call paths.
 
-### 8.5. Controller nhận mã lựa chọn, không nhận raw LDAP query
+### 8.5. Controller Accepting Selection Codes, Not Raw LDAP Queries
 
 ~~~java
 import java.util.List;
@@ -469,19 +469,19 @@ public class DirectorySearchController {
 }
 ~~~
 
-Ví dụ request hợp lệ:
+Valid request example:
 
 ~~~http
 GET /api/directory/search?field=username&value=lan&area=people&depth=direct
 ~~~
 
-Một người có quyền `DIRECTORY_SEARCH` nhưng không có quyền tìm sâu hoặc đọc đối tác sẽ chỉ tìm được trong nhánh người dùng cấp trực tiếp theo chính sách đã thiết kế. Nếu muốn API có mặc định `area`/`depth`, hãy quy định ở phía server; đừng mặc định root `dc=example,dc=org` hoặc `SUBTREE`.
+A user with `DIRECTORY_SEARCH` but without deep-search or partner-read permissions can only search direct-level users under the designed policy. If you want the API to have default `area`/`depth`, define them on the server side; never default to the root `dc=example,dc=org` or `SUBTREE`.
 
-Đây là **ví dụ về policy ở service**. Trong sản phẩm thực, bạn có thể dùng policy object hoặc authorization manager được kiểm thử tập trung thay vì viết `if` trong từng service, nhưng nguồn dữ liệu đáng tin cậy vẫn phải là principal và cấu hình server.
+This is an **example of service-level policy**. In production, you may use a centrally tested policy object or authorization manager rather than writing `if` statements in each service, though the trusted data sources must still be the principal and server configuration.
 
-## 9. Repository và `LdapTemplate`: ranh giới truy vấn nằm ở đâu?
+## 9. Repositories and `LdapTemplate`: Where Do Query Boundaries Lie?
 
-Spring Data LDAP repository rất hữu ích khi truy vấn được định nghĩa cố định bằng method, ví dụ:
+Spring Data LDAP repositories are very useful when queries are statically defined by method names, for example:
 
 ~~~java
 import java.util.Optional;
@@ -492,67 +492,67 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ~~~
 
-Entity `PersonEntry` được ánh xạ bằng `@Entry(base = "ou=people", objectClasses = {...})`, với DN và attribute phù hợp schema. Phương thức `findByUid` tự giới hạn **tên thuộc tính** được chọn trong method: client chỉ cung cấp giá trị `uid`. Đây là điểm thuận lợi của repository đối với các truy vấn đã biết trước.
+The `PersonEntry` entity is mapped using `@Entry(base = "ou=people", objectClasses = {...})`, with DN and attributes matching the schema. The `findByUid` method inherently constrains the **attribute name** chosen in the method: the client only provides the `uid` value. This is an advantage of repositories for predefined queries.
 
-Tuy nhiên, **repository không tự giải quyết authorization HTTP**. Nếu một endpoint trả về nguyên entity có nhiều attribute, người gọi có thể thấy những trường mà họ không được phép xem. Repository cũng không ngăn người viết code thêm các đường query khác tới nhánh rộng hơn. Hãy tách DTO và kiểm tra quyền ở service.
+However, **repositories do not automatically handle HTTP authorization**. If an endpoint returns the entire entity with many attributes, callers may see fields they are not authorized to view. Repositories also do not prevent developers from adding other query paths targeting broader branches. Keep DTOs separate and enforce permission checks in the service.
 
-Với `LdapTemplate`, bạn có thể điều khiển trực tiếp base, scope và projection; vì vậy trách nhiệm kiểm soát các thành phần đó càng rõ ràng. **Không coi `LdapTemplate` có filter builder là đủ an toàn khi API cho phép chọn cấu trúc truy vấn.**
+With `LdapTemplate`, you control base, scope, and projection directly; thus the responsibility for governing those components is even clearer. **Do not consider `LdapTemplate` with a filter builder safe when the API lets clients choose the query structure.**
 
-### Khi nào dùng cấu hình base khác?
+### When to Use a Different Base Configuration?
 
-Nếu toàn bộ module chỉ được phép làm việc dưới `ou=people,dc=example,dc=org`, có thể đặt `spring.ldap.base` ở đúng OU đó. Khi ấy các DN tương đối phải tính lại và API không cần nhận `area`. Đây là lớp giảm phạm vi cấu hình hữu ích, nhưng vẫn phải duy trì ACL server và authorization ứng dụng. Với ứng dụng phải truy cập nhiều OU, giữ base chung và áp dụng allowlist như ví dụ.
+If the entire module is only allowed to operate under `ou=people,dc=example,dc=org`, you can set `spring.ldap.base` to that exact OU. Relative DNs must then be adjusted accordingly, and the API no longer needs to accept `area`. This is a useful configuration-level scope reduction, though server ACLs and application authorization must still be maintained. For applications that must access multiple OUs, keep a shared base and apply an allowlist as shown in the example.
 
-## 10. Giới hạn tài nguyên và tránh truy vấn quá rộng
+## 10. Resource Limits and Avoiding Overly Broad Queries
 
-Ngay cả một query hợp cú pháp và hợp quyền cũng có thể tiêu tốn nhiều tài nguyên. Ví dụ `(cn=*)` trên root kèm `SUBTREE` có thể đọc rất nhiều entry.
+Even a syntactically valid and authorized query can consume excessive resources. For example, `(cn=*)` at the root with `SUBTREE` can read a massive number of entries.
 
-**Các biện pháp nên kết hợp:**
+**Measures to combine:**
 
-- **Base hẹp:** chỉ tìm ở OU mà chức năng cần; không lấy directory root làm mặc định.
-- **Scope tối thiểu:** dùng `ONELEVEL` khi chỉ cần entry con trực tiếp; cho `SUBTREE` theo quyền và use case cụ thể.
-- **Filter cụ thể:** kết hợp `objectClass`/thuộc tính đã chọn và giới hạn loại phép so khớp.
-- **Giới hạn kết quả:** đặt count limit ở client/query và cấu hình size limit tại directory server khi thích hợp.
-- **Giới hạn thời gian:** time limit của truy vấn, JNDI connect/read timeout và deadline của request HTTP. Các lớp này khác nhau.
-- **Chống lạm dụng:** rate limit, quota, authentication, kiểm soát concurrency và giám sát truy vấn chậm.
-- **Phân trang có kiểm soát:** khi cần danh sách lớn, dùng cơ chế phân trang tương thích server. Không mặc định tăng count limit vô hạn.
+- **Narrow base:** search only in the OU the feature needs; do not default to the directory root.
+- **Minimal scope:** use `ONELEVEL` when only direct child entries are needed; grant `SUBTREE` per specific permission and use case.
+- **Specific filter:** combine `objectClass`/chosen attributes and restrict matching operators.
+- **Result limits:** set count limits on the client/query and configure size limits on the directory server where appropriate.
+- **Time limits:** query time limits, JNDI connect/read timeouts, and HTTP request deadlines. These operate at different layers.
+- **Abuse prevention:** rate limiting, quotas, authentication, concurrency controls, and slow-query monitoring.
+- **Controlled pagination:** when large lists are needed, use a server-compatible paging mechanism. Do not raise count limits indefinitely by default.
 
-`countLimit(50)` không phải “bằng chứng chỉ có 50 entry tồn tại”; nó có thể **cắt bớt kết quả**. Nếu chức năng dùng danh sách này cho đối soát hoặc cấp phát quyền, phải phân biệt “đầy đủ” với “bị giới hạn”, theo thông tin server và cơ chế phân trang phù hợp.
+`countLimit(50)` is not "proof that only 50 entries exist"; it can **truncate results**. If a feature uses this list for reconciliation or entitlement provisioning, distinguish "complete" from "truncated" using server information and proper pagination.
 
-Giới hạn thời gian ở client có thể không bao quát toàn bộ thời gian DNS, TLS, reconnect, phân trang hoặc response mapping; đo tổng thời gian thực tế với hạ tầng thật.
+Client-side time limits may not cover total DNS, TLS, reconnect, pagination, or response-mapping time; measure end-to-end time against real infrastructure.
 
-## 11. Chặn việc trả về thuộc tính không được phép
+## 11. Preventing Unauthorized Attribute Disclosure
 
-Không chỉ tên attribute trong filter mới nguy hiểm. Nếu API cho phép tham số:
+Attribute names in filters are not the only risk. If an API allows a parameter like:
 
 ~~~http
 GET /api/directory/search?attributes=*
 ~~~
 
-hoặc:
+or:
 
 ~~~java
-// KHÔNG AN TOÀN nếu danh sách do client tạo tùy ý.
+// UNSAFE if the list is freely constructed by the client.
 queryBuilder.attributes(userSuppliedAttributeNames);
 ~~~
 
-thì một tài khoản dịch vụ có ACL rộng có thể đọc nhiều thuộc tính không dành cho người gọi HTTP. **Tập trả về phải được server quyết định** theo DTO và quyền, ví dụ `uid`/`cn` cho danh bạ và `mail` chỉ khi policy cho phép. LDAP có cú pháp đặc biệt như `*` cho user attributes và `+` cho operational attributes trên các server hỗ trợ; đừng cho client truyền chúng vào projection một cách tùy ý.
+then a service account with broad ACLs can read many attributes never meant for the HTTP caller. **The returned attribute set must be decided by the server** based on the DTO and permissions—for instance `uid`/`cn` for a directory listing and `mail` only when policy allows. LDAP has special syntax such as `*` for user attributes and `+` for operational attributes on supporting servers; never let clients pass them arbitrarily into projections.
 
-Một response DTO nhỏ cũng không thay thế được việc giới hạn projection: nếu query đã tải về thuộc tính nhạy cảm và sau đó mới loại bỏ, ứng dụng vẫn tăng rủi ro lộ qua log, debugger, tracing hoặc lỗi mapper. **Giới hạn ngay tại truy vấn và tiếp tục lọc ở đầu ra**.
+A small response DTO does not replace limiting the projection either: if the query already fetched sensitive attributes and only stripped them afterward, the application still increases exposure risk via logs, debuggers, tracing, or mapper errors. **Restrict at the query level and keep filtering at output**.
 
-Nếu endpoint hỗ trợ nhiều loại DTO, dùng các cấu hình xuất dữ liệu cố định do server định nghĩa, ví dụ:
+If an endpoint supports multiple DTO views, use fixed server-defined output profiles, for example:
 
-| Mã kết quả | Thuộc tính yêu cầu | Quyền cần có |
+| Output code | Requested attributes | Required permission |
 | --- | --- | --- |
 | `publicDirectory` | `uid`, `cn` | `DIRECTORY_SEARCH`. |
-| `contactDirectory` | `uid`, `cn`, `mail` | Quyền đọc liên hệ bổ sung. |
+| `contactDirectory` | `uid`, `cn`, `mail` | Additional contact-read permission. |
 
-Không cho client tự gõ tên attribute mới. Trường hợp cần truy cập metadata hệ thống hoặc nhóm LDAP, thiết kế API chuyên biệt với kiểm tra quyền và audit tương ứng.
+Do not let clients type new attribute names. When access to system metadata or LDAP groups is required, design a dedicated API with corresponding permission checks and auditing.
 
-## 12. Kiểm thử an toàn bằng directory thử nghiệm
+## 12. Safe Testing with a Test Directory
 
-### 12.1. Chuẩn bị cây dữ liệu
+### 12.1. Preparing the Data Tree
 
-Tạo dữ liệu thử nghiệm có nhiều nhánh:
+Create test data with multiple branches:
 
 ~~~text
 dc=example,dc=org
@@ -567,35 +567,35 @@ dc=example,dc=org
     └── cn=sync-reader
 ~~~
 
-Ứng dụng dùng một tài khoản `directory-reader` chỉ có quyền đọc một tập thuộc tính cụ thể, cùng các tài khoản HTTP thử nghiệm:
+The application uses a `directory-reader` account granted read permission on only a specific set of attributes, alongside test HTTP accounts:
 
-- **User A:** có `DIRECTORY_SEARCH`.
-- **User B:** có thêm `DIRECTORY_RECURSIVE_SEARCH`.
-- **User C:** có thêm `DIRECTORY_PARTNERS_READ`.
+- **User A:** has `DIRECTORY_SEARCH`.
+- **User B:** also has `DIRECTORY_RECURSIVE_SEARCH`.
+- **User C:** also has `DIRECTORY_PARTNERS_READ`.
 
-Điều quan trọng là kiểm tra cả **quyền HTTP** và **ACL LDAP** trên hai lớp riêng biệt. Đừng coi kết quả truy vấn bằng tài khoản bind là kiểm chứng người gọi API đã được phép xem dữ liệu.
+It is critical to test both **HTTP permissions** and **LDAP ACLs** as two separate layers. Never treat a successful query by the bind account as proof that the API caller is authorized to view the data.
 
-### 12.2. Ma trận kiểm thử
+### 12.2. Test Matrix
 
-| Tình huống | Dữ liệu vào | Kỳ vọng |
+| Scenario | Input | Expected outcome |
 | --- | --- | --- |
-| Field hợp lệ | `field=username`, `value=lan` | Tạo filter có thuộc tính `uid`, chỉ tìm nhánh cho phép. |
-| Field không hỗ trợ | `field=userPassword` | Từ chối đầu vào, không gọi LDAP. |
-| Field chứa dấu cú pháp filter | Chuỗi tên thuộc tính lạ gồm dấu ngoặc hoặc `*` | Từ chối theo allowlist, không diễn giải thành filter. |
-| Giá trị filter có ký tự đặc biệt | `value=*` hoặc giá trị chứa `(`/`)` | Builder escape như literal; không nới rộng logic filter. |
-| Base root được gửi trực tiếp | `area=dc=example,dc=org` | Từ chối: không có trong danh sách mã area. |
-| Vùng nhạy cảm không đủ quyền | User A gửi `area=partners` | Từ chối tại authorization trước khi truy vấn. |
-| Scope bị giả mạo | `depth=SUBTREE` hoặc `depth=unlimited` | Từ chối vì không phải mã được server hỗ trợ. |
-| Tìm sâu không đủ quyền | User A gửi `depth=nested` | HTTP 403 theo chính sách. |
-| Tìm sâu có quyền | User B gửi `depth=nested` ở `people` | Có thể thấy entry bên dưới `ou=alumni` trong cùng nhánh, nếu ACL cho phép. |
-| Truy vấn quá dài hoặc rỗng | `value` có hơn 128 ký tự hoặc chỉ khoảng trắng | Từ chối theo validation. |
-| Yêu cầu thuộc tính nhạy cảm | Client cố thêm `returnAttrs=userPassword` | Bỏ qua/thực hiện policy server, không đưa raw projection vào LDAP. |
-| Search bị giới hạn 50 kết quả | Dữ liệu test vượt giới hạn | Không tuyên bố đây là toàn bộ directory; có tín hiệu kết quả bị giới hạn nếu cần nghiệp vụ. |
-| LDAP timeout/ACL từ chối | Lỗi mạng/quyền từ server | Báo lỗi hệ thống/quyền đúng loại, không biến thành “không tìm thấy user”. |
+| Valid field | `field=username`, `value=lan` | Builds filter with attribute `uid`, searches only the allowed branch. |
+| Unsupported field | `field=userPassword` | Rejects input without calling LDAP. |
+| Field with filter syntax chars | Unknown attribute string with parentheses or `*` | Rejected by allowlist; not interpreted as filter syntax. |
+| Filter value with special chars | `value=*` or value containing `(`/`)` | Builder escapes as literal; filter logic not expanded. |
+| Root base sent directly | `area=dc=example,dc=org` | Rejected: not in the area code list. |
+| Sensitive area without permission | User A sends `area=partners` | Rejected at authorization before querying. |
+| Forged scope | `depth=SUBTREE` or `depth=unlimited` | Rejected because it is not a server-supported code. |
+| Deep search without permission | User A sends `depth=nested` | HTTP 403 per policy. |
+| Deep search with permission | User B sends `depth=nested` in `people` | Can see entries under `ou=alumni` within that branch, if ACL permits. |
+| Overlong or blank query | `value` over 128 chars or whitespace only | Rejected by validation. |
+| Requesting sensitive attributes | Client attempts `returnAttrs=userPassword` | Ignored/enforced by server policy; raw projection never sent to LDAP. |
+| Search capped at 50 results | Test data exceeds limit | Does not claim to be the entire directory; signals truncation if business logic requires. |
+| LDAP timeout/ACL denial | Network/permission error from server | Reports proper system/permission error instead of turning into "user not found". |
 
-### 12.3. Đối chiếu base, scope và filter bằng `ldapsearch`
+### 12.3. Verifying Base, Scope, and Filter with `ldapsearch`
 
-Với công cụ OpenLDAP client, một truy vấn được kiểm soát có thể được kiểm tra độc lập:
+With the OpenLDAP client tool, a controlled query can be verified independently:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -605,13 +605,13 @@ ldapsearch -LLL -x \
   "(&(objectClass=inetOrgPerson)(uid=lan))" uid cn
 ~~~
 
-`-W` yêu cầu nhập mật khẩu qua prompt. `-b` đặt base, `-s one` chọn các entry con trực tiếp. Khi đổi `-s one` thành `-s sub`, kết quả có thể gồm các entry ở OU con; điều đó minh họa vì sao scope là quyết định nghiệp vụ, không chỉ một tham số hiệu năng.
+`-W` prompts for the password. `-b` sets the base, and `-s one` selects direct child entries. Switching `-s one` to `-s sub` can include entries in child OUs; this illustrates why scope is a business decision rather than merely a performance parameter.
 
-Lệnh trên dùng dữ liệu thử nghiệm với DN, tài khoản và quyền rõ ràng. `ldapsearch` thành công chứng minh server chấp nhận phép đọc bằng **tài khoản dịch vụ**, không chứng minh API đã kiểm tra quyền người dùng HTTP. Kho CA của công cụ dòng lệnh và JVM cũng có thể khác nhau, cần kiểm tra TLS trong chính ứng dụng Java.
+The command above uses test data with explicit DNs, accounts, and permissions. A successful `ldapsearch` proves the server allows the read for the **service account**, not that the API verified HTTP user permissions. The CLI tool's CA truststore and the JVM's may also differ, so TLS must be verified inside the Java application itself.
 
-### 12.4. Unit test cho allowlist
+### 12.4. Unit Tests for the Allowlist
 
-Vì các enum chuyển mã không phụ thuộc LDAP server, chúng có thể được kiểm thử riêng:
+Because the mapping enums do not depend on an LDAP server, they can be unit-tested independently:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -642,25 +642,25 @@ class DirectorySelectionTest {
 }
 ~~~
 
-Để kiểm chứng toàn bộ ranh giới, cần thêm **integration test** với directory thử nghiệm, Spring Security và ACL thực tế: xác nhận các trường hợp bị từ chối không gọi LDAP, một người dùng không đủ quyền không xem được `partners`, và giới hạn attribute/size/scope đúng như thiết kế. Unit test enum không thay thế kiểm thử truy vấn và phân quyền thực.
+To verify the full boundary, add **integration tests** with a test directory, Spring Security, and real ACLs: confirm rejected cases never call LDAP, under-privileged users cannot read `partners`, and attribute/size/scope limits behave as designed. Enum unit tests do not replace real query and authorization testing.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Cách làm | Vấn đề | Sửa như thế nào |
+| Practice | Problem | How to fix |
 | --- | --- | --- |
-| `where(request.field).is(request.value)` | Escape value nhưng để client quyết định attribute. | Map `field` từ allowlist cố định. |
-| `base(request.base)` | Client có thể chọn nhánh rộng hơn hoặc nhánh nhạy cảm. | Chọn base từ policy/configuration có kiểm chứng. |
-| Chuyển trực tiếp chuỗi `scope` thành enum rồi chấp nhận mọi giá trị. | Dù hợp cú pháp, `SUBTREE` có thể trái chức năng. | Allowlist scope theo endpoint và role. |
-| Dùng regex để “xác minh DN/attribute an toàn”. | Cú pháp hợp lệ không quyết định phân quyền; có thể bỏ sót DN đặc biệt. | Server chọn DN/attribute từ cấu hình nghiệp vụ. |
-| Chỉ giới hạn response DTO, vẫn query tất cả thuộc tính. | Thuộc tính nhạy cảm vẫn đi qua ứng dụng. | Dùng `attributes(...)` cố định và DTO được duyệt. |
-| Chỉ dựa vào LDAP ACL của tài khoản dịch vụ. | ACL không biết quyền riêng của từng caller HTTP nếu truy vấn cùng một bind DN. | Kiểm tra authorization tại service/API và ACL tối thiểu tại directory. |
-| Cho phép root + subtree + filter rộng. | Có thể quét lượng dữ liệu lớn, ảnh hưởng hiệu năng và tiết lộ thông tin. | Base hẹp, scope nhỏ, filter cụ thể, count/time/rate limit. |
-| Xem kết quả rỗng hoặc bị giới hạn là “không tồn tại”. | Có thể do ACL, timeout, giới hạn server hoặc scope. | Phân biệt không tìm thấy, lỗi, và tập kết quả chưa đầy đủ. |
-| Log nguyên request/filter/entry cùng thông tin nhạy cảm. | Lộ PII, DN nội bộ hoặc dữ liệu không được phép. | Giảm dữ liệu log, ẩn bí mật, ghi audit theo chính sách. |
+| `where(request.field).is(request.value)` | Escapes value yet lets client choose the attribute. | Map `field` from a fixed allowlist. |
+| `base(request.base)` | Client can choose a broader or sensitive branch. | Select base from verified policy/configuration. |
+| Converting raw `scope` strings directly to enum and accepting all values. | Even if syntactically valid, `SUBTREE` may violate feature rules. | Allowlist scopes per endpoint and role. |
+| Using regex to "verify a safe DN/attribute". | Valid syntax does not enforce authorization; can miss special DNs. | Server selects DNs/attributes from business configuration. |
+| Limiting only the response DTO while still querying all attributes. | Sensitive attributes still flow through the application. | Use fixed `attributes(...)` and an approved DTO. |
+| Relying solely on the service account's LDAP ACLs. | ACLs do not know individual HTTP callers' rights when sharing one bind DN. | Enforce service/API authorization plus least-privilege directory ACLs. |
+| Allowing root + subtree + broad filters. | Can scan massive datasets, hurting performance and leaking data. | Narrow base, small scope, specific filter, count/time/rate limits. |
+| Treating empty or truncated results as "does not exist". | May be caused by ACLs, timeouts, server limits, or scope. | Distinguish not-found, errors, and incomplete result sets. |
+| Logging raw requests/filters/entries with sensitive data. | Exposes PII, internal DNs, or unauthorized data. | Minimize logged data, mask secrets, audit per policy. |
 
-## 14. Bài tập tình huống
+## 14. Case Study Exercise
 
-Một ứng dụng nội bộ có ba nhóm dữ liệu trong LDAP:
+An internal application has three data groups in LDAP:
 
 ~~~text
 dc=company,dc=internal
@@ -674,37 +674,37 @@ dc=company,dc=internal
     └── cn=ldap-backup
 ~~~
 
-Tài khoản dịch vụ của ứng dụng có thể đọc `uid`, `cn` và `mail` ở `employees` và `vendors`. Người dùng HTTP có quyền `EMPLOYEE_SEARCH`; nhân viên mua hàng có thêm `VENDOR_SEARCH`; quản trị được duyệt có thêm `RECURSIVE_SEARCH`. API nhận `field`, `value`, `area` và `depth`.
+The application's service account can read `uid`, `cn`, and `mail` in `employees` and `vendors`. HTTP users hold `EMPLOYEE_SEARCH`; procurement staff additionally hold `VENDOR_SEARCH`; approved admins additionally hold `RECURSIVE_SEARCH`. The API accepts `field`, `value`, `area`, and `depth`.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Đề xuất mã field cho tìm theo `uid`/`cn`, mã area cho `employees`/`vendors` và mã depth cho `ONELEVEL`/`SUBTREE`.
-2. Chỉ ra lý do không nhận `field` là tên attribute tùy ý hoặc `area` là raw DN.
-3. Viết `LdapQueryBuilder` cho user có quyền tìm nhân viên trực tiếp theo `uid=mai`, chỉ trả `uid` và `cn`.
-4. Nếu user gửi `value=*`, giải thích vì sao `.is(value)` phải so khớp giá trị literal chứ không mở rộng thành `(uid=*)`.
-5. Nếu chỉ có `EMPLOYEE_SEARCH` mà yêu cầu `area=vendors` và `depth=nested`, những kiểm tra nào phải từ chối request?
-6. Tại sao `countLimit(50)` không đủ để kết luận directory chỉ có tối đa 50 người dùng?
-7. Nếu `ldapsearch` thấy `uid=binh` bằng tài khoản dịch vụ, API có được trả `binh` cho mọi caller HTTP không?
-8. Nêu cách kiểm thử trường hợp client cố tìm dưới `ou=services` và trường hợp người dùng chỉ được tìm direct nhưng muốn xem người dùng trong `ou=former`.
+1. Propose field codes for searching by `uid`/`cn`, area codes for `employees`/`vendors`, and depth codes for `ONELEVEL`/`SUBTREE`.
+2. Explain why `field` should not accept arbitrary attribute names or `area` accept raw DNs.
+3. Write an `LdapQueryBuilder` for a user authorized to search direct employees by `uid=mai`, returning only `uid` and `cn`.
+4. If a user sends `value=*`, explain why `.is(value)` must match the literal value rather than expanding to `(uid=*)`.
+5. If a caller only holds `EMPLOYEE_SEARCH` and requests `area=vendors` and `depth=nested`, which checks must reject the request?
+6. Why is `countLimit(50)` insufficient to conclude the directory has at most 50 users?
+7. If `ldapsearch` sees `uid=binh` using the service account, may the API return `binh` to every HTTP caller?
+8. Describe how to test a client attempting to search under `ou=services` and a user authorized only for direct search trying to view users in `ou=former`.
 
-**Gợi ý trả lời:**
+**Suggested answers:**
 
-- Allowlist của API có thể là `username→uid`, `displayName→cn`, `employees→ou=employees`, `vendors→ou=vendors`, `direct→ONELEVEL` và `nested→SUBTREE`; các lựa chọn do server quy định.
-- Tên attribute và base hợp cú pháp vẫn có thể làm truy vấn nhạy cảm; filter builder chỉ escape giá trị filter, không tự phân quyền tên field/base/scope.
-- Query dùng `.base("ou=employees").searchScope(SearchScope.ONELEVEL).attributes("uid", "cn").where("objectClass").is("inetOrgPerson").and("uid").is("mai")`, với base chung `dc=company,dc=internal`.
-- Giá trị `*` từ người dùng được escape trong phép `is`; muốn hỗ trợ wildcard cần use case/phép toán riêng có kiểm soát.
-- User cần `VENDOR_SEARCH` để tìm `vendors` và `RECURSIVE_SEARCH` để tìm sâu; không có thì từ chối trước khi đọc LDAP.
-- Count limit hạn chế số kết quả trả về; không phải thống kê toàn directory và có thể cắt cụt.
-- Tài khoản dịch vụ đọc được không đồng nghĩa mọi caller có quyền xem; cần kiểm tra authorization HTTP và ACL LDAP.
-- Test xác nhận area ngoài allowlist bị từ chối, direct scope không trả entry trong OU con, và nested scope chỉ được dùng với authority phù hợp.
+- The API allowlist can map `username→uid`, `displayName→cn`, `employees→ou=employees`, `vendors→ou=vendors`, `direct→ONELEVEL`, and `nested→SUBTREE`; selections are defined by the server.
+- Syntactically valid attribute names and bases can still create sensitive queries; the filter builder only escapes filter values and does not authorize field names, bases, or scopes.
+- The query uses `.base("ou=employees").searchScope(SearchScope.ONELEVEL).attributes("uid", "cn").where("objectClass").is("inetOrgPerson").and("uid").is("mai")`, under the shared base `dc=company,dc=internal`.
+- A user-supplied `*` is escaped in `.is(...)`; supporting wildcards requires a separate, controlled use case and operator.
+- The user needs `VENDOR_SEARCH` to search `vendors` and `RECURSIVE_SEARCH` for deep search; lacking either must reject the request before querying LDAP.
+- A count limit caps returned entries; it is not a directory-wide count and can truncate results.
+- Just because the service account can read an entry does not mean every caller may see it; HTTP authorization and LDAP ACLs must both be enforced.
+- Tests verify that areas outside the allowlist are rejected, direct scope excludes entries in child OUs, and nested scope is only allowed with the proper authority.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**Tên thuộc tính, base DN, scope và returning attributes đều là cấu trúc truy vấn cần được server kiểm soát.** Hãy cho client chọn từ **mã nghiệp vụ thuộc allowlist**, ánh xạ sang tên attribute/base/scope ở server, rồi kiểm tra quyền của principal trước khi truy vấn. Dùng `LdapQueryBuilder.where(...).is(value)` để escape giá trị filter, `LdapNameBuilder` khi thật sự cần tạo DN từ RDN động, và các giới hạn count/time/rate để tránh lạm dụng.
+**Attribute names, base DN, scope, and returning attributes are all query structures that must be controlled by the server.** Let clients choose from **allowlisted business codes**, map them server-side to attribute names/bases/scopes, and verify the principal's permissions before querying. Use `LdapQueryBuilder.where(...).is(value)` to escape filter values, `LdapNameBuilder` when a DN must truly be built from dynamic RDNs, and count/time/rate limits to prevent abuse.
 
-Spring Data LDAP và `LdapTemplate` hỗ trợ truy cập entry, repository và CRUD, nhưng không thay cho authorization HTTP hoặc ACL của directory. Một API LDAP an toàn cần đủ **giới hạn cấu trúc truy vấn, kiểm tra quyền ứng dụng, ACL tối thiểu, TLS, DTO tối giản và kiểm thử với directory**.
+Spring Data LDAP and `LdapTemplate` support entry access, repositories, and CRUD, but do not replace HTTP authorization or directory ACLs. A secure LDAP API requires **query-structure restrictions, application permission checks, least-privilege ACLs, TLS, minimal DTOs, and testing against a directory**.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511)
 - [RFC 4514 — String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514)

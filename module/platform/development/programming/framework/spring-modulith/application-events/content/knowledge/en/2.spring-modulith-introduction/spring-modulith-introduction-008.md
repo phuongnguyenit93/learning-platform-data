@@ -1,27 +1,27 @@
-# Vai trò của event catalog
+# The Role of the Event Catalog
 
-> **Chương:** Spring Modulith  
-> **Phạm vi:** `SPRING_MODULITH_APPLICATION_EVENTS` — tổ chức giao tiếp giữa các module Spring Modulith bằng application events để giảm phụ thuộc và bảo vệ ranh giới nghiệp vụ; thực hành publisher, listener, xử lý sau commit, Event Publication Registry, retry, kiểm thử và quan sát luồng sự kiện đáng tin cậy.
+> **Chapter:** Spring Modulith  
+> **Scope:** `SPRING_MODULITH_APPLICATION_EVENTS` — organizing communication across Spring Modulith modules with application events to reduce coupling and protect business boundaries; practicing publishers, listeners, post-commit processing, the Event Publication Registry, retries, testing, and observing reliable event flows.
 
-## 1. Bài toán: các module trao đổi sự kiện nhưng không ai biết toàn bộ hợp đồng
+## 1. The Problem: Modules Exchange Events Yet Nobody Knows the Full Contract
 
-Giả sử một ứng dụng bán hàng được tổ chức bằng Spring Modulith:
+Suppose an e-commerce application is organized with Spring Modulith:
 
-- **Orders** xác nhận đơn hàng và công bố `OrderConfirmed`.
-- **Billing** nghe `OrderConfirmed` để lập hóa đơn.
-- **Notifications** nghe `OrderConfirmed` để gửi thông báo.
-- **Loyalty** nghe `OrderConfirmed` để cộng điểm thưởng.
+- **Orders** confirms orders and publishes `OrderConfirmed`.
+- **Billing** listens to `OrderConfirmed` to issue invoices.
+- **Notifications** listens to `OrderConfirmed` to send notifications.
+- **Loyalty** listens to `OrderConfirmed` to award loyalty points.
 
-Mỗi module có thể hoạt động đúng trong phạm vi của mình, nhưng khi hệ thống phát triển, nhóm gặp nhiều câu hỏi:
+Each module may work properly within its own scope, yet as the system grows, the team faces many questions:
 
-1. Module nào **sở hữu** sự kiện `OrderConfirmed`?
-2. Sự kiện được phát **khi nào**: trước commit, sau commit, hay khi một bước nghiệp vụ khác hoàn tất?
-3. Những listener nào đang nhận sự kiện? Nếu thay payload, module nào chịu ảnh hưởng?
-4. Event dùng dữ liệu nào, có chứa thông tin nhạy cảm hay không?
-5. Nếu listener thất bại, sự kiện có được ghi lại và thử xử lý tiếp không?
-6. Có thể kiểm chứng một thay đổi event là an toàn trước khi triển khai không?
+1. Which module **owns** the `OrderConfirmed` event?
+2. **When** is the event emitted: before commit, after commit, or once another business step completes?
+3. Which listeners are receiving the event? If the payload changes, which modules are affected?
+4. What data does the event carry, and does it contain sensitive information?
+5. If a listener fails, is the event recorded and retried?
+6. Can an event change be verified as safe before deployment?
 
-Chỉ nhìn từng class `@EventListener` hoặc `@ApplicationModuleListener` sẽ khó trả lời đầy đủ. **Event catalog** giải quyết bài toán bằng cách tạo một bức tranh có cấu trúc về **các loại sự kiện, ngữ nghĩa, chủ sở hữu, nơi phát và nơi sử dụng**, kèm những thông tin cần thiết để phát triển và vận hành.
+Inspecting individual `@EventListener` or `@ApplicationModuleListener` classes alone makes it hard to answer thoroughly. An **event catalog** solves this by creating a structured picture of **event types, semantics, owners, emission points, and consumers**, along with the details needed for development and operations.
 
 ```mermaid
 flowchart LR
@@ -29,115 +29,115 @@ flowchart LR
     E --> B["Billing\nlistener"]
     E --> N["Notifications\nlistener"]
     E --> L["Loyalty\nlistener"]
-    C["Event catalog\nhợp đồng và quan hệ"] -. mô tả .-> O
-    C -. mô tả .-> E
-    C -. mô tả .-> B
-    C -. mô tả .-> N
-    C -. mô tả .-> L
+    C["Event catalog\ncontracts and relationships"] -. describes .-> O
+    C -. describes .-> E
+    C -. describes .-> B
+    C -. describes .-> N
+    C -. describes .-> L
 ```
 
-**Điểm phân biệt cốt lõi:** Trong bài này, *event catalog* là **danh mục tài liệu và quy tắc quản trị hợp đồng sự kiện** của ứng dụng. Spring Modulith có thể **hỗ trợ tạo dữ liệu đầu vào** cho danh mục thông qua mô hình module và `Documenter` (đặc biệt là *Application Module Canvas*); không nên mặc định rằng framework cung cấp một registry runtime tên `EventCatalog` hoặc tự quản lý mọi metadata nghiệp vụ được liệt kê trong bài.
+**Core distinction:** In this lesson, an *event catalog* is the application's **documentation directory and event-contract governance discipline**. Spring Modulith can **help generate inputs** for the catalog via its module model and `Documenter` (especially the *Application Module Canvas*); do not assume the framework ships a runtime registry named `EventCatalog` or automatically manages all business metadata listed in this article.
 
-## 2. Event catalog là gì?
+## 2. What Is an Event Catalog?
 
-Event catalog là nơi tra cứu các **loại sự kiện** mà một ứng dụng công bố hoặc tiếp nhận, cùng định nghĩa về vai trò của chúng trong kiến trúc.
+An event catalog is a reference directory of the **event types** an application publishes or receives, together with definitions of their architectural roles.
 
-Một bản ghi trong catalog trả lời được câu hỏi: *“`OrderConfirmed` có ý nghĩa gì, module nào phát, module nào nghe, hợp đồng dữ liệu ra sao và phải tuân thủ những bảo đảm nào?”*
+A catalog entry answers the question: *"What does `OrderConfirmed` mean, which module publishes it, which modules listen to it, what is its data contract, and what guarantees must it uphold?"*
 
-Catalog quản lý **loại sự kiện** (`OrderConfirmed`), còn các thông điệp cụ thể xảy ra tại runtime có thể là những **instance** khác nhau:
+The catalog manages **event types** (`OrderConfirmed`), while specific messages occurring at runtime are distinct **instances**:
 
 ```text
-Loại sự kiện trong catalog: OrderConfirmed
+Event type in catalog: OrderConfirmed
   ├── instance eventId=e-101, orderId=o-10, occurredAt=...
   ├── instance eventId=e-102, orderId=o-11, occurredAt=...
   └── instance eventId=e-103, orderId=o-12, occurredAt=...
 ```
 
-Catalog mô tả **hợp đồng**; log hoặc Event Publication Registry theo dõi **các lần phát/nhận/hoàn tất cụ thể**. Hai loại dữ liệu bổ trợ nhau nhưng có trách nhiệm khác nhau.
+The catalog describes **contracts**; logs or the Event Publication Registry track **specific emit/receive/completion occurrences**. The two datasets complement each other while serving different responsibilities.
 
-### 2.1. Mục tiêu chính
+### 2.1. Primary Goals
 
-| Mục tiêu | Catalog giúp gì? | Kết quả thực tế |
+| Goal | How the Catalog Helps | Practical Outcome |
 |---|---|---|
-| **Khám phá** | Tra cứu các sự kiện hiện có và nơi sử dụng | Lập trình viên tìm đúng event trước khi tạo event mới |
-| **Làm rõ ownership** | Chỉ định module phát và người chịu trách nhiệm hợp đồng | Tránh module khác tự định nghĩa lại một sự thật nghiệp vụ |
-| **Quản trị phụ thuộc** | Nhìn được quan hệ publisher → event → listener | Đánh giá tác động khi đổi event |
-| **Hiểu ngữ nghĩa** | Ghi rõ điều kiện phát, ý nghĩa và thời điểm | Không nhầm event với command hoặc tín hiệu kỹ thuật |
-| **Thống nhất payload** | Có cấu trúc dữ liệu và quy tắc tương thích | Giảm lỗi khi đổi tên, xóa hoặc đổi nghĩa field |
-| **Định nghĩa độ tin cậy** | Ghi rõ transaction, retry, idempotency, độ trễ | Thiết kế listener theo cùng kỳ vọng |
-| **Kiểm thử và vận hành** | Gắn event với test, log, metric, dashboard | Truy vết lỗi từ loại event tới từng listener |
+| **Discovery** | Look up existing events and where they are used | Developers find the right event before inventing a new one |
+| **Clarify ownership** | Designate the publishing module and contract maintainer | Prevents other modules from redefining a business fact |
+| **Dependency governance** | Visualize publisher → event → listener relationships | Assess impact when modifying an event |
+| **Understand semantics** | Document emission conditions, meaning, and timing | Prevents confusing events with commands or technical signals |
+| **Standardize payloads** | Specify data structure and compatibility rules | Reduces errors when renaming, removing, or changing field meanings |
+| **Define reliability** | Document transactions, retries, idempotency, and latency | Aligns listener designs around shared expectations |
+| **Testing and operations** | Link events to tests, logs, metrics, and dashboards | Traces failures from event types down to individual listeners |
 
-Catalog đặc biệt hữu ích khi số lượng module và event tăng. Nó giúp giảm phụ thuộc vào kiến thức truyền miệng, tránh hai nhóm dùng cùng tên event cho hai ý nghĩa khác nhau.
+A catalog becomes especially valuable as the number of modules and events grows. It reduces reliance on tribal knowledge and prevents two teams from using the same event name for two different meanings.
 
-## 3. Thông tin nên có trong một mục catalog
+## 3. Information That Should Be in a Catalog Entry
 
-Catalog tốt không cần quá phức tạp, nhưng phải có đủ dữ liệu cho người **phát**, người **nhận** và người **vận hành**.
+A good catalog does not need to be overly complex, yet it must contain enough information for **publishers**, **consumers**, and **operators**.
 
-| Nhóm thông tin | Trường gợi ý | Ý nghĩa |
+| Information Group | Suggested Fields | Meaning |
 |---|---|---|
-| Nhận diện | `eventType`, `name`, `description`, `version` | Định danh và ngữ nghĩa hợp đồng |
-| Chủ sở hữu | `ownerModule`, `maintainer` | Module có thẩm quyền công bố và duy trì |
-| Nguồn phát | `publisher`, `trigger`, `businessInvariant` | Điều kiện và vị trí sự kiện được tạo |
-| Dữ liệu | `payload`, `requiredFields`, `sensitivity` | Kiểu dữ liệu, ý nghĩa field, dữ liệu cần bảo vệ |
-| Bên nhận | `consumers`, `handler`, `purpose` | Module nào lắng nghe và để làm gì |
-| Ngữ cảnh giao dịch | `transactionBoundary`, `listenerPhase`, `async` | Khi nào listener được thực thi so với commit |
-| Độ tin cậy | `publicationStore`, `retryPolicy`, `idempotencyKey` | Cách phục hồi khi xử lý thất bại hoặc trùng |
-| Quan sát | `correlationId`, `metrics`, `alerting` | Nguồn dữ liệu phục vụ chẩn đoán |
-| Vòng đời hợp đồng | `status`, `deprecation`, `migrationNotes` | Đang dùng, thay thế hoặc chuẩn bị loại bỏ |
+| Identification | `eventType`, `name`, `description`, `version` | Contract identity and semantics |
+| Ownership | `ownerModule`, `maintainer` | Authoritative module for publishing and maintaining |
+| Emission source | `publisher`, `trigger`, `businessInvariant` | Condition and location where the event is created |
+| Data | `payload`, `requiredFields`, `sensitivity` | Data types, field meanings, data needing protection |
+| Consumers | `consumers`, `handler`, `purpose` | Which modules listen and why |
+| Transaction context | `transactionBoundary`, `listenerPhase`, `async` | When listeners execute relative to commit |
+| Reliability | `publicationStore`, `retryPolicy`, `idempotencyKey` | How recovery works upon failures or duplicates |
+| Observability | `correlationId`, `metrics`, `alerting` | Data sources for diagnostics |
+| Contract lifecycle | `status`, `deprecation`, `migrationNotes` | Active, superseded, or scheduled for removal |
 
-Không phải dự án nào cũng cần tất cả cột ngay từ ngày đầu. Bắt đầu tối thiểu với **tên, ý nghĩa, owner, nơi phát, nơi nhận và payload**, rồi bổ sung **transaction/retry/idempotency** cho các sự kiện quan trọng.
+Not every project needs every column on day one. Start minimally with **name, meaning, owner, publisher, consumers, and payload**, then add **transaction/retry/idempotency** details for critical events.
 
-### 3.1. Một ví dụ bản ghi catalog
+### 3.1. Example Catalog Entry
 
-Đây là **mẫu tài liệu do nhóm tự xây dựng**, không phải định dạng cấu hình chuẩn bắt buộc của Spring Modulith:
+This is a **team-authored documentation template**, not a mandatory Spring Modulith configuration format:
 
 ```yaml
 eventType: OrderConfirmed
 ownerModule: orders
-description: "Đơn hàng đã chuyển hợp lệ sang CONFIRMED."
+description: "The order has validly transitioned to CONFIRMED."
 version: 1
 publishedBy: "OrderService.confirmOrder"
-trigger: "Xác nhận đơn thành công trong giao dịch của Orders"
+trigger: "Order confirmation succeeded inside Orders' transaction"
 payload:
-  eventId: "UUID - nhận diện lần phát sinh sự kiện"
-  orderId: "UUID - định danh đơn hàng"
-  occurredAt: "Instant - thời điểm nghiệp vụ phát sinh"
+  eventId: "UUID - identifies the event emission instance"
+  orderId: "UUID - order identifier"
+  occurredAt: "Instant - business occurrence timestamp"
 consumers:
   - module: billing
     handler: "OrderConfirmedListener.on"
-    purpose: "Tạo hóa đơn nếu chưa tồn tại"
+    purpose: "Create invoice if it does not already exist"
   - module: notifications
     handler: "ConfirmationListener.on"
-    purpose: "Gửi thông báo xác nhận"
+    purpose: "Send confirmation notification"
 delivery:
-  context: "Spring application event trong cùng tiến trình"
+  context: "In-process Spring application event"
   listenerPhase: "AFTER_COMMIT"
   async: true
-  registry: "Persistent publication store khi đã cấu hình"
-  retry: "Resubmit publication chưa hoàn tất theo chính sách ứng dụng"
-  idempotency: "Billing unique theo orderId"
+  registry: "Persistent publication store when configured"
+  retry: "Resubmit incomplete publications per application policy"
+  idempotency: "Billing unique constraint on orderId"
 observability:
   correlationKeys: ["eventId", "orderId"]
-  alert: "Publication tồn đọng vượt ngưỡng nghiệp vụ"
+  alert: "Backlogged publications exceed business threshold"
 status: active
 ```
 
-Tài liệu này phân biệt **những gì framework làm được khi cấu hình** với **cam kết của ứng dụng**. Chẳng hạn `async: true` mô tả cách consumer hiện tại được thiết kế; nó không có nghĩa tất cả Spring application events đều bất đồng bộ. `registry` mô tả kho lưu publication cần cấu hình; nó không tự bật chỉ vì catalog ghi như vậy.
+This document distinguishes **what the framework can do when configured** from **application commitments**. For example, `async: true` describes how the current consumer is designed; it does not mean all Spring application events are asynchronous. `registry` describes the publication store that needs to be configured; it does not enable itself merely because the catalog says so.
 
-## 4. Catalog làm rõ hợp đồng giữa các application module
+## 4. The Catalog Clarifies Contracts Between Application Modules
 
-Một ứng dụng Spring Modulith tổ chức code theo những application module có ranh giới rõ ràng. Các module sở hữu nghiệp vụ và tài nguyên của mình, còn event là một loại **hợp đồng giao tiếp** giữa các module.
+A Spring Modulith application organizes code into application modules with clear boundaries. Modules own their business logic and resources, while events act as **communication contracts** between modules.
 
-Ví dụ:
+Example:
 
 ```text
 com.example.shop
 ├── ShopApplication.java
 ├── orders
-│   ├── OrderConfirmed.java        # Hợp đồng sự kiện công khai
+│   ├── OrderConfirmed.java        # Public event contract
 │   ├── OrderService.java          # Publisher
 │   └── internal
-│       └── OrderRepository.java   # Chi tiết nội bộ
+│       └── OrderRepository.java   # Internal details
 ├── billing
 │   └── internal
 │       └── OrderConfirmedListener.java
@@ -146,30 +146,30 @@ com.example.shop
         └── ConfirmationListener.java
 ```
 
-Theo quy ước module thông dụng của Spring Modulith, class đặt tại **base package** của module có thể là thành phần API công khai; phần nằm trong subpackage thường được coi là nội bộ, trừ khi subpackage được xuất qua **named interface**. Ví dụ, nếu chuyển `OrderConfirmed` vào `orders.api`, có thể khai báo named interface cho package đó thay vì mặc định cho module khác truy cập mọi lớp nội bộ.
+Under standard Spring Modulith module conventions, classes placed in the module's **base package** can serve as public API components; code in subpackages is typically considered internal unless exposed via a **named interface**. For instance, if `OrderConfirmed` is moved into `orders.api`, a named interface can be declared for that package rather than letting other modules access all internal classes by default.
 
-Event catalog giúp các nhóm tránh tình huống:
+An event catalog helps teams avoid situations such as:
 
-- Billing import trực tiếp `OrderRepository` hoặc entity nội bộ của Orders.
-- Notifications tự suy diễn trạng thái đơn hàng từ trường dữ liệu không thuộc hợp đồng.
-- Hai module cùng phát `OrderConfirmed` mặc dù chỉ Orders sở hữu quyết định xác nhận.
-- Một listener dựa vào field Java nội bộ chưa từng được công bố và cam kết ổn định.
+- Billing directly importing `OrderRepository` or internal entities of Orders.
+- Notifications inferring order status from fields outside the contract.
+- Two modules both emitting `OrderConfirmed` even though only Orders owns the confirmation decision.
+- A listener relying on an internal Java field that was never exposed or guaranteed to stay stable.
 
-**Catalog không tự thực thi ranh giới module.** Cần dùng kiểm thử kiến trúc của Spring Modulith, ví dụ `ApplicationModules.verify()`, để phát hiện một số phụ thuộc vi phạm và vòng phụ thuộc. Catalog giúp con người hiểu ý định hợp đồng; kiểm thử module giúp kiểm chứng cấu trúc code.
+**A catalog does not enforce module boundaries on its own.** You need Spring Modulith architecture tests, such as `ApplicationModules.verify()`, to catch boundary violations and cyclic dependencies. The catalog helps humans understand contract intent; module tests verify code structure.
 
-## 5. Spring Modulith hỗ trợ xây dựng catalog như thế nào?
+## 5. How Does Spring Modulith Support Building a Catalog?
 
-Spring Modulith có **mô hình application module** được biểu diễn qua `ApplicationModules`. Từ mô hình này, `Documenter` có thể tạo:
+Spring Modulith maintains an **application module model** represented by `ApplicationModules`. From this model, `Documenter` can generate:
 
-1. **Component diagram** (ví dụ C4 hoặc UML): thể hiện các module và quan hệ giữa chúng, bao gồm quan hệ lắng nghe sự kiện khi được nhận diện.
-2. **Application Module Canvas**: bảng cho từng module với các thành phần như Spring beans, aggregate roots, **published events** và **events listened to**.
-3. **Tài liệu tổng hợp**: trang AsciiDoc liên kết các biểu đồ và canvas đã sinh.
+1. **Component diagrams** (such as C4 or UML): depict modules and relationships among them, including event-listening relationships when detected.
+2. **Application Module Canvas**: a table per module listing components such as Spring beans, aggregate roots, **published events**, and **events listened to**.
+3. **Aggregated documentation**: an AsciiDoc page linking the generated diagrams and canvases.
 
-Đó là nền tảng thuận lợi để **trích xuất một phần danh mục event từ code**. Nhóm có thể bổ sung các trường do mình quản trị như ý nghĩa nghiệp vụ, bảo mật, chính sách retry, liên hệ owner và quy tắc tương thích.
+This provides a convenient foundation to **extract part of the event directory from code**. Teams can supplement it with governed fields such as business meaning, security sensitivity, retry policies, owner contacts, and compatibility rules.
 
-### 5.1. Sinh Module Canvas bằng Documenter
+### 5.1. Generating Module Canvases with `Documenter`
 
-Thêm thư viện `spring-modulith-docs` trong **test scope** theo bộ quản lý phiên bản (BOM) đang dùng. Ví dụ Gradle:
+Add the `spring-modulith-docs` library in **test scope** matching the dependency management (BOM) in use. Gradle example:
 
 ```groovy
 dependencies {
@@ -177,7 +177,7 @@ dependencies {
 }
 ```
 
-Sau đó tạo một kiểm thử sinh tài liệu:
+Then create a documentation-generating test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -198,9 +198,9 @@ class ModulithDocumentationTests {
 }
 ```
 
-`ShopApplication` ở đây là lớp Spring Boot application thực tế. Chạy kiểm thử sẽ sinh tài liệu dưới thư mục `spring-modulith-docs` trong **build output** của công cụ build theo cấu hình mặc định. Đây là tác vụ **sinh tài liệu tại build/test time**, không phải API query một “catalog” từ runtime đang chạy.
+`ShopApplication` here is the actual Spring Boot application class. Running the test generates documentation under the `spring-modulith-docs` folder in the build tool's **build output** by default. This is a **build/test-time documentation generation task**, not a runtime API for querying a "catalog."
 
-Một đoạn Canvas minh họa cho Orders:
+An illustrative Canvas snippet for Orders:
 
 ```text
 Application module: orders
@@ -211,7 +211,7 @@ Events listened to:
   - com.example.shop.payments.PaymentCaptured
 ```
 
-Canvas của Billing có thể cho thấy:
+Billing's Canvas may show:
 
 ```text
 Application module: billing
@@ -219,13 +219,13 @@ Events listened to:
   - com.example.shop.orders.OrderConfirmed
 ```
 
-Nhìn các bảng và sơ đồ cùng nhau, nhóm có thể suy ra một phần quan hệ **Orders → OrderConfirmed → Billing**, xác định module phụ thuộc vào hợp đồng của module nào.
+Viewing the tables and diagrams together, the team can trace part of the **Orders → OrderConfirmed → Billing** relationship, identifying which module depends on which module's contract.
 
-### 5.2. Điều kiện để phát hiện published event
+### 5.2. Conditions for Detecting Published Events
 
-Theo tài liệu chính thức của `Documenter`, phần **Published events** dùng những loại sự kiện được đánh dấu bằng **jMolecules `@DomainEvent`** hoặc triển khai interface `org.jmolecules.event.types.DomainEvent`. Điều đó khác với yêu cầu của `ApplicationEventPublisher`: Spring có thể phát một POJO/`record` thông thường mà không cần marker jMolecules.
+According to the official `Documenter` documentation, the **Published events** section includes event types annotated with **jMolecules `@DomainEvent`** or implementing the `org.jmolecules.event.types.DomainEvent` interface. This differs from `ApplicationEventPublisher`'s requirement: Spring can publish an ordinary POJO/`record` without any jMolecules marker.
 
-Ví dụ khi dự án lựa chọn dùng jMolecules để hỗ trợ nhận diện tài liệu:
+Example when a project chooses jMolecules to assist documentation discovery:
 
 ```java
 package com.example.shop.orders;
@@ -242,25 +242,25 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Việc dùng annotation này đòi hỏi thêm dependency jMolecules phù hợp. **Đừng gắn `@DomainEvent` với niềm tin rằng annotation đó tự bật async, transaction, retry hoặc Event Publication Registry.** Nó thể hiện vai trò domain event và được tài liệu hóa theo cơ chế nhận diện của `Documenter`.
+Using this annotation requires adding the appropriate jMolecules dependency. **Do not attach `@DomainEvent` believing it automatically enables async, transactions, retries, or the Event Publication Registry.** It expresses the role of a domain event and enables discovery by `Documenter`'s detection mechanism.
 
-Phần **Events listened to** của Canvas được Spring Modulith trích từ các phương thức listener Spring được nhận diện (chẳng hạn `@EventListener`, `@TransactionalEventListener`), jMolecules `@DomainEventHandler` hoặc bean triển khai `ApplicationListener`. `@ApplicationModuleListener` là annotation tiện ích dựa trên transactional event listener nên cũng thuộc loại có thể nhận diện theo cơ chế annotation.
+The **Events listened to** section of the Canvas is extracted by Spring Modulith from recognized Spring listener methods (such as `@EventListener`, `@TransactionalEventListener`), jMolecules `@DomainEventHandler`, or beans implementing `ApplicationListener`. `@ApplicationModuleListener` is a convenience annotation built on transactional event listeners and is therefore also detectable under the annotation mechanism.
 
-### 5.3. Giới hạn của dữ liệu sinh tự động
+### 5.3. Limitations of Auto-Generated Data
 
-| Điều Spring Modulith có thể hỗ trợ trích xuất | Điều catalog vẫn cần người thiết kế bổ sung |
+| What Spring Modulith Can Extract | What Designers Still Need to Add to the Catalog |
 |---|---|
-Tên module, package và quan hệ phụ thuộc | Lý do nghiệp vụ vì sao event tồn tại |
-| Loại event được nhận diện là đã công bố | Định nghĩa chính xác khi nào event được phép phát |
-| Loại event mà listener đăng ký xử lý | Listener có bắt buộc hay chỉ là phản ứng bổ sung |
-| Spring components, aggregate và configuration properties | Owner, mức độ ưu tiên và SLA của luồng |
-| Sơ đồ kiến trúc và module canvas | Tính tương thích schema, dữ liệu nhạy cảm, chính sách retry |
+Module names, packages, and dependency relationships | Business rationale for why the event exists |
+Event types detected as published | Exact definition of when the event may be emitted |
+Event types listeners register to handle | Whether a listener is mandatory or an auxiliary reaction |
+Spring components, aggregates, and configuration properties | Owner, priority level, and flow SLA |
+Architecture diagrams and module canvases | Schema compatibility, sensitive data, retry policies |
 
-**Không nên coi Canvas là bằng chứng rằng mọi sự kiện runtime đã được catalog hóa đầy đủ.** Những sự kiện không đáp ứng cơ chế nhận diện, cách đăng ký listener đặc biệt, điều kiện phát chỉ xảy ra khi runtime hoặc hành vi tích hợp bên ngoài có thể đòi hỏi tài liệu và kiểm thử bổ sung.
+**Do not treat the Canvas as proof that every runtime event is completely cataloged.** Events that do not match the detection mechanism, custom listener registrations, runtime-only emission conditions, or external integration behaviors may require additional documentation and testing.
 
-## 6. Ví dụ đầy đủ: định nghĩa, phát, nghe và ghi vào catalog
+## 6. Complete Example: Defining, Publishing, Listening, and Recording in the Catalog
 
-### 6.1. Sự kiện và publisher thuộc Orders
+### 6.1. Event and Publisher in Orders
 
 ```java
 package com.example.shop.orders;
@@ -286,7 +286,7 @@ public class OrderService {
     @Transactional
     public void confirm(UUID orderId) {
         Order order = orders.findById(orderId).orElseThrow();
-        order.confirm(); // Chỉ được gọi khi đơn có thể xác nhận.
+        order.confirm(); // Only called when the order can be confirmed.
 
         events.publishEvent(new OrderConfirmed(
                 UUID.randomUUID(),
@@ -297,16 +297,16 @@ public class OrderService {
 }
 ```
 
-Đoạn code giả định `Order.confirm()` kiểm tra trạng thái và thực hiện **đúng một chuyển trạng thái hợp lệ**; với ứng dụng thật phải xác định hành vi khi yêu cầu xác nhận lặp lại để không vô tình phát nhiều event không cần thiết. Nếu dùng JPA, thay đổi entity sẽ được ghi khi transaction đồng bộ và commit.
+The snippet assumes `Order.confirm()` validates state and performs **one valid state transition**; a real application must define behavior for duplicate confirmation requests so unnecessary duplicate events are not emitted accidentally. With JPA, entity changes are persisted when the transaction flushes and commits.
 
-Trong catalog:
+In the catalog:
 
 - **Owner:** Orders.
-- **Điều kiện:** xác nhận đơn hợp lệ; phát event sau chuyển trạng thái nghiệp vụ trong transaction.
-- **Ngữ nghĩa:** đơn đã được xử lý xác nhận thành công theo quy tắc của Orders; kết quả chỉ có hiệu lực bền vững khi transaction nguồn commit.
+- **Condition:** valid order confirmation; event published after business state transition inside the transaction.
+- **Semantics:** the order has been validly confirmed per Orders' rules; the outcome is only durable once the source transaction commits.
 - **Payload:** `eventId`, `orderId`, `occurredAt`.
 
-### 6.2. Listener của Billing
+### 6.2. Billing's Listener
 
 ```java
 package com.example.shop.billing.internal;
@@ -331,17 +331,17 @@ class OrderConfirmedListener {
 }
 ```
 
-`@ApplicationModuleListener` là lối viết thuận tiện cho **transactional listener bất đồng bộ trong transaction mới**. Cần thiết lập async execution và nguồn lực executor phù hợp trong ứng dụng. Kết quả của Billing không phải điều kiện để transaction Orders đã commit thành công; giữa hai bước có thể xuất hiện **eventual consistency**.
+`@ApplicationModuleListener` is a convenient shorthand for an **asynchronous transactional listener in a new transaction**. Asynchronous execution and appropriate executor resources must be configured in the application. Billing's outcome is not a precondition for Orders' transaction to commit; **eventual consistency** can exist between the two steps.
 
-Trong catalog ghi rõ:
+In the catalog, specify clearly:
 
 - **Consumer:** Billing.
-- **Thời điểm:** sau commit transaction nguồn.
-- **Đầu ra:** hóa đơn tương ứng với order.
-- **Idempotency:** mỗi order chỉ có một invoice theo bất biến của ví dụ; ràng buộc unique tại database là lớp bảo vệ quan trọng.
-- **Khả năng retry:** cần persistent event publication store và chính sách khôi phục sự kiện chưa hoàn tất nếu yêu cầu delivery đáng tin cậy.
+- **Timing:** after source transaction commit.
+- **Output:** an invoice corresponding to the order.
+- **Idempotency:** at most one invoice per order per the example invariant; a unique database constraint is an essential safeguard.
+- **Retry capability:** requires a persistent event publication store and a recovery policy for incomplete events if reliable delivery is required.
 
-### 6.3. Sơ đồ phụ thuộc được nhìn từ catalog
+### 6.3. Dependency Diagram Viewed from the Catalog
 
 ```mermaid
 flowchart LR
@@ -362,114 +362,114 @@ flowchart LR
     E --> NH
 ```
 
-Khi thêm một consumer mới, đội ngũ cập nhật catalog để thể hiện **hành vi mới được kích hoạt**, đồng thời kiểm thử ranh giới module. Catalog trả lời được câu hỏi “đổi `OrderConfirmed` ảnh hưởng đâu?” ngay cả trước khi sửa code.
+When adding a new consumer, the team updates the catalog to reflect the **newly triggered behavior** while running module boundary tests. The catalog answers "what does changing `OrderConfirmed` affect?" even before editing code.
 
-## 7. Tách event catalog khỏi các loại registry khác
+## 7. Separating the Event Catalog from Other Kinds of Registries
 
-Chữ **registry** thường xuất hiện nhiều trong kiến trúc event-driven nhưng không phải tất cả có cùng trách nhiệm:
+The word **registry** appears often in event-driven architecture, yet not all registries share the same responsibility:
 
-| Thành phần | Quản lý gì? | Câu hỏi giải quyết | Ghi chú |
+| Component | What Does It Manage? | Question Answered | Note |
 |---|---|---|---|
-| **Event catalog** | Danh sách **loại event**, hợp đồng, owner, consumers | “`OrderConfirmed` là gì và ai dùng?” | Tài liệu kiến trúc do nhóm quản trị |
-| **Event Publication Registry** | Những lần publication dành cho transactional listener và trạng thái xử lý | “Lần phát này của listener đã xong chưa?” | Cơ chế runtime của Spring Modulith khi được cấu hình |
-| **Schema registry** | Schema và quy tắc tương thích serialization, thường ở ranh giới messaging | “Payload version mới có hợp schema không?” | Có thể là hệ thống ngoài, không mặc định do Spring Modulith cung cấp |
-| **Event store** trong event sourcing | Chuỗi event nghiệp vụ làm nguồn tái dựng trạng thái | “Tái dựng aggregate từ lịch sử event thế nào?” | Mô hình lưu trữ nghiệp vụ khác |
-| **Broker/topic** | Truyền thông điệp giữa producer/consumer, đặc biệt khác tiến trình | “Thông điệp đi qua hạ tầng nào?” | Kafka/RabbitMQ..., không đồng nhất với Spring application event |
+| **Event catalog** | Directory of **event types**, contracts, owners, consumers | "What is `OrderConfirmed` and who uses it?" | Team-governed architectural documentation |
+| **Event Publication Registry** | Publications for transactional listeners and processing status | "Has this listener's delivery finished yet?" | Spring Modulith runtime mechanism when configured |
+| **Schema registry** | Schemas and serialization compatibility rules, usually at messaging boundaries | "Does the new payload version match the schema?" | Typically an external system, not provided by Spring Modulith by default |
+| **Event store** in event sourcing | Stream of business events as source of truth for reconstructing state | "How is an aggregate rebuilt from event history?" | Distinct business storage model |
+| **Broker/topic** | Message transport between producers/consumers, especially across processes | "Which infrastructure does the message travel through?" | Kafka/RabbitMQ, etc., not identical to Spring application events |
 
-Ví dụ cụ thể:
+Concrete example:
 
-- Catalog mô tả `OrderConfirmed` có ý nghĩa “đơn được xác nhận” và có Billing lắng nghe.
-- Event Publication Registry có thể chứa publication tương ứng event instance `eventId=e-101` cho listener Billing, cùng trạng thái tiến trình xử lý.
-- Khi publish ra Kafka, schema registry (nếu dùng) có thể lưu định nghĩa schema JSON/Avro/Protobuf và kiểm tra tương thích.
-- Nếu ứng dụng theo event sourcing, event store có thể lưu chuỗi các sự việc làm nguồn dữ liệu chính.
+- The catalog documents that `OrderConfirmed` means "order confirmed" and that Billing listens to it.
+- The Event Publication Registry may hold a publication entry for event instance `eventId=e-101` targeting Billing's listener, along with its processing state.
+- When publishing to Kafka, a schema registry (if used) may store JSON/Avro/Protobuf schema definitions and validate compatibility.
+- If the application uses event sourcing, an event store persists the sequence of domain events as the primary data source.
 
-**Đừng dùng catalog làm bằng chứng delivery thành công**, cũng đừng dùng publication log để thay thế tài liệu ngữ nghĩa và ownership của event.
+**Do not use the catalog as proof of successful delivery**, and do not use publication logs to replace event semantics and ownership documentation.
 
-## 8. Catalog giúp quản trị transaction và độ tin cậy
+## 8. The Catalog Helps Govern Transactions and Reliability
 
-Với Spring Modulith, thời điểm listener xử lý là một phần quan trọng của hợp đồng nghiệp vụ. Catalog nên ghi rõ ba trục độc lập:
+With Spring Modulith, when a listener executes is an essential part of the business contract. The catalog should explicitly record three independent axes:
 
-1. **Cách giao tiếp:** phát event thay vì gọi service đích trực tiếp.
-2. **Thời điểm xử lý:** đồng bộ, tại transaction phase cụ thể hoặc bất đồng bộ sau commit.
-3. **Khả năng khôi phục:** có persistent publication store, resubmit, idempotency và quan sát hay chưa.
+1. **Communication style:** publishing an event rather than calling the target service directly.
+2. **Execution timing:** synchronous, during a specific transaction phase, or asynchronous after commit.
+3. **Recoverability:** whether a persistent publication store, resubmission, idempotency, and observability are in place.
 
-| Listener | Hành vi mặc định đáng chú ý | Thông tin nên ghi vào catalog |
+| Listener | Notable Default Behavior | Information to Record in Catalog |
 |---|---|---|
-| `@EventListener` | Thông thường xử lý đồng bộ ngay khi publish; có thể chạy trước commit | “Cùng lời gọi nguồn, có thể làm thất bại transaction” |
-| `@TransactionalEventListener` | Mặc định `AFTER_COMMIT`, không tự động async | Phase và việc có chạy ngoài transaction hay không |
-| `@ApplicationModuleListener` | Transactional listener + async + transaction mới | “Phản ứng liên module sau commit, transaction riêng” |
+| `@EventListener` | Typically synchronous immediately on publish; may run before commit | "Shares source invocation; can fail the transaction" |
+| `@TransactionalEventListener` | Default `AFTER_COMMIT`, not automatically async | Phase and whether execution occurs outside transactions |
+| `@ApplicationModuleListener` | Transactional listener + async + new transaction | "Cross-module post-commit reaction, separate transaction" |
 
-Chú ý: `@TransactionalEventListener` mặc định không thực thi nếu publish ngoài transaction (trừ khi cấu hình `fallbackExecution = true`). Với xử lý sau commit mà cần ghi dữ liệu mới, thường phải mở transaction mới cho phần ghi. Catalog có thể lưu những điều kiện này như quy tắc mà publisher và consumer cùng cam kết.
+Note: `@TransactionalEventListener` does not execute by default if published outside a transaction (unless `fallbackExecution = true` is configured). For post-commit processing that writes new data, a new transaction is typically opened for the write. The catalog can document these conditions as rules agreed upon by both publisher and consumer.
 
-### 8.1. Publication registry chỉ giải quyết một phần rủi ro
+### 8.1. The Publication Registry Solves Only Part of the Risk
 
-Spring Modulith có Event Publication Registry để ghi nhận publication cho các transactional listener, sử dụng kho lưu phù hợp khi được cấu hình. Bản ghi publication hỗ trợ xác định công việc chưa hoàn tất và thực thi chính sách xử lý lại. Tuy nhiên:
+Spring Modulith provides the Event Publication Registry to record publications for transactional listeners using a suitable store when configured. Publication records help identify incomplete work and apply reprocessing policies. However:
 
-- Sự kiện truyền nội bộ Spring theo cơ chế mặc định không tự có độ bền của message broker.
-- Registry phải được cấu hình với persistence và transaction thích hợp; catalog không bật tính năng đó.
-- **Retry có thể tạo xử lý lặp**; consumer vẫn cần idempotency.
-- Không có bảo đảm nguyên tử giữa transaction nguồn đã commit với mọi side effect xảy ra về sau.
-- Những bảo đảm cụ thể (trạng thái publication, chính sách lỗi, tự động resubmit) phụ thuộc phiên bản Spring Modulith và cấu hình ứng dụng.
+- Default in-process Spring event dispatch does not inherently provide message-broker durability.
+- The registry must be configured with appropriate persistence and transactions; a catalog entry does not enable that feature.
+- **Retries can cause duplicate execution**; consumers still require idempotency.
+- There is no atomic guarantee spanning an already-committed source transaction and all subsequent side effects.
+- Exact guarantees (publication states, failure policies, automatic resubmission) depend on the Spring Modulith version and application configuration.
 
-Catalog nên ghi **bảo đảm thực tế của từng consumer**, ví dụ “hóa đơn được tạo một lần theo `orderId`; publication chưa hoàn tất được theo dõi và resubmit”, thay vì ghi chung chung “exactly once”.
+The catalog should document the **actual guarantee of each consumer**, such as "invoice is created at most once per `orderId`; incomplete publications are tracked and resubmitted," rather than generically writing "exactly once."
 
-### 8.2. Khi thêm listener mới có cần cập nhật catalog không?
+### 8.2. Should the Catalog Be Updated When Adding a New Listener?
 
-Có. Một listener mới thay đổi sơ đồ trách nhiệm và phạm vi tác động. Khi thêm Loyalty lắng nghe `OrderConfirmed`, cần đánh giá:
+Yes. A new listener changes the responsibility map and blast radius. When adding Loyalty to listen to `OrderConfirmed`, evaluate:
 
-1. Loyalty cần snapshot giá trị nào ở thời điểm xác nhận, và payload hiện tại có đủ không?
-2. Khi event được phát trong transaction, listener nên chạy ở pha nào?
-3. Có yêu cầu cộng điểm chính xác một lần không, kể cả khi retry?
-4. Làm sao nhận ra Loyalty đang xử lý chậm hoặc lỗi?
-5. Thay đổi này có làm lộ dữ liệu nội bộ Orders hoặc tạo vòng phụ thuộc module không?
+1. Which field snapshots at confirmation time does Loyalty need, and is the current payload sufficient?
+2. When the event is published inside a transaction, in which phase should the listener run?
+3. Is awarding points required to happen exactly once, even across retries?
+4. How will slowdowns or failures in Loyalty be detected?
+5. Does this change expose internal Orders data or introduce a module dependency cycle?
 
-Catalog tạo một **điểm kiểm tra thiết kế** cho những câu hỏi trên.
+The catalog creates a **design checkpoint** for these questions.
 
-## 9. Vòng đời và thay đổi phiên bản hợp đồng sự kiện
+## 9. Lifecycle and Versioning of Event Contracts
 
-Hợp đồng event thường sống lâu hơn một lần triển khai. Một event có thể được phát theo code mới nhưng có publication cũ chờ xử lý lại. Vì thế thay đổi cấu trúc và ý nghĩa event cần được quản trị có chủ đích.
+Event contracts often outlive a single deployment. An event may be emitted under new code while older publications are still waiting to be reprocessed. Therefore, changes to event structure and semantics must be governed intentionally.
 
-### 9.1. Các thay đổi thường gặp
+### 9.1. Common Changes
 
-| Thay đổi | Rủi ro | Cách quản trị |
+| Change | Risk | How to Govern |
 |---|---|---|
-| Thêm field tùy chọn | Consumer/serializer cũ có thể bỏ qua hoặc từ chối field mới | Kiểm thử serialization và tính tương thích |
-| Đổi tên hoặc xóa field | Consumer cũ không đọc được payload | Cân nhắc hợp đồng mới hoặc cơ chế chuyển đổi |
-| Đổi kiểu dữ liệu | Deserialization/logic listener có thể lỗi | Tạo migration plan và test payload cũ |
-| Giữ tên event nhưng đổi nghĩa nghiệp vụ | Consumer hiểu sai sự việc | Coi là breaking semantic change, cân nhắc event mới |
-| Chuyển event từ nội bộ sang broker | Thêm ràng buộc serialization, topic, versioning, security | Phân biệt internal và integration contract |
-| Xóa event cũ | Listener cũ và publication còn tồn có thể lỗi | Theo dõi người dùng, ngừng phát, dọn backlog rồi loại bỏ |
+| Add an optional field | Older consumers/serializers may ignore or reject unknown fields | Test serialization and compatibility |
+| Rename or remove a field | Older consumers fail to read the payload | Consider a new contract or conversion mechanism |
+| Change a data type | Deserialization or listener logic may break | Create a migration plan and test against old payloads |
+| Keep event name but alter business meaning | Consumers misinterpret the event | Treat as a breaking semantic change; consider a new event |
+| Move event from internal to broker | Introduces serialization, topic, versioning, and security constraints | Distinguish internal vs. integration contracts |
+| Remove an old event | Old listeners and remaining publications may fail | Track users, stop publishing, drain backlog, then remove |
 
-**Quan trọng:** Thêm `version` vào catalog giúp quản trị hợp đồng, nhưng version này không nhất thiết phải là field Java trong từng event. Đối với event vẫn được lưu bền vững hoặc externalized, cần thiết kế quy tắc tương thích thực tế cho payload và serializer.
+**Important:** Adding `version` to the catalog helps contract governance, though that version does not necessarily have to be a Java field on every event. For events persisted durably or externalized, design practical compatibility rules for payloads and serializers.
 
-### 9.2. Quy trình thay đổi khuyến nghị
+### 9.2. Recommended Change Workflow
 
 ```mermaid
 flowchart TD
-    A["Đề xuất đổi OrderConfirmed"] --> B["Tra catalog: owner, consumers, semantics"]
-    B --> C["Phân loại: compatible hay breaking"]
-    C --> D["Thống nhất kế hoạch version / migration"]
-    D --> E["Sửa contract và consumer"]
-    E --> F["Kiểm thử module, transaction, payload cũ"]
-    F --> G["Cập nhật catalog + tài liệu sinh"]
-    G --> H["Triển khai và theo dõi publication tồn đọng"]
+    A["Propose changing OrderConfirmed"] --> B["Check catalog: owner, consumers, semantics"]
+    B --> C["Classify: compatible or breaking"]
+    C --> D["Agree on version / migration plan"]
+    D --> E["Update contract and consumers"]
+    E --> F["Test modules, transactions, old payloads"]
+    F --> G["Update catalog + generated docs"]
+    G --> H["Deploy and monitor backlogged publications"]
 ```
 
-Thay đổi event không chỉ là sửa `record`. Việc catalog ghi đủ owner/consumer giúp các nhóm biết ai cần tham gia review.
+Changing an event is more than editing a `record`. Having complete owner/consumer records in the catalog tells teams who needs to participate in the review.
 
-## 10. Làm sao giữ catalog không lỗi thời?
+## 10. How to Keep the Catalog from Going Stale?
 
-Catalog viết hoàn toàn bằng tay dễ trở nên sai khi code thay đổi. Nhưng nếu chỉ sinh từ code, catalog thường thiếu giải thích nghiệp vụ. Cách thực dụng là **kết hợp tự động phát hiện với metadata do nhóm chịu trách nhiệm cập nhật**.
+A purely hand-written catalog easily drifts out of date as code evolves. Yet generating purely from code often lacks business explanations. A practical approach is **combining auto-discovery with team-maintained metadata**.
 
-### 10.1. Quy trình tại build/test time
+### 10.1. Build/Test-Time Workflow
 
-1. Dùng `ApplicationModules.of(ShopApplication.class)` để tạo mô hình module.
-2. Kiểm tra cấu trúc và phụ thuộc bằng `modules.verify()`.
-3. Sinh `Documenter.writeModuleCanvases()` và sơ đồ module.
-4. Trích những event và listener được nhận diện, đối chiếu với catalog do nhóm quản trị.
-5. Nếu thêm event hoặc consumer mà chưa có owner/description, yêu cầu bổ sung catalog trước khi hoàn tất review.
+1. Use `ApplicationModules.of(ShopApplication.class)` to construct the module model.
+2. Verify structure and dependencies with `modules.verify()`.
+3. Generate `Documenter.writeModuleCanvases()` and module diagrams.
+4. Extract detected events and listeners and reconcile them against the team-maintained catalog.
+5. If an event or consumer is added without an owner/description, require updating the catalog before completing review.
 
-Ví dụ kiểm thử kiến trúc:
+Architecture test example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -484,120 +484,120 @@ class ArchitectureTests {
 }
 ```
 
-Kiểm thử trên kiểm chứng ranh giới theo quy tắc Spring Modulith; **nó không tự xác minh mọi cột của event catalog**. Việc đối chiếu catalog có thể được xây dựng thành bước riêng trong CI hoặc quy trình review.
+The test above verifies boundaries according to Spring Modulith rules; **it does not automatically validate every column of the event catalog**. Catalog reconciliation can be implemented as a separate CI step or review checklist item.
 
-### 10.2. Phân chia nguồn sự thật
+### 10.2. Separating Sources of Truth
 
-| Nội dung | Nguồn nên ưu tiên |
+| Content | Preferred Source |
 |---|---|
-| Tên Java class event, publisher/listener được phát hiện | Code và tài liệu do `Documenter` sinh |
-| Module ownership và API được phép truy cập | Kiến trúc module + review nghiệp vụ |
-| Ngữ nghĩa event và điều kiện phát | Hợp đồng được owner duyệt |
-| Cấu trúc payload | Code, schema/serialization test và catalog |
-| Chính sách retry, idempotency, SLA | Quyết định thiết kế và cấu hình/triển khai thực tế |
-| Số publication thành công/thất bại tại thời điểm chạy | Event Publication Registry, log, metric, tracing |
+| Event Java class names, detected publishers/listeners | Code and documentation generated by `Documenter` |
+| Module ownership and permitted APIs | Module architecture + business review |
+| Event semantics and emission conditions | Contract approved by the owner |
+| Payload structure | Code, schema/serialization tests, and catalog |
+| Retry, idempotency, and SLA policies | Design decisions and actual configuration/deployment |
+| Runtime succeeded/failed publication counts | Event Publication Registry, logs, metrics, tracing |
 
-Catalog nên **liên kết** với nguồn tương ứng thay vì sao chép toàn bộ code, tránh khó đồng bộ.
+The catalog should **link** to the corresponding source rather than duplicating whole snippets of code, avoiding synchronization drift.
 
-## 11. Event catalog hỗ trợ kiểm thử như thế nào?
+## 11. How Does the Event Catalog Support Testing?
 
-Khi đọc một dòng catalog, nhóm có thể chuyển từng cam kết thành trường hợp kiểm thử:
+When reading a catalog row, the team can translate each commitment into test cases:
 
-| Cam kết từ catalog | Kiểm thử nên có |
+| Catalog Commitment | Recommended Test |
 |---|---|
-| Orders chỉ phát `OrderConfirmed` khi xác nhận thành công | Test publisher khi trạng thái hợp lệ và không hợp lệ |
-| Billing nghe `OrderConfirmed` sau commit | Integration test với transaction thực sự commit |
-| Rollback Orders không tạo hóa đơn | Integration test rollback và listener |
-| Billing idempotent theo `orderId` | Gửi lại event, xác minh chỉ có một hóa đơn |
-| Có registry và recovery | Test với publication store thực tế, failure và resubmit |
-| Hợp đồng payload hỗ trợ dữ liệu đang tồn | Serialization/deserialization test với payload lịch sử |
-| Không vi phạm ranh giới module | `ApplicationModules.verify()` |
-| Metrics cho publication tồn đọng | Kiểm tra instrumentation và cảnh báo liên quan |
+| Orders only publishes `OrderConfirmed` on valid confirmation | Test publisher under both valid and invalid states |
+| Billing listens to `OrderConfirmed` after commit | Integration test with a genuinely committed transaction |
+| Orders rollback creates no invoice | Integration test for rollback and listener |
+| Billing is idempotent on `orderId` | Redeliver event and assert only one invoice exists |
+| Registry and recovery are configured | Test with real publication store, failure, and resubmission |
+| Payload contract supports existing persisted data | Serialization/deserialization tests with historical payloads |
+| No module boundary violations | `ApplicationModules.verify()` |
+| Metrics for backlogged publications | Verify instrumentation and related alerts |
 
-Spring Modulith cung cấp các công cụ kiểm thử như `@ApplicationModuleTest`, `PublishedEvents` và `Scenario`. Dùng chúng theo mục đích: kiểm tra publisher có phát đúng event; kiểm tra luồng listener async/sau commit; và kiểm tra trạng thái kết quả. Với xử lý sau commit, cần lưu ý **test transaction rollback mặc định** có thể khiến listener không chạy. Với listener async, dùng cơ chế chờ theo điều kiện thay vì `Thread.sleep(...)` cố định.
+Spring Modulith provides testing utilities such as `@ApplicationModuleTest`, `PublishedEvents`, and `Scenario`. Use each for its purpose: verify the publisher emits the right event; verify async/post-commit listener flows; and verify resulting state. For post-commit handling, watch out for **default test transaction rollbacks** that can prevent listeners from running. For async listeners, use conditional waits instead of fixed `Thread.sleep(...)` calls.
 
-**Catalog không thay thế test.** Catalog cho biết điều gì phải đúng; test cung cấp bằng chứng một phần rằng cam kết đó được đáp ứng.
+**A catalog does not replace tests.** The catalog states what must hold true; tests provide partial evidence that those commitments are met.
 
-## 12. Catalog giúp quan sát và xử lý sự cố ra sao?
+## 12. How Does the Catalog Help Observability and Incident Response?
 
-Một tình huống thực tế: người dùng xác nhận đơn thành công, nhưng 15 phút sau vẫn chưa thấy hóa đơn.
+A realistic scenario: a user confirms an order successfully, yet 15 minutes later no invoice has appeared.
 
-Người vận hành có thể đi từ catalog tới trạng thái runtime:
+Operators can move from the catalog to runtime state:
 
-1. Tra `OrderConfirmed`, xác định owner là Orders và consumer lập hóa đơn là Billing.
-2. Xác định transaction/phase của Billing là sau commit, kết quả có thể đến trễ.
-3. Tra `eventId` hoặc `orderId` trong log và tracing, tìm lần phát tương ứng.
-4. Kiểm tra publication của listener Billing trong Event Publication Registry nếu đã cấu hình.
-5. Xem lý do thất bại, số lần thử lại, tuổi publication, và chính sách resubmit.
-6. Kiểm tra ràng buộc idempotency trước khi kích hoạt xử lý lại.
+1. Look up `OrderConfirmed`, identifying Orders as owner and Billing as the invoicing consumer.
+2. Check Billing's transaction/phase as post-commit, noting results may arrive asynchronously.
+3. Search `eventId` or `orderId` in logs and tracing to locate the corresponding emission.
+4. Inspect Billing listener's publication in the Event Publication Registry if configured.
+5. Check failure reason, retry count, publication age, and resubmission policy.
+6. Verify idempotency constraints before triggering reprocessing.
 
-Một catalog có ích khi incident cần ghi được **nơi tra cứu vận hành**, ví dụ:
+A catalog useful during incidents should capture **operational lookup pointers**, for example:
 
-| Mục catalog | Giá trị gợi ý |
+| Catalog Field | Suggested Value |
 |---|---|
 | `consumer` | Billing |
 | `listener` | `OrderConfirmedListener.on` |
 | `correlationKeys` | `eventId`, `orderId` |
-| `expectedLatency` | Ngưỡng nghiệp vụ được đội ngũ thống nhất |
-| `metrics` | Số publication chưa hoàn tất, latency xử lý, tỷ lệ retry |
-| `failureRunbook` | Đường dẫn quy trình kiểm tra, sửa và resubmit |
+| `expectedLatency` | Business threshold agreed by the team |
+| `metrics` | Incomplete publication count, processing latency, retry rate |
+| `failureRunbook` | Link to inspection, remediation, and resubmission procedure |
 
-Điều cần tránh là ghi vào catalog rằng “đã xử lý thành công” chỉ dựa trên việc **publisher trả HTTP 200**. Với listener sau commit hoặc async, request nguồn thành công không chứng minh các module đích đã hoàn thành.
+Avoid documenting an event as "processed successfully" solely because **the publisher returned HTTP 200**. With post-commit or async listeners, a successful source request does not prove downstream modules finished.
 
-## 13. Các lỗi phổ biến khi thiết kế event catalog
+## 13. Common Mistakes When Designing an Event Catalog
 
-| Cách hiểu hoặc thực hành sai | Vì sao sai | Điều chỉnh |
+| Misconception or Bad Practice | Why It Is Wrong | Correction |
 |---|---|---|
-| “Spring Modulith tự cung cấp một `EventCatalog` runtime API” | Khái niệm catalog ở đây là tài liệu quản trị; `Documenter` hỗ trợ sinh canvas và sơ đồ | Dùng từ ngữ chính xác, chỉ rõ công cụ thực tế |
-| “Đã có Application Module Canvas thì chắc chắn đủ metadata” | Canvas không biết mọi quyết định về ngữ nghĩa, retry, SLA và bảo mật | Bổ sung metadata do owner kiểm duyệt |
-| “Catalog là bảng Event Publication Registry” | Registry lưu publication runtime; catalog mô tả loại và hợp đồng event | Giữ hai mối quan tâm riêng |
-| “Chỉ cần ghi eventType, không cần owner” | Không ai chịu trách nhiệm thay đổi và tính tương thích | Bắt buộc xác định module sở hữu |
-| “Thêm consumer mới không cần xem catalog” | Phạm vi tác động, idempotency và vận hành thay đổi | Cập nhật catalog và test |
-| “`@DomainEvent` tự đảm bảo giao nhận” | Marker hỗ trợ biểu đạt domain event và phát hiện khi sinh docs | Cấu hình listener/registry riêng |
-| “Gắn `@ApplicationModuleListener` đồng nghĩa exactly-once” | Xử lý lại có thể xảy ra sau lỗi | Thiết kế idempotency và kiểm thử |
-| “Thay tên field mà không đổi nghĩa event là an toàn” | Deserialization và consumer cũ có thể bị ảnh hưởng | Review compatibility và kiểm thử |
-| “Event nào cũng cần đưa ra Kafka” | App events nội bộ Spring có thể đủ cho modular monolith | Chỉ externalize khi có ranh giới hệ thống phù hợp |
-| “Catalog là xong khi viết lần đầu” | Consumer, payload và chính sách vận hành biến đổi liên tục | Liên kết với thay đổi code và CI |
+| "Spring Modulith provides an `EventCatalog` runtime API out of the box" | The catalog here is a governance artifact; `Documenter` helps generate canvases and diagrams | Use accurate terminology and name actual tools |
+| "Having an Application Module Canvas guarantees enough metadata" | Canvases do not capture semantics, retries, SLAs, or security decisions | Supplement with owner-reviewed metadata |
+| "The catalog is the Event Publication Registry table" | The registry stores runtime publications; the catalog describes event types and contracts | Keep the two concerns separate |
+| "Recording only `eventType` without an owner is enough" | Nobody is accountable for changes and compatibility | Always designate an owning module |
+| "Adding a new consumer doesn't require updating the catalog" | Impact scope, idempotency, and operations change | Update the catalog and tests |
+| "`@DomainEvent` automatically guarantees delivery" | The marker expresses domain events and aids doc discovery | Configure listeners and the registry separately |
+| "Adding `@ApplicationModuleListener` implies exactly-once" | Reprocessing can still happen after failures | Design and test idempotency |
+| "Renaming a field without changing event meaning is safe" | Deserialization and older consumers can still break | Review compatibility and test |
+| "Every event must go to Kafka" | Internal Spring app events can suffice for a modular monolith | Externalize only at appropriate system boundaries |
+| "The catalog is done once written initially" | Consumers, payloads, and operational policies evolve continuously | Tie updates to code changes and CI |
 
-## 14. Bài tập thực hành: xây catalog từ ứng dụng Spring Modulith
+## 14. Practice Exercise: Building a Catalog from a Spring Modulith Application
 
-**Bối cảnh:** ứng dụng có bốn module Orders, Billing, Notifications và Inventory. Những sự kiện giả định:
+**Context:** an application has four modules: Orders, Billing, Notifications, and Inventory. Assumed events:
 
-| Event | Owner | Trigger | Consumer |
+| Event | Owner | Trigger | Consumers |
 |---|---|---|---|
-| `OrderConfirmed` | Orders | Đơn được xác nhận | Billing, Notifications |
-| `InvoiceIssued` | Billing | Phát hành hóa đơn hoàn tất | Notifications |
-| `StockReserved` | Inventory | Giữ hàng thành công | Orders |
-| `OrderCancelled` | Orders | Đơn được hủy hợp lệ | Inventory, Notifications |
+| `OrderConfirmed` | Orders | Order is confirmed | Billing, Notifications |
+| `InvoiceIssued` | Billing | Invoice issuance completes | Notifications |
+| `StockReserved` | Inventory | Stock reservation succeeds | Orders |
+| `OrderCancelled` | Orders | Order is validly cancelled | Inventory, Notifications |
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết một bảng catalog tối thiểu cho bốn event: ý nghĩa, owner, nguồn phát, listener, payload, thời điểm xử lý.
-2. Chọn `OrderConfirmed` để bổ sung cấu hình xử lý sau commit, chiến lược retry, idempotency, cách quan sát và người chịu trách nhiệm.
-3. Cài đặt event contract dưới phần API công khai của module phát; bảo đảm listener chỉ phụ thuộc phần API được phép.
-4. Dùng Spring Modulith `Documenter` sinh Application Module Canvas và đối chiếu những event/listener được nhận diện với bảng catalog.
-5. Tạo kiểm thử kiến trúc; thêm integration test cho commit, rollback, xử lý lại cùng sự kiện và sự cố của một listener.
-6. Mô tả một thay đổi breaking, ví dụ đổi nghĩa `OrderConfirmed`, rồi viết quy trình đánh giá ảnh hưởng dựa trên catalog.
+1. Write a minimal catalog table for the four events: meaning, owner, publisher source, listeners, payload, and processing timing.
+2. Pick `OrderConfirmed` to add post-commit configuration details, retry strategy, idempotency, observability approach, and accountable owner.
+3. Implement event contracts under each publisher module's public API; ensure listeners only depend on permitted APIs.
+4. Use Spring Modulith `Documenter` to generate Application Module Canvases and compare detected events/listeners against your catalog table.
+5. Create an architecture test; add integration tests for commit, rollback, reprocessing the same event, and a listener failure.
+6. Describe a breaking change—such as changing the meaning of `OrderConfirmed`—and write an impact assessment procedure based on the catalog.
 
-**Sản phẩm mong đợi** là một bảng catalog đọc được bởi người phát triển, tài liệu module sinh từ mã nguồn và các kiểm thử chứng minh những cam kết quan trọng. Không cần tự xây một database chỉ để lưu catalog trong bài tập.
+**Expected deliverable** is a developer-readable catalog table, module docs generated from source code, and tests proving key commitments. No custom database needs to be built solely to store the catalog in this exercise.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Event catalog quản lý **loại event** hay **từng lần phát event**? Sự khác biệt quan trọng thế nào?
-2. Vai trò của Event Publication Registry khác catalog ra sao?
-3. Spring Modulith `Documenter` có thể sinh những thông tin nào cho catalog? Phần nào phải bổ sung bằng quyết định nghiệp vụ?
-4. Vì sao marker jMolecules `@DomainEvent` có thể giúp mục Published Events trong Canvas, nhưng không bắt buộc để Spring phát một `record`?
-5. Nếu có thêm listener Loyalty cho `OrderConfirmed`, những cột nào trong catalog cần rà soát?
-6. Vì sao thay đổi event có thể ảnh hưởng publication chưa hoàn tất, ngay cả khi code listener mới đã triển khai?
-7. Catalog giúp điều tra tình trạng “request thành công nhưng hóa đơn chưa có” theo những bước nào?
+1. Does an event catalog manage **event types** or **individual event emissions**? How does the distinction matter?
+2. How does the Event Publication Registry's role differ from the catalog?
+3. Which catalog details can Spring Modulith `Documenter` generate? Which parts require business decisions?
+4. Why does the jMolecules `@DomainEvent` marker help populate Published Events in the Canvas, yet isn't required for Spring to publish a `record`?
+5. If a Loyalty listener is added for `OrderConfirmed`, which catalog columns should be reviewed?
+6. Why can changing an event affect incomplete publications even after new listener code is deployed?
+7. Through which steps does the catalog help investigate "request succeeded yet invoice is missing"?
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**Event catalog** là bản đồ các **hợp đồng sự kiện** của ứng dụng: sự kiện có nghĩa gì, do module nào sở hữu, phát ở đâu, module nào nhận, dữ liệu và những cam kết xử lý đi kèm. Nhờ đó, đội ngũ hiểu và kiểm soát các quan hệ giữa module khi tổ chức giao tiếp bằng application events trong Spring Modulith.
+An **event catalog** is the map of an application's **event contracts**: what an event means, which module owns it, where it is emitted, which modules receive it, its data, and accompanying processing commitments. With it, teams understand and govern inter-module relationships when organizing communication via application events in Spring Modulith.
 
-**Spring Modulith `Documenter` và Application Module Canvas** giúp trích xuất một phần bản đồ đó trực tiếp từ code, còn **Event Publication Registry** phục vụ theo dõi và phục hồi những lần publication runtime khi được cấu hình. Kết hợp catalog được quản trị, kiểm thử ranh giới module, kiểm thử transaction/retry/idempotency và quan sát vận hành sẽ giúp hệ thống giảm phụ thuộc nhưng vẫn giữ trách nhiệm và độ tin cậy rõ ràng.
+**Spring Modulith `Documenter` and Application Module Canvases** help extract part of that map directly from code, while the **Event Publication Registry** tracks and recovers runtime publications when configured. Combining a governed catalog, module boundary verification, transaction/retry/idempotency tests, and operational observability reduces coupling while keeping ownership and reliability clear.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): `ApplicationModules`, `Documenter`, component diagrams, Application Module Canvas, published/listened events.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event listener, `@ApplicationModuleListener`, Event Publication Registry và cơ chế quản lý publication.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event listeners, `@ApplicationModuleListener`, Event Publication Registry, and publication management mechanisms.

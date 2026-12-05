@@ -1,88 +1,88 @@
-# Thiết kế ví dụ độc lập với chi tiết cấu hình cơ sở dữ liệu
+# Design Examples Independent of Database Configuration Details
 
-Một bài thực hành Spring Data Commons nên giúp người học nhận ra abstraction đang sử dụng trước khi phải giải quyết URL kết nối, tài khoản cơ sở dữ liệu, migration hoặc cấu hình driver. Nếu mọi ví dụ đều bắt đầu bằng việc khởi động toàn bộ ứng dụng, lỗi cấu hình môi trường có thể che mất điều cần học về repository, phân trang, sắp xếp hoặc hình dạng kết quả.
+A Spring Data Commons practice exercise should help learners recognize the abstractions being used before they have to wrestle with connection URLs, database accounts, migrations, or driver settings. If every example starts by booting an entire application, environment configuration errors can obscure what needs to be learned about repositories, pagination, sorting, or result shapes.
 
-Cách tiếp cận trong bài này là xây dựng một ví dụ tra cứu khách hàng có dữ liệu cố định, ranh giới truy cập dữ liệu rõ ràng và có thể kiểm tra bằng Java thuần cùng các kiểu của Commons. Sau đó, một adapter dùng store thật có thể được bổ sung phía sau ranh giới đó.
+The approach in this lesson is to build a customer lookup example with a fixed dataset, a clear data access boundary, and tests that run with plain Java and Commons types. Afterward, an adapter backed by a real store can be plugged in behind that boundary.
 
-Ví dụ vẫn chủ động phụ thuộc Spring Data Commons để sử dụng `Page`, `PageImpl`, `PageRequest`, `Pageable` và `Sort`. Tính độc lập ở đây là độc lập với **chi tiết cấu hình và triển khai của một cơ sở dữ liệu cụ thể**, không phải loại bỏ mọi dependency Spring Data.
+The example still deliberately depends on Spring Data Commons to use `Page`, `PageImpl`, `PageRequest`, `Pageable`, and `Sort`. Independence here means independence from **the configuration and implementation details of a specific database**, not removing all Spring Data dependencies.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn một lát cắt nghiệp vụ nhỏ, có đầu vào và kết quả kiểm chứng được.
-- Tách mô hình của ví dụ khỏi entity hoặc document mapping của store.
-- Dùng constructor injection để thay nguồn dữ liệu mà không đổi logic ứng dụng.
-- Tạo fixture có thứ tự và số lượng kết quả ổn định để học phân trang, sắp xếp.
-- Phân biệt điều được kiểm tra bằng dữ liệu trong bộ nhớ với điều phải kiểm tra trên store thật.
-- Mở rộng ví dụ sang CRUD, derived queries, projection, Query by Example hoặc auditing mà không trộn mọi cấu hình vào cùng một lớp.
+- Select a small business slice with verifiable inputs and outcomes.
+- Decouple the example's model from a store's entity or document mapping.
+- Use constructor injection to swap data sources without changing application logic.
+- Construct a fixture with deterministic ordering and result counts to learn pagination and sorting.
+- Distinguish what can be verified with in-memory data from what must be verified against a real store.
+- Expand the example toward CRUD, derived queries, projections, Query by Example, or auditing without mixing all configuration into a single class.
 
-## 2. Chọn một yêu cầu đủ nhỏ và rõ ràng
+## 2. Choose a Requirement That Is Small and Explicit
 
-Ví dụ phục vụ yêu cầu:
+The example serves this requirement:
 
-> Liệt kê khách hàng đang hoạt động theo từng trang, sắp xếp tên tăng dần và dùng ID tăng dần để phân định những khách hàng có cùng tên. Mỗi kết quả chỉ cần ID và tên.
+> List active customers page by page, sorted by name ascending, using ID ascending to break ties among customers with the same name. Each result only needs ID and name.
 
-Quy ước của bài thực hành:
+Conventions for the practice exercise:
 
-| Thành phần | Quy ước |
+| Element | Convention |
 | --- | --- |
-| Chỉ số trang | Bắt đầu từ `0` |
-| Kích thước trang | Từ `1` đến `50` |
-| Điều kiện | Chỉ lấy khách hàng có `active = true` |
-| Thứ tự | `name ASC`, sau đó `id ASC` |
-| Kết quả | `Page<CustomerCard>` |
-| Trang vượt quá dữ liệu | Nội dung rỗng, vẫn giữ thông tin tổng phù hợp |
-| Đầu vào không hợp lệ | Báo lỗi trước khi gọi nguồn dữ liệu |
+| Page index | Zero-based (`0`) |
+| Page size | From `1` to `50` |
+| Condition | Include only customers with `active = true` |
+| Ordering | `name ASC`, then `id ASC` |
+| Result | `Page<CustomerCard>` |
+| Page beyond available data | Empty content, still preserving the appropriate total info |
+| Invalid input | Fail before calling the data source |
 
-Bài tập cố định thứ tự thay vì nhận mọi tên trường sắp xếp từ bên ngoài. Lựa chọn này giảm số yếu tố cần xử lý trong lần thực hành đầu tiên. Sau khi nắm được luồng chính, có thể bổ sung một hợp đồng sắp xếp có danh sách trường được phép.
+The exercise fixes the ordering rather than accepting arbitrary sort field names from callers. This choice reduces the number of moving parts in a first practice run. Once the main flow is clear, you can add a sort contract with an allowlist of permitted fields.
 
-Các fixture dùng tên đơn giản như `An`, `Binh`, `Dung` và ID có độ dài thống nhất. Điều đó giúp dễ dự đoán thứ tự khi đọc bài. Khi mở rộng sang tiếng Việt có dấu, chữ hoa/chữ thường hoặc giá trị `null`, cần định nghĩa thêm quy tắc so sánh và đối chiếu với collation của store.
+Fixtures use simple names like `An`, `Binh`, `Dung` and uniform-length IDs. That makes ordering easy to predict while reading the lesson. When extending to accented Vietnamese characters, case sensitivity, or `null` values, you must define additional comparison rules and verify against the store's collation.
 
-## 3. Tách ví dụ thành bốn thành phần
+## 3. Split the Example Into Four Components
 
 ```text
-Kiểm thử hoặc nơi gọi
+Tests or caller
         |
         v
 CustomerCatalog
-  - kiểm tra đầu vào
-  - tạo Pageable
-  - chuyển kết quả sang CustomerCard
+  - validate input
+  - create Pageable
+  - map results to CustomerCard
         |
         v
 CustomerReader
-  - hợp đồng đọc khách hàng đang hoạt động
+  - contract for reading active customers
         |
-        +-- InMemoryCustomerReader cho bài tập độc lập
+        +-- InMemoryCustomerReader for standalone practice
         |
-        +-- Adapter dùng store thật khi tích hợp
+        +-- Real store adapter during integration
 ```
 
-Vai trò của từng phần:
+Role of each part:
 
-| Thành phần | Chịu trách nhiệm | Không cần biết |
+| Component | Responsible For | Does Not Need to Know |
 | --- | --- | --- |
-| `Customer` | Dữ liệu khách hàng dùng trong ví dụ | Bảng, collection, datasource, repository factory |
-| `CustomerReader` | Hợp đồng đọc đã được ứng dụng chọn | URL, mật khẩu, driver và cách biểu diễn truy vấn |
-| `CustomerCatalog` | Quy tắc trang và hình dạng dữ liệu trả về | Entity mapping hoặc API truy cập store |
-| `InMemoryCustomerReader` | Cung cấp dữ liệu cố định theo phạm vi bài tập | Cấu hình cơ sở dữ liệu và giao dịch |
+| `Customer` | Customer data used in the example | Tables, collections, datasources, repository factories |
+| `CustomerReader` | Read contract chosen by the application | URLs, passwords, drivers, and query representation |
+| `CustomerCatalog` | Paging rules and returned data shape | Entity mapping or store access APIs |
+| `InMemoryCustomerReader` | Providing fixed data within the exercise scope | Database configuration and transactions |
 
-`CustomerReader` là interface do ứng dụng định nghĩa, không phải repository được Spring Data tự triển khai. Nó giúp thay nguồn dữ liệu cho bài tập bằng một hợp đồng nhỏ.
+`CustomerReader` is an application-defined interface, not a repository implemented automatically by Spring Data. It lets you swap the data source for the exercise behind a small contract.
 
-Khi thêm store thật, adapter có thể sử dụng một repository do Spring Data tạo ở bên trong. Hai interface có vai trò khác nhau: một cái mô tả nhu cầu của ứng dụng, cái còn lại là điểm tích hợp với công nghệ lưu trữ.
+When adding a real store, the adapter can use a Spring Data-created repository internally. The two interfaces have distinct roles: one describes the application's need, while the other is the integration point with the storage technology.
 
-## 4. Dependency tối thiểu và cách tổ chức mã
+## 4. Minimal Dependencies and Code Organization
 
-Phần thực hành độc lập cần:
+The standalone practice portion requires:
 
-- Java hỗ trợ cú pháp `record` và các API Java được sử dụng trong ví dụ.
-- `spring-data-commons` theo bộ phiên bản tương thích của dự án.
-- JUnit Jupiter nếu thực hiện các kiểm thử minh họa.
+- Java supporting `record` syntax and the Java APIs used in the example.
+- `spring-data-commons` matching the project's compatible version set.
+- JUnit Jupiter if running the illustrative tests.
 
-Không cần tạo application context để khởi tạo những đối tượng dưới đây. Không cần datasource vì không có đường thực thi nào gọi một store.
+You do not need to create an application context to instantiate the objects below. No datasource is needed because no execution path calls a store.
 
-Nếu dependency management đã cung cấp phiên bản, phần dependency Maven có thể có dạng:
+If dependency management already supplies versions, the Maven dependencies section may look like:
 
 ```xml
 <dependencies>
@@ -98,13 +98,13 @@ Nếu dependency management đã cung cấp phiên bản, phần dependency Mave
 </dependencies>
 ```
 
-Đây là một phần cấu hình, không phải toàn bộ build. Compiler, công cụ chạy test và phiên bản thư viện phải được cấu hình phù hợp với dự án. Trong một ứng dụng đã dùng starter dữ liệu, Commons có thể đã xuất hiện qua dependency bắc cầu; cần dùng chung nguồn quản lý phiên bản.
+This is a configuration fragment, not a full build file. The compiler, test runner, and library versions must be configured appropriately for your project. In an application already using a data starter, Commons may already arrive transitively; share a single source of version management.
 
-Trong các đoạn Java tiếp theo, mỗi kiểu public nằm trong file riêng theo tên kiểu và cùng package minh họa. Kiểm thử cũng đặt trong package đó. Các tên file trong bài là gợi ý tổ chức mã khi người học tự thực hành.
+In the Java snippets below, each public type resides in its own file matching the type name inside the same illustrative package. Tests also live in that package. Filenames in this lesson are suggestions for organizing code when practicing on your own.
 
-## 5. Định nghĩa dữ liệu không gắn mapping của store
+## 5. Define Data Without Attaching Store Mappings
 
-### 5.1. Mô hình khách hàng
+### 5.1. Customer Model
 
 ```java
 import java.util.Objects;
@@ -117,24 +117,24 @@ public record Customer(String id, String name, boolean active) {
 }
 ```
 
-ID được fixture cung cấp trực tiếp. Ví dụ không đặt ra giả định rằng mọi store đều sinh ID theo một cơ chế giống nhau.
+IDs are supplied directly by the fixture. The example makes no assumption that every store generates IDs via the same mechanism.
 
-Mô hình cũng chưa có annotation JPA hay MongoDB. Đây là kiểu dữ liệu cho nhu cầu của bài tập, không phải lời hứa rằng record này có thể được sử dụng nguyên trạng làm entity trên mọi công nghệ persistence.
+The model also carries no JPA or MongoDB annotations. This is a data type for the exercise's needs, not a promise that this record can be used verbatim as an entity across every persistence technology.
 
-Khi tích hợp, có thể tạo entity hoặc document riêng và chuyển đổi sang `Customer`. Cách tách này giúp đặc điểm như constructor cho provider, tên cột, tên collection hoặc metadata version không lan vào phần học phân trang.
+When integrating, you can create a separate entity or document and convert to `Customer`. This separation keeps details like provider constructors, column names, collection names, or version metadata from leaking into learning pagination.
 
-### 5.2. Kiểu kết quả phục vụ nơi gọi
+### 5.2. Result Type for Callers
 
 ```java
 public record CustomerCard(String id, String name) {
 }
 ```
 
-`CustomerCard` chỉ chứa dữ liệu mà thao tác liệt kê cần trả về. Việc tạo kiểu này giúp hợp đồng đầu ra rõ ràng.
+`CustomerCard` contains only the data that the listing operation needs to return. Creating this type keeps the output contract explicit.
 
-Tuy nhiên, chuyển `Customer` thành `CustomerCard` trong bộ nhớ chưa chứng minh truy vấn store chỉ đọc hai trường. Đây là phép chuyển đổi kết quả ở tầng ứng dụng. Projection tại repository là một cơ chế khác, cần module hỗ trợ và phải được kiểm tra khi tích hợp.
+However, converting `Customer` into `CustomerCard` in memory does not prove that a store query reads only two fields. That is an application-layer result transformation. Repository-level projection is a different mechanism requiring module support and verification during integration.
 
-## 6. Định nghĩa hợp đồng đọc nhỏ
+## 6. Define a Small Read Contract
 
 ```java
 import org.springframework.data.domain.Page;
@@ -145,19 +145,19 @@ public interface CustomerReader {
 }
 ```
 
-Hợp đồng trong phạm vi bài tập là:
+The contract within this exercise's scope is:
 
-- Chỉ trả khách hàng đang hoạt động.
-- Nhận yêu cầu phân trang có kích thước hợp lệ.
-- Hỗ trợ thứ tự `name ASC`, `id ASC` mà bài tập đã chọn.
-- Trả nội dung trang cùng tổng số khách hàng khớp điều kiện.
-- Không có kết quả thì trả trang có nội dung rỗng.
+- Return only active customers.
+- Accept a page request with a valid size.
+- Support the `name ASC`, `id ASC` ordering chosen for the exercise.
+- Return page content along with the total number of matching customers.
+- When there are no results, return a page with empty content.
 
-Interface dùng `Pageable` và `Page` để thực hành Commons trực tiếp. Nếu một ứng dụng có yêu cầu độc lập với cả thư viện phân trang, nó có thể định nghĩa kiểu yêu cầu và kết quả riêng. Trong bài này, phụ thuộc Commons là lựa chọn có chủ đích.
+The interface uses `Pageable` and `Page` to practice Commons directly. If an application requires independence even from the paging library, it can define its own request and result types. In this lesson, depending on Commons is an intentional choice.
 
-Không cho `CustomerReader` kế thừa toàn bộ `CrudRepository` khi chỉ cần một thao tác đọc. Làm như vậy sẽ buộc implementation thực hành phải cung cấp nhiều phương thức không liên quan, đồng thời dễ tạo cảm giác rằng nó đã mô phỏng đầy đủ semantics của repository thật.
+Do not make `CustomerReader` extend all of `CrudRepository` when only one read operation is needed. Doing so would force the practice implementation to supply many unrelated methods and could create the false impression that it faithfully simulates a real repository's full semantics.
 
-## 7. Viết logic ứng dụng bằng constructor injection
+## 7. Write Application Logic Using Constructor Injection
 
 ```java
 import java.util.Objects;
@@ -195,17 +195,17 @@ public final class CustomerCatalog {
 }
 ```
 
-Ở đây có ba điều đáng quan sát:
+Three points worth observing here:
 
-1. Kiểm tra đầu vào diễn ra trước khi đọc dữ liệu.
-2. `PageRequest` mang số trang, kích thước và thứ tự mà ứng dụng đã chọn.
-3. `Page.map` chuyển nội dung sang kiểu khác, đồng thời giữ ngữ cảnh phân trang của kết quả.
+1. Input validation happens before reading data.
+2. `PageRequest` carries the page number, size, and ordering chosen by the application.
+3. `Page.map` converts content to another type while preserving the result's pagination metadata.
 
-Constructor nhận `CustomerReader` nên kiểm thử có thể cung cấp implementation trong bộ nhớ. Khi tích hợp store, nơi lắp ghép chỉ cần cung cấp adapter khác.
+The constructor accepts `CustomerReader`, so tests can supply an in-memory implementation. When integrating a store, the wiring code simply supplies a different adapter.
 
-Lớp không cần annotation `@Service` để có thể hoạt động. Trong ứng dụng Spring, có thể đăng ký nó thành bean bằng cơ chế cấu hình phù hợp. Khả năng kiểm tra logic không phụ thuộc việc dùng container để tạo đối tượng.
+The class does not need `@Service` to work. In a Spring application, it can be registered as a bean through appropriate configuration. Testability of the logic does not depend on using a container to instantiate the object.
 
-## 8. Tạo implementation trong bộ nhớ đúng phạm vi bài tập
+## 8. Create an In-Memory Implementation Scoped to the Exercise
 
 ```java
 import java.util.Comparator;
@@ -256,54 +256,54 @@ public final class InMemoryCustomerReader implements CustomerReader {
 }
 ```
 
-### 8.1. Vì sao phải lọc rồi mới phân trang?
+### 8.1. Why Filter Before Paginating?
 
-Nội dung và tổng số đều phải xuất phát từ tập khách hàng đang hoạt động. Nếu cắt trang trước rồi mới lọc, một trang có thể ít phần tử một cách sai lệch và tổng số không còn thể hiện đúng truy vấn.
+Both page content and total count must originate from the set of active customers. If you slice the page first and filter afterward, a page may end up with fewer elements than expected and the total count will no longer reflect the actual query.
 
-Thứ tự đúng của implementation minh họa là:
+The right order for this illustrative implementation is:
 
 ```text
-Dữ liệu nguồn
-    -> lọc active
-    -> sắp xếp name, id
-    -> tính vị trí trang
-    -> lấy nội dung trang
-    -> tạo Page với tổng số khớp điều kiện
+Source data
+    -> filter active
+    -> sort by name, id
+    -> compute page position
+    -> extract page content
+    -> create Page with total matching the condition
 ```
 
-### 8.2. Vì sao không dùng thứ tự của danh sách nguồn?
+### 8.2. Why Not Rely on Source List Order?
 
-Nếu fixture đã vô tình nằm đúng thứ tự, một implementation quên sắp xếp vẫn có thể cho kết quả đúng trong kiểm thử đơn giản. Bài tập sẽ dùng fixture khác thứ tự mong muốn, đồng thời có hai khách hàng cùng tên để kiểm tra khóa phụ ID.
+If the fixture happens to already be in the desired order, an implementation that forgets to sort could still pass simple tests. The exercise uses a fixture whose input order differs from the expected output order, along with two customers sharing the same name to test the secondary ID key.
 
-Khóa phụ giúp thứ tự xác định hơn khi giá trị tên trùng nhau. Nó không tạo ảnh chụp dữ liệu xuyên suốt nhiều lần đọc trên hệ thống có cập nhật đồng thời.
+The secondary key makes ordering deterministic when names collide. It does not create a consistent snapshot across multiple reads in a system undergoing concurrent updates.
 
-### 8.3. Vì sao implementation từ chối cách sắp xếp khác?
+### 8.3. Why Does the Implementation Reject Other Sorts?
 
-Implementation chỉ thực hiện đúng một tập hành vi nhỏ. Nếu nhận một `Sort` bất kỳ rồi bỏ qua nó, kiểm thử có thể thành công dù ứng dụng yêu cầu thứ tự mà nguồn dữ liệu không thực hiện.
+The implementation only covers a small set of behaviors. If it accepted any `Sort` and ignored it, tests could pass even though the application requested an ordering the data source never performed.
 
-Từ chối yêu cầu ngoài phạm vi giúp giới hạn được nhìn thấy. Khi cần thêm thứ tự khác, hãy bổ sung nó vào hợp đồng và implementation một cách rõ ràng.
+Rejecting out-of-scope requests keeps boundaries visible. When another ordering is needed, add it explicitly to both the contract and the implementation.
 
-### 8.4. Cách xử lý trang vượt quá dữ liệu
+### 8.4. Handling a Page Beyond Available Data
 
-`Pageable.getOffset()` có kiểu `long`. Ví dụ giới hạn offset bằng kích thước danh sách trước khi ép sang `int`, phù hợp với chỉ số của `List`.
+`Pageable.getOffset()` returns a `long`. The example caps the offset at the list size before casting to `int`, matching `List` indexing.
 
-Nếu offset vượt quá số kết quả, `from` và `to` cùng bằng kích thước tập khớp. Nội dung trang rỗng, trong khi tổng số vẫn lấy từ `matches.size()`.
+If the offset exceeds the number of results, `from` and `to` both equal the size of the matching list. Page content is empty, while the total still comes from `matches.size()`.
 
-Không dùng số phần tử của riêng trang làm `total`. Với trang có hai phần tử trong tổng bốn kết quả, `total = 2` sẽ làm sai thông tin điều hướng.
+Do not use the count of elements on the single page as `total`. On a page with two elements out of four total results, `total = 2` breaks pagination navigation metadata.
 
-## 9. Tạo fixture có kết quả kiểm chứng được
+## 9. Create a Fixture With Verifiable Results
 
-Sử dụng dữ liệu sau:
+Use the following data:
 
-| ID | Tên | Đang hoạt động |
+| ID | Name | Active |
 | --- | --- | --- |
-| `c-001` | `Binh` | Có |
-| `c-002` | `An` | Có |
-| `c-003` | `Chi` | Không |
-| `c-004` | `An` | Có |
-| `c-005` | `Dung` | Có |
+| `c-001` | `Binh` | Yes |
+| `c-002` | `An` | Yes |
+| `c-003` | `Chi` | No |
+| `c-004` | `An` | Yes |
+| `c-005` | `Dung` | Yes |
 
-Sau khi lọc và sắp xếp, thứ tự mong muốn là:
+After filtering and sorting, the expected order is:
 
 ```text
 c-002 An
@@ -312,21 +312,21 @@ c-001 Binh
 c-005 Dung
 ```
 
-Với kích thước trang `2`:
+With page size `2`:
 
-| Trang | Nội dung | Tổng phần tử | Tổng trang | Còn trang tiếp theo |
+| Page | Content | Total Elements | Total Pages | Has Next Page |
 | --- | --- | --- | --- | --- |
-| `0` | `c-002`, `c-004` | `4` | `2` | Có |
-| `1` | `c-001`, `c-005` | `4` | `2` | Không |
-| `2` | Rỗng | `4` | `2` | Không |
+| `0` | `c-002`, `c-004` | `4` | `2` | Yes |
+| `1` | `c-001`, `c-005` | `4` | `2` | No |
+| `2` | Empty | `4` | `2` | No |
 
-Fixture này đồng thời làm lộ các lỗi phổ biến: quên lọc trạng thái, quên sắp xếp, quên khóa phụ và dùng kích thước trang thay cho tổng số.
+This fixture simultaneously exposes common bugs: forgetting to filter by status, forgetting to sort, forgetting the secondary key, and using page size instead of total count.
 
-Không tạo ID ngẫu nhiên hoặc đọc thời gian hệ thống cho một ví dụ không cần các yếu tố đó. Dữ liệu cố định giúp người học suy luận được kết quả trước khi chạy.
+Do not generate random IDs or read system time for an example that does not need them. Fixed data lets learners deduce the results before running the code.
 
-## 10. Kiểm tra mà không khởi động Spring hoặc cơ sở dữ liệu
+## 10. Test Without Starting Spring or a Database
 
-Các kiểm thử sau dùng JUnit Jupiter và khởi tạo đối tượng trực tiếp:
+The following tests use JUnit Jupiter and instantiate objects directly:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -399,147 +399,147 @@ class CustomerCatalogTest {
 }
 ```
 
-Những kiểm thử này xác nhận kết quả mà người gọi quan sát được: lọc, thứ tự, phân trang, hình dạng đầu ra và xử lý đầu vào sai. Chúng không cần xác nhận từng lời gọi nội bộ hoặc chi tiết constructor.
+These tests verify outcomes observable by the caller: filtering, ordering, pagination, output shape, and invalid input handling. They do not need to assert internal calls or constructor details.
 
-Kiểm thử cuối cố ý làm nguồn đọc thất bại nếu được gọi. Nhờ đó, nó kiểm tra được quy tắc đầu vào sai phải bị từ chối trước khi truy cập dữ liệu, thay vì chỉ kiểm tra rằng một exception nào đó xuất hiện.
+The last test intentionally fails if the reader is invoked. That verifies the rule that invalid input must be rejected before accessing data, rather than merely checking that some exception is thrown.
 
-Không có `@SpringBootTest` hay annotation kích hoạt repository vì đối tượng được tạo trực tiếp. Nếu chạy toàn bộ application context trong một bài thực hành khác, các auto-configuration của ứng dụng vẫn có thể yêu cầu datasource. Đó là phạm vi khởi tạo khác với bài tập hiện tại.
+There is no `@SpringBootTest` or repository-enabling annotation because objects are instantiated directly. If you boot the full application context in another exercise, application auto-configurations might still require a datasource. That is a different initialization scope from the current exercise.
 
-## 11. Những điều implementation trong bộ nhớ không chứng minh
+## 11. What an In-Memory Implementation Does Not Prove
 
-Implementation trên là một nguồn dữ liệu giả có hành vi giới hạn. Nó không phải một Spring Data store module và cũng không phải bộ mô phỏng đầy đủ cơ sở dữ liệu.
+The implementation above is a mock data source with limited behavior. It is neither a Spring Data store module nor a full database simulator.
 
-| Điều cần học hoặc kiểm tra | Bài tập độc lập làm được gì? | Cần xác nhận thêm ở store thật |
+| Aspect to Learn or Test | What the Standalone Exercise Covers | What Must Still Be Verified on a Real Store |
 | --- | --- | --- |
-| Phân trang | Thể hiện số trang, kích thước, tổng số và nội dung mong muốn | Truy vấn phân trang, chiến lược đếm, chi phí offset |
-| Sắp xếp | Tạo thứ tự xác định cho fixture | Collation, `null`, chỉ mục và mapping tên thuộc tính |
-| Derived queries | Mô tả nhu cầu tìm khách hàng active | Parser, metadata, toán tử và truy vấn do module tạo |
-| Projection | Chuyển mô hình sang `CustomerCard` | Projection tại repository và tối ưu dữ liệu đọc |
-| Query by Example | Có thể kiểm tra cách ứng dụng tạo probe và matcher | Module hỗ trợ và cách store thực thi phép so khớp |
-| Auditing | Có thể kiểm tra quy tắc ứng dụng nếu truyền nguồn thời gian/chủ thể vào | Cấu hình, callback, metadata và đường ghi của module |
-| Giao dịch, khóa | Chưa thực hiện cơ chế tương ứng | Transaction manager, rollback, version và cạnh tranh |
-| Mapping | Dùng đối tượng Java đã có sẵn | Constructor, converter, entity/document và dữ liệu lưu thật |
+| Pagination | Demonstrates page number, size, total, and expected content | Paged queries, count strategy, offset cost |
+| Sorting | Produces deterministic order for the fixture | Collation, `null` handling, indexes, and property name mapping |
+| Derived queries | Expresses the need to find active customers | Parser, metadata, operators, and module-generated queries |
+| Projection | Transforms the model into `CustomerCard` | Repository-level projection and reduced data reads |
+| Query by Example | Can test how the app builds probes and matchers | Module support and how the store executes matching |
+| Auditing | Can test application rules if passing a clock/actor source | Configuration, callbacks, metadata, and module write paths |
+| Transactions, locking | No corresponding mechanism implemented | Transaction manager, rollback, versions, and contention |
+| Mapping | Uses ready-made Java objects | Constructors, converters, entities/documents, and real stored data |
 
-Ví dụ, `.filter(Customer::active)` không đi qua cơ chế derived query. Nó không chứng minh một phương thức repository tên `findByActiveTrue` sẽ được module nhận diện đúng.
+For instance, `.filter(Customer::active)` does not go through derived query parsing. It does not prove that a repository method named `findByActiveTrue` will be recognized properly by a module.
 
-Tương tự, việc `PageImpl` trả về tổng số chính xác trong bộ nhớ không cho biết store sẽ phát bao nhiêu truy vấn hoặc truy vấn đếm nhanh đến đâu.
+Likewise, `PageImpl` returning an exact total in memory reveals nothing about how many queries a store will issue or how fast the count query will run.
 
-## 12. Thêm adapter dùng store thật mà không đổi phần ứng dụng
+## 12. Plug In a Real Store Adapter Without Changing Application Code
 
-Khi cần thực hành tích hợp, giữ nguyên `CustomerCatalog` và `CustomerReader`, rồi thêm một adapter:
+When ready to practice integration, keep `CustomerCatalog` and `CustomerReader` unchanged, and add an adapter:
 
 ```text
 CustomerCatalog
     -> CustomerReader
-        -> adapter của store
-            -> repository do Spring Data tạo
-                -> entity hoặc document được mapping
-                    -> driver và kho dữ liệu
+        -> store adapter
+            -> Spring Data-created repository
+                -> mapped entity or document
+                    -> driver and data store
 ```
 
-Adapter chịu trách nhiệm:
+The adapter is responsible for:
 
-1. Gọi thao tác đọc mà repository thực hỗ trợ.
-2. Ánh xạ tên thuộc tính dùng trong phân trang/sắp xếp nếu mô hình persistence khác mô hình ứng dụng.
-3. Chuyển kết quả persistence sang `Customer`.
-4. Bảo toàn thông tin trang cần thiết.
-5. Đáp ứng hoặc công khai giới hạn liên quan đến hợp đồng đã chọn.
+1. Calling the read operation supported by the real repository.
+2. Mapping property names used in pagination/sorting if the persistence model differs from the application model.
+3. Converting persistence results to `Customer`.
+4. Preserving required pagination metadata.
+5. Honoring or explicitly surfacing limitations of the chosen contract.
 
-Ví dụ, repository của adapter có thể khai báo phương thức `findByActiveTrue(Pageable pageable)` nếu module hỗ trợ derived query và kiểu trả về đó. Entity hoặc document phía sau có các thuộc tính phù hợp với mapping của module.
+For example, the adapter's repository can declare `findByActiveTrue(Pageable pageable)` if the module supports that derived query and return type. The underlying entity or document holds properties matching the module's mapping.
 
-Không gắn annotation của nhiều store vào cùng một kiểu chỉ để tạo cảm giác có thể chuyển đổi tự động. Một mô hình dùng chung có thể phù hợp với vài trường hợp, nhưng không thay thế việc đánh giá yêu cầu mapping của từng công nghệ.
+Do not attach annotations from multiple stores onto a single type just to create the illusion of automatic portability. A shared model may work in a few cases, but it does not replace evaluating each technology's mapping requirements.
 
-### 12.1. Đặt cấu hình kết nối ở ranh giới tích hợp
+### 12.1. Keep Connection Settings at the Integration Boundary
 
-Những chi tiết sau thuộc phần lắp ghép môi trường:
+The following details belong to environment wiring:
 
-- Dependency store module và driver.
-- URL, tên database hoặc schema.
-- Nguồn credential theo môi trường.
-- Repository scanning và mapping.
-- Migration, index và dữ liệu khởi tạo.
-- Transaction manager hoặc hạ tầng đặc thù nếu dùng.
+- Store module and driver dependencies.
+- URL, database name, or schema.
+- Environment-specific credential sources.
+- Repository scanning and mapping.
+- Migrations, indexes, and seed data.
+- Transaction manager or specialized infrastructure if used.
 
-Chúng không cần xuất hiện trong chữ ký `listActive` hoặc constructor của `CustomerCatalog`. Nơi tạo adapter và repository chịu trách nhiệm cung cấp các chi tiết này.
+They do not need to appear in the signature of `listActive` or the constructor of `CustomerCatalog`. The code constructing the adapter and repository is responsible for supplying these details.
 
-Trong ứng dụng Spring, cấu hình chọn bean có thể dùng profile hoặc cơ chế cấu hình phù hợp. Cần xác định rõ bean nào được dùng ở môi trường nào; không để nguồn giả vô tình được chọn cho một đường chạy cần dữ liệu thật.
+In a Spring application, bean selection configuration can use profiles or an appropriate configuration mechanism. Be explicit about which bean runs in which environment; do not let a fake source accidentally get wired into a path that requires real data.
 
-### 12.2. Giữ lại fixture và kỳ vọng nghiệp vụ khi tích hợp
+### 12.2. Keep the Fixture and Business Expectations When Integrating
 
-Có thể đưa cùng dữ liệu mẫu vào store rồi kiểm tra lại các kỳ vọng về lọc, nội dung trang và thứ tự. Cách làm này giúp đối chiếu hợp đồng ứng dụng giữa nguồn giả và adapter.
+You can load the same sample data into the store and re-verify expectations for filtering, page content, and ordering. This checks the application contract across both the fake source and the adapter.
 
-Tuy nhiên, đối chiếu vài fixture không chứng minh hai nguồn tương đương trên mọi dữ liệu. Những trường hợp liên quan đến collation, `null`, thời gian, cạnh tranh hoặc giới hạn truy vấn phải được bổ sung theo yêu cầu thực tế.
+However, matching a few fixtures does not prove two sources are equivalent across all data. Cases involving collation, `null` values, timestamps, concurrency, or query limits must be added according to real requirements.
 
-## 13. Mở rộng ví dụ theo từng mục tiêu của Commons
+## 13. Expand the Example Toward Each Commons Topic
 
-### 13.1. Bổ sung CRUD
+### 13.1. Adding CRUD
 
-Nếu bài tiếp theo cần tạo khách hàng, hãy mô tả riêng hợp đồng ghi: ai cấp ID, điều gì xác định bản ghi mới, kết quả trả về mang trạng thái nào và lỗi trùng dữ liệu được xử lý ra sao.
+If a follow-up exercise needs to create customers, explicitly define the write contract: who assigns the ID, what determines a new record, what state the return value carries, and how duplicate data errors are handled.
 
-Một `Map` trong bộ nhớ có thể phục vụ kiểm tra quy tắc ứng dụng, nhưng không tự đại diện cho semantics của `save`, merge, unique constraint hoặc optimistic locking. Khi adapter dùng `save` của repository, mã gọi nên sử dụng giá trị thực thể mà thao tác đó trả về theo hợp đồng.
+An in-memory `Map` can test application rules, but it does not automatically represent the semantics of `save`, merge, unique constraints, or optimistic locking. When an adapter uses a repository's `save`, callers should use the entity returned by that operation as defined by the contract.
 
-Không triển khai hàng loạt phương thức ghi chưa được bài tập sử dụng chỉ để interface trông giống một repository đầy đủ.
+Do not implement a batch of unused write methods just to make an interface look like a full repository.
 
-### 13.2. Bổ sung projection
+### 13.2. Adding Projections
 
-Hiện tại `CustomerCard` được tạo sau khi đọc `Customer`. Nếu mục tiêu chuyển sang học projection của repository, tạo một phiên bản adapter sử dụng loại projection được module hỗ trợ, rồi so sánh kết quả đầu ra.
+Currently `CustomerCard` is constructed after reading `Customer`. If the goal shifts to learning repository projections, create an adapter version using a projection type supported by the module, then compare the outputs.
 
-Tách câu hỏi “API cần trả trường nào?” khỏi “store có giảm dữ liệu đọc không?”. Câu hỏi đầu thuộc hợp đồng ứng dụng; câu hỏi sau cần kiểm tra truy vấn và implementation.
+Separate the question "which fields must the API return?" from "does the store reduce the amount of data read?" The first belongs to the application contract; the second requires inspecting executed queries and the implementation.
 
-### 13.3. Bổ sung Query by Example
+### 13.3. Adding Query by Example
 
-Có thể thêm bộ lọc khách hàng với probe và `ExampleMatcher` trong một bài riêng. Kiểm thử độc lập giúp xác nhận ứng dụng chọn trường nào, bỏ qua trường nào và cấu hình matcher nào.
+You can add customer filtering with a probe and `ExampleMatcher` in a separate lesson. Standalone tests confirm which fields the application selects, which it ignores, and how the matcher is configured.
 
-Việc Example thực sự tìm đúng dữ liệu vẫn cần repository có hỗ trợ `QueryByExampleExecutor` và các phép so khớp tương ứng. Không viết một bộ lọc Java rồi gọi nó là implementation đầy đủ của Query by Example trên mọi store.
+Having an Example actually locate matching data still requires a repository supporting `QueryByExampleExecutor` and corresponding match operations. Do not write a Java filter and call it a complete implementation of Query by Example across stores.
 
-### 13.4. Bổ sung auditing và thời gian
+### 13.4. Adding Auditing and Time
 
-Nếu logic ứng dụng cần thời gian hiện tại, có thể truyền `Clock` vào lớp sử dụng thời gian. Kiểm thử dùng một `Clock` cố định để kết quả có thể dự đoán.
+If application logic needs the current time, you can inject a `Clock` into the class using time. Tests pass a fixed `Clock` so results are predictable.
 
-Đó là kỹ thuật kiểm tra logic thời gian của ứng dụng. Nó khác với việc module Spring Data tự điền `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy` hoặc `@LastModifiedBy`.
+That is a technique for testing application time logic. It differs from Spring Data modules automatically populating `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, or `@LastModifiedBy`.
 
-Khi học auditing của Spring Data, cần bổ sung cấu hình auditing, nguồn thời gian/chủ thể phù hợp và một đường ghi thực tế đi qua cơ chế của module. Gán sẵn thời gian vào fixture không chứng minh callback auditing hoạt động.
+When studying Spring Data auditing, you must add auditing configuration, an appropriate time/actor source, and a real write path passing through the module's mechanism. Pre-populating timestamps in a fixture does not prove auditing callbacks work.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Adjustment |
 | --- | --- | --- |
-| Bắt đầu bằng toàn bộ application context | Lỗi môi trường che mất mục tiêu học abstraction | Khởi tạo trực tiếp phần logic không cần container |
-| Đặt URL và credential trong service | Logic ứng dụng gắn chặt với môi trường | Đưa cấu hình vào nơi lắp ghép adapter |
-| Nguồn giả luôn trả đúng một danh sách có sẵn | Bỏ sót lọc, sort hoặc page vẫn có thể không bị phát hiện | Dùng fixture có bản ghi inactive, tên trùng và thứ tự đầu vào khác kết quả |
-| Phân trang trước khi lọc | Nội dung và tổng số sai hợp đồng truy vấn | Tính tập khớp trước khi cắt trang |
-| Lấy kích thước trang làm tổng số | Điều hướng trang sai | Lấy tổng từ tập dữ liệu khớp điều kiện |
-| Nhận `Sort` nhưng bỏ qua | Kiểm thử tạo niềm tin sai về thứ tự | Thực hiện hoặc từ chối rõ cách sắp xếp chưa hỗ trợ |
-| Dùng dữ liệu ngẫu nhiên cho kỳ vọng cố định | Kết quả khó tái lập và khó giải thích | Tạo ID, tên và thời gian cố định khi phù hợp |
-| Coi source trong bộ nhớ là repository thật | Suy diễn sai về truy vấn, transaction hoặc auditing | Giới hạn kết luận và thêm kiểm tra tích hợp đúng tính năng |
-| Dùng DTO ứng dụng làm entity trên mọi store | Gặp giới hạn constructor hoặc mapping | Đánh giá mapping và tách mô hình persistence khi cần |
+| Starting with the full application context | Environment errors obscure learning abstractions | Instantiate logic directly without a container |
+| Putting URLs and credentials in services | Application logic tightly couples to the environment | Move configuration to adapter wiring |
+| Fake source always returns one pre-sorted list | Missing filter, sort, or page logic goes undetected | Use fixtures with inactive records, duplicate names, and unsorted input |
+| Paginating before filtering | Content and totals violate the query contract | Compute the matching set before slicing pages |
+| Using page size as total count | Broken page navigation | Compute total from the dataset matching the condition |
+| Accepting `Sort` and ignoring it | Tests give false confidence about ordering | Implement or explicitly reject unsupported sort orders |
+| Using random data for fixed assertions | Results are hard to reproduce and explain | Use fixed IDs, names, and timestamps where appropriate |
+| Treating an in-memory source as a real repository | Wrong inferences about queries, transactions, or auditing | Scope conclusions and add feature-specific integration tests |
+| Using an application DTO as an entity across all stores | Constructor or mapping limitations arise | Evaluate mapping and separate persistence models when needed |
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Bài tập 1: tập dữ liệu không có khách hàng active
+### Exercise 1: Dataset With No Active Customers
 
-Tạo fixture chỉ có khách hàng inactive. Dự đoán nội dung, tổng số và tổng trang của kết quả trang đầu tiên. Kiểm tra rằng các thông tin này xuất phát từ tập khớp điều kiện chứ không phải số bản ghi ban đầu.
+Create a fixture containing only inactive customers. Predict the content, total elements, and total pages of the first page result. Verify that these values come from the matching subset rather than the initial record count.
 
-### Bài tập 2: đổi thứ tự ID của hai khách hàng cùng tên
+### Exercise 2: Swap ID Order of Two Same-Named Customers
 
-Đảo vị trí hai bản ghi `An` trong danh sách nguồn. Kết quả mong muốn vẫn bắt đầu bằng `c-002`, rồi `c-004`. Nếu kết quả đổi theo thứ tự đầu vào, hãy xem lại khóa sắp xếp phụ.
+Swap the positions of the two `An` records in the source list. Expected results should still start with `c-002`, followed by `c-004`. If results change according to input order, check the secondary sort key.
 
-### Bài tập 3: phân biệt chuyển đổi DTO với projection của repository
+### Exercise 3: Distinguish DTO Conversion From Repository Projection
 
-Giải thích vì sao `Page.map` tạo `CustomerCard` nhưng chưa chứng minh store chỉ đọc `id` và `name`. Nêu thêm một bằng chứng cần có khi adapter chuyển sang dùng projection tại repository.
+Explain why `Page.map` produces `CustomerCard` yet does not prove the store reads only `id` and `name`. State one additional piece of evidence needed when the adapter switches to a repository-level projection.
 
-### Bài tập 4: thêm một loại store
+### Exercise 4: Add a Store Type
 
-Phác thảo adapter mới mà không sửa `CustomerCatalog`. Liệt kê mapping, dependency và cấu hình nào thuộc adapter hoặc nơi lắp ghép. Xác định kỳ vọng nào có thể đối chiếu với fixture và kỳ vọng nào cần dữ liệu hoặc môi trường bổ sung.
+Sketch a new adapter without modifying `CustomerCatalog`. List which mappings, dependencies, and settings belong to the adapter or wiring layer. Identify which expectations can be verified against the fixture and which need additional data or environment setup.
 
-### Bài tập 5: kiểm tra giới hạn kết luận
+### Exercise 5: Check Conclusion Boundaries
 
-Giả sử toàn bộ kiểm thử độc lập đều đạt. Có thể kết luận những điều nào sau đây?
+Suppose all standalone tests pass. Which of the following can you conclude?
 
-- Kích thước trang sai bị từ chối trước khi đọc dữ liệu.
-- Store sử dụng đúng chỉ mục tối ưu cho `name` và `id`.
-- `CustomerCard` có nội dung đúng với fixture.
-- Auditing của store tự điền người sửa.
-- Repository factory phân tích thành công mọi derived query của ứng dụng.
+- Invalid page sizes are rejected before reading data.
+- The store uses an optimal index for `name` and `id`.
+- `CustomerCard` contains accurate content for the fixture.
+- Store auditing automatically populates the modifier.
+- The repository factory successfully parses every derived query in the application.
 
-**Gợi ý trả lời:** Các kiểm thử đã minh họa có căn cứ cho quy tắc đầu vào và nội dung `CustomerCard` với fixture. Chỉ mục, auditing và việc tạo derived query chưa nằm trên đường chạy của chúng; cần kiểm tra qua adapter và module tương ứng.
+**Answer hint:** The illustrated tests substantiate input validation rules and `CustomerCard` contents against the fixture. Indexes, auditing, and derived query creation are not on their execution path; those must be verified through the corresponding adapter and module.

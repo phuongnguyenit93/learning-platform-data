@@ -1,134 +1,134 @@
-# TLS, truststore và xác minh chứng chỉ
+# TLS, truststores, and certificate verification
 
-Khi ứng dụng dùng **Spring Data Cassandra** truy cập Apache Cassandra qua `CassandraRepository`, `CassandraTemplate` hoặc CQL, các API này sử dụng **Java driver** và `CqlSession` để giao tiếp với cluster. Nếu đường truyền không được bảo vệ, truy vấn, thông tin xác thực và dữ liệu kết quả có thể bị quan sát hoặc thay đổi khi đi qua mạng.
+When an application uses **Spring Data Cassandra** to access Apache Cassandra through `CassandraRepository`, `CassandraTemplate`, or CQL, those APIs rely on the **Java driver** and `CqlSession` to communicate with the cluster. If the transport channel is unprotected, queries, authentication credentials, and result data can be observed or tampered with in transit.
 
-**TLS (Transport Layer Security)** mã hóa kết nối giữa ứng dụng và Cassandra node, kiểm tra tính toàn vẹn của dữ liệu và cho phép client xác minh danh tính server. Tuy nhiên, bật TLS chưa đủ: một kết nối được mã hóa nhưng **không xác minh chứng chỉ và tên máy chủ** vẫn có thể kết nối đến điểm cuối giả mạo.
+**TLS (Transport Layer Security)** encrypts connections between the application and Cassandra nodes, checks data integrity, and lets the client verify the server's identity. However, enabling TLS is not enough: an encrypted connection that **skips certificate and hostname verification** can still connect to a spoofed endpoint.
 
-Bài học thuộc chương **Cấu hình kết nối**, tập trung vào **client-to-node TLS** cho CQL native transport (thường dùng cổng 9042), truststore, certificate chain, hostname verification và cấu hình Spring Boot/Java driver. TLS giữa các node Cassandra là phần cấu hình khác. Ví dụ về Spring Boot dựa trên nhánh **Spring Boot 3.5**; khi triển khai thực tế, cần đối chiếu tài liệu phiên bản đang sử dụng.
+This lesson belongs to the **Connection Configuration** chapter and focuses on **client-to-node TLS** for CQL native transport (typically port 9042), truststores, certificate chains, hostname verification, and Spring Boot/Java driver configuration. Node-to-node TLS inside Cassandra is a separate configuration area. Spring Boot examples are based on the **Spring Boot 3.5** line; when deploying in practice, consult the documentation for your exact version.
 
-## 1. TLS bảo vệ điều gì?
+## 1. What does TLS protect?
 
-Đường truyền từ ứng dụng đến Cassandra có thể chứa:
+Traffic between the application and Cassandra may carry:
 
-- Username/password của Cassandra authentication.
-- CQL `SELECT`, `INSERT`, `UPDATE`, `DELETE` và bind parameters.
-- Các bản ghi nghiệp vụ trong kết quả truy vấn.
-- Metadata phục vụ kết nối và khám phá topology.
+- Cassandra authentication usernames and passwords.
+- CQL `SELECT`, `INSERT`, `UPDATE`, `DELETE`, and bound parameters.
+- Business records in query results.
+- Metadata used for connectivity and topology discovery.
 
-| Thuộc tính của TLS | Ý nghĩa |
+| TLS property | Meaning |
 |---|---|
-| Confidentiality | Nội dung trao đổi được mã hóa trên đường truyền |
-| Integrity | Phát hiện các thay đổi dữ liệu trái phép trong quá trình truyền |
-| Server authentication | Client kiểm tra certificate chain và danh tính của Cassandra endpoint |
-| Client authentication (tùy chọn) | Với mTLS, server cũng kiểm tra chứng chỉ của client |
+| Confidentiality | Exchanged payloads are encrypted in transit |
+| Integrity | Detects unauthorized tampering with data during transit |
+| Server authentication | Client validates the certificate chain and identity of the Cassandra endpoint |
+| Client authentication (optional) | With mTLS, the server also validates the client's certificate |
 
-TLS **không** thay thế quyền CQL, username/password (nếu cluster yêu cầu) hay quy tắc nhất quán (`LOCAL_QUORUM`, `ONE`, v.v.). TLS cũng không sửa các truy vấn thiếu partition key hoặc làm paging nhanh hơn.
+TLS **does not** replace CQL permissions, username/password auth (if required by the cluster), or consistency rules (`LOCAL_QUORUM`, `ONE`, etc.). Nor does TLS fix queries missing a partition key or make paging faster.
 
 ```mermaid
 flowchart LR
     A["Spring Data Cassandra<br/>Repository / Template"] --> B["Java Driver / CqlSession"]
     B --> C["TLS handshake"]
     C --> D["Cassandra node<br/>CQL native transport"]
-    E["Client truststore<br/>Trusted CA"] -. "xác minh chuỗi" .-> C
-    F["DNS/IP endpoint"] -. "so khớp SAN" .-> C
+    E["Client truststore<br/>Trusted CA"] -. "verify chain" .-> C
+    F["DNS/IP endpoint"] -. "match SAN" .-> C
     G["Server keystore<br/>private key + certificate"] -.-> D
-    H["Client keystore<br/>chỉ khi mTLS"] -.-> C
+    H["Client keystore<br/>mTLS only"] -.-> C
 ```
 
-Một Java driver có thể kết nối **nhiều node** sau khi khám phá topology. Vì vậy, truststore và SAN phải phù hợp với **tất cả endpoint mà driver thực tế sử dụng**, không chỉ contact point đầu tiên.
+A Java driver can connect to **multiple nodes** after discovering topology. Therefore, the truststore and SANs must cover **all endpoints the driver actually connects to**, not only the first contact point.
 
-## 2. Khóa, chứng chỉ và certificate chain
+## 2. Keys, certificates, and certificate chains
 
-### 2.1. Chứng chỉ X.509 chứa gì?
+### 2.1. What does an X.509 certificate contain?
 
-Server certificate X.509 thường chứa:
+An X.509 server certificate typically contains:
 
-- **Public key** gắn với server; private key tương ứng phải được bảo vệ trên node.
-- **Issuer** (CA cấp chứng chỉ), chữ ký của issuer và khoảng thời gian hiệu lực.
-- **Subject Alternative Name (SAN)**: tên DNS hoặc IP mà chứng chỉ được phép đại diện.
-- Các extension như Key Usage/Extended Key Usage, trong đó có `serverAuth` khi phù hợp.
+- **Public key** bound to the server; the matching private key must be protected on the node.
+- **Issuer** (the issuing CA), the issuer's signature, and the validity period.
+- **Subject Alternative Name (SAN)**: DNS names or IP addresses the certificate is authorized to represent.
+- Extensions such as Key Usage / Extended Key Usage, including `serverAuth` where appropriate.
 
-Server phải sở hữu private key để chứng minh danh tính trong TLS handshake; ứng dụng client **không cần và không nên có private key của Cassandra node**. Client chỉ cần các chứng chỉ công khai để kiểm tra.
+The server must possess its private key to prove identity during the TLS handshake; client applications **do not need and should never hold a Cassandra node's private key**. Clients only need public certificates for verification.
 
-Một PEM certificate thường có dạng:
+A PEM certificate typically looks like:
 
 ```text
 -----BEGIN CERTIFICATE-----
-... nội dung base64 ...
+... base64 content ...
 -----END CERTIFICATE-----
 ```
 
-Đây là minh họa định dạng, không phải chứng chỉ có thể sử dụng. Private key có dạng khác, chẳng hạn `-----BEGIN PRIVATE KEY-----`; tuyệt đối không commit private key thật vào Git hay đưa vào log.
+This is a format illustration, not a usable certificate. Private keys have a different header, such as `-----BEGIN PRIVATE KEY-----`; never commit real private keys to Git or emit them in logs.
 
-### 2.2. Truststore khác keystore thế nào?
+### 2.2. How does a truststore differ from a keystore?
 
-| Thành phần | Nội dung điển hình | Nơi sử dụng | Vai trò |
+| Component | Typical contents | Where used | Role |
 |---|---|---|---|
-| **Server keystore** | Server certificate, chain và **private key** | Cassandra node | Chứng minh danh tính server |
-| **Client truststore** | CA root/intermediate được tin cậy, hoặc trusted server certificate | Java driver/Spring Boot | Xác minh server |
-| **Client keystore** | Client certificate và **private key** | Ứng dụng khi dùng mTLS | Chứng minh danh tính client |
-| **Server truststore** | CA/chứng chỉ client được tin cậy | Cassandra node khi dùng mTLS | Xác minh client |
+| **Server keystore** | Server certificate, chain, and **private key** | Cassandra node | Proves server identity |
+| **Client truststore** | Trusted root/intermediate CAs, or trusted server certificates | Java driver / Spring Boot | Verifies the server |
+| **Client keystore** | Client certificate and **private key** | Application when using mTLS | Proves client identity |
+| **Server truststore** | Trusted client CAs/certificates | Cassandra node when using mTLS | Verifies the client |
 
-Với **TLS một chiều**, Cassandra cần server keystore và Java driver cần trust material đủ để xác minh server. **Client keystore không bắt buộc.** Với **mutual TLS (mTLS)**, mỗi bên phải có chứng chỉ/khóa và tin cậy chứng chỉ của bên còn lại theo chính sách.
+With **one-way TLS**, Cassandra needs a server keystore and the Java driver needs trust material sufficient to verify the server. **A client keystore is not required.** With **mutual TLS (mTLS)**, each side must hold its own certificate/keypair and trust the peer's certificate per policy.
 
-Java có thể lưu vật liệu chứng chỉ/khóa ở nhiều định dạng:
+Java can store certificate/key material in several formats:
 
-- **PEM**: chứng chỉ hoặc private key dạng văn bản; thuận tiện khi mount Kubernetes Secret.
-- **PKCS#12** (`.p12`, `.pfx`): container chứa certificate/key hoặc trusted certificate entries.
-- **JKS** (`.jks`): kiểu Java KeyStore truyền thống.
+- **PEM**: text-based certificates or private keys; convenient when mounting Kubernetes Secrets.
+- **PKCS#12** (`.p12`, `.pfx`): container holding certificates/keys or trusted certificate entries.
+- **JKS** (`.jks`): traditional Java KeyStore format.
 
-Tên phần mở rộng tệp không bảo đảm đúng nội dung: `cassandra-truststore.p12` có thể chứa chỉ public CA certificate; `client.p12` có thể chứa private key và certificate. Phân biệt **vai trò** trước khi cấu hình.
+A file extension alone does not guarantee its contents: `cassandra-truststore.p12` may hold only a public CA certificate, while `client.p12` may hold a private key and certificate. Distinguish **role** before configuring.
 
-### 2.3. CA và chuỗi chứng chỉ
+### 2.3. CAs and certificate chains
 
-Khi Cassandra trình một server certificate, Java driver phải xác minh chữ ký và dựng được chuỗi tin cậy tới **trust anchor** trong truststore. Ví dụ:
+When Cassandra presents a server certificate, the Java driver must validate the signature and build a trust chain up to a **trust anchor** in its truststore. Example:
 
 ```text
-Root CA (tin cậy trong client truststore)
+Root CA (trusted in client truststore)
   └── Intermediate CA
        └── cassandra-1.example.internal (server certificate)
 ```
 
-Thông thường, ứng dụng tin vào **CA certificate**, không cần import riêng certificate của mỗi node nếu chúng được cấp bởi CA phù hợp. Server cần gửi chuỗi intermediate cần thiết; thiếu intermediate có thể làm certificate verification thất bại dù root CA đã có trong truststore.
+Typically, the application trusts the **CA certificate** and does not need to import each node's individual certificate when issued by an authorized CA. The server must present any required intermediate chain; a missing intermediate can cause certificate verification to fail even if the root CA is in the truststore.
 
-Nếu cluster tự cấp self-signed certificate cho lab, có thể tin trực tiếp certificate tương ứng. Trong môi trường dài hạn, quản lý chứng chỉ qua CA và quy trình rotation thường dễ kiểm soát hơn.
+If a lab cluster generates self-signed certificates, you can trust the corresponding certificate directly. In long-lived environments, issuing certificates via a CA with a rotation workflow is much easier to manage.
 
-**Không chuyển private key của CA hoặc server sang client truststore.** Chỉ dùng certificate công khai từ nguồn đã được xác thực.
+**Never copy a CA or server private key into a client truststore.** Only use public certificates from verified sources.
 
-## 3. Hostname verification: đúng CA chưa có nghĩa đúng server
+## 3. Hostname verification: the right CA does not guarantee the right server
 
-Ngoài kiểm tra chữ ký, thời hạn và certificate chain, ứng dụng phải xác minh **endpoint hiện tại có tên đúng với chứng chỉ**.
+Beyond checking signatures, expiration, and the certificate chain, the application must verify that **the connected endpoint name matches the certificate**.
 
-Giả sử client đang mở kết nối tới `cassandra-1.example.internal`:
+Suppose the client opens a connection to `cassandra-1.example.internal`:
 
-- Nếu SAN có `DNS:cassandra-1.example.internal`, danh tính hostname khớp.
-- Nếu SAN chỉ có `DNS:cassandra-2.example.internal`, không được xem là cùng máy chủ.
-- Nếu client kết nối bằng địa chỉ `10.20.30.11`, chứng chỉ chỉ có DNS SAN **không đủ** để xác minh IP; cần SAN loại `IP Address:10.20.30.11`.
+- If SAN contains `DNS:cassandra-1.example.internal`, the hostname identity matches.
+- If SAN contains only `DNS:cassandra-2.example.internal`, it is not accepted as the same host.
+- If the client connects by IP `10.20.30.11`, a certificate with only a DNS SAN **is not enough** to validate the IP; an `IP Address:10.20.30.11` SAN is required.
 
-| Host/IP mà driver dùng | SAN của certificate | Kết quả kỳ vọng |
+| Host/IP used by driver | Certificate SAN | Expected result |
 |---|---|---|
-| `cassandra-1.example.internal` | `DNS:cassandra-1.example.internal` | Khớp hostname |
-| `cassandra-1.example.internal` | `DNS:cassandra-2.example.internal` | Không khớp |
-| `10.20.30.11` | Chỉ có `DNS:cassandra-1.example.internal` | Không khớp IP |
-| `10.20.30.11` | `IP:10.20.30.11` | Khớp IP |
+| `cassandra-1.example.internal` | `DNS:cassandra-1.example.internal` | Hostname matches |
+| `cassandra-1.example.internal` | `DNS:cassandra-2.example.internal` | Mismatch |
+| `10.20.30.11` | Only `DNS:cassandra-1.example.internal` | IP mismatch |
+| `10.20.30.11` | `IP:10.20.30.11` | IP matches |
 
-Bảng chỉ nói về **hostname matching**; TLS vẫn có thể thất bại nếu CA không tin cậy, certificate hết hạn hoặc bị từ chối vì các quy tắc khác.
+This table only covers **hostname matching**; TLS can still fail if the CA is untrusted, the certificate is expired, or other validation rules fail.
 
-**Ưu tiên SAN trong thiết kế chứng chỉ mới**, không phụ thuộc vào Subject Common Name (CN) như cơ chế thay thế. Giữ `verify-hostname: true`; sửa DNS, certificate SAN hoặc địa chỉ quảng bá thay vì tắt xác minh tên để “cho kết nối chạy”.
+**Prefer SANs in new certificate designs** rather than relying on Subject Common Name (CN) as a fallback. Keep `verify-hostname: true`; fix DNS, certificate SANs, or advertised addresses instead of disabling hostname checks "just to make it connect."
 
-### 3.1. Lưu ý về cluster và discovery
+### 3.1. Cluster and discovery considerations
 
-`spring.cassandra.contact-points` là danh sách điểm vào ban đầu. Sau khi tìm hiểu topology, Java driver có thể mở kết nối đến địa chỉ của từng node/replica được quảng bá. Do đó:
+`spring.cassandra.contact-points` lists initial entry points. After learning topology, the Java driver may open connections to each advertised node/replica address. Therefore:
 
-1. Chứng chỉ của mỗi node phải bao phủ tên DNS/IP mà driver thực sự kết nối.
-2. Các địa chỉ như `broadcast_rpc_address` và cấu hình dịch địa chỉ (nếu có) phải phù hợp mạng ứng dụng.
-3. Nếu dùng load balancer, proxy hay dịch vụ managed, cần xác định TLS kết thúc tại đâu và tên endpoint được xác minh là tên nào.
+1. Each node's certificate must cover the DNS names/IPs the driver actually connects to.
+2. Addresses such as `broadcast_rpc_address` and address translation settings (if any) must align with the application's network.
+3. If using load balancers, proxies, or managed services, determine where TLS terminates and which endpoint name is verified.
 
-Có thể **khởi tạo session thành công nhưng truy vấn sau đó lỗi TLS** khi driver chuyển sang node có SAN sai, CA khác hoặc chứng chỉ hết hạn. Khi chẩn đoán, hãy ghi nhận endpoint node trong log driver.
+It is possible to **initialize a session successfully and hit TLS errors on later queries** when the driver switches to a node with a wrong SAN, different CA, or expired certificate. When diagnosing, inspect node endpoints in driver logs.
 
-## 4. Bật TLS tại Cassandra server
+## 4. Enabling TLS on the Cassandra server
 
-Trong Cassandra tự quản lý, client-to-node TLS được cấu hình tại `client_encryption_options` của `cassandra.yaml`. Ví dụ minh họa cho môi trường tự quản lý với Cassandra 5.0, **sau khi** người vận hành đã tạo server keystore PKCS#12 và cấp quyền đọc file:
+In self-managed Cassandra, client-to-node TLS is configured under `client_encryption_options` in `cassandra.yaml`. Illustrative example for self-managed Cassandra 5.0, **after** operators have generated the PKCS#12 server keystore and set file read permissions:
 
 ```yaml
 client_encryption_options:
@@ -140,47 +140,47 @@ client_encryption_options:
   require_client_auth: false
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `enabled: true`: bật mã hóa client-to-node.
-- `optional: false`: từ chối kết nối plaintext sau khi các client đã chuyển sang TLS.
-- `keystore`: chứa server certificate, chain và private key.
-- `keystore_password_file`: file chứa mật khẩu được bảo vệ; cần đối chiếu hỗ trợ theo phiên bản Cassandra, nhất là nếu chạy bản cũ.
-- `require_client_auth: false`: chưa bắt buộc client certificate, tức TLS một chiều.
+- `enabled: true`: enables client-to-node encryption.
+- `optional: false`: rejects plaintext connections once clients have migrated to TLS.
+- `keystore`: holds the server certificate, chain, and private key.
+- `keystore_password_file`: protected file containing the password; check version support, especially on older Cassandra releases.
+- `require_client_auth: false`: client certificates are not required yet (one-way TLS).
 
-| `enabled` | `optional` | Chế độ |
+| `enabled` | `optional` | Mode |
 |---|---|---|
-| `false` | — | Không bật TLS client-to-node |
-| `true` | `true` | Cho phép TLS và plaintext trong giai đoạn chuyển đổi |
-| `true` | `false` | Chỉ chấp nhận kết nối TLS |
+| `false` | — | Client-to-node TLS disabled |
+| `true` | `true` | Allows both TLS and plaintext during transition |
+| `true` | `false` | Accepts TLS connections only |
 
-**Triển khai trên cluster đang hoạt động:** cấp chứng chỉ và chuẩn bị client trước; có thể cho phép cả hai giao thức trong giai đoạn chuyển đổi có kiểm soát, xác minh client dùng TLS rồi mới tắt plaintext. Việc cập nhật `cassandra.yaml`, phân phối certificate, restart/reload và rollback cần quy trình vận hành theo phiên bản cluster.
+**Rolling out on a live cluster:** issue certificates and prepare clients first; allow both protocols during a controlled transition window, verify clients use TLS, and only then disable plaintext. Updating `cassandra.yaml`, distributing certificates, restarting/reloading, and rolling back require procedures tailored to your cluster version.
 
-**TLS giữa các node** dùng `server_encryption_options`, độc lập với `client_encryption_options`. Cổng 9042 thường dùng cho CQL native transport, nhưng **số cổng không tự chứng minh kết nối có TLS**.
+**Node-to-node TLS** uses `server_encryption_options`, independent of `client_encryption_options`. Port 9042 is commonly used for CQL native transport, yet **a port number alone does not indicate whether TLS is enabled**.
 
-### 4.1. Mở rộng sang mTLS
+### 4.1. Extending to mTLS
 
-Khi Cassandra yêu cầu client certificate, chẳng hạn `require_client_auth: true` ở phiên bản phù hợp:
+When Cassandra requires client certificates—for example `require_client_auth: true` in supported versions:
 
-- Server cần trust CA/chứng chỉ cấp cho client.
-- Ứng dụng Java cần client certificate và private key trong client keystore hoặc PEM bundle.
-- Java driver vẫn phải tin CA/chứng chỉ server và kiểm tra hostname.
-- Cassandra username/password, roles và authorization vẫn là cơ chế riêng; cách kết hợp tùy cấu hình authenticator.
+- The server must trust the CA/certificates issued to clients.
+- The Java application needs a client certificate and private key in a client keystore or PEM bundle.
+- The Java driver must still trust the server's CA/certificate and validate hostnames.
+- Cassandra usernames/passwords, roles, and authorization remain separate mechanisms; how they combine depends on the configured authenticator.
 
-Không đưa server private key vào ứng dụng để đáp ứng mTLS. Phải dùng cặp khóa và certificate được cấp **cho client**.
+Never place a server private key inside an application to satisfy mTLS. Use a keypair and certificate issued **specifically for the client**.
 
-## 5. Spring Boot 3.5: cấu hình TLS bằng SSL bundle
+## 5. Spring Boot 3.5: configuring TLS with SSL bundles
 
-Ứng dụng có `spring-boot-starter-data-cassandra` thường nhận `CqlSession` auto-configured. Trong Spring Boot 3.5, các property liên quan gồm:
+Applications using `spring-boot-starter-data-cassandra` normally receive an auto-configured `CqlSession`. In Spring Boot 3.5, relevant properties include:
 
-- `spring.cassandra.ssl.enabled`: yêu cầu sử dụng SSL/TLS.
-- `spring.cassandra.ssl.verify-hostname`: xác minh tên endpoint, nên giữ `true`.
-- `spring.cassandra.ssl.bundle`: chọn SSL bundle với trust material.
-- `spring.ssl.bundle.pem.*` / `spring.ssl.bundle.jks.*`: định nghĩa chứng chỉ hoặc truststore.
+- `spring.cassandra.ssl.enabled`: enables SSL/TLS.
+- `spring.cassandra.ssl.verify-hostname`: validates endpoint names; keep `true`.
+- `spring.cassandra.ssl.bundle`: selects the SSL bundle providing trust material.
+- `spring.ssl.bundle.pem.*` / `spring.ssl.bundle.jks.*`: defines certificates or truststores.
 
-Giả định cluster có node `cassandra-1.example.internal` và `cassandra-2.example.internal`, datacenter thực là `dc1`, keyspace `sales`. Chứng chỉ CA đáng tin cậy được mount ở `/run/secrets/cassandra-ca.pem` trong **container ứng dụng**.
+Assume the cluster has nodes `cassandra-1.example.internal` and `cassandra-2.example.internal`, actual datacenter `dc1`, and keyspace `sales`. The trusted CA certificate is mounted at `/run/secrets/cassandra-ca.pem` inside **the application container**.
 
-### 5.1. Phương án A — PEM truststore
+### 5.1. Option A — PEM truststore
 
 ```yaml
 spring:
@@ -202,11 +202,11 @@ spring:
             certificate: "file:/run/secrets/cassandra-ca.pem"
 ```
 
-PEM truststore này chứa **CA certificate công khai**, không cần private key phía client nếu chỉ dùng TLS một chiều. `file:/...` được giải quyết trên máy/container đang chạy JVM Spring Boot; nếu ứng dụng dùng Docker hoặc Kubernetes, file phải được mount đến đúng vị trí và cấp quyền đọc phù hợp.
+This PEM truststore contains the **public CA certificate** and requires no client private key for one-way TLS. `file:/...` resolves on the machine/container running the Spring Boot JVM; in Docker or Kubernetes, mount the file to that exact path with readable permissions.
 
-### 5.2. Phương án B — Java PKCS#12 truststore
+### 5.2. Option B — Java PKCS#12 truststore
 
-Nếu tổ chức quản lý truststore bằng `keytool`, có thể dùng SSL bundle loại JKS với container PKCS#12:
+If your organization manages truststores with `keytool`, you can use a JKS-type SSL bundle backed by a PKCS#12 container:
 
 ```yaml
 spring:
@@ -230,27 +230,27 @@ spring:
             password: "${CASSANDRA_TRUSTSTORE_PASSWORD}"
 ```
 
-Trong file `application.yml` thực tế, placeholder mật khẩu là `${CASSANDRA_TRUSTSTORE_PASSWORD}`: Spring Boot đọc giá trị từ biến môi trường do runtime/secret manager cấp. **Không đặt mật khẩu thật trong Git hoặc trong mẫu tài liệu.**
+In a real `application.yml`, `${CASSANDRA_TRUSTSTORE_PASSWORD}` is a placeholder: Spring Boot reads it from an environment variable supplied by the runtime or secret manager. **Never commit real passwords to Git or documentation snippets.**
 
-**Chỉ chọn một phương án** (PEM hoặc PKCS#12) cho session đang được cấu hình. Hai ví dụ nêu hai cách biểu diễn cùng khái niệm **client trust material**.
+**Pick only one option** (PEM or PKCS#12) for the configured session. The two examples show two ways to represent the same **client trust material** concept.
 
-### 5.3. Chú ý về phiên bản
+### 5.3. Version notes
 
-Các property `ssl.bundle` và `ssl.verify-hostname` của Cassandra đã được tài liệu Spring Boot 3.5 mô tả. Với Spring Boot/Spring Data Cassandra đời cũ, cần kiểm tra lại API và tên property trước khi áp dụng. Nếu ứng dụng tự tạo bean `CqlSession` hoặc có nhiều session, phải bảo đảm TLS được cấu hình **trên session thực sự được repository/template sử dụng**.
+`ssl.bundle` and `ssl.verify-hostname` for Cassandra are documented in Spring Boot 3.5. On older Spring Boot / Spring Data Cassandra releases, verify APIs and property names before applying. If your app defines its own `CqlSession` bean or uses multiple sessions, ensure TLS is configured **on the session actually used by repositories and templates**.
 
-Một số môi trường sử dụng cloud Cassandra có yêu cầu kết nối riêng như secure connection bundle, endpoint/port khác hoặc chính sách certificate riêng. Không tự suy đoán các property trên đủ cho mọi dịch vụ managed.
+Some cloud Cassandra services impose specific connection requirements such as a secure connect bundle, custom endpoints/ports, or custom certificate policies. Never assume these properties alone suffice for every managed service.
 
-## 6. Tạo truststore PKCS#12 bằng keytool
+## 6. Creating a PKCS#12 truststore with keytool
 
-Giả sử bạn nhận một **CA certificate công khai** `cassandra-ca.crt` từ đội vận hành. Trước khi import, đối chiếu nguồn cấp và **SHA-256 fingerprint** qua kênh tin cậy.
+Suppose you receive a **public CA certificate** `cassandra-ca.crt` from the operations team. Before importing, verify its source and **SHA-256 fingerprint** over a trusted channel.
 
-In thông tin certificate:
+Print certificate details:
 
 ```bash
 keytool -printcert -file cassandra-ca.crt
 ```
 
-Tạo truststore PKCS#12:
+Create a PKCS#12 truststore:
 
 ```bash
 keytool -importcert \
@@ -261,9 +261,9 @@ keytool -importcert \
   -storetype PKCS12
 ```
 
-Khi được hỏi, nhập mật khẩu truststore tương tác. Tránh đưa mật khẩu vào command line vì có thể lộ qua process list hoặc shell history.
+When prompted, enter the truststore password interactively. Avoid passing passwords on the command line where they can leak via process listings or shell history.
 
-Kiểm tra:
+Verify:
 
 ```bash
 keytool -list -v \
@@ -271,13 +271,13 @@ keytool -list -v \
   -storetype PKCS12
 ```
 
-Alias `cassandra-ca` nên là trusted certificate entry; không cần private key trong truststore này. Đưa file `.p12` và mật khẩu tới môi trường Spring Boot qua cơ chế secret/volume phù hợp.
+The `cassandra-ca` alias should appear as a trusted certificate entry; no private key is needed in this truststore. Deliver the `.p12` file and password to the Spring Boot runtime via an appropriate secret/volume mechanism.
 
-Không dùng thao tác import chỉ để tin một server certificate mới gặp trên mạng mà chưa xác minh fingerprint và nguồn; làm như vậy phá hỏng mục đích của certificate validation.
+Never import an unknown server certificate pulled off the network without verifying its fingerprint and provenance; doing so defeats certificate validation.
 
-## 7. Java driver 4.x: cấu hình SSL engine trực tiếp
+## 7. Java driver 4.x: configuring the SSL engine directly
 
-Khi không dùng Spring Boot auto-configuration hoặc cần tùy biến sâu hơn, Apache Cassandra Java Driver 4.x hỗ trợ `DefaultSslEngineFactory`. Ví dụ **HOCON config** của driver:
+When not using Spring Boot auto-configuration or needing deeper customization, Apache Cassandra Java Driver 4.x supports `DefaultSslEngineFactory`. Example driver **HOCON config**:
 
 ```hocon
 datastax-java-driver {
@@ -290,31 +290,31 @@ datastax-java-driver {
 }
 ```
 
-Tại HOCON thực tế, `${?CASSANDRA_TRUSTSTORE_PASSWORD}` là cú pháp lấy biến môi trường tùy chọn theo HOCON, **không phải chuỗi mật khẩu**; đảm bảo biến đó đã tồn tại để driver nạp truststore. Ví dụ chọn file `.jks` khi file thực tế là JKS; nếu dùng PKCS#12, phải bảo đảm loader/Java runtime và cấu hình loại store phù hợp.
+In real HOCON, `${?CASSANDRA_TRUSTSTORE_PASSWORD}` is HOCON's optional environment-variable substitution syntax, **not a literal password string**; ensure the variable exists so the driver can open the truststore. The example references a `.jks` file when the actual file is JKS; if using PKCS#12, ensure the loader/Java runtime and store type configuration match.
 
-Java driver cũng có thể nhận `SSLContext` hoặc `SslEngineFactory` lập trình thông qua `CqlSession.builder()`, ví dụ `withSslContext(sslContext)`. Nếu tự tùy biến factory, phải tiếp tục áp dụng hostname verification đúng cách; không dùng trust manager chấp nhận mọi certificate.
+The Java driver can also accept an `SSLContext` or `SslEngineFactory` programmatically via `CqlSession.builder()`, such as `withSslContext(sslContext)`. If writing a custom factory, continue enforcing hostname verification properly; never use a trust manager that accepts all certificates.
 
-Trong Spring Boot, `spring.cassandra.config` có thể hỗ trợ nạp cấu hình driver; các property `spring.cassandra.*` có thể có mức ưu tiên cao hơn cấu hình driver trùng nội dung. Nên chọn một nguồn cấu hình chính và kiểm tra session thực được tạo, tránh bundle và HOCON đưa giá trị TLS mâu thuẫn.
+In Spring Boot, `spring.cassandra.config` can load a driver config file; `spring.cassandra.*` properties may override overlapping driver settings. Pick one primary configuration source and inspect the resulting session so SSL bundles and HOCON do not supply conflicting TLS values.
 
-## 8. mTLS: khi client cũng phải trình chứng chỉ
+## 8. mTLS: when the client must also present a certificate
 
-TLS một chiều cho phép client xác minh server. Với **mTLS**, server còn yêu cầu client chứng minh sở hữu private key tương ứng client certificate.
+One-way TLS lets the client verify the server. With **mTLS**, the server also requires the client to prove possession of the private key matching its client certificate.
 
 ```mermaid
 sequenceDiagram
     participant App as Java driver
     participant DB as Cassandra node
     App->>DB: ClientHello
-    DB-->>App: Server certificate và chain
-    Note over App: Kiểm tra CA, hiệu lực, SAN, hostname
-    DB-->>App: CertificateRequest (nếu mTLS)
-    App->>DB: Client certificate và chứng minh private key
-    Note over DB: Xác minh client certificate bằng server truststore
-    App->>DB: CQL request qua TLS
-    DB-->>App: CQL response qua TLS
+    DB-->>App: Server certificate and chain
+    Note over App: Verify CA, validity, SAN, hostname
+    DB-->>App: CertificateRequest (if mTLS)
+    App->>DB: Client certificate and private key proof
+    Note over DB: Verify client certificate with server truststore
+    App->>DB: CQL request over TLS
+    DB-->>App: CQL response over TLS
 ```
 
-Với Spring Boot PEM SSL bundle, có thể cấp đồng thời CA certificate và client keypair:
+With a Spring Boot PEM SSL bundle, you can supply both the CA certificate and client keypair:
 
 ```yaml
 spring:
@@ -335,15 +335,15 @@ spring:
       bundle: cassandra-mtls
 ```
 
-Đây chỉ là phần **TLS** của cấu hình: ứng dụng còn cần contact points, datacenter, keyspace và authentication thích hợp. Server phải tin CA đã cấp `client.crt`. Private key client cần được cấp quyền file hạn chế và quản lý vòng đời an toàn.
+This is only the **TLS** portion of the configuration: the application still needs appropriate contact points, datacenter, keyspace, and authentication. The server must trust the CA that issued `client.crt`. The client private key must have restricted file permissions and secure lifecycle management.
 
-## 9. Kiểm tra kết nối có thực sự xác minh chứng chỉ không?
+## 9. Verifying whether connections actually validate certificates
 
-### 9.1. Kiểm tra mạng và certificate chain bằng OpenSSL
+### 9.1. Checking network and certificate chain with OpenSSL
 
-Trước khi xem code Spring, cần xác nhận DNS và đường mạng đến cổng CQL. Kết nối TCP thành công **chưa chứng minh** TLS hoạt động.
+Before inspecting Spring code, confirm DNS and network reachability to the CQL port. A successful TCP connection **does not prove** TLS works.
 
-Với OpenSSL hỗ trợ các tham số dưới đây:
+With an OpenSSL build supporting these flags:
 
 ```bash
 openssl s_client \
@@ -355,29 +355,29 @@ openssl s_client \
   -showcerts
 ```
 
-| Tham số | Tác dụng |
+| Flag | Effect |
 |---|---|
-| `-connect` | Endpoint thực tế đang kiểm tra |
-| `-servername` | SNI nếu proxy/endpoint xử lý SNI |
-| `-CAfile` | CA certificate dùng để xác minh chuỗi |
-| `-verify_hostname` | So khớp tên DNS trên certificate |
-| `-verify_return_error` | Báo lỗi và dừng xác minh khi certificate không đạt |
-| `-showcerts` | In chuỗi certificate mà server trình |
+| `-connect` | Target endpoint under test |
+| `-servername` | SNI if a proxy/endpoint inspects SNI |
+| `-CAfile` | CA certificate used to verify the chain |
+| `-verify_hostname` | Matches DNS name on the certificate |
+| `-verify_return_error` | Fails and stops verification if certificate checks fail |
+| `-showcerts` | Prints the certificate chain presented by the server |
 
-Kết quả `Verify return code: 0 (ok)` là dấu hiệu certificate chain và hostname verification đạt trong lần thử đó. Đừng chỉ dựa vào dòng “CONNECTED”, vì kết nối socket có thể thành công trong khi validation vẫn lỗi.
+A `Verify return code: 0 (ok)` output indicates the certificate chain and hostname verification passed in that test. Do not rely solely on seeing `CONNECTED`, because the socket can connect even when certificate validation fails.
 
-Nếu được cung cấp tệp server certificate công khai, xem SAN và thời hạn bằng:
+If provided a public server certificate file, inspect SANs and validity dates with:
 
 ```bash
 openssl x509 -in cassandra-server.crt \
   -noout -subject -issuer -dates -ext subjectAltName
 ```
 
-Lệnh này xem file được cung cấp, còn `openssl s_client` kiểm tra chứng chỉ **thực sự** được endpoint trả về. Với cluster nhiều node, kiểm tra từng địa chỉ mà Java driver có thể dùng.
+This command inspects the local file, whereas `openssl s_client` checks the certificate **actually** served by the endpoint. In a multi-node cluster, check every address the Java driver may connect to.
 
-### 9.2. Kiểm tra bằng cqlsh
+### 9.2. Checking with cqlsh
 
-Apache Cassandra `cqlsh` có `--ssl`; nếu dùng private CA, có thể cấu hình `~/.cassandra/cqlshrc`:
+Apache Cassandra `cqlsh` supports `--ssl`; when using a private CA, configure `~/.cassandra/cqlshrc`:
 
 ```ini
 [connection]
@@ -389,25 +389,25 @@ certfile = /run/secrets/cassandra-ca.pem
 validate = true
 ```
 
-Sau đó:
+Then run:
 
 ```bash
 cqlsh cassandra-1.example.internal 9042 --ssl
 ```
 
-`certfile` trong mục `[ssl]` là CA/trust material để xác minh server, **không phải private key client**. Với mTLS, các tham số như `usercert` và `userkey` có vai trò riêng. Kiểm tra `cqlsh --help` và `conf/cqlshrc.sample` theo phiên bản được cài nếu cú pháp có khác biệt.
+`certfile` under `[ssl]` is CA/trust material for verifying the server, **not a client private key**. For mTLS, parameters like `usercert` and `userkey` serve their own roles. Check `cqlsh --help` and `conf/cqlshrc.sample` for your installed version if syntax varies.
 
-Khi vào cqlsh, thử một truy vấn đọc nhỏ:
+Once inside `cqlsh`, test a small read query:
 
 ```sql
 SELECT release_version, data_center FROM system.local;
 ```
 
-cqlsh dùng TLS thành công **không có nghĩa** ứng dụng Java đã nạp cùng truststore: hai client có thể khác đường dẫn certificate, CA mặc định và quy tắc cấu hình.
+`cqlsh` working over TLS **does not prove** the Java application loaded the same truststore: the two clients may use different certificate paths, default CAs, and configuration rules.
 
-### 9.3. Kiểm tra từ CqlSession của Spring Data
+### 9.3. Checking from Spring Data's CqlSession
 
-Khi Spring Boot đã có `CqlSession`, có thể viết phép smoke test đọc một row metadata:
+Once Spring Boot provides `CqlSession`, you can write a smoke check reading one metadata row:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -428,116 +428,116 @@ public class CassandraTlsProbe {
         ).one();
 
         if (row == null) {
-            throw new IllegalStateException("Không đọc được system.local");
+            throw new IllegalStateException("Unable to read system.local");
         }
         return row.getString("release_version");
     }
 }
 ```
 
-Đây là method minh họa, chỉ gọi tại thời điểm phù hợp, chẳng hạn smoke test hoặc readiness có kiểm soát. Nó chứng minh session thực hiện được CQL tại thời điểm gọi. Để khẳng định hostname verification đang bật, vẫn phải kiểm tra cấu hình SSL thật của session và chứng chỉ được dùng khi kết nối.
+This is an illustrative method to invoke only at an appropriate time, such as a smoke test or controlled readiness check. It proves the session can execute CQL at that moment. To confirm hostname verification is enabled, still inspect the session's actual SSL settings and the certificates used when connecting.
 
-Repository, `CassandraTemplate` và `CqlSession` thường chia sẻ cơ chế kết nối khi dùng auto-configuration. **TLS handshake diễn ra trước khi câu CQL và entity mapping được xử lý**; lỗi TLS không thể sửa bằng thay đổi `@PrimaryKey` hay repository query.
+Repositories, `CassandraTemplate`, and `CqlSession` normally share the same connection infrastructure under auto-configuration. **The TLS handshake completes before CQL statements or entity mapping are processed**; TLS errors cannot be fixed by changing `@PrimaryKey` or repository queries.
 
-## 10. Chẩn đoán lỗi TLS thường gặp
+## 10. Diagnosing common TLS errors
 
-Các exception từ driver có thể bao bọc lỗi gốc. Hãy tìm `SSLHandshakeException`, `CertificateException` và những dòng `Caused by` liên quan trước khi kết luận.
+Driver exceptions may wrap the underlying cause. Look for `SSLHandshakeException`, `CertificateException`, and nested `Caused by` lines before drawing conclusions.
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | Where to check |
 |---|---|---|
-| `PKIX path building failed` | CA không nằm trong truststore, thiếu intermediate | Xác nhận CA, chain và bundle thực đang được nạp |
-| `No subject alternative DNS name matching` | DNS endpoint không thuộc SAN | Sửa DNS/endpoint hoặc cấp lại certificate đúng SAN |
-| `No subject alternative names matching IP` | Dùng IP trong khi cert chỉ có DNS SAN | Kết nối bằng DNS hợp lệ hoặc cấp certificate có IP SAN |
-| `CertificateExpiredException` / `NotYetValidException` | Certificate hết hạn, chưa hiệu lực hoặc clock sai | Xem `Not Before/After` và đồng bộ thời gian |
-| `Received fatal alert: bad_certificate` | Client cert sai, bị từ chối hoặc thiếu trust ở phía server | Kiểm tra client keystore, chain, yêu cầu mTLS |
-| `handshake_failure` | Protocol/cipher không tương thích hoặc mTLS thiếu cert | Xem phiên bản JVM, cipher policy, log hai phía |
-| `Unrecognized SSL message, plaintext connection?` | Client dùng TLS với server/port plaintext | Xác định đúng `client_encryption_options` và port |
-| `Connection reset` / `Unable to connect` | Firewall, proxy, node chưa sẵn sàng hoặc TLS mismatch | Kiểm tra TCP, OpenSSL, node và client logs |
-| Contact point kết nối được, query sau lỗi | Node khám phá tiếp theo có SAN/CA/địa chỉ sai | Kiểm tra chứng chỉ và advertised address từng node |
-| `AuthenticationException` / `Unauthorized` sau handshake | Credentials hoặc quyền CQL sai | Điều tra Cassandra authentication, roles; không tự xem là lỗi TLS |
+| `PKIX path building failed` | CA missing from truststore, or missing intermediate cert | Verify CA, full chain, and the bundle actually loaded |
+| `No subject alternative DNS name matching` | Endpoint DNS missing from SAN | Fix DNS/endpoint or reissue certificate with proper SAN |
+| `No subject alternative names matching IP` | Connecting by IP when cert has only DNS SAN | Connect via valid DNS or reissue certificate with IP SAN |
+| `CertificateExpiredException` / `NotYetValidException` | Expired certificate, not yet valid, or clock skew | Check `Not Before/After` dates and synchronize clocks |
+| `Received fatal alert: bad_certificate` | Wrong/rejected client cert or missing server trust | Check client keystore, chain, and mTLS requirements |
+| `handshake_failure` | Incompatible protocol/cipher or missing mTLS cert | Check JVM version, cipher policy, and logs on both sides |
+| `Unrecognized SSL message, plaintext connection?` | Client speaks TLS to a plaintext server/port | Verify `client_encryption_options` and target port |
+| `Connection reset` / `Unable to connect` | Firewall, proxy, node not ready, or TLS mismatch | Inspect TCP, OpenSSL, node logs, and client logs |
+| Contact point connects, subsequent queries fail | Discovered node has wrong SAN/CA/address | Check certificates and advertised addresses of every node |
+| `AuthenticationException` / `Unauthorized` after handshake | Wrong credentials or missing CQL permissions | Investigate Cassandra auth and roles; do not mistake for TLS |
 
-Quy trình xử lý:
+Diagnostic workflow:
 
-1. **Xác định endpoint thực tế**: DNS/IP, port, node, network và có qua proxy hay load balancer không.
-2. **Kiểm tra TCP**, sau đó kiểm tra **TLS handshake độc lập** bằng OpenSSL với CA và hostname tương ứng.
-3. **Xem certificate chain, SAN và thời hạn** ở mọi node mà driver có thể chọn.
-4. **Kiểm tra cấu hình Java runtime**: đúng bundle, truststore, định dạng, password, đường dẫn mount và quyền đọc.
-5. **Xem stack trace gốc**, tách lỗi TLS khỏi lỗi authentication hoặc query.
-6. **Kiểm tra lại session và query** sau khi sửa, không chỉ dựa vào lần khởi động đầu tiên.
+1. **Identify the actual endpoint:** DNS/IP, port, node, network, and any proxy or load balancer in between.
+2. **Test TCP**, then test the **TLS handshake independently** with OpenSSL using the matching CA and hostname.
+3. **Inspect the certificate chain, SANs, and validity dates** on every node the driver can select.
+4. **Inspect Java runtime configuration:** right bundle, truststore, format, password, mount path, and read permissions.
+5. **Read the root stack trace**, separating TLS failures from authentication or query errors.
+6. **Re-test session and queries** after fixing, rather than relying only on initial startup.
 
-Không giải quyết lỗi `PKIX` hoặc SAN mismatch bằng việc dùng `TrustAll`, tắt `validate` hay `verify-hostname` rồi đưa cấu hình đó vào production. Những cách này bỏ qua bước xác minh điểm cuối và làm yếu bảo vệ TLS.
+Never resolve `PKIX` or SAN mismatch errors by using `TrustAll`, disabling `validate`, or turning off `verify-hostname` in production. Those workarounds skip endpoint verification and weaken TLS protection.
 
-### 10.1. Khi lỗi chỉ xuất hiện ở production
+### 10.1. When errors appear only in production
 
-Các tình huống phổ biến:
+Common situations:
 
-- File CA có trên laptop nhưng **chưa được mount** vào container ứng dụng.
-- Cluster đã xoay CA, ứng dụng vẫn dùng truststore cũ.
-- DNS nội bộ hoặc ingress thay đổi tên, nhưng certificate SAN chưa cập nhật.
-- Node mới tham gia cluster dùng certificate khác hoặc quảng bá IP không nằm trong SAN.
-- JVM và chính sách TLS/cipher khác giữa local và production.
+- The CA file exists on a developer laptop but **was not mounted** into the application container.
+- The cluster rotated its CA while the application still uses an old truststore.
+- Internal DNS or ingress hostnames changed without updating certificate SANs.
+- A newly added cluster node carries a different certificate or advertises an IP absent from SANs.
+- JVM versions and TLS/cipher policies differ between local machines and production.
 
-Khi lỗi xảy ra ngắt quãng, hãy nhóm log theo **endpoint node** và thời điểm certificate rotation để xác định phần cluster gặp sự cố.
+When errors occur intermittently, group logs by **node endpoint** and certificate rotation timestamps to isolate the affected part of the cluster.
 
-## 11. Vòng đời chứng chỉ và rotation
+## 11. Certificate lifecycle and rotation
 
-Chứng chỉ có thời hạn. Một quy trình rotation có kiểm soát gồm:
+Certificates expire. A controlled rotation workflow includes:
 
-1. Theo dõi hạn của server certificate, CA và client certificate (nếu mTLS).
-2. Khi thay CA, phân phối truststore chứa **CA cũ và CA mới** trong giai đoạn chuyển đổi, nếu chính sách cho phép.
-3. Cấp server certificates mới với **SAN đúng** các endpoint sẽ được driver sử dụng.
-4. Xác nhận các kết nối **mới** của client kiểm tra thành công chuỗi và hostname.
-5. Sau khi mọi server/client đã chuyển đổi, loại CA cũ theo lịch rõ ràng.
+1. Track expiration dates for server certificates, CAs, and client certificates (if using mTLS).
+2. When rotating a CA, distribute a truststore containing **both the old and new CAs** during the transition window, if policy permits.
+3. Issue new server certificates with **accurate SANs** for every endpoint the driver will connect to.
+4. Confirm **new** client connections pass chain and hostname validation.
+5. Once all servers and clients have transitioned, remove the old CA on an explicit schedule.
 
-Một số phiên bản Cassandra có **hot reload** SSL key/trust material và lệnh `nodetool reloadssl`. Khả năng reload của **ứng dụng Java** phụ thuộc driver, Spring Boot, SSL bundle và cách session được tạo. Không tự suy ra rằng sửa tệp trên đĩa khiến mọi kết nối Java đang mở được xác minh lại ngay; có thể cần khởi tạo lại session hoặc restart ứng dụng theo kế hoạch.
+Some Cassandra versions support **hot reloading** SSL key/trust material and `nodetool reloadssl`. Whether **Java applications** reload dynamically depends on the driver, Spring Boot, SSL bundles, and how the session was built. Never assume modifying files on disk re-verifies all open Java connections immediately; planned session recreation or application restarts may be required.
 
-Giữ bí mật private key và mật khẩu truststore/keystore. Trong log, chỉ ghi các thông tin đủ để điều tra như endpoint, loại lỗi handshake và fingerprint certificate đã kiểm chứng, tránh in secret hoặc toàn bộ nội dung key material.
+Keep private keys and truststore/keystore passwords secret. In logs, record only diagnostic fields such as endpoint, handshake error type, and verified certificate fingerprints—never print secrets or raw key material.
 
-## 12. Bài tập và tự kiểm tra
+## 12. Exercises and self-check
 
-### Bài 1 — Chọn đúng kho chứng chỉ
+### Exercise 1 — Choosing the right certificate store
 
-Bạn có ba file: `server.p12` chứa server private key và chain; `ca.pem` chứa CA công khai; `client.p12` chứa client keypair. Hỏi ứng dụng cần file nào cho TLS một chiều? Khi nào cần `client.p12`?
+You have three files: `server.p12` containing the server private key and chain; `ca.pem` containing the public CA; `client.p12` containing the client keypair. Which file does the application need for one-way TLS? When is `client.p12` needed?
 
-**Đáp án:** TLS một chiều: ứng dụng cần tin `ca.pem` (qua PEM bundle hoặc truststore). `server.p12` thuộc Cassandra node. `client.p12` chỉ cần khi server yêu cầu client certificate cho mTLS.
+**Answer:** One-way TLS: the application needs to trust `ca.pem` (via a PEM bundle or truststore). `server.p12` belongs on the Cassandra node. `client.p12` is only needed when the server requires a client certificate for mTLS.
 
-### Bài 2 — Xử lý SAN mismatch
+### Exercise 2 — Fixing a SAN mismatch
 
-Driver dùng `10.30.2.8:9042`, còn cert chỉ có `DNS:cassandra-2.example.internal`. Root CA đã import, nhưng có lỗi SAN IP mismatch.
+The driver connects to `10.30.2.8:9042`, while the cert only contains `DNS:cassandra-2.example.internal`. The root CA is imported, yet an IP SAN mismatch error occurs.
 
-**Đáp án:** Sửa endpoint sang DNS hợp lệ nếu mạng và discovery hỗ trợ, hoặc cấp cert có `IP:10.30.2.8` trong SAN. Không tắt hostname verification.
+**Answer:** Switch the endpoint to a valid DNS name if networking and discovery support it, or issue a certificate containing `IP:10.30.2.8` in its SAN. Do not disable hostname verification.
 
-### Bài 3 — Cấu hình Spring Boot
+### Exercise 3 — Spring Boot configuration
 
-Tạo `application.yml` với `spring.cassandra.ssl.enabled: true`, `verify-hostname: true` và PEM bundle trỏ `file:/run/secrets/cassandra-ca.pem`. Dùng OpenSSL xác minh hostname và chạy một query `system.local` qua `CqlSession`.
+Create an `application.yml` with `spring.cassandra.ssl.enabled: true`, `verify-hostname: true`, and a PEM bundle pointing to `file:/run/secrets/cassandra-ca.pem`. Use OpenSSL to verify the hostname and run a `system.local` query through `CqlSession`.
 
-**Câu hỏi:** Tại sao query chạy thành công chưa đủ để biết hostname verification được bật? Vì một kết nối có thể được thiết lập theo cấu hình bỏ xác minh tên; phải kiểm tra property và SSL context/session thực.
+**Question:** Why is a successful query alone insufficient to confirm hostname verification is enabled? Because a connection can still succeed under settings that skip hostname verification; you must verify the properties and actual SSL context/session.
 
-### Bài 4 — Lỗi ngắt quãng ở cluster ba node
+### Exercise 4 — Intermittent errors on a three-node cluster
 
-Contact point kết nối thành công nhưng những lần sau báo `SSLHandshakeException`.
+The contact point connects cleanly, yet subsequent requests throw `SSLHandshakeException`.
 
-**Hướng giải:** Kiểm tra endpoint driver chọn sau discovery, certificate SAN/CA của từng node, ngày hiệu lực và truststore đã được ứng dụng nạp.
+**Solution approach:** Inspect the endpoints chosen by the driver after discovery, each node's certificate SAN/CA, validity dates, and the truststore actually loaded by the application.
 
-### Bài 5 — Kế hoạch đổi CA
+### Exercise 5 — CA rotation plan
 
-Viết thứ tự chuyển từ CA cũ sang CA mới cho cluster đang hoạt động. Giải thích tại sao cần khoảng thời gian tin đồng thời hai CA trong quá trình chuyển đổi và khi nào phải tạo lại kết nối Java.
+Outline the sequence for migrating from an old CA to a new CA on a live cluster. Explain why an overlap period trusting both CAs is needed during transition and when Java connections must be recreated.
 
-### Tóm lược kiến thức
+### Knowledge recap
 
-- **Truststore** cho biết client tin CA/chứng chỉ nào; **keystore** chứa certificate và private key để bên sở hữu tự chứng minh danh tính.
-- **Hostname verification** phải kiểm tra SAN của endpoint DNS/IP thực tế, bao gồm các node Cassandra được khám phá.
-- **Spring Boot 3.5** có thể cấu hình Cassandra TLS bằng `spring.cassandra.ssl.*` và **SSL bundle** PEM/JKS.
-- **mTLS** cần thêm client certificate/key và cấu hình server tin cậy client certificate.
-- Kiểm chứng theo thứ tự **mạng → TLS → authentication → CQL**; khi rotate chứng chỉ, kiểm tra cả server lẫn ứng dụng.
+- A **truststore** defines which CAs/certificates a client trusts; a **keystore** holds a certificate and private key so its owner can prove identity.
+- **Hostname verification** must check SANs against actual DNS/IP endpoints, including discovered Cassandra nodes.
+- **Spring Boot 3.5** can configure Cassandra TLS using `spring.cassandra.ssl.*` and PEM/JKS **SSL bundles**.
+- **mTLS** additionally requires a client certificate/key and server configuration trusting client certificates.
+- Verify in order: **network → TLS → authentication → CQL**; when rotating certificates, verify both server and application sides.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra — Security](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/security.html): TLS client-to-node, mTLS và certificate reload.
-- [Apache Cassandra — cassandra.yaml Configuration](https://cassandra.apache.org/doc/stable/cassandra/managing/configuration/cass_yaml_file.html): `client_encryption_options` và thiết lập SSL phía node.
-- [Apache Cassandra Java Driver 4.19 — SSL](https://apache.github.io/cassandra-java-driver/4.19.0/core/ssl/): `DefaultSslEngineFactory`, truststore, keystore, hostname validation.
-- [Spring Boot 3.5 — Cassandra](https://docs.spring.io/spring-boot/3.5/reference/data/nosql.html#data.nosql.cassandra): `spring.cassandra.ssl.*`, `CqlSession` và SSL bundle.
-- [Spring Boot — SSL Bundles](https://docs.spring.io/spring-boot/reference/features/ssl.html): PEM và JKS/PKCS#12 trust material.
-- [Apache Cassandra — cqlsh](https://cassandra.apache.org/doc/stable/cassandra/managing/tools/cqlsh.html): `--ssl` và `cqlshrc`.
-- [Apache Cassandra — cqlshrc.sample](https://github.com/apache/cassandra/blob/trunk/conf/cqlshrc.sample): `[ssl]`, `certfile`, `validate`, `usercert` và `userkey`.
-- [Oracle JDK — keytool](https://docs.oracle.com/en/java/javase/21/docs/specs/man/keytool.html): tạo và kiểm tra trusted certificate entries.
+- [Apache Cassandra — Security](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/security.html): client-to-node TLS, mTLS, and certificate reloading.
+- [Apache Cassandra — cassandra.yaml Configuration](https://cassandra.apache.org/doc/stable/cassandra/managing/configuration/cass_yaml_file.html): `client_encryption_options` and node SSL settings.
+- [Apache Cassandra Java Driver 4.19 — SSL](https://apache.github.io/cassandra-java-driver/4.19.0/core/ssl/): `DefaultSslEngineFactory`, truststores, keystores, and hostname validation.
+- [Spring Boot 3.5 — Cassandra](https://docs.spring.io/spring-boot/3.5/reference/data/nosql.html#data.nosql.cassandra): `spring.cassandra.ssl.*`, `CqlSession`, and SSL bundles.
+- [Spring Boot — SSL Bundles](https://docs.spring.io/spring-boot/reference/features/ssl.html): PEM and JKS/PKCS#12 trust material.
+- [Apache Cassandra — cqlsh](https://cassandra.apache.org/doc/stable/cassandra/managing/tools/cqlsh.html): `--ssl` and `cqlshrc`.
+- [Apache Cassandra — cqlshrc.sample](https://github.com/apache/cassandra/blob/trunk/conf/cqlshrc.sample): `[ssl]`, `certfile`, `validate`, `usercert`, and `userkey`.
+- [Oracle JDK — keytool](https://docs.oracle.com/en/java/javase/21/docs/specs/man/keytool.html): creating and inspecting trusted certificate entries.

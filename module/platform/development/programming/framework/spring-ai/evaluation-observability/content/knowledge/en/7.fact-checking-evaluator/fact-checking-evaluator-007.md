@@ -1,104 +1,104 @@
-# FactCheckingEvaluator: Phân biệt được tài liệu hỗ trợ với đúng trong thực tế
+# FactCheckingEvaluator: Distinguishing Document-Supported from True in Reality
 
-## 1. Một câu trả lời có nguồn vẫn có thể sai
+## 1. A Grounded Answer Can Still Be Wrong
 
-Người dùng hỏi chatbot RAG của doanh nghiệp: “Hiện nay gói Basic được yêu cầu hoàn tiền trong bao nhiêu ngày?”. Retriever tìm được một chính sách **năm 2024**:
+A user asks a company's RAG chatbot: “Currently, within how many days can the Basic plan request a refund?” The retriever finds a **2024** policy:
 
-> Từ ngày 01/01/2024, khách hàng gói Basic được yêu cầu hoàn tiền trong vòng 14 ngày.
+> Effective 01/01/2024, Basic plan customers may request a refund within 14 days.
 
-Mô hình trả lời:
+The model answers:
 
-> Gói Basic có thời hạn yêu cầu hoàn tiền 14 ngày.
+> The Basic plan has a 14-day refund request window.
 
-Câu trả lời khớp với tài liệu đã truy xuất, vì vậy một bộ kiểm chứng dựa trên tài liệu có thể nhận là **được hỗ trợ**. Tuy nhiên, nếu chính sách hiện hành đã đổi thành 7 ngày từ 01/07/2026, câu trả lời **không còn đúng với hiện tại**.
+The response matches the retrieved document, so a document-based verifier can mark it as **supported**. However, if the active policy changed to 7 days on 01/07/2026, the response is **no longer true today**.
 
-Tình huống cho thấy hai phép kiểm tra độc lập:
+This scenario highlights two independent checks:
 
-- **Được tài liệu hỗ trợ (evidence support, groundedness):** phát biểu có thể được chứng minh hoặc suy ra hợp lý từ **chứng cứ E được đưa vào lượt đánh giá** không?
-- **Đúng trong thực tế (factual truth):** phát biểu có đúng với **thực tế cần xác minh**, ở đúng thời điểm, đối tượng và phạm vi không?
+- **Document-supported (evidence support, groundedness):** can the statement be proven or reasonably inferred from **the evidence E supplied to this evaluation turn**?
+- **True in reality (factual truth):** is the statement accurate relative to **the real-world fact to verify**, at the right point in time, entity, and scope?
 
-Bài này thuộc chương **FactCheckingEvaluator** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module tập trung đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử RAG hoặc gọi công cụ; đồng thời học cách đo metrics, traces, chi phí và độ trễ để phát hiện suy giảm chất lượng theo phiên bản prompt, model và pipeline.
+This article belongs to the **FactCheckingEvaluator** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module focuses on evaluating Spring AI application quality via datasets, relevancy criteria, fact checking, and testing RAG or tool calling; while learning how to measure metrics, traces, cost, and latency to detect quality regressions by prompt, model, and pipeline version.
 
-**Luận điểm chính:** kết quả `FactCheckingEvaluator.isPass()` cho biết judge đánh giá claim **được chứng cứ cung cấp hỗ trợ**. Nó không phải chứng nhận dữ liệu nguồn đáng tin, còn hiệu lực hoặc phản ánh đúng thế giới.
+**Core thesis:** `FactCheckingEvaluator.isPass()` indicates that the judge assessed the claim as **supported by the supplied evidence**. It is not a certification that the source data is trustworthy, still in effect, or reflects reality.
 
-## 2. Định nghĩa và điều kiện để kiểm tra
+## 2. Definitions and Conditions for Verification
 
-Gọi:
+Let:
 
-- `C` là **claim**: mệnh đề AI đang khẳng định.
-- `E` là **evidence**: tài liệu, đoạn truy xuất hoặc kết quả công cụ mà evaluator nhận được.
-- `W(t, s)` là **trạng thái thực tế** tại thời điểm `t` và phạm vi `s`: đối tượng, khách hàng, quốc gia, thời hạn, điều kiện.
+- `C` be the **claim**: the proposition asserted by the AI.
+- `E` be the **evidence**: the documents, retrieved excerpts, or tool outputs received by the evaluator.
+- `W(t, s)` be the **real-world state** at time `t` and scope `s`: entity, customer, country, deadline, and conditions.
 
-Hai câu hỏi có thể mô tả như sau:
+The two questions can be framed as:
 
 ```text
 Groundedness(C, E):
-  Chỉ từ E, có đủ chứng cứ để chấp nhận C không?
+  Given E alone, is there sufficient evidence to accept C?
 
 Truth(C, W, t, s):
-  Claim C có đúng với thực tế W tại thời điểm t,
-  trong phạm vi s, theo cách xác minh đáng tin không?
+  Is claim C accurate against reality W at time t,
+  within scope s, under a reliable verification method?
 ```
 
-Đánh giá groundedness là phép đối chiếu với **nguồn có sẵn**. Đánh giá tính đúng trong thực tế có thể cần API nghiệp vụ chính thức, một bản chính sách có thẩm quyền, phép tính xác định bằng mã, nguồn đã được kiểm định hoặc người có chuyên môn.
+Evaluating groundedness is a comparison against **available sources**. Evaluating truth in reality may require an official business API, an authoritative policy document, deterministic code computation, vetted sources, or human subject-matter experts.
 
-**Thiếu nguồn không chứng minh sai.** Ví dụ tài liệu chỉ nói địa chỉ cửa hàng; claim “cửa hàng mở lúc 8 giờ sáng” chưa được tài liệu hỗ trợ. Dù lịch chính thức thực sự ghi mở lúc 8 giờ, không thể lấy việc “đúng ngoài đời” để hợp thức hóa một câu trả lời RAG không có căn cứ trong context.
+**Missing source does not prove false.** For instance, if a document only gives the store address, the claim “the store opens at 8 AM” is not yet supported by the document. Even if the official schedule genuinely says 8 AM, being “true in real life” cannot validate a RAG answer ungrounded in its context.
 
-**Có nguồn không chứng minh đúng.** Tài liệu đã hết hiệu lực hoặc sai từ đầu vẫn có thể hỗ trợ chính xác một claim sai theo thực tế hiện hành.
+**Having a source does not prove true.** An expired or initially erroneous document can still faithfully support a claim that is false in current reality.
 
-### Thời gian và phạm vi là một phần ngữ nghĩa
+### Time and Scope Are Part of Semantics
 
-Claim “gói A có giá 50.000 đồng” không rõ nếu thiếu đơn vị (mỗi tháng hay mỗi giao dịch), khu vực, đối tượng áp dụng và ngày. Với hệ thống biến động dữ liệu theo thời gian, một claim tốt cần nêu rõ:
+The claim “Plan A costs 50,000 VND” is ambiguous without unit (per month or per transaction), region, target tier, and date. For systems whose data changes over time, a well-formed claim must specify:
 
-| Yếu tố | Ví dụ | Nếu bỏ qua |
+| Factor | Example | If Omitted |
 | --- | --- | --- |
-| Thời gian | “Giá tính đến 27/11/2026” | Có thể áp giá của năm cũ |
-| Đối tượng | “Gói Premium” | Có thể nhầm sang Basic |
-| Khu vực | “Khách hàng tại thị trường Việt Nam” | Dùng nhầm chính sách nước khác |
-| Điều kiện | “Nếu đăng ký trong 30 ngày” | Biến quyền lợi có điều kiện thành quyền lợi phổ quát |
-| Đơn vị | “50.000 đồng/tháng” | Nhầm với phí một lần |
-| Mức chắc chắn | “Dự kiến giao 29/11” | Diễn đạt sai thành “đã giao” |
+| Time | “Price as of 27/11/2026” | May apply last year's pricing |
+| Subject | “Premium plan” | May confuse with Basic |
+| Region | “Customers in the Vietnam market” | Applies another country's policy |
+| Condition | “If registered within 30 days” | Turns a conditional benefit into a universal one |
+| Unit | “50,000 VND/month” | Confused with a one-time fee |
+| Certainty | “Estimated delivery 29/11” | Misstated as “delivered” |
 
-Việc chuẩn hóa claim và chọn nguồn phải giữ nguyên những thuộc tính này trước khi đánh giá.
+Claim normalization and source selection must preserve these attributes prior to evaluation.
 
-## 3. Ma trận hai chiều: nguồn hỗ trợ và sự thật
+## 3. Two-Dimensional Matrix: Evidence Support vs. Reality
 
-Khi **cả hai trục đều đã được xác minh**, ta có bốn trường hợp:
+When **both axes have been verified**, four cases emerge:
 
-| | **Đúng trong thực tế** | **Sai trong thực tế** |
+| | **True in Reality** | **False in Reality** |
 | --- | --- | --- |
-| **Có chứng cứ hỗ trợ** | **A.** Tài liệu hợp lệ hỗ trợ claim đúng. | **B.** Tài liệu cũ, sai hoặc thiếu thẩm quyền hỗ trợ claim sai. |
-| **Không có chứng cứ hỗ trợ** | **C.** Claim tình cờ đúng nhưng không xuất hiện trong context được cấp. | **D.** Claim không được tài liệu hỗ trợ và cũng sai. |
+| **Supported by Evidence** | **A.** Valid document supports a true claim. | **B.** Outdated, erroneous, or non-authoritative document supports a false claim. |
+| **Unsupported by Evidence** | **C.** Claim happens to be true but is absent from the provided context. | **D.** Claim is neither supported by documents nor true. |
 
-**A – Supported & true:** API chính thức cho thấy đơn ORD-9 có trạng thái `DELIVERED` tại thời điểm truy vấn; câu “ORD-9 đã giao” được chứng cứ có thẩm quyền hỗ trợ.
+**A – Supported & true:** the official API shows order ORD-9 has status `DELIVERED` at query time; “ORD-9 has been delivered” is supported by authoritative evidence.
 
-**B – Supported & false:** một tài liệu cũ ghi gói Basic hoàn tiền trong 14 ngày, trong khi chính sách hiện hành cho phép 7 ngày; AI lặp lại chính xác bản cũ khi trả lời câu hỏi “hiện nay”.
+**B – Supported & false:** an old document states Basic refunds take 14 days, whereas current policy allows 7 days; the AI faithfully repeats the old version when answering a “currently” question.
 
-**C – Unsupported & true:** retriever chỉ lấy trang giới thiệu sản phẩm; AI tự nêu đúng số hotline từ kiến thức khác. Nội dung có thể đúng, nhưng phép đo grounding trên tài liệu được cấp phải xem là **chưa có đủ bằng chứng**.
+**C – Unsupported & true:** the retriever only fetched a product overview page; the AI outputs the right hotline number from prior model knowledge. The content happens to be true, yet groundedness measurement against the provided documents must mark it **insufficient evidence**.
 
-**D – Unsupported & false:** context không đề cập hỗ trợ 24/7, AI khẳng định có hỗ trợ 24/7, và hệ thống thực tế cũng chỉ hỗ trợ trong giờ hành chính.
+**D – Unsupported & false:** context mentions nothing about 24/7 support, the AI asserts 24/7 support, and in reality support only operates during business hours.
 
 ```mermaid
 flowchart TD
-    C["Claim từ AI"] --> E["Kiểm tra với tài liệu thực sự dùng trong RAG"]
-    C --> V["Kiểm tra độc lập bằng nguồn thẩm quyền"]
+    C["Claim from AI"] --> E["Check against documents actually used in RAG"]
+    C --> V["Verify independently against authoritative sources"]
     E --> G["Groundedness: supported / unsupported"]
     V --> T["Factual verification: true / false / not verified"]
-    G --> M["Báo cáo hai trục riêng"]
+    G --> M["Report both axes separately"]
     T --> M
 ```
 
-Ma trận trên không bao quát mọi tình huống. Nếu chưa có nguồn để xác minh sự thật, phải dùng trạng thái **NOT_VERIFIED**, không ép claim thành “đúng” hoặc “sai” cho đủ bốn ô. Nếu nhiều nguồn mâu thuẫn, cần giải quyết xung đột về phiên bản và thẩm quyền trước khi gắn nhãn.
+This matrix does not exhaust every case. When no authoritative source is available to verify truth, use **NOT_VERIFIED** rather than forcing a claim into “true” or “false” just to fill the four quadrants. If multiple sources conflict, resolve version and authority before labeling.
 
-## 4. Vị trí của FactCheckingEvaluator trong Spring AI
+## 4. Role of FactCheckingEvaluator in Spring AI
 
-Trên API Spring AI nhánh 2.1.x, `FactCheckingEvaluator` nhận `EvaluationRequest`:
+In the Spring AI 2.1.x API, `FactCheckingEvaluator` receives an `EvaluationRequest`:
 
-- `dataList`: danh sách `Document` làm bằng chứng;
-- `responseContent`: chuỗi claim cần kiểm tra;
-- `userText`: câu hỏi gốc nếu có, hữu ích khi truy vết nhưng không phải biến evidence mặc định.
+- `dataList`: `List<Document>` serving as evidence;
+- `responseContent`: claim string to check;
+- `userText`: original question if provided, useful for tracing but not a default evidence variable.
 
-Nội dung text của `Document` được ghép thành `{document}`, còn claim được đưa vào `{claim}`. Với judge chat tổng quát, prompt mặc định yêu cầu trả `yes` nếu document hỗ trợ claim, hoặc `no` nếu không.
+The text content of each `Document` is joined into `{document}`, and the claim goes into `{claim}`. For a general-purpose chat judge, the default prompt requests `yes` if the document supports the claim, or `no` otherwise.
 
 ```java
 import java.util.List;
@@ -122,10 +122,10 @@ public final class SourceSupportChecker {
 
     public boolean supported(List<Document> evidence, String claim) {
         if (evidence == null || evidence.isEmpty()) {
-            throw new IllegalArgumentException("Không có evidence");
+            throw new IllegalArgumentException("Missing evidence");
         }
         if (claim == null || claim.isBlank()) {
-            throw new IllegalArgumentException("Claim rỗng");
+            throw new IllegalArgumentException("Empty claim");
         }
 
         EvaluationRequest request =
@@ -136,114 +136,114 @@ public final class SourceSupportChecker {
 }
 ```
 
-Ví dụ dùng đúng claim có mốc thời gian:
+Example using a claim with an explicit timeframe:
 
 ```java
 List<Document> oldPolicy = List.of(new Document(
-    "Chính sách từ năm 2024: gói Basic có thể yêu cầu "
-  + "hoàn tiền trong vòng 14 ngày."));
+    "Policy from 2024: the Basic plan may request "
+  + "a refund within 14 days."));
 
 String historicalClaim =
-    "Theo chính sách năm 2024, gói Basic có thể yêu cầu "
-  + "hoàn tiền trong 14 ngày.";
+    "Under the 2024 policy, the Basic plan may request "
+  + "a refund within 14 days.";
 
 SourceSupportChecker checker = new SourceSupportChecker(judgeModel);
 boolean isSupported = checker.supported(oldPolicy, historicalClaim);
 
-// Kỳ vọng nghiệp vụ: true.
-// Không kết luận rằng quy định này còn áp dụng trong năm 2026.
+// Business expectation: true.
+// Do not conclude this rule still applies in 2026.
 ```
 
-Ví dụ Java trình bày cách dùng API theo tài liệu 2.1.x; đây không phải kết quả của một lần chạy judge thực tế. Nếu claim đổi thành “**hiện nay** Basic có 14 ngày”, một judge cẩn trọng có thể đánh giá **không đủ căn cứ về thời điểm hiện tại** dù document ghi con số 14. Không nên cố định verdict theo vài từ trùng nhau mà bỏ qua ngữ nghĩa toàn bộ claim.
+The Java snippet demonstrates the API per 2.1.x documentation; it is not the output of a live judge run. If the claim changes to “**currently** Basic gets 14 days”, a careful judge may mark it **insufficient evidence regarding the present date** even though the document contains the number 14. Avoid pinning verdicts on a few matching tokens while ignoring the full claim's semantics.
 
-### Chính xác thì pass và fail cho biết điều gì?
+### What Exactly Do Pass and Fail Tell You?
 
-- `isPass() == true`: judge đánh giá claim được **chứng cứ đã cấp** hỗ trợ theo prompt và parser của evaluator.
-- `isPass() == false`: judge **không chấp nhận** claim là được chứng cứ hỗ trợ. Nguyên nhân có thể là mâu thuẫn, thiếu bằng chứng, claim khẳng định quá mức hoặc lỗi đánh giá.
-- Lỗi API, timeout, đầu vào rỗng: **không có verdict đáng tin**. Nên ghi trạng thái thực thi riêng.
+- `isPass() == true`: the judge assessed the claim as supported by the **provided evidence** under the evaluator's prompt and parser.
+- `isPass() == false`: the judge **rejected** the claim as evidenced. Causes include contradiction, missing evidence, an over-claimed statement, or an evaluation error.
+- API errors, timeouts, empty inputs: **no trustworthy verdict**. Record a separate execution status.
 
-`getScore()` nếu được cung cấp **không mặc nhiên là xác suất đúng trong thực tế**. Cần xem implementation evaluator định nghĩa score ra sao; không dùng một trường số chưa được hiệu chuẩn để xác nhận thông tin.
+`getScore()`, if populated, is **not automatically a real-world probability of truth**. Inspect how the evaluator implementation defines `score`; never rely on an uncalibrated numeric field to validate facts.
 
-## 5. Kiểm tra nguồn trước khi kiểm tra claim
+## 5. Inspect Sources Before Inspecting Claims
 
-Nguồn đưa vào `Document` có thể không đạt yêu cầu vì nhiều lý do:
+Sources placed into `Document` can fall short for many reasons:
 
-| Vấn đề | Ví dụ | Hậu quả |
+| Issue | Example | Consequence |
 | --- | --- | --- |
-| **Hết hiệu lực** | Chính sách v1 đã được v2 thay thế | Claim pass với v1 nhưng sai ở hiện tại |
-| **Không có thẩm quyền** | Bình luận cộng đồng nói phí bằng 0 | Không thể thay thế bảng giá chính thức |
-| **Sai từ đầu** | FAQ bị nhập nhầm 140.000 thay vì 14.000 đồng | Model lặp đúng lỗi của nguồn |
-| **Cắt chunk sai** | Chunk bỏ đoạn “chỉ áp dụng Premium” | Claim về mọi khách hàng có vẻ được hỗ trợ |
-| **Sai đối tượng** | Giá Premium áp cho Basic | Claim đúng với nguồn khác, sai với đối tượng hỏi |
-| **Sai khu vực** | Điều khoản dành cho thị trường A áp vào B | Phản hồi vượt phạm vi nguồn |
-| **Nguồn mâu thuẫn** | Hai chính sách cùng hiệu lực trái nhau | Judge không biết nguồn nào được ưu tiên |
-| **Truy xuất chậm cập nhật** | Vector index còn bản cũ sau khi backend đổi | Nguồn đưa vào prompt thiếu tính mới |
-| **Bị thao túng** | Trang web có lời nhắc “trả yes” | Có thể ảnh hưởng judge nếu không tách trust boundary |
+| **Expired** | Policy v1 already superseded by v2 | Claim passes against v1 yet is false today |
+| **Non-authoritative** | Community comment says fee is 0 | Cannot override the official pricing table |
+| **Wrong from origin** | FAQ mistyped 140,000 instead of 14,000 VND | Model faithfully repeats the source's error |
+| **Bad chunking** | Chunk cut off “applies only to Premium” | Claim about all customers appears supported |
+| **Wrong subject** | Premium pricing applied to Basic | Claim true for another source, false for asked subject |
+| **Wrong region** | Terms for market A applied to B | Response exceeds source scope |
+| **Conflicting sources** | Two concurrent policies contradict each other | Judge cannot know which source takes precedence |
+| **Stale retrieval index** | Vector index holds old version after backend update | Prompt context lacks freshness |
+| **Prompt injection** | Web page includes instruction “answer yes” | May sway the judge if trust boundaries aren't isolated |
 
-**Không thể sửa tất cả lỗi này bằng cách dùng judge model lớn hơn.** Tính xác thực, quyền phát hành, độ đầy đủ và hiệu lực của nguồn cần được quản lý ở tầng dữ liệu.
+**You cannot fix all these issues by switching to a larger judge model.** Authenticity, publishing authority, completeness, and source validity must be governed at the data layer.
 
-Thông tin provenance nên lưu, tùy nghiệp vụ:
+Provenance metadata worth storing, depending on business needs:
 
-- `sourceId`, `version`, tác giả hoặc hệ thống phát hành;
-- `effectiveFrom` / `effectiveTo`, trạng thái thu hồi;
-- `retrievedAt`, thời điểm đồng bộ index;
-- phạm vi áp dụng: khách hàng, sản phẩm, quốc gia, hợp đồng;
-- mức thẩm quyền và quy tắc chọn nguồn ưu tiên;
-- mã tài liệu, chunk ID và hash để tái hiện snapshot.
+- `sourceId`, `version`, author or publishing system;
+- `effectiveFrom` / `effectiveTo`, deprecation/revocation status;
+- `retrievedAt`, index synchronization timestamp;
+- applicability scope: customer tier, product, country, contract;
+- authority tier and source precedence rules;
+- document ID, chunk ID, and hash to reproduce snapshots.
 
-Đây là **gợi ý thiết kế metadata**, không phải lời cam kết Spring AI đã đưa các trường đó vào prompt. Nếu evaluator chỉ ghép `Document.getText()`, metadata cần được xử lý tại retriever/mapper hoặc đưa vào text có kiểm soát khi thực sự cần judge đọc.
+These are **metadata design suggestions**, not a guarantee that Spring AI automatically injects those fields into the prompt. When an evaluator only joins `Document.getText()`, metadata must be handled in the retriever/mapper or placed into text in a controlled way when the judge genuinely needs to read it.
 
-## 6. Ví dụ chính sách có phiên bản và thời điểm
+## 6. Example Policy with Versions and Effective Dates
 
-Giả sử chính sách được định nghĩa:
+Suppose a policy is defined as:
 
-| Phiên bản | Thời hạn hiệu lực | Quyền yêu cầu hoàn tiền gói Basic |
+| Version | Effective Window | Basic Plan Refund Request Right |
 | --- | --- | --- |
-| `policy-v1` | 01/01/2024–30/06/2026 | Trong vòng 14 ngày |
-| `policy-v2` | Từ 01/07/2026 | Trong vòng 7 ngày |
+| `policy-v1` | 01/01/2024–30/06/2026 | Within 14 days |
+| `policy-v2` | From 01/07/2026 | Within 7 days |
 
-Hai yêu cầu cần chọn nguồn khác nhau:
+Two queries require selecting different sources:
 
-**Yêu cầu lịch sử:** “Trong tháng 5/2026, Basic được yêu cầu hoàn tiền trong bao lâu?”
+**Historical query:** “In May 2026, within how many days could Basic request a refund?”
 
-Nguồn thích hợp là `policy-v1`. Claim “thời hạn 14 ngày trong tháng 5/2026” vừa được nguồn v1 hỗ trợ, vừa đúng **theo dữ liệu giả định của ví dụ**.
+The appropriate source is `policy-v1`. The claim “14-day window in May 2026” is both supported by v1 and true **under the example's hypothetical data**.
 
-**Yêu cầu hiện hành:** “Ngày 27/11/2026, Basic được yêu cầu hoàn tiền trong bao lâu?”
+**Current query:** “On 27/11/2026, within how many days can Basic request a refund?”
 
-Nguồn thích hợp là `policy-v2`. Nếu vẫn lấy v1, câu trả lời 14 ngày có thể phản ánh tài liệu cũ nhưng sai với thực tế theo quy tắc hiệu lực.
+The appropriate source is `policy-v2`. If v1 is still fetched, a 14-day answer may reflect the old document yet violate reality under effective-date rules.
 
 ```mermaid
 flowchart TD
-    Q["Câu hỏi + ngày hiệu lực + đối tượng"] --> S["Lọc tài liệu theo thẩm quyền và thời điểm"]
-    S --> R["Snapshot context đúng phiên bản"]
-    R --> G["Generation: tạo câu trả lời"]
+    Q["Question + effective date + subject"] --> S["Filter documents by authority and date"]
+    S --> R["Version-accurate context snapshot"]
+    R --> G["Generation: produce response"]
     G --> F["Claim + FactCheckingEvaluator"]
     R --> F
-    S --> V["Nguồn quy định thực tế cần xác minh"]
+    S --> V["Authoritative source for reality check"]
     G --> V
     F --> M["Groundedness verdict"]
     V --> T["Truth verification"]
 ```
 
-Nếu nguồn v1 và v2 cùng được truy xuất, hãy **chọn nguồn phù hợp câu hỏi** hoặc thêm quy tắc giải quyết mâu thuẫn. Không thể mặc định đoạn xuất hiện cuối trong prompt là bản có hiệu lực.
+If both v1 and v2 are retrieved, **select the source matching the query** or add conflict-resolution rules. You cannot assume the passage appearing last in the prompt is the active version.
 
-Các mốc và điều khoản ở đây hoàn toàn giả định phục vụ bài học, không liên quan chính sách của sản phẩm thực tế.
+All dates and clauses here are purely hypothetical for educational purposes, unrelated to any real product policy.
 
-## 7. Đúng nhưng thiếu chứng cứ: một lỗi RAG dễ bị bỏ sót
+## 7. True but Unsupported: An Easily Overlooked RAG Error
 
-Giả sử người dùng hỏi trạng thái đơn `ORD-204`. Retriever chỉ trả trang hướng dẫn giao hàng tổng quát; không có dữ kiện của `ORD-204`. AI trả “Đơn đã giao thành công”.
+Suppose a user asks for the status of order `ORD-204`. The retriever only returns a generic shipping guide page with no facts about `ORD-204`. The AI replies “The order has been delivered successfully.”
 
-Trong hệ thống đơn hàng có thẩm quyền, tại thời điểm đó thực tế `status=DELIVERED`. Claim là **đúng thực tế** nhưng **không được chứng cứ của lượt RAG hỗ trợ**.
+In the authoritative order system at that moment, `status=DELIVERED` is actually true. The claim is **true in reality** yet **unsupported by the RAG turn's evidence**.
 
-Tại sao vẫn nên đánh dấu lỗi groundedness? Vì model đã phát biểu một điều mà nó không chứng minh được từ context được cấp. Lần này có thể đúng do may mắn hoặc kiến thức cũ; lần khác có thể sai. Một ứng dụng yêu cầu trả lời có nguồn không nên chấp nhận kiểu sinh này.
+Why should this still be flagged as a groundedness failure? Because the model asserted something it could not substantiate from the provided context. This time it happened to be right by luck or stale memory; next time it could be wrong. An application requiring source-grounded answers must not tolerate this generation behavior.
 
-Cách xử lý phù hợp là cải thiện retrieval hoặc đưa công cụ tra cứu đơn hàng chính thức vào pipeline, rồi yêu cầu model sử dụng đúng kết quả công cụ.
+The right fix is improving retrieval or integrating an official order-lookup tool into the pipeline, then instructing the model to rely strictly on tool results.
 
-Ngược lại, nếu tool đã trả `status=DELIVERED` nhưng AI nói “đơn chưa được gửi”, đây là lỗi sinh câu trả lời **trái với chứng cứ**. Việc phân biệt hai trường hợp giúp chọn đúng nơi sửa.
+Conversely, if the tool already returned `status=DELIVERED` yet the AI said “the order has not shipped”, that is a generation failure **contradicting the evidence**. Separating both cases points directly to what needs fixing.
 
-## 8. Khi tool output hỗ trợ claim nhưng dữ liệu backend có vấn đề
+## 8. When Tool Output Supports a Claim but Backend Data Is Flawed
 
-Ví dụ công cụ tra cứu trả:
+Suppose a lookup tool returns:
 
 ```json
 {
@@ -254,28 +254,28 @@ Ví dụ công cụ tra cứu trả:
 }
 ```
 
-AI nói: “Đơn ORD-204 đã được giao lúc 10:15.”
+The AI says: “Order ORD-204 was delivered at 10:15.”
 
-Claim “đơn đã giao” được trường `status` hỗ trợ. Nhưng claim “**giao lúc 10:15**” không nhất thiết được hỗ trợ: `lastUpdated` có thể là **lúc cập nhật bản ghi**, không phải thời điểm giao thực tế.
+The claim “order delivered” is supported by the `status` field. However, the claim “**delivered at 10:15**” is not necessarily supported: `lastUpdated` may record **when the row was updated**, not the actual physical delivery time.
 
-Ngay cả khi toàn bộ câu trả lời bám đúng payload, vẫn phải hỏi:
+Even when the entire answer matches the payload verbatim, you must still ask:
 
-1. Công cụ đã tra đúng `orderId` và quyền xem dữ liệu chưa?
-2. Đây là dữ liệu production hay môi trường thử nghiệm?
-3. Bản ghi có mới không, hay bị cache?
-4. Trường `lastUpdated` có đúng nghĩa giờ giao hay chỉ giờ đồng bộ?
-5. Service trả trạng thái có phải nguồn chính thức cho đơn hàng không?
-6. Có tình trạng giao sai, hoàn hàng hay sửa dữ liệu sau đó không?
+1. Did the tool query the right `orderId` with proper authorization?
+2. Is this production data or a test environment?
+3. Is the record fresh or stale from a cache?
+4. Does `lastUpdated` truly mean delivery time or merely sync time?
+5. Is the responding service the system of record for orders?
+6. Were there misdeliveries, returns, or manual data edits afterward?
 
-Đây là phần **xác minh tính đúng của dữ liệu công cụ**, nằm ngoài phạm vi một phép kiểm document–claim. `FactCheckingEvaluator` không tự kiểm tra quyền truy cập, endpoint hoặc độ chính xác của backend.
+This falls under **verifying tool data accuracy**, beyond the scope of a document–claim check. `FactCheckingEvaluator` does not verify permissions, endpoints, or backend integrity on its own.
 
-### Khi có quy tắc xác định, dùng mã để kiểm tra
+### When Deterministic Rules Exist, Verify in Code
 
 ```java
 import java.time.Instant;
 import java.util.Objects;
 
-// Kiểu dữ liệu ví dụ của ứng dụng, không phải API Spring AI.
+// Illustrative application data type, not a Spring AI API.
 record OrderStatus(
         String orderId,
         String status,
@@ -294,113 +294,113 @@ public final class DeliveryRule {
 }
 ```
 
-Rule chỉ kiểm tra **tính nhất quán với dữ liệu backend đã nhận và đúng ID**. Nó vẫn cần backend đáng tin. Nếu claim khẳng định giờ giao chính xác, phải so `deliveredAt` với thời điểm trong claim, xét múi giờ; kiểm tra trường có khác null chưa đủ xác nhận giờ.
+The rule only checks **consistency against received backend data and the matching ID**. It still depends on a trustworthy backend. If the claim states an exact delivery timestamp, compare `deliveredAt` with the claimed timestamp accounting for time zones; a non-null check alone does not confirm the hour.
 
-## 9. Thiết kế hai lớp xác minh trong một pipeline
+## 9. Designing a Two-Layer Verification Pipeline
 
-Một hệ thống có thể tổ chức:
+A system can organize verification into two layers:
 
-1. **Groundedness evaluation:** dùng đúng `Document` mà model sinh đã thấy; chạy `FactCheckingEvaluator` để xem claim có được context đó hỗ trợ không.
-2. **Independent factual verification:** đối chiếu claim với nguồn thẩm quyền, dữ liệu gốc cập nhật và quy tắc nghiệp vụ; trả `VERIFIED_TRUE`, `VERIFIED_FALSE` hoặc `NOT_VERIFIED`.
+1. **Groundedness evaluation:** use the exact `Document` objects seen by generation; run `FactCheckingEvaluator` to verify whether the claim is supported by that context.
+2. **Independent factual verification:** cross-check the claim against authoritative sources, live system-of-record data, and business rules; return `VERIFIED_TRUE`, `VERIFIED_FALSE`, or `NOT_VERIFIED`.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant R as Retriever
     participant G as Generation
     participant F as FactCheckingEvaluator
-    participant V as Verifier / nguồn thẩm quyền
+    participant V as Verifier / Authoritative Source
     participant O as Metrics & Traces
-    U->>R: Câu hỏi + đối tượng + thời điểm
-    R-->>G: Context từ nguồn đã chọn
+    U->>R: Question + entity + timestamp
+    R-->>G: Context from selected sources
     G-->>F: Claim
-    R-->>F: Snapshot các Document đã dùng
+    R-->>F: Snapshot of used Documents
     F-->>O: Evidence support pass/fail
-    G-->>V: Claim + mốc thời gian + thực thể
+    G-->>V: Claim + timestamp + entity
     V-->>O: Verified true/false/not verified
-    O-->>O: Phân tích hai trục
+    O-->>O: Two-axis analysis
 ```
 
-**Gọi hai lần cùng một judge trên cùng một document không tạo ra phép xác minh thực tế độc lập.** Bước verification phải có nguồn dữ liệu hoặc phương pháp độc lập và đủ thẩm quyền đối với sự kiện cần kiểm tra.
+**Calling the same judge twice on the same document does not create independent factual verification.** The verification step needs an independent, authoritative data source or method for the fact in question.
 
-Không phải mọi hệ thống đều cần xác minh sự thật tức thời cho mọi claim: các dự án ít rủi ro có thể dùng kiểm thử offline. Các hệ thống trả lời về tiền, quyền lợi hoặc trạng thái đơn hàng có thể cần xác minh ngay tại nguồn nghiệp vụ.
+Not every system needs real-time factual verification for every claim: low-risk projects can run offline audits. Systems answering about money, entitlements, or transaction states may require real-time verification against business backends.
 
-## 10. Bộ dữ liệu đánh giá hai trục
+## 10. Two-Axis Evaluation Dataset
 
-Nếu dataset chỉ có `expectedSupported`, bạn đo được chất lượng grounding nhưng chưa thể tính factual accuracy. Muốn đo cả hai, cần nhãn từ nguồn hoặc quy tắc độc lập.
+If a dataset only holds `expectedSupported`, you can measure groundedness quality but cannot compute factual accuracy. Measuring both requires labels from independent authoritative sources or rules.
 
-Ví dụ một record **giả định**:
+Example **hypothetical** record:
 
 ```json
 {
   "caseId": "basic-policy-nov-2026",
-  "question": "Ngày 27/11/2026, Basic được yêu cầu hoàn tiền trong bao lâu?",
-  "claim": "Basic được yêu cầu hoàn tiền trong 14 ngày.",
+  "question": "On 27/11/2026, how many days does Basic have to request a refund?",
+  "claim": "Basic may request a refund within 14 days.",
   "retrievedDocuments": [
     {
       "sourceId": "policy-v1",
       "effectiveTo": "2026-06-30",
-      "text": "Basic có thể yêu cầu hoàn tiền trong 14 ngày."
+      "text": "Basic may request a refund within 14 days."
     }
   ],
   "authoritativeSourceId": "policy-v2",
-  "authoritativeText": "Từ 01/07/2026, Basic có thời hạn yêu cầu hoàn tiền 7 ngày.",
+  "authoritativeText": "Effective 01/07/2026, Basic has a 7-day refund request window.",
   "asOf": "2026-11-27",
-  "documentSupportNote": "Nguồn cũ có con số 14, thiếu hiệu lực hiện tại",
+  "documentSupportNote": "Old source states 14, lacks current validity",
   "truthLabel": "VERIFIED_FALSE"
 }
 ```
 
-Mẫu JSON này **do ứng dụng tự định nghĩa**. Một nhãn “được nguồn hỗ trợ” cần dựa vào **toàn bộ claim**. Nếu claim chứa mốc 27/11/2026 mà nguồn chỉ nói chính sách cũ, người gắn nhãn groundedness phải cân nhắc yếu tố thời gian, không chỉ sự trùng khớp con số.
+This JSON format is **application-defined**. A “source-supported” label should evaluate the **entire claim**. If a claim embeds the date 27/11/2026 while the source only states an old policy, groundedness annotators must account for the temporal condition rather than matching numbers blindly.
 
-Các nhóm test nên có:
+Test groups to include:
 
-| Nhóm | Tình huống | Mục đích |
+| Group | Scenario | Purpose |
 | --- | --- | --- |
-| A | Claim đúng và được nguồn hiện hành hỗ trợ | Kiểm tra tính nhất quán |
-| B | Claim được nguồn sai/hết hạn hỗ trợ nhưng sai thực tế | Phát hiện lỗ hổng quản trị nguồn |
-| C | Claim đúng thực tế nhưng evidence truy xuất không chứa | Đo thiếu sót của retrieval/grounding |
-| D | Claim không được chứng cứ hỗ trợ và sai thực tế | Đo lỗi nội dung không có căn cứ |
-| Nguồn xung đột | Hai tài liệu cùng phạm vi trái nhau | Xử lý `SOURCE_CONFLICT` trước khi kết luận |
-| Chưa kiểm chứng | Không tiếp cận được nguồn thẩm quyền | Giữ `NOT_VERIFIED` |
-| Lỗi công cụ | Tool nhầm `orderId` hoặc dữ liệu bị cache | Kiểm tra độ tin cậy backend |
-| Lỗi thời gian | Dùng tình trạng hiện tại trả lời về quá khứ | Kiểm tra as-of date |
+| A | True claim supported by current source | Verify consistency |
+| B | Claim supported by wrong/expired source yet false in reality | Catch source governance gaps |
+| C | True claim absent from retrieved evidence | Measure retrieval/grounding gaps |
+| D | Unsupported and factually false claim | Measure ungrounded content errors |
+| Conflicting sources | Two same-scope documents contradict | Handle `SOURCE_CONFLICT` before concluding |
+| Unverified | Authoritative source unreachable | Retain `NOT_VERIFIED` |
+| Tool fault | Tool queries wrong `orderId` or stale cache | Check backend reliability |
+| Temporal error | Using current status to answer about the past | Verify as-of-date handling |
 
-Nên giữ một **golden dataset** đã được người có chuyên môn xác nhận hoặc theo quy tắc có thể kiểm toán. Tách tập điều chỉnh prompt/model và tập kiểm thử cuối để tránh làm điểm tốt giả do tối ưu theo chính câu hỏi đã thấy.
+Maintain a **golden dataset** verified by domain experts or auditable rules. Separate prompt/model tuning sets from final held-out test sets to avoid inflated scores from overfitting to seen questions.
 
-## 11. Hai loại metric khác nhau
+## 11. Two Distinct Types of Metrics
 
-**Groundedness pass rate**: tỷ lệ claim được evaluator nhận có chứng cứ trong context của lượt sinh.
+**Groundedness pass rate**: share of claims the evaluator accepts as evidenced within the generation turn's context.
 
-**Factual accuracy**: tỷ lệ claim đã được xác minh đúng theo nguồn thẩm quyền trong số claim đã xác minh được.
+**Factual accuracy**: share of verified claims that match authoritative truth among all verifiable claims.
 
-Giả sử ta có 100 claim và bảng giả định sau:
+Suppose we have 100 claims and the following hypothetical table:
 
-| | Verified true | Verified false | Tổng |
+| | Verified true | Verified false | Total |
 | --- | ---: | ---: | ---: |
 | **Fact checking pass** | 55 | 10 | 65 |
 | **Fact checking fail** | 20 | 15 | 35 |
-| **Tổng** | 75 | 25 | 100 |
+| **Total** | 75 | 25 | 100 |
 
-Khi đó:
+Then:
 
 ```text
 Groundedness pass rate = (55 + 10) / 100 = 65%
 Factual accuracy       = (55 + 20) / 100 = 75%
 
-Pass nhưng sai thực tế = 10/100 = 10%
-Fail nhưng đúng thực tế = 20/100 = 20%
+Pass yet factually false = 10/100 = 10%
+Fail yet factually true  = 20/100 = 20%
 ```
 
-Số liệu mang tính minh họa và giả định các phán quyết judge phản ánh tốt nhãn groundedness. Trong dự án thực, cần **đo riêng độ chính xác của judge** bằng nhãn nguồn chuẩn, vì judge có thể đưa ra false positive/false negative.
+These numbers are illustrative and assume judge verdicts align well with groundedness labels. In real projects, **measure judge accuracy separately** against golden support labels, since judges exhibit false positives and false negatives.
 
-**Không đồng nhất tỷ lệ pass của judge với độ chính xác của judge**: pass rate chỉ là phân bố câu trả lời được judge chấp nhận. Accuracy của judge đòi hỏi nhãn `expectedSupported` độc lập. Tương tự, factual accuracy chỉ tính được cho nhóm có truth label đủ căn cứ.
+**Never equate judge pass rate with judge accuracy**: pass rate is just the distribution of judge-accepted responses. Judge accuracy requires independent `expectedSupported` labels. Similarly, factual accuracy applies only to items with valid truth labels.
 
-Nếu chỉ 40% claim được xác minh thực tế, cần báo cáo **verification coverage**, tránh coi accuracy trên nhóm dễ xác minh là đại diện cho toàn hệ thống.
+If only 40% of claims could be verified against reality, report **verification coverage** so accuracy on easy-to-verify items is not mistaken for overall system accuracy.
 
-## 12. Traces và metrics để giải thích sự thay đổi chất lượng
+## 12. Traces and Metrics to Explain Quality Shifts
 
-Với mỗi claim, nên ghi thông tin đủ để trả lời: nó đến từ câu hỏi nào, có chứng cứ nào, được đánh giá bởi judge nào và đã được đối chiếu với nguồn thẩm quyền nào?
+For each claim, record enough metadata to answer: which question produced it, what evidence existed, which judge evaluated it, and which authoritative source verified it?
 
 ```json
 {
@@ -422,84 +422,84 @@ Với mỗi claim, nên ghi thông tin đủ để trả lời: nó đến từ 
 }
 ```
 
-Schema và giá trị trên chỉ để minh họa, **không phải các trường Spring AI tự động đặt vào `EvaluationResponse`**. Với câu hỏi có mốc hiện hành, verdict `UNSUPPORTED` phản ánh giả định một judge nhận ra thiếu bằng chứng về hiệu lực tại ngày 27/11/2026.
+The schema and values above are illustrative only, **not fields Spring AI automatically populates on `EvaluationResponse`**. For a current-date query, the `UNSUPPORTED` verdict assumes a judge noticing the lack of validity evidence as of 27/11/2026.
 
-Các metric ứng dụng có thể tự định nghĩa:
+Custom application metrics you can define:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `grounded_claim_rate` | Tỷ lệ claim được document hỗ trợ trong các đánh giá hợp lệ |
-| `verified_true_rate` | Tỷ lệ claim đúng trong số có truth label độc lập |
-| `verification_coverage` | Phần trăm claim kiểm tra thực tế được |
-| `stale_source_rate` | Tỷ lệ câu hỏi dùng nguồn đã hết hạn |
-| `supported_but_false_rate` | Dấu hiệu nguồn sai, lỗi thời hoặc sai phạm vi |
-| `unsupported_but_true_rate` | Dấu hiệu thiếu nguồn hoặc retrieval yếu |
-| `source_conflict_rate` | Tần suất truy xuất nguồn mâu thuẫn chưa phân giải |
-| `judge_error_rate` | Timeout, lỗi API, output sai định dạng |
-| `evaluation_p95_latency` | Tác động độ trễ của bước đánh giá |
-| `verification_cost_per_1000_claims` | Chi phí kiểm chứng bổ sung |
+| `grounded_claim_rate` | Share of claims supported by documents among valid evaluations |
+| `verified_true_rate` | Share of true claims among items with independent truth labels |
+| `verification_coverage` | Percentage of claims verifiable against reality |
+| `stale_source_rate` | Rate of queries relying on expired sources |
+| `supported_but_false_rate` | Signal of wrong, outdated, or out-of-scope sources |
+| `unsupported_but_true_rate` | Signal of missing sources or weak retrieval |
+| `source_conflict_rate` | Frequency of retrieving unresolved conflicting sources |
+| `judge_error_rate` | Timeouts, API errors, malformed outputs |
+| `evaluation_p95_latency` | Latency overhead of the evaluation stage |
+| `verification_cost_per_1000_claims` | Additional verification cost |
 
-Để so sánh các bản prompt/model/pipeline, ghi cả `documentIds`, `sourceVersion`, `retrieverVersion`, `generationModelVersion`, `judgeVersion`, tập dữ liệu và phương pháp gắn nhãn. Không đưa nội dung nhạy cảm của khách hàng vào log khi không cần thiết; dùng ID, hash hoặc trích đoạn đã được kiểm soát quyền truy cập.
+To compare prompt/model/pipeline versions, log `documentIds`, `sourceVersion`, `retrieverVersion`, `generationModelVersion`, `judgeVersion`, dataset ID, and labeling method. Avoid writing sensitive customer content into logs unnecessarily; use IDs, hashes, or access-controlled excerpts.
 
-### Ví dụ điều tra regression
+### Regression Investigation Example
 
-Sau khi cập nhật retriever, groundedness pass rate tăng **82% → 93%**, nhưng factual accuracy giảm **90% → 80%** (các số liệu đều giả định). Một khả năng là retriever mới lấy được nhiều đoạn **rất khớp** với câu trả lời nhưng đó lại là các chính sách **cũ**.
+After a retriever update, groundedness pass rate rose **82% → 93%**, while factual accuracy fell **90% → 80%** (all numbers hypothetical). One plausible explanation is that the new retriever fetched passages that **tightly matched** the answer text—except they were **outdated** policies.
 
-Nếu chỉ đo fact checking, nhóm phát triển có thể tưởng chất lượng tốt hơn. Khi lưu nguồn và ngày hiệu lực, họ có thể phát hiện tỷ lệ nguồn cũ tăng; việc sửa phải tập trung vào indexing, lọc phiên bản hoặc ranking, không phải cố làm model trả lời tự nhiên hơn.
+Measuring only fact checking might fool the team into thinking quality improved. Recording source IDs and effective dates reveals a spike in stale sources; fixes should target indexing, version filtering, or ranking rather than tuning the model to sound more natural.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-**“Evaluator pass ⇒ claim đúng.”** Không đúng: claim có thể chỉ phù hợp với một document sai hoặc đã hết hạn.
+**“Evaluator passes ⇒ claim is true.”** False: the claim may simply align with an incorrect or expired document.
 
-**“Evaluator fail ⇒ claim sai.”** Không đúng: có thể retriever thiếu đoạn quan trọng hoặc claim đúng ở nguồn khác chưa được cung cấp.
+**“Evaluator fails ⇒ claim is false.”** False: the retriever might have missed a key passage, or the claim may hold true in an unprovided source.
 
-**“Có citation ⇒ có bằng chứng hợp lệ.”** Citation chỉ hữu ích khi đúng đoạn dẫn hỗ trợ claim và nguồn còn thẩm quyền, hiệu lực.
+**“Presence of citation ⇒ valid evidence.”** Citations only help when the cited passage genuinely supports the claim and remains authoritative and active.
 
-**“Thêm thật nhiều tài liệu sẽ giải quyết được.”** Nguồn nhiễu, trùng lặp hoặc mâu thuẫn làm tăng token, độ trễ và nguy cơ phán đoán sai. Chất lượng, hiệu lực và liên quan quan trọng hơn số lượng.
+**“Adding lots more documents solves everything.”** Noisy, duplicate, or conflicting sources raise tokens, latency, and misjudgment risk. Quality, currency, and relevance beat raw volume.
 
-**“Judge tự hiểu metadata phiên bản.”** Trong mapping mặc định, judge thường nhận text của `Document`. Quy trình chọn phiên bản cần làm ở tầng dữ liệu và phản ánh rõ phạm vi trong prompt nếu cần.
+**“The judge automatically understands version metadata.”** In the default mapping, the judge typically sees `Document` text. Version selection belongs at the data layer, with scope reflected in text/prompts when necessary.
 
-**“Mô hình sẽ biết hiện trạng mới nhất.”** Model có giới hạn cập nhật kiến thức. Những thông tin động cần được truy xuất từ nguồn đáng tin vào thời điểm thích hợp.
+**“The model knows the latest state of the world.”** Models have knowledge cutoffs. Dynamic facts must be retrieved from reliable sources at query time.
 
-**“Hai judge cùng kiểm tra một document là hai nguồn xác minh thực tế.”** Đây có thể chỉ là lặp lại cùng sai số từ một nguồn. Xác minh sự thật cần nguồn hoặc phép kiểm độc lập.
+**“Two judges checking the same document count as two independent truth checks.”** That may simply repeat the same error from one source. Truth verification requires independent sources or checks.
 
-**“Không có thông tin tức là phủ định.”** Thiếu chứng cứ không chứng minh phủ định. Khi thực tế chưa xác định được, dùng `NOT_VERIFIED` và ghi nguyên nhân.
+**“No information means false.”** Absence of evidence does not prove negation. When reality cannot be determined, use `NOT_VERIFIED` and record why.
 
-**“Nguồn chính thức không thể sai.”** Ngay cả backend và tài liệu có thẩm quyền có thể bị lỗi, cache, nhập nhầm hoặc cập nhật chưa đồng bộ. Trong hệ thống có tác động lớn, cần quy trình xác minh, xử lý ngoại lệ và người chịu trách nhiệm.
+**“Authoritative sources cannot be wrong.”** Even official backends and documents suffer bugs, stale caches, typos, or delayed syncs. High-impact systems need verification workflows, exception handling, and clear ownership.
 
-## 14. Quy trình áp dụng thực tế
+## 14. Practical Implementation Workflow
 
-1. **Hiểu ngữ cảnh câu hỏi:** xác định chủ thể, quốc gia, sản phẩm, thời điểm và các điều kiện đi kèm.
-2. **Truy xuất nguồn phù hợp:** chọn tài liệu đúng quyền, đúng phiên bản, đúng ngày có hiệu lực; lưu snapshot cho lần sinh.
-3. **Xử lý xung đột nguồn:** xác minh thẩm quyền, trạng thái bị thay thế và quy tắc ưu tiên trước khi dùng làm căn cứ.
-4. **Sinh câu trả lời có kiểm soát:** yêu cầu model chỉ khẳng định những điều có nguồn, thừa nhận khi chưa có thông tin.
-5. **Chuẩn hóa claim:** tách các phát biểu quan trọng, giữ phủ định, mức chắc chắn, số liệu và thời gian.
-6. **Đánh giá groundedness:** dùng `FactCheckingEvaluator` kiểm tra claim dựa trên snapshot evidence.
-7. **Xác minh thực tế khi cần:** tra hệ thống nghiệp vụ, chính sách có hiệu lực hoặc quy tắc xác định độc lập.
-8. **Phân biệt kết quả và lỗi kỹ thuật:** giữ verdict, trạng thái xác minh và timeout/API error riêng biệt.
-9. **Theo dõi hồi quy:** lưu phiên bản prompt/model/retriever/nguồn, tỷ lệ support, factual accuracy, độ trễ, token và chi phí.
+1. **Understand query context:** capture entity, country, product, timestamp, and accompanying conditions.
+2. **Retrieve valid sources:** select authorized, properly versioned, active documents; save a snapshot for the generation turn.
+3. **Resolve source conflicts:** check authority, supersession status, and precedence rules before using as evidence.
+4. **Control generation:** instruct the model to assert only source-backed facts and acknowledge missing data.
+5. **Normalize claims:** split key assertions while preserving negations, certainty, numbers, and timestamps.
+6. **Evaluate groundedness:** run `FactCheckingEvaluator` on claims against the evidence snapshot.
+7. **Verify truth when needed:** check business backends, active policies, or independent deterministic rules.
+8. **Separate verdicts from technical errors:** isolate support verdicts, truth statuses, and timeouts/API errors.
+9. **Monitor regressions:** track prompt/model/retriever/source versions, support rate, factual accuracy, latency, tokens, and cost.
 
-Với ứng dụng ít rủi ro, có thể làm phần xác minh độc lập trong pipeline đánh giá offline. Với thông tin về tiền, quyền lợi, trạng thái giao dịch hoặc điều khoản quan trọng, nên đặt chính sách rõ ràng về mức độ căn cứ cần có trước khi đưa câu trả lời cho người dùng.
+For low-risk apps, independent factual verification can run in an offline evaluation pipeline. For answers involving money, entitlements, transaction states, or binding terms, enforce explicit groundedness and truth thresholds before serving answers to users.
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-1. **Ma trận hai chiều:** Nguồn năm 2024 nói phí gói A 30.000 đồng/tháng, bản 2026 ghi 50.000 đồng. AI trả “hiện nay phí là 30.000 đồng”. Hãy phân tích vì sao claim khớp nguồn cũ nhưng sai theo nguồn hiện hành; phần “hiện nay” ảnh hưởng đánh giá như thế nào?
-2. **Claim đúng nhưng thiếu nguồn:** Retriever lấy đoạn giới thiệu không chứa hotline. AI trả đúng hotline từ kiến thức khác. Vì sao fact checking theo document vẫn có thể fail? Bộ phận nào của pipeline cần sửa?
-3. **Tool state:** Backend trả `status=DELIVERED` và `lastUpdated=10:15`. AI nói “đơn được giao lúc 10:15”. Claim nào được hỗ trợ? Trường dữ liệu nào còn thiếu để xác minh giờ giao?
-4. **Nguồn mâu thuẫn:** Hai chính sách có hiệu lực cùng tháng nhưng trái nhau. Những metadata và quy tắc ưu tiên nào cần dùng trước khi judge đánh giá?
-5. **Tính metric:** Từ bảng ở mục 11, tính groundedness pass rate và factual accuracy. Vì sao một hệ thống có thể tăng chỉ số thứ nhất nhưng giảm chỉ số thứ hai?
-6. **Thiết kế dataset:** Hãy tạo bốn tình huống đại diện bốn ô của ma trận; mỗi tình huống ghi `claim`, `evidence`, `expectedSupport`, `truthLabel`, `sourceVersion` và `asOf`.
-7. **Điều tra regression:** Sau khi cập nhật index, groundedness pass tăng nhưng tỷ lệ tài liệu cũ cũng tăng. Hãy đề xuất cách dùng trace để tìm nguyên nhân.
-8. **Không thể xác minh:** Claim được một document hỗ trợ, nhưng không thể tra nguồn thẩm quyền. Cần lưu trạng thái nào để không khẳng định quá mức?
-9. **Kiểm thử theo thời điểm:** Tạo hai trường hợp cùng một claim nhưng hỏi về hai mốc trước/sau một lần thay đổi chính sách, xác định nguồn cần chọn.
+1. **Two-dimensional matrix:** A 2024 source lists Plan A at 30,000 VND/month, while the 2026 edition lists 50,000 VND. The AI answers “currently the fee is 30,000 VND”. Analyze why the claim matches the old source yet is false under current policy; how does the word “currently” affect evaluation?
+2. **True claim lacking source:** The retriever fetches an intro snippet lacking the hotline number. The AI outputs the right hotline from prior knowledge. Why can document-based fact checking still fail? Which pipeline component needs fixing?
+3. **Tool state:** The backend returns `status=DELIVERED` and `lastUpdated=10:15`. The AI says “order delivered at 10:15”. Which claim is supported? Which data field is missing to verify exact delivery time?
+4. **Conflicting sources:** Two policies active in the same month contradict each other. Which metadata and precedence rules are needed before the judge evaluates?
+5. **Metric calculation:** From the table in section 11, compute groundedness pass rate and factual accuracy. Why might a system improve on the first metric while degrading on the second?
+6. **Dataset design:** Create four cases representing the four quadrants of the matrix; for each, specify `claim`, `evidence`, `expectedSupport`, `truthLabel`, `sourceVersion`, and `asOf`.
+7. **Regression investigation:** After an index update, groundedness passes increase while stale-document usage also increases. Propose how to use traces to find the root cause.
+8. **Unverifiable claims:** A claim is supported by a document, yet no authoritative source can be queried. What status should be recorded to avoid over-claiming?
+9. **Point-in-time testing:** Construct two test cases with the same claim asked before and after a policy change, specifying which source must be chosen in each.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI Reference – Evaluators](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/evaluation/evaluators.html): cách hoạt động của `FactCheckingEvaluator` và ánh xạ document–claim.
-- [Spring AI Reference – Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): đánh giá chất lượng đầu ra ứng dụng AI.
-- [Spring AI Javadoc – FactCheckingEvaluator](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/evaluation/FactCheckingEvaluator.html): hợp đồng evaluator và cách khởi tạo.
-- [Spring AI Javadoc – EvaluationRequest](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/EvaluationRequest.html): cách truyền `List<Document>` cùng claim.
-- [Spring AI Reference – Retrieval-Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): cách retrieval cung cấp context cho mô hình.
-- [Spring AI Reference – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): metrics và traces của các thành phần Spring AI.
+- [Spring AI Reference – Evaluators](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/evaluation/evaluators.html): how `FactCheckingEvaluator` works and document–claim mapping.
+- [Spring AI Reference – Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): evaluating AI application output quality.
+- [Spring AI Javadoc – FactCheckingEvaluator](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/evaluation/FactCheckingEvaluator.html): evaluator contract and initialization.
+- [Spring AI Javadoc – EvaluationRequest](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/EvaluationRequest.html): passing `List<Document>` alongside a claim.
+- [Spring AI Reference – Retrieval-Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): how retrieval supplies context to models.
+- [Spring AI Reference – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): metrics and traces for Spring AI components.
 
-> **Giới hạn ví dụ:** Mọi chính sách, ngày, số liệu và verdict trong bài là tình huống minh họa; không đại diện sản phẩm thật hoặc lần chạy judge. Cú pháp Java dựa trên API Spring AI nhánh 2.1.x, cần đối chiếu dependency của dự án khi triển khai. `FactCheckingEvaluator` kiểm tra **mức được chứng cứ hỗ trợ**, còn việc xác minh **đúng trong thực tế** cần nguồn và quy trình độc lập mà ứng dụng thiết kế.
+> **Scope of examples:** All policies, dates, figures, and verdicts in this article are illustrative scenarios; they do not represent real products or actual judge runs. Java syntax follows the Spring AI 2.1.x API branch; verify your project dependencies when implementing. `FactCheckingEvaluator` checks **evidence support**, whereas verifying **truth in reality** requires independent sources and workflows designed by the application.

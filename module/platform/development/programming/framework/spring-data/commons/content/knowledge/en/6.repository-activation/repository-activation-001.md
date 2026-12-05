@@ -1,33 +1,33 @@
-# Quét package và nhận diện giao diện repository
+# Package Scanning and Repository Interface Detection
 
-Khai báo một interface kế thừa `Repository` hoặc `CrudRepository` mới chỉ mô tả contract. Để ứng dụng có một bean repository có thể inject và sử dụng, hạ tầng Spring Data còn phải **tìm thấy interface, nhận diện đúng mô-đun quản lý và đăng ký các thành phần tạo implementation**.
+Declaring an interface that extends `Repository` or `CrudRepository` only describes a contract. For the application to have a repository bean that can be injected and used, the Spring Data infrastructure must also **locate the interface, identify the correct managing module, and register the components that create the implementation**.
 
-Một lỗi phổ biến là repository đã viết đúng nhưng nằm ngoài phạm vi quét. Một lỗi khác là mở rộng component scan rồi cho rằng entity và repository chắc chắn cũng được quét theo cùng phạm vi.
+A common mistake is writing a repository correctly but placing it outside the scanning scope. Another mistake is widening component scanning and assuming that entities and repositories will automatically be scanned under the same scope.
 
-Bài học thuộc chương **Kích hoạt repository** của mô-đun **SPRING_DATA_COMMONS**. Chúng ta tìm hiểu package nào được quét, interface nào được nhận diện và cách xác định một lỗi thuộc khâu quét hay thuộc những bước tích hợp khác.
+This lesson belongs to the **Repository Activation** chapter of the **SPRING_DATA_COMMONS** module. We will explore which packages are scanned, which interfaces are detected, and how to determine whether an error belongs to the scanning phase or to other integration steps.
 
-## 1. Quét repository phục vụ việc gì?
+## 1. What Does Repository Scanning Do?
 
-Quét repository là quá trình tìm các khai báo repository trong những package được cấu hình trên classpath.
+Repository scanning is the process of finding repository declarations within configured packages on the classpath.
 
-Hạ tầng cần xác định:
+The infrastructure needs to determine:
 
-1. Những interface nào nằm trong phạm vi tìm kiếm.
-2. Interface nào đáp ứng quy tắc nhận diện repository.
-3. Interface nào chỉ là contract cơ sở cần bỏ qua.
-4. Mô-đun lưu trữ nào chịu trách nhiệm xử lý.
-5. Những bean definition và thành phần factory nào cần được đăng ký.
+1. Which interfaces fall within the search scope.
+2. Which interfaces satisfy the repository detection rules.
+3. Which interfaces are only base contracts to be ignored.
+4. Which store module is responsible for handling them.
+5. Which bean definitions and factory components need to be registered.
 
-Có thể hình dung theo trách nhiệm:
+You can visualize this by responsibility:
 
 ```mermaid
 flowchart TD
-    A["Cấu hình kích hoạt repository"]
-    B["Phạm vi package trên classpath"]
-    C["Ứng viên interface repository"]
-    D["Metadata, bộ lọc và mô-đun quản lý"]
-    E["Đăng ký hạ tầng tạo repository bean"]
-    F["Repository có thể được inject và thực thi"]
+    A["Repository activation configuration"]
+    B["Package scope on the classpath"]
+    C["Candidate repository interfaces"]
+    D["Metadata, filters, and managing module"]
+    E["Register repository bean creation infrastructure"]
+    F["Repository can be injected and executed"]
 
     A --> B
     B --> C
@@ -36,50 +36,50 @@ flowchart TD
     E --> F
 ```
 
-Sơ đồ không có nghĩa mọi bước luôn hoàn thành ngay tại cùng một thời điểm. Cách khởi tạo bean và bootstrap có thể làm thời điểm phát hiện lỗi khác nhau.
+The diagram does not mean every step always completes at the exact same moment. Bean initialization and bootstrap modes can cause errors to surface at different times.
 
-Quét không phải việc tự viết source code implementation vào thư mục dự án. Hạ tầng thường cung cấp proxy và các thành phần thực thi ở runtime.
+Scanning does not mean generating implementation source code into the project directory. The infrastructure typically provides proxies and execution components at runtime.
 
-## 2. Commons cung cấp nền tảng, mô-đun cụ thể kích hoạt tích hợp
+## 2. Commons Provides the Foundation; Specific Modules Activate Integration
 
-Spring Data Commons có marker `Repository`, metadata và nhiều thành phần hạ tầng dùng chung. Tuy nhiên, việc tạo repository truy cập một kho dữ liệu vẫn cần mô-đun tương ứng.
+Spring Data Commons provides the `Repository` marker, metadata, and many shared infrastructure components. However, creating a repository that accesses a data store still requires the corresponding module.
 
-| Môi trường | Cơ chế kích hoạt tiêu biểu |
+| Environment | Typical activation mechanism |
 | --- | --- |
-| Spring Data JPA | `@EnableJpaRepositories` hoặc auto-configuration phù hợp |
-| Spring Data MongoDB | `@EnableMongoRepositories` hoặc auto-configuration phù hợp |
-| Mô-đun Spring Data khác | Cơ chế cấu hình được mô-đun đó hỗ trợ |
+| Spring Data JPA | `@EnableJpaRepositories` or appropriate auto-configuration |
+| Spring Data MongoDB | `@EnableMongoRepositories` or appropriate auto-configuration |
+| Other Spring Data modules | Configuration mechanism supported by that module |
 
-Không có lý do để suy ra một annotation chung bất kỳ sẽ tự chọn được mọi loại kho dữ liệu chỉ từ tên interface.
+There is no basis to assume that any single generic annotation will automatically select every type of data store solely from an interface name.
 
-Ví dụ JPA cần entity mapping, JPA provider và hạ tầng kết nối. Quét đúng package không thay thế những điều kiện này.
+For example, JPA requires entity mapping, a JPA provider, and connection infrastructure. Scanning the right package does not replace these prerequisites.
 
-Bài học dùng ví dụ **Spring Boot 3.x, Spring Data JPA và Jakarta Persistence** để có cấu hình cụ thể. Các import của Spring Boot trong ví dụ thuộc dòng 3.x; khi áp dụng cho dự án, cần dùng bộ phiên bản tương thích của chính dự án.
+This lesson uses **Spring Boot 3.x, Spring Data JPA, and Jakarta Persistence** in its examples to provide concrete configurations. The Spring Boot imports in the examples belong to the 3.x line; when applying them to a project, use the compatible version set of your own project.
 
-## 3. Ba phạm vi quét cần phân biệt
+## 3. Three Scanning Scopes to Distinguish
 
-| Cơ chế | Đối tượng chính được tìm | Ví dụ |
+| Mechanism | Primary target found | Examples |
 | --- | --- | --- |
-| Component scan | Các component Spring thông thường | Service, controller, configuration, class được đánh dấu phù hợp |
-| Repository scan | Interface repository để hạ tầng tạo bean | `ProductRepository extends CrudRepository<...>` |
-| Entity scan trong môi trường JPA | Kiểu được đưa vào mô hình persistence | `Product` có `@Entity` |
+| Component scan | Regular Spring components | Services, controllers, configurations, appropriately annotated classes |
+| Repository scan | Repository interfaces for infrastructure bean creation | `ProductRepository extends CrudRepository<...>` |
+| Entity scan in a JPA environment | Types included in the persistence model | `Product` annotated with `@Entity` |
 
-Ba phạm vi có thể được thiết lập thuận tiện từ cùng một package gốc, nhưng không phải một cơ chế duy nhất.
+The three scopes can be conveniently configured from the same root package, but they are not a single mechanism.
 
-Các suy luận sau đều thiếu căn cứ:
+The following assumptions are all unfounded:
 
-- “Service đã được inject thì repository trong package khác chắc chắn đã được quét.”
-- “Repository được tìm thấy thì entity tương ứng chắc chắn thuộc persistence unit.”
-- “Thêm `@ComponentScan` rộng hơn là đủ để sửa mọi lỗi repository.”
-- “`@EnableJpaRepositories` cũng quét mọi service và cấu hình kết nối.”
+- “Because the service was injected, repositories in another package must already have been scanned.”
+- “Because the repository was found, the corresponding entity must belong to the persistence unit.”
+- “Widening `@ComponentScan` is enough to fix all repository errors.”
+- “`@EnableJpaRepositories` also scans all services and connection configurations.”
 
-Khi gặp lỗi, hãy xác định đúng loại đối tượng chưa được nhận diện trước khi thay đổi cấu hình.
+When encountering an error, identify the exact type of object that was not detected before changing any configuration.
 
-## 4. Một interface được nhận diện như thế nào?
+## 4. How Is an Interface Detected?
 
-### 4.1. Kế thừa marker repository
+### 4.1. Extending a Repository Marker
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.repository.Repository;
@@ -89,7 +89,7 @@ public interface ProductRepository
 }
 ```
 
-Hoặc kế thừa qua interface có sẵn:
+Or extending through a pre-built interface:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -99,18 +99,18 @@ public interface ProductRepository
 }
 ```
 
-Việc nhận diện có thể đi qua hệ phân cấp interface, không chỉ nhìn đúng một dòng `extends Repository` trực tiếp.
+Detection can traverse the interface hierarchy, rather than only looking at a single direct `extends Repository` line.
 
-Tên kết thúc bằng `Repository` không phải điều kiện đủ. Một interface thông thường như sau không tự tham gia mô hình repository chỉ nhờ tên:
+A name ending in `Repository` is not a sufficient condition. A plain interface like the following does not participate in the repository model solely because of its name:
 
 ```java
 public interface ProductRepository {
 }
 ```
 
-### 4.2. Khai báo bằng @RepositoryDefinition
+### 4.2. Declaring with @RepositoryDefinition
 
-Một cách mô tả khác là:
+Another way to describe a repository is:
 
 ```java
 import java.util.Optional;
@@ -127,26 +127,26 @@ public interface ProductLookup {
 }
 ```
 
-Interface vẫn cần nằm trong phạm vi được cơ chế repository phù hợp phát hiện.
+The interface still needs to reside within a scope discovered by the appropriate repository mechanism.
 
-`@RepositoryDefinition` không phải `org.springframework.stereotype.Repository`. Annotation stereotype `@Repository` trên một interface bất kỳ không tự làm component scanning thông thường sinh implementation cho abstract method.
+`@RepositoryDefinition` is not `org.springframework.stereotype.Repository`. Putting the `@Repository` stereotype annotation on an arbitrary interface does not make regular component scanning generate implementations for abstract methods.
 
-### 4.3. Nhận diện chưa đồng nghĩa thực thi được
+### 4.3. Detection Does Not Guarantee Executability
 
-Một interface có thể đáp ứng quy tắc nhận diện nhưng vẫn lỗi vì:
+An interface may pass detection rules and still fail because:
 
-- Không phân giải được kiểu miền hoặc kiểu ID.
-- Mô-đun không xác định được interface thuộc kho dữ liệu nào.
-- Entity chưa được mapping.
-- Phương thức truy vấn không hợp lệ.
-- Fragment cần thiết chưa được nối.
-- Hạ tầng kết nối hoặc giao dịch chưa đầy đủ.
+- The domain type or ID type cannot be resolved.
+- The module cannot determine which data store the interface belongs to.
+- The entity is not mapped.
+- A query method is invalid.
+- A required fragment is not wired.
+- Connection or transaction infrastructure is incomplete.
 
-Quét package trả lời câu hỏi “có tìm trong đúng vùng và có ứng viên không?”. Các bước sau còn phải làm contract có thể thực thi.
+Package scanning answers the question “did we search the right region and find candidates?”. Subsequent steps must still make the contract executable.
 
-## 5. Cấu trúc package thuận tiện với Spring Boot
+## 5. Convenient Package Structure with Spring Boot
 
-Một bố cục đơn giản là đặt lớp ứng dụng ở package cha:
+A simple layout places the application class in the parent package:
 
 ```text
 example.catalog
@@ -162,7 +162,7 @@ example.catalog.service
   CatalogService
 ```
 
-Lớp ứng dụng:
+The application class:
 
 ```java
 package example.catalog;
@@ -179,17 +179,17 @@ public class CatalogApplication {
 }
 ```
 
-Với starter JPA và các điều kiện auto-configuration phù hợp, package của lớp ứng dụng là điểm gốc thuận tiện để hạ tầng mặc định phát hiện repository và entity ở các package con.
+With the JPA starter and appropriate auto-configuration conditions, the application class's package serves as a convenient root for default infrastructure to discover repositories and entities in subpackages.
 
-Trong bố cục này, thường không cần thêm `@EnableJpaRepositories` hoặc `@EntityScan` chỉ để lặp lại phạm vi đã phù hợp.
+In this layout, you typically do not need to add `@EnableJpaRepositories` or `@EntityScan` just to repeat an already suitable scope.
 
-Tuy vậy, việc có một dòng `@SpringBootApplication` không chứng minh mọi auto-configuration đều được áp dụng. Dependency, cấu hình loại trừ, thuộc tính và những bean do ứng dụng khai báo có thể ảnh hưởng điều kiện kích hoạt.
+However, having a `@SpringBootApplication` annotation does not prove that every auto-configuration is applied. Dependencies, exclusion settings, properties, and application-declared beans can all affect activation conditions.
 
-Không đặt lớp ứng dụng vào default package. Hãy dùng package có tên rõ ràng để phạm vi phát hiện có chủ đích và dễ kiểm soát.
+Do not place the application class in the default package. Use an explicitly named package so that the discovery scope is intentional and easy to control.
 
-## 6. Ví dụ entity và repository để quan sát việc nhận diện
+## 6. Entity and Repository Example for Observing Detection
 
-Entity tối thiểu:
+Minimal entity:
 
 ```java
 package example.catalog.domain;
@@ -244,15 +244,15 @@ public interface ProductRepository
 }
 ```
 
-Không cần gắn `@Repository` lên interface trên để hạ tầng repository tạo bean trong cấu hình phù hợp.
+You do not need to place `@Repository` on this interface for the repository infrastructure to create a bean under proper configuration.
 
-Phương thức `findByName` sẽ được phân tích theo thuộc tính `name` của `Product`. Nếu viết sai tên thuộc tính, lỗi đó thuộc phần tạo/xác thực query, dù interface đã được tìm thấy thành công.
+The `findByName` method will be parsed against the `name` property of `Product`. If the property name is misspelled, that error belongs to query creation/validation, even though the interface itself was found successfully.
 
-Điều này giúp tách hai nhóm lỗi: không nhận diện được repository và đã nhận diện nhưng không thể khởi tạo đúng hành vi.
+This helps separate two failure categories: failing to detect the repository vs. detecting it but failing to initialize its behavior properly.
 
-## 7. Khi cần chỉ định package bằng @EnableJpaRepositories
+## 7. When You Need to Specify Packages with @EnableJpaRepositories
 
-Nếu muốn kích hoạt JPA repository một cách tường minh, có thể dùng:
+If you want to enable JPA repositories explicitly, you can use:
 
 ```java
 package example.catalog.config;
@@ -268,52 +268,52 @@ public class CatalogRepositoryConfiguration {
 }
 ```
 
-`basePackages` nhận tên package Java, không phải đường dẫn source:
+`basePackages` takes Java package names, not source directory paths:
 
 ```text
-Đúng: example.catalog.repository
+Correct: example.catalog.repository
 
-Không phải:
+Not:
 src/main/java/example/catalog/repository
 ```
 
-Phạm vi tìm kiếm thông thường bao gồm package được chỉ định và các package con.
+The search scope normally includes the specified package and its subpackages.
 
-### 7.1. Mặc định không có tham số dựa vào vị trí cấu hình
+### 7.1. Defaults Without Arguments Depend on the Configuration Location
 
-Khi dùng `@EnableJpaRepositories` mà không chỉ định base package, điểm gốc mặc định là package của lớp cấu hình mang annotation.
+When using `@EnableJpaRepositories` without specifying base packages, the default root is the package of the configuration class carrying the annotation.
 
-Vì vậy, nếu lớp cấu hình nằm ở:
+Therefore, if the configuration class resides in:
 
 ```text
 example.catalog.config
 ```
 
-còn repository ở:
+while the repository resides in:
 
 ```text
 example.catalog.repository
 ```
 
-thì hai package là anh em. Quét từ `example.catalog.config` không tự bao gồm package `example.catalog.repository`.
+the two packages are siblings. Scanning from `example.catalog.config` does not automatically include `example.catalog.repository`.
 
-Đây là lý do một annotation kích hoạt đã có mặt nhưng không tìm được repository nào.
+This is why an activation annotation can be present yet fail to find any repositories.
 
-### 7.2. Cấu hình cũng phải được nạp
+### 7.2. The Configuration Must Also Be Loaded
 
-Một class có `@Configuration` không tự có hiệu lực nếu nó không được application context nạp qua component scan, import hoặc cơ chế đăng ký phù hợp.
+A class annotated with `@Configuration` does not automatically take effect if it is not loaded into the application context via component scanning, import, or an appropriate registration mechanism.
 
-Nếu lớp ứng dụng nằm ngoài vùng của cấu hình, cần đưa cấu hình vào context một cách tường minh. Không chỉ kiểm tra nội dung annotation; hãy kiểm tra cả việc lớp cấu hình có được sử dụng hay không.
+If the application class sits outside the configuration's scope, the configuration must be brought into the context explicitly. Do not inspect only the annotation attributes; also verify whether the configuration class is actually being used.
 
-### 7.3. Không thêm nhiều cấu hình trùng nhau để thử
+### 7.3. Do Not Add Multiple Overlapping Configurations as a Workaround
 
-Hai cấu hình quét chồng phạm vi có thể cùng cố đăng ký một repository. Khi đó, bạn có thể gặp lỗi đăng ký trùng hoặc hành vi cấu hình khó theo dõi.
+Two configurations scanning overlapping scopes may both attempt to register the same repository. When that happens, you may encounter duplicate registration errors or hard-to-trace configuration behavior.
 
-Nên chọn một cơ chế rõ ràng cho từng vùng repository: dựa vào mặc định phù hợp hoặc cấu hình tường minh theo nhu cầu thực tế.
+Choose one clear mechanism for each repository region: rely on the appropriate default or configure explicitly according to actual needs.
 
-## 8. basePackageClasses: dùng kiểu làm mốc package
+## 8. basePackageClasses: Using a Type as a Package Anchor
 
-Thay vì chuỗi tên package, có thể tham chiếu một kiểu nằm trong package cần quét:
+Instead of package name strings, you can reference a type located in the package to be scanned:
 
 ```java
 package example.catalog.config;
@@ -331,11 +331,11 @@ public class CatalogRepositoryConfiguration {
 }
 ```
 
-Điểm cần hiểu: `basePackageClasses` chọn **package của kiểu được tham chiếu**, không chỉ đăng ký duy nhất kiểu đó. Những repository khác trong vùng package phù hợp cũng có thể được phát hiện.
+Key point: `basePackageClasses` selects the **package of the referenced type**, rather than registering only that single type. Other repositories in the corresponding package region can also be discovered.
 
-Ưu điểm là việc đổi package bằng công cụ refactor dễ được theo dõi hơn so với một chuỗi viết tay.
+The advantage is that package renames via refactoring tools are tracked more reliably than hand-typed strings.
 
-Bạn cũng có thể tạo một kiểu marker không có hành vi trong package để làm mốc:
+You can also create a behaviorless marker type inside the package to serve as an anchor:
 
 ```java
 package example.catalog.repository;
@@ -344,18 +344,18 @@ public interface CatalogRepositoryPackage {
 }
 ```
 
-Marker package này không cần kế thừa `Repository`. Nó chỉ phục vụ việc tham chiếu package trong cấu hình, không phải một repository dữ liệu cần được tạo bean.
+This package marker does not need to extend `Repository`. It only serves to reference the package in configuration, not as a data repository needing a bean.
 
-Hai loại “marker” có mục đích khác nhau:
+The two kinds of “markers” serve different purposes:
 
-| Kiểu | Điều được đánh dấu |
+| Type | What it marks |
 | --- | --- |
-| `Repository<Product, Long>` | Contract repository và thông tin kiểu miền |
-| `CatalogRepositoryPackage` trong ví dụ | Vị trí package để cấu hình tham chiếu |
+| `Repository<Product, Long>` | Repository contract and domain type information |
+| `CatalogRepositoryPackage` in the example | Package location for configuration reference |
 
-## 9. Ví dụ repository và entity nằm ngoài package lớp ứng dụng
+## 9. Example with Repositories and Entities Outside the Application Package
 
-Giả sử cấu trúc là:
+Suppose the structure is:
 
 ```text
 example.launcher
@@ -371,7 +371,7 @@ example.catalog.repository
   ProductRepository
 ```
 
-Package `example.catalog` không phải package con của `example.launcher`. Cấu hình tường minh giúp làm rõ cả entity lẫn repository.
+The package `example.catalog` is not a subpackage of `example.launcher`. Explicit configuration clarifies both entities and repositories.
 
 ```java
 package example.catalog.config;
@@ -392,7 +392,7 @@ public class CatalogPersistenceConfiguration {
 }
 ```
 
-Lớp ứng dụng import cấu hình:
+The application class imports the configuration:
 
 ```java
 package example.launcher;
@@ -413,30 +413,30 @@ public class LauncherApplication {
 }
 ```
 
-Các ví dụ bố cục mặc định và bố cục ngoài package là những phương án thay thế để học phạm vi quét, không yêu cầu chạy đồng thời hai lớp ứng dụng.
+The default-layout and out-of-package-layout examples are alternative setups for learning scanning scopes; they do not require running two application classes at the same time.
 
-Trong phương án này:
+In this approach:
 
-- `@Import` bảo đảm cấu hình persistence được đưa vào context.
-- `@EnableJpaRepositories` chỉ rõ vùng repository.
-- `@EntityScan` chỉ rõ vùng entity trong môi trường Spring Boot đang minh họa.
-- Cấu hình datasource và hạ tầng JPA vẫn phải có.
+- `@Import` ensures the persistence configuration is included in the context.
+- `@EnableJpaRepositories` specifies the repository region.
+- `@EntityScan` specifies the entity region in the illustrated Spring Boot environment.
+- Datasource configuration and JPA infrastructure must still be present.
 
-### Vì sao chỉ scanBasePackages chưa đủ?
+### Why Is scanBasePackages Alone Not Enough?
 
-Ví dụ:
+For example:
 
 ```java
 @SpringBootApplication(scanBasePackages = "example")
 ```
 
-Thuộc tính này tùy chỉnh component scan. Nó không có nghĩa đã đồng thời thay đổi mọi phạm vi entity và repository theo cùng chuỗi.
+This attribute customizes component scanning. It does not mean it simultaneously changes all entity and repository scopes to the same string.
 
-Khi các kiểu persistence nằm ngoài package gốc mà auto-configuration sử dụng, cần xử lý các phạm vi tương ứng một cách rõ ràng. Trong ví dụ trên, import cấu hình cùng entity/repository scan là cách thể hiện ý định cụ thể.
+When persistence types live outside the root package used by auto-configuration, the corresponding scopes must be handled explicitly. In the example above, importing a configuration along with entity/repository scanning expresses that intent concretely.
 
-## 10. Interface cơ sở cần được loại khỏi việc tạo bean
+## 10. Base Interfaces That Must Be Excluded from Bean Creation
 
-Ví dụ một contract trung gian:
+Example of an intermediate contract:
 
 ```java
 package example.catalog.repository;
@@ -450,7 +450,7 @@ public interface BaseRepository<T, ID>
 }
 ```
 
-Repository cụ thể:
+Concrete repository:
 
 ```java
 package example.catalog.repository;
@@ -462,62 +462,62 @@ public interface ProductRepository
 }
 ```
 
-`BaseRepository` chưa cố định kiểu miền. Nó phục vụ kế thừa contract, không phải một repository cụ thể cần tạo bean.
+`BaseRepository` has not fixed a concrete domain type yet. It serves for contract inheritance, not as a concrete repository that needs a bean created.
 
-`@NoRepositoryBean` yêu cầu hạ tầng bỏ qua việc tạo repository bean trực tiếp cho interface đó. Nó không tắt toàn bộ các repository con đã cố định kiểu miền.
+`@NoRepositoryBean` instructs the infrastructure to skip creating a repository bean directly for that interface. It does not disable child repositories that have fixed concrete domain types.
 
-Không đặt annotation này lên `ProductRepository` nếu muốn chính interface cụ thể đó được tạo bean.
+Do not place this annotation on `ProductRepository` if you want that concrete interface itself to have a bean created.
 
-Ngược lại, nếu repository cụ thể không được tìm thấy, đừng thêm hoặc bỏ annotation ở interface cơ sở mà không xem log và metadata. Có thể vấn đề thật sự là phạm vi package hoặc việc cấu hình chưa được nạp.
+Conversely, if a concrete repository is not found, do not add or remove the annotation on the base interface without checking logs and metadata. The real issue may be package scope or an unloaded configuration.
 
-## 11. Classpath, bộ lọc và interface lồng nhau
+## 11. Classpath, Filters, and Nested Interfaces
 
-### 11.1. Quét diễn ra trên classpath, không chỉ trong source hiện tại
+### 11.1. Scanning Happens on the Classpath, Not Just Current Source
 
-Một interface có thể nằm trong JAR dependency. Để được tìm thấy:
+An interface can reside in a JAR dependency. To be discovered:
 
-- JAR phải có mặt trên classpath phù hợp.
-- Package của interface phải nằm trong vùng repository scan.
-- Interface phải đáp ứng quy tắc nhận diện và mô-đun quản lý.
+- The JAR must be present on the appropriate classpath.
+- The interface's package must lie within the repository scan region.
+- The interface must satisfy the detection rules and have a managing module.
 
-Chỉ thêm một thư viện chứa repository không bảo đảm ứng dụng tự quét toàn bộ package của thư viện đó.
+Simply adding a library containing repositories does not guarantee the application will automatically scan all of that library's packages.
 
-Nếu thư viện cung cấp một configuration class để import, ứng dụng cần tuân theo contract tích hợp của thư viện. Nếu ứng dụng tự quản lý phạm vi, có thể dùng kiểu trong dependency làm mốc package.
+If the library provides a configuration class to import, the application should follow the library's integration contract. If the application manages the scope itself, it can use a type in the dependency as a package anchor.
 
-### 11.2. Include và exclude filter
+### 11.2. Include and Exclude Filters
 
-Một số annotation kích hoạt repository hỗ trợ bộ lọc để giới hạn các ứng viên. Trong JPA, có thể dùng các tùy chọn tương ứng của `@EnableJpaRepositories`.
+Some repository activation annotations support filters to restrict candidates. In JPA, you can use the corresponding options on `@EnableJpaRepositories`.
 
-Khi cấu hình bộ lọc, cần nhớ:
+When configuring filters, keep in mind:
 
-- Một interface ở đúng package vẫn có thể bị loại.
-- Bộ lọc không tự cung cấp mapping hoặc implementation.
-- Không nên dùng bộ lọc để che giấu việc hai mô-đun đang tranh cùng một vùng repository.
-- Không coi một filter là cách biến mọi class hoặc interface tùy ý thành repository hợp lệ.
+- An interface in the right package can still be excluded.
+- Filters do not automatically supply mapping or implementation.
+- Filters should not be used to mask two modules competing over the same repository region.
+- Do not treat a filter as a way to turn any arbitrary class or interface into a valid repository.
 
-Với dự án nhỏ, phạm vi package rõ ràng thường dễ hiểu hơn một tập filter phức tạp.
+For small projects, clear package boundaries are usually easier to understand than a complex set of filters.
 
-### 11.3. Interface repository lồng nhau
+### 11.3. Nested Repository Interfaces
 
-Một interface khai báo bên trong class khác có thể không được xem xét như repository độc lập theo cấu hình mặc định.
+An interface declared inside another class may not be considered as a standalone repository under default configuration.
 
-Nếu chủ đích dùng kiểu lồng nhau, cần kiểm tra khả năng và tùy chọn của mô-đun; ví dụ JPA có tùy chọn `considerNestedRepositories`. Với ví dụ nhập môn, đặt repository ở top-level giúp phạm vi và tên bean dễ theo dõi hơn.
+If you intend to use nested types, check your module's capabilities and options; for instance, JPA provides the `considerNestedRepositories` option. For introductory examples, placing repositories at top-level makes scopes and bean names easier to follow.
 
-## 12. Khi nhiều mô-đun Spring Data cùng có mặt
+## 12. When Multiple Spring Data Modules Are Present
 
-Một ứng dụng có thể vừa dùng JPA vừa dùng MongoDB. Khi đó, không chỉ cần tìm thấy interface mà còn phải biết mô-đun nào quản lý nó.
+An application may use both JPA and MongoDB. In that case, it is not enough just to find the interface—Spring Data must also know which module manages it.
 
-Các dấu hiệu nhận diện có thể liên quan đến:
+Identification signals can involve:
 
-- Interface đặc trưng của mô-đun được kế thừa.
-- Annotation mapping của kiểu miền.
-- Phạm vi repository được cấu hình cho từng mô-đun.
+- Module-specific interfaces being extended.
+- Mapping annotations on the domain type.
+- Repository scopes configured per module.
 
-`CrudRepository` là contract chung. Kế thừa nó không tự nói rằng repository thuộc JPA hay MongoDB.
+`CrudRepository` is a common contract. Extending it does not by itself state whether a repository belongs to JPA or MongoDB.
 
-Tuy nhiên, cũng không nên kết luận mọi repository generic đều sai khi có nhiều mô-đun. Metadata miền và phạm vi cấu hình có thể cung cấp thông tin cần thiết; điều cần tránh là sự mơ hồ.
+However, one should not conclude that every generic repository is wrong when multiple modules are present. Domain metadata and configuration scopes can supply the necessary information; what must be avoided is ambiguity.
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
 ```text
 example.orders.jpa
@@ -527,15 +527,15 @@ example.search.mongo
   ProductSearchRepository
 ```
 
-Mỗi mô-đun được cấu hình cho vùng phù hợp. Khi cần thể hiện rõ công nghệ, các interface như `JpaRepository` hoặc `MongoRepository` cũng là tín hiệu có ý nghĩa.
+Each module is configured for its appropriate region. When technology intent should be explicit, interfaces like `JpaRepository` or `MongoRepository` are also meaningful signals.
 
-Nếu cùng một kiểu miền mang nhiều loại mapping và nhiều cơ chế quét chồng lấn, việc gán repository có thể khó xác định. Cần giải quyết bằng thiết kế và cấu hình rõ ràng, không chỉ thêm annotation stereotype.
+If the same domain type carries multiple kinds of mapping annotations and multiple scanning mechanisms overlap, repository assignment can become ambiguous. Resolve this with clear design and configuration rather than merely adding stereotype annotations.
 
-Với nhiều persistence unit hoặc datasource trong JPA, còn cần nối vùng repository với `EntityManagerFactory` và transaction manager tương ứng. Tìm thấy interface không tự chọn đúng kết nối trong mọi cấu hình.
+With multiple persistence units or datasources in JPA, you also need to wire the repository region to the corresponding `EntityManagerFactory` and transaction manager. Finding the interface does not automatically select the right connection in every setup.
 
-## 13. Kiểm tra một ví dụ tối thiểu mà không nhầm các mức thành công
+## 13. Verifying a Minimal Example Without Confusing Levels of Success
 
-Để tự quan sát, có thể dùng dự án Spring Boot 3.x đã quản lý phiên bản, với các dependency:
+To observe this yourself, you can use a version-managed Spring Boot 3.x project with these dependencies:
 
 ```xml
 <dependencies>
@@ -552,9 +552,9 @@ Với nhiều persistence unit hoặc datasource trong JPA, còn cần nối vù
 </dependencies>
 ```
 
-Đây là phần dependency trong một dự án có parent/BOM phù hợp, không phải một POM độc lập.
+This is a dependencies snippet inside a project with an appropriate parent/BOM, not a standalone POM.
 
-Cấu hình H2 tạm thời để đối chiếu:
+Temporary H2 configuration for comparison:
 
 ```yaml
 spring:
@@ -567,9 +567,9 @@ spring:
       ddl-auto: create-drop
 ```
 
-`create-drop` dùng cho cơ sở dữ liệu thực hành trong bộ nhớ này: schema được tạo khi khởi tạo và dọn khi đóng môi trường. Nó không thay thế quản lý schema cho dữ liệu cần giữ lâu dài.
+`create-drop` is used for this in-memory practice database: the schema is created at startup and dropped when the environment shuts down. It does not replace schema management for data that needs to persist long-term.
 
-Trong lớp cấu hình đã được nạp vào context, có thể thêm một bean kiểm tra:
+Inside a configuration class loaded into the context, you can add a verification bean:
 
 ```java
 import example.catalog.repository.ProductRepository;
@@ -582,78 +582,78 @@ ApplicationRunner verifyProductRepository(
         ProductRepository products) {
     return args -> {
         System.out.println(
-            "Số sản phẩm hiện có: " + products.count()
+            "Current product count: " + products.count()
         );
 
         System.out.println(
-            "Số kết quả tìm thử: "
+            "Probe search results count: "
                 + products.findByName("probe").size()
         );
     };
 }
 ```
 
-Đoạn trên nằm trong thân một configuration class, không phải một file Java độc lập.
+The snippet above sits inside the body of a configuration class, not as a standalone Java file.
 
-Với schema mới, không nạp dữ liệu khác, kết quả dự kiến là hai số 0. Các kết quả này có ý nghĩa khác nhau:
+With a fresh schema and no other data loaded, the expected output is two zeros. These observations have different meanings:
 
-| Quan sát | Điều có thể suy ra |
+| Observation | What can be inferred |
 | --- | --- |
-| Cấu hình repository được xử lý | Cơ chế kích hoạt đã được nạp |
-| Log báo tìm thấy repository | Có ứng viên trong phạm vi tương ứng |
-| Inject được `ProductRepository` | Bean phù hợp đã có thể được cung cấp |
-| Gọi được `count()` | Đường thực thi CRUD và hạ tầng dữ liệu phục vụ lời gọi đó hoạt động |
-| Gọi được `findByName` | Query method cụ thể thực thi được trong môi trường đang xét |
+| Repository configuration processed | The activation mechanism was loaded |
+| Log reports repositories found | Candidates exist within the corresponding scope |
+| `ProductRepository` can be injected | A matching bean can now be provided |
+| `count()` succeeds | The CRUD execution path and underlying data infrastructure for that call work |
+| `findByName` succeeds | The specific query method can execute in the current environment |
 
-Không dùng riêng con số repository trong log để khẳng định mọi query đã được kiểm tra thành công. Những cấu hình khởi tạo trì hoãn có thể làm một số lỗi xuất hiện muộn hơn.
+Do not use the repository count in the logs alone to claim that all queries have been verified successfully. Lazy initialization configurations can cause certain errors to surface later.
 
-Đây là mã và kết quả kỳ vọng để người học thực hành; bài viết không ghi nhận rằng ứng dụng đã được chạy.
+This code and expected output are provided for learner practice; this article does not claim that the application has already been executed.
 
-## 14. Chẩn đoán lỗi theo đúng giai đoạn
+## 14. Diagnosing Errors by Stage
 
-| Dấu hiệu | Câu hỏi nên kiểm tra trước |
+| Symptom | Question to check first |
 | --- | --- |
-| Không tìm thấy repository nào | Annotation kích hoạt có hiệu lực không, base package có đúng không? |
-| Không có bean để inject | Interface có bị loại, nằm ngoài scan hoặc bị `@NoRepositoryBean` không? |
-| Không xác định được mô-đun quản lý | Có nhiều mô-đun và metadata/package mơ hồ không? |
-| Entity không được quản lý | Entity có mapping đúng và nằm trong phạm vi persistence không? |
-| Lỗi thuộc tính trong query method | Interface đã được nhận diện, nhưng tên thuộc tính có khớp mô hình không? |
-| Lỗi kết nối khi dùng repository | Datasource/client có cấu hình và dependency phù hợp không? |
-| Đăng ký bean trùng | Có các vùng scan chồng nhau hoặc tên bean mặc định va chạm không? |
-| Dependency có repository nhưng không được thấy | JAR có trên classpath và package có thuộc phạm vi scan không? |
+| No repositories found | Is the activation annotation in effect, and are the base packages right? |
+| No bean available to inject | Was the interface excluded, outside scan scope, or annotated with `@NoRepositoryBean`? |
+| Managing module cannot be determined | Are multiple modules present with ambiguous metadata/packages? |
+| Entity is not managed | Is the entity properly mapped and within the persistence scope? |
+| Property error in query method | The interface was detected, but does the property name match the model? |
+| Connection error when using repository | Are datasource/client configurations and dependencies appropriate? |
+| Duplicate bean registration | Are there overlapping scan regions or default bean name collisions? |
+| Dependency contains a repository but it is not seen | Is the JAR on the classpath and its package within the scan scope? |
 
-Hai repository có cùng tên đơn giản ở hai package khác nhau cũng có thể dẫn tới va chạm tên bean theo quy ước mặc định. Package Java khác nhau không tự bảo đảm tên bean luôn khác nhau.
+Two repositories with the same simple name in two different packages can also lead to bean name collisions under default naming conventions. Different Java packages do not automatically guarantee distinct bean names.
 
-Khi đọc log, hãy tìm lỗi gốc và giai đoạn phát sinh. Không xử lý mọi lỗi bằng cách mở rộng scan tới toàn bộ namespace vì điều đó có thể kéo vào những repository ngoài ý định.
+When reading logs, look for the root error and the stage where it occurred. Do not handle every error by expanding scanning to the entire namespace, as doing so can pull in unintended repositories.
 
-## 15. Tình huống tự kiểm tra
+## 15. Self-Check Scenarios
 
-### Tình huống A: cấu hình ở package config, repository ở package repository
+### Scenario A: configuration in config package, repository in repository package
 
-Lớp cấu hình dùng `@EnableJpaRepositories` không tham số. Hai package nằm cùng cấp.
+The configuration class uses `@EnableJpaRepositories` with no arguments. The two packages are siblings.
 
-**Giải thích:** điểm gốc mặc định của annotation là package lớp cấu hình. Cần chọn base package đúng hoặc tổ chức lại vị trí cấu hình theo ý định.
+**Explanation:** the annotation's default root is the package of the configuration class. You need to specify the right base package or reorganize the configuration placement intentionally.
 
-### Tình huống B: đã thêm scanBasePackages nhưng entity vẫn không được quản lý
+### Scenario B: scanBasePackages was added, but the entity is still unmanaged
 
-**Giải thích:** component scan và phạm vi entity không phải cùng một cấu hình. Cần kiểm tra entity scan hoặc persistence unit, đồng thời giữ rõ phạm vi repository.
+**Explanation:** component scan and entity scope are not the same configuration. Check entity scanning or the persistence unit while keeping the repository scope clear.
 
-### Tình huống C: interface được tìm thấy nhưng phương thức findByNmae bị lỗi
+### Scenario C: the interface is found, but findByNmae fails
 
-**Giải thích:** đây là lỗi query method do tên thuộc tính không khớp `name`, không phải bằng chứng package scan chưa chạy.
+**Explanation:** this is a query method error caused by the property name not matching `name`, not evidence that package scanning did not run.
 
-### Tình huống D: thư viện chứa ProductRepository đã có trong dependency
+### Scenario D: a library containing ProductRepository is already in dependencies
 
-Ứng dụng nằm ở package khác và không import cấu hình của thư viện.
+The application resides in another package and does not import the library's configuration.
 
-**Giải thích:** có class trên classpath chưa đủ để nó nằm trong phạm vi scan. Cần cấu hình vùng repository và entity, hoặc nạp configuration phù hợp của thư viện.
+**Explanation:** having a class on the classpath is not enough for it to fall within the scan scope. You must configure the repository and entity regions, or load the appropriate configuration from the library.
 
-### Tình huống E: base generic được bỏ qua nhưng repository cụ thể vẫn có bean
+### Scenario E: generic base is skipped, yet the concrete repository still gets a bean
 
-**Giải thích:** đây là cách dùng đúng `@NoRepositoryBean`: bỏ qua interface cơ sở, đồng thời cho phép interface cụ thể đã cố định kiểu miền được xử lý.
+**Explanation:** this is the intended use of `@NoRepositoryBean`: skipping the base interface while allowing concrete interfaces with fixed domain types to be processed.
 
-## 16. Điểm cần ghi nhớ
+## 16. Key Takeaways
 
-Quét package là bước tìm và phân loại các interface repository để hạ tầng đăng ký implementation phù hợp. Nó cần một phạm vi rõ ràng, quy tắc nhận diện hợp lệ và mô-đun lưu trữ có thể quản lý interface đó.
+Package scanning is the step that locates and classifies repository interfaces so the infrastructure can register appropriate implementations. It requires a clear scope, valid detection rules, and a store module capable of managing the interface.
 
-Hãy phân biệt **component scan, repository scan và entity scan**. Sau khi tìm thấy repository, vẫn phải kiểm tra mapping, query, kết nối và giao dịch theo khả năng thực tế của mô-đun. Cách phân chia này giúp sửa đúng nguyên nhân thay vì thêm annotation hoặc mở rộng phạm vi quét một cách thiếu chủ đích.
+Distinguish between **component scan, repository scan, and entity scan**. After a repository is found, you must still verify mapping, queries, connections, and transactions according to the module's actual capabilities. Separating these concerns helps fix the real root cause rather than adding annotations or expanding scan scopes blindly.

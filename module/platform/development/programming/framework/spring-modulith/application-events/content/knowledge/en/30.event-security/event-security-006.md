@@ -1,90 +1,90 @@
-# Toàn vẹn message
+# Message Integrity
 
-Application event giúp các module Spring Modulith trao đổi thông tin qua hợp đồng nghiệp vụ. Khi event được xử lý trong cùng application context, các listener thường nằm trong cùng ranh giới tin cậy của tiến trình. Khi event được externalize qua Kafka, RabbitMQ hoặc một transport khác, message đi qua broker, mạng và có thể tới consumer do một nhóm khác vận hành. Ở ranh giới đó, hệ thống cần xác minh message có bị sửa đổi hay giả mạo trong quá trình truyền và lưu chuyển hay không.
+Application events help Spring Modulith modules exchange information through business contracts. When an event is processed within the same application context, listeners typically reside inside the same process trust boundary. When an event is externalized via Kafka, RabbitMQ, or another transport, the message crosses a broker, network, and potentially reaches consumers operated by another team. At that boundary, the system must verify whether the message was modified or forged during transit and delivery.
 
-Toàn vẹn message (message integrity) bảo đảm nội dung và metadata quan trọng của message không bị thay đổi mà không bị phát hiện. Cơ chế xác thực message còn giúp consumer kiểm tra message được tạo bởi một bên nắm giữ khóa hoặc khóa ký hợp lệ. Trong Spring Modulith, cần phân biệt việc publish application event, theo dõi publication bằng Event Publication Registry và bảo vệ payload khi externalize: registry theo dõi vòng đời xử lý, còn chữ ký hoặc mã xác thực message bảo vệ tính toàn vẹn ở ranh giới tích hợp.
+Message integrity ensures that a message's content and critical metadata cannot be altered without detection. Message authentication mechanisms also let consumers verify that the message was created by a party holding a valid key or signing key. In Spring Modulith, distinguish publishing application events, tracking publications via the Event Publication Registry, and protecting payloads during externalization: the registry tracks processing lifecycles, whereas signatures or message authentication codes protect integrity at integration boundaries.
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt toàn vẹn, xác thực nguồn gửi và bảo mật/confidentiality của message.
-- Xác định ranh giới tin cậy khi application event được externalize.
-- Thiết kế envelope có chữ ký hoặc MAC bao phủ payload cùng metadata định tuyến.
-- Chọn HMAC hoặc chữ ký số phù hợp với mô hình publisher và consumer.
-- Xác minh chữ ký trước khi chuyển message vào xử lý nghiệp vụ.
-- Quản lý khóa, xoay vòng khóa, chống replay và chống xử lý trùng.
-- Tích hợp bảo vệ message với adapter broker, Event Publication Registry và chính sách lỗi.
-- Kiểm thử message bị sửa, giả mạo, phát lại hoặc dùng khóa không hợp lệ.
+- Distinguish integrity, sender authenticity, and message confidentiality.
+- Identify trust boundaries when application events are externalized.
+- Design a signed or MAC-protected envelope covering both payload and routing metadata.
+- Choose HMAC or digital signatures suited to your publisher and consumer model.
+- Verify signatures before passing messages into business processing.
+- Manage keys, rotate keys, prevent replay, and prevent duplicate processing.
+- Integrate message protection with broker adapters, the Event Publication Registry, and error policies.
+- Test tampered, forged, replayed, or invalid-key messages.
 
-## 1. Toàn vẹn message giải quyết vấn đề gì?
+## 1. What Problem Does Message Integrity Solve?
 
-Một message có thể đi qua nhiều thành phần: producer, externalization adapter, broker exchange/topic, queue, consumer adapter và listener. Trong suốt hành trình, payload hoặc metadata có thể bị thay đổi do lỗi cấu hình, bug chuyển đổi, thao tác vận hành sai hoặc hành vi có chủ đích của một thành phần không đáng tin cậy.
+A message can pass through many components: producer, externalization adapter, broker exchange/topic, queue, consumer adapter, and listener. Along the journey, payload or metadata can be altered due to misconfiguration, transformation bugs, operator mistakes, or deliberate actions by an untrusted party.
 
-Ví dụ, event `PaymentAuthorized` ban đầu có số tiền 1.000.000 đồng nhưng payload tới consumer lại mang số tiền 10.000.000 đồng. Một trường hợp khác là payload không đổi nhưng `tenantId`, `eventType` hoặc routing target bị sửa, khiến message được xử lý dưới ngữ cảnh hoặc đích không đúng. Nếu consumer chỉ parse JSON và gọi listener, nó không có bằng chứng rằng message còn nguyên vẹn như lúc publisher tạo.
+For example, a `PaymentAuthorized` event originally had an amount of 1,000,000 VND, yet the payload arriving at the consumer carries 10,000,000 VND. In another case, the payload is unchanged while `tenantId`, `eventType`, or routing target is altered, causing the message to be processed under the wrong context or destination. If a consumer merely parses JSON and invokes a listener, it has no proof that the message remains intact as created by the publisher.
 
-| Thuộc tính | Câu hỏi được trả lời | Cơ chế thường dùng |
+| Property | Question Answered | Common Mechanism |
 |---|---|---|
-| Toàn vẹn (integrity) | Nội dung có bị thay đổi không? | HMAC hoặc chữ ký số |
-| Xác thực nguồn gửi (authenticity) | Message có được tạo bởi publisher được tin cậy không? | HMAC theo trust domain hoặc chữ ký số |
-| Bí mật (confidentiality) | Bên trung gian có đọc được nội dung không? | TLS hoặc mã hóa payload |
-| Chống phát lại (replay protection) | Message hợp lệ cũ có bị gửi lại để lặp tác động không? | Event ID, deduplication, timestamp/expiry và trạng thái xử lý |
-| Phân quyền (authorization) | Publisher có được phép phát loại event này không? | Broker ACL, identity và policy ở consumer |
+| Integrity | Were the contents modified? | HMAC or digital signatures |
+| Authenticity | Was the message created by a trusted publisher? | Trust-domain HMAC or digital signatures |
+| Confidentiality | Can intermediaries read the contents? | TLS or payload encryption |
+| Replay protection | Can an old valid message be resent to repeat effects? | Event ID, deduplication, timestamp/expiry, and processing state |
+| Authorization | Is this publisher allowed to emit this event type? | Broker ACLs, identities, and consumer policies |
 
-Một chữ ký hợp lệ không tự chứng minh nghiệp vụ được phép thực hiện. Consumer vẫn phải kiểm tra quyền, trạng thái aggregate, tenant và quy tắc nghiệp vụ. Tương tự, TLS bảo vệ kênh truyền giữa hai đầu kết nối nhưng không thay thế chữ ký end-to-end nếu message đi qua nhiều broker, bridge, queue hoặc thành phần trung gian.
+A valid signature does not by itself prove the business operation is permitted. The consumer still must check permissions, aggregate state, tenant, and business rules. Similarly, TLS protects the transport channel between two connected endpoints, but does not replace end-to-end signatures when a message traverses multiple brokers, bridges, queues, or intermediaries.
 
-## 2. Xác định ranh giới cần bảo vệ
+## 2. Identifying Boundaries to Protect
 
-Trong cùng application context, producer gọi `ApplicationEventPublisher` để phát một đối tượng event cho các listener nội bộ. Nếu các module cùng thuộc một tiến trình và cùng miền tin cậy, ký từng object nội bộ thường không đem lại lợi ích tương xứng. Cần tập trung bảo vệ nơi event rời khỏi tiến trình hoặc đi qua một ranh giới không còn hoàn toàn tin cậy.
+Within the same application context, a producer calls `ApplicationEventPublisher` to emit an event object to internal listeners. If modules belong to the same process and trust domain, signing every internal object rarely delivers commensurate value. Focus protection where events leave the process or cross a boundary that is no longer fully trusted.
 
-Một luồng externalization điển hình:
+A typical externalization flow:
 
 ```mermaid
 flowchart LR
-    A[Module nghiệp vụ] --> B[ApplicationEventPublisher]
+    A[Business module] --> B[ApplicationEventPublisher]
     B --> C[Event externalization]
-    C --> D[Mapping thành integration payload]
-    D --> E[Serializer và signer]
+    C --> D[Map to integration payload]
+    D --> E[Serializer and signer]
     E --> F[Broker adapter]
     F --> G[(Kafka / RabbitMQ)]
     G --> H[Consumer adapter]
     H --> I[Verify signature/MAC]
-    I --> J[Validate schema và authorization]
+    I --> J[Validate schema and authorization]
     J --> K[Application listener]
 ```
 
-Producer nên ký sau khi đã tạo payload tích hợp cuối cùng và trước khi gửi vào broker. Consumer xác minh tại ingress, trước khi payload được chuyển tới listener nghiệp vụ. Nếu một gateway hoặc broker bridge thay đổi payload, thành phần đó phải nằm trong thiết kế trust rõ ràng; không âm thầm thay đổi nội dung đã ký.
+The producer should sign after constructing the final integration payload and before sending it to the broker. The consumer verifies at ingress, before passing the payload to business listeners. If a gateway or broker bridge modifies the payload, that component must be explicitly part of the trust design; never silently alter signed contents.
 
-Hãy xác định cụ thể những trường cần bảo vệ:
+Explicitly identify the fields that require protection:
 
-- Nội dung payload, bao gồm số tiền, định danh aggregate và dữ liệu nghiệp vụ.
-- Loại event và phiên bản schema.
-- Event ID và thời điểm phát sinh.
-- Tenant hoặc security context nếu có.
-- Target, topic hoặc routing key nếu chúng ảnh hưởng đến consumer hoặc ngữ nghĩa message.
-- Content type và encoding nếu consumer dựa vào chúng để giải mã.
+- Payload contents, including amounts, aggregate identifiers, and business data.
+- Event type and schema version.
+- Event ID and occurrence timestamp.
+- Tenant or security context, if present.
+- Target, topic, or routing key if they affect consumer handling or message semantics.
+- Content type and encoding if consumers rely on them for decoding.
 
-Nếu chỉ ký payload mà không ký metadata, một bên trung gian có thể giữ nguyên payload nhưng đổi loại event, tenant hoặc target. Message vẫn có MAC hợp lệ cho payload cũ nhưng có thể bị diễn giải sai trong ngữ cảnh mới. Vì vậy, ký cả payload lẫn metadata có ảnh hưởng tới ý nghĩa hoặc định tuyến.
+If you sign only the payload without signing metadata, an intermediary can keep the payload intact while changing the event type, tenant, or target. The message still carries a valid MAC for the old payload yet can be misinterpreted in a new context. Therefore, sign both the payload and any metadata affecting meaning or routing.
 
-## 3. Phân biệt Event Publication Registry và message integrity
+## 3. Distinguishing the Event Publication Registry from Message Integrity
 
-Event Publication Registry của Spring Modulith theo dõi publication tới listener: publication nào được tạo, listener nào đã hoàn tất và publication nào còn chưa hoàn tất để phục hồi. Registry hỗ trợ độ tin cậy của luồng xử lý trong ứng dụng; nó không phải cơ chế mật mã để xác minh payload có bị sửa khi đi qua broker hay không.
+Spring Modulith's Event Publication Registry tracks publications to listeners: which publications were created, which listeners have completed, and which remain incomplete for recovery. The registry supports intra-application processing reliability; it is not a cryptographic mechanism to verify whether a payload was altered while traversing a broker.
 
-| Cơ chế | Bảo vệ hoặc theo dõi điều gì? | Không thay thế được |
+| Mechanism | What It Protects or Tracks | Does Not Replace |
 |---|---|---|
-| Event Publication Registry | Trạng thái publication và listener trong ứng dụng | Chữ ký, MAC hoặc TLS |
-| Publisher confirm của broker | Kết quả broker xác nhận nhận message theo cấu hình | Xác thực nội dung khi consumer đọc |
-| TLS | Bảo vệ kênh truyền giữa các endpoint TLS | Toàn vẹn end-to-end qua mọi hop hoặc chống replay nghiệp vụ |
-| HMAC/chữ ký số | Phát hiện thay đổi và xác thực bên giữ khóa ký | Authorization, deduplication và confidentiality |
-| Inbox/deduplication | Ngăn xử lý lặp cùng event | Phát hiện sửa payload nếu chưa xác minh chữ ký |
+| Event Publication Registry | Publication and listener states within the application | Signatures, MACs, or TLS |
+| Broker publisher confirms | Broker acknowledgment of message receipt per configuration | Content verification when consumers read |
+| TLS | Protects the channel between TLS endpoints | End-to-end integrity across all hops or business replay protection |
+| HMAC/digital signatures | Detects tampering and authenticates the signing key holder | Authorization, deduplication, and confidentiality |
+| Inbox/deduplication | Prevents duplicate processing of the same event | Tamper detection without signature verification |
 
-Một publication được registry đánh dấu hoàn tất chỉ phản ánh listener/externalizer đã hoàn thành theo semantics của cấu hình. Nó không chứng minh consumer bên ngoài đã xác minh chữ ký, đã áp dụng nghiệp vụ hoặc người dùng cuối đã nhận kết quả. Các chặng này cần tín hiệu và trạng thái riêng.
+A publication marked complete by the registry only reflects that the listener/externalizer completed according to configuration semantics. It does not prove external consumers verified the signature, applied business logic, or delivered outcomes to end users. Those stages need their own signals and state.
 
-## 4. Thiết kế signed message envelope
+## 4. Designing a Signed Message Envelope
 
-Không nên chỉ gắn một header `signature` rời rạc mà không định nghĩa chính xác chữ ký bao phủ dữ liệu nào. Hãy thiết kế một envelope ổn định gồm metadata, payload và thông tin xác thực.
+Do not attach a standalone `signature` header without precisely defining what data the signature covers. Design a stable envelope consisting of metadata, payload, and authentication details.
 
-Ví dụ cấu trúc logic:
+Illustrative logical structure:
 
 ```json
 {
@@ -105,38 +105,38 @@ Ví dụ cấu trúc logic:
 }
 ```
 
-Envelope trên minh họa cấu trúc, không phải một schema bắt buộc của Spring Modulith. `keyId` xác định khóa cần tra cứu; `algorithm` phải được giới hạn bởi policy của consumer thay vì tin tùy ý vào giá trị do message cung cấp. Payload được biểu diễn bằng Base64 để giữ nguyên byte đã ký. Nếu dùng một format nhị phân hoặc broker headers, vẫn phải định nghĩa cùng một tập trường được bảo vệ.
+The envelope above illustrates the structure, not a mandatory Spring Modulith schema. `keyId` identifies which key to look up; `algorithm` must be constrained by consumer policy rather than blindly trusting whatever value the message supplies. The payload is Base64-encoded to preserve the exact signed bytes. If using a binary format or broker headers, still define the exact same set of protected fields.
 
-Chữ ký cần bao phủ tối thiểu:
+The signature should cover at least:
 
-1. Phiên bản định dạng envelope hoặc domain separation string.
-2. Event type và schema version.
-3. Event ID và thời điểm phát sinh.
-4. Target/routing context và tenant nếu có.
-5. Key ID hoặc thông tin lựa chọn khóa.
-6. Byte payload chính xác được gửi qua transport.
+1. Envelope format version or domain separation string.
+2. Event type and schema version.
+3. Event ID and occurrence timestamp.
+4. Target/routing context and tenant, if present.
+5. Key ID or key selection information.
+6. The exact payload bytes transmitted over the transport.
 
-Không ký một chuỗi nối tùy tiện như `eventType + eventId + payload`; các chuỗi khác nhau có thể tạo ra cùng một kết quả nối nếu không có ranh giới trường. Dùng canonical serialization có quy tắc rõ ràng hoặc mã hóa từng trường với length-prefix. Consumer phải xác minh trên cùng byte sequence mà producer đã ký.
+Do not sign an arbitrary string concatenation like `eventType + eventId + payload`; different inputs can yield the same concatenated string without field delimiters. Use canonical serialization with explicit rules or length-prefixed field encoding. The consumer must verify against the exact byte sequence the producer signed.
 
-## 5. Chọn HMAC hay chữ ký số
+## 5. Choosing HMAC or Digital Signatures
 
-HMAC dùng một khóa bí mật chung giữa publisher và consumer. Publisher tạo MAC; consumer dùng cùng khóa để xác minh. HMAC phù hợp khi số bên tham gia nhỏ, các bên cùng thuộc một trust domain và việc chia sẻ secret có thể quản lý an toàn.
+HMAC uses a shared secret key between publisher and consumer. The publisher generates a MAC; the consumer uses the same key to verify it. HMAC fits when the number of participants is small, parties share a single trust domain, and secret distribution can be managed securely.
 
-Chữ ký số dùng private key ở publisher và public key ở consumer. Publisher ký; consumer chỉ cần public key để xác minh và không thể dùng public key đó tạo chữ ký hợp lệ. Đây là lựa chọn phù hợp khi có nhiều consumer độc lập hoặc cần phân biệt quyền ký và quyền xác minh.
+Digital signatures use a private key at the publisher and a public key at the consumer. The publisher signs; the consumer only needs the public key to verify and cannot use that public key to forge valid signatures. This is the right choice when there are many independent consumers or when signing rights must be separated from verification rights.
 
-| Tiêu chí | HMAC-SHA-256 | Ed25519 hoặc chữ ký bất đối xứng tương đương |
+| Criterion | HMAC-SHA-256 | Ed25519 or Equivalent Asymmetric Signature |
 |---|---|---|
-| Khóa | Secret dùng chung | Private key ký, public key xác minh |
-| Ai có thể tạo message hợp lệ? | Mọi bên có secret | Bên giữ private key |
-| Phân phối khóa | Phải bảo vệ secret ở mọi consumer | Có thể phân phối public key rộng hơn |
-| Thu hồi/rotation | Phải thay secret ở các bên liên quan | Thay key pair và cập nhật trust store |
-| Trường hợp phù hợp | Một trust domain nhỏ, kiểm soát được secret | Nhiều consumer, cần xác minh mà không trao quyền ký |
+| Keys | Shared secret | Private key signs, public key verifies |
+| Who can create a valid message? | Any party holding the secret | Only the party holding the private key |
+| Key distribution | Must protect the secret on every consumer | Public keys can be distributed more broadly |
+| Revocation/rotation | Must replace the secret across involved parties | Rotate key pairs and update trust stores |
+| Best fit | Small single trust domain with controlled secrets | Multiple consumers needing verification without signing privileges |
 
-Không tự thiết kế thuật toán mật mã hoặc dùng hash không khóa như SHA-256(payload) để xác thực nguồn gửi. Hash thường chỉ phát hiện thay đổi nếu giá trị hash được bảo vệ bằng một kênh tin cậy; attacker có thể sửa payload và tính lại hash thường. Hãy dùng thư viện mật mã chuẩn và thuật toán đã được policy phê duyệt.
+Never invent custom cryptographic algorithms or use unkeyed hashes like `SHA-256(payload)` for sender authentication. Plain hashes only detect alterations if the hash itself is protected over a trusted channel; an attacker can alter the payload and recompute a plain hash. Use standard cryptographic libraries and policy-approved algorithms.
 
-## 6. Tạo HMAC trên đúng byte payload
+## 6. Computing HMAC over Exact Payload Bytes
 
-Ví dụ sau minh họa HMAC-SHA-256 với metadata được mã hóa bằng length-prefix. Cách này tránh nhập nhằng khi nối các trường có độ dài thay đổi. Payload được ký dưới dạng byte đã serialize và chính byte đó phải được gửi qua broker.
+The following example demonstrates HMAC-SHA-256 with length-prefixed metadata encoding. This prevents ambiguity when concatenating variable-length fields. The payload is signed as serialized bytes, and those exact bytes must be sent via the broker.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -211,32 +211,32 @@ final class MessageIntegrity {
 }
 ```
 
-Trong ứng dụng thực tế, `secret` phải được lấy từ secret manager hoặc key store theo `keyId`, không hard-code, commit vào repository hoặc ghi log. HMAC key nên là byte ngẫu nhiên đủ mạnh; HMAC-SHA-256 thường dùng secret tối thiểu 256 bit. `MessageDigest.isEqual` được dùng để so sánh MAC nhằm tránh so sánh byte thông thường có thời gian phụ thuộc vị trí byte sai.
+In real applications, `secret` must be retrieved from a secret manager or key store by `keyId`—never hardcoded, committed to a repository, or logged. HMAC keys should consist of cryptographically strong random bytes; HMAC-SHA-256 typically uses secrets of at least 256 bits. `MessageDigest.isEqual` is used to compare MACs to avoid naive byte comparisons whose timing varies by the position of the first mismatched byte.
 
-Ví dụ này là phần lõi mật mã minh họa. Serializer cần tạo `payload` đúng một lần; publisher gửi chính byte array đó và MAC tương ứng. Nếu producer serialize lại object lần thứ hai, khác biệt thứ tự thuộc tính, timestamp hoặc format số có thể khiến consumer không xác minh được. Nếu muốn ký trên dữ liệu JSON ở dạng semantic object thay vì byte transport, phải dùng một chuẩn canonical JSON thống nhất như RFC 8785 ở cả hai phía.
+This snippet illustrates the cryptographic core. The serializer must produce `payload` exactly once; the publisher transmits that exact byte array along with the corresponding MAC. If the producer re-serializes the object a second time, differences in property ordering, timestamps, or number formatting can prevent the consumer from verifying it. If signing JSON as a semantic object rather than transport bytes, use a unified canonical JSON standard such as RFC 8785 on both sides.
 
-## 7. Ký cả metadata và kiểm soát định tuyến
+## 7. Signing Metadata and Controlling Routing
 
-Payload không phải phần duy nhất ảnh hưởng đến ý nghĩa message. Ví dụ cùng payload `{"orderId":"..."}` có thể bị chuyển sang tenant khác, event type khác hoặc target khác. Nếu consumer dùng các trường này để chọn handler hoặc phân quyền, chúng phải nằm trong signing input.
+The payload is not the only part affecting message meaning. For instance, the same `{"orderId":"..."}` payload could be shifted to another tenant, event type, or target. If consumers use these fields to select handlers or authorize actions, they must be included in the signing input.
 
-Hãy ký `target` hoặc routing context logic trước khi broker adapter chuyển thành tên topic/queue cụ thể. Nếu hạ tầng thay đổi routing key ở broker, hãy quyết định rõ đó là metadata vận chuyển không thuộc hợp đồng hay là một phần ý nghĩa message. Nếu consumer dựa vào routing key để phân vùng tenant hoặc chọn nghiệp vụ, cần bảo vệ hoặc xác minh nó ở một lớp tin cậy.
+Sign the `target` or logical routing context before the broker adapter translates it into a concrete topic/queue name. If infrastructure alters routing keys inside the broker, decide explicitly whether that is non-contract transport metadata or part of message semantics. If consumers rely on routing keys for tenant partitioning or business routing, protect or verify them at a trusted layer.
 
-Không lấy `tenantId` chỉ từ header không được xác minh. Sau khi kiểm tra chữ ký, consumer vẫn phải xác nhận publisher có quyền phát event cho tenant đó. Chữ ký chứng minh bên giữ khóa đã ký trường `tenantId`; nó không chứng minh tenant đó thuộc quyền của producer nếu producer có quyền ký quá rộng.
+Never derive `tenantId` solely from an unverified header. Even after signature verification, the consumer must confirm the publisher is authorized to emit events for that tenant. A signature proves the key holder signed the `tenantId` field; it does not prove that tenant falls under the producer's authority if the producer holds overly broad signing keys.
 
-## 8. Xác minh trước khi xử lý nghiệp vụ
+## 8. Verifying Before Business Processing
 
-Consumer nên thực hiện các bước theo thứ tự:
+Consumers should perform steps in sequence:
 
-1. Nhận envelope với giới hạn kích thước và kiểm tra cấu trúc cơ bản.
-2. Kiểm tra thuật toán có nằm trong allowlist của consumer không.
-3. Tra cứu khóa theo `keyId`; từ chối khóa không tồn tại hoặc đã bị thu hồi.
-4. Tái tạo signing input từ metadata và đúng payload bytes nhận được.
-5. Xác minh HMAC/chữ ký; nếu sai, dừng trước khi deserialize thành domain object hoặc gọi listener nghiệp vụ.
-6. Kiểm tra timestamp, schema version, event type, target và authorization.
-7. Kiểm tra event ID đã được xử lý chưa và áp dụng deduplication.
-8. Deserialize payload đã xác minh, sau đó mới chuyển tới application handler.
+1. Receive the envelope with size limits and basic structural checks.
+2. Verify the algorithm is in the consumer's allowlist.
+3. Look up the key by `keyId`; reject nonexistent or revoked keys.
+4. Reconstruct the signing input from metadata and the exact payload bytes received.
+5. Verify the HMAC/signature; if invalid, stop before deserializing into domain objects or invoking business listeners.
+6. Validate timestamp, schema version, event type, target, and authorization.
+7. Check whether the event ID was already processed and apply deduplication.
+8. Deserialize the verified payload, then dispatch to the application handler.
 
-Ví dụ flow xác minh ở mức ứng dụng:
+Example application-level verification flow:
 
 ```java
 VerifiedEvent verifyAndDecode(ReceivedEnvelope envelope) {
@@ -266,168 +266,168 @@ VerifiedEvent verifyAndDecode(ReceivedEnvelope envelope) {
 }
 ```
 
-`ReceivedEnvelope`, `keyProvider`, `integrityVerifier` và các hàm validation là abstraction do ứng dụng định nghĩa. Điểm quan trọng là handler nghiệp vụ chỉ nhận `VerifiedEvent`; không để một code path khác bỏ qua bước xác minh rồi gọi trực tiếp listener với dữ liệu chưa tin cậy.
+`ReceivedEnvelope`, `keyProvider`, `integrityVerifier`, and the validation functions are application-defined abstractions. The essential rule is that business handlers receive only `VerifiedEvent`; never leave an alternate code path that bypasses verification and invokes listeners directly with untrusted data.
 
-Nếu envelope dùng JSON, parser bên ngoài vẫn phải đọc một số trường để tìm `keyId` và payload bytes. Giới hạn kích thước, độ sâu JSON, số trường và encoding trước khi parse để tránh message quá lớn hoặc cấu trúc độc hại gây tiêu thụ tài nguyên. Không thực hiện business deserialization hoặc side effect trước khi chữ ký hợp lệ.
+If the envelope uses JSON, an outer parser still has to read certain fields to extract `keyId` and payload bytes. Enforce limits on size, JSON nesting depth, field counts, and encoding before parsing to prevent oversized or malicious structures from exhausting resources. Never perform business deserialization or side effects before signature verification succeeds.
 
-## 9. Chống replay và xử lý trùng
+## 9. Replay Protection and Handling Duplicates
 
-Một message có chữ ký hợp lệ vẫn có thể bị phát lại. Attacker hoặc một consumer lỗi có thể gửi lại nguyên message cũ để tạo tác động lặp. Chữ ký chứng minh message không bị sửa; nó không chứng minh message chưa từng được xử lý.
+A validly signed message can still be replayed. An attacker or a malfunctioning consumer could resend an exact old message to trigger duplicate side effects. A signature proves the message was not altered; it does not prove the message has never been processed before.
 
-Các biện pháp thường dùng:
+Common safeguards:
 
-- Mỗi event có `eventId` duy nhất, ổn định qua mọi lần gửi lại.
-- Consumer lưu event ID đã xử lý với unique constraint hoặc inbox table.
-- Việc ghi deduplication record và cập nhật nghiệp vụ nằm trong cùng transaction nếu cùng database.
-- Timestamp hoặc `expiresAt` giới hạn khoảng thời gian message được chấp nhận khi nghiệp vụ cho phép.
-- Với lệnh có tác động tài chính, dùng idempotency key tại hệ thống ngoài và lưu external reference.
+- Every event carries a unique `eventId`, stable across all redeliveries.
+- Consumers record processed event IDs with unique constraints or an inbox table.
+- Writing the deduplication record and applying business updates happen in the same transaction when sharing a database.
+- Timestamps or `expiresAt` bound the acceptance window when business semantics allow.
+- For financially impactful commands, use idempotency keys with external systems and store external references.
 
-Không chỉ dựa vào timestamp để chống replay. Message có thể bị giữ trong broker hoặc retry hợp lệ lâu hơn cửa sổ thời gian dự kiến; ngược lại, attacker có thể phát lại ngay trong cửa sổ đó. Deduplication bền vững theo event ID là lớp bảo vệ chính cho tác động nghiệp vụ. Timestamp giúp phát hiện message quá cũ hoặc đồng hồ lệch bất thường.
+Do not rely solely on timestamps for replay protection. Messages can sit in brokers or legitimate retries longer than an expected time window; conversely, an attacker can replay immediately within that window. Durable deduplication by event ID is the primary defense against duplicate business effects. Timestamps help catch excessively stale messages or abnormal clock skew.
 
-Nếu cùng event ID xuất hiện với payload hoặc metadata khác, không xem đó là duplicate bình thường. Đây có thể là lỗi producer hoặc dấu hiệu can thiệp. So sánh digest đã lưu và đưa trường hợp xung đột vào luồng security incident/quarantine.
+If the same event ID arrives with a different payload or metadata, do not treat it as a normal duplicate. This may indicate a producer bug or tampering. Compare stored digests and route conflicting cases to a security incident/quarantine workflow.
 
-## 10. Quản lý khóa và xoay vòng khóa
+## 10. Key Management and Key Rotation
 
-Khóa ký là tài sản bảo mật. Nếu secret HMAC hoặc private key bị lộ, attacker có thể tạo message được consumer chấp nhận. Không lưu khóa trong source code, file cấu hình commit vào Git, image container hoặc log.
+Signing keys are security assets. If an HMAC secret or private key leaks, an attacker can forge messages accepted by consumers. Never store keys in source code, config files committed to Git, container images, or logs.
 
-Một quy trình quản lý khóa nên có:
+A key management workflow should include:
 
-- Lưu secret/private key trong secret manager, KMS hoặc HSM phù hợp.
-- Phân quyền tối thiểu: publisher có quyền ký; consumer chỉ có quyền xác minh nếu dùng chữ ký bất đối xứng.
-- Mỗi khóa có `keyId` duy nhất, trạng thái và thời điểm hiệu lực.
-- Hỗ trợ giai đoạn chuyển tiếp: publisher ký bằng khóa mới, consumer tạm thời chấp nhận khóa mới và khóa cũ.
-- Thu hồi khóa cũ sau khi hết thời gian lưu message/retry hợp lệ.
-- Có quy trình khẩn cấp khi khóa bị lộ: dừng ký, thu hồi, cập nhật trust store và điều tra message đã phát.
+- Storing secrets/private keys in an appropriate secret manager, KMS, or HSM.
+- Least-privilege permissions: publishers have signing rights; consumers only have verification rights when using asymmetric signatures.
+- Each key has a unique `keyId`, status, and validity window.
+- Supporting a transition period: publishers sign with the new key while consumers temporarily accept both new and old keys.
+- Revoking the old key after valid message retention/retry windows expire.
+- Emergency procedures for key compromise: halt signing, revoke keys, update trust stores, and audit issued messages.
 
-Với HMAC, mọi consumer giữ secret đều có khả năng tạo MAC hợp lệ. Nếu consumer chỉ cần xác minh và không nên có quyền phát message, cân nhắc chữ ký số để chỉ publisher giữ private key. Với nhiều producer, có thể cấp key pair riêng theo producer hoặc trust domain để thu hẹp phạm vi ảnh hưởng khi một khóa bị lộ.
+With HMAC, every consumer holding the secret can produce a valid MAC. If consumers only need to verify and should not have permission to emit messages, consider digital signatures so only the publisher holds the private key. With multiple producers, issue separate key pairs per producer or trust domain to limit blast radius if one key is compromised.
 
-Không cho message tự chọn thuật toán bất kỳ. Consumer nên cấu hình thuật toán mong đợi theo loại producer hoặc trust domain; `algorithm` trong envelope chỉ là thông tin để kiểm tra tương thích, không phải quyền yêu cầu consumer hạ cấp sang thuật toán yếu.
+Never let messages choose arbitrary algorithms. Consumers should configure expected algorithms per producer type or trust domain; `algorithm` in the envelope is only compatibility metadata to verify, not permission to instruct consumers to downgrade to weak algorithms.
 
-## 11. Kết hợp với Spring Modulith externalization
+## 11. Integrating with Spring Modulith Externalization
 
-Module nghiệp vụ nên publish event nội bộ bằng `ApplicationEventPublisher` và giữ hợp đồng event độc lập với broker. Khi cần gửi ra ngoài, externalization chọn event phù hợp, mapping sang integration payload ổn định và chuyển payload qua adapter broker.
+Business modules should publish internal events via `ApplicationEventPublisher` and keep event contracts broker-agnostic. When sending externally, externalization selects eligible events, maps them to stable integration payloads, and delivers payloads through broker adapters.
 
-Có thể đặt bước serialize và ký trong adapter/decorator ở ranh giới externalization:
+Serialization and signing can be placed in an adapter/decorator at the externalization boundary:
 
-1. Nhận event đã được chọn externalize.
-2. Map sang DTO tích hợp, không serialize trực tiếp entity hoặc aggregate nội bộ.
-3. Serialize DTO thành byte array đúng một lần.
-4. Tạo metadata gồm event type, event ID, schema version, timestamp, target, tenant và key ID.
-5. Tạo MAC/chữ ký trên metadata cùng payload bytes.
-6. Đóng gói envelope và gửi qua Kafka/AMQP/JMS hoặc transport đã cấu hình.
+1. Receive the event selected for externalization.
+2. Map to an integration DTO; never serialize internal entities or aggregates directly.
+3. Serialize the DTO into a byte array exactly once.
+4. Build metadata including event type, event ID, schema version, timestamp, target, tenant, and key ID.
+5. Compute the MAC/signature over metadata plus payload bytes.
+6. Package the envelope and send via Kafka/AMQP/JMS or the configured transport.
 
-Consumer adapter nhận envelope, xác minh chữ ký, kiểm tra authorization và deduplication, rồi mới chuyển payload đã xác minh vào application handler. Module nghiệp vụ không cần phụ thuộc trực tiếp vào thư viện mật mã hoặc client broker.
+The consumer adapter receives the envelope, verifies the signature, checks authorization and deduplication, and only then passes the verified payload to the application handler. Business modules do not need direct dependencies on cryptographic libraries or broker clients.
 
-Spring Modulith không tự động ký mọi application event chỉ vì event được externalize. Nếu ứng dụng cần message integrity, phải triển khai hoặc cấu hình lớp ký/xác minh rõ ràng tại transport boundary. Với custom transport, có thể đặt logic này trong adapter triển khai SPI externalization mà phiên bản Spring Modulith đang dùng hỗ trợ; với adapter có sẵn, dùng extension point hoặc lớp tích hợp phù hợp mà không tạo hai đường gửi song song.
+Spring Modulith does not automatically sign application events simply because they are externalized. If an application requires message integrity, explicitly implement or configure signing/verification at the transport boundary. For custom transports, place this logic in an adapter implementing the externalization SPI supported by your Spring Modulith version; for built-in adapters, use an appropriate extension point or integration wrapper without creating two parallel send paths.
 
-Event Publication Registry vẫn theo dõi publication của externalizer. Chỉ đánh dấu publication hoàn tất khi adapter đã hoàn thành thao tác gửi theo semantics đã chọn. Việc ký thành công trong bộ nhớ không đồng nghĩa broker đã nhận message; tương tự, broker nhận message không chứng minh consumer đã xác minh và xử lý thành công.
+The Event Publication Registry still tracks externalizer publications. Mark a publication complete only after the adapter completes sending according to chosen semantics. Signing successfully in memory does not mean the broker received the message; likewise, broker receipt does not prove downstream consumers verified and processed it successfully.
 
-## 12. TLS, broker ACL và message signature
+## 12. TLS, Broker ACLs, and Message Signatures
 
-Một thiết kế toàn vẹn message nên kết hợp nhiều lớp:
+A message integrity design should combine multiple layers:
 
-| Lớp | Biện pháp | Mục tiêu |
+| Layer | Control | Goal |
 |---|---|---|
-| Ứng dụng | HMAC/chữ ký số trên envelope | Bảo vệ nội dung end-to-end và xác thực bên ký |
-| Kết nối | TLS/mTLS | Bảo vệ dữ liệu trên đường truyền và xác thực endpoint kết nối |
-| Broker | ACL theo exchange/topic/queue/vhost | Giới hạn ai được publish, consume hoặc bind |
-| Consumer | Signature verification, schema validation, authorization | Chỉ chuyển message hợp lệ vào xử lý nghiệp vụ |
-| Nghiệp vụ | Idempotency, state validation, audit | Ngăn replay và tác động không hợp lệ |
+| Application | HMAC/digital signature on envelope | Protect end-to-end content and authenticate the signer |
+| Transport | TLS/mTLS | Protect data in transit and authenticate connected endpoints |
+| Broker | ACLs by exchange/topic/queue/vhost | Restrict who can publish, consume, or bind |
+| Consumer | Signature verification, schema validation, authorization | Forward only valid messages to business processing |
+| Business | Idempotency, state validation, auditing | Prevent replays and invalid side effects |
 
-TLS/mTLS nên được bật cho kết nối producer-broker và consumer-broker. Broker ACL cần giới hạn producer chỉ publish vào destination được phép và consumer chỉ consume queue cần thiết. Chữ ký message bổ sung bằng chứng end-to-end ngay cả khi message được lưu, bridge hoặc chuyển qua nhiều kết nối TLS khác nhau.
+Enable TLS/mTLS for producer-broker and consumer-broker connections. Broker ACLs must restrict producers to publishing only to permitted destinations and consumers to reading only required queues. Message signatures add end-to-end proof even when messages are stored, bridged, or forwarded across multiple separate TLS connections.
 
-Chữ ký không mã hóa payload. Nếu message chứa dữ liệu nhạy cảm, cần mã hóa ở mức transport hoặc payload theo yêu cầu confidentiality. Đồng thời hạn chế dữ liệu trong integration event ở mức cần thiết; không phát token, mật khẩu hoặc thông tin cá nhân không liên quan.
+Signatures do not encrypt payloads. If messages contain sensitive data, encrypt at the transport or payload layer per confidentiality requirements. Also limit data in integration events to what is strictly necessary; never emit tokens, passwords, or unrelated personal information.
 
-## 13. Xử lý message không hợp lệ
+## 13. Handling Invalid Messages
 
-Message có chữ ký sai, key ID không tồn tại hoặc metadata không khớp cần được xem là lỗi bảo mật hoặc lỗi hợp đồng, không phải lỗi tạm thời thông thường. Retry vô hạn một message có chữ ký sai sẽ chỉ lặp lại cùng thất bại.
+Messages with invalid signatures, nonexistent key IDs, or mismatched metadata must be treated as security or contract errors, not routine transient failures. Infinitely retrying a message with a bad signature only repeats the same failure.
 
-| Trường hợp | Xử lý đề xuất |
+| Scenario | Recommended Handling |
 |---|---|
-| Signature/MAC không hợp lệ | Reject và quarantine/DLQ theo chính sách; phát security alert |
-| Unknown hoặc revoked key | Từ chối; kiểm tra key rotation và trust configuration |
-| Algorithm không được phép | Từ chối, không fallback sang thuật toán yếu |
-| Payload bị hỏng hoặc schema không hỗ trợ | Quarantine, ghi mã lỗi an toàn và thông tin tương quan |
-| Key service tạm thời không truy cập được | Có thể retry có giới hạn vì chưa thể xác minh |
-| Message hợp lệ nhưng event ID đã xử lý | Bỏ qua idempotently và ghi nhận duplicate nếu cần |
-| Event hợp lệ nhưng publisher không có quyền | Từ chối theo authorization policy và ghi security audit |
+| Invalid signature/MAC | Reject and quarantine/DLQ per policy; raise a security alert |
+| Unknown or revoked key | Reject; inspect key rotation and trust configuration |
+| Disallowed algorithm | Reject; never fall back to weaker algorithms |
+| Corrupted payload or unsupported schema | Quarantine, log safe error codes and correlation details |
+| Key service temporarily unreachable | Bounded retries allowed since verification cannot yet be completed |
+| Valid message with already-processed event ID | Ignore idempotently and record duplicate if needed |
+| Valid event from unauthorized publisher | Reject per authorization policy and record security audit |
 
-Không ghi secret, MAC đầy đủ hoặc payload nhạy cảm vào log. Log cần đủ thông tin điều tra như event ID, event type, key ID, producer identity, target, lỗi xác minh và correlation ID. Có thể lưu digest payload để đối chiếu, nhưng digest không thay thế chữ ký.
+Never log secrets, full MACs, or sensitive payloads. Logs should capture sufficient investigative context such as event ID, event type, key ID, producer identity, target, verification error, and correlation ID. Storing a payload digest for comparison is acceptable, though a digest does not replace a signature.
 
-## 14. Kiểm thử toàn vẹn message
+## 14. Testing Message Integrity
 
-Kiểm thử cần chứng minh cả trường hợp hợp lệ và trường hợp bị can thiệp:
+Tests must demonstrate both valid cases and tampering cases:
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Expected Outcome |
 |---|---|
-| Payload và metadata nguyên vẹn | Xác minh thành công, handler được phép chạy |
-| Sửa một byte payload | MAC/chữ ký không hợp lệ, handler không chạy |
-| Sửa event type hoặc schema version | Xác minh thất bại |
-| Sửa tenant, target hoặc routing context | Xác minh thất bại nếu trường đó nằm trong signing input |
-| Dùng sai secret/public key | Xác minh thất bại |
-| Unknown hoặc revoked key ID | Message bị từ chối theo policy |
-| Thay algorithm trong envelope | Không được hạ cấp hoặc chọn thuật toán ngoài allowlist |
-| Phát lại cùng event ID | Không tạo tác động nghiệp vụ thứ hai |
-| Cùng event ID nhưng payload khác | Bị xem là xung đột hoặc security incident |
-| Message quá cũ hoặc hết hạn | Bị từ chối theo freshness policy |
-| Xoay vòng khóa | Message ký bằng khóa mới được nhận; khóa cũ chỉ được chấp nhận trong thời gian chuyển tiếp |
-| Key service tạm thời lỗi | Retry có giới hạn, không bypass verification |
-| Envelope quá lớn hoặc cấu trúc bất thường | Bị từ chối trước khi tiêu thụ tài nguyên quá mức |
+| Intact payload and metadata | Verification succeeds, handler is allowed to run |
+| Single payload byte modified | MAC/signature invalid, handler does not run |
+| Event type or schema version modified | Verification fails |
+| Tenant, target, or routing context modified | Verification fails if included in signing input |
+| Wrong secret/public key used | Verification fails |
+| Unknown or revoked key ID | Message rejected per policy |
+| Algorithm swapped in envelope | Never downgrades or picks an algorithm outside the allowlist |
+| Replaying the same event ID | Produces no second business effect |
+| Same event ID with different payload | Treated as a conflict or security incident |
+| Message too old or expired | Rejected per freshness policy |
+| Key rotation | Messages signed with new key accepted; old key accepted only during transition |
+| Temporary key service failure | Bounded retries without bypassing verification |
+| Oversized envelope or malformed structure | Rejected before excessive resource consumption |
 
-Unit test nên kiểm tra signing input ổn định, thay đổi từng trường và so sánh MAC. Integration test cần gửi envelope qua broker thật hoặc test container để xác nhận serializer, headers và adapter không làm biến đổi byte đã ký. Kiểm thử consumer phải chứng minh listener nghiệp vụ không được gọi khi xác minh thất bại.
+Unit tests should verify deterministic signing inputs, individual field mutations, and MAC comparisons. Integration tests must send envelopes through a real broker or test container to verify serializers, headers, and adapters do not mutate signed bytes. Consumer tests must prove business listeners are never invoked when verification fails.
 
-## 15. Quan sát và audit
+## 15. Observability and Auditing
 
-Theo dõi các chỉ số:
+Monitor these metrics:
 
-- Số message xác minh thành công/thất bại theo producer, event type và target.
-- Số unknown/revoked key và lỗi lấy khóa.
-- Số message bị quarantine hoặc chuyển DLQ do integrity failure.
-- Số duplicate event ID và xung đột cùng ID nhưng payload khác.
-- Độ trễ xác minh và độ trễ lấy khóa từ KMS/secret manager.
-- Tuổi khóa, thời điểm rotation và thời điểm thu hồi.
-- Số publication externalization incomplete trong Event Publication Registry.
+- Message verification successes/failures by producer, event type, and target.
+- Unknown/revoked key counts and key lookup errors.
+- Messages quarantined or sent to DLQ due to integrity failures.
+- Duplicate event IDs and conflicts sharing an ID with differing payloads.
+- Verification latency and KMS/secret manager key lookup latency.
+- Key age, rotation timestamps, and revocation timestamps.
+- Incomplete externalization publications in the Event Publication Registry.
 
-Log/audit nên ghi producer identity, key ID, event ID, event type, schema version, target, tenant đã xác minh, kết quả signature verification và correlation ID. Không dùng event ID hoặc tenant ID có cardinality lớn làm metric label nếu điều đó gây bùng nổ chuỗi thời gian; giữ định danh cụ thể trong log và trace.
+Logs/audits should record producer identity, key ID, event ID, event type, schema version, target, verified tenant, signature verification result, and correlation ID. Avoid using high-cardinality event IDs or tenant IDs as metric labels if doing so causes time-series explosion; keep specific identifiers in logs and traces.
 
-Khi có integrity failure tăng đột biến, kiểm tra phiên bản serializer, key rotation, adapter, broker bridge và quyền publish. Nếu nghi ngờ khóa bị lộ, thu hồi khóa theo quy trình, xác định khoảng thời gian message bị ảnh hưởng và đối soát tác động đã được consumer thực hiện.
+When integrity failures spike suddenly, check serializer versions, key rotations, adapters, broker bridges, and publish permissions. If key compromise is suspected, revoke the key per procedure, determine the affected message timeframe, and reconcile effects already executed by consumers.
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ hash payload bằng SHA-256 không khóa | Attacker có thể sửa payload và tính lại hash | Dùng HMAC hoặc chữ ký số |
-| Chỉ ký payload | Metadata tenant, type hoặc target có thể bị thay đổi | Ký cả metadata quan trọng và payload bytes |
-| Serialize lại trước khi verify | Khác biệt format làm sai byte sequence hoặc tạo lỗ hổng canonicalization | Verify trên byte gốc hoặc dùng canonical format chuẩn |
-| Dùng chung HMAC secret cho nhiều trust domain | Một consumer bị lộ có thể giả mạo producer khác | Tách khóa hoặc dùng chữ ký bất đối xứng |
-| Tin algorithm do message tự khai báo | Có thể bị downgrade hoặc algorithm confusion | Allowlist thuật toán theo policy |
-| Xem chữ ký hợp lệ là authorization | Publisher có khóa có thể phát event ngoài phạm vi quyền | Kiểm tra identity, tenant và quyền nghiệp vụ riêng |
-| Không chống replay | Message hợp lệ bị gửi lại và tạo tác động lặp | Deduplication bền vững theo event ID |
-| Ghi secret/MAC/payload vào log | Lộ tài sản bảo mật và dữ liệu nhạy cảm | Log metadata tối thiểu, không log bí mật |
-| Cho rằng Event Publication Registry xác minh chữ ký | Không phát hiện message bị sửa ở broker | Tách registry tracking và cryptographic verification |
+| Hashing payloads only with unkeyed SHA-256 | Attackers can alter payloads and recompute hashes | Use HMAC or digital signatures |
+| Signing only the payload | Tenant, type, or target metadata can be altered | Sign both critical metadata and payload bytes |
+| Re-serializing before verification | Formatting differences alter byte sequences or create canonicalization bugs | Verify exact received bytes or use standard canonical format |
+| Sharing one HMAC secret across trust domains | One compromised consumer can impersonate other producers | Separate keys or use asymmetric signatures |
+| Trusting message-declared algorithms | Enables downgrade or algorithm confusion attacks | Enforce algorithm allowlists via policy |
+| Treating a valid signature as authorization | A key-holding publisher can emit events outside its scope | Enforce identity, tenant, and business permissions separately |
+| Lacking replay protection | Valid messages are resent to repeat side effects | Durable deduplication by event ID |
+| Logging secrets/MACs/payloads | Leaks security assets and sensitive data | Log minimal metadata, never secrets |
+| Assuming the Event Publication Registry verifies signatures | Broker-level tampering goes undetected | Separate registry tracking from cryptographic verification |
 
-## 17. Quy trình bảo vệ message
+## 17. Message Protection Workflow
 
 ```mermaid
 flowchart TD
-    A[Module publish application event] --> B[Chọn integration event]
-    B --> C[Map DTO và serialize đúng một lần]
-    C --> D[Tạo metadata và target]
-    D --> E[HMAC hoặc ký số]
-    E --> F[Externalization adapter gửi envelope]
-    F --> G[Consumer nhận envelope]
-    G --> H{Chữ ký hợp lệ?}
-    H -->|Không| I[Reject / quarantine / security audit]
-    H -->|Có| J[Kiểm tra freshness, schema và authorization]
-    J --> K{Event ID đã xử lý?}
-    K -->|Có| L[Bỏ qua idempotently]
-    K -->|Không| M[Deserialize và xử lý nghiệp vụ]
-    M --> N[Lưu deduplication và kết quả]
+    A[Module publishes application event] --> B[Select integration event]
+    B --> C[Map DTO and serialize exactly once]
+    C --> D[Build metadata and target]
+    D --> E[HMAC or digital signature]
+    E --> F[Externalization adapter sends envelope]
+    F --> G[Consumer receives envelope]
+    G --> H{Signature valid?}
+    H -->|No| I[Reject / quarantine / security audit]
+    H -->|Yes| J[Check freshness, schema, and authorization]
+    J --> K{Event ID already processed?}
+    K -->|Yes| L[Ignore idempotently]
+    K -->|No| M[Deserialize and process business logic]
+    M --> N[Persist deduplication and result]
 ```
 
-Toàn vẹn message cần được triển khai tại ranh giới externalization và consumer ingress. Hãy ký đúng byte payload cùng metadata ảnh hưởng đến ý nghĩa và định tuyến, quản lý khóa theo trust domain, xác minh trước khi xử lý nghiệp vụ và chống replay bằng event ID cùng trạng thái deduplication bền vững. Kết hợp chữ ký với TLS, broker ACL, authorization và Event Publication Registry để bảo vệ từng chặng mà không nhầm lẫn trách nhiệm của các cơ chế.
+Message integrity must be implemented at the externalization boundary and consumer ingress. Sign exact payload bytes together with metadata affecting semantics and routing, manage keys per trust domain, verify before business processing, and defend against replays using event IDs and durable deduplication state. Combine signatures with TLS, broker ACLs, authorization, and the Event Publication Registry to protect every stage without conflating their responsibilities.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Java Cryptography Architecture — Message Authentication](https://docs.oracle.com/en/java/javase/21/security/java-cryptography-architecture-jca-reference-guide.html)

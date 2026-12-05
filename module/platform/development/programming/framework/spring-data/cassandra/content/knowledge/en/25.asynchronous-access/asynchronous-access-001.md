@@ -1,40 +1,40 @@
-# AsyncCassandraTemplate và AsyncCqlTemplate trong Spring Data Cassandra
+# AsyncCassandraTemplate and AsyncCqlTemplate in Spring Data Cassandra
 
-Truy cập Cassandra không nhất thiết phải giữ một thread chờ phản hồi cho đến khi hoàn thành câu lệnh. Với **Spring Data Cassandra**, `AsyncCassandraTemplate` và `AsyncCqlTemplate` cung cấp các thao tác bất đồng bộ dựa trên cơ chế async của **Java driver**, cho phép ứng dụng nhận một kết quả tương lai rồi tiếp tục xử lý khi tác vụ hoàn tất.
+Accessing Cassandra does not necessarily have to block a thread waiting for a response until a statement completes. With **Spring Data Cassandra**, `AsyncCassandraTemplate` and `AsyncCqlTemplate` provide asynchronous operations built on the **Java driver**'s async mechanism, allowing an application to receive a future result and continue processing when the operation completes.
 
-Bài thuộc chương **Truy cập bất đồng bộ** của module **SPRING_DATA_CASSANDRA**: truy cập Apache Cassandra thông qua entity mapping, repository, CassandraTemplate và CQL, đồng thời tôn trọng partition key, consistency, paging và đặc tính phân tán. Nội dung phân biệt hai template, minh họa cách tạo bean, đọc/ghi entity và CQL, ghép nhiều tác vụ, truyền lỗi, kiểm soát số request đang chạy, cũng như các tình huống cần dùng driver trực tiếp.
+This lesson belongs to the **Asynchronous Access** chapter of the **SPRING_DATA_CASSANDRA** module: accessing Apache Cassandra via entity mapping, repositories, CassandraTemplate, and CQL, while respecting partition keys, consistency, paging, and distributed characteristics. The content distinguishes the two templates, demonstrates how to create beans, read/write entities and CQL, compose multiple tasks, propagate errors, control the number of in-flight requests, as well as scenarios where using the driver directly is needed.
 
-> **Phạm vi phiên bản:** Ví dụ hướng tới Spring Data Cassandra dùng Java driver 4.x và cách thao tác với `CompletionStage`/`CompletableFuture`. Chữ ký cụ thể của overload hoặc kiểu future có thể khác giữa các phiên bản Spring Data; cần kiểm tra API đúng phiên bản dependency trước khi copy vào production. Code minh họa giả định Spring Boot đã cấu hình `CqlSession` dùng chung.
+> **Version Scope:** Examples target Spring Data Cassandra using Java driver 4.x and working with `CompletionStage`/`CompletableFuture`. Exact overload signatures or future types may differ between Spring Data versions; check the API for your exact dependency version before copying into production. Code examples assume Spring Boot has already configured a shared `CqlSession`.
 
-## 1. “Bất đồng bộ” nghĩa là gì trong truy cập Cassandra?
+## 1. What Does “Asynchronous” Mean in Cassandra Access?
 
-Ở chế độ đồng bộ, một lời gọi có thể giữ thread hiện tại để đợi kết quả:
+In synchronous mode, a call can hold the current thread waiting for the result:
 
 ```java
-// Đồng bộ: thread gọi chờ khi truy vấn đang thực hiện.
+// Synchronous: the calling thread waits while the query executes.
 OrderById order = cassandraTemplate.selectOneById(orderId, OrderById.class);
 ```
 
-Với API bất đồng bộ, lời gọi trả về **một đại diện của kết quả chưa hoàn tất**:
+With the asynchronous API, the call returns **a representation of an incomplete result**:
 
 ```java
-// Bất đồng bộ: nhận future và đăng ký bước xử lý khi có kết quả.
+// Asynchronous: receive a future and register a processing step when the result arrives.
 CompletionStage<OrderById> stage =
     asyncCassandraTemplate.selectOneById(orderId, OrderById.class);
 
 stage.thenAccept(order -> {
-    // Được gọi khi phép đọc hoàn tất thành công.
-    // Không thực hiện tác vụ blocking nặng trong callback này.
+    // Invoked when the read completes successfully.
+    // Do not perform heavy blocking work inside this callback.
 });
 ```
 
-Sự khác biệt quan trọng:
+Key differences:
 
-- **Không chặn thread ở lời gọi ban đầu:** thao tác đọc/ghi mạng được driver xử lý bất đồng bộ.
-- **Không có nghĩa truy vấn hoàn thành tức thì:** thời gian Cassandra xử lý replica, consistency và mạng vẫn tồn tại.
-- **Không có nghĩa mọi callback chạy trên thread mới:** thread thực thi callback phụ thuộc trạng thái completion và executor.
-- **Không có nghĩa bất kỳ code nào sau `thenApply` đều an toàn để blocking:** callback có thể chạy trên thread hoàn tất future của driver.
-- **Không đồng nghĩa Reactive Streams:** `CompletionStage` biểu diễn một kết quả của một tác vụ, khác `Flux`/`Mono` với cơ chế stream và backpressure.
+- **Does not block the thread on the initial call:** network read/write operations are handled asynchronously by the driver.
+- **Does not mean the query finishes instantly:** time for Cassandra replica processing, consistency, and network still exists.
+- **Does not mean every callback runs on a new thread:** the thread executing a callback depends on completion state and the executor.
+- **Does not mean any code after `thenApply` is safe to block:** callbacks may run on the driver's future-completion thread.
+- **Not synonymous with Reactive Streams:** `CompletionStage` represents a single result of one operation, unlike `Flux`/`Mono` with stream semantics and backpressure.
 
 ```mermaid
 sequenceDiagram
@@ -42,53 +42,53 @@ sequenceDiagram
     participant TEMPLATE as Async template
     participant DRIVER as Java driver
     participant DB as Cassandra cluster
-    API->>TEMPLATE: Gọi selectOneById(...)
-    TEMPLATE->>DRIVER: Khởi tạo async request
+    API->>TEMPLATE: Call selectOneById(...)
+    TEMPLATE->>DRIVER: Initiate async request
     DRIVER->>DB: CQL SELECT
-    TEMPLATE-->>API: Trả CompletionStage ngay
-    Note over API: Thread có thể xử lý việc khác
+    TEMPLATE-->>API: Return CompletionStage immediately
+    Note over API: Thread can handle other work
     DB-->>DRIVER: Result/exception
     DRIVER-->>API: Complete future
-    Note over API: Callback xử lý kết quả
+    Note over API: Callback processes the result
 ```
 
-**Async không thể sửa một thiết kế truy vấn sai.** Nếu `WHERE` thiếu partition key hoặc yêu cầu quét một partition rất lớn, truy vấn vẫn tốn kém, chỉ là thread gọi không phải ngồi đợi theo cách đồng bộ.
+**Async cannot fix a broken query design.** If `WHERE` is missing a partition key or requires scanning a very large partition, the query is still expensive—the calling thread simply does not sit around waiting synchronously.
 
-## 2. So sánh AsyncCassandraTemplate và AsyncCqlTemplate
+## 2. Comparing AsyncCassandraTemplate and AsyncCqlTemplate
 
-Hai abstraction phục vụ **hai mức khác nhau** của ứng dụng:
+The two abstractions serve **two different levels** of the application:
 
-| Tiêu chí | `AsyncCassandraTemplate` | `AsyncCqlTemplate` |
+| Criterion | `AsyncCassandraTemplate` | `AsyncCqlTemplate` |
 | --- | --- | --- |
-| Mức thao tác | Entity mapping: Java object, bảng, khóa, converter. | CQL gần Java driver: statement, bind values, callback/result. |
-| Trường hợp phù hợp | CRUD theo entity, query kết hợp mapping, domain service. | CQL tùy biến, update một số cột, conditional CQL, đọc driver result. |
-| Dữ liệu đầu vào | Entity class, entity instance, ID, query API. | CQL/statement và giá trị bind. |
-| Dữ liệu trả về | Future chứa entity, danh sách hoặc kết quả thao tác tùy method. | Future chứa kết quả CQL hoặc kết quả mapping cụ thể. |
-| Ai quản lý mapping? | Spring Data Cassandra mapping/conversion. | Caller xử lý Row/DTO khi dùng CQL mức thấp. |
-| Có tự chọn partition key hiệu quả không? | Không. | Không. |
-| Có tự tạo transaction ACID đa partition không? | Không. | Không. |
-| Có tự đóng session sau từng request không? | Không; dùng session theo vòng đời ứng dụng. | Tương tự. |
+| Level of operation | Entity mapping: Java objects, tables, keys, converters. | CQL close to the Java driver: statements, bind values, callbacks/results. |
+| Suitable use cases | Entity CRUD, queries combined with mapping, domain services. | Custom CQL, updating specific columns, conditional CQL, reading driver results. |
+| Input data | Entity class, entity instance, ID, query API. | CQL/statement and bind values. |
+| Return data | Future containing entities, lists, or operation results depending on the method. | Future containing CQL results or specific mapped results. |
+| Who manages mapping? | Spring Data Cassandra mapping/conversion. | The caller handles Row/DTO when using low-level CQL. |
+| Automatically chooses an efficient partition key? | No. | No. |
+| Automatically creates multi-partition ACID transactions? | No. | No. |
+| Automatically closes the session after each request? | No; uses the application-lifecycle session. | Same. |
 
-Các lớp thường nằm ở:
+The classes are typically located in:
 
 ```java
 import org.springframework.data.cassandra.core.AsyncCassandraTemplate;
 import org.springframework.data.cassandra.core.cql.AsyncCqlTemplate;
 ```
 
-Có thể hiểu:
+You can think of them as:
 
-- `CassandraTemplate` là lớp đồng bộ thao tác entity; **`AsyncCassandraTemplate`** là abstraction bất đồng bộ tương ứng.
-- `CqlTemplate` là lớp đồng bộ thao tác CQL; **`AsyncCqlTemplate`** là abstraction bất đồng bộ tương ứng.
-- **`CqlSession` Java driver** nằm bên dưới và cũng cung cấp `executeAsync(...)`, `AsyncResultSet` cùng các tùy chọn statement mức thấp.
+- `CassandraTemplate` is the synchronous class for entity operations; **`AsyncCassandraTemplate`** is its corresponding asynchronous abstraction.
+- `CqlTemplate` is the synchronous class for CQL operations; **`AsyncCqlTemplate`** is its corresponding asynchronous abstraction.
+- **Java driver `CqlSession`** sits underneath and also provides `executeAsync(...)`, `AsyncResultSet`, and low-level statement options.
 
-Không nhầm tên template với “tự chạy một thread mới cho mỗi query”. Cơ chế chính dựa trên async request của driver và quá trình completion.
+Do not confuse the template name with “spawning a new thread for every query”. The core mechanism relies on the driver's async requests and completion pipeline.
 
-## 3. Cấu hình bean đúng vòng đời Spring
+## 3. Configuring Beans Properly for the Spring Lifecycle
 
-### 3.1. CqlSession dùng chung
+### 3.1. Shared CqlSession
 
-Một ứng dụng Spring Boot thường cấu hình Cassandra bằng các thuộc tính:
+A Spring Boot application typically configures Cassandra using properties:
 
 ```yaml
 spring:
@@ -96,16 +96,16 @@ spring:
     contact-points: cassandra-1.internal:9042,cassandra-2.internal:9042
     local-datacenter: dc1
     keyspace-name: commerce
-    # username, password, TLS và timeout phải lấy từ cấu hình bảo mật.
+    # username, password, TLS, and timeouts must come from secure configuration.
 ```
 
-Tên máy chỉ là ví dụ. Không tạo `CqlSession` mới cho mỗi HTTP request, vì session có cơ chế quản lý kết nối, metadata cluster và tài nguyên nền; khởi tạo liên tục gây chi phí và rò rỉ tài nguyên.
+Hostnames are only examples. Do not create a new `CqlSession` per HTTP request, because a session manages connection pools, cluster metadata, and background resources; repeated initialization causes overhead and resource leaks.
 
-Nếu ứng dụng đang dùng các starter có sẵn, hãy kiểm tra bean nào đã được auto-configure trước khi tự định nghĩa bean trùng kiểu.
+If the application uses existing starters, check which beans are already auto-configured before defining duplicate beans of the same type.
 
-### 3.2. Đăng ký hai async template
+### 3.2. Registering the Two Async Templates
 
-Ví dụ cấu hình khi cần khai báo tường minh:
+Example configuration when explicit declaration is needed:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -131,28 +131,28 @@ public class AsyncCassandraConfig {
 }
 ```
 
-Ý tưởng cấu hình:
+Configuration principles:
 
-1. Nhận `CqlSession` và `CassandraConverter` do Spring quản lý.
-2. Dùng **cùng session** cho cả hai abstraction.
-3. Để ApplicationContext quản lý đóng session khi ứng dụng dừng.
-4. Không gọi `session.close()` bên trong service hoặc callback của một query.
-5. Đối chiếu constructor được hỗ trợ bởi Spring Data Cassandra đang sử dụng; một số phiên bản có overload khác hoặc bean async đã được cấu hình sẵn.
+1. Accept the Spring-managed `CqlSession` and `CassandraConverter`.
+2. Use the **same session** for both abstractions.
+3. Let the ApplicationContext manage closing the session on application shutdown.
+4. Never call `session.close()` inside a service or a query callback.
+5. Check the constructors supported by your version of Spring Data Cassandra; some versions have different overloads or already auto-configure async beans.
 
-`CassandraConverter` phụ trách chuyển đổi kiểu Java, entity metadata và custom converters của ứng dụng. Cần dùng cùng converter nếu service async phải có mapping nhất quán với repository và template đồng bộ.
+`CassandraConverter` handles Java type conversion, entity metadata, and the application's custom converters. You should use the same converter if the async service must maintain consistent mapping with repositories and synchronous templates.
 
-## 4. Thiết kế bảng theo truy vấn trước khi viết code async
+## 4. Query-Driven Table Design Before Writing Async Code
 
-Giả sử ứng dụng có API:
+Suppose the application exposes the following APIs:
 
-- `GET /orders/{id}`: tìm đơn theo ID.
-- `POST /orders`: tạo một đơn.
-- `PATCH /orders/{id}/state`: cập nhật một trạng thái có điều kiện.
+- `GET /orders/{id}`: look up an order by ID.
+- `POST /orders`: create an order.
+- `PATCH /orders/{id}/state`: conditionally update a status.
 
-Bảng phục vụ truy vấn theo ID:
+Table serving queries by ID:
 
 ```sql
--- Keyspace commerce giả định đã tồn tại và được chọn trong session.
+-- Keyspace commerce is assumed to already exist and be selected in the session.
 CREATE TABLE commerce.orders_by_id (
     order_id uuid PRIMARY KEY,
     customer_id uuid,
@@ -163,18 +163,18 @@ CREATE TABLE commerce.orders_by_id (
 );
 ```
 
-Các thuộc tính:
+Columns and roles:
 
-| Cột CQL | Vai trò | Kiểu Java tương ứng |
+| CQL Column | Role | Corresponding Java Type |
 | --- | --- | --- |
-| `order_id uuid` | Partition key và full primary key. | `UUID` |
-| `customer_id uuid` | Dữ liệu tham chiếu nghiệp vụ. | `UUID` |
-| `status text` | Trạng thái đơn. | `String` |
-| `total_amount decimal` | Tổng tiền. | `BigDecimal` |
-| `created_at timestamp` | Thời điểm tạo đơn. | `Instant` |
-| `version bigint` | Phiên bản nghiệp vụ cho CAS khi dùng. | `Long` |
+| `order_id uuid` | Partition key and full primary key. | `UUID` |
+| `customer_id uuid` | Business reference data. | `UUID` |
+| `status text` | Order status. | `String` |
+| `total_amount decimal` | Total amount. | `BigDecimal` |
+| `created_at timestamp` | Order creation timestamp. | `Instant` |
+| `version bigint` | Business version for CAS when used. | `Long` |
 
-Đường đọc hiệu quả:
+Efficient read path:
 
 ```sql
 SELECT *
@@ -182,19 +182,19 @@ FROM commerce.orders_by_id
 WHERE order_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Ngược lại, câu:
+Conversely, the query:
 
 ```sql
--- customer_id không phải partition key ở bảng này.
+-- customer_id is not a partition key in this table.
 SELECT * FROM commerce.orders_by_id
 WHERE customer_id = 22222222-2222-2222-2222-222222222222;
 ```
 
-không tự được phép chỉ vì service gọi nó bằng `AsyncCassandraTemplate`. Nếu cần liệt kê theo khách hàng, hãy thiết kế **bảng truy cập phù hợp** hoặc index thích hợp với workload và phiên bản Cassandra.
+does not automatically become valid just because a service invokes it through `AsyncCassandraTemplate`. If you need to list orders by customer, design an **appropriate query table** or an index suitable for your workload and Cassandra version.
 
-## 5. Entity mapping cho AsyncCassandraTemplate
+## 5. Entity Mapping for AsyncCassandraTemplate
 
-Một entity ánh xạ bảng `orders_by_id`:
+An entity mapping the `orders_by_id` table:
 
 ```java
 import java.math.BigDecimal;
@@ -248,9 +248,9 @@ public class OrderById {
 }
 ```
 
-`version` trong ví dụ **chưa gắn `@Version`** vì bài đang tách thao tác async entity cơ bản khỏi chiến lược optimistic locking của framework. Nếu dùng `@Version`, phải hiểu rõ new-state detection và LWT; không tự gắn annotation rồi đồng thời cập nhật version bằng CQL không điều kiện.
+In this example, `version` **does not yet carry `@Version`** because this lesson separates basic async entity operations from the framework's optimistic locking strategy. If you use `@Version`, you must understand new-state detection and LWT; do not blindly add the annotation while also updating the version with unconditional CQL.
 
-### 5.1. Đọc theo full primary key
+### 5.1. Reading by Full Primary Key
 
 ```java
 import java.util.UUID;
@@ -269,17 +269,17 @@ public class AsyncOrderReader {
     }
 
     public CompletionStage<OrderById> load(UUID orderId) {
-        // Lời gọi không giữ thread để chờ SELECT hoàn thành.
+        // The call does not hold the thread waiting for SELECT to finish.
         return template.selectOneById(orderId, OrderById.class);
     }
 }
 ```
 
-`CompletionStage` mô tả **khả năng tiếp tục xử lý** khi có kết quả; code gọi không cần biết một `CompletableFuture` cụ thể được implement như thế nào. Với API/version đang dùng, cần xác định hợp đồng **không tìm thấy hàng** (ví dụ kết quả `null` hay dạng wrapper khác) để biến thành HTTP 404 phù hợp.
+`CompletionStage` describes **the ability to continue processing** once a result is available; calling code does not need to know how a concrete `CompletableFuture` is implemented. For your API/version, verify the **row-not-found contract** (for example, a `null` result or another wrapper) so it can be translated into an appropriate HTTP 404.
 
-Không viết `return template.selectOneById(...).toCompletableFuture().join();` trong service rồi gọi đó là async: `join()` biến lời gọi thành **blocking wait**.
+Do not write `return template.selectOneById(...).toCompletableFuture().join();` in a service and call it async: `join()` turns the call into a **blocking wait**.
 
-### 5.2. Ghi entity và xử lý kết quả
+### 5.2. Writing an Entity and Handling the Result
 
 ```java
 import java.time.Instant;
@@ -312,19 +312,19 @@ public class AsyncOrderWriter {
 }
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `insert(row)` là async operation ở tầng mapping; không tạo thread blocking thủ công.
-- `UUID` được tạo **một lần trước khi gửi request**.
-- Khi có retry ở tầng nghiệp vụ, phải giữ cùng `orderId` nếu muốn tránh tạo thêm đơn mới.
-- Không suy luận `insert` thông thường tương đương `INSERT IF NOT EXISTS`; nếu cần create-only, phải dùng điều kiện được hỗ trợ theo protocol của phiên bản hoặc CQL LWT.
-- Không cập nhật các property của `row` từ nhiều thread đồng thời trong khi request đang dùng object đó.
+- `insert(row)` is an async operation at the mapping layer; it does not manually spawn a blocking thread.
+- The `UUID` is generated **once before sending the request**.
+- When retrying at the business layer, you must keep the same `orderId` if you want to avoid creating duplicate orders.
+- Do not assume a plain `insert` is equivalent to `INSERT IF NOT EXISTS`; if you need create-only semantics, use the supported condition according to the version's protocol or CQL LWT.
+- Do not mutate properties of `row` from multiple concurrent threads while the request is using that object.
 
-## 6. AsyncCqlTemplate: viết câu CQL trực tiếp và bind giá trị
+## 6. AsyncCqlTemplate: Writing Raw CQL and Binding Values
 
-`AsyncCqlTemplate` thích hợp khi cần điều khiển câu CQL, đặc biệt là **partial update** hoặc điều kiện không tiện biểu đạt qua entity mapping.
+`AsyncCqlTemplate` is suitable when you need direct control over the CQL statement, especially for **partial updates** or conditions that are awkward to express via entity mapping.
 
-### 6.1. Cập nhật trạng thái bằng một câu CQL
+### 6.1. Updating Status with a CQL Statement
 
 ```java
 import java.util.UUID;
@@ -352,13 +352,13 @@ public class AsyncOrderStateWriter {
 }
 ```
 
-Marker `?` trong `AsyncCqlTemplate.execute(...)` đại diện cho **giá trị CQL** được bind theo vị trí. Nó khác với `?0`/`?1` của annotation repository `@Query`: không trộn hai tầng API.
+The `?` marker in `AsyncCqlTemplate.execute(...)` represents a **CQL value** bound positionally. It differs from `?0`/`?1` in repository `@Query` annotations: do not mix the two API layers.
 
-**Không hiểu `Boolean true` là “đã sửa đúng một hàng tồn tại”.** Với UPDATE không có `IF`, Cassandra có thể upsert theo khóa; boolean áp dụng không phải `affectedRows` của JDBC.
+**Do not interpret `Boolean true` as “updated exactly one existing row”.** For an UPDATE without `IF`, Cassandra can upsert by key; the applied boolean is not JDBC's `affectedRows`.
 
-### 6.2. Cập nhật có điều kiện với LWT
+### 6.2. Conditional Update with LWT
 
-Nếu nghiệp vụ chỉ cho phép `NEW → PAID`:
+If business rules only allow `NEW → PAID`:
 
 ```java
 import java.util.UUID;
@@ -373,21 +373,21 @@ public CompletionStage<Boolean> markPaidIfNew(UUID orderId) {
 }
 ```
 
-Đoạn này giả định được đặt trong service có field `AsyncCqlTemplate cql`.
+This snippet assumes it lives inside a service with an `AsyncCqlTemplate cql` field.
 
-Kết quả:
+Results:
 
-| Hoàn tất future | Ý nghĩa |
+| Future Completion | Meaning |
 | --- | --- |
-| `true` | Điều kiện LWT được áp dụng. |
-| `false` | Điều kiện không thỏa; mutation yêu cầu không được áp dụng. |
-| Future hoàn tất bằng exception | Có lỗi CQL/driver/network/timeout; **không đồng nhất với false**. |
+| `true` | The LWT condition was applied. |
+| `false` | The condition was not satisfied; the requested mutation was not applied. |
+| Future completes with an exception | A CQL/driver/network/timeout error occurred; **not equivalent to false**. |
 
-LWT tốn thêm round-trip và coordination (Paxos). Dùng khi có lý do concurrency cụ thể, không bật cho mọi thao tác ghi chỉ vì service đang sử dụng API bất đồng bộ.
+LWT incurs extra round-trips and coordination (Paxos). Use it when you have a specific concurrency reason, rather than enabling it on every write simply because the service uses an async API.
 
-### 6.3. Binding không dùng cho tên bảng/cột
+### 6.3. Binding Cannot Be Used for Table/Column Names
 
-Hợp lệ:
+Valid:
 
 ```sql
 UPDATE commerce.orders_by_id
@@ -395,28 +395,28 @@ SET status = ?
 WHERE order_id = ?;
 ```
 
-Không hợp lệ như cách parameterize identifier:
+Invalid as a way to parameterize identifiers:
 
 ```sql
--- Không thể bind tên bảng/cột như một giá trị.
+-- Cannot bind table/column names as values.
 UPDATE ? SET ? = ? WHERE order_id = ?;
 ```
 
-Nếu cần chọn giữa nhiều bảng, chọn từ **danh sách identifier cho phép** rồi xây statement tường minh. Không lấy nguyên câu CQL hoặc tên bảng từ request không tin cậy.
+If you need to choose among multiple tables, select from an **allowlist of identifiers** and construct the statement explicitly. Never accept raw CQL or table names from untrusted requests.
 
-## 7. CompletionStage: ghép các bước xử lý không chặn thread
+## 7. CompletionStage: Chaining Non-Blocking Processing Steps
 
-`CompletionStage`/`CompletableFuture` cung cấp nhiều phép kết hợp. Ba phương thức cần nắm:
+`CompletionStage`/`CompletableFuture` provides many composition operators. Three key methods to master:
 
-| Phương thức | Khi dùng | Trả về |
+| Method | When to Use | Returns |
 | --- | --- | --- |
-| `thenApply(fn)` | Biến đổi kết quả đã có thành giá trị mới **đồng bộ, nhanh**. | Một stage của giá trị biến đổi. |
-| `thenCompose(fn)` | Bước sau **cũng bất đồng bộ**, cần “làm phẳng” future lồng nhau. | Một stage nối tiếp của tác vụ mới. |
-| `thenCombine(other, fn)` | Hai kết quả độc lập, kết hợp sau khi cả hai hoàn thành. | Một stage chứa giá trị kết hợp. |
-| `whenComplete(action)` | Quan sát thành công/thất bại, log/metrics/cleanup nhẹ. | Stage giữ nguyên kết quả hoặc lỗi (trừ lỗi callback). |
-| `handle(fn)` | Chuyển cả đường thành công và thất bại thành kết quả mới. | Stage của giá trị do hàm trả về. |
+| `thenApply(fn)` | Transform an available result into a new value **synchronously and quickly**. | A stage of the transformed value. |
+| `thenCompose(fn)` | The next step is **also asynchronous**, requiring nested futures to be “flattened”. | A sequential stage of the new operation. |
+| `thenCombine(other, fn)` | Two independent results combined after both complete. | A stage holding the combined value. |
+| `whenComplete(action)` | Observe success/failure for lightweight logging/metrics/cleanup. | A stage preserving the original result or error (unless the callback throws). |
+| `handle(fn)` | Transform both success and failure paths into a new result. | A stage of the value returned by the function. |
 
-### 7.1. thenApply: ánh xạ entity thành DTO
+### 7.1. thenApply: Mapping an Entity to a DTO
 
 ```java
 public record OrderView(
@@ -429,7 +429,7 @@ public CompletionStage<OrderView> getView(UUID id) {
     return template.selectOneById(id, OrderById.class)
         .thenApply(row -> {
             if (row == null) {
-                return null; // Tầng HTTP sẽ chuyển thành 404.
+                return null; // The HTTP layer will translate this to 404.
             }
             return new OrderView(
                 row.getOrderId(),
@@ -440,11 +440,11 @@ public CompletionStage<OrderView> getView(UUID id) {
 }
 ```
 
-Mapping DTO nhỏ, không blocking phù hợp với `thenApply`. Không gọi JDBC, REST đồng bộ hoặc `Thread.sleep(...)` bên trong callback.
+Small, non-blocking DTO mapping fits `thenApply`. Do not invoke JDBC, synchronous REST calls, or `Thread.sleep(...)` inside the callback.
 
-### 7.2. thenCompose: bước sau cần kết quả của bước trước
+### 7.2. thenCompose: Next Step Depends on the Previous Step's Result
 
-Giả sử khi tạo đơn, ứng dụng muốn xác minh bằng một truy vấn độc lập sau khi ghi:
+Suppose when creating an order, the application wants to verify it with an independent query after writing:
 
 ```java
 public CompletionStage<OrderById> createThenRead(OrderById row) {
@@ -455,21 +455,21 @@ public CompletionStage<OrderById> createThenRead(OrderById row) {
 }
 ```
 
-**Không viết:**
+**Do not write:**
 
 ```java
-// Không có cùng kiểu kết quả: tạo future lồng nhau.
+// Wrong return type: creates nested futures.
 var nested = template.insert(row)
     .thenApply(saved ->
         template.selectOneById(saved.getOrderId(), OrderById.class)
     );
 ```
 
-`thenApply` ở đây tạo stage của một stage; `thenCompose` là toán tử đúng để **nối** hai tác vụ bất đồng bộ.
+`thenApply` here produces a stage of a stage; `thenCompose` is the right operator to **chain** two asynchronous operations.
 
-**Cảnh báo:** Đọc lại sau ghi không phải cơ chế bảo đảm nhất quán tuyệt đối trong mọi topology. Với dữ liệu phân tán, kết quả phụ thuộc consistency level đọc/ghi, replica convergence và writer cạnh tranh. Đừng tạo thêm SELECT chỉ để “chắc là đã ghi” nếu không có yêu cầu nghiệp vụ cụ thể.
+**Warning:** Reading back after writing is not a mechanism that guarantees absolute consistency across every topology. With distributed data, the outcome depends on read/write consistency levels, replica convergence, and concurrent writers. Do not add an extra SELECT just to “be sure it was written” without a concrete business requirement.
 
-### 7.3. Hai truy vấn độc lập với thenCombine
+### 7.3. Two Independent Queries with thenCombine
 
 ```java
 CompletionStage<OrderById> first =
@@ -483,20 +483,20 @@ CompletionStage<Integer> countFound = first.thenCombine(
 );
 ```
 
-Hai câu SELECT có thể chạy đồng thời. Tuy nhiên, **fan-out không giới hạn** (ví dụ 100.000 query async trong một vòng `for`) có thể gây quá tải driver/coordinator/cluster. Cần giới hạn số request đang chờ — sẽ trình bày ở phần 11.
+The two SELECT queries can execute concurrently. However, **unbounded fan-out** (for instance, 100,000 async queries in a `for` loop) can overload the driver/coordinator/cluster. You must bound the number of in-flight requests—covered in section 11.
 
-## 8. Completion callback chạy ở đâu? Đừng blocking I/O threads
+## 8. Where Do Completion Callbacks Run? Do Not Block I/O Threads
 
-Một giả định nguy hiểm là “callback của CompletableFuture luôn chạy trên thread dành riêng cho nghiệp vụ”. Thực tế:
+A dangerous assumption is that “a CompletableFuture callback always runs on a dedicated business thread”. In reality:
 
-- Callback dạng `thenApply`/`thenAccept` không có hậu tố `Async` có thể chạy ngay trên thread hoàn tất stage hoặc thread đăng ký, tùy thời điểm.
-- Khi future hoàn tất bởi driver, callback nhanh có thể chạy trên thread xử lý completion của driver.
-- Các callback dạng `thenApplyAsync`/`thenComposeAsync` có thể dùng executor được cung cấp, còn nếu không chỉ định thì hành vi phụ thuộc executor mặc định của Java.
-- Tạo một thread mới cho mỗi Cassandra request **không phải** cách triển khai async hiệu quả.
+- Callbacks like `thenApply`/`thenAccept` without the `Async` suffix may execute immediately on the thread completing the stage or the registering thread, depending on timing.
+- When the future is completed by the driver, a fast callback may run on the driver's completion thread.
+- Callbacks like `thenApplyAsync`/`thenComposeAsync` can use a supplied executor; if none is specified, behavior depends on Java's default executor.
+- Spawning a new thread for each Cassandra request is **not** an efficient async implementation.
 
-### 8.1. Chuyển xử lý CPU nặng sang executor chuyên dụng
+### 8.1. Offload Heavy CPU Work to a Dedicated Executor
 
-Ví dụ entity cần biến đổi tốn CPU sau khi query:
+For example, an entity requiring CPU-intensive transformation after the query:
 
 ```java
 import java.util.concurrent.CompletionStage;
@@ -515,21 +515,21 @@ public CompletionStage<HeavyReport> loadAndTransform(
 }
 ```
 
-Trong đó `heavyTransform(row)` là hàm nghiệp vụ do ứng dụng định nghĩa và `computeExecutor` là executor có pool/queue **giới hạn**. Không chạy phép biến đổi CPU lớn trên driver I/O thread. Cũng không dùng một executor không giới hạn để “chữa” bottleneck: nó chuyển áp lực sang CPU/bộ nhớ của ứng dụng.
+Here `heavyTransform(row)` is an application-defined business function and `computeExecutor` is an executor with a **bounded** pool/queue. Do not run large CPU transformations on a driver I/O thread. Likewise, do not use an unbounded executor to “cure” a bottleneck: that just shifts pressure onto application CPU/memory.
 
-### 8.2. Những thao tác nên tránh trong callback
+### 8.2. Operations to Avoid Inside Callbacks
 
-- `future.get()`/`future.join()` chờ một request khác.
-- `Thread.sleep(...)` để đợi dữ liệu hội tụ.
-- REST client đồng bộ hoặc JDBC query có thể chờ lâu.
-- Ghi tệp hoặc nén/serialize payload rất lớn trực tiếp trên callback thread.
-- Duyệt hàng triệu kết quả vào `List` mà không giới hạn.
+- `future.get()`/`future.join()` waiting on another request.
+- `Thread.sleep(...)` waiting for data convergence.
+- Synchronous REST clients or JDBC queries that may wait a long time.
+- Writing files or compressing/serializing very large payloads directly on the callback thread.
+- Iterating over millions of results into an unbounded `List`.
 
-Nếu thật sự phải kết hợp một thư viện blocking, cần đưa nó sang executor được quản lý và tính toán giới hạn tài nguyên, hoặc cân nhắc một workflow khác.
+If you genuinely must integrate a blocking library, offload it to a managed executor and calculate resource bounds, or consider a different workflow.
 
-## 9. Lỗi bất đồng bộ: lỗi nằm trong future, không nhất thiết ở lời gọi
+## 9. Asynchronous Errors: Failures Live in the Future, Not Necessarily at the Call Site
 
-Một câu query async có thể trả future **thành công về mặt tạo request**, sau đó future mới **hoàn tất bằng exception** vì Cassandra timeout, thiếu quyền, sai CQL hoặc không đủ replica.
+An async query may return a future **successfully in terms of request creation**, and only later **complete exceptionally** due to a Cassandra timeout, missing permissions, invalid CQL, or insufficient replicas.
 
 ```java
 CompletionStage<OrderById> operation =
@@ -537,18 +537,18 @@ CompletionStage<OrderById> operation =
 
 operation.whenComplete((row, error) -> {
     if (error != null) {
-        // Ghi nhận metrics và trace, không log dữ liệu nhạy cảm.
+        // Record metrics and trace; do not log sensitive data.
         logger.warn("Cassandra async read failed for requestId={}",
                     requestId, error);
     }
 });
 ```
 
-`logger` và `requestId` là các biến từ service/observability context, không phải bean do template tự tạo. `whenComplete` nên chủ yếu quan sát; nếu cần biến lỗi thành kết quả khác, dùng `handle` hoặc `exceptionally` có kiểm soát.
+`logger` and `requestId` are variables from the service/observability context, not beans created by the template. `whenComplete` should primarily observe; if you need to turn an error into another result, use `handle` or `exceptionally` with care.
 
-### 9.1. Unwrap exception đúng cách
+### 9.1. Unwrapping Exceptions Properly
 
-Ở một số đường đi Java async, ngoại lệ có thể được bọc bởi `CompletionException` hoặc `ExecutionException`. Khi phân loại:
+In some Java async code paths, exceptions may be wrapped in `CompletionException` or `ExecutionException`. When classifying errors:
 
 ```java
 import java.util.concurrent.CompletionException;
@@ -563,77 +563,77 @@ static Throwable rootCompletionCause(Throwable error) {
 }
 ```
 
-Nếu kết quả test được lấy qua `future.get(...)`, Java có thể dùng `ExecutionException`; cần xét wrapper tương ứng. Không catch toàn bộ `RuntimeException` rồi retry, vì nó có thể bao gồm lỗi lập trình, converter, mapping và lỗi vĩnh viễn.
+If test results are retrieved via `future.get(...)`, Java may use `ExecutionException`; handle the corresponding wrapper. Do not catch all `RuntimeException` and retry blindly, because that can include programming errors, converter/mapping bugs, and permanent failures.
 
-### 9.2. Phân biệt conflict, timeout và unavailable
+### 9.2. Distinguishing Conflict, Timeout, and Unavailable
 
-| Kết quả | Cách hiểu | Hướng xử lý |
+| Outcome | Interpretation | Handling Direction |
 | --- | --- | --- |
-| LWT hoàn tất với `applied=false` | Điều kiện không thỏa. | Trả conflict hoặc đọc lại trạng thái nghiệp vụ. |
-| `WriteTimeoutException` | Không đạt đủ phản hồi ghi trước deadline. | **Không chắc mutation chưa áp dụng**; đối soát/idempotency. |
-| `UnavailableException` | Không đủ replica đáp ứng consistency yêu cầu. | Kiểm tra RF, CL, topology; retry theo policy. |
-| `ReadTimeoutException` | Không đạt đủ phản hồi đọc. | Không kết luận “row không tồn tại”. |
-| Driver/connection timeout | Client không có response hoàn chỉnh. | Có thể là outcome chưa xác định; điều tra. |
-| Invalid query / missing table / permission | Lỗi schema/CQL hoặc quyền. | Sửa nguyên nhân, không retry mù. |
+| LWT completes with `applied=false` | Condition not satisfied. | Return conflict or re-read business state. |
+| `WriteTimeoutException` | Insufficient write responses before deadline. | **Not certain the mutation was not applied**; reconcile/idempotency. |
+| `UnavailableException` | Not enough replicas to meet required consistency. | Check RF, CL, topology; retry per policy. |
+| `ReadTimeoutException` | Insufficient read responses. | Do not conclude “row does not exist”. |
+| Driver/connection timeout | Client received no complete response. | Possible unknown outcome; investigate. |
+| Invalid query / missing table / permission | Schema/CQL or authorization error. | Fix the root cause; do not retry blindly. |
 
-**Đặc biệt ở đường ghi:** timeout không có nghĩa Cassandra đã rollback. Kết quả future exceptional có thể che một outcome chưa xác định ở server. Nếu retry, phải xác minh mutation **idempotent** và các hiệu ứng bên ngoài không bị thực hiện hai lần.
+**Especially on the write path:** a timeout does not mean Cassandra rolled back. An exceptional future result can mask an unknown server-side outcome. Before retrying, verify that the mutation is **idempotent** and that external side effects are not executed twice.
 
-## 10. Cancellation và timeout ở phía ứng dụng
+## 10. Cancellation and Timeouts on the Application Side
 
-Không nên giả định hủy một `CompletableFuture` có nghĩa Cassandra đã dừng xử lý mutation.
+Do not assume that cancelling a `CompletableFuture` means Cassandra stopped processing the mutation.
 
-Giả sử request HTTP hết thời gian chờ trong lúc Cassandra đang xử lý:
+Suppose an HTTP request times out while Cassandra is processing:
 
-1. HTTP layer có thể ngừng chờ và đánh dấu request timeout.
-2. Java driver/Cassandra vẫn có thể tiếp tục công việc hoặc đã áp dụng mutation.
-3. Một lần retry đến sau có thể ghi trùng hoặc gặp conflict do lần đầu thành công.
-4. Future bị cancel/timeout ở client **không phải bằng chứng rollback**.
+1. The HTTP layer may stop waiting and mark the request timed out.
+2. The Java driver/Cassandra may still continue the work or have already applied the mutation.
+3. A subsequent retry can write duplicates or hit a conflict because the first attempt succeeded.
+4. A cancelled/timed-out future on the client **is not proof of rollback**.
 
 ```mermaid
 flowchart TD
     START["HTTP request"] --> SEND["Async INSERT/UPDATE"]
-    SEND --> Q{"Kết quả về trước HTTP deadline?"}
-    Q -->|"Có"| RESULT["Trả thành công/conflict theo kết quả"]
-    Q -->|"Không"| UNKNOWN["Client hết thời gian chờ"]
-    UNKNOWN --> CHECK["Đối soát theo operationId và primary key"]
-    CHECK --> NEXT["Retry an toàn hoặc chuyển xử lý tiếp"]
+    SEND --> Q{"Result arrives before HTTP deadline?"}
+    Q -->|"Yes"| RESULT["Return success/conflict per result"]
+    Q -->|"No"| UNKNOWN["Client timed out waiting"]
+    UNKNOWN --> CHECK["Reconcile by operationId and primary key"]
+    CHECK --> NEXT["Safe retry or transition to next handling"]
 ```
 
-### 10.1. Quản lý nhiều lớp timeout
+### 10.1. Managing Multiple Timeout Layers
 
-Cần phân biệt:
+Distinguish between:
 
-- **Driver request timeout**: thời hạn chờ phản hồi Cassandra.
-- **Spring MVC/WebFlux/HTTP server timeout**: thời hạn xử lý request API.
-- **Client timeout**: trình duyệt/gateway ngừng đợi.
-- **Workflow deadline**: thời gian nghiệp vụ chấp nhận request ở trạng thái xử lý.
+- **Driver request timeout**: deadline waiting for Cassandra's response.
+- **Spring MVC/WebFlux/HTTP server timeout**: deadline for handling the API request.
+- **Client timeout**: browser/gateway stops waiting.
+- **Workflow deadline**: duration the business flow accepts a request as in-progress.
 
-Nếu mỗi tầng tự retry, tổng số query thực tế có thể tăng gấp nhiều lần. Thiết kế một chính sách retry/backoff và một **idempotency key** xuyên các tầng.
+If each layer retries independently, total actual queries can multiply several times over. Design a unified retry/backoff policy and an **idempotency key** across layers.
 
-Không trả HTTP 200 “đã lưu” chỉ vì stage đã được tạo. Thành công phải đến từ **future completed successfully** và hợp đồng nghiệp vụ tương ứng.
+Do not return HTTP 200 “saved” simply because a stage was created. Success must come from a **successfully completed future** and its corresponding business contract.
 
-## 11. Concurrency và backpressure: async không có nghĩa gửi vô hạn
+## 11. Concurrency and Backpressure: Async Does Not Mean Unbounded Sending
 
-Một ứng dụng có thể tạo hàng nghìn futures rất nhanh:
+An application can spawn thousands of futures very quickly:
 
 ```java
-// Anti-pattern: fan-out không giới hạn.
+// Anti-pattern: unbounded fan-out.
 for (OrderById row : aMillionOrders) {
     asyncCassandraTemplate.insert(row);
 }
 ```
 
-Thao tác này không chặn thread gọi lâu, nhưng vẫn làm tăng:
+This does not block the calling thread for long, yet it still increases:
 
-- Số request outstanding, bộ nhớ giữ các statement/future/callback.
-- Hàng đợi và traffic giữa ứng dụng với driver/coordinator.
-- Latency p95/p99, timeout, retry storm.
-- Hot partition khi nhiều request cùng đánh vào một partition key.
-- Rủi ro ứng dụng dừng trước khi các future hoàn thành và không biết kết quả.
+- Outstanding request count and memory holding statements/futures/callbacks.
+- Queues and traffic between the application and the driver/coordinator.
+- p95/p99 latency, timeouts, and retry storms.
+- Hot partitions when many requests hit the same partition key.
+- Risk of the application shutting down before futures finish, leaving outcomes unknown.
 
-### 11.1. Giới hạn số request đồng thời
+### 11.1. Bounding Concurrent Requests
 
-Một cách đơn giản là xử lý dữ liệu theo **các nhóm nhỏ có giới hạn**, chờ kết quả theo từng nhóm ở tác vụ nền đã được quản lý:
+A simple approach is to process data in **small bounded groups**, awaiting each group's completion in a managed background task:
 
 ```java
 import java.util.ArrayList;
@@ -644,8 +644,8 @@ import java.util.concurrent.CompletionStage;
 public CompletionStage<Void> insertSmallBatchOfIndependentRows(
         List<OrderById> rows) {
 
-    // Hàm minh họa nhận đầu vào ĐÃ được giới hạn bởi caller,
-    // ví dụ tối đa 20 phần tử, không nhận một triệu row.
+    // Demo method accepts input ALREADY bounded by the caller,
+    // e.g., at most 20 elements, never one million rows.
     if (rows.size() > 20) {
         throw new IllegalArgumentException("Too many rows");
     }
@@ -658,35 +658,35 @@ public CompletionStage<Void> insertSmallBatchOfIndependentRows(
         );
     }
 
-    // Không phải CQL BATCH: đây là 20 request riêng.
+    // Not a CQL BATCH: these are 20 separate requests.
     return CompletableFuture.allOf(
         pending.toArray(new CompletableFuture[0])
     );
 }
 ```
 
-Đoạn này minh họa một **nhóm request được giới hạn trước**. `allOf(...)` hoàn thành khi tất cả future hoàn thành; nếu một future thất bại, stage tổng có thể thất bại — nhưng **những request còn lại không tự rollback**.
+This snippet illustrates a **pre-bounded group of requests**. `allOf(...)` completes when all futures finish; if one future fails, the combined stage may fail—but **the remaining requests do not automatically roll back**.
 
-Nếu caller đưa hàng triệu record, cần pipeline có **admission control**, cửa sổ outstanding hữu hạn hoặc worker queue với concurrency giới hạn; không chia nhóm rồi đồng thời khởi động tất cả nhóm. Với bulk ingest, cần đo tải driver/cluster và phân bố partition.
+If callers supply millions of records, you need a pipeline with **admission control**, a finite outstanding window, or a worker queue with bounded concurrency; do not split into groups and launch all groups concurrently. For bulk ingestion, measure driver/cluster load and partition distribution.
 
-### 11.2. Async request khác CQL BATCH
+### 11.2. Async Requests Differ from CQL BATCH
 
-Nhiều lời gọi `insert(row)` song song **không phải** một `BEGIN BATCH ... APPLY BATCH`:
+Multiple parallel `insert(row)` calls are **not** a `BEGIN BATCH ... APPLY BATCH`:
 
-- Mỗi query có timeout, CL, retry và kết quả riêng.
-- `CompletableFuture.allOf` không cung cấp atomicity.
-- CQL batch có semantics riêng (logged/unlogged/counter), cũng không cung cấp transaction ACID xuyên nhiều partition.
-- Đưa nhiều record độc lập vào logged batch lớn **không tự tăng throughput**.
+- Each query has its own timeout, CL, retry, and outcome.
+- `CompletableFuture.allOf` does not provide atomicity.
+- CQL batches have their own semantics (logged/unlogged/counter), and likewise do not provide ACID transactions across multiple partitions.
+- Stuffing many independent records into a large logged batch **does not automatically increase throughput**.
 
-Giới hạn concurrency thường mang lại lợi ích thực tế hơn so với “batch tất cả” nếu mục tiêu là nhập dữ liệu độc lập.
+Bounding concurrency typically yields better real-world results than “batching everything” when the goal is ingesting independent data.
 
-## 12. Paging bất đồng bộ: AsyncResultSet và đọc tiếp theo trạng thái
+## 12. Asynchronous Paging: AsyncResultSet and Stateful Continuation
 
-Một truy vấn có thể trả hàng nghìn row trong cùng partition. Với Java driver 4.x, `executeAsync` trả kết quả dạng `AsyncResultSet`, cho phép xử lý **trang hiện tại** và lấy **trang kế tiếp** có kiểm soát.
+A query can return thousands of rows within the same partition. With Java driver 4.x, `executeAsync` returns an `AsyncResultSet`, allowing you to process the **current page** and fetch the **next page** in a controlled manner.
 
-### 12.1. CQL theo partition key ghép
+### 12.1. CQL by Composite Partition Key
 
-Ví dụ bảng sự kiện:
+Example events table:
 
 ```sql
 CREATE TABLE commerce.events_by_tenant_day (
@@ -699,7 +699,7 @@ CREATE TABLE commerce.events_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT occurred_at, event_id, event_type
@@ -708,9 +708,9 @@ WHERE tenant_id = 'shop-42'
   AND event_day = '2026-11-25';
 ```
 
-Hai cột `tenant_id`, `event_day` xác định **một partition**. `AsyncResultSet` không giúp một query thiếu partition key trở thành hợp lệ/hiệu quả.
+The two columns `tenant_id` and `event_day` identify **a single partition**. `AsyncResultSet` does not make a query missing a partition key valid or efficient.
 
-### 12.2. Đọc một trang bằng driver 4.x
+### 12.2. Reading One Page with Driver 4.x
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -753,22 +753,22 @@ public CompletionStage<List<EventBrief>> firstPage(
             ));
         }
 
-        // Chỉ chuyển các hàng của trang đầu sang DTO.
-        // API muốn nextCursor phải lưu/biểu diễn paging state phù hợp.
+        // Only convert rows from the first page to DTOs.
+        // APIs needing a nextCursor must store/represent the paging state properly.
         return result;
     });
 }
 ```
 
-Hàm `session.prepare` ở ví dụ nằm trong lời gọi minh họa; trong service production nên **cache/prepare một lần** cho truy vấn lặp lại, không prepare trên mỗi HTTP request. Việc chuẩn bị statement có thể là blocking operation; không thực hiện trong driver completion callback.
+In this example, `session.prepare` is inline for illustration; in a production service you should **cache/prepare once** for repeated queries rather than preparing on every HTTP request. Statement preparation can be a blocking operation; do not perform it inside a driver completion callback.
 
-### 12.3. Đọc trang kế tiếp
+### 12.3. Fetching the Next Page
 
 ```java
 import com.datastax.oss.driver.api.core.cql.AsyncResultSet;
 import java.util.concurrent.CompletionStage;
 
-// page là AsyncResultSet vừa được nhận từ executeAsync.
+// page is the AsyncResultSet just received from executeAsync.
 public CompletionStage<AsyncResultSet> nextPage(AsyncResultSet page) {
     if (!page.hasMorePages()) {
         return java.util.concurrent.CompletableFuture.completedFuture(page);
@@ -777,25 +777,25 @@ public CompletionStage<AsyncResultSet> nextPage(AsyncResultSet page) {
 }
 ```
 
-Khi đã nhận `AsyncResultSet` kế tiếp, đọc `currentPage()` của **trang mới**. Một chuỗi gọi `fetchNextPage()` không chặn thread như `get()`/`join()`, nhưng vẫn cần giới hạn số trang và khối lượng dữ liệu.
+Once the next `AsyncResultSet` arrives, read `currentPage()` of the **new page**. A chain of `fetchNextPage()` calls does not block threads like `get()`/`join()`, but you still need to bound the number of pages and total data volume.
 
-**Không suy ra đã hết dữ liệu vì `currentPage()` ít hơn `pageSize`**: Cassandra có thể trả trang ngắn hơn kỳ vọng tùy điều kiện. Hãy dùng `hasMorePages()` hoặc tín hiệu continuation của API.
+**Do not infer that data has ended because `currentPage()` has fewer than `pageSize` rows**: Cassandra may return shorter pages depending on conditions. Always rely on `hasMorePages()` or the API's continuation signal.
 
-### 12.4. PagingState không phải OFFSET
+### 12.4. PagingState Is Not OFFSET
 
-- Cassandra không hỗ trợ `OFFSET` tùy ý như RDBMS.
-- PagingState là trạng thái tiếp nối **opaque** gắn với statement và các giá trị bind.
-- Không dùng state của tenant/ngày này để đọc tenant/ngày khác.
-- Paging giữa nhiều request HTTP phải có **nextCursor** được bảo vệ toàn vẹn, expiry, query fingerprint và kiểm tra quyền tenant.
-- Paging **không cung cấp snapshot** của toàn bộ dữ liệu khi có ghi/xóa/TTL xảy ra giữa các trang.
+- Cassandra does not support arbitrary `OFFSET` like an RDBMS.
+- PagingState is an **opaque** continuation state tied to the statement and bound values.
+- Never reuse one tenant/day's state to read another tenant/day.
+- Paging across multiple HTTP requests requires a **nextCursor** protected for integrity, expiry, query fingerprint, and tenant authorization checks.
+- Paging **does not provide a snapshot** of the entire dataset when writes/deletes/TTLs occur between pages.
 
-Một phương thức async trả `CompletionStage<List<T>>` có thể đã **gom nhiều trang** nếu API cấp cao được thiết kế như vậy. Muốn kiểm soát từng trang và memory budget, hãy chọn API rõ ràng về paging, ví dụ driver `AsyncResultSet` hoặc cơ chế `Slice` phù hợp phiên bản.
+An async method returning `CompletionStage<List<T>>` may have already **collected multiple pages** if the high-level API was designed that way. To control individual pages and memory budgets, choose an API explicit about paging, such as the driver's `AsyncResultSet` or a version-appropriate `Slice` mechanism.
 
-## 13. Consistency và statement options khi truy cập async
+## 13. Consistency and Statement Options in Async Access
 
-Async không thay đổi consistency của Cassandra. Một thao tác `LOCAL_QUORUM` vẫn cần đủ replica tương ứng trong local DC, dù future được trả ngay tại thread gọi.
+Async does not change Cassandra's consistency semantics. A `LOCAL_QUORUM` operation still requires the corresponding replicas in the local DC, even though the future returns immediately to the calling thread.
 
-Nếu cần consistency riêng từng request, Java driver hỗ trợ statement options:
+If per-request consistency is needed, the Java driver supports statement options:
 
 ```java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -812,28 +812,28 @@ CompletionStage<com.datastax.oss.driver.api.core.cql.AsyncResultSet> stage =
     session.executeAsync(query);
 ```
 
-`orderId` và `session` là biến trong service sử dụng driver. `LOCAL_QUORUM` chỉ đáp ứng đúng ngưỡng khi RF và topology của keyspace phù hợp; đừng chọn CL mà không hiểu cấu hình cluster.
+`orderId` and `session` are variables in the service using the driver. `LOCAL_QUORUM` only achieves the expected threshold when the keyspace RF and topology match; do not pick a CL without understanding cluster configuration.
 
-### 13.1. Một request async vẫn có outcome chưa xác định
+### 13.1. An Async Request Can Still Have an Unknown Outcome
 
-Ví dụ service ghi `status='PAID'` với CL `LOCAL_QUORUM`:
+Suppose a service writes `status='PAID'` with CL `LOCAL_QUORUM`:
 
-1. Driver gửi statement.
-2. Replica nhận mutation.
-3. Response bị mất, future thất bại vì timeout.
-4. HTTP retry thực hiện ghi lại.
+1. The driver sends the statement.
+2. Replicas receive the mutation.
+3. The response is lost, and the future fails due to timeout.
+4. An HTTP retry performs the write again.
 
-Nếu ghi lại cùng giá trị, state cuối có thể giống ý định, nhưng **timestamp, TTL, version và hiệu ứng nghiệp vụ** có thể khác. Với counter, list append hoặc LWT, retry mù đặc biệt nguy hiểm.
+If re-writing the exact same value, the final state may match intent, yet **timestamps, TTLs, versions, and business side effects** can differ. With counters, list appends, or LWT, blind retries are especially dangerous.
 
-Bởi vậy:
+Therefore:
 
-- Đặt **idempotency key** ở tầng nghiệp vụ.
-- Giữ business primary key ổn định giữa các lần retry.
-- Phân biệt lỗi **CAS false** với timeout.
-- Đo và giới hạn retry, có backoff/jitter.
-- Thiết kế đối soát khi không biết chắc mutation đã áp dụng.
+- Place an **idempotency key** at the business layer.
+- Keep the business primary key stable across retries.
+- Distinguish **CAS false** from timeouts.
+- Measure and cap retries, using backoff/jitter.
+- Design reconciliation when you cannot be sure whether a mutation applied.
 
-### 13.2. LWT với async driver
+### 13.2. LWT with the Async Driver
 
 ```java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -852,13 +852,13 @@ CompletionStage<Boolean> applied =
         .thenApply(result -> result.wasApplied());
 ```
 
-`wasApplied()` xác nhận điều kiện LWT được áp dụng khi **có response hợp lệ**. Nếu stage thất bại vì timeout, **không** tự coi kết quả là `false`. `LOCAL_SERIAL` cần được đánh giá theo topology/multi-DC và chính sách consistency của ứng dụng, không mặc định cho mọi hệ thống.
+`wasApplied()` confirms the LWT condition was applied when **a valid response exists**. If the stage fails with a timeout, **do not** treat the result as `false`. `LOCAL_SERIAL` must be evaluated against your topology/multi-DC setup and application consistency policy, not assumed for every system.
 
-## 14. Spring MVC/WebFlux: giữ async từ persistence đến HTTP
+## 14. Spring MVC/WebFlux: Keeping Async from Persistence to HTTP
 
-Nếu tầng persistence trả future nhưng controller lập tức gọi `join()`, lợi ích của kiến trúc bất đồng bộ bị giảm hoặc mất.
+If the persistence layer returns a future but the controller immediately calls `join()`, the benefits of an asynchronous architecture are reduced or lost.
 
-### 14.1. Spring MVC trả kết quả async
+### 14.1. Spring MVC Returning Async Results
 
 ```java
 import java.util.UUID;
@@ -891,49 +891,49 @@ public class OrderController {
 }
 ```
 
-Với Spring MVC phiên bản hỗ trợ asynchronous return values, controller có thể trả `CompletionStage`/`CompletableFuture` để framework hoàn tất HTTP response khi kết quả sẵn sàng. **Hãy kiểm tra phiên bản framework** và cấu hình timeout async web layer.
+In Spring MVC versions supporting asynchronous return values, a controller can return `CompletionStage`/`CompletableFuture` so the framework completes the HTTP response when the result is ready. **Check your framework version** and web-layer async timeout configuration.
 
-Không gọi `.get()` trong controller; không dùng `Thread.sleep` để chờ. Exception của stage cần được chuyển thành HTTP error phù hợp bằng exception handler/cơ chế async của Spring, không trả 200 trước khi Cassandra phản hồi.
+Do not call `.get()` in the controller; do not use `Thread.sleep` to wait. Stage exceptions should be translated into appropriate HTTP errors via Spring's exception handler/async mechanism, never returning 200 before Cassandra responds.
 
-### 14.2. Async template khác ReactiveCassandraTemplate
+### 14.2. Async Templates vs. ReactiveCassandraTemplate
 
-Nếu ứng dụng dùng WebFlux, có thể bridge một future sang `Mono` khi cần:
+If the application uses WebFlux, you can bridge a future to a `Mono` when needed:
 
 ```java
 import reactor.core.publisher.Mono;
 
-// reader.load(id) trả CompletionStage<OrderById>.
+// reader.load(id) returns CompletionStage<OrderById>.
 Mono<OrderById> mono = Mono.fromCompletionStage(reader.load(id));
 ```
 
-Đây là **ví dụ tích hợp** khi dự án đã sử dụng Reactor. Nó không biến `CompletionStage` thành một truy vấn tự hỗ trợ Reactive Streams backpressure ở cấp từng hàng. Hơn nữa, vì `reader.load(id)` được gọi ngay khi tạo `Mono` ở đoạn trên, request Cassandra **có thể đã bắt đầu trước khi subscriber đăng ký**.
+This is an **integration example** when a project already uses Reactor. It does not turn a `CompletionStage` into a query natively supporting row-level Reactive Streams backpressure. Furthermore, because `reader.load(id)` is invoked immediately when creating the `Mono` above, the Cassandra request **may already have started before a subscriber subscribes**.
 
-Nếu muốn defer việc tạo future đến lúc subscribe:
+If you want to defer future creation until subscription time:
 
 ```java
 Mono<OrderById> deferred =
     Mono.defer(() -> Mono.fromCompletionStage(reader.load(id)));
 ```
 
-Khi pipeline hoàn toàn reactive và cần streaming/backpressure theo quy ước Reactor, hãy cân nhắc **ReactiveCassandraTemplate** hoặc repository reactive, thay vì trộn một số lượng lớn CompletableFuture vào event loop mà không kiểm soát.
+When the pipeline is fully reactive and requires streaming/backpressure per Reactor conventions, consider **ReactiveCassandraTemplate** or reactive repositories instead of mixing large numbers of CompletableFutures into the event loop without control.
 
-## 15. Truyền ngữ cảnh, logging và tracing
+## 15. Context Propagation, Logging, and Tracing
 
-Trong async code, dữ liệu lưu trong `ThreadLocal` có thể **không tự đi theo callback** vì callback có thể chạy ở thread khác.
+In async code, data stored in `ThreadLocal` may **not automatically follow callbacks** because callbacks can execute on different threads.
 
-Ví dụ context thường gặp:
+Common context examples:
 
-- Trace ID/span để nối các request.
-- Request ID và correlation ID.
-- Danh tính người dùng, tenant ID đã xác thực.
-- Locale hoặc thông tin audit.
-- Transaction context của các framework khác.
+- Trace ID/span to correlate requests.
+- Request ID and correlation ID.
+- Authenticated user identity and tenant ID.
+- Locale or audit metadata.
+- Transaction context from other frameworks.
 
-Không giả định một `SecurityContextHolder`/MDC đặt trong HTTP thread vẫn có mặt đầy đủ khi callback hoàn tất từ driver.
+Do not assume a `SecurityContextHolder`/MDC set on the HTTP thread remains intact when a driver callback completes.
 
-### 15.1. Ưu tiên tham số bất biến
+### 15.1. Prefer Immutable Parameters
 
-Một cách ít phụ thuộc thread context:
+An approach less dependent on thread-local context:
 
 ```java
 public record ReadOrderContext(
@@ -943,33 +943,33 @@ public record ReadOrderContext(
 ) {}
 
 public CompletionStage<OrderById> loadForTenant(ReadOrderContext context) {
-    // Kiểm tra quyền tenant trước khi gọi DB.
-    // Bảng orders_by_id minh họa chưa dùng tenantId làm partition key;
-    // phải có bước phân quyền phù hợp trước khi trả dữ liệu.
+    // Check tenant authorization before calling the DB.
+    // The demo orders_by_id table does not use tenantId as a partition key;
+    // proper authorization checks must happen before returning data.
     return template.selectOneById(context.orderId(), OrderById.class);
 }
 ```
 
-Với môi trường đa tenant, **không xem việc giữ tenantId trong context là đã thực hiện authorization**. Bảng theo ID có thể cho phép truy cập xuyên tenant nếu service không kiểm tra quyền. Một thiết kế schema theo tenant hoặc lớp kiểm tra quyền phải xử lý điều đó.
+In multi-tenant environments, **do not treat holding `tenantId` in a context object as performing authorization**. A table keyed solely by ID could allow cross-tenant access if the service does not enforce authorization. A tenant-scoped schema design or authorization layer must handle that.
 
-### 15.2. Quan sát nên đo gì?
+### 15.2. Observability: What Should Be Measured?
 
-| Nhóm | Chỉ số/thuộc tính |
+| Group | Metrics / Attributes |
 | --- | --- |
-| Client | Request rate, p50/p95/p99 latency, timeout, retry, cancellation. |
-| Outstanding | Số future/request chưa xong, queue depth, saturation. |
+| Client | Request rate, p50/p95/p99 latency, timeouts, retries, cancellations. |
+| Outstanding | Number of incomplete futures/requests, queue depth, saturation. |
 | Query | CQL shape/hash, partition key pattern, page size, result size. |
-| Cluster | Coordinator load, replica latency, unavailable, hot partitions. |
-| Paging | Số trang fetch, số hàng/byte, cursor continuation failures. |
-| Business | Operation ID, idempotency state, CAS conflict, stale result. |
+| Cluster | Coordinator load, replica latency, unavailable errors, hot partitions. |
+| Paging | Number of pages fetched, row/byte counts, cursor continuation failures. |
+| Business | Operation ID, idempotency state, CAS conflicts, stale results. |
 
-Hạn chế log nguyên CQL kèm dữ liệu nhạy cảm. Dùng statement tracing và telemetry của driver/Spring theo chính sách công ty, tránh ghi secret/password hoặc payload có thông tin cá nhân.
+Avoid logging raw CQL together with sensitive data. Use driver/Spring statement tracing and telemetry according to company policy, avoiding secrets/passwords or PII payloads.
 
-## 16. Kiểm thử AsyncCassandraTemplate và AsyncCqlTemplate
+## 16. Testing AsyncCassandraTemplate and AsyncCqlTemplate
 
-**Unit test** hữu ích để kiểm tra composition và exception handlers. Nhưng để xác minh mapping, bind parameter, CQL, CL và LWT, cần **integration test chạy trên Cassandra thực** phù hợp với phiên bản dự án.
+**Unit tests** are useful for verifying composition and exception handlers. However, to verify mapping, bind parameters, CQL, CL, and LWT, you need **integration tests running against real Cassandra** matching your project version.
 
-### 16.1. Test async insert rồi select bằng future có deadline
+### 16.1. Testing Async Insert Then Select with a Future Deadline
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1006,7 +1006,7 @@ class AsyncOrderIntegrationTest {
                 template.selectOneById(saved.getOrderId(), OrderById.class)
             );
 
-        // Blocking chỉ ở ranh giới JUnit test có timeout rõ ràng.
+        // Blocking only at the JUnit test boundary with an explicit timeout.
         OrderById loaded = stage.toCompletableFuture()
             .get(10, TimeUnit.SECONDS);
 
@@ -1017,9 +1017,9 @@ class AsyncOrderIntegrationTest {
 }
 ```
 
-**Không sao chép cách gọi `get(10, TimeUnit.SECONDS)` này vào controller/driver callback.** Trong test JUnit nó là cách có giới hạn để chờ assertion; trong production async chain phải được truyền tiếp.
+**Do not copy this `get(10, TimeUnit.SECONDS)` call into controllers or driver callbacks.** In a JUnit test it is a bounded way to await assertions; in production the async chain must be propagated onward.
 
-### 16.2. Test AsyncCqlTemplate với IF và kết quả boolean
+### 16.2. Testing AsyncCqlTemplate with IF and Boolean Result
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1065,88 +1065,88 @@ class AsyncCqlConditionalIntegrationTest {
 }
 ```
 
-Test giả định overload `execute` trả `CompletableFuture<Boolean>` theo phiên bản Spring Data được sử dụng. Nếu API dự án chỉ phơi bày `CompletionStage`, dùng `toCompletableFuture().get(...)` tại ranh giới test. Hãy xác nhận chính xác return type trong API của phiên bản hiện tại.
+This test assumes the `execute` overload returns `CompletableFuture<Boolean>` in your Spring Data version. If your project's API exposes only `CompletionStage`, use `toCompletableFuture().get(...)` at the test boundary. Confirm the exact return type in your current version's API.
 
-**Không kiểm thử timeout** bằng cách mock `execute` ném exception rồi suy rằng row chưa tồn tại ở Cassandra. Mock chỉ xác minh handler Java; muốn khảo sát unknown outcome cần fault injection trên cluster thật.
+**Do not test timeouts** by mocking `execute` to throw an exception and concluding the row does not exist in Cassandra. Mocks only verify Java handlers; observing unknown outcomes requires fault injection against a real cluster.
 
-### 16.3. Những trường hợp bắt buộc thử thêm
+### 16.3. Additional Mandatory Test Cases
 
-1. **Không tìm thấy ID:** API trả 404/empty theo contract, không gửi HTTP 200 với `null` ngoài ý muốn.
-2. **Bind sai kiểu dữ liệu:** UUID, date, timestamp, custom converter.
-3. **Lỗi CQL/thiếu quyền:** future hoàn tất exceptional, không bị swallowed hoặc convert thành kết quả thành công.
-4. **LWT condition false:** kiểm tra `false` được ánh xạ thành conflict, không thành lỗi mạng.
-5. **Timeout khi ghi:** handler tạo trạng thái uncertain và đối soát, không retry mù.
-6. **Fan-out:** áp dụng giới hạn outstanding, đo memory và latency ở tải cao.
-7. **Paging:** đọc nhiều trang, dừng đúng `hasMorePages()`, không lẫn tenant hoặc query state.
-8. **Cluster node lỗi:** kiểm tra CL, retry, recovery trên môi trường nhiều replica; một Cassandra container không đủ để chứng minh chịu lỗi quorum.
-9. **Đóng application context:** session đóng một lần sau các tác vụ được quản lý, không bị đóng bởi service.
-10. **Context propagation:** trace/request ID trong callback chính xác theo cơ chế telemetry đã chọn.
+1. **ID not found:** API returns 404/empty per contract, without accidentally sending HTTP 200 with `null`.
+2. **Mismatched bind data types:** UUID, date, timestamp, custom converters.
+3. **CQL errors / missing permissions:** future completes exceptionally, not swallowed or converted into a successful result.
+4. **LWT condition false:** verify `false` is mapped to conflict, not a network error.
+5. **Write timeout:** handler produces an uncertain state and triggers reconciliation rather than blind retries.
+6. **Fan-out:** enforce outstanding limits, measure memory and latency under high load.
+7. **Paging:** read multiple pages, stop accurately on `hasMorePages()`, do not mix tenant or query state.
+8. **Cluster node failure:** verify CL, retries, and recovery in a multi-replica environment; a single Cassandra container is insufficient to prove quorum fault tolerance.
+9. **Application context shutdown:** session closes once after managed tasks, never closed prematurely by a service.
+10. **Context propagation:** trace/request ID inside callbacks matches the chosen telemetry mechanism.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách khắc phục |
+| Mistake | Why It Is Wrong | How to Fix |
 | --- | --- | --- |
-| “Async nhanh hơn Cassandra” | Async tiết kiệm thread chờ, không giảm chi phí replica/network tự động. | Benchmark theo SLA và workload thực. |
-| Dùng `join()` trong controller | Biến đường xử lý thành blocking. | Trả future/CompletionStage cho web framework. |
-| Dùng `thenApply` khi callback trả future | Tạo future lồng nhau. | Dùng `thenCompose`. |
-| Gọi JDBC/HTTP blocking trong completion callback | Có thể chặn I/O/completion thread. | Executor riêng giới hạn hoặc API async tương ứng. |
-| Phát hàng trăm nghìn future cùng lúc | Cạn bộ nhớ/queue/connection, timeout storm. | Bounded concurrency, batching logic, backpressure. |
-| Tạo `CqlSession` mỗi request | Tốn tài nguyên và rối lifecycle. | Session/bean theo ApplicationContext. |
-| Đóng session khi một future xong | Làm hỏng các query khác đang dùng session. | Để Spring quản lý close. |
-| Hiểu `execute()=true` là update count | Cassandra update có thể upsert. | Xác định đúng statement/result contract. |
-| Thay đổi CL để chữa partition key sai | CL không tạo access path. | Thiết kế bảng theo query. |
-| Dùng `?0` của repository cho raw CQL driver | Trộn placeholder ở hai tầng khác nhau. | Dùng `?` hoặc cú pháp bind của API tương ứng. |
-| Xem future timeout là rollback | Server có thể đã áp dụng mutation. | Idempotency và reconciliation. |
-| Gộp `allOf` rồi nghĩ là atomic batch | Futures độc lập không tạo transaction. | Thiết kế business workflow riêng. |
-| Lấy nhiều trang rồi gom hết `List` | Vẫn gây memory pressure dù request async. | Xử lý từng page, đặt giới hạn kết quả. |
-| Xem `Mono.fromCompletionStage` luôn là lazy Cassandra request | Future có thể đã bắt đầu trước subscribe. | Dùng `Mono.defer` khi cần, hoặc ReactiveCassandraTemplate. |
-| Cho rằng thread-local MDC/Security luôn tự chuyển | Callback có thể chạy trên thread khác. | Truyền context rõ ràng hoặc dùng cơ chế propagation. |
-| Bỏ qua version trong concurrent update | Async không đảm bảo concurrency business. | LWT/optimistic protocol khi cần. |
+| “Async makes Cassandra faster” | Async saves thread waiting time, not replica/network cost automatically. | Benchmark against real SLAs and workloads. |
+| Calling `join()` in a controller | Turns the execution path blocking. | Return the future/CompletionStage to the web framework. |
+| Using `thenApply` when callback returns a future | Produces nested futures. | Use `thenCompose`. |
+| Calling blocking JDBC/HTTP inside completion callbacks | Can block I/O/completion threads. | Use a dedicated bounded executor or matching async APIs. |
+| Launching hundreds of thousands of futures at once | Exhausts memory/queues/connections, causing timeout storms. | Bounded concurrency, logical batching, backpressure. |
+| Creating a `CqlSession` per request | Wastes resources and breaks lifecycle management. | ApplicationContext-scoped session/bean. |
+| Closing the session when one future completes | Breaks other queries sharing the session. | Let Spring manage closing. |
+| Interpreting `execute()=true` as an update count | Cassandra updates can upsert. | Understand the exact statement/result contract. |
+| Changing CL to fix a bad partition key | CL does not create an access path. | Design tables around queries. |
+| Using repository `?0` syntax with raw CQL driver | Mixes placeholders across two layers. | Use `?` or the bind syntax of the respective API. |
+| Treating future timeout as rollback | The server may have already applied the mutation. | Idempotency and reconciliation. |
+| Assuming `allOf` forms an atomic batch | Independent futures do not create a transaction. | Design an explicit business workflow. |
+| Fetching all pages into a `List` | Still causes memory pressure despite async requests. | Process page-by-page and enforce result limits. |
+| Assuming `Mono.fromCompletionStage` is always a lazy Cassandra request | The future may start before subscription. | Use `Mono.defer` when needed, or `ReactiveCassandraTemplate`. |
+| Assuming thread-local MDC/Security propagates automatically | Callbacks can run on different threads. | Pass context explicitly or use propagation mechanisms. |
+| Ignoring versioning in concurrent updates | Async does not guarantee business concurrency safety. | Use LWT/optimistic protocols when needed. |
 
-## 18. Bài tập và tình huống
+## 18. Exercises and Scenarios
 
-**Bài 1 — Async thật hay giả?** Một service gọi `asyncTemplate.selectOneById(...)` nhưng ngay lập tức gọi `join()` rồi trả entity. Vì sao request này vẫn giữ thread chờ? Hãy sửa interface service để trả `CompletionStage<T>`.
+**Exercise 1 — Real or Fake Async?** A service calls `asyncTemplate.selectOneById(...)` but immediately calls `join()` and returns the entity. Why does this request still hold a waiting thread? Refactor the service interface to return `CompletionStage<T>`.
 
-**Bài 2 — Hai bước phụ thuộc.** Sau khi insert entity, ứng dụng muốn select entity vừa lưu bằng primary key. Nên dùng `thenApply` hay `thenCompose`? Giải thích kiểu dữ liệu kết quả.
+**Exercise 2 — Two Dependent Steps.** After inserting an entity, the application wants to select the newly saved entity by primary key. Should it use `thenApply` or `thenCompose`? Explain the resulting return type.
 
-**Bài 3 — CQL và mapping.** Khi nào chọn `AsyncCassandraTemplate` thay vì `AsyncCqlTemplate` cho yêu cầu đọc đơn theo ID, và khi nào cần `AsyncCqlTemplate` để update một cột có điều kiện `IF`?
+**Exercise 3 — CQL vs. Mapping.** When should you choose `AsyncCassandraTemplate` over `AsyncCqlTemplate` for a single read by ID, and when do you need `AsyncCqlTemplate` to update a column with an `IF` condition?
 
-**Bài 4 — Fan-out.** Một endpoint nhận 30.000 ID và gửi 30.000 `selectOneById` futures cùng lúc. Những tài nguyên nào bị ảnh hưởng? Hãy thiết kế giới hạn outstanding requests và response size.
+**Exercise 4 — Fan-out.** An endpoint receives 30,000 IDs and fires 30,000 `selectOneById` futures simultaneously. Which resources are impacted? Design limits for outstanding requests and response size.
 
-**Bài 5 — Timeout.** Async UPDATE `status=PAID` hoàn tất exceptional vì driver timeout. Có thể chắc chắn trạng thái chưa đổi không? Nếu payment service đã xử lý tiền, cần một protocol gì để tránh thu tiền hai lần?
+**Exercise 5 — Timeout.** An async UPDATE `status=PAID` completes exceptionally due to a driver timeout. Can you be sure the status did not change? If the payment service already charged funds, what protocol is needed to avoid charging twice?
 
-**Bài 6 — Paging.** `AsyncResultSet.currentPage()` trả 12 hàng dù page size đặt 20. Đã hết dữ liệu chưa? Làm sao lấy trang tiếp theo mà không block thread?
+**Exercise 6 — Paging.** `AsyncResultSet.currentPage()` returns 12 rows even though page size is set to 20. Has the data ended? How do you fetch the next page without blocking threads?
 
-**Bài 7 — Consistency.** Ghi ở `LOCAL_QUORUM` trên RF=3, sau đó đọc ở `LOCAL_ONE` thấy giá trị cũ. Có thể vì async template gây lỗi mapping không? Cần kiểm tra gì?
+**Exercise 7 — Consistency.** A write at `LOCAL_QUORUM` with RF=3 is followed by a read at `LOCAL_ONE` returning stale data. Could the async template have caused a mapping bug? What should you check?
 
-**Bài 8 — Completion thread.** Trong callback `thenApply`, code gọi một REST API đồng bộ mất 2 giây. Tại sao điều này có thể ảnh hưởng throughput? Hãy chuyển phần blocking/CPU nặng sang vùng thực thi phù hợp.
+**Exercise 8 — Completion Thread.** Inside a `thenApply` callback, code calls a synchronous REST API taking 2 seconds. Why can this hurt throughput? Move the blocking/CPU-heavy work to an appropriate execution context.
 
-**Bài 9 — WebFlux.** Khi nào `Mono.fromCompletionStage(reader.load(id))` khởi động query, và khi nào `Mono.defer(() -> Mono.fromCompletionStage(reader.load(id)))` thích hợp hơn?
+**Exercise 9 — WebFlux.** When does `Mono.fromCompletionStage(reader.load(id))` start the query, and when is `Mono.defer(() -> Mono.fromCompletionStage(reader.load(id)))` preferable?
 
-**Bài 10 — LWT.** `AsyncCqlTemplate.execute("UPDATE ... IF status=?", ...)` trả `false`. Đây có phải một exception? Nên phản hồi HTTP 409 hay retry mù?
+**Exercise 10 — LWT.** `AsyncCqlTemplate.execute("UPDATE ... IF status=?", ...)` returns `false`. Is this an exception? Should you return HTTP 409 or retry blindly?
 
-**Bài 11 — Test.** Vì sao mock future thành công không chứng minh truy vấn CQL thực thi được? Cần integration test nào và vì sao không nên dùng `Thread.sleep` như đồng bộ hóa?
+**Exercise 11 — Testing.** Why does mocking a successful future not prove a CQL query actually works? What integration test is needed and why shouldn't `Thread.sleep` be used for synchronization?
 
-**Bài 12 — Session lifecycle.** Nếu hai template dùng hai CqlSession mới cho mỗi request và tự close trong callback, điều gì xảy ra khi request đồng thời tăng?
+**Exercise 12 — Session Lifecycle.** If two templates create two new CqlSessions per request and close them in callbacks, what happens as concurrent requests scale up?
 
-### Gợi ý lời giải
+### Suggested Answers
 
-1. `join()` chặn thread; giữ tương tác bất đồng bộ bằng cách trả stage và để caller/controller xử lý sau.
-2. Dùng `thenCompose` vì bước select cũng trả future; `thenApply` tạo stage lồng nhau.
-3. Entity CRUD thông thường dùng async mapping template; CQL tùy biến/partial update/LWT có thể dùng async CQL template hoặc driver nếu cần options sâu hơn.
-4. Outstanding requests, queue, bộ nhớ, coordinator và replica đều chịu tải. Giới hạn concurrency, chia page/nhóm, đặt ngân sách kết quả và backoff.
-5. Không. Server có thể đã áp dụng mutation; cần operationId/idempotency key, đối soát và workflow tránh duplicate external side effects.
-6. Chưa chắc. Kiểm tra `hasMorePages()` và gọi `fetchNextPage()` nếu còn, không dựa chỉ vào số row.
-7. Có thể do replica chưa hội tụ, CL đọc thấp hơn, write timestamp và concurrent writes; cần xem RF/CL/topology và logs trước khi kết luận.
-8. Callback có thể chạy trên thread completion của driver; blocking làm chậm xử lý request khác. Sử dụng executor giới hạn hoặc API non-blocking.
-9. Future trong biểu thức đầu có thể được tạo ngay; `Mono.defer` trì hoãn tạo future đến khi subscribe.
-10. `false` là kết quả điều kiện không thỏa khi đã có response; xử lý conflict/state machine, không coi là mạng lỗi.
-11. Mock không kiểm tra driver, schema, partition key hay mapping. Dùng Cassandra integration test với future deadline rõ ràng; không dựa vào sleep.
-12. Khởi tạo/đóng session liên tục gây overhead, connection churn và có thể làm hỏng request đang chạy. Dùng CqlSession theo vòng đời Spring context.
+1. `join()` blocks the thread; keep interactions asynchronous by returning the stage and letting the caller/controller handle completion.
+2. Use `thenCompose` because the select step also returns a future; `thenApply` creates nested stages.
+3. Routine entity CRUD uses the async mapping template; custom CQL/partial updates/LWT can use the async CQL template or the driver when deeper options are needed.
+4. Outstanding requests, queues, memory, coordinators, and replicas all take load. Bound concurrency, split into pages/groups, enforce result budgets, and apply backoff.
+5. No. The server may have applied the mutation; use an operationId/idempotency key, reconciliation, and a workflow that prevents duplicate external side effects.
+6. Not necessarily. Check `hasMorePages()` and call `fetchNextPage()` if more exist, rather than relying solely on row count.
+7. It can be due to replicas not yet converged, a lower read CL, write timestamps, and concurrent writes; inspect RF/CL/topology and logs before concluding.
+8. Callbacks may run on driver completion threads; blocking slows processing of other requests. Use a bounded executor or non-blocking APIs.
+9. The future in the first expression can be created immediately; `Mono.defer` postpones future creation until subscription.
+10. `false` means the condition was not satisfied when a response arrived; handle it via conflict/state machine rather than treating it as a network error.
+11. Mocks do not test the driver, schema, partition key, or mapping. Use Cassandra integration tests with explicit future deadlines; do not rely on sleep.
+12. Repeated session creation/closing causes overhead, connection churn, and can break in-flight requests. Scope `CqlSession` to the Spring context lifecycle.
 
-**Ghi nhớ:** `AsyncCassandraTemplate` thuận tiện khi muốn truy cập **entity mapping** bằng API bất đồng bộ; `AsyncCqlTemplate` phù hợp khi cần **CQL tường minh và bind parameter**. Cả hai dựa trên async driver và hoàn tất qua future/stage; chúng **không tự sửa** truy vấn thiếu partition key, không làm tăng consistency và không tạo transaction đa partition. Hãy ghép tác vụ bằng `thenCompose`, tránh blocking callbacks, giới hạn số request đồng thời, phân trang theo `AsyncResultSet` khi cần, phân loại timeout/conflict và đảm bảo session được Spring quản lý.
+**Key Takeaway:** `AsyncCassandraTemplate` is convenient when you want **entity mapping** access through an async API; `AsyncCqlTemplate` fits when you need **explicit CQL and parameter binding**. Both rely on the async driver and complete via futures/stages; they **do not automatically fix** queries missing a partition key, increase consistency, or create multi-partition transactions. Compose tasks with `thenCompose`, avoid blocking callbacks, bound concurrent requests, page with `AsyncResultSet` when needed, classify timeouts vs. conflicts, and ensure the session is managed by Spring.
 
-### Tài liệu tham khảo theo phiên bản
+### Version-Specific References
 
 - [Spring Data Cassandra — Reference Documentation](https://docs.spring.io/spring-data/cassandra/reference/)
 - [Spring Data Cassandra — CQL Template](https://docs.spring.io/spring-data/cassandra/reference/cassandra/cql-template.html)

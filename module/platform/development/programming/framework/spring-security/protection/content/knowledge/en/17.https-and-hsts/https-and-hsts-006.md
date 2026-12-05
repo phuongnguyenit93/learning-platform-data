@@ -1,101 +1,101 @@
-# HstsHeaderWriter cùng điều kiện yêu cầu được xem là secure
+# HstsHeaderWriter and the Requirement for Requests to Be Considered Secure
 
-> **Chương:** HTTPS và HSTS  
-> **Học phần:** `SPRING_SECURITY_HTTP_PROTECTION` — bảo vệ HTTP và trình duyệt trong Spring Security, từ CSRF, CORS, security headers, CSP, HSTS tới HTTP firewall và session. Bài này phân tích chính xác **`HstsHeaderWriter` của Servlet**, điều kiện **`ServletRequest.isSecure()`**, cơ chế tương ứng **Reactive WebFlux**, và các ranh giới tin cậy khi HTTPS kết thúc tại reverse proxy.
+> **Chapter:** HTTPS and HSTS  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — HTTP and browser defenses in Spring Security, from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and sessions. This lesson analyzes **`HstsHeaderWriter` in Servlet**, the **`ServletRequest.isSecure()` condition**, the counterpart mechanism in **Reactive WebFlux**, and trust boundaries when HTTPS terminates at a reverse proxy.
 
-## 1. Tình huống khởi đầu: HTTPS trên trình duyệt, nhưng không có HSTS
+## 1. Opening Scenario: HTTPS in the Browser, Yet No HSTS
 
-Ứng dụng bán hàng hoạt động tại `https://store.example.com`. Trình duyệt hiển thị kết nối TLS hợp lệ, đăng nhập và tải trang được. Nhóm vận hành dùng lệnh:
+An e-commerce app runs at `https://store.example.com`. Browsers show a valid TLS connection, users log in, and pages load. Operations runs:
 
 ```bash
 curl -sS -D - -o /dev/null https://store.example.com/
 ```
 
-Response không có `Strict-Transport-Security` dù Spring Security đã bật các security headers. Trong cùng thời điểm, ứng dụng chạy ở `http://localhost:8080` trả các header như `X-Content-Type-Options: nosniff` và `X-Frame-Options: DENY` nhưng vẫn không thấy HSTS.
+The response has no `Strict-Transport-Security` header even though Spring Security security headers are enabled. Meanwhile, the app running at `http://localhost:8080` returns headers like `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY`, yet still emits no HSTS.
 
-Điều này **không nhất thiết là bug của header writer**. HSTS được thiết kế chỉ công bố trên HTTPS; `HstsHeaderWriter` của Spring Security **Servlet** mặc định chỉ ghi header khi:
+This is **not necessarily a bug in the header writer**. HSTS is designed to be announced only over HTTPS; Spring Security **Servlet's** `HstsHeaderWriter` by default writes the header only when:
 
 ```java
 request.isSecure() == true
 ```
 
-Ở môi trường local HTTP, `isSecure()` thường là `false`. Còn ở production, HTTPS có thể đã dừng tại ingress, khiến backend nhận **HTTP nội bộ** và vẫn thấy `isSecure() == false`. Người dùng thấy HTTPS, nhưng request object mà Servlet filter xử lý không nhất thiết ghi nhận scheme public đó.
+On local HTTP, `isSecure()` is normally `false`. In production, HTTPS may terminate at the ingress, causing the backend to receive **internal HTTP** and still see `isSecure() == false`. Users see HTTPS, yet the request object seen by the Servlet filter does not necessarily reflect that public scheme.
 
-**Câu hỏi trung tâm của bài:** “Yêu cầu được xem là `secure`” là kết luận của **lớp nào, theo thông tin nào và có được tin cậy hay không?**
+**Central question of this lesson:** "The request is considered `secure`" is the conclusion of **which layer, using which information, and can it be trusted?**
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Mô tả điểm kích hoạt `HstsHeaderWriter.writeHeaders(...)` và điều kiện mặc định `request.isSecure()`.
-2. Phân biệt **request secure flag** ở Servlet với **TLS thực tế của browser**, chứng chỉ và các hop sau reverse proxy.
-3. Cấu hình `HttpSecurity.headers(...).httpStrictTransportSecurity(...)` để điều chỉnh `max-age`, `includeSubDomains`, `preload` và `requestMatcher` khi thật cần.
-4. Dùng `StrictTransportSecurityServerHttpHeadersWriter` và `ServerHttpSecurity.headers(...).hsts(...)` đúng với WebFlux, không copy Servlet API sang Reactive.
-5. Chọn nơi sở hữu HSTS: Spring Security, edge/CDN hay một tầng hạ tầng thống nhất, không phát trùng/mâu thuẫn.
-6. Kiểm thử ba mức: **writer trực tiếp**, **security chain**, **HTTPS public response + browser state**.
-7. Tìm lỗi HSTS vắng mặt sau TLS termination hoặc do `web.ignoring`/multi-chain/headers disabled.
-8. Chẩn đoán và khắc phục mà không tin `X-Forwarded-Proto` của client, không buộc writer ghi HSTS trên HTTP public.
-9. Giữ nguyên tính đúng đắn của CSRF, CORS, CSP, HTTP firewall, session và phân quyền đối tượng khi điều chỉnh HSTS.
+1. Describe the trigger point of `HstsHeaderWriter.writeHeaders(...)` and the default `request.isSecure()` condition.
+2. Distinguish the Servlet **request secure flag** from the **browser's actual TLS**, certificates, and hops behind a reverse proxy.
+3. Configure `HttpSecurity.headers(...).httpStrictTransportSecurity(...)` to tune `max-age`, `includeSubDomains`, `preload`, and `requestMatcher` when genuinely needed.
+4. Use `StrictTransportSecurityServerHttpHeadersWriter` and `ServerHttpSecurity.headers(...).hsts(...)` properly in WebFlux without copying Servlet APIs into Reactive.
+5. Choose where HSTS is owned: Spring Security, edge/CDN, or one unified infrastructure tier, without duplicate or conflicting emission.
+6. Test at three levels: **writer directly**, **security chain**, and **public HTTPS response + browser state**.
+7. Trace missing HSTS behind TLS termination or caused by `web.ignoring`/multi-chain/disabled headers.
+8. Diagnose and fix issues without trusting client-supplied `X-Forwarded-Proto` and without forcing the writer to emit HSTS on public HTTP.
+9. Preserve the correctness of CSRF, CORS, CSP, HTTP firewall, sessions, and object-level authorization while tuning HSTS.
 
-## 2. HSTS là policy transport của browser, không phải một TLS connector
+## 2. HSTS Is a Browser Transport Policy, Not a TLS Connector
 
-`Strict-Transport-Security`, viết tắt HSTS, là một **HTTP response header** mà hostname công bố qua HTTPS hợp lệ:
+`Strict-Transport-Security`, abbreviated HSTS, is an **HTTP response header** that a hostname announces over valid HTTPS:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Một browser hỗ trợ HSTS có thể ghi nhớ rằng những lần truy cập tiếp theo tới hostname đó phải dùng HTTPS, **nâng URL HTTP thành HTTPS trước khi gửi request**. Chính sách được quản lý theo hostname, có thể bao trùm subdomains; không gắn riêng với một endpoint như `/login`.
+An HSTS-capable browser can remember that future visits to that hostname must use HTTPS, **upgrading HTTP URLs to HTTPS before sending the request**. The policy is scoped by hostname and can cover subdomains; it does not bind to a single endpoint like `/login`.
 
-Tách bốn lớp:
+Separate four layers:
 
-| Lớp | Công việc | Giới hạn |
+| Layer | Responsibility | Limitation |
 | --- | --- | --- |
-| HTTP server/proxy TLS | Cấp chứng chỉ, TLS handshake, giải mã HTTP trên hop nhận HTTPS | Không tự quyết token CSRF/quyền nghiệp vụ |
-| Spring Security header writer | Tạo `Strict-Transport-Security` khi điều kiện viết header đúng | Không tự tạo TLS listener hay chứng chỉ |
-| Browser HSTS store | Nhận policy qua HTTPS hợp lệ, lưu theo hostname và nâng các HTTP URL sau | Không chạy thay cho ứng dụng trên mọi client, không bảo vệ lần đầu khi chưa có policy |
-| Spring Security + service | Authentication, CSRF, route authorization, session, quyền theo object | Không làm transport tự mã hóa nếu HTTP được phép |
+| HTTP server/proxy TLS | Supplies certificate, TLS handshake, decrypts HTTP on HTTPS hop | Does not verify CSRF tokens or business permissions |
+| Spring Security header writer | Emits `Strict-Transport-Security` when write conditions match | Does not create TLS listeners or certificates |
+| Browser HSTS store | Learns policy over valid HTTPS, stores by hostname, upgrades future HTTP URLs | Does not run for all non-browser clients; cannot protect first visit before learning policy |
+| Spring Security + service | Authentication, CSRF, route authorization, sessions, object permissions | Does not encrypt transport if plaintext HTTP is allowed |
 
-Việc **có HSTS header** chưa chứng minh browser đã chấp nhận nó. Browser yêu cầu kết nối HTTPS hợp lệ, trust chain/certificate/hostname phù hợp. Header lấy từ HTTP plaintext bị bỏ qua theo RFC 6797.
+Merely **having an HSTS header** does not prove browsers accept it. Browsers require valid HTTPS with a matching trust chain, certificate, and hostname. Headers received over plaintext HTTP are ignored per RFC 6797.
 
-### 2.1. Sơ đồ: cùng một browser HTTPS, hai góc nhìn secure khác nhau
+### 2.1. Diagram: Same Browser HTTPS, Two Different Views of Secure
 
 ```mermaid
 flowchart LR
     B["Browser\nURL https://store.example.com\nTLS validated"] -->|"TLS #1"| E["Ingress/CDN\nTerminate TLS"]
-    E -->|"HTTP nội bộ :8080"| A["Servlet container\nisSecure() = false nếu chưa xử lý trusted forwarding"]
-    A --> W["HstsHeaderWriter\nRequestMatcher mặc định"]
-    W -->|"Không match"| N["Không thêm STS"]
-    E -. "Có thể sở hữu HSTS ở edge" .-> B
+    E -->|"Internal HTTP :8080"| A["Servlet container\nisSecure() = false without trusted forwarding"]
+    A --> W["HstsHeaderWriter\nDefault RequestMatcher"]
+    W -->|"Does not match"| N["STS omitted"]
+    E -. "Can own HSTS at edge" .-> B
 ```
 
-Một điểm kiểm chứng: `isSecure()` là trạng thái mà **Servlet request** thể hiện tại lúc filter đọc nó; không phải phép đo chứng chỉ TLS của browser. Không mặc định mọi proxy sẽ thay đổi trạng thái đó đúng cách.
+Key check: `isSecure()` is the state exposed by the **Servlet request** when the filter reads it, not a measurement of the browser's TLS certificate. Never assume every proxy adjusts that flag automatically.
 
-### 2.2. HSTS, redirect và cookie Secure khác nhau
+### 2.2. HSTS, Redirects, and Secure Cookies Are Distinct
 
-- **HTTPS redirect:** HTTP server/Spring Security/edge trả `3xx Location: https://...` sau khi đã nhận request.
-- **HSTS:** browser đã biết policy nâng request trước khi gửi; không cần nhìn thấy server 3xx ở lần sau.
-- **`Secure` cookie:** browser giới hạn gửi cookie qua HTTPS phù hợp.
-- **`HttpOnly` cookie:** ngăn JavaScript thông thường đọc trực tiếp cookie, nhưng không làm XSS vô hại.
-- **`SameSite` cookie:** điều chỉnh khi cookie được gửi trong bối cảnh site, không thay CSRF.
+- **HTTPS redirect:** HTTP server/Spring Security/edge returns `3xx Location: https://...` after receiving a request.
+- **HSTS:** a browser knowing the policy upgrades requests before sending, avoiding server 3xx on repeat visits.
+- **`Secure` cookie:** browser restricts sending the cookie to qualifying HTTPS connections.
+- **`HttpOnly` cookie:** prevents standard JavaScript from reading the cookie directly, yet does not make XSS harmless.
+- **`SameSite` cookie:** governs cookie transmission in site contexts; does not replace CSRF.
 
-Không dùng HSTS để thay `Secure` cookie hoặc để hợp thức hóa một form gửi password qua HTTP trước khi redirect.
+Never use HSTS to replace `Secure` cookies or to excuse a form submitting passwords over HTTP before redirecting.
 
-## 3. HstsHeaderWriter chính xác là lớp nào?
+## 3. Which Exact Class Is HstsHeaderWriter?
 
-Ở **Servlet**, Spring Security cung cấp:
+In **Servlet**, Spring Security provides:
 
 ```java
 org.springframework.security.web.header.writers.HstsHeaderWriter
 ```
 
-Lớp này là một triển khai của:
+This class implements:
 
 ```java
 org.springframework.security.web.header.HeaderWriter
 ```
 
-Phương thức ghi header có chữ ký:
+Its header-writing method signature is:
 
 ```java
 void writeHeaders(
@@ -104,132 +104,132 @@ void writeHeaders(
 )
 ```
 
-Spring Security thường tạo và gọi writer thông qua **headers configuration** trong `SecurityFilterChain`; ứng dụng không cần gọi trực tiếp `writeHeaders` trong controller. Nó đọc `HttpServletRequest` và chỉnh `HttpServletResponse` khi được security header infrastructure điều phối.
+Spring Security typically instantiates and invokes the writer through **headers configuration** inside `SecurityFilterChain`; applications do not call `writeHeaders` directly inside controllers. It inspects `HttpServletRequest` and mutates `HttpServletResponse` when orchestrated by the security header infrastructure.
 
-### 3.1. Điều kiện mặc định
+### 3.1. Default Condition
 
-Javadoc `HstsHeaderWriter` xác định rõ: **`Strict-Transport-Security` chỉ được ghi khi `ServletRequest.isSecure()` trả `true`** theo matcher mặc định. Lý do là RFC 6797 yêu cầu HSTS host không đưa STS header vào **HTTP response không bảo vệ**.
+The `HstsHeaderWriter` Javadoc states clearly: **`Strict-Transport-Security` is written only when `ServletRequest.isSecure()` returns `true`** under the default matcher. This follows RFC 6797's requirement that HSTS hosts must not include STS headers in **unprotected HTTP responses**.
 
-Điều kiện logic:
+Logical condition:
 
 ```text
-Request đã vào đúng Servlet security chain
-  AND Servlet header infrastructure vẫn hoạt động
-  AND HstsHeaderWriter được bật
-  AND RequestMatcher của writer match (mặc định: isSecure)
-=> Writer có thể ghi Strict-Transport-Security lên response
+Request entered the right Servlet security chain
+  AND Servlet header infrastructure is active
+  AND HstsHeaderWriter is enabled
+  AND writer's RequestMatcher matches (default: isSecure)
+=> Writer may write Strict-Transport-Security to the response
 
-Ngược lại:
-  isSecure == false, matcher mặc định
-=> Writer KHÔNG thêm STS
+Otherwise:
+  isSecure == false, default matcher
+=> Writer DOES NOT add STS
 ```
 
-Ở đây, “có thể” nhắc rằng còn phụ thuộc response có thực sự do filter xử lý/commit và có tầng edge thay đổi response hay không. Kết quả cuối phải đo qua network.
+Here, "may" reminds us it also depends on whether the response is actually processed/committed by the filter and whether an edge tier modifies the response. Verify the final outcome over the network.
 
-### 3.2. Các giá trị mặc định từ Javadoc writer
+### 3.2. Default Values from Writer Javadoc
 
-| Thuộc tính | Giá trị mặc định của `HstsHeaderWriter` | Ý nghĩa |
+| Property | Default in `HstsHeaderWriter` | Meaning |
 | --- | --- | --- |
-| `maxAgeInSeconds` | Một năm: `31536000` giây | Browser giữ dynamic HSTS policy theo thời gian tương ứng |
-| `includeSubDomains` | `true` | Policy còn tác động đến các subdomains |
-| `preload` | `false` | Không tự đưa directive `preload` vào header |
-| `requestMatcher` | Secure request, dựa trên `isSecure()` | Không viết cho request bị coi là HTTP |
-| Writer implementation | Servlet `HeaderWriter` | Không dùng cho Reactive WebFlux |
+| `maxAgeInSeconds` | One year: `31536000` seconds | How long browsers retain the dynamic HSTS policy |
+| `includeSubDomains` | `true` | Policy also applies to subdomains |
+| `preload` | `false` | Does not automatically emit the `preload` directive |
+| `requestMatcher` | Secure requests, based on `isSecure()` | Skips requests considered HTTP |
+| Writer implementation | Servlet `HeaderWriter` | Not used in Reactive WebFlux |
 
-**Ghi chú độ chính xác:** Một số trang tổng quan mô tả cấu hình HSTS ví dụ với `preload`, nhưng đó không tự làm thay đổi **giá trị mặc định của class**. Khi cần biết giá trị tại phiên bản cụ thể, kiểm tra Javadoc của `HstsHeaderWriter`/configurer và header quan sát trên response thực.
+**Accuracy note:** Some overview articles illustrate HSTS configs with `preload`, which does not change the **class defaults**. For a specific version's exact values, check the `HstsHeaderWriter`/configurer Javadoc and headers observed on real responses.
 
-### 3.3. HstsHeaderWriter không quyết định tính an toàn của TLS
+### 3.3. HstsHeaderWriter Does Not Decide TLS Security
 
-Writer không:
+The writer does not:
 
-- Thực hiện TLS handshake hoặc xác thực chứng chỉ.
-- Đọc certificate chain từ trình duyệt.
-- Tạo HTTPS port/keystore.
-- Xác thực nguồn của `X-Forwarded-Proto`.
-- Đảm bảo mọi response do CDN/WAF sinh cũng có HSTS.
-- Thay đổi session/cookie `Secure`.
-- Kiểm tra CSRF, CORS, CSP hoặc quyền tenant.
-- Đăng ký hostname vào preload list của browser.
+- Perform TLS handshakes or validate certificates.
+- Read certificate chains from browsers.
+- Open HTTPS ports or configure keystores.
+- Authenticate the origin of `X-Forwarded-Proto`.
+- Guarantee CDN/WAF-generated responses carry HSTS.
+- Mark session cookies `Secure`.
+- Enforce CSRF, CORS, CSP, or tenant permissions.
+- Enroll hostnames into browser preload lists.
 
-**Nó chỉ là một HTTP header writer có điều kiện.** Các ranh giới còn lại phải được thiết kế riêng.
+**It is strictly a conditional HTTP header writer.** All remaining boundaries must be designed separately.
 
-## 4. Mô hình quyết định theo `isSecure()`
+## 4. Decision Model Around `isSecure()`
 
-Giả sử app Servlet có writer mặc định, không bị vô hiệu hóa và request được một chain xử lý.
+Assume a Servlet app has the default writer enabled and requests enter a security chain.
 
-| Browser → HTTP endpoint | Backend thực tế thấy | `isSecure()` thường có giá trị | HSTS được writer mặc định thêm? |
+| Browser → HTTP Endpoint | What Backend Actually Sees | Typical `isSecure()` Value | Does Default Writer Add HSTS? |
 | --- | --- | --- | --- |
-| Browser HTTP trực tiếp vào backend HTTP | HTTP | `false` | Không |
-| Browser HTTPS trực tiếp vào embedded Tomcat TLS | HTTPS | `true` | Có |
-| Browser HTTPS tới edge, edge→backend HTTP, không trusted forwarding | HTTP | `false` | Không |
-| Browser HTTPS tới edge, edge→backend HTTP, trusted forwarding đã khôi phục đúng | External HTTPS theo wrapper/container | `true` nếu integration đặt đúng flag | Có |
-| Browser HTTPS tới edge, edge tự phát HSTS | Backend có thể là HTTP | Không quan trọng cho edge HSTS | Đánh giá **response cuối tại edge**, không mặc định app phải phát |
-| HTTPS URL của browser nhưng CDN sinh `502` trước backend | Spring Security không nhận request | Không có | Writer app **không chạy** |
+| Browser HTTP directly to HTTP backend | HTTP | `false` | No |
+| Browser HTTPS directly to embedded Tomcat TLS | HTTPS | `true` | Yes |
+| Browser HTTPS to edge, edge→backend HTTP, no trusted forwarding | HTTP | `false` | No |
+| Browser HTTPS to edge, edge→backend HTTP, trusted forwarding restores scheme | External HTTPS via wrapper/container | `true` when integration sets flag properly | Yes |
+| Browser HTTPS to edge, edge emits HSTS itself | Backend may see HTTP | Irrelevant for edge HSTS | Evaluate **final response at edge**, do not expect app to emit |
+| Browser HTTPS URL, CDN returns `502` before backend | Spring Security never sees request | N/A | App writer **never runs** |
 
-Cột `isSecure()` mô tả trạng thái thường gặp và phụ thuộc HTTP server/framework integration. Không suy kết quả từ việc URL trên thanh địa chỉ có biểu tượng khóa.
+The `isSecure()` column describes typical outcomes and depends on HTTP server/framework integration. Never infer backend behavior from the padlock icon in the address bar.
 
-### 4.1. Một HTTPS request có thể không có header mà vẫn được mã hóa
+### 4.1. An HTTPS Request Can Lack the Header and Still Be Encrypted
 
-Nếu browser kết nối thành công qua TLS, response vẫn có thể được mã hóa **dù thiếu HSTS**. Thiếu HSTS là một thiếu sót **transport upgrade policy cho các lần truy cập tương lai**, không đồng nghĩa TLS hiện tại đã bị tắt.
+If a browser completes TLS successfully, the response is encrypted **even without HSTS**. Missing HSTS is a missing **transport upgrade policy for future visits**, not proof that current TLS is off.
 
-Chiều ngược lại, một response nội bộ mang chuỗi `Strict-Transport-Security` qua HTTP không chứng minh kết nối browser có TLS. Hãy kiểm tra cả **kênh thực** và **policy response**.
+Conversely, an internal HTTP response carrying the `Strict-Transport-Security` string does not prove the browser connection uses TLS. Check both the **real channel** and **response policies**.
 
-### 4.2. Một header trên response HTTP không làm browser học HSTS
+### 4.2. A Header on an HTTP Response Will Not Make Browsers Learn HSTS
 
-Nếu custom matcher bất cẩn ép writer thêm STS cho **request HTTP public**, browser theo chuẩn sẽ bỏ qua header đó. Điều này gây false positive ở security scanner đơn giản mà không tăng bảo vệ client.
+If a careless custom matcher forces the writer to add STS to **public HTTP responses**, compliant browsers ignore it. That causes false positives in simple security scanners without improving client protection.
 
-Đừng chọn `requestMatcher(request -> true)` chỉ để kết quả kiểm tra ở localhost HTTP có thêm STS.
+Never set `requestMatcher(request -> true)` just so local HTTP test results show STS.
 
-## 5. Những phương thức HstsHeaderWriter cần hiểu
+## 5. HstsHeaderWriter Methods You Need to Understand
 
-Javadoc có các constructors và setters nổi bật:
+The Javadoc highlights these constructors and setters:
 
 ```java
 HstsHeaderWriter writer = new HstsHeaderWriter();
 
-writer.setMaxAgeInSeconds(86400);       // một ngày
-writer.setIncludeSubDomains(false);     // không áp miền con
-writer.setPreload(false);               // không thêm preload
+writer.setMaxAgeInSeconds(86400);       // one day
+writer.setIncludeSubDomains(false);     // do not apply to subdomains
+writer.setPreload(false);               // do not add preload
 writer.setRequestMatcher(request -> request.isSecure());
 ```
 
-Các setters:
+Setters:
 
-| API | Trách nhiệm | Sai lầm thường gặp |
+| API | Responsibility | Common Mistake |
 | --- | --- | --- |
-| `setMaxAgeInSeconds(long)` | Ghi giá trị `max-age` | Đưa giá trị âm, nhầm milliseconds với seconds |
-| `setIncludeSubDomains(boolean)` | Có/không thêm `includeSubDomains` | Bật trên miền cha khi còn subdomain HTTP-only |
-| `setPreload(boolean)` | Có/không thêm directive `preload` | Hiểu nhầm `true` = browser đã preloaded |
-| `setRequestMatcher(RequestMatcher)` | Điều kiện có viết STS không | Thay điều kiện secure bằng raw proxy header chưa tin |
-| `writeHeaders(request, response)` | Ghi header khi match | Gọi ở controller rồi bỏ qua header infrastructure |
+| `setMaxAgeInSeconds(long)` | Sets `max-age` value | Passing negative values, confusing milliseconds with seconds |
+| `setIncludeSubDomains(boolean)` | Toggles `includeSubDomains` | Enabling on parent while HTTP-only subdomains exist |
+| `setPreload(boolean)` | Toggles `preload` directive | Assuming `true` means browsers already preloaded it |
+| `setRequestMatcher(RequestMatcher)` | Condition for writing STS | Replacing secure check with raw untrusted proxy header |
+| `writeHeaders(request, response)` | Writes header when matched | Calling inside controller and bypassing header infrastructure |
 
-`setRequestMatcher(null)` là không hợp lệ. Không dùng custom matcher tùy tiện để “bỏ qua” điều kiện secure mà không chứng minh client public nhận response qua HTTPS.
+`setRequestMatcher(null)` is invalid. Never use an arbitrary custom matcher to "bypass" the secure check without proving public clients receive the response over HTTPS.
 
-### 5.1. Không cấu hình `HstsHeaderWriter` bằng `HttpSecurity.redirectToHttps`
+### 5.1. Do Not Configure `HstsHeaderWriter` via `HttpSecurity.redirectToHttps`
 
-`HttpSecurity.redirectToHttps(...)` (Servlet 6.5+; ở dòng cũ có `requiresChannel(...)`) cấu hình **HTTP→HTTPS redirect**, không điều chỉnh `HstsHeaderWriter`.
+`HttpSecurity.redirectToHttps(...)` (Servlet 6.5+; older lines use `requiresChannel(...)`) configures **HTTP→HTTPS redirects**, not `HstsHeaderWriter`.
 
-Bốn phần khác nhau:
+Four distinct pieces:
 
 ```text
 server.ssl.* (Spring Boot) / Ingress TLS
     => HTTPS listener, certificate, TLS handshake
 
 HttpSecurity.redirectToHttps(...) / Edge redirect
-    => trả 3xx khi request cần nâng HTTPS
+    => returns 3xx when request needs HTTPS upgrade
 
 HttpSecurity.headers(...).httpStrictTransportSecurity(...)
-    => writer đưa STS vào HTTPS response
+    => writer puts STS on HTTPS responses
 
 Browser
-    => học chính sách HSTS và áp cho các lần sau
+    => learns HSTS policy and enforces it on future visits
 ```
 
-Không thể thay riêng một phần rồi kỳ vọng toàn hệ thống có hành vi của bốn phần.
+Changing just one piece will not magically produce the behavior of all four.
 
-## 6. Cấu hình khuyến nghị trong Servlet: dùng DSL của HttpSecurity
+## 6. Recommended Servlet Configuration: Using the HttpSecurity DSL
 
-Trong đa số ứng dụng, **không cần tự khởi tạo class writer**. Spring Security cấu hình writer qua `HttpSecurity.headers`:
+In most applications, **you do not instantiate the writer class manually**. Spring Security configures it via `HttpSecurity.headers`:
 
 ```java
 import static org.springframework.security.config.Customizer.withDefaults;
@@ -259,19 +259,19 @@ class BrowserSecurity {
 }
 ```
 
-Ví dụ chọn **duration ngắn** và **không bật subdomains/preload** cho một giai đoạn kiểm tra. Với production, giá trị phải theo policy đã phê duyệt của hostname, không bắt buộc như ví dụ.
+This example intentionally selects a **short duration** and **disables subdomains/preload** for a verification phase. For production, values must follow the approved hostname policy rather than copying the snippet blindly.
 
-### 6.1. Giữ những security headers còn lại
+### 6.1. Preserve Remaining Security Headers
 
-Cấu hình `headers(headers -> headers.httpStrictTransportSecurity(...))` thường vẫn giữ các writers mặc định khác nếu không tắt. Điều này khác với:
+Configuring `headers(headers -> headers.httpStrictTransportSecurity(...))` keeps other default header writers enabled unless disabled. Contrast that with:
 
 ```java
 .headers(headers -> headers.disable())
 ```
 
-Lệnh `disable()` toàn bộ headers có thể bỏ cả cache control, `nosniff`, frame protection và các headers khác, **không phải cách tốt** khi chỉ muốn đổi HSTS.
+Calling `disable()` on all headers drops cache control, `nosniff`, frame protections, and more—**never the right way** to tweak HSTS alone.
 
-Khi HSTS do edge sở hữu và thật sự muốn tránh app phát trùng policy, có thể tắt **riêng HSTS writer**:
+When the edge owns HSTS and you genuinely want to prevent duplicate emission from the app, disable **only the HSTS writer**:
 
 ```java
 .headers(headers -> headers
@@ -279,40 +279,40 @@ Khi HSTS do edge sở hữu và thật sự muốn tránh app phát trùng polic
 )
 ```
 
-**Điều kiện:** Edge phải thực sự cung cấp HSTS đúng trên HTTPS response cuối, kể cả response lỗi thuộc trách nhiệm edge. Không tắt HSTS ở app rồi tin rằng “CDN chắc đã thêm”.
+**Condition:** the edge must actually supply accurate HSTS on final HTTPS responses, including edge-owned error pages. Never disable HSTS in the app assuming "the CDN probably adds it."
 
-### 6.2. `permitAll()` không đồng nghĩa bỏ qua headers
+### 6.2. `permitAll()` Does Not Bypass Headers
 
-Một `GET /login` hay `GET /assets/app.js` với `permitAll()` vẫn đi qua security chain và có thể nhận security headers. Ngược lại, `web.ignoring()` hoặc `securityMatcher` để request nằm ngoài mọi chain có thể khiến **HeaderWriterFilter không chạy**.
+A `GET /login` or `GET /assets/app.js` with `permitAll()` still traverses the security chain and receives security headers. By contrast, `web.ignoring()` or a `securityMatcher` that excludes a route from all chains can prevent **`HeaderWriterFilter` from running**.
 
-Ví dụ vấn đề:
+Problem example:
 
 ```java
-// Cẩn trọng: ignore route làm request đi ngoài Spring Security filters.
+// Caution: ignoring routes bypasses Spring Security filters altogether.
 web.ignoring().requestMatchers("/public/**");
 ```
 
-Một static path bị “ignore” có thể mất HSTS do app phát, dù trang chính vẫn có. Nếu chính sách yêu cầu toàn hostname có HSTS, hãy kiểm tra owner ở edge hoặc cho request đi qua security chain khi phù hợp; không nhầm `permitAll` với `ignoring`.
+An "ignored" static path can lose app-emitted HSTS even while main pages keep it. If policy requires HSTS across the hostname, verify edge ownership or route the path through a security chain as appropriate; never confuse `permitAll` with `ignoring`.
 
-### 6.3. Cấu hình phù hợp phiên bản
+### 6.3. Version-Appropriate Configuration
 
-`HstsHeaderWriter` đã tồn tại từ dòng Spring Security lâu năm; DSL `HttpSecurity`, namespace XML, method deprecations và path matchers có thay đổi theo version. Ví dụ trên nhắm tới Servlet config dạng bean `SecurityFilterChain`/Customizer, cần đối chiếu version đã ghim và imports thực.
+`HstsHeaderWriter` has existed in Spring Security for many versions; `HttpSecurity` DSLs, XML namespaces, deprecations, and path matchers evolve across versions. The examples above target bean-based `SecurityFilterChain`/`Customizer` Servlet configs; check your pinned version and exact imports.
 
-Không lấy API Reactive `ServerHttpSecurity.HeaderSpec.HstsSpec` đặt vào `HttpSecurity`; chúng **khác type**.
+Never put Reactive's `ServerHttpSecurity.HeaderSpec.HstsSpec` API inside `HttpSecurity`; they have **incompatible types**.
 
-## 7. Khi nào thật sự cần một RequestMatcher tùy biến?
+## 7. When Is a Custom RequestMatcher Genuinely Needed?
 
-Servlet `HeadersConfigurer.HstsConfig` có method:
+Servlet's `HeadersConfigurer.HstsConfig` exposes:
 
 ```java
 requestMatcher(RequestMatcher matcher)
 ```
 
-Bên trong, configurer gọi `HstsHeaderWriter.setRequestMatcher(...)` để thay điều kiện ghi header.
+Internally, the configurer calls `HstsHeaderWriter.setRequestMatcher(...)` to replace the header-writing condition.
 
-Một trường hợp có thể cân nhắc là một security chain dùng chung nhiều virtual hosts, nhưng tổ chức chỉ phê duyệt dynamic HSTS cho một hostname. **Điều kiện phải giữ kiểm tra request secure.**
+One scenario is a shared security chain serving multiple virtual hosts where the organization approved dynamic HSTS for only one hostname. **The secure request check must remain intact.**
 
-Ví dụ minh họa sau **chỉ dùng khi hostname đã được allowlist ở ingress và request metadata đáng tin**:
+The following illustration **is appropriate only after ingress host allowlisting and with trusted request metadata**:
 
 ```java
 @Bean
@@ -336,56 +336,56 @@ SecurityFilterChain selectiveHsts(HttpSecurity http) throws Exception {
 }
 ```
 
-### 7.1. Vì sao không match raw Host vô điều kiện?
+### 7.1. Why Must You Never Match Raw Host Unconditionally?
 
-`Host` trong HTTP request có thể do client đặt. Nếu backend không có allowlist hoặc trusted proxy, đối tượng có thể cố dùng Host header khác để thay đổi policy/absolute URLs. Với HSTS, browser sẽ gắn policy theo **hostname nó đang truy cập**, không theo giá trị mà ứng dụng muốn suy ra từ headers chưa tin.
+`Host` in an HTTP request can be set by clients. Without an allowlist or trusted proxy, callers can supply alternative `Host` headers to manipulate policies or absolute URLs. For HSTS, browsers bind the policy to **the hostname they connected to**, not whatever value an app extracts from untrusted headers.
 
-Trước khi dùng hostname trong matcher:
+Before relying on hostname in a matcher:
 
-1. Public ingress xác minh host và TLS certificate cho host đó.
-2. Edge khóa đường truy cập trực tiếp backend.
-3. Forwarded host/scheme được xóa/ghi đè ở trust boundary.
-4. Test forged `Host`, `X-Forwarded-Host` và `X-Forwarded-Proto`.
-5. Đảm bảo matcher không vô tình làm mất HSTS trên những host khác cần policy.
+1. Public ingress validates the host and serves its matching TLS certificate.
+2. Edge blocks direct backend access.
+3. Forwarded host/scheme are stripped/overwritten at the trust boundary.
+4. Test forged `Host`, `X-Forwarded-Host`, and `X-Forwarded-Proto`.
+5. Ensure the matcher does not accidentally drop HSTS on other hosts requiring it.
 
-Nếu nhiều virtual hosts cùng một edge, **phát HSTS theo virtual host tại edge** thường dễ kiểm soát hơn việc mỗi application tự suy host từ headers.
+When multiple virtual hosts share an edge, **emitting HSTS per virtual host at the edge** is usually easier to govern than having every app infer hosts from headers.
 
-### 7.2. Không dùng matcher để sửa TLS termination thiếu trust
+### 7.2. Never Use a Matcher to Patch Missing Proxy Trust
 
-Sai tư duy:
+Flawed thinking:
 
 ```java
-// KHÔNG áp dụng với header do client public có thể tự điền.
+// DO NOT use headers controllable by public clients.
 .requestMatcher(request ->
     "https".equalsIgnoreCase(
         request.getHeader("X-Forwarded-Proto")))
 ```
 
-Nếu attacker có thể gửi header này, backend có thể đánh giá sai độ an toàn public request. Dù header HSTS trên public HTTP không được browser tin, việc thiết kế proxy trust sai còn có thể dẫn tới redirect/cookie/URL bugs.
+If an attacker can send that header, the backend misjudges public request security. Even though browsers ignore HSTS on public HTTP, broken proxy trust also causes redirect, cookie, and URL bugs.
 
-**Ưu tiên:** (a) edge sở hữu HSTS, hoặc (b) xử lý trusted forwarding đúng để `request.isSecure()` phản ánh external HTTPS và giữ matcher mặc định.
+**Preferred options:** (a) edge owns HSTS, or (b) proper trusted forwarding makes `request.isSecure()` reflect external HTTPS while keeping the default matcher.
 
-### 7.3. RequestMatcher không tạo chính sách HSTS theo path
+### 7.3. RequestMatcher Does Not Scope Browser HSTS by Path
 
-Ngay cả khi writer chỉ phát HSTS trên `/login`, browser nhận một HTTPS response ở hostname đó sẽ học policy cho **toàn hostname** (và subdomains nếu bật). Điều kiện writer ảnh hưởng **nơi header được phát**, không giới hạn HSTS browser chỉ cho path được match.
+Even if the writer emits HSTS only on `/login`, a browser receiving one HTTPS response on that hostname learns the policy for **the entire hostname** (and subdomains if enabled). Writer matchers control **where the header is emitted**, not which paths the browser enforces HSTS on.
 
-## 8. Đặt trực tiếp HstsHeaderWriter vào chain khi nào?
+## 8. When to Register HstsHeaderWriter Directly in a Chain?
 
-Có môi trường dùng custom `HeaderWriter` cùng những policy phức tạp. Khi đó có thể tạo:
+Some environments use custom `HeaderWriter` implementations alongside complex policies. You can instantiate:
 
 ```java
 HstsHeaderWriter writer = new HstsHeaderWriter();
 writer.setMaxAgeInSeconds(86400);
 writer.setIncludeSubDomains(false);
 writer.setPreload(false);
-// Giữ điều kiện secure mặc định; không đặt matcher 'true'.
+// Keep the default secure condition; never set matcher to 'true'.
 ```
 
-Sau đó có thể đăng ký qua `HeaderWriterFilter` hoặc `HttpSecurity.headers(...).addHeaderWriter(writer)` theo phiên bản.
+Then register it via `HeaderWriterFilter` or `HttpSecurity.headers(...).addHeaderWriter(writer)` per version.
 
-**Quan trọng:** nếu configurer HSTS mặc định vẫn bật và bạn **add thêm** một `HstsHeaderWriter`, response có thể mang nhiều writers/policies hoặc hành vi khó dự đoán. Phải **thay thế/thống nhất owner**, không chồng nhiều writer rồi hy vọng browser tự chọn đúng.
+**Important:** if the default HSTS configurer remains active and you **add** another `HstsHeaderWriter`, responses can end up with multiple writers/policies or unpredictable behavior. **Replace/unify the owner** rather than stacking writers hoping browsers pick the right one.
 
-Mẫu tích hợp một writer tùy biến và tắt bản tích hợp mặc định trong cùng Servlet chain:
+Pattern for registering a custom writer while disabling the built-in default in the same Servlet chain:
 
 ```java
 @Bean
@@ -408,9 +408,9 @@ SecurityFilterChain customHstsWriter(HttpSecurity http)
 }
 ```
 
-Đây là **mẫu thay thế**, không cần dùng nếu DSL đã đủ khả năng. Trước khi áp dụng, kiểm tra kết quả với phiên bản đã ghim; tránh bean tự đăng ký filter ngoài Spring Security gây chạy hai lần.
+This is an **alternative pattern**, unnecessary when the DSL already meets your needs. Verify behavior against your pinned version and avoid registering a standalone filter bean outside Spring Security that runs twice.
 
-## 9. TLS trực tiếp vào Tomcat/Servlet container: con đường đơn giản nhất
+## 9. Direct TLS at Tomcat/Servlet Container: The Simplest Path
 
 ```mermaid
 sequenceDiagram
@@ -419,20 +419,20 @@ sequenceDiagram
     participant F as HeaderWriterFilter
     participant W as HstsHeaderWriter
     B->>C: HTTPS + TLS handshake
-    Note over B,C: TLS/certificate được xác minh
-    B->>C: GET /account qua HTTPS
+    Note over B,C: TLS/certificate verified
+    B->>C: GET /account over HTTPS
     C->>F: HttpServletRequest.isSecure() = true
     F->>W: writeHeaders(request,response)
-    W-->>F: STS khi secure matcher true
+    W-->>F: STS when secure matcher is true
     F-->>B: HTTPS response + Strict-Transport-Security
 ```
 
-Đây là luồng **khái niệm**, không cam kết thứ tự mọi filter với mọi version; mục đích là thể hiện HTTP connector tạo request secure, HeaderWriterFilter điều phối writer và browser nhận header qua TLS.
+This is a **conceptual flow**, not a guarantee of exact filter ordering across every version; it shows the HTTP connector marking the request secure, `HeaderWriterFilter` invoking the writer, and the browser receiving the header over TLS.
 
-### 9.1. Ví dụ TLS runtime của Spring Boot
+### 9.1. Spring Boot Runtime TLS Example
 
 ```yaml
-# Ví dụ thử nghiệm, không đưa bí mật keystore thật vào mã nguồn.
+# Test example only; never commit real keystore secrets to source control.
 server:
   port: 8443
   ssl:
@@ -442,81 +442,81 @@ server:
     key-store-password: "__INJECT_FROM_SECRET_STORE__"
 ```
 
-Thuộc tính này thuộc **Spring Boot HTTP server**, không thuộc `HstsHeaderWriter`. HTTPS listener chỉ hoạt động khi file/chứng chỉ hợp lệ; hostname/SAN cần khớp địa chỉ mà client truy cập.
+These properties belong to the **Spring Boot HTTP server**, not `HstsHeaderWriter`. The HTTPS listener works only with a valid keystore/certificate whose hostname/SAN matches the client-requested address.
 
-Nếu chỉ mở HTTPS 8443, không tự có HTTP 8080 listener để redirect. Muốn xử lý HTTP→HTTPS cần thêm listener/edge. HSTS không tự mở cổng TLS.
+Opening HTTPS 8443 alone does not create an HTTP 8080 listener for redirects. Handling HTTP→HTTPS requires an HTTP listener/edge. HSTS does not open TLS ports by itself.
 
-### 9.2. Test phân biệt secure flag và TLS thật
+### 9.2. Tests Separating the Secure Flag from Real TLS
 
-Một unit test có thể gọi `request.setSecure(true)` và khiến writer ghi header, nhưng **không** chạy TLS handshake. Để khẳng định production bảo vệ đúng, cần kiểm tra endpoint public với certificate verification.
+A unit test can call `request.setSecure(true)` to make the writer emit the header, yet runs **no** TLS handshake. Confirming production protection requires testing the public endpoint with certificate verification.
 
-## 10. TLS termination ở proxy: cốt lõi của lỗi HSTS thiếu
+## 10. TLS Termination at a Proxy: Root of the Missing HSTS Bug
 
-Một topology thực tế:
+A realistic topology:
 
 ```mermaid
 flowchart LR
-    B["Browser\nhttps://api.example.com"] -->|"TLS public"| E["Ingress / Load Balancer\nTLS termination"]
-    E -->|"HTTP internal"| S["Spring Boot Servlet"]
+    B["Browser\nhttps://api.example.com"] -->|"Public TLS"| E["Ingress / Load Balancer\nTLS termination"]
+    E -->|"Internal HTTP"| S["Spring Boot Servlet"]
     S --> H["HstsHeaderWriter\nisSecure?"]
     H --> E
     E --> B
 ```
 
-Backend không nhìn thấy TLS public. Nếu proxy forward HTTP bình thường và không có integration phục hồi external scheme, Servlet request thường có:
+The backend cannot see public TLS. When the proxy forwards standard HTTP without integration restoring the external scheme, the Servlet request typically shows:
 
 ```text
 request.getScheme() = "http"
 request.isSecure()  = false
-request.getServerPort() = 8080 (có thể)
+request.getServerPort() = 8080 (typically)
 ```
 
-Vì thế `HstsHeaderWriter` mặc định không thêm HSTS. Hành vi này giúp tránh phát HSTS trên HTTP nội bộ, nhưng không tự biết rằng **browser đã dùng HTTPS ở hop trước**.
+Hence the default `HstsHeaderWriter` omits HSTS. That prevents announcing HSTS on internal plaintext HTTP, while remaining unaware that **the browser used HTTPS on the previous hop**.
 
-### 10.1. Hai chiến lược tốt, một ranh giới rõ
+### 10.1. Two Sound Strategies, One Clear Boundary
 
-**Lựa chọn A — Edge sở hữu HSTS:**
+**Option A — Edge owns HSTS:**
 
-- Edge terminate HTTPS, phát HSTS trên **HTTPS public response cuối**.
-- Spring Security có thể tắt riêng HSTS để tránh policy trùng, giữ các security headers khác.
-- Edge xử lý cả redirect và những response 4xx/5xx tự sinh theo yêu cầu chính sách.
-- Không cần app giả vờ HTTP nội bộ là HTTPS chỉ để ghi STS.
+- Edge terminates HTTPS and emits HSTS on **final public HTTPS responses**.
+- Spring Security can disable its HSTS writer to avoid duplicates while keeping other security headers.
+- Edge covers redirects and edge-generated 4xx/5xx responses per policy.
+- App does not need to pretend internal HTTP is HTTPS merely to write STS.
 
-**Lựa chọn B — App sở hữu HSTS với metadata được tin:**
+**Option B — App owns HSTS with trusted metadata:**
 
-- Edge xóa/ghi đè `Forwarded`/`X-Forwarded-*` từ client không tin.
-- Backend chỉ nhận request từ proxy tin cậy.
-- Spring Framework/container phục hồi external scheme/host/port **trước khi** Spring Security đọc request.
-- Writer mặc định đánh giá `isSecure() == true` nếu integration thiết lập đúng.
-- Kiểm tra cả response do app phát và response do edge tạo riêng.
+- Edge strips/overwrites `Forwarded`/`X-Forwarded-*` from untrusted clients.
+- Backend accepts traffic only from trusted proxies.
+- Spring Framework/container restores external scheme/host/port **before** Spring Security reads the request.
+- Default writer sees `isSecure() == true` once integration sets it properly.
+- Audit both app-generated responses and edge-generated error responses.
 
-Bảng quyết định:
+Decision table:
 
-| Điều kiện | Edge sở hữu HSTS | App sở hữu HSTS |
+| Condition | Edge Owns HSTS | App Owns HSTS |
 | --- | --- | --- |
-| Có CDN/WAF nhiều lớp | Thường dễ quản lý policy toàn hostname | Cần kiểm tra header cuối, lỗi edge |
-| Nhiều app cùng một public hostname | Một policy chung | Rủi ro các app phát khác nhau |
-| Spring Boot tự terminate TLS | Có thể không cần edge | Khá trực tiếp |
-| Không có trust policy forwarded headers | Có thể hoạt động nếu edge thực sự TLS | App có thể không biết request secure |
-| Cần HSTS trên edge-generated 502 | Edge phù hợp | App không kiểm soát response đó |
-| Cần kiểm soát duration riêng mỗi host | Edge virtual host config | Chain/app host config sau trust |
-| Độ rủi ro duplicate headers | Phải loại bỏ/tổ chức owner | Phải bảo đảm edge không ghi trùng |
+| Multi-layer CDN/WAF present | Usually easier to manage host-wide policy | Must audit final headers and edge errors |
+| Multiple apps under one public hostname | One shared policy | Risk of different apps emitting conflicting values |
+| Spring Boot terminates TLS directly | Edge may not exist | Straightforward |
+| No forwarded-header trust policy | Still works if edge actually speaks TLS | App may fail to see request as secure |
+| Need HSTS on edge-generated 502 | Edge handles it naturally | App never sees those responses |
+| Per-host duration control needed | Edge virtual host config | Chain/app host config behind trust boundary |
+| Header duplication risk | Must keep single owner | Must ensure edge does not also emit |
 
-### 10.2. Vì sao không “ép” header trên mọi request?
+### 10.2. Why Not "Force" the Header on Every Request?
 
-Nếu dùng:
+Using:
 
 ```java
 hsts.requestMatcher(request -> true)
 ```
 
-writer có thể thêm `Strict-Transport-Security` cho public HTTP response, trái với nguyên tắc công bố HSTS qua HTTPS. Browser sẽ bỏ qua policy nếu nhận trên HTTP. Điều chỉnh matcher như vậy còn che khuất vấn đề **external scheme trust** thực sự.
+can attach `Strict-Transport-Security` to public HTTP responses, violating the rule to announce HSTS only over HTTPS. Browsers ignore policies received over HTTP, and such a matcher hides the real **external scheme trust** defect.
 
-Nếu browser HTTPS public nhưng backend HTTP, **sửa trust boundary hoặc đặt STS ở edge**, không tắt điều kiện secure toàn cục.
+When the browser is on public HTTPS and the backend sees HTTP, **fix the trust boundary or emit STS at the edge**—never disable the secure check globally.
 
-## 11. Trusted forwarding: tạo isSecure đúng không đồng nghĩa tin client header
+## 11. Trusted Forwarding: Fixing isSecure Without Trusting Client Headers
 
-Edge có thể gửi thông tin kết nối gốc:
+The edge can pass original connection facts:
 
 ```http
 Forwarded: for=198.51.100.20;proto=https;host=api.example.com
@@ -525,50 +525,50 @@ X-Forwarded-Host: api.example.com
 X-Forwarded-Port: 443
 ```
 
-`198.51.100.20` chỉ là địa chỉ minh họa. Các header này là **HTTP data**, không phải bằng chứng mật mã. Nếu attacker có thể tự tạo header trực tiếp vào backend hoặc proxy không lọc client input, ứng dụng có thể bị đánh lừa về scheme.
+`198.51.100.20` is an illustrative address. These headers are **HTTP data**, not cryptographic proof. If an attacker can send them directly to the backend or the proxy fails to sanitize client input, the app can be misled about the scheme.
 
-### 11.1. Ranh giới tin cậy bắt buộc
+### 11.1. Mandatory Trust Boundary
 
-1. Edge tiếp xúc Internet phải **loại bỏ/ghi đè** mọi `Forwarded` và `X-Forwarded-*` do client chưa tin gửi.
-2. Proxy phát giá trị mới theo kết nối thực và hostname đã validate.
-3. Backend chỉ nhận traffic từ proxy tin cậy qua network policy, private address/ACL hoặc mTLS theo thiết kế.
-4. Nếu nhiều proxy hops, phải xác định hop nào có quyền tạo/chuyển tiếp `proto` và `host`, không lấy phần tử client có thể thêm.
-5. Hostnames public được allowlist ở ingress; không dựng `Location` từ Host header do client chọn tùy ý.
-6. Kiểm thử HTTP client giả `X-Forwarded-Proto: https` và `X-Forwarded-Host: attacker.example.net` ở tuyến public.
-7. Tránh log đầy đủ các forwarding lists kèm IP cá nhân nếu không có mục đích bảo mật/vận hành đã được phê duyệt.
+1. Internet-facing edge must **strip/overwrite** any `Forwarded` and `X-Forwarded-*` from untrusted clients.
+2. Proxy emits fresh values from the real connection and validated hostname.
+3. Backend accepts traffic only from trusted proxies via network policy, private ACLs, or mTLS per design.
+4. Across multiple proxy hops, define which hop is authoritative for `proto` and `host` instead of picking client-injected entries.
+5. Public hostnames are allowlisted at ingress; never build `Location` from arbitrary client `Host` headers.
+6. Test public HTTP clients spoofing `X-Forwarded-Proto: https` and `X-Forwarded-Host: attacker.example.net`.
+7. Avoid logging full forwarding chains with personal IPs unless backed by an approved security/ops purpose.
 
-### 11.2. Spring Boot và Spring Framework
+### 11.2. Spring Boot and Spring Framework
 
-Spring Boot có thể được cấu hình:
+Spring Boot can be configured with:
 
 ```yaml
-# Chỉ bật sau khi edge đã xác lập trust boundary.
+# Enable only after the edge establishes the trust boundary.
 server:
   forward-headers-strategy: framework
 ```
 
-Ở Servlet, các lựa chọn gồm `ForwardedHeaderFilter` và xử lý native của container như Tomcat `RemoteIpValve` tùy runtime. `framework`/`native` có ý nghĩa khác nhau; hãy dùng một đường xử lý có chủ đích, tránh filter/valve trùng không kiểm chứng.
+In Servlet, options include `ForwardedHeaderFilter` or container-native handling such as Tomcat's `RemoteIpValve` depending on runtime. `framework` vs. `native` carry different semantics; pick one intentional path rather than stacking redundant filters/valves.
 
-Điểm cần xác minh bằng integration test:
+What to verify via integration tests:
 
 ```text
-HTTPS ngoài → trusted proxy → HTTP backend
-  => ứng dụng nhận scheme/secure phù hợp external HTTPS
+External HTTPS → trusted proxy → internal HTTP backend
+  => app sees scheme/secure matching external HTTPS
 
-HTTP ngoài (nếu được phép đến app) → trusted proxy
-  => ứng dụng không nhận sai là HTTPS
+External HTTP (if allowed to reach app) → trusted proxy
+  => app does NOT mistake it for HTTPS
 
-Client gửi spoofed forwarded headers → edge
-  => không thể làm app tin public HTTP là HTTPS
+Client sends spoofed forwarded headers → edge
+  => cannot trick app into treating public HTTP as HTTPS
 ```
 
-**`server.forward-headers-strategy=framework` không tự xác thực sender.** Một ứng dụng để backend port lộ Internet có thể gặp rủi ro lớn hơn nếu tin forwarded headers mù quáng.
+**`server.forward-headers-strategy=framework` does not authenticate the sender.** An app with its backend port exposed to the Internet takes on greater risk if it blindly trusts forwarded headers.
 
-## 12. Servlet: một RequestMatcher an toàn không thể thay trust proxy
+## 12. Servlet: A Safe RequestMatcher Cannot Substitute for Proxy Trust
 
-Khi cần custom matcher, Javadoc `HeadersConfigurer.HstsConfig.requestMatcher(...)` cho phép thay điều kiện ghi header.
+When a custom matcher is required, `HeadersConfigurer.HstsConfig.requestMatcher(...)` replaces the header-writing condition.
 
-Ví dụ giữ secure check và bổ sung giới hạn host sau khi ingress đã xác minh hostname:
+Example retaining the secure check while adding a hostname constraint after ingress host validation:
 
 ```java
 RequestMatcher trustedSecureHost = request ->
@@ -576,94 +576,94 @@ RequestMatcher trustedSecureHost = request ->
     && "api.example.com".equalsIgnoreCase(request.getServerName());
 ```
 
-Nếu request đến qua proxy không khôi phục scheme, matcher vẫn là false. Đó là **tín hiệu cần sửa topology**, không phải lý do bỏ `request.isSecure()`.
+If requests arrive via a proxy that fails to restore the scheme, the matcher still returns false. That is a **signal to fix topology**, not a reason to drop `request.isSecure()`.
 
-### 12.1. Matcher ở ba tầng khác nhau
+### 12.1. Matchers at Three Distinct Layers
 
-| API/khái niệm | Phạm vi | Kết quả |
+| API / Concept | Scope | Effect |
 | --- | --- | --- |
-| `http.securityMatcher("/api/**")` | Chọn security chain Servlet | Route nào vào chain |
-| `hsts.requestMatcher(...)` | Chọn request để **ghi HSTS** trong chain | Header có được viết trên response không |
-| `auth.requestMatchers("/api/**").authenticated()` | Authorization | User cần quyền gì |
-| `http.redirectToHttps(...)` hoặc `requiresChannel` | HTTPS redirect policy | HTTP request có được chuyển HTTPS không |
+| `http.securityMatcher("/api/**")` | Selects Servlet security chain | Which routes enter this chain |
+| `hsts.requestMatcher(...)` | Selects requests **for writing HSTS** inside the chain | Whether STS is written on the response |
+| `auth.requestMatchers("/api/**").authenticated()` | Authorization | Required user permissions |
+| `http.redirectToHttps(...)` or `requiresChannel` | HTTPS redirect policy | Whether HTTP requests redirect to HTTPS |
 
-Không dùng matcher HSTS để thay authorization hoặc để bỏ qua TLS trên route không nằm trong matcher. HSTS browser policy, khi đã học, còn có **phạm vi toàn hostname**, không chỉ request làm writer phát header.
+Never use an HSTS matcher to replace authorization or excuse missing TLS on excluded routes. Once learned, browser HSTS applies **across the entire hostname**, not only the route whose writer emitted it.
 
-### 12.2. Multi-chain: route nào chạy writer?
+### 12.2. Multi-Chain: Which Routes Run the Writer?
 
-Giả sử:
+Suppose:
 
-- Chain 1 `@Order(1)` chỉ khớp `/api/**`.
-- Chain 2 `@Order(2)` khớp các pages/session.
-- Một route `/files/**` không khớp chain nào.
+- Chain 1 `@Order(1)` matches only `/api/**`.
+- Chain 2 `@Order(2)` matches pages/sessions.
+- Route `/files/**` matches no chain.
 
-Response `/api/**` có thể nhận HSTS vì chain 1 có writer; `/files/**` có thể không nhận header do ứng dụng phát. Dù vậy browser đã học HSTS từ `/api/**` vẫn áp HTTPS cho `/files/**` nếu cùng hostname.
+`/api/**` responses receive HSTS because Chain 1 runs the writer; `/files/**` may lack app-emitted headers. Even so, browsers that learned HSTS from `/api/**` still enforce HTTPS on `/files/**` on the same hostname.
 
-**Không lấy một response `/api/health` có HSTS để kết luận mọi response từ app/edge đều có header**. Cần soát chain/ignored paths/error routes và response cuối.
+**Never inspect one `/api/health` response carrying HSTS and assume every app/edge response carries it.** Audit chains, ignored paths, error routes, and final responses.
 
-## 13. HeaderWriterFilter và lifecycle ghi response
+## 13. HeaderWriterFilter and Response-Writing Lifecycle
 
-Trong Servlet, `HeaderWriterFilter` tập hợp những `HeaderWriter` được cấu hình và ghi security headers vào `HttpServletResponse` trong quá trình xử lý response. Chi tiết giai đoạn ghi/commit có thể chịu ảnh hưởng bởi wrapper, cơ chế xử lý async/error dispatch và phiên bản.
+In Servlet, `HeaderWriterFilter` runs configured `HeaderWriter` instances and writes security headers to `HttpServletResponse` during response processing. Exact write/commit timing can depend on response wrappers, async/error dispatches, and version details.
 
-HSTS writer không nhất thiết được gọi trực tiếp trong controller. Nó có thể được gọi ngay cả khi route trả error/redirect mà vẫn **đi qua security chain**, nhưng không được suy mọi 4xx/5xx trên internet đều đi qua app.
+The HSTS writer does not need to be invoked inside controllers. It can run even on error/redirect responses that **pass through the security chain**, though you must not assume every 4xx/5xx on the Internet actually reached the app.
 
 ```mermaid
 flowchart TD
-    R["Servlet request"] --> M{"Khớp SecurityFilterChain?"}
-    M -- Không --> OUT["Không có HeaderWriterFilter của chain đó"]
-    M -- Có --> H["HeaderWriterFilter với HstsHeaderWriter"]
-    H --> S{"RequestMatcher của HSTS match?\nMặc định request.isSecure()"}
-    S -- Không --> NO["Không thêm STS"]
-    S -- Có --> YES["Ghi STS trước khi response hoàn tất"]
-    YES --> E["Edge/CDN có thể giữ, thêm hoặc xóa header"]
+    R["Servlet request"] --> M{"Matches SecurityFilterChain?"}
+    M -- No --> OUT["No HeaderWriterFilter from that chain"]
+    M -- Yes --> H["HeaderWriterFilter with HstsHeaderWriter"]
+    H --> S{"HSTS RequestMatcher matches?\nDefault: request.isSecure()"}
+    S -- No --> NO["STS omitted"]
+    S -- Yes --> YES["Write STS before response commits"]
+    YES --> E["Edge/CDN may keep, add, or strip header"]
     NO --> E
     OUT --> E
-    E --> B["Browser thấy HTTPS response cuối"]
+    E --> B["Browser sees final HTTPS response"]
 ```
 
-### 13.1. Có thể mất HSTS chỉ vì bỏ qua security chain
+### 13.1. Losing HSTS Simply by Bypassing the Security Chain
 
-Những trường hợp cần kiểm tra:
+Check these cases:
 
-- `web.ignoring()` làm request bypass Servlet security filters.
-- Nhiều `SecurityFilterChain` nhưng một chain không bật headers hoặc vô tình disable.
-- `http.securityMatcher(...)` loại bỏ URL cần kiểm tra.
-- Resource static/error page do container/edge phục vụ không vào Spring.
-- Proxy trả một response error `502` trước khi app được gọi.
-- Application/server khác cùng hostname phục vụ một phần đường dẫn.
-- Cache/CDN làm mới/cắt bỏ header response theo rules riêng.
+- `web.ignoring()` makes requests bypass Servlet security filters.
+- Multiple `SecurityFilterChain` beans where one chain omits or disables headers.
+- `http.securityMatcher(...)` excludes the inspected URL.
+- Static assets or error pages served by the container/edge without entering Spring.
+- Proxy returns a `502` error before calling the app.
+- Another app/server sharing the hostname serves part of the path space.
+- CDN/cache refreshes or strips response headers per its own rules.
 
-`permitAll()` vẫn qua chain và thường không tự tắt header writer. `web.ignoring()` là bypass khác bản chất.
+`permitAll()` still passes through the chain and usually keeps header writers active. `web.ignoring()` is a fundamentally different bypass.
 
-### 13.2. Không ghi header nhiều lần không có nghĩa an toàn hơn
+### 13.2. Writing the Header Multiple Times Does Not Increase Security
 
-Nếu Spring Security, gateway và CDN cùng phát các giá trị khác nhau:
+If Spring Security, a gateway, and a CDN all emit different values:
 
 ```http
 Strict-Transport-Security: max-age=86400
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-browser/parser có thể xử lý duplicate không như ý. **Không thiết kế policy bằng cách cộng dồn hai header.** Chọn một owner, rà cấu hình inheritance/response override ở edge, và assert response cuối chỉ có một policy thống nhất.
+browsers/parsers can interpret duplicates unexpectedly. **Never design policies by stacking two headers.** Pick one owner, check edge inheritance/override settings, and assert final responses carry one consistent policy.
 
-## 14. Mô hình Reactive: không có Servlet HstsHeaderWriter
+## 14. Reactive Model: No Servlet HstsHeaderWriter
 
-Với **Spring WebFlux**, không dùng class Servlet `HstsHeaderWriter`. Lớp tương ứng là:
+In **Spring WebFlux**, do not use Servlet's `HstsHeaderWriter`. The counterpart class is:
 
 ```java
 org.springframework.security.web.server.header
     .StrictTransportSecurityServerHttpHeadersWriter
 ```
 
-Nó triển khai `ServerHttpHeadersWriter` và cung cấp:
+It implements `ServerHttpHeadersWriter` and provides:
 
 ```java
 Mono<Void> writeHttpHeaders(ServerWebExchange exchange)
 ```
 
-Javadoc mô tả nhiệm vụ: **ghi Strict-Transport-Security nếu request secure**. Writer làm việc với `ServerWebExchange`/`ServerHttpRequest`, không truy cập `HttpServletRequest.isSecure()`.
+The Javadoc describes its role: **writes `Strict-Transport-Security` if the request is secure**. This writer operates on `ServerWebExchange`/`ServerHttpRequest`, never accessing `HttpServletRequest.isSecure()`.
 
-### 14.1. API Reactive cần nhớ
+### 14.1. Reactive APIs to Remember
 
 | Servlet | Reactive WebFlux |
 | --- | --- |
@@ -673,22 +673,22 @@ Javadoc mô tả nhiệm vụ: **ghi Strict-Transport-Security nếu request sec
 | `setMaxAgeInSeconds(long)` | `setMaxAge(Duration)` |
 | `setIncludeSubDomains(boolean)` | `setIncludeSubDomains(boolean)` |
 | `setPreload(boolean)` | `setPreload(boolean)` |
-| `setRequestMatcher(RequestMatcher)` | Không copy Servlet setter sang Reactive; dùng Reactive API/policy phù hợp |
+| `setRequestMatcher(RequestMatcher)` | Do not copy Servlet setter to Reactive; use Reactive APIs/policies |
 | `HttpSecurity.headers(...)` | `ServerHttpSecurity.headers(...)` |
 | `SecurityFilterChain` | `SecurityWebFilterChain` |
 | `MockMvc` | `WebTestClient` |
 
-Cả hai có giá trị mặc định phổ biến: **max-age một năm**, **includeSubDomains true**, **preload false** theo Javadoc writers. Cần kiểm tra version/config thực nếu app đã tùy biến headers.
+Both share common defaults per writer Javadocs: **one-year max-age**, **`includeSubDomains` true**, **`preload` false**. Check your actual version/config if headers were customized.
 
-### 14.2. Request secure trong Reactive được diễn giải thế nào?
+### 14.2. How Are Secure Requests Interpreted in Reactive?
 
-Reactive security layer nhìn `ServerWebExchange` do WebFlux runtime tạo sau xử lý forwarding metadata phù hợp. Nếu browser HTTPS nhưng edge→backend HTTP và không có trusted forwarding, exchange có thể thể hiện scheme là HTTP; writer Reactive sẽ không phát STS theo điều kiện secure của nó.
+The Reactive security layer inspects the `ServerWebExchange` produced by WebFlux after any forwarding metadata handling. If the browser speaks HTTPS while edge→backend speaks HTTP without trusted forwarding, the exchange reflects an HTTP scheme and the Reactive writer omits STS per its secure condition.
 
-Với WebFlux, Spring Framework có `ForwardedHeaderTransformer` và cơ chế runtime tương ứng để diễn giải external scheme khi proxy đã thiết lập trust boundary. Không dùng Servlet `ForwardedHeaderFilter` trong Reactive.
+For WebFlux, Spring Framework provides `ForwardedHeaderTransformer` and runtime equivalents to resolve the external scheme once the proxy enforces a trust boundary. Never use Servlet's `ForwardedHeaderFilter` in Reactive.
 
-## 15. WebFlux: cấu hình HSTS bằng ServerHttpSecurity
+## 15. WebFlux: Configuring HSTS with ServerHttpSecurity
 
-Ví dụ Java cho Spring Security WebFlux hỗ trợ DSL `headers().hsts(...)`:
+Java example for Spring Security WebFlux supporting the `headers().hsts(...)` DSL:
 
 ```java
 import static org.springframework.security.config.Customizer.withDefaults;
@@ -719,107 +719,107 @@ class ReactiveBrowserSecurity {
 }
 ```
 
-**Khác biệt viết hoa:** trong DSL WebFlux dùng `includeSubdomains(...)` theo Javadoc/docs Reactive, còn Servlet dùng `includeSubDomains(...)`. Vì vậy không copy/paste mà không kiểm tra class/configurer.
+**Capitalization difference:** the WebFlux DSL uses `includeSubdomains(...)` per Reactive Javadoc/docs, whereas Servlet uses `includeSubDomains(...)`. Never copy/paste without checking the exact class and configurer.
 
-Chính sách một ngày và không preload chỉ là **ví dụ**. Cần quyết định HSTS scope ở hostname public và kiểm tra cả edge.
+One day and no preload are **examples only**. Decide HSTS scope for public hostnames and verify the edge too.
 
-### 15.1. Cần conditional HSTS trong Reactive?
+### 15.1. Need Conditional HSTS in Reactive?
 
-`ServerHttpSecurity.HeaderSpec.HstsSpec` cung cấp maxAge/includeSubdomains/preload. Không giả định nó có `requestMatcher(RequestMatcher)` của Servlet.
+`ServerHttpSecurity.HeaderSpec.HstsSpec` exposes `maxAge`/`includeSubdomains`/`preload`. Do not assume it exposes Servlet's `requestMatcher(RequestMatcher)`.
 
-Nếu cần điều kiện phức tạp hơn theo host/path, nên:
+If host/path-based conditions are needed:
 
-1. Ưu tiên **edge virtual host policy** hoặc các Reactive security chains được thiết kế rõ.
-2. Khi cần custom Reactive header writer, xem `ServerWebExchangeDelegatingServerHttpHeadersWriter` cùng `ServerWebExchangeMatcher` theo phiên bản; tránh viết trùng STS khi default writer còn bật.
-3. Không tạo custom writer luôn phát STS trên public HTTP.
-4. Bảo đảm forwarded scheme đáng tin; kiểm thử trên HTTPS public response thật.
+1. Prefer **edge virtual host policies** or cleanly separated Reactive security chains.
+2. When a custom Reactive header writer is genuinely needed, inspect `ServerWebExchangeDelegatingServerHttpHeadersWriter` with `ServerWebExchangeMatcher` per version; avoid emitting duplicate STS if the default writer stays on.
+3. Never build a custom writer that always emits STS over public HTTP.
+4. Ensure forwarded schemes are trustworthy and test against real public HTTPS responses.
 
-### 15.2. HSTS không biến WebFlux thành Servlet
+### 15.2. HSTS Does Not Turn WebFlux into Servlet
 
-Reactive `SecurityWebFilterChain`/`WebSession`/`ReactiveSecurityContextHolder` và `CsrfWebFilter` khác Servlet `SecurityFilterChain`/`HttpSession`/`SecurityContextHolder`/`CsrfFilter`. Cùng một browser HSTS policy được áp cho hostname bất kể backend stack, nhưng **API cấu hình và công cụ test khác nhau**.
+Reactive `SecurityWebFilterChain`/`WebSession`/`ReactiveSecurityContextHolder` and `CsrfWebFilter` differ from Servlet `SecurityFilterChain`/`HttpSession`/`SecurityContextHolder`/`CsrfFilter`. Browsers apply the same HSTS policy to a hostname regardless of backend stack, yet **configuration APIs and test tools differ**.
 
-## 16. Vì sao `isSecure` có thể sai trong cả hai hướng?
+## 16. Why `isSecure` Can Be Wrong in Both Directions
 
-Không chỉ có tình huống **false negative** (public HTTPS nhưng backend coi là HTTP). Cũng cần phòng **false positive** (public HTTP nhưng backend lại coi là HTTPS).
+It is not only **false negatives** (public HTTPS seen as backend HTTP). Guard against **false positives** (public HTTP treated as backend HTTPS) as well.
 
-| Kết quả | Tình huống | Tác động |
+| Outcome | Scenario | Impact |
 | --- | --- | --- |
-| False negative | Proxy TLS terminate → HTTP backend; không forward/parse external scheme | HSTS writer không phát header, redirect HTTPS có thể loop |
-| False positive | Client public gửi `X-Forwarded-Proto: https`; backend tin vô điều kiện | App có thể bỏ redirect hoặc sinh absolute URLs/cookie không đúng |
-| False positive | App/custom matcher `request -> true` trên HTTP | HSTS được thêm vào response HTTP nhưng browser không chấp nhận |
-| Sai host | Header `X-Forwarded-Host` do client điều khiển | Redirect/Host policy có thể bị lợi dụng để phishing/open redirect |
-| Sai port | Backend port 8080 được dùng làm public HTTPS target | `Location` trỏ `:8443` hay `:8080` ngoài dự kiến |
-| Đúng secure flag, thiếu header | Request bypass chain hoặc writer bị disable | Không có app HSTS dù scheme đã đúng |
-| Header có, browser không nhớ | Header chỉ qua HTTP hoặc TLS cert không hợp lệ | Test HTTP scanner giả PASS nhưng client không được bảo vệ |
+| False negative | TLS-terminating proxy → HTTP backend; no external scheme forwarding/parsing | HSTS writer skips header; HTTPS redirects may loop |
+| False positive | Public client sends `X-Forwarded-Proto: https`; backend trusts blindly | App may skip redirects or build wrong absolute URLs/cookies |
+| False positive | App/custom matcher `request -> true` on HTTP | HSTS added to HTTP responses yet ignored by browsers |
+| Wrong host | Client-controlled `X-Forwarded-Host` | Redirect/host policies exposed to phishing/open redirect |
+| Wrong port | Backend port 8080 used as public HTTPS target | `Location` points unexpectedly to `:8443` or `:8080` |
+| Secure flag right, header missing | Request bypassed chain or writer disabled | No app HSTS despite right scheme |
+| Header present, browser ignores | Header only on HTTP or invalid TLS cert | HTTP scanner reports false PASS while clients lack protection |
 
-**Điểm cần đo:** public scheme/host/port, backend scheme/secure flag sau trusted forwarding, security chain, response cuối và browser state — không chỉ một biến Boolean.
+**What to measure:** public scheme/host/port, backend scheme/secure flag after trusted forwarding, security chain, final response, and browser state—never a single boolean.
 
-## 17. HSTS được ghi ở response nào?
+## 17. Which Responses Carry HSTS?
 
-HSTS khác các header gắn riêng với HTML document. Một HTTPS response trả JSON, HTML, 3xx, 401 hay 403 có thể là nơi browser học HSTS nếu header hiện diện, TLS hợp lệ và browser hỗ trợ.
+HSTS differs from headers tied solely to HTML documents. Any HTTPS response—JSON, HTML, 3xx, 401, or 403—can teach browsers HSTS if the header is present, TLS is valid, and the browser supports it.
 
-Nhưng không có bảo đảm mọi status đều do application xử lý:
+Yet not every status is handled by the application:
 
-| Response | Có thể qua Spring Security writer? | Kiểm thử |
+| Response | Passes Through Spring Security Writer? | Testing |
 | --- | --- | --- |
-| `200 GET /account` từ app | Có, nếu chain xử lý | MockMvc/WebTestClient + HTTPS public |
-| `302 Location: /login` từ app | Có thể, nếu chain xử lý | Xác định redirect owner, check response cuối |
-| `401/403` do app/security chain sinh | Có thể | Kiểm tra headers thực và filter chain |
-| `404` do handler/container | Tùy dispatch và chain | Thử route lỗi cụ thể, không suy mọi 404 giống nhau |
-| `502` do ingress sinh | Không đi qua app | Cần kiểm tra owner edge |
-| `301/308` trên HTTP port 80 từ edge | Không được browser học HSTS qua HTTP | Chỉ đánh giá redirect ở đây |
-| Static resource từ CDN | Thường không qua backend | HSTS chính sách của hostname CDN |
-| HTTPS error page của CDN | Không mặc định qua app | Kiểm tra cấu hình response headers ở CDN |
+| `200 GET /account` from app | Yes, if handled by chain | `MockMvc`/`WebTestClient` + public HTTPS |
+| `302 Location: /login` from app | Possible, if handled by chain | Identify redirect owner, inspect final response |
+| `401/403` generated by app/security chain | Possible | Inspect actual headers and filter chain |
+| `404` from handler/container | Depends on dispatch and chain | Probe specific error route; do not assume all 404s behave identically |
+| `502` generated by ingress | Does not reach app | Check edge owner |
+| `301/308` on HTTP port 80 from edge | Browsers will not learn HSTS over HTTP | Evaluate only redirect here |
+| Static resource from CDN | Often bypasses backend | HSTS policy of CDN hostname |
+| CDN HTTPS error page | Does not reach app by default | Inspect CDN response header config |
 
-Do đó khi HSTS do app sở hữu, phải có kế hoạch bổ sung header cho **response ngoài app** theo yêu cầu vận hành, hoặc chuyển ownership về edge.
+Therefore, when the app owns HSTS, plan how **off-app responses** get the header per operational requirements, or assign ownership to the edge.
 
-## 18. `max-age`, `includeSubDomains` và `preload` trong writer
+## 18. `max-age`, `includeSubDomains`, and `preload` in the Writer
 
-HstsHeaderWriter xây header ví dụ:
+`HstsHeaderWriter` builds headers such as:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Một policy không áp subdomains:
+A policy without subdomains:
 
 ```http
 Strict-Transport-Security: max-age=86400
 ```
 
-Một policy có directive preload sau phê duyệt:
+A policy with the `preload` directive after approval:
 
 ```http
 Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
 ```
 
-Những con số trên là **ví dụ**, không phải chỉ dẫn bật preload mặc định. Việc đăng ký preload còn cần điều kiện và quy trình riêng qua `hstspreload.org`.
+These numbers are **illustrative**, not an instruction to enable preload by default. Preload submission also has separate eligibility criteria and enrollment via `hstspreload.org`.
 
-### 18.1. max-age là tuổi thọ trong browser
+### 18.1. max-age Is Browser Retention Lifetime
 
-- Giá trị tính bằng **giây**, không phải milliseconds.
-- Browser có thể làm mới thời hạn sau mỗi HTTPS response hợp lệ mang policy.
-- `max-age=0` yêu cầu xóa dynamic HSTS policy riêng của hostname thông qua HTTPS hợp lệ.
-- Parent `includeSubDomains` vẫn có thể chi phối hostname con sau khi con tự gửi `max-age=0`.
-- Preload list không biến mất ngay chỉ vì app đổi `max-age=0`.
+- Value is in **seconds**, not milliseconds.
+- Browsers can refresh the duration on each valid HTTPS response carrying the policy.
+- `max-age=0` instructs clearing the hostname's own dynamic HSTS policy over valid HTTPS.
+- Parent `includeSubDomains` can still govern a child hostname after the child sends `max-age=0`.
+- Preload list entries do not vanish immediately just because the app switches to `max-age=0`.
 
-### 18.2. includeSubDomains ràng buộc cả dịch vụ ngoài Spring Security
+### 18.2. includeSubDomains Binds Services Outside Spring Security Too
 
-Nếu `example.com` phát HSTS với `includeSubDomains`, browser có thể bắt buộc HTTPS cho `api.example.com`, `legacy.example.com`, `deep.api.example.com` dù chúng thuộc các team khác nhau.
+If `example.com` emits HSTS with `includeSubDomains`, browsers can enforce HTTPS for `api.example.com`, `legacy.example.com`, and `deep.api.example.com` even if operated by different teams.
 
-Vì default writer có `includeSubDomains = true`, **phải đánh giá cả khi bạn không tự gọi setter**. Việc “dùng mặc định là luôn đúng” có thể tạo outage nếu tổ chức vẫn có subdomains HTTP-only.
+Because the default writer sets `includeSubDomains = true`, **evaluate this even if you never called the setter**. Assuming "defaults are always safe" can trigger outages if HTTP-only subdomains still exist.
 
-### 18.3. preload false mặc định
+### 18.3. preload Is False by Default
 
-`HstsHeaderWriter.setPreload(false)` không thêm directive `preload`. Bật `preload(true)` chỉ công bố chữ `preload` trong header; bản thân thao tác này **không tự đăng ký** domain vào browser preload list.
+`HstsHeaderWriter.setPreload(false)` omits the `preload` directive. Setting `preload(true)` only prints the word `preload` in the header; by itself it **does not enroll** the domain in browser preload lists.
 
-## 19. Kiểm thử đúng phải tách ba sự thật
+## 19. Proper Testing Separates Three Facts
 
-Một mục tiêu “HSTS hoạt động” thực ra có ba tầng độc lập:
+"HSTS works" actually consists of three independent layers:
 
-1. **Writer được cấu hình đúng:** request secure → class tạo STS, request insecure → không thêm.
-2. **Application/edge truyền header đúng:** browser nhận STS trên HTTPS response cuối; không bị proxy xóa/ghi đè.
-3. **Browser chấp nhận và áp HSTS:** khi đã học policy, HTTP URL được nâng sang HTTPS trước network.
+1. **Writer is configured properly:** secure request → class emits STS; insecure request → omitted.
+2. **Application/edge delivers the header:** browser receives STS on final HTTPS responses without proxies stripping/overwriting it.
+3. **Browser accepts and enforces HSTS:** once learned, HTTP URLs upgrade to HTTPS before hitting the wire.
 
 ```mermaid
 flowchart LR
@@ -828,11 +828,11 @@ flowchart LR
     E --> B["Browser: HSTS store + upgrade"]
 ```
 
-MockMvc có thể chứng minh (1)/(2) **trong app**, nhưng không phải TLS thật. Curl với TLS validation chứng minh header trên public HTTPS endpoint, nhưng không chứng minh browser lưu state. Browser test mới chứng minh hành vi HSTS theo browser/profile đó.
+`MockMvc` proves (1)/(2) **inside the app**, not real TLS. `curl` with TLS validation proves headers on the public HTTPS endpoint, not browser state caching. Only browser tests prove HSTS behavior for that browser/profile.
 
-## 20. Thực hành Unit Test HstsHeaderWriter trực tiếp
+## 20. Hands-On Unit Testing HstsHeaderWriter Directly
 
-Đây là test nhỏ để cô lập `isSecure()` khỏi routing, proxy hoặc authentication. Với Spring MVC testing utilities, có thể dùng `MockHttpServletRequest` và `MockHttpServletResponse`.
+This small test isolates `isSecure()` from routing, proxies, and authentication. With Spring MVC testing utilities, use `MockHttpServletRequest` and `MockHttpServletResponse`.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -883,28 +883,28 @@ class HstsHeaderWriterTest {
 }
 ```
 
-### 20.1. Test này chứng minh gì?
+### 20.1. What Does This Test Prove?
 
-- Matcher mặc định của writer dùng secure flag để quyết định viết.
-- Cấu hình duration/subdomains/preload được phản ánh trong header.
-- Không cần TLS listener để kiểm tra riêng Java class.
+- The writer's default matcher uses the secure flag to decide emission.
+- Configured duration/subdomains/preload appear accurately in the header.
+- No TLS listener is needed to unit-test the Java class alone.
 
-### 20.2. Test này **không** chứng minh gì?
+### 20.2. What Does This Test **Not** Prove?
 
-- Browser có kết nối HTTPS thật.
-- Certificate public được trust/khớp SAN/hostname.
-- Ingress đã áp forwarded metadata đúng.
-- Response 502 do edge sinh có HSTS.
-- Browser đã ghi nhớ HSTS hoặc upgrade HTTP URL.
-- Một trang bị bảo vệ CSRF/object authorization đúng.
+- Whether browsers establish real HTTPS connections.
+- Whether the public certificate is trusted and matches SAN/hostname.
+- Whether ingress applies forwarded metadata properly.
+- Whether edge-generated 502 responses include HSTS.
+- Whether browsers cached HSTS or upgraded HTTP URLs.
+- Whether a page enforces CSRF or object authorization properly.
 
-**Cẩn trọng:** `MockHttpServletRequest.setSecure(true)` là **mô phỏng**, không phải chứng cứ TLS thực.
+**Caution:** `MockHttpServletRequest.setSecure(true)` is a **simulation**, not evidence of real TLS.
 
-## 21. MockMvc: kiểm thử HSTS trong Servlet security chain
+## 21. MockMvc: Testing HSTS Inside the Servlet Security Chain
 
-Sau unit test class writer, bước tiếp theo là kiểm tra writer đã được đăng ký đúng trong `SecurityFilterChain`. Ví dụ dùng `MockMvc` được tích hợp Spring Security và route `GET /health` tồn tại.
+After unit-testing the writer class, verify the writer is registered properly in `SecurityFilterChain`. Examples assume `MockMvc` wired with Spring Security and a `GET /health` route.
 
-### 21.1. HTTPS mock request phải có header
+### 21.1. HTTPS Mock Requests Must Include the Header
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -926,11 +926,11 @@ void secureHealthResponseContainsHsts() throws Exception {
 }
 ```
 
-Các dòng import bị ngắt để dễ đọc **cần được gộp lại** thành một qualified import trên một dòng trong dự án thật; test yêu cầu `spring-security-test` và môi trường đã tạo `MockMvc`. Nếu `GET /health` công khai, có thể bỏ `with(user(...))`.
+Wrapped import lines in the snippet **must be joined** onto single-line qualified imports in real projects; the test requires `spring-security-test` and a configured `MockMvc`. If `GET /health` is public, `with(user(...))` can be omitted.
 
-**Bằng chứng:** Spring Security chain của test viết HSTS trên request mà Servlet đánh dấu secure. Nó chưa phải kết quả TLS public.
+**Evidence:** the test's Spring Security chain writes HSTS when Servlet marks the request secure. It is not yet public TLS evidence.
 
-### 21.2. HTTP mock request mặc định không có HSTS
+### 21.2. HTTP Mock Requests Omit HSTS by Default
 
 ```java
 import static org.springframework.test.web.servlet.result
@@ -944,38 +944,38 @@ void insecureHealthResponseDoesNotContainHsts() throws Exception {
 }
 ```
 
-Test này giả định **chưa bật HTTPS redirect trong cùng chain** hoặc rằng request còn đi qua header writer theo cách kết quả được kiểm tra. Khi app có `redirectToHttps(...)` hoặc policy reject HTTP, hãy assert status/`Location` đúng theo thiết kế và vẫn không coi HSTS trên HTTP là yêu cầu hợp lệ.
+This test assumes **HTTPS redirect is not enabled in the same chain** or that the request reaches the header writer as tested. When the app uses `redirectToHttps(...)` or rejects HTTP, assert status/`Location` per design and never treat HSTS on HTTP as valid compliance.
 
-Đừng dùng `header().exists(...)` trên HTTP test rồi kết luận HSTS thành công; RFC yêu cầu browser không học HSTS từ public HTTP response.
+Never use `header().exists(...)` on an HTTP test and declare HSTS working; RFC rules forbid browsers from learning HSTS over public HTTP.
 
-### 21.3. Không dùng kết quả `isSecure()` để kết luận request đã qua TLS
+### 21.3. Never Use `isSecure()` Alone to Conclude TLS Traversed the Wire
 
-Nếu test viết:
+If a test writes:
 
 ```java
 mvc.perform(get("/health").secure(true))
    .andExpect(header().exists("Strict-Transport-Security"));
 ```
 
-`secure(true)` **chỉ thay thuộc tính request giả lập**. Một ứng dụng deployment public có proxy TLS và forwarded headers sai vẫn có thể không phát HSTS. Vì vậy cần thêm test gửi request qua **cùng public ingress** như người dùng.
+`secure(true)` **only alters a mocked request property**. A public deployment with a TLS proxy and misconfigured forwarded headers can still omit HSTS. Add tests hitting **the exact public ingress** users traverse.
 
-### 21.4. Kiểm thử custom HSTS RequestMatcher
+### 21.4. Testing a Custom HSTS RequestMatcher
 
-Với matcher `request.isSecure() && hostname == accounts.example.com`:
+For matcher `request.isSecure() && hostname == accounts.example.com`:
 
-| Request được mô phỏng | Expected |
+| Simulated Request | Expected |
 | --- | --- |
-| Secure và hostname accounts.example.com | STS được thêm |
-| Insecure và hostname accounts.example.com | Không có STS |
-| Secure và hostname khác đã được kiểm soát | Không có STS của policy này |
-| Secure nhưng Host do client spoof | Edge phải reject/normalize trước; MockMvc không chứng minh edge trust |
-| Request ngoài chain | App writer không được gọi; policy phải có owner khác hoặc fallback |
+| Secure and hostname `accounts.example.com` | STS added |
+| Insecure and hostname `accounts.example.com` | No STS |
+| Secure and another controlled hostname | No STS from this policy |
+| Secure yet client-spoofed `Host` | Edge must reject/normalize upfront; MockMvc does not prove edge trust |
+| Request outside chain | App writer not invoked; policy needs another owner or fallback |
 
-**Điểm mấu chốt:** test matcher ở app và **test hostname validation tại edge** là hai việc khác nhau.
+**Bottom line:** testing the app matcher and **testing hostname validation at the edge** are two separate tasks.
 
-## 22. WebFlux unit test: StrictTransportSecurityServerHttpHeadersWriter
+## 22. WebFlux Unit Test: StrictTransportSecurityServerHttpHeadersWriter
 
-Để cô lập Reactive writer, có thể sử dụng mock `ServerWebExchange` và kiểm tra việc ghi headers. Ví dụ:
+To isolate the Reactive writer, use a mock `ServerWebExchange` and inspect written headers. Example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1025,23 +1025,23 @@ class ReactiveHstsWriterTest {
 }
 ```
 
-Giống Servlet, những import tên package trải nhiều dòng ở ví dụ cần **ghép về một dòng Java hợp lệ** trước khi biên dịch; `reactor-test` cung cấp `StepVerifier`. Tùy phiên bản WebFlux test utilities và cách writer được gọi trong response lifecycle, hãy xác nhận API và commit behavior của `ServerHttpHeadersWriter` đúng với dependency cụ thể.
+As in Servlet, wrapped package imports in the snippet must be **joined onto valid single lines** before compiling; `reactor-test` provides `StepVerifier`. Confirm `ServerHttpHeadersWriter` API and commit behavior against your exact WebFlux test utilities and dependencies.
 
-### 22.1. `Mono<Void>` ở writer có nghĩa gì?
+### 22.1. What Does `Mono<Void>` Mean on the Writer?
 
-Trong WebFlux, response writing có thể được lên lịch qua `beforeCommit` và các bước Reactive. Phương thức `writeHttpHeaders(exchange)` trả `Mono<Void>` để điều phối quá trình viết header. Không gọi một Reactive writer mà bỏ qua publisher trong test rồi kỳ vọng hành vi chắc chắn xảy ra.
+In WebFlux, header writing may be scheduled via `beforeCommit` and Reactive steps. `writeHttpHeaders(exchange)` returns `Mono<Void>` to coordinate header emission. Never invoke a Reactive writer in a test while ignoring the publisher and expecting guaranteed execution.
 
-### 22.2. Không lạm dụng `block()` trong pipeline
+### 22.2. Do Not Abuse `block()` in Pipelines
 
-Một unit test có thể chủ động chờ hoàn tất publisher bằng StepVerifier. Trong runtime Reactive, không sử dụng `block()` trên event loop để đồng bộ hóa tùy tiện; sẽ gây vấn đề throughput/deadlock.
+A unit test can await publisher completion cleanly with `StepVerifier`. Inside Reactive runtime code, never call `block()` arbitrarily on event-loop threads, risking throughput collapse or deadlocks.
 
-### 22.3. Cùng kết quả browser, khác test API
+### 22.3. Same Browser Result, Different Test APIs
 
-Servlet dùng `MockHttpServletRequest.setSecure(true)`; WebFlux sử dụng `MockServerHttpRequest` có HTTPS URI/scheme. Không sao chép request mutators hoặc package imports giữa hai test stacks.
+Servlet uses `MockHttpServletRequest.setSecure(true)`; WebFlux uses `MockServerHttpRequest` with an HTTPS URI/scheme. Never copy request mutators or package imports between the two test stacks.
 
-## 23. WebTestClient: kiểm thử HSTS trong WebFlux chain
+## 23. WebTestClient: Testing HSTS in a WebFlux Chain
 
-Với một `WebTestClient` đã kết nối đúng `ApplicationContext` và cấu hình `SecurityWebFilterChain`, kiểm tra response có header trên HTTPS exchange:
+With `WebTestClient` wired to the right `ApplicationContext` and `SecurityWebFilterChain`, verify the header on an HTTPS exchange:
 
 ```java
 @Test
@@ -1055,54 +1055,54 @@ void reactiveSecureEndpointHasHsts() {
 }
 ```
 
-Giả định `GET /health` có thật, trả `200` và WebTestClient không bị một base URL/URI resolver làm thay scheme. Với client `bindToApplicationContext`, HTTPS scheme có thể chỉ là dữ liệu mô phỏng; với `bindToServer`, đây có thể là kết nối TLS thật nếu server đã bật HTTPS.
+Assumes `GET /health` exists, returns `200`, and no base URL/URI resolver alters the scheme. With `bindToApplicationContext`, the HTTPS scheme may be simulated metadata; with `bindToServer`, it can execute real TLS if the server has HTTPS enabled.
 
-### 23.1. Những nhánh cần thêm
+### 23.1. Additional Branches to Cover
 
-- HTTP exchange theo setup hiện hành: writer không gửi HSTS nếu request không secure.
-- HTTPS exchange thuộc đúng Reactive chain: có STS khi app sở hữu policy.
-- Exchange không khớp một security chain nào: kiểm tra fallback/edge ownership.
-- HTTPS exchange trong response lỗi 401/403: kiểm tra header theo filter/handler lifecycle.
-- HSTS trên **public HTTPS response qua gateway**: không được suy từ WebTestClient bound-to-app.
+- HTTP exchange per active setup: writer omits HSTS if request is non-secure.
+- HTTPS exchange matching the right Reactive chain: STS present when app owns policy.
+- Exchange matching no security chain: verify fallback or edge ownership.
+- HTTPS exchange on 401/403 error responses: inspect headers per filter/handler lifecycle.
+- HSTS on **public HTTPS responses via gateway**: never inferred from `WebTestClient` bound-to-app.
 
-### 23.2. Reactive request scheme sau proxy
+### 23.2. Reactive Request Scheme Behind Proxies
 
-Nếu test muốn xác minh external scheme, cần mô phỏng **trusted proxy integration thực sự** chứ không chỉ đặt raw `X-Forwarded-Proto` lên request không qua filter/transformer. Quan trọng hơn, có test E2E để chứng minh attacker public không thể giả forwarding headers.
+When testing external schemes, simulate **real trusted proxy integration** rather than attaching raw `X-Forwarded-Proto` without the filter/transformer. Better yet, run E2E tests proving public attackers cannot spoof forwarding headers.
 
-## 24. HTTPS public test: đo response cuối với curl
+## 24. Public HTTPS Tests: Measuring Final Responses with curl
 
-Các lệnh dưới đây dùng hostname ví dụ và chỉ nên chạy trên hệ thống test được phép. Không gửi password, session cookie hoặc bearer token thật qua HTTP.
+The commands below use example hostnames and should run only against authorized test systems. Never pass real passwords, session cookies, or bearer tokens over HTTP.
 
-### 24.1. Kiểm tra HSTS trên HTTPS
+### 24.1. Check HSTS Over HTTPS
 
 ```bash
 curl -v -D - -o /dev/null https://api.example.com/health
 ```
 
-Cần kiểm tra cả:
+Verify all of the following:
 
-1. **TLS handshake** hoàn tất và certificate được xác minh thành công.
-2. Hostname trong URL khớp certificate/SAN theo client validation.
-3. HTTP response cuối có `Strict-Transport-Security`.
-4. Giá trị `max-age`/`includeSubDomains`/`preload` đúng policy.
-5. Response không có hai header STS mâu thuẫn.
-6. Các headers khác (CSP với HTML, cookie, cache) đúng với loại response.
+1. **TLS handshake** completes and certificate verification passes.
+2. Hostname in the URL matches the certificate/SAN per client validation.
+3. Final HTTP response includes `Strict-Transport-Security`.
+4. `max-age`/`includeSubDomains`/`preload` values match policy.
+5. Response does not contain two conflicting STS headers.
+6. Other headers (CSP on HTML, cookies, caching) match the response type.
 
-Không dùng `curl -k`/`--insecure` để chứng minh TLS hợp lệ. Trong một môi trường test sử dụng CA riêng, cấu hình trust root phù hợp thay vì bỏ hostname verification.
+Never pass `curl -k`/`--insecure` to claim valid TLS. In test environments using a private CA, configure the proper trust root rather than disabling hostname verification.
 
-### 24.2. Kiểm tra HTTP redirect và giới hạn HSTS
+### 24.2. Check HTTP Redirects and HSTS Limits
 
 ```bash
 curl -sS -D - -o /dev/null http://api.example.com/health
 ```
 
-Nếu public HTTP listener được thiết kế redirect, quan sát `3xx Location: https://...`; nếu thiết kế reject, kiểm tra phản hồi/chính sách tương ứng. **Không yêu cầu HSTS được browser học từ HTTP response**.
+If the public HTTP listener redirects, inspect `3xx Location: https://...`; if it rejects, verify the rejection response/policy. **Never treat HSTS learned from an HTTP response as valid.**
 
-### 24.3. Tránh HEAD-only false negative
+### 24.3. Avoid HEAD-Only False Negatives
 
-`curl -I` gửi HEAD và một số endpoint/edge xử lý HEAD khác GET. Khi xác minh path quan trọng, nên dùng đúng method mà user thực sử dụng, ví dụ GET với body bỏ vào `/dev/null` như trên.
+`curl -I` sends HEAD, which some endpoints/edges handle differently from GET. When verifying critical paths, use the exact method real users send, such as GET discarding the body to `/dev/null` as shown above.
 
-### 24.4. TLS client và chứng chỉ
+### 24.4. TLS Client and Certificates
 
 ```bash
 openssl s_client \
@@ -1112,35 +1112,35 @@ openssl s_client \
   -verify_hostname api.example.com
 ```
 
-Tùy phiên bản OpenSSL, tùy chọn có thể khác. Không cho rằng chỉ `CONNECTED` đã chứng minh chain/hostname hợp lệ. Công cụ này xác nhận TLS, không thay kiểm thử Spring Security HSTS writer.
+Flags vary by OpenSSL version and trust store; if unsupported, use a TLS client with full hostname verification. Seeing `CONNECTED` alone does not prove valid chains or hostnames. This tool verifies TLS, not Spring Security's HSTS writer.
 
-### 24.5. Các hop cần phân biệt
+### 24.5. Hops to Distinguish
 
-| Phép đo | Điểm gọi | Ý nghĩa |
+| Measurement | Target Called | Meaning |
 | --- | --- | --- |
-| HTTP GET tới edge :80 | Public HTTP | Redirect/reject policy |
-| HTTPS GET tới edge :443 | Public HTTPS | TLS + header client thấy |
-| HTTP GET trực tiếp backend :8080 trong mạng test | Internal app | App có thể thấy `isSecure=false`, điều tra chain |
-| HTTPS/mTLS edge→backend nếu có | Internal TLS | Bảo vệ hop nội bộ |
-| Browser HTTPS public | Trình duyệt | HSTS acceptance/cache/upgrade |
-| HTTP client spoof forwarding headers | Public edge test | Xác minh proxy tin đúng nguồn |
+| HTTP GET to edge :80 | Public HTTP | Redirect/reject policy |
+| HTTPS GET to edge :443 | Public HTTPS | TLS + client-visible headers |
+| HTTP GET direct to backend :8080 in test network | Internal app | App may see `isSecure=false`; inspect chain |
+| HTTPS/mTLS edge→backend if used | Internal TLS | Internal hop protection |
+| Public HTTPS in browser | Browser | HSTS acceptance/caching/upgrade |
+| HTTP client spoofing forwarding headers | Public edge test | Verifies proxy trust boundary |
 
-Nếu không được phép gọi backend trực tiếp, **đừng mở port production ra Internet** chỉ để debug; lấy metric/test tại môi trường nội bộ được kiểm soát.
+If direct backend access is unauthorized, **never expose production ports to the Internet** just to debug; collect metrics/tests inside a controlled internal environment.
 
-## 25. Browser E2E: xác minh policy HSTS thật sự được học
+## 25. Browser E2E: Verifying HSTS Policy Is Actually Learned
 
-Writer chỉ phát header; **browser** mới là nơi lưu policy và nâng HTTP URL trong các lần tới. Một kịch bản E2E cần hai trạng thái:
+The writer only emits the header; **the browser** stores the policy and upgrades future HTTP URLs. An E2E test requires two states:
 
-- **Profile sạch:** browser chưa có dynamic HSTS cho test host và không thuộc preload/parent policy.
-- **Profile đã học:** browser đã truy cập HTTPS response hợp lệ có HSTS.
+- **Fresh profile:** browser holds no dynamic HSTS for the test host and no preload/parent policy applies.
+- **Primed profile:** browser has already loaded a valid HTTPS response carrying HSTS.
 
-### 25.1. Chuẩn bị một hostname thử nghiệm riêng
+### 25.1. Prepare a Dedicated Test Hostname
 
-Ví dụ `hsts-lab.example.net` do team kiểm soát, có HTTPS certificate hợp lệ và public HTTP listener có request logging. Không dùng root domain production để thử `includeSubDomains`/preload.
+Use e.g. `hsts-lab.example.net` controlled by the team, with a valid HTTPS certificate and a public HTTP listener logging requests. Never test `includeSubDomains`/preload on the production root domain.
 
-Nên chọn `max-age` nhỏ ở test hostname để tránh policy tồn tại quá lâu. Cần bảo đảm profile/test browser không có preload hoặc HSTS parent từ trước.
+Pick a small `max-age` on the test hostname so the policy does not linger long. Ensure the test browser/profile has no prior preload or parent HSTS entry.
 
-### 25.2. Tiến trình test
+### 25.2. Test Sequence
 
 ```mermaid
 sequenceDiagram
@@ -1148,245 +1148,245 @@ sequenceDiagram
     participant H as HTTP endpoint
     participant T as HTTPS endpoint
     B->>H: GET http://hsts-lab.example.net/health
-    H-->>B: 3xx/reject theo policy (trước khi HSTS được học)
+    H-->>B: 3xx/reject per policy (before HSTS learned)
     B->>T: HTTPS GET /health + validate cert
     T-->>B: STS max-age=300
-    Note over B: Browser lưu HSTS theo hostname
-    B->>B: Người dùng mở lại http URL
-    B->>B: Nâng thành https URL trước network
+    Note over B: Browser caches HSTS by hostname
+    B->>B: User reopens http URL
+    B->>B: Upgrades to https URL before network
     B->>T: HTTPS GET /health
-    Note over B,H: Không có HTTP request public trong lần này nếu policy đã hiệu lực
+    Note over B,H: No public HTTP request occurs while policy is active
 ```
 
-Phân biệt browser internal upgrade với **server 3xx**. Một số browser DevTools có thể ghi “307 Internal Redirect”; đó không nhất thiết là HTTP response `307` từ edge.
+Distinguish browser internal upgrades from **server 3xx responses**. Some browser DevTools display "307 Internal Redirect," which does not mean the edge returned an HTTP `307`.
 
-### 25.3. Test không được làm gì?
+### 25.3. What Must Tests Never Do?
 
-- Không test bằng cách nhập credential thật vào HTTP trước khi HSTS được học.
-- Không tắt certificate verification để browser “chấp nhận”.
-- Không dùng một browser đã preloaded test host rồi tuyên bố dynamic HSTS writer hoạt động.
-- Không tự đổi browser HSTS state thủ công trong một test nhưng ghi đó là kết quả do server policy.
-- Không coi logout/xóa session cookie là thao tác xóa HSTS; chúng là hai loại state khác nhau.
+- Never test by submitting real credentials over HTTP before HSTS is learned.
+- Never disable certificate verification to make browsers "accept" a site.
+- Never use a browser with the test host preloaded to claim a dynamic HSTS writer works.
+- Never manually edit browser HSTS state inside a test and report it as server-driven behavior.
+- Never treat logout or clearing session cookies as clearing HSTS; they are separate state stores.
 
-## 26. Những lỗi thường gặp liên quan tới HSTS writer
+## 26. Common Failures Related to HSTS Writers
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác định chính xác | Hướng sửa |
+| Symptom | Possible Cause | Exact Diagnosis | Fix Direction |
 | --- | --- | --- | --- |
-| Local HTTP không có HSTS | `request.isSecure=false` | Mock writer/HTTP connection | **Đúng mặc định**; test bằng HTTPS thay vì ép STS lên HTTP |
-| Public HTTPS không có HSTS | TLS termination, backend HTTP | So sánh public TLS và backend scheme | Edge owner hoặc trusted forwarding |
-| HSTS trên API nhưng không trên static page | Static bypass security chain/CDN | So response theo path và owner | Thống nhất policy theo hostname |
-| HSTS mất trên 502 | CDN/WAF sinh response không qua app | Header tại edge | Cấu hình edge phát HSTS cho error |
-| HTTPS redirect loop | App chỉ thấy HTTP nội bộ | Trace `Location` và forwarded scheme | Chọn redirect owner/trusted forwarding |
-| HSTS xuất hiện cả trên HTTP | Matcher bị set luôn true, edge thêm header | Kiểm tra source writer/ingress | Bỏ cấu hình trái RFC; browser sẽ không học qua HTTP |
-| HSTS có hai giá trị | App và gateway đều ghi | Inspect raw response headers | Chỉ một owner/policy |
-| Writer không chạy cho `/health` | Route ở chain khác/`web.ignoring` | Test chain matching | Thống nhất routes/fallback/edge |
-| `permitAll` route không có HSTS | Có thể do scheme/matcher, không phải permitAll | Kiểm tra isSecure và chain | Sửa đúng lớp |
-| HSTS chỉ có ở một node | Config/runtime/proxy lệch giữa replicas | Gọi từng node trong test phù hợp | Đồng bộ cấu hình/rollout |
-| HTTPS response không có HSTS dù `isSecure=true` | Headers disabled hoặc response bypass | Quan sát chain/filter | Khôi phục HSTS writer hoặc edge owner |
-| Header có trên HTTP scanner nhưng browser không nhớ | Browser bỏ HSTS từ HTTP | Dùng HTTPS có TLS validation | Phát trên HTTPS |
-| HSTS đúng nhưng browser vẫn nhận HTTP | Profile chưa học/hết hạn/host khác | Kiểm tra browser state/hostname | Tách policy/URL, không suy từ curl |
-| Bật HSTS gây lỗi certificate subdomain | Parent `includeSubDomains` áp host con | Inspect parent policy và TLS host con | Khôi phục TLS, rollout/rollback có chủ đích |
-| App sinh absolute links HTTP | Forwarded scheme sai | Trace URLs và request metadata | Trusted forwarding/canonical origin |
-| `X-Forwarded-Proto` giả mạo đổi kết quả | Proxy không reset headers | Test spoofing public | Edge overwrite, backend ACL |
-| HSTS không chặn CSRF | Cơ chế khác nhau | POST thiếu token và side-effect | Giữ CSRF |
-| SPA CORS error dù HSTS có | CORS/preflight/credentials khác policy | Browser Network | Sửa allowlist/HTTPS API URL |
-| CSP vẫn cho XSS dù HSTS có | HSTS không kiểm soát script | HTML + CSP/encoding test | Sửa XSS/CSP |
-| Logout vẫn đọc được dữ liệu | Session invalidation/cache | Replay session cookie cũ | Sửa session/store/cache |
-| Encoded path bypass quyền | Firewall/authorization | Test URL và owner/tenant | Sửa firewall/matcher/service policy |
+| Local HTTP lacks HSTS | `request.isSecure=false` | Mock writer/HTTP connection | **Expected default**; test over HTTPS instead of forcing STS onto HTTP |
+| Public HTTPS lacks HSTS | TLS termination, backend HTTP | Compare public TLS and backend scheme | Edge owner or trusted forwarding |
+| HSTS on API yet missing on static page | Static bypasses security chain / CDN | Compare responses by path and owner | Unify policy per hostname |
+| HSTS missing on 502 | CDN/WAF creates response without app | Headers at edge | Configure edge to emit HSTS on errors |
+| HTTPS redirect loop | App sees only internal HTTP | Trace `Location` and forwarded scheme | Pick redirect owner / trusted forwarding |
+| HSTS appears on HTTP too | Matcher forced always-true or edge adds header | Inspect writer source / ingress | Remove RFC-violating config; browsers ignore HSTS on HTTP |
+| Two HSTS values present | Both app and gateway write it | Inspect raw response headers | Single owner / unified policy |
+| Writer skips `/health` | Route in another chain / `web.ignoring` | Test chain matching | Align routes/fallback/edge |
+| `permitAll` route lacks HSTS | Likely scheme/matcher, not permitAll | Check `isSecure` and chain | Fix the right layer |
+| HSTS present on only one node | Config/runtime/proxy drift across replicas | Probe nodes in appropriate test | Sync configs/rollout |
+| HTTPS lacks HSTS even with `isSecure=true` | Headers disabled or response bypass | Trace chain/filters | Restore HSTS writer or edge owner |
+| Header seen by HTTP scanner yet browser forgets | Browser ignores HSTS on HTTP | Use HTTPS with TLS validation | Emit over HTTPS |
+| HSTS right yet browser still sends HTTP | Profile unprimed/expired/different host | Check browser state/hostname | Isolate policy/URL; do not infer from curl |
+| Enabling HSTS triggers subdomain cert errors | Parent `includeSubDomains` hits child | Inspect parent policy and child TLS | Restore TLS, deliberate rollout/rollback |
+| App generates HTTP absolute links | Wrong forwarded scheme | Trace URLs and request metadata | Trusted forwarding / canonical origin |
+| Spoofed `X-Forwarded-Proto` changes outcome | Proxy fails to reset headers | Public spoofing test + backend ACL | Edge overwrite, backend ACL |
+| HSTS does not stop CSRF | Different mechanisms | Tokenless POST and side-effect test | Keep CSRF |
+| SPA CORS fails despite HSTS | Separate CORS/preflight/credentials policies | Browser Network tab | Fix allowlist / HTTPS API URL |
+| CSP still allows XSS despite HSTS | HSTS does not control scripts | HTML + CSP/encoding test | Fix XSS / CSP |
+| Data still readable after logout | Session invalidation/caching bug | Replay old session cookie | Fix session/store/cache |
+| Encoded path bypasses permissions | Firewall/authorization gap | Test URL and owner/tenant | Fix firewall/matcher/service policy |
 
-### 26.1. Đường điều tra ngắn nhất cho HSTS bị mất
+### 26.1. Shortest Investigation Path for Missing HSTS
 
-1. Browser public **có thật sự dùng HTTPS TLS hợp lệ** không?
-2. Tại public response có STS không? Có duplicate không?
-3. Request có vào Spring Security chain có writer không?
-4. `HttpServletRequest.isSecure()` hoặc scheme của Reactive exchange là gì **sau trusted forwarding**?
-5. Writer có bị tắt/đè/custom matcher sai không?
-6. HSTS do edge hay app sở hữu; CDN/WAF có sửa header không?
-7. Response đang xét là do app phát hay edge-generated error?
-8. Browser có đúng hostname/profile và đã chấp nhận policy không?
-9. Sau sửa, test HTTP/HTTPS, session/CSRF/authz để tránh regression.
+1. Is the public browser **actually connecting over valid HTTPS TLS**?
+2. Does the public response include STS? Are there duplicates?
+3. Did the request enter a Spring Security chain containing the writer?
+4. What is `HttpServletRequest.isSecure()` or the Reactive exchange scheme **after trusted forwarding**?
+5. Was the writer disabled, overridden, or given a broken custom matcher?
+6. Does the edge or app own HSTS; did a CDN/WAF alter headers?
+7. Is the observed response app-emitted or an edge-generated error?
+8. Does the browser match the hostname/profile and accept the policy?
+9. After fixing, retest HTTP/HTTPS and session/CSRF/authz to prevent regressions.
 
-## 27. Ma trận test end-to-end và security invariants
+## 27. End-to-End Test Matrix and Security Invariants
 
-Đặt tên bất biến:
+Named invariants:
 
-- **INV-H1:** HSTS chỉ được trình duyệt học từ HTTPS hợp lệ.
-- **INV-H2:** Header STS được phát đúng policy cho public hostname và đúng response owner.
-- **INV-H3:** Khi browser đã ghi nhớ, request tới HTTP URL của hostname được nâng thành HTTPS trước mạng.
-- **INV-H4:** Client public không giả mạo được trusted external scheme/host.
-- **INV-H5:** HSTS không ảnh hưởng sai tới service con hoặc quy trình login/session.
-- **INV-H6:** Authentication, CSRF, CORS, CSP và quyền đối tượng vẫn hoạt động độc lập.
+- **INV-H1:** Browsers learn HSTS only from valid HTTPS.
+- **INV-H2:** The STS header is emitted per policy for the public hostname by the right response owner.
+- **INV-H3:** Once cached by the browser, HTTP URLs for that hostname upgrade to HTTPS before hitting the network.
+- **INV-H4:** Public clients cannot spoof trusted external schemes or hosts.
+- **INV-H5:** HSTS never breaks child services or login/session flows unexpectedly.
+- **INV-H6:** Authentication, CSRF, CORS, CSP, and object permissions continue operating independently.
 
-| Test ID | Layer | Input | Expected evidence |
+| Test ID | Layer | Input | Expected Evidence |
 | --- | --- | --- | --- |
-| HSTS-W01 | Unit Servlet | `setSecure(true)` | Writer thêm STS đúng duration |
-| HSTS-W02 | Unit Servlet | `setSecure(false)` | Writer mặc định không thêm STS |
-| HSTS-W03 | Unit Servlet | Custom matcher đúng host, secure | Match đúng, không viết STS cho HTTP |
-| HSTS-W04 | Unit Servlet | maxAge/includeSubDomains/preload | Header theo config, không nhầm defaults |
-| HSTS-W05 | Unit Reactive | Mock HTTPS exchange | Reactive writer thêm STS |
-| HSTS-W06 | Unit Reactive | Mock HTTP exchange | Reactive writer không thêm STS |
-| HSTS-I01 | Servlet integration | HTTPS GET qua chain có writer | HSTS hiện diện |
-| HSTS-I02 | Servlet integration | Route `permitAll` | Header vẫn có khi secure + chain |
-| HSTS-I03 | Servlet integration | Route `web.ignoring` | Không mặc định được writer bao phủ |
-| HSTS-I04 | Reactive integration | HTTPS exchange qua chain | STS theo Reactive config |
-| HSTS-P01 | Public HTTPS | GET /health có TLS certificate hợp lệ | Response cuối có HSTS |
-| HSTS-P02 | Public HTTP | GET /health không chứa secret | Redirect/reject đúng, không coi header HTTP là HSTS |
-| HSTS-P03 | Trusted proxy | External HTTPS → internal HTTP | Không mất HSTS, không redirect loop |
-| HSTS-P04 | Proxy spoof | HTTP public với forged `X-Forwarded-Proto` | App/edge không hiểu sai là HTTPS |
-| HSTS-P05 | Host spoof | Forged `X-Forwarded-Host` | Không open redirect/policy host lạ |
-| HSTS-P06 | Edge-generated 502 | HTTPS response lỗi | HSTS đúng nếu edge owner |
-| HSTS-P07 | Multiple chain/replicas | HTML/API/static/errors | Header phù hợp public hostname |
-| HSTS-P08 | Header duplication | Edge + app config | Không có nhiều policy mâu thuẫn |
-| HSTS-B01 | Browser sạch | HTTPS response học HSTS | Browser chấp nhận và lưu |
-| HSTS-B02 | Browser đã học | HTTP URL nhập lại | Nâng lên HTTPS trước network |
-| HSTS-B03 | Browser với parent includeSubDomains | Host con | HTTPS được áp đúng phạm vi |
-| HSTS-B04 | Browser max-age=0 | HTTPS policy update | Dynamic policy của host được xóa nếu không có parent/preload |
-| HSTS-B05 | Browser tải HTML HTTPS | Scripts/assets/API | Không có mixed active content HTTP |
-| HSTS-A01 | POST cookie thiếu CSRF | HTTPS API | 403/từ chối, data không đổi |
-| HSTS-A02 | User khác tenant | HTTPS GET tài nguyên A | Không đọc được object trái quyền |
-| HSTS-A03 | Logout | Replay cookie cũ | Không vào session đã invalidated |
-| HSTS-A04 | Browser SPA cross-origin | CORS preflight | Allowlist/credentials đúng ở HTTPS API |
-| HSTS-A05 | HTML document | CSP policy | XSS/script không đáng tin không được thực thi |
-| HSTS-A06 | URL encoded lạ | HTTP firewall | Không bypass authz dù dùng HTTPS |
+| HSTS-W01 | Unit Servlet | `setSecure(true)` | Writer adds STS with expected duration |
+| HSTS-W02 | Unit Servlet | `setSecure(false)` | Default writer omits STS |
+| HSTS-W03 | Unit Servlet | Custom matcher right host, secure | Matches properly, omits STS for HTTP |
+| HSTS-W04 | Unit Servlet | maxAge/includeSubDomains/preload | Header reflects config, not confused with defaults |
+| HSTS-W05 | Unit Reactive | Mock HTTPS exchange | Reactive writer adds STS |
+| HSTS-W06 | Unit Reactive | Mock HTTP exchange | Reactive writer omits STS |
+| HSTS-I01 | Servlet integration | HTTPS GET via chain with writer | HSTS present |
+| HSTS-I02 | Servlet integration | `permitAll` route | Header still present when secure + in chain |
+| HSTS-I03 | Servlet integration | `web.ignoring` route | Not covered by writer by default |
+| HSTS-I04 | Reactive integration | HTTPS exchange via chain | STS matches Reactive config |
+| HSTS-P01 | Public HTTPS | GET `/health` with valid TLS certificate | Final response carries HSTS |
+| HSTS-P02 | Public HTTP | GET `/health` with no secrets | Redirects/rejects per policy; HTTP header not treated as HSTS |
+| HSTS-P03 | Trusted proxy | External HTTPS → internal HTTP | HSTS preserved, no redirect loop |
+| HSTS-P04 | Proxy spoof | Public HTTP with forged `X-Forwarded-Proto` | App/edge does not treat it as HTTPS |
+| HSTS-P05 | Host spoof | Forged `X-Forwarded-Host` | No open redirect or foreign-host policy |
+| HSTS-P06 | Edge-generated 502 | HTTPS error response | Valid HSTS when edge is owner |
+| HSTS-P07 | Multiple chains/replicas | HTML/API/static/errors | Header consistent with public hostname |
+| HSTS-P08 | Header duplication | Edge + app config | No conflicting multiple policies |
+| HSTS-B01 | Fresh browser | HTTPS response teaches HSTS | Browser accepts and caches it |
+| HSTS-B02 | Primed browser | HTTP URL re-entered | Upgraded to HTTPS before network |
+| HSTS-B03 | Browser with parent `includeSubDomains` | Child host | HTTPS enforced across intended scope |
+| HSTS-B04 | Browser `max-age=0` | HTTPS policy update | Host dynamic policy cleared absent parent/preload |
+| HSTS-B05 | Browser loads HTTPS HTML | Scripts/assets/APIs | No HTTP mixed active content |
+| HSTS-A01 | Cookie POST missing CSRF | HTTPS API | 403/rejected, data unchanged |
+| HSTS-A02 | Cross-tenant user | HTTPS GET resource A | Unauthorized object read blocked |
+| HSTS-A03 | Logout | Replay old cookie | Cannot access invalidated session |
+| HSTS-A04 | Cross-origin browser SPA | CORS preflight | Accurate allowlist/credentials on HTTPS API |
+| HSTS-A05 | HTML document | CSP policy | Untrusted XSS/scripts blocked |
+| HSTS-A06 | Weird encoded URL | HTTP firewall | Authz cannot be bypassed even over HTTPS |
 
-Mỗi mục PASS phải có **observed evidence**. Các dòng là **kế hoạch**, không phải báo cáo test đã chạy.
+Every PASS entry requires **observed evidence**. Rows represent a **test plan**, not an already-executed report.
 
-## 28. HSTS và authentication/session/CSRF: phân biệt lỗi cùng trả 403
+## 28. HSTS and Authentication/Session/CSRF: Separating Failures That All Return 403
 
-Một app dùng session cookie có thể gặp:
+A cookie-session app may show:
 
-- HTTP GET bị chuyển hướng HTTPS đúng.
-- HTTPS GET nhận HSTS đúng.
-- POST login/approve vẫn trả `403`.
-- Sau logout, giao diện chuyển về login nhưng cookie cũ vẫn còn.
+- HTTP GET redirects to HTTPS properly.
+- HTTPS GET receives HSTS properly.
+- Login/approve POST still returns `403`.
+- After logout, UI navigates to login yet old cookies remain.
 
-HSTS writer không xử lý những lỗi đó.
+The HSTS writer does not govern those behaviors.
 
 ### 28.1. CSRF
 
-Cookie-session unsafe requests thường yêu cầu CSRF token. Cả Servlet `CsrfFilter` và Reactive `CsrfWebFilter` kiểm tra token theo cơ chế riêng. Chỉ vì response có HSTS không có nghĩa POST được user cố ý khởi tạo.
+Cookie-session unsafe requests normally require CSRF tokens. Both Servlet `CsrfFilter` and Reactive `CsrfWebFilter` validate tokens independently. Having HSTS on responses never proves a POST was intentionally triggered by the user.
 
-Để chứng minh CSRF: chọn user **có đủ quyền nghiệp vụ**, gửi POST **thiếu/sai token**, assert bị từ chối **và database không đổi**. Gửi token đúng nhưng thiếu quyền cần bị từ chối bởi authorization.
+To prove CSRF protection: pick a user **who holds business permissions**, send a POST **missing or with an invalid token**, and assert rejection **plus unchanged database state**. Sending a valid token without permissions must still be rejected by authorization.
 
-### 28.2. Session cookie
+### 28.2. Session Cookies
 
 ```http
 Set-Cookie: SESSION=<opaque-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Đây là cookie minh họa. Cần xác minh `Secure`/`HttpOnly`/`SameSite` theo component phát cookie, Domain/Path, thời hạn và logout invalidation. HSTS có thể giữ trong browser **sau logout** vì đó là policy hostname, không phải session cookie.
+This is an illustrative cookie. Verify `Secure`/`HttpOnly`/`SameSite` at the cookie-issuing component, Domain/Path, lifetime, and logout invalidation. HSTS stays in the browser **after logout** because it is a hostname policy, not a session cookie.
 
 ### 28.3. Authorization
 
-Một GET qua HTTPS có HSTS vẫn phải kiểm tra `ROLE_USER`, tenant/owner/ACL trong service. HTTP firewall chặn một số URL encoding bất thường, nhưng không biết user có quyền đọc order nào. Không dựa vào transport security để giảm kiểm tra đối tượng.
+A GET over HTTPS with HSTS still requires checking `ROLE_USER`, tenant/owner/ACL in the service. HTTP firewalls block certain unusual URL encodings, yet know nothing about which order a user owns. Never relax object checks because transport is secure.
 
-## 29. HSTS, CORS, CSP và caching sau CDN
+## 29. HSTS, CORS, CSP, and Caching Behind a CDN
 
-Với SPA:
+With a SPA:
 
-- HTML từ `https://portal.example.com`.
-- API JSON từ `https://api.example.com`.
-- CDN phục vụ HTML/static.
-- Spring Security Servlet/WebFlux bảo vệ API.
+- HTML from `https://portal.example.com`.
+- JSON API from `https://api.example.com`.
+- CDN serves HTML/static assets.
+- Spring Security Servlet/WebFlux protects the API.
 
-**HSTS của API không tự trở thành policy riêng của portal**, trừ khi một parent policy với `includeSubDomains` áp hai host. Ngược lại, CSP trên JSON API không tự áp lên HTML SPA do CDN phát.
+**The API's HSTS does not automatically become portal's policy** unless a parent policy with `includeSubDomains` spans both hosts. Conversely, CSP on a JSON API does not automatically protect SPA HTML served by a CDN.
 
-| Chính sách | Đặt ở đâu và ai thực thi? |
+| Policy | Where Set and Who Enforces? |
 | --- | --- |
-| HSTS | HTTPS response của hostname do edge/app phát; browser ghi nhớ theo host |
-| CSP | HTML document response và ngữ cảnh liên quan; browser hạn chế script/frame |
-| CORS | API/edge trả origin/method/header allowlist; browser kiểm soát JS đọc response |
-| CSRF | Spring Security/ứng dụng xác minh unsafe request dùng ambient credentials |
-| Cache-Control | App/edge/CDN quyết định lưu và dùng lại response, đặc biệt dữ liệu cá nhân |
-| X-Content-Type-Options | Header response và browser MIME handling |
-| Secure cookie | Component phát `Set-Cookie`; browser thực thi |
-| Object authorization | Service quyết định theo principal, tenant, ACL |
+| HSTS | Hostname's HTTPS response from edge/app; browser caches by host |
+| CSP | HTML document response and relevant contexts; browser restricts scripts/frames |
+| CORS | API/edge returns origin/method/header allowlists; browser gates JS response reads |
+| CSRF | Spring Security/app validates unsafe requests carrying ambient credentials |
+| `Cache-Control` | App/edge/CDN controls response storage and reuse, especially for personal data |
+| `X-Content-Type-Options` | Response header and browser MIME handling |
+| `Secure` cookie | Component emitting `Set-Cookie`; enforced by browser |
+| Object authorization | Service decides based on principal, tenant, ACL |
 
-### 29.1. Đừng “sửa CORS” bằng cách vô hiệu hóa HSTS
+### 29.1. Do Not "Fix CORS" by Disabling HSTS
 
-CORS preflight là request `OPTIONS` từ browser với `Origin` và `Access-Control-Request-*`, thường không gửi cookie. Nếu frontend gọi HTTP API từ HTTPS HTML, browser có thể chặn mixed content/preflight trước khi nhận redirect. Cách sửa là dùng **HTTPS API base URL trực tiếp**, cấu hình CORS đúng nguồn và kiểm tra CSRF.
+A CORS preflight is a browser `OPTIONS` request with `Origin` and `Access-Control-Request-*`, normally carrying no cookies. If the frontend calls an HTTP API from HTTPS HTML, the browser can block mixed content/preflights before seeing a redirect. Fix it by using the **direct HTTPS API base URL**, configuring CORS on the right origin, and preserving CSRF.
 
-### 29.2. CDN cache có thể làm lộ dữ liệu dù TLS/HSTS tốt
+### 29.2. CDN Caching Can Leak Data Despite Great TLS/HSTS
 
-TLS và HSTS không ngăn CDN phát nhầm JSON riêng của Alice cho Bob nếu cache key/cache policy sai. Trên resource nhạy cảm, kiểm soát `Cache-Control` và kiểm tra bằng hai tài khoản khác nhau sau CDN.
+TLS and HSTS cannot prevent a CDN from serving Alice's private JSON to Bob if cache keys or cache policies are wrong. For sensitive resources, set `Cache-Control` strictly and verify with two distinct accounts behind the CDN.
 
-## 30. Case study: cùng một hệ thống, hai kiểu lỗi “HSTS không hoạt động”
+## 30. Case Study: One System, Two Kinds of "HSTS Not Working"
 
-### 30.1. Kiến trúc
+### 30.1. Architecture
 
-- `https://shop.example.com`: SPA HTML do CDN phát.
-- `https://api.example.com`: API Servlet Spring Security.
-- `https://events.example.com`: API WebFlux/SSE.
-- Ingress terminate TLS, upstream HTTP nội bộ.
-- Spring Security app dùng headers mặc định cho cả hai services.
-- Một vài static files và 502 error pages do CDN tự phục vụ.
+- `https://shop.example.com`: SPA HTML served by a CDN.
+- `https://api.example.com`: Spring Security Servlet API.
+- `https://events.example.com`: WebFlux/SSE API.
+- Ingress terminates TLS; upstream speaks internal HTTP.
+- Spring Security apps use default headers on both services.
+- A few static files and 502 error pages are served directly by the CDN.
 
-### 30.2. Triệu chứng
+### 30.2. Symptoms
 
-1. `curl https://api.example.com/health` không thấy HSTS.
-2. HTTPS response JSON của `events.example.com` lại có HSTS.
-3. HTTP local `localhost:8080` không có STS.
-4. Browser đã biết HSTS của `shop.example.com` vẫn mở HTTP URL thành HTTPS tự động.
-5. Một response 502 trên `api.example.com` thiếu HSTS.
-6. Một request public với `X-Forwarded-Proto: https` làm ứng dụng ghi nhận scheme khác bình thường.
-7. Static asset từ CDN không có HSTS dù API có.
-8. User vẫn CSRF được giả định vì API dùng HTTPS; team muốn tắt CSRF.
-9. Sau logout browser vẫn “buộc HTTPS”, nhóm nhầm đây là “session chưa xóa”.
-10. Một host `legacy.example.com` bị ép HTTPS vì miền cha có `includeSubDomains`.
+1. `curl https://api.example.com/health` shows no HSTS.
+2. `events.example.com` JSON HTTPS responses do include HSTS.
+3. Local HTTP `localhost:8080` shows no STS.
+4. A browser that knows HSTS for `shop.example.com` opens HTTP URLs as HTTPS automatically.
+5. A 502 response on `api.example.com` lacks HSTS.
+6. A public request sending `X-Forwarded-Proto: https` alters the scheme recorded by an app.
+7. Static assets from the CDN lack HSTS even though the API has it.
+8. Team assumes CSRF can be disabled because the API uses HTTPS.
+9. After logout, the browser still "forces HTTPS," which the team mistakes for "session not cleared."
+10. Host `legacy.example.com` gets forced onto HTTPS because the parent domain sets `includeSubDomains`.
 
-### 30.3. Giải mã từng dấu hiệu
+### 30.3. Decoding Each Signal
 
-| Triệu chứng | Giả thuyết đúng lớp | Phép thử phân biệt |
+| Symptom | Right-Layer Hypothesis | Distinguishing Test |
 | --- | --- | --- |
-| API Servlet thiếu STS | Backend `isSecure=false`, writer disabled hoặc chain không match | App secure flag/chain + public response |
-| API WebFlux có STS | Reactive scheme đúng hoặc edge viết header | So response internal/public, owner |
-| Local HTTP thiếu STS | Writer đúng mặc định | Unit secure/insecure |
-| Browser tự nâng URL | HSTS đã được browser học hoặc preload | Browser state vs HTTP edge request logs |
-| 502 thiếu STS | Response do edge sinh | HTTPS response 502 test ở edge |
-| Forwarded header thay scheme | Edge chưa làm sạch/trust sai | Test spoof public + backend ACL |
-| Static path thiếu STS | CDN phát hoặc path bypass chain | CDN config, không phải controller |
-| Vẫn CSRF dù HTTPS | TLS không xác minh ý định POST | Token/no token + DB assertions |
-| Logout vẫn buộc HTTPS | HSTS store không phải session | Replay cookie vs browser HSTS state |
-| Legacy bị ép HTTPS | Parent `includeSubDomains` | Kiểm kê policy miền cha và TLS host con |
+| Servlet API missing STS | Backend `isSecure=false`, writer disabled, or chain mismatch | App secure flag/chain + public response |
+| WebFlux API has STS | Reactive scheme accurate or edge adds header | Compare internal/public responses, owner |
+| Local HTTP lacks STS | Expected writer default | Unit secure/insecure tests |
+| Browser auto-upgrades URL | Browser cached HSTS or preloaded | Browser state vs. edge HTTP request logs |
+| 502 missing STS | Response generated by edge | HTTPS 502 response test at edge |
+| Forwarded header alters scheme | Edge failed to strip / broken trust | Public spoofing test + backend ACL |
+| Static path lacks STS | CDN-served or bypassed chain | CDN config, not controller |
+| Still vulnerable to CSRF over HTTPS | TLS does not verify POST intent | Token/tokenless + DB assertions |
+| Logout keeps forcing HTTPS | HSTS store is not a session | Cookie replay vs. browser HSTS state |
+| Legacy forced onto HTTPS | Parent `includeSubDomains` | Audit parent policy and child TLS |
 
-### 30.4. Kế hoạch sửa theo ownership
+### 30.4. Ownership-Based Remediation Plan
 
-**Bước 1 — Chọn HSTS owner của mỗi hostname:** nếu CDN/ingress sở hữu public TLS và có nhiều routes/error pages, edge thường là lựa chọn nhất quán. API Spring Security có thể tắt riêng HSTS nếu policy do edge phát đúng.
+**Step 1 — Pick the HSTS owner per hostname:** when a CDN/ingress owns public TLS and multiple routes/error pages, the edge is usually the most consistent owner. Spring Security APIs can disable HSTS individually once the edge emits the policy cleanly.
 
-**Bước 2 — Khôi phục trust boundary:** edge ghi đè forwarded scheme/host, backend chỉ nhận traffic tin cậy; không set custom `requestMatcher(request -> true)`.
+**Step 2 — Restore the trust boundary:** edge overwrites forwarded scheme/host, backend accepts only trusted traffic; never set custom `requestMatcher(request -> true)`.
 
-**Bước 3 — Soát Servlet/Reactive security chains:** `permitAll` khác `web.ignoring`; HSTS writer Reactitve khác Servlet. Mọi route quan trọng vẫn vào authn/authorization/CSRF đúng stack.
+**Step 3 — Audit Servlet/Reactive security chains:** `permitAll` differs from `web.ignoring`; Reactive HSTS writers differ from Servlet. Keep all critical routes wired into stack-appropriate authn/authorization/CSRF.
 
-**Bước 4 — Sửa parent HSTS rollout:** không bật `includeSubDomains` khi host con chưa có TLS hợp lệ. Nếu browser đã học, cần khôi phục TLS và đánh giá tuổi thọ policy/rollback, không chỉ đổi một header.
+**Step 4 — Fix parent HSTS rollout:** never enable `includeSubDomains` while child hosts lack valid TLS. If browsers already learned it, restore TLS and evaluate policy lifetime/rollback rather than merely changing one header.
 
-**Bước 5 — Chạy regression suite:** HTTPS public header/TLS, HTTP redirect/reject, browser HSTS store, cookie, CSRF, CORS, CSP, object authorization và cache.
+**Step 5 — Run the regression suite:** public HTTPS headers/TLS, HTTP redirect/reject, browser HSTS store, cookies, CSRF, CORS, CSP, object authorization, and caching.
 
-## 31. Bài tập thực hành
+## 31. Hands-On Exercises
 
-### Bài 1 — Dự đoán hành vi writer
+### Exercise 1 — Predict Writer Behavior
 
-Một `HstsHeaderWriter` mặc định nhận hai request:
+A default `HstsHeaderWriter` receives two requests:
 
 - Request A: `request.isSecure() = true`.
 - Request B: `request.isSecure() = false`.
 
-Hãy dự đoán có `Strict-Transport-Security` hay không, và nêu giá trị mặc định của duration, subdomains, preload.
+Predict whether `Strict-Transport-Security` is emitted and state default values for duration, subdomains, and preload.
 
-**Gợi ý:** A có thể nhận STS; B không, nếu cả hai đi qua chain/writer. Mặc định một năm, includeSubDomains true, preload false theo Javadoc.
+**Hint:** A can receive STS; B cannot, assuming both pass through the chain/writer. Defaults are one year, `includeSubDomains` true, and `preload` false per Javadoc.
 
-### Bài 2 — Reverse proxy TLS termination
+### Exercise 2 — Reverse Proxy TLS Termination
 
-Browser `https://api.example.com` → ingress HTTPS → backend HTTP 8080. App không có HSTS. Hãy đưa ra hai cách kiến trúc sửa, chỉ ra nơi cần kiểm tra trust và error pages.
+Browser `https://api.example.com` → HTTPS ingress → HTTP 8080 backend. App emits no HSTS. Propose two architectural fixes, pointing out where to verify trust and error pages.
 
-**Gợi ý:** edge sở hữu HSTS hoặc backend nhận trusted external scheme; đừng bật requestMatcher always true.
+**Hint:** Edge owns HSTS, or backend receives a trusted external scheme; never set `requestMatcher` always true.
 
-### Bài 3 — Viết RequestMatcher không bỏ secure check
+### Exercise 3 — Write a RequestMatcher Without Dropping the Secure Check
 
-Một ứng dụng nhiều virtual hosts cần chỉ phát HSTS cho `accounts.example.com`. Viết `HstsConfig.requestMatcher` đảm bảo request secure **và** hostname được allowlist, sau khi ingress xác minh Host/forwarded metadata. Kiểm thử secure/insecure, đúng/sai hostname và spoof.
+An app serving multiple virtual hosts must emit HSTS only for `accounts.example.com`. Write an `HstsConfig.requestMatcher` ensuring the request is secure **and** the hostname is allowlisted after ingress validates `Host`/forwarded metadata. Test secure/insecure, matching/non-matching hostnames, and spoofing.
 
-### Bài 4 — Phân biệt ba matcher
+### Exercise 4 — Distinguish Three Matchers
 
-Giải thích khác nhau giữa:
+Explain the differences among:
 
 ```java
 http.securityMatcher("/api/**");
@@ -1396,149 +1396,149 @@ hsts.requestMatcher(request -> request.isSecure());
 auth.requestMatchers("/api/private/**").authenticated();
 ```
 
-Đâu là chain selection, đâu là điều kiện ghi header, đâu là authorization? Điều gì xảy ra với route không khớp chain?
+Which selects the chain, which gates header emission, and which enforces authorization? What happens to routes matching no chain?
 
-### Bài 5 — HTTP headers trên 403
+### Exercise 5 — HTTP Headers on 403
 
-Một HTTPS POST thiếu CSRF trả 403. HSTS có cần trên response này không? Nếu muốn có, phải kiểm tra điều kiện nào?
+An HTTPS POST missing CSRF returns 403. Should HSTS appear on this response? If desired, which conditions must hold?
 
-**Gợi ý:** Browser có thể học HSTS từ HTTPS response lỗi; nhưng cần response thực sự qua writer/owner. CSRF từ chối là **kết quả bảo mật đúng** và không ngăn policy STS nếu infrastructure ghi header.
+**Hint:** Browsers can learn HSTS from HTTPS error responses, provided the response actually traverses the writer/owner. CSRF rejection is the **right security outcome** and does not block STS if infrastructure emits the header.
 
-### Bài 6 — Test thiếu bằng chứng
+### Exercise 6 — Test Lacking Evidence
 
-Một nhóm báo cáo “HSTS PASS” vì:
+A team reports "HSTS PASS" solely from:
 
 ```java
 mvc.perform(get("/health").secure(true))
    .andExpect(header().exists("Strict-Transport-Security"));
 ```
 
-Liệt kê ít nhất năm điều chưa được kiểm chứng.
+List at least five things left unproven.
 
-**Đáp án gợi ý:** TLS certificate, public HTTPS endpoint, proxy forwarding, CDN error pages, browser HSTS state, subdomain scope, HSTS preload và session/CSRF.
+**Suggested answer:** TLS certificates, public HTTPS endpoint, proxy forwarding, CDN error pages, browser HSTS state, subdomain scope, HSTS preload, and sessions/CSRF.
 
-### Bài 7 — Reactive vs Servlet
+### Exercise 7 — Reactive vs. Servlet
 
-Chỉ ra lớp writer và phương thức configuration của:
+Name the writer class and configuration method for:
 
 1. Servlet Spring Security 6.5.
-2. Reactive WebFlux Spring Security hiện đại.
+2. Modern Reactive WebFlux Spring Security.
 
-Giải thích vì sao không thể dùng `HstsHeaderWriter` trong `SecurityWebFilterChain` hay `ServletRequest.isSecure()` trong Reactor pipeline.
+Explain why `HstsHeaderWriter` cannot be used inside `SecurityWebFilterChain`, nor `ServletRequest.isSecure()` inside a Reactor pipeline.
 
-### Bài 8 — Parent HSTS và rollback
+### Exercise 8 — Parent HSTS and Rollback
 
-`example.com` bật `includeSubDomains` một năm; `legacy.example.com` chỉ có HTTP. Tại sao chỉ gửi `max-age=0` trên legacy không đủ? Cần làm gì đầu tiên?
+`example.com` sets one-year `includeSubDomains`; `legacy.example.com` only supports HTTP. Why is sending `max-age=0` on `legacy` alone insufficient? What must be done first?
 
-**Đáp án gợi ý:** browser còn bị parent chi phối. Khôi phục HTTPS/cert cho legacy, đánh giá parent policy/preload và kế hoạch rollback theo hostname, không yêu cầu user bỏ TLS validation.
+**Answer hint:** browsers remain bound by the parent policy. Restore HTTPS/certificates on `legacy`, review parent policy/preload and hostname rollback plans—never ask users to bypass TLS validation.
 
-## 32. Checklist review trước triển khai
+## 32. Pre-Deployment Review Checklist
 
-- [ ] Có một owner cho HSTS của mỗi public hostname.
-- [ ] Đã xác định ai terminate TLS ở mỗi hop.
-- [ ] HTTPS listener/cert có TLS validation thành công với hostname public.
-- [ ] Không dùng `HstsHeaderWriter` để thay HTTPS listener hoặc redirect.
-- [ ] Servlet `HstsHeaderWriter` mặc định dựa `request.isSecure()`.
-- [ ] Không ép HSTS lên HTTP public bằng `requestMatcher(request -> true)`.
-- [ ] Đã hiểu mặc định max-age một năm, includeSubDomains true, preload false theo writer Javadoc.
-- [ ] `max-age`, subdomain scope, preload có phê duyệt theo hostname.
-- [ ] Đã kiểm kê host con trước khi bật `includeSubDomains` ở parent.
-- [ ] Không coi thêm directive `preload` là đã đăng ký preload list.
-- [ ] Có rollback plan xét tới browser cache, parent policy, preload và certificate renewal.
-- [ ] Servlet dùng `HttpSecurity.headers().httpStrictTransportSecurity(...)` hoặc writer phù hợp.
-- [ ] WebFlux dùng `ServerHttpSecurity.headers().hsts(...)`/Reactive writer, không dùng Servlet class.
-- [ ] Các security chains có matcher/headers đúng; phân biệt `permitAll` và `web.ignoring`.
-- [ ] Nếu custom `RequestMatcher`, vẫn giữ điều kiện secure và giới hạn host đáng tin.
-- [ ] Edge xóa/ghi đè forwarded headers từ client; backend không public trực tiếp ngoài policy.
-- [ ] External scheme/host/port được phục hồi đúng qua TLS termination nếu app sở hữu HSTS.
-- [ ] Không có HTTPS redirect loop hoặc Location sai cổng/hostname sau proxy.
-- [ ] App và edge không cùng phát STS policies mâu thuẫn.
-- [ ] Public HTTPS response cuối có STS, kể cả response lỗi theo policy owner.
-- [ ] HTTP response không được coi là nguồn browser học HSTS.
-- [ ] Browser test có cả profile chưa học và đã học policy.
-- [ ] Unit test Servlet secure true/false và Reactive HTTPS/HTTP exchange được thực hiện.
-- [ ] Integration test MockMvc/WebTestClient có assertion header theo chain thật.
-- [ ] Dữ liệu/sessions trên network nội bộ được bảo vệ theo threat model, không suy TLS toàn tuyến.
-- [ ] Cookie `Secure`/`HttpOnly`/`SameSite` và logout invalidation được test.
-- [ ] CSRF không bị tắt để sửa HSTS/redirect; kiểm tra side effect khi POST bị từ chối.
-- [ ] CORS, CSP, cache, HTTP firewall và object authorization có negative tests riêng.
-- [ ] Không log session IDs, access tokens, CSRF tokens, password hoặc private keys khi debug.
-- [ ] Báo cáo phân biệt **cấu hình**, **headers quan sát**, **TLS validation** và **browser behavior**; không tự điền PASS khi chưa chạy.
+- [ ] One clear HSTS owner per public hostname.
+- [ ] Identified who terminates TLS on every hop.
+- [ ] HTTPS listeners/certificates pass TLS validation for public hostnames.
+- [ ] `HstsHeaderWriter` is never treated as a replacement for HTTPS listeners or redirects.
+- [ ] Understand Servlet `HstsHeaderWriter` relies on `request.isSecure()` by default.
+- [ ] Never force HSTS onto public HTTP via `requestMatcher(request -> true)`.
+- [ ] Understood defaults (one year max-age, includeSubDomains true, preload false) per writer Javadoc.
+- [ ] `max-age`, subdomain scope, and preload have hostname-level approval.
+- [ ] Inventoried child hosts before enabling `includeSubDomains` on a parent.
+- [ ] Never treat adding the `preload` directive as being enrolled on preload lists.
+- [ ] Rollback plan accounts for browser caching, parent policies, preload, and certificate renewal.
+- [ ] Servlet uses `HttpSecurity.headers().httpStrictTransportSecurity(...)` or a suitable writer.
+- [ ] WebFlux uses `ServerHttpSecurity.headers().hsts(...)`/Reactive writer, never Servlet classes.
+- [ ] Security chains have accurate matchers/headers; distinguished `permitAll` from `web.ignoring`.
+- [ ] Any custom `RequestMatcher` retains the secure check and trusted hostname constraints.
+- [ ] Edge strips/overwrites client forwarded headers; backend is not exposed publicly out of policy.
+- [ ] External scheme/host/port are restored cleanly across TLS termination if the app owns HSTS.
+- [ ] No HTTPS redirect loops or wrong port/hostname in `Location` behind proxies.
+- [ ] App and edge do not emit conflicting STS policies simultaneously.
+- [ ] Final public HTTPS responses carry STS, including error pages per policy owner.
+- [ ] HTTP responses are never treated as sources for browsers to learn HSTS.
+- [ ] Browser tests include both policy-naive and policy-primed profiles.
+- [ ] Unit tests cover Servlet secure true/false and Reactive HTTPS/HTTP exchanges.
+- [ ] Integration tests in `MockMvc`/`WebTestClient` assert headers on real chains.
+- [ ] Internal network data/sessions protected per threat model without assuming end-to-end TLS.
+- [ ] `Secure`/`HttpOnly`/`SameSite` cookies and logout invalidation are tested.
+- [ ] CSRF is never disabled to fix HSTS/redirects; rejected POSTs verify no side effects.
+- [ ] CORS, CSP, caching, HTTP firewall, and object authorization have dedicated negative tests.
+- [ ] Debug logs never expose session IDs, access tokens, CSRF tokens, passwords, or private keys.
+- [ ] Reports separate **configuration**, **observed headers**, **TLS validation**, and **browser behavior**, never marking PASS without running tests.
 
-## 33. Câu hỏi tự đánh giá
+## 33. Self-Assessment Questions
 
-**1. `HstsHeaderWriter` có tự gọi HTTPS handshake không?**  
-Không. Đó là Servlet HTTP response header writer, không phải TLS engine.
+**1. Does `HstsHeaderWriter` initiate an HTTPS handshake itself?**  
+No. It is a Servlet HTTP response header writer, not a TLS engine.
 
-**2. Điều kiện mặc định để Servlet writer phát HSTS là gì?**  
-`ServletRequest.isSecure() == true`, với điều kiện response đi qua chain/writer.
+**2. What is the default condition for the Servlet writer to emit HSTS?**  
+`ServletRequest.isSecure() == true`, provided the response passes through the chain/writer.
 
-**3. Vì sao backend có thể thấy `isSecure() == false` khi browser đã dùng HTTPS?**  
-TLS kết thúc ở reverse proxy, backend nhận HTTP nội bộ; external scheme chưa được khôi phục qua trusted forwarding.
+**3. Why might a backend see `isSecure() == false` when the browser already uses HTTPS?**  
+TLS terminates at the reverse proxy, the backend receives internal HTTP, and the external scheme has not been restored via trusted forwarding.
 
-**4. Bật `server.forward-headers-strategy=framework` có tự làm header trusted không?**  
-Không. Edge phải làm sạch/ghi đè forwarded metadata, backend chỉ nhận proxy đáng tin.
+**4. Does enabling `server.forward-headers-strategy=framework` automatically make headers trustworthy?**  
+No. The edge must sanitize/overwrite forwarded metadata, and the backend must accept connections only from trusted proxies.
 
-**5. Có nên dùng `requestMatcher(request -> true)` để ép HSTS không?**  
-Không. Nó có thể thêm STS vào HTTP public response, trái nguyên tắc HSTS và khiến bài kiểm tra đánh giá sai.
+**5. Should you use `requestMatcher(request -> true)` to force HSTS?**  
+No. It can emit STS onto public HTTP responses, violating HSTS rules and skewing test results.
 
-**6. Giá trị mặc định `preload` của `HstsHeaderWriter` là gì?**  
-`false` theo Javadoc class; directive preload là quyết định riêng và đăng ký preload list còn cần quy trình khác.
+**6. What is the default `preload` value on `HstsHeaderWriter`?**  
+`false` per class Javadoc; the preload directive is an explicit decision and preload enrollment requires a separate submission process.
 
-**7. `includeSubDomains` mặc định có tác động gì?**  
-Có thể buộc HTTPS với subdomains sau khi browser học policy của miền cha; cần kiểm kê host con trước rollout.
+**7. What impact does the default `includeSubDomains` have?**  
+It can enforce HTTPS across subdomains once browsers learn the parent policy; inventory child hosts before rollout.
 
-**8. Vì sao `permitAll` khác `web.ignoring` với HSTS?**  
-`permitAll` cho phép request qua chain mà không yêu cầu auth, còn `ignoring` khiến request bypass Spring Security filters và có thể mất headers do app phát.
+**8. Why do `permitAll` and `web.ignoring` behave differently with HSTS?**  
+`permitAll` lets requests traverse the chain without requiring auth, whereas `ignoring` bypasses Spring Security filters altogether and can lose app-emitted headers.
 
-**9. WebFlux có sử dụng `HstsHeaderWriter` không?**  
-Không. Reactive dùng `StrictTransportSecurityServerHttpHeadersWriter` và `ServerHttpSecurity.headers(...).hsts(...)`.
+**9. Does WebFlux use `HstsHeaderWriter`?**  
+No. Reactive uses `StrictTransportSecurityServerHttpHeadersWriter` and `ServerHttpSecurity.headers(...).hsts(...)`.
 
-**10. Có thể dùng MockMvc với `secure(true)` để chứng minh public certificate hợp lệ không?**  
-Không. Mock secure flag không chạy TLS/hostname verification.
+**10. Can `MockMvc` with `secure(true)` prove the public certificate is valid?**  
+No. The mock secure flag performs no TLS or hostname verification.
 
-**11. Một `502` không có HSTS có phải bug của Spring Security writer không?**  
-Không nhất thiết. Nếu 502 do edge tự sinh, app writer không được gọi. Cần kiểm tra HSTS owner ở edge.
+**11. Is a `502` lacking HSTS a bug in the Spring Security writer?**  
+Not necessarily. If the edge generated the 502 directly, the app writer never ran. Check HSTS ownership at the edge.
 
-**12. Browser có thể ghi nhớ HSTS từ response HTTP 301 không?**  
-Không. Browser chỉ chấp nhận STS từ HTTPS hợp lệ.
+**12. Can browsers learn HSTS from an HTTP 301 response?**  
+No. Browsers accept STS only over valid HTTPS.
 
-**13. Khi browser đã biết HSTS, vì sao có thể không thấy HTTP 3xx?**  
-Browser nâng URL trước network; internal upgrade khác server redirect.
+**13. Once a browser knows HSTS, why might no HTTP 3xx appear?**  
+The browser upgrades the URL before hitting the network; internal upgrades differ from server redirects.
 
-**14. `Secure` cookie và HSTS có thay thế nhau không?**  
-Không. Cookie Secure giới hạn việc gửi cookie, HSTS quản lý transport policy hostname cho navigation/request.
+**14. Do `Secure` cookies and HSTS replace one another?**  
+No. `Secure` restricts cookie transmission; HSTS governs hostname transport policy for navigations/requests.
 
-**15. Có HSTS thì POST HTTPS thiếu CSRF token có thể được chấp nhận không?**  
-Không vì lý do HSTS. CSRF token và authorization vẫn phải được kiểm tra theo threat model.
+**15. With HSTS active, can an HTTPS POST missing a CSRF token be accepted?**  
+Not because of HSTS. CSRF tokens and authorization must still be checked per threat model.
 
-**16. Vì sao HSTS trên một URL có thể ảnh hưởng toàn hostname?**  
-Browser ghi nhớ policy theo hostname, không theo path mà writer đã phát header.
+**16. Why can HSTS on a single URL affect the whole hostname?**  
+Browsers store the policy by hostname, not by the path where the writer emitted the header.
 
-**17. Dùng `X-Forwarded-Proto: https` từ một request do client tự tạo để thay `isSecure()` có an toàn không?**  
-Không. Phải xác minh proxy trust boundary và scheme do hạ tầng đáng tin quyết định.
+**17. Is it safe to use `X-Forwarded-Proto: https` from a client-created request instead of `isSecure()`?**  
+No. You must verify the proxy trust boundary and rely on schemes set by trusted infrastructure.
 
-**18. Nên xác minh HSTS theo thứ tự nào?**  
-Đúng TLS public → request metadata/chain → header trên response cuối → browser chấp nhận và upgrade; song song giữ test CSRF/CORS/CSP/session/authz.
+**18. In what order should HSTS be verified?**  
+Valid public TLS → request metadata/chain → header on final response → browser acceptance and upgrade; while maintaining CSRF/CORS/CSP/session/authz tests.
 
-## 34. Tài liệu tham khảo và tra cứu theo phiên bản
+## 34. Version-Indexed References and Lookup
 
-Các tài liệu chính thức sau giúp xác minh chữ ký Java API và điều kiện secure thực tế. Ví dụ trong bài mang mục đích học thuật, chưa khẳng định đã biên dịch trên project cụ thể; phải kiểm tra dependency và integration tests khi áp dụng.
+The official sources below help verify Java API signatures and real secure conditions. Examples in this lesson are educational and have not been compiled against a specific project; verify dependencies and integration tests before applying.
 
 ### 34.1. Spring Security Servlet
 
 - [HstsHeaderWriter Javadoc — Spring Security](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/header/writers/HstsHeaderWriter.html) — `isSecure()` default matcher, max-age, includeSubDomains, preload, `setRequestMatcher`.
-- [HeadersConfigurer.HstsConfig Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/annotation/web/configurers/HeadersConfigurer.HstsConfig.html) — `requestMatcher`, `maxAgeInSeconds`, `includeSubDomains`, `preload` và `disable`.
-- [Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html) — HSTS cùng các security headers khác.
-- [Servlet SecurityFilterChain architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html) — HeaderWriterFilter/chain matching.
-- [Servlet HTTPS redirect](https://docs.spring.io/spring-security/reference/servlet/exploits/http.html) — redirect khác HSTS.
+- [HeadersConfigurer.HstsConfig Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/annotation/web/configurers/HeadersConfigurer.HstsConfig.html) — `requestMatcher`, `maxAgeInSeconds`, `includeSubDomains`, `preload`, and `disable`.
+- [Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html) — HSTS alongside other security headers.
+- [Servlet SecurityFilterChain architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html) — `HeaderWriterFilter`/chain matching.
+- [Servlet HTTPS redirect](https://docs.spring.io/spring-security/reference/servlet/exploits/http.html) — redirects vs. HSTS.
 - [Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html).
 - [Servlet HTTP firewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html).
 - [Servlet MockMvc testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html).
 
 ### 34.2. Spring Security Reactive
 
-- [StrictTransportSecurityServerHttpHeadersWriter Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/header/StrictTransportSecurityServerHttpHeadersWriter.html) — writer Reactive chỉ ghi khi secure.
+- [StrictTransportSecurityServerHttpHeadersWriter Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/header/StrictTransportSecurityServerHttpHeadersWriter.html) — Reactive writer emitting only when secure.
 - [WebFlux HeaderSpec.HstsSpec Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/web/server/ServerHttpSecurity.HeaderSpec.HstsSpec.html).
 - [Reactive Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html) — `hsts(...maxAge(Duration)...)`.
 - [Reactive architecture](https://docs.spring.io/spring-security/reference/reactive/architecture.html).
@@ -1546,18 +1546,15 @@ Các tài liệu chính thức sau giúp xác minh chữ ký Java API và điề
 - [Reactive HTTP firewall](https://docs.spring.io/spring-security/reference/reactive/exploits/firewall.html).
 - [Reactive WebTestClient testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html).
 
-### 34.3. RFC, browser và proxy
+### 34.3. RFCs, Browsers, and Proxies
 
-- [RFC 6797 — HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797) — HSTS policy theo hostname, HTTPS requirement và các directives.
+- [RFC 6797 — HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797) — per-hostname HSTS policy, HTTPS requirement, and directives.
 - [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Strict-Transport-Security) — browser HSTS storage/upgrade.
-- [HSTS Preload List Submission](https://hstspreload.org/) — yêu cầu preload/rollback.
+- [HSTS Preload List Submission](https://hstspreload.org/) — preload/rollback requirements.
 - [Spring Framework — Servlet Forwarded Headers](https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html#filters-forwarded-headers).
 - [Spring Framework — Reactive Forwarded Headers](https://docs.spring.io/spring-framework/reference/web/webflux/filters.html#webflux-filters-forwarded-headers).
 - [Spring Boot — SSL/TLS](https://docs.spring.io/spring-boot/reference/features/ssl.html).
 - [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie).
 - [MDN — Content-Security-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Security-Policy).
 
-**Kết luận:** `HstsHeaderWriter` là một **Servlet header writer có điều kiện**, mặc định chỉ thêm `Strict-Transport-Security` khi **`request.isSecure()` trả `true`**; ở **WebFlux**, `StrictTransportSecurityServerHttpHeadersWriter` thực hiện vai trò tương ứng trên **secure `ServerWebExchange`**. Câu hỏi cần giải quyết trong production không chỉ là “bean HSTS đã bật chưa?”, mà là **ai sở hữu TLS, app có nhìn đúng external scheme đáng tin không, request có đi qua chain/header writer không, edge có giữ header trên HTTPS response cuối không và browser có thực sự ghi nhớ policy không**. Trả lời được bằng unit, integration và browser/E2E tests sẽ tạo một lớp HSTS có bằng chứng, đồng thời giữ nguyên CSRF, CORS, CSP, firewall, session và object authorization.
-
-
-
+**Conclusion:** `HstsHeaderWriter` is a **conditional Servlet header writer** that by default adds `Strict-Transport-Security` only when **`request.isSecure()` returns `true`**; in **WebFlux**, `StrictTransportSecurityServerHttpHeadersWriter` fills the same role on **secure `ServerWebExchange` instances**. The real production question is not merely "is the HSTS bean enabled?", but **who owns TLS, whether the app sees the trusted external scheme accurately, whether requests traverse the chain/header writer, whether the edge preserves the header on final HTTPS responses, and whether browsers actually cache the policy**. Answering all of those with unit, integration, and browser/E2E tests delivers an evidence-backed HSTS layer while preserving CSRF, CORS, CSP, firewalls, sessions, and object authorization.

@@ -1,24 +1,24 @@
-# Biểu thức trong truy vấn khai báo và cú pháp bind riêng từng store
+# Expressions in declarative queries and store-specific bind syntax
 
-## 1. Vai trò của biểu thức trong truy vấn khai báo
+## 1. Role of expressions in declarative queries
 
-Trong module `SPRING_DATA_COMMONS`, **biểu thức giá trị** giúp tính giá trị từ tham số phương thức, cấu hình hoặc ngữ cảnh mà hạ tầng cung cấp. Khi dùng với truy vấn khai báo, biểu thức có thể lấy một phần dữ liệu từ đối tượng đầu vào rồi đưa kết quả vào vị trí bind của truy vấn.
+In the `SPRING_DATA_COMMONS` module, **value expressions** help compute values from method parameters, configuration, or infrastructure-supplied context. When used with declarative queries, an expression can extract a piece of data from an input object and place the result into a query bind position.
 
-Ví dụ, service truyền một bộ lọc gồm trạng thái sản phẩm và số lượng tồn kho tối thiểu. Repository lấy hai giá trị này để truy vấn. Ý định nghiệp vụ giống nhau, nhưng cách viết truy vấn phụ thuộc store:
+For example, a service passes a filter containing product status and minimum stock quantity. The repository retrieves those two values to run the query. The business intent is the same, but how the query is written depends on the store:
 
-- JPA thường dùng JPQL với entity và thuộc tính Java.
-- MongoDB dùng query document với các toán tử của MongoDB.
-- JDBC và R2DBC dùng SQL, đi kèm cách bind mà module và driver hỗ trợ.
+- JPA typically uses JPQL with entities and Java properties.
+- MongoDB uses query documents with MongoDB operators.
+- JDBC and R2DBC use SQL, along with the bind mechanism supported by the module and driver.
 
-Spring Data Commons cung cấp abstraction dùng chung cho biểu thức; nó không thống nhất JPQL, SQL và JSON thành một ngôn ngữ truy vấn. Cú pháp `@Query` phải được đọc cùng module cung cấp annotation đó.
+Spring Data Commons provides the shared abstraction for expressions; it does not unify JPQL, SQL, and JSON into a single query language. `@Query` syntax must be read alongside the module that provides that annotation.
 
-Mục tiêu của bài là xác định đúng nguồn dữ liệu của biểu thức, phân biệt bind giá trị với thay thế nội dung truy vấn và viết đúng cú pháp theo store. Những quyết định này cũng ảnh hưởng đến derived queries, phân trang, sắp xếp, projection và các phần mở rộng repository trong một ứng dụng thực tế.
+The goal of this lesson is to identify the exact data source of an expression, distinguish value binding from replacing query structure, and write the right syntax for each store. These decisions also affect derived queries, paging, sorting, projections, and repository extensions in a real application.
 
-## 2. Ba lớp cú pháp cần tách biệt
+## 2. Three syntax layers to keep separate
 
-### 2.1. Ngôn ngữ truy vấn của store
+### 2.1. The store's query language
 
-Đây là lớp mô tả dữ liệu cần tìm:
+This is the layer describing the data to retrieve:
 
 ```text
 JPQL:    select p from Product p where p.status = ...
@@ -26,53 +26,53 @@ SQL:     SELECT id, status, stock FROM product WHERE status = ...
 MongoDB: { 'status': ... }
 ```
 
-`Product` trong JPQL là tên entity, không nhất thiết là tên bảng. `product` trong SQL là tên bảng theo schema và dialect đang dùng. Key trong query MongoDB phải phù hợp với mapping của document.
+`Product` in JPQL is an entity name, not necessarily a table name. `product` in SQL is a table name according to the active schema and dialect. Keys in MongoDB queries must match the document mapping.
 
-### 2.2. Biểu thức được đánh giá trong ứng dụng
+### 2.2. Expressions evaluated in the application
 
-Hai dạng thường gặp trong value expressions:
+Two forms commonly seen in value expressions:
 
-| Dạng | Ý nghĩa |
+| Form | Meaning |
 | --- | --- |
-| `#{...}` | Biểu thức SpEL được đánh giá với một evaluation context |
-| `${...}` | Property placeholder được phân giải từ cấu hình |
+| `#{...}` | SpEL expression evaluated against an evaluation context |
+| `${...}` | Property placeholder resolved from configuration |
 
-Chẳng hạn, `#{#filter.status()}` đọc trạng thái từ một biến trong context, còn `${inventory.default-status:ACTIVE}` tham chiếu cấu hình với giá trị dự phòng. Dấu `#` trước tên biến thuộc cú pháp SpEL; tên property cấu hình trong `${...}` không cần dấu này.
+For instance, `#{#filter.status()}` reads the status from a variable in the context, while `${inventory.default-status:ACTIVE}` references configuration with a fallback value. The `#` prefix before the variable name belongs to SpEL syntax; configuration property names inside `${...}` do not take this prefix.
 
-Spring Data mô tả value expressions là sự kết hợp SpEL và property placeholder. Khả năng sử dụng tại annotation và cách đánh dấu bind phải theo tài liệu module cụ thể. [Value Expressions Fundamentals](https://docs.spring.io/spring-data/commons/reference/value-expressions.html).
+Spring Data describes value expressions as a combination of SpEL and property placeholders. Usage in annotations and bind markers must follow the specific module's documentation. [Value Expressions Fundamentals](https://docs.spring.io/spring-data/commons/reference/value-expressions.html).
 
-### 2.3. Cú pháp đánh dấu giá trị cần bind
+### 2.3. Syntax marking a value to bind
 
-Khi biểu thức cung cấp một giá trị cho điều kiện truy vấn, module có thể yêu cầu tiền tố như `:#{...}` hoặc `?#{...}`. Tiền tố này là một phần của cú pháp query binding, không phải phép toán nằm bên trong SpEL.
+When an expression supplies a value for a query condition, the module may require a prefix such as `:#{...}` or `?#{...}`. This prefix is part of the query binding syntax, not an operator inside SpEL.
 
-Ví dụ:
+For example:
 
 ```text
 :#{#filter.status()}
-│ └─ biểu thức SpEL lấy giá trị từ biến filter
-└─── dấu nhận diện bind theo cú pháp module đang dùng
+│ └─ SpEL expression reading value from the filter variable
+└─── bind marker per the syntax of the module in use
 ```
 
-Tương tự, `?0`, `?1`, `:status` và `$1` không phải bốn cách viết có thể thay thế tùy ý. Chúng thuộc các cơ chế bind khác nhau.
+Similarly, `?0`, `?1`, `:status`, and `$1` are not four interchangeable ways to write the same thing. They belong to different binding mechanisms.
 
-## 3. Bảng đối chiếu cú pháp theo store
+## 3. Store-by-store syntax comparison table
 
-| Module | Bind tham số thông thường | Ví dụ bind kết quả SpEL | Điểm cần nhớ |
+| Module | Regular parameter binding | SpEL result binding example | Key points to remember |
 | --- | --- | --- | --- |
-| Spring Data JPA | `:status`, `?1` | `:#{#filter.status()}`, `?#{[0]}` | Tham số vị trí JPQL bắt đầu từ 1; chỉ số argument trong biểu thức bắt đầu từ 0 |
-| Spring Data MongoDB | `?0` | `?#{[0]}` | Query dạng JSON/BSON; argument đầu tiên là `?0` |
-| Spring Data JDBC | `:status` | `:#{#filter.status()}` | Query SQL; module dùng named parameters |
-| Spring Data R2DBC | `:status`; native marker tùy driver | `:#{[0]}` | Khi kết hợp SpEL với tham số thông thường, dùng named notation để tránh sai thứ tự bind |
+| Spring Data JPA | `:status`, `?1` | `:#{#filter.status()}`, `?#{[0]}` | JPQL positional parameters start at 1; expression argument indexes start at 0 |
+| Spring Data MongoDB | `?0` | `?#{[0]}` | JSON/BSON-style query; the first argument is `?0` |
+| Spring Data JDBC | `:status` | `:#{#filter.status()}` | SQL query; the module uses named parameters |
+| Spring Data R2DBC | `:status`; native marker per driver | `:#{[0]}` | When mixing SpEL with regular parameters, use named notation to avoid bind-order mistakes |
 
-Các dạng trong bảng được minh họa trong tài liệu từng module: [JPA](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html), [MongoDB](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/query-methods.html), [JDBC](https://docs.spring.io/spring-data/relational/reference/jdbc/query-methods.html), [R2DBC](https://docs.spring.io/spring-data/relational/reference/r2dbc/query-methods.html).
+The forms in the table are illustrated in each module's documentation: [JPA](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html), [MongoDB](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/query-methods.html), [JDBC](https://docs.spring.io/spring-data/relational/reference/jdbc/query-methods.html), [R2DBC](https://docs.spring.io/spring-data/relational/reference/r2dbc/query-methods.html).
 
-Không áp dụng bảng như một cam kết cho mọi phiên bản lịch sử. Khi chuyển module hoặc nâng phiên bản, xác nhận lại cú pháp, nguồn evaluation context và giới hạn của query parser đang dùng.
+Do not treat the table as a guarantee across all historical versions. When switching modules or upgrading versions, re-verify the syntax, evaluation context source, and limits of the query parser in use.
 
-Đặc biệt, trong một ví dụ JPA có đúng một tham số, `?1` và `?#{[0]}` có thể cùng lấy dữ liệu từ argument đầu tiên. Hai con số khác nhau vì một bên là chỉ số tham số JPQL, một bên là truy cập mảng argument của biểu thức.
+Notably, in a JPA example with exactly one parameter, `?1` and `?#{[0]}` can both read data from the first argument. The two numbers differ because one is the JPQL parameter index while the other accesses the expression's argument array.
 
-## 4. Một bộ lọc dùng để so sánh các module
+## 4. A filter used to compare modules
 
-Dùng record sau làm đầu vào cho các ví dụ độc lập:
+Use the following record as input for the standalone examples:
 
 ```java
 import java.util.Objects;
@@ -91,19 +91,19 @@ public record ProductFilter(String status, int minStock) {
 }
 ```
 
-Lời gọi minh họa:
+Sample invocation:
 
 ```java
 ProductFilter filter = new ProductFilter("ACTIVE", 10);
 ```
 
-Ý định truy vấn là tìm sản phẩm có `status` bằng `ACTIVE` và `stock` lớn hơn hoặc bằng `10`. Record giữ dữ liệu đầu vào; nó không chứa mã SpEL do người dùng cung cấp.
+The query intent is to find products with `status` equal to `ACTIVE` and `stock` greater than or equal to `10`. The record holds input data; it does not contain user-supplied SpEL code.
 
-Mỗi ví dụ bên dưới thuộc một ứng dụng hoặc module cấu hình riêng. `Product`, `MongoProduct` và `ProductRow` là các model tương ứng với store, có mapping hợp lệ cho ID, trạng thái và tồn kho. Các đoạn mã tập trung vào khai báo truy vấn, không nhằm tạo một ứng dụng chứa đồng thời cả bốn loại repository.
+Each example below belongs to its own application or module setup. `Product`, `MongoProduct`, and `ProductRow` are the respective store models with valid mappings for ID, status, and stock. The code snippets focus on query declarations rather than building one application containing all four repository types at once.
 
-## 5. JPA: bind giá trị và tham chiếu tên entity
+## 5. JPA: binding values and referencing entity names
 
-### 5.1. Lấy dữ liệu từ đối tượng tham số
+### 5.1. Extracting data from a parameter object
 
 ```java
 import java.util.List;
@@ -122,44 +122,44 @@ public interface ProductJpaRepository extends Repository<Product, Long> {
 }
 ```
 
-Ở đây:
+Here:
 
-- `Product` là entity JPA có các thuộc tính Java `status` và `stock`.
-- `@Param("filter")` đặt tên tham số để biểu thức tham chiếu rõ ràng.
-- `#filter.status()` cho kết quả `String`; `#filter.minStock()` cho kết quả số.
-- Kết quả được dùng như giá trị tham số; không phải đoạn JPQL do người dùng viết.
+- `Product` is a JPA entity with Java properties `status` and `stock`.
+- `@Param("filter")` names the parameter so the expression references it clearly.
+- `#filter.status()` yields a `String`; `#filter.minStock()` yields a number.
+- The results are used as parameter values, not user-authored JPQL fragments.
 
-`@Param` là annotation của Commons để bind tham số phương thức bằng tên. Ví dụ khai báo tên tường minh để không phụ thuộc việc tên tham số Java có được giữ lại trong quá trình biên dịch hay không. [Param](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/Param.html).
+`@Param` is a Commons annotation for binding method parameters by name. The example declares the name explicitly so it does not depend on whether Java parameter names are preserved during compilation. [Param](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/Param.html).
 
-Nếu service đã tách được hai giá trị, truy vấn có thể chỉ dùng `:status` và `:minStock` với hai tham số bình thường. Không cần thêm SpEL khi việc lấy giá trị không có lợi ích cụ thể.
+If the service has already extracted the two values, the query can simply use `:status` and `:minStock` with two regular parameters. Do not add SpEL when reading the value brings no concrete benefit.
 
-### 5.2. Tên entity thuộc một cơ chế khác
+### 5.2. Entity names belong to a different mechanism
 
-Trong các trường hợp JPA hỗ trợ template tên entity, có thể gặp:
+In JPA cases that support an entity-name template, you may encounter:
 
 ```java
 @Query("select p from #{#entityName} p where p.status = :status")
 List<Product> findConfiguredStatus(@Param("status") String status);
 ```
 
-`#{#entityName}` xuất hiện ở vị trí tên entity trong văn bản JPQL. Nó khác `:#{...}` dùng để tạo giá trị bind. Biến `entityName` phục vụ context template này; không mặc nhiên có cùng tập biến trong context biểu thức của tham số. [JPA Query Methods](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html).
+`#{#entityName}` appears in the entity name position of the JPQL text. It differs from `:#{...}` used to produce bound values. The `entityName` variable serves this template context; it is not automatically present in the same variable set of a parameter expression context. [JPA Query Methods](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html).
 
-Không dùng `:tableName` hoặc `:entityName` như một tham số thông thường rồi kỳ vọng database/provider coi chuỗi truyền vào là tên bảng hoặc entity. Giá trị bind đại diện dữ liệu, còn identifier thuộc cấu trúc truy vấn.
+Do not use `:tableName` or `:entityName` as a regular parameter and expect the database/provider to treat the passed string as a table or entity name. Bound values represent data, whereas identifiers belong to query structure.
 
-### 5.3. Property placeholder trong query được hỗ trợ
+### 5.3. Property placeholders in supported queries
 
-Ở các phiên bản JPA hỗ trợ cú pháp value expression tương ứng, tài liệu minh họa property placeholder làm giá trị bind. Có thể áp dụng ý tưởng đó cho cấu hình trạng thái mặc định:
+In JPA versions that support the corresponding value expression syntax, the documentation illustrates property placeholders as bound values. That idea can be applied to default status configuration:
 
 ```java
 @Query("select p from Product p where p.status = ?${inventory.default-status:ACTIVE}")
 List<Product> findWithDefaultStatus();
 ```
 
-Nguồn của giá trị là `Environment`, không phải argument tên `inventory`. Giá trị dự phòng `ACTIVE` cũng là dữ liệu bind. Việc application có property này không bảo đảm mọi module `@Query` đều hiểu cùng cú pháp; kiểm tra hỗ trợ của phiên bản được dùng.
+The source of the value is `Environment`, not an argument named `inventory`. The fallback value `ACTIVE` is also bound data. Having this property in the application does not guarantee every `@Query` module understands the same syntax; check support in the version in use.
 
-Không nhầm property cấu hình với ngữ cảnh theo người dùng. Một trạng thái mặc định toàn ứng dụng khác với tenant hoặc quyền truy cập của một request cụ thể.
+Do not confuse configuration properties with per-user context. An application-wide default status differs from the tenant or permissions of a specific request.
 
-## 6. MongoDB: biểu thức nằm trong query document
+## 6. MongoDB: expressions inside query documents
 
 ```java
 import java.util.List;
@@ -179,32 +179,32 @@ public interface ProductMongoRepository
 }
 ```
 
-Trong khai báo này, `[0]` là argument `ProductFilter` đầu tiên. `'$gte'` là toán tử MongoDB được viết cố định trong query; biểu thức cung cấp giá trị số cho toán tử đó.
+In this declaration, `[0]` is the first `ProductFilter` argument. `'$gte'` is the MongoDB operator written statically in the query; the expression supplies the numeric value for that operator.
 
-Nếu phương thức chỉ nhận một trạng thái, bind thông thường đã đủ:
+If the method only takes a status, regular binding is sufficient:
 
 ```java
 @Query("{ 'status': ?0 }")
 List<MongoProduct> findByExplicitStatus(String status);
 ```
 
-Không viết `?1` vì nghĩ rằng mọi Spring Data repository đều đánh số từ 1. Đối với phương thức trên, `?0` mới tham chiếu argument đầu tiên.
+Do not write `?1` assuming every Spring Data repository numbers parameters from 1. For the method above, `?0` is what references the first argument.
 
-Tài liệu MongoDB hỗ trợ biểu thức tạo predicate value hoặc cấu trúc con, đồng thời khuyến nghị để biểu thức tạo toàn bộ giá trị bind thay vì nhúng vào giữa một chuỗi BSON. [MongoDB-specific Query Methods](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/query-methods.html).
+MongoDB documentation supports expressions producing predicate values or substructures, and recommends letting an expression produce the entire bound value rather than embedding it in the middle of a BSON string. [MongoDB-specific Query Methods](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/query-methods.html).
 
-Ví dụ nên tránh như một quy ước thiết kế:
+An example to avoid as a design practice:
 
 ```java
-// Ghép biểu thức vào giữa một BSON string làm việc quoting khó kiểm soát.
+// Embedding an expression inside a BSON string makes quoting hard to control.
 @Query("{ 'status': 'prefix-?#{[0]}' }")
 List<MongoProduct> findWithEmbeddedExpression(String suffix);
 ```
 
-Nếu thật sự cần giá trị có tiền tố, hãy tính một giá trị hoàn chỉnh trong service rồi bind nó, hoặc để một biểu thức tin cậy tạo trọn giá trị ở vị trí được module hỗ trợ. Không tự nối chuỗi JSON từ dữ liệu đầu vào rồi chuyển nó thành cấu trúc query.
+If you truly need a prefixed value, compute the complete value in the service and bind it, or let a trusted expression produce the full value in a module-supported position. Do not build JSON strings from input data and pass them as query structure.
 
-Một số API cho phép truyền đối tượng cấu trúc như document hoặc map. Khi chọn thiết kế đó, phải xác định rõ kiểu và các toán tử được phép; khả năng bind một giá trị String không có nghĩa mọi cấu trúc BSON đều mang cùng hợp đồng.
+Some APIs allow passing structured objects such as documents or maps. When choosing that design, clearly specify allowed types and operators; being able to bind a String value does not mean every BSON structure shares the same contract.
 
-## 7. JDBC: named parameters và SQL
+## 7. JDBC: named parameters and SQL
 
 ```java
 import java.util.List;
@@ -225,15 +225,15 @@ public interface ProductJdbcRepository
 }
 ```
 
-Đây là SQL, nên tên bảng và các cột phải đúng với schema. Bộ cột được chọn cũng cần đủ để mapper tạo `ProductRow`; biểu thức bind đúng không khắc phục được một kết quả thiếu cột mà constructor bắt buộc cần.
+This is SQL, so table and column names must match the schema. The selected column set must also be sufficient for the mapper to construct `ProductRow`; a valid bind expression cannot fix a result missing a column required by the constructor.
 
-Spring Data JDBC mô tả dạng biểu thức có tiền tố `:` như bind variable: kết quả SpEL được gán vào một biến bind. Module này sử dụng named parameters. Tài liệu cũng phân biệt dạng biểu thức thay thế nội dung query, có thời điểm đánh giá khác với biểu thức tham số. [JDBC Query Methods](https://docs.spring.io/spring-data/relational/reference/jdbc/query-methods.html).
+Spring Data JDBC describes the `:`-prefixed expression form as a bind variable: the SpEL result is assigned to a bind variable. This module uses named parameters. The documentation also distinguishes query-content substitution expressions, which have different evaluation timing from parameter expressions. [JDBC Query Methods](https://docs.spring.io/spring-data/relational/reference/jdbc/query-methods.html).
 
-Vì vậy, không đổi `:#{#filter.status()}` thành `?#{[0]}` bằng cách sao chép từ MongoDB. Cũng không lấy cú pháp `?` của JDBC driver thuần làm bằng chứng rằng annotation query của Spring Data JDBC hỗ trợ cùng cách khai báo.
+Therefore, do not change `:#{#filter.status()}` to `?#{[0]}` by copying from MongoDB. Nor should you treat raw JDBC driver `?` syntax as proof that Spring Data JDBC's query annotation supports the same declaration style.
 
-Nếu cần tên bảng được tính từ metadata mapping, sử dụng đúng cơ chế template mà phiên bản JDBC hỗ trợ. Không lấy tên bảng tùy ý từ request và đặt vào vị trí này.
+If a table name must be derived from mapping metadata, use the exact template mechanism supported by your JDBC version. Do not take an arbitrary table name from a request and place it there.
 
-## 8. R2DBC: named notation và native bind marker
+## 8. R2DBC: named notation and native bind markers
 
 ```java
 import org.springframework.data.r2dbc.repository.Query;
@@ -253,9 +253,9 @@ public interface ProductR2dbcRepository
 }
 ```
 
-Ở đây tiếp tục dùng mảng argument `[0]`, nhưng marker phía ngoài là `:`. Query không dùng `?#{...}` như ví dụ MongoDB.
+This still uses argument array `[0]`, but the outer marker is `:`. The query does not use `?#{...}` like the MongoDB example.
 
-Một khai báo khác kết hợp giá trị tính bằng biểu thức với named parameter thông thường:
+Another declaration combines an expression-computed value with a regular named parameter:
 
 ```java
 import org.springframework.data.repository.query.Param;
@@ -271,150 +271,150 @@ Flux<ProductRow> searchWithThreshold(
         @Param("minStock") int minStock);
 ```
 
-R2DBC có native bind marker tùy driver, chẳng hạn `$1` trong một số khai báo dành cho PostgreSQL. Khi kết hợp SpEL với tham số thông thường, tài liệu khuyến nghị named notation thay cho native markers để giữ đúng thứ tự bind. [R2DBC Query Methods](https://docs.spring.io/spring-data/relational/reference/r2dbc/query-methods.html).
+R2DBC has driver-specific native bind markers, such as `$1` in some PostgreSQL declarations. When combining SpEL with regular parameters, the documentation recommends named notation instead of native markers to keep bind order accurate. [R2DBC Query Methods](https://docs.spring.io/spring-data/relational/reference/r2dbc/query-methods.html).
 
-Sự tồn tại của `Flux` không làm các marker trở nên giống MongoDB reactive hoặc JPA. Không đưa tác vụ blocking vào biểu thức chỉ vì nó trả về một giá trị nhỏ. Khi truy vấn cần context reactive, phải sử dụng cơ chế context/extension được module hỗ trợ, thay vì giả định dữ liệu trong `ThreadLocal` của lúc tạo pipeline vẫn tồn tại lúc thực thi.
+The presence of `Flux` does not make the markers identical to reactive MongoDB or JPA. Do not put blocking work inside an expression just because it returns a small value. When a query needs reactive context, use the context/extension mechanism supported by the module rather than assuming data in a `ThreadLocal` at pipeline assembly time still exists at execution time.
 
-## 9. Bind giá trị khác với thay thế cấu trúc query
+## 9. Binding values differs from replacing query structure
 
-Xét yêu cầu tìm sản phẩm theo trạng thái:
+Consider a requirement to find products by status:
 
 ```text
-Dữ liệu:             ACTIVE
-Toán tử cố định:     status = ...
-Identifier cố định:  status
+Data:                ACTIVE
+Fixed operator:      status = ...
+Fixed identifier:    status
 ```
 
-Bind `ACTIVE` vào vị trí dữ liệu phù hợp. Nhưng truyền chuỗi `status = 'ACTIVE'` vào một bind parameter không biến chuỗi đó thành một predicate mới.
+Bind `ACTIVE` into the appropriate data position. However, passing the string `status = 'ACTIVE'` into a bind parameter does not turn that string into a new predicate.
 
-| Mong muốn | Cách xử lý phù hợp |
+| Goal | Appropriate handling |
 | --- | --- |
-| So sánh trạng thái với giá trị đầu vào | Bind một String |
-| Lấy ngưỡng từ thuộc tính của DTO | Biểu thức lấy thuộc tính rồi bind kết quả |
-| Bỏ hoặc thêm nhiều predicate tùy bộ lọc | Query builder, Criteria, Specification hoặc fragment theo hỗ trợ của store |
-| Đổi trường sắp xếp từ tùy chọn giao diện | Ánh xạ tùy chọn sang trường được phép và dùng cơ chế sort được hỗ trợ |
-| Đổi tên bảng hoặc collection | Thiết kế mapping/template riêng của store, với nguồn cấu hình tin cậy |
-| Trả một projection khác | Chọn khai báo truy vấn, kiểu trả về và mapping phù hợp |
+| Compare status with an input value | Bind a String |
+| Extract a threshold from a DTO property | Expression reading the property and binding the result |
+| Omit or add multiple predicates depending on filters | Query builder, Criteria, Specification, or fragment supported by the store |
+| Change sort field from a UI option | Map the option to an allowed field and use supported sorting |
+| Change table or collection name | Store-specific mapping/template design with trusted configuration |
+| Return a different projection | Choose appropriate query declaration, return type, and mapping |
 
-Không cố biểu diễn toàn bộ ngôn ngữ lọc trong một biểu thức ba ngôi dài. Khi số tổ hợp điều kiện tăng, truy vấn tạo bằng API chuyên dụng thường làm điều kiện, kiểu dữ liệu và giới hạn của store rõ hơn.
+Do not try to express an entire filtering language inside one long ternary expression. As filter combinations grow, queries constructed with dedicated APIs usually make conditions, data types, and store limits clearer.
 
-Đồng thời, phân biệt hai nơi thực thi:
-
-```text
-Biểu thức SpEL: được đánh giá trong ứng dụng Java.
-JPQL/SQL/MongoDB query: được xử lý bởi provider và/hoặc database.
-```
-
-`stock >= :#{#filter.minStock()}` không có nghĩa SpEL duyệt từng bản ghi rồi kiểm tra tồn kho. Nó tính ngưỡng; việc lọc bản ghi thuộc query của store.
-
-## 10. Evaluation context, kiểu dữ liệu và vòng đời
-
-### 10.1. Biến chỉ tồn tại khi context cung cấp
-
-`#filter`, mảng argument, `#entityName` và các hàm mở rộng không phải một tập biến toàn cục dùng chung cho mọi annotation. Context đánh giá quy định biến, root object và khả năng truy cập property/method. [SpEL Evaluation](https://docs.spring.io/spring-framework/reference/core/expressions/evaluation.html).
-
-Các tiện ích như `principal` hoặc hàm tenant cần cơ chế tích hợp tương ứng. Việc có một bean security trong ứng dụng không đủ để kết luận mọi query expression đều truy cập được nó.
-
-Khi dữ liệu context quyết định phạm vi truy cập, xử lý trường hợp thiếu dữ liệu phải rõ ràng. Không dùng fallback “mọi tenant” hoặc bỏ predicate vì một biến không được cung cấp. Giá trị tenant do client truyền vào cũng không tự trở thành tenant đã được xác thực chỉ vì được bind đúng cú pháp.
-
-### 10.2. Kết quả biểu thức cần đúng kiểu
-
-Với bộ lọc minh họa, kết quả mong muốn là `String` và số nguyên. Nếu biểu thức vô tình tạo chuỗi `"10"` thay cho số `10`, khả năng chuyển đổi và cách so sánh phụ thuộc mapper, provider hoặc driver. Không dựa vào việc một database tự ép kiểu để xem đó là hợp đồng chung của Spring Data.
-
-Tương tự, một collection dùng cho điều kiện `IN` không có nghĩa module có thể thay nó vào mọi dạng danh sách hoặc mọi vị trí trong query. Cần xem cách bind collection của đúng store và ý nghĩa khi collection rỗng.
-
-### 10.3. Parse biểu thức khác với đánh giá ra giá trị
-
-Một đối tượng `ValueExpression` biểu diễn chuỗi đã parse và được đánh giá với `ValueEvaluationContext` cung cấp cho lần đánh giá. Kết quả có thể null hoặc thay đổi theo context. [ValueExpression](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueExpression.html).
-
-Có thể hình dung đường bind theo các bước trách nhiệm:
+At the same time, distinguish the two execution places:
 
 ```text
-Query và biểu thức tin cậy
-  -> nhận diện phần template và phần bind
-  -> lấy argument/context của lần thực thi
-  -> tính các giá trị cần bind
-  -> bind theo cơ chế module/provider/driver
-  -> thực thi query và ánh xạ kết quả
+SpEL expression: evaluated inside the Java application.
+JPQL/SQL/MongoDB query: processed by the provider and/or database.
 ```
 
-Sơ đồ không khẳng định mọi loại template đều được đánh giá lại ở mỗi lần gọi. Một số template cấu trúc có thể được đánh giá trước lần thực thi đầu tiên, trong khi biểu thức giá trị tham số được tính cho lần chạy. Phải xác định loại biểu thức đang dùng trước khi dựa vào một thời điểm đánh giá.
+`stock >= :#{#filter.minStock()}` does not mean SpEL iterates over every record and checks stock. It computes the threshold; filtering records belongs to the store's query.
 
-Cache phần đã parse không đồng nghĩa cache kết quả theo người dùng trước đó. Nếu ứng dụng tự xây lớp mở rộng, không lưu giá trị của một request vào field dùng chung rồi tái sử dụng cho request khác. Với query chứa cả phần dữ liệu và phần đếm, cũng không giả định chúng chỉ làm phát sinh một lần đánh giá hay một lần gọi hàm phụ trợ.
+## 10. Evaluation context, data types, and lifecycle
 
-## 11. Các tình huống dễ đúng cú pháp nhưng sai hành vi
+### 10.1. Variables only exist when supplied by the context
 
-### 11.1. Null không tự tạo điều kiện tùy chọn
+`#filter`, the argument array, `#entityName`, and extension functions are not a single global variable set shared across every annotation. The evaluation context defines variables, the root object, and property/method access capabilities. [SpEL Evaluation](https://docs.spring.io/spring-framework/reference/core/expressions/evaluation.html).
 
-Một biểu thức trả null không tự làm predicate biến mất. Trong SQL/JPQL, so sánh bằng null không tương đương `IS NULL`. MongoDB có quy tắc riêng về null và thuộc tính vắng mặt.
+Utilities such as `principal` or tenant functions require the corresponding integration mechanism. Having a security bean in the application is not enough to conclude that every query expression can access it.
 
-Nếu bộ lọc cho phép bỏ trạng thái, hãy công bố rõ “bỏ trạng thái” nghĩa là không lọc, tìm trạng thái null hay báo dữ liệu thiếu. Ví dụ chính dùng constructor của `ProductFilter` để từ chối status null và tránh việc query phải suy đoán ý nghĩa này.
+When context data governs access scope, handle missing data explicitly. Do not fall back to "all tenants" or drop a predicate because a variable was not supplied. A client-supplied tenant value also does not become an authenticated tenant merely because it was bound with valid syntax.
 
-### 11.2. Bind tham số không xóa ý nghĩa wildcard
+### 10.2. Expression results must have the right type
 
-Một chuỗi được bind an toàn vẫn có thể chứa `%` hoặc `_` mang ý nghĩa trong `LIKE`, hoặc ký tự có ý nghĩa với regex khi query sử dụng regex. Đây là vấn đề ngữ nghĩa của toán tử, khác việc coi dữ liệu thành mã biểu thức.
+With the sample filter, the expected results are a `String` and an integer. If an expression accidentally produces the string `"10"` instead of the number `10`, conversion and comparison behavior depend on the mapper, provider, or driver. Do not rely on one database's implicit casting and treat it as a universal Spring Data contract.
 
-Nếu yêu cầu là tìm ký tự theo nghĩa đen, cần chính sách escape đúng với toán tử và store. Không sao chép hàm escape của context JPA sang MongoDB rồi giả định nó xử lý được regex. Nếu dùng derived query thay cho query khai báo, vẫn cần kiểm tra hợp đồng xử lý giá trị của module đó.
+Similarly, a collection used in an `IN` condition does not mean a module can substitute it into every list form or every position in a query. Check how the specific store binds collections and what an empty collection means.
 
-### 11.3. Page và count phải cùng phạm vi lọc
+### 10.3. Parsing an expression differs from evaluating it to a value
 
-JPA `@Query` có thể khai báo `countQuery` để phục vụ phân trang. Query lấy nội dung và query đếm phải giữ cùng điều kiện nghiệp vụ, đặc biệt khi dùng biểu thức cho tenant hoặc trạng thái. [JPA Query API](https://docs.spring.io/spring-data/jpa/docs/current/api/org/springframework/data/jpa/repository/Query.html).
+A `ValueExpression` object represents the parsed string and is evaluated with the `ValueEvaluationContext` supplied for that evaluation. Results may be null or vary by context. [ValueExpression](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueExpression.html).
 
-Không suy rằng thêm `Pageable` vào mọi phương thức có query String sẽ khiến mọi store tự viết lại query. Với JDBC/R2DBC, phải kiểm tra giới hạn query khai báo của module. Biểu thức bind không tự thêm pagination, sort hoặc mapping projection.
-
-### 11.4. Biểu thức không thay thế auditing và transaction
-
-Tính một giá trị thời gian hoặc username trong query không tự kích hoạt đầy đủ quy trình auditing của entity. Một query cập nhật trực tiếp cũng có thể đi theo đường khác với việc lưu entity. Cần dùng đúng khả năng callback, auditing và transaction của store thay vì suy từ abstraction biểu thức.
-
-## 12. Giữ biểu thức tin cậy và dễ bảo trì
-
-Tách rõ **chuỗi biểu thức** với **giá trị đầu vào**:
+The bind path can be pictured in responsibility steps:
 
 ```text
-Chuỗi biểu thức do ứng dụng định nghĩa: :#{#filter.status()}
-Giá trị client cung cấp:               ACTIVE
+Trusted query and expression
+  -> identify template parts and bind parts
+  -> obtain invocation arguments/context
+  -> compute values to bind
+  -> bind via module/provider/driver mechanism
+  -> execute query and map results
 ```
 
-Không đưa một chuỗi client nhập vào parser SpEL để “hỗ trợ lọc linh hoạt”. Một giá trị đầu vào nhìn giống `#{...}` vẫn nên được giữ là dữ liệu khi hợp đồng chỉ nhận status; không đánh giá lại nó thành biểu thức. Cũng không ghép đầu vào thành một đoạn JPQL, SQL hoặc JSON rồi coi đó là cách bind.
+The diagram does not claim every template type is re-evaluated on every invocation. Some structural templates may be evaluated before the first execution, while parameter value expressions are evaluated per run. Determine which kind of expression you are using before relying on a specific evaluation timing.
 
-Nên giữ các method được biểu thức gọi là các phép lấy hoặc tính dữ liệu nhỏ, không có tác dụng phụ. Nếu biểu thức gọi dịch vụ từ xa, ghi dữ liệu hoặc phụ thuộc trạng thái thay đổi trong quá trình chạy, query trở nên khó dự đoán và khó kiểm chứng. Chuyển việc chuẩn bị dữ liệu về service khi logic đã vượt quá vai trò lấy tham số.
+Caching the parsed part does not mean caching results per previous user. If the application builds custom extensions, do not store a request's value in a shared field and reuse it for another request. For queries containing both a data part and a count part, also do not assume they trigger only a single evaluation or helper call.
 
-Khi điều kiện đơn giản, ưu tiên bind trực tiếp. Khi cần lấy thuộc tính của một đầu vào có cấu trúc, biểu thức ngắn làm khai báo rõ hơn. Khi cần thay đổi cấu trúc query theo nhiều nhánh, dùng cơ chế xây query hoặc fragment phù hợp với store.
+## 11. Situations that are syntactically valid yet behaviorally wrong
 
-## 13. Hướng thực hành và chẩn đoán
+### 11.1. Null does not automatically create an optional condition
 
-Có thể dùng cùng bộ dữ liệu cho bốn ví dụ, trong bốn môi trường tích hợp tương ứng:
+An expression returning null does not automatically make a predicate disappear. In SQL/JPQL, equality comparison with null is not equivalent to `IS NULL`. MongoDB has its own rules for null and missing properties.
 
-| Sản phẩm | Trạng thái | Tồn kho |
+If a filter allows omitting status, specify clearly whether "omitting status" means no filter, matching null status, or reporting missing data. The main example uses `ProductFilter`'s constructor to reject a null status and avoid leaving the query to guess this meaning.
+
+### 11.2. Parameter binding does not strip wildcard meaning
+
+A safely bound string can still contain `%` or `_` with special meaning in `LIKE`, or regex metacharacters when a query uses regex. This is an operator-semantics concern, distinct from treating data as expression code.
+
+If the requirement is literal character matching, use an escaping policy suited to the operator and store. Do not copy a JPA context's escape helper to MongoDB and assume it handles regex. When using derived queries instead of declarative queries, still check that module's value-handling contract.
+
+### 11.3. Page and count must share the same filtering scope
+
+JPA `@Query` can declare `countQuery` for paging. The content query and the count query must keep the same business predicates, especially when using expressions for tenant or status. [JPA Query API](https://docs.spring.io/spring-data/jpa/docs/current/api/org/springframework/data/jpa/repository/Query.html).
+
+Do not assume adding `Pageable` to any method with a query String will make every store rewrite the query automatically. For JDBC/R2DBC, check the module's declarative query limits. Bind expressions do not automatically add pagination, sorting, or projection mapping.
+
+### 11.4. Expressions do not replace auditing and transactions
+
+Computing a timestamp or username in a query does not trigger an entity's full auditing workflow. A direct update query can also follow a different path than saving an entity. Use the store's proper callback, auditing, and transaction capabilities rather than extrapolating from the expression abstraction.
+
+## 12. Keeping expressions trusted and maintainable
+
+Keep **expression strings** clearly separate from **input values**:
+
+```text
+Application-defined expression string: :#{#filter.status()}
+Client-supplied value:                 ACTIVE
+```
+
+Do not feed a client-entered string into a SpEL parser to "support flexible filtering." An input value looking like `#{...}` should remain data when the contract only expects a status; do not re-evaluate it as an expression. Nor should you concatenate input into a JPQL, SQL, or JSON snippet and treat that as binding.
+
+Keep methods invoked by expressions as small, side-effect-free getters or calculations. If an expression calls remote services, writes data, or depends on mutable runtime state, the query becomes unpredictable and hard to verify. Move data preparation into the service layer once logic goes beyond extracting parameters.
+
+When conditions are simple, prefer direct binding. When reading properties from a structured input, a short expression makes the declaration clearer. When query structure must vary across multiple branches, use a query builder or fragment mechanism appropriate to the store.
+
+## 13. Practice and diagnostic guidance
+
+You can use the same dataset across the four examples in their respective integration environments:
+
+| Product | Status | Stock |
 | --- | --- | --- |
 | A | ACTIVE | 5 |
 | B | ACTIVE | 10 |
 | C | ACTIVE | 25 |
 | D | DISABLED | 40 |
 
-Với `ProductFilter("ACTIVE", 10)`, kết quả mong muốn là B và C. Với `ProductFilter("ACTIVE", 20)`, chỉ còn C. Không phụ thuộc thứ tự kết quả nếu query chưa công bố sort.
+With `ProductFilter("ACTIVE", 10)`, the expected results are B and C. With `ProductFilter("ACTIVE", 20)`, only C remains. Do not rely on result order if the query specifies no sort.
 
-Một đợt kiểm chứng sau khi cấu hình ứng dụng nên bao phủ:
+A post-configuration verification pass should cover:
 
-1. Hai lần gọi liên tiếp có bộ lọc khác nhau, để phát hiện giá trị bind bị giữ lại.
-2. Trường hợp ngưỡng bằng đúng tồn kho, để phân biệt `>=` với `>`.
-3. Argument đầu tiên và argument thứ hai, để phát hiện nhầm `?1`, `?0` và `[0]`.
-4. Giá trị có ký tự đặc biệt, để bảo đảm hợp đồng nhận dữ liệu được giữ nguyên.
-5. Kiểu trả về và mapping cột/field, để phân biệt lỗi bind với lỗi ánh xạ kết quả.
-6. Pagination/count và context theo người dùng nếu sản phẩm thực tế sử dụng các tính năng ấy.
+1. Two consecutive calls with different filters, to detect retained bind values.
+2. Boundary case where threshold equals stock, to distinguish `>=` from `>`.
+3. First argument and second argument, to detect `?1`, `?0`, and `[0]` mix-ups.
+4. Values with special characters, to ensure the data contract stays intact.
+5. Return types and column/field mapping, to distinguish bind errors from result mapping errors.
+6. Pagination/count and per-user context if the real product uses those features.
 
-Các điểm chẩn đoán thường gặp:
+Common diagnostic checks:
 
-| Hiện tượng | Hướng kiểm tra |
+| Symptom | Where to check |
 | --- | --- |
-| Không nhận diện query annotation hoặc parser xử lý sai ngôn ngữ | Kiểm tra import `@Query` và module repository |
-| Không tìm được biến `filter` | Kiểm tra `@Param`, cách giữ tên tham số và context |
-| Lỗi truy cập argument hoặc lấy nhầm giá trị | Phân biệt chỉ số query bind với chỉ số mảng argument |
-| Biểu thức cho kết quả đúng nhưng database báo lỗi kiểu | Kiểm tra kiểu kết quả, mapper và kiểu đích của store |
-| Query chạy nhưng thiếu hoặc thừa bản ghi | Kiểm tra null, toán tử, wildcard và điều kiện nghiệp vụ |
-| Kết quả đúng nhưng số lượng trong Page sai | Đối chiếu predicate giữa content query và count query |
-| Chỉ lỗi khi đổi driver R2DBC | Kiểm tra native markers và việc trộn chúng với SpEL |
+| Query annotation not recognized or parser expects wrong language | Check `@Query` import and repository module |
+| Variable `filter` not found | Check `@Param`, parameter-name retention, and context |
+| Argument access error or wrong value retrieved | Distinguish query bind index from argument array index |
+| Expression produces right value but database reports type error | Check result type, mapper, and store target type |
+| Query runs but returns too few or too many records | Check null handling, operators, wildcards, and business conditions |
+| Results are right but total count in Page is wrong | Compare predicates between content query and count query |
+| Fails only after switching R2DBC driver | Check native markers and mixing them with SpEL |
 
-Thử biểu thức bằng một parser độc lập chỉ xác nhận một phần cú pháp và evaluation context do bài thử cung cấp. Nó không chứng minh annotation query được module nhận diện, tham số được bind đúng hoặc database hiểu query cuối cùng.
+Testing an expression with a standalone parser only validates part of the syntax and the evaluation context supplied by the test. It does not prove the query annotation is recognized by the module, parameters are bound properly, or the database understands the final query.
 
-Khi đọc một khai báo `@Query`, hãy xác định lần lượt: module cung cấp annotation, ngôn ngữ query, nguồn của từng giá trị, marker bind và kiểu kết quả. Cách đọc này giúp sử dụng abstraction biểu thức của Spring Data Commons trong đúng phạm vi, đồng thời giữ rõ những phần phụ thuộc khả năng của từng kho dữ liệu.
+When reading a `@Query` declaration, identify in order: the module providing the annotation, the query language, the source of each value, the bind marker, and the result type. Reading in this order keeps Spring Data Commons' expression abstraction within its proper scope while keeping store-specific capabilities clear.

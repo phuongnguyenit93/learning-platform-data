@@ -1,25 +1,25 @@
-# Tách bảng dễ đọc khỏi định dạng xuất dữ liệu có cấu trúc
+# Separating Readable Tables from Structured Data Export Formats
 
-Một command có thể cần hiển thị danh sách cho người đang nhìn terminal và đồng thời cung cấp dữ liệu cho script hoặc hệ thống khác. Hai nhu cầu này dùng cùng một tập dữ liệu nhưng cần cách biểu diễn khác nhau:
+A command may need to display a list for someone looking at a terminal while also providing data to a script or external system. Both needs share the same dataset yet require different representations:
 
-- **Bảng terminal** ưu tiên khả năng đọc: tiêu đề cột, căn lề, đường viền, xuống dòng và độ rộng phù hợp với màn hình.
-- **JSON hoặc CSV** ưu tiên cấu trúc ổn định: tên trường, kiểu dữ liệu, quy tắc escape và khả năng được chương trình khác phân tích.
+- **Terminal tables** prioritize readability: column headers, alignment, borders, line wrapping, and fitting screen width.
+- **JSON or CSV** prioritizes structural stability: field names, data types, escaping rules, and parseability by other programs.
 
-Không nên lấy chuỗi đã định dạng thành bảng rồi cố chuyển nó thành JSON hoặc CSV. Hãy giữ dữ liệu ở dạng có cấu trúc, sau đó chọn bộ trình bày phù hợp với mục đích sử dụng.
+Never take an already-formatted table string and try to parse it into JSON or CSV. Keep data in structured form, then select the appropriate presenter for the intended consumer.
 
-Bài học dùng Spring Shell 4.0.4 làm mốc chính, đồng thời nêu khác biệt API bảng giữa dòng 3.3 và 4.x.
+This lesson uses Spring Shell 4.0.4 as the primary baseline while noting table API differences between the 3.3 and 4.x lines.
 
-## 1. Vì sao cần tách dữ liệu khỏi cách hiển thị?
+## 1. Why Separate Data from Presentation?
 
-Giả sử command `project list` trả về danh sách project:
+Suppose a `project list` command returns a list of projects:
 
-| ID | Tên | Trạng thái |
+| ID | Name | Status |
 |---:|---|---|
 | 101 | billing | ACTIVE |
 | 102 | inventory | PAUSED |
 | 103 | customer-portal | ACTIVE |
 
-Bảng trên phù hợp để đọc trực tiếp. Nhưng nếu một pipeline cần lấy danh sách project để tạo báo cáo, nó cần dữ liệu có cấu trúc như:
+The table above is pleasant for human reading. However, if a pipeline needs the project list to generate a report, it needs structured data such as:
 
 JSON:
 
@@ -52,19 +52,19 @@ id,name,status
 103,customer-portal,ACTIVE
 ```
 
-Nếu command chỉ trả về chuỗi có dấu `|`, khoảng trắng và đường viền, script phải tự phân tích các ký tự trình bày. Việc đó dễ hỏng khi độ rộng terminal, tên cột hoặc kiểu đường viền thay đổi.
+If the command returns only a string containing `|`, spaces, and borders, scripts must parse presentation characters. That breaks easily whenever terminal width, column names, or border styles change.
 
-Nên giữ ba lớp trách nhiệm:
+Maintain three layers of responsibility:
 
-1. **Nguồn dữ liệu:** truy vấn và trả về danh sách đối tượng có kiểu.
-2. **Bộ trình bày:** chuyển dữ liệu thành bảng dành cho terminal.
-3. **Bộ tuần tự hóa:** chuyển dữ liệu thành JSON hoặc CSV để lưu trữ và trao đổi.
+1. **Data source:** queries and returns typed objects.
+2. **Presenter:** transforms data into a table for the terminal.
+3. **Serializer:** transforms data into JSON or CSV for storage and interchange.
 
-Một tập dữ liệu có thể có nhiều cách biểu diễn mà không cần thay đổi logic truy vấn.
+One dataset can have multiple representations without changing query logic.
 
-## 2. Giữ dữ liệu ở dạng có cấu trúc
+## 2. Keeping Data in Structured Form
 
-Ví dụ DTO dùng chung cho các cách xuất:
+Example DTO shared across export paths:
 
 ```java
 public record ProjectRow(
@@ -75,7 +75,7 @@ public record ProjectRow(
 }
 ```
 
-Application service trả về dữ liệu:
+Application service returning data:
 
 ```java
 import java.util.List;
@@ -95,9 +95,9 @@ public class ProjectQueryService {
 }
 ```
 
-DTO này không chứa ký tự đường viền, khoảng trắng căn lề hay chuỗi màu ANSI. `id` vẫn là số nguyên; tên và trạng thái vẫn là dữ liệu văn bản.
+This DTO contains no border characters, alignment padding, or ANSI color sequences. `id` remains an integer; name and status remain plain text fields.
 
-Không nên tạo dữ liệu ngay từ đầu thành chuỗi đã định dạng như:
+Avoid pre-formatting data from the start into strings like:
 
 ```java
 String row = String.format(
@@ -108,18 +108,18 @@ String row = String.format(
 );
 ```
 
-Nếu dùng chuỗi này làm dữ liệu nguồn, bộ xuất JSON không còn biết `id` vốn là số hay trạng thái là một trường riêng. Giữ DTO hoặc domain projection có kiểu sẽ giúp mỗi bộ xuất quyết định cách biểu diễn phù hợp.
+If that string becomes the source data, a JSON exporter no longer knows that `id` was originally a number or that status is a separate field. Keeping a typed DTO or domain projection lets each exporter choose the right representation.
 
-Với dữ liệu phức tạp, có thể tạo DTO xuất riêng để công bố một hợp đồng ổn định cho JSON/CSV. Không nhất thiết phải tuần tự hóa trực tiếp toàn bộ domain entity, vì entity có thể chứa quan hệ nội bộ hoặc trường không nên công khai.
+For complex data, create a dedicated export DTO to publish a stable JSON/CSV contract. You do not have to serialize full domain entities directly, as entities may hold internal relationships or fields that should not be exposed.
 
-## 3. Tạo bảng terminal bằng TableModel và TableBuilder
+## 3. Building Terminal Tables with TableModel and TableBuilder
 
-Spring Shell cung cấp API bảng dạng ASCII để hiển thị dữ liệu theo cột. Hai thành phần cơ bản là:
+Spring Shell provides an ASCII-capable table API for displaying columnar data. The two foundational pieces are:
 
-- `TableModel`: mô tả số hàng, số cột và giá trị tại từng ô.
-- `TableBuilder`: tạo `Table` từ model, đồng thời cấu hình đường viền, căn lề, kích thước và cách ngắt dòng.
+- `TableModel`: describes row count, column count, and the value at each cell.
+- `TableBuilder`: builds a `Table` from the model while configuring borders, alignment, sizing, and wrapping.
 
-Trong Spring Shell 4.x, API bảng thuộc package `org.springframework.shell.jline.tui.table` và module `spring-shell-jline`. Ví dụ dưới đây dùng API 4.x:
+In Spring Shell 4.x, the table API belongs to the `org.springframework.shell.jline.tui.table` package and `spring-shell-jline` module. The example below uses the 4.x API:
 
 ```java
 import java.util.List;
@@ -139,8 +139,8 @@ public class ProjectTableRenderer {
         modelBuilder
             .addRow()
             .addValue("ID")
-            .addValue("Tên")
-            .addValue("Trạng thái");
+            .addValue("Name")
+            .addValue("Status");
 
         for (ProjectRow project : projects) {
             modelBuilder
@@ -159,25 +159,25 @@ public class ProjectTableRenderer {
 }
 ```
 
-`TableModelBuilder` thêm hàng bằng `addRow()` và thêm giá trị vào hàng hiện tại bằng `addValue(...)`. Hàng đầu tiên trong ví dụ là tiêu đề; các hàng tiếp theo chứa dữ liệu project.
+`TableModelBuilder` appends a row via `addRow()` and adds values to the current row via `addValue(...)`. The first row in the example is the header; subsequent rows hold project data.
 
-`TableBuilder` có thể cấu hình nhiều kiểu đường viền:
+`TableBuilder` can configure several border styles:
 
-| Phương thức | Tác dụng |
+| Method | Effect |
 |---|---|
-| `addOutlineBorder(style)` | Vẽ đường viền bao quanh bảng |
-| `addHeaderBorder(style)` | Vẽ viền ngoài và đường phân cách tiêu đề |
-| `addFullBorder(style)` | Vẽ đường viền cho từng ô |
-| `addInnerBorder(style)` | Vẽ đường phân cách bên trong |
-| `addHeaderAndVerticalsBorders(style)` | Vẽ viền ngoài, tiêu đề và đường dọc giữa cột |
+| `addOutlineBorder(style)` | Draws an outer border around the table |
+| `addHeaderBorder(style)` | Draws outer border and header separator |
+| `addFullBorder(style)` | Draws borders around every cell |
+| `addInnerBorder(style)` | Draws inner separators |
+| `addHeaderAndVerticalsBorders(style)` | Draws outer border, header separator, and vertical column dividers |
 
-Một số kiểu `BorderStyle` có sẵn gồm `oldschool`, `fancy_light`, `fancy_heavy`, `fancy_double` và `air`. Chọn kiểu phù hợp với font và terminal mục tiêu; kiểu dùng ký tự box-drawing có thể hiển thị khác nhau trên một số môi trường.
+Built-in `BorderStyle` values include `oldschool`, `fancy_light`, `fancy_heavy`, `fancy_double`, and `air`. Choose a style compatible with target fonts and terminals; box-drawing styles can render differently across environments.
 
-### 3.1. Để Spring Shell render bảng theo chiều rộng terminal
+### 3.1. Letting Spring Shell Render Tables to Terminal Width
 
-Trong Spring Shell 4.x, `Table` triển khai `TerminalSizeAware`. Khi command trả về đối tượng `Table`, result handler tương ứng có thể gọi `render(...)` theo chiều rộng terminal hiện tại.
+In Spring Shell 4.x, `Table` implements `TerminalSizeAware`. When a command returns a `Table` object, the corresponding result handler can call `render(...)` with the current terminal width.
 
-Ví dụ command:
+Example command:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -205,27 +205,27 @@ public class ProjectCommands {
 }
 ```
 
-Cách trả về `Table` cho phép Spring Shell xử lý phần render theo kích thước terminal. Nếu cần tự kiểm tra kết quả trong unit test, có thể gọi `table.render(80)` để cố định chiều rộng đầu ra.
+Returning `Table` lets Spring Shell handle rendering for the terminal dimensions. If you need to verify output directly in a unit test, call `table.render(80)` to fix the output width.
 
-### 3.2. Tùy chỉnh cách định dạng ô
+### 3.2. Customizing Cell Formatting
 
-`TableBuilder` hỗ trợ tùy chỉnh theo `CellMatcher`. Có thể áp dụng formatter, aligner, sizer hoặc text wrapper cho một cột hay nhóm ô phù hợp.
+`TableBuilder` supports customization via `CellMatcher`. You can apply a formatter, aligner, sizer, or text wrapper to a matching column or cell group.
 
-Một số nguyên tắc trình bày hữu ích:
+Useful presentation guidelines:
 
-- Căn phải cột số để người đọc dễ so sánh giá trị.
-- Căn trái tên và mô tả.
-- Giới hạn độ rộng cột chứa văn bản dài.
-- Cho phép xuống dòng ở ranh giới từ khi cần.
-- Chỉ hiển thị các cột phục vụ thao tác hiện tại.
+- Right-align numeric columns so readers can compare values easily.
+- Left-align names and descriptions.
+- Bound the width of columns containing long text.
+- Wrap at word boundaries when needed.
+- Show only columns relevant to the current task.
 
-Theo mặc định, builder dùng `toString()` để định dạng giá trị, tìm cách tận dụng không gian cột, ngắt dòng tại dấu cách và căn trái. Khi dữ liệu có định dạng riêng, hãy cấu hình rõ thay vì dựa vào `toString()`.
+By default, the builder formats values with `toString()`, tries to utilize column space, wraps lines at spaces, and left-aligns. When data requires custom formatting, configure it explicitly instead of relying on `toString()`.
 
-## 4. Xuất JSON từ cùng tập dữ liệu
+## 4. Exporting JSON from the Same Dataset
 
-JSON phù hợp khi dữ liệu có cấu trúc đối tượng, có thể chứa kiểu số, boolean, mảng và đối tượng lồng nhau. Đây là định dạng thuận tiện cho REST client, script, công cụ xử lý dữ liệu và pipeline.
+JSON fits structured object data that may contain numbers, booleans, arrays, and nested objects. It is convenient for REST clients, scripts, data tools, and pipelines.
 
-Ví dụ dùng Jackson 2.x:
+Example using Jackson 2.x:
 
 ```java
 import java.util.List;
@@ -251,19 +251,19 @@ public class ProjectJsonExporter {
 }
 ```
 
-Jackson đọc các trường của DTO và tuần tự hóa thành mảng JSON. `id` là số trong JSON vì thuộc tính Java có kiểu `long`; ứng dụng không phải phân tích lại chuỗi hiển thị trong bảng.
+Jackson reads the DTO fields and serializes them into a JSON array. `id` is a JSON number because the Java property has type `long`; the application never has to re-parse table display strings.
 
-Nếu muốn output gọn cho máy đọc, dùng `writeValueAsString(...)` trực tiếp thay cho `writerWithDefaultPrettyPrinter()`. Pretty printing chỉ thay đổi khoảng trắng và xuống dòng, không thay đổi cấu trúc JSON.
+For compact machine-readable output, use `writeValueAsString(...)` directly instead of `writerWithDefaultPrettyPrinter()`. Pretty printing changes only whitespace and newlines, not JSON structure.
 
-Ví dụ trên dùng namespace Jackson 2 (`com.fasterxml.jackson...`). Nếu dự án Spring Boot 4 sử dụng Jackson 3, hãy dùng module và namespace Jackson 3 theo dependency management của dự án; không trộn các major version của Jackson trong cùng ứng dụng.
+The example above uses the Jackson 2 namespace (`com.fasterxml.jackson...`). If your Spring Boot 4 project uses Jackson 3, use the Jackson 3 module and namespace from your project's dependency management; do not mix Jackson major versions in the same application.
 
-## 5. Xuất CSV từ cùng tập dữ liệu
+## 5. Exporting CSV from the Same Dataset
 
-CSV phù hợp với dữ liệu dạng bảng phẳng, thường được dùng trong spreadsheet, công cụ BI hoặc import/export hàng loạt.
+CSV suits flat tabular data, commonly used in spreadsheets, BI tools, or bulk import/export workflows.
 
-Có thể dùng Jackson CSV để xác định thứ tự cột và hàng tiêu đề:
+You can use Jackson CSV to specify column order and the header row:
 
-Ví dụ dưới đây cũng dùng Jackson 2.x, cùng major version với ví dụ JSON ở phần trước. Hãy dùng module CSV tương ứng với major version Jackson mà ứng dụng đang quản lý.
+The example below also uses Jackson 2.x, matching the major version of the JSON example above. Use the CSV module matching the Jackson major version managed by your application.
 
 ```java
 import java.util.List;
@@ -294,9 +294,9 @@ public class ProjectCsvExporter {
 }
 ```
 
-Schema xác định thứ tự cột `id`, `name`, `status` và `withHeader()` yêu cầu ghi dòng tiêu đề. Thư viện CSV xử lý việc quote và escape các giá trị chứa dấu phẩy, dấu nháy kép hoặc ký tự xuống dòng.
+The schema defines the `id`, `name`, `status` column order, and `withHeader()` emits the header row. The CSV library handles quoting and escaping values containing commas, double quotes, or newlines.
 
-Không nên tự nối chuỗi bằng dấu phẩy:
+Avoid manually joining strings with commas:
 
 ```java
 String csv = project.id() + ","
@@ -304,15 +304,15 @@ String csv = project.id() + ","
     + project.status();
 ```
 
-Nếu tên project chứa dấu phẩy hoặc dấu nháy kép, dòng CSV có thể bị phân cột sai. Dùng thư viện CSV chuyên dụng và kiểm thử các giá trị có ký tự đặc biệt.
+If a project name contains a comma or double quote, the CSV row will split columns incorrectly. Use a dedicated CSV library and test values with special characters.
 
-CSV là định dạng phẳng. Nếu dữ liệu có cấu trúc lồng nhau, hãy quyết định rõ cách chuyển thành cột, ví dụ `owner.name`, `owner.email`, hoặc xuất thành nhiều file liên quan. Đừng phụ thuộc vào `toString()` của object lồng nhau để tạo CSV.
+CSV is a flat format. If data has nested structure, decide explicitly how to flatten it into columns—such as `owner.name`, `owner.email`—or export multiple related files. Do not rely on `toString()` of nested objects to produce CSV.
 
-## 6. Chọn định dạng bằng option của command
+## 6. Selecting Output Format via a Command Option
 
-Có thể cung cấp một option `--format` để người dùng chọn cách biểu diễn. Command truy vấn dữ liệu một lần, sau đó chuyển dữ liệu sang renderer hoặc serializer tương ứng.
+You can provide a `--format` option letting users choose the representation. The command queries data once, then delegates to the corresponding renderer or serializer.
 
-Ví dụ với Spring Shell 4.x:
+Example with Spring Shell 4.x:
 
 ```java
 import java.util.List;
@@ -346,7 +346,7 @@ public class ProjectExportCommands {
             @Option(
                 longName = "format",
                 defaultValue = "table",
-                description = "Định dạng: table, json hoặc csv"
+                description = "Format: table, json, or csv"
             ) String rawFormat) throws Exception {
 
         List<ProjectRow> projects = projectQueryService.findAll();
@@ -356,16 +356,16 @@ public class ProjectExportCommands {
             case "json" -> jsonExporter.export(projects);
             case "csv" -> csvExporter.export(projects);
             default -> throw new IllegalArgumentException(
-                "Định dạng không hợp lệ. Chọn table, json hoặc csv."
+                "Invalid format. Choose table, json, or csv."
             );
         };
     }
 }
 ```
 
-Command trả về `Table` khi người dùng chọn `table`, còn hai định dạng xuất dữ liệu trả về `String`. Spring Shell chọn result handler dựa trên kiểu kết quả thực tế: `Table` được render theo khả năng terminal; chuỗi JSON/CSV được ghi ra output.
+The command returns `Table` when the user chooses `table`, while the two data export formats return `String`. Spring Shell selects a result handler based on the actual return type: `Table` is rendered to terminal capabilities; JSON/CSV strings are written to output.
 
-Cách gọi:
+Invocation examples:
 
 ```text
 project list
@@ -374,77 +374,77 @@ project list --format=json
 project list --format=csv
 ```
 
-Nên giữ giá trị mặc định là `table` nếu command chủ yếu phục vụ người dùng trực tiếp. Trong job tự động, hãy yêu cầu caller chọn định dạng cụ thể để hợp đồng output rõ ràng.
+Keep `table` as the default if the command primarily serves interactive users. In automated jobs, require callers to specify an explicit format so the output contract stays unambiguous.
 
-## 7. Ghi output vào file và giữ stdout sạch
+## 7. Writing Output to Files and Keeping stdout Clean
 
-Trong chế độ non-interactive, có thể chuyển output của command sang file bằng redirection của hệ điều hành:
+In non-interactive mode, command output can be redirected to a file using OS shell redirection:
 
 ```bash
 java -jar project-cli.jar project list --format=json > projects.json
 java -jar project-cli.jar project list --format=csv > projects.csv
 ```
 
-Nếu command hoặc wrapper hỗ trợ option `--output`, có thể ghi trực tiếp vào đường dẫn được chỉ định. Dù chọn cách nào, hãy phân biệt:
+If the command or wrapper supports an `--output` option, it can write directly to the specified path. Either way, keep the streams separate:
 
-- **stdout:** chỉ chứa nội dung JSON hoặc CSV khi được dùng làm dữ liệu đầu ra.
-- **stderr:** chứa log, cảnh báo, thông báo tiến độ và lỗi vận hành.
+- **stdout:** contains only the JSON or CSV payload when used as structured data output.
+- **stderr:** carries logs, warnings, progress messages, and operational errors.
 
-Ví dụ, nếu chương trình in dòng `Đang tải project...` vào stdout trước JSON, file được tạo bằng `>` sẽ không còn là JSON hợp lệ. Không thêm tiêu đề trang trí, bảng ASCII, mã màu ANSI hoặc thông báo hoàn tất vào luồng dữ liệu có cấu trúc.
+For example, if the program prints `Loading projects...` to stdout before JSON, the file created with `>` is no longer valid JSON. Do not inject decorative headers, ASCII banners, ANSI color codes, or completion messages into structured data streams.
 
-Khi ghi file, nên dùng UTF-8 và xử lý rõ trường hợp file đích đã tồn tại. Với thao tác xuất dữ liệu có thể ghi đè file, hãy cung cấp option xác nhận hoặc quy tắc ghi đè rõ ràng.
+When writing files, use UTF-8 and handle existing destination files explicitly. For exports that might overwrite files, provide a confirmation option or clear overwrite policy.
 
-## 8. Phân biệt Table, JSON, CSV và chuỗi thông thường
+## 8. Comparing Table, JSON, CSV, and Plain Strings
 
-| Đặc điểm | Table terminal | JSON | CSV | Chuỗi `toString()` |
+| Characteristic | Terminal table | JSON | CSV | `toString()` string |
 |---|---|---|---|---|
-| Mục đích | Người đọc trên terminal | Trao đổi dữ liệu có cấu trúc | Trao đổi dữ liệu dạng bảng | Debug hoặc mô tả đơn giản |
-| Tiêu đề cột | Có thể có | Tên field | Dòng header tùy chọn | Không có quy ước |
-| Kiểu dữ liệu | Được chuyển thành văn bản để hiển thị | Có thể giữ number, boolean, object, array | Chủ yếu là giá trị văn bản theo cột | Phụ thuộc implementation |
-| Căn lề/đường viền | Có | Không | Không | Không |
-| Phụ thuộc chiều rộng terminal | Có thể có | Không | Không | Không |
-| Phân tích tự động | Không nên dùng | Có | Có | Không có hợp đồng ổn định |
-| Dữ liệu lồng nhau | Khó biểu diễn | Hỗ trợ tự nhiên | Cần làm phẳng | Không có quy tắc |
+| Purpose | Human reading in terminal | Structured data interchange | Tabular data interchange | Debugging or simple description |
+| Column headers | Optional | Field names | Optional header row | No convention |
+| Data types | Converted to text for display | Preserves number, boolean, object, array | Primarily text values by column | Implementation-dependent |
+| Alignment/borders | Yes | No | No | No |
+| Terminal-width dependent | Possibly | No | No | No |
+| Automated parsing | Avoid | Yes | Yes | No stable contract |
+| Nested data | Hard to represent | Supported natively | Must be flattened | No rules |
 
-Không dùng bảng ASCII làm định dạng trao đổi dữ liệu. Cũng không xem `toString()` của DTO là hợp đồng xuất dữ liệu. Nếu một chương trình khác cần đọc kết quả, hãy chọn JSON hoặc CSV và định nghĩa schema phù hợp.
+Never use ASCII tables as a data interchange format, and never treat a DTO's `toString()` as an export contract. When another program consumes the output, choose JSON or CSV and define a clear schema.
 
-## 9. Cách chọn giữa JSON và CSV
+## 9. How to Choose Between JSON and CSV
 
-Chọn JSON khi:
+Choose JSON when:
 
-- Dữ liệu có quan hệ lồng nhau hoặc nhiều kiểu giá trị.
-- Caller cần phân biệt số, boolean, chuỗi, null, mảng và object.
-- Dữ liệu sẽ được truyền giữa các service hoặc API.
-- Cần mở rộng schema mà không phải biến mọi trường thành cột phẳng.
+- Data has nested relationships or heterogeneous value types.
+- Callers must distinguish numbers, booleans, strings, nulls, arrays, and objects.
+- Data moves between services or APIs.
+- The schema needs to evolve without flattening every field into a column.
 
-Chọn CSV khi:
+Choose CSV when:
 
-- Dữ liệu có cấu trúc hàng và cột rõ ràng.
-- Người dùng cần mở bằng spreadsheet.
-- Dữ liệu được nhập vào công cụ phân tích dạng bảng.
-- Schema có số cột ổn định và không cần cấu trúc lồng nhau.
+- Data has a clean row-and-column structure.
+- Users need to open the output in spreadsheets.
+- Data is imported into tabular analytics tools.
+- The schema has a stable column list and no nesting.
 
-Chọn bảng terminal khi:
+Choose a terminal table when:
 
-- Người vận hành cần xem nhanh danh sách.
-- Cần căn lề, phân tách cột hoặc xuống dòng theo chiều rộng màn hình.
-- Output chủ yếu phục vụ phiên shell tương tác.
+- Operators need to scan a list quickly.
+- Alignment, column separation, or screen-width wrapping helps readability.
+- Output primarily serves an interactive shell session.
 
-Nếu cần cả ba, hãy giữ một DTO xuất ổn định và triển khai ba bộ chuyển đổi riêng.
+If all three are needed, keep one stable export DTO and implement three separate converters.
 
-## 10. Khác biệt API bảng giữa Spring Shell 3.3 và 4.x
+## 10. Table API Differences Between Spring Shell 3.3 and 4.x
 
-Khi nâng cấp, cần cập nhật cả dependency và package import:
+When upgrading, update both dependencies and package imports:
 
-| Nội dung | Spring Shell 3.3.x | Spring Shell 4.x |
+| Item | Spring Shell 3.3.x | Spring Shell 4.x |
 |---|---|---|
-| Module bảng | `spring-shell-table` là module riêng | Được hợp nhất vào `spring-shell-jline` |
+| Table module | `spring-shell-table` is a separate module | Merged into `spring-shell-jline` |
 | Package | `org.springframework.shell.table` | `org.springframework.shell.jline.tui.table` |
-| API chính | `TableModel`, `TableModelBuilder`, `TableBuilder`, `Table` | Cùng vai trò, package mới |
-| Dependency khi tự lắp ghép | Thêm `spring-shell-table` | Thêm `spring-shell-jline` |
-| Chạy chỉ với core | Có thể dùng module bảng riêng | Không có API bảng nếu không đưa module JLine vào classpath |
+| Core APIs | `TableModel`, `TableModelBuilder`, `TableBuilder`, `Table` | Same roles, new package |
+| Dependency when assembling manually | Add `spring-shell-table` | Add `spring-shell-jline` |
+| Running with core only | Can use standalone table module | No table API unless the JLine module is on classpath |
 
-Ví dụ import trong 3.3:
+Example imports in 3.3:
 
 ```java
 import org.springframework.shell.table.Table;
@@ -452,7 +452,7 @@ import org.springframework.shell.table.TableBuilder;
 import org.springframework.shell.table.TableModelBuilder;
 ```
 
-Trong 4.x:
+In 4.x:
 
 ```java
 import org.springframework.shell.jline.tui.table.Table;
@@ -460,88 +460,87 @@ import org.springframework.shell.jline.tui.table.TableBuilder;
 import org.springframework.shell.jline.tui.table.TableModelBuilder;
 ```
 
-Spring Shell 4 tách JLine khỏi `spring-shell-core`. Nếu ứng dụng chỉ dùng `SystemShellRunner` và không có dependency `spring-shell-jline`, API bảng của module JLine cũng không có sẵn. Khi cần bảng ASCII, hãy thêm module JLine hoặc chọn một cách trình bày văn bản khác phù hợp với cấu hình dependency.
+Spring Shell 4 separates JLine from `spring-shell-core`. If an application uses only `SystemShellRunner` without the `spring-shell-jline` dependency, the JLine module's table API is unavailable. When an ASCII table is required, add the JLine module or pick a plain-text format suited to your dependency setup.
 
-## 11. ResultHandler và khi nào cần tùy chỉnh
+## 11. ResultHandler and When to Customize It
 
-Spring Shell dùng `ResultHandlerService` để xử lý kết quả trả về từ command. Các `ResultHandler` chuyên biệt có thể xử lý kiểu kết quả cụ thể; ví dụ `Table` triển khai `TerminalSizeAware` để result handler hiển thị theo chiều rộng terminal.
+Spring Shell uses `ResultHandlerService` to process command return values. Specialized `ResultHandler` implementations handle specific return types; for example, `Table` implements `TerminalSizeAware` so the handler renders it to terminal width.
 
-Với một command có option `--format`, dispatch rõ ràng như ví dụ trên thường dễ hiểu và dễ kiểm thử. Nếu nhiều command trả về cùng một kiểu kết quả tùy chỉnh và cần cùng quy tắc trình bày, có thể cân nhắc đăng ký `ResultHandler<T>` riêng cho kiểu đó.
+For a command with a `--format` option, explicit dispatching like the example above is straightforward and easy to test. If many commands return the same custom result type and share identical presentation rules, consider registering a dedicated `ResultHandler<T>` for that type.
 
-Không nên tạo custom result handler chỉ để tuần tự hóa mọi object thành JSON một cách âm thầm. Người gọi command cần biết output đang là bảng, JSON hay CSV; định dạng xuất nên được chọn rõ ràng trong hợp đồng command hoặc cấu hình ứng dụng.
+Do not create a custom result handler just to silently serialize every object into JSON. Command callers need to know whether output is a table, JSON, or CSV; export formats should be selected explicitly in the command contract or application configuration.
 
-## 12. Kiểm thử các bộ xuất
+## 12. Testing the Exporters
 
-Tách renderer và serializer giúp kiểm thử từng phần độc lập.
+Separating renderers and serializers allows testing each piece independently.
 
-Với bảng terminal, kiểm tra:
+For terminal tables, verify:
 
-- Tiêu đề và thứ tự cột đúng.
-- Hàng dữ liệu không bị thiếu.
-- Giá trị null hoặc chuỗi dài được xử lý theo quy tắc trình bày.
-- Bảng có thể render với chiều rộng terminal nhỏ và lớn.
-- Ký tự Unicode hiển thị hợp lý trên môi trường mục tiêu.
+- Column headers and column order are accurate.
+- No data rows are missing.
+- Null values and long strings follow presentation rules.
+- The table renders cleanly at both narrow and wide terminal widths.
+- Unicode characters display reasonably on target environments.
 
-Với JSON, kiểm tra:
+For JSON, verify:
 
-- Kết quả parse lại được.
-- Tên field và kiểu dữ liệu đúng.
-- Giá trị null, số và chuỗi được bảo toàn.
-- Không có log hoặc thông báo tiến độ chen vào stdout.
+- Output parses back cleanly.
+- Field names and data types are accurate.
+- Nulls, numbers, and strings are preserved.
+- No logs or progress messages leak into stdout.
 
-Với CSV, kiểm tra:
+For CSV, verify:
 
-- Dòng header có đúng tên và thứ tự cột.
-- Dữ liệu có dấu phẩy, dấu nháy kép và xuống dòng được escape đúng.
-- Giá trị null và chuỗi rỗng có quy tắc phân biệt rõ.
-- Số và ngày dùng quy ước không phụ thuộc locale của máy.
+- The header row has exact column names and ordering.
+- Values with commas, double quotes, and newlines are properly escaped.
+- Nulls and empty strings follow clear conventions.
+- Numbers and dates use machine-stable, locale-independent formatting.
 
-Không nên chỉ so sánh một bảng ASCII dài theo chuỗi cố định nếu kết quả phụ thuộc terminal width. Có thể gọi `render(80)` trong unit test để cố định chiều rộng, hoặc kiểm tra các thành phần quan trọng của output.
+Do not assert a long ASCII table strictly against a fixed string if output depends on terminal width. Call `render(80)` in unit tests to fix width, or assert key structural parts of the output.
 
-## 13. Các lỗi thường gặp
+## 13. Common Pitfalls
 
-**Dùng chuỗi bảng làm nguồn dữ liệu JSON/CSV.** Khi thay đổi độ rộng hoặc border, parser bên ngoài có thể hỏng. Hãy tuần tự hóa DTO gốc.
+**Using table strings as the source for JSON/CSV.** Changing widths or borders can break external parsers. Serialize the original DTO instead.
 
-**Dựa vào `Object.toString()` để xuất JSON.** `toString()` không bảo đảm tên field, kiểu dữ liệu hay schema ổn định. Dùng serializer có hợp đồng rõ ràng.
+**Relying on `Object.toString()` for JSON export.** `toString()` guarantees neither field names, data types, nor schema stability. Use a serializer with an explicit contract.
 
-**Tự nối CSV bằng dấu phẩy.** Dữ liệu có dấu phẩy, dấu nháy kép hoặc xuống dòng sẽ làm sai cấu trúc. Dùng thư viện CSV.
+**Manually joining CSV with commas.** Fields containing commas, double quotes, or newlines corrupt column alignment. Use a CSV library.
 
-**Dùng định dạng số theo locale trong file máy đọc.** Dấu phẩy thập phân hoặc phân cách hàng nghìn có thể bị hiểu sai. Dùng quy ước ổn định cho JSON/CSV; chỉ định dạng theo locale ở bảng terminal.
+**Using locale-formatted numbers in machine-readable files.** Decimal commas or thousands separators can be misparsed. Use stable conventions for JSON/CSV; apply locale formatting only in terminal tables.
 
-**Xuất object lồng nhau thành một chuỗi không có quy ước.** Với CSV, hãy làm phẳng thành cột rõ ràng; với JSON, giữ cấu trúc object/array.
+**Exporting nested objects as arbitrary strings.** Flatten into explicit columns for CSV; preserve object/array structure for JSON.
 
-**Đưa ANSI color code vào JSON/CSV.** Ký tự điều khiển có thể làm dữ liệu khó đọc hoặc phá công cụ phân tích. Chỉ dùng màu ở lớp trình bày terminal.
+**Putting ANSI color codes into JSON/CSV.** Control characters corrupt data or break parsers. Use colors only in the terminal presentation layer.
 
-**Ghi log vào stdout khi xuất dữ liệu.** Redirection có thể tạo file JSON/CSV không hợp lệ. Dùng stderr cho log và thông báo vận hành.
+**Logging to stdout during data export.** Redirection creates invalid JSON/CSV files. Send logs and operational messages to stderr.
 
-**Quên dependency bảng khi nâng lên 4.x.** Module `spring-shell-table` đã được hợp nhất vào `spring-shell-jline`; cập nhật dependency và package import.
+**Forgetting the table dependency when upgrading to 4.x.** `spring-shell-table` was merged into `spring-shell-jline`; update dependencies and package imports.
 
-**Dùng bảng khi ứng dụng chỉ có core.** API bảng 4.x nằm trong module JLine. Nếu không muốn thêm module này, hãy dùng output văn bản đơn giản hoặc định dạng dữ liệu có cấu trúc.
+**Assuming tables exist in core-only setups.** The 4.x table API lives in the JLine module. If you do not want that module, use simple text output or structured data formats.
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-- [ ] Giữ dữ liệu truy vấn ở dạng DTO/domain projection có kiểu.
-- [ ] Không đưa border, căn lề hoặc mã màu vào DTO.
-- [ ] Dùng `TableModel` và `TableBuilder` cho bảng dành cho terminal.
-- [ ] Cấu hình tiêu đề, đường viền, độ rộng và wrapping theo nhu cầu.
-- [ ] Dùng JSON khi cần cấu trúc dữ liệu hoặc kiểu lồng nhau.
-- [ ] Dùng CSV khi dữ liệu có schema hàng/cột phẳng.
-- [ ] Dùng thư viện tuần tự hóa để xử lý escaping và kiểu dữ liệu.
-- [ ] Cung cấp option `--format` với danh sách giá trị rõ ràng.
-- [ ] Giữ stdout sạch khi xuất JSON/CSV.
-- [ ] Ghi log và thông báo vận hành ra stderr.
-- [ ] Cập nhật package và dependency bảng khi chuyển từ 3.3 lên 4.x.
-- [ ] Kiểm thử riêng renderer, JSON serializer, CSV serializer và luồng command.
-- [ ] Kiểm thử dữ liệu chứa Unicode, dấu phẩy, dấu nháy kép, xuống dòng và null.
+- [ ] Keep queried data in typed DTOs or domain projections.
+- [ ] Do not put borders, alignment padding, or color codes into DTOs.
+- [ ] Use `TableModel` and `TableBuilder` for terminal-facing tables.
+- [ ] Configure headers, borders, widths, and wrapping as needed.
+- [ ] Use JSON when structured or nested types are required.
+- [ ] Use CSV when data has a flat row/column schema.
+- [ ] Use serialization libraries to handle escaping and data types.
+- [ ] Provide a `--format` option with an explicit list of supported values.
+- [ ] Keep stdout clean when emitting JSON or CSV.
+- [ ] Send logs and operational notices to stderr.
+- [ ] Update table packages and dependencies when migrating from 3.3 to 4.x.
+- [ ] Test table renderers, JSON serializers, CSV serializers, and command flows independently.
+- [ ] Test inputs containing Unicode, commas, double quotes, newlines, and nulls.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-- [Spring Shell 3.3 — Package `org.springframework.shell.table`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/package-summary.html): các kiểu `Table`, `TableModel`, `TableBuilder`, formatter và chiến lược căn lề.
-- [Spring Shell 3.3 — TableBuilder API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/TableBuilder.html): cách tạo bảng và cấu hình đường viền.
-- [Spring Shell 4.x — TableBuilder API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableBuilder.html): API bảng trong package JLine của Spring Shell 4.
-- [Spring Shell 4.x — Table API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/Table.html): render bảng theo chiều rộng được cung cấp.
-- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): module `spring-shell-table` được hợp nhất vào `spring-shell-jline` và thay đổi package API.
-- [Jackson Dataformats — CSV](https://github.com/FasterXML/jackson-dataformats-text/tree/2.x/csv): tuần tự hóa dữ liệu Java sang CSV và cấu hình schema.
+- [Spring Shell 3.3 — Package `org.springframework.shell.table`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/package-summary.html): `Table`, `TableModel`, `TableBuilder`, formatters, and alignment strategies.
+- [Spring Shell 3.3 — TableBuilder API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/table/TableBuilder.html): building tables and configuring borders.
+- [Spring Shell 4.x — TableBuilder API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableBuilder.html): table API in Spring Shell 4's JLine package.
+- [Spring Shell 4.x — Table API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/Table.html): rendering tables to the supplied width.
+- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): `spring-shell-table` merged into `spring-shell-jline` and API package changes.
+- [Jackson Dataformats — CSV](https://github.com/FasterXML/jackson-dataformats-text/tree/2.x/csv): serializing Java data to CSV and configuring schemas.
 
-Hãy truy vấn dữ liệu một lần, giữ nó ở dạng có cấu trúc và chọn cách biểu diễn tại biên CLI. Bảng ASCII phục vụ người đọc terminal; JSON và CSV phục vụ chương trình khác. Sự tách biệt này giúp giao diện có thể thay đổi mà không làm hỏng hợp đồng dữ liệu mà script hoặc hệ thống tích hợp đang sử dụng.
-
+Query data once, keep it structured, and choose the representation at the CLI boundary. ASCII tables serve terminal readers; JSON and CSV serve other programs. This separation allows the UI to evolve without breaking the data contracts relied upon by scripts and integrations.

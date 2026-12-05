@@ -1,149 +1,149 @@
-# Số lượt truy cập, số bản ghi và dung lượng dữ liệu thực tế
+# Store Round Trips, Record Counts, and Actual Data Volume
 
-## 1. Một lần gọi repository có thể tạo nhiều loại chi phí
+## 1. A Single Repository Call Can Incur Multiple Types of Cost
 
-Trong chương **Hiệu năng** của **SPRING_DATA_COMMONS**, không nên đánh giá truy cập dữ liệu chỉ bằng số phương thức repository được gọi. Các abstraction như CRUD, derived queries, Page, Slice, projection và scrolling mô tả hợp đồng ở tầng Java; lượng công việc thực tế còn phụ thuộc module, mapping, driver và store.
+In the **Performance** chapter of **SPRING_DATA_COMMONS**, data access should not be evaluated solely by the number of repository methods invoked. Abstractions such as CRUD, derived queries, `Page`, `Slice`, projections, and scrolling describe contracts at the Java layer; the actual amount of work also depends on the module, mapping, driver, and store.
 
-Một lời gọi có thể kéo theo:
+A single call may trigger:
 
-- Truy vấn lấy nội dung.
-- Truy vấn đếm hoặc kiểm tra tồn tại.
-- Các lần tải quan hệ khi ánh xạ hay serialize.
-- Những đợt lấy thêm dữ liệu từ cursor.
-- Chuyển đổi và materialize nhiều đối tượng hơn dữ liệu API cần.
-- Truyền các field lớn dù ứng dụng chỉ sử dụng vài field nhỏ.
+- A query to fetch content.
+- A count or existence-check query.
+- Relationship loads during mapping or serialization.
+- Subsequent batches fetched from a cursor.
+- Converting and materializing more objects than the API data requires.
+- Transferring large fields even though the application only uses a few small ones.
 
-Cần quan sát ít nhất ba trục:
+At least three axes should be observed:
 
 ~~~text
-Số lượt tương tác với store
-Số bản ghi được xét, trả về và materialize
-Dung lượng được truyền, cấp phát và trả cho client
+Number of interactions with the store
+Number of records examined, returned, and materialized
+Data volume transferred, allocated, and returned to the client
 ~~~
 
-Tối ưu một trục không bảo đảm hai trục còn lại cùng giảm. Một truy vấn duy nhất vẫn có thể đọc quá nhiều dữ liệu; một projection nhỏ vẫn có thể lặp lại hàng chục lần.
+Optimizing one axis does not guarantee the other two will decrease alongside it. A single query can still read too much data; a small projection can still be repeated dozens of times.
 
-## 2. Định nghĩa đơn vị đo trước khi so sánh
+## 2. Define Measurement Units Before Comparing
 
-Từ “lượt truy cập” dễ bị dùng cho những việc khác nhau:
+The phrase "round trip" or "access" is easily applied to different things:
 
-| Ký hiệu | Đại lượng | Ví dụ |
+| Symbol | Quantity | Example |
 | --- | --- | --- |
-| C_repository | Số lời gọi API repository trong phạm vi đo | Một lần gọi findByStatus |
-| Q_command | Số thao tác truy vấn/command logic gửi xuống store | SELECT nội dung, COUNT, truy vấn tải quan hệ |
-| R_roundtrip | Số lượt trao đổi qua mạng theo cách đo của driver/protocol | Thực thi command và các lần lấy thêm cursor |
-| N_examined | Số đơn vị dữ liệu engine phải kiểm tra | Hàng, document hoặc index entry theo metric của engine |
-| N_returned | Số hàng/document trả từ store | 50 hàng nội dung và các kết quả phụ |
-| N_materialized | Số đối tượng được tạo hoặc nạp ở tầng ứng dụng | Entity, quan hệ, projection, value object |
-| N_api | Số phần tử nghiệp vụ trả cho client | 50 dòng hóa đơn |
-| B_store | Dung lượng truyền giữa store và ứng dụng | Payload thực sự tại ranh giới được đo |
-| B_api | Dung lượng phản hồi ứng dụng gửi cho client | JSON trước hoặc sau nén, phải ghi rõ |
-| H_allocated | Bộ nhớ được cấp phát để xử lý request | Entity, buffer, chuỗi, DTO và serializer |
+| C_repository | Number of repository API calls within the measured scope | One call to findByStatus |
+| Q_command | Number of logical query/command operations sent to the store | Content SELECT, COUNT, relationship-loading query |
+| R_roundtrip | Number of network exchanges as measured by the driver/protocol | Command execution and subsequent cursor fetches |
+| N_examined | Number of data units the engine must inspect | Rows, documents, or index entries per engine metric |
+| N_returned | Number of rows/documents returned from the store | 50 content rows and auxiliary results |
+| N_materialized | Number of objects created or populated in the application layer | Entities, relationships, projections, value objects |
+| N_api | Number of business items returned to the client | 50 invoice lines |
+| B_store | Data volume transferred between the store and the application | Actual payload at the measured boundary |
+| B_api | Response size sent by the application to the client | JSON before or after compression, must be specified |
+| H_allocated | Memory allocated to process the request | Entities, buffers, strings, DTOs, and serializer |
 
-Q_command không nhất thiết bằng R_roundtrip. Một cursor có thể cần nhiều đợt lấy dữ liệu cho cùng một truy vấn. Cơ chế batching và protocol cũng làm quan hệ giữa command và lượt mạng thay đổi.
+Q_command does not necessarily equal R_roundtrip. A cursor may require multiple fetch batches for the same query. Batching mechanisms and protocols also alter the relationship between commands and network trips.
 
-N_examined phải có đơn vị rõ. Một engine có thể báo riêng index entries examined và documents examined. Không gộp chúng rồi gọi tất cả là “số bản ghi trả về”.
+N_examined must have clear units. An engine may report index entries examined and documents examined separately. Do not combine them and call all of it "returned record count."
 
-N_returned và N_materialized cũng khác nhau. Một hàng kết quả join có thể chứa dữ liệu cho nhiều đối tượng, còn nhiều hàng có thể được hợp nhất thành cùng một aggregate root.
+N_returned and N_materialized are also different. One joined result row may contain data for multiple objects, while multiple rows may be consolidated into the same aggregate root.
 
-### Đặt ranh giới đo
+### Set Measurement Boundaries
 
-Ví dụ một phạm vi phù hợp là:
+An example of an appropriate scope is:
 
 ~~~text
-Từ lúc nhận request danh sách hóa đơn
-đến khi hoàn tất serialize phản hồi.
+From receiving the invoice list request
+until completing response serialization.
 ~~~
 
-Nếu chỉ đo quanh lời gọi repository, bạn có thể bỏ qua các truy vấn phát sinh sau đó khi mapper hoặc serializer truy cập quan hệ.
+If you only measure around the repository call, you may miss queries triggered afterward when the mapper or serializer accesses relationships.
 
-Nếu đo cả request, cần tách các truy cập ngoài store đang phân tích, chẳng hạn cache, dịch vụ ngoài và ghi log nghiệp vụ. Mỗi con số phải có cùng phạm vi trước khi được so sánh.
+If you measure the entire request, isolate accesses outside the store under analysis, such as caches, external services, and business logging. Every number must share the same scope before being compared.
 
-## 3. Theo dõi toàn bộ đường đi của dữ liệu
+## 3. Trace the Entire Data Path
 
 ~~~mermaid
 flowchart LR
     A[Request] --> B[Service]
     B --> C[Repository]
-    C --> D[Driver và store]
-    D --> E[Hàng hoặc document]
-    E --> F[Mapping và conversion]
-    F --> G[Entity hoặc projection]
-    G --> H[DTO và serializer]
+    C --> D[Driver and store]
+    D --> E[Rows or documents]
+    E --> F[Mapping and conversion]
+    F --> G[Entity or projection]
+    G --> H[DTO and serializer]
     H --> I[Response]
-    G -. tải quan hệ .-> D
+    G -. load relationships .-> D
 ~~~
 
-Các điểm có thể phát sinh chi phí:
+Points where cost can arise:
 
-1. Store quét hoặc tìm dữ liệu theo index.
-2. Driver nhận kết quả, có thể theo nhiều batch.
-3. Mapping tạo object graph và thực hiện conversion.
-4. Mapper đọc thêm quan hệ.
-5. Serializer có thể tiếp tục truy cập thuộc tính.
-6. Response được mã hóa và có thể được nén.
+1. The store scans or looks up data via an index.
+2. The driver receives results, possibly in multiple batches.
+3. Mapping builds the object graph and performs conversions.
+4. The mapper reads additional relationships.
+5. The serializer may continue accessing properties.
+6. The response is encoded and possibly compressed.
 
-Trong mô hình reactive hoặc streaming, nhiều bước có thể chồng lấp theo thời gian. Vì vậy, không cộng mọi duration đo được ở các tầng như thể chúng đều độc lập.
+In reactive or streaming models, many steps can overlap in time. Therefore, do not sum all durations measured across layers as if they were all independent.
 
-Một span repository bao trùm span driver đã chứa thời gian của driver. Cộng cả hai sẽ đếm trùng.
+A repository span that encloses a driver span already includes the driver's time. Summing both will double-count.
 
-## 4. Ví dụ: API trả 50 hóa đơn nhưng tải nhiều hơn 50 dòng
+## 4. Example: An API Returns 50 Invoices but Loads More Than 50 Rows
 
-Giả sử giao diện chỉ cần:
+Suppose the UI only needs:
 
 ~~~text
-ID hóa đơn, số hóa đơn, thời điểm tạo, tổng tiền.
+Invoice ID, invoice number, creation timestamp, total amount.
 ~~~
 
-Entity Invoice còn chứa ghi chú dài, dữ liệu mở rộng và một quan hệ Customer. Service lấy 50 hóa đơn rồi mapper đọc tên khách hàng, trong một cấu hình mà việc đó gây thêm truy vấn cho từng khách hàng.
+The `Invoice` entity also contains long notes, extended data, and a `Customer` relationship. The service fetches 50 invoices and then the mapper reads each customer's name, in a configuration where doing so triggers an extra query per customer.
 
-Các giả định minh họa:
+Illustrative assumptions:
 
-- Một query nội dung trả 50 hóa đơn.
-- Có một query đếm tổng số hóa đơn phù hợp.
-- 50 hóa đơn tham chiếu 50 khách hàng khác nhau.
-- Mỗi khách hàng được tải bằng một query bổ sung.
-- Mỗi hóa đơn truyền khoảng 32 KiB dữ liệu.
-- Mỗi khách hàng truyền khoảng 2 KiB dữ liệu.
-- Một dòng projection cần khoảng 256 byte.
+- One content query returns 50 invoices.
+- There is one query counting the total matching invoices.
+- The 50 invoices reference 50 distinct customers.
+- Each customer is loaded by one additional query.
+- Each invoice transfers about 32 KiB of data.
+- Each customer transfers about 2 KiB of data.
+- One projection row requires about 256 bytes.
 
-Đây là số liệu giả định để phân tích, không phải kết quả đo của dự án.
+These are hypothetical numbers for analysis, not measured project results.
 
-### Ba phương án
+### Three Options
 
-| Phương án | Q_command theo giả định | Dữ liệu trả về từ các query nội dung | Payload nội dung ước tính |
+| Option | Assumed Q_command | Data Returned from Content Queries | Estimated Content Payload |
 | --- | --- | --- | --- |
-| Page entity, tải từng customer | 1 nội dung + 1 count + 50 customer = 52 | 50 invoice + 50 customer | Khoảng 1,66 MiB |
-| Page projection đủ field | 1 nội dung + 1 count = 2 | 50 dòng projection | Khoảng 12,5 KiB |
-| Slice projection có một hàng nhìn trước | 1 nội dung | 51 dòng projection được lấy để xác định còn dữ liệu | Khoảng 12,75 KiB |
+| Entity Page, loading each customer | 1 content + 1 count + 50 customer = 52 | 50 invoices + 50 customers | About 1.66 MiB |
+| Field-sufficient projection Page | 1 content + 1 count = 2 | 50 projection rows | About 12.5 KiB |
+| Projection Slice with one lookahead row | 1 content | 51 projection rows fetched to check if more data exists | About 12.75 KiB |
 
-Các con số payload chưa cộng header, metadata, kết quả scalar của count và chi tiết protocol. Chúng cũng chưa nói payload có được nén hay không.
+The payload numbers exclude headers, metadata, scalar count results, and protocol details. They also do not specify whether the payload is compressed.
 
-Trong bảng:
+In the table:
 
 ~~~text
-50 × 32 KiB + 50 × 2 KiB = 1700 KiB ≈ 1,66 MiB
-50 × 256 byte = 12800 byte = 12,5 KiB
-51 × 256 byte = 13056 byte = 12,75 KiB
+50 × 32 KiB + 50 × 2 KiB = 1700 KiB ≈ 1.66 MiB
+50 × 256 bytes = 12800 bytes = 12.5 KiB
+51 × 256 bytes = 13056 bytes = 12.75 KiB
 ~~~
 
-Một KiB bằng 1024 byte; một MiB bằng 1024 KiB. Cần phân biệt với KB/MB thập phân khi ghi báo cáo.
+One KiB equals 1024 bytes; one MiB equals 1024 KiB. Distinguish these from decimal KB/MB when writing reports.
 
-### Đừng biến ví dụ thành cam kết của framework
+### Do Not Turn an Example into a Framework Guarantee
 
-Bảng trên giả định cách triển khai và dữ liệu cụ thể:
+The table above assumes a specific implementation and dataset:
 
-- Page không phải lúc nào cũng thực hiện count query.
-- Slice không có cùng chiến lược nhìn trước ở mọi module.
-- Cache hoặc batch fetching có thể thay đổi số query quan hệ.
-- Projection không phải lúc nào cũng giảm field vật lý như mong đợi.
-- R_roundtrip có thể khác Q_command.
+- `Page` does not always execute a count query.
+- `Slice` does not use the exact same lookahead strategy in every module.
+- Caches or batch fetching can change the number of relationship queries.
+- Projections do not always reduce physical fields as expected.
+- R_roundtrip may differ from Q_command.
 
-Chỉ dùng số đo thực tế để kết luận một triển khai đang có chi phí bao nhiêu.
+Use only actual measurements to conclude how much a given implementation costs.
 
-## 5. Đo số lượt truy cập: không dừng ở số lời gọi Java
+## 5. Measuring Store Interactions: Do Not Stop at Java Call Counts
 
-Xét một đoạn mã dạng:
+Consider a snippet like:
 
 ~~~java
 Page<Invoice> page = repository.findByStatus(status, pageable);
@@ -157,119 +157,119 @@ List<InvoiceDto> result = page.getContent().stream()
         .toList();
 ~~~
 
-Đây là mã minh họa; domain, DTO và mapping phải được định nghĩa theo module cụ thể.
+This is illustrative code; domain types, DTOs, and mappings must be defined according to the specific module.
 
-Service chỉ gọi repository một lần, nhưng getCustomer hoặc việc đọc field bên trong customer có thể kích hoạt tải dữ liệu tùy mapping và trạng thái của entity.
+The service calls the repository only once, yet `getCustomer` or reading fields inside customer may trigger data loading depending on the mapping and entity state.
 
-Để phát hiện N+1, cần quan sát cả:
+To detect N+1, observe all of the following:
 
 ~~~text
-Query gốc
-Query phụ trong mapper
-Query phụ trong serializer
-Truy vấn metadata như count
+Root query
+Auxiliary queries in mapper
+Auxiliary queries in serializer
+Metadata queries such as count
 ~~~
 
-Không phải mọi trường hợp truy cập quan hệ đều tạo N query. Cache, eager loading, batch fetching hoặc dữ liệu đã có trong persistence context có thể thay đổi hành vi. Vấn đề là phải đo đường chạy thật với fixture đủ lớn và trạng thái được kiểm soát.
+Not every relationship access creates N queries. Caching, eager loading, batch fetching, or data already present in the persistence context can alter the behavior. The point is to measure the real execution path with a sufficiently large fixture and controlled state.
 
-### Một cách đọc dấu hiệu
+### One Way to Read the Signal
 
-Giữ nguyên cấu trúc request, tăng kích thước trang từ 10 lên 20 rồi 50:
+Keeping the request structure unchanged, increase page size from 10 to 20 and then 50:
 
-| Kích thước trang | Số query minh họa |
+| Page Size | Illustrative Query Count |
 | --- | --- |
 | 10 | 12 |
 | 20 | 22 |
 | 50 | 52 |
 
-Mẫu tăng gần tuyến tính này gợi ý một query bổ sung trên mỗi phần tử. Nó là dấu hiệu để điều tra, chưa thay thế việc xác định query và điểm gọi cụ thể.
+This near-linear growth pattern suggests one additional query per element. It is a signal to investigate, not a substitute for identifying the specific query and call site.
 
-Nếu query count được tối ưu hoặc quan hệ có dùng lại customer, dãy số có thể khác. Đừng yêu cầu mọi lỗi N+1 phải tạo đúng công thức N + 2.
+If the count query is optimized away or relationships reuse customers, the sequence may differ. Do not insist that every N+1 bug must produce the exact formula N + 2.
 
-## 6. Phân biệt số bản ghi quét, trả về và hiển thị
+## 6. Distinguishing Records Scanned, Returned, and Displayed
 
-Giả sử endpoint trả đúng 50 hóa đơn.
+Suppose the endpoint returns exactly 50 invoices.
 
-### Trường hợp lọc không hiệu quả
+### Inefficient Filtering Case
 
-Store có thể phải xét nhiều hàng hoặc document mới tìm được 50 kết quả phù hợp. N_api bằng 50 không chứng minh N_examined nhỏ.
+The store may have to inspect many rows or documents before finding 50 matching results. N_api equal to 50 does not prove N_examined is small.
 
-Một chỉ báo đơn giản, khi các đơn vị đo tương thích và N_returned lớn hơn 0, là:
-
-~~~text
-Tỷ lệ xét/trả = N_examined / N_returned
-~~~
-
-Tỷ lệ cao là tín hiệu cần đọc kế hoạch thực thi, điều kiện lọc và index. Nó không tự chứng minh query sai; một số nghiệp vụ hợp lệ cần xử lý nhiều dữ liệu.
-
-Với query trả về 0 phần tử, báo N_examined riêng thay vì tạo một tỷ lệ chia cho 0 hoặc gán giá trị tùy ý.
-
-### Trường hợp join làm tăng số hàng
-
-50 hóa đơn có trung bình 10 chi tiết mỗi hóa đơn. Một query join có thể trả khoảng 500 hàng kết quả trước khi ORM hợp nhất root entity.
-
-Nếu cùng join thêm một collection độc lập có 3 phần tử mỗi hóa đơn, một hình dạng join hợp lệ có thể tạo khoảng:
+A simple indicator, when measurement units are compatible and N_returned is greater than 0, is:
 
 ~~~text
-50 × 10 × 3 = 1500 hàng
+Examine-to-return ratio = N_examined / N_returned
 ~~~
 
-Khả năng thực thi, giới hạn mapping và cách xử lý của provider phải được kiểm tra; không phải mọi kiểu fetch nhiều collection đều được cho phép.
+A high ratio signals a need to inspect the execution plan, filter predicates, and indexes. It does not by itself prove the query is wrong; some valid business logic requires processing a lot of data.
 
-Dù ứng dụng cuối cùng nhận 50 root entity, dữ liệu lặp ở mức hàng vẫn có thể đã đi qua mạng và bộ giải mã. Root entity được deduplicate không đồng nghĩa payload vật lý cũng được loại lặp.
+For queries returning 0 elements, report N_examined separately instead of creating a division-by-zero ratio or assigning an arbitrary value.
 
-### Query đếm có thể trả một hàng nhưng làm nhiều việc
+### Joins Increasing Row Counts
 
-Một count query thường trả một giá trị scalar. Điều đó không có nghĩa engine chỉ kiểm tra một hàng.
+50 invoices have an average of 10 line items per invoice. A join query can return around 500 result rows before the ORM consolidates root entities.
 
-Cần tách:
+If you also join another independent collection with 3 elements per invoice, a valid join shape could produce roughly:
 
 ~~~text
-Số hàng kết quả của count: thường rất nhỏ.
-Lượng dữ liệu engine phải xử lý để tính count: phụ thuộc query và store.
+50 × 10 × 3 = 1500 rows
 ~~~
 
-Không suy ra chi phí count từ kích thước response của nó.
+Executability, mapping limits, and provider handling must be checked; not every multi-collection fetch style is allowed.
 
-## 7. Dung lượng dữ liệu cần đo ở đúng ranh giới
+Even though the application ultimately receives 50 root entities, row-level duplicated data may still have traveled across the network and decoder. Deduplicated root entities do not mean the physical payload was also deduplicated.
 
-Cùng một request có thể có nhiều con số dung lượng hợp lệ:
+### Count Queries Can Return One Row Yet Do Heavy Work
 
-| Ranh giới | Đại lượng cần ghi rõ |
+A count query typically returns a single scalar value. That does not mean the engine only inspected one row.
+
+Separate:
+
+~~~text
+Result row count of count: usually very small.
+Amount of data the engine must process to compute count: depends on the query and store.
+~~~
+
+Do not infer count cost from the size of its response.
+
+## 7. Data Volume Must Be Measured at the Right Boundary
+
+The same request can have multiple valid size figures:
+
+| Boundary | Quantity to Specify |
 | --- | --- |
-| Store → driver | Payload protocol, có hoặc không tính header/nén |
-| Driver → mapping | Dữ liệu đã giải mã và các buffer |
-| Trong heap | Entity graph, DTO, chuỗi và object trung gian |
-| Ứng dụng → client | JSON hoặc định dạng khác trước/sau nén |
-| Hạ tầng mạng | Byte thực truyền theo công cụ đang dùng |
+| Store → driver | Protocol payload, with or without headers/compression |
+| Driver → mapping | Decoded data and buffers |
+| In heap | Entity graph, DTOs, strings, and intermediate objects |
+| Application → client | JSON or other format before/after compression |
+| Network infrastructure | Actual bytes transferred according to the tool used |
 
-Một response JSON nhỏ không chứng minh ứng dụng đã tải ít dữ liệu từ store. Entity có thể chứa field lớn bị bỏ khi serialize nhưng vẫn đã được truyền và materialize.
+A small JSON response does not prove the application loaded little data from the store. The entity may contain large fields that are omitted during serialization yet were still transferred and materialized.
 
-Ngược lại, giảm B_store không bảo đảm H_allocated giảm cùng tỷ lệ. Một biểu diễn lưu trữ ngắn có thể được chuyển thành nhiều object hoặc chuỗi trong Java.
+Conversely, reducing B_store does not guarantee H_allocated decreases proportionally. A compact storage representation can expand into many Java objects or strings.
 
-### Ước lượng trước khi đo
+### Estimating Before Measuring
 
-Có thể dùng:
+You can use:
 
 ~~~text
-B_payload ≈ tổng trên từng loại bản ghi
-            (số lượng × kích thước truyền trung bình của loại đó)
+B_payload ≈ sum over each record type
+            (count × average transfer size of that type)
 ~~~
 
-Đây là ước lượng để tìm khu vực đáng chú ý, không thay thế số đo. Nó chưa phản ánh đầy đủ:
+This is an estimate for locating hotspots, not a replacement for measurement. It does not fully reflect:
 
-- Dữ liệu biến thiên theo từng bản ghi.
-- Dữ liệu lặp do join.
+- Per-record data variability.
+- Duplicated data caused by joins.
 - Protocol metadata.
-- Nén.
-- Biểu diễn kiểu dữ liệu.
+- Compression.
+- Data type representations.
 - Cursor batching.
 
-Không dùng kích thước một entity rỗng hoặc một JSON mẫu nhỏ làm đại diện cho toàn bộ dữ liệu sản xuất.
+Do not use the size of an empty entity or a tiny sample JSON as representative of full production data.
 
-## 8. Dùng projection để giảm dữ liệu cần lấy
+## 8. Using Projections to Reduce Fetched Data
 
-Nếu giao diện chỉ cần vài thuộc tính, có thể diễn đạt hợp đồng đọc bằng projection:
+If the UI only needs a few attributes, the read contract can be expressed with a projection:
 
 ~~~java
 import java.math.BigDecimal;
@@ -287,7 +287,7 @@ public interface InvoiceRow {
 }
 ~~~
 
-Repository minh họa:
+Illustrative repository:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -307,231 +307,231 @@ public interface InvoiceRepository extends Repository<Invoice, Long> {
 }
 ~~~
 
-Ví dụ giả định domain có các property tương ứng và module hỗ trợ kiểu truy vấn, projection, paging đã khai báo. Nếu gọi phương thức thứ hai với Pageable không có sort bổ sung, thứ tự tĩnh trong tên phương thức thể hiện createdAt DESC, id DESC.
+The example assumes the domain has the corresponding properties and the module supports the declared query style, projection, and paging. If calling the second method with an unsorted `Pageable`, the static ordering in the method name expresses `createdAt DESC, id DESC`.
 
-Lợi ích mong muốn là chỉ lấy dữ liệu cần cho dòng danh sách. Để chứng minh điều đó, cần xem query hoặc command thực tế và lượng dữ liệu trả về.
+The intended benefit is fetching only the data needed for a list row. To prove it, inspect the actual query or command and the amount of data returned.
 
-### Những điểm projection chưa tự bảo đảm
+### Things Projections Do Not Guarantee Automatically
 
-- Projection lồng nhau có thể kéo theo join hoặc tải quan hệ rộng hơn.
-- Open projection có biểu thức có thể hạn chế khả năng tối ưu field.
-- Một custom implementation có thể vẫn tải entity đầy đủ rồi mới chuyển đổi.
-- Converter hoặc mapping có thể tạo thêm dữ liệu trung gian.
-- Thông tin sort hoặc keyset có thể yêu cầu field không hiển thị.
+- Nested projections may pull in joins or broader relationship loading.
+- Open projections with expressions can restrict field optimization capabilities.
+- A custom implementation may still load the full entity and convert afterward.
+- Converters or mapping may create additional intermediate data.
+- Sort or keyset information may require fields that are not displayed.
 
-Projection là công cụ mô tả nhu cầu dữ liệu, không phải bằng chứng đo lường rằng store luôn trả đúng số byte tối thiểu.
+A projection is a tool for describing data needs, not measurement proof that the store always returns the exact minimum number of bytes.
 
-## 9. Page, Slice và scrolling thay đổi chi phí thế nào?
+## 9. How `Page`, `Slice`, and Scrolling Change Costs
 
-### Page khi sản phẩm cần tổng số
+### `Page` When the Product Needs a Total Count
 
-Page cung cấp nội dung cùng metadata về tổng số phần tử/trang. Để có tổng số, implementation có thể cần count query, nhưng cũng có những trường hợp suy ra được mà không chạy count.
+`Page` provides content along with total element/page metadata. To obtain the total, an implementation may need a count query, though there are also cases where it can be inferred without running a count.
 
-Nếu UI thực sự cần tổng số chính xác, phải tính chi phí đó vào endpoint. Nếu chỉ cần nút “xem tiếp”, có thể cân nhắc hợp đồng khác.
+If the UI genuinely needs an exact total, that cost must be budgeted into the endpoint. If only a "view more" button is needed, a different contract can be considered.
 
-Không đổi Page thành Slice chỉ để giảm một query mà bỏ qua yêu cầu của sản phẩm.
+Do not switch `Page` to `Slice` merely to drop one query while ignoring product requirements.
 
-### Slice khi chỉ cần biết còn dữ liệu
+### `Slice` When You Only Need to Know If More Data Exists
 
-Slice tập trung vào phần nội dung và khả năng có phần kế tiếp. Một triển khai thường lấy thêm dữ liệu nhìn trước để xác định hasNext.
+`Slice` focuses on the content slice and whether a next slice exists. An implementation typically fetches lookahead data to determine `hasNext`.
 
-Điều đó có thể làm N_returned lớn hơn N_api một lượng nhỏ. Phải kiểm tra module đang dùng và đo thay vì giả định công thức cố định cho tất cả store.
+That can make N_returned slightly larger than N_api. Check the module in use and measure rather than assuming a fixed formula across all stores.
 
-### Offset và keyset scrolling
+### Offset and Keyset Scrolling
 
-Offset sâu có thể khiến store phải đi qua nhiều dữ liệu trước khi trả window hiện tại. Payload trả về có thể vẫn nhỏ trong khi N_examined hoặc công việc nội bộ tăng.
+Deep offsets can force the store to skip over large amounts of data before returning the current window. The returned payload may remain small while N_examined or internal work grows.
 
-Keyset có thể giảm công việc tiếp nối khi có sort, khóa cursor và index phù hợp. Nó không tự giảm kích thước từng bản ghi hoặc làm mọi query nhanh hơn.
+Keyset pagination can reduce continuation work when an appropriate sort, cursor keys, and index are present. It does not by itself shrink individual record size or speed up every query.
 
-Cần đo riêng:
-
-~~~text
-Window đầu
-Window ở vị trí sâu
-Tập có nhiều giá trị sort trùng
-Filter có độ chọn lọc khác nhau
-~~~
-
-Keyset còn yêu cầu kiểm soát các sort key, giá trị null và khả năng hỗ trợ của module. Một chiến lược scrolling hiệu quả vẫn có thể chậm nếu mỗi window tải nhiều field lớn hoặc quan hệ không cần thiết.
-
-## 10. Ít query hơn chưa chắc tốt hơn
-
-Giả sử có hai phương án tải 50 hóa đơn cùng một số dữ liệu liên quan:
+Measure separately:
 
 ~~~text
-A: Nhiều query nhỏ.
-B: Một query join rất rộng.
+First window
+Deeply positioned window
+Dataset with many duplicate sort values
+Filters with varying selectivity
 ~~~
 
-Phương án B có thể giảm số lần chờ mạng nhưng tăng:
+Keyset also requires controlling sort keys, null values, and module support. An effective scrolling strategy can still be slow if each window loads many large fields or unnecessary relationships.
 
-- Số hàng lặp.
-- Tổng byte nhận.
-- Công việc sort hoặc join.
-- Chi phí materialization và deduplication.
-- Áp lực heap.
+## 10. Fewer Queries Is Not Necessarily Better
 
-Một phương án trung gian có thể là lấy root theo trang rồi tải một nhóm dữ liệu liên quan theo các ID cần thiết. Tuy nhiên, vẫn phải xét giới hạn tham số, kích thước tập ID, thứ tự kết quả và hợp đồng của store.
-
-Không mặc định findAllById luôn tương đương đúng một câu lệnh IN hoặc luôn trả kết quả theo thứ tự đầu vào.
-
-### Cân nhắc độ trễ mạng
-
-Với các thao tác tuần tự, mỗi thao tác có một chi phí giao tiếp cố định, nhiều lượt nhỏ có thể tạo tổng độ trễ lớn.
-
-Có thể dùng Q nhân chi phí cố định mỗi lượt làm ước lượng ban đầu trong mô hình đơn giản. Nhưng không cộng thời gian query đã bao gồm mạng và server thêm một lần nữa, và không áp dụng phép cộng tuần tự cho các công việc thực sự chạy đồng thời.
-
-Kết luận cần dựa vào latency thực tế, Q_command, R_roundtrip, byte và mức sử dụng tài nguyên, thay vì một con số query count.
-
-## 11. Ghi nhiều dữ liệu cũng cần phân biệt API và thao tác vật lý
-
-Một lời gọi saveAll không phải cam kết rằng tất cả dữ liệu được ghi bằng một batch vật lý duy nhất.
-
-Tùy module, mapping và trạng thái entity, có thể phát sinh:
-
-- Kiểm tra tồn tại hoặc nhận diện đối tượng mới.
-- Nhiều thao tác insert/update.
-- Cấp ID.
-- Ghi các thành phần aggregate hoặc quan hệ.
-- Callback, conversion và auditing.
-- Truy vấn bổ sung từ logic tùy biến.
-- Đồng bộ theo batch hoặc từng phần.
-
-Vì vậy, với đường ghi, cần ghi rõ:
+Suppose there are two options for loading 50 invoices along with some related data:
 
 ~~~text
-Số đối tượng đầu vào
-Số thao tác ghi vật lý
-Số thao tác đọc phát sinh
-Kích thước mỗi batch
-Dung lượng truyền
-Ranh giới transaction
+A: Multiple small queries.
+B: One very wide join query.
 ~~~
 
-Một batch lớn có thể giảm lượt trao đổi nhưng tăng bộ nhớ, thời gian giữ tài nguyên hoặc độ lớn rollback. Kích thước batch cần được chọn theo phép đo và giới hạn store.
+Option B may reduce network round trips while increasing:
 
-Không coi việc saveAll trả về đủ đối tượng là bằng chứng rằng batching đã hoạt động.
+- Duplicated rows.
+- Total bytes received.
+- Sort or join work.
+- Materialization and deduplication overhead.
+- Heap pressure.
 
-## 12. Stream và reactive không tự giảm toàn bộ dữ liệu
+An intermediate option may be fetching root records by page and then loading a group of related data by the required IDs. However, parameter limits, ID set size, result ordering, and store contracts must still be considered.
 
-Stream hoặc Flux có thể giúp xử lý dần thay vì giữ toàn bộ kết quả trong bộ nhớ ứng dụng. Điều này không tự chứng minh:
+Do not assume `findAllById` is always equivalent to a single `IN` clause or always returns results in the input order.
 
-- Store chỉ xét ít bản ghi.
-- Driver chỉ lấy đúng một bản ghi mỗi lần.
-- Không có prefetch hoặc buffer.
-- Query không tải field dư.
-- Mỗi phần tử không kích hoạt truy vấn phụ.
+### Considering Network Latency
 
-Fetch size, batch size, demand và buffering là những khái niệm liên quan nhưng không đồng nhất. Cách chúng tác động phụ thuộc driver và module.
+For sequential operations, each operation carries a fixed communication cost, so many small round trips can accumulate high total latency.
 
-Với reactive, backpressure có thể kiểm soát luồng tiêu thụ trong những phạm vi được hỗ trợ. Nó không tự biến một điều kiện lọc kém thành truy vấn dùng index hiệu quả.
+You can use Q multiplied by the per-trip fixed cost as a rough initial estimate in a simple model. However, do not add query times that already include network and server work a second time, and do not apply sequential addition to work that actually runs concurrently.
 
-Khi đo một pipeline, phải thực sự subscribe và chờ xử lý kết thúc. Chỉ đo thời gian tạo publisher không đo được thời gian truy cập dữ liệu.
+Conclusions should rely on actual latency, Q_command, R_roundtrip, bytes, and resource usage rather than a single query count number.
 
-Với stream hoặc cursor cần đóng tài nguyên, phạm vi đo cũng phải bao gồm việc tiêu thụ và giải phóng phù hợp.
+## 11. Bulk Writes Must Also Distinguish API Calls from Physical Operations
 
-## 13. Quy trình đo có thể lặp lại
+A `saveAll` call is not a guarantee that all data is written in a single physical batch.
 
-### Bước 1: Chọn use case cụ thể
+Depending on the module, mapping, and entity state, it may trigger:
 
-Ví dụ:
+- Existence checks or new-object detection.
+- Multiple insert/update operations.
+- ID allocation.
+- Writing aggregate components or relationships.
+- Callbacks, conversion, and auditing.
+- Additional queries from custom logic.
+- Synchronization in batches or individually.
+
+Therefore, on the write path, specify:
 
 ~~~text
-Lấy 50 hóa đơn đã thanh toán,
-sort theo createdAt DESC, id DESC,
-trả bốn field và không cần tổng số.
+Input object count
+Physical write operation count
+Induced read operation count
+Size of each batch
+Data volume transferred
+Transaction boundaries
 ~~~
 
-Mô tả rõ filter, sort, dữ liệu cần trả và mức nhất quán. Đây là cơ sở để đánh giá một tối ưu có giữ đúng hành vi hay không.
+A large batch can reduce round trips while increasing memory usage, resource hold time, or rollback size. Batch size should be chosen based on measurements and store limits.
 
-### Bước 2: Chuẩn bị dữ liệu có hình dạng thực tế
+Do not treat `saveAll` returning all objects as proof that batching was active.
 
-Không chỉ chuẩn bị đủ số lượng root. Cần mô phỏng:
+## 12. Streams and Reactive Do Not Automatically Reduce Total Data
 
-- Field nhỏ và field lớn.
-- Phân bố giá trị filter.
-- Quan hệ ít/nhiều phần tử.
-- Nhiều root dùng chung một đối tượng liên quan hoặc mỗi root dùng một đối tượng khác.
-- Dữ liệu ở đầu và sâu trong thứ tự duyệt.
+`Stream` or `Flux` can help process items incrementally rather than holding all results in application memory. This alone does not prove:
 
-Fixture quá nhỏ dễ khiến quét toàn bộ hoặc N+1 trông vẫn nhanh.
+- The store only inspects a few records.
+- The driver fetches strictly one record at a time.
+- There is no prefetching or buffering.
+- The query does not load extra fields.
+- Each element does not trigger an auxiliary query.
 
-### Bước 3: Xác định trạng thái cache và vòng đời tài nguyên
+Fetch size, batch size, demand, and buffering are related concepts, not identical ones. How they behave depends on the driver and module.
 
-Tách các tình huống có ý nghĩa:
+With reactive flows, backpressure can regulate consumption flow within supported scopes. It does not automatically turn a poor filter condition into an efficiently indexed query.
 
-- Cache hoặc persistence context đã có dữ liệu.
-- Cache ứng dụng chưa có dữ liệu.
-- Store đã có dữ liệu trong bộ nhớ đệm hay chưa, nếu có thể kiểm soát và quan sát.
+When measuring a pipeline, you must actually subscribe and wait for processing to finish. Measuring only publisher creation time does not measure data access time.
 
-Không gọi tất cả là “cold” nếu chỉ xóa một tầng cache. Không cần cưỡng ép xóa mọi cache cho mọi phép đo; cần ghi rõ điều kiện thực tế.
+With streams or cursors that require closing resources, the measurement scope must also include proper consumption and resource release.
 
-### Bước 4: Thu thập nhiều loại bằng chứng
+## 13. A Repeatable Measurement Process
 
-| Nguồn quan sát | Dùng để hiểu |
+### Step 1: Choose a Concrete Use Case
+
+For example:
+
+~~~text
+Fetch 50 paid invoices,
+sorted by createdAt DESC, id DESC,
+returning four fields and requiring no total count.
+~~~
+
+Clearly describe filters, sorting, required return data, and consistency level. This is the baseline for evaluating whether an optimization preserves behavior.
+
+### Step 2: Prepare Data with Realistic Shape
+
+Do not prepare only the root count. Simulate:
+
+- Small fields and large fields.
+- Distribution of filter values.
+- Relationships with few and many elements.
+- Multiple roots sharing one related object vs. each root referencing a distinct object.
+- Data at the beginning and deep in the traversal order.
+
+An overly small fixture easily makes full scans or N+1 issues still appear fast.
+
+### Step 3: Identify Cache State and Resource Lifecycle
+
+Separate meaningful scenarios:
+
+- Cache or persistence context already holds the data.
+- Application cache does not yet hold the data.
+- Whether the store already has data in its buffer pool/cache, if controllable and observable.
+
+Do not call everything "cold" if only one cache layer was cleared. There is no need to force-clear every cache for every measurement; state the actual conditions clearly.
+
+### Step 4: Collect Multiple Types of Evidence
+
+| Observation Source | Used to Understand |
 | --- | --- |
-| Trace theo request | Truy cập phát sinh ở service, mapper và serializer |
-| Log/query statistics của module hoặc driver | Query/command và các lần thực thi |
-| Kế hoạch thực thi của store | Index, scan, sort, join và lượng công việc |
-| Metric hoặc instrumentation ở ranh giới truyền tải | Byte gửi/nhận theo định nghĩa của công cụ |
-| Profiling CPU và allocation | Chi phí mapping, conversion, DTO và serialization |
-| Kích thước phản hồi | B_api theo encoding và điều kiện nén |
+| Per-request trace | Accesses triggered in service, mapper, and serializer |
+| Module or driver logs/query statistics | Queries/commands and execution counts |
+| Store execution plan | Indexes, scans, sorts, joins, and amount of work |
+| Metrics or instrumentation at transfer boundaries | Bytes sent/received as defined by the tool |
+| CPU and allocation profiling | Mapping, conversion, DTO, and serialization costs |
+| Response size | B_api according to encoding and compression conditions |
 
-Log câu lệnh không tự cho biết đầy đủ byte trên mạng. Kích thước JSON cũng không phải phép đo B_store.
+Statement logs alone do not tell you full network bytes. JSON size is likewise not a measurement of B_store.
 
-Nếu chạy cơ chế phân tích thực thi có thực sự thực thi query, phải hiểu tác dụng của công cụ trên workload đang đo. Không nhầm kế hoạch ước lượng với số lượng đã quan sát khi thực thi.
+If running an execution-analysis mechanism that actually executes the query, understand the tool's effect on the workload being measured. Do not confuse estimated plans with quantities observed during actual execution.
 
-### Bước 5: Đổi một yếu tố có ý nghĩa và đo lại
+### Step 5: Change One Meaningful Factor and Re-Measure
 
-Ví dụ chuyển entity sang projection, hoặc bỏ nhu cầu count khi hợp đồng API cho phép.
+For example, switch from an entity to a projection, or drop the count requirement when the API contract permits.
 
-Giữ các điều kiện khác đủ tương đồng để giải thích kết quả. Đo cả tính đúng đắn lẫn chi phí; một query nhanh vì bỏ mất điều kiện nghiệp vụ không phải tối ưu thành công.
+Keep other conditions sufficiently similar to explain the result. Measure both correctness and cost; a query that gets faster by dropping a business predicate is not a successful optimization.
 
-## 14. Mẫu bảng ghi nhận kết quả
+## 14. Result Recording Template
 
-Bảng dưới đây là mẫu ngay trong tài liệu, không phải kết quả đã đo:
+The table below is an in-document template, not measured results:
 
-| Chỉ tiêu | Trước thay đổi | Sau thay đổi | Điều kiện đo |
+| Metric | Before Change | After Change | Measurement Conditions |
 | --- | --- | --- | --- |
-| N_api | Điền số đo | Điền số đo | Cùng một hợp đồng dữ liệu |
-| C_repository | Điền số đo | Điền số đo | Phạm vi request đã xác định |
-| Q_command | Điền số đo | Điền số đo | Bao gồm query phụ và metadata |
-| R_roundtrip | Điền số đo hoặc chưa có | Điền số đo hoặc chưa có | Theo công cụ driver/protocol |
-| N_examined | Điền số đo và đơn vị | Điền số đo và đơn vị | Theo engine |
-| N_returned | Điền số đo | Điền số đo | Tách nội dung và kết quả phụ nếu cần |
-| B_store | Điền byte hoặc chưa có | Điền byte hoặc chưa có | Ghi rõ boundary và nén |
-| B_api | Điền byte | Điền byte | Trước/sau nén được xác định |
-| H_allocated | Điền số đo hoặc chưa có | Điền số đo hoặc chưa có | Cùng phạm vi profiling |
-| Latency p50/p95 | Điền số đo | Điền số đo | Cùng workload và mức đồng thời |
+| N_api | Enter measurement | Enter measurement | Same data contract |
+| C_repository | Enter measurement | Enter measurement | Defined request scope |
+| Q_command | Enter measurement | Enter measurement | Includes auxiliary and metadata queries |
+| R_roundtrip | Enter measurement or N/A | Enter measurement or N/A | Per driver/protocol tool |
+| N_examined | Enter measurement and unit | Enter measurement and unit | Per engine |
+| N_returned | Enter measurement | Enter measurement | Separate content and auxiliary results if needed |
+| B_store | Enter bytes or N/A | Enter bytes or N/A | Specify boundary and compression |
+| B_api | Enter bytes | Enter bytes | Before/after compression specified |
+| H_allocated | Enter measurement or N/A | Enter measurement or N/A | Same profiling scope |
+| Latency p50/p95 | Enter measurement | Enter measurement | Same workload and concurrency |
 
-Nếu chưa đo được một đại lượng, ghi “chưa có” thay vì suy diễn từ một metric khác.
+If a quantity has not been measured yet, record "N/A" (not yet measured) rather than inferring it from another metric.
 
-Không lấy một lần chạy đơn lẻ làm cơ sở kết luận về p95. Cần số lần quan sát và workload đủ phù hợp, đồng thời kiểm soát ảnh hưởng của warm-up, logging và tải nền.
+Do not use a single run as the basis for conclusions about p95. You need enough observations and an appropriate workload while controlling the effects of warm-up, logging, and background load.
 
-## 15. Những kết luận sai thường gặp
+## 15. Common Misleading Conclusions
 
-| Nhận định | Vì sao chưa đủ |
+| Claim | Why It Is Insufficient |
 | --- | --- |
-| Chỉ gọi repository một lần nên chỉ có một query | Có thể có count, tải quan hệ hoặc query tùy biến |
-| Chỉ trả 50 phần tử nên database chỉ đọc 50 hàng | Engine có thể xét nhiều dữ liệu hoặc join tạo nhiều hàng |
-| Một query luôn nhanh hơn nhiều query | Có thể tăng byte, nhân hàng và CPU |
-| Page luôn chạy đúng hai query | Có thể tối ưu count hoặc phát sinh thêm truy vấn |
-| Slice chỉ lấy đúng kích thước trang | Có thể lấy thêm dữ liệu để xác định còn phần tiếp theo |
-| Projection luôn chỉ đọc vài cột | Còn phụ thuộc dạng projection và implementation |
-| JSON nhỏ thì dữ liệu lấy từ store cũng nhỏ | Field có thể đã được tải rồi mới bỏ khi serialize |
-| saveAll nghĩa là một batch | Hợp đồng API không cam kết cùng cách thực hiện vật lý |
-| Reactive nghĩa là không buffer | Driver, operator và pipeline có thể buffer/prefetch |
-| Query count giảm nghĩa là hiệu năng tăng | Cần đo cả latency, byte, số bản ghi và tài nguyên |
+| Only one repository call means only one query | There may be counts, relationship loads, or custom queries |
+| Returning only 50 items means the database only read 50 rows | The engine may inspect much more data or joins may multiply rows |
+| One query is always faster than multiple queries | It can increase bytes, multiply rows, and raise CPU cost |
+| Page always runs exactly two queries | Count may be optimized away or extra queries may be triggered |
+| Slice only fetches the exact page size | It may fetch extra data to determine whether a next slice exists |
+| Projections always read only a few columns | Depends on projection type and implementation |
+| Small JSON means little data fetched from the store | Fields may have been loaded and then dropped during serialization |
+| saveAll means one batch | The API contract does not guarantee the same physical execution |
+| Reactive means no buffering | Drivers, operators, and pipelines may buffer/prefetch |
+| Fewer queries means better performance | Must also measure latency, bytes, record counts, and resources |
 
-## 16. Bài tập áp dụng
+## 16. Applied Exercise
 
-1. Chọn một API danh sách và xác định chính xác các field cần trả.
-2. Đếm truy vấn trong toàn bộ request, kể cả mapper và serializer.
-3. Tăng kích thước trang để xem query phụ có tăng theo số phần tử không.
-4. Phân biệt N_api với N_returned và N_examined bằng bằng chứng của store.
-5. Ước lượng payload từ số lượng và kích thước bản ghi, rồi so với phép đo nếu có.
-6. So sánh entity với projection trên cùng hợp đồng đọc.
-7. Đánh giá nhu cầu tổng số trước khi chọn Page hoặc Slice.
-8. Ghi rõ những metric chưa đo được và điều kiện cache, dữ liệu, mức đồng thời.
+1. Choose a list API and identify the exact fields that need to be returned.
+2. Count queries across the entire request, including the mapper and serializer.
+3. Increase page size to check whether auxiliary queries grow with item count.
+4. Distinguish N_api from N_returned and N_examined using store evidence.
+5. Estimate payload from record counts and sizes, then compare against measurements if available.
+6. Compare an entity against a projection on the same read contract.
+7. Evaluate the need for a total count before choosing `Page` or `Slice`.
+8. Document metrics not yet measured along with cache, data, and concurrency conditions.
 
-Một đánh giá hiệu năng có ích cần trả lời đồng thời: ứng dụng tương tác với store bao nhiêu lần, store và mapper xử lý bao nhiêu dữ liệu, và bao nhiêu byte thực sự đi qua các ranh giới. Số lần gọi repository chỉ là một phần của bức tranh đó.
+A useful performance evaluation must answer simultaneously: how many times the application interacts with the store, how much data the store and mapper process, and how many bytes actually cross each boundary. Repository call count is only one piece of that picture.

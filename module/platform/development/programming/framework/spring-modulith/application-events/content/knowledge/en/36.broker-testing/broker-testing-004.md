@@ -1,19 +1,19 @@
-# Kiểm thử queue
+# Queue Testing
 
-## Vì sao cần kiểm thử queue với broker thật?
+## Why test queues with a real broker?
 
-Queue là nơi message được giữ lại để một hoặc nhiều consumer nhận và xử lý theo chính sách của broker. Trong kiến trúc event-driven, producer có thể gửi message thành công nhưng message vẫn không đến đúng queue, listener không được kích hoạt, acknowledgement không đúng hoặc message bị giao lại ngoài dự kiến.
+A queue is where messages are held for one or more consumers to receive and process according to the broker's policies. In an event-driven architecture, a producer may publish a message successfully yet the message still fails to reach the right queue, the listener is never triggered, acknowledgement behaves incorrectly, or messages are redelivered unexpectedly.
 
-Một unit test chỉ mock RabbitTemplate hoặc message publisher có thể xác nhận code gọi đúng method. Nó không chứng minh broker đã nhận message, exchange định tuyến đúng binding, queue giữ message sau restart, consumer acknowledge đúng hoặc dead-letter được cấu hình chính xác.
+A unit test that only mocks `RabbitTemplate` or a message publisher can verify that code calls the expected method. It does not prove that the broker received the message, the exchange routed along the right binding, the queue retains messages across restarts, the consumer acknowledges properly, or dead-letter handling is configured accurately.
 
-Kiểm thử queue cần xác nhận cả hợp đồng ứng dụng và hành vi thực tế của broker:
+Queue testing must verify both the application contract and the actual broker behavior:
 
-1. Producer gửi đúng message tới exchange/destination và routing key.
-2. Broker định tuyến message tới queue dự kiến.
-3. Consumer nhận, deserialize và xử lý message.
-4. Acknowledgement, retry, redelivery và dead-letter tuân theo policy.
-5. Nhiều consumer cạnh tranh hoặc nhiều subscription độc lập hoạt động đúng semantics.
-6. Test có thể chạy lặp mà không để lại message hoặc queue làm nhiễu lần chạy sau.
+1. The producer sends the right message to the exchange/destination and routing key.
+2. The broker routes the message to the expected queue.
+3. The consumer receives, deserializes, and processes the message.
+4. Acknowledgement, retry, redelivery, and dead-letter handling follow policy.
+5. Multiple competing consumers or multiple independent subscriptions follow the expected semantics.
+6. Tests can run repeatedly without leaving behind messages or queues that interfere with later runs.
 
 ~~~mermaid
 flowchart LR
@@ -26,29 +26,29 @@ flowchart LR
     Q -->|reject / dead-letter| D[(Dead-letter queue)]
 ~~~
 
-Sơ đồ minh họa mô hình exchange và queue của RabbitMQ. Với broker khác, khái niệm destination, subscription, offset và acknowledgement có thể khác; test phải theo semantics của broker đang dùng.
+This diagram illustrates RabbitMQ's exchange-and-queue model. With other brokers, concepts such as destination, subscription, offset, and acknowledgement may differ; tests must follow the semantics of the broker in use.
 
-## Phân biệt queue test với application event test
+## Distinguishing queue tests from application event tests
 
-Application event trong Spring chạy bên trong ApplicationContext. Một listener nội bộ có thể được gọi mà không có broker hoặc queue nào tham gia.
+Application events in Spring run inside the `ApplicationContext`. An internal listener can be invoked without any broker or queue involved.
 
-Queue test kiểm tra chặng giao tiếp qua hạ tầng messaging. Khi Spring Modulith externalize một event, adapter chuyển event thành message gửi tới broker. Với RabbitMQ, target thường được ánh xạ tới exchange; exchange định tuyến message tới queue dựa trên binding và routing key.
+Queue tests verify the communication leg across messaging infrastructure. When Spring Modulith externalizes an event, an adapter converts the event into a message sent to the broker. With RabbitMQ, the logical target is usually mapped to an exchange; the exchange routes messages to queues based on bindings and routing keys.
 
-| Phạm vi | Điều được kiểm tra |
+| Scope | What is verified |
 |---|---|
-| Application event test | Event được phát trong ApplicationContext và listener nội bộ được gọi |
-| Externalization adapter test | Event được chuyển thành message đúng payload, header và target |
-| Queue integration test | Broker nhận message, định tuyến tới queue và giữ message theo cấu hình |
-| Consumer integration test | Listener nhận message, xử lý và xác nhận theo policy |
-| End-to-end messaging test | Producer, broker, queue và consumer phối hợp qua ranh giới tiến trình |
+| Application event test | Event is published within `ApplicationContext` and internal listeners are invoked |
+| Externalization adapter test | Event is converted into a message with the right payload, headers, and target |
+| Queue integration test | Broker receives the message, routes it to the queue, and retains it per configuration |
+| Consumer integration test | Listener receives the message, processes it, and acknowledges per policy |
+| End-to-end messaging test | Producer, broker, queue, and consumer coordinate across process boundaries |
 
-Một test publisher nội bộ không chứng minh queue đã nhận message. Một test đọc trực tiếp message khỏi queue cũng không chứng minh listener production đã được đăng ký và xử lý đúng. Nên chọn test theo mục tiêu, rồi kết hợp một số integration test để xác nhận toàn bộ đường đi quan trọng.
+An internal publisher test does not prove that the queue received the message. A test that reads messages directly from a queue also does not prove that the production listener is registered and processes properly. Choose tests based on the goal, then combine a few integration tests to verify the full critical path.
 
-## Chọn broker test phù hợp
+## Choosing the right test broker
 
-Đối với RabbitMQ, nên dùng broker thật trong integration test, thường thông qua Testcontainers. Container tạo broker riêng cho test và cho phép kiểm tra exchange, queue, binding, acknowledgement và dead-letter với hành vi gần production.
+For RabbitMQ, use a real broker in integration tests, typically via Testcontainers. The container provides an isolated broker for tests and allows testing exchanges, queues, bindings, acknowledgements, and dead-letter handling with production-like behavior.
 
-Ví dụ khai báo container:
+Example container declaration:
 
 ~~~java
 @Testcontainers
@@ -69,40 +69,40 @@ class OrderQueueIntegrationTests {
 }
 ~~~
 
-Ví dụ cần dependency Testcontainers RabbitMQ và cấu hình Spring Boot AMQP tương ứng. Chọn image broker theo phiên bản production đang hỗ trợ; không mặc định tag minh họa luôn phù hợp với mọi môi trường.
+This example requires the Testcontainers RabbitMQ dependency and corresponding Spring Boot AMQP configuration. Pick the broker image matching the version supported in production; do not assume the illustrative tag fits every environment.
 
-Có thể dùng broker dùng chung trong môi trường integration test, nhưng phải cô lập virtual host, queue name hoặc namespace theo build/test run. Nếu nhiều test cùng ghi vào một queue, kết quả dễ bị nhiễu và khó xác định test nào sở hữu message.
+You can use a shared broker in an integration test environment, but you must isolate virtual hosts, queue names, or namespaces by build/test run. If multiple tests write to the same queue, results become noisy and it is hard to tell which test owns which message.
 
-Không dùng mock broker cho test cần xác minh routing, persistence, acknowledgement hoặc dead-letter. Mock phù hợp với unit test của producer/consumer khi chỉ muốn kiểm tra logic gọi collaborator.
+Do not use a mock broker for tests that need to verify routing, persistence, acknowledgement, or dead-letter handling. Mocks are suitable for producer/consumer unit tests when you only want to verify collaborator invocation logic.
 
-## Cấu hình connection và test environment
+## Configuring connection and test environment
 
-Test cần cung cấp các thông tin kết nối qua property hoặc test service connection:
+Tests must supply connection details via properties or a test service connection:
 
-- Host và port broker.
-- Username/password hoặc cơ chế xác thực tương ứng.
-- Virtual host hoặc namespace.
-- Exchange, queue và routing key.
-- TLS nếu test cần xác minh cấu hình bảo mật.
-- Timeout và retry của client.
+- Broker host and port.
+- Username/password or the corresponding authentication mechanism.
+- Virtual host or namespace.
+- Exchange, queue, and routing key.
+- TLS if the test needs to verify security configuration.
+- Client timeouts and retries.
 
-Không đặt credential production trong test. Container test nên dùng credential riêng, giới hạn trong môi trường chạy test.
+Do not put production credentials in tests. Test containers should use dedicated credentials scoped to the test execution environment.
 
-Nếu test dùng Testcontainers, khai báo lifecycle rõ ràng để broker khởi động trước khi ApplicationContext tạo connection factory. Với Spring Boot có hỗ trợ service connection cho loại container đang dùng, có thể dùng cơ chế đó; nếu không, DynamicPropertySource là lựa chọn tường minh.
+If tests use Testcontainers, define the lifecycle explicitly so the broker starts before `ApplicationContext` creates connection factories. When Spring Boot supports service connections for the container type in use, you can use that mechanism; otherwise, `DynamicPropertySource` is an explicit choice.
 
-Test cần có timeout khởi động và teardown hợp lý. Nếu broker không thể khởi động, test nên thất bại với nguyên nhân rõ ràng thay vì âm thầm bỏ qua toàn bộ kiểm thử queue.
+Tests need reasonable startup and teardown timeouts. If the broker cannot start, tests should fail with a clear cause rather than silently skipping the entire queue test suite.
 
-## Kiểm tra queue, exchange và binding
+## Verifying queues, exchanges, and bindings
 
-Một message chỉ tới queue nếu topology được khai báo đúng. Với RabbitMQ, cần xác nhận:
+A message only reaches a queue if the topology is declared properly. With RabbitMQ, confirm:
 
-- Exchange tồn tại với đúng tên và loại.
-- Queue tồn tại với đúng durability, exclusivity và auto-delete policy.
-- Binding nối đúng exchange với queue.
-- Binding key khớp routing key của producer.
-- Queue có dead-letter exchange hoặc TTL đúng nếu use case yêu cầu.
+- The exchange exists with the right name and type.
+- The queue exists with the right durability, exclusivity, and auto-delete policy.
+- The binding connects the right exchange to the queue.
+- The binding key matches the producer's routing key.
+- The queue has the proper dead-letter exchange or TTL if required by the use case.
 
-Ví dụ khai báo topology bằng Spring AMQP:
+Example declaring topology with Spring AMQP:
 
 ~~~java
 @Configuration
@@ -133,15 +133,15 @@ class OrdersRabbitTopology {
 }
 ~~~
 
-Test nên xác nhận queue và exchange được khai báo thành công, sau đó publish message và kiểm tra queue nhận đúng message. Chỉ assert bean Queue tồn tại không chứng minh broker đã khai báo topology; cần thao tác qua RabbitAdmin hoặc gửi message qua broker thật.
+Tests should verify that the queue and exchange were declared successfully, then publish a message and verify the queue receives the expected message. Asserting only that a `Queue` bean exists does not prove the broker declared the topology; interact through `RabbitAdmin` or send messages through a real broker.
 
-Với topic exchange, kiểm tra cả wildcard binding như * và #. Với direct exchange, routing key phải khớp chính xác. Với fanout exchange, routing key không quyết định queue nhận message. Không áp dụng cùng một giả định routing cho mọi exchange type.
+With topic exchanges, also test wildcard bindings such as `*` and `#`. With direct exchanges, the routing key must match exactly. With fanout exchanges, the routing key does not determine which queues receive the message. Do not apply the same routing assumptions to every exchange type.
 
-## Kiểm tra producer publish vào queue
+## Verifying producer publishing to a queue
 
-Trong RabbitMQ, producer thường publish tới exchange; queue nhận message thông qua binding. Test nên gọi đúng đường gửi mà ứng dụng production sử dụng, ví dụ RabbitTemplate hoặc externalization adapter.
+In RabbitMQ, producers typically publish to an exchange; queues receive messages via bindings. Tests should invoke the exact sending path used by the production application, such as `RabbitTemplate` or the externalization adapter.
 
-Ví dụ publish message:
+Example publishing a message:
 
 ~~~java
 @SpringBootTest
@@ -173,35 +173,35 @@ class OrderQueuePublishTests {
 }
 ~~~
 
-Đây là ví dụ minh họa cho queue test trực tiếp. Trong dự án thực tế, payload có thể được serialize thành JSON hoặc envelope; assertion cần kiểm tra event ID, aggregate ID, event type và field nghiệp vụ quan trọng.
+This is an illustrative example for a direct queue test. In a real project, payloads may be serialized as JSON or wrapped in an envelope; assertions should check the event ID, aggregate ID, event type, and key business fields.
 
-Không chỉ kiểm tra message có tồn tại. Hãy xác nhận:
-- Message vào đúng queue.
-- Message không xuất hiện ở queue không liên quan.
-- Payload deserialize được theo contract.
-- Header như content type, correlation ID và event ID được giữ đúng.
-- Routing key hoặc metadata được adapter chuyển tiếp như thiết kế.
+Do not merely check that a message exists. Confirm:
+- The message arrives in the right queue.
+- The message does not appear in unrelated queues.
+- The payload deserializes according to contract.
+- Headers such as content type, correlation ID, and event ID are preserved properly.
+- The routing key or metadata is forwarded by the adapter as designed.
 
-Nếu publisher gửi tới exchange không có binding phù hợp, message có thể bị unroutable. Cấu hình mandatory publish và publisher returns/confirm phù hợp giúp phát hiện trường hợp đó; test nên xác minh hành vi return hoặc lỗi theo cấu hình client.
+If a publisher sends to an exchange without a matching binding, the message may become unroutable. Configuring mandatory publishing and publisher returns/confirms helps catch that case; tests should verify return or error behavior according to client configuration.
 
-## Publisher confirms và kết quả publish
+## Publisher confirms and publish outcomes
 
-Publish API trả về không luôn đồng nghĩa broker đã xác nhận message. Với RabbitMQ, publisher confirms cho biết broker đã nhận trách nhiệm với publish theo semantics của confirm; returned message giúp phát hiện message không được route khi dùng mandatory.
+Returning from a publish API call does not always mean the broker confirmed the message. With RabbitMQ, publisher confirms indicate that the broker accepted responsibility for the publish under confirm semantics; returned messages detect unrouted messages when using mandatory mode.
 
-Test publisher nên phân biệt:
+Publisher tests should distinguish:
 
-- Client đã gửi yêu cầu.
-- Broker đã confirm publish.
-- Message có được route tới ít nhất một queue hay không.
-- Message có được lưu bền vững theo durability policy hay không.
+- Client sent the request.
+- Broker confirmed the publish.
+- Whether the message was routed to at least one queue.
+- Whether the message was durably stored according to the durability policy.
 
-Nếu use case yêu cầu không mất message, hãy kiểm tra durable exchange/queue, persistent delivery mode và publisher confirms theo cấu hình production. Những yếu tố này phối hợp với nhau; chỉ bật durable queue không tự làm mọi message trở nên persistent.
+If a use case requires zero message loss, verify durable exchanges/queues, persistent delivery mode, and publisher confirms according to production configuration. These factors work together; enabling only a durable queue does not automatically make every message persistent.
 
-Khi publisher confirm timeout, trạng thái có thể không chắc chắn: broker có thể đã nhận message nhưng confirm bị mất trên đường về. Producer retry có thể tạo duplicate. Consumer vì vậy vẫn cần idempotency.
+When a publisher confirm times out, the state may be uncertain: the broker may have received the message while the confirm was lost on the return path. Producer retries can produce duplicates. Consumers therefore still need idempotency.
 
-## Kiểm tra consumer listener
+## Testing consumer listeners
 
-Test consumer nên xác nhận listener thực sự được đăng ký và xử lý message khi broker giao tới queue. Với Spring AMQP, listener thường được khai báo bằng @RabbitListener.
+Consumer tests should verify that the listener is actually registered and processes messages delivered to the queue by the broker. With Spring AMQP, listeners are typically declared using `@RabbitListener`.
 
 ~~~java
 @Component
@@ -217,7 +217,7 @@ class FulfillmentQueueListener {
 }
 ~~~
 
-Integration test gửi message qua RabbitTemplate rồi chờ side effect được commit:
+The integration test sends a message via `RabbitTemplate` and waits for the committed side effect:
 
 ~~~java
 @Test
@@ -237,47 +237,47 @@ void consumesOrderConfirmedAndCreatesShipment() {
 }
 ~~~
 
-Dùng Awaitility hoặc một cơ chế chờ có giới hạn để đợi trạng thái cuối cùng. Không dùng Thread.sleep cố định vì thời gian xử lý phụ thuộc tải, scheduler và broker.
+Use Awaitility or a bounded wait mechanism to wait for the final state. Do not use a fixed `Thread.sleep` because processing time depends on load, schedulers, and the broker.
 
-Ưu tiên kiểm tra side effect nghiệp vụ thay vì chỉ kiểm tra listener method được gọi. Điều đó xác nhận message được deserialize, listener được dispatch và transaction xử lý đã commit.
+Prefer asserting business side effects rather than only checking that the listener method was called. That confirms the message was deserialized, the listener was dispatched, and the processing transaction committed.
 
-## Kiểm tra acknowledgement
+## Testing acknowledgement
 
-Acknowledgement cho broker biết consumer đã xử lý message đến mức nào. Với Spring AMQP, container có thể quản lý acknowledgement theo chế độ cấu hình; chế độ AUTO thường xác nhận khi listener hoàn tất thành công và xử lý exception theo error handler/requeue policy. MANUAL cho phép listener chủ động ack hoặc nack qua Channel hoặc cơ chế tương ứng.
+Acknowledgement tells the broker how far the consumer has progressed in processing a message. With Spring AMQP, the container can manage acknowledgement based on the configured mode; `AUTO` mode typically acknowledges when the listener completes successfully and handles exceptions per the error handler/requeue policy. `MANUAL` lets the listener explicitly ack or nack through `Channel` or the equivalent mechanism.
 
-Test cần xác nhận:
-- Listener thành công thì message được acknowledge và không còn chờ xử lý.
-- Listener thất bại thì message được requeue, reject hoặc dead-letter theo policy.
-- Acknowledgement chỉ xảy ra sau khi side effect cần thiết đã hoàn tất.
-- Consumer không ack trước khi transaction nghiệp vụ commit nếu điều đó có thể làm mất công việc.
+Tests should confirm:
+- When the listener succeeds, the message is acknowledged and no longer awaits processing.
+- When the listener fails, the message is requeued, rejected, or dead-lettered per policy.
+- Acknowledgement occurs only after required side effects have completed.
+- The consumer does not ack before the business transaction commits if doing so could lose work.
 
-Với MANUAL acknowledgement, cần kiểm tra cả ack, nack và reject path. Một message không được ack có thể được broker requeue khi channel hoặc connection đóng; hành vi này cần được tính vào thiết kế idempotency.
+With `MANUAL` acknowledgement, test ack, nack, and reject paths. An unacknowledged message may be requeued by the broker when the channel or connection closes; this behavior must be factored into idempotency design.
 
-Không giả định ack đồng nghĩa message đã được xử lý đúng nghiệp vụ. Ack chỉ là tín hiệu giao nhận ở mức broker; assertion dữ liệu và transaction vẫn cần thiết.
+Do not assume ack means the message was processed correctly from a business standpoint. Ack is only a broker-level delivery signal; data and transaction assertions are still required.
 
-## Kiểm tra requeue và redelivery
+## Testing requeue and redelivery
 
-Khi listener thất bại, broker có thể giao lại message. Test nên xác nhận redelivery xảy ra theo cấu hình và không tạo tác động trùng.
+When a listener fails, the broker may redeliver the message. Tests should verify that redelivery occurs per configuration and does not create duplicate effects.
 
-Các tình huống cần kiểm tra:
+Scenarios to verify:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 |---|---|
-| Lỗi tạm thời, requeue bật | Message được giao lại |
-| Lỗi dữ liệu, requeue tắt | Message không lặp vô hạn |
-| Consumer process dừng trước ack | Message có thể được giao lại khi channel đóng |
-| Duplicate delivery | Consumer idempotent, side effect chỉ xảy ra một lần |
-| Retry vượt giới hạn | Message được chuyển sang dead-letter theo policy |
+| Transient failure, requeue enabled | Message is redelivered |
+| Data error, requeue disabled | Message does not loop infinitely |
+| Consumer process stops before ack | Message can be redelivered when channel closes |
+| Duplicate delivery | Idempotent consumer; side effect occurs only once |
+| Retries exceed limit | Message is moved to dead-letter per policy |
 
-RabbitMQ có thể đặt cờ redelivered cho message được giao lại, nhưng cờ này chỉ là gợi ý giao nhận. Không dùng nó làm cơ chế deduplication duy nhất; consumer nên dựa vào event ID hoặc business key ổn định.
+RabbitMQ may set the `redelivered` flag on a redelivered message, but this flag is only a delivery hint. Do not rely on it as the sole deduplication mechanism; consumers should rely on stable event IDs or business keys.
 
-Test retry cần có giới hạn thời gian và số lần thử. Không tạo vòng lặp vô hạn làm suite treo khi listener luôn thất bại.
+Retry tests must bound time and attempt counts. Do not create infinite loops that hang the suite when a listener always fails.
 
-## Kiểm tra dead-letter queue
+## Testing dead-letter queues
 
-Dead-letter exchange/queue thường nhận message bị reject không requeue, hết TTL hoặc vượt giới hạn queue theo cấu hình broker.
+A dead-letter exchange/queue typically receives messages that are rejected without requeuing, have expired TTL, or exceed queue limits according to broker configuration.
 
-Ví dụ queue có dead-letter exchange:
+Example queue with a dead-letter exchange:
 
 ~~~java
 @Bean
@@ -306,110 +306,110 @@ Binding deadLetterBinding() {
 }
 ~~~
 
-Test cần:
-1. Gửi message vào queue gốc.
-2. Làm listener reject hoặc ném exception theo policy không requeue.
-3. Chờ message xuất hiện trong DLQ.
-4. Xác nhận payload, event ID và metadata cần điều tra còn nguyên.
-5. Xác nhận message không còn được xử lý lặp ở queue gốc.
+Tests should:
+1. Send a message to the source queue.
+2. Make the listener reject or throw an exception under a non-requeue policy.
+3. Wait for the message to appear in the DLQ.
+4. Verify that the payload, event ID, and investigation metadata remain intact.
+5. Verify that the message is no longer repeatedly processed in the source queue.
 
-Cần phân biệt DLQ của broker với retry queue. Retry queue thường giữ message để thử lại sau TTL hoặc delay; DLQ giữ message đã bị loại khỏi luồng xử lý bình thường. Topology và plugin hỗ trợ delayed message có thể khác giữa môi trường.
+Distinguish a broker DLQ from a retry queue. A retry queue typically holds messages to retry after a TTL or delay; a DLQ holds messages removed from normal processing flow. Topologies and plugins supporting delayed messages may vary across environments.
 
-## Kiểm tra TTL và expiration
+## Testing TTL and expiration
 
-Queue hoặc message có thể được cấu hình TTL. Khi hết hạn, message có thể bị loại bỏ hoặc dead-letter tùy cấu hình.
+Queues or messages can be configured with a TTL. Upon expiration, messages may be discarded or dead-lettered depending on configuration.
 
-Test nên xác nhận:
-- TTL được áp dụng ở cấp queue hay message.
-- Message chưa hết hạn vẫn có thể được consume.
-- Message hết hạn không xuất hiện ở queue đích bình thường.
-- Nếu dead-letter được cấu hình, message hết hạn được route tới DLQ đúng.
-- Thời gian test đủ bao phủ TTL nhưng không dựa vào sleep không xác định.
+Tests should confirm:
+- Whether TTL is applied at the queue or message level.
+- Unexpired messages can still be consumed.
+- Expired messages do not appear in the normal destination queue.
+- If dead-lettering is configured, expired messages are routed to the DLQ properly.
+- Test timing covers the TTL without relying on non-deterministic sleeps.
 
-TTL phụ thuộc clock và scheduler của broker; tránh assert ở đúng ranh giới mili giây. Chọn khoảng chờ có biên an toàn và kiểm tra trạng thái cuối bằng polling có timeout.
+TTL depends on the broker's clock and scheduler; avoid asserting right on millisecond boundaries. Pick a wait window with a safe margin and check final state using bounded polling.
 
-## Kiểm tra competing consumers
+## Testing competing consumers
 
-Một queue có thể được nhiều consumer instance cùng consume. Đây là mô hình competing consumers: mỗi message thường được giao cho một consumer trong nhóm queue đó, thay vì broadcast tới tất cả instance.
+A queue can be consumed concurrently by multiple consumer instances. This is the competing consumers model: each message is normally delivered to one consumer in that queue group, rather than broadcast to all instances.
 
-Test cần xác nhận:
-- Nhiều consumer cùng nhận message từ một queue.
-- Mỗi message được một consumer xử lý thành công theo semantics bình thường.
-- Tổng số message xử lý khớp số message gửi, sau khi tính duplicate/redelivery.
-- Consumer chậm không làm các message khác bị mất.
-- Prefetch và concurrency không vượt giới hạn tài nguyên.
+Tests should confirm:
+- Multiple consumers receive messages from the same queue.
+- Each message is processed successfully by one consumer under normal semantics.
+- Total processed messages match total sent messages, after accounting for duplicates/redelivery.
+- A slow consumer does not cause other messages to be lost.
+- Prefetch and concurrency do not exceed resource limits.
 
-Không assert chính xác message nào phải đến instance nào nếu broker không bảo đảm phân phối round-robin tuyệt đối trong điều kiện concurrency, prefetch và consumer availability. Hãy kiểm tra tổng hợp side effect và không có message bị mất hoặc xử lý trùng ngoài policy.
+Do not assert exactly which message must go to which instance unless the broker guarantees strict round-robin under concurrency, prefetch, and consumer availability conditions. Verify aggregate side effects and ensure no messages are lost or processed twice outside policy.
 
-Nếu nhiều hệ thống độc lập đều cần nhận mọi event, mỗi hệ thống cần queue/subscription riêng. Dùng chung một queue cạnh tranh chỉ chia message giữa các consumer, không broadcast mỗi message tới tất cả hệ thống.
+If multiple independent systems all need to receive every event, each system needs its own queue/subscription. Sharing a competing queue divides messages across consumers instead of broadcasting each message to all systems.
 
-## Kiểm tra ordering và prefetch
+## Testing ordering and prefetch
 
-Queue có thể giữ thứ tự enqueue, nhưng thứ tự hoàn tất xử lý ở consumer không luôn giống thứ tự nhận. Nhiều consumer, prefetch lớn, redelivery và xử lý song song có thể làm kết quả hoàn tất khác thứ tự.
+A queue may preserve enqueue order, but processing completion order at the consumer does not always match receive order. Multiple consumers, large prefetch, redelivery, and parallel processing can cause completion order to diverge.
 
-Nếu thứ tự là yêu cầu nghiệp vụ:
-- Giới hạn concurrency hoặc dùng một consumer tuần tự cho phạm vi cần thiết.
-- Dùng aggregate version/sequence để phát hiện event đến sai thứ tự.
-- Tránh nhiều consumer đồng thời ghi cùng aggregate nếu không có optimistic locking.
-- Kiểm tra hành vi redelivery và requeue.
-- Xác định rõ ordering được yêu cầu ở mức queue, aggregate hay toàn hệ thống.
+If ordering is a business requirement:
+- Limit concurrency or use a single sequential consumer for the required scope.
+- Use aggregate version/sequence to detect out-of-order events.
+- Avoid multiple consumers concurrently writing the same aggregate without optimistic locking.
+- Verify redelivery and requeue behavior.
+- Clarify whether ordering is required at the queue, aggregate, or system-wide level.
 
-Prefetch điều khiển số message chưa acknowledge mà broker có thể giao cho consumer. Prefetch lớn có thể tăng throughput nhưng cũng làm nhiều message bị giữ ở một consumer đang chậm. Prefetch nhỏ giảm số message outstanding nhưng có thể làm giảm hiệu suất nếu network round trip cao.
+Prefetch controls how many unacknowledged messages the broker can deliver to a consumer. A large prefetch can increase throughput but also traps more messages at a slow consumer. A small prefetch reduces outstanding messages but can lower throughput when network round-trip latency is high.
 
-Test hiệu năng nên đo throughput, queue depth, unacked count và thời gian xử lý, không chỉ kiểm tra một message đơn lẻ.
+Performance tests should measure throughput, queue depth, unacked counts, and processing time rather than checking only a single message.
 
-## Kiểm tra queue durability và restart
+## Testing queue durability and restarts
 
-Nếu queue phải tồn tại sau khi broker restart, kiểm thử topology durable và message persistence theo cấu hình.
+If a queue must survive broker restarts, test durable topology and message persistence according to configuration.
 
-Các yếu tố cần phân biệt:
-- Durable queue giữ khai báo queue qua restart.
-- Persistent message được đánh dấu delivery mode phù hợp.
-- Publisher confirm giúp biết broker đã nhận trách nhiệm với message.
-- Replication/quorum queue cung cấp đặc tính chịu lỗi theo cấu hình RabbitMQ.
-- Storage và broker recovery vẫn có thể ảnh hưởng thời gian sẵn sàng.
+Factors to distinguish:
+- Durable queues preserve the queue declaration across restarts.
+- Persistent messages are marked with the appropriate delivery mode.
+- Publisher confirms tell you the broker accepted responsibility for the message.
+- Replication/quorum queues provide fault tolerance characteristics per RabbitMQ configuration.
+- Storage and broker recovery can still affect readiness time.
 
-Test restart broker tốn thời gian hơn test integration thông thường. Có thể đặt trong nhóm test chuyên biệt, chạy theo lịch hoặc trước release quan trọng. Không kết luận message bền vững chỉ từ một test queue in-memory hoặc một broker container chưa restart.
+Broker restart tests take longer than regular integration tests. They can be placed in a dedicated group running on a schedule or before major releases. Do not conclude message durability solely from an in-memory queue test or a broker container that has never restarted.
 
-Nếu dùng quorum queue, xác nhận số node và cấu hình cluster phù hợp. Một container RabbitMQ đơn lẻ không kiểm chứng được khả năng chịu lỗi của quorum cluster production.
+If using quorum queues, verify the node count and cluster configuration match. A single RabbitMQ container cannot prove the fault tolerance of a production quorum cluster.
 
-## Kiểm tra queue qua Spring Modulith externalization
+## Testing queues through Spring Modulith externalization
 
-Spring Modulith có thể externalize application event qua integration adapter. Với RabbitMQ, target logic được ánh xạ tới exchange; routing key và binding quyết định queue nào nhận message.
+Spring Modulith can externalize application events through an integration adapter. With RabbitMQ, the logical target maps to an exchange; routing keys and bindings decide which queue receives the message.
 
-Một test tích hợp nên xác nhận:
-- Event được chọn để externalize theo annotation hoặc configuration.
-- Adapter serialize event đúng contract.
-- Target và routing key được ánh xạ chính xác.
-- Broker nhận message và route tới queue đã bind.
-- Consumer nhận payload đúng schema và xử lý được.
-- Publication registry phản ánh kết quả externalization theo semantics của adapter.
+An integration test should verify:
+- The event is selected for externalization per annotation or configuration.
+- The adapter serializes the event according to contract.
+- The target and routing key are mapped accurately.
+- The broker receives the message and routes it to the bound queue.
+- The consumer receives a schema-valid payload and processes it.
+- The publication registry reflects the externalization outcome under the adapter's semantics.
 
-Không coi Event Publication Registry là queue hoặc broker. Registry theo dõi publication của application event trong ứng dụng; queue giữ message phía broker. Publication hoàn tất không chứng minh listener downstream đã hoàn tất nghiệp vụ.
+Do not treat the Event Publication Registry as a queue or broker. The registry tracks application event publications inside the application; the queue holds messages on the broker side. Publication completion does not prove downstream listeners have finished business processing.
 
-Nếu test chỉ cần xác nhận Spring Modulith chọn đúng event, có thể dùng test application context và kiểm tra adapter mapping. Nếu cần xác nhận routing, acknowledgement hoặc DLQ, phải có broker thật.
+If a test only needs to verify that Spring Modulith selects the right event, you can use a test application context and check the adapter mapping. If you need to verify routing, acknowledgement, or DLQ, a real broker is required.
 
-## Cô lập queue giữa các test
+## Isolating queues across tests
 
-Queue giữ message sau khi test kết thúc có thể làm test kế tiếp đọc nhầm dữ liệu. Cần quản lý vòng đời topology và message:
+A queue retaining messages after a test ends can cause the next test to read stale data. Topology and message lifecycles must be managed:
 
-- Dùng queue name riêng theo test class hoặc test run khi phù hợp.
-- Dùng virtual host hoặc broker container riêng cho suite.
-- Purge queue trước/sau test khi queue được chia sẻ và việc purge an toàn.
-- Xóa queue/exchange được tạo riêng sau test.
-- Không xóa topology dùng chung mà test khác đang sử dụng.
-- Dùng event ID và aggregate ID riêng cho từng test.
-- Chờ consumer hoàn tất trước khi teardown broker.
+- Use a dedicated queue name per test class or test run when appropriate.
+- Use a dedicated virtual host or broker container per suite.
+- Purge queues before/after tests when queues are shared and purging is safe.
+- Delete test-specific queues/exchanges after tests.
+- Do not delete shared topology that other tests are actively using.
+- Use unique event IDs and aggregate IDs per test.
+- Wait for consumers to finish before tearing down the broker.
 
-Nếu Spring context cache giữ RabbitListener container qua nhiều test, việc xóa queue quá sớm có thể làm listener báo lỗi. Teardown phải phối hợp với lifecycle của listener container và ApplicationContext.
+If Spring context caching keeps a `RabbitListener` container alive across multiple tests, deleting a queue too early can cause the listener to log errors. Teardown must coordinate with the lifecycle of listener containers and the `ApplicationContext`.
 
-Test chạy song song cần namespace độc lập. Một queue dùng chung với message của nhiều test có thể khiến consumer của test này lấy message thuộc test khác.
+Parallel tests need independent namespaces. A shared queue holding messages from multiple tests can let one test's consumer grab another test's messages.
 
-## Kiểm thử với RabbitListenerTestHarness
+## Testing with RabbitListenerTestHarness
 
-Spring AMQP cung cấp test support để quan sát và spy listener được khai báo bằng @RabbitListener. RabbitListenerTestHarness có thể hỗ trợ lấy kết quả invocation hoặc verify listener theo cấu hình test.
+Spring AMQP provides test support to observe and spy on listeners declared with `@RabbitListener`. `RabbitListenerTestHarness` can help capture invocation results or verify listeners under test configuration.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 @SpringBootTest
@@ -421,7 +421,7 @@ class FulfillmentListenerTests {
 
     @Test
     void invokesListenerWithExpectedPayload() throws Exception {
-        // Publish message vào queue thật trước đó.
+        // Publish a message to the real queue beforehand.
 
         InvocationData invocation =
             harness.getNextInvocationDataFor(
@@ -437,61 +437,61 @@ class FulfillmentListenerTests {
 }
 ~~~
 
-Đây là ví dụ minh họa; listener cần có ID phù hợp và test configuration phải bật harness. API harness có thể thay đổi theo phiên bản Spring AMQP.
+This is an illustrative example; the listener needs an appropriate ID and test configuration must enable the harness. The harness API may vary across Spring AMQP versions.
 
-Harness giúp xác nhận listener invocation và tham số. Nó không thay thế assertion persistence, acknowledgement hoặc broker routing. Với test end-to-end, vẫn cần xác nhận side effect và trạng thái queue.
+The harness helps verify listener invocations and arguments. It does not replace persistence, acknowledgement, or broker routing assertions. For end-to-end tests, you still need to verify side effects and queue state.
 
-## Ma trận kiểm thử queue
+## Queue testing matrix
 
-Ma trận sau giúp xác định các nhánh quan trọng:
+The following matrix helps identify key branches:
 
-| Kịch bản | Producer/Broker | Consumer | Kết quả mong đợi |
+| Scenario | Producer/Broker | Consumer | Expected outcome |
 |---|---|---|---|
-| Publish hợp lệ | Confirm thành công, route đúng | Xử lý thành công | Side effect được commit |
-| Sai routing key | Message unroutable hoặc route khác theo topology | Listener đích không nhận | Test phát hiện sai binding |
-| Listener lỗi tạm thời | Message vẫn ở luồng retry/requeue theo policy | Thử lại có giới hạn | Cuối cùng thành công hoặc DLQ |
-| Payload không hợp lệ | Broker vẫn có thể nhận message | Reject/quarantine | Không tạo side effect sai |
-| Consumer dừng trước ack | Broker giữ/requeue theo connection state | Nhận lại message | Idempotency ngăn tác động trùng |
-| TTL hết hạn | Broker hết hạn message | Không xử lý ở queue gốc | Dead-letter nếu được cấu hình |
-| Nhiều consumer | Một queue có nhiều consumer | Chia tải | Không mất message |
-| Hai subscription độc lập | Mỗi queue có binding riêng | Mỗi hệ thống nhận bản sao | Fan-out đúng |
-| Broker restart | Queue/message durable theo policy | Consumer kết nối lại | Message còn lại được xử lý |
-| Test chạy song song | Namespace/queue tách biệt | Không đọc chéo | Test độc lập |
+| Valid publish | Confirm succeeds, routed properly | Processes successfully | Side effect is committed |
+| Wrong routing key | Unroutable or routed elsewhere per topology | Target listener does not receive | Test catches wrong binding |
+| Transient listener failure | Message remains in retry/requeue flow per policy | Bounded retries | Eventually succeeds or DLQ |
+| Invalid payload | Broker may still accept message | Reject/quarantine | No invalid side effect created |
+| Consumer stops before ack | Broker retains/requeues per connection state | Receives message again | Idempotency prevents duplicate effect |
+| Expired TTL | Broker expires message | Not processed on source queue | Dead-lettered if configured |
+| Multiple consumers | Single queue with multiple consumers | Load shared | No message lost |
+| Two independent subscriptions | Each queue has its own binding | Each system gets a copy | Proper fan-out |
+| Broker restart | Durable queue/message per policy | Consumer reconnects | Remaining messages are processed |
+| Parallel tests | Separate namespaces/queues | No cross-reading | Independent tests |
 
-Không phải mọi dự án cần toàn bộ ma trận ở mỗi lần chạy. Chọn các kịch bản tương ứng với cấu hình và rủi ro thực tế của queue.
+Not every project needs the entire matrix on every run. Pick scenarios corresponding to your actual queue configuration and risks.
 
-## Tránh các lỗi thường gặp
+## Avoiding common pitfalls
 
-- **Chỉ mock RabbitTemplate:** không kiểm tra broker routing hoặc acknowledgement.
-- **Đọc message trực tiếp khỏi queue trong test consumer:** test đã lấy message trước listener nên listener không thể xử lý nó.
-- **Dùng queue chung giữa các test:** message tồn dư gây kết quả không ổn định.
-- **Chỉ assert queue tồn tại:** không chứng minh binding hoặc routing key đúng.
-- **Dùng sleep cố định:** test phụ thuộc tốc độ máy và dễ flaky.
-- **Không kiểm tra ack/nack:** message có thể bị mất hoặc redelivery liên tục.
-- **Không kiểm tra duplicate:** retry có thể tạo side effect nhiều lần.
-- **Nhầm queue với broadcast:** competing consumers chia message, không phải mỗi consumer nhận một bản.
-- **Coi durable queue là đủ:** cần xem cả persistent message, confirms và replication.
-- **Không giới hạn retry:** một message lỗi có thể chiếm tài nguyên vô hạn.
+- **Only mocking `RabbitTemplate`:** does not verify broker routing or acknowledgement.
+- **Reading messages directly from the queue in a consumer test:** the test steals the message before the listener so the listener cannot process it.
+- **Sharing a queue across tests:** leftover messages cause flaky results.
+- **Only asserting that the queue exists:** does not prove bindings or routing keys are right.
+- **Using fixed sleeps:** tests depend on machine speed and become flaky.
+- **Not testing ack/nack:** messages may be lost or redelivered endlessly.
+- **Not testing duplicates:** retries may create side effects multiple times.
+- **Confusing queues with broadcasts:** competing consumers split messages rather than each consumer receiving a copy.
+- **Treating durable queues as sufficient:** you also need persistent messages, confirms, and replication.
+- **Not bounding retries:** one poisoned message can consume resources indefinitely.
 
-## Quy trình xây dựng queue integration test
+## Workflow for building queue integration tests
 
-Khi thêm một queue hoặc consumer mới, thực hiện theo thứ tự:
+When adding a new queue or consumer, follow this order:
 
-1. Xác định broker, exchange/destination, queue và routing/binding contract.
-2. Chọn broker test phù hợp với phiên bản và topology production.
-3. Khởi tạo connection properties và lifecycle test rõ ràng.
-4. Khai báo topology giống production ở những thuộc tính cần xác minh.
-5. Publish message qua đúng producer hoặc externalization adapter.
-6. Xác nhận broker route message tới queue dự kiến.
-7. Chờ consumer xử lý và kiểm tra side effect đã commit.
-8. Kiểm tra acknowledgement, requeue, retry và DLQ.
-9. Kiểm tra duplicate, ordering, prefetch và competing consumers nếu liên quan.
-10. Cô lập queue, dữ liệu và consumer giữa các test.
-11. Thêm test restart/durability riêng nếu yêu cầu vận hành cần bảo đảm đó.
+1. Define the broker, exchange/destination, queue, and routing/binding contract.
+2. Pick a test broker matching the production version and topology.
+3. Initialize connection properties and an explicit test lifecycle.
+4. Declare topology matching production for the attributes being verified.
+5. Publish messages through the actual producer or externalization adapter.
+6. Verify the broker routes messages to the expected queue.
+7. Wait for consumer processing and verify committed side effects.
+8. Verify acknowledgement, requeue, retry, and DLQ.
+9. Verify duplicates, ordering, prefetch, and competing consumers where relevant.
+10. Isolate queues, data, and consumers across tests.
+11. Add separate restart/durability tests if operational requirements demand that guarantee.
 
-Kiểm thử queue với broker thật giúp phát hiện lỗi topology, routing, listener, acknowledgement và recovery mà unit test không thể mô phỏng đầy đủ. Khi test được cô lập, chờ theo điều kiện có giới hạn và kiểm tra cả side effect lẫn trạng thái giao nhận, hệ thống messaging sẽ có bằng chứng đáng tin cậy hơn trước khi triển khai.
+Testing queues against a real broker uncovers topology, routing, listener, acknowledgement, and recovery defects that unit tests cannot fully simulate. When tests are isolated, wait using bounded conditions, and verify both side effects and delivery state, messaging systems gain much stronger evidence before deployment.
 
-## Tài liệu tham khảo
+## References
 
 - Spring AMQP Reference — Testing: https://docs.spring.io/spring-amqp/reference/testing.html
 - Spring AMQP Reference — Listener Container Configuration: https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/listener-annotation.html

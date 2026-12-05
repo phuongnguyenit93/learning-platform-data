@@ -1,131 +1,131 @@
-# Thử lại có giới hạn, giãn cách và tôn trọng hạn mức nhà cung cấp
+# Bounded Retries, Backoff, and Respecting Provider Quotas
 
-Trong pipeline tạo embedding, lỗi mạng, timeout, quá tải tạm thời hoặc HTTP `429` có thể làm một batch ingestion thất bại dù dữ liệu đầu vào hợp lệ. Gửi lại ngay lập tức thường làm tình hình xấu hơn: nhiều worker cùng retry tạo thành đợt tải mới, tiếp tục chạm rate limit và làm tăng chi phí. Ngược lại, không retry khiến một lỗi thoáng qua làm gián đoạn toàn bộ quá trình nạp tài liệu.
+In an embedding generation pipeline, network errors, timeouts, temporary overload, or HTTP `429` responses can cause an ingestion batch to fail even when the input data is valid. Retrying immediately often makes matters worse: multiple workers retrying simultaneously create a new surge of load, continue hitting rate limits, and increase cost. Conversely, never retrying allows a transient glitch to disrupt the entire document ingestion process.
 
-Với **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, retry cần có giới hạn rõ ràng, khoảng chờ tăng dần, jitter để phân tán các lần gọi lại và cơ chế tôn trọng tín hiệu từ nhà cung cấp. Ứng dụng còn phải kiểm soát số request, số token, số request đồng thời và tổng thời gian xử lý. Retry đúng giúp phục hồi lỗi tạm thời; retry không chọn lọc có thể nhân số lần gọi, nhân chi phí và làm quá tải cả embedding provider lẫn vector database.
+With **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, retries need clear bounds, increasing wait intervals, jitter to spread out repeat calls, and a mechanism to respect provider signals. The application must also control request counts, token counts, concurrent requests, and total processing time. Proper retries recover from transient errors; indiscriminate retries can multiply call volume, multiply costs, and overload both the embedding provider and the vector database.
 
-## 1. Retry giải quyết vấn đề gì?
+## 1. What Problem Do Retries Solve?
 
-`EmbeddingModel` gọi model hoặc dịch vụ embedding để chuyển text thành vector. `VectorStore` tiếp nhận document, tạo hoặc nhận embedding rồi ghi vector cùng metadata vào backend. Hai bước này phụ thuộc các hệ thống từ xa và có thể gặp lỗi khác nhau:
+`EmbeddingModel` calls an embedding model or service to convert text into vectors. `VectorStore` accepts documents, generates or receives embeddings, and writes vectors along with metadata to the backend. Both steps depend on remote systems and can encounter different errors:
 
-- Provider embedding tạm thời quá tải hoặc giới hạn tốc độ.
-- Kết nối bị reset, DNS lỗi hoặc timeout khi chờ phản hồi.
-- Vector database tạm thời không nhận ghi hoặc đang failover.
-- Một batch có quá nhiều token, vượt giới hạn của model.
-- Request sai cấu trúc, thiếu quyền hoặc hết quota.
+- Embedding provider is temporarily overloaded or rate-limiting.
+- Connection reset, DNS failure, or timeout while waiting for a response.
+- Vector database is temporarily rejecting writes or failing over.
+- A batch contains too many tokens, exceeding model limits.
+- Request is malformed, lacks permissions, or has exhausted quota.
 
-Retry phù hợp với lỗi có khả năng tự hết sau một khoảng thời gian. Nó không sửa được lỗi dữ liệu, cấu hình, xác thực hoặc quota đã cạn. Vì vậy, trước khi cấu hình retry, cần phân loại lỗi và xác định thao tác có an toàn để thực hiện lại hay không.
+Retries suit errors likely to resolve on their own after a short wait. They do not fix data, configuration, authentication, or exhausted-quota errors. Therefore, before configuring retries, classify the error and determine whether the operation is safe to repeat.
 
-## 2. Phân loại lỗi trước khi retry
+## 2. Classifying Errors Before Retrying
 
-Không nên retry mọi exception. Một quy tắc thực tế là retry lỗi tạm thời và trả lỗi ngay khi cần thay đổi request hoặc cấu hình.
+Do not retry every exception. A practical rule is to retry transient errors and fail immediately when the request or configuration must change.
 
-| Lỗi | Retry? | Hành động |
+| Error | Retry? | Action |
 |---|---|---|
-| HTTP `429` do rate limit tạm thời | Có, có giới hạn | Tôn trọng `Retry-After`, giảm tốc độ và thêm jitter |
-| HTTP `500`, `502`, `503`, `504` | Thường có | Exponential backoff; dừng khi hết retry budget |
-| Lỗi kết nối, connection reset, DNS tạm thời | Có chọn lọc | Retry với giới hạn và timeout tổng |
-| Timeout khi gọi provider | Có thể | Xác định request có thể đã được xử lý; bảo vệ tính idempotent và chi phí |
-| HTTP `400` do input sai hoặc vượt giới hạn request | Không | Sửa dữ liệu, giảm batch hoặc điều chỉnh tham số |
-| HTTP `401`, `403` | Không | Sửa API key, quyền hoặc cấu hình tài khoản |
-| HTTP `404` do sai endpoint/model | Không | Sửa URL hoặc tên model |
-| `insufficient_quota`, lỗi billing hoặc hard limit | Không | Xử lý quota/billing hoặc chuyển sang luồng vận hành phù hợp |
-| Filter expression sai, dimensions không khớp | Không | Sửa schema hoặc cấu hình vector store |
+| HTTP `429` due to temporary rate limit | Yes, bounded | Respect `Retry-After`, slow down, and add jitter |
+| HTTP `500`, `502`, `503`, `504` | Usually yes | Exponential backoff; stop when retry budget is exhausted |
+| Connection error, connection reset, temporary DNS | Selectively | Retry with attempt limit and overall timeout |
+| Timeout calling provider | Possibly | Account for the possibility the request was processed; protect idempotency and cost |
+| HTTP `400` due to invalid input or request limit exceeded | No | Fix data, shrink batch, or adjust parameters |
+| HTTP `401`, `403` | No | Fix API key, permissions, or account configuration |
+| HTTP `404` due to wrong endpoint/model | No | Fix URL or model name |
+| `insufficient_quota`, billing error, or hard limit | No | Resolve quota/billing or route to the appropriate operational flow |
+| Invalid filter expression, mismatched dimensions | No | Fix schema or vector store configuration |
 
-Một HTTP `429` không phải lúc nào cũng có nghĩa giống nhau. Có thể đó là giới hạn tốc độ tạm thời, nhưng cũng có thể là quota hoặc billing đã cạn. Cần đọc error code/body và header thay vì chỉ kiểm tra status code. Tài liệu OpenAI phân biệt `slow_down` do tăng tốc request quá nhanh với lỗi quota cần xử lý riêng; các lỗi quota không được giải quyết bằng retry. [OpenAI: Rate limits](https://developers.openai.com/api/docs/guides/rate-limits) và [Error codes](https://developers.openai.com/api/docs/guides/error-codes).
+An HTTP `429` does not always mean the same thing. It can be a temporary rate limit, or it can indicate exhausted quota or billing issues. Read the error code/body and headers instead of checking only the status code. OpenAI's documentation distinguishes `slow_down` from sending requests too rapidly versus quota errors requiring separate action; quota errors are not resolved by retrying. [OpenAI: Rate limits](https://developers.openai.com/api/docs/guides/rate-limits) and [Error codes](https://developers.openai.com/api/docs/guides/error-codes).
 
-Spring AI phân biệt `TransientAiException` — lỗi có thể thành công khi thử lại — và `NonTransientAiException` — lỗi không thể khắc phục bằng cách gửi lại cùng request. Các integration và provider có thể có cách ánh xạ HTTP exception khác nhau; hãy xem tài liệu của model starter đang dùng và không giả định mọi provider đều có cùng retry policy.
+Spring AI distinguishes `TransientAiException`—errors that may succeed when retried—from `NonTransientAiException`—errors that cannot be resolved by resending the same request. Different integrations and providers may map HTTP exceptions differently; check the documentation for the model starter in use and do not assume every provider shares the same retry policy.
 
-## 3. Exponential backoff
+## 3. Exponential Backoff
 
-Exponential backoff tăng khoảng chờ sau mỗi lần thất bại. Thay vì gửi lại liên tục, ứng dụng đợi ngắn ở lần đầu rồi tăng dần thời gian chờ.
+Exponential backoff increases the wait interval after each failure. Instead of resending continuously, the application waits briefly on the first attempt and progressively increases the wait time.
 
-Một công thức cơ bản:
+A basic formula:
 
 \[
 delay_n = \min(delay_{max}, delay_0 \times multiplier^{n-1})
 \]
 
-Ví dụ với `delay0 = 500 ms`, `multiplier = 2` và `delayMax = 8 s`:
+For example, with `delay0 = 500 ms`, `multiplier = 2`, and `delayMax = 8 s`:
 
-| Lần chờ | Khoảng chờ cơ sở |
+| Wait Attempt | Base Wait Interval |
 |---:|---:|
 | 1 | 500 ms |
 | 2 | 1 s |
 | 3 | 2 s |
 | 4 | 4 s |
-| 5 trở đi | 8 s (đã chạm giới hạn) |
+| 5 onward | 8 s (cap reached) |
 
-`maxAttempts` phải bao gồm lần gọi đầu tiên. Ví dụ `maxAttempts = 4` nghĩa là tối đa một lần gọi ban đầu và ba lần retry. Khi hết số lần thử, trả lỗi cho caller hoặc đưa job vào hàng đợi xử lý lại sau; không tiếp tục retry vô hạn.
+`maxAttempts` must include the initial call. For example, `maxAttempts = 4` means at most one initial call plus three retries. When attempts are exhausted, return the error to the caller or move the job to a delayed retry queue; never retry infinitely.
 
-Backoff cần có giới hạn tối đa để một lỗi kéo dài không tạo ra thời gian chờ không kiểm soát. Đồng thời cần giới hạn tổng thời gian của operation, vì một lần gọi có timeout 60 giây cộng nhiều lần retry có thể khiến request nghiệp vụ tồn tại quá lâu.
+Backoff needs an upper bound so a prolonged outage does not create uncontrolled wait times. You also need an overall operation timeout, because a single call with a 60-second timeout plus multiple retries can keep a business request alive for far too long.
 
-## 4. Jitter để tránh retry đồng loạt
+## 4. Jitter to Avoid Synchronized Retries
 
-Nếu nhiều worker cùng gặp lỗi tại một thời điểm, exponential backoff cố định có thể khiến tất cả retry đúng cùng một mốc. Hiện tượng này gọi là *thundering herd*: tải tăng đột ngột sau mỗi khoảng chờ và provider tiếp tục bị quá tải.
+If multiple workers fail at the same instant, deterministic exponential backoff can make them all retry at the exact same timestamp. This phenomenon is called a *thundering herd*: load spikes abruptly after every wait interval and keeps the provider overloaded.
 
-Jitter thêm một độ ngẫu nhiên vào khoảng chờ. Một cách phổ biến là *full jitter*:
+Jitter adds randomness to the wait interval. One common approach is *full jitter*:
 
 \[
 delay_n = random(0, \min(delay_{max}, delay_0 \times 2^{n-1}))
 \]
 
-Một cách khác là jitter quanh khoảng chờ cơ sở, chẳng hạn ngẫu nhiên trong khoảng 50% đến 100% của giá trị backoff. Cả hai đều phân tán thời điểm retry; chọn một cách nhất quán và đo hiệu quả theo tải thực tế.
+Another approach is jitter around the base interval, such as picking randomly between 50% and 100% of the backoff value. Both spread out retry timestamps; pick one consistently and measure effectiveness under realistic load.
 
-Jitter không thay thế giới hạn số lần thử hoặc rate limiter. Nó chỉ giảm khả năng nhiều worker cùng gửi lại một lúc.
+Jitter does not replace attempt limits or rate limiters. It only reduces the likelihood that multiple workers resend at the same moment.
 
-## 5. Tôn trọng `Retry-After`
+## 5. Respecting `Retry-After`
 
-Khi provider trả `Retry-After`, header này cho biết thời điểm tối thiểu nên chờ trước khi gửi request tiếp theo. Giá trị có thể biểu diễn số giây hoặc một HTTP date. Ứng dụng cần parse đúng định dạng mà provider hỗ trợ.
+When a provider returns `Retry-After`, this header indicates the minimum duration to wait before sending the next request. Its value can represent a number of seconds or an HTTP date. The application must parse the format supported by the provider.
 
-Quy tắc xử lý:
+Handling rules:
 
-1. Nếu header hợp lệ, chờ ít nhất thời gian provider yêu cầu.
-2. Có thể thêm một lượng jitter nhỏ sau mốc đó để các client không cùng thức dậy.
-3. Nếu header không có hoặc không hợp lệ, dùng exponential backoff có jitter.
-4. Nếu thời gian server yêu cầu vượt quá retry budget hoặc deadline của request, dừng operation hiện tại và đưa job vào hàng đợi trì hoãn; không retry sớm hơn chỉ vì ứng dụng đặt một `maxDelay` nhỏ hơn.
-5. Không retry các lỗi quota/billing hoặc lỗi cần sửa request.
+1. If the header is valid, wait at least as long as the provider requested.
+2. You may add a small amount of jitter after that point so clients do not wake up together.
+3. If the header is missing or invalid, fall back to exponential backoff with jitter.
+4. If the server-requested wait exceeds the retry budget or request deadline, stop the current operation and move the job to a delayed queue; do not retry earlier merely because the application configured a smaller `maxDelay`.
+5. Do not retry quota/billing errors or errors requiring request modifications.
 
-Ví dụ: backoff nội bộ tính ra 4 giây nhưng `Retry-After` là 12 giây, ứng dụng phải chờ ít nhất 12 giây. Nếu deadline còn 5 giây, hãy trả trạng thái có thể retry sau hoặc để worker xử lý lại; không gửi request sau 4 giây.
+For example, if internal backoff computes 4 seconds but `Retry-After` is 12 seconds, the application must wait at least 12 seconds. If only 5 seconds remain on the deadline, return a retryable-later status or let a worker reprocess it; do not send a request after 4 seconds.
 
-Tài liệu OpenAI yêu cầu coi `Retry-After` là thời gian chờ tối thiểu và thêm random delay nhỏ; khi không có header thì dùng exponential backoff cùng jitter. [OpenAI: Rate limits](https://developers.openai.com/api/docs/guides/rate-limits).
+OpenAI documentation instructs treating `Retry-After` as a minimum wait time and adding a small random delay; when the header is absent, use exponential backoff with jitter. [OpenAI: Rate limits](https://developers.openai.com/api/docs/guides/rate-limits).
 
-## 6. Retry budget và deadline tổng
+## 6. Retry Budget and Overall Deadline
 
-Giới hạn retry nên có cả số lần thử lẫn thời gian tối đa:
+Retry bounds should cover both attempt count and maximum elapsed time:
 
-- **Max attempts:** số lần gọi tối đa, gồm lần đầu.
-- **Per-attempt timeout:** giới hạn thời gian cho mỗi lần gọi tới provider.
-- **Operation deadline:** thời gian tối đa cho toàn bộ operation, bao gồm chờ backoff, rate limiter và mọi lần gọi.
-- **Retry delay cap:** khoảng chờ backoff tối đa do ứng dụng tính; không được dùng để rút ngắn `Retry-After`.
+- **Max attempts:** maximum number of calls, including the initial one.
+- **Per-attempt timeout:** time limit for each individual call to the provider.
+- **Operation deadline:** maximum time for the entire operation, including backoff waits, rate limiter waits, and all calls.
+- **Retry delay cap:** application-computed maximum backoff wait; must never be used to shorten `Retry-After`.
 
-Ví dụ một operation ingestion đồng bộ có deadline 20 giây, tối đa 4 lần gọi, mỗi lần timeout 5 giây. Nếu đã chờ backoff 8 giây và deadline chỉ còn 2 giây, không nên bắt đầu một lần gọi mới có thể kéo dài 5 giây.
+For example, consider a synchronous ingestion operation with a 20-second deadline, at most 4 attempts, and a 5-second per-attempt timeout. If backoff has already consumed 8 seconds and only 2 seconds remain before the deadline, do not start a new call that could take 5 seconds.
 
-Đối với ingestion lớn, không giữ HTTP request của người dùng mở trong nhiều phút để chờ provider phục hồi. Ghi job vào durable queue, trả job ID và để worker tiếp tục theo retry policy riêng. Hàng đợi phải có giới hạn dung lượng, tuổi tối đa của job và chính sách dead-letter khi hết retry budget.
+For large ingestion workloads, do not keep a user's HTTP request open for minutes waiting for a provider to recover. Persist the job to a durable queue, return a job ID, and let workers continue under their own retry policy. The queue must enforce capacity limits, maximum job age, and a dead-letter policy when retry budgets are exhausted.
 
-## 7. Retry với Spring AI EmbeddingModel
+## 7. Retries with Spring AI EmbeddingModel
 
-Spring AI cung cấp `EmbeddingModel` với các cách gọi một văn bản hoặc một batch:
+Spring AI provides `EmbeddingModel` with methods to embed a single text or a batch:
 
 ```java
 float[] oneVector = embeddingModel.embed("Spring AI VectorStore");
 
 List<float[]> vectors = embeddingModel.embed(List.of(
-    "Tài liệu về bảo mật",
-    "Tài liệu về lưu trữ vector",
-    "Tài liệu về tìm kiếm ngữ nghĩa"
+    "Security documentation",
+    "Vector storage documentation",
+    "Semantic search documentation"
 ));
 ```
 
-Batch embedding giúp giảm số request, nhưng tổng số token và kích thước batch vẫn phải nằm trong giới hạn của model/provider. Nếu batch vượt giới hạn, cần chia nhỏ; retry cùng batch quá lớn sẽ tiếp tục thất bại.
+Batch embedding reduces request count, but total tokens and batch size must still stay within model/provider limits. If a batch exceeds limits, split it smaller; retrying the same oversized batch will keep failing.
 
-### Cấu hình retry của provider
+### Provider Retry Configuration
 
-Không có một property retry chung áp dụng giống nhau cho mọi `EmbeddingModel`. Ví dụ với Spring AI OpenAI 2.1.0, tài liệu mô tả OpenAI Java SDK tự retry request thất bại và cấu hình số retry bằng `spring.ai.openai.max-retries` (mặc định 3). Trong các integration dùng Spring AI `RetryTemplate`, prefix `spring.ai.retry` có các thuộc tính `max-attempts`, `backoff.initial-interval`, `backoff.multiplier`, `backoff.max-interval`, `on-client-errors`, `exclude-on-http-codes` và `on-http-codes`.
+There is no single shared retry property that applies identically to every `EmbeddingModel`. For instance, in Spring AI OpenAI 2.1.0, the documentation states that the OpenAI Java SDK retries failed requests automatically and configures retry count via `spring.ai.openai.max-retries` (default 3). In integrations that use Spring AI `RetryTemplate`, the `spring.ai.retry` prefix exposes `max-attempts`, `backoff.initial-interval`, `backoff.multiplier`, `backoff.max-interval`, `on-client-errors`, `exclude-on-http-codes`, and `on-http-codes`.
 
-Đây là hai lớp cấu hình khác nhau. Không áp dụng `spring.ai.retry` cho OpenAI nếu phiên bản integration đang dùng đã chuyển sang SDK retry. Hãy kiểm tra đúng trang tài liệu provider và phiên bản BOM của dự án. [Spring AI: OpenAI Embeddings](https://docs.spring.io/spring-ai/reference/api/embeddings/openai-embeddings.html).
+These are two different configuration layers. Do not apply `spring.ai.retry` to OpenAI if your integration version has moved to SDK retries. Check the exact provider documentation page and project BOM version. [Spring AI: OpenAI Embeddings](https://docs.spring.io/spring-ai/reference/api/embeddings/openai-embeddings.html).
 
-Ví dụ cấu hình cho OpenAI SDK retry:
+Example configuration for OpenAI SDK retries:
 
 ```yaml
 spring:
@@ -136,7 +136,7 @@ spring:
       timeout: 20s
 ```
 
-Ví dụ property cho các provider integration có sử dụng Spring AI retry mechanism:
+Example properties for provider integrations that use the Spring AI retry mechanism:
 
 ```yaml
 spring:
@@ -150,13 +150,13 @@ spring:
       on-client-errors: false
 ```
 
-Không chép cả hai cấu hình vào dự án mà chưa xác định integration nào thực sự sử dụng. Đặc biệt, không đặt retry ở SDK, Spring AI và service layer cùng lúc mà không tính tổng số HTTP attempt có thể phát sinh.
+Do not copy both configurations into a project without verifying which one the integration actually uses. In particular, never configure retries at the SDK, Spring AI, and service layers simultaneously without calculating the total HTTP attempts that can result.
 
-## 8. Dùng Resilience4j cho retry có chọn lọc
+## 8. Using Resilience4j for Selective Retries
 
-Khi cần chính sách retry ở tầng ứng dụng, Resilience4j cho phép cấu hình max attempts, interval function, exception predicate và danh sách exception bị bỏ qua. `maxAttempts` bao gồm lần gọi đầu tiên. [Resilience4j: Retry](https://resilience4j.readme.io/docs/retry).
+When you need an application-level retry policy, Resilience4j lets you configure max attempts, interval functions, exception predicates, and ignored exception lists. `maxAttempts` includes the initial call. [Resilience4j: Retry](https://resilience4j.readme.io/docs/retry).
 
-Với Maven, thêm đúng các module cần dùng và quản lý version tập trung bằng BOM Resilience4j tương thích với Java/Spring Boot của dự án:
+With Maven, add only the modules needed and manage versions centrally with a Resilience4j BOM compatible with your project's Java/Spring Boot version:
 
 ```xml
 <dependency>
@@ -173,9 +173,9 @@ Với Maven, thêm đúng các module cần dùng và quản lý version tập t
 </dependency>
 ```
 
-Nếu dùng Spring Boot annotations và auto-configuration, chọn starter `resilience4j-spring-boot3` hoặc module tương ứng với phiên bản Spring Boot; kiểm tra compatibility matrix trước khi thêm. Các ví dụ Java dưới đây dùng API decorator trực tiếp để thể hiện rõ từng boundary.
+If using Spring Boot annotations and auto-configuration, select `resilience4j-spring-boot3` or the module matching your Spring Boot version; check the compatibility matrix before adding it. The Java examples below use the decorator API directly to make each boundary explicit.
 
-Ví dụ dưới đây minh họa retry một batch embedding khi Spring AI báo lỗi transient hoặc lỗi I/O. Khoảng chờ là exponential backoff có full jitter và được chặn ở 8 giây:
+The example below illustrates retrying an embedding batch when Spring AI reports transient or I/O errors. Wait intervals use exponential backoff with full jitter capped at 8 seconds:
 
 ```java
 import java.util.List;
@@ -208,7 +208,7 @@ public class RetryingEmbeddingService {
         };
 
         RetryConfig config = RetryConfig.custom()
-            .maxAttempts(4) // Bao gồm lần gọi đầu tiên
+            .maxAttempts(4) // Includes the initial call
             .intervalFunction(backoffWithFullJitter)
             .retryOnException(error ->
                 error instanceof TransientAiException
@@ -229,52 +229,52 @@ public class RetryingEmbeddingService {
 }
 ```
 
-Đây là ví dụ cho integration phát ra `TransientAiException` hoặc `ResourceAccessException`. Một số provider dùng SDK exception riêng hoặc tự retry ở transport layer; cần viết classifier theo exception thực tế của provider. Ví dụ này cũng chưa đọc `Retry-After`; nếu provider cung cấp header, hãy dùng retry handler có thể đọc response metadata để bảo đảm thời gian chờ tối thiểu. Không bọc thêm lớp retry bên ngoài nếu chưa vô hiệu hóa hoặc tính đến retry bên trong SDK.
+This example targets integrations that throw `TransientAiException` or `ResourceAccessException`. Some providers throw SDK-specific exceptions or retry internally at the transport layer; write a classifier tailored to the actual exceptions of your provider. This example also does not read `Retry-After`; if the provider supplies that header, use a retry handler capable of inspecting response metadata to guarantee minimum wait times. Do not wrap an additional outer retry layer without disabling or accounting for internal SDK retries.
 
-## 9. Tránh nhân số lần gọi do retry lồng nhau
+## 9. Avoiding Call Amplification from Nested Retries
 
-Giả sử một request đi qua ba lớp:
+Suppose a request passes through three layers:
 
-- SDK cho phép 3 lần retry ngoài lần gọi đầu tiên: tối đa 4 HTTP attempts.
-- Service wrapper cho phép 4 attempts.
-- Worker queue tự retry job 5 lần.
+- The SDK allows 3 retries beyond the initial call: up to 4 HTTP attempts.
+- The service wrapper allows 4 attempts.
+- The worker queue retries the job 5 times.
 
-Nếu mỗi lớp retry độc lập, một job có thể phát sinh tối đa:
+If each layer retries independently, a single job can generate up to:
 
 \[
 4 \times 4 \times 5 = 80\ HTTP\ attempts
 \]
 
-Đây là lý do phải có một chủ sở hữu retry rõ ràng cho mỗi boundary. Có thể dùng retry nội bộ của SDK cho lỗi transport/provider, còn worker queue chỉ retry lại job sau khi service đã trả lỗi cuối cùng và hết retry budget. Hoặc tắt SDK retry để service layer quản lý toàn bộ; lựa chọn phụ thuộc khả năng đọc `Retry-After`, telemetry và semantics của SDK.
+This is why every boundary must have a single clear retry owner. You can rely on internal SDK retries for transport/provider glitches while having the worker queue only retry a job after the service returns a final failure and exhausts its retry budget. Alternatively, disable SDK retries so the service layer controls everything; the choice depends on `Retry-After` visibility, telemetry, and SDK semantics.
 
-Ghi lại tổng số HTTP attempt thực tế, không chỉ số lần service method được gọi. Nếu SDK retry ngầm, metric ở service layer có thể chỉ thấy một lần gọi dù provider đã nhận nhiều request.
+Record the actual total HTTP attempts, not just how many times the service method was called. If the SDK retries silently, service-layer metrics may report only one call even though the provider received multiple requests.
 
-## 10. Tôn trọng rate limit theo request và token
+## 10. Respecting Request and Token Rate Limits
 
-Nhà cung cấp embedding có thể áp dụng nhiều hạn mức độc lập:
+Embedding providers can enforce multiple independent quotas:
 
-- **RPM:** số request trong một phút.
-- **TPM:** số token được xử lý trong một phút.
-- **Concurrent requests:** số request đang chạy đồng thời.
-- **Daily/monthly quota:** hạn mức theo ngày hoặc kỳ thanh toán.
-- **Per-model/project/organization limits:** phạm vi quota tùy nhà cung cấp.
+- **RPM:** requests per minute.
+- **TPM:** tokens processed per minute.
+- **Concurrent requests:** requests executing simultaneously.
+- **Daily/monthly quota:** limits per day or billing cycle.
+- **Per-model/project/organization limits:** quota scopes depending on the provider.
 
-Chạm bất kỳ hạn mức nào cũng có thể làm request bị từ chối. Ví dụ RPM còn dư nhưng một batch chứa quá nhiều token có thể vượt TPM; ngược lại, nhiều batch rất nhỏ có thể vượt RPM dù tổng token thấp.
+Hitting any single limit can cause a request to be rejected. For example, RPM may have headroom left while one batch containing too many tokens exceeds TPM; conversely, many tiny batches can exceed RPM even with low total tokens.
 
-Rate limiter ở ứng dụng nên kiểm soát ít nhất hai chiều:
+An application-level rate limiter should control at least two dimensions:
 
-1. Số request được gửi trong một khoảng thời gian.
-2. Tổng token ước lượng được phép gửi trong cùng khoảng thời gian.
+1. The number of requests sent within a time window.
+2. The estimated total tokens allowed within the same time window.
 
-Đếm token trước khi gửi để chia batch hợp lý. Dùng giới hạn thấp hơn quota công bố một khoảng an toàn cho các workload khác cùng dùng project/account. Khi nhận rate-limit response, giảm tốc độ phát request thay vì chỉ tăng số lần retry.
+Count tokens before sending to size batches appropriately. Target a limit safely below the published quota to leave headroom for other workloads sharing the same project/account. When receiving a rate-limit response, slow down request dispatch rather than merely increasing retry counts.
 
-OpenAI công bố rate limit theo RPM, TPM và các scope model/project/organization; giới hạn nào chạm trước sẽ quyết định request bị throttle. [OpenAI: Rate limits](https://developers.openai.com/api/docs/guides/rate-limits).
+OpenAI publishes rate limits by RPM, TPM, and model/project/organization scopes; whichever limit is reached first throttles the request. [OpenAI: Rate limits](https://developers.openai.com/api/docs/guides/rate-limits).
 
-## 11. RateLimiter và bulkhead trong ứng dụng
+## 11. RateLimiter and Bulkhead in the Application
 
-Retry giải quyết lỗi sau khi một lần gọi thất bại. `RateLimiter` điều tiết tốc độ trước khi gọi; `Bulkhead` giới hạn số request đồng thời để tránh chiếm hết thread, connection hoặc tài nguyên của service.
+Retries handle errors after a call fails. `RateLimiter` regulates dispatch rate before calling; `Bulkhead` caps concurrent requests to avoid exhausting threads, connections, or service resources.
 
-Ví dụ cấu hình Resilience4j RateLimiter:
+Example Resilience4j `RateLimiter` configuration:
 
 ```java
 import java.time.Duration;
@@ -300,9 +300,9 @@ Supplier<List<float[]>> limitedCall = RateLimiter.decorateSupplier(
 List<float[]> vectors = limitedCall.get();
 ```
 
-Ví dụ trên giới hạn 20 lần cấp quyền trong mỗi chu kỳ một giây cho một instance RateLimiter. Đây không phải bộ đếm token và cũng không phải rate limiter phân tán. Nếu ứng dụng chạy nhiều pod, mỗi pod có limiter riêng thì tổng tốc độ có thể vượt quota chung. Khi đó cần chia quota cho từng pod hoặc dùng một token bucket/distributed limiter ở Redis hay gateway chung.
+The example above limits permissions to 20 per one-second refresh period for a single `RateLimiter` instance. It is neither a token counter nor a distributed rate limiter. If the application runs across multiple pods and each pod has its own limiter, the combined rate can exceed the shared quota. In that case, divide the quota across pods or use a shared token bucket/distributed limiter in Redis or an API gateway.
 
-Bulkhead giới hạn concurrency:
+Bulkhead limits concurrency:
 
 ```java
 import java.time.Duration;
@@ -326,13 +326,13 @@ Callable<List<float[]>> protectedCall = Bulkhead.decorateCallable(
 List<float[]> result = protectedCall.call();
 ```
 
-Giới hạn concurrency cần phù hợp với connection pool, latency, batch size và quota provider. Nếu bulkhead đầy, có thể từ chối nhanh hoặc đưa job vào queue bounded; không tạo queue vô hạn trong bộ nhớ.
+Concurrency limits should align with connection pools, latency, batch sizes, and provider quotas. If the bulkhead is full, fail fast or enqueue into a bounded queue; never create an unbounded in-memory queue.
 
-Resilience4j cung cấp RateLimiter và hai loại Bulkhead (semaphore và fixed thread pool). Chúng là các cơ chế khác nhau và có thể kết hợp có chủ đích. [RateLimiter](https://resilience4j.readme.io/docs/ratelimiter), [Bulkhead](https://resilience4j.readme.io/docs/bulkhead).
+Resilience4j provides `RateLimiter` and two types of `Bulkhead` (semaphore and fixed thread pool). They are distinct mechanisms and can be combined deliberately. [RateLimiter](https://resilience4j.readme.io/docs/ratelimiter), [Bulkhead](https://resilience4j.readme.io/docs/bulkhead).
 
-## 12. Thiết kế queue để trì hoãn thay vì retry trên request thread
+## 12. Designing a Queue to Defer Instead of Retrying on Request Threads
 
-Với ingestion hàng nghìn hoặc hàng triệu chunk, không nên giữ worker chiếm thread trong thời gian chờ `Retry-After` dài. Một kiến trúc bền vững có thể dùng queue:
+When ingesting thousands or millions of chunks, do not tie up worker threads sleeping through long `Retry-After` intervals. A resilient architecture can use a queue:
 
 ```mermaid
 flowchart TD
@@ -342,134 +342,134 @@ flowchart TD
     D --> E[Embedding provider]
     E -->|Success| F[Persist vectors]
     E -->|429 / transient| G[Calculate Retry-After / backoff]
-    G --> H{Retry budget còn?}
-    H -->|Có| I[Schedule job với nextAttemptAt]
+    G --> H{Retry budget remaining?}
+    H -->|Yes| I[Schedule job with nextAttemptAt]
     I --> B
-    H -->|Không| J[Dead-letter / operator review]
+    H -->|No| J[Dead-letter / operator review]
     E -->|Permanent error| J
     F --> K[Mark batch complete]
 ```
 
-Queue cần lưu tối thiểu job ID, source ID, batch ID, attempt count, next attempt time, input fingerprint và trạng thái. `nextAttemptAt` cho phép scheduler chỉ lấy job đã tới hạn thay vì worker ngủ giữ thread.
+The queue should store at least job ID, source ID, batch ID, attempt count, next attempt time, input fingerprint, and status. `nextAttemptAt` lets the scheduler pick up only due jobs instead of having workers sleep and hold threads.
 
-Một queue tốt cần có:
+A solid queue needs:
 
-- Dung lượng tối đa và backpressure khi đầy.
-- Số worker/concurrency giới hạn.
-- Retry schedule và deadline riêng cho job.
-- Dead-letter queue hoặc trạng thái `FAILED_FINAL`.
-- Idempotency key để retry không tạo bản ghi trùng.
-- Cơ chế ưu tiên/fairness để một tenant không chiếm hết quota.
-- Cảnh báo khi backlog hoặc tuổi job vượt ngưỡng.
+- Maximum capacity and backpressure when full.
+- Bounded worker/concurrency count.
+- Per-job retry schedule and deadline.
+- Dead-letter queue or `FAILED_FINAL` status.
+- Idempotency keys so retries do not create duplicate records.
+- Priority/fairness controls so one tenant cannot monopolize the quota.
+- Alerts when backlog depth or job age exceeds thresholds.
 
-## 13. Idempotency và timeout không rõ kết quả
+## 13. Idempotency and Ambiguous Timeouts
 
-Timeout không luôn có nghĩa provider chưa xử lý request. Có thể provider đã nhận, tính embedding và tính phí nhưng response bị mất trên đường về. Nếu ứng dụng gửi lại, có thể phát sinh một lần tính toán và chi phí thứ hai.
+A timeout does not always mean the provider never processed the request. The provider may have received it, computed the embeddings, and billed the account while the response was lost in transit. If the application resends, it can trigger a second computation and charge.
 
-Để giảm rủi ro:
+To reduce this risk:
 
-- Tạo `batchId` ổn định từ source ID, revision, chunk IDs và embedding profile.
-- Lưu trạng thái từng batch trước khi gọi provider.
-- Lưu fingerprint input và kết quả embedding khi nhận thành công để không gọi lại nếu chỉ bước ghi database thất bại.
-- Dùng idempotency key nếu API provider hỗ trợ rõ ràng; không tự gửi header tùy ý và giả định server sẽ deduplicate.
-- Dùng ID chunk ổn định và `upsert` ở backend vector store nếu implementation hỗ trợ semantics đó.
-- Không giả định `VectorStore.add()` luôn là upsert; hành vi ID trùng phụ thuộc backend.
+- Derive a stable `batchId` from source ID, revision, chunk IDs, and embedding profile.
+- Persist each batch's state before calling the provider.
+- Save the input fingerprint and embedding results upon success so they are not recomputed if only the database write fails.
+- Use an idempotency key if the provider API explicitly supports it; do not send arbitrary custom headers assuming the server will deduplicate.
+- Use stable chunk IDs and `upsert` in the vector store backend if the implementation supports those semantics.
+- Do not assume `VectorStore.add()` is always an upsert; duplicate ID behavior depends on the backend.
 
-Nên tách hai giai đoạn: tạo embedding và ghi vector. Nếu provider thành công nhưng vector database tạm lỗi, retry phần ghi vector bằng embedding đã lưu, không gọi lại provider. Nếu dùng `VectorStore.add(documents)` để thực hiện cả hai trong một lệnh, retry toàn bộ lệnh có thể tạo lại embedding; cần cân nhắc adapter hoặc pipeline riêng nếu muốn kiểm soát chính xác từng boundary.
+Separate the two phases: generating embeddings and writing vectors. If the provider succeeds but the vector database temporarily fails, retry only the vector write using the saved embeddings rather than calling the provider again. If you use `VectorStore.add(documents)` to perform both in one call, retrying the whole call can regenerate embeddings; consider a dedicated adapter or pipeline if you want precise control over each boundary.
 
-## 14. Batch size và retry
+## 14. Batch Size and Retries
 
-Batch quá lớn có thể vượt token limit, payload limit hoặc timeout. Batch quá nhỏ có thể làm tăng RPM và overhead. Hãy chọn batch theo số token ước lượng, số document, kích thước request và thời gian xử lý.
+Batches that are too large can hit token limits, payload limits, or timeouts. Batches that are too small can drive up RPM and overhead. Size batches based on estimated token count, document count, request size, and processing time.
 
-Khi batch bị lỗi do input quá lớn (`400` hoặc lỗi token limit), không retry nguyên batch. Chia batch thành các phần nhỏ hơn, hoặc tách riêng document vượt giới hạn để xử lý theo chính sách dữ liệu. Khi provider trả `429`, giữ nguyên input và chờ theo rate-limit policy; việc chia batch có thể hữu ích để giảm TPM mỗi request nhưng không tự động giải quyết RPM.
+When a batch fails due to oversized input (`400` or token limit errors), do not retry the same batch. Split the batch into smaller parts, or isolate oversized documents to handle per data policy. When the provider returns `429`, keep the input intact and wait per rate-limit policy; splitting batches can help reduce TPM per request, but it does not automatically solve RPM.
 
-Spring AI có `BatchingStrategy` để chia danh sách document thành các batch dựa trên token count nhằm phù hợp giới hạn model. Batching giúp sử dụng API rate limit hiệu quả hơn và giảm lỗi do context/token limit. [Spring AI: Batching and Schema Initialization](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/rag/vector-store/batching.html).
+Spring AI provides `BatchingStrategy` to split a list of documents into batches based on token counts to fit model limits. Batching helps use API rate limits more efficiently and reduces context/token limit errors. [Spring AI: Batching and Schema Initialization](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/rag/vector-store/batching.html).
 
-## 15. Kết hợp retry, circuit breaker, timeout và bulkhead
+## 15. Combining Retry, Circuit Breaker, Timeout, and Bulkhead
 
-Các pattern phục hồi xử lý các tình huống khác nhau:
+Resilience patterns address different failure modes:
 
-| Cơ chế | Mục tiêu | Khi kích hoạt |
+| Mechanism | Goal | When Triggered |
 |---|---|---|
-| Retry | Thử lại lỗi transient | Một lần gọi thất bại nhưng có khả năng phục hồi |
-| Exponential backoff + jitter | Giảm áp lực và phân tán lần gọi lại | Giữa các lần retry |
-| Rate limiter | Tuân thủ quota | Trước khi phát request |
-| Bulkhead | Giới hạn concurrency | Khi nhiều request cùng chạy |
-| Circuit breaker | Ngừng gọi dependency đang lỗi liên tục | Tỷ lệ lỗi vượt ngưỡng |
-| Timeout/deadline | Giới hạn thời gian chờ | Mỗi attempt và toàn operation |
-| Queue/backpressure | Hấp thụ tải vượt khả năng xử lý | Khi ingestion tăng đột biến hoặc provider tạm giảm capacity |
+| Retry | Reattempt transient errors | A call fails but is likely recoverable |
+| Exponential backoff + jitter | Reduce pressure and spread out retries | Between retry attempts |
+| Rate limiter | Comply with quotas | Before dispatching a request |
+| Bulkhead | Cap concurrency | When many requests run simultaneously |
+| Circuit breaker | Stop calling a consistently failing dependency | Error rate exceeds threshold |
+| Timeout/deadline | Bound wait duration | Each attempt and overall operation |
+| Queue/backpressure | Absorb load exceeding processing capacity | During ingestion spikes or temporary provider capacity drops |
 
-Không phải request nào cũng cần tất cả pattern. Với tác vụ đồng bộ ngắn, retry nhỏ và timeout có thể đủ. Với ingestion nền, queue, rate limiter, retry budget và dead-letter thường quan trọng hơn.
+Not every request needs every pattern. For short synchronous tasks, small retries and timeouts may suffice. For background ingestion, queues, rate limiters, retry budgets, and dead-letter handling are typically more important.
 
-Thứ tự decorator cũng ảnh hưởng cách thống kê lỗi. Nếu circuit breaker bọc ngoài retry, nó thường quan sát kết quả cuối của một operation logic; nếu nằm trong retry, nó có thể ghi nhận từng attempt. Chọn thứ tự dựa trên ý nghĩa metric mong muốn và kiểm tra bằng test, không xếp decorator theo cảm tính.
+Decorator order also affects how errors are counted. If a circuit breaker wraps outside retry, it generally observes the final outcome of a logical operation; if placed inside retry, it may record every individual attempt. Choose the order based on desired metric semantics and verify with tests rather than stacking decorators by guesswork.
 
-## 16. Theo dõi retry và rate limit
+## 16. Monitoring Retries and Rate Limits
 
-Không chỉ ghi log “retrying”. Cần đo các metric giúp biết retry đang phục hồi lỗi hay đang khuếch đại tải:
+Do not log only "retrying". Measure metrics that reveal whether retries are recovering errors or amplifying load:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `embedding_requests_total` | Số request embedding đã gửi |
-| `embedding_retries_total` | Số lần retry theo provider, status và exception class |
-| `embedding_retry_exhausted_total` | Số operation hết retry budget |
-| `embedding_rate_limited_total` | Số phản hồi `429`/throttle |
-| `embedding_retry_delay_seconds` | Thời gian chờ thực tế giữa các attempt |
-| `embedding_tokens_requested_total` | Token ước lượng hoặc token usage từ provider |
-| `embedding_batch_size` | Số document/token mỗi batch |
-| `embedding_in_flight` | Số request đang chạy đồng thời |
-| `ingestion_queue_depth` | Số job đang chờ |
-| `ingestion_oldest_job_age_seconds` | Tuổi job cũ nhất trong queue |
-| `embedding_cost_estimate` | Chi phí ước lượng theo model/provider |
+| `embedding_requests_total` | Total embedding requests sent |
+| `embedding_retries_total` | Retry count by provider, status, and exception class |
+| `embedding_retry_exhausted_total` | Operations that exhausted their retry budget |
+| `embedding_rate_limited_total` | Count of `429`/throttle responses |
+| `embedding_retry_delay_seconds` | Actual wait duration between attempts |
+| `embedding_tokens_requested_total` | Estimated tokens or token usage reported by provider |
+| `embedding_batch_size` | Document/token count per batch |
+| `embedding_in_flight` | Concurrent requests currently in flight |
+| `ingestion_queue_depth` | Number of pending jobs |
+| `ingestion_oldest_job_age_seconds` | Age of the oldest job in the queue |
+| `embedding_cost_estimate` | Estimated cost by model/provider |
 
-Log cần có provider, model, batch ID, attempt, HTTP status/error code, delay được chọn và thời gian còn lại của deadline. Không ghi API key, nội dung nhạy cảm hoặc toàn bộ document text vào log.
+Logs should include provider, model, batch ID, attempt number, HTTP status/error code, chosen delay, and remaining deadline time. Do not log API keys, sensitive content, or full document text.
 
-Phân biệt số lần gọi ở service layer với số HTTP attempt thật của SDK. Nếu SDK có retry nội bộ, chỉ đếm method invocation sẽ đánh giá thấp tải và chi phí thực.
+Distinguish service-layer call counts from actual SDK HTTP attempts. If the SDK performs internal retries, counting only method invocations will underestimate real load and cost.
 
-## 17. Kiểm thử retry policy
+## 17. Testing the Retry Policy
 
-Retry policy cần được kiểm thử bằng fake provider hoặc mock transport để không phụ thuộc vào quota thật và không phát sinh chi phí API.
+Retry policies should be tested with a fake provider or mock transport so tests do not depend on live quotas or incur API charges.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Thành công ngay lần đầu | Một request, không có delay |
-| Một lần `503`, sau đó thành công | Retry theo backoff, operation hoàn tất |
-| `429` có `Retry-After` | Không retry trước thời gian server yêu cầu |
-| `429` quota/billing error | Không retry; trả lỗi cuối hoặc chuyển operator workflow |
-| `400` input/token limit | Không retry nguyên request; sửa hoặc chia batch |
-| `401`/`403` | Không retry |
-| Lỗi transient liên tục | Dừng sau `maxAttempts` hoặc deadline |
-| Retry-After dài hơn deadline | Defer job hoặc trả lỗi; không gửi sớm |
-| Nhiều worker cùng lỗi | Jitter làm phân tán thời điểm retry |
-| Timeout sau khi provider có thể đã xử lý | Dedupe theo batch/input fingerprint; không tạo vector duplicate |
-| Provider thành công, vector DB lỗi | Retry ghi vector bằng embedding đã lưu, không gọi provider lại |
-| Queue đầy | Backpressure hoặc từ chối có kiểm soát, không tăng queue vô hạn |
-| Nhiều pod dùng chung quota | Rate limiter phân tán giữ tổng tốc độ trong giới hạn |
+| Succeeds on first attempt | One request, zero delay |
+| Single `503`, then succeeds | Retries with backoff, operation completes |
+| `429` with `Retry-After` | Does not retry before the server-requested wait time |
+| `429` quota/billing error | Does not retry; returns final error or routes to operator workflow |
+| `400` input/token limit | Does not retry same request; fixes or splits batch |
+| `401`/`403` | Does not retry |
+| Persistent transient errors | Stops after `maxAttempts` or deadline |
+| `Retry-After` exceeds deadline | Defers job or returns error; does not send early |
+| Multiple workers fail simultaneously | Jitter spreads out retry timestamps |
+| Timeout after provider may have processed | Deduplicates by batch/input fingerprint; no duplicate vectors |
+| Provider succeeds, vector DB fails | Retries vector write with saved embeddings without calling provider again |
+| Queue full | Backpressure or controlled rejection, queue does not grow unboundedly |
+| Multiple pods sharing quota | Distributed rate limiter keeps aggregate rate within bounds |
 
-Test cần xác nhận số lần HTTP attempt thực tế, tổng thời gian operation, delay và trạng thái batch/manifest. Với `Retry-After`, dùng clock giả hoặc scheduler kiểm thử để không phải chờ thời gian thật.
+Tests should verify actual HTTP attempt counts, total operation duration, delays, and batch/manifest state. For `Retry-After`, use a fake clock or test scheduler so tests do not wait in real time.
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-Trước khi bật retry trong production, xác nhận:
+Before enabling retries in production, confirm:
 
-- [ ] Đã phân loại lỗi transient và permanent theo provider.
-- [ ] `maxAttempts` bao gồm lần đầu và có giới hạn.
-- [ ] Backoff có multiplier, max delay và jitter.
-- [ ] `Retry-After` được tôn trọng như thời gian chờ tối thiểu.
-- [ ] Có deadline tổng ngoài timeout của từng attempt.
-- [ ] Không có nhiều tầng retry nhân số HTTP request ngoài dự kiến.
-- [ ] RPM, TPM, concurrency và quota được kiểm soát.
-- [ ] Batch size tuân thủ token/context limit của model.
-- [ ] Queue có giới hạn, backpressure và dead-letter.
-- [ ] Batch/chunk ID ổn định; thao tác ghi có semantics idempotent phù hợp.
-- [ ] Embedding result được giữ lại khi bước ghi vector thất bại.
-- [ ] Metric và log phân biệt provider, model, error code, attempt và delay.
-- [ ] Đã test `429`, `Retry-After`, timeout, `5xx`, lỗi quota và retry exhaustion.
+- [ ] Transient and permanent errors are classified per provider.
+- [ ] `maxAttempts` includes the initial attempt and is bounded.
+- [ ] Backoff has a multiplier, max delay, and jitter.
+- [ ] `Retry-After` is honored as a minimum wait duration.
+- [ ] An overall deadline exists in addition to per-attempt timeouts.
+- [ ] Multiple retry layers do not unintentionally multiply HTTP requests.
+- [ ] RPM, TPM, concurrency, and quotas are controlled.
+- [ ] Batch sizes respect the model's token/context limits.
+- [ ] Queues have bounded capacity, backpressure, and dead-letter handling.
+- [ ] Batch/chunk IDs are stable; write operations have appropriate idempotent semantics.
+- [ ] Embedding results are preserved when vector write steps fail.
+- [ ] Metrics and logs distinguish provider, model, error code, attempt, and delay.
+- [ ] Tested `429`, `Retry-After`, timeouts, `5xx`, quota errors, and retry exhaustion.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Retry đáng tin cậy bắt đầu từ việc phân loại lỗi. Chỉ retry lỗi transient, giới hạn số lần và tổng thời gian, dùng exponential backoff có jitter, đồng thời tôn trọng `Retry-After` của provider. Rate limiter phải xét cả request và token; bulkhead và queue bounded giúp giới hạn tải đồng thời. Với Spring AI, kiểm tra retry policy của đúng model starter: OpenAI 2.1.0 sử dụng retry của SDK với `spring.ai.openai.max-retries`, trong khi một số integration khác dùng `spring.ai.retry`. Tránh retry lồng nhau, bảo vệ idempotency và tách bước embedding khỏi bước ghi vector để không tính lại embedding khi chỉ database gặp lỗi. Khi các giới hạn này được đo và kiểm thử, pipeline có thể phục hồi lỗi tạm thời mà vẫn tôn trọng hạn mức và chi phí nhà cung cấp.
+Reliable retries start with error classification. Retry only transient failures, cap attempts and total duration, apply exponential backoff with jitter, and honor provider `Retry-After` hints. Rate limiters must account for both requests and tokens; bulkheads and bounded queues constrain concurrent load. With Spring AI, verify the retry policy of the exact model starter: OpenAI 2.1.0 uses SDK retries via `spring.ai.openai.max-retries`, whereas some other integrations use `spring.ai.retry`. Avoid nested retries, protect idempotency, and separate embedding generation from vector writing so embeddings are not recomputed when only the database fails. When these bounds are instrumented and tested, the pipeline can recover from temporary faults while respecting provider quotas and costs.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring AI OpenAI Embeddings — Retry and connection properties](https://docs.spring.io/spring-ai/reference/api/embeddings/openai-embeddings.html)
 - [Spring AI EmbeddingModel API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/embedding/EmbeddingModel.html)

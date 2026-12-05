@@ -1,85 +1,85 @@
-# Chọn entity đơn, `Optional`, `List`, `Page`, `Slice` hoặc `Stream` theo hỗ trợ
+# Choosing a single entity, `Optional`, `List`, `Page`, `Slice`, or `Stream` as supported
 
-Kiểu trả về của một repository method cho biết ứng dụng mong đợi bao nhiêu kết quả và cần thông tin gì về tập kết quả đó. Trong Spring Data Neo4j (SDN), bạn có thể trả về một entity khi truy vấn bảo đảm tối đa một kết quả, dùng `Optional` khi kết quả có thể không tồn tại, dùng `List` cho một tập kết quả hữu hạn, hoặc chọn `Page`, `Slice` và `Stream` khi cần xử lý tập dữ liệu lớn theo cách phù hợp.
+The return type of a repository method expresses how many results the application expects and what information it needs about that result set. In Spring Data Neo4j (SDN), you can return a single entity when the query guarantees at most one result, use `Optional` when the result may not exist, use `List` for a bounded result set, or choose `Page`, `Slice`, and `Stream` when handling large datasets appropriately.
 
-Chọn kiểu trả về đúng giúp hợp đồng repository thể hiện rõ nghiệp vụ và tránh tải quá nhiều dữ liệu vào bộ nhớ. Với `Page` và `Slice`, SDN cần tham số `Pageable` để biết vị trí, kích thước và thứ tự trang. Với `Stream`, ứng dụng phải quản lý vòng đời tài nguyên được mở trong lúc đọc kết quả.
+Choosing the right return type makes the repository contract clearly reflect business semantics and avoids loading excessive data into memory. For `Page` and `Slice`, SDN requires a `Pageable` parameter to know the page position, size, and ordering. For `Stream`, the application must manage the lifecycle of resources opened while reading results.
 
-## 1. Bắt đầu từ số lượng kết quả mong đợi
+## 1. Start from the expected number of results
 
-Trước khi chọn kiểu trả về, hãy trả lời ba câu hỏi:
+Before choosing a return type, answer three questions:
 
-1. Truy vấn có thể trả về không kết quả, đúng một kết quả hay nhiều kết quả?
-2. Caller có cần toàn bộ kết quả, một phần kết quả hay chỉ cần duyệt tuần tự?
-3. Caller có cần biết tổng số kết quả và tổng số trang hay chỉ cần biết còn dữ liệu tiếp theo không?
+1. Can the query return zero results, exactly one result, or multiple results?
+2. Does the caller need all results, a subset of results, or only sequential iteration?
+3. Does the caller need the total result count and total page count, or only whether more data is available?
 
-| Kiểu trả về | Số lượng kết quả | Metadata bổ sung | Trường hợp phù hợp |
+| Return type | Number of results | Additional metadata | Suitable use case |
 |---|---|---|---|
-| `Article` | Tối đa một | Không | Truy vấn chắc chắn trả về một entity hoặc chấp nhận `null` khi không có |
-| `Optional<Article>` | Không hoặc một | Biểu diễn rõ trạng thái vắng mặt | Tìm theo mã duy nhất, slug hoặc ID |
-| `List<Article>` | Không đến nhiều | Không | Tập kết quả nhỏ hoặc hữu hạn, cần xử lý toàn bộ |
-| `List<Article>` cùng `Pageable` | Chỉ một đoạn kết quả | Không có tổng số trang | Cần giới hạn dữ liệu trả về nhưng không cần tổng số |
-| `Page<Article>` | Một trang | Tổng phần tử và tổng số trang | Giao diện cần hiển thị số trang hoặc tổng số kết quả |
-| `Slice<Article>` | Một lát dữ liệu | Có hoặc không có lát tiếp theo | Duyệt tuần tự mà không cần đếm toàn bộ |
-| `Stream<Article>` | Duyệt tăng dần | Không có metadata phân trang | Xử lý nhiều kết quả tuần tự, tránh giữ toàn bộ danh sách trong bộ nhớ |
+| `Article` | At most one | None | Query is guaranteed to return one entity or accepts `null` when absent |
+| `Optional<Article>` | Zero or one | Explicitly represents absence | Lookup by unique code, slug, or ID |
+| `List<Article>` | Zero to many | None | Small or bounded result set that needs full processing |
+| `List<Article>` with `Pageable` | Only a slice of results | No total page count | Need to limit returned data without needing the total count |
+| `Page<Article>` | One page | Total elements and total pages | UI needs to display page numbers or total result count |
+| `Slice<Article>` | One slice of data | Whether a next slice exists | Sequential browsing without counting the entire dataset |
+| `Stream<Article>` | Incremental iteration | No pagination metadata | Processing many results sequentially while avoiding holding the whole list in memory |
 
-Các kiểu `Page`, `Slice` và `Stream` là những lựa chọn khác nhau. `Page` trả thêm thông tin tổng số; `Slice` trả thông tin còn trang kế tiếp; `Stream` cung cấp cách duyệt kết quả và có thể giữ tài nguyên truy vấn mở trong lúc tiêu thụ.
+`Page`, `Slice`, and `Stream` are distinct options. `Page` additionally returns total counts; `Slice` returns whether a next page exists; `Stream` provides a way to iterate through results and can keep query resources open during consumption.
 
-## 2. Entity đơn và `Optional<T>`
+## 2. Single entity and `Optional<T>`
 
-Nếu truy vấn phải trả về tối đa một entity, bạn có thể khai báo trực tiếp kiểu entity:
+If a query must return at most one entity, you can declare the entity type directly:
 
 ```java
 Article findBySlug(String slug);
 ```
 
-Nếu không tìm thấy kết quả, phương thức kiểu entity có thể trả về `null`. Nếu truy vấn trả về nhiều hơn một kết quả, Spring Data ném `IncorrectResultSizeDataAccessException`. Vì vậy, chỉ dùng kiểu entity đơn khi điều kiện truy vấn và ràng buộc dữ liệu bảo đảm tính duy nhất.
+If no result is found, an entity-typed method can return `null`. If the query returns more than one result, Spring Data throws `IncorrectResultSizeDataAccessException`. Therefore, only use a single-entity return type when query conditions and data constraints guarantee uniqueness.
 
-Trong đa số trường hợp tìm kiếm có thể không tìm thấy dữ liệu, `Optional<T>` thể hiện ý định rõ hơn:
+In most lookup cases where data may not be found, `Optional<T>` expresses the intent more clearly:
 
 ```java
 Optional<Article> findBySlug(String slug);
 ```
 
-Caller phải xử lý cả hai trạng thái:
+The caller must handle both states:
 
 ```java
 Article article = articleRepository.findBySlug(slug)
     .orElseThrow(() -> new ArticleNotFoundException(slug));
 ```
 
-`Optional` biểu diễn không có hoặc có một kết quả. Nếu truy vấn trả về nhiều kết quả, nó cũng không tự chọn một kết quả bất kỳ; Spring Data báo lỗi kích thước kết quả. Nếu nghiệp vụ thật sự muốn lấy một bản ghi đầu tiên theo thứ tự xác định, hãy dùng từ khóa giới hạn như `findFirstBy...OrderBy...` và khai báo thứ tự rõ ràng.
+`Optional` represents zero or one result. If the query returns multiple results, it does not arbitrarily pick one; Spring Data throws a result-size error. If business logic genuinely wants the first record in a deterministic order, use a limiting keyword such as `findFirstBy...OrderBy...` and declare an explicit order.
 
-Không nên dùng `Optional<List<Article>>` cho truy vấn thông thường. Collection không có kết quả đã được biểu diễn tự nhiên bằng một danh sách rỗng; `Optional` thường dành cho một kết quả đơn có thể vắng mặt.
+Do not use `Optional<List<Article>>` for normal queries. A collection with no results is already naturally represented by an empty list; `Optional` is meant for a single result that may be absent.
 
-## 3. `List<T>` khi cần toàn bộ kết quả
+## 3. `List<T>` when all results are needed
 
-`List<T>` phù hợp khi tập kết quả có quy mô nhỏ hoặc ứng dụng thực sự cần xử lý tất cả kết quả:
+`List<T>` is suitable when the result set is small or the application truly needs to process all results:
 
 ```java
 List<Article> findByStatus(String status);
 ```
 
-Nếu không có kết quả, repository trả về danh sách rỗng thay vì `null`. Với truy vấn không có giới hạn, SDN phải lấy toàn bộ kết quả để tạo collection. Nếu truy vấn khớp hàng trăm nghìn node, việc giữ tất cả entity trong bộ nhớ có thể làm tăng thời gian xử lý và mức sử dụng heap.
+If there are no results, the repository returns an empty list instead of `null`. For an unbounded query, SDN must fetch all results to construct the collection. If the query matches hundreds of thousands of nodes, keeping all entities in memory can increase processing time and heap usage.
 
-`List<T>` cũng có thể kết hợp với `Pageable`:
+`List<T>` can also be combined with `Pageable`:
 
 ```java
 List<Article> findByCategory(String category, Pageable pageable);
 ```
 
-Trong trường hợp này, SDN chỉ lấy đoạn kết quả được xác định bởi `Pageable`. Caller nhận một danh sách đơn giản, không nhận metadata tổng số phần tử hoặc trang. Cách này phù hợp khi giao diện chỉ cần danh sách cho một trang hiện tại nhưng không cần hiển thị tổng số trang.
+In this case, SDN only fetches the segment of results defined by `Pageable`. The caller receives a plain list without total element or page metadata. This is suitable when the UI only needs the list for a current page and does not need to display the total page count.
 
-Nếu chỉ cần sắp xếp mà không phân trang, dùng `Sort`:
+If you only need sorting without pagination, use `Sort`:
 
 ```java
 List<Article> findByStatus(String status, Sort sort);
 ```
 
-Không truyền đồng thời `Pageable` và `Sort` cho cùng một query method vì `Pageable` đã chứa thông tin sắp xếp.
+Do not pass both `Pageable` and `Sort` to the same query method because `Pageable` already carries sorting information.
 
-## 4. Phân trang bằng `Page<T>`
+## 4. Pagination with `Page<T>`
 
-`Page<T>` đại diện cho một trang dữ liệu và cung cấp thêm tổng số phần tử, tổng số trang, số trang hiện tại cùng các cờ điều hướng. Một phương thức trả về `Page` cần nhận `Pageable`:
+`Page<T>` represents a page of data and provides total elements, total pages, current page number, and navigation flags. A method returning `Page` must accept a `Pageable`:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -88,7 +88,7 @@ import org.springframework.data.domain.Pageable;
 Page<Article> findByStatus(String status, Pageable pageable);
 ```
 
-Tạo một yêu cầu trang ở tầng service:
+Create a page request in the service layer:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -108,13 +108,13 @@ Pageable pageable = PageRequest.of(
 Page<Article> page = articleRepository.findByStatus("PUBLISHED", pageable);
 ```
 
-Chỉ số trang bắt đầu từ `0`. Ví dụ trên lấy 20 kết quả đầu tiên, sắp xếp theo thời điểm xuất bản giảm dần và dùng `id` làm tiêu chí phụ để thứ tự ổn định khi nhiều bài có cùng thời điểm.
+Page indices start at `0`. The example above retrieves the first 20 results, sorted by publication timestamp descending and using `id` as a secondary criterion to keep the order deterministic when multiple articles share the same timestamp.
 
-`Page` cần biết tổng số kết quả. Vì vậy, SDN phải chạy thêm một count query ngoài truy vấn lấy nội dung trang. Với derived query, framework có thể suy diễn count query từ điều kiện tìm kiếm. Count query có thể tốn chi phí trên graph lớn, nhất là khi điều kiện đi qua nhiều relationship.
+`Page` needs to know the total number of results. Therefore, SDN must run an additional count query alongside the query that fetches page content. For derived queries, the framework can infer the count query from the search criteria. A count query can be expensive on a large graph, especially when criteria traverse multiple relationships.
 
-### Count query với Cypher tùy chỉnh
+### Count queries with custom Cypher
 
-Khi dùng `@Query`, bạn cần thiết kế cả truy vấn lấy dữ liệu và truy vấn đếm. Ví dụ dưới đây minh họa cách viết theo cơ chế phân trang custom query của SDN 7.x: query chính có `$skip` và `$limit`, còn `countQuery` trả về tổng số kết quả phù hợp.
+When using `@Query`, you need to design both the data-fetching query and the count query. The example below illustrates how to write this using SDN 7.x's custom query pagination mechanism: the main query has `$skip` and `$limit`, while `countQuery` returns the total number of matching results.
 
 ```java
 import org.springframework.data.domain.Page;
@@ -142,13 +142,13 @@ Page<Article> findPageByStatus(
 );
 ```
 
-Trong custom query, `$skip` và `$limit` nhận offset và kích thước trang từ `Pageable`. Count query phải dùng cùng điều kiện lọc với query chính nhưng không cần `ORDER BY`, `SKIP` hoặc `LIMIT`. Ví dụ đặt thứ tự trực tiếp trong Cypher, vì vậy hãy truyền `Pageable` không có sort; nếu cần sort động, dùng cơ chế được phiên bản SDN hỗ trợ cho custom query. Hãy kiểm tra tài liệu đúng phiên bản SDN của dự án vì cách xử lý `Pageable` trong custom Cypher có thể có yêu cầu cụ thể về placeholder và sorting.
+In custom queries, `$skip` and `$limit` receive the offset and page size from `Pageable`. The count query must use the same filter conditions as the main query, without `ORDER BY`, `SKIP`, or `LIMIT`. The example sets the ordering directly in Cypher, so pass an unsorted `Pageable`; if dynamic sorting is needed, use the mechanism supported by your SDN version for custom queries. Check the documentation for your project's exact SDN version because handling `Pageable` in custom Cypher may have specific requirements for placeholders and sorting.
 
-Nếu truy vấn nối nhiều relationship và có thể tạo nhiều record cho cùng một node gốc, hãy loại bỏ trùng lặp ở query chính bằng `RETURN DISTINCT a` và đếm bằng `count(DISTINCT a)`. Nếu không, số phần tử trong trang và tổng số phần tử có thể bị đếm sai.
+If the query traverses multiple relationships and can produce multiple records for the same root node, deduplicate the main query with `RETURN DISTINCT a` and count with `count(DISTINCT a)`. Otherwise, the number of elements on the page and the total element count may be miscounted.
 
-## 5. Dùng `Slice<T>` khi không cần tổng số
+## 5. Using `Slice<T>` when the total count is not needed
 
-`Slice<T>` cung cấp một đoạn dữ liệu cùng thông tin có còn đoạn tiếp theo hay không. Nó không cần tổng số phần tử của toàn bộ truy vấn, vì vậy thường tránh được count query:
+`Slice<T>` provides a chunk of data along with whether a next chunk exists. It does not require the total element count across the entire query, so it typically avoids a count query:
 
 ```java
 import org.springframework.data.domain.Pageable;
@@ -157,7 +157,7 @@ import org.springframework.data.domain.Slice;
 Slice<Article> findByFeaturedTrue(Pageable pageable);
 ```
 
-Caller có thể điều hướng:
+The caller can navigate as follows:
 
 ```java
 Slice<Article> slice = articleRepository.findByFeaturedTrue(
@@ -171,13 +171,13 @@ if (slice.hasNext()) {
 }
 ```
 
-SDN thường lấy thêm một kết quả ngoài kích thước yêu cầu để xác định có dữ liệu tiếp theo hay không. Nếu yêu cầu 20 phần tử, hệ thống có thể đọc 21 phần tử rồi trả 20 phần tử đầu và đặt `hasNext` tương ứng.
+SDN typically fetches one extra result beyond the requested size to determine whether more data exists. If 20 elements are requested, the system may read 21 elements, return the first 20, and set `hasNext` accordingly.
 
-`Slice` phù hợp với nút “Tải thêm”, danh sách cuộn vô hạn hoặc tác vụ duyệt từng lô. Nếu giao diện cần “Trang 3 trên 12” hoặc tổng số bản ghi, `Slice` không cung cấp thông tin đó; hãy dùng `Page` hoặc một count query riêng khi thực sự cần.
+`Slice` fits a "Load more" button, infinite-scroll lists, or batch-by-batch traversal tasks. If the UI needs "Page 3 of 12" or a total record count, `Slice` does not provide that information; use `Page` or a separate count query when genuinely needed.
 
-### Custom Cypher trả về `Slice`
+### Custom Cypher returning `Slice`
 
-Với derived query, SDN xử lý `Pageable` cho bạn. Với custom `@Query`, query phải có thứ tự ổn định và các placeholder phân trang mà phiên bản SDN yêu cầu:
+For derived queries, SDN handles `Pageable` for you. For a custom `@Query`, the query must have deterministic ordering and the pagination placeholders required by your SDN version:
 
 ```java
 @Query("""
@@ -190,11 +190,11 @@ Với derived query, SDN xử lý `Pageable` cho bạn. Với custom `@Query`, q
 Slice<Article> findFeaturedSlice(Pageable pageable);
 ```
 
-Custom query trả về `Slice` không cần count query. Khi query đã tự viết `ORDER BY`, hãy xác định rõ cách xử lý sorting từ `Pageable`; ví dụ trên dùng thứ tự cố định trong Cypher. Đừng cho rằng mọi phiên bản SDN đều tự chèn sorting động vào một query tùy chỉnh.
+A custom query returning `Slice` does not need a count query. When the query already specifies `ORDER BY`, clarify how sorting from `Pageable` is handled; the example above uses fixed ordering in Cypher. Do not assume every SDN version automatically injects dynamic sorting into a custom query.
 
-## 6. Duyệt kết quả bằng `Stream<T>`
+## 6. Iterating results with `Stream<T>`
 
-`Stream<T>` cho phép xử lý kết quả tăng dần thay vì yêu cầu một `List` chứa toàn bộ dữ liệu:
+`Stream<T>` allows incremental result processing instead of requiring a `List` holding all data:
 
 ```java
 import java.util.stream.Stream;
@@ -202,7 +202,7 @@ import java.util.stream.Stream;
 Stream<Article> streamByStatus(String status);
 ```
 
-Stream có thể giữ cursor hoặc tài nguyên truy vấn của driver mở trong khi ứng dụng tiêu thụ dữ liệu. Vì vậy, phải đóng stream sau khi dùng. Cách an toàn là dùng try-with-resources:
+A stream can hold driver cursors or query resources open while the application consumes data. Therefore, you must close the stream after use. The safe way is using try-with-resources:
 
 ```java
 try (Stream<Article> articles =
@@ -211,9 +211,9 @@ try (Stream<Article> articles =
 }
 ```
 
-Với tác vụ dài, hãy giữ stream trong phạm vi transaction và công việc đang tiêu thụ nó. Không trả stream ra khỏi service rồi để một tầng khác sử dụng sau khi transaction hoặc tài nguyên truy vấn đã đóng.
+For long-running tasks, keep the stream within the scope of the transaction and the operation consuming it. Do not return a stream out of a service and let another layer consume it after the transaction or query resources have closed.
 
-Ví dụ giữ việc tiêu thụ stream trong một phương thức service có transaction:
+Example of keeping stream consumption within a transactional service method:
 
 ```java
 import org.springframework.transaction.annotation.Transactional;
@@ -226,13 +226,13 @@ public void exportPublishedArticles() {
 }
 ```
 
-`Stream` là API Java imperative, không đồng nghĩa với reactive `Flux`. Nếu ứng dụng dùng reactive repository, hãy dùng kiểu reactive mà SDN hỗ trợ và kiểm tra riêng khả năng phân trang của phiên bản đang sử dụng.
+`Stream` is an imperative Java API, not equivalent to reactive `Flux`. If the application uses reactive repositories, use the reactive types supported by SDN and separately verify pagination capabilities in the version being used.
 
-Lưu ý về hỗ trợ reactive: tài liệu SDN 7.0.x nêu rõ cơ chế paging không có trong reactive repository API ở phiên bản đó. Vì vậy, đừng mặc định có thể thay `Page` hoặc `Slice` bằng cùng kiểu trả về trong reactive repository; hãy kiểm tra tài liệu của release đang dùng và thiết kế luồng `Flux` hoặc giới hạn Cypher phù hợp.
+Note on reactive support: SDN 7.0.x documentation explicitly states that paging mechanisms are not available in the reactive repository API in that version. Therefore, do not assume you can substitute `Page` or `Slice` with the same return types in a reactive repository; check your release's documentation and design a `Flux` flow or Cypher limits accordingly.
 
-## 7. Chọn kiểu trả về cho một repository
+## 7. Choosing return types for a repository
 
-Ví dụ tổng hợp các kiểu trả về cho entity `Article`:
+Combined example of return types for the `Article` entity:
 
 ```java
 import java.util.List;
@@ -260,54 +260,54 @@ public interface ArticleRepository extends Neo4jRepository<Article, Long> {
 }
 ```
 
-Các method có cùng tên `findByStatus` vẫn hợp lệ vì một method không có `Pageable`, method còn lại có `Pageable`; kiểu trả về không phải yếu tố phân biệt overload trong Java. Tên property trong derived query phải khớp với entity domain.
+Methods sharing the name `findByStatus` remain valid because one method lacks `Pageable` while the other has `Pageable`; the return type does not distinguish overloads in Java. Property names in derived queries must match the domain entity.
 
-## 8. Sắp xếp ổn định và giới hạn của offset pagination
+## 8. Deterministic sorting and limits of offset pagination
 
-Phân trang theo `Pageable` thường sử dụng offset và limit. Với offset lớn, Neo4j vẫn phải duyệt hoặc bỏ qua nhiều kết quả trước khi trả về trang được yêu cầu. Trang càng sâu có thể càng tốn thời gian.
+Pagination with `Pageable` usually uses offset and limit. With large offsets, Neo4j still has to traverse or skip many results before returning the requested page. Deeper pages can become increasingly expensive.
 
-Một số nguyên tắc giúp phân trang đáng tin cậy:
+Several principles help keep pagination reliable:
 
-- Luôn đặt thứ tự rõ ràng khi phân trang. Nếu nhiều node có cùng giá trị sắp xếp, thêm một property duy nhất làm tiêu chí phụ.
-- Dùng index phù hợp với các property lọc và sắp xếp thường xuyên; xác nhận bằng `EXPLAIN` hoặc `PROFILE`.
-- Giới hạn page size ở tầng API để client không yêu cầu một trang quá lớn.
-- Tránh `Page` nếu giao diện không dùng tổng số phần tử; `Slice` hoặc `List` có `Pageable` có thể tiết kiệm count query.
-- Với tập dữ liệu rất lớn và duyệt sâu, cân nhắc keyset/scrolling hoặc truy vấn theo mốc định danh thay vì offset lớn, nếu phiên bản và API của dự án hỗ trợ.
+- Always set an explicit order when paginating. If multiple nodes share the same sort value, add a unique property as a secondary criterion.
+- Use appropriate indexes for frequently filtered and sorted properties; verify with `EXPLAIN` or `PROFILE`.
+- Cap page size at the API layer so clients cannot request an excessively large page.
+- Avoid `Page` if the UI does not use the total element count; `Slice` or `List` with `Pageable` can save a count query.
+- For very large datasets and deep traversal, consider keyset/scrolling or anchor-based queries instead of large offsets, if supported by your project's version and API.
 
-Thứ tự ổn định đặc biệt quan trọng khi dữ liệu được thêm hoặc cập nhật trong lúc người dùng chuyển trang. Nếu chỉ sắp xếp theo `publishedAt` và nhiều bài có cùng thời điểm, một bản ghi có thể xuất hiện ở hai trang hoặc bị bỏ qua khi thứ tự giữa các lần truy vấn thay đổi.
+Deterministic ordering is especially important when data is added or updated while users flip pages. If you only sort by `publishedAt` and multiple articles share the same timestamp, a record can appear on two pages or be skipped when ordering shifts between queries.
 
-## 9. Những lỗi thường gặp
+## 9. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Trả entity đơn cho truy vấn có thể có nhiều kết quả | Phát sinh `IncorrectResultSizeDataAccessException` | Dùng `List`, `Page`, `Slice` hoặc giới hạn bằng `First`/`Top` |
-| Dùng entity đơn nhưng không xử lý trường hợp không có | Nhận `null` và có thể phát sinh lỗi ở caller | Dùng `Optional<T>` khi kết quả có thể vắng mặt |
-| Dùng `List` cho graph rất lớn | Tốn bộ nhớ và thời gian materialize | Dùng `Page`, `Slice` hoặc `Stream` theo nhu cầu |
-| Dùng `Page` dù không cần tổng số | Phát sinh count query không cần thiết | Dùng `Slice` hoặc `List` kết hợp `Pageable` |
-| Custom `Page` không có count query đúng | Tổng số phần tử hoặc trang sai | Viết `countQuery` cùng điều kiện lọc với query chính |
-| Custom query không có `$skip`/`$limit` theo hợp đồng SDN | `Pageable` không giới hạn kết quả như mong muốn | Kiểm tra hướng dẫn custom query của phiên bản SDN và khai báo placeholder cần thiết |
-| Dùng `Stream` nhưng không đóng | Rò rỉ tài nguyên truy vấn hoặc kết nối | Dùng try-with-resources |
-| Phân trang mà không có thứ tự duy nhất | Kết quả giữa các trang có thể trùng hoặc thiếu | Thêm tiêu chí sắp xếp phụ duy nhất |
-| Dùng offset quá lớn | Truy vấn chậm khi chuyển tới trang sâu | Cân nhắc keyset/scrolling hoặc phân trang theo mốc |
+| Returning a single entity for a query that can have multiple results | Throws `IncorrectResultSizeDataAccessException` | Use `List`, `Page`, `Slice`, or limit with `First`/`Top` |
+| Using a single entity without handling the absent case | Receives `null` and can cause errors in the caller | Use `Optional<T>` when the result may be absent |
+| Using `List` for a very large graph | Consumes excessive memory and materialization time | Use `Page`, `Slice`, or `Stream` as needed |
+| Using `Page` even when total count is not needed | Triggers an unnecessary count query | Use `Slice` or `List` combined with `Pageable` |
+| Custom `Page` without a proper count query | Incorrect total element or page count | Write `countQuery` with the same filter conditions as the main query |
+| Custom query missing `$skip`/`$limit` per SDN contract | `Pageable` does not limit results as expected | Check your SDN version's custom query guide and declare required placeholders |
+| Using `Stream` without closing it | Leaks query or connection resources | Use try-with-resources |
+| Paginating without a unique ordering | Results across pages may duplicate or be missed | Add a unique secondary sort criterion |
+| Using overly large offsets | Slow queries when navigating to deep pages | Consider keyset/scrolling or cursor-based pagination |
 
-## 10. Quy trình chọn kiểu trả về
+## 10. Process for choosing a return type
 
-1. Nếu truy vấn bảo đảm tối đa một kết quả và dữ liệu luôn tồn tại, có thể trả về entity đơn.
-2. Nếu kết quả đơn có thể không tồn tại, ưu tiên `Optional<T>`.
-3. Nếu cần toàn bộ một tập kết quả nhỏ, dùng `List<T>`.
-4. Nếu cần một đoạn kết quả mà không cần tổng số, dùng `Slice<T>` hoặc `List<T>` với `Pageable`.
-5. Nếu cần tổng số phần tử và tổng số trang, dùng `Page<T>` và xác nhận count query phù hợp.
-6. Nếu cần xử lý nhiều kết quả tuần tự, dùng `Stream<T>` và đóng stream đúng cách.
-7. Với custom Cypher, xác minh yêu cầu `skip`, `limit`, `countQuery` và sorting theo phiên bản SDN của dự án.
+1. If the query guarantees at most one result and the data always exists, you can return a single entity.
+2. If a single result may not exist, prefer `Optional<T>`.
+3. If all results of a small result set are needed, use `List<T>`.
+4. If a segment of results is needed without the total count, use `Slice<T>` or `List<T>` with `Pageable`.
+5. If total elements and total pages are needed, use `Page<T>` and verify an appropriate count query.
+6. If many results need sequential processing, use `Stream<T>` and close the stream properly.
+7. For custom Cypher, verify `skip`, `limit`, `countQuery`, and sorting requirements for your project's SDN version.
 
-## 11. Tự kiểm tra
+## 11. Self-check
 
-1. Nếu truy vấn có thể không tìm thấy entity, vì sao `Optional<T>` rõ nghĩa hơn kiểu entity đơn?
-2. Điều gì xảy ra nếu phương thức trả về `Optional<Article>` nhưng Cypher tạo ra nhiều kết quả?
-3. Khác biệt quan trọng nhất giữa `Page<T>` và `Slice<T>` là gì?
-4. Vì sao `Page<T>` thường cần một count query bổ sung?
-5. Khi nào `List<T>` kết hợp với `Pageable` là đủ?
-6. Vì sao phải đóng `Stream<T>` bằng try-with-resources?
-7. Vì sao cần một tiêu chí sắp xếp phụ duy nhất khi phân trang?
+1. If a query may not find an entity, why is `Optional<T>` clearer than a single entity type?
+2. What happens if a method returns `Optional<Article>` but the Cypher query produces multiple results?
+3. What is the most important difference between `Page<T>` and `Slice<T>`?
+4. Why does `Page<T>` usually require an additional count query?
+5. When is `List<T>` combined with `Pageable` sufficient?
+6. Why must `Stream<T>` be closed with try-with-resources?
+7. Why is a unique secondary sort criterion needed when paginating?
 
-Chọn kiểu trả về dựa trên cách caller sử dụng kết quả: một entity, một kết quả có thể vắng mặt, toàn bộ danh sách, một trang có tổng số, một lát có chỉ báo tiếp theo hay một luồng được tiêu thụ tuần tự. Với SDN, hãy đặc biệt chú ý count query của `Page`, placeholder phân trang trong custom Cypher và vòng đời tài nguyên của `Stream`.
+Choose the return type based on how the caller consumes results: a single entity, a potentially absent result, an entire list, a page with total counts, a slice with a next-page indicator, or a sequentially consumed stream. With SDN, pay special attention to `Page` count queries, pagination placeholders in custom Cypher, and `Stream` resource lifecycles.

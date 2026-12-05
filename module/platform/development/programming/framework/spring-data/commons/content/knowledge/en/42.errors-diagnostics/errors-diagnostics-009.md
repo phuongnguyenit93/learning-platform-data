@@ -1,46 +1,46 @@
-# Fragment không được nạp, tên Impl sai hoặc phương thức trùng
+# Fragment not loaded, wrong Impl name, or duplicate method
 
-Một phương thức custom có implementation đầy đủ vẫn có thể không được gọi khi đi qua repository. Nguyên nhân thường nằm ở một trong ba liên kết: repository chưa kế thừa fragment interface, hạ tầng chưa tìm đúng implementation, hoặc một implementation khác đang nhận cùng chữ ký phương thức.
+A custom method with a complete implementation can still fail to be invoked when called through a repository. The cause usually lies in one of three links: the repository does not extend the fragment interface, the infrastructure did not locate the right implementation, or another implementation is claiming the same method signature.
 
-Trong chương **Lỗi và chẩn đoán** của module **SPRING_DATA_COMMONS**, bài học này trình bày cách theo dõi quá trình ghép repository từ các fragment, sửa quy ước tên và phân biệt lỗi discovery với lỗi dispatch. Cơ chế mở rộng dùng chung phải phối hợp đúng với CRUD, derived query, metadata và module lưu trữ thực tế; một class có hậu tố Impl không tự trở thành mọi loại custom repository.
+In the **Errors and diagnostics** chapter of the **SPRING_DATA_COMMONS** module, this lesson covers how to trace repository composition from fragments, fix naming conventions, and distinguish discovery errors from dispatch errors. The shared extension mechanism must coordinate properly with CRUD, derived queries, metadata, and the actual storage module; a class with an `Impl` suffix does not automatically become every kind of custom repository.
 
-## 1. Repository là một composition, không chỉ một lớp implementation
+## 1. A repository is a composition, not just a single implementation class
 
-Một repository có thể kết hợp:
+A repository can combine:
 
-- Implementation nền của store cho các phương thức CRUD.
-- Các khả năng bổ sung do module cung cấp, như executor truy vấn được hỗ trợ.
-- Một hoặc nhiều custom fragment của ứng dụng.
-- Query methods và cách xử lý lời gọi của hạ tầng repository.
+- The store's base implementation for CRUD methods.
+- Additional capabilities provided by the module, such as supported query executors.
+- One or more custom application fragments.
+- Query methods and invocation handling by the repository infrastructure.
 
-Mô hình cần quan sát:
+Model to observe:
 
 ```text
 CustomerRepository proxy
     |
-    +-- CRUD của store
+    +-- Store CRUD
     |
     +-- CustomerSearch -> CustomerSearchImpl
     |
-    +-- Một fragment khác nếu được khai báo
+    +-- Another fragment if declared
     |
-    +-- Cơ chế thực thi query methods tương ứng
+    +-- Corresponding query method execution mechanism
 ```
 
-Để một phương thức custom được gọi đúng, cần đồng thời có:
+For a custom method to be invoked properly, all of these must hold simultaneously:
 
-1. Hợp đồng phương thức nằm trong fragment interface được repository kế thừa.
-2. Implementation thực hiện đúng hợp đồng đó.
-3. Implementation được discovery hoặc đăng ký theo cơ chế repository nhận biết.
-4. Không có xung đột dispatch ngoài ý định.
+1. The method contract belongs to a fragment interface extended by the repository.
+2. An implementation fulfills that exact contract.
+3. The implementation is discovered or registered by a mechanism recognized by the repository.
+4. No unintended dispatch conflict exists.
 
-Tài liệu [custom repository implementations của Spring Data Commons](https://docs.spring.io/spring-data/commons/reference/repositories/custom-implementations.html) mô tả mô hình composition và cơ chế fragment này.
+The [Spring Data Commons custom repository implementations](https://docs.spring.io/spring-data/commons/reference/repositories/custom-implementations.html) documentation describes this composition model and fragment mechanism.
 
-## 2. Một cấu trúc fragment đúng để đối chiếu
+## 2. A valid fragment structure for reference
 
-Phần minh họa chọn Spring Data JPA. Domain `Customer` có ID kiểu UUID, tên và tenant ID. Entity mapping, cấu hình JPA và dữ liệu kết nối được giả định đã có.
+This illustration uses Spring Data JPA. The `Customer` domain has a `UUID` ID, name, and tenant ID. Entity mapping, JPA configuration, and connection details are assumed to exist.
 
-Các kiểu đầu vào và đầu ra:
+Input and output types:
 
 ```java
 package com.example.customer.persistence;
@@ -73,9 +73,9 @@ public interface CustomerSearch {
 }
 ```
 
-Fragment này không cần tự kế thừa `CrudRepository`. Nó chỉ mô tả khả năng custom mà repository sẽ kết hợp.
+This fragment does not need to extend `CrudRepository` itself. It simply describes the custom capability that the repository will compose.
 
-### 2.2. Implementation theo hậu tố mặc định
+### 2.2. Implementation using the default suffix
 
 ```java
 package com.example.customer.persistence.custom;
@@ -100,7 +100,7 @@ public class CustomerSearchImpl implements CustomerSearch {
             CustomerSearchCriteria criteria) {
         if (criteria == null || criteria.tenantId() <= 0
                 || criteria.name() == null || criteria.name().isBlank()) {
-            throw new IllegalArgumentException("Điều kiện tìm kiếm không hợp lệ");
+            throw new IllegalArgumentException("Invalid search criteria");
         }
 
         return entityManager.createQuery("""
@@ -118,9 +118,9 @@ public class CustomerSearchImpl implements CustomerSearch {
 }
 ```
 
-JPQL dùng entity name `Customer` và các thuộc tính giả định ở trên. Ví dụ dùng một persistence context và transaction manager JPA phù hợp đã được cấu hình. Nếu ứng dụng có nhiều persistence unit hoặc manager, phải chỉ định tài nguyên đúng thay vì mặc định mọi fragment dùng chung một nguồn.
+JPQL uses the entity name `Customer` and the attributes assumed above. The example uses a suitably configured JPA persistence context and transaction manager. If the application has multiple persistence units or managers, specify the right resources rather than assuming every fragment shares one source.
 
-### 2.3. Repository kế thừa fragment
+### 2.3. Repository extending the fragment
 
 ```java
 package com.example.customer.persistence;
@@ -135,33 +135,33 @@ public interface CustomerRepository
 }
 ```
 
-Điểm cần đối chiếu là cặp **CustomerSearch → CustomerSearchImpl**, cùng quan hệ `CustomerRepository extends CustomerSearch`. Chỉ tạo class implementation mà quên quan hệ kế thừa cuối cùng chưa kết hợp được khả năng custom vào repository.
+The links to cross-check are the pair **CustomerSearch → CustomerSearchImpl**, together with the relationship `CustomerRepository extends CustomerSearch`. Simply creating the implementation class while forgetting the final inheritance link will not compose the custom capability into the repository.
 
-## 3. Quy ước tên: dựa vào fragment, không đoán từ repository cuối
+## 3. Naming convention: base it on the fragment, do not guess from the final repository
 
-Với postfix mặc định `Impl`:
+With the default `Impl` postfix:
 
-| Fragment interface | Implementation theo convention |
+| Fragment interface | Implementation by convention |
 | --- | --- |
 | `CustomerSearch` | `CustomerSearchImpl` |
 | `CustomerArchive` | `CustomerArchiveImpl` |
 | `CustomerStatistics` | `CustomerStatisticsImpl` |
 
-Đừng mặc định `CustomerRepositoryImpl` là tên implementation cho tất cả các fragment của CustomerRepository.
+Do not assume `CustomerRepositoryImpl` is the implementation name for all fragments of `CustomerRepository`.
 
-Spring Data từng có quy ước một custom implementation dựa trên tên repository cuối cộng postfix. Tài liệu hiện hành coi cách đặt tên single-custom implementation đó là hướng cũ không được khuyến nghị cho thiết kế mới, đồng thời ưu tiên mô hình fragment. Vì còn cơ chế tương thích, một class trùng tên theo quy ước cũ có thể bị nhận diện ngoài ý muốn.
+Spring Data previously had a single-custom-implementation convention based on the final repository name plus postfix. Current documentation treats that single-custom implementation naming style as a legacy approach discouraged for new designs, favoring the fragment model instead. Because compatibility mechanisms remain, a class named under the old convention can still be picked up unintentionally.
 
-Vì vậy, khi chuyển từ cấu trúc cũ sang fragment:
+Therefore, when migrating from the old structure to fragments:
 
-- Xác định mỗi interface custom cần implementation nào.
-- Kiểm tra class có tên repository cuối cộng postfix còn tồn tại và còn được discovery không.
-- Không chỉ đổi tên một file rồi để cả implementation cũ và mới cùng tham gia ngoài dự kiến.
+- Identify which implementation each custom interface needs.
+- Check whether a class named after the final repository plus postfix still exists and is still discovered.
+- Do not just rename one file and leave both the old and new implementations participating unexpectedly.
 
-Đây là vấn đề composition, không phải yêu cầu mọi implementation trong dự án đều phải có cùng một tên cố định.
+This is a composition rule, not a requirement that every implementation in a project must share one fixed name.
 
-### 3.1. Postfix có thể đã bị đổi
+### 3.1. The postfix might have been changed
 
-Ví dụ cấu hình JPA:
+JPA configuration example:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -175,17 +175,17 @@ public class CustomerRepositoryConfiguration {
 }
 ```
 
-Khi cấu hình này quản lý repository, tên theo convention cho fragment `CustomerSearch` sẽ dùng postfix Custom, tức `CustomerSearchCustom`.
+When this configuration manages the repository, the conventional name for fragment `CustomerSearch` will use the `Custom` postfix, i.e. `CustomerSearchCustom`.
 
-Nếu class vẫn là `CustomerSearchImpl`, cần đối chiếu cách đăng ký đang dùng thay vì tiếp tục cho rằng hậu tố Impl luôn là mặc định có hiệu lực. Annotation này chỉ minh họa phần cấu hình repository; không phải cấu hình JPA đầy đủ.
+If the class is still `CustomerSearchImpl`, check the active registration setup instead of continuing to assume the `Impl` suffix is always the active default. This annotation illustrates only the repository configuration part; it is not a complete JPA configuration.
 
-Các tùy chọn postfix, phạm vi và repository base class là những mục khác nhau trong [EnableJpaRepositories API](https://docs.spring.io/spring-data/jpa/docs/current/api/org/springframework/data/jpa/repository/config/EnableJpaRepositories.html). Với module khác, sử dụng cơ chế cấu hình tương ứng.
+Options for postfix, scan scope, and repository base class are separate items in the [EnableJpaRepositories API](https://docs.spring.io/spring-data/jpa/docs/current/api/org/springframework/data/jpa/repository/config/EnableJpaRepositories.html). For other modules, use the corresponding configuration mechanism.
 
-## 4. Tên đúng nhưng package hoặc classpath không đúng
+## 4. Right name, but wrong package or classpath
 
-Hạ tầng repository có phạm vi discovery cho implementation fragment. Một class nằm ở package bất kỳ trên classpath không được bảo đảm tự ghép vào mọi repository.
+The repository infrastructure has a discovery scope for fragment implementations. A class sitting in an arbitrary package on the classpath is not guaranteed to be composed into every repository automatically.
 
-Với cấu trúc minh họa:
+With the illustrative structure:
 
 ```text
 com.example.customer.persistence
@@ -197,52 +197,52 @@ com.example.customer.persistence.custom
     CustomerSearchImpl
 ```
 
-implementation nằm trong namespace phù hợp bên dưới nơi repository được tìm thấy. Khi chuyển class sang một module hoặc package ngoài phạm vi đó, phải đánh giá lại cách đăng ký.
+the implementation sits within an appropriate namespace underneath where the repository is found. When moving the class to a module or package outside that scope, re-evaluate how it is registered.
 
-### 4.1. Component scan và fragment discovery là hai câu hỏi khác nhau
+### 4.1. Component scan and fragment discovery are two different questions
 
-Một bean implementation đã có trong ApplicationContext chưa tự chứng minh rằng repository proxy đã ghép bean ấy cho phương thức custom.
+An implementation bean existing in the `ApplicationContext` does not prove that the repository proxy wired that bean for the custom method.
 
-Cũng không nên mặc định implementation nào không có `@Component` thì chắc chắn không được tìm thấy: hạ tầng repository có cơ chế phát hiện và đăng ký implementation theo convention, sau đó xử lý dependency injection như một bean phù hợp.
+Nor should you assume an implementation without `@Component` will definitely not be found: the repository infrastructure has mechanisms to discover and register implementations by convention, then process dependency injection as an appropriate bean.
 
-Thêm `@Repository` hoặc `@Component` có thể hữu ích cho một thiết kế bean cụ thể, nhưng không tự sửa tên fragment, quan hệ kế thừa hoặc postfix sai.
+Adding `@Repository` or `@Component` may help a specific bean design, but it does not automatically fix a wrong fragment name, missing inheritance link, or wrong postfix.
 
-### 4.2. Trường hợp class nằm trong thư viện ngoài
+### 4.2. When the class lives in an external library
 
-Nếu fragment implementation được đóng gói trong một archive ở namespace khác, convention scan cục bộ có thể không tìm thấy nó. Cần dùng cơ chế đóng góp hoặc đăng ký fragment được phiên bản Spring Data đang dùng hỗ trợ.
+If the fragment implementation is packaged inside an archive under a different namespace, local convention scanning may miss it. Use the fragment contribution or registration mechanism supported by the Spring Data version in use.
 
-Tài liệu hiện hành có mô tả cách đăng ký fragment qua metadata thư viện. Đây là một lựa chọn cho extension được phân phối riêng; không phải lý do mở rộng component scan ra toàn bộ classpath để giải quyết mọi trường hợp.
+Current documentation describes registering fragments via library metadata. This is an option for separately distributed extensions; it is not a reason to widen component scan across the entire classpath to solve every case.
 
-Trước khi thay cơ chế, hãy xác nhận artifact chứa implementation thật sự có trong runtime và cấu hình test có dùng cùng cơ chế đăng ký hay không.
+Before switching mechanisms, verify that the artifact containing the implementation is actually present at runtime and that test configurations use the same registration mechanism.
 
-## 5. Implementation có mặt nhưng method không khớp
+## 5. Implementation is present, but the method does not match
 
-### 5.1. Dùng `implements` và `@Override` để phát hiện sai chữ ký
+### 5.1. Use `implements` and `@Override` to catch signature mismatches
 
-Fragment yêu cầu:
+The fragment requires:
 
 ```java
 List<CustomerCard> searchByCriteria(CustomerSearchCriteria criteria);
 ```
 
-Một method cùng tên nhưng nhận String hoặc một lớp Criteria khác package không phải cùng hợp đồng. Kiểu tham số và quan hệ kiểu trả về phải tương thích theo Java.
+A method with the same name taking `String` or a `Criteria` class from another package is not the same contract. Parameter types and return-type relationships must be Java-compatible.
 
-Việc class khai báo `implements CustomerSearch` cùng `@Override` trên method giúp compiler phát hiện nhiều sai sót sớm. Nếu bỏ implements và chỉ tình cờ viết một method gần giống, người đọc dễ nhầm rằng hạ tầng sẽ tự ghép theo ý định.
+Declaring `implements CustomerSearch` along with `@Override` on the method lets the compiler catch many mistakes early. If `implements` is omitted and a similar-looking method happens to be written, a reader can easily misassume the infrastructure will wire it as intended.
 
-### 5.2. Overload không phải override
+### 5.2. Overloading is not overriding
 
-Hai method sau là hai overload khác nhau:
+The following two methods are two distinct overloads:
 
 ```java
 List<CustomerCard> searchByCriteria(CustomerSearchCriteria criteria);
 List<CustomerCard> searchByCriteria(String text);
 ```
 
-Việc implementation có overload String không đủ để phục vụ lời gọi nhận CustomerSearchCriteria. Khi đặt breakpoint, phải chọn đúng chữ ký đang được gọi.
+Having the `String` overload on the implementation is not enough to serve a call taking `CustomerSearchCriteria`. When setting breakpoints, select the exact signature being invoked.
 
-### 5.3. Generic và erasure cần giữ hợp đồng nhất quán
+### 5.3. Generics and erasure must preserve a consistent contract
 
-Một fragment generic có thể khai báo:
+A generic fragment can declare:
 
 ```java
 public interface GuardedSave<T> {
@@ -251,49 +251,49 @@ public interface GuardedSave<T> {
 }
 ```
 
-Nếu mục tiêu là can thiệp vào chữ ký CRUD tương ứng, implementation phải thực hiện hợp đồng tương thích. Không tùy tiện đổi sang `Object save(Object)` hoặc một method gần giống rồi dựa vào ép kiểu để coi là đã override đúng.
+If the goal is to intercept the corresponding CRUD signature, the implementation must fulfill a compatible contract. Do not arbitrarily change it to `Object save(Object)` or a similar method and rely on casts to treat it as properly overridden.
 
-Một số xung đột generic hoặc return type bị Java từ chối ngay khi biên dịch; chúng chưa phải lỗi runtime của Spring Data. Phân biệt rõ lỗi compiler với việc method hợp lệ nhưng bị dispatch sang implementation khác.
+Some generic or return-type conflicts are rejected by Java at compile time; those are not Spring Data runtime errors. Clearly distinguish compiler errors from valid methods dispatched to a different implementation.
 
-## 6. Khi method custom bị hiểu thành query method
+## 6. When a custom method is misinterpreted as a query method
 
-Một dấu hiệu thường gặp là lỗi tạo query hoặc lỗi không tìm thấy thuộc tính liên quan tới tên phương thức custom.
+A common symptom is a query creation error or a missing-property error referencing the custom method's name.
 
-Ví dụ `searchByCriteria(CustomerSearchCriteria)` được thiết kế để implementation tự xây query. Nếu hạ tầng không nhận được implementation custom tương ứng, nó có thể đưa method vào quá trình xử lý query theo cấu hình lookup của store. Khi Customer không có property criteria, lỗi được quan sát có thể trông giống lỗi derived query.
+For example, `searchByCriteria(CustomerSearchCriteria)` is designed for the implementation to build a query itself. If the infrastructure fails to pick up the corresponding custom implementation, it may route the method through query processing under the store's lookup configuration. Because `Customer` has no `criteria` property, the observed error can look like a derived query error.
 
-Không mặc định cách sửa là thêm property criteria vào entity hoặc đổi tên method thành một chuỗi derived query rất dài. Trước tiên cần hỏi method này thuộc loại nào:
+Do not assume the fix is adding a `criteria` property to the entity or renaming the method to a very long derived query chain. First ask which kind of method this is:
 
 ```text
-Method vốn là derived query?
-    -> Kiểm tra tên property, toán tử và hỗ trợ của store.
+Method was meant as a derived query?
+    -> Check property names, operators, and store support.
 
-Method vốn là custom fragment?
-    -> Kiểm tra fragment interface, implementation, tên và discovery.
+Method was meant as a custom fragment?
+    -> Check fragment interface, implementation, name, and discovery.
 ```
 
-Loại exception, thời điểm phát lỗi và thông báo cụ thể phụ thuộc phiên bản, store và bootstrap mode. Không yêu cầu mọi trường hợp thiếu fragment đều có cùng một dòng lỗi.
+Exception types, failure timing, and exact messages depend on the version, store, and bootstrap mode. Do not expect every missing-fragment case to produce the exact same error line.
 
-Nếu repository khởi tạo lazy, ứng dụng có thể lên được nhưng lỗi chỉ xuất hiện khi gọi method. Chỉ kiểm tra context đã khởi động chưa đủ để chứng minh fragment có thể được sử dụng.
+If the repository initializes lazily, the application may start up while the error appears only when calling the method. Checking only that the context started is not enough to prove the fragment is usable.
 
-## 7. Bean name và nhiều implementation cùng tên
+## 7. Bean names and multiple implementations with the same name
 
-Có thể có hai class `CustomerSearchImpl` ở hai package khác nhau. Hạ tầng phải giải quyết candidate dựa trên quy tắc discovery và tên bean, không phải theo thứ tự thư mục mà người dùng nhìn thấy.
+Two `CustomerSearchImpl` classes can exist in two different packages. The infrastructure must resolve candidates using discovery rules and bean names, not by the folder ordering a developer sees.
 
-Khi có nhiều candidate, cần ghi rõ:
+When multiple candidates exist, record explicitly:
 
-- Fully qualified class name của từng implementation.
-- Tên bean được đăng ký hoặc được sinh theo convention.
-- Postfix đang có hiệu lực.
-- Repository configuration nào đang quản lý repository.
-- Bean nào cuối cùng được composition tham chiếu.
+- Fully qualified class name of each implementation.
+- Registered bean name or conventionally generated name.
+- Active postfix.
+- Which repository configuration manages the repository.
+- Which bean composition ultimately references.
 
-Đừng thêm `@Primary` rồi mặc định quy tắc discovery fragment đã được sửa. Lựa chọn dependency thông thường của container và việc hạ tầng repository gắn implementation là những cơ chế liên quan nhưng không đồng nhất.
+Do not add `@Primary` and assume fragment discovery rules are fixed. Standard container dependency selection and repository infrastructure wiring of implementations are related but distinct mechanisms.
 
-Tương tự, `@Qualifier` ở một service để chọn repository bean không tự thay implementation bên trong repository proxy đó.
+Similarly, `@Qualifier` on a service selecting a repository bean does not change the internal implementation inside that repository proxy.
 
-### 7.1. Manual wiring theo tên phù hợp
+### 7.1. Manual wiring with a matching name
 
-Khi cần khai báo bean rõ ràng, có thể dùng tên theo convention mà cấu hình đang nhận biết. Với postfix Impl của ví dụ:
+When an explicit bean declaration is needed, you can use the conventional name recognized by the configuration. With the example's `Impl` postfix:
 
 ```java
 import com.example.customer.persistence.custom.CustomerSearchImpl;
@@ -310,15 +310,15 @@ public class CustomerSearchWiring {
 }
 ```
 
-Cấu hình này giả định `CustomerSearch` được import hoặc nằm trong cùng package và cơ chế xử lý persistence annotation đã được bật. Đối tượng trả về là Spring-managed bean nên trường `@PersistenceContext` của implementation được xử lý theo hạ tầng JPA.
+This configuration assumes `CustomerSearch` is imported or in the same package and persistence annotation processing is enabled. The returned object is a Spring-managed bean, so the implementation's `@PersistenceContext` field is handled by JPA infrastructure.
 
-Đây là phương án wiring có chủ đích để hạ tầng tham chiếu bean tương ứng, không phải yêu cầu luôn khai báo thêm một bean bên cạnh mọi implementation tự phát hiện. Nếu postfix thay đổi, tên bean và cơ chế matching cũng phải được đối chiếu lại.
+This is a deliberate wiring option so the infrastructure references the corresponding bean, not a requirement to always declare an extra bean alongside every auto-discovered implementation. If the postfix changes, the bean name and matching mechanism must be aligned as well.
 
-Không tạo implementation bằng `new` trong service rồi coi lời gọi đó tương đương lời gọi qua repository: khi ấy bạn đã đi theo một đường thực thi khác và có thể bỏ qua injection hoặc advice cần thiết.
+Do not instantiate the implementation with `new` inside a service and treat that call as equivalent to calling through the repository: you then take a different execution path and may bypass required injection or advice.
 
-## 8. Phương thức trùng: có thể gọi nhầm mà không ném lỗi
+## 8. Duplicate methods: calling the wrong one without throwing an error
 
-Giả sử hai fragment đều có cùng chữ ký:
+Suppose two fragments share the same signature:
 
 ```java
 public interface LiveCustomerSearch {
@@ -330,7 +330,7 @@ public interface ArchivedCustomerSearch {
 }
 ```
 
-Repository kết hợp cả hai:
+The repository combines both:
 
 ```java
 public interface CustomerRepository
@@ -340,34 +340,34 @@ public interface CustomerRepository
 }
 ```
 
-Giả định cả hai implementation đều được đăng ký đúng. Theo mô hình fragment của Spring Data, custom implementation được ghép theo thứ tự khai báo; thứ tự này giúp phân giải khi nhiều fragment đóng góp cùng method signature. Vì vậy, phương thức có thể đi tới một implementation ưu tiên trước mà không tạo lỗi “trùng method” ở runtime.
+Assume both implementations are registered properly. Under Spring Data's fragment model, custom implementations are composed in declaration order; this order resolves conflicts when multiple fragments contribute the same method signature. Consequently, the method can route to the higher-precedence implementation without throwing a "duplicate method" runtime error.
 
-Điều cần sửa không chỉ là làm context khởi động. Phải xác định nghiệp vụ muốn tìm khách hàng đang hoạt động hay khách hàng lưu trữ.
+What needs fixing is not just getting the context to start. You must clarify whether business logic intends to query live customers or archived customers.
 
-### 8.1. Cách giảm sự mơ hồ
+### 8.1. Ways to reduce ambiguity
 
-Nếu hai hành vi thực sự khác nhau, dùng method thể hiện ý nghĩa khác nhau, chẳng hạn:
+If the two behaviors genuinely differ, use methods that express different meanings, such as:
 
 ```java
 searchLiveByCriteria(criteria)
 searchArchivedByCriteria(criteria)
 ```
 
-Nếu chỉ muốn một khả năng, loại fragment không cần khỏi composition. Nếu thứ tự ưu tiên có chủ đích, cần thể hiện rõ trong thiết kế và có test xác nhận đường dispatch.
+If only one capability is desired, remove the unnecessary fragment from the composition. If precedence order is intentional, make it explicit in the design and add tests confirming the dispatch path.
 
-Không xem việc đổi thứ tự interface một cách tình cờ là sửa lỗi bền vững mà không giải thích lý do chọn hành vi.
+Do not treat accidentally swapping interface order as a sustainable fix without explaining why that behavior was chosen.
 
-### 8.2. Đừng nhầm với xung đột Java
+### 8.2. Do not confuse with Java conflicts
 
-Hai interface có method cùng tên nhưng khác tham số có thể tạo overload hợp lệ. Hai method có return type không tương thích hoặc những default method xung đột có thể bị Java từ chối ngay tại khai báo interface kế thừa.
+Two interfaces with same-named methods having different parameters can form valid overloads. Two methods with incompatible return types or conflicting `default` methods may be rejected by Java right at the extending interface declaration.
 
-Thứ tự fragment runtime không chữa được một khai báo Java vốn không biên dịch. Hãy giải quyết hợp đồng kiểu trước, rồi mới phân tích ưu tiên implementation của repository.
+Runtime fragment ordering cannot fix a Java declaration that does not compile. Resolve type contracts first, then analyze repository implementation precedence.
 
-## 9. Custom fragment có thể ưu tiên hơn CRUD nền
+## 9. Custom fragments can take precedence over base CRUD
 
-Custom implementation có thể nhận method trùng chữ ký với implementation nền hoặc repository aspect. Tài liệu Spring Data mô tả custom fragment có ưu tiên cao hơn các phần nền đó.
+A custom implementation can claim a method with the same signature as the base implementation or a repository aspect. Spring Data documentation notes that custom fragments have higher precedence than those base components.
 
-Ví dụ một repository cố ý dùng fragment GuardedSave:
+Example of a repository intentionally using a `GuardedSave` fragment:
 
 ```java
 public interface CustomerRepository
@@ -375,27 +375,27 @@ public interface CustomerRepository
 }
 ```
 
-Nếu `GuardedSaveImpl` được ghép đúng và cung cấp save tương ứng, lời gọi `repository.save(customer)` có thể đi qua custom behavior. Đây là một khả năng mở rộng mạnh, nên phải có ý định rõ.
+If `GuardedSaveImpl` is composed properly and provides the matching `save`, calling `repository.save(customer)` can route through the custom behavior. This is a powerful extension capability, so intent must be clear.
 
-### 9.1. Tránh tự gọi lại chính repository proxy để thực hiện cùng method
+### 9.1. Avoid calling back into the same repository proxy to perform the same method
 
-Nếu implementation custom của save gọi lại `customerRepository.save(entity)` trên chính proxy có fragment đó, lời gọi có thể quay về custom save lần nữa, tạo vòng đệ quy hoặc vòng phụ thuộc khi wiring.
+If the custom `save` implementation calls `customerRepository.save(entity)` back on the same proxy carrying that fragment, the call can loop back into the custom `save` again, creating infinite recursion or wiring circular dependencies.
 
-Cần chọn cách truy cập persistence phù hợp với module, hoặc đặt bước kiểm tra ở service nếu đó là nhu cầu nghiệp vụ đơn giản. Không sao chép một đoạn persist/merge chung rồi giả định mọi store có cùng cơ chế nhận diện entity mới, version và auditing.
+Choose a persistence access approach appropriate to the module, or place the check in a service if it is a simple business requirement. Do not copy a generic persist/merge snippet and assume every store shares the same new-entity detection, versioning, and auditing mechanisms.
 
-### 9.2. Fragment riêng khác custom base class
+### 9.2. Separate fragments differ from a custom base class
 
-Fragment bổ sung hành vi cho những repository chủ động kế thừa interface đó. Custom base repository class là cơ chế khác, thường dùng khi muốn thay hành vi nền trên một nhóm repository theo cấu hình factory.
+Fragments add behavior to repositories that explicitly extend those interfaces. A custom base repository class is a different mechanism, typically used when changing base behavior across a group of repositories via factory configuration.
 
-Đặt tên một class là `MyRepositoryImpl` không tự biến nó thành base class của mọi repository. Nếu thực sự cần thay base class, phải dùng cấu hình module và constructor phù hợp hạ tầng của store.
+Naming a class `MyRepositoryImpl` does not make it the base class for every repository. If you truly need to replace the base class, use module configuration and constructors compatible with the store's infrastructure.
 
-## 10. Kiểm chứng bằng lời gọi qua repository thật
+## 10. Verify by calling through the real repository
 
-### 10.1. Bean implementation tồn tại chưa đủ
+### 10.1. Existence of the implementation bean is not enough
 
-Một test chỉ lấy được `CustomerSearchImpl` từ container chứng minh rằng bean tồn tại. Nó chưa chứng minh `CustomerRepository.searchByCriteria` đang được dispatch tới bean đó.
+A test that merely fetches `CustomerSearchImpl` from the container proves the bean exists. It does not prove `CustomerRepository.searchByCriteria` dispatches to that bean.
 
-Cần gọi qua repository mà ứng dụng sẽ sử dụng. Với ví dụ JPA, có thể chuẩn bị fixture:
+Call through the repository the application will actually use. With the JPA example, prepare a fixture:
 
 ```text
 Customer A: tenant 42, name Lan
@@ -403,60 +403,60 @@ Customer B: tenant 7, name Lan
 Customer C: tenant 42, name Mai
 ```
 
-Sau khi fixture được lưu và đồng bộ theo thiết kế test, lời gọi:
+After saving and syncing the fixture per test design, the call:
 
 ```java
 List<CustomerCard> result = repository.searchByCriteria(
         new CustomerSearchCriteria(42L, "  Lan  "));
 ```
 
-phải trả đúng card của A theo logic custom trong ví dụ. Có thể so sánh ID của A và tên Lan, đồng thời xác nhận không có B hoặc C.
+must return only A's card according to the custom logic in the example. You can compare A's ID and the name `Lan`, while verifying neither B nor C is present.
 
-Đây là kiểm thử tích hợp đường gọi qua repository, không phải một lần gọi trực tiếp implementation tách rời.
+This is an integration test of the call path through the repository, not a direct call to a detached implementation.
 
-### 10.2. Đặt quan sát ở implementation dự kiến
+### 10.2. Observe at the expected implementation
 
-Trong quá trình điều tra, có thể dùng breakpoint, logging có mục tiêu hoặc một công cụ quan sát invocation phù hợp để xác nhận implementation và chữ ký thật sự được gọi.
+During investigation, use breakpoints, targeted logging, or an appropriate invocation-observation tool to confirm which implementation and signature were actually called.
 
-Không kết luận từ tên lớp proxy. Cũng không mock toàn bộ repository trả kết quả mong muốn rồi coi là đã kiểm chứng discovery fragment.
+Do not draw conclusions from proxy class names. Nor should you mock the entire repository to return expected results and treat that as proving fragment discovery.
 
-### 10.3. Kiểm tra cả lỗi khi bootstrap và lần sử dụng đầu
+### 10.3. Check both bootstrap failures and first-use failures
 
-Nếu dùng bootstrap lazy, cần gọi method trong test để kích hoạt đường khởi tạo thực sự. Với nhiều fragment cùng chữ ký, cần ca phân biệt được hai hành vi; chỉ kiểm tra kết quả không null có thể bỏ sót việc implementation sai được ưu tiên.
+If using lazy bootstrap, invoke the method in a test to trigger actual initialization. With multiple fragments sharing a signature, write cases that distinguish the two behaviors; checking only for a non-null result can miss the wrong implementation taking precedence.
 
-Với override CRUD, kiểm tra thêm entity mới, cập nhật, version và metadata liên quan theo store. Một test custom method chạy thành công không tự chứng minh mọi phương thức nền còn giữ đúng hợp đồng.
+When overriding CRUD, also test new entities, updates, versioning, and store-related metadata. One custom method test passing does not prove every base method still preserves its contract.
 
-## 11. Quy trình chẩn đoán theo thứ tự
+## 11. Ordered diagnostic workflow
 
-| Bước | Điều cần xác nhận |
+| Step | What to verify |
 | --- | --- |
-| 1. Repository đích | Đúng bean và interface mà ứng dụng đang gọi |
-| 2. Hợp đồng fragment | Repository thực sự kế thừa fragment chứa method |
-| 3. Chữ ký | Implementation dùng đúng interface, tham số và return type |
-| 4. Tên | Class name dựa trên fragment cùng postfix đang có hiệu lực |
-| 5. Discovery | Package và runtime artifact nằm trong cơ chế đăng ký phù hợp |
-| 6. Wiring | Dependency được inject, bean name và candidate không mơ hồ |
-| 7. Composition | Không có implementation cũ hoặc fragment khác nhận method ngoài ý muốn |
-| 8. Dispatch | Gọi qua repository thật và quan sát implementation dự kiến |
-| 9. Store behavior | Query, transaction và mapping trong implementation đúng module |
+| 1. Target repository | Exact bean and interface the application calls |
+| 2. Fragment contract | Repository actually extends the fragment containing the method |
+| 3. Signature | Implementation uses the exact interface, parameters, and return type |
+| 4. Name | Class name derives from the fragment plus active postfix |
+| 5. Discovery | Package and runtime artifact lie within the proper registration mechanism |
+| 6. Wiring | Dependencies injected, bean names and candidates unambiguous |
+| 7. Composition | No legacy implementation or other fragment claims the method unexpectedly |
+| 8. Dispatch | Invoke through the real repository and observe the expected implementation |
+| 9. Store behavior | Query, transaction, and mapping inside the implementation fit the module |
 
-Các triệu chứng thường gặp có thể đọc như sau:
+Common symptoms can be read as follows:
 
 ```text
-Method custom bị phân tích như derived query
-    -> Ưu tiên kiểm tra việc ghép fragment.
+Custom method is parsed as a derived query
+    -> Check fragment composition first.
 
-Bean implementation tồn tại nhưng breakpoint không được chạm
-    -> Kiểm tra composition, chữ ký và method ưu tiên khác.
+Implementation bean exists, yet breakpoint is never hit
+    -> Check composition, signature, and another higher-precedence method.
 
-Context khởi động nhưng lời gọi đầu thất bại
-    -> Kiểm tra bootstrap lazy và nguyên nhân tạo query hoặc fragment.
+Context starts, yet first invocation fails
+    -> Check lazy bootstrap and query or fragment creation cause.
 
-Sau đổi package hoặc postfix, custom method ngừng hoạt động
-    -> Đối chiếu discovery và convention đang có hiệu lực.
+After changing package or postfix, custom method stops working
+    -> Check discovery and active naming convention.
 
-Sau thêm fragment, CRUD hoặc một method cũ đổi hành vi
-    -> Kiểm tra trùng chữ ký và thứ tự ưu tiên.
+After adding a fragment, CRUD or an existing method changes behavior
+    -> Check duplicate signatures and precedence order.
 ```
 
-Một fragment được nạp đúng phải có hợp đồng rõ, implementation được nhận diện đúng và đường gọi có thể kiểm chứng qua repository proxy. Khi ba liên kết đó tách bạch, việc sửa tên Impl, phạm vi scan hoặc phương thức trùng sẽ hướng vào nguyên nhân thực thay vì thay đổi entity, query hoặc wiring một cách ngẫu nhiên.
+A properly loaded fragment must have a clear contract, a properly identified implementation, and a call path verifiable through the repository proxy. When those three links are separated, fixing an `Impl` name, scan scope, or duplicate method targets the actual cause rather than changing entities, queries, or wiring at random.

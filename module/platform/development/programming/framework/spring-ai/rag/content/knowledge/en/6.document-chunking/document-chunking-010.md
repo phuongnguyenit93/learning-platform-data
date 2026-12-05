@@ -1,154 +1,154 @@
-# Đánh giá chia đoạn bằng câu hỏi kiểm chứng thay vì chỉ đếm token
+# Evaluating Chunking Using Verification Questions Instead of Token Counts Alone
 
-Kích thước chunk cho biết một đoạn tài liệu dài bao nhiêu, nhưng không cho biết đoạn đó có giúp ứng dụng RAG trả lời đúng câu hỏi hay không. Một chunk nằm trong giới hạn token vẫn có thể cắt đôi định nghĩa, tách bảng khỏi chú thích, bỏ mất điều kiện của một quy trình hoặc gom nhiều chủ đề không liên quan vào cùng một vector. Vì vậy, chất lượng chia đoạn cần được đánh giá bằng những câu hỏi mà người dùng thực sự sẽ đặt ra và bằng chứng nguồn mà câu trả lời cần tìm thấy.
+Chunk size tells you how long a document segment is, not whether that segment helps a RAG application answer questions accurately. A chunk within the token limit can still bisect a definition, separate a table from its footnotes, drop a workflow condition, or pack unrelated topics into a single vector. Therefore, chunking quality must be evaluated using the questions users actually ask and the source evidence an answer needs to find.
 
-Trong Spring AI, pipeline thường biến đổi `Document` thành các chunk, tạo embedding và ghi chúng vào `VectorStore`. Có thể dùng `TokenTextSplitter` làm điểm bắt đầu, nhưng không nên chọn cấu hình chỉ vì kích thước chunk đạt một con số mục tiêu. Một chiến lược tốt phải giúp truy xuất được đầy đủ bằng chứng, giữ được ngữ cảnh cần thiết, hạn chế nội dung nhiễu và đáp ứng ngân sách độ trễ, token cùng chi phí.
+In Spring AI, pipelines typically transform `Document`s into chunks, generate embeddings, and write them to a `VectorStore`. You can use `TokenTextSplitter` as a starting point, yet you should never pick a configuration merely because chunk sizes hit a target number. A strong strategy must retrieve complete evidence, preserve essential context, limit noise, and meet latency, token, and cost budgets.
 
-## 1. Vì sao đếm token không đủ?
+## 1. Why Is Counting Tokens Not Enough?
 
-Đếm token là một kiểm tra kỹ thuật cần thiết: chunk phải nằm trong giới hạn embedding model và phải có thể đưa vào context của mô hình sinh. Nhưng hai chunk có cùng 500 token có thể có chất lượng rất khác nhau.
+Token counting is a necessary technical check: chunks must fit within the embedding model's limit and fit into the generative model's context. Yet two chunks of 500 tokens each can have vastly different quality:
 
-- Chunk A chứa trọn một quy tắc, điều kiện áp dụng và ví dụ minh họa. Người đọc có thể hiểu nội dung mà không cần đoạn trước hoặc sau.
-- Chunk B bắt đầu giữa một bảng, thiếu tiêu đề cột và đơn vị đo; phần giải thích nằm ở chunk trước. Dù có cùng số token, chunk B khó được truy xuất và diễn giải chính xác.
-- Chunk C gộp hai mục không liên quan. Truy vấn về một mục có thể kéo theo nội dung của mục còn lại, làm giảm độ chính xác và chiếm context.
+- Chunk A holds a complete rule, its applicability conditions, and an illustrative example. A reader can understand it without needing the preceding or following segment.
+- Chunk B starts mid-table without column headers or units; its explanation sat in the previous chunk. Despite having the same token count, Chunk B is difficult to retrieve and interpret accurately.
+- Chunk C merges two unrelated sections. A query about one section drags in content from the other, lowering precision and wasting context.
 
-Độ dài token nên được xem là **ràng buộc**, còn khả năng trả lời câu hỏi có bằng chứng là **tiêu chí chất lượng**. Phân bố độ dài vẫn cần theo dõi, chẳng hạn số chunk rỗng, số chunk vượt giới hạn, p50 và p95 token. Tuy nhiên, các số liệu đó chỉ mô tả hình dạng dữ liệu, chưa chứng minh retrieval tốt.
+Token length should be treated as a **constraint**, while the ability to answer questions with evidence is the **quality criterion**. Length distributions still warrant monitoring—such as empty chunks, oversized chunks, and p50/p95 tokens. However, those metrics only describe data shape; they do not prove good retrieval.
 
-## 2. Xây dựng bộ câu hỏi kiểm chứng
+## 2. Building a Verification Question Set
 
-Một bộ đánh giá hữu ích bắt đầu từ câu hỏi, không bắt đầu từ một kích thước chunk. Với mỗi câu hỏi, người xây dựng bộ dữ liệu cần ghi rõ câu trả lời mong đợi gồm những ý nào và tài liệu gốc nào chứa bằng chứng. Bằng chứng nên được đánh dấu bằng định danh nguồn và vị trí ổn định như section, số trang hoặc khoảng dòng.
+A useful evaluation dataset starts from questions, not from a chunk size. For each question, dataset authors must specify which ideas the expected answer must cover and which original documents hold the evidence. Evidence should be marked using source identifiers and stable locations such as section, page number, or line range.
 
-Một bản ghi kiểm chứng có thể chứa:
+A verification record can include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `case_id` | Định danh duy nhất của câu hỏi đánh giá |
-| `question` | Câu hỏi theo cách người dùng có thể hỏi |
-| `answerable` | Tài liệu có đủ bằng chứng để trả lời hay không |
-| `expected_facts` | Các sự kiện hoặc ý bắt buộc có trong câu trả lời |
-| `evidence_spans` | Các đoạn nguồn cần được truy xuất để chứng minh câu trả lời |
-| `source_version` | Phiên bản tài liệu dùng để tạo nhãn đánh giá |
-| `question_type` | Loại câu hỏi như tra cứu, tổng hợp, nhiều bước hoặc không có đáp án |
-| `risk_level` | Mức độ ảnh hưởng nếu trả lời sai |
+| `case_id` | Unique identifier of the evaluation question |
+| `question` | Question phrased as a user might ask it |
+| `answerable` | Whether the documents contain enough evidence to answer |
+| `expected_facts` | Required facts or points that must appear in the answer |
+| `evidence_spans` | Source passages that must be retrieved to substantiate the answer |
+| `source_version` | Document version used to create the evaluation label |
+| `question_type` | Question category such as lookup, synthesis, multi-hop, or unanswerable |
+| `risk_level` | Severity of impact if answered incorrectly |
 
-Không nên chỉ lưu một câu trả lời mẫu dài. Hai cách diễn đạt khác nhau có thể đều đúng, trong khi các ý bắt buộc và bằng chứng cần có thường ổn định hơn. `expected_facts` giúp đánh giá tính đầy đủ; `evidence_spans` giúp xác định retrieval đã lấy được nguồn cần thiết hay chưa.
+Avoid storing only a single long reference answer. Two different phrasings can both be correct, whereas required facts and evidence spans are far more stable. `expected_facts` evaluates completeness; `evidence_spans` determines whether retrieval fetched the necessary sources.
 
-### Các nhóm câu hỏi cần có
+### Question Categories to Include
 
-| Nhóm | Ví dụ | Lỗi chia đoạn cần phát hiện |
+| Category | Example | Chunking Flaw Detected |
 |---|---|---|
-| Tra cứu một sự kiện | “Timeout của lời gọi embedding là bao lâu?” | Giá trị bị tách khỏi tên cấu hình hoặc đơn vị |
-| Diễn đạt lại | “Khi dịch vụ embedding phản hồi chậm, hệ thống chờ tối đa bao nhiêu?” | Chunk chỉ khớp từ khóa, không giữ ngữ cảnh ngữ nghĩa |
-| Định danh chính xác | “Method nào gọi `similaritySearch`?” | Mã nguồn bị cắt khỏi tên class hoặc method |
-| Điều kiện và ngoại lệ | “Khi nào cần từ chối xử lý tài liệu?” | Điều kiện nằm ở đoạn khác với quy tắc chính |
-| Nhiều bước hoặc nhiều nguồn | “Muốn đổi embedding model mà giữ dữ liệu cũ cần làm gì?” | Bằng chứng nằm ở nhiều section nhưng chỉ một section được lấy |
-| Qua ranh giới chunk | “Quy tắc này áp dụng cho loại yêu cầu nào và ngoại lệ là gì?” | Một ý bị chia đôi giữa hai chunk mà không có liên kết |
-| Bảng, code hoặc hình ảnh | “Cột nào mô tả đơn vị của ngưỡng?” | Mất tiêu đề bảng, nhãn ngôn ngữ hoặc mô tả ảnh |
-| Không có đáp án | “Tài liệu quy định mật khẩu mặc định production là gì?” khi nguồn không nói | Mô hình bịa câu trả lời từ đoạn gần nghĩa |
-| Phiên bản hoặc thời điểm | “Cấu hình nào đang có hiệu lực ở phiên bản mới nhất?” | Chunk của phiên bản cũ vẫn được truy xuất |
+| Single-fact lookup | "What is the embedding call timeout?" | Value detached from config key or unit |
+| Paraphrase | "When the embedding service responds slowly, how long does the system wait at most?" | Chunks match only keywords, missing semantic context |
+| Exact identifier | "Which method calls `similaritySearch`?" | Source code sliced away from class or method name |
+| Conditions and exceptions | "When must document processing be rejected?" | Condition sits in a different chunk from the main rule |
+| Multi-step or multi-source | "What is needed to switch embedding models while keeping existing data?" | Evidence spans multiple sections, but only one is retrieved |
+| Cross-chunk boundary | "Which request types does this rule cover, and what are the exceptions?" | One idea split across two chunks without linkage |
+| Tables, code, or figures | "Which column describes the threshold's unit?" | Missing table headers, language tags, or figure captions |
+| Unanswerable | "What default production password does the doc specify?" when source states none | Model fabricates an answer from topically close passages |
+| Version or effective date | "Which configuration is active in the latest version?" | Chunks from an older version still get retrieved |
 
-Nên có cả câu hỏi đơn giản lẫn câu hỏi khó. Câu hỏi khó thường giúp phân biệt các chiến lược chia đoạn: chúng đòi hỏi giữ quan hệ giữa định nghĩa và điều kiện, giữa bảng và chú thích, giữa code và giải thích, hoặc giữa nhiều đoạn bằng chứng.
+Include both straightforward questions and challenging ones. Difficult questions often separate chunking strategies: they test preserving links between definitions and conditions, tables and footnotes, code and explanations, or multiple pieces of evidence.
 
-## 3. Đánh dấu bằng chứng trong tài liệu gốc
+## 3. Marking Evidence in Original Documents
 
-Nhãn đánh giá nên trỏ đến đoạn nguồn gốc, không trỏ cố định đến `chunk_id` của một cấu hình chia đoạn. Khi thử một chiến lược mới, ranh giới và ID chunk sẽ thay đổi; nếu nhãn cũng phụ thuộc chunk cũ thì không thể so sánh công bằng.
+Evaluation labels should point to passages in the original source, never permanently to a `chunk_id` from a single chunking configuration. When testing a new strategy, chunk boundaries and IDs change; if labels depend on old chunks, fair comparisons become impossible.
 
-Ví dụ, câu hỏi “Timeout của embedding là bao lâu?” có thể có bằng chứng tại một hàng của bảng và chú thích đơn vị ở ngay phía trên bảng. Ta đánh dấu hai span nguồn:
+For example, the question "What is the embedding timeout?" might have evidence in one table row plus a unit note directly above the table. Mark two source spans:
 
 ```text
 source_id: model-operations-guide
 source_version: commit-8c21f4a
 evidence_spans:
-  - section: Kết nối model provider
+  - section: Model Provider Connection
     lines: 40-40
-    fact: Đơn vị timeout được tính bằng giây
-  - section: Kết nối model provider
+    fact: Timeout unit is measured in seconds
+  - section: Model Provider Connection
     lines: 46-46
-    fact: Timeout của embedding là 10 giây
+    fact: Embedding timeout is 10 seconds
 ```
 
-Một chunk được coi là bao phủ bằng chứng khi metadata hoặc nội dung của nó chứa đúng phần nguồn cần thiết. Có thể dùng `source_id`, `source_version`, `start_line`, `end_line`, `section_id` hoặc tọa độ trang/vùng để xác định phạm vi. Nếu parser không cung cấp số dòng, dùng định danh section hoặc offset ký tự ổn định theo phiên bản nguồn.
+A chunk counts as covering evidence when its metadata or text contains the required source span. Use `source_id`, `source_version`, `start_line`, `end_line`, `section_id`, or page/region coordinates to define the span. If the parser does not emit line numbers, use section identifiers or character offsets stable across that source version.
 
-Với câu hỏi nhiều bước, đánh dấu từng span bắt buộc. Ví dụ câu hỏi về thay đổi embedding model có thể cần một đoạn nói về tương thích số chiều và một đoạn nói về việc lập chỉ mục lại dữ liệu. Chỉ lấy được một trong hai đoạn thì retrieval chưa đáp ứng câu hỏi, dù chunk đó có điểm tương đồng cao.
+For multi-step questions, label every required span. For instance, a question about switching embedding models might require one passage on dimension compatibility and another on re-indexing data. Retrieving only one of the two means retrieval has not satisfied the question, even if that chunk scores high in similarity.
 
-## 4. Đánh giá chất lượng retrieval
+## 4. Evaluating Retrieval Quality
 
-Sau khi lập chỉ mục theo một cấu hình chunking, chạy từng câu hỏi qua cùng một cấu hình truy xuất và so sánh kết quả với các span bằng chứng đã gắn nhãn.
+After indexing under a chunking configuration, run every question through the same retrieval setup and compare outputs against the labeled evidence spans.
 
-Các chỉ số thường dùng:
+Commonly used metrics:
 
-| Chỉ số | Cách hiểu | Điều nó cho biết |
+| Metric | Interpretation | What It Tells You |
 |---|---|---|
-| Evidence Recall@k | Tỷ lệ bằng chứng bắt buộc được bao phủ bởi k kết quả đầu | Hệ thống có tìm đủ thông tin cần thiết không? |
-| Precision@k | Tỷ lệ kết quả đầu k được đánh giá là liên quan | Kết quả có tập trung vào nội dung hữu ích không? |
-| MRR | Nghịch đảo thứ hạng của kết quả liên quan đầu tiên, lấy trung bình trên các câu hỏi | Bằng chứng đầu tiên xuất hiện sớm đến đâu? |
-| nDCG@k | Chất lượng thứ hạng có xét mức độ liên quan khác nhau | Kết quả quan trọng có được xếp cao không? |
-| Context coverage | Tỷ lệ bằng chứng còn lại sau khi chọn và cắt context theo ngân sách token | Mô hình thực sự nhận được bao nhiêu bằng chứng? |
-| Redundancy | Mức trùng lặp nội dung giữa các chunk được lấy | Bao nhiêu context bị lãng phí cho nội dung lặp? |
+| Evidence Recall@k | Share of required evidence covered by the top k results | Did the system locate all necessary information? |
+| Precision@k | Share of top k results judged relevant | Are results focused on useful content? |
+| MRR | Reciprocal rank of the first relevant result, averaged across questions | How early does the first piece of evidence appear? |
+| nDCG@k | Ranking quality accounting for graded relevance | Are critical results ranked near the top? |
+| Context coverage | Share of evidence remaining after selecting and trimming context to token budget | How much evidence actually reaches the model? |
+| Redundancy | Content duplication across retrieved chunks | How much context is wasted on repeated text? |
 
-Với câu hỏi cần nhiều span, Evidence Recall nên tính theo các đơn vị bằng chứng hoặc trọng số đã định trước. Nếu hai chunk cùng chứa một span do overlap, span đó chỉ được tính một lần; nếu không, overlap lớn có thể làm điểm recall có vẻ cao hơn thực tế. Precision cũng nên xem xét nội dung trùng lặp để tránh thưởng cho nhiều chunk gần như giống nhau.
+For multi-span questions, compute Evidence Recall across predefined evidence units or weights. If two chunks both cover the same span due to overlap, count that span only once; otherwise, large overlaps artificially inflate recall scores. Precision should also account for duplicate content to avoid rewarding multiple near-identical chunks.
 
-Một cách tính đơn giản cho Evidence Recall@k là:
+A simple formula for Evidence Recall@k is:
 
 \[
 \operatorname{EvidenceRecall@k}(q) =
-\frac{\text{số đơn vị bằng chứng bắt buộc được bao phủ}}{\text{tổng số đơn vị bằng chứng bắt buộc}}
+\frac{\text{number of covered required evidence units}}{\text{total number of required evidence units}}
 \]
 
-Với câu hỏi có nhiều span, chỉ số này bằng 1 khi tất cả bằng chứng bắt buộc được bao phủ. Với câu hỏi không có đáp án, không áp dụng công thức recall theo span; thay vào đó đánh giá hệ thống có nhận biết thiếu bằng chứng và từ chối trả lời phù hợp hay không.
+For multi-span questions, this metric equals 1 only when all required evidence is covered. For unanswerable questions, do not apply span-based recall; instead, evaluate whether the system recognizes insufficient evidence and abstains appropriately.
 
-### Đo cả context sau khi cắt
+### Measure Context After Trimming Too
 
-Retrieval có thể trả về đủ bằng chứng nhưng bước dựng prompt lại loại mất một phần do giới hạn token. Vì vậy, cần đo riêng kết quả tìm kiếm và context cuối cùng được gửi đến mô hình. Một chunk ở vị trí thứ sáu có thể chứa bằng chứng quan trọng, nhưng nếu context chỉ lấy ba chunk đầu thì bằng chứng đó không thực sự tham gia sinh câu trả lời.
+Retrieval may return all required evidence, only for prompt assembly to drop part of it due to token limits. Therefore, measure search results separately from the final context sent to the model. A chunk ranked sixth might hold vital evidence, yet if the context takes only the top three chunks, that evidence never participates in answer generation.
 
-Hãy ghi nhận các thông tin: ID chunk được truy xuất, thứ hạng, điểm tương đồng nếu provider cung cấp, số token, chunk nào được đưa vào prompt và span nào còn hiện diện sau khi cắt. Điều này giúp phân biệt lỗi chia đoạn, lỗi xếp hạng và lỗi dựng context.
+Log retrieved chunk IDs, ranks, similarity scores if provided, token counts, which chunks entered the prompt, and which spans survived trimming. This separates chunking errors from ranking errors and context-assembly errors.
 
-## 5. Đánh giá câu trả lời và dẫn nguồn
+## 5. Evaluating Answers and Citations
 
-Sau khi kiểm tra retrieval, chạy một tập câu hỏi qua bước sinh câu trả lời. Đánh giá ít nhất bốn khía cạnh:
+After checking retrieval, run a question subset through answer generation. Evaluate at least four dimensions:
 
-- **Đúng sự kiện:** các giá trị, tên, điều kiện và quan hệ có khớp nguồn không?
-- **Đầy đủ:** câu trả lời có bao gồm mọi ý bắt buộc đã gắn nhãn không?
-- **Có căn cứ:** mỗi khẳng định quan trọng có được hỗ trợ bởi chunk đã truy xuất không?
-- **Dẫn nguồn chính xác:** nguồn trích dẫn có chứa bằng chứng cho khẳng định đi kèm không?
+- **Factual accuracy:** do values, names, conditions, and relationships match the source?
+- **Completeness:** does the answer cover all labeled `expected_facts`?
+- **Groundedness:** is every key claim supported by retrieved chunks?
+- **Citation accuracy:** do cited sources actually contain evidence for the accompanying claim?
 
-Với câu hỏi không có đáp án, kiểm tra mô hình có nói rõ tài liệu không cung cấp thông tin hay không. Một câu trả lời nghe hợp lý nhưng không có span bằng chứng không được tính là thành công. Với câu hỏi rủi ro cao, nên có người đánh giá mẫu đầu ra và kiểm tra thủ công nguồn trích dẫn; mô hình chấm điểm tự động chỉ nên là tín hiệu bổ sung.
+For unanswerable questions, check whether the model explicitly states that the documents do not provide the information. A plausible-sounding answer without supporting evidence spans does not count as a success. For high-risk questions, have humans review sample outputs and manually verify citations; automated LLM judges should only serve as supplementary signals.
 
-Không dùng riêng điểm chất lượng câu trả lời để kết luận chunking tốt hay kém. Chat model có thể suy luận từ kiến thức sẵn có và trả lời đúng dù retrieval thiếu bằng chứng; ngược lại, retrieval có thể lấy đủ nguồn nhưng prompt hoặc model lại diễn giải sai. Đo retrieval và answer quality riêng giúp tìm đúng công đoạn cần cải thiện.
+Never judge chunking quality from final answer scores alone. A chat model might lean on parametric knowledge and answer accurately despite incomplete retrieval; conversely, retrieval might pull all right sources while the prompt or model misinterprets them. Measuring retrieval and answer quality separately pinpoints which stage needs improvement.
 
-## 6. So sánh các chiến lược chia đoạn
+## 6. Comparing Chunking Strategies
 
-Hãy chọn một tập tài liệu đại diện, sau đó thử một số chiến lược khác nhau trên cùng dữ liệu:
+Pick a representative document set, then test multiple strategies on the exact same data:
 
-| Chiến lược | Điểm mạnh | Rủi ro cần kiểm chứng bằng câu hỏi |
+| Strategy | Strengths | Risks to Test With Questions |
 |---|---|---|
-| Kích thước token cố định | Dễ cấu hình, giới hạn độ dài rõ | Có thể cắt giữa câu, bảng hoặc điều kiện |
-| Theo câu/đoạn văn | Giữ cấu trúc câu và đoạn | Đoạn quá dài hoặc quá ngắn; thiếu quan hệ giữa các đoạn |
-| Theo heading/section | Giữ chủ đề và cấu trúc tài liệu | Section quá lớn phải chia tiếp; heading không rõ có thể gom sai |
-| Theo ngữ nghĩa | Tìm ranh giới chủ đề dựa trên nội dung | Phụ thuộc embedding hoặc mô hình phân đoạn, có thể tốn chi phí và không ổn định |
-| Đệ quy theo cấu trúc rồi giới hạn token | Ưu tiên ranh giới tự nhiên, vẫn kiểm soát kích thước | Cần cấu hình thứ tự ưu tiên và xử lý block đặc biệt |
-| Parent-child | Tìm bằng đoạn nhỏ rồi lấy ngữ cảnh cha rộng hơn | Cần quản lý quan hệ và chi phí lấy thêm nội dung |
+| Fixed token size | Easy to configure, clear length cap | Can slice mid-sentence, mid-table, or mid-condition |
+| Sentence/paragraph-based | Preserves sentence and paragraph structure | Paragraphs too long or too short; misses inter-paragraph links |
+| Heading/section-based | Preserves topic and document hierarchy | Oversized sections need further splitting; unclear headings group poorly |
+| Semantic chunking | Finds topic boundaries from content | Depends on embeddings or segmentation models; can be costly and unstable |
+| Structure-first recursive then token cap | Prioritizes natural boundaries while controlling size | Requires ordering priorities and special block handling |
+| Parent-child | Searches small child chunks then fetches broader parent context | Must manage parent-child links and extra retrieval overhead |
 
-Không cần thử mọi chiến lược trên mọi tài liệu. Chọn các loại nguồn và câu hỏi có khả năng bộc lộ điểm yếu của từng cách. Ví dụ, tài liệu quy trình có nhiều điều kiện nên được kiểm tra bằng câu hỏi về ngoại lệ; tài liệu API cần câu hỏi về symbol và tham số; tài liệu nhiều bảng cần câu hỏi đòi hỏi cả tên cột và đơn vị.
+You do not need to test every strategy on every document. Pick source types and questions likely to expose each method's weaknesses. For instance, condition-heavy policy docs should be tested with exception questions; API docs need symbol and parameter questions; table-heavy docs need questions requiring both column names and units.
 
-## 7. Thực hiện thí nghiệm công bằng
+## 7. Running a Fair Experiment
 
-Khi so sánh hai cấu hình chunking, cần giữ các yếu tố khác ổn định để kết quả phản ánh đúng tác động của ranh giới chunk.
+When comparing two chunking configurations, hold all other variables steady so results accurately reflect the impact of chunk boundaries.
 
-1. Chốt tập tài liệu, phiên bản nguồn và bộ câu hỏi đánh giá.
-2. Tạo chunk bằng từng chiến lược; lưu metadata định vị span nguồn.
-3. Lập chỉ mục mỗi cấu hình trong một collection hoặc môi trường thử nghiệm riêng.
-4. Dùng cùng embedding model, cùng cấu hình vector distance, filter quyền, `topK` và cách xếp hạng.
-5. Dùng cùng ngân sách context và quy tắc loại trùng khi dựng prompt.
-6. Chạy retrieval, tính metric, lưu kết quả theo `case_id` và cấu hình.
-7. Chạy đánh giá câu trả lời trên cùng model, prompt và tham số sinh cho các cấu hình được chọn.
-8. Lặp lại nếu dịch vụ có tính ngẫu nhiên hoặc tải biến động; báo cáo độ phân tán thay vì chỉ lấy một lần chạy.
+1. Freeze the document set, source versions, and evaluation question set.
+2. Generate chunks under each strategy; persist metadata mapping source spans.
+3. Index each configuration into a separate collection or test environment.
+4. Keep the embedding model, vector distance metric, permission filters, `topK`, and ranking logic identical.
+5. Keep the context budget and deduplication rules identical during prompt assembly.
+6. Run retrieval, compute metrics, and save results by `case_id` and configuration.
+7. Run answer evaluation with the same model, prompt, and generation parameters across selected configurations.
+8. Repeat runs if services have stochasticity or load variance; report variance rather than relying on a single run.
 
-Không dùng cùng một tập câu hỏi để liên tục tinh chỉnh rồi báo cáo nó như kết quả cuối. Nên tách tập phát triển để điều chỉnh và tập kiểm thử giữ lại để ước lượng chất lượng trên câu hỏi chưa dùng trong quá trình tinh chỉnh. Khi corpus thay đổi, cần tạo lại nhãn hoặc xác nhận span nguồn vẫn hợp lệ.
+Never tune repeatedly on a single question set and report scores on that same set as final results. Split out a development set for tuning and a held-out test set to estimate quality on unseen questions. Whenever the corpus changes, regenerate labels or verify that source spans remain valid.
 
-## 8. Ví dụ đánh giá với Spring AI
+## 8. Evaluation Example With Spring AI
 
-Có thể dùng `DocumentTransformer` để tạo chunk, `VectorStore` để lập chỉ mục và `SearchRequest` để truy vấn. Ví dụ dưới đây minh họa cách tổ chức một trường hợp đánh giá; các hàm kiểm tra span là logic do ứng dụng xây dựng dựa trên metadata mà pipeline đã gắn.
+You can use `DocumentTransformer` to create chunks, `VectorStore` to index them, and `SearchRequest` to query. The example below illustrates structuring an evaluation case; span-checking helpers are application logic built on metadata attached by your pipeline.
 
 ```java
 record EvidenceSpan(
@@ -168,7 +168,7 @@ record ChunkingCase(
 ) {}
 ```
 
-Khi tạo chunk, nên giữ metadata nguồn và phạm vi dòng:
+When creating chunks, retain source metadata and line ranges:
 
 ```java
 Map<String, Object> metadata = Map.of(
@@ -180,9 +180,9 @@ Map<String, Object> metadata = Map.of(
 );
 ```
 
-Không phải splitter tổng quát nào cũng tự sinh `start_line` và `end_line`. Nếu cần đánh giá theo span, ứng dụng phải giữ thông tin offset hoặc vị trí từ parser trước khi chia đoạn và gắn nó vào metadata của từng chunk.
+Not every general-purpose splitter generates `start_line` and `end_line` automatically. If span-based evaluation is needed, the application must retain parser offsets or locations before splitting and attach them to every chunk's metadata.
 
-Một vòng truy vấn minh họa:
+Illustrative query loop:
 
 ```java
 int topK = 5;
@@ -205,44 +205,44 @@ for (ChunkingCase testCase : evaluationCases) {
 }
 ```
 
-`calculateEvidenceRecall` cần so sánh `source_id`, `source_version` và khoảng dòng của mỗi chunk với các span bắt buộc, sau đó hợp nhất các vùng trùng lặp trước khi tính tỷ lệ. `recordRetrievalResult` lưu thứ hạng, metadata, số token và metric để có thể so sánh các lần chạy. Đây là khung điều phối minh họa; cần triển khai hai hàm theo schema metadata và phiên bản Spring AI của ứng dụng.
+`calculateEvidenceRecall` must match each chunk's `source_id`, `source_version`, and line range against required spans, then merge overlapping intervals before computing the ratio. `recordRetrievalResult` saves ranks, metadata, token counts, and metrics to enable cross-run comparison. This is an illustrative orchestration harness; implement both helpers according to your application's metadata schema and Spring AI version.
 
-Mỗi cấu hình chunking nên được lập chỉ mục riêng để tránh kết quả của lần thử trước lẫn vào lần thử sau. Có thể tạo collection thử nghiệm riêng, database riêng hoặc namespace mà vector store hỗ trợ. Cần làm sạch dữ liệu thử nghiệm theo cơ chế của implementation đang dùng sau khi đã lưu kết quả đánh giá.
+Each chunking configuration should be indexed separately so results from an earlier experiment do not leak into the next. Use dedicated test collections, separate databases, or namespaces supported by your vector store. Clean up test data according to your implementation's lifecycle after persisting evaluation results.
 
-## 9. Đọc kết quả và chọn cấu hình
+## 9. Interpreting Results and Selecting a Configuration
 
-Không nên chọn cấu hình chỉ vì một metric tăng. Một số tình huống thường gặp:
+Do not pick a configuration just because one metric went up. Common scenarios include:
 
-| Kết quả quan sát | Diễn giải có thể | Hướng điều chỉnh |
+| Observed Result | Possible Interpretation | Adjustment |
 |---|---|---|
-| Recall@k thấp, chunk rất ngắn | Bằng chứng bị phân mảnh hoặc thiếu heading context | Gom các đoạn liên quan, thêm breadcrumb hoặc dùng parent-child |
-| Recall@k thấp, chunk rất dài | Một chunk chứa nhiều chủ đề nên embedding khó đại diện | Chia theo section hoặc ranh giới ngữ nghĩa |
-| Recall cao nhưng precision thấp | Kết quả chứa nhiều nội dung không liên quan | Giảm trộn chủ đề, khử trùng lặp hoặc cải thiện cấu trúc metadata |
-| Retrieval tốt nhưng context coverage thấp | Bằng chứng bị loại khi dựng prompt | Điều chỉnh ngân sách context, thứ tự và quy tắc chọn chunk |
-| Trả lời thiếu điều kiện dù đã tìm đúng mục | Điều kiện nằm ở chunk khác hoặc bị bỏ khi cắt context | Liên kết đoạn quy tắc với ngoại lệ, lấy thêm chunk lân cận |
-| Câu trả lời có vẻ đúng nhưng dẫn nguồn sai | Chunk được lấy không chứa bằng chứng cho khẳng định | Đánh giá citation correctness và yêu cầu nguồn theo từng ý |
-| Nhiều chunk trùng lặp | Overlap quá lớn hoặc truy xuất nhiều đoạn liền kề | Giảm overlap, gộp vùng liền kề hoặc giới hạn chunk mỗi nguồn |
-| Câu hỏi không có đáp án vẫn được trả lời | Thiếu kiểm thử abstention hoặc ngưỡng bằng chứng | Bổ sung câu hỏi không đáp án và quy tắc từ chối phù hợp |
+| Low Recall@k, very short chunks | Evidence fragmented or missing heading context | Merge related segments, add breadcrumbs, or use parent-child |
+| Low Recall@k, very long chunks | One chunk mixes multiple topics, diluting embeddings | Split by section or semantic boundaries |
+| High recall, low precision | Results pull in lots of irrelevant content | Reduce topic mixing, deduplicate, or improve metadata structure |
+| Strong retrieval, low context coverage | Evidence dropped during prompt assembly | Adjust context budget, ordering, and chunk selection rules |
+| Answer misses condition despite hitting right section | Condition sits in another chunk or was trimmed out | Link rule passages with exceptions; fetch neighboring chunks |
+| Answer sounds right but cites wrong source | Retrieved chunk lacks evidence for the claim | Evaluate citation correctness and require per-claim sources |
+| Many duplicate chunks | Overlap too high or retrieving multiple adjacent segments | Reduce overlap, merge adjacent spans, or cap chunks per source |
+| Unanswerable questions still answered | Missing abstention tests or evidence thresholds | Add unanswerable questions and clear refusal rules |
 
-Hãy xem kết quả theo nhóm câu hỏi và loại tài liệu, không chỉ điểm trung bình toàn bộ. Một cấu hình có thể rất tốt với văn xuôi nhưng kém với code hoặc bảng. Các câu hỏi rủi ro cao cần được ưu tiên khi đặt tiêu chí chấp nhận. Ngưỡng đạt phải dựa trên yêu cầu sản phẩm và dữ liệu thực tế; không có một giá trị Recall@k hoặc chunk size đúng cho mọi hệ thống.
+Inspect results broken down by question category and document type, not just overall averages. One configuration may excel on prose while failing on code or tables. Prioritize high-risk questions when setting acceptance criteria. Acceptance thresholds must reflect product requirements and real data; there is no universal Recall@k or chunk size valid for every system.
 
-## 10. Cân bằng chất lượng, độ trễ và chi phí
+## 10. Balancing Quality, Latency, and Cost
 
-Chunk nhỏ thường tạo nhiều vector hơn, tăng số lần embedding, dung lượng index và khả năng nhiều chunk tương tự cùng xuất hiện trong kết quả. Chunk lớn giảm số vector nhưng có thể làm embedding kém tập trung và khiến prompt chứa nhiều nội dung không cần thiết. Overlap có thể cứu ngữ cảnh ở ranh giới, nhưng overlap quá lớn làm tăng chi phí và độ trùng lặp.
+Smaller chunks typically yield more vectors, raising embedding calls, index storage, and the odds of multiple similar chunks appearing together in results. Larger chunks reduce vector counts, yet can blur embeddings and pad prompts with unnecessary text. Overlap can rescue boundary context, yet excessive overlap raises cost and duplication.
 
-Vì vậy, bảng kết quả thí nghiệm nên kết hợp:
+Therefore, experiment scorecards should combine:
 
-- Chất lượng retrieval: Evidence Recall@k, Precision@k, MRR/nDCG và context coverage.
-- Chất lượng câu trả lời: đúng sự kiện, đủ ý, groundedness, citation correctness và khả năng từ chối khi thiếu bằng chứng.
-- Hiệu quả: số chunk trên mỗi tài liệu, token trung bình/p95, dung lượng vector store và chi phí embedding.
-- Vận hành: độ trễ nạp, độ trễ truy vấn, thời gian dựng context và mức tài nguyên.
+- Retrieval quality: Evidence Recall@k, Precision@k, MRR/nDCG, and context coverage.
+- Answer quality: factual accuracy, completeness, groundedness, citation correctness, and abstention when evidence is missing.
+- Efficiency: chunks per document, mean/p95 tokens, vector store size, and embedding cost.
+- Operations: ingestion latency, query latency, context assembly time, and resource usage.
 
-Chọn cấu hình đáp ứng các yêu cầu chất lượng quan trọng với chi phí và độ trễ chấp nhận được. Nếu hai cấu hình có chất lượng tương đương, ưu tiên cấu hình dễ vận hành và cập nhật hơn. Nếu một cấu hình tăng recall nhưng làm context quá dài, thử parent-child hoặc truy xuất theo section để lấy bằng chứng nhỏ trước rồi bổ sung ngữ cảnh cần thiết.
+Pick the configuration that meets critical quality requirements at acceptable cost and latency. If two configurations achieve comparable quality, prefer the one easier to operate and update. If a configuration boosts recall while bloating context, test parent-child or section-level retrieval to match on small evidence first and expand context selectively.
 
-## 11. Quy trình đưa đánh giá vào vòng đời RAG
+## 11. Integrating Evaluation Into the RAG Lifecycle
 
-Bộ câu hỏi kiểm chứng nên được giữ như một phần của tài sản chất lượng sản phẩm. Khi thay đổi parser, chunker, embedding model, vector store, `topK`, reranker hoặc cách dựng prompt, chạy lại cùng bộ câu hỏi và so sánh với kết quả chuẩn. Lưu phiên bản corpus, cấu hình chunking, embedding model, ngày đánh giá và metric để có thể tái hiện kết quả.
+Keep the verification question set as part of your product quality assets. Whenever changing parsers, chunkers, embedding models, vector stores, `topK`, rerankers, or prompt builders, re-run the same question set and compare against your baseline. Persist corpus version, chunking config, embedding model, evaluation date, and metrics for reproducibility.
 
-Với dữ liệu thường xuyên cập nhật, bổ sung câu hỏi mới khi xuất hiện loại tài liệu hoặc nhu cầu sử dụng mới. Rà soát lại các câu hỏi có bằng chứng đã bị thay đổi, di chuyển hoặc thu hồi. Có thể theo dõi một tập nhỏ câu hỏi quan trọng như smoke test sau mỗi lần nạp dữ liệu để phát hiện lỗi mất bằng chứng sớm.
+For frequently updated data, add new questions as new document types or user needs emerge. Review questions whose underlying evidence was modified, moved, or retired. You can run a small core of critical questions as a smoke test after every ingestion run to catch lost-evidence regressions early.
 
-Một chiến lược chia đoạn chỉ được xem là phù hợp khi các câu hỏi đại diện tìm thấy đủ bằng chứng, các chunk giữ được ý nghĩa cần thiết, câu trả lời dẫn đúng nguồn và pipeline đáp ứng giới hạn vận hành. Token count giúp bảo vệ giới hạn kỹ thuật; câu hỏi kiểm chứng cho biết cách chia đoạn có phục vụ mục tiêu RAG hay không.
+A chunking strategy is fit for purpose only when representative questions locate complete evidence, chunks preserve necessary meaning, answers cite accurate sources, and the pipeline stays within operational limits. Token counts guard technical limits; verification questions prove whether chunking truly serves the RAG objective.

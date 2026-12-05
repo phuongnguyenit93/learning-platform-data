@@ -1,26 +1,26 @@
-# Truyền ID tường minh khi thao tác với KeyValueTemplate
+# Passing Explicit IDs When Working with KeyValueTemplate
 
-Trong Spring Data KeyValue, một entity được định vị bằng key trong một keyspace. Khi dùng repository hoặc các thao tác template tự suy ra metadata, Spring Data lấy keyspace từ cấu hình entity và lấy ID từ thuộc tính được đánh dấu bằng `@Id`. Tuy nhiên, có những luồng xử lý cần chỉ định rõ keyspace và ID tại thời điểm ghi. `KeyValueOperations`, được triển khai bởi `KeyValueTemplate`, cung cấp overload cho phép truyền các giá trị này tường minh.
+In Spring Data KeyValue, an entity is located by a key within a keyspace. When using repositories or template operations that infer metadata automatically, Spring Data retrieves the keyspace from the entity configuration and the ID from the property annotated with `@Id`. However, some workflows require explicitly specifying the keyspace and ID at write time. `KeyValueOperations`, implemented by `KeyValueTemplate`, provides overloads that accept these values explicitly.
 
-ID tường minh hữu ích khi ứng dụng đã có định danh từ hệ thống khác, cần dùng một key ổn định theo quy tắc nghiệp vụ hoặc muốn thể hiện rõ vị trí lưu trữ ngay tại lời gọi. Khi sử dụng cách này, cần giữ nhất quán giữa ID trong entity, key được truyền vào template và keyspace mà các thao tác đọc/xóa sử dụng.
+Explicit IDs are useful when the application already has an identifier from another system, needs a stable key governed by business rules, or wants to make the storage location explicit at the call site. When using this approach, keep the ID inside the entity, the key passed to the template, and the keyspace used by read/delete operations consistent.
 
-## ID, key và keyspace
+## ID, Key, and Keyspace
 
-Ba khái niệm này có quan hệ gần nhau nhưng có vai trò riêng:
+These three concepts are closely related yet serve distinct roles:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| ID của entity | Thuộc tính định danh trong mô hình đối tượng, thường được đánh dấu bằng `@Id` |
-| Key | Giá trị được adapter dùng để định vị một value trong keyspace |
-| Keyspace | Không gian tên nhóm các value cùng loại hoặc cùng phạm vi lưu trữ |
+| Entity ID | The identifier property in the object model, usually annotated with `@Id` |
+| Key | The value used by the adapter to locate a value within a keyspace |
+| Keyspace | The namespace grouping values of the same type or storage scope |
 
-Địa chỉ logic của một entity là cặp `(keyspace, key)`. Ví dụ, sản phẩm có ID `p-100` trong keyspace `products` được định vị bằng `(products, p-100)`. Hai entity có cùng key nhưng thuộc hai keyspace khác nhau có thể là hai bản ghi khác nhau; hai entity cùng keyspace và cùng key sẽ nhắm đến cùng một vị trí lưu trữ.
+The logical address of an entity is the pair `(keyspace, key)`. For example, a product with ID `p-100` in the `products` keyspace is located by `(products, p-100)`. Two entities with the same key in two different keyspaces can be two separate records; two entities in the same keyspace with the same key target the same storage slot.
 
-Trong cấu hình thông thường, metadata giúp Spring Data suy ra keyspace và ID. Khi gọi overload có ID tường minh, mã ứng dụng chỉ định trực tiếp key dùng cho thao tác ghi. Vì vậy, hãy xem giá trị ID truyền vào là một phần của hợp đồng lưu trữ và quản lý nó như định danh ổn định.
+In typical configurations, metadata lets Spring Data infer the keyspace and ID. When calling an overload with an explicit ID, application code specifies the key used for the write operation directly. Therefore, treat the supplied ID value as part of the storage contract and manage it as a stable identifier.
 
-## Entity và metadata định danh
+## Entity and Identifier Metadata
 
-Ví dụ entity sản phẩm khai báo keyspace và ID:
+Example of a product entity declaring its keyspace and ID:
 
 ```java
 import java.math.BigDecimal;
@@ -47,17 +47,17 @@ public class Product {
         return id;
     }
 
-    // Getter và setter cho các thuộc tính còn lại được lược bỏ.
+    // Getters and setters for the remaining properties omitted.
 }
 ```
 
-`@Id` đánh dấu thuộc tính định danh của entity. `@KeySpace("products")` cung cấp keyspace cho entity khi các thao tác sử dụng metadata. Ví dụ này dùng kiểu ID `String` để thể hiện rõ key như `p-100`; ứng dụng cũng có thể chọn kiểu khác nếu adapter và quy tắc mapping hỗ trợ.
+`@Id` marks the entity's identifier property. `@KeySpace("products")` supplies the keyspace for the entity when operations rely on metadata. This example uses `String` as the ID type to clearly represent keys like `p-100`; the application can also choose another type if the adapter and mapping rules support it.
 
-ID nên ổn định trong suốt vòng đời bản ghi. Không nên dùng một thuộc tính có thể thay đổi thường xuyên như tên hiển thị làm ID, vì đổi giá trị đó có thể khiến ứng dụng ghi vào một key khác và để lại dữ liệu ở key cũ.
+The ID should remain stable throughout the record's lifecycle. Do not use a frequently changing property such as a display name as the ID, because changing that value may cause the application to write under a different key and leave stale data under the old key.
 
-## Khai báo KeyValueOperations
+## Declaring KeyValueOperations
 
-`KeyValueTemplate` triển khai interface `KeyValueOperations`. Service có thể phụ thuộc vào interface để sử dụng các thao tác key–value:
+`KeyValueTemplate` implements the `KeyValueOperations` interface. A service can depend on the interface to use key–value operations:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -74,11 +74,11 @@ public class ProductStore {
 }
 ```
 
-Bean `KeyValueOperations` cần được cấu hình với adapter mà ứng dụng đang sử dụng. Ví dụ, cấu hình Map có thể cung cấp một `KeyValueTemplate` sử dụng `MapKeyValueAdapter`. Việc truyền ID tường minh không thay đổi adapter hoặc làm cho dữ liệu trong Map trở nên bền vững; nó chỉ làm rõ key được sử dụng trong thao tác.
+The `KeyValueOperations` bean must be configured with the adapter the application uses. For example, a Map configuration can provide a `KeyValueTemplate` backed by `MapKeyValueAdapter`. Passing an explicit ID does not change the adapter or make data in a Map durable; it only specifies the key used in the operation.
 
-## Ghi entity với keyspace và ID tường minh
+## Writing Entities with Explicit Keyspace and ID
 
-`KeyValueOperations` cung cấp overload `insert(object, keyspace, id)` và `update(object, keyspace, id)`. Tham số keyspace xác định namespace, còn tham số ID xác định key trong namespace đó.
+`KeyValueOperations` provides the `insert(object, keyspace, id)` and `update(object, keyspace, id)` overloads. The keyspace parameter identifies the namespace, and the ID parameter identifies the key within that namespace.
 
 ```java
 import java.math.BigDecimal;
@@ -113,13 +113,13 @@ public class ProductStore {
 }
 ```
 
-Trong lời gọi `insert`, ứng dụng truyền cả object, keyspace và ID. Lời gọi `update` cũng chỉ rõ cùng keyspace và ID để thao tác nhắm đến cùng vị trí. Việc đặt tên hằng số cho keyspace giúp tránh gõ sai namespace ở nhiều nơi.
+In the `insert` call, the application passes the object, keyspace, and ID. The `update` call also specifies the same keyspace and ID so the operation targets the same location. Defining a constant for the keyspace avoids typos across multiple call sites.
 
-Tên `insert` và `update` thể hiện ý định của ứng dụng. Cách adapter xử lý key đã tồn tại hoặc chưa tồn tại phụ thuộc hợp đồng và implementation của adapter. Không nên tự suy ra rằng mọi adapter đều áp dụng quy tắc ràng buộc duy nhất như cơ sở dữ liệu quan hệ. Nếu nghiệp vụ yêu cầu từ chối ID trùng, hãy xác minh hành vi của backend hoặc thực hiện kiểm tra/đồng bộ phù hợp với mức đồng thời của ứng dụng.
+The names `insert` and `update` express the application's intent. How the adapter handles existing or missing keys depends on the adapter's contract and implementation. Do not assume every adapter enforces uniqueness constraints like a relational database. If the business requires rejecting duplicate IDs, verify backend behavior or implement checks/synchronization suited to your application's concurrency level.
 
-## Đọc và xóa theo ID
+## Reading and Deleting by ID
 
-Khi đọc entity, thao tác `findById` nhận ID và kiểu entity. Keyspace được xác định từ metadata của kiểu entity, vì vậy keyspace được dùng khi ghi tường minh phải tương ứng với keyspace mà metadata/resolver của entity cung cấp.
+When reading an entity, `findById` accepts the ID and the entity class. The keyspace is resolved from the entity type's metadata, so the keyspace passed during an explicit write must match the keyspace provided by the entity's metadata or resolver.
 
 ```java
 public Product find(String id) {
@@ -131,19 +131,19 @@ public void remove(String id) {
 }
 ```
 
-Trong ví dụ, `Product` khai báo `@KeySpace("products")`, trùng với `PRODUCT_KEYSPACE` được truyền khi ghi. Nhờ đó, thao tác đọc và xóa theo kiểu entity sẽ định vị đúng keyspace. Nếu ghi vào một keyspace tùy ý khác với keyspace được phân giải từ entity, các thao tác đọc/xóa dựa trên metadata có thể tìm ở namespace khác. Khi cần keyspace tùy biến, phải cấu hình resolver và cách truy cập tương ứng thay vì chỉ thay chuỗi ở một lời gọi ghi.
+In this example, `Product` declares `@KeySpace("products")`, matching `PRODUCT_KEYSPACE` passed at write time. As a result, entity-typed read and delete operations locate the right keyspace. If you write to an arbitrary keyspace different from the one resolved from the entity, metadata-based read/delete operations will look in a different namespace. When dynamic or custom keyspaces are required, configure the corresponding resolver and access pattern rather than merely changing a string in a single write call.
 
-## ID tường minh và ID trong object phải nhất quán
+## Explicit ID and Object ID Must Be Consistent
 
-Giả sử entity có `product.getId() == "p-100"` nhưng ứng dụng gọi:
+Suppose an entity has `product.getId() == "p-100"` yet the application calls:
 
 ```java
 operations.insert(product, "products", "external-900");
 ```
 
-Lúc này, key được truyền vào lời gọi là `external-900`. Không nên mặc định rằng template sẽ tự sửa thuộc tính `product.id` thành giá trị đó. Nếu object vẫn mang ID `p-100`, mã ứng dụng có thể gặp hai định danh khác nhau: key thực tế dùng để lưu và ID được đọc từ entity. Điều này làm cho các thao tác đọc, cập nhật, xóa hoặc trả dữ liệu cho client trở nên khó dự đoán.
+Here, the key passed into the call is `external-900`. Do not assume the template will automatically mutate `product.id` to match that value. If the object still carries `p-100`, application code can encounter two different identifiers: the actual storage key and the ID read from the entity. This makes reading, updating, deleting, or returning data to clients unpredictable.
 
-Quy tắc an toàn là dùng cùng một giá trị cho ID của entity và tham số ID tường minh:
+The safe rule is to use the same value for both the entity's ID and the explicit ID parameter:
 
 ```java
 String id = product.getId();
@@ -151,46 +151,46 @@ operations.insert(product, "products", id);
 Product loaded = operations.findById(id, Product.class);
 ```
 
-Nếu hệ thống ngoài cấp định danh, hãy gán định danh đó vào entity trước khi lưu rồi truyền cùng giá trị vào template. Nếu ứng dụng chủ ý dùng storage key khác domain ID, cần mô hình hóa rõ quan hệ giữa hai giá trị, giữ một nơi chịu trách nhiệm ánh xạ và bảo đảm mọi thao tác sau đó đều dùng đúng storage key.
+If an external system assigns the identifier, set that identifier on the entity before saving and pass the same value to the template. If the application intentionally uses a storage key different from the domain ID, explicitly model the relationship between the two values, keep a single place responsible for mapping, and ensure every subsequent operation uses the right storage key.
 
-## Chọn kiểu ID và quy tắc tạo ID
+## Choosing an ID Type and Creation Rules
 
-ID có thể là chuỗi, số hoặc một kiểu định danh khác mà adapter hỗ trợ. Việc chọn kiểu cần xét cách tạo, cách serialize và khả năng giữ nguyên giá trị khi đọc lại.
+An ID can be a string, a number, or another identifier type supported by the adapter. Choosing the type requires considering creation, serialization, and preserving the exact value on read-back.
 
-- **ID từ nghiệp vụ:** dễ đọc và thuận tiện tích hợp hệ thống ngoài, nhưng cần bảo đảm không trùng trong keyspace.
-- **UUID:** giảm khả năng va chạm khi nhiều instance cùng tạo ID mà không cần một bộ đếm tập trung.
-- **ID tăng dần:** dễ sắp xếp và ngắn gọn, nhưng cần một cơ chế cấp phát an toàn khi có nhiều instance.
-- **ID ghép:** có thể biểu diễn nhiều thành phần nghiệp vụ, nhưng cần quy tắc mã hóa ổn định để tránh va chạm do nối chuỗi không phân biệt ranh giới.
+- **Business-supplied ID:** human-readable and convenient for external integration, but uniqueness within the keyspace must be guaranteed.
+- **UUID:** reduces collision probability when multiple instances generate IDs concurrently without a centralized counter.
+- **Sequential ID:** easy to sort and compact, but requires a safe allocator when multiple instances exist.
+- **Composite ID:** can represent multiple business components, but requires stable encoding rules to avoid collisions from ambiguous string concatenation.
 
-Ví dụ, nếu ghép mã cửa hàng và mã sản phẩm, chuỗi `AB-12` có thể mơ hồ nếu từng thành phần cho phép chứa dấu gạch ngang. Có thể dùng định dạng có phân tách/escape rõ ràng hoặc một cấu trúc mã hóa ổn định. Không thay đổi thuật toán tạo ID khi dữ liệu đã tồn tại nếu chưa có kế hoạch di trú key.
+For example, when combining a store code and a product code, the string `AB-12` can be ambiguous if either component is allowed to contain hyphens. You can use a format with clear delimiters/escaping or a stable encoding structure. Do not change the ID generation algorithm once data already exists without a key migration plan.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Đọc không thấy entity vừa ghi | Ghi vào keyspace khác với keyspace metadata dùng khi đọc | Đồng bộ keyspace tường minh với `@KeySpace` hoặc resolver |
-| Cập nhật tạo thêm vị trí dữ liệu | ID truyền vào khi update khác ID dùng lúc insert | Dùng một nguồn ID nhất quán |
-| Entity trả về có ID khác storage key | Tham số ID tường minh khác thuộc tính `@Id` | Gán ID vào entity trước khi ghi hoặc quản lý ánh xạ riêng |
-| Hai entity ghi đè nhau | Trùng cặp `(keyspace, id)` | Thiết kế quy tắc ID duy nhất trong từng keyspace |
-| ID thay đổi làm mất khả năng tìm bản ghi cũ | Dùng thuộc tính có thể thay đổi làm ID hoặc đổi thuật toán tạo ID | Giữ ID ổn định và lập kế hoạch di trú |
-| Nghĩ rằng insert luôn từ chối ID trùng | Giả định ngữ nghĩa từ tên phương thức | Kiểm tra hành vi adapter/backend và bổ sung bảo vệ cần thiết |
+| Newly written entity cannot be read back | Written to a different keyspace than the metadata uses on read | Align the explicit keyspace with `@KeySpace` or the resolver |
+| Update creates an extra data slot | ID passed to update differs from ID used during insert | Use a single consistent source for the ID |
+| Returned entity has an ID different from the storage key | Explicit ID parameter differs from the `@Id` property | Assign the ID to the entity before writing or manage a dedicated mapping |
+| Two entities overwrite each other | Duplicate `(keyspace, id)` pair | Design unique ID rules within each keyspace |
+| Changing ID breaks lookup of existing records | Using a mutable property as ID or changing the ID generation algorithm | Keep IDs stable and plan migrations |
+| Assuming insert always rejects duplicate IDs | Inferring semantics solely from the method name | Check adapter/backend behavior and add necessary safeguards |
 
-Một cặp `(keyspace, id)` là đơn vị định vị bản ghi. Khi điều tra dữ liệu bị ghi đè hoặc không tìm thấy, hãy kiểm tra cả hai thành phần thay vì chỉ kiểm tra giá trị ID.
+A `(keyspace, id)` pair is the unit that locates a record. When investigating overwritten or missing data, inspect both components rather than only checking the ID value.
 
-## Kiểm thử thao tác ID tường minh
+## Testing Explicit ID Operations
 
-Một kiểm thử tích hợp nên xác nhận toàn bộ vòng đời cơ bản trên adapter đang dùng:
+An integration test should verify the full basic lifecycle against the adapter in use:
 
-1. Tạo entity có ID đã biết, ví dụ `p-100`.
-2. Gọi `insert(entity, "products", "p-100")`.
-3. Đọc lại bằng `findById("p-100", Product.class)`.
-4. Thay đổi một thuộc tính rồi gọi `update(entity, "products", "p-100")`.
-5. Đọc lại để xác nhận cập nhật được nhìn thấy.
-6. Xóa theo ID và xác nhận bản ghi không còn.
-7. Thử ID trùng, ID khác với thuộc tính `@Id`, keyspace sai và ID không tồn tại để quan sát hành vi thực tế của adapter.
+1. Create an entity with a known ID, such as `p-100`.
+2. Call `insert(entity, "products", "p-100")`.
+3. Read it back with `findById("p-100", Product.class)`.
+4. Modify a property and call `update(entity, "products", "p-100")`.
+5. Read it back to confirm the update is visible.
+6. Delete by ID and confirm the record is gone.
+7. Test duplicate IDs, an ID differing from the `@Id` property, a wrong keyspace, and non-existent IDs to observe the adapter's actual behavior.
 
-Với Map adapter, các kiểm thử này xác nhận hành vi trong cùng tiến trình. Chúng không chứng minh dữ liệu tồn tại sau khi ứng dụng khởi động lại hoặc được chia sẻ giữa các instance. Những yêu cầu đó cần được kiểm tra với backend có đặc tính lưu trữ tương ứng.
+With the Map adapter, these tests verify behavior within a single process. They do not prove that data survives application restarts or is shared across instances. Those requirements must be tested against a backend with matching persistence characteristics.
 
-## Kết luận
+## Conclusion
 
-Truyền ID tường minh qua `KeyValueTemplate` giúp ứng dụng kiểm soát rõ keyspace và key được dùng khi ghi entity. Để các thao tác ghi, đọc và xóa nhất quán, keyspace phải khớp với metadata được dùng khi định vị entity và ID tường minh nên đồng nhất với thuộc tính `@Id`. Hãy thiết kế ID ổn định, xác minh ngữ nghĩa insert/update của adapter và kiểm thử các trường hợp trùng ID, sai keyspace cùng thay đổi định danh trước khi đưa cấu hình vào sử dụng.
+Passing explicit IDs through `KeyValueTemplate` gives an application clear control over the keyspace and key used when writing entities. For write, read, and delete operations to remain consistent, the keyspace must match the metadata used to locate the entity, and the explicit ID should match the `@Id` property. Design stable IDs, verify the adapter's insert/update semantics, and test duplicate IDs, mismatched keyspaces, and identifier changes before putting the configuration into production.

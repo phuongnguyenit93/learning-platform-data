@@ -1,17 +1,17 @@
-# Phương thức count, exists và delete theo điều kiện
+# Conditional count, exists, and delete Methods
 
-Spring Data Neo4j cho phép khai báo phương thức repository để đếm, kiểm tra sự tồn tại hoặc xóa entity theo điều kiện ngay trong tên phương thức. Thay vì tự viết Cypher cho mọi thao tác, ta dùng các tiền tố `countBy`, `existsBy`, `deleteBy` hoặc `removeBy`, sau đó mô tả điều kiện dựa trên property của entity.
+Spring Data Neo4j lets you declare repository methods to count, check existence, or delete entities conditionally directly through method names. Instead of writing Cypher for every operation, you use prefixes like `countBy`, `existsBy`, `deleteBy`, or `removeBy`, followed by conditions based on entity properties.
 
-Trong module `SPRING_DATA_NEO4J`, các phương thức này giúp tầng dữ liệu trả lời những câu hỏi thường gặp của nghiệp vụ: có bao nhiêu node thỏa điều kiện, một email đã được sử dụng chưa, hoặc cần xóa những entity nào theo trạng thái và thời điểm. Điều quan trọng là chọn đúng kiểu trả về, hiểu phạm vi điều kiện và kiểm soát tác động của thao tác xóa trên đồ thị.
+In the `SPRING_DATA_NEO4J` module, these methods help the data layer answer common business questions: how many nodes satisfy a condition, whether an email is already in use, or which entities should be deleted by status and timestamp. The key is choosing the right return type, understanding condition scope, and controlling the impact of delete operations on the graph.
 
-## 1. Cấu trúc tên phương thức suy diễn
+## 1. Derived query method name structure
 
-Spring Data phân tích tên query method thành hai phần:
+Spring Data parses a query method name into two parts:
 
-- **Subject:** tiền tố cho biết loại thao tác, chẳng hạn `count`, `exists`, `delete` hoặc `remove`.
-- **Predicate:** phần bắt đầu sau từ `By`, mô tả property và điều kiện lọc.
+- **Subject:** the prefix specifying the operation type, such as `count`, `exists`, `delete`, or `remove`.
+- **Predicate:** the part starting after `By`, describing properties and filter conditions.
 
-Ví dụ:
+Example:
 
 ```java
 long countByStatusAndActiveTrue(PersonStatus status);
@@ -19,13 +19,13 @@ boolean existsByEmail(String email);
 long deleteByStatusAndLastSeenBefore(PersonStatus status, LocalDateTime cutoff);
 ```
 
-Với `countByStatusAndActiveTrue`, subject `count` yêu cầu phép đếm; predicate là `StatusAndActiveTrue`. Tham số `status` được gắn với điều kiện `Status`, còn `ActiveTrue` là điều kiện boolean cố định nên không cần tham số thứ hai.
+In `countByStatusAndActiveTrue`, the `count` subject requests a count operation; the predicate is `StatusAndActiveTrue`. The `status` parameter binds to the `Status` condition, while `ActiveTrue` is a fixed boolean condition and needs no second parameter.
 
-Phần predicate phải tham chiếu đúng property trong domain class. Spring Data kiểm tra tên property khi khởi tạo repository; nếu viết sai, ứng dụng có thể lỗi ngay lúc tạo application context thay vì đợi đến khi gọi phương thức.
+The predicate must reference exact properties on the domain class. Spring Data validates property names when initializing repositories; if misspelled, the application can fail right at application context creation rather than waiting until the method is invoked.
 
-## 2. Chuẩn bị entity và repository
+## 2. Preparing the entity and repository
 
-Dùng một entity `Person` để minh họa các thao tác:
+Use a `Person` entity to illustrate these operations:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -53,7 +53,7 @@ public class Person {
 }
 ```
 
-Enum trạng thái:
+Status enum:
 
 ```java
 public enum PersonStatus {
@@ -90,11 +90,11 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-`PersonRepository` kế thừa `Neo4jRepository<Person, String>`, vì entity dùng `String` làm kiểu ID do ứng dụng cấp và lưu thành property `id`. Các phương thức mới được Spring Data suy diễn từ tên và metadata của `Person`; không cần viết phần triển khai thủ công.
+`PersonRepository` extends `Neo4jRepository<Person, String>`, since the entity uses `String` as an application-assigned ID stored as the `id` property. The new methods are derived by Spring Data from their names and `Person` metadata; no manual implementation is needed.
 
-## 3. countBy: đếm entity thỏa điều kiện
+## 3. countBy: counting entities matching a condition
 
-`countBy...` tạo một count projection và trả về kiểu số. Dùng nó khi cần số lượng phù hợp với một điều kiện, chẳng hạn số người đang hoạt động hoặc số hồ sơ chờ xử lý.
+`countBy...` generates a count projection and returns a numeric type. Use it when you need the number of entities matching a condition, such as active users or pending records.
 
 ```java
 long inactivePeople = personRepository.countByStatus(PersonStatus.INACTIVE);
@@ -104,7 +104,7 @@ long activePeople = personRepository.countByStatusAndActiveTrue(
 );
 ```
 
-Hai phương thức trên biểu diễn các điều kiện tương ứng:
+These two methods express the following conditions respectively:
 
 ```text
 countByStatus(INACTIVE)
@@ -114,49 +114,49 @@ countByStatusAndActiveTrue(ACTIVE)
     -> status = ACTIVE AND active = true
 ```
 
-Khi không có entity phù hợp, kết quả đếm là `0`. Kiểu `long` phù hợp cho số lượng có thể lớn và tránh phải xử lý `null` như khi dùng kiểu wrapper trong một số hợp đồng API.
+When no entities match, the count result is `0`. The primitive `long` type accommodates large counts and avoids handling `null` as with wrapper types in some API contracts.
 
-### Kết hợp nhiều điều kiện
+### Combining multiple conditions
 
-Predicate có thể kết hợp bằng `And` và `Or`:
+Predicates can be combined with `And` and `Or`:
 
 ```java
 long countByStatusAndActiveTrue(PersonStatus status);
 long countByStatusOrActiveTrue(PersonStatus status);
 ```
 
-Phương thức thứ hai có nghĩa `status = ? OR active = true`. Khi dùng `Or`, hãy đọc lại tên method như một biểu thức logic để tránh vô tình đếm một tập rộng hơn dự kiến.
+The second method means `status = ? OR active = true`. When using `Or`, re-read the method name as a logical expression to avoid accidentally counting a broader set than intended.
 
-Một số keyword thường gặp trong predicate:
+Common keywords in predicates:
 
-| Keyword trong tên method | Ý nghĩa điều kiện |
+| Keyword in method name | Condition meaning |
 |---|---|
-| `And`, `Or` | Kết hợp điều kiện logic |
-| `Before`, `After` | So sánh thời gian hoặc giá trị có thứ tự |
-| `GreaterThan`, `LessThan` | Lớn hơn hoặc nhỏ hơn |
-| `GreaterThanEqual`, `LessThanEqual` | Lớn hơn/bằng hoặc nhỏ hơn/bằng |
-| `Between` | Nằm trong khoảng |
-| `In`, `NotIn` | Thuộc hoặc không thuộc tập giá trị |
-| `IsNull`, `IsNotNull` | Kiểm tra property null hoặc không null |
-| `True`, `False` | Kiểm tra property boolean |
-| `Containing`, `StartingWith`, `EndingWith` | Điều kiện chuỗi tương ứng |
+| `And`, `Or` | Combines logical conditions |
+| `Before`, `After` | Compares timestamps or ordered values |
+| `GreaterThan`, `LessThan` | Greater than or less than |
+| `GreaterThanEqual`, `LessThanEqual` | Greater than/equal or less than/equal |
+| `Between` | Within a range |
+| `In`, `NotIn` | In or not in a set of values |
+| `IsNull`, `IsNotNull` | Checks whether property is null or non-null |
+| `True`, `False` | Checks boolean property |
+| `Containing`, `StartingWith`, `EndingWith` | Corresponding string conditions |
 
-Keyword cụ thể được hỗ trợ phụ thuộc store và phiên bản Spring Data. Khi dùng một toán tử ít phổ biến, hãy đối chiếu danh sách keyword của phiên bản Spring Data Neo4j đang sử dụng thay vì suy ra chỉ từ parser chung.
+Exact supported keywords depend on the store and Spring Data version. When using less common operators, check the keyword list for your exact Spring Data Neo4j version rather than inferring solely from the general parser.
 
-### countBy khác count() như thế nào?
+### How does countBy differ from count()?
 
-`count()` là phương thức CRUD kế thừa từ repository và đếm toàn bộ entity thuộc kiểu repository. `countByStatus(...)` chỉ đếm các entity thỏa predicate.
+`count()` is an inherited CRUD method on the repository and counts all entities of the repository type. `countByStatus(...)` counts only entities matching the predicate.
 
 ```java
 long allPeople = personRepository.count();
 long suspendedPeople = personRepository.countByStatus(PersonStatus.SUSPENDED);
 ```
 
-Không cần tải danh sách entity rồi gọi `.size()` chỉ để lấy số lượng. `countBy` thể hiện trực tiếp ý định đếm và cho phép database thực hiện phép tổng hợp.
+There is no need to load a list of entities and call `.size()` just to get a count. `countBy` directly expresses the counting intent and lets the database perform the aggregation.
 
-## 4. existsBy: kiểm tra có entity phù hợp hay không
+## 4. existsBy: checking whether matching entities exist
 
-`existsBy...` trả về `boolean`, phù hợp với câu hỏi chỉ cần biết có ít nhất một entity thỏa điều kiện hay không.
+`existsBy...` returns a `boolean`, fitting questions that only need to know whether at least one entity satisfies a condition.
 
 ```java
 boolean emailTaken = personRepository.existsByEmail("an@example.com");
@@ -166,7 +166,7 @@ boolean activeAccountExists = personRepository.existsByEmailAndActiveTrue(
 );
 ```
 
-Ví dụ kiểm tra trước khi đăng ký email mới:
+Example check before registering a new email:
 
 ```java
 public void register(String email) {
@@ -174,17 +174,17 @@ public void register(String email) {
         throw new EmailAlreadyRegisteredException(email);
     }
 
-    // Tạo và lưu Person mới theo quy tắc nghiệp vụ.
+    // Create and save a new Person according to business rules.
 }
 ```
 
-Nếu chỉ cần câu trả lời có/không, hãy dùng `existsBy` thay vì `findBy...` để tải entity hoặc `countBy...` rồi so sánh với `0`. Kết quả boolean thể hiện đúng mục tiêu của use case.
+If you only need a yes/no answer, use `existsBy` instead of `findBy...` to load entities or `countBy...` followed by comparing with `0`. The boolean return matches the use case's exact goal.
 
-### existsById là phương thức dành riêng
+### existsById is a reserved method
 
-`existsById(ID id)` đã được định nghĩa trong hợp đồng CRUD. Nó kiểm tra property được đánh dấu `@Id`, bất kể tên property Java thực tế là gì.
+`existsById(ID id)` is already defined in the CRUD contract. It checks the property annotated with `@Id`, regardless of what the Java property is actually named.
 
-Điều này quan trọng nếu entity có trường định danh tên `key` và một property khác tên `id`:
+This matters if an entity has an identifier field named `key` and another property named `id`:
 
 ```java
 @Node("Person")
@@ -197,17 +197,17 @@ public class Person {
 }
 ```
 
-Với repository khai báo `Neo4jRepository<Person, Long>`, `existsById(10L)` kiểm tra `key` vì `key` là trường `@Id`. Nếu muốn truy vấn property `id` thông thường, hãy dùng tên method có phần mô tả trước `By` để tránh trùng với phương thức CRUD, ví dụ:
+With a repository declared as `Neo4jRepository<Person, Long>`, `existsById(10L)` checks `key` because `key` is the `@Id` field. If you want to query the ordinary `id` property, use a method name with a descriptive token before `By` to avoid colliding with the CRUD method, such as:
 
 ```java
 boolean existsPersonById(String id);
 ```
 
-Quy tắc tương tự áp dụng cho `deleteById`: đây là phương thức CRUD xóa theo ID entity, không phải query method tùy ý dựa trên property có tên `id`. Với property thông thường, có thể dùng tên như `deletePersonById(String id)`.
+The same rule applies to `deleteById`: it is a CRUD method deleting by entity ID, not an arbitrary query method based on a property named `id`. For an ordinary property, you can use a name like `deletePersonById(String id)`.
 
-## 5. deleteBy và removeBy: xóa entity theo điều kiện
+## 5. deleteBy and removeBy: deleting entities conditionally
 
-`deleteBy...` và `removeBy...` là hai tiền tố dùng để khai báo thao tác xóa theo predicate. Ví dụ xóa những người có trạng thái đã chọn và lần hoạt động cuối trước một mốc thời gian:
+`deleteBy...` and `removeBy...` are the two prefixes for declaring predicate-based delete operations. For example, deleting people with a chosen status whose last activity was before a cutoff timestamp:
 
 ```java
 long deleted = personRepository.deleteByStatusAndLastSeenBefore(
@@ -216,38 +216,38 @@ long deleted = personRepository.deleteByStatusAndLastSeenBefore(
 );
 ```
 
-Tên method biểu diễn điều kiện:
+The method name expresses the condition:
 
 ```text
 status = INACTIVE
 AND lastSeen < cutoff
 ```
 
-Kết quả kiểu số cho biết số entity bị xóa theo thao tác repository. Nếu không có entity phù hợp, số lượng là `0`.
+The numeric return value reports how many entities were deleted by the repository operation. If no entities match, the count is `0`.
 
-`removeBy...` là cách viết khác cho derived delete. Có thể khai báo phương thức trả về collection nếu use case cần nhận các entity đã bị xóa:
+`removeBy...` is an alternative prefix for derived delete queries. You can declare the method to return a collection if the use case needs the deleted entities:
 
 ```java
 List<Person> removeByStatus(PersonStatus status);
 ```
 
-Tài liệu Spring Data Neo4j minh họa cả `long deleteBy...` và `List<T> removeBy...`. Hãy chọn kiểu trả về theo mục tiêu: dùng `long` hoặc `void` nếu chỉ cần kết quả thao tác; chỉ trả collection khi ứng dụng thực sự cần dữ liệu entity đã xóa. Collection lớn làm tăng lượng dữ liệu phải ánh xạ và giữ trong bộ nhớ.
+Spring Data Neo4j documentation illustrates both `long deleteBy...` and `List<T> removeBy...`. Choose the return type according to your goal: use `long` or `void` when you only need the operation result; return a collection only when the application genuinely needs the deleted entity data. Large collections increase the amount of data mapped and held in memory.
 
-### Phân biệt deleteById và deleteByStatus
+### Distinguishing deleteById from deleteByStatus
 
-| Method | Loại phương thức | Phạm vi |
+| Method | Method type | Scope |
 |---|---|---|
-| `deleteById(id)` | CRUD method kế thừa | Xóa entity theo trường `@Id` |
-| `deleteByStatus(status)` | Derived delete query | Xóa các entity có property `status` thỏa điều kiện |
-| `removeByStatus(status)` | Derived delete query | Cùng mục tiêu predicate, có thể trả các entity đã xóa |
+| `deleteById(id)` | Inherited CRUD method | Deletes an entity by its `@Id` field |
+| `deleteByStatus(status)` | Derived delete query | Deletes entities whose `status` property matches the condition |
+| `removeByStatus(status)` | Derived delete query | Same predicate target, can return deleted entities |
 
-Không gọi `deleteByStatus` khi mục tiêu là xóa một entity theo ID. Ngược lại, không dùng `deleteById` để truy vấn một property khác chỉ vì property đó có tên `id`.
+Do not call `deleteByStatus` when the goal is to delete a single entity by ID. Conversely, do not use `deleteById` to query another property just because that property is named `id`.
 
-## 6. Xóa node khác với xóa relationship
+## 6. Deleting nodes vs. deleting relationships
 
-Một derived delete method được xây dựng quanh domain entity của repository. Ví dụ `deleteByStatus` tác động đến các entity `Person` thỏa predicate. Nếu mục tiêu chỉ là gỡ một cạnh `KNOWS` giữa hai người, đó là một thao tác khác: node ở hai đầu vẫn phải tồn tại.
+A derived delete method is built around the repository's domain entity. For example, `deleteByStatus` affects `Person` entities matching the predicate. If the goal is simply to remove a `KNOWS` edge between two people, that is a different operation: the nodes at both ends must remain.
 
-Cypher minh họa xóa relationship:
+Cypher example for deleting a relationship:
 
 ```cypher
 MATCH (p:Person {id: $personId})-[r:KNOWS]->(friend:Person)
@@ -255,20 +255,20 @@ WHERE friend.id = $friendId
 DELETE r;
 ```
 
-Cypher minh họa xóa node cùng các relationship gắn trực tiếp với node đó:
+Cypher example for deleting a node along with relationships directly attached to it:
 
 ```cypher
 MATCH (p:Person {id: $personId})
 DETACH DELETE p;
 ```
 
-`DELETE r` chỉ xóa relationship được match. `DETACH DELETE p` xóa node `p` cùng các relationship kề với nó. Khi dùng repository để xóa entity, cần hiểu quy tắc xóa graph của Spring Data Neo4j và mô hình domain; không mặc định thao tác xóa một entity đồng nghĩa với xóa toàn bộ node ở xa có thể đi tới từ entity đó.
+`DELETE r` deletes only the matched relationship. `DETACH DELETE p` deletes node `p` along with its adjacent relationships. When using a repository to delete entities, understand Spring Data Neo4j's graph deletion rules and your domain model; do not assume deleting an entity automatically means deleting all distant nodes reachable from it.
 
-Nếu yêu cầu nghiệp vụ là xóa relationship theo điều kiện, hoặc cần kiểm soát chính xác pattern Cypher được match, hãy dùng truy vấn Cypher tùy chỉnh qua `@Query` hoặc API truy vấn phù hợp. Derived delete không thay thế một thao tác xóa cạnh được xác định riêng.
+If the business requirement is to conditionally delete relationships, or you need exact control over the matched Cypher pattern, use a custom Cypher query via `@Query` or an appropriate query API. Derived delete does not replace a specifically targeted edge-deletion operation.
 
-## 7. Đặt thao tác xóa trong transaction và kiểm soát phạm vi
+## 7. Placing delete operations in a transaction and controlling scope
 
-Xóa theo điều kiện có thể ảnh hưởng đến nhiều node. Hãy đặt thao tác vào service và xác định transaction theo ranh giới nghiệp vụ:
+Conditional deletes can affect many nodes. Place the operation in a service and define transactions along business boundaries:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -293,9 +293,9 @@ public class PersonMaintenanceService {
 }
 ```
 
-Trong ví dụ, transaction bao quanh use case xóa. Nếu nghiệp vụ gồm nhiều thao tác dữ liệu phải thành công hoặc rollback cùng nhau, hãy thực hiện chúng trong cùng transaction được cấu hình cho Spring Data Neo4j.
+In this example, the transaction wraps the delete use case. If a business operation involves multiple data operations that must succeed or roll back together, execute them within the same transaction configured for Spring Data Neo4j.
 
-Trước một thao tác xóa diện rộng, có thể dùng count method với cùng predicate để xem quy mô dự kiến:
+Before a wide-ranging delete operation, you can use a count method with the same predicate to preview the expected scope:
 
 ```java
 long candidates = personRepository.countByStatusAndLastSeenBefore(
@@ -304,30 +304,30 @@ long candidates = personRepository.countByStatusAndLastSeenBefore(
 );
 ```
 
-Phép đếm này hữu ích cho màn hình xác nhận hoặc log quản trị. Nó chỉ phản ánh trạng thái dữ liệu tại thời điểm truy vấn; nếu có ghi đồng thời, số đếm và số entity thực tế bị xóa ở lần gọi sau có thể khác nhau. Nếu yêu cầu cần khóa hoặc bảo đảm nghiêm ngặt trước thay đổi đồng thời, hãy thiết kế transaction và chiến lược đồng bộ phù hợp.
+This count is helpful for confirmation screens or admin logs. It reflects only the data state at query time; if concurrent writes occur, the preview count and the actual number of deleted entities in the subsequent call may differ. If requirements demand locking or strict guarantees against concurrent changes, design the transaction and concurrency strategy accordingly.
 
-Các bước kiểm soát thực tế:
+Practical control steps:
 
-1. Xác định rõ predicate và tham số trước khi chạy.
-2. Dùng `countBy...` với cùng điều kiện để ước lượng phạm vi.
-3. Xác nhận tenant, trạng thái hoặc mốc thời gian nếu chúng là ranh giới dữ liệu.
-4. Chọn kiểu trả về nhỏ nhất đáp ứng use case.
-5. Đặt thao tác cùng các cập nhật liên quan trong transaction phù hợp.
-6. Ghi log số lượng entity bị tác động và định danh điều kiện cần thiết để truy vết.
+1. Clearly define predicates and parameters before running.
+2. Use `countBy...` with the same conditions to estimate scope.
+3. Verify tenant, status, or timestamp boundaries when they partition data.
+4. Choose the smallest return type that satisfies the use case.
+5. Place the operation with related updates inside an appropriate transaction.
+6. Log the affected entity count and identifying condition details for auditability.
 
-## 8. Khi nào chuyển sang Cypher tùy chỉnh?
+## 8. When to switch to custom Cypher?
 
-Derived query phù hợp với điều kiện property có thể diễn đạt rõ bằng tên method. Khi logic vượt quá khả năng của parser hoặc cần điều khiển graph pattern cụ thể, hãy viết Cypher.
+Derived queries suit property conditions that can be expressed clearly in a method name. When logic exceeds parser capabilities or requires controlling specific graph patterns, write Cypher.
 
-Các tình huống nên cân nhắc `@Query`:
+Scenarios to consider `@Query`:
 
-- Xóa relationship giữa hai node nhưng giữ nguyên hai node.
-- Điều kiện phụ thuộc vào nhiều nhánh relationship hoặc pattern đồ thị phức tạp.
-- Cần `count(DISTINCT ...)`, aggregation hoặc phép tính không thể diễn đạt rõ qua tên method.
-- Cần kiểm soát chính xác node/relationship nào được match và trả về.
-- Tên method quá dài, khó đọc hoặc dễ hiểu nhầm thứ tự `And`/`Or`.
+- Deleting a relationship between two nodes while keeping both nodes.
+- Conditions depending on multiple relationship branches or complex graph patterns.
+- Needing `count(DISTINCT ...)`, aggregations, or calculations that cannot be cleanly expressed in a method name.
+- Needing exact control over which nodes/relationships are matched and returned.
+- Method names becoming long, hard to read, or prone to `And`/`Or` precedence confusion.
 
-Ví dụ truy vấn kiểm tra và đếm số người có relationship `KNOWS` đi ra từ một người:
+Example query checking and counting people with an outgoing `KNOWS` relationship from a person:
 
 ```java
 import org.springframework.data.neo4j.repository.query.Query;
@@ -340,36 +340,36 @@ import org.springframework.data.repository.query.Param;
     long countKnownPeople(@Param("personId") String personId);
 ```
 
-Cypher làm rõ pattern đồ thị và phép đếm node đích duy nhất. Khi truy vấn tùy chỉnh ghi hoặc xóa dữ liệu, hãy kiểm tra điều kiện `MATCH` trước trên dữ liệu thử nghiệm và đặt transaction đúng ranh giới nghiệp vụ.
+Cypher makes the graph pattern and distinct target-node count explicit. When a custom query writes or deletes data, verify the `MATCH` conditions on test data first and place the transaction at the right business boundary.
 
-## 9. Những lỗi thường gặp
+## 9. Common mistakes
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to handle |
 |---|---|---|
-| Repository không khởi tạo được | Tên property trong predicate không tồn tại hoặc viết sai | Đối chiếu chính xác với property của entity và kiểu dữ liệu |
-| `countBy...` trả số lớn hơn dự kiến | Predicate dùng `Or` làm mở rộng tập kết quả hoặc truy vấn quan hệ tạo nhiều đường match | Kiểm tra logic điều kiện; dùng Cypher với `count(DISTINCT ...)` nếu cần đếm node duy nhất |
-| `existsBy...` không trả về boolean | Kiểu trả về không khớp với exists projection | Dùng `boolean` hoặc `Boolean` |
-| Dùng `existsById` nhưng kiểm tra nhầm property | Nhầm phương thức CRUD dành riêng với derived query theo property tên `id` | Dùng `existsPersonById` hoặc tên khác tránh trùng chữ ký reserved |
-| `deleteBy...` xóa nhiều dữ liệu hơn dự kiến | Predicate thiếu điều kiện hoặc dùng `Or` không đúng | Chạy count cùng predicate và rà lại từng tham số trước khi xóa |
-| `deleteBy...` trả về kiểu không phù hợp | Khai báo kiểu kết quả không đúng với hợp đồng derived delete | Chọn `long`, `void` hoặc collection entity theo nhu cầu và phiên bản Spring Data |
-| Muốn xóa một cạnh nhưng node cũng bị tác động | Dùng delete entity trong khi yêu cầu thực tế là xóa relationship | Viết Cypher match relationship rồi `DELETE r` |
-| Xóa nhiều entity gây tốn tài nguyên | Trả về collection lớn hoặc thao tác trên phạm vi quá rộng | Chỉ trả số lượng khi có thể; giới hạn phạm vi và đánh giá batch/transaction |
-| Kết quả count và số xóa thực tế khác nhau | Dữ liệu thay đổi giữa hai lần gọi | Xem count là số liệu tại thời điểm truy vấn, thiết kế đồng bộ nếu cần bảo đảm mạnh hơn |
+| Repository fails to initialize | Property name in predicate does not exist or is misspelled | Check exact spelling against entity properties and data types |
+| `countBy...` returns a higher number than expected | Predicate uses `Or` widening results or relationship traversal creates multiple match paths | Check condition logic; use Cypher with `count(DISTINCT ...)` if counting unique nodes |
+| `existsBy...` does not return a boolean | Return type does not match an exists projection | Use `boolean` or `Boolean` |
+| `existsById` checks the wrong property | Confusing the reserved CRUD method with a derived query on a property named `id` | Use `existsPersonById` or another name to avoid colliding with the reserved signature |
+| `deleteBy...` deletes more data than expected | Predicate misses a condition or misuses `Or` | Run a count with the same predicate and verify every parameter before deleting |
+| `deleteBy...` has an incompatible return type | Declared return type violates the derived delete contract | Choose `long`, `void`, or an entity collection per your needs and Spring Data version |
+| Wanted to delete an edge, but nodes were affected too | Used entity delete when the requirement was relationship deletion | Write Cypher matching the relationship and run `DELETE r` |
+| Deleting many entities consumes excessive resources | Returning a large collection or operating over an overly broad scope | Return only a count when possible; narrow scope and evaluate batching/transactions |
+| Count result differs from actual deleted count | Data changed between the two calls | Treat the preview count as point-in-time; design synchronization if stronger guarantees are needed |
 
-## 10. Tự kiểm tra
+## 10. Self-check
 
-1. Phần nào trong `countByStatusAndActiveTrue` là subject và phần nào là predicate?
-2. Vì sao `countBy...` phù hợp hơn tải toàn bộ entity rồi gọi `.size()`?
-3. Khi chỉ cần biết một email đã tồn tại hay chưa, nên dùng `existsByEmail` hay `countByEmail`?
-4. `existsById` kiểm tra property tên `id` bất kỳ hay trường được đánh dấu `@Id`?
-5. Khác biệt giữa `deleteByStatus` và `deleteById` là gì?
-6. Khi nào nên trả `List<Person>` từ `removeByStatus` thay vì chỉ trả số lượng?
-7. Vì sao xóa relationship `KNOWS` cần một Cypher pattern nhắm vào relationship thay vì derived delete của `Person`?
-8. Vì sao count dùng để xem trước không bảo đảm số entity bị xóa sẽ giữ nguyên nếu có ghi đồng thời?
+1. In `countByStatusAndActiveTrue`, which part is the subject and which part is the predicate?
+2. Why is `countBy...` better than loading all entities and calling `.size()`?
+3. When you only need to know whether an email already exists, should you use `existsByEmail` or `countByEmail`?
+4. Does `existsById` check any property named `id` or the field annotated with `@Id`?
+5. What is the difference between `deleteByStatus` and `deleteById`?
+6. When should you return `List<Person>` from `removeByStatus` instead of returning only a count?
+7. Why does deleting a `KNOWS` relationship require a Cypher pattern targeting the relationship instead of a derived delete on `Person`?
+8. Why does a preview count not guarantee the deleted entity count will stay identical under concurrent writes?
 
-`countBy` trả lời câu hỏi có bao nhiêu entity thỏa điều kiện; `existsBy` trả lời có hay không; `deleteBy` và `removeBy` thực hiện xóa theo predicate. Hãy dùng đúng subject, đúng kiểu trả về và điều kiện đủ hẹp. Khi thao tác liên quan đến cấu trúc relationship hoặc graph pattern phức tạp, chuyển sang Cypher tường minh để kiểm soát chính xác phần đồ thị bị tác động.
+`countBy` answers how many entities satisfy a condition; `existsBy` answers yes or no; `deleteBy` and `removeBy` perform predicate-based deletion. Use the right subject, the right return type, and sufficiently narrow conditions. When operations involve relationship structures or complex graph patterns, switch to explicit Cypher to control the exact portion of the graph being affected.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Core concepts: derived count and delete queries](https://docs.spring.io/spring-data/neo4j/reference/repositories/core-concepts.html)
 - [Spring Data Neo4j — Defining Query Methods](https://docs.spring.io/spring-data/neo4j/reference/repositories/query-methods-details.html)

@@ -1,29 +1,29 @@
 # ChatClient
 
-## Khởi tạo yêu cầu bằng prompt và bổ sung system, user, messages
+## Initializing Requests with prompt and Adding system, user, and messages
 
-`ChatClient` là API fluent của Spring AI để tạo một yêu cầu hội thoại và gửi yêu cầu đó đến `ChatModel`. Một request có thể chứa chỉ dẫn hệ thống (`system`), nội dung người dùng (`user`) hoặc một danh sách message theo thứ tự hội thoại (`messages`). Việc chọn cách khởi tạo phù hợp giúp ứng dụng giữ rõ vai trò của từng phần nội dung, tái sử dụng lịch sử hội thoại có kiểm soát và đọc kết quả theo mức chi tiết cần thiết.
+`ChatClient` is Spring AI's fluent API for creating a conversation request and sending it to a `ChatModel`. A request can contain system instructions (`system`), user content (`user`), or an ordered list of conversation messages (`messages`). Choosing the right initialization approach helps the application keep the role of each content part clear, reuse conversation history in a controlled way, and read results at the required level of detail.
 
-Luồng cơ bản gồm ba bước: tạo request, bổ sung nội dung hội thoại và chọn cách thực thi. `.call()` thực hiện lời gọi đồng bộ; sau đó `.content()` lấy văn bản thuận tiện hoặc `.chatResponse()` trả về đối tượng phản hồi đầy đủ.
+The basic flow has three steps: create the request, add conversation content, and choose the execution mode. `.call()` performs a synchronous call; afterwards, `.content()` conveniently extracts the text or `.chatResponse()` returns the full response object.
 
 ```mermaid
 flowchart TD
     A[Application service] --> B[chatClient.prompt]
-    B --> C[Thêm system instructions]
-    C --> D[Thêm user request]
-    D --> E{Có lịch sử hoặc nhiều message?}
-    E -->|Có| F[Bổ sung danh sách messages theo thứ tự]
-    E -->|Không| G[Request đơn giản]
+    B --> C[Add system instructions]
+    C --> D[Add user request]
+    D --> E{History or multiple messages?}
+    E -->|Yes| F[Append ordered messages list]
+    E -->|No| G[Simple request]
     F --> H[call]
     G --> H
     H --> I[Model / provider]
     I --> J[ChatResponse]
-    J --> K[content hoặc chatResponse]
+    J --> K[content or chatResponse]
 ```
 
-### 1. Khởi tạo ChatClient trong Spring Boot
+### 1. Initializing ChatClient in Spring Boot
 
-Khi provider starter và cấu hình Spring AI hợp lệ, auto-configuration thường cung cấp `ChatModel` cùng `ChatClient.Builder`. Ứng dụng có thể tạo một bean `ChatClient` để inject vào service:
+When a provider starter and Spring AI configuration are valid, auto-configuration usually supplies `ChatModel` along with `ChatClient.Builder`. The application can create a `ChatClient` bean to inject into services:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -40,55 +40,55 @@ public class AiClientConfiguration {
 }
 ```
 
-`ChatClient.Builder` được cấu hình từ model mặc định do provider integration cung cấp. Nếu ứng dụng có nhiều provider hoặc nhiều model, hãy tạo client tương ứng và đặt tên bean rõ ràng, sau đó inject bằng `@Qualifier`. Đừng dựa vào bean mặc định khi có nhiều `ChatModel` cùng kiểu.
+`ChatClient.Builder` is configured from the default model provided by the provider integration. If the application has multiple providers or multiple models, create corresponding clients, name the beans explicitly, and inject them with `@Qualifier`. Do not rely on a default bean when multiple `ChatModel` beans of the same type exist.
 
-Một cách tạo client trực tiếp khác là `ChatClient.create(chatModel)` khi đã có một `ChatModel` cụ thể. Cách này hữu ích trong cấu hình thủ công hoặc khi tạo client cho một model đã chọn. Trong ứng dụng Spring, constructor injection và bean configuration thường giúp quản lý vòng đời, cấu hình và kiểm thử dễ hơn.
+Another direct way to create a client is `ChatClient.create(chatModel)` when you already have a specific `ChatModel`. This is useful in manual configuration or when building a client for a chosen model. In a Spring application, constructor injection and bean configuration typically make lifecycle management, configuration, and testing easier.
 
-### 2. Tạo request đơn giản bằng user message
+### 2. Creating a Simple Request with a User Message
 
-Với tác vụ chỉ cần gửi câu hỏi, có thể khởi tạo request và thêm user message:
+For tasks that only need to send a question, you can initialize a request and add a user message:
 
 ```java
 String answer = chatClient.prompt()
-    .user("Spring AI ChatClient dùng để làm gì?")
+    .user("What is Spring AI ChatClient used for?")
     .call()
     .content();
 ```
 
-Các thành phần có ý nghĩa như sau:
+Each part means the following:
 
-- `prompt()` tạo một request spec mới cho lần gọi.
-- `user(...)` thêm nội dung do người dùng cung cấp.
-- `call()` gửi request đồng bộ đến model.
-- `content()` lấy phần văn bản đầu ra thuận tiện cho trường hợp chỉ cần câu trả lời.
+- `prompt()` creates a new request spec for the call.
+- `user(...)` adds content supplied by the user.
+- `call()` sends the request synchronously to the model.
+- `content()` extracts the output text conveniently when only the answer is needed.
 
-Đây là cách ngắn gọn cho một câu hỏi đơn lẻ. Trong ứng dụng thực tế, nội dung user message thường đến từ DTO đã được kiểm tra, giới hạn độ dài và phân quyền ở tầng controller/application service.
+This is a concise pattern for a single question. In a real application, the user message content usually comes from a DTO that has already been validated, length-limited, and authorized at the controller/application service layer.
 
-### 3. Bổ sung system instructions
+### 3. Adding System Instructions
 
-System message chứa chỉ dẫn do ứng dụng kiểm soát, chẳng hạn vai trò, phong cách trả lời, phạm vi nhiệm vụ và cách xử lý khi thiếu dữ liệu. User message chứa yêu cầu cụ thể của lần gọi.
+A system message contains instructions controlled by the application, such as role, response style, task scope, and how to handle missing data. A user message contains the specific request for that call.
 
 ```java
 String answer = chatClient.prompt()
     .system("""
-        Bạn là trợ lý kỹ thuật cho người mới học Spring.
-        Trả lời bằng tiếng Việt, giải thích theo từng bước.
-        Nếu thiếu thông tin để kết luận, hãy nói rõ giới hạn.
+        You are a technical assistant for Spring beginners.
+        Reply in English, explaining step by step.
+        If information is insufficient to conclude, state the limitation clearly.
         """)
-    .user("Giải thích dependency injection bằng một ví dụ Java.")
+    .user("Explain dependency injection with a Java example.")
     .call()
     .content();
 ```
 
-System instructions thường ổn định hơn giữa các request và nên được định nghĩa trong cấu hình hoặc service. User content thay đổi theo người dùng và phải được xem là dữ liệu không đáng tin cậy. Không đưa API key, secret hoặc quy tắc phân quyền nhạy cảm vào prompt với kỳ vọng mô hình sẽ bảo vệ chúng; quyền truy cập phải được kiểm tra bằng code phía server.
+System instructions are typically more stable across requests and should be defined in configuration or services. User content varies per user and must be treated as untrusted data. Never put API keys, secrets, or sensitive authorization rules into prompts expecting the model to protect them; access permissions must be enforced in server-side code.
 
-Có thể dùng lambda để tạo system message từ template có biến:
+You can use a lambda to construct a system message from a parameterized template:
 
 ```java
 String answer = chatClient.prompt()
     .system(system -> system.text("""
-        Bạn là trợ lý của bộ phận {department}.
-        Chỉ trả lời về phạm vi {topic}.
+        You are an assistant for the {department} department.
+        Only answer within the scope of {topic}.
         """)
         .param("department", department)
         .param("topic", allowedTopic))
@@ -97,19 +97,19 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-Các biến system template cần được kiểm tra trước khi render. Giá trị như `department` và `allowedTopic` nên đến từ cấu hình đáng tin cậy của ứng dụng, không lấy nguyên trạng từ request nếu chúng quyết định phạm vi hoặc vai trò của trợ lý.
+System template variables must be validated before rendering. Values such as `department` and `allowedTopic` should come from trusted application configuration, not verbatim from the request if they determine the assistant's scope or role.
 
-### 4. Truyền user message bằng template và tham số
+### 4. Passing User Messages with Templates and Parameters
 
-Khi nội dung có biến động, lambda của `.user(...)` cho phép định nghĩa template và bind tham số bằng `.param(...)`:
+When content is dynamic, the `.user(...)` lambda lets you define a template and bind parameters via `.param(...)`:
 
 ```java
 String answer = chatClient.prompt()
-    .system("Bạn là trợ lý hỗ trợ khách hàng. Không tự suy đoán trạng thái đơn hàng.")
+    .system("You are a customer support assistant. Do not guess order statuses.")
     .user(user -> user.text("""
-        Khách hàng: {customerName}
-        Câu hỏi: {question}
-        Mã đơn hàng: {orderId}
+        Customer: {customerName}
+        Question: {question}
+        Order ID: {orderId}
         """)
         .param("customerName", customerName)
         .param("question", question)
@@ -118,22 +118,22 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-Template giúp giữ cấu trúc prompt ổn định, còn các giá trị được truyền riêng theo từng request. Trước khi gọi, ứng dụng cần kiểm tra biến bắt buộc không null hoặc blank, giới hạn độ dài và xác thực quyền xem đơn hàng. `.param(...)` chỉ cung cấp giá trị cho template; nó không thay thế Bean Validation hoặc kiểm tra nghiệp vụ.
+Templates keep the prompt structure stable while passing request-specific values separately. Before calling, the application must verify required variables are not null or blank, enforce length limits, and authorize access to view the order. `.param(...)` only supplies values to the template; it does not replace Bean Validation or business checks.
 
-Nếu một giá trị là tùy chọn, hãy quyết định rõ cách biểu diễn: bỏ phần đó khỏi prompt hoặc truyền một câu báo thiếu dữ liệu đã định nghĩa. Không dùng một giá trị giả như `DELIVERED` làm mặc định cho trạng thái đơn hàng chưa được truy xuất.
+If a value is optional, decide clearly how to represent it: omit that section from the prompt or pass a predefined message indicating missing data. Do not use a placeholder value like `DELIVERED` as a default for an unretrieved order status.
 
-### 5. Dùng nhiều message để biểu diễn hội thoại
+### 5. Using Multiple Messages to Represent a Conversation
 
-Khi cần gửi lịch sử hội thoại hoặc nhiều phần nội dung có vai trò khác nhau, dùng `.messages(...)`. Mỗi message mang một vai trò:
+When sending conversation history or multiple content parts with different roles, use `.messages(...)`. Each message carries a role:
 
-| Kiểu message | Vai trò trong request |
+| Message Type | Role in Request |
 | --- | --- |
-| `SystemMessage` | Chỉ dẫn do ứng dụng đặt |
-| `UserMessage` | Câu hỏi hoặc dữ liệu người dùng cung cấp |
-| `AssistantMessage` | Phản hồi assistant trước đó trong lịch sử |
-| `ToolResponseMessage` | Kết quả của công cụ được đưa lại vào hội thoại |
+| `SystemMessage` | Instructions set by the application |
+| `UserMessage` | Questions or data provided by the user |
+| `AssistantMessage` | Previous assistant responses in the history |
+| `ToolResponseMessage` | Tool execution results fed back into the conversation |
 
-Ví dụ hội thoại nhiều lượt:
+Example of a multi-turn conversation:
 
 ```java
 import java.util.List;
@@ -144,10 +144,10 @@ import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 
 List<Message> conversation = List.of(
-    new SystemMessage("Bạn là trợ lý Java. Trả lời ngắn gọn bằng tiếng Việt."),
-    new UserMessage("Interface trong Java là gì?"),
-    new AssistantMessage("Interface định nghĩa một hợp đồng mà class có thể triển khai."),
-    new UserMessage("Cho tôi một ví dụ có phương thức default.")
+    new SystemMessage("You are a Java assistant. Reply concisely in English."),
+    new UserMessage("What is an interface in Java?"),
+    new AssistantMessage("An interface defines a contract that a class can implement."),
+    new UserMessage("Give me an example with a default method.")
 );
 
 String answer = chatClient.prompt()
@@ -156,31 +156,31 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-Danh sách được truyền theo thứ tự hội thoại: chỉ dẫn, câu hỏi trước, câu trả lời trước và câu hỏi hiện tại. Assistant message trong ví dụ là lịch sử đã có; không phải chỉ dẫn mới. Khi lưu và tải lại hội thoại, cần gắn lịch sử với đúng user/session, giới hạn số lượt và loại bỏ dữ liệu không còn liên quan.
+The list is passed in conversation order: instructions, previous question, previous answer, and current question. The assistant message in this example is existing history, not a new instruction. When saving and reloading conversations, tie history to the right user/session, limit turn counts, and discard data that is no longer relevant.
 
-Không nên thêm một `SystemMessage` mới vào mọi lượt mà không hiểu cách ứng dụng đang xây dựng danh sách message. Hãy giữ một system instruction nhất quán ở vị trí phù hợp và tránh tạo nhiều chỉ dẫn mâu thuẫn nhau.
+Do not append a new `SystemMessage` on every turn without understanding how the application builds the message list. Keep one consistent system instruction in the appropriate position and avoid creating conflicting instructions.
 
-### 6. Phân biệt messages với system() và user()
+### 6. Distinguishing messages from system() and user()
 
-`system(...)` và `user(...)` thuận tiện khi request chỉ cần một chỉ dẫn và một câu hỏi. `.messages(...)` phù hợp khi ứng dụng cần tự cung cấp cả chuỗi message, đặc biệt là lịch sử hội thoại.
+`system(...)` and `user(...)` are convenient when a request only needs one instruction and one question. `.messages(...)` fits when the application needs to provide an entire sequence of messages itself, especially conversation history.
 
-| Cách khởi tạo | Khi nên dùng | Lưu ý |
+| Initialization Pattern | When to Use | Notes |
 | --- | --- | --- |
-| `.prompt().user(...)` | Câu hỏi đơn giản | Không có chỉ dẫn hệ thống riêng trong request nếu không cấu hình mặc định |
-| `.prompt().system(...).user(...)` | Một lần gọi có vai trò và câu hỏi rõ ràng | Phù hợp với phần lớn endpoint chat |
-| `.prompt().messages(list)` | Hội thoại nhiều lượt hoặc nhiều loại message | Ứng dụng chịu trách nhiệm chuẩn bị đúng thứ tự và lịch sử |
-| `.prompt(promptObject)` | Đã tạo sẵn `Prompt` ở một tầng khác | Có thể tái sử dụng logic xây dựng prompt cấp thấp |
+| `.prompt().user(...)` | Simple question | No per-request system instruction unless defaults are configured |
+| `.prompt().system(...).user(...)` | Single call with clear role and question | Fits most chat endpoints |
+| `.prompt().messages(list)` | Multi-turn conversation or mixed message types | The application is responsible for preparing the right order and history |
+| `.prompt(promptObject)` | A `Prompt` was already built in another layer | Allows reusing low-level prompt construction logic |
 
-Không nên trộn nhiều cách thêm message một cách tùy tiện. Nếu vừa dùng `.messages(...)` vừa gọi `.system(...)`/`.user(...)`, cần kiểm tra thứ tự và nội dung thực tế của prompt được tạo ra theo API của phiên bản đang dùng. Một request nên có cấu trúc rõ ràng và tránh lặp lại câu hỏi hoặc chỉ dẫn.
+Do not mix multiple ways of adding messages arbitrarily. If you use both `.messages(...)` and `.system(...)`/`.user(...)`, inspect the actual order and content of the generated prompt according to the API of your version. A request should have a clear structure and avoid duplicating questions or instructions.
 
-### 7. Tái sử dụng Prompt đã tạo sẵn
+### 7. Reusing a Pre-Built Prompt
 
-Khi một tầng khác đã xây dựng `Prompt`, `ChatClient` có thể nhận prompt đó:
+When another layer has already built a `Prompt`, `ChatClient` can accept that prompt directly:
 
 ```java
 Prompt prompt = new Prompt(List.of(
-    new SystemMessage("Bạn là trợ lý kỹ thuật."),
-    new UserMessage("Phân biệt List và Set trong Java.")
+    new SystemMessage("You are a technical assistant."),
+    new UserMessage("Compare List and Set in Java.")
 ));
 
 String answer = chatClient.prompt(prompt)
@@ -188,62 +188,62 @@ String answer = chatClient.prompt(prompt)
     .content();
 ```
 
-Cách này hữu ích khi prompt được tạo bởi một component chuyên trách như prompt factory, lớp orchestration hoặc tầng retrieval. Nó cho phép tách logic chuẩn bị message khỏi logic thực thi request.
+This is useful when prompts are created by a dedicated component such as a prompt factory, orchestration layer, or retrieval layer. It separates message preparation logic from request execution logic.
 
-`Prompt` có thể chứa các tùy chọn model cùng với danh sách message. Khi tái sử dụng prompt, cần kiểm tra options phù hợp với model mà `ChatClient` đang dùng. Nếu ứng dụng chuyển provider, một số options riêng có thể không tương thích hoặc có cách diễn giải khác.
+A `Prompt` can contain model options alongside the message list. When reusing a prompt, verify that its options are compatible with the model used by `ChatClient`. If the application switches providers, some provider-specific options may be incompatible or interpreted differently.
 
-### 8. Chọn content hay ChatResponse
+### 8. Choosing content or ChatResponse
 
-Sau `.call()`, có thể chọn cách lấy kết quả tùy nhu cầu:
+After `.call()`, you can choose how to retrieve the result based on your needs:
 
 ```java
-// Khi chỉ cần văn bản trả lời.
+// When only the answer text is needed.
 String content = chatClient.prompt()
-    .system("Trả lời bằng tiếng Việt.")
-    .user("ChatClient là gì?")
+    .system("Reply in English.")
+    .user("What is ChatClient?")
     .call()
     .content();
 
-// Khi cần response đầy đủ và metadata.
+// When the full response and metadata are needed.
 ChatResponse response = chatClient.prompt()
-    .system("Trả lời bằng tiếng Việt.")
-    .user("ChatClient là gì?")
+    .system("Reply in English.")
+    .user("What is ChatClient?")
     .call()
     .chatResponse();
 ```
 
-`content()` phù hợp cho trường hợp đơn giản chỉ cần văn bản. `chatResponse()` trả về `ChatResponse` để ứng dụng có thể đọc generation, metadata, usage hoặc thông tin kết thúc tùy provider. Nếu cần nhiều generation hoặc tool call, hãy kiểm tra cấu trúc response thay vì giả định nội dung luôn là một chuỗi hoàn chỉnh.
+`content()` fits simple cases that only need text. `chatResponse()` returns `ChatResponse` so the application can read generations, metadata, token usage, or finish information depending on the provider. If multiple generations or tool calls are possible, inspect the response structure rather than assuming the content is always a single complete string.
 
-Không nên ghi toàn bộ prompt và response vào log mặc định. Chỉ ghi metadata vận hành cần thiết như correlation ID, provider/model, thời gian, trạng thái và token usage khi có; bảo vệ dữ liệu cá nhân và nội dung nghiệp vụ nhạy cảm.
+Do not log entire prompts and responses by default. Log only necessary operational metadata such as correlation ID, provider/model, duration, status, and token usage when available; protect personal data and sensitive business content.
 
-### 9. Quản lý lịch sử hội thoại an toàn
+### 9. Managing Conversation History Safely
 
-Một request nhiều message có thể giúp model hiểu ngữ cảnh, nhưng lịch sử dài sẽ tăng chi phí token và có thể chứa dữ liệu không còn liên quan. Ứng dụng nên:
+A multi-message request helps the model understand context, but long histories increase token cost and may include stale data. Applications should:
 
-1. Lưu lịch sử theo định danh người dùng và conversation/session.
-2. Xác thực quyền trước khi tải lịch sử.
-3. Chỉ lấy các lượt cần thiết cho câu hỏi hiện tại.
-4. Giới hạn số message và tổng kích thước prompt.
-5. Giữ vai trò message chính xác khi tái tạo hội thoại.
-6. Không coi nội dung assistant cũ là sự thật đã được xác minh; kiểm tra lại dữ kiện quan trọng từ nguồn có thẩm quyền.
+1. Store history keyed by user identity and conversation/session.
+2. Verify permissions before loading history.
+3. Retrieve only the turns needed for the current question.
+4. Limit the number of messages and total prompt size.
+5. Preserve exact message roles when reconstructing the conversation.
+6. Never treat past assistant messages as verified truth; re-check critical facts against authoritative sources.
 
-Nếu ứng dụng dùng memory/advisor của Spring AI để tự động bổ sung lịch sử, hãy hiểu rõ advisor nào đang chạy và message nào được thêm vào request. Tránh vừa tự truyền toàn bộ lịch sử qua `.messages(...)` vừa bật cơ chế memory tự bổ sung cùng một lịch sử, vì có thể gây trùng lặp hoặc vượt context window.
+If the application uses Spring AI memory/advisors to automatically append history, clearly understand which advisor runs and which messages get added to the request. Avoid both manually passing the full history via `.messages(...)` and enabling a memory mechanism that automatically appends the same history, as that can cause duplication or exceed the context window.
 
-### 10. Lỗi thường gặp khi tạo request
+### 10. Common Mistakes When Building Requests
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Model không nhận system instruction như mong đợi | System message bị thiếu, lặp hoặc xung đột | Kiểm tra danh sách message và cấu hình mặc định của client |
-| Câu hỏi xuất hiện hai lần | Vừa truyền user qua `.messages(...)` vừa gọi `.user(...)` | Chọn một cách dựng request và kiểm tra prompt cuối |
-| Câu trả lời không hiểu ngữ cảnh trước | Thiếu assistant/user message trong lịch sử hoặc sai thứ tự | Tái tạo đủ lượt theo thứ tự hội thoại |
-| Nội dung bị cắt hoặc prompt quá lớn | Lịch sử và dữ liệu tham chiếu vượt giới hạn context | Giới hạn lịch sử, rút gọn ngữ cảnh theo chính sách |
-| Biến template không được thay | Sai tên placeholder hoặc thiếu `.param(...)` | Kiểm tra hợp đồng biến trước khi gọi |
-| Lỗi injection hoặc dữ liệu lộ qua prompt | Nội dung bên ngoài bị đưa vào như chỉ dẫn hoặc truy xuất không phân quyền | Tách vai trò, lọc dữ liệu và enforce quyền ở server |
-| Không đọc được metadata | Dùng `.content()` trong khi cần response đầy đủ | Dùng `.chatResponse()` và kiểm tra metadata được provider hỗ trợ |
+| Model does not follow system instructions as expected | System message is missing, duplicated, or conflicting | Inspect the message list and client default configuration |
+| Question appears twice | Both `.messages(...)` and `.user(...)` supplied the user question | Pick a single request-building path and inspect the final prompt |
+| Answer misses prior context | Missing assistant/user messages in history or wrong order | Reconstruct all turns in conversation order |
+| Content is truncated or prompt is too large | History and reference data exceed the context limit | Bound history length and trim context per policy |
+| Template variables are not substituted | Placeholder name mismatch or missing `.param(...)` | Verify the variable contract before calling |
+| Injection or data leakage via prompt | External content placed as instructions or retrieved without authorization | Separate roles, filter data, and enforce permissions on the server |
+| Unable to read metadata | Used `.content()` when the full response was needed | Use `.chatResponse()` and check provider-supported metadata |
 
-### 11. Ví dụ service hoàn chỉnh
+### 11. Complete Service Example
 
-Ví dụ sau kết hợp system instruction, user template và constructor injection. DTO cần được validate trước khi gọi service:
+The following example combines system instructions, a user template, and constructor injection. The DTO must be validated before calling the service:
 
 ```java
 public record QuestionRequest(String question, String audience) {}
@@ -260,14 +260,14 @@ public class LearningAssistant {
     public String answer(QuestionRequest request) {
         return chatClient.prompt()
             .system("""
-                Bạn là trợ lý giảng dạy Java.
-                Giải thích chính xác, có ví dụ ngắn.
-                Nếu không chắc chắn, hãy nêu rõ giới hạn.
+                You are a Java teaching assistant.
+                Explain accurately with short examples.
+                If unsure, clearly state the limitation.
                 """)
             .user(user -> user.text("""
-                Đối tượng học: {audience}
-                Câu hỏi: {question}
-                Hãy giải thích phù hợp với trình độ người học.
+                Target audience: {audience}
+                Question: {question}
+                Explain at a level appropriate for the learner.
                 """)
                 .param("audience", request.audience())
                 .param("question", request.question()))
@@ -277,20 +277,20 @@ public class LearningAssistant {
 }
 ```
 
-Service chịu trách nhiệm điều phối request; controller chịu trách nhiệm bind và validate dữ liệu HTTP. Nếu `audience` là trường tùy chọn, hãy chuẩn hóa hoặc áp dụng giá trị mặc định ở application service trước khi truyền vào template. Không để biến bắt buộc bị null hoặc blank.
+The service coordinates the request; the controller binds and validates HTTP input. If `audience` is optional, normalize it or apply a default in the application service before passing it into the template. Do not leave required variables null or blank.
 
-### 12. Checklist trước khi gọi ChatClient
+### 12. Pre-Call Checklist for ChatClient
 
-- [ ] Đã tạo `ChatClient` từ builder hoặc model phù hợp.
-- [ ] System instruction mô tả rõ vai trò và giới hạn của ứng dụng.
-- [ ] User message chỉ chứa yêu cầu và dữ liệu cần thiết cho lần gọi.
-- [ ] Nếu dùng `.messages(...)`, danh sách đúng thứ tự và đúng vai trò.
-- [ ] Lịch sử hội thoại được phân quyền, giới hạn và lọc dữ liệu.
-- [ ] Biến template đã được kiểm tra và chuẩn hóa.
-- [ ] Không đưa secret hoặc dữ liệu ngoài quyền vào prompt.
-- [ ] Đã chọn `.content()` hay `.chatResponse()` theo nhu cầu xử lý.
-- [ ] Đã có xử lý lỗi provider, timeout và response rỗng.
+- [ ] `ChatClient` is created from the appropriate builder or model.
+- [ ] System instructions clearly describe the application's role and boundaries.
+- [ ] User messages contain only the request and data required for this call.
+- [ ] If `.messages(...)` is used, the list has the correct order and roles.
+- [ ] Conversation history is authorized, bounded, and data-filtered.
+- [ ] Template variables are validated and normalized.
+- [ ] No secrets or unauthorized data are placed into the prompt.
+- [ ] `.content()` or `.chatResponse()` is chosen based on processing needs.
+- [ ] Provider errors, timeouts, and empty responses are handled.
 
-### Tóm tắt
+### Summary
 
-Khởi tạo request bằng `chatClient.prompt()`, thêm chỉ dẫn ứng dụng qua `.system(...)`, thêm câu hỏi qua `.user(...)` hoặc truyền cả danh sách hội thoại bằng `.messages(...)`. Dùng lambda template và `.param(...)` khi cần bind biến; dùng `prompt(Prompt)` khi một tầng khác đã chuẩn bị sẵn đối tượng prompt. Sau `.call()`, chọn `.content()` cho văn bản đơn giản hoặc `.chatResponse()` khi cần metadata và cấu trúc response. Luôn giữ đúng vai trò, thứ tự message, quyền truy cập lịch sử và validation dữ liệu trước khi gửi đến model.
+Initialize a request with `chatClient.prompt()`, add application instructions via `.system(...)`, add the question via `.user(...)`, or pass a full conversation list with `.messages(...)`. Use lambda templates and `.param(...)` when binding variables; use `prompt(Prompt)` when another layer has already built the prompt object. After `.call()`, choose `.content()` for plain text or `.chatResponse()` when metadata and response structure are needed. Always maintain proper message roles, ordering, history authorization, and data validation before sending requests to the model.

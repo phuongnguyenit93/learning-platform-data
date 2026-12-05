@@ -1,88 +1,88 @@
-# Production checklist: Đã kiểm tra idempotency trong Spring Batch
+# Production Checklist: Idempotency Verified in Spring Batch
 
-## 1. Vì sao đây là điều kiện bắt buộc trước production?
+## 1. Why Is This Mandatory Before Production?
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, Spring Batch được mở rộng để xử lý workload lớn bằng multi-threaded step, parallel steps, partitioning và xử lý phân tán. Mỗi mô hình đều có thể xảy ra retry, restart, redelivery hoặc hai worker cùng tranh một phần việc. Trước khi triển khai, cần chứng minh rằng những lần thực thi lặp này không gây ra tác dụng phụ nghiệp vụ ngoài dự kiến.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, Spring Batch is scaled to process large workloads via multi-threaded steps, parallel steps, partitioning, and distributed processing. Every model can encounter retries, restarts, redeliveries, or two workers competing for the same unit of work. Before deploying, you must prove that these repeated executions do not cause unintended business side effects.
 
-**Idempotency** là tính chất mà áp dụng **cùng một thao tác logic nhiều lần** cho kết quả nghiệp vụ tương đương với áp dụng một lần. Với Spring Batch, điều này quan trọng hơn việc job chạy thành công ở happy path: một worker có thể ghi một chunk ra hệ thống ngoài rồi crash trước khi lưu checkpoint. Khi chạy lại, cùng item có thể được writer xử lý lần nữa.
+**Idempotency** is the property where applying **the same logical operation multiple times** yields the same business result as applying it once. In Spring Batch, this matters far beyond happy-path completion: a worker can write a chunk to an external system and crash before persisting its checkpoint. Upon restart, the same items may be passed to the writer again.
 
-Ví dụ job đối soát 20 triệu giao dịch chia thành 16 partition, commit mỗi 500 bản ghi. Worker ghi nhận kết quả qua API, API đã commit nhưng response bị mất. Worker retry toàn bộ chunk. Nếu API không có cơ chế idempotency hoặc tra soát, một giao dịch có thể được ghi nhận hai lần mặc dù JobRepository vận hành bình thường.
+For example, consider a reconciliation job for 20 million transactions split across 16 partitions, committing every 500 records. A worker records results via an API; the API commits, but the response is lost. The worker retries the entire chunk. Without an idempotency or lookup mechanism on the API side, a transaction can be recorded twice even though `JobRepository` behaves normally.
 
-**Điều kiện PASS** của checklist là có bằng chứng:
+The **PASS criteria** for this checklist require evidence that:
 
-1. Cùng logical operation được gửi lại nhiều lần, kể cả đồng thời, không tạo tác dụng phụ sai.
-2. Cùng idempotency key nhưng payload khác được phát hiện là conflict, trừ khi nghiệp vụ có quy tắc version/correction minh bạch.
-3. Restart cùng JobInstance, rollback chunk, broker redelivery và recovery partition không làm dữ liệu đích thiếu/trùng.
-4. Đã đối soát dữ liệu đích và external effects, không chỉ xem BatchStatus hoặc readCount/writeCount.
-5. Có giám sát, runbook và chính sách khi kết quả một lần ghi không rõ ràng.
+1. Re-sending the same logical operation multiple times—even concurrently—produces no incorrect side effects.
+2. Same idempotency key with a different payload is detected as a conflict, unless the business has an explicit versioning/correction rule.
+3. Restarting the same `JobInstance`, chunk rollbacks, broker redeliveries, and partition recovery do not cause missing or duplicate target data.
+4. Target data and external effects are reconciled, rather than relying solely on `BatchStatus` or `readCount`/`writeCount`.
+5. Monitoring, runbooks, and procedures exist for when a write outcome is ambiguous.
 
-Spring Batch lưu trạng thái execution và checkpoint, nhưng không tự đảm bảo exactly-once end-to-end đối với mọi database, API, broker hoặc email. Idempotency phải được xác định và thực thi tại ranh giới từng **business effect**.
+Spring Batch tracks execution state and checkpoints, but it does not automatically guarantee end-to-end exactly-once semantics across every database, API, broker, or email system. Idempotency must be defined and enforced at each **business effect** boundary.
 
-## 2. Định nghĩa đơn vị idempotency và khóa nghiệp vụ
+## 2. Define the Unit of Idempotency and Business Key
 
-Một item có thể tạo nhiều tác dụng phụ: ghi báo cáo, phát event, gửi thông báo. Vì thế cần định nghĩa rõ **cái gì phải chỉ được áp dụng một lần**.
+One item can generate multiple side effects: writing a report, emitting an event, sending a notification. Therefore, explicitly define **what must be applied only once**.
 
-| Khóa/thành phần | Ví dụ | Vai trò |
+| Key / Component | Example | Role |
 | --- | --- | --- |
-| `requestId` | `reconcile-20261126-s17` | Định danh một logical job; ổn định qua retry |
-| `businessId` | `transaction-10345` | Định danh giao dịch nghiệp vụ |
-| `effectType` | `UPSERT_RESULT`, `SEND_NOTICE` | Phân biệt các tác dụng phụ |
-| `effectVersion` | `1`, `correction-2` | Phân biệt retry và một lần sửa dữ liệu có chủ đích |
-| `sourceSnapshot` | `snapshot-s17` | Cố định dữ liệu và bối cảnh tính toán |
-| `payloadFingerprint` | Hash của payload chuẩn hóa | Phát hiện cùng key nhưng dữ liệu khác |
-| `JobExecutionId`, `attemptId` | ID từng lần chạy | Theo dõi và audit; không dùng làm khóa dedup duy nhất |
+| `requestId` | `reconcile-20261126-s17` | Identifies a logical job; stable across retries |
+| `businessId` | `transaction-10345` | Identifies the business transaction |
+| `effectType` | `UPSERT_RESULT`, `SEND_NOTICE` | Distinguishes separate side effects |
+| `effectVersion` | `1`, `correction-2` | Distinguishes a retry from an intentional data correction |
+| `sourceSnapshot` | `snapshot-s17` | Locks the input dataset and calculation context |
+| `payloadFingerprint` | Hash of canonicalized payload | Detects same key with differing data |
+| `JobExecutionId`, `attemptId` | Per-run ID | Tracking and auditing; never use as the sole dedup key |
 
-Một quy ước có thể là:
+A common convention is:
 
 ```text
 idempotencyKey = canonical(requestId, businessId, effectType, effectVersion)
 payloadHash = sha256(canonicalBusinessPayload)
 ```
 
-Đây là hợp đồng ứng dụng, không phải cấu trúc được Spring Batch tự tạo. Cần chuẩn hóa chuỗi, timestamp, số thập phân và thứ tự trường trước khi tính hash; tránh đưa dữ liệu nhạy cảm trực tiếp vào key/log.
+This is an application contract, not a structure generated automatically by Spring Batch. Normalize strings, timestamps, decimals, and field ordering before hashing; avoid embedding sensitive data directly into keys or logs.
 
-**Đừng dùng `JobExecutionId` làm idempotency key**, vì restart tạo JobExecution mới cho cùng JobInstance. Cũng không nên đổi `run.id` identifying theo mỗi attempt: việc đó tạo JobInstance mới và có thể làm mất lợi ích của checkpoint cũ. Tập identifying JobParameters phải phản ánh logical run; các thông số triển khai, worker ID và số lần thử được lưu trong audit.
+**Do not use `JobExecutionId` as an idempotency key**, because restarts create a new `JobExecution` for the same `JobInstance`. Likewise, do not change identifying `run.id` on each attempt: that creates a new `JobInstance` and discards prior checkpoints. Identifying `JobParameters` should reflect the logical run; deployment parameters, worker IDs, and attempt counts belong in audit metadata.
 
-Phải trả lời được: dedup nằm trong phạm vi một request hay xuyên nhiều request; key tồn tại bao lâu; nếu cùng key mà payload mâu thuẫn, xử lý ra sao; một repair run hợp lệ được version như thế nào.
+You must be able to answer: whether dedup is scoped to one request or spans multiple requests; how long keys are retained; how conflicting payloads for the same key are handled; and how a legitimate repair run is versioned.
 
-## 3. Đường đi dẫn đến xử lý lặp
+## 3. Execution Paths Leading to Repeated Processing
 
-| Tình huống | Nguồn của lần thử lại | Cần kiểm chứng |
+| Scenario | Source of Re-execution | What Must Be Verified |
 | --- | --- | --- |
-| Chunk rollback | Transaction lỗi sau read/process | Processor không tạo side effect ngoài giao dịch; writer chịu được retry |
-| Retry trong step | Exception transient được retry | Key không đổi, retry budget hữu hạn |
-| Job restart | Process chết sau checkpoint đã lưu | Reader khôi phục state, source snapshot ổn định |
-| Crash sau external write | API/DB khác đã commit nhưng chưa checkpoint | Idempotency ở đích, đối soát khi timeout |
-| Remote chunking | Broker redelivery, ACK/reply bị mất | Message correlation, dedup, durable delivery |
-| Remote partitioning | Worker mất heartbeat, partition được giao lại | Fencing/ownership, không double write |
-| Multi-threaded step | Hai thread cùng xử lý item, state reader bị race | Thread safety và unique constraint |
-| Scheduler gọi lặp | Client timeout sau khi đã launch | Request ledger, cùng JobInstance |
-| Manual rerun | Operator thực hiện lại logical work | Phân biệt restart và repair có output version mới |
+| Chunk rollback | Transaction fails after read/process | Processor creates no out-of-transaction side effects; writer tolerates retries |
+| Step-level retry | Transient exception retried | Key stays unchanged, retry budget is bounded |
+| Job restart | Process crashes after saved checkpoint | Reader restores state, source snapshot remains stable |
+| Crash after external write | External API/DB committed before checkpoint | Idempotency at target, reconciliation on timeout |
+| Remote chunking | Broker redelivery, lost ACK/reply | Message correlation, dedup, durable delivery |
+| Remote partitioning | Worker loses heartbeat, partition reassigned | Fencing/ownership, no double writes |
+| Multi-threaded step | Two threads process overlapping items, reader state race | Thread safety and unique constraints |
+| Duplicate scheduler trigger | Client times out after launch succeeded | Request ledger, same `JobInstance` |
+| Manual rerun | Operator re-executes logical work | Distinguish restart vs. repair with a new output version |
 
-Một điểm cần đặc biệt thử:
+One critical scenario to test explicitly:
 
 ```mermaid
 sequenceDiagram
     participant M as Manager
     participant W as Worker
-    participant D as Hệ thống đích
+    participant D as Target System
     participant R as JobRepository / Broker
-    M->>W: Giao item K
-    W->>D: Gửi effect với key K
-    D-->>W: Đã commit
-    Note over W,R: Crash trước khi ACK hoặc checkpoint
-    M->>R: Không rõ kết quả lần thử đầu
-    R-->>M: Retry hoặc redelivery
-    M->>W: Giao lại item K
-    W->>D: Gửi lại cùng key K
-    D-->>W: Nhận diện effect cũ, trả kết quả tương đương
+    M->>W: Assign item K
+    W->>D: Send effect with key K
+    D-->>W: Committed
+    Note over W,R: Crash before ACK or checkpoint
+    M->>R: Outcome of first attempt unknown
+    R-->>M: Retry or redelivery
+    M->>W: Re-assign item K
+    W->>D: Re-send same key K
+    D-->>W: Recognize prior effect, return equivalent result
 ```
 
-Timeout không chứng minh lần ghi đầu chưa xảy ra. Cơ chế kiểm tra/trả lại kết quả ở đích phải an toàn cả khi lần thử trước **đã commit** lẫn khi nó **chưa commit**.
+A timeout does not prove the first write never happened. Target-side verification and response handling must be safe whether the earlier attempt **committed** or **did not commit**.
 
-## 4. Database writer: ràng buộc atomic là lớp bảo vệ chính
+## 4. Database Writers: Atomic Constraints Are the Primary Defense
 
-Với database có transaction và unique constraint, hãy thiết kế khóa theo **logical effect** chứ không chỉ theo lần thử của step. Ví dụ PostgreSQL:
+For databases supporting transactions and unique constraints, design keys around the **logical effect** rather than step attempt IDs. PostgreSQL example:
 
 ```sql
 CREATE TABLE reconciliation_result (
@@ -104,9 +104,9 @@ ON CONFLICT (request_id, business_id, output_version)
 DO NOTHING;
 ```
 
-Khóa trên phù hợp khi mỗi logical request được phép tạo một kết quả cho một business ID và output version. Nếu nghiệp vụ yêu cầu không có effect trùng **xuyên nhiều request**, phải chọn khóa/ledger có phạm vi rộng hơn. `ON CONFLICT DO NOTHING` chỉ ngăn ghi thêm hàng trùng, **không** chứng minh nội dung trùng hợp lệ. Khi insert bị conflict, đọc lại record và so sánh `source_hash`, `amount` với giá trị mong muốn; khác nhau phải báo lỗi hoặc quarantine thay vì âm thầm bỏ qua.
+This key fits when each logical request produces one result per business ID and output version. If business rules forbid duplicate effects **across multiple requests**, choose a broader key or ledger scope. `ON CONFLICT DO NOTHING` only prevents inserting a duplicate row—it does **not** prove the conflicting content is valid. When an insert conflicts, read back the existing row and compare `source_hash` and `amount` against expected values; mismatches must raise an error or quarantine the record instead of silently ignoring it.
 
-Ví dụ logic của một writer chạy trong chunk transaction:
+Example logic for a writer running inside a chunk transaction:
 
 ```java
 public void write(Chunk<? extends ResultRow> chunk) {
@@ -131,20 +131,20 @@ public void write(Chunk<? extends ResultRow> chunk) {
 }
 ```
 
-Đây là **mã minh họa**, trong đó `ResultRow`, `loadExistingResult` và `sameBusinessPayload` là thành phần của ứng dụng. Bản hoàn chỉnh phải khai báo `ItemWriter`, transaction manager, `DataSource` và error policy tương ứng phiên bản Spring Batch; cần thử concurrency ở isolation level của DB thực. Nếu business writer dùng DataSource/transaction khác với JobRepository, không mặc định hai lần commit là nguyên tử.
+This is **illustrative code**, where `ResultRow`, `loadExistingResult`, and `sameBusinessPayload` are application components. A complete implementation must configure `ItemWriter`, transaction manager, `DataSource`, and error policies for your Spring Batch version, and test concurrency under the real DB isolation level. If the business writer uses a different `DataSource` or transaction than `JobRepository`, do not assume both commits are atomic.
 
-### Checklist database
+### Database Checklist
 
-- [ ] Unique index/primary key enforce idempotency ngay trong database production.
-- [ ] Conflict cùng key nhưng khác payload được phát hiện; không bị coi là retry thành công.
-- [ ] Đường ghi, bản ghi dedup và business output commit trong cùng transaction khi kiến trúc cho phép.
-- [ ] Không dùng `SELECT exists → INSERT` không khóa làm cơ chế duy nhất: hai worker có thể race.
-- [ ] Đã thử deadlock, failover, rollback, concurrent insert và retry dưới isolation level thực.
-- [ ] Database không cho phép silently overwrite một kết quả cũ sai chỉ nhờ `ON CONFLICT DO UPDATE` thiếu điều kiện.
+- [ ] Unique indexes or primary keys enforce idempotency directly in the production database.
+- [ ] Same-key conflicts with differing payloads are detected rather than treated as successful retries.
+- [ ] Write path, dedup record, and business output commit in the same transaction when architecture allows.
+- [ ] Never rely solely on an unlocked `SELECT exists → INSERT`: two workers can race.
+- [ ] Deadlocks, failovers, rollbacks, concurrent inserts, and retries are tested at the production isolation level.
+- [ ] The database does not silently overwrite an older wrong result via an unconditional `ON CONFLICT DO UPDATE`.
 
-## 5. Side effect ngoài transaction: API, email và thanh toán
+## 5. Out-of-Transaction Side Effects: APIs, Email, and Payments
 
-HTTP/API, object storage và broker ở hệ thống khác không tự tham gia chunk transaction của Spring Batch. Một request có thể thành công ở hệ thống nhận nhưng caller chỉ thấy timeout. Nếu API hỗ trợ idempotency key, luôn gửi **cùng key ổn định** cho cùng effect ở mọi retry:
+External HTTP APIs, object storage, and brokers do not automatically enlist in Spring Batch chunk transactions. A request can succeed on the receiving system while the caller only sees a timeout. If the API supports idempotency keys, always send **the exact same stable key** for the same effect on every retry:
 
 ```http
 POST /v1/settlements HTTP/1.1
@@ -154,154 +154,154 @@ Content-Type: application/json
 {"transactionId":"tx-10345","amount":"1200.00","currency":"VND"}
 ```
 
-Đây chỉ là giao thức minh họa. Tên header, thời gian lưu key, xử lý `PENDING`/`COMPLETED` và việc so sánh payload phụ thuộc hợp đồng chính thức của API. Không mặc định API bất kỳ hỗ trợ idempotency hay giữ kết quả mãi mãi.
+This is an illustrative protocol only. Header names, key retention windows, `PENDING`/`COMPLETED` handling, and payload comparison depend on the API's official contract. Never assume an arbitrary API supports idempotency or stores keys forever.
 
-Nếu provider không hỗ trợ:
+If a provider does not support idempotency keys:
 
-- Dùng mã tham chiếu nghiệp vụ bền vững và API tra soát kết quả trước khi retry, có tính tới eventual consistency.
-- Dùng transactional outbox để ghi ý định phát sự kiện cùng transaction với dữ liệu nội bộ. Dispatcher vẫn có thể gửi lại; phía nhận nên có inbox/dedup.
-- Với tác dụng phụ không thể chống lặp trực tiếp, xây quy trình compensation và manual reconciliation.
-- Đưa tác vụ chưa xác định kết quả vào trạng thái chờ đối soát; không tạo idempotency key mới rồi gửi lại ngay.
+- Use a durable business reference ID and a status-lookup API before retrying, accounting for eventual consistency.
+- Use a transactional outbox to persist intent to emit events in the same transaction as internal data. The dispatcher may still re-send; consumers should maintain an inbox/dedup table.
+- For side effects that cannot be deduplicated directly, build compensation and manual reconciliation workflows.
+- Move records with indeterminate outcomes to a pending-reconciliation state; never generate a fresh idempotency key and immediately resend.
 
-Đặc biệt, **HTTP 500 hay timeout không đồng nghĩa effect chưa xảy ra**. Với thanh toán, chuyển tiền và email cần kiểm tra outcome ở hệ thống đích theo policy cụ thể, trước khi auto-retry.
+In particular, **HTTP 500 or a timeout does not mean the effect did not occur**. For payments, transfers, and emails, check the target-system outcome per explicit policy before auto-retrying.
 
-## 6. Message broker và remote chunking
+## 6. Message Brokers and Remote Chunking
 
-Trong remote chunking cần tách bốn trạng thái:
+In remote chunking, separate four distinct states:
 
 ```text
-Message đã publish ≠ worker đã nhận
-Worker đã nhận ≠ effect đã commit
-Effect đã commit ≠ ACK/reply đã về manager
-Reply về manager ≠ mọi dữ liệu nghiệp vụ đã được đối soát
+Published message ≠ worker received
+Worker received ≠ effect committed
+Effect committed ≠ ACK/reply reached manager
+Reply reached manager ≠ all business data reconciled
 ```
 
-Kiểm tra đầy đủ:
+Verify thoroughly:
 
-- [ ] Broker có durable queue/topic và chính sách ACK, redelivery, dead-letter, retention được xác minh.
-- [ ] Correlation ID nhận diện chunk/attempt; idempotency key nhận diện business effect và không đổi qua attempt.
-- [ ] Worker không ACK trước khi có điểm lưu bền vững thích hợp.
-- [ ] Reply trễ hoặc reply trùng không cập nhật đè trạng thái attempt mới.
-- [ ] Message cũ được replay qua rolling deployment mà worker/manager còn hiểu schema và serializer.
-- [ ] Có giới hạn retry, backoff và cơ chế dừng/quarantine khi payload không hợp lệ.
-- [ ] Đã kiểm thử worker commit thành công nhưng mất reply, sau đó broker redeliver.
+- [ ] Broker uses durable queues/topics, with verified ACK, redelivery, dead-letter, and retention policies.
+- [ ] Correlation ID identifies the chunk/attempt; idempotency key identifies the business effect and stays unchanged across attempts.
+- [ ] Workers do not ACK before reaching an appropriate durable persistence point.
+- [ ] Late or duplicate replies cannot overwrite the state of a newer attempt.
+- [ ] Old messages replayed across a rolling deployment remain compatible with worker/manager schemas and serializers.
+- [ ] Retry caps, backoff, and halt/quarantine rules exist for invalid payloads.
+- [ ] Tested scenario: worker commits successfully, reply is lost, and broker redelivers.
 
-Không suy luận rằng broker có producer idempotence hoặc transaction thì hiệu ứng lên database/API khác cũng exactly-once. Outbox bảo vệ việc **lưu ý định gửi** cùng một transaction nội bộ, nhưng consumer vẫn phải chấp nhận khả năng message bị phát lại.
+Do not assume that broker producer idempotence or broker transactions make downstream database or API effects exactly-once. An outbox protects **saving the intent to send** within an internal transaction, but consumers must still tolerate message redelivery.
 
-## 7. Partitioning, quyền sở hữu và multi-threaded step
+## 7. Partitioning, Ownership, and Multi-Threaded Steps
 
-Với partitioning, cùng một source row có thể được xử lý bởi hai worker nếu range chồng lấn, manifest thay đổi hoặc manager giao lại partition khi worker cũ vẫn còn sống. Idempotency ở writer có thể giảm hại, nhưng không thay thế **kiểm soát quyền xử lý**.
+With partitioning, the same source row can be processed by two workers if ranges overlap, the manifest changes, or the manager reassigns a partition while the old worker is still alive. Writer-side idempotency limits damage, but does not replace **execution ownership control**.
 
-Đối với mỗi logical job, nên chốt **partition manifest**: partition name, khoảng `[fromId, toIdExclusive)`, source snapshot và version thuật toán chia dữ liệu. Khi restart, `Partitioner` phải trả lại định nghĩa phù hợp với các `StepExecution` cũ. Đừng chia lại theo `MAX(id)` hiện tại hoặc đổi tên partition khi chỉ muốn hoàn tất công việc cũ.
+For each logical job, freeze a **partition manifest**: partition name, `[fromId, toIdExclusive)` range, source snapshot, and partitioning algorithm version. On restart, `Partitioner` must return definitions matching existing `StepExecution` records. Never re-partition against current `MAX(id)` or rename partitions when resuming unfinished work.
 
-Một lease hết hạn không tự chứng minh worker cũ đã ngừng ghi, ví dụ network ngắt với manager nhưng worker vẫn kết nối được database. Khi cấp quyền mới cho worker B, cần **fencing token** hoặc chứng cứ chắc chắn owner A bị dừng:
+An expired lease does not prove the old worker stopped writing—for example, network connectivity to the manager may drop while the worker still reaches the database. Before granting ownership to worker B, require a **fencing token** or solid proof that owner A has stopped:
 
 ```mermaid
 flowchart TD
-    A["Worker A đang ghi partition P"] --> B["Mất heartbeat / manager timeout"]
-    B --> C{"A còn có thể ghi tới hệ thống đích?"}
-    C -->|Có hoặc chưa rõ| D["Dừng giao lại; xác minh hoặc fence A"]
+    A["Worker A is writing partition P"] --> B["Lost heartbeat / manager timeout"]
+    B --> C{"Can A still write to the target system?"}
+    C -->|Yes or unknown| D["Block reassignment; verify or fence A"]
     D --> C
-    C -->|Không còn quyền| E["Cấp attempt/token mới cho B"]
-    E --> F["B đọc checkpoint và replay P"]
-    F --> G["Writer đối chiếu idempotency key"]
-    G --> H["Kiểm chứng output và metadata"]
+    C -->|No longer authorized| E["Issue new attempt/token to B"]
+    E --> F["B reads checkpoint and replays P"]
+    F --> G["Writer checks idempotency key"]
+    G --> H["Verify output and metadata"]
 ```
 
-Token chỉ là fencing thực sự nếu **đích kiểm tra token trong cùng ranh giới atomic với thao tác ghi**. Kiểm tra token đầu method rồi ghi sau đó vẫn có race. Nếu external API không có fencing, kết hợp idempotency mạnh và thủ tục chấm dứt owner cũ trước khi phân phối lại.
+A token is true fencing only when **the target checks the token inside the same atomic boundary as the write**. Checking a token at the start of a method and writing afterward still leaves a race window. If an external API lacks fencing, combine strong idempotency with an explicit termination procedure for the old owner before reassigning.
 
-Trong multi-threaded step, `@StepScope` gắn instance với `StepExecution`; nó **không tạo một bean riêng cho từng thread** thuộc cùng step. Reader giữ offset in-memory, writer có buffer mutable hoặc cache dùng chung phải được kiểm chứng thread safety và restartability. Parallel steps có thể cùng viết đến một bảng/dịch vụ nên cần xác định phạm vi khóa dedup giữa các step.
+In a multi-threaded step, `@StepScope` binds an instance to `StepExecution`; it **does not create a separate bean per thread** within the same step. Readers holding in-memory offsets, writers with mutable buffers, or shared caches must be verified for thread safety and restartability. Parallel steps can write concurrently to the same table or service, requiring dedup key scoping across steps.
 
-**Checklist phân tán và đa luồng:**
+**Distributed and multi-threaded checklist:**
 
-- [ ] Partition manifest và source snapshot giữ nguyên qua restart.
-- [ ] Mỗi logical partition chỉ có một owner được quyền ghi; có kiểm thử mất heartbeat, lease timeout và owner cũ trở lại.
-- [ ] Writer ở đích kiểm tra idempotency atomic, kể cả khi hai attempt cạnh tranh.
-- [ ] Reader/processor/writer có chiến lược state riêng hoặc đồng bộ hóa đúng khi chạy multi-threaded.
-- [ ] Worker cũ và mới qua rolling deployment dùng cùng key contract, schema và protocol được hỗ trợ.
-- [ ] Không dùng `JobExecutionId` hoặc partition attempt ID mới để đổi idempotency key cho cùng item.
+- [ ] Partition manifest and source snapshot remain unchanged across restarts.
+- [ ] Each logical partition has at most one authorized writer at a time; heartbeat loss, lease timeout, and returning old owners are tested.
+- [ ] Target writer enforces idempotency atomically, even when two attempts race.
+- [ ] Readers/processors/writers use isolated state strategies or proper synchronization in multi-threaded runs.
+- [ ] Old and new workers during rolling deployments share compatible key contracts, schemas, and protocols.
+- [ ] `JobExecutionId` or new partition attempt IDs are never used to alter the idempotency key for the same item.
 
-## 8. Input ổn định và tính xác định của processor
+## 8. Stable Inputs and Deterministic Processors
 
-Writer idempotent không thể sửa một **logical key bị xác định sai**. Cần kiểm tra dữ liệu đầu vào và cách tính toán:
+An idempotent writer cannot fix a **wrongly derived logical key**. Inspect inputs and computation logic:
 
-| Thành phần | Yêu cầu | Ví dụ lỗi |
+| Component | Requirement | Example Bug |
 | --- | --- | --- |
-| Reader | Khóa duy nhất, thứ tự đọc ổn định, checkpoint phù hợp | Offset paging trên bảng đang thêm/xóa row khiến đọc thiếu/trùng |
-| Snapshot/watermark | Định nghĩa dữ liệu nguồn của logical run không đổi | Restart dùng phiên bản nguồn mới nhưng giữ checkpoint cũ |
-| Processor | Tính toán tái lập hoặc có version/effective time rõ | `LocalDateTime.now()` làm amount/expiry khác khi retry |
-| Step/ExecutionContext | Key và kiểu checkpoint tương thích khi restart | Đổi tên context field giữa hai deployment |
-| Writer | So sánh payload thực với key hiện có | `DO NOTHING` che conflict cùng key nhưng dữ liệu khác |
+| Reader | Unique key, stable read order, proper checkpoint | Offset paging on a table receiving inserts/deletes causes skips or duplicates |
+| Snapshot/watermark | Source dataset definition for a logical run is immutable | Restart reads a newer source version while keeping the old checkpoint |
+| Processor | Reproducible calculation or explicit version/effective time | `LocalDateTime.now()` yields different amounts/expiries on retry |
+| Step/ExecutionContext | Checkpoint keys and types remain compatible on restart | Context field renamed between two deployments |
+| Writer | Compares actual payload against existing key | `DO NOTHING` hides same-key conflicts with differing data |
 
-Nếu reader dùng keyset pagination, hãy dùng sort key ổn định, có tie-breaker và điều kiện snapshot rõ. Đừng tùy ý ghi side effect trong `ItemProcessor`: processor có thể được gọi lại khi retry/rollback, và không nên giả định mỗi item chỉ được `process()` một lần.
+If the reader uses keyset pagination, use a deterministic sort key with a unique tie-breaker and explicit snapshot predicate. Do not trigger arbitrary side effects inside `ItemProcessor`: processors can be re-invoked on retry or rollback, and you must never assume `process()` runs only once per item.
 
-Một logical request nên chứa những dữ kiện cần thiết như `businessDate`, `sourceSnapshot` và version thuật toán; giữ chúng ổn định khi restart. Khi nguồn/thuật toán thay đổi có chủ đích, tạo **new business run hoặc repair run có audit** theo hợp đồng, không trá hình bằng việc chạy lại với tham số kỹ thuật khác.
+A logical request should carry all parameters needed for determinism—such as `businessDate`, `sourceSnapshot`, and algorithm version—and keep them fixed across restarts. When source data or rules change intentionally, start an audited **new business run or repair run** per contract rather than disguising it as a rerun with altered technical parameters.
 
-## 9. Ma trận fault injection bắt buộc
+## 9. Mandatory Fault Injection Matrix
 
-Happy-path test chạy hết job một lần **không đủ**. Trước production, cần chủ động tạo các cửa sổ lỗi dễ dẫn tới replay:
+A happy-path test running the job once to completion **is not enough**. Before production, actively inject faults at replay-prone boundaries:
 
-| Kịch bản | Cách gây lỗi | Điều kiện PASS |
+| Scenario | How to Inject Fault | PASS Criterion |
 | --- | --- | --- |
-| Duplicate cùng key, cùng payload | Gọi writer/API hai lần cùng operation key | Một effect logic, lần sau no-op hoặc trả kết quả cũ |
-| Duplicate cùng key, khác payload | Thay amount/sourceHash của lần thứ hai | Báo conflict/quarantine, không âm thầm ghi đè |
-| Concurrent duplicate | Hai process cùng ghi một key đồng thời | Unique/atomic constraint chặn double effect |
-| Crash trước commit | Kill worker giữa chunk | Transaction rollback; restart hoàn tất đúng dữ liệu |
-| Crash sau effect, trước checkpoint | Giữ external effect đã commit rồi kill process | Retry không tạo tác dụng phụ thứ hai |
-| API timeout sau server success | Server commit nhưng client mất response | Retry cùng key; tra soát trả kết quả đúng |
-| Mất broker ACK/reply | Chặn reply rồi redeliver chunk | Worker dedup; manager không tính hai lần |
-| Worker mất heartbeat | Ngắt manager-worker nhưng vẫn cho worker ghi DB | Owner cũ được fence hoặc chưa giao lại; không double write |
-| Job restart sau partition lỗi | Có partition `COMPLETED`, một partition `FAILED` | Cùng JobInstance; partition đã hoàn tất không bị xử lý lại ngoài dự kiến |
-| Manual repair | Sửa một phần output đã hoàn tất | Có repair ID/version riêng, scope và audit |
-| Dữ liệu nguồn thay đổi | Thêm/sửa row sau checkpoint | Restart vẫn xử lý đúng snapshot hoặc phát hiện drift |
-| Dedup TTL hết hạn | Phát lại message trễ gần cửa sổ retention | Key chưa bị xóa trước giới hạn replay đã cam kết |
-| Scale cao và retry storm | Tăng concurrency, inject DB timeout | Không vượt budget tài nguyên, kết quả vẫn đúng |
-| Rolling deployment | Worker/manager cũ và mới cùng hoạt động | Key contract tương thích, output được đối soát |
+| Duplicate same key, same payload | Invoke writer/API twice with identical operation key | Single logical effect; repeat call is no-op or returns prior result |
+| Duplicate same key, different payload | Change amount/`sourceHash` on second call | Raises conflict/quarantine; never silently overwrites |
+| Concurrent duplicate | Two processes write the same key simultaneously | Unique/atomic constraint blocks double effect |
+| Crash before commit | Kill worker mid-chunk | Transaction rolls back; restart completes accurate data |
+| Crash after effect, before checkpoint | Let external effect commit then kill process | Retry creates no second side effect |
+| API timeout after server success | Server commits while client drops response | Retry with same key; lookup returns accurate outcome |
+| Lost broker ACK/reply | Drop reply then redeliver chunk | Worker deduplicates; manager does not double-count |
+| Worker heartbeat loss | Sever manager-worker link while worker still writes DB | Old owner fenced or reassignment blocked; no double write |
+| Job restart after partition failure | One partition `COMPLETED`, another `FAILED` | Same `JobInstance`; completed partitions are not unexpectedly reprocessed |
+| Manual repair | Correct a subset of completed output | Distinct repair ID/version, explicit scope, and audit trail |
+| Source data mutation | Insert/update rows after checkpoint | Restart still processes the right snapshot or detects drift |
+| Dedup TTL expiration | Replay late message near retention boundary | Keys are not purged before the committed replay window |
+| High scale and retry storm | Increase concurrency, inject DB timeouts | Resource budget respected, final results remain accurate |
+| Rolling deployment | Old and new workers/managers run concurrently | Key contracts compatible, output reconciled |
 
-Đừng chỉ inject lỗi **trước** external write. Tình huống quan trọng nhất là **effect đã commit nhưng checkpoint/ACK chưa hoàn tất**: khi đó retry là hợp lý dù caller không biết lần trước đã thành công.
+Do not inject faults only **before** external writes. The most critical window is **effect committed, checkpoint/ACK pending**: retrying is legitimate here because the caller cannot tell the prior attempt succeeded.
 
-### Mẫu kiểm thử tích hợp tái lập
+### Reproducible Integration Test Template
 
 ```text
 Given:
   requestId = reconcile-20261126-s17
   sourceSnapshot = s17
   10_000 unique businessIds
-  4 partition với manifest cố định
+  4 partitions with fixed manifest
   idempotencyKey = (requestId, businessId, effectType, effectVersion)
 
 When:
-  launch JobInstance lần đầu
-  worker p-02 commit một số chunk
-  gây crash sau khi ghi external effect nhưng trước checkpoint
-  xác minh/fence owner cũ
-  restart đúng JobInstance
-  redeliver một số message và retry cùng request từ API
+  launch JobInstance for the first time
+  worker p-02 commits several chunks
+  inject crash after external effect commit but before checkpoint
+  verify/fence old owner
+  restart the exact same JobInstance
+  redeliver several messages and retry the same API request
 
 Then:
-  JobInstanceId của logical request không đổi
-  JobExecutionId có thể thay khi restart
-  chỉ một owner hợp lệ xử lý p-02 tại mỗi thời điểm
-  đủ 10_000 businessIds được xử lý theo chính sách
-  không có duplicate external effect
-  conflict khác payload được phát hiện
-  Batch metadata khớp với kết quả nghiệp vụ đích
+  JobInstanceId for the logical request stays unchanged
+  JobExecutionId may change on restart
+  only one valid owner processes p-02 at any point in time
+  all 10_000 businessIds are processed per policy
+  zero duplicate external effects exist
+  conflicting differing payloads are detected
+  Batch metadata matches target business results
 ```
 
-Đây là test contract/pseudocode, không phải script mặc định của Spring Batch. Số lượng 10.000 là fixture minh họa; bài kiểm tra tải cần dùng mức song song, pool, transaction latency và số lượng gần production.
+This is a test contract/pseudocode, not a built-in Spring Batch script. The 10,000 count is an illustrative fixture; load tests should match production-like concurrency, pooling, transaction latency, and scale.
 
-## 10. Kiểm chứng bằng dữ liệu đích, không chỉ metadata
+## 10. Verify Target Data, Not Just Metadata
 
-Sau mỗi fault test, nhóm kiểm thử cần đối chiếu **business invariants**:
+After each fault test, reconcile **business invariants**:
 
-1. **Coverage:** tập business ID đầu ra đúng tập mong đợi theo snapshot; không thiếu và không phát sinh thêm ngoài policy.
-2. **Uniqueness:** mỗi logical effect chỉ có một kết quả có hiệu lực; duplicate request được ghi nhận nhưng không áp dụng lại effect.
-3. **Payload consistency:** cùng operation key không mang hai payload khác nhau mà bị coi là thành công.
-4. **Accounting:** tổng tiền, checksum hoặc tổng hợp nghiệp vụ đúng với nguồn/snapshot và quy tắc tính.
-5. **Ownership:** không có hai owner cùng quyền ghi một partition tại một thời điểm.
-6. **Recovery:** mọi accepted request hoặc terminal, hoặc có retry/quarantine trạng thái bền vững và người/hệ thống phụ trách.
+1. **Coverage:** output business IDs match the expected snapshot set—none missing and none unexpectedly added outside policy.
+2. **Uniqueness:** each logical effect has a single effective result; duplicate requests are tracked without re-applying the effect.
+3. **Payload consistency:** the same operation key never carries two different payloads treated as success.
+4. **Accounting:** monetary totals, checksums, or business aggregates match the source snapshot and rules.
+5. **Ownership:** no two owners hold write authority over the same partition simultaneously.
+6. **Recovery:** every accepted request either reaches terminal completion or enters a durable retry/quarantine state with a clear owner.
 
-Ví dụ truy vấn kiểm tra trùng theo khóa nghiệp vụ khi phân tích bảng output **chưa có ràng buộc unique**, hoặc kiểm tra bản sao staging:
+Example query to check duplicates by business key when inspecting an output table **lacking a unique constraint**, or auditing a staging copy:
 
 ```sql
 SELECT request_id, business_id, output_version, COUNT(*) AS occurrences
@@ -310,112 +310,112 @@ GROUP BY request_id, business_id, output_version
 HAVING COUNT(*) > 1;
 ```
 
-Nếu bảng đã có primary key tương ứng, truy vấn sẽ không thấy duplicate trong **bảng đó**, nhưng vẫn phải xác minh không có effect trùng ở bảng khác, outbound event hoặc API ngoài. Đồng thời kiểm tra bản ghi **bị thiếu** bằng anti-join với nguồn snapshot; không kết luận chỉ từ `COUNT(*)` hoặc `writeCount`.
+If the table already defines the corresponding primary key, that query will return zero duplicates in **that table**, yet you must still verify no duplicate effects exist in other tables, outbound events, or external APIs. Also check for **missing** records via an anti-join against the source snapshot—never conclude accuracy from `COUNT(*)` or `writeCount` alone.
 
-Khi Spring Batch bỏ qua item theo skip policy hoặc processor trả `null` để filter, phải đối chiếu theo chính sách đó, không đòi mọi input luôn sinh output. Những item bị skip/quarantine cần có audit và tổng hợp riêng.
+When Spring Batch skips items under a skip policy or the processor filters items by returning `null`, reconcile against those policies rather than expecting every input row to produce an output row. Skipped/quarantined items require separate auditing and totals.
 
-### Bộ bằng chứng nên lưu
+### Evidence Package to Retain
 
-- Build/release, phiên bản Spring Batch và DB/broker, cấu hình retry/chunk/partition đã test.
-- Identifying `JobParameters`, `jobInstanceId`, execution/partition ID, thời điểm inject lỗi.
-- Số lượng unique business effect, checksum/tổng nghiệp vụ và số conflict được chặn.
-- Log correlation của API/broker, external effect status, kết quả tra soát và DLQ.
-- Resource metrics, recovery time, retry count, số connection, deadlock và timeout.
+- Build/release version, Spring Batch and DB/broker versions, and tested retry/chunk/partition settings.
+- Identifying `JobParameters`, `jobInstanceId`, execution/partition IDs, and fault-injection timestamps.
+- Count of unique business effects, checksums/business totals, and blocked conflicts.
+- API/broker correlation logs, external effect statuses, reconciliation outputs, and DLQ records.
+- Resource metrics, recovery durations, retry counts, connection counts, deadlocks, and timeouts.
 
-Không đưa password, token, thông tin cá nhân không cần thiết hoặc payload nhạy cảm vào artifact kiểm thử.
+Do not store passwords, tokens, unnecessary PII, or sensitive payloads in test artifacts.
 
-## 11. Quan sát trong production và runbook khi conflict
+## 11. Production Observability and Conflict Runbook
 
-| Metric / dấu vết | Mục tiêu |
+| Metric / Signal | Purpose |
 | --- | --- |
-| `idempotency_duplicate_total` | Phân biệt retry mong đợi với duplicate tăng bất thường |
-| `idempotency_payload_conflict_total` | Phát hiện cùng key nhưng dữ liệu không nhất quán |
-| `batch_job_execution` theo `BatchStatus` | Nhận diện lỗi, stuck job, restart quá nhiều |
-| `chunk_retry`, `rollback_count`, restart attempts | Xác định nguồn replay |
-| Queue redelivery, ACK timeout, reply lag, DLQ | Theo dõi thông điệp có thể thử lại |
-| Partition owner, fencing rejection | Nhận diện worker cũ quay lại hoặc split-brain |
-| Unique-key violation, DB lock/deadlock, connection pool | Phát hiện contention và chi phí dedup |
-| Output unique count, checksum, nghiệp vụ tổng hợp | Đo tính đúng thay vì chỉ completion status |
+| `idempotency_duplicate_total` | Distinguish expected retries from abnormal duplicate spikes |
+| `idempotency_payload_conflict_total` | Detect same-key requests carrying inconsistent data |
+| `batch_job_execution` by `BatchStatus` | Identify failures, stuck jobs, and excessive restarts |
+| `chunk_retry`, `rollback_count`, restart attempts | Pinpoint sources of replay |
+| Queue redelivery, ACK timeout, reply lag, DLQ | Monitor retryable message flows |
+| Partition owner, fencing rejections | Detect returning old workers or split-brain |
+| Unique-key violations, DB locks/deadlocks, connection pool | Reveal contention and dedup overhead |
+| Output unique counts, checksums, business totals | Measure correctness instead of completion status alone |
 
-Đừng dùng toàn bộ `requestId`/`businessId` làm metric label khi cardinality không giới hạn. Dùng structured log/audit có truy vấn theo ID, giữ dữ liệu nhạy cảm đúng phạm vi cho phép.
+Never put full `requestId`/`businessId` values into metric labels with unbounded cardinality. Use structured logs or audit tables indexed by ID, keeping sensitive fields within authorized boundaries.
 
-**Runbook khi cùng key có payload khác hoặc side effect chưa rõ kết quả:**
+**Runbook when the same key arrives with a different payload or an ambiguous side effect:**
 
-1. Tạm dừng hoặc giới hạn dispatch của logical scope có nguy cơ ghi sai; giữ request/message bền vững.
-2. Tra key, source snapshot, payload hash, effect version và lịch sử các attempt.
-3. Đối chiếu `JobRepository` với DB đích/API/broker để biết điều gì đã commit.
-4. Xác minh không có worker cũ đang ghi cùng partition; nếu có thì drain/fence trước khi recovery.
-5. Nếu chỉ là replay cùng payload, tiếp tục theo chính sách idempotent. Nếu payload khác, quarantine và xác định nguồn sai; nếu là repair có chủ đích, tạo request/version được phê duyệt.
-6. Nếu effect chưa rõ, sử dụng giao thức tra soát/compensation của đích thay vì gửi với key mới để “thử lại”.
-7. Ghi nhận root cause và bổ sung test trước khi mở lại auto-retry.
+1. Pause or throttle dispatching for the logical scope at risk of corrupt writes; keep requests/messages durable.
+2. Look up the key, source snapshot, payload hash, effect version, and attempt history.
+3. Cross-check `JobRepository` against the target DB/API/broker to determine what actually committed.
+4. Confirm no stale worker is still writing to that partition; drain/fence before recovery if one is active.
+5. If it is simply a same-payload replay, proceed per idempotency policy. If the payload differs, quarantine it and find the upstream defect; if it is an intentional repair, issue an approved repair request/version.
+6. If the side effect outcome is unknown, run the target's lookup/compensation protocol instead of sending a new key to "retry".
+7. Record the root cause and add regression tests before re-enabling auto-retry.
 
-## 12. Hiệu năng và retention của cơ chế idempotency
+## 12. Performance and Retention of Idempotency Mechanisms
 
-Idempotency cũng có chi phí. Unique index, bảng dedup, payload hashing, API query và transaction contention làm tăng latency, nhất là khi hàng chục worker cùng ghi.
+Idempotency carries overhead. Unique indexes, dedup tables, payload hashing, API lookups, and transaction contention increase latency—especially with dozens of concurrent writers.
 
-- **Atomic write trước, tối ưu sau:** một `SELECT exists` trước `INSERT` vừa tốn round trip, vừa không loại được race khi thiếu unique constraint/lock.
-- **Đo hot-key contention:** một nguồn tạo cùng business ID nhiều lần có thể khiến worker chờ lock; đo p95/p99 commit latency, deadlock và retry.
-- **Giữ dedup record đủ lâu:** retention phải bao phủ tuổi thọ job, thời gian restart, broker/DLQ replay và khả năng vận hành. Xóa quá sớm có thể biến event cũ thành effect mới.
-- **Phân tầng lưu trữ:** nếu cần dedup lâu, có thể partition/archive theo chính sách, nhưng vẫn phải chặn replay vượt retention hoặc tra kết quả lưu trữ.
-- **Tính connection budget:** rolling deployment có thể cho worker cũ và mới hoạt động song song; thêm retry còn tạo tải đột biến.
-- **Giới hạn retry:** backoff, jitter, concurrency limit và circuit breaker giúp tránh retry storm; không nên retry vô hạn khi đã phát hiện conflict nghiệp vụ.
+- **Atomic write first, optimize second:** a `SELECT exists` before `INSERT` adds round trips and still fails to eliminate races without unique constraints or locks.
+- **Measure hot-key contention:** an upstream source emitting the same business ID repeatedly causes lock waits; measure p95/p99 commit latency, deadlocks, and retries.
+- **Retain dedup records long enough:** retention must span job lifetime, restart windows, broker/DLQ replays, and operational recovery windows. Purging too early turns old replays into new effects.
+- **Tier storage if needed:** for long dedup retention, partition or archive by policy while still blocking replays past retention or looking up archived outcomes.
+- **Calculate connection budgets:** rolling deployments can run old and new workers simultaneously, and retries create burst load.
+- **Cap retries:** backoff, jitter, concurrency caps, and circuit breakers prevent retry storms; never retry indefinitely after a business payload conflict.
 
-Ví dụ 10 worker, mỗi worker có pool tối đa 16 connection, có thể đòi tới 160 connection nếu cùng mở tối đa, chưa kể manager và các hệ thống khác. Nếu DB chỉ cấp ngân sách thấp hơn, job sẽ gặp timeout và retry tạo thêm tải; idempotent writer không giải quyết được quá tải tài nguyên. Cần đo nút thắt thực và chọn mức song song phù hợp.
+For example, 10 workers with a max pool of 16 connections each can request up to 160 connections simultaneously, excluding the manager and other services. If the database budget is lower, the job hits timeouts and retries amplify load—an idempotent writer cannot solve resource exhaustion. Measure real bottlenecks and size concurrency accordingly.
 
-## 13. Checklist ký duyệt production
+## 13. Production Sign-Off Checklist
 
-Đánh dấu từng mục dựa trên kết quả kiểm thử, tài liệu contract hoặc bằng chứng quan sát; không đánh dấu chỉ vì có cấu hình `retry`.
+Check off each item using test results, contract docs, or observed evidence—never check an item off merely because `retry` is configured.
 
-### Định danh và dữ liệu
+### Identification and Data
 
-- [ ] Mọi logical operation có idempotency key ổn định, duy nhất trong phạm vi nghiệp vụ.
-- [ ] Tập identifying `JobParameters` không thay đổi ngoài ý định khi restart.
-- [ ] Input có snapshot/watermark hoặc quy tắc thay đổi dữ liệu được kiểm chứng.
-- [ ] Cùng key nhưng khác payload phải báo conflict hoặc đi qua business version/repair riêng.
-- [ ] Kho dedup/unique key có thời gian lưu bao phủ replay/recovery được cam kết.
+- [ ] Every logical operation has a stable idempotency key unique within its business scope.
+- [ ] Identifying `JobParameters` do not change unintentionally on restart.
+- [ ] Inputs use a verified snapshot/watermark or controlled mutation policy.
+- [ ] Same-key differing payloads trigger a conflict or follow an explicit versioned repair flow.
+- [ ] Dedup/unique-key storage retention covers the committed replay/recovery window.
 
-### Transaction và side effect
+### Transactions and Side Effects
 
-- [ ] Business DB dùng unique/atomic write phù hợp, đã chạy test concurrent duplicate.
-- [ ] DB transaction boundary của writer và checkpoint đã được xác minh.
-- [ ] API ngoài có idempotency/tra soát hoặc compensation đã được kiểm thử.
-- [ ] Outbox/inbox hoặc broker ACK/reply được thiết kế phù hợp với redelivery.
-- [ ] Các side effect không thể hoàn tác có quy trình phát hiện và xử lý mơ hồ.
+- [ ] Business DB uses proper unique/atomic writes, verified under concurrent duplicate tests.
+- [ ] DB transaction boundaries for the writer and checkpoint are verified.
+- [ ] External APIs have tested idempotency, status lookup, or compensation flows.
+- [ ] Outbox/inbox or broker ACK/reply handling matches redelivery semantics.
+- [ ] Irreversible side effects have procedures to detect and resolve ambiguous outcomes.
 
-### Scaling và restart
+### Scaling and Restarts
 
-- [ ] Multi-threaded step có reader/processor/writer thread-safe và checkpoint đúng.
-- [ ] Partition manifest, context và step name tương thích qua restart.
-- [ ] Remote worker có ownership/lease/fencing hoặc quy trình dừng owner cũ chắc chắn.
-- [ ] Retry và restart dùng cùng logical run, không tạo `run.id` mới để che lỗi.
-- [ ] Có giới hạn concurrency, connection budget, retry budget và cảnh báo overload.
+- [ ] Multi-threaded steps use thread-safe readers/processors/writers and valid checkpoints.
+- [ ] Partition manifests, execution contexts, and step names remain compatible across restarts.
+- [ ] Remote workers enforce ownership/leases/fencing or deterministic termination of stale owners.
+- [ ] Retries and restarts reuse the same logical run instead of creating new `run.id` values to mask failures.
+- [ ] Concurrency limits, connection budgets, retry budgets, and overload alerts are configured.
 
-### Kiểm thử và giám sát
+### Testing and Monitoring
 
-- [ ] Đã thử replay cùng payload, khác payload và hai process ghi đồng thời.
-- [ ] Đã inject crash trước/sau commit, mất ACK/reply, timeout mơ hồ và worker bị mất heartbeat.
-- [ ] Đã đối soát unique output, coverage, số tiền/checksum và external effects.
-- [ ] Có metric duplicate/conflict, retry, stale execution, broker redelivery và dữ liệu mismatch.
-- [ ] Có runbook, người chịu trách nhiệm, bằng chứng kiểm thử và mức rủi ro còn lại được chấp nhận.
+- [ ] Replays with identical payloads, differing payloads, and concurrent dual-process writes are tested.
+- [ ] Faults are injected before/after commits, on lost ACKs/replies, ambiguous timeouts, and worker heartbeat loss.
+- [ ] Unique outputs, coverage, amounts/checksums, and external effects are reconciled.
+- [ ] Metrics cover duplicates/conflicts, retries, stale executions, broker redeliveries, and data mismatches.
+- [ ] Runbooks, owners, test evidence, and accepted residual risks are documented.
 
-## 14. Quyết định GO / NO-GO theo bằng chứng
+## 14. Evidence-Based GO / NO-GO Decision
 
-| Tình trạng | Đánh giá đề xuất | Lý do |
+| Condition | Recommended Assessment | Rationale |
 | --- | --- | --- |
-| Fault tests pass; output đúng, recovery và dedup được quan sát | **GO** khi các release gate khác đạt | Có bằng chứng tại các điểm dễ tạo replay |
-| Chỉ test happy path, chưa thử crash sau external commit | **NO-GO** | Chưa kiểm tra rủi ro chính |
-| Unique constraint có nhưng conflict khác payload vẫn bị coi là success | **NO-GO** | Có thể che giấu dữ liệu sai |
-| API ngoài không idempotent và chưa có tra soát/compensation | **NO-GO** nếu effect không được phép lặp | Không có cách xử lý kết quả mơ hồ |
-| TTL dedup ngắn hơn DLQ replay window | **NO-GO** | Message cũ có thể gây effect mới |
-| Partition được giao lại khi owner cũ vẫn có thể ghi | **NO-GO** cho workload có nguy cơ ghi trùng | Thiếu fencing/ownership |
-| Dữ liệu đúng nhưng DB pool và broker cạn tài nguyên khi retry | **NO-GO** cho mức tải hiện tại | Hệ thống không thể phục hồi trong budget |
+| Fault tests pass; outputs accurate; recovery and dedup observed | **GO** once other release gates pass | Evidence exists across replay-prone failure points |
+| Only happy path tested; crash after external commit untested | **NO-GO** | Primary replay risk remains unverified |
+| Unique constraint exists, but differing payload conflicts count as success | **NO-GO** | Can silently mask corrupt data |
+| External API lacks idempotency and has no lookup/compensation | **NO-GO** if duplicate effects are unacceptable | No way to resolve ambiguous outcomes |
+| Dedup TTL shorter than DLQ replay window | **NO-GO** | Old messages can trigger fresh effects |
+| Partition reassigned while old owner can still write | **NO-GO** for workloads vulnerable to double writes | Missing fencing/ownership guarantees |
+| Data accurate, but DB pool and broker exhaust resources during retries | **NO-GO** at current load settings | System cannot recover within resource budget |
 
-Tiêu chí trên là hướng dẫn xây **production release gate**, không phải cơ chế kiểm tra sẵn của Spring Batch. Mỗi nghiệp vụ có thể có mức chấp nhận at-least-once, compensation và sự cố khác nhau; quyết định cần ghi rõ phạm vi, điều kiện và người duyệt.
+These criteria serve as guidance for building a **production release gate**, not a built-in Spring Batch validator. Different business domains have varying tolerances for at-least-once delivery, compensation, and incidents; record the scope, conditions, and approver explicitly.
 
-Ví dụ biên bản kiểm chứng:
+Example verification record:
 
 ```yaml
-# Artifact kiểm thử nội bộ; không phải file cấu hình Spring Batch.
+# Internal test artifact; not a Spring Batch configuration file.
 checklist: production-idempotency
 service: SPRING_BATCH_SCALING_OPERATIONS
 release: reconciliation-1.8.0
@@ -437,23 +437,23 @@ decision: GO
 evidenceReference: staging-run-id
 ```
 
-## 15. Những anti-pattern cần loại bỏ
+## 15. Anti-Patterns to Eliminate
 
-| Anti-pattern | Hậu quả | Thay thế |
+| Anti-Pattern | Consequence | Alternative |
 | --- | --- | --- |
-| “Job COMPLETED thì không thể ghi trùng.” | Metadata không bao phủ mọi side effect ngoài DB | Đối soát ở đích |
-| Thêm `run.id` mới mỗi lần job lỗi | JobInstance mới, checkpoint cũ không được tận dụng | Restart cùng logical instance |
-| Dùng `JobExecutionId` làm key | Key đổi sau restart | Key theo business operation |
-| `SELECT` trước `INSERT` nhưng không có unique | Race giữa các worker | Atomic insert/unique index |
-| Bỏ qua mọi `ON CONFLICT` | Che giấu payload không nhất quán | So sánh payload/hash và phát cảnh báo |
-| Coi ACK broker là bằng chứng effect đã commit | Có thể mất/nhân đôi việc | Protocol ACK/reply + đối soát |
-| Giao lại partition ngay khi timeout | Worker cũ có thể đang ghi | Fencing hoặc xác minh dừng hẳn |
-| Tin `@StepScope` tạo instance mỗi thread | Shared state có thể race trong cùng StepExecution | Kiểm thử thread safety |
-| Xóa dedup ledger quá sớm | Replay trễ được áp dụng lại | Retention theo replay/recovery |
-| Chỉ test duplicate tuần tự | Bỏ qua race/concurrent write | Fault injection nhiều worker |
+| "Job `COMPLETED` means no duplicates were written." | Metadata does not cover external side effects | Reconcile at the target |
+| Adding a new `run.id` on every job failure | Creates a new `JobInstance`, discarding old checkpoints | Restart the same logical instance |
+| Using `JobExecutionId` as the key | Key changes on every restart | Key by business operation |
+| `SELECT` before `INSERT` without a unique constraint | Races between concurrent workers | Atomic insert / unique index |
+| Ignoring all `ON CONFLICT` events | Hides inconsistent payloads | Compare payload/hash and alert |
+| Treating broker ACK as proof the effect committed | Work can still be lost or duplicated | ACK/reply protocol + reconciliation |
+| Reassigning a partition immediately on timeout | Old worker may still be writing | Fencing or confirmed shutdown |
+| Believing `@StepScope` creates one instance per thread | Shared state can race within the same `StepExecution` | Test thread safety explicitly |
+| Purging the dedup ledger too early | Late replays get re-applied | Align retention with replay/recovery windows |
+| Testing duplicates only sequentially | Misses concurrent write races | Multi-worker fault injection |
 
-## 16. Kết luận
+## 16. Conclusion
 
-**“Đã kiểm tra idempotency”** nghĩa là đội ngũ có bằng chứng rằng retry, restart, redelivery, concurrency và failure recovery không gây tác dụng phụ nghiệp vụ trùng hoặc sai ngoài chính sách. Chìa khóa là định nghĩa đúng logical effect, dùng key ổn định, enforce atomicity tại hệ thống đích, so sánh payload và xác minh dữ liệu thực.
+**"Idempotency verified"** means the team has concrete evidence that retries, restarts, redeliveries, concurrency, and failure recovery do not cause duplicate or policy-violating business side effects. The keys are defining logical effects accurately, using stable keys, enforcing atomicity at the target system, checking payload consistency, and reconciling real data.
 
-Trong Spring Batch được mở rộng bằng multi-threaded step, parallel steps, partitioning và remote chunking, cần kiểm thử các điểm khó nhất: worker đã ghi thành công nhưng chưa ACK/checkpoint, owner cũ còn sống khi partition được giao lại, và restart trên dữ liệu đã xử lý một phần. Chỉ khi các trường hợp này được chứng minh an toàn cùng với ngân sách tài nguyên và runbook phù hợp, checklist production mới nên được đánh dấu hoàn thành.
+In Spring Batch scaled via multi-threaded steps, parallel steps, partitioning, and remote chunking, test the hardest failure windows: a worker that commits externally before ACKing/checkpointing, a stale owner still alive during partition reassignment, and restarts over partially processed datasets. Only when these scenarios are proven safe—backed by resource budgets and runbooks—should the production checklist item be marked complete.

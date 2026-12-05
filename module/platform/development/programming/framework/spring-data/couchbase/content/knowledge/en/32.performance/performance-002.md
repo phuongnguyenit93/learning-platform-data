@@ -1,72 +1,72 @@
-# Đo đường cơ sở theo độ trễ, thông lượng và lượng dữ liệu truyền
+# Measuring a Baseline by Latency, Throughput, and Data Transferred
 
-## 1. Vì sao phải đo trước khi tối ưu?
+## 1. Why Must You Measure Before Optimizing?
 
-Một nhóm đổi từ `CouchbaseRepository.findById` sang SDK `Collection.get` để giảm độ trễ. Một nhóm khác dùng `lookupIn` thay cho GET toàn bộ JSON, thêm secondary index cho SQL++ hoặc tăng mức đồng thời của reactive pipeline. Nếu không có **đường cơ sở (baseline)** trước khi thay đổi, rất khó biết cải thiện là thật hay chỉ do dữ liệu nhỏ hơn, cache đang nóng, tải ít hơn hoặc lỗi bị bỏ qua.
+One team switches from `CouchbaseRepository.findById` to SDK `Collection.get` to reduce latency. Another team uses `lookupIn` instead of GETting the entire JSON, adds a secondary index for SQL++, or increases the concurrency of a reactive pipeline. Without a **baseline** prior to the change, it is very hard to tell whether an improvement is real or merely due to smaller data, a warm cache, lower load, or ignored errors.
 
-**Baseline hiệu năng** là tập số đo được thu trong **điều kiện đã mô tả và có thể tái lập**, dùng làm mốc trước khi tối ưu. Trong Spring Data Couchbase, ba trục tối thiểu là:
+A **performance baseline** is a set of measurements collected under **documented, reproducible conditions**, used as a reference point before optimization. In Spring Data Couchbase, the three minimum axes are:
 
-1. **Độ trễ (latency):** thời gian một request hoặc operation hoàn tất, đặc biệt p50/p95/p99.
-2. **Thông lượng (throughput):** số thao tác hoàn tất mỗi giây, phân biệt thành công, lỗi và retry.
-3. **Lượng dữ liệu truyền (data transfer):** byte ở tầng JSON, SDK, HTTP và mạng thật, được định nghĩa tách biệt.
+1. **Latency:** the time it takes for a request or operation to complete, especially p50/p95/p99.
+2. **Throughput:** the number of operations completed per second, distinguishing successes, errors, and retries.
+3. **Data transfer:** bytes at the JSON, SDK, HTTP, and actual network layers, defined separately.
 
-Bài thuộc chương **Hiệu năng** của module **SPRING_DATA_COUCHBASE**. Phạm vi module là xây dựng tầng dữ liệu Couchbase bằng document mapping, repository, `CouchbaseTemplate` và SQL++; thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive để đảm bảo hiệu năng, tính nhất quán và khả năng vận hành.
+This lesson belongs to the **Performance** chapter of the **SPRING_DATA_COUCHBASE** module. The module scope covers building a Couchbase data layer using document mapping, repositories, `CouchbaseTemplate`, and SQL++; and designing buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs to ensure performance, consistency, and operability.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa workload và SLO trước khi đo.
-- Phân biệt latency end-to-end, repository/SDK và server.
-- Tính và đọc p50/p95/p99 mà không bị đánh lừa bởi average.
-- Phân biệt offered load, completed throughput, goodput và saturation.
-- Đo đúng loại byte: logical body, HTTP response và network wire.
-- Instrument bằng Micrometer và đối chiếu các metric phía Couchbase.
-- Thiết kế benchmark KV/SQL++/reactive công bằng, có warm-up và nhiều mức tải.
-- Lập baseline report đủ thông tin để một người khác tái hiện.
+- Define the workload and SLO before measuring.
+- Distinguish end-to-end, repository/SDK, and server latency.
+- Compute and interpret p50/p95/p99 without being misled by averages.
+- Distinguish offered load, completed throughput, goodput, and saturation.
+- Measure the right byte type: logical body, HTTP response, and network wire.
+- Instrument with Micrometer and correlate with Couchbase server metrics.
+- Design fair KV/SQL++/reactive benchmarks with warm-up and multiple load levels.
+- Produce a baseline report with enough information for someone else to reproduce.
 
-Ví dụ dùng Java 17, Spring Boot 3.x, Spring Data Couchbase 5.x, Couchbase Java SDK 3.x và Micrometer ở các phiên bản tương thích. Tên metric SDK/server và chi tiết instrumentation thay đổi theo release, nên ví dụ custom metric **không đồng nghĩa metric SDK tự có**.
+Examples use Java 17, Spring Boot 3.x, Spring Data Couchbase 5.x, Couchbase Java SDK 3.x, and Micrometer in compatible versions. SDK/server metric names and instrumentation details vary across releases, so custom metric examples **are not equivalent to built-in SDK metrics**.
 
-## 2. Bắt đầu bằng use case và mục tiêu
+## 2. Start with a Use Case and Objective
 
-Giả sử endpoint lấy đơn hàng:
+Suppose we have an order retrieval endpoint:
 
 ~~~text
 HTTP: GET /orders/{id}
 Keyspace: commerce.sales.orders
 Document ID: order::O-2026-001
 Data path: OrderRepository.findById(...)
-Body size: phần lớn 2 KiB, có nhóm 50 KiB
-Workload: 100, 300, 600 requests/giây
-SLO ví dụ: p99 HTTP dưới 200 ms tại 300 req/s
-Error budget ví dụ: lỗi không mong đợi dưới 0,5%
+Body size: mostly 2 KiB, with a 50 KiB group
+Workload: 100, 300, 600 requests/second
+Example SLO: HTTP p99 under 200 ms at 300 req/s
+Example error budget: unexpected errors under 0.5%
 Baseline: latency + goodput + bytes + retry + saturation
 ~~~
 
-**Tất cả ngưỡng và số liệu là giả định minh họa**, không phải số đo thật. Dự án phải chọn mức tải và SLO từ nhu cầu người dùng/sản phẩm.
+**All thresholds and numbers are illustrative assumptions**, not real measurements. A project must derive load levels and SLOs from user and product requirements.
 
-Một phiếu benchmark nên ghi:
+A benchmark record should capture:
 
-| Nhóm | Dữ liệu cần xác định |
+| Category | Information to Specify |
 | --- | --- |
-| Nghiệp vụ | Endpoint, tỷ lệ request, trạng thái hợp lệ |
-| Đường dữ liệu | Repository, template, SDK KV hay SQL++ |
+| Business | Endpoint, request mix, valid statuses |
+| Data path | Repository, template, SDK KV, or SQL++ |
 | Keyspace | Bucket/scope/collection |
-| Dataset | Số document, key distribution, JSON sizes |
-| Tải | Offered rate, concurrency, thời lượng mỗi phase |
+| Dataset | Document count, key distribution, JSON sizes |
+| Load | Offered rate, concurrency, duration per phase |
 | Client | Java, Spring Data, SDK, JVM heap/GC |
 | Cluster | Server version, node layout, Data/Index/Query |
-| Mạng | TLS, AZ/region, RTT, proxy |
-| Ngữ nghĩa | CAS, durability, consistency, TTL, retry |
-| Kết quả | p50/p95/p99, goodput, errors, logical/wire bytes |
+| Network | TLS, AZ/region, RTT, proxy |
+| Semantics | CAS, durability, consistency, TTL, retries |
+| Results | p50/p95/p99, goodput, errors, logical/wire bytes |
 
-Không trộn các request khác nghiệp vụ rồi gọi một con số duy nhất là “Couchbase latency”.
+Do not mix requests with different business logic and call a single number "Couchbase latency."
 
-## 3. Xác định ranh giới latency
+## 3. Define Latency Boundaries
 
-Một request có nhiều thành phần:
+A request has multiple components:
 
 ~~~mermaid
 flowchart LR
-    A["Client HTTP"] --> B["Spring Controller + Auth"]
+    A["HTTP Client"] --> B["Spring Controller + Auth"]
     B --> C["Repository/Template/SDK"]
     C --> D["SDK queue + network"]
     D --> E["Couchbase Data/Query/Index"]
@@ -75,19 +75,19 @@ flowchart LR
     G --> H["HTTP response"]
 ~~~
 
-Các ranh giới cần phân biệt:
+Boundaries to distinguish:
 
-- **End-to-end client latency:** từ lúc client gửi đến khi nhận response, bao gồm mạng phía client.
-- **HTTP server latency:** thời gian trong ứng dụng web, có thể bao gồm xác thực, mapping và downstream.
-- **Repository call latency:** gọi tới mapper/repository và nhận entity hoặc lỗi.
-- **SDK operation latency:** thời gian client SDK xử lý operation, bao gồm một phần queue/network/server.
-- **Couchbase server latency:** thời gian trong Data/Query/Index service theo metric server tương ứng.
+- **End-to-end client latency:** from when the client sends the request until it receives the response, including client-side networking.
+- **HTTP server latency:** time inside the web application, which may include authentication, mapping, and downstream calls.
+- **Repository call latency:** calling the mapper/repository and receiving an entity or error.
+- **SDK operation latency:** time the client SDK spends handling the operation, including portions of queue/network/server time.
+- **Couchbase server latency:** time inside the Data/Query/Index service as reported by the corresponding server metrics.
 
-Ví dụ SDK operation nhanh hơn 3 ms nhưng service mất thêm 12 ms khi convert JSON và serialize HTTP, endpoint chưa chắc nhanh hơn. **Đo cả end-to-end và data access** để xác định tác động của tối ưu.
+For example, if an SDK operation becomes 3 ms faster but the service spends an extra 12 ms converting JSON and serializing HTTP, the endpoint may not be faster at all. **Measure both end-to-end and data access** to determine the impact of an optimization.
 
-### 3.1. Đo elapsed time bằng đồng hồ đơn điệu
+### 3.1. Measure Elapsed Time with a Monotonic Clock
 
-Để đo thời lượng, ưu tiên `System.nanoTime()` hoặc `Timer`. Không lấy chênh lệch `Instant.now()` làm nguồn duy nhất cho benchmark vì wall clock có thể được điều chỉnh.
+To measure duration, prefer `System.nanoTime()` or a `Timer`. Do not rely on `Instant.now()` differences as the sole timing source for benchmarks because wall-clock time can be adjusted.
 
 ~~~java
 long started = System.nanoTime();
@@ -95,25 +95,25 @@ try {
     return orders.get(key);
 } finally {
     long nanos = System.nanoTime() - started;
-    // Ghi vào Timer/histogram thay vì log từng request.
+    // Record into a Timer/histogram instead of logging every request.
 }
 ~~~
 
-Không `System.out.println` trong mỗi hot request khi chạy benchmark; logging đồng bộ có thể trở thành bottleneck.
+Do not call `System.out.println` on every hot request during a benchmark; synchronous logging can become a bottleneck itself.
 
-## 4. p50, p95, p99 quan trọng hơn một con số trung bình
+## 4. p50, p95, and p99 Matter More Than a Single Average
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| p50 | Khoảng 50% request có latency không vượt giá trị này |
-| p95 | Khoảng 95% request có latency không vượt giá trị này |
-| p99 | Khoảng 99% request có latency không vượt giá trị này |
-| average | Tổng latency chia số request; có thể che phần đuôi |
-| max | Request chậm nhất trong tập mẫu, dễ chịu outlier |
+| p50 | Roughly 50% of requests have latency at or below this value |
+| p95 | Roughly 95% of requests have latency at or below this value |
+| p99 | Roughly 99% of requests have latency at or below this value |
+| average | Total latency divided by request count; can hide the tail |
+| max | Slowest request in the sample, sensitive to outliers |
 
-Một bảng **giả định minh họa**:
+An **illustrative hypothetical** table:
 
-| Chỉ số | HTTP latency |
+| Metric | HTTP latency |
 | --- | ---: |
 | p50 | 24 ms |
 | p95 | 95 ms |
@@ -121,197 +121,197 @@ Một bảng **giả định minh họa**:
 | Average | 38 ms |
 | Max | 920 ms |
 
-Một tối ưu có thể giảm average nhưng lại làm p99 tăng vì GC, network retry hoặc queue ở tải cao. Với hot endpoint, p95/p99 và error rate thường là chỉ số ra quyết định quan trọng.
+An optimization might lower the average while increasing p99 due to GC, network retries, or queueing under high load. For hot endpoints, p95/p99 and error rate are usually the decisive metrics.
 
-### 4.1. Không lấy trung bình p99 của các instance
+### 4.1. Do Not Average p99 Across Instances
 
-Percentile không có tính cộng trung bình như throughput. Trung bình của p99 từ 5 instances **không phải** p99 của toàn bộ fleet.
+Percentiles are not additive/averagable like throughput. The mean of p99 values from 5 instances is **not** the p99 of the entire fleet.
 
-Muốn tổng hợp cần histogram buckets hoặc latency distribution có thể merge theo cùng cửa sổ thời gian và cấu hình bucket. Micrometer client-side percentiles và histogram aggregate ở Prometheus có semantics khác nhau.
+To aggregate, you need histogram buckets or mergeable latency distributions using the same time window and bucket configuration. Micrometer client-side percentiles and server-side/Prometheus aggregated histograms have different semantics.
 
-### 4.2. Mẫu quá ít làm p99 thiếu ổn định
+### 4.2. Too Few Samples Make p99 Unstable
 
-Chạy 20 lần GET rồi báo p99 không đủ cơ sở cho nhiều workload. Cần đủ request hoàn tất để có tail observations, ghi sample count và duration. Không có một ngưỡng mẫu chung phù hợp mọi phân bố; xác định mức tin cậy bằng số liệu và độ biến thiên.
+Running 20 GETs and reporting p99 lacks statistical basis for many workloads. You need enough completed requests to observe the tail, and you must record sample count and duration. There is no single universal sample threshold for every distribution; determine confidence from the data and variance.
 
-## 5. Throughput và offered load không giống nhau
+## 5. Throughput and Offered Load Are Not the Same
 
-- **Offered load:** số yêu cầu load generator cố gửi mỗi giây.
-- **Completed throughput:** số yêu cầu được hoàn tất mỗi giây.
-- **Goodput:** số yêu cầu nghiệp vụ hữu ích hoàn tất thành công mỗi giây.
-- **SDK operation throughput:** số thao tác SDK gửi/hoàn tất mỗi giây; có thể lớn hơn HTTP throughput do fan-out/retry.
+- **Offered load:** number of requests the load generator attempts to send per second.
+- **Completed throughput:** number of requests completed per second.
+- **Goodput:** number of useful business requests completed successfully per second.
+- **SDK operation throughput:** number of SDK operations sent/completed per second; can exceed HTTP throughput due to fan-out or retries.
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Offered req/s | Completed req/s | Unexpected errors | Nhận xét |
+| Offered req/s | Completed req/s | Unexpected errors | Notes |
 | ---: | ---: | ---: | --- |
-| 100 | 100 | 0,0% | Dư công suất |
-| 300 | 299 | 0,2% | Ổn định |
-| 600 | 505 | 3,0% | Queue/saturation |
-| 900 | 530 | 12,0% | Độ trễ tăng, ít tăng output |
+| 100 | 100 | 0.0% | Headroom available |
+| 300 | 299 | 0.2% | Stable |
+| 600 | 505 | 3.0% | Queueing/saturation |
+| 900 | 530 | 12.0% | Latency spikes, minimal output gain |
 
-Không phải benchmark đo được. Khi tăng offered rate mà completed throughput không còn tăng, p99/timeouts tăng, hệ thống có thể đã bão hòa.
+This is not a real measured benchmark. When offered rate increases while completed throughput stops growing and p99/timeouts rise, the system may be saturated.
 
-### 5.1. Goodput khác retry count
+### 5.1. Goodput Differs from Retry Count
 
-Ví dụ ứng dụng phục vụ 1.000 HTTP requests thành công nhưng SDK phải thực hiện 1.250 KV operations vì retry, thì **1.250 op/s không phải 1.250 yêu cầu nghiệp vụ/s**.
+For instance, if the application serves 1,000 successful HTTP requests while the SDK executes 1,250 KV operations due to retries, then **1,250 op/s is not 1,250 business requests/s**.
 
-Cần ghi:
+Record separately:
 
 - HTTP/business successes/second.
 - SDK operations/second.
 - Retry attempts/second.
-- Timeout/ambiguous outcomes.
-- Unexpected errors và cancellations.
+- Timeouts/ambiguous outcomes.
+- Unexpected errors and cancellations.
 
-Một tối ưu làm operation count tăng nhưng business successes không đổi có thể đang tăng tải cluster.
+An optimization that increases operation count while business successes stay flat may actually be increasing cluster load.
 
-### 5.2. Phân loại lỗi đúng hợp đồng
+### 5.2. Classify Errors According to the Contract
 
-Một GET key không tồn tại có thể là **expected miss**, không phải lỗi hạ tầng. Ngược lại, timeout hoặc RBAC failure không được biến thành 404 vì catch-all.
+A GET for a nonexistent key may be an **expected miss**, not an infrastructure error. Conversely, a timeout or RBAC failure must not be turned into a 404 by a catch-all handler.
 
-Tách:
+Separate:
 
-1. Success hợp lệ.
-2. Expected miss/business rejection.
-3. Unexpected error.
-4. Timeout/cancelled/in-flight khi kết thúc window.
+1. Valid successes.
+2. Expected misses / business rejections.
+3. Unexpected errors.
+4. Timeouts / cancellations / in-flight requests at window end.
 
-Nếu chỉ tính latency của success mà loại toàn bộ timeout chậm nhất, báo cáo có thể quá lạc quan.
+If you only compute latency on successes and exclude all the slowest timeouts, the report will be overly optimistic.
 
-## 6. Concurrency và luật Little
+## 6. Concurrency and Little's Law
 
-Trong trạng thái ổn định, luật Little:
+In steady state, Little's Law states:
 
 \[L = \lambda W\]
 
-Trong đó:
+Where:
 
-- `L`: số request trung bình trong hệ thống.
-- `λ`: thông lượng trung bình, requests/giây.
-- `W`: thời gian trung bình một request ở trong hệ thống, giây.
+- `L`: average number of requests in the system.
+- `λ`: average throughput, in requests/second.
+- `W`: average time a request spends in the system, in seconds.
 
-Ví dụ 2.000 req/s và average duration 25 ms tương ứng khoảng 50 requests in-flight ở trạng thái ổn định. Đây là minh họa quan hệ, **không bảo đảm đặt concurrency 50 sẽ tạo được 2.000 req/s**.
+For example, 2,000 req/s with an average duration of 25 ms corresponds to roughly 50 in-flight requests in steady state. This illustrates the relationship; **it does not guarantee that setting concurrency to 50 will achieve 2,000 req/s**.
 
-Khi queueing tăng, in-flight có thể tăng nhưng throughput không tăng tương ứng. Đừng tăng `flatMap` concurrency, HTTP threads hay pool sizes vô hạn.
+As queueing builds, in-flight count can rise without a corresponding increase in throughput. Do not increase `flatMap` concurrency, HTTP threads, or pool sizes indefinitely.
 
-### 6.1. Open-loop và closed-loop load
+### 6.1. Open-Loop vs. Closed-Loop Load
 
-**Closed-loop:** mỗi virtual user gửi request tiếp theo sau khi request trước hoàn thành. Khi hệ thống chậm, tốc độ đến có thể tự giảm.
+**Closed-loop:** each virtual user sends the next request only after the previous one finishes. When the system slows down, the arrival rate drops automatically.
 
-**Open-loop/arrival-rate:** công cụ cố duy trì tốc độ gửi được ấn định, hữu ích để nhìn rõ hệ thống đáp ứng ra sao khi offered rate tăng.
+**Open-loop / arrival-rate:** the tool attempts to maintain a fixed sending rate, which is useful for observing how the system behaves as offered rate increases.
 
-Chọn mô hình tải theo mục tiêu và ghi rõ trong báo cáo. Nếu closed-loop làm offered load sụt khi latency tăng, đừng kết luận cluster vẫn ổn định chỉ vì request rate không tăng nữa.
+Choose the load model according to your goal and state it clearly in the report. If a closed-loop test drops offered load when latency rises, do not conclude the cluster is stable just because the request rate stopped climbing.
 
-### 6.2. Coordinated omission
+### 6.2. Coordinated Omission
 
-Nếu load generator ngừng gửi request trong khoảng hệ thống bị chậm, các thời gian chờ mà người dùng thực tế có thể gặp sẽ bị bỏ qua. Đây là rủi ro **coordinated omission**. Hiểu công cụ tính latency/arrival schedule thế nào và dùng mô hình đo nhất quán giữa baseline/candidate.
+If the load generator pauses sending requests while the system is stalled, wait times that real users would experience are omitted. This is the **coordinated omission** pitfall. Understand how your tool schedules arrivals and calculates latency, and keep the measurement model consistent between baseline and candidate.
 
-## 7. “Bytes transferred” phải chỉ rõ tầng đo
+## 7. "Bytes Transferred" Must Specify the Measurement Layer
 
-| Tầng | Đo gì | Cách đo gợi ý |
+| Layer | What Is Measured | Suggested Measurement |
 | --- | --- | --- |
-| KV document body | Serialized JSON bytes đã decode ở client | SDK `contentAsBytes().length` khi hỗ trợ |
-| SDK/protocol | Body + metadata + protocol framing | Telemetry/protocol metrics thích hợp |
-| Wire/network | Số byte thực qua mạng, có TLS/compression/retry | Network counters, capture được phép |
-| HTTP response body | Serialized DTO bytes trả cho caller | HTTP instrumentation |
-| SQL++ result | Rows/metadata được trả về | Query telemetry và logical row-size estimate |
+| KV document body | Serialized JSON bytes decoded at client | SDK `contentAsBytes().length` where supported |
+| SDK/protocol | Body + metadata + protocol framing | Appropriate telemetry/protocol metrics |
+| Wire/network | Actual bytes over network, incl. TLS/compression/retries | Network counters, authorized packet captures |
+| HTTP response body | Serialized DTO bytes returned to caller | HTTP instrumentation |
+| SQL++ result | Rows/metadata returned | Query telemetry and logical row-size estimates |
 
-**Không dùng byte length của Java String để biểu diễn số byte trên mạng.** UTF-8 có thể dùng nhiều byte cho một ký tự; TLS/protocol overhead và compression cũng thay đổi wire bytes.
+**Do not use Java `String` length to represent network bytes.** UTF-8 can take multiple bytes per character; TLS/protocol overhead and compression also change wire bytes.
 
-### 7.1. Số byte logical và wire có thể khác nhau
+### 7.1. Logical Bytes and Wire Bytes Can Differ
 
-Nếu document sau giải nén có 50 KiB JSON nhưng compression tốt, network response body có thể nhỏ hơn 50 KiB. Ngược lại, framing/TLS/retries có thể tăng tổng byte thực.
+If a document has 50 KiB of uncompressed JSON but compresses well, the network response body can be smaller than 50 KiB. Conversely, framing, TLS, and retries can increase total actual wire bytes.
 
-Một SQL++ response chỉ gồm ba field HTTP có thể nhỏ dù Query service đã scan/fetch nhiều rows nội bộ. Phải phân biệt **data processed** và **data returned**.
+A SQL++ response containing only three fields over HTTP can be small even if the Query service scanned or fetched many rows internally. You must distinguish **data processed** from **data returned**.
 
-### 7.2. Đơn vị
+### 7.2. Units
 
-- `KiB` = 1.024 bytes.
-- `MiB` = 1.048.576 bytes.
-- `MB` = 1.000.000 bytes theo quy ước thập phân.
-- `Mbps` thường là triệu bit/s, khác MiB/s.
-- Một byte gồm 8 bit.
+- `KiB` = 1,024 bytes.
+- `MiB` = 1,048,576 bytes.
+- `MB` = 1,000,000 bytes under decimal convention.
+- `Mbps` typically means megabits/s, distinct from MiB/s.
+- One byte equals 8 bits.
 
-Một báo cáo chỉ ghi “10 MB traffic” không rõ đơn vị, chiều dữ liệu hay thời gian đo sẽ khó so sánh.
+A report stating only "10 MB traffic" without specifying the unit, direction, or measurement duration is hard to compare.
 
-## 8. Ước tính logical payload throughput
+## 8. Estimating Logical Payload Throughput
 
-Với `N` successful operations và byte body `B_i`:
+Given `N` successful operations and body byte sizes `B_i`:
 
 \[B_{logical,total}=\sum_{i=1}^{N}B_i\]
 
-Trong khoảng `T` giây:
+Over an interval of `T` seconds:
 
 \[R_{logical}=B_{logical,total}/T\]
 
-Ví dụ giả định 1.000 GET/s, response body trung bình 4 KiB:
+Hypothetical example at 1,000 GET/s with an average 4 KiB response body:
 
 ~~~text
-1.000 GET/s * 4 KiB/GET = 4.000 KiB/s
-                        ≈ 3,9 MiB/s logical body
-Không tính:
+1,000 GET/s * 4 KiB/GET = 4,000 KiB/s
+                        ≈ 3.9 MiB/s logical body
+Excluding:
   KV request/protocol metadata
   TLS framing, retransmission
-  compression và retry
-  HTTP response ở tầng API
+  compression and retries
+  HTTP response at the API layer
 ~~~
 
-Đây **không phải phép đo NIC**. Muốn đánh giá giới hạn network/egress cần counter thực ở tầng mạng.
+This is **not a NIC measurement**. Evaluating network or egress limits requires real network-layer counters.
 
-### 8.1. Tail payload size
+### 8.1. Tail Payload Size
 
-Hai nhóm cùng average 4 KiB nhưng khác tail:
+Two datasets can share a 4 KiB average yet differ in the tail:
 
-- 99% documents 1 KiB, 1% rất lớn.
-- Mọi document khoảng 4 KiB.
+- 99% of documents are 1 KiB, 1% are huge.
+- Every document is around 4 KiB.
 
-Nhóm thứ nhất có thể gây spike p99, memory allocation và bandwidth. Vì vậy cần theo dõi distribution kích thước JSON (p50/p95/p99 bytes) chứ không chỉ average.
+The first group can trigger p99 spikes, memory allocation surges, and bandwidth bursts. Track the JSON size distribution (p50/p95/p99 bytes), not just the average.
 
-## 9. Thiết kế workload đại diện
+## 9. Designing a Representative Workload
 
-Một baseline cần mô tả ít nhất:
+A baseline must describe at least:
 
-| Yếu tố | Vì sao quan trọng |
+| Factor | Why It Matters |
 | --- | --- |
-| Document count | 100 nghìn khác 50 triệu |
-| JSON size distribution | GET 2 KiB khác GET 200 KiB |
-| Key popularity | Uniform khác hot keys/Zipf-like |
-| Hit/miss ratio | Missing key và hit có đường xử lý khác |
-| Read/write mix | GET khác CAS replace/transaction |
-| Query selectivity | Trả 1 row khác trả 1.000 rows |
-| Index definitions | Query plan và tài nguyên khác |
-| Consistency/durability | Bảo đảm mạnh hơn có thể tốn latency |
-| TTL/maxTTL | Key hết hạn có thể làm hit ratio thay đổi |
-| TLS/network placement | RTT và egress khác |
-| Cache state | Warm cache khác cold start |
+| Document count | 100 thousand behaves differently from 50 million |
+| JSON size distribution | GET 2 KiB differs from GET 200 KiB |
+| Key popularity | Uniform differs from hot keys/Zipf-like |
+| Hit/miss ratio | Missing keys and hits follow different paths |
+| Read/write mix | GET differs from CAS replace/transaction |
+| Query selectivity | Returning 1 row differs from returning 1,000 rows |
+| Index definitions | Query plans and resource usage differ |
+| Consistency/durability | Stronger guarantees can cost latency |
+| TTL/maxTTL | Expiring keys can alter hit ratios |
+| TLS/network placement | RTT and egress differ |
+| Cache state | Warm cache differs from cold start |
 
-Không benchmark trên 100 documents luôn hot rồi dùng kết quả làm cam kết cho production hàng triệu documents.
+Do not benchmark on 100 permanently hot documents and use the result as a guarantee for a production deployment of tens of millions of documents.
 
-### 9.1. Workload nên tách thành các đường
+### 9.1. Split Workloads by Access Path
 
-1. SDK KV GET bằng ID.
-2. Repository `findById` của cùng entity.
-3. SQL++ query lọc theo field có index.
-4. KV GET document lớn hoặc subdocument `lookupIn`.
-5. UPSERT/REPLACE theo CAS, có TTL/expiry options.
-6. Multi-key reads với concurrency giới hạn.
-7. Reactive pipeline thực tế nếu ứng dụng dùng WebFlux.
+1. SDK KV GET by ID.
+2. Repository `findById` for the same entity.
+3. SQL++ query filtering by an indexed field.
+4. KV GET of a large document vs. subdocument `lookupIn`.
+5. UPSERT/REPLACE with CAS and TTL/expiry options.
+6. Multi-key reads with bounded concurrency.
+7. Realistic reactive pipeline if the app uses WebFlux.
 
-Mỗi đường có histogram, throughput và bytes riêng. Một trung bình chung sẽ che mất bottleneck.
+Each path should have its own histogram, throughput, and byte metrics. A blended average hides bottlenecks.
 
-## 10. Chuẩn bị dữ liệu và môi trường test
+## 10. Preparing Data and the Test Environment
 
-Trước khi đo:
+Before measuring:
 
-- Tạo keyspace và index theo cấu hình gần production.
-- Nạp dữ liệu giả lập, không dùng PII/OTP/session token thật.
-- Kiểm tra giá trị `maxTTL` và liệu document có expire trong lúc benchmark.
-- Tạo key list cố định theo phân bố hit/miss/hotness mong muốn.
-- Giữ tỷ lệ document sizes như workload thực.
-- Không chạy index rebuild hoặc migration không liên quan trong đo, trừ khi đó là tình huống muốn kiểm thử.
-- Đồng bộ clocks và ghi topology client/cluster.
+- Create keyspaces and indexes matching production configuration as closely as possible.
+- Populate synthetic data; never use real PII, OTPs, or session tokens.
+- Verify `maxTTL` values and whether documents expire during the benchmark.
+- Generate a fixed key list reflecting the target hit/miss/hotness distribution.
+- Keep the document size proportions realistic for the actual workload.
+- Do not run unrelated index rebuilds or migrations during measurement, unless that is specifically what is being tested.
+- Synchronize clocks and record client/cluster topology.
 
-Ví dụ keyspace:
+Keyspace examples:
 
 ~~~text
 commerce.sales.orders
@@ -320,15 +320,15 @@ commerce.auth.sessions
 commerce.processing.export_jobs
 ~~~
 
-Cùng một ID ở collection khác có thể cho not-found. Khi so baseline/candidate phải giữ đúng bucket/scope/collection.
+The same ID in a different collection can return not-found. When comparing baseline and candidate, keep the exact bucket/scope/collection unchanged.
 
-### 10.1. Đừng dùng một hot key nếu production có nhiều key
+### 10.1. Do Not Use a Single Hot Key If Production Has Many Keys
 
-Một benchmark chỉ đọc `order::O-1` liên tục có thể đo cache behavior/hot-key path thay vì traffic thực. Nếu production có nhóm top keys rất nóng, phải mô phỏng **đúng phân bố** thay vì cố uniform.
+A benchmark repeatedly reading only `order::O-1` may measure cache behavior/hot-key paths rather than real traffic. If production has a very hot subset of top keys, simulate **that exact distribution** instead of forcing uniformity.
 
-Với CAS writes, mọi worker ghi một key có thể làm conflict tăng mạnh; đây chỉ là workload hợp lệ nếu production thật có hot key như vậy.
+With CAS writes, having every worker write to a single key drives up conflicts dramatically; that is only a valid workload if production actually experiences such a hot key.
 
-## 11. Ghi rõ môi trường để tái lập
+## 11. Record the Environment for Reproducibility
 
 ~~~text
 Run ID: baseline-performance-002
@@ -350,27 +350,27 @@ Arrival rate/concurrency: <values>
 Results: <histograms, successes, errors, bytes, saturation>
 ~~~
 
-Một báo cáo thiếu phiên bản SDK, Query/Index layout hay key distribution sẽ khó tái lập hơn nhiều so với báo cáo có đủ metadata.
+A report missing the SDK version, Query/Index layout, or key distribution is far harder to reproduce than one with complete metadata.
 
-## 12. Warm-up, steady state và cold-start test
+## 12. Warm-Up, Steady State, and Cold-Start Tests
 
 ~~~mermaid
 flowchart LR
     A["Provision dataset + index"] --> B["Warm-up"]
     B --> C["Steady-state measurement"]
     C --> D["Export metrics + context"]
-    D --> E["Lưu baseline"]
+    D --> E["Save baseline"]
 ~~~
 
-Warm-up loại bớt nhiễu từ JIT, class loading, TLS handshake, SDK routing discovery, connection pool và cache warming.
+Warm-up filters out noise from JIT compilation, class loading, TLS handshakes, SDK routing discovery, connection pools, and cache warming.
 
-Không nên xóa cache server tùy tiện ở production để làm benchmark. Nếu cold-start quan trọng, chạy **một workload cold-start riêng** và ghi rõ nó không cùng điều kiện với steady-state.
+Do not arbitrarily flush server caches in production just to run a benchmark. If cold-start behavior matters, run **a separate cold-start workload** and explicitly note that its conditions differ from steady state.
 
-Sau mỗi load step, thống kê chỉ tính theo window đã định. Các request in-flight lúc kết thúc phải có quy tắc xử lý rõ, tránh đếm offered như completed.
+After each load step, compute statistics strictly over the defined window. Have a clear rule for in-flight requests at window end so offered load is never counted as completed.
 
-## 13. Instrument KV GET bằng Micrometer
+## 13. Instrumenting KV GET with Micrometer
 
-Đây là **custom app metrics**, không phải tên mặc định của Couchbase SDK:
+These are **custom app metrics**, not default Couchbase SDK metric names:
 
 ~~~java
 import com.couchbase.client.core.error.DocumentNotFoundException;
@@ -421,23 +421,23 @@ public final class OrderKvProbe {
 }
 ~~~
 
-Ý nghĩa:
+Notes:
 
-- Timer gồm thời gian SDK call và lấy body bytes; **không phải HTTP end-to-end**.
-- Body bytes đo **JSON sau decode**, không phải TLS wire bytes.
-- Nhãn outcome giúp tách success, not-found, error.
-- Không dùng document ID, user ID hay request ID làm metric tag: gây cardinality cực lớn.
-- Cần cấu hình Timer histogram nếu muốn aggregate percentiles ở backend.
+- The Timer captures the SDK call plus reading body bytes; it is **not HTTP end-to-end**.
+- Body bytes measure the **decoded JSON bytes**, not TLS wire bytes.
+- The `outcome` tag separates success, not-found, and error.
+- Never use document ID, user ID, or request ID as a metric tag: it causes extreme cardinality explosion.
+- Configure Timer histograms if you plan to aggregate percentiles in a metrics backend.
 
-### 13.1. Đọc p95/p99 đúng cách
+### 13.1. Reading p95/p99 Properly
 
-Micrometer có thể export histogram hoặc client-side percentiles. Với nhiều instances, phải dùng dữ liệu histogram có bucket đồng nhất để tổng hợp phân bố, không lấy trung bình giá trị p99 từng instance.
+Micrometer can export histograms or client-side percentiles. Across multiple instances, you must use histogram data with consistent buckets to aggregate distributions—never average per-instance p99 values.
 
-Nếu số mẫu thấp, ghi sample count và tránh diễn giải p99 như một SLA có độ tin cậy cao.
+If sample counts are low, report the sample count and avoid treating p99 as a high-confidence SLA metric.
 
-## 14. Đo repository và HTTP riêng
+## 14. Measure Repository and HTTP Separately
 
-Đường đi:
+Call path:
 
 ~~~text
 HTTP server
@@ -448,21 +448,21 @@ HTTP server
   → HTTP serialization
 ~~~
 
-Đặt Timer riêng quanh `repository.findById` để đo đường data access có mapping. Đồng thời, bật HTTP server duration phù hợp trong Spring Boot Actuator/Micrometer hoặc OpenTelemetry để đo request tổng.
+Place a dedicated Timer around `repository.findById` to measure the mapped data-access path. At the same time, enable appropriate HTTP server duration metrics in Spring Boot Actuator/Micrometer or OpenTelemetry to capture the overall request.
 
-Một tối ưu có thể giảm KV latency nhưng tăng DTO conversion hoặc response bytes. Nếu chỉ nhìn Timer repository, dễ kết luận sai.
+An optimization might reduce KV latency while increasing DTO conversion or response bytes. Looking only at the repository Timer can lead to the wrong conclusion.
 
-Cần đối chiếu:
+Correlate:
 
 - HTTP p95/p99.
 - Repository/SDK p95/p99.
-- CPU/GC của ứng dụng.
+- Application CPU/GC.
 - Server Data/Query/Index latency.
 - Response payload size.
 
-## 15. Reactive: đo từ subscription, không phải từ lúc dựng Mono
+## 15. Reactive: Measure from Subscription, Not Mono Construction
 
-Với Reactor, Publisher có thể chưa chạy khi service tạo object `Mono`. Nếu bắt đầu timer lúc build pipeline, thời gian chờ trước subscription có thể làm sai phép đo.
+With Reactor, a Publisher does not necessarily run when the service creates the `Mono` object. If you start a timer when building the pipeline, wait time before subscription can skew the measurement.
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -491,17 +491,17 @@ Mono<byte[]> readReactive(
 }
 ~~~
 
-Giả định `orders` là Collection trong lớp bao quanh, Timer và DistributionSummary được tạo trước.
+Assuming `orders` is a `Collection` in the enclosing class and `Timer` and `DistributionSummary` are pre-registered.
 
-- `Mono.defer` bắt đầu một phép đo mới cho từng subscription.
-- `doFinally` đo đến complete/error/cancel; phân loại outcome riêng khi báo.
-- Concurrency, demand, backpressure và scheduling có thể ảnh hưởng latency.
-- `Mono.timeout` là timeout pipeline, không phải document TTL.
-- Không dùng `block()` trên WebFlux event loop trong benchmark.
+- `Mono.defer` starts a fresh measurement per subscription.
+- `doFinally` measures until completion/error/cancellation; classify outcomes separately when reporting.
+- Concurrency, demand, backpressure, and scheduling can all affect latency.
+- `Mono.timeout` is a pipeline timeout, not document TTL.
+- Never call `block()` on a WebFlux event loop in a benchmark.
 
-## 16. SQL++ baseline: ghi cả query plan và consistency
+## 16. SQL++ Baseline: Record Both Query Plan and Consistency
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT META(o).id AS id, o.status, o.total
@@ -511,20 +511,20 @@ WHERE o.customerId = $customerId
 LIMIT 20;
 ~~~
 
-Một query benchmark phải lưu:
+A query benchmark must record:
 
-1. Statement và parameters.
-2. Index definitions và trạng thái.
+1. Statement and parameters.
+2. Index definitions and states.
 3. `EXPLAIN` plan.
-4. Số document match và số rows trả về.
-5. Projection và logical result size.
-6. Scan consistency: `NOT_BOUNDED`, `REQUEST_PLUS` hoặc token-based khi phù hợp.
-7. Query timeout và retry.
+4. Number of matched documents and returned rows.
+5. Projection and logical result size.
+6. Scan consistency: `NOT_BOUNDED`, `REQUEST_PLUS`, or token-based where appropriate.
+7. Query timeout and retry settings.
 8. Query/Index/Data service metrics.
 
-`REQUEST_PLUS` có mục tiêu index visibility khác `NOT_BOUNDED`. Benchmark thay đổi consistency đồng thời với tối ưu SQL++ là **khác correctness contract**, không phải so sánh hiệu năng công bằng.
+`REQUEST_PLUS` has a different index visibility goal than `NOT_BOUNDED`. A benchmark that changes consistency alongside a SQL++ optimization changes the **correctness contract**, making it an unfair performance comparison.
 
-### 16.1. Một query trả ít bytes vẫn có thể scan rất nhiều
+### 16.1. A Query Returning Few Bytes Can Still Scan Heavily
 
 ~~~sql
 EXPLAIN
@@ -533,11 +533,11 @@ FROM `commerce`.`sales`.`orders` AS o
 WHERE o.customerId = "u-42";
 ~~~
 
-Query có thể trả 20 rows nhưng plan đọc nhiều index entries hoặc fetch nhiều document. Logical response bytes không bằng internal processing cost; xem index scan, fetch, sort và Query/Index CPU.
+A query may return 20 rows while its plan reads many index entries or fetches many documents. Logical response bytes do not equal internal processing cost; inspect index scan, fetch, sort, and Query/Index CPU.
 
-### 16.2. Ước lượng result bytes
+### 16.2. Estimating Result Bytes
 
-Nếu đã có `QueryResult.rowsAsObject()`, có thể serialize lại từng row thành UTF-8 để **ước lượng logical JSON bytes**, nhưng không phải wire bytes:
+If you already have `QueryResult.rowsAsObject()`, you can re-serialize each row to UTF-8 to **estimate logical JSON bytes**, though this is not wire bytes:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -550,203 +550,203 @@ for (JsonObject row : queryResult.rowsAsObject()) {
 }
 ~~~
 
-Phép tính này có overhead serialization thêm; không nhất thiết nên bật trên mọi hot query production. Bỏ qua metadata/protocol/compression nên **không dùng làm network billing**.
+This calculation adds serialization overhead; it should not necessarily be enabled on every hot production query. Because it omits metadata, protocol framing, and compression, **do not use it for network billing**.
 
-## 17. Quan sát phía SDK và Couchbase Server
+## 17. Observing SDK and Couchbase Server Metrics
 
-Custom app metrics chỉ là một phần. Hãy đối chiếu metrics/tracing SDK và Server theo version:
+Custom app metrics are only part of the picture. Correlate with SDK and Server metrics/tracing for your versions:
 
-| Tầng | Tín hiệu |
+| Layer | Signals |
 | --- | --- |
-| SDK | Operation latency, timeouts/retries, queue/in-flight nếu có |
+| SDK | Operation latency, timeouts/retries, queue/in-flight if available |
 | Data service | KV operation rate, CPU, memory, disk, latency |
-| Query service | Query duration, request/errors, queue |
+| Query service | Query duration, requests/errors, queue |
 | Index service | Scan rate, index health/lag, memory |
 | JVM | CPU, heap, GC pauses, threads, allocation |
 | Network | Ingress/egress, RTT, retransmits, bandwidth |
 | HTTP app | Duration, status mix, response bytes |
 
-Không đo toàn bộ Data/Query/Index server CPU rồi quy hết cho một endpoint nếu nhiều ứng dụng cùng dùng cluster.
+Do not measure total Data/Query/Index server CPU and attribute all of it to one endpoint when multiple applications share the cluster.
 
-### 17.1. Tracing khác histogram
+### 17.1. Tracing vs. Histograms
 
-Distributed tracing giúp thấy **một request** chậm ở phần nào. Histogram giúp biết **phân bố hàng nghìn requests**.
+Distributed tracing shows where **a single request** was slow. Histograms show the **distribution across thousands of requests**.
 
-Không lấy một trace p99 “đại diện” rồi thay thế thống kê. Với nested spans, không cộng duration cha và con vì thời gian bị tính lặp.
+Do not pick a single "representative" p99 trace as a substitute for statistics. For nested spans, never sum parent and child durations because time would be double-counted.
 
-## 18. Đo network bytes có kiểm soát
+## 18. Measuring Network Bytes Under Control
 
-Các nguồn có thể dùng:
+Possible sources:
 
 - Host/container interface counters.
-- Network metrics ở service mesh/proxy nếu có.
-- Couchbase Server network metrics phù hợp.
-- SDK instrumentation hoặc connection telemetry theo bản đang chạy.
-- Packet capture được phê duyệt trong môi trường kiểm thử.
+- Network metrics at a service mesh/proxy if present.
+- Appropriate Couchbase Server network metrics.
+- SDK instrumentation or connection telemetry for your running version.
+- Approved packet captures in a test environment.
 
-Cẩn thận: network counters toàn node chứa traffic nền, DCP/replication, Query/Index, TLS overhead. Nếu đo trước/sau ở cùng cluster có workload khác, không tự suy chênh lệch byte thuộc về endpoint được tối ưu.
+Be careful: node-wide network counters include background traffic, DCP/replication, Query/Index chatter, and TLS overhead. If measuring before/after on a shared cluster with other workloads, do not automatically attribute byte deltas to the optimized endpoint.
 
-Không tắt TLS, log nội dung OTP/session hoặc capture packet chứa PII chỉ để có con số bandwidth. Tuân thủ quy trình bảo mật và retention.
+Never disable TLS, log OTP/session contents, or capture packets containing PII solely to obtain a bandwidth number. Follow security and retention policies.
 
-## 19. Đo nhiều mức tải, không chỉ một điểm
+## 19. Measure Multiple Load Levels, Not Just One Point
 
-Ví dụ kế hoạch thử nghiệm:
+Example test plan:
 
 ~~~text
-Pha nạp dataset: hoàn tất trước đo
-Warm-up: theo thời lượng và workload đã định
-Step A: offered 100 req/s, đo steady state
-Step B: offered 300 req/s, đo steady state
-Step C: offered 600 req/s, đo steady state
-Step D: offered 900 req/s, đo steady state
-Cooldown: export metrics, dừng load
+Dataset load phase: complete before measurement
+Warm-up: per defined duration and workload
+Step A: offered 100 req/s, measure steady state
+Step B: offered 300 req/s, measure steady state
+Step C: offered 600 req/s, measure steady state
+Step D: offered 900 req/s, measure steady state
+Cooldown: export metrics, stop load
 ~~~
 
-Tại mỗi bước ghi:
+At each step, record:
 
-- Offered vs completed requests/second.
-- Goodput và expected misses.
-- p50/p95/p99 cùng sample count.
-- Timeout/retry/error rate.
+- Offered vs. completed requests/second.
+- Goodput and expected misses.
+- p50/p95/p99 alongside sample count.
+- Timeout/retry/error rates.
 - Logical JSON bytes/s, HTTP bytes/s, network egress.
 - CPU, memory, GC, SDK queue, Data/Query/Index load.
 
-Không trộn histogram ở step A và step D rồi báo một “p99 chung” không nêu tải. Nếu throughput không tăng nữa nhưng p99 tăng, có thể đã bão hòa.
+Do not merge histograms from step A and step D to report a single "overall p99" without stating the load. If throughput stops growing while p99 climbs, saturation may have been reached.
 
-## 20. Chọn công cụ tạo tải đúng mục tiêu
+## 20. Choose the Right Load Generator for the Goal
 
-Nếu muốn đo HTTP endpoint, có thể dùng k6, Gatling, JMeter hoặc công cụ HTTP có điều khiển arrival-rate, concurrency và thu thập latency. Với KV SDK trực tiếp, dùng harness chuyên biệt kiểm soát số operations và kết quả, không giả định một HTTP benchmark là benchmark KV.
+To measure HTTP endpoints, you can use k6, Gatling, JMeter, or an HTTP tool capable of controlling arrival rate, concurrency, and collecting latencies. For direct KV SDK benchmarking, use a dedicated harness controlling operation counts and outcomes—do not assume an HTTP benchmark is a pure KV benchmark.
 
-**JMH** phù hợp hơn cho microbenchmark Java như serialization, mapper CPU hoặc thuật toán tạo key; không tự thay thế bài test distributed throughput và network latency end-to-end.
+**JMH** is better suited for Java microbenchmarks such as serialization, mapper CPU, or key-generation algorithms; it does not replace distributed throughput and end-to-end network latency testing.
 
-Load generator phải đủ CPU/socket/network capacity. Nếu chính nó nghẽn, offered rate thực giảm, baseline sẽ sai.
+The load generator itself must have sufficient CPU, socket, and network capacity. If the generator bottlenecks, the actual offered rate drops and the baseline will be invalid.
 
-## 21. Quy trình baseline có thể tái lập
+## 21. Reproducible Baseline Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Chọn use case + SLO"] --> B["Chốt dataset, key distribution"]
-    B --> C["Khóa versions/topology/config"]
-    C --> D["Provision index, warm-up"]
-    D --> E["Chạy các load steps"]
-    E --> F["Thu latency, goodput, bytes, errors"]
-    F --> G["Xác định bottleneck"]
-    G --> H["Lưu baseline + raw histograms"]
-    H --> I["Thay một biến tối ưu"]
-    I --> J["Chạy lại cùng workload"]
+    A["Select use case + SLO"] --> B["Lock dataset, key distribution"]
+    B --> C["Freeze versions/topology/config"]
+    C --> D["Provision indexes, warm-up"]
+    D --> E["Run load steps"]
+    E --> F["Collect latency, goodput, bytes, errors"]
+    F --> G["Identify bottleneck"]
+    G --> H["Save baseline + raw histograms"]
+    H --> I["Change one optimization variable"]
+    I --> J["Re-run identical workload"]
 ~~~
 
-Trình tự:
+Sequence:
 
-1. Xác định use case, response contract và acceptance criteria.
-2. Chọn đường dữ liệu cần đo: KV, repository, template, SQL++.
-3. Chuẩn bị dataset đủ lớn với size/key distribution đại diện.
-4. Khóa versions, timeout/retry, durability/consistency, TLS/network.
-5. Warm-up, kiểm tra client/server đã sẵn sàng.
-6. Chạy load steps đến vùng tải mục tiêu và gần saturation.
-7. Thu các histogram/throughput/bytes/errors cùng timestamps.
-8. Kiểm tra client có tạo được offered load và server có resource bottleneck không.
-9. Lưu artifacts/run ID và toàn bộ config.
-10. Thực hiện tối ưu từng yếu tố, kiểm thử correctness rồi đo lại cùng điều kiện.
+1. Define the use case, response contract, and acceptance criteria.
+2. Select the data path to measure: KV, repository, template, SQL++.
+3. Prepare a sufficiently large dataset with representative size and key distributions.
+4. Freeze versions, timeouts/retries, durability/consistency, and TLS/network settings.
+5. Warm up and verify client/server readiness.
+6. Run load steps up to the target load zone and near saturation.
+7. Collect histograms, throughput, bytes, and errors with timestamps.
+8. Verify the client actually generated the offered load and identify any server resource bottlenecks.
+9. Archive artifacts, run ID, and full configuration.
+10. Apply one optimization factor at a time, verify correctness, and re-measure under identical conditions.
 
-Chỉ thay query plan, projection, batch size hoặc concurrency rồi kết luận từ số đo khi **các biến khác được giữ ổn định** hoặc đã ghi rõ.
+Only change a query plan, projection, batch size, or concurrency and draw conclusions from measurements when **other variables are held constant** or explicitly accounted for.
 
-## 22. Mẫu bảng kết quả baseline
+## 22. Sample Baseline Results Table
 
-**Toàn bộ số trong bảng sau là giả lập minh họa, không phải benchmark đã thực hiện:**
+**All numbers in the following table are illustrative simulations, not executed benchmarks:**
 
 | Workload | Offered/s | Goodput/s | p50 | p95 | p99 | Avg logical body | Unexpected errors |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| KV GET 2 KiB | 300 | 298 | 7 ms | 19 ms | 42 ms | 2 KiB | 0,2% |
-| Repo findById 2 KiB | 300 | 297 | 10 ms | 25 ms | 55 ms | 2 KiB | 0,3% |
-| SQL++ query 20 rows | 100 | 99 | 22 ms | 80 ms | 170 ms | 15 KiB | 0,5% |
-| KV GET 50 KiB | 300 | 294 | 17 ms | 68 ms | 140 ms | 50 KiB | 0,8% |
+| KV GET 2 KiB | 300 | 298 | 7 ms | 19 ms | 42 ms | 2 KiB | 0.2% |
+| Repo findById 2 KiB | 300 | 297 | 10 ms | 25 ms | 55 ms | 2 KiB | 0.3% |
+| SQL++ query 20 rows | 100 | 99 | 22 ms | 80 ms | 170 ms | 15 KiB | 0.5% |
+| KV GET 50 KiB | 300 | 294 | 17 ms | 68 ms | 140 ms | 50 KiB | 0.8% |
 
-Không so row SQL++ trả 20 rows với row KV trả một document rồi tuyên bố toàn bộ chênh lệch do Query overhead: **khối lượng công việc khác nhau**.
+Do not compare a SQL++ row returning 20 rows against a KV row returning a single document and claim the entire difference is Query overhead: **the work performed is different**.
 
-### 22.1. Tác động của payload size
+### 22.1. Impact of Payload Size
 
-GET 50 KiB có thể làm network, serialization và GC cao hơn GET 2 KiB. Nếu thay SDK/repository nhưng kích thước JSON cũng thay đổi, cần phân tách tác động.
+A 50 KiB GET can incur higher network, serialization, and GC costs than a 2 KiB GET. If you switch between SDK and repository while JSON size also changes, isolate the effects.
 
-### 22.2. Tác động của mapper
+### 22.2. Impact of the Mapper
 
-Repository findById có converter/entity mapping. SDK `contentAsBytes` trả bytes trực tiếp. Để so công bằng theo endpoint, phải tính cả việc SDK path còn cần decode/map thành DTO, không chỉ so thời gian lấy raw bytes.
+Repository `findById` performs converter/entity mapping. SDK `contentAsBytes` returns raw bytes directly. For a fair endpoint-level comparison, account for the fact that the SDK path still needs to decode/map into a DTO, rather than comparing only raw byte retrieval time.
 
-## 23. Bảng before/after sau khi tối ưu projection
+## 23. Before/After Table After Projection Optimization
 
-**Số liệu giả định để học cách đọc báo cáo:**
+**Hypothetical numbers for learning how to read reports:**
 
-| Metric | Baseline | Candidate | Đánh giá |
+| Metric | Baseline | Candidate | Assessment |
 | --- | ---: | ---: | --- |
-| HTTP p50 | 35 ms | 31 ms | Có cải thiện |
-| HTTP p95 | 130 ms | 100 ms | Tail giảm |
-| HTTP p99 | 260 ms | 185 ms | Tail giảm trong tải đo |
-| Goodput | 400 req/s | 440 req/s | Output hữu ích tăng |
-| Avg JSON body | 48 KiB | 6 KiB | Giảm logical payload |
-| Network egress | 25 MiB/s | 10 MiB/s | Cần đo cùng tầng |
-| Unexpected errors | 0,3% | 0,4% | Kiểm tra error budget |
+| HTTP p50 | 35 ms | 31 ms | Improved |
+| HTTP p95 | 130 ms | 100 ms | Tail reduced |
+| HTTP p99 | 260 ms | 185 ms | Tail reduced at tested load |
+| Goodput | 400 req/s | 440 req/s | Useful output increased |
+| Avg JSON body | 48 KiB | 6 KiB | Logical payload reduced |
+| Network egress | 25 MiB/s | 10 MiB/s | Must measure at same layer |
+| Unexpected errors | 0.3% | 0.4% | Check against error budget |
 
-Kết luận chỉ hợp lệ nếu dataset, offered load, key distribution, cache, index, timeout và correctness giống nhau. Nếu errors tăng vượt SLO, candidate chưa chắc đạt dù p99 giảm.
+Conclusions are valid only if dataset, offered load, key distribution, cache, indexes, timeouts, and correctness match. If errors rise past the SLO, the candidate may fail acceptance even though p99 dropped.
 
-## 24. Chẩn đoán: p99 cao nhưng average đẹp
+## 24. Diagnosis: High p99 Despite Good Average
 
-Khả năng:
+Possible causes:
 
-- GC pause/CPU throttling ở JVM.
-- SDK queue hoặc connection saturation.
-- Hot keys, CAS conflict hoặc retry storm.
-- Query phải đợi scan consistency/index.
-- Một tỷ lệ nhỏ document rất lớn.
-- Network jitter hoặc cross-zone latency.
+- GC pauses or CPU throttling on the JVM.
+- SDK queue buildup or connection saturation.
+- Hot keys, CAS conflicts, or retry storms.
+- Queries waiting on scan consistency/indexes.
+- A small fraction of very large documents.
+- Network jitter or cross-zone latency.
 
-Cách điều tra: xem histogram theo kích thước document và operation, SDK/server metrics, application CPU/GC, retries và tracing.
+How to investigate: inspect histograms segmented by document size and operation, SDK/server metrics, application CPU/GC, retries, and traces.
 
-Đừng chỉ tăng KV timeout; nó có thể che dấu queue và làm p99 tệ hơn.
+Do not simply increase the KV timeout; that can mask queueing and worsen p99.
 
-## 25. Chẩn đoán: throughput không tăng khi concurrency tăng
+## 25. Diagnosis: Throughput Stops Growing as Concurrency Increases
 
-Khả năng:
+Possible causes:
 
-- Data service/Query service đã bão hòa CPU, memory hoặc I/O.
-- Client event loop bị block hoặc thiếu thread.
-- Network interface đạt giới hạn.
-- Query index hoặc SORT/FETCH tốn tài nguyên.
-- Một key được cập nhật quá nhiều dẫn đến CAS contention.
-- Retry tăng, làm operation rate cao nhưng business goodput thấp.
+- Data service or Query service saturated on CPU, memory, or I/O.
+- Client event loop blocked or starved of threads.
+- Network interface at capacity.
+- Expensive query index scan or SORT/FETCH stage.
+- Heavy updates on a single key causing CAS contention.
+- Increased retries inflating operation rate while business goodput stays low.
 
-Nếu throughput plateau và p99 tăng, nên tìm bottleneck trước khi tăng thêm concurrency. Reactive `flatMap(..., 128)` không tự làm Data service có thêm capacity.
+If throughput plateaus and p99 rises, find the bottleneck before raising concurrency further. Reactive `flatMap(..., 128)` does not magically give the Data service extra capacity.
 
-## 26. Chẩn đoán: bytes tăng nhưng số requests không đổi
+## 26. Diagnosis: Bytes Increase While Request Count Stays Flat
 
-Các nguyên nhân hay gặp:
+Common causes:
 
-- API trả toàn bộ document thay vì chỉ field cần dùng.
-- Query trả nhiều rows do filter/limit sai.
-- Cùng key bị GET nhiều lần trong một request.
-- Retry hoặc phản hồi lỗi dài tăng.
-- Compression đổi cấu hình.
-- Proxy/TLS hoặc network placement khác.
-- Query plan đọc nhiều dữ liệu trước khi trả projection.
+- API returning the entire document instead of only needed fields.
+- Query returning more rows due to faulty filter or limit.
+- Same key fetched via GET multiple times within one request.
+- Increase in retries or verbose error responses.
+- Compression settings changed.
+- Proxy/TLS or network placement changed.
+- Query plan reading large amounts of data before emitting projection.
 
-Đo đồng thời logical body bytes và network egress. Nếu logical body giữ nguyên mà egress tăng, kiểm tra retry/protocol/traffic nền thay vì chỉ thay JSON mapping.
+Measure both logical body bytes and network egress together. If logical body stays flat while egress rises, investigate retries, protocol overhead, or background traffic instead of just changing JSON mapping.
 
-## 27. Consistency, durability và TTL là biến phải khóa
+## 27. Consistency, Durability, and TTL Must Be Held Constant
 
-Hai đường có thể khác độ trễ vì khác **bảo đảm**, không phải code nhanh/chậm:
+Two paths can differ in latency because they offer different **guarantees**, not because one code path is faster or slower:
 
-- SQL++ `NOT_BOUNDED` khác `REQUEST_PLUS`.
-- Write thường khác write với mức durability yêu cầu cao.
-- `replace` có CAS khác `upsert` vô điều kiện.
-- Transaction nhiều document khác KV mutation một document.
-- `getAndTouch` làm mới TTL, khác `get` đọc thuần.
-- Cache hit khác SDK operation mới.
-- Query có index khác Query full scan.
+- SQL++ `NOT_BOUNDED` differs from `REQUEST_PLUS`.
+- Standard writes differ from writes requiring high durability levels.
+- Conditional `replace` with CAS differs from unconditional `upsert`.
+- Multi-document transactions differ from single-document KV mutations.
+- `getAndTouch` refreshes TTL, unlike plain read-only `get`.
+- A cache hit differs from a fresh SDK operation.
+- An indexed query differs from a full scan.
 
-Một tối ưu bằng cách bỏ CAS hoặc hạ consistency có thể “nhanh” nhưng sai nghiệp vụ. Baseline/candidate phải giữ **cùng contract**.
+An optimization achieved by dropping CAS or weakening consistency may look "fast" while violating business correctness. Baseline and candidate must preserve **the same contract**.
 
-## 28. Multi-key reads và fan-out
+## 28. Multi-Key Reads and Fan-Out
 
-Một endpoint cần 40 document keys; nếu dùng blocking GET tuần tự, network round trips có thể cộng dồn. Reactive có thể làm nhiều KV reads đồng thời:
+Suppose an endpoint needs 40 document keys; sequential blocking GETs accumulate network round trips. Reactive code can perform multiple KV reads concurrently:
 
 ~~~java
 import com.couchbase.client.core.error.DocumentNotFoundException;
@@ -767,42 +767,42 @@ Flux<byte[]> bodies =
                 );
 ~~~
 
-Con số 16 chỉ là ví dụ. Đo latency **cả batch**, số operations, body bytes, retries và tổng in-flight trên mọi service instances. Một endpoint giảm p50 nhờ fan-out có thể gây saturation trên cluster ở tải cao.
+The number 16 is only an example. Measure **whole-batch** latency, operation counts, body bytes, retries, and total in-flight operations across all service instances. An endpoint that improves p50 via fan-out can saturate the cluster under heavy load.
 
-## 29. Metrics không được làm méo benchmark
+## 29. Metrics Must Not Distort the Benchmark
 
-Không log mọi key, serialize JSON lại nhiều lần hoặc tạo tracing spans chứa payload trên mỗi request nếu mục tiêu là đo đường baseline production.
+Do not log every key, re-serialize JSON multiple times, or attach payloads to tracing spans on every request if the goal is to measure the production baseline path.
 
-Thực hành:
+Practices:
 
-- Dùng Timer/histogram thay log đồng bộ.
-- Tag có cardinality thấp: operation, collection, outcome.
-- Tránh tag document key/user ID/request ID.
-- Chọn tracing sampling phù hợp.
-- Đo overhead instrumentation nếu thay công cụ giữa baseline/candidate.
-- Không log OTP/session token, credential hoặc PII.
-- Đo payload bằng byte[] sẵn có nếu có thể.
+- Use Timers/histograms instead of synchronous logging.
+- Keep tag cardinality low: operation, collection, outcome.
+- Avoid tagging with document key, user ID, or request ID.
+- Choose appropriate trace sampling rates.
+- Measure instrumentation overhead if changing observability tools between baseline and candidate.
+- Never log OTPs, session tokens, credentials, or PII.
+- Measure payload sizes using already-available `byte[]` when possible.
 
-**Mức instrumentation cần tương đương production** nếu muốn kết quả có giá trị vận hành.
+**Instrumentation level should mirror production** if you want operationally meaningful numbers.
 
-## 30. Cache có thể tạo ra một “tối ưu” giả
+## 30. Caching Can Create a "False" Optimization
 
-Một cache hit không đi qua Couchbase. Nếu baseline không cache nhưng candidate có cache, độ trễ và SDK operations giảm có thể do cache, không phải do chuyển sang KV hoặc `lookupIn`.
+A cache hit never reaches Couchbase. If the baseline has no cache while the candidate enables caching, lower latency and fewer SDK operations may come from the cache rather than switching to KV or `lookupIn`.
 
-Báo:
+Report:
 
 - Cache enabled/disabled.
 - Hit/miss rate.
 - Warm/cold state.
-- TTL/invalidation.
-- Tác động tới consistency, revocation và authorization.
-- Requests/bytes xuống Couchbase khi cache miss.
+- TTL/invalidation rules.
+- Impact on consistency, revocation, and authorization.
+- Requests/bytes hitting Couchbase on cache misses.
 
-Không chấp nhận candidate p99 đẹp nếu cache trả session bị revoke hoặc order sai quyền.
+Never accept a candidate with great p99 if the cache serves revoked sessions or unauthorized orders.
 
-## 31. Bài tập tình huống
+## 31. Practice Scenario
 
-Một checkout-service có:
+A checkout service exposes:
 
 ~~~text
 GET /orders/{id}
@@ -813,7 +813,7 @@ GET /carts/{id}
 GET /reports/revenue?month=2026-11
 ~~~
 
-Dữ liệu:
+Data:
 
 ~~~text
 commerce.sales.orders
@@ -822,53 +822,52 @@ commerce.auth.sessions
 commerce.reporting.daily_totals
 ~~~
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Định nghĩa các ranh giới latency cần đo cho `GET /orders/{id}`.
-2. Giải thích vì sao p99 quan trọng hơn chỉ average.
-3. Thiết kế các load steps và cách đếm offered/completed throughput.
-4. Cho biết `contentAsBytes().length` là loại byte nào.
-5. Vì sao phải đo HTTP bytes và network egress riêng?
-6. Khi nào dùng `lookupIn` và cần đo gì để chứng minh lợi ích?
-7. SQL++ query theo customerId cần lưu plan/index/scan consistency nào?
-8. Vì sao không so `REQUEST_PLUS` và `NOT_BOUNDED` như hai phiên bản cùng contract?
-9. Với 20 order keys, chọn các mức concurrency nào để benchmark reactive?
-10. Khi `POST /orders/{id}/ship` dùng CAS, vì sao không được bỏ CAS để benchmark nhanh hơn?
-11. Nếu candidate có p99 tốt hơn nhưng timeout tăng, nên kết luận thế nào?
-12. Hãy lập bảng baseline gồm p50/p95/p99, goodput, error, logical bytes, wire bytes và resource usage.
+1. Define the latency boundaries to measure for `GET /orders/{id}`.
+2. Explain why p99 matters more than average alone.
+3. Design load steps and specify how to count offered vs. completed throughput.
+4. State what byte type `contentAsBytes().length` represents.
+5. Explain why HTTP bytes and network egress must be measured separately.
+6. When should `lookupIn` be used, and what must be measured to prove its benefit?
+7. Which plan, index, and scan consistency details must be recorded for the SQL++ query by `customerId`?
+8. Why cannot `REQUEST_PLUS` and `NOT_BOUNDED` be compared as two versions sharing the same contract?
+9. For 20 order keys, which concurrency levels would you choose to benchmark reactive reads?
+10. When `POST /orders/{id}/ship` uses CAS, why must CAS not be removed to benchmark faster?
+11. If a candidate has better p99 but higher timeouts, what should you conclude?
+12. Draft a baseline table including p50/p95/p99, goodput, errors, logical bytes, wire bytes, and resource usage.
 
-**Định hướng:** đo từng workload với bối cảnh xác định; giữ correctness/consistency; dùng phân bố latency, throughput hữu ích và bytes đúng tầng để ra quyết định tối ưu.
+**Guidance:** measure each workload under a well-defined context; preserve correctness and consistency; use latency distributions, useful throughput, and layer-accurate bytes to drive optimization decisions.
 
-## 32. Checklist trước production
+## 32. Production Pre-Flight Checklist
 
-- [ ] Use case, keyspace và response contract được ghi rõ.
-- [ ] Phân biệt HTTP, repository, SDK và server latency.
-- [ ] Có p50/p95/p99, số mẫu và cửa sổ đo.
-- [ ] Không lấy trung bình p99 của các instances.
-- [ ] Ghi offered, completed và goodput riêng.
-- [ ] Expected misses, business rejections, timeout và lỗi hạ tầng được phân loại.
-- [ ] Có retry/cancellation/in-flight stats.
-- [ ] Logical JSON bytes, HTTP bytes và network wire bytes không bị trộn.
-- [ ] Dùng đúng KiB/MiB/MB/Mbps và byte UTF-8.
-- [ ] Dataset size, body-size distribution và key popularity đại diện.
-- [ ] Tỷ lệ hit/miss, cache state và TTL được khóa.
-- [ ] Query plan/index/consistency được lưu khi dùng SQL++.
-- [ ] CAS/durability/transaction semantics giữ nguyên trước/sau.
-- [ ] Có warm-up và measurement windows ổn định.
-- [ ] Ghi JDK, Spring Data, SDK, Server version, TLS và topology.
-- [ ] Load generator đủ capacity, arrival model đã định.
-- [ ] Thử nhiều mức tải để phát hiện saturation.
-- [ ] Metrics tags cardinality thấp, không tiết lộ secrets.
-- [ ] Không để instrumentation tự làm sai kết quả.
-- [ ] Lưu report/histograms/config cùng run ID.
-- [ ] Candidate được kiểm thử correctness và error budget.
-- [ ] Không tuyên bố cải thiện chỉ dựa trên một số average.
+- [ ] Use case, keyspace, and response contract clearly documented.
+- [ ] HTTP, repository, SDK, and server latencies distinguished.
+- [ ] p50/p95/p99 recorded alongside sample count and measurement window.
+- [ ] Instance p99 values never averaged directly.
+- [ ] Offered load, completed throughput, and goodput recorded separately.
+- [ ] Expected misses, business rejections, timeouts, and infra errors classified.
+- [ ] Retry, cancellation, and in-flight stats captured.
+- [ ] Logical JSON bytes, HTTP bytes, and network wire bytes kept separate.
+- [ ] KiB/MiB/MB/Mbps and UTF-8 bytes used accurately.
+- [ ] Representative dataset size, body-size distribution, and key popularity.
+- [ ] Hit/miss ratio, cache state, and TTL locked down.
+- [ ] Query plan, indexes, and consistency saved when using SQL++.
+- [ ] CAS, durability, and transaction semantics kept identical before and after.
+- [ ] Warm-up and steady-state measurement windows established.
+- [ ] JDK, Spring Data, SDK, Server version, TLS, and topology recorded.
+- [ ] Load generator has sufficient capacity and a defined arrival model.
+- [ ] Multiple load levels tested to expose saturation.
+- [ ] Low-cardinality metric tags with no secrets exposed.
+- [ ] Instrumentation does not distort results.
+- [ ] Report, histograms, and configs archived with run ID.
+- [ ] Candidate verified for correctness and error budget compliance.
+- [ ] No improvement claimed based solely on a single average number.
 
-## 33. Tổng kết
+## 33. Summary
 
-Đo đường cơ sở trong **Spring Data Couchbase** là việc xác định và đo **đúng workload, đúng ranh giới và đúng đơn vị**, chứ không chỉ ghi trung bình mili giây cho một lệnh GET.
+Measuring a baseline in **Spring Data Couchbase** means defining and measuring the **right workload, right boundaries, and right units**, rather than just recording average milliseconds for a GET call.
 
-Ba trục phải được xem cùng nhau: **độ trễ p50/p95/p99**, **throughput hữu ích đi kèm tỷ lệ lỗi**, và **lượng byte ở logical payload/HTTP/network**. Baseline còn cần kiểm soát key distribution, document size, index/Query plan, consistency, CAS, TTL, reactive concurrency, retry, cache, topology và warm-up.
+Three axes must be viewed together: **p50/p95/p99 latency**, **useful throughput paired with error rates**, and **byte counts across logical payload, HTTP, and network layers**. A sound baseline also controls key distribution, document size, indexes/query plans, consistency, CAS, TTL, reactive concurrency, retries, caching, topology, and warm-up.
 
-Khi lưu được đường cơ sở có thể tái lập rồi so candidate trên cùng điều kiện, bạn mới có căn cứ chọn tối ưu đúng: KV theo key, SQL++ index, subdocument projection, giảm dữ liệu truyền, caching hợp lý hoặc tuning SDK. Một tối ưu có giá trị phải cải thiện hiệu năng **mà không làm sai tính nhất quán và yêu cầu nghiệp vụ**.
-
+Once a reproducible baseline is recorded and candidates are compared under identical conditions, you have solid evidence to pick the right optimization: key-based KV, SQL++ indexing, subdocument projection, payload reduction, safe caching, or SDK tuning. A valuable optimization improves performance **without breaking consistency or business requirements**.

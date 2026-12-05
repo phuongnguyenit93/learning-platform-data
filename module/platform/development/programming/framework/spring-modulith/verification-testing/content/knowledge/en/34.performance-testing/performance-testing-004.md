@@ -1,43 +1,43 @@
-# Giảm thời gian chuẩn bị database
+# Reducing Database Preparation Time
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân rã **thời gian chuẩn bị database cho `@ApplicationModuleTest`** thành khởi động database/container, tạo `DataSource`, chạy migration, dựng JPA metadata, seed fixture và cleanup.
-2. Chọn **cấp độ database phù hợp hợp đồng**: không cần DB, H2 in-memory với service/repository thật, hoặc PostgreSQL Testcontainers để kiểm chứng SQL và hành vi đặc thù engine.
-3. Viết JUnit dùng `@ApplicationModuleTest(STANDALONE)` với **JPA repository thật và Flyway migration**, kiểm tra row được commit và row bị rollback mà không nhầm `flush` với `commit`.
-4. Tránh chạy lại migration và mở container không cần thiết do context fragmentation, `@DirtiesContext`, khác profile, bean override hoặc JVM fork.
-5. Dùng test data **nhỏ, cục bộ, deterministic** thay cho một bộ seed toàn hệ thống; chọn `@Sql`, transaction rollback hay cleanup đã commit theo ý nghĩa test.
-6. Cấu hình Testcontainers có **lifecycle tương thích với Spring context cache**, tránh tái sử dụng `DataSource` trỏ tới container đã dừng.
-7. Đo riêng cold startup, migrations và per-test cleanup trên cùng môi trường trước khi tuyên bố đã cải thiện performance.
-8. Thiết lập checklist/quality gate CI mà không hy sinh kiểm chứng cấu trúc `ApplicationModules.verify()`, transaction, event hoặc integration với database thật.
+1. Decompose **database preparation time for `@ApplicationModuleTest`** into database/container startup, `DataSource` creation, running migrations, building JPA metadata, seeding fixtures, and cleanup.
+2. Choose **the database level matching the contract**: no DB, in-memory H2 with real services/repositories, or PostgreSQL Testcontainers to verify SQL and engine-specific behavior.
+3. Write JUnit tests using `@ApplicationModuleTest(STANDALONE)` with a **real JPA repository and Flyway migration**, verifying committed rows and rolled-back rows without confusing `flush` with `commit`.
+4. Avoid redundant migration runs and container launches caused by context fragmentation, `@DirtiesContext`, differing profiles, bean overrides, or JVM forks.
+5. Use **small, local, deterministic** test data instead of a system-wide seed; choose between `@Sql`, transaction rollback, or committed cleanup based on test semantics.
+6. Configure Testcontainers with a **lifecycle compatible with the Spring context cache**, avoiding reuse of a `DataSource` pointing to a stopped container.
+7. Measure cold startup, migrations, and per-test cleanup separately in the same environment before claiming performance gains.
+8. Establish CI checklists and quality gates without sacrificing `ApplicationModules.verify()`, transactions, events, or real-database integration verification.
 
-Bài thuộc chương **Performance tests** của lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**: kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`, các quy tắc phụ thuộc, `@ApplicationModuleTest`, sự kiện, cơ sở dữ liệu và tích hợp, kết hợp quality gate CI để ngăn phụ thuộc sai và hồi quy. **Trọng tâm duy nhất của bài là tối ưu thời gian chuẩn bị database**, không tối ưu câu SQL production hay làm benchmark tải HTTP.
+This lesson belongs to the **Performance tests** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** track: verifying architectural boundaries with `ApplicationModules`, dependency rules, `@ApplicationModuleTest`, events, databases, and integrations, combined with CI quality gates to prevent invalid dependencies and regressions. **The sole focus of this lesson is optimizing database preparation time**, not tuning production SQL queries or running HTTP load benchmarks.
 
-> **Phạm vi phiên bản:** Java 17+, Spring Boot 3.4–3.5, Spring Framework 6.2, Spring Modulith 1.3–1.4, Spring Data JPA, Flyway, JUnit Jupiter, H2 và Testcontainers. Mã dùng import Spring Boot 3.x; dự án Spring Boot 4/Modulith 2.x cần đối chiếu starter/import với BOM thực tế.
+> **Version scope:** Java 17+, Spring Boot 3.4–3.5, Spring Framework 6.2, Spring Modulith 1.3–1.4, Spring Data JPA, Flyway, JUnit Jupiter, H2, and Testcontainers. Code uses Spring Boot 3.x imports; projects on Spring Boot 4/Modulith 2.x should align starters and imports with their actual BOM.
 
-## 1. Xác định database đang tốn thời gian ở giai đoạn nào
+## 1. Identify Which Phase of Database Work Is Taking Time
 
-Một `@ApplicationModuleTest` có JPA thường phải chuẩn bị nhiều hơn một kết nối JDBC:
+An `@ApplicationModuleTest` with JPA usually prepares much more than a single JDBC connection:
 
 ```mermaid
 flowchart TD
-    J["JUnit cần ApplicationContext"] --> K{"Spring TestContext cache HIT?"}
-    K -->|"HIT"| M["Tái sử dụng context + DataSource"]
-    K -->|"MISS"| B["Bootstrap module và auto-config"]
-    B --> D["Bắt đầu DB hoặc Testcontainer nếu cần"]
-    D --> P["Khởi tạo DataSource/pool"]
+    J["JUnit needs ApplicationContext"] --> K{"Spring TestContext cache HIT?"}
+    K -->|"HIT"| M["Reuse context + DataSource"]
+    K -->|"MISS"| B["Bootstrap module and auto-config"]
+    B --> D["Start DB or Testcontainer if needed"]
+    D --> P["Initialize DataSource/pool"]
     P --> F["Flyway/Liquibase migrations"]
-    F --> H["Dựng EntityManagerFactory/JPA metadata"]
+    F --> H["Build EntityManagerFactory/JPA metadata"]
     H --> C["Cache ApplicationContext"]
     C --> M
-    M --> S["Chuẩn bị fixture từng test"]
-    S --> T["Chạy service/repository assertions"]
-    T --> X["Rollback hoặc cleanup fixture"]
+    M --> S["Prepare per-test fixture"]
+    S --> T["Run service/repository assertions"]
+    T --> X["Rollback or cleanup fixture"]
 ```
 
-Có thể mô hình hóa chi phí tương đối:
+You can model the relative cost as:
 
 \[
 T_{\mathrm{suite}} \approx
@@ -48,22 +48,22 @@ T_{\mathrm{container}} +
   (T_{\mathrm{fixture}}+T_{\mathrm{case}}+T_{\mathrm{cleanup}})
 \]
 
-Đây là **mô hình để điều tra**, không phải công thức cộng thời gian chính xác: container có thể được chia sẻ, migration chỉ làm việc khi DB có schema tương thích và các bước có thể xảy ra xen kẽ.
+This is an **investigative model**, not an exact additive timing formula: containers can be shared, migrations only apply work when the schema needs updating, and steps may overlap.
 
-| Thành phần | Dấu hiệu chi phí | Việc nên đo |
+| Component | Cost symptom | What to measure |
 | --- | --- | --- |
-| Image pull / Docker / container startup | Chậm rõ ở cold run, nhanh hơn ở run sau | Thời gian tạo PostgreSQL container, số container được tạo |
-| `DataSource` / connection pool | Connection timeouts, mở kết nối lặp | Thời gian connection đầu tiên, pool logs |
-| Flyway/Liquibase | Context khởi tạo bị giữ lâu ở `migrate()` | Số version và thời gian migration, số lần thực thi |
-| Hibernate/JPA metadata | Mỗi context phải xây `EntityManagerFactory` | Thời gian JPA initialization và số entity được scan |
-| Fixture | `@BeforeEach` hoặc `@Sql` tải hàng nghìn row mỗi method | Tổng số row insert/delete và thời gian fixture |
-| Cleanup | `TRUNCATE`, recreate schema, `@DirtiesContext` mỗi test | Chi phí mỗi lượt cleanup và cold rebootstrap |
+| Image pull / Docker / container startup | Noticeably slow on cold runs, faster on subsequent runs | Time to start PostgreSQL container, number of containers created |
+| `DataSource` / connection pool | Connection timeouts, repeated connection openings | First connection time, pool logs |
+| Flyway/Liquibase | Context startup pauses inside `migrate()` | Migration version count, duration, execution count |
+| Hibernate/JPA metadata | Each context builds an `EntityManagerFactory` | JPA initialization time and scanned entity count |
+| Fixture | `@BeforeEach` or `@Sql` loads thousands of rows per method | Total rows inserted/deleted and fixture time |
+| Cleanup | `TRUNCATE`, schema recreation, `@DirtiesContext` per test | Cost per cleanup cycle and cold rebootstrap |
 
-**Nguyên tắc đầu tiên:** xác định phần nào chậm trước khi tối ưu. Nếu chậm vì migration chạy lại 20 lần, đổi Hikari pool size không giải quyết căn nguyên; nếu chậm vì mỗi test nạp 100.000 row, tăng TestContext cache cũng không giúp nhiều.
+**First principle:** pinpoint what is slow before optimizing. If tests are slow because migrations run 20 times, changing the Hikari pool size will not fix the root cause; if tests are slow because every test inserts 100,000 rows, enlarging the TestContext cache will not help much either.
 
-## 2. Mô hình JPA nhỏ, nhưng kiểm chứng persistence thật
+## 2. A Small JPA Model That Still Verifies Real Persistence
 
-Giả sử có module `orders`, còn `catalog` và `notifications` không cần bootstrap trong bài kiểm thử database của orders:
+Suppose we have an `orders` module, while `catalog` and `notifications` do not need to bootstrap in `orders`'s database tests:
 
 ```text
 src/main/java/com/acme/shop/
@@ -90,9 +90,9 @@ src/test/resources/
 └── application-postgres-db.properties
 ```
 
-Trong `@ApplicationModuleTest(STANDALONE)`, Spring Modulith giới hạn component scanning và entity scanning theo module `orders`; **repository và entity của orders vẫn là thật**, còn implementation ở module không được chọn không cần khởi tạo. **Không** dùng `@MockBean` hoặc `@MockitoBean` cho repository đang được kiểm chứng.
+In `@ApplicationModuleTest(STANDALONE)`, Spring Modulith restricts component scanning and entity scanning to the `orders` module; **`orders`'s repository and entity remain real**, while implementations in unselected modules do not need to start. **Do not** use `@MockBean` or `@MockitoBean` on the repository under verification.
 
-### Ứng dụng và dependency
+### Application and Dependencies
 
 ```java
 // src/main/java/com/acme/shop/ShopApplication.java
@@ -110,7 +110,7 @@ public class ShopApplication {
 }
 ```
 
-Gradle Groovy DSL; giả định Spring Boot và Spring Modulith BOM đang quản lý phiên bản tương thích:
+Gradle Groovy DSL; assuming Spring Boot and Spring Modulith BOMs manage compatible versions:
 
 ```groovy
 dependencies {
@@ -122,7 +122,7 @@ dependencies {
     testImplementation 'org.springframework.modulith:spring-modulith-starter-test'
     testRuntimeOnly 'com.h2database:h2'
 
-    // Chỉ cần nếu chạy biến thể PostgreSQL Testcontainers ở mục 7:
+    // Only needed if running the PostgreSQL Testcontainers variant in section 7:
     testImplementation 'org.springframework.boot:spring-boot-testcontainers'
     testImplementation 'org.testcontainers:postgresql'
     testRuntimeOnly 'org.postgresql:postgresql'
@@ -130,9 +130,9 @@ dependencies {
 }
 ```
 
-H2 phục vụ **database test nhanh**; Testcontainers và PostgreSQL driver là dependency cho **nhóm compatibility/integration**. Không cần đưa PostgreSQL container vào mọi test chỉ vì production dùng PostgreSQL, nhưng không được dùng H2 làm bằng chứng cho mọi đặc tính SQL của PostgreSQL.
+H2 serves **fast database tests**; Testcontainers and the PostgreSQL driver are dependencies for **compatibility/integration groups**. You do not need to put a PostgreSQL container in every test just because production runs PostgreSQL, nor may you treat H2 as proof of PostgreSQL-specific SQL behavior.
 
-### Schema migration tối thiểu
+### Minimal Schema Migration
 
 ```sql
 -- src/main/resources/db/migration/V1__create_purchase_orders.sql
@@ -144,9 +144,9 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-DDL này được chọn để minh họa trên H2 và PostgreSQL. Khi production có kiểu dữ liệu, index, collation hoặc function riêng, migration cần được kiểm chứng trên **engine production**, không chỉ H2.
+This DDL is chosen to run identically on both H2 and PostgreSQL for illustration. When production uses vendor-specific types, indexes, collations, or functions, migrations must be verified against the **production engine**, not H2 alone.
 
-### Entity và repository
+### Entity and Repository
 
 ```java
 // src/main/java/com/acme/shop/orders/internal/PurchaseOrder.java
@@ -203,9 +203,9 @@ interface PurchaseOrderRepository
 }
 ```
 
-Repository ở `orders.internal`, không bị đưa thành API liên module. Test sẽ dùng `JdbcTemplate` **chỉ để quan sát DB sau khi use case kết thúc**, không khiến controller/application service phụ thuộc JDBC.
+The repository stays in `orders.internal`, not exposed as a cross-module API. Tests will use `JdbcTemplate` **solely to observe the DB after the use case finishes**, without coupling controllers or application services to JDBC.
 
-### Transactional application service
+### Transactional Application Service
 
 ```java
 // src/main/java/com/acme/shop/orders/OrderPlacement.java
@@ -240,8 +240,8 @@ class DefaultOrderPlacement implements OrderPlacement {
         PurchaseOrder saved = orders.saveAndFlush(
                 new PurchaseOrder(sku, quantity));
 
-        // Fault injection CHỈ cho ví dụ rollback, không phải
-        // business rule nên giữ trong code production thật.
+        // Fault injection ONLY for the rollback demo, not a
+        // business rule to keep in real production code.
         if ("ROLLBACK-DEMO".equals(sku)) {
             throw new IllegalStateException("ROLLBACK_DEMO");
         }
@@ -251,20 +251,20 @@ class DefaultOrderPlacement implements OrderPlacement {
 }
 ```
 
-`saveAndFlush()` buộc Hibernate đồng bộ SQL xuống database trong transaction; **flush không phải commit**. Khi service trả bình thường và không có transaction bao quanh từ phía test, Spring transaction interceptor mới commit. Khi ném unchecked exception sau flush, transaction **rollback** và row không được lưu bền vững.
+`saveAndFlush()` forces Hibernate to synchronize SQL to the database inside the transaction; **a flush is not a commit**. Only when the service returns normally without an enclosing test-managed transaction does the Spring transaction interceptor commit. When an unchecked exception is thrown after flushing, the transaction **rolls back** and the row is not durably persisted.
 
-**Giới hạn học thuật:** fault injection qua SKU là mô phỏng để dễ kiểm tra rollback, không phải thiết kế production. Trong dự án thật, thay bằng lỗi nghiệp vụ/adapter có thể gây rollback theo use case và kiểm tra quy tắc rollback tương ứng.
+**Pedagogical note:** SKU-based fault injection is a simulation to make rollback easy to verify, not a production design. In real projects, trigger rollback via genuine domain/adapter failures and test the corresponding rollback rules.
 
-## 3. Tạo schema một lần theo context, không tạo lại theo từng test
+## 3. Create the Schema Once Per Context, Not Once Per Test
 
-Với Spring Boot, Flyway là cơ chế migration ở thời điểm application context chuẩn bị database. Cách tổ chức cho test nhanh:
+With Spring Boot, Flyway serves as the migration mechanism when the application context prepares the database. How to organize fast tests:
 
-1. **Migration có version** mô tả schema ứng dụng.
-2. `spring.jpa.hibernate.ddl-auto=validate` xác minh entity và schema tương thích ở mức Hibernate hỗ trợ, thay vì âm thầm tạo lại bảng bằng `create-drop`.
-3. Test context được **cache khi cùng cấu hình**; database H2 in-memory của context được giữ cùng `DataSource`.
-4. Mỗi test chỉ chuẩn bị **dữ liệu tối thiểu cần thiết**, không chạy lại toàn bộ DDL.
+1. **Versioned migrations** describe the application schema.
+2. `spring.jpa.hibernate.ddl-auto=validate` verifies entity-to-schema compatibility at Hibernate's validation level instead of silently recreating tables via `create-drop`.
+3. Test contexts are **cached when configurations match**; the context's in-memory H2 database stays tied to its `DataSource`.
+4. Each test prepares only **the minimal required data**, without re-running full DDL.
 
-Ví dụ profile:
+Example profile:
 
 ```properties
 # src/test/resources/application-module-db.properties
@@ -277,38 +277,38 @@ logging.level.org.springframework.test.context.cache=DEBUG
 logging.level.org.flywaydb=INFO
 ```
 
-`spring.datasource.generate-unique-name=true` giúp embedded datasource được đặt tên riêng theo cấu hình khởi tạo thay vì cùng trỏ vào một database H2 cố định không mong muốn. **Trong cùng cached context**, các test vẫn nhìn **cùng database**, do đó cần isolation/cleanup ở mục 5. Đây là cách tránh nguy cơ hai **context khác nhau** đụng vào cùng tên H2 trong bộ test minh họa; nó không thay thế transaction isolation.
+`spring.datasource.generate-unique-name=true` ensures each embedded datasource receives a unique name per context initialization instead of unintentionally pointing at one fixed H2 database. **Within the same cached context**, tests still share **the same database**, which is why the isolation/cleanup strategies in section 5 are required. This prevents two **different contexts** from colliding on the same H2 name in the sample suite; it does not replace transaction isolation.
 
-### Không kết hợp hai công cụ sinh schema một cách mù quáng
+### Do Not Blindly Mix Two Schema-Generation Tools
 
-Tránh cấu hình kiểu:
+Avoid configurations like:
 
 ```properties
-# Cấu hình cần review, không dùng trong profile minh họa:
+# Configuration needing review; not used in the demo profile:
 # spring.jpa.hibernate.ddl-auto=create-drop
 # spring.flyway.enabled=true
 # spring.sql.init.mode=always
 ```
 
-Khi vừa có Flyway, Hibernate schema generation và `schema.sql`, rất dễ gặp chi phí lặp, khác biệt thứ tự chạy và schema test không giống production. Spring Boot khuyến nghị không trộn nhiều cơ chế khởi tạo database nếu không có lý do cụ thể.
+Combining Flyway, Hibernate schema generation, and `schema.sql` easily causes duplicate work, ordering discrepancies, and test schemas that diverge from production. Spring Boot advises against mixing multiple database initialization mechanisms without a specific reason.
 
-**Không tắt Flyway trên toàn bộ integration tests chỉ để nhanh**. Nếu mục tiêu là chứng minh migration production chạy được, Flyway bắt buộc phải hiện diện. Nếu một nhóm test chỉ kiểm tra algorithm không liên quan DB, hãy chuyển nhóm đó sang **unit/module test không bootstrap database**, thay vì để một context database nhưng vô hiệu migration một cách không được kiểm soát.
+**Do not disable Flyway across all integration tests just for speed.** If the goal is proving production migrations run cleanly, Flyway must be active. If a group of tests only checks algorithms unrelated to the DB, move them to **unit/module tests that do not bootstrap a database**, rather than keeping a database context with migrations arbitrarily turned off.
 
-### Modulith giới hạn module, nhưng migration script có phạm vi riêng
+### Modulith Scopes Modules, but Migration Scripts Have Their Own Scope
 
-`STANDALONE` giới hạn Spring components/entity scan theo module được chọn. Nó **không tự động đảm bảo** Flyway chỉ chạy SQL migration của `orders`: Flyway đọc các location được cấu hình, ví dụ `classpath:db/migration`.
+`STANDALONE` narrows Spring components and entity scanning to the selected module. It **does not automatically ensure** Flyway runs only `orders`'s SQL migrations: Flyway reads its configured locations, such as `classpath:db/migration`.
 
-Nếu ứng dụng lớn đặt migration của mọi module cùng một location, test `orders` vẫn có thể phải kiểm tra/chạy nhiều migration không cần cho entities của orders. Những lựa chọn **cần thiết kế nhất quán**:
+If a large application stores every module's migrations in a single location, an `orders` test may still validate/run migrations unrelated to `orders` entities. Options that **require consistent design**:
 
-- Duy trì migration của toàn ứng dụng và trả chi phí cho các test kiểm tra schema production.
-- Phân chia migration locations theo module/schema **khi kiến trúc database thực sự hỗ trợ**, đồng thời khai báo location test/production có chủ đích.
-- Dùng một schema fixture nhỏ cho test cấp thấp không có trách nhiệm kiểm tra migration, **nhưng giữ một nhóm migration integration tests riêng trong CI**.
+- Keep full-application migrations and pay the cost in tests verifying the production schema.
+- Split migration locations per module/schema **when the database architecture truly supports it**, configuring test/production locations intentionally.
+- Use a small schema fixture for lower-level tests not tasked with verifying migrations, **while keeping a dedicated migration integration test suite in CI**.
 
-Không tự gán `spring.flyway.locations` trỏ chỉ vào `orders` nếu repository thực đang có khóa ngoại hoặc shared tables ở module khác; làm vậy có thể tạo **test database không đại diện hệ thống**.
+Do not blindly point `spring.flyway.locations` at `orders` alone if the real repository relies on foreign keys or shared tables in other modules; doing so creates a **test database that misrepresents the real system**.
 
-## 4. JUnit kiểm chứng commit và rollback với chi phí setup tối thiểu
+## 4. JUnit Verification of Commit and Rollback with Minimal Setup Cost
 
-Đặt `OrdersDatabaseTests` trong package `com.acme.shop.orders`, để `@ApplicationModuleTest` chọn đúng module. Test **không dùng `@Transactional` ở cấp class**, bởi mục tiêu là quan sát transaction của **service**, không phải một test transaction chưa commit.
+Place `OrdersDatabaseTests` in package `com.acme.shop.orders` so `@ApplicationModuleTest` selects the right module. The test **does not put `@Transactional` at the class level**, because the goal is observing the **service's** transaction rather than an uncommitted test transaction.
 
 ```java
 // src/test/java/com/acme/shop/orders/OrdersDatabaseTests.java
@@ -383,37 +383,37 @@ class OrdersDatabaseTests {
 }
 ```
 
-Trong test:
+In this test:
 
-1. Database/schema được tạo và migrate **khi context khởi tạo**, không tạo bảng trong `@BeforeEach`.
-2. `@Sql` trước test dọn dữ liệu còn sót, giúp mỗi method có baseline xác định.
-3. Service thật sử dụng `@Transactional`; test không bọc ngoài bởi test-managed transaction nên một lời gọi thành công có thể commit trước khi test đọc JDBC.
-4. `@Sql` sau test dọn fixture, hạn chế dữ liệu rò sang lớp test khác dùng chung context.
-5. `SqlConfig.TransactionMode.ISOLATED` yêu cầu các script cleanup chạy trong transaction riêng được commit; điều này **khác** với việc cleanup vô tình tham gia một test transaction sắp rollback.
+1. The database/schema is created and migrated **when the context starts**, rather than creating tables in `@BeforeEach`.
+2. `@Sql` before each test clears leftover data, giving every method a deterministic baseline.
+3. The real service uses `@Transactional`; because no test-managed transaction wraps it, a successful call commits before JDBC reads the table.
+4. `@Sql` after each test cleans up the fixture, preventing data leaks into other test classes sharing the context.
+5. `SqlConfig.TransactionMode.ISOLATED` requires cleanup scripts to run in their own committed transaction; this **differs** from cleanup accidentally joining a test transaction about to roll back.
 
-**Có một đánh đổi có chủ đích:** hai câu `DELETE` mỗi test là dễ hiểu và ổn định với bảng nhỏ, nhưng không phải công thức nhanh nhất cho mọi dự án. Nếu mỗi method cần transaction rollback thuần túy, có thể chọn phương án ở mục 5. Nếu nhiều bảng có khóa ngoại, cần cleanup có thứ tự hoặc dùng fixture builder/transaction phù hợp.
+**An intentional trade-off:** two `DELETE` statements per test are clear and reliable for small tables, though not the fastest pattern for every project. When a method only needs pure transaction rollback, use the approach in section 5. When multiple tables have foreign keys, perform ordered cleanup or use an appropriate fixture builder/transaction strategy.
 
-### Vì sao không assert một ID cố định?
+### Why Not Assert a Fixed ID?
 
-Với identity column, ID có thể tiếp tục tăng ngay cả khi row bị rollback hoặc bảng bị xóa dữ liệu. Đừng viết `assertThat(id).isEqualTo(1L)` trừ khi test đang kiểm tra **chính sách ID generation**. Hãy dùng ID thực sự trả về để truy vấn row tương ứng.
+With an identity column, IDs can keep incrementing even after a row rolls back or rows are deleted. Avoid `assertThat(id).isEqualTo(1L)` unless the test is specifically verifying **ID generation policy**. Query using the returned ID instead.
 
-### Khi nào bài test trên không nên chạy song song?
+### When Should the Test Above Not Run in Parallel?
 
-Hai method dùng cùng schema và `DELETE FROM purchase_orders`; nếu chúng chạy song song trong cùng context, một test có thể xóa row của test khác. Với kiểu cleanup này hãy **chạy tuần tự**, hoặc dùng dataset partition/schema/database riêng cho từng test khi thực sự cần parallelism.
+Both methods share the same schema and execute `DELETE FROM purchase_orders`; if they run concurrently against the same context, one test can delete another's rows. With this cleanup style, **run them sequentially**, or partition datasets/schemas/databases per test if parallelism is truly required.
 
-## 5. Dọn dữ liệu rẻ hơn: rollback test transaction hay cleanup đã commit?
+## 5. Cheaper Data Cleanup: Test Transaction Rollback or Committed Cleanup?
 
-Không có một phương pháp cleanup đúng cho mọi loại kiểm thử. Quan trọng là **điều bạn cần chứng minh**.
+No single cleanup technique fits every test type. What matters is **what you need to prove**.
 
-| Mục tiêu | Cách thường phù hợp | Rủi ro cần nhớ |
+| Goal | Usually suitable approach | Risk to remember |
 | --- | --- | --- |
-| Kiểm tra repository query, mapping, validation trong một thread | Test `@Transactional` + rollback mặc định | Không chứng minh commit thật hoặc callback `AFTER_COMMIT` |
-| Kiểm tra transaction của service commit/rollback | Test không `@Transactional`; fixture cleanup độc lập | Cần chủ động xóa dữ liệu sau method |
-| Kiểm tra HTTP qua `RANDOM_PORT` | Database cleanup thật/fixture cô lập | Test thread transaction **không truyền** sang server thread |
-| Kiểm tra PostgreSQL constraints, locks, sequence, isolation level | PostgreSQL Testcontainers và các transaction riêng | Chạy chậm hơn H2; cần cleanup và lifecycle đúng |
-| Kiểm tra event `AFTER_COMMIT` | Transaction của use case commit thực, quan sát listener/outcome | Test `@Transactional` rollback có thể ngăn listener chạy |
+| Verify repository queries, mappings, validation in one thread | `@Transactional` test + default rollback | Does not prove real commit or `AFTER_COMMIT` callbacks |
+| Verify service transaction commit/rollback | Non-`@Transactional` test; independent fixture cleanup | Must explicitly delete data after the method |
+| Verify HTTP via `RANDOM_PORT` | Real DB cleanup / isolated fixtures | Test-thread transaction **does not propagate** to server threads |
+| Verify PostgreSQL constraints, locks, sequences, isolation levels | PostgreSQL Testcontainers and separate transactions | Slower than H2; requires proper cleanup and lifecycle |
+| Verify `AFTER_COMMIT` events | Use-case transaction commits for real; observe listener/outcome | `@Transactional` test rollback can prevent listeners from firing |
 
-### Phương án nhanh cho test **chỉ cần rollback cuối method**
+### Fast Option for Tests **That Only Need Rollback at Method End**
 
 ```java
 // src/test/java/com/acme/shop/orders/OrdersRollbackOnlyTests.java
@@ -450,29 +450,29 @@ class OrdersRollbackOnlyTests {
                 Integer.class, id);
 
         assertThat(count).isEqualTo(1);
-        // Spring TestContext rollback test transaction
-        // khi method kết thúc theo mặc định.
+        // Spring TestContext rolls back the test transaction
+        // when the method completes by default.
     }
 }
 ```
 
-Đây là bài test **hợp lệ cho nghiệp vụ/persistence trong transaction hiện tại**, nhưng **không chứng minh service đã commit**. `OrderPlacement.place(...)` thường dùng propagation `REQUIRED` và **join test-managed transaction**; JDBC trong cùng transaction có thể thấy row chưa commit. Cuối method, TestContext rollback.
+This is a **valid test for business/persistence logic inside the active transaction**, but **does not prove the service committed**. `OrderPlacement.place(...)` normally uses `REQUIRED` propagation and **joins the test-managed transaction**; JDBC in the same transaction sees uncommitted rows. At method end, TestContext rolls back.
 
-Đừng dùng test này để khẳng định listener `AFTER_COMMIT`, outbox event registry hoặc HTTP request qua server thread đã hoàn tất.
+Never use this test to claim that `AFTER_COMMIT` listeners, outbox event registries, or HTTP requests on a server thread completed durably.
 
-### Tối ưu fixture thay vì khởi tạo database lại
+### Optimize Fixtures Instead of Reinitializing the Database
 
-Thứ tự lựa chọn thường nên là:
+The typical order of preference should be:
 
-1. **Không cần seed:** tạo dữ liệu cần test bằng một lời gọi service hoặc repository.
-2. **Seed 1–10 row:** dùng `@Sql` hoặc fixture builder đơn giản và khóa chính/unique keys rõ ràng.
-3. **Dataset có nhiều quan hệ:** dùng builder có transaction/batch insert hoặc một SQL script nhỏ theo test class.
-4. **Dataset rất lớn để benchmark:** tách thành **performance/scale test riêng**; không nạp vào mọi `@ApplicationModuleTest`.
+1. **No seed needed:** create required data via a single service or repository call.
+2. **1–10 seed rows:** use `@Sql` or a simple fixture builder with explicit primary/unique keys.
+3. **Dataset with many relationships:** use a transactional/batch-insert builder or a small SQL script per test class.
+4. **Very large datasets for benchmarking:** isolate into a **dedicated performance/scale test**; never load them in every `@ApplicationModuleTest`.
 
-Tránh pattern sau:
+Avoid this pattern:
 
 ```java
-// ANTI-PATTERN: mỗi method nạp lại cả dữ liệu công ty.
+// ANTI-PATTERN: every method reloads the entire company's data.
 @BeforeEach
 void seedAllModules() {
     loadAllOrders();
@@ -482,62 +482,62 @@ void seedAllModules() {
 }
 ```
 
-Đoạn trên là **pseudocode**, không thuộc mã mẫu. Nó làm chi phí fixture tỷ lệ với số method và kéo nhiều module không liên quan vào một bài test `orders`.
+The snippet above is **pseudocode**, not part of the sample source. It makes fixture cost scale with method count and drags unrelated modules into an `orders` test.
 
-**Không bỏ migration chỉ vì seed đã có DDL trong SQL file.** Phân chia rõ **schema migration** (versioned, ở context setup) và **test data fixture** (nhỏ, có thể cleanup).
+**Do not skip migrations just because seed SQL files contain DDL.** Keep **schema migrations** (versioned, at context setup) clearly separated from **test data fixtures** (small, easily cleaned up).
 
-## 6. Tránh migration/container khởi động lặp vì context fragmentation
+## 6. Avoid Repeated Migrations and Container Starts from Context Fragmentation
 
-Spring TestContext cache lưu `ApplicationContext` trong **cùng JVM test worker**, dựa trên cấu hình hiệu dụng. Với JPA, mỗi context khác có thể phải tạo pool, Hibernate metadata và migration state riêng; nếu container được quản lý theo context, nó cũng có thể khởi động lại.
+The Spring TestContext cache stores `ApplicationContext` instances within **the same test worker JVM**, keyed by effective configuration. With JPA, each distinct context may build its own pool, Hibernate metadata, and migration state; if a container is context-scoped, it may also restart.
 
-Những nguyên nhân thường gặp:
+Common causes:
 
-| Thay đổi ở test | Hệ quả có thể xảy ra | Biện pháp |
+| Change in test | Possible consequence | Mitigation |
 | --- | --- | --- |
-| `@ActiveProfiles("module-db")` ở A, profile khác ở B | Context cache key khác | Dùng profile chung cho các test thật sự tương đương |
-| `@TestPropertySource` riêng từng class | Mỗi class có thể có context khác | Chuyển cấu hình chung vào một profile/file dùng chung |
-| `@MockitoBean` khác kiểu/tên field/qualifier | `contextCustomizers` khác | Chuẩn hóa mock ở **đúng API boundary** |
-| `@DirtiesContext` sau mỗi test | Context đóng/mở lại; database in-memory có thể mất state | Dùng transaction rollback hoặc cleanup fixture |
-| Chạy mỗi class ở một JVM fork | Cache không chia sẻ giữa process | Cân đối fork/parallel policy |
-| `@Import` cấu hình Testcontainers khác nhau | Context + container lifecycle có thể tách | Dùng một test configuration chung khi hợp đồng giống nhau |
-| `STANDALONE` so với `ALL_DEPENDENCIES` | Nhiều module/repository/entity, tăng setup | Chỉ mở scope khi đang kiểm tra integration thực |
+| `@ActiveProfiles("module-db")` in A, different profile in B | Different context cache key | Share a profile across genuinely equivalent tests |
+| Class-specific `@TestPropertySource` | Each class gets a separate context | Move shared properties into a shared profile/file |
+| `@MockitoBean` with different type/field name/qualifier | Different `contextCustomizers` | Standardize mocks at **the right API boundary** |
+| `@DirtiesContext` after every test | Context closes/restarts; in-memory DB may lose state | Use transaction rollback or fixture cleanup |
+| Running every class in its own JVM fork | Cache is not shared across processes | Balance fork and parallelization policies |
+| Different `@Import` Testcontainers configurations | Context and container lifecycles split | Share one test configuration when contracts match |
+| `STANDALONE` vs `ALL_DEPENDENCIES` | More modules/repositories/entities, heavier setup | Widen scope only when testing real integration |
 
-### Đừng dùng `@DirtiesContext` như nút “reset database”
+### Do Not Use `@DirtiesContext` as a “Reset Database” Button
 
 ```java
-// TRÁNH khi chỉ cần xóa vài row test:
+// AVOID when you only need to delete a few test rows:
 @org.springframework.test.annotation.DirtiesContext(
         classMode = org.springframework.test.annotation
                 .DirtiesContext.ClassMode.AFTER_CLASS)
 ```
 
-Context invalidation có thể dẫn đến **khởi tạo lại `DataSource`, JPA và Flyway**, đắt hơn rất nhiều so với xóa vài row. `@DirtiesContext` chỉ nên dùng khi **toàn context thật sự không còn an toàn để tái sử dụng**.
+Context invalidation can force **re-initialization of `DataSource`, JPA, and Flyway**, which is orders of magnitude more expensive than deleting a few rows. `@DirtiesContext` should only be used when **the entire context is genuinely no longer safe to reuse**.
 
-### Chú ý tên H2 database
+### Watch H2 Database Names
 
-Một anti-pattern:
+An anti-pattern:
 
 ```properties
-# Có thể gây state bleed nếu nhiều context cùng tên DB trong cùng JVM:
+# Can cause state bleed if multiple contexts share the same DB name in one JVM:
 spring.datasource.url=jdbc:h2:mem:orders_shared;DB_CLOSE_DELAY=-1
 ```
 
-Nếu nhiều context khác nhau dùng cùng named in-memory H2 database, và connection close không làm database biến mất, migrations/schema/fixtures có thể chia sẻ state ngoài ý muốn. Không “tăng reuse” bằng cách gắn mọi test vào một URL H2 cố định nếu các test không thống nhất lifecycle và cleanup.
+If multiple distinct contexts point to the same named in-memory H2 database, and closing connections leaves the database alive, migrations, schemas, and fixtures can leak state unintentionally. Do not try to “increase reuse” by pinning every test to a fixed H2 URL without unified lifecycle and cleanup.
 
-Ở ví dụ chính, `spring.datasource.generate-unique-name=true` là giải pháp thuận tiện để từng embedded DB context nhận tên riêng, còn **reuse trong cùng context** do TestContext cache đảm trách.
+In the main example, `spring.datasource.generate-unique-name=true` gives each embedded DB context its own name cleanly, while **reuse within the same context** is handled by the TestContext cache.
 
-## 7. PostgreSQL Testcontainers: trả chi phí khi cần engine thật
+## 7. PostgreSQL Testcontainers: Pay the Cost When You Need the Real Engine
 
-H2 có thể kiểm tra JPA mapping và phần lớn luồng dữ liệu cơ bản nhanh, nhưng **không thay thế** PostgreSQL khi dùng:
+H2 can verify JPA mappings and most basic data flows quickly, yet **cannot replace** PostgreSQL when you rely on:
 
-- PostgreSQL-specific data types (`jsonb`, array, enum), functions, constraints, indexes.
-- Native SQL, transaction isolation, locking, `ON CONFLICT`, `RETURNING`.
-- Flyway migration có SQL chỉ chạy trên PostgreSQL.
-- Kịch bản event/outbox hoặc concurrent transactions phụ thuộc hành vi engine.
+- PostgreSQL-specific data types (`jsonb`, arrays, enums), functions, constraints, or indexes.
+- Native SQL, transaction isolation, locking, `ON CONFLICT`, or `RETURNING`.
+- Flyway migrations containing PostgreSQL-only SQL.
+- Event/outbox or concurrent transaction scenarios sensitive to engine semantics.
 
-Khi cần, viết một **integration test nhóm riêng** với container sống cùng `ApplicationContext`, thay vì tạo một container PostgreSQL mới cho mỗi test method.
+When needed, write a **dedicated integration test group** whose container lives alongside the `ApplicationContext`, rather than spinning up a new PostgreSQL container for every test method.
 
-### Container là Spring test bean
+### Container as a Spring Test Bean
 
 ```java
 // src/test/java/com/acme/shop/orders/PostgresTestConfig.java
@@ -561,9 +561,9 @@ class PostgresTestConfig {
 }
 ```
 
-Spring Boot 3.5 có hỗ trợ quản lý container dưới dạng Spring bean: container bean được khởi động trước những bean phụ thuộc và được dừng sau khi Spring context bị đóng. `@ServiceConnection` cấp connection details cho `DataSource`, tránh hardcode port/password hoặc tự viết `@DynamicPropertySource` cho ví dụ này.
+Spring Boot 3.5 supports managing containers as Spring beans: the container bean starts before dependent beans and stops after the Spring context closes. `@ServiceConnection` supplies connection details to `DataSource`, avoiding hardcoded ports/passwords or custom `@DynamicPropertySource` boilerplate in this example.
 
-### JUnit integration sử dụng PostgreSQL thật
+### JUnit Integration Test Using Real PostgreSQL
 
 ```java
 // src/test/java/com/acme/shop/orders/
@@ -626,14 +626,14 @@ spring.flyway.enabled=true
 spring.sql.init.mode=never
 ```
 
-**Điểm thực tiễn:** `org.flywaydb:flyway-database-postgresql` có thể cần cho Flyway bản mới khi dùng PostgreSQL. Container phải có Docker/compatible container runtime trên máy/CI runner. Chọn image đã được kiểm thử và có chính sách cập nhật bảo mật; đừng lấy image version chỉ theo ví dụ nếu production đang dùng major version khác.
+**Practical notes:** `org.flywaydb:flyway-database-postgresql` may be required by newer Flyway releases when targeting PostgreSQL. The machine or CI runner must have Docker or a compatible container runtime. Choose a tested image with security update policies; do not copy the example image version blindly if production uses a different major version.
 
-### Tránh lifecycle container ngắn hơn cached context
+### Avoid Container Lifecycles Shorter Than the Cached Context
 
-Một cấu hình như:
+A configuration such as:
 
 ```java
-// DỄ GÂY LỖI khi cache context sống qua nhiều lớp:
+// ERROR-PRONE when a cached context outlives multiple classes:
 @Testcontainers
 class SomeTest {
     @Container
@@ -641,26 +641,26 @@ class SomeTest {
 }
 ```
 
-được Testcontainers JUnit extension quản lý theo vòng đời class, trong khi Spring có thể **cache ApplicationContext lâu hơn lớp đó**. Lớp test kế tiếp tái sử dụng context có `DataSource` trỏ đến container đã dừng.
+is managed by the Testcontainers JUnit extension on a per-class lifecycle, whereas Spring may **cache the ApplicationContext longer than that class**. The next test class then reuses a context whose `DataSource` points to a stopped container.
 
-Với nhiều lớp chia sẻ một database integration context, ưu tiên **container Spring-managed `@Bean` + `@ServiceConnection`** hoặc cấu hình `@ImportTestcontainers` phù hợp theo Spring Boot. Đừng tự giữ một static container “vĩnh viễn” mà không có cleanup hoặc phụ thuộc vào cơ chế reusable containers cho CI.
+When multiple classes share a database integration context, prefer a **Spring-managed container `@Bean` + `@ServiceConnection`** or Spring Boot's `@ImportTestcontainers` configuration. Do not maintain an unmanaged “forever” static container without cleanup, nor rely on reusable containers as a default CI strategy.
 
-### Có nên bật `withReuse(true)`?
+### Should You Enable `withReuse(true)`?
 
-Testcontainers có cơ chế container reuse phục vụ phát triển cục bộ tùy cấu hình, nhưng **không phải chiến lược isolation mặc định cho CI**. Dùng lại container giữa nhiều lần build có thể giữ schema, data và publication state của build trước; cần chính sách reset/bảo mật rõ ràng. Trước hết hãy tận dụng **context cache trong cùng test run** và cleanup fixture, rồi mới cân nhắc reuse ngoài process khi có bằng chứng và kiểm soát chặt.
+Testcontainers offers container reuse for local development depending on environment setup, but **it is not a default CI isolation strategy**. Reusing a container across builds can retain schemas, data, and publication state from earlier runs; strict reset and security policies are required. First maximize **context caching within the same test run** and fixture cleanup, and only consider cross-process reuse with strong evidence and tight controls.
 
-## 8. Đo và tối ưu có đối chứng, không đặt ngưỡng ms tùy ý
+## 8. Controlled Measurement and Optimization Without Arbitrary Millisecond Thresholds
 
-### Đo bốn kịch bản
+### Measure Four Scenarios
 
-| Kịch bản | Setup | Điều cần quan sát |
+| Scenario | Setup | What to observe |
 | --- | --- | --- |
-| A: H2 cold | `STANDALONE`, profile `module-db`, context mới | Flyway + JPA startup, số migration, wall-clock |
-| B: H2 warm | Nhiều test method/class dùng cùng cached context | Context cache hit, không dựng lại JPA/Flyway |
-| C: PostgreSQL cold | Container bean + `@ServiceConnection` | Thời gian container + connection + migration + JPA |
-| D: PostgreSQL warm | Nhiều method/class dùng cùng container-context | Container còn sống, không bootstrap lại mỗi method |
+| A: H2 cold | `STANDALONE`, `module-db` profile, fresh context | Flyway + JPA startup, migration count, wall-clock |
+| B: H2 warm | Multiple test methods/classes sharing cached context | Context cache hit, no JPA/Flyway rebuild |
+| C: PostgreSQL cold | Container bean + `@ServiceConnection` | Container + connection + migration + JPA time |
+| D: PostgreSQL warm | Multiple methods/classes sharing container-context | Container stays alive, no per-method rebootstrap |
 
-Để quan sát, cấu hình logger:
+To observe behavior, configure loggers:
 
 ```properties
 logging.level.org.springframework.test.context.cache=DEBUG
@@ -668,9 +668,9 @@ logging.level.org.flywaydb=INFO
 logging.level.com.zaxxer.hikari=DEBUG
 ```
 
-**Cẩn trọng với log:** Hikari DEBUG có thể hiển thị cấu hình connection/pool; không để lộ credentials hoặc URL nhạy cảm trên CI logs công khai.
+**Log caution:** Hikari DEBUG logs can print connection/pool settings; never expose credentials or sensitive URLs in public CI logs.
 
-Các lệnh Gradle minh họa:
+Illustrative Gradle commands:
 
 ```bash
 ./gradlew test \
@@ -684,81 +684,81 @@ Các lệnh Gradle minh họa:
   --rerun-tasks --no-build-cache
 ```
 
-Chạy vài lượt cùng JDK, CPU/RAM, Gradle forks, Docker image cache và test selection. Ghi riêng:
+Run several iterations under identical JDK, CPU/RAM, Gradle forks, Docker image cache, and test selection. Record separately:
 
-- Thời gian cold `ApplicationContext` (Spring Boot startup log).
-- Flyway migration count/time và có chạy lại do database mới hay không.
-- Số context cache miss/hit.
-- Thời gian chuẩn bị `@Sql` hoặc fixture scripts mỗi method.
-- Tổng test wall-clock, số container đã tạo, độ biến thiên giữa các lượt.
+- Cold `ApplicationContext` startup time (Spring Boot startup log).
+- Flyway migration count/time and whether migrations re-ran due to a fresh database.
+- Context cache miss/hit counts.
+- Execution time of `@Sql` or per-method fixture scripts.
+- Total test wall-clock duration, container count created, and variance across runs.
 
-`--rerun-tasks` và `--no-build-cache` tránh Gradle bỏ qua task hoặc khôi phục output; **không vô hiệu hóa Spring TestContext cache** bên trong test JVM.
+`--rerun-tasks` and `--no-build-cache` prevent Gradle from skipping the task or restoring cached outputs; **they do not disable Spring's TestContext cache** inside the test JVM.
 
-### Đừng đo context startup bằng đồng hồ bên trong `@Test`
+### Do Not Time Context Startup with a Clock Inside `@Test`
 
 ```java
-// MINH HỌA CHỖ ĐO SAI:
+// ILLUSTRATION OF WHERE NOT TO MEASURE:
 // long start = System.nanoTime();
 // orders.place("BK-42", 2);
 // long elapsed = System.nanoTime() - start;
 ```
 
-Đồng hồ ở body `@Test` thường chỉ đo lời gọi service/repository sau khi **Spring context và schema đã chuẩn bị xong**, nên không trả lời câu hỏi “database setup chậm vì đâu?”. Tách phép đo startup/context, fixture và execution ra khỏi nhau.
+A timer in the `@Test` body usually measures only the service/repository call after **the Spring context and schema are already prepared**, so it cannot answer “why is database setup slow?”. Measure startup/context, fixtures, and execution separately.
 
-### Không tối ưu bằng cách tắt migration rồi gọi test là đủ
+### Do Not Optimize by Turning Off Migrations and Calling Tests Sufficient
 
-Nếu một test chỉ cần repository hoạt động trên schema đơn giản, có thể có một nhóm H2 nhẹ với fixture phù hợp. Nhưng phải có **ít nhất một nhóm integration test** áp dụng **migrations thật** lên database phù hợp với production và kiểm tra tương thích. Tránh tạo “đường tắt nhanh” khiến migration hỏng chỉ bị phát hiện sau deploy.
+If tests only need a repository working on a simple schema, you may have a lightweight H2 group with suitable fixtures. However, you must keep **at least one integration test group** applying **real migrations** to a production-compatible database to verify compatibility. Avoid taking shortcuts that allow broken migrations to surface only after deployment.
 
-## 9. Checklist khắc phục khi database setup chậm
+## 9. Troubleshooting Checklist When Database Setup Is Slow
 
-| Hiện tượng | Kiểm tra nguyên nhân | Biện pháp đúng mục tiêu |
+| Symptom | Root cause to check | Targeted fix |
 | --- | --- | --- |
-| Mọi test method mở DB/schema mới | Context bị dirtied, datasource per method, container per method | Cache context, rollback hoặc cleanup fixture |
-| Flyway chạy lại nhiều lần trong suite | Nhiều context, H2 DB khác nhau, container recreation | Chuẩn hóa test config; không invalidation tùy tiện |
-| H2 test xanh nhưng migration PostgreSQL lỗi | SQL dialect/type/index khác | Chạy PostgreSQL migration integration |
-| `@BeforeEach` import dữ liệu quá lớn | Fixture toàn hệ thống | Dữ liệu tối thiểu, row-level seed |
-| Cleanup quá tốn kém | Truncate/recreate schema nhiều bảng, FK cascade | Transaction rollback cho test phù hợp, delete có thứ tự khi cần |
-| CI tạo container mỗi class | JUnit `@Container` lifecycle, context key khác | Container Spring-managed và context config chung khi an toàn |
-| Cached context trỏ tới container đã stop | JUnit extension dừng container trước context | Ghép lifecycle container với context |
-| H2 DB bị “bẩn” từ lớp khác | DB cùng tên, không cleanup, chạy song song | Unique DB per context và fixture isolation |
-| Test `@Transactional` “chứng minh commit” | Test-managed transaction chưa commit | Tách test commit không gắn `@Transactional` |
-| Test `AFTER_COMMIT` không chạy | Test transaction rollback hoặc service không có txn | Test transaction boundary đúng và listener riêng |
-| Hibernate tạo bảng lại dù Flyway tồn tại | `ddl-auto=create-drop` cùng migration | Dùng `validate` ở migration integration |
-| `ALL_DEPENDENCIES` load nhiều repository ngoài module | Bootstrap quá rộng | `STANDALONE` và mock API module ngoài nếu mục tiêu cho phép |
-| Tăng cache size làm CI OOM | Quá nhiều context/pools/containers giữ trong RAM | Đo heap/eviction trước khi tăng |
+| Every test method opens a new DB/schema | Context dirtied, per-method datasource, per-method container | Cache context, use rollback or fixture cleanup |
+| Flyway runs repeatedly in the suite | Multiple contexts, distinct H2 DBs, container recreation | Standardize test configs; avoid arbitrary invalidations |
+| H2 tests pass while PostgreSQL migrations fail | SQL dialect/type/index differences | Run PostgreSQL migration integration tests |
+| `@BeforeEach` imports massive datasets | System-wide fixtures | Minimal data, row-level seeds |
+| Cleanup is too slow | Truncating/recreating many tables, FK cascades | Transaction rollback where valid, ordered deletes when needed |
+| CI creates a container per class | JUnit `@Container` lifecycle, differing context keys | Spring-managed container and shared context config when safe |
+| Cached context points to a stopped container | JUnit extension stopped container before context closed | Align container lifecycle with context |
+| H2 DB is “dirty” from another class | Same DB name, missing cleanup, parallel execution | Unique DB per context and fixture isolation |
+| `@Transactional` test “proves commit” | Uncommitted test-managed transaction | Separate commit tests without `@Transactional` |
+| `AFTER_COMMIT` test never fires | Test transaction rolls back or service lacks txn | Test proper transaction boundaries with dedicated listeners |
+| Hibernate recreates tables despite Flyway | `ddl-auto=create-drop` alongside migrations | Use `validate` in migration integration tests |
+| `ALL_DEPENDENCIES` loads many external repositories | Overly wide bootstrap | `STANDALONE` + mock external module APIs if goal allows |
+| Increasing cache size triggers CI OOM | Too many contexts/pools/containers retained in RAM | Measure heap and eviction before raising limits |
 
-### Checklist trước khi gộp pull request
+### Pre-Merge Pull Request Checklist
 
-- [ ] Có thể chỉ rõ **phần chậm**: container, pool, migration, JPA hay fixture/cleanup?
-- [ ] `@ApplicationModuleTest` chọn đúng `BootstrapMode`, không kéo module ngoài cần thiết?
-- [ ] Repository/transaction của module đang kiểm thử là **bean thật**, không bị mock để lấy kết quả đẹp?
-- [ ] Schema migration được kiểm chứng ở nhóm test phù hợp, không bị vô hiệu hóa âm thầm?
-- [ ] Test chỉ dùng H2 không bị diễn giải thành bằng chứng cho SQL/dialect PostgreSQL đặc thù?
-- [ ] Test có commit/rollback/event thì chọn cleanup và `@Transactional` theo **đúng ngữ nghĩa**?
-- [ ] Không có `@DirtiesContext` hoặc per-method container restart không cần thiết?
-- [ ] Các test chia sẻ context/database có cleanup xác định và **không xóa dữ liệu lẫn nhau khi chạy song song**?
-- [ ] Container lifecycle có tương thích với context cache?
-- [ ] Có số liệu cold/warm **trước và sau** khi đổi cấu hình trên cùng môi trường?
-- [ ] Architecture gate `ApplicationModules.verify()` và database compatibility gate còn trong CI?
+- [ ] Can you pinpoint **which part is slow**: container, pool, migration, JPA, or fixtures/cleanup?
+- [ ] Does `@ApplicationModuleTest` use the right `BootstrapMode`, without pulling in unneeded external modules?
+- [ ] Are repositories and transactions in the module under test **real beans**, not mocked for green builds?
+- [ ] Are schema migrations verified in an appropriate test group rather than silently disabled?
+- [ ] Are H2-only tests kept from being treated as proof of PostgreSQL-specific SQL or dialects?
+- [ ] Do commit, rollback, and event tests choose cleanup and `@Transactional` according to **their true semantics**?
+- [ ] Are there no unnecessary `@DirtiesContext` annotations or per-method container restarts?
+- [ ] Do tests sharing a context/database perform deterministic cleanup and **avoid deleting each other's data during parallel runs**?
+- [ ] Is container lifecycle compatible with context caching?
+- [ ] Do you have cold/warm measurements **before and after** configuration changes in the same environment?
+- [ ] Are the `ApplicationModules.verify()` architecture gate and database compatibility gate still active in CI?
 
-## 10. Bài thực hành và quality gate CI
+## 10. Hands-On Exercise and CI Quality Gates
 
-### Bài thực hành: giảm setup nhưng giữ đúng bằng chứng
+### Hands-On Exercise: Reduce Setup While Preserving Real Evidence
 
-**Bối cảnh:** Một CI pipeline phải chạy nhiều bài `@ApplicationModuleTest` của module `orders`. Nhóm nghi database preparation quá chậm, trong khi một số bài chỉ cần kiểm tra service, một số khác cần transaction và PostgreSQL thật.
+**Context:** A CI pipeline runs many `@ApplicationModuleTest` suites for the `orders` module. The team suspects database preparation is too slow, while some tests only check service logic and others need real transactions and PostgreSQL.
 
-1. Tạo `orders` như mục 2, schema Flyway `V1__create_purchase_orders.sql` và profile H2 `module-db`.
-2. Chạy `OrdersDatabaseTests`: xác minh row sau lời gọi thành công được commit và row sau `ROLLBACK-DEMO` không tồn tại, dù `saveAndFlush()` đã xảy ra.
-3. Chạy `OrdersRollbackOnlyTests` với test `@Transactional`; giải thích vì sao test thấy row nhưng **không chứng minh service commit**.
-4. Ghi log cache/Flyway; chạy hai lớp trong cùng worker để quan sát context reuse và migration frequency. Không giả định hitCount bằng số lớp.
-5. Thử thêm `@DirtiesContext` trên một lớp **ở nhánh thí nghiệm**; đo có thêm cold load/migration không. Khôi phục annotation sau thử nghiệm.
-6. Thay `@Sql` cleanup bằng fixture nhỏ theo `@BeforeEach`/rollback nếu tương đương về ngữ nghĩa; so sánh **per-test setup cost** nhưng phải giữ data isolation.
-7. Tạo `PostgresTestConfig` và `OrdersPostgresCompatibilityTests`; chạy migration thật trên PostgreSQL và xác nhận `DataSource`/container sống trong suốt bài test.
-8. Thử một scenario dùng `@Container` theo class rồi tái sử dụng cached context ở lớp khác; mô tả nguy cơ connection trỏ tới container dừng. Không giữ cấu hình lỗi này trong branch chính.
-9. Chỉ giữ những test thật sự cần PostgreSQL ở nhóm integration. Những bài về business logic không cần DB có thể chạy unit/module no-DB theo thiết kế phù hợp.
-10. Chạy `ApplicationModules.of(ShopApplication.class).verify()` và các nhóm DB/migration/event cần thiết trong CI. Báo cáo kết quả **thời gian và bằng chứng đúng**, không chỉ báo “suite đã nhanh hơn”.
+1. Create `orders` from section 2, the Flyway schema `V1__create_purchase_orders.sql`, and the H2 `module-db` profile.
+2. Run `OrdersDatabaseTests`: confirm the row from a successful call is committed and the row from `ROLLBACK-DEMO` does not exist even though `saveAndFlush()` executed.
+3. Run `OrdersRollbackOnlyTests` with `@Transactional` on the test; explain why the test sees the row yet **does not prove the service committed**.
+4. Capture cache and Flyway logs; run both classes in the same worker to observe context reuse and migration frequency. Do not assume `hitCount` equals class count.
+5. Try adding `@DirtiesContext` to one class on an **experimental branch**; measure whether extra cold loads/migrations occur. Remove the annotation afterward.
+6. Replace `@Sql` cleanup with a minimal `@BeforeEach`/rollback fixture where semantically equivalent; compare **per-test setup cost** while preserving data isolation.
+7. Create `PostgresTestConfig` and `OrdersPostgresCompatibilityTests`; run real migrations on PostgreSQL and confirm the `DataSource`/container stays alive throughout the test.
+8. Experiment with a per-class `@Container` while reusing a cached context in another class; document the risk of connections pointing at a stopped container. Never keep this broken setup on the main branch.
+9. Keep only tests that truly require PostgreSQL in that integration group. Tests verifying pure business logic that needs no DB can run as no-DB unit/module tests by appropriate design.
+10. Run `ApplicationModules.of(ShopApplication.class).verify()` alongside required DB/migration/event suites in CI. Report **both timings and proper evidence**, not merely “the suite got faster.”
 
-### Architecture gate JUnit
+### Architecture Gate in JUnit
 
 ```java
 // src/test/java/com/acme/shop/ModuleArchitectureTests.java
@@ -776,45 +776,45 @@ class ModuleArchitectureTests {
 }
 ```
 
-Chạy các required tests qua Gradle:
+Run required tests via Gradle:
 
 ```bash
 ./gradlew test
 ```
 
-Nếu dự án tách PostgreSQL/Testcontainers, database migration hoặc event-driven integration vào task riêng, phải chạy **những task được yêu cầu** trong CI; chỉ chạy nhóm H2 nhanh không đủ bảo vệ tương thích database production.
+If the project separates PostgreSQL/Testcontainers, database migrations, or event-driven integration tests into separate tasks, run **all required tasks** in CI; running only the fast H2 suite is insufficient to protect production database compatibility.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-| Trục | Bằng chứng cần có |
+| Axis | Required evidence |
 | --- | --- |
-| Chức năng | Service `orders` thật và repository JPA thật xử lý đúng |
-| Transaction | Test commit/rollback quan sát DB sau khi service proxy hoàn tất |
-| Database schema | Flyway migration được áp dụng và Hibernate validate qua test |
-| Isolation | Test data cleanup/rollback phù hợp, không rò giữa các test |
-| Performance | Cold/warm startup, migration/setup time đo được trên cùng cấu hình |
-| Production compatibility | Test PostgreSQL cho logic/dialect cần engine thật |
-| Architecture | `ApplicationModules.verify()` không báo vi phạm |
+| Functionality | Real `orders` service and real JPA repository work correctly |
+| Transactions | Commit/rollback tests inspect DB after the service proxy completes |
+| Database schema | Flyway migrations apply cleanly and Hibernate validation passes |
+| Isolation | Test data cleanup/rollback fits semantics, with no cross-test leaks |
+| Performance | Cold/warm startup and migration/setup times measured on identical configuration |
+| Production compatibility | PostgreSQL tests cover logic/dialects needing the real engine |
+| Architecture | `ApplicationModules.verify()` reports zero violations |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Những công đoạn nào tạo nên thời gian chuẩn bị database, và công đoạn nào lặp theo context so với theo method?
-2. Vì sao `@ApplicationModuleTest(STANDALONE)` không tự động khiến Flyway bỏ qua migration của module khác?
-3. `ddl-auto=validate` có ý nghĩa khác gì với `create-drop` khi cần kiểm chứng migration?
-4. Vì sao `saveAndFlush()` không đủ chứng minh row đã commit?
-5. Trong test `@Transactional`, `JdbcTemplate` thấy row chưa commit có mâu thuẫn với rollback cuối method không?
-6. Tại sao `@Sql(transactionMode=ISOLATED)` giúp cleanup sau test không phụ thuộc test-managed transaction?
-7. Khi nào chọn H2 và khi nào cần Testcontainers PostgreSQL?
-8. Vì sao vòng đời `@Container` của JUnit có thể không khớp vòng đời cached Spring context?
-9. Context cache hit có bảo đảm dữ liệu giữa các test được cô lập không?
-10. Việc giảm một container/database test không liên quan có thể hợp lý hơn việc làm nhỏ pool connection như thế nào?
-11. Nếu setup nhanh hơn nhưng migration và transaction tests bị bỏ khỏi CI, còn có thể gọi đó là tối ưu chất lượng kiểm thử không?
+1. Which stages make up database preparation time, and which repeat per context versus per method?
+2. Why doesn't `@ApplicationModuleTest(STANDALONE)` automatically make Flyway skip other modules' migrations?
+3. How does `ddl-auto=validate` differ in purpose from `create-drop` when verifying migrations?
+4. Why isn't `saveAndFlush()` enough to prove a row committed?
+5. In an `@Transactional` test, does `JdbcTemplate` seeing an uncommitted row contradict rollback at the end of the method?
+6. Why does `@Sql(transactionMode=ISOLATED)` keep post-test cleanup independent of the test-managed transaction?
+7. When should you pick H2, and when do you need PostgreSQL Testcontainers?
+8. Why can JUnit's `@Container` lifecycle mismatch a cached Spring context's lifecycle?
+9. Does a context cache hit guarantee data isolation between tests?
+10. How can eliminating an unrelated container/database test make more sense than shrinking connection pool sizes?
+11. If setup becomes faster because migration and transaction tests were dropped from CI, can that still be called a test quality optimization?
 
-## Tổng kết
+## Summary
 
-**Giảm thời gian chuẩn bị database** trong Spring Modulith không có nghĩa phải bỏ JPA, Flyway hoặc Testcontainers khỏi mọi test. Hãy **đo đúng chỗ tốn thời gian**, chạy `@ApplicationModuleTest(STANDALONE)` với repository/service thật khi cần chứng minh persistence, **tận dụng cached context** để không khởi tạo lại datasource/migration/JPA vô ích, và giữ fixture **nhỏ, có cleanup rõ ràng**. Dùng test transaction rollback cho kiểm chứng trong transaction; dùng test **không có `@Transactional`** khi cần chứng minh service commit, rollback và `AFTER_COMMIT`. H2 phù hợp cho nhiều bài test nhanh, còn PostgreSQL Testcontainers cần thiết cho migration, SQL và hành vi engine đặc thù — với vòng đời container tương thích context cache. Cuối cùng, giữ architecture gate `ApplicationModules.verify()` cùng những database/event integration tests cần thiết trong CI, để cải thiện tốc độ **không đánh đổi độ tin cậy của hệ thống**.
+**Reducing database preparation time** in Spring Modulith does not mean stripping JPA, Flyway, or Testcontainers from every test. **Measure exactly where time is spent**, run `@ApplicationModuleTest(STANDALONE)` with real repositories and services when verifying persistence, **leverage cached contexts** to avoid rebuilding datasources, migrations, and JPA unnecessarily, and keep fixtures **small with explicit cleanup**. Use test-transaction rollback for checks inside a transaction; use tests **without `@Transactional`** when proving service commits, rollbacks, and `AFTER_COMMIT` behavior. H2 fits fast test feedback, whereas PostgreSQL Testcontainers are essential for migrations, SQL, and engine-specific behavior—with container lifecycles aligned to context caching. Finally, keep the `ApplicationModules.verify()` architecture gate and necessary database/event integration tests in CI so speed gains **never come at the expense of system reliability**.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith 1.4 — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/1.4/testing.html)
 - [Spring Modulith 1.4 — `@ApplicationModuleTest` API](https://docs.spring.io/spring-modulith/docs/1.4.0/api/org/springframework/modulith/test/ApplicationModuleTest.html)

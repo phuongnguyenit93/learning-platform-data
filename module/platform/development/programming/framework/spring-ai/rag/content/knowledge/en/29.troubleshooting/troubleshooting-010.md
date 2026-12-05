@@ -1,132 +1,132 @@
-# Dữ liệu cũ còn tồn tại sau cập nhật, xóa hoặc thu hồi quyền
+# Stale Data Persists After Update, Delete, or Access Revocation
 
-Trong ứng dụng **SPRING_AI_RAG**, cập nhật hoặc xóa tài liệu ở hệ thống nguồn không tự động bảo đảm mọi bản sao trong RAG cũng được cập nhật hoặc xóa. Nội dung có thể còn trong vector store, keyword index, cache, bản tóm tắt, chunk cha/con, bản sao object storage hoặc lịch sử hội thoại. Một job ingestion cũ cũng có thể hoàn thành muộn và ghi đè dữ liệu mới. Với trường hợp thu hồi quyền, dữ liệu có thể vẫn còn trong index về mặt lưu trữ nhưng tuyệt đối không được tiếp tục xuất hiện trong kết quả truy xuất của người dùng đã mất quyền.
+In a **SPRING_AI_RAG** application, updating or deleting a document in the source system does not automatically guarantee that every copy inside the RAG pipeline is updated or removed. Content may linger in the vector store, keyword index, caches, summaries, parent/child chunks, object storage copies, or conversation history. An older ingestion job can also finish late and overwrite newer data. For access revocation, data may remain stored in the index yet must never continue appearing in retrieval results for users whose access was revoked.
 
-Cần phân biệt ba mục tiêu: **cập nhật nội dung để truy vấn thấy phiên bản mới**, **xóa dữ liệu để không còn được sử dụng hoặc lưu giữ theo chính sách**, và **thu hồi quyền để chặn truy cập ngay khi quyết định có hiệu lực**. Ba mục tiêu này có thời điểm và cơ chế kiểm soát khác nhau. Không nên chờ tác vụ xóa vật lý hoàn tất rồi mới chặn quyền; cũng không nên coi việc cập nhật vector là đã xử lý hết cache và dữ liệu dẫn xuất.
+You must distinguish three goals: **updating content so queries see the new version**, **deleting data so it is no longer used or retained beyond policy**, and **revoking access to block retrieval immediately when the policy decision takes effect**. These three goals have different timelines and control mechanisms. Never wait for physical deletion to finish before blocking access; likewise, never assume updating vectors automatically handles caches and derived artifacts.
 
-Bài học này hướng dẫn chẩn đoán dữ liệu cũ sau update/delete/revoke trong toàn bộ vòng đời RAG. Nội dung tập trung vào revision, event ordering, tombstone, idempotency, index generation, cache invalidation, ACL revalidation, xóa dữ liệu dẫn xuất, đối soát và kiểm thử hồi quy. Mục tiêu là bảo đảm request chỉ sử dụng đúng phiên bản và đúng phạm vi quyền, đồng thời có bằng chứng để xác nhận dữ liệu đã được cập nhật hoặc xóa theo yêu cầu.
+This lesson guides you through diagnosing stale data after update/delete/revoke across the full RAG lifecycle. It focuses on revisions, event ordering, tombstones, idempotency, index generations, cache invalidation, ACL revalidation, deleting derived data, reconciliation, and regression testing. The objective is to ensure requests use only the right version and right permission scope while retaining verifiable proof that data was updated or purged as required.
 
-## 1. Phân biệt ba loại sự cố
+## 1. Distinguishing the Three Incident Types
 
-Trước khi sửa, xác định người dùng đang gặp loại sự cố nào:
+Before fixing, identify which incident type the user is experiencing:
 
-| Loại sự cố | Triệu chứng | Điều cần đạt |
+| Incident Type | Symptom | Goal to Achieve |
 |---|---|---|
-| Nội dung cũ sau update | Truy vấn vẫn trả đoạn, số liệu hoặc quy định của revision trước | Chỉ dùng revision hiện hành theo policy |
-| Nội dung còn sau delete | Tài liệu đã xóa ở nguồn nhưng vẫn xuất hiện trong retrieval hoặc citation | Không còn được truy xuất; xóa các bản sao theo retention policy |
-| Nội dung còn sau revoke | User đã mất quyền nhưng vẫn tìm thấy nội dung | Chặn truy cập ngay theo quyền hiện hành; purge snapshot và cache sau đó |
+| Stale content after update | Queries still return passages, figures, or rules from a prior revision | Serve only the active revision per policy |
+| Lingering content after delete | A document deleted at source still appears in retrieval or citations | Remove from retrieval; purge copies per retention policy |
+| Lingering content after revoke | A user who lost permissions can still retrieve content | Block access immediately per current permissions; purge snapshots and caches afterward |
 
-Một tài liệu có thể đồng thời gặp cả ba trường hợp. Ví dụ, một quy trình được thay phiên bản, bản cũ bị retire và một nhóm người dùng bị loại khỏi ACL. Cần xử lý version visibility, deletion lifecycle và authorization riêng.
+A single document can experience all three simultaneously. For example, a procedure is superseded by a new version, the old version is retired, and a user group is removed from the ACL. Handle version visibility, deletion lifecycle, and authorization separately.
 
-### 1.1. Phân biệt “không được phục vụ” với “đã xóa vật lý”
+### 1.1. Distinguishing "Not Served" from "Physically Purged"
 
-Có hai mốc khác nhau:
+There are two distinct milestones:
 
-- **Logical removal:** ứng dụng đánh dấu resource không còn hợp lệ để truy xuất. Filter, manifest hoặc policy ngăn nó đi vào candidate set.
-- **Physical purge:** xóa vector, text chunk, cache, bản sao và dữ liệu dẫn xuất theo phạm vi retention.
+- **Logical removal:** the application marks the resource invalid for retrieval. Filters, manifests, or policies prevent it from entering the candidate set.
+- **Physical purge:** removing vectors, text chunks, caches, copies, and derived data within retention scope.
 
-Logical removal cần có hiệu lực nhanh để tránh trả nội dung sai hoặc ngoài quyền. Physical purge có thể diễn ra qua workflow bất đồng bộ, nhưng phải có trạng thái, thời hạn và bằng chứng hoàn tất.
+Logical removal must take effect quickly to avoid serving wrong or unauthorized content. Physical purge can happen via asynchronous workflows, provided it tracks status, deadlines, and completion evidence.
 
-Với revoke, quyền truy cập phải bị chặn ngay khi policy mới có hiệu lực, kể cả khi vector cũ chưa được xóa. Với delete, tombstone hoặc manifest phải ngăn dữ liệu xuất hiện trong thời gian chờ purge.
+For revocation, access must be blocked the moment the new policy takes effect, even if old vectors have not yet been deleted. For deletion, tombstones or manifests must prevent data from surfacing while waiting for purge.
 
-## 2. Vẽ bản đồ mọi bản sao dữ liệu RAG
+## 2. Mapping Every Copy of RAG Data
 
-Một tài liệu thường tồn tại ở nhiều nơi hơn file gốc. Trước khi kết luận đã xóa sạch, lập danh sách các bản sao và dẫn xuất mà pipeline tạo ra.
+A document typically exists in more places than just the source file. Before concluding everything was wiped cleanly, inventory every copy and derived artifact produced by the pipeline.
 
-| Thành phần | Dữ liệu có thể còn lại | Hành động cần kiểm tra |
+| Component | Data That May Remain | Action to Check |
 |---|---|---|
-| Hệ thống nguồn | File, revision, ACL | Update/delete/revoke tại nguồn |
-| Object storage/staging | File tải tạm, bản chuẩn hóa | Xóa hoặc áp retention |
-| Extracted text | Text parser/OCR | Xóa hoặc tái tạo từ revision mới |
-| Chunk store | Chunk, parent chunk, child chunk | Xóa theo document/revision |
-| Vector store | Embedding và metadata | Delete vector IDs hoặc retire generation |
-| Keyword/full-text index | Text và term index | Delete/update cùng revision |
-| Summary/enrichment | Summary, entity, generated metadata | Rebuild hoặc purge |
-| Reranker/cache | Candidate, score, query result | Invalidate theo resource/scope |
-| Answer cache | Câu trả lời có chứa nội dung | Invalidate và authorize lại |
-| Conversation/session | Lịch sử có trích dẫn hoặc đoạn văn | Áp dụng retention và quyền truy cập |
-| Logs/traces | Prompt, chunk text, citation | Redact, retention, restricted audit |
-| Backup/archive | Snapshot hoặc bản lưu | Áp dụng lịch retention và legal hold |
+| Source system | File, revision, ACL | Update/delete/revoke at source |
+| Object storage/staging | Temp uploads, normalized copies | Delete or apply retention |
+| Extracted text | Parser/OCR text | Delete or regenerate from new revision |
+| Chunk store | Chunks, parent chunks, child chunks | Delete by document/revision |
+| Vector store | Embeddings and metadata | Delete vector IDs or retire generation |
+| Keyword/full-text index | Text and term index | Delete/update alongside revision |
+| Summary/enrichment | Summaries, entities, generated metadata | Rebuild or purge |
+| Reranker/cache | Candidates, scores, query results | Invalidate by resource/scope |
+| Answer cache | Answers containing content | Invalidate and re-authorize |
+| Conversation/session | History with quotes or passages | Apply retention and access controls |
+| Logs/traces | Prompts, chunk text, citations | Redact, retain, restricted audit |
+| Backup/archive | Snapshots or backups | Apply retention schedule and legal hold |
 
-Không phải mọi thành phần đều có cùng yêu cầu xóa. Ví dụ, audit record có thể cần giữ metadata về một quyết định truy cập, trong khi raw document text phải được purge. Cần phân loại dữ liệu và xác định retention policy cho từng loại.
+Not every component shares the same deletion requirement. For instance, an audit record may need to retain metadata about an access decision while raw document text must be purged. Classify data and define retention policies per category.
 
-## 3. Xác định revision hiện hành và nguồn có thẩm quyền
+## 3. Identifying the Active Revision and Authoritative Source
 
-Một nguyên nhân phổ biến là pipeline không có khái niệm revision rõ ràng. File cùng tên có thể được cập nhật nhiều lần; job ingestion lại chỉ dùng file name làm định danh nên các phiên bản bị trộn.
+A common root cause is a pipeline lacking an explicit revision concept. Files with the same name may be updated repeatedly; an ingestion job using only the filename as an identifier mixes versions together.
 
-Mỗi tài liệu nên có các định danh riêng:
+Every document should carry distinct identifiers:
 
-- **document_id:** định danh ổn định của tài liệu logic.
-- **source_revision:** revision hoặc version do hệ thống nguồn cấp.
-- **content_hash:** hash của nội dung chuẩn hóa.
-- **acl_revision:** phiên bản quyền truy cập.
-- **ingestion_run_id:** lần xử lý nội dung.
-- **chunking_version:** phiên bản quy tắc chia chunk.
-- **embedding_model_version:** model tạo vector.
-- **index_generation:** thế hệ index chứa dữ liệu.
+- **document_id:** stable identifier of the logical document.
+- **source_revision:** revision or version issued by the source system.
+- **content_hash:** hash of normalized content.
+- **acl_revision:** access control list version.
+- **ingestion_run_id:** content processing run identifier.
+- **chunking_version:** version of chunking rules.
+- **embedding_model_version:** model that produced the vectors.
+- **index_generation:** index generation holding the data.
 
-Không dùng timestamp của worker làm nguồn duy nhất để quyết định phiên bản mới nhất. Đồng hồ máy có thể lệch, event có thể đến trễ và job cũ có thể hoàn tất sau job mới. Ưu tiên revision/sequence có thứ tự do nguồn quản lý cung cấp.
+Never use worker timestamps as the sole authority to decide the newest version. Machine clocks drift, events arrive late, and older jobs can finish after newer jobs. Prefer ordered revisions/sequences supplied by the managing source.
 
-### 3.1. Tách revision nội dung và revision quyền
+### 3.1. Separating Content Revision from Permission Revision
 
-Nội dung và ACL có thể thay đổi độc lập:
+Content and ACLs can change independently:
 
-- **source_revision** thay đổi khi nội dung tài liệu đổi.
-- **acl_revision** thay đổi khi user/group/visibility thay đổi.
-- **lifecycle_state** thay đổi khi tài liệu được publish, retire, delete hoặc restore.
+- **source_revision** changes when document content changes.
+- **acl_revision** changes when users/groups/visibility change.
+- **lifecycle_state** changes when a document is published, retired, deleted, or restored.
 
-Một tài liệu có thể giữ nguyên nội dung nhưng ACL thay đổi. Không cần re-embed nội dung chỉ vì group membership đổi nếu metadata quyền có thể được cập nhật riêng; tuy nhiên, mọi cache và authorization decision liên quan phải được làm mới.
+A document's content may stay unchanged while its ACL changes. You do not need to re-embed content solely because group membership changed if permission metadata can be updated separately; however, all related caches and authorization decisions must be refreshed.
 
-Ngược lại, nội dung đổi nhưng ACL giữ nguyên thì cần cập nhật chunk và embedding theo quy trình index versioning, đồng thời giữ nguyên ranh giới quyền.
+Conversely, when content changes while ACL stays the same, update chunks and embeddings via the index versioning workflow while preserving permission boundaries.
 
-### 3.2. Dùng content hash để phát hiện thay đổi
+### 3.2. Using Content Hashes to Detect Changes
 
-Hash giúp nhận ra nội dung thực sự thay đổi hay chỉ metadata/tên file thay đổi. Tính hash trên representation được chuẩn hóa theo quy tắc đã xác định, không tùy tiện bỏ qua những trường có ý nghĩa như header, bảng hoặc dấu tiếng Việt.
+Hashes reveal whether content actually changed or only metadata/filename changed. Compute hashes over a representation normalized by explicit rules—never arbitrarily strip meaningful elements like headers, tables, or Vietnamese diacritics.
 
-Hash không thay thế source revision. Hai revision có thể có nội dung giống nhau nhưng khác trạng thái pháp lý hoặc thời điểm hiệu lực. Hãy lưu cả revision và hash.
+Hashes do not replace `source_revision`. Two revisions may share identical content while differing in legal status or effective dates. Store both revision and hash.
 
-## 4. Kiểm tra đường đi của update event
+## 4. Tracing the Update Event Path
 
-Khi nguồn cập nhật tài liệu, sự kiện cần đi qua các thành phần:
+When the source updates a document, the event must traverse these components:
 
-1. Nguồn ghi revision mới.
-2. Event hoặc change feed được phát.
-3. Consumer nhận và xác minh event.
-4. Ingestion đọc đúng revision.
-5. Parser/chunker tạo dữ liệu dẫn xuất.
-6. Embedding được tạo.
-7. Vector và keyword index được cập nhật.
-8. Index generation hoặc manifest được publish.
-9. Cache liên quan được invalidate.
-10. Retrieval chỉ nhìn thấy revision được phép.
+1. Source writes the new revision.
+2. Event or change feed is emitted.
+3. Consumer receives and verifies the event.
+4. Ingestion reads the right revision.
+5. Parser/chunker produces derived data.
+6. Embeddings are generated.
+7. Vector and keyword indexes are updated.
+8. Index generation or manifest is published.
+9. Related caches are invalidated.
+10. Retrieval sees only authorized revisions.
 
-Một bước báo thành công không chứng minh toàn bộ chuỗi đã hoàn tất. Cần correlation ID và trạng thái theo từng stage.
+One step reporting success does not prove the entire chain completed. Track correlation IDs and per-stage status.
 
-### 4.1. Phát hiện event bị mất hoặc xử lý một phần
+### 4.1. Detecting Lost or Partially Processed Events
 
-Theo dõi event ID và source revision, thời điểm nguồn phát và consumer nhận, consumer offset/sequence, retry count và dead-letter status, số chunk dự kiến và số chunk hoàn tất, số vector/keyword record đã upsert, trạng thái publish của index generation và cache invalidation result.
+Track event ID and source revision, emission time and consumer receipt time, consumer offset/sequence, retry count and dead-letter status, expected vs. completed chunk counts, upserted vector/keyword record counts, index generation publish state, and cache invalidation results.
 
-Nếu event không đến, dùng polling/reconciliation để phát hiện source revision mới hơn revision đang index. Không dựa hoàn toàn vào webhook nếu nguồn không bảo đảm delivery.
+If events fail to arrive, use polling/reconciliation to detect source revisions newer than the indexed revision. Never rely exclusively on webhooks when the source does not guarantee delivery.
 
-### 4.2. Transactional outbox và change data capture
+### 4.2. Transactional Outbox and Change Data Capture
 
-Nếu ứng dụng kiểm soát hệ thống nguồn, transactional outbox có thể ghi thay đổi tài liệu và event trong cùng transaction. Một publisher đọc outbox rồi gửi event tới hàng đợi. Điều này giảm nguy cơ database commit thành công nhưng event không được phát.
+If the application controls the source system, a transactional outbox can record document changes and events in the same transaction. A publisher reads the outbox and dispatches events to the queue. This lowers the risk of a database commit succeeding without emitting an event.
 
-Change data capture (CDC) có thể phát hiện thay đổi từ database log. Tuy nhiên, CDC chỉ cung cấp thay đổi dữ liệu; consumer vẫn cần hiểu semantics của update, delete, ACL và thứ tự revision.
+Change data capture (CDC) can detect changes from database logs. However, CDC supplies raw data mutations only; consumers must still understand update, delete, ACL, and revision-ordering semantics.
 
-Dù dùng outbox, CDC hay webhook, consumer vẫn phải idempotent và xử lý event đến trễ.
+Whether using outbox, CDC, or webhooks, consumers must still be idempotent and handle late-arriving events.
 
-## 5. Xử lý event đến sai thứ tự và job cũ hoàn tất muộn
+## 5. Handling Out-of-Order Events and Late-Finishing Old Jobs
 
-Giả sử nguồn phát revision 12 rồi revision 13. Job xử lý revision 13 hoàn thành trước, nhưng job revision 12 bị chậm và ghi index sau cùng. Nếu consumer chỉ dùng thao tác upsert không có kiểm tra revision, dữ liệu cũ có thể ghi đè dữ liệu mới.
+Suppose the source emits revision 12 followed by revision 13. The job for revision 13 finishes first, while revision 12 lags and writes to the index last. If the consumer performs blind upserts without checking revisions, stale data overwrites fresh data.
 
-Quy tắc quan trọng: **chỉ revision hợp lệ mới được publish**.
+Golden rule: **only valid revisions may be published**.
 
-### 5.1. So sánh revision trước khi ghi và publish
+### 5.1. Comparing Revisions Before Writing and Publishing
 
-Trước khi ghi dữ liệu dẫn xuất hoặc cập nhật manifest, so sánh revision của job với revision hiện hành đã biết. Nếu job cũ hơn, đánh dấu stale và không publish.
+Before writing derived data or updating the manifest, compare the job's revision against the known current revision. If the job is older, mark it stale and do not publish.
 
-Ví dụ logic:
+Example logic:
 
 ```java
 public boolean mayPublish(
@@ -137,69 +137,69 @@ public boolean mayPublish(
 }
 ```
 
-Trong hệ thống thật, cần xử lý cả trường hợp revision bằng nhau. Cùng revision và cùng content hash có thể là retry idempotent; cùng revision nhưng content hash khác là xung đột cần điều tra. Không cho phép một job khác nội dung ghi đè im lặng.
+In real systems, handle equal revisions as well. Same revision with the same content hash may be an idempotent retry; same revision with a different content hash is a conflict requiring investigation. Never allow a job with differing content to overwrite silently.
 
-### 5.2. Fencing token và lease
+### 5.2. Fencing Tokens and Leases
 
-Nếu nhiều worker có thể xử lý cùng document, có thể dùng lease kèm fencing token tăng dần. Worker chỉ được publish khi token của nó vẫn là token hiện hành. Worker giữ lease cũ dù chạy tiếp sau khi lease hết hạn cũng không thể ghi đè kết quả mới.
+If multiple workers can process the same document, use leases paired with monotonically increasing fencing tokens. A worker may publish only while its token remains the active token. A worker holding an expired lease cannot overwrite newer results even if it keeps running.
 
-Fencing token cần được kiểm tra tại nơi commit/publish, không chỉ ở đầu job. Nếu chỉ kiểm tra trước khi bắt đầu, một worker có thể mất lease giữa lúc xử lý và lúc ghi index.
+Fencing tokens must be checked at the commit/publish point, not merely at job start. Checking only at the start allows a worker to lose its lease between processing and index writes.
 
-### 5.3. Retry phải idempotent
+### 5.3. Retries Must Be Idempotent
 
-Một event có thể được nhận nhiều lần. Retry cùng một revision không được tạo thêm chunk hoặc vector trùng lặp.
+An event may be delivered multiple times. Retrying the same revision must not create duplicate chunks or vectors.
 
-Có thể tạo chunk ID ổn định từ document ID, source revision, chunking version và vị trí/content identity. Upsert hoặc delete theo danh sách ID đã biết. Không tạo ID ngẫu nhiên mỗi lần retry nếu không có cơ chế dọn bản sao.
+Derive stable chunk IDs from document ID, source revision, chunking version, and position/content identity. Upsert or delete using known ID lists. Never generate random IDs on every retry without a deduplication cleanup mechanism.
 
-## 6. Dùng tombstone để ngăn dữ liệu cũ xuất hiện
+## 6. Using Tombstones to Prevent Stale Data from Surfacing
 
-Tombstone là bản ghi trạng thái cho biết một resource hoặc revision đã bị xóa, retire hoặc vô hiệu hóa. Nó giúp hệ thống biết rằng dữ liệu cũ không được phục vụ, kể cả khi thao tác xóa vật lý chưa hoàn tất.
+A tombstone is a status record indicating that a resource or revision was deleted, retired, or invalidated. It tells the system that old data must not be served, even before physical deletion completes.
 
-Một tombstone có thể gồm:
+A tombstone may contain:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| document_id | Resource bị tác động |
-| source_revision | Revision bị xóa/retire |
-| lifecycle_state | deleted, retired hoặc revoked |
-| event_id | Sự kiện nguồn |
-| event_sequence | Thứ tự sự kiện |
-| effective_at | Thời điểm có hiệu lực |
-| reason_code | Lý do theo policy |
-| purge_status | pending, processing, completed, failed |
-| retention_until | Mốc retention nếu có |
+| `document_id` | Affected resource |
+| `source_revision` | Deleted/retired revision |
+| `lifecycle_state` | `deleted`, `retired`, or `revoked` |
+| `event_id` | Source event |
+| `event_sequence` | Event ordering sequence |
+| `effective_at` | Effective timestamp |
+| `reason_code` | Policy reason |
+| `purge_status` | `pending`, `processing`, `completed`, `failed` |
+| `retention_until` | Retention boundary if applicable |
 
-Tombstone không nên chứa raw document text. Nó là metadata điều khiển lifecycle.
+Tombstones should not contain raw document text. They are lifecycle control metadata.
 
-### 6.1. Tombstone phải được kiểm tra ở retrieval
+### 6.1. Tombstones Must Be Checked at Retrieval
 
-Trong thời gian vector cũ còn tồn tại, retrieval phải loại resource đã tombstone. Có thể dùng lifecycle manifest, metadata filter hoặc authorization service để chặn. Cần bảo đảm check này diễn ra trước khi nội dung đi vào reranker, prompt, cache hoặc model.
+While old vectors still exist, retrieval must exclude tombstoned resources. Use lifecycle manifests, metadata filters, or authorization services to block them. Ensure this check runs before content reaches the reranker, prompt, cache, or model.
 
-Nếu tombstone store không khả dụng, hành vi cho dữ liệu nhạy cảm phải fail-closed. Không giả định thiếu tombstone nghĩa là tài liệu vẫn hợp lệ.
+If the tombstone store is unavailable, behavior for sensitive data must fail closed. Never assume absence of a tombstone check means the document remains valid.
 
-### 6.2. Tombstone không được xóa quá sớm
+### 6.2. Tombstones Must Not Be Deleted Too Early
 
-Nếu xóa tombstone ngay sau khi xóa vector ở primary store, một replica trễ hoặc backup restore có thể làm dữ liệu cũ xuất hiện trở lại. Giữ tombstone đủ lâu để vượt qua cửa sổ retry, replication lag và reconciliation; thời gian cụ thể phụ thuộc hệ thống.
+If tombstones are deleted immediately after deleting vectors from the primary store, a lagging replica or backup restore can resurrect old data. Retain tombstones long enough to outlast retry windows, replication lag, and reconciliation; exact duration depends on your system.
 
-## 7. Cập nhật tài liệu an toàn bằng index generation
+## 7. Updating Documents Safely with Index Generations
 
-Thay chunking, parser hoặc embedding model thường tạo ra nhiều dữ liệu dẫn xuất mới. Ghi đè từng chunk đang phục vụ có thể tạo trạng thái hỗn hợp: một số chunk mới, một số chunk cũ.
+Changing chunking, parsers, or embedding models often produces large volumes of new derived data. Overwriting live chunks piecemeal creates a mixed state: some chunks new, some chunks old.
 
-Một cách an toàn là xây index generation mới:
+A safe approach is building a new index generation:
 
-1. Xác định source revision hiện hành.
-2. Tạo generation mới với chunking/embedding version đã chọn.
-3. Parse và chunk toàn bộ phạm vi tài liệu.
-4. Tạo embedding và ghi vào generation mới.
-5. Kiểm tra count, metadata, ACL và retrieval smoke tests.
-6. Kiểm tra generation vẫn tương ứng revision hiện hành.
-7. Publish manifest hoặc alias trỏ sang generation mới.
-8. Ngừng phục vụ generation cũ.
-9. Xóa generation cũ theo retention và rollback policy.
+1. Identify the current source revision.
+2. Create a new generation with the chosen chunking/embedding versions.
+3. Parse and chunk the full document scope.
+4. Generate embeddings and write to the new generation.
+5. Verify counts, metadata, ACLs, and retrieval smoke tests.
+6. Confirm the generation still corresponds to the current revision.
+7. Publish the manifest or alias pointing to the new generation.
+8. Stop serving the old generation.
+9. Delete the old generation per retention and rollback policy.
 
-### 7.1. Manifest xác định dữ liệu đang phục vụ
+### 7.1. Manifests Identify Serving Data
 
-Một manifest tài liệu có thể chứa:
+A document manifest might contain:
 
 ```json
 {
@@ -215,31 +215,31 @@ Một manifest tài liệu có thể chứa:
 }
 ```
 
-Manifest là điểm tham chiếu để retrieval biết generation nào đang active. Nếu manifest vẫn trỏ generation cũ sau khi job mới hoàn thành, nội dung mới chưa được publish. Nếu manifest trỏ generation mới trước khi dữ liệu sẵn sàng, request có thể gặp index thiếu.
+The manifest is the reference point telling retrieval which generation is active. If the manifest still points to the old generation after the new job finishes, the new content has not been published. If the manifest points to the new generation before data is ready, requests may hit an incomplete index.
 
-Publish nên là thao tác nguyên tử ở tầng manifest/alias nếu backend hỗ trợ. Nếu không, thiết kế trạng thái building, validated, active, retired và chỉ phục vụ generation ở trạng thái active.
+Publishing should be atomic at the manifest/alias layer if the backend supports it. Otherwise, model states `building`, `validated`, `active`, and `retired`, and serve only `active` generations.
 
-### 7.2. Giữ rollback có giới hạn
+### 7.2. Keeping Bounded Rollback
 
-Giữ generation cũ trong thời gian rollback có thể hữu ích, nhưng generation cũ phải ở trạng thái không phục vụ mặc định. Không để fallback tự động chuyển về index cũ khi index mới lỗi mà không kiểm tra revision và ACL.
+Retaining the old generation during a rollback window can be helpful, provided the old generation stays non-serving by default. Never let automatic fallback switch back to an old index when the new index fails without verifying revisions and ACLs.
 
-Rollback phải là quyết định có kiểm soát, có audit và chỉ được phép khi nội dung cũ còn hợp lệ về policy.
+Rollback must be a controlled, audited decision permitted only while the old content remains policy-compliant.
 
-## 8. Xử lý delete ở mọi tầng
+## 8. Handling Deletes Across Every Layer
 
-Delete cần xác định phạm vi: xóa một revision, retire phiên bản cũ, xóa toàn bộ document logic hay xóa dữ liệu theo yêu cầu của chủ thể. Mỗi trường hợp có tác động khác nhau.
+Deletion requires defining scope: deleting one revision, retiring an old version, deleting an entire logical document, or deleting data upon subject request. Each case has different effects.
 
-### 8.1. Delete theo document và revision
+### 8.1. Deleting by Document and Revision
 
-Một tài liệu có thể có nhiều chunk. Cần lưu mapping từ document ID và source revision tới toàn bộ chunk/vector IDs, parent-child IDs, summary IDs và các bản ghi liên quan.
+One document may have many chunks. Maintain mappings from document ID and source revision to all chunk/vector IDs, parent-child IDs, summary IDs, and related records.
 
-Không chỉ tìm chunk bằng cách quét text vì có thể bỏ sót chunk rỗng, summary hoặc nội dung đã biến đổi. Mapping cần được tạo và cập nhật trong ingestion.
+Do not locate chunks solely by scanning text, as that can miss empty chunks, summaries, or transformed content. Mappings must be created and updated during ingestion.
 
-### 8.2. Xóa vector store và các index khác
+### 8.2. Deleting from the Vector Store and Other Indexes
 
-Spring AI cung cấp abstraction VectorStore với thao tác xóa theo danh sách document IDs ở interface. Tuy nhiên, adapter cụ thể có thể có semantics khác về filter, namespace, soft delete và consistency. Phải xác minh hành vi của backend đang dùng.
+Spring AI provides the `VectorStore` abstraction with an interface operation to delete by a list of document IDs. However, specific adapters may have differing semantics around filters, namespaces, soft deletes, and consistency. Verify the exact behavior of your backend.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 public void deleteIndexedChunks(List<String> chunkIds) {
@@ -251,149 +251,149 @@ public void deleteIndexedChunks(List<String> chunkIds) {
 }
 ```
 
-Đây chỉ là phần xóa vector records. Ứng dụng vẫn cần xóa keyword index, summary, cache, extracted text, object copies và các dữ liệu dẫn xuất khác. Nếu adapter không bảo đảm xóa ngay khỏi mọi replica, lifecycle manifest vẫn phải chặn retrieval cho đến khi purge được xác nhận.
+This deletes only vector records. The application must still purge keyword indexes, summaries, caches, extracted text, object copies, and other derived data. If the adapter does not guarantee immediate deletion across all replicas, the lifecycle manifest must still block retrieval until purge is confirmed.
 
-### 8.3. Delete theo filter cần thận trọng
+### 8.3. Exercising Caution When Deleting by Filter
 
-Một số backend hỗ trợ delete theo metadata filter, số khác chỉ hỗ trợ ID list hoặc có giới hạn. Nếu dùng filter theo document ID, cần kiểm tra cú pháp, phạm vi namespace và số record bị ảnh hưởng trước khi chạy.
+Some backends support deletion by metadata filter, while others support only ID lists or impose limits. When filtering by document ID, verify syntax, namespace scope, and affected record counts before executing.
 
-Với thao tác destructive, ưu tiên lấy danh sách IDs từ mapping đã kiểm chứng, lưu audit record, chạy theo batch giới hạn và xác minh số lượng sau delete. Không dùng filter rộng có thể xóa nhầm tenant hoặc tài liệu khác.
+For destructive operations, prefer fetching ID lists from verified mappings, writing an audit record, executing in bounded batches, and verifying counts post-delete. Never run broad filters that could accidentally wipe another tenant or document.
 
-### 8.4. Soft delete và hard delete
+### 8.4. Soft Delete vs. Hard Delete
 
-Soft delete đánh dấu resource không còn được phục vụ. Hard delete xóa bản ghi hoặc payload vật lý. Soft delete giúp xử lý đồng bộ và audit; hard delete đáp ứng purge theo policy.
+Soft delete marks a resource as no longer served. Hard delete removes physical records or payloads. Soft delete supports synchronization and auditing; hard delete satisfies policy-mandated purges.
 
-Nếu dùng soft delete, retrieval phải luôn lọc lifecycle state và tombstone. Nếu dùng hard delete, vẫn cần tombstone hoặc manifest để xử lý replica trễ, event replay và cache cũ.
+With soft delete, retrieval must always filter on lifecycle state and tombstones. With hard delete, tombstones or manifests are still needed to handle lagging replicas, event replays, and stale caches.
 
-## 9. Thu hồi quyền phải chặn truy cập trước khi purge
+## 9. Access Revocation Must Block Access Before Purge
 
-Thu hồi quyền là sự kiện authorization. Không cần đợi embedding hoặc vector bị xóa mới có thể chặn người dùng.
+Access revocation is an authorization event. You do not need to wait for embeddings or vectors to be deleted before blocking the user.
 
-Một quy trình revoke an toàn:
+A safe revocation workflow:
 
-1. Nguồn quyền ghi ACL revision mới.
-2. Policy service áp dụng deny hoặc membership mới.
-3. Retrieval sử dụng policy hiện hành để chặn request tiếp theo.
-4. Cache theo principal/security scope được invalidate.
-5. ACL snapshot trong vector/keyword index được cập nhật.
-6. Các bản sao hoặc summary có scope rộng hơn được kiểm tra và rebuild/purge.
-7. Audit ghi thời điểm policy có hiệu lực và thời điểm đồng bộ index hoàn tất.
+1. Permission source writes a new ACL revision.
+2. Policy service enforces the deny rule or updated membership.
+3. Retrieval uses current policy to block subsequent requests.
+4. Caches scoped to the principal/security scope are invalidated.
+5. ACL snapshots in vector/keyword indexes are updated.
+6. Copies or broader-scope summaries are inspected and rebuilt/purged.
+7. Audit logs record when the policy took effect and when index synchronization completed.
 
-Nếu bước 2 chưa có hiệu lực, không nên báo revoke đã hoàn tất. Nếu index snapshot chưa cập nhật nhưng policy service đã deny, dữ liệu vẫn phải bị chặn ở bước revalidation trước khi dùng evidence.
+If step 2 has not taken effect, do not report revocation as complete. If the index snapshot has not yet updated while the policy service already denies access, data must still be blocked at revalidation before using evidence.
 
-### 9.1. Thu hồi quyền của user, group và tenant
+### 9.1. Revoking User, Group, and Tenant Access
 
-- User rời group: mọi quyền kế thừa từ group phải được tính lại.
-- Group bị xóa: không để ACL tham chiếu group cũ tiếp tục được coi là hợp lệ.
-- User chuyển tenant: không tái sử dụng cache hoặc context của tenant cũ.
-- Tài liệu chuyển owner: kiểm tra cả quyền cũ và quyền mới.
-- Tài liệu chuyển classification: các principal có clearance thấp hơn phải bị chặn ngay.
+- User leaves a group: all permissions inherited from that group must be recomputed.
+- Group is deleted: never allow ACLs referencing the old group to remain valid.
+- User switches tenants: never reuse caches or context from the previous tenant.
+- Document changes owner: verify both old and new permissions.
+- Document changes classification: principals with lower clearance must be blocked immediately.
 
-### 9.2. Cache và câu trả lời đã tạo trước revoke
+### 9.2. Caches and Answers Generated Before Revocation
 
-Cache answer có thể chứa nội dung mà user từng được phép xem. Sau revoke, cache key theo user hoặc scope cũ không đủ để cho phép tái sử dụng. Mỗi cache hit cần kiểm tra policy version hoặc authorization state phù hợp.
+Answer caches may hold content a user was previously allowed to view. After revocation, caching by old user or scope keys is insufficient to permit reuse. Every cache hit must check the current policy version or authorization state.
 
-Lịch sử hội thoại cũng có thể chứa đoạn trích hoặc câu trả lời trước đó. Cần xác định chính sách sản phẩm: lịch sử được giữ như bản ghi đã trao đổi hay phải ẩn/xóa nội dung khi quyền nguồn bị thu hồi. Dù giữ lịch sử, không được dùng lại nội dung đó làm evidence cho retrieval mới nếu quyền hiện hành không cho phép.
+Conversation history may also hold excerpts or prior answers. Define product policy: whether history is retained as an exchanged record or redacted/deleted when source access is revoked. Even if history is retained, never reuse that content as evidence for fresh retrieval if current permissions forbid it.
 
-## 10. Invalidate cache theo resource và security scope
+## 10. Invalidating Caches by Resource and Security Scope
 
-Cache có thể tồn tại ở nhiều lớp: query embedding, retrieval result, reranker result, context, answer, CDN/API response và local in-memory cache của từng instance.
+Caches can exist at multiple layers: query embeddings, retrieval results, reranker results, contexts, answers, CDN/API responses, and per-instance local in-memory caches.
 
-Khi document update/delete/revoke, cần xác định cache nào phụ thuộc vào document đó. Invalidate chỉ theo query text là không đủ vì cùng một tài liệu có thể xuất hiện trong nhiều query khác nhau.
+When a document is updated/deleted/revoked, identify which caches depend on that document. Invalidating only by query text is insufficient because the same document can appear across many different queries.
 
-Cache key hoặc cache tag nên gắn với tenant/security scope, document IDs và revision liên quan nếu biết, ACL/policy revision, corpus/index generation, query và filter đã chuẩn hóa, prompt/model version nếu cache answer.
+Cache keys or cache tags should bind to tenant/security scope, relevant document IDs and revisions if known, ACL/policy revision, corpus/index generation, normalized query and filters, and prompt/model version when caching answers.
 
-### 10.1. Cache tag và dependency mapping
+### 10.1. Cache Tags and Dependency Mapping
 
-Nếu answer cache lưu danh sách evidence IDs, có thể duy trì reverse mapping từ document ID tới cache entries. Khi tài liệu đổi hoặc bị xóa, invalidate các entry phụ thuộc vào document đó.
+If the answer cache stores evidence ID lists, maintain a reverse mapping from document ID to cache entries. When a document changes or is deleted, invalidate entries depending on that document.
 
-Nếu không thể lập dependency mapping đầy đủ, dùng versioned namespace hoặc TTL ngắn kết hợp authorization check mỗi lần đọc. TTL chỉ giới hạn thời gian stale; nó không thay thế revoke enforcement tức thời.
+If full dependency mapping is infeasible, use versioned namespaces or short TTLs combined with authorization checks on every read. TTL only bounds staleness duration; it never replaces immediate revocation enforcement.
 
-### 10.2. Cache invalidation thất bại
+### 10.2. Cache Invalidation Failures
 
-Nếu invalidate cache không thành công:
+When cache invalidation fails:
 
-- Ghi trạng thái pending/failed.
-- Retry có giới hạn.
-- Revalidate authorization trước khi trả cache hit.
-- Không dùng cache entry có policy version cũ cho tài liệu nhạy cảm.
-- Phát cảnh báo khi vượt purge/revocation SLA.
+- Record `pending`/`failed` status.
+- Retry with bounded limits.
+- Revalidate authorization before returning any cache hit.
+- Never serve a cache entry stamped with an old policy version for sensitive documents.
+- Alert when purge/revocation SLAs are breached.
 
-Không báo “đã xóa xong” chỉ vì event invalidation đã được gửi.
+Never report "deletion complete" solely because an invalidation event was sent.
 
-## 11. Xử lý summary, parent-child và dữ liệu dẫn xuất
+## 11. Handling Summaries, Parent-Child Structures, and Derived Data
 
-Một chunk có thể được tóm tắt, trích xuất entity, tạo keyword, sinh câu hỏi hoặc đưa vào một summary cấp tài liệu. Xóa chunk gốc mà không xóa/rebuild các dữ liệu này vẫn có thể giữ lại nội dung.
+A chunk may be summarized, have entities or keywords extracted, generate synthetic questions, or roll up into a document-level summary. Deleting the original chunk without deleting/rebuilding these artifacts can still leave content behind.
 
-Lập dependency graph:
+Map the dependency graph:
 
 ```text
 source document -> extracted text -> chunks -> embeddings
                -> summaries/entities -> cached answers
 ```
 
-Khi một node thay đổi, xác định toàn bộ descendant cần rebuild hoặc purge. Dữ liệu dẫn xuất phải giữ provenance: source document IDs, source revisions, ACL scope và generation.
+When a node changes, identify every descendant needing rebuild or purge. Derived data must preserve provenance: source document IDs, source revisions, ACL scope, and generation.
 
-### 11.1. Summary kết hợp nhiều nguồn
+### 11.1. Multi-Source Summaries
 
-Nếu một summary tổng hợp nhiều tài liệu, xóa một nguồn có thể khiến summary không còn hợp lệ. Không chỉ xóa summary khi mọi nguồn bị xóa; cần đánh giá lại nội dung và quyền của các nguồn còn lại.
+If a summary aggregates multiple documents, deleting one source can invalidate the summary. Do not wait until every source is deleted to remove the summary; re-evaluate content and permissions across remaining sources.
 
-Quyền của summary phải không rộng hơn quyền được phép của nội dung nó chứa. Khi một nguồn bị revoke, summary có thể cần rebuild từ các nguồn còn được phép hoặc purge hoàn toàn.
+A summary's permissions must be no broader than the strictest permissions of its underlying sources. When one source is revoked, the summary may need rebuilding from remaining authorized sources or complete purging.
 
-### 11.2. Conversation memory và history
+### 11.2. Conversation Memory and History
 
-Nếu hệ thống lưu hội thoại hoặc memory có chứa đoạn trích tài liệu, chúng là một loại bản sao riêng. Quyền truy cập vào history phải tuân theo chính sách lưu trữ và quyền của người dùng, đồng thời không được tự động coi history là corpus evidence hợp lệ.
+If the system stores conversations or memory containing document excerpts, those form a separate copy category. Access to history must obey retention policies and user permissions, and history must never automatically be treated as valid corpus evidence.
 
-Khi có yêu cầu xóa dữ liệu, xác định rõ phạm vi bao gồm history, cache, log, analytics và backup hay không. Không tuyên bố purge toàn bộ nếu một số bản lưu vẫn thuộc retention/legal hold; cần báo đúng trạng thái theo policy.
+When a data deletion request arrives, clarify whether scope covers history, caches, logs, analytics, and backups. Never claim a full purge if some copies remain under retention/legal hold; report exact status per policy.
 
-## 12. Logging, audit và backup
+## 12. Logging, Auditing, and Backups
 
-Log có thể chứa raw prompt, chunk text, citation hoặc câu trả lời. Một quy trình purge chỉ xóa vector store có thể vẫn để nội dung trong log.
+Logs can contain raw prompts, chunk text, citations, or answers. A purge workflow that wipes only the vector store may still leave content inside logs.
 
-Phân loại log:
+Classify logs:
 
-- Operational metrics: số lượng, latency, status, reason code.
-- Security audit: principal, action, resource ID, policy version và decision.
-- Debug payload: raw text hoặc prompt nếu thực sự cần, có quyền truy cập và retention riêng.
-- Provider telemetry: dữ liệu được gửi tới dịch vụ ngoài theo cấu hình và hợp đồng.
+- Operational metrics: counts, latencies, statuses, reason codes.
+- Security audit: principal, action, resource ID, policy version, and decision.
+- Debug payloads: raw text or prompts only when strictly necessary, with separate access controls and retention.
+- Provider telemetry: data sent to external services per configuration and contract.
 
-Ưu tiên log ID, hash và reason code thay vì raw content. Nếu debug payload được lưu, cần có retention, encryption, access audit và quy trình xóa phù hợp.
+Prefer logging IDs, hashes, and reason codes rather than raw content. If debug payloads are stored, enforce appropriate retention, encryption, access audits, and deletion procedures.
 
-Backup và archive thường có lịch retention riêng. Một yêu cầu purge có thể cần đánh dấu tombstone để khi restore backup, dữ liệu đã xóa không được tái kích hoạt. Sau restore, chạy lại tombstone/reconciliation trước khi mở retrieval traffic.
+Backups and archives typically follow separate retention schedules. A purge request may require marking tombstones so that when a backup is restored, deleted data is not reactivated. After a restore, rerun tombstones/reconciliation before opening retrieval traffic.
 
-Legal hold hoặc yêu cầu lưu giữ bắt buộc có thể giới hạn việc hard delete. Khi đó phải tách “không được phục vụ trong RAG” khỏi “đã purge khỏi mọi bản lưu”, ghi rõ phạm vi và thời điểm xử lý.
+Legal holds or mandatory retention requirements may restrict hard deletion. In those cases, separate "not served in RAG" from "purged from all copies", explicitly documenting scope and processing timestamps.
 
-## 13. Đối soát định kỳ giữa source và index
+## 13. Periodic Reconciliation Between Source and Index
 
-Event-driven update có thể bỏ sót event. Cần một quy trình reconciliation để so sánh trạng thái nguồn với manifest/index.
+Event-driven updates can miss events. Run a reconciliation process comparing source state against manifests and indexes.
 
-Đối soát có thể kiểm tra:
+Reconciliation can check:
 
-- Source revision mới hơn active revision.
-- Source document đã xóa nhưng manifest vẫn published.
-- ACL revision mới hơn ACL snapshot.
-- Chunk IDs thiếu hoặc thừa so với manifest.
-- Vector count không khớp chunk count.
-- Index generation không đúng manifest.
-- Tombstone chưa hoàn tất purge.
-- Cache dependency vẫn tham chiếu document đã retire.
-- Summary được tạo từ revision cũ.
+- Source revision newer than active revision.
+- Source document deleted while manifest remains published.
+- ACL revision newer than ACL snapshot.
+- Missing or extra chunk IDs compared to manifest.
+- Vector count mismatching chunk count.
+- Index generation mismatching manifest.
+- Tombstones with incomplete purges.
+- Cache dependencies still referencing retired documents.
+- Summaries built from old revisions.
 
-### 13.1. Không tự động xóa khi chỉ thấy chênh lệch
+### 13.1. Do Not Auto-Delete Simply on Mismatch
 
-Reconciliation cần phân loại drift trước khi sửa. Index có nhiều chunk hơn manifest có thể do generation cũ đang giữ để rollback, không nhất thiết là orphan. Cần phân biệt active, retired, building và pending-delete generation.
+Reconciliation must classify drift before acting. An index holding more chunks than the manifest may reflect an old generation retained for rollback, not necessarily orphans. Distinguish `active`, `retired`, `building`, and `pending-delete` generations.
 
-Các hành động có thể là reindex, update ACL, retire generation, purge orphan, invalidate cache hoặc tạo cảnh báo cần người xử lý. Mọi hành động destructive phải có dry-run/count và audit.
+Actions may include reindexing, updating ACLs, retiring generations, purging orphans, invalidating caches, or raising human-actionable alerts. Every destructive action requires a dry-run/count check and auditing.
 
-### 13.2. Báo cáo drift và SLA
+### 13.2. Drift Reporting and SLAs
 
-Theo dõi update propagation lag, ACL revocation latency, delete purge latency, stale revision count, orphan vector/chunk count, cache invalidation backlog, tombstone pending age và reconciliation failure rate.
+Monitor update propagation lag, ACL revocation latency, delete purge latency, stale revision counts, orphan vector/chunk counts, cache invalidation backlog, tombstone pending age, and reconciliation failure rates.
 
-Đặt SLA theo mức nhạy cảm. Revoke access thường cần thời gian hiệu lực nhanh hơn purge vật lý khỏi backup. Báo cáo phải phân biệt thời điểm chặn truy cập và thời điểm hoàn tất purge.
+Set SLAs by sensitivity tier. Access revocation typically requires much faster enforcement than physical purges from backups. Reports must separate access-blocking time from physical purge completion time.
 
-## 14. Ví dụ workflow lifecycle trong Spring
+## 14. Example Lifecycle Workflow in Spring
 
-Có thể biểu diễn trạng thái tài liệu bằng enum do ứng dụng định nghĩa:
+You can model document state with an application-defined enum:
 
 ```java
 public enum DocumentLifecycleState {
@@ -414,7 +414,7 @@ public record DocumentIndexManifest(
 }
 ```
 
-Workflow update nên publish generation mới sau khi kiểm tra revision:
+The update workflow should publish a new generation only after checking revisions:
 
 ```java
 public void publishRevision(
@@ -436,9 +436,9 @@ public void publishRevision(
 }
 ```
 
-Đây là ví dụ kiến trúc. Trong production, kiểm tra revision và cập nhật manifest phải là thao tác atomic hoặc có optimistic locking/fencing token. Không chỉ đọc current rồi ghi activate trong hai bước không đồng bộ vì hai worker có thể cùng vượt qua kiểm tra.
+This is an architectural illustration. In production, checking the revision and updating the manifest must be atomic or protected by optimistic locking/fencing tokens. Do not read `current` and write `activate` in two unguarded asynchronous steps, because two workers could both pass the check.
 
-Ví dụ purge vector IDs bằng Spring AI:
+Example purging vector IDs with Spring AI:
 
 ```java
 public void purgeChunks(List<String> chunkIds) {
@@ -450,171 +450,171 @@ public void purgeChunks(List<String> chunkIds) {
 }
 ```
 
-Interface và adapter của Spring AI cần được kiểm tra theo phiên bản đang dùng, đặc biệt semantics delete, batch limit, namespace và consistency. Phương thức này không tự xóa cache, keyword index, summary, object storage hay logs.
+Verify Spring AI interfaces and adapters against your exact version, especially delete semantics, batch limits, namespaces, and consistency. This method does not automatically clear caches, keyword indexes, summaries, object storage, or logs.
 
-### 14.1. Chặn stale revision tại retrieval
+### 14.1. Blocking Stale Revisions at Retrieval
 
-Trước khi dùng candidate, so sánh metadata của chunk với active manifest:
+Before using a candidate, compare chunk metadata against the active manifest:
 
-- document lifecycle state phải là ACTIVE.
-- chunk source revision phải bằng revision được phép phục vụ.
-- index generation phải nằm trong manifest active.
-- ACL revision phải còn hợp lệ hoặc được policy service xác nhận.
-- tenant và principal phải được authorize.
+- Document lifecycle state must be `ACTIVE`.
+- Chunk source revision must equal the servable revision.
+- Index generation must match the active manifest.
+- ACL revision must remain valid or be confirmed by the policy service.
+- Tenant and principal must be authorized.
 
-Candidate không đạt điều kiện phải bị loại trước reranking và generation. Nếu không thể xác minh manifest hoặc policy với dữ liệu nhạy cảm, fail-closed.
+Candidates failing any condition must be dropped before reranking and generation. If the manifest or policy cannot be verified for sensitive data, fail closed.
 
-## 15. Kiểm thử các tình huống race và phục hồi
+## 15. Testing Race Conditions and Recovery Scenarios
 
-Các lỗi dữ liệu cũ thường xuất hiện trong concurrency và failure recovery hơn là luồng bình thường.
+Stale-data bugs surface far more often during concurrency and failure recovery than during happy paths.
 
-| Tình huống | Kết quả bắt buộc |
+| Scenario | Mandatory Outcome |
 |---|---|
-| Revision 12 job hoàn tất sau revision 13 | Revision 12 không được publish |
-| Event update được nhận hai lần | Không tạo chunk/vector trùng |
-| Delete đến trước event update cũ | Tombstone chặn update cũ hồi sinh document |
-| ACL revoke trong lúc retrieval chạy | Revalidation ngăn evidence không còn quyền được dùng |
-| Cache invalidate thất bại | Cache hit vẫn phải qua policy/version check |
-| Replica index chưa xóa | Tombstone/manifest ngăn retrieval |
-| Backup restore chứa tài liệu đã xóa | Reapply tombstone trước khi mở traffic |
-| Worker mất lease giữa job | Fencing token chặn publish muộn |
-| Summary có nguồn bị revoke | Summary được rebuild hoặc purge |
-| Một phần batch delete thất bại | Purge state còn pending, có retry và alert |
+| Revision 12 job finishes after revision 13 | Revision 12 is not published |
+| Update event delivered twice | No duplicate chunks/vectors created |
+| Delete arrives before an older update event | Tombstone prevents old update from resurrecting document |
+| ACL revoked while retrieval is in flight | Revalidation blocks evidence no longer authorized |
+| Cache invalidation fails | Cache hits still undergo policy/version checks |
+| Index replica has not deleted yet | Tombstone/manifest blocks retrieval |
+| Backup restore contains deleted documents | Reapply tombstones before opening traffic |
+| Worker loses lease mid-job | Fencing token blocks late publish |
+| Summary depends on a revoked source | Summary is rebuilt or purged |
+| Partial batch delete fails | Purge status stays pending with retries and alerts |
 
-### 15.1. Kiểm tra sau mỗi thao tác
+### 15.1. Verification After Each Operation
 
-Sau update:
+After an update:
 
-- Truy vấn thấy nội dung revision mới.
-- Nội dung revision cũ không xuất hiện.
-- Citation trỏ đúng revision.
-- Chunk count và manifest nhất quán.
+- Queries observe the new revision's content.
+- Old revision content never appears.
+- Citations point to the right revision.
+- Chunk counts and manifest are consistent.
 
-Sau delete:
+After a delete:
 
-- Resource không xuất hiện trong retrieval.
-- Vector/keyword IDs đã xóa hoặc bị tombstone.
-- Cache và summary liên quan được xử lý.
-- Purge job có trạng thái hoàn tất hoặc lý do còn pending.
+- Resource never appears in retrieval.
+- Vector/keyword IDs are deleted or tombstoned.
+- Related caches and summaries are handled.
+- Purge job records completed status or reason for pending state.
 
-Sau revoke:
+After a revocation:
 
-- Principal bị revoke không thể truy xuất hoặc nhận cache hit chứa nội dung.
-- Principal còn quyền vẫn truy cập theo policy.
-- ACL snapshot và policy version được làm mới.
-- Không có nội dung bị lộ qua reranker, prompt, history hoặc logs ngoài phạm vi được phép.
+- Revoked principal cannot retrieve or receive cache hits containing the content.
+- Still-authorized principals retain access per policy.
+- ACL snapshots and policy versions are refreshed.
+- No content leaks via rerankers, prompts, history, or logs outside allowed scope.
 
-## 16. Diagnostic ladder khi dữ liệu cũ vẫn xuất hiện
+## 16. Diagnostic Ladder When Stale Data Still Appears
 
-Thực hiện theo thứ tự, dùng một document ID và một principal test cụ thể:
+Proceed in order using a specific document ID and test principal:
 
-1. Xác nhận nguồn hiện tại: revision, lifecycle state và ACL revision.
-2. Xác nhận event update/delete/revoke đã được phát và consumer nhận.
-3. Kiểm tra event sequence, retry, dead-letter và job cũ đang chạy.
-4. Đọc manifest active để biết revision và generation đang phục vụ.
-5. Kiểm tra chunk IDs, source revision và ACL revision trong index.
-6. Kiểm tra vector store và keyword index theo mapping đã lưu.
-7. Kiểm tra tombstone/lifecycle filter.
-8. Kiểm tra authorization hiện hành của principal.
-9. Kiểm tra retrieval cache, answer cache và cache dependency.
-10. Kiểm tra reranker/context và các summary dẫn xuất.
-11. Kiểm tra conversation history, log hoặc trace nếu nội dung chỉ xuất hiện ở đó.
-12. Kiểm tra replica lag, backup restore hoặc generation cũ đang active.
-13. Chạy reconciliation và xác minh trạng thái purge.
+1. Check the authoritative source: revision, lifecycle state, and ACL revision.
+2. Confirm the update/delete/revoke event was emitted and consumed.
+3. Inspect event sequence, retries, dead-letter queues, and running older jobs.
+4. Read the active manifest to see which revision and generation are serving.
+5. Inspect chunk IDs, source revisions, and ACL revisions in the index.
+6. Inspect vector store and keyword index using stored mappings.
+7. Inspect tombstone/lifecycle filters.
+8. Verify current authorization for the principal.
+9. Inspect retrieval caches, answer caches, and cache dependencies.
+10. Inspect reranker/context and derived summaries.
+11. Check conversation history, logs, or traces if content surfaces only there.
+12. Check replica lag, backup restores, or an old active generation.
+13. Run reconciliation and verify purge status.
 
-Nếu nội dung chỉ xuất hiện khi dùng một user cụ thể, ưu tiên điều tra ACL, principal cache scope và policy version. Nếu mọi user đều thấy revision cũ, kiểm tra manifest, index alias và event ordering.
+If content surfaces only for one specific user, prioritize inspecting ACLs, principal cache scopes, and policy versions. If all users see an old revision, check the manifest, index alias, and event ordering.
 
-## 17. Quan sát và cảnh báo
+## 17. Observability and Alerting
 
-Các metric cần theo dõi:
+Metrics to track:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| source_to_index_lag | Thời gian từ source revision đến active index |
-| stale_revision_hits | Candidate có revision cũ bị phát hiện |
-| tombstone_block_count | Kết quả bị chặn bởi tombstone |
-| acl_revocation_latency | Thời gian từ revoke đến lúc request bị chặn |
-| delete_purge_latency | Thời gian từ delete đến purge hoàn tất |
-| orphan_chunk_count | Chunk không còn mapping hợp lệ |
-| cache_invalidation_backlog | Cache entry đang chờ invalidation |
-| out_of_order_event_count | Event cũ đến sau event mới |
-| stale_job_publish_rejected | Job cũ bị chặn publish |
-| reconciliation_drift_count | Số sai khác source/manifest/index |
+| `source_to_index_lag` | Time from source revision to active index |
+| `stale_revision_hits` | Candidates carrying outdated revisions detected |
+| `tombstone_block_count` | Results blocked by tombstones |
+| `acl_revocation_latency` | Time from revocation to request blocking |
+| `delete_purge_latency` | Time from deletion to purge completion |
+| `orphan_chunk_count` | Chunks lacking valid mappings |
+| `cache_invalidation_backlog` | Cache entries awaiting invalidation |
+| `out_of_order_event_count` | Older events arriving after newer events |
+| `stale_job_publish_rejected` | Outdated jobs blocked from publishing |
+| `reconciliation_drift_count` | Discrepancies across source/manifest/index |
 
-Tạo cảnh báo khi revoke latency hoặc stale revision hit vượt ngưỡng, tombstone pending quá lâu, dead-letter tăng hoặc backup restore chưa được reconciliation. Không dùng raw document text hoặc user/group list làm metric label.
+Trigger alerts when revocation latency or stale revision hits exceed thresholds, tombstones stay pending too long, dead-letter queues grow, or a backup restore lacks reconciliation. Never use raw document text or user/group lists as metric labels.
 
-Mỗi thao tác lifecycle cần audit event với document ID, revision, event ID, actor/service identity, action, policy version, thời điểm và kết quả. Audit log không nên chứa raw document content.
+Every lifecycle action needs an audit event recording document ID, revision, event ID, actor/service identity, action, policy version, timestamp, and outcome. Audit logs should not contain raw document content.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ cập nhật file nguồn | Vector và cache vẫn giữ nội dung cũ | Theo dõi toàn bộ data lineage |
-| Dùng tên file làm version | Các revision bị trộn | Dùng source revision và content hash |
-| Cho job cũ upsert sau job mới | Dữ liệu mới bị ghi đè | Revision check và fencing token |
-| Xóa vector nhưng giữ keyword index | Hybrid search vẫn trả nội dung cũ | Purge mọi nhánh retrieval |
-| Chờ xóa vật lý mới revoke quyền | User tiếp tục đọc dữ liệu đã mất quyền | Deny ngay qua policy hiện hành |
-| Chỉ xóa chunk gốc | Summary/cache/history vẫn chứa nội dung | Theo dependency graph |
-| Invalidate cache chỉ theo query | Các query khác vẫn giữ kết quả cũ | Dependency mapping hoặc versioned namespace |
-| Xóa tombstone quá sớm | Replica/event replay làm dữ liệu sống lại | Giữ tombstone qua cửa sổ recovery |
-| Coi write acknowledgement là searchable | Truy vấn thấy dữ liệu cũ hoặc thiếu | Xác minh index visibility |
-| Không đối soát định kỳ | Event bị mất tồn tại lâu | Reconciliation và drift alert |
-| Restore backup rồi mở traffic ngay | Tài liệu đã xóa xuất hiện lại | Reapply tombstone trước cutover |
-| Báo purge hoàn tất khi chỉ gửi event | Không có bằng chứng xóa | Theo dõi từng stage tới trạng thái completed |
+| Updating only the source file | Vectors and caches keep old content | Track full data lineage |
+| Using filename as version | Revisions collide | Use source revision and content hash |
+| Allowing old jobs to upsert after new jobs | Fresh data is overwritten | Revision checks and fencing tokens |
+| Deleting vectors while keeping keyword index | Hybrid search still returns old content | Purge all retrieval branches |
+| Waiting for physical purge before revoking access | Users keep reading revoked data | Deny immediately via current policy |
+| Deleting only raw chunks | Summaries/caches/history keep content | Follow the dependency graph |
+| Invalidating caches only by query | Other queries keep stale results | Dependency mapping or versioned namespaces |
+| Deleting tombstones too early | Replicas/event replays resurrect data | Retain tombstones past recovery windows |
+| Treating write ack as searchable | Queries see stale or missing data | Verify index visibility |
+| Skipping periodic reconciliation | Lost events persist indefinitely | Reconciliation and drift alerts |
+| Opening traffic immediately after backup restore | Deleted documents reappear | Reapply tombstones before cutover |
+| Reporting purge complete upon sending event | No deletion proof | Track every stage through `completed` |
 
-## 19. Quy trình xử lý sự cố theo từng bước
+## 19. Step-by-Step Troubleshooting Workflow
 
-1. Xác định loại sự cố: stale update, deleted content hoặc revoked access.
-2. Ghi document ID, source revision, ACL revision, tenant và principal test.
-3. Kiểm tra nguồn có thẩm quyền và lifecycle state hiện tại.
-4. Theo dõi event, sequence, retry và job đang chạy.
-5. Kiểm tra manifest, active index generation và chunk mapping.
-6. Chặn ngay retrieval theo tombstone, lifecycle hoặc policy hiện hành.
-7. Cập nhật/rebuild chunk và embedding hoặc purge IDs tương ứng.
-8. Xóa/refresh keyword index, summaries, cache và dữ liệu dẫn xuất.
-9. Xử lý history, logs, backup theo retention và legal hold.
-10. Chạy reconciliation để tìm orphan, stale revision và bản sao chưa xử lý.
-11. Chạy regression test cho update/delete/revoke và race condition.
-12. Chỉ xác nhận hoàn tất khi có bằng chứng theo từng phạm vi cần xử lý.
+1. Identify the incident type: stale update, deleted content, or revoked access.
+2. Record document ID, source revision, ACL revision, tenant, and test principal.
+3. Inspect the authoritative source and current lifecycle state.
+4. Trace events, sequences, retries, and active jobs.
+5. Inspect the manifest, active index generation, and chunk mappings.
+6. Block retrieval immediately using tombstones, lifecycle state, or current policy.
+7. Update/rebuild chunks and embeddings or purge corresponding IDs.
+8. Delete/refresh keyword indexes, summaries, caches, and derived data.
+9. Handle history, logs, and backups per retention and legal hold policies.
+10. Run reconciliation to locate orphans, stale revisions, and unprocessed copies.
+11. Run regression tests for update/delete/revoke and race conditions.
+12. Declare completion only with verified evidence across every required scope.
 
-Nếu sự cố ảnh hưởng dữ liệu nhạy cảm, ưu tiên chặn truy cập trước, sau đó hoàn tất purge và điều tra đường rò rỉ. Không để request tiếp tục dùng stale content chỉ vì workflow xóa đang chờ retry.
+If the incident involves sensitive data, block access first, then finish purging and investigate the leak path. Never let requests continue serving stale content simply because a deletion workflow is awaiting retries.
 
-## 20. Checklist xác nhận dữ liệu đã được xử lý
+## 20. Checklist Confirming Data Has Been Handled
 
-**Sau cập nhật**
+**After Update**
 
-- [ ] Source revision và content hash mới đã được xác nhận.
-- [ ] Event mới đã được consumer xử lý.
-- [ ] Job cũ không thể publish sau revision mới.
-- [ ] Chunk/embedding mới nằm trong active generation.
-- [ ] Revision cũ không còn được retrieval phục vụ.
-- [ ] Citation và cache phản ánh đúng revision.
+- [ ] New source revision and content hash are verified.
+- [ ] New event has been processed by the consumer.
+- [ ] Older jobs cannot publish after the new revision.
+- [ ] New chunks/embeddings reside in the active generation.
+- [ ] Old revisions are no longer served by retrieval.
+- [ ] Citations and caches reflect the right revision.
 
-**Sau xóa**
+**After Delete**
 
-- [ ] Tombstone/lifecycle state ngăn truy xuất ngay.
-- [ ] Vector IDs và keyword records đã được xử lý.
-- [ ] Chunk, summary, parent-child và object copies đã được kiểm tra.
-- [ ] Retrieval/answer cache được invalidate hoặc revalidate.
-- [ ] History, logs và backup được xử lý theo retention/legal hold.
-- [ ] Purge job có trạng thái và bằng chứng hoàn tất.
+- [ ] Tombstone/lifecycle state blocks retrieval immediately.
+- [ ] Vector IDs and keyword records are handled.
+- [ ] Chunks, summaries, parent-child items, and object copies are checked.
+- [ ] Retrieval/answer caches are invalidated or revalidated.
+- [ ] History, logs, and backups are handled per retention/legal hold.
+- [ ] Purge job has completion status and proof.
 
-**Sau thu hồi quyền**
+**After Access Revocation**
 
-- [ ] Policy hiện hành đã deny principal/group bị revoke.
-- [ ] Request mới không thể lấy nội dung qua retrieval hoặc cache.
-- [ ] Revalidation diễn ra trước reranker và generation.
-- [ ] ACL snapshot và policy revision được đồng bộ.
-- [ ] Summary và dữ liệu dẫn xuất không làm rộng quyền.
-- [ ] Có audit timestamp cho thời điểm revoke có hiệu lực.
+- [ ] Current policy denies the revoked principal/group.
+- [ ] New requests cannot obtain content via retrieval or caches.
+- [ ] Revalidation runs before reranking and generation.
+- [ ] ACL snapshots and policy revisions are synchronized.
+- [ ] Summaries and derived data do not widen permissions.
+- [ ] Audit timestamp exists for when revocation took effect.
 
-**Đối soát và vận hành**
+**Reconciliation and Operations**
 
-- [ ] Có manifest, revision và chunk mapping.
-- [ ] Event consumer idempotent và chống out-of-order.
-- [ ] Tombstone được giữ qua cửa sổ retry/replication/restore.
-- [ ] Reconciliation phát hiện drift và orphan records.
-- [ ] Có metric cho update lag, revoke latency và purge latency.
-- [ ] Regression test bao gồm race, retry, cache và backup restore.
+- [ ] Manifest, revisions, and chunk mappings exist.
+- [ ] Event consumers are idempotent and guard against out-of-order delivery.
+- [ ] Tombstones are retained past retry/replication/restore windows.
+- [ ] Reconciliation detects drift and orphan records.
+- [ ] Metrics track update lag, revoke latency, and purge latency.
+- [ ] Regression tests cover races, retries, caches, and backup restores.
 
-Dữ liệu cũ sau update, delete hoặc revoke thường tồn tại vì một bản sao hoặc job bất đồng bộ chưa được đồng bộ. Hãy xác định revision và quyền hiện hành từ nguồn có thẩm quyền, dùng manifest và tombstone để chặn dữ liệu không hợp lệ, ngăn job cũ publish, rồi xử lý toàn bộ vector, keyword index, cache và dữ liệu dẫn xuất theo dependency graph. Chỉ khi retrieval đã phục vụ đúng revision, revoke đã có hiệu lực và purge được xác minh theo retention policy thì sự cố mới được xem là xử lý xong trong ứng dụng Spring AI RAG.
+Stale data after update, delete, or revocation usually persists because one copy or asynchronous job has fallen out of sync. Establish current revisions and permissions from the authoritative source, use manifests and tombstones to block invalid data, prevent old jobs from publishing, and process all vectors, keyword indexes, caches, and derived artifacts along the dependency graph. Only when retrieval serves the right revision, revocation is enforced, and purges are verified under retention policy should the incident be considered resolved in a Spring AI RAG application.

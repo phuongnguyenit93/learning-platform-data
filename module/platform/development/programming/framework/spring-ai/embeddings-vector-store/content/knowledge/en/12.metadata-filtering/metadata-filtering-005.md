@@ -1,14 +1,14 @@
-# Xử lý kiểu dữ liệu, giá trị thiếu và ký tự đặc biệt trong bộ lọc
+# Handling Data Types, Missing Values, and Special Characters in Filters
 
-Metadata filter giúp giới hạn phạm vi tìm kiếm vector theo tenant, loại tài liệu, trạng thái, thời gian hoặc thuộc tính nghiệp vụ. Bộ lọc chỉ hoạt động ổn định khi dữ liệu được lưu với kiểu nhất quán và ứng dụng xử lý rõ sự khác nhau giữa trường không tồn tại, giá trị null và chuỗi rỗng. Ký tự đặc biệt trong giá trị cũng cần được truyền an toàn để không làm hỏng biểu thức filter hoặc mở ra lỗ hổng injection.
+Metadata filters narrow vector search scope by tenant, document type, status, time, or business attributes. Filters only behave reliably when data is stored with consistent types and the application explicitly handles the difference between a non-existent field, a null value, and an empty string. Special characters in values must also be passed safely so they do not break filter expressions or open injection vulnerabilities.
 
-Trong Spring AI, `SearchRequest` có thể mang filter expression để `VectorStore` chuyển xuống adapter. Cú pháp và tập kiểu dữ liệu được hỗ trợ có thể khác giữa PGvector và các vector store khác. Vì vậy, ứng dụng cần có schema metadata thống nhất, cách tạo filter an toàn và kiểm thử trên backend thực tế.
+In Spring AI, `SearchRequest` can carry a filter expression that `VectorStore` passes down to the adapter. Syntax and supported data types can differ between PGvector and other vector stores. Therefore, applications need a unified metadata schema, safe filter construction, and testing against the actual backend.
 
-## 1. Metadata là dữ liệu có kiểu
+## 1. Metadata Is Typed Data
 
-Metadata của `Document` thường được biểu diễn bằng `Map<String, Object>`. Giá trị có thể là chuỗi, số, boolean hoặc cấu trúc khác tùy adapter. Không nên coi mọi giá trị metadata là chuỗi vì phép so sánh số, ngày tháng và trạng thái có thể cho kết quả sai nếu kiểu dữ liệu không nhất quán.
+`Document` metadata is typically represented as `Map<String, Object>`. Values can be strings, numbers, booleans, or other structures depending on the adapter. Do not treat all metadata values as strings, because numeric, date, and status comparisons can produce wrong results if data types are inconsistent.
 
-Ví dụ một `Document` có metadata:
+Example of a `Document` with metadata:
 
 ```java
 import java.util.Map;
@@ -16,7 +16,7 @@ import java.util.Map;
 import org.springframework.ai.document.Document;
 
 Document document = new Document(
-    "Quy trình luân chuyển khóa API nội bộ.",
+    "Internal API key rotation procedure.",
     Map.of(
         "tenantId", "tenant-a",
         "documentType", "security-policy",
@@ -27,9 +27,9 @@ Document document = new Document(
 );
 ```
 
-Trong ví dụ, `tenantId` và `documentType` là chuỗi, `revision` và `publishedAtEpoch` là số, còn `active` là boolean. Khi lưu và lọc, hãy giữ cùng kiểu dữ liệu ở mọi chunk của tài liệu.
+In the example, `tenantId` and `documentType` are strings, `revision` and `publishedAtEpoch` are numbers, and `active` is a boolean. When storing and filtering, maintain the same data type across every chunk of the document.
 
-| Trường | Kiểu nên dùng | Ví dụ |
+| Field | Recommended type | Example |
 |---|---|---|
 | `tenantId` | String | `tenant-a` |
 | `documentType` | String | `security-policy` |
@@ -38,13 +38,13 @@ Trong ví dụ, `tenantId` và `documentType` là chuỗi, `revision` và `publi
 | `publishedAtEpoch` | Long | `1795824000` |
 | `sourceId` | String | `policy-2026-01` |
 
-Không lưu `revision` khi thì là số `12`, khi thì là chuỗi `"12"`. Tương tự, không lưu boolean `true` ở một số tài liệu rồi dùng chuỗi `"true"` ở tài liệu khác. Các backend có thể áp dụng quy tắc so sánh khác nhau hoặc từ chối filter khi kiểu của toán hạng không khớp.
+Do not store `revision` sometimes as the number `12` and sometimes as the string `"12"`. Likewise, do not store boolean `true` on some documents and the string `"true"` on others. Backends may apply different comparison rules or reject filters when operand types do not match.
 
-## 2. Chuẩn hóa metadata ngay tại bước ingestion
+## 2. Normalize Metadata Right at the Ingestion Step
 
-Đừng đợi đến lúc truy vấn mới sửa kiểu dữ liệu. Hãy chuẩn hóa metadata khi đọc tài liệu, trước khi chia chunk và lưu vào `VectorStore`. Tất cả chunk sinh ra từ cùng một nguồn cần kế thừa cùng giá trị tenant, loại tài liệu, trạng thái và phiên bản.
+Do not wait until query time to fix data types. Normalize metadata when reading documents, before chunking and saving to `VectorStore`. All chunks produced from the same source must inherit the same tenant, document type, status, and version values.
 
-Một mapper đơn giản có thể xây dựng metadata theo schema đã định:
+A simple mapper can build metadata according to a defined schema:
 
 ```java
 import java.time.Instant;
@@ -83,53 +83,53 @@ private String normalizeRequiredText(String value) {
 }
 ```
 
-Đây là ví dụ về quy tắc chuẩn hóa, không phải schema bắt buộc của Spring AI. Trong ứng dụng thật, xác định trường nào bắt buộc, trường nào tùy chọn và miền giá trị hợp lệ. Không tự động trim hoặc đổi chữ hoa/thường nếu các ký tự đó có ý nghĩa với ID hoặc mã nghiệp vụ.
+This is an example of normalization rules, not a mandatory Spring AI schema. In a real application, define which fields are required, which are optional, and their valid domains. Do not automatically trim or change letter casing if those characters are significant for IDs or business codes.
 
-Nếu dùng `Map.of(...)`, lưu ý hàm này không chấp nhận giá trị `null`. Với metadata tùy chọn, hãy dùng map có thể thay đổi và chỉ thêm khóa khi có giá trị hợp lệ, hoặc áp dụng một quy ước null rõ ràng được adapter hỗ trợ.
+If using `Map.of(...)`, note that it does not accept `null` values. For optional metadata, use a mutable map and add keys only when a valid value exists, or apply an explicit null convention supported by the adapter.
 
-## 3. Phân biệt missing, null và empty
+## 3. Distinguishing Missing, Null, and Empty
 
-Ba trạng thái sau không giống nhau:
+These three states are not the same:
 
-| Trạng thái | Ví dụ JSON | Ý nghĩa |
+| State | JSON example | Meaning |
 |---|---|---|
-| Missing | `{}` | Metadata không có khóa đó |
-| Null | `{"department": null}` | Khóa tồn tại nhưng không có giá trị |
-| Empty string | `{"department": ""}` | Có chuỗi, nhưng chuỗi không chứa ký tự |
+| Missing | `{}` | The metadata does not contain that key |
+| Null | `{"department": null}` | The key exists but has no value |
+| Empty string | `{"department": ""}` | A string exists, but it contains zero characters |
 
-Trong PostgreSQL JSONB, có thể phân biệt khóa không tồn tại với khóa có giá trị JSON `null`. Một số vector store hoặc adapter khác có thể bỏ qua null, từ chối null hoặc chuyển đổi theo cách riêng. Vì vậy, không giả định rằng mọi backend đều xử lý ba trạng thái như nhau.
+In PostgreSQL JSONB, a non-existent key can be distinguished from a key holding JSON `null`. Some other vector stores or adapters may strip nulls, reject nulls, or convert them in their own way. Therefore, do not assume every backend treats these three states identically.
 
-Với trường bắt buộc như `tenantId`, `documentType` hoặc `sourceId`, nên từ chối hoặc cách ly tài liệu nếu thiếu hoặc rỗng. Với trường tùy chọn như `department`, có thể bỏ khóa khi không có dữ liệu. Nếu nghiệp vụ cần phân biệt “chưa xác định” với “không áp dụng”, hãy dùng một giá trị enum tường minh, ví dụ `departmentStatus = "UNKNOWN"` hoặc `departmentStatus = "NOT_APPLICABLE"`, thay vì dựa vào null.
+For required fields such as `tenantId`, `documentType`, or `sourceId`, reject or quarantine the document if missing or empty. For optional fields such as `department`, you can omit the key when no data exists. If business logic needs to distinguish "unknown" from "not applicable", use an explicit enum value such as `departmentStatus = "UNKNOWN"` or `departmentStatus = "NOT_APPLICABLE"`, rather than relying on null.
 
-Không dùng chuỗi `"null"` để thay cho giá trị null. Đó là một chuỗi bình thường và filter `department == 'null'` sẽ tìm chuỗi này, không tìm các bản ghi thiếu giá trị.
+Do not use the string `"null"` as a stand-in for a null value. That is an ordinary string, and the filter `department == 'null'` will match that literal string rather than records lacking a value.
 
-## 4. Xử lý trường thiếu trong filter
+## 4. Handling Missing Fields in Filters
 
-Không phải adapter nào cũng có cú pháp hoặc semantics giống nhau cho việc kiểm tra khóa không tồn tại. Một số backend cho phép truy vấn existence hoặc null; một số chỉ hỗ trợ so sánh các giá trị đã lưu; một số adapter có thể từ chối biểu thức không hỗ trợ.
+Not all adapters share the same syntax or semantics for checking non-existent keys. Some backends allow existence or null queries; some only support comparing stored values; some adapters reject unsupported expressions.
 
-Với PGvector, metadata thường được lưu trong JSONB. SQL có thể kiểm tra khóa tồn tại bằng toán tử `?`, hoặc lấy giá trị bằng `->>`:
+With PGvector, metadata is commonly stored in JSONB. SQL can check key existence using the `?` operator, or extract values using `->>`:
 
 ```sql
--- Tài liệu có khóa department
+-- Documents having the department key
 SELECT id, content
 FROM vector_store
 WHERE metadata ? 'department';
 
--- Tài liệu có chuỗi department không rỗng
+-- Documents with a non-empty department string
 SELECT id, content
 FROM vector_store
 WHERE NULLIF(metadata ->> 'department', '') IS NOT NULL;
 ```
 
-Đây là SQL PostgreSQL minh họa, không phải filter expression portable của `VectorStore`. Tên bảng và cột cần khớp schema thực tế. Khi cần filter existence qua abstraction chung, hãy kiểm tra phiên bản Spring AI và khả năng adapter; nếu không được hỗ trợ, chuẩn hóa bằng một trường trạng thái tường minh hoặc dùng repository native được kiểm soát.
+This is illustrative PostgreSQL SQL, not a portable `VectorStore` filter expression. Table and column names must match the actual schema. When existence filtering is needed through the common abstraction, verify the Spring AI version and adapter capabilities; if unsupported, standardize with an explicit status field or use a controlled native repository.
 
-Không nên dựa vào `department != 'sales'` để bao gồm cả bản ghi thiếu `department`. Trong SQL, so sánh với `NULL` không cho kết quả true; hành vi của filter adapter khác cũng có thể không giống điều mong đợi. Nếu cần lấy các bản ghi có giá trị khác sales hoặc chưa xác định, hãy biểu diễn hai trường hợp rõ ràng và kết hợp điều kiện được backend hỗ trợ.
+Do not rely on `department != 'sales'` to include records missing `department`. In SQL, comparisons with `NULL` do not evaluate to true; other filter adapters may also behave unexpectedly. If you need records with a value other than `sales` or unspecified, express both cases explicitly and combine conditions supported by the backend.
 
-## 5. Số và chuỗi số
+## 5. Numbers and Numeric Strings
 
-Số `12` và chuỗi `"12"` là hai kiểu khác nhau. Với số, phép so sánh `revision >= 10` có thể mang nghĩa số học. Với chuỗi, backend có thể so sánh theo thứ tự từ điển, khiến `"100"` có thể đứng trước `"20"`.
+The number `12` and the string `"12"` are two different types. With numbers, a comparison like `revision >= 10` carries numeric meaning. With strings, the backend may compare lexicographically, causing `"100"` to sort before `"20"`.
 
-Ví dụ metadata số:
+Example numeric metadata:
 
 ```java
 Map<String, Object> metadata = new HashMap<>();
@@ -138,46 +138,46 @@ metadata.put("downloadCount", 250L);   // Long
 metadata.put("score", 0.92);           // Double
 ```
 
-Ví dụ filter số:
+Example numeric filter:
 
 ```java
 SearchRequest request = SearchRequest.builder()
-    .query("quy định bảo mật")
+    .query("security policy")
     .topK(10)
     .filterExpression("revision >= 10 && score > 0.8")
     .build();
 ```
 
-Chỉ dùng filter trên khi adapter hỗ trợ toán tử và kiểu số tương ứng. Nếu metadata đã lưu dưới dạng chuỗi, hãy sửa dữ liệu ingestion hoặc migrate metadata; không nên chuyển đổi kiểu ngầm ở mỗi truy vấn.
+Only use the filter above when the adapter supports the corresponding numeric operators and types. If metadata was stored as strings, fix ingestion or migrate metadata; do not implicitly cast types on every query.
 
-Với số nguyên lớn, dùng `Long` thay vì `Integer` nếu có nguy cơ vượt giới hạn 32-bit. Với số thập phân, chọn `Double` hoặc `BigDecimal` theo độ chính xác nghiệp vụ và khả năng serialize của adapter. Không dùng số thực để biểu diễn mã định danh có số 0 ở đầu như mã bưu chính hoặc mã sản phẩm; các giá trị đó là chuỗi.
+For large integers, use `Long` instead of `Integer` if there is any risk of exceeding 32-bit bounds. For decimals, choose `Double` or `BigDecimal` based on business precision requirements and adapter serialization support. Do not use floating-point numbers to represent identifiers with leading zeros such as postal codes or product codes; those values are strings.
 
-## 6. Boolean và các trạng thái nghiệp vụ
+## 6. Booleans and Business Statuses
 
-Boolean chỉ nên lưu dưới dạng `true` hoặc `false`, không lưu lẫn chuỗi `"true"`, `"yes"`, `"1"`. Nếu trường có nhiều trạng thái, dùng chuỗi enum thay vì cố ép vào boolean.
+Booleans should only be stored as `true` or `false`, never mixed with strings `"true"`, `"yes"`, or `"1"`. If a field has multiple states, use enum strings instead of forcing them into booleans.
 
 ```java
 metadata.put("active", Boolean.TRUE);
 metadata.put("approvalStatus", "APPROVED");
 ```
 
-Ví dụ filter:
+Example filter:
 
 ```java
 SearchRequest request = SearchRequest.builder()
-    .query("chính sách đang có hiệu lực")
+    .query("currently effective policies")
     .topK(10)
     .filterExpression("active == true && approvalStatus == 'APPROVED'")
     .build();
 ```
 
-`active == false` chỉ chọn các bản ghi có giá trị boolean false nếu adapter thực hiện so sánh đúng kiểu. Nó không mặc nhiên bao gồm bản ghi thiếu `active`. Nếu muốn trạng thái mặc định là false, hãy gán false khi ingestion dựa trên quy tắc nghiệp vụ; không suy diễn từ missing ở thời điểm truy vấn.
+`active == false` only selects records with boolean `false` if the adapter performs type-accurate comparison. It does not implicitly include records missing `active`. If you want a default state of `false`, assign `false` during ingestion based on business rules; do not infer it from missing fields at query time.
 
-## 7. Ngày giờ và múi giờ
+## 7. Dates, Times, and Time Zones
 
-Ngày giờ dễ gây lỗi vì cùng một thời điểm có thể được biểu diễn bằng nhiều chuỗi và múi giờ. Nếu cần lọc theo khoảng thời gian, hãy chuẩn hóa thời điểm về UTC và lưu một kiểu có thể so sánh nhất quán.
+Dates and times are error-prone because the same instant can be represented in multiple string formats and time zones. If you need to filter by time range, normalize timestamps to UTC and store a consistently comparable type.
 
-Một lựa chọn đơn giản là lưu epoch seconds hoặc epoch milliseconds dưới dạng số:
+One straightforward option is storing epoch seconds or epoch milliseconds as numbers:
 
 ```java
 import java.time.Instant;
@@ -186,7 +186,7 @@ Instant publishedAt = Instant.parse("2026-11-28T08:30:00Z");
 metadata.put("publishedAtEpoch", publishedAt.getEpochSecond());
 ```
 
-Khi truy vấn, chuyển `Instant` thành cùng đơn vị:
+At query time, convert `Instant` into the same unit:
 
 ```java
 import java.time.Instant;
@@ -205,34 +205,34 @@ Filter.Expression filter = new FilterExpressionBuilder()
     .build();
 
 SearchRequest request = SearchRequest.builder()
-    .query("quy trình được công bố trong năm 2026")
+    .query("procedures published in 2026")
     .topK(20)
     .filterExpression(filter)
     .build();
 ```
 
-Ví dụ dùng builder để truyền số nguyên đã được chuyển đổi từ `Instant`; không ghép chuỗi thời gian tùy ý do người dùng nhập. Nếu dùng epoch milliseconds, phải dùng milliseconds ở cả lúc ghi lẫn lúc lọc.
+The example uses the builder to pass integers converted from `Instant`; never concatenate arbitrary user-entered timestamp strings. If using epoch milliseconds, use milliseconds at both write time and filter time.
 
-Chuỗi ISO-8601 UTC cũng có thể hữu ích khi backend chỉ hỗ trợ string, nhưng so sánh từ điển chỉ an toàn nếu mọi giá trị được chuẩn hóa cùng định dạng, cùng độ chính xác và cùng timezone UTC. Không trộn `2026-01-01T00:00:00Z` với chuỗi có offset khác hoặc định dạng ngày tùy ý.
+ISO-8601 UTC strings can also work when a backend only supports strings, but lexicographical comparison is only safe if every value is normalized to the exact same format, precision, and UTC timezone. Do not mix `2026-01-01T00:00:00Z` with strings using other offsets or arbitrary date formats.
 
-## 8. Ký tự đặc biệt trong giá trị chuỗi
+## 8. Special Characters in String Values
 
-Giá trị metadata có thể chứa dấu nháy đơn, dấu nháy kép, dấu gạch chéo ngược, khoảng trắng, dấu phẩy, ngoặc, ký tự Unicode hoặc ký tự giống toán tử filter. Ví dụ:
+Metadata values can contain single quotes, double quotes, backslashes, spaces, commas, parentheses, Unicode characters, or characters resembling filter operators. For example:
 
 - `O'Brien Security`
 - `R&D (Asia)`
 - `team\platform`
-- `phòng "Kiểm soát truy cập"`
+- `department "Access Control"`
 
-Khi viết filter expression dạng chuỗi, parser cần phân biệt dấu nháy bao quanh literal với dấu nháy nằm trong dữ liệu. Nếu nối trực tiếp giá trị người dùng vào expression, một dấu nháy có thể làm hỏng cú pháp hoặc thay đổi cấu trúc điều kiện.
+When writing string filter expressions, the parser must distinguish quotes enclosing literals from quotes inside data. If user input is concatenated directly into the expression, a single quote can break the syntax or alter the condition structure.
 
-Không làm như sau:
+Do not do this:
 
 ```java
 String filter = "department == '" + userInput + "'";
 ```
 
-Thay vào đó, dùng `FilterExpressionBuilder` để tạo expression từ khóa và giá trị riêng biệt:
+Instead, use `FilterExpressionBuilder` to construct the expression from separate keys and values:
 
 ```java
 import org.springframework.ai.vectorstore.SearchRequest;
@@ -252,11 +252,11 @@ SearchRequest request = SearchRequest.builder()
     .build();
 ```
 
-Builder giúp biểu diễn toán tử, khóa và giá trị thành các thành phần của expression thay vì tự nối chuỗi. Hãy xác nhận API builder và overload `filterExpression(...)` theo phiên bản Spring AI đang dùng. Adapter vẫn cần hỗ trợ kiểu dữ liệu và phép so sánh tương ứng.
+The builder represents operators, keys, and values as expression components rather than manually concatenated strings. Verify the builder API and `filterExpression(...)` overloads against the Spring AI version in use. The adapter still needs to support the corresponding data types and comparison operations.
 
-Nếu buộc phải tạo filter DSL dạng chuỗi, chỉ dùng serializer/escaping được xác định bởi grammar của phiên bản parser đó và kiểm thử các trường hợp có dấu nháy, backslash, Unicode và ký tự điều khiển. Không tự viết hàm escape theo quy tắc SQL rồi áp dụng cho filter DSL; hai ngôn ngữ có grammar khác nhau.
+If you must generate string-form filter DSL, use only a serializer/escaping routine defined by the grammar of that parser version, and test cases containing quotes, backslashes, Unicode, and control characters. Never write a SQL-style escaping function and apply it to the filter DSL; the two languages have different grammars.
 
-Với chuỗi Unicode, có thể thống nhất dạng chuẩn hóa NFC ở ranh giới ingestion và query để những chuỗi có cùng ký tự nhưng cách mã hóa tổ hợp khác nhau được xử lý nhất quán:
+For Unicode strings, you can standardize on NFC normalization at ingestion and query boundaries so strings with identical characters but different combining encodings are treated consistently:
 
 ```java
 import java.text.Normalizer;
@@ -264,13 +264,13 @@ import java.text.Normalizer;
 String normalized = Normalizer.normalize(value, Normalizer.Form.NFC);
 ```
 
-Chỉ áp dụng quy tắc này cho field mà nghiệp vụ cho phép chuẩn hóa. Giữ nguyên giá trị gốc nếu dạng ký tự có ý nghĩa đối với mã định danh hoặc nội dung cần bảo toàn; có thể lưu bản chuẩn hóa riêng cho mục đích filter.
+Apply this rule only to fields where business logic permits normalization. Preserve the original value if character form is significant for identifiers or content fidelity; you can store a separate normalized copy for filtering.
 
-## 9. Bảo vệ tên field và toán tử
+## 9. Protecting Field Names and Operators
 
-Builder giúp truyền giá trị an toàn hơn nhưng không làm cho mọi tên field hoặc toán tử do client gửi trở nên hợp lệ. Tên metadata là identifier trong filter; hãy chọn từ allowlist do ứng dụng định nghĩa.
+The builder helps pass values safely, yet it does not make arbitrary client-supplied field names or operators safe. Metadata names are identifiers in the filter; select them from an application-defined allowlist.
 
-Ví dụ ánh xạ lựa chọn của API sang field được phép:
+Example mapping API selections to allowed fields:
 
 ```java
 private static final Map<String, String> FILTER_FIELDS = Map.of(
@@ -286,13 +286,13 @@ if (metadataField == null) {
 }
 ```
 
-Không cho client gửi trực tiếp đoạn DSL như `tenantId == ... || ...`, tên field tùy ý hoặc toán tử tùy ý. Hãy xác định field nào được phép lọc, kiểu dữ liệu của field và các toán tử được phép cho từng kiểu.
+Never let clients submit raw DSL fragments like `tenantId == ... || ...`, arbitrary field names, or arbitrary operators. Define which fields are filterable, each field's data type, and the allowed operators per type.
 
-Đặc biệt, `tenantId` phải lấy từ principal hoặc security context phía server. Không để client chọn tenant bằng query parameter rồi dùng giá trị đó để lọc dữ liệu. Nếu cần hỗ trợ tìm kiếm nhiều tenant, phải có quy tắc phân quyền rõ ràng và được kiểm tra trước khi tạo expression.
+In particular, `tenantId` must come from the server-side principal or security context. Do not let clients select a tenant via a query parameter and use that value to filter data. If cross-tenant search must be supported, enforce explicit authorization rules before building the expression.
 
-## 10. Dùng FilterExpressionBuilder cho biểu thức nhiều kiểu
+## 10. Using FilterExpressionBuilder for Multi-Type Expressions
 
-Ví dụ sau kết hợp string, boolean và numeric range:
+The following example combines string, boolean, and numeric range conditions:
 
 ```java
 import org.springframework.ai.vectorstore.SearchRequest;
@@ -310,101 +310,101 @@ Filter.Expression filter = new FilterExpressionBuilder()
     .build();
 
 SearchRequest request = SearchRequest.builder()
-    .query("hướng dẫn vận hành bảo mật")
+    .query("security operations guide")
     .topK(10)
     .filterExpression(filter)
     .build();
 ```
 
-Đây là biểu thức mẫu; kiểm tra các toán tử như `eq`, `gte`, `lt`, `and` và kiểu dữ liệu được adapter hỗ trợ. Nếu backend không hỗ trợ một toán tử, cần điều chỉnh truy vấn hoặc triển khai repository native. Không chuyển tất cả giá trị thành chuỗi chỉ để tránh lỗi kiểu vì điều đó làm mất ngữ nghĩa so sánh.
+This is a sample expression; verify operators such as `eq`, `gte`, `lt`, `and` and the data types supported by your adapter. If a backend does not support an operator, adjust the query or implement a native repository. Do not convert all values to strings just to avoid type errors, as that destroys comparison semantics.
 
-Khi có điều kiện `OR`, hãy dùng nhóm biểu thức rõ ràng và kiểm tra precedence. Ví dụ logic “tenant đúng và (documentType là policy hoặc guide)” cần được nhóm như:
+When `OR` conditions are present, use explicit expression grouping and verify precedence. For instance, the logic "matching tenant AND (documentType is policy OR guide)" should be grouped as:
 
 `tenantId == 'tenant-a' && (documentType == 'policy' || documentType == 'guide')`
 
-Không dựa vào thứ tự ưu tiên toán tử nếu chưa xác nhận grammar; nhóm ngoặc làm ý định rõ ràng hơn.
+Do not rely on operator precedence without checking the grammar; parenthesized grouping makes intent clear.
 
-## 11. Mảng và metadata lồng nhau
+## 11. Arrays and Nested Metadata
 
-Một số nguồn muốn lưu metadata dạng danh sách như `tags = ["security", "platform"]` hoặc object lồng nhau. Khả năng lọc mảng và JSON lồng nhau không đồng nhất giữa vector store. Một adapter có thể lưu JSON đầy đủ nhưng chỉ hỗ trợ filter trên trường scalar; adapter khác có thể có toán tử contains hoặc array membership riêng.
+Some sources store list metadata such as `tags = ["security", "platform"]` or nested objects. Filtering support for arrays and nested JSON varies across vector stores. One adapter may store full JSON yet only support filtering on scalar fields; another may provide proprietary contains or array membership operators.
 
-Nếu cần lọc thường xuyên, cân nhắc chuẩn hóa thành các trường scalar hoặc một mô hình quan hệ riêng. Ví dụ, thay vì phụ thuộc vào filter mảng tags, có thể lưu các thuộc tính phân loại quan trọng thành `documentType`, `domain` hoặc `securityLevel` có miền giá trị rõ ràng. Với nhiều tags tùy ý, dùng bảng quan hệ hoặc native query được kiểm soát nếu cần tìm theo membership.
+If frequent filtering is needed, consider normalizing into scalar fields or a separate relational model. For example, instead of relying on array filtering on `tags`, store key classification attributes as `documentType`, `domain`, or `securityLevel` with well-defined value domains. For arbitrary multi-tag queries, use a relational table or a controlled native query when membership search is required.
 
-Không giả định `tags contains 'security'` là cú pháp portable. Hãy kiểm tra adapter và phiên bản Spring AI. Nếu cần tính năng riêng, bọc nó trong repository thay vì làm cho toàn bộ ứng dụng phụ thuộc vào một chuỗi filter đặc thù.
+Do not assume `tags contains 'security'` is portable syntax. Verify your adapter and Spring AI version. If a backend-specific feature is needed, encapsulate it inside a repository rather than coupling the entire application to a proprietary filter string.
 
-## 12. Schema metadata và migration
+## 12. Metadata Schema and Migration
 
-Khi thay đổi kiểu dữ liệu của metadata, dữ liệu cũ không tự chuyển đổi. Ví dụ, nếu `revision` trước đây được lưu dưới dạng chuỗi nhưng phiên bản mới lưu số, filter mới có thể chỉ khớp một phần dữ liệu.
+When changing a metadata field's data type, existing data does not convert automatically. For instance, if `revision` was previously stored as a string while the new version stores a number, new filters may match only a subset of records.
 
-Một quy trình migration an toàn:
+A safe migration workflow:
 
-1. Xác định schema chuẩn: tên field, kiểu, miền giá trị, required/optional và quy ước missing.
-2. Cập nhật ingestion mapper để ghi theo schema mới.
-3. Đọc lại hoặc migrate metadata cũ theo batch, kiểm tra trường hợp không chuyển đổi được.
-4. Nếu cần, tạo lại index/vector records để bảo đảm dữ liệu và metadata cùng phiên bản.
-5. Chạy truy vấn kiểm thử trên cả bản ghi cũ và mới.
-6. Chuyển filter ứng dụng sang schema mới sau khi dữ liệu đã được chuẩn hóa.
+1. Define the canonical schema: field names, types, value domains, required/optional status, and missing-value conventions.
+2. Update the ingestion mapper to write according to the new schema.
+3. Re-read or batch-migrate old metadata, checking for values that fail conversion.
+4. If needed, rebuild index/vector records to ensure data and metadata match the same version.
+5. Run test queries across both old and new records.
+6. Switch application filters to the new schema after data has been standardized.
 
-Không nên đổi kiểu field trực tiếp mà không thống kê bản ghi cũ. Với dữ liệu lớn, có thể dùng trường version như `metadataSchemaVersion` để biết bản ghi được tạo theo quy tắc nào và theo dõi tiến độ migration.
+Do not change field types directly without auditing existing records. For large datasets, use a version field such as `metadataSchemaVersion` to track which rules created each record and monitor migration progress.
 
-## 13. Khác biệt giữa filter abstraction và backend
+## 13. Differences Between Filter Abstraction and Backends
 
-`FilterExpressionBuilder` tạo biểu thức ở mức Spring AI; adapter sẽ chuyển biểu thức đó sang cú pháp của backend. Mức hỗ trợ phụ thuộc phiên bản Spring AI, vector store và driver.
+`FilterExpressionBuilder` constructs expressions at the Spring AI level; the adapter translates those expressions into backend syntax. Level of support depends on the Spring AI version, vector store, and driver.
 
-| Vấn đề | Điều cần xác nhận trên adapter |
+| Issue | What to verify on the adapter |
 |---|---|
-| String equality | Unicode, dấu nháy và so sánh phân biệt hoa/thường |
-| Numeric comparison | Integer, long, decimal và ép kiểu |
-| Boolean | Boolean thật hay chuỗi được lưu |
-| Missing/null | Khóa không tồn tại và JSON null được diễn giải thế nào |
-| Array membership | Có hỗ trợ hay cần native query |
-| Nested metadata | Có truy cập được field lồng nhau không |
-| AND/OR/NOT | Precedence và nhóm ngoặc |
-| Filter kết hợp similarity | Filter được áp dụng trước hay sau candidate selection, tùy backend |
-| Index | Metadata field có index phù hợp hay phải scan |
+| String equality | Unicode, quotes, and case-sensitive comparisons |
+| Numeric comparison | Integer, long, decimal, and type casting |
+| Boolean | True boolean vs. stored string |
+| Missing/null | How non-existent keys and JSON null are interpreted |
+| Array membership | Supported natively or requires a native query |
+| Nested metadata | Whether nested fields are accessible |
+| AND/OR/NOT | Precedence and parenthesized grouping |
+| Filter with similarity | Whether filter runs before or after candidate selection, depending on backend |
+| Index | Whether metadata fields have suitable indexes or require scans |
 
-Với PGvector, metadata JSONB có thể được truy vấn bằng các toán tử PostgreSQL và có thể tạo GIN hoặc expression index tùy kiểu truy vấn. Adapter Spring AI có thể chỉ hỗ trợ một tập con các phép lọc. SQL native linh hoạt hơn nhưng làm tăng phụ thuộc vào schema và PostgreSQL; giữ phần đó trong repository riêng.
+With PGvector, JSONB metadata can be queried using PostgreSQL operators and indexed with GIN or expression indexes depending on query patterns. The Spring AI adapter may only support a subset of filter operations. Native SQL is more flexible but increases coupling to the schema and PostgreSQL; isolate that logic in a dedicated repository.
 
-## 14. Kiểm thử filter theo kiểu dữ liệu và ký tự
+## 14. Testing Filters by Data Type and Characters
 
-Nên có tập test dữ liệu đại diện, bao gồm giá trị bình thường, giá trị biên và ký tự đặc biệt:
+Maintain a representative test dataset covering normal values, boundary values, and special characters:
 
-| Nhóm | Dữ liệu kiểm thử | Điều cần xác nhận |
+| Group | Test data | What to verify |
 |---|---|---|
-| String | `policy`, `O'Brien`, `R&D`, tiếng Việt có dấu | So sánh đúng và không lỗi parser |
-| Numeric | `2`, `10`, `100`, số âm, số lớn | So sánh số học, không so sánh từ điển |
-| Boolean | `true`, `false`, missing | Phân biệt false với missing |
-| Optional field | missing, null nếu backend hỗ trợ, empty string | Semantics đúng theo quy ước |
-| Timestamp | UTC, offset khác nhau, đầu/cuối ngày | Cùng thời điểm được so sánh nhất quán |
-| Special characters | dấu nháy, backslash, ngoặc, dấu phẩy | Builder/serializer không làm hỏng expression |
-| Unicode | tiếng Việt, ký tự tổ hợp, emoji nếu cho phép | Lưu và truy vấn đúng encoding |
-| Field name | tên được allowlist và tên không hợp lệ | Client không thể chọn field tùy ý |
+| String | `policy`, `O'Brien`, `R&D`, accented Vietnamese text | Accurate comparison and no parser errors |
+| Numeric | `2`, `10`, `100`, negative numbers, large numbers | Numeric comparison, not lexicographical comparison |
+| Boolean | `true`, `false`, missing | Distinguishing `false` from missing |
+| Optional field | missing, null if supported by backend, empty string | Semantics match conventions |
+| Timestamp | UTC, different offsets, start/end of day | Identical instants compare consistently |
+| Special characters | quotes, backslashes, parentheses, commas | Builder/serializer does not corrupt expressions |
+| Unicode | Vietnamese, combining characters, emoji if allowed | Stored and queried with proper encoding |
+| Field name | allowlisted names and invalid names | Clients cannot select arbitrary fields |
 
-Kiểm thử tích hợp cần chạy trên vector store thực tế. Mock `VectorStore` chỉ xác nhận ứng dụng gọi đúng method; nó không chứng minh backend diễn giải filter đúng. Với PGvector, nên có test kiểm tra SQL/JSONB behavior cho missing, null, empty và kiểu số.
+Integration tests must run against a real vector store. Mocking `VectorStore` only verifies that the application invokes the right method; it does not prove the backend interprets the filter correctly. For PGvector, include tests verifying SQL/JSONB behavior for missing, null, empty, and numeric types.
 
-## 15. Lỗi thường gặp
+## 15. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Filter số không khớp | Giá trị được lưu dưới dạng chuỗi | Chuẩn hóa metadata thành numeric và migrate bản ghi cũ |
-| `false` không trả kết quả mong đợi | Boolean được lưu thành chuỗi hoặc field bị thiếu | Kiểm tra kiểu metadata và phân biệt false với missing |
-| Filter với dấu nháy bị lỗi | Ghép trực tiếp giá trị vào DSL | Dùng `FilterExpressionBuilder` hoặc serializer đúng grammar |
-| Filter với tiếng Việt không khớp | Chuẩn hóa Unicode hoặc encoding không nhất quán | Chuẩn hóa ở ingestion và kiểm tra dữ liệu lưu thực tế |
-| Bản ghi thiếu field vẫn xuất hiện/biến mất ngoài dự kiến | Giả định `!=` bao gồm missing hoặc adapter có null semantics khác | Dùng existence check được hỗ trợ hoặc trạng thái tường minh |
-| Ngày giờ lọc sai | Trộn epoch seconds/milliseconds hoặc timezone | Chuẩn hóa UTC và một đơn vị thời gian |
-| Filter mảng không hoạt động | Adapter không hỗ trợ membership cho array | Dùng scalar metadata, repository native hoặc schema khác |
-| Người dùng thay filter để xem tenant khác | Tin giá trị tenant/filter từ client | Lấy tenant từ security context và áp dụng ở server |
-| Truy vấn chậm sau khi thêm filter | Metadata field không có index phù hợp | Đo query plan và tạo index phù hợp với backend |
+| Numeric filter fails to match | Values were stored as strings | Normalize metadata to numeric types and migrate old records |
+| `false` does not return expected results | Booleans stored as strings or field is missing | Verify metadata types and distinguish `false` from missing |
+| Filter with quotes throws error | Raw values concatenated into DSL | Use `FilterExpressionBuilder` or a grammar-compliant serializer |
+| Filter with Vietnamese text fails to match | Inconsistent Unicode normalization or encoding | Normalize at ingestion and inspect stored data |
+| Records missing a field appear/disappear unexpectedly | Assuming `!=` includes missing or differing adapter null semantics | Use a supported existence check or an explicit status value |
+| Timestamp filtering is inaccurate | Mixing epoch seconds/milliseconds or time zones | Standardize on UTC and a single time unit |
+| Array filter does not work | Adapter lacks array membership support | Use scalar metadata, a native repository, or a different schema |
+| Users alter filters to view another tenant | Trusting tenant/filter values from client | Obtain tenant from security context and enforce server-side |
+| Queries slow down after adding filters | Metadata fields lack appropriate indexes | Inspect query plans and create backend-appropriate indexes |
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-- Metadata là dữ liệu có kiểu; giữ nhất quán string, number, boolean và timestamp từ ingestion đến query.
-- Missing, null và empty string là ba trạng thái khác nhau; quy định rõ cách biểu diễn trường tùy chọn.
-- Dùng `FilterExpressionBuilder` để xây dựng filter từ khóa và giá trị riêng biệt; tránh nối input vào DSL.
-- Tên field và toán tử phải được allowlist theo schema ứng dụng.
-- Chuẩn hóa thời gian về UTC và một đơn vị; không trộn epoch seconds với milliseconds.
-- Kiểm tra khả năng filter array, nested field, existence và null trên adapter thực tế.
-- Metadata filter là một lớp giới hạn kết quả; quyền tenant/ACL vẫn phải được xác thực ở server.
-- Khi đổi schema metadata, cần migration và kiểm thử dữ liệu cũ lẫn mới.
+- Metadata is typed data; keep string, number, boolean, and timestamp types consistent from ingestion to query.
+- Missing, null, and empty string are three distinct states; specify clearly how optional fields are represented.
+- Use `FilterExpressionBuilder` to build filters from separate keys and values; avoid concatenating input into DSL strings.
+- Field names and operators must be allowlisted according to the application schema.
+- Normalize timestamps to UTC and a single unit; do not mix epoch seconds with milliseconds.
+- Verify array, nested field, existence, and null filtering support on the actual adapter.
+- Metadata filters are one result-scoping layer; tenant/ACL permissions must still be verified server-side.
+- When changing metadata schemas, migrate data and test both old and new records.
 
-Khi kiểu dữ liệu, giá trị thiếu và ký tự đặc biệt được xử lý nhất quán, metadata filter trong Spring AI sẽ dễ dự đoán hơn, an toàn hơn và ít phụ thuộc vào những khác biệt ngầm giữa các vector store.
+When data types, missing values, and special characters are handled consistently, metadata filtering in Spring AI becomes more predictable, safer, and less dependent on subtle differences between vector stores.

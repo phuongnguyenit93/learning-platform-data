@@ -1,53 +1,53 @@
-# Thêm binding với credentials riêng và kiểm chứng thu hồi quyền truy cập
+# Adding Bindings with Dedicated Credentials and Verifying Access Revocation
 
-Trong bài thực hành tổng hợp này, bạn sẽ mở rộng một Spring Cloud Service Broker đã có service instance PostgreSQL để hỗ trợ nhiều consumer cùng sử dụng một instance nhưng mỗi consumer có một bộ credentials riêng. Bạn sẽ tạo binding cho hai ứng dụng, xác minh mỗi binding chỉ cấp quyền cần thiết, sau đó unbind một ứng dụng và chứng minh credentials của ứng dụng đó không còn truy cập được trong khi binding còn lại vẫn hoạt động.
+In this comprehensive hands-on exercise, you will extend a Spring Cloud Service Broker that already has a PostgreSQL service instance to support multiple consumers sharing one instance, with each consumer receiving its own set of credentials. You will create bindings for two applications, verify that each binding grants only the required permissions, then unbind one application and prove that its credentials can no longer access the database while the other binding continues to work.
 
-Đây là một bài capstone về toàn bộ vòng đời binding trong Open Service Broker API (OSB API): nhận request, kiểm tra instance, tạo principal/credential ở provider, lưu binding state, trả thông tin kết nối, thu hồi credential khi unbind và đối soát kết quả sau lỗi. Với `SPRING_CLOUD_SERVICE_BROKER`, mục tiêu không chỉ là trả về JSON có username/password. Broker phải chứng minh credential được tạo riêng cho từng `binding_id`, không cấp quyền quá mức, không làm lộ secret và thực sự bị vô hiệu hóa khi binding bị thu hồi.
+This is a capstone covering the full binding lifecycle in the Open Service Broker API (OSB API): receiving requests, validating the instance, creating a principal/credential at the provider, persisting binding state, returning connection information, revoking credentials upon unbinding, and reconciling results after failures. With `SPRING_CLOUD_SERVICE_BROKER`, the goal is not merely returning JSON with a username/password. The broker must prove that credentials are created per `binding_id`, do not grant excessive privileges, do not leak secrets, and are genuinely disabled when the binding is revoked.
 
-## 1. Kịch bản và mục tiêu
+## 1. Scenario and Objectives
 
-Giả sử platform đã provision một service instance PostgreSQL có tên `orders-db`. Hai ứng dụng cần truy cập instance này:
+Suppose the platform has provisioned a PostgreSQL service instance named `orders-db`. Two applications need to access this instance:
 
-- `orders-api` cần quyền đọc/ghi dữ liệu nghiệp vụ.
-- `orders-reporting` chỉ cần quyền đọc để chạy báo cáo.
+- `orders-api` needs read/write permissions for business data.
+- `orders-reporting` only needs read permissions to run reports.
 
-Broker tạo hai binding độc lập:
+The broker creates two independent bindings:
 
-| Thành phần | Binding A | Binding B |
+| Component | Binding A | Binding B |
 |---|---|---|
 | Consumer | `orders-api` | `orders-reporting` |
 | `binding_id` | `binding-api-001` | `binding-report-002` |
 | Database role/login | `sb_ba_...` | `sb_bb_...` |
-| Quyền | SELECT, INSERT, UPDATE trên schema ứng dụng | SELECT trên schema ứng dụng |
-| Secret | Mật khẩu riêng A | Mật khẩu riêng B |
-| Trạng thái ban đầu | `ACTIVE` | `ACTIVE` |
+| Permissions | SELECT, INSERT, UPDATE on the application schema | SELECT on the application schema |
+| Secret | Dedicated password A | Dedicated password B |
+| Initial state | `ACTIVE` | `ACTIVE` |
 
-Khi unbind Binding A, broker phải vô hiệu hóa login A và chấm dứt session đang tồn tại theo policy. Binding B tiếp tục truy cập được. Service instance `orders-db` vẫn ở trạng thái `AVAILABLE`; dữ liệu và các consumer khác không bị xóa.
+When unbinding Binding A, the broker must disable login A and terminate active sessions according to policy. Binding B continues to have access. The service instance `orders-db` remains in the `AVAILABLE` state; data and other consumers are not deleted.
 
-### Kết quả cần đạt
+### Target Outcomes
 
-1. Hai binding có `binding_id`, principal và secret riêng.
-2. Quyền của từng principal đúng với policy của consumer.
-3. Retry cùng binding ID không tạo thêm user hoặc credential.
-4. Unbind A thu hồi quyền A và không ảnh hưởng B.
-5. Kiểm thử xác nhận A bị từ chối, B vẫn truy cập được và instance vẫn tồn tại.
+1. Both bindings have distinct `binding_id`, principal, and secret values.
+2. Each principal's permissions match its consumer policy.
+3. Retrying the same binding ID does not create additional users or credentials.
+4. Unbinding A revokes A's access without affecting B.
+5. Tests confirm A is denied, B still has access, and the instance still exists.
 
-## 2. Điều kiện đầu vào và phạm vi
+## 2. Prerequisites and Scope
 
-Trước khi bắt đầu, cần có:
+Before starting, you need:
 
-- Một Spring Cloud Open Service Broker server đã công bố catalog và service PostgreSQL.
-- Một service instance đã provision thành công, có external database ID/endpoint và state `AVAILABLE`.
-- Provider adapter có thể tạo, kiểm tra và thu hồi database user hoặc credential.
-- Một database thử nghiệm có schema `app` và bảng dữ liệu không nhạy cảm.
-- Cấu hình broker credentials và provider credentials lấy từ secret store/environment an toàn.
-- Một môi trường test riêng, ví dụ PostgreSQL Testcontainers hoặc database staging không chứa dữ liệu production.
+- A Spring Cloud Open Service Broker server that already publishes a catalog and PostgreSQL service.
+- A successfully provisioned service instance with an external database ID/endpoint and `AVAILABLE` state.
+- A provider adapter capable of creating, verifying, and revoking database users or credentials.
+- A test database containing an `app` schema and non-sensitive data tables.
+- Broker credentials and provider credentials loaded from a secure secret store/environment.
+- An isolated test environment, such as PostgreSQL Testcontainers or a staging database containing no production data.
 
-Bài thực hành tập trung vào binding credentials. Không thực hiện deprovision instance trong lúc kiểm chứng unbind. Không dùng tài khoản database owner/superuser làm credentials cho ứng dụng.
+This exercise focuses on binding credentials. Do not deprovision the instance while verifying unbinding. Do not use a database owner/superuser account as application credentials.
 
-## 3. Kiến trúc và luồng dữ liệu
+## 3. Architecture and Data Flow
 
-Broker đóng vai trò trung gian giữa platform và provider. Platform gửi `PUT` để tạo binding; broker xác minh instance, tạo principal riêng ở provider, lưu mapping và trả credentials. Khi platform gửi `DELETE`, broker thu hồi principal đó và cập nhật binding state.
+The broker acts as an intermediary between the platform and the provider. The platform sends `PUT` to create a binding; the broker verifies the instance, creates a dedicated principal at the provider, stores the mapping, and returns credentials. When the platform sends `DELETE`, the broker revokes that principal and updates the binding state.
 
 ```mermaid
 sequenceDiagram
@@ -88,13 +88,13 @@ sequenceDiagram
     Provider-->>AppB: Read still allowed
 ```
 
-Secret store là thành phần tùy chọn theo kiến trúc. Nếu broker không cần lấy lại password sau khi trả response, có thể chỉ lưu secret reference và không lưu password dạng rõ trong database. Tuy nhiên, broker cần có cách xử lý retry cùng `binding_id` mà không tạo credential thứ hai hoặc trả về một secret không còn tồn tại.
+The secret store is an optional architectural component. If the broker does not need to retrieve the password again after returning the response, it can store only a secret reference and avoid storing plaintext passwords in the database. However, the broker still needs a way to handle retries with the same `binding_id` without creating a second credential or returning a secret that no longer exists.
 
-## 4. Hiểu request bind và unbind của OSB API
+## 4. Understanding OSB API Bind and Unbind Requests
 
-### Tạo binding
+### Creating a Binding
 
-Platform gọi endpoint có dạng:
+The platform calls an endpoint of the form:
 
 ```http
 PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}
@@ -102,7 +102,7 @@ X-Broker-API-Version: 2.14
 Content-Type: application/json
 ```
 
-Body có thể chứa các trường như `service_id`, `plan_id`, `app_guid`, `bind_resource`, `parameters` và `context`, tùy phiên bản API và kiểu binding. Ví dụ rút gọn:
+The body can contain fields such as `service_id`, `plan_id`, `app_guid`, `bind_resource`, `parameters`, and `context`, depending on the API version and binding type. Abbreviated example:
 
 ```json
 {
@@ -118,11 +118,11 @@ Body có thể chứa các trường như `service_id`, `plan_id`, `app_guid`, `
 }
 ```
 
-`binding_id` nằm trong URL và là định danh ổn định của binding. Broker không được tạo một ID mới cho cùng request logic chỉ vì platform retry. `app_guid`/consumer context phải được validate theo contract platform; không tin một tên app do client tự gửi như bằng chứng authorization.
+`binding_id` is in the URL and serves as the stable identifier for the binding. The broker must not generate a new ID for the same logical request merely because the platform retried. The `app_guid`/consumer context must be validated against the platform contract; never trust a client-supplied app name as proof of authorization.
 
-### Response binding
+### Binding Response
 
-Khi tạo binding thành công, broker trả thông tin cần thiết để consumer kết nối. Ví dụ:
+When binding creation succeeds, the broker returns the information needed for the consumer to connect. Example:
 
 ```json
 {
@@ -137,24 +137,24 @@ Khi tạo binding thành công, broker trả thông tin cần thiết để cons
 }
 ```
 
-Không dùng password trong ví dụ làm credential thật. Không ghi response body này vào log. Nếu broker cung cấp endpoint retrieval cho binding, phải bảo vệ nó theo capability và semantics của OSB API đang hỗ trợ.
+Do not use the password in this example as a real credential. Do not write this response body to logs. If the broker provides a binding retrieval endpoint, it must be protected according to the capabilities and semantics of the supported OSB API version.
 
-### Thu hồi binding
+### Revoking a Binding
 
-Platform gọi:
+The platform calls:
 
 ```http
 DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}
 X-Broker-API-Version: 2.14
 ```
 
-Broker phải thu hồi đúng principal/credential gắn với `binding_id`. Không xóa database hoặc credential của binding khác. Unbind và deprovision là hai thao tác khác nhau; bài thực hành kết thúc sau khi Binding A đã bị revoke và Binding B vẫn hoạt động.
+The broker must revoke the exact principal/credential associated with `binding_id`. Do not delete the database or credentials belonging to other bindings. Unbind and deprovision are two separate operations; this exercise concludes once Binding A has been revoked and Binding B continues working.
 
-## 5. Mô hình dữ liệu binding
+## 5. Binding Data Model
 
-Broker cần lưu mapping giữa binding ID, service instance, consumer, provider principal và secret reference. Không lưu password thô trong bảng binding.
+The broker needs to store the mapping between binding ID, service instance, consumer, provider principal, and secret reference. Never store raw passwords in the binding table.
 
-Ví dụ schema khái niệm:
+Conceptual schema example:
 
 ```sql
 CREATE TABLE service_binding (
@@ -181,9 +181,9 @@ CREATE UNIQUE INDEX uq_provider_binding_principal
     ON service_binding(provider_principal_id);
 ```
 
-Schema thực tế cần quy định `provider_principal_id` có thể null trong lúc tạo, uniqueness scope theo provider/account và cách lưu fingerprint. Nếu provider username phải unique trong một database server, tạo unique constraint tương ứng. Không đưa `password`, token hoặc connection string đầy đủ vào bảng này.
+An actual schema must specify that `provider_principal_id` may be null during creation, the uniqueness scope per provider/account, and how fingerprints are stored. If provider usernames must be unique within a database server, create the corresponding unique constraint. Never include `password`, tokens, or full connection strings in this table.
 
-### State machine
+### State Machine
 
 ```mermaid
 stateDiagram-v2
@@ -198,32 +198,32 @@ stateDiagram-v2
     RECONCILIATION_REQUIRED --> REVOKED: revoke outcome verified
 ```
 
-Không chuyển sang `ACTIVE` trước khi provider principal và secret reference đã được lưu thành công. Không chuyển sang `REVOKED` chỉ vì request revoke đã được gửi; cần xác minh trạng thái truy cập theo policy.
+Do not transition to `ACTIVE` before the provider principal and secret reference have been persisted successfully. Do not transition to `REVOKED` solely because a revoke request was sent; access state must be verified according to policy.
 
-## 6. Tạo credentials riêng cho từng binding
+## 6. Generating Dedicated Credentials per Binding
 
-Mỗi binding cần có principal độc lập. Không dùng chung một database username/password cho tất cả ứng dụng, kể cả khi chúng truy cập cùng một service instance.
+Each binding needs an independent principal. Never share a single database username/password across all applications, even when they access the same service instance.
 
-### Tạo username ổn định
+### Generating a Stable Username
 
-Username có thể được tạo từ binding ID đã chuẩn hóa kết hợp hash ngắn để tránh ký tự không hợp lệ và tránh lộ thông tin consumer:
+A username can be constructed from a normalized binding ID combined with a short hash to avoid invalid characters and avoid exposing consumer information:
 
 ```text
 sb_{binding-prefix}_{stable-hash}
 ```
 
-Ví dụ:
+Example:
 
 ```text
 binding-api-001     -> sb_ba_a1b2c3d4
 binding-report-002  -> sb_bb_7e8f9a10
 ```
 
-Không cắt binding ID tùy tiện vì hai ID khác nhau có thể tạo cùng username. Dùng hash đủ dài theo quy mô hệ thống, lưu mapping đầy đủ trong database và xử lý unique conflict. Username không nên chứa email, tên người dùng hoặc dữ liệu tenant nhạy cảm.
+Do not truncate binding IDs arbitrarily because two different IDs could yield the same username. Use a hash long enough for system scale, store the full mapping in the database, and handle unique conflicts. Usernames should not contain emails, person names, or sensitive tenant data.
 
-### Sinh password ngẫu nhiên
+### Generating Random Passwords
 
-Dùng cryptographically secure random generator, không dùng timestamp, UUID đơn giản hoặc tên binding làm password.
+Use a cryptographically secure random generator; never use timestamps, plain UUIDs, or binding names as passwords.
 
 ```java
 public final class BindingSecretGenerator {
@@ -244,29 +244,29 @@ public final class BindingSecretGenerator {
 }
 ```
 
-Đây là ví dụ minh họa. Trong ứng dụng thật, kiểm tra yêu cầu charset của provider, lưu secret qua secret manager, giới hạn thời gian truy cập và bảo đảm không log giá trị trả về. Nếu dùng password generator của thư viện bảo mật đã được kiểm chứng, ưu tiên tái sử dụng thay vì tự xây thuật toán.
+This is an illustrative example. In a real application, check provider charset requirements, store secrets via a secret manager, restrict access lifetime, and ensure returned values are never logged. If using a password generator from a vetted security library, prefer reusing it rather than writing your own algorithm.
 
-## 7. Áp dụng least privilege ở provider
+## 7. Enforcing Least Privilege at the Provider
 
-Hai binding không chỉ cần password khác nhau; quyền truy cập cũng phải phù hợp consumer.
+Two bindings do not just need different passwords; their access permissions must also match the consumer.
 
-Ví dụ với PostgreSQL:
+Example with PostgreSQL:
 
 ```sql
--- Role nhóm chỉ chứa quyền đọc/ghi mà ứng dụng API cần.
+-- Group role containing only the read/write permissions needed by the API application.
 CREATE ROLE orders_app_rw NOLOGIN;
 GRANT CONNECT ON DATABASE orders TO orders_app_rw;
 GRANT USAGE ON SCHEMA app TO orders_app_rw;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA app TO orders_app_rw;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA app TO orders_app_rw;
 
--- Role nhóm chỉ đọc cho ứng dụng báo cáo.
+-- Read-only group role for the reporting application.
 CREATE ROLE orders_app_ro NOLOGIN;
 GRANT CONNECT ON DATABASE orders TO orders_app_ro;
 GRANT USAGE ON SCHEMA app TO orders_app_ro;
 GRANT SELECT ON ALL TABLES IN SCHEMA app TO orders_app_ro;
 
--- Principal riêng cho từng binding.
+-- Dedicated principal for each binding.
 CREATE ROLE sb_ba_a1b2c3d4 LOGIN PASSWORD '<random-secret-A>';
 GRANT orders_app_rw TO sb_ba_a1b2c3d4;
 
@@ -274,9 +274,9 @@ CREATE ROLE sb_bb_7e8f9a10 LOGIN PASSWORD '<random-secret-B>';
 GRANT orders_app_ro TO sb_bb_7e8f9a10;
 ```
 
-Ví dụ cần được điều chỉnh theo database, schema và policy thực tế. Role login của binding không nên sở hữu database, schema hoặc bảng. Quyền sở hữu nên nằm ở role quản trị riêng không dùng để kết nối từ ứng dụng. Với bảng tạo trong tương lai, cấu hình default privileges cho owner role phù hợp; nếu không, quyền của binding có thể chỉ áp dụng lên các bảng hiện tại.
+This example should be adapted to your actual database, schema, and policy. A binding login role should not own the database, schema, or tables. Ownership should belong to a dedicated administrative role not used for application connections. For tables created in the future, configure default privileges for the appropriate owner role; otherwise, binding permissions may apply only to existing tables.
 
-Ví dụ default privileges cho bảng mới do `orders_owner` tạo:
+Example of default privileges for new tables created by `orders_owner`:
 
 ```sql
 ALTER DEFAULT PRIVILEGES FOR ROLE orders_owner IN SCHEMA app
@@ -286,11 +286,11 @@ ALTER DEFAULT PRIVILEGES FOR ROLE orders_owner IN SCHEMA app
     GRANT SELECT ON TABLES TO orders_app_ro;
 ```
 
-Không cấp `SUPERUSER`, `CREATEDB`, `CREATEROLE` hoặc quyền owner cho binding login. Không cấp quyền trên schema khác nếu consumer không cần. Nếu provider không phải PostgreSQL, adapter cần ánh xạ access profile sang IAM role, API key scope hoặc ACL tương đương.
+Never grant `SUPERUSER`, `CREATEDB`, `CREATEROLE`, or owner privileges to a binding login. Do not grant permissions on other schemas if the consumer does not need them. If the provider is not PostgreSQL, the adapter must map the access profile to an IAM role, API key scope, or equivalent ACL.
 
-## 8. Thiết kế provider adapter
+## 8. Designing the Provider Adapter
 
-Application service không nên tự ghép SQL hoặc gọi HTTP provider trực tiếp trong controller. Tạo port mô tả nghiệp vụ binding:
+The application service should not assemble SQL or call provider HTTP APIs directly inside controllers. Create a port describing binding operations:
 
 ```java
 public interface BindingCredentialProvider {
@@ -307,21 +307,21 @@ public interface BindingCredentialProvider {
 }
 ```
 
-Các record là mô hình nội bộ minh họa. Adapter PostgreSQL triển khai bằng JDBC/R2DBC hoặc provider API phù hợp; adapter cloud khác có thể tạo IAM user, scoped token hoặc role binding. Đừng để service layer phụ thuộc vào tên API riêng của một provider.
+These records are illustrative internal models. A PostgreSQL adapter implements them using JDBC/R2DBC or the appropriate provider API; other cloud adapters can create IAM users, scoped tokens, or role bindings. Do not let the service layer depend on vendor-specific API names.
 
-Provider adapter phải:
+The provider adapter must:
 
-- Xác minh instance external ID và account/region trước khi tạo principal.
-- Tạo principal từ binding ID ổn định.
-- Chỉ gán access profile đã được broker cho phép.
-- Dùng parameterized query cho giá trị dữ liệu; identifier phải được validate/quote an toàn vì SQL parameter không thay thế được identifier.
-- Không ghi password vào log hoặc exception message.
-- Hỗ trợ lookup/reconciliation nếu provider timeout sau side effect.
-- Thu hồi principal đúng binding và xác minh quyền đã mất.
+- Verify the instance external ID and account/region before creating a principal.
+- Create the principal from a stable binding ID.
+- Assign only access profiles authorized by the broker.
+- Use parameterized queries for data values; identifiers must be safely validated/quoted since SQL parameters cannot substitute for identifiers.
+- Never write passwords into logs or exception messages.
+- Support lookup/reconciliation if the provider times out after a side effect.
+- Revoke the exact binding's principal and verify access has been removed.
 
-## 9. Application service cho bind
+## 9. Application Service for Bind
 
-Luồng bind nên tách validation, ghi trạng thái, side effect provider và hoàn tất mapping. Pseudocode dưới đây minh họa orchestration; tên class/API cụ thể cần ánh xạ theo phiên bản Spring Cloud Open Service Broker đang dùng.
+The bind flow should separate validation, state persistence, provider side effects, and mapping completion. The pseudocode below illustrates orchestration; exact class/API names must match the Spring Cloud Open Service Broker version in use.
 
 ```java
 public BindingResult bind(CreateBindingCommand command) {
@@ -366,81 +366,81 @@ public BindingResult bind(CreateBindingCommand command) {
 }
 ```
 
-Đây là pseudocode để thể hiện trình tự, không phải code có thể copy nguyên trạng. Cần giải quyết các transaction boundary và lỗi cạnh tranh:
+This is pseudocode to show sequence, not production-ready copy-paste code. Transaction boundaries and race conditions must be resolved:
 
-1. Reserve binding ID bằng unique constraint trước provider side effect.
-2. Nếu insert bị duplicate-key, đọc record đã có rồi so sánh fingerprint.
-3. Không giữ transaction DB mở trong lúc gọi provider hoặc secret manager.
-4. Dùng idempotency key ổn định cho provider.
-5. Nếu provider tạo principal nhưng secret store/DB thất bại, chuyển sang reconciliation; không tạo principal mới khi retry.
-6. Chỉ trả response sau khi principal, secret reference và binding state được lưu đủ để phục hồi.
-7. Nếu response bị mất sau khi binding ACTIVE, retry cùng binding ID phải replay kết quả theo chính sách secret retrieval đã thiết kế.
+1. Reserve the binding ID using a unique constraint before provider side effects.
+2. On a duplicate-key insert error, read the existing record and compare fingerprints.
+3. Do not hold a DB transaction open while calling the provider or secret manager.
+4. Use a stable idempotency key for the provider.
+5. If the provider creates a principal but secret store/DB fails, transition to reconciliation; do not create a new principal on retry.
+6. Only return a response after the principal, secret reference, and binding state are durably persisted for recovery.
+7. If the response is lost after the binding becomes ACTIVE, retries with the same binding ID must replay the result according to the designed secret retrieval policy.
 
-Nếu không thể lưu secret dạng rõ, secret manager cần cho phép lấy lại giá trị theo reference trong thời gian hợp lệ hoặc có quy trình rotation/reissue rõ ràng. Không tạo credential thứ hai mỗi lần platform retry.
+If plaintext secrets cannot be stored, the secret manager must allow retrieval by reference within a valid window or have an explicit rotation/reissue workflow. Never generate a second credential on every platform retry.
 
-## 10. Tích hợp với Spring Cloud Open Service Broker
+## 10. Integrating with Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cung cấp abstraction cho service instance binding và chuyển HTTP request OSB thành lời gọi service implementation. Tùy phiên bản thư viện, request/response model và interface method có thể khác nhau. Hãy dùng đúng SPI của dependency trong dự án; giữ business logic ở application service và để adapter chuyển request OSB sang command nội bộ.
+Spring Cloud Open Service Broker provides an abstraction for service instance bindings and translates OSB HTTP requests into service implementation calls. Depending on the library version, request/response models and interface methods may differ. Use the exact SPI of your project's dependency; keep business logic in the application service and let the adapter translate OSB requests into internal commands.
 
-Luồng adapter nên:
+The adapter flow should:
 
-- Lấy `instance_id` và `binding_id` từ path.
-- Đọc service ID/plan ID/consumer/parameters từ request model.
-- Validate capability `bindable` và trạng thái instance.
-- Gọi `BindingApplicationService.bind(...)`.
-- Map credentials và binding metadata sang response model của thư viện.
-- Với unbind, gọi `BindingApplicationService.unbind(...)` và map kết quả theo contract OSB.
+- Extract `instance_id` and `binding_id` from the path.
+- Read service ID/plan ID/consumer/parameters from the request model.
+- Validate the `bindable` capability and instance state.
+- Call `BindingApplicationService.bind(...)`.
+- Map credentials and binding metadata to the library's response model.
+- For unbinding, call `BindingApplicationService.unbind(...)` and map the result per the OSB contract.
 
-Không tự tạo controller trùng `/v2/service_instances/**/service_bindings/**` nếu đang dùng server adapter của Spring Cloud. Cách đó có thể bỏ qua validation, API version negotiation hoặc response mapping của framework.
+Do not create a duplicate controller for `/v2/service_instances/**/service_bindings/**` when using Spring Cloud's server adapter. Doing so can bypass framework validation, API version negotiation, or response mapping.
 
-## 11. Xử lý retry và idempotency của bind
+## 11. Handling Bind Retries and Idempotency
 
-Platform có thể gửi lại PUT binding nếu response bị mất. Broker cần xác định request lặp bằng `binding_id` và fingerprint của nội dung có ý nghĩa nghiệp vụ.
+The platform may resend PUT binding if the response is lost. The broker needs to identify repeated requests by `binding_id` and a fingerprint of semantically meaningful content.
 
-| Trường hợp | Hành vi mong đợi |
+| Case | Expected Behavior |
 |---|---|
-| Cùng binding ID, cùng instance/consumer/access profile | Trả kết quả binding hiện có hoặc tiếp tục operation đang tạo; không tạo principal mới. |
-| Cùng binding ID nhưng instance khác | Conflict; không chuyển binding sang instance mới. |
-| Cùng binding ID nhưng consumer khác | Conflict; không trả credential của consumer trước. |
-| Cùng binding ID nhưng access profile khác | Xử lý như request khác nội dung; yêu cầu update flow hoặc trả conflict theo policy. |
-| Provider timeout sau khi tạo principal | Lookup theo idempotency key/username/ownership tag trước khi retry. |
-| Secret store đã lưu nhưng DB chưa commit | Đối soát secret reference và provider principal; không tạo credential mới. |
+| Same binding ID, same instance/consumer/access profile | Return existing binding result or resume in-progress operation; do not create a new principal. |
+| Same binding ID but different instance | Conflict; do not reassign the binding to a new instance. |
+| Same binding ID but different consumer | Conflict; do not return the previous consumer's credentials. |
+| Same binding ID but different access profile | Treat as a different request; require an update flow or return conflict per policy. |
+| Provider timeout after creating principal | Lookup by idempotency key/username/ownership tag before retrying. |
+| Secret store saved but DB not committed | Reconcile secret reference with binding reservation and provider principal; do not create new credentials. |
 
-Fingerprint nên bao gồm instance ID, service/plan, consumer identity và access profile đã chuẩn hóa. Không đưa password vào fingerprint. Dùng unique constraint cho `binding_id`; `SELECT` trước `INSERT` không đủ chống hai request đồng thời.
+The fingerprint should include the instance ID, service/plan, consumer identity, and normalized access profile. Do not include the password in the fingerprint. Use a unique constraint on `binding_id`; `SELECT` before `INSERT` is insufficient against two concurrent requests.
 
-## 12. Lưu và trả credentials an toàn
+## 12. Storing and Returning Credentials Safely
 
-Binding response chứa thông tin nhạy cảm. Hãy áp dụng các nguyên tắc:
+Binding responses contain sensitive information. Apply these principles:
 
-- Password được sinh bằng CSPRNG và có entropy đủ cao.
-- Chỉ secret manager hoặc encrypted secret store giữ giá trị cần phục hồi.
-- Database binding chỉ lưu `secret_reference`, không lưu password dạng rõ.
-- Không log response JSON, request body, SQL chứa password hoặc Authorization header.
-- TLS được bật giữa platform, broker và provider.
-- Credentials có scope và thời hạn phù hợp; không dùng provider admin credential làm app credential.
-- Chỉ consumer được phép mới nhận binding credentials.
-- Secret reference không được coi là secret nếu nó có thể truy cập mà không qua authorization.
-- Có quy trình rotation/revoke khi nghi ngờ lộ credential.
+- Passwords are generated with a CSPRNG and have sufficiently high entropy.
+- Only a secret manager or encrypted secret store holds recoverable secret values.
+- The binding database stores only `secret_reference`, never plaintext passwords.
+- Never log response JSON, request bodies, SQL containing passwords, or Authorization headers.
+- TLS is enabled between platform, broker, and provider.
+- Credentials have appropriate scope and lifetime; never use provider admin credentials as app credentials.
+- Only authorized consumers receive binding credentials.
+- A secret reference must not be treated as a secret if it can be accessed without authorization.
+- Have a rotation/revocation procedure ready when credential exposure is suspected.
 
-Nếu platform lưu credentials trong service binding của nó, broker vẫn phải quản lý provider-side principal và cleanup. Việc platform xóa Secret/credential local không tự thu hồi quyền ở database provider.
+Even if the platform stores credentials in its own service binding objects, the broker must still manage provider-side principals and cleanup. Deleting a local Secret/credential on the platform does not automatically revoke permissions in the database provider.
 
-## 13. Unbind: thu hồi quyền truy cập thực sự
+## 13. Unbind: Actually Revoking Access
 
-Khi nhận DELETE cho Binding A, broker cần:
+When receiving DELETE for Binding A, the broker must:
 
-1. Tìm binding theo `binding_id` và xác minh nó thuộc `instance_id` trong path.
-2. Kiểm tra state; nếu đã `REVOKED`, xử lý idempotent theo OSB contract.
-3. Chuyển binding sang `REVOKING` và ghi operation/audit intent.
-4. Gọi provider revoke đúng `provider_principal_id`.
-5. Ngăn login mới, revoke role/token/ACL và chấm dứt session nếu policy yêu cầu.
-6. Xác minh principal không còn quyền truy cập.
-7. Xóa/expire secret reference hoặc đánh dấu không thể đọc lại.
-8. Chuyển binding sang `REVOKED` và lưu timestamp.
-9. Trả response unbind theo OSB API version.
+1. Find the binding by `binding_id` and verify it belongs to the `instance_id` in the path.
+2. Check state; if already `REVOKED`, handle idempotently per the OSB contract.
+3. Transition the binding to `REVOKING` and record operation/audit intent.
+4. Call the provider to revoke the exact `provider_principal_id`.
+5. Prevent new logins, revoke roles/tokens/ACLs, and terminate active sessions if required by policy.
+6. Verify the principal no longer has access.
+7. Delete/expire the secret reference or mark it unreadable.
+8. Transition the binding to `REVOKED` and record the timestamp.
+9. Return the unbind response per the OSB API version.
 
-### PostgreSQL: vô hiệu hóa login và chấm dứt session
+### PostgreSQL: Disabling Login and Terminating Sessions
 
-Với role login riêng cho binding, một quy trình minh họa:
+With a dedicated login role per binding, an illustrative procedure is:
 
 ```sql
 ALTER ROLE sb_ba_a1b2c3d4 NOLOGIN;
@@ -454,44 +454,44 @@ REVOKE orders_app_rw FROM sb_ba_a1b2c3d4;
 DROP ROLE sb_ba_a1b2c3d4;
 ```
 
-`NOLOGIN` ngăn tạo session mới; terminate session giúp chặn kết nối đã mở trước đó. `REVOKE` bỏ membership của role nhóm. `DROP ROLE` chỉ thành công khi role không còn sở hữu object hoặc dependency cần xử lý. Trong thiết kế này, binding login không được sở hữu database/schema/table. Nếu provider không cho terminate session hoặc revoke tức thời, phải mô tả rõ giới hạn và thời gian thu hồi trong service contract.
+`NOLOGIN` prevents new sessions; terminating sessions stops previously opened connections. `REVOKE` removes group role membership. `DROP ROLE` succeeds only when the role owns no objects and has no unresolved dependencies. In this design, binding logins must never own databases/schemas/tables. If the provider cannot terminate sessions or revoke immediately, explicitly document those limitations and revocation delays in the service contract.
 
-Không chạy SQL bằng cách nối chuỗi username tùy ý từ request. Tên role cần được tạo bởi factory có kiểm tra ký tự và quote identifier đúng cách; parameter binding thường không áp dụng trực tiếp cho SQL identifier.
+Never execute SQL by arbitrarily concatenating usernames from requests. Role names must be generated by a factory that validates characters and quotes identifiers properly; parameter binding generally does not apply directly to SQL identifiers.
 
-### Vì sao chỉ xóa Secret là chưa đủ?
+### Why Simply Deleting a Secret Is Not Enough
 
-Nếu broker chỉ xóa Kubernetes Secret hoặc trả response unbind thành công nhưng database user vẫn tồn tại, credential đã bị lộ trước đó vẫn có thể được dùng. Thu hồi phải diễn ra ở provider. Việc xóa Secret ở platform là cleanup bổ sung, không phải bằng chứng provider access đã bị revoke.
+If the broker only deletes a Kubernetes Secret or returns a successful unbind response while the database user still exists, previously exposed credentials can still be used. Revocation must happen at the provider. Deleting the Secret on the platform is supplementary cleanup, not proof that provider access has been revoked.
 
-## 14. Kiểm chứng quyền truy cập sau unbind
+## 14. Verifying Access After Unbind
 
-Đây là phần bắt buộc của capstone. Không chỉ kiểm tra binding record chuyển sang `REVOKED`; cần thử kết nối thật tới provider bằng credentials trước và sau unbind.
+This is a mandatory part of the capstone. Do not merely check that the binding record transitioned to `REVOKED`; test actual connections to the provider using the credentials before and after unbinding.
 
-### Trước unbind
+### Before Unbind
 
-Với Binding A (read-write), xác minh:
+For Binding A (read-write), verify:
 
-- Kết nối thành công tới database `orders`.
-- Có thể SELECT dữ liệu test.
-- Có thể INSERT/UPDATE một bản ghi trong schema test nếu policy cho phép.
-- Không thể thực hiện quyền quản trị như tạo role hoặc tạo database.
+- Successful connection to the `orders` database.
+- Can SELECT test data.
+- Can INSERT/UPDATE a record in the test schema if permitted by policy.
+- Cannot perform administrative actions such as creating roles or creating databases.
 
-Với Binding B (read-only), xác minh:
+For Binding B (read-only), verify:
 
-- Kết nối thành công.
-- SELECT thành công.
-- INSERT/UPDATE/DELETE bị từ chối.
+- Successful connection.
+- SELECT succeeds.
+- INSERT/UPDATE/DELETE are rejected.
 
-### Sau unbind Binding A
+### After Unbinding Binding A
 
-- Kết nối mới bằng username/password A bị từ chối.
-- Nếu policy yêu cầu thu hồi session đang mở, session cũ của A đã bị terminate và query tiếp theo thất bại.
-- Binding B vẫn kết nối và SELECT thành công.
-- Binding B vẫn bị từ chối khi thử ghi.
-- Service instance vẫn `AVAILABLE`.
-- Database và dữ liệu không bị xóa.
-- Broker không còn trả secret A qua retry/retrieval path.
+- New connections using username/password A are rejected.
+- If policy requires terminating open sessions, A's existing session has been terminated and subsequent queries fail.
+- Binding B still connects and SELECT succeeds.
+- Binding B is still denied when attempting writes.
+- The service instance remains `AVAILABLE`.
+- The database and data are not deleted.
+- The broker no longer returns secret A via any retry/retrieval path.
 
-Ví dụ kiểm tra bằng `psql`:
+Verification example using `psql`:
 
 ```bash
 PGPASSWORD="$BINDING_A_PASSWORD" psql \
@@ -499,9 +499,9 @@ PGPASSWORD="$BINDING_A_PASSWORD" psql \
   -c 'SELECT 1'
 ```
 
-Sau unbind, lệnh dùng credentials A phải thất bại khi tạo kết nối mới. Dùng biến môi trường test hoặc secret injection; không đặt password thật trực tiếp trong shell history, source code hoặc CI log.
+After unbinding, the command using credentials A must fail when attempting a new connection. Use test environment variables or secret injection; never place real passwords directly in shell history, source code, or CI logs.
 
-Kiểm tra Binding B:
+Verifying Binding B:
 
 ```bash
 PGPASSWORD="$BINDING_B_PASSWORD" psql \
@@ -509,42 +509,42 @@ PGPASSWORD="$BINDING_B_PASSWORD" psql \
   -c 'SELECT count(*) FROM app.orders'
 ```
 
-Để kiểm tra quyền read-only, thử một thao tác ghi trên bảng test và xác nhận provider từ chối. Không dùng câu lệnh phá hủy dữ liệu thật để kiểm tra quyền.
+To verify read-only permissions, attempt a write operation on a test table and confirm the provider rejects it. Never run destructive statements against real data to test permissions.
 
-## 15. Phân biệt revoke credential với terminate session
+## 15. Distinguishing Credential Revocation from Session Termination
 
-Một số provider chỉ ngăn kết nối mới khi credential bị revoke; session đã xác thực trước đó có thể tiếp tục chạy. Với yêu cầu bảo mật cao, broker cần xác định rõ semantics:
+Some providers only block new connections when credentials are revoked; previously authenticated sessions may continue running. For strict security requirements, the broker must define exact semantics:
 
-| Biện pháp | Tác dụng | Giới hạn |
+| Mechanism | Effect | Limitation |
 |---|---|---|
-| Đổi password | Credential cũ không dùng để xác thực session mới | Session đã mở có thể còn hoạt động. |
-| Disable login/user | Ngăn đăng nhập mới | Có thể không chấm dứt session hiện tại. |
-| Revoke role/ACL | Bỏ quyền được cấp qua role/ACL | Session hiện tại và cache authorization phụ thuộc provider. |
-| Terminate active session | Chấm dứt kết nối đang mở | Cần quyền quản trị phù hợp; session pool có thể reconnect nếu credential còn hợp lệ. |
-| Delete principal | Xóa identity | Có thể thất bại nếu identity sở hữu object hoặc còn dependency. |
+| Change password | Old credential cannot authenticate new sessions | Already open sessions may remain active. |
+| Disable login/user | Prevents new logins | May not terminate current sessions. |
+| Revoke role/ACL | Removes permissions granted via role/ACL | Current sessions and authorization caches depend on provider. |
+| Terminate active session | Closes open connections | Requires appropriate admin privileges; connection pools may reconnect if credentials remain valid. |
+| Delete principal | Deletes identity | May fail if the identity owns objects or has dependencies. |
 
-Acceptance criteria phải nói rõ “thu hồi” có nghĩa là ngăn login mới hay cả session đang tồn tại bị chấm dứt. Với database, hãy test cả hai nếu service contract cam kết thu hồi tức thời.
+Acceptance criteria must explicitly state whether "revocation" means blocking new logins only or also terminating existing sessions. For databases, test both if the service contract promises immediate revocation.
 
-## 16. Kiểm thử tự động
+## 16. Automated Testing
 
-### Unit test cho application service
+### Unit Tests for the Application Service
 
-Các test cần có:
+Required tests:
 
-1. Instance không tồn tại thì bind bị từ chối và provider không được gọi.
-2. Instance không `AVAILABLE` thì bind bị từ chối.
-3. Service không bindable thì bind bị từ chối.
-4. Binding A và B tạo hai provider principal khác nhau.
-5. Binding A nhận access profile read-write, B nhận read-only.
-6. Cùng binding ID và cùng fingerprint không tạo principal lần hai.
-7. Cùng binding ID nhưng consumer khác bị conflict.
-8. Provider timeout sau side effect dẫn tới reconciliation, không tạo principal trùng.
-9. Unbind A gọi revoke với principal ID A, không phải B.
-10. Unbind lặp không làm lỗi hoặc xóa principal khác.
-11. Provider revoke thất bại thì binding không bị đánh dấu `REVOKED`.
-12. Secret không xuất hiện trong log/error response.
+1. If the instance does not exist, bind is rejected and the provider is not called.
+2. If the instance is not `AVAILABLE`, bind is rejected.
+3. If the service is not bindable, bind is rejected.
+4. Binding A and B create two distinct provider principals.
+5. Binding A receives the read-write access profile; B receives read-only.
+6. Same binding ID and same fingerprint do not create a second principal.
+7. Same binding ID with a different consumer causes a conflict.
+8. Provider timeout after a side effect triggers reconciliation without creating duplicate principals.
+9. Unbind A calls revoke with principal ID A, not B.
+10. Repeated unbind does not error or delete another principal.
+11. If provider revoke fails, the binding is not marked `REVOKED`.
+12. Secrets do not appear in logs/error responses.
 
-Ví dụ Mockito:
+Mockito example:
 
 ```java
 @Test
@@ -563,106 +563,106 @@ void unbind_revokes_only_the_requested_binding_principal() {
 }
 ```
 
-Tên method và kiểu tham số là minh họa; điều quan trọng là assertion chứng minh đúng principal bị revoke.
+Method names and parameter types are illustrative; the essential part is asserting that the exact right principal is revoked.
 
-### Integration test với PostgreSQL
+### Integration Tests with PostgreSQL
 
-Dùng PostgreSQL Testcontainers hoặc database test riêng để xác minh quyền thật:
+Use PostgreSQL Testcontainers or a dedicated test database to verify actual permissions:
 
-- Tạo database/schema test và role group read-write/read-only.
-- Gọi bind service để tạo principal A và B.
-- Mở connection A/B bằng credentials được trả.
-- Xác minh quyền đọc/ghi tương ứng.
-- Gọi unbind A.
-- Thử kết nối mới bằng A và xác nhận bị từ chối.
-- Nếu cam kết terminate session, giữ một session A mở trước unbind và xác nhận nó bị đóng.
-- Kết nối lại bằng B và xác nhận vẫn đọc được.
-- Kiểm tra instance còn tồn tại và state không đổi.
-- Dọn database test sau khi test kết thúc.
+- Create a test database/schema and read-write/read-only group roles.
+- Call the bind service to create principals A and B.
+- Open connections A and B using the returned credentials.
+- Verify the respective read/write permissions.
+- Call unbind A.
+- Attempt a new connection as A and confirm it is denied.
+- If session termination is promised, hold an open session for A before unbinding and verify it is closed.
+- Reconnect as B and confirm reads still succeed.
+- Verify the instance still exists and its state is unchanged.
+- Clean up the test database after tests finish.
 
-Không dùng mock provider để tuyên bố đã chứng minh access bị thu hồi. Mock chỉ xác minh broker gọi đúng port; integration test mới xác minh provider thực sự từ chối credentials.
+Do not use a mock provider to claim that access revocation has been proven. Mocks only verify the broker calls the right port; integration tests prove the provider actually rejects the credentials.
 
-## 17. Xử lý lỗi một phần và phục hồi
+## 17. Handling Partial Failures and Recovery
 
-Bind/unbind gồm nhiều hệ thống nên không có một transaction ACID bao trùm database broker, secret manager và provider. Hãy chuẩn bị cho các cửa sổ lỗi:
+Bind/unbind spans multiple systems, so no single ACID transaction covers the broker database, secret manager, and provider. Prepare for failure windows:
 
-| Điểm lỗi | Trạng thái có thể xảy ra | Cách phục hồi |
+| Failure Point | Possible State | Recovery Strategy |
 |---|---|---|
-| Provider tạo principal, broker timeout trước khi lưu ID | Principal tồn tại nhưng mapping thiếu | Lookup bằng idempotency key/username/ownership tag rồi lưu mapping. |
-| Provider tạo principal, secret store ghi lỗi | Principal tồn tại nhưng chưa có secret reference | Retry cùng provider key hoặc revoke principal đã tạo; không tạo user mới. |
-| Secret store ghi thành công, DB commit lỗi | Secret mồ côi hoặc binding chưa ACTIVE | Reconcile secret reference với binding reservation và provider principal. |
-| Provider revoke thành công, broker không lưu state | Credential đã mất hiệu lực nhưng binding vẫn `REVOKING` | Verify provider state rồi ghi `REVOKED`. |
-| Provider revoke timeout | Kết quả chưa rõ | Lookup/verify; không đánh dấu thành công hoặc tạo credential mới. |
-| Broker trả response nhưng platform không nhận | Platform retry cùng binding ID | Replay binding đã lưu theo chính sách secret retrieval. |
+| Provider creates principal, broker times out before saving ID | Principal exists but mapping is missing | Lookup by idempotency key/username/ownership tag and persist mapping. |
+| Provider creates principal, secret store write fails | Principal exists without secret reference | Retry with the same provider key or revoke the created principal; do not create a new user. |
+| Secret store write succeeds, DB commit fails | Orphaned secret or binding not ACTIVE | Reconcile secret reference with binding reservation and provider principal. |
+| Provider revoke succeeds, broker fails to save state | Credentials are invalid but binding remains `REVOKING` | Verify provider state then persist `REVOKED`. |
+| Provider revoke times out | Outcome unknown | Lookup/verify; do not mark succeeded or create new credentials. |
+| Broker returns response but platform misses it | Platform retries with same binding ID | Replay stored binding according to secret retrieval policy. |
 
-Dùng operation/audit record và idempotency key ổn định. Nếu trạng thái provider chưa xác định, đánh dấu `RECONCILIATION_REQUIRED` thay vì giả định thành công/thất bại. Reconciliation cần xác minh owner trước mọi thao tác revoke.
+Use operation/audit records and stable idempotency keys. When provider state is undetermined, mark `RECONCILIATION_REQUIRED` instead of assuming success or failure. Reconciliation must verify ownership before any revoke action.
 
-## 18. Checklist bảo mật và vận hành
+## 18. Security and Operations Checklist
 
-- Mỗi `binding_id` có provider principal và credentials riêng.
-- Credentials được sinh bằng CSPRNG và không chứa thông tin định danh nhạy cảm.
-- Access profile được allowlist theo service/plan; không cho consumer tự yêu cầu quyền tùy ý.
-- Database login không sở hữu schema/table và không có quyền quản trị.
-- Binding record chỉ lưu secret reference, không lưu password rõ.
-- Provider credential dùng bởi broker tách biệt với app binding credentials.
-- Broker xác minh instance, consumer và tenant scope trước bind/unbind.
-- Retry cùng binding ID không tạo principal mới.
-- Unbind chỉ revoke principal của binding được yêu cầu.
-- `NOLOGIN`/revoke được kết hợp với session termination nếu service contract yêu cầu.
-- Broker chỉ đánh dấu `REVOKED` sau khi provider state được xác minh.
-- Secret A không thể được lấy lại sau khi binding đã revoke.
-- Binding B vẫn hoạt động sau khi unbind A.
-- Service instance không bị deprovision khi chỉ unbind một consumer.
-- Log, trace và event không chứa password/token/connection string.
-- Có audit event cho bind, unbind, principal ID và actor/scope.
-- Có alert khi revoke thất bại hoặc binding ở `REVOKING` quá lâu.
+- Every `binding_id` has its own provider principal and credentials.
+- Credentials are generated via a CSPRNG and contain no sensitive identifying information.
+- Access profiles are allowlisted per service/plan; consumers cannot request arbitrary permissions.
+- Database logins do not own schemas/tables and have no administrative privileges.
+- Binding records store only secret references, never plaintext passwords.
+- Provider credentials used by the broker are separate from app binding credentials.
+- The broker verifies instance, consumer, and tenant scope before bind/unbind.
+- Retrying with the same binding ID does not create a new principal.
+- Unbinding revokes only the principal of the requested binding.
+- `NOLOGIN`/revoke is paired with session termination if required by the service contract.
+- The broker marks `REVOKED` only after verifying provider state.
+- Secret A cannot be retrieved after the binding has been revoked.
+- Binding B continues working after unbinding A.
+- The service instance is not deprovisioned when unbinding only one consumer.
+- Logs, traces, and events contain no passwords/tokens/connection strings.
+- Audit events record bind, unbind, principal ID, and actor/scope.
+- Alerts fire when revoke fails or a binding stays in `REVOKING` too long.
 
-## 19. Tiêu chí nghiệm thu capstone
+## 19. Capstone Acceptance Criteria
 
-Capstone được xem là hoàn thành khi có thể trình diễn đầy đủ các bước sau trong môi trường test:
+The capstone is considered complete when all of the following steps can be demonstrated in a test environment:
 
-| ID | Tiêu chí | Bằng chứng cần có |
+| ID | Criterion | Required Evidence |
 |---|---|---|
-| AC-01 | Instance PostgreSQL ở trạng thái sẵn sàng | Instance record và provider resource tồn tại. |
-| AC-02 | Tạo Binding A cho `orders-api` | OSB bind response có credentials A. |
-| AC-03 | Tạo Binding B cho `orders-reporting` | OSB bind response có credentials B khác A. |
-| AC-04 | Hai principal độc lập | Provider query cho thấy hai user/identity khác nhau. |
-| AC-05 | Least privilege đúng | A đọc/ghi theo policy; B chỉ đọc; cả hai không có quyền admin. |
-| AC-06 | Retry Binding A | Cùng binding ID không tạo principal thứ hai. |
-| AC-07 | Unbind A | Binding A chuyển `REVOKED` sau provider verification. |
-| AC-08 | Credential A bị từ chối | Kết nối mới bằng A thất bại; session cũ bị terminate nếu policy cam kết. |
-| AC-09 | Binding B không bị ảnh hưởng | B vẫn kết nối và SELECT thành công. |
-| AC-10 | Instance vẫn hoạt động | Instance vẫn `AVAILABLE`; database và dữ liệu còn nguyên. |
-| AC-11 | Secret được bảo vệ | Không có password trong database thường, log, Git hoặc test report. |
-| AC-12 | Có phục hồi lỗi một phần | Test timeout sau provider side effect và reconciliation pass. |
+| AC-01 | PostgreSQL instance in ready state | Instance record and provider resource exist. |
+| AC-02 | Create Binding A for `orders-api` | OSB bind response contains credentials A. |
+| AC-03 | Create Binding B for `orders-reporting` | OSB bind response contains credentials B distinct from A. |
+| AC-04 | Two independent principals | Provider query shows two distinct users/identities. |
+| AC-05 | Correct least privilege | A reads/writes per policy; B is read-only; neither has admin rights. |
+| AC-06 | Retry Binding A | Same binding ID does not create a second principal. |
+| AC-07 | Unbind A | Binding A transitions to `REVOKED` after provider verification. |
+| AC-08 | Credentials A rejected | New connections with A fail; old sessions are terminated if promised by policy. |
+| AC-09 | Binding B unaffected | B still connects and SELECT succeeds. |
+| AC-10 | Instance still active | Instance stays `AVAILABLE`; database and data remain intact. |
+| AC-11 | Secrets protected | No passwords in regular databases, logs, Git, or test reports. |
+| AC-12 | Partial failure recovery | Timeout after provider side effect and reconciliation tests pass. |
 
-## 20. Báo cáo kết quả thực hành
+## 20. Practicing Results Report
 
-Khi hoàn tất, ghi lại các thông tin không nhạy cảm:
+Upon completion, record the following non-sensitive information:
 
-- Broker version và OSB API version dùng trong test.
-- Service ID, plan ID và instance ID giả lập.
-- Hai binding ID và access profile tương ứng.
-- Provider principal ID đã tạo (không ghi password).
-- Kết quả kiểm thử quyền trước unbind.
-- Operation ID và kết quả unbind.
-- Kết quả kết nối mới bằng credentials A sau revoke.
-- Kết quả kết nối bằng credentials B sau revoke A.
-- Trạng thái cuối của instance và hai binding.
-- Kết quả test retry, timeout và reconciliation.
+- Broker version and OSB API version used in testing.
+- Mocked service ID, plan ID, and instance ID.
+- The two binding IDs and their corresponding access profiles.
+- Created provider principal IDs (do not record passwords).
+- Permission verification results before unbinding.
+- Unbind operation ID and outcome.
+- New connection attempt result using credentials A after revocation.
+- Connection result using credentials B after revoking A.
+- Final state of the instance and both bindings.
+- Retry, timeout, and reconciliation test results.
 
-Không đính kèm password, token, connection string đầy đủ hoặc output chứa secret vào báo cáo. Nếu cần chứng minh credential khác nhau, chỉ báo username/principal ID hoặc fingerprint đã được làm sạch; không in secret ra màn hình.
+Never attach passwords, tokens, full connection strings, or output containing secrets to the report. If you need to prove credentials differ, report only usernames/principal IDs or sanitized fingerprints; never print secrets to the screen.
 
-## 21. Mở rộng sau capstone
+## 21. Extensions Beyond the Capstone
 
-Sau khi hoàn thành bài cơ bản, có thể mở rộng:
+After completing the baseline exercise, you can extend it:
 
-- Hỗ trợ credential rotation cho một binding mà không làm gián đoạn binding khác.
-- Tự động phát hiện binding không còn consumer và đề xuất cleanup.
-- Hỗ trợ nhiều provider adapter như PostgreSQL, Redis ACL hoặc cloud IAM scoped token.
-- Thêm audit trail và policy approval cho quyền write/admin.
-- Thực hiện unbind theo workflow bất đồng bộ nội bộ nếu provider revoke kéo dài, nhưng vẫn tuân thủ semantics OSB endpoint/version.
-- Thêm chaos test cho timeout sau revoke, database failover và secret manager unavailable.
-- Tạo dashboard cho binding count, revoke latency, active credential và reconciliation backlog.
+- Support credential rotation for one binding without disrupting other bindings.
+- Automatically detect bindings without active consumers and propose cleanup.
+- Support multiple provider adapters such as PostgreSQL, Redis ACLs, or cloud IAM scoped tokens.
+- Add an audit trail and approval policy for write/admin permissions.
+- Execute unbinds via an internal asynchronous workflow if provider revocation takes long, while adhering to OSB endpoint/version semantics.
+- Add chaos tests for post-revoke timeouts, database failover, and secret manager unavailability.
+- Build a dashboard for binding counts, revoke latency, active credentials, and reconciliation backlog.
 
-Điểm quan trọng nhất của capstone là chứng minh quyền truy cập được cấp và thu hồi ở provider, không chỉ thay đổi một record trong broker. Khi mỗi binding có principal riêng, policy least privilege, secret reference an toàn và quy trình unbind có xác minh, broker có thể thu hồi một consumer mà không ảnh hưởng những consumer còn lại hoặc service instance đang dùng chung.
+The most important takeaway of this capstone is proving that access is actually granted and revoked at the provider, not merely toggling a record inside the broker. When each binding has a dedicated principal, least-privilege policy, secure secret reference, and verified unbind workflow, the broker can revoke one consumer without disrupting remaining consumers or the shared service instance.

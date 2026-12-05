@@ -1,32 +1,32 @@
-# Thay đổi cấu hình và so sánh refresh, RefreshScope với khởi động lại
+# Changing Configuration and Comparing Refresh, RefreshScope, and Restart
 
-## 1. Mục tiêu project
+## 1. Project Objectives
 
-Trong project này, bạn dựng một Spring Cloud Config Server đọc cấu hình từ Git và một Spring Boot Config Client tên `orders-service`. Sau khi ứng dụng khởi động với giá trị `v1`, bạn sửa file cấu hình, commit thành `v2`, rồi thử ba cách áp dụng thay đổi:
+In this project, you build a Spring Cloud Config Server that reads configuration from Git and a Spring Boot Config Client named `orders-service`. After the application starts with the `v1` value, you edit the configuration file, commit `v2`, and try three ways to apply the change:
 
-1. **Refresh Environment**: nạp lại cấu hình từ Config Server và phát hiện các property đã đổi.
-2. **`@RefreshScope`**: hủy target bean cũ và tạo target mới ở lần gọi kế tiếp.
-3. **Restart ứng dụng**: tạo lại ApplicationContext và toàn bộ bean từ đầu.
+1. **Refresh Environment**: reload configuration from Config Server and detect changed properties.
+2. **`@RefreshScope`**: destroy the old target bean and create a new target on the next call.
+3. **Restart the application**: recreate the ApplicationContext and all beans from scratch.
 
-Bạn sẽ quan sát đồng thời `Environment`, bean `@ConfigurationProperties`, bean thường dùng `@Value` và bean có `@RefreshScope`. Nhờ đó có thể thấy cùng một thay đổi cấu hình tác động khác nhau lên từng loại bean.
+You will simultaneously observe `Environment`, a `@ConfigurationProperties` bean, a plain `@Value` bean, and a `@RefreshScope` bean. This lets you see how the same configuration change affects each bean type differently.
 
-Kết quả mong đợi sau khi thay `demo.message` từ `v1` sang `v2`:
+Expected results after changing `demo.message` from `v1` to `v2`:
 
-| Cách áp dụng | `Environment` | `@ConfigurationProperties` | Bean thường dùng `@Value` | Bean `@RefreshScope` |
+| Approach | `Environment` | `@ConfigurationProperties` | Plain `@Value` bean | `@RefreshScope` bean |
 |---|---|---|---|---|
-| Chỉ commit Git | Vẫn `v1` | Vẫn `v1` | Vẫn `v1` | Vẫn `v1` |
-| Gọi `POST /actuator/refresh` | `v2` | Được rebind thành `v2` | Vẫn giữ `v1` | Target được tạo lại thành `v2` khi gọi tiếp |
-| Restart process | `v2` | `v2` | `v2` | `v2` |
+| Git commit only | Still `v1` | Still `v1` | Still `v1` | Still `v1` |
+| Call `POST /actuator/refresh` | `v2` | Rebound to `v2` | Keeps `v1` | Target recreated as `v2` on next call |
+| Process restart | `v2` | `v2` | `v2` | `v2` |
 
-Project dùng giá trị demo không nhạy cảm. Trong production, endpoint refresh phải được bảo vệ bằng xác thực, phân quyền và network policy.
+The project uses non-sensitive demo values. In production, the refresh endpoint must be protected with authentication, authorization, and network policies.
 
-## 2. Kiến trúc và cấu trúc thư mục
+## 2. Architecture and Directory Structure
 
-Project có ba phần:
+The project has three parts:
 
 ```text
 config-refresh-lab/
-├── config-repo/                  # Git repository chứa application.yml
+├── config-repo/                  # Git repository containing application.yml
 │   └── application.yml
 ├── config-server/                # Spring Cloud Config Server
 │   ├── pom.xml
@@ -45,7 +45,7 @@ config-refresh-lab/
         └── resources/application.yml
 ```
 
-Luồng dữ liệu:
+Data flow:
 
 ```mermaid
 flowchart LR
@@ -63,29 +63,29 @@ flowchart LR
     RESTART[Restart process] --> CC
 ```
 
-## 3. Chuẩn bị phiên bản và dependency
+## 3. Prepare Versions and Dependencies
 
-Chọn một Spring Boot release và Spring Cloud release train tương thích theo bảng compatibility chính thức. Mỗi project Maven dùng `spring-boot-starter-parent` làm parent, đặt `java.version` phù hợp với release đã chọn và import Spring Cloud BOM để các dependency Spring Cloud dùng cùng một bộ phiên bản; không tự chọn các version rời rạc cho Config Server, Config Client và Spring Cloud Context.
+Choose a Spring Boot release and a compatible Spring Cloud release train from the official compatibility table. Each Maven project uses `spring-boot-starter-parent` as its parent, sets `java.version` appropriate for the chosen release, and imports the Spring Cloud BOM so Spring Cloud dependencies use a unified version set; do not manually pick mismatched versions for Config Server, Config Client, and Spring Cloud Context.
 
-Ví dụ phần parent và properties trong mỗi `pom.xml`:
+Example parent and properties section in each `pom.xml`:
 
 ```xml
 <parent>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-parent</artifactId>
-    <version>SPRING_BOOT_VERSION_TUONG_THICH</version>
+    <version>COMPATIBLE_SPRING_BOOT_VERSION</version>
     <relativePath />
 </parent>
 
 <properties>
     <java.version>17</java.version>
-    <spring-cloud.version>SPRING_CLOUD_RELEASE_TUONG_THICH</spring-cloud.version>
+    <spring-cloud.version>COMPATIBLE_SPRING_CLOUD_RELEASE</spring-cloud.version>
 </properties>
 ```
 
-Thay hai giá trị placeholder version bằng version thực tương thích trước khi chạy Maven.
+Replace the two version placeholders with actual compatible versions before running Maven.
 
-Ví dụ phần `dependencyManagement` dùng chung cho hai Maven project:
+Example shared `dependencyManagement` section for both Maven projects:
 
 ```xml
 <dependencyManagement>
@@ -101,9 +101,9 @@ Ví dụ phần `dependencyManagement` dùng chung cho hai Maven project:
 </dependencyManagement>
 ```
 
-Đặt `spring-cloud.version` theo release train tương thích với Spring Boot parent đang dùng.
+Set `spring-cloud.version` to the release train compatible with the Spring Boot parent in use.
 
-**Dependency cho Config Server**:
+**Dependencies for Config Server**:
 
 ```xml
 <dependencies>
@@ -118,7 +118,7 @@ Ví dụ phần `dependencyManagement` dùng chung cho hai Maven project:
 </dependencies>
 ```
 
-**Dependency cho Config Client**:
+**Dependencies for Config Client**:
 
 ```xml
 <dependencies>
@@ -137,19 +137,19 @@ Ví dụ phần `dependencyManagement` dùng chung cho hai Maven project:
 </dependencies>
 ```
 
-Actuator cung cấp các endpoint quản trị và Spring Cloud Context bổ sung khả năng refresh. Không cần thêm một thư viện refresh riêng.
+Actuator provides management endpoints, and Spring Cloud Context adds refresh capabilities. No separate refresh library is required.
 
-## 4. Tạo Git repository cấu hình
+## 4. Create the Git Configuration Repository
 
-Tạo thư mục `config-repo` và file `application.yml`:
+Create the `config-repo` directory and `application.yml` file:
 
 ```yaml
 demo:
-  message: "Xin chào từ cấu hình Git v1"
+  message: "Hello from Git configuration v1"
   timeout: 2s
 ```
 
-Khởi tạo repository và commit phiên bản đầu. Lệnh `git init -b main` cần Git 2.28 trở lên. Kiểm tra bằng `git --version`. Sau khi khởi tạo repository, nếu máy chưa cấu hình danh tính commit, đặt tên và email riêng cho repository lab:
+Initialize the repository and commit the first version. `git init -b main` requires Git 2.28 or later. Check with `git --version`. After initializing the repository, if commit identity is not configured on the machine, set a name and email specifically for the lab repository:
 
 ```bash
 cd config-repo
@@ -161,22 +161,22 @@ git add application.yml
 git commit -m "Add initial orders configuration"
 ```
 
-Nếu Git cũ hơn 2.28, dùng `git init` rồi `git branch -M main` thay cho `git init -b main`. Hai lệnh `git config` ở trên là cấu hình local của repository; thay bằng tên/email phù hợp nếu cần.
+If Git is older than 2.28, use `git init` followed by `git branch -M main` instead of `git init -b main`. The two `git config` commands above are repository-local settings; replace them with an appropriate name/email if needed.
 
-Config Server sẽ đọc repository này theo label `main`. Với bài lab local, có thể dùng `file:` URI. Ví dụ:
+Config Server will read this repository on the `main` label. For a local lab, you can use a `file:` URI. For example:
 
 ```text
 Linux/macOS: file:///home/dev/config-refresh-lab/config-repo
 Windows:     file:///C:/work/config-refresh-lab/config-repo
 ```
 
-Đường dẫn phải là URI hợp lệ, dùng dấu `/` và trỏ đến thư mục Git repository. Thay `dev` hoặc `C:/work` bằng đường dẫn thực trên máy lab.
+The path must be a valid URI using `/` separators and pointing to the Git repository directory. Replace `dev` or `C:/work` with the actual path on your lab machine.
 
-Khi dùng `file:` URI, Config Server làm việc trực tiếp trên repository local thay vì clone thành working copy như remote Git. Với Git provider từ xa, Config Server dùng `spring.cloud.config.server.git.refresh-rate`; mặc định `0` nghĩa là fetch cập nhật mỗi khi có request cấu hình. Nếu đặt số dương, thay đổi có thể chưa xuất hiện cho đến khi hết khoảng refresh đó.
+When using a `file:` URI, Config Server works directly on the local repository instead of cloning into a separate working copy like remote Git. With a remote Git provider, Config Server uses `spring.cloud.config.server.git.refresh-rate`; the default `0` means fetching updates on every configuration request. If set to a positive number, changes may not appear until that refresh interval elapses.
 
-## 5. Dựng Config Server
+## 5. Set Up the Config Server
 
-Tạo main class:
+Create the main class:
 
 ```java
 package com.example.configserver;
@@ -195,9 +195,9 @@ public class ConfigServerApplication {
 }
 ```
 
-`@EnableConfigServer` bật HTTP Config Server.
+`@EnableConfigServer` enables the HTTP Config Server.
 
-Tạo `config-server/src/main/resources/application.yml`:
+Create `config-server/src/main/resources/application.yml`:
 
 ```yaml
 server:
@@ -220,50 +220,50 @@ management:
         include: health,info
 ```
 
-Đặt biến môi trường `CONFIG_REPO_URI` trước khi chạy server. Ở bước Git trước, terminal đang ở `config-repo`; quay về project root rồi chuyển vào thư mục Maven `config-server` trước khi chạy lệnh. Nếu mở terminal mới tại `config-refresh-lab`, chỉ cần chạy `cd config-server`.
+Set the `CONFIG_REPO_URI` environment variable before starting the server. In the previous Git step, the terminal was inside `config-repo`; return to the project root and change into the `config-server` Maven directory before running the command. If you opened a new terminal at `config-refresh-lab`, simply run `cd config-server`.
 
 ```text
-# Nếu tiếp tục terminal đang ở config-repo:
+# If continuing in the terminal currently in config-repo:
 cd ..
 cd config-server
 ```
 
-Giữ terminal tại `config-server`. Ví dụ PowerShell:
+Keep the terminal in `config-server`. PowerShell example:
 
 ```powershell
 $env:CONFIG_REPO_URI = "file:///C:/work/config-refresh-lab/config-repo"
 mvn spring-boot:run
 ```
 
-Ví dụ Linux/macOS:
+Linux/macOS example:
 
 ```bash
 export CONFIG_REPO_URI="file:///home/dev/config-refresh-lab/config-repo"
 mvn spring-boot:run
 ```
 
-Nếu project được tạo kèm Maven Wrapper, có thể thay `mvn` bằng `./mvnw` trên Linux/macOS hoặc `mvnw.cmd` trên Windows.
+If the project includes Maven Wrapper, you can replace `mvn` with `./mvnw` on Linux/macOS or `mvnw.cmd` on Windows.
 
-### Xác nhận Config Server đọc đúng Git
+### Confirm Config Server Reads Git Correctly
 
-Gọi Environment endpoint:
+Call the Environment endpoint:
 
 ```bash
 curl --fail-with-body \
   http://localhost:8888/orders-service/dev/main
 ```
 
-Trên PowerShell có thể dùng `curl.exe` để gọi đúng chương trình curl:
+On PowerShell, you can use `curl.exe` to invoke the actual curl binary:
 
 ```powershell
 curl.exe --fail-with-body http://localhost:8888/orders-service/dev/main
 ```
 
-Response cần có `name` là `orders-service`, profile `dev`, label `main` và property source chứa `demo.message` với giá trị `Xin chào từ cấu hình Git v1`. Nếu endpoint không trả đúng, kiểm tra Git URI, label, tên file và log Config Server trước khi tiếp tục.
+The response should have `name` set to `orders-service`, profile `dev`, label `main`, and a property source containing `demo.message` with value `Hello from Git configuration v1`. If the endpoint does not return the expected payload, check the Git URI, label, filename, and Config Server logs before continuing.
 
-## 6. Dựng Config Client
+## 6. Set Up the Config Client
 
-Tạo `orders-service/src/main/resources/application.yml`:
+Create `orders-service/src/main/resources/application.yml`:
 
 ```yaml
 server:
@@ -287,9 +287,9 @@ management:
         include: health,info,refresh
 ```
 
-Import không có `optional:` để Config Server là nguồn bắt buộc khi khởi động. Điều này giúp lab báo lỗi sớm nếu server không sẵn sàng. `refresh` chỉ được expose để thực hành local; không expose endpoint này công khai trong production.
+The import omits `optional:` so Config Server is a mandatory source at startup. This helps the lab fail fast if the server is unavailable. `refresh` is exposed only for local practice; never expose this endpoint publicly in production.
 
-Main class bật scan cho `@ConfigurationProperties`:
+The main class enables scanning for `@ConfigurationProperties`:
 
 ```java
 package com.example.orders;
@@ -308,11 +308,11 @@ public class OrdersApplication {
 }
 ```
 
-## 7. Tạo ba kiểu bean để quan sát
+## 7. Create Three Bean Types to Observe
 
-### Bean `@ConfigurationProperties` có thể rebind
+### Rebindable `@ConfigurationProperties` Bean
 
-Tạo `DemoProperties.java`:
+Create `DemoProperties.java`:
 
 ```java
 package com.example.orders;
@@ -345,11 +345,11 @@ public class DemoProperties {
 }
 ```
 
-Đây là class mutable có no-argument constructor ngầm định và setter để Spring Cloud rebind khi `EnvironmentChangeEvent` được phát. Trong lab, tránh dùng Java record hoặc constructor-bound `@ConfigurationProperties`: các bean dùng constructor binding, bao gồm Java record, không được Spring Cloud refresh rebinding hỗ trợ.
+This is a mutable class with an implicit no-argument constructor and setters so Spring Cloud can rebind it when `EnvironmentChangeEvent` is published. In this lab, avoid Java records or constructor-bound `@ConfigurationProperties`: beans using constructor binding, including Java records, are not supported by Spring Cloud refresh rebinding.
 
-### Bean thường dùng `@Value`
+### Plain `@Value` Bean
 
-Tạo `StartupMessage.java`:
+Create `StartupMessage.java`:
 
 ```java
 package com.example.orders;
@@ -373,11 +373,11 @@ public class StartupMessage {
 }
 ```
 
-`message` được đọc khi bean được tạo. Đây là singleton thông thường; Spring không tự gọi lại constructor chỉ vì Environment thay đổi. Sau refresh, field `message` của instance hiện tại vẫn giữ giá trị cũ.
+`message` is read when the bean is constructed. This is a normal singleton; Spring does not re-invoke the constructor just because the Environment changes. After a refresh, the `message` field on the existing instance still keeps the old value.
 
-### Bean dùng `@RefreshScope`
+### `@RefreshScope` Bean
 
-Tạo `RefreshableMessage.java`:
+Create `RefreshableMessage.java`:
 
 ```java
 package com.example.orders;
@@ -403,13 +403,13 @@ public class RefreshableMessage {
 }
 ```
 
-Bean này được truy cập thông qua proxy của refresh scope. Khi refresh scope bị invalidate, target cũ bị hủy; lần gọi `getMessage()` tiếp theo tạo target mới và inject giá trị hiện hành từ Environment.
+This bean is accessed through a refresh-scope proxy. When the refresh scope is invalidated, the old target is destroyed; the next call to `getMessage()` creates a new target and injects the current value from the Environment.
 
-Lớp không được khai báo `final` để proxy dựa trên class có thể hoạt động. Với bean dùng interface/JDK proxy, cần bảo đảm cách inject và kiểu proxy phù hợp.
+The class must not be declared `final` so class-based proxying can work. For beans using interfaces/JDK proxies, ensure the injection mechanism and proxy type match appropriately.
 
-## 8. Tạo endpoint quan sát trạng thái
+## 8. Create an Endpoint to Observe State
 
-Tạo `ConfigStateController.java`:
+Create `ConfigStateController.java`:
 
 ```java
 package com.example.orders;
@@ -451,53 +451,53 @@ public class ConfigStateController {
 }
 ```
 
-Endpoint này chỉ trả giá trị demo để quan sát. Không tạo endpoint tương tự để dump toàn bộ Environment hoặc secret trong production.
+This endpoint returns only demo values for observation. Do not create a similar endpoint that dumps the entire Environment or secrets in production.
 
-Chạy client trong terminal khác:
+Run the client in another terminal:
 
 ```bash
 cd orders-service
 mvn spring-boot:run
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 cd orders-service
 mvn spring-boot:run
 ```
 
-Gọi endpoint:
+Call the endpoint:
 
 ```bash
 curl http://localhost:8080/demo/state
 ```
 
-Kết quả ban đầu tương tự:
+Initial output looks like:
 
 ```json
 {
-  "environment": "Xin chào từ cấu hình Git v1",
-  "configurationProperties": "Xin chào từ cấu hình Git v1",
-  "plainSingleton": "Xin chào từ cấu hình Git v1",
-  "refreshScope": "Xin chào từ cấu hình Git v1",
+  "environment": "Hello from Git configuration v1",
+  "configurationProperties": "Hello from Git configuration v1",
+  "plainSingleton": "Hello from Git configuration v1",
+  "refreshScope": "Hello from Git configuration v1",
   "timeout": "PT2S"
 }
 ```
 
-Nếu giá trị không khớp, kiểm tra Config Server response, `spring.application.name`, active profile và label trước khi thử refresh.
+If the values do not match, check the Config Server response, `spring.application.name`, active profile, and label before attempting a refresh.
 
-## 9. Thay đổi cấu hình trong Git
+## 9. Modify Configuration in Git
 
-Mở `config-repo/application.yml`, thay `demo.message` thành `v2`:
+Open `config-repo/application.yml` and update `demo.message` to `v2`:
 
 ```yaml
 demo:
-  message: "Xin chào từ cấu hình Git v2"
+  message: "Hello from Git configuration v2"
   timeout: 2s
 ```
 
-Commit thay đổi:
+Commit the change:
 
 ```bash
 cd config-repo
@@ -505,284 +505,284 @@ git add application.yml
 git commit -m "Change demo message to v2"
 ```
 
-Không cần restart Config Server cho thay đổi file cấu hình Git thông thường. Với local `file:` repository, Config Server đọc repository local trực tiếp. Nếu dùng remote Git, Config Server phải fetch revision mới theo `refresh-rate`; mặc định `0` fetch mỗi request. Nếu đã đặt `refresh-rate` dương, chờ chu kỳ đó hoặc điều chỉnh cấu hình lab trước khi kiểm tra.
+There is no need to restart Config Server for ordinary Git configuration file changes. With a local `file:` repository, Config Server reads the local repository directly. If using remote Git, Config Server must fetch the new revision according to `refresh-rate`; the default `0` fetches on every request. If a positive `refresh-rate` was configured, wait for that interval or adjust the lab configuration before checking.
 
-Trước khi refresh client, gọi trực tiếp Config Server:
+Before refreshing the client, call Config Server directly:
 
 ```bash
 curl --fail-with-body http://localhost:8888/orders-service/dev/main
 ```
 
-Xác nhận response đã chứa `Xin chào từ cấu hình Git v2`. Bước này tách lỗi Git/Config Server khỏi lỗi refresh ở client.
+Confirm the response now contains `Hello from Git configuration v2`. This step separates Git/Config Server issues from client-side refresh issues.
 
-## 10. Quan sát trạng thái trước khi refresh
+## 10. Observe State Before Refresh
 
-Gọi lại client:
+Call the client again:
 
 ```bash
 curl http://localhost:8080/demo/state
 ```
 
-Kết quả vẫn là `v1` ở cả bốn trường. Đây là hành vi bình thường: Config Client không tự polling Config Server để phát hiện thay đổi theo mặc định. Việc commit Git chỉ cập nhật nguồn dữ liệu; Environment đang nằm trong process client chưa tự đổi.
+The output is still `v1` in all four fields. This is expected behavior: Config Client does not poll Config Server automatically to detect changes by default. Committing to Git only updates the source of truth; the Environment living inside the client process does not change on its own.
 
-Ở thời điểm này bạn đã xác minh:
+At this point you have verified:
 
-- Git đã có commit `v2`.
-- Config Server trả `v2` cho đúng application/profile/label.
-- Client đang chạy vẫn giữ Environment và bean state từ lần nạp trước.
+- Git has the `v2` commit.
+- Config Server returns `v2` for the matching application/profile/label.
+- The running client still holds the Environment and bean state from the previous load.
 
-## 11. Thực hiện refresh trên Config Client
+## 11. Trigger Refresh on the Config Client
 
-Gửi POST đến endpoint refresh:
+Send a POST request to the refresh endpoint:
 
 ```bash
 curl --fail-with-body -X POST http://localhost:8080/actuator/refresh
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 curl.exe --fail-with-body -X POST http://localhost:8080/actuator/refresh
 ```
 
-Response thường là danh sách các key đã thay đổi, ví dụ:
+The response is typically a list of changed keys, for example:
 
 ```json
 ["demo.message"]
 ```
 
-Endpoint refresh của Spring Cloud Context nạp lại cấu hình từ nguồn ngoài, so sánh Environment và phát sự kiện thay đổi. Các `@ConfigurationProperties` bean được rebind; các bean `@RefreshScope` được clear target cache để tạo lại khi được gọi tiếp.
+Spring Cloud Context's refresh endpoint reloads configuration from external sources, diffs the Environment, and publishes change events. `@ConfigurationProperties` beans are rebound; `@RefreshScope` beans have their target cache cleared so they are recreated on the next call.
 
-Gọi lại `/demo/state`:
+Call `/demo/state` again:
 
 ```bash
 curl http://localhost:8080/demo/state
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```json
 {
-  "environment": "Xin chào từ cấu hình Git v2",
-  "configurationProperties": "Xin chào từ cấu hình Git v2",
-  "plainSingleton": "Xin chào từ cấu hình Git v1",
-  "refreshScope": "Xin chào từ cấu hình Git v2",
+  "environment": "Hello from Git configuration v2",
+  "configurationProperties": "Hello from Git configuration v2",
+  "plainSingleton": "Hello from Git configuration v1",
+  "refreshScope": "Hello from Git configuration v2",
   "timeout": "PT2S"
 }
 ```
 
-Đây là điểm quan sát quan trọng nhất của project:
+This is the most important observation in the project:
 
-- `Environment` đã nhận giá trị mới.
-- `DemoProperties` được rebind theo `EnvironmentChangeEvent`.
-- `StartupMessage` là singleton thường, field được inject lúc startup nên vẫn là `v1`.
-- `RefreshableMessage` được gọi qua proxy; target cũ đã bị hủy và target mới đọc `v2` ở lần gọi này.
+- `Environment` received the new value.
+- `DemoProperties` was rebound via `EnvironmentChangeEvent`.
+- `StartupMessage` is a plain singleton whose field was injected at startup, so it remains `v1`.
+- `RefreshableMessage` is invoked through a proxy; the old target was destroyed and a new target read `v2` on this call.
 
-## 12. Hiểu chính xác `@RefreshScope`
+## 12. Understand `@RefreshScope` Accurately
 
-`@RefreshScope` không sửa field của object cũ. Nó đặt bean sau một proxy và quản lý target như một cache:
+`@RefreshScope` does not mutate fields on an existing object. It places the bean behind a proxy and manages the target like a cache:
 
-1. Lần đầu có lời gọi qua proxy, scope tạo target và cache target đó.
-2. Khi refresh, cache entry của target bị xóa và lifecycle hủy target cũ được thực hiện.
-3. Lời gọi tiếp theo qua proxy tạo target mới từ Environment hiện hành.
+1. On the first invocation through the proxy, the scope creates and caches the target.
+2. On refresh, the target's cache entry is evicted and destruction lifecycle callbacks run on the old target.
+3. The next invocation through the proxy creates a new target from the current Environment.
 
-Vì vậy việc POST `/actuator/refresh` thành công không nhất thiết tạo ngay target mới cho mọi bean refresh-scoped. Target được khởi tạo khi bean được dùng tiếp theo.
+Therefore, a successful `POST /actuator/refresh` does not immediately instantiate new targets for every refresh-scoped bean. The target is initialized the next time the bean is used.
 
-`@RefreshScope` phù hợp với bean có trạng thái được khởi tạo từ cấu hình, ví dụ một client kết nối tới endpoint thay đổi hoặc một service wrapper giữ timeout lúc khởi tạo. Tuy nhiên, không phải mọi tài nguyên đều có thể refresh an toàn. Một số loại bean, như `HikariDataSource`, nằm trong danh sách mặc định không refreshable của Spring Cloud; hãy dùng cơ chế cấu hình lại được hỗ trợ hoặc restart có kiểm soát.
+`@RefreshScope` fits beans that hold state initialized from configuration, such as a client connecting to a changing endpoint or a service wrapper capturing a timeout at initialization. However, not every resource can be safely refreshed. Certain bean types, such as `HikariDataSource`, are on Spring Cloud's default non-refreshable list; use supported reconfiguration mechanisms or controlled restarts instead.
 
-Đặt `@RefreshScope` lên một class `@Configuration` cũng không có nghĩa mọi bean được khai báo bên trong class đó đều tự động thuộc refresh scope. Nếu một bean phụ thuộc vào cấu hình được tạo lại, hãy xem xét scope của chính bean phụ thuộc và vòng đời của dependency.
+Putting `@RefreshScope` on a `@Configuration` class also does not mean every bean declared inside that class automatically belongs to the refresh scope. If a dependent bean relies on configuration that gets recreated, examine the scope of the dependent bean itself and its dependency lifecycle.
 
-## 13. Hiểu `@ConfigurationProperties` rebinding
+## 13. Understand `@ConfigurationProperties` Rebinding
 
-Spring Cloud phát `EnvironmentChangeEvent` khi Environment thay đổi. Các bean `@ConfigurationProperties` được rebind để nhận giá trị mới.
+Spring Cloud publishes `EnvironmentChangeEvent` when the Environment changes. `@ConfigurationProperties` beans are rebound to pick up the new values.
 
-Trong project, `DemoProperties` có setter và constructor rỗng, vì thế rebinder có thể cập nhật các field `message` và `timeout` trên bean đang tồn tại.
+In this project, `DemoProperties` has setters and a no-argument constructor, so the rebinder can update the `message` and `timeout` fields on the existing bean instance.
 
-Có một số giới hạn cần nhớ:
+Keep several limitations in mind:
 
-- Java record và các bean dùng constructor binding không được hỗ trợ refresh rebinding.
-- Rebinding thay đổi object tại chỗ, không thay toàn bộ object bằng một instance mới.
-- Khi một bean có nhiều field được cập nhật, reader đồng thời có thể nhìn thấy trạng thái chuyển tiếp giữa giá trị cũ và mới.
-- Collection có thể tạm thời rỗng trong một khoảng ngắn khi Binder cập nhật; nếu cần một snapshot nhất quán, cân nhắc `@RefreshScope`.
-- Giá trị bị xóa khỏi Environment không phải lúc nào cũng được xử lý giống một giá trị mới; nếu cần tắt tính năng, nên dùng một cờ có giá trị tường minh thay vì phụ thuộc vào việc xóa key.
+- Java records and constructor-bound beans do not support refresh rebinding.
+- Rebinding mutates the existing object in place rather than replacing it with a brand-new instance.
+- When a bean has multiple fields updated, concurrent readers may observe an intermediate state mixing old and new values.
+- Collections may briefly become empty while the Binder updates them; if you need a consistent snapshot, consider `@RefreshScope`.
+- Keys removed from the Environment are not always handled the same way as new values; if you need to disable a feature, use an explicit flag value rather than relying on key deletion.
 
-Với cấu hình nhiều field phải thay đổi nguyên tử, có thể gom chúng thành một bean refresh-scoped hoặc thiết kế immutable configuration snapshot và thay snapshot sau khi validation thành công.
+For multi-field configurations that must change atomically, group them into a refresh-scoped bean or design an immutable configuration snapshot and swap the snapshot after validation succeeds.
 
-## 14. Thử nghiệm restart ứng dụng
+## 14. Test Restarting the Application
 
-Giữ nguyên Git ở `v2`. Dừng process `orders-service` bằng Ctrl+C. Terminal đã dùng để chạy client ở bước 8 vẫn đang ở thư mục `orders-service`, vì vậy chạy Maven trực tiếp trong terminal đó:
+Keep Git at `v2`. Stop the `orders-service` process with Ctrl+C. The terminal used to run the client in step 8 is still in the `orders-service` directory, so run Maven directly in that terminal:
 
 ```bash
 mvn spring-boot:run
 ```
 
-Nếu đã đóng terminal và mở terminal mới tại project root `config-refresh-lab`, chuyển vào thư mục client đúng một lần rồi chạy Maven:
+If you closed that terminal and opened a new one at the project root `config-refresh-lab`, navigate into the client directory once and then run Maven:
 
 ```bash
 cd orders-service
 mvn spring-boot:run
 ```
 
-Sau khi startup hoàn tất, gọi:
+Once startup completes, call:
 
 ```bash
 curl http://localhost:8080/demo/state
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```json
 {
-  "environment": "Xin chào từ cấu hình Git v2",
-  "configurationProperties": "Xin chào từ cấu hình Git v2",
-  "plainSingleton": "Xin chào từ cấu hình Git v2",
-  "refreshScope": "Xin chào từ cấu hình Git v2",
+  "environment": "Hello from Git configuration v2",
+  "configurationProperties": "Hello from Git configuration v2",
+  "plainSingleton": "Hello from Git configuration v2",
+  "refreshScope": "Hello from Git configuration v2",
   "timeout": "PT2S"
 }
 ```
 
-Restart tạo lại ApplicationContext, do đó tất cả singleton và refresh-scoped target được tạo mới từ cấu hình hiện hành. Nó cũng chạy lại toàn bộ quá trình startup, bao gồm kết nối dependency, khởi tạo cache, listener và resource pool.
+Restarting recreates the ApplicationContext, so all singletons and refresh-scoped targets are instantiated fresh from the current configuration. It also re-runs the entire startup sequence, including dependency connections, cache warm-ups, listeners, and resource pools.
 
-Trong production, restart thường được thực hiện qua rolling deployment/orchestrator để thay instance theo từng đợt và duy trì capacity. Không nên restart tất cả replica cùng lúc nếu ứng dụng không có dư capacity hoặc không có cơ chế bảo đảm availability.
+In production, restarts are typically performed via rolling deployments/orchestrators to replace instances in batches and maintain capacity. Never restart all replicas simultaneously unless the application has spare capacity or availability guarantees.
 
-## 15. So sánh ba cơ chế sau project
+## 15. Compare the Three Mechanisms After the Project
 
-| Tiêu chí | Refresh Environment | `@RefreshScope` | Restart process |
+| Criterion | Refresh Environment | `@RefreshScope` | Process Restart |
 |---|---|---|---|
-| Mục đích | Nạp lại property source và phát sự kiện thay đổi. | Tạo lại target của bean được đánh dấu. | Khởi tạo lại toàn bộ ứng dụng. |
-| Phạm vi | Environment của một process. | Bean thuộc refresh scope trong process đó. | Tất cả bean/tài nguyên trong process. |
-| `@ConfigurationProperties` | Rebind theo `EnvironmentChangeEvent` nếu bean hỗ trợ. | Có thể dùng refresh scope cho bean cần thay instance/snapshot nhất quán. | Bind lại từ đầu khi startup. |
-| Bean thường có `@Value` | Không tự thay field đã inject vào singleton. | Được cập nhật nếu chính bean đó thuộc refresh scope. | Được tạo lại và inject giá trị mới. |
-| Thời điểm áp dụng | Sau khi refresh lấy được Environment mới. | Target mới được tạo ở lần gọi kế tiếp sau khi cache bị clear. | Sau khi process mới khởi động thành công. |
-| Tác động | Không cần dừng process, nhưng có thể có trạng thái chuyển tiếp. | Chỉ tác động bean được scope, cần xem dependency/lifecycle. | Có startup time và gián đoạn nếu không rolling. |
-| Phù hợp | Thay đổi property và rebinding có thể thực hiện an toàn. | Bean giữ state/config ở thời điểm khởi tạo. | Thay đổi không refreshable, cần tái tạo wiring hoặc resource toàn cục. |
+| Purpose | Reload property sources and publish change events. | Recreate targets of annotated beans. | Reinitialize the entire application. |
+| Scope | The process's Environment. | Refresh-scoped beans in that process. | All beans/resources in the process. |
+| `@ConfigurationProperties` | Rebinds on `EnvironmentChangeEvent` if supported by the bean. | Refresh scope can be used for beans needing consistent instance/snapshot replacement. | Bound fresh at startup. |
+| Plain `@Value` bean | Does not update fields already injected into singletons. | Updated if the bean itself is in refresh scope. | Recreated and injected with new values. |
+| When applied | Immediately after refresh fetches the new Environment. | New target created on the next call after cache eviction. | Once the new process starts successfully. |
+| Impact | No process downtime, but transient intermediate state is possible. | Affects only scoped beans; review dependencies/lifecycle. | Startup time and potential disruption if not rolling. |
+| Best suited for | Property changes where rebinding can be done safely. | Beans capturing state/config at initialization time. | Non-refreshable changes, rewiring, or global resources. |
 
-Refresh Environment và `@RefreshScope` thường được dùng cùng nhau. `@RefreshScope` không tự tìm cấu hình mới trong Git; nó cần Environment được cập nhật trước. Restart là phương án rộng hơn vì nó tạo lại toàn bộ process state.
+Refresh Environment and `@RefreshScope` are usually used together. `@RefreshScope` does not fetch new configuration from Git on its own; it requires the Environment to be updated first. Restarting is the broader option because it rebuilds the entire process state.
 
-## 16. Thử thêm một thay đổi kiểu dữ liệu
+## 16. Try Another Data-Type Change
 
-Đổi cả message và timeout:
+Update both `message` and `timeout`:
 
 ```yaml
 demo:
-  message: "Xin chào từ cấu hình Git v3"
+  message: "Hello from Git configuration v3"
   timeout: 5s
 ```
 
-Commit, xác nhận Config Server trả `v3`, rồi gọi `/actuator/refresh`.
+Commit, confirm Config Server returns `v3`, then call `/actuator/refresh`.
 
-`DemoProperties.timeout` được Binder chuyển từ chuỗi `5s` thành `Duration`. Trong JSON endpoint, `Duration.toString()` có thể trả `PT5S`. Đây là biểu diễn ISO-8601 của năm giây, không phải lỗi dữ liệu.
+`DemoProperties.timeout` is converted by the Binder from the string `5s` into a `Duration`. In the JSON endpoint, `Duration.toString()` may return `PT5S`. That is the ISO-8601 representation of five seconds, not a data error.
 
-Nếu timeout được dùng để tạo một HTTP client hoặc connection pool trong constructor của bean thường, thay đổi Environment không tự cấu hình lại object đó. Hãy đặt bean khởi tạo client trong refresh scope nếu implementation hỗ trợ tái tạo an toàn, hoặc lên kế hoạch restart.
+If `timeout` is used to build an HTTP client or connection pool inside a plain bean's constructor, an Environment change will not automatically reconfigure that object. Place the client-initializing bean in refresh scope if the implementation supports safe recreation, or plan a restart.
 
-## 17. Thử nghiệm nhiều instance
+## 17. Multi-Instance Experiment
 
-Chạy hai instance `orders-service` với hai port khác nhau, ví dụ `8080` và `8081`, cùng application/profile/label. Mở hai terminal tại thư mục `orders-service`. Terminal thứ nhất dùng port mặc định `8080`:
+Run two `orders-service` instances on different ports, such as `8080` and `8081`, with the same application/profile/label. Open two terminals in the `orders-service` directory. The first terminal uses the default port `8080`:
 
 ```bash
 mvn spring-boot:run
 ```
 
-Terminal thứ hai phải override `server.port` để tránh chiếm cùng port:
+The second terminal must override `server.port` to avoid a port conflict:
 
 ```bash
 mvn spring-boot:run "-Dspring-boot.run.arguments=--server.port=8081"
 ```
 
-Lệnh override trên dùng Spring Boot Maven Plugin; trên PowerShell cũng có thể chạy nguyên lệnh trong dấu nháy như trên.
+The override command above uses the Spring Boot Maven Plugin; on PowerShell you can also run the exact quoted command as shown.
 
-1. Khởi động cả hai khi Git chứa `v1`.
+1. Start both instances while Git has `v1`.
 2. Commit `v2`.
-3. Gọi `/actuator/refresh` trên instance `8080`.
-4. Gọi `/demo/state` trên cả hai instance.
+3. Call `/actuator/refresh` on instance `8080`.
+4. Call `/demo/state` on both instances.
 
-Instance `8080` sẽ có Environment mới; instance `8081` vẫn giữ Environment cũ cho đến khi được refresh hoặc restart. Endpoint `/actuator/refresh` chỉ tác động process nhận request.
+Instance `8080` will have the new Environment; instance `8081` will retain the old Environment until it is refreshed or restarted. The `/actuator/refresh` endpoint affects only the process that receives the request.
 
-Trong hệ thống nhiều replica, có thể gửi refresh đến từng instance. Spring Cloud Bus là phần mở rộng tùy chọn, không nằm trong các bước được kiểm thử của project này: project chưa thêm Bus starter, chưa cấu hình RabbitMQ/Kafka và chưa kiểm tra broadcast event. Nếu muốn thực hành Bus, cần bổ sung dependency `spring-cloud-starter-bus-amqp` hoặc `spring-cloud-starter-bus-kafka`, cấu hình broker cho mọi client, expose/bảo vệ endpoint Bus và xác minh event/ack cùng revision ở từng instance. Dù dùng Bus, vẫn cần quan sát instance nào đã xử lý và kiểm soát burst.
+In multi-replica systems, you can send refresh requests to each instance individually. Spring Cloud Bus is an optional extension outside the tested steps of this project: this project has not added a Bus starter, configured RabbitMQ/Kafka, or verified broadcast events. To practice Bus, you must add `spring-cloud-starter-bus-amqp` or `spring-cloud-starter-bus-kafka`, configure the broker on all clients, expose/protect the Bus endpoint, and verify event delivery/acks along with the revision on every instance. Even when using Bus, you still need to monitor which instances processed the event and control refresh bursts.
 
-## 18. Kiểm tra lỗi và tình huống biên
+## 18. Error Handling and Edge Cases
 
-| Thử nghiệm | Kết quả cần quan sát | Cách xử lý |
+| Test Case | What to Observe | How to Handle |
 |---|---|---|
-| Config Server tắt trước khi client startup | Import bắt buộc khiến client startup thất bại. | Khởi động Config Server trước; trong production quyết định rõ required hay optional fallback. |
-| Git commit mới nhưng Config Server response vẫn cũ | Server đang dùng label khác hoặc remote fetch chưa cập nhật. | Kiểm tra endpoint trực tiếp, label và `refresh-rate`. |
-| POST refresh trả lỗi | Config Server không truy cập được, refresh context lỗi hoặc property source không hợp lệ. | Đọc log client/server, xác nhận Git response trước khi retry. |
-| `Environment` đổi nhưng bean `@Value` không đổi | Bean thường giữ field đã inject lúc khởi tạo. | Dùng `@ConfigurationProperties`, `@RefreshScope` hoặc restart theo nhu cầu. |
-| `@RefreshScope` bean lỗi ở lần gọi sau refresh | Constructor/khởi tạo target không thành công với giá trị mới. | Kiểm tra validation, dependency và log refresh scope. |
-| `@ConfigurationProperties` không đổi | Bean dùng constructor binding/record hoặc không được đăng ký đúng. | Dùng mutable bean phù hợp hoặc refresh scope; xác minh bean registration. |
-| Một số replica vẫn dùng `v1` | Chỉ một instance nhận refresh. | Refresh từng instance hoặc phát event qua Bus. |
-| Xóa property rồi refresh nhưng giá trị cũ còn | Xử lý property bị loại bỏ có giới hạn và default có thể được giữ. | Dùng cờ/giá trị tường minh, kiểm tra Environment và class-level default. |
+| Config Server stopped before client startup | Mandatory import causes client startup to fail. | Start Config Server first; in production explicitly decide between required vs. optional fallback. |
+| New Git commit but Config Server response is stale | Server is reading a different label or remote fetch has not updated. | Query the server endpoint directly, check label and `refresh-rate`. |
+| POST refresh returns an error | Config Server unreachable, refresh context failure, or invalid property source. | Read client/server logs and verify Git response before retrying. |
+| `Environment` changes but `@Value` bean does not | Plain bean retains the field injected at initialization. | Use `@ConfigurationProperties`, `@RefreshScope`, or restart as needed. |
+| `@RefreshScope` bean fails on first call after refresh | Target constructor/initialization fails with the new values. | Check validation, dependencies, and refresh-scope logs. |
+| `@ConfigurationProperties` does not change | Bean uses constructor binding/record or is not properly registered. | Use a suitable mutable bean or refresh scope; verify bean registration. |
+| Some replicas still use `v1` | Only one instance received the refresh. | Refresh each instance or broadcast events via Bus. |
+| Removed property still shows old value after refresh | Property removal handling has limitations and defaults may persist. | Use an explicit flag/value; inspect Environment and class-level defaults. |
 
-## 19. Bảo vệ endpoint refresh
+## 19. Securing the Refresh Endpoint
 
-`/actuator/refresh` có thể thay đổi cấu hình đang chạy và làm khởi tạo lại các bean có state. Nếu kẻ không có quyền gọi được endpoint này, họ có thể gây thay đổi hành vi hoặc làm gián đoạn ứng dụng.
+`/actuator/refresh` can alter live configuration and trigger re-initialization of stateful beans. If unauthorized callers can reach this endpoint, they could alter application behavior or cause service disruption.
 
-Trong production:
+In production:
 
-- Chỉ expose endpoint thật sự cần thiết.
-- Bảo vệ bằng Spring Security, role quản trị và authentication mạnh.
-- Giới hạn management endpoint qua mạng nội bộ, mTLS hoặc network policy.
-- Ghi audit: ai yêu cầu refresh, lúc nào, application/instance nào và revision nào được áp dụng.
-- Kiểm tra config revision và validation trước khi phát lệnh refresh diện rộng.
-- Nếu đã bổ sung và kiểm thử đầy đủ broker/dependency, dùng Spring Cloud Bus; nếu không, refresh từng instance hoặc dùng deployment controller có kiểm soát khi cần cập nhật nhiều instance.
-- Không expose `/actuator/env`, `/actuator/configprops` hoặc giá trị secret chỉ để phục vụ project refresh.
+- Expose only truly necessary endpoints.
+- Protect them with Spring Security, administrative roles, and strong authentication.
+- Restrict management endpoints via internal networks, mTLS, or network policies.
+- Audit requests: who triggered the refresh, when, which application/instance, and which revision was applied.
+- Validate configuration revisions before issuing wide-scale refresh commands.
+- Use Spring Cloud Bus only after adding and thoroughly testing the broker and dependencies; otherwise, refresh instances individually or use a controlled deployment controller when updating multiple instances.
+- Never expose `/actuator/env`, `/actuator/configprops`, or secret values merely to support refresh workflows.
 
-Endpoint `/actuator/restart` của Spring Cloud Context bị tắt mặc định trong các cấu hình hiện hành. Trong production, nên thực hiện restart qua cơ chế rollout của nền tảng để có readiness, drain traffic và rollback rõ ràng.
+Spring Cloud Context's `/actuator/restart` endpoint is disabled by default in modern configurations. In production, perform restarts via your platform's rollout mechanism to ensure readiness checks, traffic draining, and clean rollbacks.
 
-## 20. Quy trình áp dụng thay đổi cấu hình trong môi trường thật
+## 20. Process for Applying Configuration Changes in Production
 
-Một quy trình có thể dùng cho release cấu hình:
+A practical workflow for configuration releases:
 
-1. Tạo commit hoặc tag cấu hình có thể truy vết.
-2. Kiểm tra Config Server trả đúng application/profile/label/revision.
-3. Kiểm tra các property bắt buộc và kiểu dữ liệu.
-4. Chọn cơ chế: refresh, refresh-scoped bean hay rolling restart.
-5. Áp dụng trên một canary instance.
-6. Kiểm tra `/actuator/health`, log, metric và hành vi nghiệp vụ.
-7. Xác nhận revision mới trên canary trước khi mở rộng.
-8. Cập nhật từng nhóm instance; theo dõi lỗi khởi tạo lại bean và connection pool.
-9. Nếu có lỗi, rollback Git label/commit hoặc triển khai cấu hình sửa lỗi và refresh/restart theo kế hoạch.
-10. Ghi nhận revision cuối cùng mà mỗi instance đang dùng.
+1. Create a traceable configuration commit or tag.
+2. Verify Config Server returns the expected application/profile/label/revision.
+3. Validate required properties and data types.
+4. Choose the mechanism: refresh, refresh-scoped bean, or rolling restart.
+5. Apply to a canary instance first.
+6. Check `/actuator/health`, logs, metrics, and business behavior.
+7. Confirm the new revision on the canary before expanding rollout.
+8. Update instances in batches; watch for bean re-initialization and connection pool errors.
+9. If errors occur, roll back the Git label/commit or deploy a fixed configuration and refresh/restart per plan.
+10. Record the final revision running on every instance.
 
-Không dùng refresh như một cam kết rằng mọi thay đổi đều có thể áp dụng mà không gián đoạn. Các thay đổi port listener, cấu trúc bean graph, datasource không refreshable hoặc resource đã được thư viện khởi tạo có thể cần restart.
+Do not treat refresh as a guarantee that every change can be applied without disruption. Changes to listener ports, bean wiring graphs, non-refreshable datasources, or library-initialized resources may require a restart.
 
-## 21. Checklist hoàn thành project
+## 21. Project Completion Checklist
 
-- [ ] Git repository `config-repo` có branch `main` và commit `v1`.
-- [ ] Config Server đọc được `orders-service/dev/main`.
-- [ ] Config Client nạp được `demo.message` và `demo.timeout`.
-- [ ] Endpoint `/demo/state` hiển thị giá trị từ Environment và ba kiểu bean.
-- [ ] Commit `v2` đã được tạo trong Git.
-- [ ] Config Server trực tiếp trả `v2` trước khi refresh client.
-- [ ] Trước refresh, client vẫn hiển thị `v1`.
-- [ ] Sau `/actuator/refresh`, Environment và `@ConfigurationProperties` là `v2`.
-- [ ] Bean thường dùng `@Value` vẫn là `v1` sau refresh.
-- [ ] Bean `@RefreshScope` là `v2` sau lần gọi tiếp theo.
-- [ ] Sau restart, tất cả bean đều là `v2`.
-- [ ] Đã thử ít nhất một thay đổi `Duration`.
-- [ ] Đã hiểu refresh endpoint chỉ tác động một instance.
-- [ ] Đã giới hạn endpoint quản trị và không đưa secret vào response.
+- [ ] Git repository `config-repo` has branch `main` and commit `v1`.
+- [ ] Config Server serves `orders-service/dev/main`.
+- [ ] Config Client loads `demo.message` and `demo.timeout`.
+- [ ] Endpoint `/demo/state` displays values from Environment and all three bean types.
+- [ ] Commit `v2` has been created in Git.
+- [ ] Config Server directly returns `v2` before refreshing the client.
+- [ ] Before refresh, the client still displays `v1`.
+- [ ] After `/actuator/refresh`, Environment and `@ConfigurationProperties` show `v2`.
+- [ ] The plain `@Value` bean still shows `v1` after refresh.
+- [ ] The `@RefreshScope` bean shows `v2` on the subsequent call.
+- [ ] After restart, all beans show `v2`.
+- [ ] Tested at least one `Duration` change.
+- [ ] Understood that the refresh endpoint affects only a single instance.
+- [ ] Restricted management endpoints and kept secrets out of responses.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Vì sao commit Git không làm Environment của Config Client tự thay đổi?
-2. `/actuator/refresh` thực hiện những công việc nào?
-3. Vì sao bean singleton dùng constructor `@Value` vẫn giữ giá trị cũ sau refresh?
-4. Spring Cloud rebind `@ConfigurationProperties` theo sự kiện nào?
-5. Vì sao class mutable có no-argument constructor phù hợp với bài lab này?
-6. Java record dùng constructor binding có được refresh rebinding không?
-7. `@RefreshScope` proxy và target bean khác nhau như thế nào?
-8. Khi nào target refresh-scoped bean mới được tạo lại?
-9. Vì sao Environment đã đổi nhưng bean khởi tạo HTTP client có thể vẫn dùng timeout cũ?
-10. Khi nào nên restart thay vì refresh?
-11. `/actuator/refresh` có tự cập nhật mọi replica không?
-12. Cần làm gì để endpoint refresh an toàn trong production?
+1. Why does a Git commit not automatically change the Config Client's Environment?
+2. What tasks does `/actuator/refresh` perform?
+3. Why does a singleton bean using constructor `@Value` keep its old value after refresh?
+4. Which event triggers Spring Cloud to rebind `@ConfigurationProperties`?
+5. Why is a mutable class with a no-argument constructor suitable for this lab?
+6. Do Java records using constructor binding support refresh rebinding?
+7. How do a `@RefreshScope` proxy and its target bean differ?
+8. When is a new target for a refresh-scoped bean instantiated?
+9. Why might a bean initializing an HTTP client still use the old timeout even after the Environment changes?
+10. When should you restart instead of refreshing?
+11. Does `/actuator/refresh` automatically update every replica?
+12. What measures are needed to keep the refresh endpoint safe in production?
 
-Sau project, bạn có thể thay đổi một property trong Git, xác minh revision qua Config Server, refresh Config Client và quan sát tác động riêng lên Environment, `@ConfigurationProperties`, singleton thường và `@RefreshScope`; từ đó lựa chọn giữa refresh và restart dựa trên vòng đời thực tế của bean.
+After this project, you can update a property in Git, verify the revision through Config Server, refresh a Config Client, and observe the distinct effects on Environment, `@ConfigurationProperties`, plain singletons, and `@RefreshScope` — allowing you to choose between refresh and restart based on actual bean lifecycles.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Cloud Config – Quick Start and Client](https://docs.spring.io/spring-cloud-config/reference/): dựng Config Server, Config Client và `spring.config.import`.
-- [Spring Cloud Context – Application Context Services](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html): `EnvironmentChangeEvent`, rebinding `@ConfigurationProperties`, `@RefreshScope`, refresh endpoint và giới hạn refresh.
-- [Spring Cloud Config – Git Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html): Git URI, local `file:` repository, default label và `refresh-rate`.
-- [Spring Boot – Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): expose, secure và quản lý endpoint Actuator.
+- [Spring Cloud Config – Quick Start and Client](https://docs.spring.io/spring-cloud-config/reference/): setting up Config Server, Config Client, and `spring.config.import`.
+- [Spring Cloud Context – Application Context Services](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html): `EnvironmentChangeEvent`, `@ConfigurationProperties` rebinding, `@RefreshScope`, the refresh endpoint, and refresh limitations.
+- [Spring Cloud Config – Git Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html): Git URI, local `file:` repositories, default labels, and `refresh-rate`.
+- [Spring Boot – Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposing, securing, and managing Actuator endpoints.

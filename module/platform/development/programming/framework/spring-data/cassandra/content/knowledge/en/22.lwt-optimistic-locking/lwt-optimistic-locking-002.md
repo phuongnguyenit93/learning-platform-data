@@ -1,37 +1,37 @@
-# IF NOT EXISTS, IF EXISTS và điều kiện trên giá trị hiện tại trong Spring Data Cassandra
+# IF NOT EXISTS, IF EXISTS, and Conditions on Current Values in Spring Data Cassandra
 
-## 1. Khi một thao tác ghi cần kiểm tra trạng thái trước đó
+## 1. When a Write Operation Must Check Prior State
 
-Một ứng dụng đặt hàng có nhiều instance Spring Boot. Hai request đồng thời gửi lệnh **tạo cùng một mã đơn hàng**. Cả hai request có thể cùng gọi `existsById(orderId)`, thấy chưa có dữ liệu rồi lần lượt gọi `save(...)`. Kết quả cuối cùng có thể là một lần ghi **ghi đè** lên lần còn lại, bởi vì Cassandra thông thường sử dụng ngữ nghĩa **upsert**.
+An order application runs multiple Spring Boot instances. Two concurrent requests submit a command to **create the same order ID**. Both requests might call `existsById(orderId)`, see no data yet, and then each call `save(...)`. The final outcome can be one write **overwriting** the other, because Cassandra normally uses **upsert** semantics.
 
-Một vấn đề khác xuất hiện khi nhân viên thanh toán và nhân viên hủy đơn cùng đọc thấy `state = CREATED`. Nếu cả hai dùng `UPDATE` không điều kiện, Cassandra có thể xác nhận cả hai mutation mà không hề hiểu rằng nghiệp vụ **không cho phép hủy đơn đã thanh toán**.
+Another issue arises when a payment worker and a cancellation worker both read `state = CREATED`. If both use an unconditional `UPDATE`, Cassandra can acknowledge both mutations without knowing that the business rule **forbids cancelling a paid order**.
 
-Để giải quyết những vấn đề đó, Apache Cassandra hỗ trợ **conditional write** qua các mệnh đề CQL:
+To solve these problems, Apache Cassandra supports **conditional writes** via CQL clauses:
 
-- `INSERT ... IF NOT EXISTS`: chỉ tạo hàng khi chưa tồn tại tại khóa mục tiêu.
-- `UPDATE ... IF EXISTS`: chỉ cập nhật hàng nếu hàng tồn tại.
-- `DELETE ... IF EXISTS`: chỉ xóa nếu hàng tồn tại.
-- `UPDATE ... IF state = ?` hoặc `IF version = ?`: chỉ áp dụng mutation nếu giá trị hiện tại thỏa điều kiện.
+- `INSERT ... IF NOT EXISTS`: inserts a row only when it does not exist at the target key.
+- `UPDATE ... IF EXISTS`: updates a row only if the row exists.
+- `DELETE ... IF EXISTS`: deletes only if the row exists.
+- `UPDATE ... IF state = ?` or `IF version = ?`: applies the mutation only if the current value satisfies the condition.
 
-Các conditional write này được thực hiện thông qua cơ chế **lightweight transaction (LWT)**, dựa trên Paxos. Chúng phục vụ các bất biến nghiệp vụ cục bộ mà **timestamp/last-write-wins** và **consistency level đọc–ghi thông thường** không tự bảo vệ.
+These conditional writes execute through **lightweight transactions (LWT)**, based on Paxos. They serve local business invariants that **timestamps/last-write-wins** and **regular read–write consistency levels** do not protect on their own.
 
-Bài học thuộc chương **LWT và khóa lạc quan**, trong module **SPRING_DATA_CASSANDRA**. Bạn sẽ sử dụng Spring Data Cassandra repository, `@Query`, `CassandraTemplate` và `CqlSession`, đồng thời liên hệ với thiết kế bảng theo truy vấn, partition key, consistency, paging và kiểm soát hiệu năng cho cơ sở dữ liệu phân tán.
+This lesson belongs to the **LWT and Optimistic Locking** chapter in the **SPRING_DATA_CASSANDRA** module. You will use Spring Data Cassandra repositories, `@Query`, `CassandraTemplate`, and `CqlSession`, while connecting back to query-driven table design, partition keys, consistency, paging, and performance control for distributed databases.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Viết được ba nhóm câu CQL `IF NOT EXISTS`, `IF EXISTS` và điều kiện trên giá trị hiện tại.
-2. Phân biệt **điều kiện được áp dụng**, **điều kiện không thỏa** và **không có kết quả hợp lệ vì lỗi**.
-3. Chọn đúng điều kiện để bảo vệ **create-only**, **update-only**, **state transition** hoặc **optimistic locking bằng version**.
-4. Đọc cờ `[applied]` qua Java driver 4.x và xử lý ở tầng service/HTTP.
-5. Hiểu giới hạn của LWT về topology, chi phí, retry, idempotency và các thao tác trên nhiều bảng/partition.
-6. Kiểm thử được tranh chấp hai writer trên Cassandra thật.
+1. Write the three CQL condition groups: `IF NOT EXISTS`, `IF EXISTS`, and conditions on current values.
+2. Distinguish **condition applied**, **condition not met**, and **no valid result due to error**.
+3. Choose the right condition to protect **create-only**, **update-only**, **state transitions**, or **version-based optimistic locking**.
+4. Read the `[applied]` flag via Java driver 4.x and handle it at the service/HTTP layer.
+5. Understand LWT limitations regarding topology, cost, retries, idempotency, and operations across multiple tables/partitions.
+6. Test two-writer contention against a real Cassandra instance.
 
-## 2. Chuẩn bị một bảng phù hợp cho ví dụ
+## 2. Preparing a Suitable Table for the Examples
 
-Ta xây API đơn hàng có truy vấn chính là **tìm theo `order_id`**. Bảng:
+We build an order API whose primary query is **lookup by `order_id`**. Table:
 
 ~~~sql
--- app_ks là keyspace thử nghiệm đã tồn tại, với replication phù hợp.
+-- app_ks is an existing test keyspace with appropriate replication.
 CREATE TABLE app_ks.orders_by_id (
     order_id uuid PRIMARY KEY,
     customer_id uuid,
@@ -43,63 +43,63 @@ CREATE TABLE app_ks.orders_by_id (
 );
 ~~~
 
-| Cột | Vai trò | Ghi chú |
+| Column | Role | Notes |
 | --- | --- | --- |
-| `order_id` | Partition key, cũng là toàn bộ primary key | Mỗi order ID định vị một hàng |
-| `customer_id` | Cột thông thường | Khách hàng sở hữu đơn |
-| `state` | Cột thông thường | `CREATED`, `PAID`, `CANCELLED` |
-| `version` | Cột thông thường | Số phiên bản logic để phát hiện stale update |
-| `total_cents` | Cột thông thường | Tiền tính bằng đơn vị nhỏ nhất |
-| `last_command_id` | Cột thông thường | Hỗ trợ đối chiếu một command đã áp dụng |
-| `updated_at` | Cột thông thường | Thời điểm nghiệp vụ; **không** thay thế version |
+| `order_id` | Partition key, also the full primary key | Each order ID locates a single row |
+| `customer_id` | Regular column | Customer owning the order |
+| `state` | Regular column | `CREATED`, `PAID`, `CANCELLED` |
+| `version` | Regular column | Logical version number to detect stale updates |
+| `total_cents` | Regular column | Amount in the smallest currency unit |
+| `last_command_id` | Regular column | Supports reconciling an already-applied command |
+| `updated_at` | Regular column | Business timestamp; **does not** replace version |
 
-**Vì sao chọn khóa đơn giản?** Tất cả những câu điều kiện sau đều tác động đến **một hàng xác định qua `order_id`**. Điều này giúp người học thấy rõ ranh giới kiểm tra CAS, không nhầm với việc tìm theo `state` hoặc `customer_id` trên toàn cluster.
+**Why choose a simple key?** All subsequent conditional statements act on **a single row identified by `order_id`**. This lets learners clearly see the CAS check boundary without confusing it with searching by `state` or `customer_id` cluster-wide.
 
-Khi dùng bảng có khóa tổng hợp, cần định vị hàng/partition theo quy tắc CQL tương ứng; không được suy luận `IF EXISTS` có thể tìm bất kỳ hàng nào chỉ dựa vào một cột thường.
+When using a table with a compound key, you must locate the row/partition according to the corresponding CQL rules; do not assume `IF EXISTS` can find any arbitrary row using only a regular column.
 
-## 3. INSERT và UPDATE thông thường không có ràng buộc tồn tại
+## 3. Regular INSERT and UPDATE Have No Existence Constraints
 
-Cassandra thường hiểu `INSERT` và `UPDATE` theo ngữ nghĩa **upsert**, khác với một số RDBMS:
+Cassandra typically interprets `INSERT` and `UPDATE` with **upsert** semantics, unlike many RDBMSs:
 
 ~~~sql
--- Nếu đã có hàng cùng order_id, giá trị được ghi có thể thay thế cột cũ.
+-- If a row with the same order_id already exists, written values can replace old columns.
 INSERT INTO app_ks.orders_by_id
     (order_id, customer_id, state, version, total_cents)
 VALUES (?, ?, 'CREATED', 1, ?);
 
--- Nếu hàng chưa tồn tại, UPDATE thông thường cũng có thể tạo hàng.
+-- If the row does not exist yet, a regular UPDATE can also create the row.
 UPDATE app_ks.orders_by_id
 SET state = 'PAID'
 WHERE order_id = ?;
 ~~~
 
-Sự thật này quan trọng khi ứng dụng cần **“chỉ tạo mới”** hoặc **“chỉ sửa cái đã có”**. Một `save(...)` trả về entity không có nghĩa Cassandra đã kiểm tra “hàng này chưa tồn tại”.
+This fact matters when the application needs **"create only"** or **"modify only if it already exists."** A `save(...)` returning an entity does not mean Cassandra checked that "this row did not exist."
 
-### 3.1. Vì sao existsById rồi save không an toàn?
+### 3.1. Why Is existsById Followed by save Unsafe?
 
 ~~~mermaid
 sequenceDiagram
     participant A as Request A
     participant C as Cassandra
     participant B as Request B
-    A->>C: SELECT theo order_id
-    C-->>A: Chưa có
-    B->>C: SELECT theo order_id
-    C-->>B: Chưa có
-    A->>C: INSERT không điều kiện
+    A->>C: SELECT by order_id
+    C-->>A: Not found
+    B->>C: SELECT by order_id
+    C-->>B: Not found
+    A->>C: Unconditional INSERT
     C-->>A: Success
-    B->>C: INSERT không điều kiện
+    B->>C: Unconditional INSERT
     C-->>B: Success
-    Note over C: Hai lượt kiểm tra không ràng buộc nguyên tử lượt ghi
+    Note over C: Two checks do not atomically constrain the write
 ~~~
 
-Cho dù cả hai lượt đọc/ghi dùng `LOCAL_QUORUM` và replication factor phù hợp, chúng vẫn là **những thao tác tách biệt**. Giữa `existsById` và `save`, writer khác có thể ghi. Đây là lỗi **check-then-act**.
+Even if both read and write use `LOCAL_QUORUM` and an appropriate replication factor, they remain **separate operations**. Between `existsById` and `save`, another writer can write. This is a **check-then-act** bug.
 
-**Cách sửa khi cần create-only:** dùng **một conditional insert** `IF NOT EXISTS` để Cassandra quyết định tại thời điểm ghi.
+**Fix when create-only is required:** use **a conditional insert** `IF NOT EXISTS` so Cassandra decides at write time.
 
-## 4. INSERT ... IF NOT EXISTS: tạo khi chưa có hàng
+## 4. INSERT ... IF NOT EXISTS: Creating When Absent
 
-### 4.1. Cú pháp và bind parameters
+### 4.1. Syntax and Bind Parameters
 
 ~~~sql
 INSERT INTO app_ks.orders_by_id
@@ -109,7 +109,7 @@ VALUES (?, ?, 'CREATED', 1, ?, ?, ?)
 IF NOT EXISTS;
 ~~~
 
-Nếu hàng tại `order_id` chưa tồn tại, Cassandra có thể áp dụng mutation và trả một kết quả điều kiện có cờ:
+If the row at `order_id` does not exist yet, Cassandra can apply the mutation and return a conditional result containing the flag:
 
 ~~~text
  [applied]
@@ -117,52 +117,52 @@ Nếu hàng tại `order_id` chưa tồn tại, Cassandra có thể áp dụng m
  True
 ~~~
 
-Nếu hàng đã tồn tại, thao tác **không thay thế** hàng đó và trả:
+If the row already exists, the operation **does not replace** that row and returns:
 
 ~~~text
- [applied] | ... các giá trị hiện có tùy kết quả server ...
------------+---------------------------------------------
+ [applied] | ... existing values depending on server result ...
+-----------+--------------------------------------------------
  False     | ...
 ~~~
 
-**Không được** viết logic phụ thuộc vào việc mọi cột hiện tại chắc chắn có trong result khi `false`. Thông tin cốt lõi, ổn định để quyết định đã tạo hay chưa là **`[applied]`**; các cột bổ trợ phải được kiểm tra theo API/metadata thực tế.
+**Do not** write logic that depends on every current column definitely being present in the result when `false`. The core, stable piece of information to decide whether creation happened is **`[applied]`**; auxiliary columns must be verified against the actual API/metadata.
 
-### 4.2. Hai request cùng ID
+### 4.2. Two Requests with the Same ID
 
-Giả sử A và B cùng muốn tạo `order_id = X` với `total_cents` khác nhau. Hai lệnh `INSERT ... IF NOT EXISTS` cạnh tranh trên cùng khóa. Trong điều kiện thao tác LWT hoàn tất hợp lệ, **không phải cả hai đều được áp dụng như hai lần tạo độc lập**: một lệnh có thể được áp dụng, lệnh kia nhận `false`.
+Suppose A and B both want to create `order_id = X` with different `total_cents`. Two `INSERT ... IF NOT EXISTS` commands compete on the same key. Assuming the LWT operation completes validly, **both cannot be applied as two independent creations**: one command can be applied, while the other receives `false`.
 
 ~~~mermaid
 flowchart TD
-    A[Request tạo đơn với order_id X] --> B[INSERT IF NOT EXISTS]
-    B --> C{Kết quả?}
-    C -->|applied = true| D[Đã tạo đơn mới]
-    C -->|applied = false| E[Đã có hàng ở khóa X]
-    C -->|timeout hoặc lỗi| F[Trạng thái chưa xác định / lỗi]
-    E --> G[Đối chiếu command ID nếu cần idempotency]
+    A[Request to create order with order_id X] --> B[INSERT IF NOT EXISTS]
+    B --> C{Result?}
+    C -->|applied = true| D[Created new order]
+    C -->|applied = false| E[Row already exists at key X]
+    C -->|timeout or error| F[Outcome unknown / error]
+    E --> G[Cross-check command ID if idempotency is needed]
 ~~~
 
-Điều kiện `IF NOT EXISTS` bảo vệ **tính duy nhất của hàng theo primary key**. Nó không tự bảo vệ:
+The `IF NOT EXISTS` condition protects **row uniqueness by primary key**. It does not automatically enforce:
 
-- Mỗi khách hàng chỉ có một đơn hàng trên toàn bộ keyspace.
-- Một email không bao giờ xuất hiện trong bảng khác.
-- Một command trùng ý định nhưng sử dụng **hai order ID khác nhau**.
-- Ghi thêm bảng timeline và bảng tìm kiếm cùng một giao dịch ACID toàn cục.
+- Only one order per customer across the entire keyspace.
+- An email never appearing in another table.
+- A duplicate-intent command using **two different order IDs**.
+- Writing to a timeline table and a search table in a single global ACID transaction.
 
-Nếu muốn duy nhất theo **email hoặc username**, phải thiết kế bảng/khóa phục vụ chính bất biến đó, rồi áp dụng CAS tại khóa thích hợp.
+If you want uniqueness by **email or username**, you must design a table/key serving that exact invariant and apply CAS at the appropriate key.
 
-### 4.3. Tạo lại sau TTL hoặc DELETE
+### 4.3. Recreating After TTL or DELETE
 
-`IF NOT EXISTS` kiểm tra sự tồn tại **theo trạng thái dữ liệu hiện hành mà Cassandra xác định trong conditional operation**. Nếu hàng đã bị xóa hoặc hết TTL và không còn được xem là tồn tại, một lần tạo mới có thể được chấp nhận.
+`IF NOT EXISTS` checks existence **against the current data state that Cassandra evaluates during the conditional operation**. If a row was deleted or expired via TTL and is no longer considered present, a new creation can be accepted.
 
-Vì vậy, **“chưa tồn tại lúc này” khác “chưa từng được cấp phát”**. Nếu order ID hoặc reservation phải duy nhất vĩnh viễn, hãy xây chính sách retention/tombstone và bảng định danh bền vững; không dựa vào một hàng hết TTL để bảo vệ một ID suốt đời.
+Therefore, **"does not currently exist" differs from "was never allocated."** If an order ID or reservation must remain permanently unique, establish a retention/tombstone policy and a durable identifier table; do not rely on a TTL-expiring row to protect an ID for life.
 
-## 5. UPDATE ... IF EXISTS: chỉ sửa hàng đã tồn tại
+## 5. UPDATE ... IF EXISTS: Modifying Only Existing Rows
 
-Một yêu cầu nghiệp vụ thường gặp:
+A common business requirement:
 
-> “Nếu đơn hàng đã tồn tại thì cập nhật trạng thái; nếu chưa có, không tạo hàng mới.”
+> "If the order already exists, update its status; if it does not exist, do not create a new row."
 
-Câu CQL:
+CQL statement:
 
 ~~~sql
 UPDATE app_ks.orders_by_id
@@ -171,15 +171,15 @@ WHERE order_id = ?
 IF EXISTS;
 ~~~
 
-| Tình huống | `[applied]` | Ý nghĩa |
+| Scenario | `[applied]` | Meaning |
 | --- | --- | --- |
-| Hàng đang tồn tại và mutation hoàn tất | `true` | Thao tác update-only được áp dụng |
-| Không có hàng tại khóa mục tiêu | `false` | Không tạo hàng mới |
-| Cassandra timeout hoặc không đủ replica | Không có cờ hợp lệ | Chưa có kết luận chắc chắn về kết quả |
+| Row exists and mutation completes | `true` | Update-only operation was applied |
+| No row at the target key | `false` | No new row was created |
+| Cassandra timeout or insufficient replicas | No valid flag | No certain conclusion about the outcome |
 
-`UPDATE ... IF EXISTS` đặc biệt hữu ích để tránh **accidental upsert**. Nhưng nó **không** nói trạng thái đang là `CREATED` hay `CANCELLED`, và cũng không kiểm tra version.
+`UPDATE ... IF EXISTS` is especially useful for avoiding **accidental upserts**. However, it **does not** tell you whether the state is `CREATED` or `CANCELLED`, nor does it check version.
 
-**Ví dụ nguy hiểm:**
+**Dangerous example:**
 
 ~~~sql
 UPDATE app_ks.orders_by_id
@@ -188,11 +188,11 @@ WHERE order_id = ?
 IF EXISTS;
 ~~~
 
-Nếu đơn hàng **đang là `CANCELLED`** nhưng còn tồn tại, lệnh có thể được áp dụng. Với quy tắc “chỉ thanh toán đơn còn CREATED”, điều kiện **tồn tại** là chưa đủ. Cần `IF state = 'CREATED'` hoặc kiểm tra version/state tương ứng.
+If the order **is currently `CANCELLED`** but still exists, the command can be applied. For the rule "only pay orders that are still CREATED," an **existence** condition is insufficient. You need `IF state = 'CREATED'` or the corresponding version/state check.
 
-## 6. DELETE ... IF EXISTS: xóa có kiểm tra tồn tại
+## 6. DELETE ... IF EXISTS: Deleting with an Existence Check
 
-Nếu API cần biết một hàng có tồn tại trước khi xóa, có thể dùng:
+If an API needs to know whether a row existed before deletion, you can use:
 
 ~~~sql
 DELETE FROM app_ks.orders_by_id
@@ -200,23 +200,23 @@ WHERE order_id = ?
 IF EXISTS;
 ~~~
 
-Một lần `[applied] = true` nghĩa là conditional delete đã được áp dụng. `false` nghĩa điều kiện tồn tại không thỏa. Với API xóa **idempotent** mà “xóa hàng không có sẵn” vẫn là thành công, có thể không cần LWT:
+An `[applied] = true` result means the conditional delete was applied. `false` means the existence condition was not met. For an **idempotent** delete API where "deleting an already-absent row" still counts as success, LWT may not be needed:
 
 ~~~sql
--- Xóa không điều kiện: có thể được thiết kế là idempotent ở API.
+-- Unconditional delete: can be designed as idempotent at the API layer.
 DELETE FROM app_ks.orders_by_id
 WHERE order_id = ?;
 ~~~
 
-**Đánh đổi:** `DELETE IF EXISTS` tốn chi phí đồng thuận để biết “đã tồn tại hay chưa”. Nếu API chỉ cần đảm bảo sau thao tác hàng không còn hiển thị theo contract, thường không nên trả thêm chi phí LWT chỉ để phân biệt một trường hợp không cần thiết.
+**Trade-off:** `DELETE IF EXISTS` pays consensus overhead to know "whether it existed." If the API only needs to guarantee that after the operation the row is no longer visible under the contract, it is usually best not to pay LWT cost just to distinguish an unnecessary case.
 
-Xóa trong Cassandra liên quan đến **tombstone**. `IF EXISTS` không loại bỏ tombstone và không làm compaction hay repair trở nên miễn phí. Nếu dữ liệu phục vụ event log/audit, cần xem kỹ retention trước khi xóa.
+Deletes in Cassandra involve **tombstones**. `IF EXISTS` does not eliminate tombstones and does not make compaction or repair free. If the data serves an event log/audit trail, carefully review retention before deleting.
 
-## 7. Điều kiện trên giá trị hiện tại: IF state = ?
+## 7. Conditions on Current Values: IF state = ?
 
-Thay vì chỉ hỏi hàng tồn tại, ứng dụng có thể hỏi:
+Instead of merely asking whether the row exists, the application can ask:
 
-> “Đơn hàng **vẫn đang là CREATED** vào lúc Cassandra quyết định mutation chứ?”
+> "Is the order **still in CREATED** at the moment Cassandra decides the mutation?"
 
 ~~~sql
 UPDATE app_ks.orders_by_id
@@ -225,37 +225,37 @@ WHERE order_id = ?
 IF state = 'CREATED';
 ~~~
 
-Nếu một writer khác đã chuyển state thành `CANCELLED` trước khi điều kiện được quyết định, mutation chuyển sang `PAID` không được áp dụng và `[applied] = false`.
+If another writer already transitioned the state to `CANCELLED` before the condition was decided, the mutation transitioning to `PAID` is not applied and `[applied] = false`.
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Thanh toán
+    participant A as Payment
     participant DB as Cassandra LWT
-    participant B as Hủy đơn
+    participant B as Cancellation
     A->>DB: IF state=CREATED SET state=PAID
     B->>DB: IF state=CREATED SET state=CANCELLED
-    DB-->>A: Một request có thể applied=true
-    DB-->>B: Request còn lại có thể applied=false
+    DB-->>A: One request may get applied=true
+    DB-->>B: The other request may get applied=false
 ~~~
 
-Kết quả cụ thể tùy request nào thắng đồng thuận. **Không mặc định A luôn thắng** chỉ vì sơ đồ đặt A bên trái.
+The exact outcome depends on which request wins consensus. **Do not assume A always wins** merely because the diagram places A on the left.
 
-### 7.1. Khi IF state không đủ
+### 7.1. When IF state Is Not Enough
 
-Một lệnh chỉ kiểm tra `state = CREATED` có thể **không phát hiện** thay đổi ở những cột khác nếu state vẫn giữ nguyên. Ví dụ nhân viên sửa địa chỉ giao hàng, một worker khác đọc bản cũ rồi sửa tổng tiền; cả hai vẫn thấy `state = CREATED`.
+A statement checking only `state = CREATED` may **miss** changes to other columns while the state stays unchanged. For example, one staff member updates the shipping address while another worker reads the stale copy and updates the total amount; both still see `state = CREATED`.
 
-Nếu nghiệp vụ cần phát hiện **bất kỳ sửa đổi nào trong một tập field**, hãy dùng số `version` logic hoặc điều kiện trên nhiều giá trị phù hợp CQL. `IF state = ?` phù hợp hơn cho **state transition** đơn giản.
+If the business logic must detect **any modification across a set of fields**, use a logical `version` number or a multi-value condition supported by CQL. `IF state = ?` is better suited for simple **state transitions**.
 
-## 8. IF version = ?: optimistic locking rõ ràng
+## 8. IF version = ?: Explicit Optimistic Locking
 
-Một cách thường dùng để tránh **lost update** là optimistic concurrency control:
+A common way to prevent **lost updates** is optimistic concurrency control:
 
-1. Đọc hàng và ghi nhớ `version = N`.
-2. Tạo mutation muốn cập nhật, dự kiến `newVersion = N + 1`.
-3. Gửi conditional update với `IF version = N`.
-4. Nếu `true`: lệnh được áp dụng. Nếu `false`: dữ liệu đã đổi hoặc không còn thỏa điều kiện.
+1. Read the row and remember `version = N`.
+2. Build the desired update mutation with `newVersion = N + 1`.
+3. Send a conditional update with `IF version = N`.
+4. If `true`: the command was applied. If `false`: the data changed or no longer satisfies the condition.
 
-Ví dụ dữ liệu:
+Sample data:
 
 ~~~text
 order_id = ...
@@ -273,39 +273,39 @@ WHERE order_id = ?
 IF version = ?;
 ~~~
 
-Giá trị bind minh họa:
+Illustrative bound values:
 
 ~~~text
 state           = "PAID"
 new_version     = 8
 updated_at      = "2026-11-25T09:00:00Z"
-order_id        = UUID đơn hàng
+order_id        = order UUID
 expectedVersion = 7
 ~~~
 
-Hai writer cùng kỳ vọng version 7 **không thể cùng cập nhật thành công như hai CAS độc lập trên cùng trạng thái version 7**, nếu không có ghi ngoài luồng phá quy tắc. Writer thua phải đọc lại và quyết định có thử lại trên dữ liệu mới không, thay vì tự chuyển sang ghi không điều kiện.
+Two writers both expecting version 7 **cannot both succeed as two independent CAS operations on the same version-7 state**, assuming no out-of-band write breaks the rule. The losing writer must re-read and decide whether to retry against the fresh data rather than falling back to an unconditional write.
 
-### 8.1. Vì sao version khác timestamp?
+### 8.1. Why Does version Differ from a Timestamp?
 
-- `version` là **số thứ tự logic** do ứng dụng/quy trình cập nhật quản lý.
-- `updated_at` là **thời điểm nghiệp vụ**, có thể cùng thời điểm hoặc lệch do clock.
-- **Write timestamp của Cassandra** quyết định cách hòa giải cell; nó không thay thế kiểm tra `IF version`.
+- `version` is a **logical sequence number** managed by the application/update workflow.
+- `updated_at` is a **business timestamp**, which can collide at the same instant or suffer clock skew.
+- **Cassandra's write timestamp** governs cell reconciliation; it does not replace an `IF version` check.
 
-Hai request có thể mang cùng timestamp mili giây hoặc timestamp bị lệch; version guard vẫn mô tả rõ điều kiện “chỉ ghi nếu bản đang lưu còn là bản tôi đã đọc”.
+Two requests can carry the same millisecond timestamp or skewed clocks; the version guard still clearly expresses "write only if the stored copy is still the one I read."
 
-### 8.2. Các quy tắc để version guard có ý nghĩa
+### 8.2. Rules to Make the Version Guard Meaningful
 
-1. Khởi tạo `version` ngay khi tạo hàng, ví dụ 1.
-2. Mọi code path **sửa các field được bảo vệ** phải kiểm tra và tăng version nhất quán.
-3. Không để một `repository.save(...)` không điều kiện vô tình bỏ qua chính sách CAS.
-4. Không tự reset/reuse version khi hàng đã tồn tại.
-5. Định nghĩa cách migration dữ liệu cũ có `version = null`, không giả định null bằng 0.
-6. Nếu có thao tác xóa–tạo lại cùng ID, xem xét **ABA problem**: version và trạng thái có thể trùng lại trong một đời sống khác của aggregate; cần quy tắc vòng đời/epoch hoặc ID bất biến nếu rủi ro đó quan trọng.
-7. Bảo vệ chống **integer overflow**, dùng kiểu số và chính sách phù hợp.
+1. Initialize `version` immediately when creating the row, e.g. 1.
+2. Every code path **modifying protected fields** must check and increment the version consistently.
+3. Do not let an unconditional `repository.save(...)` accidentally bypass the CAS policy.
+4. Never reset/reuse version numbers while the row already exists.
+5. Define how legacy rows with `version = null` are migrated; do not assume null equals 0.
+6. If delete-and-recreate with the same ID can happen, consider the **ABA problem**: version and state can repeat in a new lifecycle of the aggregate; enforce lifecycle/epoch rules or immutable IDs if that risk matters.
+7. Guard against **integer overflow** using appropriate numeric types and policies.
 
-### 8.3. Kết hợp state và version
+### 8.3. Combining state and version
 
-Đối với lệnh thanh toán, có thể kiểm tra **cả hai**:
+For a payment command, you can check **both**:
 
 ~~~sql
 UPDATE app_ks.orders_by_id
@@ -314,69 +314,69 @@ WHERE order_id = ?
 IF version = ? AND state = 'CREATED';
 ~~~
 
-Đây là cách diễn đạt rõ: dữ liệu chưa bị thay đổi kể từ lúc đọc **và** state còn cho phép thanh toán. Cần kiểm chứng cú pháp các điều kiện theo phiên bản CQL đang dùng. Khi điều kiện không thỏa, server có thể trả giá trị hiện tại để điều tra, nhưng service vẫn nên dựa trên `[applied]` và đọc lại khi cần lý do chính xác.
+This states clearly: the data has not changed since it was read **and** the state still allows payment. Verify condition syntax against your target CQL version. When the condition is not met, the server may return current values for inspection, though the service should still rely on `[applied]` and re-read when the exact reason is needed.
 
-## 9. So sánh bốn điều kiện phổ biến
+## 9. Comparing Four Common Conditions
 
-| Điều kiện CQL | Kiểm tra gì? | Trường hợp thích hợp | Không đủ khi nào? |
+| CQL Condition | What Does It Check? | Suitable Use Case | When Is It Insufficient? |
 | --- | --- | --- | --- |
-| `INSERT IF NOT EXISTS` | Hàng tại khóa chưa có | Create-only, reservation theo khóa | Cần kiểm tra trạng thái ở một hàng/bảng khác |
-| `UPDATE IF EXISTS` | Hàng tại khóa còn tồn tại | Update-only, tránh upsert | State machine/version concurrency |
-| `DELETE IF EXISTS` | Hàng tại khóa còn tồn tại | API cần phân biệt xóa có dữ liệu | Xóa idempotent đơn giản không cần biết tồn tại |
-| `UPDATE IF state = ?` | Giá trị state hiện tại khớp | Chuyển trạng thái có điều kiện | Các field khác đổi nhưng state giữ nguyên |
-| `UPDATE IF version = ?` | Phiên bản logic khớp | Optimistic locking | Có code path khác bỏ qua version |
-| `UPDATE IF version = ? AND state = ?` | Version và state cùng khớp | Quy tắc cập nhật quan trọng | Bất biến nằm ở nhiều partition/bảng |
+| `INSERT IF NOT EXISTS` | Row at key does not exist yet | Create-only, reservation by key | Need to check state in another row/table |
+| `UPDATE IF EXISTS` | Row at key currently exists | Update-only, avoid upsert | State machine/version concurrency |
+| `DELETE IF EXISTS` | Row at key currently exists | API needs to distinguish deleting existing data | Simple idempotent delete not needing existence info |
+| `UPDATE IF state = ?` | Current state value matches | Conditional state transition | Other fields change while state stays the same |
+| `UPDATE IF version = ?` | Logical version matches | Optimistic locking | Another code path bypasses version |
+| `UPDATE IF version = ? AND state = ?` | Version and state both match | Critical update rules | Invariant spans multiple partitions/tables |
 
-**Lựa chọn đúng không nhất thiết là điều kiện phức tạp nhất.** Mỗi điều kiện bổ sung nên xuất phát từ một bất biến nghiệp vụ đã mô tả được.
+**The right choice is not necessarily the most complex condition.** Each extra condition should stem from a clearly articulated business invariant.
 
-## 10. LWT và cờ [applied]: ba kết quả phải tách biệt
+## 10. LWT and the [applied] Flag: Three Outcomes to Keep Separate
 
-Câu conditional write trả một result set đặc biệt có cột `[applied]`. Hãy phân biệt:
+A conditional write returns a special result set with an `[applied]` column. Distinguish:
 
 ~~~mermaid
 flowchart TD
-    A[Thực thi conditional mutation] --> B{Nhận kết quả hợp lệ?}
-    B -->|Có| C{applied?}
-    C -->|true| D[APPLIED: điều kiện thỏa]
-    C -->|false| E[NOT_APPLIED: điều kiện không thỏa]
-    B -->|Không| F[ERROR hoặc trạng thái chưa xác định]
-    E --> G[Đối chiếu lý do theo loại lệnh]
-    F --> H[Phân loại lỗi; không suy thành false]
+    A[Execute conditional mutation] --> B{Valid result received?}
+    B -->|Yes| C{applied?}
+    C -->|true| D[APPLIED: condition satisfied]
+    C -->|false| E[NOT_APPLIED: condition not satisfied]
+    B -->|No| F[ERROR or unknown outcome]
+    E --> G[Determine reason based on statement type]
+    F --> H[Classify error; do not infer false]
 ~~~
 
-| Kết quả | Ý nghĩa ở tầng CQL | Hành động ứng dụng |
+| Result | Meaning at the CQL Layer | Application Action |
 | --- | --- | --- |
-| `[applied] = true` | Cassandra áp dụng mutation có điều kiện | Trả thành công theo use case |
-| `[applied] = false` | Conditional operation hoàn tất nhưng điều kiện không thỏa | Đã tồn tại / không tồn tại / stale version / conflict tùy lệnh |
-| `ReadTimeout`, `WriteTimeout`, `Unavailable` hoặc lỗi khác | Không có kết quả điều kiện thành công để giải thích | Phân loại, log và xử lý trạng thái chưa rõ; không báo false giả |
+| `[applied] = true` | Cassandra applied the conditional mutation | Return success per the use case |
+| `[applied] = false` | Conditional operation completed, but condition was not met | Already exists / not found / stale version / conflict depending on statement |
+| `ReadTimeout`, `WriteTimeout`, `Unavailable`, or other errors | No successful conditional result to interpret | Classify, log, and handle unknown state; do not report a false `false` |
 
-Một ngoại lệ do **schema sai**, **không đủ quyền** hoặc **tham số invalid** phải được nhận diện là lỗi cấu hình/input. Một timeout có thể để lại **outcome chưa chắc chắn**; không xem tất cả exception có cùng nguyên nhân.
+An exception caused by **invalid schema**, **insufficient permissions**, or **invalid parameters** must be recognized as a configuration/input error. A timeout can leave an **uncertain outcome**; do not treat all exceptions as having the same root cause.
 
-### 10.1. False không đồng nghĩa 404
+### 10.1. False Does Not Mean 404
 
-- `INSERT IF NOT EXISTS` trả false → thường là **đã có hàng**, có thể báo 409 hoặc idempotent replay.
-- `UPDATE IF EXISTS` trả false → thường là **không có hàng**, có thể báo 404.
-- `UPDATE IF version = ?` trả false → **conflict/stale state** hoặc hàng bị xóa; thường 409, đôi khi cần đọc lại.
-- `DELETE IF EXISTS` trả false → hàng đã vắng mặt; API xóa idempotent có thể vẫn trả 204.
+- `INSERT IF NOT EXISTS` returns false → usually **row already exists**; may return 409 or idempotent replay.
+- `UPDATE IF EXISTS` returns false → usually **row not found**; may return 404.
+- `UPDATE IF version = ?` returns false → **conflict/stale state** or row deleted; usually 409, sometimes requires re-reading.
+- `DELETE IF EXISTS` returns false → row already absent; an idempotent delete API can still return 204.
 
-Không được viết một handler `if (!applied) return 404;` dùng chung cho tất cả loại CAS.
+Do not write a single `if (!applied) return 404;` handler shared across all CAS types.
 
-### 10.2. Các cột hiện tại được trả khi false
+### 10.2. Current Columns Returned When False
 
-Một số dạng conditional query trả thêm **các giá trị đang lưu** khi điều kiện không thỏa. Tuy nhiên:
+Some conditional queries return additional **currently stored values** when the condition is not met. However:
 
-- Tập cột được trả khác nhau theo lệnh và phiên bản Cassandra.
-- Có thể không bao gồm mọi cột entity.
-- Một giá trị null trong kết quả **không luôn đồng nghĩa toàn bộ hàng không tồn tại**.
-- Giá trị quan sát được có thể thay đổi sau khi LWT kết thúc nếu writer khác hoạt động.
+- The set of returned columns varies by statement and Cassandra version.
+- It may not include every entity column.
+- A null value in the result **does not always mean the entire row does not exist**.
+- Observed values can change right after the LWT finishes if another writer is active.
 
-Nếu service cần phân biệt chi tiết lý do conflict, hãy thực hiện **lookup có kiểm soát sau kết quả false** và chấp nhận khả năng dữ liệu lại thay đổi; tránh coi result false là một snapshot bất biến vô hạn.
+If the service needs to distinguish the detailed reason for a conflict, perform a **controlled lookup after a false result** and accept that the data may have changed again; avoid treating a false result as an indefinitely immutable snapshot.
 
-## 11. Java driver 4.x: ResultSet.wasApplied()
+## 11. Java Driver 4.x: ResultSet.wasApplied()
 
-Khi nghiệp vụ cần biết chính xác điều kiện được áp dụng hay không, Java driver cung cấp phương thức **`ResultSet.wasApplied()`**.
+When the business logic needs to know definitively whether the condition was applied, the Java driver provides **`ResultSet.wasApplied()`**.
 
-### 11.1. Gateway chuẩn bị câu lệnh một lần
+### 11.1. A Gateway Preparing Statements Once
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -448,20 +448,20 @@ public final class OrderCasGateway {
 }
 ~~~
 
-Đoạn code minh họa **Java driver 4.x**, giả định `app_ks` đã có và dùng `CqlSession` được quản lý trong ứng dụng. Các tham số phải được validate ở service hoặc gateway theo hợp đồng; `null`/UNSET cho từng kiểu cần được xử lý có chủ đích, không truyền bừa để Cassandra tự đoán.
+This code illustrates **Java driver 4.x**, assuming `app_ks` already exists and using an application-managed `CqlSession`. Parameters must be validated at the service or gateway per the contract; `null`/UNSET handling for each type should be deliberate rather than passing blindly for Cassandra to guess.
 
-**Các điểm quan trọng:**
+**Key points:**
 
-1. `PreparedStatement` là mẫu cố định, có thể tái sử dụng khi cùng `CqlSession` còn sống.
-2. Mỗi request tạo `BoundStatement` mới từ `bind(...)`, tránh lẫn giá trị giữa các thread.
-3. Không nối giá trị UUID hoặc state từ HTTP request trực tiếp vào CQL.
-4. `wasApplied()` có ý nghĩa đối với **conditional write**; đừng dùng nó để suy ra số hàng thay đổi ở một `UPDATE` thông thường.
-5. Nếu `session.execute(...)` ném exception, method **không trả false**; caller nhận lỗi và xử lý theo chính sách.
-6. Một lần trả true không đồng nghĩa thao tác ở **bảng denormalized thứ hai** cũng đã thành công.
+1. `PreparedStatement` is a fixed template that can be reused for the lifetime of the same `CqlSession`.
+2. Each request creates a new `BoundStatement` via `bind(...)`, avoiding value mix-ups across threads.
+3. Never concatenate UUID or state values from HTTP requests directly into CQL.
+4. `wasApplied()` is meaningful for **conditional writes**; do not use it to infer modified row counts on a regular `UPDATE`.
+5. If `session.execute(...)` throws an exception, the method **does not return false**; the caller receives the error and handles it per policy.
+6. Returning true does not mean an operation on a **second denormalized table** also succeeded.
 
-### 11.2. Cách lấy thêm giá trị hiện tại
+### 11.2. Reading Additional Current Values
 
-Khi một LWT thất bại, có thể cần thông tin bổ trợ về phiên bản đang lưu:
+When an LWT fails, you may need extra information about the stored version:
 
 ~~~java
 ResultSet result = session.execute(boundConditionalUpdate);
@@ -470,17 +470,17 @@ if (result.wasApplied()) {
     return TransitionResult.applied();
 }
 
-// Nếu cần lý do chính xác, đọc lại bằng SELECT theo primary key.
+// If the exact reason is needed, re-read via SELECT by primary key.
 return TransitionResult.conflict();
 ~~~
 
-`TransitionResult` là kiểu kết quả do ứng dụng định nghĩa. Ví dụ cố ý không gọi `result.one().getLong("version")` một cách mù quáng, vì những cột trả về khi `false` không phải lúc nào cũng khớp một projection entity hoàn chỉnh.
+`TransitionResult` is an application-defined result type. The example intentionally avoids blindly calling `result.one().getLong("version")`, because columns returned on `false` do not always match a complete entity projection.
 
-Nếu đọc lại để giải thích conflict, phải hiểu đó là **một truy vấn mới**, có thể quan sát giá trị khác do write đồng thời. Không nên dùng phần thông báo lỗi như điều kiện CAS thay thế.
+If you re-read to explain a conflict, understand that it is **a fresh query** and may observe different values due to concurrent writes. Do not use error/diagnostic details as a substitute CAS condition.
 
-## 12. Spring Data Cassandra: @Query, @Modifying và giới hạn kiểu trả về
+## 12. Spring Data Cassandra: @Query, @Modifying, and Return Type Limits
 
-Repository với entity mapping vẫn rất hữu ích để **đọc hàng theo khóa**:
+A repository with entity mapping remains very useful for **reading rows by key**:
 
 ~~~java
 import java.time.Instant;
@@ -518,49 +518,49 @@ import org.springframework.data.cassandra.repository.CassandraRepository;
 
 public interface OrderRepository
         extends CassandraRepository<OrderRow, UUID> {
-    // findById(...) và các thao tác repository được kế thừa.
+    // Inherited findById(...) and repository operations.
 }
 ~~~
 
-Với CQL điều kiện, Spring Data Cassandra có thể cho khai báo `@Query` và các cơ chế modifying query tùy dòng thư viện:
+For conditional CQL, Spring Data Cassandra may allow declaring `@Query` and modifying query mechanisms depending on the library line:
 
 ~~~java
 import org.springframework.data.cassandra.repository.Modifying;
 import org.springframework.data.cassandra.repository.Query;
 
-// Khai báo bên trong repository tương thích với phiên bản thư viện.
+// Declared inside a repository compatible with your library version.
 @Modifying
 @Query("UPDATE app_ks.orders_by_id " +
        "SET state = ?0 WHERE order_id = ?1 IF EXISTS")
 void updateExistingState(String state, UUID orderId);
 ~~~
 
-**Đây là ví dụ về cách biểu đạt câu CQL, không phải một API đảm bảo trả cờ CAS.** Khi method trả `void`, caller không nhận được thông tin điều kiện có được áp dụng hay không. Hơn nữa, kiểu trả `boolean` ở một phương thức modifying query **không mặc nhiên đồng nghĩa `[applied]`**; hợp đồng hỗ trợ phụ thuộc phiên bản Spring Data Cassandra.
+**This is an example of expressing the CQL statement, not an API guaranteed to return the CAS flag.** When a method returns `void`, the caller receives no indication of whether the condition was applied. Furthermore, a `boolean` return type on a modifying query method **does not automatically mean `[applied]`**; supported contracts depend on the Spring Data Cassandra version.
 
-Hãy kiểm tra cả **khả năng hỗ trợ annotation**, **cú pháp tham số**, **kiểu kết quả** và **hành vi thực thi** trên đúng phiên bản đang chạy. Nếu nghiệp vụ phải biết true/false của LWT, một **custom repository fragment/gateway dùng `CqlSession` và `wasApplied()`** là lựa chọn tường minh, dễ kiểm thử.
+Verify **annotation support**, **parameter syntax**, **return types**, and **runtime behavior** on the exact version you are running. If the business logic must know the true/false outcome of an LWT, a **custom repository fragment/gateway using `CqlSession` and `wasApplied()`** is an explicit, easily testable choice.
 
-### 12.1. Có thể dùng @Version không?
+### 12.1. Can You Use @Version?
 
-Một số dòng Spring Data Cassandra hỗ trợ cơ chế optimistic locking cho entity được đánh dấu **`@Version`** theo quy tắc riêng của framework. Tuy nhiên:
+Some Spring Data Cassandra lines support optimistic locking for entities annotated with **`@Version`** under framework-specific rules. However:
 
-- Phải đối chiếu **chính xác phiên bản Spring Data Cassandra** của ứng dụng.
-- Phân biệt `@Version` được framework hiểu với một field tên `version` thông thường.
-- Kiểm tra đường `save(...)`, trạng thái entity mới/cũ, giá trị khởi tạo version và ngoại lệ khi optimistic locking thất bại.
-- Không trộn các đường ghi **bỏ qua cơ chế version** với đường ghi CAS và vẫn kỳ vọng version bảo vệ toàn bộ dữ liệu.
-- Viết test tích hợp hai writer để chứng minh behavior thực tế; không chỉ dựa vào annotation xuất hiện trong mã.
+- Check against your **exact Spring Data Cassandra version**.
+- Distinguish a framework-recognized `@Version` from an ordinary field named `version`.
+- Verify `save(...)` paths, new vs. existing entity state, initial version values, and exceptions thrown on optimistic locking failure.
+- Do not mix write paths that **bypass the version mechanism** with CAS write paths and expect the version to protect all data.
+- Write two-writer integration tests to prove actual behavior; do not rely solely on the annotation appearing in code.
 
-Ví dụ gateway CQL của bài này **quản lý version thủ công** để người học nhìn rõ điều kiện `IF version = ?`. Trong ứng dụng thật, có thể chọn cơ chế `@Version` đã được framework hỗ trợ **hoặc** gateway riêng, nhưng phải quy định rõ một nguồn quản lý concurrency, tránh hai cơ chế tăng version không đồng bộ.
+The CQL gateway example in this lesson **manages the version manually** so learners clearly see the `IF version = ?` condition. In real applications, you may choose the framework-supported `@Version` mechanism **or** a dedicated gateway, but establish a single concurrency-management authority to avoid unsynchronized version increments.
 
-## 13. Regular consistency và serial consistency của LWT
+## 13. Regular Consistency and Serial Consistency in LWT
 
-LWT có chi phí khác write thông thường vì cần **đồng thuận Paxos**. Với Java driver 4.x, hai mức consistency có vai trò riêng:
+LWT has a different cost profile than regular writes because it requires **Paxos consensus**. In Java driver 4.x, two consistency levels serve distinct roles:
 
-| Loại | Ví dụ | Mục đích |
+| Type | Examples | Purpose |
 | --- | --- | --- |
-| **Regular consistency** | `LOCAL_QUORUM`, `QUORUM` | Yêu cầu replica phản hồi ở pha đọc/ghi thông thường của statement |
-| **Serial consistency** | `LOCAL_SERIAL`, `SERIAL` | Phạm vi đồng thuận đối với conditional operation |
+| **Regular consistency** | `LOCAL_QUORUM`, `QUORUM` | Replica response requirement during the statement's normal read/write phase |
+| **Serial consistency** | `LOCAL_SERIAL`, `SERIAL` | Consensus scope for the conditional operation |
 
-Ví dụ:
+Example:
 
 ~~~java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -578,79 +578,79 @@ ResultSet result = session.execute(conditional);
 boolean applied = result.wasApplied();
 ~~~
 
-Ví dụ này nằm trong ngữ cảnh có sẵn `updateIfVersion`, `session` và các giá trị bind tương ứng. **Không áp đặt `LOCAL_QUORUM + LOCAL_SERIAL` là cấu hình mặc định cho mọi cluster**: trong multi-DC, việc dùng `LOCAL_SERIAL` chỉ chọn phạm vi đồng thuận local theo quy tắc của hệ thống. Nếu nghiệp vụ cần ngữ nghĩa mạnh xuyên DC, phải thiết kế topology, CL, routing và failover cùng nhau.
+This example assumes `updateIfVersion`, `session`, and the corresponding bound values are already in scope. **Do not treat `LOCAL_QUORUM + LOCAL_SERIAL` as a universal default for every cluster**: in multi-DC setups, `LOCAL_SERIAL` restricts consensus scope locally per system rules. If the business logic needs strong cross-DC semantics, design topology, CL, routing, and failover together.
 
-**Quorum thường không thay thế CAS.** Dù một cặp mức đọc/ghi có quorum overlap, hai writer vẫn có thể cùng đọc state cũ và ghi không điều kiện. Điều kiện `IF` là nơi Cassandra kiểm tra cạnh tranh theo LWT, chứ không phải chỉ tăng số replica xác nhận của câu `UPDATE`.
+**Regular quorum does not replace CAS.** Even when a read/write CL pair has quorum overlap, two writers can still both read stale state and perform unconditional writes. The `IF` clause is where Cassandra checks contention via LWT—not merely raising the replica acknowledgment count on an `UPDATE`.
 
-### 13.1. LWT không phải transaction quan hệ toàn cục
+### 13.1. LWT Is Not a Global Relational Transaction
 
-LWT không tự cung cấp một giao dịch ACID đa bảng/đa partition với isolation theo kiểu RDBMS. Một `INSERT IF NOT EXISTS` trên bảng giữ chỗ username không tự làm việc tạo profile ở một partition khác trở thành nguyên tử.
+LWT does not automatically provide a multi-table/multi-partition ACID transaction with RDBMS-style isolation. An `INSERT IF NOT EXISTS` on a username reservation table does not automatically make profile creation in another partition atomic.
 
-Khi cần nhiều bảng, hãy dùng **workflow có idempotency và đối soát**, hoặc chọn một nguồn sự thật rồi xây projection cho các bảng truy vấn khác.
+When multiple tables are involved, use **workflows with idempotency and reconciliation**, or designate a single source of truth and build projections for other query tables.
 
-## 14. Xử lý xung đột: false không có nghĩa tự động retry
+## 14. Handling Conflicts: False Does Not Mean Auto-Retry
 
-Giả sử hai worker cùng đọc `version = 7`:
+Suppose two workers both read `version = 7`:
 
 ~~~text
-T0: Order có state=CREATED, version=7
-T1: A chuẩn bị IF version=7 -> PAID, version=8
-T2: B chuẩn bị IF version=7 -> CANCELLED, version=8
-T3: A được [applied]=true
-T4: B được [applied]=false
+T0: Order has state=CREATED, version=7
+T1: A prepares IF version=7 -> PAID, version=8
+T2: B prepares IF version=7 -> CANCELLED, version=8
+T3: A gets [applied]=true
+T4: B gets [applied]=false
 ~~~
 
-Khi B nhận false, có ít nhất hai chiến lược:
+When B receives false, there are at least two strategies:
 
-**Chiến lược 1 — Trả conflict:** B trả lỗi nghiệp vụ/HTTP 409 để client tải lại trạng thái mới và quyết định. Phù hợp nếu thao tác đòi xác nhận của người dùng.
+**Strategy 1 — Return a conflict:** B returns a business error / HTTP 409 so the client reloads the fresh state and decides. Suitable when the action requires user confirmation.
 
-**Chiến lược 2 — Đọc lại rồi đánh giá command:** B tải state/version mới, kiểm tra yêu cầu hủy đơn còn hợp lệ không. Nếu đơn đã `PAID` thì có thể phải **từ chối hủy**; nếu thay đổi trước đó không ảnh hưởng yêu cầu, B có thể tạo lệnh mới với expected version mới.
+**Strategy 2 — Re-read and re-evaluate the command:** B loads the new state/version and checks if the cancellation request is still valid. If the order is already `PAID`, it may need to **reject the cancellation**; if the prior change does not affect the request, B can build a new command using the new expected version.
 
-**Sai lầm cần tránh:**
+**Mistake to avoid:**
 
 ~~~java
 while (!gateway.payIfUnchanged(orderId, version, commandId, now)) {
-    version++;  // Sai: tăng đoán mà không đọc/kiểm tra trạng thái thật.
+    version++;  // Wrong: guessing increments without reading/checking actual state.
 }
 ~~~
 
-Vòng lặp này vừa có thể chạy vô hạn, vừa phá ý nghĩa kiểm tra trạng thái. Retry không phải là “cố thắng cuộc đua bằng mọi giá”; nó phải tôn trọng bất biến nghiệp vụ và giới hạn tải.
+This loop can run forever and destroys the purpose of checking state. Retrying is not "trying to win a race at all costs"; it must respect business invariants and load limits.
 
-## 15. Retry sau timeout cần idempotency, không chỉ CAS
+## 15. Retrying After Timeouts Requires Idempotency, Not Just CAS
 
-Một timeout tạo tình huống khó:
+A timeout creates a difficult scenario:
 
 ~~~text
 Client -> Cassandra: INSERT IF NOT EXISTS, order_id = X, command_id = C
-Cassandra: có thể đã quyết định/applied mutation
-Client: mất response hoặc hết thời gian chờ
-Client retry cùng command C
-Cassandra: trả [applied] = false vì hàng X đã có
+Cassandra: may have already decided/applied the mutation
+Client: lost response or timed out
+Client retries same command C
+Cassandra: returns [applied] = false because row X already exists
 ~~~
 
-`false` ở lần retry **không chứng minh request đầu thất bại**. Có thể chính command C đã tạo hàng, hoặc một writer khác đã tạo trước. Đó là lý do bảng minh họa có `last_command_id`.
+A `false` on the retry **does not prove the first request failed**. Either command C itself created the row, or another writer created it first. That is why the sample table includes `last_command_id`.
 
-### 15.1. Đối chiếu bằng command ID
+### 15.1. Reconciling via Command ID
 
-Khi `INSERT IF NOT EXISTS` trả false:
+When `INSERT IF NOT EXISTS` returns false:
 
-1. Đọc lại hàng theo `order_id` bằng CL phù hợp.
-2. So sánh `last_command_id` với `commandId` của request hiện tại.
-3. Nếu trùng và payload không mâu thuẫn, có thể coi là **idempotent replay** theo contract.
-4. Nếu khác, có thể trả **conflict**.
-5. Nếu việc đọc lại thất bại hoặc vẫn không chắc chắn, không tuyên bố tạo thành công/ thất bại một cách tùy tiện.
+1. Re-read the row by `order_id` using an appropriate CL.
+2. Compare `last_command_id` with the current request's `commandId`.
+3. If they match and the payload does not conflict, you can treat it as an **idempotent replay** per contract.
+4. If they differ, you can return a **conflict**.
+5. If the re-read fails or remains uncertain, do not arbitrarily declare creation succeeded or failed.
 
-**Đây là mô hình đơn giản hóa:** một cột `last_command_id` chỉ lưu **command cuối cùng**, nên nếu nhiều thao tác nối tiếp, nó không thay thế một **idempotency ledger** lưu kết quả của nhiều request. Với nghiệp vụ quan trọng, cần thiết kế bảng command/outcome theo ID ổn định và chính sách retention.
+**This is a simplified model:** a single `last_command_id` column stores only **the last command**, so across multiple sequential operations it does not replace an **idempotency ledger** storing outcomes of multiple requests. For critical business flows, design a command/outcome table keyed by stable IDs with an explicit retention policy.
 
-### 15.2. Khi timeout xảy ra ở UPDATE IF version
+### 15.2. When a Timeout Occurs on UPDATE IF version
 
-Giả sử lần đầu `IF version=7` đã thành công nhưng response mất. Retry nguyên lệnh với expected version 7 có thể trả false vì version đang là 8.
+Suppose the first `IF version=7` succeeded, but the response was lost. Retrying the exact same command with expected version 7 may return false because the version is now 8.
 
-Không xem false là “command chưa thành công”; cần đối chiếu command ID hoặc nguồn dữ liệu bền vững khác. Một giải pháp dùng **version và command ID** để biết ai đã thay đổi state; với nhiều command liên tiếp, phải giữ lịch sử/cơ chế dedup tương ứng.
+Do not treat false as "the command never succeeded"; reconcile using the command ID or another durable source of truth. One approach uses **version and command ID** to tell who changed the state; for multiple consecutive commands, retain the corresponding history/deduplication mechanism.
 
-## 16. Sử dụng kết quả ở tầng service và HTTP API
+## 16. Using Results at the Service and HTTP API Layers
 
-Đừng trả thẳng boolean không rõ nghĩa từ mọi endpoint. Một service có thể định nghĩa:
+Do not return an ambiguous bare boolean from every endpoint. A service can define:
 
 ~~~java
 public enum CreateOrderOutcome {
@@ -665,27 +665,27 @@ public enum TransitionOutcome {
 }
 ~~~
 
-Các enum chỉ biểu thị **kết quả nghiệp vụ đã có phản hồi hợp lệ**. Lỗi timeout/Unavailable phải đi qua cơ chế exception/trạng thái bất định riêng, không trả `CONFLICT` giả.
+These enums represent only **business outcomes with a valid response**. Timeout/Unavailable errors must go through a dedicated exception/unknown-state path rather than returning a fake `CONFLICT`.
 
-Một quy ước HTTP có thể là:
+A possible HTTP convention:
 
-| Use case | CAS result | HTTP response gợi ý |
+| Use Case | CAS Result | Suggested HTTP Response |
 | --- | --- | --- |
-| Tạo đơn bằng `IF NOT EXISTS` | true | `201 Created` |
-| Tạo đơn cùng ID bởi request khác | false | `409 Conflict` |
-| Retry tạo đơn, đối chiếu thấy cùng command | false nhưng đã xử lý trước | Trả kết quả idempotent theo contract |
-| Update-only bằng `IF EXISTS` | true | `200 OK` hoặc `204 No Content` |
-| Update-only khi hàng vắng mặt | false | `404 Not Found` |
-| Chuyển trạng thái theo `IF state/version` | true | `200 OK` hoặc `204 No Content` |
-| Chuyển trạng thái trên bản đã đổi | false | `409 Conflict` hoặc phản hồi yêu cầu tải lại |
-| Xóa idempotent bằng `DELETE IF EXISTS` | false do vắng mặt | Có thể `204 No Content` theo thiết kế API |
-| LWT timeout hoặc cluster không sẵn sàng | Không có cờ `[applied]` hợp lệ | Phản hồi lỗi kỹ thuật/trạng thái chưa rõ, không tạo 404/409 giả |
+| Create order via `IF NOT EXISTS` | true | `201 Created` |
+| Create order with same ID by another request | false | `409 Conflict` |
+| Retry create order, reconciliation sees same command | false, but already processed | Return idempotent result per contract |
+| Update-only via `IF EXISTS` | true | `200 OK` or `204 No Content` |
+| Update-only when row is absent | false | `404 Not Found` |
+| State transition via `IF state/version` | true | `200 OK` or `204 No Content` |
+| State transition on modified row | false | `409 Conflict` or response asking to reload |
+| Idempotent delete via `DELETE IF EXISTS` | false due to absence | May return `204 No Content` per API design |
+| LWT timeout or cluster unavailable | No valid `[applied]` flag | Technical error / unknown-state response; do not fabricate 404/409 |
 
-Đây là **quy ước ứng dụng**, không phải HTTP status do Cassandra tự sinh. Đừng lạm dụng HTTP 409 cho mọi lỗi database: lỗi topology, mapping, authentication và invalid query cần được chẩn đoán riêng.
+This is an **application convention**, not an HTTP status generated by Cassandra. Do not overuse HTTP 409 for all database errors: topology, mapping, authentication, and invalid query errors need separate diagnosis.
 
-## 17. LWT không tự xử lý denormalization và nhiều partition
+## 17. LWT Does Not Automatically Handle Denormalization and Multiple Partitions
 
-Ứng dụng Cassandra thường ghi cùng một thực thể vào nhiều bảng theo truy vấn:
+Cassandra applications frequently write the same entity into multiple query tables:
 
 ~~~text
 orders_by_id
@@ -693,77 +693,77 @@ orders_by_customer_day
 orders_by_state_day
 ~~~
 
-Một `INSERT IF NOT EXISTS` trong `orders_by_id` chỉ bảo vệ điều kiện của **hàng/bảng mục tiêu**. Nó không làm cho ghi vào hai bảng khác nguyên tử với thao tác đầu.
+An `INSERT IF NOT EXISTS` in `orders_by_id` only protects the condition of **the target row/table**. It does not make writes to two other tables atomic with the first operation.
 
 ~~~mermaid
 flowchart TD
-    A[CAS tạo orders_by_id] --> B{applied?}
-    B -->|true| C[Ghi orders_by_customer_day]
-    B -->|false| D[Conflict hoặc replay]
-    C --> E{Ghi bảng phụ thành công?}
-    E -->|Có| F[Hoàn thành quy trình]
-    E -->|Không hoặc timeout| G[Retry/đối soát bảng phụ]
+    A[CAS create orders_by_id] --> B{applied?}
+    B -->|true| C[Write orders_by_customer_day]
+    B -->|false| D[Conflict or replay]
+    C --> E{Secondary table write succeeded?}
+    E -->|Yes| F[Complete workflow]
+    E -->|No or timeout| G[Retry/reconcile secondary table]
 ~~~
 
-Nếu bước tạo hàng chính thành công nhưng bước cập nhật bảng phụ thất bại, cần một **handoff bền vững** hoặc workflow có thể tái chạy mà không phá dữ liệu.
+If creating the primary row succeeds while updating the secondary table fails, you need a **durable handoff** or a workflow that can re-run without corrupting data.
 
-Đừng hiểu **CQL BATCH** là cách biến mọi nhóm mutation khác partition thành transaction có isolation/serializability tùy ý như SQL quan hệ. Batch có các quy tắc atomicity và giới hạn riêng; conditional batch/LWT có thêm ràng buộc theo partition và phiên bản. Trước khi dùng, phải xác minh DDL, CQL được Cassandra chấp nhận và đặc tính hiệu năng.
+Do not assume **CQL BATCH** turns arbitrary cross-partition mutation groups into transactions with relational-SQL isolation/serializability. Batches have their own atomicity semantics and limits; conditional batches/LWT carry extra partition and version constraints. Before using them, verify your DDL, Cassandra-accepted CQL, and performance characteristics.
 
-Nếu nghiệp vụ cần kiểm soát phức tạp nhiều đối tượng, xem xét mô hình **event log + projection**, single-writer theo aggregate hoặc workflow/saga phù hợp, thay vì mở rộng một `IF EXISTS` thành lời hứa “toàn hệ thống đã đồng bộ”.
+If the business logic requires complex coordination across multiple objects, consider an **event log + projection** pattern, single-writer per aggregate, or an appropriate workflow/saga, rather than stretching one `IF EXISTS` into a promise that "the whole system is synchronized."
 
-## 18. Hiệu năng: chi phí Paxos và cạnh tranh trên partition
+## 18. Performance: Paxos Cost and Partition Contention
 
-LWT có lợi ích bảo vệ điều kiện nhưng cần nhiều pha giao tiếp replica hơn write thông thường. Vì vậy:
+LWT offers condition protection but requires more replica communication phases than regular writes. Therefore:
 
-- Độ trễ tail latency của LWT có thể cao hơn ghi không điều kiện.
-- Hot partition với nhiều writer CAS cùng lúc có thể tạo contention.
-- Retry liên tục sau false/timeout có thể tăng tải, khiến cuộc tranh chấp khó giảm.
-- LWT không thay thế **partition key hợp lý, hạn chế scan, projection hay paging**.
-- Prepared statement có thể giảm chi phí chuẩn bị CQL, nhưng **không loại bỏ chi phí đồng thuận Paxos**.
+- LWT tail latency can be higher than unconditional writes.
+- A hot partition with many concurrent CAS writers can cause contention.
+- Continuous retries after false/timeout can amplify load and keep contention high.
+- LWT does not replace **proper partition keys, avoiding scans, projections, or paging**.
+- Prepared statements reduce CQL preparation overhead, but **do not eliminate Paxos consensus cost**.
 
-| Nhu cầu | Lựa chọn ban đầu |
+| Need | Initial Choice |
 | --- | --- |
-| Ghi mỗi sensor reading theo khóa duy nhất, chấp nhận overwrite theo chính sách | Ghi thông thường, không nhất thiết cần LWT |
-| Chỉ tạo một reservation cho mỗi mã hàng | `IF NOT EXISTS` |
-| Cập nhật entity chỉ khi đã có | `IF EXISTS` nếu thật sự cần biết tình trạng tồn tại |
-| Chỉ cho phép state transition hợp lệ | `IF state = ?` hoặc `IF version = ?` |
-| Cập nhật hai bảng khác partition như một workflow | CAS ở nguồn sự thật + retry/đối soát |
-| Lưu mọi sự kiện lịch sử và replay | Event log/event sourcing được thiết kế riêng |
+| Write sensor readings by unique key, policy permits overwrite | Regular write; LWT not necessarily needed |
+| Create only one reservation per item code | `IF NOT EXISTS` |
+| Update entity only when it already exists | `IF EXISTS` if existence status is truly needed |
+| Allow only valid state transitions | `IF state = ?` or `IF version = ?` |
+| Update two tables in different partitions as one workflow | CAS at source of truth + retry/reconciliation |
+| Store full event history and support replay | Dedicated event log / event sourcing |
 
-### 18.1. Các chỉ số nên đo
+### 18.1. Metrics to Measure
 
-1. P50/P95/P99 latency của conditional write so với write thường.
-2. Tỷ lệ `[applied] = false` theo từng loại lệnh, không trộn conflict nghiệp vụ với timeout.
-3. LWT timeouts, unavailable và tần suất retry.
-4. Số concurrent writers trên cùng partition, mức độ hot partition.
-5. Số replica/cluster health, DC routing và lựa chọn serial/regular consistency.
-6. Số bước workflow ghi bảng phụ còn chờ đối soát.
-7. Kích thước partition, tombstone, TTL, compaction và read amplification.
+1. P50/P95/P99 latency of conditional writes versus regular writes.
+2. `[applied] = false` rate per statement type, without mixing business conflicts and timeouts.
+3. LWT timeouts, unavailable errors, and retry frequency.
+4. Number of concurrent writers on the same partition and hot-partition levels.
+5. Replica count / cluster health, DC routing, and serial/regular consistency choices.
+6. Number of secondary-table workflow steps awaiting reconciliation.
+7. Partition size, tombstones, TTLs, compaction, and read amplification.
 
-Không khẳng định một cặp CL hoặc một câu conditional query “nhanh nhất” khi chưa đo trên workload và topology thật.
+Do not claim a CL pair or conditional query is "the fastest" without measuring on real workload and topology.
 
-## 19. Những lỗi phổ biến khi dùng IF
+## 19. Common Mistakes When Using IF
 
-| Cách làm sai | Hậu quả | Cách sửa |
+| Bad Practice | Consequence | Fix |
 | --- | --- | --- |
-| `existsById` rồi `save` để tạo duy nhất | Race condition | `INSERT IF NOT EXISTS` trên khóa đúng |
-| `UPDATE IF EXISTS` để chuyển state có điều kiện | Chỉ kiểm tra tồn tại, không bảo vệ transition | `IF state = ?` hoặc `IF version = ?` |
-| Coi `[applied] = false` là lỗi Cassandra | Báo lỗi hạ tầng sai | Diễn giải theo loại điều kiện |
-| Coi timeout là `false` | Có thể báo thất bại giả khi CAS đã áp dụng | Phân biệt unknown và điều kiện false |
-| Coi method `void` từ `@Modifying` là applied=true | Bỏ sót conflict | Xác minh kết quả CAS tường minh |
-| Coi field thường tên `version` tự bật optimistic locking | Lệnh ghi không điều kiện phá version guard | Dùng API `@Version` được hỗ trợ/kiểm thử hoặc CAS thủ công |
-| Writer A dùng CAS, writer B vẫn `save` | Writer B ghi đè được dữ liệu được bảo vệ | Thống nhất mọi write path |
-| Retry infinite loop khi version mismatch | Tải cao, có thể ghi sai business state | Đọc lại, kiểm tra lệnh, giới hạn retry |
-| Dùng `USING TIMESTAMP` để thực thi check-then-act | Timestamp không kiểm tra trạng thái hiện tại | Dùng conditional write |
-| `INSERT IF NOT EXISTS` được xem là unique toàn doanh nghiệp | Nó chỉ bảo vệ khóa mục tiêu | Thiết kế bảng reservation theo business key |
-| LWT một bảng rồi tưởng bảng khác đã commit | Dữ liệu denormalized có thể lệch | Workflow/outbox/đối soát |
-| Coi `LOCAL_SERIAL` là đồng thuận toàn bộ DC | Sai phạm vi điều kiện ở multi-DC | Thiết kế CL/topology phù hợp |
+| `existsById` then `save` for unique creation | Race condition | `INSERT IF NOT EXISTS` on the proper key |
+| `UPDATE IF EXISTS` for conditional state transition | Checks existence only, does not guard transition | `IF state = ?` or `IF version = ?` |
+| Treating `[applied] = false` as a Cassandra error | Misleading infrastructure error reports | Interpret according to condition type |
+| Treating timeout as `false` | Can report false failure when CAS already applied | Distinguish unknown from condition false |
+| Treating a `void` `@Modifying` method as applied=true | Silently misses conflicts | Verify CAS outcome explicitly |
+| Assuming a plain field named `version` enables optimistic locking | Unconditional writes break the version guard | Use tested/supported `@Version` API or manual CAS |
+| Writer A uses CAS while Writer B still uses `save` | Writer B overwrites protected data | Standardize all write paths |
+| Infinite retry loop on version mismatch | High load, may write wrong business state | Re-read, validate command, limit retries |
+| Using `USING TIMESTAMP` to enforce check-then-act | Timestamps do not check current state | Use conditional writes |
+| Treating `INSERT IF NOT EXISTS` as enterprise-wide uniqueness | Only protects the target key | Design reservation table by business key |
+| Assuming LWT on one table commits another table | Denormalized data can drift | Workflow/outbox/reconciliation |
+| Assuming `LOCAL_SERIAL` is cluster-wide DC consensus | Wrong condition scope in multi-DC | Design appropriate CL/topology |
 
-## 20. Kiểm thử tích hợp trên Cassandra thật
+## 20. Integration Testing Against Real Cassandra
 
-Một unit test với mock gateway có thể xác minh service phân biệt `true` và `false`. Nhưng **không thể chứng minh** điều kiện Paxos có ngăn được hai writer hoặc CQL của Cassandra có hợp lệ hay không. Cần test tích hợp.
+A unit test with a mocked gateway can verify that the service distinguishes `true` and `false`. However, it **cannot prove** that Paxos prevents two concurrent writers or that the CQL is valid for Cassandra. Integration tests are required.
 
-### 20.1. Test IF NOT EXISTS hai lần
+### 20.1. Testing IF NOT EXISTS Twice
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -805,11 +805,11 @@ void insertIfNotExistsAppliesOnlyOnce() {
 }
 ~~~
 
-Ví dụ dùng JUnit 5, `CqlSession session` đã tạo trong test fixture và schema có sẵn. Không khởi tạo/đóng session mỗi lần gọi; sử dụng môi trường lab, tránh ghi fixture vào production. Định danh UUID ngẫu nhiên giảm va chạm giữa các test, nhưng test vẫn cần chính sách dọn dữ liệu.
+This example uses JUnit 5, with `CqlSession session` created in a test fixture and schema already present. Do not initialize/close a session on every call; use a lab environment and avoid writing test fixtures into production. Random UUIDs reduce test collisions, though tests still need a data cleanup policy.
 
-### 20.2. Test optimistic locking với hai writer
+### 20.2. Testing Optimistic Locking with Two Writers
 
-Chuẩn bị một hàng `state=CREATED`, `version=7`. Hai task cùng gọi conditional update:
+Prepare a row with `state=CREATED`, `version=7`. Two tasks concurrently invoke a conditional update:
 
 ~~~text
 Worker A: UPDATE ... SET state=PAID, version=8
@@ -817,90 +817,90 @@ Worker A: UPDATE ... SET state=PAID, version=8
 Worker B: UPDATE ... SET state=CANCELLED, version=8
           WHERE order_id=X IF version=7 AND state=CREATED
 
-Kỳ vọng (không có writer khác phá guard):
+Expectation (with no other writer breaking the guard):
   exactly one applied=true;
   exactly one applied=false;
   final version=8;
-  final state khớp mutation được áp dụng.
+  final state matches the applied mutation.
 ~~~
 
-Nên dùng barrier để hai task cùng bắt đầu sau khi đã chuẩn bị dữ liệu. Không assert **A luôn thắng**, vì lịch thực thi và coordinator không được quyết định bởi thứ tự đặt task trong test.
+Use a barrier so both tasks start together after data setup. Do not assert that **A always wins**, because execution scheduling and coordinators are not determined by task placement order in the test.
 
-### 20.3. Ma trận tình huống bắt buộc
+### 20.3. Required Scenario Matrix
 
-| Tình huống | Query | Kỳ vọng |
+| Scenario | Query | Expectation |
 | --- | --- | --- |
-| Tạo hàng chưa có | `INSERT IF NOT EXISTS` | `true` |
-| Tạo lại cùng ID | `INSERT IF NOT EXISTS` | `false`, hàng cũ không bị ghi đè |
-| Update-only khi hàng có sẵn | `UPDATE IF EXISTS` | `true` |
-| Update-only khi chưa có hàng | `UPDATE IF EXISTS` | `false`, không upsert |
-| Xóa hàng hiện hữu | `DELETE IF EXISTS` | `true` |
-| Xóa lại | `DELETE IF EXISTS` | `false` |
-| State vẫn `CREATED` | `IF state = 'CREATED'` | `true` |
-| State đã `CANCELLED` | `IF state = 'CREATED'` | `false` |
-| Version trùng | `IF version = 7` | `true`, version tăng |
-| Version đã khác | `IF version = 7` | `false` |
-| Hai writer cùng version | Hai conditional updates | Chỉ một áp dụng ở trạng thái được bảo vệ |
-| Retry sau mất response | Gửi lại cùng command ID | Đối soát, không báo false thành thất bại chắc chắn |
-| Driver timeout | Bất kỳ LWT nào | Ngoại lệ; không biến thành điều kiện false |
-| Ghi không điều kiện ngoài luồng | `save(...)` hoặc CQL update thường | Test phát hiện đường ghi phá version guard |
-| Row TTL đã hết | `INSERT IF NOT EXISTS` | Quan sát điều kiện theo trạng thái dữ liệu hiện thời |
+| Create absent row | `INSERT IF NOT EXISTS` | `true` |
+| Recreate same ID | `INSERT IF NOT EXISTS` | `false`, existing row not overwritten |
+| Update-only when row exists | `UPDATE IF EXISTS` | `true` |
+| Update-only when row is absent | `UPDATE IF EXISTS` | `false`, no upsert |
+| Delete existing row | `DELETE IF EXISTS` | `true` |
+| Delete again | `DELETE IF EXISTS` | `false` |
+| State still `CREATED` | `IF state = 'CREATED'` | `true` |
+| State already `CANCELLED` | `IF state = 'CREATED'` | `false` |
+| Version matches | `IF version = 7` | `true`, version increments |
+| Version differs | `IF version = 7` | `false` |
+| Two writers on same version | Two conditional updates | Only one applies on the protected state |
+| Retry after lost response | Resend same command ID | Reconcile; do not report false as definite failure |
+| Driver timeout | Any LWT | Exception; do not turn into condition false |
+| Out-of-band unconditional write | `save(...)` or regular CQL update | Test exposes path breaking the version guard |
+| Row TTL expired | `INSERT IF NOT EXISTS` | Observe condition per current data state |
 
-### 20.4. Kiểm chứng schema, consistency và lỗi
+### 20.4. Verifying Schema, Consistency, and Errors
 
-Với một cluster lab, kiểm tra thêm:
+Against a lab cluster, also verify:
 
-- Query có ràng buộc **đúng primary key** và keyspace không.
-- Đường `@Modifying` có thật sự cho phép lấy thông tin LWT không; không giả định từ method return type.
-- `LOCAL_SERIAL` hay `SERIAL` có phạm vi phù hợp topology không.
-- Đọc lại sau CAS có dùng CL phù hợp để diễn giải dữ liệu không.
-- Timeout/Unavailable có được API phân loại đúng thay vì lẫn với conflict không.
-- Không chạy fault injection trên cluster production.
+- Does the query bind **the exact primary key** and keyspace?
+- Does the `@Modifying` path actually let you retrieve LWT information? Do not assume from method return types.
+- Does `LOCAL_SERIAL` or `SERIAL` have the right scope for the topology?
+- Does re-reading after CAS use an appropriate CL to interpret the data?
+- Does the API classify Timeout/Unavailable properly instead of mixing them with conflicts?
+- Never run fault injection on a production cluster.
 
-## 21. Bài tập tổng hợp: API tạo, cập nhật và hủy đơn
+## 21. Capstone Exercise: Order Creation, Update, and Cancellation API
 
-**Bối cảnh:** xây API cho phép tạo đơn, cập nhật trạng thái và hủy đơn với nhiều instance Spring Boot cùng sử dụng Cassandra.
+**Context:** build an API allowing order creation, status updates, and cancellation across multiple Spring Boot instances sharing Cassandra.
 
-**Yêu cầu thực hiện:**
+**Implementation requirements:**
 
-1. Tạo bảng `orders_by_id` theo phần 2, khởi tạo version và command ID.
-2. Viết `createOrder(...)` dùng `INSERT IF NOT EXISTS`; phân biệt `CREATED` và `ALREADY_EXISTS`.
-3. Thêm idempotency bằng `commandId`; gửi lại cùng request sau timeout giả lập và giải thích cách đối chiếu.
-4. Viết `touchExistingOrder(...)` dùng `UPDATE IF EXISTS`; xác minh không tạo hàng mới.
-5. Viết `payOrder(...)` dùng `IF version = ? AND state = 'CREATED'`; trả `APPLIED` hoặc `CONFLICT`.
-6. Viết `cancelOrder(...)` với rule trạng thái tương ứng; không dùng write thường để né conflict.
-7. Tạo hai writer cạnh tranh cùng expected version; xác minh chỉ một mutation có điều kiện thắng.
-8. Dùng `ResultSet.wasApplied()`; không coi `void` repository method là bằng chứng applied=true.
-9. Tạo endpoint HTTP cho từng hành động và quy định status 201, 204, 404, 409 cùng nhóm lỗi hạ tầng.
-10. Thêm một bảng `orders_by_customer_day` để hiển thị danh sách; xác định workflow khi CAS hàng chính thành công nhưng ghi bảng phụ thất bại.
-11. Đo latency và tỷ lệ conflict khi tăng số concurrent writers; thiết kế giới hạn retry/backoff.
-12. Viết giải thích ngắn: **khi nào chỉ dùng IF EXISTS, khi nào phải dùng IF state/version, và vì sao timeout khác false**.
+1. Create `orders_by_id` per Section 2, initializing version and command ID.
+2. Implement `createOrder(...)` using `INSERT IF NOT EXISTS`; distinguish `CREATED` and `ALREADY_EXISTS`.
+3. Add idempotency via `commandId`; resend the same request after a simulated timeout and explain the reconciliation logic.
+4. Implement `touchExistingOrder(...)` using `UPDATE IF EXISTS`; verify no new row is created.
+5. Implement `payOrder(...)` using `IF version = ? AND state = 'CREATED'`; return `APPLIED` or `CONFLICT`.
+6. Implement `cancelOrder(...)` with corresponding state rules; do not use regular writes to bypass conflicts.
+7. Run two competing writers with the same expected version; verify only one conditional mutation wins.
+8. Use `ResultSet.wasApplied()`; do not treat a `void` repository method as proof of applied=true.
+9. Expose an HTTP endpoint per action and define statuses 201, 204, 404, 409 alongside infrastructure error categories.
+10. Add an `orders_by_customer_day` table for list views; define the workflow when the primary-table CAS succeeds but the secondary-table write fails.
+11. Measure latency and conflict rate as concurrent writers increase; design retry/backoff limits.
+12. Write a brief explanation: **when `IF EXISTS` alone is enough, when `IF state/version` is required, and why a timeout differs from false**.
 
-**Tiêu chí đạt:** mọi đường tạo/cập nhật quan trọng thể hiện **điều kiện tại Cassandra**, service đọc đúng cờ `[applied]`, conflict không bị biến thành lỗi kết nối, timeout không bị biến thành `false`, và workflow đa bảng có chiến lược phục hồi rõ ràng.
+**Acceptance criteria:** every critical create/update path expresses **conditions at Cassandra**, the service reads `[applied]` properly, conflicts are not turned into connection errors, timeouts are not turned into `false`, and multi-table workflows have a clear recovery strategy.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Vì sao `existsById(id)` rồi `save(entity)` không an toàn khi hai request cùng tạo một ID?
-2. `INSERT` Cassandra thông thường khác `INSERT IF NOT EXISTS` như thế nào?
-3. `IF NOT EXISTS` bảo vệ duy nhất theo **khóa nào**? Nó có bảo vệ email ở một bảng khác không?
-4. `UPDATE IF EXISTS` giải quyết điều gì mà `UPDATE` không điều kiện không giải quyết?
-5. Vì sao `UPDATE IF EXISTS` vẫn có thể làm sai state machine?
-6. Khi nào `DELETE IF EXISTS` đáng dùng, và khi nào xóa idempotent bình thường đã đủ?
-7. `IF state = 'CREATED'` khác `IF version = 7` ở phạm vi xung đột phát hiện được thế nào?
-8. Vì sao cần tăng version trong cùng mutation đã được bảo vệ bởi `IF version`?
-9. Nếu hàng chưa có version hoặc vừa được xóa rồi tạo lại, cần xem xét những tình huống nào?
-10. Khi cờ `[applied]` là false, tại sao không nên mặc định trả HTTP 404?
-11. Một `WriteTimeout` ở LWT có thể chứng minh mutation chưa diễn ra không?
-12. `ResultSet.wasApplied()` khác việc đọc một entity từ `SELECT` ra sao?
-13. Tại sao method `@Modifying void` không đủ cho API cần biết optimistic conflict?
-14. Field Java tên `version` có tự đảm bảo mọi repository save đều dùng CAS không?
-15. Regular consistency khác serial consistency của LWT ở đâu?
-16. Vì sao `LOCAL_SERIAL` cần đánh giá kỹ trong hệ multi-datacenter?
-17. Nếu client retry cùng command sau timeout nhưng CAS trả false, làm sao phân biệt replay với command khác?
-18. Vì sao một cột `last_command_id` có thể không đủ để deduplicate mọi request trong lịch sử?
-19. LWT một bảng có đảm bảo cập nhật nguyên tử bảng khác partition không?
-20. Những test nào cần chạy với Cassandra thật thay vì chỉ dùng mock repository?
-21. Khi nào chi phí Paxos lớn hơn giá trị mà điều kiện mang lại?
-22. Vì sao prepared statement và `QUORUM` không tự sửa được race condition check-then-act?
+1. Why is `existsById(id)` followed by `save(entity)` unsafe when two requests create the same ID?
+2. How does regular Cassandra `INSERT` differ from `INSERT IF NOT EXISTS`?
+3. **Which key's** uniqueness does `IF NOT EXISTS` protect? Does it protect an email in another table?
+4. What does `UPDATE IF EXISTS` solve that an unconditional `UPDATE` does not?
+5. Why can `UPDATE IF EXISTS` still violate a state machine?
+6. When is `DELETE IF EXISTS` worth using, and when is a regular idempotent delete sufficient?
+7. How does `IF state = 'CREATED'` differ from `IF version = 7` in the scope of conflicts detected?
+8. Why must the version be incremented inside the same mutation protected by `IF version`?
+9. If a row has no version yet or was deleted and recreated, what scenarios must be considered?
+10. When `[applied]` is false, why should you not default to returning HTTP 404?
+11. Can a `WriteTimeout` on an LWT prove the mutation did not happen?
+12. How does `ResultSet.wasApplied()` differ from reading an entity via `SELECT`?
+13. Why is a `@Modifying void` method insufficient for an API that needs to know about optimistic conflicts?
+14. Does a Java field named `version` automatically ensure every repository save uses CAS?
+15. How does regular consistency differ from LWT serial consistency?
+16. Why must `LOCAL_SERIAL` be evaluated carefully in multi-datacenter systems?
+17. If a client retries the same command after a timeout and CAS returns false, how do you distinguish a replay from a different command?
+18. Why might a single `last_command_id` column not be enough to deduplicate every historical request?
+19. Does an LWT on one table guarantee atomic updates to another table in a different partition?
+20. Which tests need to run against a real Cassandra instance rather than just mocked repositories?
+21. When does Paxos overhead outweigh the value of the condition?
+22. Why do prepared statements and `QUORUM` not automatically fix check-then-act race conditions?
 
-**Ghi nhớ:** `IF NOT EXISTS` kiểm tra **hàng chưa tồn tại**, `IF EXISTS` kiểm tra **hàng đang tồn tại**, còn `IF state/version = ?` kiểm tra **giá trị hiện tại** để bảo vệ chuyển trạng thái và khóa lạc quan. **`[applied] = true` là mutation được áp dụng; `false` là điều kiện không thỏa; timeout/exception không đồng nghĩa `false`**. Trong Spring Data Cassandra, phải kiểm chứng kiểu kết quả của `@Query`/`@Modifying` hoặc dùng `CqlSession` và `ResultSet.wasApplied()` để lấy cờ rõ ràng. LWT giải quyết các bất biến cần đồng thuận trên khóa phù hợp, nhưng không thay thế thiết kế partition, consistency, paging, idempotency, phục hồi đa bảng và kiểm soát hiệu năng của hệ phân tán.
+**Key takeaway:** `IF NOT EXISTS` checks that **the row does not exist**, `IF EXISTS` checks that **the row exists**, and `IF state/version = ?` checks **current values** to protect state transitions and optimistic locking. **`[applied] = true` means the mutation was applied; `false` means the condition was not met; timeouts/exceptions do not mean `false`**. In Spring Data Cassandra, verify the return types of `@Query`/`@Modifying` or use `CqlSession` and `ResultSet.wasApplied()` to retrieve the flag unambiguously. LWT enforces invariants requiring consensus on suitable keys, but does not replace partition design, consistency, paging, idempotency, multi-table recovery, and performance control in distributed systems.

@@ -1,47 +1,47 @@
-# ForwardedHeaderTransformer và cấu hình tương ứng trên WebFlux
+# ForwardedHeaderTransformer and corresponding configuration on WebFlux
 
-> **Chương:** Proxy và nguồn gốc  
-> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt bằng Spring Security, gồm CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session trên Servlet lẫn Reactive.  
-> **Trọng tâm:** Cấu hình `ForwardedHeaderTransformer` đúng cách trong **Spring WebFlux**, phân biệt với xử lý native của web server, và chứng minh các header forwarded do **proxy tin cậy** cung cấp chứ không phải do client giả mạo.
+> **Chapter:** Proxy and origins  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers with Spring Security, including CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection on both Servlet and Reactive.  
+> **Focus:** Configuring `ForwardedHeaderTransformer` properly in **Spring WebFlux**, distinguishing it from native web server handling, and proving forwarded headers come from a **trusted proxy** rather than client spoofing.
 
-## 1. Mục tiêu học tập
+## 1. Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao `ServerHttpRequest` của ứng dụng WebFlux chạy sau TLS-terminating proxy thường thấy URL nội bộ khác URL browser.
-2. Mô tả vai trò và vị trí của `ForwardedHeaderTransformer` trong pipeline WebFlux, phân biệt với `WebFilter`, `SecurityWebFilterChain` và API Servlet.
-3. Chọn có chủ đích `server.forward-headers-strategy=framework`, `native` hoặc `none` trong Spring Boot WebFlux.
-4. Biết khi nào khai báo bean `ForwardedHeaderTransformer` thủ công, khi nào dùng `setRemoveOnly(true)` và tại sao không nên xử lý forwarded metadata trùng lặp.
-5. Đọc đúng `Forwarded`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port` và `X-Forwarded-Prefix` với URL công khai, bao gồm cổng HTTPS khác 443.
-6. Thiết kế **trust boundary** với CDN/load balancer/ingress: strip/overwrite header từ client, host allowlist và bảo vệ đường truy cập backend.
-7. Kiểm thử WebFlux bằng `WebTestClient` và một web server thật để xác minh URI, path, redirect, HTTPS/HSTS, cookie và security chain.
-8. Phân biệt kiểm thử “Spring diễn giải header đúng” với kiểm thử “client ngoài Internet không thể giả header thành công”.
-9. Chẩn đoán xung đột CORS, CSRF, login/OAuth2, CSP, security headers, session và path rewriting khi thêm proxy.
+1. Explain why `ServerHttpRequest` in a WebFlux app behind a TLS-terminating proxy commonly observes an internal URL different from the browser's URL.
+2. Describe the role and placement of `ForwardedHeaderTransformer` in the WebFlux pipeline, distinguishing it from `WebFilter`, `SecurityWebFilterChain`, and Servlet APIs.
+3. Intentionally select `server.forward-headers-strategy=framework`, `native`, or `none` in Spring Boot WebFlux.
+4. Know when to declare a manual `ForwardedHeaderTransformer` bean, when to use `setRemoveOnly(true)`, and why duplicate forwarded-metadata handling must be avoided.
+5. Read `Forwarded`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`, and `X-Forwarded-Prefix` accurately against public URLs, including non-443 HTTPS ports.
+6. Design a **trust boundary** with CDN/load balancer/ingress: strip/overwrite client headers, host allowlisting, and protecting backend access paths.
+7. Test WebFlux using `WebTestClient` and a real web server to verify URIs, paths, redirects, HTTPS/HSTS, cookies, and security chains.
+8. Distinguish tests for "Spring interprets headers properly" from tests for "Internet clients cannot successfully spoof headers".
+9. Diagnose conflicts involving CORS, CSRF, login/OAuth2, CSP, security headers, sessions, and path rewriting when adding a proxy.
 
-**Nguyên tắc then chốt:** `ForwardedHeaderTransformer` chỉ **biến đổi cách ứng dụng nhìn request**; nó **không xác minh nguồn gốc** của các header được cung cấp. Điều kiện tin cậy phải được thực thi tại proxy và ranh giới mạng **trước** khi dữ liệu đến WebFlux.
+**Core principle:** `ForwardedHeaderTransformer` only **transforms how the application views the request**; it **does not verify the origin** of the supplied headers. Trust conditions must be enforced at the proxy and network boundary **before** data reaches WebFlux.
 
-## 2. WebFlux nhìn request khác browser như thế nào?
+## 2. How WebFlux sees requests differently from the browser
 
-Giả sử người dùng mở URL:
+Suppose a user opens the URL:
 
 ```text
 https://portal.example.test:8443/app/orders/42
 ```
 
-Hệ thống triển khai:
+System deployment:
 
 ```mermaid
 flowchart LR
     U["Browser\nHTTPS portal.example.test:8443\n/app/orders/42"] -->|TLS :8443| E["Edge / Ingress\nTLS termination"]
-    E -->|HTTP nội bộ :8080\n/orders/42| W["Reactor Netty + WebFlux"]
-    W --> T["ForwardedHeaderTransformer\nnếu được cấu hình"]
+    E -->|Internal HTTP :8080\n/orders/42| W["Reactor Netty + WebFlux"]
+    W --> T["ForwardedHeaderTransformer\nif configured"]
     T --> S["WebFilter chain\nSpring Security"]
     S --> H["Router / Handler"]
 ```
 
-Đây là **sơ đồ luồng khái niệm**. Transformer được tích hợp vào tầng xử lý request của WebFlux trước các web filters dựa trên request đã biến đổi khi cấu hình đúng; thứ tự thực tế với các bộ xử lý native của server phụ thuộc cách triển khai và phải được test.
+This is a **conceptual flow diagram**. The transformer integrates into WebFlux's request processing layer ahead of web filters relying on the transformed request when properly configured; exact ordering relative to server-native handlers depends on implementation and must be tested.
 
-Proxy có thể gửi upstream:
+The proxy may send upstream:
 
 ```http
 GET /orders/42 HTTP/1.1
@@ -53,59 +53,59 @@ X-Forwarded-Prefix: /app
 X-Forwarded-For: 198.51.100.25
 ```
 
-Không có xử lý forwarded metadata, request mà handler quan sát có thể có:
+Without forwarded metadata handling, the request observed by handlers may show:
 
 ```text
 request.getURI() = http://app.internal:8080/orders/42
 request.getPath() = /orders/42
-remote peer = ingress hoặc load balancer gần nhất
+remote peer = closest ingress or load balancer
 ```
 
-Khi transformer diễn giải metadata đáng tin theo hợp đồng, `getURI()` có thể phản ánh **scheme/authority/path bên ngoài** cho việc xây redirect và URI. **Không được mặc định** rằng `X-Forwarded-Prefix` luôn thay đổi `pathWithinApplication()` và `securityMatcher` giống nhau trong mọi phiên bản, server, context path hoặc cấu hình rewrite; test là nguồn xác nhận hành vi thật.
+When the transformer interprets trusted metadata per contract, `getURI()` can reflect the **external scheme/authority/path** for building redirects and URIs. **Never assume** that `X-Forwarded-Prefix` always alters `pathWithinApplication()` and `securityMatcher` identically across all versions, servers, context paths, or rewrite configs; tests are the source of truth for actual behavior.
 
-### 2.1. Phân biệt bốn khái niệm
+### 2.1. Distinguishing four concepts
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| External origin | `https://portal.example.test:8443` | Scheme + host + port mà browser gọi |
+| External origin | `https://portal.example.test:8443` | Scheme + host + port called by the browser |
 | External base URL | `https://portal.example.test:8443/app` | Origin + public prefix |
-| Backend URL | `http://app.internal:8080/orders/42` | URL tới hop Java WebFlux |
-| Peer IP tại backend | IP ingress | Nguồn của kết nối mạng gần nhất, không mặc nhiên là IP user |
+| Backend URL | `http://app.internal:8080/orders/42` | URL reaching the Java WebFlux hop |
+| Backend peer IP | Ingress IP | Source of the nearest network connection, not automatically the user IP |
 
-**Origin không chứa path.** `https://portal.example.test` và `https://portal.example.test:8443` là hai origin khác nhau. Cookie có thể không được scope theo port, nhưng CORS, redirect URI, OAuth2 callback và liên kết tuyệt đối thường nhạy với port.
+**Origin contains no path.** `https://portal.example.test` and `https://portal.example.test:8443` are two distinct origins. Cookies may not be scoped by port, yet CORS, redirect URIs, OAuth2 callbacks, and absolute links are commonly port-sensitive.
 
-### 2.2. Địa chỉ client thật không phải một URI
+### 2.2. Real client address is not a URI
 
-`ServerHttpRequest.getRemoteAddress()` mô tả thông tin kết nối mà tầng server cung cấp; xử lý forwarded metadata có thể phụ thuộc web server/chiến lược đã chọn. **Không suy rằng** chỉ vì `ForwardedHeaderTransformer` khôi phục host/scheme thì nó cũng đã giải quyết chính xác và đáng tin client IP từ chuỗi `X-Forwarded-For`.
+`ServerHttpRequest.getRemoteAddress()` describes connection details supplied by the server layer; forwarded metadata handling can depend on the chosen web server/strategy. **Do not assume** that simply because `ForwardedHeaderTransformer` restores host/scheme, it also accurately and reliably resolves client IP from `X-Forwarded-For`.
 
-Xác định IP hiệu dụng cho rate limit/audit cần một **trusted proxy chain** riêng: nguồn TCP đến, các hop đã được xác minh, cách edge strip/append metadata và xử lý thiếu/sai cú pháp. IP không được thay thế principal hay authorization.
+Resolving the effective IP for rate limiting/auditing requires a separate **trusted proxy chain**: incoming TCP source, verified hops, how the edge strips/appends metadata, and handling missing/malformed syntax. IP must never replace principal or authorization.
 
-## 3. Những header WebFlux có thể dùng để khôi phục URL
+## 3. Which headers WebFlux can use to restore URLs
 
-### 3.1. Header chuẩn `Forwarded` — RFC 7239
+### 3.1. Standard `Forwarded` header — RFC 7239
 
-Một edge đáng tin có thể phát:
+A trusted edge may emit:
 
 ```http
 Forwarded: for=198.51.100.25;proto=https;host="portal.example.test:8443"
 ```
 
-| Tham số | Diễn giải |
+| Parameter | Interpretation |
 |---|---|
-| `for` | Địa chỉ nguồn do hop proxy báo; **không tự xác thực** |
-| `by` | Danh tính hop proxy theo quy ước RFC, có thể vắng mặt |
-| `proto` | Scheme do proxy mô tả ở phía bên ngoài |
-| `host` | External authority, có thể gồm port |
+| `for` | Source address reported by proxy hop; **not self-authenticating** |
+| `by` | Proxy hop identity per RFC convention, may be omitted |
+| `proto` | Scheme described by proxy on the external side |
+| `host` | External authority, may include port |
 
-Các lưu ý quan trọng:
+Important notes:
 
-- `host="portal.example.test:8443"` chứa **host và port ngoài**; đừng ghép `:8443` lần nữa.
-- Host IPv6 literal có cú pháp dấu ngoặc vuông, dấu `:` không phải lúc nào cũng phân tách host và port.
-- Nhiều proxy có thể thêm nhiều phần tử `Forwarded`, phân tách bằng dấu phẩy.
-- Không tự `split(",")`/`split(":")` rồi dùng kết quả làm security decision vì quoted strings, IPv6 và nhiều hop.
-- `Forwarded` là một HTTP header **có thể do client tự khai** nếu chưa được proxy loại/ghi đè.
+- `host="portal.example.test:8443"` contains both **external host and port**; never append `:8443` again.
+- IPv6 literal hosts use bracket notation; `:` does not always separate host and port.
+- Multiple proxies can add comma-separated `Forwarded` elements.
+- Never `split(",")`/`split(":")` manually and use the result for security decisions due to quoted strings, IPv6, and multi-hop chains.
+- `Forwarded` is an HTTP header **clients can self-declare** if not stripped/overwritten by a proxy.
 
-### 3.2. Header `X-Forwarded-*`
+### 3.2. `X-Forwarded-*` headers
 
 ```http
 X-Forwarded-Proto: https
@@ -115,20 +115,20 @@ X-Forwarded-Prefix: /app
 X-Forwarded-For: 198.51.100.25
 ```
 
-| Header | Tác dụng mong đợi | Nguy cơ nếu nhận từ nguồn không đáng tin |
+| Header | Expected effect | Risk if accepted from untrusted source |
 |---|---|---|
-| `X-Forwarded-Proto` | Đưa request public từ HTTP nội bộ về HTTPS | Giả HTTPS dẫn đến redirect/HSTS/secure-state sai |
-| `X-Forwarded-Host` | Phục hồi host công khai | Host poisoning, link reset/callback bị đổi domain |
-| `X-Forwarded-Port` | Phục hồi port ngoài | Đổi origin, redirect sang port sai |
-| `X-Forwarded-Prefix` | Mô tả public prefix bị proxy bỏ | Lặp prefix, sai routing hoặc URL building |
-| `X-Forwarded-For` | Chuỗi IP phía trước hop hiện tại | Giả loopback/internal IP để né giới hạn |
-| `X-Real-IP` | Giá trị IP theo quy ước một số proxies | Không có độ tin cậy nếu edge không kiểm tra |
+| `X-Forwarded-Proto` | Shifts public request from internal HTTP to HTTPS | Spoofed HTTPS causes broken redirects/HSTS/secure state |
+| `X-Forwarded-Host` | Restores public host | Host poisoning, reset/callback links hijacked to wrong domain |
+| `X-Forwarded-Port` | Restores external port | Origin change, redirects sent to wrong port |
+| `X-Forwarded-Prefix` | Describes public prefix stripped by proxy | Duplicate prefix, wrong routing or URL building |
+| `X-Forwarded-For` | IP chain ahead of current hop | Spoofed loopback/internal IP to bypass restrictions |
+| `X-Real-IP` | IP value per some proxy conventions | Untrustworthy if edge does not enforce checks |
 
-`X-Forwarded-Prefix` là quy ước phổ biến, **không phải tham số trong RFC 7239**. Hỗ trợ/điều chỉnh prefix giữa framework và native web server có thể khác nhau; kiểm thử path public → handler → Location thực tế.
+`X-Forwarded-Prefix` is a common convention, **not an RFC 7239 parameter**. Prefix support/adjustment can differ between framework and native web servers; test public path → handler → actual Location.
 
-### 3.3. `Origin` và `Host` không phải cùng trường
+### 3.3. `Origin` and `Host` are not the same field
 
-Giả sử SPA ở `https://app.example.test` gọi API `https://portal.example.test:8443`:
+Suppose an SPA at `https://app.example.test` calls API `https://portal.example.test:8443`:
 
 ```http
 POST /api/web/orders HTTP/1.1
@@ -138,118 +138,118 @@ Cookie: SESSION=<session>
 X-CSRF-TOKEN: <csrf-token>
 ```
 
-- `Origin` cho biết **nguồn trang web** đã kích hoạt request theo mô hình browser, dùng trong CORS.
-- `Host` hoặc HTTP/2 `:authority` xác định **đích request** trên kết nối công khai.
-- `X-Forwarded-Host`/`Forwarded: host` mô tả **host đích phía ngoài**, theo lời khai của proxy.
-- Không dùng forwarded host làm CORS allowlist động, và không dùng `Origin` như bằng chứng user đã xác thực.
+- `Origin` indicates the **web page source** that triggered the request under the browser model, used for CORS.
+- `Host` or HTTP/2 `:authority` identifies the **request target** on the public connection.
+- `X-Forwarded-Host`/`Forwarded: host` describes the **external target host** as declared by the proxy.
+- Never use forwarded host as a dynamic CORS allowlist, and never use `Origin` as proof of user authentication.
 
-## 4. `ForwardedHeaderTransformer` thực sự làm gì?
+## 4. What does `ForwardedHeaderTransformer` actually do?
 
-`ForwardedHeaderTransformer` thuộc Spring WebFlux, xử lý `ServerHttpRequest` và tạo request đã được điều chỉnh từ forwarded metadata khi được cấu hình.
+`ForwardedHeaderTransformer` belongs to Spring WebFlux, processing `ServerHttpRequest` and producing an adjusted request from forwarded metadata when configured.
 
-Trong một ứng dụng Spring WebFlux chuẩn, `WebHttpHandlerBuilder`/HTTP handler infrastructure có thể phát hiện bean transformer để xử lý request **trước các `WebFilter` của ứng dụng**. Từ phía handler hoặc Spring Security, việc xây URI/redirect có thể dựa trên request đã được diễn giải lại.
+In a standard Spring WebFlux application, `WebHttpHandlerBuilder`/HTTP handler infrastructure detects the transformer bean to process requests **ahead of application `WebFilter`s**. Downstream handlers or Spring Security can then build URIs/redirects using the reinterpreted request.
 
-### 4.1. Nó có thể hỗ trợ
+### 4.1. What it can assist with
 
-- Phản ánh public scheme, host và port từ thông tin `Forwarded`/`X-Forwarded-*`.
-- Xử lý metadata prefix theo cơ chế của Spring Framework cho các phiên bản tương ứng.
-- Loại forwarded headers mà transformer nhận diện khỏi request downstream sau khi đã xử lý.
-- Ở chế độ remove-only, loại header mà **không áp dụng giá trị** vào URI.
+- Reflecting public scheme, host, and port from `Forwarded`/`X-Forwarded-*` information.
+- Handling prefix metadata per Spring Framework's mechanism in corresponding versions.
+- Stripping recognized forwarded headers from downstream requests after processing.
+- In remove-only mode, stripping headers **without applying their values** to the URI.
 
-### 4.2. Nó không đảm nhận
+### 4.2. What it does not handle
 
-- **Không** xác thực nguồn TCP đến từ trusted CDN/LB/ingress.
-- **Không** tự bảo đảm client IP được giải quyết bằng trusted-proxy algorithm.
-- **Không** xác thực user, JWT, cookie hoặc chữ ký webhook.
-- **Không** tự bật `CsrfWebFilter`, CORS policy, HSTS hay CSP.
-- **Không** sửa lại cấu hình ingress rewrite hoặc đảm bảo mọi matcher theo path đều đúng.
-- **Không** thay thế authentication/authorization trong `SecurityWebFilterChain`.
-- **Không** đủ để ngăn client gọi trực tiếp cổng backend nếu firewall/network policy cho phép.
+- Does **not** verify that the TCP source came from a trusted CDN/LB/ingress.
+- Does **not** automatically guarantee client IP resolution via a trusted-proxy algorithm.
+- Does **not** authenticate users, JWTs, cookies, or webhook signatures.
+- Does **not** enable `CsrfWebFilter`, CORS policies, HSTS, or CSP automatically.
+- Does **not** fix ingress rewrite configs or guarantee all path matchers are right.
+- Does **not** replace authentication/authorization in `SecurityWebFilterChain`.
+- Does **not** prevent clients from calling the backend port directly if firewall/network policies permit it.
 
-Hãy coi transformer là **bước diễn giải HTTP metadata**, không phải security gate.
+Treat the transformer as an **HTTP metadata interpretation step**, not a security gate.
 
-### 4.3. Đối chiếu nhanh với Servlet
+### 4.3. Quick comparison with Servlet
 
-| Điểm | WebFlux / Reactive | Spring MVC / Servlet |
+| Aspect | WebFlux / Reactive | Spring MVC / Servlet |
 |---|---|---|
-| Loại request | `ServerHttpRequest` / `ServerWebExchange` | `HttpServletRequest` |
-| Xử lý framework | `ForwardedHeaderTransformer` | `ForwardedHeaderFilter` |
-| Vị trí xử lý | HTTP handler adapter / WebFlux infrastructure | Servlet filter chain |
+| Request type | `ServerHttpRequest` / `ServerWebExchange` | `HttpServletRequest` |
+| Framework handler | `ForwardedHeaderTransformer` | `ForwardedHeaderFilter` |
+| Processing location | HTTP handler adapter / WebFlux infrastructure | Servlet filter chain |
 | Security | `SecurityWebFilterChain`, `WebFilter`, `CsrfWebFilter` | `SecurityFilterChain`, `Filter`, `CsrfFilter` |
-| Container native | Phụ thuộc Reactive server, ví dụ Reactor Netty | Phụ thuộc Servlet container, ví dụ Tomcat `RemoteIpValve` |
-| Loại bỏ header | `setRemoveOnly(true)` | `setRemoveOnly(true)` trên filter |
-| Mối nguy chung | Tin metadata giả từ client nếu edge chưa sanitize | Cùng mối nguy |
+| Native container | Depends on Reactive server, e.g., Reactor Netty | Depends on Servlet container, e.g., Tomcat `RemoteIpValve` |
+| Header stripping | `setRemoveOnly(true)` | `setRemoveOnly(true)` on filter |
+| Shared hazard | Trusting spoofed client metadata if edge fails to sanitize | Same hazard |
 
-**Không bê `ForwardedHeaderFilter` vào cấu hình WebFlux thuần.** Nó là Servlet Filter. Ngược lại, `ForwardedHeaderTransformer` không phải một `jakarta.servlet.Filter`.
+**Do not drop `ForwardedHeaderFilter` into a pure WebFlux configuration.** It is a Servlet Filter. Conversely, `ForwardedHeaderTransformer` is not a `jakarta.servlet.Filter`.
 
-## 5. Spring Boot WebFlux: chọn `framework`, `native` hay `none`
+## 5. Spring Boot WebFlux: choosing `framework`, `native`, or `none`
 
-Spring Boot cung cấp property:
+Spring Boot provides the property:
 
 ```yaml
 server:
   forward-headers-strategy: framework
 ```
 
-Hãy chọn đúng một chiến lược cho ứng dụng theo topology:
+Choose exactly one strategy for the application matching topology:
 
-| Giá trị | Ai diễn giải forwarded metadata? | Khi nào phù hợp? |
+| Value | Who interprets forwarded metadata? | When appropriate? |
 |---|---|---|
-| `framework` | Spring Framework/WebFlux | Muốn WebFlux khôi phục URI/redirect và prefix từ proxy đáng tin |
-| `native` | Web server/engine theo khả năng native | Đã có native forwarding behavior và trust configuration được kiểm chứng |
-| `none` | Không chủ động khôi phục qua chiến lược Boot này | Không dùng forwarded headers hoặc dùng canonical public URL riêng |
+| `framework` | Spring Framework/WebFlux | Want WebFlux to restore URIs/redirects and prefixes from a trusted proxy |
+| `native` | Web server/engine via native capabilities | Native forwarding behavior and trust config have been verified |
+| `none` | Do not actively restore via this Boot strategy | Not using forwarded headers or using a separate canonical public URL |
 
-Các phiên bản Spring Boot, Reactor Netty và server adapters có thể khác nhau về tự cấu hình, ưu tiên header và trusted proxy behavior. **Đừng giả định `native` có cùng chức năng, header support hay IP trust policy với Tomcat Servlet**.
+Versions of Spring Boot, Reactor Netty, and server adapters may differ in auto-configuration, header precedence, and trusted-proxy behavior. **Do not assume `native` shares the exact capabilities, header support, or IP trust policy of Tomcat Servlet**.
 
-### 5.1. Khuyến nghị cho WebFlux sau trusted reverse proxy
+### 5.1. Recommendation for WebFlux behind a trusted reverse proxy
 
 ```yaml
 # application.yml
-# Edge đã strip incoming Forwarded / X-Forwarded-* giả từ client.
-# Backend chỉ nhận request từ trusted proxy/service identity.
+# Edge already strips incoming spoofed Forwarded / X-Forwarded-* from clients.
+# Backend accepts requests only from trusted proxy/service identity.
 server:
   forward-headers-strategy: framework
 ```
 
-Khi Spring Boot tự cấu hình transformer cho WebFlux, **không khai báo thêm một transformer thủ công trùng vai trò** chỉ để “bảo đảm” nó chạy. Kiểm chứng bean/runtime config bằng integration test ở profile triển khai.
+When Spring Boot auto-configures the transformer for WebFlux, **do not declare a second manual transformer with the same role** just to "make sure" it runs. Verify bean/runtime config with an integration test under the deployment profile.
 
-### 5.2. Chọn `native` có nghĩa gì trên Reactive?
+### 5.2. What does choosing `native` mean on Reactive?
 
 ```yaml
 server:
   forward-headers-strategy: native
 ```
 
-Đây là yêu cầu để web server được Boot tích hợp xử lý metadata theo khả năng native. Với WebFlux dùng Reactor Netty, cần **xác minh chính xác Reactor Netty/Boot version**:
+This asks Boot's embedded web server to handle metadata using native capabilities. With WebFlux on Reactor Netty, **verify the exact Reactor Netty/Boot version**:
 
-- Native handler có đọc `Forwarded` hay `X-Forwarded-*`, những header nào?
-- Hành vi host/port có giống framework strategy không?
-- `X-Forwarded-Prefix` có được xử lý như WebFlux framework không?
-- Peer nào được coi là trusted để native metadata có hiệu lực?
-- Khi có nhiều proxy và XFF, server xác định remote address ra sao?
-- Khi backend được truy cập trực tiếp, các header giả có thể bị tin không?
+- Does the native handler read `Forwarded` or `X-Forwarded-*`, and which headers?
+- Does host/port behavior match the framework strategy?
+- Is `X-Forwarded-Prefix` handled like the WebFlux framework?
+- Which peers are treated as trusted for native metadata to apply?
+- With multiple proxies and XFF, how does the server resolve the remote address?
+- When the backend is accessed directly, can spoofed headers be trusted?
 
-**Không dùng config Tomcat `server.tomcat.remoteip.*` như lời giải cho Reactor Netty.** Đó là cấu hình dành cho Tomcat Servlet. Trên Netty, trust boundary và server-specific forwarding phải được kiểm tra theo runtime thực tế.
+**Do not use Tomcat `server.tomcat.remoteip.*` config as a solution for Reactor Netty.** That configuration belongs to Tomcat Servlet. On Netty, the trust boundary and server-specific forwarding must be tested against the actual runtime.
 
-### 5.3. Chọn `none` khi không có trust boundary phù hợp
+### 5.3. Choosing `none` without a suitable trust boundary
 
 ```yaml
 server:
   forward-headers-strategy: none
 ```
 
-Nếu application không cần khôi phục URL từ request hoặc backend có thể nhận headers từ nguồn chưa kiểm soát, không nên tự động tin forwarding metadata. Khi cần tạo liên kết tuyệt đối, có thể dùng canonical public base URL được cấu hình bởi vận hành:
+If the application does not need request-derived URL restoration or the backend could receive headers from uncontrolled sources, do not trust forwarding metadata automatically. When absolute links are required, use an operations-configured canonical public base URL:
 
 ```yaml
 app:
   public-base-url: "https://portal.example.test:8443/app"
 ```
 
-Chọn `none` không bảo đảm **mọi custom WebFilter hoặc server native component** đã ngừng đọc các header này. Đặc biệt kiểm tra mã dùng `getHeaders().getFirst("X-Forwarded-Host")` hoặc các header vendor-specific.
+Choosing `none` does not guarantee **all custom WebFilters or server-native components** stopped reading those headers. Specifically audit code calling `getHeaders().getFirst("X-Forwarded-Host")` or vendor-specific headers.
 
-## 6. Tự đăng ký bean `ForwardedHeaderTransformer`
+## 6. Registering a `ForwardedHeaderTransformer` bean manually
 
-Trong một WebFlux application **không dùng Boot auto-registration cho cùng transformer**, có thể khai báo:
+In a WebFlux application **not using Boot auto-registration for the same transformer**, you can declare:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -261,51 +261,51 @@ ForwardedHeaderTransformer forwardedHeaderTransformer() {
 }
 ```
 
-### 6.1. Những điểm phải làm đúng
+### 6.1. What must be done right
 
-1. Bean phải được đặt tên/được WebFlux infrastructure tìm thấy theo cơ chế framework. Tên phương thức `forwardedHeaderTransformer` là tên thông dụng và được kỳ vọng trong cách cấu hình WebFlux.
-2. Chỉ đăng ký trong **Reactive WebFlux context** mà bạn thực sự sử dụng.
-3. Nếu Boot đã thiết lập `server.forward-headers-strategy=framework` và đăng ký transformer phù hợp, không khai báo thêm một bean cùng chức năng khi chưa xác minh cách cấu hình hiện hành.
-4. Đừng tự tạo một `WebFilter` khác tiếp tục diễn giải `Forwarded`/`X-*` sau transformer.
-5. Đừng để web server native xử lý rồi để framework xử lý lại cùng metadata mà không có test thống nhất.
-6. Đừng đưa transformer vào security chain như một `SecurityWebFilterChain`: đó là **khác loại thành phần**.
-7. Không coi việc bean tồn tại là bằng chứng edge đang strip/overwrite header giả.
+1. The bean must be named/discoverable by WebFlux infrastructure per framework conventions. Method name `forwardedHeaderTransformer` is standard and expected in WebFlux setup.
+2. Register only within the **Reactive WebFlux context** you actually use.
+3. If Boot already sets `server.forward-headers-strategy=framework` and registers an equivalent transformer, do not declare another bean with the same role without checking active configuration.
+4. Do not create another custom `WebFilter` continuing to interpret `Forwarded`/`X-*` after the transformer.
+5. Do not let the native web server process metadata and then have the framework re-process the same metadata without unified tests.
+6. Do not place the transformer into a security chain like a `SecurityWebFilterChain`: it is a **different component type**.
+7. Never treat the bean's existence as proof the edge strips/overwrites forged headers.
 
-### 6.2. Thứ tự so với Spring Security
+### 6.2. Ordering relative to Spring Security
 
-Các lớp có trách nhiệm khác nhau:
+Different layers carry distinct responsibilities:
 
 ```mermaid
 flowchart TD
-    A["HTTP request tới Reactive server"] --> B["Server adapter/native request processing"]
-    B --> C["ForwardedHeaderTransformer\nnếu framework được cấu hình"]
+    A["HTTP request to Reactive server"] --> B["Server adapter/native request processing"]
+    B --> C["ForwardedHeaderTransformer\nif framework is configured"]
     C --> D["WebFlux WebFilters"]
     D --> E["Spring Security WebFilterChainProxy"]
-    E --> F["Chọn SecurityWebFilterChain theo matcher"]
+    E --> F["Select SecurityWebFilterChain by matcher"]
     F --> G["CSRF / authentication / authorization / headers"]
     G --> H["Handler/router"]
 ```
 
-Sơ đồ nhấn mạnh **chuyển đổi metadata** xảy ra trước quyết định ở các WebFilters trong cấu hình framework chuẩn. Vị trí của các bộ xử lý native hoặc custom gateway filters phụ thuộc triển khai. Nếu app tự thêm WebFilter đọc raw forwarded headers trước/sau transformer, phải rà soát pipeline thay vì suy từ `@Order` của một bean không cùng loại.
+The diagram highlights that **metadata transformation** occurs ahead of WebFilter decisions in standard framework config. Exact placement of native handlers or custom gateway filters depends on deployment. If the app adds a WebFilter reading raw forwarded headers before/after the transformer, audit the pipeline rather than guessing from `@Order` on an unrelated bean type.
 
-### 6.3. Vì sao không dùng một WebFilter tự đọc header?
+### 6.3. Why not use a custom WebFilter reading headers directly?
 
-Một phản ví dụ tư duy:
+A mental anti-pattern:
 
 ```java
-// KHÔNG dùng làm ranh giới tin cậy.
+// DO NOT use as a trust boundary.
 String reportedHost = exchange.getRequest()
     .getHeaders().getFirst("X-Forwarded-Host");
 
-// Sai nếu dùng reportedHost chưa xác thực để tạo callback,
-// quyết định tenant hoặc cấp quyền.
+// Wrong if unverified reportedHost is used to build callbacks,
+// decide tenant, or grant privileges.
 ```
 
-WebFilter không biết raw header có đến từ CDN/ingress đáng tin hay client Internet nếu hạ tầng không xác minh nguồn. Nếu cần host-based tenant routing, ánh xạ host phải được allowlist tại edge và kiểm chứng trong ứng dụng theo hợp đồng tenant/domain đã đăng ký.
+A WebFilter cannot tell whether a raw header came from a trusted CDN/ingress or an Internet client unless infrastructure verifies the source. If host-based tenant routing is needed, host mappings must be allowlisted at the edge and validated inside the app against registered tenant/domain contracts.
 
-## 7. `setRemoveOnly(true)`: xóa thay vì tin
+## 7. `setRemoveOnly(true)`: strip instead of trusting
 
-`ForwardedHeaderTransformer` có khả năng **remove-only**:
+`ForwardedHeaderTransformer` supports **remove-only** mode:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -320,33 +320,33 @@ ForwardedHeaderTransformer forwardedHeaderTransformer() {
 }
 ```
 
-**Chọn ví dụ này thay thế bean sử dụng mặc định**, không đăng ký cả hai. Chế độ remove-only loại những forwarding headers mà transformer nhận diện và **không thay đổi URI dựa vào chúng**.
+**Use this bean instead of the default bean**, never registering both. Remove-only mode strips forwarding headers recognized by the transformer and **does not alter the URI based on them**.
 
-### 7.1. Khi nào nên dùng?
+### 7.1. When should it be used?
 
-- Không muốn ứng dụng tin forwarding metadata từ request đầu vào.
-- Có canonical base URL ở cấu hình hoặc frontend URL được xác định theo con đường khác.
-- Muốn giảm khả năng các downstream handlers/WebFilters đọc nhầm raw `Forwarded`/`X-*`.
-- Đang thực hiện một kiến trúc mà TLS/host quyết định chỉ ở edge, ứng dụng không cần thông tin public từ request.
+- You do not want the app to trust forwarding metadata from incoming requests.
+- A canonical base URL exists in config or frontend URLs are determined another way.
+- You want to reduce the risk of downstream handlers/WebFilters mistakenly reading raw `Forwarded`/`X-*`.
+- Implementing an architecture where TLS/host decisions stay solely at the edge and the app needs no request-derived public details.
 
-### 7.2. Những điều remove-only không làm được
+### 7.2. What remove-only cannot do
 
-- **Không** tạo lại external host/scheme/port/prefix.
-- **Không** chặn direct-origin access đến server.
-- **Không** quay ngược một phép biến đổi mà native server đã thực hiện trước đó.
-- **Không** vô hiệu hóa mọi custom header khác mà code có thể sử dụng.
-- **Không** tự cấu hình CSRF, CORS, HSTS hoặc authentication.
-- **Không** sửa một proxy đã dùng XFF giả để quyết định rate limit hoặc cấp quyền.
+- Does **not** reconstruct external host/scheme/port/prefix.
+- Does **not** block direct-origin access to the server.
+- Does **not** undo a transformation already performed earlier by a native server.
+- Does **not** disable other custom headers code might read.
+- Does **not** automatically configure CSRF, CORS, HSTS, or authentication.
+- Does **not** fix a proxy that already used forged XFF for rate limiting or access control.
 
-Khi dùng remove-only, kỳ vọng `getURI()` vẫn phản ánh URI từ server sau những xử lý khác mà nó đã thực hiện, không phải public URL được suy từ header bị bỏ.
+With remove-only enabled, expect `getURI()` to reflect the server's URI after any other server processing it ran, not a public URL derived from stripped headers.
 
-### 7.3. Không nhầm “header đã bị xóa” với “đã an toàn”
+### 7.3. Never confuse "headers removed" with "secure"
 
-Giả sử Reactor Netty native server đã tin `X-Forwarded-Proto=https` và điều chỉnh request **trước khi** transformer remove-only chạy. Việc transformer xóa header khỏi request downstream không chứng minh scheme đã được xác thực. Test pipeline theo server/Boot version và trust boundary thực tế.
+Suppose a Reactor Netty native server already trusted `X-Forwarded-Proto=https` and adjusted the request **before** the remove-only transformer ran. The transformer stripping headers from downstream requests does not prove the scheme was verified. Test the pipeline on your actual server/Boot version and trust boundary.
 
-## 8. Ranh giới tin cậy: proxy phải chuẩn hóa header trước WebFlux
+## 8. Trust boundary: the proxy must normalize headers before WebFlux
 
-Một Internet client có thể cố gửi:
+An Internet client can try sending:
 
 ```http
 GET /reset-password HTTP/1.1
@@ -357,224 +357,224 @@ X-Forwarded-Proto: https
 X-Forwarded-For: 127.0.0.1
 ```
 
-Đừng vì backend thấy `request.getURI().getHost() == "attacker.example"` mà nghĩ host này đã được xác nhận. Điều đó có thể cho thấy ứng dụng **đã tin dữ liệu tấn công**.
+Never assume `request.getURI().getHost() == "attacker.example"` at the backend means that host was verified. It may show the app **trusted attack input**.
 
-### 8.1. Phân định trách nhiệm
+### 8.1. Separating responsibilities
 
 ```mermaid
 flowchart TD
     U["Untrusted Internet client"] --> E["Edge: validate TLS/Host/SNI/listener"]
     E --> S["Strip incoming Forwarded / X-Forwarded-*"]
-    S --> O["Overwrite bằng public proto/host/port/prefix"]
-    O --> N["Network ACL/mTLS: chỉ proxy gọi được backend"]
+    S --> O["Overwrite with public proto/host/port/prefix"]
+    O --> N["Network ACL/mTLS: only proxy can reach backend"]
     N --> W["WebFlux ForwardedHeaderTransformer"]
     W --> Q["SecurityWebFilterChain + application"]
-    U -. "Đường bypass backend bị chặn" .-> N
+    U -. "Direct backend bypass blocked" .-> N
 ```
 
-| Thuộc tính | Nguồn authoritative | Không tin nguồn |
+| Attribute | Authoritative source | Untrusted source |
 |---|---|---|
-| Public scheme | TLS edge được xác minh | `X-Forwarded-Proto` client tự khai |
-| Public host | Host allowlist/vhost/tenant mapping hợp lệ | `Host` bất kỳ hoặc `X-Forwarded-Host` tùy ý |
-| Public port | Listener public của edge | `X-Forwarded-Port` không được kiểm soát |
-| Public prefix | Proxy routing/rewrite rule | `X-Forwarded-Prefix` client gửi |
-| Effective client IP | Trusted proxy chain từ TCP peer đã xác nhận | Phần tử đầu tiên của XFF không kiểm chứng |
-| User/tenant quyền truy cập | Spring Security principal và authorization | Host/IP metadata chưa được xác thực |
+| Public scheme | Verified TLS edge | Client-declared `X-Forwarded-Proto` |
+| Public host | Valid host allowlist/vhost/tenant mapping | Arbitrary `Host` or `X-Forwarded-Host` |
+| Public port | Edge public listener | Uncontrolled `X-Forwarded-Port` |
+| Public prefix | Proxy routing/rewrite rule | Client-sent `X-Forwarded-Prefix` |
+| Effective client IP | Trusted proxy chain from verified TCP peer | Unverified first element of XFF |
+| User/tenant access rights | Spring Security principal and authorization | Unverified host/IP metadata |
 
-### 8.2. Strip, overwrite và append khác nhau
+### 8.2. Strip, overwrite, and append differ
 
-- **Strip:** loại giá trị `Forwarded`/`X-*` từ nguồn Internet; không truyền nguyên chuỗi vào WebFlux.
-- **Overwrite:** ghi metadata mới dựa vào vhost, TLS, listener, prefix rule và remote peer thực.
-- **Append:** nối thêm hop vào thông tin trước đó; chỉ an toàn khi phần upstream đã nằm trong **trusted chain** hoặc edge đầu đã canonicalize dữ liệu.
+- **Strip:** remove `Forwarded`/`X-*` values from Internet sources; never pass the raw string into WebFlux.
+- **Overwrite:** write fresh metadata based on verified vhost, TLS, listener, prefix rule, and actual remote peer.
+- **Append:** add a hop to prior info; safe only when upstream already sits inside a **trusted chain** or the first edge canonicalized the data.
 
-Một Nginx Internet edge dùng `$proxy_add_x_forwarded_for` khi chưa strip incoming XFF có thể giữ lại phần tử `127.0.0.1` do client tự thêm. Nếu ứng dụng lấy IP đầu tiên, khả năng bypass IP allowlist xuất hiện.
+An Nginx Internet edge using `$proxy_add_x_forwarded_for` without first stripping incoming XFF can preserve a client-prepended `127.0.0.1`. If the app takes the first IP, an IP allowlist bypass occurs.
 
 ### 8.3. Multi-hop: CDN → LB → ingress → WebFlux
 
 ```text
-Browser -> CDN (TLS public) -> LB -> ingress -> WebFlux
+Browser -> CDN (public TLS) -> LB -> ingress -> WebFlux
 ```
 
-- CDN phải xác minh HTTP Host/TLS/peer IP từ phía ngoài và làm sạch header client.
-- LB chỉ được tin giá trị từ CDN khi **xác thực nguồn CDN**; nguồn không qua CDN không nên có quyền tương tự.
-- Ingress giữ public scheme/host/port **nếu upstream đáng tin**; không tự đổi HTTPS public thành HTTP vì hop nội bộ giao tiếp HTTP.
-- WebFlux chỉ nhận metadata đã thống nhất từ ingress được phép kết nối.
-- Nếu CDN/LB/ingress dùng cả `Forwarded` và `X-*`, phải bảo đảm nhất quán; precedence có thể khác tùy phiên bản server/framework.
+- The CDN must verify external HTTP Host/TLS/peer IP and clean client headers.
+- The LB may trust CDN values only after **verifying the CDN source**; non-CDN sources must not share the same trust.
+- Ingress preserves public scheme/host/port **when upstream is trusted**; never overwrite public HTTPS to HTTP merely because an internal hop speaks HTTP.
+- WebFlux accepts unified metadata only from ingress permitted to connect.
+- If CDN/LB/ingress emit both `Forwarded` and `X-*`, guarantee consistency; precedence varies by server/framework version.
 
-**Đổi CDN, ingress, TLS termination hoặc đường truy cập backend là một security change**, dù không sửa Java code. Mọi test boundary phải được chạy lại.
+**Changing CDN, ingress, TLS termination, or backend access paths is a security change**, even without touching Java code. Re-run all boundary tests.
 
-### 8.4. Client IP: một ranh giới khác với URL
+### 8.4. Client IP: a boundary distinct from URL
 
-Nếu backend nhận peer IP `10.0.2.9` của ingress và XFF `127.0.0.1, 198.51.100.25`, **không** lấy `127.0.0.1` làm user IP chỉ vì đứng đầu. Trusted proxy chain có thể xác định một địa chỉ khác dựa trên hop đã xác minh.
+If the backend receives ingress peer IP `10.0.2.9` and XFF `127.0.0.1, 198.51.100.25`, **never** treat `127.0.0.1` as the user IP merely because it comes first. A trusted proxy chain can resolve a different address based on verified hops.
 
-Đừng dùng raw XFF, `Forwarded: for` hoặc `X-Real-IP` làm authentication/authorization. IP cho phép rate limiting và network policy bổ sung, nhưng không định danh một người dùng đang đăng nhập.
+Never use raw XFF, `Forwarded: for`, or `X-Real-IP` for authentication/authorization. IP supports rate limiting and supplemental network policy, but does not identify an authenticated user.
 
-## 9. Nginx minh họa cho WebFlux sau HTTPS edge
+## 9. Illustrative Nginx config for WebFlux behind an HTTPS edge
 
-Giả định:
+Assumptions:
 
-- Nginx là **edge trực tiếp từ Internet**, không đứng sau CDN/LB.
+- Nginx is the **direct Internet edge**, not behind a CDN/LB.
 - Public `https://portal.example.test:8443/app/**`.
-- Upstream WebFlux dùng HTTP tại `webflux.internal:8080`, không public.
-- Nginx strip `/app` trước khi gửi tới ứng dụng.
-- Hạ tầng đã cấu hình TLS certificate, default vhost từ chối Host lạ, network controls và logs riêng.
+- Upstream WebFlux uses HTTP at `webflux.internal:8080`, not public.
+- Nginx strips `/app` before forwarding to the app.
+- Infrastructure configures TLS certificates, default vhost rejecting unknown Hosts, network controls, and logs separately.
 
 ```nginx
 server {
     listen 8443 ssl;
     server_name portal.example.test;
 
-    # Certificate, TLS ciphers và default deny vhost
-    # được quản lý ở cấu hình edge đầy đủ.
+    # Certificates, TLS ciphers, and default deny vhost
+    # are managed in the full edge configuration.
 
     location /app/ {
-        # /app/orders -> /orders (trailing slash có ý nghĩa).
+        # /app/orders -> /orders (trailing slash is significant).
         proxy_pass http://webflux.internal:8080/;
 
-        # Giá trị public dựa trên vhost đã xác thực.
+        # Public value based on verified vhost.
         proxy_set_header Host portal.example.test:8443;
 
-        # Không gửi nguyên RFC Forwarded client khai.
+        # Do not pass client-declared RFC Forwarded verbatim.
         proxy_set_header Forwarded "";
 
-        # Ghi đè authoritative public URL metadata.
+        # Overwrite with authoritative public URL metadata.
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-Host portal.example.test;
         proxy_set_header X-Forwarded-Port 8443;
         proxy_set_header X-Forwarded-Prefix /app;
 
-        # Với edge trực tiếp, $remote_addr là TCP peer.
-        # Không giữ tiền tố XFF giả do Internet gửi.
+        # For a direct edge, $remote_addr is the TCP peer.
+        # Do not keep forged XFF prefixes sent from the Internet.
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Real-IP $remote_addr;
     }
 }
 ```
 
-Đây là **mẫu minh họa**, không phải cấu hình production hoàn chỉnh. `server_name` **một mình** không đảm bảo host lạ bị chặn; cần default server/vhost policy. Nếu Nginx ở sau CDN, `$remote_addr` có thể là IP CDN, phải cấu hình trusted upstream và real-IP chính xác, không chép nguyên mẫu.
+This is an **illustrative sample**, not a complete production config. `server_name` **alone** does not guarantee unknown hosts are blocked; a default server/vhost policy is needed. If Nginx sits behind a CDN, `$remote_addr` becomes the CDN IP, requiring proper trusted upstream and real-IP config rather than copying verbatim.
 
-### 9.1. Những đoạn Nginx cần tránh ở public edge
+### 9.1. Nginx snippets to avoid at a public edge
 
 ```nginx
-# PHẢN VÍ DỤ: không phản chiếu headers do client gửi.
+# ANTI-PATTERN: never echo client-sent headers.
 proxy_set_header X-Forwarded-Host $http_x_forwarded_host;
 proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
 
-# PHẢN VÍ DỤ: không append XFF chưa sanitize ở Internet edge.
+# ANTI-PATTERN: never append unsanitized XFF at an Internet edge.
 proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 ```
 
-Append có thể hợp lệ trong **trusted internal hop**; rủi ro nằm ở việc giữ dữ liệu chưa tin và cho component khác đọc như IP thật.
+Appending can be valid at a **trusted internal hop**; the hazard is keeping untrusted data and letting another component read it as the real IP.
 
-### 9.2. Xử lý `X-Forwarded-Prefix` đúng scope
+### 9.2. Handling `X-Forwarded-Prefix` within proper scope
 
-Nếu edge bỏ `/app`, `X-Forwarded-Prefix: /app` có thể giúp framework xây public URI/redirect. Nhưng cần kiểm tra liệu:
+If the edge strips `/app`, `X-Forwarded-Prefix: /app` can help the framework construct public URIs/redirects. Verify whether:
 
-- Handler routes được định nghĩa tại `/orders` hay `/app/orders`.
-- Reactor Netty hoặc WebFlux infrastructure có áp prefix vào URI nào.
-- `getPath().pathWithinApplication()` mà matcher đọc có còn `/orders` không.
-- `Location` trả về browser có một lần `/app`, không lặp `/app/app`.
-- Cookie `Path` và static assets sử dụng public prefix đúng.
-- Security chain browser và API bearer-only vẫn chọn đúng route.
+- Handler routes are defined at `/orders` or `/app/orders`.
+- Reactor Netty or WebFlux infrastructure applies prefixes to any URIs.
+- `getPath().pathWithinApplication()` read by matchers remains `/orders`.
+- `Location` returned to the browser includes `/app` **once**, never duplicated as `/app/app`.
+- Cookie `Path` and static assets use the public prefix properly.
+- Browser and bearer-only API security chains still match the right routes.
 
-Không cộng prefix thủ công cả ở proxy, Spring config và controller, vì có thể làm URL bị lặp.
+Never manually add the prefix in the proxy, Spring config, and controllers all at once, which can duplicate parts of the URL.
 
-## 10. HTTPS, redirect và OAuth2/OIDC trên WebFlux
+## 10. HTTPS, redirects, and OAuth2/OIDC on WebFlux
 
-Một trình duyệt có thể bị chuyển hướng tới login hoặc IdP khi chưa authenticated. Nếu WebFlux thấy backend `http://webflux.internal:8080`, redirect có thể sinh sai origin.
+A browser may be redirected to login or an IdP when unauthenticated. If WebFlux sees backend `http://webflux.internal:8080`, redirects may carry the wrong origin.
 
-### 10.1. Sai và đúng
+### 10.1. Wrong and right
 
 ```http
 HTTP/1.1 302 Found
 Location: http://webflux.internal:8080/login
 ```
 
-Kỳ vọng trong kiến trúc giả định:
+Expected in the assumed architecture:
 
 ```http
 HTTP/1.1 302 Found
 Location: https://portal.example.test:8443/app/login
 ```
 
-Cần kiểm thử từ URL public, vì code có thể sinh **relative redirect** trong một số flow. Một relative Location không tự sai; test phải kiểm tra kết quả browser nhận và đường đi cuối cùng, không áp đặt mọi redirect bắt buộc là absolute.
+Test from the public URL, because code may emit **relative redirects** in some flows. A relative Location is not inherently wrong; tests should check what the browser receives and the final destination rather than forcing all redirects to be absolute.
 
 ### 10.2. OAuth2/OIDC redirect URI
 
-Spring Security OAuth2 Login có thể tính redirect URI từ base URL theo template như:
+Spring Security OAuth2 Login can compute redirect URIs from the base URL using a template like:
 
 ```text
 {baseUrl}/login/oauth2/code/{registrationId}
 ```
 
-Nếu thiếu `:8443` hoặc `/app`, IdP có thể báo redirect URI mismatch. Kiểm tra:
+If `:8443` or `/app` is missing, the IdP may report a redirect URI mismatch. Inspect:
 
-1. Public origin và prefix mà browser thực gọi.
-2. Trusted forwarded scheme/host/port/prefix đến WebFlux.
-3. URI/redirect mà framework nhìn thấy.
-4. Redirect URI đã đăng ký tại identity provider.
-5. Các kiểm tra `state`/`nonce` và session/correlation cookies trong login flow.
+1. The public origin and prefix actually called by the browser.
+2. Trusted forwarded scheme/host/port/prefix reaching WebFlux.
+3. The URI/redirect observed by the framework.
+4. The redirect URI registered at the identity provider.
+5. `state`/`nonce` checks and session/correlation cookies in the login flow.
 
-Không nới wildcard callback URIs để che một lỗi host/proxy; với các link reset password/activation, ưu tiên canonical public base URL/host allowlist có chủ đích để chống host poisoning.
+Never loosen callback URIs with wildcards to mask a host/proxy bug; for password reset/activation links, prefer an intentional canonical public base URL/host allowlist to prevent host poisoning.
 
-### 10.3. Redirect loop giữa HTTP và HTTPS
+### 10.3. Redirect loop between HTTP and HTTPS
 
-TLS kết thúc ở edge, upstream nội bộ HTTP. Nếu Spring Security yêu cầu HTTPS nhưng WebFlux luôn thấy HTTP, request có thể bị chuyển hướng lặp dù browser đã HTTPS.
+TLS terminates at the edge while internal upstream is HTTP. If Spring Security requires HTTPS yet WebFlux always sees HTTP, requests can enter a redirect loop even though the browser used HTTPS.
 
-Sửa **nguồn public scheme** và forwarded processing trước, không tắt HTTPS enforcement/HSTS chỉ để giảm lỗi tích hợp.
+Fix the **public scheme source** and forwarded processing first; never disable HTTPS enforcement/HSTS merely to silence integration failures.
 
-## 11. HSTS, security headers và CSP
+## 11. HSTS, security headers, and CSP
 
-Spring Security Reactive có các HTTP header writers. HSTS (`Strict-Transport-Security`) theo chính sách thường chỉ được phát trên request được xem là HTTPS. Nếu WebFlux thấy HTTP nội bộ thay vì HTTPS công khai, kết quả có thể khác kỳ vọng.
+Spring Security Reactive provides HTTP header writers. HSTS (`Strict-Transport-Security`) by policy is typically emitted only on requests considered HTTPS. If WebFlux sees internal HTTP instead of public HTTPS, behavior may diverge from expectations.
 
-Hai mô hình hợp lệ:
+Two valid models:
 
-- **Edge sở hữu HSTS:** TLS edge thêm HSTS vào response trình duyệt nhận, Spring backend không phải nơi duy nhất tạo header này.
-- **Spring Security sở hữu HSTS:** WebFlux nhận đúng public HTTPS metadata từ trusted proxy và header writer được bật trên chain phù hợp.
+- **Edge owns HSTS:** TLS edge adds HSTS to browser-facing responses; the Spring backend is not the sole emitter.
+- **Spring Security owns HSTS:** WebFlux receives accurate public HTTPS metadata from a trusted proxy and the header writer is enabled on the appropriate chain.
 
-Không để hai tầng phát chính sách mâu thuẫn. Kiểm thử **response công khai** sau proxy, không chỉ response khi gọi thẳng cổng 8080.
+Avoid two layers emitting conflicting policies. Test the **public response** behind the proxy, not merely responses when calling port 8080 directly.
 
-CSP cũng cần cấu hình chủ động cho ứng dụng; nó **không tự đầy đủ** chỉ vì Spring Security đang được bật. Nếu public host/port bị đổi hoặc redirect sang origin khác, `connect-src`, `form-action` và những directive có liên quan có thể chặn hành vi frontend.
+CSP also requires active application configuration; it is **not complete automatically** simply because Spring Security is enabled. If public host/port changes or redirects switch origins, `connect-src`, `form-action`, and related directives can block frontend behavior.
 
-Các header như `X-Content-Type-Options`, frame protection hoặc `Referrer-Policy` phục vụ mục tiêu riêng. **Không coi HSTS/CSP/security headers thay thế CSRF hoặc proxy trust validation**.
+Headers such as `X-Content-Type-Options`, frame protection, or `Referrer-Policy` serve distinct purposes. **Never treat HSTS/CSP/security headers as substitutes for CSRF or proxy trust validation**.
 
-## 12. Cookie, WebSession và CSRF khi có proxy
+## 12. Cookies, WebSession, and CSRF behind a proxy
 
-### 12.1. Cookie browser phải đúng với public URL
+### 12.1. Browser cookies must match the public URL
 
-WebFlux có thể quản lý session qua `WebSession`. Khi browser đăng nhập và nhận cookie, cần kiểm chứng:
+WebFlux can manage sessions via `WebSession`. When a browser logs in and receives cookies, verify:
 
-- `Secure` phù hợp HTTPS public; backend HTTP nội bộ không làm cookie public được phép thiếu Secure.
-- `HttpOnly` hạn chế JavaScript đọc trực tiếp cookie.
-- `SameSite` phù hợp luồng same-site/cross-site nhưng **không thay CSRF token**.
-- `Domain` và `Path` phù hợp public hostname và prefix `/app`.
-- Vòng đời session/login/logout và CSRF token repository có hoạt động sau redirect không.
+- `Secure` matches public HTTPS; internal backend HTTP must not permit public cookies to omit `Secure`.
+- `HttpOnly` restricts direct JavaScript cookie access.
+- `SameSite` fits same-site/cross-site flows yet **does not replace CSRF tokens**.
+- `Domain` and `Path` fit the public hostname and `/app` prefix.
+- Session/login/logout lifecycles and the CSRF token repository function after redirects.
 
-Một cookie gửi sai Path có thể làm request tiếp theo không có session, từ đó dẫn tới 302 về login hoặc 403 CSRF. Đừng kết luận CSRF filter sai trước khi kiểm tra `Set-Cookie` và cookie browser thực sự gửi lại.
+A cookie issued with the wrong Path can cause the next request to lack a session, triggering a 302 to login or a 403 CSRF. Never blame the CSRF filter before checking `Set-Cookie` and what cookies the browser actually sends back.
 
-### 12.2. CSRF của WebFlux vẫn độc lập
+### 12.2. WebFlux CSRF remains independent
 
-Forwarding transformer **không** kiểm tra CSRF token. Với browser dùng session/JWT cookie, unsafe methods thường phải có token hợp lệ theo `CsrfWebFilter`.
+The forwarding transformer **does not** validate CSRF tokens. For browsers using session/JWT cookies, unsafe methods generally require a valid token per `CsrfWebFilter`.
 
-| Request | CSRF theo mô hình thông dụng |
+| Request | CSRF under standard model |
 |---|---|
-| `POST /api/web/orders`, session cookie hợp lệ | **Yêu cầu token** |
-| `PATCH /api/web/profile`, JWT trong cookie | **Yêu cầu token** |
-| `POST /auth/logout`, browser session | **Đánh giá và bảo vệ theo luồng CSRF** |
-| `POST /api/m2m/orders`, bearer-only không cookie fallback | Có thể miễn CSRF trong chain riêng |
-| `POST /integrations/payment-events`, HMAC webhook | Chỉ miễn đúng contract/path/method; verifier độc lập |
+| `POST /api/web/orders`, valid session cookie | **Token required** |
+| `PATCH /api/web/profile`, JWT in cookie | **Token required** |
+| `POST /auth/logout`, browser session | **Evaluate and protect per CSRF flow** |
+| `POST /api/m2m/orders`, bearer-only no cookie fallback | Can exempt CSRF in dedicated chain |
+| `POST /integrations/payment-events`, HMAC webhook | Exempt strictly per contract/path/method; independent verifier |
 
-Với một SPA lấy CSRF token từ cookie, phải khớp `ServerCsrfTokenRepository` và request handler theo phiên bản Spring Security thực tế. Token được dùng để chứng minh ý định request không đồng nghĩa cookie xác thực trở nên an toàn trước mọi XSS.
+For an SPA reading CSRF tokens from cookies, match `ServerCsrfTokenRepository` and the request handler to the actual Spring Security version. Using a token to prove request intent does not mean auth cookies become immune to XSS.
 
-### 12.3. Bearer-only và cookie fallback
+### 12.3. Bearer-only and cookie fallback
 
-Nếu một chain dưới `/api/**` đã tắt CSRF vì trước đây chỉ có mobile bearer, rồi nhóm phát triển thêm WebFlux SPA dùng session cookie ở `/api/web/**`, request có thể rơi vào chain không phù hợp. **Tách security chains hoặc bảo vệ CSRF theo credential thực tế**, không dùng `X-Forwarded-Host` hay `Origin` như điều kiện miễn token.
+If a chain under `/api/**` disabled CSRF when only mobile bearer clients existed, and later the team adds a WebFlux SPA using session cookies at `/api/web/**`, requests may hit the wrong chain. **Separate security chains or enforce CSRF per actual credentials**, never using `X-Forwarded-Host` or `Origin` to exempt tokens.
 
-Cần test một session browser **hợp lệ** gửi đến bearer-only API mà không có bearer: phải bị từ chối, kể cả khi request đi qua trusted proxy. JWT trong cookie không biến thành bearer-only chỉ vì token có định dạng JWT.
+Test a **valid** browser session hitting the bearer-only API without a bearer token: it must be rejected even through a trusted proxy. A JWT inside a cookie does not become bearer-only merely because the token uses JWT format.
 
-## 13. CORS và Origin khi frontend ở host khác
+## 13. CORS and Origin when frontend is on another host
 
-Giả sử frontend `https://app.example.test` gửi AJAX tới `https://portal.example.test:8443`. Browser có thể phát preflight:
+Suppose frontend `https://app.example.test` sends AJAX to `https://portal.example.test:8443`. The browser may send a preflight:
 
 ```http
 OPTIONS /api/web/orders HTTP/1.1
@@ -584,19 +584,19 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ```
 
-CORS policy phải xét **origin caller `https://app.example.test`**, không phải `portal.example.test` từ `X-Forwarded-Host` hoặc backend `webflux.internal`.
+The CORS policy must evaluate **caller origin `https://app.example.test`**, not `portal.example.test` from `X-Forwarded-Host` or backend `webflux.internal`.
 
-- CORS có thể yêu cầu allowlist origin, methods, allowed headers và credential policy.
-- Với cookie cross-origin, frontend phải chủ động chọn gửi credentials theo browser API và server phải cấu hình chính sách phù hợp.
-- OPTIONS preflight thường không có credential; nếu security filters chặn trước CORS handling có thể gây lỗi.
-- CORS **không ngăn mọi cross-site form submission** và không thay CSRF cho cookie-session routes.
-- Origin và effective port quan trọng: HTTPS 443 khác HTTPS 8443.
+- CORS may require origin allowlists, methods, allowed headers, and credential policies.
+- For cross-origin cookies, frontend code must opt into sending credentials via browser APIs and the server must configure matching policy.
+- OPTIONS preflights normally carry no credentials; security filters blocking ahead of CORS handling will break preflights.
+- CORS **does not prevent all cross-site form submissions** and does not replace CSRF for cookie-session routes.
+- Origin and effective port matter: HTTPS 443 differs from HTTPS 8443.
 
-Không nới `Access-Control-Allow-Origin: *` cho các luồng credentials để chữa một redirect hoặc port sai. Sửa forwarding/redirect đúng origin trước.
+Never relax `Access-Control-Allow-Origin: *` for credentialed flows to paper over a broken redirect or port. Fix forwarding/redirects to the right origin first.
 
-## 14. `SecurityWebFilterChain` vẫn phải chọn đúng path
+## 14. `SecurityWebFilterChain` must still match the right path
 
-Một WebFlux application có thể gồm API máy–máy bearer-only và browser routes:
+A WebFlux application may combine bearer-only machine-to-machine APIs and browser routes:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -636,32 +636,32 @@ SecurityWebFilterChain browserFallback(ServerHttpSecurity http) {
                 .hasAuthority("ROLE_USER")
             .anyExchange().authenticated())
         .formLogin(Customizer.withDefaults())
-        // CSRF mặc định vẫn bật cho unsafe browser requests.
+        // Default CSRF remains enabled for unsafe browser requests.
         .build();
 }
 ```
 
-**Những điều phải kiểm tra sau proxy:**
+**Checks required behind a proxy:**
 
-1. Public `/app/api/m2m/orders` có được rewrite thành backend path khớp machine chain đúng không?
-2. Browser `/app/api/web/orders` có vào fallback CSRF-on không?
-3. WebFlux matcher nhìn thấy path nào sau xử lý `X-Forwarded-Prefix` và rewrite?
-4. Bearer chain có nhận session cookie/custom authentication fallback không? Nếu có, `csrf.disable()` không còn dựa trên hợp đồng bearer-only.
-5. Có route nào không khớp chain nào không? Browser fallback trong ví dụ giúp có chain cho phần còn lại.
-6. Token CSRF được frontend cấp/gửi ra sao sau thay đổi public host, port hoặc prefix?
+1. Does public `/app/api/m2m/orders` rewrite to a backend path matching the machine chain cleanly?
+2. Does browser `/app/api/web/orders` hit the CSRF-on fallback chain?
+3. Which path do WebFlux matchers see after `X-Forwarded-Prefix` and rewrite processing?
+4. Does the bearer chain accept session cookies or custom auth fallback? If so, `csrf.disable()` no longer rests on a bearer-only contract.
+5. Can any route miss all chains? The browser fallback in the example ensures a chain covers remaining routes.
+6. How are CSRF tokens issued/sent by the frontend after changing public host, port, or prefix?
 
-**Giới hạn ví dụ:** Cần cấu hình JWT decoder, form authentication provider, session/cookie policy, controller và quyền tài nguyên cho ứng dụng thực. `NoOpServerSecurityContextRepository` không chứng minh mọi custom WebFilter đều bỏ qua cookie; test cookie-only là bằng chứng cần thiết.
+**Example limits:** A production app still needs JWT decoder, form auth provider, session/cookie policy, controllers, and resource permissions configured. `NoOpServerSecurityContextRepository` alone does not prove every custom WebFilter ignores cookies; a cookie-only test is required evidence.
 
-## 15. Kiểm thử WebFlux: quan sát URI sau transformer
+## 15. WebFlux testing: observing the URI after the transformer
 
-Một test tốt phải tách hai câu hỏi:
+A good test separates two questions:
 
-1. Khi metadata **đã đến** WebFlux, transformer có diễn giải đúng scheme/host/port/prefix không?
-2. Có chắc client Internet **không thể** gửi metadata giả tới nơi transformer tin không?
+1. Once metadata **reaches** WebFlux, does the transformer interpret scheme/host/port/prefix properly?
+2. Are Internet clients **unable** to inject forged metadata anywhere the transformer trusts?
 
-Câu 1 dùng application integration test; câu 2 dùng **edge/network integration tests**. Không tuyên bố câu 2 đạt chỉ vì WebTestClient test pass.
+Question 1 uses application integration tests; question 2 uses **edge/network integration tests**. Never claim question 2 is satisfied just because WebTestClient tests pass.
 
-### 15.1. Controller probe chỉ dành cho môi trường test
+### 15.1. Test-environment-only probe controller
 
 ```java
 import java.net.URI;
@@ -689,11 +689,11 @@ class PublicAddressProbe {
 }
 ```
 
-Probe này **chỉ dành cho test**. Đừng expose công khai thông tin hạ tầng hoặc phản chiếu raw headers ở production. Với URL có port không khai báo tường minh, `URI.getPort()` có thể trả `-1`; phải hiểu default-port semantics thay vì coi `-1` là một cổng TCP.
+This probe is **strictly for testing**. Never expose internal infrastructure details or reflect raw headers publicly in production. For URLs omitting an explicit port, `URI.getPort()` can return `-1`; understand default-port semantics instead of treating `-1` as a TCP port.
 
-### 15.2. Integration test `WebTestClient` với web server thật
+### 15.2. `WebTestClient` integration test with a real web server
 
-Trong ứng dụng test WebFlux có controller probe ở trên và route `/__test/request-address` được **permit** trong test profile:
+In a WebFlux test app containing the probe controller above with `/__test/request-address` **permitted** in the test profile:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -728,36 +728,36 @@ class WebFluxForwardedHeaderIT {
 }
 ```
 
-**Giả định cần bổ sung vào fixture:** App khởi động với WebFlux/Reactive server, controller probe được đăng ký, Spring Security cho phép endpoint probe **chỉ trong test**, và Boot/Framework version hỗ trợ property này. Test khởi động web server nhưng vẫn **tự gắn forwarded headers**, do đó **chỉ chứng minh transformer đọc metadata**, không chứng minh edge đã chặn spoofing.
+**Fixture assumptions:** The app starts with a WebFlux/Reactive server, the probe controller is registered, Spring Security allows the probe endpoint **only in tests**, and the Boot/Framework version supports the property. Even though the test starts a web server, it still **injects forwarded headers itself**, so it **only proves the transformer reads metadata**, not that the edge blocks spoofing.
 
-### 15.3. Kiểm thử prefix/public path
+### 15.3. Testing prefix/public path
 
-Nếu edge gửi:
+If the edge sends:
 
 ```http
 X-Forwarded-Prefix: /app
 ```
 
-cần test đồng thời:
+verify simultaneously:
 
-- `exchange.getRequest().getURI()` được tạo theo host/port/scheme/prefix đúng kỳ vọng của phiên bản đang chạy.
-- `getPath().contextPath()` và `pathWithinApplication()` được ghi nhận, không đoán.
-- Route/controller thực `/api/web/orders` vẫn được gọi theo mapping thiết kế.
-- `Location` ngoài browser chỉ chứa `/app` **một lần**, không bị thiếu hoặc nhân đôi.
-- Cookie `Path` và CSRF token flow hoạt động trên public URL `/app/...`.
-- Security chain chọn đúng route trước/sau prefix theo request handler thực.
+- `exchange.getRequest().getURI()` builds the host/port/scheme/prefix expected in the running version.
+- `getPath().contextPath()` and `pathWithinApplication()` are observed, not guessed.
+- Real route/controller `/api/web/orders` is still invoked per designed mapping.
+- Browser-facing `Location` includes `/app` **once**, neither missing nor duplicated.
+- Cookie `Path` and CSRF token flow operate on public URL `/app/...`.
+- The security chain selects the right route before/after prefixing on the real request handler.
 
-Đừng cố test bằng cách đưa `/app` vào URI tới backend **và** gửi `X-Forwarded-Prefix: /app` nếu proxy production thực sự đã strip prefix; cách đó dễ làm test sai mô hình.
+Do not force `/app` into the backend URI **while also** sending `X-Forwarded-Prefix: /app` if production proxies actually strip the prefix; that models the topology inaccurately.
 
-### 15.4. Test `removeOnly`
+### 15.4. Testing `removeOnly`
 
-Khi cấu hình một transformer remove-only, gửi `X-Forwarded-Proto=https` vào request HTTP nội bộ rồi xác nhận downstream **không được đổi scheme thành HTTPS chỉ nhờ header**. Test phải chạy qua pipeline thực, vì server-native forwarding trước transformer có thể đã áp dụng metadata trước khi nó bị xóa.
+When configuring a remove-only transformer, send `X-Forwarded-Proto=https` on an internal HTTP request and confirm downstream **does not switch scheme to HTTPS due to the header**. Run tests through the real pipeline, because server-native forwarding ahead of the transformer may already have applied metadata before removal.
 
-Chỉ xác nhận header vắng mặt trong handler là chưa đủ nếu bất kỳ component nào đã tin nó ở bước trước.
+Checking that the header is absent inside the handler is insufficient if an earlier component already trusted it.
 
-## 16. Kiểm thử Spring Security trên Reactive
+## 16. Testing Spring Security on Reactive
 
-WebTestClient có hỗ trợ `spring-security-test` để cô lập auth/CSRF. Ví dụ giả định controller `POST /api/web/orders` trả 201 khi body hợp lệ và user `alice` có `ROLE_USER`:
+WebTestClient supports `spring-security-test` for isolating auth/CSRF. Example assuming controller `POST /api/web/orders` returns 201 on a valid body when user `alice` has `ROLE_USER`:
 
 ```java
 import org.springframework.http.MediaType;
@@ -786,45 +786,45 @@ void browserPostWithValidCsrfCanProceed() {
 }
 ```
 
-Điều kiện: `webTestClient` phải đi qua `SecurityWebFilterChain`/`CsrfWebFilter` thật hoặc test setup tương đương, không chỉ gọi handler. `mockUser` giúp kiểm tra authorization + CSRF, **không chứng minh** cookie/session fallback hay JWT decoder.
+Condition: `webTestClient` must pass through the real `SecurityWebFilterChain`/`CsrfWebFilter` or equivalent test setup, not call handlers directly. `mockUser` tests authorization + CSRF, **not** cookie/session fallback or JWT decoders.
 
 ### 16.1. Bearer-only regression test
 
-Với `/api/m2m/**`:
+For `/api/m2m/**`:
 
-- JWT hợp lệ đủ scope, không CSRF token: được phép theo hợp đồng bearer-only.
-- JWT sai/thiếu/thiếu scope: bị từ chối.
-- **WebSession/browser cookie hợp lệ**, không có bearer: phải bị từ chối.
-- Bearer sai và cookie hợp lệ: không được fallback sang cookie.
-- Browser cookie POST trên `/api/web/**` thiếu token: phải bị CSRF chặn.
+- Valid JWT with sufficient scope, no CSRF token: allowed per bearer-only contract.
+- Invalid/missing/insufficient-scope JWT: rejected.
+- **Valid WebSession/browser cookie**, no bearer: must be rejected.
+- Invalid bearer plus valid cookie: must not fall back to cookie.
+- Browser cookie POST on `/api/web/**` without token: must be blocked by CSRF.
 
-Không dùng chỉ `mockUser()` hay `mockJwt()` để chứng minh backend **không** chấp nhận cookie. Test đường session thực bằng WebTestClient có lưu/truyền cookie/session từ login flow hoặc fixture tích hợp đầy đủ.
+Never rely solely on `mockUser()` or `mockJwt()` to prove the backend rejects cookies. Test real session paths via WebTestClient holding/sending cookies/sessions from a login flow or full integration fixture.
 
-### 16.2. HSTS/headers qua proxy
+### 16.2. HSTS/headers through a proxy
 
-Một negative/positive test có thể xác minh HSTS phát từ tầng được sở hữu khi public URL HTTPS và không do header `X-Forwarded-Proto` **client tự khai** quyết định. Test qua Spring đơn thuần kiểm tra header writer; test qua proxy xác minh metadata đã được làm sạch.
+Positive/negative tests can verify HSTS emits from its owning layer on public HTTPS and is not governed by **client-declared** `X-Forwarded-Proto` headers. Testing through Spring alone checks the header writer; testing through a proxy proves metadata was sanitized.
 
-**CORS preflight** từ origin hợp lệ/không hợp lệ cần test riêng: OPTIONS và `Access-Control-Request-*` không đồng nghĩa POST đã vượt CSRF. Tránh suy mọi 403 là lỗi token.
+**CORS preflight** from allowed/disallowed origins needs separate tests: OPTIONS and `Access-Control-Request-*` do not mean POST bypasses CSRF. Avoid assuming every 403 is a token failure.
 
-## 17. Kiểm thử bảo mật qua edge thật
+## 17. Security testing through a real edge
 
-Ứng dụng có thể pass toàn bộ WebTestClient tests nhưng vẫn dễ bị host poisoning nếu edge chuyển tiếp header giả. Kiểm thử trực tiếp trên **staging do dự án sở hữu**, không trên hệ thống ngoài quyền.
+An application can pass every WebTestClient test yet remain vulnerable to host poisoning if the edge forwards forged headers. Test directly against **project-owned staging**, never unauthorized systems.
 
 ### 17.1. Positive test
 
 ```bash
-# Kiểm tra response công khai; kiểm tra Location và Set-Cookie nếu có.
+# Inspect public response; inspect Location and Set-Cookie if present.
 curl -i 'https://portal.example.test:8443/app/login'
 ```
 
-Kỳ vọng:
+Expectations:
 
-- Không lộ `webflux.internal:8080` trong redirect.
-- Scheme/host/port/prefix đúng.
-- Cookie flags và HSTS đúng policy tại browser-facing response.
-- CORS và CSRF vẫn hoạt động cho các route liên quan.
+- No `webflux.internal:8080` leaked in redirects.
+- Scheme/host/port/prefix are accurate.
+- Cookie flags and HSTS follow policy on browser-facing responses.
+- CORS and CSRF remain active for relevant routes.
 
-### 17.2. Negative tests chống header giả
+### 17.2. Negative tests against spoofed headers
 
 ```bash
 curl -i \
@@ -837,105 +837,105 @@ curl -i \
   'https://portal.example.test:8443/app/login'
 ```
 
-Proxy có thể **từ chối request** theo policy hoặc **ghi đè metadata** bằng giá trị canonical. Điều không được xảy ra:
+The proxy may **reject the request** per policy or **overwrite metadata** with canonical values. What must never happen:
 
-- `Location`/reset link chứa `attacker.example`.
-- Redirect rơi về HTTP hay port 8080 vì header giả.
-- URL được tạo theo prefix `/admin` do client tự chọn.
-- IP `127.0.0.1` làm request được cấp quyền nội bộ.
-- Request đi thẳng tới backend bypass trusted edge.
+- `Location`/reset links containing `attacker.example`.
+- Redirects dropping to HTTP or port 8080 from forged headers.
+- URLs built with the client-chosen `/admin` prefix.
+- IP `127.0.0.1` granting internal privileges.
+- Requests hitting the backend directly bypassing the trusted edge.
 
-**Test bổ sung:** gửi `Forwarded` và `X-*` mâu thuẫn, lặp header/mixed-case hoặc XFF nhiều phần tử. Edge phải normalize/từ chối theo policy; không để tầng A hiểu host khác tầng B.
+**Additional tests:** send conflicting `Forwarded` and `X-*`, duplicate/mixed-case headers, or multi-element XFF. The edge must normalize/reject per policy; never let layer A read a different host than layer B.
 
-### 17.3. Kiểm tra direct-origin access
+### 17.3. Checking direct-origin access
 
-Một kết nối từ nguồn **không được ủy quyền** tới cổng Reactor Netty phải bị security group/NetworkPolicy/mTLS ngăn. Một test thông qua CDN thành công không chứng minh backend không public. Hạ tầng nhiều đường vào (admin/health/internal ingress) cần có policy riêng theo độ tin cậy nguồn.
+Connections from **unauthorized sources** to the Reactor Netty port must be blocked by security groups/NetworkPolicies/mTLS. A passing test via CDN does not prove the backend is private. Multi-entry infrastructure (admin/health/internal ingress) needs separate policies per source trust level.
 
-### 17.4. Matrix nghiệm thu
+### 17.4. Acceptance matrix
 
-| Trường hợp | Kết luận cần chứng minh |
+| Case | Conclusion to prove |
 |---|---|
-| Trusted HTTPS edge, port 8443 | WebFlux khôi phục public scheme/host/port |
-| Reverse proxy strip `/app` | Redirect, route, cookie path và matcher đúng |
-| Client giả `X-Forwarded-Host` | Không đổi host/link/reset/redirect |
-| Client giả `Forwarded: proto` | Không điều khiển HTTPS/HSTS |
-| Client giả `X-Forwarded-Port` | Không làm thay public port |
-| Client giả `X-Forwarded-Prefix` | Không thay routing/public path trái policy |
-| Client giả XFF loopback | Không qua IP allowlist/rate limit nội bộ |
-| Nguồn trực tiếp không trusted | Backend không chấp nhận kết nối |
-| Proxy nhiều hop | Trusted chain được kiểm tra theo từng source |
-| CSRF browser POST | Token thiếu/sai bị chặn, token đúng đi tiếp |
-| Bearer-only API | Không chấp nhận WebSession cookie fallback |
-| CORS preflight | Origin/method/header/credentials theo allowlist |
-| OAuth callback | Redirect URI đúng external origin + prefix |
-| HSTS/CSP/headers | Header bảo vệ có mặt ở tầng đã thiết kế |
-| Header bất thường | Parser/edge policy không tạo ambiguity |
+| Trusted HTTPS edge, port 8443 | WebFlux restores public scheme/host/port |
+| Reverse proxy strips `/app` | Redirects, routes, cookie path, and matchers align |
+| Client spoofs `X-Forwarded-Host` | Does not alter hosts/links/resets/redirects |
+| Client spoofs `Forwarded: proto` | Does not control HTTPS/HSTS |
+| Client spoofs `X-Forwarded-Port` | Does not swap public port |
+| Client spoofs `X-Forwarded-Prefix` | Does not alter routing/public paths off policy |
+| Client spoofs loopback XFF | Does not pass internal IP allowlists/rate limits |
+| Direct untrusted source | Backend refuses connections |
+| Multi-hop proxy | Trusted chain verified per source |
+| Browser POST CSRF | Missing/wrong token blocked, valid token proceeds |
+| Bearer-only API | Rejects WebSession cookie fallback |
+| CORS preflight | Origin/method/header/credentials match allowlist |
+| OAuth callback | Redirect URI matches external origin + prefix |
+| HSTS/CSP/headers | Protective headers present at designed layer |
+| Unusual headers | Parser/edge policy creates no ambiguity |
 
-Không dùng một status 200/302/403 làm bằng chứng duy nhất; kiểm tra **Location, headers, selected chain và side effects**.
+Never treat a lone 200/302/403 status as sole proof; verify **Location, headers, selected chain, and side effects**.
 
-## 18. Chẩn đoán các lỗi thường gặp
+## 18. Diagnosing common failures
 
-### 18.1. `ForwardedHeaderTransformer` không được áp dụng
+### 18.1. `ForwardedHeaderTransformer` is not applied
 
-**Triệu chứng:** Request URI trong WebFlux vẫn là `http://webflux.internal:8080`.
+**Symptom:** Request URI in WebFlux stays `http://webflux.internal:8080`.
 
-Kiểm tra:
+Check:
 
-1. Ứng dụng thật sự chạy WebFlux/Reactive hay Servlet/MVC.
-2. `server.forward-headers-strategy` đã được nạp ở profile đúng chưa.
-3. Bean tên `forwardedHeaderTransformer` có được WebFlux infrastructure nhận diện không.
-4. Có auto-config và manual bean chồng nhau không.
-5. Edge có gửi đúng `Forwarded`/`X-Forwarded-Proto/Host/Port` không.
-6. Request có đi qua trusted proxy không, hay test đang gọi thẳng backend.
+1. Is the app truly running WebFlux/Reactive or Servlet/MVC?
+2. Is `server.forward-headers-strategy` loaded under the active profile?
+3. Is the bean named `forwardedHeaderTransformer` recognized by WebFlux infrastructure?
+4. Are auto-config and a manual bean colliding?
+5. Is the edge sending accurate `Forwarded`/`X-Forwarded-Proto/Host/Port`?
+6. Did requests traverse a trusted proxy, or are tests hitting the backend directly?
 
-Không chữa bằng tắt Spring Security hoặc viết một custom WebFilter tùy tiện.
+Never fix by disabling Spring Security or writing an ad-hoc custom WebFilter.
 
-### 18.2. URI đúng scheme nhưng thiếu port 8443
+### 18.2. URI has right scheme but misses port 8443
 
-Có thể proxy không gửi `X-Forwarded-Port`, framework ưu tiên `Forwarded: host` khác, hoặc URI builder đang bỏ cổng không mặc định. Kiểm tra cả `URI.getPort()` và absolute Location mà browser nhận; `https://portal.example.test` là origin khác `https://portal.example.test:8443`.
+The proxy may omit `X-Forwarded-Port`, the framework may prioritize `Forwarded: host` differently, or a URI builder may drop non-default ports. Inspect both `URI.getPort()` and browser-received absolute `Location`; `https://portal.example.test` is a different origin from `https://portal.example.test:8443`.
 
-### 18.3. `/app/app` xuất hiện trong redirect
+### 18.3. `/app/app` appears in redirects
 
-Có thể proxy chưa strip prefix nhưng transformer/app code còn thêm `X-Forwarded-Prefix`, hoặc cùng prefix được nối ở nhiều tầng. Xác minh request URI upstream và public, `getPath().contextPath()`, `pathWithinApplication()` và Location thực tế. Chỉ một tầng chịu trách nhiệm tạo prefix theo policy.
+The proxy may not be stripping the prefix while transformer/app code also applies `X-Forwarded-Prefix`, or multiple layers concatenate the prefix. Inspect upstream vs. public request URIs, `getPath().contextPath()`, `pathWithinApplication()`, and actual Location. Only one layer should create the prefix per policy.
 
-### 18.4. OAuth2/OIDC báo redirect URI mismatch
+### 18.4. OAuth2/OIDC reports redirect URI mismatch
 
-Sai scheme/host/port/prefix khi tạo `{baseUrl}` hoặc canonical host sai. Kiểm tra login flow qua public URL và callback đăng ký với IdP; không mở wildcard redirect URIs để chữa lỗi.
+Wrong scheme/host/port/prefix when building `{baseUrl}`, or wrong canonical host. Trace the login flow through the public URL and compare with the callback registered at the IdP; never open wildcard redirect URIs to hide the error.
 
-### 18.5. Browser login thành công rồi mất session
+### 18.5. Browser login succeeds then loses session
 
-Cookie `Secure`/`Domain`/`Path`/`SameSite` có thể sai khi host/prefix/redirect đổi, hoặc browser không gửi cookie trong request kế tiếp. Kiểm tra `Set-Cookie` công khai, `WebSession` lifecycle và CSRF token. Không tắt CSRF để làm request đi tiếp trong khi phiên bị mất.
+Cookie `Secure`/`Domain`/`Path`/`SameSite` may mismatch after host/prefix/redirect changes, or the browser may withhold cookies on the next request. Check public `Set-Cookie`, `WebSession` lifecycle, and CSRF tokens. Never disable CSRF to push requests through while sessions are broken.
 
-### 18.6. HSTS không được phát
+### 18.6. HSTS is not emitted
 
-Spring Security có thể không coi request là HTTPS vì transformer chưa chạy/hạ tầng gửi sai proto. Hoặc HSTS thuộc sở hữu TLS edge. Kiểm tra response public và tầng tạo header, không chỉ Spring internal response.
+Spring Security may not see HTTPS because the transformer did not run or infrastructure sent wrong proto. Or HSTS belongs to the TLS edge. Check the public response and header-emitting layer, not only Spring's internal response.
 
-### 18.7. CORS lỗi nhưng curl gọi được
+### 18.7. CORS errors in browser while curl succeeds
 
-CORS là quy tắc browser. URL redirect sai port hoặc origin frontend chưa có trong allowlist có thể gây lỗi. Kiểm tra preflight OPTIONS, allowed headers `X-CSRF-TOKEN`/`Authorization` khi cần, credentials và policy. Không nhầm CORS với CSRF.
+CORS is a browser rule. Redirects to the wrong port or missing frontend origins in allowlists can trigger errors. Check OPTIONS preflight, allowed headers `X-CSRF-TOKEN`/`Authorization` when required, credentials, and policy. Never confuse CORS with CSRF.
 
-### 18.8. 403 CSRF sau khi đổi prefix
+### 18.8. 403 CSRF after changing prefix
 
-Request có thể vào security chain khác, cookie/session thiếu hoặc token không khớp repository. Kiểm tra path sau proxy rewrite và cách framework transformer xử lý prefix, selected chain, browser cookie và CSRF header. Không tắt CSRF toàn API.
+Requests may enter a different security chain, miss cookies/sessions, or fail token repository matching. Inspect the post-rewrite path and how the framework transformer handles prefixes, selected chains, browser cookies, and CSRF headers. Never disable CSRF API-wide.
 
-### 18.9. Native Netty và framework cho kết quả khác
+### 18.9. Native Netty and framework produce different results
 
-Có thể do mức hỗ trợ/precedence `Forwarded` so với `X-*`, cách xử lý remote IP, prefix hoặc phiên bản server. Đừng bật cả hai để “bù”; chọn một strategy, đồng bộ edge và viết integration tests cho hành vi cần thiết.
+This can stem from `Forwarded` vs. `X-*` support/precedence, remote IP resolution, prefixes, or server versions. Never enable both to "compensate"; choose one strategy, align the edge, and write integration tests for required behavior.
 
-### 18.10. Header giả vượt qua staging
+### 18.10. Spoofed headers get past staging
 
-Edge có thể phản chiếu `$http_x_forwarded_host`, không strip RFC `Forwarded` hoặc backend public. Ưu tiên **sửa network + proxy**, sau đó chạy lại edge negative tests. `removeOnly` ở WebFlux không phải biện pháp thay thế cho một origin đang bị truy cập trực tiếp.
+The edge may reflect `$http_x_forwarded_host`, fail to strip RFC `Forwarded`, or expose the backend publicly. Prioritize **fixing network + proxy**, then re-run edge negative tests. `removeOnly` in WebFlux is not a substitute for shielding a directly reachable origin.
 
-## 19. Bài tập tình huống: đổi từ Servlet sang WebFlux sau ingress
+## 19. Case study: migrating from Servlet to WebFlux behind ingress
 
-Một nhóm chuyển service từ Spring MVC/Tomcat sang Spring WebFlux/Reactor Netty, giữ Nginx ingress:
+A team migrates a service from Spring MVC/Tomcat to Spring WebFlux/Reactor Netty, keeping the Nginx ingress:
 
 ```text
 Browser -> https://portal.example.test:9443/app/
         -> Nginx -> http://webflux.internal:8080/
 ```
 
-Trước đây service MVC dùng Tomcat `RemoteIpValve`. Sau migration, nhóm giữ:
+Previously, the MVC service used Tomcat `RemoteIpValve`. After migration, the team kept:
 
 ```yaml
 server:
@@ -946,7 +946,7 @@ server:
       protocol-header: x-forwarded-proto
 ```
 
-Và Nginx đang gửi:
+While Nginx sends:
 
 ```nginx
 proxy_set_header X-Forwarded-Host $http_x_forwarded_host;
@@ -954,63 +954,63 @@ proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
 proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 ```
 
-Các triệu chứng:
+Symptoms:
 
-- Redirect về `http://webflux.internal:8080/login`.
-- OAuth2 callback thiếu `:9443`/`/app`.
-- Header `X-Forwarded-Host: attacker.example` gây thay đổi một số absolute links.
-- Browser dùng session cookie nhận 403 khi POST do path/token sai.
-- Một thành phần rate limiter đọc IP `127.0.0.1` từ XFF.
+- Redirects point to `http://webflux.internal:8080/login`.
+- OAuth2 callbacks drop `:9443`/`/app`.
+- Header `X-Forwarded-Host: attacker.example` alters several absolute links.
+- Browsers using session cookies receive 403 on POST due to wrong path/token.
+- A rate-limiter component reads IP `127.0.0.1` from XFF.
 
-### 19.1. Câu hỏi
+### 19.1. Questions
 
-1. Vì sao không nên giữ Tomcat `server.tomcat.remoteip.*` như cấu hình chính cho Reactor Netty?
-2. Khi nào chọn WebFlux `framework`/`ForwardedHeaderTransformer` thay vì `native`?
-3. Proxy phải thay đổi điều gì trước khi WebFlux tin metadata?
-4. Những test nào chứng minh migration an toàn?
-5. Có nên tắt `csrf.disable()` để loại 403 sau migration không?
+1. Why shouldn't Tomcat `server.tomcat.remoteip.*` be kept as primary config for Reactor Netty?
+2. When should WebFlux `framework`/`ForwardedHeaderTransformer` be chosen over `native`?
+3. What must the proxy change before WebFlux trusts metadata?
+4. Which tests prove the migration is safe?
+5. Should `csrf.disable()` be used to eliminate post-migration 403s?
 
-### 19.2. Phân tích đáp án
+### 19.2. Reference analysis
 
-1. `server.tomcat.remoteip.*` nhắm tới Tomcat; WebFlux trên Reactor Netty có server adapter và hành vi native riêng. Không thể giả định property Tomcat còn có tác dụng tương đương.
-2. Chọn `framework` khi muốn Spring WebFlux xử lý URL/prefix theo cơ chế Spring và edge đã sanitize đúng. Chọn `native` chỉ khi tính năng/trust model của Reactive server đã được xác minh. Không chạy cả hai tùy tiện.
-3. Edge kiểm soát public Host/TLS/port, strip `Forwarded`/`X-*` từ client và xuất metadata canonical; bảo vệ backend khỏi direct-origin và quản lý trusted proxy ranges.
-4. Test scheme/host/9443/prefix, Location/OAuth callback, Set-Cookie/WebSession/HSTS, CORS preflight, CSRF POST thiếu/sai/đúng, cookie-only vào bearer chain, header spoofing và bypass backend.
-5. **Không.** 403 có thể do CSRF token/session/path khác sau proxy rewrite. Sửa đúng nguồn gây lỗi, giữ CSRF cho browser cookie routes; không disable CSRF toàn cục.
+1. `server.tomcat.remoteip.*` targets Tomcat; WebFlux on Reactor Netty has its own server adapter and native behavior. You cannot assume Tomcat properties remain equivalent.
+2. Choose `framework` when Spring WebFlux should process URLs/prefixes via Spring mechanisms and the edge sanitizes properly. Choose `native` only once Reactive server capabilities/trust models are verified. Never run both arbitrarily.
+3. The edge must control public Host/TLS/port, strip client `Forwarded`/`X-*`, and emit canonical metadata; protect the backend from direct-origin access and manage trusted proxy ranges.
+4. Test scheme/host/9443/prefix, Location/OAuth callbacks, Set-Cookie/WebSession/HSTS, CORS preflight, CSRF POST missing/invalid/valid, cookie-only against bearer chains, header spoofing, and backend bypass.
+5. **No.** 403s can stem from changed CSRF token/session/paths after proxy rewrites. Fix the actual root cause, keeping CSRF for browser cookie routes; never disable CSRF globally.
 
-**Kết luận tình huống:** Migration Servlet → Reactive là thay đổi **pipeline xử lý metadata** và **cơ chế server native**. Phải xác minh trust chain/proxy và WebFlux transformer bằng test, không sao chép property Tomcat rồi coi là tương đương.
+**Case conclusion:** Migrating Servlet → Reactive changes both the **metadata-processing pipeline** and **native server mechanics**. Verify proxy trust chains and the WebFlux transformer via tests rather than copying Tomcat properties assuming equivalence.
 
-## 20. Checklist trước khi merge và triển khai
+## 20. Pre-merge and pre-deployment checklist
 
-- [ ] Đã ghi external origin, base URL, public prefix và backend URI, gồm cổng khác 443 nếu có.
-- [ ] Đã phân biệt `Origin` caller, `Host` target, `Forwarded` và `X-Forwarded-*`, peer IP và principal.
-- [ ] Edge xác minh TLS/Host/vhost, strip/overwrite forwarded headers do client không đáng tin.
-- [ ] Backend không nhận direct-origin traffic ngoài trusted proxies/service identities.
-- [ ] Trusted-hop policy đúng khi có CDN/LB/ingress nhiều tầng.
-- [ ] Không dùng raw `X-Forwarded-For` hoặc IP đầu tiên để cấp quyền.
-- [ ] Chọn `server.forward-headers-strategy` là `framework`, `native` hoặc `none` theo mục tiêu thực.
-- [ ] Khi chọn `framework`, WebFlux có `ForwardedHeaderTransformer` phù hợp và không bị đăng ký trùng.
-- [ ] Không dùng Servlet `ForwardedHeaderFilter` hoặc Tomcat `RemoteIpValve` như API WebFlux.
-- [ ] Không giả định `native` trên Reactor Netty tương đương Tomcat về header/IP/prefix.
-- [ ] Nếu tự khai báo bean transformer, tên/registration được WebFlux infrastructure nhận diện.
-- [ ] Nếu dùng `setRemoveOnly(true)`, hiểu rằng URI không được khôi phục từ header và native processing trước đó có thể đã áp metadata.
-- [ ] Không có custom WebFilter đọc raw forwarding header để quyết định quyền/tenant/host chưa xác minh.
-- [ ] `Forwarded`/`X-*` từ edge nhất quán, không mâu thuẫn host/proto/port.
-- [ ] Đã test IPv6 literal, multiple values, port và prefix khi hạ tầng có các trường hợp đó.
-- [ ] URI scheme/host/port/prefix ở WebFlux phù hợp URL public mà browser dùng.
-- [ ] Không bị nhân đôi `/app` khi proxy rewrite và transformer cùng xử lý prefix.
-- [ ] SecurityWebFilterChain matcher được test với path thực sau forwarding.
-- [ ] OAuth2/OIDC redirect URI, login Location và absolute links dùng public hostname/port đã kiểm soát.
-- [ ] Cookie `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path` và WebSession lifecycle phù hợp public URL.
-- [ ] HSTS/CSP/headers được test ở tầng sở hữu, không mặc định đã bật đủ.
-- [ ] CORS allowlist xét `Origin` của frontend, không lấy forwarded host làm allowlist.
-- [ ] CSRF vẫn bắt buộc trên unsafe browser-cookie requests; tắt CSRF chỉ trong bearer-only chain được chứng minh không fallback.
-- [ ] WebTestClient chạy qua WebFlux transformer và security chain khi test các thuộc tính đó.
-- [ ] Có test tích hợp web server thật khi cần kiểm tra Boot configuration và native behavior.
-- [ ] Có test âm chống `Forwarded`/XFF/host/proto/port/prefix spoofing **qua edge thật**.
-- [ ] Có test chặn direct-origin bypass và nguồn không thuộc trusted CDN.
-- [ ] Không suy bảo mật chỉ từ 200/302/403; đã kiểm tra Location, Set-Cookie, filter/chain và side effect.
-- [ ] Log/tracing không ghi raw cookie, access JWT, CSRF token, signature hoặc secret.
-- [ ] Thay CDN/LB/ingress, TLS termination, Boot/Netty/Spring Security version hoặc browser client sẽ kích hoạt review lại.
+- [ ] External origin, base URL, public prefix, and backend URI are documented, including non-443 ports if any.
+- [ ] Caller `Origin`, target `Host`, `Forwarded` and `X-Forwarded-*`, peer IP, and principal are distinguished.
+- [ ] Edge validates TLS/Host/vhost and strips/overwrites untrusted client forwarded headers.
+- [ ] Backend accepts no direct-origin traffic outside trusted proxies/service identities.
+- [ ] Trusted-hop policy is accurate across multi-tier CDN/LB/ingress setups.
+- [ ] Raw `X-Forwarded-For` or the first IP is never used to grant permissions.
+- [ ] `server.forward-headers-strategy` is set to `framework`, `native`, or `none` per actual goals.
+- [ ] When choosing `framework`, WebFlux has the appropriate `ForwardedHeaderTransformer` with no duplicate registration.
+- [ ] Servlet `ForwardedHeaderFilter` or Tomcat `RemoteIpValve` are never used as WebFlux APIs.
+- [ ] `native` on Reactor Netty is never assumed identical to Tomcat for headers/IPs/prefixes.
+- [ ] If declaring the transformer bean manually, name/registration is recognized by WebFlux infrastructure.
+- [ ] If using `setRemoveOnly(true)`, it is understood URIs are not restored from headers and prior native processing may already have applied metadata.
+- [ ] No custom WebFilter reads raw forwarding headers to decide unverified permissions/tenants/hosts.
+- [ ] `Forwarded`/`X-*` from the edge are consistent without host/proto/port conflicts.
+- [ ] IPv6 literals, multi-value headers, ports, and prefixes are tested if used in infrastructure.
+- [ ] URI scheme/host/port/prefix in WebFlux match the public URL used by browsers.
+- [ ] `/app` is never duplicated when proxy rewrites and transformer both handle prefixes.
+- [ ] `SecurityWebFilterChain` matchers are tested against actual post-forwarding paths.
+- [ ] OAuth2/OIDC redirect URIs, login Locations, and absolute links use controlled public hostnames/ports.
+- [ ] `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path` cookies and WebSession lifecycles match public URLs.
+- [ ] HSTS/CSP/headers are tested at their owning layer rather than assumed active.
+- [ ] CORS allowlist evaluates frontend `Origin`, never deriving allowlists from forwarded hosts.
+- [ ] CSRF remains mandatory on unsafe browser-cookie requests; CSRF is disabled only in bearer-only chains proven free of fallback.
+- [ ] WebTestClient traverses the WebFlux transformer and security chain when testing those properties.
+- [ ] Real web server integration tests verify Boot configuration and native behavior when required.
+- [ ] Negative tests verify resistance against `Forwarded`/XFF/host/proto/port/prefix spoofing **through a real edge**.
+- [ ] Tests verify blocking direct-origin bypasses and non-trusted-CDN sources.
+- [ ] Security is never inferred from 200/302/403 alone; Location, Set-Cookie, filter/chain, and side effects are checked.
+- [ ] Logs/tracing omit raw cookies, access JWTs, CSRF tokens, signatures, and secrets.
+- [ ] Changing CDN/LB/ingress, TLS termination, Boot/Netty/Spring Security versions, or browser clients triggers re-review.
 
-**Ghi nhớ:** Trong WebFlux, `ForwardedHeaderTransformer` giúp `ServerHttpRequest` phản ánh **scheme, host, port và prefix công khai** mà browser sử dụng. **Nó không chứng minh các giá trị đó đáng tin.** Hãy dùng `server.forward-headers-strategy=framework` hoặc một chiến lược native được kiểm chứng, không đăng ký transformer trùng, và bảo đảm edge đã loại header giả cùng network boundary không cho bypass. Kiểm thử đủ ba tầng — **WebFlux request semantics, Spring Security behavior và proxy chống giả mạo** — để giữ redirect, OAuth2, cookie, HSTS, CORS, CSRF và authorization đúng khi triển khai Reactive.
+**Remember:** In WebFlux, `ForwardedHeaderTransformer` helps `ServerHttpRequest` reflect the **public scheme, host, port, and prefix** used by browsers. **It does not prove those values are trustworthy.** Use `server.forward-headers-strategy=framework` or a verified native strategy, avoid duplicate transformer registrations, and ensure the edge strips spoofed headers alongside a non-bypassable network boundary. Test all three layers—**WebFlux request semantics, Spring Security behavior, and anti-spoofing proxies**—to keep redirects, OAuth2, cookies, HSTS, CORS, CSRF, and authorization accurate in Reactive deployments.

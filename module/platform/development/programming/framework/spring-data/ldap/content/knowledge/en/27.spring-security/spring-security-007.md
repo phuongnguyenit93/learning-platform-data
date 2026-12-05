@@ -1,65 +1,65 @@
-# Phân biệt xác thực bind với so sánh thuộc tính mật khẩu trong Spring Security LDAP
+# Distinguishing Bind Authentication from Password Attribute Comparison in Spring Security LDAP
 
-Ứng dụng dùng **Spring Data LDAP** thường có hai nhu cầu khác nhau: truy cập dữ liệu directory bằng repository/`LdapTemplate` và xác thực người dùng đăng nhập. Phần truy cập dữ liệu ánh xạ các entry, DN, `objectClass` và thuộc tính sang Java; phần xác thực có thể giao cho **Spring Security LDAP**. Hai phần cùng dùng một LDAP directory nhưng **không có cùng cơ chế hoặc quyền truy cập**.
+Applications using **Spring Data LDAP** typically have two distinct needs: accessing directory data via repositories/`LdapTemplate` and authenticating logging-in users. The data-access part maps entries, DNs, `objectClass`, and attributes into Java; the authentication part can be delegated to **Spring Security LDAP**. Both parts share an LDAP directory, yet **they do not share the same mechanism or access permissions**.
 
-Trong Spring Security LDAP, hai chiến lược thường được nhắc đến là **bind authentication** và **password comparison**. Với bind authentication, directory trực tiếp kiểm tra mật khẩu khi client cố gắng đăng nhập bằng DN của người dùng. Với password comparison, một giá trị được so sánh với thuộc tính mật khẩu trong directory, bằng **LDAP Compare ở phía máy chủ** hoặc **đọc thuộc tính rồi so sánh trong ứng dụng**, tùy cấu hình.
+In Spring Security LDAP, two strategies are commonly discussed: **bind authentication** and **password comparison**. With bind authentication, the directory directly verifies the password when the client attempts to log in using the user's DN. With password comparison, a value is compared against a password attribute in the directory—either via **server-side LDAP Compare** or by **reading the attribute and comparing inside the application**, depending on configuration.
 
-Đây không chỉ là khác biệt về mã Java. Nó quyết định ai phải có quyền đọc/so sánh mật khẩu, nơi mật khẩu hoặc hash xuất hiện, cách xử lý password có salt ngẫu nhiên, khả năng áp dụng chính sách khóa/hết hạn tài khoản và rủi ro bảo mật. Trong đa số hệ thống muốn sử dụng **directory làm nguồn xác thực**, **bind authentication trên kết nối TLS được xác minh** là điểm khởi đầu phù hợp.
+This is not just a difference in Java code. It determines who must have permission to read or compare passwords, where passwords or hashes appear, how randomly salted passwords are handled, whether account lock/expiration policies apply, and what security risks arise. In most systems that use **the directory as the source of authentication**, **bind authentication over verified TLS** is the right starting point.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích chính xác **LDAP Bind**, **LDAP Compare** và **so sánh hash phía client** khác nhau thế nào.
-- Phân biệt **service-account bind** dùng cho `LdapTemplate`/repository với **user bind** để xác thực người đăng nhập.
-- Dùng `LdapBindAuthenticationManagerFactory` và `LdapPasswordComparisonAuthenticationManagerFactory` trong các trường hợp thích hợp.
-- Biết vì sao `UserDetailsService`/`PasswordEncoder` của xác thực mật khẩu lưu trong ứng dụng không đồng nghĩa cách LDAP bind hoạt động.
-- Hiểu giới hạn của LDAP Compare khi password được lưu bằng thuật toán có **salt ngẫu nhiên**, ví dụ SSHA hoặc bcrypt.
-- Cấu hình context dùng **LDAPS hoặc StartTLS bắt buộc**, tìm DN theo `uid` an toàn, không chấp nhận mật khẩu rỗng.
-- Đánh giá tác động của ACL, account policy, authority mapping, lỗi LDAP và replication tới xác thực.
-- Viết integration test với directory test, phân biệt “đăng nhập sai” với “không kết nối được LDAP”.
+- Explain accurately how **LDAP Bind**, **LDAP Compare**, and **client-side hash comparison** differ.
+- Distinguish a **service-account bind** used for `LdapTemplate`/repositories from a **user bind** used to authenticate a logging-in user.
+- Use `LdapBindAuthenticationManagerFactory` and `LdapPasswordComparisonAuthenticationManagerFactory` in appropriate scenarios.
+- Understand why `UserDetailsService`/`PasswordEncoder` for app-stored passwords does not reflect how LDAP bind works.
+- Understand the limits of LDAP Compare when passwords are stored using algorithms with **random salts**, such as SSHA or bcrypt.
+- Configure a context with **mandatory LDAPS or StartTLS**, resolve DNs by `uid` safely, and reject empty passwords.
+- Evaluate the impact of ACLs, account policies, authority mapping, LDAP errors, and replication on authentication.
+- Write integration tests against a test directory, distinguishing "invalid login" from "unable to reach LDAP".
 
-## 2. Bối cảnh: xác thực và đọc entry là hai trách nhiệm
+## 2. Context: Authentication and Reading Entries Are Two Responsibilities
 
-Một hệ thống web thường có ba luồng:
+A web system typically has three flows:
 
 ```mermaid
 flowchart TD
-    U["Người dùng nhập username/password"] --> S["Spring Security"]
-    S --> A{"Chiến lược LDAP authentication"}
-    A -->|Bind| B["Directory thử bind bằng DN của user"]
-    A -->|Password comparison| C["LDAP Compare hoặc đọc hash để so sánh"]
-    B --> R["Kết quả xác thực"]
+    U["User enters username/password"] --> S["Spring Security"]
+    S --> A{"LDAP authentication strategy"}
+    A -->|Bind| B["Directory attempts bind with user's DN"]
+    A -->|Password comparison| C["LDAP Compare or read hash to compare"]
+    B --> R["Authentication result"]
     C --> R
-    R --> P["Ánh xạ authorities / áp dụng authorization"]
-    D["Service nghiệp vụ"] --> L["Spring Data LDAP Repository / LdapTemplate"]
-    L --> E["Đọc / cập nhật directory bằng quyền service account"]
+    R --> P["Map authorities / apply authorization"]
+    D["Business service"] --> L["Spring Data LDAP Repository / LdapTemplate"]
+    L --> E["Read / update directory using service account permissions"]
 ```
 
-Trong sơ đồ:
+In the diagram:
 
-- **Authentication:** người gọi có chứng minh được danh tính được yêu cầu hay không?
-- **Authorization:** sau khi xác thực, người gọi được phép truy cập tài nguyên nào?
-- **Directory data access:** ứng dụng được phép đọc/ghi entry LDAP nào theo service account hoặc context đang sử dụng?
+- **Authentication:** has the caller proven the claimed identity?
+- **Authorization:** once authenticated, which resources may the caller access?
+- **Directory data access:** which LDAP entries may the application read or write under the active service account or context?
 
-Một tài khoản dịch vụ `cn=svc-directory-reader,ou=services,dc=example,dc=org` bind thành công **không chứng minh** request HTTP hiện tại là Alice. Ngược lại, xác thực Alice thành công cũng không có nghĩa ứng dụng được phép sửa mọi entry, đọc `userPassword` hoặc cấp vai trò quản trị cho Alice.
+A service account `cn=svc-directory-reader,ou=services,dc=example,dc=org` binding successfully **does not prove** the current HTTP request comes from Alice. Conversely, authenticating Alice successfully does not mean the application is allowed to modify arbitrary entries, read `userPassword`, or grant Alice administrative roles.
 
-### 2.1. Hai nghĩa dễ nhầm của “bind”
+### 2.1. Two Easily Confused Meanings of "Bind"
 
-| Tên thao tác/API | Mục đích |
+| Operation/API name | Purpose |
 | --- | --- |
-| **LDAP BindRequest** | Thiết lập trạng thái xác thực của một **kết nối** LDAP. |
-| **Simple bind** | Một dạng LDAP Bind sử dụng DN/tên bind và mật khẩu. Phải bảo vệ bằng TLS. |
-| **Bind authentication** trong Spring Security | Tìm/xác định DN người dùng rồi thử bind bằng **password người dùng nhập**. |
-| **Service-account bind** | Dùng DN/password của ứng dụng để tìm hoặc thao tác dữ liệu theo ACL. |
-| **`LdapTemplate.bind(Name, Object, Attributes)`** | Thêm một **entry LDAP mới** vào directory; không phải xác thực login. |
-| **`LdapTemplate.authenticate(...)`** | Một API Spring LDAP thực hiện kiểm tra thông tin xác thực; không tự thay thế toàn bộ pipeline Spring Security. |
+| **LDAP BindRequest** | Establishes the authentication state of an LDAP **connection**. |
+| **Simple bind** | A form of LDAP Bind using a DN/bind name and password. Must be protected with TLS. |
+| **Bind authentication** in Spring Security | Locates/resolves the user's DN and attempts a bind using the **user-entered password**. |
+| **Service-account bind** | Uses the application's DN/password to search or manipulate data according to ACLs. |
+| **`LdapTemplate.bind(Name, Object, Attributes)`** | Adds a **new LDAP entry** to the directory; not login authentication. |
+| **`LdapTemplate.authenticate(...)`** | A Spring LDAP API that verifies credentials; does not replace the full Spring Security pipeline. |
 
-Khi code nói “gọi `ldapTemplate.bind` để tạo người dùng”, đó là **thao tác CRUD**. Khi Spring Security nói “bind authentication”, đó là **kiểm chứng mật khẩu với máy chủ**.
+When code says "call `ldapTemplate.bind` to create a user", that is a **CRUD operation**. When Spring Security says "bind authentication", that is **verifying a password against the server**.
 
-## 3. Dữ liệu mẫu và tìm DN từ username
+## 3. Sample Data and Resolving a DN from a Username
 
-Giả sử directory có base DN:
+Suppose the directory has base DN:
 
 ```text
 dc=example,dc=org
@@ -70,7 +70,7 @@ dc=example,dc=org
     └── cn=svc-directory-reader
 ```
 
-Entry Alice:
+Alice's entry:
 
 ```ldif
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -84,9 +84,9 @@ sn: Nguyen
 mail: alice@example.org
 ```
 
-**Không đặt mật khẩu thật trong ví dụ LDIF được commit.** Trong directory test, có thể tạo password riêng qua công cụ quản trị LDAP hoặc cơ chế seed fixture an toàn. `userPassword` được schema/server quản lý theo chính sách cụ thể, có thể không đọc được bằng ứng dụng và không nhất thiết có dạng văn bản rõ.
+**Never place real passwords in committed LDIF examples.** In a test directory, provision separate passwords via LDAP admin tools or a secure fixture-seeding mechanism. `userPassword` is managed by the schema/server under specific policies, may not be readable by the application, and need not be stored in plaintext.
 
-Nếu người dùng gửi `username="alice"`, Spring Security cần biết DN tương ứng để bind:
+If a user submits `username="alice"`, Spring Security must know the corresponding DN to bind:
 
 ```text
 username alice
@@ -94,57 +94,57 @@ username alice
     +-- DN pattern: uid={0},ou=people
     |      -> uid=alice,ou=people,dc=example,dc=org
     |
-    +-- Hoặc tìm dưới ou=people bằng filter (uid={0})
-           -> lấy DN thực tế của entry phù hợp
+    +-- Or search under ou=people with filter (uid={0})
+           -> retrieve actual DN of the matching entry
 ```
 
-DN pattern đơn giản khi mọi account nằm dưới một OU và tên RDN theo quy ước. **User search** linh hoạt hơn khi DN có thể khác tên đăng nhập hoặc account nằm ở nhiều OU. Dù theo cách nào, phải hạn chế phạm vi tìm kiếm, dùng placeholder đúng API, kiểm tra tính duy nhất của danh tính và không tự nối chuỗi input thô thành LDAP filter.
+A DN pattern is simple when all accounts reside under one OU and follow a consistent RDN convention. **User search** is more flexible when DNs differ from login names or accounts span multiple OUs. Either way, constrain the search scope, use API-safe placeholders, verify identity uniqueness, and never concatenate raw input into an LDAP filter.
 
-## 4. Bind authentication: directory xác thực trực tiếp
+## 4. Bind Authentication: The Directory Authenticates Directly
 
-Quy trình logic:
+Logical flow:
 
 ```mermaid
 sequenceDiagram
-    participant Browser as Client HTTP
+    participant Browser as HTTP Client
     participant Sec as Spring Security
     participant Dir as LDAP Directory
     Browser->>Sec: username=alice, password
-    Sec->>Dir: Tìm DN của alice (nếu cấu hình user search)
+    Sec->>Dir: Search Alice's DN (if user search configured)
     Dir-->>Sec: uid=alice,ou=people,...
-    Sec->>Dir: Kết nối bảo mật + BindRequest DN/password
+    Sec->>Dir: Secure connection + BindRequest DN/password
     Dir-->>Sec: BindResponse success / invalidCredentials
-    Sec->>Sec: Tải thuộc tính/nhóm, ánh xạ authorities
-    Sec-->>Browser: Xác thực thành công / thất bại
+    Sec->>Sec: Load attributes/groups, map authorities
+    Sec-->>Browser: Authentication succeeded / failed
 ```
 
-**Điểm quan trọng:** Spring Security **không phải đọc `userPassword`**, không cần hash password do client gửi rồi so sánh với hash lưu trong directory. **LDAP server** quyết định password có hợp lệ theo cơ chế xác thực và chính sách của nó.
+**Key point:** Spring Security **does not have to read `userPassword`**, nor hash the client-supplied password to compare it against a stored directory hash. The **LDAP server** decides whether the password is valid according to its authentication mechanism and policies.
 
-Trong đa số triển khai directory, điều này giúp tận dụng:
+In most directory deployments, this lets you leverage:
 
-- Cơ chế kiểm tra password/hash của directory, không cần ứng dụng biết thuật toán lưu password.
-- Chính sách trạng thái account, khóa/hết hạn hoặc ràng buộc xác thực mà server thực thi **trên thao tác Bind**, tùy sản phẩm/cấu hình.
-- Giảm nhu cầu cấp quyền đọc password hash cho tài khoản dịch vụ.
-- Dễ tích hợp với schema/credential do directory đã quản lý.
+- The directory's native password/hash verification without the application needing to know the storage algorithm.
+- Account status, lockout/expiration policies, or authentication constraints enforced by the server **during the Bind operation**, depending on the product and configuration.
+- Reduced need to grant password-hash read permissions to a service account.
+- Smooth integration with schemas and credentials already managed by the directory.
 
-Tuy nhiên, bind authentication **không tự giải quyết** MFA, session management, rate limiting ở ứng dụng, phân quyền endpoint hay mọi quy tắc của một identity platform. Cần kết hợp Spring Security và chính sách riêng nếu hệ thống yêu cầu.
+However, bind authentication **does not solve everything by itself**: MFA, session management, application-level rate limiting, endpoint authorization, or full identity-platform rules must still be combined via Spring Security and dedicated policies when required.
 
-### 4.1. Vai trò của service account trong bind authentication
+### 4.1. Role of the Service Account in Bind Authentication
 
-Nếu dùng **user search**, ứng dụng thường cần một service account để thực hiện bước **tìm DN/thuộc tính người dùng**. Sau khi tìm được DN, việc kiểm tra password vẫn có thể được thực hiện bằng **user bind**.
+When using **user search**, the application typically needs a service account to perform the **DN/user attribute lookup** step. Once the DN is found, password verification can still be performed via **user bind**.
 
 ```text
-Service DN/password: tìm entry và nhóm theo quyền được cấp
-User DN/password:    kiểm tra khả năng đăng nhập của người dùng đó
+Service DN/password: locate entries and groups per granted permissions
+User DN/password:    verify that specific user's login credentials
 ```
 
-Không dùng password service account thay password người dùng rồi kết luận người dùng đăng nhập thành công. Không cần cấp quyền đọc `userPassword` cho service account chỉ để thực hiện bind authentication.
+Never substitute the service account's password for the user's password and conclude the user logged in. Never grant read access on `userPassword` to a service account purely to run bind authentication.
 
-## 5. Spring Security: cấu hình bind authentication
+## 5. Spring Security: Configuring Bind Authentication
 
-Các ví dụ Java dưới đây dựa trên mô hình **Spring Security LDAP phiên bản hiện đại** sử dụng `LdapBindAuthenticationManagerFactory`. Khi áp dụng, cần dùng phiên bản Spring Boot/Spring Security tương thích và phụ thuộc LDAP tương ứng.
+The Java examples below follow the **modern Spring Security LDAP** model using `LdapBindAuthenticationManagerFactory`. When applying them, match compatible Spring Boot/Spring Security versions and corresponding LDAP dependencies.
 
-Ví dụ Gradle DSL:
+Gradle DSL example:
 
 ```groovy
 dependencies {
@@ -154,9 +154,9 @@ dependencies {
 }
 ```
 
-**Lưu ý:** Spring Data LDAP phục vụ repository/ODM; `spring-security-ldap` bổ sung hỗ trợ xác thực LDAP trong Spring Security. Chỉ cài Spring Data LDAP không có nghĩa ứng dụng đã có một `AuthenticationManager` cho user login.
+**Note:** Spring Data LDAP handles repositories/ODM; `spring-security-ldap` adds LDAP authentication support to Spring Security. Installing Spring Data LDAP alone does not give the application an `AuthenticationManager` for user logins.
 
-### 5.1. Cấu hình context LDAP dùng LDAPS
+### 5.1. Configuring an LDAP Context Using LDAPS
 
 ```java
 package com.example.security;
@@ -176,8 +176,8 @@ public class DirectoryConnectionConfig {
             @Value("${app.ldap.reader-dn}") String readerDn,
             @Value("${app.ldap.reader-password}") String readerPassword) {
 
-        // Dùng constructor (List<String> urls, String baseDn):
-        // URL KHÔNG được kèm base DN trong phần path.
+        // Using constructor (List<String> urls, String baseDn):
+        // The URL must NOT include the base DN in its path.
         var source = new DefaultSpringSecurityContextSource(
                 List.of(url), base);
         source.setUserDn(readerDn);
@@ -187,7 +187,7 @@ public class DirectoryConnectionConfig {
 }
 ```
 
-Ví dụ cấu hình tương ứng:
+Corresponding configuration example:
 
 ```yaml
 app:
@@ -198,14 +198,14 @@ app:
     reader-password: ${LDAP_READER_PASSWORD}
 ```
 
-- `app.ldap.*` là **property do ứng dụng tự định nghĩa**, không phải tự động đồng nghĩa với `spring.ldap.*`.
-- `reader-password` phải đến từ secret manager/biến môi trường được cấp an toàn, không hardcode.
-- `ldaps://` yêu cầu JVM xác minh trust chain và hostname của LDAP server. Nếu dùng StartTLS, phải cấu hình chiến lược thực hiện TLS **trước user bind**, không chỉ đổi URL thành `ldap://`.
-- Ứng dụng có thể có thêm `ContextSource` dùng cho Spring Data LDAP. Khi nhiều bean cùng loại, cần khai báo `@Qualifier`/`@Primary` rõ ràng để authentication và repository không vô tình dùng nhầm tài khoản hoặc nhánh.
+- `app.ldap.*` are **application-defined properties**, not automatically equivalent to `spring.ldap.*`.
+- `reader-password` must come from a secret manager or securely injected environment variable—never hardcode it.
+- `ldaps://` requires the JVM to verify the LDAP server's trust chain and hostname. If using StartTLS, configure the TLS upgrade strategy **before user bind**, rather than merely switching the URL to `ldap://`.
+- The application may define another `ContextSource` for Spring Data LDAP. When multiple beans of the same type exist, declare `@Qualifier`/`@Primary` explicitly so authentication and repositories do not accidentally use the wrong account or branch.
 
-### 5.2. Cách A — Tạo DN theo pattern
+### 5.2. Approach A — Building the DN from a Pattern
 
-Khi mọi người dùng đều nằm dưới `ou=people` với RDN `uid=...`:
+When all users reside under `ou=people` with RDN `uid=...`:
 
 ```java
 package com.example.security;
@@ -228,13 +228,13 @@ public class BindAuthPatternConfig {
 }
 ```
 
-Với `base=dc=example,dc=org`, pattern `uid={0},ou=people` là **DN tương đối**: Alice có DN đầy đủ `uid=alice,ou=people,dc=example,dc=org`.
+With `base=dc=example,dc=org`, pattern `uid={0},ou=people` is a **relative DN**: Alice's full DN is `uid=alice,ou=people,dc=example,dc=org`.
 
-Chỉ dùng pattern khi quy tắc DN được đảm bảo. Nếu username và DN không tương ứng, hoặc entry có thể được di chuyển sang OU khác, user search thường thích hợp hơn.
+Use patterns only when the DN convention is guaranteed. If usernames and DNs do not align, or entries can move to other OUs, user search is usually preferable.
 
-### 5.3. Cách B — Tìm người dùng bằng filter
+### 5.3. Approach B — Locating the User with a Filter
 
-Thay **một bean `AuthenticationManager` của cách A**, không đăng ký cả hai cùng tên trong cùng một cấu hình:
+Replace **Approach A's single `AuthenticationManager` bean**; do not register both under the same name in the same configuration:
 
 ```java
 @Bean
@@ -247,18 +247,18 @@ AuthenticationManager authenticationManager(
 }
 ```
 
-Trong ví dụ này, `{0}` là placeholder do cơ chế Spring Security xử lý. **Không** viết:
+In this example, `{0}` is a placeholder processed by Spring Security. **Never** write:
 
 ```java
-// Sai: input người dùng có thể làm đổi cấu trúc LDAP filter.
+// Wrong: user input can alter the LDAP filter structure.
 String filter = "(uid=" + rawUsernameFromRequest + ")";
 ```
 
-Ứng dụng nên có **duy nhất một entry** phù hợp username theo quy tắc danh tính và xử lý trường hợp duplicate/không tìm thấy. Việc search thành công **chưa** đồng nghĩa xác thực thành công; sau khi có DN, vẫn cần **user bind với password người dùng**.
+The application should match **exactly one entry** per username under its identity policy and handle duplicate/not-found cases. A successful search **does not** mean authentication succeeded; after resolving the DN, a **user bind with the user's password** is still required.
 
-### 5.4. Gắn AuthenticationManager vào web security
+### 5.4. Wiring AuthenticationManager into Web Security
 
-Ví dụ Spring Security dùng HTTP Basic để minh họa một endpoint chỉ cho người đã xác thực:
+Spring Security example using HTTP Basic to demonstrate an endpoint restricted to authenticated users:
 
 ```java
 package com.example.security;
@@ -287,92 +287,92 @@ public class WebSecurityConfig {
 }
 ```
 
-Đây là ví dụ **authentication**, chưa cấu hình authority mapping theo group hay nghiệp vụ phân quyền cụ thể. HTTP Basic truyền credential trên mỗi request; **phải có HTTPS ở lớp HTTP** để bảo vệ credential từ browser/client tới ứng dụng, độc lập với LDAPS bảo vệ tuyến ứng dụng → directory. Nếu dùng session/OIDC/MFA cần cấu hình phù hợp, không mặc định Basic phù hợp mọi ứng dụng.
+This is an **authentication** example; it does not yet configure group-based authority mapping or business-specific authorization. HTTP Basic sends credentials on every request; **HTTPS at the HTTP layer is mandatory** to protect credentials from browser/client to the app, independently of LDAPS protecting app → directory. If using sessions, OIDC, or MFA, configure them appropriately rather than assuming Basic fits every application.
 
-## 6. Password comparison là gì?
+## 6. What Is Password Comparison?
 
-Chiến lược **password comparison** không thử đăng nhập **bằng DN của user** để kiểm tra password. Nó kiểm tra giá trị password người dùng cung cấp so với **thuộc tính mật khẩu** được directory lưu hoặc cung cấp cơ chế so sánh.
+The **password comparison** strategy does not attempt to log in **using the user's DN** to check the password. Instead, it checks the user-supplied password against a **password attribute** stored in the directory or via a comparison mechanism.
 
-Có **hai cách thực hiện khác nhau**:
+There are **two distinct ways** to execute this:
 
-| Cách | Nơi thực hiện so sánh | Ứng dụng có đọc hash/password attribute không? |
+| Approach | Where comparison runs | Does the app read the hash/password attribute? |
 | --- | --- | --- |
-| **Remote LDAP Compare** | Directory xử lý LDAP Compare operation đối với attribute/value. | **Không cần đọc giá trị attribute**; cần quyền Compare và cú pháp/matching rule phù hợp. |
-| **Local password-attribute comparison** | Ứng dụng đọc giá trị attribute rồi dùng `PasswordEncoder.matches(...)`. | **Có**; service account phải được phép đọc attribute/hash, làm tăng bề mặt rủi ro. |
+| **Remote LDAP Compare** | The directory executes an LDAP Compare operation on the attribute/value. | **Does not read the attribute value**; requires Compare permission and compatible syntax/matching rule. |
+| **Local password-attribute comparison** | The application reads the attribute value and calls `PasswordEncoder.matches(...)`. | **Yes**; the service account must be allowed to read the attribute/hash, increasing exposure surface. |
 
-Trong tài liệu Spring Security, `PasswordComparisonAuthenticator` hỗ trợ mô hình so sánh này. Cần **kiểm tra mode thực tế ở phiên bản đang dùng**; tên `password comparison` **không nói rõ** rằng dữ liệu được so tại server hay tại client.
+In Spring Security documentation, `PasswordComparisonAuthenticator` supports this comparison model. Always **verify the active mode in your exact version**; the name `password comparison` **does not specify** whether data is compared on the server or on the client.
 
 ### 6.1. Remote LDAP Compare
 
-Luồng logic:
+Logical flow:
 
 ```text
-Ứng dụng xác định DN người dùng
+Application resolves the user's DN
         |
         v
 LDAP CompareRequest:
     entry = uid=alice,ou=people,...
     attribute = userPassword
-    assertionValue = giá trị do client chuẩn bị
+    assertionValue = value prepared by client
         |
         v
-Directory trả compareTrue / compareFalse / lỗi
+Directory returns compareTrue / compareFalse / error
 ```
 
-Các điểm cần hiểu:
+Key points to understand:
 
-- Đây là **LDAP Compare operation**, **không phải BindRequest của Alice**.
-- Server có thể không cho tài khoản dịch vụ quyền Compare trên `userPassword`, hoặc không hỗ trợ so sánh theo cách mong muốn.
-- Một kết quả `compareTrue` cho một thuộc tính **không tự đảm bảo** đã áp dụng cùng chính sách tài khoản, khóa, hết hạn hay hạn chế login như trong Bind. Tùy loại directory và policy, kết quả có thể khác.
-- LDAP Compare cần giá trị assertion mà server có thể so với giá trị được lưu theo matching rule/cơ chế tương ứng. Nó **không tương đương** với việc gọi `PasswordEncoder.matches(raw, storedHash)`.
+- This is an **LDAP Compare operation**, **not Alice's BindRequest**.
+- The server might not grant the service account Compare permission on `userPassword`, or may not support comparison as expected.
+- A `compareTrue` result on an attribute **does not automatically guarantee** enforcement of the same account, lockout, expiration, or login restriction policies as a Bind. Behavior varies by directory product and policy.
+- LDAP Compare requires an assertion value that the server can match against the stored value under its matching rule/mechanism. It is **not equivalent** to calling `PasswordEncoder.matches(raw, storedHash)`.
 
-Đặc biệt, không thể giả định remote LDAP Compare hoạt động với password lưu bằng **hash có salt ngẫu nhiên**. Với bcrypt/SSHA, hash mỗi lần tính có thể khác do salt; nếu client không có salt/giá trị lưu và server chỉ áp dụng so sánh thông thường, nó không thể tạo một assertion hash giống giá trị cũ. Tài liệu Spring Security nêu rõ hạn chế của LDAP Compare đối với password dùng salt ngẫu nhiên.
+In particular, do not assume remote LDAP Compare works with passwords stored using **randomly salted hashes**. With bcrypt/SSHA, each hash computation differs because of the salt; if the client lacks the stored salt/value and the server only performs standard comparison, it cannot produce an assertion hash matching the stored one. Spring Security documentation explicitly notes LDAP Compare's limitation with randomly salted passwords.
 
-### 6.2. Local password comparison
+### 6.2. Local Password Comparison
 
-Luồng khác:
+Alternative flow:
 
 ```text
-Ứng dụng tìm entry Alice
+Application locates Alice's entry
         |
         v
-Service account đọc thuộc tính password/hash đã được phép đọc
+Service account reads the readable password/hash attribute
         |
         v
 PasswordEncoder.matches(rawPassword, storedHash)
         |
         v
-Ứng dụng kết luận có/không khớp
+Application decides match / mismatch
 ```
 
-Với hash có salt, local comparison **có thể** hoạt động nếu:
+With salted hashes, local comparison **can** work if:
 
-1. Thuộc tính password/hash có thể được đọc hợp lệ theo ACL.
-2. Giá trị lưu là dạng mà `PasswordEncoder` tương ứng hiểu được.
-3. Encoder dùng `matches(raw, encoded)`; không tính một hash mới rồi so chuỗi bằng nhau.
-4. Chính sách xác thực của ứng dụng chấp nhận trách nhiệm kiểm tra account status, reset, khóa, rotation và các yêu cầu khác.
+1. The password/hash attribute is legitimately readable under ACLs.
+2. The stored value is in a format understood by the corresponding `PasswordEncoder`.
+3. The encoder uses `matches(raw, encoded)`, rather than computing a new hash and checking string equality.
+4. The application's authentication policy assumes responsibility for checking account status, resets, lockouts, rotation, and other requirements.
 
-Đây là lựa chọn cần được **đánh giá bảo mật riêng**: cấp quyền đọc hash password cho một ứng dụng có thể làm tăng tác động khi ứng dụng bị xâm nhập; hash bị lộ vẫn có thể bị tấn công offline. Không dùng mặc định chỉ vì `bind` đang gặp lỗi ACL hoặc certificate.
+This option requires a **dedicated security review**: granting an application permission to read password hashes increases the impact if the application is compromised, and exposed hashes remain vulnerable to offline cracking. Never adopt it by default simply because `bind` hit an ACL or certificate error.
 
-### 6.3. Bảng so sánh ba trường hợp
+### 6.3. Comparison Table of the Three Approaches
 
-| Tiêu chí | Bind authentication | Remote LDAP Compare | Local compare |
+| Criterion | Bind authentication | Remote LDAP Compare | Local compare |
 | --- | --- | --- | --- |
-| Request xác minh | Bind bằng DN/password của user. | LDAP Compare trên thuộc tính password. | Đọc thuộc tính rồi so trong Java. |
-| Đọc hash từ LDAP | **Không cần.** | **Không cần.** | **Cần** hash/giá trị được phép đọc. |
-| Password encoder trong ứng dụng | Không cần để kiểm chứng password LDAP. | Có thể cần tạo giá trị assertion theo scheme; không dùng tùy ý với random salt. | Cần encoder tương thích định dạng đã lưu. |
-| Quyền của service account | Có thể cần Search, không cần đọc hash. | Cần quyền tìm user và Compare attribute. | Cần quyền tìm và **đọc** attribute/hash. |
-| Chính sách login của LDAP server | Bind thường là đường phù hợp nhất để server áp dụng chính sách đăng nhập. | Không được mặc định tương đương Bind. | Không tự áp dụng policy của Bind. |
-| Hash có salt ngẫu nhiên | Server có thể kiểm tra theo cơ chế của nó. | Không mặc định khả thi với so sánh hash thường. | Có thể dùng `matches` nếu đọc được hash và encoder đúng. |
-| Khuyến nghị khi directory là nguồn xác thực | **Thường ưu tiên.** | Chỉ dùng khi có contract server rõ ràng. | Chỉ dùng khi có lý do, ACL và kiểm toán thích hợp. |
+| Verification request | Bind with user's DN/password. | LDAP Compare on password attribute. | Read attribute then compare in Java. |
+| Read hash from LDAP | **Not needed.** | **Not needed.** | **Requires** readable hash/value. |
+| Password encoder in app | Not needed to verify LDAP password. | May need to format assertion per scheme; unreliable with random salts. | Requires encoder compatible with stored format. |
+| Service account permissions | May need Search; no hash read needed. | Needs user lookup and Compare on attribute. | Needs lookup and **read** on attribute/hash. |
+| LDAP server login policies | Bind is typically the primary path where the server enforces login policies. | Cannot be assumed equivalent to Bind. | Does not automatically enforce Bind policies. |
+| Randomly salted hashes | Server verifies using its own mechanism. | Not viable by default with standard hash compare. | Works with `matches` if hash is readable and encoder matches. |
+| Recommendation when directory is auth source | **Usually preferred.** | Use only with an explicit server contract. | Use only with clear justification, ACLs, and auditing. |
 
-## 7. Spring Security cấu hình password comparison
+## 7. Configuring Password Comparison in Spring Security
 
-Spring Security cung cấp `LdapPasswordComparisonAuthenticationManagerFactory` để tạo `AuthenticationManager` theo chiến lược comparison.
+Spring Security provides `LdapPasswordComparisonAuthenticationManagerFactory` to build an `AuthenticationManager` using the comparison strategy.
 
-### 7.1. Factory API được hỗ trợ
+### 7.1. Supported Factory API
 
-Ví dụ **minh họa cơ chế** theo mô hình Spring Security:
+Example **illustrating the API mechanism** in Spring Security:
 
 ```java
 import org.springframework.ldap.core.support.BaseLdapPathContextSource;
@@ -391,13 +391,13 @@ AuthenticationManager createComparisonManager(
 }
 ```
 
-**Chỉ minh họa API, không được sao chép như một cấu hình sẵn sàng chạy với bcrypt.** `appPasswordHash` là một **thuộc tính mở rộng giả định**, cần schema/objectClass/ACL riêng; `BCryptPasswordEncoder` chỉ tương thích khi dữ liệu được lưu ở đúng dạng hash nó hiểu. **Factory comparison có thể dùng LDAP Compare thay vì đọc giá trị để kiểm tra tại client**, trong khi hash bcrypt có salt ngẫu nhiên **không phù hợp với remote Compare thông thường**. Vì vậy phải xác nhận mode của `PasswordComparisonAuthenticator` và toàn bộ thiết kế trước khi sử dụng.
+**This only illustrates the API; do not copy it as a ready-to-run bcrypt setup.** `appPasswordHash` is a **hypothetical extension attribute** requiring its own schema/objectClass/ACLs; `BCryptPasswordEncoder` is compatible only when data is stored in the exact hash format it understands. **The comparison factory may use LDAP Compare rather than reading the value to check on the client**, whereas randomly salted bcrypt hashes **do not work with standard remote Compare**. Confirm `PasswordComparisonAuthenticator`'s mode and the full design before using it.
 
-Không dùng `NoOpPasswordEncoder` trong production chỉ vì một ví dụ tài liệu tối giản sử dụng nó. Không chuyển từ bind sang comparison và chấp nhận password lưu rõ để “cho nhanh”.
+Never use `NoOpPasswordEncoder` in production just because a minimal documentation snippet does. Never switch from bind to comparison and store plaintext passwords "to get it working quickly".
 
-### 7.2. Muốn local comparison thì phải cấu hình mode rõ ràng
+### 7.2. Enabling Local Comparison Requires Explicit Mode Configuration
 
-Khi tổ chức đã có thuộc tính **hash dành riêng cho ứng dụng** và cho phép service account đọc nó, có thể cấu hình `PasswordComparisonAuthenticator` để so giá trị được đọc:
+When an organization maintains a dedicated **application-specific hash attribute** and allows the service account to read it, `PasswordComparisonAuthenticator` can be configured to compare the read value:
 
 ```java
 package com.example.security;
@@ -428,43 +428,43 @@ public class LocalPasswordComparisonConfig {
 }
 ```
 
-Ví dụ sử dụng API dành cho các phiên bản Spring Security có `setUsePasswordAttrCompare(true)`. Không triển khai **`LocalPasswordComparisonConfig` đồng thời với `BindAuthPatternConfig`** thành hai bean `AuthenticationManager` cùng tên. Đây là **phương án thay thế** chỉ dùng khi đã chọn local comparison và xác minh:
+This example uses the API for Spring Security versions providing `setUsePasswordAttrCompare(true)`. Do not deploy **`LocalPasswordComparisonConfig` alongside `BindAuthPatternConfig`** as two `AuthenticationManager` beans with the same name. This is an **alternative** used only after deliberately selecting local comparison and verifying:
 
-- `appPasswordHash` được schema cho phép, chứa hash bcrypt đúng dạng, và có quyền đọc phù hợp.
-- Service account đủ quyền đọc **đúng thuộc tính** nhưng không cần quyền admin toàn directory.
-- Hash chỉ được dùng bên trong tiến trình xác thực, **không trả qua REST**, không log và không ánh xạ vào DTO trả khách.
-- Có cơ chế xác minh account status, password policy và đăng nhập thất bại theo yêu cầu hệ thống; **local compare không đồng nhất với LDAP user bind**.
-- Kết nối tới LDAP vẫn dùng TLS, vì hash bị đọc về client và cần được bảo vệ trên đường truyền.
+- `appPasswordHash` is permitted by schema, stores valid bcrypt hashes, and has appropriate read permissions.
+- The service account can read **only that attribute**, without directory-wide admin rights.
+- Hashes are used solely during authentication—**never returned via REST**, logged, or mapped into client DTOs.
+- Account status, password policies, and failed-login handling meet system requirements; **local compare is not equivalent to LDAP user bind**.
+- The LDAP connection still uses TLS, since hashes are fetched to the client and must be protected in transit.
 
-Nếu chỉ có `userPassword` do directory quản lý theo schema riêng, **không nên thay thế** bằng một thuộc tính `appPasswordHash` tùy ý rồi lưu hai nguồn password thiếu quy trình đồng bộ. Đó là một thiết kế danh tính mới với chi phí và rủi ro đáng kể.
+If only directory-managed `userPassword` exists under its own schema, **do not replace it** with an ad-hoc `appPasswordHash` attribute creating two unsynchronized password stores. That introduces a new identity design with substantial cost and risk.
 
-### 7.3. Khi nào không nên dùng local comparison?
+### 7.3. When Should Local Comparison Not Be Used?
 
-Ví dụ directory dùng `userPassword` với scheme `{SSHA}...`, không cho ứng dụng đọc hash, và server vẫn cho người dùng bind hợp lệ. Khi đó **bind authentication** là lựa chọn tự nhiên; đừng yêu cầu cấp quyền đọc hash chỉ để “dùng `PasswordEncoder` trong Java”.
+For example, the directory stores `userPassword` using `{SSHA}...`, blocks applications from reading hashes, and lets users bind normally. In that case, **bind authentication** is the natural choice; do not open hash-read permissions just to "use `PasswordEncoder` in Java".
 
-Nếu doanh nghiệp dùng Active Directory, chính sách tài khoản và tên đăng nhập có thể khác schema LDAP truyền thống. Spring Security có `ActiveDirectoryLdapAuthenticationProvider` cho những tình huống AD phổ biến; không mặc định `uid={0},ou=people` hoặc `userPassword` của OpenLDAP hoạt động y nguyên trên AD.
+If an enterprise uses Active Directory, account policies and login names may differ from traditional LDAP schemas. Spring Security offers `ActiveDirectoryLdapAuthenticationProvider` for common AD scenarios; do not assume OpenLDAP's `uid={0},ou=people` or `userPassword` works identically on AD.
 
-## 8. Mật khẩu có salt: vì sao so sánh bằng không giống `matches`?
+## 8. Salted Passwords: Why Equality Comparison Differs from `matches`
 
-Một hàm băm password hiện đại thường dùng salt riêng cho từng giá trị và tham số tính toán có chủ đích, ví dụ bcrypt.
+Modern password hashing functions use a unique per-value salt and deliberate work factors, such as bcrypt.
 
 ```text
-password:    "correct horse ..."          (chỉ mang tính minh họa)
-storedHash:  thuật toán + cost + salt + hash
+password:    "correct horse ..."          (for illustration only)
+storedHash:  algorithm + cost + salt + hash
 
 matches(rawPassword, storedHash) -> true/false
 ```
 
-Không nên làm:
+Never do this:
 
 ```java
-// Sai: BCrypt mỗi lần có thể chọn salt khác.
+// Wrong: BCrypt may pick a different salt on each call.
 boolean ok = new BCryptPasswordEncoder()
         .encode(rawPassword)
         .equals(storedHash);
 ```
 
-Nên dùng khi **thực sự có quyền đọc hash và chọn local comparison**:
+When you **genuinely have hash read permission and chose local comparison**, use:
 
 ```java
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -473,28 +473,28 @@ boolean ok = new BCryptPasswordEncoder()
         .matches(rawPassword, storedHash);
 ```
 
-Sự khác biệt:
+The difference:
 
-- `encode(...)` có thể tạo **hash khác** dù cùng password, do salt ngẫu nhiên.
-- `matches(...)` đọc cấu trúc hash đã lưu để sử dụng đúng salt/tham số.
-- **LDAP Compare** thông thường chỉ gửi một giá trị assertion để server so sánh thuộc tính; nó không tương đương với Java `matches(...)` hiểu thuật toán hash. Hành vi đặc biệt nếu server có hỗ trợ password verification qua Compare **phải được xác nhận theo tài liệu server**, không suy đoán.
-- **LDAP Bind** cho phép directory tự thực hiện xác minh password theo cơ chế lưu và chính sách của nó, không đòi hỏi Spring Security biết salt/hash.
+- `encode(...)` can produce a **different hash** for the same password because of the random salt.
+- `matches(...)` parses the stored hash structure to reuse the exact salt and parameters.
+- Standard **LDAP Compare** merely sends an assertion value for the server to match against an attribute; it is not equivalent to Java `matches(...)` understanding hash formats. Any special server-side password verification behavior via Compare **must be confirmed in server documentation**, never guessed.
+- **LDAP Bind** lets the directory verify passwords using its own storage mechanism and policies without Spring Security needing to know the salt or hash.
 
-**Tránh thiết kế đồng bộ hai bản password** (`userPassword` ở LDAP và `appPasswordHash` riêng) nếu không có nghiệp vụ, ownership và rotation rõ ràng. Sai lệch giữa hai bản có thể tạo lỗi đăng nhập và rủi ro thu hồi quyền.
+**Avoid maintaining two synchronized copies of passwords** (`userPassword` in LDAP and a separate `appPasswordHash`) without clear ownership, workflows, and rotation. Drift between the two causes login failures and revocation gaps.
 
-## 9. Mật khẩu rỗng, anonymous/unauthenticated bind và sai username
+## 9. Empty Passwords, Anonymous/Unauthenticated Bind, and Invalid Usernames
 
-LDAP có các dạng xác thực khác nhau. Trong một số trường hợp, DN không rỗng đi với password rỗng có thể được xử lý như **unauthenticated authentication** hoặc bị directory từ chối, chứ **không chứng minh** người dùng biết đúng mật khẩu.
+LDAP supports multiple authentication modes. In some servers, a non-empty DN paired with an empty password may be treated as an **unauthenticated authentication** or rejected by the directory—it **does not prove** the user knows the right password.
 
-Vì vậy:
+Therefore:
 
-1. **Từ chối password rỗng tại đầu vào**, bất kể thư viện/server có kiểm tra thêm hay không.
-2. Không dùng `password.trim()`: khoảng trắng đầu/cuối có thể là thành phần hợp lệ của password.
-3. Hạn chế/chuẩn hóa **username** theo chính sách ứng dụng, nhưng không tự sửa password.
-4. Không để username từ request trở thành DN/filter raw không escape.
-5. Khi trả lỗi đăng nhập, hạn chế thông tin phân biệt “username không tồn tại” và “sai mật khẩu” để giảm **account enumeration**.
+1. **Reject empty passwords at input validation**, regardless of whether libraries or servers perform additional checks.
+2. Never call `password.trim()`: leading or trailing spaces may be legitimate parts of a password.
+3. Validate/normalize **usernames** per application policy, but never alter passwords.
+4. Never let a request username enter a raw, unescaped DN or filter.
+5. On login errors, limit distinguishing details between "username does not exist" and "wrong password" to reduce **account enumeration**.
 
-Một lớp validation tối thiểu trước khi chuyển tới `AuthenticationManager`:
+Minimal validation layer before calling `AuthenticationManager`:
 
 ```java
 package com.example.security;
@@ -516,7 +516,7 @@ public class DirectoryLoginService {
         if (username == null
                 || !username.matches("[A-Za-z0-9._-]{1,64}")
                 || password == null || password.isEmpty()) {
-            throw new IllegalArgumentException("Thông tin đăng nhập không hợp lệ");
+            throw new IllegalArgumentException("Invalid login credentials");
         }
         return manager.authenticate(
                 UsernamePasswordAuthenticationToken.unauthenticated(
@@ -525,45 +525,45 @@ public class DirectoryLoginService {
 }
 ```
 
-Quy tắc username ASCII là **ví dụ**, không phải quy tắc LDAP chung. Nếu danh tính cho phép Unicode hoặc định dạng user principal khác, cần sửa validator theo hệ thống. `DirectoryLoginService` chỉ minh họa cách gọi `AuthenticationManager`; không tự tạo session/JWT, không quyết định roles và không thay cơ chế quản lý đăng nhập chính thức.
+The ASCII username regex is an **example**, not a universal LDAP rule. If identities allow Unicode or another user principal format, adjust the validator to match your system. `DirectoryLoginService` only demonstrates calling `AuthenticationManager`; it does not create sessions/JWTs, determine roles, or replace formal login management.
 
-## 10. Bảo mật đường truyền và quản lý credential
+## 10. Transport Security and Credential Management
 
-Ứng dụng có **hai chặng** phải được bảo vệ:
+The application has **two hops** that must be protected:
 
 ```text
 Client ----HTTPS----> Spring Security ----LDAPS/StartTLS----> LDAP Server
 ```
 
-Đối với LDAP simple bind:
+For LDAP simple bind:
 
-- Dùng `ldaps://` hoặc StartTLS **bắt buộc trước khi gửi password**.
-- Xác minh **CA/trust chain, hostname, hiệu lực chứng chỉ**; không dùng `TrustManager` chấp nhận mọi cert.
-- Mật khẩu service account lấy từ **secret manager/config bảo mật**, không commit trong source.
-- Không log request body, HTTP Authorization header, password, thuộc tính hash hoặc toàn bộ configuration đã resolve.
-- Khi server không sẵn sàng hoặc TLS handshake lỗi, **không** fallback sang LDAP plaintext.
-- Không để context bind bằng user credentials được dùng chung/pool sai khiến request A thừa hưởng danh tính B. Cấu hình connection pooling phải được kiểm thử theo semantics của Spring LDAP provider.
+- Require `ldaps://` or StartTLS **before sending any password**.
+- Verify **CA/trust chain, hostname, and certificate validity**; never use a `TrustManager` that accepts all certificates.
+- Load service account passwords from a **secret manager or secure config**, never committed to source control.
+- Never log request bodies, HTTP Authorization headers, passwords, hash attributes, or full resolved configurations.
+- When the server is unavailable or TLS handshake fails, **never** fall back to plaintext LDAP.
+- Never share/pool contexts bound with user credentials in a way that lets request A inherit request B's identity. Test connection pooling against Spring LDAP provider semantics.
 
-Trong **password comparison**, đường truyền TLS cũng bắt buộc: remote Compare có thể gửi dữ liệu mật khẩu/assertion, còn local compare kéo hash về ứng dụng. TLS không thay được **ACL** hoặc ngăn log/heap dump làm lộ dữ liệu.
+In **password comparison**, TLS is equally mandatory: remote Compare can transmit password/assertion data, while local compare pulls hashes into the application. TLS does not replace **ACLs** or prevent logs/heap dumps from leaking sensitive data.
 
-### 10.1. Quyền đọc và quyền so sánh là hai quyền khác nhau
+### 10.1. Read Permission and Compare Permission Are Different
 
-Directory có thể phân biệt quyền:
+Directories can distinguish permissions:
 
-| Quyền | Tác dụng |
+| Permission | Effect |
 | --- | --- |
-| Search/read entry thường | Tìm DN và đọc thuộc tính như `uid`, `cn`, `mail` khi được cấp. |
-| Compare trên password attribute | Cho phép LDAP Compare mà không cấp quyền đọc trực tiếp giá trị hash. |
-| Read password attribute/hash | Cho phép ứng dụng nhận hash/giá trị, có rủi ro bị lộ và kiểm tra offline. |
-| Write password | Quyền đặc biệt cần quy trình quản trị/đổi password, không nên có trong service đọc. |
+| Search/read normal entries | Locate DNs and read attributes like `uid`, `cn`, `mail` when granted. |
+| Compare on password attribute | Allows LDAP Compare without granting direct read access to the hash value. |
+| Read password attribute/hash | Allows the application to retrieve hashes/values, adding exposure and offline-cracking risk. |
+| Write password | Privileged operation requiring password-management workflows; should not exist on reader services. |
 
-Không cấp `read userPassword` cho tài khoản dịch vụ chỉ vì login qua bind. Nếu cần comparison, hãy xác minh server/provider có hỗ trợ đúng quyền đó và kiểm thử không làm lộ hash ra client.
+Never grant `read userPassword` to a service account if login uses bind. If comparison is required, confirm the server/provider supports the exact permission and test that hashes never leak to clients.
 
-## 11. Xác thực không đồng nghĩa phân quyền nhóm
+## 11. Authentication Does Not Equal Group Authorization
 
-Một `AuthenticationManager` trả thành công chỉ xác định rằng quá trình **xác thực** đã đạt tiêu chí đặt ra. Spring Security còn cần quyết định các **authorities**/roles dùng trong authorization.
+An `AuthenticationManager` returning successfully only confirms that **authentication** met its criteria. Spring Security must still resolve **authorities**/roles for authorization.
 
-Có thể cấu hình `LdapAuthoritiesPopulator` để tìm nhóm LDAP dựa trên DN của người dùng, ví dụ qua `groupOfNames.member`:
+`LdapAuthoritiesPopulator` can be configured to look up LDAP groups using the user's DN, for example via `groupOfNames.member`:
 
 ```java
 import org.springframework.ldap.core.support.BaseLdapPathContextSource;
@@ -579,43 +579,43 @@ LdapAuthoritiesPopulator authorities(
 }
 ```
 
-Mã trên là **minh họa một phương thức tạo populator**, chưa tự gắn vào `AuthenticationManager`. Có thể đăng ký bằng `factory.setLdapAuthoritiesPopulator(...)` với factory bind. Cần xác minh tên attribute, OU, quyền đọc, cách ánh xạ nhóm thành roles và cấu hình không cấp quyền admin ngoài ý muốn.
+The code above **illustrates a factory method for the populator** and is not yet wired into `AuthenticationManager`. Register it via `factory.setLdapAuthoritiesPopulator(...)` on the bind factory. Verify attribute names, OUs, read permissions, how groups map to roles, and that no unintended admin privileges are granted.
 
-**Nhóm lồng nhau không tự được xử lý trong mọi LDAP directory.** Một filter equality `(member=userDN)` thông thường chỉ tìm nhóm có thành viên trực tiếp. Nếu nghiệp vụ yêu cầu membership gián tiếp, cần triển khai/kiểm thử traversal an toàn hoặc chức năng chuyên biệt của server.
+**Nested groups are not handled automatically in every LDAP directory.** A standard equality filter `(member=userDN)` finds only groups with direct membership. If business rules require indirect membership, implement and test safe traversal or a server-specific feature.
 
-## 12. Kết quả lỗi: phân loại đúng trước khi phản hồi
+## 12. Error Outcomes: Classify Properly Before Responding
 
-| Tình huống | Bind authentication | Password comparison |
+| Situation | Bind authentication | Password comparison |
 | --- | --- | --- |
-| Username không tìm thấy | Không lấy được DN hoặc không bind được. | Không tìm được entry/thuộc tính cần compare. |
-| Password sai | Server trả kết quả bind không hợp lệ, thường `invalidCredentials (49)`. | `compareFalse` hoặc `PasswordEncoder.matches` trả false. |
-| Hash có salt ngẫu nhiên | Directory thường tự kiểm tra theo scheme. | Remote Compare có thể không phù hợp; local compare cần hash đọc được và encoder đúng. |
-| Account bị khóa/hết hạn | Phụ thuộc **chính sách Bind** của server. | Không chắc có cùng chính sách; cần kiểm tra rõ. |
-| Không đủ quyền đọc/compare | Có thể tìm DN không được hoặc quyền lookup bị hạn chế. | Thiếu `compare`/`read` cho attribute mật khẩu. |
-| TLS handshake thất bại | Không được gửi password. | Không được gửi giá trị so sánh hoặc đọc hash. |
-| Directory không sẵn sàng | Lỗi hạ tầng. | Lỗi hạ tầng. |
+| Username not found | Cannot obtain DN or cannot bind. | Cannot find entry/attribute to compare. |
+| Wrong password | Server returns invalid bind result, usually `invalidCredentials (49)`. | `compareFalse` or `PasswordEncoder.matches` returns false. |
+| Randomly salted hash | Directory verifies according to its scheme. | Remote Compare may be unsuitable; local compare needs readable hash and matching encoder. |
+| Account locked/expired | Depends on server **Bind policy**. | Not guaranteed to enforce the same policy; must be checked explicitly. |
+| Insufficient read/compare rights | DN lookup may fail or be restricted. | Lacks `compare`/`read` on password attribute. |
+| TLS handshake failed | Password must not be sent. | Comparison value must not be sent and hash must not be read. |
+| Directory unavailable | Infrastructure error. | Infrastructure error. |
 
-Trong Spring Security, lỗi xác thực có thể được chuẩn hóa thành `AuthenticationException` (ví dụ `BadCredentialsException`), nhưng không nên coi **mọi exception** là sai password. Lỗi mạng/TLS/ACL/schema cần được nhận diện để vận hành, đồng thời phản hồi client không tiết lộ chi tiết nhạy cảm.
+In Spring Security, authentication errors may be normalized into `AuthenticationException` (such as `BadCredentialsException`), yet **not every exception** should be treated operationally as a wrong password. Network, TLS, ACL, and schema failures must be distinguished for operations while keeping client responses free of sensitive details.
 
-Khi xử lý REST, ứng dụng có thể trả thông điệp chung cho credential sai và không cho biết username có tồn tại hay không. Với directory mất kết nối, cần theo dõi **availability** và báo lỗi dịch vụ phù hợp, không lặp vô hạn khiến tài khoản bị khóa.
+In REST handlers, return a generic message for invalid credentials without revealing whether the username exists. When the directory is unreachable, monitor **availability** and return an appropriate service error rather than retrying endlessly and locking accounts.
 
-## 13. Kiểm thử tích hợp với directory
+## 13. Integration Testing with a Directory
 
-Unit test mock `AuthenticationManager` hoặc `LdapTemplate` không chứng minh BindRequest đã được gửi, hash có đúng scheme, LDAP Compare có quyền hoặc TLS thực sự kiểm tra hostname. Hãy dùng một **directory test** có schema, fixture, service account và certificate riêng.
+Unit tests mocking `AuthenticationManager` or `LdapTemplate` do not prove that a `BindRequest` was sent, that hashes match the scheme, that LDAP Compare is permitted, or that TLS checks hostnames. Use a dedicated **test directory** with its own schema, fixtures, service accounts, and certificates.
 
-### 13.1. Fixture và quyền test
+### 13.1. Test Fixtures and Permissions
 
-Đề xuất:
+Recommended setup:
 
-- Suffix `dc=example,dc=org`, OU `ou=people` có Alice và Bob, người dùng được tạo bằng fixture an toàn.
-- Mật khẩu test của Alice lưu ở nguồn bí mật riêng, được directory test cấu hình phù hợp.
-- Service account có quyền tìm DN và những attribute cần thiết, **không có quyền đọc `userPassword`** trong test **bind**.
-- Một suite **so sánh mật khẩu** riêng với attribute/schema/ACL được thiết kế rõ, không “mở quyền” trên production.
-- TLS certificate test do CA test ký; JVM test có truststore đúng.
+- Suffix `dc=example,dc=org`, OU `ou=people` with Alice and Bob created via safe fixtures.
+- Alice's test password stored in a dedicated test secret source and configured in the test directory.
+- Service account allowed to search DNs and required attributes, **without read permission on `userPassword`** in **bind** tests.
+- A separate **password comparison** suite with explicitly designed attribute/schema/ACLs rather than "opening permissions" in production.
+- Test TLS certificate signed by a test CA; test JVM configured with the proper truststore.
 
-### 13.2. Kiểm thử thành công và sai mật khẩu
+### 13.2. Testing Valid and Invalid Passwords
 
-Ví dụ JUnit 5 gọi trực tiếp `AuthenticationManager`:
+JUnit 5 example invoking `AuthenticationManager` directly:
 
 ```java
 package com.example.security;
@@ -642,7 +642,7 @@ class LdapBindAuthenticationIT {
         String testPassword = System.getenv("LDAP_TEST_ALICE_PASSWORD");
         if (testPassword == null || testPassword.isEmpty()) {
             throw new IllegalStateException(
-                    "Thiếu secret dành riêng cho fixture test");
+                    "Missing secret dedicated for the test fixture");
         }
 
         Authentication success = manager.authenticate(
@@ -658,28 +658,28 @@ class LdapBindAuthenticationIT {
 }
 ```
 
-Ví dụ giả định profile `integration-test` trỏ tới directory test, có đủ cấu hình bind và password từ secret test. Test **không** chạy được trên directory chưa seed Alice hoặc trên server không khớp schema/ACL.
+This example assumes the `integration-test` profile points to a test directory with bind configuration and a test secret. The test **will not** pass against an unseeded directory or a server with mismatched schema/ACLs.
 
-### 13.3. Những test quan trọng hơn
+### 13.3. Additional Critical Tests
 
-| Kiểm thử | Điều cần xác minh |
+| Test case | What to verify |
 | --- | --- |
-| Bind đúng password | Authentication thành công, không cần quyền đọc hash. |
-| Bind sai password | Bị từ chối, không ghi password vào log. |
-| Password rỗng | Không được coi là authenticated do anonymous/unauthenticated bind. |
-| Sai username/chứa ký tự filter đặc biệt | Không LDAP injection, không account enumeration không cần thiết. |
-| Service account thiếu quyền đọc `userPassword` | Bind vẫn có thể xác thực nếu đọc DN/entry theo ACL. |
-| Local comparison bằng bcrypt | `matches` thành công với hash hợp lệ có salt, false với password khác. |
-| Remote Compare với hash có salt ngẫu nhiên | Xác minh limitation của provider; không mặc định nó hoạt động. |
-| ACL trên Compare hoặc Read | Phân biệt quyền compare và quyền đọc hash. |
-| Account bị khóa/hết hạn | Kiểm chứng chính sách **thực tế** của directory dưới cả hai chiến lược. |
-| TLS CA/hostname sai | Connection thất bại trước khi gửi password/hash. |
-| Directory timeout | Không ngụy trang thành sai password; có xử lý availability phù hợp. |
-| Hai user khác nhau trên connection pool | Không tái sử dụng user-bound context sai hoặc rò rỉ quyền giữa request. |
+| Bind with right password | Authentication succeeds without needing hash read permission. |
+| Bind with wrong password | Rejected; password never appears in logs. |
+| Empty password | Never treated as authenticated via anonymous/unauthenticated bind. |
+| Bad username / filter metacharacters | No LDAP injection, no unnecessary account enumeration. |
+| Service account lacks `userPassword` read | Bind still authenticates if DN/entry lookup is permitted by ACL. |
+| Local comparison with bcrypt | `matches` returns true for valid salted hash, false for wrong password. |
+| Remote Compare with randomly salted hash | Confirm provider limitation; never assume it works. |
+| ACLs on Compare vs. Read | Distinguish compare permission from hash read permission. |
+| Locked/expired account | Verify the directory's **actual** policy under both strategies. |
+| Invalid TLS CA/hostname | Connection fails before sending passwords or hashes. |
+| Directory timeout | Not disguised as wrong password; handled as availability failure. |
+| Two different users on connection pool | No mis-reused user-bound context or cross-request privilege leak. |
 
-### 13.4. Test cơ chế cục bộ với bcrypt không cần directory
+### 13.4. Testing Local Bcrypt Mechanics Without a Directory
 
-Một unit test **riêng** có thể chứng minh encoder `matches` xử lý salt:
+A **separate** unit test can demonstrate that `matches` handles salts:
 
 ```java
 package com.example.security;
@@ -702,88 +702,88 @@ class BcryptPasswordEncoderTest {
 }
 ```
 
-Đây **không** phải test password comparison qua LDAP: nó chỉ minh họa API `PasswordEncoder`. Cần integration test riêng để kiểm tra schema, quyền đọc hash, mapping attribute, TLS và Spring Security authentication provider.
+This is **not** a test of LDAP password comparison: it only demonstrates the `PasswordEncoder` API. Separate integration tests are still needed to verify schema, hash read permissions, attribute mapping, TLS, and the Spring Security authentication provider.
 
-## 14. Sai lầm thường gặp và cách sửa
+## 14. Common Mistakes and How to Fix Them
 
-| Sai lầm | Vì sao sai/nguy hiểm | Cách làm phù hợp |
+| Mistake | Why it is wrong/dangerous | Proper approach |
 | --- | --- | --- |
-| Đọc `userPassword` để tự kiểm tra dù directory cho phép user bind. | Tăng quyền và rủi ro lộ hash; không cần cho bind. | Ưu tiên `LdapBindAuthenticationManagerFactory`. |
-| Nhầm `LdapTemplate.bind(...)` là kiểm tra login. | Đây là thao tác tạo entry. | Dùng Spring Security LDAP authenticator hoặc API authenticate đúng mục đích. |
-| Dùng `NoOpPasswordEncoder` từ ví dụ tối giản trong production. | Dễ dẫn tới lưu/kiểm tra password rõ hoặc giả định sai. | Chọn cơ chế đúng; nếu local compare thì encoder mạnh và hash tương thích. |
-| Dùng `encode(raw).equals(storedHash)` với bcrypt. | Salt ngẫu nhiên làm hash mới khác hash đã lưu. | Dùng `matches(raw, storedHash)` khi local compare. |
-| Dùng remote Compare với bcrypt/SSHA mà không kiểm tra server. | Không thể suy ra cơ chế Compare kiểm chứng salted hash. | Dùng user bind hoặc một giải pháp có contract cụ thể. |
-| Tin `compareTrue` tương đương user login thành công. | LDAP Compare không tự bảo đảm chính sách Bind/account state. | Xác minh policy hoặc dùng Bind authentication. |
-| Gửi simple bind trên LDAP plaintext. | Password có thể lộ trên đường truyền. | Dùng LDAPS/StartTLS bắt buộc, xác minh TLS. |
-| Đưa password service account vào source code. | Rò rỉ qua Git/artifact/log. | Dùng secret manager và quyền tối thiểu. |
-| Chấp nhận password rỗng. | Có thể thành anonymous/unauthenticated bind. | Từ chối trước xác thực. |
-| Nối raw username vào filter hoặc DN. | LDAP injection, sai DN escaping. | Dùng Spring Security placeholders/query builder và chính sách username. |
-| Xác thực thành công là tự động có ROLE_ADMIN. | Authentication không quyết định role của ứng dụng. | Cấu hình authorities/group mapping theo policy. |
-| Bắt mọi lỗi thành BadCredentials. | Che khuất lỗi TLS/LDAP unavailable và gây vận hành sai. | Phân loại và ghi chẩn đoán an toàn. |
+| Reading `userPassword` to verify manually even though directory supports user bind. | Increases privilege and hash-leak risk; unnecessary for bind. | Prefer `LdapBindAuthenticationManagerFactory`. |
+| Confusing `LdapTemplate.bind(...)` with login checking. | That is an entry-creation operation. | Use Spring Security LDAP authenticators or the intended authenticate API. |
+| Using `NoOpPasswordEncoder` from minimal examples in production. | Leads to plaintext passwords or unsafe assumptions. | Pick the right mechanism; for local compare, use a strong encoder and matching hashes. |
+| Using `encode(raw).equals(storedHash)` with bcrypt. | Random salt produces a different hash from the stored one. | Use `matches(raw, storedHash)` during local compare. |
+| Using remote Compare with bcrypt/SSHA without checking server support. | Cannot assume Compare verifies salted hashes. | Use user bind or a solution with an explicit server contract. |
+| Treating `compareTrue` as equivalent to a successful user login. | LDAP Compare does not guarantee Bind/account-state policies. | Verify policies or use Bind authentication. |
+| Sending simple bind over plaintext LDAP. | Passwords can be intercepted on the wire. | Enforce LDAPS/StartTLS with TLS verification. |
+| Putting service account passwords in source code. | Leaks via Git, build artifacts, or logs. | Use a secret manager and least-privilege permissions. |
+| Accepting empty passwords. | Can trigger anonymous/unauthenticated binds. | Reject before authentication. |
+| Concatenating raw usernames into filters or DNs. | LDAP injection and invalid DN escaping. | Use Spring Security placeholders/query builders and username validation. |
+| Assuming successful auth grants `ROLE_ADMIN`. | Authentication does not decide application roles. | Configure authorities/group mapping per policy. |
+| Catching all errors as `BadCredentials`. | Hides TLS/LDAP unavailability and causes operational blind spots. | Classify errors and log safely. |
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-**Bài 1.** Một ứng dụng xác thực Alice bằng `LdapBindAuthenticationManagerFactory`. Nó có cần service account đọc `userPassword` để so khớp hash không?
+**Exercise 1.** An application authenticates Alice via `LdapBindAuthenticationManagerFactory`. Does it need a service account that can read `userPassword` to compare hashes?
 
-**Đáp án:** **Không.** Bind authentication giao việc kiểm tra password cho LDAP server bằng BindRequest dưới DN của Alice. Service account có thể cần quyền tìm DN/đọc thuộc tính liên quan nhưng không cần đọc hash chỉ để xác thực.
+**Answer:** **No.** Bind authentication delegates password verification to the LDAP server via a `BindRequest` under Alice's DN. The service account may need permission to locate DNs and read relevant attributes, but not to read hashes solely for authentication.
 
-**Bài 2.** LDAP Compare và LDAP Bind có phải cùng một thao tác LDAP không?
+**Exercise 2.** Are LDAP Compare and LDAP Bind the same LDAP operation?
 
-**Đáp án:** **Không.** Bind thiết lập trạng thái xác thực cho connection. Compare đánh giá một attribute assertion trên entry; `compareTrue` không mặc định áp dụng mọi chính sách đăng nhập như user bind.
+**Answer:** **No.** Bind sets the authentication state of a connection. Compare evaluates an attribute assertion on an entry; `compareTrue` does not automatically enforce all login policies like a user bind.
 
-**Bài 3.** Directory lưu bcrypt hash có salt ngẫu nhiên. Vì sao không thể lấy `encoder.encode(rawPassword)` rồi so bằng với hash đã lưu?
+**Exercise 3.** The directory stores randomly salted bcrypt hashes. Why can't you compute `encoder.encode(rawPassword)` and compare equality with the stored hash?
 
-**Đáp án:** Vì `encode` dùng salt mới nên hash mới thường khác. `PasswordEncoder.matches(raw, storedHash)` sử dụng salt/tham số trong hash đã lưu. Với remote LDAP Compare, không được mặc định server có thể làm công việc tương tự.
+**Answer:** Because `encode` generates a fresh salt, so the new hash usually differs. `PasswordEncoder.matches(raw, storedHash)` extracts the salt and parameters from the stored hash. For remote LDAP Compare, do not assume the server can do the same automatically.
 
-**Bài 4.** Service account được phép tìm Alice nhưng bị cấm đọc `userPassword`. Chọn chiến lược nào nếu directory vẫn cho Alice bind với mật khẩu đúng?
+**Exercise 4.** The service account may search Alice, yet is forbidden from reading `userPassword`. Which strategy should you choose if the directory lets Alice bind with her valid password?
 
-**Đáp án:** **Bind authentication** là lựa chọn phù hợp. Không mở quyền đọc hash chỉ để chuyển sang local comparison.
+**Answer:** **Bind authentication** is the right choice. Do not open hash read access merely to switch to local comparison.
 
-**Bài 5.** `spring.ldap.base=dc=example,dc=org` hoặc ContextSource có base này; user DN pattern `uid={0},ou=people` tạo DN nào với username `alice`?
+**Exercise 5.** `spring.ldap.base=dc=example,dc=org` (or a ContextSource with that base); which DN does user DN pattern `uid={0},ou=people` produce for username `alice`?
 
-**Đáp án:** `uid=alice,ou=people,dc=example,dc=org`, miễn cấu hình `BaseLdapPathContextSource` và quy tắc DN phù hợp.
+**Answer:** `uid=alice,ou=people,dc=example,dc=org`, assuming a properly configured `BaseLdapPathContextSource` and matching DN structure.
 
-**Bài 6.** Một ứng dụng chuyển từ bind sang local password comparison. Nó cần kiểm tra thêm những gì ngoài kết quả `matches`?
+**Exercise 6.** An application switches from bind to local password comparison. What else must it check besides the `matches` result?
 
-**Đáp án:** Quyền đọc hash, định dạng hash/encoder, TLS, xử lý trạng thái account/khóa/hết hạn, logging, dữ liệu nhạy cảm, chính sách đổi password và giới hạn login. Local comparison không tự tái hiện mọi chính sách Bind.
+**Answer:** Hash read permissions, hash format/encoder compatibility, TLS, account status/lockout/expiration handling, logging, sensitive data protection, password-change policies, and login rate limiting. Local comparison does not replicate all Bind policies automatically.
 
-**Bài 7.** Tài khoản directory bị khóa nhưng local `matches` vẫn trả `true`. Có nên cho đăng nhập không?
+**Exercise 7.** A directory account is locked, yet local `matches` still returns `true`. Should login be allowed?
 
-**Đáp án:** Không được coi `matches` đơn thuần là bằng chứng đủ. Ứng dụng phải áp dụng chính sách account status được xác định rõ; đây là một lý do quan trọng để ưu tiên user bind khi directory chịu trách nhiệm xác thực.
+**Answer:** Never treat `matches` alone as sufficient proof. The application must enforce an explicit account-status policy; this is a major reason to prefer user bind when the directory owns authentication.
 
-**Bài 8.** Khi xác thực Alice với password sai, TLS handshake cũng thất bại. Ứng dụng có được suy ra password sai không?
+**Exercise 8.** When authenticating Alice with a wrong password, the TLS handshake also fails. Can the application conclude the password was wrong?
 
-**Đáp án:** Không. Kết nối bảo mật chưa thiết lập, nên directory có thể chưa nhận yêu cầu xác thực. Đây là lỗi hạ tầng/TLS, phải chẩn đoán riêng và không fallback sang plaintext.
+**Answer:** No. No secure connection was established, so the directory may never have received the authentication request. This is an infrastructure/TLS error that must be diagnosed separately without falling back to plaintext.
 
-## 16. Checklist trước khi sử dụng production
+## 16. Pre-Production Checklist
 
-- [ ] Đã quyết định **Bind** hay **Compare** theo chính sách directory, không chỉ vì API nào dễ viết hơn.
-- [ ] Nếu dùng Bind, không yêu cầu quyền đọc `userPassword` và không thực hiện so hash trong ứng dụng.
-- [ ] Nếu dùng Compare, đã xác nhận đó là **remote LDAP Compare** hay **local attribute comparison**.
-- [ ] Nếu local compare, thuộc tính/hash đúng scheme, `PasswordEncoder.matches` tương thích, ACL chỉ cho quyền thật sự cần thiết.
-- [ ] Đã kiểm tra login policy: account khóa/hết hạn, MFA/step-up nếu có, giới hạn thử và khả năng thu hồi.
-- [ ] HTTP dùng HTTPS; LDAP dùng LDAPS hoặc StartTLS bắt buộc, xác minh certificate/hostname.
-- [ ] Không nhận password rỗng và không sửa password bằng `trim()`.
-- [ ] Username → DN được xử lý an toàn bằng pattern/query placeholder, có scope và bảo đảm tính duy nhất.
-- [ ] Service account và user authentication tách biệt; thông tin bí mật không xuất hiện trong repo/log/REST response.
-- [ ] Authorization dựa trên authorities/policy, không mặc định mọi người đã bind đều có quyền giống nhau.
-- [ ] Test đúng/sai mật khẩu, sai CA, thiếu quyền read/compare, khóa account, mất directory và connection pooling.
+- [ ] Decided between **Bind** and **Compare** based on directory policy, not merely API convenience.
+- [ ] If using Bind, no `userPassword` read permission is requested and no hash comparison runs in the application.
+- [ ] If using Compare, confirmed whether it is **remote LDAP Compare** or **local attribute comparison**.
+- [ ] If using local compare, attribute/hash matches the scheme, `PasswordEncoder.matches` is compatible, and ACLs grant only strictly needed access.
+- [ ] Checked login policies: locked/expired accounts, MFA/step-up if applicable, attempt limits, and revocation.
+- [ ] HTTP uses HTTPS; LDAP enforces LDAPS or StartTLS with certificate/hostname verification.
+- [ ] Empty passwords are rejected and passwords are never modified with `trim()`.
+- [ ] Username → DN mapping uses safe patterns/query placeholders with constrained scope and guaranteed uniqueness.
+- [ ] Service account and user authentication are separated; secrets never appear in repos, logs, or REST responses.
+- [ ] Authorization relies on authorities/policies rather than assuming all bound users share identical rights.
+- [ ] Tested valid/wrong passwords, bad CAs, missing read/compare permissions, locked accounts, directory outages, and connection pooling.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Bind authentication:** directory trực tiếp xác minh username/DN và password bằng BindRequest. Ứng dụng **không cần đọc password/hash**.
-- **Password comparison** có hai biến thể: **LDAP Compare phía server** hoặc **đọc thuộc tính rồi `PasswordEncoder.matches` tại client**.
-- **Remote Compare không mặc định dùng được với hash có salt ngẫu nhiên**; local compare có thể kiểm tra nếu đọc được hash và biết encoder, nhưng tăng quyền và trách nhiệm bảo mật.
-- **Compare thành công không nhất thiết tương đương Bind thành công** về trạng thái account, chính sách khóa, expiry hoặc yêu cầu xác thực.
-- `LdapBindAuthenticationManagerFactory` và `LdapPasswordComparisonAuthenticationManagerFactory` phục vụ hai chiến lược khác nhau; kiểm tra mode/khả năng từng phiên bản.
-- **Service-account bind** để đọc/ghi LDAP không phải **user bind** để đăng nhập; `LdapTemplate.bind(...)` lại là **thêm entry**, không phải thao tác xác thực.
-- **TLS, ACL, filter an toàn, secret management, authority mapping và integration test** là các yêu cầu độc lập nhưng bổ sung cho nhau.
+- **Bind authentication:** the directory directly verifies the username/DN and password via a `BindRequest`. The application **does not need to read passwords or hashes**.
+- **Password comparison** has two variants: **server-side LDAP Compare** or **reading the attribute and calling `PasswordEncoder.matches` on the client**.
+- **Remote Compare does not work by default with randomly salted hashes**; local compare can verify them if hashes are readable and the encoder matches, at the cost of broader permissions and security responsibility.
+- **A successful Compare does not necessarily equal a successful Bind** with respect to account status, lockouts, expiration, or authentication policies.
+- `LdapBindAuthenticationManagerFactory` and `LdapPasswordComparisonAuthenticationManagerFactory` serve two distinct strategies; check the mode and capabilities in your exact version.
+- A **service-account bind** for LDAP reads/writes is not a **user bind** for login; meanwhile, `LdapTemplate.bind(...)` **adds an entry**, not authentication.
+- **TLS, ACLs, safe filters, secret management, authority mapping, and integration tests** are independent requirements that reinforce one another.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html): bind authentication, password comparison, tìm DN và authorities.
-- [Spring Security API — LdapBindAuthenticationManagerFactory](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/ldap/LdapBindAuthenticationManagerFactory.html): tạo `AuthenticationManager` dùng user bind.
-- [Spring Security API — LdapPasswordComparisonAuthenticationManagerFactory](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/ldap/LdapPasswordComparisonAuthenticationManagerFactory.html): tạo authentication manager dùng password comparison.
-- [Spring Security API — PasswordComparisonAuthenticator](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/ldap/authentication/PasswordComparisonAuthenticator.html): LDAP Compare, `setUsePasswordAttrCompare` và giới hạn salted hash.
-- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513.html): các dạng Bind và yêu cầu bảo vệ credential.
-- [RFC 4511 — Lightweight Directory Access Protocol](https://www.rfc-editor.org/rfc/rfc4511.html): Bind, Compare và kết quả của LDAP operation.
+- [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html): bind authentication, password comparison, DN resolution, and authorities.
+- [Spring Security API — LdapBindAuthenticationManagerFactory](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/ldap/LdapBindAuthenticationManagerFactory.html): creating an `AuthenticationManager` using user bind.
+- [Spring Security API — LdapPasswordComparisonAuthenticationManagerFactory](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/ldap/LdapPasswordComparisonAuthenticationManagerFactory.html): creating an authentication manager using password comparison.
+- [Spring Security API — PasswordComparisonAuthenticator](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/ldap/authentication/PasswordComparisonAuthenticator.html): LDAP Compare, `setUsePasswordAttrCompare`, and salted hash limitations.
+- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513.html): Bind variants and credential protection requirements.
+- [RFC 4511 — Lightweight Directory Access Protocol](https://www.rfc-editor.org/rfc/rfc4511.html): Bind, Compare, and LDAP operation results.

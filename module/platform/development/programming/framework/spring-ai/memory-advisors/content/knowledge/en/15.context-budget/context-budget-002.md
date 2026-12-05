@@ -1,165 +1,165 @@
-# Ước lượng số token trước khi gửi yêu cầu tới mô hình
+# Estimating Token Count Before Sending a Request to the Model
 
-Trong module **SPRING_AI_MEMORY_ADVISORS**, bộ nhớ hội thoại giúp một trợ lý Spring AI nhớ thông tin giữa các lượt. Nhưng chính ngữ cảnh được bổ sung bởi `ChatMemory`, `ChatMemoryRepository` và các `Advisor` của `ChatClient` cũng tiêu thụ token. Nếu chỉ cấu hình `MessageWindowChatMemory.maxMessages(20)` rồi mặc định cho rằng prompt “không quá dài”, ứng dụng có thể vượt cửa sổ ngữ cảnh của mô hình, gặp lỗi từ nhà cung cấp hoặc phát sinh chi phí ngoài dự kiến.
+In the **SPRING_AI_MEMORY_ADVISORS** module, conversation memory helps a Spring AI assistant remember information across turns. However, the very context injected by `ChatMemory`, `ChatMemoryRepository`, and `ChatClient` `Advisor`s also consumes tokens. If you only configure `MessageWindowChatMemory.maxMessages(20)` and assume the prompt is “not too long,” the application can exceed the model's context window, encounter provider errors, or incur unexpected costs.
 
-Bài học thuộc chương **Ngân sách ngữ cảnh**, tập trung vào câu hỏi: **làm thế nào ước lượng số token *trước khi* gửi request tới LLM, quyết định phần nào được giữ, và đối chiếu với số token thực tế sau khi model trả lời?**
+This lesson belongs to the **Context Budget** chapter and focuses on the question: **how do you estimate the token count *before* sending a request to the LLM, decide what to keep, and reconcile it with the actual token count after the model responds?**
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt *token đầu vào*, *token dự trữ cho đầu ra*, *context window* và *token thực tế được tính phí*.
-- Tính ngân sách theo thành phần: system prompt, câu hỏi mới, chat history, RAG, tool definitions, tool results và overhead giao thức.
-- Sử dụng `TokenCountEstimator`/`JTokkitTokenCountEstimator` của Spring AI để ước lượng phần văn bản trước request; biết lúc nào ước lượng không đủ chính xác.
-- Thiết kế chính sách cắt lượt cũ, thu gọn tài liệu truy xuất, tóm tắt và từ chối request nếu vẫn vượt mức.
-- Đo usage qua `ChatResponse`, điều chỉnh biên an toàn và lập kế hoạch Session Memory khi chuyển sang Spring AI 2.1.
+- Distinguish *input tokens*, *output reserve tokens*, *context window*, and *actual billed tokens*.
+- Calculate a budget by component: system prompt, new question, chat history, RAG, tool definitions, tool results, and protocol overhead.
+- Use Spring AI's `TokenCountEstimator`/`JTokkitTokenCountEstimator` to estimate text before a request; recognize when estimation is insufficiently accurate.
+- Design policies to drop old turns, condense retrieved documents, summarize, and reject a request if it still exceeds the limit.
+- Measure usage via `ChatResponse`, calibrate safety margins, and plan for Session Memory when migrating to Spring AI 2.1.
 
-> **Phạm vi:** ví dụ dựa trên API Spring AI 1.x–2.1 và các tài liệu chính thức ở cuối bài. Từ **Spring AI 2.1.0**, `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` đã deprecated, dự kiến loại bỏ ở 3.0.0; `Session Memory` cung cấp cơ chế cửa sổ/compaction theo ước lượng token. Bản thân token limit, cách tokenize, chi phí và format gửi model **phụ thuộc model/provider cụ thể**, không có một con số đúng cho tất cả.
+> **Scope:** examples are based on Spring AI 1.x–2.1 APIs and the official documentation listed at the end. Starting in **Spring AI 2.1.0**, `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` are deprecated and scheduled for removal in 3.0.0; `Session Memory` provides windowing/compaction mechanisms based on token estimation. Token limits, tokenization rules, pricing, and wire formats **depend on the specific model/provider**; there is no single number valid for all models.
 
-## 1. Token và context window: điều phải biết trước tiên
+## 1. Tokens and Context Window: What You Must Know First
 
-**Token** là đơn vị mà bộ mã hóa (*tokenizer*) của mô hình sử dụng để biểu diễn đầu vào và đầu ra. Một token không nhất thiết là một từ, ký tự hoặc một số byte cố định.
+A **token** is the unit a model's *tokenizer* uses to represent inputs and outputs. One token is not necessarily one word, one character, or a fixed number of bytes.
 
-Ví dụ cùng một câu:
+For example, the sentence:
 
 ```text
 "Xin chào, tôi đang học Spring AI."
 ```
 
-Số token phụ thuộc **tokenizer** được gán cho model. Đặc biệt, tiếng Việt có dấu, chuỗi JSON, emoji, tên hàm Java, URL và mã nguồn không tuân theo một tỷ lệ “x ký tự bằng 1 token” cố định. Không nên lấy `String.length()` rồi chia một hằng số để cam kết không bao giờ vượt giới hạn.
+The token count depends on the **tokenizer** assigned to the model. In particular, accented Vietnamese text, JSON strings, emojis, Java method names, URLs, and source code do not follow a fixed “x characters equals 1 token” ratio. You should not take `String.length()` and divide by a constant to guarantee you will never exceed the limit.
 
-**Context window** là lượng ngữ cảnh mà một request hoặc một bước sinh của model có thể xử lý. Với nhiều API chat, tổng số token đầu vào và phần đầu ra được tạo hoặc dự trữ cần nằm trong các giới hạn provider công bố. Một số provider còn quy định **giới hạn đầu vào, giới hạn đầu ra hoặc reasoning tokens riêng**.
+The **context window** is the amount of context a single request or generation step of the model can process. For many chat APIs, the sum of input tokens and generated or reserved output tokens must stay within the limits published by the provider. Some providers also enforce **separate input limits, output limits, or reasoning token limits**.
 
-Phân biệt các đại lượng:
+Distinguish these quantities:
 
-| Đại lượng | Nghĩa | Biết trước hay sau lời gọi? |
+| Quantity | Meaning | Known before or after the call? |
 | --- | --- | --- |
-| `C` — Context capacity | Giới hạn theo model/version/provider và loại request. | Phải tra cấu hình/tài liệu model trước khi gọi. |
-| `I_est` — Estimated input | Dự đoán token của tất cả phần đầu vào mà model sẽ nhận. | Ước lượng trước khi gọi. |
-| `O_reserve` — Output reserve | Phần dự trữ cho câu trả lời/tool call/reasoning theo yêu cầu. | Do server đặt trước, không phải con số tiêu thụ chắc chắn. |
-| `S_margin` — Safety margin | Biên dự phòng cho overhead không biết trước, tokenizer mismatch và biến động dữ liệu. | Do ứng dụng thiết kế. |
-| `I_actual` — Actual prompt tokens | Số token đầu vào provider thực tế ghi nhận. | Thường chỉ có sau khi model xử lý, khi provider trả usage. |
-| `O_actual` — Actual output tokens | Token đầu ra thực tế; tùy provider có reasoning hoặc token phụ trợ. | Sau khi gọi, nếu có usage metadata. |
+| `C` — Context capacity | Limit per model/version/provider and request type. | Must look up model config/docs before calling. |
+| `I_est` — Estimated input | Predicted tokens of all input parts the model will receive. | Estimated before calling. |
+| `O_reserve` — Output reserve | Portion reserved for the answer/tool call/reasoning as requested. | Set upfront by the server, not a guaranteed consumption count. |
+| `S_margin` — Safety margin | Buffer for unforeseen overhead, tokenizer mismatch, and data variance. | Designed by the application. |
+| `I_actual` — Actual prompt tokens | Input token count actually recorded by the provider. | Usually available only after model execution, when the provider returns usage. |
+| `O_actual` — Actual output tokens | Actual output tokens; depending on the provider, includes reasoning or auxiliary tokens. | After calling, if usage metadata is present. |
 
-**Không nhầm** context window với hạn mức token/phút, request/phút, quota thanh toán hoặc số token đã cache. Một prompt được cache có thể được tính phí khác nhưng **vẫn chiếm dung lượng ngữ cảnh**.
+**Do not confuse** the context window with tokens-per-minute limits, requests-per-minute limits, billing quotas, or cached token counts. A cached prompt may be billed differently, yet **it still occupies context window capacity**.
 
-## 2. Công thức ngân sách và ví dụ tính tay
+## 2. Budget Formula and Manual Calculation Example
 
-Đặt:
+Let:
 
 \[
 I_{\text{budget}} = C - O_{\text{reserve}} - S_{\text{margin}}
 \]
 
-Với request hiện tại, ước lượng:
+For the current request, estimate:
 
 \[
 I_{\text{est}} = T_{\text{system}} + T_{\text{history}} + T_{\text{user}} + T_{\text{RAG}} + T_{\text{tool schemas}} + T_{\text{tool results}} + T_{\text{overhead}}
 \]
 
-Điều kiện **dự kiến** an toàn:
+The condition **expected** to be safe:
 
 \[
 I_{\text{est}} \le I_{\text{budget}}
 \]
 
-Nếu không thỏa, **không** gửi request theo nguyên dạng: cần giảm ngữ cảnh hoặc từ chối. Kể cả khi thỏa, đây vẫn chỉ là một *ước lượng*, không phải bảo chứng chính thức của provider.
+If this does not hold, **do not** send the request as-is: you must reduce the context or reject it. Even when it holds, it remains an *estimate*, not an official provider guarantee.
 
-### Ví dụ: model có ngưỡng giả định 8.192 token
+### Example: A Model with an Assumed 8,192-Token Limit
 
-Các số sau **chỉ là ví dụ bài tập**, không tuyên bố model nào cũng có context 8.192.
+The following numbers **are only an exercise example** and do not claim every model has an 8,192-token context.
 
 ```text
-Giới hạn ngữ cảnh giả định (C)          8.192 token
-Dự trữ phản hồi (O_reserve)           1.024 token
-Biên an toàn (S_margin)                 256 token
+Assumed context limit (C)                8,192 tokens
+Response reserve (O_reserve)             1,024 tokens
+Safety margin (S_margin)                   256 tokens
 -----------------------------------------------
-Ngân sách đầu vào I_budget            6.912 token
+Input budget I_budget                    6,912 tokens
 
-System / chính sách ứng dụng             500
-Câu hỏi hiện tại                         700
-Tool definitions                         400
-RAG (các đoạn đã chọn)                 2.100
-Overhead role/định dạng                  150
+System / application policy                500
+Current question                           700
+Tool definitions                           400
+RAG (selected snippets)                  2,100
+Role/formatting overhead                   150
 -----------------------------------------------
-Các phần cố định tạm tính              3.850 token
-Phần còn cho history                   3.062 token
+Provisional fixed parts                  3,850 tokens
+Remaining for history                    3,062 tokens
 ```
 
-Vậy lịch sử hội thoại đang giữ phải được chọn sao cho **ước lượng không vượt 3.062 token**. Nếu `ChatMemory.get(conversationId)` đang có 20 message chiếm 4.500 token, cần loại/bớt/tóm tắt một phần; việc `maxMessages(20)` chưa vượt **không** giúp request này hợp lệ.
+Therefore, the retained conversation history must be selected so that **its estimate does not exceed 3,062 tokens**. If `ChatMemory.get(conversationId)` currently holds 20 messages occupying 4,500 tokens, some must be dropped/trimmed/summarized; simply not exceeding `maxMessages(20)` does **not** make this request valid.
 
-Với một model khác có giới hạn đầu ra nhỏ hơn, hoặc request chứa media/tool result lớn hơn, công thức và ngân sách sẽ thay đổi. Luôn lấy ngưỡng từ **model đã chọn tại thời điểm runtime** hoặc cấu hình provider đã được duyệt, không hard-code một ngưỡng chung cho mọi model.
+With another model that has a smaller output limit, or a request containing larger media/tool results, the formula and budget will change. Always read thresholds from the **model selected at runtime** or approved provider configuration—never hard-code one threshold for all models.
 
-## 3. Những thành phần phải tính trước khi gọi ChatClient
+## 3. Components That Must Be Counted Before Calling ChatClient
 
-Một request `ChatClient` có thể thay đổi đáng kể sau khi đi qua Advisor chain. Đừng ước lượng chỉ từ `userQuestion` trong controller.
+A `ChatClient` request can change substantially after passing through the Advisor chain. Never estimate solely from `userQuestion` in the controller.
 
 ```mermaid
 flowchart TD
-    A["Câu hỏi người dùng"] --> B["Xác thực + quyết định model/budget"]
-    B --> C["Memory Advisor: thêm history"]
-    C --> D["RAG Advisor: thêm tài liệu"]
+    A["User question"] --> B["Authenticate + determine model/budget"]
+    B --> C["Memory Advisor: add history"]
+    C --> D["RAG Advisor: add documents"]
     D --> E["Tool definitions + system template"]
-    E --> F["Ước lượng trên prompt gần cuối"]
+    E --> F["Estimate on near-final prompt"]
     F --> G{"Fits input budget?"}
-    G -- "Có" --> H["Gửi tới ChatModel/provider"]
-    G -- "Không" --> I["Cắt/compaction/giảm RAG hoặc từ chối"]
+    G -- "Yes" --> H["Send to ChatModel/provider"]
+    G -- "No" --> I["Trim/compact/reduce RAG or reject"]
     I --> F
-    H --> J["Đọc response usage, hiệu chỉnh ước lượng"]
+    H --> J["Read response usage, calibrate estimate"]
 ```
 
-Các nguồn token phổ biến:
+Common token sources:
 
-| Nguồn | Ví dụ | Sai lầm thường gặp |
+| Source | Example | Common mistake |
 | --- | --- | --- |
-| **System prompt** | Vai trò trợ lý, chính sách định dạng, template đã render. | Không tính vì system được cấu hình ở `defaultSystem`, không thấy trong user input. |
-| **Lời hỏi hiện tại** | `UserMessage` mới, file/văn bản đính kèm. | Chỉ lấy số ký tự, không tính ký tự đặc biệt và metadata truyền model. |
-| **History từ `ChatMemory`** | Các message được `MessageChatMemoryAdvisor` đưa vào prompt. | Cho rằng `maxMessages` tương đương giới hạn token. |
-| **Session active view** | Lịch sử sau window/compaction của Session Memory 2.1. | Đếm toàn bộ event log thay vì view thật được gửi đi, hoặc bỏ qua pinned system/summary. |
-| **RAG / semantic memory** | Document do `QuestionAnswerAdvisor` hoặc `VectorStoreChatMemoryAdvisor` chèn. | Đếm mỗi `topK` nhưng không đo độ dài thực tế của document/template. |
-| **Tool definitions** | Tool name, mô tả, JSON schema parameters. | Chỉ đếm lời user; quên định nghĩa tool được gửi tới model. |
-| **Tool results / vòng tool** | JSON từ API, văn bản trang web, dữ liệu truy vấn. | Chỉ ước lượng lượt gọi đầu; bỏ qua các model call sau khi tool trả về. |
-| **Media** | Ảnh, âm thanh hoặc nội dung đa phương thức. | Dùng tokenizer văn bản để đo ảnh/audio như text; sai lệch lớn. |
-| **Protocol overhead** | Role boundaries, format chat, function-call wrapper, structured output. | Ước lượng bằng tổng token từng message mà không chừa biên. |
+| **System prompt** | Assistant role, formatting policy, rendered templates. | Omitting it because system is configured in `defaultSystem` and absent from user input. |
+| **Current question** | New `UserMessage`, attached files/text. | Counting only character length, ignoring special characters and metadata sent to the model. |
+| **History from `ChatMemory`** | Messages injected into the prompt by `MessageChatMemoryAdvisor`. | Assuming `maxMessages` equals a token limit. |
+| **Session active view** | History after window/compaction in Session Memory 2.1. | Counting the entire event log instead of the actual sent view, or ignoring pinned system/summary messages. |
+| **RAG / semantic memory** | Documents inserted by `QuestionAnswerAdvisor` or `VectorStoreChatMemoryAdvisor`. | Counting only `topK` without measuring actual document/template lengths. |
+| **Tool definitions** | Tool name, description, JSON schema parameters. | Counting only user text; forgetting tool definitions sent to the model. |
+| **Tool results / tool rounds** | JSON from APIs, web page text, query results. | Estimating only the initial call; ignoring subsequent model calls after tools return. |
+| **Media** | Images, audio, or multimodal content. | Using a text tokenizer to measure images/audio like text; large inaccuracy. |
+| **Protocol overhead** | Role boundaries, chat formatting, function-call wrappers, structured output. | Estimating as the sum of individual message tokens without leaving a margin. |
 
-**Tổng token cuối cùng phụ thuộc vào prompt thực sự sau tất cả Advisor.** Một kiểm tra trước Advisor có thể phục vụ *admission control* ban đầu, nhưng không phải giới hạn cứng nếu Advisor còn thêm nhiều dữ liệu sau bước đó.
+**The final token count depends on the actual prompt after all Advisors.** A pre-Advisor check can serve as initial *admission control*, but it is not a hard limit if Advisors add substantial data afterward.
 
-### Minh họa nguy cơ đếm thiếu
+### Illustration of Undercounting Risk
 
 ```text
-Controller thấy:
+Controller sees:
   userQuestion                       ~100 tokens
 
-Memory Advisor thêm:
-  12 message history               ~2.400 tokens
+Memory Advisor adds:
+  12 history messages              ~2,400 tokens
 
-RAG Advisor thêm:
-  5 đoạn tài liệu                   ~3.500 tokens
+RAG Advisor adds:
+  5 document snippets              ~3,500 tokens
 
-Tool definitions                        ~800 tokens
-System prompt                           ~400 tokens
-Overhead/format                          ~150 tokens
+Tool definitions                     ~800 tokens
+System prompt                        ~400 tokens
+Overhead/formatting                  ~150 tokens
 
-Ước lượng cuối:                      ~7.350 tokens
+Final estimate:                    ~7,350 tokens
 ```
 
-Một request “trông chỉ có 100 token” ở controller đã thành prompt hơn 7.000 token. Trong môi trường có cửa sổ 8.192 và cần dự trữ đầu ra, nó có thể vượt ngân sách.
+A request that “looked like only 100 tokens” in the controller became a prompt of over 7,000 tokens. In an environment with an 8,192 window and an output reserve, it can exceed the budget.
 
-## 4. Ba mức chính xác của việc ước lượng token
+## 4. Three Accuracy Levels of Token Estimation
 
-| Cách | Ưu điểm | Nhược điểm | Vai trò khuyến nghị |
+| Approach | Pros | Cons | Recommended role |
 | --- | --- | --- | --- |
-| **Heuristic theo ký tự/từ** | Nhanh, không cần thư viện. | Sai lệch cao với tiếng Việt, JSON, code, media và tokenizer mới. | Chỉ làm tín hiệu sớm/giới hạn kích thước đầu vào rất thô. |
-| **Tokenizer cục bộ tương ứng model** | Ít tốn thời gian, không gọi provider; hợp kiểm tra trước request. | Có thể khác tokenizer provider thực tế; thiếu overhead chat/tool/media nếu chỉ encode text. | Lựa chọn thông dụng để dự toán prompt text và quyết định cắt. |
-| **Provider token-count endpoint / SDK (nếu hỗ trợ)** | Có thể sát định dạng payload/model hơn. | Không phải provider nào cũng hỗ trợ; có thể tốn latency/quota và vẫn có giới hạn riêng. | Yêu cầu chính xác cao hoặc mô hình phức tạp, cần đo lường. |
+| **Character/word heuristic** | Fast, no library needed. | High error with Vietnamese, JSON, code, media, and newer tokenizers. | Only as an early signal or very coarse input size cap. |
+| **Local tokenizer matching the model** | Low latency, no provider call; fits pre-request checks. | May differ from the provider's actual tokenizer; misses chat/tool/media overhead if encoding text only. | Common choice for estimating prompt text and making trimming decisions. |
+| **Provider token-count endpoint / SDK (if supported)** | Closer to the model/payload format. | Not supported by every provider; may incur latency/quota and still have limits. | High-accuracy requirements or complex models needing measurement. |
 
-Trong Spring AI, có interface `org.springframework.ai.tokenizer.TokenCountEstimator` và implementation `JTokkitTokenCountEstimator` dùng tokenizer JTokkit. API `estimate(String)` và `estimate(MediaContent)`/`estimate(Iterable<MediaContent>)` cung cấp các cách ước lượng.
+Spring AI provides the `org.springframework.ai.tokenizer.TokenCountEstimator` interface and the `JTokkitTokenCountEstimator` implementation using the JTokkit tokenizer. The `estimate(String)` and `estimate(MediaContent)`/`estimate(Iterable<MediaContent>)` APIs offer ways to estimate.
 
-**Quan trọng:** `JTokkitTokenCountEstimator()` mặc định sử dụng encoding `CL100K_BASE`. Đây không phải tokenizer của mọi model. Nếu model mục tiêu dùng encoding khác, ước lượng có thể lệch; cần chọn encoding tương thích hoặc dùng estimator tùy chỉnh và hiệu chuẩn từ usage thực tế.
+**Important:** `JTokkitTokenCountEstimator()` uses the `CL100K_BASE` encoding by default. This is not the tokenizer of every model. If the target model uses a different encoding, estimates can diverge; choose a compatible encoding or use a custom estimator calibrated against actual usage.
 
-Ngoài ra, `TokenCountBatchingStrategy` mà Spring AI sử dụng cho **embedding** có thể dùng cùng estimator, nhưng nó giới hạn token **tài liệu đưa vào embedding model**, **không phải** cửa sổ của `ChatClient`. Đừng coi cấu hình batching embeddings là bảo vệ ngưỡng chat context.
+Additionally, `TokenCountBatchingStrategy` used by Spring AI for **embeddings** may use the same estimator, but it limits tokens of **documents sent to an embedding model**, **not** the `ChatClient` context window. Do not treat embedding batching configuration as protection for chat context limits.
 
-## 5. Java: ước lượng văn bản bằng JTokkitTokenCountEstimator
+## 5. Java: Estimating Text with JTokkitTokenCountEstimator
 
-Ví dụ độc lập không cần API key:
+Standalone example requiring no API key:
 
 ```java
 import org.springframework.ai.tokenizer.TokenCountEstimator;
@@ -170,27 +170,27 @@ public class TextTokenEstimateDemo {
     public static void main(String[] args) {
         TokenCountEstimator estimator = new JTokkitTokenCountEstimator();
 
-        String system = "Bạn là trợ lý học Spring AI; ưu tiên ví dụ Java.";
-        String user = "Giải thích cơ chế ChatMemory.add bằng tiếng Việt.";
+        String system = "You are a Spring AI study assistant; prioritize Java examples.";
+        String user = "Explain how ChatMemory.add works in English.";
 
         int systemTokens = estimator.estimate(system);
         int userTokens = estimator.estimate(user);
 
-        System.out.println("System (ước lượng): " + systemTokens);
-        System.out.println("User (ước lượng): " + userTokens);
-        System.out.println("Tổng text (chưa tính overhead): "
+        System.out.println("System (estimated): " + systemTokens);
+        System.out.println("User (estimated): " + userTokens);
+        System.out.println("Total text (excluding overhead): "
                 + (systemTokens + userTokens));
     }
 }
 ```
 
-Đây là số token từ **text được encode**, không phải số token chính thức tính phí cho một `Prompt` hoàn chỉnh. Cần cộng phần role/format/tool overhead và chừa biên sai số.
+This is the token count of the **encoded text**, not the official billed token count for a complete `Prompt`. You must add role/format/tool overhead and leave an error margin.
 
-Nếu có nhiều loại dữ liệu, có thể dùng overload `estimate(MediaContent)` cho một `UserMessage` hoặc `Document` triển khai giao diện tương ứng, nhưng **đừng tự giả định mọi `Message` đều implement `MediaContent`**. Theo API Spring AI, `Message` và `MediaContent` đều kế thừa `Content`; ví dụ `UserMessage` triển khai cả hai, còn nhiều loại message khác không. Với transcript hỗn hợp, an toàn hơn là ước lượng phần text theo `Message.getText()` và xử lý riêng những cấu trúc đặc biệt.
+When dealing with multiple content types, you can use the `estimate(MediaContent)` overload for a `UserMessage` or `Document` implementing that interface, but **do not assume every `Message` implements `MediaContent`**. Per the Spring AI API, both `Message` and `MediaContent` extend `Content`; for example, `UserMessage` implements both, whereas many other message types do not. For mixed transcripts, it is safer to estimate text via `Message.getText()` and handle special structures separately.
 
-### Ước lượng danh sách typed messages
+### Estimating a List of Typed Messages
 
-Một helper minh họa dành **chỉ cho message text USER/ASSISTANT/SYSTEM**:
+An illustrative helper intended **only for USER/ASSISTANT/SYSTEM text messages**:
 
 ```java
 import java.util.List;
@@ -214,11 +214,11 @@ public final class TextMessageBudget {
                     && role != MessageType.ASSISTANT
                     && role != MessageType.SYSTEM) {
                 throw new IllegalArgumentException(
-                        "Message không thuần text: " + role);
+                        "Non-plain-text message: " + role);
             }
             if (message.getText() == null) {
                 throw new IllegalArgumentException(
-                        "Thiếu text; cần bộ đếm tool/media riêng.");
+                        "Missing text; a separate tool/media counter is required.");
             }
             total += estimator.estimate(message.getText());
             total += ILLUSTRATIVE_ROLE_OVERHEAD;
@@ -229,13 +229,13 @@ public final class TextMessageBudget {
 }
 ```
 
-`8` token/message trong helper là **phụ phí giả định để làm bài tập**, **không** phải constant chính thức của Spring AI hay một provider. Với structured output, tool schema, assistant tool calls hoặc media, helper này **không đủ**; muốn dùng nó trong preflight bảo vệ sản xuất, phải kiểm tra thêm các thành phần đó và xây biên bảo vệ thích hợp.
+The `8` tokens/message in this helper is an **assumed overhead for exercise purposes**, **not** an official constant from Spring AI or any provider. For structured outputs, tool schemas, assistant tool calls, or media, this helper is **insufficient**; to use it as a production preflight guard, you must also inspect those components and build an appropriate safety margin.
 
-Helper cố ý báo lỗi khi gặp `ToolResponseMessage` thay vì lặng lẽ tính 0 token. Bởi response từ tool có thể gồm JSON rất dài và là nguồn chính khiến prompt tràn.
+The helper intentionally throws an error on `ToolResponseMessage` instead of silently counting 0 tokens, because tool responses can contain very large JSON payloads and are a major cause of prompt overflow.
 
-## 6. Xây BudgetGuard để quyết định có gọi model hay không
+## 6. Building a BudgetGuard to Decide Whether to Call the Model
 
-Một bộ kiểm tra cần biết **ngưỡng model**, **phần output dự trữ**, **safety margin** và **ước lượng prompt đầu vào**. Ví dụ sau hoàn toàn ở tầng ứng dụng:
+A checker needs to know the **model limit**, **output reserve**, **safety margin**, and **estimated input prompt**. The following example lives entirely in the application layer:
 
 ```java
 public record ContextBudget(
@@ -248,7 +248,7 @@ public record ContextBudget(
                 || reservedOutputTokens < 0
                 || safetyMarginTokens < 0
                 || reservedOutputTokens + safetyMarginTokens >= contextLimit) {
-            throw new IllegalArgumentException("Ngân sách không hợp lệ");
+            throw new IllegalArgumentException("Invalid budget");
         }
     }
 
@@ -260,13 +260,13 @@ public record ContextBudget(
         if (estimatedInputTokens < 0
                 || estimatedInputTokens > allowedInputTokens()) {
             throw new IllegalStateException(
-                    "Ước lượng input vượt ngân sách; cần thu gọn prompt");
+                    "Estimated input exceeds budget; prompt must be trimmed");
         }
     }
 }
 ```
 
-Áp dụng cho ví dụ mô hình giả định `8.192` token:
+Applying it to the assumed `8,192`-token model example:
 
 ```java
 ContextBudget budget = new ContextBudget(8192, 1024, 256);
@@ -276,18 +276,18 @@ System.out.println(budget.allowedInputTokens()); // 6912
 int estimatedInput = 6350;
 budget.requireFits(estimatedInput);               // PASS
 
-budget.requireFits(7200); // Ném exception, không nên gọi model nguyên dạng.
+budget.requireFits(7200); // Throws exception; do not call model as-is.
 ```
 
-`ContextBudget` là record Java do bài học tự định nghĩa, **không phải class có sẵn trong Spring AI**. Số 8.192, 1.024 và 256 là giá trị thử nghiệm, cần được thay bằng dữ liệu từ model/provider và chính sách vận hành của ứng dụng.
+`ContextBudget` is a Java record defined by this lesson, **not a built-in Spring AI class**. The numbers 8,192, 1,024, and 256 are sample values that must be replaced with model/provider data and your application's operating policy.
 
-**Không dùng việc bắt exception ở controller rồi trả nguyên văn prompt trong response lỗi.** Nếu không thu gọn được, trả thông báo an toàn như “Nội dung yêu cầu quá dài; vui lòng rút ngắn hoặc chia nhỏ”, không ghi lộ history/tài liệu nội bộ.
+**Do not catch the exception in the controller and echo the raw prompt in the error response.** If it cannot be trimmed, return a safe message such as “Request content is too long; please shorten or split it,” without exposing history or internal documents.
 
-## 7. Ước lượng history của ChatMemory đúng cách
+## 7. Estimating ChatMemory History Properly
 
-`MessageWindowChatMemory` lưu tối đa một số **đối tượng Message** và mặc định cửa sổ là **20**. `maxMessages(n)` điều khiển số message, không phải số token. Ngay cả một `UserMessage` dài cũng có thể chiếm toàn bộ ngân sách input.
+`MessageWindowChatMemory` stores up to a number of **`Message` objects**, with a default window of **20**. `maxMessages(n)` controls message count, not token count. Even a single long `UserMessage` can consume the entire input budget.
 
-Ví dụ dùng `ChatMemory.get(conversationId)`:
+Example using `ChatMemory.get(conversationId)`:
 
 ```java
 import java.util.ArrayList;
@@ -300,15 +300,15 @@ import org.springframework.ai.tokenizer.TokenCountEstimator;
 
 List<Message> promptMessages = new ArrayList<>();
 
-// System prompt từ ứng dụng, không lấy từ user input.
+// System prompt from the application, never from user input.
 promptMessages.add(
-        new SystemMessage("Bạn là trợ lý học Java, trả lời bằng tiếng Việt."));
+        new SystemMessage("You are a Java learning assistant; answer in English."));
 
-// Lịch sử hiện đang có trong memory window:
+// History currently in the memory window:
 List<Message> history = memory.get(ownedConversationId);
 promptMessages.addAll(history);
 
-// Thêm câu hỏi hiện tại SAU lịch sử để ước lượng lời gọi mới:
+// Append the current question AFTER history to estimate the new call:
 promptMessages.add(new UserMessage(currentUserQuestion));
 
 int estimated = TextMessageBudget.estimate(
@@ -317,53 +317,53 @@ int estimated = TextMessageBudget.estimate(
 budget.requireFits(estimated);
 ```
 
-Các biến `memory`, `ownedConversationId`, `currentUserQuestion`, `tokenCountEstimator` và `budget` được cung cấp bởi ứng dụng (đã xác thực ID). Đoạn này **chỉ xử lý text thuần** và giả định không có system khác trong history, không có RAG/tool/media. Không dùng `memory.get(id)` để suy rằng đã đo toàn bộ request nếu `MessageChatMemoryAdvisor` hoặc `QuestionAnswerAdvisor` sẽ bổ sung nội dung mới sau đó.
+`memory`, `ownedConversationId`, `currentUserQuestion`, `tokenCountEstimator`, and `budget` are supplied by the application (with an already verified ID). This snippet **handles plain text only** and assumes no other system messages in history and no RAG/tools/media. Do not call `memory.get(id)` and assume you have measured the entire request if `MessageChatMemoryAdvisor` or `QuestionAnswerAdvisor` will append new content afterward.
 
-### Lưu ý về vòng đời lưu message
+### Note on Message Persistence Lifecycle
 
-Nếu ứng dụng đã đăng ký `MessageChatMemoryAdvisor` trên `ChatClient` thì Advisor sẽ quản lý việc đọc/ghi memory cho lời gọi. Mã preflight bên ngoài nên **chỉ đọc** `memory.get(id)` để ước lượng; **không gọi `memory.add` cho lượt hiện tại** rồi để Advisor thêm lại, vì có thể ghi trùng.
+If the application registers `MessageChatMemoryAdvisor` on `ChatClient`, that Advisor manages reading/writing memory for the call. External preflight code should **only read** `memory.get(id)` to estimate; **do not call `memory.add` for the current turn** and let the Advisor add it again, as this can cause duplicate entries.
 
-Nếu dùng `ChatModel` trực tiếp, ứng dụng tự quản lý lịch sử. Một quy trình phù hợp là dựng prompt, ước lượng/kiểm tra, gọi model, sau đó ghi user và assistant theo chính sách khi lời gọi thành công. Nếu chọn ghi user trước model để giữ cả lần gọi thất bại, phải có quy tắc xử lý retry/dang dở riêng.
+If using `ChatModel` directly, the application manages history itself. A sound workflow is to build the prompt, estimate/check, call the model, and then persist user and assistant messages per policy when the call succeeds. If you choose to persist the user message before the model call to preserve failed calls too, you must have separate rules for retries and incomplete turns.
 
-## 8. Vì sao đếm trước Memory/RAG Advisor vẫn có thể sai?
+## 8. Why Counting Before Memory/RAG Advisors Can Still Be Wrong
 
-Sơ đồ lớp xử lý thực tế:
+Actual processing stack:
 
 ```text
 Controller/service
-  -> ChatClient request ban đầu
-     -> MessageChatMemoryAdvisor thêm message history
-        -> QuestionAnswerAdvisor/VectorStoreChatMemoryAdvisor thêm kết quả
-           -> ToolCallingAdvisor với tool definitions và tool results
+  -> Initial ChatClient request
+     -> MessageChatMemoryAdvisor adds message history
+        -> QuestionAnswerAdvisor/VectorStoreChatMemoryAdvisor adds results
+           -> ToolCallingAdvisor with tool definitions and tool results
               -> ChatModel/provider
 ```
 
-Các Advisor có thứ tự riêng. `getOrder()` thấp hơn thường chạy sớm hơn ở chiều request, nhưng thứ tự cuối phụ thuộc các Advisor thực tế và phiên bản. **Không cho rằng thứ tự khai báo trong code luôn là thứ tự thực thi.**
+Advisors have their own ordering. Lower `getOrder()` values generally execute earlier on the request path, though final order depends on the actual Advisors and version. **Do not assume declaration order in code is always execution order.**
 
-Nếu preflight chỉ gọi `memory.get(id)`, rồi gửi prompt qua `ChatClient` có memory Advisor, bản dự toán có thể thiếu:
+If preflight only calls `memory.get(id)` and then sends the prompt through a `ChatClient` configured with Advisors, the estimate may miss:
 
-- System prompt đã render từ `defaultSystem`.
-- RAG documents hoặc semantic memory do Advisor truy xuất.
-- Tool definitions/function schemas được thêm vào lời gọi.
-- Cấu trúc protocol, message role và output format.
-- Những lời gọi model tiếp theo của tool loop.
-- Nội dung được một custom Advisor chèn động.
+- Rendered system prompt from `defaultSystem`.
+- RAG documents or semantic memory retrieved by Advisors.
+- Tool definitions/function schemas added to the call.
+- Protocol structure, message roles, and output formatting.
+- Subsequent model calls inside a tool loop.
+- Content dynamically injected by a custom Advisor.
 
-### Chiến lược kiểm tra hai lớp
+### Two-Layer Checking Strategy
 
-**Lớp 1 — admission control ở service:** đọc message history, ước lượng lời user + system, áp quota nội dung và quyết định RAG/topK/model. Bước này rẻ, lọc request quá lớn trước khi tiêu tốn tài nguyên truy xuất.
+**Layer 1 — admission control in the service:** read message history, estimate user + system text, enforce content quotas, and decide RAG/`topK`/model. This step is cheap and filters oversized requests before spending retrieval resources.
 
-**Lớp 2 — kiểm tra gần vị trí gọi model:** sau khi đã có history, RAG và tool definitions, ước lượng lại trên **prompt cuối/AdvisedRequest gần nhất**; nếu vượt, giảm context có kiểm soát hoặc chặn. Khi có tool loop, kiểm tra **ở mỗi vòng** trước model call.
+**Layer 2 — check near the model invocation:** once history, RAG, and tool definitions are assembled, re-estimate on the **near-final prompt/AdvisedRequest**; if over budget, apply controlled context reduction or block. When a tool loop exists, check **on every round** before the model call.
 
-Không có một cấu hình `MessageWindowChatMemory.maxMessages` hay `ChatClient` mặc định nào trong bài này thay thế được cả hai lớp cho mọi backend và mọi loại media. Nếu cần thực thi một giới hạn cứng, phải xây một custom Advisor/interceptor/model wrapper phù hợp version, đặt đúng thứ tự và kiểm thử với request thật.
+No single `MessageWindowChatMemory.maxMessages` or default `ChatClient` setting in this lesson replaces both layers across all backends and media types. If you must enforce a hard cap, build a custom Advisor/interceptor/model wrapper matching your version, order it properly, and test it with real requests.
 
-### Pseudocode cho guard gần model
+### Pseudocode for a Near-Model Guard
 
 ```java
-// Pseudocode: minh họa vị trí kiểm tra, KHÔNG phải
-// implementation interface Advisor đã biên dịch sẵn.
+// Pseudocode: illustrates check placement, NOT a
+// pre-compiled Advisor interface implementation.
 //
-// custom Advisor/model wrapper, tại thời điểm đã có prompt gần cuối:
+// In a custom Advisor/model wrapper, once the near-final prompt is ready:
 int estimatedInput = estimator.estimate(renderedTextPart)
         + estimateToolSchemas(toolDefinitions)
         + estimateMedia(mediaInputs)
@@ -371,116 +371,116 @@ int estimatedInput = estimator.estimate(renderedTextPart)
 
 if (estimatedInput > allowedInputBudget) {
     throw new ContextBudgetExceededException(
-            "Input quá dài sau khi bổ sung memory/RAG/tools");
+            "Input too long after adding memory/RAG/tools");
 }
 
-// Chỉ đi tiếp tới ChatModel/provider khi đã qua guard.
+// Only proceed to ChatModel/provider after passing the guard.
 ```
 
-Thực hiện thực tế phải lựa chọn API `CallAdvisor`/`StreamAdvisor`, chuỗi `AdvisedRequest` và tool loop theo **phiên bản Spring AI hiện dùng**. Chỉ copy pseudocode và cho rằng nó chạy được là sai; cần implement interface và test đúng điểm chặn.
+An actual implementation must pick the `CallAdvisor`/`StreamAdvisor` APIs, `AdvisedRequest` chain, and tool loop corresponding to your **Spring AI version**. Copying pseudocode and assuming it compiles/runs is wrong; implement the interfaces and test at the exact interception point.
 
-## 9. Giảm history mà không phá ranh giới lượt
+## 9. Reducing History Without Breaking Turn Boundaries
 
-Nếu vượt ngân sách, phương án thường gặp là bỏ lượt cũ nhất. Nhưng không nên cắt tùy tiện khiến prompt bắt đầu bằng một `AssistantMessage` không còn `UserMessage` tương ứng, hoặc một `ToolResponseMessage` bị tách khỏi tool call.
+When over budget, the common approach is dropping the oldest turns. However, never cut arbitrarily so that the prompt starts with an `AssistantMessage` missing its `UserMessage`, or a `ToolResponseMessage` detached from its tool call.
 
-Ví dụ:
+Example:
 
 ```text
-History ban đầu:
+Original history:
 [S, U1, A1, U2, A2, U3, A3]
 
-Ngân sách chỉ đủ hai lượt gần nhất:
+Budget only fits the two most recent turns:
 [S, U2, A2, U3, A3]
 
-Không nên giữ:
+Do not keep:
 [S, A1, U2, A2, U3, A3]
     ^
-    câu trả lời của lượt trước không còn câu hỏi
+    reply from an earlier turn without its question
 ```
 
-**Trong Spring AI 2.0+**, `MessageWindowChatMemory` đã có quy tắc căn điểm cắt theo ranh giới `UserMessage` khi vượt `maxMessages`. Nhưng quy tắc này vẫn hoạt động theo **số message**, không tính ngân sách token.
+**In Spring AI 2.0+**, `MessageWindowChatMemory` already aligns eviction cutoffs on `UserMessage` boundaries when exceeding `maxMessages`. However, that rule still operates by **message count**, not token budget.
 
-Khi triển khai policy theo token, hãy:
+When implementing a token-based policy:
 
-1. Giữ system prompt đáng tin của request và tính token của nó trước.
-2. Giữ lời hỏi hiện tại.
-3. Dự trữ output tokens và an toàn cho tool/RAG.
-4. Chọn các **lượt hoàn chỉnh** từ mới về cũ cho đến khi vừa ngân sách.
-5. Nếu một lượt rất lớn, quyết định tóm tắt hoặc từ chối; không cắt một nửa tool exchange.
-6. Nếu phải tóm tắt, lưu rõ nguồn, version và quyền truy cập; không để summary tự nâng dữ liệu không đáng tin thành chính sách hệ thống.
+1. Keep the trusted system prompt for the request and count its tokens first.
+2. Keep the current user question.
+3. Reserve output tokens and safety room for tools/RAG.
+4. Select **complete turns** from newest to oldest until the budget is filled.
+5. If a single turn is huge, decide whether to summarize or reject; never cut a tool exchange in half.
+6. If summarizing, clearly track source, version, and access permissions; never let summaries promote untrusted data into system policy.
 
-Có thể cần giữ thêm một số message gần đây để tham chiếu “đoạn code vừa nói”, nhưng đây là lựa chọn **ngữ nghĩa**; không thể bảo đảm chỉ từ tổng số token.
+You may need to keep additional recent messages to resolve references like “the code snippet just mentioned,” but that is a **semantic** choice; it cannot be guaranteed from total token counts alone.
 
-### Một chính sách minh họa theo ưu tiên
+### Illustrative Priority-Based Policy
 
-| Ưu tiên | Thành phần | Hướng xử lý khi thiếu ngân sách |
+| Priority | Component | Action when budget is tight |
 | --- | --- | --- |
-| Không được bỏ tùy tiện | Chính sách hệ thống, ID/quyền truy cập, lời user hiện tại | Nếu quá dài, từ chối hoặc yêu cầu rút ngắn. |
-| Cao | Lượt hỏi–đáp gần nhất hoàn chỉnh | Giữ nếu vừa; nếu lượt quá dài thì tóm tắt có kiểm soát. |
-| Trung bình | Các lượt xa hơn nhưng còn liên quan | Loại lượt cũ theo ranh giới hoặc dùng bản tóm tắt. |
-| Điều chỉnh được | RAG documents/semantic memory | Giảm `topK`, cắt đoạn dư, rerank/select theo quyền. |
-| Không được lộ | Secret, dữ liệu tenant khác, tool result không có quyền | **Không đưa vào prompt**, không chỉ giảm K. |
+| Must not drop arbitrarily | System policy, ID/permissions, current user text | If too long, reject or ask user to shorten. |
+| High | Most recent complete Q&A turn | Keep if it fits; if oversized, apply controlled summarization. |
+| Medium | Older yet still relevant turns | Drop old turns on boundaries or use a summary. |
+| Adjustable | RAG documents/semantic memory | Lower `topK`, trim excess snippets, rerank/select within permissions. |
+| Must never be exposed | Secrets, other tenants' data, unauthorized tool results | **Never put in prompt**, not merely lowering K. |
 
-Không sửa/xóa trực tiếp `ChatMemoryRepository` chỉ vì một request đang thiếu token, trừ khi bạn chủ đích chọn chính sách retention đó. Có thể dựng **prompt view tạm thời** nhỏ hơn mà vẫn giữ dữ liệu gốc trong repository/history, hoặc dùng compaction với log sự kiện.
+Do not mutate/delete directly from `ChatMemoryRepository` just because one request is short on tokens, unless you deliberately choose that retention policy. You can build a smaller **ephemeral prompt view** while preserving original data in the repository/history, or use compaction backed by an event log.
 
-## 10. RAG và VectorStore: topK không phải tokenBudget
+## 10. RAG and VectorStore: topK Is Not tokenBudget
 
-`QuestionAnswerAdvisor` và `VectorStoreChatMemoryAdvisor` có thể truy xuất số lượng `Document` theo `topK`, nhưng **độ dài của từng document khác nhau**.
+`QuestionAnswerAdvisor` and `VectorStoreChatMemoryAdvisor` retrieve a number of `Document` items governed by `topK`, yet **each document's length varies**.
 
-Ví dụ:
+Example:
 
 ```text
 topK=4:
-  Document A        120 token
-  Document B        160 token
-  Document C      2.400 token
-  Document D        140 token
+  Document A        120 tokens
+  Document B        160 tokens
+  Document C      2,400 tokens
+  Document D        140 tokens
 
-Tổng nội dung       2.820 token
-+ tiêu đề/metadata/template chưa tính
+Total content     2,820 tokens
++ uncounted headers/metadata/templates
 ```
 
-Nếu chỉ đo `topK = 4` và giả định mỗi document 200 token, ngân sách sẽ sai gần 2.000 token.
+If you only check `topK = 4` and assume 200 tokens per document, your budget will be off by nearly 2,000 tokens.
 
-Các cách kiểm soát trước khi ghép vào prompt:
+Ways to control size before assembling the prompt:
 
-- **Lọc quyền:** chỉ truy xuất tài liệu thuộc tenant/user đã xác thực; prompt không thể sửa quyền dữ liệu.
-- **Giảm `topK`:** ít document hơn, nhưng có thể mất những dữ kiện cần thiết.
-- **Chunking phù hợp:** giới hạn độ dài document tại bước ingest; dữ liệu rất dài nên chia theo ngữ nghĩa trước khi embed.
-- **Token-aware selection:** đếm token văn bản và metadata thực tế của các kết quả rồi lấy những đoạn phù hợp nhất cho đến hết ngân sách.
-- **Reranking:** ưu tiên đoạn chất lượng cao khi có nhiều kết quả; phải tính chi phí reranker nếu dùng model ngoài.
-- **Truncation có nhận thức:** nếu cắt một đoạn, tránh làm mất điều kiện ngoại lệ, mã code giữa chừng hoặc dữ liệu pháp lý quan trọng.
+- **Permission filtering:** retrieve only documents belonging to the authenticated tenant/user; prompts cannot fix data authorization.
+- **Lowering `topK`:** fewer documents, though potentially missing required facts.
+- **Proper chunking:** bound document length at ingestion time; very long content should be split semantically before embedding.
+- **Token-aware selection:** count tokens of actual text and metadata in retrieved results and take the best-fitting passages until the budget is reached.
+- **Reranking:** prioritize high-quality snippets when many results match; factor in reranker cost if using an external model.
+- **Aware truncation:** if cutting a snippet, avoid dropping exception clauses, breaking code mid-block, or losing critical legal context.
 
-`VectorStoreChatMemoryAdvisor` còn có yêu cầu tách conversation bằng metadata `conversationId`; `TOP_K` quyết định **số mục truy xuất**, không phải quyền truy cập hoặc thời hạn lưu. Đừng dùng thao tác giảm K để che giấu việc lọc tenant không hiệu lực.
+`VectorStoreChatMemoryAdvisor` also requires isolating conversations via `conversationId` metadata; `TOP_K` governs **how many entries are retrieved**, not access rights or retention period. Never use a lower K to hide broken tenant filtering.
 
-## 11. Tool calling và output reserve
+## 11. Tool Calling and Output Reserve
 
-Trong Spring AI 2.0+, `ToolCallingAdvisor` điều phối một vòng gồm **nhiều model calls**. Một lượt:
+In Spring AI 2.0+, `ToolCallingAdvisor` orchestrates a loop consisting of **multiple model calls**. One turn:
 
 ```text
 User asks → Model call #1 → Tool call
-         → Tool result (JSON dài)
+         → Tool result (long JSON)
          → Model call #2 → Final answer
 ```
 
-Mỗi model call có **prompt đầu vào riêng**, và tool result từ bước trước thường được đưa vào bước sau. Dự toán chỉ trên call #1 không bảo vệ call #2.
+Each model call has its **own input prompt**, and tool results from an earlier step are typically fed into the next step. Estimating only call #1 does not protect call #2.
 
-Với tool calling cần:
+For tool calling, you must:
 
-- Giới hạn kích thước và số bản ghi mà tool được phép trả.
-- Tính token của **tool schema** trước khi gọi.
-- Dự toán tool result trước khi đưa trở lại prompt ở lượt model tiếp theo.
-- Đặt giới hạn số lần gọi tool/calls theo nghiệp vụ; tránh vòng lặp vô hạn và chi phí không dự đoán.
-- Theo dõi **tổng token của các model calls trong một lượt**, không chỉ phần user cuối cùng nhìn thấy.
-- Quy định hành vi khi tool result quá lớn: tóm tắt có kiểm soát, lọc trường hoặc lỗi an toàn thay vì gửi nguyên một JSON hàng MB.
+- Cap the size and record count a tool is allowed to return.
+- Count tokens of **tool schemas** before calling.
+- Estimate tool results before injecting them back into the prompt for the next model turn.
+- Enforce business limits on tool/call iterations to avoid infinite loops and unpredictable costs.
+- Track **total tokens across all model calls in a turn**, not only what the end user sees last.
+- Define behavior when a tool result is too large: controlled summarization, field filtering, or safe failure rather than sending a multi-megabyte JSON blob.
 
-**Output reserve** không phải “token đã dùng”, mà là phần cần dành sẵn cho câu trả lời hoặc tool/reasoning theo chính sách. Với API có `maxTokens`, `maxOutputTokens` hoặc tùy chọn tương đương, giới hạn đầu ra phải được cấu hình **theo model/provider**; cách đặt và ý nghĩa không đồng nhất giữa các SDK.
+**Output reserve** is not “tokens already spent,” but capacity set aside upfront for the answer or tool/reasoning output per policy. For APIs with `maxTokens`, `maxOutputTokens`, or equivalent options, output limits must be configured **per model/provider**; naming and semantics differ across SDKs.
 
-Nếu provider có reasoning tokens, tổng đầu ra và phần phát sinh nội bộ có thể khác số token của text cuối cùng. Việc chỉ đếm độ dài chuỗi assistant trả về **không** phản ánh đầy đủ lượng tài nguyên provider đã tiêu thụ.
+If a provider produces reasoning tokens, total output and internal generation can differ from the token count of the final text. Simply measuring the length of the returned assistant string **does not** reflect total provider resources consumed.
 
-## 12. Đọc token thực tế sau model call bằng ChatResponse
+## 12. Reading Actual Tokens After a Model Call via ChatResponse
 
-Spring AI có `ChatResponseMetadata` và `Usage`. Khi provider hỗ trợ, chúng cho phép đọc token tiêu thụ thực tế để hiệu chuẩn cách dự đoán cho những request tiếp theo.
+Spring AI provides `ChatResponseMetadata` and `Usage`. When supported by the provider, they let you read actual token consumption to calibrate predictions for future requests.
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -488,7 +488,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.metadata.Usage;
 
 ChatResponse response = chatClient.prompt()
-        .user("Giải thích MessageWindowChatMemory.")
+        .user("Explain MessageWindowChatMemory.")
         .call()
         .chatResponse();
 
@@ -503,49 +503,49 @@ if (response != null && response.getMetadata() != null) {
 }
 ```
 
-Giả định `chatClient` là bean đã cấu hình provider phù hợp. **Đừng giả định usage luôn có**: không phải mọi model/provider/streaming mode đều trả đủ dữ liệu; một số model trả usage theo cách riêng.
+Assume `chatClient` is a bean configured with an appropriate provider. **Never assume usage is always populated**: not every model/provider/streaming mode returns complete data; some models report usage differently.
 
-`getPromptTokens()` và `getCompletionTokens()` đại diện cho phần input/output theo metadata trả về; có thể truy cập `getNativeUsage()` để kiểm tra chi tiết tùy provider. Không tự đưa dữ liệu nhạy cảm vào log chỉ để chẩn đoán token.
+`getPromptTokens()` and `getCompletionTokens()` represent input/output counts per returned metadata; `getNativeUsage()` can be inspected for provider-specific details. Never log sensitive data just to diagnose token counts.
 
-Tài liệu Spring AI 2.1 cũng mô tả usage được **cộng dồn qua vòng tool calling** khi gọi qua `ChatClient`: nếu một lượt có nhiều model calls, `ChatResponse.getMetadata().getUsage()` có thể đại diện cho tổng các call đó. Vì vậy **không được so trực tiếp tổng usage của cả lượt** với một `I_est` của riêng call đầu mà kết luận tokenizer sai. Cần phân biệt số token **mỗi model call** và **tổng theo lượt**.
+Spring AI 2.1 docs also note that usage is **aggregated across tool-calling rounds** when invoked via `ChatClient`: if a turn triggers multiple model calls, `ChatResponse.getMetadata().getUsage()` may represent the sum across those calls. Therefore **never directly compare turn-wide aggregated usage** against a single `I_est` from call #1 and conclude the tokenizer is wrong. Distinguish tokens **per model call** from **totals per turn**.
 
-### Đo sai số và hiệu chuẩn biên dự phòng
+### Measuring Error and Calibrating the Safety Margin
 
-Với một request đơn model-call, ghi nhận:
+For a single model-call request, record:
 
 \[
 \text{error} = I_{\text{actual}} - I_{\text{est}}
 \]
 
-Và sai số tương đối (khi `I_est > 0`):
+And relative error (when `I_est > 0`):
 
 \[
 \text{relative error} = \frac{I_{\text{actual}} - I_{\text{est}}}{I_{\text{est}}}
 \]
 
-Ví dụ dự đoán 2.800 token, provider ghi nhận 3.080: chênh 280 token, khoảng **10%**. Nếu đây là xu hướng trên nhiều trường hợp tương tự, cần tăng `S_margin` hoặc hiệu chỉnh bộ đếm overhead/encoding. Không dùng duy nhất một mẫu để kết luận hệ số sai số áp dụng cho mọi model, ngôn ngữ hoặc loại request.
+For example, if 2,800 tokens were predicted and the provider reports 3,080: the difference is 280 tokens, roughly **10%**. If this trend persists across similar cases, increase `S_margin` or adjust your overhead/encoding counter. Never generalize an error factor from a single sample to all models, languages, or request types.
 
-Những metric nên lưu **không kèm plaintext nhạy cảm**: model ID, cấu hình budget, ước lượng, usage thực tế khi có, số message history, số document RAG, số bước tool, latency, trạng thái timeout/context-length error.
+Metrics to store **without sensitive plaintext**: model ID, budget config, estimate, actual usage when present, history message count, RAG document count, tool step count, latency, and timeout/context-length error status.
 
-## 13. Session Memory 2.1: compaction dựa trên số token
+## 13. Session Memory 2.1: Token-Based Compaction
 
-Spring AI 2.1 giới thiệu **Session Memory**, lưu các event trong `SessionRepository` và dựng một **active view** dùng cho prompt. Compaction thay view; nó không xóa event cũ khỏi log.
+Spring AI 2.1 introduces **Session Memory**, storing events in a `SessionRepository` and building an **active view** used for prompts. Compaction updates the view; it does not delete old events from the log.
 
-Với Session Memory, có sẵn:
+With Session Memory, built-in components include:
 
-- `TokenCountTrigger` để kích hoạt compaction khi số token **ước lượng của active view** đạt ngưỡng.
-- `WindowCompactionStrategy.builder().tokenBudget(n)` để giữ một cửa sổ các event/lượt **vừa ngân sách token ước lượng**.
-- `TokenCountEstimator` tùy chỉnh khi cần thay estimator mặc định JTokkit.
-- Các chiến lược `lastTurns(n)` hoặc `lastEvents(n)` nếu ưu tiên cấu trúc lượt/số event.
+- `TokenCountTrigger` to trigger compaction when the **estimated token count of the active view** reaches a threshold.
+- `WindowCompactionStrategy.builder().tokenBudget(n)` to retain a window of events/turns **fitting within an estimated token budget**.
+- Custom `TokenCountEstimator` when replacing the default JTokkit estimator.
+- `lastTurns(n)` or `lastEvents(n)` strategies when prioritizing turn structure or event counts.
 
-Ví dụ cấu hình cơ chế compaction (phần code có thể đặt trong method đã cấu hình `sessionService`):
+Example compaction configuration (code can reside in a method where `sessionService` is configured):
 
 ```java
 import org.springframework.ai.session.compaction.TokenCountTrigger;
 import org.springframework.ai.session.compaction.WindowCompactionStrategy;
 import org.springframework.ai.session.compaction.CompactionResult;
 
-// Ví dụ ngưỡng compaction cho active view; không phải context model.
+// Example compaction threshold for active view; not the model context limit.
 TokenCountTrigger trigger = TokenCountTrigger.builder()
         .threshold(4000)
         .build();
@@ -562,135 +562,134 @@ System.out.println("Unchanged? " + result.isUnchanged());
 System.out.println("Estimated saved: " + result.tokensEstimatedSaved());
 ```
 
-Giả sử `sessionService` và `sessionId` đã được tạo hợp lệ. Giá trị `4.000/3.000` chỉ minh họa. Cần chọn ngưỡng **phù hợp ngân sách thực tế sau khi trừ system, câu hỏi hiện tại, RAG, tool schemas, output reserve và safety margin**.
+Assume `sessionService` and `sessionId` are validly created. The values `4,000/3,000` are illustrative only. Choose thresholds **suited to the actual remaining budget after subtracting system prompt, current question, RAG, tool schemas, output reserve, and safety margin**.
 
-**Một khác biệt quan trọng:** theo tài liệu Spring AI, `SessionTurnAdvisor` thường gọi `compact` **sau khi lời gọi đã trả về**. Do đó, compaction theo token **không tự bảo đảm** mọi request hiện tại đều không vượt context, nhất là lần đầu đưa một user message rất dài hoặc một tool result lớn vào prompt. Với giới hạn bắt buộc ở thời điểm request, cần kiểm tra preflight/guard trước khi gửi tới model như các phần trên.
+**One critical distinction:** per Spring AI docs, `SessionTurnAdvisor` typically invokes `compact` **after the call has returned**. Consequently, token-based compaction **does not automatically guarantee** every current request fits context—especially the first time a very long user message or large tool result enters the prompt. For mandatory request-time limits, run a preflight/guard check before sending to the model as covered earlier.
 
-Session Memory có thể giữ nguyên lượt mới nhất ngay cả khi lượt đó một mình vượt budget để không phá vỡ cấu trúc hội thoại. Vì thế `tokenBudget(n)` là chính sách chọn active view có ranh giới lượt, **không phải đảm bảo tuyệt đối rằng prompt provider luôn ≤ n**.
+Session Memory may keep the latest turn intact even if that single turn exceeds the budget so as not to break conversation structure. Therefore, `tokenBudget(n)` is a turn-boundary active-view selection policy, **not an absolute guarantee that the provider prompt will always be ≤ n**.
 
-## 14. Phân biệt giới hạn ngữ cảnh, giá tiền và rate limit
+## 14. Distinguishing Context Limits, Pricing, and Rate Limits
 
-Một hệ thống production nên quản lý ít nhất ba nhóm ngưỡng riêng:
+A production system should manage at least three separate limit categories:
 
-| Loại ngưỡng | Đơn vị | Rủi ro nếu vượt | Cách kiểm soát |
+| Limit type | Unit | Risk if exceeded | How to control |
 | --- | --- | --- | --- |
-| **Context/model input** | Token mỗi model call. | Request bị từ chối, mất context, lỗi độ dài. | Ước lượng đầu vào, output reserve, safety margin, cắt history/RAG. |
-| **Chi phí** | Tiền/token input-output, cached tokens, embedding/tool. | Hóa đơn vượt ngân sách. | Theo dõi Usage, quota theo user/tenant, báo cáo chi phí. |
-| **Rate limit** | RPM, TPM, concurrency theo provider. | `429`, queue/timeout, suy giảm SLA. | Admission control, rate limiter, retry có backoff. |
+| **Context/model input** | Tokens per model call. | Request rejected, lost context, length errors. | Estimate input, output reserve, safety margin, trim history/RAG. |
+| **Cost** | Money per input/output token, cached tokens, embeddings/tools. | Bill exceeds budget. | Monitor Usage, per-user/tenant quotas, cost reporting. |
+| **Rate limit** | RPM, TPM, concurrency per provider. | `429`, queuing/timeouts, SLA degradation. | Admission control, rate limiters, retries with backoff. |
 
-Giảm prompt từ 5.000 xuống 3.000 token có thể giúp cả ba, nhưng không đồng nghĩa người dùng được gọi model bao nhiêu lần cũng được. Ngược lại, prompt được provider cache có thể rẻ hơn mà vẫn dài và có thể không đạt giới hạn context.
+Shrinking a prompt from 5,000 to 3,000 tokens helps all three, yet it does not mean a user can invoke the model an unlimited number of times. Conversely, a provider-cached prompt may cost less while still being long and possibly exceeding context limits.
 
-Cẩn trọng với `ChatResponseMetadata.getRateLimit()`: dữ liệu có thể không được provider cung cấp. Đừng hiểu giá trị 0 từ một implementation `EmptyRateLimit` là “quota thật đã hết”. Kiểm tra nguồn trước khi áp quyết định throttling.
+Be careful with `ChatResponseMetadata.getRateLimit()`: data may not be populated by the provider. Never interpret a `0` value from an `EmptyRateLimit` implementation as “real quota exhausted.” Verify the source before applying throttling decisions.
 
-## 15. Quyền riêng tư, bảo mật và tính nhất quán trong preflight
+## 15. Privacy, Security, and Consistency in Preflight
 
-**Conversation ID phải được xác thực trước `memory.get(id)`.** Một estimator có thể đọc nội dung history để tính số token; nếu server cho đọc ID của người khác, đó đã là lỗi rò rỉ dữ liệu dù không gửi tới LLM.
+**The conversation ID must be authorized before `memory.get(id)`.** An estimator reads history content to count tokens; if the server allows reading another person's ID, that is already a data leak even if nothing is sent to the LLM.
 
-**Không log text chỉ để đếm token.** Một request chứa mã nguồn, thông tin tài chính hoặc nội dung riêng tư có thể bị ghi lại vô tình trong log của estimator, custom Advisor hoặc trace. Nên ghi metric số token, byte length, role count và ID đã rút gọn/mã hóa an toàn, không ghi raw prompt.
+**Never log text solely to count tokens.** A request containing source code, financial data, or private info can accidentally end up in logs of an estimator, custom Advisor, or trace. Log token counts, byte lengths, role counts, and hashed/redacted IDs—never raw prompts.
 
-**Dữ liệu RAG có thể chứa prompt injection.** Estimator chỉ đo kích thước, không xác thực độ tin cậy. Tài liệu được truy xuất phải lọc theo quyền và được đóng gói như dữ liệu tham khảo, không phải chỉ dẫn SYSTEM đáng tin.
+**RAG data may contain prompt injection.** Estimators only measure size, not trustworthiness. Retrieved documents must be permission-filtered and framed as reference data, not trusted SYSTEM instructions.
 
-**Tóm tắt có thể làm sai ý.** Khi tóm tắt memory để giảm token, cần kiểm soát sự kiện quan trọng, quyết định đã thay đổi và bản ghi nguồn; đừng xem summary là chân lý vĩnh viễn. Các yêu cầu cần chính xác cao có thể ưu tiên truy hồi nguyên văn có dẫn nguồn.
+**Summarization can distort meaning.** When summarizing memory to save tokens, track key events, changed decisions, and source records; never treat a summary as permanent ground truth. High-accuracy requests may prefer verbatim retrieval with citations.
 
-**Concurrency ảnh hưởng phép đo.** Giữa thời điểm `memory.get(id)` để tính budget và thời điểm Advisor đọc lại, một request khác có thể thêm message cùng ID; ước lượng lúc đầu không còn phản ánh trạng thái mới. Nếu cần giới hạn nghiêm ngặt, phải kiểm tra tại điểm gần model, đồng thời điều phối các request theo conversation/version.
+**Concurrency affects measurement.** Between `memory.get(id)` during budgeting and when the Advisor reads again, another request may append messages under the same ID; the initial estimate becomes stale. If strict limits are needed, check near the model call and coordinate requests per conversation/version.
 
-**Streaming:** với `.stream()`, không phải stream nào cũng cung cấp usage chính xác trong mỗi chunk. Khi cần thống kê, tổng hợp usage cuối request theo khả năng provider, không ước lượng output bằng tổng độ dài các chuỗi chunk một cách máy móc.
+**Streaming:** with `.stream()`, not every stream emits accurate usage in every chunk. When statistics are needed, aggregate end-of-request usage per provider capabilities rather than mechanically estimating output from summed chunk string lengths.
 
-## 16. Bài thực hành: đưa bộ đếm token vào pipeline ChatClient
+## 16. Hands-On Practice: Adding a Token Counter to the ChatClient Pipeline
 
-**Bối cảnh:** một chatbot học Java dùng `MessageChatMemoryAdvisor`, một Advisor RAG để tìm tài liệu hướng dẫn và công cụ đọc dữ liệu giả. Mô hình thử nghiệm có cửa sổ giả định 8.192 token, dự trữ 1.024 token output và 256 token margin.
+**Scenario:** a Java learning chatbot uses `MessageChatMemoryAdvisor`, a RAG Advisor to search tutorial docs, and a mock data-reading tool. The test model has an assumed 8,192-token window, a 1,024-token output reserve, and a 256-token margin.
 
-### Phần A — Ước lượng văn bản không cần gọi API
+### Part A — Text Estimation Without Calling an API
 
-1. Tạo `TokenCountEstimator` bằng `new JTokkitTokenCountEstimator()`.
-2. Chuẩn bị ba đoạn system/user/assistant tiếng Việt và một đoạn code Java dài.
-3. Đo `estimate(String)` cho từng đoạn và so sánh với `String.length()`. Ghi rõ không có tỷ lệ ký tự/token cố định.
-4. Tạo `ContextBudget(8192,1024,256)`, xác minh `allowedInputTokens() = 6912`.
-5. Dùng `TextMessageBudget.estimate(...)` trên danh sách các message thuần text và xác nhận guard báo lỗi khi vượt.
+1. Create a `TokenCountEstimator` using `new JTokkitTokenCountEstimator()`.
+2. Prepare three Vietnamese system/user/assistant snippets and one long Java code snippet.
+3. Measure `estimate(String)` for each snippet and compare with `String.length()`. Note that there is no fixed character-to-token ratio.
+4. Create `ContextBudget(8192,1024,256)` and verify `allowedInputTokens() = 6912`.
+5. Run `TextMessageBudget.estimate(...)` on a list of plain-text messages and verify the guard throws on overflow.
 
-### Phần B — ChatMemory và ngân sách lịch sử
+### Part B — ChatMemory and History Budget
 
-1. Khởi tạo `MessageWindowChatMemory.builder().maxMessages(10).build()`.
-2. Thêm nhiều cặp `UserMessage`/`AssistantMessage` với độ dài khác nhau. Gọi `get(id)` để ước lượng token.
-3. Đưa thêm một message rất dài vào history. Quan sát vì sao `maxMessages(10)` vẫn không đủ bảo đảm prompt vừa context.
-4. Thiết kế cách giữ **toàn bộ lượt mới nhất** rồi loại các lượt cũ từ đầu, không cắt giữa user/assistant/tool.
-5. Nếu dùng `MessageChatMemoryAdvisor`, chỉ đọc memory ở preflight, **không tự add lại** message đang được Advisor ghi.
+1. Initialize `MessageWindowChatMemory.builder().maxMessages(10).build()`.
+2. Add several `UserMessage`/`AssistantMessage` pairs of varying lengths. Call `get(id)` to estimate tokens.
+3. Insert one very long message into history. Observe why `maxMessages(10)` still fails to guarantee the prompt fits context.
+4. Design a way to retain the **entire latest turn** and drop older turns from the front without splitting user/assistant/tool sequences.
+5. If using `MessageChatMemoryAdvisor`, only read memory in preflight; **do not manually re-add** the message already being recorded by the Advisor.
 
-### Phần C — RAG, tool calling và usage thực tế
+### Part C — RAG, Tool Calling, and Actual Usage
 
-1. Chuẩn bị ba document RAG ngắn và một document RAG dài. Cùng `topK=4`, đo tổng token thật của các đoạn được chọn.
-2. Áp ngân sách còn lại cho RAG sau khi trừ system/user/history/tool definitions. Giảm `topK` hoặc chiều dài document khi cần.
-3. Giả lập một tool trả JSON lớn. Kiểm tra guard trước **model call tiếp theo** khi tool result được ghép vào.
-4. Gọi một request bằng model thử nghiệm, đọc `ChatResponse.getMetadata().getUsage()` nếu provider trả.
-5. So sánh `I_est` với `I_actual` **trên một model call**, tính error và đề xuất margin. Khi có nhiều tool calls, đối chiếu usage từng call với tổng tích lũy.
+1. Prepare three short RAG documents and one long RAG document. With `topK=4`, measure actual total tokens of the selected passages.
+2. Apply the remaining RAG budget after subtracting system/user/history/tool definitions. Lower `topK` or document length when needed.
+3. Simulate a tool returning large JSON. Run the guard check before the **next model call** once the tool result is attached.
+4. Send a request to the test model and read `ChatResponse.getMetadata().getUsage()` if returned by the provider.
+5. Compare `I_est` against `I_actual` **on a single model call**, calculate the error, and propose a margin. When multiple tool calls occur, reconcile per-call usage against cumulative totals.
 
-### Phần D — Session Memory 2.1 (mở rộng)
+### Part D — Session Memory 2.1 (Extension)
 
-1. Tạo Session Memory phù hợp và cấu hình `TokenCountTrigger`.
-2. Cấu hình `WindowCompactionStrategy.tokenBudget(3000)`; dùng history nhiều lượt để kích hoạt compaction.
-3. So sánh active view trước/sau; xác minh các event cũ vẫn còn trong log khi chỉ compaction.
-4. Kiểm tra tình huống lượt mới nhất dài hơn token budget; giải thích vì sao preflight vẫn cần thiết.
-5. Kiểm tra quyền sở hữu `conversationId`/`sessionId` và dữ liệu RAG trước mỗi request.
+1. Create an appropriate Session Memory and configure `TokenCountTrigger`.
+2. Configure `WindowCompactionStrategy.tokenBudget(3000)`; use multi-turn history to trigger compaction.
+3. Compare the active view before/after; verify old events remain in the log when only compaction runs.
+4. Test the case where the newest turn is longer than the token budget; explain why preflight checks remain necessary.
+5. Verify ownership of `conversationId`/`sessionId` and RAG data permissions before every request.
 
-### Ma trận đánh giá
+### Evaluation Matrix
 
-| Trường hợp | Dự báo | Kiểm tra |
+| Case | Prediction | Verification |
 | --- | --- | --- |
-| User ngắn, history ít | Dễ vừa budget. | Estimator và `ChatResponse.Usage` gần nhau trong sai số có thể chấp nhận. |
-| History 10 message nhưng rất dài | Có thể vượt budget. | Guard chặn hoặc cắt đủ lượt trước provider. |
-| RAG với một document dài | Dù `topK` nhỏ vẫn có thể quá dài. | Chọn document theo token và quyền. |
-| Tool result dài | Lượt model sau có thể vượt giới hạn. | Guard chạy lại mỗi vòng. |
-| Prompt chứa ảnh/audio | Text estimator không đủ. | Có cách tính provider-specific hoặc từ chối khi chưa biết. |
-| Hai request dùng chung ID đồng thời | Dự toán đầu có thể thành stale. | Điều phối và pre-model kiểm tra lại. |
-| Session compact sau call | Không bảo vệ request hiện tại chỉ bằng trigger. | Admission guard vẫn hoạt động. |
-| Provider không trả Usage | Không xác định được `I_actual`. | Ghi nhận “unknown”, không tự điền 0 và báo sai số giả. |
+| Short user input, small history | Easily fits budget. | Estimator and `ChatResponse.Usage` are close within acceptable error. |
+| 10 history messages but very long | May exceed budget. | Guard blocks or trims enough turns before provider. |
+| RAG with one long document | Even small `topK` can be too long. | Select documents by tokens and permissions. |
+| Long tool result | Next model turn may overflow. | Guard re-runs every round. |
+| Prompt contains image/audio | Text estimator is insufficient. | Use provider-specific counting or reject when unknown. |
+| Two requests sharing an ID concurrently | Initial estimate can become stale. | Coordinate and re-check pre-model. |
+| Session compacts after call | Trigger alone does not protect current request. | Admission guard still runs. |
+| Provider returns no Usage | Cannot determine `I_actual`. | Record “unknown”; never substitute 0 and report false error. |
 
-**Tiêu chí đạt:** người học trình bày được công thức budget, đo được token bằng thư viện Spring AI, hiểu chênh giữa estimate và actual usage, không nhầm `maxMessages`/`topK` với giới hạn token, và biết cách phòng tràn context trước khi request thực sự đến LLM.
+**Pass criteria:** learners can explain the budget formula, measure tokens using Spring AI libraries, understand gaps between estimates and actual usage, avoid confusing `maxMessages`/`topK` with token limits, and prevent context overflow before a request reaches the LLM.
 
-## 17. Lỗi thường gặp và cách chẩn đoán
+## 17. Common Errors and Diagnostics
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `context_length_exceeded` dù `maxMessages=5` | Một hoặc nhiều message quá dài; còn system/RAG/tool definitions. | Đo **toàn bộ** input, giảm ngữ cảnh và output reserve hợp lý. |
-| Đếm số ký tự thấp nhưng model báo quá dài | Encoding tiếng Việt/code/JSON tạo nhiều token hơn ước lượng thô. | Dùng tokenizer thích hợp, thêm margin, hiệu chuẩn từ Usage. |
-| Đếm trong controller PASS nhưng provider vẫn từ chối | Advisor hoặc tool loop chèn thêm dữ liệu sau preflight. | Kiểm tra gần model và ở mỗi vòng tool call. |
-| `ChatMemory.get(id)` ít message nhưng prompt lớn | Message rất dài, RAG lớn hoặc tool schema. | Đo token theo từng nguồn, không chỉ đếm message. |
-| `getPromptTokens()` khác dự đoán | Tokenizer/overhead khác hoặc response usage tổng nhiều model calls. | Đối chiếu phạm vi đo, model, formatting, cache/tool loop. |
-| `ChatResponseMetadata.getUsage()` rỗng | Provider chưa hỗ trợ/trả dữ liệu. | Ghi “unknown”; dùng đo client-side và quan sát ở provider nếu có. |
-| K giảm nhưng token vẫn nhiều | Một tài liệu lớn hơn các tài liệu khác; tool/system không đổi. | Dùng token-aware document selection, không chỉ `topK`. |
-| Compaction tokenBudget vẫn tràn | Compaction thường sau call; newest turn quá lớn; system/RAG ngoài active view. | Dùng preflight; chừa room, xử lý oversize turns. |
-| Cắt history khiến câu trả lời lạc chủ đề | Xóa giữa lượt hoặc bỏ thông tin quan trọng. | Giữ ranh giới lượt, tóm tắt có nguồn, truy xuất semantic có chọn lọc. |
-| Chậm và tốn tiền khi dùng RAG | Embedding/search + nhiều document và model calls. | Đo latency, điều chỉnh topK/chunk/rerank và cache an toàn. |
-| Đọc nhầm memory người khác để ước lượng | Không kiểm tra conversationId trước `get`. | Enforce ACL/tenant trước truy xuất và trước model. |
-| Tổng token đã dùng vượt kế hoạch theo ngày | Quản lý context nhưng không giới hạn số lượt/calls. | Bổ sung per-user quota, rate limiter, giám sát chi phí và retry. |
+| `context_length_exceeded` despite `maxMessages=5` | One or more messages are too long; plus system/RAG/tool definitions. | Measure **all** inputs, reduce context, and set a sensible output reserve. |
+| Low character count yet model reports too long | Vietnamese/code/JSON encoding produces more tokens than coarse guesses. | Use an appropriate tokenizer, add margin, calibrate from Usage. |
+| Controller count PASSES yet provider rejects | Advisors or tool loop injected more data after preflight. | Check near the model and on every tool-call round. |
+| `ChatMemory.get(id)` has few messages yet prompt is large | Very long messages, large RAG, or tool schemas. | Measure tokens per source, not only message count. |
+| `getPromptTokens()` differs from prediction | Different tokenizer/overhead or usage summed across multiple model calls. | Reconcile measurement scope, model, formatting, caching/tool loop. |
+| `ChatResponseMetadata.getUsage()` is empty | Provider does not support/return it. | Record “unknown”; use client-side measurement and provider telemetry if available. |
+| Lowering K still leaves high tokens | One document is much larger than others; tools/system unchanged. | Use token-aware document selection, not just `topK`. |
+| Compaction tokenBudget still overflows | Compaction usually runs after call; newest turn too big; system/RAG outside active view. | Use preflight; leave room and handle oversized turns. |
+| Trimming history makes answers off-topic | Cut mid-turn or dropped critical info. | Preserve turn boundaries, summarize with sources, use selective semantic retrieval. |
+| Slow and costly with RAG | Embedding/search + many documents and model calls. | Measure latency, tune topK/chunks/reranking, and cache safely. |
+| Accidentally reading someone else's memory to estimate | Did not validate conversationId before `get`. | Enforce ACL/tenant before retrieval and before model. |
+| Daily total tokens exceed plan | Context managed per call, but turn/call count is uncapped. | Add per-user quotas, rate limiters, cost monitoring, and retry limits. |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao một cửa sổ `maxMessages(10)` không bảo đảm chỉ có 10.000 token hay ít hơn?
-2. Nêu công thức tính `I_budget` từ model context limit, output reserve và safety margin.
-3. Tại sao ước lượng token chỉ từ câu hỏi tại controller có thể sai khi bật Advisor?
-4. `TokenCountEstimator.estimate(String)` khác `ChatResponse.getMetadata().getUsage()` như thế nào?
-5. Vì sao `JTokkitTokenCountEstimator` mặc định không chính xác tuyệt đối với mọi model?
-6. Nếu RAG `topK=3` nhưng một document dài 5.000 token, nên thay đổi điều gì?
-7. Một lượt gọi tool có thể phát sinh bao nhiêu model calls và ảnh hưởng đến usage thế nào?
-8. Vì sao phải kiểm tra budget một lần nữa sau khi có tool result?
-9. Bài toán ngân sách input và bài toán hạn mức requests-per-minute khác nhau ra sao?
-10. Khi cắt history theo token, vì sao phải giữ nguyên ranh giới lượt?
-11. `TokenCountTrigger` và `WindowCompactionStrategy.tokenBudget(n)` giúp gì trong Session Memory 2.1, và giới hạn của chúng đối với request hiện tại là gì?
-12. Khi provider không cung cấp usage, giá trị `I_actual` nên được ghi thế nào?
-13. Làm sao bảo đảm bộ đếm không làm lộ prompt của tenant khác trong log?
-14. Vì sao giảm `TOP_K` hoặc `maxMessages` không phải cách sửa lỗi phân quyền?
-15. Nếu sai số dự báo tăng đột ngột sau khi đổi model, hệ thống cần rà soát những thành phần nào?
+1. Why does a `maxMessages(10)` window not guarantee 10,000 tokens or fewer?
+2. State the formula for `I_budget` from model context limit, output reserve, and safety margin.
+3. Why can estimating tokens solely from the question in a controller be wrong when Advisors are enabled?
+4. How does `TokenCountEstimator.estimate(String)` differ from `ChatResponse.getMetadata().getUsage()`?
+5. Why is the default `JTokkitTokenCountEstimator` not exact for every model?
+6. If RAG `topK=3` yet one document is 5,000 tokens long, what should change?
+7. How many model calls can a single tool-calling turn trigger, and how does that affect usage?
+8. Why must the budget be checked again after receiving a tool result?
+9. How do the input-budget problem and the requests-per-minute quota problem differ?
+10. When trimming history by tokens, why must turn boundaries be preserved?
+11. What do `TokenCountTrigger` and `WindowCompactionStrategy.tokenBudget(n)` solve in Session Memory 2.1, and what is their limitation for the current request?
+12. When a provider does not supply usage, how should `I_actual` be recorded?
+13. How do you ensure the token counter does not leak another tenant's prompts into logs?
+14. Why is reducing `TOP_K` or `maxMessages` not a fix for an authorization bug?
+15. If prediction error spikes suddenly after switching models, which components should the system review?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageWindowChatMemory` và nguyên tắc phân biệt cửa sổ message với lịch sử đầy đủ.
-- [Spring AI — Chat Response Metadata / Usage](https://docs.spring.io/spring-ai/reference/api/usage-handling.html): `ChatResponse.getMetadata().getUsage()`, `getPromptTokens()`, `getCompletionTokens()` và tổng usage qua tool calling.
-- [Spring AI — TokenCountEstimator Javadoc](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/tokenizer/TokenCountEstimator.html): interface và các overload `estimate`.
-- [Spring AI — JTokkitTokenCountEstimator Javadoc](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/tokenizer/JTokkitTokenCountEstimator.html): cách chọn encoding và CL100K_BASE mặc định.
-- [Spring AI — Session Memory Compaction](https://docs.spring.io/spring-ai/reference/api/session/compaction.html): `TokenCountTrigger`, `WindowCompactionStrategy.tokenBudget` và ranh giới lượt.
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallingAdvisor`, vòng gọi công cụ và phạm vi lưu history.
-- [Spring AI — Vector Stores](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `SearchRequest.topK` và `TokenCountBatchingStrategy` của embedding, khác ngân sách chat.
-- [Spring AI — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): document retrieval, `topK` và filter metadata.
-- [Spring AI — ChatClient](https://docs.spring.io/spring-ai/reference/api/chatclient.html): hệ thống advisor và các cách gọi lấy `ChatResponse`.
-
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageWindowChatMemory` and distinguishing a message window from full history.
+- [Spring AI — Chat Response Metadata / Usage](https://docs.spring.io/spring-ai/reference/api/usage-handling.html): `ChatResponse.getMetadata().getUsage()`, `getPromptTokens()`, `getCompletionTokens()`, and aggregated usage across tool calling.
+- [Spring AI — TokenCountEstimator Javadoc](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/tokenizer/TokenCountEstimator.html): interface and `estimate` overloads.
+- [Spring AI — JTokkitTokenCountEstimator Javadoc](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/tokenizer/JTokkitTokenCountEstimator.html): choosing encodings and default CL100K_BASE.
+- [Spring AI — Session Memory Compaction](https://docs.spring.io/spring-ai/reference/api/session/compaction.html): `TokenCountTrigger`, `WindowCompactionStrategy.tokenBudget`, and turn boundaries.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallingAdvisor`, tool-calling loops, and history storage scope.
+- [Spring AI — Vector Stores](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `SearchRequest.topK` and embedding `TokenCountBatchingStrategy`, distinct from chat budgets.
+- [Spring AI — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): document retrieval, `topK`, and metadata filters.
+- [Spring AI — ChatClient](https://docs.spring.io/spring-ai/reference/api/chatclient.html): Advisor system and methods to obtain `ChatResponse`.

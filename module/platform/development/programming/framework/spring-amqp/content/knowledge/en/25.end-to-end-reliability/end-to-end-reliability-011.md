@@ -1,30 +1,30 @@
-# Phát lại sự kiện và kiểm soát tác động lặp lên hệ thống ngoài với Spring AMQP
+# Event Replay and Controlling Duplicate Side Effects on External Systems with Spring AMQP
 
-Một hệ thống dùng RabbitMQ thường có thể **giao lại message** khi consumer chết, kết nối bị ngắt hoặc quá trình xử lý báo lỗi. Ngoài việc giao lại tự động, đội vận hành còn có thể **phát lại sự kiện** từ dead-letter queue (DLQ), kho lưu sự kiện hoặc một khoảng dữ liệu lịch sử để phục hồi những tác vụ chưa hoàn thành.
+A system using RabbitMQ can routinely **redeliver messages** when a consumer crashes, a connection drops, or processing reports an error. Beyond automatic redelivery, operations teams may also **replay events** from a dead-letter queue (DLQ), an event store, or a historical data window to recover unfinished work.
 
-Phát lại rất hữu ích để khôi phục dữ liệu, nhưng có một vấn đề quan trọng: **sự kiện được xử lý lại có thể tạo tác động lặp lên hệ thống ngoài**. Ví dụ, một sự kiện yêu cầu tạo vận đơn được gửi đến API hãng vận chuyển, API đã tạo vận đơn nhưng đường mạng đứt trước khi consumer nhận phản hồi. RabbitMQ giao lại sự kiện; nếu consumer gọi API thêm lần nữa mà không có biện pháp bảo vệ, có thể sinh hai vận đơn cho một đơn hàng.
+Replaying is very useful for recovering data, yet it carries a major risk: **reprocessed events can trigger duplicate side effects on external systems**. For instance, an event requesting shipment creation is sent to a carrier API, the API creates the shipment, and the network drops before the consumer receives the response. RabbitMQ redelivers the event; if the consumer calls the API again unprotected, two shipments may be created for a single order.
 
-Trong chương **Độ tin cậy đầu cuối** của **SPRING_AMQP**, bài này giải thích cách phối hợp `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, acknowledgement, retry, dead-letter và quan sát hệ thống để **phát lại an toàn**. Trọng tâm là định danh sự kiện bất biến, idempotency ở ranh giới hệ thống ngoài, trạng thái xử lý bền vững và xử lý kết quả không xác định.
+In the **End-to-End Reliability** chapter of **SPRING_AMQP**, this lesson explains how to coordinate `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, acknowledgements, retries, dead-lettering, and observability for **safe replays**. The focus is on immutable event identifiers, idempotency at external system boundaries, durable processing state, and handling uncertain outcomes.
 
-## 1. Phân biệt delivery, redelivery, retry và replay
+## 1. Distinguishing Delivery, Redelivery, Retry, and Replay
 
-Các thuật ngữ có liên quan nhưng không đồng nghĩa:
+Related terms that are not synonymous:
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| **Delivery** | Broker giao một message cho consumer | RabbitMQ đẩy message từ `shipping.requests` đến `@RabbitListener` |
-| **Redelivery** | Broker giao lại message trước đó chưa được xác nhận thành công | Consumer crash trước khi ack; kết nối mới nhận lại message |
-| **Retry** | Thử xử lý lại sau lỗi, có thể tại ứng dụng, listener container hoặc broker | Gọi lại API sau lỗi tạm thời, với backoff |
-| **Replay** | Chủ động đưa lại một sự kiện đã lưu hoặc đã đi qua hệ thống vào luồng xử lý | Phát lại bản ghi trong DLQ sau khi sửa cấu hình API |
-| **Backfill** | Xử lý một tập sự kiện lịch sử để khôi phục hoặc xây lại trạng thái | Đọc sự kiện của tuần trước để bổ sung dữ liệu thiếu |
+| **Delivery** | Broker dispatches a message to a consumer | RabbitMQ pushes a message from `shipping.requests` to `@RabbitListener` |
+| **Redelivery** | Broker re-dispatches a previously unacknowledged message | Consumer crashes before ack; a new connection receives the message again |
+| **Retry** | Re-attempting processing after failure, in app, listener container, or broker | Calling an API again after a transient error, with backoff |
+| **Replay** | Deliberately feeding a stored or previously seen event back into processing | Replaying a DLQ record after fixing an API configuration |
+| **Backfill** | Processing a historical event set to restore or rebuild state | Reading last week's events to populate missing data |
 
-**Redelivery không nhất thiết tạo một business event mới.** Delivery tag và cờ `redelivered` thuộc quá trình giao nhận, không phải khóa định danh tác động nghiệp vụ. Nếu tái publish từ DLQ, message vật lý mới có thể có `messageId` hoặc metadata broker mới, nhưng sự kiện nghiệp vụ vẫn phải giữ định danh ban đầu.
+**Redelivery does not necessarily create a new business event.** Delivery tags and the `redelivered` flag belong to the transport delivery layer, not the business effect identity. If republished from a DLQ, the new physical message may carry a new `messageId` or broker metadata, yet the business event must preserve its original identity.
 
-Trong các luồng at-least-once, nên mặc định một sự kiện logic **có thể được nhìn thấy nhiều lần**. Mục tiêu thực tế là khiến những lần lặp đó không tạo thêm tác động nghiệp vụ ngoài ý muốn.
+In at-least-once flows, assume a logical event **can be observed multiple times**. The practical goal is ensuring those repetitions produce no extra unintended business side effects.
 
-## 2. Vì sao khó bảo đảm “đúng một lần” khi có API ngoài?
+## 2. Why Is "Once-Only" Hard When External APIs Are Involved?
 
-Giả sử consumer nhận sự kiện:
+Suppose a consumer receives an event:
 
 ```json
 {
@@ -35,93 +35,93 @@ Giả sử consumer nhận sự kiện:
 }
 ```
 
-Consumer gọi `POST /v1/shipments` ở hệ thống vận chuyển. Các thời điểm lỗi điển hình:
+The consumer calls `POST /v1/shipments` on the carrier system. Typical failure timings:
 
 ```mermaid
 sequenceDiagram
     participant B as RabbitMQ
     participant C as @RabbitListener
     participant D as Inbox database
-    participant P as API hãng vận chuyển
-    B->>C: Sự kiện evt-shipment-1042
-    C->>D: Ghi intent PENDING
-    C->>P: POST tạo vận đơn + Idempotency-Key
-    P->>P: Tạo vận đơn SHIP-9001
-    P--xC: Kết nối đứt trước khi nhận kết quả
-    Note over C,D: Chưa lưu DONE; tác động ngoài có thể đã xảy ra
-    C-->>B: Xử lý lỗi; chưa ack thành công
-    B->>C: Retry / replay cùng eventId
-    C->>P: POST lại với cùng Idempotency-Key
-    P-->>C: Trả lại kết quả cũ SHIP-9001
-    C->>D: Lưu DONE + externalId
-    C-->>B: Ack sau khi hoàn thành
+    participant P as Carrier API
+    B->>C: Event evt-shipment-1042
+    C->>D: Write PENDING intent
+    C->>P: POST create shipment + Idempotency-Key
+    P->>P: Create shipment SHIP-9001
+    P--xC: Connection drops before receiving response
+    Note over C,D: DONE not saved yet; external effect may have happened
+    C-->>B: Processing failed; not acked as success
+    B->>C: Retry / replay same eventId
+    C->>P: POST again with same Idempotency-Key
+    P-->>C: Return previous result SHIP-9001
+    C->>D: Save DONE + externalId
+    C-->>B: Ack after completion
 ```
 
-Không có một giao dịch ACID chung tự động bao trùm **database của consumer**, **RabbitMQ** và **HTTP API của bên thứ ba**. Đặc biệt:
+No single shared ACID transaction spans **the consumer's database**, **RabbitMQ**, and **a third-party HTTP API**. Specifically:
 
-- **Ack trước khi gọi API:** broker có thể coi message đã hoàn tất, trong khi lệnh tạo vận đơn chưa được gửi.
-- **Gọi API rồi ack:** crash giữa hai bước có thể khiến RabbitMQ giao lại message, và API bị gọi lần thứ hai.
-- **Ghi trạng thái DONE trước khi gọi API:** có thể lưu sai rằng tác động đã hoàn thành dù API chưa nhận request.
-- **Ghi DONE sau API:** đúng hơn về ý nghĩa, nhưng crash sau khi API thành công vẫn tạo khoảng thời gian không biết kết quả.
+- **Ack before calling the API:** the broker may consider the message finished while the create-shipment request was never sent.
+- **Call API then ack:** crashing between the two steps can cause RabbitMQ to redeliver the message and call the API a second time.
+- **Write DONE before calling the API:** can falsely record the effect as finished even though the API never received the request.
+- **Write DONE after calling the API:** semantically cleaner, yet crashing right after the API succeeds still leaves an unknown-outcome window.
 
-Vì vậy, **chỉ kiểm tra một bảng “event đã xử lý” trong DB chưa đủ để ngăn lặp tác động ngoài** nếu API không hỗ trợ idempotency hoặc tra cứu kết quả. Cần thiết kế cả hai đầu của ranh giới giao tiếp.
+Therefore, **simply checking an "already processed events" table in the DB is not enough to prevent duplicate external side effects** if the API does not support idempotency or result lookups. Both sides of the communication boundary must be designed together.
 
-## 3. Ba lớp bảo vệ tác động lặp
+## 3. Three Layers of Duplicate Side-Effect Protection
 
-| Lớp | Cách triển khai | Bảo vệ khỏi điều gì? | Giới hạn |
+| Layer | Implementation | Protects against | Limitations |
 |---|---|---|---|
-| **Định danh sự kiện ổn định** | `eventId` hoặc khóa nghiệp vụ bất biến | Nhận diện cùng một yêu cầu khi retry/replay | Chỉ có ID không tự ngăn side effect |
-| **Inbox / processing ledger tại consumer** | Bảng trạng thái `PENDING`, `DONE`, fingerprint, external reference | Bỏ qua event đã xong, phát hiện payload bị thay đổi, phục hồi sau crash | Không thể tự bảo đảm HTTP API không thực thi lặp |
-| **Idempotency tại hệ thống ngoài** | Header `Idempotency-Key` hoặc khóa nghiệp vụ duy nhất do provider chấp nhận | Nhiều lần gọi cùng một thao tác chỉ tạo một tác động logic | Phụ thuộc hợp đồng provider, TTL, phạm vi khóa và xử lý concurrent requests |
+| **Stable event identifier** | Immutable `eventId` or business key | Recognizing the same request across retries/replays | An ID alone does not prevent side effects |
+| **Consumer inbox / processing ledger** | Status table `PENDING`, `DONE`, fingerprint, external reference | Skipping finished events, detecting altered payloads, crash recovery | Cannot alone guarantee the HTTP API does not execute twice |
+| **Idempotency at external system** | `Idempotency-Key` header or unique business key accepted by provider | Multiple calls for one operation create only one logical effect | Depends on provider contract, TTL, key scope, and concurrent request handling |
 
-Nên dùng **một khóa idempotency ổn định cho cùng ý định nghiệp vụ**. Ví dụ `shipment:evt-shipment-1042` có thể xuất hiện trong lần gửi đầu, mọi lần retry và cả những lần phát lại từ DLQ. Không tạo UUID mới cho từng lần gọi API, vì như vậy provider sẽ xem đó là các yêu cầu độc lập.
+Use **one stable idempotency key for the same business intent**. For example, `shipment:evt-shipment-1042` appears on the initial send, every retry, and every DLQ replay. Never generate a fresh UUID per API call, as the provider would treat each call as an independent request.
 
-Ngược lại, khi người dùng cố ý đặt **một yêu cầu tạo vận đơn mới**, hãy cấp định danh nghiệp vụ mới. Đừng dùng cùng khóa cho hai hành động thực sự khác nhau.
+Conversely, when a user intentionally submits **a new shipment request**, issue a new business identifier. Never reuse the same key for two genuinely distinct actions.
 
-### Phân biệt các ID
+### Distinguishing the IDs
 
-| Trường | Mục đích | Có giữ nguyên khi replay? |
+| Field | Purpose | Preserved on replay? |
 |---|---|---|
-| `eventId` | Định danh sự kiện logic cần xử lý | **Có** |
-| `orderId` | Định danh đối tượng nghiệp vụ | Có, nhưng một đơn có thể phát nhiều loại sự kiện |
-| `messageId` | Metadata của AMQP message | Không nhất thiết; không dùng làm idempotency key duy nhất |
-| Delivery tag | Dùng ack/nack một delivery trên channel | **Không** |
-| `correlationId` | Ghép request/reply hoặc liên kết trace | Tùy ngữ cảnh; không thay `eventId` |
-| `replayAttemptId` | Ghi nhận một lần vận hành phát lại | Mới ở mỗi lần replay; không thay khóa tác động ngoài |
-| `externalShipmentId` | Định danh kết quả tại API bên ngoài | Nên lưu bền vững sau khi biết kết quả |
+| `eventId` | Identifies the logical event to process | **Yes** |
+| `orderId` | Identifies the business entity | Yes, though one order can emit multiple event types |
+| `messageId` | AMQP message metadata | Not necessarily; do not rely on as sole idempotency key |
+| Delivery tag | Used to ack/nack one delivery on a channel | **No** |
+| `correlationId` | Matches request/reply or links traces | Context-dependent; does not replace `eventId` |
+| `replayAttemptId` | Records an operational replay run | Fresh per replay; does not replace external effect key |
+| `externalShipmentId` | Result identifier at the external API | Persist durably once known |
 
-## 4. Thiết kế luồng xử lý an toàn
+## 4. Designing a Safe Processing Flow
 
-Một flow xử lý khả thi khi API ngoài **có hỗ trợ idempotency key**:
+A practical processing flow when the external API **supports an idempotency key**:
 
 ```mermaid
 flowchart TD
-    A[Nhận message RabbitMQ] --> V{Payload và eventId hợp lệ?}
-    V -->|Không| DLQ[Reject và đưa vào DLQ]
-    V -->|Có| I[Đăng ký inbox PENDING và payload fingerprint]
-    I --> H{eventId đã tồn tại?}
-    H -->|DONE, cùng payload| ACK[Trả về để container ack]
-    H -->|Khác payload| DLQ
-    H -->|PENDING, cùng payload| X[POST API ngoài với idempotency key ổn định]
-    X --> R{Có kết quả đáng tin cậy?}
-    R -->|Thành công| D[Lưu DONE và externalId]
+    A[Receive RabbitMQ message] --> V{Payload and eventId valid?}
+    V -->|No| DLQ[Reject and route to DLQ]
+    V -->|Yes| I[Register inbox PENDING and payload fingerprint]
+    I --> H{eventId already exists?}
+    H -->|DONE, same payload| ACK[Return so container acks]
+    H -->|Different payload| DLQ
+    H -->|PENDING, same payload| X[POST external API with stable idempotency key]
+    X --> R{Reliable outcome returned?}
+    R -->|Success| D[Save DONE and externalId]
     D --> ACK
-    R -->|Lỗi / không rõ| E[Giữ PENDING, để retry hoặc DLQ]
-    E --> F[Điều tra và phát lại có kiểm soát]
+    R -->|Error / unknown| E[Keep PENDING; retry or DLQ]
+    E --> F[Investigate and replay with control]
     F --> A
 ```
 
-Quy tắc chính: **listener chỉ hoàn tất thành công khi trạng thái nghiệp vụ có thể chứng minh đã hoàn thành**. Với `AcknowledgeMode.AUTO`, Spring AMQP ack khi method listener kết thúc bình thường; nếu method ném exception, container sẽ xử lý reject/requeue theo chính sách lỗi đã cấu hình.
+Core rule: **the listener completes normally only when the business state is provably completed**. With `AcknowledgeMode.AUTO`, Spring AMQP acks when the listener method returns normally; if the method throws an exception, the container applies reject/requeue according to its configured error policy.
 
-Trong thực tế, các consumer chạy đồng thời có thể cùng thấy `PENDING`. Ví dụ triển khai ở phần sau dựa vào **provider tự deduplicate các request đồng thời dùng cùng idempotency key**. Nếu provider không đưa ra bảo đảm đó, cần thêm cơ chế claim/lease, giới hạn concurrency và bước đối soát trước khi gửi lại; riêng khóa duy nhất trong inbox không đủ.
+In practice, concurrent consumers may simultaneously see `PENDING`. The implementation example below relies on **the provider deduplicating concurrent requests sharing the same idempotency key**. If a provider lacks that guarantee, add a claim/lease mechanism, concurrency caps, and a reconciliation step before resending; a unique key in the inbox alone is insufficient.
 
-## 5. Ví dụ Spring Boot: tạo vận đơn qua API bên ngoài
+## 5. Spring Boot Example: Creating a Shipment via an External API
 
-Ví dụ minh họa với **Spring Boot 3.2+, Java 17+, RabbitMQ và PostgreSQL**. API hãng vận chuyển là API giả định có đặc tả: nhận header `Idempotency-Key`, cùng key và cùng payload sẽ dẫn đến **một vận đơn logic** và có thể truy xuất lại cùng kết quả. Khi dùng API thật, phải kiểm tra hợp đồng, giới hạn độ dài khóa, trạng thái khi có hai request đồng thời và thời gian lưu khóa của nhà cung cấp.
+Illustrative example with **Spring Boot 3.2+, Java 17+, RabbitMQ, and PostgreSQL**. The carrier API is a hypothetical API with this specification: accepts an `Idempotency-Key` header, where identical key and payload yield **one logical shipment** and allow retrieving the same result again. With real APIs, check the contract, key length limits, behavior under concurrent duplicate requests, and key retention duration.
 
-### 5.1. Dependency và cấu hình
+### 5.1. Dependencies and configuration
 
-Với Gradle trong dự án Spring Boot quản lý phiên bản:
+With Gradle in a Spring Boot dependency-managed project:
 
 ```groovy
 dependencies {
@@ -132,7 +132,7 @@ dependencies {
 }
 ```
 
-`spring-boot-starter-web` ở đây cung cấp `RestClient` và Jackson. Nếu dự án đã có HTTP client khác, có thể thay thế mà giữ nguyên thiết kế idempotency.
+`spring-boot-starter-web` provides `RestClient` and Jackson here. If your project already uses another HTTP client, you can swap it while preserving the idempotency design.
 
 ```yaml
 spring:
@@ -150,9 +150,9 @@ carrier:
   base-url: http://localhost:8089
 ```
 
-Đây là cấu hình phát triển cục bộ; không đưa mật khẩu thật vào repository, và phải đặt timeout, TLS, authentication thích hợp khi gọi API ngoài trong môi trường vận hành.
+This is a local development configuration; never commit real passwords to a repository, and configure proper timeouts, TLS, and authentication when calling external APIs in production.
 
-### 5.2. Tạo inbox bền vững
+### 5.2. Creating a durable inbox
 
 ```sql
 CREATE TABLE shipment_inbox (
@@ -170,16 +170,16 @@ CREATE TABLE shipment_inbox (
 );
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `event_id` là khóa duy nhất. Cùng event được nhận lại sẽ truy cập một dòng inbox.
-- `payload_sha256` phát hiện trường hợp ai đó tái dùng cùng `eventId` nhưng thay nội dung tác động ngoài. Fingerprint phải được tạo từ dữ liệu nghiệp vụ đã chuẩn hóa theo quy tắc nhất quán.
-- `PENDING` được ghi **trước** khi gọi API; `DONE` và `external_shipment_id` chỉ được ghi **sau** khi nhận hoặc đối soát được kết quả hợp lệ.
-- `updated_at` phục vụ theo dõi sự kiện tồn đọng; nó không tự nói được một request HTTP đã được provider thực thi hay chưa.
+- `event_id` is the unique key. Receiving the same event again accesses the same inbox row.
+- `payload_sha256` catches cases where someone reuses an `eventId` while changing the external effect's payload. Compute the fingerprint from normalized business data using consistent rules.
+- `PENDING` is written **before** calling the API; `DONE` and `external_shipment_id` are written only **after** receiving or reconciling a valid outcome.
+- `updated_at` helps track stale events; it does not by itself tell whether an HTTP request was executed by the provider.
 
-Đặt bảng inbox trong DB đủ bền vững và có chính sách lưu trữ phù hợp với **khoảng thời gian replay tối đa**. Nếu xóa bản ghi dedupe quá sớm, event lịch sử có thể được coi như yêu cầu mới.
+Keep the inbox table in a sufficiently durable DB with a retention policy matching the **maximum replay horizon**. Pruning dedup records too early can cause historical events to be treated as brand-new requests.
 
-### 5.3. Topology RabbitMQ và xử lý lỗi
+### 5.3. RabbitMQ topology and error handling
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -246,21 +246,21 @@ public class ShippingAmqpConfig {
         SimpleRabbitListenerContainerFactory factory =
                 new SimpleRabbitListenerContainerFactory();
         configurer.configure(factory, connectionFactory);
-        // Ví dụ chọn chuyển lỗi sang DLQ để điều tra/phát lại có kiểm soát.
+        // Example routes errors to DLQ for controlled investigation/replay.
         factory.setDefaultRequeueRejected(false);
         return factory;
     }
 }
 ```
 
-Ví dụ này ưu tiên đưa lỗi chưa xử lý vào DLQ, **chưa cấu hình retry tự động**. Trong hệ thống thật có thể bổ sung retry có giới hạn, backoff, delay queue hoặc cơ chế scheduler; phải xác định rõ loại lỗi được retry và tránh vòng requeue vô hạn.
+This example prioritizes routing unhandled errors to the DLQ and **does not yet configure automatic retries**. In production systems, add bounded retries, backoff, delay queues, or a scheduler; define explicitly which error classes are retryable and avoid infinite requeue loops.
 
-Các queue được khai báo durable; vẫn phải xem xét message persistence, khả năng lưu bền của broker, publisher confirms và cách khai báo topology để có bảo đảm giao nhận phù hợp.
+Queues are declared durable; still account for message persistence, broker durable storage, publisher confirms, and topology declarations to achieve the desired delivery guarantees.
 
-### 5.4. Hợp đồng event và API provider
+### 5.4. Event contract and provider API
 
 ```java
-// Có thể đặt các record này trong các file Java riêng trong cùng package.
+// These records can be placed in separate Java files in the same package.
 public record ShipmentRequested(
         String eventId, int schemaVersion, String orderId, String addressRef) {}
 
@@ -269,7 +269,7 @@ public record CarrierRequest(String orderId, String addressRef) {}
 public record CarrierResponse(String shipmentId) {}
 ```
 
-API giả định:
+Hypothetical API:
 
 ```http
 POST /v1/shipments
@@ -279,9 +279,9 @@ Idempotency-Key: shipment:evt-shipment-1042
 {"orderId":"ORD-1042","addressRef":"ADDR-08"}
 ```
 
-Một provider tuân thủ hợp đồng giả định sẽ dùng khóa idempotency để nhận ra các request trùng ý định, không tạo thêm vận đơn khi thử lại. **Không phải API nào cũng có ngữ nghĩa này**, và có API chỉ lưu key trong một khoảng thời gian nhất định.
+A provider adhering to the assumed contract uses the idempotency key to recognize duplicate intents and avoids creating another shipment on retries. **Not every API has these semantics**, and some APIs retain keys only for a limited window.
 
-Tạo bean HTTP client từ cấu hình môi trường:
+Create the HTTP client bean from environment config:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -301,9 +301,9 @@ public class CarrierClientConfig {
 }
 ```
 
-### 5.5. Xử lý inbox và tác động ngoài
+### 5.5. Inbox processing and external side effects
 
-Đoạn code sau minh họa **cùng một event chỉ dẫn đến cùng một vận đơn logic** khi provider thực thi idempotency key đúng hợp đồng.
+The following code illustrates **one event leading to one logical shipment** when the provider enforces the idempotency key contract.
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -337,7 +337,7 @@ public class ShipmentProcessor {
         validate(event);
         String fingerprint = fingerprint(event);
 
-        // Ghi ý định trước khi gọi bên ngoài; yêu cầu DB commit bước này.
+        // Record intent before calling external system; DB must commit this step.
         jdbc.update("""
             INSERT INTO shipment_inbox (event_id, payload_sha256, status)
             VALUES (?, ?, 'PENDING')
@@ -347,13 +347,13 @@ public class ShipmentProcessor {
         InboxRow row = load(event.eventId());
         if (!row.payloadSha256().equals(fingerprint)) {
             throw new IllegalStateException(
-                    "Trùng eventId nhưng payload khác: " + event.eventId());
+                    "Duplicate eventId with different payload: " + event.eventId());
         }
         if ("DONE".equals(row.status())) {
-            return; // Event đã hoàn tất; listener có thể ack.
+            return; // Event already completed; listener can ack.
         }
 
-        // Key ổn định qua mọi lần redelivery, retry và replay.
+        // Stable key across all redeliveries, retries, and replays.
         CarrierResponse response = carrierClient.post()
                 .uri("/v1/shipments")
                 .header("Idempotency-Key", "shipment:" + event.eventId())
@@ -364,10 +364,10 @@ public class ShipmentProcessor {
 
         if (response == null || response.shipmentId() == null
                 || response.shipmentId().isBlank()) {
-            throw new IllegalStateException("Chưa có kết quả tạo vận đơn hợp lệ");
+            throw new IllegalStateException("No valid shipment creation result returned");
         }
 
-        // Một câu UPDATE nguyên tử đánh dấu kết quả đã xác minh.
+        // One atomic UPDATE recording the verified outcome.
         int changed = jdbc.update("""
             UPDATE shipment_inbox
             SET status = 'DONE',
@@ -380,7 +380,7 @@ public class ShipmentProcessor {
 
         if (changed != 1) {
             throw new IllegalStateException(
-                    "Inbox có kết quả không nhất quán: " + event.eventId());
+                    "Inconsistent inbox result: " + event.eventId());
         }
     }
 
@@ -394,7 +394,7 @@ public class ShipmentProcessor {
                     rs.getString("status")),
             eventId);
         if (rows.size() != 1) {
-            throw new IllegalStateException("Không tìm thấy inbox: " + eventId);
+            throw new IllegalStateException("Inbox row not found: " + eventId);
         }
         return rows.get(0);
     }
@@ -405,7 +405,7 @@ public class ShipmentProcessor {
             return HexFormat.of().formatHex(
                     MessageDigest.getInstance("SHA-256").digest(data));
         } catch (JsonProcessingException | NoSuchAlgorithmException e) {
-            throw new IllegalStateException("Không tạo được fingerprint", e);
+            throw new IllegalStateException("Failed to compute fingerprint", e);
         }
     }
 
@@ -416,7 +416,7 @@ public class ShipmentProcessor {
                 || event.addressRef() == null || event.addressRef().isBlank()
                 || event.schemaVersion() != 1) {
             throw new IllegalArgumentException(
-                    "ShipmentRequested thiếu dữ liệu hoặc sai schemaVersion");
+                    "ShipmentRequested missing required fields or invalid schemaVersion");
         }
     }
 
@@ -424,16 +424,16 @@ public class ShipmentProcessor {
 }
 ```
 
-**Các giả định và giới hạn của ví dụ:**
+**Assumptions and limitations of this example:**
 
-1. `JdbcTemplate` đang dùng các giao dịch ngắn độc lập theo chế độ thông thường. Dòng `PENDING` phải được commit trước HTTP call. **Không bọc toàn bộ `process()` trong một `@Transactional` kéo dài qua mạng**, vì như vậy có thể giữ transaction/lock lâu và làm ý định chưa được commit trước lúc crash.
-2. Mọi lần gọi đồng thời cùng `eventId` có thể đều đi tới provider khi thấy `PENDING`. Ví dụ **dựa vào provider deduplicate đồng thời** bằng idempotency key; đây không phải một cơ chế single-flight ở phía local.
-3. `payload_sha256` ở đây được tính từ record đã deserialize rồi serialize theo cùng phiên bản Jackson/schema. Hệ thống nhiều phiên bản phải định nghĩa cách canonicalize ổn định, xử lý schema evolution và phân biệt thay đổi payload không hợp lệ.
-4. Nếu xảy ra timeout sau khi provider thành công nhưng trước `UPDATE DONE`, inbox giữ `PENDING`. Replay gọi lại cùng key để lấy lại kết quả, hoặc thực hiện **đối soát** nếu không còn chắc key được provider lưu.
-5. Nếu hai request cùng key trả **hai `shipmentId` khác nhau**, đó là vi phạm hợp đồng idempotency giả định. Cần phát hiện và điều tra; chỉ riêng câu `UPDATE` không thể thu hồi tác động đã tạo ở hệ thống ngoài.
-6. Cần thiết lập **connect timeout, response timeout**, giới hạn in-flight, authentication và phân loại HTTP error cho client thực tế; các cấu hình hạ tầng đó được lược khỏi ví dụ để làm rõ cơ chế replay.
+1. `JdbcTemplate` uses short independent auto-committed statements in normal mode. The `PENDING` row must commit before the HTTP call. **Do not wrap all of `process()` in a `@Transactional` spanning the network call**, because doing so holds transactions/locks open and leaves the intent uncommitted before a crash.
+2. Concurrent invocations with the same `eventId` may all reach the provider while seeing `PENDING`. The example **relies on the provider deduplicating concurrently** via the idempotency key; this is not a local single-flight mechanism.
+3. `payload_sha256` here is computed from the deserialized record re-serialized with the same Jackson/schema version. Multi-version systems must define stable canonicalization, handle schema evolution, and flag invalid payload mutations.
+4. If a timeout strikes after the provider succeeded and before `UPDATE DONE`, the inbox remains `PENDING`. Replay calls again with the same key to retrieve the prior outcome, or runs **reconciliation** if it is uncertain whether the provider still retains the key.
+5. If two requests with the same key return **two different `shipmentId`s**, that violates the assumed idempotency contract. Detect and investigate; a single `UPDATE` statement cannot undo an effect already created in an external system.
+6. Configure **connect timeout, response timeout**, in-flight limits, authentication, and HTTP error classification for real clients; those infrastructure settings are omitted here to keep replay mechanics clear.
 
-### 5.6. `@RabbitListener` chỉ ack khi việc xử lý thật sự hoàn tất
+### 5.6. `@RabbitListener` acks only when processing genuinely finishes
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -458,27 +458,27 @@ public class ShipmentListener {
         ShipmentRequested event =
                 mapper.readValue(json, ShipmentRequested.class);
         processor.process(event);
-        // Return bình thường => AUTO ack theo cơ chế container.
+        // Normal return => AUTO ack per container mechanism.
     }
 }
 ```
 
-Phía gửi có thể publish String JSON tới exchange `shipping.events` với routing key `shipment.requested` bằng `RabbitTemplate.convertAndSend(...)`. Để tránh mất sự kiện **trước khi consumer nhận**, producer còn cần quản lý việc lưu sự kiện ban đầu, publisher confirms, `mandatory`/returns khi cần và chính sách retry publish. Không suy rằng gọi `convertAndSend()` trả về bình thường là broker hoặc consumer đã xử lý thành công.
+The producer can publish JSON strings to exchange `shipping.events` with routing key `shipment.requested` via `RabbitTemplate.convertAndSend(...)`. To avoid losing events **before the consumer receives them**, the producer must also manage initial event persistence, publisher confirms, `mandatory`/returns where needed, and publish retry policies. Never infer that `convertAndSend()` returning normally means the broker or consumer succeeded.
 
-Trong cấu hình listener ví dụ, method ném exception sẽ không được ack như một lần xử lý thành công; `defaultRequeueRejected=false` khiến message bị reject/requeue=false và được dead-letter nếu queue có cấu hình DLX hợp lệ. DLQ giữ message để xử lý tiếp theo chính sách vận hành; một DLQ không tự phát lại và cũng không tự sửa lỗi nghiệp vụ.
+In this listener configuration, throwing an exception prevents success acking; `defaultRequeueRejected=false` makes the message reject with `requeue=false` and route to the DLQ if the queue has a valid DLX configuration. The DLQ holds messages for follow-up per operational policy; a DLQ neither replays itself nor fixes business errors automatically.
 
-## 6. Phát lại từ DLQ đúng cách
+## 6. Replaying Properly from a DLQ
 
-Một quy trình vận hành an toàn gồm:
+A safe operational workflow includes:
 
-1. **Xác định nguyên nhân:** API ngoài ngừng hoạt động, thiếu dữ liệu, sai schema, lỗi xác thực, timeout chưa rõ kết quả hay bug code. Xem lịch sử retry, lỗi listener, trạng thái inbox và kết quả provider.
-2. **Đối soát tác động ngoài:** với sự kiện tạo vận đơn, tra cứu theo `eventId`, idempotency key, `orderId` hoặc external reference nếu provider hỗ trợ. Đặc biệt cần làm nếu lần gọi trước có timeout và đã qua TTL của key.
-3. **Chọn tập sự kiện:** lọc theo khoảng thời gian, lỗi, phiên bản schema; xác định mục tiêu xử lý lại. Không phát lại toàn bộ DLQ một cách tự động khi chưa rõ nguyên nhân.
-4. **Giữ nguyên dữ liệu định danh:** dùng lại `eventId` và các trường xác định cùng hành động nghiệp vụ. Có thể thêm header `replayTicket`/`replayAttemptId` để audit; không dùng header mới đó làm idempotency key.
-5. **Phát lại có giới hạn:** giới hạn tốc độ, concurrency và số lần thử; theo dõi queue depth, API rate limit, mức tăng tác động ngoài và tỷ lệ lỗi.
-6. **Xác nhận hoàn tất:** kiểm tra inbox `DONE`, external ID hợp lệ và metric; đánh dấu ticket phục hồi. Chỉ xóa/ack bản gốc khỏi DLQ theo quy trình đã bảo đảm replay bền vững.
+1. **Identify root cause:** external API outage, missing data, schema mismatch, auth failure, timeout with unknown outcome, or code bug. Inspect retry history, listener errors, inbox status, and provider outcomes.
+2. **Reconcile external effects:** for shipment-creation events, look up by `eventId`, idempotency key, `orderId`, or external reference if supported by the provider. This is especially critical if prior attempts timed out and the key's TTL expired.
+3. **Select event subset:** filter by time range, error type, and schema version; define the reprocessing target. Never automatically replay the entire DLQ blindly before knowing the cause.
+4. **Preserve identifying data:** reuse `eventId` and fields identifying the same business action. You may attach a `replayTicket`/`replayAttemptId` header for audit; never use that new header as the idempotency key.
+5. **Bounded replay:** throttle rate, concurrency, and retry counts; monitor queue depth, API rate limits, external effect volume, and error rates.
+6. **Verify completion:** check inbox `DONE`, valid external IDs, and metrics; close the recovery ticket. Only remove/ack originals from the DLQ under a procedure that ensures durable replay.
 
-Ví dụ thao tác phát lại **sau khi đã xét duyệt sự kiện**; method này là utility cho luồng vận hành, không gắn `@RabbitListener` trực tiếp vào DLQ:
+Illustrative replay utility **after events have been reviewed**; this method is an operational utility, not a `@RabbitListener` attached directly to the DLQ:
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -503,7 +503,7 @@ public class ShippingReplayPublisher {
                 mapper.readValue(originalJson, ShipmentRequested.class);
         if (event.eventId() == null || event.eventId().isBlank()
                 || replayTicket == null || replayTicket.isBlank()) {
-            throw new IllegalArgumentException("Thiếu eventId/replayTicket");
+            throw new IllegalArgumentException("Missing eventId or replayTicket");
         }
         template.convertAndSend(
                 ShippingAmqpConfig.EXCHANGE,
@@ -518,141 +518,141 @@ public class ShippingReplayPublisher {
 }
 ```
 
-**Giới hạn của utility:** ví dụ minh họa việc giữ `eventId` khi republish. Trong quy trình thực tế, bản gốc phải được lưu/đọc an toàn, có xác nhận quyền thao tác, hạn mức và audit; cần dùng publisher confirms và theo dõi unroutable messages trước khi xem lần republish là thành công bền vững. Không tự ack/xóa DLQ chỉ dựa trên việc method gửi return.
+**Limitations of this utility:** it illustrates preserving `eventId` when republishing. In real operations, original messages must be stored/read safely with authorization checks, quotas, and auditing; use publisher confirms and watch for unroutable messages before treating republishing as durably successful. Never ack/delete from the DLQ merely because the send method returned.
 
-Header broker như `x-death` có thể phản ánh một số lần dead-letter trước đó, nhưng không nên dựa duy nhất vào nó để đếm toàn bộ vòng đời retry, đặc biệt khi các lần replay đã tạo message mới. Lịch sử vận hành cần được lưu riêng.
+Broker headers like `x-death` can reflect prior dead-letter cycles, yet should not be used alone to count full retry lifecycles, especially when replays emit new messages. Operational history must be persisted separately.
 
-## 7. Nếu provider không hỗ trợ idempotency key
+## 7. When the Provider Does Not Support Idempotency Keys
 
-Đây là trường hợp khó hơn: API cũ cho phép tạo vận đơn mới cho mỗi `POST`, hoặc một hệ thống gửi email/SMS không có cách truy vấn một yêu cầu đã thực hiện.
+This is the harder case: a legacy API creates a new shipment on every `POST`, or an email/SMS provider offers no way to query a previously executed request.
 
-Một bảng inbox vẫn hữu ích để **giảm việc xử lý lại**, nhưng không giải quyết được khoảng mất kết nối giữa “API đã tạo tác động” và “consumer ghi DONE”. Không có cách tổng quát nào để bảo đảm chính xác một tác động ngoài khi provider không hỗ trợ deduplication, truy vấn kết quả hoặc một giao thức giao dịch chung.
+An inbox table still helps **reduce reprocessing**, yet cannot close the disconnect window between "API created the effect" and "consumer wrote DONE." There is no general way to guarantee an external effect runs once when the provider supports neither deduplication, result lookup, nor a shared transaction protocol.
 
-Khi đó, cần tăng cường:
+In such cases, reinforce with:
 
-- **Dùng business key có tính duy nhất ở provider** nếu API hỗ trợ, ví dụ `orderId` là external reference và provider từ chối tạo hai vận đơn cùng tham chiếu.
-- **Cơ chế claim/lease tại inbox** để một worker xử lý trong một thời điểm; dùng cập nhật có điều kiện hoặc lock để chống hai consumer cùng khởi tạo công việc. Lease không loại bỏ hoàn toàn việc hai worker cùng gọi API khi thao tác chậm và lease hết hạn.
-- **Trạng thái `UNCERTAIN`:** sau timeout/mất kết nối, lưu rằng kết quả chưa xác định thay vì mặc định thất bại. Tạm dừng tự động retry tác động nguy hiểm cho đến khi đối soát.
-- **Reconciliation:** tra cứu theo order/reference hoặc qua báo cáo của provider; khi xác định tác động đã xảy ra, ghi external ID rồi hoàn tất inbox. Nếu provider xác nhận chưa xử lý, mới cân nhắc gửi lại.
-- **Quy trình thủ công/compensation:** với API không thể truy vấn, phải chấp nhận giới hạn bảo đảm, có bước người vận hành xác minh và cách bù trừ khi lỡ tạo trùng.
+- **Unique business keys at the provider** if the API supports them—e.g., `orderId` as an external reference where the provider rejects creating two shipments with the same reference.
+- **Inbox claim/lease mechanisms** so one worker processes at a time; use conditional updates or locks to block two consumers from starting simultaneously. Leases do not completely eliminate two workers calling the API if an operation is slow and the lease expires.
+- **`UNCERTAIN` state:** after a timeout or disconnect, record that the outcome is unknown instead of assuming failure. Pause automatic retries of dangerous actions until reconciled.
+- **Reconciliation:** query by order/reference or provider reports; if confirmed executed, save the external ID and complete the inbox. Only consider resending if the provider confirms it was never processed.
+- **Manual workflows / compensation:** for unqueryable APIs, accept the guarantee limits, add human verification steps, and define compensation when duplicates slip through.
 
-Mô hình trạng thái gợi ý:
+Suggested state model:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING: Ghi ý định bền vững
-    PENDING --> IN_FLIGHT: Claim và bắt đầu gọi API
-    IN_FLIGHT --> DONE: Xác minh đã thực thi
-    IN_FLIGHT --> UNCERTAIN: Timeout hoặc mất kết nối
-    UNCERTAIN --> DONE: Đối soát thấy tác động đã xảy ra
-    UNCERTAIN --> PENDING: Đối soát xác nhận chưa xảy ra
-    IN_FLIGHT --> FAILED: Lỗi vĩnh viễn có thể xác minh
-    FAILED --> PENDING: Sửa nguyên nhân và phê duyệt replay
+    [*] --> PENDING: Persist intent durably
+    PENDING --> IN_FLIGHT: Claim and start API call
+    IN_FLIGHT --> DONE: Verified executed
+    IN_FLIGHT --> UNCERTAIN: Timeout or disconnect
+    UNCERTAIN --> DONE: Reconciliation sees effect occurred
+    UNCERTAIN --> PENDING: Reconciliation confirms not yet occurred
+    IN_FLIGHT --> FAILED: Verifiable permanent error
+    FAILED --> PENDING: Fix root cause and approve replay
 ```
 
-Sơ đồ này là **một phương án mở rộng thiết kế**, không phải trạng thái của bảng `shipment_inbox` hai trạng thái trong ví dụ code. Muốn triển khai cần thêm schema, điều kiện chuyển trạng thái, claim token, lease expiry, timeout và quy trình phục hồi riêng.
+This diagram shows an **extended design option**, not the two-state `shipment_inbox` table in the code example. Implementing it requires additional schema columns, transition rules, claim tokens, lease expiry, timeouts, and dedicated recovery workflows.
 
-Nếu muốn áp dụng “exactly once” cho API ngoài không hỗ trợ định danh hoặc tra cứu, hãy diễn đạt chính xác **phạm vi bảo đảm** và những trạng thái không thể phân biệt được, thay vì hứa hẹn một giao dịch xuyên hệ thống không tồn tại.
+When applying "exactly once" to external APIs lacking identifiers or lookups, state the exact **guarantee boundaries** and indistinguishable states instead of promising a nonexistent cross-system transaction.
 
-## 8. Retry, ack, dead-letter và publisher confirm phối hợp ra sao?
+## 8. How Retry, Ack, Dead-Letter, and Publisher Confirms Coordinate
 
-| Giai đoạn | Cơ chế Spring AMQP/RabbitMQ | Cần bảo đảm |
+| Stage | Spring AMQP / RabbitMQ mechanism | What must be ensured |
 |---|---|---|
-| Producer tạo sự kiện | DB transaction + outbox nếu có dữ liệu cùng commit | Không mất event khi service crash giữa DB commit và publish |
-| Publish lên exchange | `RabbitTemplate`, publisher confirm, mandatory/returns khi phù hợp | Theo dõi broker đã nhận publish và khả năng định tuyến |
-| Queue nhận message | Durable queue, message persistence, cấu hình broker | Bảo đảm lưu trữ phù hợp mô hình lỗi; không đánh đồng durable queue với mọi điều kiện durability |
-| Consumer lấy message | `@RabbitListener`, ack mode `AUTO` hoặc `MANUAL` | Không ack thành công trước khi hoàn tất tác động nghiệp vụ |
-| Tác động ngoài | Stable `Idempotency-Key`, inbox, provider response | Retry/replay không tạo tác động lặp ngoài ý định |
-| Xử lý thất bại | Bounded retry, backoff, DLX/DLQ | Không retry vô hạn, không bỏ mất dấu sự kiện lỗi |
-| Phát lại | Operator/workflow replay với audit | Giữ nguyên `eventId`, đối soát trước khi thử tác động nguy hiểm |
+| Producer creates event | DB transaction + outbox when sharing commit with data | No lost events if service crashes between DB commit and publish |
+| Publish to exchange | `RabbitTemplate`, publisher confirms, `mandatory`/returns where appropriate | Track broker acceptance of publish and routing capability |
+| Queue stores message | Durable queue, message persistence, broker config | Storage durability aligned with failure model; never equate durable queue with every durability condition |
+| Consumer reads message | `@RabbitListener`, ack mode `AUTO` or `MANUAL` | Never ack success before completing business effect |
+| External effect | Stable `Idempotency-Key`, inbox, provider response | Retries/replays do not create unintended duplicate effects |
+| Failure handling | Bounded retries, backoff, DLX/DLQ | No infinite retries, no dropping failed event trails |
+| Replay | Operator/workflow replay with audit | Preserve `eventId`, reconcile before retrying risky effects |
 
-**Publisher confirm và consumer ack xác nhận hai việc khác nhau.** Publisher confirm chỉ liên quan đến quá trình broker xử lý publish; consumer ack xác nhận delivery theo chính sách consumer. Không cơ chế nào trong hai cơ chế này một mình bảo đảm hệ thống ngoài chỉ bị tác động đúng một lần.
+**Publisher confirm and consumer ack confirm two different things.** Publisher confirm applies only to the broker handling a publish; consumer ack confirms a delivery per consumer policy. Neither mechanism alone guarantees an external system is affected only once.
 
-Khi retry HTTP:
+When retrying HTTP calls:
 
-- Lỗi có khả năng tạm thời như `429`, một số `5xx` hoặc timeout cần xem xét backoff, jitter và `Retry-After` nếu provider cung cấp.
-- Lỗi hợp đồng như payload sai hoặc thiếu credential thường cần sửa nguyên nhân trước khi replay. Không áp dụng retry vô hạn cho mọi `4xx`.
-- Timeout sau khi gửi request là **trạng thái không xác định**: provider có thể đã thực hiện. Chỉ retry tự động khi hợp đồng idempotency còn hiệu lực; nếu không, đối soát trước.
-- Đặt giới hạn tổng số lần thử và thời gian; khi chuyển DLQ phải giữ đầy đủ dữ liệu để xử lý sau.
+- Potentially transient errors like `429`, certain `5xx` responses, or timeouts need backoff, jitter, and `Retry-After` if supplied by the provider.
+- Contract errors like bad payloads or missing credentials usually require fixing the root cause before replaying. Never retry all `4xx` responses infinitely.
+- Timeout after sending a request is an **unknown state**: the provider may have executed it. Retry automatically only while the idempotency contract remains valid; otherwise reconcile first.
+- Cap total attempt counts and time budgets; when routing to a DLQ, preserve full data for later handling.
 
-Nếu một sự kiện bị replay sau nhiều tuần trong khi provider chỉ lưu `Idempotency-Key` trong vài giờ, cùng key **không còn bảo đảm** provider nhận ra yêu cầu cũ. Chính sách retention của inbox, cửa sổ replay và TTL idempotency phía provider phải được thiết kế đồng bộ.
+If an event is replayed weeks later while the provider only retains `Idempotency-Key` for a few hours, the same key **no longer guarantees** the provider recognizes the old request. Inbox retention, replay windows, and provider-side idempotency TTLs must be designed in alignment.
 
-## 9. Phát lại sự kiện lịch sử có thể tạo thay đổi ngoài ý định
+## 9. Replaying Historical Events Can Trigger Unintended Mutations
 
-Replay không chỉ xảy ra khi message lỗi. Có lúc cần đọc lại mọi `ShipmentRequested` của tháng trước để xây lại một read model. Nếu dùng cùng `@RabbitListener` vừa cập nhật bảng đọc vừa gọi API tạo vận đơn, replay phục hồi báo cáo có thể tạo tác động mới ở hãng vận chuyển.
+Replays do not happen only on failed messages. Sometimes you need to re-read every `ShipmentRequested` from last month to rebuild a read model. If you reuse the same `@RabbitListener` that both updates read tables and calls the carrier API, replaying for report recovery can generate new shipments at the carrier.
 
-Hai cách tránh:
+Two ways to avoid this:
 
-1. **Tách xử lý projection khỏi xử lý side effect:** listener hoặc pipeline dùng để xây lại báo cáo chỉ cập nhật trạng thái nội bộ, không gọi API ngoài. Hợp đồng sự kiện và quyền thực hiện side effect được xác định rõ.
-2. **Phân biệt ngữ cảnh replay:** một consumer cần biết mình đang thực hiện backfill đọc lại dữ liệu hay đang phục hồi một tác vụ tạo vận đơn chưa hoàn thành. Không dùng cờ `isReplay` làm lý do bỏ mọi kiểm tra idempotency; quyết định phải dựa trên nghiệp vụ và trạng thái bền vững.
+1. **Separate projection handlers from side-effect handlers:** listeners or pipelines rebuilding reports only mutate internal state without calling external APIs. Event contracts and side-effect permissions are cleanly separated.
+2. **Distinguish replay contexts:** a consumer must know whether it is performing a read-model backfill or recovering an unfinished shipment creation task. Never use an `isReplay` flag to bypass idempotency checks; base decisions on business semantics and durable state.
 
-Đặc biệt, event schema có thể thay đổi theo thời gian. Trước khi replay sự kiện cũ, cần xác minh:
+In particular, event schemas evolve over time. Before replaying old events, verify:
 
-- Consumer hiện tại có đọc được `schemaVersion` cũ không, và việc chuyển đổi dữ liệu có giữ nguyên ý nghĩa nghiệp vụ không?
-- Dữ liệu tham chiếu (địa chỉ, mã sản phẩm, giá) có thay đổi khiến cùng sự kiện tạo tác động khác trước không?
-- Nếu lệnh gốc yêu cầu “tạo vận đơn tại thời điểm T”, việc chạy lại sau nhiều tháng còn phù hợp không?
-- Có cần chế độ **dry-run**, lọc sự kiện hoặc phê duyệt theo nhóm trước khi gửi lại?
+- Can current consumers read old `schemaVersion` payloads, and does data conversion preserve business meaning?
+- Have reference data (addresses, SKUs, prices) changed such that the same event would produce a different effect today?
+- If the original command meant "create shipment at time T," is executing it months later still valid?
+- Do you need **dry-run** mode, event filtering, or batch approvals before resending?
 
-Với tác vụ gây phí hoặc tác động không thể đảo ngược, ưu tiên đối soát và lập kế hoạch trước khi chạy replay hàng loạt.
+For costly or irreversible actions, prioritize reconciliation and planning before running bulk replays.
 
-## 10. Quan sát và audit từ đầu tới cuối
+## 10. End-to-End Observability and Auditing
 
-Một message thường đi qua nhiều hệ thống: producer, RabbitMQ, consumer, database inbox, API ngoài và có thể DLQ/replay service. Dữ liệu cần để giải thích một sự cố:
+A message often traverses multiple systems: producer, RabbitMQ, consumer, inbox database, external API, and possibly DLQ/replay services. Data needed to explain an incident:
 
-| Dữ liệu | Câu hỏi giải đáp |
+| Data | Question answered |
 |---|---|
-| `eventId`, `orderId`, `schemaVersion` | Đây là sự kiện logic nào, thuộc hợp đồng dữ liệu nào? |
-| `messageId`, routing key, exchange, consumer queue | Message được publish và định tuyến theo đường nào? |
-| Inbox `status`, `payload_sha256`, `external_shipment_id` | Đã xử lý tới đâu, có payload trùng ID nhưng khác nội dung không? |
-| Idempotency key, HTTP status, external reference | Hệ thống ngoài có thể đã thực thi yêu cầu nào? |
-| Số lần retry, loại lỗi, `replayTicket` | Vì sao sự kiện được xử lý lặp, ai đã phát lại? |
-| Timestamp từng bước, duration, trace ID | Thời gian ở broker, DB và provider phân bổ thế nào? |
+| `eventId`, `orderId`, `schemaVersion` | Which logical event is this, and under which data contract? |
+| `messageId`, routing key, exchange, consumer queue | Which path did the message take through publish and routing? |
+| Inbox `status`, `payload_sha256`, `external_shipment_id` | How far did processing get; was an ID reused with altered content? |
+| Idempotency key, HTTP status, external reference | What request may the external system have executed? |
+| Retry count, error type, `replayTicket` | Why was the event reprocessed, and who triggered replay? |
+| Step timestamps, durations, trace ID | How was time spent across broker, DB, and provider? |
 
-Các metric hữu ích: queue depth, unacked messages, DLQ depth, tuổi của message lỗi lâu nhất, tỷ lệ duplicate đã bỏ qua, số inbox `PENDING` lâu bất thường, tỷ lệ `DONE`, HTTP timeout/`429`/`5xx`, số trường hợp `UNCERTAIN` cần đối soát, độ trễ đến DONE và số sự kiện replay thành công.
+Useful metrics: queue depth, unacked messages, DLQ depth, age of oldest failed message, skipped duplicate rate, abnormally stale `PENDING` inbox count, `DONE` rate, HTTP timeouts/`429`/`5xx`, `UNCERTAIN` cases awaiting reconciliation, latency to `DONE`, and successful replay counts.
 
-**Không ghi payload, địa chỉ, token hoặc dữ liệu nhạy cảm tùy tiện**. Nên log ID và loại lỗi, áp dụng masking/redaction, và bảo vệ nhật ký audit vì thông tin đó có thể liên quan đến nghiệp vụ và khách hàng.
+**Never log raw payloads, addresses, tokens, or sensitive data carelessly**. Log IDs and error types, apply masking/redaction, and protect audit logs since they often touch customer and business data.
 
-## 11. Ma trận kiểm thử tích hợp
+## 11. Integration Testing Matrix
 
-Unit test cho `ShipmentProcessor` có thể giả lập repository và API, nhưng cần integration test với RabbitMQ, PostgreSQL và một HTTP test server để xác nhận ranh giới thực sự.
+Unit tests for `ShipmentProcessor` can mock repositories and APIs, yet integration tests against RabbitMQ, PostgreSQL, and an HTTP test server are essential to validate real boundaries.
 
-| Kịch bản | Điều phải kiểm chứng |
+| Scenario | What to verify |
 |---|---|
-| Xử lý event mới thành công | Có một inbox `DONE`, một `externalShipmentId`, listener ack |
-| Cùng event được gửi hai lần nối tiếp | Lần thứ hai bỏ qua qua inbox, API không tạo vận đơn mới |
-| Hai consumer xử lý cùng `eventId` đồng thời | Provider với cùng idempotency key chỉ tạo một tác động logic |
-| API đã tạo vận đơn nhưng client timeout | Inbox còn `PENDING`; replay thu hồi được kết quả cũ hoặc yêu cầu đối soát |
-| Ứng dụng crash sau API thành công trước khi ghi DONE | Redelivery/replay không tạo vận đơn thứ hai |
-| Ghi DONE thành công nhưng ack RabbitMQ bị mất | Message được giao lại, consumer thấy DONE và không gọi lại provider |
-| Trùng `eventId` nhưng payload khác | Phát hiện vi phạm, không âm thầm dùng lại vận đơn cũ |
-| API trả lỗi không thể phục hồi | Message đi qua chính sách reject và DLQ, có thể điều tra |
-| Replay sau TTL idempotency của provider | Không tự cho rằng key còn hiệu lực; cần reconciliation |
-| Backfill phục hồi read model | Không tạo thêm tác động bên ngoài |
-| Publisher mất kết nối trước khi nhận confirm | Có cơ chế gửi lại phù hợp và dedup tại consumer |
+| New event processed successfully | One inbox `DONE`, one `externalShipmentId`, listener acks |
+| Same event sent twice sequentially | Second attempt skipped by inbox, API does not create a new shipment |
+| Two consumers process same `eventId` concurrently | Provider with same idempotency key creates only one logical effect |
+| API creates shipment then client times out | Inbox stays `PENDING`; replay recovers prior result or triggers reconciliation |
+| App crashes after API succeeds before writing DONE | Redelivery/replay does not create a second shipment |
+| DONE saved successfully then RabbitMQ ack lost | Message redelivered; consumer sees DONE and skips calling provider |
+| Duplicate `eventId` with different payload | Violation detected; never silently reuse prior shipment |
+| API returns unrecoverable error | Message follows reject policy to DLQ for investigation |
+| Replay after provider idempotency TTL expires | Does not assume key is still valid; requires reconciliation |
+| Backfill rebuilding read model | Produces zero extra external side effects |
+| Publisher disconnects before receiving confirm | Proper resend mechanism with consumer deduplication |
 
-**Ví dụ phân tích lỗi:** Nếu API tạo vận đơn thành công, nhưng consumer crash ngay trước khi ghi `DONE`, điều mong đợi sau khởi động lại là nhận cùng `eventId`, đọc inbox `PENDING`, gửi lại cùng idempotency key và nhận kết quả vận đơn cũ. Nếu provider không có hợp đồng idempotency đủ mạnh, test phải cho thấy tác vụ được đánh dấu cần đối soát thay vì thực thi lại thiếu kiểm soát.
+**Example failure trace:** if the API creates a shipment and the consumer crashes right before writing `DONE`, expected behavior on restart is receiving the same `eventId`, reading `PENDING` from the inbox, resending with the same idempotency key, and receiving the existing shipment result. If the provider lacks a strong idempotency contract, tests must show the task flagged for reconciliation instead of recklessly re-executing.
 
-## 12. Những hiểu lầm thường gặp
+## 12. Common Misconceptions
 
-**“RabbitMQ có ack nên không bao giờ xử lý trùng.”** Không đúng. Message đã thực thi side effect nhưng chưa ack vẫn có thể được giao lại.
+**"RabbitMQ has acks so it never processes duplicates."** False. A message whose side effect already ran before acking can still be redelivered.
 
-**“Chỉ cần unique constraint trên `eventId` ở inbox là API ngoài an toàn.”** Chưa đủ. Lỗi giữa HTTP thành công và ghi DONE hoặc hai worker đồng thời vẫn có thể dẫn đến nhiều lần gọi API.
+**"A unique constraint on `eventId` in the inbox alone keeps external APIs safe."** Not enough. Failures between HTTP success and writing DONE, or two concurrent workers, can still invoke the API multiple times.
 
-**“Replay thì tạo `eventId` mới để dễ theo dõi.”** Dễ làm hỏng deduplication. Giữ `eventId` cũ cho cùng một ý định, tạo `replayAttemptId` riêng để audit.
+**"Generate a new `eventId` on replay to make tracking easier."** That breaks deduplication. Keep the old `eventId` for the same intent and create a separate `replayAttemptId` for auditing.
 
-**“Có `Idempotency-Key` thì có thể replay bất kỳ lúc nào.”** Phụ thuộc TTL và ngữ nghĩa của provider. Khi hết thời gian bảo lưu, cần đối soát.
+**"Having `Idempotency-Key` means you can replay at any time."** Depends on provider TTL and semantics. Once retention expires, reconciliation is required.
 
-**“Timeout đồng nghĩa provider không thực hiện lệnh.”** Không thể kết luận. Đây có thể là trường hợp tác động đã xảy ra nhưng client chưa nhận được phản hồi.
+**"A timeout means the provider did not execute the command."** Cannot be assumed. The effect may have occurred while the client missed the response.
 
-**“Đã bật publisher confirm thì consumer và API ngoài chắc chắn thành công.”** Confirm chỉ xác nhận một giai đoạn của luồng publish; phải xử lý tiếp consumer ack, trạng thái nghiệp vụ và tác động ngoài.
+**"Enabling publisher confirms guarantees the consumer and external API succeeded."** Confirm only confirms one stage of publishing; you still must handle consumer acks, business state, and external effects.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Phân biệt redelivery và replay thủ công. Vì sao cả hai phải giữ một `eventId` logic ổn định?
-2. Tại sao ghi inbox `DONE` trước khi gọi API có nguy cơ mất tác động, còn ghi DONE sau khi gọi API có nguy cơ lặp tác động?
-3. Nếu HTTP request timeout sau khi provider đã tạo vận đơn, consumer cần làm gì khi nhận lại cùng event?
-4. Unique constraint trong PostgreSQL và `Idempotency-Key` tại provider giải quyết những vấn đề khác nhau thế nào?
-5. Khi TTL của idempotency key đã hết, nên xử lý một sự kiện cũ trong DLQ ra sao?
-6. Vì sao replay để xây lại read model phải được tách khỏi các tác vụ tạo tác động bên ngoài?
+1. Distinguish redelivery from manual replay. Why must both preserve a stable logical `eventId`?
+2. Why does writing inbox `DONE` before calling an API risk losing the effect, while writing `DONE` after calling the API risks repeating the effect?
+3. If an HTTP request times out after the provider created the shipment, what must the consumer do when receiving the same event again?
+4. How do a PostgreSQL unique constraint and a provider-side `Idempotency-Key` solve different problems?
+5. When the idempotency key's TTL has expired, how should an old event in the DLQ be handled?
+6. Why must replays for rebuilding read models be separated from handlers that trigger external side effects?
 
-**Ghi nhớ:** RabbitMQ và Spring AMQP giúp truyền và phát lại message đáng tin cậy, nhưng **tính đúng đắn đầu cuối nằm ở ranh giới tác động nghiệp vụ**. Giữ định danh sự kiện bất biến, lưu inbox bền vững, sử dụng idempotency theo hợp đồng hệ thống ngoài, ack sau khi hoàn tất, phân loại retry/DLQ và đối soát trạng thái không xác định. Khi provider không hỗ trợ deduplication hoặc truy vấn kết quả, cần thừa nhận giới hạn bảo đảm và thiết kế quy trình phục hồi có kiểm soát.
+**Key takeaway:** RabbitMQ and Spring AMQP deliver and replay messages reliably, yet **end-to-end correctness lives at the boundary of business side effects**. Keep event identifiers immutable, persist a durable inbox, enforce idempotency per external system contracts, ack after completion, classify retries/DLQs, and reconcile uncertain states. When a provider supports neither deduplication nor result lookup, acknowledge the guarantee limits and design controlled recovery workflows.

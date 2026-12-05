@@ -1,88 +1,88 @@
-# Phân biệt idle timeout với giới hạn tuổi thọ tuyệt đối
+# Distinguishing Idle Timeout from Absolute Lifetime Limits
 
-Trong Spring Session, một phiên có thể được lưu ở Redis hoặc JDBC để nhiều instance của ứng dụng cùng sử dụng. Việc lưu session ở kho dữ liệu dùng chung giải quyết vấn đề chia sẻ trạng thái, nhưng ứng dụng vẫn phải quyết định phiên được phép tồn tại trong bao lâu. Hai chính sách thời gian thường gặp là **idle timeout** và **absolute timeout**.
+In Spring Session, a session can be stored in Redis or JDBC so multiple instances of an application can share it. Storing sessions in a shared data store solves state sharing, but the application still must decide how long a session is allowed to exist. Two common time policies are **idle timeout** and **absolute timeout**.
 
-Idle timeout giới hạn khoảng thời gian phiên không có request được ghi nhận. Absolute timeout giới hạn tổng tuổi của phiên hoặc thời gian kể từ lúc người dùng xác thực, kể cả khi người dùng liên tục hoạt động. Hai chính sách giải quyết hai rủi ro khác nhau và thường được áp dụng đồng thời.
+Idle timeout limits the duration a session has no recorded requests. Absolute timeout limits the total age of the session or the time since the user authenticated, even if the user remains continuously active. These two policies address different risks and are often applied together.
 
-## 1. Idle timeout là gì?
+## 1. What Is Idle Timeout?
 
-Idle timeout, còn gọi là inactivity timeout, là khoảng thời gian tối đa một phiên được phép không hoạt động. Khi có request hợp lệ gắn với session, mốc truy cập cuối được cập nhật và khoảng chờ được tính lại.
+Idle timeout, also called inactivity timeout, is the maximum duration a session is allowed to remain inactive. When a valid request associated with the session arrives, the last accessed timestamp is updated and the waiting interval is reset.
 
-Giả sử ứng dụng đặt idle timeout là 30 phút:
+Suppose an application sets an idle timeout of 30 minutes:
 
-- Người dùng gửi request lúc 09:00. Phiên có thể hết hạn nếu không có request tiếp theo trước 09:30.
-- Người dùng gửi request tiếp theo lúc 09:20. Mốc truy cập cuối được làm mới; thời hạn inactivity tiếp theo được tính từ lần truy cập này.
-- Nếu request tiếp theo đến lúc 09:55, phiên đã vượt quá khoảng không hoạt động 30 phút và không còn hợp lệ.
+- A user sends a request at 09:00. The session can expire if no follow-up request arrives before 09:30.
+- The user sends the next request at 09:20. The last accessed timestamp is refreshed; the next inactivity deadline is calculated from this access.
+- If the next request arrives at 09:55, the session has exceeded the 30-minute inactivity period and is no longer valid.
 
-Về mặt khái niệm:
+Conceptually:
 
 ```text
 idleDuration = now - lastAccessedTime
 idleExpired  = idleDuration >= idleTimeout
 ```
 
-`lastAccessedTime` là thời điểm request gần nhất được hệ thống ghi nhận gắn với session. Nó không nhất thiết là thời điểm người dùng bấm chuột hoặc gõ phím. Một request AJAX, polling hoặc heartbeat gửi kèm cookie phiên có thể làm session tiếp tục hoạt động dù người dùng không tương tác trực tiếp.
+`lastAccessedTime` is the most recent time the system recorded a request associated with the session. It is not necessarily the time the user clicked a mouse or pressed a key. An AJAX request, polling call, or heartbeat carrying the session cookie can keep the session active even when the user is not interacting directly.
 
-Trong Servlet API, `HttpSession.getMaxInactiveInterval()` trả về số giây không hoạt động tối đa; `setMaxInactiveInterval(int)` thay đổi giá trị này cho phiên. Spring Session cung cấp API tương ứng trên `Session` với kiểu `Duration`. Giá trị không dương trong API Servlet biểu thị không áp dụng timeout do inactivity; cần tránh vô tình cấu hình `0` khi mong muốn phiên hết hạn nhanh.
+In the Servlet API, `HttpSession.getMaxInactiveInterval()` returns the maximum inactivity seconds; `setMaxInactiveInterval(int)` changes this value for the session. Spring Session provides a corresponding API on `Session` using `Duration`. A non-positive value in the Servlet API indicates no inactivity timeout is applied; avoid accidentally configuring `0` when intending a session to expire quickly.
 
-## 2. Absolute timeout là gì?
+## 2. What Is Absolute Timeout?
 
-Absolute timeout là giới hạn tuổi thọ tối đa của phiên. Khi đạt giới hạn này, phiên phải hết hiệu lực dù người dùng vừa gửi request cách đây vài giây.
+Absolute timeout is the maximum lifetime limit of a session. Once this limit is reached, the session must expire even if the user sent a request just a few seconds ago.
 
-Ví dụ, một ứng dụng đặt absolute timeout tám giờ kể từ lúc đăng nhập. Người dùng có thể gửi request đều đặn và không bao giờ chạm idle timeout 30 phút, nhưng sau tám giờ họ vẫn phải xác thực lại.
+For example, an application sets an absolute timeout of eight hours from login. A user may send requests regularly and never hit the 30-minute idle timeout, yet after eight hours they must still re-authenticate.
 
-Nếu dùng thời điểm xác thực thành công làm mốc, có thể biểu diễn:
+If using the successful authentication time as the baseline, it can be expressed as:
 
 ```text
 sessionAge       = now - authenticatedAt
 absoluteExpired  = sessionAge >= absoluteTimeout
 ```
 
-Trong một số chính sách, absolute timeout được tính từ `creationTime` của session. Trong chính sách khác, nó được tính từ lúc người dùng xác thực thành công. Hai mốc này không nhất thiết giống nhau: ứng dụng có thể tạo session ẩn danh trước khi đăng nhập, hoặc thay đổi session ID trong quá trình chống session fixation. Nếu yêu cầu là “tám giờ kể từ lúc đăng nhập”, hãy lưu một timestamp xác thực riêng như `authenticatedAt`, thay vì mặc định coi `creationTime` luôn là thời điểm đăng nhập.
+In some policies, absolute timeout is measured from the session's `creationTime`. In others, it is measured from when the user successfully authenticated. These two timestamps are not necessarily the same: an application might create an anonymous session before login, or change the session ID as part of session fixation protection. If the requirement is "eight hours from login", store a separate authentication timestamp such as `authenticatedAt`, rather than assuming `creationTime` is always the login time.
 
-Absolute timeout ngăn việc kéo dài vô hạn một phiên chỉ bằng cách gửi request định kỳ. Nó đặc biệt hữu ích cho tài khoản có quyền cao, hệ thống tài chính, trang quản trị và môi trường có yêu cầu xác thực lại theo chu kỳ.
+Absolute timeout prevents extending a session indefinitely merely by sending periodic requests. It is especially useful for high-privilege accounts, financial systems, admin consoles, and environments with periodic re-authentication requirements.
 
-## 3. So sánh hai chính sách
+## 3. Comparing the Two Policies
 
-| Tiêu chí | Idle timeout | Absolute timeout |
+| Criterion | Idle Timeout | Absolute Timeout |
 |---|---|---|
-| Mốc bắt đầu tính | Lần truy cập cuối được ghi nhận | Thời điểm tạo phiên hoặc thời điểm xác thực thành công theo chính sách |
-| Điều kiện hết hạn | Không có request trong một khoảng thời gian | Tổng tuổi phiên đạt giới hạn |
-| Request mới có làm mới thời hạn? | Có, nếu request được gắn với session | Không |
-| Mục đích | Thu hồi phiên bị bỏ quên hoặc không còn sử dụng | Giới hạn thời gian một phiên có thể được sử dụng liên tục |
-| Ví dụ | 30 phút không hoạt động | Tối đa 8 giờ sau đăng nhập |
+| Starting baseline | Last recorded access | Session creation time or successful authentication time per policy |
+| Expiration condition | No requests within an interval | Total session age reaches the limit |
+| Does a new request refresh the deadline? | Yes, if the request is associated with the session | No |
+| Purpose | Reclaim abandoned or unused sessions | Limit how long a session can be continuously used |
+| Example | 30 minutes of inactivity | Maximum 8 hours after login |
 
-Hai chính sách bổ sung cho nhau. Idle timeout giảm thời gian một phiên bị bỏ quên có thể bị chiếm dụng; absolute timeout giới hạn thời gian tồn tại của credential phiên ngay cả khi nó vẫn đang hoạt động.
+The two policies complement each other. Idle timeout reduces the window during which an abandoned session can be hijacked; absolute timeout limits the lifetime of a session credential even while it remains active.
 
-## 4. Kết hợp idle timeout và absolute timeout
+## 4. Combining Idle Timeout and Absolute Timeout
 
-Khi cả hai chính sách được bật, phiên phải hết hiệu lực ngay khi một trong hai giới hạn bị vượt qua:
+When both policies are enabled, the session must become invalid as soon as either limit is exceeded:
 
 ```text
 expired = idleExpired OR absoluteExpired
 ```
 
-Ví dụ cấu hình:
+Configuration example:
 
-- Idle timeout: 30 phút.
-- Absolute timeout: 8 giờ kể từ lúc xác thực.
-- Người dùng xác thực lúc 08:00.
-- Nếu không gửi request sau 08:10, phiên hết hạn do inactivity lúc khoảng 08:40.
-- Nếu người dùng hoạt động liên tục, phiên vẫn phải hết hạn do absolute timeout lúc 16:00.
+- Idle timeout: 30 minutes.
+- Absolute timeout: 8 hours from authentication.
+- User authenticates at 08:00.
+- If no request is sent after 08:10, the session expires due to inactivity around 08:40.
+- If the user remains continuously active, the session must still expire due to absolute timeout at 16:00.
 
-Thời điểm hết hạn hiệu lực có thể được mô tả là mốc sớm hơn giữa hai deadline:
+The effective expiration time can be described as the earlier of the two deadlines:
 
 ```text
-idleDeadline     = lastAccessedTime + idleTimeout
-absoluteDeadline = authenticatedAt + absoluteTimeout
+idleDeadline      = lastAccessedTime + idleTimeout
+absoluteDeadline  = authenticatedAt + absoluteTimeout
 effectiveDeadline = min(idleDeadline, absoluteDeadline)
 ```
 
-Đây là mô hình chính sách. Thời điểm xóa dữ liệu vật lý khỏi Redis hoặc JDBC có thể khác thời điểm ứng dụng từ chối phiên. Điều quan trọng là mọi request được bảo vệ phải kiểm tra chính sách hiệu lực trước khi cho phép tiếp tục.
+This is the policy model. The time physical data is removed from Redis or JDBC may differ from the time the application rejects the session. What matters is that every protected request checks the active policy before allowing processing to continue.
 
-## 5. Cấu hình idle timeout trong Spring Session
+## 5. Configuring Idle Timeout in Spring Session
 
-Với Spring Boot và Spring Session, có thể đặt timeout mặc định trong cấu hình ứng dụng. Ví dụ với Redis:
+With Spring Boot and Spring Session, you can set the default timeout in application configuration. Example with Redis:
 
 ```yaml
 spring:
@@ -92,19 +92,19 @@ spring:
       namespace: storefront:sessions
 ```
 
-Timeout mặc định áp dụng cho session được quản lý bởi cấu hình Spring Session tương ứng. Tên namespace giúp phân tách dữ liệu giữa ứng dụng hoặc môi trường dùng chung Redis. Hãy kiểm tra cấu hình thực tế và phiên bản Spring Boot/Spring Session của ứng dụng vì cơ chế auto-configuration và thuộc tính được hỗ trợ có thể khác nhau giữa các phiên bản.
+The default timeout applies to sessions managed by the corresponding Spring Session configuration. The namespace separates data between applications or environments sharing Redis. Check your application's actual configuration and Spring Boot/Spring Session version, as auto-configuration mechanisms and supported properties can vary across versions.
 
-Có thể đặt idle timeout riêng cho một session bằng API Servlet:
+You can set an idle timeout for a specific session using the Servlet API:
 
 ```java
 import jakarta.servlet.http.HttpSession;
 
 void configureIdleTimeout(HttpSession session) {
-    session.setMaxInactiveInterval(30 * 60); // 30 phút, đơn vị giây
+    session.setMaxInactiveInterval(30 * 60); // 30 minutes, in seconds
 }
 ```
 
-Hoặc dùng API Spring Session trực tiếp:
+Or using the Spring Session API directly:
 
 ```java
 import java.time.Duration;
@@ -115,15 +115,15 @@ void configureIdleTimeout(Session session) {
 }
 ```
 
-Khi request tiếp theo sử dụng session, `lastAccessedTime` được cập nhật theo vòng đời request và repository thực hiện lưu/điều chỉnh thời hạn theo backend. Với Redis, TTL hỗ trợ loại bỏ dữ liệu hết hạn; với JDBC, Spring Session quản lý thời điểm hết hạn và cơ chế dọn dẹp theo repository. Không tự sửa Redis key hoặc cột thời hạn trong SQL để thay đổi timeout, vì việc đó có thể làm lệch metadata và quy trình quản lý phiên.
+When a subsequent request uses the session, `lastAccessedTime` is updated as part of the request lifecycle and the repository saves/adjusts expiration according to the backend. With Redis, TTL helps automatically evict expired data; with JDBC, Spring Session manages the expiry timestamp and repository cleanup mechanism. Do not manually edit Redis keys or SQL expiry columns to change timeouts, as doing so can desynchronize metadata and session management flows.
 
-## 6. Thiết kế absolute timeout
+## 6. Designing Absolute Timeout
 
-`maxInactiveInterval` chỉ biểu diễn idle timeout. Nó không tự giới hạn tuổi đời tuyệt đối của một phiên có request liên tục. Vì vậy, ứng dụng cần lưu mốc tuyệt đối và kiểm tra nó trong luồng request được bảo vệ.
+`maxInactiveInterval` only represents idle timeout. It does not automatically cap the absolute lifetime of a session with continuous requests. Therefore, the application needs to store an absolute baseline and check it during protected request flows.
 
-### 6.1. Lưu thời điểm xác thực thành công
+### 6.1. Storing the Successful Authentication Timestamp
 
-Sau khi xác thực thành công, lưu timestamp vào session. Ví dụ dưới đây là thao tác có thể gọi từ authentication success handler của ứng dụng:
+After successful authentication, store a timestamp in the session. The example below shows an operation that can be called from your application's authentication success handler:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -142,13 +142,13 @@ final class AuthenticationSessionMetadata {
 }
 ```
 
-Hãy gọi thao tác này sau khi đăng nhập thành công và sau khi Spring Security áp dụng chiến lược bảo vệ session fixation. Cách này giúp timestamp xác thực được gắn với session đang tiếp tục sử dụng. Khi ứng dụng dùng cơ chế xác thực stateless, không nên tạo session chỉ để lưu timestamp này.
+Call this operation after successful login and after Spring Security applies its session fixation protection strategy. This ensures the authentication timestamp is attached to the session that continues to be used. When an application uses a stateless authentication mechanism, do not create a session just to store this timestamp.
 
-Nếu chính sách tính từ lúc session được tạo, có thể dùng `HttpSession.getCreationTime()` thay vì thuộc tính riêng. Tuy nhiên, cần xác định rõ hành vi mong muốn khi session ẩn danh được tạo trước đăng nhập, khi session ID được thay đổi, hoặc khi session được migrate. Mốc xác thực riêng thường diễn đạt chính xác hơn chính sách “tối đa N giờ sau đăng nhập”.
+If the policy is measured from when the session was created, you can use `HttpSession.getCreationTime()` instead of a separate attribute. However, define clear behavior for when an anonymous session is created before login, when the session ID changes, or when a session is migrated. A dedicated authentication timestamp usually expresses "maximum N hours after login" more accurately.
 
-### 6.2. Kiểm tra absolute timeout trên request
+### 6.2. Checking Absolute Timeout on Requests
 
-Một filter có thể kiểm tra mốc xác thực trước khi request tới tài nguyên được bảo vệ. Ví dụ dưới đây giả định filter chạy sau `SessionRepositoryFilter` và sau bước nạp `SecurityContext`, nhưng trước bước phân quyền cho request:
+A filter can check the authentication timestamp before the request reaches protected resources. The example below assumes the filter runs after `SessionRepositoryFilter` and after loading `SecurityContext`, but before request authorization:
 
 ```java
 import java.io.IOException;
@@ -189,7 +189,7 @@ public class AbsoluteSessionTimeoutFilter extends OncePerRequestFilter {
         if (authenticated && session != null) {
             Object value = session.getAttribute(AUTHENTICATED_AT);
 
-            // Phiên đã xác thực nhưng thiếu mốc thời gian: yêu cầu đăng nhập lại.
+            // Authenticated session missing timestamp: require re-login.
             if (!(value instanceof Long)) {
                 expireSession(session, response);
                 return;
@@ -217,87 +217,87 @@ public class AbsoluteSessionTimeoutFilter extends OncePerRequestFilter {
 }
 ```
 
-Đây là ví dụ minh họa cho Servlet và Spring Security; trong ứng dụng thực tế, hãy đưa timeout vào cấu hình có thể thay đổi theo môi trường, xử lý redirect/JSON response theo loại client và đăng ký filter ở vị trí phù hợp trong security filter chain. Với Spring Security hiện đại, có thể thêm filter trước `AuthorizationFilter` để bảo đảm `SecurityContext` đã được nạp và kiểm tra trước khi quyết định quyền truy cập. Filter phải chạy sau `SessionRepositoryFilter` để `getSession(false)` đọc đúng session được chia sẻ.
+This is an illustrative example for Servlet and Spring Security; in a real application, move the timeout into environment-configurable settings, handle redirects or JSON responses depending on the client type, and register the filter at the proper position in the security filter chain. With modern Spring Security, you can add the filter before `AuthorizationFilter` to ensure `SecurityContext` is loaded and checked before making authorization decisions. The filter must run after `SessionRepositoryFilter` so `getSession(false)` reads the shared session properly.
 
-Chính sách thiếu timestamp cần được xác định rõ. Ví dụ trên chọn cách từ chối phiên đã xác thực nhưng không có mốc `authenticatedAt`, nhằm tránh các session cũ vượt qua absolute timeout. Khi triển khai lần đầu trên hệ thống đang có session hoạt động, cần có kế hoạch chuyển đổi: yêu cầu người dùng đăng nhập lại, hoặc gán mốc thời gian theo một quy tắc migration được phê duyệt. Không tự động coi mọi session thiếu timestamp là mới nếu điều đó làm vô hiệu hóa chính sách tuổi thọ tuyệt đối.
+The policy for missing timestamps must be clearly defined. The example above rejects authenticated sessions lacking an `authenticatedAt` timestamp to prevent older sessions from bypassing the absolute timeout. When deploying this for the first time on a system with active sessions, have a transition plan: either require users to log in again or assign a timestamp using an approved migration rule. Do not automatically treat every session missing the timestamp as brand new if that defeats the absolute lifetime policy.
 
-Khi absolute timeout xảy ra, `invalidate()` làm phiên không còn hợp lệ và Spring Session xóa phiên qua repository theo vòng đời filter. Cookie session cần được hết hạn để trình duyệt ngừng gửi ID cũ. Đối với API, có thể trả `401 Unauthorized`; đối với ứng dụng web, có thể chuyển hướng đến trang đăng nhập theo thiết kế bảo mật.
+When absolute timeout triggers, `invalidate()` makes the session invalid and Spring Session deletes the session via the repository as part of the filter lifecycle. The session cookie should also be expired so the browser stops sending the old ID. For APIs, return `401 Unauthorized`; for web applications, redirect to the login page according to your security design.
 
-## 7. Chọn mốc thời gian đúng cho chính sách
+## 7. Choosing the Right Baseline Timestamp for the Policy
 
-Không phải mọi ứng dụng đều định nghĩa tuổi phiên theo cùng một mốc. Cần viết rõ chính sách trước khi triển khai:
+Not every application defines session age from the same starting point. Document the policy clearly before implementing:
 
-| Mốc thời gian | Cách lấy | Phù hợp khi |
+| Baseline Timestamp | How to Obtain | Best Fit When |
 |---|---|---|
-| Tạo session | `HttpSession.getCreationTime()` hoặc `Session.getCreationTime()` | Giới hạn tổng tuổi của session kể từ khi repository tạo nó |
-| Xác thực thành công | Thuộc tính session `authenticatedAt` được ghi trong authentication success flow | Giới hạn thời gian đăng nhập của người dùng |
-| Bắt đầu một nghiệp vụ nhạy cảm | Timestamp riêng của luồng nghiệp vụ | Giới hạn thời gian của một bước phê duyệt hoặc giao dịch cụ thể |
+| Session creation | `HttpSession.getCreationTime()` or `Session.getCreationTime()` | Limiting total age of the session since the repository created it |
+| Successful authentication | Session attribute `authenticatedAt` written in the authentication success flow | Limiting a user's login duration |
+| Start of a sensitive operation | Dedicated business-flow timestamp | Limiting the duration of a specific approval step or transaction |
 
-Ví dụ, một người dùng mở trang chủ lúc 08:00 và nhận session ẩn danh. Họ đăng nhập lúc 08:15. Nếu absolute timeout là tám giờ sau đăng nhập, deadline phải là 16:15, không phải 16:00. Lưu `authenticatedAt` giúp biểu diễn chính xác yêu cầu đó.
+For example, a user opens the home page at 08:00 and receives an anonymous session. They log in at 08:15. If the absolute timeout is eight hours after login, the deadline must be 16:15, not 16:00. Storing `authenticatedAt` expresses that requirement accurately.
 
-Nếu người dùng đăng nhập lại hoặc thực hiện xác thực tăng cường, quyết định có đặt lại absolute deadline hay không phải theo chính sách bảo mật. Một lần refresh token, một request AJAX hoặc một thao tác đọc session không nên tự động kéo dài absolute timeout. Nếu muốn xác thực lại tạo một phiên mới, hãy thực hiện qua luồng xác thực và ghi mốc mới có chủ đích.
+If a user logs in again or performs step-up authentication, whether to reset the absolute deadline must follow security policy. A token refresh, an AJAX request, or a session read operation should not automatically extend the absolute timeout. If re-authentication is meant to create a fresh session, run it through the authentication flow and intentionally record a new baseline.
 
-## 8. Session ID rotation và xác thực lại
+## 8. Session ID Rotation and Re-Authentication
 
-Spring Security có thể thay đổi session ID sau đăng nhập để giảm nguy cơ session fixation. Việc thay ID không nên được hiểu là người dùng đã đăng nhập lại và nhận thêm toàn bộ thời gian absolute mới. Nếu chính sách tính từ thời điểm xác thực ban đầu, giữ nguyên `authenticatedAt` qua quá trình đổi ID.
+Spring Security can change the session ID after login to reduce session fixation risk. Changing the ID must not be treated as the user having re-authenticated and receiving a whole new absolute lifetime. If the policy is measured from the initial authentication time, preserve `authenticatedAt` across ID rotation.
 
-Khi người dùng thực hiện xác thực lại đầy đủ, ứng dụng có thể đặt lại `authenticatedAt` nếu chính sách cho phép. Khi chỉ làm mới cookie, gia hạn idle timeout hoặc gửi heartbeat, không đặt lại timestamp này. Điều đó giữ cho hai bộ đếm có ý nghĩa riêng biệt.
+When a user completes a full re-authentication, the application may reset `authenticatedAt` if policy allows. When merely refreshing cookies, extending idle timeout, or sending heartbeats, do not reset this timestamp. This keeps the two timers distinct in meaning.
 
-Đối với “remember me” hoặc cơ chế tự động đăng nhập, cần xác định phiên mới có được tính là một lần xác thực mới hay chỉ là phiên được khôi phục từ credential dài hạn. Absolute timeout của session không tự động giới hạn tuổi của remember-me token hoặc refresh token; những credential đó cần chính sách hết hạn và thu hồi riêng.
+For "remember me" or auto-login mechanisms, decide whether the new session counts as a fresh authentication or merely a session restored from a long-lived credential. Session absolute timeout does not automatically cap the lifetime of a remember-me token or refresh token; those credentials require their own expiration and revocation policies.
 
-## 9. Tác động của Redis, JDBC và nhiều instance
+## 9. Impact of Redis, JDBC, and Multiple Instances
 
-Với Spring Session, `lastAccessedTime`, `maxInactiveInterval` và các thuộc tính session được lưu qua repository dùng chung. Redis có thể dùng TTL để tự động dọn dữ liệu hết hạn; JDBC lưu metadata và thời điểm hết hạn để repository xác định session không còn hợp lệ và dọn bản ghi theo cơ chế tương ứng.
+With Spring Session, `lastAccessedTime`, `maxInactiveInterval`, and session attributes are stored through the shared repository. Redis can use TTL to automatically clean up expired data; JDBC stores metadata and expiration timestamps so the repository can identify invalid sessions and clean up records via its corresponding mechanism.
 
-Absolute timeout thường được kiểm tra ở tầng ứng dụng dựa trên timestamp lưu trong session. Vì vậy:
+Absolute timeout is usually checked at the application layer based on the timestamp stored in the session. Therefore:
 
-- Tất cả instance phải dùng cùng repository, namespace Redis hoặc schema JDBC và cùng cách tuần tự hóa thuộc tính.
-- Tất cả instance phải thực hiện cùng chính sách absolute timeout; không để mỗi node có một giá trị khác nhau.
-- Đồng hồ hệ thống cần được đồng bộ. Nếu instance A và B lệch giờ, một request có thể được chấp nhận ở node này nhưng bị từ chối ở node khác.
-- Việc session bị từ chối ở absolute deadline không có nghĩa Redis key hoặc JDBC row nhất thiết biến mất đúng thời điểm đó. Dữ liệu có thể được dọn khi TTL inactivity hết hạn hoặc khi cơ chế cleanup chạy.
-- Mỗi request phải kiểm tra session hợp lệ ở phía máy chủ. Không dựa vào việc cookie còn tồn tại ở trình duyệt để kết luận phiên vẫn được phép sử dụng.
+- All instances must use the same repository, Redis namespace or JDBC schema, and identical attribute serialization.
+- All instances must enforce the same absolute timeout policy; do not let nodes have differing values.
+- System clocks must be synchronized. If instances A and B have clock skew, a request might be accepted on one node and rejected on another.
+- Rejecting a session at the absolute deadline does not mean the Redis key or JDBC row necessarily disappears at that exact instant. Data may be cleaned up when the inactivity TTL expires or when the cleanup mechanism runs.
+- Every request must validate the session on the server side. Do not rely on a cookie still existing in the browser to conclude the session is still permitted.
 
-Nếu yêu cầu vận hành đòi hỏi dữ liệu phải bị xóa vật lý ngay tại absolute deadline dù không có request mới, cần thêm cơ chế cleanup có kiểm soát hoặc thiết kế TTL riêng phù hợp với backend. Không sửa trực tiếp key hay row nội bộ của Spring Session để giả lập chính sách đó; hãy dùng API repository hoặc một cơ chế lưu trữ được hỗ trợ.
+If operational requirements demand physical deletion immediately at the absolute deadline even without new requests, add a controlled cleanup mechanism or design an appropriate backend TTL. Do not directly alter Spring Session's internal keys or rows to simulate that policy; use repository APIs or a supported storage mechanism.
 
-## 10. Các tình huống dễ gây hiểu nhầm
+## 10. Situations That Easily Cause Confusion
 
-### Request nền giữ phiên luôn hoạt động
+### Background Requests Keep the Session Alive
 
-Một ứng dụng có thể gửi heartbeat mỗi năm phút để giữ kết nối hoặc cập nhật dữ liệu. Nếu heartbeat mang cookie phiên, nó có thể làm mới idle timeout. Người vận hành nhìn thấy người dùng “không thao tác” nhưng session vẫn còn hiệu lực. Hãy xem xét liệu heartbeat có thực sự cần kéo dài phiên đăng nhập hay nên dùng một endpoint không tạo/không làm mới session.
+An application might send a heartbeat every five minutes to maintain a connection or refresh data. If the heartbeat carries the session cookie, it can refresh the idle timeout. Operators see a user who is "idle" yet the session remains valid. Evaluate whether the heartbeat genuinely needs to extend the login session or should use an endpoint that neither creates nor refreshes the session.
 
-### Idle timeout dài hơn absolute timeout
+### Idle Timeout Longer Than Absolute Timeout
 
-Nếu idle timeout là 12 giờ nhưng absolute timeout là 8 giờ, absolute timeout phải thắng. Nếu chỉ cấu hình `maxInactiveInterval`, session có thể tiếp tục tồn tại quá giới hạn tuyệt đối khi vẫn có request. Cần kiểm tra absolute deadline ở tầng ứng dụng.
+If idle timeout is 12 hours while absolute timeout is 8 hours, absolute timeout must win. If only `maxInactiveInterval` is configured, the session can keep living past the absolute cap as long as requests continue arriving. Enforce the absolute deadline at the application layer.
 
-### Absolute timeout bị đặt lại ở mọi request
+### Absolute Timeout Gets Reset on Every Request
 
-Nếu code cập nhật `authenticatedAt = now` ở mỗi request, chính sách absolute timeout biến thành idle timeout thứ hai. Chỉ đặt mốc này ở sự kiện xác thực thành công hoặc một sự kiện tái xác thực được cho phép.
+If code updates `authenticatedAt = now` on every request, the absolute timeout policy turns into a second idle timeout. Only set this timestamp on successful authentication or an explicitly permitted re-authentication event.
 
-### Phiên bị xóa nhưng token vẫn dùng được
+### Session Is Deleted While Tokens Still Work
 
-Xóa `HttpSession` không tự thu hồi JWT hoặc access token stateless đã phát hành. Nếu hệ thống dùng nhiều loại credential, phải áp dụng expiration, revocation hoặc token introspection phù hợp cho từng loại.
+Deleting `HttpSession` does not automatically revoke issued JWTs or stateless access tokens. If the system uses multiple credential types, enforce appropriate expiration, revocation, or token introspection for each type.
 
-### Thời gian hết hạn vật lý khác thời gian hết hạn logic
+### Physical Expiration Differs from Logical Expiration
 
-Repository có thể giữ lại dữ liệu hết hạn một khoảng ngắn để cleanup. Điều đó không có nghĩa ứng dụng được phép chấp nhận session. Quyết định truy cập phải dựa trên trạng thái hết hạn và chính sách, không dựa vào việc key/row còn nhìn thấy trong kho dữ liệu.
+A repository may retain expired data briefly before cleanup. That does not mean the application may accept the session. Access decisions must rely on expiration state and policy, not on whether a key/row is still visible in the data store.
 
-## 11. Kiểm thử cả hai timeout
+## 11. Testing Both Timeouts
 
-Kiểm thử cần xác minh hai bộ đếm độc lập. Một số kịch bản quan trọng:
+Tests must verify both timers independently. Key scenarios include:
 
-1. **Idle timeout:** tạo session với timeout ngắn, không gửi request trong khoảng vượt ngưỡng, sau đó xác nhận session không còn được chấp nhận.
-2. **Idle được làm mới:** gửi request trước khi idle timeout đạt ngưỡng, xác nhận session tiếp tục hợp lệ và mốc truy cập cuối được cập nhật.
-3. **Absolute timeout:** đặt `authenticatedAt` lùi quá absolute timeout nhưng gửi request gần đây; xác nhận filter vẫn từ chối session.
-4. **Request đều đặn:** gửi request thường xuyên để giữ idle timeout chưa hết, rồi xác nhận absolute timeout vẫn kết thúc phiên.
-5. **Session thiếu mốc xác thực:** xác nhận chính sách migration hoặc từ chối phiên được thực hiện nhất quán.
-6. **Session ID rotation:** đăng nhập qua Spring Security, xác nhận session ID có thể thay đổi nhưng `authenticatedAt` vẫn được giữ nguyên.
-7. **Xác thực lại:** xác nhận timestamp chỉ được đặt lại khi luồng xác thực lại được chính sách cho phép.
-8. **Nhiều instance:** tạo phiên ở instance A, gửi request qua instance B và xác nhận cả idle lẫn absolute timeout được áp dụng như nhau.
-9. **Credential khác:** nếu có JWT hoặc remember-me token, kiểm thử riêng thời hạn của chúng thay vì giả định session timeout đã thu hồi chúng.
+1. **Idle timeout:** create a session with a short timeout, send no requests for longer than the threshold, then verify the session is no longer accepted.
+2. **Idle refresh:** send a request before the idle timeout threshold is reached, verify the session remains valid and the last access timestamp updates.
+3. **Absolute timeout:** set `authenticatedAt` further back than the absolute timeout while sending a recent request; verify the filter still rejects the session.
+4. **Steady requests:** send frequent requests to prevent idle timeout from expiring, then verify absolute timeout still terminates the session.
+5. **Session missing authentication timestamp:** verify the migration or rejection policy is applied consistently.
+6. **Session ID rotation:** log in through Spring Security, verify the session ID can change while `authenticatedAt` is preserved.
+7. **Re-authentication:** verify the timestamp is reset only when the re-authentication flow is permitted by policy.
+8. **Multiple instances:** create a session on instance A, send requests via instance B, and verify both idle and absolute timeouts are enforced identically.
+9. **Other credentials:** if JWTs or remember-me tokens exist, test their expiration separately rather than assuming session timeout revokes them.
 
-Để kiểm thử thời gian ổn định, nên tiêm `Clock` vào thành phần kiểm tra absolute timeout thay vì gọi trực tiếp `Instant.now()` ở mọi nơi. Bài kiểm thử có thể dùng clock cố định hoặc clock điều khiển được để tiến thời gian mà không phải chờ lâu bằng `Thread.sleep()`. Với Redis/JDBC, cần có kiểm thử tích hợp để xác nhận TTL, lưu thuộc tính và hành vi repository thực tế.
+For reliable time-based tests, inject a `Clock` into the absolute timeout checker instead of calling `Instant.now()` directly everywhere. Tests can use a fixed or controllable clock to advance time without waiting via `Thread.sleep()`. With Redis/JDBC, write integration tests to verify TTL, attribute persistence, and actual repository behavior.
 
-Ví dụ dùng `Clock`:
+Example using `Clock`:
 
 ```java
 import java.time.Clock;
@@ -320,16 +320,16 @@ final class AbsoluteDeadlinePolicy {
 }
 ```
 
-Trong production, có thể inject `Clock.systemUTC()`. Trong kiểm thử, dùng clock cố định hoặc clock giả có thể điều khiển để kiểm tra chính xác thời điểm trước, tại và sau deadline.
+In production, inject `Clock.systemUTC()`. In tests, use a fixed clock or a controllable fake clock to test exact moments before, at, and after the deadline.
 
-## 12. Nguyên tắc triển khai
+## 12. Implementation Principles
 
-- Dùng idle timeout để kết thúc phiên bị bỏ quên; cấu hình qua `maxInactiveInterval` hoặc timeout mặc định Spring Session.
-- Dùng absolute timeout để giới hạn tổng tuổi phiên, kể cả khi request liên tục làm mới last access.
-- Kết hợp hai chính sách bằng điều kiện hết hạn khi một trong hai deadline bị vượt qua.
-- Nếu giới hạn tính từ lúc đăng nhập, lưu `authenticatedAt` sau xác thực thành công; không mặc định `creationTime` luôn là thời điểm đăng nhập.
-- Không đặt lại `authenticatedAt` trong request thông thường, polling hoặc heartbeat.
-- Kiểm tra absolute timeout trong filter hoặc thành phần bảo mật chạy trên mọi request được bảo vệ, sau khi session và security context đã được nạp.
-- Dùng `invalidate()` để kết thúc session qua Spring Session; để repository quản lý việc xóa và cookie resolver xử lý session ID.
-- Đồng bộ cấu hình và đồng hồ giữa các instance; kiểm thử với Redis/JDBC thực tế.
-- Quản lý thời hạn và thu hồi JWT, remember-me token hoặc credential stateless bằng chính sách riêng.
+- Use idle timeout to end abandoned sessions; configure it via `maxInactiveInterval` or the Spring Session default timeout.
+- Use absolute timeout to cap total session age, even when requests continually refresh last access.
+- Combine both policies by expiring the session when either deadline is exceeded.
+- If the limit is measured from login, store `authenticatedAt` after successful authentication; do not assume `creationTime` is always login time.
+- Do not reset `authenticatedAt` during regular requests, polling, or heartbeats.
+- Enforce absolute timeout in a filter or security component that runs on every protected request, after the session and security context are loaded.
+- Use `invalidate()` to terminate a session through Spring Session; let the repository manage deletion and the cookie resolver handle the session ID.
+- Synchronize configuration and clocks across instances; test with real Redis/JDBC.
+- Manage expiration and revocation of JWTs, remember-me tokens, or stateless credentials with separate policies.

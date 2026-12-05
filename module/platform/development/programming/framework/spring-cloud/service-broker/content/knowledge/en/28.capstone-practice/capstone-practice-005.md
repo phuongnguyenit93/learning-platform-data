@@ -1,30 +1,30 @@
-# Tích hợp một dịch vụ cơ sở dữ liệu hoặc bộ nhớ đệm thực tế
+# Integrating a Real Database or Cache Service
 
-Một service broker chỉ thực sự có giá trị khi các thao tác OSB làm thay đổi một dịch vụ có thể sử dụng được. Catalog phải mô tả đúng sản phẩm; provision phải tạo tài nguyên ở provider; binding phải cấp thông tin kết nối; update phải áp dụng được thay đổi được hỗ trợ; deprovision phải thu hồi tài nguyên và credentials. Bài capstone này xây dựng một broker Spring Cloud tích hợp PostgreSQL thực tế theo mô hình một database logic cho mỗi service instance và một database role riêng cho mỗi binding.
+A service broker only delivers real value when OSB operations modify a usable service. The catalog must accurately describe the product; provisioning must create resources at the provider; binding must issue connection information; updates must apply supported changes; and deprovisioning must reclaim resources and credentials. This capstone builds a Spring Cloud broker integrated with a real PostgreSQL instance following the model of one logical database per service instance and one dedicated database role per binding.
 
-PostgreSQL được chọn để minh họa vì có thể kiểm tra trực tiếp database, role, grant, transaction và kết nối ứng dụng. Cùng kiến trúc đó có thể thay provider adapter bằng Redis để cấp cache, user/ACL và endpoint. Bài tập đi xuyên suốt từ API Open Service Broker đến provider, bao gồm state, operation bất đồng bộ, idempotency, bảo mật, kiểm thử và vận hành.
+PostgreSQL is chosen for illustration because databases, roles, grants, transactions, and application connections can be inspected directly. The exact same architecture can swap the provider adapter to Redis to provision caches, users/ACLs, and endpoints. The exercise spans end-to-end from the Open Service Broker API to the provider, covering state, asynchronous operations, idempotency, security, testing, and operations.
 
-## 1. Mục tiêu và phạm vi capstone
+## 1. Capstone Objectives and Scope
 
-Sau khi hoàn thành, broker cần:
+Once completed, the broker must:
 
-- Công bố một PostgreSQL service và ít nhất hai service plan.
-- Nhận provision request theo Open Service Broker API và tạo database logic trên PostgreSQL.
-- Trả kết quả đồng bộ khi thao tác hoàn tất nhanh, hoặc dùng async operation khi cần.
-- Tạo binding riêng với username/password và quyền truy cập đúng database.
-- Thu hồi binding bằng cách vô hiệu hóa role và quyền tương ứng.
-- Xử lý update theo các thuộc tính plan mà provider thực sự hỗ trợ.
-- Deprovision database và giải phóng quota sau khi xác nhận cleanup.
-- Chống request lặp, worker retry và provider timeout mà không tạo database hoặc role trùng.
-- Có integration tests chạy với PostgreSQL thật trong môi trường test.
+- Publish a PostgreSQL service and at least two service plans.
+- Accept provision requests per the Open Service Broker API and create a logical database on PostgreSQL.
+- Return synchronous results when operations finish quickly, or use async operations when needed.
+- Create dedicated bindings with username/password and access permissions scoped to the exact database.
+- Revoke bindings by disabling the corresponding role and privileges.
+- Handle updates according to plan attributes actually supported by the provider.
+- Deprovision databases and release quota after verifying cleanup.
+- Handle repeated requests, worker retries, and provider timeouts without creating duplicate databases or roles.
+- Include integration tests running against a real PostgreSQL instance in the test environment.
 
-Phạm vi triển khai đầu tiên dùng một PostgreSQL cluster do operator quản lý. Mỗi OSB service instance tương ứng với một database logic riêng trên cluster đó. Đây là mô hình phù hợp cho môi trường học tập hoặc một số dịch vụ multi-tenant có ranh giới bảo mật phù hợp. Nó không tương đương với một PostgreSQL server/cluster riêng cho từng khách hàng; CPU, RAM, storage, failure domain và một số quyền quản trị vẫn được chia sẻ ở cấp cluster.
+The initial implementation scope uses a single operator-managed PostgreSQL cluster. Each OSB service instance corresponds to a separate logical database on that cluster. This model suits learning environments or certain multi-tenant services with appropriate security boundaries. It is not equivalent to a dedicated PostgreSQL server/cluster per customer; CPU, RAM, storage, failure domains, and certain administrative privileges remain shared at the cluster level.
 
-Nếu yêu cầu cách ly mạnh, noisy-neighbor isolation hoặc SLA riêng, provider adapter cần tạo managed database instance/cluster riêng qua cloud API. Các bước OSB, operation store và binding contract vẫn tương tự, nhưng provisioner gọi API tạo cluster thay vì chạy CREATE DATABASE trên cluster dùng chung.
+If strong isolation, noisy-neighbor isolation, or dedicated SLAs are required, the provider adapter must create a dedicated managed database instance/cluster via cloud APIs. The OSB steps, operation store, and binding contract remain similar, except the provisioner calls cluster-creation APIs instead of running CREATE DATABASE on a shared cluster.
 
-## 2. Kiến trúc tổng thể
+## 2. Overall Architecture
 
-Tách broker protocol, nghiệp vụ vòng đời và tích hợp PostgreSQL:
+Separate the broker protocol, lifecycle business logic, and PostgreSQL integration:
 
 ~~~text
 Cloud Foundry / Kubernetes platform
@@ -54,55 +54,55 @@ Cloud Foundry / Kubernetes platform
        Metrics / Logs / Traces
 ~~~
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| OSB controller | Nhận request catalog, provision, update, deprovision, bind và unbind |
-| Catalog service | Công bố service definition, plans, bindability và schemas |
-| Application service | Kiểm tra policy và điều phối lifecycle |
-| Operation store | Lưu operation, state, attempt, checkpoint và kết quả |
-| Outbox/worker | Dispatch và xử lý operation bền vững |
-| Quota service | Reserve, commit và release quota |
-| PostgreSQL provider adapter | Tạo/xóa database, tạo/revoke role, kiểm tra actual state |
-| Secret manager | Lưu hoặc mã hóa thông tin quản trị và credential cần giữ |
-| Observability | Thu metrics, logs, traces và audit events |
+| OSB controller | Receives catalog, provision, update, deprovision, bind, and unbind requests |
+| Catalog service | Publishes service definitions, plans, bindability, and schemas |
+| Application service | Validates policies and orchestrates lifecycle |
+| Operation store | Stores operations, states, attempts, checkpoints, and results |
+| Outbox/worker | Dispatches and processes operations durably |
+| Quota service | Reserves, commits, and releases quota |
+| PostgreSQL provider adapter | Creates/deletes databases, creates/revokes roles, verifies actual state |
+| Secret manager | Stores or encrypts administrative details and credentials that must be retained |
+| Observability | Collects metrics, logs, traces, and audit events |
 
-Không để OSB handler tự chạy SQL quản trị hoặc tự tạo password. Handler chuyển request thành command; application service kiểm tra state và policy; provider adapter thực hiện thao tác hạ tầng.
+Never let OSB handlers execute administrative SQL or generate passwords directly. Handlers convert requests into commands; application services validate state and policies; provider adapters execute infrastructure operations.
 
-## 3. Chuẩn bị môi trường PostgreSQL
+## 3. Preparing the PostgreSQL Environment
 
-Tạo một PostgreSQL instance dành cho môi trường phát triển và test. Broker cần hai loại kết nối:
+Create a PostgreSQL instance dedicated to development and testing. The broker needs two types of connections:
 
-- **Admin connection:** dùng bởi provider adapter để tạo database, role và grant. Tài khoản này có quyền quản trị cần thiết, được giữ trong secret manager.
-- **Application/binding connection:** thông tin broker trả cho consumer để kết nối database logic đã provision. Không dùng admin credential làm binding credential.
+- **Admin connection:** used by the provider adapter to create databases, roles, and grants. This account holds the required administrative privileges and is kept in a secret manager.
+- **Application/binding connection:** information the broker returns to consumers to connect to the provisioned logical database. Never use admin credentials as binding credentials.
 
-Tạo role quản trị riêng cho broker thay vì dùng superuser. Quyền cần thiết phụ thuộc cách quản lý database, role, ownership và PostgreSQL version. Với mô hình database logic, adapter thường cần quyền tạo database và role, cấp/revoke quyền trên database. Kiểm tra chính sách của managed PostgreSQL provider vì một số dịch vụ không cho phép CREATEDB, CREATEROLE hoặc một số câu lệnh quản trị.
+Create a dedicated administrative role for the broker rather than using a superuser. Required privileges depend on how databases, roles, ownership, and PostgreSQL versions are managed. With the logical database model, the adapter typically needs privileges to create databases and roles and grant/revoke database privileges. Check your managed PostgreSQL provider's policy, as some services disallow CREATEDB, CREATEROLE, or certain administrative statements.
 
-Các điều kiện hạ tầng:
+Infrastructure prerequisites:
 
-- Broker kết nối được PostgreSQL qua private network.
-- TLS được bật và client xác minh certificate/hostname.
-- PostgreSQL chỉ mở port cho broker và consumer network được phép.
-- Admin secret được cấp qua secret manager hoặc Kubernetes Secret được bảo vệ.
-- Có database/role quản trị dành riêng cho broker metadata nếu cần.
-- Có backup và restore policy cho dữ liệu của khách hàng.
-- Có giới hạn connection để tổng binding không làm cạn connection capacity của cluster.
+- The broker connects to PostgreSQL over a private network.
+- TLS is enabled and clients verify certificates/hostnames.
+- PostgreSQL exposes ports only to authorized broker and consumer networks.
+- Admin secrets are supplied via a secret manager or a protected Kubernetes Secret.
+- Dedicated administrative databases/roles exist for broker metadata if needed.
+- Backup and restore policies exist for customer data.
+- Connection limits prevent total bindings from exhausting the cluster's connection capacity.
 
-Không đưa admin password vào source code, Docker image, Git, application log hoặc command line. Dùng cấu hình ngoài ứng dụng và phân quyền đọc secret cho đúng workload.
+Never place admin passwords in source code, Docker images, Git, application logs, or command lines. Use external configuration and grant secret-read permissions strictly to the appropriate workload.
 
-## 4. Thiết kế service và plan
+## 4. Service and Plan Design
 
-Ví dụ broker công bố service có ID cố định là postgres-db:
+For example, the broker publishes a service with fixed ID postgres-db:
 
-| Plan ID | Tên | Giới hạn minh họa | Bindable |
+| Plan ID | Name | Illustrative Limits | Bindable |
 |---|---|---|---|
-| starter | PostgreSQL Starter | Tối đa 10 binding, connection budget thấp | Có |
-| production | PostgreSQL Production | Tối đa 50 binding, connection budget cao hơn | Có |
+| starter | PostgreSQL Starter | Up to 10 bindings, low connection budget | Yes |
+| production | PostgreSQL Production | Up to 50 bindings, higher connection budget | Yes |
 
-Plan ID phải ổn định qua các lần deploy. Tên hiển thị và description có thể thay đổi mà không làm mất định danh plan mà platform đã lưu.
+Plan IDs must remain stable across deployments. Display names and descriptions may change without losing the plan identifier stored by the platform.
 
-Một service definition có thể công bố service ID và name, description, metadata, documentation link, danh sách plans, bindable capability, plan update capability nếu thực sự hỗ trợ, cùng provisioning/binding parameter schemas.
+A service definition can publish the service ID and name, description, metadata, documentation link, list of plans, bindable capability, plan update capability if genuinely supported, and provisioning/binding parameter schemas.
 
-Ví dụ parameters do consumer có thể cung cấp khi provision:
+Example parameters a consumer can provide during provisioning:
 
 ~~~json
 {
@@ -112,17 +112,17 @@ Ví dụ parameters do consumer có thể cung cấp khi provision:
 }
 ~~~
 
-Không dùng databaseName trực tiếp làm tên database trong cluster. Broker tạo physical identifier riêng từ instance ID, ví dụ một chuỗi có prefix cố định và phần hash/base32 rút gọn. Tên do consumer gửi chỉ là display metadata đã validate, tránh va chạm và SQL injection.
+Never use databaseName directly as the physical database name in the cluster. The broker generates a dedicated physical identifier from the instance ID, such as a string with a fixed prefix and a shortened hash/base32 segment. The consumer-supplied name serves only as validated display metadata, avoiding collisions and SQL injection.
 
-Plan có thể quyết định connection budget, feature entitlement, backup policy hoặc maintenance policy. Không quảng cáo tính năng mà provider adapter chưa triển khai.
+Plans can determine connection budgets, feature entitlements, backup policies, or maintenance policies. Never advertise features that the provider adapter has not implemented.
 
-### Lưu ý về giới hạn storage PostgreSQL
+### Note on PostgreSQL Storage Limits
 
-PostgreSQL không có hard per-database storage quota tổng quát được bảo đảm chỉ bằng một thuộc tính database. Nếu catalog công bố storage 100 GB như hard limit, broker phải có cơ chế thực sự thực thi và đo lường được. Có thể dùng managed service có quota riêng, cluster/volume riêng, tablespace và policy vận hành phù hợp, hoặc mô hình khác đã được kiểm chứng. Không coi một metric cảnh báo dung lượng là hard quota.
+PostgreSQL has no general hard per-database storage quota enforced solely by a database property. If the catalog advertises 100 GB storage as a hard limit, the broker must have a mechanism that genuinely enforces and measures it. Options include a managed service with native quotas, dedicated clusters/volumes, tablespaces with operational policies, or other verified mechanisms. Do not treat a capacity warning metric as a hard quota.
 
-Trong capstone này, quota chính được minh họa bằng số instance, connection budget và số binding. Storage được giám sát như observed usage; chỉ công bố storage cap khi provider adapter có cơ chế thực thi cụ thể.
+In this capstone, primary quotas are illustrated via instance counts, connection budgets, and binding counts. Storage is monitored as observed usage; only advertise a storage cap when the provider adapter has a concrete enforcement mechanism.
 
-## 5. Cấu trúc package đề xuất
+## 5. Proposed Package Structure
 
 ~~~text
 broker/
@@ -154,11 +154,11 @@ broker/
     OperationEntity
 ~~~
 
-Các tên lớp là thiết kế tham khảo. Dùng interface và chữ ký thực tế của phiên bản Spring Cloud Open Service Broker đang cài đặt. Không cần tạo một lớp cho mỗi tên trong sơ đồ nếu dự án nhỏ; điều quan trọng là tách protocol mapping khỏi provider-specific SQL.
+Class names are a reference design. Use the actual interfaces and signatures of your installed Spring Cloud Open Service Broker version. You do not need one class per name in the diagram for a small project; the crucial aspect is separating protocol mapping from provider-specific SQL.
 
-## 6. Cấu hình kết nối và quản lý secret
+## 6. Connection Configuration and Secret Management
 
-Ví dụ cấu hình logic:
+Logical configuration example:
 
 ~~~yaml
 broker:
@@ -174,13 +174,13 @@ broker:
     max-attempts: 8
 ~~~
 
-Admin username/password nên được bind từ secret manager hoặc external secret integration, không đặt giá trị mặc định trong YAML. Không log object cấu hình vì có thể chứa secret.
+Admin username/password should be bound from a secret manager or external secret integration, with no default values hardcoded in YAML. Never log configuration objects as they may contain secrets.
 
-Dùng connection pool giới hạn cho admin client. Provision worker có concurrency hữu hạn; không mở một admin connection cho mỗi request vô hạn. Đặt connect timeout, statement timeout và query timeout. Nếu provider call timeout, operation cần chuyển sang reconcile state thay vì mặc định kết luận database chưa được tạo.
+Use a bounded connection pool for the admin client. Provision workers have bounded concurrency; never open an unbounded admin connection per request. Set connect timeouts, statement timeouts, and query timeouts. If a provider call times out, the operation must transition to a reconcile state instead of assuming the database was not created.
 
-## 7. Thiết kế provider adapter
+## 7. Designing the Provider Adapter
 
-Tạo abstraction để application service không phụ thuộc PostgreSQL:
+Create an abstraction so the application service does not depend on PostgreSQL:
 
 ~~~java
 public interface DatabaseProvider {
@@ -193,31 +193,31 @@ public interface DatabaseProvider {
 }
 ~~~
 
-Đây là interface minh họa. Có thể thay Mono bằng kiểu reactive mà dự án sử dụng, hoặc dùng blocking adapter trên bounded-elastic scheduler nếu JDBC driver là blocking. Không chạy JDBC blocking trực tiếp trên Reactor event-loop.
+This is an illustrative interface. You can replace Mono with the reactive type used in your project, or wrap a blocking adapter on a bounded-elastic scheduler if the JDBC driver is blocking. Never run blocking JDBC directly on the Reactor event-loop.
 
-Provider adapter cần:
+The provider adapter must:
 
-- Nhận các ID nội bộ đã được xác thực và spec đã validate.
-- Sinh physical database/role identifiers theo quy tắc an toàn.
-- Không ghép raw user input vào SQL.
-- Có idempotency theo instance ID, binding ID và operation ID.
-- Kiểm tra resource đã tồn tại trước khi tạo lại sau timeout.
-- Lưu external resource ID và ownership metadata.
-- Chuẩn hóa lỗi provider thành domain error có thể retry hoặc terminal.
-- Có timeout, retry policy và logging không chứa secret.
+- Accept authenticated internal IDs and validated specs.
+- Generate physical database/role identifiers using safe rules.
+- Never concatenate raw user input into SQL.
+- Enforce idempotency by instance ID, binding ID, and operation ID.
+- Check whether resources already exist before recreating after a timeout.
+- Store external resource IDs and ownership metadata.
+- Normalize provider errors into retryable or terminal domain errors.
+- Enforce timeouts, retry policies, and secret-free logging.
 
-## 8. An toàn khi tạo database và role
+## 8. Safety When Creating Databases and Roles
 
-Giá trị SQL như database name và role name là identifier, không phải parameter value. Prepared statement không thể bind identifier ở vị trí tên database hoặc tên role. Vì vậy:
+SQL values such as database names and role names are identifiers, not parameter values. Prepared statements cannot bind identifiers in the database name or role name position. Therefore:
 
-1. Sinh identifier từ ID nội bộ bằng alphabet cố định.
-2. Giới hạn chiều dài theo PostgreSQL identifier limit.
-3. Quote identifier bằng thư viện/utility chuyên dụng đã kiểm chứng.
-4. Không dùng databaseName do consumer gửi làm identifier.
-5. Dùng bind parameters cho các value như password, timeout hoặc metadata khi driver/statement hỗ trợ.
-6. Không nối chuỗi SQL với input không tin cậy.
+1. Generate identifiers from internal IDs using a fixed alphabet.
+2. Enforce length limits according to PostgreSQL identifier constraints.
+3. Quote identifiers using a vetted library/utility.
+4. Never use consumer-supplied databaseName as a SQL identifier.
+5. Use bind parameters for values such as passwords, timeouts, or metadata when supported by the driver/statement.
+6. Never concatenate untrusted input into SQL strings.
 
-Ví dụ tên nội bộ:
+Example internal names:
 
 ~~~java
 String databaseName =
@@ -227,26 +227,26 @@ String roleName =
         "bind_" + base32(sha256(bindingId)).substring(0, 20);
 ~~~
 
-Đây là pseudocode; cần xử lý collision và kiểm tra độ dài identifier thực tế. Lưu mapping giữa OSB ID và physical identifier trong broker database. Không giải mã physical name để suy ra tenant hoặc instance.
+This is pseudocode; handle collisions and validate actual identifier length limits. Store the mapping between OSB IDs and physical identifiers in the broker database. Do not decode physical names to infer tenants or instances.
 
-Một điểm quan trọng của PostgreSQL: CREATE DATABASE không được chạy bên trong transaction block thông thường. Provider adapter phải dùng connection/transaction boundary phù hợp và kiểm thử đúng driver. Không bao bọc toàn bộ provisioning bằng một transaction giả định có thể rollback cả CREATE DATABASE. Provisioning là workflow nhiều bước; nếu bước sau lỗi, dùng compensation/reconciliation.
+An important PostgreSQL detail: CREATE DATABASE cannot run inside a standard transaction block. The provider adapter must use appropriate connection/transaction boundaries and test against the actual driver. Never wrap the entire provisioning flow in a single transaction assuming it can roll back CREATE DATABASE. Provisioning is a multi-step workflow; if a later step fails, use compensation/reconciliation.
 
-## 9. Luồng provision end-to-end
+## 9. End-to-End Provision Flow
 
-Khi platform gửi provision request:
+When the platform sends a provision request:
 
-1. OSB handler parse request, API version, instance ID, service ID, plan ID và parameters.
-2. Application service xác thực service/plan có tồn tại và caller có quyền.
-3. Validate parameters theo schema và policy server-side.
-4. Kiểm tra instance ID đã tồn tại chưa và so sánh request fingerprint để xử lý retry.
-5. Reserve instance/connection quota trong transaction.
-6. Tạo service instance record, operation record và outbox event trong cùng transaction.
-7. Nếu request không cho phép async nhưng operation cần async, trả AsyncRequired trước khi chấp nhận side effect.
-8. Nếu được chấp nhận async, trả 202 cùng operation key; worker tiếp tục provision.
-9. Worker claim operation, gọi PostgreSQL provider adapter và lưu checkpoint.
-10. Khi database đã được xác minh tồn tại, lưu external ID, chuyển reservation thành committed usage và đánh dấu operation thành công.
+1. The OSB handler parses the request, API version, instance ID, service ID, plan ID, and parameters.
+2. The application service verifies that the service/plan exists and the caller is authorized.
+3. Validate parameters against the schema and server-side policies.
+4. Check if the instance ID already exists and compare request fingerprints to handle retries.
+5. Reserve instance/connection quota in a transaction.
+6. Create the service instance record, operation record, and outbox event in the same transaction.
+7. If the request disallows async while the operation requires async, return AsyncRequired before accepting side effects.
+8. If async is accepted, return 202 with an operation key; workers continue provisioning.
+9. A worker claims the operation, invokes the PostgreSQL provider adapter, and persists checkpoints.
+10. Once the database is verified to exist, save the external ID, convert the reservation to committed usage, and mark the operation succeeded.
 
-Với thao tác có thể hoàn tất nhanh, broker có thể trả kết quả đồng bộ. Nếu provider call kéo dài hoặc workflow có nhiều bước, dùng async operation theo OSB contract. Không trả 202 trước khi operation/outbox được lưu bền vững.
+For operations that finish quickly, the broker may return synchronously. If provider calls take long or the workflow has multiple steps, use async operations per the OSB contract. Never return 202 before the operation/outbox is durably persisted.
 
 ~~~text
 REQUESTED
@@ -269,38 +269,38 @@ DATABASE_VERIFIED
 ACTIVE
 ~~~
 
-Nếu provider timeout sau CREATE DATABASE, worker mới phải describe hoặc tra cứu physical identifier trước khi chạy lại lệnh tạo. Nếu database đã tồn tại và ownership mapping khớp, tiếp tục workflow; nếu resource có cùng tên nhưng không xác định được owner, dừng và báo conflict để tránh nhận nhầm dữ liệu.
+If the provider times out after CREATE DATABASE, the next worker must describe or look up the physical identifier before rerunning creation. If the database already exists and ownership mapping matches, continue the workflow; if a resource with the same name exists without identifiable ownership, stop and report a conflict to avoid claiming the wrong data.
 
-## 10. Idempotency cho provision
+## 10. Idempotency for Provisioning
 
-Platform có thể retry cùng request khi response bị mất. Broker cần phân biệt retry cùng ý định với request mới có payload khác.
+The platform may retry the exact same request when a response is lost. The broker must distinguish an identical-intent retry from a new request with a different payload.
 
-Một request fingerprint có thể được tính từ instance ID, service ID, plan ID, parameters đã canonicalize và context cần thiết theo OSB contract.
+A request fingerprint can be computed from the instance ID, service ID, plan ID, canonicalized parameters, and required context per the OSB contract.
 
-Quy tắc:
+Rules:
 
-- Cùng instance ID và cùng fingerprint: trả trạng thái/kết quả hiện có theo contract.
-- Cùng instance ID nhưng fingerprint khác khi operation đang chạy: trả conflict phù hợp.
-- Instance đã ACTIVE với cùng plan/request semantics: không tạo database thứ hai.
-- Provider đã tạo database nhưng broker chưa lưu external ID: reconcile theo deterministic physical name và ownership metadata.
+- Same instance ID and same fingerprint: return existing state/result per contract.
+- Same instance ID but different fingerprint while an operation is running: return appropriate conflict.
+- Instance already ACTIVE with matching plan/request semantics: do not create a second database.
+- Provider created the database but broker has not saved external ID: reconcile using deterministic physical name and ownership metadata.
 
-Không dùng password hoặc raw secret trong fingerprint/log. Với parameters nhạy cảm, fingerprint cần dùng HMAC hoặc cách xử lý bảo vệ phù hợp thay vì hash đơn giản có thể bị dò ngược từ giá trị yếu.
+Never include passwords or raw secrets in fingerprints/logs. For sensitive parameters, fingerprints must use HMAC or an appropriate protective mechanism rather than a plain hash that could be brute-forced from low-entropy values.
 
-## 11. Tạo binding và cấp credential
+## 11. Creating Bindings and Issuing Credentials
 
-Binding tạo một principal riêng cho mỗi binding ID:
+Binding creates a dedicated principal per binding ID:
 
-1. Xác nhận instance ACTIVE và service/plan bindable.
-2. Kiểm tra binding ID chưa được dùng với request khác.
-3. Tạo role login riêng với password ngẫu nhiên đủ mạnh.
-4. Cấp CONNECT trên đúng database.
-5. Cấp USAGE/CREATE hoặc quyền schema cần thiết theo contract dịch vụ.
-6. Cấp quyền bảng/sequence hiện có và default privileges cho object tạo về sau nếu cần.
-7. Giới hạn connection và quyền role theo plan.
-8. Lưu binding record và secret reference an toàn.
-9. Trả credentials trong binding response theo OSB contract.
+1. Verify the instance is ACTIVE and the service/plan is bindable.
+2. Verify the binding ID has not been used for a different request.
+3. Create a dedicated login role with a sufficiently strong random password.
+4. Grant CONNECT on the exact database.
+5. Grant USAGE/CREATE or required schema privileges per the service contract.
+6. Grant privileges on existing tables/sequences and default privileges for future objects if needed.
+7. Cap connections and role privileges according to the plan.
+8. Store the binding record and secret reference securely.
+9. Return credentials in the binding response per the OSB contract.
 
-Ví dụ credentials response:
+Example credentials response:
 
 ~~~json
 {
@@ -313,87 +313,87 @@ Ví dụ credentials response:
 }
 ~~~
 
-Đây là hình dạng minh họa; response model thực tế phải theo Spring Cloud Open Service Broker và contract của platform. Không trả admin credential, internal management URL hoặc quyền superuser.
+This is an illustrative shape; the actual response model must match Spring Cloud Open Service Broker and the platform contract. Never return admin credentials, internal management URLs, or superuser privileges.
 
-Không ghi password vào log, trace, exception, metric, tag provider hoặc audit event. Nếu cần lưu để trả lại credentials khi request bind lặp, mã hóa bằng KMS/secret manager và lưu reference; chỉ đọc secret trong luồng được cấp quyền. Nếu contract và platform cho phép tạo lại credential mới, có thể thiết kế rotation rõ ràng thay vì lưu plaintext.
+Never write passwords to logs, traces, exceptions, metrics, provider tags, or audit events. If needed to return credentials on repeated bind requests, encrypt with KMS/secret manager and store only the reference; read the secret only in authorized flows. If the contract and platform allow issuing fresh credentials, design an explicit rotation workflow instead of storing plaintext.
 
-### Quyền PostgreSQL cần cấp
+### PostgreSQL Privileges to Grant
 
-Không cấp SUPERUSER, CREATEDB hoặc CREATEROLE cho binding role. Cấp quyền tối thiểu theo use case:
+Never grant SUPERUSER, CREATEDB, or CREATEROLE to binding roles. Grant least privilege per use case:
 
-- CONNECT vào database tương ứng.
-- USAGE trên schema cần truy cập.
-- SELECT/INSERT/UPDATE/DELETE trên bảng phù hợp.
-- USAGE/SELECT/UPDATE trên sequence nếu ứng dụng cần.
-- Default privileges cho object mới nếu cần và được quản lý bởi owner role chuyên biệt.
+- CONNECT to the corresponding database.
+- USAGE on required schemas.
+- SELECT/INSERT/UPDATE/DELETE on appropriate tables.
+- USAGE/SELECT/UPDATE on sequences if required by the application.
+- Default privileges for new objects if needed, managed by a dedicated owner role.
 
-Quyền CREATE trên schema có thể cho phép consumer tạo object; chỉ cấp nếu service contract yêu cầu. Tách schema owner/migration role khỏi runtime binding role để consumer không thể thay đổi quyền hoặc xóa object ngoài phạm vi.
+CREATE privilege on a schema allows consumers to create objects; grant it only if required by the service contract. Separate the schema owner/migration role from the runtime binding role so consumers cannot alter permissions or drop objects outside their scope.
 
-## 12. Unbind và thu hồi quyền truy cập
+## 12. Unbinding and Revoking Access
 
-Unbind cần thu hồi quyền của đúng binding:
+Unbinding must revoke access for the exact binding:
 
-1. Xác định binding record và physical role.
-2. Chặn việc cấp credential mới cho binding đang unbinding.
-3. Revoke quyền database/schema/table/sequence đã cấp.
-4. Revoke CONNECT hoặc cập nhật policy để role không thể mở kết nối mới.
-5. Terminate session hiện tại của role nếu chính sách yêu cầu thu hồi ngay.
-6. Xóa grant/ownership còn lại theo đúng database scope.
-7. Drop role sau khi không còn dependency.
-8. Đánh dấu binding đã unbound và giải phóng binding quota.
+1. Locate the binding record and physical role.
+2. Block issuing new credentials for a binding that is unbinding.
+3. Revoke granted database/schema/table/sequence privileges.
+4. Revoke CONNECT or update policies so the role cannot open new connections.
+5. Terminate active sessions of the role if policy requires immediate revocation.
+6. Remove remaining grants/ownership within the exact database scope.
+7. Drop the role once no dependencies remain.
+8. Mark the binding unbound and release binding quota.
 
-PostgreSQL role là đối tượng ở cấp cluster, còn grant/schema object thuộc database cụ thể. Adapter phải thu hồi quyền trong đúng database và kiểm tra role không còn sở hữu object trước DROP ROLE. Không dùng DROP OWNED BY một cách rộng rãi trên cluster vì có thể ảnh hưởng object ngoài phạm vi binding.
+PostgreSQL roles are cluster-wide objects, whereas grants/schema objects belong to a specific database. The adapter must revoke privileges in the right database and verify the role owns no objects before running DROP ROLE. Do not run DROP OWNED BY broadly across a cluster, as it may affect objects outside the binding's scope.
 
-Unbind phải idempotent. Nếu role đã bị xóa, lần gọi lại có thể hoàn tất thành công theo state đã xác minh. Nếu provider timeout sau revoke, truy vấn role/grant/session để xác định kết quả trước khi lặp.
+Unbinding must be idempotent. If the role has already been dropped, retries can complete successfully based on verified state. If the provider times out after revoking, query roles/grants/sessions to determine the outcome before retrying.
 
-## 13. Update service instance
+## 13. Updating a Service Instance
 
-Chỉ công bố plan update capability khi broker có thể thực hiện update và xử lý các giới hạn tương thích. Với PostgreSQL logical database, một số thuộc tính có thể cập nhật:
+Advertise plan update capability only when the broker can execute updates and enforce compatibility constraints. For a PostgreSQL logical database, updatable attributes may include:
 
-- Connection budget/connection limit theo instance hoặc plan.
-- Statement timeout hoặc policy runtime nếu broker quản lý được.
-- Feature flags như backup schedule hoặc maintenance window nếu provider hỗ trợ.
-- Metadata và cấu hình được lưu ở broker.
+- Connection budget/connection limit per instance or plan.
+- Statement timeout or runtime policies if managed by the broker.
+- Feature flags such as backup schedules or maintenance windows if supported by the provider.
+- Metadata and configuration stored in the broker.
 
-Một số thay đổi như storage capacity có thể thuộc volume/cluster bên dưới và không thể thực hiện bằng một câu lệnh ALTER DATABASE đơn giản. Thay đổi plan không tự động làm tăng disk quota. Broker phải xác định rõ thuộc tính nào có thể cập nhật đồng bộ, thuộc tính nào cần async và thuộc tính nào không hỗ trợ.
+Some changes, such as storage capacity, may belong to underlying volumes/clusters and cannot be performed with a simple ALTER DATABASE statement. Changing a plan does not automatically increase disk quotas. The broker must clearly define which attributes can be updated synchronously, which require async, and which are unsupported.
 
 Update workflow:
 
-1. Đọc instance version và current plan.
-2. Validate target plan và parameters.
-3. Kiểm tra compatibility, quota và active bindings.
-4. Tạo update operation với expected version.
-5. Gọi provider adapter.
+1. Read instance version and current plan.
+2. Validate target plan and parameters.
+3. Check compatibility, quota, and active bindings.
+4. Create an update operation with expected version.
+5. Call the provider adapter.
 6. Verify actual settings.
-7. Commit plan/configuration mới và quota adjustment.
-8. Hoàn tất operation.
+7. Commit the new plan/configuration and quota adjustment.
+8. Complete the operation.
 
-Nếu hai update đồng thời cùng dùng một version, chỉ một update được commit; update còn lại nhận conflict hoặc được xếp hàng theo policy. Không ghi plan mới trước khi provider xác nhận thay đổi cần thiết.
+If two concurrent updates use the same version, only one commits; the other receives a conflict or is queued per policy. Never persist the new plan before the provider confirms the required changes.
 
-## 14. Deprovision và xóa database an toàn
+## 14. Safe Deprovisioning and Database Deletion
 
-Deprovision phải xác minh instance ownership và trạng thái trước khi xóa:
+Deprovisioning must verify instance ownership and state before deleting:
 
-1. Xác nhận instance thuộc broker và đúng provider account/cluster.
-2. Kiểm tra binding còn active; theo policy có thể yêu cầu unbind trước.
-3. Chuyển instance sang DEPROVISIONING và tạo operation bền vững.
-4. Ngăn bind/update mới trên instance.
-5. Kiểm tra backup/retention policy và yêu cầu giữ dữ liệu nếu có.
-6. Terminate connection nếu policy yêu cầu.
-7. Drop database theo physical identifier đã lưu.
-8. Verify database không còn tồn tại.
-9. Thu hồi mapping/secret liên quan.
-10. Giải phóng committed quota và đánh dấu DEPROVISIONED.
+1. Verify the instance belongs to the broker and the right provider account/cluster.
+2. Check active bindings; per policy, require unbinding first.
+3. Transition the instance to DEPROVISIONING and create a durable operation.
+4. Block new binds/updates on the instance.
+5. Check backup/retention policies and data retention requirements if applicable.
+6. Terminate connections if required by policy.
+7. Drop the database using the stored physical identifier.
+8. Verify the database no longer exists.
+9. Revoke related mappings/secrets.
+10. Release committed quota and mark DEPROVISIONED.
 
-Không drop database chỉ dựa trên tên do caller gửi. Dùng external resource ID/physical identifier trong broker state và kiểm tra ownership metadata. Nếu database không tìm thấy, xác minh đúng cluster và region trước khi kết luận đã xóa.
+Never drop a database based solely on a caller-supplied name. Use the external resource ID/physical identifier in broker state and check ownership metadata. If the database is not found, verify the right cluster and region before concluding it is already deleted.
 
-Nếu deprovision timeout sau DROP DATABASE, worker retry phải kiểm tra database đã biến mất chưa. Nếu đã mất và mapping xác nhận đúng instance, tiếp tục hoàn tất state; không xem NOT_FOUND là lỗi terminal trong một thao tác cleanup lặp lại.
+If deprovisioning times out after DROP DATABASE, the retry worker must check whether the database is already gone. If gone and the mapping confirms the right instance, proceed to finalize state; do not treat NOT_FOUND as a terminal error during a repeated cleanup operation.
 
-## 15. State model và dữ liệu cần lưu
+## 15. State Model and Data to Persist
 
-Một mô hình dữ liệu tối thiểu:
+A minimal data model:
 
-| Entity | Field quan trọng |
+| Entity | Key Fields |
 |---|---|
 | ServiceInstance | instance_id, tenant_ref, service_id, plan_id, status, external_database_id, version |
 | Binding | binding_id, instance_id, role_name, secret_ref, status |
@@ -402,55 +402,55 @@ Một mô hình dữ liệu tối thiểu:
 | ProviderMapping | provider_account, cluster_ref, database_name, broker_instance_id |
 | OutboxEvent | event_id, operation_id, event_type, publish_status |
 
-State transition phải có guard:
+State transitions must be guarded:
 
-- PROVISIONING -> ACTIVE hoặc FAILED.
-- ACTIVE -> UPDATING -> ACTIVE hoặc FAILED theo compensation policy.
+- PROVISIONING -> ACTIVE or FAILED.
+- ACTIVE -> UPDATING -> ACTIVE or FAILED per compensation policy.
 - ACTIVE -> DEPROVISIONING -> DEPROVISIONED.
-- ACTIVE -> BINDING -> ACTIVE; binding có lifecycle riêng.
-- DEPROVISIONING chặn bind/update mới.
+- ACTIVE -> BINDING -> ACTIVE; bindings have their own lifecycle.
+- DEPROVISIONING blocks new binds/updates.
 
-Không lưu password plaintext trong Binding entity. Lưu secret reference hoặc ciphertext có envelope encryption. Có retention policy cho operation/audit records và tombstone để nhận diện request lặp sau deprovision.
+Never store plaintext passwords in the Binding entity. Store secret references or ciphertext protected by envelope encryption. Enforce retention policies for operation/audit records and tombstones to recognize repeated requests after deprovisioning.
 
-## 16. Xử lý lỗi và retry
+## 16. Error Handling and Retries
 
-Phân loại lỗi provider để quyết định retry:
+Classify provider errors to decide retry behavior:
 
-| Lỗi | Hành vi |
+| Error | Behavior |
 |---|---|
-| Connection timeout trước khi gửi SQL | Retry có backoff |
-| Timeout sau CREATE DATABASE | Describe database trước khi retry |
-| Database đã tồn tại và ownership khớp | Tiếp tục workflow idempotent |
-| Database tồn tại nhưng không xác định owner | Conflict/manual investigation |
-| Permission denied | Không retry liên tục; kiểm tra admin role/config |
-| Too many connections | Backoff và giới hạn worker concurrency |
+| Connection timeout before sending SQL | Retry with backoff |
+| Timeout after CREATE DATABASE | Describe database before retrying |
+| Database already exists and ownership matches | Continue idempotent workflow |
+| Database exists with unknown owner | Conflict/manual investigation |
+| Permission denied | Do not retry indefinitely; check admin role/config |
+| Too many connections | Backoff and throttle worker concurrency |
 | Invalid plan/parameters | Terminal validation error |
-| Deadlock/serialization failure | Retry transaction ngắn theo policy |
-| Cluster unavailable | Retry có giới hạn, giữ operation/reservation |
+| Deadlock/serialization failure | Retry short transaction per policy |
+| Cluster unavailable | Bounded retries, retain operation/reservation |
 
-Dùng exponential backoff có jitter và giới hạn attempt. Với thao tác đã có side effect, retry phải bắt đầu bằng reconcile. Không giữ transaction database broker mở trong lúc chờ PostgreSQL provider call.
+Use exponential backoff with jitter and an attempt limit. For operations that may have produced side effects, retries must begin with reconciliation. Never hold a broker database transaction open while waiting on a PostgreSQL provider call.
 
-## 17. Kiểm thử với PostgreSQL thật
+## 17. Testing Against Real PostgreSQL
 
-Mock provider adapter hữu ích cho unit test application service, nhưng không chứng minh SQL, role grant và database behavior đúng. Dùng Testcontainers PostgreSQL hoặc một database test cô lập để kiểm thử tích hợp.
+A mock provider adapter is useful for application service unit tests, but it does not prove SQL, role grants, or database behavior are correct. Use PostgreSQL Testcontainers or an isolated test database for integration testing.
 
-| Nhóm | Kiểm tra |
+| Category | Checks |
 |---|---|
-| Catalog contract | Service/plan IDs, bindable, schemas và metadata |
-| Provision | Database được tạo đúng tên nội bộ và encoding |
-| Idempotency | Provision retry không tạo database thứ hai |
-| Binding | Role riêng được tạo, credential kết nối được |
-| Least privilege | Binding role không có superuser/CREATEROLE/CREATEDB |
-| Isolation | Binding của instance A không truy cập database B |
-| Unbind | Role bị revoke và không mở được kết nối mới |
-| Update | Chỉ các thuộc tính được hỗ trợ được thay đổi |
-| Deprovision | Database được xóa, retry vẫn hoàn tất an toàn |
-| Timeout recovery | Provider side effect đã xảy ra nhưng broker chưa checkpoint |
-| Quota | Concurrent provision không vượt limit |
-| Security | SQL identifier injection, secret logging và TLS validation |
-| OSB HTTP | Status/body cho sync, async, conflict và error |
+| Catalog contract | Service/plan IDs, bindable, schemas, and metadata |
+| Provision | Database created with correct internal name and encoding |
+| Idempotency | Provision retry does not create a second database |
+| Binding | Dedicated role created, credentials can connect |
+| Least privilege | Binding role lacks superuser/CREATEROLE/CREATEDB |
+| Isolation | Instance A's binding cannot access database B |
+| Unbind | Role revoked and new connections fail |
+| Update | Only supported attributes are modified |
+| Deprovision | Database deleted, retries complete safely |
+| Timeout recovery | Provider side effect occurred before broker checkpointed |
+| Quota | Concurrent provisions do not exceed limits |
+| Security | SQL identifier injection, secret logging, and TLS validation |
+| OSB HTTP | Status/body for sync, async, conflicts, and errors |
 
-Ví dụ integration test khái niệm:
+Conceptual integration test example:
 
 ~~~java
 @Test
@@ -474,136 +474,136 @@ void provisionCreatesDatabaseAndRetryIsIdempotent() {
 }
 ~~~
 
-Đây là pseudocode; các helper và record accessor phụ thuộc implementation. Test phải kiểm tra cả kết quả provider lẫn số lượng database thực tế.
+This is pseudocode; helpers and record accessors depend on your implementation. Tests must verify both provider results and the actual database count.
 
-Test binding cần kết nối bằng credential được trả về, chạy một câu SELECT hợp lệ, sau đó thử truy cập database khác hoặc thực hiện lệnh quản trị và xác nhận bị từ chối. Không chỉ kiểm tra response JSON có trường password.
+Binding tests must connect with the returned credentials, execute a valid SELECT query, and then attempt to access another database or run administrative commands and confirm they are denied. Do not merely check that the JSON response has a password field.
 
-## 18. Kiểm thử OSB contract qua HTTP
+## 18. Testing the OSB Contract over HTTP
 
-Ngoài provider integration test, gọi broker endpoint như platform thật:
+In addition to provider integration tests, call broker endpoints just like a real platform:
 
-- GET /v2/catalog trả đúng service và plans.
-- PUT /v2/service_instances/{instance_id} provision sync/async theo capability.
-- GET /v2/service_instances/{instance_id}/last_operation trả state phù hợp.
-- PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id} trả credentials.
-- DELETE binding revoke role.
-- PATCH instance chỉ được hỗ trợ nếu API version và framework contract cho phép.
-- DELETE instance deprovision theo semantics OSB.
+- GET /v2/catalog returns the right service and plans.
+- PUT /v2/service_instances/{instance_id} provisions sync/async per capability.
+- GET /v2/service_instances/{instance_id}/last_operation returns the appropriate state.
+- PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id} returns credentials.
+- DELETE binding revokes the role.
+- PATCH instance is supported only if permitted by the API version and framework contract.
+- DELETE instance deprovisions per OSB semantics.
 
-Dùng WebTestClient cho reactive web stack hoặc HTTP test client phù hợp với cấu hình Spring. Xác minh API version header, status, JSON body, operation key và error code. Không giả định endpoint PATCH/update tồn tại ở mọi OSB API version; phải kiểm tra phiên bản framework và contract broker hỗ trợ.
+Use WebTestClient for the reactive web stack or an HTTP test client matching your Spring setup. Verify API version headers, status codes, JSON bodies, operation keys, and error codes. Do not assume the PATCH/update endpoint exists in every OSB API version; verify what your framework version and broker contract support.
 
-## 19. Chạy local bằng container
+## 19. Running Locally with Containers
 
-Môi trường local có thể gồm:
+A local environment can include:
 
-- Một PostgreSQL container làm provider cluster.
-- Một PostgreSQL database riêng cho broker metadata nếu cần.
-- Broker Spring Boot application.
-- Secret/config cho admin connection.
-- Test runner dùng Testcontainers.
+- A PostgreSQL container acting as the provider cluster.
+- A separate PostgreSQL database for broker metadata if needed.
+- The Spring Boot broker application.
+- Secrets/configuration for the admin connection.
+- Test runner using Testcontainers.
 
-Các bước chạy:
+Steps to run:
 
-1. Khởi động PostgreSQL test cluster.
-2. Tạo admin role giới hạn quyền theo adapter.
-3. Cấu hình broker kết nối qua private Docker network.
-4. Chạy migration cho broker state store.
-5. Khởi động broker và kiểm tra health/readiness.
-6. Gọi GET catalog.
-7. Gửi provision, đợi operation hoàn tất.
-8. Dùng psql hoặc client kiểm tra database vật lý.
-9. Gửi bind, dùng credentials kết nối và kiểm tra quyền.
-10. Gửi unbind/deprovision, xác minh role/database đã được thu hồi.
+1. Start the PostgreSQL test cluster.
+2. Create a least-privilege admin role for the adapter.
+3. Configure the broker to connect over a private Docker network.
+4. Run migrations for the broker state store.
+5. Start the broker and verify health/readiness.
+6. Call GET catalog.
+7. Send provision and wait for the operation to complete.
+8. Use psql or a client to inspect the physical database.
+9. Send bind, connect using the credentials, and verify permissions.
+10. Send unbind/deprovision and verify the role/database have been reclaimed.
 
-Không expose PostgreSQL admin port ra public network. Nếu cần publish port cho local developer, bind vào loopback và dùng secret riêng cho môi trường local.
+Never expose the PostgreSQL admin port to a public network. If you must publish a port for local development, bind to loopback and use dedicated local-only secrets.
 
-## 20. Triển khai trên Kubernetes
+## 20. Deploying on Kubernetes
 
-Khi triển khai:
+When deploying:
 
-- Chạy broker HTTP và worker riêng nếu cần scale độc lập.
-- Lưu admin credential trong secret manager hoặc Kubernetes Secret được mã hóa và giới hạn RBAC.
-- Dùng NetworkPolicy chỉ cho broker/worker kết nối PostgreSQL provider.
-- Cấu hình TLS verify-full và CA trust phù hợp.
-- Đặt resource requests/limits và connection pool giới hạn.
-- Có readiness/liveness probes phù hợp.
-- Worker ngừng claim operation mới khi graceful shutdown.
-- Operation/outbox được lưu bền vững để pod restart không mất việc.
-- Database migration theo expand-and-contract nếu worker cũ/mới chạy đồng thời.
-- Có backup/restore drill và quy trình rotate admin/binding credentials.
+- Run the HTTP broker and workers separately if independent scaling is needed.
+- Store admin credentials in a secret manager or an encrypted, RBAC-restricted Kubernetes Secret.
+- Use NetworkPolicies allowing only the broker/workers to connect to the PostgreSQL provider.
+- Configure TLS verify-full and proper CA trust.
+- Set resource requests/limits and bounded connection pools.
+- Configure appropriate readiness/liveness probes.
+- Have workers stop claiming new operations on graceful shutdown.
+- Persist operations/outbox durably so Pod restarts lose no work.
+- Use expand-and-contract database migrations if old/new workers run concurrently.
+- Maintain backup/restore drills and rotation procedures for admin/binding credentials.
 
-Nếu PostgreSQL provider ở ngoài cluster, dùng private endpoint/VPN/peering và egress policy. Không mở rộng network access chỉ để xử lý một lỗi kết nối tạm thời.
+If the PostgreSQL provider is external to the cluster, use private endpoints/VPN/peering and egress policies. Never widen network access just to work around a transient connectivity issue.
 
-## 21. Observability và vận hành
+## 21. Observability and Operations
 
-Theo dõi các chỉ số:
+Track the following metrics:
 
-- Provision/update/deprovision duration và success rate.
-- Số operation PENDING/RUNNING/RETRY_WAIT và tuổi operation lớn nhất.
-- Số database/role được tạo và thu hồi.
-- Số binding active theo plan/tenant scope.
-- PostgreSQL connection count, pool saturation, query latency và error rate.
-- Quota committed/reserved và quota rejection.
-- Provider timeout, permission denied, deadlock và too many connections.
-- Số orphan database/role phát hiện qua reconciliation.
+- Provision/update/deprovision duration and success rate.
+- Number of PENDING/RUNNING/RETRY_WAIT operations and oldest operation age.
+- Number of databases/roles created and reclaimed.
+- Number of active bindings by plan/tenant scope.
+- PostgreSQL connection count, pool saturation, query latency, and error rate.
+- Committed/reserved quota and quota rejections.
+- Provider timeouts, permission denied errors, deadlocks, and too-many-connections errors.
+- Number of orphaned databases/roles detected by reconciliation.
 
-Log nên có correlation ID, instance ID, binding ID, operation ID và provider request reference. Không log password, full connection URI có secret hoặc raw admin configuration. Metric label không nên chứa instance ID/tenant ID có cardinality cao.
+Logs should include correlation ID, instance ID, binding ID, operation ID, and provider request reference. Never log passwords, full connection URIs with secrets, or raw admin configuration. Metric labels must not include high-cardinality instance IDs/tenant IDs.
 
-Reconciliation định kỳ so sánh broker mappings với PostgreSQL database/role inventory. Không tự drop database/role chỉ vì không tìm thấy mapping trong một lần scan; xác minh ownership, grace period và operation history trước cleanup.
+Periodic reconciliation compares broker mappings against PostgreSQL database/role inventory. Never automatically drop a database/role solely because a mapping was missing in one scan; verify ownership, grace periods, and operation history before cleanup.
 
-## 22. Mở rộng provider adapter sang Redis
+## 22. Extending the Provider Adapter to Redis
 
-Nếu chọn Redis cache thay cho PostgreSQL, giữ nguyên OSB lifecycle/application service và thay phần provider adapter:
+If choosing Redis cache instead of PostgreSQL, keep the OSB lifecycle/application services unchanged and swap the provider adapter:
 
 | PostgreSQL | Redis |
 |---|---|
-| Database per instance | Key namespace hoặc Redis database/cluster theo isolation policy |
+| Database per instance | Key namespace or Redis database/cluster per isolation policy |
 | Role per binding | ACL user per binding |
 | GRANT privileges | ACL command/key patterns |
 | Database connection credentials | Redis endpoint, username, password, TLS |
-| Database size/connection policy | Memory, eviction, connection và throughput policy |
-| DROP DATABASE | Xóa namespace hoặc thu hồi dedicated cache resource |
-| PostgreSQL inventory | Redis keyspace, ACL user và cluster inventory |
+| Database size/connection policy | Memory, eviction, connection, and throughput policies |
+| DROP DATABASE | Delete namespace or reclaim dedicated cache resource |
+| PostgreSQL inventory | Redis keyspace, ACL users, and cluster inventory |
 
-Redis logical database index không tự tạo security boundary mạnh giữa tenants. Với isolation nghiêm ngặt, cân nhắc ACL key patterns, dedicated instance/cluster hoặc managed Redis database phù hợp. Không trả quyền admin/default user cho binding.
+Redis logical database indexes do not by themselves provide strong security boundaries between tenants. For strict isolation, consider ACL key patterns, dedicated instances/clusters, or appropriate managed Redis databases. Never return admin/default user credentials for a binding.
 
-Redis provider adapter vẫn cần idempotency, secret rotation, revoke ACL user, quota, operation state và reconciliation. Các phần OSB protocol, catalog, plan validation, operation store, outbox và observability có thể tái sử dụng.
+A Redis provider adapter still requires idempotency, secret rotation, ACL user revocation, quota, operation state, and reconciliation. The OSB protocol, catalog, plan validation, operation store, outbox, and observability layers can all be reused.
 
-## 23. Tiêu chí nghiệm thu capstone
+## 23. Capstone Acceptance Criteria
 
-Capstone được xem là hoàn thành khi có thể trình diễn:
+The capstone is considered complete when you can demonstrate:
 
-- Platform lấy được catalog với service và plans ổn định.
-- Provision tạo đúng một database logic cho một instance ID.
-- Retry cùng request không tạo database thứ hai.
-- Operation async được lưu bền vững và last operation phản ánh tiến độ.
-- Binding tạo role riêng và credentials kết nối được tới đúng database.
-- Binding A không truy cập được database B.
-- Unbind thu hồi quyền và credential không còn dùng được theo policy.
-- Update chỉ áp dụng thuộc tính provider thực sự hỗ trợ.
-- Deprovision xóa database đúng owner và giải phóng quota sau verify.
-- Worker restart/timeout không làm mất operation hoặc tạo resource trùng.
-- Admin credential không xuất hiện trong log hoặc response.
-- Test suite có unit, provider integration và OSB HTTP contract tests.
-- Có tài liệu triển khai, backup, secret rotation và troubleshooting cơ bản.
+- The platform fetches the catalog with stable service and plans.
+- Provisioning creates exactly one logical database per instance ID.
+- Retrying the same request does not create a second database.
+- Async operations are durably persisted and last_operation reflects progress.
+- Binding creates a dedicated role and credentials connect to the exact database.
+- Binding A cannot access database B.
+- Unbinding revokes privileges and credentials stop working per policy.
+- Updates apply only attributes genuinely supported by the provider.
+- Deprovisioning deletes the owner-verified database and releases quota after verification.
+- Worker restarts/timeouts do not lose operations or create duplicate resources.
+- Admin credentials never appear in logs or responses.
+- The test suite includes unit, provider integration, and OSB HTTP contract tests.
+- Basic documentation covers deployment, backups, secret rotation, and troubleshooting.
 
-## 24. Những lỗi dễ gặp khi tích hợp provider thật
+## 24. Common Mistakes When Integrating a Real Provider
 
-- Dùng superuser PostgreSQL làm credential của mọi binding.
-- Dùng databaseName từ request để ghép SQL identifier.
-- Nghĩ CREATE DATABASE có thể rollback trong transaction thông thường.
-- Tạo role nhưng không thiết kế quy trình revoke grant và session.
-- Không cấp default privileges nên binding mới không truy cập được bảng tạo sau đó.
-- Cấp quyền CREATE/owner quá rộng cho runtime user.
-- Cho rằng database logic riêng tương đương cluster isolation.
-- Công bố hard storage quota nhưng không có cơ chế enforce.
-- Retry CREATE DATABASE sau timeout mà không describe resource.
-- Trả 202 trước khi operation/outbox được commit.
-- Lưu password plaintext hoặc ghi credential vào log.
-- Xóa database theo tên hiển thị thay vì external mapping đã xác minh.
-- Test chỉ mock provider nên không phát hiện SQL/grant sai.
-- Cho phép Redis logical DB index thay thế ACL/isolation policy.
+- Using PostgreSQL superuser credentials for all bindings.
+- Using request databaseName to concatenate SQL identifiers.
+- Assuming CREATE DATABASE can roll back inside a standard transaction.
+- Creating roles without designing grant and session revocation workflows.
+- Omitting default privileges so existing bindings cannot access tables created later.
+- Granting overly broad CREATE/owner permissions to runtime users.
+- Assuming separate logical databases equal cluster isolation.
+- Advertising hard storage quotas without an enforcement mechanism.
+- Retrying CREATE DATABASE after a timeout without describing the resource.
+- Returning 202 before the operation/outbox is committed.
+- Storing plaintext passwords or logging credentials.
+- Dropping databases by display name instead of a verified external mapping.
+- Testing only with mock providers and missing SQL/grant bugs.
+- Treating Redis logical DB indexes as a substitute for ACL/isolation policies.
 
-## Kết luận
+## Conclusion
 
-Capstone tích hợp PostgreSQL giúp kiểm chứng toàn bộ vòng đời service broker: catalog công bố plan, provision tạo database, binding cấp role riêng, unbind thu hồi quyền, update thay đổi cấu hình được hỗ trợ và deprovision xóa tài nguyên đúng owner. Thiết kế cần provider adapter riêng, operation/outbox bền vững, quota reservation, idempotency, secret management và reconciliation để xử lý timeout hoặc worker restart an toàn. PostgreSQL logical database per instance là cách triển khai thực tế để học luồng end-to-end, nhưng không thay thế cluster isolation và hard storage quota nếu sản phẩm cần các cam kết đó. Khi chuyển sang Redis, giữ nguyên OSB application flow và thay provider adapter bằng ACL/keyspace lifecycle với cùng yêu cầu về isolation, credential và đối soát.
+The PostgreSQL integration capstone validates the full service broker lifecycle: the catalog publishes plans, provisioning creates databases, binding issues dedicated roles, unbinding revokes privileges, updates modify supported configurations, and deprovisioning deletes owner-verified resources. The design requires a dedicated provider adapter, durable operations/outbox, quota reservations, idempotency, secret management, and reconciliation to handle timeouts or worker restarts safely. One PostgreSQL logical database per instance is a practical implementation for learning the end-to-end flow, though it does not replace cluster isolation and hard storage quotas if a product requires those guarantees. When switching to Redis, keep the OSB application flow intact and replace the provider adapter with an ACL/keyspace lifecycle meeting the same isolation, credential, and reconciliation requirements.

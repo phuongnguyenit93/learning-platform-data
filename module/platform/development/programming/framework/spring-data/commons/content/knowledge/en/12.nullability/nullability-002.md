@@ -1,22 +1,22 @@
-# Optional cho kết quả đơn và thiết kế API sử dụng Optional
+# Optional for Single Results and API Design Using Optional
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-`Optional<T>` làm rõ rằng một phương thức có thể tìm được một giá trị hoặc không tìm được giá trị nào. Trong Spring Data, đây là kiểu trả về hữu ích cho query method kết quả đơn. Giá trị của nó nằm ở hợp đồng API: người gọi nhìn thấy và xử lý trường hợp vắng dữ liệu thay vì vô tình sử dụng một tham chiếu null.
+`Optional<T>` makes it explicit that a method may find a value or find no value. In Spring Data, it is a useful return type for single-result query methods. Its value lies in the API contract: callers see and handle the missing-data case instead of accidentally using a null reference.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc đúng hợp đồng của repository method trả `Optional<T>`.
-- Phân biệt không có kết quả, đầu vào không hợp lệ và truy vấn thất bại.
-- Chọn `map`, `flatMap`, `filter`, `ifPresent`, `orElseGet` hoặc `orElseThrow` theo nhu cầu.
-- Quyết định khi nào service tiếp tục trả `Optional` và khi nào yêu cầu phải có dữ liệu.
-- Thiết kế ranh giới giữa repository, domain, DTO và API bên ngoài mà không lạm dụng `Optional`.
+- Correctly read the contract of a repository method returning `Optional<T>`.
+- Distinguish no results, invalid input, and failed queries.
+- Choose `map`, `flatMap`, `filter`, `ifPresent`, `orElseGet`, or `orElseThrow` according to your needs.
+- Decide when a service should keep returning `Optional` and when it should require data to exist.
+- Design the boundaries between repositories, domains, DTOs, and external APIs without overusing `Optional`.
 
-Các ví dụ dùng `java.util.Optional` trong repository đồng bộ. Spring Data Commons cung cấp các abstraction chung; module lưu trữ quyết định khả năng hỗ trợ query method, mapping và cách thực thi. Không tự suy rộng các ví dụ này thành hợp đồng cho mọi loại store hoặc repository reactive.
+The examples use `java.util.Optional` in synchronous repositories. Spring Data Commons provides the shared abstractions; the store module determines query method support, mapping, and execution behavior. Do not automatically generalize these examples into a contract for every store type or reactive repository.
 
-## 1. `Optional` biểu đạt điều gì trong kết quả truy vấn?
+## 1. What Does `Optional` Express in a Query Result?
 
-Giả sử domain tài khoản có các thuộc tính:
+Assume an account domain with the following properties:
 
 ```text
 Account
@@ -24,13 +24,13 @@ Account
 ├── tenantId: String
 ├── loginName: String
 ├── displayName: String
-├── recoveryEmail: String, có thể thiếu
+├── recoveryEmail: String, may be missing
 └── enabled: boolean
 ```
 
-Nghiệp vụ yêu cầu `loginName` duy nhất trong một tenant. Điều kiện tra cứu phải chứa đúng phạm vi này và tính duy nhất cần được bảo vệ bằng cơ chế phù hợp ở store.
+Business rules require `loginName` to be unique within a tenant. The lookup predicate must include this exact scope, and uniqueness must be enforced by an appropriate mechanism in the store.
 
-Repository minh họa:
+Illustrative repository:
 
 ```java
 import java.util.List;
@@ -47,42 +47,42 @@ interface AccountRepository extends CrudRepository<Account, Long> {
 }
 ```
 
-Domain `Account` cần được mapping và repository cần được kích hoạt bởi một module lưu trữ hỗ trợ các phương thức trên.
+The `Account` domain type must be mapped and the repository must be enabled by a store module that supports these methods.
 
-Với query method trả kết quả đơn:
+For a query method returning a single result:
 
-| Kết quả truy vấn | Hành vi mong đợi |
+| Query result | Expected behavior |
 | --- | --- |
-| Không có tài khoản phù hợp | `Optional.empty()` |
-| Có đúng một tài khoản phù hợp | `Optional` chứa tài khoản đó |
-| Có nhiều tài khoản phù hợp | Lỗi số lượng kết quả, không tự chọn một tài khoản |
+| No matching account | `Optional.empty()` |
+| Exactly one matching account | `Optional` containing that account |
+| Multiple matching accounts | Result size error; does not automatically pick one account |
 
-`Optional` không thêm giới hạn một bản ghi vào truy vấn. Nếu có nhiều kết quả, Spring Data có thể báo `IncorrectResultSizeDataAccessException` qua cơ chế xử lý ngoại lệ của module tương ứng. Chi tiết nguyên nhân bên dưới còn phụ thuộc store và provider.
+`Optional` does not add a single-record limit to the query. If multiple results are returned, Spring Data may throw `IncorrectResultSizeDataAccessException` through the corresponding module's exception translation mechanism. Underlying details depend on the store and provider.
 
-Cũng không có quy tắc rằng mọi lỗi đều được đổi thành `Optional.empty()`. Lỗi kết nối, lỗi cú pháp truy vấn hoặc lỗi ánh xạ dữ liệu vẫn là lỗi. Giá trị rỗng chỉ dành cho trường hợp không có kết quả theo hợp đồng.
+There is also no rule that all errors are converted into `Optional.empty()`. Connection failures, query syntax errors, or data mapping errors remain errors. Empty values are strictly for the no-result case defined by the contract.
 
-## 2. Nullability có nhiều trục độc lập
+## 2. Nullability Has Multiple Independent Axes
 
-Một chữ ký trả `Optional<Account>` không quyết định tất cả những gì liên quan đến null:
+A signature returning `Optional<Account>` does not decide everything related to null:
 
-| Vấn đề | Câu hỏi |
+| Aspect | Question |
 | --- | --- |
-| Nullability của đầu vào | `tenantId` hoặc `loginName` có được phép null không? |
-| Nullability của container | Phương thức có thật sự luôn trả một `Optional` khác null không? |
-| Sự hiện diện của tài khoản | `Optional` rỗng hay có giá trị? |
-| Nullability của thuộc tính | Tài khoản có thể có `recoveryEmail = null` không? |
+| Input nullability | Are `tenantId` or `loginName` allowed to be null? |
+| Container nullability | Does the method really always return a non-null `Optional`? |
+| Account presence | Is the `Optional` empty or present? |
+| Property nullability | Can an account have `recoveryEmail = null`? |
 
-Bốn vấn đề này phải được quy định riêng.
+These four concerns must be specified separately.
 
-Ví dụ, `CrudRepository.findById(...)` trả `Optional`, nhưng điều đó không cho phép gọi `findById(null)`. Tham số định danh của API này bắt buộc khác null; null là lỗi đầu vào, không phải yêu cầu tìm một định danh chưa tồn tại.
+For example, `CrudRepository.findById(...)` returns `Optional`, but that does not allow calling `findById(null)`. The identifier parameter of that API must be non-null; null is an input error, not a request to look up a nonexistent identifier.
 
-Tương tự, một `Optional<Account>` có giá trị không có nghĩa mọi thuộc tính của `Account` đều khác null. Nó chỉ xác nhận container đang chứa một đối tượng.
+Likewise, a present `Optional<Account>` does not mean all properties of `Account` are non-null. It only confirms that the container holds an object.
 
-Annotation và quy ước nullability của dự án có thể giúp công cụ phân tích hoặc hạ tầng kiểm tra hợp đồng. Cần dùng đúng cơ chế được phiên bản Spring và module hiện tại hỗ trợ, đồng thời không nhầm chúng với việc xác thực giá trị nghiệp vụ như chuỗi rỗng hoặc tên đăng nhập không hợp lệ.
+Project nullability annotations and conventions can help analysis tools or infrastructure check the contract. Use the mechanism supported by your current Spring and module versions, and do not confuse them with business value validation such as empty strings or invalid login names.
 
-## 3. Container `Optional` phải có giá trị hợp lệ
+## 3. The `Optional` Container Must Have a Valid Value
 
-Ba cách tạo cơ bản:
+Three basic ways to construct one:
 
 ```java
 Optional<Account> missing = Optional.empty();
@@ -92,41 +92,41 @@ Optional<Account> present = Optional.of(account);
 Optional<Account> fromNullable = Optional.ofNullable(possiblyNullAccount);
 ```
 
-| Cách tạo | Ý nghĩa |
+| Construction | Meaning |
 | --- | --- |
-| `Optional.empty()` | Không có giá trị |
-| `Optional.of(value)` | Phải có giá trị khác null; null gây `NullPointerException` |
-| `Optional.ofNullable(value)` | Null thành rỗng, khác null thành có giá trị |
+| `Optional.empty()` | No value |
+| `Optional.of(value)` | Must have a non-null value; null throws `NullPointerException` |
+| `Optional.ofNullable(value)` | Null becomes empty; non-null becomes present |
 
-Một phương thức khai báo trả `Optional<Account>` cần trả `Optional.empty()` khi không có dữ liệu, thay vì trả null:
+A method declared to return `Optional<Account>` must return `Optional.empty()` when there is no data, instead of returning null:
 
 ```java
-// Vi phạm hợp đồng mong muốn của API trả Optional.
+// Violates the intended contract of an Optional-returning API.
 return null;
 ```
 
-Nếu container có thể null, người gọi lại phải kiểm tra cả null lẫn trạng thái rỗng. Hợp đồng trở nên khó dùng và mất mục đích ban đầu.
+If the container itself can be null, callers have to check both null and emptiness. The contract becomes awkward to use and defeats its original purpose.
 
-Điều này cũng áp dụng với fake repository hoặc mock trong kiểm thử: trường hợp không tìm thấy cần được mô tả bằng `Optional.empty()`, không phải một giá trị null tùy ý.
+This also applies to fake repositories or mocks in tests: the not-found case must be represented with `Optional.empty()`, not an arbitrary null value.
 
-### Không bọc lại một Optional đã có
+### Do Not Re-Wrap an Existing Optional
 
-Khi repository đã trả `Optional<Account>`, hãy dùng trực tiếp kết quả đó:
+When the repository already returns `Optional<Account>`, use that result directly:
 
 ```java
 Optional<Account> account =
         repository.findByTenantIdAndLoginName(tenantId, loginName);
 ```
 
-Bọc nó bằng `Optional.ofNullable(...)` tạo ra `Optional<Optional<Account>>`. Container ngoài không bổ sung thông tin có ích nếu hợp đồng repository vốn đã bảo đảm trả một `Optional` khác null.
+Wrapping it with `Optional.ofNullable(...)` produces `Optional<Optional<Account>>`. The outer container adds no useful information if the repository contract already guarantees returning a non-null `Optional`.
 
-Nếu đang tích hợp một API cũ trả null, `ofNullable` có thể phù hợp tại ranh giới đó. Nó không phải cách che việc một API mới vi phạm chính hợp đồng trả `Optional` của mình.
+If you are integrating a legacy API that returns null, `ofNullable` can be appropriate at that boundary. It is not a way to hide a new API violating its own `Optional`-returning contract.
 
-## 4. Chọn phép toán theo điều bạn muốn làm
+## 4. Choosing an Operation Based on What You Want to Do
 
-### 4.1. `map`: chuyển đổi giá trị khi có dữ liệu
+### 4.1. `map`: Transform the Value When Present
 
-Giả sử `Account` có các getter tương ứng:
+Assuming `Account` has the corresponding getters:
 
 ```java
 Optional<Long> accountId = repository
@@ -134,9 +134,9 @@ Optional<Long> accountId = repository
         .map(Account::getId);
 ```
 
-Nếu tài khoản vắng mặt, mapper không chạy. Nếu có tài khoản, mapper tạo ra giá trị kế tiếp.
+If the account is absent, the mapper does not run. If the account is present, the mapper produces the next value.
 
-Một đặc điểm quan trọng của `map` là nếu mapper trả null, kết quả trở thành `Optional.empty()`. Điều này có thể hữu ích, nhưng cũng có thể làm mất sự phân biệt giữa không có tài khoản và tài khoản có một thuộc tính đang null.
+An important property of `map` is that if the mapper returns null, the result becomes `Optional.empty()`. This can be useful, but it can also erase the distinction between no account and an account whose property is null.
 
 ```java
 Optional<String> recoveryEmail = repository
@@ -144,16 +144,16 @@ Optional<String> recoveryEmail = repository
         .map(Account::getRecoveryEmail);
 ```
 
-Kết quả rỗng có thể đến từ hai tình huống:
+An empty result can come from two situations:
 
-1. Không tìm thấy tài khoản.
-2. Tìm thấy tài khoản nhưng tài khoản không có email khôi phục.
+1. No account was found.
+2. An account was found, but it has no recovery email.
 
-Chỉ dùng hợp đồng này khi người gọi không cần phân biệt hai tình huống. Nếu cần phân biệt, hãy giữ đối tượng tài khoản hoặc trả một view/trạng thái có cấu trúc rõ ràng hơn.
+Use this contract only when callers do not need to distinguish the two situations. If they must distinguish them, keep the account object or return a more explicitly structured view/status.
 
-### 4.2. `flatMap`: nối một phép tra cứu cũng trả Optional
+### 4.2. `flatMap`: Chain a Lookup That Also Returns Optional
 
-Nếu hàm chuyển đổi đã trả `Optional`, dùng `flatMap` để tránh lồng container:
+If the transformation function already returns an `Optional`, use `flatMap` to avoid nested containers:
 
 ```java
 Optional<String> recoveryEmail = repository
@@ -162,18 +162,18 @@ Optional<String> recoveryEmail = repository
                 Optional.ofNullable(account.getRecoveryEmail()));
 ```
 
-Ví dụ này vẫn gộp hai lý do vắng dữ liệu vừa nêu; `flatMap` chỉ xử lý hình dạng container, không tự bổ sung một mã lý do.
+This example still collapses the two missing-data reasons mentioned above; `flatMap` only handles container shape and does not add a reason code on its own.
 
-Quy tắc dễ nhớ:
+Easy rule to remember:
 
 ```text
-T -> U              dùng map
-T -> Optional<U>    dùng flatMap
+T -> U              use map
+T -> Optional<U>    use flatMap
 ```
 
-Hàm cung cấp cho `flatMap` phải trả một `Optional` hợp lệ, không trả null.
+The function passed to `flatMap` must return a valid `Optional`, never null.
 
-### 4.3. `filter`: chỉ giữ giá trị thỏa điều kiện
+### 4.3. `filter`: Keep Only Values Matching a Condition
 
 ```java
 Optional<Account> enabledAccount = repository
@@ -181,36 +181,36 @@ Optional<Account> enabledAccount = repository
         .filter(Account::isEnabled);
 ```
 
-Nếu tài khoản tồn tại nhưng bị vô hiệu hóa, kết quả cũng trở thành rỗng. Đây là một quyết định về thông tin mà API trả ra.
+If the account exists but is disabled, the result also becomes empty. That is a decision about what information the API exposes.
 
-Nếu nghiệp vụ cần phân biệt “không tồn tại” với “bị vô hiệu hóa”, hãy lấy tài khoản trước rồi kiểm tra trạng thái ở bước riêng. Không dùng `filter` rồi kỳ vọng `Optional` giữ lại nguyên nhân bị loại.
+If the domain needs to distinguish “does not exist” from “is disabled”, fetch the account first and check its status in a separate step. Do not use `filter` and expect `Optional` to retain the reason it was excluded.
 
-Phép lọc trên `Optional` chạy ở Java sau lời gọi repository. Nó không tự thêm điều kiện `enabled = true` vào truy vấn datastore.
+Filtering on `Optional` executes in Java after the repository call. It does not automatically add an `enabled = true` condition to the datastore query.
 
-### 4.4. `ifPresent`: thực hiện xử lý khi có dữ liệu
+### 4.4. `ifPresent`: Perform an Action When Present
 
 ```java
 repository.findByTenantIdAndLoginName(tenantId, loginName)
         .ifPresent(this::recordAccountVisit);
 ```
 
-Ví dụ phù hợp khi không có tài khoản thì không cần thực hiện hành vi đó. Nếu cả nhánh có và không có đều cần xử lý đáng kể, một cấu trúc điều khiển rõ ràng ở service có thể dễ đọc hơn chuỗi lambda dài.
+This example fits when no action is needed if the account is absent. If both the present and absent branches require substantial logic, an explicit control structure in the service can be easier to read than a long lambda chain.
 
-`ifPresent` không tự mở transaction hoặc tự lưu thay đổi. Tác động của `recordAccountVisit` phải tuân theo hợp đồng riêng của ứng dụng.
+`ifPresent` does not open a transaction or save changes automatically. Any side effects of `recordAccountVisit` must follow the application's own contract.
 
-## 5. Chọn hành vi khi vắng dữ liệu
+## 5. Choosing Behavior When Data Is Absent
 
-### 5.1. `orElse`: dùng một giá trị dự phòng đã có hoặc rẻ
+### 5.1. `orElse`: Use an Existing or Cheap Fallback Value
 
 ```java
-String label = displayName.orElse("Tài khoản chưa đặt tên");
+String label = displayName.orElse("Unnamed account");
 ```
 
-Ở đây `displayName` là `Optional<String>`. Một hằng chuỗi là fallback đơn giản và không có công việc đáng kể cần trì hoãn.
+Here `displayName` is an `Optional<String>`. A string constant is a simple fallback with no significant work to defer.
 
-### 5.2. `orElseGet`: chỉ tạo fallback khi Optional rỗng
+### 5.2. `orElseGet`: Compute the Fallback Only When Optional Is Empty
 
-So sánh hai lời gọi độc lập:
+Compare two independent calls:
 
 ```java
 AccountView first = result.orElse(buildFallbackView());
@@ -218,16 +218,16 @@ AccountView first = result.orElse(buildFallbackView());
 AccountView second = result.orElseGet(this::buildFallbackView);
 ```
 
-`result` là `Optional<AccountView>`; `buildFallbackView()` là hàm tạo một view dự phòng của ứng dụng.
+`result` is `Optional<AccountView>`; `buildFallbackView()` is an application method that builds a fallback view.
 
-- Với `orElse`, biểu thức đối số `buildFallbackView()` được đánh giá trước khi gọi phương thức, kể cả khi `result` đang có giá trị.
-- Với `orElseGet`, supplier chỉ được gọi khi `result` rỗng.
+- With `orElse`, the argument expression `buildFallbackView()` is evaluated before the method call, even when `result` is already present.
+- With `orElseGet`, the supplier is invoked only when `result` is empty.
 
-Nếu fallback tốn công hoặc có tác dụng phụ, khác biệt này ảnh hưởng hành vi thực tế. Việc tạo một entity mới và ghi vào database cần một luồng nghiệp vụ rõ ràng, không nên bị ẩn trong một biểu thức fallback khó nhận ra.
+If the fallback is expensive or has side effects, this difference affects actual runtime behavior. Creating a new entity and writing it to the database belongs in an explicit business flow, not hidden inside an inconspicuous fallback expression.
 
-Cả lựa chọn fallback lẫn supplier vẫn cần tuân theo hợp đồng đầu ra. Trả null ở cuối chuỗi xử lý sẽ đưa sự không rõ ràng trở lại API nếu người gọi đang kỳ vọng một view có giá trị.
+Both fallback values and suppliers must still satisfy the output contract. Returning null at the end of the chain brings ambiguity back into the API if the caller expects a non-null view.
 
-### 5.3. `orElseThrow`: thao tác này bắt buộc có dữ liệu
+### 5.3. `orElseThrow`: The Operation Requires Data
 
 ```java
 Account account = repository
@@ -235,30 +235,30 @@ Account account = repository
         .orElseThrow(AccountNotFoundException::new);
 ```
 
-Đây là cách chuyển một kết quả có thể vắng mặt ở repository thành yêu cầu bắt buộc ở tầng nghiệp vụ. Chọn loại ngoại lệ mô tả được tình huống thay vì chỉ dựa vào một lỗi mở container chung chung.
+This is how a potentially absent repository result is turned into a mandatory requirement at the business layer. Choose an exception type that describes the situation rather than relying on a generic container-unwrapping error.
 
-`orElseThrow` chỉ chạy khi nhận được `Optional.empty()`. Nếu repository đã ném lỗi nhiều kết quả hoặc lỗi hạ tầng, lời gọi không đi tới bước xử lý Optional này.
+`orElseThrow` runs only when `Optional.empty()` is received. If the repository already threw a multiple-result error or an infrastructure error, execution never reaches this Optional handling step.
 
-### 5.4. `get()` cần một bảo đảm đã được thiết lập
+### 5.4. `get()` Requires an Established Guarantee
 
 ```java
 Account account = result.get();
 ```
 
-Khi rỗng, `get()` ném `NoSuchElementException`. Chỉ nhìn dòng mã trên, người đọc chưa biết điều kiện nào bảo đảm có giá trị.
+When empty, `get()` throws `NoSuchElementException`. Looking at that line alone, a reader cannot tell what condition guarantees a value is present.
 
-Một kiểm tra `isPresent()` trước đó có thể thiết lập điều kiện cần thiết. Tuy vậy, với nhiều API ứng dụng, `map`, `ifPresent` hoặc `orElseThrow` thể hiện mục đích ngay tại chỗ dùng và giảm việc mở container thủ công.
+A preceding `isPresent()` check can establish the necessary condition. However, in many application APIs, `map`, `ifPresent`, or `orElseThrow` states the intent right at the call site and reduces manual container unwrapping.
 
-## 6. Thiết kế API service: tìm kiếm và yêu cầu bắt buộc
+## 6. Designing Service APIs: Lookup and Mandatory Requirement
 
-Một repository method có thể được tái sử dụng cho hai thao tác service:
+A single repository method can be reused for two service operations:
 
 ```text
-findAccount(...)     → có thể không tồn tại, trả Optional<AccountView>
-requireAccount(...)  → phải tồn tại cho thao tác này, trả AccountView hoặc lỗi
+findAccount(...)     → may not exist, returns Optional<AccountView>
+requireAccount(...)  → must exist for this operation, returns AccountView or throws
 ```
 
-Ví dụ view dùng Java record trong dự án có mức ngôn ngữ phù hợp:
+Example view using a Java record in a project with a compatible language level:
 
 ```java
 record AccountView(Long id, String loginName, String displayName) {
@@ -307,7 +307,7 @@ public class AccountService {
     private static void requireText(String value, String parameter) {
         if (value == null || value.trim().isEmpty()) {
             throw new IllegalArgumentException(
-                    parameter + " phải có giá trị");
+                    parameter + " must have a value");
         }
     }
 }
@@ -315,217 +315,217 @@ public class AccountService {
 class AccountNotFoundException extends RuntimeException {
 
     AccountNotFoundException() {
-        super("Không tìm thấy tài khoản phù hợp.");
+        super("No matching account found.");
     }
 }
 ```
 
-Những hợp đồng được thể hiện rõ trong ví dụ:
+Contracts made explicit in this example:
 
-- Đầu vào null hoặc trắng là lỗi yêu cầu, không phải không tìm thấy.
-- `findAccount` giữ sự vắng mặt như một kết quả hợp lệ.
-- `requireAccount` yêu cầu có dữ liệu cho thao tác hiện tại.
-- Repository trả entity; service ánh xạ sang view.
-- `AccountView.from` luôn tạo view khác null khi được cung cấp một tài khoản hợp lệ.
+- Null or blank inputs are request errors, not not-found results.
+- `findAccount` preserves absence as a valid result.
+- `requireAccount` requires data for the current operation.
+- The repository returns the entity; the service maps it to a view.
+- `AccountView.from` always creates a non-null view when given a valid account.
 
-Kiểm tra có văn bản không đồng nghĩa chuẩn hóa tên đăng nhập, kiểm tra quyền hoặc xác định tenant đáng tin cậy. Các quy tắc đó cần được ứng dụng thực hiện ở nơi thích hợp.
+Checking for non-blank text is not equivalent to normalizing login names, checking permissions, or determining a trusted tenant. Those rules must be enforced by the application at the appropriate place.
 
-### Vì sao không để repository quyết định mọi lỗi nghiệp vụ?
+### Why Should the Repository Not Decide All Business Errors?
 
-Cùng một tài khoản chưa tồn tại có thể mang ý nghĩa khác nhau:
+The same nonexistent account can carry different meanings:
 
-| Thao tác | Cách hiểu vắng dữ liệu |
+| Operation | How absence is interpreted |
 | --- | --- |
-| Kiểm tra tên đăng nhập đã được dùng chưa | Có thể là trạng thái bình thường |
-| Xem trang hồ sơ của một tài khoản cụ thể | Có thể là không tìm thấy tài nguyên |
-| Thực hiện một thao tác bắt buộc có tài khoản | Là lỗi nghiệp vụ cần báo rõ |
+| Check whether a login name is already taken | May be a normal status |
+| View the profile page of a specific account | May be resource not found |
+| Execute an operation requiring an account | A business error to report clearly |
 
-Repository biểu đạt việc đọc dữ liệu. Service hoặc tầng sử dụng quyết định ý nghĩa của việc vắng dữ liệu đối với một thao tác cụ thể.
+The repository expresses data retrieval. The service or calling layer decides what missing data means for a specific operation.
 
-## 7. Hợp đồng nội bộ và API bên ngoài cần được nối rõ ràng
+## 7. Internal Contracts and External APIs Must Be Connected Explicitly
 
-Một phương thức Java trả `Optional<AccountView>` không tự quyết định mã HTTP hoặc hình dạng JSON.
+A Java method returning `Optional<AccountView>` does not automatically determine the HTTP status code or JSON shape.
 
-Ví dụ các lựa chọn thiết kế API:
+Examples of API design choices:
 
-| Tình huống | Hình thức phản hồi có thể chọn |
+| Situation | Possible response shape |
 | --- | --- |
-| Có tài nguyên được yêu cầu | Trả biểu diễn tài nguyên thành công |
-| Không có tài nguyên tại một endpoint chi tiết | Phản hồi không tìm thấy theo quy ước API |
-| Truy vấn danh sách không có phần tử | Danh sách rỗng theo hợp đồng endpoint |
-| Tính năng tùy chọn chưa được cấu hình | Một trạng thái thành công có biểu diễn vắng cấu hình rõ ràng |
-| Đầu vào không hợp lệ | Phản hồi lỗi yêu cầu theo quy tắc validation |
+| Requested resource exists | Return success representation of the resource |
+| No resource at a detail endpoint | Not-found response per API conventions |
+| List query has no elements | Empty list per endpoint contract |
+| Optional feature not yet configured | A success status explicitly representing unconfigured state |
+| Invalid input | Bad-request error response per validation rules |
 
-Những lựa chọn này cần được quyết định ở hợp đồng API. Không nên dựa vào việc serializer tình cờ biến `Optional.empty()` thành một dạng JSON nào đó.
+These choices must be decided in the API contract. Do not rely on a serializer accidentally turning `Optional.empty()` into some JSON shape.
 
-Nếu đưa `Optional` thẳng ra payload, hình dạng kết quả còn phụ thuộc công cụ serialization và cấu hình của dự án. Một DTO có schema được định nghĩa rõ giúp người sử dụng API không phải hiểu các lớp Java nội bộ.
+If `Optional` is exposed directly in a payload, the resulting shape also depends on the serialization tool and project configuration. A DTO with a well-defined schema keeps API consumers from having to understand internal Java types.
 
-Tương tự, không chuyển mọi ngoại lệ repository thành phản hồi không tìm thấy. Một lỗi nhiều kết quả cho khóa phải duy nhất hoặc lỗi kết nối cần một luồng xử lý khác với tài nguyên không tồn tại.
+Likewise, do not turn every repository exception into a not-found response. A multiple-results error on a key meant to be unique or a connection failure requires a different handling path than a missing resource.
 
-## 8. Có nên dùng Optional ở tham số và field?
+## 8. Should Optional Be Used for Parameters and Fields?
 
-`Optional` hữu ích ở kiểu trả về không có nghĩa cần thay mọi tham chiếu nullable bằng `Optional`.
+`Optional` being useful in return types does not mean every nullable reference should be replaced with `Optional`.
 
-| Vị trí | Cách cân nhắc |
+| Location | Consideration |
 | --- | --- |
-| Kết quả tra cứu tối đa một phần tử | Thường là vị trí rõ ràng để dùng `Optional<T>` |
-| Service có thể không tìm được một view | Có thể tiếp tục trả `Optional<View>` |
-| Tham số repository | Cần hợp đồng được store hỗ trợ; không tự coi empty là bỏ bộ lọc |
-| Field entity được lưu trữ | Cần xem mapping của store; không mặc định `Optional` là kiểu persistent phù hợp |
-| Field DTO gửi ra ngoài | Định nghĩa schema và serialization rõ ràng trước khi chọn kiểu Java |
-| Tập kết quả nhiều phần tử | Thường dùng collection rỗng để biểu đạt không có phần tử |
+| Lookup result with at most one element | Usually a clear place to use `Optional<T>` |
+| Service that may not find a view | Can continue returning `Optional<View>` |
+| Repository parameter | Requires a contract supported by the store; do not assume empty skips the filter |
+| Persisted entity field | Check store mapping; do not assume `Optional` is an appropriate persistent type |
+| Outgoing DTO field | Define schema and serialization clearly before picking Java types |
+| Multi-element result set | Typically uses an empty collection to express zero elements |
 
-### 8.1. Optional làm tham số không tự tạo truy vấn động
+### 8.1. Optional as a Parameter Does Not Automatically Create Dynamic Queries
 
-Giả sử giao diện cho phép lọc theo email khôi phục. Ba ý định có thể là:
+Suppose a UI allows filtering by recovery email. Three possible intents are:
 
-1. Không lọc theo email.
-2. Chỉ lấy tài khoản chưa có email.
-3. Lấy tài khoản có email bằng một giá trị cụ thể.
+1. Do not filter by email.
+2. Return only accounts without an email.
+3. Return accounts whose email equals a specific value.
 
-Một `Optional<String>` chỉ có hai trạng thái empty/present. Nếu dùng empty mà không xác định rõ ngữ nghĩa, bạn chưa biểu đạt đủ ba ý định này.
+A single `Optional<String>` only has two states: empty/present. Using empty without clearly defining its semantics cannot express all three intents.
 
-Thêm một tham số `Optional<String>` vào query method cũng không tự buộc Spring Data bỏ predicate khi empty. Module có thể có khả năng unwrap tham số riêng; hành vi vẫn cần đối chiếu với store và kiểu truy vấn.
+Adding an `Optional<String>` parameter to a query method also does not automatically force Spring Data to drop the predicate when empty. A module may have its own parameter unwrapping behavior; you must still verify against the store and query type.
 
-Cách thiết kế rõ hơn là dùng một tiêu chí truy vấn có trạng thái tường minh, chọn phương thức phù hợp hoặc dùng API truy vấn động được store hỗ trợ. Những cập nhật kiểu PATCH cũng cần phân biệt không cung cấp field với yêu cầu xóa giá trị; `Optional.empty()` đơn lẻ không tự giải quyết sự phân biệt đó.
+A cleaner design is to use a query criteria model with explicit states, pick distinct methods, or use a dynamic query API supported by the store. PATCH-style updates also need to distinguish omitting a field from requesting value removal; a standalone `Optional.empty()` does not solve that distinction by itself.
 
-### 8.2. Field Optional không tự được lưu đúng
+### 8.2. Optional Fields Are Not Automatically Persisted Properly
 
-Một field `Optional<String> recoveryEmail` trong entity không mặc nhiên tương đương với một cột nullable hoặc một trường document tùy chọn được mapping đúng. Cần xác nhận kiểu được mapper của store hỗ trợ và có thể cần cơ chế chuyển đổi phù hợp.
+An `Optional<String> recoveryEmail` field in an entity is not automatically equivalent to a properly mapped nullable column or optional document field. You must verify what types the store mapper supports and may need an appropriate conversion mechanism.
 
-Trong nhiều mô hình, entity giữ một giá trị nullable theo hợp đồng mapping và service cung cấp API tra cứu rõ ràng ra bên ngoài. Có thể thêm một accessor tính toán trả Optional nếu hữu ích, đồng thời bảo đảm accessor đó không bị hiểu nhầm thành thuộc tính persistent ngoài ý muốn theo cách mapping của store.
+In many models, the entity holds a nullable value according to the mapping contract and the service exposes an explicit lookup API externally. You can add a computed accessor returning Optional if useful, while ensuring that accessor is not mistaken for an unintended persistent property under the store's mapping rules.
 
-### 8.3. Collection rỗng đã biểu đạt không có phần tử
+### 8.3. An Empty Collection Already Expresses Zero Elements
 
 ```java
 List<Account> accounts =
         repository.findByTenantIdAndEnabledTrue(tenantId);
 ```
 
-Theo hợp đồng collection thông dụng của Spring Data, không có kết quả được biểu diễn bằng collection rỗng. `Optional<List<Account>>` chỉ nên xuất hiện khi ứng dụng thật sự có thêm một trạng thái khác với danh sách rỗng và đã định nghĩa rõ trạng thái đó.
+Under the common Spring Data collection contract, having no results is represented by an empty collection. `Optional<List<Account>>` should appear only when the application genuinely has an additional state distinct from an empty list and has clearly defined that state.
 
-Không dùng container lồng nhau chỉ để tránh lựa chọn ý nghĩa của “không có dữ liệu”. Hợp đồng tốt cần ít trạng thái mơ hồ hơn, không chỉ nhiều lớp bao hơn.
+Do not use nested containers just to avoid deciding what “no data” means. A good contract has fewer ambiguous states, not just more wrapper layers.
 
-## 9. Không để Optional làm mất thông tin cần thiết
+## 9. Do Not Let Optional Lose Necessary Information
 
-Các thao tác sau đều có thể làm kết quả trở thành rỗng:
+All of the following operations can turn a result into empty:
 
 ```text
-Repository không tìm thấy tài khoản
-map trả về null
-flatMap trả về Optional.empty()
-filter loại tài khoản theo điều kiện
+Repository does not find the account
+map returns null
+flatMap returns Optional.empty()
+filter rejects the account by condition
 ```
 
-Nếu người gọi cần phân biệt từng nguyên nhân, `Optional` không phải một mô hình đầy đủ cho kết quả nghiệp vụ đó. Có thể cần một trạng thái có tên, một kiểu kết quả chuyên biệt hoặc các bước kiểm tra tách rời.
+If callers need to distinguish each cause, `Optional` is not a complete model for that business result. You may need a named status, a dedicated result type, or separate checking steps.
 
-Ví dụ, với thao tác cần phân biệt tài khoản thiếu và tài khoản bị vô hiệu hóa, có thể:
+For example, for an operation that must distinguish a missing account from a disabled account, you can:
 
-1. Tra cứu và yêu cầu tài khoản tồn tại.
-2. Kiểm tra trạng thái enabled.
-3. Tiếp tục xử lý hoặc báo lỗi trạng thái theo hợp đồng.
+1. Look up and require that the account exists.
+2. Check the enabled status.
+3. Proceed or report a status error per the contract.
 
-Việc dùng `filter(Account::isEnabled)` rồi xử lý mọi empty thành “không tìm thấy” chỉ phù hợp khi bạn chủ động muốn gộp các tình huống đó.
+Using `filter(Account::isEnabled)` and treating every empty result as “not found” is only appropriate when you deliberately want to collapse those situations.
 
-Ngược lại, không cần tạo một kiểu kết quả phức tạp nếu người gọi chỉ cần biết có giá trị hay không. `Optional` phù hợp với đúng hai trạng thái ấy.
+Conversely, there is no need to create a complex result type if callers only need to know whether a value exists or not. `Optional` fits those exact two states.
 
-## 10. Sự hiện diện không đồng nghĩa tính duy nhất hoặc tính mới nhất
+## 10. Presence Does Not Imply Uniqueness or Recency
 
-### 10.1. Dữ liệu trùng là lỗi hợp đồng khác
+### 10.1. Duplicate Data Is a Different Contract Failure
 
-`Optional<Account>` không tạo unique constraint. Nếu tên đăng nhập phải duy nhất trong tenant, cần ràng buộc ở store phù hợp với điều kiện và quy tắc chuẩn hóa.
+`Optional<Account>` does not create a unique constraint. If login names must be unique within a tenant, a store constraint matching the condition and normalization rules is required.
 
-Một bước tra cứu rỗng rồi `save` không tự ngăn hai yêu cầu đồng thời cùng tạo dữ liệu trùng. Cần cơ chế bảo vệ ghi và xử lý xung đột tương ứng.
+An empty lookup followed by `save` does not by itself prevent two concurrent requests from creating duplicate data. Appropriate write protection and conflict handling are needed.
 
-Đừng bắt lỗi nhiều kết quả rồi đổi thành `Optional.empty()`: người gọi có thể hiểu nhầm rằng tên đăng nhập chưa được dùng và tạo thêm dữ liệu không hợp lệ.
+Do not catch a multiple-results error and turn it into `Optional.empty()`: callers could mistakenly conclude the login name is unused and create more invalid data.
 
-### 10.2. Chọn một từ nhiều ứng viên cần quy tắc riêng
+### 10.2. Picking One Among Multiple Candidates Requires Explicit Rules
 
-Nếu nghiệp vụ muốn “tài khoản mới nhất”, cần giới hạn cùng thứ tự thích hợp mà store hỗ trợ. Trả `Optional` đơn thuần không tự chọn bản ghi đầu tiên hoặc mới nhất.
+If the business wants “the newest account”, you need a limit and ordering supported by the store. Returning `Optional` alone does not automatically select the first or newest record.
 
-Ngược lại, thêm `First`/`Top` chỉ để làm biến mất lỗi nhiều kết quả có thể che dữ liệu trùng theo một khóa vốn phải duy nhất. Cần phân biệt rõ chọn một ứng viên hợp lệ với yêu cầu mọi dữ liệu phải duy nhất.
+Conversely, adding `First`/`Top` just to make a multiple-results error disappear can hide duplicate data on a key that should be unique. Clearly distinguish selecting one valid candidate from enforcing that all data be unique.
 
-### 10.3. Optional không giữ tài nguyên truy vấn cho bạn
+### 10.3. Optional Does Not Hold Query Resources Open for You
 
-Một `Optional<Account>` có giá trị không tự bảo đảm mọi quan hệ lazy trên entity có thể được đọc ở bất kỳ thời điểm nào. Vòng đời transaction và persistence context vẫn do công nghệ truy cập dữ liệu quyết định.
+A present `Optional<Account>` does not guarantee that every lazy relationship on the entity can be read at any arbitrary time. Transaction and persistence context lifecycles are still governed by the data access technology.
 
-Nếu service cần ánh xạ sang view, hãy thực hiện việc đọc các dữ liệu cần thiết trong phạm vi tài nguyên phù hợp. `Optional.map` là một thao tác Java; nó không mở thêm transaction tự động.
+If the service needs to map to a view, read the required data within the appropriate resource scope. `Optional.map` is a Java operation; it does not automatically open an extra transaction.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Cách dùng | Hệ quả | Hướng điều chỉnh |
+| Usage | Consequence | Direction to fix |
 | --- | --- | --- |
-| Trả null từ phương thức khai báo Optional | Người gọi phải kiểm tra thêm container null | Trả `Optional.empty()` hoặc một Optional có giá trị |
-| Gọi `get()` không có bảo đảm | Lỗi mở Optional rỗng khó gắn với nghiệp vụ | Dùng phép xử lý vắng dữ liệu có ý nghĩa |
-| Dùng `orElse` với hàm fallback có tác dụng phụ | Hàm có thể chạy ngay cả khi có giá trị | Xem xét `orElseGet` và giữ luồng ghi rõ ràng |
-| Dùng `map` trên thuộc tính nullable rồi coi empty luôn là thiếu entity | Mất phân biệt hai tình huống | Giữ entity/view hoặc mô hình trạng thái phù hợp |
-| Dùng `filter` nhưng vẫn muốn biết lý do bị loại | Thông tin nguyên nhân không còn trong Optional | Kiểm tra riêng hoặc trả kết quả nghiệp vụ có cấu trúc |
-| Dùng Optional tham số để mặc định bỏ bộ lọc | Ngữ nghĩa query không rõ hoặc không đúng | Định nghĩa tiêu chí và hỗ trợ theo store |
-| Bắt mọi lỗi rồi trả empty | Lỗi hạ tầng và dữ liệu bị che | Phân biệt vắng dữ liệu với truy vấn thất bại |
-| Trả Optional thẳng ra payload mà chưa định nghĩa schema | API phụ thuộc cấu hình serialization | Ánh xạ phản hồi theo hợp đồng bên ngoài |
-| Dùng Optional để kỳ vọng dữ liệu tự duy nhất | Vẫn có thể trùng hoặc lỗi nhiều kết quả | Bảo vệ khóa ở kho dữ liệu |
+| Returning null from a method declared as Optional | Callers must also check for a null container | Return `Optional.empty()` or a present Optional |
+| Calling `get()` without a guarantee | Empty Optional unwrapping errors are hard to tie to business logic | Use absence-handling operations that express intent |
+| Using `orElse` with a fallback function that has side effects | Function may execute even when a value is present | Consider `orElseGet` and keep write flows explicit |
+| Using `map` on a nullable property and always treating empty as missing entity | Loses distinction between two situations | Keep the entity/view or an appropriate status model |
+| Using `filter` while still wanting to know why an item was excluded | Cause information is lost in Optional | Check separately or return a structured business result |
+| Using an Optional parameter to implicitly skip filters | Query semantics become unclear or wrong | Define explicit criteria and verify store support |
+| Catching all errors and returning empty | Infrastructure and data failures are hidden | Distinguish missing data from failed queries |
+| Returning Optional directly in a payload without defining a schema | API depends on serialization configuration | Map responses according to the external contract |
+| Using Optional expecting data to be automatically unique | Duplicates or multiple-result errors can still occur | Enforce keys in the data store |
 
-## 12. Các tình huống nên xác minh
+## 12. Scenarios Worth Verifying
 
-Một hợp đồng Optional có thể được xác minh bằng các ca có khả năng phân biệt hành vi:
+An Optional contract can be verified with cases that distinguish behavior:
 
-- Không có tài khoản: repository trả empty, service tùy thao tác giữ empty hoặc ném lỗi nghiệp vụ.
-- Có một tài khoản: mapper được gọi và tạo view đúng.
-- Tài khoản có thuộc tính nullable: kiểm tra API có chủ động gộp hay phân biệt trạng thái này với thiếu tài khoản.
-- Tài khoản bị vô hiệu hóa: kiểm tra ý nghĩa của filter hoặc bước kiểm tra riêng.
-- Đầu vào null và trắng: bị xử lý theo hợp đồng validation, không bị coi là không tìm thấy.
-- Có nhiều kết quả: không bị chuyển âm thầm thành empty.
-- Fallback: chỉ được thực hiện tại thời điểm mà API hứa sẽ thực hiện.
-- Tập kết quả không có phần tử: trả collection rỗng khi dùng query method nhiều kết quả.
+- No account: repository returns empty; service preserves empty or throws a business error depending on the operation.
+- One account: mapper is invoked and builds the correct view.
+- Account with nullable property: verify whether the API intentionally collapses or distinguishes this state from a missing account.
+- Disabled account: verify the meaning of `filter` or a separate check step.
+- Null and blank inputs: handled per the validation contract, not treated as not found.
+- Multiple results: not silently converted to empty.
+- Fallback: executed only at the time the API promises to execute it.
+- Result set with no elements: returns an empty collection when using multi-result query methods.
 
-Khi dùng mock hoặc implementation tùy biến, cần giữ đúng hợp đồng non-null của container. Khi kiểm tra với store thực, còn cần mapping, ràng buộc duy nhất, điều kiện tenant và quy tắc chuẩn hóa phù hợp.
+When using mocks or custom implementations, preserve the non-null contract of the container. When testing against a real store, also verify mapping, unique constraints, tenant conditions, and appropriate normalization rules.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài 1: Container null
+### Exercise 1: Null Container
 
-Một phương thức khai báo `Optional<Account>` nhưng trả null khi không có tài khoản. Có thể coi đó là một cách biểu diễn empty tương đương không?
+A method declares `Optional<Account>` but returns null when no account exists. Can that be treated as an equivalent way of representing empty?
 
-**Gợi ý đáp án:** Không. Người gọi kỳ vọng một Optional hợp lệ để tiếp tục dùng `map` hoặc `orElseThrow`. Phải trả `Optional.empty()` cho trạng thái không có kết quả.
+**Answer hint:** No. Callers expect a valid Optional so they can continue using `map` or `orElseThrow`. You must return `Optional.empty()` for the no-result state.
 
-### Bài 2: Fallback có chạy không?
+### Exercise 2: Does the Fallback Run?
 
 ```java
 AccountView view = result.orElse(buildFallbackView());
 ```
 
-Nếu `result` có giá trị, `buildFallbackView()` có được gọi không?
+If `result` has a value, is `buildFallbackView()` called?
 
-**Gợi ý đáp án:** Có. Biểu thức đối số được đánh giá trước lời gọi `orElse`. Dùng `orElseGet` khi muốn trì hoãn việc tạo fallback đến lúc Optional rỗng.
+**Answer hint:** Yes. The argument expression is evaluated before `orElse` is called. Use `orElseGet` when you want to defer building the fallback until the Optional is empty.
 
-### Bài 3: Hai nguyên nhân empty
+### Exercise 3: Two Causes of Empty
 
-Sau `repository.findBy...().map(Account::getRecoveryEmail)`, kết quả rỗng có luôn chứng minh rằng tài khoản không tồn tại không?
+After `repository.findBy...().map(Account::getRecoveryEmail)`, does an empty result always prove that the account does not exist?
 
-**Gợi ý đáp án:** Không. Tài khoản có thể tồn tại nhưng getter trả null. Nếu người gọi cần phân biệt, phải giữ thông tin ở một hình dạng kết quả phù hợp hơn.
+**Answer hint:** No. The account may exist while the getter returns null. If callers need to distinguish the two, preserve the information in a more appropriate result shape.
 
-### Bài 4: Optional ở đầu vào
+### Exercise 4: Optional on Input
 
-Một bộ lọc cần phân biệt không lọc email, tìm email null và tìm email bằng một giá trị. Chỉ một `Optional<String>` với empty/present có tự biểu đạt đủ ba trạng thái không?
+A filter needs to distinguish not filtering email, finding null emails, and finding emails equal to a specific value. Can a single `Optional<String>` with empty/present express all three states by itself?
 
-**Gợi ý đáp án:** Không. Cần tiêu chí có trạng thái rõ hoặc cách chọn truy vấn tương ứng. Optional không tự quy định việc bỏ predicate trong repository.
+**Answer hint:** No. You need a criteria model with explicit states or a corresponding query selection approach. Optional does not automatically govern dropping predicates in the repository.
 
-### Bài 5: Service và API
+### Exercise 5: Service and API
 
-Repository trả empty cho tên đăng nhập chưa tồn tại. Có bắt buộc mọi nơi gọi đều ném cùng một lỗi không?
+A repository returns empty for a nonexistent login name. Must every caller throw the exact same error?
 
-**Gợi ý đáp án:** Không. Một thao tác kiểm tra có thể coi đó là bình thường; thao tác yêu cầu tài khoản có thể chuyển thành lỗi nghiệp vụ. API bên ngoài ánh xạ kết quả theo hợp đồng của endpoint.
+**Answer hint:** No. A check operation may treat it as normal; an operation requiring the account can turn it into a business error. The external API maps the result according to the endpoint's contract.
 
-### Bài 6: Truy vấn thất bại
+### Exercise 6: Failed Query
 
-Một lỗi kết nối xảy ra trong repository method trả Optional. Có nên chuyển thành empty để người gọi đơn giản hơn không?
+A connection error occurs in a repository method returning Optional. Should it be converted to empty to simplify callers?
 
-**Gợi ý đáp án:** Không. Empty có nghĩa không có kết quả sau một truy vấn hợp lệ, còn lỗi kết nối là thất bại của việc truy vấn. Gộp chúng làm người gọi đưa ra quyết định nghiệp vụ sai.
+**Answer hint:** No. Empty means no results after a valid query, whereas a connection error is a query execution failure. Collapsing them causes callers to make wrong business decisions.
 
-## Những điểm cần nhớ
+## Key Takeaways
 
-- `Optional<T>` là hợp đồng về sự hiện diện của kết quả đơn; container được trả về phải khác null.
-- Xử lý vắng dữ liệu bằng phép toán thể hiện rõ ý định, đồng thời hiểu khả năng gộp trạng thái của `map`, `flatMap` và `filter`.
-- `orElse` nhận giá trị đã được tính; `orElseGet` trì hoãn supplier; `orElseThrow` chuyển empty thành một yêu cầu bắt buộc.
-- Repository, service và API bên ngoài có trách nhiệm riêng đối với việc không có dữ liệu.
-- Optional không tự validation đầu vào, không tạo query động, không bảo vệ tính duy nhất và không thay thế hợp đồng mapping của store.
+- `Optional<T>` is a contract for single-result presence; the returned container must be non-null.
+- Handle missing data with operations that clearly express intent, while understanding how `map`, `flatMap`, and `filter` can collapse states.
+- `orElse` takes an already-evaluated value; `orElseGet` defers the supplier; `orElseThrow` turns empty into a mandatory requirement.
+- Repositories, services, and external APIs each have distinct responsibilities regarding missing data.
+- Optional does not validate input, generate dynamic queries, enforce uniqueness, or replace the store's mapping contract.

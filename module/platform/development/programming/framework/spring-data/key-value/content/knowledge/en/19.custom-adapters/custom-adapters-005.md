@@ -1,42 +1,42 @@
-# Duyệt entries bằng `CloseableIterator` và đóng tài nguyên
+# Iterating Entries with `CloseableIterator` and Closing Resources
 
-Một custom KeyValue adapter có thể đọc dữ liệu từ Map trong bộ nhớ, database cursor, remote key-value server hoặc một nguồn lưu trữ khác. Khi cần duyệt tuần tự các cặp khóa–giá trị, hợp đồng `KeyValueAdapter.entries(String keyspace)` trả về `CloseableIterator<Map.Entry<Object, Object>>`. Iterator này vừa cung cấp các thao tác `hasNext()` và `next()`, vừa có `close()` để giải phóng tài nguyên mà backend giữ trong lúc duyệt.
+A custom KeyValue adapter may read data from an in-memory Map, a database cursor, a remote key-value server, or another storage source. When sequential iteration over key–value pairs is needed, the `KeyValueAdapter.entries(String keyspace)` contract returns a `CloseableIterator<Map.Entry<Object, Object>>`. This iterator provides both `hasNext()` and `next()` operations as well as `close()` to release resources held by the backend during iteration.
 
-Điểm quan trọng là vòng đời của iterator khác vòng đời của adapter. Một lần duyệt có thể mở cursor, result set hoặc connection riêng; caller phải đóng iterator ngay cả khi chỉ đọc một phần hoặc gặp exception. `try-with-resources` là cách rõ ràng nhất để bảo đảm điều đó.
+The key point is that the lifecycle of the iterator is separate from the lifecycle of the adapter. A single iteration may open a dedicated cursor, result set, or connection; the caller must close the iterator even when reading only part of the data or encountering an exception. `try-with-resources` is the clearest way to guarantee this.
 
-## 1. Vì sao cần `CloseableIterator`?
+## 1. Why Is `CloseableIterator` Needed?
 
-`Iterator<T>` thông thường chỉ mô tả cách đi qua một chuỗi phần tử. Nó không có hợp đồng đóng tài nguyên. Điều này đủ cho collection đã có sẵn trong bộ nhớ, nhưng chưa đủ cho kết quả được lấy dần từ một nguồn có tài nguyên đi kèm.
+A plain `Iterator<T>` only describes how to walk a sequence of elements. It has no resource-closing contract. That is sufficient for an in-memory collection, but insufficient for results streamed incrementally from a resource-backed source.
 
-Ví dụ, một adapter kết nối tới backend có thể thực hiện:
+For example, an adapter connected to a backend might perform:
 
-1. Mở cursor hoặc result set cho keyspace.
-2. Đọc từng entry theo nhu cầu của caller.
-3. Giữ socket, cursor, session hoặc buffer trong suốt quá trình duyệt.
-4. Giải phóng các tài nguyên đó khi caller kết thúc.
+1. Open a cursor or result set for the keyspace.
+2. Read each entry as requested by the caller.
+3. Hold a socket, cursor, session, or buffer throughout iteration.
+4. Release those resources when the caller finishes.
 
-`CloseableIterator<T>` trong `org.springframework.data.util` mở rộng `Iterator<T>` và `Closeable`, vì vậy nó cung cấp cả khả năng duyệt lẫn phương thức `close()`.
+`CloseableIterator<T>` in `org.springframework.data.util` extends `Iterator<T>` and `Closeable`, thereby providing both iteration capabilities and a `close()` method.
 
-| Kiểu | Khả năng | Trách nhiệm vòng đời |
+| Type | Capability | Lifecycle responsibility |
 |---|---|---|
-| `Iterator<T>` | Duyệt phần tử bằng `hasNext()` và `next()` | Không có API đóng tài nguyên |
-| `CloseableIterator<T>` | Duyệt phần tử và gọi `close()` | Caller đóng khi kết thúc sử dụng |
-| `Stream<T>` tạo từ `CloseableIterator` | Xử lý tuần tự bằng Stream API | Đóng Stream để chuyển tiếp lệnh đóng tới iterator |
+| `Iterator<T>` | Iterate elements using `hasNext()` and `next()` | No resource-closing API |
+| `CloseableIterator<T>` | Iterate elements and call `close()` | Caller closes when finished using it |
+| `Stream<T>` created from `CloseableIterator` | Process sequentially with Stream API | Close the Stream to forward the close call to the iterator |
 
-## 2. `KeyValueAdapter.entries(keyspace)` trả về gì?
+## 2. What Does `KeyValueAdapter.entries(keyspace)` Return?
 
-`KeyValueAdapter` là abstraction che giấu cách truy cập backend key-value. Phương thức `entries` cho phép lấy cả key và value của từng entry trong một keyspace:
+`KeyValueAdapter` is the abstraction hiding how a key-value backend is accessed. The `entries` method retrieves both the key and the value of every entry in a keyspace:
 
 ```java
 CloseableIterator<Map.Entry<Object, Object>> entries(String keyspace);
 ```
 
-Mỗi phần tử có:
+Each element provides:
 
-- `Map.Entry.getKey()`: ID/key của entity trong keyspace.
-- `Map.Entry.getValue()`: value được lưu tại ID đó.
+- `Map.Entry.getKey()`: the entity's ID/key in the keyspace.
+- `Map.Entry.getValue()`: the value stored under that ID.
 
-Ví dụ về dữ liệu:
+Data example:
 
 ```text
 keyspace: people
@@ -45,18 +45,18 @@ keyspace: people
 "p-102" -> Person(id="p-102", name="Binh")
 ```
 
-Iterator trả lần lượt các entry tương ứng. Việc duyệt `entries` hữu ích khi adapter cần cung cấp cả ID lẫn value, ví dụ export dữ liệu, đồng bộ sang hệ thống khác hoặc xử lý theo lô.
+The iterator yields the corresponding entries sequentially. Iterating `entries` is useful when an adapter needs to supply both ID and value, such as for exporting data, syncing to another system, or batch processing.
 
-Từ Spring Data KeyValue 2.5, `KeyValueAdapter` còn có overload mặc định `entries(String keyspace, Class<T> type)` để nhận iterator có value được định kiểu:
+Since Spring Data KeyValue 2.5, `KeyValueAdapter` also provides the default overload `entries(String keyspace, Class<T> type)` to obtain an iterator with typed values:
 
 ```java
 CloseableIterator<Map.Entry<Object, Person>> entries =
     adapter.entries("people", Person.class);
 ```
 
-Nếu dự án dùng phiên bản cũ hơn, dùng overload `entries(keyspace)` và chuyển đổi value theo cách phù hợp với adapter. Luôn đối chiếu API với phiên bản Spring Data đang được quản lý trong dự án.
+If your project uses an older version, use the `entries(keyspace)` overload and convert values in a way appropriate for the adapter. Always verify the API against the Spring Data version managed in your project.
 
-Entity được dùng trong các ví dụ:
+Entity used in the examples:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -79,9 +79,9 @@ public class Person {
 }
 ```
 
-## 3. Duyệt iterator bằng `try-with-resources`
+## 3. Iterating with `try-with-resources`
 
-Khi đã có `CloseableIterator`, hãy khai báo nó như một resource:
+Once you obtain a `CloseableIterator`, declare it as a resource:
 
 ```java
 import java.util.Map;
@@ -102,13 +102,13 @@ try (CloseableIterator<Map.Entry<Object, Object>> entries =
 }
 ```
 
-Khi rời khỏi khối `try`, Java tự gọi `entries.close()`. Điều này xảy ra trong cả ba tình huống:
+Upon exiting the `try` block, Java automatically invokes `entries.close()`. This happens in all three cases:
 
-- Vòng lặp đọc hết dữ liệu.
-- Caller dừng sớm bằng `break` hoặc `return`.
-- `process(...)`, `hasNext()` hoặc `next()` ném exception.
+- The loop reads all data.
+- The caller exits early with `break` or `return`.
+- `process(...)`, `hasNext()`, or `next()` throws an exception.
 
-Không cần chờ iterator đọc hết mới đóng. Nếu chỉ cần đọc entry đầu tiên, vẫn phải đóng iterator:
+You do not need to exhaust the iterator before closing it. Even if you only read the first entry, the iterator must still be closed:
 
 ```java
 try (CloseableIterator<Map.Entry<Object, Object>> entries =
@@ -121,13 +121,13 @@ try (CloseableIterator<Map.Entry<Object, Object>> entries =
 }
 ```
 
-Không nên viết vòng lặp rồi bỏ qua `close()`. Việc iterator đã hết phần tử không tự thay thế trách nhiệm đóng tài nguyên của caller.
+Do not write a loop and omit `close()`. Reaching the end of the iterator does not replace the caller's responsibility to close the resource.
 
-## 4. Truy cập adapter qua `KeyValueTemplate.execute`
+## 4. Accessing the Adapter via `KeyValueTemplate.execute`
 
-Trong ứng dụng Spring Data KeyValue, thông thường service làm việc với `KeyValueTemplate` hoặc `KeyValueOperations`. Khi cần thao tác mức thấp với SPI của adapter, `KeyValueTemplate.execute(KeyValueCallback<T>)` cung cấp adapter bên trong callback.
+In a Spring Data KeyValue application, services typically interact with `KeyValueTemplate` or `KeyValueOperations`. When low-level access to the adapter SPI is needed, `KeyValueTemplate.execute(KeyValueCallback<T>)` provides the adapter inside the callback.
 
-Ví dụ dùng overload có kiểu entity:
+Example using the entity-typed overload:
 
 ```java
 import java.util.ArrayList;
@@ -169,13 +169,13 @@ public class PersonExportService {
 }
 ```
 
-Callback nhận `KeyValueAdapter`, vì vậy có thể gọi `entries` mà không cần tự tạo một adapter khác. Iterator được đóng ngay bên trong callback trước khi callback trả về. Ví dụ materialize kết quả thành `List`; nếu keyspace lớn, cân nhắc xử lý từng entry và ghi ra đích theo lô để tránh giữ toàn bộ dữ liệu trong heap.
+The callback receives the `KeyValueAdapter`, so it can call `entries` without creating another adapter. The iterator is closed directly inside the callback before the callback returns. The example materializes the result into a `List`; for large keyspaces, consider processing entries one by one and writing to the destination in batches to avoid holding the entire dataset in heap.
 
-`execute` phù hợp cho thao tác đặc thù cần làm việc gần với adapter. Với CRUD thông thường, tiếp tục dùng các API cấp cao như `findById`, `insert`, `update`, `delete` hoặc repository.
+`execute` is suited for specialized operations that need to work close to the adapter. For standard CRUD, continue using high-level APIs such as `findById`, `insert`, `update`, `delete`, or repositories.
 
-## 5. Dùng Stream từ `CloseableIterator`
+## 5. Using a Stream from `CloseableIterator`
 
-`CloseableIterator` có phương thức `stream()` tạo một Stream tuần tự. Khi Stream được đóng, nó chuyển tiếp lệnh đóng tới iterator:
+`CloseableIterator` provides a `stream()` method that creates a sequential Stream. When the Stream is closed, it forwards the close call to the iterator:
 
 ```java
 import java.util.Map;
@@ -189,9 +189,9 @@ try (Stream<Map.Entry<Object, Person>> stream =
 }
 ```
 
-Stream được khai báo là resource duy nhất vì `CloseableIterator.stream()` đã đăng ký chuyển tiếp `Stream.close()` tới iterator. Khi khối `try` kết thúc, Stream đóng iterator bên dưới. Không cần khai báo đồng thời cả hai resource trong cùng khối, tránh gọi `close()` hai lần trên cùng cursor. Nếu use case cần thao tác trực tiếp với iterator, dùng ví dụ `try-with-resources` ở phần trước.
+The Stream is declared as the sole resource because `CloseableIterator.stream()` already registers `Stream.close()` to forward to the iterator. When the `try` block finishes, the Stream closes the underlying iterator. There is no need to declare both resources in the same block, which avoids calling `close()` twice on the same cursor. If the use case requires interacting with the iterator directly, use the `try-with-resources` example from the previous section.
 
-Có thể dùng trực tiếp Stream trong callback:
+You can also use the Stream directly inside the callback:
 
 ```java
 template.execute(adapter -> {
@@ -206,13 +206,13 @@ template.execute(adapter -> {
 });
 ```
 
-Không nên gọi `stream().forEach(...)` rồi bỏ quên `close()`. Một terminal operation như `forEach`, `count`, `findFirst` hoặc `collect` không tự đóng Stream. Với Stream có tài nguyên, đóng Stream là một phần bắt buộc của vòng đời sử dụng.
+Do not call `stream().forEach(...)` and forget `close()`. Terminal operations such as `forEach`, `count`, `findFirst`, or `collect` do not close the Stream automatically. For resource-backed Streams, closing the Stream is a mandatory part of its usage lifecycle.
 
-## 6. Triển khai `entries` trong custom adapter
+## 6. Implementing `entries` in a Custom Adapter
 
-Một custom adapter phải trả về `CloseableIterator` theo hợp đồng của `KeyValueAdapter`. Nếu backend có cursor riêng, adapter cần nối vòng đời cursor với `close()` của iterator.
+A custom adapter must return a `CloseableIterator` per the `KeyValueAdapter` contract. If the backend has its own cursor, the adapter must wire the cursor's lifecycle to the iterator's `close()`.
 
-Ví dụ giả định client trả về một cursor có thể duyệt và đóng:
+Suppose a client returns a cursor that can be iterated and closed:
 
 ```java
 import java.util.Iterator;
@@ -223,7 +223,7 @@ interface RemoteCursor<T> extends Iterator<T> {
 }
 ```
 
-Phần triển khai `entries` có thể dùng `ForwardingCloseableIterator`:
+The `entries` implementation can use `ForwardingCloseableIterator`:
 
 ```java
 import java.util.Map;
@@ -245,67 +245,67 @@ public CloseableIterator<Map.Entry<Object, Object>> entries(String keyspace) {
 }
 ```
 
-`ForwardingCloseableIterator` chuyển tiếp `hasNext()` và `next()` tới iterator delegate, đồng thời chạy `closeHandler` khi caller gọi `close()`. `AtomicBoolean` giúp handler chỉ đóng cursor một lần nếu nhiều đường code cùng yêu cầu đóng.
+`ForwardingCloseableIterator` delegates `hasNext()` and `next()` to the delegate iterator, and runs `closeHandler` when the caller invokes `close()`. `AtomicBoolean` ensures the handler closes the cursor only once if multiple code paths trigger closing.
 
-Đoạn code minh họa phần cài đặt `entries`; custom adapter hoàn chỉnh còn phải triển khai các thao tác SPI khác như `put`, `get`, `contains`, `delete`, `getAllOf`, `count`, `clear` và các phương thức cần thiết theo phiên bản API. `client.scanEntries(...)` là API giả định của backend, không phải method của Spring Data.
+This snippet illustrates implementing `entries`; a complete custom adapter must also implement the other SPI operations such as `put`, `get`, `contains`, `delete`, `getAllOf`, `count`, `clear`, and any methods required by the API version. `client.scanEntries(...)` is a hypothetical backend API, not a Spring Data method.
 
-Nếu cursor có `close()` ném checked exception, cần chuyển đổi lỗi đó theo hợp đồng của adapter, thường thành exception runtime phù hợp. Không được nuốt lỗi đóng một cách im lặng nếu việc giải phóng tài nguyên thất bại có ý nghĩa vận hành.
+If the cursor's `close()` throws a checked exception, translate that error according to the adapter's contract, typically into an appropriate runtime exception. Do not silently swallow close failures when failing to release resources has operational impact.
 
-## 7. Trách nhiệm của custom adapter khi trả iterator
+## 7. Responsibilities of a Custom Adapter When Returning an Iterator
 
-Một implementation `entries(keyspace)` nên xác định rõ các hành vi sau:
+An `entries(keyspace)` implementation should clearly define the following behaviors:
 
-| Tình huống | Hành vi cần có |
+| Scenario | Required behavior |
 |---|---|
-| Keyspace hợp lệ và có dữ liệu | Trả iterator duyệt các entry trong keyspace |
-| Keyspace rỗng hoặc không tồn tại | Trả iterator rỗng có thể đóng an toàn |
-| Caller đọc hết | Caller có thể gọi `close()` để giải phóng tài nguyên |
-| Caller dừng giữa chừng | `close()` giải phóng cursor/connection ngay |
-| `hasNext()` hoặc `next()` lỗi | Caller vẫn có thể đóng iterator; tài nguyên được giải phóng |
-| Gọi `close()` lặp lại | Nên xử lý an toàn, tránh đóng backend resource nhiều lần |
-| Nhiều iterator cùng keyspace | Mỗi iterator quản lý đúng tài nguyên riêng của nó |
+| Valid keyspace with data | Return an iterator traversing entries in the keyspace |
+| Empty or non-existent keyspace | Return an empty iterator that can be closed safely |
+| Caller reads everything | Caller can call `close()` to release resources |
+| Caller stops early | `close()` immediately releases the cursor/connection |
+| `hasNext()` or `next()` fails | Caller can still close the iterator; resources are released |
+| Repeated calls to `close()` | Should be handled safely, avoiding closing backend resources multiple times |
+| Multiple iterators on the same keyspace | Each iterator properly manages its own resources |
 
-Adapter không nên giữ một cursor dùng chung cho mọi caller. Mỗi lần gọi `entries` thường cần một iteration context riêng, bởi nhiều request có thể duyệt cùng keyspace đồng thời.
+The adapter should not hold a single shared cursor across all callers. Each call to `entries` generally needs its own iteration context, because multiple requests may traverse the same keyspace concurrently.
 
-Iterator cũng cần xác định cách xử lý khi backend hết hạn cursor, mất kết nối hoặc dữ liệu thay đổi trong lúc duyệt. Hợp đồng `CloseableIterator` chỉ cung cấp cơ chế duyệt và đóng; nó không tự quy định snapshot isolation, thứ tự ổn định hoặc tính nhất quán của backend.
+The iterator must also specify how to handle backend cursor expiration, connection loss, or data mutations during iteration. The `CloseableIterator` contract only provides traversal and closing mechanics; it does not prescribe snapshot isolation, stable ordering, or backend consistency on its own.
 
-## 8. Phân biệt đóng iterator và hủy adapter
+## 8. Distinguishing Iterator Close from Adapter Destruction
 
-`KeyValueAdapter` mở rộng `DisposableBean`, do đó adapter có vòng đời bean riêng và có thể được Spring gọi `destroy()` khi context đóng. Đây là trách nhiệm cấp adapter, khác với `CloseableIterator.close()` ở cấp một lần duyệt.
+`KeyValueAdapter` extends `DisposableBean`, so the adapter has its own bean lifecycle and Spring can invoke `destroy()` when the context closes. That is an adapter-level responsibility, distinct from `CloseableIterator.close()` at the single-iteration level.
 
-| Vòng đời | Đối tượng | Mục tiêu |
+| Lifecycle | Target | Purpose |
 |---|---|---|
-| Một lần duyệt | `CloseableIterator.close()` | Đóng cursor/result set/stream của lần duyệt đó |
-| Adapter bean | `KeyValueAdapter.destroy()` | Giải phóng tài nguyên dùng chung thuộc adapter/client |
-| Application context | Spring container shutdown | Hủy các bean theo vòng đời container |
+| Single iteration | `CloseableIterator.close()` | Close the cursor/result set/stream of that specific iteration |
+| Adapter bean | `KeyValueAdapter.destroy()` | Release shared resources owned by the adapter/client |
+| Application context | Spring container shutdown | Destroy beans according to container lifecycle |
 
-Không dùng `adapter.destroy()` để thay thế việc đóng iterator sau mỗi lần duyệt. Ngược lại, đóng iterator không có nghĩa adapter hoặc client dùng chung đã bị hủy.
+Do not use `adapter.destroy()` as a substitute for closing the iterator after each traversal. Conversely, closing an iterator does not mean the adapter or shared client has been destroyed.
 
-Nếu adapter sở hữu một client dùng chung và nhiều iterator mở cursor từ client đó, `destroy()` cần xử lý việc ngừng nhận công việc mới và đóng client theo chính sách vòng đời. Các cursor đang mở cũng cần được đóng hoặc chờ hoàn tất theo hợp đồng của backend.
+If the adapter owns a shared client and multiple iterators open cursors from that client, `destroy()` must handle stopping new work and closing the client per the lifecycle policy. Open cursors must also be closed or allowed to complete according to the backend contract.
 
-## 9. Lỗi thường gặp khi duyệt entries
+## 9. Common Mistakes When Iterating Entries
 
-**Dùng `Iterator` thay cho `CloseableIterator`.** Kiểu thường không thể biểu diễn việc đóng cursor. Hãy giữ đúng kiểu closeable mà adapter trả về.
+**Using `Iterator` instead of `CloseableIterator`.** The plain type cannot express cursor closing. Preserve the closeable type returned by the adapter.
 
-**Chỉ đóng khi đọc hết.** Caller có thể dừng sớm hoặc gặp lỗi. Dùng `try-with-resources` để đóng trong mọi đường thoát.
+**Closing only after reading to completion.** The caller may exit early or encounter an error. Use `try-with-resources` to close on every exit path.
 
-**Dùng Stream nhưng không đóng.** Terminal operation không tự đóng Stream. Khai báo Stream trong `try-with-resources`.
+**Using a Stream without closing it.** Terminal operations do not close Streams automatically. Declare the Stream inside `try-with-resources`.
 
-**Giả định `hasNext()` trả false sẽ tự giải phóng tài nguyên.** Hợp đồng caller vẫn phải gọi `close()`; đừng dựa vào hành vi tự đóng nếu implementation không cam kết.
+**Assuming `hasNext()` returning false automatically frees resources.** The caller contract still requires calling `close()`; do not rely on auto-closing if the implementation does not guarantee it.
 
-**Đóng adapter sau mỗi lần duyệt.** `destroy()` thuộc vòng đời adapter bean, không phải vòng đời từng cursor.
+**Destroying the adapter after every traversal.** `destroy()` belongs to the adapter bean lifecycle, not to individual cursors.
 
-**Trả iterator bọc quanh cursor nhưng không chuyển tiếp close.** Custom adapter cần nối `close()` tới tài nguyên backend thực sự.
+**Returning an iterator wrapping a cursor without forwarding close.** A custom adapter must wire `close()` to the actual backend resource.
 
-**Chia sẻ một cursor giữa nhiều caller.** Mỗi lần duyệt cần trạng thái iterator và vòng đời resource độc lập.
+**Sharing a single cursor across multiple callers.** Each traversal needs independent iterator state and resource lifecycle.
 
-**Materialize mọi entry vào List.** Việc này có thể tiêu thụ nhiều heap và làm mất lợi ích đọc tuần tự. Chỉ thu thập vào collection khi kích thước dữ liệu phù hợp.
+**Materializing all entries into a List.** Doing so can consume large amounts of heap and defeat the purpose of sequential streaming. Collect into a collection only when data sizes are appropriate.
 
-## 10. Kiểm thử việc đóng tài nguyên
+## 10. Testing Resource Closing
 
-Không chỉ kiểm tra các entry được đọc đúng; cần xác minh close handler được gọi khi kết thúc bình thường, dừng sớm và lỗi.
+Do not test only that entries are read properly; also verify that the close handler is invoked on normal completion, early exit, and error.
 
-Ví dụ kiểm thử wrapper:
+Example wrapper test:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -331,7 +331,7 @@ class CloseableIteratorTest {
 
         try (CloseableIterator<Integer> entries = iterator) {
             assertThat(entries.next()).isEqualTo(1);
-            // Caller dừng trước khi đọc hết.
+            // Caller stops before reading all entries.
         }
 
         assertThat(closed).isTrue();
@@ -339,33 +339,33 @@ class CloseableIteratorTest {
 }
 ```
 
-Với custom adapter thực tế, bổ sung integration test dùng cursor giả hoặc backend test để xác nhận:
+For a real custom adapter, add integration tests using a fake cursor or test backend to confirm:
 
-1. `entries(keyspace)` trả đúng key và value.
-2. Iterator rỗng vẫn đóng an toàn.
-3. Đọc hết rồi đóng giải phóng cursor.
-4. Dừng sớm rồi đóng giải phóng cursor.
-5. Exception trong lúc xử lý entry vẫn đóng cursor.
-6. Hai iterator đồng thời không đóng nhầm tài nguyên của nhau.
-7. Đóng iterator không gọi `destroy()` trên adapter hoặc client dùng chung.
-8. `destroy()` của adapter giải phóng tài nguyên dùng chung đúng một lần theo vòng đời bean.
+1. `entries(keyspace)` returns the right keys and values.
+2. An empty iterator closes safely.
+3. Reading to completion and closing releases the cursor.
+4. Exiting early and closing releases the cursor.
+5. An exception while processing an entry still closes the cursor.
+6. Two concurrent iterators do not accidentally close each other's resources.
+7. Closing an iterator does not invoke `destroy()` on the adapter or shared client.
+8. Adapter `destroy()` releases shared resources exactly once per the bean lifecycle.
 
-## 11. Checklist trước khi phát hành custom adapter
+## 11. Pre-Release Checklist for Custom Adapters
 
-- `entries(String keyspace)` trả `CloseableIterator<Map.Entry<Object, Object>>` đúng hợp đồng.
-- Keyspace được kiểm tra và ánh xạ tới đúng vùng dữ liệu.
-- Iterator quản lý resource riêng cho mỗi lần duyệt.
-- `close()` chuyển tiếp tới cursor/connection thật của backend.
-- Đóng nhiều lần không gây lỗi hoặc đóng tài nguyên dùng chung ngoài ý muốn.
-- Caller dùng `try-with-resources` hoặc đóng Stream rõ ràng.
-- Dừng sớm và exception vẫn giải phóng resource.
-- Không nhầm `CloseableIterator.close()` với `KeyValueAdapter.destroy()`.
-- Đã kiểm thử kết quả, thứ tự và tính nhất quán theo hợp đồng backend.
-- Không materialize toàn bộ dữ liệu nếu use case cần duyệt tập lớn theo luồng.
+- `entries(String keyspace)` returns `CloseableIterator<Map.Entry<Object, Object>>` per contract.
+- Keyspaces are validated and mapped to the right data region.
+- Each iterator manages its own per-traversal resources.
+- `close()` forwards to the real backend cursor/connection.
+- Calling close multiple times does not fail or prematurely close shared resources.
+- Callers use `try-with-resources` or explicitly close Streams.
+- Early exit and exceptions still release resources.
+- `CloseableIterator.close()` is not confused with `KeyValueAdapter.destroy()`.
+- Output, ordering, and consistency are tested against the backend contract.
+- Full datasets are not materialized if the use case requires streaming large collections.
 
-`CloseableIterator` là cầu nối giữa API duyệt dữ liệu của Java và vòng đời tài nguyên của backend. Custom adapter cần trả iterator có khả năng đóng đúng resource, còn caller phải đóng iterator hoặc Stream sau khi dùng. Khi hai phía thực hiện đúng trách nhiệm, việc duyệt entries có thể dừng sớm, xử lý lỗi an toàn và không để cursor hoặc connection bị rò rỉ.
+`CloseableIterator` is the bridge between Java's iteration APIs and backend resource lifecycles. A custom adapter must return an iterator capable of closing its underlying resources, and callers must close the iterator or Stream after use. When both sides uphold their responsibilities, entry traversal can stop early, handle errors safely, and avoid leaking cursors or connections.
 
-## Tài liệu tham khảo
+## References
 
 - [KeyValueAdapter API — Spring Data KeyValue](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueAdapter.html)
 - [KeyValueTemplate API — Spring Data KeyValue](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueTemplate.html)

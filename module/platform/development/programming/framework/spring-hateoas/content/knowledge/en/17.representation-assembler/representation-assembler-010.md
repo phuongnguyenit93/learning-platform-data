@@ -1,31 +1,31 @@
-# Kiểm thử assembler
+# Testing Assemblers
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể kiểm thử một `RepresentationModelAssembler` ở hai mức: kiểm tra trực tiếp việc ánh xạ dữ liệu và tạo link, sau đó kiểm tra response HTTP đã được tuần tự hóa thành HAL. Bạn cũng có thể xác nhận link điều kiện xuất hiện đúng theo trạng thái tài nguyên, kiểm thử collection và tránh các assertion quá phụ thuộc vào chi tiết triển khai.
+After this lesson, you will be able to test a `RepresentationModelAssembler` at two levels: directly testing data mapping and link creation, and testing the HTTP response serialized into HAL. You will also be able to verify that conditional links appear appropriately according to resource state, test collections, and avoid assertions overly coupled to implementation details.
 
-## 1. Vì sao cần kiểm thử assembler?
+## 1. Why Test an Assembler?
 
-Assembler chuyển domain object thành representation mà API công bố. Nó thường chịu trách nhiệm cho ba nhóm hành vi:
+An assembler converts domain objects into representations exposed by the API. It is typically responsible for three groups of behaviors:
 
-- Ánh xạ đúng các trường dữ liệu công khai.
-- Tạo relation và href đến tài nguyên hoặc thao tác liên quan.
-- Chỉ công bố một số link khi trạng thái nghiệp vụ hoặc quyền truy cập cho phép.
+- Mapping public data fields accurately.
+- Building relations and hrefs pointing to related resources or actions.
+- Advertising certain links only when business state or access permissions allow.
 
-Một assembler có thể biên dịch thành công nhưng vẫn tạo hợp đồng hypermedia sai. Ví dụ, link `self` trỏ nhầm ID, relation `cancel` xuất hiện cả khi đơn hàng đã giao, hoặc collection không có self link. Các lỗi này ảnh hưởng trực tiếp đến client dù phần xử lý nghiệp vụ vẫn chạy đúng.
+An assembler can compile cleanly and still produce an incorrect hypermedia contract. For instance, the `self` link might point to the wrong ID, the `cancel` relation might appear even when an order has been shipped, or a collection might lack a self link. These defects directly affect clients even when business logic runs properly.
 
-Nên kết hợp hai loại kiểm thử:
+Combining two kinds of tests is recommended:
 
-| Loại kiểm thử | Phạm vi | Điều cần xác nhận |
+| Test Type | Scope | What to Verify |
 |---|---|---|
-| Unit test assembler | Gọi trực tiếp `toModel` hoặc `toCollectionModel` | Ánh xạ trường, relation, href và link có điều kiện |
-| Integration test HTTP | Gọi controller qua MockMvc | Status, media type, JSON HAL và link thực tế trong response |
+| Assembler unit test | Calling `toModel` or `toCollectionModel` directly | Field mapping, relations, hrefs, and conditional links |
+| HTTP integration test | Calling controllers via MockMvc | Status, media type, HAL JSON, and actual links in the response |
 
-Unit test giúp tìm lỗi nhanh và xác định rõ logic assembler. MockMvc kiểm tra thêm việc controller gọi assembler, Spring chọn message converter và serializer tạo đúng cấu trúc hypermedia.
+Unit tests find bugs quickly and isolate assembler logic clearly. MockMvc additionally tests that the controller calls the assembler, Spring picks the right message converter, and the serializer produces the expected hypermedia structure.
 
-## 2. Chuẩn bị assembler cần kiểm thử
+## 2. Preparing the Assembler Under Test
 
-Giả sử ứng dụng có domain object `Order` với các phương thức `getId()`, `getStatus()`, `getTotal()` và `canBeCancelled()`. Assembler tạo `EntityModel<Order>`, thêm self link và chỉ thêm link `cancel` khi đơn hàng có thể hủy:
+Suppose the application has an `Order` domain object with `getId()`, `getStatus()`, `getTotal()`, and `canBeCancelled()` methods. The assembler creates an `EntityModel<Order>`, adds a self link, and only adds the `cancel` link when the order can be cancelled:
 
 ```java
 @Component
@@ -50,7 +50,7 @@ public class OrderModelAssembler
 }
 ```
 
-Các import chính:
+Key imports:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -61,7 +61,7 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ```
 
-Ví dụ giả định controller có hai mapping:
+The example assumes the controller has two mappings:
 
 ```java
 @GetMapping("/{id}")
@@ -78,13 +78,13 @@ public EntityModel<Order> cancelOrder(
 }
 ```
 
-`methodOn(...)` chỉ tham chiếu chữ ký phương thức để tạo link; nó không gửi request và không thực thi thao tác hủy. Phần `null` là đối số giữ chỗ cho request body khi xây href.
+`methodOn(...)` only references method signatures to build links; it does not send requests and does not execute the cancellation operation. The `null` argument is a placeholder for the request body when building the href.
 
-## 3. Unit test trực tiếp toModel
+## 3. Unit Testing toModel Directly
 
-Khi gọi assembler trực tiếp, link builder của Spring MVC cần request context để xác định base URI. Trong unit test, có thể thiết lập `MockHttpServletRequest` và gắn `ServletRequestAttributes` vào `RequestContextHolder`.
+When calling an assembler directly, Spring MVC's link builder requires a request context to determine the base URI. In unit tests, you can set up a `MockHttpServletRequest` and bind `ServletRequestAttributes` to `RequestContextHolder`.
 
-Ví dụ với JUnit 5, Spring Test và AssertJ:
+Example with JUnit 5, Spring Test, and AssertJ:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -153,21 +153,21 @@ class OrderModelAssemblerTest {
 }
 ```
 
-`OrderTestData` là test fixture do dự án định nghĩa để tạo đơn hàng ở các trạng thái hợp lệ. Thay helper này bằng factory hoặc builder thực tế của domain model.
+`OrderTestData` is a project-defined test fixture for creating orders in valid states. Replace this helper with your domain model's actual factory or builder.
 
-Các điểm cần chú ý:
+Points to note:
 
-- Request context được thiết lập trước khi gọi assembler và được dọn trong `@AfterEach`.
-- Dùng scheme và host giả lập để kiểm soát base URI của link trong test.
-- Kiểm tra nội dung model độc lập với link.
-- Kiểm tra relation bằng tên relation mà client sẽ sử dụng.
-- Kiểm tra phần path có ý nghĩa thay vì phụ thuộc toàn bộ hostname hoặc port nếu chúng không thuộc hợp đồng API.
+- The request context is initialized before calling the assembler and cleaned up in `@AfterEach`.
+- A mock scheme and host are used to control the link base URI in tests.
+- Model content is verified independently of links.
+- Relations are checked using the relation names clients will use.
+- Meaningful path segments are checked rather than depending on full hostnames or ports if those are not part of the API contract.
 
-Nếu assembler sử dụng `EntityLinks`, `WebFluxLinkBuilder` hoặc một cơ chế tạo link khác, cách thiết lập test context có thể khác. Hãy tạo đúng ngữ cảnh mà implementation link builder yêu cầu.
+If the assembler uses `EntityLinks`, `WebFluxLinkBuilder`, or another link-building mechanism, the test context setup may differ. Provide the exact context required by your link builder implementation.
 
-## 4. Kiểm thử ánh xạ dữ liệu
+## 4. Testing Data Mapping
 
-Ngoài link, assembler còn phải công bố đúng trường và giá trị. Nếu assembler tạo DTO hoặc representation riêng, kiểm tra từng trường quan trọng:
+Beyond links, the assembler must expose the right fields and values. If the assembler builds a DTO or custom representation, verify each important field:
 
 ```java
 @Test
@@ -184,15 +184,15 @@ void mapsOnlyThePublicOrderFields() {
 }
 ```
 
-Đoạn test dùng một `OrderSummaryModelAssembler` riêng, có kiểu đích là `OrderSummaryModel` (DTO kế thừa `RepresentationModel`). Nó minh họa trường hợp assembler thật sự ánh xạ từng trường sang representation mới. Với assembler `EntityModel<Order>` ở phần trước, kiểu trả về vẫn là `EntityModel<Order>` và content vẫn là domain object; khi đó có thể kiểm tra content được giữ đúng, nhưng chưa chứng minh API đã giới hạn các trường công khai. Với API cần kiểm soát trường công khai, hãy dùng DTO riêng và kiểm tra DTO đó. Không nên dùng unit test assembler để hợp thức hóa việc vô tình tuần tự hóa toàn bộ entity persistence.
+This test uses a dedicated `OrderSummaryModelAssembler` whose target type is `OrderSummaryModel` (a DTO extending `RepresentationModel`). It illustrates the case where an assembler actually maps each field into a new representation. With the `EntityModel<Order>` assembler in the previous section, the return type is `EntityModel<Order>` and the content remains the domain object; in that case you can verify that content is preserved, but it does not prove the API restricts public fields. For APIs that need strict control over public fields, use a dedicated DTO and test that DTO. Do not use assembler unit tests to legitimize accidentally serializing an entire persistence entity.
 
-Các trường cần kiểm tra phụ thuộc hợp đồng API. Ưu tiên ID, trạng thái, số tiền, thông tin hiển thị và các giá trị mà client thật sự sử dụng. Nếu có trường nội bộ không được phép công bố, hãy kiểm tra response HTTP để bảo đảm trường đó không xuất hiện.
+Which fields to verify depends on the API contract. Prioritize ID, status, monetary amounts, display info, and values actually used by clients. If internal fields must not be exposed, test the HTTP response to ensure those fields do not appear.
 
-## 5. Kiểm thử toCollectionModel
+## 5. Testing toCollectionModel
 
-Nếu assembler dùng implementation mặc định của `toCollectionModel`, Spring HATEOAS sẽ gọi `toModel` cho từng phần tử và gom kết quả thành `CollectionModel`. Nếu đã ghi đè phương thức này để thêm link cấp collection, cần kiểm tra cả link ở cấp ngoài lẫn link của từng phần tử.
+If the assembler uses the default `toCollectionModel` implementation, Spring HATEOAS invokes `toModel` for each element and collects the results into a `CollectionModel`. If you have overridden this method to add collection-level links, verify both outer-level links and per-item links.
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -213,15 +213,15 @@ void convertsEveryOrderAndAddsCollectionSelfLink() {
 }
 ```
 
-Ví dụ giả định assembler đã ghi đè `toCollectionModel` và thêm self link cho collection. Nếu chưa ghi đè, assertion `model.getLink("self")` sẽ không đúng; khi đó có thể kiểm tra các phần tử ở unit test và để controller hoặc một collection assembler riêng chịu trách nhiệm thêm link cấp ngoài.
+The example assumes the assembler overrides `toCollectionModel` and adds a self link for the collection. If it is not overridden, the `model.getLink("self")` assertion will fail; in that case you can check items in unit tests and let the controller or a dedicated collection assembler add outer-level links.
 
-Với collection relation được công bố trong HAL, nên khai báo relation rõ ràng bằng `@Relation` trên representation model nếu client cần tên ổn định, ví dụ `orders`. Sau đó kiểm tra tên relation trong MockMvc thay vì chỉ kiểm tra số lượng phần tử.
+For collection relations exposed in HAL, declare the relation explicitly using `@Relation` on the representation model if clients rely on a stable name such as `orders`. Then verify the relation name in MockMvc instead of checking only the element count.
 
-## 6. Integration test với MockMvc
+## 6. Integration Testing with MockMvc
 
-Unit test không kiểm tra message converter hoặc cấu trúc JSON sau serialization. MockMvc cho phép gọi controller qua Spring MVC mà không cần khởi động server thật.
+Unit tests do not verify message converters or JSON structure after serialization. MockMvc lets you invoke controllers through Spring MVC without starting a real server.
 
-Ví dụ cấu hình test slice:
+Test slice configuration example:
 
 ```java
 @WebMvcTest(OrderController.class)
@@ -256,7 +256,7 @@ class OrderControllerWebTest {
 }
 ```
 
-Các import test thường dùng:
+Commonly used test imports:
 
 ```java
 import static org.hamcrest.Matchers.endsWith;
@@ -277,13 +277,13 @@ import org.springframework.hateoas.MediaTypes;
 import org.springframework.test.web.servlet.MockMvc;
 ```
 
-Test slice cần import assembler nếu nó không được phát hiện trong phạm vi cấu hình test. Các dependency khác của controller cần được mock hoặc import theo cấu trúc ứng dụng. Với phiên bản Spring Boot mới hơn, annotation mock bean có thể được thay bằng API tương ứng của Spring Test đang dùng.
+The test slice needs to import the assembler if it is not picked up within the test configuration scope. Other controller dependencies must be mocked or imported according to the application structure. In newer Spring Boot versions, the mock bean annotation may be replaced by the corresponding Spring Test API in use.
 
-Test này xác nhận một chuỗi quan trọng: controller gọi service, assembler tạo model, message converter tuần tự hóa HAL và response chứa các relation cùng href mà client có thể sử dụng.
+This test verifies an important chain: the controller calls the service, the assembler creates the model, the message converter serializes HAL, and the response contains relations and hrefs that clients can follow.
 
-## 7. Kiểm thử link theo trạng thái
+## 7. Testing State-Based Links
 
-Link hành động thường phụ thuộc trạng thái nghiệp vụ. Nên có ít nhất một test cho trạng thái cho phép và một test cho trạng thái không cho phép.
+Action links typically depend on business state. Include at least one test for an allowed state and one test for a disallowed state.
 
 ```java
 @Test
@@ -303,13 +303,13 @@ void doesNotExposeCancelLinkForShippedOrder() throws Exception {
 }
 ```
 
-Nếu link phụ thuộc quyền người dùng, kiểm thử bằng các danh tính có quyền và không có quyền. Ví dụ, người có quyền quản lý đơn hàng nhận relation `cancel`, còn người chỉ được xem không nhận link đó. Cần dùng cơ chế test security của ứng dụng để tạo đúng principal và authority.
+If links depend on user permissions, test with authorized and unauthorized identities. For example, a user with order-management permissions receives the `cancel` relation, whereas a read-only user does not. Use your application's security test support to establish the proper principal and authorities.
 
-Ẩn link là cách hướng dẫn client hiển thị hành động phù hợp. Nó không thay thế kiểm tra authorization ở endpoint. Hãy có kiểm thử riêng chứng minh request hủy trực tiếp vẫn bị từ chối khi người dùng không có quyền hoặc trạng thái đơn hàng không cho phép.
+Hiding a link guides the client on which actions to display. It does not replace authorization checks on the endpoint. Add separate tests proving that direct cancellation requests are still rejected when the user lacks permission or the order state does not allow it.
 
-## 8. Kiểm thử collection response bằng MockMvc
+## 8. Testing Collection Responses with MockMvc
 
-Với endpoint collection, kiểm tra self link cấp ngoài, cấu trúc embedded và link của từng phần tử:
+For collection endpoints, verify the outer self link, embedded structure, and per-item links:
 
 ```java
 @Test
@@ -330,7 +330,7 @@ void returnsCollectionWithItemLinks() throws Exception {
 }
 ```
 
-Nếu collection relation đã được cố định là `orders` bằng `@Relation`, có thể kiểm tra cụ thể:
+If the collection relation is pinned to `orders` via `@Relation`, you can assert specifically:
 
 ```java
 .andExpect(jsonPath("$._embedded.orders").isArray())
@@ -338,55 +338,54 @@ Nếu collection relation đã được cố định là `orders` bằng `@Relat
 .andExpect(jsonPath("$._embedded.orders[0]._links.self.href").exists());
 ```
 
-Cũng nên kiểm thử collection rỗng. Một collection không có item vẫn có thể cần self link và link tìm kiếm hoặc tạo mới theo hợp đồng API. Nếu API dùng `PagedModel`, kiểm tra metadata `page` và các relation `first`, `prev`, `next`, `last` theo vị trí trang.
+Also test empty collections. A collection with no items may still need a self link and search or creation links according to the API contract. If the API uses `PagedModel`, verify `page` metadata and `first`, `prev`, `next`, and `last` relations based on page position.
 
-## 9. Những gì nên và không nên assert
+## 9. What to Assert and What to Avoid
 
-Một test tốt bảo vệ semantics mà client dựa vào, nhưng không khóa chặt chi tiết nội bộ có thể thay đổi an toàn.
+A good test protects semantics that clients depend on without locking down internal details that can safely change.
 
-| Nên kiểm tra | Cần cân nhắc tránh |
+| Should Assert | Consider Avoiding |
 |---|---|
-| HTTP status và media type | Toàn bộ JSON snapshot dài nếu không cần thiết |
-| Relation quan trọng như `self`, `collection`, `cancel` | Thứ tự các thuộc tính JSON |
-| Href dẫn đến đúng tài nguyên hoặc mapping | Host/port local không thuộc hợp đồng |
-| Link xuất hiện hoặc vắng mặt theo trạng thái/quyền | Mọi trường nội bộ của domain object |
-| Tên relation của `_embedded` nếu đã cam kết | Chi tiết serializer không ảnh hưởng client |
+| HTTP status and media type | Entire long JSON snapshots when unnecessary |
+| Key relations such as `self`, `collection`, `cancel` | Ordering of JSON properties |
+| Hrefs pointing to the right resource or mapping | Local host/port not part of the contract |
+| Presence or absence of links per state/permissions | Every internal field of the domain object |
+| `_embedded` relation name if committed | Serializer details that do not affect clients |
 
-Nếu host public là một phần hợp đồng hoặc test đang xác minh forwarded headers, hãy kiểm tra scheme và host đầy đủ. Nếu test chỉ xác minh mapping, kiểm tra suffix hoặc path thường ít phụ thuộc môi trường hơn.
+If the public host is part of the contract or tests are verifying forwarded headers, assert the full scheme and host. If tests only verify mappings, checking suffixes or paths is usually less environment-dependent.
 
-Không nên chỉ assert rằng `_links` tồn tại. Một response có `_links` nhưng thiếu `self` hoặc chứa href sai vẫn là hợp đồng không đạt yêu cầu.
+Never assert merely that `_links` exists. A response that has `_links` yet lacks `self` or contains a wrong href still fails the contract.
 
-## 10. Các lỗi kiểm thử thường gặp
+## 10. Common Testing Mistakes
 
-**Gọi assembler mà không thiết lập request context.** Link builder của Spring MVC có thể cần request hiện tại để tạo href. Hãy gắn request attributes trong unit test hoặc dùng MockMvc để chạy qua MVC context.
+**Calling the assembler without setting up a request context.** Spring MVC's link builder may require the current request to construct hrefs. Bind request attributes in unit tests or use MockMvc to run through an MVC context.
 
-**Không dọn RequestContextHolder.** Request attributes là trạng thái gắn với thread. Luôn reset sau test để tránh làm rò context sang test kế tiếp.
+**Not cleaning up RequestContextHolder.** Request attributes are thread-bound state. Always reset them after tests to prevent leaking context into subsequent tests.
 
-**Chỉ kiểm tra link tồn tại.** Href có thể trỏ sai ID hoặc sai endpoint. Kiểm tra phần URI quan trọng theo hợp đồng.
+**Checking only that a link exists.** An href could point to the wrong ID or endpoint. Assert the significant URI portions required by the contract.
 
-**Bỏ qua trạng thái không hợp lệ.** Test chỉ xác nhận link xuất hiện khi hợp lệ sẽ không phát hiện trường hợp assembler luôn thêm link. Hãy kiểm tra cả trường hợp link phải vắng mặt.
+**Skipping invalid states.** Tests that only assert link presence when valid fail to catch an assembler that always adds the link. Also test cases where the link must be absent.
 
-**Chỉ unit test assembler.** Unit test không kiểm tra HAL serialization, content negotiation hoặc controller mapping. Bổ sung ít nhất một test HTTP qua MockMvc.
+**Only unit testing the assembler.** Unit tests do not test HAL serialization, content negotiation, or controller mappings. Add at least one HTTP test via MockMvc.
 
-**Dùng dữ liệu fixture không đại diện trạng thái.** Fixture nên tạo domain object hợp lệ và biểu diễn đúng điều kiện nghiệp vụ. Tránh mock các getter theo cách khiến object không thể tồn tại trong hệ thống thực.
+**Using fixture data that does not represent valid state.** Fixtures should construct valid domain objects accurately reflecting business conditions. Avoid mocking getters in ways that produce objects impossible in the real system.
 
-**Nhầm link với bảo mật.** Test response không có link hành động không chứng minh endpoint đã được bảo vệ. Kiểm thử authorization ở endpoint riêng.
+**Confusing links with security.** Testing that a response omits an action link does not prove the endpoint is protected. Test endpoint authorization separately.
 
-## 11. Quy trình kiểm thử đề xuất
+## 11. Recommended Testing Workflow
 
-Với một assembler mới hoặc thay đổi relation, có thể triển khai theo thứ tự:
+For a new assembler or relation change, you can proceed in this order:
 
-1. Tạo test fixture cho ít nhất một tài nguyên hợp lệ và hai trạng thái nghiệp vụ khác nhau.
-2. Unit test `toModel` để kiểm tra dữ liệu, self link và link điều kiện.
-3. Unit test `toCollectionModel` nếu assembler có logic cấp collection.
-4. Dùng MockMvc gọi endpoint chi tiết để kiểm tra status, media type, relation và href.
-5. Gọi endpoint collection để kiểm tra embedded relation và link cấp ngoài.
-6. Kiểm tra trường hợp collection rỗng, trạng thái không cho phép và người dùng không có quyền nếu có liên quan.
-7. Chạy test suite phù hợp của dự án để phát hiện lỗi tích hợp với cấu hình thực tế.
+1. Create test fixtures for at least one valid resource and two different business states.
+2. Unit test `toModel` to verify data, the self link, and conditional links.
+3. Unit test `toCollectionModel` if the assembler contains collection-level logic.
+4. Use MockMvc to call the detail endpoint and verify status, media type, relations, and hrefs.
+5. Call the collection endpoint to verify the embedded relation and outer-level links.
+6. Test empty collections, disallowed states, and unauthorized users where applicable.
+7. Run the project's appropriate test suite to catch integration issues with real configuration.
 
-Mỗi assertion nên gắn với một cam kết cụ thể của API. Khi relation hoặc semantics thay đổi, cập nhật hợp đồng và test có chủ đích thay vì sửa test chỉ để làm cho nó qua.
+Every assertion should tie back to a specific API guarantee. When relations or semantics change, intentionally update both the contract and tests instead of tweaking tests just to make them pass.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử `RepresentationModelAssembler` cần xác nhận cả việc ánh xạ dữ liệu lẫn khả năng điều hướng mà representation công bố. Unit test kiểm tra trực tiếp `toModel` và `toCollectionModel`; MockMvc xác nhận controller, content negotiation và HAL serialization hoạt động cùng nhau. Hãy kiểm tra relation, href và sự xuất hiện của link theo trạng thái hoặc quyền truy cập, đồng thời kiểm thử endpoint thực thi hành động độc lập. Cách này bảo vệ hợp đồng hypermedia mà client thực sự sử dụng.
-
+Testing `RepresentationModelAssembler` must verify both data mapping and the navigation capabilities exposed by the representation. Unit tests exercise `toModel` and `toCollectionModel` directly; MockMvc confirms that controllers, content negotiation, and HAL serialization work together. Verify relations, hrefs, and link presence by state or permissions, while also testing action-executing endpoints independently. This approach protects the hypermedia contract that clients actually rely on.

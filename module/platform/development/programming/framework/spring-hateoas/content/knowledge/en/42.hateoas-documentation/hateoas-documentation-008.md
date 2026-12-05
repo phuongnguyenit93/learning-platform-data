@@ -1,68 +1,68 @@
-# Tài liệu migration
+# Migration Documentation
 
-## Mục tiêu
+## Objectives
 
-Nâng cấp Spring HATEOAS không chỉ là đổi version của một dependency. Mỗi major release có thể thay đổi API Java, package, cách đăng ký hypermedia media type, tích hợp Spring Boot, Jackson và cả định dạng representation được gửi tới client. Nếu chỉ sửa code cho biên dịch, ứng dụng vẫn có thể gặp lỗi runtime hoặc làm thay đổi hợp đồng HAL mà client đang sử dụng.
+Upgrading Spring HATEOAS is more than changing a dependency version. Each major release can change Java APIs, packages, how hypermedia media types are registered, Spring Boot integration, Jackson, and even the representation format sent to clients. If you only fix code so it compiles, the application may still encounter runtime errors or alter the HAL contract that clients rely on.
 
-Tài liệu migration giúp xác định những thay đổi giữa phiên bản nguồn và phiên bản đích, phân loại phần cần sửa và chọn thứ tự nâng cấp an toàn. Với Spring HATEOAS, cần đọc tài liệu của chính thư viện cùng migration guide của Spring Boot, Spring Framework, Jackson và các release notes liên quan.
+Migration documentation helps identify changes between the source version and target version, categorize what needs updating, and choose a safe upgrade order. For Spring HATEOAS, read the library's own documentation alongside the migration guides for Spring Boot, Spring Framework, Jackson, and related release notes.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn đúng tài liệu cho phiên bản nguồn và phiên bản đích.
-- Phân biệt migration guide, release notes, Javadocs và security advisories.
-- Áp dụng các thay đổi API lớn từ Spring HATEOAS 0.x sang 1.0.
-- Nhận diện các thay đổi nền tảng khi chuyển sang Spring HATEOAS 3.x.
-- Lập kế hoạch nâng cấp theo từng lớp dependency và API.
-- Kiểm thử lại representation, links, affordances và client traversal sau migration.
+- Select the right documentation for your source and target versions.
+- Distinguish migration guides, release notes, Javadocs, and security advisories.
+- Apply major API changes from Spring HATEOAS 0.x to 1.0.
+- Recognize platform-level changes when moving to Spring HATEOAS 3.x.
+- Plan an upgrade by dependency and API layer.
+- Re-test representations, links, affordances, and client traversal after migration.
 
-## Migration documentation gồm những gì?
+## What does migration documentation include?
 
-Không có một tài liệu duy nhất mô tả mọi thay đổi của toàn bộ hệ Spring. Hãy dùng từng loại tài liệu cho một câu hỏi cụ thể:
+There is no single document describing every change across the entire Spring ecosystem. Use each type of document for a specific question:
 
-| Tài liệu | Câu hỏi cần trả lời | Khi nào cần đọc |
+| Document | Question to answer | When to read |
 |---|---|---|
-| Migration guide | Phải đổi gì khi chuyển từ phiên bản cũ sang phiên bản mới? | Trước khi bắt đầu major upgrade. |
-| Release notes/changelog | Phiên bản cụ thể đã thêm, sửa hoặc loại bỏ điều gì? | Với từng minor và patch release. |
-| Javadocs | API hiện tại có method, constructor, package và contract nào? | Khi sửa code hoặc thay API deprecated. |
-| Spring Boot migration guide | Platform, starter, auto-configuration và properties thay đổi ra sao? | Khi nâng cấp Spring Boot cùng HATEOAS. |
-| Spring Framework migration guide | MVC, WebFlux, HTTP converters và các integration API thay đổi gì? | Khi đổi major của Spring Framework. |
-| Jackson migration guide | Mapper, package, module và serialization defaults thay đổi thế nào? | Khi nâng cấp Jackson 2 lên Jackson 3. |
-| Security advisories | Phiên bản nào bị ảnh hưởng và bản vá bắt đầu từ đâu? | Trước khi chọn version đích và trước khi phát hành. |
+| Migration guide | What must change when moving from an old version to a new version? | Before starting a major upgrade. |
+| Release notes/changelog | What did a specific version add, fix, or remove? | For every minor and patch release. |
+| Javadocs | Which methods, constructors, packages, and contracts exist in the current API? | When updating code or replacing deprecated APIs. |
+| Spring Boot migration guide | How do platform, starters, auto-configuration, and properties change? | When upgrading Spring Boot alongside HATEOAS. |
+| Spring Framework migration guide | What changed in MVC, WebFlux, HTTP converters, and integration APIs? | When changing major Spring Framework versions. |
+| Jackson migration guide | How do mappers, packages, modules, and serialization defaults change? | When upgrading Jackson 2 to Jackson 3. |
+| Security advisories | Which versions are affected and starting from which version is it patched? | Before choosing a target version and before releasing. |
 
-Tài liệu cần khớp với phiên bản đang dùng. Javadocs của phiên bản mới nhất có thể chứa API chưa tồn tại ở phiên bản đích của dự án. Tương tự, một release note của patch mới không thay thế migration guide cho major release.
+Documentation must match the version in use. Javadocs for the latest release may contain APIs that do not exist in your project's target version. Likewise, release notes for a recent patch do not replace the migration guide for a major release.
 
-## Xác định phiên bản nguồn và phiên bản đích
+## Identifying source and target versions
 
-Trước khi đọc migration guide, ghi lại các thông tin sau:
+Before reading migration guides, record the following details:
 
-- Spring Boot đang dùng và phiên bản maintenance hiện tại của nhánh đó.
-- Spring HATEOAS đang dùng.
-- Spring Framework và Spring Security được quản lý bởi BOM nào.
-- Java, Servlet container hoặc reactive runtime.
-- Jackson và các module serialization tùy chỉnh.
-- Các media type đang được công bố, chẳng hạn HAL, HAL-FORMS hoặc Problem Details.
-- Các API deprecated đang được sử dụng trong code.
+- Current Spring Boot version and the latest maintenance release on that branch.
+- Current Spring HATEOAS version.
+- Which BOM manages Spring Framework and Spring Security.
+- Java, Servlet container, or reactive runtime versions.
+- Jackson and custom serialization modules.
+- Advertised media types, such as HAL, HAL-FORMS, or Problem Details.
+- Deprecated APIs currently used in the codebase.
 
-Nếu dùng Spring Boot, ưu tiên để Spring Boot dependency management chọn các phiên bản tương thích. Tránh tự nâng riêng Spring HATEOAS hoặc Spring Framework vượt khỏi release train mà Boot đang quản lý. Nếu quản lý dependency trực tiếp, cần xác minh compatibility matrix của từng thành phần trước khi đổi version.
+If using Spring Boot, prefer letting Spring Boot dependency management select compatible versions. Avoid upgrading Spring HATEOAS or Spring Framework individually beyond the release train managed by Boot. If managing dependencies directly, verify each component's compatibility matrix before changing versions.
 
-Một lộ trình migration phải có cặp phiên bản rõ ràng, ví dụ:
+A migration path must have a clear version pair, for example:
 
 ~~~text
-Nguồn: Spring Boot 3.x + Spring HATEOAS 2.x
-Đích: Spring Boot 4.x + Spring HATEOAS 3.x
+Source: Spring Boot 3.x + Spring HATEOAS 2.x
+Target: Spring Boot 4.x + Spring HATEOAS 3.x
 ~~~
 
-Không suy ra rằng mọi ứng dụng dùng HATEOAS 2.x đều có cùng thay đổi. Một dự án có custom media type, Jackson module hoặc code dùng API deprecated sẽ cần nhiều bước hơn dự án chỉ dùng EntityModel và HAL mặc định.
+Do not assume every application on HATEOAS 2.x requires the exact same changes. A project with custom media types, Jackson modules, or code using deprecated APIs will require more steps than a project using only EntityModel and default HAL.
 
-## Thay đổi lớn từ Spring HATEOAS 0.x sang 1.0
+## Major changes from Spring HATEOAS 0.x to 1.0
 
-Spring HATEOAS 1.0 là một lần tái cấu trúc API lớn. Mục tiêu là dùng tên gọi phản ánh đúng representation model và tách rõ API phía server, phía client cùng phần triển khai media type.
+Spring HATEOAS 1.0 was a major API restructuring. Its goal was to use names that accurately reflect representation models and cleanly separate server-side APIs, client-side APIs, and media type implementations.
 
-### Đổi tên representation models
+### Renaming representation models
 
-Các kiểu cũ và kiểu thay thế:
+Old types and their replacements:
 
-| API 0.x | API từ 1.0 |
+| 0.x API | 1.0+ API |
 |---|---|
 | ResourceSupport | RepresentationModel |
 | Resource | EntityModel |
@@ -72,7 +72,7 @@ Các kiểu cũ và kiểu thay thế:
 | toResource(...) | toModel(...) |
 | toResources(...) | toCollectionModel(...) |
 
-Ví dụ, code cũ có thể khai báo:
+For example, old code might declare:
 
 ~~~java
 class OrderResource extends ResourceSupport {
@@ -80,7 +80,7 @@ class OrderResource extends ResourceSupport {
 }
 ~~~
 
-Sau khi migration:
+After migration:
 
 ~~~java
 import org.springframework.hateoas.RepresentationModel;
@@ -90,7 +90,7 @@ class OrderModel extends RepresentationModel<OrderModel> {
 }
 ~~~
 
-Với assembler, tên interface và method cũng thay đổi:
+For assemblers, interface and method names also changed:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -106,21 +106,21 @@ class OrderAssembler
 }
 ~~~
 
-Không chỉ thay tên class. Hãy tìm các generic type, return type, import và lời gọi method cũ trong toàn bộ source code, bao gồm test, custom serializer và client.
+Do not just rename classes. Search for old generic types, return types, imports, and method calls across the entire codebase, including tests, custom serializers, and clients.
 
-### Thay đổi package và tên API
+### Package and API name changes
 
-| API cũ | API mới hoặc vị trí mới |
+| Old API | New API or new location |
 |---|---|
-| LinkDiscoverer | Package client |
-| LinkBuilder | Package server |
-| EntityLinks | Package server |
-| ControllerLinkBuilder | Được chuyển vào server.mvc và deprecated; dùng WebMvcLinkBuilder |
+| LinkDiscoverer | client package |
+| LinkBuilder | server package |
+| EntityLinks | server package |
+| ControllerLinkBuilder | Moved to server.mvc and deprecated; use WebMvcLinkBuilder |
 | RelProvider | LinkRelationProvider |
 | String relation | LinkRelation |
-| VndError | Package mediatype.vnderror |
+| VndError | mediatype.vnderror package |
 
-Ví dụ tạo link trong Spring MVC:
+Example creating a link in Spring MVC:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -131,17 +131,17 @@ Link self = linkTo(methodOn(OrderController.class)
         .withSelfRel();
 ~~~
 
-Khi đổi từ RelProvider sang LinkRelationProvider, kiểm tra các interface tự triển khai. API mới trả LinkRelation thay cho String; các implementation và nơi tiêu thụ relation cần được điều chỉnh theo kiểu mới.
+When switching from RelProvider to LinkRelationProvider, check custom interface implementations. The new API returns LinkRelation instead of String; implementations and relation consumers must be adjusted for the new type.
 
-### RepresentationModel.getLinks() trả về Links
+### RepresentationModel.getLinks() returns Links
 
-Trong API mới, getLinks() trả về đối tượng Links thay vì List<Link>. Links cung cấp API để kết hợp, lọc và thao tác trên tập links. Nếu code cũ khai báo trực tiếp:
+In the new API, getLinks() returns a Links object instead of List<Link>. Links provides an API for combining, filtering, and operating on a set of links. If old code declared directly:
 
 ~~~java
 List<Link> links = model.getLinks();
 ~~~
 
-hãy chuyển sang dùng kiểu Links hoặc chuyển sang collection Java tại ranh giới cần thiết:
+migrate to using the Links type or convert to a Java collection at the required boundary:
 
 ~~~java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -151,74 +151,74 @@ Links links = model.getLinks();
 boolean hasSelf = links.hasLink(IanaLinkRelations.SELF);
 ~~~
 
-Không nên ép mọi nơi quay lại List<Link> nếu logic có thể dùng trực tiếp các phép toán của Links.
+Do not force every call site back to List<Link> if the logic can use Links operations directly.
 
-## Migration script cho bước 1.0
+## Migration script for the 1.0 step
 
-Tài liệu Spring HATEOAS 1.0 có cung cấp migration script để thay các import và static method references đã được di chuyển. Script được thiết kế để chạy từ application root và mặc định kiểm tra các file Java.
+The Spring HATEOAS 1.0 documentation provides a migration script to replace moved imports and static method references. The script is designed to run from the application root and inspects Java files by default.
 
-Script có thể giúp:
+The script can help:
 
-- Thay một số tên class cũ bằng tên mới.
-- Cập nhật import cho các API chuyển package.
-- Điều chỉnh một số static method references.
+- Replace certain old class names with new names.
+- Update imports for APIs that moved packages.
+- Adjust certain static method references.
 
-Script không bảo đảm sửa toàn bộ source code. Nó không thể tự hiểu mọi generic type, custom media type, logic nghiệp vụ hoặc hợp đồng JSON của ứng dụng.
+The script does not guarantee fixing the entire codebase. It cannot automatically understand every generic type, custom media type, business logic, or JSON contract of the application.
 
-Quy trình sử dụng an toàn:
+Safe usage workflow:
 
-1. Tạo branch migration và bảo đảm working tree sạch.
-2. Đọc hướng dẫn chính thức để lấy đúng script dành cho bước 0.x sang 1.0.
-3. Chạy script trong branch migration theo hướng dẫn của dự án.
-4. Xem toàn bộ diff, đặc biệt các import, generic type và method references.
-5. Sửa phần script không thể nhận diện.
-6. Biên dịch và chạy test trước khi tiếp tục nâng cấp các dependency khác.
+1. Create a migration branch and ensure a clean working tree.
+2. Read the official guide to obtain the exact script for the 0.x to 1.0 step.
+3. Run the script on the migration branch per project instructions.
+4. Review the entire diff, especially imports, generic types, and method references.
+5. Fix parts the script could not recognize.
+6. Compile and run tests before upgrading other dependencies.
 
-Không dùng script migrate-to-1.0.sh như một công cụ nâng cấp chung cho Spring HATEOAS 2.x hoặc 3.x. Nó chỉ giải quyết nhóm thay đổi được tài liệu 1.0 mô tả.
+Do not use the migrate-to-1.0.sh script as a general upgrade tool for Spring HATEOAS 2.x or 3.x. It only addresses the changes documented for 1.0.
 
-## Một số thay đổi trong giai đoạn phát triển 1.0
+## Notable changes during 1.0 development
 
-Nếu dự án từng dùng milestone hoặc release candidate, hãy đọc phần migration tương ứng giữa các bản pre-release. Ví dụ, tài liệu 1.0 RC1 ghi nhận:
+If a project previously used milestones or release candidates, read the corresponding migration notes between pre-releases. For example, 1.0 RC1 notes record:
 
-- Các API Link.andAffordance(...) nhận affordance details được chuyển sang Affordances. Cách xây dựng thủ công dùng Affordances.of(link).afford(...).
-- AffordanceModelFactory.getAffordanceModel(...) chuyển từ ResolvableType sang InputPayloadMetadata và PayloadMetadata. Custom media type implementation cần thích ứng.
-- HAL-FORMS điều chỉnh cách render các thuộc tính có giá trị mặc định theo specification, ví dụ có thể bỏ thuộc tính required=false thay vì render tường minh.
+- Link.andAffordance(...) APIs accepting affordance details were moved to Affordances. Manual construction uses Affordances.of(link).afford(...).
+- AffordanceModelFactory.getAffordanceModel(...) changed from ResolvableType to InputPayloadMetadata and PayloadMetadata. Custom media type implementations need to adapt.
+- HAL-FORMS adjusted how properties with default values are rendered per the specification, for instance omitting required=false instead of rendering it explicitly.
 
-Các thay đổi milestone/RC chỉ áp dụng khi phiên bản nguồn của bạn thực sự là milestone hoặc release candidate tương ứng. Không áp dụng chúng như một breaking change mới cho mọi ứng dụng đang chạy bản GA hiện tại.
+Milestone/RC changes only apply when your source version was actually the corresponding milestone or release candidate. Do not apply them as new breaking changes for applications already running GA releases.
 
-## Nâng cấp từ Spring HATEOAS 2.x lên 3.x
+## Upgrading from Spring HATEOAS 2.x to 3.x
 
-Tài liệu reference hiện hành vẫn giữ chương migration chi tiết cho 1.0; không có một chương migration tương tự bao quát mọi thay đổi từ 2.x lên 3.x. Với bước nâng cấp này, cần kết hợp release notes của Spring HATEOAS với migration guide của Spring Boot, Spring Framework và Jackson.
+The current reference documentation still retains the detailed migration chapter for 1.0; there is no equivalent single chapter covering every change from 2.x to 3.x. For this upgrade step, combine Spring HATEOAS release notes with the migration guides for Spring Boot, Spring Framework, and Jackson.
 
-Spring HATEOAS 3.x thuộc thế hệ nền tảng Spring Framework 7 và Jackson 3. Khi ứng dụng đi cùng Spring Boot 4, migration cần được xem là một lần nâng cấp platform đồng bộ:
+Spring HATEOAS 3.x belongs to the Spring Framework 7 and Jackson 3 platform generation. When an application pairs with Spring Boot 4, migration must be treated as a synchronized platform upgrade:
 
-| Thành phần | Điều cần rà soát |
+| Component | What to review |
 |---|---|
-| Spring Boot | Nâng theo hướng dẫn Boot 4; xem dependency management, module và starter mới. |
-| Spring Framework | Boot 4 yêu cầu Spring Framework 7.x nếu quản lý dependency trực tiếp. |
-| Java | Spring Boot 4 yêu cầu Java 17 trở lên. |
-| Servlet | Ứng dụng MVC cần container tương thích Servlet 6.1. |
-| Jackson | Spring Boot 4 dùng Jackson 3 làm mặc định; kiểm tra package và mapper customization. |
-| Spring HATEOAS | Chọn nhánh tương thích với Boot/Framework và dùng maintenance release đã vá. |
+| Spring Boot | Upgrade per the Boot 4 guide; review dependency management, modules, and new starters. |
+| Spring Framework | Boot 4 requires Spring Framework 7.x if managing dependencies directly. |
+| Java | Spring Boot 4 requires Java 17 or higher. |
+| Servlet | MVC applications require a Servlet 6.1 compatible container. |
+| Jackson | Spring Boot 4 uses Jackson 3 by default; inspect packages and mapper customization. |
+| Spring HATEOAS | Pick a branch compatible with Boot/Framework and use a patched maintenance release. |
 
-Không nâng riêng thư viện HATEOAS lên 3.x trong một ứng dụng vẫn đang cố định toàn bộ platform ở Spring Framework 6.x. Hãy kiểm tra dependency graph và release train trước khi thay version.
+Do not upgrade Spring HATEOAS alone to 3.x in an application still pinned to Spring Framework 6.x across the platform. Check the dependency graph and release train before changing versions.
 
-### Jackson 2 sang Jackson 3
+### Jackson 2 to Jackson 3
 
-Đây là một trong những thay đổi dễ ảnh hưởng đến code tùy chỉnh nhất. Jackson 3 chuyển phần lớn package và Maven group từ com.fasterxml.jackson sang tools.jackson. Ngoại lệ quan trọng là jackson-annotations vẫn giữ package com.fasterxml.jackson.annotation để tương thích.
+This is one of the changes most likely to affect custom code. Jackson 3 moves most packages and Maven group IDs from com.fasterxml.jackson to tools.jackson. An important exception is jackson-annotations, which retains the com.fasterxml.jackson.annotation package for compatibility.
 
-Một số điểm cần rà soát:
+Points to review:
 
-- Import ObjectMapper, JsonNode, serializers, deserializers và module classes.
-- Custom Jackson modules được đăng ký thủ công.
-- Các bean và customizer từng dựa trên Jackson2ObjectMapperBuilder.
-- Code tích hợp với message converters.
-- Test so sánh JSON bằng raw string.
-- Các default serialization thay đổi.
+- Imports for ObjectMapper, JsonNode, serializers, deserializers, and module classes.
+- Manually registered custom Jackson modules.
+- Beans and customizers previously built on Jackson2ObjectMapperBuilder.
+- Code integrating with message converters.
+- Tests comparing JSON as raw strings.
+- Changed serialization defaults.
 
-Trong hệ Spring Boot 4, JSON mapper được auto-configure theo Jackson 3. JsonMapper là kiểu mapper dành riêng cho JSON; cấu hình tùy chỉnh nên dùng JsonMapper.Builder và các customizer tương ứng của Spring Framework 7.
+In Spring Boot 4, JSON mappers are auto-configured for Jackson 3. JsonMapper is the JSON-specific mapper type; custom configuration should use JsonMapper.Builder and the corresponding Spring Framework 7 customizers.
 
-Ví dụ customizer theo cách mới:
+Example customizer in the new style:
 
 ~~~java
 import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer;
@@ -230,17 +230,17 @@ JsonMapperBuilderCustomizer jsonMapperCustomizer() {
 }
 ~~~
 
-Đoạn code minh họa cho ứng dụng dùng Spring Boot 4. Nếu ứng dụng không dùng Boot, cách cấu hình mapper phụ thuộc vào Jackson 3 và message converter mà Spring Framework 7 cung cấp.
+This snippet illustrates an application using Spring Boot 4. If an application does not use Boot, mapper configuration depends on Jackson 3 and the message converters provided by Spring Framework 7.
 
-Jackson 3 cũng thay đổi một số serialization defaults. Ví dụ, thứ tự property có thể được sắp xếp alphabetically và ngày giờ được serialize theo ISO-8601 thay vì dạng timestamp mặc định cũ. Các thay đổi này có thể làm snapshot test của HAL JSON khác đi dù logic tạo link không đổi.
+Jackson 3 also changes several serialization defaults. For example, property order may be sorted alphabetically and dates/times serialized as ISO-8601 instead of the old numeric timestamp default. These changes can make HAL JSON snapshot tests differ even when link-building logic has not changed.
 
-Nếu cần một giai đoạn chuyển tiếp, Spring Boot 4 có property spring.jackson.use-jackson2-defaults để đưa một số default của JsonMapper gần với Jackson 2 hơn. Đây là bước đệm, không nên xem là giải pháp thay thế cho việc kiểm tra và hoàn tất migration Jackson 3.
+If a transition period is needed, Spring Boot 4 offers the spring.jackson.use-jackson2-defaults property to bring some JsonMapper defaults closer to Jackson 2. This is a stepping stone and should not be treated as a substitute for testing and completing the Jackson 3 migration.
 
-### Module và starter của Spring Boot 4
+### Spring Boot 4 modules and starters
 
-Spring Boot 4 có thiết kế module nhỏ và tập trung hơn. Khi nâng cấp, rà soát dependency và starter thay vì giả định mọi module cũ vẫn được kéo vào theo cùng cách. Boot 4 cung cấp starter riêng cho Spring HATEOAS; kiểm tra starter đang dùng và các dependency transitively cần thiết.
+Spring Boot 4 features a smaller, more modular design. When upgrading, review dependencies and starters rather than assuming every old module is pulled in the same way. Boot 4 provides a dedicated starter for Spring HATEOAS; verify the starter in use and required transitive dependencies.
 
-Với ứng dụng Spring MVC dùng Spring Boot 4, starter là:
+For Spring MVC applications using Spring Boot 4, the starter is:
 
 ~~~gradle
 dependencies {
@@ -248,84 +248,84 @@ dependencies {
 }
 ~~~
 
-Starter này dành cho Spring MVC và không nên kết hợp với Spring WebFlux. Nếu ứng dụng dùng WebFlux, dùng dependency trực tiếp org.springframework.hateoas:spring-hateoas cùng spring-boot-starter-webflux. Không thêm cả hai web stacks chỉ để lấy hypermedia support.
+This starter is for Spring MVC and should not be combined with Spring WebFlux. If the application uses WebFlux, depend directly on org.springframework.hateoas:spring-hateoas alongside spring-boot-starter-webflux. Do not include both web stacks just to obtain hypermedia support.
 
-Spring Boot auto-configuration đã đăng ký các thành phần HATEOAS thường cần, nên đa số ứng dụng không cần tự thêm @EnableHypermediaSupport. Nếu thêm annotation để kiểm soát cấu hình hypermedia thủ công, lưu ý rằng nó thay quyền cấu hình của Boot và có thể tắt JsonMapper customization được mô tả ở phần Jackson.
+Spring Boot auto-configuration already registers the commonly needed HATEOAS components, so most applications do not need to add @EnableHypermediaSupport manually. If adding the annotation for manual hypermedia control, note that it overrides Boot's configuration and may disable the JsonMapper customization described in the Jackson section.
 
-Nếu ứng dụng tự quản lý dependency thay vì dùng Boot starter/BOM, cần xác minh phiên bản Spring Framework, Spring HATEOAS, Jackson, Reactor và các thư viện liên quan tương thích với nhau. Không thêm các version override chỉ để ép build qua nếu chưa hiểu dependency conflict.
+If an application manages dependencies manually instead of using Boot starters/BOMs, verify that Spring Framework, Spring HATEOAS, Jackson, Reactor, and related libraries are mutually compatible. Do not add version overrides just to force a build to pass without understanding dependency conflicts.
 
-## Đọc release notes theo từng mốc
+## Reading release notes milestone by milestone
 
-Migration guide giúp lập kế hoạch cho thay đổi lớn. Release notes giúp phát hiện các thay đổi và bản vá ở từng maintenance release.
+Migration guides help plan major changes. Release notes help catch changes and fixes in individual maintenance releases.
 
-Tại thời điểm biên soạn 26/11/2026, trang release chính thức liệt kê Spring HATEOAS 3.1.3 là bản stable mới nhất và 3.2.0-RC1 là pre-release. Reference documentation hiện được publish ở phiên bản 3.1.2. Điều này cho thấy version của Javadocs/reference guide có thể chậm hơn một patch so với release mới nhất.
+As of November 26, 2026, the official release page lists Spring HATEOAS 3.1.3 as the latest stable release and 3.2.0-RC1 as a pre-release. Reference documentation is currently published at version 3.1.2. This shows that Javadocs/reference guide versions can lag one patch behind the newest release.
 
-Khi chọn version đích:
+When choosing a target version:
 
-1. Xác định nhánh tương thích với Spring Boot và Spring Framework của dự án.
-2. Chọn maintenance release mới nhất trong nhánh đó.
-3. Đọc release notes từ version nguồn tới version đích.
-4. Kiểm tra versioned reference documentation và Javadocs đúng phiên bản.
-5. Đọc security advisories của thư viện và dependency transitive.
-6. Chỉ dùng milestone/RC nếu có chủ đích thử nghiệm.
+1. Identify the branch compatible with the project's Spring Boot and Spring Framework versions.
+2. Select the latest maintenance release in that branch.
+3. Read release notes from the source version to the target version.
+4. Check versioned reference documentation and Javadocs matching the exact version.
+5. Read security advisories for the library and transitive dependencies.
+6. Only use milestones/RCs when intentionally testing pre-releases.
 
-Không chọn bản pre-release cho production chỉ vì số version lớn hơn. Cũng không coi patch release chỉ là cập nhật dependency vô hại: patch có thể sửa serializer, parser, cache hoặc bảo mật.
+Do not pick a pre-release for production simply because its version number is higher. Also do not treat a patch release as a harmless dependency bump: patches can alter serializers, parsers, caches, or security behavior.
 
-### Ví dụ vì sao phải đọc security advisories
+### Example of why security advisories must be read
 
-Trong năm 2026, Spring HATEOAS công bố các bản vá cho những vấn đề ảnh hưởng đến một số maintenance releases, gồm lỗi xử lý deserialization của Collection+JSON/UBER và khả năng heap exhaustion do cache nội bộ không giới hạn. Các bản vá được công bố trong release line 3.0.4 và 2.5.3.
+In 2026, Spring HATEOAS published patches for issues affecting several maintenance releases, including Collection+JSON/UBER deserialization bugs and potential heap exhaustion from an unbounded internal cache. Patches were published in the 3.0.4 and 2.5.3 release lines.
 
-Ví dụ này nhấn mạnh rằng migration review cần kiểm tra cả security advisory, không chỉ compile errors hoặc API deprecation. Hãy mở advisory tương ứng để xác định chính xác các phiên bản bị ảnh hưởng và phiên bản đã vá; không suy rộng phạm vi từ một release line sang mọi nhánh.
+This example underscores that a migration review must check security advisories, not only compile errors or API deprecations. Open the corresponding advisory to determine the exact affected and patched versions; do not extrapolate scope from one release line to every branch.
 
-## Lập kế hoạch migration theo từng lớp
+## Planning migration by layer
 
-Một migration dễ kiểm soát khi chia thành các lớp độc lập:
+A migration is easier to control when broken into independent layers:
 
-| Lớp | Công việc | Kết quả cần có |
+| Layer | Work | Expected outcome |
 |---|---|---|
-| Dependency | Chọn BOM và phiên bản tương thích. | Dependency tree không có xung đột ngoài dự kiến. |
-| Source API | Thay API deprecated/removed, package và generic type. | Main source và test source biên dịch. |
-| Serialization | Kiểm tra Jackson, message converter và custom media type. | Representation được serialize đúng. |
-| Hypermedia contract | Kiểm tra relation, href, templates, embedded resources và affordances. | Client vẫn điều hướng được theo hợp đồng đã công bố. |
-| Runtime | Kiểm tra MVC/WebFlux, security, proxy và auto-configuration. | Application context khởi động và endpoint hoạt động. |
-| Security | Đọc advisories và nâng patch có bản vá. | Không còn dùng phiên bản nằm trong phạm vi ảnh hưởng. |
-| Operations | Kiểm tra log, metrics, startup diagnostics và deployment runtime. | Có thể vận hành và rollback nếu cần. |
+| Dependency | Select compatible BOM and versions. | Dependency tree has no unexpected conflicts. |
+| Source API | Replace deprecated/removed APIs, packages, and generic types. | Main and test sources compile. |
+| Serialization | Verify Jackson, message converters, and custom media types. | Representations serialize properly. |
+| Hypermedia contract | Verify relations, hrefs, templates, embedded resources, and affordances. | Clients still navigate according to the published contract. |
+| Runtime | Verify MVC/WebFlux, security, proxies, and auto-configuration. | Application context starts and endpoints function. |
+| Security | Read advisories and upgrade to patched releases. | No versions remain in affected ranges. |
+| Operations | Check logs, metrics, startup diagnostics, and deployment runtime. | Operable and able to roll back if needed. |
 
-Nâng cấp theo một thay đổi có thể kiểm chứng tại mỗi bước. Nếu đồng thời đổi Spring Boot, Spring Framework, Jackson, Spring Security và cấu trúc representation trong một commit lớn, rất khó xác định nguyên nhân khi test thất bại.
+Upgrade in one verifiable change per step. If you simultaneously change Spring Boot, Spring Framework, Jackson, Spring Security, and representation structures in a single massive commit, isolating root causes when tests fail becomes very difficult.
 
-## Checklist trước khi sửa code
+## Pre-code-change checklist
 
-- [ ] Ghi lại version nguồn và version đích của từng dependency.
-- [ ] Xác định ai quản lý version: Spring Boot BOM hay dependency management riêng.
-- [ ] Nâng ứng dụng lên maintenance release cuối của nhánh hiện tại trước khi đổi major.
-- [ ] Xử lý các deprecation warnings còn tồn tại.
-- [ ] Đọc migration guide của Spring HATEOAS và các framework nền.
-- [ ] Đọc release notes cho tất cả version nằm giữa nguồn và đích.
-- [ ] Kiểm tra security advisories và bản vá.
-- [ ] Lập danh sách custom media types, Jackson modules và custom link discoverers.
-- [ ] Lưu lại sample response hiện tại để so sánh hợp đồng.
+- [ ] Record source and target versions of every dependency.
+- [ ] Identify who manages versions: Spring Boot BOM or custom dependency management.
+- [ ] Upgrade the application to the latest maintenance release of the current branch before changing major versions.
+- [ ] Resolve any remaining deprecation warnings.
+- [ ] Read the migration guides for Spring HATEOAS and underlying frameworks.
+- [ ] Read release notes for all versions between source and target.
+- [ ] Check security advisories and patches.
+- [ ] Inventory custom media types, Jackson modules, and custom link discoverers.
+- [ ] Save current sample responses to compare contracts.
 
-## Checklist sau khi nâng cấp
+## Post-upgrade checklist
 
-- [ ] Main source và test source biên dịch.
-- [ ] Application context khởi động với cấu hình production tương đương.
-- [ ] Controller tạo đúng self link và relation.
-- [ ] Collection, pagination và search links giữ đúng URI template.
-- [ ] HAL single-link rendering và embedded relation đúng chính sách.
-- [ ] HAL-FORMS affordances và template properties không đổi ngoài dự kiến.
-- [ ] Problem Details giữ đúng media type và extension members.
-- [ ] Traverson hoặc client thực tế vẫn tìm link và đi theo relation.
-- [ ] Custom Jackson serializers/deserializers và media type modules hoạt động.
-- [ ] Security filters, forwarded headers và context path tạo đúng links.
-- [ ] Integration tests xác minh Content-Type, status và response body.
-- [ ] Security advisory không còn đánh dấu version đích là bị ảnh hưởng.
-- [ ] Theo dõi log startup để loại bỏ cảnh báo migration tạm thời.
+- [ ] Main and test sources compile.
+- [ ] Application context starts with production-equivalent configuration.
+- [ ] Controllers generate correct self links and relations.
+- [ ] Collection, pagination, and search links preserve URI templates.
+- [ ] HAL single-link rendering and embedded relations follow policy.
+- [ ] HAL-FORMS affordances and template properties do not change unexpectedly.
+- [ ] Problem Details retain correct media types and extension members.
+- [ ] Traverson or real clients still locate links and follow relations.
+- [ ] Custom Jackson serializers/deserializers and media type modules work.
+- [ ] Security filters, forwarded headers, and context paths produce valid links.
+- [ ] Integration tests verify Content-Type, status, and response body.
+- [ ] Security advisories no longer mark the target version as affected.
+- [ ] Monitor startup logs to remove temporary migration warnings.
 
-## Kiểm thử hợp đồng hypermedia sau migration
+## Testing hypermedia contracts after migration
 
-Không chỉ kiểm tra JSON có parse được. Client có thể phụ thuộc vào relation và semantics của link ngay cả khi URI cụ thể thay đổi.
+Do not merely check whether JSON parses. Clients may rely on link relations and semantics even when specific URIs change.
 
-Ví dụ một test hợp đồng HAL có thể xác minh:
+For example, a HAL contract test can verify:
 
 ~~~java
 mockMvc.perform(get("/api/orders/{id}", orderId)
@@ -336,49 +336,49 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
         .andExpect(jsonPath("$._links.self.href").exists());
 ~~~
 
-Với mỗi media type được hỗ trợ, hãy lưu sample response trước migration và so sánh có chủ đích sau migration. Không nên snapshot mọi byte nếu thứ tự JSON property không phải semantics của API. Thay vào đó, parse JSON rồi kiểm tra:
+For each supported media type, save pre-migration sample responses and compare intentionally after migration. Do not snapshot every byte if JSON property order is not part of API semantics. Instead, parse the JSON and verify:
 
-- Media type và HTTP status.
-- Tên relation và số lượng link.
-- Href, URI template và các biến được công bố.
-- Embedded relation và cấu trúc collection.
-- Affordance metadata và form properties.
-- Pagination metadata và filter được giữ trong self link.
+- Media type and HTTP status.
+- Relation names and link counts.
+- Hrefs, URI templates, and advertised variables.
+- Embedded relations and collection structure.
+- Affordance metadata and form properties.
+- Pagination metadata and filters preserved in self links.
 
-Các assertion cho relation ngoài self cần khớp hợp đồng của API cụ thể. Ví dụ, chỉ kiểm tra cancel nếu relation đó được công bố cho trạng thái và principal đang dùng trong fixture; không giả định mọi representation đều có cùng action links.
+Assertions for relations beyond self must match the specific API's contract. For example, only assert cancel if that relation is advertised for the state and principal used in the fixture; do not assume every representation carries the same action links.
 
-Thêm test traversal bắt đầu từ entry point rồi theo relation tới collection và item. Test này kiểm tra client thực sự dùng được hypermedia contract sau khi serializer hoặc link builder thay đổi.
+Add traversal tests starting from the entry point and following relations to collections and items. These tests verify clients can actually use the hypermedia contract after serializers or link builders change.
 
-## Các lỗi migration thường gặp
+## Common migration mistakes
 
-- **Chỉ đổi version dependency:** compile có thể thành công nhưng JSON hoặc links đã thay đổi; cần contract test.
-- **Dùng script 1.0 cho mọi lần nâng cấp:** script chỉ hỗ trợ các thay đổi được mô tả cho bước 0.x sang 1.0.
-- **Sửa import nhưng quên generic type:** các assembler và collection response có thể vẫn dùng kiểu cũ.
-- **Nâng Spring HATEOAS riêng lẻ:** dependency có thể không tương thích với Boot, Framework hoặc Jackson.
-- **Bỏ qua Jackson customizations:** custom serializer và message converter có thể không còn hoạt động sau khi đổi mapper.
-- **So sánh JSON raw string:** khác thứ tự property không nhất thiết là thay đổi semantics; parse JSON và kiểm tra cấu trúc.
-- **Chỉ chạy unit test assembler:** chưa xác minh MVC serialization, content negotiation và request context.
-- **Chỉ kiểm tra self link:** client còn phụ thuộc search, pagination, action links, embedded resources và affordances.
-- **Dùng bản RC trong production:** pre-release có thể còn thay đổi; chọn stable maintenance release phù hợp.
-- **Bỏ qua security advisory:** một version biên dịch và test qua vẫn có thể nằm trong phạm vi bị ảnh hưởng.
-- **Không chuẩn bị rollback:** luôn giữ dependency lock, artifact và cách triển khai có thể quay về phiên bản nguồn.
+- **Only changing dependency versions:** compilation may succeed while JSON or links changed; contract tests are needed.
+- **Using the 1.0 script for every upgrade:** the script only supports changes documented for 0.x to 1.0.
+- **Updating imports while forgetting generic types:** assemblers and collection responses may still use old types.
+- **Upgrading Spring HATEOAS in isolation:** dependencies may be incompatible with Boot, Framework, or Jackson.
+- **Ignoring Jackson customizations:** custom serializers and message converters may stop working after changing mappers.
+- **Comparing JSON as raw strings:** differing property order is not necessarily a semantic change; parse JSON and inspect structure.
+- **Running only assembler unit tests:** fails to verify MVC serialization, content negotiation, and request context.
+- **Checking only the self link:** clients also depend on search, pagination, action links, embedded resources, and affordances.
+- **Using RC versions in production:** pre-releases may still change; pick an appropriate stable maintenance release.
+- **Ignoring security advisories:** a version that compiles and passes tests can still fall within an affected range.
+- **Not preparing a rollback:** always preserve dependency locks, artifacts, and deployment steps to revert to the source version.
 
-## Quy trình migration đề xuất
+## Recommended migration workflow
 
-1. Chốt phiên bản nguồn, phiên bản đích và ma trận tương thích.
-2. Nâng phiên bản nguồn lên maintenance release mới nhất của nhánh hiện tại.
-3. Đọc migration guide, release notes, Javadocs và security advisories tương ứng.
-4. Chia thay đổi thành dependency, source API, serialization, hypermedia contract và runtime.
-5. Thay API deprecated/removed và package cũ theo đúng hướng dẫn.
-6. Nâng Spring Boot, Spring Framework, Jackson và Spring HATEOAS theo một release train tương thích.
-7. Chạy compile và unit tests sau mỗi nhóm thay đổi.
-8. Chạy integration tests và so sánh sample representations.
-9. Chạy client traversal tests và kiểm tra links trong môi trường gần production.
-10. Theo dõi startup diagnostics, log và security advisories trước khi phát hành.
+1. Lock down source version, target version, and compatibility matrix.
+2. Upgrade the source version to the latest maintenance release of the current branch.
+3. Read the corresponding migration guides, release notes, Javadocs, and security advisories.
+4. Separate changes into dependencies, source APIs, serialization, hypermedia contract, and runtime.
+5. Replace deprecated/removed APIs and old packages per the guides.
+6. Upgrade Spring Boot, Spring Framework, Jackson, and Spring HATEOAS along a compatible release train.
+7. Run compilation and unit tests after each group of changes.
+8. Run integration tests and compare sample representations.
+9. Run client traversal tests and verify links in a production-like environment.
+10. Review startup diagnostics, logs, and security advisories before releasing.
 
-Tài liệu migration là bản đồ để xác định thay đổi, không phải script tự động nâng cấp toàn bộ ứng dụng. Với Spring HATEOAS, hãy đặc biệt kiểm tra cả API Java và hợp đồng hypermedia mà client nhận được. Một migration hoàn tất khi ứng dụng chạy trên dependency set tương thích, response giữ đúng semantics và client vẫn khám phá được API qua links.
+Migration documentation is a map for identifying changes, not an automated script to upgrade an entire application. With Spring HATEOAS, pay close attention to both the Java API and the hypermedia contract clients receive. A migration is complete when the application runs on a compatible dependency set, responses preserve proper semantics, and clients can still discover the API through links.
 
-## Tài liệu tham khảo
+## References
 
 - Spring HATEOAS Reference Documentation, Migrating to Spring HATEOAS 1.0: https://docs.spring.io/spring-hateoas/docs/current/reference/html/#preface.migrating-to-1.0
 - Spring HATEOAS Release Notes: https://github.com/spring-projects/spring-hateoas/releases

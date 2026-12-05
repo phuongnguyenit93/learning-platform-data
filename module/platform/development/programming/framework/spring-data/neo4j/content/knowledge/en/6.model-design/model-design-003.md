@@ -1,21 +1,21 @@
-# Quan hệ có thuộc tính hay node trung gian?
+# Relationship with Properties or Intermediate Node?
 
-Trong mô hình đồ thị Neo4j, một mối liên hệ giữa hai thực thể có thể được biểu diễn trực tiếp bằng relationship có property, hoặc bằng một node trung gian đứng giữa hai hay nhiều thực thể. Hai cách đều hợp lệ, nhưng thể hiện hai ý nghĩa dữ liệu khác nhau. Chọn đúng cách giúp đồ thị dễ truy vấn, dễ ánh xạ bằng Spring Data Neo4j và phù hợp với vòng đời nghiệp vụ.
+In a Neo4j graph model, an association between two entities can be represented directly by a relationship with properties, or by an intermediate node standing between two or more entities. Both approaches are valid, but they express different data semantics. Choosing the right one makes the graph easier to query, easier to map with Spring Data Neo4j, and aligned with the business lifecycle.
 
-Với `SPRING_DATA_NEO4J`, framework hỗ trợ ánh xạ property của relationship qua `@RelationshipProperties`, `@TargetNode` và `@Relationship`. Khi bản thân mối liên hệ trở thành một thực thể có định danh, trạng thái và các mối quan hệ riêng, hãy mô hình hóa nó thành node được đánh dấu `@Node`. Bài học dùng ví dụ đăng ký khóa học để phân biệt hai trường hợp.
+With `SPRING_DATA_NEO4J`, the framework supports mapping relationship properties via `@RelationshipProperties`, `@TargetNode`, and `@Relationship`. When the association itself becomes an entity with its own identity, state, and relationships, model it as a node annotated with `@Node`. This lesson uses a course enrollment example to distinguish the two cases.
 
-## 1. Bắt đầu từ ý nghĩa của dữ liệu
+## 1. Start from the meaning of the data
 
-Giả sử hệ thống có hai thực thể `Student` và `Course`. Một sinh viên đăng ký một khóa học. Mối quan hệ đăng ký có thể chứa ngày đăng ký, trạng thái và điểm cuối khóa.
+Suppose the system has two entities: `Student` and `Course`. A student enrolls in a course. The enrollment association may include an enrollment date, status, and final score.
 
-Nếu các thông tin này chỉ mô tả mối liên hệ giữa sinh viên và khóa học, ta có thể đặt chúng trực tiếp lên relationship:
+If this information only describes the link between the student and the course, we can place it directly on the relationship:
 
 ```mermaid
 flowchart LR
     S[Student] -->|ENROLLED_IN\nenrolledAt, status, finalScore| C[Course]
 ```
 
-Nếu một lần đăng ký có mã riêng, có thể được duyệt bởi giảng viên, có thanh toán, chứng chỉ hoặc lịch sử xử lý, nó đã trở thành một đối tượng nghiệp vụ. Khi đó, dùng node `Enrollment`:
+If an enrollment instance has its own code, can be approved by an instructor, and has payments, certificates, or processing history, it has become a business object. In that case, use an `Enrollment` node:
 
 ```mermaid
 flowchart LR
@@ -25,13 +25,13 @@ flowchart LR
     E -->|ISSUED_CERTIFICATE| K[Certificate]
 ```
 
-Trong mô hình thứ hai, `Enrollment` có thể liên kết đến nhiều loại node khác và được truy vấn độc lập. Đây là khả năng mà một relationship đơn lẻ không cung cấp: relationship luôn nối đúng hai node và không thể trở thành đầu mút của một relationship khác.
+In the second model, `Enrollment` can link to many other node types and be queried independently. This is something a single relationship cannot provide: a relationship always connects exactly two nodes and cannot serve as an endpoint of another relationship.
 
-## 2. Dùng relationship có thuộc tính khi nào?
+## 2. When to use a relationship with properties?
 
-Neo4j relationship không chỉ biểu diễn việc hai node có liên kết. Nó có hướng, một loại relationship và có thể chứa các cặp key-value để mô tả cách hai node liên quan với nhau.
+A Neo4j relationship does more than indicate that two nodes are connected. It has a direction, a relationship type, and can hold key-value pairs describing how the two nodes relate to each other.
 
-Ví dụ:
+For example:
 
 ```cypher
 MATCH (s:Student {id: $studentId})
@@ -43,32 +43,32 @@ ON MATCH SET r.status = 'ACTIVE'
 RETURN s, r, c;
 ```
 
-Ở đây, `enrolledAt` và `status` mô tả mối liên hệ giữa một sinh viên và một khóa học. Không cần tạo node chỉ để chứa hai property này. Có thể bổ sung các thông tin khác như `role`, `since`, `weight`, `rating` hoặc `quantity` nếu chúng vẫn là thuộc tính của chính mối quan hệ.
+Here, `enrolledAt` and `status` describe the link between one student and one course. There is no need to create a node just to hold these two properties. You can add other details such as `role`, `since`, `weight`, `rating`, or `quantity` as long as they remain attributes of the relationship itself.
 
-Relationship có thuộc tính phù hợp khi:
+A relationship with properties fits well when:
 
-- Dữ liệu chỉ có ý nghĩa khi xét cùng hai đầu mút của relationship.
-- Mối liên hệ không cần được tham chiếu như một thực thể độc lập.
-- Không cần nối relationship đó với node khác.
-- Các thao tác chính là tạo, tìm và cập nhật mối liên hệ giữa hai node.
-- Truy vấn thường bắt đầu từ một đầu mút rồi đi qua relationship đến đầu mút còn lại.
+- The data is meaningful only when considered together with the two endpoints of the relationship.
+- The association does not need to be referenced as an independent entity.
+- There is no need to connect that relationship to another node.
+- The main operations are creating, finding, and updating the link between two nodes.
+- Queries typically start at one endpoint and traverse the relationship to the other endpoint.
 
-Một số ví dụ thường gặp:
+Some common examples:
 
-| Relationship | Property có thể đặt trên relationship |
+| Relationship | Properties that can live on the relationship |
 |---|---|
-| `ACTED_IN` giữa `Person` và `Movie` | `role`, `screenTime` |
-| `RATED` giữa `User` và `Product` | `score`, `ratedAt`, `comment` ngắn |
-| `WORKED_AT` giữa `Person` và `Company` | `startDate`, `endDate`, `jobTitle` |
-| `TRANSFERRED_TO` giữa hai `Account` | `amount`, `occurredAt`, `referenceCode` |
+| `ACTED_IN` between `Person` and `Movie` | `role`, `screenTime` |
+| `RATED` between `User` and `Product` | `score`, `ratedAt`, short `comment` |
+| `WORKED_AT` between `Person` and `Company` | `startDate`, `endDate`, `jobTitle` |
+| `TRANSFERRED_TO` between two `Account` nodes | `amount`, `occurredAt`, `referenceCode` |
 
-Đừng tự động biến mọi relationship có property thành node. Property là một phần tự nhiên của relationship trong mô hình property graph; việc có `startDate`, `endDate` hoặc `role` chưa đủ để kết luận cần node trung gian.
+Do not automatically turn every relationship that has properties into a node. Properties are a natural part of relationships in the property graph model; having `startDate`, `endDate`, or `role` alone is not enough to conclude that an intermediate node is needed.
 
-## 3. Ánh xạ relationship properties trong Spring Data Neo4j
+## 3. Mapping relationship properties in Spring Data Neo4j
 
-Spring Data Neo4j dùng `@RelationshipProperties` để ánh xạ property của relationship vào một lớp Java. Lớp này không phải node entity. Nó cần đúng một trường `@TargetNode` để chỉ node ở đầu còn lại của relationship và một ID nội bộ do framework quản lý để nhận diện relationship khi lưu.
+Spring Data Neo4j uses `@RelationshipProperties` to map a relationship's properties into a Java class. This class is not a node entity. It needs exactly one `@TargetNode` field pointing to the node at the other end of the relationship and an internal ID managed by the framework to identify the relationship when persisting.
 
-Ví dụ với `Student` đăng ký `Course`:
+Example with `Student` enrolling in `Course`:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -125,17 +125,17 @@ public class EnrollmentDetails {
 }
 ```
 
-Các điểm cần hiểu trong ví dụ:
+Key points to understand in the example:
 
-- `@Relationship(type = "ENROLLED_IN")` khai báo relationship mà collection `enrollments` đại diện. Hướng mặc định của Spring Data Neo4j là `OUTGOING`, tức từ `Student` đến `Course`.
-- `EnrollmentDetails` chứa các property được lưu trên relationship, không tạo thêm label hay node `EnrollmentDetails` trong Neo4j.
-- `@TargetNode` chỉ `Course`, là node đích của relationship trong ngữ cảnh này.
-- Trường `Long id` với `@Id @GeneratedValue` là ID nội bộ để Spring Data Neo4j theo dõi relationship khi ghi. Framework quản lý trường này; không dùng nó làm mã đăng ký nghiệp vụ hoặc tự gán giá trị.
-- Lớp `@RelationshipProperties` không được đánh dấu `@Node` và phải có đúng một trường `@TargetNode`.
+- `@Relationship(type = "ENROLLED_IN")` declares the relationship represented by the `enrollments` collection. Spring Data Neo4j's default direction is `OUTGOING`, i.e., from `Student` to `Course`.
+- `EnrollmentDetails` holds properties stored on the relationship; it does not create an `EnrollmentDetails` label or node in Neo4j.
+- `@TargetNode` points to `Course`, the target node of the relationship in this context.
+- The `Long id` field with `@Id @GeneratedValue` is an internal ID for Spring Data Neo4j to track the relationship during writes. The framework manages this field; do not use it as a business enrollment code or assign values to it manually.
+- A `@RelationshipProperties` class must not be annotated with `@Node` and must have exactly one `@TargetNode` field.
 
-Khi lưu `Student` cùng collection `enrollments`, Spring Data Neo4j dùng metadata để tạo hoặc cập nhật các relationship tương ứng. Entity `Course` ở đầu kia vẫn là node entity độc lập. Nếu cần tải các relationship cùng property, truy vấn phải trả về đủ phần đồ thị để converter ánh xạ.
+When saving `Student` along with its `enrollments` collection, Spring Data Neo4j uses metadata to create or update the corresponding relationships. The `Course` entity at the other end remains an independent node entity. If relationships need to be loaded along with their properties, the query must return enough of the graph for the converter to map them.
 
-Truy vấn relationship properties bằng Cypher:
+Querying relationship properties with Cypher:
 
 ```cypher
 MATCH (s:Student {id: $studentId})-[r:ENROLLED_IN]->(c:Course)
@@ -146,13 +146,13 @@ RETURN c.title AS courseTitle,
        r.finalScore AS finalScore;
 ```
 
-Ở đây, `r` là relationship nên có thể truy cập trực tiếp `r.status`, `r.enrolledAt` và `r.finalScore`. Không cần thêm một bước đi qua node trung gian.
+Here, `r` is a relationship, so you can access `r.status`, `r.enrolledAt`, and `r.finalScore` directly. There is no need for an extra hop through an intermediate node.
 
-## 4. Khi nào nên tạo node trung gian?
+## 4. When should you create an intermediate node?
 
-Node trung gian phù hợp khi mối liên hệ đã có danh tính hoặc vòng đời riêng. Ví dụ, một lần đăng ký khóa học có thể có mã đăng ký, được duyệt, bị hủy, thanh toán, cấp chứng chỉ và có lịch sử thay đổi trạng thái. Đây không còn chỉ là một property của cạnh giữa `Student` và `Course`.
+An intermediate node is appropriate when the association has its own identity or lifecycle. For example, a course enrollment may have an enrollment code, be approved or canceled, have payments, issue a certificate, and track status change history. This is no longer just a property on an edge between `Student` and `Course`.
 
-Mô hình Cypher:
+Cypher model:
 
 ```cypher
 MATCH (s:Student {id: $studentId})
@@ -166,7 +166,7 @@ CREATE (s)-[:HAS_ENROLLMENT]->
 RETURN s, e, c;
 ```
 
-Node `Enrollment` là đối tượng có thể được nhận diện bằng ID riêng. Nó cũng có thể kết nối với các thực thể khác:
+The `Enrollment` node is an object that can be identified by its own ID. It can also connect to other entities:
 
 ```cypher
 MATCH (e:Enrollment {id: $enrollmentId})
@@ -177,9 +177,9 @@ MERGE (e)-[:ISSUED_CERTIFICATE]->(k)
 RETURN e, i, k;
 ```
 
-Những mối liên hệ `APPROVED_BY` và `ISSUED_CERTIFICATE` gắn trực tiếp với lần đăng ký cụ thể. Nếu chỉ dùng relationship `ENROLLED_IN`, ta không thể nối một relationship đến `Instructor` hoặc `Certificate`; node `Enrollment` giải quyết việc đó bằng cách biến lần đăng ký thành một node có thể tham gia nhiều relationship.
+These `APPROVED_BY` and `ISSUED_CERTIFICATE` links attach directly to the specific enrollment instance. If you only used the `ENROLLED_IN` relationship, you could not connect a relationship to `Instructor` or `Certificate`; the `Enrollment` node solves that by turning the enrollment into a node capable of participating in multiple relationships.
 
-Trong Spring Data Neo4j, node trung gian được ánh xạ như entity bình thường:
+In Spring Data Neo4j, an intermediate node is mapped like a regular entity:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -220,7 +220,7 @@ public class Student {
 }
 ```
 
-Trong ví dụ, `Enrollment.id` là property ID do ứng dụng cấp. Có thể dùng UUID hoặc mã nghiệp vụ và tạo unique constraint cho label `Enrollment`:
+In the example, `Enrollment.id` is an application-assigned ID property. You can use a UUID or a business code and create a unique constraint on the `Enrollment` label:
 
 ```cypher
 CREATE CONSTRAINT enrollment_id_unique IF NOT EXISTS
@@ -228,13 +228,13 @@ FOR (e:Enrollment)
 REQUIRE e.id IS UNIQUE;
 ```
 
-Nếu `Enrollment` cần được quản lý độc lập qua repository, nó có thể là aggregate hoặc entity mà service tải, cập nhật trạng thái và lưu theo ID. Nó cũng có thể có thêm property như `paymentReference`, `cancelledAt`, `attemptNumber` hoặc liên kết đến `Payment`, `Instructor`, `Certificate` và `AuditEvent`.
+If `Enrollment` needs to be managed independently via a repository, it can be an aggregate or entity that a service loads, updates status on, and saves by ID. It can also hold additional properties such as `paymentReference`, `cancelledAt`, `attemptNumber`, or link to `Payment`, `Instructor`, `Certificate`, and `AuditEvent`.
 
-## 5. So sánh hai mô hình qua truy vấn
+## 5. Comparing the two models through queries
 
 ### Relationship properties
 
-Tìm các khóa học mà một sinh viên đang tham gia:
+Find the courses a student is currently enrolled in:
 
 ```cypher
 MATCH (s:Student {id: $studentId})-[r:ENROLLED_IN]->(c:Course)
@@ -243,11 +243,11 @@ RETURN c.id, c.title, r.enrolledAt, r.finalScore
 ORDER BY r.enrolledAt DESC;
 ```
 
-Truy vấn đi từ sinh viên qua một relationship đến khóa học. Các thuộc tính về lần đăng ký nằm ngay trên `r`.
+The query traverses from the student across a single relationship to the course. Attributes of the enrollment sit directly on `r`.
 
-### Node trung gian
+### Intermediate node
 
-Tìm các khóa học, trạng thái đăng ký và người duyệt:
+Find the courses, enrollment status, and approver:
 
 ```cypher
 MATCH (s:Student {id: $studentId})
@@ -261,30 +261,30 @@ RETURN e.id AS enrollmentId,
 ORDER BY e.enrolledAt DESC;
 ```
 
-Truy vấn có thêm một hop qua `Enrollment`, nhưng từ đây có thể mở rộng sang các nhánh liên quan đến thanh toán, chứng chỉ hoặc kiểm duyệt. Node trung gian tạo điểm neo để truy vấn một lần đăng ký cụ thể và các dữ liệu gắn với nó.
+The query adds one hop through `Enrollment`, but from here it can branch out to payment, certificate, or moderation details. The intermediate node creates an anchor to query a specific enrollment and the data attached to it.
 
-Khi đưa Cypher tùy chỉnh vào `@Query`, cần trả về các node và relationship mà kiểu kết quả cần ánh xạ. Với projection, hãy trả các cột có alias khớp với property của projection. Một truy vấn chạy đúng trong Neo4j Browser chưa chắc tự động dựng đủ entity graph nếu phần `RETURN` không cung cấp đủ dữ liệu.
+When putting custom Cypher into `@Query`, you must return the nodes and relationships that the result type needs to map. For projections, return columns with aliases matching the projection properties. A query that runs fine in Neo4j Browser will not necessarily reconstruct the full entity graph automatically if the `RETURN` clause does not supply enough data.
 
-## 6. Bảng quyết định
+## 6. Decision table
 
-| Câu hỏi thiết kế | Relationship có thuộc tính | Node trung gian |
+| Design question | Relationship with properties | Intermediate node |
 |---|---|---|
-| Mối liên hệ chỉ cần nối hai node? | Phù hợp | Có thể dùng nhưng tăng cấu trúc |
-| Thuộc tính chỉ mô tả cách hai node liên quan? | Phù hợp | Thường không cần |
-| Mối liên hệ có ID nghiệp vụ riêng? | Có thể có ID nội bộ phục vụ SDN, nhưng không phải entity độc lập | Phù hợp khi cần ID nghiệp vụ riêng |
-| Mối liên hệ cần được nối với node thứ ba? | Không thể nối relationship trực tiếp với node khác | Phù hợp |
-| Có vòng đời riêng như duyệt, hủy, thanh toán? | Phù hợp nếu chỉ là vài trạng thái đơn giản của cạnh | Phù hợp khi các trạng thái và bước xử lý thuộc về một đối tượng nghiệp vụ |
-| Cần truy vấn độc lập theo mã của mối liên hệ? | Thường phải đi qua hai đầu mút hoặc lọc relationship | Có thể `MATCH` trực tiếp node theo label và ID |
-| Cần tái sử dụng một đối tượng quan hệ trong nhiều ngữ cảnh? | Hạn chế | Phù hợp |
-| Muốn mô hình gọn và truy vấn đường đi ngắn? | Phù hợp | Có thêm node và hop |
+| Does the link only need to connect two nodes? | Fits well | Works, but adds structural overhead |
+| Do attributes only describe how the two nodes relate? | Fits well | Usually unnecessary |
+| Does the association have its own business ID? | Can have an internal ID for SDN, but is not an independent entity | Fits when a dedicated business ID is needed |
+| Does the association need to connect to a third node? | Cannot connect a relationship directly to another node | Fits well |
+| Does it have its own lifecycle like approval, cancellation, or payment? | Fits if it is just a few simple states on the edge | Fits when states and processing steps belong to a business object |
+| Do you need to query independently by the association's code? | Usually requires going through endpoints or filtering relationships | Can `MATCH` the node directly by label and ID |
+| Do you need to reuse one association object in multiple contexts? | Limited | Fits well |
+| Do you want a compact model and short query paths? | Fits well | Adds an extra node and hop |
 
-Một quy tắc thực hành hữu ích: nếu câu hỏi nghiệp vụ là “A liên quan với B như thế nào?”, property của relationship thường đủ. Nếu câu hỏi là “lần liên quan này là đối tượng gì, có mã nào, trạng thái nào, ai xử lý và nó nối với những gì khác?”, hãy xem xét node trung gian.
+A useful rule of thumb: if the business question is "How is A related to B?", relationship properties are usually enough. If the question is "What object is this association instance, what is its code, what is its status, who processed it, and what else does it connect to?", consider an intermediate node.
 
-## 7. Các trường hợp cần cân nhắc kỹ
+## 7. Cases that require careful thought
 
-### Quan hệ lặp giữa cùng hai node
+### Repeated relationships between the same two nodes
 
-Neo4j cho phép nhiều relationship cùng loại giữa một cặp node. Ví dụ một sinh viên có thể đăng ký lại cùng khóa học ở các học kỳ khác nhau. Nếu dùng relationship properties, phải xác định mỗi relationship đại diện cho lần đăng ký nào và đưa các thuộc tính phân biệt như `term` hoặc `attempt` vào pattern khi dùng `MERGE`:
+Neo4j allows multiple relationships of the same type between a pair of nodes. For example, a student can re-enroll in the same course across different terms. If using relationship properties, you must define what identifies each enrollment instance and include distinguishing properties such as `term` or `attempt` in the pattern when using `MERGE`:
 
 ```cypher
 MATCH (s:Student {id: $studentId})
@@ -295,46 +295,46 @@ ON CREATE SET r.enrolledAt = date(),
 RETURN r;
 ```
 
-Nếu lần đăng ký có mã riêng, cần được thanh toán, duyệt hoặc lưu lịch sử độc lập, node `Enrollment` thường diễn đạt rõ hơn. Dù chọn mô hình nào, phải xác định rõ tiêu chí phân biệt hai lần đăng ký để tránh `MERGE` vô tình dùng lại một lần cũ.
+If an enrollment has its own code, requires payment, approval, or independent history tracking, an `Enrollment` node usually expresses it more clearly. Whichever model you choose, clearly define the criteria that distinguish two enrollment instances so `MERGE` does not accidentally reuse an old one.
 
-### Nhiều bên tham gia một sự kiện
+### Multiple parties participating in one event
 
-Relationship trong Neo4j luôn nối đúng hai node. Nếu một sự kiện gắn với sinh viên, khóa học, giảng viên duyệt và chứng chỉ, một relationship không thể kết nối đồng thời cả bốn node. Node trung gian biểu diễn sự kiện đó và tạo các cạnh đến từng bên.
+A relationship in Neo4j always connects exactly two nodes. If an event involves a student, a course, an approving instructor, and a certificate, a single relationship cannot connect all four nodes simultaneously. An intermediate node represents that event and creates edges to each party.
 
-### Chia sẻ cùng một ngữ cảnh
+### Sharing the same context
 
-Nếu nhiều người cùng tham gia một sự kiện hoặc cùng nhận một nội dung, node trung gian cho phép lưu phần dữ liệu chung một lần và liên kết nhiều người đến cùng node. Điều này giúp tránh sao chép nội dung trên nhiều relationship và làm cho việc truy vấn các bên cùng tham gia dễ dàng hơn.
+If multiple people participate in the same event or receive the same content, an intermediate node lets you store the shared data once and link multiple people to the same node. This avoids duplicating content across many relationships and makes querying co-participants much easier.
 
-### Lịch sử và phiên bản
+### History and versioning
 
-Nếu cần lưu các phiên bản hoặc sự kiện thay đổi theo thời gian, node trung gian có thể đại diện từng sự kiện hoặc từng trạng thái, với các property thời gian và relationship nối thành chuỗi. Không nên ghi đè một property trạng thái duy nhất nếu nghiệp vụ yêu cầu truy vấn lại lịch sử.
+If you need to store versions or state-change events over time, intermediate nodes can represent each event or state, with temporal properties and relationships chained together. Avoid overwriting a single status property if the business requires querying historical states.
 
-## 8. Những lỗi thiết kế thường gặp
+## 8. Common design mistakes
 
-| Biểu hiện | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Tạo node trung gian cho mọi relationship có `since` hoặc `role` | Nhầm rằng relationship không thể có property | Đặt thuộc tính trực tiếp lên relationship nếu chúng chỉ mô tả mối liên hệ |
-| Dùng relationship cho một lần giao dịch có mã, thanh toán và phê duyệt | Mô hình hóa một đối tượng nghiệp vụ như cạnh đơn giản | Tạo node trung gian để quản lý ID, trạng thái và các liên kết liên quan |
-| Không truy vấn được sự kiện qua mã riêng | Sự kiện chỉ tồn tại dưới dạng relationship | Chuyển sang node trung gian nếu cần tra cứu độc lập theo mã |
-| `MERGE` tái sử dụng nhầm relationship cũ | Pattern không chứa thuộc tính phân biệt lần quan hệ | Xác định khóa của lần quan hệ hoặc dùng node trung gian có ID riêng |
-| Lưu relationship properties nhưng thiếu trường ID nội bộ | Lớp `@RelationshipProperties` chưa đáp ứng yêu cầu mapping của SDN | Thêm một trường `Long` với `@Id @GeneratedValue` theo cấu hình hiện hành |
-| `@TargetNode` không trỏ đúng đầu mút | Nhầm hướng relationship với phía sở hữu thuộc tính Java | Kiểm tra `direction` và ý nghĩa node đích trong ngữ cảnh ánh xạ |
-| Tải ra đồ thị lớn ngoài dự kiến | Khai báo cùng relationship hai chiều ở nhiều entity khiến SDN mở rộng đồ thị cần ánh xạ | Chỉ khai báo hướng sở hữu cần thiết và kiểm soát dữ liệu trong `RETURN` |
+| Creating an intermediate node for every relationship with `since` or `role` | Misconception that relationships cannot hold properties | Place attributes directly on the relationship if they only describe the connection |
+| Using a relationship for a transaction that has a code, payment, and approval | Modeling a business object as a simple edge | Create an intermediate node to manage ID, state, and related links |
+| Cannot query an event by its own code | The event exists only as a relationship | Switch to an intermediate node if independent lookup by code is needed |
+| `MERGE` accidentally reuses an old relationship | Pattern omits properties that distinguish association instances | Define a key for the association instance or use an intermediate node with its own ID |
+| Saving relationship properties without an internal ID field | `@RelationshipProperties` class does not meet SDN mapping requirements | Add a `Long` field with `@Id @GeneratedValue` per current configuration |
+| `@TargetNode` points to the wrong endpoint | Confusing relationship direction with the Java owning side | Check `direction` and the target node's meaning in the mapping context |
+| Loading an unexpectedly large graph | Declaring the same bidirectional relationship across many entities causes SDN to expand the mapped graph | Declare only the needed owning direction and control returned data in `RETURN` |
 
-Khi thiết kế, hãy bắt đầu từ câu hỏi nghiệp vụ và các truy vấn cần hỗ trợ. Vẽ node, relationship, property và hướng trước khi viết entity Java. Sau đó mới quyết định mối liên hệ là một relationship properties hay một node độc lập. Điều này tránh việc mô hình Java dẫn dắt sai cấu trúc đồ thị.
+When designing, start from business questions and the queries you need to support. Sketch nodes, relationships, properties, and directions before writing Java entities. Only then decide whether an association is a relationship-properties class or an independent node. This prevents the Java class model from driving the wrong graph structure.
 
-## 9. Tự kiểm tra
+## 9. Self-check
 
-1. Một relationship `WORKED_AT` có `startDate`, `endDate` và `jobTitle`. Khi nào các property này nên nằm trực tiếp trên relationship?
-2. Vì sao `@RelationshipProperties` cần một trường `@TargetNode`?
-3. Trong Spring Data Neo4j hiện đại, trường `Long` với `@Id @GeneratedValue` trong lớp relationship properties phục vụ mục đích gì?
-4. Nếu một lần đăng ký có mã riêng, người duyệt và chứng chỉ, vì sao node `Enrollment` phù hợp hơn một relationship đơn lẻ?
-5. Neo4j có cho phép nhiều relationship cùng loại giữa cùng hai node không? Khi dùng `MERGE`, cần phân biệt các lần quan hệ như thế nào?
-6. Tại sao khai báo relationship hai chiều trong nhiều entity có thể khiến Spring Data Neo4j tải một đồ thị lớn hơn dự kiến?
+1. A `WORKED_AT` relationship has `startDate`, `endDate`, and `jobTitle`. When should these properties live directly on the relationship?
+2. Why does `@RelationshipProperties` require a `@TargetNode` field?
+3. In modern Spring Data Neo4j, what purpose does a `Long` field with `@Id @GeneratedValue` serve in a relationship properties class?
+4. If an enrollment has its own code, approver, and certificate, why is an `Enrollment` node a better fit than a single relationship?
+5. Does Neo4j allow multiple relationships of the same type between the same two nodes? When using `MERGE`, how should different association instances be distinguished?
+6. Why can declaring bidirectional relationships across many entities cause Spring Data Neo4j to load a larger graph than expected?
 
-Khi mối liên hệ chỉ mô tả cách hai node kết nối, relationship có thuộc tính giữ đồ thị gọn và tự nhiên. Khi mối liên hệ có danh tính, vòng đời hoặc các kết nối riêng, node trung gian giúp mô hình hóa nó như một thực thể thực sự. Spring Data Neo4j hỗ trợ cả hai cách: `@RelationshipProperties` cho property của cạnh và `@Node`/`@Relationship` cho đối tượng trung gian.
+When an association only describes how two nodes connect, a relationship with properties keeps the graph compact and natural. When the association has its own identity, lifecycle, or separate connections, an intermediate node models it as a true entity. Spring Data Neo4j supports both approaches: `@RelationshipProperties` for edge properties and `@Node`/`@Relationship` for intermediate objects.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Metadata-based mapping: relationship properties](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)
 - [Spring Data Neo4j — `@RelationshipProperties` API](https://docs.spring.io/spring-data/neo4j/docs/current/api/org/springframework/data/neo4j/core/schema/RelationshipProperties.html)

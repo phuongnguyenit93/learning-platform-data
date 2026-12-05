@@ -1,18 +1,18 @@
-# Tìm, đếm và kiểm tra tồn tại qua QueryByExampleExecutor
+# Finding, Counting, and Checking Existence via QueryByExampleExecutor
 
-Bài học này thuộc chương **Query by Example** của module **SPRING_DATA_NEO4J**. Khi cần tìm node theo một tập điều kiện được tạo động từ dữ liệu đầu vào, Spring Data Neo4j hỗ trợ Query by Example (QBE). Thay vì viết một phương thức repository cho từng tổ hợp bộ lọc, ứng dụng tạo một object mẫu (probe), cấu hình `ExampleMatcher`, rồi gửi `Example` tới repository.
+This lesson belongs to the **Query by Example** chapter of the **SPRING_DATA_NEO4J** module. When you need to find nodes matching a set of conditions built dynamically from input data, Spring Data Neo4j supports Query by Example (QBE). Instead of writing a repository method for every filter combination, the application creates a sample object (probe), configures an `ExampleMatcher`, and passes an `Example` to the repository.
 
-`Neo4jRepository` đã kế thừa `QueryByExampleExecutor`, vì vậy repository thông thường có thể dùng trực tiếp các thao tác `findOne`, `findAll`, `count` và `exists`. Các thao tác này dùng cùng một `Example`, giúp việc tìm kiếm, đếm kết quả và kiểm tra sự tồn tại giữ chung quy tắc matching.
+`Neo4jRepository` already extends `QueryByExampleExecutor`, so a regular repository can directly use operations such as `findOne`, `findAll`, `count`, and `exists`. These operations use the same `Example`, allowing searching, counting results, and checking existence to share consistent matching rules.
 
-## 1. QBE gồm Probe, ExampleMatcher và Example
+## 1. QBE Consists of Probe, ExampleMatcher, and Example
 
-QBE có ba thành phần chính:
+QBE has three main components:
 
-- **Probe:** một instance domain entity chứa các giá trị muốn dùng làm điều kiện.
-- **ExampleMatcher:** quy định cách so khớp, ví dụ AND/OR, cách xử lý chuỗi, phân biệt chữ hoa chữ thường và các property cần bỏ qua.
-- **Example:** kết hợp probe và matcher thành đối tượng truy vấn bất biến.
+- **Probe:** a domain entity instance containing the values to use as criteria.
+- **ExampleMatcher:** defines how matching works, such as AND/OR, string handling, case sensitivity, and properties to ignore.
+- **Example:** combines the probe and matcher into an immutable query object.
 
-Ví dụ, ứng dụng có entity `Person`:
+For example, an application has a `Person` entity:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -43,43 +43,43 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-`Neo4jRepository<Person, String>` đã cung cấp `QueryByExampleExecutor<Person>`. Không cần khai báo lại interface này để sử dụng QBE.
+`Neo4jRepository<Person, String>` already provides `QueryByExampleExecutor<Person>`. You do not need to redeclare this interface to use QBE.
 
-Tạo probe chỉ chứa các điều kiện cần tìm:
+Create a probe containing only the criteria to search for:
 
 ```java
 import org.springframework.data.domain.Example;
 
 Person probe = new Person();
-probe.setCity("Hà Nội");
+probe.setCity("Hanoi");
 probe.setActive(true);
 
 Example<Person> example = Example.of(probe);
 ```
 
-Trong ví dụ này, các property có giá trị `null` được bỏ qua theo mặc định. Điều kiện tìm kiếm sẽ dựa trên `city` và `active`; `id` và `name` không tham gia nếu chúng đang là `null`.
+In this example, properties with `null` values are ignored by default. The search conditions will be based on `city` and `active`; `id` and `name` do not participate if they are `null`.
 
-## 2. Quy tắc mặc định của probe
+## 2. Default Probe Rules
 
-QBE xác định property nào tham gia điều kiện dựa trên giá trị của probe:
+QBE determines which properties participate in the condition based on the probe's values:
 
-| Giá trị trong probe | Mặc định |
+| Value in probe | Default |
 |---|---|
-| Reference property là `null` | Bỏ qua, không tạo điều kiện |
-| Reference property có giá trị | Dùng giá trị đó làm điều kiện so khớp |
-| String | So khớp theo quy tắc mặc định của store, thường là chính xác nếu không cấu hình matcher khác |
-| Kiểu số, ngày giờ, enum và kiểu không phải chuỗi | So khớp chính xác |
-| Primitive như `int`, `boolean` | Luôn có giá trị mặc định (`0`, `false`...) nên được đưa vào điều kiện, trừ khi bị ignore |
+| Reference property is `null` | Ignored, does not create a condition |
+| Reference property has a value | Uses that value as a matching condition |
+| String | Matched according to the store's default rule, usually exact unless another matcher is configured |
+| Numeric, temporal, enum, and non-string types | Exact match |
+| Primitives such as `int`, `boolean` | Always have a default value (`0`, `false`...), so they are included in the condition unless ignored |
 
-Đối với trường có thể không được cung cấp trong bộ lọc, nên ưu tiên wrapper như `Integer`, `Boolean` thay cho primitive. Ví dụ `Boolean active = null` có thể được bỏ qua; `boolean active` luôn có giá trị `false` nếu chưa được gán và vì thế có thể vô tình lọc theo `false`.
+For fields that might be omitted in a filter, prefer wrapper types such as `Integer` and `Boolean` instead of primitives. For example, `Boolean active = null` can be ignored; `boolean active` always has the value `false` if unassigned and may therefore accidentally filter by `false`.
 
-Nếu probe có ID, ID cũng là một property được so khớp. Khi muốn tìm theo các field nghiệp vụ và bỏ qua ID, hãy cấu hình `withIgnorePaths("id")`.
+If the probe has an ID, the ID is also a matched property. When you want to search by business fields and ignore the ID, configure `withIgnorePaths("id")`.
 
-Một probe không có điều kiện có thể tạo truy vấn rất rộng. Service nên xác thực đầu vào và bảo đảm người dùng cung cấp ít nhất một tiêu chí có ý nghĩa trước khi gọi `findAll`, `count` hoặc `exists`.
+A probe with no conditions can generate a very broad query. The service should validate input and ensure the user provides at least one meaningful criterion before calling `findAll`, `count`, or `exists`.
 
-## 3. matching() và matchingAny()
+## 3. matching() and matchingAny()
 
-`ExampleMatcher.matching()` là chế độ mặc định: tất cả các điều kiện có giá trị phải khớp (AND).
+`ExampleMatcher.matching()` is the default mode: all populated conditions must match (AND).
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matching()
@@ -88,9 +88,9 @@ ExampleMatcher matcher = ExampleMatcher.matching()
 Example<Person> example = Example.of(probe, matcher);
 ```
 
-Với `city = "Hà Nội"` và `active = true`, kết quả phải thỏa cả hai điều kiện.
+With `city = "Hanoi"` and `active = true`, results must satisfy both conditions.
 
-Nếu muốn chỉ cần một trong các điều kiện khớp (OR), dùng `matchingAny()`:
+If you only require one of the conditions to match (OR), use `matchingAny()`:
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matchingAny()
@@ -99,21 +99,21 @@ ExampleMatcher matcher = ExampleMatcher.matchingAny()
 Example<Person> example = Example.of(probe, matcher);
 ```
 
-Với cùng probe, kết quả có thể là người ở Hà Nội hoặc người có trạng thái active. `matchingAny()` tạo OR phẳng giữa các điều kiện được khai báo; nó không phải công cụ để xây dựng các nhóm logic phức tạp như `(city = 'Hà Nội' AND active = true) OR (city = 'Đà Nẵng' AND active = false)`.
+With the same probe, results can be people in Hanoi or people with active status. `matchingAny()` produces a flat OR across declared conditions; it is not a tool for building complex logic groups such as `(city = 'Hanoi' AND active = true) OR (city = 'Da Nang' AND active = false)`.
 
-## 4. Tùy chỉnh cách so khớp chuỗi
+## 4. Customizing String Matching
 
-`ExampleMatcher` cho phép cấu hình kiểu matching chung hoặc riêng từng property. Các chế độ chuỗi thường dùng gồm:
+`ExampleMatcher` lets you configure matching modes globally or per individual property. Common string modes include:
 
-| String matcher | Ý nghĩa |
+| String matcher | Meaning |
 |---|---|
-| `EXACT` | Giá trị bằng chính xác chuỗi probe |
-| `STARTING` | Giá trị bắt đầu bằng chuỗi probe |
-| `ENDING` | Giá trị kết thúc bằng chuỗi probe |
-| `CONTAINING` | Giá trị chứa chuỗi probe |
-| `REGEX` | So khớp theo biểu thức chính quy nếu store hỗ trợ |
+| `EXACT` | Value equals the probe string exactly |
+| `STARTING` | Value starts with the probe string |
+| `ENDING` | Value ends with the probe string |
+| `CONTAINING` | Value contains the probe string |
+| `REGEX` | Matches using a regular expression if supported by the store |
 
-Ví dụ tìm người có tên chứa `an`, không phân biệt hoa thường:
+Example finding people whose name contains `an`, case-insensitively:
 
 ```java
 import org.springframework.data.domain.Example;
@@ -129,7 +129,7 @@ ExampleMatcher matcher = ExampleMatcher.matching()
 Example<Person> example = Example.of(probe, matcher);
 ```
 
-Có thể cấu hình mặc định cho tất cả chuỗi:
+You can configure a default for all strings:
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matching()
@@ -138,7 +138,7 @@ ExampleMatcher matcher = ExampleMatcher.matching()
     .withIgnoreCase();
 ```
 
-Hoặc chỉ định cách so khớp cho từng property:
+Or specify how each property matches:
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matching()
@@ -147,31 +147,31 @@ ExampleMatcher matcher = ExampleMatcher.matching()
     .withMatcher("city", match -> match.exact());
 ```
 
-Thiết lập theo property có độ ưu tiên cao hơn thiết lập mặc định của matcher. Các chế độ chuỗi được hỗ trợ phụ thuộc store và phiên bản; đặc biệt cần kiểm tra regex và ignore-case trước khi dùng trong chức năng tìm kiếm chính thức.
+Per-property settings take precedence over the matcher's default settings. Supported string modes depend on the store and version; in particular, test regex and ignore-case before using them in production search features.
 
-## 5. Bỏ qua property và xử lý null
+## 5. Ignoring Properties and Handling Nulls
 
-`withIgnorePaths(...)` loại các field khỏi điều kiện ngay cả khi probe đang chứa giá trị:
+`withIgnorePaths(...)` excludes fields from the condition even when the probe holds a value:
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matching()
     .withIgnorePaths("id", "internalNote");
 ```
 
-Mặc định, property `null` không tham gia điều kiện. Nếu cần đưa null vào tiêu chí, có thể dùng `withIncludeNullValues()`:
+By default, `null` properties do not participate in the condition. If you need to include nulls in the criteria, you can use `withIncludeNullValues()`:
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matching()
     .withIncludeNullValues();
 ```
 
-Neo4j không lưu property có giá trị `null`; gán null trong Cypher có nghĩa là xóa property. Vì vậy, khi dùng `withIncludeNullValues()`, hãy kiểm tra semantics của việc so khớp property không tồn tại trong phiên bản SDN đang sử dụng. Không xem null như một giá trị chuỗi hoặc số được lưu trong node.
+Neo4j does not store properties with a `null` value; assigning null in Cypher means removing the property. Therefore, when using `withIncludeNullValues()`, verify the semantics of matching non-existent properties in your SDN version. Do not treat null as a string or numeric value stored on the node.
 
-Nếu yêu cầu nghiệp vụ cần phân biệt “không gửi field” với “muốn tìm node không có field”, một probe thông thường có thể chưa đủ rõ. Hãy biểu diễn ý định đó trong DTO tìm kiếm và chuyển thành matcher phù hợp, hoặc viết custom query để kiểm soát điều kiện `IS NULL` tường minh.
+If business logic needs to distinguish between "field not sent" and "want to find nodes missing this field", a plain probe may not be explicit enough. Represent that intent in a search DTO and translate it into the appropriate matcher, or write a custom query to control explicit `IS NULL` conditions.
 
-## 6. Tìm một kết quả bằng findOne
+## 6. Finding One Result with findOne
 
-`findOne(example)` trả về `Optional<S>`:
+`findOne(example)` returns `Optional<S>`:
 
 ```java
 import java.util.Optional;
@@ -183,24 +183,24 @@ if (person.isPresent()) {
 }
 ```
 
-Có hai trường hợp cần lưu ý:
+There are two cases to keep in mind:
 
-- Không có kết quả: trả `Optional.empty()`.
-- Có nhiều hơn một kết quả: ném `IncorrectResultSizeDataAccessException`.
+- No results: returns `Optional.empty()`.
+- More than one result: throws `IncorrectResultSizeDataAccessException`.
 
-Vì vậy, chỉ dùng `findOne()` khi tiêu chí được kỳ vọng xác định tối đa một entity. Nếu cần lấy một phần tử bất kỳ trong nhiều kết quả, hãy sắp xếp và giới hạn bằng fluent API `findBy(..., q -> q.first())`. Nếu nghiệp vụ yêu cầu tính duy nhất, hãy bảo vệ khóa bằng unique constraint trong Neo4j; không dựa vào `findOne()` để tạo ra tính duy nhất.
+Therefore, only use `findOne()` when the criteria are expected to identify at most one entity. If you need to fetch an arbitrary single element among multiple results, sort and limit using the fluent API `findBy(..., q -> q.first())`. If business logic requires uniqueness, protect the key with a unique constraint in Neo4j; do not rely on `findOne()` to enforce uniqueness.
 
-## 7. Tìm tất cả kết quả bằng findAll
+## 7. Finding All Results with findAll
 
-`findAll(example)` trả về danh sách entity phù hợp:
+`findAll(example)` returns a list of matching entities:
 
 ```java
 List<Person> people = personRepository.findAll(example);
 ```
 
-Nếu không có kết quả, danh sách rỗng được trả về. Không nên giả định thứ tự kết quả nếu không cung cấp `Sort`.
+If there are no results, an empty list is returned. Do not assume result ordering if no `Sort` is provided.
 
-Sắp xếp theo property của entity:
+Sorting by an entity property:
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -211,7 +211,7 @@ List<Person> people = personRepository.findAll(
 );
 ```
 
-Phân trang bằng `Pageable`:
+Paginating with `Pageable`:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -224,19 +224,19 @@ Page<Person> page = personRepository.findAll(
 );
 ```
 
-`Page` chứa nội dung của trang cùng metadata phân trang như số trang, kích thước và tổng số phần tử. Khi chỉ cần một cửa sổ dữ liệu mà không cần tổng số kết quả, cân nhắc `Slice` qua fluent API để tránh yêu cầu metadata tổng số không cần thiết.
+`Page` contains the page content along with pagination metadata such as page number, size, and total number of elements. When you only need a window of data without the total result count, consider `Slice` via the fluent API to avoid unnecessary total-count metadata queries.
 
-## 8. Đếm kết quả bằng count
+## 8. Counting Results with count
 
-`count(example)` trả về số entity phù hợp dưới dạng `long`:
+`count(example)` returns the number of matching entities as a `long`:
 
 ```java
 long totalPeople = personRepository.count(example);
 ```
 
-Đây là lựa chọn phù hợp khi màn hình cần tổng số kết quả, thống kê hoặc kiểm tra quy mô tập dữ liệu. Không nên gọi `findAll(example).size()` chỉ để đếm, vì cách đó phải tải các entity về ứng dụng trong khi chỉ cần một con số.
+This is the right choice when a screen needs the total result count, statistics, or dataset size checks. Do not call `findAll(example).size()` just to count, because that loads entities into the application when only a number is needed.
 
-Ví dụ service:
+Service example:
 
 ```java
 public long countPeopleInCity(String city) {
@@ -252,17 +252,17 @@ public long countPeopleInCity(String city) {
 }
 ```
 
-## 9. Kiểm tra tồn tại bằng exists
+## 9. Checking Existence with exists
 
-`exists(example)` trả về `boolean` cho biết có ít nhất một entity khớp điều kiện hay không:
+`exists(example)` returns a `boolean` indicating whether at least one entity matches the criteria:
 
 ```java
 boolean hasActivePeople = personRepository.exists(example);
 ```
 
-Đây là lựa chọn phù hợp khi chỉ cần quyết định có dữ liệu hay không, ví dụ kiểm tra trước khi hiển thị thông báo hoặc thực hiện một bước nghiệp vụ. Không cần tải danh sách chỉ để gọi `isEmpty()`.
+This is the right choice when you only need to decide whether data exists, such as checking before displaying a message or performing a business step. There is no need to load a list just to call `isEmpty()`.
 
-Ví dụ kiểm tra tên đã được sử dụng:
+Example checking whether a name is already in use:
 
 ```java
 public boolean nameAlreadyUsed(String name) {
@@ -276,13 +276,13 @@ public boolean nameAlreadyUsed(String name) {
 }
 ```
 
-Nếu đây là kiểm tra uniqueness trước khi tạo dữ liệu, vẫn cần unique constraint trong Neo4j để xử lý các yêu cầu đồng thời. Một lời gọi `exists()` rồi một lời gọi `save()` riêng biệt có thể gặp race condition nếu hai request cùng kiểm tra trước khi một request ghi dữ liệu.
+If this is a uniqueness check before creating data, you still need a unique constraint in Neo4j to handle concurrent requests. A separate `exists()` call followed by a `save()` call can encounter a race condition if two requests check before either writes data.
 
-## 10. Dùng fluent API findBy để tùy biến kết quả
+## 10. Using the Fluent API findBy to Customize Results
 
-`QueryByExampleExecutor` cung cấp `findBy(example, queryFunction)`. API này cho phép kết hợp điều kiện từ probe với sắp xếp, giới hạn, projection và kiểu kết quả.
+`QueryByExampleExecutor` provides `findBy(example, queryFunction)`. This API lets you combine conditions from the probe with sorting, limiting, projections, and result types.
 
-Lấy người đầu tiên theo tên tăng dần:
+Fetching the first person by ascending name:
 
 ```java
 Optional<Person> firstPerson = personRepository.findBy(
@@ -293,7 +293,7 @@ Optional<Person> firstPerson = personRepository.findBy(
 );
 ```
 
-Lấy tối đa 10 người:
+Fetching at most 10 people:
 
 ```java
 List<Person> firstTen = personRepository.findBy(
@@ -305,7 +305,7 @@ List<Person> firstTen = personRepository.findBy(
 );
 ```
 
-Đếm và kiểm tra tồn tại với cùng fluent query:
+Counting and checking existence with the same fluent query:
 
 ```java
 long total = personRepository.findBy(example, query -> query.count());
@@ -313,11 +313,11 @@ long total = personRepository.findBy(example, query -> query.count());
 boolean exists = personRepository.findBy(example, query -> query.exists());
 ```
 
-`findBy` cũng hỗ trợ `as(Projection.class)` để chọn kiểu kết quả và `project(...)` để giới hạn property được đọc. Các thao tác trung gian và kết thúc phải được gọi bên trong query function. Không trả chính đối tượng `FetchableFluentQuery` ra ngoài vì query object chỉ có hiệu lực trong lời gọi `findBy`.
+`findBy` also supports `as(Projection.class)` to choose the result type and `project(...)` to limit which properties are read. Intermediate and terminal operations must be called inside the query function. Do not return the `FetchableFluentQuery` object itself outside, because the query object is only valid within the `findBy` call.
 
-## 11. Kết hợp các thao tác trong service
+## 11. Combining Operations in a Service
 
-Một service có thể tạo `Example` một lần rồi dùng lại cho tìm kiếm, đếm và kiểm tra tồn tại:
+A service can create an `Example` once and reuse it for searching, counting, and checking existence:
 
 ```java
 import java.util.List;
@@ -398,49 +398,49 @@ public class PersonSearchService {
 }
 ```
 
-Trong ví dụ, mỗi phương thức tự xác định probe và các field cần bỏ qua. Với ứng dụng thực tế, có thể tách việc dựng `Example` thành một component hoặc factory để tránh lặp quy tắc matching giữa nhiều endpoint.
+In this example, each method defines its own probe and fields to ignore. In real applications, you can extract `Example` construction into a dedicated component or factory to avoid duplicating matching rules across multiple endpoints.
 
-## 12. Giới hạn của Query by Example
+## 12. Limitations of Query by Example
 
-QBE phù hợp với bộ lọc đơn giản được tạo từ giá trị probe. Nó không phải ngôn ngữ truy vấn tổng quát cho mọi biểu thức graph.
+QBE is suited for simple filters created from probe values. It is not a general-purpose query language for all graph expressions.
 
-- Không hỗ trợ nhóm điều kiện lồng nhau tùy ý như `(A AND B) OR (C AND D)`.
-- Hỗ trợ string matching phụ thuộc store; các kiểu không phải chuỗi thường được so khớp chính xác.
-- Không diễn đạt trực tiếp các toán tử nghiệp vụ tùy ý như `greater than`, `between`, tập `IN` phức tạp hoặc biểu thức tính toán.
-- Không thay thế truy vấn Cypher khi cần traversal nhiều hop, lọc trên relationship phức tạp, aggregation hoặc pattern graph đặc thù.
-- Property path lồng nhau có thể dùng để cấu hình matcher khi được mapping và store hỗ trợ, nhưng điều đó không đồng nghĩa QBE hỗ trợ mọi biểu thức logic trên graph lồng nhau.
+- It does not support arbitrary nested condition groups such as `(A AND B) OR (C AND D)`.
+- String matching support depends on the store; non-string types are typically matched exactly.
+- It does not directly express arbitrary business operators such as `greater than`, `between`, complex `IN` sets, or computed expressions.
+- It does not replace Cypher queries when multi-hop traversals, complex relationship filtering, aggregations, or specialized graph patterns are required.
+- Nested property paths can be used to configure matchers when supported by the mapping and store, but that does not mean QBE supports arbitrary logic expressions on nested graphs.
 
-Khi điều kiện vượt quá khả năng QBE, hãy dùng derived query method, `@Query` với Cypher hoặc Cypher DSL. Chọn công cụ theo độ phức tạp của điều kiện thay vì cố ép một probe biểu diễn toàn bộ logic nghiệp vụ.
+When conditions exceed QBE's capabilities, use derived query methods, `@Query` with Cypher, or the Cypher DSL. Choose the tool according to condition complexity rather than forcing a single probe to represent all business logic.
 
-## 13. Kiểm tra hiệu năng và tính đúng đắn
+## 13. Checking Performance and Correctness
 
-QBE giúp giảm mã tạo truy vấn, nhưng không tự bảo đảm truy vấn chạy nhanh. Khi triển khai:
+QBE reduces query-building code, but does not automatically guarantee fast queries. During implementation:
 
-1. Tạo index hoặc unique constraint cho property thường xuyên được tìm chính xác.
-2. Kiểm tra `EXPLAIN`/`PROFILE` nếu truy vấn dùng nhiều điều kiện hoặc lượng dữ liệu lớn.
-3. Cân nhắc tác động của `CONTAINING`, `ENDING`, regex và ignore-case; các kiểu tìm chuỗi này có thể tốn chi phí hơn tìm chính xác hoặc prefix.
-4. Dùng `exists(example)` khi chỉ cần boolean và `count(example)` khi chỉ cần số lượng.
-5. Dùng phân trang hoặc giới hạn khi danh sách kết quả có thể lớn.
-6. Xác thực probe để tránh một Example rỗng vô tình tìm quá rộng.
-7. Kiểm thử các trường hợp null, primitive mặc định, nhiều kết quả cho `findOne` và matcher OR.
+1. Create indexes or unique constraints on properties frequently queried with exact matches.
+2. Inspect `EXPLAIN`/`PROFILE` if the query uses many conditions or large datasets.
+3. Consider the cost of `CONTAINING`, `ENDING`, regex, and ignore-case; these string matching modes can be more expensive than exact or prefix searches.
+4. Use `exists(example)` when only a boolean is needed and `count(example)` when only a count is needed.
+5. Use pagination or limits when the result list may be large.
+6. Validate the probe to prevent an empty Example from unintentionally querying too broadly.
+7. Test null cases, default primitives, multiple results for `findOne`, and OR matchers.
 
-Một bài test nên tạo dữ liệu có nhiều tổ hợp `name`, `city` và `active`, sau đó xác nhận `findAll`, `count` và `exists` trên cùng Example trả kết quả nhất quán. Kiểm tra thêm `findOne` với 0, 1 và hơn 1 kết quả để xác nhận đúng hợp đồng ngoại lệ.
+A test suite should create data with multiple combinations of `name`, `city`, and `active`, then verify that `findAll`, `count`, and `exists` on the same Example return consistent results. Also test `findOne` with 0, 1, and more than 1 result to verify the exception contract.
 
-## 14. Nguyên tắc lựa chọn API
+## 14. API Selection Guidelines
 
-| Nhu cầu | API nên dùng | Kết quả |
+| Need | API to use | Result |
 |---|---|---|
-| Tìm đúng một entity, tối đa một kết quả | `findOne(example)` | `Optional<T>`; lỗi nếu có nhiều hơn một |
-| Tìm tất cả entity khớp | `findAll(example)` | Danh sách entity |
-| Tìm có sắp xếp | `findAll(example, sort)` | Danh sách đã sắp xếp |
-| Tìm theo trang | `findAll(example, pageable)` | `Page<T>` |
-| Đếm số entity khớp | `count(example)` | `long` |
-| Kiểm tra có ít nhất một entity | `exists(example)` | `boolean` |
-| Tùy biến sort, limit, projection hoặc kết quả | `findBy(example, queryFunction)` | Kiểu kết quả do fluent query quyết định |
+| Find exactly one entity, at most one result | `findOne(example)` | `Optional<T>`; throws if more than one |
+| Find all matching entities | `findAll(example)` | List of entities |
+| Find with sorting | `findAll(example, sort)` | Sorted list |
+| Find paginated | `findAll(example, pageable)` | `Page<T>` |
+| Count matching entities | `count(example)` | `long` |
+| Check if at least one entity exists | `exists(example)` | `boolean` |
+| Customize sort, limit, projection, or result | `findBy(example, queryFunction)` | Result type determined by fluent query |
 
-`QueryByExampleExecutor` giúp tái sử dụng cùng một bộ điều kiện cho nhiều nhu cầu: tìm một entity, lấy danh sách, đếm và kiểm tra tồn tại. Hãy xây dựng probe có chủ đích, cấu hình matcher rõ ràng và chọn đúng API theo kết quả cần trả. Khi điều kiện truy vấn trở nên phức tạp hoặc cần traversal graph chuyên sâu, chuyển sang Cypher sẽ giúp biểu đạt logic chính xác hơn.
+`QueryByExampleExecutor` lets you reuse the same set of conditions across multiple needs: finding one entity, retrieving a list, counting, and checking existence. Build probes intentionally, configure matchers clearly, and choose the right API for the expected result. When query conditions become complex or require deep graph traversal, switching to Cypher expresses the logic more accurately.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Query by Example](https://docs.spring.io/spring-data/neo4j/reference/query-by-example.html)
 - [Spring Data Neo4j – Neo4jRepository API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/repository/Neo4jRepository.html)

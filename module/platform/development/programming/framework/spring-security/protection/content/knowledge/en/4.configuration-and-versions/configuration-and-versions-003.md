@@ -1,13 +1,13 @@
-# Cấu hình theo bean thay cho các ví dụ kế thừa cấu hình cũ
+# Bean-Based Configuration Instead of Legacy Adapter Inheritance
 
-> **Chương:** Cấu hình và phiên bản  
+> **Chapter:** Configuration and Versions  
 > **Module:** `SPRING_SECURITY_HTTP_PROTECTION`  
-> **Phạm vi:** Cấu hình phòng vệ HTTP và trình duyệt trong Spring Security bằng các bean tường minh cho **Servlet / Spring MVC** và **Reactive / WebFlux**: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, session, xác thực và phân quyền.  
-> **Bối cảnh phiên bản:** `WebSecurityConfigurerAdapter` bị deprecate từ Spring Security **5.7** và bị loại bỏ ở **6.0**. Spring Security **7.x** yêu cầu sử dụng Lambda DSL trong cấu hình Java. Các ví dụ mới trong bài sử dụng phong cách cấu hình được tài liệu Spring Security hiện đại khuyến nghị.
+> **Scope:** Configuring HTTP and browser protection in Spring Security using explicit beans for **Servlet / Spring MVC** and **Reactive / WebFlux**: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, sessions, authentication, and authorization.  
+> **Version context:** `WebSecurityConfigurerAdapter` was deprecated in Spring Security **5.7** and removed in **6.0**. Spring Security **7.x** requires the Lambda DSL in Java configuration. The modern examples in this lesson follow the configuration style recommended by current Spring Security documentation.
 
-## 1. Vì sao phải thay lối kế thừa bằng cấu hình theo bean?
+## 1. Why replace inheritance with bean-based configuration?
 
-Nhiều bài hướng dẫn Spring Security cũ bắt đầu bằng:
+Many older Spring Security tutorials start with:
 
 ```java
 @Configuration
@@ -16,20 +16,20 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
 
     @Override
     protected void configure(HttpSecurity http) throws Exception {
-        // Chính sách bảo vệ URL, xác thực, CSRF, headers...
+        // URL protection policy, authentication, CSRF, headers...
     }
 
     @Override
     protected void configure(AuthenticationManagerBuilder auth)
             throws Exception {
-        // Nguồn user và phương thức xác thực...
+        // User source and authentication method...
     }
 }
 ```
 
-Đây là **minh họa mã lịch sử**: `WebSecurityConfigurerAdapter` không còn tồn tại trong các dòng Spring Security 6/7. Cố sao chép ví dụ trên vào dự án Spring Boot 3/4 thường làm ứng dụng không biên dịch được, hoặc khiến người học tìm cách thêm một phiên bản Security cũ vào classpath. Điều này gây rủi ro tương thích và duy trì bảo mật.
+This is a **historical code illustration**: `WebSecurityConfigurerAdapter` no longer exists in Spring Security 6/7. Copying the snippet above into a Spring Boot 3/4 project will usually fail to compile, or tempt developers into adding an old Spring Security version onto the classpath. That introduces compatibility and security maintenance risks.
 
-Phong cách hiện đại tổ chức cấu hình thành **các bean có trách nhiệm rõ ràng**:
+The modern style organizes configuration into **beans with clear responsibilities**:
 
 ```text
 ApplicationContext
@@ -40,68 +40,68 @@ ApplicationContext
     |      +-- URL authorization, CSRF, CORS
     |      +-- headers, CSP, HSTS, session, login
     |
-    +-- UserDetailsService bean              (Servlet, nếu dùng username/password)
-    +-- PasswordEncoder bean                 (nếu cần mã hóa/kiểm tra mật khẩu)
-    +-- AuthenticationProvider/Manager bean  (khi cần tùy chỉnh xác thực)
-    +-- CorsConfigurationSource bean         (nguồn chính sách CORS)
-    +-- WebSecurityCustomizer bean           (tùy chỉnh WebSecurity khi thật cần)
+    +-- UserDetailsService bean              (Servlet, if using username/password)
+    +-- PasswordEncoder bean                 (if password encoding/matching is needed)
+    +-- AuthenticationProvider/Manager bean  (when custom authentication is needed)
+    +-- CorsConfigurationSource bean         (CORS policy source)
+    +-- WebSecurityCustomizer bean           (WebSecurity customization when truly needed)
 
-Ứng dụng WebFlux tương ứng
+Corresponding WebFlux application
     |
     +-- SecurityWebFilterChain bean          (Reactive)
     |      +-- ServerHttpSecurity / Lambda DSL
-    +-- ReactiveUserDetailsService bean      (nếu dùng username/password)
+    +-- ReactiveUserDetailsService bean      (if using username/password)
     +-- PasswordEncoder bean
-    +-- ReactiveAuthenticationManager bean   (nếu cần)
+    +-- ReactiveAuthenticationManager bean   (if needed)
     +-- Reactive CorsConfigurationSource bean
 ```
 
-Các bean này do Spring quản lý thông qua dependency injection, nên có thể cấu hình, thay thế, kiểm thử và kết hợp chúng theo từng nhu cầu cụ thể. **Cấu hình theo bean không tự động làm chính sách an toàn hơn**: bạn vẫn phải xác định request nào được bảo vệ, ai được truy cập, cách giữ phiên và CSRF/CORS/headers có được áp dụng đúng hay không.
+These beans are managed by Spring via dependency injection, so you can configure, replace, test, and compose them according to specific needs. **Bean-based configuration does not automatically make a policy more secure**: you still must determine which requests are protected, who can access them, how sessions are retained, and whether CSRF/CORS/headers are properly applied.
 
-### Mục tiêu sau bài học
+### Learning outcomes
 
-- Phân biệt các điểm mở rộng cũ với bean tương ứng, tránh sử dụng API đã bị loại bỏ.
-- Viết cấu hình Servlet có `SecurityFilterChain`, nguồn xác thực và policy CORS rõ ràng.
-- Viết cấu hình Reactive có `SecurityWebFilterChain` và `ReactiveUserDetailsService`.
-- Hiểu khi nào cần `AuthenticationManager`, `AuthenticationProvider`, `WebSecurityCustomizer` và khi nào nên để framework cấu hình mặc định.
-- Giữ được bảo vệ CSRF, CORS, CSP/HSTS, HTTP firewall và session khi chuyển cấu hình.
-- Phát hiện lỗi do Spring Boot auto-configuration, nhiều filter chain, thứ tự matcher hoặc bean cấu hình trùng lặp.
+- Distinguish legacy extension points from their corresponding beans, avoiding removed APIs.
+- Write a Servlet configuration with a clear `SecurityFilterChain`, authentication source, and CORS policy.
+- Write a Reactive configuration with `SecurityWebFilterChain` and `ReactiveUserDetailsService`.
+- Understand when `AuthenticationManager`, `AuthenticationProvider`, and `WebSecurityCustomizer` are needed versus when to let the framework configure defaults.
+- Preserve CSRF, CORS, CSP/HSTS, HTTP firewall, and session protection during configuration migration.
+- Detect issues caused by Spring Boot auto-configuration, multiple filter chains, matcher ordering, or duplicate configuration beans.
 
-## 2. Ma trận chuyển đổi từ API cũ sang bean hiện đại
+## 2. Migration matrix from legacy APIs to modern beans
 
-| Cách cũ | Cách mới | Lưu ý về bảo mật |
+| Legacy approach | Modern approach | Security notes |
 | --- | --- | --- |
-| `extends WebSecurityConfigurerAdapter` | Lớp `@Configuration` thông thường, khai báo các `@Bean` | Không còn base class để override |
-| `configure(HttpSecurity http)` | `@Bean SecurityFilterChain filterChain(HttpSecurity http)` + `http.build()` | Đảm bảo toàn bộ URL cần bảo vệ có chain phù hợp |
-| `configure(WebSecurity web)` | `@Bean WebSecurityCustomizer` nếu thực sự cần | `web.ignoring()` bỏ qua **toàn bộ** Spring Security filter chain |
-| `configure(AuthenticationManagerBuilder auth)` với in-memory user | `@Bean UserDetailsService` / `InMemoryUserDetailsManager` | Không dùng password dạng plain text trong production |
-| `auth.jdbcAuthentication()` | `@Bean JdbcUserDetailsManager` hoặc repository/provider tùy chỉnh | Kiểm soát schema, password hashing, vòng đời tài khoản |
-| `auth.ldapAuthentication()` | Factory/provider/manager LDAP riêng | Không copy cấu hình LDAP cũ khi chưa kiểm tra API tương thích |
-| `authenticationManagerBean()` từ adapter | `@Bean AuthenticationManager` khi cần expose/tùy chỉnh | Không tạo nhiều authentication manager không rõ phạm vi |
-| `http.authorizeRequests().antMatchers(...)` | `http.authorizeHttpRequests(a -> a.requestMatchers(...))` | Cần rà soát matcher khi nâng phiên bản |
-| `http.formLogin().and().csrf()` | `http.formLogin(Customizer.withDefaults()).csrf(Customizer.withDefaults())` | Lambda DSL cần cho Spring Security 7 |
-| Cấu hình Reactive có `ServerHttpSecurity` | `@Bean SecurityWebFilterChain` | Dùng WebFlux API, không dùng `HttpSecurity` Servlet |
+| `extends WebSecurityConfigurerAdapter` | Plain `@Configuration` class declaring `@Bean` methods | No base class left to override |
+| `configure(HttpSecurity http)` | `@Bean SecurityFilterChain filterChain(HttpSecurity http)` + `http.build()` | Ensure all URLs needing protection have a matching chain |
+| `configure(WebSecurity web)` | `@Bean WebSecurityCustomizer` if truly necessary | `web.ignoring()` bypasses the **entire** Spring Security filter chain |
+| `configure(AuthenticationManagerBuilder auth)` with in-memory users | `@Bean UserDetailsService` / `InMemoryUserDetailsManager` | Never use plain-text passwords in production |
+| `auth.jdbcAuthentication()` | `@Bean JdbcUserDetailsManager` or custom repository/provider | Control schema, password hashing, and account lifecycle |
+| `auth.ldapAuthentication()` | Dedicated LDAP factory/provider/manager | Do not copy legacy LDAP configs without verifying API compatibility |
+| `authenticationManagerBean()` from adapter | `@Bean AuthenticationManager` when exposing/customizing is needed | Avoid creating multiple authentication managers with unclear scope |
+| `http.authorizeRequests().antMatchers(...)` | `http.authorizeHttpRequests(a -> a.requestMatchers(...))` | Review matchers carefully when upgrading versions |
+| `http.formLogin().and().csrf()` | `http.formLogin(Customizer.withDefaults()).csrf(Customizer.withDefaults())` | Lambda DSL is required in Spring Security 7 |
+| Reactive config with `ServerHttpSecurity` | `@Bean SecurityWebFilterChain` | Use WebFlux APIs, not Servlet `HttpSecurity` |
 
-**Quan trọng:** một số bài viết cũ giới thiệu `WebSecurityCustomizer` với `antMatchers`; đó là cú pháp lịch sử. Khi dùng Spring Security 6/7, ưu tiên sử dụng `requestMatchers` trong cấu hình phân quyền và **`permitAll()` cho tài nguyên công khai**. Không giữ lại một cách máy móc mã `web.ignoring()` của tài liệu cũ.
+**Important:** some older articles show `WebSecurityCustomizer` with `antMatchers`; that is historical syntax. In Spring Security 6/7, prefer `requestMatchers` in authorization configuration and **`permitAll()` for public resources**. Do not mechanically retain `web.ignoring()` snippets from legacy tutorials.
 
-## 3. Các mốc phiên bản cần nhớ
+## 3. Version milestones to remember
 
-| Mốc Spring Security | Hệ quả đối với cấu hình |
+| Spring Security milestone | Impact on configuration |
 | --- | --- |
-| **5.4** | Bắt đầu hỗ trợ xây dựng filter chain thông qua `@Bean SecurityFilterChain` |
-| **5.7** | `WebSecurityConfigurerAdapter` được đánh dấu deprecated, khuyến nghị chuyển sang cấu hình theo thành phần |
-| **6.0** | Adapter bị loại bỏ; cần bean thay thế và xử lý các thay đổi Java/Jakarta khi chuyển lên Spring Boot 3 |
-| **6.5** | Dòng chuẩn bị chuyển lên 7, nên xử lý các API deprecated và migration warnings |
-| **7.x** | Lambda DSL bắt buộc cho các API cấu hình Java; phải thay các chuỗi `.and()` và method cấu hình không tham số kiểu cũ |
+| **5.4** | Introduced support for building filter chains via `@Bean SecurityFilterChain` |
+| **5.7** | `WebSecurityConfigurerAdapter` marked deprecated; component-based configuration recommended |
+| **6.0** | Adapter removed; replacement beans required plus Java/Jakarta updates when moving to Spring Boot 3 |
+| **6.5** | Preparation line for 7; resolve deprecated APIs and migration warnings |
+| **7.x** | Lambda DSL mandatory for Java configuration APIs; legacy `.and()` chains and zero-arg config methods must be replaced |
 
-Nếu đang nâng dự án Spring Boot 2.7 → 3.x → 4.x, **chọn dòng Boot trước** và dùng các phiên bản Framework/Security do Boot quản lý. Không chữa lỗi thiếu `WebSecurityConfigurerAdapter` bằng cách thêm bản `spring-security-config` cũ trong ứng dụng đang dùng Boot/Framework mới. Nếu cần tính năng bảo vệ HTTP mới, hãy nâng tổ hợp Boot/Framework/Security có tương thích đã công bố.
+When upgrading a project from Spring Boot 2.7 → 3.x → 4.x, **choose the Boot line first** and use the Framework/Security versions managed by Boot. Do not work around the missing `WebSecurityConfigurerAdapter` by adding an older `spring-security-config` version to an app running a newer Boot/Framework. If you need newer HTTP protection features, upgrade the published compatible Boot/Framework/Security stack.
 
-## 4. Lối cũ: nhận diện các trách nhiệm trộn trong một adapter
+## 4. Legacy style: identifying mixed responsibilities in a single adapter
 
-Đoạn ví dụ sau thuộc phong cách **Spring Security 5.x cũ**, chỉ để đọc/di chuyển, **không dùng làm mẫu chạy với 6/7**:
+The following snippet follows the **legacy Spring Security 5.x style**—for reading/migration reference only, **not as a runnable pattern on 6/7**:
 
 ```java
-// LEGACY ONLY: không biên dịch với Spring Security 6/7.
+// LEGACY ONLY: does not compile with Spring Security 6/7.
 @Configuration
 @EnableWebSecurity
 class OldSecurityConfig extends WebSecurityConfigurerAdapter {
@@ -130,26 +130,26 @@ class OldSecurityConfig extends WebSecurityConfigurerAdapter {
 }
 ```
 
-Từ ví dụ này, tách hai trách nhiệm:
+From this example, separate two responsibilities:
 
-1. **Chính sách request:** phạm vi URL, quy tắc truy cập, login/logout, CSRF/CORS/headers, session → bean `SecurityFilterChain`.
-2. **Nguồn danh tính:** dữ liệu người dùng, cách mã hóa mật khẩu và xác thực → bean `UserDetailsService` / `PasswordEncoder` hoặc `AuthenticationProvider` / `AuthenticationManager` phù hợp.
+1. **Request policy:** URL scope, access rules, login/logout, CSRF/CORS/headers, sessions → `SecurityFilterChain` bean.
+2. **Identity source:** user data, password encoding, and credential verification → `UserDetailsService` / `PasswordEncoder` or appropriate `AuthenticationProvider` / `AuthenticationManager` beans.
 
-`{noop}` trong ví dụ cũ là chỉ báo mật khẩu không được hash, **không an toàn cho production**. Khi di chuyển, nâng phương thức lưu mật khẩu theo chính sách hiện tại, chẳng hạn `DelegatingPasswordEncoder` sử dụng thuật toán thích hợp. Di chuyển API là cơ hội kiểm tra lại các giả định về HTTP, chứ không chỉ thay tên class.
+`{noop}` in the legacy snippet marks an unhashed password and is **unsafe for production**. During migration, upgrade password storage to current policy, such as `DelegatingPasswordEncoder` using a proper hashing algorithm. Migrating APIs is also an opportunity to re-verify HTTP assumptions rather than merely renaming classes.
 
-## 5. Ví dụ Servlet hoàn chỉnh bằng bean
+## 5. Complete bean-based Servlet example
 
-Giả sử ứng dụng Spring MVC có các yêu cầu:
+Suppose a Spring MVC application has these requirements:
 
-- `GET /public/**` truy cập không đăng nhập.
-- `/admin/**` chỉ cho vai trò ADMIN.
-- Mọi endpoint còn lại yêu cầu người dùng đã xác thực.
-- Frontend ở `https://app.example.com` gọi backend bằng cookie/session; cần CORS allowlist và CSRF cho thao tác thay đổi trạng thái.
-- HTML sử dụng CSP giới hạn nguồn tài nguyên, và hệ thống chạy qua HTTPS.
+- `GET /public/**` is accessible without logging in.
+- `/admin/**` is restricted to the ADMIN role.
+- All remaining endpoints require an authenticated user.
+- A frontend at `https://app.example.com` calls the backend using cookies/sessions; CORS allowlist and CSRF protection for state-changing actions are needed.
+- HTML pages use a CSP restricting resource origins, and the system runs over HTTPS.
 
-Ví dụ dưới đây minh họa đủ các bean cơ bản. **Nguồn user in-memory và mật khẩu trong mã chỉ dùng cho lab**, cần thay bằng store được quản lý và secret riêng trong môi trường thực.
+The example below illustrates all the core beans. **The in-memory user source and hardcoded passwords are for lab use only**; replace them with a managed store and dedicated secrets in real environments.
 
-### 5.1. Bean `SecurityFilterChain` và policy HTTP
+### 5.1. `SecurityFilterChain` bean and HTTP policy
 
 ```java
 package com.example.security;
@@ -190,17 +190,17 @@ public class ServletSecurityConfig {
 }
 ```
 
-Đây là một **lớp cấu hình** chứ không kế thừa adapter. Spring inject `HttpSecurity` vào phương thức `@Bean`, còn phương thức trả về `SecurityFilterChain`. Các lambda gói từng nhóm chính sách; không dùng `.and()`.
+This is a plain **configuration class** rather than an adapter subclass. Spring injects `HttpSecurity` into the `@Bean` method, and the method returns a `SecurityFilterChain`. Lambdas wrap each policy group; `.and()` is not used.
 
-Điều cần kiểm tra sau khi chuyển:
+Things to verify after migrating:
 
-- `permitAll()` chỉ miễn **quy tắc authorization**; tài nguyên công khai vẫn đi qua security filters để nhận header, xử lý CSRF (nếu áp dụng) và các lớp bảo vệ khác.
-- `formLogin(Customizer.withDefaults())` bổ sung luồng xác thực biểu mẫu. Request đăng nhập POST yêu cầu CSRF token theo chính sách mặc định.
-- `cors(Customizer.withDefaults())` cần một nguồn CORS hợp lệ hoặc cấu hình tích hợp Spring MVC; nó không tự tạo allowlist.
-- CSP trong ví dụ chỉ phù hợp một ứng dụng có tài nguyên cùng origin; frontend có script/CDN/nonce phải thiết kế lại policy theo thực tế.
-- Spring Security mặc định quản lý một số header, trong đó có HSTS trên kết nối HTTPS; **CSP không được tự tạo mặc định**.
+- `permitAll()` only relaxes the **authorization rule**; public resources still pass through the security filters to receive headers, CSRF handling (where applicable), and other protections.
+- `formLogin(Customizer.withDefaults())` adds the form authentication flow. POST login requests require a CSRF token under the default policy.
+- `cors(Customizer.withDefaults())` requires a valid CORS source or Spring MVC CORS integration; it does not generate an allowlist by itself.
+- The CSP in the example only fits an app with same-origin assets; frontends with scripts, CDNs, or nonces must tailor the policy to actual requirements.
+- Spring Security manages several default headers, including HSTS over HTTPS connections; **CSP is not automatically generated by default**.
 
-### 5.2. Bean `CorsConfigurationSource` cho Servlet
+### 5.2. `CorsConfigurationSource` bean for Servlet
 
 ```java
 import java.util.List;
@@ -230,11 +230,11 @@ class ServletCorsConfig {
 }
 ```
 
-Khi sử dụng cookie qua origin khác nhau, frontend cũng phải gửi credentials đúng cách và cookie phải đáp ứng HTTPS/SameSite. Không cấu hình wildcard `*` cho `Access-Control-Allow-Origin` đồng thời bật `allowCredentials(true)`.
+When using cookies across origins, the frontend must also send credentials properly and cookies must satisfy HTTPS/SameSite rules. Never configure wildcard `*` for `Access-Control-Allow-Origin` while enabling `allowCredentials(true)`.
 
-Với Spring MVC, nếu **không khai báo nguồn CORS**, `http.cors(Customizer.withDefaults())` có thể dùng cấu hình CORS của MVC. Nếu có **nhiều** `CorsConfigurationSource`, Spring Security không thể luôn tự chọn nguồn; hãy cấu hình per-chain `cors(cors -> cors.configurationSource(source))` khi cần.
+With Spring MVC, if **no CORS source bean is declared**, `http.cors(Customizer.withDefaults())` can use MVC's CORS configuration. If there are **multiple** `CorsConfigurationSource` beans, Spring Security cannot always pick one automatically; configure per-chain `cors(cors -> cors.configurationSource(source))` when needed.
 
-### 5.3. Bean `UserDetailsService` và `PasswordEncoder`
+### 5.3. `UserDetailsService` and `PasswordEncoder` beans
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -256,7 +256,7 @@ class ServletIdentityConfig {
 
     @Bean
     UserDetailsService userDetailsService(PasswordEncoder passwordEncoder) {
-        // CHỈ DÀNH CHO LAB: không hard-code credential trong production.
+        // LAB ONLY: do not hardcode credentials in production.
         UserDetails user = User.withUsername("demo")
             .password(passwordEncoder.encode("change-me-in-lab"))
             .roles("USER")
@@ -272,23 +272,23 @@ class ServletIdentityConfig {
 }
 ```
 
-`InMemoryUserDetailsManager` là một triển khai `UserDetailsService`, cung cấp người dùng cho authentication provider được Spring Security thiết lập khi phù hợp. `DelegatingPasswordEncoder` quản lý việc đối chiếu mật khẩu theo mã định danh thuật toán, ví dụ `{bcrypt}...`. Ở môi trường thật, user store thường là database, LDAP, identity provider hoặc một nguồn chuyên dụng. Mật khẩu băm nên được quản lý bền vững, không tạo lại ngẫu nhiên theo mỗi lần khởi động nếu ứng dụng cần đăng nhập ổn định.
+`InMemoryUserDetailsManager` is a `UserDetailsService` implementation that supplies users to the authentication provider configured by Spring Security when appropriate. `DelegatingPasswordEncoder` handles password verification according to algorithm prefixes such as `{bcrypt}...`. In real environments, the user store is usually a database, LDAP, an identity provider, or a dedicated service. Password hashes should be persisted durably rather than regenerated randomly on every startup if stable logins are required.
 
-**Tách bean nguồn user không buộc phải tự tạo `AuthenticationManager`.** Với use case username/password cơ bản, Spring Security có thể tạo các thành phần xác thực cần thiết từ `UserDetailsService` và `PasswordEncoder`. Chỉ xuất bản manager/provider riêng khi có nhu cầu điều khiển cụ thể.
+**Separating the user-source bean does not force you to manually create an `AuthenticationManager`.** For standard username/password use cases, Spring Security can assemble the needed authentication components from `UserDetailsService` and `PasswordEncoder`. Only expose a custom manager/provider when you have a specific control requirement.
 
-## 6. Khi nào cần bean `AuthenticationManager` hoặc `AuthenticationProvider`?
+## 6. When do you need an `AuthenticationManager` or `AuthenticationProvider` bean?
 
-### 6.1. Phân biệt trách nhiệm
+### 6.1. Separating responsibilities
 
-| Thành phần | Làm gì? | Câu hỏi cần trả lời |
+| Component | What does it do? | Question it answers |
 | --- | --- | --- |
-| `UserDetailsService` | Tra cứu username, password hash, authorities | Người dùng là ai và có quyền gì? |
-| `PasswordEncoder` | Hash và kiểm tra mật khẩu | Mật khẩu nhập vào có khớp hash? |
-| `AuthenticationProvider` | Thực hiện một cơ chế xác thực | Cơ chế này có thể xác thực token này không? |
-| `AuthenticationManager` | Điều phối xác thực, thường qua nhiều provider | Kết quả xác thực cuối cùng là gì? |
-| `SecurityFilterChain` | Xử lý HTTP theo chain, gọi cơ chế xác thực và authorization thích hợp | Request được xử lý theo chính sách nào? |
+| `UserDetailsService` | Looks up username, password hash, and authorities | Who is the user and what authorities do they hold? |
+| `PasswordEncoder` | Hashes and verifies passwords | Does the supplied password match the stored hash? |
+| `AuthenticationProvider` | Executes a specific authentication mechanism | Can this mechanism authenticate this token? |
+| `AuthenticationManager` | Coordinates authentication, often across multiple providers | What is the final authentication result? |
+| `SecurityFilterChain` | Processes HTTP per chain, invoking the right auth and authorization | Which policy governs this request? |
 
-Nếu có API đăng nhập riêng cần gọi `AuthenticationManager.authenticate(...)` hoặc cần tùy biến provider, có thể khai báo bean rõ ràng:
+If you have a custom login endpoint that needs to call `AuthenticationManager.authenticate(...)` or you need custom provider wiring, you can declare the bean explicitly:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -316,12 +316,12 @@ class ExplicitAuthenticationConfig {
 }
 ```
 
-**Chỉ thêm đoạn này khi đã có nhu cầu dùng manager riêng và đã xác minh cơ chế nào đang sử dụng nó.** ProviderManager trên chỉ biết provider username/password; nếu ứng dụng cần OAuth2, SAML, MFA hoặc nhiều provider, phải thiết kế đúng thứ tự/hệ thống manager. Một bean manager tường minh cũng có thể làm auto-configuration username/password của Spring Boot thay đổi, vì vậy hãy quan sát dependency và flow xác thực thực tế.
+**Only add this when you actually need a custom manager and have verified what uses it.** The `ProviderManager` above only knows about a username/password provider; if the app needs OAuth2, SAML, MFA, or multiple providers, you must design the manager hierarchy and ordering properly. An explicit manager bean can also alter Spring Boot's username/password auto-configuration, so observe dependencies and actual authentication flows.
 
-Khi cần manager **riêng cho một chain**, Servlet API hỗ trợ thiết lập manager cục bộ:
+When a manager is needed **specifically for a single chain**, the Servlet API supports configuring a local manager:
 
 ```java
-// Trong @Bean SecurityFilterChain, với một AuthenticationManager phù hợp:
+// Inside @Bean SecurityFilterChain, with an appropriate AuthenticationManager:
 http
     .authenticationManager(apiAuthenticationManager)
     .authorizeHttpRequests(authorize -> authorize
@@ -330,32 +330,32 @@ http
     .httpBasic(Customizer.withDefaults());
 ```
 
-`apiAuthenticationManager` ở ví dụ là đối tượng đã được cấp/chọn rõ ràng. Không tự suy ra rằng mọi chain sẽ dùng cùng manager chỉ vì chúng nằm trong một lớp `@Configuration`.
+`apiAuthenticationManager` in this snippet is an explicitly provided/selected instance. Do not assume every chain shares the same manager simply because they reside in the same `@Configuration` class.
 
-### 6.2. Tránh tạo vòng phụ thuộc
+### 6.2. Avoiding circular dependencies
 
-Một lỗi migration thường gặp là khai báo bean `AuthenticationManager` rồi lại inject nó theo chu trình trong các bean cấu hình provider hoặc filter chain. Để tránh:
+A common migration pitfall is declaring an `AuthenticationManager` bean and then cyclically injecting it into provider or filter chain configuration beans. To prevent this:
 
-1. Xác định ai **tạo** provider/manager và ai chỉ **sử dụng** nó.
-2. Sắp xếp dependency một chiều: `UserDetailsService` + `PasswordEncoder` → provider → manager → chain/filter/client.
-3. Không kết hợp tùy tiện nhiều cách lấy manager toàn cục và cục bộ.
-4. Với authentication thực tế qua OAuth2 Resource Server hoặc OAuth2 Login, ưu tiên cơ chế chuyên dụng của Spring Security; không ép mọi trường hợp vào `DaoAuthenticationProvider`.
+1. Identify which bean **builds** the provider/manager and which beans only **consume** it.
+2. Keep dependencies unidirectional: `UserDetailsService` + `PasswordEncoder` → provider → manager → chain/filter/client.
+3. Do not mix multiple ways of obtaining global and local managers haphazardly.
+4. For real authentication via OAuth2 Resource Server or OAuth2 Login, prefer Spring Security's dedicated mechanisms; do not force every case into `DaoAuthenticationProvider`.
 
-## 7. Vì sao `WebSecurityCustomizer` không tương đương `permitAll()`?
+## 7. Why is `WebSecurityCustomizer` not equivalent to `permitAll()`?
 
-Đây là điểm dễ mất các lớp **HTTP protection** khi chuyển từ `configure(WebSecurity web)`.
+This is where **HTTP protection** layers are easily lost when migrating away from `configure(WebSecurity web)`.
 
-**Cấu hình cũ:**
+**Legacy configuration:**
 
 ```java
-// LEGACY ONLY: WebSecurityConfigurerAdapter và antMatchers đã lỗi thời.
+// LEGACY ONLY: WebSecurityConfigurerAdapter and antMatchers are obsolete.
 @Override
 public void configure(WebSecurity web) {
     web.ignoring().antMatchers("/assets/**");
 }
 ```
 
-**Đề xuất mới cho tài nguyên tĩnh công khai:**
+**Modern recommendation for public static assets:**
 
 ```java
 @Bean
@@ -370,12 +370,12 @@ SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
 
 | `permitAll()` | `web.ignoring()` |
 | --- | --- |
-| Request vẫn qua Spring Security filter chain | Request tương ứng **bỏ qua** Spring Security filter chain |
-| Có thể nhận security headers, CORS và các xử lý áp dụng trong chain | Không được Spring Security ghi headers hay áp chính sách trong chain |
-| Thường là lựa chọn phù hợp cho public/static URL | Chỉ cân nhắc cho trường hợp thật sự cần loại trừ hoàn toàn |
-| Authorization cho phép truy cập | Spring Security không tham gia xử lý request bị ignore |
+| Request still passes through the Spring Security filter chain | Matching request **bypasses** the Spring Security filter chain |
+| Can receive security headers, CORS, and other chain-level processing | Does not receive Spring Security headers or chain-level policies |
+| Usually the right choice for public/static URLs | Only consider when complete exclusion is genuinely required |
+| Authorization allows access | Spring Security does not participate in handling ignored requests |
 
-Nếu có use case thật sự cần tùy chỉnh `WebSecurity` (ví dụ cấu hình Servlet HTTP firewall), ta vẫn có thể đăng ký `WebSecurityCustomizer`:
+If you have a genuine use case for customizing `WebSecurity` (for example, configuring the Servlet HTTP firewall), you can still register a `WebSecurityCustomizer`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -394,15 +394,15 @@ WebSecurityCustomizer webSecurityCustomizer(
 }
 ```
 
-Hai method `@Bean` trên phải nằm trong lớp `@Configuration` của Servlet. **Ví dụ chỉ minh họa điểm mở rộng**: Spring Security đã cung cấp firewall mặc định; không cần tạo lại nếu không có yêu cầu riêng. Nếu cần nới một quy tắc URL nghiêm ngặt, hãy đánh giá nguy cơ bypass request matcher trước khi chỉnh `StrictHttpFirewall`.
+Both `@Bean` methods above must reside in a Servlet `@Configuration` class. **This example only illustrates the extension point**: Spring Security already provides a default firewall; do not recreate it unless you have custom requirements. If you need to relax a strict URL rule, assess the risk of request-matcher bypass before modifying `StrictHttpFirewall`.
 
-### Đừng dùng `web.ignoring()` để “sửa” lỗi 401/403
+### Never use `web.ignoring()` to "fix" 401/403 errors
 
-Request bị từ chối có thể do xác thực, phân quyền, CSRF, CORS hoặc security matcher. Đưa `/api/**` vào `web.ignoring()` sẽ khiến toàn bộ nhóm API không được Spring Security bảo vệ. Thay vào đó, tìm nguyên nhân và chỉnh từng chính sách cụ thể, đồng thời kiểm thử trường hợp truy cập trái phép.
+A rejected request may be caused by authentication, authorization, CSRF, CORS, or security matchers. Putting `/api/**` into `web.ignoring()` strips Spring Security protection from the entire API group. Instead, find the root cause and adjust the specific policy, while keeping tests for unauthorized access.
 
-## 8. Nhiều bean `SecurityFilterChain` và thứ tự kiểm tra
+## 8. Multiple `SecurityFilterChain` beans and evaluation order
 
-Một ứng dụng có thể có hai cơ chế HTTP, chẳng hạn API dùng HTTP Basic và website dùng form login. Phong cách bean cho phép thể hiện rõ từng chain:
+An application may serve two HTTP mechanisms, such as an API using HTTP Basic and a website using form login. Bean-based configuration expresses each chain explicitly:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -441,23 +441,23 @@ class MultipleChains {
 }
 ```
 
-**Bài học chính về matcher:**
+**Key matcher takeaways:**
 
-- `securityMatcher("/api/**")` quyết định **chain API có xử lý request hay không**.
-- `requestMatchers("/api/public/**")` quyết định quyền **bên trong chain API**.
-- `anyRequest()` chỉ bao phủ các request đã match chain hiện tại.
-- `@Order(1)` khiến chain API được xét trước; fallback không có `securityMatcher` nên bao phủ các request còn lại.
-- Nếu **không có chain nào match**, Spring Security không bảo vệ request đó. Đây có thể là lỗ hổng lớn khi chuyển từ adapter một chain sang nhiều bean.
+- `securityMatcher("/api/**")` decides **whether the API chain handles the request**.
+- `requestMatchers("/api/public/**")` decides permissions **inside the API chain**.
+- `anyRequest()` only covers requests that already matched the current chain.
+- `@Order(1)` ensures the API chain is evaluated first; the fallback chain has no `securityMatcher`, so it covers all remaining requests.
+- If **no chain matches**, Spring Security does not protect that request. This can become a major vulnerability when migrating from a single adapter to multiple beans.
 
-Một request chỉ đi qua **chain đầu tiên phù hợp**, không được tự động xử lý liên tiếp bởi mọi bean `SecurityFilterChain`. Những chính sách cần chung, như CSP/CORS, phải bảo đảm có mặt trong các chain tương ứng. Ví dụ phía trên tập trung vào phân luồng, chưa khai báo CORS/CSP riêng cho từng chain; production cần bổ sung theo mô hình client.
+A request only passes through the **first matching chain**, not sequentially through every `SecurityFilterChain` bean. Shared policies such as CSP/CORS must be explicitly ensured on each relevant chain. The example above focuses on routing split and does not yet declare chain-specific CORS/CSP; production configurations should add them per client model.
 
-**Lưu ý về login/logout endpoint:** nếu một chain chỉ match `/api/**` mà lại cấu hình `formLogin` mặc định ở chain đó, endpoint `/login` có thể không thuộc phạm vi chain. Hãy thiết kế login URL phù hợp hoặc đặt form login ở fallback chain.
+**Note on login/logout endpoints:** if a chain only matches `/api/**` yet configures default `formLogin` on that chain, `/login` may fall outside the chain's scope. Design a matching login URL or place form login in the fallback chain.
 
-## 9. Reactive: `SecurityWebFilterChain` là bean tương ứng
+## 9. Reactive: `SecurityWebFilterChain` is the corresponding bean
 
-WebFlux từ đầu dùng phong cách cấu hình `ServerHttpSecurity` và `SecurityWebFilterChain`; nó **không có** `WebSecurityConfigurerAdapter` của Servlet để kế thừa. Tuy nhiên, người học rất dễ sao chép ví dụ Servlet rồi cố ép sang Reactive.
+WebFlux has used `ServerHttpSecurity` and `SecurityWebFilterChain` from the beginning; it **never had** Servlet's `WebSecurityConfigurerAdapter` to extend. Even so, developers often copy Servlet snippets and try to force them into Reactive.
 
-Tạo ứng dụng WebFlux **độc lập** với ứng dụng MVC ở mục 5:
+Create a WebFlux application **separately** from the MVC application in section 5:
 
 ```java
 package com.example.security;
@@ -497,7 +497,7 @@ public class ReactiveSecurityConfig {
 }
 ```
 
-Khi cấu hình user/password trong Reactive, dùng `ReactiveUserDetailsService` thay cho `UserDetailsService` Servlet:
+When configuring username/password users in Reactive, use `ReactiveUserDetailsService` instead of Servlet's `UserDetailsService`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -519,7 +519,7 @@ class ReactiveIdentityConfig {
     @Bean
     MapReactiveUserDetailsService reactiveUsers(
             PasswordEncoder encoder) {
-        // CHỈ DÀNH CHO LAB: thay store và credential trong production.
+        // LAB ONLY: replace store and credentials in production.
         UserDetails user = User.withUsername("reactive-user")
             .password(encoder.encode("change-me-in-lab"))
             .roles("USER")
@@ -529,9 +529,9 @@ class ReactiveIdentityConfig {
 }
 ```
 
-Các lớp `ServletSecurityConfig`/`ServletIdentityConfig` và `ReactiveSecurityConfig`/`ReactiveIdentityConfig` là **hai ứng dụng ví dụ riêng biệt**. Không đăng ký tất cả trong cùng một Spring Boot context rồi kỳ vọng mọi request sẽ qua hai security stacks.
+The `ServletSecurityConfig`/`ServletIdentityConfig` and `ReactiveSecurityConfig`/`ReactiveIdentityConfig` classes belong to **two separate sample applications**. Do not register all of them inside a single Spring Boot context expecting every request to pass through both security stacks.
 
-### 9.1. Reactive CORS cần dùng đúng package
+### 9.1. Reactive CORS must use the right package
 
 ```java
 import java.util.List;
@@ -558,77 +558,77 @@ class ReactiveCorsConfig {
 }
 ```
 
-Cùng tên `UrlBasedCorsConfigurationSource` có hai package:
+Two packages share the same class name `UrlBasedCorsConfigurationSource`:
 
 - Servlet: `org.springframework.web.cors.UrlBasedCorsConfigurationSource`.
 - Reactive: `org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource`.
 
-Chúng không thay thế được cho nhau. Preflight CORS `OPTIONS` thường không có cookie nên phải được xử lý trước khi kiểm tra xác thực. Ngoài việc có bean, cần kiểm tra origin, method, header và credentials với request thật.
+They are not interchangeable. CORS `OPTIONS` preflight requests typically lack cookies and must be handled before authentication checks. Beyond declaring the bean, test origins, methods, headers, and credentials with real requests.
 
-### 9.2. Bean xác thực Reactive là thành phần riêng
+### 9.2. Reactive authentication beans are separate components
 
-Trong WebFlux, hệ thống có `ReactiveAuthenticationManager`, `ReactiveUserDetailsService`, `ServerSecurityContextRepository` và `WebSession`. Không đưa `AuthenticationManager` hoặc `HttpSession` của Servlet vào chain Reactive. Có thể cấu hình riêng một `ReactiveAuthenticationManager` cho API tùy chỉnh nếu cần, nhưng mẫu username/password cơ bản thường chỉ cần `ReactiveUserDetailsService` và `PasswordEncoder`.
+In WebFlux, you work with `ReactiveAuthenticationManager`, `ReactiveUserDetailsService`, `ServerSecurityContextRepository`, and `WebSession`. Do not put Servlet's `AuthenticationManager` or `HttpSession` into a Reactive chain. You can configure a dedicated `ReactiveAuthenticationManager` for a custom API if needed, though basic username/password setups usually only need `ReactiveUserDetailsService` and `PasswordEncoder`.
 
-Nếu ứng dụng dùng OAuth2 Resource Server hoặc Client, bean do Spring Boot tự tạo có thể thay đổi khi thêm các starter này. Đừng dựa vào giả định “Boot luôn sinh user mặc định” trong một ứng dụng đã cấu hình security theo bean.
+If the app uses OAuth2 Resource Server or Client, the beans auto-configured by Spring Boot may change when those starters are added. Do not rely on the assumption that "Boot always generates a default user" in an application with custom bean-based security.
 
-## 10. Spring Boot tự cấu hình những gì khi có bean tùy chỉnh?
+## 10. What does Spring Boot auto-configure when custom beans exist?
 
-Spring Boot tự cấu hình security khi starter Security nằm trên classpath, nhưng **các bean do lập trình viên khai báo làm thay đổi quy tắc tự cấu hình**.
+Spring Boot auto-configures security when the Security starter is on the classpath, but **developer-declared beans change the auto-configuration rules**.
 
-### Với Spring MVC / Servlet
+### For Spring MVC / Servlet
 
-- Nếu không có cấu hình tùy chỉnh, Boot cung cấp bảo vệ mặc định cho các URL và tài khoản phát triển sinh sẵn (phụ thuộc điều kiện auto-configuration).
-- Khi thêm bean `SecurityFilterChain`, Boot **lùi khỏi cấu hình web security mặc định**; từ đó phạm vi matcher, authentication entry point và quyền truy cập là trách nhiệm của cấu hình tự viết.
-- Việc thêm `SecurityFilterChain` **không tự động loại bỏ** cấu hình `UserDetailsService` mặc định.
-- Khi thêm bean `UserDetailsService`, `AuthenticationProvider` hoặc `AuthenticationManager`, auto-configuration nguồn user mặc định thường lùi lại; các module OAuth2/SAML2 cũng có thể khiến cấu hình user mặc định không được tạo.
-- Spring Boot Actuator có thể bị ảnh hưởng khi thay cấu hình mặc định. Đừng vô tình để endpoint vận hành nhạy cảm ở trạng thái `permitAll`.
+- With no custom configuration, Boot provides default URL protection and a generated development account (subject to auto-configuration conditions).
+- When a `SecurityFilterChain` bean is added, Boot **backs off from its default web security configuration**; matcher scope, authentication entry points, and access rules become your configuration's responsibility.
+- Adding a `SecurityFilterChain` **does not automatically remove** the default `UserDetailsService` configuration.
+- When a `UserDetailsService`, `AuthenticationProvider`, or `AuthenticationManager` bean is added, the default user-source auto-configuration typically backs off; OAuth2/SAML2 modules can also suppress creation of the default user.
+- Spring Boot Actuator can be affected when overriding defaults. Never accidentally leave sensitive operational endpoints in `permitAll`.
 
-### Với Spring WebFlux / Reactive
+### For Spring WebFlux / Reactive
 
-- Boot có `ReactiveWebSecurityAutoConfiguration` và `ReactiveUserDetailsServiceAutoConfiguration`.
-- Có thể tùy chỉnh luật truy cập bằng bean `SecurityWebFilterChain`; logic back-off của các auto-configuration Reactive có khác biệt so với Servlet.
-- Nếu có bean `ReactiveUserDetailsService` hoặc `ReactiveAuthenticationManager`, nguồn user Reactive mặc định lùi theo điều kiện của Boot.
-- Không suy diễn rằng chỉ cần khai báo một `SecurityWebFilterChain` là mọi bean Reactive Security mặc định đều bị vô hiệu. Hãy đọc **condition evaluation report** và kiểm tra chain đang chạy.
+- Boot provides `ReactiveWebSecurityAutoConfiguration` and `ReactiveUserDetailsServiceAutoConfiguration`.
+- Access rules can be customized via a `SecurityWebFilterChain` bean; Reactive auto-configuration back-off logic has differences compared to Servlet.
+- If a `ReactiveUserDetailsService` or `ReactiveAuthenticationManager` bean is present, the default Reactive user source backs off per Boot's conditions.
+- Do not infer that declaring one `SecurityWebFilterChain` disables every default Reactive Security bean. Read the **condition evaluation report** and verify which chain actually runs.
 
-**Sai lầm thường gặp:** sau khi thêm một `SecurityFilterChain` chỉ có `.securityMatcher("/api/**")`, các URL ngoài `/api/**` không còn được fallback chain bảo vệ. Cần khai báo một fallback chain hợp lý, thay vì tin rằng Boot sẽ tự sinh chain mặc định để lấp khoảng trống.
+**Common mistake:** after adding a `SecurityFilterChain` that only has `.securityMatcher("/api/**")`, URLs outside `/api/**` are no longer protected by a fallback chain. Declare an explicit fallback chain rather than assuming Boot will auto-generate a default chain to fill the gap.
 
-## 11. Đưa các lớp phòng vệ HTTP vào cấu hình theo bean
+## 11. Bringing HTTP protection layers into bean-based configuration
 
-Việc bỏ adapter không có nghĩa bỏ các tính năng bảo vệ. Về nguyên tắc, các policy phải được bảo toàn trên **mọi chain có liên quan**.
+Dropping the adapter does not mean dropping protection features. In principle, policies must be preserved across **all relevant chains**.
 
-### 11.1. CSRF: đừng bỏ qua khi chuyển sang bean
+### 11.1. CSRF: do not drop it when switching to beans
 
-CSRF giúp ngăn website độc hại khiến trình duyệt gửi yêu cầu thay đổi trạng thái bằng cookie/credential được trình duyệt tự gửi. Với session/form login, Spring Security thường **bật CSRF theo mặc định**.
+CSRF helps prevent malicious websites from causing a browser to send state-changing requests using credentials/cookies the browser attaches automatically. With sessions/form login, Spring Security normally **enables CSRF by default**.
 
 **Servlet:** 
 
 ```java
 http.csrf(Customizer.withDefaults());
 
-// Chỉ là một ngoại lệ có cơ sở: webhook dùng chữ ký độc lập,
-// không dựa vào cookie/session từ trình duyệt.
+// Only a justified exception: a webhook using an independent signature,
+// not relying on browser cookies/sessions.
 http.csrf(csrf -> csrf.ignoringRequestMatchers("/webhook/signed"));
 ```
 
-Đoạn thứ hai minh họa **một lựa chọn cấu hình thay thế** cho dòng thứ nhất; không cần đặt cả hai lời gọi liên tiếp trong cùng cấu hình. Ngoại lệ webhook cần xác minh chữ ký, timestamp và chống replay; CSRF exclusion không phải authentication.
+The second snippet illustrates **an alternative configuration choice** to the first line; you do not put both calls back to back in the same config. Webhook exclusions still require verifying signatures, timestamps, and replay protection; CSRF exclusion is not authentication.
 
-**Reactive:** `ServerHttpSecurity.csrf(Customizer.withDefaults())` có ý nghĩa tương ứng nhưng dùng CSRF repository và WebSession của Reactive. Cơ chế token cho SPA cần được thiết kế theo WebFlux, không bê nguyên `HttpSessionCsrfTokenRepository` của Servlet sang.
+**Reactive:** `ServerHttpSecurity.csrf(Customizer.withDefaults())` serves the corresponding role using Reactive's CSRF repository and `WebSession`. Token handling for SPAs should follow WebFlux patterns rather than copying Servlet's `HttpSessionCsrfTokenRepository`.
 
-**Chỉ cân nhắc tắt CSRF toàn chain** khi kiến trúc xác thực và threat model cho thấy không có credential dễ bị browser tự gửi. Ví dụ, một Bearer API thuần mà client tự gắn `Authorization` header có thể không cần CSRF; một REST API dùng cookie vẫn có nguy cơ.
+**Only consider disabling CSRF across an entire chain** when the authentication architecture and threat model show no browser-auto-sent credentials exist. For example, a pure Bearer API where clients explicitly attach the `Authorization` header may not need CSRF; a REST API using cookies still faces risk.
 
-### 11.2. CORS: cấu hình nguồn chính sách riêng với filter chain
+### 11.2. CORS: configuring the policy source separately from the filter chain
 
-Bean `CorsConfigurationSource` là một ví dụ rõ về lợi ích của cấu hình theo thành phần:
+The `CorsConfigurationSource` bean is a clear example of component-based configuration:
 
-- Bean nguồn CORS chứa origin/method/header/credentials được phép.
-- `SecurityFilterChain` hoặc `SecurityWebFilterChain` tích hợp xử lý CORS vào đường đi request.
-- Test HTTP kiểm chứng preflight hợp lệ có header đúng và origin lạ không được cho phép.
+- The CORS source bean holds allowed origins/methods/headers/credentials.
+- `SecurityFilterChain` or `SecurityWebFilterChain` integrates CORS processing into the request pipeline.
+- HTTP tests verify valid preflights receive proper headers and unknown origins are denied.
 
-**CORS không thay thế CSRF hoặc authorization**. Trình duyệt có thể gửi một số request cross-origin dù không được phép đọc response; vì vậy server vẫn phải kiểm tra user, quyền và CSRF ở nơi cần.
+**CORS does not replace CSRF or authorization**. Browsers may still send certain cross-origin requests even if they block JavaScript from reading the response; therefore, the server must still enforce user identity, permissions, and CSRF where needed.
 
-### 11.3. Security headers, CSP, HSTS và reverse proxy
+### 11.3. Security headers, CSP, HSTS, and reverse proxies
 
-Bean filter chain có thể cấu hình CSP riêng:
+A filter chain bean can configure CSP explicitly:
 
 ```java
 http.headers(headers -> headers
@@ -640,53 +640,53 @@ http.headers(headers -> headers
 );
 ```
 
-Header `Content-Security-Policy` **không có mặc định chung** được Spring Security áp sẵn. Các header mặc định khác có thể được Spring Security thêm, nhưng bạn vẫn phải kiểm tra request đi qua **đúng chain**. Một tài nguyên bị `web.ignoring()` sẽ không được chain Spring Security ghi thêm header.
+The `Content-Security-Policy` header **has no universal default** applied by Spring Security. Other default headers may be added by Spring Security, yet you still must verify requests pass through the **right chain**. Resources excluded via `web.ignoring()` will not receive headers written by the Spring Security chain.
 
-HSTS (`Strict-Transport-Security`) được sử dụng trên **HTTPS**; khi TLS được kết thúc ở reverse proxy, cần xác định cách Spring nhận forwarded scheme và quan sát response từ phía client public. Việc đặt `includeSubDomains` hoặc `preload` có ảnh hưởng rộng; chỉ chọn khi toàn bộ tên miền liên quan đáp ứng HTTPS.
+HSTS (`Strict-Transport-Security`) is used over **HTTPS**; when TLS terminates at a reverse proxy, check how Spring detects the forwarded scheme and inspect responses observed from the public client side. Setting `includeSubDomains` or `preload` has broad impact; only choose them once all related domains properly serve HTTPS.
 
-### 11.4. HTTP firewall khác với bean phân quyền
+### 11.4. HTTP firewall is distinct from authorization beans
 
-Ở Servlet, `StrictHttpFirewall` kiểm tra request có path/encoding bất thường trước khi các matcher phân quyền xử lý. `WebSecurityCustomizer` có thể tùy chỉnh WebSecurity/HTTP firewall, nhưng không phải nơi viết rule cấp quyền cho `/admin/**`. Đừng nới firewall chỉ để request có dấu phân cách lạ hoặc URL mã hóa bất thường “chạy được”.
+In Servlet apps, `StrictHttpFirewall` inspects requests with abnormal paths/encodings before authorization matchers run. `WebSecurityCustomizer` can customize WebSecurity/HTTP firewall, but it is not where you write authorization rules for `/admin/**`. Never loosen the firewall just to make requests with strange delimiters or unusual URL encodings "go through".
 
-Reactive dùng hạ tầng xử lý `ServerWebExchange` khác Servlet. Một bean `StrictHttpFirewall` Servlet không bảo vệ WebFlux. Kiểm thử payload URL bất thường phải sử dụng đúng stack và đúng đường đi proxy/container thực tế.
+Reactive uses `ServerWebExchange` processing infrastructure different from Servlet. A Servlet `StrictHttpFirewall` bean does not protect WebFlux. Testing abnormal URL payloads must use the right stack and the real proxy/container path.
 
-### 11.5. Session và logout cần chính sách riêng
+### 11.5. Session and logout require their own policy
 
-Với Servlet, ứng dụng có thể cấu hình:
+In Servlet apps, an application can configure:
 
 ```java
 import org.springframework.security.config.http.SessionCreationPolicy;
 
-// Ví dụ cho một chain API thực sự không dùng session/cookie để xác thực:
+// Example for an API chain that genuinely does not use sessions/cookies for auth:
 http.sessionManagement(session -> session
     .sessionCreationPolicy(SessionCreationPolicy.STATELESS)
 );
 ```
 
-`STATELESS` liên quan cách Spring Security sử dụng `HttpSession` để lưu/đọc ngữ cảnh bảo mật; nó không biến toàn bộ ứng dụng thành stateless nếu code khác vẫn tạo session. Nếu dùng form login/cookie, đặt `STATELESS` vô điều kiện có thể khiến đăng nhập không được giữ hoặc logout hành xử khác kỳ vọng.
+`STATELESS` governs how Spring Security uses `HttpSession` to store/read the security context; it does not make the whole application stateless if other code still creates sessions. If using form login/cookies, setting `STATELESS` unconditionally can prevent logins from persisting or alter logout behavior unexpectedly.
 
-Trong WebFlux, làm việc với `WebSession` và `ServerSecurityContextRepository` thay vì API Servlet. Sau khi chuyển sang bean-based config, kiểm tra session fixation, cookie flags (`Secure`, `HttpOnly`, `SameSite`), timeout, logout và xóa context theo đúng flow ứng dụng.
+In WebFlux, work with `WebSession` and `ServerSecurityContextRepository` instead of Servlet APIs. After migrating to bean-based config, test session fixation, cookie flags (`Secure`, `HttpOnly`, `SameSite`), timeouts, logout, and context clearing according to the application's real flows.
 
-## 12. Kiểm thử sau migration: giữ hành vi, không chỉ giữ cú pháp
+## 12. Post-migration testing: preserve behavior, not just syntax
 
-Tối thiểu hãy chứng minh các đường đi sau:
+At minimum, verify these paths:
 
-| Kịch bản | Servlet/WebFlux mong đợi | Trục trặc gợi ý |
+| Scenario | Expected Servlet/WebFlux behavior | Suggested clue on failure |
 | --- | --- | --- |
-| GET `/public/info` không đăng nhập | Endpoint công khai xử lý bình thường | URL bị chặn bởi chain hoặc rule |
-| GET `/account` không đăng nhập | 401 hoặc redirect login | 200 có dữ liệu → có thể lọt chain |
-| GET `/admin/report` dưới vai trò USER | 403 | 200 → sai rule/chain/role prefix |
-| POST có cookie/session nhưng thiếu CSRF token | 403 sau khi đã xác thực | 200 → xem lại CSRF và matcher |
-| POST với CSRF token hợp lệ | Qua kiểm tra CSRF, phụ thuộc authorization | Vẫn 403 → kiểm tra session/token/role |
-| Preflight từ origin được phép | Trả CORS headers phù hợp | 401/403 do CORS xử lý sau auth hoặc sai bean |
-| Preflight từ origin lạ | Không cấp quyền origin đó | Cấu hình allowlist quá rộng |
-| GET HTML qua HTTPS | Có CSP/HSTS theo chính sách | Chain khác, headers tắt, proxy scheme sai |
-| URL chứa ký tự bất thường | Không vượt qua firewall/authorization | Matcher bị bypass hoặc firewall tùy chỉnh sai |
-| Đăng nhập → logout → request tiếp | Session/context bị vô hiệu hợp lý | Session repository/manager thay đổi sau migration |
+| GET `/public/info` unauthenticated | Public endpoint responds normally | URL blocked by chain or rule |
+| GET `/account` unauthenticated | 401 or login redirect | 200 with data → possible chain bypass |
+| GET `/admin/report` as USER | 403 | 200 → wrong rule/chain/role prefix |
+| POST with cookie/session without CSRF token | 403 after authentication | 200 → check CSRF and matchers |
+| POST with valid CSRF token | Passes CSRF check, governed by authorization | Still 403 → check session/token/role |
+| Preflight from allowed origin | Returns expected CORS headers | 401/403 due to CORS running after auth or wrong bean |
+| Preflight from unknown origin | Does not grant origin access | Allowlist configured too broadly |
+| GET HTML over HTTPS | CSP/HSTS match policy | Different chain, headers disabled, wrong proxy scheme |
+| URL with unusual characters | Does not bypass firewall/authorization | Matcher bypassed or flawed firewall customization |
+| Login → logout → next request | Session/context properly invalidated | Session repository/manager changed after migration |
 
-### 12.1. Servlet: kiểm thử bean `SecurityFilterChain` bằng `MockMvc`
+### 12.1. Servlet: testing the `SecurityFilterChain` bean with `MockMvc`
 
-Ví dụ giả sử `MockMvc` đã được tích hợp Spring Security và ứng dụng có endpoint `POST /orders` trả 200 cho user phù hợp:
+Example assuming `MockMvc` has Spring Security integrated and the app has a `POST /orders` endpoint returning 200 for an authorized user:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -704,13 +704,13 @@ void servletPostRequiresCsrf() throws Exception {
 }
 ```
 
-Trong đoạn này, `mvc` là đối tượng `MockMvc` được inject/configure bởi test framework, controller `/orders` phải có sẵn. Dùng `with(csrf().useInvalidToken())` để xác nhận token sai vẫn bị chặn. Nếu endpoint trả 201/204, chỉnh expectation tương ứng.
+In this snippet, `mvc` is a `MockMvc` instance injected/configured by the test framework, and the `/orders` controller must exist. Use `with(csrf().useInvalidToken())` to confirm an invalid token is still blocked. If the endpoint returns 201/204, adjust the expectation accordingly.
 
-**Đảm bảo test có filter chain thật**: cấu hình `@AutoConfigureMockMvc` hoặc `springSecurity()` khi tạo `MockMvc` thủ công; test chỉ gọi controller mà không chạy security filters sẽ cho kết quả giả.
+**Ensure tests run the real filter chain**: configure `@AutoConfigureMockMvc` or apply `springSecurity()` when building `MockMvc` manually; tests that invoke controllers without running security filters produce false confidence.
 
-### 12.2. Reactive: kiểm thử bằng `WebTestClient`
+### 12.2. Reactive: testing with `WebTestClient`
 
-Với `WebTestClient` bind vào `ApplicationContext` và đã áp dụng `springSecurity()`:
+With `WebTestClient` bound to the `ApplicationContext` and configured with `springSecurity()`:
 
 ```java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.csrf;
@@ -731,9 +731,9 @@ void reactivePostRequiresCsrf() {
 }
 ```
 
-Đoạn test giả định `client` đã được tạo đúng kiểu WebFlux và có endpoint hợp lệ. `mockUser()` chỉ mô phỏng user trong test bind-to-context; test gọi server từ xa phải có flow xác thực thực sự.
+The test snippet assumes `client` was built properly for WebFlux and a valid endpoint exists. `mockUser()` only mocks the user in bind-to-context tests; tests calling a remote server need a real authentication flow.
 
-### 12.3. Kiểm tra CORS và headers ngoài framework test
+### 12.3. Checking CORS and headers outside the test framework
 
 ```bash
 curl -i -X OPTIONS "https://api.example.com/orders" \
@@ -744,89 +744,89 @@ curl -i -X OPTIONS "https://api.example.com/orders" \
 curl -i "https://app.example.com/" 
 ```
 
-Ở response đầu tiên kiểm tra `Access-Control-Allow-Origin`, allowed methods/headers và `Access-Control-Allow-Credentials` nếu thực sự dùng cookie cross-origin. Gửi lại preflight từ origin không được cho phép và chắc chắn không nhận quyền CORS. Ở response HTTPS thứ hai, kiểm tra CSP và HSTS **trên đường đi public qua proxy**.
+In the first response, check `Access-Control-Allow-Origin`, allowed methods/headers, and `Access-Control-Allow-Credentials` if cross-origin cookies are genuinely used. Re-send the preflight from a disallowed origin and verify no CORS permission is granted. In the second HTTPS response, check CSP and HSTS **along the public path through the proxy**.
 
-## 13. Những lỗi dễ gặp khi chuyển từ adapter sang bean
+## 13. Common pitfalls when moving from adapter to beans
 
-### Lỗi A — Không tìm thấy `WebSecurityConfigurerAdapter`
+### Issue A — `WebSecurityConfigurerAdapter` cannot be found
 
-**Biểu hiện:** IDE báo cannot resolve symbol hoặc build lỗi sau nâng lên Spring Security 6/7.
+**Symptom:** IDE reports cannot resolve symbol or build fails after upgrading to Spring Security 6/7.
 
-**Nguyên nhân:** vẫn kế thừa API đã bị xóa.
+**Cause:** still extending the removed API.
 
-**Cách sửa:** bỏ `extends WebSecurityConfigurerAdapter`, chuyển `configure(HttpSecurity)` thành bean `SecurityFilterChain`, tách cấu hình user/manager sang các bean tương ứng. Không hạ riêng một module Security xuống 5.x trong dự án dùng Framework 6/7.
+**Fix:** remove `extends WebSecurityConfigurerAdapter`, convert `configure(HttpSecurity)` into a `SecurityFilterChain` bean, and extract user/manager configuration into corresponding beans. Do not downgrade a single Security module to 5.x in a project using Framework 6/7.
 
-### Lỗi B — Có `SecurityFilterChain` mới nhưng trang quản trị không được bảo vệ
+### Issue B — New `SecurityFilterChain` exists, yet admin pages are unprotected
 
-**Biểu hiện:** `/admin/**` trả dữ liệu mà không cần quyền.
+**Symptom:** `/admin/**` returns data without authorization.
 
-**Nguyên nhân:** `securityMatcher` quá hẹp, sai thứ tự `@Order`, một chain trước đó có `permitAll` rộng, hoặc không có fallback chain.
+**Cause:** overly narrow `securityMatcher`, wrong `@Order`, a preceding chain with a broad `permitAll`, or no fallback chain.
 
-**Cách sửa:** kiểm tra chain được chọn và matcher bên trong, xây integration tests cho các URL nhạy cảm, thêm fallback phù hợp.
+**Fix:** verify which chain is selected and inspect its internal matchers, add integration tests for sensitive URLs, and provide an appropriate fallback chain.
 
-### Lỗi C — Thêm bean `AuthenticationManager` làm đăng nhập OAuth2/SAML2 ngừng chạy
+### Issue C — Adding an `AuthenticationManager` bean breaks OAuth2/SAML2 login
 
-**Biểu hiện:** flow xác thực cũ ngừng hoạt động sau khi thêm cấu hình username/password.
+**Symptom:** existing authentication flows stop working after adding username/password config.
 
-**Nguyên nhân:** manager tự khai báo chỉ chứa `DaoAuthenticationProvider` hoặc làm thay đổi điều kiện auto-configuration.
+**Cause:** the custom manager only includes `DaoAuthenticationProvider` or alters auto-configuration conditions.
 
-**Cách sửa:** phân biệt cơ chế xác thực theo từng chain; dùng cấu hình OAuth2/SAML2 chuyên dụng; chỉ tự tạo manager khi có yêu cầu cụ thể và kiểm thử từng flow.
+**Fix:** separate authentication mechanisms per chain; use dedicated OAuth2/SAML2 configuration; only create a custom manager when specifically required and test each flow.
 
-### Lỗi D — Public resource mất CSP/HSTS sau migration
+### Issue D — Public resources lose CSP/HSTS after migration
 
-**Biểu hiện:** `/assets/**` không còn security headers.
+**Symptom:** `/assets/**` no longer receives security headers.
 
-**Nguyên nhân:** chuyển public URL từ `permitAll()` thành `web.ignoring()`, hoặc route rơi ngoài mọi chain.
+**Cause:** public URLs were moved from `permitAll()` to `web.ignoring()`, or routes fell outside every chain.
 
-**Cách sửa:** dùng `permitAll()` khi muốn cho phép tải tài nguyên nhưng vẫn áp dụng filters/headers; đảm bảo chain bao phủ request.
+**Fix:** use `permitAll()` when you want resources to be accessible while still passing through filters/headers; ensure a chain covers the requests.
 
-### Lỗi E — POST trả 403 dù người dùng đã đăng nhập
+### Issue E — POST returns 403 even though the user is logged in
 
-**Biểu hiện:** GET hoạt động; POST bị từ chối.
+**Symptom:** GET succeeds; POST is rejected.
 
-**Nguyên nhân có thể:** CSRF token thiếu/sai, session/cookie mất do proxy, hoặc user thiếu quyền.
+**Possible causes:** missing/invalid CSRF token, session/cookie dropped by proxy, or insufficient user permissions.
 
-**Cách sửa:** kiểm tra exception CSRF, test có token hợp lệ, rà soát cookie và policy phân quyền. Không tắt CSRF toàn cục chỉ để request trả 200.
+**Fix:** inspect CSRF exceptions, test with a valid token, and review cookies and authorization policies. Never disable CSRF globally just to get a 200 response.
 
-### Lỗi F — CORS preflight trả 401
+### Issue F — CORS preflight returns 401
 
-**Biểu hiện:** browser dừng trước khi gửi POST thật.
+**Symptom:** browser stops before sending the actual POST request.
 
-**Nguyên nhân:** source CORS không tồn tại, dùng nhầm package Servlet/Reactive, nhiều source mà chain không chọn đúng, proxy chặn OPTIONS.
+**Cause:** missing CORS source, wrong Servlet/Reactive package, ambiguous multiple sources, or proxy blocking OPTIONS.
 
-**Cách sửa:** kiểm tra bean CORS và preflight ở đường đi thực tế; đối chiếu allowlist origin/method/header và thứ tự CORS so với authentication.
+**Fix:** inspect the CORS bean and preflight along the real request path; verify the origin/method/header allowlist and CORS ordering relative to authentication.
 
-### Lỗi G — Có hai bean auth giống nhau hoặc vòng phụ thuộc
+### Issue G — Duplicate auth beans or circular dependencies
 
-**Biểu hiện:** container không khởi động, lỗi ambiguous bean, circular dependency hoặc bean definition conflict.
+**Symptom:** container fails to start with ambiguous bean, circular dependency, or bean definition conflict errors.
 
-**Nguyên nhân:** copy cấu hình cũ sang nhiều `@Configuration`, tự tạo nhiều `AuthenticationManager`, `PasswordEncoder` hoặc `CorsConfigurationSource` không có qualifier.
+**Cause:** copying old config into multiple `@Configuration` classes, defining multiple unqualified `AuthenticationManager`, `PasswordEncoder`, or `CorsConfigurationSource` beans.
 
-**Cách sửa:** xác định từng bean thuộc stack, policy và chain nào; đưa logic chung vào một nơi, dùng qualifier/per-chain config khi cần, không khai báo hai cấu hình Servlet/Reactive trong cùng ứng dụng trừ khi có thiết kế thật rõ.
+**Fix:** clarify which stack, policy, and chain each bean belongs to; centralize shared logic, use qualifiers/per-chain config when needed, and avoid declaring both Servlet and Reactive configs in one app unless explicitly designed.
 
-## 14. Lộ trình chuyển đổi một ứng dụng có cấu hình kế thừa cũ
+## 14. Roadmap for migrating an application with legacy adapter configuration
 
-1. **Chốt phiên bản mục tiêu:** kiểm tra dòng Spring Boot, Spring Framework, Spring Security và Java thực tế được resolve. Cập nhật build tool/plugin tương thích.
-2. **Đọc toàn bộ adapter cũ:** liệt kê những gì có trong `configure(HttpSecurity)`, `configure(WebSecurity)`, `configure(AuthenticationManagerBuilder)`, bean liên quan, custom filters và security exceptions.
-3. **Tách cấu hình authentication:** tạo `UserDetailsService`/`PasswordEncoder` hoặc provider/manager phù hợp. Kiểm tra migration của OAuth2/LDAP/SAML/JDBC nếu có.
-4. **Tạo bean filter chain:** di chuyển URL authorization, login/logout, CSRF, CORS, headers, session và custom filter sang Lambda DSL. Giữ nguyên thứ tự matcher đã được kiểm tra.
-5. **Xử lý `web.ignoring()`:** chuyển các public resources về `permitAll()` khi có thể; chỉ giữ ignore với lý do bảo mật và vận hành rõ ràng.
-6. **Thêm fallback chain nếu có nhiều chain:** kiểm tra `@Order` và phạm vi `securityMatcher`, không để route ngoài bảo vệ.
-7. **Kiểm tra tác động Spring Boot:** xem các bean auto-configured bị thay, user mặc định có còn tồn tại không, Actuator và endpoints nhạy cảm đang được bảo vệ thế nào.
-8. **Chạy kiểm thử HTTP thực tế:** anonymous/authorized, CSRF token thiếu/đúng, CORS origin đúng/sai, CSP/HSTS, firewall, session/logout và reverse proxy.
-9. **Dọn mã obsolete:** xóa adapter và cấu hình cũ sau khi đã xác nhận thay thế tương đương; không giữ song song những cơ chế gây xung đột.
+1. **Lock target versions:** verify the resolved Spring Boot, Spring Framework, Spring Security, and Java versions. Update compatible build tools/plugins.
+2. **Read the entire legacy adapter:** catalog everything inside `configure(HttpSecurity)`, `configure(WebSecurity)`, `configure(AuthenticationManagerBuilder)`, related beans, custom filters, and security exceptions.
+3. **Extract authentication configuration:** create `UserDetailsService`/`PasswordEncoder` or appropriate providers/managers. Check migration notes for OAuth2/LDAP/SAML/JDBC if used.
+4. **Create filter chain beans:** move URL authorization, login/logout, CSRF, CORS, headers, sessions, and custom filters to the Lambda DSL. Preserve verified matcher ordering.
+5. **Address `web.ignoring()`:** move public resources to `permitAll()` where feasible; only keep ignores for clear security and operational reasons.
+6. **Add a fallback chain when using multiple chains:** verify `@Order` and `securityMatcher` scope so no route escapes protection.
+7. **Check Spring Boot impact:** inspect which auto-configured beans changed, whether default users still exist, and how Actuator and sensitive endpoints are protected.
+8. **Run real HTTP tests:** anonymous/authorized access, missing/valid CSRF tokens, allowed/disallowed CORS origins, CSP/HSTS, firewall, session/logout, and reverse proxy.
+9. **Clean up obsolete code:** remove the legacy adapter and old configuration once equivalent behavior is confirmed; do not keep conflicting mechanisms side by side.
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-### Bài tập 1 — Chuyển cấu hình user cũ
+### Exercise 1 — Migrating legacy user configuration
 
-Cho một adapter Spring Security 5.x khai báo `inMemoryAuthentication()` với user `demo` và dùng `.authorizeRequests().antMatchers("/public/**").permitAll()`. Hãy viết hai bean `SecurityFilterChain` và `UserDetailsService` (cùng `PasswordEncoder`), bảo toàn quyền truy cập và giữ CSRF mặc định.
+Given a Spring Security 5.x adapter declaring `inMemoryAuthentication()` with user `demo` and `.authorizeRequests().antMatchers("/public/**").permitAll()`, write two beans—`SecurityFilterChain` and `UserDetailsService` (with `PasswordEncoder`)—preserving access rules and keeping default CSRF enabled.
 
-**Tiêu chí:** không có `WebSecurityConfigurerAdapter`; user/password phải được quản lý qua encoder; GET public được phép, POST có session thiếu CSRF token bị từ chối.
+**Criteria:** no `WebSecurityConfigurerAdapter`; user/password must go through an encoder; public GETs are allowed, while session-authenticated POSTs without a CSRF token are rejected.
 
-### Bài tập 2 — Phát hiện route lọt chain
+### Exercise 2 — Detecting a chain bypass
 
-Hệ thống có một bean:
+A system has a single bean:
 
 ```java
 @Bean
@@ -839,39 +839,39 @@ SecurityFilterChain apiOnly(HttpSecurity http) throws Exception {
 }
 ```
 
-Hãy chỉ ra vì sao `GET /admin/report` có thể không được Spring Security bảo vệ. Viết thêm bean fallback với rule `/admin/**` yêu cầu ADMIN và các route khác cần xác thực. Thêm test xác nhận user không có quyền nhận 403.
+Explain why `GET /admin/report` may be left unprotected by Spring Security. Add a fallback bean requiring ADMIN for `/admin/**` and authentication for other routes. Add a test confirming unauthorized users receive 403.
 
-### Bài tập 3 — So sánh Servlet và Reactive
+### Exercise 3 — Comparing Servlet and Reactive
 
-Tạo hai ứng dụng độc lập dùng `/public/**` công khai và `/admin/**` yêu cầu ADMIN. Ứng dụng thứ nhất dùng `SecurityFilterChain`/`UserDetailsService`; ứng dụng thứ hai dùng `SecurityWebFilterChain`/`MapReactiveUserDetailsService`. Cấu hình CSP và CORS allowlist cho cùng một origin; kiểm thử bằng `MockMvc` và `WebTestClient`.
+Build two independent applications with `/public/**` open and `/admin/**` requiring ADMIN. The first uses `SecurityFilterChain`/`UserDetailsService`; the second uses `SecurityWebFilterChain`/`MapReactiveUserDetailsService`. Configure CSP and a CORS allowlist for the same origin; test with `MockMvc` and `WebTestClient`.
 
-### Bài tập 4 — Điều tra regression bảo mật
+### Exercise 4 — Investigating a security regression
 
-Sau khi bỏ adapter cũ, một nhóm chuyển `/assets/**` sang `web.ignoring()`. Người kiểm thử phát hiện response asset không có các security headers do Spring Security ghi. Hãy giải thích nguyên nhân, chọn sửa `permitAll()` hoặc ngoại lệ có kiểm soát, và bổ sung test response headers.
+After removing the old adapter, a team moved `/assets/**` into `web.ignoring()`. Testers noticed asset responses lacked security headers written by Spring Security. Explain why, choose between `permitAll()` or a controlled exception, and add response header tests.
 
-## 16. Checklist trước khi hoàn thành migration
+## 16. Pre-completion migration checklist
 
-- [ ] Không còn `WebSecurityConfigurerAdapter` hoặc các cú pháp cũ `antMatchers`/`.and()` trong cấu hình chạy với Security 6/7.
-- [ ] Mỗi stack dùng đúng kiểu bean: Servlet `SecurityFilterChain`, Reactive `SecurityWebFilterChain`.
-- [ ] Nguồn danh tính, encoder, provider/manager được khai báo có mục đích và không xung đột với Spring Boot.
-- [ ] Phạm vi `securityMatcher`, rule authorization và `@Order` có test; URL không thuộc chain đã được xét.
-- [ ] Static/public URL được cho phép theo chính sách mà vẫn giữ security headers cần thiết.
-- [ ] CSRF vẫn áp dụng cho browser có credential tự động; mọi ngoại lệ đều có lý do cụ thể.
-- [ ] CORS source đúng package và preflight hợp lệ/bất hợp lệ được kiểm tra.
-- [ ] CSP/HSTS/security headers được xác nhận trên response HTTPS qua proxy.
-- [ ] Không nới HTTP firewall để bỏ qua lỗi mà chưa đánh giá request encoding/matcher.
-- [ ] Login/logout, session/cookie, timeout và Actuator endpoints có regression tests.
-- [ ] Dependency graph được kiểm tra; không ghép module Spring Security cũ vào thế hệ mới.
+- [ ] No `WebSecurityConfigurerAdapter` or legacy `antMatchers`/`.and()` syntax remains in configurations targeting Security 6/7.
+- [ ] Each stack uses the right bean type: Servlet `SecurityFilterChain`, Reactive `SecurityWebFilterChain`.
+- [ ] Identity sources, encoders, providers/managers are declared intentionally without conflicting with Spring Boot.
+- [ ] `securityMatcher` scope, authorization rules, and `@Order` are tested; non-matching URLs are accounted for.
+- [ ] Static/public URLs are permitted per policy while retaining necessary security headers.
+- [ ] CSRF remains active for browser flows with automatic credentials; every exception has a concrete justification.
+- [ ] CORS source uses the right package and both valid and invalid preflights are tested.
+- [ ] CSP/HSTS/security headers are verified on HTTPS responses through the proxy.
+- [ ] HTTP firewall is not loosened to bypass errors without evaluating request encoding/matchers.
+- [ ] Login/logout, sessions/cookies, timeouts, and Actuator endpoints have regression tests.
+- [ ] Dependency graph is verified; no older Spring Security modules are mixed into the newer generation.
 
-## Nguồn tham khảo chính thức
+## Official references
 
-1. [Spring Security without the WebSecurityConfigurerAdapter](https://spring.io/blog/2022/02/21/spring-security-without-the-websecurityconfigureradapter) — bài viết chính thức giới thiệu các bean thay cho adapter, `WebSecurityCustomizer`, `UserDetailsService` và `AuthenticationManager`.
-2. [Spring Security Servlet Java Configuration](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html) — `SecurityFilterChain`, nhiều chain, matcher và login/logout endpoints.
-3. [Spring Security Servlet Username/Password Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/index.html) — `UserDetailsService`, `PasswordEncoder`, `DaoAuthenticationProvider` và `ProviderManager`.
-4. [Spring Security WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html) — `ServerHttpSecurity`, `SecurityWebFilterChain` và Reactive security configuration.
-5. [Spring Boot Security Reference](https://docs.spring.io/spring-boot/reference/web/spring-security.html) và [Spring Boot Security How-to](https://docs.spring.io/spring-boot/how-to/security.html) — hành vi mặc định, điều kiện back-off và tùy chỉnh các bean security.
-6. [Spring Security Servlet CORS](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html) và [Reactive CORS](https://docs.spring.io/spring-security/reference/reactive/integrations/cors.html) — nguồn CORS và xử lý preflight.
-7. [Spring Security Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html), [Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html) và [Servlet Security Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html) — tác động thực tế của các lớp phòng vệ.
-8. [Spring Security 7 Migration Guide](https://docs.spring.io/spring-security/reference/migration/) — rà soát thay đổi API, Lambda DSL và yêu cầu tương thích.
+1. [Spring Security without the WebSecurityConfigurerAdapter](https://spring.io/blog/2022/02/21/spring-security-without-the-websecurityconfigureradapter) — official post introducing beans replacing the adapter, `WebSecurityCustomizer`, `UserDetailsService`, and `AuthenticationManager`.
+2. [Spring Security Servlet Java Configuration](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html) — `SecurityFilterChain`, multiple chains, matchers, and login/logout endpoints.
+3. [Spring Security Servlet Username/Password Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/index.html) — `UserDetailsService`, `PasswordEncoder`, `DaoAuthenticationProvider`, and `ProviderManager`.
+4. [Spring Security WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html) — `ServerHttpSecurity`, `SecurityWebFilterChain`, and Reactive security configuration.
+5. [Spring Boot Security Reference](https://docs.spring.io/spring-boot/reference/web/spring-security.html) and [Spring Boot Security How-to](https://docs.spring.io/spring-boot/how-to/security.html) — default behavior, back-off conditions, and customizing security beans.
+6. [Spring Security Servlet CORS](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html) and [Reactive CORS](https://docs.spring.io/spring-security/reference/reactive/integrations/cors.html) — CORS sources and preflight handling.
+7. [Spring Security Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html), [Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html), and [Servlet Security Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html) — practical effects of the protection layers.
+8. [Spring Security 7 Migration Guide](https://docs.spring.io/spring-security/reference/migration/) — reviewing API changes, Lambda DSL, and compatibility requirements.
 
-**Câu hỏi tự đánh giá:** Vì sao thay `configure(WebSecurity)` bằng `web.ignoring()` có thể khiến public endpoints mất CSP/HSTS? Khi nào khai báo `AuthenticationManager` là cần thiết? Tại sao chỉ có một bean `SecurityFilterChain` match `/api/**` chưa đủ bảo vệ cả ứng dụng? Trong WebFlux, bean nào đảm nhiệm vai trò tương đương `SecurityFilterChain` của Servlet?
+**Self-assessment questions:** Why can replacing `configure(WebSecurity)` with `web.ignoring()` cause public endpoints to lose CSP/HSTS? When is declaring an `AuthenticationManager` necessary? Why is a single `SecurityFilterChain` matching `/api/**` insufficient to protect the whole application? In WebFlux, which bean plays the role equivalent to Servlet's `SecurityFilterChain`?

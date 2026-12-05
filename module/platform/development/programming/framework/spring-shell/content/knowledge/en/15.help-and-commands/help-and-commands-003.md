@@ -1,31 +1,31 @@
-# Hỗ trợ --help hoặc -h theo mô hình và phiên bản
+# Support for --help or -h by Model and Version
 
-Spring Shell cung cấp command `help` để khám phá lệnh và xem cách sử dụng. Ngoài command này, một số phiên bản và mô hình đăng ký còn hỗ trợ gọi trợ giúp ngay sau tên command bằng `--help` hoặc `-h`. Cách hoạt động không hoàn toàn giống nhau giữa Spring Shell 3.x, 4.0.3 và 4.0.4, cũng như giữa command được tạo bằng annotation và command được tạo bằng Java.
+Spring Shell provides the `help` command to discover commands and view how to use them. In addition to this command, some versions and registration models also support requesting help directly after the command name with `--help` or `-h`. Behavior is not completely identical across Spring Shell 3.x, 4.0.3, and 4.0.4, nor between commands created with annotations and commands created programmatically in Java.
 
-Bài học thuộc chương **Trợ giúp và lệnh có sẵn**. Nội dung giải thích ba cách truy cập trợ giúp, phân biệt cơ chế theo phiên bản, cấu hình tên help option, khai báo nội dung mô tả command và kiểm tra hành vi trong ứng dụng.
+This lesson belongs to the chapter **Help and Built-in Commands**. It explains the three ways to access help, distinguishes mechanisms by version, configures help option names, declares command description content, and verifies behavior in the application.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt `help`, `help <command>`, `<command> --help` và `<command> -h`.
-- Giải thích cơ chế help option mặc định của Spring Shell 3.x.
-- Xác định điều kiện hỗ trợ `--help` và `-h` trong Spring Shell 4.0.3 và 4.0.4.
-- Cấu hình help option toàn cục hoặc cho từng `CommandRegistration` ở 3.x.
-- Chọn đúng cách khai báo command bằng annotation, `Command.builder()` hoặc `AbstractCommand` ở 4.x.
-- Viết description, help text và metadata option để trợ giúp có ích cho người dùng.
+- Distinguish `help`, `help <command>`, `<command> --help`, and `<command> -h`.
+- Explain the default help option mechanism in Spring Shell 3.x.
+- Determine the conditions for `--help` and `-h` support in Spring Shell 4.0.3 and 4.0.4.
+- Configure help options globally or per `CommandRegistration` in 3.x.
+- Choose the right way to declare commands using annotations, `Command.builder()`, or `AbstractCommand` in 4.x.
+- Write descriptions, help text, and option metadata so help is genuinely useful to users.
 
-## Ba cách truy cập trợ giúp
+## Three Ways to Access Help
 
-Spring Shell có ba cách chính để người dùng tìm hiểu command:
+Spring Shell offers three primary ways for users to learn about a command:
 
-| Cách gọi | Mục đích | Ví dụ |
+| Invocation | Purpose | Example |
 | --- | --- | --- |
-| `help` | Liệt kê command đã đăng ký và mô tả ngắn. | `help` |
-| `help <command>` | Hiển thị thông tin chi tiết của command, gồm synopsis, option, argument và metadata liên quan. | `help report export` |
-| `<command> --help` hoặc `<command> -h` | Yêu cầu trợ giúp ngay tại command đang gọi, nếu phiên bản và mô hình command hỗ trợ help option. | `report export --help` |
+| `help` | Lists registered commands and short descriptions. | `help` |
+| `help <command>` | Displays detailed command information, including synopsis, options, arguments, and related metadata. | `help report export` |
+| `<command> --help` or `<command> -h` | Requests help directly on the invoked command, if the version and command model support help options. | `report export --help` |
 
-Hai cách đầu dựa trên command tích hợp `help`. Cách thứ ba là shortcut gắn với command; đây là điểm có khác biệt theo phiên bản và cách đăng ký.
+The first two rely on the built-in `help` command. The third is a shortcut attached to the command; this is where behavior differs by version and registration approach.
 
-Ví dụ, khi gõ `help`, shell có thể liệt kê:
+For example, when typing `help`, the shell may list:
 
 ```text
 AVAILABLE COMMANDS
@@ -37,47 +37,47 @@ Built-In Commands
     version: Show version info
 
 Report Commands
-    report export: Xuất báo cáo
+    report export: Export a report
 ```
 
-Khi gõ `help report export`, Spring Shell hiển thị thông tin chi tiết hơn:
+When typing `help report export`, Spring Shell displays more detailed information:
 
 ```text
 NAME
-    report export - Xuất báo cáo
+    report export - Export a report
 
 DESCRIPTION
-    Xuất dữ liệu báo cáo theo định dạng được chọn.
+    Export report data in the selected format.
 
 SYNOPSIS
     report export --format String [--output String]
 
 OPTIONS
     --format String
-        Định dạng file xuất
+        Export file format
         [Mandatory]
 
     --output String
-        Đường dẫn file đầu ra
+        Output file path
         [Optional]
 ```
 
-Nội dung thực tế phụ thuộc phiên bản, command metadata và template trợ giúp được cấu hình.
+Actual output depends on the version, command metadata, and configured help template.
 
-## Spring Shell 3.x: help option được thêm mặc định
+## Spring Shell 3.x: Help Options Added by Default
 
-Trong Spring Shell 3.3.x, chức năng mặc định là bổ sung hai tên `--help` và `-h` cho mọi command. Khi một trong hai option xuất hiện, Spring Shell chuyển hướng sang command `help` để hiển thị trợ giúp và bỏ qua việc thực thi target command.
+In Spring Shell 3.3.x, the default behavior adds two names `--help` and `-h` to every command. When either option appears, Spring Shell redirects to the `help` command to display help and skips executing the target command.
 
-Điều này áp dụng cho command khai báo bằng annotation và command khai báo bằng `CommandRegistration`. Người dùng có thể gọi:
+This applies to commands declared via annotations and commands declared via `CommandRegistration`. Users can invoke:
 
 ```text
 report export --help
 report export -h
 ```
 
-### Cấu hình toàn cục
+### Global Configuration
 
-Các thuộc tính help option của Spring Shell 3.x nằm dưới `spring.shell.help`:
+Help option properties in Spring Shell 3.x reside under `spring.shell.help`:
 
 ```yaml
 spring:
@@ -89,14 +89,14 @@ spring:
       command: help
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `enabled`: bật hoặc tắt help option tự động cho command.
-- `long-names`: tên dài được thêm vào command, mặc định là `help`.
-- `short-names`: tên ngắn, mặc định là `h`.
-- `command`: command đích nhận yêu cầu trợ giúp, thông thường là `help`.
+- `enabled`: enables or disables automatic help options on commands.
+- `long-names`: long names added to commands, defaulting to `help`.
+- `short-names`: short names, defaulting to `h`.
+- `command`: target command receiving the help request, typically `help`.
 
-Nếu muốn tắt shortcut cho toàn bộ command:
+If you want to disable the shortcut for all commands:
 
 ```yaml
 spring:
@@ -105,11 +105,11 @@ spring:
       enabled: false
 ```
 
-Khi tắt help option tự động, command tích hợp `help` vẫn là một cơ chế riêng nếu nó chưa bị tắt bằng cấu hình của chính command đó. Người dùng vẫn có thể dùng `help report export`.
+When automatic help options are disabled, the built-in `help` command remains a separate mechanism as long as it has not been disabled by its own command configuration. Users can still run `help report export`.
 
-### Cấu hình theo từng CommandRegistration
+### Per-CommandRegistration Configuration
 
-Với mô hình programmatic của Spring Shell 3.x, có thể tùy chỉnh help option cho từng registration bằng `withHelpOptions()`:
+With Spring Shell 3.x's programmatic model, you can customize help options per registration using `withHelpOptions()`:
 
 ```java
 import org.springframework.shell.command.CommandRegistration;
@@ -117,7 +117,7 @@ import org.springframework.shell.command.CommandRegistration;
 CommandRegistration registration = CommandRegistration.builder()
     .command("report export")
     .withTarget()
-        .function(context -> "Đã tạo báo cáo")
+        .function(context -> "Report generated")
         .and()
     .withHelpOptions()
         .enabled(true)
@@ -128,11 +128,11 @@ CommandRegistration registration = CommandRegistration.builder()
     .build();
 ```
 
-Có thể tắt shortcut riêng cho một registration bằng `.enabled(false)`, hoặc thay tên option và command trợ giúp theo cấu hình ứng dụng. Đây là điểm khác biệt với mô hình annotation: trong 3.x, annotation model chỉ cho phép bật/tắt help option toàn cục qua cấu hình; programmatic model có thể thay đổi theo từng command.
+You can disable the shortcut for a specific registration with `.enabled(false)`, or change the option names and target help command according to your application configuration. This differs from the annotation model: in 3.x, the annotation model only allows enabling/disabling help options globally through configuration, whereas the programmatic model can vary per command.
 
-### Built-in help command trong 3.x
+### Built-in help Command in 3.x
 
-Command `help` có thể liệt kê command và hiển thị chi tiết một command. Có thể tùy biến cách trình bày qua các thuộc tính dưới `spring.shell.command.help`, chẳng hạn:
+The `help` command can list commands and show details for a single command. You can customize its presentation via properties under `spring.shell.command.help`, for example:
 
 ```yaml
 spring:
@@ -145,20 +145,20 @@ spring:
         command-template: classpath:template/help-command-default.stg
 ```
 
-`grouping-mode` điều khiển việc gom command theo nhóm hay hiển thị dạng phẳng. Hai template cho phép thay đổi cách hiển thị danh sách command và chi tiết command. Đây là cấu hình giao diện của built-in help command, khác với `spring.shell.help.enabled` dùng để bật/tắt shortcut `--help` và `-h`.
+`grouping-mode` controls whether commands are grouped or displayed as a flat list. The two templates let you customize how the command list and single-command details are rendered. This configures the presentation of the built-in help command, distinct from `spring.shell.help.enabled` which toggles the `--help` and `-h` shortcuts.
 
-## Spring Shell 4.0.3: phụ thuộc vào kiểu command
+## Spring Shell 4.0.3: Dependent on Command Type
 
-Spring Shell 4.x thiết kế lại command model. Built-in `help` vẫn có mặt:
+Spring Shell 4.x redesigned the command model. Built-in `help` is still present:
 
-- `help` liệt kê các command đã đăng ký.
-- `help <command>` hiển thị chi tiết command.
+- `help` lists registered commands.
+- `help <command>` displays command details.
 
-Đối với shortcut trên command, tài liệu 4.0.3 mô tả `--help` và `-h` cho các command kế thừa `AbstractCommand`. Khi một trong hai option xuất hiện, `AbstractCommand` chuyển hướng sang command trợ giúp và không gọi nghiệp vụ của command.
+For command-level shortcuts, the 4.0.3 documentation describes `--help` and `-h` for commands extending `AbstractCommand`. When either option appears, `AbstractCommand` redirects to the help command and does not invoke the command's business logic.
 
-### Command khai báo bằng annotation
+### Annotation-Declared Commands
 
-Command method được đánh dấu `@Command` được chuyển thành `MethodInvokerCommandAdapter`. Adapter này là một lớp con của `AbstractCommand`, vì vậy command annotation trong Spring Shell 4.0.3 có cơ chế help option:
+Command methods annotated with `@Command` are adapted into `MethodInvokerCommandAdapter`. This adapter is a subclass of `AbstractCommand`, so annotation-based commands in Spring Shell 4.0.3 support the help option mechanism:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -170,17 +170,17 @@ class ReportCommands {
 
     @Command(
         name = "report export",
-        description = "Xuất báo cáo",
-        help = "Xuất báo cáo ra file. Ví dụ: report export --format csv")
+        description = "Export a report",
+        help = "Export a report to a file. Example: report export --format csv")
     public String export(
             @Option(longName = "format", shortName = 'f',
-                    description = "Định dạng file xuất") String format) {
-        return "Đã xuất báo cáo dạng " + format;
+                    description = "Export file format") String format) {
+        return "Exported report in " + format + " format";
     }
 }
 ```
 
-Trong 4.0.3, có thể gọi:
+In 4.0.3, you can invoke:
 
 ```text
 report export --help
@@ -188,11 +188,11 @@ report export -h
 help report export
 ```
 
-`description` là dòng mô tả ngắn dùng trong danh sách command. `help` cung cấp giải thích dài hơn, có thể gồm ví dụ sử dụng. Metadata của `@Option` giúp phần trợ giúp mô tả tên option và ý nghĩa của nó.
+`description` is the short description line used in the command listing. `help` provides a longer explanation, which can include usage examples. `@Option` metadata lets help describe option names and their meaning.
 
-### Command programmatic bằng AbstractCommand
+### Programmatic Commands with AbstractCommand
 
-Nếu tạo command programmatic và muốn có shortcut `--help` cùng `-h` trong 4.0.3, có thể kế thừa `AbstractCommand`:
+If you create a programmatic command and want `--help` and `-h` shortcuts in 4.0.3, you can extend `AbstractCommand`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -209,13 +209,13 @@ class ReportCommandConfiguration {
     Command reportExportCommand() {
         return new AbstractCommand(
                 "report export",
-                "Xuất báo cáo",
+                "Export a report",
                 "Report Commands",
-                "Xuất báo cáo ra file. Ví dụ: report export --format csv") {
+                "Export a report to a file. Example: report export --format csv") {
 
             @Override
             public ExitStatus doExecute(CommandContext context) {
-                println("Đã tạo báo cáo", context);
+                println("Report generated", context);
                 return ExitStatus.OK;
             }
         };
@@ -223,20 +223,20 @@ class ReportCommandConfiguration {
 }
 ```
 
-`AbstractCommand` cung cấp xử lý `--help` và `-h`. Các overload `Command.Builder.execute(...)` của Spring Shell 4.0.3 trả về `AbstractCommand`, vì vậy command tạo bằng builder và gắn execution target theo cách này cũng nhận help shortcut. Nếu tự triển khai trực tiếp interface `Command` hoặc cung cấp implementation không kế thừa `AbstractCommand`, không nên giả định nó có cùng cơ chế; dùng `help report export` hoặc tự cung cấp hành vi help phù hợp.
+`AbstractCommand` provides handling for `--help` and `-h`. Spring Shell 4.0.3's `Command.Builder.execute(...)` overloads return an `AbstractCommand`, so commands built with the builder and given an execution target this way also receive the help shortcuts. If you implement the `Command` interface directly or provide an implementation that does not extend `AbstractCommand`, do not assume it has the same mechanism; use `help report export` or supply appropriate help behavior yourself.
 
-## Spring Shell 4.0.4: help thống nhất trên mọi command
+## Spring Shell 4.0.4: Unified Help Across All Commands
 
-Spring Shell 4.0.4 bổ sung `CommandHelpRenderer`, được giới thiệu từ phiên bản này. Renderer tạo nội dung trợ giúp chi tiết cho một command; cùng một nội dung được dùng bởi `help <command>` và implicit `--help` option của mọi command.
+Spring Shell 4.0.4 adds `CommandHelpRenderer`, introduced in this release. The renderer generates detailed help content for a command; the exact same content is used by both `help <command>` and the implicit `--help` option on every command.
 
-Điều này làm cho help của command annotation và command programmatic nhất quán hơn. Bản 4.0.4 cũng sửa các lỗi liên quan đến:
+This makes help across annotation-based and programmatic commands more consistent. Version 4.0.4 also fixes bugs related to:
 
-- Khác biệt nội dung giữa `mycommand --help` và `help mycommand`.
-- Phát hiện help option khi command có option riêng.
-- Xử lý implicit help option ở subcommand.
-- Thiếu thông tin argument trong phần trợ giúp.
+- Content differences between `mycommand --help` and `help mycommand`.
+- Help option detection when a command defines its own options.
+- Implicit help option handling on subcommands.
+- Missing argument information in help output.
 
-Ví dụ command annotation ở trên có thể gọi bằng:
+The annotation command example above can be invoked with:
 
 ```text
 report export --help
@@ -244,9 +244,9 @@ report export -h
 help report export
 ```
 
-Khi dùng programmatic command với `Command.builder()`, 4.0.4 cũng cung cấp implicit `--help` theo command model mới. Để có cách gọi ngắn nhất quán giữa các implementation, nên dùng `--help`; `-h` là alias ngắn trong help model của các command có công bố tên này, bao gồm các command dựa trên `AbstractCommand`. `help <command>` vẫn là cú pháp rõ ràng và dễ dùng để kiểm tra chi tiết.
+When using programmatic commands with `Command.builder()`, 4.0.4 also provides an implicit `--help` under the new command model. For a consistent invocation across implementations, use `--help`; `-h` is a short alias in the help model of commands that expose that name, including commands based on `AbstractCommand`. `help <command>` remains a clear and convenient syntax to inspect details.
 
-Ví dụ builder khai báo mô tả và help text:
+Builder example declaring description and help text:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -260,62 +260,62 @@ class ReportCommandConfiguration {
     Command reportExportCommand() {
         return Command.builder()
             .name("report export")
-            .description("Xuất báo cáo")
-            .help("Xuất báo cáo ra file. Ví dụ: report export --format csv")
+            .description("Export a report")
+            .help("Export a report to a file. Example: report export --format csv")
             .execute(context -> {
-                context.outputWriter().println("Đã tạo báo cáo");
+                context.outputWriter().println("Report generated");
             });
     }
 }
 ```
 
-`CommandHelpRenderer` tạo phần NAME, DESCRIPTION, SYNOPSIS và các phần dành cho option, argument, alias mà command khai báo. Vì vậy, hãy khai báo metadata đầy đủ để cả `help <command>` và `--help` hiển thị thông tin có ích.
+`CommandHelpRenderer` produces the NAME, DESCRIPTION, SYNOPSIS, and sections for options, arguments, and aliases declared by the command. Therefore, declare complete metadata so both `help <command>` and `--help` display useful information.
 
-## Ma trận hành vi theo phiên bản và mô hình
+## Behavior Matrix by Version and Model
 
-| Phiên bản | Mô hình command | `--help` | `-h` | Ghi chú |
+| Version | Command model | `--help` | `-h` | Notes |
 | --- | --- | --- | --- | --- |
-| 3.3.x | Annotation | Có, bật mặc định | Có, bật mặc định | Có thể tắt toàn cục bằng `spring.shell.help.enabled=false`. |
-| 3.3.x | `CommandRegistration` | Có, bật mặc định | Có, bật mặc định | Có thể tùy chỉnh từng command bằng `withHelpOptions()`. |
-| 4.0.3 | `@Command` method | Có | Có | Method adapter kế thừa `AbstractCommand`. |
-| 4.0.3 | `AbstractCommand` | Có | Có | Hành vi được cung cấp bởi base class. |
-| 4.0.3 | `Command.builder().execute(...)` | Có | Có | Builder trả về `AbstractCommand`; implementation `Command` tự viết không kế thừa base class cần được kiểm tra riêng. |
-| 4.0.4 | Mọi command | Có, implicit | Có khi tên ngắn được expose bởi help model | `CommandHelpRenderer` thống nhất nội dung help; bản này sửa xử lý implicit help ở subcommand. |
+| 3.3.x | Annotation | Yes, enabled by default | Yes, enabled by default | Can be disabled globally with `spring.shell.help.enabled=false`. |
+| 3.3.x | `CommandRegistration` | Yes, enabled by default | Yes, enabled by default | Can be customized per command with `withHelpOptions()`. |
+| 4.0.3 | `@Command` method | Yes | Yes | Method adapter extends `AbstractCommand`. |
+| 4.0.3 | `AbstractCommand` | Yes | Yes | Behavior is provided by the base class. |
+| 4.0.3 | `Command.builder().execute(...)` | Yes | Yes | Builder returns `AbstractCommand`; custom `Command` implementations not extending the base class must be verified separately. |
+| 4.0.4 | Any command | Yes, implicit | Yes when the short name is exposed by the help model | `CommandHelpRenderer` unifies help content; this release fixes implicit help handling in subcommands. |
 
-Ma trận trên mô tả hành vi của các dòng phiên bản được nêu. Nếu ứng dụng dùng phiên bản nhỏ khác hoặc custom command adapter, hãy kiểm tra output `help <command>` để xác nhận tên shortcut thực tế.
+The matrix above describes the behavior of the specified version lines. If your application uses a different minor version or a custom command adapter, inspect the output of `help <command>` to verify actual shortcut names.
 
-## Viết nội dung trợ giúp có ích
+## Writing Useful Help Content
 
-Spring Shell có thể tạo synopsis và danh sách option từ metadata command, nhưng người viết vẫn cần cung cấp ngữ cảnh cho người dùng.
+Spring Shell can generate the synopsis and option list from command metadata, but authors still need to provide context for users.
 
-| Metadata | Mục đích | Ví dụ |
+| Metadata | Purpose | Example |
 | --- | --- | --- |
-| `name` | Tên command để gọi. | `report export` |
-| `description` | Mô tả ngắn trong danh sách `help`. | `Xuất báo cáo` |
-| `help` | Giải thích dài, có thể gồm ví dụ. | `Xuất báo cáo ra CSV. Ví dụ: report export --format csv` |
-| Option description | Giải thích ý nghĩa option. | `Định dạng file xuất` |
-| Argument description | Giải thích dữ liệu vị trí. | `Tháng cần xuất báo cáo` |
+| `name` | Command name used to invoke it. | `report export` |
+| `description` | Short description in the `help` listing. | `Export a report` |
+| `help` | Longer explanation, which may include examples. | `Export a report to CSV. Example: report export --format csv` |
+| Option description | Explains what the option means. | `Export file format` |
+| Argument description | Explains positional data. | `Month to export the report for` |
 
-Một help text tốt nên trả lời được:
+Good help text should answer:
 
-1. Command thực hiện việc gì?
-2. Dữ liệu đầu vào nào là bắt buộc?
-3. Option nào thường được dùng và giá trị nào được chấp nhận?
-4. Có ví dụ lệnh hoàn chỉnh nào để người dùng sao chép không?
-5. Kết quả được tạo ở đâu hoặc hiển thị theo cách nào?
+1. What does the command do?
+2. Which input values are required?
+3. Which options are commonly used and which values are accepted?
+4. Is there a complete command example users can copy?
+5. Where is the output created or how is it displayed?
 
-Tránh lặp nguyên văn `description` trong `help`. Description nên ngắn để dễ quét; help text nên bổ sung cách dùng, ví dụ và lưu ý.
+Avoid repeating `description` verbatim inside `help`. The description should stay short for quick scanning; help text should add usage instructions, examples, and caveats.
 
-## Built-in help command và cấu hình riêng
+## Built-in help Command and Separate Configuration
 
-Không nên nhầm hai cơ chế cấu hình:
+Do not confuse these two configuration mechanisms:
 
-- Help option gắn vào command, ví dụ `--help` hoặc `-h`.
-- Built-in command tên `help`, dùng để liệt kê và tra cứu command.
+- Help options attached to a command, such as `--help` or `-h`.
+- The built-in command named `help`, used to list and look up commands.
 
-Ở Spring Shell 3.x, `spring.shell.help.enabled` điều khiển việc thêm help option tự động. Cấu hình `spring.shell.command.help.enabled` điều khiển việc bật/tắt built-in command `help` và cách trình bày của nó được điều chỉnh bằng các thuộc tính template tương ứng.
+In Spring Shell 3.x, `spring.shell.help.enabled` controls adding automatic help options. The `spring.shell.command.help.enabled` configuration controls enabling/disabling the built-in `help` command, and its presentation is adjusted with the corresponding template properties.
 
-Trong Spring Shell 4.x, built-in `help` vẫn là đường tra cứu độc lập. Có thể tắt built-in command bằng:
+In Spring Shell 4.x, built-in `help` remains an independent lookup path. You can disable the built-in command with:
 
 ```yaml
 spring:
@@ -325,34 +325,34 @@ spring:
         enabled: false
 ```
 
-Khi tắt built-in command, không nên kỳ vọng `help <command>` hoạt động. Với Spring Shell 4.0.4, implicit `--help` vẫn là cơ chế trợ giúp của từng command. Hãy kiểm tra cấu hình của đúng phiên bản trước khi tắt một cơ chế.
+When the built-in command is disabled, do not expect `help <command>` to work. With Spring Shell 4.0.4, implicit `--help` remains each command's own help mechanism. Check the configuration for your exact version before disabling either mechanism.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible cause | How to fix |
 | --- | --- | --- |
-| `--help` bị báo là option không tồn tại trong 3.x | Help option tự động đã bị tắt toàn cục hoặc registration đặt `enabled(false)`. | Kiểm tra `spring.shell.help.enabled` và `withHelpOptions()`. |
-| `-h` không hoạt động trong 4.0.3 | Command được triển khai trực tiếp từ `Command` mà không kế thừa `AbstractCommand`. | Dùng `Command.builder().execute(...)`, kế thừa `AbstractCommand` hoặc gọi `help <command>`. |
-| `--help` không hoạt động trong 4.0.3 với command tự viết | Implementation không đi qua adapter hoặc base class có help handling. | Dùng `help <command>` hoặc tự bổ sung hành vi help cho implementation. |
-| `help` không được nhận diện | Built-in help command bị tắt hoặc bị thay thế. | Kiểm tra `spring.shell.command.help.enabled` và bean cung cấp help command. |
-| Help chỉ có một dòng ngắn | Chỉ khai báo `description`, chưa khai báo help text chi tiết. | Bổ sung `help` trên `@Command` hoặc command builder. |
-| `--help` và `help <command>` hiển thị khác nhau trong 4.0.3 | Phiên bản này còn khác biệt trong cách dựng output; có lỗi đã được sửa ở 4.0.4. | Nâng cấp 4.0.4 hoặc dùng `help <command>` để xem synopsis và option đầy đủ. |
-| Help của subcommand không đúng | Lỗi phát hiện implicit help trong phiên bản cũ. | Dùng bản 4.0.4 đã sửa xử lý help option cho subcommand. |
-| Option nghiệp vụ xung đột với `help` hoặc `h` | Command tự khai báo option trùng tên dành cho trợ giúp. | Chọn tên khác cho option nghiệp vụ và giữ tên trợ giúp dành riêng. |
+| `--help` is reported as a nonexistent option in 3.x | Automatic help options were disabled globally or the registration set `enabled(false)`. | Check `spring.shell.help.enabled` and `withHelpOptions()`. |
+| `-h` does not work in 4.0.3 | Command implements `Command` directly without extending `AbstractCommand`. | Use `Command.builder().execute(...)`, extend `AbstractCommand`, or call `help <command>`. |
+| `--help` does not work in 4.0.3 with a custom command | The implementation does not go through an adapter or base class with help handling. | Use `help <command>` or add help handling to the implementation yourself. |
+| `help` is not recognized | The built-in help command is disabled or overridden. | Check `spring.shell.command.help.enabled` and the bean providing the help command. |
+| Help shows only a single short line | Only `description` was declared without detailed help text. | Add `help` on `@Command` or the command builder. |
+| `--help` and `help <command>` render differently in 4.0.3 | That version still had output-generation differences; bugs were fixed in 4.0.4. | Upgrade to 4.0.4 or use `help <command>` to view the full synopsis and options. |
+| Subcommand help is wrong | Implicit help detection bug in an earlier version. | Use 4.0.4, which fixes help option handling for subcommands. |
+| Business option conflicts with `help` or `h` | Command declares its own option with a name reserved for help. | Choose another name for the business option and keep help names reserved. |
 
-## Kiểm thử trợ giúp
+## Testing Help
 
-Khi thêm hoặc thay đổi command, hãy kiểm tra cả ba đường truy cập trợ giúp:
+Whenever you add or modify a command, test all three help access paths:
 
-1. Gõ `help` và xác nhận command xuất hiện với description phù hợp.
-2. Gõ `help report export` và xác nhận synopsis, option, argument, alias cùng help text được hiển thị.
-3. Gõ `report export --help`; với mô hình hỗ trợ short alias, kiểm tra thêm `report export -h`.
-4. Xác nhận target nghiệp vụ không được gọi khi người dùng yêu cầu help.
-5. Với Spring Shell 3.x, kiểm tra cấu hình bật/tắt toàn cục và tùy chỉnh per-command.
-6. Với Spring Shell 4.0.3, kiểm tra riêng command annotation và command programmatic.
-7. Với Spring Shell 4.0.4, kiểm tra cả command chính và subcommand để xác nhận nội dung help nhất quán.
+1. Type `help` and confirm the command appears with an appropriate description.
+2. Type `help report export` and confirm synopsis, options, arguments, aliases, and help text are displayed.
+3. Type `report export --help`; for models supporting short aliases, also check `report export -h`.
+4. Confirm the business target is not invoked when the user requests help.
+5. In Spring Shell 3.x, test global enable/disable configuration and per-command customization.
+6. In Spring Shell 4.0.3, test annotation commands and programmatic commands separately.
+7. In Spring Shell 4.0.4, test both top-level commands and subcommands to verify consistent help output.
 
-Ví dụ kiểm thử thủ công:
+Manual testing example:
 
 ```text
 help
@@ -361,33 +361,33 @@ report export --help
 report export -h
 ```
 
-Nếu command có side effect như ghi file hoặc gọi API, dùng spy/mock trong integration test để xác nhận nhánh help không thực hiện hành vi nghiệp vụ.
+If a command has side effects such as writing files or calling APIs, use a spy/mock in integration tests to confirm the help branch does not execute business logic.
 
-## Checklist trước khi phát hành CLI
+## Pre-Release CLI Checklist
 
-- [ ] Đã xác định phiên bản Spring Shell thực tế trong dependency tree.
-- [ ] Đã xác định command dùng annotation, `CommandRegistration`, `AbstractCommand` hay `Command.builder()`.
-- [ ] Đã kiểm tra `help` liệt kê đúng command và description.
-- [ ] Đã kiểm tra `help <command>` hiển thị synopsis, option và argument.
-- [ ] Đã kiểm tra `--help` và `-h` theo đúng phiên bản/mô hình.
-- [ ] Help text có ví dụ lệnh có thể sao chép.
-- [ ] Option và argument có description rõ ràng.
-- [ ] Không có option nghiệp vụ trùng với tên help shortcut.
-- [ ] Đã kiểm tra help cho subcommand và các command có alias.
-- [ ] Đã xác nhận yêu cầu help không chạy nghiệp vụ hoặc tạo side effect.
+- [ ] Identified the actual Spring Shell version in the dependency tree.
+- [ ] Identified whether commands use annotations, `CommandRegistration`, `AbstractCommand`, or `Command.builder()`.
+- [ ] Verified `help` lists commands and descriptions accurately.
+- [ ] Verified `help <command>` displays synopsis, options, and arguments.
+- [ ] Verified `--help` and `-h` according to the exact version/model.
+- [ ] Help text includes a copyable command example.
+- [ ] Options and arguments have clear descriptions.
+- [ ] No business option collides with help shortcut names.
+- [ ] Verified help for subcommands and commands with aliases.
+- [ ] Confirmed help requests do not run business logic or cause side effects.
 
-## Ghi nhớ
+## Key Takeaways
 
-Spring Shell luôn có thể dùng built-in `help` để liệt kê command và `help <command>` để xem chi tiết. Trong Spring Shell 3.x, `--help` và `-h` được thêm mặc định cho mọi command và có thể cấu hình toàn cục hoặc theo từng `CommandRegistration`. Trong Spring Shell 4.0.3, shortcut phụ thuộc command có kế thừa `AbstractCommand` hay không; command annotation được bọc bởi method adapter thuộc nhánh này. Từ 4.0.4, implicit `--help` được chuẩn hóa cho mọi command và `CommandHelpRenderer` giúp nội dung giữa hai cách gọi nhất quán hơn. Luôn kiểm tra đúng phiên bản và mô hình đăng ký trước khi dựa vào shortcut.
+Spring Shell can always use built-in `help` to list commands and `help <command>` to view details. In Spring Shell 3.x, `--help` and `-h` are added by default to every command and can be configured globally or per `CommandRegistration`. In Spring Shell 4.0.3, shortcuts depend on whether the command extends `AbstractCommand`; annotation-based commands are wrapped by a method adapter in this hierarchy. Starting in 4.0.4, implicit `--help` is standardized across all commands and `CommandHelpRenderer` makes content consistent between both ways of invoking help. Always check your exact version and registration model before relying on shortcuts.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3.4 — Help Options](https://docs.spring.io/spring-shell/reference/3.3/commands/helpoptions.html): mặc định `--help`/`-h`, cấu hình toàn cục và `withHelpOptions()`.
-- [Spring Shell 3.3.4 — Built-in Help](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/help.html): liệt kê command, `help <command>` và tùy biến template.
-- [Spring Shell 4.0.3 — Option Help](https://docs.spring.io/spring-shell/reference/commands/help.html): help shortcut trong `AbstractCommand`.
-- [Spring Shell 4.0.3 — Built-in Help](https://docs.spring.io/spring-shell/reference/commands/builtin/help.html): cách dùng `help` và `help <command>`.
-- [Spring Shell 4.0.3 API — `AbstractCommand`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/AbstractCommand.html): base class và các adapter kế thừa.
-- [Spring Shell 4.0.3 API — `Command.Builder` dùng `AbstractCommand`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/class-use/AbstractCommand.html): các overload `Command.Builder.execute(...)` trả về `AbstractCommand`.
-- [Spring Shell 4.0.4 API — `CommandHelpRenderer`](https://docs.spring.io/spring-shell/reference/4.0-SNAPSHOT/api/org/springframework/shell/core/command/CommandHelpRenderer.html): cùng nội dung cho `help <command>` và implicit `--help` của mọi command; API được giới thiệu từ 4.0.4.
-- [Spring Shell 4.0.4 Release Notes](https://github.com/spring-projects/spring-shell/releases/tag/v4.0.4): các sửa lỗi về help output, detection và subcommand.
-- [Spring Shell 4.0.4 Available Now](https://spring.io/blog/2026/11/19/spring-shell-4-0-4-available-now/): thông báo phát hành 4.0.4.
+- [Spring Shell 3.3.4 — Help Options](https://docs.spring.io/spring-shell/reference/3.3/commands/helpoptions.html): default `--help`/`-h`, global configuration, and `withHelpOptions()`.
+- [Spring Shell 3.3.4 — Built-in Help](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/help.html): listing commands, `help <command>`, and template customization.
+- [Spring Shell 4.0.3 — Option Help](https://docs.spring.io/spring-shell/reference/commands/help.html): help shortcuts in `AbstractCommand`.
+- [Spring Shell 4.0.3 — Built-in Help](https://docs.spring.io/spring-shell/reference/commands/builtin/help.html): using `help` and `help <command>`.
+- [Spring Shell 4.0.3 API — `AbstractCommand`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/AbstractCommand.html): base class and extending adapters.
+- [Spring Shell 4.0.3 API — `Command.Builder` using `AbstractCommand`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/class-use/AbstractCommand.html): `Command.Builder.execute(...)` overloads returning `AbstractCommand`.
+- [Spring Shell 4.0.4 API — `CommandHelpRenderer`](https://docs.spring.io/spring-shell/reference/4.0-SNAPSHOT/api/org/springframework/shell/core/command/CommandHelpRenderer.html): shared content for `help <command>` and implicit `--help` across all commands; API introduced in 4.0.4.
+- [Spring Shell 4.0.4 Release Notes](https://github.com/spring-projects/spring-shell/releases/tag/v4.0.4): fixes for help output, detection, and subcommands.
+- [Spring Shell 4.0.4 Available Now](https://spring.io/blog/2026/11/19/spring-shell-4-0-4-available-now/): 4.0.4 release announcement.

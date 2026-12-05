@@ -1,35 +1,35 @@
-# Chuẩn bị quy trình xử lý sự cố và bàn giao vận hành
+# Preparing Incident Response Procedures and Operational Handovers
 
-## 1. Vì sao ứng dụng Spring AI cần quy trình incident riêng?
+## 1. Why Does a Spring AI Application Need Dedicated Incident Procedures?
 
-Một dịch vụ Spring AI có nhiều thành phần phụ thuộc lẫn nhau: API phục vụ người dùng, ChatModel, EmbeddingModel, VectorStore, retrieval pipeline, tool calling, evaluator, judge model, queue, telemetry exporter, OpenTelemetry Collector và kho kết quả đánh giá. Sự cố ở một thành phần có thể biểu hiện ở thành phần khác.
+A Spring AI service spans many interdependent components: user-facing serving APIs, `ChatModel`, `EmbeddingModel`, `VectorStore`, retrieval pipelines, tool calling, evaluators, judge models, queues, telemetry exporters, OpenTelemetry Collector, and evaluation result stores. A failure in one component often manifests in another.
 
-Ví dụ, người dùng thấy câu trả lời chậm. Nguyên nhân có thể là generation provider tăng latency, VectorStore query chậm, connection pool cạn, evaluator chạy đồng bộ ngoài ý muốn hoặc GC pause do batch đánh giá. Một dashboard chỉ có API p95 không đủ để khoanh vùng. Tương tự, evaluator có thể trả verdict nhưng result store không commit; dashboard chất lượng khi đó thiếu kết quả dù model call thành công.
+For example, users experience slow answers. The root cause could be rising generation provider latency, slow `VectorStore` queries, exhausted connection pools, evaluators running synchronously by mistake, or GC pauses caused by batch evaluation runs. A dashboard showing only API p95 cannot isolate the fault. Likewise, an evaluator may return verdicts while the result store fails to commit; quality dashboards then lack results even though model calls succeeded.
 
-Bài **“Chuẩn bị quy trình xử lý sự cố và bàn giao vận hành”** thuộc chương **Vận hành** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module học đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời theo dõi metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua từng phiên bản prompt, model và pipeline.
+The lesson **“Preparing Incident Response Procedures and Operational Handovers”** belongs to the **Operations** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module teaches evaluating Spring AI application quality with datasets, relevance criteria, fact checking, and RAG/tool-calling tests; while tracking metrics, traces, cost, and latency to uncover regressions across prompt, model, and pipeline versions.
 
-Mục tiêu của bài là xây quy trình ứng phó có thể lặp lại: phát hiện đúng, phân loại mức độ, bảo toàn bằng chứng, giới hạn tác động, phục hồi an toàn, xác minh dữ liệu và bàn giao đầy đủ giữa các ca trực.
+The objective is to build a repeatable response workflow: accurate detection, severity classification, evidence preservation, impact containment, safe recovery, data verification, and thorough handovers between on-call shifts.
 
-## 2. Nguyên tắc xử lý sự cố
+## 2. Incident Response Principles
 
-Một quy trình tốt phải bảo vệ người dùng, dữ liệu và khả năng điều tra:
+A sound procedure must protect users, data, and investigative clarity:
 
-1. **Ưu tiên tác động nghiệp vụ:** khôi phục serving và bảo vệ dữ liệu trước khi tối ưu dashboard.
-2. **Tách triệu chứng khỏi nguyên nhân:** API timeout là triệu chứng; chưa đủ để kết luận model provider lỗi.
-3. **Thay đổi có kiểm soát:** ghi rõ ai thay đổi gì, lúc nào, vì sao và cách rollback.
-4. **Giữ provenance:** không thay rubric/model version của job đang chạy giữa chừng.
-5. **Không tạo kết quả giả:** lỗi evaluator là ERROR/UNKNOWN, không tự chuyển thành PASS.
-6. **Bảo toàn bằng chứng:** lưu timeline, trace IDs, config version, error codes và query liên quan.
-7. **Giới hạn retry:** tránh retry storm và phát sinh chi phí model ngoài dự kiến.
-8. **Phục hồi có xác minh:** chỉ đóng incident khi kiểm tra được serving, evaluation và data integrity.
-9. **Bàn giao rõ ràng:** người nhận phải biết tình trạng hiện tại, rủi ro còn lại và hành động tiếp theo.
-10. **Học từ hệ thống:** post-incident review tập trung vào nguyên nhân hệ thống và biện pháp phòng ngừa, không đổ lỗi cá nhân.
+1. **Prioritize business impact:** restore serving and protect data before polishing dashboards.
+2. **Separate symptoms from root causes:** an API timeout is a symptom; it is not enough to conclude the model provider failed.
+3. **Controlled changes:** record who changed what, when, why, and how to roll it back.
+4. **Preserve provenance:** never alter the rubric/model version of an already running job mid-flight.
+5. **Never fabricate results:** an evaluator failure is `ERROR`/`UNKNOWN`, never turned into `PASS`.
+6. **Preserve evidence:** capture timelines, trace IDs, config versions, error codes, and relevant queries.
+7. **Bound retries:** prevent retry storms and unexpected model spend.
+8. **Verified recovery:** close an incident only after verifying serving, evaluation, and data integrity.
+9. **Clear handovers:** the incoming owner must know current status, open risks, and next actions.
+10. **Learn from the system:** post-incident reviews focus on systemic causes and preventive measures, not blaming individuals.
 
-Không chạy nhiều thay đổi đồng thời nếu chưa hiểu tác động của từng thay đổi. Nếu buộc phải containment nhanh, ghi lại trạng thái trước/sau để có thể phân tích sau khi dịch vụ ổn định.
+Never apply multiple concurrent changes before understanding each change's effect. If urgent containment forces rapid action, record before/after states for analysis once the service stabilizes.
 
-## 3. Vòng đời incident
+## 3. Incident Lifecycle
 
-Một incident có thể đi qua các giai đoạn:
+An incident typically moves through these stages:
 
 ```mermaid
 flowchart TD
@@ -43,236 +43,236 @@ flowchart TD
     A -. "improve alerts/runbooks" .-> D
 ```
 
-| Giai đoạn | Mục tiêu | Đầu ra |
+| Stage | Goal | Output |
 | --- | --- | --- |
-| Detect | Nhận biết tín hiệu bất thường | Alert hoặc incident report |
-| Triage | Xác định phạm vi và mức độ | Severity, owner, initial hypothesis |
-| Contain | Giảm tác động đang diễn ra | Mitigation có kiểm soát |
-| Recover | Khôi phục thành phần | Service và worker hoạt động |
-| Verify | Xác minh chất lượng và dữ liệu | Evidence phục hồi |
-| Handover/close | Chuyển giao hoặc kết thúc | Timeline, unresolved risks, owner |
-| Review | Tìm nguyên nhân hệ thống | Action items có owner/deadline |
+| Detect | Recognize abnormal signals | Alert or incident report |
+| Triage | Determine scope and severity | Severity, owner, initial hypothesis |
+| Contain | Reduce ongoing impact | Controlled mitigation |
+| Recover | Restore failing components | Services and workers operational |
+| Verify | Validate quality and data | Recovery evidence |
+| Handover/close | Transfer or conclude | Timeline, unresolved risks, owner |
+| Review | Identify systemic causes | Action items with owners/deadlines |
 
-Incident chưa được giải quyết có thể được bàn giao giữa các ca trực. Bàn giao không đồng nghĩa đóng incident.
+An unresolved incident can be handed over between on-call shifts. Handing over does not mean closing the incident.
 
-## 4. Phân loại severity theo tác động
+## 4. Classifying Severity by Impact
 
-Severity phải dựa trên tác động thực tế, phạm vi và thời gian, không chỉ dựa vào loại exception.
+Severity must reflect real impact, scope, and duration—not merely an exception type.
 
-| Mức | Mô tả | Ví dụ |
+| Level | Description | Examples |
 | --- | --- | --- |
-| **SEV-1 Critical** | Mất dịch vụ diện rộng, rò rỉ dữ liệu nghiêm trọng hoặc integrity bị ảnh hưởng lớn | Hầu hết request RAG thất bại; lộ prompt/context nhạy cảm; verdict bị ghi sai hàng loạt |
-| **SEV-2 High** | Suy giảm đáng kể một luồng chính hoặc một nhóm khách hàng | Generation p99 vượt SLO; provider 429 diện rộng; result store không ghi được kết quả quan trọng |
-| **SEV-3 Moderate** | Một phần chức năng bị ảnh hưởng, có workaround | Judge model chậm khiến evaluation backlog tăng; trace export lỗi nhưng serving ổn định |
-| **SEV-4 Low** | Tác động nhỏ hoặc vấn đề nội bộ chưa ảnh hưởng người dùng | Một dashboard panel thiếu label; một nhóm canary bị trễ |
+| **SEV-1 Critical** | Widespread outage, serious data leak, or major integrity breach | Most RAG requests fail; sensitive prompts/contexts exposed; verdicts misrecorded at scale |
+| **SEV-2 High** | Significant degradation of a core flow or customer segment | Generation p99 breaches SLO; widespread provider 429s; result store drops critical results |
+| **SEV-3 Moderate** | Partial functionality affected, workaround available | Slow judge model grows evaluation backlog; trace export fails while serving stays healthy |
+| **SEV-4 Low** | Minor impact or internal issue not yet affecting users | Dashboard panel missing labels; one canary cohort delayed |
 
-Các mức trên là policy mẫu. Tổ chức cần điều chỉnh theo SLO, loại dữ liệu và cam kết dịch vụ.
+These levels are sample policies. Organizations must calibrate them to their SLOs, data sensitivity, and service commitments.
 
-Khi phân loại, xem xét ít nhất:
+When classifying, evaluate at minimum:
 
-- tỷ lệ request lỗi và latency so với baseline/SLO;
-- số người dùng, tenant, operation hoặc region bị ảnh hưởng;
-- generation, retrieval, tool calling hay evaluation bị lỗi;
-- có mất/ghi trùng evaluation result hay không;
-- có nguy cơ dữ liệu nhạy cảm bị lộ hay không;
-- chi phí provider hoặc token usage có tăng bất thường không;
-- có workaround an toàn hay không.
+- error rate and latency relative to baseline/SLO;
+- count of impacted users, tenants, operations, or regions;
+- whether generation, retrieval, tool calling, or evaluation is failing;
+- whether evaluation results are lost or duplicated;
+- whether sensitive data is at risk of exposure;
+- whether provider cost or token usage is spiking abnormally;
+- whether a safe workaround exists.
 
-Nếu chưa đủ dữ liệu, ghi severity tạm thời và thời điểm đánh giá lại.
+If data is incomplete, assign a provisional severity and set a time to reassess.
 
-## 5. Vai trò trong incident
+## 5. Incident Roles
 
-Với incident lớn, phân công vai trò rõ giúp tránh nhiều người cùng thay đổi hệ thống:
+During major incidents, explicit role assignment prevents multiple people from making conflicting changes:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| Incident Commander (IC) | Điều phối, đặt ưu tiên, quyết định escalation và xác nhận kết thúc |
-| Operations Lead | Thực hiện containment, rollback, scaling và recovery |
-| Technical Lead/SME | Điều tra Spring AI, provider, retrieval, evaluator hoặc telemetry |
-| Communications Lead | Soạn cập nhật cho các bên theo kênh được phê duyệt |
-| Scribe | Ghi timeline, quyết định, evidence và action |
-| Service Owner | Xác nhận SLO, nghiệp vụ và chấp nhận phục hồi |
+| Incident Commander (IC) | Coordinates response, sets priorities, decides escalation, and confirms closure |
+| Operations Lead | Executes containment, rollbacks, scaling, and recovery |
+| Technical Lead/SME | Investigates Spring AI, providers, retrieval, evaluators, or telemetry |
+| Communications Lead | Drafts stakeholder updates over approved channels |
+| Scribe | Records timeline, decisions, evidence, and actions |
+| Service Owner | Confirms SLOs, business requirements, and accepts recovery |
 
-Incident nhỏ có thể gộp vai trò, nhưng cần chỉ định một người chịu trách nhiệm quyết định. Người điều tra không nên tự ý gửi thông báo ra khách hàng hoặc bên ngoài nếu chưa có quyền theo quy trình tổ chức.
+Smaller incidents can combine roles, but one person must hold decision authority. Investigators should never send external or customer communications unilaterally without authorization under organizational policy.
 
-## 6. Tín hiệu phát hiện và nhóm symptom
+## 6. Detection Signals and Symptom Grouping
 
-Các tín hiệu nên được nhóm theo lớp:
+Group signals by layer:
 
-| Lớp | Tín hiệu | Câu hỏi đầu tiên |
+| Layer | Signals | First Question |
 | --- | --- | --- |
-| Serving API | Request rate, error ratio, p95/p99 | Người dùng có bị ảnh hưởng không? |
-| Generation | Model latency, 429/5xx, timeout, token usage | Provider hay adapter có vấn đề? |
-| Retrieval | Embedding latency, vector query latency, empty results | Context có được truy xuất đúng không? |
-| Tool calling | Tool error, timeout, invalid arguments | Tool backend hay orchestration lỗi? |
-| Evaluation | Judge latency, verdict distribution, queue age | Chất lượng bị giảm hay evaluator bị lỗi? |
-| Result store | Write/commit errors, pool pending, replication lag | Kết quả có được lưu bền vững? |
-| Telemetry | Queue/drop/export failures, collector refused | Có mất khả năng quan sát không? |
-| Cost | Tokens, requests, spend, retry rate | Có nguy cơ vượt budget không? |
+| Serving API | Request rate, error ratio, p95/p99 | Are users impacted? |
+| Generation | Model latency, 429/5xx, timeouts, token usage | Provider or adapter issue? |
+| Retrieval | Embedding latency, vector query latency, empty results | Is context retrieved accurately? |
+| Tool calling | Tool errors, timeouts, invalid arguments | Tool backend or orchestration issue? |
+| Evaluation | Judge latency, verdict distribution, queue age | Quality drop or evaluator failure? |
+| Result store | Write/commit errors, pool pending, replication lag | Are results persisted durably? |
+| Telemetry | Queue/drop/export failures, collector refused | Are we losing observability? |
+| Cost | Tokens, requests, spend, retry rate | Is spend threatening budget? |
 
-Alert phải có query, severity, owner và runbook. Một cảnh báo chỉ ghi “AI service unhealthy” mà không cho biết metric, threshold và dashboard liên quan sẽ làm chậm triage.
+Every alert needs a query, severity, owner, and runbook. An alert merely stating “AI service unhealthy” without metrics, thresholds, or linked dashboards slows triage.
 
-## 7. Quy trình triage trong 15 phút đầu
+## 7. Triage Workflow for the First 15 Minutes
 
-Một checklist khởi đầu:
+A starting checklist:
 
-1. Xác nhận alert còn xảy ra hay đã tự phục hồi.
-2. Xác định thời điểm bắt đầu và deploy/config change gần nhất.
-3. Kiểm tra serving error rate, p95/p99 và request volume.
-4. Phân loại operation bị ảnh hưởng: chat, embedding, vector search, tool hay evaluation.
-5. So sánh theo provider, model profile, environment và region.
-6. Kiểm tra dependency status: provider, VectorStore, database, broker, Collector.
-7. Kiểm tra queue depth, oldest job age, retry và drop.
-8. Xác định dữ liệu nào có nguy cơ mất, trùng hoặc sai version.
-9. Chọn một hypothesis có bằng chứng và một hành động containment nhỏ nhất.
-10. Ghi owner, severity, next update time và điều kiện rollback.
+1. Confirm whether the alert is still firing or self-recovered.
+2. Identify start time and most recent deployment/config changes.
+3. Check serving error rate, p95/p99, and request volume.
+4. Classify impacted operations: chat, embedding, vector search, tool, or evaluation.
+5. Slice by provider, model profile, environment, and region.
+6. Check dependency status: providers, `VectorStore`, databases, brokers, Collector.
+7. Check queue depth, oldest job age, retries, and drops.
+8. Identify what data risks loss, duplication, or version mismatch.
+9. Pick one evidence-backed hypothesis and the smallest containment action.
+10. Record owner, severity, next update time, and rollback criteria.
 
-Không dành toàn bộ 15 phút đầu để đọc log ngẫu nhiên. Bắt đầu từ symptom và trace/correlation ID đại diện, sau đó mở rộng khi có hypothesis.
+Do not spend the entire first 15 minutes reading random logs. Start from symptoms and representative trace/correlation IDs, then broaden once a hypothesis forms.
 
-## 8. Bảo toàn bằng chứng trước khi thay đổi
+## 8. Preserving Evidence Before Making Changes
 
-Trước khi rollback hoặc restart, nếu điều kiện cho phép hãy lưu:
+Before rolling back or restarting, capture if conditions permit:
 
-- incident ID, start time và detected time;
-- deployment version, config snapshot ID và checksum;
-- prompt/rubric/judge/dataset version;
-- sampling policy và exporter endpoint profile (không lưu secret);
-- trace IDs và span links của một số request đại diện;
-- query/dashboard URL hoặc query text;
-- error code, provider request ID và status code;
-- queue depth, retry count, drop count;
-- job IDs, attempt IDs và trạng thái result store;
-- thay đổi đã thực hiện và thời điểm.
+- incident ID, start time, and detection time;
+- deployment version, config snapshot ID, and checksum;
+- prompt/rubric/judge/dataset versions;
+- sampling policy and exporter endpoint profile (without secrets);
+- trace IDs and span links for representative requests;
+- dashboard/query URLs or query expressions;
+- error codes, provider request IDs, and status codes;
+- queue depth, retry counts, and drop counts;
+- job IDs, attempt IDs, and result store status;
+- changes applied and timestamps.
 
-Không copy prompt, completion, document context, API key hoặc dữ liệu cá nhân vào incident ticket nếu không có quyền và nhu cầu rõ ràng. Dùng reference có kiểm soát, redacted sample và trace ID thay vì payload nhạy cảm.
+Never paste raw prompts, completions, document contexts, API keys, or personal data into incident tickets without explicit authorization and clear necessity. Use controlled references, redacted samples, and trace IDs instead of sensitive payloads.
 
-Nếu sự cố đang gây mất dữ liệu hoặc rò rỉ, containment có thể phải đi trước việc thu thập đầy đủ. Ghi rõ bằng chứng nào chưa thể thu và lý do.
+If an active incident is causing data loss or leakage, containment may take precedence over exhaustive evidence gathering. Document what evidence could not be captured and why.
 
-## 9. Runbook: generation provider chậm hoặc trả lỗi
+## 9. Runbook: Generation Provider Slow or Returning Errors
 
-**Triệu chứng:** API latency tăng, ChatModel timeout/429/5xx, token usage hoặc retry tăng.
+**Symptoms:** API latency rises, `ChatModel` timeouts/429/5xx, rising token usage or retries.
 
-Điều tra:
+Investigation:
 
-1. So sánh lỗi theo provider, model ID/profile và region.
-2. Kiểm tra provider status/quota theo kênh chính thức.
-3. So sánh latency của generation với retrieval và tool spans.
-4. Kiểm tra connection pool, DNS/TLS và timeout.
-5. Xác định retry có làm tăng request volume hay không.
-6. Kiểm tra model alias/deployment có vừa thay đổi không.
+1. Slice errors by provider, model ID/profile, and region.
+2. Check official provider status/quota channels.
+3. Compare generation latency against retrieval and tool spans.
+4. Check connection pools, DNS/TLS, and timeouts.
+5. Determine whether retries are amplifying request volume.
+6. Check whether a model alias/deployment changed recently.
 
-Containment có thể gồm giảm retry, hạ concurrency, chuyển sang model fallback đã được kiểm chứng hoặc tạm giới hạn operation bị ảnh hưởng. Fallback model cần tương thích về context, output schema, safety và chất lượng; không tự động chuyển sang model bất kỳ chỉ vì endpoint còn sống.
+Containment may include reducing retries, lowering concurrency, switching to a pre-validated fallback model, or temporarily throttling impacted operations. Fallback models must be compatible on context window, output schema, safety, and quality; never fail over blindly to an arbitrary model just because its endpoint responds.
 
-Sau khi provider phục hồi, tăng traffic theo nấc, kiểm tra p95/p99, error ratio, token cost và chất lượng trên canary dataset.
+Once the provider recovers, ramp traffic up gradually while watching p95/p99, error ratio, token cost, and quality on a canary dataset.
 
-## 10. Runbook: retrieval hoặc VectorStore suy giảm
+## 10. Runbook: Retrieval or `VectorStore` Degradation
 
-**Triệu chứng:** câu trả lời thiếu căn cứ, context rỗng, retrieval latency tăng hoặc top-k thay đổi bất thường.
+**Symptoms:** ungrounded answers, empty context, rising retrieval latency, or abnormal top-k results.
 
-Kiểm tra:
+Checks:
 
-- embedding model/version và dimension;
-- index/collection đang được query;
-- chunking, filter, top-k và reranker version;
-- vector store health, query latency và connection pool;
-- tỷ lệ empty result và document count;
-- metadata/schema migration gần nhất;
-- context snapshot thực tế được generation sử dụng.
+- embedding model/version and vector dimension;
+- which index/collection is being queried;
+- chunking, filter, top-k, and reranker versions;
+- vector store health, query latency, and connection pool;
+- empty-result rate and document count;
+- recent metadata/schema migrations;
+- actual context snapshots supplied to generation.
 
-Containment có thể chuyển về index/pipeline version đã biết tốt hoặc tạm tắt một filter mới nếu đã xác định nó gây lỗi. Không thay embedding dimension hoặc index mapping tại chỗ nếu chưa có migration tương thích.
+Containment may revert to a known-good index/pipeline version or temporarily disable a newly added filter proven to cause errors. Never alter embedding dimensions or index mappings in place without a compatible migration.
 
-Khi phục hồi, chạy golden retrieval cases và fact-checking/relevance evaluation trên cùng dataset. Kiểm tra cả retrieval recall và groundedness, không chỉ HTTP success.
+Upon recovery, run golden retrieval cases and fact-checking/relevance evaluations against the same dataset. Verify both retrieval recall and groundedness—not just HTTP success.
 
-## 11. Runbook: tool calling lỗi
+## 11. Runbook: Tool Calling Failures
 
-**Triệu chứng:** model chọn tool sai, arguments không hợp lệ, tool backend timeout hoặc tool result không được đưa lại vào context.
+**Symptoms:** model selects wrong tools, invalid arguments, tool backend timeouts, or tool results missing from context.
 
-Điều tra:
+Investigation:
 
-1. Xem trace của tool selection, tool execution và response handoff.
-2. Xác định lỗi nằm ở model decision, schema validation hay tool service.
-3. Kiểm tra tool name/version và JSON schema.
-4. Kiểm tra timeout, retry và idempotency của side-effecting tool.
-5. Xác minh tool result có được nối vào conversation đúng thứ tự.
-6. Kiểm tra permission/credential đã hết hạn hay không.
+1. Inspect traces covering tool selection, tool execution, and response handoff.
+2. Determine whether the fault sits in model decision, schema validation, or the tool service.
+3. Check tool names/versions and JSON schemas.
+4. Check timeouts, retries, and idempotency for side-effecting tools.
+5. Verify tool results are appended to the conversation in the right order.
+6. Check for expired permissions/credentials.
 
-Với tool có side effect, không retry mù khi chưa biết lần gọi trước đã thực hiện hành động hay chưa. Dùng idempotency key và đối soát trạng thái nghiệp vụ trước khi redrive.
+For tools with side effects, never retry blindly without knowing whether the prior invocation executed. Use idempotency keys and reconcile business state before redriving.
 
-Nếu cần disable tool, chỉ tắt tool bị ảnh hưởng theo feature flag đã định nghĩa; kiểm tra prompt/model có fallback an toàn và thông báo rõ giới hạn chức năng.
+If disabling a tool is necessary, turn off only the impacted tool via a defined feature flag; verify prompts/models degrade gracefully and communicate functional limits clearly.
 
-## 12. Runbook: evaluator hoặc judge model suy giảm
+## 12. Runbook: Evaluator or Judge Model Degradation
 
-**Triệu chứng:** evaluation backlog tăng, judge timeout/429, pass rate thay đổi đột ngột hoặc verdict thiếu ổn định.
+**Symptoms:** growing evaluation backlog, judge timeouts/429s, sudden pass rate shifts, or unstable verdicts.
 
-Kiểm tra:
+Checks:
 
-- rubric/prompt/judge model version và checksum;
-- dataset/context snapshot;
-- sample rate và số evaluator trên mỗi request;
-- judge concurrency, RPM/TPM quota và retry;
-- evaluator timeout, queue wait và oldest job age;
-- raw criterion scores và aggregate scoring version;
-- tỷ lệ ERROR/UNKNOWN/SKIPPED so với PASS/FAIL.
+- rubric/prompt/judge model versions and checksums;
+- dataset/context snapshots;
+- sample rate and evaluators per request;
+- judge concurrency, RPM/TPM quotas, and retries;
+- evaluator timeouts, queue wait times, and oldest job age;
+- raw criterion scores and aggregate scoring version;
+- ratio of `ERROR`/`UNKNOWN`/`SKIPPED` vs. `PASS`/`FAIL`.
 
-Nếu judge provider lỗi nhưng evaluation chỉ phục vụ monitoring hậu kiểm, có thể giảm sampling hoặc pause worker theo policy; generation serving vẫn tiếp tục nếu không phụ thuộc judge. Không biến timeout thành PASS.
+If the judge provider fails while evaluation is purely post-hoc monitoring, reduce sampling or pause workers per policy; generation serving continues unaffected if decoupled from the judge. Never turn timeouts into `PASS`.
 
-Nếu rubric mới có lỗi semantics, chuyển active pointer về version tốt cho job mới. Job đang chạy phải continue pinned, cancel/requeue hoặc quarantine theo quyết định có audit. Giữ kết quả đã tạo bằng version lỗi để điều tra; không ghi đè lịch sử.
+If a new rubric has semantic bugs, point the active pointer back to a good version for new jobs. In-flight jobs should continue pinned, cancel/requeue, or quarantine under an audited decision. Preserve results created by the buggy version for analysis; never overwrite history.
 
-## 13. Runbook: telemetry exporter hoặc Collector lỗi
+## 13. Runbook: Telemetry Exporter or Collector Failure
 
-**Triệu chứng:** metrics/traces không tới backend, queue tăng, dropped spans hoặc exporter failures.
+**Symptoms:** metrics/traces fail to reach backends, queues grow, dropped spans, or exporter errors.
 
-Phân biệt:
+Distinguish:
 
-- ứng dụng có tạo observation/span không;
-- SDK queue có drop không;
-- exporter endpoint/auth/TLS có đúng không;
-- Collector receiver có accepted data không;
-- processor có filter/drop không;
-- exporter phía Collector có gửi được không;
-- backend có ingest/index dữ liệu mới không.
+- whether the app creates observations/spans;
+- whether the SDK queue drops items;
+- whether exporter endpoints/auth/TLS are valid;
+- whether the Collector receiver accepts data;
+- whether processors filter/drop items;
+- whether the Collector's exporter delivers data;
+- whether the backend ingests/indexes fresh data.
 
-Nếu telemetry chỉ phục vụ observability, không để Collector outage làm liveness API fail hoặc chặn request thread. Có thể giảm sampling, giới hạn queue và giữ business path hoạt động. Tuy nhiên cần bảo toàn một kênh health độc lập để biết telemetry đang bị mất.
+When telemetry serves observability only, never let a Collector outage fail API liveness or block request threads. Lower sampling, cap queues, and keep the business path running. Maintain an independent health channel so operators still know telemetry is dropping.
 
-Sau phục hồi, xác minh canary metric/trace mới xuất hiện; không giả định backlog đã được gửi đủ chỉ vì health endpoint xanh.
+After recovery, verify fresh canary metrics/traces appear; never assume backlogs flushed cleanly solely because health endpoints look green.
 
-## 14. Runbook: result store hoặc evaluation queue lỗi
+## 14. Runbook: Result Store or Evaluation Queue Failure
 
-**Triệu chứng:** job stuck, result write failures, duplicate attempts, DLQ tăng hoặc oldest job age vượt ngưỡng.
+**Symptoms:** stuck jobs, result write failures, duplicate attempts, growing DLQ, or oldest job age breaching thresholds.
 
-Các bước:
+Steps:
 
-1. Kiểm tra database availability, write latency và connection pool.
-2. Kiểm tra broker/queue consumer lag và dead-letter count.
-3. Đối chiếu job state, attempt history, lease owner và lease expiry.
-4. Kiểm tra result row đã commit hay chưa trước khi gọi judge lại.
-5. Xác minh config snapshot và checksum của job.
-6. Chỉ retry job đủ điều kiện, cùng snapshot và trong retry budget.
-7. Chuyển poison input hoặc trạng thái không rõ sang NEEDS_REVIEW/DLQ.
-8. Reconcile batch item counts với result records.
+1. Check database availability, write latency, and connection pools.
+2. Check broker/queue consumer lag and dead-letter counts.
+3. Inspect job states, attempt history, lease owners, and lease expiry.
+4. Check whether a result row already committed before calling the judge again.
+5. Verify the job's config snapshot and checksum.
+6. Retry only eligible jobs under the same snapshot within retry budgets.
+7. Move poison inputs or ambiguous states to `NEEDS_REVIEW`/DLQ.
+8. Reconcile batch item counts against result records.
 
-Không đánh dấu job COMPLETED trước khi result store commit. Không tạo result mới cho job đã có result cùng identity. Nếu database write lỗi sau khi judge response đã nhận, dùng checkpoint để tiếp tục persistence thay vì gọi judge lại nếu output đã được lưu bền vững.
+Never mark a job `COMPLETED` before the result store commits. Never create a second result for a job that already has a committed result under the same identity. If database writes fail after receiving a judge response, resume persistence from a checkpoint rather than re-calling the judge if output was durably staged.
 
-## 15. Containment: giảm tác động mà không làm mất khả năng phục hồi
+## 15. Containment: Reducing Impact Without Losing Recoverability
 
-Các biện pháp containment thường dùng:
+Common containment actions:
 
-| Biện pháp | Khi phù hợp | Điều phải theo dõi |
+| Action | When Appropriate | What to Monitor |
 | --- | --- | --- |
-| Giảm evaluation sample rate | Judge quota/queue quá tải | Coverage và skipped count |
-| Pause evaluation consumer | Judge hoặc result store lỗi nghiêm trọng | Queue age, backlog và deadline |
-| Hạ judge concurrency | Provider 429 hoặc connection contention | Throughput và oldest job age |
-| Tắt evaluator không thiết yếu | Evaluation là hậu kiểm | Job state và policy exception |
-| Chuyển model fallback | Generation provider lỗi | Quality, schema compatibility, cost |
-| Giảm trace sampling | Collector/backend quá tải | Trace coverage và drop rate |
-| Disable tool cụ thể | Tool backend lỗi | Fallback behavior và nghiệp vụ bị giới hạn |
-| Rollback rubric/prompt | Regression đã được xác nhận | Version pinning và result provenance |
+| Lower evaluation sample rate | Judge quota/queue overloaded | Coverage and skipped count |
+| Pause evaluation consumers | Severe judge or result store failure | Queue age, backlog, and deadlines |
+| Lower judge concurrency | Provider 429s or connection contention | Throughput and oldest job age |
+| Disable non-essential evaluators | Evaluation is post-hoc | Job states and policy exceptions |
+| Switch to fallback model | Generation provider failing | Quality, schema compatibility, cost |
+| Lower trace sampling | Collector/backend overloaded | Trace coverage and drop rate |
+| Disable specific tool | Tool backend failing | Fallback behavior and business restrictions |
+| Roll back rubric/prompt | Confirmed regression | Version pinning and result provenance |
 
-Các key như app.evaluation.enabled hoặc app.evaluation.sample-rate thường là property do ứng dụng định nghĩa, không phải property mặc định của Spring AI. Chỉ dùng feature flag đã được triển khai và kiểm thử; không thay cấu hình tùy tiện bằng cách sửa trực tiếp file trên production nếu chưa có quy trình change management.
+Keys like `app.evaluation.enabled` or `app.evaluation.sample-rate` are application-defined properties, not built-in Spring AI properties. Use only pre-implemented, tested feature flags; never edit production config files ad hoc outside change-management processes.
 
-## 16. Rollback an toàn
+## 16. Safe Rollback
 
-Trước rollback, xác định đúng thành phần cần quay lại:
+Before rolling back, pinpoint the exact component to revert:
 
 - application image;
 - prompt template;
@@ -281,142 +281,142 @@ Trước rollback, xác định đúng thành phần cần quay lại:
 - retrieval/index version;
 - instrumentation/telemetry schema;
 - sampling policy;
-- database schema hoặc worker contract.
+- database schema or worker contract.
 
-Quy trình:
+Procedure:
 
-1. Freeze rollout liên quan.
-2. Xác định last-known-good version và checksum.
-3. Kiểm tra schema/database tương thích với code cũ.
-4. Pin active pointer hoặc deployment về version tốt.
-5. Phân loại in-flight evaluation jobs.
-6. Không thay config snapshot của job đã tạo.
-7. Chạy canary request/evaluation cố định.
-8. Mở traffic/consumer theo nấc.
-9. Kiểm tra SLO, result integrity, telemetry freshness và cost.
-10. Ghi change record và lý do rollback.
+1. Freeze related rollouts.
+2. Identify the last-known-good version and checksum.
+3. Verify database/schema compatibility with older code.
+4. Pin active pointers or deployments back to the good version.
+5. Classify in-flight evaluation jobs.
+6. Never mutate config snapshots on already-created jobs.
+7. Run fixed canary requests/evaluations.
+8. Re-open traffic/consumers incrementally.
+9. Verify SLOs, result integrity, telemetry freshness, and cost.
+10. Record a change log and rollback rationale.
 
-Không rollback database bằng cách restore backup nếu chỉ cần đổi active config. Restore có thể xóa dữ liệu hợp lệ phát sinh sau backup. Với schema migration, ưu tiên expand-and-contract và migration có thể tương thích với cả worker cũ/mới.
+Never roll back a database via backup restore when only an active config pointer needs reverting. Restores wipe valid data created after the backup. For schema migrations, favor expand-and-contract migrations compatible with both old and new workers.
 
-## 17. Phục hồi evaluation job chưa hoàn tất
+## 17. Recovering Incomplete Evaluation Jobs
 
-Job recovery cần phân biệt:
+Job recovery must distinguish:
 
-- QUEUED: chưa được worker nhận;
-- RUNNING với lease còn hiệu lực: worker có thể vẫn đang xử lý;
-- RUNNING với lease hết hạn: cần reconciliation;
-- RETRY_WAIT: tới thời gian retry;
-- COMPLETED: result đã commit;
-- FAILED: lỗi vĩnh viễn hoặc hết retry budget;
-- EXPIRED: quá deadline;
-- NEEDS_REVIEW: trạng thái không rõ hoặc cần quyết định thủ công;
-- CANCELLED: đã hủy có audit reason.
+- `QUEUED`: not yet claimed by a worker;
+- `RUNNING` with active lease: worker may still be processing;
+- `RUNNING` with expired lease: needs reconciliation;
+- `RETRY_WAIT`: awaiting retry time;
+- `COMPLETED`: result committed;
+- `FAILED`: permanent failure or retry budget exhausted;
+- `EXPIRED`: deadline exceeded;
+- `NEEDS_REVIEW`: ambiguous state requiring manual decision;
+- `CANCELLED`: cancelled with an audit reason.
 
-Trước khi redrive:
+Before redriving:
 
-1. Kiểm tra result store theo job ID/idempotency key.
-2. Xác minh snapshot/rubric/judge version.
-3. Kiểm tra provider request ID và checkpoint.
-4. Kiểm tra attempt count, deadline và retry budget.
-5. Xác nhận lease cũ đã hết và fencing token/attempt number không còn hiệu lực.
-6. Retry cùng job nếu chỉ cần tiếp tục lần chạy cũ.
-7. Tạo rerun job mới nếu muốn dùng version mới.
-8. Ghi audit event cho cancel, retry, redrive và manual override.
+1. Check the result store by job ID/idempotency key.
+2. Verify snapshot/rubric/judge versions.
+3. Inspect provider request IDs and checkpoints.
+4. Check attempt counts, deadlines, and retry budgets.
+5. Confirm old leases expired and stale fencing tokens/attempt numbers are rejected.
+6. Retry the same job if continuing the original run.
+7. Create a new rerun job if switching to a new version.
+8. Log audit events for cancels, retries, redrives, and manual overrides.
 
-Không cam kết exactly-once cho remote model inference. Hãy dùng at-least-once delivery, idempotent result write và reconciliation. Retry sau timeout có thể tạo thêm model call và chi phí nếu provider đã xử lý request trước đó.
+Never promise exactly-once remote model inference. Combine at-least-once delivery, idempotent result writes, and reconciliation. Retrying after a timeout can incur extra model calls and charges if the provider already processed the earlier request.
 
-## 18. Xác minh phục hồi sau containment hoặc rollback
+## 18. Verifying Recovery After Containment or Rollback
 
-Incident chỉ nên chuyển sang recovering/resolved khi có bằng chứng:
+Move an incident to recovering/resolved only with verified evidence:
 
-| Hạng mục | Kiểm tra | Bằng chứng |
+| Area | Check | Evidence |
 | --- | --- | --- |
-| Serving | Request rate, error ratio, p95/p99 | SLO trở lại trong ngưỡng |
-| Generation | Model call success/latency | Canary request thành công |
-| Retrieval | Golden query và context | Context/recall đúng kỳ vọng |
-| Tool calling | Tool execution và idempotency | Test case không tạo side effect trùng |
-| Evaluation | Judge success, status distribution | Canary verdict hợp lệ |
-| Result store | Commit/readback | Result record truy vấn được |
-| Queue | Oldest age và backlog | Backlog giảm có kiểm soát |
-| Telemetry | Metric/trace canary freshness | Backend truy vấn được dữ liệu mới |
-| Quality | Golden dataset và rubric version | Không có regression critical |
-| Cost | Token usage/retry | Chi phí ổn định theo budget |
+| Serving | Request rate, error ratio, p95/p99 | SLOs back within thresholds |
+| Generation | Model call success/latency | Canary requests succeed |
+| Retrieval | Golden queries and contexts | Context/recall matches expectations |
+| Tool calling | Tool execution and idempotency | Test cases create no duplicate side effects |
+| Evaluation | Judge success, status distribution | Canary verdicts valid |
+| Result store | Commit/readback | Result records queryable |
+| Queue | Oldest age and backlog | Backlog shrinking smoothly |
+| Telemetry | Metric/trace canary freshness | Backend returns fresh data |
+| Quality | Golden dataset and rubric version | Zero critical regressions |
+| Cost | Token usage/retries | Spend stabilized within budget |
 
-Không chỉ kiểm tra một request thành công. Hãy theo dõi một cửa sổ đủ dài để chắc rằng lỗi không tái diễn và backlog không tiếp tục tăng.
+Do not check a single successful request and declare victory. Watch a sufficiently long observation window to confirm errors do not return and backlogs keep draining.
 
-## 19. Escalation và thông tin cần cung cấp
+## 19. Escalation and Required Information
 
-Escalate khi:
+Escalate when:
 
-- severity tăng hoặc phạm vi ảnh hưởng mở rộng;
-- có nguy cơ dữ liệu nhạy cảm bị lộ;
-- không xác định được result integrity;
-- provider outage/quota vượt quyền xử lý của service team;
-- database/broker cần quyền quản trị;
-- rollback có nguy cơ phá schema hoặc mất dữ liệu;
-- sự cố vượt quá thời gian khôi phục mục tiêu.
+- severity increases or impact scope widens;
+- sensitive data exposure is suspected;
+- result integrity cannot be verified;
+- provider outage/quota exceeds the service team's authority;
+- database/broker intervention requires admin privileges;
+- rollback risks breaking schemas or losing data;
+- the incident exceeds target recovery times.
 
-Thông tin tối thiểu khi escalation:
+Minimum details for escalation:
 
-- incident ID và severity;
-- thời điểm bắt đầu/detected;
-- service/environment/region bị ảnh hưởng;
-- symptom và business impact;
-- các giả thuyết đã kiểm tra;
-- trace IDs/job IDs đã redact;
-- config/model/rubric version;
-- hành động đã thực hiện và kết quả;
-- rủi ro còn lại;
-- quyết định hoặc quyền hỗ trợ cần có.
+- incident ID and severity;
+- start/detection timestamps;
+- impacted services/environments/regions;
+- symptoms and business impact;
+- hypotheses tested;
+- redacted trace IDs/job IDs;
+- config/model/rubric versions;
+- actions already taken and outcomes;
+- remaining open risks;
+- decisions or permissions requested.
 
-Không gửi secret, raw prompt/context hoặc dữ liệu khách hàng qua kênh không được phê duyệt.
+Never send secrets, raw prompts/contexts, or customer data over unapproved channels.
 
-## 20. Cập nhật trạng thái incident
+## 20. Incident Status Updates
 
-Cập nhật nội bộ nên ngắn, có thời điểm và hành động kế tiếp. Ví dụ mẫu:
+Internal updates should be concise, timestamped, and state the next action. Sample template:
 
 ```text
 [INCIDENT UPDATE]
 Incident: INC-2026-0042
 Severity: SEV-2
 Status: INVESTIGATING
-Impact: Evaluation jobs đang chậm; serving API chưa thấy vượt SLO.
+Impact: Evaluation jobs are running slow; serving API shows no SLO breach yet.
 Since: 10:15 UTC
-Evidence: Judge timeout tăng, evaluation queue oldest age 8 phút.
-Mitigation: Đã giảm judge concurrency; chưa thay generation profile.
-Next action: Đối soát job lease và kiểm tra provider quota.
+Evidence: Judge timeouts rising, evaluation queue oldest age 8 minutes.
+Mitigation: Reduced judge concurrency; generation profile unchanged.
+Next action: Reconcile job leases and verify provider quota.
 Next update: 10:45 UTC
 Owner: Evaluation Operations
 ```
 
-Đây là mẫu nội dung để người phụ trách gửi qua kênh nội bộ đã được phê duyệt. Không tự động gửi thông báo tới khách hàng hoặc bên ngoài nếu chưa được ủy quyền.
+This is a template for responders to share over approved internal channels. Never send customer-facing or external updates automatically without proper authorization.
 
-Tránh các câu như “đã fix” khi mới restart process. Hãy nêu rõ điều đã kiểm chứng, điều còn giả thuyết và thời điểm cập nhật tiếp theo.
+Avoid saying “fixed” merely after restarting processes. Clearly separate verified facts, active hypotheses, and the next update time.
 
-## 21. Bàn giao giữa các ca trực
+## 21. Shift Handovers
 
-Bàn giao phải cho người nhận đủ thông tin để tiếp tục mà không cần dựng lại toàn bộ lịch sử.
+Handovers must give the incoming responder everything needed to continue without reconstructing history from scratch.
 
-Một handover tốt gồm:
+A solid handover includes:
 
-1. Incident ID, severity, status và incident commander hiện tại.
-2. Tác động người dùng và phạm vi còn ảnh hưởng.
-3. Timeline ngắn và thay đổi gần nhất.
-4. Current hypothesis cùng bằng chứng ủng hộ/phản bác.
-5. Mitigation đang bật và cách rollback mitigation.
-6. Các version application, prompt, rubric, judge, retrieval và telemetry.
-7. Queue depth, oldest job age, retry, DLQ và result reconciliation.
-8. Trace/query/dashboard reference đã redact.
-9. Việc đã hoàn tất và việc chưa hoàn tất.
-10. Next actions có owner và deadline.
-11. Escalation đang chờ.
-12. Thời điểm cập nhật tiếp theo và người nhận đã xác nhận.
+1. Incident ID, severity, status, and current incident commander.
+2. User impact and remaining affected scope.
+3. Brief timeline and most recent changes.
+4. Current hypothesis with supporting/refuting evidence.
+5. Active mitigations and how to revert them.
+6. Versions of application, prompts, rubrics, judges, retrieval, and telemetry.
+7. Queue depth, oldest job age, retries, DLQs, and result reconciliation state.
+8. Redacted trace/query/dashboard references.
+9. Completed work and remaining work.
+10. Next actions with owners and deadlines.
+11. Pending escalations.
+12. Next update timestamp and explicit confirmation from the incoming owner.
 
-Không bàn giao bằng một câu “đang theo dõi”. Phải nêu rõ theo dõi metric nào, ngưỡng nào và ai sẽ hành động khi vượt ngưỡng.
+Never hand over with a vague “monitoring.” Specify which metrics are watched, at what thresholds, and who acts if breached.
 
-## 22. Mẫu handover record
+## 22. Sample Handover Record
 
-Có thể dùng mẫu sau trong incident ticket hoặc hệ thống quản lý ca trực:
+Use a template like this in incident tickets or shift-management tools:
 
 ```yaml
 handover:
@@ -469,95 +469,95 @@ handover:
   nextUpdateAt: "2026-11-27T11:30:00Z"
 ```
 
-Đây là schema mẫu. Hệ thống thực tế nên validate field bắt buộc, timestamp UTC, owner hợp lệ và không lưu secret. Hãy ghi unknown hoặc not_confirmed khi chưa có bằng chứng, không tự suy đoán trạng thái.
+This is a sample schema. Real tooling should validate required fields, UTC timestamps, valid owners, and prohibit secrets. Mark states `unknown` or `not_confirmed` when evidence is missing rather than guessing.
 
-### Xác nhận bàn giao
+### Handover Confirmation
 
-Người nhận cần xác nhận:
+The incoming responder should confirm:
 
-- đã đọc impact và open risks;
-- đã nhận quyền điều phối/owner;
-- hiểu mitigation hiện tại và cách hoàn tác;
-- đồng ý next actions và deadline;
-- biết escalation contact/runbook liên quan.
+- they read impact and open risks;
+- they accepted coordination/ownership;
+- they understand active mitigations and how to revert them;
+- they agree to next actions and deadlines;
+- they know relevant escalation contacts and runbooks.
 
-Chỉ chuyển owner sau khi người nhận xác nhận theo quy trình ca trực của tổ chức.
+Transfer ownership only after the incoming responder confirms per organizational shift procedure.
 
-## 23. Post-incident review và action items
+## 23. Post-Incident Review and Action Items
 
-Sau khi incident ổn định, tổ chức review để giảm khả năng tái diễn:
+Once the incident stabilizes, hold a review to reduce recurrence risk:
 
-- timeline từ detection tới containment/recovery;
-- alert có đủ sớm và đủ ngữ cảnh không;
-- hypothesis nào đúng/sai;
-- thay đổi nào giúp hoặc làm sự cố nặng hơn;
-- vì sao queue, quota, exporter hoặc result store vượt giới hạn;
-- dữ liệu nào bị drop, duplicate hoặc cần đánh giá lại;
-- runbook có thiếu bước hoặc sai owner không;
-- SLO, capacity và sampling policy cần điều chỉnh gì.
+- timeline from detection through containment/recovery;
+- whether alerts fired early enough with sufficient context;
+- which hypotheses proved true/false;
+- which changes helped or worsened the incident;
+- why queues, quotas, exporters, or result stores hit limits;
+- what data was dropped, duplicated, or needs re-evaluation;
+- whether runbooks missed steps or listed wrong owners;
+- what SLOs, capacities, and sampling policies need adjustment.
 
-Một action item tốt có:
+A strong action item specifies:
 
-- mô tả vấn đề hệ thống;
-- hành động cụ thể;
+- description of the systemic issue;
+- concrete action;
 - owner;
 - deadline;
 - priority;
-- cách xác minh hoàn tất;
-- liên kết incident/evidence.
+- completion verification criteria;
+- link to incident/evidence.
 
-Ví dụ: “Thêm alert khi evaluation queue oldest age vượt 5 phút trong 10 phút liên tục; owner Evaluation Platform; xác minh bằng staging load test.” Tốt hơn “cải thiện monitoring”.
+Example: “Add alert when evaluation queue oldest age exceeds 5 minutes for 10 consecutive minutes; owner Evaluation Platform; verify via staging load test.” Better than “improve monitoring.”
 
-Không dùng postmortem để quy trách nhiệm cá nhân. Tập trung vào điều kiện khiến lỗi có thể xảy ra, vì sao guardrail không ngăn được và thay đổi nào giảm rủi ro.
+Never use postmortems to assign personal blame. Focus on conditions enabling the failure, why guardrails did not stop it, and what changes lower future risk.
 
-## 24. Chuẩn bị trước khi có incident
+## 24. Preparing Before Incidents Happen
 
-Một service readiness pack nên có:
+A service readiness pack should include:
 
-| Tài sản vận hành | Nội dung cần có |
+| Operational Asset | Required Contents |
 | --- | --- |
-| Service map | API, model provider, VectorStore, tools, queue, DB, Collector |
-| SLO/SLI | Availability, latency, quality, freshness và cost |
-| Dashboard | Serving, retrieval, judge, queue, telemetry và result store |
-| Alert | Threshold, severity, owner, runbook |
+| Service map | API, model providers, `VectorStore`, tools, queues, DB, Collector |
+| SLO/SLI | Availability, latency, quality, freshness, and cost |
+| Dashboards | Serving, retrieval, judge, queues, telemetry, and result store |
+| Alerts | Thresholds, severities, owners, runbooks |
 | Runbooks | Provider, retrieval, tool, evaluator, telemetry, storage |
-| Rollback map | Last-known-good version và compatibility |
-| Recovery plan | Job state, idempotency, lease, DLQ, reconciliation |
-| Access | Quyền cần thiết, break-glass và audit |
-| Secrets | Vị trí quản lý và quy trình rotation |
-| Backup/restore | RPO/RTO và bằng chứng restore drill |
+| Rollback map | Last-known-good versions and compatibility |
+| Recovery plan | Job states, idempotency, leases, DLQ, reconciliation |
+| Access | Required permissions, break-glass, and auditing |
+| Secrets | Storage location and rotation procedures |
+| Backup/restore | RPO/RTO and restore drill evidence |
 | Handover template | Incident owner, impact, evidence, risks, next actions |
-| Contact/escalation | Nhóm chịu trách nhiệm và đường escalation |
+| Contacts/escalation | Owning teams and escalation paths |
 
-Runbook cần được kiểm tra định kỳ. Một tài liệu có endpoint cũ, model alias không còn tồn tại hoặc dashboard đã xóa có thể làm triage chậm hơn.
+Test runbooks periodically. Documentation referencing stale endpoints, retired model aliases, or deleted dashboards slows down triage.
 
-## 25. Bài tập thực hành
+## 25. Hands-On Exercises
 
-1. **Severity:** generation p99 vượt SLO 3 lần nhưng chỉ ảnh hưởng một region. Phân loại severity và nêu thông tin cần xác minh.
-2. **Triage:** API latency tăng, generation span bình thường nhưng vector query span tăng. Lập 5 bước điều tra tiếp theo.
-3. **Evidence:** liệt kê metadata cần lưu trước rollback mà không sao chép prompt/context nhạy cảm.
-4. **Provider outage:** judge model trả 429 nhưng generation vẫn khỏe. Thiết kế containment và đánh giá job backlog.
-5. **Retrieval regression:** empty result tăng sau index rollout. Chọn rollback nào và cần canary nào?
-6. **Tool side effect:** tool call timeout nhưng không biết thao tác đã thực hiện. Vì sao không retry mù?
-7. **Telemetry outage:** Collector health xanh nhưng exporter send failures tăng. Dashboard và runbook cần chỉ ra điều gì?
-8. **Result store:** judge response đã có nhưng DB commit lỗi. Làm sao phục hồi mà không gọi judge lại nếu có checkpoint?
-9. **Job recovery:** worker restart làm lease hết hạn. Thiết kế reconciliation và fencing.
-10. **Rollback:** rubric v5 gây false pass. Xử lý job đã chạy và job chưa chạy như thế nào?
-11. **Communication:** viết một incident update phân biệt verified facts và current hypothesis.
-12. **Handover:** bàn giao incident SEV-2 với queue backlog và result integrity chưa xác nhận. Những field nào bắt buộc?
-13. **Postmortem:** alert phát hiện sự cố muộn 20 phút. Xác định action item đo được.
-14. **Readiness:** thiết kế service readiness pack cho một ứng dụng Spring AI có RAG và hai evaluator.
-15. **Recovery verification:** chọn các bằng chứng cần có trước khi đóng incident.
+1. **Severity:** generation p99 exceeds SLO by 3×, affecting only one region. Classify severity and list facts to verify.
+2. **Triage:** API latency climbs, generation spans look normal, while vector query spans climb. Outline the next 5 investigation steps.
+3. **Evidence:** list metadata to capture before rollback without copying sensitive prompts/contexts.
+4. **Provider outage:** the judge model returns 429 while generation stays healthy. Design containment and backlog handling.
+5. **Retrieval regression:** empty results rise after an index rollout. Pick a rollback target and required canaries.
+6. **Tool side effects:** a tool call times out and it is unclear whether the action ran. Why avoid blind retries?
+7. **Telemetry outage:** Collector health is green while exporter send failures climb. What should dashboards and runbooks reveal?
+8. **Result store:** judge response arrived, yet DB commit failed. How do you recover without re-calling the judge if a checkpoint exists?
+9. **Job recovery:** a worker restart leaves expired leases. Design reconciliation and fencing.
+10. **Rollback:** rubric v5 causes false passes. How do you handle completed jobs vs. queued jobs?
+11. **Communication:** write an incident update distinguishing verified facts from active hypotheses.
+12. **Handover:** hand over a SEV-2 incident with queue backlog and unconfirmed result integrity. Which fields are mandatory?
+13. **Postmortem:** an alert fired 20 minutes late. Define measurable action items.
+14. **Readiness:** design a service readiness pack for a Spring AI app with RAG and two evaluators.
+15. **Recovery verification:** select the evidence required before closing an incident.
 
-## Tài liệu tham khảo
+## References
 
-- [Google SRE Book – Managing Incidents](https://sre.google/sre-book/managing-incidents/): vai trò incident command, coordination, communication và kiểm soát sự cố.
-- [Google SRE Workbook – Incident Response](https://sre.google/workbook/incident-response/): quy trình ứng phó và thực hành incident management.
-- [Spring AI 2.1.0 – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): metrics, traces và model observations.
-- [Spring AI 2.1.0 – Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): Evaluator, RelevancyEvaluator và FactCheckingEvaluator.
-- [Spring Boot – Actuator](https://docs.spring.io/spring-boot/reference/actuator/index.html): health, metrics và endpoint vận hành.
-- [OpenTelemetry Collector – Resiliency](https://opentelemetry.io/docs/collector/resiliency/): queue, retry, memory limiter và exporter failure.
-- [PostgreSQL – Transaction Management](https://www.postgresql.org/docs/current/tutorial-transactions.html): transaction, commit và rollback.
-- [Prometheus – Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): cấu hình alert và thời gian giữ điều kiện.
+- [Google SRE Book – Managing Incidents](https://sre.google/sre-book/managing-incidents/): incident command roles, coordination, communication, and incident control.
+- [Google SRE Workbook – Incident Response](https://sre.google/workbook/incident-response/): response workflows and incident management practices.
+- [Spring AI 2.1.0 – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): metrics, traces, and model observations.
+- [Spring AI 2.1.0 – Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, `RelevancyEvaluator`, and `FactCheckingEvaluator`.
+- [Spring Boot – Actuator](https://docs.spring.io/spring-boot/reference/actuator/index.html): health, metrics, and operational endpoints.
+- [OpenTelemetry Collector – Resiliency](https://opentelemetry.io/docs/collector/resiliency/): queues, retries, memory limiters, and exporter failures.
+- [PostgreSQL – Transaction Management](https://www.postgresql.org/docs/current/tutorial-transactions.html): transactions, commits, and rollbacks.
+- [Prometheus – Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): alert configuration and `for` clause durations.
 
-> **Ghi chú triển khai:** Severity, role, state, metric, incident ID và handover YAML trong bài là mẫu để tổ chức điều chỉnh. Các tên property, model profile, queue và trạng thái evaluation có thể là quy ước ứng dụng, không phải mặc định của Spring AI. Hãy gắn runbook với dashboard, alert và quyền truy cập thực tế của tổ chức; diễn tập trong staging. Bài viết là hướng dẫn chuẩn bị vận hành, chưa phải kết quả diễn tập incident hoặc kiểm thử disaster recovery trên hệ thống thực tế.
+> **Implementation Note:** Severities, roles, states, metrics, incident IDs, and handover YAML in this lesson are templates for organizations to adapt. Property names, model profiles, queues, and evaluation states may be application conventions rather than Spring AI defaults. Bind runbooks to your organization's live dashboards, alerts, and access controls, and rehearse in staging. This article is an operational readiness guide and does not represent incident-drill or disaster-recovery test results on a live system.

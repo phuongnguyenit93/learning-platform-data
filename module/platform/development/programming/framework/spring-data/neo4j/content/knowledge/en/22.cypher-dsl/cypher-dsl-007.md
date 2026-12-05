@@ -1,29 +1,29 @@
-# Biến thể reactive và phạm vi API được hỗ trợ
+# Reactive Variants and Supported API Scope
 
-Spring Data Neo4j (SDN) tích hợp Cypher-DSL để xây dựng truy vấn Cypher bằng Java API có kiểu dữ liệu. Khi ứng dụng dùng reactive stack, SDN cung cấp các repository mixin reactive tương ứng. Hai nhóm API chính giải quyết hai nhu cầu khác nhau: thêm điều kiện vào truy vấn do SDN sinh sẵn, hoặc thực thi một `Statement` Cypher-DSL hoàn chỉnh do ứng dụng tự xây dựng.
+Spring Data Neo4j (SDN) integrates Cypher-DSL to build Cypher queries with a strongly typed Java API. When an application uses the reactive stack, SDN provides the corresponding reactive repository mixins. Two main API groups address distinct needs: appending conditions to SDN-generated queries, or executing a complete Cypher-DSL `Statement` built by the application.
 
-Điểm cần nhớ là reactive không chỉ đổi `List` thành `Flux`. Repository phải dùng reactive base interface, các mixin phải đúng biến thể reactive và kết quả được biểu diễn bằng Reactor `Mono` hoặc `Flux`. Ngoài ra, mỗi mixin có tập method riêng; không nên giả định mọi khả năng của imperative API đều có mặt ở reactive API.
+The key point is that reactive does not simply mean swapping `List` for `Flux`. The repository must use the reactive base interface, the mixins must be the reactive variants, and results are represented as Reactor `Mono` or `Flux`. Furthermore, each mixin has its own method set; do not assume every capability of the imperative API exists in the reactive API.
 
-## 1. Cypher-DSL trong reactive SDN
+## 1. Cypher-DSL in Reactive SDN
 
-Cypher-DSL mô tả câu truy vấn bằng các đối tượng Java như `Node`, `Relationship`, `Condition` và `Statement`. SDN chuyển biểu thức đó thành Cypher, truyền tham số và ánh xạ kết quả theo entity metadata hoặc projection được yêu cầu.
+Cypher-DSL describes queries using Java objects such as `Node`, `Relationship`, `Condition`, and `Statement`. SDN converts those expressions into Cypher, passes parameters, and maps results according to entity metadata or the requested projection.
 
-Trong reactive application, luồng xử lý thường có dạng:
+In a reactive application, the execution flow typically looks like:
 
 ~~~mermaid
 flowchart TD
-    A["WebFlux controller"] --> B["Service trả Mono / Flux"]
+    A["WebFlux controller"] --> B["Service returning Mono / Flux"]
     B --> C["Reactive repository + Cypher-DSL mixin"]
     C --> D["Reactive SDN operations"]
     D --> E["Reactive Neo4j Driver"]
     E --> F["Neo4j Server"]
 ~~~
 
-`Mono<T>` biểu diễn không hoặc một phần tử; `Flux<T>` biểu diễn một chuỗi có thể gồm không, một hoặc nhiều phần tử. Chúng là publisher: thao tác truy vấn chỉ thực thi khi publisher được subscribe bởi framework hoặc subscriber ở cuối luồng. Trong service reactive, hãy trả publisher để caller kết hợp tiếp; tránh gọi `.block()` hoặc `.subscribe()` thủ công bên trong luồng nghiệp vụ vì sẽ phá vỡ cách điều phối reactive.
+`Mono<T>` represents zero or one element; `Flux<T>` represents a sequence of zero, one, or many elements. They are publishers: the query executes only when the publisher is subscribed to by the framework or a downstream subscriber. In reactive services, return publishers so callers can compose them further; avoid calling `.block()` or manual `.subscribe()` inside business flows as it breaks reactive scheduling.
 
-## 2. Chọn reactive repository và đúng mixin
+## 2. Choosing a Reactive Repository and the Right Mixin
 
-Reactive repository cho entity `Person` có thể khai báo như sau:
+A reactive repository for the `Person` entity can be declared as follows:
 
 ~~~java
 import org.springframework.data.neo4j.repository.ReactiveNeo4jRepository;
@@ -37,17 +37,17 @@ public interface PersonRepository extends
 }
 ~~~
 
-Ví dụ gộp hai mixin trong cùng repository để minh họa. Trong ứng dụng, chỉ kế thừa mixin mà use case thực sự cần. `ReactiveNeo4jRepository` cung cấp CRUD reactive cơ bản; `ReactiveCypherdslConditionExecutor` và `ReactiveCypherdslStatementExecutor` bổ sung các method truy vấn được mô tả ở các phần tiếp theo.
+This example combines both mixins in one repository for illustration. In an application, extend only the mixin your use case actually needs. `ReactiveNeo4jRepository` provides basic reactive CRUD; `ReactiveCypherdslConditionExecutor` and `ReactiveCypherdslStatementExecutor` add the query methods described in the following sections.
 
-Hai mixin imperative có tên gần giống nhưng không thay thế được biến thể reactive. Khi repository kế thừa `ReactiveNeo4jRepository`, hãy dùng `ReactiveCypherdslConditionExecutor` hoặc `ReactiveCypherdslStatementExecutor` tương ứng để nhận các method trả `Mono` và `Flux`.
+The similarly named imperative mixins cannot substitute for the reactive variants. When a repository extends `ReactiveNeo4jRepository`, use `ReactiveCypherdslConditionExecutor` or `ReactiveCypherdslStatementExecutor` accordingly to get methods returning `Mono` and `Flux`.
 
-`ReactiveCypherdslStatementExecutor` được đánh dấu ổn định từ SDN 6.1; `ReactiveCypherdslConditionExecutor` ổn định từ SDN 6.3.3. Kiểm tra phiên bản SDN thực tế của dự án trước khi dùng API, đặc biệt nếu dự án đang ở nhánh cũ hơn các mốc này.
+`ReactiveCypherdslStatementExecutor` has been marked stable since SDN 6.1; `ReactiveCypherdslConditionExecutor` has been stable since SDN 6.3.3. Check your project's actual SDN version before using these APIs, especially if the project is on a branch older than those milestones.
 
-## 3. Biến thể thứ nhất: ReactiveCypherdslConditionExecutor
+## 3. First Variant: ReactiveCypherdslConditionExecutor
 
-Condition executor phù hợp khi SDN đã biết cách tạo truy vấn cho entity và ứng dụng chỉ muốn bổ sung điều kiện, sắp xếp hoặc yêu cầu đếm/tồn tại. Mixin này làm việc với `Condition` của Cypher-DSL thay vì yêu cầu ứng dụng tự viết toàn bộ `MATCH` và `RETURN`.
+The condition executor fits when SDN already knows how to generate the query for an entity and the application only wants to add conditions, sorting, or count/exists checks. This mixin works with Cypher-DSL `Condition` objects instead of requiring the application to write the full `MATCH` and `RETURN`.
 
-Ví dụ entity:
+Example entity:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -62,11 +62,11 @@ public class Person {
 
     private String status;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ~~~
 
-Có thể xây dựng điều kiện theo property của node:
+You can build a condition on a node property:
 
 ~~~java
 import org.neo4j.cypherdsl.core.Cypher;
@@ -77,27 +77,27 @@ var activeCondition = person.property("status")
     .isEqualTo(Cypher.anonParameter("ACTIVE"));
 ~~~
 
-Sau đó gọi repository:
+Then call the repository:
 
 ~~~java
 Flux<Person> activePeople = personRepository.findAll(activeCondition);
 ~~~
 
-Điều kiện được ghép vào truy vấn SDN tạo cho `Person`. Tham số giá trị được tạo bằng Cypher-DSL; dùng parameter thay cho ghép chuỗi dữ liệu đầu vào vào biểu thức Cypher.
+The condition is combined into the query SDN generates for `Person`. Parameter values are created with Cypher-DSL; use parameters instead of concatenating input strings into Cypher expressions.
 
-### Các method reactive của condition executor
+### Reactive Methods of the Condition Executor
 
-| Method | Kiểu trả về | Ý nghĩa |
+| Method | Return type | Meaning |
 | --- | --- | --- |
-| `findOne(Condition)` | `Mono<T>` | Tìm không hoặc một entity theo điều kiện |
-| `findAll(Condition)` | `Flux<T>` | Tìm các entity theo điều kiện |
-| `findAll(Condition, Sort)` | `Flux<T>` | Tìm và sắp xếp bằng Spring `Sort` |
-| `findAll(Condition, SortItem...)` | `Flux<T>` | Tìm và sắp xếp bằng Cypher-DSL sort items |
-| `findAll(SortItem...)` | `Flux<T>` | Lấy entity với thứ tự chỉ định |
-| `count(Condition)` | `Mono<Long>` | Đếm entity khớp điều kiện |
-| `exists(Condition)` | `Mono<Boolean>` | Kiểm tra có entity khớp điều kiện hay không |
+| `findOne(Condition)` | `Mono<T>` | Find zero or one entity matching the condition |
+| `findAll(Condition)` | `Flux<T>` | Find entities matching the condition |
+| `findAll(Condition, Sort)` | `Flux<T>` | Find and sort using Spring `Sort` |
+| `findAll(Condition, SortItem...)` | `Flux<T>` | Find and sort using Cypher-DSL sort items |
+| `findAll(SortItem...)` | `Flux<T>` | Fetch entities in the specified order |
+| `count(Condition)` | `Mono<Long>` | Count entities matching the condition |
+| `exists(Condition)` | `Mono<Boolean>` | Check whether any entity matches the condition |
 
-Ví dụ sắp xếp:
+Sorting example:
 
 ~~~java
 var nameSort = person.property("name").ascending();
@@ -105,13 +105,13 @@ Flux<Person> activePeopleByName =
     personRepository.findAll(activeCondition, nameSort);
 ~~~
 
-Condition executor chủ yếu trả domain type `T`; API này không cung cấp overload dynamic projection như statement executor. Nếu cần kết quả chỉ gồm vài trường, có thể dùng một truy vấn/projection phù hợp khác hoặc chuyển sang statement executor.
+The condition executor primarily returns the domain type `T`; this API does not provide dynamic projection overloads like the statement executor. If you need results containing only a few fields, use another suitable query/projection or switch to the statement executor.
 
-## 4. Biến thể thứ hai: ReactiveCypherdslStatementExecutor
+## 4. Second Variant: ReactiveCypherdslStatementExecutor
 
-Statement executor phù hợp khi ứng dụng cần toàn quyền xây dựng cấu trúc truy vấn: `MATCH`, relationship pattern, điều kiện, phép thu thập và phần `RETURN`. Repository chỉ nhận một `Statement` đã được dựng bằng Cypher-DSL.
+The statement executor fits when the application needs full control over query structure: `MATCH`, relationship patterns, conditions, aggregations, and `RETURN`. The repository simply accepts a `Statement` built with Cypher-DSL.
 
-Ví dụ tìm người theo trạng thái và trả về node `Person`: 
+Example finding people by status and returning `Person` nodes: 
 
 ~~~java
 import org.neo4j.cypherdsl.core.Cypher;
@@ -129,16 +129,16 @@ static Statement findPeopleByStatus(String status) {
 }
 ~~~
 
-Gọi statement executor:
+Calling the statement executor:
 
 ~~~java
 Flux<Person> people =
     personRepository.findAll(findPeopleByStatus("ACTIVE"));
 ~~~
 
-Ở đây ứng dụng tự chịu trách nhiệm tạo một statement hoàn chỉnh. `Statement` chứa cả cấu trúc truy vấn và các tham số được khai báo trong Cypher-DSL. Nếu truy vấn cần tham số, hãy tạo named hoặc anonymous parameter trong DSL và cung cấp giá trị tại thời điểm dựng statement; không truyền một map tham số tách rời cho các method executor này.
+Here, the application is responsible for creating a complete statement. The `Statement` holds both the query structure and the parameters declared in Cypher-DSL. If the query needs parameters, create named or anonymous parameters in the DSL and supply values when building the statement; do not pass a separate parameter map to these executor methods.
 
-Ví dụ relationship traversal:
+Relationship traversal example:
 
 ~~~java
 static Statement findPeopleAndTeams(String status) {
@@ -158,22 +158,22 @@ static Statement findPeopleAndTeams(String status) {
 }
 ~~~
 
-Khi kết quả cần ánh xạ graph có quan hệ, phần `RETURN` phải cung cấp node và relationship cần thiết cho mapper. Chỉ trả node gốc không đồng nghĩa SDN tự tải mọi tầng quan hệ của graph.
+When the result needs to map a graph with relationships, the `RETURN` clause must supply the nodes and relationships required by the mapper. Returning only the root node does not mean SDN will automatically load every relationship level in the graph.
 
-### Các method reactive của statement executor
+### Reactive Methods of the Statement Executor
 
-| Method | Kiểu trả về | Ý nghĩa |
+| Method | Return type | Meaning |
 | --- | --- | --- |
-| `findOne(Statement)` | `Mono<T>` | Ánh xạ không hoặc đúng một record thành domain type |
-| `findOne(Statement, Class<PT>)` | `Mono<PT>` | Ánh xạ không hoặc đúng một record thành projection |
-| `findAll(Statement)` | `Flux<T>` | Phát các domain object từ những record truy vấn |
-| `findAll(Statement, Class<PT>)` | `Flux<PT>` | Phát các projection từ những record truy vấn |
+| `findOne(Statement)` | `Mono<T>` | Map zero or exactly one record to the domain type |
+| `findOne(Statement, Class<PT>)` | `Mono<PT>` | Map zero or exactly one record to a projection |
+| `findAll(Statement)` | `Flux<T>` | Emit domain objects from query records |
+| `findAll(Statement, Class<PT>)` | `Flux<PT>` | Emit projections from query records |
 
-`findOne` yêu cầu statement trả về không hoặc đúng một record có thể ánh xạ. Nếu truy vấn có thể trả nhiều record, hãy dùng `findAll` hoặc sửa điều kiện truy vấn để bảo đảm tính duy nhất theo nghiệp vụ. Không dùng `findOne` như một cách ngầm chọn tùy ý một kết quả trong tập nhiều dòng.
+`findOne` requires the statement to return zero or exactly one mappable record. If a query may return multiple records, use `findAll` or refine the query condition to guarantee uniqueness per business rules. Never use `findOne` as an implicit way to pick an arbitrary result from multiple rows.
 
-## 5. Dynamic projection với statement executor
+## 5. Dynamic Projections with the Statement Executor
 
-Statement executor hỗ trợ chọn kiểu projection ngay tại lời gọi. Ví dụ interface projection:
+The statement executor supports selecting a projection type at call time. Example interface projection:
 
 ~~~java
 public interface PersonNameView {
@@ -182,7 +182,7 @@ public interface PersonNameView {
 }
 ~~~
 
-Statement chỉ trả node và projection được chọn:
+The statement returns the node and the chosen projection:
 
 ~~~java
 Flux<PersonNameView> names = personRepository.findAll(
@@ -191,28 +191,28 @@ Flux<PersonNameView> names = personRepository.findAll(
 );
 ~~~
 
-Với một kết quả đơn, dùng `findOne(statement, projectionClass)` và nhận `Mono<PT>`. Kiểu projection cần phù hợp với dữ liệu mà statement trả về. Khi projection cần các property của entity, phần `RETURN` phải chứa dữ liệu tương ứng; khi cần giá trị tổng hợp hoặc cấu trúc tùy biến, hãy kiểm tra rõ khả năng ánh xạ của projection và cân nhắc `ReactiveNeo4jClient` nếu cần tự chuyển record thành DTO.
+For a single result, use `findOne(statement, projectionClass)` and receive `Mono<PT>`. The projection type must align with the data returned by the statement. When a projection needs entity properties, `RETURN` must include the corresponding data; when aggregated values or custom shapes are needed, verify the projection's mapping capabilities explicitly and consider `ReactiveNeo4jClient` if you need to map records into DTOs manually.
 
-## 6. Condition executor và statement executor khác nhau thế nào?
+## 6. How Do the Condition Executor and Statement Executor Differ?
 
-| Tiêu chí | Reactive condition executor | Reactive statement executor |
+| Criterion | Reactive condition executor | Reactive statement executor |
 | --- | --- | --- |
-| Đầu vào | `Condition` và tùy chọn sort | Một `Statement` Cypher-DSL hoàn chỉnh |
-| Phần truy vấn do ai xây dựng? | SDN tạo truy vấn entity; ứng dụng thêm điều kiện/sắp xếp | Ứng dụng xây dựng `MATCH`, `WHERE`, `RETURN` và các phần cần thiết |
-| Kết quả | Domain type `T` | Domain type `T` hoặc projection `PT` |
-| Method đơn | `findOne` trả `Mono<T>` | `findOne` trả `Mono<T>` hoặc `Mono<PT>` |
-| Method nhiều kết quả | `findAll` trả `Flux<T>` | `findAll` trả `Flux<T>` hoặc `Flux<PT>` |
-| Đếm và tồn tại | Có `count` và `exists` | Không có method tương ứng trong mixin này |
-| Sắp xếp | Có overload `Sort` và `SortItem` | Thể hiện trong chính `Statement` |
-| Phân trang | Không có `Pageable`/`Page` trong các method condition được liệt kê | Không có overload paged result trong reactive statement executor |
+| Input | `Condition` and optional sort | A complete Cypher-DSL `Statement` |
+| Who builds the query? | SDN generates entity query; application adds conditions/sorting | Application builds `MATCH`, `WHERE`, `RETURN`, and required parts |
+| Result | Domain type `T` | Domain type `T` or projection `PT` |
+| Single-result method | `findOne` returns `Mono<T>` | `findOne` returns `Mono<T>` or `Mono<PT>` |
+| Multi-result method | `findAll` returns `Flux<T>` | `findAll` returns `Flux<T>` or `Flux<PT>` |
+| Count and exists | Has `count` and `exists` | No equivalent methods in this mixin |
+| Sorting | Has `Sort` and `SortItem` overloads | Expressed directly in the `Statement` |
+| Pagination | No `Pageable`/`Page` among the listed condition methods | No paged result overloads in reactive statement executor |
 
-Chọn condition executor khi chỉ cần thêm predicate vào truy vấn SDN đã biết cách ánh xạ entity. Chọn statement executor khi cấu trúc truy vấn biến đổi nhiều hoặc cần traversal, aggregation và projection riêng. Không trộn hai kiểu API chỉ để có nhiều method hơn; chọn theo phần truy vấn mà use case cần kiểm soát.
+Choose the condition executor when you only need to add predicates to queries for which SDN already knows how to map the entity. Choose the statement executor when query structure varies substantially or requires custom traversals, aggregations, and projections. Do not mix both APIs just to have more methods; pick based on the part of the query your use case needs to control.
 
-## 7. Giới hạn phân trang và xử lý luồng lớn
+## 7. Pagination Limits and Handling Large Streams
 
-Reactive statement executor trả `Flux`, nhưng `Flux` không đồng nghĩa truy vấn đã được phân trang ở database. Các method `findAll` phát nhiều kết quả; bản thân mixin này không có overload nhận `Pageable` hoặc trả `Page` như một số imperative API.
+The reactive statement executor returns `Flux`, but `Flux` does not mean the query is paginated at the database. `findAll` methods emit multiple results; this mixin itself does not have overloads accepting `Pageable` or returning `Page` like some imperative APIs.
 
-Nếu cần giới hạn dữ liệu, hãy đưa `ORDER BY` và `LIMIT` vào statement Cypher-DSL. Ví dụ:
+If you need to limit data, include `ORDER BY` and `LIMIT` in the Cypher-DSL statement. For example:
 
 ~~~java
 static Statement firstPeople(int limit) {
@@ -227,11 +227,11 @@ static Statement firstPeople(int limit) {
 Flux<Person> firstPage = personRepository.findAll(firstPeople(50));
 ~~~
 
-Đoạn mã minh họa việc giới hạn ngay trong câu query. Với phân trang sâu trên dữ liệu lớn, cân nhắc keyset pagination và cursor như một phần của điều kiện Cypher, thay vì dùng offset lớn. Khi tiêu thụ `Flux`, có thể dùng `take`, `buffer` hoặc `limitRate` để điều tiết downstream, nhưng các operator này không thay thế `LIMIT` tại database nếu mục tiêu là giảm số record Neo4j phải tạo và truyền.
+The snippet illustrates limiting directly in the query. For deep pagination on large datasets, consider keyset pagination and cursors as part of the Cypher condition rather than large offsets. When consuming a `Flux`, you can use `take`, `buffer`, or `limitRate` to regulate downstream demand, though these operators do not replace database-level `LIMIT` if the goal is to reduce the number of records Neo4j must produce and transmit.
 
-## 8. Reactive transaction và cách tiêu thụ publisher
+## 8. Reactive Transactions and Consuming Publishers
 
-Trong reactive application, transaction cần được quản lý bằng reactive transaction infrastructure của Spring. Có thể đặt `@Transactional` trên phương thức service trả `Mono` hoặc `Flux` để các thao tác reactive tham gia transaction phù hợp:
+In reactive applications, transactions must be managed by Spring's reactive transaction infrastructure. You can place `@Transactional` on a service method returning `Mono` or `Flux` so reactive operations participate in the proper transaction:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -253,15 +253,15 @@ public class PersonService {
 }
 ~~~
 
-Không gọi `.block()` bên trong service reactive để chờ kết quả trước khi tiếp tục; hãy kết hợp publisher bằng `map`, `flatMap`, `zip`, `then` hoặc các operator phù hợp. Cũng không gọi `.subscribe()` thủ công trong repository/service để “kích hoạt” truy vấn; framework WebFlux hoặc tầng tiêu thụ cuối cùng sẽ subscribe.
+Never call `.block()` inside a reactive service to wait for results before continuing; compose publishers using `map`, `flatMap`, `zip`, `then`, or suitable operators. Also do not call `.subscribe()` manually inside repositories/services to "trigger" a query; the WebFlux framework or final consumer layer will subscribe.
 
-Nếu một nghiệp vụ cần nhiều thao tác ghi, hãy kết hợp chúng trong cùng reactive transaction và bảo đảm publisher được trả về từ phương thức transactional. Đoạn code tạo publisher nhưng không đưa nó vào chuỗi trả về có thể khiến thao tác không được thực thi trong transaction mong đợi.
+If a business operation requires multiple write steps, compose them within the same reactive transaction and ensure the publisher is returned from the transactional method. Code that creates a publisher without chaining it into the returned pipeline can cause operations not to run in the expected transaction.
 
-## 9. Khi nào dùng ReactiveNeo4jClient thay vì repository mixin?
+## 9. When to Use ReactiveNeo4jClient Instead of Repository Mixins?
 
-Hai mixin trên tập trung vào việc ánh xạ kết quả về domain type hoặc projection. Nếu truy vấn cần một cấu trúc record tùy biến, map động, hoặc DTO không phù hợp với entity projection, có thể dùng `ReactiveNeo4jClient` để thực thi Cypher và tự ánh xạ record.
+Both mixins above focus on mapping results to domain types or projections. If a query needs a custom record shape, dynamic map, or DTO that does not fit entity projections, you can use `ReactiveNeo4jClient` to execute Cypher and map records manually.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~java
 import org.springframework.data.neo4j.core.ReactiveNeo4jClient;
@@ -294,45 +294,45 @@ public class PersonLookup {
 }
 ~~~
 
-`ReactiveNeo4jClient` là API truy vấn reactive cấp thấp hơn repository mixin. Dùng nó khi cần kiểm soát việc đọc record/DTO; dùng statement executor khi muốn giữ Cypher-DSL và tận dụng entity mapping/projection tích hợp sẵn. Với DTO phức tạp, có thể dùng `mappedBy` để chuyển record theo quy tắc cụ thể của ứng dụng. Ví dụ trên minh họa ánh xạ tường minh và giả định `id`, `name` luôn có giá trị.
+`ReactiveNeo4jClient` is a lower-level reactive query API than repository mixins. Use it when you need control over reading records/DTOs; use the statement executor when you want to keep Cypher-DSL and leverage built-in entity mapping/projections. For complex DTOs, `mappedBy` can transform records according to application-specific rules. The example above shows explicit mapping and assumes `id` and `name` always have values.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Fix |
 | --- | --- | --- |
-| Không tìm thấy method reactive | Repository kế thừa mixin imperative | Dùng `ReactiveCypherdslConditionExecutor` hoặc `ReactiveCypherdslStatementExecutor` |
-| Method trả kiểu không đúng | Dùng `List`/`Optional` trong reactive flow | Dùng `Flux` cho nhiều kết quả, `Mono` cho không hoặc một kết quả |
-| `findOne` thất bại khi có nhiều dòng | Statement không bảo đảm tối đa một record | Dùng `findAll` hoặc ràng buộc truy vấn để có tối đa một dòng |
-| Projection thiếu property | `RETURN` không cung cấp dữ liệu mà projection cần | Kiểm tra phần `RETURN` và kiểu projection |
-| Parameter không được bind | Giá trị chưa được khai báo/populate trong Cypher-DSL statement | Dùng `Cypher.parameter` hoặc `Cypher.anonParameter` với giá trị |
-| Truy vấn lấy quá nhiều dữ liệu | Dùng `findAll` mà không giới hạn query | Thêm `LIMIT`, lọc và projection trong statement |
-| Reactive pipeline bị block | Gọi `.block()` hoặc subscribe thủ công trong service | Kết hợp và trả publisher xuyên suốt luồng reactive |
-| Cần Page nhưng không có overload | Nhầm API reactive statement với imperative statement executor | Tự xây dựng `LIMIT`/cursor trong Cypher hoặc dùng cách phân trang phù hợp |
+| Reactive methods not found | Repository extends an imperative mixin | Use `ReactiveCypherdslConditionExecutor` or `ReactiveCypherdslStatementExecutor` |
+| Method returns wrong type | Used `List`/`Optional` in a reactive flow | Use `Flux` for multiple results, `Mono` for zero or one result |
+| `findOne` fails on multiple rows | Statement does not guarantee at most one record | Use `findAll` or constrain the query to at most one row |
+| Projection missing properties | `RETURN` does not supply data needed by projection | Check the `RETURN` clause and projection type |
+| Parameter not bound | Value not declared/populated in Cypher-DSL statement | Use `Cypher.parameter` or `Cypher.anonParameter` with a value |
+| Query fetches too much data | Used `findAll` without constraining the query | Add `LIMIT`, filters, and projections in the statement |
+| Reactive pipeline blocked | Called `.block()` or subscribed manually in service | Compose and return publishers throughout the reactive flow |
+| Need `Page` but overload missing | Confused reactive statement API with imperative statement executor | Build `LIMIT`/cursor in Cypher manually or use an appropriate pagination pattern |
 
-## 11. Quy trình chọn API
+## 11. API Selection Workflow
 
-1. Nếu cần truy vấn CRUD reactive thông thường, bắt đầu với `ReactiveNeo4jRepository`.
-2. Nếu SDN đã sinh truy vấn entity và chỉ cần thêm điều kiện hoặc sort, thêm `ReactiveCypherdslConditionExecutor`.
-3. Nếu cần xây dựng đầy đủ statement bằng Cypher-DSL, thêm `ReactiveCypherdslStatementExecutor`.
-4. Nếu cần `count` hoặc `exists` dựa trên condition, dùng condition executor.
-5. Nếu cần dynamic projection từ statement, dùng overload `findOne`/`findAll` có `Class<PT>`.
-6. Nếu cần record mapping hoàn toàn tùy chỉnh, cân nhắc `ReactiveNeo4jClient`.
-7. Nếu cần phân trang, hãy xác định rõ `LIMIT`/cursor trong query; đừng giả định `Flux` tự phân trang.
+1. For standard reactive CRUD queries, start with `ReactiveNeo4jRepository`.
+2. If SDN already generates the entity query and you only need extra conditions or sorting, add `ReactiveCypherdslConditionExecutor`.
+3. If you need to build a full statement with Cypher-DSL, add `ReactiveCypherdslStatementExecutor`.
+4. If you need `count` or `exists` based on a condition, use the condition executor.
+5. If you need dynamic projections from a statement, use the `findOne`/`findAll` overloads taking `Class<PT>`.
+6. If you need completely custom record mapping, consider `ReactiveNeo4jClient`.
+7. If you need pagination, define `LIMIT`/cursors explicitly in the query; do not assume `Flux` paginates automatically.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-1. Vì sao repository reactive cần `ReactiveCypherdslStatementExecutor` thay cho `CypherdslStatementExecutor`?
-2. Khi nào condition executor phù hợp hơn statement executor?
-3. Nêu kiểu trả về của `findOne`, `findAll`, `count` và `exists` trong reactive condition executor.
-4. Statement executor hỗ trợ những overload projection nào?
-5. Vì sao `findOne(Statement)` yêu cầu tối đa một record?
-6. Tại sao `Flux<T>` không đồng nghĩa với phân trang ở database?
-7. Khi nào nên dùng `ReactiveNeo4jClient` thay vì repository mixin?
-8. Vì sao không nên gọi `.block()` hoặc `.subscribe()` trong service reactive?
+1. Why does a reactive repository need `ReactiveCypherdslStatementExecutor` instead of `CypherdslStatementExecutor`?
+2. When is the condition executor more appropriate than the statement executor?
+3. State the return types of `findOne`, `findAll`, `count`, and `exists` in the reactive condition executor.
+4. Which projection overloads does the statement executor support?
+5. Why does `findOne(Statement)` require at most one record?
+6. Why does `Flux<T>` not imply database-level pagination?
+7. When should you use `ReactiveNeo4jClient` instead of a repository mixin?
+8. Why should you avoid calling `.block()` or `.subscribe()` in reactive services?
 
-Khi hoàn thành bài học, bạn cần chọn đúng reactive Cypher-DSL mixin theo mức độ kiểm soát truy vấn, biết tập method mà từng API hỗ trợ và xây dựng luồng `Mono`/`Flux` không chặn. Đây là nền tảng để sử dụng Cypher-DSL trong các ứng dụng Spring Data Neo4j reactive một cách rõ ràng và có kiểm soát.
+By completing this lesson, you should be able to select the appropriate reactive Cypher-DSL mixin based on your required level of query control, know the method set supported by each API, and build non-blocking `Mono`/`Flux` pipelines. This forms the foundation for using Cypher-DSL in reactive Spring Data Neo4j applications clearly and reliably.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Extensions](https://docs.spring.io/spring-data/neo4j/reference/repositories/sdn-extension.html)
 - [ReactiveCypherdslStatementExecutor API](https://docs.spring.io/spring-data/data-neo4j/reference/api/java/org/springframework/data/neo4j/repository/support/ReactiveCypherdslStatementExecutor.html)

@@ -1,33 +1,33 @@
-# Parameterised test cho nhiều module hoặc dữ liệu trong JUnit Jupiter và Spring Modulith
+# Parameterized Tests for Multiple Modules or Data Sets in JUnit Jupiter and Spring Modulith
 
-## 1. Khi nào nên tham số hóa bài kiểm thử?
+## 1. When Should a Test Be Parameterized?
 
-Trong ứng dụng **Spring Modulith**, cùng một quy tắc thường cần được kiểm chứng với nhiều dữ liệu: SKU khác nhau, số lượng bằng ngưỡng/vượt ngưỡng, các loại trạng thái hoặc những bộ input–expected output. Viết một phương thức `@Test` cho mỗi dữ liệu làm lớp test dài và lặp setup; gom tất cả dữ liệu vào một vòng `for` thủ công lại khiến báo cáo CI khó cho biết **trường hợp nào** đã thất bại.
+In a **Spring Modulith** application, the same rule often needs verification across multiple data points: different SKUs, boundary/exceeding quantities, state variants, or input–expected output pairs. Writing a separate `@Test` method for every input makes test classes long and repeats setup; putting all inputs into a manual `for` loop makes it hard for CI reports to show **which case** failed.
 
-JUnit Jupiter giải quyết vấn đề này bằng **`@ParameterizedTest`**: một phương thức test được **gọi nhiều lần**, mỗi lần nhận dữ liệu từ một argument source. Mỗi invocation xuất hiện riêng trong test report và có thể mang tên chứa dữ liệu quan trọng.
+JUnit Jupiter solves this with **`@ParameterizedTest`**: a single test method is **invoked multiple times**, receiving data from an argument source on each invocation. Every invocation appears separately in the test report and can carry a name containing key input values.
 
-Trong một modular monolith, từ **“nhiều module”** còn có ý nghĩa khác: bạn có thể muốn lặp một quy tắc kiến trúc trên `order`, `inventory` và `notification`, hoặc chạy những bài tích hợp tương tự nhưng với **Spring context khác nhau** cho từng module. Hai mục tiêu này **không giống nhau**:
+In a modular monolith, **"multiple modules"** also carries another meaning: you may want to repeat an architectural rule across `order`, `inventory`, and `notification`, or run similar integration tests with **different Spring contexts** per module. These two goals are **not the same**:
 
-1. **Nhiều dữ liệu, cùng module/context:** dùng `@ParameterizedTest` bên trong một lớp `@ApplicationModuleTest`.
-2. **Nhiều module, cùng một quy tắc cấu trúc:** dùng `@ParameterizedTest` với mô hình `ApplicationModules`, thường **không cần Spring context**.
-3. **Nhiều module, mỗi module cần bean/context riêng:** viết các **lớp module test riêng** hoặc một cấu trúc test được cấu hình riêng cho từng module; **không** cố thay `@ApplicationModuleTest(module = ...)` theo mỗi argument.
+1. **Multiple data points, same module/context:** use `@ParameterizedTest` inside one `@ApplicationModuleTest` class.
+2. **Multiple modules, same structural rule:** use `@ParameterizedTest` with the `ApplicationModules` model, typically **without a Spring context**.
+3. **Multiple modules, each needing its own beans/context:** write **separate module test classes** or a test structure configured separately per module; do **not** try to vary `@ApplicationModuleTest(module = ...)` per argument.
 
-Bài này thuộc chương **JUnit integration** của học phần **SPRING_MODULITH_VERIFICATION_TESTING**: rèn kỹ năng kiểm chứng ranh giới kiến trúc bằng `ApplicationModules` và quy tắc phụ thuộc, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện/cơ sở dữ liệu/tích hợp và thiết lập **quality gate CI** để chống phụ thuộc sai, hồi quy.
+This lesson belongs to the **JUnit integration** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** module: building skills to verify architectural boundaries with `ApplicationModules` and dependency rules, practicing `@ApplicationModuleTest`, testing events/databases/integrations, and establishing a **CI quality gate** to guard against invalid dependencies and regressions.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Dùng đúng `@ValueSource`, `@CsvSource`, `@NullAndEmptySource`, `@EnumSource` và `@MethodSource`.
-- Viết `@ParameterizedTest(name = ...)` với tên invocation giúp đọc báo cáo JUnit/CI.
-- Kết hợp dữ liệu từ argument source với tham số do JUnit/Spring Modulith giải, đặc biệt là `PublishedEvents`.
-- Lặp kiểm tra hành vi trên nhiều dữ liệu **trong một module**, nhưng giữ nguyên ranh giới bootstrap theo `@ApplicationModuleTest`.
-- Kiểm tra những module khác nhau bằng **module test riêng**, và lặp kiểm tra cấu trúc module bằng `ApplicationModules`.
-- Tránh rò rỉ mock, transaction và trạng thái sự kiện giữa các invocation; tổ chức kiểm thử trong CI theo độ trung thực của hạ tầng.
+- Use `@ValueSource`, `@CsvSource`, `@NullAndEmptySource`, `@EnumSource`, and `@MethodSource` appropriately.
+- Write `@ParameterizedTest(name = ...)` with invocation names that make JUnit/CI reports easy to read.
+- Combine data from argument sources with parameters resolved by JUnit/Spring Modulith, especially `PublishedEvents`.
+- Repeat behavioral checks across multiple inputs **within one module**, while preserving bootstrap boundaries via `@ApplicationModuleTest`.
+- Test different modules with **dedicated module tests**, and repeat structural checks across modules with `ApplicationModules`.
+- Avoid mock, transaction, and event-state leaks across invocations; organize tests in CI by infrastructure fidelity.
 
-## 2. Ba phép lặp không được đánh đồng
+## 2. Three Forms of Repetition That Must Not Be Conflated
 
-Giả sử quan hệ module của ứng dụng:
+Suppose the application has these module relationships:
 
 ```mermaid
 flowchart LR
@@ -36,24 +36,24 @@ flowchart LR
     N[notification] --> O
 ```
 
-Mũi tên `A → B` nghĩa là **A phụ thuộc vào B**. `order` dùng API công khai của `inventory`; `notification` có thể sử dụng type event do `order` phát.
+An arrow `A → B` means **A depends on B**. `order` uses the public API of `inventory`; `notification` can consume event types published by `order`.
 
-| Mục tiêu | Cách tổ chức | Có cần Spring context? | Phạm vi được lặp |
+| Goal | How to Organize | Needs Spring Context? | What Is Repeated |
 | --- | --- | --- | --- |
-| Kiểm thử số lượng `-1`, `0` và `4` bị từ chối | Một `@ParameterizedTest` trong test `order` | Có, khi test `OrderService` thật | **Giá trị input**, cùng module `order` |
-| Kiểm thử nhiều cặp SKU/số lượng được chấp nhận | `@CsvSource` hoặc `@MethodSource` | Có | **Tập case nghiệp vụ**, cùng context |
-| Kiểm tra `StockAvailability` với nhiều SKU | Test nằm trong package `inventory` | Có | Case của module `inventory` |
-| Kiểm tra các type thuộc đúng module logic nào | `ApplicationModules.of(...).getModuleByType(...)` + `@MethodSource` | **Không** | **Metadata của nhiều module** |
-| Kiểm tra tất cả module tuân thủ dependency rules | `ApplicationModules.of(...).verify()` | **Không** | Một lần xác minh **toàn đồ thị module** |
-| Kiểm tra hai module khác nhau với implementation thật và phạm vi riêng | Hai lớp `@ApplicationModuleTest` ở hai package | Có, hai cấu hình test riêng | **Bootstrap theo module**, không phải dữ liệu per invocation |
+| Test that quantities `-1`, `0`, and `4` are rejected | One `@ParameterizedTest` in the `order` test | Yes, when testing real `OrderService` | **Input values**, same `order` module |
+| Test multiple accepted SKU/quantity pairs | `@CsvSource` or `@MethodSource` | Yes | **Business case table**, same context |
+| Check `StockAvailability` with multiple SKUs | Test placed in the `inventory` package | Yes | Cases for the `inventory` module |
+| Verify which logical module each type belongs to | `ApplicationModules.of(...).getModuleByType(...)` + `@MethodSource` | **No** | **Metadata of multiple modules** |
+| Verify all modules follow dependency rules | `ApplicationModules.of(...).verify()` | **No** | Single verification of the **entire module graph** |
+| Test two different modules with real implementations and distinct scopes | Two `@ApplicationModuleTest` classes in two packages | Yes, two separate test configurations | **Module-level bootstrapping**, not per-invocation data |
 
-**Giới hạn kỹ thuật quan trọng:** `@ApplicationModuleTest` là annotation ở **cấp type**, Spring TestContext xác định và cache cấu hình bootstrap của lớp test. Các giá trị `module`, `mode` và `extraIncludes` là metadata của annotation, không phải các tham số runtime mà `@CsvSource` hay `@MethodSource` có thể thay theo mỗi invocation.
+**Important technical constraint:** `@ApplicationModuleTest` is a **type-level** annotation; Spring TestContext determines and caches the test class's bootstrap configuration. Its `module`, `mode`, and `extraIncludes` values are annotation metadata, not runtime parameters that `@CsvSource` or `@MethodSource` can swap per invocation.
 
-Như vậy, không tồn tại cú pháp hợp lệ kiểu `@ApplicationModuleTest(module = moduleNameFromCsv)`. Truyền `"order"`, `"inventory"` vào một phương thức `@ParameterizedTest` **chỉ đổi argument**, không tự chuyển context từ module này sang module khác.
+Thus, there is no valid syntax such as `@ApplicationModuleTest(module = moduleNameFromCsv)`. Passing `"order"`, `"inventory"` into a `@ParameterizedTest` method **only changes the argument**, not the Spring context from one module to another.
 
-## 3. Cơ chế `@ParameterizedTest` của JUnit Jupiter
+## 3. How JUnit Jupiter's `@ParameterizedTest` Works
 
-Khác `@Test` chạy một lần, `@ParameterizedTest` chạy nhiều invocation dựa trên **nguồn argument** đã khai báo:
+Unlike `@Test`, which runs once, `@ParameterizedTest` executes multiple invocations driven by declared **argument sources**:
 
 ```java
 package com.example.shop.testing;
@@ -65,7 +65,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class QuantityRulesTests {
 
-    @ParameterizedTest(name = "[{index}] quantity={0} phải dương")
+    @ParameterizedTest(name = "[{index}] quantity={0} must be positive")
     @ValueSource(ints = {1, 2, 5})
     void acceptsPositiveQuantity(int quantity) {
         assertTrue(quantity > 0);
@@ -73,20 +73,20 @@ class QuantityRulesTests {
 }
 ```
 
-JUnit tạo **ba invocation**. Mỗi lần, argument source cấp một `int`, test chạy assertion và báo kết quả riêng. Việc hiển thị có thể giống:
+JUnit creates **three invocations**. Each time, the argument source provides an `int`, the test runs the assertion, and reports the result individually. Display output may look like:
 
 ```text
 acceptsPositiveQuantity(int)
-├── [1] quantity=1 phải dương   PASSED
-├── [2] quantity=2 phải dương   PASSED
-└── [3] quantity=5 phải dương   PASSED
+├── [1] quantity=1 must be positive   PASSED
+├── [2] quantity=2 must be positive   PASSED
+└── [3] quantity=5 must be positive   PASSED
 ```
 
-Đây chỉ là **minh họa báo cáo**, không phải output cố định của mọi IDE/CI runner.
+This is only an **illustrative report**, not fixed output across every IDE/CI runner.
 
-### Dependency cần có
+### Required Dependency
 
-JUnit Jupiter parameterized tests yêu cầu artifact `junit-jupiter-params`. Trong dự án **Spring Boot 3.4/3.5** có `spring-boot-starter-test`, artifact này thường đã được quản lý/cung cấp theo bộ test dependencies; có thể khai báo tường minh nếu cấu hình build đặc thù:
+JUnit Jupiter parameterized tests require the `junit-jupiter-params` artifact. In **Spring Boot 3.4/3.5** projects using `spring-boot-starter-test`, this artifact is typically already managed/included in the test dependency suite; you can declare it explicitly if using a custom build setup:
 
 ```xml
 <dependency>
@@ -96,20 +96,20 @@ JUnit Jupiter parameterized tests yêu cầu artifact `junit-jupiter-params`. Tr
 </dependency>
 ```
 
-Không gắn đồng thời `@Test` và `@ParameterizedTest` lên cùng method. `@ParameterizedTest` tự đại diện cho một test template, với các nguồn argument và invocation do Jupiter quản lý.
+Do not put both `@Test` and `@ParameterizedTest` on the same method. `@ParameterizedTest` itself represents a test template, with argument sources and invocations managed by Jupiter.
 
-## 4. Chọn argument source phù hợp
+## 4. Choosing the Right Argument Source
 
-| Nguồn | Phù hợp nhất khi | Ví dụ |
+| Source | Best Suited When | Example |
 | --- | --- | --- |
-| `@ValueSource` | Một cột giá trị primitive, `String` hoặc `Class` được hỗ trợ | Số lượng `-1`, `0`, `4` |
-| `@CsvSource` | Nhiều cột dạng text dễ đọc, có conversion sang type | SKU, quantity, expected |
-| `@NullSource` / `@EmptySource` / `@NullAndEmptySource` | Kiểm tra `null` và chuỗi/collection rỗng phù hợp | SKU thiếu |
-| `@EnumSource` | Toàn bộ hoặc tập con giá trị enum | Loại trạng thái hoặc kênh xử lý |
-| `@MethodSource` | Case phức tạp, object, record, enum, exception type | Bảng case và kỳ vọng đa dạng |
-| `@ArgumentsSource` | Nguồn argument tái sử dụng qua `ArgumentsProvider` | Bộ hợp đồng kiểm thử dùng nhiều lớp |
+| `@ValueSource` | Single column of supported primitives, `String`, or `Class` values | Quantities `-1`, `0`, `4` |
+| `@CsvSource` | Multiple readable text columns with type conversion | SKU, quantity, expected |
+| `@NullSource` / `@EmptySource` / `@NullAndEmptySource` | Testing `null` and empty strings/collections as applicable | Missing SKU |
+| `@EnumSource` | All or a subset of enum constants | Status types or processing channels |
+| `@MethodSource` | Complex cases, objects, records, enums, exception types | Diverse case tables and expectations |
+| `@ArgumentsSource` | Reusable argument source via `ArgumentsProvider` | Contract test suites shared across classes |
 
-### 4.1. `@CsvSource`: trường hợp chấp nhận và từ chối
+### 4.1. `@CsvSource`: Acceptance and Rejection Cases
 
 ```java
 @ParameterizedTest(name = "[{index}] sku={0}, quantity={1} -> available={2}")
@@ -125,14 +125,14 @@ void inventoryAvailabilityMatchesContract(
 }
 ```
 
-Đây là **method minh họa** phải đặt trong lớp test đã có bean `stock` và import JUnit/AssertJ tương ứng; phần 8 sẽ cung cấp lớp hoàn chỉnh cho module `inventory`. JUnit chuyển chuỗi `"3"` thành `int` và `"false"` thành `boolean` theo quy tắc conversion.
+This is an **illustrative method** that must be placed inside a test class having the `stock` bean and corresponding JUnit/AssertJ imports; Section 8 provides the complete class for the `inventory` module. JUnit converts `"3"` to `int` and `"false"` to `boolean` according to its conversion rules.
 
-Với `@CsvSource`, phân biệt **chuỗi rỗng có quote** và **cột trống không quote**: giá trị không quote để trống thường được hiểu là `null`; chuỗi quote rỗng có thể được hiểu là `""`. Với dữ liệu có dấu phẩy, ký tự quote hoặc dấu xuống dòng, dùng cú pháp CSV đúng hoặc chuyển sang `@MethodSource` để tránh lỗi đọc dữ liệu.
+With `@CsvSource`, distinguish between **quoted empty strings** and **unquoted empty columns**: an unquoted empty value is typically interpreted as `null`, whereas an empty quoted string `''` is interpreted as `""`. For values containing commas, quotes, or newlines, use proper CSV quoting or switch to `@MethodSource` to avoid parsing errors.
 
-### 4.2. `@NullAndEmptySource`: ranh giới input
+### 4.2. `@NullAndEmptySource`: Input Boundaries
 
 ```java
-@ParameterizedTest(name = "sku={0}: từ chối SKU không hợp lệ")
+@ParameterizedTest(name = "sku={0}: rejects invalid SKU")
 @NullAndEmptySource
 @ValueSource(strings = {" ", "\t"})
 void rejectsBlankSku(String sku) {
@@ -141,11 +141,11 @@ void rejectsBlankSku(String sku) {
 }
 ```
 
-Ví dụ giả định `checkout` là bean use case thuộc module `order`; `@NullAndEmptySource` bổ sung `null` và `""`, còn `@ValueSource` bổ sung chuỗi khoảng trắng/tab. Các argument source kết hợp để kiểm tra cùng một luật. Với `String.isBlank()`, cả bốn case phải bị từ chối.
+This example assumes `checkout` is a use-case bean in the `order` module; `@NullAndEmptySource` contributes `null` and `""`, while `@ValueSource` contributes space/tab strings. Argument sources combine to test the same rule. With `String.isBlank()`, all four cases must be rejected.
 
-### 4.3. `@EnumSource`: kiểm tra một tập trạng thái
+### 4.3. `@EnumSource`: Checking a Set of States
 
-Ví dụ một quy tắc Java thuần: chỉ các trạng thái **kết thúc** được phép đóng đơn.
+Example of a pure Java rule: only **terminal** states are allowed to close an order.
 
 ```java
 package com.example.shop.testing;
@@ -166,7 +166,7 @@ class OrderStateRulesTests {
                 || state == OrderState.CANCELLED;
     }
 
-    @ParameterizedTest(name = "state={0} là trạng thái kết thúc")
+    @ParameterizedTest(name = "state={0} is a terminal state")
     @EnumSource(
         value = OrderState.class,
         names = {"COMPLETED", "CANCELLED"}
@@ -177,11 +177,11 @@ class OrderStateRulesTests {
 }
 ```
 
-Ví dụ này **không cần Spring context**; nó minh họa rằng parameterization là tính năng JUnit, độc lập với Spring Modulith. Với tất cả enum constants, có thể viết `@EnumSource(OrderState.class)` khi mọi giá trị phải tuân thủ cùng một hợp đồng; đừng test một tập con rồi đặt tên như thể đã kiểm thử mọi trạng thái.
+This example **requires no Spring context**; it demonstrates that parameterization is a JUnit feature independent of Spring Modulith. For all enum constants, you can write `@EnumSource(OrderState.class)` when every value obeys the same contract; do not test a subset and name it as though all states were checked.
 
-### 4.4. `@MethodSource`: bộ case có kiểu rõ ràng
+### 4.4. `@MethodSource`: Strongly Typed Case Sets
 
-Khi phải truyền `String`, `int`, `Class`, object tùy chỉnh hoặc nhiều giá trị expected, tạo factory method trả về `Stream<Arguments>`:
+When you need to pass `String`, `int`, `Class`, custom objects, or multiple expected values, create a factory method returning `Stream<Arguments>`:
 
 ```java
 static Stream<Arguments> unavailableOrders() {
@@ -192,28 +192,28 @@ static Stream<Arguments> unavailableOrders() {
     );
 }
 
-@ParameterizedTest(name = "[{index}] {0}, quantity={1}: hết hàng")
+@ParameterizedTest(name = "[{index}] {0}, quantity={1}: out of stock")
 @MethodSource("unavailableOrders")
 void rejectsUnavailableStock(String sku, int quantity) {
-    // Bổ sung assertion nghiệp vụ trong lớp test module ở phần 7.
+    // Add business assertions in the module test class in Section 7.
 }
 ```
 
-Trong một lớp test thông thường, factory method được khai báo **`static`**, không nhận argument, trả stream/collection/iterable phù hợp. JUnit có thể cho phép factory method không static khi test instance lifecycle là `PER_CLASS`; tuy nhiên **dùng static** giúp ví dụ ít phụ thuộc vào meta-annotation/lifecycle của một phiên bản `@ApplicationModuleTest` cụ thể.
+In a regular test class, the factory method is declared **`static`**, takes no arguments, and returns an appropriate stream/collection/iterable. JUnit can allow non-static factory methods when the test instance lifecycle is `PER_CLASS`; however, **using `static`** keeps examples less dependent on meta-annotations/lifecycle behavior of a specific `@ApplicationModuleTest` version.
 
-Không truy cập field `@Autowired` từ factory method `static`: Spring context chưa chắc đã sẵn sàng khi JUnit cần liệt kê arguments. Nguồn dữ liệu nên là **fixture thuần**; bean Spring dùng trong body method test sau khi context đã được chuẩn bị.
+Do not access `@Autowired` fields from a `static` factory method: the Spring context may not be ready when JUnit enumerates arguments. Data sources should be **pure fixtures**; use Spring beans inside the test method body after the context is prepared.
 
-## 5. Trật tự tham số: arguments từ nguồn trước, `ParameterResolver` sau
+## 5. Parameter Ordering: Source Arguments First, `ParameterResolver` Last
 
-Trong test có Spring Modulith, ngoài những dữ liệu từ `@CsvSource`/`@MethodSource`, JUnit có thể inject thêm `TestInfo` và Modulith cung cấp `PublishedEvents` hoặc `Scenario` thông qua extension.
+In a test with Spring Modulith, in addition to data from `@CsvSource`/`@MethodSource`, JUnit may inject `TestInfo` and Modulith provides `PublishedEvents` or `Scenario` through extensions.
 
-Theo quy tắc Jupiter:
+Per Jupiter rules:
 
-1. **Indexed arguments** từ argument source khai báo **đầu tiên**, đúng thứ tự các cột.
-2. Nếu có `ArgumentsAccessor` hoặc custom argument aggregator, chúng nằm **sau indexed arguments**.
-3. **Tham số được extension `ParameterResolver` cấp** đặt **cuối cùng**.
+1. **Indexed arguments** from argument sources are declared **first**, matching column order.
+2. Any `ArgumentsAccessor` or custom argument aggregator comes **after indexed arguments**.
+3. **Parameters supplied by extension `ParameterResolver`s** are placed **last**.
 
-Ví dụ đúng:
+Correct example:
 
 ```java
 @ParameterizedTest(name = "sku={0}, quantity={1}")
@@ -226,25 +226,25 @@ void publishesEventForAvailableStock(
 }
 ```
 
-Ví dụ sai cấu trúc:
+Structurally invalid example:
 
 ```java
-// Không đặt PublishedEvents ở trước các indexed arguments.
+// Do not place PublishedEvents before indexed arguments.
 @ParameterizedTest
 @CsvSource({"SKU-A, 1"})
 void invalidOrderOfParameters(
         PublishedEvents events, String sku, int quantity) {
-    // Có thể gặp lỗi argument/parameter resolution.
+    // May encounter argument/parameter resolution errors.
 }
 ```
 
-`@Autowired` bean Spring cũng có thể là tham số của test theo SpringExtension, nhưng với những bài `@ParameterizedTest` dùng dữ liệu nhiều cột, thường dễ đọc hơn nếu inject bean qua field/constructor được cấu hình đúng và để tham số method cho **dữ liệu + `PublishedEvents`**.
+`@Autowired` Spring beans can also be test method parameters via `SpringExtension`, yet for multi-column `@ParameterizedTest` methods it is usually cleaner to inject beans via properly configured fields/constructors and reserve method parameters for **data + `PublishedEvents`**.
 
-**Về phiên bản:** Ví dụ nghiệp vụ dưới đây theo stack Java 17+, Spring Boot 3.4/3.5, Spring Framework 6.2, Spring Modulith 1.4 và JUnit Jupiter 5 tương thích BOM. Trên Spring Boot 4.x/Spring Modulith 2.x, cần kiểm tra phiên bản JUnit và API test đã được phân phối trong starter; nguyên lý argument source và module bootstrap vẫn cần phân biệt như trên.
+**Regarding versions:** The business examples below follow a compatible BOM stack of Java 17+, Spring Boot 3.4/3.5, Spring Framework 6.2, Spring Modulith 1.4, and JUnit Jupiter 5. On Spring Boot 4.x/Spring Modulith 2.x, check the JUnit version and test APIs shipped in the starter; the distinction between argument sources and module bootstrapping remains the same.
 
-## 6. Chuẩn bị ứng dụng mẫu ba module
+## 6. Preparing the Three-Module Sample Application
 
-### 6.1. Cấu trúc và dependency
+### 6.1. Structure and Dependencies
 
 ```text
 src/
@@ -264,7 +264,7 @@ src/
     └── ModuleContractsTests.java
 ```
 
-Một phần dependency Maven (dự án đã cấu hình Spring Boot và Modulith BOM tương thích):
+Maven dependencies excerpt (project already configured with compatible Spring Boot and Modulith BOMs):
 
 ```xml
 <dependency>
@@ -283,9 +283,9 @@ Một phần dependency Maven (dự án đã cấu hình Spring Boot và Modulit
 </dependency>
 ```
 
-Ở stack đã nói, `spring-boot-starter-test` bao gồm JUnit Jupiter/parameterized tests, AssertJ, Mockito và Spring Test. `spring-modulith-starter-test` cung cấp `@ApplicationModuleTest` và `PublishedEvents`/`Scenario`. Các khối dependency trên không phải toàn bộ `pom.xml`.
+In this stack, `spring-boot-starter-test` includes JUnit Jupiter/parameterized tests, AssertJ, Mockito, and Spring Test. `spring-modulith-starter-test` provides `@ApplicationModuleTest` and `PublishedEvents`/`Scenario`. These dependency blocks are not a complete `pom.xml`.
 
-### 6.2. Lớp ứng dụng gốc
+### 6.2. Root Application Class
 
 File `src/main/java/com/example/shop/ShopApplication.java`:
 
@@ -303,7 +303,7 @@ public class ShopApplication {
 }
 ```
 
-### 6.3. API và implementation của `inventory`
+### 6.3. API and Implementation of `inventory`
 
 File `src/main/java/com/example/shop/inventory/StockAvailability.java`:
 
@@ -331,9 +331,9 @@ public class StockAvailabilityService implements StockAvailability {
 }
 ```
 
-`StockAvailability` thuộc package gốc của module `inventory`, tức là **API công khai mặc định** theo cách nhận diện module thông thường. Implementation minh họa dùng dữ liệu cố định; bài test module `inventory` sẽ kiểm tra chính implementation này, không có cơ sở dữ liệu.
+`StockAvailability` belongs to the root package of `inventory`, making it the **default public API** under standard module detection. The illustrative implementation uses fixed rules; the `inventory` module test will verify this implementation directly without a database.
 
-### 6.4. Sự kiện và nghiệp vụ `order`
+### 6.4. Events and Business Logic of `order`
 
 File `src/main/java/com/example/shop/order/OrderPlaced.java`:
 
@@ -387,9 +387,9 @@ public class OrderService {
 }
 ```
 
-Nghiệp vụ này có ba nhóm dữ liệu: **validation** chặn dữ liệu không hợp lệ trước khi gọi kho, **hết hàng** gây từ chối nhưng không phát event, và **đủ hàng** phát `OrderPlaced` đúng payload.
+This business logic has three data groups: **validation** blocks invalid input before calling inventory, **out of stock** triggers rejection without publishing an event, and **in stock** publishes `OrderPlaced` with the right payload.
 
-### 6.5. Bean độc lập của `notification`
+### 6.5. Independent Bean in `notification`
 
 File `src/main/java/com/example/shop/notification/NotificationFacade.java`:
 
@@ -406,9 +406,9 @@ public class NotificationFacade {
 }
 ```
 
-Bean này chỉ phục vụ ví dụ kiểm chứng **module ownership** về sau; nó không phải consumer của `OrderPlaced`. Việc bean có mặt trong code/classpath **không** đồng nghĩa nó được tạo trong `STANDALONE` test thuộc `order`.
+This bean only serves the **module ownership** verification example later; it is not a consumer of `OrderPlaced`. Having the bean present in source/classpath does **not** mean it is created in a `STANDALONE` test for `order`.
 
-## 7. Ví dụ hoàn chỉnh: nhiều dữ liệu trong một module test `order`
+## 7. Complete Example: Multiple Data Sets in One `order` Module Test
 
 File `src/test/java/com/example/shop/order/OrderParameterizedModuleTests.java`:
 
@@ -440,7 +440,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @Tag("module")
-@DisplayName("Order — bảng dữ liệu nghiệp vụ")
+@DisplayName("Order — business data tables")
 @ApplicationModuleTest
 @TestPropertySource(properties = "orders.max-quantity=3")
 class OrderParameterizedModuleTests {
@@ -449,7 +449,7 @@ class OrderParameterizedModuleTests {
     @MockitoBean StockAvailability stock;
 
     @ParameterizedTest(
-        name = "[{index}] sku={0}, qty={1}: phát OrderPlaced"
+        name = "[{index}] sku={0}, qty={1}: publishes OrderPlaced"
     )
     @CsvSource({
         "SKU-A, 1",
@@ -473,7 +473,7 @@ class OrderParameterizedModuleTests {
     }
 
     @ParameterizedTest(
-        name = "[{index}] quantity={0}: chặn trước khi kiểm tra kho"
+        name = "[{index}] quantity={0}: blocked before checking inventory"
     )
     @ValueSource(ints = {-1, 0, 4})
     void rejectsInvalidQuantitiesBeforeAccessingInventory(
@@ -487,7 +487,7 @@ class OrderParameterizedModuleTests {
         assertThat(events.ofType(OrderPlaced.class)).isEmpty();
     }
 
-    @ParameterizedTest(name = "[{index}] SKU={0}: từ chối")
+    @ParameterizedTest(name = "[{index}] SKU={0}: rejected")
     @NullAndEmptySource
     @ValueSource(strings = {" ", "\t"})
     void rejectsBlankSkuWithoutPublishingEvent(
@@ -510,7 +510,7 @@ class OrderParameterizedModuleTests {
     }
 
     @ParameterizedTest(
-        name = "[{index}] sku={0}, qty={1}: hết hàng"
+        name = "[{index}] sku={0}, qty={1}: out of stock"
     )
     @MethodSource("unavailableOrders")
     void rejectsUnavailableStockWithoutPublishingEvent(
@@ -528,27 +528,27 @@ class OrderParameterizedModuleTests {
 }
 ```
 
-### Phân tích bằng chứng thu được
+### Analyzing the Evidence Gathered
 
-1. `@ApplicationModuleTest` suy ra module `order` từ package lớp test; chế độ bootstrap mặc định là `STANDALONE`.
-2. `@MockitoBean StockAvailability` cung cấp một **mock ở ranh giới với `inventory`**. `OrderService` vẫn là Spring bean **thật** của module `order`.
-3. `@CsvSource` tạo ba invocation được chấp nhận; mỗi lần stub mock với SKU/số lượng của invocation và xác minh **payload `OrderPlaced` tương ứng**.
-4. `@ValueSource` kiểm tra ba giá trị quantity không hợp lệ. Assertion `shouldHaveNoInteractions()` chứng minh validation chặn trước khi gọi module ngoài.
-5. `@NullAndEmptySource` kết hợp `@ValueSource` để kiểm tra `null`, chuỗi rỗng và chuỗi chỉ gồm khoảng trắng.
-6. `@MethodSource` tạo các case hết hàng có cùng kiểu exception và cùng kết luận **không publish event**.
-7. `PublishedEvents` là tham số **cuối cùng** trong mỗi method parameterized, để JUnit có thể xử lý các arguments từ nguồn trước và Modulith resolver sau.
+1. `@ApplicationModuleTest` infers the `order` module from the test class's package; default bootstrap mode is `STANDALONE`.
+2. `@MockitoBean StockAvailability` provides a **mock at the boundary with `inventory`**. `OrderService` remains a **real** Spring bean of the `order` module.
+3. `@CsvSource` creates three accepted invocations; each stubs the mock for that invocation's SKU/quantity and verifies the **corresponding `OrderPlaced` payload**.
+4. `@ValueSource` tests three invalid quantity values. `shouldHaveNoInteractions()` proves validation blocks invalid requests before calling the external module.
+5. `@NullAndEmptySource` combines with `@ValueSource` to test `null`, empty string, and whitespace-only strings.
+6. `@MethodSource` provides out-of-stock cases sharing the same exception type and **no event published** outcome.
+7. `PublishedEvents` is the **last** parameter in each parameterized method so JUnit processes source arguments first and the Modulith resolver afterward.
 
-Tổng số invocation ở đây là **3 + 3 + 4 + 3 = 13**; mỗi invocation được báo riêng. Không có nghĩa Spring khởi động **13 ApplicationContext**: nếu cấu hình test không thay đổi, Spring TestContext có thể dùng cùng một context cache cho các invocation.
+The total invocation count here is **3 + 3 + 4 + 3 = 13**; each invocation is reported individually. This does not mean Spring boots **13 `ApplicationContext`s**: when test configuration does not change, Spring TestContext reuses the same cached context across invocations.
 
-**Giới hạn của bài test:** Các case ở nhóm chấp nhận dùng phản hồi giả lập của `StockAvailability`. Test chứng minh **`order` phản ứng đúng với API tồn kho**, không chứng minh logic tồn kho thật đúng với từng SKU. Đó là mục tiêu của bài test module `inventory` ở phần tiếp theo.
+**Limitation of this test:** Acceptance cases use simulated responses from `StockAvailability`. The test proves **`order` reacts properly to the inventory API**, not that real inventory logic is right for every SKU. That is the goal of the `inventory` module test in the next section.
 
-### Tại sao không đặt mọi nhánh vào một `@CsvSource`?
+### Why Not Put All Branches into One `@CsvSource`?
 
-Một bảng lớn kiểu `SKU,quantity,stockAvailable,expectedException,expectedEvent` có thể khiến body test phải chứa nhiều `if/else`, stub không dùng tới và assertion khác hẳn nhau. Điều này làm cho tên test mơ hồ và khó chẩn đoán khi fail.
+A huge table like `SKU,quantity,stockAvailable,expectedException,expectedEvent` forces the test body into `if/else` branches, unused stubs, and completely different assertions. This makes test names vague and failures difficult to diagnose.
 
-**Nên tham số hóa các case cùng hợp đồng**: “input hợp lệ → publish đúng event”, “input sai → validation”, “kho báo hết → không publish”. Nếu mỗi hàng kiểm tra loại kết quả khác nhau, tách thành nhiều parameterized methods hoặc các nhóm `@Nested` giúp báo cáo rõ hơn.
+**Parameterize cases sharing the same contract**: "valid input → publish matching event", "invalid input → validation", "out of stock → no publish". If each row verifies a different kind of outcome, splitting into separate parameterized methods or `@Nested` groups produces clearer reports.
 
-## 8. Test riêng cho module `inventory`: nhiều dữ liệu, context khác
+## 8. Dedicated Test for `inventory`: Multiple Inputs, Different Context
 
 File `src/test/java/com/example/shop/inventory/InventoryParameterizedModuleTests.java`:
 
@@ -565,7 +565,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.modulith.test.ApplicationModuleTest;
 
 @Tag("module")
-@DisplayName("Inventory — hợp đồng kiểm tra hàng tồn")
+@DisplayName("Inventory — stock availability contract")
 @ApplicationModuleTest
 class InventoryParameterizedModuleTests {
 
@@ -589,34 +589,34 @@ class InventoryParameterizedModuleTests {
 }
 ```
 
-Test nằm trong package `inventory`; `@ApplicationModuleTest` ở `STANDALONE` sẽ nạp module `inventory` thay vì `order`. `StockAvailabilityService` là bean **thật**, không dùng mock. Bốn invocation lần lượt xác minh hai SKU/số lượng có hàng và hai trường hợp không có hàng.
+The test resides in the `inventory` package; `@ApplicationModuleTest` in `STANDALONE` loads `inventory` instead of `order`. `StockAvailabilityService` is a **real** bean, with no mocks. Four invocations verify two available SKU/quantity pairs and two unavailable cases.
 
-So sánh:
+Comparison:
 
-| Lớp test | Module mục tiêu | Dependency nghiệp vụ chính | Điều được bảo đảm |
+| Test Class | Target Module | Primary Business Dependency | What Is Guaranteed |
 | --- | --- | --- | --- |
-| `OrderParameterizedModuleTests` | `order` | `StockAvailability` là mock | Quy tắc của `OrderService` và event nguồn |
-| `InventoryParameterizedModuleTests` | `inventory` | `StockAvailabilityService` thật | Cách implementation `inventory` xác định còn hàng |
+| `OrderParameterizedModuleTests` | `order` | `StockAvailability` is mocked | `OrderService` rules and outbound event |
+| `InventoryParameterizedModuleTests` | `inventory` | Real `StockAvailabilityService` | How `inventory`'s implementation determines availability |
 
-**Đây là cách đúng để parameterise nhiều module về hành vi:** dùng **các lớp module test riêng** cho từng module cần bootstrap, và trong mỗi lớp lặp những dữ liệu có cùng hợp đồng. Khi `order` cần bean `inventory` thật để kiểm chứng phối hợp, có thể viết một test khác trong package `order` dùng:
+**This is the proper way to parameterize behavior across multiple modules:** use **separate module test classes** for each module to bootstrap, and parameterize inputs sharing a contract within each class. When `order` needs the real `inventory` bean to verify collaboration, write another test in the `order` package using:
 
 ```java
 @ApplicationModuleTest(
     mode = ApplicationModuleTest.BootstrapMode.DIRECT_DEPENDENCIES
 )
 class OrderInventoryContractTests {
-    // @Test / @ParameterizedTest sử dụng OrderService thật
-    // cùng StockAvailabilityService thật.
+    // @Test / @ParameterizedTest using real OrderService
+    // together with real StockAvailabilityService.
 }
 ```
 
-Đây chỉ là **mẫu annotation**, không phải một bài chạy độc lập. `DIRECT_DEPENDENCIES` nạp dependency trực tiếp của `order`; nếu `inventory` còn phụ thuộc `catalog`, phạm vi có thể cần được điều chỉnh hoặc dependency sâu được fake. Không nên mở rộng `ALL_DEPENDENCIES` chỉ để tránh phân tích nguyên nhân thiếu bean.
+This is only an **annotation template**, not a standalone runnable test. `DIRECT_DEPENDENCIES` loads `order`'s direct dependencies; if `inventory` also depends on `catalog`, the scope may need adjustment or deeper dependencies faked. Do not widen to `ALL_DEPENDENCIES` just to avoid diagnosing missing beans.
 
-## 9. Parameterized architecture test trên **nhiều module**
+## 9. Parameterized Architecture Tests Across **Multiple Modules**
 
-Nếu cần lặp cùng một **câu hỏi cấu trúc** qua nhiều module, không cần khởi động context riêng cho từng module. Spring Modulith cung cấp `ApplicationModules` để phân tích mô hình code.
+If you need to repeat the same **structural question** across multiple modules, you do not need to start a separate context per module. Spring Modulith provides `ApplicationModules` to analyze the code model.
 
-Một hợp đồng cụ thể: **mỗi public API type trong bảng case phải thuộc application module logic đã khai báo**. Lớp sau là JUnit Jupiter test thuần, không dùng `@SpringBootTest` hay `@ApplicationModuleTest`.
+A concrete contract: **each public API type in the case table must belong to its declared logical application module**. The following class is a plain JUnit Jupiter test without `@SpringBootTest` or `@ApplicationModuleTest`.
 
 File `src/test/java/com/example/shop/ModuleContractsTests.java`:
 
@@ -641,7 +641,7 @@ import org.springframework.modulith.core.ApplicationModule;
 import org.springframework.modulith.core.ApplicationModules;
 
 @Tag("architecture")
-@DisplayName("Kiến trúc — module ownership và dependency")
+@DisplayName("Architecture — module ownership and dependencies")
 class ModuleContractsTests {
 
     private static final ApplicationModules MODULES =
@@ -656,7 +656,7 @@ class ModuleContractsTests {
     }
 
     @ParameterizedTest(
-        name = "[{index}] {1} thuộc module {0}"
+        name = "[{index}] {1} belongs to module {0}"
     )
     @MethodSource("expectedModuleOwnership")
     void publicTypesBelongToExpectedModules(
@@ -676,46 +676,46 @@ class ModuleContractsTests {
 }
 ```
 
-### Hai loại kiểm chứng kiến trúc trong cùng lớp
+### Two Kinds of Architectural Verification in the Same Class
 
-- **Parameterized ownership test**: kiểm tra các mapping **đã khai báo trong bảng `expectedModuleOwnership()`**. Nó trả lời “type này thuộc module nào?”, không tự chứng minh tất cả quy tắc dependency.
-- **`MODULES.verify()`**: xác minh **các luật cấu trúc Spring Modulith áp dụng cho toàn đồ thị module**, bao gồm vòng phụ thuộc, truy cập vào phần nội bộ không công khai và những `allowedDependencies` được khai báo. Đây là quality gate quan trọng hơn kiểm tra tồn tại package đơn thuần.
+- **Parameterized ownership test**: checks the mappings **declared in `expectedModuleOwnership()`**. It answers "which module owns this type?" and does not by itself prove all dependency rules.
+- **`MODULES.verify()`**: verifies **Spring Modulith structural rules across the entire module graph**, including dependency cycles, access to non-public internals, and declared `allowedDependencies`. This is a more critical quality gate than simply checking package existence.
 
-Chú ý dùng `getIdentifier()` thay vì `getName()`, vì `getName()` đã bị deprecated từ Spring Modulith 1.3. `getModuleByType(...)` trả về `Optional<ApplicationModule>`, vì vậy `orElseThrow()` làm bài kiểm thử fail rõ nếu type không được nhận diện trong một application module.
+Note the use of `getIdentifier()` instead of `getName()`, since `getName()` has been deprecated since Spring Modulith 1.3. `getModuleByType(...)` returns `Optional<ApplicationModule>`, so `orElseThrow()` makes the test fail clearly if a type is not recognized inside any application module.
 
-**Đừng giả định kiểm chứng ownership đồng nghĩa dependency hợp lệ.** Một type có thể nằm trong đúng module nhưng vẫn import class thuộc `inventory.internal` trái quy tắc. Ngược lại, `MODULES.verify()` không thay thế những case về **module ownership** đặc thù nếu nhóm muốn khóa cấu trúc package khi refactor.
+**Do not assume ownership verification implies valid dependencies.** A type can reside in the right module while still illegally importing a class from `inventory.internal`. Conversely, `MODULES.verify()` does not replace specific **module ownership** checks if the team wants to lock package layout during refactoring.
 
-### Khi muốn lặp theo tên module thay vì theo type
+### Iterating by Module Name Instead of Type
 
-Có thể dùng `@ValueSource(strings = {"order", "inventory", "notification"})` và `MODULES.getModuleByName(name)` để xác nhận các module bắt buộc tồn tại. Đây là **kiểm chứng metadata**, không phải module bootstrap:
+You can use `@ValueSource(strings = {"order", "inventory", "notification"})` with `MODULES.getModuleByName(name)` to verify required modules exist. This is **metadata verification**, not module bootstrapping:
 
 ```java
-@ParameterizedTest(name = "Module logic {0} phải tồn tại")
+@ParameterizedTest(name = "Logical module {0} must exist")
 @ValueSource(strings = {"order", "inventory", "notification"})
 void expectedModuleNamesArePresent(String name) {
     assertThat(MODULES.getModuleByName(name)).isPresent();
 }
 ```
 
-Đoạn trên là **method bổ sung vào `ModuleContractsTests`**, cần thêm import `org.junit.jupiter.params.provider.ValueSource`. Những tên logic phải được xác định từ mô hình thật, nhất là khi dự án cấu hình tên module không trùng tên package.
+This snippet is an **additional method for `ModuleContractsTests`**, requiring the import `org.junit.jupiter.params.provider.ValueSource`. Logical names must be determined from the actual model, especially when the project configures module names that differ from package names.
 
-## 10. Chia sẻ bảng dữ liệu giữa những lớp test mà không chia sẻ context
+## 10. Sharing Data Tables Across Test Classes Without Sharing Contexts
 
-Hai module có thể cần **cùng một bộ dữ liệu đầu vào**, chẳng hạn các SKU/số lượng biên, nhưng **không** nên vì vậy mà dùng chung một Spring context để khởi động cả hai.
+Two modules may need the **same set of input data**, such as boundary SKUs/quantities, yet should **not** share one Spring context booting both modules.
 
-Mô hình nên là:
+The recommended model is:
 
 ```mermaid
 flowchart TD
-    S[Factory method tạo dữ liệu thuần] --> O[OrderParameterizedModuleTests]
+    S[Factory method producing pure data] --> O[OrderParameterizedModuleTests]
     S --> I[InventoryParameterizedModuleTests]
     O --> OC[ApplicationContext: order STANDALONE + mock inventory]
     I --> IC[ApplicationContext: inventory STANDALONE]
-    OC --> A[Assertion hợp đồng của order]
-    IC --> B[Assertion hợp đồng của inventory]
+    OC --> A[Order contract assertions]
+    IC --> B[Inventory contract assertions]
 ```
 
-Nguồn dữ liệu **có thể dùng chung**, trong khi **bean và module context vẫn tách biệt**. Ví dụ tạo một class test utility:
+Data sources **can be shared**, while **beans and module contexts stay separate**. For example, create a test utility class:
 
 ```java
 package com.example.shop.testing;
@@ -739,7 +739,7 @@ public final class OrderCaseSources {
 }
 ```
 
-Một lớp test sử dụng external factory method bằng tên đầy đủ:
+A test class references the external factory method by its fully qualified name:
 
 ```java
 @ParameterizedTest(name = "sku={0}, quantity={1}")
@@ -747,17 +747,17 @@ Một lớp test sử dụng external factory method bằng tên đầy đủ:
     "com.example.shop.testing.OrderCaseSources#positiveQuantities"
 )
 void acceptsSupportedInput(String sku, int quantity) {
-    // Assertion cụ thể theo module mà lớp test thuộc về.
+    // Assertions specific to the module this test class belongs to.
 }
 ```
 
-Đoạn test thứ hai là **khung minh họa**: để chạy, cần đặt trong lớp có method/use case và assertion thật. Factory method bên ngoài phải đáp ứng quy tắc JUnit của `@MethodSource` (thường `static` và public khi truy cập từ lớp khác). Nó không được giữ `ApplicationContext` hoặc mock mutable trong một singleton dùng chung.
+The second snippet is an **illustrative skeleton**: to run it, place it inside a class with real use-case methods and assertions. External factory methods must satisfy JUnit's `@MethodSource` rules (typically `static` and `public` when accessed from another class). They must never hold an `ApplicationContext` or mutable mocks in a shared singleton.
 
-Nếu hai module có **định nghĩa hợp đồng khác nhau** cho cùng một dữ liệu, đừng ép chúng dùng một bảng expected output chỉ để giảm vài dòng code. Dùng chung **input hợp lệ về mặt domain** vẫn không đồng nghĩa kết quả kỳ vọng giống hệt nhau giữa các module.
+If two modules have **different contract definitions** for the same input, do not force them onto one expected-output table just to save a few lines of code. Sharing **domain-valid inputs** does not imply identical expected results across modules.
 
-### `@CsvFileSource` cho bảng case dài
+### `@CsvFileSource` for Long Case Tables
 
-Khi số hàng lớn và dễ duy trì bằng dữ liệu, JUnit cung cấp `@CsvFileSource`:
+When the row count is large and easier to maintain as data, JUnit offers `@CsvFileSource`:
 
 ```java
 @ParameterizedTest(name = "case {index}: {0}, quantity={1}")
@@ -766,29 +766,29 @@ Khi số hàng lớn và dễ duy trì bằng dữ liệu, JUnit cung cấp `@Cs
     numLinesToSkip = 1
 )
 void acceptsRowsFromCsv(String sku, int quantity) {
-    // Dùng service và assertion thật của module mục tiêu.
+    // Use real services and assertions of the target module.
 }
 ```
 
-Đây là ví dụ **phụ thuộc một resource chưa được tạo**: file `src/test/resources/cases/order-quantities.csv` phải tồn tại với header và dữ liệu tương thích, ví dụ `sku,quantity` ở hàng đầu. Đừng đưa dữ liệu production nhạy cảm hoặc token vào CSV fixture; các giá trị có thể được in trong báo cáo test.
+This example **depends on a resource not yet created**: `src/test/resources/cases/order-quantities.csv` must exist with a matching header and rows, e.g., `sku,quantity` on the first line. Never put sensitive production data or tokens in CSV fixtures; values may be printed in test reports.
 
-Đối với một số luật kiến trúc nhạy cảm (ví dụ danh sách module **bắt buộc tồn tại**), fixture nên được xem như **hợp đồng versioned** trong repository. Không âm thầm sinh expected module names trực tiếp từ chính mô hình vừa đọc rồi kết luận tất cả module đã đúng: như vậy test chỉ xác nhận dữ liệu đầu ra của mô hình với chính nó, không phát hiện module bị xóa hoặc đổi tên trái dự kiến.
+For sensitive architectural rules (such as the list of **mandatory modules**), fixtures should be treated as **versioned contracts** in the repository. Never silently generate expected module names directly from the model just read and conclude all modules are right: such a test only checks the model's output against itself and will miss unexpectedly deleted or renamed modules.
 
-## 11. Lifecycle mỗi invocation, mock reset và context cache
+## 11. Per-Invocation Lifecycle, Mock Resets, and Context Cache
 
-Một lỗi khó thấy của parameterized tests là **một case để lại trạng thái khiến case khác thất bại**. Hãy tách ba tầng:
+A subtle bug in parameterized tests is **one case leaving behind state that breaks another**. Separate three layers:
 
-| Tầng | Vòng đời thường gặp | Rủi ro |
+| Layer | Typical Lifecycle | Risk |
 | --- | --- | --- |
-| **JUnit invocation** | Một bộ arguments tạo một lượt chạy, có callback `@BeforeEach`/`@AfterEach` tương ứng | Fixture mutable hoặc biến static làm các lượt phụ thuộc nhau |
-| **Test instance** | Tùy `@TestInstance(PER_METHOD/PER_CLASS)` và meta-annotation của test framework | Field do test tự thay đổi có thể tồn tại qua nhiều lượt nếu `PER_CLASS` |
-| **Spring `ApplicationContext`** | Spring TestContext cache theo cấu hình lớp test | Singleton bean, database, executor và hạ tầng **không tự được tạo lại** mỗi invocation |
+| **JUnit invocation** | One argument tuple triggers one run with corresponding `@BeforeEach`/`@AfterEach` callbacks | Mutable fixtures or static variables couple invocations |
+| **Test instance** | Depends on `@TestInstance(PER_METHOD/PER_CLASS)` and test framework meta-annotations | Fields mutated by the test can persist across runs under `PER_CLASS` |
+| **Spring `ApplicationContext`** | Cached by Spring TestContext per test class configuration | Singleton beans, databases, executors, and infrastructure are **not recreated** per invocation |
 
-Với `@MockitoBean`, Spring Test có cơ chế reset mock theo chính sách của annotation/test support, mặc định reset sau test. Vì vậy bài test ở phần 7 **tự stub và verify trong từng invocation**, không dựa vào stub hoặc số lần gọi từ invocation trước.
+With `@MockitoBean`, Spring Test manages mock resetting according to the annotation/test support policy, resetting after tests by default. That is why the test in Section 7 **stubs and verifies independently within each invocation**, without relying on stubs or call counts from earlier invocations.
 
-### Tại sao `@BeforeEach` vẫn cần thiết?
+### Why Is `@BeforeEach` Still Necessary?
 
-Nếu bạn sử dụng một fake bean có state mutable hoặc fixture nằm ngoài Mockito, hãy reset rõ ràng trước mỗi case:
+If you use a fake bean with mutable state or fixtures outside Mockito, reset them explicitly before each case:
 
 ```java
 @BeforeEach
@@ -799,36 +799,36 @@ void resetFixture() {
 @ParameterizedTest
 @CsvSource({"SKU-A, 1", "SKU-B, 2"})
 void reservesOneItemPerCase(String sku, int quantity) {
-    // Thực hiện hành vi và xác minh trạng thái fake.
+    // Perform behavior and verify fake state.
 }
 ```
 
-Đây là **mẫu minh họa**, giả định test có `fakeStock` với API `clearReservations()` và `reserves...` phù hợp. Nó không thuộc ví dụ `StockAvailabilityService` stateless ở phần 6. Lý do dùng `@BeforeEach` là **fixture isolation**, không phải yêu cầu tạo Spring context mới.
+This is an **illustrative template**, assuming the test has `fakeStock` with appropriate `clearReservations()` and reservation APIs. It is not part of Section 6's stateless `StockAvailabilityService` example. The reason for `@BeforeEach` is **fixture isolation**, not a request to recreate the Spring context.
 
-### Có nên bật chạy song song?
+### Should Parallel Execution Be Enabled?
 
-JUnit Platform có thể chạy test song song khi cấu hình. Nhưng với parameterized module tests dùng **Spring context được cache**, mock singleton, test DB, listener và resource ngoài, bật parallel execution thiếu kiểm soát dễ làm các invocation chen nhau, khiến stubbing/verification hoặc fixture DB bị ảnh hưởng.
+JUnit Platform can run tests in parallel when configured. However, for parameterized module tests using a **cached Spring context**, singleton mocks, test DBs, listeners, and external resources, uncontrolled parallel execution lets invocations interleave, corrupting stubbing/verification or DB fixtures.
 
-Ưu tiên chạy tuần tự khi các case chia sẻ state; nếu muốn chạy song song, phải bảo đảm **dữ liệu/connection/mock/context** thực sự được cô lập và cơ chế scheduling phù hợp. Dùng `@ResourceLock` hoặc tách test class có cấu hình riêng khi cần khóa tài nguyên chia sẻ, thay vì thêm `Thread.sleep(...)` để tránh race condition.
+Prefer sequential execution when cases share state; if running in parallel, ensure **data/connections/mocks/contexts** are genuinely isolated with proper scheduling. Use `@ResourceLock` or split into separately configured test classes when locking shared resources, rather than adding `Thread.sleep(...)` to dodge race conditions.
 
-### Tránh dùng `@DirtiesContext` trên mọi invocation
+### Avoid `@DirtiesContext` on Every Invocation
 
-`@DirtiesContext` yêu cầu Spring loại context khỏi cache, có thể khiến số lần bootstrap tăng mạnh khi test có hàng chục hoặc hàng trăm case. Chỉ dùng nếu test thực sự làm context không thể tái sử dụng an toàn; với trạng thái DB/mock, **rollback, reset và cleanup** thường chính xác hơn.
+`@DirtiesContext` forces Spring to evict the context from cache, which can multiply bootstrap counts dramatically when a test has dozens or hundreds of cases. Use it only when a test truly renders the context unsafe for reuse; for DB/mock state, **rollback, reset, and cleanup** are usually far more accurate.
 
-Để đọc cache behavior:
+To inspect cache behavior:
 
 ```properties
 logging.level.org.springframework.test.context.cache=DEBUG
 logging.level.org.springframework.modulith=DEBUG
 ```
 
-Log TestContext cache cho biết context nào được tạo/tái sử dụng; log Spring Modulith giúp xác định module đang bootstrap và những module phụ thuộc được nạp.
+TestContext cache logs show which contexts are created or reused; Spring Modulith logs identify which module is bootstrapping and which dependent modules are loaded.
 
-## 12. Parameterized tests với transaction và database
+## 12. Parameterized Tests with Transactions and Databases
 
-Với module có repository JPA/JDBC, mỗi case có thể cần dữ liệu riêng. `@ApplicationModuleTest` vẫn có thể nạp repository, entity, datasource và transaction manager phù hợp; không vì tham số hóa mà biến test tích hợp thành unit test.
+For modules with JPA/JDBC repositories, each case may need isolated data. `@ApplicationModuleTest` can still load repositories, entities, datasources, and transaction managers; parameterizing a test does not turn an integration test into a unit test.
 
-Một **khung cấu hình** của module test có repository:
+A **configuration skeleton** for a module test with a repository:
 
 ```java
 @ApplicationModuleTest
@@ -840,38 +840,38 @@ class OrderPersistenceCases {
     @CsvSource({"SKU-A, 1", "SKU-B, 2"})
     @Transactional
     void persistsOrderForEachInput(String sku, int quantity) {
-        // Tạo entity với orderId riêng.
-        // Gọi repository thật, flush/đọc lại và assert dữ liệu.
-        // Transaction test mặc định được rollback sau invocation.
+        // Create entity with a unique orderId.
+        // Call real repository, flush/re-read, and assert data.
+        // Test transaction rolls back by default after each invocation.
     }
 }
 ```
 
-**Đây chưa phải test có thể biên dịch độc lập**, vì ví dụ chính ở phần 6 không định nghĩa `OrderRepository`, entity hay datasource; import cũng phải được bổ sung. Cần kiểm thử database với schema và transaction manager thật nếu tên method khẳng định có lưu trữ.
+**This is not yet a standalone compilable test**, because Section 6's main example does not define `OrderRepository`, entities, or a datasource; imports must also be added. Real database testing with a schema and transaction manager is required if the method name claims persistence.
 
-Trong Spring TestContext, `@Transactional` trên phương thức parameterized test thường tạo **test-managed transaction cho từng invocation** và **rollback theo mặc định**. Tuy nhiên:
+In Spring TestContext, `@Transactional` on a parameterized test method normally creates a **test-managed transaction per invocation** and **rolls back by default**. However:
 
-- Điều đó chỉ áp dụng khi context có `PlatformTransactionManager` phù hợp.
-- `@BeforeEach`/`@AfterEach` của JUnit thường nằm trong test-managed transaction, còn `@BeforeAll`/`@AfterAll` không tự nằm trong transaction từng case.
-- Nếu listener chạy `AFTER_COMMIT`, transaction rollback ở cuối test có thể khiến listener **không được kích hoạt** như kịch bản production.
-- Nếu test dùng `Scenario`, HTTP server thật hoặc listener async, có thể xuất hiện transaction/thread khác; dữ liệu đã commit ở đó **không tự rollback** với transaction của test invocation.
+- This applies only when the context has an appropriate `PlatformTransactionManager`.
+- JUnit's `@BeforeEach`/`@AfterEach` typically run inside the test-managed transaction, whereas `@BeforeAll`/`@AfterAll` do not participate in each case's transaction.
+- If a listener runs `AFTER_COMMIT`, rolling back at the end of the test can prevent the listener from **firing** as it would in production.
+- If the test uses `Scenario`, a real HTTP server, or async listeners, separate transactions/threads may occur; data committed there **will not automatically roll back** with the test invocation's transaction.
 
-### Chiến lược dữ liệu cho nhiều invocation
+### Data Strategies for Many Invocations
 
-| Kiểm thử | Điều kiện nên có | Cleanup |
+| Test Type | Prerequisites | Cleanup |
 | --- | --- | --- |
-| Repository đồng bộ với test-managed transaction | H2/Testcontainers, schema, ID riêng mỗi case | Rollback theo invocation nếu phù hợp |
-| Transaction commit thật | Ranh giới giao dịch được điều khiển rõ | Xóa record theo ID hoặc database cô lập |
-| Async listener cập nhật DB | Chờ điều kiện trạng thái hoàn tất; log lỗi listener | Cleanup sau khi listener thực sự hoàn tất |
-| Nhiều case chạy song song với DB | Mỗi case có khóa/tenant/schema hoặc dữ liệu không tranh chấp | Không dùng fixture shared mutable |
+| Synchronous repository inside test-managed transaction | H2/Testcontainers, schema, unique ID per case | Per-invocation rollback where appropriate |
+| Real committed transaction | Explicitly controlled transaction boundaries | Delete records by ID or isolated database |
+| Async listener updating DB | Wait for completion state; check listener error logs | Clean up after the listener truly finishes |
+| Many cases running in parallel against DB | Per-case keys/tenants/schemas or non-conflicting data | No shared mutable fixtures |
 
-Đối với `@CsvFileSource` có hàng trăm case, không nên để mỗi invocation chạy migration phức tạp hoặc khởi động Testcontainers mới trừ khi đó là chủ đích. Tách **chi phí khởi động hạ tầng** khỏi **dữ liệu từng invocation** để bộ test vừa tin cậy vừa hiệu quả.
+For `@CsvFileSource` with hundreds of cases, avoid running heavy migrations or spinning up a fresh Testcontainer per invocation unless intentional. Separate **infrastructure startup cost** from **per-invocation data** so the suite stays both reliable and fast.
 
-## 13. Dùng `Scenario` với dữ liệu tham số cho event flow
+## 13. Using `Scenario` with Parameterized Data for Event Flows
 
-Khi một domain event từ `order` được xử lý bởi listener ở module `notification`, chỉ kiểm tra `PublishedEvents` của event nguồn **chưa chứng minh consumer đã hoàn tất**. Spring Modulith có `Scenario` để phát stimulus và chờ event kết quả hoặc trạng thái.
+When a domain event from `order` is processed by a listener in `notification`, checking only `PublishedEvents` for the source event **does not prove the consumer completed**. Spring Modulith provides `Scenario` to trigger stimuli and wait for resulting events or state.
 
-Một ví dụ **về cấu trúc** cho một dự án đã có listener thực và event kết quả:
+A **structural example** for a project that already has a real listener and resulting event:
 
 ```java
 @ParameterizedTest(name = "[{index}] sku={0}, quantity={1}")
@@ -890,117 +890,117 @@ void notificationFlowCompletesForEachOrder(
 }
 ```
 
-Khối này **chưa chạy độc lập với ứng dụng mẫu**: cần định nghĩa `NotificationSent`, listener thực ở `notification`, `Scenario` import, `Duration`/`UUID` import, transaction manager và context có module consumer. Một lớp test tương ứng có thể dùng `@ApplicationModuleTest(extraIncludes = "notification")` trong package `order`, với mock/fake `StockAvailability` nếu cần khởi tạo `OrderService`; nhưng việc **phát** event trực tiếp không kiểm tra logic `OrderService.place(...)`.
+This block **cannot run standalone with the sample application yet**: it needs `NotificationSent`, a real listener in `notification`, `Scenario`/`Duration`/`UUID` imports, a transaction manager, and a context containing the consumer module. A corresponding test class can use `@ApplicationModuleTest(extraIncludes = "notification")` in the `order` package, with a mock/fake `StockAvailability` if `OrderService` requires injection; however, **publishing** the event directly does not test `OrderService.place(...)` logic.
 
-Với JUnit, hai arguments `sku` và `quantity` từ `@CsvSource` luôn đứng **trước** tham số `Scenario` do extension cung cấp. Mỗi invocation cần `orderId` riêng để không nhận nhầm event từ testcase khác. Giới hạn chờ và cleanup phải phù hợp với listener, database và hạ tầng thật.
+With JUnit, the two `@CsvSource` arguments `sku` and `quantity` always come **before** the extension-supplied `Scenario` parameter. Each invocation needs a unique `orderId` to avoid picking up events from other test cases. Timeouts and cleanup must match the real listener, database, and infrastructure.
 
-**Phân biệt hai loại bằng chứng:**
+**Distinguish two kinds of evidence:**
 
-- `PublishedEvents` xác nhận **event được publish** trong test đang xét.
-- `Scenario` có thể xác nhận **event kết quả hoặc trạng thái đã thay đổi sau stimulus**, nếu listener cần thiết đã được nạp và transaction/hạ tầng hoạt động.
+- `PublishedEvents` confirms **an event was published** in the test under run.
+- `Scenario` can confirm **a resulting event or state change after a stimulus**, provided the required listener is loaded and transactions/infrastructure are working.
 
-Khi mục tiêu là kiểm thử giao tiếp qua Kafka/RabbitMQ thật, `Scenario` trong Spring context **không tự thay thế** integration test của broker, serialization, retry và idempotency. Thêm test hạ tầng phù hợp thay vì đặt tên “end-to-end” cho một bài chỉ dùng Spring event trong bộ nhớ.
+When the goal is testing messaging over real Kafka/RabbitMQ, `Scenario` inside a Spring context **does not replace** integration tests for the broker, serialization, retries, and idempotency. Add appropriate infrastructure tests instead of calling an in-memory Spring event test "end-to-end".
 
-## 14. Lỗi phổ biến và cách chẩn đoán
+## 14. Common Errors and How to Diagnose Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| JUnit không chạy `@ParameterizedTest` | Thiếu `junit-jupiter-params`, Jupiter engine hoặc cấu hình build | Kiểm tra Spring Boot test starter, dependency và JUnit Platform |
-| `ParameterResolutionException` | Thứ tự tham số sai: `PublishedEvents` trước arguments từ source | Đặt indexed arguments trước, extension-resolved arguments cuối |
-| `@MethodSource` không tìm được factory | Sai tên, factory không static với lifecycle tương ứng hoặc không visible | Dùng `static Stream<Arguments>` có tên chính xác; kiểm tra external factory |
-| Giá trị CSV bị parse sai | Dấu phẩy/quote/ô rỗng dùng không đúng | Kiểm tra cú pháp `@CsvSource` hoặc dùng `@MethodSource` |
-| Một invocation xanh, invocation sau đỏ | Mock/fake/database giữ state giữa các case | Mỗi case tự stub, ID riêng, rollback/cleanup theo invocation |
-| Test `order` cần bean của `inventory` nhưng thiếu | `STANDALONE` không nạp implementation module ngoài | Cung cấp `@MockitoBean`/fake hoặc dùng `DIRECT_DEPENDENCIES` |
-| Tham số `"inventory"` không làm test đổi module | `@ApplicationModuleTest` là metadata bootstrap của **lớp**, không theo input | Tách lớp module test; dùng `ApplicationModules` cho metadata test đa module |
-| Context khởi động nhiều lần bất ngờ | `@DirtiesContext`, profile, property/mock khác nhau | Kiểm tra cache và tránh biến thể cấu hình không cần thiết |
-| Event assertion nhận nhầm event khác | Không lọc correlation ID hoặc dữ liệu dùng chung | Gắn ID riêng mỗi invocation và predicate chặt |
-| `Scenario` timeout | Listener không được nạp, transaction chưa commit hoặc async lỗi | Xác minh `extraIncludes`/mode, transaction manager, log listener |
-| Dữ liệu còn sót sau testcase | Transaction phụ/async đã commit | Cleanup có chủ đích; không dựa vào rollback JUnit toàn cục |
-| CI hiển thị test name mơ hồ | `@ParameterizedTest(name = ...)` không chứa dữ liệu phân biệt | Thêm index/SKU/quantity hoặc case label, tránh bí mật |
-| Architecture gate vẫn xanh khi module bị đổi ngoài bảng expected | Test chỉ xác nhận case trong bảng hoặc không khai báo ràng buộc đủ | Kiểm tra `getModuleByType` theo expected cố định và luôn chạy `verify()` |
+| JUnit does not run `@ParameterizedTest` | Missing `junit-jupiter-params`, Jupiter engine, or build config | Check Spring Boot test starter, dependencies, and JUnit Platform |
+| `ParameterResolutionException` | Wrong parameter order: `PublishedEvents` before source arguments | Put indexed arguments first, extension-resolved arguments last |
+| `@MethodSource` cannot find factory | Wrong name, non-static factory under incompatible lifecycle, or not visible | Use `static Stream<Arguments>` with exact name; check external factory visibility |
+| CSV values parsed incorrectly | Misused commas/quotes/empty cells | Check `@CsvSource` syntax or switch to `@MethodSource` |
+| One invocation passes, next fails | Mock/fake/database retains state across cases | Stub per case, use unique IDs, roll back/clean up per invocation |
+| `order` test needs an `inventory` bean but it is missing | `STANDALONE` does not load external implementations | Supply `@MockitoBean`/fake or use `DIRECT_DEPENDENCIES` |
+| Parameter `"inventory"` does not switch test module | `@ApplicationModuleTest` is **class-level** bootstrap metadata, not per-input | Separate module test classes; use `ApplicationModules` for multi-module metadata tests |
+| Context starts unexpectedly many times | `@DirtiesContext`, differing profiles, properties, or mocks | Inspect cache logs and avoid unnecessary config variations |
+| Event assertion matches another event | Missing correlation ID filter or shared data | Attach unique ID per invocation and strict predicates |
+| `Scenario` times out | Listener not loaded, transaction uncommitted, or async failure | Verify `extraIncludes`/mode, transaction manager, and listener logs |
+| Data remains after test case | Secondary/async transaction committed | Perform deliberate cleanup; do not rely on global JUnit rollback |
+| CI shows ambiguous test names | `@ParameterizedTest(name = ...)` lacks distinguishing data | Include index/SKU/quantity or case labels, avoiding secrets |
+| Architecture gate stays green when a module changes outside expected table | Test only checks listed cases or lacks sufficient constraints | Check `getModuleByType` against fixed expectations and always run `verify()` |
 
-Khi điều tra, hỏi theo thứ tự: **JUnit đã tạo invocation chưa → source cấp đúng giá trị chưa → parameter resolver hoạt động chưa → Spring context là module nào → mock/fixture có sạch không → assertion đúng hợp đồng chưa?**
+When investigating, ask in order: **Did JUnit create the invocations → did the source supply the right values → did parameter resolvers work → which module is the Spring context → are mocks/fixtures clean → do assertions match the contract?**
 
-## 15. Thiết kế quality gate CI và cách đọc báo cáo
+## 15. Designing CI Quality Gates and Reading Reports
 
-Một pipeline có thể tách thành các lớp kiểm chứng:
+A pipeline can be separated into verification layers:
 
-1. **Unit + parameterized tests:** kiểm tra quy tắc dữ liệu thuần nhanh, không cần Spring.
-2. **Module parameterized tests:** test từng module bằng `@ApplicationModuleTest(STANDALONE)`, dùng mock/fake API ngoài nếu phù hợp.
-3. **Cross-module tests:** chỉ những luồng cần implementation thật mới dùng `DIRECT_DEPENDENCIES`/`ALL_DEPENDENCIES` hoặc `extraIncludes`.
-4. **DB/event integration:** repository, transaction, listener và broker thật/test-container theo mức độ chứng minh.
-5. **Architecture gate:** `ApplicationModules.verify()` là bài JUnit riêng bắt buộc, không phụ thuộc vào việc một vài invocation nghiệp vụ xanh.
-6. **Full-application regression:** một tập bài `@SpringBootTest` kiểm tra khởi động và tích hợp của toàn ứng dụng.
+1. **Unit + parameterized tests:** fast pure-data rules, no Spring needed.
+2. **Module parameterized tests:** test each module with `@ApplicationModuleTest(STANDALONE)`, mocking/faking external APIs as appropriate.
+3. **Cross-module tests:** only flows needing real implementations use `DIRECT_DEPENDENCIES`/`ALL_DEPENDENCIES` or `extraIncludes`.
+4. **DB/event integration:** repositories, transactions, listeners, and real/containerized brokers matching the proof level.
+5. **Architecture gate:** `ApplicationModules.verify()` as a mandatory standalone JUnit test, independent of whether a few business invocations pass.
+6. **Full-application regression:** a `@SpringBootTest` suite verifying whole-application startup and integration.
 
-Ví dụ minh họa test report:
+Illustrative test report example:
 
 ```text
-Order — bảng dữ liệu nghiệp vụ
-├── sku=SKU-A, qty=1: phát OrderPlaced        PASSED
-├── sku=SKU-B, qty=2: phát OrderPlaced        PASSED
-├── sku=SKU-C, qty=3: phát OrderPlaced        PASSED
-├── quantity=-1: chặn trước khi kiểm tra kho  PASSED
-├── quantity=0: chặn trước khi kiểm tra kho   PASSED
-└── quantity=4: chặn trước khi kiểm tra kho   FAILED
+Order — business data tables
+├── sku=SKU-A, qty=1: publishes OrderPlaced       PASSED
+├── sku=SKU-B, qty=2: publishes OrderPlaced       PASSED
+├── sku=SKU-C, qty=3: publishes OrderPlaced       PASSED
+├── quantity=-1: blocked before checking inventory PASSED
+├── quantity=0: blocked before checking inventory  PASSED
+└── quantity=4: blocked before checking inventory  FAILED
 
-Inventory — hợp đồng kiểm tra hàng tồn
-├── sku=SKU-READY, qty=1 -> true             PASSED
-├── sku=SKU-READY, qty=3 -> true             PASSED
-├── sku=SKU-READY, qty=4 -> false            PASSED
-└── sku=SKU-OUT, qty=1 -> false              PASSED
+Inventory — stock availability contract
+├── sku=SKU-READY, qty=1 -> true                  PASSED
+├── sku=SKU-READY, qty=3 -> true                  PASSED
+├── sku=SKU-READY, qty=4 -> false                 PASSED
+└── sku=SKU-OUT, qty=1 -> false                   PASSED
 
-Kiến trúc — module ownership và dependency
-├── OrderService thuộc module order           PASSED
-├── StockAvailability thuộc module inventory PASSED
-└── applicationModulesRespectStructuralRules PASSED
+Architecture — module ownership and dependencies
+├── OrderService belongs to module order          PASSED
+├── StockAvailability belongs to module inventory PASSED
+└── applicationModulesRespectStructuralRules      PASSED
 ```
 
-Đây là **báo cáo giả lập** để minh họa cách đọc lỗi, không phải kết quả thực thi code. Dấu `FAILED` giúp khoanh đúng dữ liệu biên bị hồi quy mà không phải đoán test method nào đã gọi.
+This is a **simulated report** illustrating how to read failures, not actual code execution output. The `FAILED` mark pinpoints the exact boundary input that regressed without guessing which test method failed.
 
-`@Tag("module")` và `@Tag("architecture")` giúp CI chọn nhóm, nhưng cần cẩn thận: nếu Gradle/Maven chỉ chạy tag `module` trong một job thì bài `architecture` có thể không được chạy. Kiến trúc phải có **stage hoặc task bắt buộc**, bất kể nhóm module test đang được chọn lọc để giảm thời gian phản hồi.
+`@Tag("module")` and `@Tag("architecture")` help CI select groups, but be careful: if Gradle/Maven only runs the `module` tag in a job, `architecture` tests may not run. Architecture must have a **mandatory stage or task**, regardless of any selective module test filtering used to shorten feedback time.
 
-Các ứng dụng Maven/Gradle thông thường chạy JUnit qua `./mvnw test` hoặc `./gradlew test` tùy project. Với nhiều datasource hoặc Testcontainers, runner CI phải có hạ tầng cần thiết; tên annotation không thể tự cung cấp một database hay broker.
+Typical Maven/Gradle applications run JUnit via `./mvnw test` or `./gradlew test` depending on the project. With multiple datasources or Testcontainers, the CI runner must provide the required infrastructure; annotation names alone cannot provision a database or broker.
 
-## 16. Bài tập và checklist trước khi commit
+## 16. Exercises and Pre-Commit Checklist
 
-### Bài tập
+### Exercises
 
-1. Dùng `@ValueSource(ints = {-1, 0, 4})` để chứng minh `OrderService` từ chối input trước khi gọi `StockAvailability`. Sau đó thêm `3` và giải thích vì sao testcase không còn cùng hợp đồng.
-2. Viết `@CsvSource` kiểm tra đủ hàng với `SKU-A`/`SKU-B`/`SKU-C`; tên mỗi invocation chứa cả SKU và quantity, assertion kiểm tra payload `OrderPlaced` và correlation ID.
-3. Kết hợp `@NullAndEmptySource` với `@ValueSource(strings = {" ", "\t"})`; xác minh không có `OrderPlaced` cho từng input.
-4. Dùng `@MethodSource` trả về `Stream<Arguments>` với ba trường hợp hết hàng; thử cố ý khai báo `PublishedEvents` trước `sku` để quan sát `ParameterResolutionException`.
-5. Chuyển một test `order` từ `STANDALONE` + `@MockitoBean` sang `DIRECT_DEPENDENCIES` dùng implementation `inventory` thật. So sánh loại lỗi mà mỗi test phát hiện.
-6. Viết một lớp `@ApplicationModuleTest` trong package `inventory`, tham số hóa SKU/số lượng. Vì sao không nên dùng `@CsvSource` bên trong test `order` để tuyên bố đã bootstrap `inventory`?
-7. Tạo bảng `expectedModuleOwnership()` với `OrderService`, `StockAvailability` và `NotificationFacade`. Thử cố ý chuyển một type sang package khác để xem architecture test phát hiện thay đổi ownership.
-8. Bổ sung `allowedDependencies` cho module `order`, tạo phụ thuộc vào package `inventory.internal` rồi chạy `ApplicationModules.verify()`. Giải thích vì sao module test với mock vẫn có thể bỏ qua vấn đề cấu trúc nếu không chạy gate kiến trúc.
-9. Tạo một repository JPA cho `order`, dùng parameterized test và `@Transactional`. Đo dữ liệu sau mỗi invocation và phân biệt rollback đồng bộ với side effect đã commit của listener `AFTER_COMMIT`.
-10. Thêm listener ở `notification`, tạo `NotificationSent` và parameterized `Scenario` với mỗi `orderId` khác nhau. Quan sát kết quả khi listener không được bootstrap hoặc timeout quá ngắn.
-11. Bật DEBUG cho `org.springframework.test.context.cache`, chạy hàng chục invocation rồi đo số Spring context được tạo; giải thích vì sao số invocation không nhất thiết bằng số context.
-12. Chạy CI chỉ với tag `module`, sau đó bảo đảm bài `@Tag("architecture")` vẫn được chạy ở gate riêng.
+1. Use `@ValueSource(ints = {-1, 0, 4})` to prove `OrderService` rejects input before calling `StockAvailability`. Then add `3` and explain why the test cases no longer share the same contract.
+2. Write a `@CsvSource` verifying sufficient stock with `SKU-A`/`SKU-B`/`SKU-C`; include both SKU and quantity in each invocation name, and verify the `OrderPlaced` payload and correlation ID.
+3. Combine `@NullAndEmptySource` with `@ValueSource(strings = {" ", "\t"})`; confirm no `OrderPlaced` is published for any input.
+4. Use `@MethodSource` returning `Stream<Arguments>` with three out-of-stock cases; deliberately declare `PublishedEvents` before `sku` to observe `ParameterResolutionException`.
+5. Convert an `order` test from `STANDALONE` + `@MockitoBean` to `DIRECT_DEPENDENCIES` using the real `inventory` implementation. Compare the kinds of bugs each test detects.
+6. Write an `@ApplicationModuleTest` class in the `inventory` package, parameterizing SKU/quantity. Why should you not use `@CsvSource` inside an `order` test to claim `inventory` was bootstrapped?
+7. Build an `expectedModuleOwnership()` table with `OrderService`, `StockAvailability`, and `NotificationFacade`. Deliberately move one type to another package to see the architecture test catch the ownership change.
+8. Add `allowedDependencies` to the `order` module, introduce a dependency into `inventory.internal`, and run `ApplicationModules.verify()`. Explain why a module test with mocks can still overlook structural issues if the architecture gate is not run.
+9. Create a JPA repository for `order`, using a parameterized test and `@Transactional`. Inspect data after each invocation and distinguish synchronous rollback from committed side effects of an `AFTER_COMMIT` listener.
+10. Add a listener in `notification`, create `NotificationSent`, and parameterize `Scenario` with a distinct `orderId` per run. Observe what happens when the listener is not bootstrapped or the timeout is too short.
+11. Enable DEBUG for `org.springframework.test.context.cache`, run dozens of invocations, and measure how many Spring contexts are created; explain why invocation count does not necessarily equal context count.
+12. Run CI with only the `module` tag, then ensure the `@Tag("architecture")` test still runs in a dedicated gate.
 
 ### Checklist
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Passing Criterion |
 | --- | --- |
-| Các case trong một method có **cùng một hợp đồng**? | Không có nhiều nhánh assertion trái nhau chỉ để gom dữ liệu |
-| Tên invocation chỉ ra case hỏng? | Có index/SKU/quantity hoặc nhãn case phù hợp |
-| Indexed arguments đặt trước extension arguments? | `PublishedEvents`/`Scenario` đứng sau source arguments |
-| `@MethodSource` không phụ thuộc Spring bean quá sớm? | Factory method thuần, thường static |
-| Test đang dùng **đúng module context**? | `@ApplicationModuleTest` theo package/annotation của class |
-| Có nhầm tham số `"order"` với đổi bootstrap module? | Chọn class test khác hoặc dùng `ApplicationModules` metadata |
-| Mock/fixture có độc lập giữa invocations? | Tự stub, reset đúng chính sách, không phụ thuộc thứ tự |
-| Có DB/async/transaction? | Cleanup/rollback tương ứng với transaction thực |
-| Event được lọc đúng correlation ID? | Không nhận nhầm event của invocation khác |
-| Test nhiều module có architecture gate? | `ApplicationModules.verify()` chạy bắt buộc |
+| Do all cases in one method share **one contract**? | No conflicting assertion branches just to pack data together |
+| Does the invocation name pinpoint the failing case? | Includes index/SKU/quantity or a clear case label |
+| Are indexed arguments placed before extension arguments? | `PublishedEvents`/`Scenario` follow source arguments |
+| Does `@MethodSource` avoid early Spring bean dependencies? | Pure factory method, typically `static` |
+| Is the test using the **right module context**? | `@ApplicationModuleTest` matches the class package/annotations |
+| Is parameter `"order"` mistaken for switching bootstrapped modules? | Separate test classes or `ApplicationModules` metadata used instead |
+| Are mocks/fixtures isolated across invocations? | Stubbed per run, reset per policy, order-independent |
+| Are DB/async/transactions involved? | Cleanup/rollback matches actual transactions |
+| Are events filtered by correlation ID? | No false matches from other invocations |
+| Do multi-module tests include an architecture gate? | Mandatory `ApplicationModules.verify()` runs |
 
-**Ghi nhớ:** `@ParameterizedTest` thay **dữ liệu của từng lần chạy**, còn `@ApplicationModuleTest` quyết định **Spring context theo lớp/module**. Muốn kiểm thử nghiệp vụ của nhiều module, hãy đặt **module test riêng** cho mỗi phạm vi và tham số hóa các dữ liệu trong phạm vi đó. Muốn lặp kiểm chứng **luật cấu trúc** trên nhiều module, hãy sử dụng `ApplicationModules` với `@MethodSource` hoặc `@ValueSource`, đồng thời giữ `verify()` làm quality gate CI. Khi hiểu đúng ba tầng *argument source → test context → kiến trúc module*, bộ test vừa dễ đọc, vừa phát hiện hồi quy nghiệp vụ lẫn phụ thuộc sai.
+**Key takeaway:** `@ParameterizedTest` varies **the data for each run**, whereas `@ApplicationModuleTest` determines **the Spring context per class/module**. To test business logic across multiple modules, write **separate module tests** for each scope and parameterize data within each scope. To repeat **structural rule checks** across multiple modules, use `ApplicationModules` with `@MethodSource` or `@ValueSource` while keeping `verify()` as a CI quality gate. When you understand all three layers — *argument source → test context → module architecture* — your test suite stays readable while catching both business regressions and invalid dependencies.
 
-### Tài liệu tham khảo
+### References
 
 - [JUnit Jupiter User Guide — Parameterized Classes and Tests](https://docs.junit.org/5.14.4/writing-tests/parameterized-classes-and-tests.html)
 - [JUnit Jupiter User Guide — Display Names](https://docs.junit.org/5.14.4/writing-tests/display-names.html)
 - [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
-- [Spring Modulith Javadoc — `ApplicationModuleTest` và `BootstrapMode`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/ApplicationModuleTest.html)
+- [Spring Modulith Javadoc — `ApplicationModuleTest` and `BootstrapMode`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/ApplicationModuleTest.html)
 - [Spring Modulith 1.4 Javadoc — `ApplicationModules`](https://docs.spring.io/spring-modulith/docs/1.4.x/api/org/springframework/modulith/core/ApplicationModules.html)
 - [Spring Modulith 1.4 Javadoc — `ApplicationModule`](https://docs.spring.io/spring-modulith/docs/1.4.x/api/org/springframework/modulith/core/ApplicationModule.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

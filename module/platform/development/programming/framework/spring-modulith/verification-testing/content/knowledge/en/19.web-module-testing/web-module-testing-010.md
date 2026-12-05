@@ -1,31 +1,31 @@
-# Không dùng web test để bỏ qua module rule
+# Never Use Web Tests to Bypass Module Rules
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chính xác vì sao **HTTP test xanh không chứng minh module architecture hợp lệ**.
-2. Tái hiện một ca `@WebMvcTest` + `@MockitoBean` trả HTTP 200 nhưng `ApplicationModules.verify()` thất bại do truy cập `inventory.internal`.
-3. Sửa nguồn phụ thuộc từ **implementation nội bộ module khác** sang **public API của module**, không sửa test để che giấu lỗi.
-4. Xác định ba lớp rule cần kiểm tra: **không truy cập internal**, **chỉ phụ thuộc module được cho phép**, **không tạo dependency cycle**.
-5. Sử dụng đúng `@ApplicationModuleTest(verifyAutomatically = true)`, hiểu rủi ro khi đặt `false` và không nhầm bootstrap scope với verification policy.
-6. Tách **architecture gate độc lập** khỏi web slice test và module web integration test để CI không bỏ sót quy tắc.
-7. Phân biệt những gì `verify()` kiểm soát với quy tắc **web → application layer** nội bộ do nhóm tự bổ sung bằng ArchUnit.
-8. Viết một bài thực hành mutation có chủ đích: web test vẫn xanh, architecture gate đỏ, sau khi refactor cả hai đều xanh.
+1. Explain accurately why **passing HTTP tests do not prove valid module architecture**.
+2. Reproduce a case where `@WebMvcTest` + `@MockitoBean` returns HTTP 200 while `ApplicationModules.verify()` fails due to accessing `inventory.internal`.
+3. Fix the dependency source from **another module's internal implementation** to **the module's public API**, without modifying tests to mask the violation.
+4. Identify the three rule layers to verify: **no internal access**, **depend only on allowed modules**, and **no dependency cycles**.
+5. Use `@ApplicationModuleTest(verifyAutomatically = true)` properly, understand the risks of setting `false`, and avoid confusing bootstrap scope with verification policy.
+6. Separate the **independent architecture gate** from web slice tests and module web integration tests so CI does not miss rules.
+7. Distinguish what `verify()` enforces from intra-module **web → application layer** rules added by the team via ArchUnit.
+8. Run a deliberate mutation exercise: web tests stay green while the architecture gate turns red, and after refactoring both turn green.
 
-Bài thuộc chương **Web module testing**, trong lộ trình **SPRING_MODULITH_VERIFICATION_TESTING** về kiểm chứng ranh giới kiến trúc với `ApplicationModules`, kiểm thử `@ApplicationModuleTest`, sự kiện, cơ sở dữ liệu và tích hợp, kết hợp quality gate trong CI để ngăn phụ thuộc sai và hồi quy. Trọng tâm bài này là **không đánh tráo bằng chứng từ kiểm thử HTTP để hợp thức hóa phụ thuộc sai giữa các module**. Các kiến thức cơ bản về `MockMvc`, `@MockitoBean`, validation và security được dùng đúng mức cần thiết, không mở rộng sang một bài nhập môn HTTP khác.
+This lesson belongs to the **Web module testing** chapter in the **SPRING_MODULITH_VERIFICATION_TESTING** track covering architectural boundary verification with `ApplicationModules`, `@ApplicationModuleTest`, events, databases, and integration tests, combined with CI quality gates to prevent invalid dependencies and regressions. The focus of this lesson is **never substituting evidence from HTTP tests to legitimize invalid cross-module dependencies**. Basics of `MockMvc`, `@MockitoBean`, validation, and security are used only as needed without expanding into another HTTP intro lesson.
 
-> **Môi trường ví dụ:** Java 17+, Spring Boot 3.4–3.5, Spring Modulith 1.3–1.4, Spring MVC, JUnit 5, Mockito và ArchUnit. Các ví dụ `@WebMvcTest`/`@AutoConfigureMockMvc` dùng package Spring Boot 3.x; `@MockitoBean` thuộc Spring Framework 6.2. Với Boot 4 và Modulith 2.x, đối chiếu Javadoc của phiên bản thực tế.
+> **Example environment:** Java 17+, Spring Boot 3.4–3.5, Spring Modulith 1.3–1.4, Spring MVC, JUnit 5, Mockito, and ArchUnit. The `@WebMvcTest`/`@AutoConfigureMockMvc` examples use Spring Boot 3.x packages; `@MockitoBean` belongs to Spring Framework 6.2. For Boot 4 and Modulith 2.x, check Javadoc for your actual version.
 
-## 1. Câu hỏi cốt lõi: endpoint đúng có khiến dependency đúng?
+## 1. Core Question: Does a Valid Endpoint Make Dependencies Valid?
 
-Giả sử một endpoint nhận:
+Suppose an endpoint accepts:
 
 ```http
 GET /orders/preview/BK-42
 ```
 
-và trả:
+and returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -34,56 +34,56 @@ Content-Type: application/json
 {"sku":"BK-42","available":true}
 ```
 
-Hai implementation khác nhau đều có thể tạo **response hoàn toàn giống nhau**:
+Two completely different implementations can produce the **exact same response**:
 
 ```mermaid
 flowchart TB
     R["GET /orders/preview/BK-42"] --> B["orders.web.OrderPreviewController"]
-    B --> X["Thiết kế sai: gọi inventory.internal.StockService"]
-    B --> A["Thiết kế đúng: gọi orders.OrderPreview"]
+    B --> X["Bad design: calls inventory.internal.StockService"]
+    B --> A["Good design: calls orders.OrderPreview"]
     A --> S["orders.internal.DefaultOrderPreview"]
-    S --> I["inventory.InventoryAvailability - API công khai"]
+    S --> I["inventory.InventoryAvailability - public API"]
     X --> O["200 OK"]
     I --> O
 ```
 
-Trong nhánh sai, controller import trực tiếp một service thuộc **implementation nội bộ module inventory**. Trong nhánh đúng, controller gọi use case của `orders`; use case gọi **API công khai của inventory**.
+In the bad branch, the controller directly imports a service from **`inventory`'s internal implementation**. In the good branch, the controller invokes an `orders` use case; the use case calls **`inventory`'s public API**.
 
-Vì vậy:
+Therefore:
 
-- Assertion `status().isOk()` kiểm chứng **hành vi HTTP**.
-- Assertion JSON kiểm chứng **nội dung response**.
-- `ApplicationModules.verify()` kiểm chứng **ràng buộc phụ thuộc giữa application modules**.
-- ArchUnit do nhóm định nghĩa có thể kiểm chứng **phân tầng web/application bên trong cùng module**.
+- `status().isOk()` assertions verify **HTTP behavior**.
+- JSON assertions verify **response content**.
+- `ApplicationModules.verify()` verifies **dependency constraints between application modules**.
+- Team-defined ArchUnit rules can verify **web/application layering inside the same module**.
 
-**Một HTTP response giống nhau không làm hai đồ thị dependency trở nên tương đương.** Đây là nguyên tắc xuyên suốt bài.
+**An identical HTTP response does not make two dependency graphs equivalent.** That is the guiding principle throughout this lesson.
 
-## 2. Những gì web test có thể — và không thể — chứng minh
+## 2. What Web Tests Can—and Cannot—Prove
 
-| Kiểu kiểm thử | Phạm vi điển hình | Phát hiện lỗi HTTP? | Tự bảo đảm module rule? |
+| Test Kind | Typical Scope | Catches HTTP Bugs? | Automatically Enforces Module Rules? |
 | --- | --- | --- | --- |
-| `MockMvcBuilders.standaloneSetup(...)` | Controller và MVC components được dựng bằng tay | Có | **Không** |
-| `@WebMvcTest` | MVC slice, service thường được mock | Có | **Không tự chạy `ApplicationModules.verify()`** |
-| `@SpringBootTest` + `@AutoConfigureMockMvc` | Spring application context rộng hơn | Có | **Không tự đồng nghĩa có architecture verification** |
-| `@ApplicationModuleTest` + `@AutoConfigureMockMvc` | Spring context của module được chọn | Có | **Có automatic module verification mặc định trong Modulith 1.4** |
-| JUnit độc lập gọi `ApplicationModules.verify()` | Mô hình module của application | Không gửi HTTP | **Có, cho các rule mà Modulith hỗ trợ** |
-| ArchUnit rule do nhóm viết | Những lớp/package được import từ bytecode | Không gửi HTTP | Có, **cho chính sách bổ sung đã định nghĩa** |
+| `MockMvcBuilders.standaloneSetup(...)` | Manually assembled controller and MVC components | Yes | **No** |
+| `@WebMvcTest` | MVC slice, services usually mocked | Yes | **Does not automatically run `ApplicationModules.verify()`** |
+| `@SpringBootTest` + `@AutoConfigureMockMvc` | Broader Spring application context | Yes | **Does not imply architecture verification** |
+| `@ApplicationModuleTest` + `@AutoConfigureMockMvc` | Spring context of the selected module | Yes | **Has automatic module verification by default in Modulith 1.4** |
+| Standalone JUnit calling `ApplicationModules.verify()` | Application's module model | Sends no HTTP | **Yes, for rules Modulith supports** |
+| Team-written ArchUnit rules | Classes/packages imported from bytecode | Sends no HTTP | Yes, **for defined supplemental policies** |
 
-**Không đánh đồng các bước kiểm tra.** `@WebMvcTest` cố ý chỉ khởi tạo lát cắt MVC; nhiều phần phụ thuộc production nằm ngoài context, nên việc nó chạy nhanh, ổn định là ưu điểm đúng mục đích chứ không phải một lỗi của Spring Boot. Nhưng nếu nhóm chỉ chạy web slice tests rồi tuyên bố ranh giới module hợp lệ, đó là **lỗ hổng trong chiến lược kiểm thử**.
+**Do not conflate these checks.** `@WebMvcTest` intentionally initializes only an MVC slice; many production dependencies sit outside its context, so running fast and stably is its intended strength—not a Spring Boot bug. However, if a team runs only web slice tests and claims module boundaries are valid, that is a **gap in test strategy**.
 
-Ngược lại, `@ApplicationModuleTest` của Spring Modulith **không phải** một `@WebMvcTest` có đổi tên: nó bootstrap theo ranh giới application module, và ở Spring Modulith 1.4, `verifyAutomatically` mặc định `true`. Thuộc tính này là một phần của cơ chế kiểm chứng module, không phải một matcher của `MockMvc`.
+Conversely, Spring Modulith's `@ApplicationModuleTest` is **not** a renamed `@WebMvcTest`: it bootstraps by application module boundaries, and in Spring Modulith 1.4, `verifyAutomatically` defaults to `true`. This attribute is part of module verification, not a `MockMvc` matcher.
 
-## 3. Tình huống sai có chủ đích: controller import internal module khác
+## 3. Deliberately Bad Scenario: Controller Imports Another Module's `internal`
 
-Để cô lập vấn đề, dùng hai module `orders` và `inventory` cùng một endpoint **read-only**, không cần database, transaction hay sự kiện.
+To isolate the problem, use two modules `orders` and `inventory` with a single **read-only** endpoint, needing no database, transactions, or events.
 
 ```text
 src/main/java/com/acme/store/
 ├── StoreApplication.java
 ├── inventory/
-│   ├── InventoryAvailability.java        <- API module inventory
+│   ├── InventoryAvailability.java        <- inventory module API
 │   └── internal/
-│       └── StockService.java            <- KHÔNG phải public module API
+│       └── StockService.java            <- NOT a public module API
 └── orders/
     ├── OrderPreview.java                <- response/use-case model
     ├── OrderPreviewUseCase.java          <- application API
@@ -109,7 +109,7 @@ public class StoreApplication {
 }
 ```
 
-API inventory:
+Inventory API:
 
 ```java
 // src/main/java/com/acme/store/inventory/InventoryAvailability.java
@@ -120,7 +120,7 @@ public interface InventoryAvailability {
 }
 ```
 
-Implementation inventory:
+Inventory implementation:
 
 ```java
 // src/main/java/com/acme/store/inventory/internal/StockService.java
@@ -139,9 +139,9 @@ public class StockService implements InventoryAvailability {
 }
 ```
 
-**Vì sao implementation là `public`?** Để chứng minh Java compiler không phải architecture verifier. Lớp `StockService` công khai ở cấp ngôn ngữ Java, nên package khác **có thể import**. Tuy vậy, nó nằm trong `inventory.internal`; khi module inventory được phát hiện theo quy tắc đóng mặc định, lớp này **không thuộc public API** của module inventory.
+**Why is the implementation `public`?** To prove the Java compiler is not an architecture verifier. `StockService` is public at the Java language level, so other packages **can import it**. Still, it resides in `inventory.internal`; when `inventory` is discovered under default closed-module rules, this class **does not belong to `inventory`'s public API**.
 
-Kiểu dữ liệu phục vụ endpoint:
+Data type backing the endpoint:
 
 ```java
 // src/main/java/com/acme/store/orders/OrderPreview.java
@@ -151,10 +151,10 @@ public record OrderPreview(String sku, boolean available) {
 }
 ```
 
-### Phiên bản controller *cố ý sai*
+### *Intentionally Bad* Controller Version
 
 ```java
-// PHIÊN BẢN SAI: chỉ dùng khi thực hành lỗi kiến trúc.
+// BAD VERSION: use only when practicing architectural violations.
 // src/main/java/com/acme/store/orders/web/OrderPreviewController.java
 package com.acme.store.orders.web;
 
@@ -182,18 +182,18 @@ public class OrderPreviewController {
 }
 ```
 
-Điều gì sai?
+What is wrong?
 
-1. Controller `orders.web` tham chiếu **`inventory.internal.StockService`**.
-2. Java vẫn có thể biên dịch vì lớp `StockService` là `public`.
-3. Nếu chạy ứng dụng đầy đủ, Spring có thể inject `StockService` thật và endpoint trả 200.
-4. Nhưng `orders` đã **xuyên ranh giới API của inventory**. Spring Modulith phải có quyền báo vi phạm, bất kể HTTP trả gì.
+1. `orders.web` controller references **`inventory.internal.StockService`**.
+2. Java still compiles because `StockService` is `public`.
+3. When running the full application, Spring can inject the real `StockService` and the endpoint returns 200.
+4. Yet `orders` has **pierced `inventory`'s API boundary**. Spring Modulith must be allowed to report a violation regardless of what HTTP returns.
 
-Lưu ý đây là **phiên bản thay thế tạm thời** của cùng một controller. Không tạo song song hai bean `OrderPreviewController` dùng cùng route ở bước sửa lỗi sau.
+Note this is a **temporary replacement version** of the same controller. Do not create two parallel `OrderPreviewController` beans sharing the same route in the fix step later.
 
-## 4. Làm web test xanh dù source đang sai
+## 4. Making Web Tests Pass Even Though the Source Is Broken
 
-Với Spring Boot 3.4+ và Spring MVC, MVC slice có thể mock ngay kiểu triển khai nội bộ mà controller phụ thuộc:
+With Spring Boot 3.4+ and Spring MVC, an MVC slice can mock the exact internal implementation type the controller depends on:
 
 ```java
 // src/test/java/com/acme/store/orders/web/
@@ -236,28 +236,28 @@ class OrderPreviewControllerWebTests {
 }
 ```
 
-**Kết quả kỳ vọng:** test HTTP **xanh**. Nó chỉ kiểm tra rằng controller:
+**Expected outcome:** the HTTP test **passes**. It only verifies that the controller:
 
-- Có thể nhận dependency mock tên `StockService`.
-- Gắn đúng mapping `GET /orders/preview/{sku}`.
-- Chuyển kết quả mock thành JSON như mong đợi.
+- Can accept a mock dependency named `StockService`.
+- Binds the `GET /orders/preview/{sku}` mapping.
+- Converts the mock's return value into JSON as expected.
 
-Nó **không chạy** kiểm chứng kiến trúc Spring Modulith. Mockito không biết rằng kiểu được mock nằm trong package `inventory.internal` mà `orders` không nên truy cập.
+It **does not run** Spring Modulith architecture verification. Mockito has no idea that the mocked type sits inside `inventory.internal`, which `orders` should not access.
 
 ```mermaid
 flowchart TD
     T["@WebMvcTest + @MockitoBean StockService"] --> C["OrderPreviewController"]
-    C --> J["Mock trả true"]
+    C --> J["Mock returns true"]
     J --> OK["HTTP 200 - Web test PASS"]
     C -.-> V["ApplicationModules.verify()"]
     V --> FAIL["Rule violation: orders -> inventory.internal"]
 ```
 
-Đây chính là **false confidence** cần tránh: web test hoàn toàn chính xác trong phạm vi của nó, nhưng kết luận “kiến trúc đúng” lại không được hỗ trợ.
+This is precisely the **false confidence** to avoid: the web test is completely accurate within its own scope, yet the conclusion "the architecture is valid" is unsupported.
 
-## 5. Architecture gate phát hiện lỗi mà web test bỏ sót
+## 5. Architecture Gate Catching Violations Missed by Web Tests
 
-Thêm một JUnit test **độc lập**:
+Add an **independent** JUnit test:
 
 ```java
 // src/test/java/com/acme/store/ModuleArchitectureTests.java
@@ -275,41 +275,41 @@ class ModuleArchitectureTests {
 }
 ```
 
-**Với controller sai ở mục 3**, `verify()` phải báo vi phạm vì module `orders` truy cập kiểu nội bộ của `inventory`. Kết quả mong đợi khi chạy cả hai nhóm:
+**With the broken controller in section 3**, `verify()` must report a violation because `orders` accesses an internal type of `inventory`. Expected results when running both groups:
 
-| Test | Kết quả mong đợi | Vì sao |
+| Test | Expected Outcome | Why |
 | --- | --- | --- |
-| `OrderPreviewControllerWebTests` | **PASS** | Mock cung cấp dữ liệu hợp lệ, response HTTP đúng |
-| `ModuleArchitectureTests` | **FAIL** | Dependency `orders.web → inventory.internal.StockService` bị cấm |
+| `OrderPreviewControllerWebTests` | **PASS** | Mock supplies valid data, HTTP response matches |
+| `ModuleArchitectureTests` | **FAIL** | Dependency `orders.web → inventory.internal.StockService` is forbidden |
 
-Architecture test không cần khởi động web server, không cần `MockMvc`, không cần cấu hình mock, và không phụ thuộc database. Nó phân tích **mô hình module và những tham chiếu Java mà Modulith nhận diện**.
+The architecture test does not start a web server, need `MockMvc`, configure mocks, or depend on a database. It analyzes **the module model and Java references recognized by Modulith**.
 
-**Không sửa thành**:
+**Do not change this to**:
 
 ```java
-// CHỐNG CHỈ ĐỊNH: làm mất ý nghĩa quality gate
+// CONTRAINDICATED: defeats the quality gate
 // @Disabled
 // void modulesMustRespectPublishedApis() { ... }
 ```
 
-hoặc xóa hẳn architecture test chỉ vì web test vẫn xanh. Nếu rule đang phản ánh một quy tắc đúng, **source phụ thuộc sai cần được sửa**, không phải trình xác minh.
+or delete the architecture test simply because web tests pass. If the rule reflects a valid constraint, **the broken dependency in source code must be fixed**, not the verifier.
 
-### Nếu một rule không phù hợp với thiết kế thực tế?
+### What If a Rule Does Not Fit the Real Design?
 
-Có những trường hợp cần **thay đổi mô hình hoặc cấu hình rule có chủ đích**, chẳng hạn:
+There are cases where **deliberately changing the model or rule configuration** is appropriate, such as:
 
-- Tách rõ API thực của inventory và công bố tại base package.
-- Công bố một **named interface** chứa kiểu API ở package con.
-- Khai báo **open module** chỉ khi đội đã chấp nhận trade-off và đang chuyển đổi kiến trúc.
-- Điều chỉnh danh sách `allowedDependencies` theo một quyết định đã được review.
+- Extracting `inventory`'s real API cleanly and publishing it in the base package.
+- Publishing a **named interface** holding API types in a subpackage.
+- Declaring an **open module** only when the team accepts the trade-off during architectural migration.
+- Adjusting `allowedDependencies` following a reviewed decision.
 
-Nhưng không coi `public` Java, HTTP 200 hoặc `@MockitoBean` là lý do hợp lệ để tự động bỏ qua module rule.
+Never treat Java `public`, HTTP 200, or `@MockitoBean` as valid reasons to automatically bypass module rules.
 
-## 6. Refactor đúng: controller chỉ gọi use case của orders
+## 6. Proper Refactoring: Controller Calls Only `orders`'s Use Case
 
-Để sửa, giữ nguyên URL và JSON contract; thay **hướng dependency**.
+To fix it, keep the URL and JSON contract unchanged; change **dependency direction**.
 
-Application API trong `orders`:
+Application API in `orders`:
 
 ```java
 // src/main/java/com/acme/store/orders/OrderPreviewUseCase.java
@@ -320,7 +320,7 @@ public interface OrderPreviewUseCase {
 }
 ```
 
-Implementation trong cùng module `orders`:
+Implementation inside the same `orders` module:
 
 ```java
 // src/main/java/com/acme/store/orders/internal/
@@ -350,7 +350,7 @@ class DefaultOrderPreviewUseCase implements OrderPreviewUseCase {
 }
 ```
 
-**Controller đã sửa** — thay thế hoàn toàn phiên bản ở mục 3:
+**Fixed controller** — completely replaces the version from section 3:
 
 ```java
 // src/main/java/com/acme/store/orders/web/
@@ -381,7 +381,7 @@ public class OrderPreviewController {
 }
 ```
 
-Đồ thị dependency mới:
+New dependency graph:
 
 ```mermaid
 flowchart LR
@@ -391,22 +391,22 @@ flowchart LR
     X["inventory.internal.StockService"] -.-> I
 ```
 
-**Đọc sơ đồ cẩn thận:**
+**Read the diagram carefully:**
 
-- Dependency của controller là **`orders.OrderPreviewUseCase`**, không phải `orders.internal`.
-- Implementation `DefaultOrderPreviewUseCase` **implements** interface đó.
-- Service của `orders` chỉ tham chiếu **`inventory.InventoryAvailability`**, nằm trong base package được công bố.
-- Implementation `inventory.internal.StockService` implements `InventoryAvailability`; caller không cần biết class này.
+- The controller's dependency is **`orders.OrderPreviewUseCase`**, not `orders.internal`.
+- `DefaultOrderPreviewUseCase` **implements** that interface.
+- `orders`'s service references only **`inventory.InventoryAvailability`**, residing in the published base package.
+- `inventory.internal.StockService` implements `InventoryAvailability`; callers do not need to know this class.
 
-Đây là thay đổi ở **production code**, không phải chỉ sửa một Mockito stub. Endpoint vẫn có thể trả đúng JSON như trước, nhưng nay đồ thị dependency phù hợp với module rule.
+This is a change in **production code**, not merely adjusting a Mockito stub. The endpoint can return the exact same JSON as before, yet the dependency graph now honors module rules.
 
-## 7. Sửa web slice test: mock đúng cấp phụ thuộc
+## 7. Fixing the Web Slice Test: Mocking at the Right Dependency Level
 
-Sau khi refactor, test `@WebMvcTest` cũng phải thay đổi dependency được mock:
+After refactoring, the `@WebMvcTest` test must also update the mocked dependency:
 
 ```java
 // src/test/java/com/acme/store/orders/web/
-// OrderPreviewControllerWebTests.java - PHIÊN BẢN ĐÃ SỬA
+// OrderPreviewControllerWebTests.java - FIXED VERSION
 package com.acme.store.orders.web;
 
 import static org.mockito.BDDMockito.given;
@@ -450,13 +450,13 @@ class OrderPreviewControllerWebTests {
 }
 ```
 
-Từ đây, web slice test xác minh đúng **MVC → public application API** của `orders`. Nó không còn biết `inventory.StockService` hay `InventoryAvailability` vì đó là chi tiết sau application boundary của controller.
+From here, the web slice test verifies **MVC → `orders`'s public application API**. It no longer knows about `inventory.StockService` or `InventoryAvailability`, since those details sit behind the controller's application boundary.
 
-**Nhưng vẫn phải giữ architecture test.** Một developer khác có thể thêm dependency sai vào `DefaultOrderPreviewUseCase`, nơi `@WebMvcTest` không khởi tạo hoặc kiểm tra. Chỉ thay kiểu mock ở controller không bảo đảm mọi code production về sau giữ đúng module rules.
+**Still keep the architecture test.** Another developer could introduce an invalid dependency inside `DefaultOrderPreviewUseCase`, which `@WebMvcTest` neither instantiates nor inspects. Updating the controller mock alone does not guarantee future production code obeys module rules.
 
-## 8. Module web test không thay architecture gate độc lập
+## 8. Module Web Tests Do Not Replace the Independent Architecture Gate
 
-Để kiểm tra việc controller và application service của **orders** phối hợp thực sự, bổ sung `@ApplicationModuleTest`:
+To verify `orders`'s controller and application service genuinely collaborate, add `@ApplicationModuleTest`:
 
 ```java
 // src/test/java/com/acme/store/orders/
@@ -500,58 +500,58 @@ class OrdersModuleWebTests {
 }
 ```
 
-Trong test này:
+In this test:
 
-1. `@ApplicationModuleTest` (mặc định `STANDALONE`) đưa các bean của **orders** vào Spring context.
-2. `OrderPreviewController` và `DefaultOrderPreviewUseCase` chạy **thật**.
-3. `InventoryAvailability` được `@MockitoBean` cung cấp ở **API của module ngoài**.
-4. `inventory.internal.StockService` không cần xuất hiện trong context.
-5. `verifyAutomatically` mặc định `true` trong Spring Modulith 1.4; do đó ranh giới module được kiểm tra tự động khi khởi tạo module test.
+1. `@ApplicationModuleTest` (default `STANDALONE`) loads **`orders`** beans into the Spring context.
+2. `OrderPreviewController` and `DefaultOrderPreviewUseCase` run **for real**.
+3. `InventoryAvailability` is provided via `@MockitoBean` at the **external module's API**.
+4. `inventory.internal.StockService` does not need to appear in the context.
+5. `verifyAutomatically` defaults to `true` in Spring Modulith 1.4; hence module boundaries are verified automatically when initializing the module test.
 
-Nếu trả 200 thành công và `verify()` cũng xanh, ta có **hai bằng chứng độc lập**: hành vi endpoint đúng và phụ thuộc tĩnh hợp lệ.
+When 200 succeeds and `verify()` passes as well, we have **two independent proofs**: correct endpoint behavior and valid static dependencies.
 
-### Vì sao vẫn có test `ModuleArchitectureTests` riêng?
+### Why Keep a Separate `ModuleArchitectureTests` Class?
 
-Một pipeline có thể chạy **chỉ web slice tests**, tách module integration tests ra profile khác, hoặc vô tình không chọn đúng test class. Architecture test riêng:
+A pipeline might run **only web slice tests**, split module integration tests into another profile, or accidentally omit the right test class. A dedicated architecture test:
 
-- Chạy nhanh vì không cần tạo Spring web context.
-- Có mục đích duy nhất: **bảo vệ đồ thị phụ thuộc**.
-- Không bị phụ thuộc vào việc ai đó có chạy `OrdersModuleWebTests` hay không.
-- Dễ đặt ở quality gate đầu tiên của CI và kiểm tra độc lập trên pull request.
+- Runs fast because no Spring web context is built.
+- Has a single responsibility: **protecting the dependency graph**.
+- Does not depend on whether someone ran `OrdersModuleWebTests`.
+- Fits cleanly as the earliest CI quality gate and standalone PR check.
 
-**Không kết luận** rằng mặc định của `@ApplicationModuleTest` không verify; điều đó là sai với API Spring Modulith 1.4. Lý do giữ test riêng là **rõ ràng, độc lập và khó bị bỏ sót trong pipeline**, không phải vì module test hoàn toàn thiếu cơ chế kiến trúc.
+**Do not claim** `@ApplicationModuleTest` does not verify by default; that is false under Spring Modulith 1.4 APIs. The reason for keeping a separate test is **clarity, independence, and resilience against pipeline omissions**, not a total lack of architectural checks in module tests.
 
-## 9. Ba loại module rule mà HTTP test không bảo vệ
+## 9. Three Module Rule Categories That HTTP Tests Do Not Enforce
 
-Ví dụ truy cập `inventory.internal` ở trên là **một** trong ba lớp vi phạm được `ApplicationModules.verify()` kiểm tra:
+The `inventory.internal` access example above is **one** of three violation classes checked by `ApplicationModules.verify()`:
 
-| Quy tắc | Tình huống vi phạm | Web test có thể vẫn xanh vì sao? |
+| Rule | Violation Scenario | Why Can Web Tests Still Pass? |
 | --- | --- | --- |
-| **Không truy cập internal của module khác** | `orders → inventory.internal.StockService` | Controller/service được mock hoặc Spring đủ bean để chạy |
-| **`allowedDependencies`** | `orders` chỉ cho phép phụ thuộc `inventory`, nhưng code gọi `payments.PaymentGateway` | Mock payment làm HTTP flow trả 200 |
-| **Không có vòng phụ thuộc module** | `orders → inventory`, đồng thời `inventory → orders` | Mỗi endpoint vẫn có thể xử lý độc lập |
+| **No access to another module's internals** | `orders → inventory.internal.StockService` | Controller/service is mocked or Spring has enough beans to run |
+| **`allowedDependencies`** | `orders` permits only `inventory`, yet code calls `payments.PaymentGateway` | Mocking payment makes the HTTP flow return 200 |
+| **No module dependency cycles** | `orders → inventory`, while simultaneously `inventory → orders` | Individual endpoints can still run independently |
 
-Những quy tắc này áp trên **kiểu Java và module model**, không phụ thuộc một URL có được gọi trong test hay không.
+These rules apply to **Java types and the module model**, regardless of whether any URL is invoked in a test.
 
-### 9.1. Truy cập internal
+### 9.1. Internal Access
 
-Sai:
+Wrong:
 
 ```java
 import com.acme.store.inventory.internal.StockService;
 ```
 
-Đúng nếu module `inventory` công bố interface tại base package:
+Right if `inventory` publishes the interface in its base package:
 
 ```java
 import com.acme.store.inventory.InventoryAvailability;
 ```
 
-Một lớp Java `public` ở `inventory.internal` vẫn bị xem là **internal module type** theo quy tắc mặc định. Ngoại lệ như **open application modules** phải là lựa chọn kiến trúc được chủ ý, không phải cách vá tuỳ tiện.
+A `public` Java class in `inventory.internal` is still treated as an **internal module type** under default rules. Exceptions such as **open application modules** must be deliberate architectural choices, not arbitrary patches.
 
 ### 9.2. `allowedDependencies`
 
-Trong `orders/package-info.java`:
+In `orders/package-info.java`:
 
 ```java
 // src/main/java/com/acme/store/orders/package-info.java
@@ -560,20 +560,20 @@ Trong `orders/package-info.java`:
 package com.acme.store.orders;
 ```
 
-Với cấu hình này, `orders` được phép tham chiếu **API mặc định của module inventory**, nhưng không tự được phép tham chiếu những module khác:
+With this configuration, `orders` may reference **`inventory`'s default API**, yet cannot automatically reference other modules:
 
 ```java
-// Minh họa một dependency bổ sung SAI theo policy trên.
+// Illustrates an INVALID additional dependency under the policy above.
 import com.acme.store.payments.PaymentGateway;
 ```
 
-Ngay cả khi `PaymentGateway` nằm trong **base package public** của `payments`, dependency `orders → payments` vẫn có thể bị `verify()` từ chối vì không nằm trong danh sách `allowedDependencies`.
+Even when `PaymentGateway` sits in `payments`'s **public base package**, the `orders → payments` dependency can still be rejected by `verify()` because it is absent from `allowedDependencies`.
 
-**Điểm cần phân biệt:** “kiểu có thể truy cập” và “module được phép phụ thuộc” là **hai điều kiện khác nhau**, cả hai phải đúng.
+**Distinction to keep clear:** "accessible type" and "permitted module dependency" are **two separate conditions**, and both must hold.
 
-### 9.3. Module dependency cycle
+### 9.3. Module Dependency Cycle
 
-Ban đầu có:
+Initially we have:
 
 ```text
 orders.internal.DefaultOrderPreviewUseCase
@@ -582,7 +582,7 @@ orders.internal.DefaultOrderPreviewUseCase
 inventory.InventoryAvailability
 ```
 
-Sau đó developer thêm tham chiếu ngược:
+Then a developer adds a reverse reference:
 
 ```text
 inventory.internal.SomeStockService
@@ -591,7 +591,7 @@ inventory.internal.SomeStockService
 orders.OrderPreview
 ```
 
-Nếu mô hình nhận diện cả hai tham chiếu, đồ thị trở thành:
+Once the model sees both references, the graph becomes:
 
 ```mermaid
 flowchart LR
@@ -599,13 +599,13 @@ flowchart LR
     I --> O
 ```
 
-Đây là **vòng phụ thuộc module** dù cả hai kiểu được tham chiếu đều có thể nằm trong public API của module còn lại. Không nhất thiết có lỗi HTTP hoặc lỗi tạo bean khi chỉ thử một endpoint.
+This is a **module dependency cycle** even though both referenced types may live in the other module's public API. Neither HTTP errors nor bean-creation failures necessarily appear when exercising a single endpoint.
 
-**Cách sửa** phải xuất phát từ trách nhiệm nghiệp vụ, ví dụ di chuyển một hợp đồng dùng chung đến module độc lập có chủ đích, thay lời gọi trực tiếp bằng event theo đúng hướng phụ thuộc, hoặc thiết kế lại API. Không giải quyết bằng cách **chỉ mock một bean ở web test**.
+**The fix** must come from business responsibilities—e.g., extracting a shared contract to an intentional independent module, replacing a direct call with an event following valid dependency direction, or redesigning the API. Never solve it by **simply mocking a bean in web tests**.
 
-## 10. Named interface không phải lối tắt qua module rule
+## 10. Named Interfaces Are Not Shortcuts Around Module Rules
 
-Khi API hợp lệ nằm trong package con `inventory.stock`, Spring Modulith cho phép công bố nó qua **named interface**:
+When a valid API lives in subpackage `inventory.stock`, Spring Modulith allows publishing it via a **named interface**:
 
 ```java
 // src/main/java/com/acme/store/inventory/stock/package-info.java
@@ -613,7 +613,7 @@ Khi API hợp lệ nằm trong package con `inventory.stock`, Spring Modulith ch
 package com.acme.store.inventory.stock;
 ```
 
-Khi đó, trong **phương án cấu trúc thay thế**, chuyển `InventoryAvailability` sang `inventory.stock` và cho `orders` phụ thuộc:
+Then, in an **alternative structural option**, move `InventoryAvailability` into `inventory.stock` and let `orders` depend on:
 
 ```java
 // src/main/java/com/acme/store/orders/package-info.java
@@ -622,97 +622,97 @@ Khi đó, trong **phương án cấu trúc thay thế**, chuyển `InventoryAvai
 package com.acme.store.orders;
 ```
 
-**Không ghép nguyên đoạn này với code ở mục 3–8 mà chưa di chuyển interface và sửa imports.** Đây là ví dụ **thiết kế API thay thế**.
+**Do not paste this verbatim alongside sections 3–8 without moving the interface and updating imports.** This is an **alternative API design** example.
 
-Cách khai báo chỉ cho phép `orders` dùng named interface `stock` đã được công bố; nó **không** tự cấp quyền truy cập `inventory.internal`.
+This declaration allows `orders` to use only the published `stock` named interface; it **does not** grant access to `inventory.internal`.
 
-Một vài quy tắc cần nhớ:
+Rules to remember:
 
-- Base package public là **API mặc định**.
-- Named interface công bố **một tập kiểu ở package con** theo chủ đích.
-- `allowedDependencies = "inventory :: stock"` giới hạn dependency đến named interface đó theo ví dụ.
-- `inventory :: *` và `inventory :: **` mang ý nghĩa phạm vi khác; **đừng dùng wildcard để xóa lỗi mà chưa xem mức độ mở API**.
+- Base package public types form the **default API**.
+- Named interfaces publish **an intentional set of types in a subpackage**.
+- `allowedDependencies = "inventory :: stock"` restricts dependencies to that named interface in the example.
+- `inventory :: *` and `inventory :: **` carry broader scope semantics; **do not use wildcards to silence errors without reviewing API exposure**.
 
-Mục tiêu của review là xác định **dependency có hợp lệ về ý nghĩa domain hay không**, sau đó mô hình hóa đúng API và rule, chứ không tìm một annotation để làm `verify()` im lặng.
+The goal of review is deciding **whether a dependency makes domain sense**, then modeling the API and rules accurately—not hunting for an annotation to quiet `verify()`.
 
-## 11. `verifyAutomatically = false`: hiểu đúng tác động và rủi ro
+## 11. `verifyAutomatically = false`: Understanding Impact and Risks
 
-Trong Spring Modulith 1.4, `@ApplicationModuleTest` cung cấp thuộc tính:
+In Spring Modulith 1.4, `@ApplicationModuleTest` exposes:
 
 ```java
 @ApplicationModuleTest(
         verifyAutomatically = true)
 ```
 
-Giá trị mặc định là **`true`**; ghi tường minh nếu nhóm muốn thể hiện hợp đồng.
+The default is **`true`**; write it explicitly if the team wants to emphasize the contract.
 
-Cấu hình sau là một **anti-pattern đối với quality gate**:
+The following setup is an **anti-pattern for quality gates**:
 
 ```java
-// MINH HỌA KHÔNG NÊN ÁP DỤNG CHỈ ĐỂ WEB TEST XANH
+// ILLUSTRATION NOT TO APPLY JUST TO TURN WEB TESTS GREEN
 @ApplicationModuleTest(
         verifyAutomatically = false)
 @AutoConfigureMockMvc
 class OrdersIgnoringRulesTests {
-    // Test có thể tiếp tục kiểm tra HTTP mà bỏ tự động
-    // verify module structure trong lần bootstrap này.
+    // Test can continue checking HTTP while skipping automatic
+    // module structure verification during this bootstrap.
 }
 ```
 
-Với `false`, test **không còn tự động thực hiện** phần structural verification của annotation đó. Điều này không xóa các rule khỏi `ApplicationModules`; nếu CI có bài `ApplicationModules.of(...).verify()` riêng, gate ấy vẫn báo lỗi.
+With `false`, the test **stops automatically running** that annotation's structural verification. This does not remove rules from `ApplicationModules`; if CI runs a separate `ApplicationModules.of(...).verify()` test, that gate still fails.
 
-**Đừng quy kết sai:** Chuyển mode từ `STANDALONE` sang `DIRECT_DEPENDENCIES` hoặc `ALL_DEPENDENCIES` **không tương đương** với `verifyAutomatically = false`. Mode chỉ lựa chọn **module nào được bootstrap**; verifyAutomatically quyết định **có chạy verification tự động khi module test khởi tạo không**.
+**Do not misattribute:** Switching `mode` from `STANDALONE` to `DIRECT_DEPENDENCIES` or `ALL_DEPENDENCIES` is **not equivalent** to `verifyAutomatically = false`. `mode` only selects **which modules get bootstrapped**; `verifyAutomatically` decides **whether automatic verification runs when the module test initializes**.
 
-| Cấu hình | Thay đổi điều gì? | Có sửa được import internal sai? |
+| Configuration | What It Changes | Fixes Bad Internal Import? |
 | --- | --- | --- |
-| `mode = STANDALONE` | Chỉ bootstrap module mục tiêu | **Không** |
-| `mode = DIRECT_DEPENDENCIES` | Bootstrap module mục tiêu và dependency trực tiếp | **Không** |
-| `mode = ALL_DEPENDENCIES` | Bootstrap cả cây dependency | **Không** |
-| `extraIncludes = "inventory"` | Thêm inventory vào context có chủ đích | **Không** |
-| `@MockitoBean InventoryAvailability` | Cấp mock bean ở API boundary trong test | **Không** |
-| `verifyAutomatically = false` | Tắt bước verify tự động **của module test đó** | Chỉ **che** lỗi nếu không có gate khác; không sửa code |
-| Refactor sang `InventoryAvailability` | Thay dependency production để dùng API hợp lệ | **Có** |
+| `mode = STANDALONE` | Bootstraps only target module | **No** |
+| `mode = DIRECT_DEPENDENCIES` | Bootstraps target module and direct dependencies | **No** |
+| `mode = ALL_DEPENDENCIES` | Bootstraps entire dependency tree | **No** |
+| `extraIncludes = "inventory"` | Explicitly adds `inventory` to context | **No** |
+| `@MockitoBean InventoryAvailability` | Supplies mock bean at API boundary in test | **No** |
+| `verifyAutomatically = false` | Disables automatic verification **for that module test** | Only **hides** errors if no other gate exists; fixes no code |
+| Refactor to `InventoryAvailability` | Changes production dependency to use valid API | **Yes** |
 
-Đôi khi cần tạm tắt verification trong một bài test phục vụ **chẩn đoán một hệ thống đang migrate**, nhưng đó phải là **ngoại lệ được ghi nhận, có thời hạn và vẫn giữ architecture test riêng ở pipeline**. Nó không phải phương pháp mặc định để sửa bài web test.
+Occasionally disabling verification in one test helps **diagnose a migrating system**, yet that must be a **documented, time-boxed exception with a separate architecture test still active in the pipeline**. It is never the default way to fix a web test.
 
-## 12. Mock và `@Import` không hợp thức hóa dependency
+## 12. Mocks and `@Import` Do Not Legitimize Dependencies
 
-Một lỗi tư duy khác là: “Nếu `@MockitoBean` làm context khởi tạo thành công, dependency chắc chắn hợp lệ”.
+Another misconception is: "If `@MockitoBean` lets the context start, the dependency must be valid."
 
-Sai, vì Spring test context giải quyết **wiring của bean runtime**, còn Modulith rule kiểm tra **hướng tham chiếu source/bytecode**.
+False, because the Spring test context resolves **runtime bean wiring**, whereas Modulith rules inspect **source/bytecode reference directions**.
 
 ```java
-// Trong @WebMvcTest controller PHIÊN BẢN SAI:
+// Inside BAD VERSION controller @WebMvcTest:
 @MockitoBean
 StockService stock;
 ```
 
-Mock này giúp controller nhận một dependency đã vi phạm module boundary. Nó không biến `StockService` từ `inventory.internal` thành public API.
+This mock lets the controller receive a dependency that already violates module boundaries. It does not turn `StockService` from `inventory.internal` into a public API.
 
-Tương tự:
+Similarly:
 
 ```java
-// Minh họa một cách kéo bean ngoài phạm vi vào context:
+// Illustrates pulling an out-of-scope bean into context:
 @Import(StockService.class)
 ```
 
-Import vào test context có thể làm bean xuất hiện, nhưng **không thay đổi package owner** hay chính sách truy cập của Spring Modulith.
+Importing into a test context can make a bean appear, yet **does not change package ownership** or Spring Modulith access policies.
 
-**Cách xử lý đúng khi `STANDALONE` thiếu dependency ngoài module:**
+**Proper steps when `STANDALONE` lacks a cross-module dependency:**
 
-1. Xem kiểu được inject nằm ở module nào bằng `ApplicationModules`.
-2. Đảm bảo kiểu đó nằm trong API công bố, không phải `internal`.
-3. Đổi production code để tham chiếu interface API nếu đang sai.
-4. Chỉ **sau đó** dùng `@MockitoBean` ở **cổng public API** ngoài module khi cần test cô lập.
-5. Giữ một test tích hợp rộng hơn nếu phải kiểm tra implementation thực, và giữ `verify()` trong CI.
+1. Check which module owns the injected type using `ApplicationModules`.
+2. Verify that type sits in a published API, not `internal`.
+3. Update production code to reference the API interface if wrong.
+4. Only **then** use `@MockitoBean` at the external module's **public API port** for isolated tests.
+5. Keep a broader integration test if testing the real implementation, and keep `verify()` in CI.
 
-Một test dùng nhiều mock có thể phản ánh coupling cao giữa module; việc thêm mock liên tục **không thay thế** đánh giá lại kiến trúc.
+Tests requiring many mocks may reflect high inter-module coupling; continuously adding mocks **does not substitute** for architectural reassessment.
 
-## 13. `verify()` không kiểm tra mọi quy tắc trong cùng module
+## 13. `verify()` Does Not Check Every Intra-Module Rule
 
-Tránh diễn giải quá mức theo chiều ngược lại: `ApplicationModules.verify()` xanh **không có nghĩa** mọi phân tầng bên trong module đã đúng.
+Avoid over-interpreting in the opposite direction: passing `ApplicationModules.verify()` **does not mean** every intra-module layer is clean.
 
-Ví dụ:
+Example:
 
 ```text
 orders.web.OrderPreviewController
@@ -721,9 +721,9 @@ orders.web.OrderPreviewController
 orders.internal.SomeOrderRepository
 ```
 
-Cả hai class **đều thuộc module orders**. Một lời gọi trực tiếp tới repository nội bộ cùng module có thể **không vi phạm** các rule mặc định về **liên module**, dù nhóm muốn mọi controller phải đi qua `OrderPreviewUseCase`.
+Both classes **belong to the `orders` module**. A direct call to an internal repository inside the same module may **not violate** default **cross-module** rules, even if the team requires every controller to go through `OrderPreviewUseCase`.
 
-Nếu đây là chính sách của đội, bổ sung ArchUnit:
+If that is your team's policy, add ArchUnit:
 
 ```java
 // src/test/java/com/acme/store/orders/
@@ -757,55 +757,55 @@ class OrdersWebLayerRulesTests {
 }
 ```
 
-Quy tắc ArchUnit này **bổ sung** chứ không thay thế `ApplicationModules.verify()`. Nó kiểm tra boundary mà nhóm xác lập **bên trong module**, còn Modulith xử lý ranh giới module mà framework nhận diện.
+This ArchUnit rule **complements** rather than replaces `ApplicationModules.verify()`. It checks team-defined boundaries **inside a module**, while Modulith handles module boundaries recognized by the framework.
 
-Ví dụ dependency test cần khai báo `com.tngtech.archunit:archunit-junit5` hoặc artifact ArchUnit tương ứng được quản lý phiên bản. Không chạy bài test trên mỗi package con một cách bừa bãi nếu nhóm đã thiết kế nested application modules có ranh giới đặc thù; cần điều chỉnh policy cho đúng module model thực tế.
+The test dependency requires `com.tngtech.archunit:archunit-junit5` or a matching version-managed ArchUnit artifact. Do not apply the test blindly across every subpackage if the team uses nested application modules with custom boundaries; align the policy with your actual module model.
 
-### Một lớp giới hạn cần nhớ
+### One Limit to Remember
 
-Kiểm tra tĩnh có thể không phát hiện đầy đủ phụ thuộc tạo bằng reflection, service locator, tên bean động, `Class.forName(...)` hoặc các hành vi chỉ xuất hiện ở runtime. Đồng thời, một class thuộc **open module** hoặc API được công bố hợp lệ có thể có quy tắc khác closed module mặc định.
+Static checks may not fully detect dependencies formed via reflection, service locators, dynamic bean names, `Class.forName(...)`, or runtime-only behaviors. Likewise, classes in an **open module** or published API follow different rules from default closed modules.
 
-Vì thế:
+Therefore:
 
-- **Không hạ thấp** architecture verification chỉ vì nó có giới hạn.
-- **Không phóng đại** rằng architecture verification đã kiểm tra mọi hành vi runtime.
-- Dùng HTTP/module/integration tests cho hành vi; dùng Modulith/ArchUnit cho cấu trúc; review cho các exception kiến trúc có chủ đích.
+- **Do not dismiss** architecture verification merely because it has limits.
+- **Do not exaggerate** that architecture verification checks every runtime behavior.
+- Use HTTP/module/integration tests for behavior; use Modulith/ArchUnit for structure; use reviews for deliberate architectural exceptions.
 
-## 14. Thiết kế bộ kiểm thử chống hồi quy theo hai chiều
+## 14. Designing a Two-Dimensional Anti-Regression Test Suite
 
-Một chiến lược hiệu quả có thể được diễn đạt bằng ma trận:
+An effective strategy can be framed as a matrix:
 
-| | Architecture gate **PASS** | Architecture gate **FAIL** |
+| | Architecture Gate **PASS** | Architecture Gate **FAIL** |
 | --- | --- | --- |
-| HTTP test **PASS** | Thỏa cả hai hợp đồng đang kiểm tra | **Phụ thuộc sai bị che bởi HTTP test** — phải sửa source |
-| HTTP test **FAIL** | Đồ thị module hợp lệ nhưng hành vi web hỏng | Cả hành vi và kiến trúc đều có lỗi |
+| HTTP Test **PASS** | Satisfies both checked contracts | **Invalid dependency masked by HTTP test** — must fix source |
+| HTTP Test **FAIL** | Module graph valid yet web behavior broken | Both behavior and architecture have defects |
 
-**Không chọn một trong hai:** mục tiêu là góc **trên trái**. Nếu chỉ chạy `@WebMvcTest`, cả hai trạng thái ở hàng “HTTP PASS” nhìn giống nhau, dễ tạo sự tự tin sai.
+**Do not choose only one:** the target is the **top-left** cell. If only `@WebMvcTest` runs, both states in the "HTTP PASS" row look identical, inviting false confidence.
 
-Các bài test nên tách:
+Separate the test suites:
 
 ```text
 src/test/java/com/acme/store/
-├── ModuleArchitectureTests.java        <- chạy verify()
+├── ModuleArchitectureTests.java        <- runs verify()
 └── orders/
-    ├── OrdersWebLayerRulesTests.java    <- policy nội module của nhóm
+    ├── OrdersWebLayerRulesTests.java    <- team's intra-module policy
     ├── OrdersModuleWebTests.java        <- @ApplicationModuleTest + MockMvc
     └── web/
         └── OrderPreviewControllerWebTests.java  <- @WebMvcTest
 ```
 
-Mỗi nhóm có một mục tiêu:
+Each group has one purpose:
 
-- **Architecture:** ranh giới modules được công bố, không vòng, `allowedDependencies`.
-- **Web slice:** route/status/response và lời gọi tới application use case.
-- **Module web integration:** controller và service thật của module, mock API module ngoài đúng ranh giới.
-- **Custom layer policy:** controller không truy cập implementation nội module nếu đó là quy tắc của đội.
+- **Architecture:** published module boundaries, acyclicity, `allowedDependencies`.
+- **Web slice:** routes/statuses/responses and delegation to application use cases.
+- **Module web integration:** real module controller and service, external module API mocked at boundary.
+- **Custom layer policy:** controllers do not access intra-module implementations if team rules forbid it.
 
-Đối với ứng dụng có database/sự kiện, bổ sung integration tests đúng tài nguyên để kiểm tra commit, rollback, event publication/handling. Nhưng không lặp thêm toàn bộ ví dụ JPA/transaction trong bài này: các bài test đó **không có vai trò sửa hoặc thay thế module rule**.
+For applications with databases/events, add integration tests with real resources to check commits, rollbacks, and event publication/handling. However, we do not repeat all JPA/transaction examples here: those tests **do not fix or replace module rules**.
 
-## 15. Một quality gate CI không được phép “chỉ chạy web”
+## 15. A CI Quality Gate Must Never "Run Only Web Tests"
 
-Ví dụ Gradle (Groovy DSL), với JUnit Platform đã được cấu hình:
+Gradle example (Groovy DSL), with JUnit Platform configured:
 
 ```groovy
 tasks.named('test', Test) {
@@ -813,137 +813,137 @@ tasks.named('test', Test) {
 }
 ```
 
-Trong CI, chạy **toàn bộ test task bắt buộc** thay vì chỉ một filter controller:
+In CI, run **all required test tasks** instead of filtering to a single controller:
 
 ```bash
 ./gradlew test
 ```
 
-Để điều tra cục bộ, có thể chạy riêng architecture test:
+For local investigation, you can run the architecture test alone:
 
 ```bash
 ./gradlew test --tests 'com.acme.store.ModuleArchitectureTests'
 ```
 
-và riêng web test:
+and the web test alone:
 
 ```bash
 ./gradlew test --tests 'com.acme.store.orders.web.OrderPreviewControllerWebTests'
 ```
 
-**Không dùng câu lệnh chỉ lọc web tests làm quality gate duy nhất trong PR.** Một lệnh `--tests '*WebTests'` có thể không bao gồm `ModuleArchitectureTests` hay `OrdersWebLayerRulesTests`.
+**Never use a web-only test filter as the sole PR quality gate.** Running `--tests '*WebTests'` can skip `ModuleArchitectureTests` and `OrdersWebLayerRulesTests`.
 
-Nếu nhóm tách `integrationTest` khỏi `test`, pipeline phải chạy cả hai nhóm theo cách cấu hình thực tế. Nếu chỉ muốn có một gate kiến trúc chạy nhanh, có thể tạo một task/test suite riêng **nhưng phải được include ở required checks**; không chỉ viết class rồi để nó không được thực thi.
+If the team separates `integrationTest` from `test`, the pipeline must run both groups as configured. If you want a fast standalone architecture gate, create a dedicated task/suite **and include it in required checks**—do not write the test class and leave it unexecuted.
 
-### Fail-fast không phải skip lỗi
+### Fail-Fast Does Not Mean Skipping Failures
 
-Nếu architecture gate đỏ, pipeline cần **thất bại**, dù mọi HTTP tests xanh. Trong một số CI pipeline, nhóm có thể chạy song song:
+If the architecture gate fails, the pipeline must **fail**, even if all HTTP tests pass. In some CI pipelines, groups can run in parallel:
 
 ```text
 PR
 ├── Architecture test              -> Required
 ├── Web slice + module tests       -> Required
-└── Database/event integration     -> Required khi thay đổi phù hợp
+└── Database/event integration     -> Required for relevant changes
 ```
 
-Đây là minh họa workflow, không phải cấu hình YAML cho một CI provider cụ thể. Nguyên tắc là **các required checks độc lập** và không có đường “đi tắt” chỉ dùng HTTP status.
+This illustrates a workflow, not YAML syntax for a specific CI provider. The rule is **independent required checks** with no shortcut relying solely on HTTP status.
 
-### Tránh thay đổi verification để phục vụ riêng một nhánh
+### Avoid Altering Verification Just to Unblock a Branch
 
-Một pull request không nên:
+A pull request should never:
 
-- Bật `verifyAutomatically = false` như lời giải lâu dài.
-- Xóa architecture test vì “làm build chậm”.
-- Đánh dấu architecture test `@Disabled`.
-- Bỏ module khỏi detection strategy chỉ để nó không xuất hiện trong đồ thị.
-- Thêm wildcard `allowedDependencies` không được review.
-- Đổi module sang `OPEN` chỉ để các import `internal` tiếp tục biên dịch/chạy.
+- Set `verifyAutomatically = false` as a permanent solution.
+- Delete architecture tests for "slowing down builds."
+- Annotate architecture tests with `@Disabled`.
+- Exclude a module from the detection strategy just to hide it from the graph.
+- Add unreviewed wildcard `allowedDependencies`.
+- Flip a module to `OPEN` just so `internal` imports keep compiling/running.
 
-Nếu có một giai đoạn migrate, hãy tạo **debt item được theo dõi**, mô tả exception, người chịu trách nhiệm và kiểm tra còn lại; không biến skip thành mặc định vô thời hạn.
+During a migration phase, create a **tracked debt item** documenting the exception, owner, and remaining checks; never turn skipping into an indefinite default.
 
-## 16. Bài thực hành mutation: HTTP xanh, architecture đỏ
+## 16. Mutation Exercise: Green HTTP, Red Architecture
 
-Đây là bài tập trọng tâm và có thể thực hiện trên một nhánh thử nghiệm, **không cần sửa dữ liệu thật**.
+This is the core exercise and can be done on a practice branch **without altering real data**.
 
-### Chuẩn bị
+### Setup
 
-1. Tạo `StoreApplication`, module `orders` và `inventory` theo mục 3.
-2. Giữ `StockService` ở `inventory.internal` và `InventoryAvailability` ở base package `inventory`.
-3. Tạo controller **phiên bản sai** ở mục 3, để controller inject `StockService` trực tiếp.
-4. Tạo `OrderPreviewControllerWebTests` ở mục 4, mock `StockService`.
-5. Tạo `ModuleArchitectureTests` gọi `verify()`.
+1. Create `StoreApplication` and the `orders` and `inventory` modules per section 3.
+2. Keep `StockService` in `inventory.internal` and `InventoryAvailability` in the `inventory` base package.
+3. Create the **bad controller version** from section 3 so it injects `StockService` directly.
+4. Create `OrderPreviewControllerWebTests` from section 4, mocking `StockService`.
+5. Create `ModuleArchitectureTests` calling `verify()`.
 
-**Dự kiến:**
+**Expected:**
 
-| Bước thử | Web test | Architecture test | Cần kết luận |
+| Experiment Step | Web Test | Architecture Test | Conclusion to Draw |
 | --- | --- | --- | --- |
-| A. Controller dùng `StockService` nội bộ inventory | PASS | **FAIL** | HTTP đúng, ranh giới module sai |
-| B. Chỉ thêm `@MockitoBean` cho internal service | PASS | **FAIL** | Mock không sửa production dependency |
-| C. Chỉ đổi bootstrap `ALL_DEPENDENCIES` | Có thể PASS | **FAIL** | Mở scope không sửa rule |
-| D. Tắt `verifyAutomatically` trên module test | HTTP có thể PASS | Test `verify()` riêng **FAIL** | Tắt một gate không sửa kiến trúc |
-| E. Refactor sang `OrderPreviewUseCase` + `InventoryAvailability` | PASS | PASS | Hành vi và ranh giới đều đúng |
+| A. Controller uses `inventory`'s internal `StockService` | PASS | **FAIL** | HTTP works, module boundary broken |
+| B. Only add `@MockitoBean` for internal service | PASS | **FAIL** | Mocks do not fix production dependencies |
+| C. Only switch bootstrap to `ALL_DEPENDENCIES` | May PASS | **FAIL** | Expanding scope does not fix rules |
+| D. Disable `verifyAutomatically` on module test | HTTP may PASS | Standalone `verify()` **FAIL** | Disabling one gate does not fix architecture |
+| E. Refactor to `OrderPreviewUseCase` + `InventoryAvailability` | PASS | PASS | Both behavior and boundaries are valid |
 
-### Thử thách nâng cao — hai lỗi vẫn tạo HTTP 200
+### Advanced Challenge — Two Violations That Still Produce HTTP 200
 
-**Mutation 1: hạn chế `allowedDependencies`.** Thêm `@ApplicationModule(allowedDependencies = "inventory")` vào package `orders`, sau đó cố ý thêm một tham chiếu production tới API module `payments`. Web test vẫn có thể được mock để trả 200, nhưng architecture gate phải báo phụ thuộc không được phép.
+**Mutation 1: `allowedDependencies` restriction.** Add `@ApplicationModule(allowedDependencies = "inventory")` to package `orders`, then intentionally add a production reference to a `payments` module API. Web tests can still be mocked to return 200, yet the architecture gate must report the disallowed dependency.
 
-**Mutation 2: vòng phụ thuộc.** Giữ `orders → inventory`, sau đó thêm tham chiếu `inventory → orders` qua một public type. Hai module đều có thể còn hoạt động ở những endpoint riêng lẻ; `verify()` phải phát hiện cycle.
+**Mutation 2: dependency cycle.** Keep `orders → inventory`, then add `inventory → orders` via a public type. Both modules may still work across individual endpoints; `verify()` must detect the cycle.
 
-**Mutation 3: vi phạm phân tầng cùng module.** Sau khi module rules xanh, thay controller để gọi `orders.internal` trực tiếp. Khi đó `verify()` **có thể vẫn xanh**, nhưng `OrdersWebLayerRulesTests` phải đỏ nếu đội đã đặt rule web → application API.
+**Mutation 3: intra-module layering violation.** Once module rules pass, change the controller to call `orders.internal` directly. Here `verify()` **may still pass**, yet `OrdersWebLayerRulesTests` must turn red if the team enforces web → application API rules.
 
-**Kết quả mong muốn:** Biết chọn **đúng gate** cho mỗi lớp lỗi, không phản xạ sửa test theo hướng làm chúng tạm xanh.
+**Expected outcome:** Know how to pick **the right gate** for each defect class, resisting the reflex to edit tests just to force them green temporarily.
 
-## 17. Chẩn đoán: khi nào lỗi thuộc HTTP, khi nào thuộc module rule?
+## 17. Diagnosis: When Is a Failure HTTP vs. Module Rule?
 
-| Triệu chứng | Chẩn đoán đúng trọng tâm | Cách xử lý |
+| Symptom | Accurate Diagnosis | Resolution |
 | --- | --- | --- |
-| `@WebMvcTest` xanh, `verify()` đỏ | Lỗi kiến trúc bị web slice bỏ qua | Đọc dependency violation và sửa import/owner |
-| `@WebMvcTest` không start vì thiếu service | MVC slice chưa có mock/use-case collaborator | Mock **application API đúng cấp**, không mock internal để duy trì coupling |
-| `@ApplicationModuleTest` lỗi khi bootstrapping trước assertion | Có thể do automatic verification hoặc bean thiếu ngoài module | Đọc **root cause**, phân biệt violation với dependency injection |
-| `NoSuchBeanDefinitionException` cho public API của module ngoài | `STANDALONE` không bootstrap implementation ngoài module | `@MockitoBean` API hoặc tích hợp có chủ đích |
-| HTTP 200 với mock internal nhưng `verify()` thất bại | Mock sai loại dependency | Refactor source sang public interface trước |
-| `verify()` báo vòng phụ thuộc | Có tham chiếu ngược giữa module | Thiết kế lại dependency direction, không chỉ mock |
-| `allowedDependencies` chặn module mới | Quy tắc cho phép đang chặt hơn thiết kế mới | Review quyết định module; chỉ mở quyền khi hợp lệ |
-| `verify()` xanh nhưng web → repository cùng module | Rule mặc định không ép phân tầng nội module | Bổ sung ArchUnit theo policy đội |
-| `@ApplicationModuleTest` xanh nhưng task CI chỉ chạy `@WebMvcTest` | Module verification không được chọn vào quality gate | Include architecture required check |
-| Bật `verifyAutomatically = false` rồi test xanh | Một lớp verification bị vô hiệu | Khôi phục `true`, giữ independent test, sửa source |
-| Refactor sang named interface nhưng vẫn báo lỗi | Package/annotation/imports hoặc `allowedDependencies` không khớp | Kiểm tra owner và syntax `module :: interface` |
-| Test trên `OPEN` module không báo internal access | Mô hình được cấu hình mở internals có chủ đích | Đánh giá policy, không giả định closed-module rules vẫn áp như cũ |
+| `@WebMvcTest` passes, `verify()` fails | Architectural violation ignored by web slice | Read dependency violation and fix import/owner |
+| `@WebMvcTest` fails to start due to missing service | MVC slice lacks mock/use-case collaborator | Mock the **right-level application API**, not internals preserving coupling |
+| `@ApplicationModuleTest` fails during bootstrap before assertions | Could be automatic verification or missing cross-module bean | Inspect **root cause**, separating violations from DI failures |
+| `NoSuchBeanDefinitionException` for external module public API | `STANDALONE` excludes external module implementation | `@MockitoBean` the API or integrate deliberately |
+| HTTP 200 with mocked internal yet `verify()` fails | Mocked the wrong dependency type | Refactor source to public interface first |
+| `verify()` reports dependency cycle | Reverse reference exists between modules | Redesign dependency direction, don't just mock |
+| `allowedDependencies` blocks a new module | Allowed list is tighter than new design | Review module decision; grant access only when valid |
+| `verify()` passes yet intra-module web → repository | Default rules don't enforce intra-module layering | Add ArchUnit per team policy |
+| `@ApplicationModuleTest` passes yet CI runs only `@WebMvcTest` | Module verification omitted from quality gate | Include architecture required check |
+| Setting `verifyAutomatically = false` makes tests pass | One verification layer was disabled | Restore `true`, keep independent test, fix source |
+| Refactored to named interface yet error persists | Package/annotation/imports or `allowedDependencies` mismatch | Check owner and `module :: interface` syntax |
+| Test on `OPEN` module does not report internal access | Model intentionally exposes internals | Evaluate policy; don't assume closed-module rules apply unchanged |
 
-### Quy trình điều tra 6 bước
+### 6-Step Investigation Workflow
 
-1. **Nhìn tên failing test trước:** là `MockMvc`, Spring context startup hay `ModuleArchitectureTests`?
-2. **Tìm root cause:** lỗi `BeanCreationException`/missing bean khác với **violation của `ApplicationModules.verify()`**.
-3. **Đọc cạnh dependency:** source class thuộc module nào, target type thuộc module/package nào, có nằm trong public API hoặc named interface không?
-4. **Kiểm tra policy:** module đóng/mở, `allowedDependencies`, vòng phụ thuộc và custom ArchUnit rule.
-5. **Sửa production code hoặc mô hình có chủ đích:** không ưu tiên sửa mock/skip annotation để che lỗi.
-6. **Chạy lại cả hai nhóm:** web behavior và architecture. Khi use case có persistence/event, chạy thêm các integration tests bắt buộc.
+1. **Check the failing test name first:** is it `MockMvc`, Spring context startup, or `ModuleArchitectureTests`?
+2. **Find the root cause:** a `BeanCreationException`/missing bean differs from an **`ApplicationModules.verify()` violation**.
+3. **Read the dependency edge:** which module owns the source class, which module/package holds the target type, and is it in a public API or named interface?
+4. **Check policy:** closed/open modules, `allowedDependencies`, dependency cycles, and custom ArchUnit rules.
+5. **Fix production code or the model intentionally:** never prioritize editing mocks/skipping annotations to mask errors.
+6. **Rerun both groups:** web behavior and architecture. When use cases involve persistence/events, run required integration tests as well.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao controller import `inventory.internal.StockService` vẫn có thể trả HTTP 200 và vượt `@WebMvcTest`?
-2. Java `public` khác gì public API của Spring Modulith?
-3. `@MockitoBean StockService` giúp giải quyết điều gì ở test context, và không giải quyết điều gì ở kiến trúc?
-4. `ApplicationModules.verify()` bảo vệ ba nhóm module rule chính nào?
-5. `@ApplicationModuleTest` trong Spring Modulith 1.4 có tự verify theo mặc định không?
-6. `verifyAutomatically = false` và `mode = ALL_DEPENDENCIES` tác động đến những khía cạnh khác nhau nào?
-7. Vì sao giữ architecture test riêng dù `@ApplicationModuleTest` đã auto verify?
-8. Nếu module `orders` được phép phụ thuộc `inventory`, nó có tự được phép import `inventory.internal` không?
-9. Vì sao dependency `orders → inventory` cùng `inventory → orders` bị coi là cycle dù hai kiểu có thể đều `public`?
-10. Named interface được dùng để công bố API trong package con; nó có cho phép truy cập toàn bộ `internal` không?
-11. Khi `verify()` xanh nhưng controller dùng repository nội module, bạn cần lớp quy tắc bổ sung nào?
-12. Một CI chỉ chạy `*WebTests` có thể bỏ sót những test quan trọng nào?
+1. Why can a controller importing `inventory.internal.StockService` still return HTTP 200 and pass `@WebMvcTest`?
+2. How does Java `public` differ from Spring Modulith's public API?
+3. What does `@MockitoBean StockService` solve in the test context, and what does it fail to solve in architecture?
+4. Which three primary module rule categories does `ApplicationModules.verify()` protect?
+5. Does `@ApplicationModuleTest` in Spring Modulith 1.4 verify automatically by default?
+6. Which distinct aspects do `verifyAutomatically = false` and `mode = ALL_DEPENDENCIES` affect?
+7. Why keep a separate architecture test even when `@ApplicationModuleTest` verifies automatically?
+8. If `orders` is allowed to depend on `inventory`, is it automatically allowed to import `inventory.internal`?
+9. Why is `orders → inventory` together with `inventory → orders` flagged as a cycle even when both referenced types are `public`?
+10. Named interfaces publish APIs in subpackages; do they grant access to all of `internal`?
+11. When `verify()` passes yet a controller uses an intra-module repository, which additional rule layer do you need?
+12. Which critical checks can a CI pipeline running only `*WebTests` miss?
 
-## Tổng kết
+## Summary
 
-**Không dùng web test để bỏ qua module rule** nghĩa là không lấy status 200, JSON đúng hoặc Mockito stub thành công để kết luận dependency Java đã hợp lệ. `@WebMvcTest` kiểm tra đúng chức năng của nó nhưng không tự kiểm chứng ranh giới Spring Modulith; một controller gọi `inventory.internal.StockService` có thể vẫn vượt MVC slice test. Hãy sửa **production dependency** sang public API như `inventory.InventoryAvailability`, dùng `OrderPreviewUseCase` làm cổng của controller, giữ `ApplicationModules.of(...).verify()` làm **architecture gate độc lập**, và để `@ApplicationModuleTest` tiếp tục tự verify theo mặc định. Nếu nhóm yêu cầu thêm phân tầng web → application trong cùng module, dùng ArchUnit. Trong CI, chỉ coi thay đổi đạt khi **HTTP behavior và module architecture đều được bảo vệ**, đồng thời chạy những test database/sự kiện/tích hợp phù hợp với phạm vi hệ thống.
+**Never use web tests to bypass module rules** means never treating HTTP 200, valid JSON, or passing Mockito stubs as proof that Java dependencies are valid. `@WebMvcTest` tests its intended slice well, yet does not verify Spring Modulith boundaries; a controller calling `inventory.internal.StockService` can still pass MVC slice tests. Fix **production dependencies** to point to public APIs like `inventory.InventoryAvailability`, use `OrderPreviewUseCase` as the controller's port, keep `ApplicationModules.of(...).verify()` as an **independent architecture gate**, and leave `@ApplicationModuleTest`'s automatic verification enabled by default. When team policy requires intra-module web → application layering, enforce it with ArchUnit. In CI, consider a change green only when **both HTTP behavior and module architecture are protected**, alongside database/event/integration tests matching system scope.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith 1.4 — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/1.4/verification.html)
 - [Spring Modulith 1.4 — ApplicationModuleTest API (`verifyAutomatically`)](https://docs.spring.io/spring-modulith/docs/1.4.x/api/org/springframework/modulith/test/ApplicationModuleTest.html)
 - [Spring Modulith 1.4 — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/1.4/testing.html)
-- [Spring Modulith 1.4 — Fundamentals, Named Interfaces và Allowed Dependencies](https://docs.spring.io/spring-modulith/reference/1.4/fundamentals.html)
+- [Spring Modulith 1.4 — Fundamentals, Named Interfaces, and Allowed Dependencies](https://docs.spring.io/spring-modulith/reference/1.4/fundamentals.html)
 - [Spring Boot 3.5 — `@WebMvcTest` API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/web/servlet/WebMvcTest.html)
 - [Spring Boot 3.5 — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html)
 - [ArchUnit — User Guide, Package Dependency Checks](https://www.archunit.org/userguide/html/000_Index.html#_package_dependency_checks)

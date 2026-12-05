@@ -1,67 +1,67 @@
-# Request cache, CSRF token và các thuộc tính phiên do bảo mật tạo ra
+# Request Cache, CSRF Tokens, and Security-Generated Session Attributes
 
-Khi Spring Security bảo vệ một ứng dụng dùng Spring Session, session có thể chứa nhiều dữ liệu do chính lớp bảo mật tạo ra. `SecurityContext` giữ thông tin xác thực đã được xác minh; request cache giữ yêu cầu ban đầu để chuyển người dùng trở lại trang họ muốn mở sau khi đăng nhập; CSRF token repository có thể lưu token chống giả mạo request. Những dữ liệu này được lưu qua `HttpSession` hoặc `WebSession`, vì vậy Spring Session có thể đưa chúng vào Redis/JDBC và chia sẻ giữa các instance.
+When Spring Security protects an application using Spring Session, the session may hold several pieces of data created by the security layer itself. `SecurityContext` holds the verified authentication information; the request cache keeps the original request to redirect users back to the page they wanted after logging in; the CSRF token repository can store anti-forgery tokens. This data is stored via `HttpSession` or `WebSession`, enabling Spring Session to persist it to Redis/JDBC and share it across instances.
 
-Các thuộc tính bảo mật có vòng đời và mục đích khác nhau. Saved request không phải thông tin xác thực; CSRF token không chứng minh người dùng đã đăng nhập; `SecurityContext` không nên được tự tạo từ dữ liệu request. Nếu xóa nhầm thuộc tính, ứng dụng có thể mất khả năng tiếp tục luồng đăng nhập hoặc kiểm tra CSRF. Nếu giữ dữ liệu quá lâu, session có thể phình to và các thông tin cũ tiếp tục tồn tại sau khi nghiệp vụ đã kết thúc.
+Security attributes have different lifecycles and purposes. A saved request is not authentication info; a CSRF token does not prove the user is logged in; `SecurityContext` should not be constructed directly from request data. Deleting the wrong attribute can break login continuation or CSRF verification. Keeping data too long can bloat sessions and leave stale information around after a workflow has finished.
 
-Trong `SPRING_SESSION`, chủ đề này tập trung vào cách Spring Security dùng session, cách các thuộc tính được Spring Session lưu xuống kho chia sẻ, và cách cấu hình, kiểm thử request cache, CSRF token cùng các thay đổi vòng đời xác thực trong hệ thống nhiều instance.
+In `SPRING_SESSION`, this topic focuses on how Spring Security uses sessions, how attributes are persisted by Spring Session to the shared store, and how to configure and test request caching, CSRF tokens, and authentication lifecycle changes in a multi-instance system.
 
-## 1. Những dữ liệu bảo mật thường được lưu trong session
+## 1. Security Data Commonly Stored in a Session
 
-Trong ứng dụng Servlet có xác thực dựa trên session, có thể gặp các nhóm dữ liệu sau:
+In a Servlet application with session-based authentication, you may encounter the following data groups:
 
-| Dữ liệu | Thành phần quản lý | Mục đích |
+| Data | Managing Component | Purpose |
 |---|---|---|
-| `SecurityContext` | `SecurityContextRepository`, thường có `HttpSessionSecurityContextRepository` | Giữ `Authentication` đã xác thực giữa các request |
-| Saved request | `RequestCache`, thường là `HttpSessionRequestCache` | Ghi nhớ request cần quay lại sau khi đăng nhập |
-| CSRF token | `CsrfTokenRepository`, mặc định thường là `HttpSessionCsrfTokenRepository` trong ứng dụng session-based | So khớp token của request ghi dữ liệu với token đã phát hành |
-| Session metadata | Spring Session repository | ID, thời gian truy cập, timeout và các metadata cần cho vòng đời phiên |
-| Dữ liệu xác thực phụ | Spring Security hoặc ứng dụng | Thông tin cần cho quy trình xác thực, MFA hoặc chuyển trạng thái đăng nhập |
+| `SecurityContext` | `SecurityContextRepository`, typically including `HttpSessionSecurityContextRepository` | Keeps the authenticated `Authentication` across requests |
+| Saved request | `RequestCache`, typically `HttpSessionRequestCache` | Remembers the request to return to after login |
+| CSRF token | `CsrfTokenRepository`, typically `HttpSessionCsrfTokenRepository` by default in session-based apps | Matches the state-changing request's token against the issued token |
+| Session metadata | Spring Session repository | ID, access time, timeout, and metadata needed for session lifecycle |
+| Auxiliary auth data | Spring Security or application | Data needed for authentication workflows, MFA, or login state transitions |
 
-Tên attribute nội bộ có thể phụ thuộc implementation và phiên bản. Ví dụ, `SPRING_SECURITY_CONTEXT` và `SPRING_SECURITY_SAVED_REQUEST` là những tên thường gặp trong Servlet stack, nhưng ứng dụng nên dùng API `SecurityContextRepository`, `RequestCache` và `CsrfTokenRepository`, không đọc hoặc sửa các key nội bộ bằng chuỗi tự viết.
+Internal attribute names may depend on implementation and version. For example, `SPRING_SECURITY_CONTEXT` and `SPRING_SECURITY_SAVED_REQUEST` are common names in the Servlet stack, yet applications should use the `SecurityContextRepository`, `RequestCache`, and `CsrfTokenRepository` APIs instead of reading or modifying internal keys via hardcoded strings.
 
-Spring Session không tự quyết định ý nghĩa bảo mật của các thuộc tính. Nó cung cấp session abstraction và lưu các thay đổi qua repository. Spring Security chịu trách nhiệm tạo, đọc, cập nhật và xóa những dữ liệu bảo mật đó theo filter chain và authentication flow.
+Spring Session does not decide the security meaning of attributes on its own. It provides the session abstraction and persists changes via the repository. Spring Security is responsible for creating, reading, updating, and removing that security data along the filter chain and authentication flow.
 
-## 2. Spring Session phải nằm trước Spring Security trong Servlet filter chain
+## 2. Spring Session Must Run Before Spring Security in the Servlet Filter Chain
 
-Trong ứng dụng Servlet, Spring Session dùng `SessionRepositoryFilter` để thay thế cách container quản lý `HttpSession` bằng session được lưu trong repository. Spring Security sau đó gọi `request.getSession()` hoặc đọc session qua các abstraction của Servlet.
+In Servlet applications, Spring Session uses `SessionRepositoryFilter` to replace container-managed `HttpSession` with repository-backed sessions. Spring Security then calls `request.getSession()` or reads the session through Servlet abstractions.
 
-Vì vậy, `SessionRepositoryFilter` phải được thực thi trước `springSecurityFilterChain`. Khi thứ tự đúng, Spring Security làm việc với `HttpSession` đã được Spring Session bọc; các thuộc tính `SecurityContext`, saved request và CSRF token được ghi vào kho session chia sẻ.
+Therefore, `SessionRepositoryFilter` must execute before `springSecurityFilterChain`. With the right order, Spring Security works against the `HttpSession` wrapped by Spring Session; `SecurityContext`, saved request, and CSRF token attributes are written into the shared session store.
 
 ```mermaid
 flowchart TD
     A[HTTP request + session cookie] --> B[SessionRepositoryFilter]
-    B --> C[Đọc session từ Redis/JDBC]
+    B --> C[Read session from Redis/JDBC]
     C --> D[Spring Security filter chain]
     D --> E[SecurityContext / RequestCache / CSRF]
-    E --> F[Controller hoặc authentication endpoint]
-    F --> G[SessionRepositoryFilter lưu thay đổi]
+    E --> F[Controller or authentication endpoint]
+    F --> G[SessionRepositoryFilter saves changes]
     G --> H[Redis/JDBC shared repository]
 ```
 
-Spring Boot thường tự đăng ký filter theo thứ tự tích hợp. Nếu tự đăng ký filter hoặc dùng nhiều `FilterRegistrationBean`, phải kiểm tra order thực tế. Nếu Spring Security chạy trước khi Spring Session bọc request, Security có thể nhìn thấy session do Servlet container quản lý, dẫn tới dữ liệu không được lưu ở Redis/JDBC như mong muốn.
+Spring Boot typically registers filters automatically in the integrated order. If you register filters manually or use multiple `FilterRegistrationBean`s, verify the actual order. If Spring Security runs before Spring Session wraps the request, Security may see a container-managed session, causing data not to be stored in Redis/JDBC as intended.
 
-Với Redis Servlet session, cấu hình Spring Session có thể dùng `@EnableRedisHttpSession` hoặc auto-configuration tương ứng. Với JDBC, dùng cấu hình JDBC session và `DataSource` cùng schema phù hợp. Spring Security tiếp tục làm việc qua `HttpSession`; không cần tự gọi Redis/JDBC trong authentication filter để lưu `SecurityContext`.
+With Redis Servlet sessions, Spring Session configuration can use `@EnableRedisHttpSession` or the corresponding auto-configuration. With JDBC, use JDBC session configuration and `DataSource` with the appropriate schema. Spring Security continues operating through `HttpSession`; you do not need to call Redis/JDBC directly inside authentication filters to save `SecurityContext`.
 
-## 3. SecurityContext được lưu và khôi phục thế nào?
+## 3. How Is SecurityContext Saved and Restored?
 
-`SecurityContext` chứa `Authentication`, trong đó có principal, authorities và thông tin xác thực liên quan. Với ứng dụng session-based, Spring Security dùng `SecurityContextRepository` để nạp context ở đầu request và lưu context khi authentication flow yêu cầu.
+`SecurityContext` holds `Authentication`, which includes the principal, authorities, and related authentication details. For session-based apps, Spring Security uses `SecurityContextRepository` to load the context at the start of a request and save it when the authentication flow requires.
 
-`HttpSessionSecurityContextRepository` là implementation lưu context trong `HttpSession`. Khi request sau gửi session cookie hợp lệ, Spring Session tải session từ Redis/JDBC; Spring Security có thể khôi phục `SecurityContext` từ session đó và thiết lập context cho request hiện tại.
+`HttpSessionSecurityContextRepository` is the implementation that stores the context in `HttpSession`. When a later request sends a valid session cookie, Spring Session loads the session from Redis/JDBC; Spring Security can restore `SecurityContext` from that session and establish the context for the current request.
 
-Luồng khái quát:
+High-level flow:
 
-1. Người dùng gửi thông tin đăng nhập.
-2. Authentication filter hoặc authentication manager xác minh credentials.
-3. Spring Security tạo `Authentication` đã xác thực và đặt nó vào `SecurityContext`.
-4. Cơ chế session fixation protection có thể đổi session ID sau xác thực.
-5. `SecurityContextRepository` lưu context vào session theo cấu hình.
-6. Spring Session ghi session xuống Redis/JDBC ở ranh giới lưu của request.
-7. Request sau mang cookie session ID; Spring Session khôi phục session và Spring Security nạp context.
+1. The user submits login credentials.
+2. An authentication filter or authentication manager verifies credentials.
+3. Spring Security creates an authenticated `Authentication` and places it into `SecurityContext`.
+4. Session fixation protection may rotate the session ID after authentication.
+5. `SecurityContextRepository` saves the context to the session as configured.
+6. Spring Session writes the session to Redis/JDBC at the request's save boundary.
+7. Subsequent requests carry the session ID cookie; Spring Session restores the session and Spring Security loads the context.
 
-Trong các phiên bản Spring Security hiện đại, việc lưu `SecurityContext` được quản lý tường minh bởi các authentication mechanism và `SecurityContextRepository`; không nên giả định chỉ cần gọi `SecurityContextHolder.setContext()` là mọi cấu hình đều tự lưu context. Nếu tự viết authentication filter, cần tích hợp đúng repository và gọi `saveContext` theo contract.
+In modern Spring Security versions, saving `SecurityContext` is explicitly managed by authentication mechanisms and `SecurityContextRepository`; do not assume calling `SecurityContextHolder.setContext()` alone automatically persists the context in every configuration. If you write a custom authentication filter, integrate the proper repository and call `saveContext` per contract.
 
-Ví dụ minh họa khi custom authentication flow:
+Illustrative example for a custom authentication flow:
 
 ```java
 Authentication authentication = authenticationManager.authenticate(token);
@@ -72,13 +72,13 @@ SecurityContextHolder.setContext(context);
 securityContextRepository.saveContext(context, request, response);
 ```
 
-Đoạn code chỉ minh họa trách nhiệm lưu trong custom flow Servlet. Trong ứng dụng thông thường, nên dùng form login, OAuth2 login hoặc authentication filter có sẵn để Spring Security quản lý các bước này. Không tự lưu principal hoặc authorities do client gửi lên.
+This snippet only illustrates the save responsibility in a custom Servlet flow. In typical apps, use form login, OAuth2 login, or built-in authentication filters so Spring Security manages these steps. Never trust or persist a principal or authorities sent directly by the client.
 
-## 4. RequestCache và saved request
+## 4. RequestCache and Saved Requests
 
-`RequestCache` ghi nhớ một request bị chặn vì người dùng chưa đăng nhập. Ví dụ, người dùng mở `/orders/42`, nhưng endpoint yêu cầu xác thực. Spring Security có thể lưu thông tin request, chuyển người dùng tới trang đăng nhập, rồi sau khi đăng nhập thành công chuyển hướng về `/orders/42`.
+`RequestCache` remembers a request that was intercepted because the user was not logged in. For instance, the user visits `/orders/42`, but the endpoint requires authentication. Spring Security can store request details, send the user to the login page, and after successful login redirect back to `/orders/42`.
 
-Trong Servlet stack, `HttpSessionRequestCache` thường lưu `SavedRequest` trong `HttpSession`. Vì session được Spring Session quản lý, saved request có thể tồn tại khi request đăng nhập và request sau được xử lý bởi các instance khác nhau.
+In the Servlet stack, `HttpSessionRequestCache` typically stores `SavedRequest` in `HttpSession`. Because the session is managed by Spring Session, the saved request survives even if the login request and subsequent request are handled by different instances.
 
 ```mermaid
 sequenceDiagram
@@ -86,21 +86,21 @@ sequenceDiagram
     participant S as Spring Security
     participant R as Spring Session
     participant D as Redis/JDBC
-    U->>S: GET /orders/42 (chưa đăng nhập)
-    S->>R: Lưu SavedRequest vào HttpSession
+    U->>S: GET /orders/42 (unauthenticated)
+    S->>R: Save SavedRequest to HttpSession
     R->>D: Persist session
     S-->>U: Redirect /login
     U->>S: POST /login + session cookie
-    S->>R: Khôi phục session và SavedRequest
-    S-->>U: Redirect về /orders/42
+    S->>R: Restore session and SavedRequest
+    S-->>U: Redirect back to /orders/42
     U->>S: GET /orders/42
 ```
 
-Saved request thường giữ URL, method, headers và các thông tin request cần thiết cho redirect. Không nên đưa bí mật vào query string hoặc URL, vì URL có thể xuất hiện trong browser history, proxy log, analytics và referrer. Request cache không phải nơi lưu body của một biểu mẫu dài hoặc payload nghiệp vụ cần khôi phục.
+A saved request typically retains the URL, method, headers, and request details needed for redirection. Never put secrets in query strings or URLs, since URLs can appear in browser history, proxy logs, analytics, and referrer headers. The request cache is not a place to store large form bodies or business payloads for recovery.
 
-### 4.1. Cấu hình RequestCache mặc định
+### 4.1. Default RequestCache Configuration
 
-Với Servlet, có thể cấu hình rõ `HttpSessionRequestCache`:
+For Servlet, you can explicitly configure `HttpSessionRequestCache`:
 
 ```java
 @Bean
@@ -117,34 +117,34 @@ SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Đây là cấu hình minh họa cho ứng dụng cần redirect trở lại request ban đầu. Nếu dùng cấu hình mặc định tương ứng, không cần tạo lại bean chỉ để giữ nguyên hành vi.
+This configuration illustrates an app needing redirects back to the original request. If using the corresponding default configuration, there is no need to recreate the bean just to keep the same behavior.
 
-### 4.2. Khi nào nên tắt hoặc giới hạn RequestCache?
+### 4.2. When to Disable or Limit RequestCache?
 
-API stateless thường trả `401 Unauthorized` thay vì redirect tới form login. Trong trường hợp này, lưu saved request vào session có thể tạo session không cần thiết và làm tăng dữ liệu phải lưu.
+Stateless APIs typically return `401 Unauthorized` instead of redirecting to a login form. In this case, saving a request in the session can create unnecessary sessions and increase storage overhead.
 
-Có thể dùng `NullRequestCache`:
+You can use `NullRequestCache`:
 
 ```java
 http.requestCache(cache -> cache
         .requestCache(new NullRequestCache()));
 ```
 
-Một số ứng dụng cần cache chỉ một số request an toàn, chẳng hạn GET tới trang HTML, và bỏ qua request API hoặc request chứa dữ liệu không phù hợp để redirect. Khi đó, cấu hình `RequestMatcher` cho `HttpSessionRequestCache` theo nhu cầu. Không lưu mọi request một cách vô điều kiện nếu ứng dụng có nhiều endpoint upload, API hoặc URL chứa dữ liệu nhạy cảm.
+Some applications need to cache only certain safe requests, such as GET requests for HTML pages, while ignoring API requests or requests unsuitable for redirection. In that case, configure a `RequestMatcher` on `HttpSessionRequestCache` as needed. Do not unconditionally save every request if the application has many upload endpoints, APIs, or URLs containing sensitive data.
 
-Sau khi đăng nhập thành công, saved request được dùng để điều hướng và được loại bỏ theo logic của request cache. Nếu luồng xác thực tùy chỉnh không tiêu thụ hoặc xóa saved request đúng cách, session có thể giữ dữ liệu cũ và lần đăng nhập sau bị redirect sai.
+After successful login, the saved request is used for navigation and removed according to request cache logic. If a custom authentication flow fails to consume or clear the saved request properly, the session may keep stale data and cause wrong redirects on future logins.
 
-## 5. CSRF token và session
+## 5. CSRF Tokens and Sessions
 
-Cross-Site Request Forgery (CSRF) xảy ra khi trình duyệt tự động gửi credentials của người dùng tới ứng dụng trong khi một trang khác kích hoạt request ngoài ý muốn. Cookie session được trình duyệt gửi tự động theo domain/path/SameSite, vì vậy ứng dụng session-based thường cần CSRF protection cho các thao tác thay đổi trạng thái.
+Cross-Site Request Forgery (CSRF) happens when the browser automatically sends a user's credentials to an application while another site triggers an unintended request. Session cookies are automatically sent by browsers based on domain/path/`SameSite`, so session-based apps generally need CSRF protection for state-changing operations.
 
-CSRF token là một giá trị ngẫu nhiên được server phát hành và yêu cầu client gửi lại trong request. Server so sánh token nhận được với token đã lưu hoặc xác minh theo repository. Token không thay thế xác thực, không thay thế authorization và không phải session ID.
+A CSRF token is a random value issued by the server that the client must send back in requests. The server compares the received token against the stored token or verifies it via the repository. The token does not replace authentication, does not replace authorization, and is not a session ID.
 
-Trong Servlet stack, `CsrfFilter` dùng `CsrfTokenRepository`. `HttpSessionCsrfTokenRepository` lưu token trong `HttpSession`, do đó Spring Session có thể lưu token trong Redis/JDBC cùng session. Spring Security có thể trì hoãn việc tạo token cho tới khi token thực sự được truy cập; vì vậy không phải mọi request anonymous đều chắc chắn tạo session chỉ vì CSRF được bật.
+In the Servlet stack, `CsrfFilter` uses `CsrfTokenRepository`. `HttpSessionCsrfTokenRepository` stores the token in `HttpSession`, allowing Spring Session to store the token in Redis/JDBC alongside the session. Spring Security may defer token creation until the token is actually accessed; therefore, not every anonymous request creates a session solely because CSRF is enabled.
 
-### 5.1. Cấu hình HttpSessionCsrfTokenRepository
+### 5.1. Configuring HttpSessionCsrfTokenRepository
 
-Có thể khai báo rõ repository session-based:
+You can explicitly declare a session-based repository:
 
 ```java
 @Bean
@@ -163,84 +163,84 @@ SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Trong cấu hình session-based Servlet thông thường, Spring Security đã dùng cơ chế CSRF phù hợp mặc định. Đoạn code minh họa việc chọn repository rõ ràng khi muốn kiểm soát hoặc thay thế cấu hình.
+In a standard session-based Servlet configuration, Spring Security already uses an appropriate CSRF mechanism by default. This snippet illustrates explicitly choosing a repository when you want to control or replace the configuration.
 
-CSRF token thường được đưa vào request attribute để view/template hoặc handler lấy ra. Dùng token theo API của Spring Security; không tự đọc một session attribute nội bộ bằng tên chuỗi để render token.
+The CSRF token is typically exposed as a request attribute for views/templates or handlers to retrieve. Use the token through Spring Security's API; do not manually read an internal session attribute by string name to render the token.
 
-### 5.2. Token trong session và token trong cookie khác nhau
+### 5.2. Tokens in Session vs. Tokens in Cookies Differ
 
-`HttpSessionCsrfTokenRepository` lưu token phía server trong `HttpSession`. Một lựa chọn khác là `CookieCsrfTokenRepository`, lưu token trong cookie và thường dùng tên cookie `XSRF-TOKEN`, header `X-XSRF-TOKEN` cùng tham số `_csrf` theo cấu hình phổ biến.
+`HttpSessionCsrfTokenRepository` stores the token server-side in `HttpSession`. Another option is `CookieCsrfTokenRepository`, which stores the token in a cookie and commonly uses cookie name `XSRF-TOKEN`, header `X-XSRF-TOKEN`, and parameter `_csrf` in standard setups.
 
-| Repository | Nơi lưu token | Trường hợp thường gặp |
+| Repository | Where Token Is Stored | Common Use Case |
 |---|---|---|
-| `HttpSessionCsrfTokenRepository` | Thuộc tính session phía server | Ứng dụng MVC/form login session-based |
-| `CookieCsrfTokenRepository` | Cookie phía trình duyệt | SPA cần đọc token cookie rồi gửi lại qua header |
+| `HttpSessionCsrfTokenRepository` | Server-side session attribute | Session-based MVC / form-login apps |
+| `CookieCsrfTokenRepository` | Browser-side cookie | SPAs needing to read the token cookie and send it back in a header |
 
-Khi dùng `CookieCsrfTokenRepository.withHttpOnlyFalse()`, JavaScript có thể đọc cookie để thêm token vào header. Điều này phục vụ một số SPA, nhưng cookie token có thể bị đọc bởi script chạy cùng origin; XSS vẫn là rủi ro nghiêm trọng. `HttpOnly=false` không phải lựa chọn mặc định cho mọi ứng dụng.
+When using `CookieCsrfTokenRepository.withHttpOnlyFalse()`, JavaScript can read the cookie to attach the token to a header. This serves some SPAs, though the token cookie can be read by scripts running on the same origin; XSS remains a serious risk. `HttpOnly=false` is not the default choice for every application.
 
-Nếu token nằm trong cookie, token đó không được lưu trong Spring Session chỉ vì ứng dụng có Spring Session. Cần phân biệt session cookie chứa session ID với CSRF cookie chứa token chống CSRF. Cả hai có thể cùng tồn tại nhưng có mục đích và vòng đời khác nhau.
+If the token lives in a cookie, that token is not stored in Spring Session merely because Spring Session is present. Distinguish the session cookie carrying the session ID from the CSRF cookie carrying the anti-CSRF token. Both can coexist, but have different purposes and lifecycles.
 
-### 5.3. Token masking và BREACH
+### 5.3. Token Masking and BREACH
 
-Các phiên bản Spring Security hiện đại có thể dùng `XorCsrfTokenRequestAttributeHandler` để che token khi đưa ra request attribute nhằm giảm rủi ro BREACH trong một số cách phản hồi nén. Giá trị token được render ra view có thể là giá trị đã được mask, trong khi repository lưu token gốc. Vì vậy, không so sánh chuỗi render trong HTML với raw session attribute bằng tay và không tự giải mã token.
+Modern Spring Security versions can use `XorCsrfTokenRequestAttributeHandler` to mask the token when exposing it as a request attribute, reducing BREACH risk under certain compressed response setups. The token value rendered to a view may be masked while the repository stores the raw token. Therefore, do not manually compare the string rendered in HTML against the raw session attribute, and do not decode the token yourself.
 
-Khi nâng cấp Spring Security, kiểm tra tài liệu về `CsrfTokenRequestHandler`, deferred token loading và cách SPA gửi token. Một thay đổi handler có thể làm hỏng JavaScript nếu client giả định định dạng token cũ.
+When upgrading Spring Security, review documentation on `CsrfTokenRequestHandler`, deferred token loading, and how SPAs send tokens. A handler change can break JavaScript if the client assumes an older token format.
 
-## 6. SessionCreationPolicy và việc tạo session ngoài ý muốn
+## 6. SessionCreationPolicy and Unintended Session Creation
 
-Spring Security cung cấp `SessionCreationPolicy` để điều khiển cách security sử dụng `HttpSession`:
+Spring Security provides `SessionCreationPolicy` to control how security uses `HttpSession`:
 
-| Policy | Hành vi khái quát |
+| Policy | General Behavior |
 |---|---|
-| `ALWAYS` | Luôn tạo session nếu chưa có |
-| `IF_REQUIRED` | Tạo session khi security cần; đây là lựa chọn phổ biến cho ứng dụng web session-based |
-| `NEVER` | Không tự tạo session nhưng vẫn có thể dùng session đã tồn tại |
-| `STATELESS` | Không tạo hoặc dùng `HttpSession` để lưu/khôi phục SecurityContext trong security flow |
+| `ALWAYS` | Always create a session if none exists |
+| `IF_REQUIRED` | Create a session when security needs one; common choice for session-based web apps |
+| `NEVER` | Do not create a session itself, yet may still use an existing session |
+| `STATELESS` | Do not create or use `HttpSession` to save/restore `SecurityContext` in the security flow |
 
-Ví dụ:
+Example:
 
 ```java
 http.sessionManagement(session -> session
         .sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED));
 ```
 
-`IF_REQUIRED` phù hợp khi ứng dụng cần form login, request cache hoặc CSRF token session-based. Nếu dùng `NEVER`, một thành phần khác như request cache hoặc ứng dụng vẫn có thể tạo session; policy này không có nghĩa session tuyệt đối không xuất hiện. `STATELESS` ngăn Spring Security dựa vào `HttpSession` cho security context, nhưng code ứng dụng vẫn có thể tạo session thủ công nếu không bị chặn ở lớp khác.
+`IF_REQUIRED` fits when an application needs form login, request cache, or session-based CSRF tokens. Under `NEVER`, another component such as request cache or application code can still create a session; this policy does not guarantee sessions never appear. `STATELESS` prevents Spring Security from relying on `HttpSession` for the security context, yet application code can still create sessions manually if not prevented at another layer.
 
-Với API dùng bearer token trong `Authorization` header và không dựa vào cookie credentials, có thể chọn `STATELESS` và `NullRequestCache`. Tuy nhiên, nếu API dùng cookie để tự động gửi access token hoặc session ID, CSRF vẫn cần được đánh giá. Không tắt CSRF chỉ vì endpoint trả JSON hoặc được gọi bởi JavaScript.
+For APIs using bearer tokens in the `Authorization` header and not relying on cookie credentials, you can choose `STATELESS` and `NullRequestCache`. However, if an API uses cookies to automatically send access tokens or session IDs, CSRF still needs evaluation. Do not disable CSRF simply because an endpoint returns JSON or is called by JavaScript.
 
-## 7. Session fixation protection sau đăng nhập
+## 7. Session Fixation Protection After Login
 
-Session fixation là tình huống kẻ tấn công biết hoặc áp đặt session ID trước khi nạn nhân xác thực, rồi dùng cùng ID sau khi nạn nhân đăng nhập. Spring Security có session fixation protection để thay đổi session ID hoặc tạo session mới khi authentication thành công.
+Session fixation is a scenario where an attacker knows or imposes a session ID before the victim authenticates, and then uses that same ID after the victim logs in. Spring Security includes session fixation protection to change the session ID or create a new session upon successful authentication.
 
-Trong Servlet container hỗ trợ Servlet 3.1+, chiến lược thường dùng là `changeSessionId()`. Spring Session tích hợp với Servlet session API để cập nhật ID và lưu session theo repository. Cấu hình có thể thể hiện rõ:
+On Servlet containers supporting Servlet 3.1+, the typical strategy is `changeSessionId()`. Spring Session integrates with the Servlet session API to update the ID and save the session in the repository. Configuration can state this explicitly:
 
 ```java
 http.sessionManagement(session -> session
         .sessionFixation(fixation -> fixation.changeSessionId()));
 ```
 
-Các chiến lược khác có thể gồm migrate attributes sang session mới hoặc tạo session mới tùy yêu cầu. Hành vi mặc định phụ thuộc môi trường Servlet và phiên bản Spring Security. Không tắt session fixation protection chỉ để giữ nguyên session ID.
+Other strategies may include migrating attributes to a new session or creating a new session depending on requirements. Default behavior depends on the Servlet environment and Spring Security version. Do not disable session fixation protection just to keep the same session ID.
 
-Sau khi đổi ID:
+After rotating the ID:
 
-- Cookie phía client phải nhận session ID mới.
-- Session cũ không được tiếp tục là credential hợp lệ theo chiến lược đã chọn.
-- Các thuộc tính hợp lệ cần giữ lại như saved request hoặc CSRF state được xử lý theo cơ chế migration.
-- Mọi instance phải đọc cùng repository và serializer để request kế tiếp không mất session.
+- The client-side cookie must receive the new session ID.
+- The old session must no longer remain a valid credential per the chosen strategy.
+- Valid attributes that must be kept—such as saved requests or CSRF state—are handled by the migration mechanism.
+- All instances must read the same repository and serializer so the next request does not lose the session.
 
-Kiểm thử cả trường hợp login thành công, login thất bại, session ID trước/sau login và request tiếp theo đi tới instance khác.
+Test successful login, failed login, session ID before/after login, and subsequent requests routed to another instance.
 
-## 8. Logout và xóa các thuộc tính bảo mật
+## 8. Logout and Clearing Security Attributes
 
-Logout trong Spring Security thường phối hợp nhiều thao tác:
+Logout in Spring Security typically coordinates several actions:
 
-1. Xóa `SecurityContext` khỏi `SecurityContextHolder` và repository.
-2. Invalidate `HttpSession` nếu cấu hình logout yêu cầu kết thúc session.
-3. Xóa CSRF token bằng cách gọi `saveToken(null, ...)` trên `CsrfTokenRepository` phù hợp.
-4. Xóa cookie session phía client theo tên, path và domain đúng.
-5. Có thể xóa cookie bổ sung hoặc gửi `Clear-Site-Data` nếu chính sách ứng dụng yêu cầu.
+1. Clear `SecurityContext` from `SecurityContextHolder` and the repository.
+2. Invalidate `HttpSession` if the logout configuration specifies ending the session.
+3. Clear the CSRF token by calling `saveToken(null, ...)` on the appropriate `CsrfTokenRepository`.
+4. Delete the client-side session cookie with the exact name, path, and domain.
+5. Optionally delete extra cookies or send `Clear-Site-Data` if required by application policy.
 
-Spring Security cung cấp `LogoutFilter` và các `LogoutHandler` để phối hợp các bước này. Nên dùng logout DSL/handler chuẩn thay vì chỉ xóa một session attribute thủ công.
+Spring Security provides `LogoutFilter` and `LogoutHandler` implementations to coordinate these steps. Use standard logout DSL/handlers rather than manually removing a single session attribute.
 
 ```java
 http.logout(logout -> logout
@@ -250,35 +250,35 @@ http.logout(logout -> logout
         .deleteCookies("JSESSIONID"));
 ```
 
-Khi dùng Spring Session, cookie session mặc định có thể không còn tên `JSESSIONID` nếu đã cấu hình tên riêng bằng cookie serializer. Phải xóa đúng cookie name, path và domain thực tế. Spring Session cookie resolver cũng cần phát header xóa cookie phù hợp; không dựa vào tên mặc định của Servlet container.
+When using Spring Session, the default session cookie may no longer be named `JSESSIONID` if a custom name was configured via the cookie serializer. You must delete the exact cookie name, path, and domain actually used. Spring Session's cookie resolver should also emit the appropriate cookie deletion header; do not rely on the Servlet container's default name.
 
-CSRF token repository session-based được dọn khi session bị invalidate; logout handler cũng có thể xóa token riêng. Nếu dùng `CookieCsrfTokenRepository`, cần bảo đảm logout xóa CSRF cookie tương ứng. Không giữ saved request cũ sau logout nếu request đó có thể gây redirect không mong muốn ở lần đăng nhập tiếp theo.
+A session-based CSRF token repository is cleared when the session is invalidated; logout handlers can also explicitly clear the token. If using `CookieCsrfTokenRepository`, make sure logout clears the corresponding CSRF cookie. Do not retain an old saved request after logout if that request could cause unwanted redirects on the next login.
 
-## 9. Request cache, CSRF và việc tạo session anonymous
+## 9. Request Cache, CSRF, and Anonymous Session Creation
 
-Một session có thể được tạo trước khi người dùng đăng nhập vì request cache hoặc CSRF token cần lưu dữ liệu. Ví dụ:
+A session can be created before a user logs in because the request cache or CSRF token needs to store data. For example:
 
-- Người dùng anonymous mở một trang được bảo vệ; `HttpSessionRequestCache` lưu request ban đầu.
-- View truy cập CSRF token để render form; `HttpSessionCsrfTokenRepository` tạo/lưu token.
-- Sau đó người dùng đăng nhập; session fixation protection đổi session ID và bảo toàn các thuộc tính cần thiết theo chiến lược.
+- An anonymous user opens a protected page; `HttpSessionRequestCache` saves the original request.
+- A view accesses the CSRF token to render a form; `HttpSessionCsrfTokenRepository` creates/saves the token.
+- The user then logs in; session fixation protection changes the session ID and preserves needed attributes according to strategy.
 
-Điều này giải thích vì sao quan sát thấy Redis session key chưa chắc đồng nghĩa người dùng đã đăng nhập. Session có thể chỉ chứa saved request hoặc CSRF token. Không dùng sự tồn tại của session làm bằng chứng xác thực.
+This explains why seeing a Redis session key does not necessarily mean a user is logged in. The session might only contain a saved request or a CSRF token. Never use session existence as proof of authentication.
 
-Để giảm session không cần thiết cho API:
+To reduce unnecessary sessions for APIs:
 
-- Dùng `NullRequestCache` nếu không cần redirect trở lại request ban đầu.
-- Chọn `SessionCreationPolicy.STATELESS` khi security flow thực sự không cần session.
-- Dùng CSRF repository phù hợp với kiến trúc; không tự tạo token cho mọi request nếu chưa cần.
-- Không lưu dữ liệu request lớn hoặc nhạy cảm trong session.
-- Theo dõi tỷ lệ session anonymous và kích thước session để phát hiện tạo session ngoài ý muốn.
+- Use `NullRequestCache` if redirecting back to the original request is not needed.
+- Choose `SessionCreationPolicy.STATELESS` when the security flow genuinely needs no session.
+- Use a CSRF repository suited to the architecture; do not force-create tokens for every request if unnecessary.
+- Do not store large or sensitive request data in the session.
+- Monitor anonymous session ratios and session sizes to detect unintended session creation.
 
-Nếu ứng dụng là web form session-based, việc có anonymous session do request cache/CSRF có thể là hành vi hợp lệ. Đánh giá theo use case thay vì cố loại bỏ mọi session trước đăng nhập.
+If the application is a session-based web form app, having anonymous sessions created by request cache/CSRF can be valid behavior. Evaluate against your use case instead of trying to eliminate every pre-login session.
 
-## 10. Spring Session và concurrent session control
+## 10. Spring Session and Concurrent Session Control
 
-Spring Security có thể giới hạn số phiên đăng nhập đồng thời của một principal. Với session store phân tán, registry cần nhìn thấy các session ở mọi instance. `SpringSessionBackedSessionRegistry` tích hợp với `FindByIndexNameSessionRepository` để tra cứu session theo principal trong Spring Session.
+Spring Security can limit the number of concurrent login sessions for a principal. With a distributed session store, the registry must see sessions across every instance. `SpringSessionBackedSessionRegistry` integrates with `FindByIndexNameSessionRepository` to look up sessions by principal in Spring Session.
 
-Ví dụ cấu hình khái quát cho Servlet:
+Conceptual configuration example for Servlet:
 
 ```java
 @Bean
@@ -288,37 +288,37 @@ SpringSessionBackedSessionRegistry<? extends Session> sessionRegistry(
 }
 ```
 
-Kiểu generic và cách inject repository cần khớp implementation/version trong dự án. Để giới hạn phiên, cấu hình session management với `maximumSessions(...)` và registry tương ứng. Cần bảo đảm principal index được thiết lập nhất quán; nếu index không có tên principal, registry không thể tìm đầy đủ các phiên.
+Generic types and repository injection must match the implementation/version in your project. To limit sessions, configure session management with `maximumSessions(...)` and the corresponding registry. Ensure the principal index is populated consistently; if the index lacks the principal name, the registry cannot find all sessions.
 
-Trong hệ thống nhiều instance, kiểm thử login ở A, login tiếp ở B, sau đó xác minh chính sách maximum sessions có hiệu lực trên cả hai. Cũng cần kiểm tra session hết hạn hoặc bị logout được loại khỏi registry theo lifecycle của repository.
+In a multi-instance system, test logging in on A, logging in again on B, and verifying the `maximumSessions` policy is enforced across both. Also verify expired or logged-out sessions are removed from the registry per the repository's lifecycle.
 
-## 11. Các thuộc tính bảo mật có thể còn tồn tại sau khi nghiệp vụ kết thúc
+## 11. Security Attributes Can Outlive a Business Workflow
 
-Session có thể sống lâu hơn một luồng nghiệp vụ. Nếu request cache hoặc CSRF state không được dọn đúng lúc, dữ liệu cũ có thể được lưu đến khi session hết hạn. Một số ví dụ:
+A session can live longer than a single business workflow. If request cache or CSRF state is not cleaned up at the right time, stale data may remain until the session expires. Examples:
 
-- Saved request từ một URL cũ còn tồn tại sau khi người dùng đã điều hướng sang quy trình khác.
-- CSRF token đã được tạo cho một session anonymous được migrate sau login; cần giữ theo cơ chế bảo mật, không tự sao chép raw token.
-- `SecurityContext` vẫn còn sau khi ứng dụng chỉ xóa một thuộc tính tùy chỉnh.
-- Thông tin MFA tạm thời không được xóa sau khi xác thực hoàn tất hoặc bị hủy.
-- Principal index bị stale nếu session bị xóa ngoài repository hoặc resolver không nhất quán.
+- A saved request from an old URL persists after the user navigated to a different workflow.
+- A CSRF token created for an anonymous session is migrated after login; keep it via security mechanisms rather than copying the raw token manually.
+- `SecurityContext` remains after the application only removed one custom attribute.
+- Temporary MFA details are not cleared after authentication finishes or is canceled.
+- A principal index becomes stale if a session is deleted outside the repository or resolvers are inconsistent.
 
-Hãy dùng API tương ứng để quản lý từng loại dữ liệu. `RequestCache.removeRequest(request, response)` dành cho saved request; `CsrfTokenRepository.saveToken(null, request, response)` xóa token theo repository; `SecurityContextRepository` và logout handler quản lý context; `HttpSession.invalidate()` kết thúc toàn bộ session.
+Use the appropriate API to manage each type of data. `RequestCache.removeRequest(request, response)` handles saved requests; `CsrfTokenRepository.saveToken(null, request, response)` clears the token per repository; `SecurityContextRepository` and logout handlers manage context; `HttpSession.invalidate()` terminates the entire session.
 
-Không xóa toàn bộ session chỉ để loại bỏ saved request nếu người dùng vẫn cần các thuộc tính hợp lệ khác. Ngược lại, khi logout hoặc tài khoản bị thu hồi, xóa riêng một thuộc tính tùy chỉnh là không đủ để kết thúc xác thực.
+Do not destroy the entire session just to clear a saved request if the user still needs other valid attributes. Conversely, on logout or account revocation, deleting a single custom attribute is insufficient to end authentication.
 
-## 12. Tích hợp WebFlux: WebSession và các repository reactive
+## 12. WebFlux Integration: WebSession and Reactive Repositories
 
-Trong WebFlux, các thành phần bảo mật tương ứng dùng `WebSession` thay cho `HttpSession`:
+In WebFlux, the corresponding security components use `WebSession` instead of `HttpSession`:
 
-| Chức năng | Servlet | WebFlux |
+| Feature | Servlet | WebFlux |
 |---|---|---|
 | Session abstraction | `HttpSession` | `WebSession` |
-| Lưu security context | `HttpSessionSecurityContextRepository` hoặc repository tương ứng | `WebSessionServerSecurityContextRepository` |
+| Saving security context | `HttpSessionSecurityContextRepository` or corresponding repository | `WebSessionServerSecurityContextRepository` |
 | Request cache | `HttpSessionRequestCache` | `WebSessionServerRequestCache` |
-| CSRF token session-based | `HttpSessionCsrfTokenRepository` | `WebSessionServerCsrfTokenRepository` |
-| Session integration | `SessionRepositoryFilter` | `WebSessionManager` và `ReactiveSessionRepository` |
+| Session-based CSRF token | `HttpSessionCsrfTokenRepository` | `WebSessionServerCsrfTokenRepository` |
+| Session integration | `SessionRepositoryFilter` | `WebSessionManager` and `ReactiveSessionRepository` |
 
-WebFlux có thể cấu hình request cache và CSRF repository tường minh:
+WebFlux can configure request cache and CSRF repository explicitly:
 
 ```java
 @Bean
@@ -336,98 +336,98 @@ SecurityWebFilterChain springSecurityFilterChain(ServerHttpSecurity http) {
 }
 ```
 
-Đây là ví dụ cho ứng dụng WebFlux dùng session. Các publisher và thao tác lưu WebSession được framework phối hợp trong reactive lifecycle. Không gọi `block()` hoặc `subscribe()` để lưu security state. Nếu dùng API stateless, chọn repository và request cache không phụ thuộc WebSession theo kiến trúc phù hợp.
+This is an example for a WebFlux application using sessions. Publishers and `WebSession` persistence operations are coordinated by the framework within the reactive lifecycle. Do not call `block()` or `subscribe()` to save security state. If building a stateless API, choose repositories and request caches that do not depend on `WebSession` according to an appropriate architecture.
 
-Không trộn Servlet filter, `HttpSession` và `SessionRepositoryFilter` vào WebFlux security chain. Hai ngăn xếp có abstraction và filter chain riêng dù cùng dùng Spring Session làm kho chia sẻ.
+Do not mix Servlet filters, `HttpSession`, and `SessionRepositoryFilter` into a WebFlux security chain. The two stacks have separate abstractions and filter chains even when both use Spring Session as the shared store.
 
-## 13. Bảo mật cookie và token
+## 13. Securing Cookies and Tokens
 
-Session cookie và CSRF token cookie có thể cùng tồn tại nhưng phải có cấu hình riêng:
+Session cookies and CSRF token cookies can coexist, but must be configured separately:
 
-| Cookie | Chứa gì | Các thuộc tính cần xem xét |
+| Cookie | Contents | Attributes to Consider |
 |---|---|---|
-| Session cookie | Session ID opaque | `Secure`, `HttpOnly`, `SameSite`, `Path`, `Domain`, thời hạn |
-| CSRF cookie | CSRF token nếu dùng `CookieCsrfTokenRepository` | `Secure`, `SameSite`, path/domain và `HttpOnly` theo nhu cầu SPA |
+| Session cookie | Opaque session ID | `Secure`, `HttpOnly`, `SameSite`, `Path`, `Domain`, lifetime |
+| CSRF cookie | CSRF token when using `CookieCsrfTokenRepository` | `Secure`, `SameSite`, path/domain, and `HttpOnly` per SPA needs |
 
-Session cookie thường nên `HttpOnly` để JavaScript không đọc session ID. CSRF cookie trong SPA có thể cần `HttpOnly=false` để client đọc token và gửi lại trong header; nếu chọn cách này, phải đánh giá XSS, CSP và cách token được truyền. `SameSite` là lớp giảm CSRF bổ sung, không phải lý do tự động tắt CSRF token cho mọi ứng dụng.
+Session cookies should generally be `HttpOnly` so JavaScript cannot read the session ID. A CSRF cookie in an SPA may need `HttpOnly=false` so the client can read the token and send it back in a header; if choosing this approach, evaluate XSS, CSP, and how the token is transmitted. `SameSite` is an additional CSRF mitigation layer, not a reason to automatically disable CSRF tokens across every application.
 
-Luôn dùng HTTPS trong môi trường production và đặt `Secure` phù hợp. Nếu TLS kết thúc ở reverse proxy, cấu hình forwarded headers và secure-cookie detection đúng cách; không để ứng dụng suy ra request HTTP nội bộ rồi phát cookie không Secure.
+Always use HTTPS in production and set `Secure` appropriately. If TLS terminates at a reverse proxy, configure forwarded headers and secure-cookie detection properly; do not let the application infer internal plain HTTP requests and issue non-Secure cookies.
 
-## 14. Kiểm thử request cache
+## 14. Testing Request Cache
 
-Kiểm thử request cache cần đi qua filter chain và kiểm tra cả redirect lẫn session:
+Testing request caching must go through the filter chain and verify both redirection and session behavior:
 
-1. Gửi request anonymous tới endpoint được bảo vệ.
-2. Xác minh ứng dụng lưu saved request theo cấu hình và chuyển tới login entry point.
-3. Xác thực thành công bằng cùng session cookie.
-4. Xác minh response điều hướng về URL đã lưu nếu đó là chính sách mong muốn.
-5. Gửi request tiếp theo và xác minh saved request cũ đã được tiêu thụ/xóa.
-6. Kiểm tra API dùng `NullRequestCache` không tạo session chỉ để lưu redirect.
-7. Thử URL có query nhạy cảm và xác minh ứng dụng không đưa secret vào saved request/log.
+1. Send an anonymous request to a protected endpoint.
+2. Verify the application saves the saved request as configured and redirects to the login entry point.
+3. Authenticate successfully using the same session cookie.
+4. Verify the response navigates to the saved URL if that is the intended policy.
+5. Send another request and verify the old saved request was consumed/cleared.
+6. Verify an API using `NullRequestCache` does not create a session just to save a redirect.
+7. Test URLs with sensitive query parameters and verify the application does not put secrets into the saved request/logs.
 
-Với Spring Session Redis/JDBC, integration test nên xác minh saved request có thể được đọc ở instance khác sau khi request đầu và login request đi qua hai node. Không chỉ kiểm tra `HttpSession` mock trong unit test.
+With Spring Session Redis/JDBC, integration tests should verify the saved request can be read by another instance when the initial request and login request hit two different nodes. Do not test only with a mock `HttpSession` in unit tests.
 
-## 15. Kiểm thử CSRF token
+## 15. Testing CSRF Tokens
 
-Các trường hợp nên kiểm tra:
+Cases to verify:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 |---|---|
-| GET form có token | Token được render theo handler/view phù hợp |
-| POST thiếu token | Request bị từ chối theo CSRF policy |
-| POST token hợp lệ | Request qua được CSRF filter nếu các điều kiện khác hợp lệ |
-| POST token sai | Request bị từ chối |
-| Token session-based | Token được lưu trong session và có thể đọc lại qua instance khác |
-| Cookie token repository | Token cookie được phát và client gửi đúng header |
-| Logout | Token được xóa theo repository và cookie nếu có |
-| Session fixation sau login | Token/context được xử lý đúng theo chiến lược đổi/migrate session |
-| Deferred token | Request không truy cập token không nhất thiết tạo session chỉ vì CSRF bật |
-| Token masking | Client dùng đúng token được render theo handler hiện tại, không tự so sánh raw value |
+| GET form with token | Token is rendered via the appropriate handler/view |
+| POST missing token | Request is rejected per CSRF policy |
+| POST valid token | Request passes the CSRF filter if other conditions are valid |
+| POST invalid token | Request is rejected |
+| Session-based token | Token is saved in the session and readable across another instance |
+| Cookie token repository | Token cookie is issued and client sends matching header |
+| Logout | Token is cleared per repository and cookie if present |
+| Session fixation after login | Token/context is handled properly according to rotate/migrate strategy |
+| Deferred token | Requests not accessing the token do not necessarily create a session just because CSRF is enabled |
+| Token masking | Client uses the exact token rendered by the current handler, rather than comparing raw values |
 
-Khi dùng MockMvc, Spring Security cung cấp test support như `csrf()` để mô phỏng request có token hợp lệ hoặc token bị thiếu/sai. Với WebFlux, dùng WebTestClient và test support tương ứng. Integration test với Redis/JDBC cần xác minh token/session thực sự được lưu và chia sẻ.
+When using MockMvc, Spring Security provides test support such as `csrf()` to simulate requests with valid tokens or missing/invalid tokens. For WebFlux, use `WebTestClient` and its corresponding test support. Integration tests with Redis/JDBC must verify tokens/sessions are genuinely stored and shared.
 
-## 16. Kiểm thử SecurityContext và session fixation
+## 16. Testing SecurityContext and Session Fixation
 
-Kiểm thử authentication cần xác minh:
+Authentication tests must verify:
 
-- Request chưa đăng nhập không có `SecurityContext` đã xác thực.
-- Login thành công lưu context qua repository theo cấu hình.
-- Session ID được đổi hoặc session mới được tạo theo session fixation strategy.
-- Cookie mới được gửi tới browser và request kế tiếp sử dụng ID mới.
-- Request tiếp theo trên instance khác khôi phục đúng principal và authorities.
-- Logout xóa context và kết thúc session theo chính sách.
-- Session bị hết hạn hoặc thu hồi không thể khôi phục context cũ.
+- Unauthenticated requests have no authenticated `SecurityContext`.
+- Successful login saves the context via the repository as configured.
+- The session ID rotates or a new session is created per the session fixation strategy.
+- The new cookie is sent to the browser and subsequent requests use the new ID.
+- A subsequent request on another instance restores the correct principal and authorities.
+- Logout clears the context and terminates the session per policy.
+- Expired or revoked sessions cannot restore the old context.
 
-Không chỉ kiểm tra `SecurityContextHolder` trong cùng request; context có thể tồn tại tạm thời trong thread/request mà chưa được persist. Hãy gửi request tiếp theo với cookie và kiểm tra kết quả sau khi repository đã lưu.
+Do not check only `SecurityContextHolder` within the same request; the context may exist temporarily in the thread/request without being persisted. Send a subsequent request with the cookie and inspect the result after the repository has saved it.
 
-## 17. Lỗi thường gặp và cách khắc phục
+## 17. Common Errors and Remedies
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remedy |
 |---|---|---|
-| Login thành công nhưng request sau bị anonymous | `SecurityContext` không được lưu hoặc filter order sai | Kiểm tra `SecurityContextRepository`, `saveContext` trong custom flow và thứ tự Spring Session filter |
-| Redirect sau login không quay lại URL ban đầu | Request cache bị tắt, saved request mất hoặc authentication success handler bỏ qua cache | Kiểm tra `RequestCache` và success handler |
-| API tạo session dù không cần | `HttpSessionRequestCache` hoặc CSRF session repository tạo state | Dùng `NullRequestCache`, xem lại `SessionCreationPolicy` và CSRF architecture |
-| CSRF token không hợp lệ sau deploy | Cookie/session token cũ, handler hoặc repository thay đổi | Kiểm tra token repository, masking, cookie và compatibility khi rolling update |
-| Logout nhưng request vẫn xác thực | Chỉ xóa cookie phía client hoặc chỉ xóa attribute tùy chỉnh | Invalidate server-side session và clear SecurityContext bằng logout flow |
-| Saved request cũ gây redirect sai | Request cache không được tiêu thụ/xóa trong custom login flow | Dùng success handler/request cache chuẩn và remove request khi cần |
-| Hai instance không thấy SecurityContext | Namespace, serializer hoặc repository khác nhau | Đồng bộ Redis/JDBC target, namespace, serializer và filter order |
-| Session tồn tại nhưng chưa đăng nhập | Session được tạo bởi CSRF hoặc request cache | Không dùng sự tồn tại session làm bằng chứng xác thực |
-| Concurrent session control không hoạt động | Thiếu principal index hoặc registry không dùng Spring Session | Dùng `SpringSessionBackedSessionRegistry` và xác minh principal resolver |
-| CSRF cookie không bị xóa khi logout | Cookie repository không được dọn hoặc cookie path/domain khác | Cấu hình logout handler và xóa đúng cookie attributes |
+| Login succeeds but next request becomes anonymous | `SecurityContext` not saved or wrong filter order | Check `SecurityContextRepository`, `saveContext` in custom flows, and Spring Session filter order |
+| Post-login redirect does not return to original URL | Request cache disabled, saved request lost, or authentication success handler ignores cache | Check `RequestCache` and success handler |
+| API creates sessions unnecessarily | `HttpSessionRequestCache` or session CSRF repository creating state | Use `NullRequestCache`, review `SessionCreationPolicy` and CSRF architecture |
+| CSRF token invalid after deploy | Stale cookie/session token, handler or repository changed | Check token repository, masking, cookies, and rolling update compatibility |
+| Request still authenticated after logout | Only client cookie deleted or only custom attribute cleared | Invalidate server-side session and clear SecurityContext via logout flow |
+| Stale saved request causes wrong redirect | Request cache not consumed/cleared in custom login flow | Use standard success handler/request cache and remove request when needed |
+| Two instances do not see SecurityContext | Different namespace, serializer, or repository | Align Redis/JDBC target, namespace, serializer, and filter order |
+| Session exists yet user is not logged in | Session created by CSRF or request cache | Do not treat session existence as proof of authentication |
+| Concurrent session control does not work | Missing principal index or registry not using Spring Session | Use `SpringSessionBackedSessionRegistry` and verify principal resolver |
+| CSRF cookie not deleted on logout | Cookie repository not cleared or mismatched cookie path/domain | Configure logout handler and delete matching cookie attributes |
 
-## 18. Quy trình cấu hình an toàn
+## 18. Safe Configuration Process
 
-Khi tích hợp Spring Security với Spring Session, thực hiện theo trình tự:
+When integrating Spring Security with Spring Session, follow this order:
 
-1. Xác định ứng dụng dùng Servlet hay WebFlux và chọn đúng session/security abstractions.
-2. Cấu hình Spring Session repository dùng chung; bảo đảm filter hoặc WebSession integration chạy đúng vị trí.
-3. Chọn `SessionCreationPolicy` theo nhu cầu; tránh tạo session cho API không cần state.
-4. Chọn `RequestCache` phù hợp: session-backed cho redirect flow, `NullRequestCache` cho API stateless.
-5. Chọn `CsrfTokenRepository`: session-backed cho form/session app hoặc cookie-backed cho SPA khi kiến trúc yêu cầu.
-6. Để `SecurityContextRepository` quản lý context; custom authentication phải lưu context theo contract.
-7. Giữ session fixation protection và kiểm tra cookie ID mới sau login.
-8. Dùng logout handler chuẩn để clear context, invalidate session và xóa CSRF/session cookie.
-9. Nếu giới hạn phiên đồng thời, cấu hình principal index và `SpringSessionBackedSessionRegistry`.
-10. Kiểm thử saved request, CSRF, login, session rotation, logout và truy cập chéo instance với Redis/JDBC thật.
+1. Determine whether the application uses Servlet or WebFlux and select the matching session/security abstractions.
+2. Configure the shared Spring Session repository; ensure the filter or `WebSession` integration runs in the proper position.
+3. Choose `SessionCreationPolicy` based on needs; avoid creating sessions for APIs that need no state.
+4. Choose an appropriate `RequestCache`: session-backed for redirect flows, `NullRequestCache` for stateless APIs.
+5. Choose `CsrfTokenRepository`: session-backed for form/session apps or cookie-backed for SPAs when architecture requires.
+6. Let `SecurityContextRepository` manage the context; custom authentication must save the context per contract.
+7. Keep session fixation protection and verify the new cookie ID after login.
+8. Use standard logout handlers to clear context, invalidate the session, and delete CSRF/session cookies.
+9. If limiting concurrent sessions, configure the principal index and `SpringSessionBackedSessionRegistry`.
+10. Test saved requests, CSRF, login, session rotation, logout, and cross-instance access with real Redis/JDBC.
 
-Request cache, CSRF token và `SecurityContext` có thể cùng nằm trong một session nhưng phục vụ ba mục đích khác nhau. Spring Security quản lý ngữ nghĩa và vòng đời của chúng; Spring Session lưu trạng thái qua repository để các instance chia sẻ. Khi chọn đúng repository, filter order, session creation policy và logout flow, ứng dụng có thể giữ luồng xác thực nhất quán mà không tạo session không cần thiết hoặc vô tình bỏ sót dữ liệu bảo mật.
+Request cache, CSRF tokens, and `SecurityContext` can coexist inside the same session yet serve three distinct purposes. Spring Security manages their semantics and lifecycles; Spring Session persists state through the repository for instances to share. When selecting the right repository, filter order, session creation policy, and logout flow, applications can maintain consistent authentication flows without creating unnecessary sessions or accidentally losing security data.

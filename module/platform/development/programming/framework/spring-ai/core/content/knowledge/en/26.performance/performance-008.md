@@ -1,35 +1,35 @@
-# Tính chi phí từ mức sử dụng thực tế và biểu giá của nhà cung cấp
+# Calculating Cost from Actual Usage and Provider Pricing
 
-Khi tích hợp mô hình AI vào ứng dụng Spring Boot, chi phí không chỉ phụ thuộc số request. Mỗi request có thể tiêu thụ lượng token đầu vào và đầu ra khác nhau; một số model tính giá riêng cho token đọc từ cache, token ghi vào cache, audio, ảnh hoặc reasoning. Một luồng có tool calling còn có thể thực hiện nhiều lần gọi model trước khi trả kết quả cuối cùng.
+When integrating AI models into a Spring Boot application, cost does not depend solely on request count. Each request can consume different amounts of input and output tokens; some models price cache-read tokens, cache-write tokens, audio, images, or reasoning tokens separately. A flow with tool calling can also perform multiple model calls before returning the final result.
 
-Spring AI cung cấp `ChatResponseMetadata` và `Usage` để đọc số liệu mà provider trả về. Kết hợp dữ liệu usage với biểu giá đúng model, đúng tier và đúng thời điểm, ứng dụng có thể tính chi phí theo request, người dùng, tenant, tác vụ và tháng. Phần quan trọng là chuẩn hóa usage theo cách tính tiền của từng provider, giữ lịch sử biểu giá và đối chiếu kết quả với hóa đơn thực tế.
+Spring AI provides `ChatResponseMetadata` and `Usage` to read the figures returned by the provider. Combining usage data with the pricing schedule for the exact model, tier, and effective date lets the application compute cost per request, user, tenant, task, and month. The key is normalizing usage to each provider's billing rules, preserving pricing history, and reconciling calculations against actual invoices.
 
-## 1. Những yếu tố tạo nên chi phí AI
+## 1. Factors That Make Up AI Cost
 
-Với API chat tính phí theo token, chi phí cơ bản thường gồm token đầu vào và token đầu ra:
+For token-billed chat APIs, base cost typically consists of input tokens and output tokens:
 
 \[
-\text{Chi phí token} =
-\frac{\text{Input tokens}}{1.000.000}\times\text{Giá input/MTok}
-+\frac{\text{Output tokens}}{1.000.000}\times\text{Giá output/MTok}
+\text{Token cost} =
+\frac{\text{Input tokens}}{1,000,000}\times\text{Input price/MTok}
++\frac{\text{Output tokens}}{1,000,000}\times\text{Output price/MTok}
 \]
 
-Trong đó MTok là một triệu token. Tuy nhiên, biểu giá thực tế có thể chia nhỏ hơn:
+Where MTok stands for one million tokens. However, actual pricing can break down further:
 
-- Input thông thường và input đọc từ prompt cache.
-- Token ghi mới vào cache, có thể có mức giá khác input thông thường.
-- Output token, đôi khi bao gồm reasoning/thinking token theo cách tính của provider.
-- Token theo modality như audio hoặc image.
-- Giá theo request, giây audio, ký tự TTS, ảnh tạo ra hoặc thao tác tool.
-- Phụ phí theo tier, context window, endpoint khu vực, tốc độ xử lý hoặc chế độ batch/priority.
+- Standard input and input read from prompt cache.
+- Tokens newly written to cache, which may have a different rate than standard input.
+- Output tokens, sometimes including reasoning/thinking tokens depending on the provider's billing rules.
+- Modality-specific tokens such as audio or image tokens.
+- Per-request fees, audio seconds, TTS characters, generated images, or tool invocation fees.
+- Surcharges by tier, context window, regional endpoint, processing speed, or batch/priority mode.
 
-Ngoài phí model, ứng dụng có thể trả thêm cho embedding, reranking, vector database, object storage, web search, tool bên ngoài, mạng và hạ tầng chạy ứng dụng. Vì vậy, cần phân biệt **chi phí API model** với **tổng chi phí vận hành tính năng AI**.
+Beyond model fees, the application may pay additionally for embeddings, reranking, vector databases, object storage, web search, external tools, networking, and application hosting infrastructure. Therefore, distinguish **model API cost** from **total operational cost of the AI feature**.
 
-## 2. Đọc usage thực tế từ Spring AI
+## 2. Reading Actual Usage from Spring AI
 
-Spring AI cung cấp `ChatResponseMetadata` trong `ChatResponse`. Metadata có thể chứa ID phản hồi, model, rate limit, prompt metadata và usage. `Usage` cung cấp số token prompt, completion, tổng token và native usage của provider.
+Spring AI provides `ChatResponseMetadata` on `ChatResponse`. Metadata can contain response ID, model, rate limit, prompt metadata, and usage. `Usage` exposes prompt tokens, completion tokens, total tokens, and provider-native usage.
 
-Khi dùng `ChatClient`, lấy `ChatResponse` bằng `.chatResponse()`:
+When using `ChatClient`, obtain `ChatResponse` via `.chatResponse()`:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -59,7 +59,7 @@ public class AiUsageService {
         Usage usage = metadata == null ? null : metadata.getUsage();
 
         if (usage == null) {
-            // Provider không trả usage chuẩn cho request này.
+            // Provider did not return standard usage for this request.
             return;
         }
 
@@ -72,133 +72,133 @@ public class AiUsageService {
         String model = metadata == null ? null : metadata.getModel();
         String responseId = metadata == null ? null : metadata.getId();
 
-        // Lưu các trường này vào usage ledger cùng request/task/tenant ID.
-        // Không ghi toàn bộ prompt hoặc response chỉ để tính chi phí.
+        // Store these fields in the usage ledger with request/task/tenant ID.
+        // Do not log entire prompts or responses just to compute cost.
     }
 }
 ```
 
-`promptTokens` là lượng token dùng để xử lý prompt; `completionTokens` là lượng token tạo ra cho phản hồi; `totalTokens` thường là tổng của hai nhóm. Các giá trị có thể không có nếu provider hoặc adapter không cung cấp usage. Hãy giữ trạng thái unavailable bằng `null` hoặc một trạng thái riêng, không tự đổi thành `0`, vì “không được báo cáo” khác với “không tiêu thụ”.
+`promptTokens` is the token count used to process the prompt; `completionTokens` is the token count generated for the response; `totalTokens` is usually the sum of the two groups. Values may be absent if the provider or adapter does not supply usage. Keep unavailable status as `null` or a dedicated state rather than converting it to `0`, because "unreported" differs from "zero consumed".
 
-### 2.1. Metadata usage và rate limit là hai khái niệm khác nhau
+### 2.1. Usage and Rate-Limit Metadata Are Different Concepts
 
-`Usage` mô tả lượng tài nguyên đã dùng trong request. `RateLimit` mô tả giới hạn và phần quota còn lại của tài khoản/provider, ví dụ số request hoặc token còn lại và thời điểm reset. Không dùng số quota còn lại để tính hóa đơn; dùng usage và biểu giá để tính chi phí.
+`Usage` describes the resources consumed by the request. `RateLimit` describes the account/provider's limits and remaining quota, such as remaining requests or tokens and reset timestamps. Never use remaining quota counts for billing; use usage and pricing schedules to calculate cost.
 
-Một số provider trả rate limit trong HTTP headers. Adapter Spring AI có thể ánh xạ các giá trị đó vào `ChatResponseMetadata.getRateLimit()`. Hỗ trợ phụ thuộc từng model implementation; nếu không có dữ liệu, Spring AI có thể trả `EmptyRateLimit` với accessor bằng zero. Cần phân biệt trường hợp này với quota thực tế bằng 0.
+Some providers return rate-limit info in HTTP headers. Spring AI adapters may map those values into `ChatResponseMetadata.getRateLimit()`. Support depends on each model implementation; when no data is available, Spring AI may return `EmptyRateLimit` with zero accessors. Distinguish this case from an actual remaining quota of 0.
 
-### 2.2. Usage trong streaming
+### 2.2. Usage in Streaming
 
-Với `.stream()`, metadata usage có thể chỉ xuất hiện ở chunk cuối hoặc phụ thuộc cách provider hỗ trợ usage trong streaming. Không cộng `completionTokens` của mọi chunk nếu các chunk không chứa usage độc lập. Hãy kiểm tra response cuối và tài liệu adapter; nếu provider không gửi usage trong stream, ghi trạng thái unavailable hoặc thực hiện một cơ chế đo lường được đánh dấu là ước tính. Không dùng số ký tự của các chunk thay cho token billing thực tế.
+With `.stream()`, usage metadata may appear only on the final chunk or depend on how the provider supports usage during streaming. Do not sum `completionTokens` across every chunk unless chunks carry independent incremental usage. Check the final response and adapter documentation; if the provider omits usage in streams, record an unavailable status or use a measurement mechanism explicitly marked as estimated. Never substitute chunk character counts for actual billing tokens.
 
-## 3. Cache token và cách chuẩn hóa usage
+## 3. Cache Tokens and Normalizing Usage
 
-Prompt caching có thể giảm chi phí khi một phần prompt lặp lại giữa các request. Tuy nhiên, cách provider biểu diễn token cache không hoàn toàn giống nhau:
+Prompt caching can lower costs when part of a prompt repeats across requests. However, providers represent cache tokens differently:
 
-| Provider | Ví dụ trường native | Cách tính thường gặp |
+| Provider | Example Native Fields | Common Billing Rule |
 |---|---|---|
-| OpenAI | `prompt_tokens`, `cached_tokens` trong prompt token details | Prompt token tổng có thể bao gồm cached token; tách cached token khỏi phần input tính giá thường |
-| Anthropic | `input_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens` | Input thường, cache read và cache write được báo thành các bucket riêng; tổng input gồm cả ba |
-| Google Gemini | `promptTokenCount`, `cachedContentTokenCount` và usage metadata khác | Đối chiếu tài liệu model/API để xác định cached token nằm trong tổng prompt hay được báo riêng |
+| OpenAI | `prompt_tokens`, `cached_tokens` in prompt token details | Total prompt tokens may include cached tokens; subtract cached tokens from standard-rate input |
+| Anthropic | `input_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens` | Standard input, cache read, and cache write are reported in separate buckets; total input is the sum of all three |
+| Google Gemini | `promptTokenCount`, `cachedContentTokenCount`, and other usage metadata | Consult model/API docs to confirm whether cached tokens are included in prompt total or reported separately |
 
-Spring AI 2.1 cung cấp các accessor thống nhất `Usage.getCacheReadInputTokens()` và `Usage.getCacheWriteInputTokens()` khi adapter hỗ trợ. Các phương thức này có thể trả `null` nếu provider không hỗ trợ hoặc request không có cache hit/write. Khi cần phân biệt hai trường hợp, kiểm tra native usage và tài liệu của adapter.
+Spring AI 2.1 provides unified accessors `Usage.getCacheReadInputTokens()` and `Usage.getCacheWriteInputTokens()` when supported by the adapter. These methods can return `null` if the provider does not support them or the request had no cache hit/write. When needing to distinguish the two cases, inspect native usage and adapter documentation.
 
-Không lấy `promptTokens` rồi cộng tiếp cache read/write một cách máy móc. Ở một số API, cache token đã nằm trong prompt total; ở API khác, trường input thông thường chỉ biểu diễn phần chưa cache. Nếu cộng sai, hệ thống có thể tính trùng token hoặc bỏ sót phí cache write.
+Do not mechanically take `promptTokens` and add cache read/write tokens on top. In some APIs, cache tokens are already included in the prompt total; in others, the standard input field represents only the uncached portion. Adding incorrectly can double-count tokens or omit cache write charges.
 
-### 3.1. Chuẩn hóa thành các bucket tính phí
+### 3.1. Normalizing into Billable Buckets
 
-Để dùng chung công thức, tạo một lớp adapter theo provider/model, chuyển usage native thành các bucket không chồng lặp:
+To share one formula, build a per-provider/model adapter layer that converts native usage into non-overlapping buckets:
 
-| Bucket chuẩn hóa | Ý nghĩa |
+| Normalized Bucket | Meaning |
 |---|---|
-| `uncachedInputTokens` | Input token tính theo giá input thông thường |
-| `cacheReadInputTokens` | Input token được đọc từ cache |
-| `cacheWriteInputTokens` | Input token được ghi mới vào cache |
-| `outputTokens` | Token đầu ra được tính phí theo biểu giá của model |
-| `audioInputUnits` / `audioOutputUnits` | Đơn vị audio nếu provider tính riêng theo token, giây hoặc phút |
-| `imageUnits` | Đơn vị ảnh hoặc token ảnh nếu có biểu giá riêng |
-| `toolRequests` | Số lượt gọi tool có phí riêng |
+| `uncachedInputTokens` | Input tokens billed at the standard input rate |
+| `cacheReadInputTokens` | Input tokens read from cache |
+| `cacheWriteInputTokens` | Input tokens newly written to cache |
+| `outputTokens` | Output tokens billed at the model's output rate |
+| `audioInputUnits` / `audioOutputUnits` | Audio units if the provider bills separately by token, second, or minute |
+| `imageUnits` | Image units or image tokens when priced separately |
+| `toolRequests` | Number of tool calls carrying separate charges |
 
-Các bucket token phải loại trừ nhau theo cách tính tiền của provider. Adapter cần hiểu liệu `promptTokens` đã bao gồm cached token hay chưa, cách tính cache creation, reasoning token, image/audio token và các trường đặc thù khác.
+Token buckets must be mutually exclusive according to the provider's billing rules. The adapter needs to know whether `promptTokens` already includes cached tokens, how cache creation is billed, and how reasoning, image/audio, and other specialized fields are accounted for.
 
-Ví dụ, nếu một API báo tổng prompt token 10.000 và trong đó có 4.000 cached token, bucket chuẩn hóa là 6.000 input thường và 4.000 cache read. Nếu một API khác báo 6.000 input thường, 4.000 cache read và 1.000 cache write riêng, giữ nguyên ba bucket đó. Không ép hai cấu trúc native thành cùng một phép trừ nếu định nghĩa trường khác nhau.
+For example, if one API reports 10,000 total prompt tokens including 4,000 cached tokens, the normalized buckets are 6,000 standard input and 4,000 cache read. If another API reports 6,000 standard input, 4,000 cache read, and 1,000 cache write separately, keep those three buckets as-is. Do not force two native schemas into the same subtraction if field definitions differ.
 
-### 3.2. Tool calling có thể tạo nhiều lần model call
+### 3.2. Tool Calling Can Produce Multiple Model Calls
 
-Một lượt hội thoại có tool calling có thể gồm: model phát tool call, ứng dụng thực thi tool, rồi model nhận kết quả tool và tạo câu trả lời. Vì thế, một thao tác người dùng có thể tiêu thụ token qua nhiều lần gọi model.
+A conversation turn with tool calling can involve: the model emitting a tool call, the application executing the tool, and then the model receiving the tool result and generating an answer. Thus, a single user action can consume tokens across multiple model calls.
 
-Trong Spring AI 2.1, `Usage` trên response của một luồng tool-calling nhiều bước được cộng dồn qua các model call trong exchange. `UsageCalculator` cộng các số liệu chuẩn và cache metrics. Tuy nhiên, native usage riêng của từng provider không thể merge; `getNativeUsage()` có thể trả `null` sau khi đã tổng hợp nhiều lần gọi.
+In Spring AI 2.1, `Usage` on the response of a multi-step tool-calling flow is accumulated across the model calls in the exchange. `UsageCalculator` sums standard counts and cache metrics. However, provider-specific native usage cannot be merged; `getNativeUsage()` may return `null` after aggregating multiple calls.
 
-Nếu mọi bước dùng cùng model và biểu giá, usage tổng hợp hữu ích để tính tổng chi phí token. Nếu workflow có thể đổi model/provider giữa các bước, hãy ghi nhận từng model call riêng cùng model ID, provider ID và price card tương ứng. Đừng áp một biểu giá duy nhất lên tổng token của nhiều model khác nhau.
+If every step uses the same model and pricing, aggregated usage is helpful for computing total token cost. If a workflow can switch models/providers between steps, record each model call individually along with its model ID, provider ID, and corresponding price card. Never apply a single price schedule to the summed tokens of different models.
 
-## 4. Đọc biểu giá đúng model và đúng điều kiện tính phí
+## 4. Reading Pricing for the Exact Model and Billing Conditions
 
-Biểu giá của provider thường được công bố theo một triệu token hoặc đơn vị riêng. Trước khi tính, cần xác định đủ các thuộc tính:
+Provider pricing is usually published per one million tokens or per specific unit. Before calculating, identify all relevant attributes:
 
-- Provider và model ID thực tế được gọi.
-- API/endpoint đang dùng, vì cùng nhà cung cấp có thể có nhiều API và cách tính khác nhau.
-- Tier xử lý: standard, batch, flex, priority hoặc tier đã thỏa thuận.
-- Context window hoặc ngưỡng độ dài prompt nếu giá thay đổi theo kích thước context.
-- Khu vực xử lý và endpoint global/regional.
-- Input, output, cache read, cache write và modality-specific rates.
-- Thời điểm hiệu lực của biểu giá.
-- Đơn vị tiền tệ, thuế, chiết khấu, credit hoặc điều chỉnh theo hợp đồng.
+- Exact provider and model ID invoked.
+- API/endpoint used, since the same provider can offer multiple APIs with different billing.
+- Processing tier: standard, batch, flex, priority, or negotiated tier.
+- Context window or prompt length threshold if pricing changes with context size.
+- Processing region and global vs. regional endpoint.
+- Input, output, cache read, cache write, and modality-specific rates.
+- Effective date window of the pricing schedule.
+- Currency, taxes, discounts, credits, or contractual adjustments.
 
-Không nên hard-code giá trong service Java. Hãy lưu biểu giá trong cấu hình hoặc bảng dữ liệu có version và `effectiveFrom`/`effectiveTo`. Mỗi usage record phải tham chiếu đến price card được dùng để tính, để có thể giải thích hóa đơn lịch sử sau khi provider đổi giá.
+Do not hard-code prices inside Java services. Store pricing in versioned configuration or database tables with `effectiveFrom`/`effectiveTo`. Every usage record should reference the exact price card used for calculation so historical bills remain explainable after provider price changes.
 
-### 4.1. Price card nên lưu những trường nào?
+### 4.1. Fields to Store in a Price Card
 
-Một price card tối thiểu có thể chứa:
+A minimal price card can contain:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | `providerId` | `openai`, `anthropic`, `google` |
-| `modelId` | Model ID chính xác từ cấu hình/response |
+| `modelId` | Exact model ID from configuration/response |
 | `apiType` | Chat Completions, Responses, Messages, Gemini API |
 | `serviceTier` | `standard`, `batch`, `priority` |
-| `region` | `global`, `us`, hoặc region cụ thể |
-| `contextBand` | Nhóm độ dài context áp dụng biểu giá |
-| `inputPricePerMillion` | Giá input thường / 1M token |
-| `cacheReadPricePerMillion` | Giá cache read / 1M token |
-| `cacheWritePricePerMillion` | Giá cache write / 1M token |
-| `outputPricePerMillion` | Giá output / 1M token |
+| `region` | `global`, `us`, or a specific region |
+| `contextBand` | Context length tier governing pricing |
+| `inputPricePerMillion` | Standard input price / 1M tokens |
+| `cacheReadPricePerMillion` | Cache read price / 1M tokens |
+| `cacheWritePricePerMillion` | Cache write price / 1M tokens |
+| `outputPricePerMillion` | Output price / 1M tokens |
 | `currency` | `USD` |
-| `effectiveFrom`, `effectiveTo` | Khoảng thời gian biểu giá có hiệu lực |
-| `sourceUrl`, `retrievedAt` | URL nguồn và thời điểm cập nhật |
+| `effectiveFrom`, `effectiveTo` | Time range when the pricing is effective |
+| `sourceUrl`, `retrievedAt` | Source URL and update timestamp |
 
-Với model đa phương thức hoặc dịch vụ có phí theo request/giây/ký tự, thêm rate card riêng cho từng đơn vị. Không gộp audio minute rate vào token rate nếu provider công bố cách tính khác.
+For multimodal models or services charged per request/second/character, add separate rate cards per unit. Never fold an audio-minute rate into a token rate if the provider publishes a different billing structure.
 
-### 4.2. Giá có thể thay đổi theo thời gian
+### 4.2. Prices Change Over Time
 
-Provider có thể cập nhật model, giảm giá, thay tier, bổ sung phí cache hoặc ngừng model cũ. Hãy xem biểu giá chính thức trước khi phát hành hoặc điều chỉnh ngân sách. Một số trang giá còn phân biệt giá theo endpoint khu vực, batch, context window hoặc tier xử lý.
+Providers can update models, cut prices, change tiers, add cache fees, or retire older models. Check official pricing before launching or adjusting budgets. Some pricing pages also differentiate rates by regional endpoint, batch mode, context window, or service tier.
 
-Không sao chép một con số từ bài blog, bài so sánh hoặc trang không chính thức vào hệ thống tính tiền. Lưu snapshot biểu giá chính thức cùng ngày hiệu lực; nếu hợp đồng doanh nghiệp có giá riêng, dùng hóa đơn hoặc rate card trong hợp đồng thay cho giá niêm yết công khai.
+Do not copy numbers from blog posts, comparison articles, or unofficial pages into your billing system. Store official pricing snapshots with effective dates; if an enterprise contract has custom pricing, use the contracted invoice or rate card rather than public list prices.
 
-## 5. Công thức tính chi phí token
+## 5. Token Cost Calculation Formula
 
-Sau khi usage được chuẩn hóa thành bucket không chồng lặp, công thức có thể biểu diễn như sau:
+Once usage is normalized into non-overlapping buckets, the formula can be written as:
 
 \[
 \begin{aligned}
-C_{token} = \frac{1}{1.000.000}(&U_iP_i + C_rP_r \\
+C_{token} = \frac{1}{1,000,000}(&U_iP_i + C_rP_r \\
 &+ C_wP_w + U_oP_o)
 \end{aligned}
 \]
 
-Trong đó:
+Where:
 
 - \(U_i\): uncached input tokens.
 - \(C_r\): cache read input tokens.
 - \(C_w\): cache write input tokens.
 - \(U_o\): output tokens.
-- \(P_i, P_r, P_w, P_o\): giá tương ứng cho một triệu token.
+- \(P_i, P_r, P_w, P_o\): corresponding prices per one million tokens.
 
-Nếu provider không hỗ trợ cache, các bucket cache bằng 0 và phần input được tính theo giá input thông thường. Nếu provider tính cache write bằng một bội số của giá input, có thể lưu giá cache write đã quy đổi trong price card hoặc lưu multiplier cùng rate card để tính nhất quán.
+If the provider does not support caching, cache buckets are 0 and input is billed at the standard input rate. If the provider bills cache writes as a multiplier of the input price, either store the converted cache-write rate in the price card or store the multiplier alongside the rate card for consistent calculation.
 
-## 6. Cài đặt bộ tính chi phí bằng BigDecimal
+## 6. Implementing the Cost Calculator with BigDecimal
 
-Không dùng `double` cho phép tính tiền vì sai số dấu phẩy động có thể tích lũy khi cộng hàng triệu request. Dùng `BigDecimal`, giữ độ chính xác trong quá trình tính và chỉ làm tròn ở bước hiển thị hoặc đối chiếu hóa đơn.
+Never use `double` for monetary calculations because floating-point errors accumulate across millions of requests. Use `BigDecimal`, preserve precision during calculation, and round only for display or invoice reconciliation.
 
-Ví dụ mô hình dữ liệu cho usage đã chuẩn hóa và biểu giá:
+Example data model for normalized usage and pricing:
 
 ```java
 import java.math.BigDecimal;
@@ -225,7 +225,7 @@ public record PriceCard(
 }
 ```
 
-Bộ tính:
+Calculator:
 
 ```java
 import java.math.BigDecimal;
@@ -248,13 +248,13 @@ public class TokenCostCalculator {
 
     private BigDecimal charge(long tokens, BigDecimal pricePerMillion) {
         if (tokens < 0) {
-            throw new IllegalArgumentException("Token count không được âm");
+            throw new IllegalArgumentException("Token count cannot be negative");
         }
         if (tokens == 0) {
             return BigDecimal.ZERO;
         }
         if (pricePerMillion == null) {
-            throw new IllegalStateException("Thiếu rate cho bucket có usage");
+            throw new IllegalStateException("Missing rate for bucket with usage");
         }
 
         return BigDecimal.valueOf(tokens)
@@ -264,256 +264,256 @@ public class TokenCostCalculator {
 }
 ```
 
-Đoạn code giả định mọi rate trong một `PriceCard` dùng cùng currency và cùng đơn vị giá trên một triệu token. Nếu bucket không được provider hỗ trợ, cấu hình rate tương ứng theo chính sách tính phí của provider; nếu usage thực tế xuất hiện mà không có rate, calculator dừng với lỗi thay vì âm thầm bỏ qua chi phí.
+This code assumes all rates in a `PriceCard` share the same currency and per-million-token unit. If a bucket is unsupported by a provider, configure its rate according to provider billing rules; if actual usage arrives without a rate, the calculator fails fast rather than silently dropping cost.
 
-Price card cần được chọn theo `providerId`, `modelId`, tier, region, context band và thời điểm request. Không lấy price card mới nhất để tính lại request lịch sử nếu giá đã thay đổi.
+Select the price card by `providerId`, `modelId`, tier, region, context band, and request timestamp. Never use the latest price card to recalculate historical requests after prices have changed.
 
-## 7. Ví dụ tính chi phí cho một request
+## 7. Example Cost Calculation for One Request
 
-Giả sử một price card minh họa có các rate giả định sau. Đây là số liệu dùng để thực hành phép tính, không phải biểu giá của một provider cụ thể:
+Suppose an illustrative price card has the following hypothetical rates. These numbers are for practicing the calculation, not an actual provider's pricing:
 
-| Bucket | Usage | Rate giả định / 1M token | Chi phí |
+| Bucket | Usage | Hypothetical Rate / 1M Tokens | Cost |
 |---|---:|---:|---:|
-| Input chưa cache | 12.000 | 2,00 USD | 0,0240 USD |
-| Cache read | 8.000 | 0,20 USD | 0,0016 USD |
-| Cache write | 1.000 | 2,50 USD | 0,0025 USD |
-| Output | 1.500 | 10,00 USD | 0,0150 USD |
-| **Tổng** | **22.500** | — | **0,0431 USD** |
+| Uncached input | 12,000 | 2.00 USD | 0.0240 USD |
+| Cache read | 8,000 | 0.20 USD | 0.0016 USD |
+| Cache write | 1,000 | 2.50 USD | 0.0025 USD |
+| Output | 1,500 | 10.00 USD | 0.0150 USD |
+| **Total** | **22,500** | — | **0.0431 USD** |
 
-Phép tính:
+Calculation:
 
 \[
-C = \frac{12.000\times2 + 8.000\times0,2 + 1.000\times2,5 + 1.500\times10}{1.000.000}
-= 0,0431\text{ USD}
+C = \frac{12,000\times2 + 8,000\times0.2 + 1,000\times2.5 + 1,500\times10}{1,000,000}
+= 0.0431\text{ USD}
 \]
 
-Tổng token được xử lý ở ví dụ là 22.500, nhưng chi phí không thể tính bằng cách nhân 22.500 với một rate duy nhất vì các bucket có mức giá khác nhau.
+The example processes 22,500 total tokens, but cost cannot be computed by multiplying 22,500 by a single rate because each bucket has a different price.
 
-## 8. Tính chi phí cho toàn bộ workflow
+## 8. Calculating Cost Across an Entire Workflow
 
-Chi phí của một thao tác người dùng có thể gồm nhiều dòng:
+The cost of a single user action can span multiple line items:
 
 ```text
-Một thao tác hỗ trợ khách hàng
-  ├─ Chat model: phân loại yêu cầu
-  ├─ Embedding: vector hóa câu hỏi
-  ├─ Vector search: truy xuất tài liệu
-  ├─ Chat model: tạo câu trả lời
-  ├─ Tool: tra cứu đơn hàng qua API nội bộ/bên ngoài
-  ├─ Chat model: tổng hợp kết quả tool
-  └─ TTS: đọc câu trả lời thành audio (nếu người dùng chọn)
+One customer support interaction
+  ├─ Chat model: classify the request
+  ├─ Embedding: vectorize the question
+  ├─ Vector search: retrieve documents
+  ├─ Chat model: draft the answer
+  ├─ Tool: look up order via internal/external API
+  ├─ Chat model: synthesize tool output
+  └─ TTS: read the answer as audio (if selected by user)
 ```
 
-Tổng chi phí workflow:
+Total workflow cost:
 
 \[
 C_{workflow}=\sum C_{model\ calls}+C_{embedding}+C_{rerank}
 +C_{tools}+C_{media}+C_{storage}+C_{infrastructure}
 \]
 
-Một số dịch vụ tính phí theo request hoặc thời lượng thay vì token. Ví dụ, web search có thể tính theo số lượt tìm kiếm; TTS có thể tính theo ký tự, token hoặc đơn vị audio; image generation có thể tính theo kích thước và chất lượng ảnh. Hãy lưu các loại usage riêng và dùng đúng rate card của dịch vụ đó.
+Some services bill per request or duration rather than tokens. For example, web search may bill per search call; TTS may bill per character, token, or audio unit; image generation may bill by image resolution and quality. Store those usage types separately and apply each service's dedicated rate card.
 
-### 8.1. Tính cả retry và fallback
+### 8.1. Include Retries and Fallbacks
 
-Nếu request đầu tiên timeout sau khi provider đã xử lý và tính phí, rồi ứng dụng retry hoặc chuyển sang provider phụ, chi phí có thể phát sinh ở nhiều lần gọi. Không chỉ lưu lần gọi cuối cùng.
+If the first request times out after the provider already processed and billed it, and the application retries or fails over to a secondary provider, costs can accrue across multiple calls. Do not store only the final call.
 
-Mỗi model invocation nên có:
+Every model invocation should record:
 
-- `requestId` và `workflowId` để liên kết các lần gọi.
-- `providerId`, `modelId`, endpoint và service tier.
-- Số lần thử, nguyên nhân retry/fallback và trạng thái kết quả.
-- Usage, price card version và chi phí tính được.
-- `tenantId`, `userId` hoặc `taskType` theo chính sách phân quyền dữ liệu.
+- `requestId` and `workflowId` to correlate calls.
+- `providerId`, `modelId`, endpoint, and service tier.
+- Attempt number, retry/fallback reason, and result status.
+- Usage, price card version, and computed cost.
+- `tenantId`, `userId`, or `taskType` per data authorization policies.
 
-Tính tổng chi phí workflow bằng cách cộng tất cả invocation, bao gồm cả lần gọi lỗi nhưng provider vẫn báo usage. Nếu provider không trả usage cho request lỗi, ghi nhận là chưa xác định và đối chiếu invoice thay vì gán chi phí bằng zero.
+Compute total workflow cost by summing all invocations, including failed attempts for which the provider still reported usage. If the provider omits usage on a failed request, mark it as undetermined and reconcile against the invoice instead of assigning zero cost.
 
-### 8.2. Cost per successful task
+### 8.2. Cost per Successful Task
 
-Chi phí trên một request không nói lên hiệu quả cuối cùng nếu một số request thất bại hoặc phải chạy lại. Một metric hữu ích là:
+Cost per request does not reflect final efficiency if some requests fail or must be re-run. A useful metric is:
 
 \[
 \text{Cost per successful task}=
-\frac{\text{Tổng chi phí của các lần thử}}{\text{Số tác vụ hoàn thành đạt yêu cầu}}
+\frac{\text{Total cost of all attempts}}{\text{Number of successfully completed tasks}}
 \]
 
-Ví dụ, model A có chi phí 0,02 USD mỗi lần gọi nhưng chỉ 80% tác vụ đạt yêu cầu. Model B có chi phí 0,025 USD mỗi lần gọi nhưng đạt 98%. Nếu phải gọi lại hoặc nhờ nhân viên sửa, model rẻ hơn trên mỗi request có thể đắt hơn trên mỗi tác vụ thành công.
+For example, Model A costs 0.02 USD per call but succeeds on only 80% of tasks. Model B costs 0.025 USD per call and succeeds on 98%. When factoring in retries or human corrections, the cheaper per-request model can be more expensive per successful task.
 
-## 9. Tổng hợp chi phí theo ngày, tháng, user và tenant
+## 9. Aggregating Cost by Day, Month, User, and Tenant
 
-Một usage ledger có thể lưu một bản ghi cho mỗi model invocation:
+A usage ledger can store one record per model invocation:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| `occurredAt` | Thời điểm phát sinh usage |
-| `workflowId` / `requestId` | Liên kết các bước trong một thao tác |
-| `providerId` / `modelId` | Chọn đúng biểu giá |
-| `priceCardId` | Giữ phiên bản biểu giá đã dùng |
-| `promptTokens`, `completionTokens` | Usage chuẩn Spring AI |
-| `cacheReadTokens`, `cacheWriteTokens` | Usage cache nếu có |
-| `billableUsage` | Các bucket không chồng lặp sau chuẩn hóa |
-| `costAmount`, `currency` | Chi phí đã tính |
-| `tenantId`, `taskType` | Phân bổ chi phí theo phạm vi nghiệp vụ |
-| `status`, `attempt` | Thành công, lỗi, retry hoặc fallback |
+| `occurredAt` | Timestamp when usage occurred |
+| `workflowId` / `requestId` | Links steps within one operation |
+| `providerId` / `modelId` | Selects the right pricing schedule |
+| `priceCardId` | Preserves the pricing version applied |
+| `promptTokens`, `completionTokens` | Standard Spring AI usage |
+| `cacheReadTokens`, `cacheWriteTokens` | Cache usage, if any |
+| `billableUsage` | Non-overlapping buckets after normalization |
+| `costAmount`, `currency` | Calculated cost |
+| `tenantId`, `taskType` | Allocates cost by business scope |
+| `status`, `attempt` | Success, error, retry, or fallback |
 
-Từ ledger, có thể tổng hợp:
+From the ledger, you can aggregate:
 
-- Chi phí theo model/provider và service tier.
-- Chi phí theo ngày, tuần, tháng và billing period.
-- Chi phí theo user, tenant, tính năng hoặc loại tác vụ.
-- Input/output/cache ratio và token trung bình mỗi request.
-- Chi phí retry/fallback và chi phí cho request lỗi.
-- Chi phí trên tác vụ thành công.
-- Top workflow tiêu thụ nhiều token hoặc chi phí bất thường.
+- Cost by model/provider and service tier.
+- Cost by day, week, month, and billing period.
+- Cost by user, tenant, feature, or task type.
+- Input/output/cache ratios and average tokens per request.
+- Retry/fallback cost and cost of failed requests.
+- Cost per successful task.
+- Top workflows consuming high tokens or abnormal cost.
 
-Khi tính tổng, nhóm theo currency trước. Chỉ cộng USD với USD hoặc VND với VND sau khi quy đổi theo tỷ giá đã ghi nhận. Lưu tỷ giá, nguồn và ngày quy đổi để báo cáo có thể tái hiện.
+When summing, group by currency first. Only add USD to USD, or VND to VND after converting at a recorded exchange rate. Store the exchange rate, source, and conversion date so reports remain reproducible.
 
-## 10. Ước tính ngân sách theo lưu lượng thực tế
+## 10. Estimating Budgets from Real Traffic
 
-Để dự báo ngân sách tháng, cần dữ liệu usage thực tế theo từng loại tác vụ. Một mô hình đơn giản:
+To forecast monthly budgets, you need actual usage data by task type. A simple model:
 
 \[
 \text{Monthly cost} = \sum_{t=1}^{n}
 \text{Requests}_t\times\text{Average cost per request}_t
 \]
 
-Trong đó mỗi nhóm tác vụ có thể dùng model, prompt và độ dài output khác nhau. Ví dụ:
+Where each task group may use different models, prompts, and output lengths. Example:
 
-| Tác vụ | Request/tháng | Chi phí trung bình/request | Chi phí tháng |
+| Task | Requests/Month | Avg Cost/Request | Monthly Cost |
 |---|---:|---:|---:|
-| Phân loại ticket | 100.000 | 0,0008 USD | 80 USD |
-| Hỏi đáp RAG | 40.000 | 0,012 USD | 480 USD |
-| Phân tích tài liệu | 5.000 | 0,08 USD | 400 USD |
-| Tạo audio | 2.000 | 0,025 USD | 50 USD |
-| **Tổng** | **147.000** | — | **1.010 USD** |
+| Ticket classification | 100,000 | 0.0008 USD | 80 USD |
+| RAG Q&A | 40,000 | 0.012 USD | 480 USD |
+| Document analysis | 5,000 | 0.08 USD | 400 USD |
+| Audio generation | 2,000 | 0.025 USD | 50 USD |
+| **Total** | **147,000** | — | **1,010 USD** |
 
-Các con số trên chỉ minh họa cách lập ngân sách. Khi có dữ liệu, dùng phân phối thực tế và xem cả p50/p95 token, không chỉ trung bình. Một số request dài hiếm gặp có thể chiếm phần lớn chi phí.
+These numbers only illustrate budget modeling. Once data is available, use actual distributions and examine p50/p95 tokens, not just averages. A handful of rare long requests can account for most of the spend.
 
-Để lập forecast đáng tin cậy:
+To build reliable forecasts:
 
-1. Thu thập usage ít nhất qua một chu kỳ tải đại diện.
-2. Phân nhóm theo model, task type, tenant và modality.
-3. Tính chi phí trung bình, p50, p95 và tỷ lệ retry.
-4. Nhân với volume dự kiến, tính cả mùa vụ và tăng trưởng.
-5. Tạo kịch bản thấp/cơ sở/cao cho token length và request volume.
-6. Đặt ngân sách cảnh báo và hard limit theo tenant/tính năng nếu cần.
-7. So sánh forecast với hóa đơn thực tế để hiệu chỉnh.
+1. Collect usage across at least one representative traffic cycle.
+2. Group by model, task type, tenant, and modality.
+3. Calculate mean, p50, p95 costs, and retry rates.
+4. Multiply by projected volume, accounting for seasonality and growth.
+5. Build low/base/high scenarios for token lengths and request volumes.
+6. Set alert thresholds and hard caps per tenant/feature if needed.
+7. Compare forecasts against actual invoices to calibrate.
 
-## 11. Theo dõi và đối chiếu với hóa đơn provider
+## 11. Monitoring and Reconciling Against Provider Invoices
 
-Usage từ API giúp ứng dụng ước tính chi phí theo từng request. Hóa đơn provider mới là nguồn đối chiếu cuối cùng, vì có thể có discount, credit, batch pricing, regional uplift, phí theo công cụ hoặc điều chỉnh hợp đồng.
+API usage lets the application estimate cost per request. Provider invoices remain the final source of truth because they may include discounts, credits, batch pricing, regional uplifts, tool fees, or contractual adjustments.
 
-Quy trình đối chiếu nên gồm:
+A reconciliation workflow should include:
 
-1. Tổng hợp usage ledger theo provider, project, model và billing period.
-2. Tính lại chi phí bằng price card có hiệu lực tại thời điểm request.
-3. Lấy invoice/export usage từ trang quản trị provider.
-4. So sánh số token, model, tier, region và khoản phí ngoài token.
-5. Tìm request thiếu usage, retry chưa được ghi hoặc model alias đã đổi.
-6. Ghi nhận chênh lệch, nguyên nhân và điều chỉnh có audit trail.
+1. Aggregate the usage ledger by provider, project, model, and billing period.
+2. Recompute cost using the price card effective at each request's timestamp.
+3. Pull invoice/usage exports from the provider console.
+4. Compare token counts, models, tiers, regions, and non-token fees.
+5. Investigate requests missing usage, unrecorded retries, or changed model aliases.
+6. Document discrepancies, root causes, and adjustments with an audit trail.
 
-Không mong số liệu API và hóa đơn luôn bằng nhau tuyệt đối nếu provider có cách làm tròn, batch discount, credit hoặc khoản phí không xuất hiện trong response. Nhưng chênh lệch lớn phải được điều tra.
+Do not expect API figures and invoices to match to the last digit if the provider applies rounding rules, batch discounts, credits, or charges omitted from response metadata. Large discrepancies, however, must be investigated.
 
-## 12. Các lưu ý đặc biệt khi tính chi phí
+## 12. Special Considerations in Cost Calculation
 
-### 12.1. Reasoning/thinking tokens
+### 12.1. Reasoning/Thinking Tokens
 
-Một số model có token dành cho reasoning hoặc thinking. Tùy provider, chúng có thể được tính vào output token, hiển thị riêng trong native usage hoặc áp dụng cách tính riêng. Không tự cộng reasoning token vào `completionTokens` nếu chúng đã nằm trong đó. Đọc tài liệu model và native usage để tránh double-count.
+Some models have dedicated tokens for reasoning or thinking. Depending on the provider, they may be counted inside output tokens, surfaced separately in native usage, or billed differently. Never add reasoning tokens on top of `completionTokens` if they are already included. Read model docs and native usage to prevent double counting.
 
-### 12.2. Image và audio tokens
+### 12.2. Image and Audio Tokens
 
-Ảnh có thể được tính theo token ảnh, độ phân giải, số patch/crop hoặc đơn vị ảnh. Audio có thể được tính theo input/output audio token, giây/phút hoặc kết hợp với text token. Không dùng dung lượng file hoặc số ký tự làm thay thế cho usage mà provider trả về.
+Images may be billed by image tokens, resolution, patch/crop count, or image units. Audio may be billed by input/output audio tokens, seconds/minutes, or combined with text tokens. Do not substitute file size or character count for provider-reported usage.
 
-Nếu adapter không trả chi tiết modality, ghi rõ chi phí là ước tính hoặc lấy số liệu từ provider usage export. Không gán toàn bộ chi phí multimodal vào input text rate.
+If the adapter omits modality details, mark cost as estimated or pull figures from provider usage exports. Never assign all multimodal charges to the text input rate.
 
-### 12.3. Embedding và model phụ trợ
+### 12.3. Embeddings and Auxiliary Models
 
-Một request RAG thường gọi embedding model cho query; nếu tài liệu mới được ingest, còn có chi phí embedding cho các chunk tài liệu. Reranker có thể có biểu giá riêng. Nếu chỉ tính chat model, dashboard sẽ thấp hơn tổng chi phí AI thực tế.
+A RAG request typically calls an embedding model for the query; when new documents are ingested, there is also embedding cost for document chunks. Rerankers can have their own pricing schedules. Tracking only the chat model understates true AI cost.
 
-Ghi usage riêng cho embedding, reranking, moderation, transcription và TTS, cùng workflow ID để phân bổ về tính năng hoặc tenant.
+Record usage separately for embeddings, reranking, moderation, transcription, and TTS, linked by workflow ID for feature or tenant attribution.
 
-### 12.4. Cache application và prompt cache của provider
+### 12.4. Application Cache vs. Provider Prompt Cache
 
-Hai loại cache này khác nhau:
+These two cache types behave differently:
 
-- **Application response cache:** ứng dụng trả lại kết quả đã lưu mà không gọi model. Nếu cache hit thực sự không gọi provider, không phát sinh usage model mới cho lần đó.
-- **Provider prompt cache:** request vẫn gửi tới provider, nhưng một phần input token được đọc từ cache và có thể có mức giá thấp hơn.
+- **Application response cache:** the application returns a stored result without calling the model. When a cache hit genuinely skips the provider call, zero new model usage is incurred.
+- **Provider prompt cache:** the request is still sent to the provider, but a portion of input tokens is read from cache and may be billed at a lower rate.
 
-Không tính application cache hit như provider cache read. Cần ghi nhận cache hit ở tầng ứng dụng và cache read/write trong usage của provider riêng biệt.
+Do not record an application cache hit as a provider cache read. Track application-layer cache hits and provider-reported cache reads/writes separately.
 
-### 12.5. Tiền tệ, thuế và chiết khấu
+### 12.5. Currency, Taxes, and Discounts
 
-Provider thường công bố giá bằng USD nhưng hóa đơn có thể được quy đổi sang tiền tệ khác hoặc cộng thuế theo khu vực. Nếu báo cáo nội bộ bằng VND, giữ chi phí gốc, tỷ giá, ngày quy đổi và giá trị quy đổi. Không ghi đè số USD gốc bằng số đã quy đổi.
+Providers typically publish prices in USD, while invoices may be converted to another currency or include regional taxes. If internal reporting is in VND, keep the original cost, exchange rate, conversion date, and converted amount. Never overwrite the original USD figure with a converted number.
 
-## 13. Tối ưu chi phí dựa trên số liệu
+## 13. Data-Driven Cost Optimization
 
-Khi đã có usage ledger, có thể tối ưu dựa trên nguyên nhân cụ thể:
+Once you have a usage ledger, optimize based on specific drivers:
 
-- Rút gọn system prompt hoặc loại bỏ lịch sử không còn cần thiết.
-- Dùng prompt caching cho prefix dài và ổn định khi provider hỗ trợ.
-- Chọn model nhỏ hơn cho phân loại hoặc tác vụ đơn giản.
-- Giới hạn output token theo nhu cầu thực tế.
-- Dùng structured output chỉ với các trường cần thiết.
-- Rút gọn context RAG, loại bỏ đoạn trùng và cải thiện retrieval.
-- Chỉ gọi tool khi thực sự cần và giới hạn số vòng tool calling.
-- Dùng batch cho tác vụ không cần phản hồi tức thời nếu có giá ưu đãi.
-- Cache kết quả ở tầng ứng dụng cho dữ liệu có thể tái sử dụng và không nhạy cảm.
-- Giám sát retry/fallback để tránh chi phí tăng do lỗi hoặc timeout.
+- Shorten system prompts or drop obsolete conversation history.
+- Use prompt caching for long, stable prefixes when supported by the provider.
+- Route classification or simple tasks to smaller models.
+- Cap output tokens according to real product needs.
+- Use structured output with only required fields.
+- Trim RAG context, deduplicate passages, and improve retrieval precision.
+- Invoke tools only when genuinely needed and cap tool-calling rounds.
+- Use batch APIs for non-real-time workloads when discounted pricing applies.
+- Cache reusable, non-sensitive results at the application layer.
+- Monitor retries/fallbacks to eliminate cost spikes from errors or timeouts.
 
-Không tối ưu bằng cách giảm token đến mức làm chất lượng suy giảm. Theo dõi đồng thời cost per successful task, độ chính xác, tỷ lệ cần người xử lý và latency để chọn trade-off phù hợp.
+Never optimize by cutting tokens to the point where quality degrades. Track cost per successful task, accuracy, human escalation rate, and latency together to pick the right trade-offs.
 
-## 14. Bảo mật dữ liệu usage và cost ledger
+## 14. Securing Usage Data and Cost Ledgers
 
-Usage record có thể chứa tenant ID, model ID, thời điểm, request ID và metadata vận hành. Không nhất thiết lưu prompt hoặc response để tính chi phí. Nếu cần liên kết với nội dung, dùng ID tham chiếu có quyền truy cập kiểm soát.
+Usage records can include tenant ID, model ID, timestamp, request ID, and operational metadata. Storing full prompts or responses is unnecessary for cost calculation. If content linkage is required, store reference IDs protected by access controls.
 
-Các nguyên tắc:
+Principles:
 
-- Không log API key, authorization header hoặc raw payload nhạy cảm.
-- Giới hạn quyền đọc usage ledger và invoice export.
-- Tách dữ liệu theo tenant khi có yêu cầu phân vùng.
-- Lưu audit trail khi điều chỉnh price card hoặc chi phí lịch sử.
-- Đặt retention cho usage chi tiết và báo cáo tổng hợp.
-- Không cho client tự gửi `modelId`, `tenantId` hoặc price card ID để ghi nhận usage; backend phải xác định các giá trị đó.
+- Never log API keys, authorization headers, or sensitive raw payloads.
+- Restrict read access to usage ledgers and invoice exports.
+- Partition data by tenant when isolation is required.
+- Keep an audit trail for adjustments to price cards or historical costs.
+- Define retention policies for granular usage and summary reports.
+- Never let clients supply `modelId`, `tenantId`, or price card IDs for usage recording; the backend must determine those values.
 
-## 15. Kiểm thử bộ tính chi phí
+## 15. Testing the Cost Calculator
 
-Unit test cho calculator nên kiểm tra ít nhất:
+Unit tests for the calculator should cover at least:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Không có usage | Đánh dấu unavailable, không tính thành 0 nếu chưa xác minh |
-| Chỉ có input token | Tính theo input rate |
-| Chỉ có output token | Tính theo output rate |
-| Có cache read/write | Áp đúng rate cho từng bucket, không đếm trùng |
-| Token count bằng 0 | Chi phí bucket bằng 0 |
-| Token count âm | Từ chối dữ liệu usage sai |
-| Thiếu rate cho bucket có token | Báo lỗi cấu hình price card |
-| Biểu giá hết hiệu lực | Không dùng price card đó cho request mới |
-| Model/tier/region không khớp | Không chọn nhầm rate card |
-| Retry và tool loop | Cộng tất cả invocation, không chỉ response cuối |
-| Khác currency | Không cộng trực tiếp trước khi quy đổi |
-| Làm tròn | Giữ precision khi cộng, chỉ làm tròn ở bước trình bày/đối chiếu |
+| Missing usage | Mark unavailable; do not treat as 0 unless verified |
+| Input tokens only | Calculate at input rate |
+| Output tokens only | Calculate at output rate |
+| Cache read/write present | Apply exact rate to each bucket without double counting |
+| Token count equals 0 | Bucket cost equals 0 |
+| Negative token count | Reject invalid usage data |
+| Missing rate for non-zero bucket | Raise price card configuration error |
+| Expired pricing schedule | Do not apply that price card to new requests |
+| Model/tier/region mismatch | Never select the wrong rate card |
+| Retries and tool loops | Sum all invocations, not just the final response |
+| Mixed currencies | Never add directly without currency conversion |
+| Rounding | Keep full precision while summing; round only on display/reconciliation |
 
-Ngoài unit test, dùng fixture usage native từ từng provider để kiểm tra adapter chuẩn hóa. Khi provider đổi API response, test sẽ phát hiện bucket bị thiếu hoặc tính trùng. Đối chiếu định kỳ với invoice export là bước kiểm tra tích hợp quan trọng.
+Beyond unit tests, test normalization adapters using native usage fixtures from each provider. When a provider changes its API response, tests will catch missing or double-counted buckets. Periodic reconciliation against invoice exports is a vital integration check.
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-- [ ] Đã lấy usage từ `ChatResponseMetadata.getUsage()` khi provider cung cấp.
-- [ ] Đã lưu provider ID, model ID, request ID và workflow ID.
-- [ ] Đã phân biệt prompt token, completion token, total token và cache metrics.
-- [ ] Đã chuẩn hóa native usage thành các bucket tính phí không chồng lặp.
-- [ ] Đã xử lý usage null/unavailable mà không mặc định bằng zero.
-- [ ] Đã tính cumulative usage của tool-calling loop và retry/fallback.
-- [ ] Đã ghi từng invocation nếu workflow có thể dùng nhiều model hoặc provider.
-- [ ] Đã có price card theo model, API, tier, region, context band và effective date.
-- [ ] Đã dùng BigDecimal cho phép tính tiền.
-- [ ] Đã tính phí modality, tool, embedding, rerank và hạ tầng ngoài token khi có.
-- [ ] Đã tổng hợp theo request, workflow, user, tenant và billing period.
-- [ ] Đã lưu currency gốc, tỷ giá và ngày quy đổi nếu báo cáo VND.
-- [ ] Đã đối chiếu usage ledger với invoice/export của provider.
-- [ ] Đã kiểm thử cache, missing usage, retry, tool loop và biểu giá hết hiệu lực.
-- [ ] Đã bảo vệ usage ledger và không lưu payload nhạy cảm không cần thiết.
+- [ ] Retrieve usage from `ChatResponseMetadata.getUsage()` when provided by the provider.
+- [ ] Record provider ID, model ID, request ID, and workflow ID.
+- [ ] Separate prompt tokens, completion tokens, total tokens, and cache metrics.
+- [ ] Normalize native usage into non-overlapping billable buckets.
+- [ ] Handle null/unavailable usage without defaulting to zero.
+- [ ] Account for cumulative usage in tool-calling loops and retries/fallbacks.
+- [ ] Record each invocation individually when workflows can span multiple models or providers.
+- [ ] Maintain price cards by model, API, tier, region, context band, and effective date.
+- [ ] Use `BigDecimal` for monetary calculations.
+- [ ] Account for modality, tool, embedding, rerank, and non-token infrastructure fees when applicable.
+- [ ] Aggregate by request, workflow, user, tenant, and billing period.
+- [ ] Retain original currency, exchange rate, and conversion date if reporting in VND.
+- [ ] Reconcile the usage ledger against provider invoices/exports.
+- [ ] Test caching, missing usage, retries, tool loops, and expired price cards.
+- [ ] Secure the usage ledger and avoid storing unnecessary sensitive payloads.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference – Chat Response Metadata and Usage](https://docs.spring.io/spring-ai/reference/api/usage-handling.html)
 - [Spring AI Javadoc – Usage](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/metadata/Usage.html)
@@ -522,6 +522,6 @@ Ngoài unit test, dùng fixture usage native từ từng provider để kiểm t
 - [Anthropic Prompt Caching and Usage Fields](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
 - [Google Gemini API Pricing](https://ai.google.dev/gemini-api/docs/pricing)
 
-## Kết luận
+## Conclusion
 
-Để tính chi phí AI chính xác, hãy lấy usage thực tế từ Spring AI và response native của provider, chuẩn hóa thành các bucket tính phí không chồng lặp rồi áp biểu giá đúng model, tier, region và thời điểm. `ChatResponseMetadata` và `Usage` cung cấp số liệu chuẩn; native usage giúp xử lý cache, reasoning và modality khi cần. Lưu price card có hiệu lực theo thời gian, tính bằng `BigDecimal`, cộng toàn bộ model invocation trong workflow và đối chiếu định kỳ với hóa đơn. Nhờ đó, ứng dụng có thể biết chi phí theo request, tenant và tác vụ, dự báo ngân sách và tối ưu theo chi phí trên mỗi tác vụ thành công.
+To calculate AI costs accurately, extract actual usage from Spring AI and provider-native responses, normalize it into non-overlapping billable buckets, and apply pricing matching the exact model, tier, region, and timestamp. `ChatResponseMetadata` and `Usage` provide standard metrics; native usage handles caching, reasoning, and modalities when required. Version price cards by effective dates, compute with `BigDecimal`, sum all model invocations across workflows, and reconcile regularly against invoices. This enables applications to track costs by request, tenant, and task, forecast budgets, and optimize around cost per successful task.

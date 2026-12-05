@@ -1,54 +1,54 @@
-# Ghi đè mất thay đổi khi hai bên cập nhật cùng thuộc tính
+# Lost Updates When Two Sides Update the Same Attribute
 
-Một HTTP session có thể được dùng đồng thời bởi nhiều request. Người dùng mở hai tab, trình duyệt gửi request nền trong lúc người dùng bấm nút, hoặc một request dài chạy song song với request cập nhật giỏ hàng. Các request này có thể cùng đọc một giá trị thuộc tính session, tính toán trên bản dữ liệu đã đọc rồi ghi kết quả trở lại. Nếu cả hai cùng cập nhật một thuộc tính, thay đổi của request ghi sau có thể ghi đè kết quả của request trước. Đây là lỗi lost update.
+An HTTP session can be used concurrently by multiple requests. A user opens two tabs, the browser fires background requests while the user clicks a button, or a long-running request executes in parallel with a cart update request. These requests can read the same session attribute value, compute on the data they read, and write the result back. If both update the same attribute, the later write can overwrite the earlier request's result. This is a lost update.
 
-Spring Session lưu session trong kho dùng chung như Redis hoặc JDBC, nhờ đó nhiều instance có thể đọc cùng phiên. Việc chia sẻ kho dữ liệu không tự làm các thao tác đọc-sửa-ghi trở thành nguyên tử. `HttpSession`, `SessionRepository` và `SaveMode`/`FlushMode` không phải cơ chế khóa hay kiểm soát phiên bản cho mọi cập nhật nghiệp vụ. Khi hai request cùng sửa một thuộc tính, ứng dụng cần xác định cách hợp nhất, phát hiện xung đột hoặc chuyển dữ liệu quan trọng sang kho có transaction và concurrency control phù hợp.
+Spring Session stores sessions in a shared store such as Redis or JDBC so multiple instances can read the same session. Sharing a data store does not automatically make read-modify-write operations atomic. `HttpSession`, `SessionRepository`, and `SaveMode`/`FlushMode` are not locking or versioning mechanisms for arbitrary business updates. When two requests modify the same attribute, the application must decide how to merge, detect conflicts, or move critical data into a store with appropriate transactions and concurrency control.
 
-## 1. Lost update là gì?
+## 1. What Is a Lost Update?
 
-Lost update xảy ra khi hai thao tác cùng đọc một trạng thái ban đầu, mỗi thao tác tạo ra một trạng thái mới dựa trên bản cũ, rồi thao tác ghi sau thay thế kết quả của thao tác ghi trước. Cả hai request đều có thể trả thành công, nhưng một thay đổi không còn trong trạng thái cuối cùng.
+A lost update occurs when two operations both read an initial state, each produces a new state based on the old version, and the later write replaces the earlier write's result. Both requests may return success, yet one change disappears from the final state.
 
-Ví dụ thuộc tính `cart` trong session đang chứa hai sản phẩm. Hai request được gửi gần như đồng thời:
+For example, the `cart` attribute in the session contains one item. Two requests arrive almost simultaneously:
 
-1. Request A đọc giỏ hàng `{A}`.
-2. Request B cũng đọc giỏ hàng `{A}`.
-3. A thêm sản phẩm `B`, tạo `{A, B}` rồi lưu.
-4. B thêm sản phẩm `C` trên bản cũ, tạo `{A, C}` rồi lưu.
-5. Trạng thái cuối có thể là `{A, C}`; sản phẩm `B` do A thêm đã mất.
+1. Request A reads the cart `{A}`.
+2. Request B also reads the cart `{A}`.
+3. A adds product `B`, producing `{A, B}`, and saves.
+4. B adds product `C` on the stale state, producing `{A, C}`, and saves.
+5. The final state may be `{A, C}`; product `B` added by A is lost.
 
-Điều này có thể xảy ra dù request A và B được xử lý bởi hai thread khác nhau trong cùng JVM, hoặc hai instance khác nhau cùng dùng Redis/JDBC. Cùng một cookie session không đồng nghĩa các request được xử lý tuần tự.
+This can happen whether Request A and Request B are handled by two threads in the same JVM or by two different instances sharing Redis/JDBC. Having the same session cookie does not mean requests are processed sequentially.
 
-## 2. Mô hình read-modify-write
+## 2. The Read-Modify-Write Pattern
 
-Một thao tác cập nhật thuộc tính thường có ba bước:
+An attribute update typically consists of three steps:
 
 ```text
-READ     Đọc giá trị hiện tại từ session
-MODIFY   Tạo giá trị mới dựa trên giá trị đã đọc
-WRITE    Ghi giá trị mới trở lại session
+READ     Read the current value from the session
+MODIFY   Compute a new value based on the value read
+WRITE    Write the new value back to the session
 ```
 
-Nếu toàn bộ ba bước không được thực hiện như một thao tác nguyên tử, hai request có thể xen kẽ:
+If all three steps are not executed as a single atomic operation, two requests can interleave:
 
 ```mermaid
 sequenceDiagram
     participant A as Request A
     participant B as Request B
     participant S as Session repository
-    A->>S: Đọc cart = [A]
-    B->>S: Đọc cart = [A]
-    A->>A: Thêm B, thành [A, B]
-    B->>B: Thêm C, thành [A, C]
-    A->>S: Lưu [A, B]
-    B->>S: Lưu [A, C]
-    Note over S: Kết quả cuối có thể là [A, C]
+    A->>S: Read cart = [A]
+    B->>S: Read cart = [A]
+    A->>A: Add B, becomes [A, B]
+    B->>B: Add C, becomes [A, C]
+    A->>S: Save [A, B]
+    B->>S: Save [A, C]
+    Note over S: Final result may be [A, C]
 ```
 
-Đây là một cuộc đua theo thời gian (race condition). Thứ tự request được trình duyệt gửi, thứ tự thread được scheduler chạy và thứ tự lệnh tới Redis/database có thể khác nhau. Không nên dựa vào việc request đến trước sẽ luôn ghi trước.
+This is a timing race condition. The order in which the browser sends requests, the order threads are scheduled, and the order commands reach Redis/the database can all vary. Never rely on the earlier request always writing first.
 
-## 3. Ví dụ lost update với thuộc tính số đếm
+## 3. Lost Update Example with a Counter Attribute
 
-Giả sử session lưu số lượng mặt hàng đã chọn:
+Suppose the session stores the selected item count:
 
 ```java
 @PostMapping("/cart/increment")
@@ -63,9 +63,9 @@ public String increment(HttpSession session) {
 }
 ```
 
-Nếu hai request cùng đọc `quantity = 4`, cả hai đều tính `5` và cùng ghi `5`. Người dùng gửi hai thao tác tăng nhưng kết quả chỉ tăng một đơn vị. Đây là lỗi read-modify-write; việc `setAttribute` được gọi ở cả hai request không làm phép cộng trở thành nguyên tử.
+If two requests both read `quantity = 4`, both compute `5` and both write `5`. The user sent two increment actions, but the result increases by only one. This is a read-modify-write bug; calling `setAttribute` in both requests does not make the addition atomic.
 
-Một lỗi tương tự xảy ra với object mutable:
+A similar bug happens with mutable objects:
 
 ```java
 Cart cart = (Cart) session.getAttribute("cart");
@@ -73,53 +73,53 @@ cart.add(productId);
 session.setAttribute("cart", cart);
 ```
 
-Việc gọi lại `setAttribute` giúp Spring Session nhận biết thuộc tính cần lưu trong các save mode theo dõi thao tác set. Tuy nhiên, nếu hai request đang giữ hai bản `Cart` khác nhau, `setAttribute` chỉ ghi object của request hiện tại. Nó không tự hợp nhất các sản phẩm được thêm ở request còn lại.
+Calling `setAttribute` again helps Spring Session detect that the attribute needs saving in save modes that track set calls. However, if two requests hold two separate `Cart` instances, `setAttribute` only writes the current request's object. It does not automatically merge items added in the other request.
 
-## 4. Vì sao session dùng chung không ngăn được lost update?
+## 4. Why Does a Shared Session Not Prevent Lost Updates?
 
-Redis hoặc JDBC giúp các instance nhìn thấy cùng dữ liệu session. Chúng giải quyết vấn đề chia sẻ trạng thái qua nhiều process, nhưng không tự tạo một transaction bao trùm cả chuỗi `getAttribute` → tính toán trong Java → `setAttribute`.
+Redis or JDBC allows instances to see the same session data. They solve sharing state across multiple processes, but they do not automatically create a transaction spanning the entire `getAttribute` → Java computation → `setAttribute` sequence.
 
-Một request có thể tải session vào bộ nhớ, sửa object cục bộ rồi lưu về repository khi kết thúc request. Một request khác có thể tải cùng session trước khi lần lưu đầu hoàn tất. Nếu cả hai cùng ghi cùng thuộc tính, giá trị được lưu sau có thể thay thế giá trị trước. Chi tiết cập nhật theo attribute, thời điểm flush và câu lệnh lưu phụ thuộc repository cùng phiên bản Spring Session; không nên giả định mọi backend đều có cùng biểu hiện ở cấp câu lệnh.
+One request can load the session into memory, modify local objects, and save back to the repository when the request finishes. Another request can load the same session before the first save completes. If both write the same attribute, the value saved later can replace the earlier value. Details of per-attribute updates, flush timing, and save statements depend on the repository and Spring Session version; do not assume every backend behaves identically at the command level.
 
-Điều cần ghi nhớ:
+Key points to remember:
 
-- Kho dùng chung không đồng nghĩa với thao tác read-modify-write nguyên tử.
-- Session ID giống nhau không có nghĩa các request được khóa theo session.
-- Servlet container không bảo đảm tự đồng bộ mọi thao tác trên object mutable bên trong session.
-- Repository có thể lưu các thuộc tính được đánh dấu thay đổi, nhưng không biết cách hợp nhất hai object nghiệp vụ.
-- Kết quả phụ thuộc thứ tự lưu, save/flush mode, transaction và implementation; cần kiểm thử backend thật.
+- A shared store does not imply atomic read-modify-write operations.
+- The same session ID does not mean requests are locked per session.
+- The Servlet container does not guarantee automatic synchronization for all operations on mutable objects inside the session.
+- A repository can persist attributes marked as changed, but it does not know how to merge two business objects.
+- The outcome depends on save order, save/flush mode, transactions, and implementation; test against the real backend.
 
-## 5. SaveMode và FlushMode không phải concurrency control
+## 5. SaveMode and FlushMode Are Not Concurrency Control
 
-Spring Session có các chính sách quyết định thuộc tính nào được ghi và thời điểm ghi. Chúng ảnh hưởng dirty tracking và I/O, nhưng không cung cấp optimistic locking hoặc merge semantics cho hai request đồng thời.
+Spring Session provides policies governing which attributes are written and when. They affect dirty tracking and I/O, not optimistic locking or merge semantics for concurrent requests.
 
-| Cấu hình | Mục đích | Không bảo đảm điều gì? |
+| Configuration | Purpose | What It Does Not Guarantee |
 | --- | --- | --- |
-| `SaveMode.ON_SET_ATTRIBUTE` | Lưu thuộc tính được đặt qua `setAttribute` | Không phát hiện hoặc hợp nhất hai giá trị cùng được set |
-| `SaveMode.ON_GET_ATTRIBUTE` | Đưa thuộc tính đã đọc vào phạm vi cần lưu theo semantics của implementation | Không khóa thuộc tính giữa các request; có thể làm nhiều request ghi lại cùng dữ liệu |
-| `SaveMode.ALWAYS` | Lưu mọi thuộc tính khi session được lưu | Không ngăn request cũ ghi đè trạng thái mới |
-| `FlushMode.ON_SAVE` | Ghi các thay đổi tại bước save, thường cuối request | Không làm toàn bộ request thành transaction nguyên tử |
-| `FlushMode.IMMEDIATE` | Ghi sớm khi repository nhận biết thay đổi | Không biến `list.add()` hoặc `count + 1` thành thao tác atomic |
+| `SaveMode.ON_SET_ATTRIBUTE` | Saves attributes set via `setAttribute` | Does not detect or merge two concurrently set values |
+| `SaveMode.ON_GET_ATTRIBUTE` | Includes read attributes in save scope per implementation semantics | Does not lock attributes across requests; may cause multiple requests to rewrite the same data |
+| `SaveMode.ALWAYS` | Saves all attributes whenever the session is saved | Does not prevent a stale request from overwriting newer state |
+| `FlushMode.ON_SAVE` | Writes changes at the save step, typically end of request | Does not turn the entire request into an atomic transaction |
+| `FlushMode.IMMEDIATE` | Writes eagerly when the repository detects a change | Does not make `list.add()` or `count + 1` atomic |
 
-Ví dụ, chuyển từ `ON_SET_ATTRIBUTE` sang `ALWAYS` có thể khiến nhiều thuộc tính được serialize và ghi nhiều hơn. Điều đó không giải quyết lost update; request B vẫn có thể lưu snapshot cũ sau request A. Tương tự, `IMMEDIATE` thay đổi thời điểm ghi nhưng không đảm bảo request khác không đọc trạng thái cũ trước đó.
+For example, switching from `ON_SET_ATTRIBUTE` to `ALWAYS` may serialize and write more attributes. That does not solve lost updates; Request B can still save a stale snapshot after Request A. Likewise, `IMMEDIATE` changes write timing but does not prevent another request from having read stale state earlier.
 
-Chọn save/flush mode theo nhu cầu lưu trữ và hiệu năng. Giải quyết đồng thời phải được thiết kế riêng bằng cập nhật nguyên tử, version check, khóa phân tán hoặc transaction ở tầng dữ liệu nghiệp vụ.
+Choose save/flush modes based on storage and performance requirements. Concurrency must be designed separately using atomic updates, version checks, distributed locks, or transactions at the business data layer.
 
-## 6. Không nên coi HttpSession là kho giao dịch
+## 6. Do Not Treat HttpSession as a Transactional Store
 
-Session phù hợp để giữ trạng thái điều hướng và dữ liệu tạm giữa các request, chẳng hạn tab hiện tại, lựa chọn giao diện, mã wizard hoặc một số thông tin nhỏ của giỏ hàng. Nó không phải database transaction manager.
+Sessions are suited for navigation state and ephemeral data across requests, such as the active tab, UI preference, wizard ID, or minor cart hints. They are not a database transaction manager.
 
-Không nên đặt logic quan trọng như tồn kho, số dư, điểm thưởng, số lần sử dụng mã giảm giá, trạng thái phê duyệt hoặc thanh toán trong một object session rồi kỳ vọng cập nhật đồng thời luôn chính xác. Các dữ liệu này cần ràng buộc nhất quán, transaction và audit ở tầng database/service.
+Do not place critical logic such as inventory, account balance, reward points, coupon usage counts, approval status, or payment state inside a session object and expect concurrent updates to stay accurate. Such data requires consistency constraints, transactions, and auditing at the database/service layer.
 
-Một cách thiết kế thường tốt hơn:
+A generally better design:
 
-- Session lưu `cartId`, `draftId` hoặc định danh nghiệp vụ nhỏ.
-- Database lưu trạng thái giỏ hàng/draft thực tế.
-- Service thực hiện cập nhật trong transaction.
-- Database dùng optimistic locking, pessimistic locking hoặc câu lệnh atomic phù hợp.
-- Session chỉ phản ánh lựa chọn giao diện hoặc cache tạm, có thể tải lại từ nguồn dữ liệu chính.
+- The session stores `cartId`, `draftId`, or a small business identifier.
+- The database stores the actual cart/draft state.
+- The service performs updates inside a transaction.
+- The database uses optimistic locking, pessimistic locking, or appropriate atomic statements.
+- The session only reflects UI choices or temporary cache that can be reloaded from the primary data source.
 
-Ví dụ, thay vì lưu toàn bộ giỏ hàng trong session, lưu `cartId`:
+For example, instead of storing the entire cart in the session, store `cartId`:
 
 ```java
 @PostMapping("/cart/items")
@@ -130,11 +130,11 @@ public Mono<Void> addItem(HttpSession session,
 }
 ```
 
-Đây chỉ là ví dụ minh họa tầng controller; nếu ứng dụng là Servlet MVC thì service thường trả kiểu đồng bộ hoặc được tích hợp theo cách phù hợp. Ý chính là thao tác cập nhật dữ liệu giỏ hàng được chuyển tới service/database có concurrency control, không thực hiện bằng read-modify-write trên object session. Trong ứng dụng reactive, không trộn `HttpSession` Servlet với WebFlux; dùng `WebSession` và reactive service/repository tương ứng.
+This only illustrates the controller layer; in a Servlet MVC application, the service typically returns synchronously or integrates in the appropriate style. The key point is that updating cart data is delegated to a service/database with concurrency control, rather than read-modify-write on a session object. In a reactive application, do not mix Servlet `HttpSession` with WebFlux; use `WebSession` and the corresponding reactive service/repository.
 
-## 7. Cách 1: cập nhật nguyên tử ở database
+## 7. Approach 1: Atomic Updates in the Database
 
-Với số lượng hoặc bộ đếm, có thể dùng câu lệnh SQL atomic thay vì đọc giá trị rồi ghi lại từ ứng dụng:
+For quantities or counters, you can use an atomic SQL statement instead of reading and writing back from the application:
 
 ```sql
 UPDATE CART_LINE
@@ -142,9 +142,9 @@ SET QUANTITY = QUANTITY + 1
 WHERE CART_ID = ? AND PRODUCT_ID = ?;
 ```
 
-Database thực hiện phép cộng trong một câu lệnh cập nhật. Hai transaction đồng thời không còn cùng tính `4 + 1` trên hai bản snapshot trong Java rồi ghi `5`; database điều phối cập nhật theo semantics của hệ quản trị.
+The database executes the addition in a single update statement. Two concurrent transactions no longer both compute `4 + 1` on two snapshots in Java and write `5`; the database coordinates updates according to the DBMS's semantics.
 
-Với thao tác phức tạp hơn, dùng transaction và khóa hàng khi cần:
+For more complex operations, use a transaction and row locking when needed:
 
 ```sql
 SELECT QUANTITY
@@ -153,15 +153,15 @@ WHERE CART_ID = ? AND PRODUCT_ID = ?
 FOR UPDATE;
 ```
 
-Sau khi lấy row lock, transaction đọc giá trị hiện tại, kiểm tra quy tắc nghiệp vụ, cập nhật và commit. Khóa phải nằm trong cùng transaction và được giữ trong khoảng thời gian ngắn. Tránh gọi dịch vụ bên ngoài hoặc chờ người dùng trong lúc giữ database lock.
+After acquiring the row lock, the transaction reads the current value, checks business rules, updates, and commits. The lock must live inside the same transaction and be held briefly. Avoid calling external services or waiting on user input while holding a database lock.
 
-Nếu database hỗ trợ `UPDATE ... RETURNING` hoặc câu lệnh tương tự, có thể lấy giá trị mới ngay trong cùng thao tác. Cú pháp phụ thuộc database; cần kiểm tra dialect và isolation level thực tế.
+If the database supports `UPDATE ... RETURNING` or similar syntax, you can retrieve the new value in the same operation. Syntax depends on the database; check the actual dialect and isolation level.
 
-## 8. Cách 2: optimistic locking với version
+## 8. Approach 2: Optimistic Locking with Versioning
 
-Optimistic locking phù hợp khi xung đột không quá thường xuyên và ứng dụng có thể từ chối hoặc thử lại thao tác khi dữ liệu đã thay đổi. Mỗi bản ghi có một cột version. Request đọc version `v`; khi cập nhật, nó chỉ ghi nếu version vẫn là `v`. Nếu một request khác đã cập nhật, version tăng lên và câu lệnh của request cũ không cập nhật hàng nào.
+Optimistic locking fits when conflicts are infrequent and the application can reject or retry an operation when data has changed. Each record has a version column. A request reads version `v`; on update, it writes only if the version is still `v`. If another request has already updated it, the version increments and the stale request's statement updates zero rows.
 
-Ví dụ JPA entity:
+Example JPA entity:
 
 ```java
 @Entity
@@ -181,75 +181,75 @@ class Cart {
 }
 ```
 
-Khi hai transaction cùng đọc version `7`, transaction A cập nhật thành công và version thành `8`. Transaction B vẫn cố ghi với điều kiện version `7`; database phát hiện không còn khớp và JPA báo optimistic locking conflict, thường dưới dạng `OptimisticLockException` hoặc exception Spring được dịch tương ứng.
+When two transactions both read version `7`, Transaction A updates successfully and the version becomes `8`. Transaction B still attempts to write with condition version `7`; the database sees no matching row and JPA reports an optimistic locking conflict, typically as `OptimisticLockException` or a corresponding translated Spring exception.
 
-Ứng dụng cần xử lý conflict:
+The application must handle conflicts:
 
-1. Rollback transaction đã thất bại.
-2. Thông báo xung đột hoặc đọc lại dữ liệu mới.
-3. Nếu nghiệp vụ cho phép, áp dụng lại ý định của người dùng trên trạng thái mới.
-4. Giới hạn số lần retry và dùng backoff/jitter khi tải cao.
+1. Roll back the failed transaction.
+2. Report the conflict or reload fresh data.
+3. If the business rules allow, reapply the user's intent on top of the new state.
+4. Cap retry attempts and use backoff/jitter under high load.
 
-Không retry mù quáng một thao tác không idempotent. Nếu request đã tạo giao dịch thanh toán hoặc gửi thông điệp ra ngoài trước khi conflict xảy ra, retry có thể thực hiện hành động hai lần. Dùng transaction boundary, outbox hoặc idempotency key phù hợp.
+Never blindly retry a non-idempotent operation. If the request already created a payment transaction or emitted an external message before the conflict occurred, retrying could perform the action twice. Use proper transaction boundaries, outbox patterns, or idempotency keys.
 
-## 9. Cách 3: cập nhật theo phiên bản ở Redis
+## 9. Approach 3: Versioned Updates in Redis
 
-Nếu dữ liệu nghiệp vụ thực sự nằm trong Redis, có thể dùng primitive atomic của Redis thay vì lưu cả object rồi ghi đè. Ví dụ counter dùng `INCR`:
+If business data genuinely resides in Redis, use Redis atomic primitives instead of storing and overwriting an entire object. For example, a counter using `INCR`:
 
 ```text
 INCR cart:42:item-count
 ```
 
-Lệnh này tăng giá trị nguyên tử trên một key. Với cấu trúc phức tạp, có thể dùng Lua script để đọc, kiểm tra và cập nhật trong một thao tác nguyên tử phía Redis, hoặc dùng `WATCH`/`MULTI`/`EXEC` để phát hiện key đã thay đổi.
+This command atomically increments a value on a key. For complex structures, use a Lua script to read, check, and update atomically on the Redis server, or use `WATCH`/`MULTI`/`EXEC` to detect whether a key has changed.
 
-Một quy trình optimistic với `WATCH` có thể gồm:
+An optimistic flow with `WATCH` can look like:
 
-1. `WATCH` key cần cập nhật.
-2. Đọc trạng thái hiện tại.
-3. Tính toán giá trị mới.
-4. Bắt đầu `MULTI` và xếp lệnh cập nhật.
-5. Gọi `EXEC`; nếu key bị thay đổi từ sau `WATCH`, transaction bị abort.
-6. Đọc lại và thử lại có giới hạn nếu nghiệp vụ cho phép.
+1. `WATCH` the key to update.
+2. Read the current state.
+3. Compute the new value.
+4. Start `MULTI` and queue update commands.
+5. Call `EXEC`; if the key changed since `WATCH`, the transaction aborts.
+6. Reload and perform a bounded retry if business rules permit.
 
-Đây là cơ chế cho key nghiệp vụ do ứng dụng quản lý. Không tự thao tác trực tiếp các key nội bộ của Spring Session để triển khai khóa hoặc CAS nếu không có contract được hỗ trợ. Cấu trúc key, serialization và cách repository ghi session là chi tiết implementation có thể thay đổi theo phiên bản.
+This mechanism applies to application-managed business keys. Do not manipulate Spring Session's internal keys directly to implement locking or CAS without a supported contract. Key structure, serialization, and how the repository writes sessions are implementation details that can change across versions.
 
-Nếu dùng Lua hoặc Redis transaction, cần cân nhắc cluster hash slot, timeout, retry, idempotency và hành vi failover. Atomicity của một script không tự bảo đảm một chuỗi thao tác trải qua nhiều hệ thống Redis/database là giao dịch phân tán.
+When using Lua or Redis transactions, consider cluster hash slots, timeouts, retries, idempotency, and failover behavior. Atomicity of a script does not guarantee distributed transaction semantics across multiple Redis/database systems.
 
-## 10. Cách 4: khóa phân tán khi cần tuần tự hóa cập nhật
+## 10. Approach 4: Distributed Locks When Updates Must Be Serialized
 
-Một distributed lock có thể bảo đảm chỉ một request tại một thời điểm thực hiện đoạn cập nhật cho cùng một tài nguyên, nếu khóa được thiết kế và sử dụng đúng. Khóa cần được lưu ở hệ thống dùng chung mà mọi instance truy cập; `synchronized` hoặc `ReentrantLock` trong JVM không đủ cho nhiều node.
+A distributed lock can ensure only one request at a time executes the update section for a given resource, provided the lock is designed and used properly. The lock must live in a shared system accessible to all instances; in-JVM `synchronized` or `ReentrantLock` is insufficient across multiple nodes.
 
-Một luồng khái quát:
+A general flow:
 
-1. Tạo khóa theo tài nguyên nghiệp vụ ổn định, ví dụ `cartId`, không nhất thiết theo session ID.
-2. Thử lấy lock với lease có thời hạn.
-3. Nếu lấy được, đọc trạng thái mới nhất từ nguồn dữ liệu chính.
-4. Cập nhật và commit.
-5. Nhả lock trong `finally` hoặc cơ chế tương đương.
-6. Nếu không lấy được lock, chờ ngắn có giới hạn hoặc trả conflict/retry cho client.
+1. Key the lock by a stable business resource, such as `cartId`, not necessarily by session ID.
+2. Attempt to acquire the lock with a bounded lease.
+3. If acquired, read the latest state from the primary data source.
+4. Update and commit.
+5. Release the lock in `finally` or an equivalent construct.
+6. If the lock cannot be acquired, wait briefly within a bound or return conflict/retry to the client.
 
-Lock cần token sở hữu để chỉ chủ khóa mới được nhả. Lease phải dài hơn thời gian cập nhật dự kiến nhưng vẫn có giới hạn để tránh khóa treo. Nếu thao tác có thể kéo dài quá lease, cần fencing token hoặc cơ chế bảo vệ ghi để chủ khóa cũ không ghi sau khi quyền khóa đã chuyển sang node khác.
+The lock needs an ownership token so only the lock holder can release it. The lease must exceed expected update duration while remaining bounded to avoid stuck locks. If an operation can outlast the lease, a fencing token or write guard is required so a stale lock holder cannot write after ownership has moved to another node.
 
-Distributed lock có chi phí, điểm lỗi và độ phức tạp. Không dùng nó thay transaction database khi database đã cung cấp atomic update hoặc optimistic locking đơn giản hơn. Cũng không khóa theo session ID nếu cùng giỏ hàng có thể được truy cập từ nhiều session/thiết bị; khóa nên gắn với tài nguyên nghiệp vụ cần bảo vệ.
+Distributed locks carry overhead, failure modes, and complexity. Do not use them instead of database transactions when the database already offers simpler atomic updates or optimistic locking. Also do not lock by session ID if the same cart can be accessed from multiple sessions/devices; bind the lock to the business resource being protected.
 
-## 11. Merge theo ý định thay vì ghi lại snapshot cũ
+## 11. Intent-Based Merging Instead of Writing Back Stale Snapshots
 
-Một cách giảm lost update là gửi lệnh mô tả ý định thay đổi thay vì gửi toàn bộ object snapshot. Ví dụ thay vì client gửi toàn bộ giỏ hàng mới, client gửi “thêm product 123 số lượng 1”. Service nạp trạng thái hiện tại rồi áp dụng lệnh trên dữ liệu mới nhất.
+One way to reduce lost updates is sending commands describing the intended change rather than sending an entire object snapshot. For example, instead of the client sending the whole new cart, the client sends "add product 123 quantity 1". The service loads the current state and applies the command to the latest data.
 
-| Cách cập nhật | Rủi ro | Cách cải thiện |
+| Update Approach | Risk | Improvement |
 | --- | --- | --- |
-| Gửi cả object cart đã đọc trước đó | Ghi đè thay đổi của tab/thiết bị khác | Gửi command như add/remove/set quantity |
-| Ghi lại toàn bộ map preferences | Mất các key được request khác thêm | Cập nhật từng key hoặc merge theo version |
-| Tăng counter bằng `oldValue + 1` | Hai request cùng ghi một giá trị | Dùng atomic increment tại datastore |
-| Thay danh sách bằng snapshot cũ | Mất phần tử được thêm đồng thời | Dùng operation-based update hoặc version check |
+| Sending the whole previously read cart object | Overwrites changes from another tab/device | Send commands such as add/remove/set quantity |
+| Writing back the entire preferences map | Loses keys added by another request | Update per key or merge by version |
+| Incrementing a counter via `oldValue + 1` | Two requests write the same value | Use atomic increment in the datastore |
+| Replacing a list with an old snapshot | Loses concurrently added items | Use operation-based updates or version checks |
 
-Merge theo ý định vẫn cần quy tắc nghiệp vụ. Ví dụ hai request cùng đặt quantity thành hai giá trị khác nhau không thể tự động cộng; cần xác định last-write-wins có chấp nhận được hay phải trả conflict cho người dùng.
+Intent-based merging still requires business rules. For instance, two requests setting quantity to two different values cannot be automatically summed; you must decide whether last-write-wins is acceptable or a conflict must be returned to the user.
 
-## 12. Object immutable giúp rõ ràng nhưng không tự giải quyết race
+## 12. Immutable Objects Improve Clarity but Do Not Solve Races Alone
 
-Dùng immutable object và tạo instance mới sau mỗi lần cập nhật giúp tránh mutation âm thầm và phù hợp với `SaveMode.ON_SET_ATTRIBUTE`. Tuy nhiên, hai request vẫn có thể cùng đọc object version cũ và tạo hai object mới khác nhau. Request ghi sau vẫn có thể thay thế object của request trước.
+Using immutable objects and creating a new instance on every update prevents silent in-place mutation and fits `SaveMode.ON_SET_ATTRIBUTE`. However, two requests can still both read an old object version and produce two distinct new objects. The later write will still replace the earlier request's object.
 
-Ví dụ:
+Example:
 
 ```java
 CartState current = (CartState) session.getAttribute("cartState");
@@ -257,86 +257,86 @@ CartState updated = current.add(productId);
 session.setAttribute("cartState", updated);
 ```
 
-Immutable object làm dữ liệu dễ dự đoán và kiểm thử hơn, nhưng không thay thế version check, transaction hoặc atomic update. Nếu object immutable chứa snapshot cũ, lost update vẫn xảy ra khi nhiều request cùng thay thế thuộc tính.
+Immutable objects make data more predictable and testable, but they do not replace version checks, transactions, or atomic updates. If an immutable object holds a stale snapshot, lost updates still happen when concurrent requests replace the attribute.
 
-## 13. Chọn giải pháp theo loại dữ liệu
+## 13. Choosing a Solution by Data Type
 
-| Dữ liệu | Lựa chọn phù hợp |
+| Data | Suitable Choice |
 | --- | --- |
-| Tab đang mở, bước wizard, bộ lọc tạm | Có thể lưu trong session; chấp nhận quy tắc last-write-wins nếu phù hợp |
-| Số đếm tăng/giảm | Atomic increment/decrement tại database hoặc Redis |
-| Giỏ hàng nhiều thiết bị | Lưu cart trong database theo `cartId`; dùng transaction/version |
-| Form draft | Lưu draft có version; trả conflict hoặc merge khi hai tab cùng sửa |
-| Quyền, trạng thái tài khoản | Nguồn dữ liệu chính trong database/identity service; kiểm tra lại trước hành động |
-| Tồn kho, hạn mức, thanh toán | Transaction và concurrency control ở tầng nghiệp vụ/database |
-| Cache dữ liệu hiển thị | Có thể dùng cache/session nếu chấp nhận stale data và có chiến lược refresh |
+| Active tab, wizard step, temporary filter | Can be stored in session; accept last-write-wins if appropriate |
+| Increment/decrement counters | Atomic increment/decrement in database or Redis |
+| Multi-device shopping cart | Store cart in database by `cartId`; use transactions/versioning |
+| Form draft | Store versioned draft; return conflict or merge when two tabs edit concurrently |
+| Permissions, account status | Primary source in database/identity service; re-verify before acting |
+| Inventory, limits, payments | Transactions and concurrency control at business/database layer |
+| Display data cache | Can use cache/session if stale data is acceptable and a refresh strategy exists |
 
-Nếu nghiệp vụ cho phép request mới nhất thắng, cần ghi rõ quy tắc đó và thông báo phù hợp ở giao diện. Nếu mọi thay đổi phải được bảo toàn, cần thiết kế merge hoặc phát hiện xung đột. Không nên để last-write-wins xảy ra một cách vô tình.
+If business rules allow the latest request to win, document that rule explicitly and surface appropriate UI feedback. If every change must be preserved, design merging or conflict detection. Never let last-write-wins happen accidentally.
 
-## 14. Kiểm thử lost update có chủ đích
+## 14. Deliberately Testing Lost Updates
 
-Một test tuần tự không thể chứng minh hệ thống an toàn trước lost update. Cần tạo hai request cùng đọc một trạng thái ban đầu trước khi cho cả hai ghi.
+A sequential test cannot prove a system is safe from lost updates. You must have two requests read the same initial state before allowing either to write.
 
-Quy trình kiểm thử:
+Testing procedure:
 
-1. Tạo session và đặt thuộc tính `cart` hoặc `quantity` ở giá trị ban đầu.
-2. Mở hai request đồng thời bằng cùng session cookie.
-3. Dùng `CountDownLatch`, `CyclicBarrier` hoặc test hook để cả hai request xác nhận đã đọc cùng phiên bản trước khi tiếp tục.
-4. Cho request A và B áp dụng hai thay đổi khác nhau.
-5. Điều khiển thứ tự ghi hoặc để scheduler chạy tự nhiên qua nhiều lần lặp.
-6. Đọc trạng thái cuối từ một request mới hoặc trực tiếp qua API domain.
-7. Xác minh cả hai thay đổi được giữ, hoặc một request nhận conflict theo chính sách thiết kế.
+1. Create a session and set the `cart` or `quantity` attribute to an initial value.
+2. Open two concurrent requests using the same session cookie.
+3. Use a `CountDownLatch`, `CyclicBarrier`, or test hook so both requests confirm they read the same version before proceeding.
+4. Have Request A and Request B apply two different modifications.
+5. Control write ordering or let the scheduler run naturally across many iterations.
+6. Read the final state from a new request or directly via the domain API.
+7. Verify either both changes are preserved or one request receives a conflict per design policy.
 
-Các tình huống nên kiểm tra:
+Scenarios to verify:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Hai request cùng tăng một counter | Kết quả tăng hai lần nếu dùng atomic update |
-| Hai request sửa cùng thuộc tính session | Phát hiện được hành vi ghi đè hoặc có chính sách merge/conflict rõ ràng |
-| Hai request thêm hai sản phẩm khác nhau | Cả hai sản phẩm được giữ nếu nghiệp vụ yêu cầu bảo toàn |
-| Hai transaction cập nhật cùng entity có `@Version` | Một transaction thành công, transaction còn lại nhận conflict và xử lý có kiểm soát |
-| Hai instance dùng cùng Redis/JDBC | Kết quả không phụ thuộc node nhận request |
-| Request retry sau timeout | Không nhân đôi thao tác nhờ idempotency hoặc kiểm soát retry |
-| SaveMode/FlushMode thay đổi | Xác minh thời điểm ghi thay đổi nhưng không nhầm với concurrency control |
+| Two requests increment the same counter | Result increases twice if using atomic updates |
+| Two requests edit the same session attribute | Overwrite behavior is observed or explicit merge/conflict policy applies |
+| Two requests add two different products | Both products are retained if business rules require preservation |
+| Two transactions update the same `@Version` entity | One succeeds; the other receives a conflict and handles it cleanly |
+| Two instances share Redis/JDBC | Outcome does not depend on which node handles the request |
+| Request retry after timeout | Operation is not duplicated thanks to idempotency or retry guards |
+| Changing SaveMode/FlushMode | Verify write timing changes without mistaking it for concurrency control |
 
-Dùng Redis/JDBC thật hoặc Testcontainers để kiểm tra repository. Mock `HttpSession` không tái hiện đầy đủ thời điểm tải/lưu của backend. Nếu test sử dụng hai application instance, bảo đảm chúng dùng cùng repository và cùng namespace/table. Không dùng `Thread.sleep` ngẫu nhiên làm cơ chế đồng bộ test; hãy dùng barrier để tái hiện chính xác interleaving.
+Use real Redis/JDBC or Testcontainers to test repositories. Mocking `HttpSession` does not reproduce actual backend load/save timing. If a test uses two application instances, ensure both use the same repository and the same namespace/table. Do not use arbitrary `Thread.sleep` for test synchronization; use barriers to deterministically reproduce interleaving.
 
-## 15. Chẩn đoán trong production
+## 15. Diagnosing in Production
 
-Lost update thường khó nhận ra vì từng request đều có thể trả thành công. Hãy tìm các dấu hiệu:
+Lost updates are often hard to spot because individual requests may all return success. Look for these signs:
 
-- Người dùng báo một thay đổi biến mất sau khi mở nhiều tab hoặc dùng nhiều thiết bị.
-- Giá trị counter thấp hơn số thao tác đã xác nhận.
-- Log cho thấy nhiều request cùng session ID cập nhật một thuộc tính trong khoảng thời gian ngắn.
-- Dữ liệu session thay đổi theo node nhận request hoặc theo thứ tự response.
-- Lỗi tập trung ở object lớn được thay thế toàn bộ thay vì cập nhật theo command.
+- Users report changes disappearing after opening multiple tabs or using multiple devices.
+- Counter values are lower than the number of confirmed operations.
+- Logs show multiple requests with the same session ID updating the same attribute within a short window.
+- Session data varies depending on which node handled the request or response order.
+- Failures concentrate around large objects replaced wholesale instead of updated via commands.
 
-Để điều tra, ghi correlation ID, request ID, tên thuộc tính ở mức an toàn, version dữ liệu trước/sau và kết quả conflict. Không log session ID đầy đủ, cookie, token hoặc toàn bộ session attributes. Nếu cần liên kết nhiều request của một principal, dùng định danh đã được bảo vệ/ẩn danh hóa theo chính sách dữ liệu.
+To investigate, log correlation IDs, request IDs, safe attribute names, before/after data versions, and conflict outcomes. Never log full session IDs, cookies, tokens, or full serialized session attributes. If you need to correlate multiple requests from one principal, use an identifier protected/anonymized per data policy.
 
-Đo cả tỷ lệ conflict, retry, lock wait, transaction duration và số lần cập nhật bị từ chối. Nếu đổi từ session object sang database domain model, theo dõi thời gian truy vấn và tải database để bảo đảm giải pháp concurrency không tạo nút thắt mới.
+Measure conflict rates, retries, lock wait times, transaction durations, and rejected updates. If migrating from a session object to a database domain model, monitor query latencies and database load to ensure the concurrency fix does not introduce a new bottleneck.
 
-## 16. Quy trình xử lý một thuộc tính bị cập nhật đồng thời
+## 16. Workflow for Fixing an Attribute Updated Concurrently
 
-1. Xác định thuộc tính nào bị ghi đè và request nào đọc/ghi nó.
-2. Kiểm tra dữ liệu đó có thực sự nên nằm trong session hay thuộc domain database.
-3. Xác định semantics nghiệp vụ: last-write-wins, merge, cộng dồn hay từ chối conflict.
-4. Nếu dữ liệu quan trọng, chuyển trạng thái chính sang database/service hoặc Redis key nghiệp vụ riêng.
-5. Chọn atomic update, transaction, optimistic locking/version hoặc distributed lock theo nhu cầu.
-6. Dùng session giữ ID hoặc snapshot nhỏ, không giữ bản sao làm nguồn chân lý.
-7. Kiểm thử hai request đồng thời trên đúng backend và nhiều instance.
-8. Theo dõi conflict, retry, lost update và latency sau triển khai.
+1. Identify which attribute is being overwritten and which requests read/write it.
+2. Check whether that data truly belongs in the session or in the domain database.
+3. Define business semantics: last-write-wins, merge, accumulate, or reject conflicts.
+4. If the data is critical, move primary state to the database/service or a dedicated business Redis key.
+5. Choose atomic updates, transactions, optimistic locking/versioning, or distributed locks as needed.
+6. Keep only an ID or small snapshot in the session, not a copy treated as the source of truth.
+7. Test two concurrent requests against the real backend and multiple instances.
+8. Monitor conflicts, retries, lost updates, and latency after deployment.
 
-## 17. Checklist thiết kế
+## 17. Design Checklist
 
-- Có thể có hai request cùng dùng một session cookie không? Hãy mặc định là có.
-- Hai request có thể cùng đọc rồi ghi một thuộc tính không?
-- Thay đổi có phải dữ liệu nghiệp vụ cần bảo toàn không?
-- `SaveMode` và `FlushMode` có đang bị hiểu nhầm là khóa đồng thời không?
-- Có thể lưu ID trong session và cập nhật dữ liệu chính qua service/database không?
-- Có cần atomic increment, optimistic locking hoặc transaction không?
-- Nếu dùng distributed lock, key có gắn với tài nguyên nghiệp vụ và có lease/fencing phù hợp không?
-- Retry có an toàn và idempotent không?
-- Test có tái hiện được hai request cùng đọc một phiên bản ban đầu không?
-- Có metric/log đủ để phát hiện conflict mà không lộ session credential không?
+- Can two requests share the same session cookie? Assume yes by default.
+- Can two requests read and then write the same attribute concurrently?
+- Is the change business data that must be preserved?
+- Are `SaveMode` and `FlushMode` being mistaken for concurrency locks?
+- Can you store an ID in the session and update primary data through a service/database?
+- Are atomic increments, optimistic locking, or transactions needed?
+- If using a distributed lock, is the key bound to the business resource with appropriate lease/fencing?
+- Are retries safe and idempotent?
+- Do tests reproduce two requests reading the same initial version?
+- Are metrics/logs sufficient to detect conflicts without exposing session credentials?
 
-Spring Session chia sẻ session giữa các request và các instance, nhưng không tự hợp nhất hai thay đổi đồng thời trên cùng thuộc tính. Khi hai request cùng đọc một giá trị rồi ghi snapshot mới, request ghi sau có thể làm mất thay đổi của request trước. Hãy dùng session cho trạng thái tạm, còn dữ liệu cần nhất quán phải được cập nhật bằng transaction, atomic operation, version check hoặc cơ chế điều phối phù hợp ở tầng dữ liệu nghiệp vụ.
+Spring Session shares sessions across requests and instances, but it does not automatically merge two concurrent modifications to the same attribute. When two requests read the same value and write back new snapshots, the later write can lose the earlier request's change. Use sessions for ephemeral state, and update data requiring consistency with transactions, atomic operations, version checks, or appropriate coordination at the business data layer.

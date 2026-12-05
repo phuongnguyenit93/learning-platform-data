@@ -1,66 +1,66 @@
-# Giới hạn auto-configuration trong module test với Spring Modulith
+# Scoping Auto-Configuration in Spring Modulith Module Tests
 
-## 1. Vì sao module test phải quan tâm đến auto-configuration?
+## 1. Why Must Module Tests Care About Auto-Configuration?
 
-Trong ứng dụng Spring Boot theo kiến trúc *modular monolith*, các application module như `order`, `inventory`, `billing` và `reporting` cùng dùng một tiến trình. Spring Boot thường tự cấu hình các thành phần hạ tầng dựa trên thư viện, bean và property hiện có: datasource, JPA, transaction manager, MVC, messaging, metrics, v.v. Nếu mọi bài kiểm thử đều khởi tạo toàn ứng dụng, một lỗi cấu hình của module không liên quan có thể làm test nghiệp vụ `order` thất bại trước khi chạy assertion.
+In a *modular monolith* Spring Boot application, application modules like `order`, `inventory`, `billing`, and `reporting` share one process. Spring Boot commonly auto-configures infrastructure components based on available libraries, beans, and properties: datasources, JPA, transaction managers, MVC, messaging, metrics, etc. If every test bootstraps the entire application, a configuration error in an unrelated module could cause an `order` business test to fail before any assertion runs.
 
-`@ApplicationModuleTest` của Spring Modulith giúp kiểm thử **một lát cắt ứng dụng theo application module**. Theo Javadoc, cơ chế bootstrap này:
+Spring Modulith's `@ApplicationModuleTest` enables testing **an application slice scoped to an application module**. Per its Javadoc, this bootstrap mechanism:
 
-1. Giới hạn **component scanning** vào package của những application module được chọn.
-2. Đặt những package đó làm **auto-configuration packages** của Spring Boot.
-3. Điều chỉnh **entity scanning packages** tương ứng.
+1. Restricts **component scanning** to the packages of the selected application modules.
+2. Sets those packages as Spring Boot's **auto-configuration packages**.
+3. Adjusts **entity scanning packages** accordingly.
 
-**Điểm dễ nhầm nhất:** giới hạn *auto-configuration packages* **không** đồng nghĩa với việc **tắt toàn bộ auto-configuration classes** của Spring Boot. Khi các điều kiện phù hợp, Spring Boot vẫn có thể tạo `DataSource`, `EntityManagerFactory`, `PlatformTransactionManager` hoặc các bean hạ tầng khác trong module test.
+**The most common misconception:** restricting *auto-configuration packages* does **not** mean **disabling all Spring Boot auto-configuration classes**. When conditions match, Spring Boot can still create a `DataSource`, `EntityManagerFactory`, `PlatformTransactionManager`, or other infrastructure beans inside a module test.
 
-Bài này thuộc chương **ApplicationModuleTest** của học phần **SPRING_MODULITH_VERIFICATION_TESTING**: rèn kỹ năng kiểm chứng ranh giới bằng `ApplicationModules` và các quy tắc phụ thuộc, thực hành module test, kiểm thử sự kiện/cơ sở dữ liệu/tích hợp, đồng thời xây dựng quality gate CI ngăn phụ thuộc sai và hồi quy.
+This lesson belongs to the **ApplicationModuleTest** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** curriculum: building skills in verifying boundaries with `ApplicationModules` and dependency rules, practicing module tests, testing events/databases/integrations, and building CI quality gates to prevent invalid dependencies and regressions.
 
-### Mục tiêu học tập
+### Learning Goals
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **auto-configuration classes**, **auto-configuration packages**, **component scanning** và **entity scanning**.
-- Dự đoán tác động của `STANDALONE`, `DIRECT_DEPENDENCIES` và `ALL_DEPENDENCIES` lên những package được quét.
-- Viết bài test JPA/H2 xác minh bean, package, entity của module mục tiêu có mặt và module không liên quan vắng mặt.
-- Hiểu vì sao auto-configured infrastructure bean vẫn tồn tại và cách kiểm tra điều kiện cấu hình.
-- Tránh làm rò rỉ phạm vi test qua `@ComponentScan`, `@EntityScan`, `@Import` hoặc cấu hình test quá rộng.
-- Kết hợp module test với `ApplicationModules.verify()` và các bài tích hợp phù hợp trong CI.
+- Distinguish **auto-configuration classes**, **auto-configuration packages**, **component scanning**, and **entity scanning**.
+- Predict the impact of `STANDALONE`, `DIRECT_DEPENDENCIES`, and `ALL_DEPENDENCIES` on scanned packages.
+- Write a JPA/H2 test verifying that target module beans, packages, and entities are present while unrelated modules are absent.
+- Understand why auto-configured infrastructure beans still exist and how to inspect configuration conditions.
+- Avoid leaking test scope via `@ComponentScan`, `@EntityScan`, `@Import`, or overly broad test configuration.
+- Combine module tests with `ApplicationModules.verify()` and appropriate integration tests in CI.
 
-## 2. Ba cơ chế quét và một cơ chế cấu hình có điều kiện
+## 2. Three Scanning Mechanisms and One Conditional Configuration Mechanism
 
-Trong Spring Boot, bốn khái niệm sau thường xuất hiện cùng nhau nhưng **không phải một**:
+In Spring Boot, these four concepts often appear together yet **are not the same**:
 
-| Cơ chế | Điều được lựa chọn | Ví dụ | Ảnh hưởng khi module test giới hạn phạm vi |
+| Mechanism | What gets selected | Example | Effect when a module test restricts scope |
 | --- | --- | --- | --- |
-| **Component scanning** | Những lớp được Spring tìm để tạo bean dựa trên `@Component`, `@Service`, `@Controller`, `@Configuration`, v.v. | `OrderService` trong `com.example.shop.order` | Bean của module không được chọn thường không được quét theo cơ chế mặc định |
-| **Auto-configuration packages** | Các package gốc được một số tính năng auto-configuration sử dụng để tìm thành phần của ứng dụng | Package dùng khi tự dò Spring Data repository | Chuyển từ package gốc ứng dụng sang tập package module được chọn |
-| **Entity scanning packages** | Các package để tìm kiểu JPA `@Entity`, `@Embeddable`, `@MappedSuperclass`, v.v. theo cơ chế hỗ trợ | `OrderEntity` | Hạn chế persistence model mà JPA có thể quản lý trong test |
-| **Auto-configuration classes** | Những cấu hình Spring Boot được import có điều kiện dựa trên classpath, bean, property, web environment... | `DataSourceAutoConfiguration`, `HibernateJpaAutoConfiguration` | **Không bị tắt hàng loạt chỉ vì** module test dùng `STANDALONE` |
+| **Component scanning** | Classes Spring discovers to create beans via `@Component`, `@Service`, `@Controller`, `@Configuration`, etc. | `OrderService` in `com.example.shop.order` | Beans in unselected modules are normally not scanned by default |
+| **Auto-configuration packages** | Base packages used by certain auto-configuration features to locate application components | Packages used when auto-discovering Spring Data repositories | Switched from the application root package to the selected module package set |
+| **Entity scanning packages** | Packages searched for JPA `@Entity`, `@Embeddable`, `@MappedSuperclass`, etc. via supported mechanisms | `OrderEntity` | Restricts the persistence model JPA manages in the test |
+| **Auto-configuration classes** | Spring Boot configurations conditionally imported based on classpath, beans, properties, web environment... | `DataSourceAutoConfiguration`, `HibernateJpaAutoConfiguration` | **Not turned off wholesale merely because** a module test uses `STANDALONE` |
 
-`@SpringBootApplication` bao gồm `@EnableAutoConfiguration`. Spring Boot chọn các auto-configuration classes dựa trên điều kiện như `@ConditionalOnClass`, `@ConditionalOnMissingBean` hoặc `@ConditionalOnProperty`. **Auto-configuration packages** chỉ là một nguồn thông tin về *vùng quét mặc định* mà một số cấu hình đó cần dùng.
+`@SpringBootApplication` includes `@EnableAutoConfiguration`. Spring Boot selects auto-configuration classes using conditions such as `@ConditionalOnClass`, `@ConditionalOnMissingBean`, or `@ConditionalOnProperty`. **Auto-configuration packages** are merely one input specifying the *default scan region* that some of those configurations consult.
 
-Ví dụ: với dependency Spring Data JPA và H2 trên classpath, Boot có thể tạo `DataSource` và transaction manager. Nhưng nếu module test chỉ cho JPA quét package `order`, các entity thuộc `billing` sẽ không tự được đưa vào persistence unit theo cấu hình chuẩn.
+For example, with Spring Data JPA and H2 on the classpath, Boot can configure a `DataSource` and transaction manager. Yet if the module test limits JPA scanning to the `order` package, entities in `billing` will not automatically join the persistence unit under standard configuration.
 
 ```mermaid
 flowchart TD
-    T[JUnit chạy @ApplicationModuleTest của order] --> M[Spring Modulith xác định module và BootstrapMode]
-    M --> S[Giới hạn component scanning]
-    M --> P[Đặt auto-configuration packages]
-    M --> E[Đặt entity scanning packages]
-    P --> A[Spring Boot áp dụng auto-configuration theo điều kiện]
-    E --> J[JPA tìm entity trong package được chọn]
-    S --> B[Khởi tạo bean nghiệp vụ được quét]
-    A --> I[Bean hạ tầng vẫn có thể tồn tại]
-    J --> X[Repository và persistence model của module]
-    B --> C[ApplicationContext của bài test]
+    T[JUnit runs order @ApplicationModuleTest] --> M[Spring Modulith resolves module and BootstrapMode]
+    M --> S[Restrict component scanning]
+    M --> P[Set auto-configuration packages]
+    M --> E[Set entity scanning packages]
+    P --> A[Spring Boot applies conditional auto-configuration]
+    E --> J[JPA scans entities in selected packages]
+    S --> B[Instantiate scanned business beans]
+    A --> I[Infrastructure beans may still exist]
+    J --> X[Module repositories and persistence model]
+    B --> C[Test ApplicationContext]
     I --> C
     X --> C
 ```
 
-> **Không đánh đồng:** “Không có bean `BillingService`” là kết quả **giới hạn quét thành phần**; “Có bean `DataSource`” là kết quả **auto-configuration hạ tầng**. Hai điều có thể cùng đúng trong một `STANDALONE` module test.
+> **Do not conflate them:** "No `BillingService` bean exists" results from **component scanning limits**; "A `DataSource` bean exists" results from **infrastructure auto-configuration**. Both can be true simultaneously in a `STANDALONE` module test.
 
-## 3. `BootstrapMode` quyết định tập package bị giới hạn
+## 3. `BootstrapMode` Determines the Restricted Package Set
 
-Giả sử ứng dụng được chia như sau:
+Suppose the application is structured as follows:
 
 ```text
 com.example.shop
@@ -77,7 +77,7 @@ com.example.shop
     └── BillingEntity.java
 ```
 
-Quan hệ phụ thuộc nghiệp vụ được thiết kế theo chiều:
+Business dependencies are designed along these directions:
 
 ```mermaid
 flowchart LR
@@ -86,20 +86,20 @@ flowchart LR
     B[billing]
 ```
 
-Mũi tên `A → B` nghĩa là **module A phụ thuộc vào module B**. Nếu lớp test nằm trong `com.example.shop.order`, phạm vi được chọn theo `mode` có thể dự đoán:
+Arrow `A → B` means **module A depends on module B**. If the test class sits in `com.example.shop.order`, the selected scope per `mode` is predictable:
 
-| `@ApplicationModuleTest` của `order` | Application module trong lần chạy | Package nghiệp vụ được xét |
+| `@ApplicationModuleTest` on `order` | Application modules in the run | Business packages considered |
 | --- | --- | --- |
-| `STANDALONE` (mặc định) | `order` | `com.example.shop.order` và package con |
-| `DIRECT_DEPENDENCIES` | `order`, `inventory` | Package của `order` và `inventory` |
-| `ALL_DEPENDENCIES` | `order`, `inventory`, `catalog` | Package của ba module trên |
-| `STANDALONE` + `extraIncludes = "billing"` | `order`, `billing` | Thêm package của `billing` theo tên logic |
+| `STANDALONE` (default) | `order` | `com.example.shop.order` and sub-packages |
+| `DIRECT_DEPENDENCIES` | `order`, `inventory` | Packages of `order` and `inventory` |
+| `ALL_DEPENDENCIES` | `order`, `inventory`, `catalog` | Packages of all three modules above |
+| `STANDALONE` + `extraIncludes = "billing"` | `order`, `billing` | Adds `billing` packages by logical name |
 
-`billing` không được tự đưa vào chỉ vì nó nằm dưới cùng package gốc ứng dụng. Nếu một module **phụ thuộc vào** `order` theo chiều ngược, nó cũng không tự xuất hiện trong `ALL_DEPENDENCIES` của `order`.
+`billing` is not included automatically just because it lies under the application's root package. If a module **depends on** `order` in the reverse direction, it also does not appear automatically in `order`'s `ALL_DEPENDENCIES`.
 
-Các tập package trên chỉ nói về **những application module được bootstrap**. Hạ tầng Spring, bean thêm từ `@Import` hoặc một số custom auto-configuration vẫn có thể tồn tại trong context.
+These package sets only govern **which application modules bootstrap**. Spring infrastructure, beans added via `@Import`, or certain custom auto-configurations may still exist in the context.
 
-### Lựa chọn mode bằng annotation
+### Choosing the mode on the annotation
 
 ```java
 package com.example.shop.order;
@@ -109,7 +109,7 @@ import org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode;
 
 @ApplicationModuleTest(mode = BootstrapMode.STANDALONE)
 class OrderStandaloneTests {
-    // Kiểm thử module order cùng hạ tầng cần thiết.
+    // Tests the order module together with required infrastructure.
 }
 ```
 
@@ -121,19 +121,19 @@ import org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode;
 
 @ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)
 class OrderWithInventoryTests {
-    // Module order và các dependency trực tiếp của order.
+    // The order module and order's direct dependencies.
 }
 ```
 
-Việc mở rộng `mode` có thể đưa thêm repository/entity vào vùng quét và khiến Spring cần nhiều schema, migration hoặc datasource hơn. Do đó hãy chọn **mức độ phụ thuộc nhỏ nhất đủ phục vụ assertion**, không chuyển sang `ALL_DEPENDENCIES` chỉ để che một lỗi thiếu bean.
+Widening `mode` can pull more repositories/entities into scanning scope and require additional schemas, migrations, or datasources. Therefore, choose **the smallest dependency scope sufficient for your assertions** rather than switching to `ALL_DEPENDENCIES` merely to hide a missing-bean error.
 
-## 4. Ví dụ chạy được: module `order` với JPA và H2
+## 4. Runnable Example: The `order` Module with JPA and H2
 
-Ví dụ dưới đây cho thấy **JPA auto-configuration vẫn hoạt động trong một module test**, nhưng entity và component của module khác không được nạp theo cách quét mặc định.
+The example below demonstrates that **JPA auto-configuration still runs in a module test**, while entities and components from another module are excluded from default scanning.
 
-Mẫu sử dụng **Java 17+, Spring Boot 3.4/3.5 và Spring Modulith tương thích**. Các import `EntityScanPackages` được viết theo package của Spring Boot **3.x**; Spring Boot 4.x đã thay đổi một số package auto-configuration, cần đối chiếu Javadoc và BOM nếu chuyển phiên bản.
+The sample uses **Java 17+, Spring Boot 3.4/3.5, and a compatible Spring Modulith version**. `EntityScanPackages` imports follow Spring Boot **3.x** packages; Spring Boot 4.x relocated some auto-configuration packages, so check Javadoc and your BOM if targeting a newer version.
 
-### 4.1. Cấu trúc dự án
+### 4.1. Project structure
 
 ```text
 src/
@@ -153,7 +153,7 @@ src/
     └── ModuleArchitectureTests.java
 ```
 
-Các dependency Maven tiêu biểu (phiên bản do Spring Boot BOM và Spring Modulith BOM tương thích quản lý):
+Typical Maven dependencies (versions managed by compatible Spring Boot and Spring Modulith BOMs):
 
 ```xml
 <dependency>
@@ -177,9 +177,9 @@ Các dependency Maven tiêu biểu (phiên bản do Spring Boot BOM và Spring M
 </dependency>
 ```
 
-Với H2 chỉ dùng trong test, ví dụ không cần một database production đang chạy. Trong dự án có migration Flyway/Liquibase hoặc cấu hình database khác, cần điều chỉnh profile/schema cho phù hợp để tránh việc hai cơ chế cùng tạo bảng.
+With H2 used solely for testing, the example needs no running production database. In projects using Flyway/Liquibase migrations or another database setup, adjust profiles/schemas accordingly so two mechanisms do not compete to create tables.
 
-### 4.2. Cấu hình Spring Boot gốc
+### 4.2. Root Spring Boot configuration
 
 File `src/main/java/com/example/shop/ShopApplication.java`:
 
@@ -197,9 +197,9 @@ public class ShopApplication {
 }
 ```
 
-Trong một bài `@SpringBootTest` thông thường, package `com.example.shop` là gốc component scan và auto-configuration package. `@ApplicationModuleTest` sẽ tùy chỉnh phạm vi đó theo application module mà lớp test thuộc về.
+In a regular `@SpringBootTest`, package `com.example.shop` acts as the component scan root and auto-configuration package. `@ApplicationModuleTest` narrows that scope to the application module containing the test class.
 
-### 4.3. Entity, repository và service của `order`
+### 4.3. Entity, repository, and service in `order`
 
 File `src/main/java/com/example/shop/order/OrderEntity.java`:
 
@@ -218,7 +218,7 @@ public class OrderEntity {
     private String id;
     private String sku;
 
-    protected OrderEntity() {} // JPA cần constructor không tham số.
+    protected OrderEntity() {} // JPA requires a no-arg constructor.
 
     public OrderEntity(String id, String sku) {
         this.id = id;
@@ -272,9 +272,9 @@ public class OrderService {
 }
 ```
 
-Repository và entity thuộc cùng module với service. Vì vậy test `STANDALONE` có thể kiểm tra bean thật và persistence mà không phải khởi động module `billing`.
+The repository and entity belong to the same module as the service. Thus a `STANDALONE` test can verify real beans and persistence without starting the `billing` module.
 
-### 4.4. Entity và service không liên quan ở `billing`
+### 4.4. Unrelated entity and service in `billing`
 
 File `src/main/java/com/example/shop/billing/BillingEntity.java`:
 
@@ -315,11 +315,11 @@ public class BillingService {
 }
 ```
 
-Hai class này tồn tại **trong source và classpath**, nhưng module `billing` không nằm trong phạm vi `STANDALONE` của test `order`. Việc import type `BillingEntity` từ một lớp test chỉ để thực hiện assertion **không tạo bean hoặc đăng ký entity**.
+These two classes exist **in source and on the classpath**, yet `billing` lies outside the `STANDALONE` scope of `order` tests. Importing `BillingEntity` in a test class solely for assertions **does not instantiate a bean or register the entity**.
 
-## 5. Kiểm tra trực tiếp auto-configuration packages và entity scanning
+## 5. Directly Inspecting Auto-Configuration Packages and Entity Scanning
 
-Đặt file `src/test/java/com/example/shop/order/OrderJpaModuleTests.java` trong package của module `order`:
+Place `src/test/java/com/example/shop/order/OrderJpaModuleTests.java` inside the `order` module package:
 
 ```java
 package com.example.shop.order;
@@ -387,25 +387,25 @@ class OrderJpaModuleTests {
         orders.create(orderId, "SKU-01");
 
         assertThat(repository.existsById(orderId)).isTrue();
-        // Transaction của test được rollback sau phương thức này.
+        // The test transaction rolls back after this method.
     }
 }
 ```
 
-Mẫu trên đưa ra **bốn nhóm bằng chứng độc lập**:
+This sample yields **four independent pieces of evidence**:
 
-1. `AutoConfigurationPackages.get(context)` cho thấy các package gốc được Spring Boot sử dụng cho những tính năng tự quét phù hợp. Trong kịch bản chuẩn `STANDALONE`, vùng này là `order`, không phải toàn bộ `com.example.shop`.
-2. `EntityScanPackages.get(context).getPackageNames()` ghi nhận package JPA entity scan do Spring Modulith cấu hình. `OrderEntity` có trong JPA metamodel, còn `BillingEntity` không có.
-3. `BillingService` **không được tạo bean** vì ngoài phạm vi component scanning; `DataSource` **vẫn được tạo** do JPA/H2 auto-configuration được kích hoạt theo điều kiện.
-4. `OrderService` và repository thật có thể ghi/đọc dữ liệu. `@Transactional` trên phương thức test giúp rollback thao tác đồng bộ trong transaction của test để tránh để lại fixture.
+1. `AutoConfigurationPackages.get(context)` shows the base packages Spring Boot uses for supported auto-scanning features. Under standard `STANDALONE`, this region is `order`, not all of `com.example.shop`.
+2. `EntityScanPackages.get(context).getPackageNames()` records the JPA entity-scan packages configured by Spring Modulith. `OrderEntity` appears in the JPA metamodel, whereas `BillingEntity` does not.
+3. `BillingService` **is not registered as a bean** because it sits outside component scanning scope; `DataSource` **is still created** because JPA/H2 auto-configuration triggers conditionally.
+4. `OrderService` and the real repository can write/read data. `@Transactional` on the test method rolls back synchronous operations in the test's transaction to avoid leaving fixtures behind.
 
-**Điều kiện để chạy ví dụ đúng như mô tả:** dự án không có `@EntityScan`/`@EnableJpaRepositories` quá rộng, không có `@ComponentScan` tùy biến bỏ qua bộ lọc của Modulith, không import thủ công `BillingService` hay `BillingEntity`, và H2/schema được tạo như cấu hình test.
+**Conditions for the example to behave as described:** the project has no overly broad `@EntityScan`/`@EnableJpaRepositories`, no custom `@ComponentScan` bypassing Modulith's filters, no manual import of `BillingService` or `BillingEntity`, and H2/schema creation matches the test properties.
 
-> **Tương thích phiên bản:** Ở Spring Boot 3.x, `EntityScanPackages` nằm tại `org.springframework.boot.autoconfigure.domain`. Từ Boot 4.x, API này được chuyển sang `org.springframework.boot.persistence.autoconfigure`. Hãy điều chỉnh import theo stack thực tế; đừng suy từ ví dụ Boot 3.x rằng class ở cùng package trong mọi phiên bản.
+> **Version compatibility:** In Spring Boot 3.x, `EntityScanPackages` lives in `org.springframework.boot.autoconfigure.domain`. Starting in Boot 4.x, this API moved to `org.springframework.boot.persistence.autoconfigure`. Adjust imports to your actual stack rather than assuming Boot 3.x package names stay identical across versions.
 
-## 6. So sánh với `@SpringBootTest` toàn ứng dụng
+## 6. Comparing with Full-Application `@SpringBootTest`
 
-Đặt lớp test `src/test/java/com/example/shop/FullApplicationJpaTests.java` ở package gốc:
+Place `src/test/java/com/example/shop/FullApplicationJpaTests.java` in the root package:
 
 ```java
 package com.example.shop;
@@ -454,44 +454,44 @@ class FullApplicationJpaTests {
 }
 ```
 
-`@SpringBootTest` thường dùng cấu hình `ShopApplication` để quét toàn bộ các module thuộc package gốc. Vì vậy `BillingService` và `BillingEntity` có mặt trong ví dụ full context. Đây là **bằng chứng khác** với module test: kiểm tra việc nhiều module cùng khởi tạo và dùng chung cấu hình hạ tầng.
+`@SpringBootTest` typically uses `ShopApplication` to scan all modules under the root package. Consequently, `BillingService` and `BillingEntity` are present in the full-context example. This provides **different evidence** from the module test: verifying that multiple modules boot together and share infrastructure configuration.
 
-Không nên dùng riêng một bài `@SpringBootTest` để kết luận rằng `order` có khả năng bootstrap độc lập; cũng không nên dùng duy nhất một bài `@ApplicationModuleTest` để kết luận toàn ứng dụng chắc chắn sẽ khởi động cùng tất cả module.
+Do not use a `@SpringBootTest` alone to conclude `order` can bootstrap independently; equally, do not use a single `@ApplicationModuleTest` to conclude the full application is guaranteed to boot with all modules together.
 
-## 7. Giới hạn package khác với tắt auto-configuration
+## 7. Scoping Packages Is Different from Disabling Auto-Configuration
 
-Một ngộ nhận thường gặp là:
+A frequent misconception is:
 
-> “`STANDALONE` chỉ nạp `order`, vậy sẽ không có datasource, transaction manager, security hay message infrastructure.”
+> "`STANDALONE` only loads `order`, so there will be no datasource, transaction manager, security, or messaging infrastructure."
 
-Kết luận này **sai**. Spring Boot vẫn đánh giá các lớp auto-configuration dựa trên điều kiện. Trong ví dụ JPA/H2:
+That conclusion is **false**. Spring Boot still evaluates auto-configuration classes based on conditions. In the JPA/H2 example:
 
-- Có `spring-boot-starter-data-jpa` và H2 trên classpath, nên Boot có thể cấu hình `DataSource`, Hibernate/JPA và transaction manager.
-- Spring Modulith thu hẹp **package được tự động quét** cho repository/entity.
-- Bean `OrderRepository` được tạo trong phạm vi module vì repository và entity của nó được phát hiện.
-- Entity/bean thuộc `billing` không tự xuất hiện nếu không được module test lựa chọn và không có cấu hình đặc biệt.
+- `spring-boot-starter-data-jpa` and H2 are on the classpath, so Boot configures `DataSource`, Hibernate/JPA, and a transaction manager.
+- Spring Modulith narrows the **auto-scanned packages** for repositories/entities.
+- `OrderRepository` is instantiated within the module scope because its repository and entity are discovered.
+- Entities/beans in `billing` do not appear automatically unless selected by the module test or added via special configuration.
 
-Tương tự với web hoặc sự kiện:
+The same applies to web or events:
 
-| Hạ tầng | Có thể tồn tại trong `STANDALONE`? | Vì sao? |
+| Infrastructure | Can it exist in `STANDALONE`? | Why? |
 | --- | --- | --- |
-| `ApplicationEventPublisher` | Có | Là cơ chế event của Spring context |
-| `DataSource` / `PlatformTransactionManager` | Có | Các auto-configuration và điều kiện database phù hợp |
-| JPA `EntityManagerFactory` | Có | Có starter JPA, datasource, entity scan và cấu hình cần thiết |
-| `MockMvc` | Có **nếu được auto-configure** | Với Spring MVC test, thường cần thêm `@AutoConfigureMockMvc` |
-| Security filters | Có thể | Phụ thuộc Spring Security, web environment và security configuration |
-| Bean nghiệp vụ `BillingService` ở module ngoài | Mặc định **không** | Component scanning đã giới hạn theo module |
-| Listener sự kiện ở module ngoài | Mặc định **không** | Module chứa listener không được bootstrap |
+| `ApplicationEventPublisher` | Yes | Built-in event mechanism of the Spring context |
+| `DataSource` / `PlatformTransactionManager` | Yes | Matching auto-configurations and database conditions |
+| JPA `EntityManagerFactory` | Yes | JPA starter, datasource, entity scan, and required config are present |
+| `MockMvc` | Yes **if auto-configured** | For Spring MVC tests, `@AutoConfigureMockMvc` is usually required |
+| Security filters | Possible | Depends on Spring Security, web environment, and security config |
+| External business bean `BillingService` | **No** by default | Component scanning is scoped to the module |
+| Event listener in another module | **No** by default | The listener's module is not bootstrapped |
 
-**Không có bảo đảm tuyệt đối rằng context chỉ chứa những bean trong package `order`.** Các bean được đăng ký qua `@Bean`, `@Import`, test configuration, conditional configuration hoặc auto-configuration khác có thể xuất hiện mà không cần component scan vào package đó.
+**There is no absolute guarantee that the context contains solely beans from the `order` package.** Beans registered via `@Bean`, `@Import`, test configurations, conditional configurations, or other auto-configurations can appear without component scanning that package.
 
-## 8. Điều chỉnh auto-configuration an toàn trong module test
+## 8. Safely Adjusting Auto-Configuration in Module Tests
 
-Khi context có nhiều bean hoặc phụ thuộc hạ tầng không cần thiết, hãy chẩn đoán **vì sao bean được tạo** trước khi thay đổi cấu hình.
+When the context contains unwanted beans or infrastructure dependencies, diagnose **why a bean was created** before changing configuration.
 
-### 8.1. Dùng profile/property dành cho test
+### 8.1. Using test-specific profiles/properties
 
-Đối với database, có thể dùng `@ActiveProfiles("test")` kết hợp với `application-test.yml` của dự án, hoặc `@TestPropertySource` cho một số property nhỏ:
+For databases, use `@ActiveProfiles("test")` paired with your project's `application-test.yml`, or `@TestPropertySource` for small property overrides:
 
 ```java
 package com.example.shop.order;
@@ -506,15 +506,15 @@ import org.springframework.test.context.TestPropertySource;
     "spring.jpa.hibernate.ddl-auto=create-drop"
 })
 class OrderPersistenceWithProfileTests {
-    // Bổ sung các @Test xác minh repository và transaction.
+    // Add @Test methods verifying repository and transaction behavior.
 }
 ```
 
-`@ActiveProfiles` không tự tạo datasource; profile phải có configuration thực tế hoặc classpath phải đáp ứng auto-configuration phù hợp. Ưu tiên profile test rõ ràng thay vì sửa cấu hình production chỉ để một bài test chạy xanh.
+`@ActiveProfiles` does not create a datasource automatically; the profile must carry real configuration or the classpath must satisfy matching auto-configuration. Prefer explicit test profiles over editing production configuration just to make a test pass.
 
-### 8.2. Thêm một bean giả cụ thể, không nạp cả module ngoài
+### 8.2. Adding a specific mock bean instead of loading a whole external module
 
-Nếu `OrderService` cần API công khai của `inventory` nhưng bài test chỉ quan tâm nghiệp vụ `order`, có thể giữ `STANDALONE` và dùng `@MockitoBean` để tạo một dependency giả:
+If `OrderService` requires a public API from `inventory` while the test only cares about `order` business logic, keep `STANDALONE` and use `@MockitoBean` for a mock dependency:
 
 ```java
 package com.example.shop.order;
@@ -528,90 +528,90 @@ class OrderWithInventoryMockTests {
 
     @MockitoBean InventoryAvailability inventoryAvailability;
 
-    // @Test: stub kết quả của API inventory và kiểm tra hành vi order.
+    // @Test: stub inventory API results and assert order behavior.
 }
 ```
 
-Đây là **tình huống mở rộng riêng**, giả định ứng dụng đã khai báo interface `InventoryAvailability` trong module `inventory` và có một bean `order` cần inject nó; interface không thuộc ví dụ JPA tối giản ở phần 4. `@MockitoBean` yêu cầu Spring Framework 6.2+ (với Spring Boot tương thích); dự án cũ có thể dùng `@MockBean`.
+This is a **separate extended scenario**, assuming the application declares `InventoryAvailability` in `inventory` and an `order` bean injects it; this interface is not part of the minimal JPA example in section 4. `@MockitoBean` requires Spring Framework 6.2+ (with compatible Spring Boot); older projects can use `@MockBean`.
 
-Mock thay thế dependency ở **ranh giới nghiệp vụ**, không nhằm tắt toàn bộ `DataSourceAutoConfiguration` hoặc làm thay đổi `EntityScanPackages`. Khi thực sự cần integration với implementation `inventory`, chọn `DIRECT_DEPENDENCIES` và chuẩn bị hạ tầng tương ứng.
+Mocks replace dependencies at **business boundaries**, not to turn off all of `DataSourceAutoConfiguration` or alter `EntityScanPackages`. When you genuinely need integration with `inventory`'s implementation, choose `DIRECT_DEPENDENCIES` and provide matching infrastructure.
 
-### 8.3. Loại bỏ một auto-configuration có chủ đích
+### 8.3. Intentionally excluding an auto-configuration
 
-Spring Boot hỗ trợ tắt **một auto-configuration class cụ thể** qua `@SpringBootApplication(exclude = ...)`, `@EnableAutoConfiguration(exclude = ...)` hoặc property `spring.autoconfigure.exclude`. Đây là **cơ chế khác** với việc Spring Modulith thu hẹp auto-configuration packages.
+Spring Boot supports disabling a **specific auto-configuration class** via `@SpringBootApplication(exclude = ...)`, `@EnableAutoConfiguration(exclude = ...)`, or `spring.autoconfigure.exclude`. This is a **different mechanism** from Spring Modulith narrowing auto-configuration packages.
 
-Trước khi loại bỏ một auto-configuration, cần tự hỏi:
+Before excluding an auto-configuration, ask yourself:
 
-1. Auto-configuration đó thực sự không cần thiết cho mục tiêu test, hay đang báo đúng lỗi cấu hình hạ tầng?
-2. Việc loại bỏ có làm bean `OrderRepository`/transaction manager không thể khởi tạo không?
-3. Thay đổi nên chỉ áp dụng cho **test profile/test class**, hay là quy tắc đúng cho toàn ứng dụng?
+1. Is that auto-configuration genuinely unnecessary for the test goal, or is it flagging a real infrastructure misconfiguration?
+2. Will excluding it prevent `OrderRepository` or the transaction manager from initializing?
+3. Should the change apply only to a **test profile/test class**, or is it a valid application-wide rule?
 
-Ví dụ **không nên** tắt datasource auto-configuration trong bài test JPA ở phần 5: nó đang cần datasource để tạo `EntityManagerFactory`. Nếu chỉ muốn test tính toán Java thuần mà không dùng repository, cân nhắc **unit test** hoặc tách use case không cần JPA, thay vì tự động loại hàng loạt auto-configuration.
+For instance, **do not** disable datasource auto-configuration in section 5's JPA test: it needs a datasource to build `EntityManagerFactory`. If you only want to test pure Java calculation logic without repositories, consider a **unit test** or separate JPA-free use case rather than excluding auto-configurations wholesale.
 
-Khi cần thêm auto-configuration đặc thù vào một **slice test** (ví dụ `@DataJpaTest`/`@WebMvcTest`), Spring Boot cung cấp `@ImportAutoConfiguration`. Không dùng `@Import` thông thường để import một auto-configuration class vì Spring Boot xử lý nhóm cấu hình này theo cơ chế riêng. Với bean/fake test riêng, `@TestConfiguration` và `@Import` lại là lựa chọn phù hợp.
+When adding a specific auto-configuration to a **slice test** (such as `@DataJpaTest`/`@WebMvcTest`), Spring Boot provides `@ImportAutoConfiguration`. Never use regular `@Import` to import an auto-configuration class, because Spring Boot processes auto-configurations through a distinct mechanism. For custom test beans/fakes, `@TestConfiguration` and `@Import` are the right choices.
 
-## 9. Những cấu hình có thể làm “rò rỉ” phạm vi module
+## 9. Configurations That Can "Leak" Module Scope
 
-Nếu test `STANDALONE` bất ngờ có bean/entity từ `billing`, nguyên nhân thường là cấu hình quét **tường minh** rộng hơn mặc định:
+If a `STANDALONE` test unexpectedly contains beans/entities from `billing`, the culprit is usually an **explicit** scanning configuration broader than defaults:
 
-| Cấu hình gây ảnh hưởng | Điều có thể xảy ra | Cách xử lý |
+| Influencing configuration | What can happen | Resolution |
 | --- | --- | --- |
-| `@ComponentScan("com.example.shop")` khai báo thủ công | Bộ lọc dành cho module/slice test có thể bị bỏ qua nếu không được giữ đúng | Ưu tiên component scan mặc định của `@SpringBootApplication`; cô lập custom scan theo trách nhiệm |
-| `@EntityScan("com.example.shop")` | Có thể đưa cả entity của module ngoài vào JPA persistence unit | Thu hẹp entity scan hoặc để cơ chế module test điều khiển |
-| `@EnableJpaRepositories("com.example.shop")` | Có thể tìm repository ngoài module mục tiêu | Giữ phạm vi repository theo package/module thực sự cần |
-| `@Import(BillingConfiguration.class)` | Tạo bean do cấu hình được import chỉ định | Chỉ import configuration khi kịch bản tích hợp thực sự cần |
-| `@TestConfiguration` chứa bean module ngoài | Bean được cung cấp trực tiếp, không qua scanning thông thường | Ghi rõ vì sao cần fake/test bean; hạn chế side effect |
-| `extraIncludes = "billing"` | Spring Modulith **chủ đích** nạp thêm module `billing` | Đây là một thay đổi scope hợp lệ nếu đúng mục tiêu test |
-| `mode = ALL_DEPENDENCIES` | Nạp cả dependency bắc cầu, kéo thêm hạ tầng và entity | Thu hẹp mode hoặc tách bài kiểm thử |
+| Manually declared `@ComponentScan("com.example.shop")` | Module/slice test filters may be bypassed if not preserved properly | Prefer `@SpringBootApplication` default component scanning; isolate custom scans by responsibility |
+| `@EntityScan("com.example.shop")` | Can pull external module entities into the JPA persistence unit | Narrow entity scanning or let module test mechanics control it |
+| `@EnableJpaRepositories("com.example.shop")` | Can discover repositories outside the target module | Scope repositories to strictly needed packages/modules |
+| `@Import(BillingConfiguration.class)` | Instantiates beans declared by the imported configuration | Import configurations only when an integration scenario truly needs them |
+| `@TestConfiguration` containing external module beans | Beans are registered directly, bypassing standard scanning | Document why the fake/test bean is needed; minimize side effects |
+| `extraIncludes = "billing"` | Spring Modulith **intentionally** loads the `billing` module | Valid scope adjustment when aligned with test intent |
+| `mode = ALL_DEPENDENCIES` | Loads transitive dependencies, bringing extra infrastructure and entities | Narrow the mode or split test cases |
 
-Spring Boot cảnh báo rằng một `@ComponentScan` tường minh trên cấu hình chính có thể làm slice tests quét những thành phần không mong muốn nếu các type-exclusion filters không được áp dụng đúng. Vì vậy, tốt nhất nên giữ `@SpringBootApplication` tại package gốc với cấu hình quét mặc định và đặt cấu hình riêng vào module phù hợp.
+Spring Boot warns that an explicit `@ComponentScan` on the main configuration can cause slice tests to scan unwanted components if type-exclusion filters are not applied properly. Keep `@SpringBootApplication` in the root package with default scanning and place specialized configuration in appropriate modules.
 
-Tương tự, `@EntityScan` và `@EnableJpaRepositories` khai báo phạm vi toàn ứng dụng có thể đi ngược mục tiêu module slicing. Nếu hệ thống buộc phải dùng cấu hình tùy chỉnh, hãy kiểm chứng **bean được tạo thực tế** và **JPA metamodel**, thay vì chỉ dựa trên tên annotation.
+Similarly, application-wide `@EntityScan` and `@EnableJpaRepositories` declarations can counteract module slicing. If a system requires custom scanning configuration, verify the **actually instantiated beans** and **JPA metamodel** rather than relying solely on annotation names.
 
-## 10. Chẩn đoán lỗi auto-configuration trong module test
+## 10. Diagnosing Auto-Configuration Errors in Module Tests
 
-Khi một `@ApplicationModuleTest` thất bại, đọc **root cause** trước khi đổi `BootstrapMode`.
+When an `@ApplicationModuleTest` fails, inspect the **root cause** before changing `BootstrapMode`.
 
-| Triệu chứng | Nguyên nhân có thể | Bước kiểm tra / sửa |
+| Symptom | Possible cause | Check / Resolution |
 | --- | --- | --- |
-| `No qualifying bean` cho service trong module ngoài | `STANDALONE` không nạp dependency | Mock/fake API công khai hoặc chọn mode tích hợp thật |
-| `OrderRepository` không được tạo | Repository scan không đúng package, thiếu starter JPA hoặc bean điều kiện chưa thỏa | Kiểm tra auto-configuration packages, dependency, cấu hình repository |
-| `Not a managed type: OrderEntity` | Entity scan bỏ sót kiểu entity | Kiểm tra package của entity, `EntityScanPackages` và custom `@EntityScan` |
-| Bảng DB không tồn tại | H2/schema/migration chưa được thiết lập | Chuẩn bị datasource, migration, `ddl-auto` phù hợp; không mở rộng module chỉ để chữa lỗi DB |
-| `BillingService` xuất hiện trong `STANDALONE` | `@Import`, custom scan hoặc test config tạo bean | Xem bean definition/source, thu hẹp cấu hình |
-| `BillingEntity` xuất hiện trong JPA metamodel | Entity scan bị mở rộng ngoài scope | Kiểm tra `@EntityScan` và cấu hình persistence |
-| `DataSource` vẫn tồn tại trong `STANDALONE` | Spring Boot auto-configuration đang hoạt động đúng | Đây không phải lỗi; kiểm tra xem test có cần DB hay không |
-| Security/MVC configuration làm test fail | Auto-configuration và filter của web stack còn hoạt động | Chọn môi trường web và profile phù hợp; test security riêng |
-| Full-app test xanh nhưng module test đỏ | Module phụ thuộc bean ngoài hoặc quét tùy chỉnh | Kiểm tra ranh giới module, bean bị loại và mục tiêu kiểm thử |
-| Module test xanh nhưng full-app test đỏ | Lỗi chỉ xuất hiện khi nhiều module cùng được nạp | Giữ cả full-application smoke test và module test |
+| `No qualifying bean` for a service in another module | `STANDALONE` omits external dependencies | Mock/fake the public API or pick a real integration mode |
+| `OrderRepository` is not created | Repository scan misses the package, missing JPA starter, or unmet bean conditions | Inspect auto-configuration packages, dependencies, and repository setup |
+| `Not a managed type: OrderEntity` | Entity scan misses the entity class | Check entity package, `EntityScanPackages`, and custom `@EntityScan` |
+| DB table does not exist | H2/schema/migrations not set up | Supply datasource, migrations, and proper `ddl-auto`; never widen modules to mask DB errors |
+| `BillingService` appears in `STANDALONE` | `@Import`, custom scan, or test config creates the bean | Trace bean definition/source and narrow configuration |
+| `BillingEntity` appears in JPA metamodel | Entity scanning widened beyond scope | Inspect `@EntityScan` and persistence config |
+| `DataSource` still exists in `STANDALONE` | Spring Boot auto-configuration is working as designed | Not an error; check whether the test needs a DB |
+| Security/MVC configuration causes test failure | Web stack auto-configuration and filters remain active | Pick appropriate web environment and profiles; test security separately |
+| Full-app test is green while module test is red | Module depends on external beans or custom scanning | Inspect module boundaries, excluded beans, and test goal |
+| Module test is green while full-app test is red | Bug appears only when multiple modules load together | Keep both full-application smoke tests and module tests |
 
-### Bật log và điều kiện auto-configuration
+### Enabling logs and auto-configuration conditions
 
-Trong `src/test/resources/application-test.properties` hoặc cấu hình logging cho test:
+In `src/test/resources/application-test.properties` or test logging configuration:
 
 ```properties
 logging.level.org.springframework.modulith=DEBUG
 logging.level.org.springframework.boot.autoconfigure=DEBUG
 ```
 
-Log của Spring Modulith thường thể hiện **module được chọn**, bootstrap mode và thông tin tái cấu hình các package quét. Với Spring Boot, `debug=true` hoặc condition evaluation report giúp tìm auto-configuration nào được áp dụng hay bị loại và vì sao. Câu chữ log có thể thay đổi theo phiên bản.
+Spring Modulith logs typically report the **selected module**, bootstrap mode, and scanning package reconfiguration details. With Spring Boot, `debug=true` or the condition evaluation report shows which auto-configurations matched or were skipped and why. Exact log phrasing varies across versions.
 
-Để phân biệt nguyên nhân, ưu tiên các câu hỏi theo thứ tự:
+To pinpoint root causes, check these questions in order:
 
-1. **Module mục tiêu đúng chưa?** Package lớp test có thuộc module cần kiểm tra không?
-2. **Phạm vi đúng chưa?** `mode` và `extraIncludes` có đưa đúng module liên quan vào context không?
-3. **Bean nào bị thiếu?** Bean nghiệp vụ ngoài module, bean test/fake, hay bean hạ tầng?
-4. **Auto-configuration condition nào không thỏa?** Thiếu dependency trên classpath, property, `@ConditionalOnBean` hoặc profile?
-5. **Scanning có bị tùy biến ngoài ý muốn?** Có `@ComponentScan`, `@EntityScan`, `@Import` hoặc `@EnableJpaRepositories` không?
-6. **Hạ tầng kiểm thử có đầy đủ?** Có datasource, schema, transaction manager, broker hoặc web configuration mà kịch bản thực sự cần không?
+1. **Is the target module right?** Does the test class package belong to the intended module?
+2. **Is the scope right?** Do `mode` and `extraIncludes` bring the right modules into context?
+3. **Which bean is missing?** An external business bean, a test/fake bean, or an infrastructure bean?
+4. **Which auto-configuration condition failed?** Missing classpath dependency, property, `@ConditionalOnBean`, or profile?
+5. **Was scanning customized unintentionally?** Is there an `@ComponentScan`, `@EntityScan`, `@Import`, or `@EnableJpaRepositories`?
+6. **Is test infrastructure complete?** Are datasource, schema, transaction manager, broker, or web config actually provided as required by the scenario?
 
-## 11. Liên hệ với event flow, ranh giới kiến trúc và CI
+## 11. Relation to Event Flows, Architectural Boundaries, and CI
 
-**Sự kiện.** Một test `order` ở `STANDALONE` vẫn có thể inject `ApplicationEventPublisher` và dùng `PublishedEvents` xác minh domain event đã được phát. Nhưng listener ở module `billing` không tự khởi tạo chỉ vì event được publish. Để kiểm tra listener thực sự xử lý, phải nạp module listener (qua mode/`extraIncludes` khi hợp lý) rồi dùng `Scenario` hoặc assertion trạng thái bền vững. Auto-configuration không thể tự thay thế việc lựa chọn phạm vi module.
+**Events.** An `order` test in `STANDALONE` can still inject `ApplicationEventPublisher` and use `PublishedEvents` to verify domain event publication. Yet listeners in `billing` do not start automatically just because an event is published. To verify listeners actually process events, load the listener module (via `mode`/`extraIncludes` when appropriate) and use `Scenario` or persistent state assertions. Auto-configuration cannot substitute for choosing the right module scope.
 
-**Cơ sở dữ liệu.** Khi module chứa repository, module test vẫn là integration test với JPA/SQL thật. Sử dụng H2 hoặc Testcontainers theo yêu cầu tương thích, quản lý schema bằng migration/DDL rõ ràng và cô lập transaction/dữ liệu. Nếu listener chạy sau commit ở thread hoặc transaction khác, **rollback của phương thức test không tự rollback mọi side effect**; cần cleanup có chủ đích.
+**Databases.** When a module contains repositories, a module test remains an integration test against real JPA/SQL. Use H2 or Testcontainers per compatibility needs, manage schemas via explicit migrations/DDL, and isolate transactions and data. If listeners run after commit on another thread or transaction, **test-method rollbacks do not roll back all side effects**; use deliberate cleanup.
 
-**Kiến trúc.** Một Spring context bootstrap thành công không chứng minh mã nguồn không phụ thuộc vào package `internal` của module khác. Bài test cấu trúc riêng:
+**Architecture.** A Spring context booting cleanly does not prove source code avoids depending on another module's `internal` package. Add a dedicated structural test:
 
 ```java
 package com.example.shop;
@@ -628,36 +628,36 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ApplicationModules.verify()` giúp kiểm tra các ràng buộc và quan hệ phụ thuộc của mô hình module. `@ApplicationModuleTest` hiện cũng có cơ chế xác minh tự động qua `verifyAutomatically` (mặc định `true`), nhưng architecture test độc lập làm chất lượng kiến trúc trở thành **quality gate rõ ràng** ngay cả khi CI chỉ chạy chọn lọc một nhóm test tích hợp.
+`ApplicationModules.verify()` validates constraints and dependency relationships across the module model. `@ApplicationModuleTest` also defaults to automatic verification via `verifyAutomatically` (`true`), yet an independent architecture test makes architectural quality an **unambiguous quality gate** even if CI selectively runs only a subset of integration tests.
 
-Một pipeline hợp lý có thể gồm: **architecture verification → module tests `STANDALONE` → kiểm thử dependency trực tiếp/bắc cầu khi cần → full-app integration smoke tests**. Dự án Maven/Gradle thường chạy JUnit qua `./mvnw test` hoặc `./gradlew test`; các bài yêu cầu Testcontainers/broker cần runner hỗ trợ. Không tắt auto-configuration hoặc mở rộng toàn bộ module test chỉ để pipeline tạm thời xanh.
+A sound pipeline can run: **architecture verification → `STANDALONE` module tests → direct/transitive dependency tests when needed → full-app integration smoke tests**. Maven/Gradle projects usually run JUnit via `./mvnw test` or `./gradlew test`; tests requiring Testcontainers/brokers need capable runners. Never disable auto-configuration or widen every module test just to turn a pipeline temporarily green.
 
-## 12. Bài tập thực hành và checklist
+## 12. Practice Exercises and Checklist
 
-1. Chạy ví dụ `OrderJpaModuleTests` và liệt kê kết quả của `AutoConfigurationPackages.get(context)`, `EntityScanPackages.get(context)` và JPA metamodel. Vì sao `DataSource` có mặt nhưng `BillingService` lại vắng mặt?
-2. Chạy `FullApplicationJpaTests` với cùng database test. So sánh phạm vi package và entity; giải thích tại sao hai bài trả lời hai câu hỏi kiểm thử khác nhau.
-3. Thêm `InventoryRepository` vào module `inventory` và cho `order` phụ thuộc hợp lệ vào public API của `inventory`. So sánh `STANDALONE` + mock với `DIRECT_DEPENDENCIES` dùng bean thật và yêu cầu schema phát sinh.
-4. Tạo một `@EntityScan("com.example.shop")` tường minh trong cấu hình test, quan sát JPA metamodel và lý giải tại sao phạm vi entity có thể vượt ra ngoài module mục tiêu.
-5. Thêm `@ComponentScan` tùy chỉnh ở cấu hình gốc; dùng log/bean inspection để phát hiện nguy cơ nạp `BillingService` ngoài phạm vi dự kiến.
-6. Xóa dependency H2 trong môi trường test hoặc cấu hình datasource sai, quan sát lỗi `DataSource`/Hibernate. Giải thích vì sao đây không phải bằng chứng Spring Modulith đã tắt auto-configuration.
-7. Tạo event từ `order` đến listener ở `billing`; thử `STANDALONE` và cấu hình có `extraIncludes = "billing"`. So sánh assertion về **event được phát** và **event được xử lý**.
-8. Cố ý cho `order` phụ thuộc vào package `billing.internal`; chạy `ApplicationModules.verify()` và chứng minh việc thay `mode` hoặc import thêm configuration không sửa được vi phạm ranh giới.
+1. Run `OrderJpaModuleTests` and inspect the results of `AutoConfigurationPackages.get(context)`, `EntityScanPackages.get(context)`, and the JPA metamodel. Why is `DataSource` present while `BillingService` is absent?
+2. Run `FullApplicationJpaTests` against the same test database. Compare package and entity scopes; explain why the two tests answer different verification questions.
+3. Add `InventoryRepository` to `inventory` and have `order` validly depend on `inventory`'s public API. Compare `STANDALONE` + mocks against `DIRECT_DEPENDENCIES` with real beans and resulting schema requirements.
+4. Add an explicit `@EntityScan("com.example.shop")` in test configuration, inspect the JPA metamodel, and explain why entity scope can leak beyond the target module.
+5. Add a custom `@ComponentScan` on the root configuration; use logs and bean inspection to detect the risk of loading `BillingService` outside intended scope.
+6. Remove the H2 test dependency or misconfigure the datasource and observe the `DataSource`/Hibernate failure. Explain why this is not evidence that Spring Modulith disabled auto-configuration.
+7. Emit an event from `order` to a listener in `billing`; test both `STANDALONE` and `extraIncludes = "billing"`. Compare assertions on **published events** versus **processed events**.
+8. Intentionally make `order` depend on `billing.internal`; run `ApplicationModules.verify()` and demonstrate why changing `mode` or importing extra configuration does not fix the boundary violation.
 
-### Checklist trước khi chốt một module test
+### Checklist Before Finalizing a Module Test
 
-| Câu hỏi | Hành động nếu chưa rõ |
+| Question | Action if unclear |
 | --- | --- |
-| Module mục tiêu có đúng package của lớp test? | Kiểm tra mô hình `ApplicationModules` và log Modulith |
-| Test cần repository và entity thật của module? | Chuẩn bị JPA/datasource/schema thay vì tắt auto-configuration |
-| Bean hạ tầng có mặt ngoài dự kiến? | Kiểm tra condition evaluation report và nguồn bean |
-| Bean nghiệp vụ module khác xuất hiện? | Xem `mode`, `extraIncludes`, custom scanning và `@Import` |
-| Phạm vi entity scan đã được kiểm chứng? | Kiểm tra `EntityScanPackages` và JPA metamodel |
-| Test dùng mock cho API module ngoài? | Bổ sung integration/contract test nếu cần bảo đảm implementation thật |
-| CI có chặn phụ thuộc sai? | Chạy `ApplicationModules.verify()` như một quality gate độc lập |
+| Does the target module match the test class package? | Inspect the `ApplicationModules` model and Modulith logs |
+| Does the test need real module repositories and entities? | Configure JPA/datasource/schema instead of disabling auto-configuration |
+| Are unexpected infrastructure beans present? | Check the condition evaluation report and bean origins |
+| Do business beans from other modules appear? | Check `mode`, `extraIncludes`, custom scanning, and `@Import` |
+| Has entity scan scope been verified? | Inspect `EntityScanPackages` and the JPA metamodel |
+| Does the test mock external module APIs? | Add integration/contract tests if real implementations must be verified |
+| Does CI block invalid dependencies? | Run `ApplicationModules.verify()` as an independent quality gate |
 
-**Ghi nhớ:** Spring Modulith giới hạn **component scanning, auto-configuration packages và entity scanning packages** theo các application module được chọn; nó **không tắt toàn bộ auto-configuration của Spring Boot**. Vì vậy một test `STANDALONE` vẫn có thể dùng JPA, datasource và transaction manager thật, trong khi bean/entity thuộc module ngoài vắng mặt. Dùng log, kiểm tra bean/package/entity thực tế và `ApplicationModules.verify()` để bảo vệ ranh giới kiến trúc và ngăn hồi quy trong CI.
+**Takeaway:** Spring Modulith restricts **component scanning, auto-configuration packages, and entity scanning packages** to the selected application modules; it **does not disable all Spring Boot auto-configuration**. Consequently, a `STANDALONE` test can still use real JPA, datasources, and transaction managers while external module beans/entities stay absent. Use logs, real bean/package/entity inspections, and `ApplicationModules.verify()` to protect architectural boundaries and prevent regressions in CI.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith Javadoc — `ApplicationModuleTest`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/ApplicationModuleTest.html)

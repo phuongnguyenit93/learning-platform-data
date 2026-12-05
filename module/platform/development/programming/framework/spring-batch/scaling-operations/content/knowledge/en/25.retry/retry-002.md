@@ -1,12 +1,12 @@
-# Retry remote call trong Spring Batch: an toàn, có giới hạn và đo được
+# Retrying Remote Calls in Spring Batch: Safe, Bounded, and Measurable
 
-Khi một Spring Batch job gọi **HTTP API, RPC, gRPC hoặc dịch vụ bên ngoài**, lỗi không phải lúc nào cũng đồng nghĩa với thất bại vĩnh viễn. Kết nối có thể bị reset, dịch vụ trả `503 Service Unavailable` hoặc `429 Too Many Requests` rồi hoạt động bình thường sau vài giây. **Retry remote call** cho phép thử lại một thao tác bị lỗi tạm thời, nhưng nếu làm thiếu kiểm soát có thể tạo **ghi trùng**, retry storm, giữ transaction quá lâu, làm quá tải dịch vụ đích hoặc khiến job không đáp ứng batch window.
+When a Spring Batch job calls an **HTTP API, RPC, gRPC, or external service**, an error does not always mean a permanent failure. A connection may reset, or the service may return `503 Service Unavailable` or `429 Too Many Requests` and then recover after a few seconds. **Retrying remote calls** allows re-attempting a temporarily failed operation, but doing so without control can cause **duplicate writes**, retry storms, overly long transactions, downstream service overload, or missed batch windows.
 
-Bài thuộc chương **Retry** của module **SPRING_BATCH_SCALING_OPERATIONS**. Trọng tâm là retry remote call trong **chunk-oriented step của Spring Batch 5.x**, đồng thời giải thích khi các step được mở rộng bằng multi-threaded step, parallel steps, partitioning hoặc remote chunking. Mục tiêu không chỉ là làm request thành công, mà còn bảo đảm **tính đúng đắn nghiệp vụ, thread safety, khả năng restart và giới hạn tài nguyên đo được**.
+This lesson belongs to the **Retry** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The focus is on retrying remote calls in a **Spring Batch 5.x chunk-oriented step**, while explaining how this behaves when steps are scaled via multi-threaded steps, parallel steps, partitioning, or remote chunking. The goal is not merely making a request succeed, but ensuring **business correctness, thread safety, restartability, and measurable resource limits**.
 
-## 1. Retry remote call giải quyết điều gì?
+## 1. What Problem Does Remote Call Retry Solve?
 
-Giả sử một job mỗi đêm xử lý 500.000 đơn hàng và hỏi dịch vụ chấm điểm gian lận:
+Suppose a nightly job processes 500,000 orders and queries a fraud-scoring service:
 
 ```text
 ItemReader -> ItemProcessor -> HTTP /risk/score -> ItemWriter
@@ -14,88 +14,88 @@ ItemReader -> ItemProcessor -> HTTP /risk/score -> ItemWriter
                             timeout / 503 / 429
 ```
 
-Nếu job dừng vì một lần `503` ngắn, batch window có thể bị lãng phí. Retry vài lần với backoff giúp xử lý được lỗi tạm thời mà không phải chạy lại cả job.
+If the job stops due to a brief `503`, the batch window may be wasted. Retrying a few times with backoff handles transient glitches without re-running the entire job.
 
-Nhưng ba câu hỏi phải được trả lời **trước khi bật retry**:
+However, three questions must be answered **before enabling retry**:
 
-1. **Lỗi có khả năng tự hết không?** `503`/connection reset thường đáng retry; JSON không hợp lệ hay `400` do sai dữ liệu thường không.
-2. **Nếu request thực ra đã được dịch vụ xử lý thì gọi lại có an toàn không?** Timeout sau khi server commit là trường hợp điển hình: client thấy lỗi nhưng tác dụng phụ đã xảy ra.
-3. **Có đủ thời gian và tài nguyên để thử lại không?** Hàng chục worker cùng retry với tần suất cao có thể phá SLA và làm dịch vụ đang lỗi càng quá tải.
+1. **Is the error likely to resolve on its own?** A `503` or connection reset is usually worth retrying; invalid JSON or a `400` from bad data is usually not.
+2. **If the service actually processed the request, is calling it again safe?** A timeout after the server committed is a classic case: the client sees an error, yet the side effect already happened.
+3. **Are there enough time and resources to retry?** Dozens of workers retrying at high frequency can violate SLAs and further overload an already degraded service.
 
-Retry là **một phần của thiết kế chịu lỗi**, không phải cơ chế bảo đảm thành công hay thay thế validation, circuit breaker, rate limiting và idempotency.
+Retry is **one part of fault-tolerant design**, not a guarantee of success or a substitute for validation, circuit breakers, rate limiting, and idempotency.
 
-## 2. Phân biệt retry, skip, restart và replay
+## 2. Distinguishing Retry, Skip, Restart, and Replay
 
-| Cơ chế | Xảy ra ở đâu | Khi nào dùng | Điểm cần lưu ý |
+| Mechanism | Where It Happens | When to Use | Key Considerations |
 | --- | --- | --- | --- |
-| **Retry** | Thử lại thao tác read/process/write đang lỗi | Lỗi có thể phục hồi trong thời gian ngắn | Giới hạn attempts và backoff; request có thể đã gây side effect |
-| **Skip** | Bỏ qua item theo chính sách lỗi cho phép | Item hỏng vĩnh viễn nhưng nghiệp vụ cho phép tiếp tục | Không được âm thầm bỏ các giao dịch tài chính/quan trọng |
-| **Restart** | Khởi chạy lại `JobInstance` từ metadata/checkpoint | Job/step đã dừng hoặc thất bại | Không đồng nghĩa replay từng request theo đúng thứ tự cũ |
-| **Message redelivery** | Broker gửi lại message | Worker chưa ACK hoặc lỗi vận chuyển | Có thể diễn ra **ngoài** retry policy của step |
-| **Business reprocess** | Chạy lại dữ liệu đã xử lý theo yêu cầu | Sửa rule, backfill, điều chỉnh lịch sử | Phải version kết quả và lựa chọn JobParameters rõ ràng |
+| **Retry** | Re-attempts a failing read/process/write operation | Short-lived recoverable errors | Bound attempts and backoff; request may already have caused side effects |
+| **Skip** | Bypasses an item per an allowed fault policy | Permanently bad item where business rules allow continuing | Must not silently drop financial or critical transactions |
+| **Restart** | Re-launches a `JobInstance` from metadata/checkpoint | Job/step has stopped or failed | Not equivalent to replaying every request in the exact prior order |
+| **Message redelivery** | Broker redelivers a message | Worker did not ACK or transport failed | Can occur **outside** the step's retry policy |
+| **Business reprocess** | Re-runs previously processed data on demand | Rule fix, backfill, historical adjustment | Must version results and select `JobParameters` explicitly |
 
-Với remote call trong `ItemProcessor` của một chunk step, `retryLimit` điều khiển các lần thử lại trong phạm vi step. Với **remote chunking**, một `ChunkRequest` còn có thể được broker giao lại sau khi worker đã commit. **Đừng coi hai cơ chế này là cùng một retry counter**.
+For remote calls in an `ItemProcessor` of a chunk step, `retryLimit` governs retries within the step scope. With **remote chunking**, a `ChunkRequest` may also be redelivered by the broker after the worker has already committed. **Do not treat these two mechanisms as the same retry counter.**
 
-## 3. Phân loại lỗi: thứ được retry phải là transient
+## 3. Error Classification: Only Retry Transient Failures
 
-Một chiến lược tốt bắt đầu bằng **taxonomy lỗi** và contract của remote service. Quy tắc dưới đây là gợi ý ban đầu, không phải mapping bất biến cho mọi API.
+A sound strategy starts with an **error taxonomy** and the remote service contract. The rules below are initial guidelines, not an immutable mapping for every API.
 
-| Tín hiệu | Xử lý thường hợp lý | Vì sao |
+| Signal | Typically Sensible Handling | Why |
 | --- | --- | --- |
-| Connection reset, connect timeout, read timeout | Có thể retry với giới hạn | Lỗi mạng tạm thời; nhưng kết quả request **có thể không xác định** |
-| `502 Bad Gateway`, `503 Service Unavailable`, `504 Gateway Timeout` | Thường retry với backoff | Lỗi tạm thời của gateway/backend |
-| `500 Internal Server Error` | Retry có chọn lọc | Có thể tạm thời hoặc bug logic/đã gây side effect |
-| `429 Too Many Requests` | Retry theo `Retry-After` nếu được phép | Cần tôn trọng quota chung; không retry ngay |
-| `408 Request Timeout` | Có thể retry nếu an toàn | Server/gateway timeout; kết quả nghiệp vụ vẫn có thể mơ hồ |
-| `400`, `422` vì payload không hợp lệ | Thường **không** retry | Dữ liệu sai không tự hết |
-| `401`/`403` | Thường fail và điều tra auth/config | Có thể refresh token theo cơ chế riêng, không lặp request vô hạn |
-| `404` | Phụ thuộc nghiệp vụ | Resource chưa đồng bộ có thể eventual consistency; ID sai là lỗi vĩnh viễn |
-| `409 Conflict` | Phụ thuộc contract | Có thể là trạng thái đang bận hoặc conflict bất biến |
-| `501 Not Implemented` | Thường không retry | Gọi API không được hỗ trợ |
-| TLS trust/certificate lỗi, JSON schema mismatch | Không retry mù quáng | Cần sửa cấu hình/contract |
-| API trả mã `200` nhưng business error | Phân loại theo **mã lỗi nghiệp vụ** | HTTP thành công không bảo đảm nghiệp vụ thành công |
+| Connection reset, connect timeout, read timeout | May retry with a limit | Temporary network failure; however, request outcome **may be indeterminate** |
+| `502 Bad Gateway`, `503 Service Unavailable`, `504 Gateway Timeout` | Typically retry with backoff | Temporary gateway/backend failure |
+| `500 Internal Server Error` | Retry selectively | May be transient or a logic bug / side effect already occurred |
+| `429 Too Many Requests` | Retry honoring `Retry-After` if permitted | Must respect shared quota; do not retry immediately |
+| `408 Request Timeout` | May retry if safe | Server/gateway timeout; business outcome may still be ambiguous |
+| `400`, `422` due to invalid payload | Typically **do not** retry | Bad data does not fix itself |
+| `401`/`403` | Typically fail and investigate auth/config | May refresh token via a dedicated mechanism, not loop requests endlessly |
+| `404` | Depends on business domain | Unsynced resource may be eventual consistency; invalid ID is a permanent error |
+| `409 Conflict` | Depends on contract | Could be a busy state or an immutable conflict |
+| `501 Not Implemented` | Typically do not retry | Calling an unsupported API |
+| TLS trust/certificate error, JSON schema mismatch | Do not retry blindly | Requires fixing configuration/contract |
+| API returns `200` with a business error | Classify by **business error code** | HTTP success does not guarantee business success |
 
-**Không retry dựa trên mọi `Exception`.** Một `NullPointerException`, `IllegalArgumentException` do lập trình sai hoặc lỗi mapping dữ liệu sẽ không tự khỏi vì đợi thêm 500 ms.
+**Do not retry on every `Exception`.** A `NullPointerException` or `IllegalArgumentException` from a programming bug or data mapping error will not heal itself by waiting another 500 ms.
 
-Một mô hình thuận tiện là ánh xạ lỗi remote sang hai nhóm exception rõ ràng:
+A convenient pattern is mapping remote errors to two explicit exception groups:
 
-- `RemoteTransientException`: có thể thử lại trong policy đã thiết kế.
-- `RemotePermanentException`: thất bại vĩnh viễn với item/request hiện tại, cần fail hoặc skip theo nghiệp vụ.
+- `RemoteTransientException`: eligible for retry under the designed policy.
+- `RemotePermanentException`: permanent failure for the current item/request; must fail or skip according to business rules.
 
-Thông báo exception cần giữ **HTTP status, mã lỗi nghiệp vụ, request correlation và nguyên nhân gốc**, nhưng tránh lộ token/PII hoặc toàn bộ payload.
+Exception messages should preserve the **HTTP status, business error code, request correlation, and root cause**, while avoiding exposing tokens/PII or full payloads.
 
-## 4. Điểm đặt retry: Spring Batch step hay HTTP client?
+## 4. Where to Place Retry: Spring Batch Step or HTTP Client?
 
-Có nhiều tầng có thể retry:
+Multiple layers can perform retries:
 
 ```mermaid
 flowchart LR
     A["Spring Batch fault-tolerant step"] --> B["ItemProcessor / ItemWriter"]
-    B --> C["HTTP client hoặc RPC client"]
+    B --> C["HTTP client or RPC client"]
     C --> D["Gateway / load balancer"]
     D --> E["Remote service"]
-    E --> F["DB / hệ thống đích"]
-    A -.-> R["Retry theo item/chunk"]
-    C -.-> H["Client có thể tự retry"]
-    D -.-> G["Gateway có thể tự retry"]
+    E --> F["DB / target system"]
+    A -.-> R["Retry per item/chunk"]
+    C -.-> H["Client may auto-retry"]
+    D -.-> G["Gateway may auto-retry"]
 ```
 
-Nếu step retry ba lần, HTTP client retry ba lần bên trong mỗi attempt và gateway cũng retry hai lần, **số request thực tế có thể nhiều hơn nhiều** so với ba. Trong kịch bản lý tưởng hóa với cả ba tầng độc lập cùng lặp tối đa, số request có thể lên đến:
+If the step retries three times, the HTTP client retries three times inside each attempt, and the gateway also retries twice, the **actual number of requests can be much higher** than three. In an idealized scenario where all three independent layers hit their maximum retries, total requests can reach:
 
 \[
 A_{\mathrm{effective}}\le A_{\mathrm{step}}\times
 A_{\mathrm{client}}\times A_{\mathrm{gateway}}
 \]
 
-Ví dụ `3 × 3 × 2 = 18` lần server có thể nhìn thấy cùng thao tác, trước khi tính thêm broker redelivery hoặc restart.
+For example, `3 × 3 × 2 = 18` times the server could see the same operation, before even counting broker redelivery or restarts.
 
-**Nguyên tắc thực hành:** Chọn một **tầng sở hữu retry chính** cho thao tác nghiệp vụ, hiểu retry ẩn ở các tầng khác và phân bổ tổng ngân sách thời gian/attempt. Với remote call trong processor của Spring Batch, cấu hình retry tại fault-tolerant step thường rõ ràng về lifecycle, counters và giới hạn. HTTP client vẫn nên có **connect/read timeouts** và xử lý status; không mặc định bật thêm nhiều vòng retry.
+**Practical rule:** Choose a single **primary retry-owning layer** for the business operation, understand hidden retries in other layers, and budget total time/attempts. For remote calls inside a Spring Batch processor, configuring retry at the fault-tolerant step is usually clearest for lifecycle, counters, and limits. The HTTP client should still enforce **connect/read timeouts** and status handling; do not leave extra retry loops enabled by default.
 
-Có trường hợp cần retry ở client (ví dụ refresh token một lần hoặc retry connect trước khi request được gửi) nhưng phải định nghĩa rõ hành vi và tương tác với step.
+There are cases where client-level retry is needed (e.g., a one-time token refresh or connect retry before the request is sent), but its behavior and interaction with the step must be explicitly defined.
 
-## 5. Spring Batch 5.x: cấu hình retry cho ItemProcessor
+## 5. Spring Batch 5.x: Configuring Retry for ItemProcessor
 
-Dưới đây là mẫu **chunk-oriented step** chạy Java 17 với Spring Batch 5.x. `ItemProcessor` gọi remote API và có thể ném `RemoteTransientException` cho lỗi đáng retry.
+Below is a **chunk-oriented step** template running on Java 17 with Spring Batch 5.x. `ItemProcessor` calls a remote API and can throw `RemoteTransientException` for retryable failures.
 
 ```java
 import org.springframework.batch.core.Step;
@@ -144,22 +144,22 @@ public class RemoteCallRetryBatchConfig {
 }
 ```
 
-**Ý nghĩa thực tế:**
+**Practical meaning:**
 
-- `faultTolerant()` chuyển step sang cấu hình hỗ trợ retry/skip theo chính sách.
-- `retry(RemoteTransientException.class)` chỉ định **loại lỗi** được phép retry. Những exception khác không mặc nhiên retry.
-- `retryLimit(3)` đặt **tối đa ba lần thử** cho thao tác được retry, **tính cả lần đầu**; đây không phải “ba lần thử lại sau lần đầu”.
-- `backOffPolicy(...)` cho khoảng nghỉ trước khi thử lại, tránh đánh liên tục vào remote service.
-- `chunk(100, transactionManager)` định nghĩa commit interval phía step. **Chunk size không bằng retry limit.**
-- `ItemReader`, processor và writer là bean nghiệp vụ do ứng dụng định nghĩa; cấu hình ví dụ không tự chạy nếu chưa có các bean và JobRepository.
+- `faultTolerant()` switches the step to a configuration supporting policy-driven retry/skip.
+- `retry(RemoteTransientException.class)` specifies the **exception type** allowed to retry. Other exceptions are not retried by default.
+- `retryLimit(3)` sets **at most three attempts** for the retried operation, **including the initial attempt**; this is not "three retries after the first failure."
+- `backOffPolicy(...)` introduces a pause before retrying, avoiding hammering the remote service continuously.
+- `chunk(100, transactionManager)` defines the step's commit interval. **Chunk size does not equal retry limit.**
+- `ItemReader`, processor, and writer are application-defined business beans; the sample configuration will not run standalone without those beans and a `JobRepository`.
 
-Với initial backoff 250 ms, multiplier 2 và ba attempts, khoảng nghỉ minh họa trước lần thử thứ hai và thứ ba có thể là **250 ms + 500 ms**, nếu không có policy khác can thiệp. Cần kiểm tra chính sách retry/backoff thực tế khi dùng custom `RetryPolicy` hoặc thay đổi phiên bản.
+With an initial backoff of 250 ms, multiplier 2, and three attempts, the illustrative waits before the second and third attempts would be **250 ms + 500 ms**, assuming no other policy intervenes. Verify actual retry/backoff policy behavior when using a custom `RetryPolicy` or upgrading versions.
 
-**Cảnh báo:** Retry limit áp dụng theo semantics retry của Spring Batch cho thao tác fault-tolerant; số lần gọi HTTP thực tế còn phụ thuộc rollback, retry state, client/gateway retry và restart. Muốn biết chính xác cần đo request ở client và service, không chỉ đọc thuộc tính cấu hình.
+**Warning:** `retryLimit` applies according to Spring Batch's retry semantics for fault-tolerant operations; actual HTTP call counts also depend on rollbacks, retry state, client/gateway retries, and restarts. To know accurately, measure requests at the client and service, not just by reading configuration properties.
 
-## 6. Viết processor ánh xạ status HTTP thành exception đúng loại
+## 6. Writing a Processor That Maps HTTP Statuses to the Right Exception Types
 
-Ví dụ gọi REST endpoint chấm điểm rủi ro cho đơn hàng. Đây là một **POST có thể gây side effect**, vì vậy sử dụng một idempotency key ổn định; ở production remote service phải **thực sự triển khai semantics idempotency** cho key đó.
+Example calling a REST endpoint to risk-score orders. This is a **POST that can cause side effects**, so it uses a stable idempotency key; in production, the remote service must **actually implement idempotency semantics** for that key.
 
 ```java
 import java.math.BigDecimal;
@@ -237,25 +237,25 @@ public final class RiskScoringProcessor
 }
 ```
 
-Điều kiện của ví dụ:
+Assumptions and caveats of the example:
 
-1. Dùng `RestClient` của Spring Framework 6.1+; dự án phải cấu hình bean `RestClient` với base URL, connect timeout, response/read timeout, TLS và connection pool phù hợp.
-2. `ScoreRequest`/`ScoreResponse` là DTO minh họa, chỉ đúng khi API có contract tương ứng; dùng schema và rule version thực tế của dịch vụ.
-3. Retryable HTTP status là **quyết định thiết kế cụ thể cho dịch vụ này**. Với `500` không phục hồi hoặc `409` có thể phục hồi, phải đổi mapping dựa trên contract.
-4. Không log access token, payload chứa dữ liệu khách hàng hoặc response body nhạy cảm.
-5. Idempotency key dựa trên **business operation + phiên bản**, không đổi khi retry hoặc restart cùng thao tác. Server phải lưu/truy vấn kết quả cũ hoặc từ chối ghi trùng theo key; chỉ thêm HTTP header ở phía client **không bảo đảm** idempotency.
+1. Uses `RestClient` from Spring Framework 6.1+; the project must configure the `RestClient` bean with base URL, connect timeout, response/read timeout, TLS, and appropriate connection pooling.
+2. `ScoreRequest`/`ScoreResponse` are illustrative DTOs, only valid when the API has a matching contract; use the service's real schema and rule version.
+3. Retryable HTTP statuses are a **design decision specific to this service**. For a non-recoverable `500` or a recoverable `409`, adjust the mapping based on the contract.
+4. Do not log access tokens, payloads containing customer data, or sensitive response bodies.
+5. The idempotency key is based on **business operation + version**, remaining unchanged across retries or restarts of the same operation. The server must persist/query prior results or reject duplicate writes by key; merely adding an HTTP header on the client **does not guarantee** idempotency.
 
-Mẫu trên xử lý timeout mà client thấy bằng `ResourceAccessException`. Một timeout **không chứng minh** request chưa đến server; phải dùng key hoặc cơ chế đối soát để gọi lại an toàn.
+The pattern above catches client-observed timeouts via `ResourceAccessException`. A timeout **does not prove** the request never reached the server; you must use a key or reconciliation mechanism to call safely again.
 
-### Nếu remote endpoint là GET chỉ đọc
+### What If the Remote Endpoint Is a Read-Only GET?
 
-Với GET thực sự thuần đọc, không tạo side effect và cùng version dữ liệu, retry thường đơn giản hơn. Dù vậy, cần xác nhận API không có side effect ẩn, cache/data snapshot và rate limit. Không nên suy rằng mọi request có method GET đều an toàn trong một hệ thống bất kỳ.
+For a genuinely read-only GET with no side effects and the same data version, retry is usually simpler. Even so, verify that the API has no hidden side effects, check caching/data snapshot semantics, and respect rate limits. You should not assume every GET method request is safe in an arbitrary system.
 
-## 7. Timeout phải được thiết kế trước retry
+## 7. Timeouts Must Be Designed Before Retries
 
-Không có timeout hữu hạn, một request có thể treo quá lâu; retry policy **chưa có cơ hội** thực thi.
+Without a finite timeout, a single request can hang too long; the retry policy **never even gets a chance** to execute.
 
-Ví dụ cấu hình `RestClient` minh họa sử dụng request factory của Spring Framework:
+Illustrative `RestClient` configuration using a Spring Framework request factory:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -266,8 +266,8 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 public RestClient riskRestClient() {
     SimpleClientHttpRequestFactory requestFactory =
             new SimpleClientHttpRequestFactory();
-    requestFactory.setConnectTimeout(1_000); // 1 giây
-    requestFactory.setReadTimeout(3_000);    // 3 giây
+    requestFactory.setConnectTimeout(1_000); // 1 second
+    requestFactory.setReadTimeout(3_000);    // 3 seconds
 
     return RestClient.builder()
             .baseUrl("https://risk-service.internal")
@@ -276,76 +276,76 @@ public RestClient riskRestClient() {
 }
 ```
 
-Đây là cấu hình minh họa cho client đơn giản. Với tải lớn nên đánh giá request factory sử dụng connection pooling, DNS, proxy, TLS, idle timeout và connection reuse phù hợp. Tham số `connectTimeout` và `readTimeout` không bảo đảm **total deadline** cho mọi bước của một request (ví dụ chờ pool connection hoặc DNS tùy client).
+This is an illustrative configuration for a simple client. Under heavy load, evaluate a request factory with proper connection pooling, DNS, proxy, TLS, idle timeout, and connection reuse. The `connectTimeout` and `readTimeout` parameters do not guarantee a **total deadline** for every phase of a request (e.g., waiting on a connection pool or DNS lookup, depending on the client).
 
-Giả sử mỗi attempt tối đa xấp xỉ ba giây ở giai đoạn xử lý HTTP và backoff 250 + 500 ms, thời gian một item thất bại sau ba attempts có thể gần **9,75 giây**, chưa tính kết nối, queue, broker hoặc chi phí khác:
+Assuming each attempt takes roughly three seconds at most in the HTTP phase plus 250 + 500 ms backoff, the duration of a single item failing after three attempts can be close to **9.75 seconds**, before counting connection acquisition, queuing, broker, or other overhead:
 
 \[
 T_{\mathrm{item}}\approx
-3\times3\text{ s}+0,25\text{ s}+0,5\text{ s}=9,75\text{ s}
+3\times3\text{ s}+0.25\text{ s}+0.5\text{ s}=9.75\text{ s}
 \]
 
-Nếu một chunk có 100 item được xử lý **tuần tự** và nhiều item liên tục fail, chunk có thể giữ transaction cực lâu. Cần cân nhắc deadline theo job/SLA, chunk size, chính sách dừng sớm và các quota ở service đích.
+If a chunk of 100 items is processed **sequentially** and many items fail back-to-back, the chunk can hold a transaction open for an extremely long time. Consider job/SLA deadlines, chunk size, early-abort policies, and quotas on the target service.
 
-**Không mặc định retry vô hạn** cho remote call vì một sự cố kéo dài 20 phút có thể khiến job chạy hết cửa sổ và làm downstream quá tải.
+**Never default to unbounded retries** for remote calls, because a 20-minute outage can exhaust the job's batch window and overload the downstream service.
 
-## 8. Exponential backoff, jitter và Retry-After
+## 8. Exponential Backoff, Jitter, and Retry-After
 
-Backoff tránh gửi lại ngay khi remote service đang phục hồi.
+Backoff avoids sending requests immediately while the remote service is recovering.
 
-Với initial delay `d_0`, multiplier `m`, delay tối đa `d_max`, một dạng exponential backoff:
+With initial delay `d_0`, multiplier `m`, and max delay `d_max`, one form of exponential backoff is:
 
 \[
 d_n=\min(d_{\max}, d_0 m^{n-1})
 \]
 
-Ví dụ `d_0=250` ms, `m=2`, `d_max=2.000` ms: các khoảng nghỉ lần lượt khoảng 250, 500, 1.000, 2.000, 2.000 ms trước những lần retry tương ứng nếu budget cho phép.
+For example, `d_0=250` ms, `m=2`, `d_max=2,000` ms: wait intervals are roughly 250, 500, 1,000, 2,000, 2,000 ms before their respective retries if the budget permits.
 
-**Jitter** giúp các worker không đồng loạt retry đúng cùng thời điểm. Khi hàng trăm item cùng nhận `503`, exponential backoff **không jitter** vẫn có thể tạo một làn sóng request đồng bộ. Có thể dùng backoff policy có randomization được hỗ trợ bởi version Spring Retry hoặc tự áp dụng chiến lược jitter đã được kiểm thử, thay vì mọi worker dùng cùng nhịp.
+**Jitter** prevents workers from retrying in lockstep at the exact same instant. When hundreds of items receive `503` together, exponential backoff **without jitter** can still produce a synchronized wave of requests. You can use a backoff policy with randomization supported by your Spring Retry version or apply a tested jitter strategy instead of having all workers follow the exact same cadence.
 
-### Retry-After không tự được tôn trọng
+### Retry-After Is Not Honored Automatically
 
-Với `429`/`503`, server có thể gửi:
+For `429`/`503`, the server may send:
 
 ```http
 HTTP/1.1 429 Too Many Requests
 Retry-After: 5
 ```
 
-Header `Retry-After` có thể là **số giây** hoặc **HTTP-date**. Đoạn code ở mục 6 chỉ ánh xạ status thành exception; `ExponentialBackOffPolicy` ở mục 5 **không tự đọc header này**. Nếu contract remote service yêu cầu tuân thủ `Retry-After`, cần thiết kế interceptor/policy giữ thông tin header và trì hoãn thích hợp, hoặc đưa item vào lịch xử lý lại thay vì chặn thread quá lâu.
+The `Retry-After` header can be a **number of seconds** or an **HTTP-date**. The code in section 6 only maps statuses to exceptions; `ExponentialBackOffPolicy` in section 5 **does not read this header automatically**. If the remote service contract requires honoring `Retry-After`, design an interceptor/policy that retains the header info and delays appropriately, or re-schedule the item instead of blocking a thread for too long.
 
-Nếu server yêu cầu đợi 60 giây trong khi SLA/chunk transaction không chịu được, việc đúng có thể là **fail có kiểm soát rồi retry job sau**, không phải giữ tất cả worker ngủ 60 giây. Đặc biệt cần một **rate limiter dùng chung** giữa nhiều worker khi quota được áp dụng theo toàn ứng dụng/tenant.
+If the server asks to wait 60 seconds and the SLA/chunk transaction cannot tolerate it, the right action may be to **fail in a controlled manner and retry the job later**, rather than keeping all workers sleeping for 60 seconds. In particular, you need a **shared rate limiter** across multiple workers when quotas apply application-wide or tenant-wide.
 
-## 9. Retry storm khi chạy multi-threaded step hoặc partitioning
+## 9. Retry Storms in Multi-Threaded Steps or Partitioning
 
-Một cấu hình retry có vẻ nhỏ ở một thread có thể khuếch đại tải khi số partition/worker tăng.
+A retry configuration that looks modest on one thread can amplify load as the number of partitions/workers grows.
 
-Giả sử:
+Suppose:
 
-- Có **20 worker threads** xử lý item đồng thời.
-- Mỗi item gọi remote API, tối đa **3 attempts**.
-- Dịch vụ trả `503` cho toàn bộ request trong một khoảng thời gian.
-- Các retry không có jitter và worker cùng thời điểm gặp lỗi.
+- There are **20 worker threads** processing items concurrently.
+- Each item calls the remote API, up to **3 attempts**.
+- The service returns `503` for all requests over a period of time.
+- Retries have no jitter and workers encounter errors at the same time.
 
-Trong một đợt lỗi, 20 worker có thể tạo tối đa **60 request attempts**, chưa kể retry ở HTTP client/gateway, broker redelivery hoặc restart. Nếu mỗi request chờ gần 3 giây, các worker có thể chiếm thread, connection và transaction slot rất lâu.
+In a single failure burst, 20 workers can generate up to **60 request attempts**, not counting HTTP client/gateway retries, broker redelivery, or restarts. If each request waits nearly 3 seconds, workers can hold threads, connections, and transaction slots for a very long time.
 
-Các biện pháp:
+Mitigations:
 
-| Biện pháp | Tác dụng | Điều kiện |
+| Mitigation | Effect | Condition |
 | --- | --- | --- |
-| Giới hạn đồng thời | Tránh quá nhiều request in-flight | Semaphore/bulkhead theo service hoặc tenant |
-| Rate limiter | Tôn trọng req/s quota | Phải tính tổng qua nhiều JVM nếu quota toàn cục |
-| Exponential backoff + jitter | Giảm đồng bộ retry | Giới hạn max delay/attempts |
-| Circuit breaker | Ngừng thử ngay khi tỷ lệ lỗi cao | Cần phân biệt lỗi ngắn và lỗi kéo dài |
-| Timeout hữu hạn | Giải phóng thread/connection khi dịch vụ không đáp ứng | Đo latency P95/P99 thực tế |
-| Queue/backpressure | Hấp thụ spike có giới hạn | Không để backlog vô hạn; có SLA tuổi hàng đợi |
-| Fail-fast/batch abort | Không tiếp tục đánh vào dịch vụ đang sập | Có cơ chế khôi phục sau incident |
+| Concurrency limit | Prevents too many in-flight requests | Semaphore/bulkhead per service or tenant |
+| Rate limiter | Respects req/s quota | Must aggregate across multiple JVMs if quota is global |
+| Exponential backoff + jitter | Desynchronizes retries | Cap max delay/attempts |
+| Circuit breaker | Stops trying immediately when error rate is high | Must distinguish brief blips from prolonged outages |
+| Finite timeouts | Frees threads/connections when service is unresponsive | Measure actual P95/P99 latency |
+| Queue/backpressure | Absorbs bounded spikes | Do not allow unbounded backlogs; enforce queue age SLA |
+| Fail-fast/batch abort | Stops hammering a downed service | Requires post-incident recovery mechanism |
 
-**Đừng tăng cả thread count lẫn retryLimit cùng lúc** khi đang debug sự cố. Phép đo sẽ khó chỉ ra biến nào làm tăng tải, và có thể khiến tỷ lệ lỗi tệ hơn.
+**Do not increase both thread count and retryLimit at the same time** while debugging an incident. Measurements will obscure which variable increased load, and the error rate may worsen.
 
-## 10. Mô hình capacity: retry làm tiêu tốn bao nhiêu công suất?
+## 10. Capacity Modeling: How Much Capacity Do Retries Consume?
 
-Nếu xác suất mỗi attempt thất bại độc lập là `p` và giới hạn tổng số attempts là `A`, số attempts kỳ vọng trong mô hình đơn giản:
+If each attempt fails independently with probability `p` and the total attempt cap is `A`, the expected number of attempts in a simple model is:
 
 \[
 E[\mathrm{attempts}]=
@@ -353,121 +353,121 @@ E[\mathrm{attempts}]=
 =\frac{1-p^A}{1-p}\quad(p\ne1)
 \]
 
-Ví dụ `A=3`, `p=0,1`:
+For example, `A=3`, `p=0.1`:
 
 \[
-E[\mathrm{attempts}]=1+0,1+0,01=1,11
+E[\mathrm{attempts}]=1+0.1+0.01=1.11
 \]
 
-Nghĩa là cần bình quân 1,11 HTTP requests cho một item, tăng khoảng 11% số request. Nhưng khi service bị outage, failures **có tương quan**, `p` có thể tiến gần 1; mức tải trở thành gần **ba attempts cho mỗi item**, cộng backoff và timeout. Công thức trên không mô hình hóa outage có tương quan hoặc timeout không rõ kết quả.
+That means an average of 1.11 HTTP requests per item, roughly an 11% increase in request volume. However, during a service outage, failures are **correlated** and `p` can approach 1; load becomes nearly **three attempts per item**, plus backoff and timeouts. The formula above does not model correlated outages or timeouts with indeterminate outcomes.
 
-Nếu không có lỗi, một worker gọi API với latency trung bình `L` giây và mỗi thread chỉ có một request in-flight, thông lượng lý tưởng ở `C` concurrent requests:
+When healthy, if a worker calls an API with average latency `L` seconds and each thread has only one in-flight request, the ideal throughput at `C` concurrent requests is:
 
 \[
 R_{\mathrm{ideal}}\approx\frac{C}{L}
 \]
 
-Với `C=20` và `L=0,4` giây, thông lượng lý tưởng khoảng 50 request/giây. Nếu quota là 40 req/s, phải giới hạn rate/concurrency; retry còn làm số request thực lớn hơn số item hoàn tất.
+With `C=20` and `L=0.4` seconds, ideal throughput is about 50 requests/second. If the quota is 40 req/s, you must cap rate/concurrency; retries also push actual requests higher than completed items.
 
-### Capacity theo batch window
+### Capacity Within a Batch Window
 
-Job có 1.200.000 item, SLA 15 phút:
+A job has 1,200,000 items with a 15-minute SLA:
 
 \[
 R_{\mathrm{business}}=
-\frac{1.200.000}{15\times60}
-\approx1.333\text{ item/giây}
+\frac{1{,}200{,}000}{15\times60}
+\approx1{,}333\text{ items/second}
 \]
 
-Nếu bình quân 1,11 attempts/item, API phải phục vụ ít nhất khoảng:
+At an average of 1.11 attempts/item, the API must serve at least roughly:
 
 \[
-R_{\mathrm{API}}\approx1.333\times1,11
-\approx1.480\text{ request/giây}
+R_{\mathrm{API}}\approx1{,}333\times1.11
+\approx1{,}480\text{ requests/second}
 \]
 
-Chưa tính startup, reprocess, service latency tail và các job khác. Nếu API quota chỉ 1.000 requests/giây, tăng concurrency không giải quyết SLA; cần batch endpoint, giảm request/item, cache hoặc thỏa thuận tăng quota.
+This excludes startup, reprocessing, service latency tails, and other jobs. If the API quota is only 1,000 requests/second, raising concurrency will not meet the SLA; you need a batch endpoint, fewer calls per item, caching, or a negotiated quota increase.
 
-## 11. Retry trong processor khác retry trong writer
+## 11. Retrying in Processor vs. Retrying in Writer
 
-Chỗ gọi remote API ảnh hưởng trực tiếp đến semantics chunk và ranh giới side effect.
+Where the remote API is called directly affects chunk semantics and side-effect boundaries.
 
-| Vị trí remote call | Ví dụ | Rủi ro chính |
+| Remote Call Location | Example | Primary Risk |
 | --- | --- | --- |
-| `ItemReader` | Đọc API paginated | Retry phải giữ cursor/page, không nhảy/bỏ item |
-| `ItemProcessor` | Chấm điểm gian lận, enrich | Gọi lại cùng item, cache/side effect, transaction đang mở |
-| `ItemWriter` | Gửi kết quả đến API, ghi DB đích | Batch/partial success, duplicate side effect, response timeout |
-| Step tasklet | Đồng bộ một tài nguyên từ xa | Retry policy do ứng dụng quyết định, không mặc nhiên có semantics fault-tolerant chunk |
-| Worker remote chunking | Processor/writer nhận `ChunkRequest` | Ngoài retry nghiệp vụ còn có broker redelivery/lost reply |
-| Remote partition worker | Reader/processor/writer trong partition StepExecution | Retry nội bộ step và restart theo partition |
+| `ItemReader` | Reading a paginated API | Retries must preserve cursor/page without skipping or dropping items |
+| `ItemProcessor` | Fraud scoring, enrichment | Re-calling the same item, cache/side effects, open transaction |
+| `ItemWriter` | Sending results to an API, writing target DB | Batch/partial success, duplicate side effects, response timeout |
+| Tasklet step | Syncing a remote resource | Retry policy is application-defined; does not inherently have fault-tolerant chunk semantics |
+| Remote chunking worker | Processor/writer receives `ChunkRequest` | Besides business retries, there is broker redelivery/lost replies |
+| Remote partition worker | Reader/processor/writer inside partition `StepExecution` | In-step retries plus per-partition restarts |
 
-**Với processor:** Nên giữ thao tác càng **thuần biến đổi** càng tốt. Nếu remote call là POST gây side effect, cần idempotency vì chunk rollback có thể gọi processor lần nữa. Spring Batch có tối ưu/caching cho kết quả processor trong một số kịch bản fault-tolerant chunk, nhưng **không được coi cache này thay thế idempotency xuyên restart**.
+**For the processor:** Keep operations as **pure transformations** as possible. If the remote call is a POST with side effects, idempotency is mandatory because chunk rollbacks can re-invoke the processor. Spring Batch optimizes/caches processor outputs in certain fault-tolerant chunk scenarios, but **you must never treat this cache as a substitute for idempotency across restarts**.
 
-**Với writer:** Nếu gửi 100 item tới một batch API, server có thể ghi 60 rồi timeout. Gửi lại toàn bộ 100 có nguy cơ ghi trùng 60 item. Cần:
+**For the writer:** If you send 100 items to a batch API, the server might write 60 and then time out. Resending all 100 risks duplicating 60 items. You need:
 
-- Hợp đồng **all-or-nothing** thật sự ở remote service, hoặc
-- Idempotency **theo từng item/business operation**, hoặc
-- API truy vấn trạng thái theo operation ID để phân biệt đã commit, hoặc
-- Compensating transaction có kiểm soát.
+- True **all-or-nothing** semantics on the remote service, or
+- Idempotency **per item/business operation**, or
+- A status query API by operation ID to distinguish what committed, or
+- Controlled compensating transactions.
 
-Không suy rằng HTTP status `500` đồng nghĩa 0 bản ghi được ghi. Remote service có thể thất bại **sau** khi commit.
+Do not assume HTTP status `500` means 0 records were written. The remote service could fail **after** committing.
 
-## 12. Stateful retry, transaction và vì sao chunk có thể xử lý lại
+## 12. Stateful Retry, Transactions, and Why Chunks Can Reprocess
 
-Spring Batch fault-tolerant chunk processing dùng cơ chế retry gắn với lifecycle chunk/transaction. Khi một lỗi yêu cầu rollback, framework có thể phải đọc/đánh giá lại item/chunk theo chính sách. Chi tiết retry state phụ thuộc reader, processor, writer và transaction manager.
+Spring Batch fault-tolerant chunk processing uses a retry mechanism tied to the chunk/transaction lifecycle. When an error requires a rollback, the framework may have to re-read/re-evaluate items/chunks according to policy. Details of retry state depend on the reader, processor, writer, and transaction manager.
 
-Một sơ đồ tổng quát:
+A general diagram:
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu chunk và transaction"] --> B["Reader -> Processor -> remote call"]
-    B --> C{"Remote call thành công?"}
-    C -->|"Có"| D["ItemWriter ghi chunk"]
-    D --> E{"Commit thành công?"}
-    E -->|"Có"| F["Cập nhật checkpoint/counters"]
-    E -->|"Không"| G["Rollback / xét retry"]
-    C -->|"Không"| H{"Lỗi retryable và còn attempts?"}
-    H -->|"Có"| I["Backoff"]
+    A["Start chunk and transaction"] --> B["Reader -> Processor -> remote call"]
+    B --> C{"Remote call succeeded?"}
+    C -->|"Yes"| D["ItemWriter writes chunk"]
+    D --> E{"Commit succeeded?"}
+    E -->|"Yes"| F["Update checkpoint/counters"]
+    E -->|"No"| G["Rollback / evaluate retry"]
+    C -->|"No"| H{"Retryable error and attempts left?"}
+    H -->|"Yes"| I["Backoff"]
     I --> B
-    H -->|"Không"| J["Fail hoặc skip theo policy"]
+    H -->|"No"| J["Fail or skip per policy"]
     G --> J
 ```
 
-Sơ đồ thể hiện **quyết định logic**, không phải trace chính xác mọi lần Spring Batch mở transaction. Trong thực tế có thể rollback, đọc lại hoặc tái xử lý item theo semantics fault-tolerant; không nên viết logic phụ thuộc vào chính xác số lần method `process()` sẽ được gọi.
+The diagram shows the **logical decision flow**, not an exact trace of every transaction Spring Batch opens. In practice, rollbacks, re-reads, or item reprocessing may occur according to fault-tolerant semantics; do not write logic that depends on the exact number of times `process()` will be called.
 
-### Transaction trong chunk và remote call
+### Chunk Transactions and Remote Calls
 
-Một chunk step mở transaction tại ranh giới được cấu hình; remote HTTP call thường **không nằm trong cùng giao dịch ACID** với database nghiệp vụ hoặc JobRepository. Khi remote call chậm:
+A chunk step opens a transaction at configured boundaries; remote HTTP calls generally **do not participate in the same ACID transaction** as the business database or `JobRepository`. When remote calls are slow:
 
-- Thread có thể bị giữ lâu.
-- Transaction hoặc resource phía DB có thể tồn tại lâu hơn (tùy transaction manager/reader/writer).
-- Lock, connection và timeout có thể tăng.
-- Rollback của DB local **không hoàn tác được** side effect đã xảy ra ở API remote.
+- Threads can be held for a long time.
+- Database transactions or resources can stay open longer (depending on transaction manager/reader/writer).
+- Locks, connections, and timeouts can increase.
+- Local DB rollback **cannot undo** side effects that already occurred on the remote API.
 
-Nếu remote call thường mất vài giây và số item/chunk lớn, cân nhắc tách **ingest → enrich → write**, dùng staging/outbox, remote chunking với worker concurrency có giới hạn hoặc async orchestration theo trạng thái nghiệp vụ. Nhưng các cách này tăng độ phức tạp và phải kiểm chứng end-to-end.
+If remote calls routinely take several seconds and the chunk item count is large, consider splitting into **ingest → enrich → write**, using staging/outbox, remote chunking with bounded worker concurrency, or async orchestration by business state. However, these approaches add complexity and must be verified end-to-end.
 
-## 13. Idempotency: lớp bảo vệ bắt buộc với remote write
+## 13. Idempotency: A Mandatory Safeguard for Remote Writes
 
-**Idempotency** nghĩa là thực hiện lại cùng **thao tác nghiệp vụ** không làm kết quả cuối bị nhân đôi. Đối với remote call có side effect, đây là yêu cầu quan trọng nhất để retry/restart an toàn.
+**Idempotency** means executing the same **business operation** again does not duplicate the final result. For remote calls with side effects, this is the most important requirement for safe retry/restart.
 
-### Idempotency key đúng phạm vi
+### Properly Scoped Idempotency Keys
 
-Một khóa tốt phải:
+A good key must:
 
-- Ổn định cho **cùng operation** qua retry, restart, broker redelivery.
-- Phân biệt các operation thực sự khác nhau (ví dụ thay đổi rule version hoặc business transaction).
-- Không chứa bí mật hoặc dữ liệu nhạy cảm không cần thiết.
-- Được server kiểm tra/lưu bền vững, không chỉ ghi log.
+- Be stable for the **same operation** across retries, restarts, and broker redeliveries.
+- Distinguish genuinely different operations (e.g., rule version change or distinct business transaction).
+- Not contain secrets or unnecessary sensitive data.
+- Be checked and durably persisted by the server, not merely logged.
 
-Ví dụ:
+Example:
 
 ```text
 operation_id = "risk-score:order-123:rule-v5"
 ```
 
-Khi server nhận lại cùng operation ID, server cần có cơ chế trả lại kết quả trước đó, hoặc từ chối thực hiện side effect lần hai theo contract. Nếu server không hỗ trợ, client phải có ledger/unique constraint/đối soát ở lớp nghiệp vụ khác.
+When the server receives the same operation ID again, it must return the prior result or reject executing the side effect a second time per contract. If the server does not support this, the client needs a ledger, unique constraint, or reconciliation at another business layer.
 
-### SQL minh họa dedupe operation ở đích
+### Illustrative SQL for Deduplicating Operations at the Destination
 
 ```sql
 CREATE TABLE remote_operations (
@@ -479,38 +479,38 @@ CREATE TABLE remote_operations (
 );
 ```
 
-Có thể dùng `operation_id` làm unique key trong cùng transaction với ghi dữ liệu nghiệp vụ. Ví dụ, nếu một yêu cầu đã ở trạng thái `COMPLETED`, server trả kết quả đã lưu thay vì áp dụng lại thao tác. **Tính đúng** phụ thuộc transaction/isolation và logic atomic ở server: chỉ tạo bản ghi operation rồi gọi API bên ngoài không làm side effect bên ngoài tự trở nên atomic.
+You can use `operation_id` as a unique key within the same transaction as writing business data. For instance, if a request is already `COMPLETED`, the server returns the stored result instead of re-applying the operation. **Correctness** depends on transaction/isolation and atomic server logic: simply creating an operation record and then calling an external API does not make the external side effect atomic.
 
-Với khoản tiền, inventory hoặc email, cần idempotency ở đúng nơi phát sinh side effect: unique transfer ID tại payment API, outbox transactional để gửi event hoặc khóa nghiệp vụ để chống double submit.
+For money transfers, inventory, or emails, idempotency is required right where the side effect happens: a unique transfer ID at the payment API, a transactional outbox for emitting events, or a business lock to prevent double submission.
 
-### Timeout là kết quả không xác định, không phải chắc chắn thất bại
+### A Timeout Is an Indeterminate Outcome, Not a Guaranteed Failure
 
 ```text
-Client gửi POST /transfer
-  -> Server nhận request
-  -> Server COMMIT chuyển tiền
-  -> Response bị mất do mạng
-Client thấy read timeout
-  -> Retry POST
+Client sends POST /transfer
+  -> Server receives request
+  -> Server COMMITS transfer
+  -> Response is lost on the network
+Client sees read timeout
+  -> Retries POST
 ```
 
-Nếu POST không idempotent, chuyển tiền có thể xảy ra hai lần. Cách an toàn hơn là gửi cùng operation key và/hoặc truy vấn trạng thái theo operation ID trước khi thực hiện lại. Không bao giờ “thử thêm cho chắc” với thao tác không có cơ chế chống trùng.
+If `POST` is not idempotent, the transfer can happen twice. Safer options are sending the same operation key and/or querying status by operation ID before re-attempting. Never "try one more time to be sure" on an operation without duplicate protection.
 
-## 14. Skip hay fail khi retry hết attempts?
+## 14. Skip or Fail When Retries Are Exhausted?
 
-Một lỗi transient có thể tồn tại lâu hơn ngân sách retry. Khi hết số lần thử, cần định nghĩa **hành vi theo mức độ quan trọng của item**.
+A transient failure can outlast the retry budget. When attempts are exhausted, define **behavior based on item criticality**.
 
-| Nghiệp vụ | Hành động nên cân nhắc | Lý do |
+| Business Case | Action to Consider | Reason |
 | --- | --- | --- |
-| Giao dịch tài chính/chuyển trạng thái quan trọng | **Fail step/job**, có quy trình recovery | Mất một item là vi phạm tính đúng |
-| Enrichment tùy chọn, giá trị fallback được chấp nhận | Có thể skip/fallback **nếu có hợp đồng rõ** | Job tiếp tục nhưng cần audit |
-| Lỗi payload vĩnh viễn | Quarantine/skip theo policy | Retry không sửa được dữ liệu |
-| API 429 trong đợt outage | Fail/dừng có kiểm soát, chạy lại theo lịch | Không spam service và vượt batch window |
-| Remote writer timeout sau commit không rõ | Đối soát theo business key trước replay | Ngăn ghi trùng |
+| Financial transaction / critical state transition | **Fail step/job**, with a recovery procedure | Losing an item violates correctness |
+| Optional enrichment, fallback value acceptable | May skip/fallback **if explicitly contracted** | Job continues, but requires auditing |
+| Permanent payload error | Quarantine/skip per policy | Retries cannot fix invalid data |
+| API 429 during an outage | Controlled fail/stop, rerun on schedule | Avoid spamming service and blowing batch window |
+| Remote writer timeout with unclear commit | Reconcile by business key before replay | Prevent duplicate writes |
 
-Trong Spring Batch, có thể cấu hình `skip(...)`/`skipLimit(...)` trên fault-tolerant step, nhưng **không tự bật skip cho mọi `RemoteTransientException`**. Nếu skip sau khi hết retry, item có thể bị loại khỏi kết quả dù lỗi chỉ vì dịch vụ tạm thời không sẵn sàng.
+In Spring Batch, you can configure `skip(...)`/`skipLimit(...)` on a fault-tolerant step, but **do not automatically enable skip for every `RemoteTransientException`**. Skipping after exhausting retries can drop items from the output even though the failure was only temporary service unavailability.
 
-Ví dụ chỉ dùng khi nghiệp vụ cho phép bỏ qua item validation vĩnh viễn:
+Example used only when business rules allow skipping permanently invalid items:
 
 ```java
 .faultTolerant()
@@ -520,56 +520,56 @@ Ví dụ chỉ dùng khi nghiệp vụ cho phép bỏ qua item validation vĩnh 
 .skipLimit(10)
 ```
 
-Mảnh code này chỉ minh họa cấu hình trên `StepBuilder`; không phải chuỗi method đứng độc lập trong Java. Với dữ liệu yêu cầu xử lý đầy đủ, thay vì skip, để step `FAILED` và khắc phục nguyên nhân rồi restart.
+This snippet only illustrates configuration on `StepBuilder`; it is not a standalone Java method chain. For data requiring complete processing, instead of skipping, let the step go `FAILED`, resolve the root cause, and restart.
 
-**Quan trọng:** Một exception chỉ nên được phân loại theo ý nghĩa nghiệp vụ. Việc gọi `.skip(Exception.class)` hoặc `.retry(Exception.class)` quá rộng thường khiến lỗi code và dữ liệu sai bị che khuất.
+**Important:** An exception should only be classified by business semantics. Broadly calling `.skip(Exception.class)` or `.retry(Exception.class)` often hides code bugs and bad data.
 
-## 15. Restart sau khi remote call đã thành công một phần
+## 15. Restarting After Remote Calls Partially Succeeded
 
-Spring Batch checkpoint và `JobRepository` giúp restart từ trạng thái đã ghi nhận. Nhưng **không tạo được tính nguyên tử** cho side effect qua HTTP.
+Spring Batch checkpoints and `JobRepository` enable restarting from recorded state. However, they **cannot provide atomicity** for side effects over HTTP.
 
-Một sự cố điển hình:
+A classic incident:
 
-1. Manager/worker bắt đầu xử lý item A.
-2. Remote API đã commit kết quả A.
-3. JVM chết trước khi chunk transaction/metadata hoàn tất.
-4. Restart cùng `JobInstance` có thể xử lý A lại tùy checkpoint.
-5. Nếu API không idempotent, kết quả A có thể bị nhân đôi.
+1. Manager/worker starts processing item A.
+2. Remote API commits result A.
+3. JVM crashes before the chunk transaction/metadata completes.
+4. Restarting the same `JobInstance` may reprocess A depending on checkpoints.
+5. If the API is not idempotent, result A can be duplicated.
 
-Do đó:
+Therefore:
 
-- Gắn operation ID ổn định theo item/business version.
-- Đối soát trạng thái ở remote service trước khi replay các thao tác không rõ kết quả.
-- Giữ reader sort key/checkpoint nhất quán và không đổi identifying `JobParameters` một cách tùy tiện.
-- Không coi việc một chunk/partition có `COMPLETED` là bảo đảm mọi hệ thống ngoài DB đều không có lỗi bất đồng bộ.
-- Khi remote service không hỗ trợ idempotency, đánh giá staging, outbox hoặc tách thao tác thành một workflow với reconciliation/compensation.
+- Attach a stable operation ID per item/business version.
+- Reconcile state at the remote service before replaying operations with unclear outcomes.
+- Keep reader sort keys/checkpoints consistent and do not arbitrarily alter identifying `JobParameters`.
+- Do not treat a `COMPLETED` chunk/partition as a guarantee that external non-DB systems have no asynchronous errors.
+- When the remote service lacks idempotency support, evaluate staging, outbox, or splitting the operation into a workflow with reconciliation/compensation.
 
-### Retry ở remote chunking khác với retry HTTP của worker
+### Retry in Remote Chunking Differs from Worker HTTP Retry
 
-Trong remote chunking, worker có thể gọi HTTP trong `ItemProcessor` hoặc `ItemWriter`. Ngoài retry tại chỗ còn có **broker redelivery**: worker commit xong nhưng `ChunkResponse` bị mất khiến `ChunkRequest` có thể được thực hiện lại. Idempotency phải chịu được **cả hai cấp**.
+In remote chunking, a worker may make HTTP calls in `ItemProcessor` or `ItemWriter`. Alongside local retries, there is **broker redelivery**: the worker commits, yet `ChunkResponse` is lost, causing `ChunkRequest` to be re-executed. Idempotency must withstand **both levels**.
 
-Với remote partitioning, mỗi worker có `StepExecution`/`ExecutionContext` và cơ chế restart theo partition, nhưng vẫn có sự cố “API đã commit, metadata chưa ghi”. Không có chiến lược partitioning nào thay thế được kiểm soát side effect remote.
+With remote partitioning, each worker has its own `StepExecution`/`ExecutionContext` and per-partition restart mechanism, yet the "API committed, metadata not recorded" failure still exists. No partitioning strategy replaces remote side-effect control.
 
-## 16. Observability: đo attempts chứ không chỉ completed items
+## 16. Observability: Measure Attempts, Not Just Completed Items
 
-Các chỉ số tối thiểu:
+Minimum metrics to track:
 
-| Metric | Đặt ở đâu | Câu hỏi |
+| Metric | Where to Place | Question Answered |
 | --- | --- | --- |
-| HTTP attempts/s theo service, endpoint, outcome | HTTP client | Có bao nhiêu request thực sự được gửi? |
-| Retry attempts/s theo loại exception | Retry policy/listener | Có retry storm hay bug mapping status? |
-| Success after retry / exhausted retries | Processor/step | Retry có hữu ích hay chỉ tăng tải? |
-| Remote latency P50/P95/P99 | Client + service | Timeout/backoff có hợp lý? |
-| `429`, `503`, timeout rates | Client/gateway | Dịch vụ đang throttling hay lỗi? |
-| Active in-flight calls, connection pool pending | Runtime/HTTP client | Thread hoặc pool có bị chiếm? |
-| `readCount`, `writeCount`, `rollbackCount`, skip counts | `StepExecution` | Item và chunk có tiến triển? |
-| Duplicate/idempotency cache hits | Remote service | Có replay sau timeout hoặc restart? |
-| Job duration so với SLA | JobRepository | Retry có làm trượt batch window? |
-| Queue age, redelivery/DLQ | Broker (nếu có) | Có cấp retry ngoài step? |
+| HTTP attempts/s by service, endpoint, outcome | HTTP client | How many requests are actually being sent? |
+| Retry attempts/s by exception type | Retry policy/listener | Is there a retry storm or a status-mapping bug? |
+| Success after retry / exhausted retries | Processor/step | Is retry helping or merely adding load? |
+| Remote latency P50/P95/P99 | Client + service | Are timeouts/backoffs reasonable? |
+| `429`, `503`, timeout rates | Client/gateway | Is the service throttling or failing? |
+| Active in-flight calls, connection pool pending | Runtime/HTTP client | Are threads or pools getting saturated? |
+| `readCount`, `writeCount`, `rollbackCount`, skip counts | `StepExecution` | Are items and chunks progressing? |
+| Duplicate/idempotency cache hits | Remote service | Are replays occurring after timeouts or restarts? |
+| Job duration vs. SLA | `JobRepository` | Are retries causing the batch window to slip? |
+| Queue age, redelivery/DLQ | Broker (if any) | Are there retry layers outside the step? |
 
-**Không dùng `writeCount` làm số HTTP attempts.** Một item có thể gọi API nhiều lần trước khi được ghi một lần; một chunk rollback có thể lặp lại xử lý. Cần metrics riêng ở HTTP client (đã gửi request) và retry policy (lý do/mức thử).
+**Do not use `writeCount` as the number of HTTP attempts.** An item may call the API several times before being written once; a chunk rollback may repeat processing. You need dedicated metrics at the HTTP client (requests sent) and retry policy (reason/attempt level).
 
-Ví dụ log có cấu trúc:
+Example structured log:
 
 ```json
 {
@@ -584,9 +584,9 @@ Ví dụ log có cấu trúc:
 }
 ```
 
-Đây là schema log **tự thiết kế**, không phải trường mặc định Spring Batch tự xuất. Không đưa ID nghiệp vụ ở mức item vào nhãn metric có cardinality cao; giữ chi tiết trong trace/log an toàn, dùng job/step/service/status group làm nhãn metric.
+This is a **custom-designed** log schema, not default fields emitted automatically by Spring Batch. Do not put item-level business IDs into high-cardinality metric labels; keep details in secure traces/logs and use job/step/service/status group as metric labels.
 
-### Xem metadata chunk step để điều tra tổng thể
+### Querying Chunk Step Metadata for Macro Investigation
 
 ```sql
 SELECT
@@ -606,30 +606,30 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_EXECUTION_ID;
 ```
 
-Schema mặc định của Spring Batch có thể được đổi prefix/kiểu cột. SQL này giúp đánh giá tiến trình và số skip/rollback, **không đủ** để kết luận một item đã phát bao nhiêu HTTP request. Kết hợp HTTP metrics và log theo correlation ID.
+Spring Batch's default schema may have customized table prefixes/column types. This SQL helps evaluate progress and skip/rollback counts, **not enough** to conclude how many HTTP requests an item emitted. Combine HTTP metrics and logs via correlation IDs.
 
-## 17. Tự kiểm thử retry với dịch vụ giả lập
+## 17. Testing Retries Against a Mocked Service
 
-Một cấu hình retry chưa thể được coi là đúng nếu chỉ test happy path. Nên sử dụng HTTP stub như WireMock/MockWebServer hoặc một server thử nghiệm độc lập, cùng database test để đối soát side effect.
+A retry configuration cannot be considered correct if only the happy path is tested. Use an HTTP stub like WireMock/MockWebServer or a standalone test server alongside a test database to reconcile side effects.
 
-| Test | Lịch phản hồi remote | Kỳ vọng |
+| Test | Remote Response Schedule | Expectation |
 | --- | --- | --- |
-| Thành công ngay | `200` | Một attempt, item ghi chính xác một lần |
-| Lỗi tạm thời rồi hồi phục | `503 → 503 → 200` | Thành công trong ba attempts, có backoff |
-| Lỗi kéo dài | `503 → 503 → 503` | Retry exhausted, step fail hoặc xử lý theo policy |
-| Payload sai | `400` | Không retry; fail/skip theo nghiệp vụ |
-| Rate limit | `429` + `Retry-After` | Không retry tức thời; kiểm tra policy xử lý header |
-| Timeout sau commit ở server | Server ghi xong rồi đóng kết nối | Client có thể retry, đích không được ghi trùng |
-| Lỗi mapping JSON | `200` nhưng schema sai | Không tạo vòng retry vô nghĩa |
-| Worker crash | Crash sau side effect nhưng trước checkpoint/reply | Restart/replay không nhân đôi output |
-| Load test | Nhiều worker gặp `503` cùng lúc | Rate limiter/backoff/circuit breaker bảo vệ dịch vụ |
-| Mixed failure | DNS lỗi rồi server trả `400` | Retry dừng đúng khi thành lỗi vĩnh viễn |
+| Immediate success | `200` | One attempt, item written exactly once |
+| Transient failure then recovery | `503 → 503 → 200` | Succeeds within three attempts, with backoff |
+| Prolonged failure | `503 → 503 → 503` | Retries exhausted, step fails or handles per policy |
+| Invalid payload | `400` | No retry; fails/skips per business rules |
+| Rate limit | `429` + `Retry-After` | No immediate retry; verify header-handling policy |
+| Timeout after server commit | Server writes then closes connection | Client may retry, destination must not duplicate writes |
+| JSON mapping error | `200` with invalid schema | Does not trigger a pointless retry loop |
+| Worker crash | Crash after side effect but before checkpoint/reply | Restart/replay does not duplicate output |
+| Load test | Many workers hit `503` simultaneously | Rate limiter/backoff/circuit breaker protects the service |
+| Mixed failure | DNS failure then server returns `400` | Retry stops properly once it becomes a permanent error |
 
-Với `retryLimit(3)`, test phải assert **attempts thực** ở client/server, không chỉ thời gian hoàn thành job. Khi HTTP client/gateway có retry ẩn, số requests có thể lớn hơn dự kiến.
+With `retryLimit(3)`, tests must assert **actual attempts** at the client/server, not merely job completion time. When an HTTP client/gateway has hidden retries, request counts can exceed expectations.
 
-### Ví dụ unit test ý tưởng cho phân loại lỗi
+### Conceptual Unit Test Example for Error Classification
 
-Để tránh phụ thuộc implementation của HTTP client trong test, có thể tách một classifier đơn giản:
+To avoid coupling to HTTP client implementations in unit tests, you can extract a simple classifier:
 
 ```java
 public final class RemoteStatusPolicy {
@@ -661,95 +661,95 @@ class RemoteStatusPolicyTest {
 }
 ```
 
-Đây là test cho **quy tắc mapping HTTP status**, chưa kiểm tra behavior của Spring Batch, backoff, transaction hoặc idempotency. Integration test qua job + HTTP stub mới xác nhận được toàn bộ đường xử lý và restart.
+This tests the **HTTP status mapping rule**, not Spring Batch behavior, backoff, transactions, or idempotency. Integration tests via the job + HTTP stub are needed to validate the full execution and restart path.
 
-## 18. Runbook khi remote call lỗi hàng loạt
+## 18. Runbook for Mass Remote Call Failures
 
-Một quy trình vận hành giúp tránh phản xạ “tăng retries” khi dịch vụ đang sập:
+An operational procedure helps avoid the knee-jerk reaction of "increasing retries" while a service is down:
 
-1. **Xác nhận phạm vi:** API nào, endpoint nào, từ thời điểm nào, những job/partition nào bị ảnh hưởng?
-2. **Phân loại lỗi:** 429, 503, timeout, DNS, TLS, auth hay data contract? Tỷ lệ lỗi và P95/P99 latency?
-3. **Kiểm tra tải:** Worker active, in-flight calls, retry attempts/s, pool pending, broker backlog, downstream quota.
-4. **Giảm khuếch đại:** Giới hạn concurrency/rate, bật backoff/jitter đúng policy, cân nhắc circuit breaker hoặc dừng job theo SLA.
-5. **Kiểm tra side effect đã xảy ra:** Với request timeout không rõ, dùng operation ID truy vấn dịch vụ đích trước khi replay.
-6. **Khôi phục có kiểm soát:** Khi dịch vụ ổn định, restart đúng `JobInstance` hoặc chạy recovery workflow theo policy.
-7. **Đối soát:** Kiểm tra output theo business key/version, item thiếu/trùng, trạng thái JobRepository và dữ liệu downstream.
-8. **Cập nhật capacity plan:** Xác định có cần batch API, cache, tách enrichment, lịch retry ngoài giờ cao điểm hoặc SLA khác.
+1. **Confirm scope:** Which API, which endpoint, since when, and which jobs/partitions are affected?
+2. **Classify errors:** 429, 503, timeouts, DNS, TLS, auth, or data contract? Error rates and P95/P99 latency?
+3. **Inspect load:** Active workers, in-flight calls, retry attempts/s, pending pool waits, broker backlog, downstream quota.
+4. **Reduce amplification:** Cap concurrency/rate, enforce proper backoff/jitter policies, consider a circuit breaker or stopping the job per SLA.
+5. **Check already-occurred side effects:** For ambiguous timeouts, query the target service by operation ID before replaying.
+6. **Controlled recovery:** Once the service stabilizes, restart the right `JobInstance` or run the recovery workflow per policy.
+7. **Reconcile:** Verify output by business key/version, missing/duplicate items, `JobRepository` status, and downstream data.
+8. **Update capacity plan:** Determine whether a batch API, caching, split enrichment, off-peak retry schedule, or revised SLA is needed.
 
-Không sửa thủ công `BATCH_JOB_EXECUTION`/`BATCH_STEP_EXECUTION` để “mở khóa” nếu chưa xác nhận worker cũ dừng và dữ liệu đích nhất quán. Không replay từ DLQ chỉ vì queue đã có message, khi cùng thao tác có thể đã được commit.
+Do not manually edit `BATCH_JOB_EXECUTION`/`BATCH_STEP_EXECUTION` to "unlock" a job without verifying old workers have stopped and destination data is consistent. Do not replay from a DLQ just because messages exist in the queue when those same operations may already be committed.
 
-## 19. Case study: nhiều partition cùng gọi API bị 429
+## 19. Case Study: Multiple Partitions Calling an API and Hitting 429
 
-Một job xử lý **360.000 đơn hàng** trong 30 phút. Mỗi đơn gọi một API chấm điểm:
+A job processes **360,000 orders** in 30 minutes. Each order calls a scoring API:
 
-- API giới hạn **200 request/giây** cho cả tài khoản.
-- Có 16 partition, mỗi partition một thread gọi API đồng bộ.
-- Latency trung bình mỗi request khoảng **100 ms** khi khỏe.
-- Chính sách retry tối đa ba attempts; 429 được retry với backoff.
-- Item có operation ID ổn định; API hỗ trợ idempotency.
+- The API is capped at **200 requests/second** for the entire account.
+- There are 16 partitions, each with one thread making synchronous API calls.
+- Average latency per request is around **100 ms** when healthy.
+- Retry policy allows at most three attempts; 429 is retried with backoff.
+- Items have stable operation IDs; the API supports idempotency.
 
-**Câu hỏi 1.** Throughput tối thiểu để đạt SLA?
+**Question 1.** Minimum throughput to meet the SLA?
 
 \[
 R_{\mathrm{required}}=
-\frac{360.000}{30\times60}
-=200\text{ item/giây}
+\frac{360{,}000}{30\times60}
+=200\text{ items/second}
 \]
 
-Job đã yêu cầu toàn bộ quota 200 req/s **ngay khi không có lỗi**. Không có headroom cho retry, startup, late item hoặc job khác. Vì vậy, bất kỳ phần trăm request retry đáng kể nào đều đẩy nhu cầu API attempts vượt quota.
+The job already demands the entire 200 req/s quota **even with zero errors**. There is no headroom for retries, startup, late items, or other jobs. Therefore, any noticeable retry percentage will push API attempt demand past the quota.
 
-**Câu hỏi 2.** 16 request đồng thời với latency trung bình 100 ms tạo bao nhiêu requests/s lý tưởng?
+**Question 2.** How many ideal requests/s do 16 concurrent requests with 100 ms average latency generate?
 
 \[
 R_{\mathrm{ideal}}\approx
-\frac{16}{0,1}=160\text{ request/giây}
+\frac{16}{0.1}=160\text{ requests/second}
 \]
 
-Nếu mỗi thread chỉ có một call in-flight và chưa có processing overhead, mức này còn **thấp hơn throughput yêu cầu 200 item/s**. Thêm thread lên 20 có thể đưa lý tưởng tới 200 req/s nhưng vẫn không có headroom và quota sẽ trở thành rào cản. Phép tính này giả định latency ổn định; trong thực tế 429/backoff tăng thời gian đáng kể.
+If each thread has only one in-flight call and excluding processing overhead, this is still **below the required 200 items/s throughput**. Raising threads to 20 could bring the ideal rate to 200 req/s, yet there is still zero headroom and the quota becomes a hard wall. This calculation assumes steady latency; in reality, 429/backoff increases duration significantly.
 
-**Câu hỏi 3.** Nếu 10% attempts thất bại độc lập và policy A=3?
+**Question 3.** What if 10% of attempts fail independently under policy A=3?
 
 \[
-E[\mathrm{attempts}]=1+0,1+0,01=1,11
+E[\mathrm{attempts}]=1+0.1+0.01=1.11
 \]
 
-Để hoàn tất 200 item/s cần kỳ vọng khoảng **222 attempts/s**, vượt quota 200 req/s. Cần giảm lượng item/API calls, batch endpoint, cache hoặc thương lượng quota/SLA; chỉ tăng threads/retry limit không đủ.
+Completing 200 items/s requires an expected **222 attempts/s**, exceeding the 200 req/s quota. You must reduce items/API calls, use a batch endpoint, cache, or negotiate quota/SLA; merely raising threads/retry limits will not suffice.
 
-**Câu hỏi 4.** Có thể skip các đơn hàng nhận 429 không?
+**Question 4.** Can orders receiving 429 be skipped?
 
-Với chấm điểm gian lận là điều kiện bắt buộc trước khi xuất đơn, skip sẽ tạo **kết quả thiếu kiểm soát**. Nên giới hạn tốc độ và retry có chính sách; nếu vượt SLA, fail/dừng có kiểm soát rồi resume sau khi upstream/downstream sẵn sàng.
+When fraud scoring is mandatory before releasing orders, skipping creates **uncontrolled results**. You should rate-limit and retry by policy; if the SLA is exceeded, fail/stop cleanly and resume once upstream/downstream are ready.
 
-**Câu hỏi 5.** Nếu một call timeout sau khi API lưu score, làm sao tránh ghi hai lần?
+**Question 5.** If a call times out after the API saved the score, how do you avoid writing twice?
 
-Giữ nguyên operation ID, API phải trả lại kết quả cũ khi nhận cùng key; hoặc truy vấn trạng thái nghiệp vụ để reconcile trước replay. Đếm số items đã xử lý ở DB thay vì chỉ đếm responses client nhận.
+Keep the same operation ID so the API returns the cached prior result when receiving the same key; or query business state to reconcile before replaying. Count processed items in the DB rather than only counting responses received by the client.
 
-## 20. Checklist review retry remote call trước production
+## 20. Pre-Production Remote Call Retry Review Checklist
 
-- [ ] Đã phân biệt lỗi transient/permanent theo HTTP status **và** mã lỗi nghiệp vụ.
-- [ ] Retry chỉ bật cho exception phù hợp; không bao trùm `Exception.class`/mọi lỗi không phân loại.
-- [ ] `retryLimit` có số attempts tối đa rõ ràng; biết các tầng HTTP client/gateway/broker có retry ẩn hay không.
-- [ ] Có connect/read timeout hữu hạn và deadline theo chunk/job/SLA.
-- [ ] Backoff có giới hạn; thiết kế jitter/`Retry-After` khi dịch vụ rate limit.
-- [ ] Concurrency/rate limiter tính trên **tổng** partition/worker JVM, không chỉ mỗi instance.
-- [ ] Remote call gây side effect có idempotency key ổn định qua retry/restart.
-- [ ] Remote service thực thi idempotency thực sự hoặc có ledger/reconciliation tương đương.
-- [ ] Có chính sách fail/skip theo tầm quan trọng dữ liệu; không âm thầm mất item khi retry hết.
-- [ ] Reader và writer vẫn checkpoint/restart nhất quán, không chia sẻ mutable state thiếu thread safety.
-- [ ] Đã kiểm tra outage kéo dài, timeout sau commit, lost reply, worker crash và broker redelivery nếu áp dụng.
-- [ ] Theo dõi HTTP attempts, success-after-retry, exhausted retries, latency, API quota, JobRepository và dữ liệu đích.
-- [ ] Có phép đo request/s và budget retry dựa trên batch window cùng overhead thực tế.
-- [ ] Có runbook dừng/khôi phục/đối soát; không cần chỉnh metadata thủ công để bỏ qua lỗi.
+- [ ] Distinguished transient vs. permanent errors by HTTP status **and** business error code.
+- [ ] Retry enabled only for appropriate exceptions; not wrapping `Exception.class` or unclassified errors.
+- [ ] `retryLimit` has an explicit max attempt cap; aware of whether HTTP client/gateway/broker layers have hidden retries.
+- [ ] Finite connect/read timeouts and chunk/job/SLA deadlines are configured.
+- [ ] Backoff is bounded; jitter/`Retry-After` handling designed where services rate-limit.
+- [ ] Concurrency/rate limiter accounts for **total** partitions/worker JVMs, not just per-instance.
+- [ ] Remote calls with side effects carry an idempotency key stable across retries/restarts.
+- [ ] Remote service enforces genuine idempotency or an equivalent ledger/reconciliation exists.
+- [ ] Fail/skip policy aligns with data criticality; items are not silently lost when retries exhaust.
+- [ ] Reader and writer checkpoint/restart consistently without sharing thread-unsafe mutable state.
+- [ ] Tested prolonged outages, timeout-after-commit, lost replies, worker crashes, and broker redelivery if applicable.
+- [ ] Monitoring HTTP attempts, success-after-retry, exhausted retries, latency, API quota, `JobRepository`, and target data.
+- [ ] Requests/s and retry budget sized against the batch window and realistic overhead.
+- [ ] Runbook exists for stop/recovery/reconciliation; no manual metadata edits required to bypass errors.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
-- [Spring Batch Reference — Retry Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/retry-logic.html): cách dùng retry trong fault-tolerant chunk step.
-- [Spring Batch Reference — Configuring Retry](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-retry.html): retryable exceptions, retry limit và skip.
-- [Spring Batch Reference — Skip Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-skip.html): chính sách skip tách biệt retry.
-- [Spring Batch Reference — Controlling Rollback](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/controlling-rollback.html): rollback và xử lý lỗi chunk.
+- [Spring Batch Reference — Retry Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/retry-logic.html): how to use retry in a fault-tolerant chunk step.
+- [Spring Batch Reference — Configuring Retry](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-retry.html): retryable exceptions, retry limit, and skip.
+- [Spring Batch Reference — Skip Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-skip.html): skip policy separate from retry.
+- [Spring Batch Reference — Controlling Rollback](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/controlling-rollback.html): rollback and chunk error handling.
 - [Spring Batch API — FaultTolerantStepBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/step/builder/FaultTolerantStepBuilder.html): `retryLimit`, `retry`, `backOffPolicy`, `skip`.
-- [Spring Retry — RetryTemplate and Policies](https://docs.spring.io/spring-retry/docs/current/apidocs/org/springframework/retry/support/RetryTemplate.html): policy và vòng retry khi cần cấu hình tùy biến.
-- [Spring Framework — REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html): `RestClient`, exception mapping và cấu hình transport.
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): khi retry diễn ra trong multi-threaded step, partitioning và remote chunking.
-- [HTTP Semantics — RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html): idempotent methods, status codes và `Retry-After`.
+- [Spring Retry — RetryTemplate and Policies](https://docs.spring.io/spring-retry/docs/current/apidocs/org/springframework/retry/support/RetryTemplate.html): policies and retry loops when custom configuration is needed.
+- [Spring Framework — REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html): `RestClient`, exception mapping, and transport configuration.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): how retry behaves in multi-threaded steps, partitioning, and remote chunking.
+- [HTTP Semantics — RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html): idempotent methods, status codes, and `Retry-After`.
 
-> **Ghi nhớ:** Retry remote call **không phải** là “gặp exception thì gọi lại”. Cần phân loại lỗi, giới hạn attempts và thời gian, backoff/rate limiting phù hợp, **idempotency cho side effect**, xác nhận tính đúng khi chunk rollback, broker redelivery hoặc restart, và đo tải request thực tế khi số worker tăng. Một batch chỉ thành công khi **đủ dữ liệu, đúng kết quả và hoàn thành trong SLA**, không chỉ vì HTTP cuối cùng đã trả mã 200.
+> **Remember:** Retrying remote calls **is not** "catch an exception and call again." You must classify errors, bound attempts and time, apply proper backoff/rate limiting, ensure **idempotency for side effects**, verify correctness across chunk rollbacks, broker redeliveries, or restarts, and measure actual request load as worker counts scale. A batch only succeeds when **data is complete, results are accurate, and it finishes within SLA**—not merely because HTTP eventually returned 200.

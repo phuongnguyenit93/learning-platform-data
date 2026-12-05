@@ -1,29 +1,29 @@
-# Thực hành: Di trú dữ liệu sang bảng khóa mới và kiểm tra tính đầy đủ
+# Practice: Migrating Data to a New-Key Table and Verifying Completeness
 
-## 1. Bối cảnh và kết quả cần đạt
+## 1. Context and Expected Outcomes
 
-Bạn đang phát triển dịch vụ đơn hàng bằng **Spring Data Cassandra**. Phiên bản đầu lưu toàn bộ đơn hàng của mỗi khách hàng trong một partition. Khi một khách hàng tạo nhiều đơn, partition có thể tăng quá lớn và việc phân trang theo thời gian trở nên tốn kém. Nhóm phát triển quyết định chuyển sang bảng mới, trong đó partition key gồm **mã khách hàng và ngày UTC**.
+You are developing an order service with **Spring Data Cassandra**. Version 1 stored all orders for each customer in a single partition. As a customer places many orders, that partition can grow too large and time-based pagination becomes expensive. The engineering team decides to move to a new table whose partition key combines **customer ID and UTC day**.
 
-Nhiệm vụ của bài thực hành không dừng ở việc tạo bảng mới và chép một vài hàng. Bạn sẽ:
+This practice goes beyond creating a new table and copying a few rows. You will:
 
-1. Tạo hai bảng Apache Cassandra có cấu trúc khóa khác nhau và nạp bộ dữ liệu thử nghiệm có chủ đích.
-2. Ánh xạ bảng đích bằng entity/repository Spring Data Cassandra.
-3. Viết job backfill dùng `CqlSession`, prepared statement và paging của Cassandra Java Driver.
-4. Chứng minh hàng được chuyển đúng ngày, không mất/trùng khóa và không đổi giá trị nghiệp vụ.
-5. Thử chạy lại sau lỗi, xác định giới hạn an toàn của việc chạy lại và lập phương án quay lui.
-6. Đưa ra tiêu chí **Go/No-Go** trước khi đổi repository đọc dữ liệu ở production.
+1. Create two Apache Cassandra tables with different key structures and seed a deliberate test dataset.
+2. Map the target table with a Spring Data Cassandra entity and repository.
+3. Write a backfill job using `CqlSession`, prepared statements, and Cassandra Java Driver paging.
+4. Prove rows land on the right day with zero lost/duplicate keys and unchanged business values.
+5. Practice resuming after failure, identify safe-retry boundaries, and design a rollback plan.
+6. Define **Go/No-Go** criteria before switching production read repositories to the new table.
 
-**Phạm vi bài lab:** một cluster Cassandra cô lập, một tập khách hàng nhỏ đã biết, không có ghi đồng thời trong giai đoạn sao chép. Đây là điều kiện có chủ đích để phép đối soát ban đầu có kết quả xác định. Phần sau sẽ mở rộng sang dữ liệu lớn, ghi liên tục, consistency và kiểm soát hiệu năng.
+**Lab scope:** an isolated Cassandra cluster, a small known set of customers, and no concurrent writes during the copy phase. This deliberate condition makes initial reconciliation deterministic. Later sections expand to large datasets, continuous writes, consistency, and performance controls.
 
-### 1.1. Công cụ cần chuẩn bị
+### 1.1. Tools to Prepare
 
-- JDK 17+; Spring Boot 3.x với Spring Data Cassandra và Cassandra Java Driver 4.x tương thích.
-- Một Cassandra chạy cục bộ bằng Docker/Testcontainers hoặc cluster thử nghiệm được cấp phép; không dùng keyspace production.
-- `cqlsh` hoặc công cụ CQL tương đương để chạy script tạo schema và fixture.
-- JUnit 5, AssertJ và, nếu viết integration test, Testcontainers Cassandra.
-- Tài khoản có quyền tạo keyspace/bảng **trong môi trường lab**; tài khoản chạy ứng dụng chỉ cần quyền đọc/ghi bảng tương ứng.
+- JDK 17+; Spring Boot 3.x with compatible Spring Data Cassandra and Cassandra Java Driver 4.x.
+- Local Cassandra via Docker/Testcontainers or a permitted test cluster; never use a production keyspace.
+- `cqlsh` or an equivalent CQL tool to run schema and fixture scripts.
+- JUnit 5, AssertJ, and Testcontainers Cassandra if writing integration tests.
+- An account with keyspace/table creation privileges **in the lab environment**; the runtime app account only needs read/write permissions on target tables.
 
-Cấu trúc thư mục là gợi ý khi bạn đưa ví dụ vào một dự án thật:
+Suggested directory layout when placing examples in a real project:
 
 ```text
 src/main/java/.../migration/OrdersDayBackfill.java
@@ -35,13 +35,13 @@ src/test/resources/cassandra/seed-lab.cql
 src/test/java/.../migration/OrdersDayBackfillIT.java
 ```
 
-Tên package trong các đoạn Java được lược bớt để tập trung vào cơ chế. Cần đặt đúng package, import, getter/constructor và bean wiring trong dự án cụ thể. Không tạo các file phụ bằng bước viết nội dung của bài học này.
+Package names are omitted in Java snippets to keep focus on the mechanics. Add proper packages, imports, getters/constructors, and bean wiring in your actual project. Do not create extra side files simply from reading this lesson.
 
-## 2. Phân tích khóa cũ và khóa mới
+## 2. Analyzing the Old Key and the New Key
 
-### 2.1. Bảng nguồn V1
+### 2.1. Source Table V1
 
-Bảng V1 phục vụ truy vấn “lấy đơn hàng của một khách hàng theo thời gian”:
+Table V1 serves the query "fetch orders of a customer over time":
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS commerce_lab
@@ -60,9 +60,9 @@ CREATE TABLE commerce_lab.orders_by_customer (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Ở V1, `customer_id` là partition key, còn `created_at` và `order_id` là clustering columns. Với mỗi khách hàng, tất cả đơn hàng cùng thuộc một partition. `order_id` là cột clustering thứ hai để phân biệt hai đơn có cùng thời điểm.
+In V1, `customer_id` is the partition key, while `created_at` and `order_id` are clustering columns. For each customer, every order lives in one partition. `order_id` is the second clustering column to distinguish two orders with identical timestamps.
 
-Truy vấn hợp lệ:
+Valid query:
 
 ```sql
 SELECT created_at, order_id, status, total
@@ -70,9 +70,9 @@ FROM commerce_lab.orders_by_customer
 WHERE customer_id = 'KH-01';
 ```
 
-### 2.2. Bảng đích V2
+### 2.2. Target Table V2
 
-Yêu cầu mới: đọc đơn hàng **của khách hàng theo ngày**.
+New requirement: read orders **by customer and day**.
 
 ```sql
 CREATE TABLE commerce_lab.orders_by_customer_day (
@@ -86,36 +86,36 @@ CREATE TABLE commerce_lab.orders_by_customer_day (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Khóa V2 gồm:
+V2 key breakdown:
 
-| Thành phần | V1 | V2 |
+| Component | V1 | V2 |
 | --- | --- | --- |
 | Partition key | `customer_id` | `(customer_id, order_day)` |
 | Clustering key | `created_at, order_id` | `created_at, order_id` |
-| Truy vấn chính | Đơn hàng theo khách hàng | Đơn hàng theo khách hàng và ngày |
-| Số partition của một khách | Thường một partition | Có thể nhiều partition theo ngày |
-| Chọn partition | `WHERE customer_id = ?` | `WHERE customer_id = ? AND order_day = ?` |
+| Primary query | Orders by customer | Orders by customer and day |
+| Partitions per customer | Typically one partition | Potentially many daily partitions |
+| Partition predicate | `WHERE customer_id = ?` | `WHERE customer_id = ? AND order_day = ?` |
 
-**Không thể đổi primary key của V1 chỉ bằng sửa annotation Java hay `ALTER TABLE`.** Cần bảng mới, backfill dữ liệu và chuyển luồng truy vấn. Bảng mới cũng không tự bảo đảm mọi partition đều nhỏ: nếu một khách hàng có hàng triệu đơn trong cùng một ngày, cần đánh giá một bucket chi tiết hơn. Thiết kế partition key phải xuất phát từ mẫu truy vấn và kích thước dữ liệu dự kiến.
+**You cannot change V1's primary key merely by editing Java annotations or running `ALTER TABLE`.** You need a new table, data backfill, and a traffic cutover. Nor does the new table automatically guarantee every partition stays small: if a customer places millions of orders in a single day, evaluate a finer bucket. Partition key design must stem from query patterns and expected data size.
 
-### 2.3. Quy tắc tính ngày
+### 2.3. Date Calculation Rule
 
-Toàn bộ hệ thống dùng **ngày UTC** để định tuyến:
+The entire system uses **UTC date** for routing:
 
 ```java
 LocalDate orderDay =
     createdAt.atZone(ZoneOffset.UTC).toLocalDate();
 ```
 
-Không dùng timezone của máy chủ hoặc timezone người dùng khi ghi V2. Một đơn lúc `2026-03-01T00:00:00Z` thuộc ngày `2026-03-01`; đơn trước đó một giây thuộc `2026-02-28`.
+Never use the server's or user's local timezone when writing V2. An order at `2026-03-01T00:00:00Z` belongs to `2026-03-01`; an order one second earlier belongs to `2026-02-28`.
 
-CQL type `timestamp` tương ứng với `Instant`; `date` tương ứng với `LocalDate`. Trong ví dụ, các mốc thời gian được chọn ở độ chính xác giây để tránh nhập nhằng khi so sánh với độ chính xác timestamp của Cassandra.
+CQL `timestamp` maps to `Instant`; `date` maps to `LocalDate`. In the examples, timestamps use second precision to avoid ambiguity against Cassandra's millisecond timestamp precision.
 
-## 3. Nạp fixture có thể kiểm chứng bằng tay
+## 3. Seeding a Manually Verifiable Fixture
 
-Đầu tiên, tạo keyspace và hai bảng từ mục 2 trên **cluster lab trống**. Sau đó thêm những đơn hàng sau:
+First, create the keyspace and both tables from section 2 on an **empty lab cluster**. Then insert these orders:
 
-| Khách hàng | Thời gian UTC | Order ID (đuôi) | Trạng thái | Tổng tiền | Partition V2 mong đợi |
+| Customer | UTC Time | Order ID (suffix) | Status | Total | Expected V2 Partition |
 | --- | --- | --- | --- | --- | --- |
 | KH-01 | 2026-02-28 23:59:59 | 0001 | PAID | 100.00 | (KH-01, 2026-02-28) |
 | KH-01 | 2026-03-01 00:00:00 | 0002 | NEW | 45.50 | (KH-01, 2026-03-01) |
@@ -125,9 +125,9 @@ CQL type `timestamp` tương ứng với `Instant`; `date` tương ứng với `
 | KH-02 | 2026-03-02 00:10:00 | 0006 | NEW | 12.00 | (KH-02, 2026-03-02) |
 | KH-03 | 2026-03-02 14:00:00 | 0007 | PAID | 5.00 | (KH-03, 2026-03-02) |
 
-Hai bản ghi của KH-02 lúc `00:10:00` cố ý có cùng timestamp nhưng khác `order_id`. Nếu job chỉ dùng `created_at` làm khóa định danh, phép kiểm tra sẽ phát hiện thiếu một đơn.
+The two records for KH-02 at `00:10:00` intentionally share the exact same timestamp while differing in `order_id`. If a job keys solely by `created_at`, verification will catch one missing order.
 
-Chạy CQL trên bảng nguồn:
+Run CQL on the source table:
 
 ```sql
 INSERT INTO commerce_lab.orders_by_customer
@@ -166,7 +166,7 @@ VALUES ('KH-03', '2026-03-02T14:00:00Z',
         00000000-0000-4000-8000-000000000007, 'PAID', 5.00);
 ```
 
-Sau khi nạp, kiểm tra nguồn theo từng partition:
+After seeding, inspect each source partition:
 
 ```sql
 SELECT customer_id, created_at, order_id, status, total
@@ -182,13 +182,13 @@ FROM commerce_lab.orders_by_customer
 WHERE customer_id = 'KH-03';
 ```
 
-Kỳ vọng lần lượt là **3, 3, 1** bản ghi. Bảng đích phải trống trước lần chạy đầu tiên. Nếu dùng Testcontainers và tạo container/keyspace mới cho mỗi suite, điều kiện đó dễ duy trì. Nếu tái sử dụng cluster lab, hãy kiểm tra dữ liệu đã tồn tại, tránh chạy bài trên bảng không còn sạch. Chỉ dùng `TRUNCATE` để làm sạch **đúng bảng lab cô lập**, không áp dụng trên bảng đang dùng chung.
+Expect **3, 3, 1** rows respectively. The target table must be empty before the first run. With Testcontainers creating a fresh container/keyspace per suite, that invariant is easy to maintain. If reusing a lab cluster, check existing rows first so tests do not run on dirty tables. Only run `TRUNCATE` to clean **an isolated lab table**, never a shared table.
 
-**Danh sách khách hàng nguồn của bài lab là đầy đủ:** `KH-01`, `KH-02`, `KH-03`. Đây là điều kiện quan trọng; nếu danh sách bỏ sót một khách hàng thì job dù chuyển thành công 100% số khách hàng trong danh sách vẫn **chưa** đầy đủ toàn bảng. Với production, danh sách partition phải lấy từ một inventory đáng tin cậy, công cụ quét token range hay luồng dữ liệu đã được thiết kế để bao phủ toàn bộ nguồn.
+**The lab's source customer list is complete:** `KH-01`, `KH-02`, `KH-03`. This is a critical precondition; if a list omits one customer, migrating 100% of the listed customers still leaves the table **incomplete**. In production, source partitions must come from a reliable inventory, token-range scanner, or stream guaranteed to cover the entire source.
 
-## 4. Ánh xạ khóa mới trong Spring Data Cassandra
+## 4. Mapping the New Key in Spring Data Cassandra
 
-Bảng V2 có **hai partition-key columns**. Entity phải thể hiện đúng thứ tự các cột khóa:
+Table V2 has **two partition-key columns**. The entity must capture the exact ordering of key columns:
 
 ```java
 // OrderDayKey.java
@@ -218,7 +218,7 @@ public class OrderDayKey implements Serializable {
     )
     private UUID orderId;
 
-    // Constructor, getter/setter, equals/hashCode đầy đủ.
+    // Full constructor, getters/setters, equals/hashCode.
 }
 
 // OrderByCustomerDay.java
@@ -233,7 +233,7 @@ public class OrderByCustomerDay {
     @Column("total")
     private BigDecimal total;
 
-    // Constructor và getter/setter.
+    // Constructors and getters/setters.
 }
 
 // OrdersDayRepository.java
@@ -245,9 +245,9 @@ public interface OrdersDayRepository
 }
 ```
 
-Các annotation thuộc `org.springframework.data.cassandra.core.mapping`; repository kế thừa `org.springframework.data.cassandra.repository.CassandraRepository`. Đây là đoạn minh họa cần bổ sung imports và thành phần Java thông thường khi đưa vào project.
+Annotations come from `org.springframework.data.cassandra.core.mapping`; the repository extends `org.springframework.data.cassandra.repository.CassandraRepository`. This snippet illustrates the structure—add standard imports and Java boilerplate when placing into a project.
 
-Ví dụ Spring Boot dùng keyspace lab và **không tự sửa schema**:
+Example Spring Boot config targeting the lab keyspace **without auto-modifying the schema**:
 
 ```yaml
 spring:
@@ -260,24 +260,24 @@ spring:
     schema-action: NONE
 ```
 
-Các giá trị host/datacenter là ví dụ, phải khớp cluster lab thực tế. Với Cassandra chạy bằng Testcontainers, lấy host/port từ container; không coi `127.0.0.1:9042` là mặc định bắt buộc. Trong production, schema được tạo bởi migration job/tài khoản riêng; runtime chỉ dùng các bảng được cấp phép.
+Host/datacenter values are examples and must match your actual lab cluster. With Testcontainers, resolve host/port dynamically from the container rather than hardcoding `127.0.0.1:9042`. In production, schemas are applied by a dedicated migration job/role; runtime apps only access authorized tables.
 
-**Kiểm tra trước khi tiếp tục:** repository phải tìm được dữ liệu khi query có đủ `customerId` và `orderDay`. Chỉ viết `findByKeyCustomerId(...)` cho V2 có thể dẫn tới truy vấn thiếu một thành phần partition key, không phù hợp với schema này.
+**Check before proceeding:** the repository must return rows when querying with both `customerId` and `orderDay`. Writing `findByKeyCustomerId(...)` alone for V2 produces a query missing half the partition key, incompatible with this schema.
 
-## 5. Viết job backfill qua `CqlSession`
+## 5. Writing the Backfill Job with `CqlSession`
 
-### 5.1. Nguyên tắc cài đặt
+### 5.1. Implementation Principles
 
-Để việc chuyển đổi dễ quan sát, job dùng `CqlSession` do Spring quản lý, với hai prepared statements:
+To keep the migration observable, the job uses the Spring-managed `CqlSession` with two prepared statements:
 
-- Đọc từng partition V1 bằng `WHERE customer_id = ?`.
-- Ghi một hàng vào V2 bằng khóa `(customer_id, order_day, created_at, order_id)` đã được tính.
+- Read each V1 partition via `WHERE customer_id = ?`.
+- Write each row into V2 using the computed `(customer_id, order_day, created_at, order_id)` key.
 
-Dùng **paging** ở phía driver để không gom toàn bộ partition vào một `List` lớn. Ở bản lab không có ghi đồng thời, việc lặp lại các lệnh `INSERT` với **cùng khóa và cùng giá trị** cho kết quả logic ổn định. Không mặc nhiên coi cách ghi lại này an toàn khi V2 đã có các cập nhật mới hơn, TTL hoặc dữ liệu xóa: những tình huống đó được xử lý riêng ở mục 9.
+Use driver **paging** so an entire partition is never buffered into one large `List`. In this lab with zero concurrent writes, repeating `INSERT`s with **identical keys and values** produces a stable logical outcome. Never assume blindly re-writing is safe once V2 receives newer updates, TTLs, or deletes: those cases are covered separately in section 9.
 
-### 5.2. Mã nguồn backfill cơ bản
+### 5.2. Basic Backfill Source Code
 
-Ví dụ dùng Java Driver 4.x:
+Example using Java Driver 4.x:
 
 ```java
 @Service
@@ -308,7 +308,7 @@ public class OrdersDayBackfill {
 
         long copied = 0;
 
-        // Driver tải các trang tiếp theo khi ResultSet được duyệt.
+        // The driver fetches subsequent pages as ResultSet is iterated.
         for (Row row : session.execute(read)) {
             Instant createdAt = row.getInstant("created_at");
             LocalDate orderDay =
@@ -332,22 +332,22 @@ public class OrdersDayBackfill {
 }
 ```
 
-Import cần thiết gồm `java.time.Instant`, `LocalDate`, `ZoneOffset`, `java.util.UUID`, `java.math.BigDecimal`; `CqlSession` và các lớp CQL của Cassandra Java Driver 4; `org.springframework.stereotype.Service`.
+Required imports include `java.time.Instant`, `LocalDate`, `ZoneOffset`, `java.util.UUID`, `java.math.BigDecimal`; `CqlSession` and CQL classes from Cassandra Java Driver 4; and `org.springframework.stereotype.Service`.
 
-Giải thích những lựa chọn quan trọng:
+Explanation of key choices:
 
-- `PreparedStatement` được tạo một lần cho session, tránh prepare lại trong mỗi hàng.
-- Bind marker `?` giữ kiểu giá trị rõ ràng và tránh nối chuỗi dữ liệu người dùng vào CQL.
-- `setPageSize(128)` đặt **fetch size**, không phải `LIMIT 128`: duyệt tới cuối vẫn đọc mọi trang kết quả của partition.
-- `getInstant(...)` và `getBigDecimal(...)` giữ kiểu dữ liệu tương ứng `timestamp` và `decimal`.
-- `copied` đếm số lệnh ghi trả về thành công ở mức driver, **chưa** chứng minh toàn bộ dữ liệu nguồn đã được kiểm tra hay không có thay đổi đồng thời.
-- Mỗi lệnh ghi dùng một partition có cấu trúc khóa của V2; không cần tạo `BATCH` khổng lồ cho cả tập dữ liệu.
+- `PreparedStatement` is prepared once per session, avoiding re-preparing on every row.
+- `?` bind markers keep types explicit and prevent concatenating user data into CQL.
+- `setPageSize(128)` sets the **fetch size**, not `LIMIT 128`: iterating to the end still reads every page of the partition.
+- `getInstant(...)` and `getBigDecimal(...)` preserve `timestamp` and `decimal` types.
+- `copied` counts driver-acknowledged writes; it **does not yet** prove the entire source was verified or that concurrent changes did not occur.
+- Each write targets a V2 partition key; there is no need for a giant `BATCH` spanning the entire dataset.
 
-Trong thực tế, cần thêm giới hạn request/timeout, phân loại lỗi, metric số hàng và checkpoint bền vững. Mã trên chỉ là **hạt nhân dễ kiểm chứng của bài lab**, không phải job production hoàn chỉnh.
+In practice, add request/timeout bounds, error classification, row metrics, and durable checkpoints. The code above is a **verifiable lab core**, not a complete production job.
 
-### 5.3. Gọi job với inventory đầy đủ
+### 5.3. Invoking the Job with the Full Inventory
 
-Chạy lần lượt trên ba khách hàng trong fixture:
+Run sequentially across the three fixture customers:
 
 ```java
 List<String> sourceCustomers =
@@ -361,15 +361,15 @@ for (String customerId : sourceCustomers) {
 }
 ```
 
-Kỳ vọng số hàng theo khách là `3 / 3 / 1`, tổng số lệnh ghi V2 thành công là **7**. Đoạn trên là ví dụ cách gọi trong runner/test đã được kiểm soát, không phải mã tự động chạy mỗi khi API khởi động. Trong môi trường thật, job backfill nên là tác vụ được điều phối độc lập, có quyền phù hợp và khả năng dừng/chạy lại.
+Expected per-customer row counts are `3 / 3 / 1`, for **7** successful V2 writes in total. This snippet illustrates invocation from a controlled runner/test, not code auto-executing on every API startup. In real environments, a backfill job should be an independently orchestrated task with proper privileges and pause/resume controls.
 
-Nếu có lỗi giữa chừng, job có thể đã ghi một số hàng trước khi ném exception. **Không đặt checkpoint “customer hoàn tất” trước khi đọc hết partition, ghi hết các hàng và đối soát thành công.** Bản lab chưa lưu checkpoint bền vững nên có thể chạy lại toàn bộ khách hàng đó khi nguồn đóng băng; với dữ liệu lớn cần lưu trạng thái tiến độ trong kho bền vững và kiểm tra tính idempotent.
+If an error happens mid-run, the job may have already written several rows before throwing. **Never mark a "customer completed" checkpoint before reading the entire partition, writing all rows, and passing reconciliation.** This lab lacks durable checkpoints, so you can re-run the whole customer while the source is frozen; on large datasets, persist progress in a durable checkpoint store and verify idempotency.
 
-## 6. Kiểm tra ngay trên Cassandra
+## 6. Inspecting Directly in Cassandra
 
-### 6.1. Kiểm tra số hàng của từng partition V2
+### 6.1. Checking Row Counts of Each V2 Partition
 
-Chạy những truy vấn chỉ định **đủ hai partition-key columns**:
+Run queries specifying **both partition-key columns**:
 
 ```sql
 SELECT created_at, order_id, status, total
@@ -398,15 +398,15 @@ WHERE customer_id = 'KH-03'
   AND order_day = '2026-03-02';
 ```
 
-Kết quả kỳ vọng theo thứ tự là **1, 2, 1, 2, 1** hàng. Tổng cộng 7 hàng ở 5 partition.
+Expected counts in order are **1, 2, 1, 2, 1** rows—7 rows across 5 partitions.
 
-### 6.2. Tại sao chỉ đếm hàng là chưa đủ?
+### 6.2. Why Counting Rows Alone Is Not Enough
 
-Giả sử job chép được 7 hàng nhưng tính ngày theo UTC+7 thay vì UTC. Những hàng gần nửa đêm có thể bị đưa vào partition khác. Tổng số hàng vẫn bằng 7, nhưng API tìm đơn theo ngày UTC sẽ thiếu dữ liệu.
+Suppose the job copied 7 rows, but computed the day using UTC+7 instead of UTC. Rows near midnight would land in the wrong partition. Total row count would still equal 7, yet the API querying by UTC day would miss records.
 
-Hoặc job vô tình chuyển `status = PAID` thành `status = NEW` cho một đơn. Số lượng và tập khóa vẫn đúng, nhưng dữ liệu nghiệp vụ sai.
+Or suppose the job accidentally turned `status = PAID` into `status = NEW` on one order. Both row count and key set would match, while business data is corrupted.
 
-Do đó cần so sánh **tập đầy đủ** của:
+Therefore, compare the **full tuple**:
 
 ```text
 (
@@ -419,13 +419,13 @@ Do đó cần so sánh **tập đầy đủ** của:
 )
 ```
 
-Bài lab sẽ kiểm chứng cả partition, khóa logic và giá trị.
+The lab verifies partition placement, logical keys, and column values together.
 
-## 7. Xây dựng kiểm thử đối soát độc lập
+## 7. Building Independent Reconciliation Tests
 
-### 7.1. Chuẩn hóa một bản ghi để so sánh
+### 7.1. Normalizing a Record for Comparison
 
-Ta mô tả một bản ghi bằng record Java, tính `orderDay` từ nguồn nhưng **đọc thật** `order_day` ở đích:
+Model a record as a Java record, deriving expected `orderDay` from the source while **actually reading** `order_day` from the target:
 
 ```java
 record CheckedOrder(
@@ -465,13 +465,13 @@ record CheckedOrder(
 }
 ```
 
-Cần giữ quy tắc so sánh nhất quán. Ở đây, `100.0` và `100.00` được xem là bằng nhau về giá trị số học. Nếu thang đo/scale là một phần contract nghiệp vụ, bỏ bước chuẩn hóa và kiểm tra cả scale. Với dữ liệu có TTL hoặc timestamp ghi, cần bổ sung trường/tiêu chí tương ứng; bài lab chưa dùng TTL.
+Keep comparison rules consistent. Here, `100.0` and `100.00` are treated as numerically equal. If decimal scale is part of the business contract, remove normalization and verify scale as well. For tables with TTLs or write timestamps, add corresponding fields/criteria; this lab does not use TTL.
 
-### 7.2. Test đối chiếu toàn bộ fixture
+### 7.2. Full-Fixture Reconciliation Test
 
-Vì fixture chỉ có **7 hàng** trên cluster cô lập, ta có thể quét bảng V2 bằng CQL trong test để bắt cả **hàng thừa ở ngày không mong đợi**. Đây là một ngoại lệ chấp nhận được cho bài test rất nhỏ; **không** dùng kiểu quét toàn bảng này trong API hoặc job kiểm tra production.
+Because the fixture has only **7 rows** on an isolated cluster, the test can scan table V2 via CQL to catch **extra rows on unexpected days**. This is an acceptable exception for a tiny test fixture; **never** use full-table scans in APIs or production verification jobs.
 
-Ví dụ đặt trong lớp integration test đã có `@Autowired CqlSession session` và `@Autowired OrdersDayBackfill backfill`:
+Example inside an integration test class with `@Autowired CqlSession session` and `@Autowired OrdersDayBackfill backfill`:
 
 ```java
 @Test
@@ -499,7 +499,7 @@ void migrationMatchesEveryKeyDayAndValue() {
         );
     }
 
-    // Chỉ trong fixture 7 hàng của bài lab:
+    // Only for the 7-row lab fixture:
     List<CheckedOrder> actual = session.execute("""
         SELECT customer_id, order_day, created_at,
                order_id, status, total
@@ -514,21 +514,21 @@ void migrationMatchesEveryKeyDayAndValue() {
 }
 ```
 
-Import liên quan: `org.junit.jupiter.api.Test`, `org.assertj.core.api.Assertions.assertThat`, `java.util.ArrayList`/`List`, các lớp CQL Driver 4. Phải nạp fixture trước mỗi test (hoặc dùng container mới) và bảo đảm bảng đích trống. Khi test được chạy lại trên dữ liệu còn dư, assertion sẽ không còn ý nghĩa.
+Relevant imports: `org.junit.jupiter.api.Test`, `org.assertj.core.api.Assertions.assertThat`, `java.util.ArrayList`/`List`, Driver 4 CQL classes. Seed the fixture before each test (or use a fresh container) and ensure the target table starts empty. Re-running tests over leftover rows invalidates the assertion.
 
-Assertion `containsExactlyInAnyOrderElementsOf` bảo vệ nhiều thuộc tính cùng lúc:
+`containsExactlyInAnyOrderElementsOf` protects multiple invariants simultaneously:
 
-- Thiếu một hàng → không khớp.
-- Có hàng thừa → không khớp.
-- Sai `order_day` → không khớp, kể cả tổng số hàng đúng.
-- Sai `status`/`total` → không khớp.
-- Hai đơn cùng `created_at` nhưng khác `order_id` vẫn phân biệt được.
+- Missing row -> mismatch.
+- Extra row -> mismatch.
+- Wrong `order_day` -> mismatch, even if total row count matches.
+- Wrong `status`/`total` -> mismatch.
+- Two orders sharing `created_at` with different `order_id`s remain distinct.
 
-Việc dùng danh sách khách hàng xác định là hợp lệ **chỉ vì fixture đã biết toàn bộ inventory**. Trên dữ liệu thật, phải chứng minh inventory đầy đủ hoặc dùng công cụ bao phủ token range và đối soát nguồn/đích theo nhóm dữ liệu.
+Using a hardcoded customer list is valid **only because the fixture's entire inventory is known**. On real data, prove inventory completeness or use token-range coverage and scoped source/target reconciliation.
 
-### 7.3. Test trực tiếp repository V2
+### 7.3. Testing the V2 Repository Directly
 
-Bên cạnh CQL thô, xác nhận tầng Spring Data mapping chạy đúng:
+Alongside raw CQL checks, verify the Spring Data mapping layer works properly:
 
 ```java
 @Test
@@ -549,196 +549,196 @@ void repositoryReadsExpectedDayPartition() {
 }
 ```
 
-Test này yêu cầu đã chạy backfill/seed của fixture trước khi assertion. Nó kiểm tra tên cột, metadata `@PrimaryKeyClass`, kiểu `LocalDate`/`Instant` và query theo đủ partition key. Một job CQL trực tiếp thành công chưa đảm bảo entity/repository mới đã cấu hình chính xác.
+This test requires the fixture backfill/seed to have run before the assertions. It verifies column names, `@PrimaryKeyClass` metadata, `LocalDate`/`Instant` types, and querying with the full partition key. A passing raw-CQL job does not automatically guarantee the new entity/repository is wired properly.
 
-## 8. Bài tập tiêm lỗi: phát hiện sai lệch khi số hàng vẫn đủ
+## 8. Fault-Injection Exercises: Catching Discrepancies Even When Row Counts Match
 
-Để chứng minh đối soát hữu ích, hãy thử **một** lỗi trong môi trường lab rồi chạy lại test.
+To prove reconciliation catches subtle bugs, inject **one** deliberate fault in your lab and re-run the test.
 
-### 8.1. Sai ngày ở một hàng
+### 8.1. Wrong Day on One Row
 
-Giả sử code thay UTC bằng timezone máy chủ hoặc cố tình chuyển đơn `0002` sang `order_day = '2026-02-28'`. Tổng số hàng V2 có thể vẫn là 7, nhưng `CheckedOrder.fromV2` đọc ngày thực tế khác ngày suy từ `created_at` ở V1. Test phải thất bại.
+Suppose code replaces UTC with server timezone or deliberately writes order `0002` to `order_day = '2026-02-28'`. Total V2 row count remains 7, yet `CheckedOrder.fromV2` reads a different day than V1's derived `created_at`. The test must fail.
 
-Sau khi tái hiện, sửa logic tính ngày, **xóa/di chuyển chính xác hàng lỗi** trong cluster lab rồi backfill lại. Chỉ `INSERT` một bản sao đúng ngày không tự dọn hàng ở ngày sai; vì khóa mới khác nhau, cả hai hàng có thể cùng tồn tại.
+After reproducing it, fix the date logic, **explicitly delete/move the bad row** in the lab cluster, and re-run backfill. Simply `INSERT`ing a copy on the right day does not remove the row on the wrong day; because their primary keys differ, both rows coexist.
 
-### 8.2. Sai giá trị nghiệp vụ
+### 8.2. Wrong Business Value
 
-Giả sử status của đơn `0003` ở V2 bị đổi từ `PAID` thành `NEW`. Truy vấn vẫn hợp lệ, số hàng và khóa vẫn đúng nhưng assertion so sánh `CheckedOrder` sẽ thất bại.
+Suppose order `0003`'s status in V2 flips from `PAID` to `NEW`. Queries still succeed, row count and keys still match, yet comparing `CheckedOrder` fails.
 
-Nếu cần xác định vị trí lỗi, so sánh theo key logic `(customer_id, created_at, order_id)` rồi báo `missingKeys`, `extraKeys` và `valueMismatches` riêng. Trong production, không đưa mã khách hàng hoặc nội dung nhạy cảm thành metric label có cardinality cao; chỉ giữ thông tin chi tiết trong log/báo cáo có kiểm soát quyền truy cập.
+To pinpoint discrepancies, compare by logical key `(customer_id, created_at, order_id)` and report `missingKeys`, `extraKeys`, and `valueMismatches` separately. In production, never put customer IDs or sensitive data into high-cardinality metric labels; keep details in access-controlled logs/reports.
 
-### 8.3. Bỏ sót một partition nguồn
+### 8.3. Omitting a Source Partition
 
-Thử xóa `KH-03` khỏi danh sách `sourceCustomers`. Job chỉ copy 6 hàng và test vẫn kỳ vọng 7 → thất bại.
+Remove `KH-03` from `sourceCustomers`. The job copies 6 rows while the test still expects 7 -> failure.
 
-Tuy nhiên, nếu cả job và chương trình đối soát đều dùng **cùng danh sách thiếu KH-03**, phép so sánh có thể báo khớp sai. Đó là lý do phải có **inventory/checkpoint độc lập** hoặc phương án chứng minh bao phủ tất cả partition từ nguồn, không dùng duy nhất số hàng đã “đọc được” để kết luận đã chuyển hết dữ liệu.
+However, if both the job and the verifier use **the same incomplete list missing KH-03**, the comparison can falsely report a match. That is why you need an **independent inventory/checkpoint** or a mechanism proving full source partition coverage rather than relying solely on rows "successfully read."
 
-### 8.4. Khóa không đủ thành phần
+### 8.4. Incomplete Key Components
 
-Nếu sửa bảng V2 chỉ dùng `(customer_id, order_day, created_at)` làm khóa và bỏ `order_id`, hai đơn `KH-02` cùng timestamp có thể ghi đè cùng một hàng. Kết quả chỉ còn 6 hàng. Đây là lỗi **thiết kế khóa**, không thể sửa bằng cách tăng retry hoặc thay paging.
+If V2 is altered to key only by `(customer_id, order_day, created_at)` without `order_id`, the two `KH-02` orders sharing a timestamp overwrite the same row, leaving 6 rows. This is a **key design flaw** that no amount of retries or paging tweaks can fix.
 
-## 9. Chạy lại sau lỗi và kiểm soát ghi đồng thời
+## 9. Resuming After Failures and Handling Concurrent Writes
 
-### 9.1. Idempotency trong bài lab nguồn bất biến
+### 9.1. Idempotency in an Immutable-Source Lab
 
-Trong điều kiện lab:
+Under lab conditions:
 
-- V1 không bị UPDATE/DELETE trong lúc migration.
-- V2 chỉ được ghi bởi backfill, không có writer nghiệp vụ khác.
-- Cùng một hàng luôn được tính ra cùng khóa V2 và cùng giá trị.
+- V1 receives no `UPDATE`/`DELETE` during migration.
+- V2 is written solely by backfill, with no other business writers.
+- The same source row always computes the exact same V2 key and values.
 
-Vì vậy sau khi job ngừng giữa chừng, chạy lại `migrateCustomer("KH-02")` có thể bổ sung những hàng chưa ghi. Lần lặp lại trên một khóa sẽ cập nhật cùng nội dung. Vẫn cần chạy **đối soát toàn diện** sau khi tiếp tục; chỉ dựa vào counter của job thì không đủ.
+Thus, after a mid-run crash, re-running `migrateCustomer("KH-02")` fills in unwritten rows while rewriting already-copied keys with identical values. Always run **full reconciliation** after resuming; relying solely on job counters is insufficient.
 
-Không suy rộng tính chất này cho mọi hệ thống: lệnh viết lại cùng giá trị có thể thay đổi write timestamp và TTL, ảnh hưởng thứ tự cạnh tranh với các cập nhật khác. Tính idempotent ở cấp **giá trị logic trong fixture đóng băng** không đồng nghĩa hoàn toàn tương đương về timestamp/TTL/tombstone.
+Do not generalize this property to all systems: rewriting identical values can alter write timestamps and TTLs, affecting conflict resolution against other writers. Idempotency at the **logical value level in a frozen fixture** does not mean total equivalence for timestamps, TTLs, or tombstones.
 
-### 9.2. Tình huống có ghi mới: phải giải quyết cuộc đua dữ liệu
+### 9.2. When Live Writes Occur: Solving the Data Race
 
-Giả sử ứng dụng đổi `status` của một đơn từ `NEW` sang `PAID` trong khi backfill đã đọc giá trị cũ. Nếu job ghi `NEW` vào V2 sau khi writer đã ghi `PAID`, bản sao cũ có thể thắng theo write timestamp. Tăng số luồng backfill hoặc retry không giải quyết được vấn đề **stale write**.
+Suppose the app updates an order's `status` from `NEW` to `PAID` after backfill already read the old value. If backfill writes `NEW` to V2 after the live writer wrote `PAID`, the stale value can win by write timestamp. Adding backfill threads or retries never solves a **stale write**.
 
-Trong production cần chọn và kiểm chứng một chiến lược phù hợp:
+In production, pick and verify an appropriate strategy:
 
-1. **Maintenance window:** tạm dừng/giới hạn ghi, chốt watermark, chép dữ liệu, đối soát, cutover rồi mở ghi lại. Dễ chứng minh nhất nếu thời gian dừng chấp nhận được.
-2. **Dual-write + reconciliation:** ghi cả V1/V2, ghi nhận thất bại từng nhánh, đồng bộ theo version nghiệp vụ, xử lý retry có giới hạn; không mặc định hai lệnh viết khác bảng tạo transaction nguyên tử.
-3. **CDC/event log có thể replay:** ghi nhận thay đổi và xóa sau snapshot, backfill phần lịch sử rồi catch-up delta tới watermark; cần chứng minh thứ tự, retention và cơ chế khôi phục khi consumer lỗi.
+1. **Maintenance window:** pause/restrict writes, pin a watermark, copy data, reconcile, cut over, then resume writes. Easiest to prove if downtime is acceptable.
+2. **Dual-write + reconciliation:** write to both V1/V2, track per-branch failures, synchronize using business versions, and apply bounded retries; never assume two writes to different tables form an atomic transaction.
+3. **Replayable CDC/event log:** capture mutations and deletes after a snapshot, backfill history, then catch up deltas to the watermark; prove ordering, retention, and consumer crash recovery.
 
-Cassandra dùng timestamp và cơ chế giải quyết ghi cạnh tranh; `LOGGED BATCH` không phải transaction nghiệp vụ tổng quát cho migration nhiều partition. Khi bảng dùng TTL hoặc tombstone, backfill phải giữ đúng chính sách hết hạn và tránh làm hồi sinh bản ghi đã xóa.
+Cassandra relies on timestamps and last-write-wins conflict resolution; `LOGGED BATCH` is not a general business transaction for multi-partition migrations. When tables use TTLs or tombstones, backfill must preserve expiration policies and avoid resurrecting deleted records.
 
-### 9.3. Checkpoint bền vững
+### 9.3. Durable Checkpoints
 
-Cho dữ liệu lớn, không lưu tiến độ chỉ trong biến `long copied`. Một bản ghi checkpoint nên gắn với:
+At scale, never track progress solely in a `long copied` variable. Each checkpoint record should capture:
 
-| Trường checkpoint | Mục đích |
+| Checkpoint Field | Purpose |
 | --- | --- |
-| `migration_id` và schema version | Phân biệt lần chuyển đổi và quy tắc dữ liệu |
-| Đơn vị công việc (partition/token range) | Biết phạm vi đã xử lý |
-| Mốc bắt đầu/kết thúc và số hàng | Đối chiếu tiến độ |
-| Trạng thái `COPYING / VERIFYING / VERIFIED / FAILED` | Không lẫn “đã gửi write” với “đã đối soát” |
-| Watermark/delta position | Bắt kịp thay đổi đồng thời khi áp dụng |
-| Checksum/manifest nguồn, đích | Phát hiện sai lệch theo phạm vi |
-| Số lần retry và thông tin lỗi | Tiếp tục có kiểm soát |
+| `migration_id` and schema version | Identifies the migration run and transformation rules |
+| Work unit (partition/token range) | Tracks processed scope |
+| Start/end markers and row counts | Tracks progress |
+| Status `COPYING / VERIFYING / VERIFIED / FAILED` | Distinguishes "writes issued" from "reconciled" |
+| Watermark / delta position | Enables catching up concurrent changes where applicable |
+| Source/target checksums or manifests | Detects scoped discrepancies |
+| Retry count and error summary | Enables controlled resumption |
 
-Chỉ đánh dấu `VERIFIED` sau khi đọc lại dữ liệu đích và kiểm tra tính đầy đủ của đơn vị công việc. Với nhiều worker, cần cơ chế claim/lease để tránh hai worker chạy cùng đoạn không kiểm soát. Nếu Cassandra được dùng lưu checkpoint, thiết kế partition key, conditional write/LWT và consistency của checkpoint cần được đánh giá riêng; không mặc định tăng số worker luôn cải thiện throughput.
+Mark `VERIFIED` only after reading back target data and validating completeness for that work unit. With multiple workers, use claims/leases so two workers never process the same slice concurrently. If storing checkpoints in Cassandra, design the checkpoint partition key, conditional writes/LWT, and consistency carefully; never assume more workers always improve throughput.
 
-## 10. Quy mô lớn: không quét toàn bảng bằng một API request
+## 10. Large Scale: Never Scan an Entire Table in One API Request
 
-Bài lab đọc ba partition bằng inventory nhỏ. Với bảng có hàng triệu partition, phương án cần thay đổi:
+The lab reads three partitions using a tiny inventory. For tables with millions of partitions, adapt the approach:
 
-- Tạo inventory nguồn có khả năng bao phủ đầy đủ qua danh sách khóa nghiệp vụ đã kiểm chứng, token-range scan hoặc công cụ bulk/Spark phù hợp.
-- Chia công việc thành các shard/range có thể checkpoint và giới hạn tốc độ.
-- Dùng driver paging state/fetch size khi đọc, không giả định offset SQL hoặc đặt `ALLOW FILTERING` cho cả bảng.
-- Hạn chế số yêu cầu concurrent theo khả năng cluster, theo dõi p95/p99 latency, timeout, số request in-flight và compaction.
-- Đối soát theo từng partition/ngày, số hàng và hash chuẩn hóa, sau đó kiểm tra toàn bộ key/value ở các vùng có mismatch.
-- Có cách xác định **hàng thừa ngoài các partition đích dự kiến**; kiểm tra mỗi partition xuất phát từ source mà không kiểm inventory V2 có thể bỏ sót các hàng sai ngày.
-- Không dùng `SELECT COUNT(*)` trên toàn bảng production như một phép kiểm tra miễn phí.
+- Build a complete source inventory from verified business key lists, token-range scans, or suitable bulk/Spark tooling.
+- Shard work into checkpointable ranges with rate limiting.
+- Use driver paging state/fetch size on reads; never assume SQL offsets or attach `ALLOW FILTERING` across the table.
+- Cap concurrent requests to cluster capacity while watching p95/p99 latency, timeouts, in-flight counts, and compactions.
+- Reconcile per partition/day using row counts and normalized hashes, then inspect full keys/values on mismatched ranges.
+- Detect **extra rows outside expected target partitions**; checking only source-listed partitions without scanning V2 inventory can miss rows routed to the wrong day.
+- Never run `SELECT COUNT(*)` across a production table as if it were free.
 
-Đối soát trên dữ liệu đang thay đổi cũng cần ảnh chụp logic tại một watermark. Cassandra không cung cấp một snapshot transaction nhất quán trên mọi partition chỉ vì hai truy vấn nguồn và đích chạy cùng lúc. Muốn kết luận chênh lệch thật, phải kiểm soát cửa sổ ghi hoặc replay delta theo mốc đã thống nhất.
+Reconciling live mutable data also requires a logical watermark snapshot. Cassandra does not provide a cross-partition transactional snapshot simply because source and target queries run simultaneously. To confirm real discrepancies, control the write window or replay deltas up to an agreed watermark.
 
-## 11. Kiểm thử hiệu năng, consistency và paging
+## 11. Testing Performance, Consistency, and Paging
 
-### 11.1. Paging khác với `LIMIT`
+### 11.1. Paging Differs from `LIMIT`
 
-Trong mã backfill, `setPageSize(128)` giúp driver lấy các trang khi cần. Nó không làm job chỉ chép 128 hàng. Hãy tạo một fixture phụ có trên 128 đơn của một khách để xác nhận toàn bộ các trang được duyệt và tất cả hàng sang đúng ngày.
+In the backfill code, `setPageSize(128)` lets the driver fetch pages incrementally. It does not restrict the job to copying only 128 rows. Create an extra fixture with over 128 orders for one customer to verify every page is traversed and all rows reach the right days.
 
-Với repository trả `Slice` hoặc cơ chế paging của Spring Data Cassandra, cần kiểm tra khả năng tiếp tục theo paging state/tokens. Không dùng offset kiểu SQL làm giả định mặc định. Sau khi đổi sang V2, cursor được tạo cho truy vấn V1 không thể coi là hợp lệ cho truy vấn V2; API phải có chính sách xử lý cursor cũ.
+For repositories returning `Slice` or Spring Data Cassandra paging, test continuation via paging state/tokens. Never default to SQL-style offsets. Once switched to V2, cursors issued for V1 queries are invalid for V2 queries; the API must handle legacy cursors gracefully.
 
-### 11.2. Consistency level không chứng minh tính đầy đủ
+### 11.2. Consistency Levels Do Not Prove Completeness
 
-Testcontainers Cassandra một node giúp kiểm tra CQL, mapping và backfill nhưng chưa mô phỏng đầy đủ mô hình phân tán. Trong môi trường nhiều node, hãy xác định replication factor và consistency level của cả đọc nguồn, ghi đích và xác minh. Ví dụ một lệnh ghi ở `LOCAL_QUORUM` cần đủ replica theo quy tắc của datacenter tương ứng; không phải cứ có một node UP là ghi thành công.
+Single-node Cassandra Testcontainers tests verify CQL, mappings, and backfill logic, without simulating full distributed behavior. In multi-node environments, specify replication factor and consistency levels for source reads, target writes, and verification reads. For example, writing at `LOCAL_QUORUM` requires enough replicas per that datacenter's rules; a single UP node does not guarantee write success.
 
-Ngay cả khi mọi lệnh trả thành công ở consistency cấu hình, chương trình vẫn có thể bỏ sót hàng nếu inventory không đầy đủ hoặc biến đổi sai khóa. Vì vậy, **độ nhất quán của replica** và **tính đúng đắn của migration** là hai việc phải kiểm tra riêng.
+Even when every statement succeeds at the configured consistency level, the job can still drop rows if the inventory is incomplete or keys are transformed wrongly. Thus, **replica consistency** and **migration completeness** are two separate checks.
 
-### 11.3. Theo dõi trong quá trình chuyển đổi
+### 11.3. Monitoring During Cutover
 
-| Tín hiệu | Ý nghĩa | Hành động khi bất thường |
+| Signal | Meaning | Action When Abnormal |
 | --- | --- | --- |
-| Partition/giây, hàng/giây | Tiến độ công việc | Kiểm tra bottleneck và checkpoint |
-| Missing/extra/value mismatch | Chất lượng dữ liệu | Dừng cutover, phân tích sai lệch |
-| CQL timeout/retry | Mức ổn định của đọc/ghi | Giảm concurrency, kiểm tra coordinator/replica |
-| Driver in-flight/pool và p95/p99 | Tải phía client và độ trễ | Điều chỉnh page size, số worker, throttle |
-| Disk, compaction, tombstone | Tác động lên cluster | Dừng/giảm tốc nếu ảnh hưởng SLO |
-| API error rate/paging errors | Ảnh hưởng người dùng | Giữ/đảo feature flag khi cần |
+| Partitions/sec, rows/sec | Job progress | Inspect bottlenecks and checkpoints |
+| Missing/extra/value mismatches | Data quality | Halt cutover and diagnose discrepancies |
+| CQL timeouts/retries | Read/write stability | Lower concurrency, inspect coordinators/replicas |
+| Driver in-flight/pool and p95/p99 | Client load and latency | Tune page size, worker count, and throttling |
+| Disk, compaction, tombstones | Cluster impact | Throttle or pause if SLOs are threatened |
+| API error rate / paging errors | User impact | Hold or revert feature flag if needed |
 
-Không tăng timeout hay thêm `ALLOW FILTERING` như phản xạ đầu tiên khi job chậm. Hãy kiểm tra partition key, hot partition, kích thước trang, mức đồng thời và tài nguyên cluster.
+Never raise timeouts or add `ALLOW FILTERING` as a knee-jerk fix when a job slows down. Inspect partition keys, hot partitions, page sizes, concurrency, and cluster resources.
 
-## 12. Chuyển luồng đọc và phương án khôi phục
+## 12. Switching Read Traffic and Recovery Plans
 
-### 12.1. Trình tự an toàn trước cutover
+### 12.1. Safe Pre-Cutover Sequence
 
-Một lộ trình triển khai thực tế:
+A practical rollout flow:
 
 ```mermaid
 flowchart TD
-  A[Backup + xác minh restore V1] --> B[Tạo schema V2 bằng migration role]
-  B --> C[Backfill theo inventory + checkpoint]
-  C --> D[Đối soát khóa, giá trị, order_day và delta]
-  D --> E{Pass các tiêu chí?}
-  E -- Không --> F[Dừng cutover, sửa và chạy lại]
-  E -- Có --> G[Canary đọc V2 với feature flag]
-  G --> H{Latency và dữ liệu ổn định?}
-  H -- Không --> I[Quay đọc V1 nếu còn đầy đủ]
-  H -- Có --> J[Mở rộng đọc V2, quan sát]
-  J --> K[Giữ V1 và backup theo retention]
+  A[Backup + verify V1 restore] --> B[Create V2 schema via migration role]
+  B --> C[Backfill by inventory + checkpoint]
+  C --> D[Reconcile keys, values, order_day, and delta]
+  D --> E{Criteria passed?}
+  E -- No --> F[Halt cutover, fix, and re-run]
+  E -- Yes --> G[Canary V2 reads behind feature flag]
+  G --> H{Latency and data stable?}
+  H -- No --> I[Revert reads to V1 if still complete]
+  H -- Yes --> J[Expand V2 reads and monitor]
+  J --> K[Retain V1 and backups per retention policy]
 ```
 
-Đừng xóa V1 ngay sau khi test ban đầu đạt. Giữ một giai đoạn quan sát phù hợp với khả năng rollback, lịch sao lưu và các phiên bản ứng dụng còn truy cập bảng cũ.
+Never drop V1 immediately after initial tests pass. Keep an observation window aligned with rollback capabilities, backup schedules, and older app versions still hitting the legacy table.
 
-### 12.2. Khi nào có thể quay về V1?
+### 12.2. When Can You Roll Back to V1?
 
-| Thời điểm lỗi | Có thể chuyển đọc về V1 ngay? | Lý do |
+| Failure Moment | Immediate Read Rollback to V1 Possible? | Reason |
 | --- | --- | --- |
-| Trước cutover, V1 vẫn là nguồn ghi chuẩn | Thường có | V1 vẫn có dữ liệu mới nhất |
-| Đọc V2 nhưng vẫn dual-write đầy đủ về V1 | Có điều kiện | Phải xác minh không thiếu delta trong V1 |
-| Đã ngừng ghi V1, chỉ ghi V2 | **Không** | V1 đã thiếu các ghi mới, cần reverse sync/replay |
-| V1 bị xóa/hỏng | Không | Cần restore từ backup và khôi phục delta phù hợp |
+| Before cutover; V1 remains canonical writer | Usually yes | V1 still holds the latest data |
+| Reading V2 while dual-writing fully to V1 | Conditionally | Must verify zero missed deltas in V1 |
+| Stopped writing V1; writing V2 only | **No** | V1 is missing new writes; needs reverse sync/replay |
+| V1 dropped or corrupted | No | Requires backup restore plus appropriate delta recovery |
 
-Việc quay lui code không đồng nghĩa khôi phục dữ liệu. Nếu V1 không còn nhận các bản ghi mới, chuyển feature flag về V1 có thể làm mất khả năng truy xuất đơn hàng vừa tạo, dù dữ liệu vẫn nằm trong V2. Cần giải quyết đồng bộ ngược trước khi đổi nguồn đọc.
+Rolling back code does not automatically restore data. If V1 stopped receiving new writes, flipping a feature flag back to V1 hides newly created orders even though they exist in V2. Solve reverse synchronization before reverting read traffic.
 
-### 12.3. Backup trước khi làm thay đổi phá hủy
+### 12.3. Backups Before Destructive Changes
 
-Trước migration thật, cần snapshot/backup đã kiểm chứng và giữ schema, metadata, topology/RF cùng khả năng restore. `nodetool snapshot` tạo snapshot SSTable **theo node**, không tự tạo một bản sao toàn cluster ở kho độc lập hoặc đảm bảo snapshot nhất quán theo thời điểm khi đang ghi.
+Before any real migration, take verified snapshots/backups and preserve schemas, metadata, topology/RF, and restore procedures. `nodetool snapshot` creates **per-node** SSTable snapshots; it does not produce an off-cluster cluster-wide copy or a globally consistent point-in-time snapshot under live writes.
 
-Với production, backup cần được đưa ra kho bên ngoài cluster, có checksum và diễn tập phục hồi. Recovery Point Objective (RPO) và Recovery Time Objective (RTO) quyết định có cần incremental backups, event/CDC replay hoặc freeze ghi khi chốt migration. Nếu restore, hãy khôi phục dữ liệu V1 ở schema tương thích trước, không tự nạp SSTable V1 vào bảng V2 có primary key khác.
+For production, ship checksummed backups to external storage and rehearse restores. Recovery Point Objective (RPO) and Recovery Time Objective (RTO) dictate whether incremental backups, event/CDC replay, or write freezes are needed at migration cutover. When restoring, restore V1 data into a compatible schema first; never load V1 SSTables directly into a V2 table with a different primary key.
 
-## 13. Tiêu chí chấm bài và nghiệm thu
+## 13. Grading Criteria and Acceptance Rubric
 
-Hãy coi bài lab đạt khi có đủ bằng chứng sau:
+Consider the lab complete when all of the following evidence is present:
 
-| Tiêu chí | Mức đạt |
+| Criterion | Passing Standard |
 | --- | --- |
-| Đúng schema | V1 có `customer_id` là partition key; V2 có `(customer_id, order_day)` |
-| Dữ liệu fixture | V1 có đúng 7 hàng thuộc 3 khách hàng |
-| Backfill | V2 có 7 hàng ở 5 partition theo ngày UTC |
-| Đủ khóa | Hai đơn KH-02 cùng timestamp nhưng khác UUID đều tồn tại |
-| Đúng giá trị | `status`/`total`/`created_at` khớp V1 sau chuẩn hóa |
-| Kiểm thử Spring Data | Repository V2 đọc đúng partition theo customer và ngày |
-| Test âm | Sai ngày, sai trạng thái hoặc bỏ sót khách hàng khiến đối soát thất bại |
-| Chạy lại | Có thể tiếp tục sau dừng giữa chừng trong điều kiện fixture bất biến |
-| Kiểm soát rủi ro | Giải thích được vì sao không thể dùng job nguyên trạng khi đang ghi đồng thời |
-| Go/No-Go | Có checkpoint, kế hoạch đối soát delta, backup, rollback và ngưỡng hiệu năng |
+| Correct schema | V1 has partition key `customer_id`; V2 has `(customer_id, order_day)` |
+| Fixture data | V1 holds exactly 7 rows across 3 customers |
+| Backfill | V2 holds 7 rows across 5 UTC-day partitions |
+| Complete keys | Both KH-02 orders with identical timestamps and different UUIDs exist |
+| Accurate values | `status`/`total`/`created_at` match V1 after normalization |
+| Spring Data testing | V2 repository reads exact partitions by customer and day |
+| Negative tests | Wrong day, wrong status, or omitted customer causes reconciliation failure |
+| Resumability | Can resume after mid-run stop under immutable fixture conditions |
+| Risk awareness | Can explain why the raw job cannot be used as-is under concurrent writes |
+| Go/No-Go | Includes checkpoints, delta reconciliation, backup, rollback, and performance thresholds |
 
-Checklist tự kiểm tra:
+Self-check checklist:
 
-- [ ] Mỗi hàng V1 được ánh xạ vào **một khóa V2 duy nhất**, có đủ tất cả thành phần khóa.
-- [ ] Ngày V2 luôn tính từ `created_at` theo UTC.
-- [ ] Inventory nguồn đã được xác nhận đầy đủ, không chỉ liệt kê một vài khách hàng.
-- [ ] Có kiểm tra **hàng thiếu, hàng thừa, giá trị sai, partition sai**, không chỉ tổng count.
-- [ ] Có test đối với hai hàng cùng timestamp, ranh giới ngày và multi-partition.
-- [ ] Job dùng prepared statement, giới hạn page size và không tải toàn bộ dữ liệu lớn vào RAM.
-- [ ] Không đánh dấu đơn vị backfill là hoàn tất trước khi đối soát thành công.
-- [ ] Có phương án cho UPDATE/DELETE/TTL và dữ liệu mới đến trong lúc chuyển đổi.
-- [ ] Đã kiểm thử query/repository V2, paging, consistency và latency phù hợp.
-- [ ] Có backup/restore đã diễn tập và điều kiện quay về V1 rõ ràng trước bước phá hủy.
+- [ ] Every V1 row maps to **one unique V2 key** with all key components populated.
+- [ ] V2 dates are always computed from `created_at` in UTC.
+- [ ] Source inventory completeness is verified, not merely listing a few customers.
+- [ ] Verified **missing rows, extra rows, mismatched values, and wrong partitions**, not just total count.
+- [ ] Tested equal-timestamp rows, midnight boundaries, and multi-partition reads.
+- [ ] Job uses prepared statements, bounded page size, and never loads massive datasets into RAM.
+- [ ] Never marks a backfill unit complete before reconciliation succeeds.
+- [ ] Has a plan for `UPDATE`/`DELETE`/TTL and incoming writes during migration.
+- [ ] Tested V2 queries/repositories, paging, consistency, and latency appropriately.
+- [ ] Has rehearsed backup/restore and clear V1 rollback criteria prior to destructive steps.
 
-## 14. Bài tập mở rộng
+## 14. Extension Exercises
 
-**Bài A — Chạy lại sau lỗi:** sửa job để dừng có chủ đích sau hàng thứ hai của KH-02. Chạy lại phần chưa xác minh, kiểm tra kết quả cuối vẫn đúng 7 hàng và không sinh bản sao sai ngày. Lưu ý code phải đánh dấu phạm vi thực sự được xác minh, không chỉ cộng dồn số lần thực thi `INSERT`.
+**Exercise A — Resuming after failure:** modify the job to deliberately stop after KH-02's second row. Resume the unverified portion and verify the final dataset still has exactly 7 rows without creating wrong-day duplicates. Ensure code marks only genuinely verified ranges rather than merely counting `INSERT` executions.
 
-**Bài B — Chuyển đổi có TTL:** bổ sung trường dữ liệu được lưu có TTL và tạo một bản ghi gần hết hạn. Xác định rõ cách bảo toàn thời điểm hết hạn ở V2. Chứng minh backfill không đặt lại TTL đầy đủ cho dữ liệu chỉ còn thời gian ngắn.
+**Exercise B — Migrating with TTL:** add a column written with a TTL and seed a nearly expired record. Define explicitly how remaining expiration time is preserved in V2. Prove the backfill does not reset a full TTL onto data that only had seconds left.
 
-**Bài C — Mô phỏng race:** trong lúc backfill, thay `status` của đơn `0003`. Quan sát khả năng V2 chứa dữ liệu cũ. Đề xuất version nghiệp vụ, stop-the-world cutover hoặc cơ chế delta catch-up trước khi chuyển đọc; ghi lại quy tắc giải quyết xung đột.
+**Exercise C — Simulating a write race:** while backfill runs, change order `0003`'s `status`. Observe how V2 can end up holding stale data. Propose business versioning, a stop-the-world cutover, or delta catch-up before switching reads; document conflict-resolution rules.
 
-**Bài D — Nhiều trang:** tạo hơn 128 đơn trên cùng một partition V1, giữ `setPageSize(128)` rồi kiểm tra mọi hàng đều sang V2. Tiếp đó thực hiện truy vấn theo từng ngày bằng repository và thử paging state theo cách Spring Data Cassandra/driver hỗ trợ.
+**Exercise D — Multiple pages:** seed more than 128 orders in one V1 partition, keep `setPageSize(128)`, and verify every row migrates to V2. Then query per day via the repository and test paging state as supported by Spring Data Cassandra/the driver.
 
-**Bài E — Data completeness quy mô lớn:** thay danh sách ba khách hàng cố định bằng một inventory có thể đối soát độc lập, chia việc theo checkpoint, tạo báo cáo `missing/extra/mismatch` cho từng nhóm partition. Giải thích vì sao `SELECT COUNT(*)` toàn bảng hoặc so sánh tổng hàng đơn thuần chưa đủ.
+**Exercise E — Large-scale data completeness:** replace the fixed three-customer list with an independently verifiable inventory, shard work by checkpoints, and produce `missing/extra/mismatch` reports per partition group. Explain why a full-table `SELECT COUNT(*)` or comparing raw totals is insufficient.
 
-**Điểm cần ghi nhớ:** bài toán di trú Cassandra là bài toán **thiết kế lại dữ liệu theo truy vấn** và bảo toàn những bất biến nghiệp vụ khi khóa lưu trữ thay đổi. Spring Data Cassandra giúp ánh xạ entity, repository và thực thi CQL; còn độ đầy đủ của inventory, tính đúng của backfill, consistency, paging và khả năng khôi phục phải được chứng minh bằng dữ liệu và kiểm thử. Chỉ cutover khi cả kiểm chứng chức năng lẫn phương án phục hồi đều đạt yêu cầu.
+**Key takeaway:** a Cassandra migration is a problem of **redesigning data around queries** while preserving business invariants as storage keys change. Spring Data Cassandra handles entity mapping, repositories, and CQL execution; inventory completeness, backfill correctness, consistency, paging, and recoverability must all be proved through data and testing. Cut over only when both functional verification and recovery plans pass.

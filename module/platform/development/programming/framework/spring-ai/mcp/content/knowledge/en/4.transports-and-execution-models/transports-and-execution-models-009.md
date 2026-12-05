@@ -1,61 +1,61 @@
-# Lập ma trận capabilities được hỗ trợ cho từng transport
+# Building a Supported Capabilities Matrix for Each Transport
 
-Trong **SPRING_AI_MCP**, ứng dụng có thể dùng Spring AI để kết nối công cụ, tài nguyên và prompt thông qua **Model Context Protocol (MCP)**. Khi triển khai MCP Server và MCP Client, việc lựa chọn **STDIO**, **Streamable HTTP** hoặc **HTTP+SSE đời cũ** ảnh hưởng trực tiếp đến cách khởi chạy, duy trì kết nối, truyền thông điệp và bảo mật. Tuy nhiên, một nhầm lẫn phổ biến là cho rằng “transport X hỗ trợ tools nhưng không hỗ trợ prompts” hoặc “chọn WebFlux thì có đủ mọi capability”.
+In **SPRING_AI_MCP**, an application can use Spring AI to connect tools, resources, and prompts through the **Model Context Protocol (MCP)**. When deploying an MCP Server and MCP Client, choosing **STDIO**, **Streamable HTTP**, or **legacy HTTP+SSE** directly affects startup, connection maintenance, message transmission, and security. However, a common misconception is assuming "transport X supports tools but not prompts" or "picking WebFlux gives you every capability automatically."
 
-Để lựa chọn đúng, cần xây dựng **ma trận nhiều chiều**: khả năng được định nghĩa trong MCP, khả năng mà transport có thể truyền, khả năng mà **Server và Client thực sự công bố**, và khả năng mà **phiên bản MCP Java SDK/Spring AI Starter** đã triển khai. Bài học thuộc chương **Lựa chọn transport và mô hình thực thi**, hướng đến một bảng kiểm chứng có thể dùng khi thiết kế, tích hợp với `ChatClient`, phân quyền và thử nghiệm các tình huống lỗi.
+To make sound choices, build a **multi-dimensional matrix**: capabilities defined by MCP, capabilities a transport can carry, capabilities **actually advertised by Server and Client**, and capabilities implemented by your **MCP Java SDK and Spring AI Starter version**. This lesson belongs to the **Choosing Transports and Execution Models** chapter and builds a verification matrix you can use during design, `ChatClient` integration, authorization setup, and failure testing.
 
-## 1. Phân biệt capability của giao thức với tính chất của transport
+## 1. Distinguish Protocol Capabilities from Transport Properties
 
-**Capability** trong MCP là tập chức năng một đầu kết nối tuyên bố hỗ trợ khi khởi tạo phiên, chẳng hạn Server công bố `tools`, `resources`, `prompts`, còn Client có thể công bố `sampling` hoặc `roots`. Các phương thức và thông báo cụ thể phụ thuộc capability và phiên bản giao thức đã thương lượng.
+A **Capability** in MCP is the set of features an endpoint declares support for during session initialization—for example, a Server advertising `tools`, `resources`, and `prompts`, while a Client may advertise `sampling` or `roots`. Specific methods and notifications depend on the negotiated capabilities and protocol version.
 
-**Transport** là cơ chế chuyển thông điệp MCP giữa Client và Server. Nó trả lời câu hỏi “thông điệp đi bằng cách nào”, còn capability trả lời câu hỏi “những thao tác nào có thể được sử dụng trong phiên này”.
+A **Transport** is the mechanism carrying MCP messages between Client and Server. It answers "how do messages travel," whereas capabilities answer "which operations are available in this session."
 
 ```mermaid
 flowchart TB
     A["MCP application logic<br/>Tools · Resources · Prompts<br/>Sampling · Roots · ..."] --> B["MCP protocol<br/>JSON-RPC · Initialize · Capabilities"]
-    B --> C{"Chọn transport"}
+    B --> C{"Choose transport"}
     C --> D["STDIO<br/>stdin/stdout"]
-    C --> E["Streamable HTTP<br/>HTTP request/response<br/>và SSE khi áp dụng"]
-    C --> F["HTTP+SSE legacy<br/>SSE + POST"]
+    C --> E["Streamable HTTP<br/>HTTP request/response<br/>and SSE when applicable"]
+    C --> F["Legacy HTTP+SSE<br/>SSE + POST"]
     D --> G["MCP peer"]
     E --> G
     F --> G
-    H["Phiên bản SDK, Starter,<br/>cấu hình và quyền truy cập"] -.-> A
+    H["SDK version, Starter,<br/>config, and permissions"] -.-> A
     H -.-> E
 ```
 
-Ví dụ, cùng một tool `lookup_order_status` có thể được công bố qua Server STDIO hoặc HTTP. Nếu cả hai phiên kết nối đều hỗ trợ `tools`, Client vẫn có thể gọi `tools/list` và `tools/call`. Điều thay đổi là **cách gửi message**, quy trình khởi chạy, cấu hình endpoint và cách xử lý lỗi transport.
+For instance, the same `lookup_order_status` tool can be exposed via a STDIO or HTTP server. As long as both session setups support `tools`, the Client can still invoke `tools/list` and `tools/call`. What changes are **message delivery**, startup procedures, endpoint configuration, and transport error handling.
 
-Ngược lại, một Server HTTP chỉ khai báo `tools` sẽ không tự nhiên có `resources/list` chỉ vì HTTP hỗ trợ truyền JSON. Cần **đăng ký resource handler**, công bố capability và kiểm tra cách Client sử dụng resource đó.
+Conversely, an HTTP server declaring only `tools` will not magically support `resources/list` merely because HTTP carries JSON. You must **register resource handlers**, advertise the capability, and verify how the Client consumes those resources.
 
-### Bốn câu hỏi phải trả lời trước khi đánh dấu “hỗ trợ”
+### Four Questions to Answer Before Marking "Supported"
 
-1. **Giao thức:** phương thức hoặc thông báo có được đặc tả trong phiên bản MCP đã thương lượng không?
-2. **Server:** Server có khai báo capability và đăng ký handler tương ứng không?
-3. **Client:** Client có hỗ trợ và được cấu hình để dùng khả năng đó không; quyền truy cập có cho phép không?
-4. **Transport và triển khai:** đường truyền, phiên, response stream, SDK và Starter có vận chuyển/ánh xạ được dạng message cần thiết không?
+1. **Protocol:** is the method or notification specified in the negotiated MCP version?
+2. **Server:** does the Server declare the capability and register the matching handler?
+3. **Client:** does the Client support and configure that feature, and do access permissions allow it?
+4. **Transport and implementation:** can the channel, session, response stream, SDK, and Starter transmit and map the required message form?
 
-Nếu một câu trả lời là “chưa biết”, đánh dấu **CHƯA XÁC MINH** trong ma trận. Không suy diễn từ tên starter hoặc chỉ từ HTTP status `200`.
+If any answer is "unknown," mark it **UNVERIFIED** in your matrix. Never infer support from a starter name or merely from an HTTP `200` status.
 
-## 2. Quy ước đánh dấu ma trận
+## 2. Matrix Marking Conventions
 
-Bài dùng các nhãn có thể áp dụng vào checklist dự án:
+This lesson uses labels you can adopt directly in project checklists:
 
-| Ký hiệu | Ý nghĩa | Cách xác minh |
+| Label | Meaning | How to Verify |
 | --- | --- | --- |
-| **CÓ*** | MCP transport có thể truyền thao tác đó khi cả hai phía triển khai tương thích; không phải bảo đảm tính năng đã bật | Kiểm tra capability, method và kết quả chạy thử |
-| **CÓ ĐIỀU KIỆN** | Cần thêm điều kiện về phiên, stream, tính năng tùy chọn hoặc hỗ trợ của SDK | Kiểm tra capability, stream/lifecycle và test |
-| **KHÔNG MẶC ĐỊNH** | Transport không tự cung cấp tính năng hoặc không có bảo đảm sẵn | Kiểm tra thiết kế bổ sung và chính sách vận hành |
-| **LEGACY** | Chỉ thích hợp khi phải tương thích hệ thống MCP dùng transport cũ | Kiểm tra version/endpoint; lập kế hoạch chuyển đổi |
-| **CHƯA XÁC MINH** | Thiếu thông tin thực nghiệm về tổ hợp Client/Server cụ thể | Bổ sung phép thử có bằng chứng |
+| **YES*** | The MCP transport can carry that operation when both sides implement it compatibly; does not guarantee the feature is enabled | Inspect capabilities, methods, and runtime test results |
+| **CONDITIONAL** | Requires additional conditions on sessions, streams, optional features, or SDK support | Check capabilities, stream/lifecycle behavior, and tests |
+| **NOT BY DEFAULT** | The transport does not inherently supply the feature or guarantee | Verify supplementary design and operational policies |
+| **LEGACY** | Appropriate only when interoperating with older MCP systems using the legacy transport | Check version/endpoints; plan migration |
+| **UNVERIFIED** | Lacks empirical evidence for the specific Client/Server combination | Add an evidence-backed test |
 
-Một capability có thể tồn tại về **mặt giao thức** nhưng bị từ chối vì **phân quyền**. Vì vậy, cột quyền truy cập nên tách khỏi cột hỗ trợ kỹ thuật; “Client gọi được” và “người dùng có quyền gọi” là hai điều khác nhau.
+A capability may exist at the **protocol level** yet be denied by **authorization**. Therefore, separate the access-control column from technical support; "Client can call it" and "user is permitted to call it" are two different statements.
 
-## 3. Tổng quan ba transport cần đưa vào ma trận
+## 3. Overview of the Three Transports for the Matrix
 
-### 3.1. STDIO: Client và Server gắn với vòng đời tiến trình
+### 3.1. STDIO: Client and Server Bound to Process Lifecycle
 
-Với **STDIO**, host thường khởi chạy MCP Server như một subprocess rồi truyền JSON-RPC messages qua `stdin` và `stdout` của tiến trình đó.
+With **STDIO**, the host typically launches the MCP Server as a subprocess and exchanges JSON-RPC messages over that process's `stdin` and `stdout`.
 
 ```mermaid
 sequenceDiagram
@@ -67,130 +67,130 @@ sequenceDiagram
     H->>P: notifications/initialized
     H->>P: tools/list, tools/call
     P-->>H: JSON-RPC response
-    Note over P: Log ứng dụng sang stderr
+    Note over P: Application logs go to stderr
 ```
 
-**Ưu điểm:** phù hợp công cụ chạy cục bộ; ít phụ thuộc hạ tầng HTTP; trao đổi thông điệp hai chiều qua kênh của tiến trình. **Hạn chế vận hành:** host phải quản lý lifecycle, đường dẫn executable, biến môi trường và quyền tiến trình. Ghi log thường vào `stdout` có thể làm hỏng giao thức; dùng `stderr`.
+**Strengths:** fits locally executed tools; minimal HTTP infrastructure; bidirectional messaging via process pipes. **Operational constraints:** the host must manage process lifecycle, executable paths, environment variables, and process permissions. Writing ordinary logs to `stdout` breaks the protocol; use `stderr`.
 
-STDIO **không cần HTTP endpoint**, vì thế khái niệm HTTP status code, reverse proxy, CORS hay bearer token HTTP không áp dụng trực tiếp cho đường truyền này. Quyền hệ điều hành và cách host cấp quyền cho tiến trình lại trở nên rất quan trọng.
+STDIO **needs no HTTP endpoint**, so HTTP status codes, reverse proxies, CORS, and HTTP bearer tokens do not apply directly to this link. Instead, OS permissions and how the host grants process privileges become critical.
 
-### 3.2. Streamable HTTP: request/response và streaming tùy tình huống
+### 3.2. Streamable HTTP: Request/Response and Situational Streaming
 
-**Streamable HTTP** truyền MCP messages bằng HTTP. Client gửi message bằng request POST; phản hồi phù hợp có thể là JSON hoặc stream SSE tùy dạng request và hành vi Server. Trong các phiên bản hỗ trợ, Client cũng có thể dùng GET để mở stream nhận thông điệp nếu Server cung cấp khả năng đó. Không được mặc định GET luôn khả dụng hoặc mọi phản hồi luôn là SSE.
+**Streamable HTTP** carries MCP messages over HTTP. The Client sends messages via POST requests; appropriate responses may be JSON or an SSE stream depending on request type and Server behavior. In supporting versions, the Client may also issue GET to open a message-receiving stream if the Server provides that capability. Never assume GET is always available or every response is SSE.
 
 ```mermaid
 sequenceDiagram
     participant C as MCP Client
     participant S as HTTP MCP Server
     C->>S: POST /mcp (initialize)
-    S-->>C: JSON hoặc SSE theo hợp đồng
+    S-->>C: JSON or SSE per contract
     C->>S: POST /mcp (tools/list)
     S-->>C: JSON-RPC response
     C->>S: POST /mcp (tools/call)
-    S-->>C: JSON hoặc SSE response
-    opt Server hỗ trợ stream GET
+    S-->>C: JSON or SSE response
+    opt Server supports GET stream
         C->>S: GET /mcp (SSE)
-        S-->>C: SSE messages khi phù hợp phiên/capability
+        S-->>C: SSE messages per session/capabilities
     end
 ```
 
-Với HTTP, cần xác định endpoint, phiên, phương thức, `Content-Type`, `Accept` và các header/ID liên quan theo **đúng phiên bản giao thức**. Server có thể sử dụng session ID; không nên giả định mọi Server đều có session state giống nhau. Khi tích hợp proxy cần lưu ý timeout, buffering của stream, kết nối dài và xác thực.
+For HTTP, specify endpoints, sessions, methods, `Content-Type`, `Accept`, and related headers/IDs according to the **exact protocol version**. A Server may use session IDs; do not assume every Server maintains identical session state. When placing proxies in front, verify timeouts, stream buffering, long-lived connections, and authentication.
 
-### 3.3. HTTP+SSE đời cũ: phương án tương thích
+### 3.3. Legacy HTTP+SSE: Compatibility Option
 
-Ở các triển khai MCP cũ, **HTTP+SSE** dùng luồng SSE để Server gửi message tới Client và đường POST riêng cho Client gửi message tới Server. Cách tổ chức này khác với Streamable HTTP. Việc Server cũ sử dụng HTTP **không** đồng nghĩa một Client Streamable HTTP mới có thể kết nối bằng cách thay URL đơn thuần.
+In older MCP implementations, **HTTP+SSE** used an SSE stream for Server-to-Client messages and a separate POST path for Client-to-Server messages. That structure differs from Streamable HTTP. Just because a legacy Server uses HTTP **does not** mean a modern Streamable HTTP Client can connect simply by swapping the URL.
 
-Trong ma trận kiến trúc, gắn nhãn **LEGACY** cho HTTP+SSE, ghi lại đúng URL, cách khám phá endpoint gửi message và phiên bản SDK. Chỉ duy trì khi cần làm việc với Server/Client cũ; khi chuyển sang Streamable HTTP cần kiểm thử lại initialize, session và capability.
+In your architecture matrix, mark HTTP+SSE as **LEGACY**, documenting exact URLs, message-endpoint discovery, and SDK versions. Keep it only for interoperating with legacy Servers/Clients; when migrating to Streamable HTTP, re-test initialization, sessions, and capabilities.
 
-## 4. Ma trận A — Khả năng MCP ở cấp chức năng
+## 4. Matrix A — Functional MCP Capabilities
 
-Ma trận dưới đây trả lời câu hỏi: **về nguyên tắc, những chức năng MCP nào có thể đi qua từng transport?** Nhãn **CÓ*** có nghĩa là *có khả năng về mặt giao thức khi hai phía hỗ trợ và cấu hình đúng*, không có nghĩa starter đã tự tạo handler.
+The matrix below answers: **in principle, which MCP features can travel across each transport?** The **YES*** label means *capable at the protocol level when both sides support and configure it properly*, not that the starter auto-creates handlers for you.
 
-| Capability / thao tác MCP | STDIO | Streamable HTTP | HTTP+SSE legacy | Điều kiện phải kiểm chứng |
+| MCP Capability / Operation | STDIO | Streamable HTTP | Legacy HTTP+SSE | Condition to Verify |
 | --- | --- | --- | --- | --- |
-| **Khởi tạo phiên** (`initialize`, `notifications/initialized`) | CÓ* | CÓ* | LEGACY | Hai đầu thương lượng phiên bản tương thích; đúng transport |
-| **Liệt kê công cụ** (`tools/list`) | CÓ* | CÓ* | LEGACY | Server công bố `tools` và handler liệt kê |
-| **Gọi công cụ** (`tools/call`) | CÓ* | CÓ* | LEGACY | Tool có tên/schema hợp lệ, Client có quyền gọi |
-| **Liệt kê tài nguyên** (`resources/list`) | CÓ* | CÓ* | LEGACY | Server có capability `resources` |
-| **Đọc tài nguyên** (`resources/read`) | CÓ* | CÓ* | LEGACY | URI tồn tại và Server cấp quyền |
-| **Resource templates** (`resources/templates/list`) | CÓ* | CÓ* | LEGACY | Server triển khai method ở version hỗ trợ |
-| **Liệt kê prompt** (`prompts/list`) | CÓ* | CÓ* | LEGACY | Server có capability `prompts` |
-| **Lấy prompt** (`prompts/get`) | CÓ* | CÓ* | LEGACY | Tên prompt/đối số hợp lệ |
-| **Completion API** (nếu phiên bản hỗ trợ) | CÓ ĐIỀU KIỆN | CÓ ĐIỀU KIỆN | LEGACY, CÓ ĐIỀU KIỆN | Server hỗ trợ method, SDK phiên bản tương thích |
-| **Đổi mức log / nhận logging** | CÓ ĐIỀU KIỆN | CÓ ĐIỀU KIỆN | LEGACY, CÓ ĐIỀU KIỆN | `logging` được công bố; notification đi được |
-| **Danh sách thay đổi** (tools/resources/prompts) | CÓ ĐIỀU KIỆN | CÓ ĐIỀU KIỆN | LEGACY, CÓ ĐIỀU KIỆN | `listChanged` được hỗ trợ, Client nhận notification |
-| **Resource subscribe / cập nhật** | CÓ ĐIỀU KIỆN | CÓ ĐIỀU KIỆN | LEGACY, CÓ ĐIỀU KIỆN | Server hỗ trợ `subscribe`, luồng nhận notification hoạt động |
-| **Progress / cancellation** (khi có trong contract) | CÓ ĐIỀU KIỆN | CÓ ĐIỀU KIỆN | LEGACY, CÓ ĐIỀU KIỆN | Request/notification liên kết đúng; chú ý stream, timeout |
-| **Sampling do Server yêu cầu Client thực hiện** | CÓ ĐIỀU KIỆN | CÓ ĐIỀU KIỆN | LEGACY, CÓ ĐIỀU KIỆN | **Client** công bố `sampling`; ràng buộc luồng request |
-| **Roots do Client cung cấp** | CÓ ĐIỀU KIỆN | CÓ ĐIỀU KIỆN | LEGACY, CÓ ĐIỀU KIỆN | **Client** công bố `roots`; Server không tự suy ra phạm vi file |
-| **Elicitation** (nếu version hỗ trợ) | CÓ ĐIỀU KIỆN | CÓ ĐIỀU KIỆN | LEGACY, CÓ ĐIỀU KIỆN | Client hỗ trợ, luồng tương tác và quyền người dùng phù hợp |
+| **Session initialization** (`initialize`, `notifications/initialized`) | YES* | YES* | LEGACY | Both sides negotiate a compatible version; matching transport |
+| **List tools** (`tools/list`) | YES* | YES* | LEGACY | Server advertises `tools` and registers listing handler |
+| **Call tool** (`tools/call`) | YES* | YES* | LEGACY | Tool has valid name/schema; Client is authorized to call it |
+| **List resources** (`resources/list`) | YES* | YES* | LEGACY | Server advertises `resources` capability |
+| **Read resource** (`resources/read`) | YES* | YES* | LEGACY | URI exists and Server grants access |
+| **Resource templates** (`resources/templates/list`) | YES* | YES* | LEGACY | Server implements the method in a supported version |
+| **List prompts** (`prompts/list`) | YES* | YES* | LEGACY | Server advertises `prompts` capability |
+| **Get prompt** (`prompts/get`) | YES* | YES* | LEGACY | Valid prompt name and arguments |
+| **Completion API** (when version supports) | CONDITIONAL | CONDITIONAL | LEGACY, CONDITIONAL | Server supports method; compatible SDK version |
+| **Set log level / receive logging** | CONDITIONAL | CONDITIONAL | LEGACY, CONDITIONAL | `logging` advertised; notifications delivered |
+| **List changed notifications** (tools/resources/prompts) | CONDITIONAL | CONDITIONAL | LEGACY, CONDITIONAL | `listChanged` supported; Client receives notifications |
+| **Resource subscribe / updates** | CONDITIONAL | CONDITIONAL | LEGACY, CONDITIONAL | Server supports `subscribe`; notification stream works |
+| **Progress / cancellation** (when in contract) | CONDITIONAL | CONDITIONAL | LEGACY, CONDITIONAL | Requests/notifications correlated; check streams and timeouts |
+| **Server-initiated sampling via Client** | CONDITIONAL | CONDITIONAL | LEGACY, CONDITIONAL | **Client** advertises `sampling`; request-flow constraints met |
+| **Client-provided roots** | CONDITIONAL | CONDITIONAL | LEGACY, CONDITIONAL | **Client** advertises `roots`; Server does not assume file scope |
+| **Elicitation** (when version supports) | CONDITIONAL | CONDITIONAL | LEGACY, CONDITIONAL | Client supports it; interaction flow and user permissions fit |
 
-**Kết luận kỹ thuật của ma trận A:** **tools, resources và prompts là chức năng của giao thức, không phải ba “tính năng độc quyền” của ba transport khác nhau**. Với những tính năng có thông điệp Server gửi về Client ngoài response một lần, vấn đề nổi bật là hỗ trợ message hai chiều và lifecycle của transport/phiên, đặc biệt qua HTTP.
+**Technical takeaway from Matrix A:** **tools, resources, and prompts are protocol features, not three "exclusive features" belonging to three different transports**. For features involving Server-to-Client messages outside a single response, the critical factor is bidirectional message support and transport/session lifecycle—especially over HTTP.
 
-Các tính năng như sampling và elicitation cần kiểm soát theo phiên bản giao thức cũng như khả năng Client và chính sách của host. Chúng có thể chỉ được phép trong ngữ cảnh của một request liên quan; không nên mặc định Server được gửi yêu cầu tùy ý tại mọi thời điểm chỉ vì đường HTTP có SSE.
+Features such as sampling and elicitation must be governed by protocol version as well as Client capabilities and host policies. They may be permitted only within the context of an active related request; never assume a Server can fire arbitrary requests at any moment merely because HTTP supports SSE.
 
-### Cần tránh ba cách diễn giải sai
+### Three Misinterpretations to Avoid
 
-1. **“Streamable HTTP luôn hỗ trợ subscribe vì có SSE.”** Chưa đủ: Server phải công bố capability phù hợp, triển khai notifications và transport/Client phải duy trì đường nhận message.
-2. **“STDIO không hỗ trợ prompt/resource vì chạy cục bộ.”** Sai về bản chất: nếu Server có handler và Client hỗ trợ phương thức, các message này vẫn có thể truyền qua STDIO.
-3. **“Starter có tên MCP Server nghĩa là mọi method MCP đã được triển khai.”** Không đúng: starter thường hỗ trợ auto-configuration; capability có được công bố hay không phụ thuộc cả bean, SDK, version và cấu hình.
+1. **"Streamable HTTP always supports subscribe because it has SSE."** Not enough: the Server must advertise the capability, implement notifications, and the transport/Client must sustain a receiving channel.
+2. **"STDIO doesn't support prompts/resources because it runs locally."** Fundamentally false: if the Server registers handlers and the Client supports the methods, those messages flow over STDIO just fine.
+3. **"A starter named MCP Server means every MCP method is already implemented."** False: starters provide auto-configuration; whether capabilities are exposed still depends on beans, SDK, version, and configuration.
 
-## 5. Ma trận B — Tính chất của transport và mô hình thực thi
+## 5. Matrix B — Transport and Execution Model Properties
 
-Ma trận này khác với ma trận A: nó mô tả **khả năng vận chuyển, vận hành, triển khai và bảo mật**. Đây là những khác biệt thực tế để chọn transport.
+This matrix differs from Matrix A: it describes **delivery, operational, deployment, and security properties**. These are the practical differences that drive transport selection.
 
-| Tiêu chí kỹ thuật | STDIO | Streamable HTTP | HTTP+SSE legacy |
+| Technical Criterion | STDIO | Streamable HTTP | Legacy HTTP+SSE |
 | --- | --- | --- | --- |
-| Nơi đặt Server | Thường subprocess cục bộ được host quản lý | Có thể chạy trên localhost hoặc mạng | Thường dịch vụ HTTP cũ |
-| Hướng Client gửi message | Ghi vào `stdin` Server | HTTP POST tới MCP endpoint | POST tới endpoint message của mô hình legacy |
-| Hướng Server gửi response | `stdout` | JSON HTTP response hoặc SSE tùy hợp đồng | Luồng SSE |
-| Server gửi notification không đồng bộ | Có thể qua kênh tiến trình khi ứng dụng hỗ trợ | **Phụ thuộc hỗ trợ SSE, phiên và ràng buộc gửi message** | Phụ thuộc kết nối SSE và phiên legacy |
-| Kết nối mạng | Không bắt buộc | Có | Có |
-| Xác thực transport qua HTTP | Không áp dụng trực tiếp | Có thể tích hợp cơ chế xác thực HTTP; cần chính sách phù hợp | Phụ thuộc triển khai cũ |
-| Quản lý process | Client/host quản lý subprocess | Server được quản lý bởi môi trường triển khai | Tương tự dịch vụ HTTP |
-| Quản lý session | Gắn với vòng đời kênh tiến trình | Theo contract và cấu hình Server; có thể có session ID | Theo cách Client/Server cũ triển khai |
-| Proxy, TLS, cân bằng tải | Không áp dụng trên kênh STDIO | Cần thiết khi triển khai qua mạng, đặc biệt streaming | Cần thiết theo hệ thống HTTP cũ |
-| Kết nối dài / giữ stream | Gắn với process sống | Tùy SSE/GET/POST, không mặc định mọi request kéo dài | Thường cần duy trì SSE |
-| Retry khi gián đoạn | Host khởi chạy/kết nối lại; phải tính tác động phụ | Retry và tái thiết lập phiên theo contract; phải tính tác động phụ | Theo khả năng reconnect của triển khai cũ |
-| Khôi phục stream/resume | Không được mặc định có | Có thể có cơ chế resume nếu version/Server hỗ trợ; cần kiểm thử | Không tự suy ra có resume tương thích |
-| Quan sát lỗi | Exit code, EOF, `stderr`, framing | HTTP status, headers, JSON-RPC body, stream event | HTTP status, SSE/POST log và lifecycle |
-| Nhu cầu dùng nhiều client độc lập | Thường mỗi host có process/phiên riêng | Phù hợp dịch vụ dùng chung qua mạng | Chỉ khi còn phụ thuộc hệ thống legacy |
-| Tư thế lựa chọn mới | Tốt cho công cụ local | Thường phù hợp dịch vụ qua mạng | Chỉ cho tích hợp/di trú hệ thống cũ |
+| Where Server runs | Typically a local host-managed subprocess | Can run on localhost or across a network | Typically a legacy HTTP service |
+| Client send direction | Write to Server `stdin` | HTTP POST to MCP endpoint | POST to legacy message endpoint |
+| Server response direction | `stdout` | HTTP JSON response or SSE per contract | SSE stream |
+| Async server notifications | Possible over process pipe when app supports it | **Depends on SSE support, sessions, and send rules** | Depends on SSE connection and legacy session |
+| Network connection | Not required | Yes | Yes |
+| HTTP transport auth | Not directly applicable | Integrates with HTTP auth mechanisms; requires proper policy | Depends on legacy setup |
+| Process management | Client/host manages subprocess | Server managed by deployment runtime | Similar to HTTP services |
+| Session management | Tied to process pipe lifetime | Per Server contract/config; may use session ID | Per legacy Client/Server implementation |
+| Proxies, TLS, load balancing | Not applicable on STDIO pipe | Essential over networks, especially for streaming | Essential per legacy HTTP architecture |
+| Long-lived connections / streams | Tied to live process | Depends on SSE/GET/POST; not every request is long-lived | Typically holds SSE open |
+| Retry on interruption | Host respawns/reconnects; must consider side effects | Retry and re-establish session per contract; guard side effects | Per legacy reconnect behavior |
+| Stream resumption / resume | Not available by default | Resume mechanism possible if supported by version/Server; must test | Never assume compatible resumption |
+| Failure observability | Exit codes, EOF, `stderr`, framing | HTTP status, headers, JSON-RPC body, stream events | HTTP status, SSE/POST logs, and lifecycle |
+| Serving many independent clients | Usually separate process/session per host | Fits shared networked services | Only while legacy systems remain dependent |
+| Green-field posture | Strong for local tools | Usually best for networked services | Only for integrating/migrating legacy systems |
 
-Một Server dùng Spring MVC và một Server dùng WebFlux đều có thể triển khai **Streamable HTTP**, tùy phiên bản starter hỗ trợ. **WebMVC/WebFlux là mô hình web framework của ứng dụng Java, không phải hai loại capability MCP**. Tương tự, Java SDK `Sync`/`Async` mô tả cách API được sử dụng, không trực tiếp quyết định tools hay prompts có tồn tại.
+Both a Spring MVC Server and a WebFlux Server can implement **Streamable HTTP**, depending on starter support. **WebMVC and WebFlux are Java web framework models, not two MCP capability sets**. Likewise, Java SDK `Sync`/`Async` describes how the API is consumed, not whether tools or prompts exist.
 
-### Stateful và stateless không đồng nhất với HTTP hoặc STDIO
+### Stateful and Stateless Are Not Synonyms for HTTP or STDIO
 
-Trong ứng dụng HTTP, Server có thể giữ phiên MCP hoặc được thiết kế ít lưu trạng thái; khả năng gửi notification, subscribe, xử lý nhiều request và khôi phục phiên phụ thuộc vào cách đó. Cần xem thuộc tính và hành vi **của phiên bản Starter cụ thể**.
+In HTTP applications, a Server may retain MCP sessions or run with minimal session state; its ability to send notifications, handle subscriptions, serve multiple requests, and recover sessions depends on that choice. Check properties and behavior **of your exact Starter version**.
 
-- **Stateful:** có thể liên kết thông báo, tiến độ và ngữ cảnh theo phiên; đi kèm bài toán timeout phiên, cân bằng tải và cleanup.
-- **Stateless:** giúp request độc lập thuận tiện hơn, nhưng một số tương tác phụ thuộc phiên/stream có thể bị giới hạn hoặc cần thiết kế khác.
-- **STDIO:** thường có phiên gắn với lifetime tiến trình, nhưng nghiệp vụ vẫn có thể lưu hoặc không lưu state; đây là hai khái niệm khác nhau.
+- **Stateful:** can correlate notifications, progress, and context by session; brings session timeouts, load balancing, and cleanup concerns.
+- **Stateless:** simplifies independent requests, though session/stream-dependent interactions may be constrained or require an alternate design.
+- **STDIO:** usually has a session bound to process lifetime, yet business logic can still be stateful or stateless; these are two distinct concepts.
 
-Không quyết định “supports sampling = true” chỉ vì Server được cấu hình stateful; cần Client công bố capability và hai phía xử lý đúng request liên quan.
+Never conclude "supports sampling = true" just because a Server is configured as stateful; the Client must advertise the capability and both sides must handle the associated requests.
 
-## 6. Ma trận C — Hỗ trợ thực tế trong Spring AI và MCP Java SDK
+## 6. Matrix C — Practical Support in Spring AI and MCP Java SDK
 
-Ma trận A nói về **giao thức**, trong khi một dự án Spring AI phải xác định thêm **implementation support**. Chọn SDK và Starter tương thích là điều kiện độc lập với khả năng lý thuyết của transport.
+Matrix A covers the **protocol**, while a Spring AI project must also verify **implementation support**. Selecting compatible SDK and Starter artifacts is separate from a transport's theoretical capabilities.
 
-| Nhu cầu triển khai | Thành phần thường gặp | Cần xác minh trước khi đánh dấu PASS |
+| Deployment Need | Common Component | What to Verify Before Marking PASS |
 | --- | --- | --- |
-| MCP Server STDIO | `spring-ai-starter-mcp-server` và MCP Java SDK Server | Server thực sự chạy STDIO, không log bẩn `stdout`, khởi tạo và liệt kê tool đúng |
-| MCP Server HTTP MVC | `spring-ai-starter-mcp-server-webmvc` | Transport/endpoint thực tế của version; initialize và gọi tool qua HTTP |
-| MCP Server HTTP WebFlux | `spring-ai-starter-mcp-server-webflux` | Transport hỗ trợ; khả năng stream và lifecycle thực tế |
-| MCP Client cơ bản / STDIO | `spring-ai-starter-mcp-client` | Kiểu transport và cấu hình connection được version hiện tại hỗ trợ |
-| MCP Client HTTP/reactive | `spring-ai-starter-mcp-client-webflux` | Kết nối đúng HTTP transport, endpoint và response mode |
-| Tool calling trong Spring AI | `ChatClient` + `ToolCallbackProvider` / MCP adapter | Tool từ MCP Client thực sự được đăng ký với ChatClient; model hỗ trợ tool calling |
-| Resources & prompts | MCP Client APIs và mã ứng dụng | Có code `resources/read`, `prompts/get`; nội dung được sử dụng có kiểm soát |
-| Thông báo / capability nâng cao | MCP Java SDK Client/Server + transport implementation | Tồn tại API, handler, notification listener và quyền sử dụng trên version đã khóa |
+| STDIO MCP Server | `spring-ai-starter-mcp-server` and MCP Java SDK Server | Server genuinely runs STDIO, never pollutes `stdout`, initializes and lists tools properly |
+| MVC HTTP MCP Server | `spring-ai-starter-mcp-server-webmvc` | Actual transport/endpoint for the version; initialize and tool calls over HTTP |
+| WebFlux HTTP MCP Server | `spring-ai-starter-mcp-server-webflux` | Supported transport; real streaming and lifecycle behavior |
+| Basic / STDIO MCP Client | `spring-ai-starter-mcp-client` | Transport types and connection properties supported by your current version |
+| HTTP / Reactive MCP Client | `spring-ai-starter-mcp-client-webflux` | Connects to the right HTTP transport, endpoint, and response modes |
+| Tool calling in Spring AI | `ChatClient` + `ToolCallbackProvider` / MCP adapter | Tools from MCP Client actually register on `ChatClient`; model supports tool calling |
+| Resources & prompts | MCP Client APIs and application code | Explicit `resources/read` and `prompts/get` code; retrieved content is sanitized/controlled |
+| Notifications / advanced capabilities | MCP Java SDK Client/Server + transport provider | APIs, handlers, notification listeners, and access policies exist on locked version |
 
-**Lưu ý phiên bản:** tên artifact và thuộc tính cấu hình có thể khác giữa các dòng Spring AI. Nên dùng BOM/ma trận tương thích của dự án để khóa Spring Boot, Spring AI và MCP Java SDK. Nhiều trường hợp version của SDK được đưa vào thông qua dependency bắc cầu từ Starter. Việc nâng riêng một dependency có thể làm thay đổi hỗ trợ transport hoặc cách ánh xạ error mà không đổi tên tool.
+**Version note:** artifact names and configuration properties vary across Spring AI lines. Use your project's BOM and compatibility matrix to lock Spring Boot, Spring AI, and MCP Java SDK together. Often the SDK version arrives transitively through the Starter. Upgrading a single dependency independently can alter transport support or error mapping without renaming a single tool.
 
-**Không** đồng nhất annotation `@Tool` hoặc một bean `ToolCallbackProvider` với việc Server đã công bố tool qua MCP. Chỉ kết quả `tools/list` và `tools/call` trực tiếp mới chứng minh đường công bố và xử lý đang hoạt động.
+**Never** equate a `@Tool` annotation or a `ToolCallbackProvider` bean with the Server having exposed the tool over MCP. Only direct `tools/list` and `tools/call` results prove the publication and execution path works.
 
-### Ví dụ cấu hình Client STDIO
+### STDIO Client Configuration Example
 
-Đoạn YAML sau minh họa dạng kết nối thường gặp cho Client Starter ở các phiên bản hỗ trợ:
+The YAML below illustrates the typical connection shape for supporting Client Starters:
 
 ```yaml
 spring:
@@ -206,18 +206,18 @@ spring:
                 - /opt/lab/orders-mcp-server.jar
 ```
 
-Cấu hình này chỉ phù hợp nếu **Server JAR thực sự hỗ trợ STDIO**. Một Server chỉ triển khai endpoint HTTP bằng WebMVC không tự chuyển thành Server STDIO chỉ vì được chạy từ lệnh `java -jar`. Để dùng HTTP, cần Client transport và thuộc tính connection **theo reference của version đang dùng**, cùng với URL endpoint chính xác.
+This configuration works only if **the Server JAR actually supports STDIO**. A Server exposing only a WebMVC HTTP endpoint does not turn into a STDIO Server simply because you run it with `java -jar`. To use HTTP, configure the Client transport and connection properties **per your active version's reference docs**, using the exact endpoint URL.
 
-## 7. Xây dựng ma trận capability cho một kết nối cụ thể
+## 7. Building a Capability Matrix for a Specific Connection
 
-Giả sử hệ thống có hai MCP Server:
+Suppose a system has two MCP Servers:
 
-- **Orders Local:** công cụ đọc đơn hàng chạy qua STDIO trong môi trường phát triển.
-- **Orders Gateway:** dịch vụ quản lý đơn hàng chạy Streamable HTTP trên mạng nội bộ.
+- **Orders Local:** order-reading tools running over STDIO in development.
+- **Orders Gateway:** an order-management service running Streamable HTTP on an internal network.
 
-Cả hai cùng có ý định cung cấp `tools`, `resources` và `prompts`. Nhưng không nên ghi cả ba là PASS chỉ vì đã chạy lệnh khởi động. Cần quan sát thực tế.
+Both aim to provide `tools`, `resources`, and `prompts`. Still, do not mark all three PASS merely because the startup command succeeded. Observe actual behavior.
 
-### Bước 1 — Ghi lại thông tin phiên và deployment
+### Step 1 — Record Session and Deployment Metadata
 
 ```yaml
 connection:
@@ -226,17 +226,17 @@ connection:
   transport: streamable-http
   deployment: internal-http
   endpoint: https://orders-mcp.example.internal/mcp
-  springAiVersion: "<version-theo-du-an>"
-  mcpJavaSdkVersion: "<version-theo-du-an>"
-  negotiatedProtocolVersion: "<gia-tri-initialize-thuc-te>"
-  authMode: "token-va-phan-quyen-nghiep-vu"
+  springAiVersion: "<project-version>"
+  mcpJavaSdkVersion: "<project-version>"
+  negotiatedProtocolVersion: "<actual-initialize-value>"
+  authMode: "token-and-business-authorization"
 ```
 
-Đây là **mẫu phiếu thông tin kiến trúc**, không phải `application.yml` có sẵn của Spring AI; các khóa trên không nên đem dùng làm thuộc tính auto-configuration. Khi ghi thực tế, không lưu token hay secret trong phiếu.
+This is an **architecture audit template**, not a working Spring AI `application.yml`; never paste these keys as auto-configuration properties. When filling out real records, never store tokens or secrets in the sheet.
 
-### Bước 2 — Thực hiện initialize và lấy capabilities
+### Step 2 — Run Initialize and Inspect Capabilities
 
-Ví dụ một Server công bố capability trong kết quả initialize:
+Example Server capabilities returned in an `initialize` result:
 
 ```json
 {
@@ -261,138 +261,138 @@ Ví dụ một Server công bố capability trong kết quả initialize:
 }
 ```
 
-Payload trên **chỉ là ví dụ** của một kết quả initialize trong phiên bản giao thức phù hợp, không phải kết quả của Server đã được chạy trong bài này. Phiên bản cụ thể được dùng phải là giá trị Client và Server thực sự thương lượng/cho phép, và danh sách capability trong ví dụ phải tương ứng với các handler được triển khai.
+This payload is **an example only** of an initialize response in a compatible protocol version, not live output from a server executed in this lesson. The real version must be whatever Client and Server actually negotiate/permit, and the listed capabilities must correspond to implemented handlers.
 
-Từ payload ví dụ có thể hiểu:
+From the sample payload you can read:
 
-- Server tuyên bố hỗ trợ tools, resources, prompts và logging.
-- `tools.listChanged=true` cho biết Server công bố khả năng thông báo khi danh sách tools thay đổi; phải kiểm thử đường nhận notification trước khi đánh dấu PASS.
-- `resources.subscribe=true` cho biết Server công bố hỗ trợ subscription; **chưa chứng minh** một resource URI cụ thể cho phép subscribe hoặc HTTP stream đã hoạt động.
-- `prompts.listChanged=false` không có nghĩa là `prompts/get` không dùng được; đó là trạng thái của **một tính năng notification tùy chọn**.
+- The Server declares support for tools, resources, prompts, and logging.
+- `tools.listChanged=true` means the Server advertises notifications when the tool list changes; test the notification path before marking PASS.
+- `resources.subscribe=true` means the Server advertises subscription support; **it does not yet prove** a specific resource URI allows subscribing or that HTTP streaming delivers updates.
+- `prompts.listChanged=false` does not mean `prompts/get` is unusable; it simply reports the state of **an optional notification feature**.
 
-Client cũng gửi `capabilities` của nó trong initialize. Ví dụ, một Client có thể hỗ trợ `roots` hoặc `sampling`; Server không được giả định mọi Client có khả năng đó. **Ma trận hoàn chỉnh cần lưu cả hai tập capability.**
+The Client also sends its own `capabilities` during initialize. For example, a Client may support `roots` or `sampling`; the Server must not assume every Client supports them. **A complete matrix records both capability sets.**
 
-### Bước 3 — Kiểm chứng các thao tác cụ thể
+### Step 3 — Verify Specific Operations
 
-Sau initialize, truy vấn trực tiếp từ MCP Client, không đi qua mô hình:
+After initialize, query directly from the MCP Client without involving the model:
 
-1. `tools/list`: tên `lookup_order_status` có đúng không, input schema có đúng không?
-2. `tools/call`: gọi với `orderId="A-1001"` có nhận kết quả đúng với fixture không?
-3. `resources/list`: Server trả URI resource dự kiến? `resources/read` có kiểm tra quyền tenant?
-4. `prompts/list` và `prompts/get`: tên prompt, đối số và nội dung có đúng?
-5. Nếu có `listChanged`, `subscribe`, logging hay progress: kích hoạt một sự kiện có kiểm soát và xác minh Client thực sự nhận message.
-6. Nếu có `sampling`/`elicitation`/`roots`: kiểm tra Client hỗ trợ và chính sách quyền; thử tình huống chỉ được thực hiện khi request liên quan và version cho phép.
+1. `tools/list`: is `lookup_order_status` named correctly and is its input schema accurate?
+2. `tools/call`: does calling with `orderId="A-1001"` return the expected fixture?
+3. `resources/list`: does the Server return the expected resource URIs? Does `resources/read` enforce tenant permissions?
+4. `prompts/list` and `prompts/get`: are prompt names, arguments, and contents accurate?
+5. If `listChanged`, `subscribe`, logging, or progress exist: trigger a controlled event and verify the Client actually receives the message.
+6. If `sampling`/`elicitation`/`roots` exist: verify Client support and authorization policy; test cases permitted only for related requests and matching versions.
 
-Đối với ứng dụng có `ChatClient`, tiếp tục xác minh tool được chuyển thành `ToolCallback` và **mô hình đã yêu cầu gọi tool thật**. Việc `tools/list` thành công không chứng minh model sẽ sử dụng tool. Resources và prompts thường được mã ứng dụng lấy chủ động; không mặc định chúng tự trở thành `ToolCallback`.
+For applications using `ChatClient`, verify next that tools register as `ToolCallback` instances and that **the model actually invokes tools**. A passing `tools/list` does not prove the model will pick the tool. Resources and prompts are usually fetched explicitly by application code; never assume they automatically become `ToolCallback` entries.
 
-### Bước 4 — Ghi kết quả ma trận có bằng chứng
+### Step 4 — Record Evidence-Backed Matrix Results
 
-Một bảng ghi nhận mẫu sau cho thấy cách tách **transport** khỏi **thực nghiệm**:
+A sample audit table separating **transport** from **empirical verification**:
 
-| Capability | Orders Local (STDIO) | Orders Gateway (Streamable HTTP) | Bằng chứng để đánh dấu PASS |
+| Capability | Orders Local (STDIO) | Orders Gateway (Streamable HTTP) | Evidence Required for PASS |
 | --- | --- | --- | --- |
-| Initialize | CHƯA XÁC MINH | CHƯA XÁC MINH | `initialize` trả phiên bản tương thích |
-| Tools list | CHƯA XÁC MINH | CHƯA XÁC MINH | `tools/list` có tool và schema |
-| Tools call | CHƯA XÁC MINH | CHƯA XÁC MINH | `tools/call` trả đúng fixture |
-| Resources list/read | CHƯA XÁC MINH | CHƯA XÁC MINH | URI và nội dung được xác thực quyền |
-| Prompts list/get | CHƯA XÁC MINH | CHƯA XÁC MINH | Prompt nhận đúng nội dung và arguments |
-| ListChanged notification | CHƯA XÁC MINH | CHƯA XÁC MINH | Client nhận sự kiện thay đổi danh sách |
-| Resource subscribe | CHƯA XÁC MINH | CHƯA XÁC MINH | Client nhận sự kiện cập nhật hợp lệ |
-| Logging/progress | CHƯA XÁC MINH | CHƯA XÁC MINH | Có thông báo quan sát được đúng loại |
-| Sampling/roots/elicitation | CHƯA XÁC MINH | CHƯA XÁC MINH | Client + Server phối hợp được theo capability |
-| Tenant authorization | CHƯA XÁC MINH | CHƯA XÁC MINH | Người dùng khác tenant không đọc được dữ liệu |
-| Tool integration với ChatClient | CHƯA XÁC MINH | CHƯA XÁC MINH | Có trace cho tool callback và kết quả hội thoại |
+| Initialize | UNVERIFIED | UNVERIFIED | `initialize` returns a compatible version |
+| Tools list | UNVERIFIED | UNVERIFIED | `tools/list` includes tools and schemas |
+| Tools call | UNVERIFIED | UNVERIFIED | `tools/call` returns expected fixture |
+| Resources list/read | UNVERIFIED | UNVERIFIED | URI and content pass authorization checks |
+| Prompts list/get | UNVERIFIED | UNVERIFIED | Prompt returns accurate content and arguments |
+| ListChanged notification | UNVERIFIED | UNVERIFIED | Client receives list-changed events |
+| Resource subscribe | UNVERIFIED | UNVERIFIED | Client receives valid update events |
+| Logging/progress | UNVERIFIED | UNVERIFIED | Expected notification types observed |
+| Sampling/roots/elicitation | UNVERIFIED | UNVERIFIED | Client + Server coordinate per capability |
+| Tenant authorization | UNVERIFIED | UNVERIFIED | Users from other tenants cannot read data |
+| Tool integration with ChatClient | UNVERIFIED | UNVERIFIED | Trace confirms tool callback and chat output |
 
-Các ô ban đầu cố ý để **CHƯA XÁC MINH**, bởi bài này chưa thực thi hai Server trên. Trong báo cáo thực hành, sau khi thử một ô nên ghi **PASS**, **FAIL** hoặc **N/A** (khi không thuộc yêu cầu), kèm liên kết log/trace hoặc case ID. Nếu một Server không công bố `resources`, ghi **N/A — không triển khai** thay vì quy kết lỗi đó cho STDIO hay HTTP.
+Cells start as **UNVERIFIED** intentionally because this lesson has not executed those two servers. In a real lab report, update each cell to **PASS**, **FAIL**, or **N/A** (when out of scope) with links to logs, traces, or test case IDs. If a Server does not expose `resources`, record **N/A — not implemented** rather than blaming STDIO or HTTP.
 
-## 8. Ma trận D — Những ràng buộc về bảo mật và chính sách host
+## 8. Matrix D — Security and Host Policy Constraints
 
-MCP giúp mô hình tiếp cận công cụ nhưng **không thay thế xác thực, phân quyền và kiểm soát tác động phụ**. Capability chỉ nói rằng một loại lời gọi khả dụng; nó không quyết định người dùng nào được đọc đơn, cập nhật dữ liệu hay truy cập resource.
+MCP gives the model structured access to tools, yet **it never replaces authentication, authorization, and side-effect controls**. A capability only states that a class of call exists; it never decides which user may read an order, mutate data, or access a resource.
 
-| Kiểm soát | STDIO | Streamable HTTP | Kiểm chứng bắt buộc |
+| Control | STDIO | Streamable HTTP | Mandatory Verification |
 | --- | --- | --- | --- |
-| Danh tính của thực thể vận hành Server | Xác minh executable, nguồn cài đặt và quyền process | Xác minh hostname/TLS, service/gateway và chứng thực | Kết nối đúng Server được cho phép |
-| Danh tính người dùng cuối | Host truyền ngữ cảnh có kiểm soát; không tự tin arguments do model tạo | AuthN/AuthZ theo request/phiên và ngữ cảnh nghiệp vụ | Không dùng `tenantId` từ prompt làm căn cứ cấp quyền |
-| Quyền gọi tool | Áp dụng tại host và handler Server | Áp dụng tại host và handler Server | User không có `tickets:write` không tạo được ticket |
-| Quyền đọc resources/prompts | Lọc tại Server theo scope/tenant | Lọc tại Server theo scope/tenant | URI ngoài tenant bị từ chối |
-| Giới hạn thao tác ghi | Xác nhận, idempotency, timeout | Xác nhận, idempotency, timeout | Retry không sinh tác động phụ trùng |
-| Bí mật trong cấu hình | Giới hạn env và quyền subprocess | Bảo vệ token, headers, TLS và log | Không rò khóa qua `stdout`, SSE hoặc trace |
-| Nguồn dữ liệu không tin cậy | Tool result/resource có thể chứa chỉ dẫn độc hại | Rủi ro tương tự | Host không xem nội dung tool là chỉ dẫn hệ thống |
-| Kiểm soát endpoints | Giới hạn đường dẫn thực thi và filesystem | Giới hạn endpoint, origin, proxy và phiên | Không mở quyền truy cập ngoài chính sách |
+| Server operator identity | Verify executable, install source, and process permissions | Verify hostname/TLS, service/gateway, and credentials | Connects only to authorized Servers |
+| End-user identity | Host passes controlled context; never trust model-supplied arguments | AuthN/AuthZ per request/session and business context | Never use prompt-supplied `tenantId` for access decisions |
+| Tool invocation permission | Enforced at host and Server handlers | Enforced at host and Server handlers | Users lacking `tickets:write` cannot create tickets |
+| Resource/prompt read permission | Filtered at Server by scope/tenant | Filtered at Server by scope/tenant | Cross-tenant URIs are rejected |
+| Write action limits | Confirmation, idempotency, timeouts | Confirmation, idempotency, timeouts | Retries never duplicate side effects |
+| Secrets in configuration | Restrict env vars and subprocess privileges | Protect tokens, headers, TLS, and logs | Zero key leakage via `stdout`, SSE, or traces |
+| Untrusted data sources | Tool results/resources may embed malicious instructions | Same risk | Host never treats tool content as system instructions |
+| Endpoint / boundary controls | Restrict executable paths and filesystem scope | Restrict endpoints, origins, proxies, and sessions | No access outside explicit policy |
 
-Khi Server STDIO chạy bằng quyền của người dùng hoặc tiến trình host, khả năng truy cập filesystem có thể rộng. Với HTTP, ngoài phân quyền nghiệp vụ còn cần xác thực kết nối và bảo vệ endpoint chống kết nối ngoài dự kiến. **Không** dùng transport như bằng chứng duy nhất để bỏ qua một bước kiểm soát bảo mật.
+When a STDIO Server runs under the user's or host process's OS privileges, filesystem access can be broad. Over HTTP, beyond business authorization, you also need transport authentication and endpoint protection against unintended callers. **Never** use transport choice alone as justification to skip a security control.
 
-## 9. Ma trận E — Lỗi và hành vi khi truyền capability
+## 9. Matrix E — Failures and Behavior When Delivering Capabilities
 
-Vì nhiều dự án nhầm lỗi kết nối với lỗi công cụ, nên bảng capability cần ghi thêm **kiểu lỗi quan sát được** ở cả ba lớp.
+Because many teams mistake connectivity errors for tool errors, your capability table should document **observable failure modes** across all three layers.
 
-| Phép thử | STDIO | Streamable HTTP | Điều chứng minh |
+| Test | STDIO | Streamable HTTP | What It Proves |
 | --- | --- | --- | --- |
-| Server không khởi động / không truy cập được | Executable sai, tiến trình chết, EOF | DNS/TLS/connect timeout, proxy 502/503 | Lỗi transport; chưa kết luận method/tool có hỗ trợ |
-| Request MCP không hợp lệ | Có thể nhận JSON-RPC `error` qua stdout nếu Server còn hoạt động | Có thể nhận JSON-RPC `error` trong HTTP response hợp lệ | Lỗi giao thức; kiểm tra `error.code` |
-| Tool xử lý thất bại có kiểm soát | `tools/call` trả `result.isError=true` | Kết quả MCP tương đương qua HTTP | Tool execution error result; transport vẫn có thể hoạt động đúng |
-| Không nhận được notification | Kiểm tra handler, listener, thứ tự lifecycle và tiến trình | Kiểm tra stream, phiên, proxy buffering và listener | Tính năng bất đồng bộ chưa chứng minh PASS |
-| Client không hiểu transport/version | Không initialize được hoặc không khớp message framing | Sai endpoint/HTTP mode/version/session | Lỗi tương thích; phải điều chỉnh Client/Server |
-| Timeout sau tool ghi | Có thể process mất kết nối sau khi ghi | Có thể response/stream đứt sau khi ghi | Không tự retry khi chưa xác minh tác động phụ |
-| Tool có trong list nhưng ChatClient không gọi | Kiểm tra ToolCallback, model và policy | Kiểm tra tương tự | Lỗi tích hợp AI, không tự động là lỗi transport |
+| Server fails to start / unreachable | Bad executable, dead process, EOF | DNS/TLS/connect timeout, proxy 502/503 | Transport failure; cannot conclude method/tool support yet |
+| Invalid MCP request | May receive JSON-RPC `error` on stdout if Server stays up | May receive JSON-RPC `error` in valid HTTP response | Protocol error; inspect `error.code` |
+| Controlled tool failure | `tools/call` returns `result.isError=true` | Equivalent MCP result over HTTP | Tool execution error result; transport itself still works |
+| Notification never arrives | Check handler, listener, lifecycle order, and process | Check stream, session, proxy buffering, and listener | Async feature not yet proven PASS |
+| Client mismatches transport/version | Fails initialize or mismatches message framing | Wrong endpoint/HTTP mode/version/session | Compatibility error; adjust Client/Server |
+| Timeout after write tool | Process may disconnect after writing | Response/stream may drop after writing | Never auto-retry before verifying side effects |
+| Tool listed, yet ChatClient skips it | Inspect ToolCallback, model, and policy | Inspect the same | AI integration issue, not automatically a transport bug |
 
-Sơ đồ xử lý phản hồi cho một lời gọi `tools/call`:
+Decision flow for handling a `tools/call` response:
 
 ```mermaid
 flowchart TD
-    A["Gọi tools/call"] --> B{"Nhận response MCP<br/>hợp lệ?"}
-    B -->|Không| C["Kiểm tra transport,<br/>session, timeout, process"]
-    B -->|Có| D{"Có trường JSON-RPC<br/>error?"}
-    D -->|Có| E["Lỗi protocol/contract<br/>Đọc error.code"]
-    D -->|Không| F{"result.isError<br/>là true?"}
-    F -->|Có| G["Tool xử lý lỗi<br/>Áp dụng policy nghiệp vụ"]
-    F -->|Không| H["Tool result thông thường<br/>Đối chiếu dữ liệu"]
+    A["Invoke tools/call"] --> B{"Received valid<br/>MCP response?"}
+    B -->|No| C["Check transport,<br/>session, timeout, process"]
+    B -->|Yes| D{"Has JSON-RPC<br/>error field?"}
+    D -->|Yes| E["Protocol/contract error<br/>Inspect error.code"]
+    D -->|No| F{"Is result.isError<br/>true?"}
+    F -->|Yes| G["Tool execution error<br/>Apply business policy"]
+    F -->|No| H["Normal tool result<br/>Validate data"]
 ```
 
-Không đánh dấu `tools/call` là PASS chỉ vì HTTP request thành công. Phải xác nhận Server phản hồi đúng hợp đồng và kết quả nghiệp vụ cần thiết.
+Never mark `tools/call` as PASS simply because the HTTP request returned 200. Confirm the Server returned a contract-compliant response with valid business output.
 
-## 10. Ma trận lựa chọn transport theo kịch bản triển khai
+## 10. Transport Selection Matrix by Deployment Scenario
 
-Hãy chốt transport dựa trên yêu cầu hạ tầng, tuổi đời Server và cách tiêu thụ capability, sau đó **chạy phép thử capability** với tổ hợp SDK thật.
+Lock in the transport based on infrastructure needs, Server lifecycle, and how capabilities are consumed, then **run capability tests** against the real SDK stack.
 
-| Kịch bản | Lựa chọn khởi đầu hợp lý | Lý do | Phép thử ưu tiên |
+| Scenario | Reasonable Starting Choice | Rationale | Priority Test |
 | --- | --- | --- | --- |
-| IDE/desktop chạy tool cục bộ do host khởi động | STDIO | Phù hợp subprocess và quản lý công cụ ngay trên máy | Đường dẫn executable, stderr/stdout, khởi tạo, quyền process |
-| Nhiều ứng dụng Spring AI dùng chung dịch vụ nghiệp vụ | Streamable HTTP | Endpoint dùng chung qua mạng, dễ tích hợp dịch vụ và xác thực HTTP | initialize, auth, quyền tenant, timeout và stream qua proxy |
-| Server nội bộ hiện có trên Spring MVC | Streamable HTTP với starter WebMVC phù hợp version | Dùng hạ tầng MVC đang vận hành | Endpoint, request/response, capability thực tế |
-| Ứng dụng reactive với tải kết nối/stream cao | Streamable HTTP với starter WebFlux phù hợp version | Phù hợp stack reactive khi thực sự cần | Backpressure, connection lifecycle, SSE và timeout |
-| Client chỉ tương thích Server MCP đời cũ | HTTP+SSE legacy trong giai đoạn chuyển tiếp | Duy trì kết nối hệ thống cũ | Endpoint legacy, version, auth và kế hoạch migration |
-| Tool ghi dữ liệu có rủi ro thực hiện lặp | STDIO hoặc HTTP tùy deployment | Transport không tự giải quyết idempotency | Permission, confirmation, idempotency, timeout sau ghi |
-| Cần cập nhật resource liên tục | STDIO hoặc HTTP có stream phù hợp | Quyết định ở capability subscribe/notifications và lifecycle | Subscribe, nhận event, reconnect, đồng bộ nội dung |
+| IDE/desktop running local host-launched tools | STDIO | Natural fit for local subprocesses and tool control | Executable path, stderr/stdout, initialize, process permissions |
+| Multiple Spring AI apps sharing business services | Streamable HTTP | Shared network endpoint, clean service integration and HTTP auth | initialize, auth, tenant rights, timeouts, proxy streaming |
+| Existing internal server on Spring MVC | Streamable HTTP with version-matched WebMVC starter | Leverages active MVC infrastructure | Endpoint, request/response, real capabilities |
+| Reactive app with high connection/stream concurrency | Streamable HTTP with version-matched WebFlux starter | Fits reactive stack when truly needed | Backpressure, connection lifecycle, SSE, timeouts |
+| Client compatible only with legacy MCP Server | Legacy HTTP+SSE during transition window | Preserves existing integration | Legacy endpoints, version, auth, migration plan |
+| Write tools risking duplicate execution | STDIO or HTTP per topology | Transport does not provide idempotency automatically | Permissions, confirmation, idempotency, post-write timeout |
+| Continuous resource updates required | STDIO or streaming-capable HTTP | Driven by subscribe/notification capability and lifecycle | Subscribe, event delivery, reconnect, state sync |
 
-Ví dụ, ứng dụng chatbot chăm sóc khách hàng triển khai trên Kubernetes thường sẽ thấy Streamable HTTP thuận tiện hơn cho MCP Server đơn hàng nội bộ. Nhưng nếu Server chỉ hỗ trợ HTTP+SSE cũ thì trước tiên phải dùng Client tương thích hoặc nâng cấp Server; không thể mặc định starter HTTP mới sẽ tự phát hiện và chuyển transport.
+For example, a customer support chatbot deployed on Kubernetes will generally find Streamable HTTP far more practical for an internal order MCP Server. Yet if that Server only speaks legacy HTTP+SSE, you must either use a compatible Client or upgrade the Server first; never assume a modern HTTP starter auto-detects and downgrades transports.
 
-## 11. Checklist kiểm thử capability theo từng transport
+## 11. Per-Transport Capability Testing Checklist
 
-Bộ kiểm thử bên dưới có thể thực hiện bằng MCP Client chuyên dụng hoặc bằng test tích hợp dùng MCP Java SDK. **Không cần gọi LLM** để kiểm tra giao thức: sau khi kiểm thử trực tiếp thành công mới chạy `ChatClient`.
+The suite below can be run via a dedicated MCP Client or integration tests using the MCP Java SDK. **No LLM calls are needed** to test the protocol: run `ChatClient` tests only after direct protocol tests pass.
 
-| Test ID | Hành động | Kết quả PASS |
+| Test ID | Action | Passing Criterion |
 | --- | --- | --- |
-| `TR-01` | Khởi động Server đúng transport, thiết lập kênh | Có thể gửi/nhận message MCP hợp lệ |
-| `VER-01` | `initialize`; đối chiếu `protocolVersion` và khả năng hai phía | Phiên khởi tạo thành công; phiên bản thực tế được ghi |
-| `CAP-01` | Đọc `capabilities` ở cả hai đầu | Có bản ghi các capability được công bố |
-| `TOOL-01` | Gọi `tools/list` | Danh sách tool/JSON schema đúng kỳ vọng |
-| `TOOL-02` | Gọi `tools/call` với dữ liệu hợp lệ | Tool result đúng và quyền được kiểm tra |
-| `RES-01` | Gọi `resources/list`, `resources/read` khi Server có resources | Đúng URI và nội dung thuộc quyền |
-| `PROMPT-01` | Gọi `prompts/list`, `prompts/get` khi Server có prompts | Đúng prompt và arguments |
-| `NOTIF-01` | Nếu Server công bố `listChanged`, gây thay đổi danh sách | Client nhận thông báo phù hợp |
-| `SUB-01` | Nếu Server công bố `subscribe`, đăng ký URI và thay đổi dữ liệu | Client nhận cập nhật; cleanup subscription |
-| `STREAM-01` | Với HTTP có streaming, thử response dài/notification | Proxy/Client không cắt stream trái chính sách |
-| `ERR-01` | Gửi request sai method/params | JSON-RPC error được nhận và phân loại đúng khi Server trả lỗi |
-| `ERR-02` | Cho tool trả `isError=true` | Phân biệt tool error với protocol và transport failure |
-| `ERR-03` | Ngắt tiến trình STDIO hoặc HTTP giữa request | Client báo lỗi rõ, không treo vô hạn |
-| `SEC-01` | Dùng principal không được cấp quyền | Tool/resource bị từ chối đúng chính sách |
-| `CHAT-01` | Gắn MCP tool vào Spring AI `ChatClient` và hỏi dữ liệu mẫu | Có bằng chứng model/tool callback sử dụng MCP thực |
-| `REC-01` | Khởi tạo lại Client/Server sau gián đoạn | Kết nối được thiết lập lại, không sinh side effect trùng |
+| `TR-01` | Boot Server on target transport, establish channel | Can exchange valid MCP messages |
+| `VER-01` | `initialize`; check `protocolVersion` and both sides' capabilities | Session initializes; actual negotiated version recorded |
+| `CAP-01` | Inspect `capabilities` on both sides | Advertised capabilities recorded |
+| `TOOL-01` | Call `tools/list` | Tool names and JSON schemas match expectations |
+| `TOOL-02` | Call `tools/call` with valid inputs | Accurate tool result and permissions enforced |
+| `RES-01` | Call `resources/list`, `resources/read` when Server exposes resources | Valid URIs and authorized content |
+| `PROMPT-01` | Call `prompts/list`, `prompts/get` when Server exposes prompts | Accurate prompts and arguments |
+| `NOTIF-01` | If Server advertises `listChanged`, trigger a list change | Client receives matching notification |
+| `SUB-01` | If Server advertises `subscribe`, subscribe to URI and mutate data | Client receives update; subscription cleans up |
+| `STREAM-01` | For streaming HTTP, test long responses/notifications | Proxy/Client does not prematurely cut or buffer stream |
+| `ERR-01` | Send invalid method or params | JSON-RPC error received and classified properly |
+| `ERR-02` | Have tool return `isError=true` | Tool error distinguished from protocol and transport failures |
+| `ERR-03` | Kill STDIO process or sever HTTP mid-request | Client reports clear error without hanging forever |
+| `SEC-01` | Use an unauthorized principal | Tool/resource denied per policy |
+| `CHAT-01` | Wire MCP tools into Spring AI `ChatClient` and ask sample query | Trace confirms model/tool callback invoked live MCP |
+| `REC-01` | Re-initialize Client/Server after interruption | Connection recovers without duplicate side effects |
 
-Chỉ chạy `NOTIF-01` và `SUB-01` theo đúng capability của Server và version. Nếu mục tiêu dự án không cần subscribe, đánh dấu **N/A** kèm lý do; tránh coi N/A là lỗi transport. Ngược lại, nếu dự án bắt buộc có live resource updates thì việc không triển khai `subscribe` là một khoảng trống chức năng cần xử lý, kể cả khi `tools/call` đã PASS.
+Run `NOTIF-01` and `SUB-01` strictly according to your Server and version capabilities. If your project does not require subscriptions, mark them **N/A** with rationale rather than treating N/A as a transport flaw. Conversely, if live resource updates are required, missing `subscribe` support is a real functional gap even when `tools/call` passes.
 
-### Phiếu kết quả dùng lại cho nhiều kết nối
+### Reusable Audit Sheet Across Connections
 
 ```markdown
 # Capability Matrix — MCP connection audit
@@ -401,7 +401,7 @@ Connection ID:
 Client version / SDK:
 Server version / SDK:
 Transport:
-Endpoint hoặc process command:
+Endpoint or process command:
 Negotiated MCP protocolVersion:
 Server capabilities:
 Client capabilities:
@@ -430,26 +430,26 @@ Open issues:
 Decision: APPROVED / NEEDS_WORK
 ```
 
-Bảng này được lập **riêng cho từng kết nối Client–Server**, không dùng một kết quả duy nhất để kết luận mọi MCP Server của doanh nghiệp cùng hỗ trợ capability như nhau. Sau khi nâng cấp giao thức, đổi transport hoặc thay Starter, nên chạy lại các test có nguy cơ bị ảnh hưởng.
+Complete this sheet **separately for each Client–Server connection**; never extrapolate one test result to conclude every MCP Server in the enterprise shares identical capabilities. After upgrading protocols, switching transports, or changing Starters, re-run any impacted tests.
 
-## 12. Bài tập vận dụng và những câu hỏi dễ nhầm
+## 12. Practice Scenarios and Common Misconceptions
 
-**Tình huống A:** MCP Server chạy qua STDIO, `tools/list` hoạt động, nhưng `resources/list` trả lỗi “method not supported”. Bạn có thể kết luận STDIO không hỗ trợ resources không? **Không.** Trước tiên kiểm tra Server có công bố `resources` không, có đăng ký handler không, rồi xem SDK/Starter và version có hỗ trợ không.
+**Scenario A:** An MCP Server runs over STDIO; `tools/list` works, yet `resources/list` returns "method not supported." Can you conclude STDIO does not support resources? **No.** First check whether the Server advertises `resources`, whether a handler is registered, and whether your SDK/Starter version supports it.
 
-**Tình huống B:** MCP Server HTTP công bố `resources.subscribe=true` nhưng Client không nhận bất kỳ update nào. Phải kiểm tra gì? Kiểm tra event có được phát thực sự không; Client có subscription/listener không; transport/version có cho nhận thông báo theo đường stream phù hợp không; proxy có buffer hoặc cắt stream không; có quyền đọc URI không.
+**Scenario B:** An HTTP MCP Server advertises `resources.subscribe=true`, yet the Client never receives updates. What must you check? Verify whether events are actually emitted, whether the Client registered a subscription/listener, whether the transport/version delivers notifications over the proper stream, whether a proxy buffers or drops the stream, and whether the caller is authorized to read that URI.
 
-**Tình huống C:** Client HTTP gọi tool thành công nhưng `ChatClient` tự tạo trạng thái đơn hàng khác dữ liệu thật. Đây có phải dấu hiệu HTTP không hỗ trợ tool calling? **Không.** Cần xác định model đã phát ra tool call chưa, adapter có đăng ký đúng `ToolCallback` không và tool result có được đưa lại vào ngữ cảnh không.
+**Scenario C:** The HTTP Client invokes a tool successfully, yet `ChatClient` invents an order status different from real data. Does this prove HTTP does not support tool calling? **No.** Verify whether the model actually emitted the tool call, whether the adapter registered the right `ToolCallback`, and whether the tool result was passed back into context.
 
-**Tình huống D:** Host desktop muốn cung cấp tool chỉ đọc local cho một người, trong khi ứng dụng nghiệp vụ cần phục vụ hàng chục service qua mạng có xác thực. Chọn STDIO cho host local và Streamable HTTP cho dịch vụ chung là thiết kế hợp lý. Cả hai vẫn có thể hỗ trợ tools, resources và prompts, nếu các bên triển khai và công bố đầy đủ.
+**Scenario D:** A desktop host wants to provide a single user with local read-only tools, while a business app must serve dozens of authenticated services over the network. Choosing STDIO for the local host and Streamable HTTP for the shared service is a sound architecture. Both can still support tools, resources, and prompts if both sides implement and advertise them properly.
 
-Các câu hỏi tự kiểm tra:
+Self-check questions:
 
-1. Capabilities trong `initialize` do phía nào công bố? Server và Client có cùng một tập capability không?
-2. Vì sao một phương thức `resources/read` không thể được coi là được hỗ trợ chỉ vì Client đã kết nối HTTP thành công?
-3. Điểm khác nhau giữa Streamable HTTP và HTTP+SSE legacy nằm ở đâu?
-4. `listChanged=true` chứng minh điều gì, và còn cần phép thử nào trước khi đánh dấu notification PASS?
-5. Mô hình MVC/WebFlux, Sync/Async và stateful/stateless tác động thế nào đến cách triển khai, nhưng vì sao không thay thế việc khám phá capability?
-6. Một tool ghi dữ liệu trả timeout qua STDIO hoặc HTTP có thể đã tạo tác động phụ chưa? Cần kiểm chứng điều gì trước retry?
-7. Bạn sẽ lưu bằng chứng nào để so sánh capability giữa hai bản MCP Java SDK hoặc Spring AI Starter?
+1. Which side advertises capabilities in `initialize`? Do Server and Client advertise the same capability set?
+2. Why cannot `resources/read` be assumed supported merely because the Client connected over HTTP?
+3. Where do the key differences lie between Streamable HTTP and legacy HTTP+SSE?
+4. What does `listChanged=true` prove, and what additional test is required before marking notifications PASS?
+5. How do MVC/WebFlux, Sync/Async, and stateful/stateless choices shape implementation, and why do they never replace capability verification?
+6. Could a write tool that timed out over STDIO or HTTP already have produced side effects? What must be verified before retrying?
+7. What evidence would you record to compare capabilities between two MCP Java SDK or Spring AI Starter releases?
 
-**Ghi nhớ:** khi lập ma trận MCP, cần **tách capability của giao thức khỏi đặc tính transport và hỗ trợ của implementation**. STDIO và Streamable HTTP đều có thể vận chuyển tools, resources và prompts; những khả năng phụ thuộc notification, phiên và callback cần thử theo điều kiện của từng kết nối. Một ma trận đáng tin cậy luôn có **phiên bản đã thương lượng, capability được công bố, chính sách quyền và kết quả kiểm thử trực tiếp**, rồi mới đến tích hợp Spring AI `ChatClient`.
+**Key takeaway:** when building an MCP matrix, **separate protocol capabilities from transport characteristics and implementation support**. Both STDIO and Streamable HTTP can carry tools, resources, and prompts; features relying on notifications, sessions, and callbacks must be tested under each connection's real conditions. A trustworthy matrix always captures **negotiated version, advertised capabilities, authorization policy, and direct test results** before moving on to Spring AI `ChatClient` integration.

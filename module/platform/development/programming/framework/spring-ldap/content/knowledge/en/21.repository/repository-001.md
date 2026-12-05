@@ -1,14 +1,14 @@
-# Spring Data LDAP Repository và quan hệ với Spring LDAP Core
+# Spring Data LDAP Repository and Its Relationship with Spring LDAP Core
 
-Trong ứng dụng Java, tầng truy cập dữ liệu thường có những interface như `PersonRepository` với các phương thức `findById`, `save` và `deleteById`. Spring Data LDAP đưa mô hình **Repository** quen thuộc đó đến LDAP directory. Tuy nhiên, nó **không tạo một cơ sở dữ liệu mới** và không thay thế các quy tắc của LDAP. Bên dưới repository vẫn là Spring LDAP Core, **Object-Directory Mapping (ODM)**, `LdapTemplate`/`LdapOperations`, `ContextSource` và cuối cùng là các thao tác LDAP được server xử lý.
+In Java applications, the data access layer often contains interfaces like `PersonRepository` with methods such as `findById`, `save`, and `deleteById`. Spring Data LDAP brings that familiar **Repository** model to an LDAP directory. However, it **does not create a new database** and does not replace LDAP's rules. Underneath the repository, there is still Spring LDAP Core, **Object-Directory Mapping (ODM)**, `LdapTemplate`/`LdapOperations`, `ContextSource`, and ultimately the LDAP operations processed by the server.
 
-Bài thuộc chương **Repository** của **SPRING_LDAP**. Người học sẽ phân biệt các tầng công nghệ, tạo một entity ODM và một `LdapRepository<T>`, cấu hình `@EnableLdapRepositories`, viết truy vấn qua method name và `LdapQuery`, hiểu cách xử lý DN và `save(...)`, đồng thời nhận ra các việc vẫn nên dùng `LdapTemplate` hoặc `LdapClient`: sửa một giá trị đa trị, controls, paging/sorting do server thực thi, rename/move và xử lý lỗi chi tiết. Bài cũng đề cập schema, filter escaping, xác thực, TLS, phân quyền, unit test và integration test.
+This lesson belongs to the **Repository** chapter of **SPRING_LDAP**. Learners will distinguish between the technology layers, create an ODM entity and an `LdapRepository<T>`, configure `@EnableLdapRepositories`, write queries via method names and `LdapQuery`, understand how DNs and `save(...)` are handled, and recognize tasks where `LdapTemplate` or `LdapClient` should still be used: modifying a single multi-valued attribute value, controls, server-side paging/sorting, rename/move, and granular error handling. The lesson also covers schema, filter escaping, authentication, TLS, authorization, unit tests, and integration tests.
 
-## 1. Ba tầng: Spring LDAP Core, ODM và Spring Data Repository
+## 1. Three Layers: Spring LDAP Core, ODM, and Spring Data Repository
 
 ~~~mermaid
 flowchart TD
-    A["Controller / nghiệp vụ"] --> B["PersonRepository (Spring Data LDAP)"]
+    A["Controller / business logic"] --> B["PersonRepository (Spring Data LDAP)"]
     A --> C["LdapTemplate / LdapClient (Spring LDAP Core)"]
     B --> D["Repository proxy + SimpleLdapRepository"]
     D --> E["ODM ObjectDirectoryMapper"]
@@ -17,38 +17,38 @@ flowchart TD
     F --> G[("LDAP server: DIT, schema, ACL, search, modify")]
 ~~~
 
-Bức tranh trên thể hiện **quan hệ bổ sung**, không phải ba công nghệ thay thế hoàn toàn lẫn nhau:
+The diagram above illustrates a **complementary relationship**, not three technologies that completely replace one another:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **Spring LDAP Core** | Quản lý kết nối/context, tìm kiếm và các thao tác LDAP ở mức chi tiết | `LdapTemplate.search(...)`, `modifyAttributes(...)`, `rename(...)` |
-| **Spring LDAP ODM** | Ánh xạ entry/attribute/DN vào đối tượng Java bằng annotation | `@Entry`, `@Id`, `@Attribute`, `@DnAttribute` |
-| **Spring Data LDAP Repository** | Sinh implementation cho interface repository, cung cấp CRUD và query methods trên entity ODM | `LdapRepository<PersonEntry>`, `findById(Name)` |
-| **ContextSource** | Cung cấp kết nối, URL, base DN và danh tính bind | `LdapContextSource` |
-| **LDAP server** | Lưu Directory Information Tree, áp schema, matching rules, ACL và trả mã kết quả | LDAP Search, Add, Modify, Delete, Modify DN |
+| **Spring LDAP Core** | Manages connections/contexts, searches, and low-level LDAP operations | `LdapTemplate.search(...)`, `modifyAttributes(...)`, `rename(...)` |
+| **Spring LDAP ODM** | Maps entries/attributes/DNs to Java objects using annotations | `@Entry`, `@Id`, `@Attribute`, `@DnAttribute` |
+| **Spring Data LDAP Repository** | Generates implementations for repository interfaces, providing CRUD and query methods over ODM entities | `LdapRepository<PersonEntry>`, `findById(Name)` |
+| **ContextSource** | Provides connections, URLs, base DN, and bind identity | `LdapContextSource` |
+| **LDAP server** | Stores the Directory Information Tree, enforces schema, matching rules, ACLs, and returns result codes | LDAP Search, Add, Modify, Delete, Modify DN |
 
-Theo API hiện đại, implementation nền `SimpleLdapRepository<T>` được xây dựng với `LdapOperations`, `ObjectDirectoryMapper` và kiểu entity. Như vậy **repository đứng trên Core và ODM**, không phải truy vấn LDAP bằng một giao thức mới.
+According to the modern API, the underlying implementation `SimpleLdapRepository<T>` is built with `LdapOperations`, `ObjectDirectoryMapper`, and the entity type. Thus, **the repository sits on top of Core and ODM**, rather than querying LDAP through a new protocol.
 
-### Khi nào thích hợp dùng repository?
+### When is using a repository appropriate?
 
-- Service cần đọc một entry theo DN, tìm danh sách theo thuộc tính hoặc lưu entity ODM với CRUD phổ biến.
-- Đội phát triển muốn tách interface truy cập dữ liệu khỏi các chi tiết mapper và dùng dependency injection.
-- Truy vấn có thể được mô tả ngắn gọn bằng tên phương thức hoặc `LdapQuery`.
-- Domain có cách biểu diễn entry và DN ổn định, được khai báo rõ bằng annotation ODM.
+- The service needs to read an entry by DN, search for a list by attribute, or save ODM entities with common CRUD operations.
+- The development team wants to decouple the data access interface from mapper details and use dependency injection.
+- Queries can be concisely expressed using method names or `LdapQuery`.
+- The domain has a stable entry and DN representation, clearly declared using ODM annotations.
 
-### Khi nào cần quay về Core?
+### When do you need to fall back to Core?
 
-- Muốn điều khiển trực tiếp `ModificationItem` để thêm/xóa **một giá trị** trong attribute đa trị.
-- Muốn gửi Server-Side Sort, Paged Results, VLV hoặc các LDAP controls có yêu cầu kết nối/cookie cụ thể.
-- Muốn sử dụng `SearchControls`, referral, timeout hoặc projection theo cách không phù hợp với repository API.
-- Thực hiện rename/move, cập nhật membership hoặc xử lý tình huống ghi đồng thời cần semantics tường minh.
-- Cần thao tác rất đặc biệt với `DirContextAdapter`, `DirContextOperations` hoặc callback JNDI.
+- When you want to directly control `ModificationItem` to add/remove **a single value** in a multi-valued attribute.
+- When you want to send Server-Side Sort, Paged Results, VLV, or other LDAP controls requiring specific connection/cookie handling.
+- When you want to use `SearchControls`, referrals, timeouts, or projections in ways that do not fit the repository API.
+- When performing rename/move, membership updates, or handling concurrent write scenarios that require explicit semantics.
+- When needing very specific operations with `DirContextAdapter`, `DirContextOperations`, or JNDI callbacks.
 
-**Không có quy tắc “dùng repository thì cấm dùng `LdapTemplate`”.** Cùng một service có thể dùng repository cho tra cứu phổ biến và Core cho thao tác đặc thù, miễn là cả hai dùng cùng cấu hình directory/ACL phù hợp.
+**There is no rule saying "if you use a repository, you are forbidden from using `LdapTemplate`."** The same service can use a repository for common lookups and Core for specialized operations, as long as both use the appropriate directory configuration and ACLs.
 
-## 2. Cây LDAP và DN là nền tảng của Repository
+## 2. The LDAP Tree and DN Are the Foundation of Repositories
 
-Giả sử LDAP server có:
+Suppose an LDAP server has:
 
 ~~~text
 dc=example,dc=org
@@ -62,7 +62,7 @@ dc=example,dc=org
     └── cn=app-reader
 ~~~
 
-Entry ví dụ:
+Example entry:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -76,52 +76,52 @@ sn: Nguyen
 mail: an@example.org
 ~~~
 
-Trong ứng dụng cấu hình `ContextSource.base=dc=example,dc=org`, DN đưa vào nhiều API Spring LDAP có dạng **tương đối với base**:
+In an application configured with `ContextSource.base=dc=example,dc=org`, the DN passed into many Spring LDAP APIs is **relative to the base**:
 
 ~~~text
 uid=an,ou=people
 ~~~
 
-Nó tương ứng DN đầy đủ trên server:
+It corresponds to the full DN on the server:
 
 ~~~text
 uid=an,ou=people,dc=example,dc=org
 ~~~
 
-Ba định danh dễ bị nhầm:
+Three identifiers that are easily confused:
 
-| Định danh | Ví dụ | Bảo đảm |
+| Identifier | Example | Guarantee |
 | --- | --- | --- |
-| **DN** | `uid=an,ou=people,dc=example,dc=org` | Một entry có tên duy nhất tại vị trí đó; **có thể đổi** do rename/move |
-| **UID attribute** | `uid: an` | Có thể không duy nhất giữa nhiều OU nếu directory không áp chính sách bổ sung |
-| **ID bất biến của nghiệp vụ/server** | `employeeNumber: E104` hoặc một ID server hỗ trợ | Chỉ bất biến/duy nhất khi được hệ thống bảo đảm |
+| **DN** | `uid=an,ou=people,dc=example,dc=org` | Uniquely identifies an entry at that location; **can change** via rename/move |
+| **UID attribute** | `uid: an` | May not be unique across multiple OUs unless the directory enforces additional policies |
+| **Immutable business/server ID** | `employeeNumber: E104` or a server-supported ID | Only immutable/unique if guaranteed by the system |
 
-**`findById` của LDAP repository tra cứu theo DN**, không phải `uid`. DN không tự trở thành khóa bất biến kiểu JPA chỉ vì có tên annotation `@Id`.
+**`findById` of an LDAP repository looks up by DN**, not by `uid`. A DN does not automatically become a JPA-style immutable key just because the annotation is named `@Id`.
 
-## 3. Các giới hạn đặc thù phải biết trước khi viết code
+## 3. Specific Limitations You Must Know Before Writing Code
 
-Spring Data LDAP không hoàn toàn giống Spring Data JPA:
+Spring Data LDAP is not completely identical to Spring Data JPA:
 
-| Khả năng hoặc giả định | Spring Data LDAP |
+| Capability or Assumption | Spring Data LDAP |
 | --- | --- |
-| `@Entity` của JPA | Không dùng để map LDAP; cần **annotation ODM của Spring LDAP** |
-| `@Id` kiểu `Long` | **Sai** với entity LDAP; dùng `javax.naming.Name` |
-| `LdapRepository<T, ID>` | **Sai về số tham số kiểu**; interface LDAP chỉ nhận **`T`** |
-| `LdapRepository<T>` | Đúng; ID mặc định là `Name` |
-| `findById(Name)`, `save(T)`, `deleteById(Name)` | Có theo API repository |
-| `findAll(LdapQuery)`, `findOne(LdapQuery)` | Có trên **`LdapRepository<T>`** |
-| Derived query như `findByUid(String)` | Được hỗ trợ theo property của entity và mapping LDAP |
-| `Pageable`/`Page<T>`/`Sort` trên repository | **Không được hỗ trợ như các repository của database khác** |
-| Transaction JPA, lazy relationships, cascade | Không tự có semantics ORM đa bảng/đa entry |
-| `save(...)` bảo đảm upsert nguyên tử | **Không**; phụ thuộc xác định mới/cũ và thao tác LDAP |
-| Tạo entry tại DN trùng | Server có thể trả `entryAlreadyExists (68)` |
-| Thực thi query | LDAP server áp search base, scope, schema, matching rule và ACL |
+| JPA `@Entity` | Not used to map LDAP; **Spring LDAP ODM annotations** are required |
+| `@Id` of type `Long` | **Incorrect** for LDAP entities; use `javax.naming.Name` |
+| `LdapRepository<T, ID>` | **Incorrect number of type parameters**; the LDAP interface only takes **`T`** |
+| `LdapRepository<T>` | Correct; the default ID type is `Name` |
+| `findById(Name)`, `save(T)`, `deleteById(Name)` | Available via the repository API |
+| `findAll(LdapQuery)`, `findOne(LdapQuery)` | Available on **`LdapRepository<T>`** |
+| Derived queries like `findByUid(String)` | Supported based on entity properties and LDAP mapping |
+| `Pageable`/`Page<T>`/`Sort` on repositories | **Not supported like in other database repositories** |
+| JPA transactions, lazy relationships, cascades | Does not automatically provide multi-table/multi-entry ORM semantics |
+| `save(...)` guarantees atomic upsert | **No**; depends on new/existing detection and LDAP operations |
+| Creating an entry at a duplicate DN | The server may return `entryAlreadyExists (68)` |
+| Query execution | The LDAP server applies search base, scope, schema, matching rules, and ACLs |
 
-Theo tài liệu chính thức, **LDAP repositories không hỗ trợ paging và sorting theo abstraction của Spring Data** do đặc thù giao thức. Nếu cần hai chức năng này, triển khai riêng với LDAP controls và xác minh khả năng server thay vì thêm `Pageable` vào repository method rồi kỳ vọng tương tự JPA.
+According to the official documentation, **LDAP repositories do not support Spring Data's paging and sorting abstractions** due to protocol specifics. If these two features are needed, implement them separately with LDAP controls and verify server support instead of adding `Pageable` to a repository method and expecting JPA-like behavior.
 
-## 4. Khai báo entity bằng annotation ODM của Spring LDAP
+## 4. Declaring an Entity with Spring LDAP ODM Annotations
 
-Repository chỉ hỗ trợ entity đã được định nghĩa theo **Spring LDAP ODM**. Ví dụ:
+Repositories only support entities defined using **Spring LDAP ODM**. Example:
 
 ~~~java
 package com.example.directory.model;
@@ -178,38 +178,38 @@ public class PersonEntry {
 }
 ~~~
 
-Vai trò từng annotation:
+Role of each annotation:
 
-- **`@Entry`** mô tả các LDAP object classes và base cho entity.
-- **`@Id`** là **DN của entry**, phải gắn với field kiểu `javax.naming.Name` hoặc kiểu con hợp lệ.
-- **`@Attribute`** ánh xạ field sang LDAP attribute, ví dụ `commonName` → `cn`.
-- **`@DnAttribute(index=0)`** cho phép ODM tính DN mới theo giá trị `uid` và `@Entry.base` khi trường `dn` ban đầu rỗng.
-- **Không dùng `org.springframework.data.annotation.Id`** hoặc `jakarta.persistence.Id` trong entity ODM. Spring LDAP dùng hệ annotation riêng.
-- `@DnAttribute` **không tự loại field khỏi mapping thuộc tính**; `@Attribute` giúp khai báo tên attribute tường minh.
+- **`@Entry`** describes the LDAP object classes and base for the entity.
+- **`@Id`** is the **entry's DN**, and must be attached to a field of type `javax.naming.Name` or a valid subtype.
+- **`@Attribute`** maps a field to an LDAP attribute, for example `commonName` → `cn`.
+- **`@DnAttribute(index=0)`** allows ODM to compute a new DN from the `uid` value and `@Entry.base` when the `dn` field is initially null.
+- **Do not use `org.springframework.data.annotation.Id`** or `jakarta.persistence.Id` in an ODM entity. Spring LDAP uses its own annotation system.
+- `@DnAttribute` **does not automatically exclude the field from attribute mapping**; `@Attribute` helps declare the attribute name explicitly.
 
-Với `uid="an"` và `@Entry.base="ou=people"`, DN do ODM tính trong ví dụ là:
+With `uid="an"` and `@Entry.base="ou=people"`, the DN computed by ODM in this example is:
 
 ~~~text
 uid=an,ou=people
 ~~~
 
-Nếu `ContextSource.base=dc=example,dc=org`, entry tương ứng được lưu tại:
+If `ContextSource.base=dc=example,dc=org`, the corresponding entry is stored at:
 
 ~~~text
 uid=an,ou=people,dc=example,dc=org
 ~~~
 
-**Không lặp suffix của ContextSource trong `@Entry.base`** khi ví dụ này đang dùng base tương đối. Nếu dự án có sơ đồ DIT khác, cần xác định cách tính DN trên phiên bản thư viện đang dùng.
+**Do not repeat the ContextSource suffix in `@Entry.base`** when this example uses a relative base. If a project has a different DIT layout, verify how DNs are computed on the library version in use.
 
-### Vì sao ví dụ dùng `@DnAttribute`?
+### Why does the example use `@DnAttribute`?
 
-Cách tạo thông qua repository có thể dựa vào việc xác định entity mới từ DN/ID. Với entity mới, để `@Id=null` và cung cấp `uid` + `@DnAttribute(index=0)` cho ODM tính DN là một cách nhất quán. Nếu tự điền DN cho một entity chưa tồn tại rồi gọi `save(...)`, một số implementation có thể **xem entity là đã tồn tại** và chọn đường update; vì thế không nên coi `save(...)` là Add hay upsert bất kể trạng thái.
+Creating entries through a repository can rely on detecting a new entity from its DN/ID. For a new entity, leaving `@Id=null` and providing `uid` + `@DnAttribute(index=0)` so ODM computes the DN is a consistent approach. If you manually populate a DN for a non-existent entity and then call `save(...)`, some implementations may **treat the entity as already existing** and take the update path; therefore, `save(...)` should not be assumed to mean Add or upsert regardless of state.
 
-Nếu muốn **create-only với DN tự dựng tường minh**, có thể dùng `LdapTemplate.create(entity)` và bắt lỗi trùng DN theo hợp đồng nghiệp vụ; hoặc dùng chiến lược entity mới được repository hỗ trợ và đã kiểm thử.
+If you want a **create-only operation with an explicitly constructed DN**, you can use `LdapTemplate.create(entity)` and catch duplicate-DN errors according to your business contract, or use a new-entity strategy supported and tested by the repository.
 
-## 5. Tạo interface Repository đúng kiểu
+## 5. Creating a Properly Typed Repository Interface
 
-Chỉ cần khai báo interface:
+You only need to declare an interface:
 
 ~~~java
 package com.example.directory.repository;
@@ -227,55 +227,55 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ~~~
 
-Spring Data tạo implementation cho interface này khi cấu hình repository scanning đã bật. Không cần tự viết `PersonRepositoryImpl` chỉ để triển khai `findById` hoặc một derived query đơn giản.
+Spring Data generates the implementation for this interface when repository scanning is enabled. There is no need to write `PersonRepositoryImpl` manually just to implement `findById` or a simple derived query.
 
-**Chú ý kiểu generic:** cách viết sau **sai** vì `LdapRepository` chỉ có một tham số kiểu:
+**Watch out for generic types:** the following declarations are **wrong** because `LdapRepository` takes only one type parameter:
 
 ~~~java
-// SAI:
+// WRONG:
 // public interface PersonRepository
 //         extends LdapRepository<PersonEntry, String> {}
 
-// SAI:
+// WRONG:
 // public interface PersonRepository
 //         extends LdapRepository<PersonEntry, Name> {}
 ~~~
 
-Cách đúng:
+The correct way:
 
 ~~~java
 public interface PersonRepository extends LdapRepository<PersonEntry> {
-    // ID được cố định là javax.naming.Name.
+    // ID is fixed as javax.naming.Name.
 }
 ~~~
 
-Theo API hiện hành, `LdapRepository<T>` kế thừa `ListCrudRepository<T, Name>`, vì vậy có các phương thức như `save`, `findById`, `existsById`, `findAll`, `deleteById`; cùng hai overload đặc thù:
+According to the current API, `LdapRepository<T>` extends `ListCrudRepository<T, Name>`, so it provides methods like `save`, `findById`, `existsById`, `findAll`, and `deleteById`, along with two specialized overloads:
 
 ~~~java
 List<PersonEntry> findAll(LdapQuery query);
 Optional<PersonEntry> findOne(LdapQuery query);
 ~~~
 
-Hai dòng cuối minh họa kiểu trả về trên `PersonRepository`; chúng được **kế thừa từ `LdapRepository`**, không cần viết lại.
+The last two lines illustrate the return types on `PersonRepository`; they are **inherited from `LdapRepository`** and do not need to be redeclared.
 
-### Derived query dùng tên field Java
+### Derived queries use Java field names
 
-Ví dụ `findByCommonName("Nguyen Van An")` biểu đạt ràng buộc theo property Java `commonName`. ODM biết field này ứng với LDAP attribute `cn` nhờ:
+For example, `findByCommonName("Nguyen Van An")` expresses a constraint on the Java property `commonName`. ODM knows this field corresponds to the LDAP attribute `cn` because of:
 
 ~~~java
 @Attribute(name = "cn")
 private String commonName;
 ~~~
 
-Tương tự `findByUid("an")` tìm theo attribute `uid`. **Không nhầm với `findById`**: `findById` là phương thức cơ sở nhắm vào trường DN ở `@Id`.
+Similarly, `findByUid("an")` searches by the `uid` attribute. **Do not confuse this with `findById`**: `findById` is the base method targeting the DN field annotated with `@Id`.
 
-Cần lưu ý kết quả `findByUid(...)` có thể có nhiều entry ở các nhánh khác nhau nếu phạm vi truy vấn và chính sách uniqueness cho phép. Vì vậy ví dụ dùng kiểu `List<PersonEntry>` thay vì mặc định đòi đúng một kết quả.
+Note that `findByUid(...)` may return multiple entries across different branches if the query scope and uniqueness policy allow it. That is why the example uses `List<PersonEntry>` rather than assuming a single result.
 
-## 6. Kích hoạt repository và cấu hình kết nối
+## 6. Enabling Repositories and Configuring Connections
 
-Với Spring Boot có module dữ liệu LDAP, cách thông dụng là khai báo starter phù hợp với dòng Spring Boot đang dùng (ví dụ `spring-boot-starter-data-ldap`), để dependency management của dự án chọn các phiên bản Spring LDAP Core/Spring Data LDAP tương thích.
+With Spring Boot and its LDAP data module, the common approach is to declare the starter matching your Spring Boot line (for example `spring-boot-starter-data-ldap`) so the project's dependency management selects compatible versions of Spring LDAP Core and Spring Data LDAP.
 
-Ví dụ cấu hình ứng dụng:
+Example application configuration:
 
 ~~~yaml
 spring:
@@ -286,9 +286,9 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-`LDAP_BIND_PASSWORD` phải đến từ môi trường/secret manager đã kiểm soát. Cấu hình chỉ minh họa; không lưu mật khẩu thật trong repository và không vô hiệu hóa hostname/certificate verification để “giải quyết” lỗi TLS.
+`LDAP_BIND_PASSWORD` must come from a controlled environment variable or secret manager. This configuration is illustrative only; never store real passwords in the repository and never disable hostname/certificate verification to "fix" TLS errors.
 
-Bật repository scanning:
+Enable repository scanning:
 
 ~~~java
 package com.example.directory.config;
@@ -304,9 +304,9 @@ public class LdapRepositoryConfig {
 }
 ~~~
 
-Với Spring Boot, cấu hình `ContextSource` và `LdapTemplate` có thể được auto-configure khi các dependency phù hợp có mặt. Nếu ứng dụng tự khai báo bean thay thế, cần xác định repository thực sự được nối với đúng `LdapTemplate`.
+With Spring Boot, `ContextSource` and `LdapTemplate` can be auto-configured when the appropriate dependencies are present. If the application declares custom replacement beans, verify that repositories are actually wired to the intended `LdapTemplate`.
 
-Ví dụ cấu hình Java tường minh khi đã có `ContextSource`:
+Example of explicit Java configuration when a `ContextSource` already exists:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -324,9 +324,9 @@ public class LdapTemplateConfig {
 }
 ~~~
 
-**Không tự khai báo đồng thời hai bean cùng tên `ldapTemplate`** khi Spring Boot đã tạo một bean phù hợp; đoạn Java chỉ là ví dụ nếu dự án cần cấu hình tường minh.
+**Do not declare two beans with the same name `ldapTemplate` simultaneously** when Spring Boot already creates a suitable bean; the Java snippet above is only an example if the project requires explicit configuration.
 
-Mặc định, cấu hình repository tìm bean `LdapTemplate` tên `ldapTemplate`. Khi có nhiều directory:
+By default, repository configuration looks for an `LdapTemplate` bean named `ldapTemplate`. When there are multiple directories:
 
 ~~~java
 @EnableLdapRepositories(
@@ -335,15 +335,15 @@ Mặc định, cấu hình repository tìm bean `LdapTemplate` tên `ldapTemplat
 )
 ~~~
 
-Hãy đảm bảo bean `peopleLdapTemplate` kết nối đúng directory, có `ContextSource.base` và quyền phù hợp. Cùng một `Name` tương đối có thể trỏ sang entry khác nếu đổi `ContextSource`.
+Ensure that the `peopleLdapTemplate` bean connects to the right directory and has the proper `ContextSource.base` and permissions. The same relative `Name` can point to a different entry if `ContextSource` changes.
 
-### Repository không tự cấu hình bảo mật
+### Repositories do not configure security automatically
 
-`@EnableLdapRepositories` chỉ kích hoạt cơ chế tạo repository beans. Nó **không xác thực người dùng cuối thay ứng dụng**, không bắt buộc TLS và không cấp ACL trên LDAP server. Những việc này thuộc cấu hình kết nối, Spring Security và chính sách của server.
+`@EnableLdapRepositories` only enables the mechanism that creates repository beans. It **does not authenticate end users on behalf of the application**, does not enforce TLS, and does not grant ACLs on the LDAP server. Those belong to connection configuration, Spring Security, and server policies.
 
-## 7. Gọi CRUD Repository trong service
+## 7. Calling Repository CRUD Methods in a Service
 
-Ví dụ service sử dụng `PersonRepository`:
+Example service using `PersonRepository`:
 
 ~~~java
 package com.example.directory.service;
@@ -386,7 +386,7 @@ public class PersonDirectoryService {
         }
 
         PersonEntry person = new PersonEntry();
-        // @Id vẫn null: ODM tính DN từ @DnAttribute(index=0).
+        // @Id remains null: ODM computes DN from @DnAttribute(index=0).
         person.setUid(uid);
         person.setCommonName(name);
         person.setSurname(surname);
@@ -413,22 +413,22 @@ public class PersonDirectoryService {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `findById(personDn(uid))` nhắm vào DN **tương đối với ContextSource.base** chứ không phải chuỗi UID đơn.
-2. `findByUid(uid)` là query theo attribute và có thể trả nhiều entry.
-3. `createPerson` để `@Id=null` để đường `save` nhận diện entity mới và ODM tính DN từ `@DnAttribute`. **Cần kiểm thử trên phiên bản Spring Data LDAP thực tế** vì chi tiết chiến lược xác định mới/cũ có thể phụ thuộc implementation/entity.
-4. `deleteById` là lệnh có tác động lên LDAP server, không nên gọi từ endpoint khi chưa kiểm tra người dùng có quyền xóa chủ thể đó.
-5. `LdapNameBuilder` giúp escape RDN đúng cú pháp; không thay thế validation và ACL.
-6. Service mới chỉ minh họa ba nghiệp vụ. Trong ứng dụng thật cần contract xử lý conflict, lỗi kết nối, audit và chống truy cập ngoài OU.
+1. `findById(personDn(uid))` targets a DN **relative to ContextSource.base**, not a bare UID string.
+2. `findByUid(uid)` is an attribute query and may return multiple entries.
+3. `createPerson` leaves `@Id=null` so the `save` path recognizes a new entity and ODM computes the DN from `@DnAttribute`. **Test this on your actual Spring Data LDAP version**, as details of the new/existing detection strategy can depend on the implementation and entity.
+4. `deleteById` issues a mutating command to the LDAP server and must not be called from an endpoint without checking whether the user has permission to delete that principal.
+5. `LdapNameBuilder` properly escapes RDN syntax; it does not replace validation and ACLs.
+6. The service only illustrates three operations. A real application needs contracts for conflict handling, connection errors, auditing, and preventing access outside the intended OU.
 
-**Không dùng `repository.deleteAll()` như một thao tác dọn dữ liệu thử nghiệm.** Nó có thể tác động đến rất nhiều entry trong vùng được repository quản lý, và LDAP server có thể không cho xóa entry không rỗng.
+**Do not use `repository.deleteAll()` as a test cleanup operation.** It can affect a large number of entries within the scope managed by the repository, and the LDAP server may reject deleting non-leaf entries.
 
-## 8. Truy vấn: method name, `LdapQuery` và `@Query`
+## 8. Querying: Method Names, `LdapQuery`, and `@Query`
 
-Repository LDAP có nhiều cấp diễn đạt query. Chọn cấp đơn giản nhất nhưng vẫn minh bạch về filter/base/scope.
+LDAP repositories offer several levels of query expressiveness. Choose the simplest level that still keeps filter/base/scope transparent.
 
-### 8.1. Derived query
+### 8.1. Derived queries
 
 ~~~java
 List<PersonEntry> findByUid(String uid);
@@ -436,11 +436,11 @@ List<PersonEntry> findByUid(String uid);
 List<PersonEntry> findByCommonName(String commonName);
 ~~~
 
-Spring Data phân tích tên phương thức và tạo truy vấn theo thuộc tính đã ánh xạ. Với các operator như `And`, `Or`, `StartingWith` hoặc `Containing`, chỉ dùng những từ khóa được hỗ trợ bởi phiên bản đang dùng và kiểm thử filter thực tế trên directory.
+Spring Data parses the method name and builds a query against the mapped properties. For operators such as `And`, `Or`, `StartingWith`, or `Containing`, only use keywords supported by your version and test the actual filter against the directory.
 
-**Không nối input thẳng vào chuỗi filter**. Dữ liệu do người dùng đưa vào phải được escape theo quy tắc LDAP filter, không phải DN string.
+**Never concatenate raw input directly into a filter string.** User-supplied data must be escaped according to LDAP filter rules, not DN string rules.
 
-### 8.2. `LdapQueryBuilder` cho truy vấn linh hoạt
+### 8.2. `LdapQueryBuilder` for flexible queries
 
 ~~~java
 import java.util.List;
@@ -460,13 +460,13 @@ public List<PersonEntry> findByExactMail(String exactMail) {
 }
 ~~~
 
-Đây là một method đặt trong service có field `repository`; `.is(exactMail)` tìm **giá trị email chính xác**, không phải wildcard tìm mọi địa chỉ thuộc một domain. Khi cần tìm theo domain, phải xác định filter, wildcard và quy tắc escaping riêng.
+This is a method placed in a service that has a `repository` field; `.is(exactMail)` searches for an **exact email value**, not a wildcard matching all addresses in a domain. When domain-level matching is needed, define the filter, wildcard behavior, and escaping rules explicitly.
 
-`LdapRepository<T>` hỗ trợ `findAll(LdapQuery)` và `findOne(LdapQuery)`; interface `CrudRepository<T,Name>` chung **không** khai báo hai overload này.
+`LdapRepository<T>` supports `findAll(LdapQuery)` and `findOne(LdapQuery)`; the generic `CrudRepository<T,Name>` interface does **not** declare these two overloads.
 
-### 8.3. `@Query` khai báo filter tĩnh có tham số
+### 8.3. `@Query` for declaring static parameterized filters
 
-Khi filter phức tạp nhưng cố định, có thể dùng annotation repository:
+When a filter is complex yet fixed, you can use the repository annotation:
 
 ~~~java
 import java.util.List;
@@ -484,50 +484,50 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ~~~
 
-`?0` là tham số thứ nhất, được Spring Data LDAP bind/encode theo cơ chế query string của nó. Dùng `@Query` cho **filter tĩnh**; không để caller gửi nguyên chuỗi filter chưa kiểm soát qua HTTP API.
+`?0` is the first parameter, which Spring Data LDAP binds/encodes according to its query string mechanism. Use `@Query` for **static filters**; never allow callers to submit arbitrary unvalidated filter strings through an HTTP API.
 
-**Cẩn trọng với SpEL trong `@Query`:** tài liệu Spring Data LDAP cảnh báo các biểu thức giá trị có thể **không tự được escape như parameter thông thường**. Nếu dùng SpEL cho dữ liệu người dùng, phải đánh giá và escape đúng theo ngữ cảnh. Trong phần lớn service CRUD, ưu tiên builder hoặc query parameter chuẩn để tránh LDAP filter injection.
+**Be careful with SpEL in `@Query`:** the Spring Data LDAP documentation warns that value expressions may **not be automatically escaped like regular parameters**. If SpEL is used with user input, it must be evaluated and escaped appropriately for the context. For most CRUD services, prefer the builder or standard query parameters to avoid LDAP filter injection.
 
-### Ba cách tìm không giống nhau
+### Three lookup approaches are not equivalent
 
-| Cách | Đặc điểm | Khi dùng |
+| Approach | Characteristics | When to use |
 | --- | --- | --- |
-| `repository.findById(Name)` | Tra cứu **DN cụ thể** | Biết tên/vị trí entry |
-| `repository.findByUid(String)` | Search theo attribute `uid` | Chỉ biết UID hoặc có thể nhiều OU |
-| `repository.findAll(LdapQuery)` | Query tường minh có filter và base | Bộ lọc động có kiểm soát |
-| `LdapTemplate.search(...)` | Cấu hình search controls, mapper, processor | Truy vấn/controls nâng cao |
-## 9. `save(...)` không phải một lệnh SQL UPSERT
+| `repository.findById(Name)` | Looks up a **specific DN** | When the entry's name/location is known |
+| `repository.findByUid(String)` | Searches by the `uid` attribute | When only the UID is known or multiple OUs may exist |
+| `repository.findAll(LdapQuery)` | Explicit query with filter and base | Controlled dynamic filters |
+| `LdapTemplate.search(...)` | Configures search controls, mapper, processor | Advanced queries/controls |
+## 9. `save(...)` Is Not a SQL UPSERT Statement
 
-Từ góc nhìn ứng dụng, `repository.save(person)` rất ngắn. Nhưng cách ánh xạ nó sang LDAP **phụ thuộc trạng thái entity**:
+From the application's perspective, `repository.save(person)` is very concise. However, how it maps to LDAP **depends on the entity's state**:
 
 ~~~mermaid
 flowchart TD
-    A["repository.save(entity)"] --> B{"Entity được xác định mới?"}
-    B -->|Có| C["ODM tính DN từ @DnAttribute nếu cần"]
+    A["repository.save(entity)"] --> B{"Is entity detected as new?"}
+    B -->|Yes| C["ODM computes DN from @DnAttribute if needed"]
     C --> D["LDAP Add/create"]
-    B -->|Không| E["ODM update theo DN/entity"]
-    D --> F{"Schema / ACL / DN hợp lệ?"}
+    B -->|No| E["ODM updates by DN/entity"]
+    D --> F{"Schema / ACL / DN valid?"}
     E --> F
-    F -->|Có| G["Trả entity"]
-    F -->|Không| H["Exception / lỗi LDAP"]
+    F -->|Yes| G["Return entity"]
+    F -->|No| H["Exception / LDAP error"]
 ~~~
 
-Ở implementation repository thông dụng, cách phát hiện “mới” có thể dựa trên việc `@Id` đã có giá trị hay chưa; một entity thực hiện giao diện quản lý trạng thái riêng cũng có thể ảnh hưởng đường xử lý. Vì vậy phải **kiểm tra hành vi ở phiên bản Spring Data LDAP của dự án** và kiểm thử thao tác ghi thực.
+In common repository implementations, "new" detection may be based on whether `@Id` already has a value; an entity implementing a custom state-management interface can also affect the execution path. Therefore, you must **verify the behavior in your project's Spring Data LDAP version** and test actual write operations.
 
-| Trạng thái | Kỳ vọng cần kiểm chứng |
+| State | Expectation to Verify |
 | --- | --- |
-| Entity mới: `dn=null`, `uid` có giá trị và `@DnAttribute(index=0)` đúng | ODM tính DN; đường tạo entry được thực hiện |
-| Entity mới nhưng service **gán DN ngay từ đầu** | Repository có thể nhận diện là entity cũ; không mặc định lệnh Add |
-| Entity đã đọc từ repository: `dn != null` | Save thường đi theo đường cập nhật |
-| DN đích đã được người khác tạo | LDAP Add có thể trả `entryAlreadyExists (68)` |
-| DN đích bị xóa trước khi update | LDAP Modify/Update có thể trả `noSuchObject (32)` |
-| Network timeout trong lúc ghi | Không biết chắc server đã xử lý hay chưa |
+| New entity: `dn=null`, `uid` populated, and `@DnAttribute(index=0)` valid | ODM computes DN; the entry creation path is executed |
+| New entity, but the service **assigns DN upfront** | The repository may treat it as an existing entity; Add is not guaranteed |
+| Entity read from the repository: `dn != null` | Save typically takes the update path |
+| Target DN was already created by someone else | LDAP Add may return `entryAlreadyExists (68)` |
+| Target DN was deleted before update | LDAP Modify/Update may return `noSuchObject (32)` |
+| Network timeout during write | Uncertain whether the server processed the write |
 
-**Bài học:** `save(...)` là **abstraction CRUD**, không phải cam kết “nếu chưa có thì thêm, nếu có thì cập nhật” nguyên tử theo mọi tình huống. Một request chỉ muốn tạo tài khoản phải xử lý xung đột DN có chủ đích; không âm thầm ghi đè dữ liệu tồn tại khi save thất bại.
+**Takeaway:** `save(...)` is a **CRUD abstraction**, not an atomic "insert if absent, update if present" guarantee in all scenarios. A request whose sole purpose is creating an account must handle DN conflicts intentionally and never silently overwrite existing data when a save fails.
 
-### Cập nhật một thuộc tính thông thường
+### Updating a regular attribute
 
-Ví dụ:
+Example:
 
 ~~~java
 import javax.naming.Name;
@@ -551,19 +551,19 @@ public void updateEmail(Name dn, String newEmail) {
 }
 ~~~
 
-Đây là phương thức mẫu đặt trong service có field `repository`. Với entry đã đọc, `@Id` đã được ánh xạ. Dù vậy, ODM update có thể chịu ảnh hưởng mapping fields và schema, nên khi có attribute do nhiều hệ thống cùng quản lý, cần kiểm thử liệu thao tác cập nhật có giữ nguyên dữ liệu không thuộc trách nhiệm ứng dụng hay không.
+This is a sample method placed in a service with a `repository` field. For an entry that was read from the directory, `@Id` is already populated. Even so, an ODM update can be affected by mapped fields and schema, so when attributes are co-managed by multiple systems, test whether the update preserves data outside the application's responsibility.
 
-Nếu chỉ muốn thêm **một** giá trị điện thoại, đặt lại toàn bộ array trên entity rồi save có thể nguy hiểm. Cách biểu diễn một lệnh LDAP Modify rõ ràng hơn được nêu ở phần sau.
+If you only want to add **one** phone number value, replacing the entire array on the entity and calling save can be dangerous. A clearer way to express an LDAP Modify operation is shown in the next section.
 
-### Tránh đổi UID/DN bằng một setter đơn giản
+### Avoid changing UID/DN with a simple setter
 
-Nếu `uid` được đánh dấu `@DnAttribute(index=0)`, thay `person.setUid("an2")` trên entity có thể làm DN được tính khác DN đang lưu trong `@Id`. Trong ODM, cập nhật một field tham gia DN có thể dẫn tới hành vi move/recreate tùy thư viện và cách mapping; không coi đó là một Modify attribute vô hại.
+If `uid` is annotated with `@DnAttribute(index=0)`, calling `person.setUid("an2")` on the entity can cause the computed DN to differ from the DN stored in `@Id`. In ODM, updating a field that participates in the DN can trigger move/recreate behavior depending on the library and mapping; do not treat it as a harmless attribute modification.
 
-Đổi username, RDN hoặc OU cần quy trình riêng: kiểm tra DN mới chưa trùng, phân quyền ở OU cũ/mới, schema, tham chiếu nhóm, chính sách `deleteOldRDN` và trạng thái khi lỗi giữa chừng. Dùng Core `LdapTemplate.rename(oldDn,newDn)` hoặc API phù hợp đã được kiểm thử khi nghiệp vụ thực sự muốn rename/move.
+Changing a username, RDN, or OU requires a dedicated workflow: verifying the new DN is not taken, checking permissions on the old/new OUs, schema, group references, `deleteOldRDN` policy, and handling partial failures. Use Core `LdapTemplate.rename(oldDn,newDn)` or an appropriate tested API when the business logic genuinely requires a rename/move.
 
-## 10. Khi cần chi tiết LDAP: dùng Core bổ sung cho repository
+## 10. When LDAP Details Matter: Complement Repositories with Core
 
-Giả sử một nhóm có thuộc tính đa trị:
+Suppose a group has a multi-valued attribute:
 
 ~~~ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -574,7 +574,7 @@ member: uid=an,ou=people,dc=example,dc=org
 member: uid=binh,ou=people,dc=example,dc=org
 ~~~
 
-Ứng dụng muốn thêm Chi vào nhóm, **không được xóa** An và Bình. Trong trường hợp đó, gửi LDAP Modify để **ADD đúng một giá trị** có ngữ nghĩa rõ ràng hơn thay toàn bộ `member` bằng một danh sách cũ.
+The application wants to add Chi to the group **without removing** An and Binh. In that case, sending an LDAP Modify to **ADD a single value** has much clearer semantics than replacing the entire `member` attribute from an old list.
 
 ~~~java
 import javax.naming.Name;
@@ -598,12 +598,12 @@ public class GroupMemberWriter {
             throw new IllegalArgumentException("Invalid identifier");
         }
 
-        // DN entry cần sửa: tương đối với ContextSource.base.
+        // Entry DN to modify: relative to ContextSource.base.
         Name groupDn = LdapNameBuilder.newInstance("ou=groups")
                 .add("cn", groupCn)
                 .build();
 
-        // Giá trị của thuộc tính member: DN đầy đủ trên server.
+        // Value of the member attribute: full DN on the server.
         Name memberDn = LdapNameBuilder.newInstance(
                         "ou=people,dc=example,dc=org")
                 .add("uid", personUid)
@@ -620,16 +620,16 @@ public class GroupMemberWriter {
 }
 ~~~
 
-**Khác biệt quan trọng:**
+**Key differences:**
 
-- Repository phù hợp để tìm entity `PersonEntry` theo DN hoặc thuộc tính.
-- Core có thể gửi đúng lệnh **ADD một giá trị** `member`.
-- Lệnh MODIFY trên server **không phải** `repository.save(group)` với tập `member` được thay toàn bộ.
-- Giá trị `member` là **DN đầy đủ** theo schema trong ví dụ; không được lẫn với `groupDn` tương đối khi `ContextSource.base` đã cấu hình.
-- Cần kiểm tra **quyền nghiệp vụ** của caller, ACL LDAP, người dùng đích có hợp lệ không và điều kiện `groupOfNames` không cho phép thiếu giá trị `member` bắt buộc.
-- Trong đa môi trường, không hardcode suffix `dc=example,dc=org` cho thành viên. Lấy naming context từ cấu hình được quản trị.
+- The repository is well suited for looking up `PersonEntry` entities by DN or attribute.
+- Core can send an exact **ADD single value** operation for `member`.
+- A server MODIFY command is **not** `repository.save(group)` overwriting the whole `member` set.
+- The `member` value is a **full DN** according to the schema in this example; do not confuse it with the relative `groupDn` when `ContextSource.base` is configured.
+- You must verify **business permissions** of the caller, LDAP ACLs, whether the target user is valid, and the `groupOfNames` constraint that forbids missing the required `member` attribute.
+- Across multiple environments, do not hardcode the `dc=example,dc=org` suffix for members. Obtain the naming context from managed configuration.
 
-Đây là trường hợp hai lớp công nghệ **hợp tác**, không phải mâu thuẫn. Một service có thể inject cả `PersonRepository` và `LdapTemplate`:
+This is an example of the two technology layers **cooperating**, not conflicting. A single service can inject both `PersonRepository` and `LdapTemplate`:
 
 ~~~java
 @Service
@@ -644,33 +644,33 @@ public class DirectoryAccessService {
         this.ldapTemplate = ldapTemplate;
     }
 
-    // Dùng people để tra cứu ODM.
-    // Dùng ldapTemplate cho các operation LDAP cần kiểm soát chi tiết.
+    // Use people for ODM lookups.
+    // Use ldapTemplate for LDAP operations requiring fine-grained control.
 }
 ~~~
 
-## 11. Paging và sorting: giới hạn rõ ràng của LDAP Repository
+## 11. Paging and Sorting: A Clear Limitation of LDAP Repositories
 
-Trong Spring Data JPA, nhiều người quen:
+In Spring Data JPA, many developers are accustomed to:
 
 ~~~java
-// Ví dụ kỳ vọng SAI cho Spring Data LDAP Repository:
+// Example of INCORRECT expectations for Spring Data LDAP Repository:
 //
 // Page<PersonEntry> findAll(Pageable pageable);
 // List<PersonEntry> findAll(Sort sort);
 ~~~
 
-Theo tài liệu chính thức của Spring LDAP, abstraction **LDAP Repository không hỗ trợ paging và sorting** như các store khác. Không thêm `PagingAndSortingRepository` rồi giả định Spring Data LDAP tự gửi LDAP Paged Results và Server-Side Sort.
+According to the official Spring LDAP documentation, the **LDAP Repository abstraction does not support paging and sorting** like other stores. Do not add `PagingAndSortingRepository` and assume Spring Data LDAP automatically sends LDAP Paged Results and Server-Side Sort controls.
 
-Các cơ chế LDAP thực tế là:
+The actual LDAP mechanisms are:
 
-| Cơ chế LDAP | OID | Mục đích |
+| LDAP Mechanism | OID | Purpose |
 | --- | --- | --- |
-| Simple Paged Results, RFC 2696 | `1.2.840.113556.1.4.319` | Duyệt tuần tự nhiều trang bằng cookie |
-| Server-Side Sort, RFC 2891 (request) | `1.2.840.113556.1.4.473` | Server sắp xếp tập kết quả |
-| Virtual List View (VLV, request) | `2.16.840.1.113730.3.4.9` | Chọn cửa sổ theo vị trí trong tập đã sort, nếu server hỗ trợ |
+| Simple Paged Results, RFC 2696 | `1.2.840.113556.1.4.319` | Sequentially iterate through pages using a cookie |
+| Server-Side Sort, RFC 2891 (request) | `1.2.840.113556.1.4.473` | Have the server sort the result set |
+| Virtual List View (VLV, request) | `2.16.840.1.113730.3.4.9` | Select a window by position in a sorted result set, if supported by the server |
 
-Muốn sử dụng chúng, xem các processor tương ứng trong **Spring LDAP Core** như:
+To use them, inspect the corresponding processors in **Spring LDAP Core**, such as:
 
 ~~~java
 org.springframework.ldap.control.PagedResultsDirContextProcessor
@@ -678,57 +678,57 @@ org.springframework.ldap.control.SortControlDirContextProcessor
 org.springframework.ldap.control.VirtualListViewControlAggregateDirContextProcessor
 ~~~
 
-Ở phiên bản Spring LDAP mới hơn, có các lớp `ControlExchangeDirContextProcessor` thay thế một số API cũ; cần kiểm tra version để chọn class đúng. Dùng `LdapTemplate.search(...)` với `DirContextProcessor` và kiểm tra **response control**, không chỉ xem danh sách kết quả.
+In newer Spring LDAP versions, `ControlExchangeDirContextProcessor` classes replace some older APIs; check your version to choose the right classes. Use `LdapTemplate.search(...)` with a `DirContextProcessor` and inspect the **response control**, not just the returned list.
 
-### Cookie paging không tự đảm bảo snapshot
+### Paging cookies do not guarantee snapshots
 
-Khi ứng dụng đọc trang 1 rồi trang 2, một entry có thể được thêm, xóa hoặc đổi sort key giữa hai request. **RFC 2696 không mặc định cung cấp snapshot bất biến**, nên có thể thấy ID trùng hoặc thiếu. Khi test đồng bộ cần xác định ID ổn định, trạng thái tập dữ liệu và chính sách reconciliation.
+While an application reads page 1 and then page 2, entries may be added, deleted, or have their sort key modified between requests. **RFC 2696 does not provide an immutable snapshot by default**, so duplicate or missing IDs can occur. When testing synchronization, define stable IDs, dataset state, and reconciliation policies.
 
-Một số triển khai paging qua Spring LDAP còn yêu cầu giữ **cùng underlying LDAP connection** cho một chuỗi request. Thiết kế Core cần duy trì context tương ứng và xử lý timeout/cookie hết hạn; repository không tự giải quyết chuyện đó.
+Some Spring LDAP paging implementations also require keeping the **same underlying LDAP connection** across a sequence of requests. The Core design must maintain the corresponding context and handle timeouts/expired cookies; repositories do not solve this automatically.
 
-## 12. Repository query không thay thế search base, scope và LDAP filter
+## 12. Repository Queries Do Not Replace Search Base, Scope, and LDAP Filters
 
-Một repository method rất ngắn:
+A repository method can be very short:
 
 ~~~java
 List<PersonEntry> findByUid(String uid);
 ~~~
 
-Nhưng LDAP server vẫn thực hiện tìm kiếm theo:
+Yet the LDAP server still executes the search according to:
 
-- **Base:** nhánh được ORM/ODM/query xác định, kết hợp `ContextSource.base`.
-- **Scope:** chỉ entry base, một cấp hoặc cả subtree tùy cấu hình query/implementation.
-- **Filter:** điều kiện `uid` và object class được mapping.
-- **Requested attributes:** dữ liệu mapper cần để dựng entity.
-- **ACL:** quyền của tài khoản bind quyết định entry và attribute có thể đọc.
-- **Schema/matching rules:** quyết định giá trị có khớp hay không.
+- **Base:** the branch determined by ORM/ODM/query, combined with `ContextSource.base`.
+- **Scope:** base entry only, one level, or entire subtree depending on the query/implementation configuration.
+- **Filter:** the `uid` condition and mapped object classes.
+- **Requested attributes:** the data the mapper needs to construct the entity.
+- **ACLs:** the bind account's permissions determine which entries and attributes can be read.
+- **Schema/matching rules:** determine whether values match.
 
-### Tránh nhầm tên property với attribute
+### Avoid confusing property names with attribute names
 
 ~~~java
 @Attribute(name = "cn")
 private String commonName;
 ~~~
 
-Với field này:
+With this field:
 
 ~~~java
 List<PersonEntry> findByCommonName(String name);
 ~~~
 
-Tên derived query là **`CommonName`** từ Java field; mapping LDAP chỉ ra rằng attribute tương ứng là `cn`. Không viết `findByCn(...)` nếu entity thực tế **không có** property `cn` và mong framework tự đoán tên attribute.
+The derived query name is **`CommonName`** from the Java field; the LDAP mapping indicates that the corresponding attribute is `cn`. Do not write `findByCn(...)` if the entity does **not** actually have a `cn` property and expect the framework to guess the attribute name.
 
-### Tránh wildcard và SpEL không được kiểm soát
+### Avoid uncontrolled wildcards and SpEL
 
-Một endpoint search không nên nhận chuỗi raw:
+A search endpoint should never accept raw string concatenation:
 
 ~~~java
-// Không làm:
+// Do not do this:
 String filter = "(uid=" + input + ")";
 ldapTemplate.search(..., filter, ...);
 ~~~
 
-Filter có cú pháp riêng; các ký tự `*`, `(`, `)`, `\` và NUL trong giá trị cần escape đúng theo RFC 4515. Với query động, dùng `LdapQueryBuilder`:
+Filters have their own syntax; characters such as `*`, `(`, `)`, `\`, and NUL inside values must be escaped according to RFC 4515. For dynamic queries, use `LdapQueryBuilder`:
 
 ~~~java
 LdapQuery query = LdapQueryBuilder.query()
@@ -737,82 +737,82 @@ LdapQuery query = LdapQueryBuilder.query()
 List<PersonEntry> results = repository.findAll(query);
 ~~~
 
-Đây là **escaping cho filter**, không phải escaping của DN. Nếu dựng DN từ input, dùng `LdapNameBuilder`. Cả hai loại escaping đều không thay cho kiểm tra caller có quyền truy cập hoặc đổi dữ liệu.
+This is **escaping for filters**, not DN escaping. When constructing a DN from input, use `LdapNameBuilder`. Neither form of escaping replaces verifying that the caller is authorized to access or modify the data.
 
-## 13. Giới hạn ORM: schema, ACL, transaction và referential integrity
+## 13. ORM Limits: Schema, ACLs, Transactions, and Referential Integrity
 
-Repository abstraction làm code Java ngắn hơn nhưng **không làm LDAP trở thành relational database**.
+The repository abstraction makes Java code shorter, but it **does not turn LDAP into a relational database**.
 
-| Chủ đề | Ràng buộc khi dùng LDAP Repository |
+| Topic | Constraints When Using LDAP Repositories |
 | --- | --- |
-| Object class và MUST/MAY | LDAP server từ chối entry thiếu `cn`/`sn` hoặc attribute không hợp schema |
-| DN unique | DN đích phải chưa được dùng nếu thao tác là Add |
-| UID unique toàn tổ chức | Không tự được bảo đảm nếu nhiều OU dùng chung UID |
-| Referential integrity | Nhóm có `member` là DN; rename người dùng không luôn tự cập nhật nhóm |
-| Transaction đa entry | Một chuỗi `save`/`delete` không tự rollback giống JPA transaction |
-| Optimistic locking/version | Không giả định có `@Version` semantics như JPA |
-| Lazy loading/relations | Không tự có một graph ORM với cascade kiểu SQL |
-| Multi-valued attributes | Không phải một cột String; thay tập giá trị có thể xóa giá trị khác |
-| Server controls | VLV/SSS/paging không phải phương thức repository chuẩn |
-| Exception mapping | Spring LDAP có các exception được chuyển từ JNDI/LDAP result codes |
-| Tính nhất quán đồng thời | Search trước rồi save không loại bỏ TOCTOU, timeout có thể để lại kết quả chưa rõ |
+| Object classes and MUST/MAY | The LDAP server rejects entries missing `cn`/`sn` or containing attributes disallowed by schema |
+| Unique DN | The target DN must not already exist when performing an Add |
+| Organization-wide unique UID | Not guaranteed automatically if multiple OUs share UIDs |
+| Referential integrity | Groups hold `member` as DNs; renaming a user does not always update groups automatically |
+| Multi-entry transactions | A sequence of `save`/`delete` calls does not roll back like a JPA transaction |
+| Optimistic locking/versioning | Do not assume JPA-style `@Version` semantics |
+| Lazy loading/relations | No automatic SQL-style ORM object graph with cascades |
+| Multi-valued attributes | Not a single String column; replacing the value set can wipe out other values |
+| Server controls | VLV/SSS/paging are not standard repository methods |
+| Exception mapping | Spring LDAP provides exceptions translated from JNDI/LDAP result codes |
+| Concurrent consistency | Searching before saving does not eliminate TOCTOU; timeouts can leave an unknown outcome |
 
-**Ví dụ race:** hai request đều kiểm tra `existsById(dn)==false`, rồi cùng tạo. Không có bảo đảm cả hai sẽ thành công vì LDAP Add trên DN chỉ tạo được một entry. Do đó **phải bắt conflict tại thao tác ghi**, không coi `existsById` là khóa.
+**Race condition example:** two requests both check `existsById(dn)==false`, and then both attempt to create the entry. There is no guarantee both will succeed because LDAP Add on a DN can only create one entry. Therefore, you **must catch conflicts at the write operation** rather than treating `existsById` as a lock.
 
-### Không gọi `deleteAll()` tùy tiện
+### Never call `deleteAll()` carelessly
 
-LDAP là thư mục vận hành nhiều hệ thống khác nhau. Xóa toàn bộ entry trong phạm vi repository có thể ảnh hưởng đăng nhập, nhóm và tích hợp. Những API như `deleteAll` là **lệnh ghi nguy hiểm trong production**; cần giới hạn quyền tài khoản, áp dụng kiểm tra nghiệp vụ và chỉ xóa các DN đã được phê duyệt.
+LDAP is an operational directory shared across multiple systems. Deleting all entries within a repository's scope can break logins, groups, and integrations. APIs like `deleteAll` are **dangerous write commands in production**; restrict account privileges, enforce business checks, and only delete approved DNs.
 
-## 14. Bảo mật: kết nối, quyền và dữ liệu cần bảo vệ
+## 14. Security: Connections, Permissions, and Data Protection
 
-Một cấu hình repository hoạt động không chứng minh nó an toàn. Cần đồng thời kiểm tra:
+A working repository configuration does not prove it is secure. Simultaneously verify:
 
-1. **LDAPS hoặc StartTLS**: xác thực certificate chain, hostname, CA; không tắt TLS verification để chạy được môi trường thử.
-2. **Bind DN và secret**: ứng dụng kết nối bằng danh tính dịch vụ được cấp đúng quyền. Không hardcode mật khẩu, không in secret vào log.
-3. **LDAP ACL**: tài khoản chỉ đọc không có quyền add/modify/delete; tài khoản cập nhật chỉ được ghi trong nhánh nghiệp vụ.
-4. **Quyền người gọi**: controller/service phải xác minh ai được đọc/sửa UID nào; không chỉ tin rằng repository có thể truy cập.
-5. **DN scope**: không cho request đưa raw DN bất kỳ dẫn tới sửa service account hoặc OU ngoài phạm vi.
-6. **Filter an toàn**: dùng builder/bound parameter, không nối chuỗi filter từ input.
-7. **Giới hạn search**: tránh gọi `findAll()` không điều kiện trên directory lớn; giới hạn base, filter, time/size theo nhu cầu.
-8. **Bảo vệ dữ liệu**: không log toàn bộ entity chứa email, phone hoặc DN nhạy cảm ở mọi lỗi.
-9. **Pooling**: kiểm tra life cycle và không trộn identity của các user khi dùng kết nối có trạng thái.
-10. **Rotate secret**: xác minh cách context source và pool nhận credential mới.
+1. **LDAPS or StartTLS**: validate the certificate chain, hostname, and CA; never disable TLS verification just to get a test environment running.
+2. **Bind DN and secret**: the application connects using a service identity granted least-privilege permissions. Never hardcode passwords or print secrets to logs.
+3. **LDAP ACLs**: read-only accounts must not have add/modify/delete rights; updater accounts should only write within their business branch.
+4. **Caller authorization**: controllers/services must verify who is allowed to read or modify which UID; do not trust that the repository alone restricts access.
+5. **DN scope**: do not allow requests to supply arbitrary raw DNs that could modify service accounts or out-of-scope OUs.
+6. **Safe filters**: use builders/bound parameters; never concatenate input into filter strings.
+7. **Search limits**: avoid calling unbounded `findAll()` on large directories; restrict base, filter, and time/size limits as needed.
+8. **Data protection**: do not log entire entities containing emails, phone numbers, or sensitive DNs on every error.
+9. **Pooling**: check connection lifecycle and avoid mixing user identities on stateful connections.
+10. **Secret rotation**: verify how the context source and pool pick up rotated credentials.
 
-### Cẩn thận với user enumeration
+### Beware of user enumeration
 
-Nếu API trả chi tiết “UID an đã tồn tại” cho mọi người gọi, nó có thể giúp đối tượng không được phép dò tài khoản. Đôi khi cần thông báo chung phù hợp chính sách, dù nội bộ phân biệt `entryAlreadyExists` với `noSuchObject` hoặc thiếu quyền.
+If an API returns details like "UID an already exists" to every caller, it can help unauthorized actors probe for accounts. Sometimes a generic response is required by policy, even if the server internally distinguishes `entryAlreadyExists` from `noSuchObject` or insufficient permissions.
 
-## 15. Phân loại lỗi thay vì trả một trạng thái chung
+## 15. Classify Errors Instead of Returning One Generic Status
 
-| Lỗi/sự cố | Mã LDAP điển hình | Ý nghĩa cho service |
+| Error / Incident | Typical LDAP Code | Meaning for the Service |
 | --- | --- | --- |
-| DN đã tồn tại khi tạo | `entryAlreadyExists (68)` | Conflict, không tự overwrite |
-| DN không có khi update/lookup | `noSuchObject (32)` | Not found hoặc concurrent deletion |
-| Thiếu quyền | `insufficientAccessRights (50)` | Chặn thao tác, điều tra ACL |
-| Sai object class/MUST | `objectClassViolation (65)` | Sửa mapping và schema |
-| Sai attribute syntax | `invalidAttributeSyntax (21)` | Kiểm tra validation |
-| Constraint violation | `constraintViolation (19)` | Kiểm tra SINGLE-VALUE, policy |
-| Bind credential sai | `invalidCredentials (49)` | Kiểm tra secret và danh tính kết nối |
-| Connection/TLS timeout | Không có phản hồi chắc chắn | Có thể ghi đã xảy ra; xác minh trước retry |
-| Query trả hơn một entry khi đòi đúng một | Spring `IncorrectResultSizeDataAccessException` | Xác định uniqueness/scope, không tự lấy phần tử đầu |
-| Server hết thời gian hoặc vượt giới hạn | `timeLimitExceeded (3)`, `adminLimitExceeded (11)` | Giảm base/filter hoặc đổi chiến lược truy vấn |
+| DN already exists on create | `entryAlreadyExists (68)` | Conflict; do not silently overwrite |
+| DN missing on update/lookup | `noSuchObject (32)` | Not found or concurrent deletion |
+| Insufficient permissions | `insufficientAccessRights (50)` | Block the operation, investigate ACLs |
+| Invalid object class/MUST | `objectClassViolation (65)` | Fix mapping and schema |
+| Invalid attribute syntax | `invalidAttributeSyntax (21)` | Check validation |
+| Constraint violation | `constraintViolation (19)` | Check SINGLE-VALUE or directory policies |
+| Invalid bind credentials | `invalidCredentials (49)` | Check secret and connection identity |
+| Connection/TLS timeout | No certain response | The write may have occurred; verify before retrying |
+| Query returns more than one entry when expecting one | Spring `IncorrectResultSizeDataAccessException` | Enforce uniqueness/scope; do not silently pick the first element |
+| Server timeout or limit exceeded | `timeLimitExceeded (3)`, `adminLimitExceeded (11)` | Narrow base/filter or change query strategy |
 
-Ví dụ một service không nên làm:
+Example of what a service should NOT do:
 
 ~~~java
 try {
     return repository.save(person);
 } catch (Exception ex) {
-    // SAI: timeout, ACL, schema và duplicate bị che chung.
+    // WRONG: timeout, ACL, schema, and duplicate errors are masked together.
     throw new IllegalStateException("User already exists");
 }
 ~~~
 
-Cần bắt những exception cụ thể phù hợp phiên bản Spring LDAP và hợp đồng nghiệp vụ. Với lỗi ghi sau timeout, kết quả có thể **không xác định**: server có thể đã ghi dù client không nhận được response. Không retry mù rồi coi lỗi trùng DN ở lần sau là chứng minh lần đầu thất bại.
+Catch specific exceptions matching your Spring LDAP version and business contract. For a write error after a timeout, the outcome can be **indeterminate**: the server may have completed the write even though the client never received the response. Do not blindly retry and treat a subsequent duplicate-DN error as proof that the first attempt failed.
 
-## 16. Unit test: kiểm tra logic service, không giả định đã test LDAP
+## 16. Unit Testing: Verify Service Logic, Not LDAP Itself
 
-Unit test có thể dùng Mockito để kiểm tra service dựng đúng DN và gọi repository với input hợp lệ.
+Unit tests can use Mockito to verify that the service constructs the proper DN and calls the repository with valid inputs.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -884,33 +884,33 @@ class PersonDirectoryServiceTest {
 }
 ~~~
 
-**Giới hạn của mock:** Mockito chỉ xác minh code của service. Nó **không** tạo proxy repository, phân tích derived query, ánh xạ ODM, xử lý TLS, kiểm tra schema hoặc LDAP ACL. Đặc biệt, test `dn=null` trước `save` **không chứng minh** ODM sẽ tính đúng DN trên server.
+**Limitations of mocks:** Mockito only verifies service code. It does **not** create the repository proxy, parse derived queries, run ODM mapping, handle TLS, check schema, or enforce LDAP ACLs. In particular, testing `dn=null` before `save` **does not prove** ODM will compute the right DN against the server.
 
-Muốn kiểm tra cơ chế thực sự của repository, dùng integration test với Spring context và LDAP test server phù hợp.
+To test actual repository mechanics, use integration tests with a Spring context and a suitable LDAP test server.
 
-## 17. Integration test: đối chiếu Repository với Core
+## 17. Integration Testing: Cross-Checking Repository Against Core
 
-Dùng một LDAP server lab với namespace đã được cấp, ví dụ:
+Use a lab LDAP server with an assigned namespace, for example:
 
 ~~~text
 ContextSource.base = dc=lab,dc=example,dc=org
 OU                  = ou=people
-Tài khoản test      = cn=app-writer,ou=services,dc=lab,dc=example,dc=org
-DN entry test       = uid=lab-001,ou=people,dc=lab,dc=example,dc=org
+Test account        = cn=app-writer,ou=services,dc=lab,dc=example,dc=org
+Test entry DN       = uid=lab-001,ou=people,dc=lab,dc=example,dc=org
 ~~~
 
-Server lab cần schema phù hợp `inetOrgPerson`, kết nối LDAPS/StartTLS tin cậy và quyền create/read/update/delete chỉ trong OU lab. Không ghi vào directory sản xuất.
+The lab server needs a schema supporting `inetOrgPerson`, trusted LDAPS/StartTLS connectivity, and create/read/update/delete permissions scoped only to the lab OU. Never write to a production directory.
 
-### Kịch bản A — tạo entity, đọc lại theo DN
+### Scenario A — Create an entity, read it back by DN
 
-1. Tạo `PersonEntry` mới với `dn=null`, `uid="lab-" + randomId`, `cn` và `sn` hợp lệ.
-2. Gọi `repository.save(person)` trong Spring context thật.
-3. Xác nhận `person.getDn()` được tính theo `uid=...,ou=people`.
-4. Gọi `repository.findById(person.getDn())` để đọc lại.
-5. Dùng `LdapTemplate.lookupContext(person.getDn())` để đối chiếu `uid`, `cn`, `sn` và DN từ Core.
-6. Chỉ xóa entry test do chính test tạo, bảo đảm cleanup dùng DN hiện hành.
+1. Create a new `PersonEntry` with `dn=null`, `uid="lab-" + randomId`, and valid `cn` and `sn`.
+2. Call `repository.save(person)` inside a real Spring context.
+3. Verify `person.getDn()` is computed as `uid=...,ou=people`.
+4. Call `repository.findById(person.getDn())` to read it back.
+5. Use `LdapTemplate.lookupContext(person.getDn())` to cross-check `uid`, `cn`, `sn`, and DN from Core.
+6. Delete only the test entry created by the test itself, ensuring cleanup uses the current DN.
 
-Ví dụ khung integration test (chỉ chạy khi đã cấu hình LDAP lab):
+Example integration test skeleton (run only when a lab LDAP server is configured):
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -964,41 +964,41 @@ class PersonRepositoryIntegrationTest {
 }
 ~~~
 
-Đây là **khung minh họa**: chỉ dùng trên directory lab, phải chắc OU được cấp và lệnh cleanup chỉ tác động đúng entry test. Khi `save` thành công nhưng trả về lỗi sau khi server đã ghi, một cleanup chỉ dựa vào `createdDn != null` có thể chưa đủ; test hạ tầng thực cần cơ chế đối chiếu UID/định danh và dọn dữ liệu chưa chắc kết quả.
+This is an **illustrative skeleton**: use it only against a lab directory, verify the assigned OU, and ensure cleanup only affects the test entry. When `save` succeeds on the server but returns an error afterward, cleanup relying solely on `createdDn != null` may not suffice; real infrastructure tests need UID/identifier matching to clean up uncertain writes.
 
-### Kịch bản B — truy vấn theo attribute
+### Scenario B — Querying by attribute
 
-- Tạo hai entry có `cn` giống nhau nhưng UID khác nhau.
-- Gọi `repository.findByCommonName(...)` và xác nhận trả cả hai.
-- Gọi `findById(dn)` để đối chiếu rằng mỗi entry có DN riêng.
-- Với input chứa dấu `*`/`(`/`)`, kiểm tra filter builder/binding không thay đổi ý nghĩa tìm kiếm.
+- Create two entries with the same `cn` but different UIDs.
+- Call `repository.findByCommonName(...)` and verify both are returned.
+- Call `findById(dn)` to verify each entry has its own distinct DN.
+- With inputs containing `*`/`(`/`)`, verify that the filter builder/binding does not alter the search semantics.
 
-### Kịch bản C — xác nhận lỗi
+### Scenario C — Error verification
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Thử tạo trùng DN | Conflict phù hợp, không tự overwrite |
-| Account read-only gọi `save` | LDAP ACL từ chối |
-| Thiếu `cn` hoặc `sn` | Server áp schema, operation lỗi |
-| Tìm UID trong nhiều OU | Không giả định một kết quả duy nhất |
-| Entity thiếu `@Id` đúng package | ODM/repository không hoạt động như mong muốn |
-| `@DnAttribute(index)` khai báo sai | DN tính sai hoặc mapping không hợp lệ |
-| Thay UID làm đổi RDN | Không coi là update attribute thông thường |
-| Request bị timeout sau gửi Add | Không retry vô điều kiện |
-| Gọi `findAll()` trên OU lớn | Đánh giá size/time/admin limit, không coi là paging |
+| Attempt to create a duplicate DN | Appropriate conflict, no silent overwrite |
+| Read-only account calls `save` | Rejected by LDAP ACL |
+| Missing `cn` or `sn` | Server enforces schema, operation fails |
+| Search UID across multiple OUs | Do not assume a single unique result |
+| Entity missing `@Id` from the right package | ODM/repository does not work as expected |
+| Misconfigured `@DnAttribute(index)` | Wrong computed DN or invalid mapping |
+| Changing UID alters RDN | Do not treat as a normal attribute update |
+| Request times out after sending Add | Do not retry unconditionally |
+| Calling `findAll()` on a large OU | Evaluate size/time/admin limits; do not treat as paging |
 
-### Kịch bản D — chứng minh Core có khả năng riêng
+### Scenario D — Proving Core's distinct capabilities
 
-1. Tạo entry nhóm trong OU lab có hai thành viên.
-2. Dùng `LdapTemplate.modifyAttributes(...)` gửi **ADD một** giá trị `member`.
-3. Đọc lại bằng Core, xác nhận cả hai giá trị cũ **và** giá trị mới còn tồn tại.
-4. Không dùng `repository.save(group)` để thay cả tập giá trị từ snapshot cũ khi chỉ muốn thêm một thành viên.
+1. Create a group entry in the lab OU with two members.
+2. Use `LdapTemplate.modifyAttributes(...)` to send **ADD one** `member` value.
+3. Read back via Core and confirm both existing values **and** the new value are present.
+4. Do not use `repository.save(group)` to overwrite the whole value set from a stale snapshot when you only want to add one member.
 
-**Phân biệt hai cấp test:** unit test kiểm tra đường gọi và validation; integration test kiểm tra ODM, repository proxy, kết nối LDAP, schema, ACL và kết quả thật trên server.
+**Distinguishing the two test levels:** unit tests verify call paths and validation; integration tests verify ODM, repository proxies, LDAP connectivity, schema, ACLs, and real server outcomes.
 
-## 18. Bài thực hành: chọn đúng tầng truy cập LDAP
+## 18. Practice Exercise: Choosing the Right LDAP Access Layer
 
-Giả sử ứng dụng quản lý nhân viên có `ContextSource.base=dc=example,dc=org`, entity `PersonEntry` và repository:
+Suppose an employee management application has `ContextSource.base=dc=example,dc=org`, entity `PersonEntry`, and repository:
 
 ~~~java
 public interface PersonRepository
@@ -1007,83 +1007,83 @@ public interface PersonRepository
 }
 ~~~
 
-### Câu hỏi
+### Questions
 
-1. `LdapRepository<PersonEntry, String>` có phải cách khai báo đúng không?
-2. Trong LDAP repository, `findById` nhận kiểu nào?
-3. Annotation `@Id` của entity cần thuộc package nào?
-4. Muốn tìm mọi entry có `uid=an`, dùng `findById("an")` hay `findByUid("an")`?
-5. Nếu cùng UID xuất hiện ở hai OU, `findByUid` có thể trả bao nhiêu entry?
-6. Entity mới có `@DnAttribute(index=0)` và `@Id=null`: `save` có thể làm gì?
-7. Vì sao gán DN ngay từ đầu rồi gọi `save` không được mặc định xem là Add?
-8. Muốn thêm một giá trị `member` vào nhóm mà không xóa thành viên khác, nên dùng API nào?
-9. Repository LDAP có hỗ trợ `Page<PersonEntry> findAll(Pageable)` như JPA không?
-10. `findAll(LdapQuery)` là API của `CrudRepository` chung hay `LdapRepository`?
-11. `@EnableLdapRepositories` có tự bảo đảm LDAP đã bật TLS và ACL hợp lệ không?
-12. Vì sao test Mockito thành công chưa chứng minh repository proxy và LDAP schema đúng?
+1. Is `LdapRepository<PersonEntry, String>` a valid declaration?
+2. In an LDAP repository, what type does `findById` accept?
+3. Which package must the entity's `@Id` annotation belong to?
+4. To find all entries with `uid=an`, should you use `findById("an")` or `findByUid("an")`?
+5. If the same UID appears in two OUs, how many entries can `findByUid` return?
+6. For a new entity with `@DnAttribute(index=0)` and `@Id=null`, what can `save` do?
+7. Why should assigning a DN upfront and calling `save` not be assumed to perform an Add?
+8. To add one `member` value to a group without removing other members, which API should you use?
+9. Do LDAP repositories support `Page<PersonEntry> findAll(Pageable)` like JPA?
+10. Is `findAll(LdapQuery)` an API of generic `CrudRepository` or `LdapRepository`?
+11. Does `@EnableLdapRepositories` automatically guarantee that LDAP has TLS enabled and valid ACLs?
+12. Why does a passing Mockito test not prove that the repository proxy and LDAP schema are correct?
 
-### Đáp án có giải thích
+### Answers with Explanations
 
-| Câu | Đáp án |
+| Question | Answer |
 | --- | --- |
-| 1 | Không; `LdapRepository` chỉ có một type parameter: `LdapRepository<PersonEntry>` |
-| 2 | `javax.naming.Name` — DN, không phải UID thuần |
+| 1 | No; `LdapRepository` has only one type parameter: `LdapRepository<PersonEntry>` |
+| 2 | `javax.naming.Name` — a DN, not a bare UID |
 | 3 | `org.springframework.ldap.odm.annotations.Id` |
-| 4 | `findByUid("an")` tìm theo attribute; `findById` cần DN |
-| 5 | Có thể nhiều entry nếu scope và chính sách server cho phép |
-| 6 | ODM có thể tính DN và repository đi theo đường tạo entry, nếu mapping hợp lệ |
-| 7 | Implementation thường dựa trạng thái ID/mới-cũ; một DN đã gán có thể khiến save chọn update |
-| 8 | `LdapTemplate.modifyAttributes(Name, ModificationItem[])` với `ADD_ATTRIBUTE` cho giá trị cụ thể |
-| 9 | Không theo abstraction Spring Data repository LDAP hiện hành; dùng LDAP controls qua Core |
-| 10 | Overload đặc thù của `LdapRepository<T>` |
-| 11 | Không; phải cấu hình `ContextSource`, TLS, secret, service bind, LDAP ACL và quyền caller |
-| 12 | Mock không chạy ODM mapping, query derivation, LDAP server, schema hoặc ACL |
+| 4 | `findByUid("an")` searches by attribute; `findById` requires a DN |
+| 5 | Possibly multiple entries if the scope and server policies allow it |
+| 6 | ODM can compute the DN and the repository takes the entry creation path, if the mapping is valid |
+| 7 | Implementations typically rely on ID/new-vs-existing state; a pre-populated DN can cause save to pick update |
+| 8 | `LdapTemplate.modifyAttributes(Name, ModificationItem[])` with `ADD_ATTRIBUTE` for the specific value |
+| 9 | Not through the current Spring Data LDAP repository abstraction; use LDAP controls via Core |
+| 10 | A specialized overload on `LdapRepository<T>` |
+| 11 | No; you must configure `ContextSource`, TLS, secrets, service bind, LDAP ACLs, and caller authorization |
+| 12 | Mocks do not execute ODM mapping, query derivation, the LDAP server, schema, or ACLs |
 
-### Bài tập lựa chọn kiến trúc
+### Architecture Selection Exercise
 
-Chọn **Repository**, **Core**, hoặc **kết hợp**:
+Choose **Repository**, **Core**, or **Combined**:
 
-| Yêu cầu | Hướng phù hợp |
+| Requirement | Appropriate Approach |
 | --- | --- |
-| Tra cứu một person theo DN cụ thể | Repository `findById` |
-| Tìm người có UID cho trước | Repository derived query hoặc `LdapQuery` |
-| Xây filter động theo nhiều tiêu chí | Repository `findAll(LdapQuery)` hoặc Core |
-| Thêm đúng một member DN vào nhóm | Core `modifyAttributes` với ADD một giá trị |
-| Search 100.000 entry theo trang và sort phía server | Core với Paged Results + Sort controls đã kiểm chứng |
-| Rename user từ OU A sang OU B | Core rename/move với schema/ACL và kế hoạch tham chiếu |
-| Đọc ODM entity rồi cập nhật email phổ biến | Repository `findById` + `save`, sau kiểm tra quyền |
-| Đảm bảo TLS, audit, phân quyền | Kiến trúc và cấu hình tổng thể; không một repository method nào tự thay thế được |
+| Look up a person by a specific DN | Repository `findById` |
+| Find people with a given UID | Repository derived query or `LdapQuery` |
+| Build a dynamic filter across multiple criteria | Repository `findAll(LdapQuery)` or Core |
+| Add a single member DN to a group | Core `modifyAttributes` with single-value ADD |
+| Search 100,000 entries with paging and server-side sorting | Core with verified Paged Results + Sort controls |
+| Rename a user from OU A to OU B | Core rename/move with schema/ACL checks and a reference update plan |
+| Read an ODM entity and update a standard email field | Repository `findById` + `save`, after authorization checks |
+| Ensure TLS, auditing, and authorization | Overall architecture and configuration; no single repository method replaces this |
 
-## 19. Checklist ứng dụng Repository vào sản phẩm
+## 19. Production Repository Checklist
 
-- [ ] Hiểu kiến trúc **Spring Data LDAP Repository → ODM/Core → ContextSource → LDAP server**.
-- [ ] Entity dùng `@Entry`, `org.springframework.ldap.odm.annotations.Id` với field kiểu `Name` và mapping attributes hợp lệ.
-- [ ] Interface khai báo **`LdapRepository<T>`** một type parameter, không dùng kiểu ID `String`.
-- [ ] Bật repository scanning bằng `@EnableLdapRepositories` hoặc cấu hình phù hợp.
-- [ ] Kiểm tra repository dùng đúng bean `ldapTemplate`, ContextSource, URL, base DN và bind identity.
-- [ ] Phân biệt query theo DN/`findById` và query theo attribute/`findByUid`.
-- [ ] Với entity mới, biết chiến lược tính DN và `save` phát hiện mới/cũ; có integration test.
-- [ ] Không mặc định `save` là atomic upsert và không đổi field RDN thiếu kiểm soát.
-- [ ] Biết **LDAP Repository không hỗ trợ paging/sorting** như JPA; dùng controls qua Core khi cần.
-- [ ] Dùng `LdapTemplate` hoặc `LdapClient` cho thao tác đặc thù, nhất là modify giá trị đa trị và rename.
-- [ ] Dùng DN builder và filter builder đúng ngữ cảnh; không ghép chuỗi input nguy hiểm.
-- [ ] Thực thi quyền nghiệp vụ, ACL LDAP, LDAPS/StartTLS, kiểm tra chứng chỉ và secret management.
-- [ ] Không gọi `findAll`/`deleteAll` trên phạm vi lớn khi chưa đánh giá giới hạn và tác động.
-- [ ] Có unit test service, integration test Spring repository/ODM/Core trên LDAP lab.
-- [ ] Xử lý conflict, missing DN, schema errors, ACL failures và timeout không chắc kết quả.
+- [ ] Understand the **Spring Data LDAP Repository → ODM/Core → ContextSource → LDAP server** architecture.
+- [ ] Entities use `@Entry`, `org.springframework.ldap.odm.annotations.Id` with a `Name` field, and valid attribute mappings.
+- [ ] Interfaces declare **`LdapRepository<T>`** with one type parameter, without a `String` ID type.
+- [ ] Enable repository scanning with `@EnableLdapRepositories` or the appropriate configuration.
+- [ ] Verify repositories use the intended `ldapTemplate` bean, ContextSource, URL, base DN, and bind identity.
+- [ ] Distinguish DN-based queries (`findById`) from attribute-based queries (`findByUid`).
+- [ ] For new entities, understand the DN computation strategy and how `save` detects new vs. existing; write integration tests.
+- [ ] Do not assume `save` is an atomic upsert and do not mutate RDN fields carelessly.
+- [ ] Know that **LDAP Repositories do not support JPA-style paging/sorting**; use controls via Core when required.
+- [ ] Use `LdapTemplate` or `LdapClient` for specialized operations, especially modifying multi-valued attributes and renaming.
+- [ ] Use DN builders and filter builders in the right context; never concatenate raw input strings unsafely.
+- [ ] Enforce business authorization, LDAP ACLs, LDAPS/StartTLS, certificate validation, and secret management.
+- [ ] Never call `findAll`/`deleteAll` over large scopes without evaluating limits and impact.
+- [ ] Have unit tests for services and integration tests for Spring repository/ODM/Core against a lab LDAP server.
+- [ ] Handle conflicts, missing DNs, schema errors, ACL failures, and indeterminate timeouts.
 
-## 20. Những điểm cần ghi nhớ
+## 20. Key Takeaways
 
-- **Spring Data LDAP Repository là lớp trừu tượng đặt trên Spring LDAP Core và ODM**, giúp giảm mã CRUD/query phổ biến, không thay đổi semantics của LDAP server.
-- **`LdapRepository<T>` dùng DN kiểu `javax.naming.Name` làm ID**. Entity phải dùng annotation ODM của Spring LDAP, không phải JPA hoặc Spring Data `@Id`.
-- **`@EnableLdapRepositories`** kích hoạt repository scanning; repository dùng `LdapTemplate`/`ContextSource` được cấu hình để truy cập directory.
-- **`findById` là tra cứu DN; `findByUid` là tìm theo thuộc tính**, có thể trả nhiều entry nếu UID không được bảo đảm duy nhất theo scope.
-- **`save(...)` không phải upsert tự động**. DN null, `@DnAttribute` và cơ chế phát hiện entity mới có ảnh hưởng lớn đến thao tác Add/Update.
-- **Repository LDAP không hỗ trợ paging/sorting kiểu Spring Data**. Với Paged Results, Server-Side Sort, VLV, Modify DN hoặc sửa giá trị đa trị, thường phải dùng Core.
-- **Schema, ACL, TLS, DN, filter escaping, timeout và concurrency vẫn là trách nhiệm của ứng dụng/server** dù repository interface rất ngắn.
-- **Kiểm thử cả hai tầng**: mock để xác minh logic nghiệp vụ, LDAP lab để xác minh repository proxy, ODM mapping, ACL và dữ liệu thật.
+- **Spring Data LDAP Repository is an abstraction layered on top of Spring LDAP Core and ODM**, reducing boilerplate for common CRUD/query operations without changing LDAP server semantics.
+- **`LdapRepository<T>` uses a `javax.naming.Name` DN as its ID**. Entities must use Spring LDAP ODM annotations, not JPA or Spring Data `@Id`.
+- **`@EnableLdapRepositories`** activates repository scanning; repositories use the configured `LdapTemplate`/`ContextSource` to access the directory.
+- **`findById` is a DN lookup; `findByUid` is an attribute search**, which can return multiple entries if UIDs are not guaranteed unique within the scope.
+- **`save(...)` is not an automatic upsert**. Null DNs, `@DnAttribute`, and new-entity detection strongly affect Add vs. Update behavior.
+- **LDAP repositories do not support Spring Data-style paging/sorting**. For Paged Results, Server-Side Sort, VLV, Modify DN, or modifying multi-valued attributes, use Core.
+- **Schema, ACLs, TLS, DN/filter escaping, timeouts, and concurrency remain the responsibility of the application and server** even when the repository interface is concise.
+- **Test both layers**: use mocks to verify business logic, and a lab LDAP server to verify repository proxies, ODM mapping, ACLs, and real data.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring LDAP — Repositories](https://docs.spring.io/spring-ldap/reference/repositories.html)
 - [Spring Data LDAP — Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html)
@@ -1098,4 +1098,3 @@ Chọn **Repository**, **Core**, hoặc **kết hợp**:
 - [RFC 4515 — LDAP Search Filter String Representation](https://www.rfc-editor.org/rfc/rfc4515)
 - [RFC 2696 — Simple Paged Results](https://www.rfc-editor.org/rfc/rfc2696)
 - [RFC 2891 — Server Side Sorting](https://www.rfc-editor.org/rfc/rfc2891)
-

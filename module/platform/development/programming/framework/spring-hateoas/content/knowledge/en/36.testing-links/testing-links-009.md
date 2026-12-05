@@ -1,12 +1,12 @@
-# JSON path cho HATEOAS
+# JSON path for HATEOAS
 
-Khi kiểm thử REST API dùng Spring HATEOAS, response JSON chứa cả dữ liệu nghiệp vụ và cấu trúc hypermedia. Ngoài các field như `id`, `status` hoặc `total`, client còn phụ thuộc vào `_links`, `_embedded`, relation, `href`, URI template và metadata phân trang. Một response có thể trả HTTP `200 OK` nhưng vẫn làm client hỏng nếu link `self` biến mất, relation collection đổi tên hoặc một link chuyển từ object sang array.
+When testing a REST API built with Spring HATEOAS, JSON responses contain both business data and hypermedia structure. In addition to fields such as `id`, `status`, or `total`, clients rely on `_links`, `_embedded`, relations, `href`, URI templates, and pagination metadata. A response can return HTTP `200 OK` and still break clients if the `self` link disappears, a collection relation is renamed, or a link switches from an object to an array.
 
-JsonPath giúp kiểm tra trực tiếp các phần của JSON mà không phải so sánh toàn bộ chuỗi response. Trong Spring MVC Test, `MockMvc` cung cấp `jsonPath(...)` để xác nhận giá trị, kiểu dữ liệu, sự tồn tại và cấu trúc của một node. Kết hợp JsonPath với assertion về status và media type, test có thể bảo vệ hợp đồng HAL/HATEOAS theo cách dễ đọc và ít phụ thuộc vào khoảng trắng hoặc thứ tự property.
+JsonPath lets you assert directly on parts of the JSON without comparing the entire raw response string. In Spring MVC Test, `MockMvc` provides `jsonPath(...)` to verify a node's value, data type, existence, and structure. Combining JsonPath with status and media type assertions lets tests protect the HAL/HATEOAS contract in a readable way that is resilient to whitespace and property ordering.
 
-## JSONPath và cấu trúc HAL
+## JSONPath and HAL structure
 
-HAL biểu diễn link trong `_links` và tài nguyên được nhúng trong `_embedded`. Một response collection có thể có dạng:
+HAL represents links in `_links` and embedded resources in `_embedded`. A collection response might look like this:
 
 ```json
 {
@@ -41,26 +41,26 @@ HAL biểu diễn link trong `_links` và tài nguyên được nhúng trong `_e
 }
 ```
 
-JsonPath luôn bắt đầu từ `$`, đại diện cho root JSON. Dấu chấm đi qua property, dấu ngoặc vuông truy cập index hoặc key có ký tự đặc biệt:
+JsonPath always starts with `$`, representing the JSON root. Dots traverse properties, and square brackets access array indexes or keys with special characters:
 
-| Mục tiêu | JsonPath |
+| Target | JsonPath |
 |---|---|
-| ID của response đơn | `$.id` |
-| Link self của collection | `$._links.self.href` |
-| Link next | `$._links.next.href` |
-| Collection được nhúng | `$._embedded.orders` |
-| ID phần tử đầu tiên | `$._embedded.orders[0].id` |
-| Link self của phần tử thứ hai | `$._embedded.orders[1]._links.self.href` |
-| Tổng số trang | `$.page.totalPages` |
-| Số trang hiện tại | `$.page.number` |
+| ID of a single-item response | `$.id` |
+| Collection self link | `$._links.self.href` |
+| Next link | `$._links.next.href` |
+| Embedded collection | `$._embedded.orders` |
+| ID of the first element | `$._embedded.orders[0].id` |
+| Self link of the second element | `$._embedded.orders[1]._links.self.href` |
+| Total page count | `$.page.totalPages` |
+| Current page number | `$.page.number` |
 
-Index mảng bắt đầu từ `0`. Khi relation hoặc property có dấu gạch nối, dấu hai chấm, dấu chấm hoặc dấu `/`, nên dùng bracket notation với tên key đặt trong dấu nháy, ví dụ `$._links['acme:approval'].href`.
+Array indexes start at `0`. When a relation or property contains hyphens, colons, dots, or `/`, use bracket notation with the key enclosed in quotes, such as `$._links['acme:approval'].href`.
 
-## Dùng jsonPath trong MockMvc
+## Using jsonPath in MockMvc
 
-Spring MVC Test tích hợp JsonPath qua `MockMvcResultMatchers.jsonPath(...)`. Test thường kiểm tra bốn phần: HTTP status, `Content-Type`, field dữ liệu và hypermedia link.
+Spring MVC Test integrates JsonPath via `MockMvcResultMatchers.jsonPath(...)`. Tests typically assert four things: HTTP status, `Content-Type`, data fields, and hypermedia links.
 
-Ví dụ endpoint trả `EntityModel<OrderResponse>`:
+Example endpoint returning `EntityModel<OrderResponse>`:
 
 ```java
 import java.util.UUID;
@@ -91,7 +91,7 @@ class OrderController {
 }
 ```
 
-Test dùng `Accept: application/hal+json` và xác nhận response thực tế:
+Test sending `Accept: application/hal+json` and verifying the actual response:
 
 ```java
 import static org.hamcrest.Matchers.endsWith;
@@ -133,13 +133,13 @@ class OrderHalJsonTest {
 }
 ```
 
-`contentTypeCompatibleWith(...)` kiểm tra media type tương thích mà không buộc test phụ thuộc vào tham số charset. `endsWith(...)` xác nhận phần path cần thiết nhưng không khóa test vào hostname, scheme hoặc port của môi trường.
+`contentTypeCompatibleWith(...)` verifies a compatible media type without forcing tests to depend on charset parameters. `endsWith(...)` asserts the required path without locking tests to an environment's hostname, scheme, or port.
 
-Các đoạn code tiếp theo là phần assertion có thể ghép vào test class tương tự. Mỗi ví dụ giả định `mockMvc` đã được inject và endpoint trả HAL JSON.
+The following snippets show assertion fragments you can place into a similar test class. Each example assumes `mockMvc` is injected and the endpoint returns HAL JSON.
 
-## Kiểm tra giá trị, kiểu và sự tồn tại
+## Verifying values, types, and existence
 
-`jsonPath(expression).value(expected)` kiểm tra giá trị tại path. Có thể dùng giá trị trực tiếp hoặc Hamcrest matcher:
+`jsonPath(expression).value(expected)` checks the value at a path. You can pass a direct value or a Hamcrest matcher:
 
 ```java
 mockMvc.perform(get("/api/orders/ORD-1001")
@@ -151,7 +151,7 @@ mockMvc.perform(get("/api/orders/ORD-1001")
             .value(endsWith("/orders/ORD-1001")));
 ```
 
-Có thể kiểm tra kiểu node để bảo vệ cấu trúc response:
+You can assert node types to protect the response structure:
 
 ```java
 mockMvc.perform(get("/api/orders")
@@ -163,23 +163,23 @@ mockMvc.perform(get("/api/orders")
     .andExpect(jsonPath("$.page.totalPages").isNumber());
 ```
 
-Các matcher kiểu thường dùng:
+Common type matchers:
 
-| Matcher | Điều kiện |
+| Matcher | Condition |
 |---|---|
-| `isString()` | Node là chuỗi |
-| `isNumber()` | Node là số |
-| `isBoolean()` | Node là boolean |
-| `isArray()` | Node là JSON array |
-| `isMap()` | Node là JSON object |
-| `isEmpty()` | Node là collection, map hoặc chuỗi rỗng |
-| `isNotEmpty()` | Node có nội dung |
-| `exists()` | Path phân giải được thành giá trị khác `null` |
-| `doesNotExist()` | Path không có giá trị khác `null` |
+| `isString()` | Node is a string |
+| `isNumber()` | Node is a number |
+| `isBoolean()` | Node is a boolean |
+| `isArray()` | Node is a JSON array |
+| `isMap()` | Node is a JSON object |
+| `isEmpty()` | Node is an empty collection, map, or string |
+| `isNotEmpty()` | Node has content |
+| `exists()` | Path resolves to a non-`null` value |
+| `doesNotExist()` | Path has no non-`null` value |
 
-`exists()` và `doesNotExist()` không phân biệt rõ property bị thiếu với property tồn tại nhưng có giá trị `null`. Khi hợp đồng cần phân biệt hai trường hợp này, dùng `hasJsonPath()` và `doesNotHaveJsonPath()`.
+`exists()` and `doesNotExist()` do not distinguish a missing property from a property present with a `null` value. When the contract must differentiate these two cases, use `hasJsonPath()` and `doesNotHaveJsonPath()`.
 
-Ví dụ property có thể tồn tại với giá trị null:
+Example of a property that may exist with a null value:
 
 ```java
 import static org.hamcrest.Matchers.nullValue;
@@ -190,7 +190,7 @@ mockMvc.perform(get("/api/orders/ORD-1001")
     .andExpect(jsonPath("$.note").value(nullValue()));
 ```
 
-Nếu serializer bỏ hẳn property `note`, dùng:
+If the serializer omits the `note` property completely, use:
 
 ```java
 mockMvc.perform(get("/api/orders/ORD-1001")
@@ -198,11 +198,11 @@ mockMvc.perform(get("/api/orders/ORD-1001")
     .andExpect(jsonPath("$.note").doesNotHaveJsonPath());
 ```
 
-Vì vậy, `hasJsonPath()` trả lời “property có xuất hiện trong JSON không?”, còn `exists()` trả lời “path có giá trị khác null không?”. Hãy chọn matcher theo đúng hợp đồng về null inclusion của Jackson.
+Thus, `hasJsonPath()` answers "does the property appear in the JSON?", while `exists()` answers "does the path have a non-null value?". Choose the matcher that matches Jackson's null-inclusion contract.
 
-## Kiểm tra link và relation trong _links
+## Verifying links and relations in _links
 
-Các relation chuẩn như `self`, `next`, `prev`, `first`, `last` thường truy cập bằng dot notation:
+Standard relations such as `self`, `next`, `prev`, `first`, and `last` are normally accessed with dot notation:
 
 ```java
 mockMvc.perform(get("/api/orders?page=1&size=2")
@@ -215,9 +215,9 @@ mockMvc.perform(get("/api/orders?page=1&size=2")
     .andExpect(jsonPath("$._links.last.href").exists());
 ```
 
-Đoạn test giả định server công bố đủ các relation tại trang đang kiểm tra. Ở trang đầu, `prev` thường không tồn tại; ở trang cuối, `next` thường không tồn tại. Test phải khớp với vị trí trang và chính sách công bố link của API.
+This snippet assumes the server publishes all of those relations on the page under test. On the first page, `prev` usually does not exist; on the last page, `next` usually does not exist. Tests must match the page position and the API's link-publishing policy.
 
-Với custom relation là URI đầy đủ hoặc CURIE, dùng bracket notation:
+For custom relations that are full URIs or CURIEs, use bracket notation:
 
 ```java
 mockMvc.perform(get("/api/orders/ORD-1001")
@@ -228,13 +228,13 @@ mockMvc.perform(get("/api/orders/ORD-1001")
             .exists());
 ```
 
-Dot notation không phù hợp với key chứa dấu `:`, `/` hoặc `.` vì JsonPath có thể diễn giải các ký tự đó như cú pháp truy cập property. Bracket notation giúp coi toàn bộ relation là một key duy nhất.
+Dot notation is unsuitable for keys containing `:`, `/`, or `.` because JsonPath can interpret those characters as property traversal syntax. Bracket notation treats the entire relation as a single key.
 
-Nếu API không cấu hình CURIE, relation có thể được serialize bằng URI đầy đủ. Nếu API bật CURIE, key có thể là `acme:approval`. Test cần khớp chính sách serialization mà client được công bố sử dụng.
+If the API does not configure CURIEs, the relation may be serialized as a full URI. If the API enables CURIEs, the key may be `acme:approval`. Tests must match the serialization policy advertised to clients.
 
-## Kiểm tra _embedded và collection
+## Verifying _embedded and collections
 
-`_embedded` chứa tài nguyên được nhúng theo relation. Với collection, nên kiểm tra node là array, số phần tử và nội dung của từng phần tử:
+`_embedded` holds embedded resources grouped by relation. For collections, verify that the node is an array, its element count, and the content of each element:
 
 ```java
 mockMvc.perform(get("/api/orders?page=0&size=2")
@@ -247,7 +247,7 @@ mockMvc.perform(get("/api/orders?page=0&size=2")
     .andExpect(jsonPath("$._embedded.orders[0]._links.self.href").exists());
 ```
 
-JsonPath hỗ trợ wildcard `[*]` để lấy tất cả phần tử trong mảng:
+JsonPath supports the `[*]` wildcard to select every element in an array:
 
 ```java
 mockMvc.perform(get("/api/orders")
@@ -257,11 +257,11 @@ mockMvc.perform(get("/api/orders")
     .andExpect(jsonPath("$._embedded.orders[*]._links.self.href").isNotEmpty());
 ```
 
-Wildcard hữu ích khi không cần phụ thuộc vào vị trí phần tử. Nếu thứ tự collection là một phần của hợp đồng, hãy kiểm tra index cụ thể hoặc dùng matcher so sánh list theo thứ tự.
+Wildcards are helpful when you do not want to depend on element positions. If collection order is part of the contract, assert specific indexes or use a matcher that compares lists in order.
 
-### Lọc phần tử bằng predicate
+### Filtering elements with predicates
 
-Filter expression giúp tìm phần tử theo field. Ví dụ kiểm tra collection có ít nhất một đơn hàng đang mở:
+Filter expressions find elements by field values. For example, verify that the collection contains at least one open order:
 
 ```java
 mockMvc.perform(get("/api/orders")
@@ -271,7 +271,7 @@ mockMvc.perform(get("/api/orders")
             .isNotEmpty());
 ```
 
-Có thể kiểm tra item theo ID:
+You can also match an item by ID:
 
 ```java
 mockMvc.perform(get("/api/orders")
@@ -281,11 +281,11 @@ mockMvc.perform(get("/api/orders")
             .isNotEmpty());
 ```
 
-Predicate trong ví dụ dùng cú pháp Jayway JsonPath: `?()` mở filter và `@` đại diện cho phần tử hiện tại. Chuỗi so sánh đặt trong dấu nháy đơn. Với dữ liệu số, boolean hoặc nested field, dùng literal và path phù hợp với kiểu JSON thực tế.
+Predicates in the examples use Jayway JsonPath syntax: `?()` opens the filter and `@` represents the current element. String comparisons use single quotes. For numeric, boolean, or nested fields, use literals and paths matching the actual JSON types.
 
-### Collection rỗng
+### Empty collections
 
-Nếu hợp đồng quy định relation embedded vẫn xuất hiện dưới dạng mảng rỗng, kiểm tra cả kiểu và số phần tử:
+If the contract specifies that the embedded relation still appears as an empty array, verify both type and length:
 
 ```java
 mockMvc.perform(get("/api/orders?status=UNKNOWN")
@@ -295,11 +295,11 @@ mockMvc.perform(get("/api/orders?status=UNKNOWN")
     .andExpect(jsonPath("$._embedded.orders.length()").value(0));
 ```
 
-Tùy cách tạo `CollectionModel`, fallback type và HAL configuration, một collection rỗng có thể không tạo `_embedded.orders`. Nếu hợp đồng cho phép lược relation khi không có phần tử, hãy test hành vi đó bằng `doesNotHaveJsonPath()` thay vì mặc định coi mọi collection rỗng phải là mảng. Điều quan trọng là giữ một quy tắc ổn định và mô tả nó cho client.
+Depending on how `CollectionModel` is constructed, fallback types, and HAL configuration, an empty collection may omit `_embedded.orders`. If the contract allows omitting the relation when there are no items, test that behavior with `doesNotHaveJsonPath()` instead of assuming every empty collection must be an array. What matters is keeping a consistent rule and documenting it for clients.
 
-## Kiểm tra pagination metadata và link
+## Verifying pagination metadata and links
 
-`PagedModel` thường có object `page` với các trường `size`, `totalElements`, `totalPages` và `number`. Có thể kiểm tra metadata cùng link điều hướng:
+`PagedModel` typically includes a `page` object with `size`, `totalElements`, `totalPages`, and `number` fields. You can verify metadata together with navigation links:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -316,7 +316,7 @@ mockMvc.perform(get("/api/orders?page=1&size=2")
     .andExpect(jsonPath("$._links.next.href").value(containsString("page=2")));
 ```
 
-Trong test thực tế, nên import `containsString` từ `org.hamcrest.Matchers`. Tránh khóa test vào hostname hoặc port; kiểm tra query parameter hoặc path có ý nghĩa với hợp đồng. Nếu API giữ filter và sort trong các link trang, hãy kiểm tra chúng không bị mất:
+In real tests, import `containsString` from `org.hamcrest.Matchers`. Avoid locking tests to a hostname or port; check query parameters or paths meaningful to the contract. If the API preserves filters and sorting across page links, verify they are not dropped:
 
 ```java
 import static org.hamcrest.Matchers.allOf;
@@ -333,11 +333,11 @@ mockMvc.perform(get("/api/orders?page=1&size=2&status=OPEN&sort=createdAt,desc")
             )));
 ```
 
-`allOf(...)` kết hợp nhiều matcher trên cùng một giá trị. Nếu query parameter được URL encode, hãy kiểm tra giá trị đã encode tương ứng hoặc parse URI của `href` trong một assertion riêng.
+`allOf(...)` combines multiple matchers on the same value. If query parameters are URL-encoded, assert the encoded values or parse the `href` URI in a separate assertion.
 
-## Link đơn và link nhiều phần tử
+## Single links and multi-element links
 
-HAL mặc định thường serialize một link trong relation thành object:
+By default, HAL serializes a single link under a relation as an object:
 
 ```json
 {
@@ -347,7 +347,7 @@ HAL mặc định thường serialize một link trong relation thành object:
 }
 ```
 
-Nếu một relation có nhiều link, giá trị của relation là array:
+When a relation has multiple links, the relation value is an array:
 
 ```json
 {
@@ -360,25 +360,25 @@ Nếu một relation có nhiều link, giá trị của relation là array:
 }
 ```
 
-Assertion tương ứng:
+Corresponding assertions:
 
 ```java
 mockMvc.perform(get("/api/cart")
         .accept(MediaTypes.HAL_JSON))
     .andExpect(status().isOk())
-    // Một link, HAL rendering mặc định.
+    // Single link, default HAL rendering.
     .andExpect(jsonPath("$._links.self.href").exists())
-    // Nhiều link cùng relation.
+    // Multiple links with the same relation.
     .andExpect(jsonPath("$._links.item").isArray())
     .andExpect(jsonPath("$._links.item[0].href").exists())
     .andExpect(jsonPath("$._links.item[1].href").exists());
 ```
 
-Ứng dụng có thể cấu hình `HalConfiguration` để render cả link đơn dưới dạng array. Khi đó path phải là `$._links.self[0].href`. Đừng dùng một JsonPath assertion cố định mà không xét cấu hình HAL thực tế; thay đổi từ object sang array là thay đổi cấu trúc JSON mà client có thể cảm nhận.
+An application can configure `HalConfiguration` to render even single links as arrays. In that case, the path must be `$._links.self[0].href`. Do not hardcode a JsonPath assertion without checking the actual HAL configuration; switching from an object to an array is a JSON structural change that clients will notice.
 
-## Kiểm tra URI template
+## Verifying URI templates
 
-Link template có thuộc tính `templated: true` và `href` chứa biến theo URI Template:
+Templated links include `templated: true` and an `href` containing URI Template variables:
 
 ```json
 {
@@ -391,7 +391,7 @@ Link template có thuộc tính `templated: true` và `href` chứa biến theo 
 }
 ```
 
-Test xác nhận cả flag lẫn tên biến được công bố:
+The test verifies both the flag and the advertised variable names:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -404,11 +404,11 @@ mockMvc.perform(get("/api/orders")
             .value(containsString("{?status,page,size}")));
 ```
 
-Nếu API thay đổi thứ tự biến trong template nhưng giữ nguyên tập biến và ngữ nghĩa, test có thể chỉ xác nhận các biến bắt buộc thay vì so sánh cả chuỗi. Nếu thứ tự hoặc biểu thức template là một phần hợp đồng client, hãy kiểm tra chính xác hơn.
+If the API changes variable ordering in the template while keeping the variable set and semantics, tests can verify the required variables instead of comparing the entire string. If variable order or template syntax is part of the client contract, assert it more strictly.
 
-## Kiểm tra HAL-FORMS bằng JsonPath
+## Verifying HAL-FORMS with JsonPath
 
-HAL-FORMS bổ sung `_templates` để mô tả thao tác và property mà client có thể gửi. Ví dụ:
+HAL-FORMS adds `_templates` to describe operations and properties clients can submit. Example:
 
 ```json
 {
@@ -426,7 +426,7 @@ HAL-FORMS bổ sung `_templates` để mô tả thao tác và property mà clien
 }
 ```
 
-Kiểm tra template và property bằng path lồng nhau hoặc filter:
+Assert templates and properties using nested paths or filters:
 
 ```java
 mockMvc.perform(get("/api/employees/42")
@@ -439,11 +439,11 @@ mockMvc.perform(get("/api/employees/42")
             .isNotEmpty());
 ```
 
-Chỉ kiểm tra `_templates` khi client yêu cầu HAL-FORMS và controller/assembler thực sự công bố affordance. HAL JSON thông thường không bắt buộc có `_templates`.
+Only assert `_templates` when the client requests HAL-FORMS and the controller/assembler actually publishes affordances. Plain HAL JSON does not require `_templates`.
 
-## Kiểm tra link tùy chọn và field không được công bố
+## Verifying optional links and unpublished fields
 
-Không phải link nào cũng xuất hiện trong mọi trạng thái. Ví dụ đơn hàng chỉ có relation `cancel` khi còn ở trạng thái `OPEN`. Có thể kiểm tra cả hai trạng thái:
+Not every link appears in every state. For example, an order exposes the `cancel` relation only while in `OPEN` status. You can test both states:
 
 ```java
 mockMvc.perform(get("/api/orders/ORD-1001")
@@ -457,7 +457,7 @@ mockMvc.perform(get("/api/orders/ORD-1002")
     .andExpect(jsonPath("$._links.cancel").doesNotHaveJsonPath());
 ```
 
-Tương tự, JsonPath có thể bảo vệ response khỏi việc vô tình công bố field nội bộ:
+Similarly, JsonPath can guard responses against accidentally exposing internal fields:
 
 ```java
 mockMvc.perform(get("/api/orders/ORD-1001")
@@ -467,11 +467,11 @@ mockMvc.perform(get("/api/orders/ORD-1001")
     .andExpect(jsonPath("$.databaseVersion").doesNotHaveJsonPath());
 ```
 
-Kiểm tra link tùy chọn nên dựa trên trạng thái nghiệp vụ cụ thể. Không coi việc thiếu link là lỗi nếu API chủ ý lược capability đó; ngược lại, nếu một relation bắt buộc theo hợp đồng, hãy assert nó phải xuất hiện.
+Testing optional links should be driven by specific business states. Do not treat a missing link as an error if the API intentionally omits that capability; conversely, if a relation is required by contract, assert its presence.
 
-## Relation có key đặc biệt và nhiều link cùng tên
+## Relations with special keys and multiple links under one name
 
-Relation URI thường chứa dấu `:`, `/` hoặc dấu chấm. Dùng bracket notation để truy cập chính xác:
+Relation URIs often contain `:`, `/`, or dots. Use bracket notation for accurate access:
 
 ```java
 mockMvc.perform(get("/api/orders/ORD-1001")
@@ -482,7 +482,7 @@ mockMvc.perform(get("/api/orders/ORD-1001")
             .exists());
 ```
 
-Nếu relation là CURIE, ví dụ `acme:approval`, path tương ứng:
+If the relation is a CURIE such as `acme:approval`, the corresponding path is:
 
 ```java
 mockMvc.perform(get("/api/orders/ORD-1001")
@@ -491,7 +491,7 @@ mockMvc.perform(get("/api/orders/ORD-1001")
     .andExpect(jsonPath("$._links['acme:approval'].href").exists());
 ```
 
-Khi relation có nhiều link, JsonPath có thể truy cập từng index hoặc dùng wildcard:
+When a relation has multiple links, JsonPath can access individual indexes or use a wildcard:
 
 ```java
 mockMvc.perform(get("/api/cart")
@@ -500,11 +500,11 @@ mockMvc.perform(get("/api/cart")
     .andExpect(jsonPath("$._links.item[*].href").isNotEmpty());
 ```
 
-Nếu key chứa dấu nháy đơn, cần escape theo cú pháp JsonPath hoặc dùng cách truy cập JSON node trong Java để tránh tạo expression sai. Không nối dữ liệu không tin cậy trực tiếp vào chuỗi expression.
+If a key contains single quotes, escape them according to JsonPath syntax or access JSON nodes in Java to avoid malformed expressions. Never concatenate untrusted input directly into expression strings.
 
-## Đọc response bằng Jayway JsonPath khi cần logic phức tạp
+## Reading responses with Jayway JsonPath for complex logic
 
-Các matcher của MockMvc phù hợp với assertion trực tiếp. Khi cần lấy nhiều giá trị để xử lý hoặc so sánh phức tạp, có thể parse body bằng thư viện Jayway JsonPath:
+MockMvc matchers work well for direct assertions. When you need to extract multiple values for complex processing or comparison, parse the body using Jayway JsonPath:
 
 ```java
 import java.util.List;
@@ -531,9 +531,9 @@ List<String> orderIds = document.read("$._embedded.orders[*].id");
 Integer totalPages = document.read("$.page.totalPages");
 ```
 
-Đoạn code giả định endpoint trả `PagedModel` có relation `orders`. Nếu response có cấu trúc khác, cập nhật path và kiểu Java cho phù hợp. `JsonPath.parse(...)` chỉ đọc JSON đã có; nó không thực hiện HTTP request hoặc kiểm tra status/media type thay cho MockMvc.
+This snippet assumes the endpoint returns a `PagedModel` with an `orders` relation. If your response has a different structure, adjust the paths and Java types accordingly. `JsonPath.parse(...)` only reads existing JSON; it does not execute HTTP requests or verify status/media types in place of MockMvc.
 
-Nếu `json-path` chưa có trên test classpath, thêm dependency test tương ứng. Với dự án Spring Boot, `spring-boot-starter-test` thường đã cung cấp các thư viện test cần thiết:
+If `json-path` is not on the test classpath, add the corresponding test dependency. In Spring Boot projects, `spring-boot-starter-test` typically already provides the needed testing libraries:
 
 ```groovy
 dependencies {
@@ -541,47 +541,47 @@ dependencies {
 }
 ```
 
-Không cần khai báo dependency trực tiếp lần nữa nếu starter đã mang `com.jayway.jsonpath:json-path` vào test runtime.
+There is no need to declare the dependency explicitly again if the starter already brings `com.jayway.jsonpath:json-path` onto the test runtime.
 
-## Những lỗi thường gặp khi viết JsonPath cho HATEOAS
+## Common pitfalls when writing JsonPath for HATEOAS
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Dùng `$.links.self` thay cho `$._links.self` | Không tìm thấy link HAL | Bắt đầu từ property `_links` |
-| Dùng `$._embedded.order` khi relation là `orders` | Path không khớp relation collection | Kiểm tra đúng tên relation được serialize |
-| Dùng dot notation với URI relation | JsonPath diễn giải key thành nhiều property | Dùng bracket notation và quote key |
-| Giả định link đơn luôn là object | Test hỏng khi bật `RenderSingleLinks.AS_ARRAY` | Đồng bộ path với `HalConfiguration` |
-| Dùng index `[1]` cho phần tử đầu tiên | Đọc nhầm phần tử thứ hai | Nhớ array index bắt đầu từ 0 |
-| Dùng `exists()` để phân biệt null với thiếu property | Hai trường hợp có thể cho cùng kết quả | Dùng `hasJsonPath()`/`doesNotHaveJsonPath()` |
-| So sánh toàn bộ chuỗi JSON | Test dễ hỏng vì whitespace hoặc thứ tự property | Dùng JsonPath theo từng phần hợp đồng |
-| Khóa test vào hostname hoặc port | Test phụ thuộc môi trường | Kiểm tra suffix hoặc query parameter cần thiết |
-| Giả định `_embedded` luôn có khi collection rỗng | Test phụ thuộc cách serialize collection rỗng | Xác định hợp đồng và fallback type rõ ràng |
-| Kiểm tra `_templates` trên HAL JSON | Assertion không đúng media type | Yêu cầu HAL-FORMS khi kiểm tra affordance |
-| Dùng filter expression sai cú pháp | JsonPath không parse hoặc không tìm thấy phần tử | Dùng `?(@.field == 'value')` và đúng kiểu literal |
+| Using `$.links.self` instead of `$._links.self` | Fails to find HAL links | Start from the `_links` property |
+| Using `$._embedded.order` when the relation is `orders` | Path does not match the collection relation | Check the exact serialized relation name |
+| Using dot notation with a URI relation | JsonPath parses the key as nested properties | Use bracket notation and quote the key |
+| Assuming single links are always objects | Tests break when `RenderSingleLinks.AS_ARRAY` is enabled | Align paths with `HalConfiguration` |
+| Using index `[1]` for the first element | Reads the second element by mistake | Remember array indexes start at 0 |
+| Using `exists()` to distinguish null from missing property | Both cases may produce the same outcome | Use `hasJsonPath()`/`doesNotHaveJsonPath()` |
+| Comparing the entire JSON string | Tests break over whitespace or property order | Use JsonPath per contract segment |
+| Locking tests to hostname or port | Tests become environment-dependent | Assert required suffixes or query parameters |
+| Assuming `_embedded` always exists for empty collections | Tests depend on empty-collection serialization | Define the contract and fallback type clearly |
+| Asserting `_templates` on HAL JSON | Assertion targets the wrong media type | Request HAL-FORMS when testing affordances |
+| Using invalid filter expression syntax | JsonPath fails to parse or finds nothing | Use `?(@.field == 'value')` with right literal types |
 
-## Checklist kiểm thử JSON path cho HATEOAS
+## JSON path testing checklist for HATEOAS
 
-1. Gửi request với `Accept` đúng media type, ví dụ HAL JSON hoặc HAL-FORMS.
-2. Kiểm tra HTTP status và `Content-Type` trước khi kiểm tra body.
-3. Xác nhận các field dữ liệu quan trọng và kiểu JSON của chúng.
-4. Kiểm tra `_links.self` cùng các relation bắt buộc của workflow.
-5. Dùng bracket notation cho custom relation URI hoặc CURIE.
-6. Kiểm tra `_embedded`, relation collection, số phần tử và link của item.
-7. Kiểm tra pagination metadata và `first`/`prev`/`next`/`last` khi có phân trang.
-8. Xác nhận link template có `templated: true` và công bố đúng biến.
-9. Phân biệt property null với property không tồn tại.
-10. Kiểm tra link tùy chọn theo trạng thái nghiệp vụ và field nội bộ không xuất hiện.
-11. Đồng bộ assertion với cấu hình HAL link rendering và relation naming.
-12. Tránh so sánh toàn bộ JSON thô nếu cấu trúc từng phần đã đủ bảo vệ hợp đồng.
+1. Send requests with `Accept` set to the proper media type, such as HAL JSON or HAL-FORMS.
+2. Check HTTP status and `Content-Type` before inspecting the body.
+3. Verify key data fields and their JSON types.
+4. Check `_links.self` along with required workflow relations.
+5. Use bracket notation for custom URI relations or CURIEs.
+6. Verify `_embedded`, the collection relation, element count, and item links.
+7. Verify pagination metadata and `first`/`prev`/`next`/`last` when paginated.
+8. Confirm templated links have `templated: true` and publish the expected variables.
+9. Distinguish null properties from absent properties.
+10. Verify optional links by business state and confirm internal fields do not appear.
+11. Align assertions with HAL link rendering configuration and relation naming.
+12. Avoid comparing full raw JSON strings when targeted structural assertions protect the contract.
 
-## Kết luận
+## Conclusion
 
-JsonPath giúp kiểm tra hợp đồng JSON của Spring HATEOAS ở đúng những vị trí client sử dụng: `_links`, `_embedded`, relation, `href`, URI template, pagination metadata và HAL-FORMS `_templates`. Trong MockMvc, `jsonPath(...)` kết hợp matcher của Spring và Hamcrest cho phép xác nhận giá trị, kiểu, array, filter và sự tồn tại của node. Khi dùng bracket notation cho relation đặc biệt, phân biệt null với property bị thiếu và đồng bộ test với `HalConfiguration`, các bài kiểm thử sẽ phát hiện được thay đổi hypermedia có thể ảnh hưởng tới client mà không phụ thuộc vào định dạng chuỗi JSON.
+JsonPath lets you verify Spring HATEOAS JSON contracts at the exact places clients rely on: `_links`, `_embedded`, relations, `href`, URI templates, pagination metadata, and HAL-FORMS `_templates`. In MockMvc, `jsonPath(...)` combined with Spring and Hamcrest matchers lets you assert values, types, arrays, filters, and node existence. By using bracket notation for special relations, distinguishing null from missing properties, and aligning tests with `HalConfiguration`, your tests will catch hypermedia changes that could break clients without coupling to raw JSON formatting.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Framework – Defining Expectations](https://docs.spring.io/spring-framework/reference/testing/mockmvc/hamcrest/expectations.html): kiểm tra response MockMvc bằng matcher và JsonPath.
-- [Spring Framework – JsonPathResultMatchers API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/test/web/servlet/result/JsonPathResultMatchers.html): các matcher `exists`, `hasJsonPath`, `doesNotHaveJsonPath`, `isArray`, `isMap` và `value`.
-- [Jayway JsonPath](https://github.com/json-path/JsonPath): cú pháp JSONPath, filter expression và API đọc JSON.
-- [Spring HATEOAS Reference – HAL](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal): cấu trúc `_links`, `_embedded`, relation và cấu hình serialize link.
-- [Spring HATEOAS Reference – HAL-FORMS](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal-forms): cấu trúc `_templates` và affordance trong HAL-FORMS.
+- [Spring Framework – Defining Expectations](https://docs.spring.io/spring-framework/reference/testing/mockmvc/hamcrest/expectations.html): verifying MockMvc responses with matchers and JsonPath.
+- [Spring Framework – JsonPathResultMatchers API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/test/web/servlet/result/JsonPathResultMatchers.html): `exists`, `hasJsonPath`, `doesNotHaveJsonPath`, `isArray`, `isMap`, and `value` matchers.
+- [Jayway JsonPath](https://github.com/json-path/JsonPath): JSONPath syntax, filter expressions, and JSON reading API.
+- [Spring HATEOAS Reference – HAL](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal): `_links`, `_embedded`, relations, and link serialization configuration.
+- [Spring HATEOAS Reference – HAL-FORMS](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal-forms): `_templates` structure and affordances in HAL-FORMS.

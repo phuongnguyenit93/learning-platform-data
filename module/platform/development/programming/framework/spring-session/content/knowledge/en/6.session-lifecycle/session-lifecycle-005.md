@@ -1,49 +1,49 @@
-# Thời hạn cookie, thời hạn logic của phiên và TTL của kho lưu trữ
+# Cookie Lifetime, Logical Session Expiration, and Store TTL
 
-Một phiên Spring Session có nhiều mốc thời gian khác nhau. Trình duyệt giữ cookie chứa mã định danh phiên trong bao lâu, ứng dụng coi phiên còn hợp lệ trong bao lâu và kho Redis/JDBC giữ dữ liệu vật lý đến khi nào là ba câu hỏi liên quan nhưng không đồng nghĩa.
+A Spring Session session has several distinct lifetimes. How long the browser keeps the cookie containing the session identifier, how long the application treats the session as valid, and how long the Redis/JDBC store retains physical data are three related but non-synonymous questions.
 
-Khi vận hành nhiều instance, cần cấu hình và kiểm tra cả ba lớp. Cookie hết hạn không tự xóa dữ liệu trong Redis/JDBC; dữ liệu còn tồn tại trong kho cũng không có nghĩa phiên vẫn hợp lệ; timeout logic có thể đã đến trước khi kho dọn bản ghi vật lý. Hiểu rõ sự khác nhau này giúp tránh đăng xuất bất ngờ, phiên tồn tại quá lâu và dữ liệu session cũ tích tụ.
+When operating multiple instances, all three layers must be configured and tested. Cookie expiration does not automatically delete data in Redis/JDBC; data remaining in the store does not mean the session is still valid; logical timeout may occur before the store cleans up the physical record. Understanding these differences helps avoid unexpected logouts, sessions surviving too long, and stale session data accumulation.
 
-Trong `SPRING_SESSION`, Spring Session quản lý session Servlet qua API `HttpSession` và repository chia sẻ như Redis hoặc JDBC. Cookie thường chỉ mang session ID; trạng thái người dùng được lưu phía máy chủ. Bài học này tập trung vào thời hạn của cookie, timeout logic và TTL lưu trữ, cùng cách phối hợp chúng trong một hệ thống Spring.
+In `SPRING_SESSION`, Spring Session manages Servlet sessions via the `HttpSession` API and a shared repository such as Redis or JDBC. The cookie typically carries only the session ID; user state is stored server-side. This lesson focuses on cookie lifetime, logical timeout, and storage TTL, and how to coordinate them in a Spring system.
 
-## 1. Ba lớp thời hạn cần phân biệt
+## 1. Three Lifetimes to Distinguish
 
-| Lớp | Được quyết định bởi | Ý nghĩa | Điều xảy ra khi hết hạn |
+| Layer | Determined By | Meaning | What Happens on Expiration |
 |---|---|---|---|
-| Thời hạn cookie | Thuộc tính `Max-Age` hoặc `Expires`, hoặc cookie phiên không có hạn cố định | Trình duyệt còn giữ và gửi session ID hay không | Trình duyệt ngừng gửi cookie theo quy tắc của nó; dữ liệu server-side không tự bị xóa |
-| Thời hạn logic của session | `maxInactiveInterval`, thời điểm truy cập gần nhất và quy tắc kiểm tra của Spring Session | Ứng dụng có chấp nhận session là hợp lệ hay không | Session được xem là hết hạn; request cần xác thực lại hoặc tạo phiên mới theo luồng ứng dụng |
-| TTL của kho lưu trữ | Repository và cơ chế hết hạn/dọn dữ liệu của Redis, JDBC hoặc kho khác | Dữ liệu session vật lý còn được giữ trong kho bao lâu | Khóa Redis có thể bị xóa theo TTL; bản ghi JDBC có thể được dọn bởi cơ chế cleanup |
+| Cookie lifetime | `Max-Age` or `Expires` attribute, or a session cookie with no fixed expiry | Whether the browser keeps and sends the session ID | Browser stops sending the cookie according to its rules; server-side data is not automatically deleted |
+| Logical session lifetime | `maxInactiveInterval`, last accessed timestamp, and Spring Session validation rules | Whether the application accepts the session as valid | Session is considered expired; request must re-authenticate or create a new session per application flow |
+| Store TTL | Repository and expiration/cleanup mechanism of Redis, JDBC, or other store | How long physical session data remains in the store | Redis keys may be deleted by TTL; JDBC records may be cleaned up by the cleanup mechanism |
 
-Ba lớp này có thể được minh họa như sau:
+These three layers can be illustrated as follows:
 
 ```mermaid
 flowchart TD
-    A[Trình duyệt] -->|Cookie: session ID| B[Spring Session]
-    B --> C{Session còn hợp lệ theo timeout logic?}
-    C -->|Có| D[Cho phép tiếp tục luồng request]
-    C -->|Không| E[Yêu cầu xác thực lại hoặc tạo phiên mới]
-    B <--> F[(Redis hoặc JDBC)]
-    F --> G[TTL hoặc cleanup vật lý]
-    A --> H[Cookie hết hạn theo Max-Age / Expires]
-    H --> I[Trình duyệt ngừng gửi session ID]
+    A[Browser] -->|Cookie: session ID| B[Spring Session]
+    B --> C{Session still valid by logical timeout?}
+    C -->|Yes| D[Allow request flow to continue]
+    C -->|No| E[Require re-authentication or create new session]
+    B <--> F[(Redis or JDBC)]
+    F --> G[TTL or physical cleanup]
+    A --> H[Cookie expires by Max-Age / Expires]
+    H --> I[Browser stops sending session ID]
 ```
 
-Ví dụ: cookie vẫn còn trong trình duyệt nhưng session đã hết hạn do không hoạt động. Khi request tiếp theo gửi mã phiên cũ, repository không còn trả về một session hợp lệ. Ngược lại, người dùng có thể đóng trình duyệt khiến cookie phiên không còn được gửi, trong khi dữ liệu session phía máy chủ vẫn còn cho tới khi timeout logic và cơ chế lưu trữ xử lý nó.
+For example: a cookie may still exist in the browser while the session has expired due to inactivity. When the next request sends the old session ID, the repository no longer returns a valid session. Conversely, a user can close the browser so the session cookie is no longer sent, while server-side session data remains until the logical timeout and storage mechanism handle it.
 
-## 2. Thời hạn cookie ở phía trình duyệt
+## 2. Browser-Side Cookie Lifetime
 
-Cookie session thường mang một mã định danh, ví dụ cookie `SESSION` hoặc tên được ứng dụng cấu hình. Trình duyệt gửi cookie đó trong các request phù hợp với domain, path, `Secure` và `SameSite` đã khai báo.
+A session cookie typically carries an identifier, such as a cookie named `SESSION` or a name configured by the application. The browser sends that cookie on requests matching the declared domain, path, `Secure`, and `SameSite` attributes.
 
-Cookie có hai cách thiết lập thời hạn phổ biến:
+Cookies have two common lifetime configurations:
 
-- **Session cookie:** không có `Max-Age` hoặc `Expires`. Trình duyệt thường giữ cookie trong phạm vi phiên trình duyệt. Hành vi khôi phục phiên trình duyệt có thể khiến cookie được phục hồi sau khi khởi động lại; không nên dùng việc người dùng đóng trình duyệt làm cơ chế đăng xuất bảo đảm.
-- **Persistent cookie:** có `Max-Age` tính bằng giây hoặc `Expires` là thời điểm hết hạn. Trình duyệt có thể lưu cookie qua nhiều lần đóng/mở trình duyệt cho đến khi cookie hết hạn hoặc bị xóa.
+- **Session cookie:** has no `Max-Age` or `Expires`. The browser generally keeps the cookie for the scope of the browser session. Browser session-restore features can cause the cookie to be restored after a restart; closing the browser should not be relied upon as a guaranteed logout mechanism.
+- **Persistent cookie:** has `Max-Age` in seconds or `Expires` as an expiration timestamp. The browser can retain the cookie across browser restarts until the cookie expires or is deleted.
 
-Khi cả `Max-Age` và `Expires` được gửi, trình duyệt hiện đại thường ưu tiên `Max-Age`. `Max-Age` là khoảng thời gian tính từ lúc cookie được thiết lập; `Expires` là mốc thời gian tuyệt đối. Cả hai đều điều khiển việc trình duyệt lưu cookie, không trực tiếp đặt timeout cho session trong repository.
+When both `Max-Age` and `Expires` are sent, modern browsers generally prioritize `Max-Age`. `Max-Age` is a duration from when the cookie is set; `Expires` is an absolute timestamp. Both control browser cookie storage, not the session timeout inside the repository directly.
 
-### 2.1. Cấu hình cookie bằng Spring Session
+### 2.1. Configuring Cookies with Spring Session
 
-Với cookie resolver, Spring Session dùng `CookieHttpSessionIdResolver` và `DefaultCookieSerializer`. Có thể cấu hình tên cookie, path, thời hạn và các cờ bảo mật:
+With a cookie resolver, Spring Session uses `CookieHttpSessionIdResolver` and `DefaultCookieSerializer`. You can configure cookie name, path, lifetime, and security flags:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -74,32 +74,32 @@ public class SessionCookieConfiguration {
 }
 ```
 
-Ví dụ trên đặt cookie persistent có `Max-Age` 1.800 giây, bật `HttpOnly`, `Secure` và `SameSite=Lax`. `Secure=true` phù hợp với môi trường HTTPS; môi trường phát triển HTTP cần cấu hình riêng. Hãy kiểm tra API của phiên bản Spring Session đang dùng vì một số tùy chọn serializer có thể khác giữa các phiên bản.
+The example above sets a persistent cookie with `Max-Age` of 1,800 seconds, enabling `HttpOnly`, `Secure`, and `SameSite=Lax`. `Secure=true` fits HTTPS environments; HTTP development environments need separate configuration. Check the API of your Spring Session version because some serializer options can differ across versions.
 
-Nếu muốn dùng session cookie, không đặt `cookieMaxAge` hoặc để giá trị mặc định theo API của phiên bản. Nếu muốn trình duyệt giữ cookie trong một khoảng thời gian, đặt `cookieMaxAge` rõ ràng. Không nên đặt cookie tồn tại nhiều ngày chỉ vì muốn người dùng đăng nhập lâu hơn: timeout logic và chính sách xác thực vẫn phải được kiểm soát ở server.
+If you want a session cookie, do not set `cookieMaxAge` or leave the version's API default. If you want the browser to keep the cookie for a specific duration, set `cookieMaxAge` explicitly. Do not make a cookie last for days just to keep users logged in longer: logical timeout and authentication policy must still be enforced on the server.
 
-### 2.2. Cookie hết hạn không xóa session ở server
+### 2.2. Cookie Expiration Does Not Delete the Server Session
 
-Giả sử cookie có `Max-Age=1800`. Sau 30 phút, trình duyệt ngừng gửi cookie đó. Redis/JDBC không nhận được thông báo chắc chắn rằng người dùng đã đóng trình duyệt hay cookie đã hết hạn. Session ở server sẽ tiếp tục tồn tại cho tới khi logic timeout và cơ chế lưu trữ dọn nó.
+Suppose a cookie has `Max-Age=1800`. After 30 minutes, the browser stops sending that cookie. Redis/JDBC receives no guaranteed notification that the user closed the browser or that the cookie expired. The server-side session continues to exist until the timeout logic and storage mechanism clean it up.
 
-Do đó:
+Therefore:
 
-- Không dùng cookie expiration làm cơ chế thu hồi phiên bảo mật.
-- Khi logout, ứng dụng cần kết thúc session ở server và xóa cookie phía client theo đúng resolver.
-- Nếu người dùng xóa cookie thủ công, session server-side có thể vẫn tồn tại đến khi hết hạn.
-- Nếu cookie bị sao chép sang một client khác trước khi hết hạn, client đó có thể sử dụng session ID nếu session server-side vẫn hợp lệ.
+- Do not use cookie expiration as a security session-revocation mechanism.
+- On logout, the application must terminate the session on the server and delete the client-side cookie via the resolver.
+- If the user deletes the cookie manually, the server-side session can still exist until it expires.
+- If the cookie was copied to another client before expiring, that client can use the session ID as long as the server-side session remains valid.
 
-## 3. Thời hạn logic của session
+## 3. Logical Session Lifetime
 
-Thời hạn logic thường được biểu diễn bằng `maxInactiveInterval`: khoảng thời gian tối đa mà session không được truy cập trước khi bị xem là hết hạn. Đây là idle timeout, hay thời hạn không hoạt động.
+Logical lifetime is usually expressed via `maxInactiveInterval`: the maximum duration a session goes unaccessed before being considered expired. This is the idle timeout, or inactivity timeout.
 
-Ví dụ, nếu `maxInactiveInterval` là 30 phút và session được truy cập hợp lệ lúc 10:00, session có thể hết hạn sau 10:30 nếu không có hoạt động tiếp theo. Nếu người dùng tiếp tục request lúc 10:20 và repository ghi nhận lần truy cập mới, mốc hết hạn có thể được đẩy tới 10:50. Đây là kiểu timeout trượt (sliding timeout).
+For example, if `maxInactiveInterval` is 30 minutes and the session is validly accessed at 10:00, the session can expire after 10:30 if there is no further activity. If the user sends another request at 10:20 and the repository records the new access, the expiration deadline can be pushed to 10:50. This is a sliding timeout model.
 
-`HttpSession` cung cấp `getMaxInactiveInterval()` và `setMaxInactiveInterval(int seconds)`. Spring Session lưu thông tin timeout trong session và repository dùng nó để xác định thời điểm hết hạn. Thời điểm truy cập gần nhất cũng được cập nhật theo vòng đời request và cách implementation quản lý việc lưu session.
+`HttpSession` provides `getMaxInactiveInterval()` and `setMaxInactiveInterval(int seconds)`. Spring Session stores the timeout metadata in the session, and the repository uses it to determine the expiration time. The last accessed time is also updated according to the request lifecycle and how the implementation manages saving sessions.
 
-### 3.1. Cấu hình timeout cho Spring Session
+### 3.1. Configuring Timeout for Spring Session
 
-Với Spring Session Redis, có thể đặt thời hạn không hoạt động qua annotation:
+With Spring Session Redis, you can set the inactivity timeout via annotation:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -111,15 +111,15 @@ public class RedisSessionConfiguration {
 }
 ```
 
-Với ứng dụng Spring Boot, cũng có thể cấu hình thời gian session qua thuộc tính cấu hình Servlet phù hợp với phiên bản Boot và cách tích hợp Spring Session, ví dụ:
+With Spring Boot applications, you can also configure session duration via the Servlet configuration property appropriate for your Boot version and Spring Session integration, for example:
 
 ```properties
 server.servlet.session.timeout=30m
 ```
 
-Chỉ nên có một nguồn cấu hình rõ ràng cho timeout hiệu lực. Nếu đồng thời dùng annotation, thuộc tính Boot và logic tùy chỉnh, hãy xác định giá trị nào thực sự được áp dụng bằng cách kiểm tra `getMaxInactiveInterval()` trong một integration test. Tên property và mức ưu tiên có thể khác theo phiên bản Spring Boot/Spring Session.
+There should be only one clear source of truth for the effective timeout. If using annotations, Boot properties, and custom logic simultaneously, determine which value is actually applied by checking `getMaxInactiveInterval()` in an integration test. Property names and precedence can differ across Spring Boot/Spring Session versions.
 
-Nếu cần đặt timeout riêng cho một session, có thể thay đổi `maxInactiveInterval` trên `HttpSession`:
+If you need a custom timeout for a single session, you can change `maxInactiveInterval` on `HttpSession`:
 
 ```java
 @PostMapping("/session/short-lived")
@@ -130,13 +130,13 @@ public void createShortLivedSession(HttpServletRequest request) {
 }
 ```
 
-Giá trị trong ví dụ là 5 phút, tính bằng giây. Hãy chỉ dùng timeout riêng khi có yêu cầu nghiệp vụ cụ thể; việc đặt timeout quá ngắn có thể khiến người dùng mất tiến trình đang làm, còn timeout quá dài làm tăng thời gian một session bị đánh cắp có thể được sử dụng.
+The value in the example is 5 minutes, in seconds. Only use custom timeouts when there is a specific business requirement; setting too short a timeout can cause users to lose work in progress, while too long a timeout widens the window during which a stolen session can be abused.
 
-### 3.2. Idle timeout khác với absolute timeout
+### 3.2. Idle Timeout Differs from Absolute Timeout
 
-Idle timeout được gia hạn khi có hoạt động hợp lệ. Nó không giới hạn tổng thời gian tồn tại của một phiên nếu người dùng liên tục gửi request.
+Idle timeout is extended upon valid activity. It does not cap the total existence duration of a session if the user continually sends requests.
 
-Nếu yêu cầu bảo mật quy định phiên phải kết thúc sau tối đa 8 giờ kể từ lúc đăng nhập, dù người dùng vẫn hoạt động, cần có **absolute timeout** riêng. Có thể lưu thời điểm tạo hoặc thời điểm xác thực trong session, rồi kiểm tra trên mỗi request nhạy cảm:
+If a security requirement dictates that a session must end after a maximum of 8 hours from login, even if the user remains active, a separate **absolute timeout** is needed. You can store the creation time or authentication time in the session, then check it on every sensitive request:
 
 ```java
 public boolean isAbsoluteTimeoutReached(
@@ -147,63 +147,63 @@ public boolean isAbsoluteTimeoutReached(
 }
 ```
 
-Khi đạt absolute timeout, ứng dụng cần kết thúc phiên hoặc yêu cầu xác thực lại. Không dựa riêng vào `maxInactiveInterval` để thực thi giới hạn tổng thời gian. Nếu có nhiều instance, dùng đồng hồ hệ thống được đồng bộ và lưu mốc thời gian phía server; không lấy timestamp do client tự gửi làm căn cứ bảo mật.
+When absolute timeout is reached, the application must end the session or require re-authentication. Do not rely solely on `maxInactiveInterval` to enforce a total duration limit. With multiple instances, use synchronized system clocks and store the timestamp server-side; do not trust client-supplied timestamps for security decisions.
 
-## 4. TTL của kho lưu trữ
+## 4. Store TTL
 
-TTL (time to live) là thời gian một khóa hoặc bản ghi được giữ trong kho dữ liệu trước khi hết hạn hoặc được phép dọn. TTL giúp thu hồi dữ liệu session không còn cần thiết và hạn chế dữ liệu cũ tích tụ.
+TTL (time to live) is how long a key or record is kept in the data store before expiring or becoming eligible for cleanup. TTL helps reclaim unneeded session data and limits accumulation of stale records.
 
-Repository có trách nhiệm chuyển chính sách hết hạn logic thành thao tác phù hợp với datastore:
+The repository is responsible for translating the logical expiration policy into appropriate datastore operations:
 
-- Với Redis, repository có thể đặt expiration/TTL trên khóa session và dùng thêm khóa phụ hoặc cấu trúc expiration để hỗ trợ sự kiện hết hạn. Cách lưu cụ thể phụ thuộc implementation và phiên bản Spring Session.
-- Với JDBC, repository có thể lưu thời điểm hết hạn trong cột dữ liệu session. Một truy vấn tìm session cần loại bỏ hoặc từ chối bản ghi đã hết hạn; việc xóa vật lý các hàng cũ có thể do tác vụ cleanup thực hiện.
-- Với kho tùy chỉnh, implementation phải bảo đảm session hết hạn không được trả về như một phiên hợp lệ, kể cả khi dữ liệu vật lý chưa được dọn.
+- With Redis, the repository may set expiration/TTL on the session key and use auxiliary keys or expiration structures to support expiration events. Exact storage layout depends on the implementation and Spring Session version.
+- With JDBC, the repository may store the expiration timestamp in a session table column. A session lookup query must filter out or reject expired records; physical deletion of old rows may be performed by a cleanup task.
+- With a custom store, the implementation must ensure expired sessions are never returned as valid, even if physical data has not yet been cleaned up.
 
-Không nên suy ra thời hạn logic chỉ từ TTL hiển thị trên một khóa Redis. Một số implementation tạo khóa phụ cho expiration hoặc giữ dữ liệu phụ trong một khoảng grace period để xử lý sự kiện; do đó TTL của từng khóa có thể khác nhau. Hãy dựa vào hợp đồng repository và tài liệu của implementation đang dùng.
+Do not infer logical expiration solely from the TTL visible on a single Redis key. Some implementations create auxiliary keys for expiration or retain secondary data during a grace period for event handling; therefore TTLs of individual keys can differ. Rely on the repository contract and documentation for the implementation in use.
 
-### 4.1. TTL cần theo sát thời hạn logic
+### 4.1. TTL Must Track Logical Expiration Closely
 
-Nếu timeout logic của session là 30 phút, TTL lưu trữ phải đủ để repository có thể tìm và kiểm tra session trong thời gian session còn hợp lệ. Repository cũng phải cập nhật thời hạn lưu trữ khi session được gia hạn. Nếu TTL vật lý ngắn hơn timeout logic, dữ liệu có thể biến mất khi ứng dụng vẫn coi phiên hợp lệ. Nếu TTL dài hơn, dữ liệu hết hạn có thể còn tồn tại vật lý sau khi ứng dụng đã từ chối phiên.
+If the logical session timeout is 30 minutes, the storage TTL must be sufficient for the repository to find and validate the session while it remains valid. The repository must also update the storage expiration when the session is extended. If the physical TTL is shorter than the logical timeout, data can vanish while the application still considers the session valid. If TTL is longer, expired data may still physically exist after the application has rejected the session.
 
-TTL dài hơn timeout logic đôi khi là lựa chọn có chủ đích để hỗ trợ sự kiện hết hạn, cleanup trễ hoặc thao tác vận hành. Điều kiện bắt buộc là repository phải kiểm tra hạn logic và không cho phép sử dụng lại session đã hết hạn. Dữ liệu còn tồn tại vật lý không được coi là quyền truy cập hợp lệ.
+A TTL longer than the logical timeout is sometimes an intentional choice to support expiration events, delayed cleanup, or operational tasks. The mandatory condition is that the repository must check logical expiration and refuse reuse of expired sessions. Physically present data must not be treated as valid access permission.
 
-Với Redis, cần xem xét cách repository gia hạn TTL mỗi lần lưu và cập nhật last-accessed time. Với JDBC, cần xem thời điểm hết hạn được ghi và cách tác vụ cleanup chạy. Trong cả hai trường hợp, kiểm thử hành vi ở mức repository quan trọng hơn việc chỉ kiểm tra một con số cấu hình.
+With Redis, examine how the repository refreshes TTL on each save and updates last-accessed time. With JDBC, inspect how the expiration timestamp is recorded and how the cleanup task runs. In both cases, testing behavior at the repository level matters more than checking a single config number.
 
-## 5. Cookie Max-Age và sliding timeout không tự đồng bộ
+## 5. Cookie Max-Age and Sliding Timeout Do Not Sync Automatically
 
-Một lỗi thiết kế phổ biến là đặt cookie `Max-Age=1800` và session idle timeout 30 phút rồi giả định cả hai luôn trượt cùng nhau. Hai cơ chế có chủ thể quản lý khác nhau:
+A common design mistake is setting cookie `Max-Age=1800` and session idle timeout to 30 minutes and assuming both always slide together. The two mechanisms have different owners:
 
-- Repository có thể gia hạn thời hạn logic khi session được truy cập.
-- Cookie chỉ được gia hạn nếu response gửi lại `Set-Cookie` với hạn mới. Không nên giả định Spring Session phát lại cookie trong mọi request bình thường.
+- The repository can extend the logical expiration when the session is accessed.
+- The cookie is only extended if the response sends `Set-Cookie` again with a new expiration. Do not assume Spring Session re-issues the cookie on every normal request.
 
-Ví dụ, cookie được phát lúc 09:00 với `Max-Age=1800`, nên trình duyệt dự kiến hết hạn cookie lúc 09:30. Người dùng tiếp tục hoạt động lúc 09:25; repository có thể gia hạn session logic đến 09:55. Nếu response lúc 09:25 không làm mới cookie, trình duyệt vẫn có thể ngừng gửi cookie lúc 09:30. Session ở server còn hợp lệ nhưng người dùng mất khả năng tham chiếu tới nó qua trình duyệt đó.
+For example, a cookie is issued at 09:00 with `Max-Age=1800`, so the browser expects the cookie to expire at 09:30. The user continues working at 09:25; the repository may extend the logical session to 09:55. If the 09:25 response does not refresh the cookie, the browser can still stop sending the cookie at 09:30. The server-side session remains valid, but the user loses their reference to it from that browser.
 
-Có ba lựa chọn thiết kế thường gặp:
+There are three common design choices:
 
-1. **Dùng session cookie:** trình duyệt giữ cookie trong phiên trình duyệt; server thực thi idle timeout và absolute timeout. Đây là lựa chọn đơn giản khi không cần ghi nhớ đăng nhập qua lần đóng/mở trình duyệt.
-2. **Dùng persistent cookie có thời hạn dài hơn idle timeout:** server vẫn kiểm soát session bằng timeout logic; cookie tồn tại đủ lâu để người dùng hoạt động trở lại, nhưng không có nghĩa phiên được phép tồn tại đến hết hạn cookie.
-3. **Chủ động làm mới cookie:** nếu yêu cầu cookie cũng phải có sliding lifetime, ứng dụng cần một cơ chế phát lại `Set-Cookie` và cập nhật Max-Age theo hoạt động, đồng thời kiểm tra tác động tới cache, response commit và các phiên bản Spring Session.
+1. **Use a session cookie:** the browser keeps the cookie for the browser session; the server enforces idle timeout and absolute timeout. This is a simple choice when persistent login across browser restarts is not needed.
+2. **Use a persistent cookie with a lifetime longer than the idle timeout:** the server still governs the session via logical timeout; the cookie persists long enough for the user to resume activity, without implying the session stays valid until cookie expiry.
+3. **Actively refresh the cookie:** if the cookie itself must also have a sliding lifetime, the application needs a mechanism to re-send `Set-Cookie` and update Max-Age on activity, while checking impacts on caching, response commits, and Spring Session versions.
 
-Không dùng cookie Max-Age dài để thay thế cơ chế “remember me” an toàn. Với đăng nhập được ghi nhớ, cần thiết kế token riêng có thể thu hồi, giới hạn thời hạn và ràng buộc với thiết bị hoặc tài khoản theo chính sách bảo mật.
+Do not use a long cookie Max-Age as a substitute for a secure "remember me" mechanism. For persistent login, design a dedicated token that can be revoked, time-bounded, and bound to a device or account according to security policy.
 
-## 6. Điều gì xảy ra khi ba thời hạn không khớp?
+## 6. What Happens When the Three Lifetimes Mismatch?
 
-| Tình huống | Hành vi có thể thấy | Hệ quả |
+| Scenario | Observable Behavior | Consequence |
 |---|---|---|
-| Cookie ngắn hơn timeout logic | Trình duyệt ngừng gửi ID trong khi session còn hợp lệ ở server | Session mồ côi tồn tại đến khi timeout/cleanup; người dùng có thể phải tạo phiên mới |
-| Cookie dài hơn timeout logic | Trình duyệt gửi ID cũ sau khi session đã hết hạn | Repository từ chối hoặc không tìm thấy phiên; người dùng cần xác thực lại |
-| TTL ngắn hơn timeout logic | Kho xóa dữ liệu khi session vẫn còn hạn logic | Phiên bị mất sớm, request sau có thể bị xem là phiên mới |
-| TTL dài hơn timeout logic | Dữ liệu cũ còn nằm trong kho sau khi logic đã hết hạn | Tăng dung lượng lưu trữ; nguy hiểm nếu repository không kiểm tra hết hạn |
-| Cookie và timeout đều dài | Mã phiên có thể được gửi và chấp nhận trong thời gian dài nếu không có absolute timeout | Tăng cửa sổ rủi ro khi session ID bị lộ |
-| Cookie phiên bị xóa nhưng server không invalidate | Trình duyệt không còn ID, kho vẫn giữ session | Có dữ liệu chưa được tham chiếu cho đến khi hết hạn |
+| Cookie shorter than logical timeout | Browser stops sending ID while server session is still valid | Orphaned session lingers until timeout/cleanup; user may have to start a new session |
+| Cookie longer than logical timeout | Browser sends old ID after session has expired | Repository rejects or fails to find session; user must re-authenticate |
+| TTL shorter than logical timeout | Store deletes data while session is still within logical deadline | Session is lost prematurely; subsequent requests may be treated as a new session |
+| TTL longer than logical timeout | Old data remains in store after logical expiration | Increases storage footprint; dangerous if repository fails to check expiration |
+| Both cookie and timeout are long | Session ID can be sent and accepted for a long time without absolute timeout | Widens exposure window if a session ID is leaked |
+| Session cookie deleted without server invalidation | Browser no longer has ID, store retains session | Unreferenced data persists until expiration |
 
-Mục tiêu thiết kế là để session logic hết hạn theo chính sách bảo mật, cookie còn khả năng mang ID trong thời gian người dùng dự kiến sử dụng, và TTL hỗ trợ repository dọn dữ liệu mà không xóa sớm một phiên còn hợp lệ.
+The design goal is for logical sessions to expire per security policy, cookies to remain capable of carrying the ID during expected usage, and TTL to help the repository reclaim data without prematurely deleting a still-valid session.
 
-## 7. Logout, invalidate và xóa cookie
+## 7. Logout, Invalidation, and Cookie Deletion
 
-Đăng xuất là một thao tác ở cả server và client. Khi người dùng logout, ứng dụng cần kết thúc session trong repository và xóa cookie mang session ID. Xóa cookie trong trình duyệt mà không invalidate session ở server không thu hồi được bản sao cookie mà kẻ khác có thể đã lấy trước đó.
+Logout is both a server and client operation. When a user logs out, the application must end the session in the repository and delete the cookie carrying the session ID. Deleting the cookie in the browser without invalidating the session on the server does not revoke a copy of the cookie that someone else might have obtained earlier.
 
-Với Servlet API, có thể gọi `invalidate()` trên session hiện tại:
+With the Servlet API, you can call `invalidate()` on the current session:
 
 ```java
 @PostMapping("/logout")
@@ -215,80 +215,80 @@ public void logout(HttpServletRequest request) {
 }
 ```
 
-Trong ứng dụng dùng Spring Security, nên sử dụng logout flow của Spring Security để xóa `SecurityContext`, invalidate session và chạy các logout handler đã cấu hình. Spring Session tích hợp với Servlet response để resolver xóa cookie session tương ứng. Kiểm tra tên cookie, path và domain để cookie xóa có cùng phạm vi với cookie đã tạo.
+In applications using Spring Security, use Spring Security's logout flow to clear `SecurityContext`, invalidate the session, and run configured logout handlers. Spring Session integrates with the Servlet response so the resolver deletes the corresponding session cookie. Verify cookie name, path, and domain so the deletion cookie matches the scope of the created cookie.
 
-Không chỉ gọi `Max-Age=0` ở client rồi coi phiên đã bị thu hồi. Cũng không nên xóa trực tiếp một khóa Redis bằng tên suy đoán trong controller; hãy dùng API session/repository để implementation xử lý cả dữ liệu phụ và sự kiện liên quan.
+Do not merely send `Max-Age=0` to the client and assume the session is revoked. Also avoid directly deleting a Redis key by guessed name inside a controller; use the session/repository API so the implementation cleans up auxiliary data and emits related events.
 
-## 8. Sự kiện hết hạn và cleanup vật lý
+## 8. Expiration Events and Physical Cleanup
 
-Spring Session có thể phát các sự kiện vòng đời như tạo, xóa hoặc hết hạn session tùy repository và cấu hình. Các sự kiện này hữu ích cho logging, metrics, dọn dữ liệu phụ và cập nhật trạng thái không nhạy cảm về thời gian.
+Spring Session can publish lifecycle events such as session creation, deletion, or expiration depending on the repository and configuration. These events are useful for logging, metrics, auxiliary data cleanup, and time-insensitive state updates.
 
-Tuy nhiên, sự kiện hết hạn không phải đồng hồ chính xác đảm bảo callback chạy đúng tại thời điểm timeout logic. Redis keyspace notifications cần được bật và cấu hình đúng nếu implementation dựa vào chúng; notification có thể đến trễ hoặc bị mất trong một số điều kiện vận hành. Với JDBC, tác vụ cleanup có thể chạy theo chu kỳ nên bản ghi vật lý không biến mất ngay khi hết hạn.
+However, expiration events are not a precision clock guaranteeing a callback runs at the exact instant of logical timeout. Redis keyspace notifications must be enabled and configured properly if the implementation relies on them; notifications can arrive late or be dropped under certain operational conditions. With JDBC, the cleanup job runs periodically, so physical records do not disappear immediately upon expiration.
 
-Do đó:
+Therefore:
 
-- Kiểm tra hết hạn khi đọc session, không chỉ dựa vào listener.
-- Dùng listener cho tác vụ phụ có thể retry hoặc thực hiện lại.
-- Không hoàn tất thanh toán, thu hồi quyền quan trọng hoặc thực hiện giao dịch không thể đảo ngược chỉ vì nhận một sự kiện hết hạn session.
-- Theo dõi số lượng session hết hạn, số bản ghi cleanup, độ trễ cleanup và lỗi kết nối datastore.
-- Đảm bảo quyền truy cập Redis/JDBC được giới hạn; TTL không thay thế việc bảo vệ kho dữ liệu.
+- Check expiration when reading a session, rather than relying solely on listeners.
+- Use listeners for secondary tasks that can be retried or re-executed.
+- Do not finalize payments, revoke critical permissions, or execute irreversible transactions solely upon receiving a session expiration event.
+- Monitor expired session counts, cleaned-up record counts, cleanup latency, and datastore connection errors.
+- Ensure access to Redis/JDBC is restricted; TTL does not replace data store security.
 
-## 9. Cách chọn giá trị thời hạn
+## 9. How to Choose Lifetime Values
 
-Giá trị cụ thể cần dựa trên độ nhạy cảm của ứng dụng, trải nghiệm người dùng và yêu cầu tuân thủ. Một số nguyên tắc thực hành:
+Exact values should be based on application sensitivity, user experience, and compliance requirements. Practical guidelines:
 
-- Ứng dụng quản trị hoặc chứa dữ liệu nhạy cảm thường cần idle timeout ngắn và absolute timeout rõ ràng.
-- Quy trình biểu mẫu dài có thể cần timeout đủ để người dùng hoàn thành, nhưng bản nháp quan trọng nên được lưu riêng để tránh mất dữ liệu khi session hết hạn.
-- Ứng dụng mua sắm có thể giữ `cartId` trong session nhưng lưu giỏ hàng trong kho nghiệp vụ có thời hạn riêng.
-- Cookie persistent cần thời hạn phù hợp với trải nghiệm “ghi nhớ đăng nhập”; không kéo dài thời hạn server-side chỉ để tránh người dùng đăng nhập lại.
-- TTL của kho phải phù hợp với semantics của repository, không nên tự đặt TTL độc lập ở tầng Redis/JDBC mà không hiểu cách Spring Session cập nhật nó.
+- Administrative or sensitive-data applications usually need a short idle timeout and a clear absolute timeout.
+- Long form workflows may need enough timeout for users to finish, while important drafts should be saved separately to avoid data loss when the session expires.
+- Shopping applications can keep `cartId` in the session while storing the shopping cart in a business store with its own lifecycle.
+- Persistent cookies need a lifetime aligned with the "remember me" experience; do not extend server-side lifetime just to spare users from logging in again.
+- Store TTL must match repository semantics; do not set independent TTLs at the Redis/JDBC layer without understanding how Spring Session updates them.
 
-Ví dụ một cấu hình mục tiêu có thể là idle timeout 30 phút, cookie session (không có Max-Age), và absolute timeout 8 giờ được kiểm tra ở tầng xác thực. Kho Redis được cấu hình qua Spring Session để TTL theo đúng session timeout; implementation có thể giữ dữ liệu phụ trong khoảng grace period theo thiết kế riêng. Đây là ví dụ chính sách, không phải giá trị mặc định bắt buộc cho mọi ứng dụng.
+For example, a target configuration might be a 30-minute idle timeout, a session cookie (no Max-Age), and an 8-hour absolute timeout checked at the authentication layer. The Redis store is configured via Spring Session so TTL tracks the session timeout; the implementation may retain auxiliary data during a grace period by design. This is an example policy, not a mandatory default for every application.
 
-## 10. Kiểm thử thời hạn cookie, session và TTL
+## 10. Testing Cookie, Session, and TTL Lifetimes
 
-Kiểm thử cần xác minh hành vi từ trình duyệt/HTTP tới repository. Một số trường hợp quan trọng:
+Testing must verify behavior from browser/HTTP down to the repository. Important scenarios include:
 
-| Trường hợp | Cách kiểm tra | Kết quả mong đợi |
+| Case | How to Test | Expected Result |
 |---|---|---|
-| Session cookie | Tạo session và xem `Set-Cookie` | Không có `Max-Age`/`Expires` nếu chủ đích dùng session cookie |
-| Persistent cookie | Tạo session và xem `Set-Cookie` | `Max-Age` hoặc `Expires` đúng cấu hình |
-| Cookie hết hạn | Gửi request không còn cookie | Request không tiếp tục sử dụng session cũ chỉ nhờ dữ liệu server còn tồn tại |
-| Idle timeout | Tạo session, chờ vượt timeout rồi gửi lại cookie | Session bị xem là hết hạn |
-| Sliding timeout | Truy cập session trước khi timeout, sau đó tiếp tục kiểm tra | Mốc hết hạn logic được gia hạn theo chính sách repository |
-| Absolute timeout | Gửi request liên tục nhưng vượt thời hạn tuyệt đối | Ứng dụng vẫn kết thúc phiên hoặc yêu cầu xác thực lại |
-| TTL Redis | Kiểm tra TTL của dữ liệu session và khóa phụ theo implementation | Dữ liệu không biến mất trước khi session hợp lệ; cleanup đúng chính sách |
-| JDBC expiration | Kiểm tra thời điểm hết hạn và tác vụ cleanup | Session hết hạn không được trả về; hàng cũ được dọn theo lịch |
-| Logout | Gọi logout rồi gửi lại cookie cũ | Session bị từ chối và cookie bị xóa theo resolver |
-| Nhiều instance | Tạo session ở instance A, đọc ở B và kiểm tra gia hạn | Cả hai dùng cùng chính sách timeout và repository |
+| Session cookie | Create session and inspect `Set-Cookie` | No `Max-Age`/`Expires` when intentionally using a session cookie |
+| Persistent cookie | Create session and inspect `Set-Cookie` | `Max-Age` or `Expires` matches configuration |
+| Expired cookie | Send request without cookie | Request does not keep using old session solely because server data still exists |
+| Idle timeout | Create session, wait past timeout, then resend cookie | Session is treated as expired |
+| Sliding timeout | Access session before timeout, then keep checking | Logical expiration deadline is extended per repository policy |
+| Absolute timeout | Send continuous requests past the absolute limit | Application still ends session or requires re-authentication |
+| Redis TTL | Inspect TTL of session data and auxiliary keys per implementation | Data does not vanish while session is valid; cleanup matches policy |
+| JDBC expiration | Inspect expiration timestamp and cleanup task | Expired sessions are not returned; old rows are cleaned on schedule |
+| Logout | Call logout then resend old cookie | Session is rejected and cookie is deleted per resolver |
+| Multiple instances | Create session on instance A, read on B, and test extension | Both use the same timeout policy and repository |
 
-Với test timeout, dùng `Clock` có thể thay thế hoặc cơ chế điều khiển thời gian trong lớp nghiệp vụ để tránh phải chờ thời gian thật quá lâu. Tuy nhiên, integration test của Redis/JDBC vẫn cần kiểm tra TTL và cleanup thực tế vì mock clock không điều khiển đồng hồ của datastore.
+For timeout tests, use an injectable `Clock` or time-control mechanism in the business layer to avoid waiting too long in real time. However, Redis/JDBC integration tests must still verify actual TTL and cleanup because a mock clock does not control the datastore's clock.
 
-Không chỉ kiểm tra cookie bằng cách đọc response đầu tiên. Hãy gửi request tiếp theo với cookie, mô phỏng cookie hết hạn hoặc bị xóa, và xác minh trạng thái ở repository. Khi test nhiều instance, bảo đảm hai instance dùng cùng cấu hình serializer và repository để kết quả có ý nghĩa.
+Do not verify cookies solely by inspecting the first response. Send follow-up requests with the cookie, simulate an expired or deleted cookie, and verify repository state. When testing multiple instances, ensure both instances share the same serializer and repository configuration so results are meaningful.
 
-## 11. Lỗi vận hành thường gặp
+## 11. Common Operational Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Người dùng bị đăng xuất dù vẫn hoạt động | Cookie persistent hết hạn theo thời gian cố định trong khi idle timeout được gia hạn | Dùng session cookie, cookie có hạn dài hơn hoặc cơ chế làm mới cookie có kiểm soát |
-| Cookie vẫn gửi nhưng ứng dụng tạo session mới | Session đã hết hạn logic hoặc TTL đã xóa dữ liệu | Kiểm tra `maxInactiveInterval`, last-accessed time và TTL repository |
-| Redis còn khóa nhưng request bị từ chối | Logic timeout đã hết hạn; khóa còn vì grace period hoặc cleanup trễ | Kiểm tra semantics repository, không kết luận phiên hợp lệ từ TTL khóa |
-| Session biến mất trước thời gian dự kiến | TTL bị đặt ngắn hơn timeout logic hoặc không được gia hạn | Kiểm tra cách repository ghi TTL mỗi lần save/access |
-| Redis/JDBC có nhiều dữ liệu session cũ | Cleanup không chạy, notification bị tắt hoặc TTL dài hơn chính sách | Kiểm tra cleanup job, keyspace notifications nếu cần, metrics và quyền datastore |
-| Logout xong cookie vẫn xuất hiện | Cookie path/domain không khớp hoặc response không ghi header xóa cookie | Kiểm tra `Set-Cookie` khi logout và cấu hình resolver |
-| Session sống lâu hơn chính sách | Chỉ cấu hình cookie expiration, quên timeout logic hoặc absolute timeout | Cấu hình timeout server-side và kiểm tra trên mỗi request cần thiết |
+| Users get logged out despite remaining active | Persistent cookie expired at a fixed time while idle timeout was extended | Use a session cookie, a longer-lived cookie, or controlled cookie refresh |
+| Cookie is still sent but application creates a new session | Session logically expired or TTL already removed data | Check `maxInactiveInterval`, last-accessed time, and repository TTL |
+| Key still exists in Redis but request is rejected | Logical timeout expired; key remains due to grace period or delayed cleanup | Check repository semantics; do not infer validity from key TTL |
+| Session disappears earlier than expected | TTL configured shorter than logical timeout or not refreshed | Check how repository writes TTL on each save/access |
+| Redis/JDBC accumulates stale session data | Cleanup is not running, notifications disabled, or TTL exceeds policy | Check cleanup job, keyspace notifications if needed, metrics, and datastore permissions |
+| Cookie still appears after logout | Cookie path/domain mismatch or response fails to write delete header | Check `Set-Cookie` on logout and resolver configuration |
+| Session lives longer than policy | Only cookie expiration configured, missing logical or absolute timeout | Configure server-side timeout and enforce on every required request |
 
-## 12. Quy trình thiết kế ba thời hạn
+## 12. Three-Lifetime Design Process
 
-Khi triển khai Spring Session, có thể làm theo thứ tự sau:
+When deploying Spring Session, you can follow this sequence:
 
-1. Xác định thời gian không hoạt động tối đa mà người dùng được phép giữ phiên.
-2. Xác định có cần absolute timeout độc lập với idle timeout hay không.
-3. Chọn session cookie hoặc persistent cookie dựa trên trải nghiệm và chính sách bảo mật.
-4. Nếu dùng persistent cookie, kiểm tra Max-Age có cần được làm mới khi hoạt động hay không; không giả định cookie tự trượt theo session.
-5. Cấu hình `maxInactiveInterval` trong Spring Session và kiểm tra giá trị hiệu lực trên session thực tế.
-6. Để repository quản lý TTL hoặc thời điểm hết hạn trong datastore; không tự đặt TTL mâu thuẫn với timeout logic.
-7. Thiết kế logout để invalidate server-side và xóa cookie đúng phạm vi.
-8. Kiểm thử hết hạn, gia hạn, cleanup, logout và truy cập qua nhiều instance.
+1. Determine the maximum inactivity duration a user is permitted to keep a session.
+2. Decide whether an absolute timeout independent of idle timeout is needed.
+3. Choose a session cookie or persistent cookie based on user experience and security policy.
+4. If using a persistent cookie, check whether Max-Age needs refreshing on activity; do not assume the cookie slides automatically with the session.
+5. Configure `maxInactiveInterval` in Spring Session and verify the effective value on an actual session.
+6. Let the repository manage TTL or expiration timestamps in the datastore; do not set conflicting TTLs manually.
+7. Design logout to invalidate server-side and delete the cookie with matching scope.
+8. Test expiration, extension, cleanup, logout, and multi-instance access.
 
-Cookie quyết định trình duyệt có gửi session ID hay không; timeout logic quyết định server có chấp nhận session hay không; TTL quyết định dữ liệu vật lý được giữ trong kho bao lâu. Khi ba lớp được cấu hình theo cùng một chính sách, Spring Session có thể duy trì phiên ổn định giữa nhiều instance, đồng thời giới hạn thời gian sử dụng session và thu hồi dữ liệu cũ đúng cách.
+The cookie determines whether the browser sends the session ID; the logical timeout determines whether the server accepts the session; TTL determines how long physical data stays in the store. When all three layers are configured under one coherent policy, Spring Session can maintain stable sessions across multiple instances while capping session usage duration and reclaiming old data properly.

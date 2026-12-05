@@ -1,166 +1,166 @@
-# Gossip, phát hiện node lỗi và thay đổi topology trong Apache Cassandra
+# Gossip, Failure Detection, and Topology Changes in Apache Cassandra
 
-## 1. Tại sao cần hiểu Gossip?
+## 1. Why Understand Gossip?
 
-Apache Cassandra là cơ sở dữ liệu phân tán theo mô hình ngang hàng (**peer-to-peer**). Trong một cluster, node có thể khởi động, ngừng phản hồi, mất kết nối, phục hồi, gia nhập hoặc rời đi. Những node còn lại phải dần biết trạng thái của nhau để điều phối truy vấn và xác định replica có thể phục vụ yêu cầu.
+Apache Cassandra is a distributed database built on a **peer-to-peer** model. Inside a cluster, nodes can start up, stop responding, lose connectivity, recover, join, or leave. Remaining nodes must gradually learn one another's state in order to coordinate queries and identify replicas able to serve requests.
 
-**Gossip** là giao thức trao đổi thông tin về các node và trạng thái của cluster. Nó hỗ trợ phát hiện lỗi và nhận biết thay đổi topology mà không cần một node lãnh đạo cố định. Hiểu Gossip giúp người học **Spring Data Cassandra** giải thích vì sao cùng một câu CQL, repository hay **CassandraTemplate** có thể hoạt động bình thường, bị trễ hoặc gặp lỗi khi hạ tầng thay đổi. Kiến thức này bổ trợ cho thiết kế bảng theo truy vấn, partition key, consistency level, paging và kiểm soát hiệu năng trong hệ phân tán.
+**Gossip** is the protocol used to exchange information about nodes and cluster state. It supports failure detection and topology-change awareness without relying on a fixed leader node. Understanding Gossip helps **Spring Data Cassandra** developers explain why the same CQL statement, repository, or **CassandraTemplate** call can behave normally, slow down, or fail as infrastructure changes. This knowledge complements query-driven table design, partition keys, consistency levels, paging, and distributed performance tuning.
 
-Bài học trả lời ba câu hỏi: **Gossip lan truyền gì? Cassandra nghi ngờ node lỗi thế nào? Khi thành viên cluster thay đổi thì dữ liệu và ứng dụng chịu ảnh hưởng ra sao?**
+This lesson answers three questions: **What does Gossip propagate? How does Cassandra suspect a failed node? When cluster membership changes, how are data and applications affected?**
 
-> Gossip truyền **metadata và trạng thái thành viên**, không phải toàn bộ hàng dữ liệu. Việc duy trì và chuyển các bản sao dữ liệu thuộc các cơ chế như replication, streaming, hinted handoff và repair.
+> Gossip propagates **metadata and membership state**, not full data rows. Maintaining and transferring data copies belongs to mechanisms such as replication, streaming, hinted handoff, and repair.
 
-## 2. Các khái niệm cần biết
+## 2. Key Concepts to Know
 
-| Thuật ngữ | Ý nghĩa trong kiến trúc Cassandra |
+| Term | Meaning in Cassandra Architecture |
 | --- | --- |
-| **Cluster** | Tập hợp các node cùng phối hợp lưu trữ và phục vụ dữ liệu |
-| **Node / endpoint** | Thành viên Cassandra và địa chỉ nhận diện khi các node trao đổi qua mạng |
-| **Seed node** | Điểm liên lạc ban đầu để node mới tìm ra các thành viên khác; **không phải leader** |
-| **Datacenter / rack** | Vị trí logic/vật lý của node, liên quan tới snitch và cách chọn replica |
-| **Token / token range** | Cơ sở phân bố partition và trách nhiệm lưu trữ giữa các node |
-| **Replica** | Node nắm một bản sao của dữ liệu thuộc partition theo replication strategy |
-| **Coordinator** | Node tiếp nhận yêu cầu, điều phối replica cần đọc/ghi |
-| **Topology** | Thành viên cluster, vị trí DC/rack, token và cách dữ liệu được phân phối |
-| **Consistency level** | Mức xác nhận từ replica cần có để thao tác đọc/ghi hoàn tất theo quy tắc Cassandra |
+| **Cluster** | A collection of nodes coordinating to store and serve data |
+| **Node / endpoint** | A Cassandra member and the network address identifying it when nodes communicate |
+| **Seed node** | An initial contact point helping a new node discover other members; **not a leader** |
+| **Datacenter / rack** | Logical/physical placement of a node, tied to the snitch and replica selection |
+| **Token / token range** | Basis for distributing partitions and storage ownership across nodes |
+| **Replica** | A node holding a copy of a partition's data per the replication strategy |
+| **Coordinator** | The node receiving a request and orchestrating the replicas needed to read/write |
+| **Topology** | Cluster members, DC/rack placement, tokens, and how data is distributed |
+| **Consistency level** | Replica acknowledgement requirement for a read/write operation to complete under Cassandra rules |
 
-Gossip và failure detector góp phần quyết định **góc nhìn hiện tại của một node** về các thành viên; replication strategy và consistency level quyết định yêu cầu cần bao nhiêu replica. Đây là các tầng liên quan nhưng không thay thế nhau.
+Gossip and the failure detector shape **a node's current local view** of cluster members; replication strategy and consistency level dictate how many replicas are required. These are related layers, not substitutes for each other.
 
-## 3. Gossip hoạt động ra sao?
+## 3. How Does Gossip Work?
 
-### 3.1. Lan truyền thông tin theo kiểu ngang hàng
+### 3.1. Peer-to-Peer State Propagation
 
-Mỗi node duy trì một tập trạng thái cục bộ của các endpoint mà nó biết. Theo chu kỳ, node liên lạc với các peer để so sánh phiên bản trạng thái và trao đổi phần thay đổi cần thiết. Thông tin thu được từ một node lại có thể được chuyển cho các node khác trong các lượt sau, vì vậy cluster **hội tụ dần** về cùng một góc nhìn.
+Each node maintains a local state table of the endpoints it knows. Periodically, a node contacts peers to compare state versions and exchange only the deltas needed. Information learned from one node can then be passed along to others in subsequent rounds, allowing the cluster to **gradually converge** toward a shared view.
 
-Quá trình Gossip thường gồm ba kiểu thông điệp khái niệm:
+The Gossip exchange typically involves three conceptual message types:
 
-1. **Gossip SYN:** gửi bản tóm tắt những phiên bản trạng thái đang biết.
-2. **Gossip ACK:** phản hồi thông tin mới mà bên gửi thiếu và yêu cầu thông tin còn thiếu từ bên kia.
-3. **Gossip ACK2:** gửi nốt các trạng thái được yêu cầu.
+1. **Gossip SYN:** sends a digest summarizing known state versions.
+2. **Gossip ACK:** replies with newer information the sender lacks and requests updates the responder is missing.
+3. **Gossip ACK2:** delivers the remaining requested state updates.
 
-Việc chọn peer, nhịp gửi và cấu trúc thông điệp cụ thể phụ thuộc triển khai/phiên bản. Điểm cốt lõi là mỗi lần trao đổi tập trung vào **cập nhật trạng thái**, không cần chép lại toàn bộ dữ liệu Cassandra.
+Exact peer selection, cadence, and message payloads depend on version and implementation. The core point is that every exchange focuses on **state updates**, without copying Cassandra's actual data rows.
 
 ~~~mermaid
 sequenceDiagram
     participant A as Node A
     participant B as Node B
     participant C as Node C
-    Note over A,C: Mỗi node có góc nhìn trạng thái riêng
-    A->>B: Gossip SYN - tóm tắt phiên bản
-    B-->>A: Gossip ACK - cập nhật và yêu cầu
-    A->>B: Gossip ACK2 - thông tin bổ sung
-    B->>C: Gossip trong lượt tiếp theo
-    Note over A,C: Thông tin mới dần lan ra cluster
+    Note over A,C: Each node holds its own view of state
+    A->>B: Gossip SYN - version summary
+    B-->>A: Gossip ACK - updates and requests
+    A->>B: Gossip ACK2 - additional info
+    B->>C: Gossip in the next round
+    Note over A,C: New state gradually spreads across the cluster
 ~~~
 
-**Hệ quả:** tại một thời điểm, A có thể coi C là UP trong khi B đã nghi ngờ C bị lỗi. Gossip hướng tới sự hội tụ dần, không bảo đảm mọi node nhất trí tức thời về trạng thái khi mạng gặp sự cố.
+**Consequence:** at a given instant, A may consider C UP while B already suspects C has failed. Gossip targets eventual convergence and does not guarantee every node agrees instantaneously during network faults.
 
-### 3.2. Những trạng thái nào được trao đổi?
+### 3.2. Which States Are Exchanged?
 
-Các trường/khái niệm thường gặp khi quan sát trạng thái Gossip:
+Common fields/concepts seen when inspecting Gossip state:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| **Generation** | Đại diện cho một vòng đời hoạt động của endpoint, giúp phân biệt trạng thái trước và sau khi khởi động lại |
-| **Heartbeat version** | Phiên bản liên quan tới nhịp sống của node, tiến triển khi node hoạt động |
-| **Application-state version** | Phiên bản của các trạng thái ứng dụng/metadata để xác định cập nhật nào mới hơn |
-| **Status** | Trạng thái membership, như gia nhập, hoạt động bình thường hoặc rời cluster |
-| **Host ID, token, datacenter, rack, metadata khác** | Giúp nhận diện thành viên và hiểu cấu trúc cluster theo phiên bản Cassandra |
+| **Generation** | Represents one operational lifecycle of an endpoint, distinguishing state before and after a restart |
+| **Heartbeat version** | Version tracking node liveness, advancing while the node stays active |
+| **Application-state version** | Version of application/metadata states to determine which update is newer |
+| **Status** | Membership state, such as joining, normal operation, or leaving the cluster |
+| **Host ID, token, datacenter, rack, other metadata** | Identifies members and describes cluster structure per Cassandra version |
 
-Generation và version giúp một node so sánh dữ liệu nó đang giữ với dữ liệu peer thông báo. Ví dụ, A nhận thông tin mới về B; lượt sau A có thể giúp C biết cập nhật đó. Không có bước nào trong ví dụ này tự động chuyển SSTable từ B sang C.
+Generation and version numbers let a node compare what it holds against what a peer advertises. For example, A learns new info about B; in the next round, A can inform C of that update. Nothing in this step automatically streams SSTables from B to C.
 
-### 3.3. Seed node không phải master
+### 3.3. A Seed Node Is Not a Master
 
-Node mới cần một số địa chỉ ban đầu để liên lạc và khám phá cluster: đó là **seeds** trong cấu hình Cassandra. Sau khi đã nhận biết các peer, node có thể trao đổi Gossip trực tiếp với các thành viên khác; các lượt đọc/ghi CQL cũng không buộc đi qua seed.
+A new node needs a few initial addresses to contact and discover the cluster: these are **seeds** in Cassandra's configuration. Once peers are discovered, a node exchanges Gossip directly with other members; CQL reads and writes do not have to route through a seed either.
 
-- **Seed** hỗ trợ khám phá thành viên, không nắm quyền điều phối toàn bộ cluster.
-- Một seed bị lỗi không mặc nhiên làm các node đang chạy ngừng phục vụ yêu cầu.
-- Cần cấu hình nhiều seed có thể tiếp cận và phù hợp topology theo hướng dẫn của phiên bản triển khai.
-- **Seed của Cassandra** khác **contact points của Java driver**. Contact points là nơi ứng dụng kết nối ban đầu để driver khám phá cluster; driver không tham gia giao thức Gossip nội bộ.
+- **Seeds** assist member discovery; they do not hold cluster-wide coordination authority.
+- One seed failing does not by itself stop running nodes from serving requests.
+- Configure multiple reachable seeds aligned with topology per your Cassandra version's guidelines.
+- **Cassandra seeds** differ from **Java driver contact points**. Contact points are initial endpoints the application connects to so the driver can discover the cluster; the driver does not participate in internal Gossip.
 
-## 4. Phát hiện node lỗi: phi-accrual failure detector
+## 4. Failure Detection: Phi-Accrual Failure Detector
 
-### 4.1. Không phản hồi chưa chắc đã chết
+### 4.1. Unresponsive Does Not Automatically Mean Dead
 
-Giả sử B đột nhiên không nhận được cập nhật của A. A có thể đã dừng, nhưng cũng có thể mạng giữa hai máy gián đoạn, JVM của A bị dừng bởi garbage collection, CPU quá tải hoặc thông điệp bị trễ. Trong hệ phân tán, **không thể coi một lần im lặng là bằng chứng chắc chắn về nguyên nhân lỗi**.
+Suppose B suddenly stops receiving updates from A. A might have crashed, or the network between the two machines may be disrupted, A's JVM may be paused by garbage collection, CPU may be saturated, or messages may be delayed. In distributed systems, **silence alone cannot be taken as definitive proof of failure cause**.
 
-Cassandra dùng bộ phát hiện lỗi kiểu **phi-accrual failure detector**. Cơ chế này theo dõi lịch sử khoảng thời gian giữa các quan sát nhịp sống của peer và tính mức độ nghi ngờ, ký hiệu **phi (φ)**. Khi khoảng thời gian chưa có cập nhật mới trở nên bất thường so với lịch sử, phi tăng. Nếu phi vượt ngưỡng cấu hình, node quan sát có thể đánh dấu peer là **DOWN**.
+Cassandra uses a **phi-accrual failure detector**. It tracks the history of intervals between peer heartbeat observations and computes a suspicion level denoted **phi (φ)**. As the elapsed time without a fresh update grows abnormal relative to history, phi rises. If phi crosses the configured threshold, the observing node can mark the peer **DOWN**.
 
-Đây là **phán đoán thống kê, có tính cục bộ**; một peer bị đánh dấu DOWN chưa chắc hỏng vĩnh viễn. Ngưỡng **phi_convict_threshold** ảnh hưởng độ nhạy và cần cân nhắc theo tải, mạng, JVM và phiên bản Cassandra. Thay đổi ngưỡng tùy tiện có thể gây phát hiện quá nhạy hoặc quá chậm.
+This is a **statistical, local assessment**; a peer marked DOWN is not necessarily permanently broken. The **phi_convict_threshold** setting tunes sensitivity and must be weighed against load, network, JVM behavior, and Cassandra version. Tweaking thresholds arbitrarily can cause overly eager false positives or sluggish detection.
 
 ~~~mermaid
 flowchart TD
-    A[Nhận heartbeat và Gossip] --> B[Theo dõi thời gian giữa các quan sát]
-    B --> C[Tính mức nghi ngờ phi]
-    C --> D{Vượt ngưỡng?}
-    D -->|Không| E[Peer vẫn được coi là sẵn sàng]
-    D -->|Có| F[Đánh dấu DOWN trong góc nhìn cục bộ]
+    A[Receive heartbeats and Gossip] --> B[Track intervals between observations]
+    B --> C[Compute suspicion level phi]
+    C --> D{Exceeds threshold?}
+    D -->|No| E[Peer still considered available]
+    D -->|Yes| F[Mark DOWN in local view]
     E --> A
-    F --> G[Ảnh hưởng lựa chọn replica và xử lý request]
-    G --> H[Tiếp tục nhận biết khả năng phục hồi]
+    F --> G[Affects replica selection and request handling]
+    G --> H[Continue detecting potential recovery]
 ~~~
 
-### 4.2. Những tình huống dễ nhầm
+### 4.2. Easily Misinterpreted Situations
 
-| Quan sát | Có thể diễn giải | Không nên kết luận |
+| Observation | Valid Interpretation | What Not to Conclude |
 | --- | --- | --- |
-| Tiến trình Cassandra trên A dừng | Peer có thể lần lượt đánh dấu A DOWN | Mọi dữ liệu lưu trên A đã mất |
-| Network partition chia cluster thành các nhóm | Mỗi nhóm có thể nhìn nhận node phía kia khác nhau | Các node đã nhất trí tức thời về topology |
-| A bị dừng GC lâu | Heartbeat bị trễ, có thể gây false positive | A chắc chắn phải được loại khỏi cluster |
-| A trở lại và được thấy UP | Gossip nhận biết được trạng thái hiện tại | A đã bắt kịp toàn bộ dữ liệu bị bỏ lỡ |
-| Client thấy ReadTimeout/WriteTimeout | Yêu cầu không hoàn tất đúng thời hạn | Node chắc chắn DOWN hoặc thao tác ghi chắc chắn chưa xảy ra |
+| Cassandra process on A stops | Peers may successively mark A DOWN | All data stored on A is lost |
+| Network partition splits cluster into groups | Each side may view the other side's nodes differently | Nodes share an instant unanimous view of topology |
+| A suffers a long GC pause | Heartbeats arrive late, potentially causing a false positive | A definitely must be removed from the cluster |
+| A returns and is seen as UP | Gossip observed its current live state | A has caught up on all missed data |
+| Client sees ReadTimeout/WriteTimeout | Request did not finish within its deadline | Node is definitely DOWN or write definitely never occurred |
 
-**Gossip + failure detector** giúp các node nhận biết sức khỏe thành viên, nhưng chưa thay thế các phép kiểm tra thực tế: kết nối giữa replica, tài nguyên node, độ trễ CQL và trạng thái dữ liệu. Khi điều tra sự cố, kết hợp kết quả quan sát từ **nhiều node**, log và chỉ số mạng/GC trước khi thay đổi ngưỡng.
+**Gossip + the failure detector** help nodes assess peer health, but do not replace concrete checks: inter-replica connectivity, node resources, CQL latency, and data consistency. When investigating incidents, combine observations from **multiple nodes**, logs, and network/GC metrics before altering thresholds.
 
-## 5. Gossip, topology và vòng đời của node
+## 5. Gossip, Topology, and Node Lifecycle
 
-Topology thay đổi khi node gia nhập, được chủ động rút khỏi cluster, hỏng vĩnh viễn hoặc cần thay thế. Gossip hỗ trợ lan truyền **thông tin trạng thái** của những thay đổi này; Cassandra còn phải đảm bảo **đường phân bố dữ liệu** phù hợp với token và replication strategy.
+Topology changes when a node joins, is intentionally decommissioned, permanently fails, or is replaced. Gossip propagates **state metadata** for these changes; Cassandra must also ensure **data distribution** matches tokens and the replication strategy.
 
-| Trạng thái/tình huống | Ý nghĩa | Cơ chế/kiểm tra cần đi cùng |
+| State/Situation | Meaning | Accompanying Mechanism/Check |
 | --- | --- | --- |
-| **Joining / bootstrap** | Node mới tham gia, nhận trách nhiệm dữ liệu theo token range | Streaming dữ liệu, cập nhật replica placement và kiểm tra trạng thái gia nhập |
-| **Normal** | Node hoạt động với nhiệm vụ lưu trữ theo topology hiện tại | Kiểm tra sức khỏe node, consistency và đường truy cập dữ liệu |
-| **Leaving / decommission** | Node còn khỏe rời cluster có chủ đích | Chuyển trách nhiệm và dữ liệu sang các node còn lại |
-| **Dead / removal** | Node mất hẳn và cần bị loại theo quy trình quản trị | Xác nhận lỗi vĩnh viễn, tái tạo replica và cập nhật membership |
-| **Replacement** | Thay node chết bằng node khác theo quy trình hỗ trợ | Quản lý danh tính/token, streaming và trạng thái kết thúc |
-| **Temporary outage / restart** | Node ngắt kết nối một lúc rồi phục hồi | Theo dõi Gossip, tình trạng dữ liệu bỏ lỡ và cơ chế repair phù hợp |
+| **Joining / bootstrap** | New node joins and takes ownership of token ranges | Data streaming, updating replica placement, and monitoring join status |
+| **Normal** | Node operates with storage duties under current topology | Monitoring node health, consistency, and data access paths |
+| **Leaving / decommission** | Healthy node intentionally leaves the cluster | Handing off ownership and data to remaining nodes |
+| **Dead / removal** | Node is permanently lost and removed via admin workflow | Confirming permanent failure, rebuilding replicas, and updating membership |
+| **Replacement** | Replacing a dead node with a new node via supported workflow | Managing identity/tokens, streaming, and completion status |
+| **Temporary outage / restart** | Node disconnects briefly and recovers | Monitoring Gossip, missed mutations, and appropriate repair mechanisms |
 
-### 5.1. Node mới gia nhập
+### 5.1. A New Node Joins
 
-Giả sử cluster ban đầu có A, B, C và cần thêm D:
+Suppose a cluster initially has A, B, and C, and D needs to be added:
 
-1. D liên lạc với các seeds để khám phá cluster.
-2. Các node cập nhật nhận thức về thành viên mới, token và phân bố replica theo cấu hình.
-3. D nhận các dải dữ liệu cần sở hữu thông qua **streaming**, thường từ các node đang giữ dữ liệu.
-4. Sau khi hoàn tất điều kiện bootstrap, D chuyển sang **NORMAL**; quá trình khám phá topology của các node và client tiếp tục hội tụ.
+1. D contacts seeds to discover the cluster.
+2. Nodes update their awareness of the new member, tokens, and replica distribution per configuration.
+3. D receives the data ranges it will own via **streaming**, typically from existing nodes holding that data.
+4. Once bootstrap conditions finish, D transitions to **NORMAL**; topology views across nodes and clients continue converging.
 
 ~~~mermaid
 flowchart LR
     A[Node A] <-->|Gossip| B[Node B]
     B <-->|Gossip| C[Node C]
     C <-->|Gossip| A
-    D[Node D mới] -.->|Tìm thành viên| B
-    A ==>|Streaming dữ liệu| D
-    C ==>|Streaming dữ liệu| D
+    D[New Node D] -.->|Discover members| B
+    A ==>|Stream data| D
+    C ==>|Stream data| D
 ~~~
 
-Sơ đồ mang tính khái niệm; node nguồn và token range cụ thể tùy topology, chiến lược replication và phân bổ token. **Gossip không thay thế quá trình streaming SSTable**. Khi quan sát, cần phân biệt node đang **JOINING** với node đã **NORMAL**.
+This diagram is conceptual; exact source nodes and token ranges depend on topology, replication strategy, and token allocation. **Gossip does not replace SSTable streaming.** When monitoring, distinguish a node in **JOINING** state from one already **NORMAL**.
 
-### 5.2. Node rời cluster
+### 5.2. A Node Leaves the Cluster
 
-Nếu node vẫn khỏe và muốn giảm số node, quy trình phù hợp thường là **decommission**, cho phép chuyển trách nhiệm dữ liệu trước khi rời đi. Nếu node đã hỏng và không thể hoạt động bình thường, phải dùng quy trình **remove dead node** thích hợp. Khi muốn thay node hỏng, cần theo hướng dẫn **replacement** tương ứng với phiên bản Cassandra.
+If a node is healthy and you want to scale down, the appropriate workflow is usually **decommission**, transferring data ownership before it exits. If a node has failed permanently and cannot run normally, follow the appropriate **remove dead node** procedure. To replace a failed node, follow the **replacement** procedure for your Cassandra version.
 
-Cần nhớ:
+Keep in mind:
 
-- Gossip đánh dấu node **DOWN** không đồng nghĩa node đã bị xóa khỏi cluster. Một sự cố tạm thời có thể phục hồi.
-- Thay đổi số node không tự thay đổi **replication factor** của keyspace.
-- Mạng và tài nguyên có thể chịu thêm tải vì streaming, tái phân bố dữ liệu và repair.
-- Không tự ý tái sử dụng danh tính/token của node hỏng bằng thao tác khởi động thông thường.
-- Node vừa **UP/NORMAL** không bảo đảm mọi replica đã có cùng dữ liệu; cần kiểm tra thêm dữ liệu và quy trình repair khi phù hợp.
+- Gossip marking a node **DOWN** does not mean the node has been removed from the cluster. A transient outage can recover.
+- Changing node count does not automatically alter a keyspace's **replication factor**.
+- Network and node resources may experience extra load from streaming, data redistribution, and repair.
+- Never casually reuse a dead node's identity/tokens through ordinary startup steps.
+- A node newly returning to **UP/NORMAL** does not guarantee all replicas hold identical data; verify data health and run repair as appropriate.
 
-## 6. Tình huống: một node bị lỗi ảnh hưởng truy vấn CQL thế nào?
+## 6. Scenario: How Does One Node Failing Affect CQL Queries?
 
-Xét **một datacenter** gồm A, B, C. Một keyspace đặt **replication factor = 3**, nên trong ví dụ dữ liệu partition được sao chép trên cả ba node. Có thể hình dung cấu hình keyspace:
+Consider **one datacenter** with nodes A, B, and C. A keyspace sets **replication factor = 3**, so in this example partition data is replicated across all three nodes. Imagine the keyspace configuration:
 
 ~~~sql
 CREATE KEYSPACE app_ks
@@ -170,57 +170,57 @@ WITH replication = {
 };
 ~~~
 
-**dc1 chỉ là tên minh họa**, phải khớp datacenter thực tế. Ví dụ giả định cluster và keyspace đã được cấu hình đúng; không dùng nguyên mẫu này để thay đổi keyspace đang có dữ liệu sản xuất.
+**dc1 is only an illustrative name** and must match the real datacenter. The example assumes the cluster and keyspace are already properly configured; never run this snippet blindly against a production keyspace containing live data.
 
-### 6.1. Khi A, B, C đều hoạt động
+### 6.1. When A, B, and C Are All Healthy
 
-Ứng dụng Spring Data Cassandra gửi truy vấn qua Java driver tới một **coordinator**; coordinator xử lý yêu cầu theo partition key, vị trí replica và consistency level. Với RF = 3 ở một datacenter, **LOCAL_QUORUM** yêu cầu phản hồi phù hợp từ **ít nhất hai replica**. Một truy vấn vẫn có thể chậm vì hot partition hoặc CQL không phù hợp dù cả ba node đều UP.
+The Spring Data Cassandra application sends queries via the Java driver to a **coordinator**; the coordinator handles the request using the partition key, replica placement, and consistency level. With RF = 3 in a single datacenter, **LOCAL_QUORUM** requires valid responses from **at least two replicas**. A query can still be slow due to a hot partition or poor CQL design even when all three nodes are UP.
 
-### 6.2. Khi B ngừng phản hồi
+### 6.2. When B Stops Responding
 
-1. A và C không còn nhận cập nhật như bình thường từ B; mỗi node tích lũy mức nghi ngờ riêng.
-2. Sau một khoảng thời gian, A/C có thể đánh dấu B là DOWN. Thời điểm của hai node không nhất thiết trùng nhau.
-3. Nếu A và C vẫn phục vụ được cùng dữ liệu, yêu cầu **LOCAL_QUORUM** có thể thành công nhờ **hai replica** còn lại.
-4. Nếu chỉ còn một replica có thể phản hồi, không thể đáp ứng **LOCAL_QUORUM** cho partition đó. Nếu dùng consistency level khác, đánh đổi giữa độ sẵn sàng và bảo đảm đọc/ghi cũng khác.
-5. Khi B trở lại, các cơ chế khôi phục và đồng bộ dữ liệu có thể phải xử lý những cập nhật B bỏ lỡ; **chỉ riêng Gossip không khẳng định dữ liệu đã đồng bộ**.
+1. A and C stop receiving normal updates from B; each builds its own suspicion score.
+2. After a period, A and C may mark B DOWN. Their exact timestamps do not have to coincide.
+3. If A and C can still serve consistent data, **LOCAL_QUORUM** requests can succeed using the **two remaining replicas**.
+4. If only one replica can respond, **LOCAL_QUORUM** cannot be met for that partition. Using another consistency level shifts the trade-off between availability and read/write guarantees.
+5. When B returns, recovery and sync mechanisms may need to catch up missed updates; **Gossip alone does not assert data synchronization**.
 
-Lỗi **Unavailable**, **ReadTimeout**, **WriteTimeout** và lỗi kết nối là những biểu hiện của **yêu cầu cụ thể**, có thể liên quan topology nhưng không giống với sự kiện “node B DOWN”. Đặc biệt, WriteTimeout không chứng minh chắc chắn rằng không replica nào đã ghi dữ liệu.
+**Unavailable**, **ReadTimeout**, **WriteTimeout**, and connection errors are symptoms of **individual requests**—related to topology, yet distinct from the event "node B is DOWN." In particular, WriteTimeout does not prove that zero replicas applied the write.
 
-### 6.3. Mối liên hệ với Spring Data Cassandra
+### 6.3. Relationship to Spring Data Cassandra
 
-**Entity mapping** ánh xạ bảng/khóa Cassandra sang Java. **Repository** cung cấp cách tổ chức truy vấn; **CassandraTemplate** giúp chủ động thao tác với CQL. Cả hai đều qua driver tới cluster, đều chịu ảnh hưởng của topology và consistency level. **Thiết kế partition key** vẫn quan trọng: đổi repository sang template không sửa được partition quá lớn, truy vấn không theo khóa hay hot partition.
+**Entity mapping** maps Cassandra tables/keys to Java. **Repositories** organize query definitions; **CassandraTemplate** gives explicit control over CQL operations. Both travel through the driver to the cluster and are governed by topology and consistency levels. **Partition key design** remains decisive: switching from a repository to a template will not fix oversized partitions, keyless queries, or hot partitions.
 
-## 7. Quan sát Gossip và thay đổi topology
+## 7. Observing Gossip and Topology Changes
 
-Trong môi trường thử nghiệm được phép thao tác, công cụ **nodetool** cung cấp góc nhìn của một node:
+In a test environment where you have operator access, **nodetool** offers a node's view:
 
 ~~~bash
-# Trạng thái thành viên, DC/rack và thông tin node
+# Membership status, DC/rack, and node info
 nodetool status
 
-# Thông tin Gossip mà node hiện quan sát
+# Gossip information currently observed by the node
 nodetool gossipinfo
 
-# Thông tin tổng quan về cluster
+# Cluster overview information
 nodetool describecluster
 
-# Tiến độ streaming và hoạt động mạng liên quan
+# Streaming progress and related network activity
 nodetool netstats
 ~~~
 
-Đầu ra **nodetool status** thường ghép hai loại trạng thái: **U/D** (Up/Down) và **N/J/L/...** (Normal/Joining/Leaving/...). **UN** nghĩa là node **Up/Normal** theo nơi chạy lệnh; **DN** nghĩa là node được nhìn nhận **Down/Normal**, không có nghĩa node đó đã bị xóa vĩnh viễn. Tên trạng thái và chi tiết hiển thị có thể khác theo phiên bản.
+`nodetool status` output typically pairs two state codes: **U/D** (Up/Down) and **N/J/L/...** (Normal/Joining/Leaving/...). **UN** means the node is **Up/Normal** from the perspective of where the command ran; **DN** means it is seen as **Down/Normal**, not that it was permanently removed. Exact state names and display details vary by version.
 
-Khi đọc số liệu:
+When reading metrics:
 
-1. So sánh quan sát từ nhiều node nếu nghi Gossip chưa hội tụ.
-2. Kiểm tra log, GC, mạng, CPU và độ trễ CQL để tìm nguyên nhân một node bị đánh dấu DOWN.
-3. Theo dõi streaming khi node đang bootstrap, decommission hoặc được thay thế.
-4. Kiểm tra thông tin **datacenter/rack**, replication factor và khả năng đáp ứng consistency level của ứng dụng.
-5. Phân biệt trạng thái **UP** với việc dữ liệu đã được kiểm tra tính nhất quán; dùng các cơ chế vận hành phù hợp để xác minh phần dữ liệu còn thiếu.
+1. Compare observations from multiple nodes if you suspect Gossip has not converged.
+2. Inspect logs, GC, network, CPU, and CQL latency to find why a node was marked DOWN.
+3. Monitor streaming while nodes bootstrap, decommission, or get replaced.
+4. Verify **datacenter/rack** placement, replication factor, and ability to satisfy the application's consistency levels.
+5. Distinguish **UP** status from verified data consistency; use proper operational workflows to reconcile missing data.
 
-## 8. Spring Data Cassandra kết nối và xử lý lỗi như thế nào?
+## 8. How Does Spring Data Cassandra Connect and Handle Failures?
 
-Ứng dụng Spring Boot dùng các **contact points**, local datacenter và keyspace để Java driver tìm cluster. Ví dụ với những thế hệ Spring Boot sử dụng nhóm thuộc tính **spring.cassandra**:
+A Spring Boot application uses **contact points**, local datacenter, and keyspace for the Java driver to locate the cluster. For example, in Spring Boot releases using the **spring.cassandra** property group:
 
 ~~~yaml
 spring:
@@ -231,66 +231,66 @@ spring:
     keyspace-name: app_ks
 ~~~
 
-Tên thuộc tính và yêu cầu cấu hình phụ thuộc phiên bản Spring Boot/Spring Data/driver. Địa chỉ **127.0.0.1** chỉ đúng nếu ứng dụng thật sự truy cập Cassandra từ đó. Trong triển khai nhiều node, khai báo contact points có thể tiếp cận và chọn local datacenter chính xác. Java driver **không trao đổi Gossip** như một node Cassandra; nó khám phá metadata và theo dõi các endpoint qua cơ chế của driver.
+Property names and config requirements depend on Spring Boot, Spring Data, and driver versions. **127.0.0.1** is only valid if the application genuinely accesses Cassandra locally there. In multi-node deployments, supply reachable contact points and choose the accurate local datacenter. The Java driver **does not speak Gossip** like a Cassandra node; it discovers metadata and tracks endpoints through driver-level mechanisms.
 
-| Tầng | Trách nhiệm |
+| Layer | Responsibility |
 | --- | --- |
-| **Gossip** | Lan truyền thông tin endpoint, membership và topology |
-| **Failure detector** | Đánh giá khả năng peer còn phản hồi theo quan sát thống kê |
-| **Replication/streaming/repair** | Lưu, chuyển hoặc đồng bộ các bản sao dữ liệu theo cơ chế tương ứng |
-| **Java driver** | Kết nối, chọn node điều phối, quản lý metadata và xử lý yêu cầu/lỗi theo chính sách |
-| **Spring Data Cassandra** | Mapping entity, repository, CassandraTemplate và truy cập CQL |
+| **Gossip** | Propagates endpoint, membership, and topology state |
+| **Failure detector** | Assesses peer responsiveness via statistical observation |
+| **Replication/streaming/repair** | Stores, transfers, or synchronizes data copies per respective mechanism |
+| **Java driver** | Connects, picks coordinators, manages metadata, and handles requests/errors per policy |
+| **Spring Data Cassandra** | Entity mapping, repositories, CassandraTemplate, and CQL access |
 
-Ứng dụng cần có chính sách timeout và retry có giới hạn, sử dụng consistency level theo nghiệp vụ, quan sát latency, đồng thời đảm bảo **idempotency** hoặc cơ chế chống ghi trùng khi một thao tác có thể bị thử lại. Không retry vô hạn chỉ vì một node vừa chuyển trạng thái, và không suy luận từ một lần WriteTimeout rằng lần ghi chắc chắn thất bại.
+Applications need bounded timeout and retry policies, business-appropriate consistency levels, latency monitoring, and **idempotency** or deduplication controls whenever an operation may be retried. Never retry endlessly just because a node changed state, and never assume from a single WriteTimeout that the write definitely failed.
 
-## 9. Bài thực hành trên cluster thử nghiệm
+## 9. Hands-On Lab on a Test Cluster
 
-Chỉ dừng hoặc thay đổi node trên **cluster thử nghiệm do bạn quản lý**, không tác động môi trường đang phục vụ người dùng.
+Only stop or alter nodes on a **test cluster you manage**—never touch user-serving environments.
 
-### Phần A — Nhận biết cluster
+### Part A — Inspecting the Cluster
 
-1. Chuẩn bị cluster Cassandra thử nghiệm có ba node trong một datacenter và một ứng dụng Spring Data Cassandra kết nối được.
-2. Chạy **nodetool status** và **nodetool gossipinfo**, ghi lại host ID, DC/rack và trạng thái các node.
-3. Chạy một truy vấn CQL với partition key đầy đủ, ghi độ trễ và consistency level.
-4. Giải thích sự khác nhau giữa **Cassandra seeds** và **Java driver contact points**.
+1. Set up a test Cassandra cluster with three nodes in one datacenter and a Spring Data Cassandra application able to connect.
+2. Run **nodetool status** and **nodetool gossipinfo**, recording host IDs, DC/rack, and node states.
+3. Run a CQL query with a full partition key, recording latency and consistency level.
+4. Explain the difference between **Cassandra seeds** and **Java driver contact points**.
 
-### Phần B — Lỗi tạm thời và hồi phục
+### Part B — Transient Failure and Recovery
 
-1. Trong môi trường thử nghiệm, dừng một node bằng thao tác quản trị thích hợp.
-2. Quan sát từ ít nhất hai node còn hoạt động, ghi lúc mỗi nơi đánh dấu peer **DOWN**.
-3. Thử truy vấn ở **LOCAL_QUORUM** với RF = 3, giải thích tại sao hai replica khỏe có thể đủ và một replica thì không đủ.
-4. Khởi động lại node đã dừng, quan sát thay đổi **UP**, log và kết quả đọc/ghi.
-5. Ghi rõ vì sao sự phục hồi trong Gossip và việc bắt kịp dữ liệu của replica là hai khâu khác nhau.
+1. In your test environment, stop one node using proper administrative commands.
+2. Observe from at least two remaining live nodes, noting when each marks the peer **DOWN**.
+3. Test querying at **LOCAL_QUORUM** with RF = 3, explaining why two healthy replicas can succeed while one replica cannot.
+4. Restart the stopped node and observe **UP** transitions, logs, and read/write behavior.
+5. Document why Gossip recovery and replica data catch-up are two distinct phases.
 
-### Phần C — Thay đổi topology trên giấy hoặc môi trường nhỏ
+### Part C — Topology Changes on Paper or in a Small Lab
 
-Mô tả đường đi của node D khi gia nhập: khám phá seed, trao đổi Gossip, nhận token range, **streaming** và chuyển từ **JOINING** sang **NORMAL**. Sau đó so sánh ba tình huống: node khỏe **decommission**, node hỏng hẳn cần **remove**, và **replace** một node lỗi. Nêu biện pháp kiểm tra sau mỗi tình huống; không phải thao tác thật nếu môi trường không đủ tài nguyên.
+Trace node D's path when joining: seed discovery, Gossip exchange, receiving token ranges, **streaming**, and transitioning from **JOINING** to **NORMAL**. Then compare three cases: **decommissioning** a healthy node, **removing** a permanently dead node, and **replacing** a failed node. Specify verification checks after each scenario; live execution is not required if your environment lacks resources.
 
-**Tiêu chí hoàn thành:** người học phân biệt chính xác *thông tin trạng thái*, *phán đoán lỗi*, *thay đổi membership* và *di chuyển/đồng bộ dữ liệu*; giải thích được ảnh hưởng lên yêu cầu CQL ở consistency level đã chọn.
+**Completion criteria:** learners accurately distinguish *state metadata*, *failure suspicion*, *membership changes*, and *data movement/synchronization*, and can explain their impact on CQL requests at the chosen consistency level.
 
-## 10. Các hiểu nhầm phổ biến
+## 10. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Seed là master, seed chết cluster dừng.” | Seed giúp khám phá ban đầu; các node Cassandra phối hợp ngang hàng |
-| “Không nhận heartbeat tức là node đã chết.” | Có thể do mạng, GC hoặc quá tải; failure detector đánh giá mức nghi ngờ |
-| “Mọi node biết trạng thái DOWN ngay lập tức.” | Mỗi node quan sát riêng và Gossip hội tụ dần |
-| “Gossip sao chép tất cả dữ liệu cho node mới.” | Dữ liệu được chuyển qua streaming, Gossip lan truyền trạng thái |
-| “Node vừa UP nghĩa là dữ liệu đã nhất quán hoàn toàn.” | Trạng thái sống không chứng nhận mọi replica đã bắt kịp |
-| “Bị DOWN thì xóa node ngay.” | Lỗi tạm thời và loại node vĩnh viễn là hai quy trình khác nhau |
-| “Repository xử lý hết sự cố phân tán.” | Vẫn phải thiết kế CQL, timeout, retry, idempotency và consistency |
+| "Seeds are masters; if a seed dies, the cluster stops." | Seeds aid initial discovery; Cassandra nodes coordinate as peers |
+| "Missing a heartbeat means the node is dead." | Could be network, GC, or overload; the failure detector scores suspicion |
+| "Every node learns DOWN status instantaneously." | Each node observes locally and Gossip converges gradually |
+| "Gossip copies all data to a new node." | Data moves via streaming; Gossip spreads state metadata |
+| "A node just returning UP means data is fully consistent." | Liveness does not certify that every replica has caught up |
+| "If a node is DOWN, remove it immediately." | Transient outages and permanent node removal are separate workflows |
+| "Repositories handle all distributed failures automatically." | You still must design CQL, timeouts, retries, idempotency, and consistency |
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. Vì sao Gossip phù hợp mô hình peer-to-peer? Nó có sao chép toàn bộ dữ liệu không?
-2. Generation và version có ích gì khi node ngừng hoạt động rồi trở lại?
-3. Seed nodes và contact points khác nhau ở đâu?
-4. Vì sao phi-accrual failure detector có thể đánh dấu nhầm node khỏe thành DOWN?
-5. Hai node có thể bất đồng tạm thời về trạng thái node thứ ba không?
-6. Với RF = 3 cùng một datacenter, một replica DOWN có luôn khiến LOCAL_QUORUM thất bại không?
-7. Vì sao quá trình thêm node cần streaming ngoài Gossip?
-8. Decommission một node còn khỏe khác gì loại một node đã hỏng vĩnh viễn?
-9. Tại sao một node vừa UP không chứng minh dữ liệu đã được đồng bộ đủ?
-10. Nếu ghi qua Spring Data Cassandra bị WriteTimeout, cần cân nhắc gì trước khi retry?
+1. Why does Gossip fit a peer-to-peer model? Does it replicate full data?
+2. How do generation and version help when a node stops and later restarts?
+3. How do seed nodes differ from contact points?
+4. Why can the phi-accrual failure detector falsely mark a healthy node DOWN?
+5. Can two nodes temporarily disagree on a third node's status?
+6. With RF = 3 in one datacenter, does one replica going DOWN always break LOCAL_QUORUM?
+7. Why does adding a node require streaming in addition to Gossip?
+8. How does decommissioning a healthy node differ from removing a permanently failed node?
+9. Why does a node returning UP not prove its data is sufficiently synchronized?
+10. If a write through Spring Data Cassandra fails with WriteTimeout, what must be considered before retrying?
 
-Khi đã kết nối được chuỗi **Gossip → phát hiện lỗi → góc nhìn topology → chọn replica/consistency → kết quả truy vấn CQL**, người học có nền tảng để đi sâu vào replication, repair, paging và tối ưu hiệu năng trên Cassandra.
+Once you connect the chain **Gossip → failure detection → topology view → replica/consistency selection → CQL query outcome**, you have the foundation to dive deeper into replication, repair, paging, and Cassandra performance optimization.

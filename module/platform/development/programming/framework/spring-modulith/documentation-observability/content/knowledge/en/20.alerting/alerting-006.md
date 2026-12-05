@@ -1,23 +1,23 @@
-# Cảnh báo mất context hoặc trace đứt đoạn
+# Alerting on Lost Context or Broken Traces
 
-> **Chương:** Alerting  
-> **Bối cảnh:** Spring Modulith giúp quan sát ranh giới application module và tương tác giữa các phần trong ứng dụng Spring Boot. Khi request đi qua nhiều module, executor hoặc service, trace context cần được truyền đúng để các span liên kết thành một trace có thể điều tra. Bài này hướng dẫn phát hiện context bị mất, trace bị chia đoạn và lỗi export; xây metric, alert rule và runbook để đội vận hành xử lý đúng nguyên nhân.
+> **Chapter:** Alerting  
+> **Context:** Spring Modulith helps observe application module boundaries and interactions between parts of a Spring Boot application. When requests cross multiple modules, executors, or services, trace context must be propagated properly so spans link into an investigable trace. This lesson covers detecting lost context, split traces, and export failures; building metrics, alert rules, and runbooks so operations teams address the right root cause.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt mất trace context với trace bị sampling, thiếu instrumentation hoặc exporter không gửi được dữ liệu.
-2. Nhận diện ranh giới dễ làm đứt context: HTTP, `@Async`, executor, event listener và message broker.
-3. Bổ sung metric có cardinality thấp để đếm các trường hợp context bắt buộc nhưng không hiện diện.
-4. Tạo Prometheus alert cho context missing, Collector export failure, queue saturation và trace pipeline silence.
-5. Thiết kế synthetic trace probe để kiểm tra quan hệ parent-child xuyên service/module.
-6. Phân biệt lỗi thật với root span hợp lệ, asynchronous span link và trace không được sample.
-7. Viết runbook điều tra, phân cấp severity và xử lý cảnh báo theo bằng chứng.
+1. Distinguish lost trace context from sampled-out traces, missing instrumentation, or failed telemetry exports.
+2. Identify boundaries prone to breaking context: HTTP, `@Async`, executors, event listeners, and message brokers.
+3. Add low-cardinality metrics to count cases where required context is missing.
+4. Create Prometheus alerts for missing context, Collector export failures, queue saturation, and trace pipeline silence.
+5. Design synthetic trace probes to verify parent-child relationships across services/modules.
+6. Separate genuine faults from valid root spans, asynchronous span links, and unsampled traces.
+7. Write investigation runbooks, tier severity, and handle alerts based on evidence.
 
-## 1. Vì sao cần cảnh báo mất context?
+## 1. Why Alert on Lost Context?
 
-Một request đặt hàng có thể đi qua các module:
+An order request can traverse multiple modules:
 
 ```text
 HTTP POST /orders
@@ -27,95 +27,95 @@ HTTP POST /orders
     └── notifications.ReceiptWorker.send (async)
 ```
 
-Trace context giúp các span mô tả cùng một luồng xử lý được liên kết. Khi context bị mất ở một ranh giới:
+Trace context links spans describing the same execution flow. When context is lost at a boundary:
 
-- Log của worker có thể không còn trace ID để tra cứu.
-- Span ở service nhận có thể trở thành root của trace mới.
-- Trace backend có thể hiển thị hai trace rời nhau cho cùng một hoạt động nghiệp vụ.
-- Người trực vận hành khó xác định lỗi bắt đầu ở module nào.
-- Thời gian xử lý tổng thể và quan hệ nhân quả có thể bị hiểu sai.
+- Worker logs may lack a trace ID for lookup.
+- Downstream service spans may become roots of new traces.
+- The trace backend may display two disconnected traces for a single business operation.
+- On-call engineers struggle to identify which module initiated a failure.
+- End-to-end latency and causality can be misinterpreted.
 
-Một trace đứt đoạn không nhất thiết làm nghiệp vụ thất bại. Request, event listener hoặc tác vụ async vẫn có thể hoàn thành, nhưng dữ liệu quan sát không còn mô tả được quan hệ mong muốn.
+A broken trace does not necessarily cause business operations to fail. Requests, event listeners, or async tasks can still succeed while observability data fails to capture the intended relationships.
 
-**Alerting cần phát hiện sự suy giảm khả năng quan sát**, đồng thời giữ riêng cảnh báo lỗi nghiệp vụ. Không dùng trace missing làm đại diện trực tiếp cho mọi lỗi của ứng dụng.
+**Alerting must detect observability degradation**, while keeping business error alerts separate. Do not treat missing traces as a direct proxy for all application failures.
 
-## 2. Phân loại hiện tượng trước khi tạo alert
+## 2. Classifying Symptoms Before Creating Alerts
 
-Các triệu chứng trông giống nhau nhưng nguyên nhân khác nhau:
+Similar-looking symptoms often have different causes:
 
-| Hiện tượng | Dấu hiệu | Hướng điều tra |
+| Symptom | Sign | Investigation Direction |
 | --- | --- | --- |
-| Context không được truyền | Ở boundary bắt buộc phải có parent nhưng current span/context không tồn tại | Kiểm tra propagation, executor, proxy và transport headers |
-| Trace bị chia thành trace mới | Span ở downstream có trace ID khác dù cùng một request flow | Kiểm tra inject/extract `traceparent`, B3 hoặc message headers |
-| Span không được instrument | Nghiệp vụ chạy nhưng không có span ở một method/module | Kiểm tra module entry instrumentation, Observation handler và proxy boundary |
-| Trace bị sampling | Không có trace trên backend theo tỷ lệ lấy mẫu dự kiến | Kiểm tra sampler, parent sampled flag và sampling policy |
-| Export thất bại | SDK/Collector ghi timeout, queue full, HTTP/gRPC error | Kiểm tra exporter, Collector và backend |
-| Backend chưa hiển thị | Export thành công nhưng trace đến muộn hoặc query không thấy | Kiểm tra ingestion delay, tenant, time range và retention |
-| Quan hệ async khác kỳ vọng | Worker tạo root hoặc span link thay vì child | Xác định semantics của event/job và context capture tại thời điểm submit |
+| Context not propagated | At a boundary requiring a parent, current span/context does not exist | Check propagation, executors, proxies, and transport headers |
+| Trace split into a new trace | Downstream span has a different trace ID despite same request flow | Check inject/extract of `traceparent`, B3, or message headers |
+| Span not instrumented | Business logic runs without spans for a method/module | Check module entry instrumentation, Observation handlers, and proxy boundaries |
+| Trace sampled out | Traces absent from backend per expected sampling ratio | Check sampler, parent sampled flag, and sampling policy |
+| Export failure | SDK/Collector logs timeouts, full queues, or HTTP/gRPC errors | Check exporter, Collector, and backend |
+| Backend not yet showing trace | Export succeeded, but trace arrives late or query misses it | Check ingestion delay, tenant, time range, and retention |
+| Async relationship differs from expectation | Worker creates a root or span link instead of a child | Verify event/job semantics and context capture at submission time |
 
-Không tạo một alert duy nhất tên “Trace broken” cho tất cả hiện tượng. Mỗi alert nên chỉ ra lớp có khả năng hỏng và tín hiệu đo được.
+Do not create a single generic "Trace broken" alert for every symptom. Each alert should pinpoint the likely failing layer and a measurable signal.
 
-## 3. Hiểu đúng trace context và parent span
+## 3. Understanding Trace Context and Parent Spans
 
-Trace context thường mang:
+Trace context typically carries:
 
-- `traceId`: định danh trace.
-- `spanId`: định danh span.
-- `parentSpanId`: định danh span cha trực tiếp, nếu có.
-- Trace flags, trong đó có sampled bit.
-- Baggage hoặc metadata truyền theo context nếu được cấu hình.
+- `traceId`: trace identifier.
+- `spanId`: span identifier.
+- `parentSpanId`: direct parent span identifier, if any.
+- Trace flags, including the sampled bit.
+- Baggage or propagated metadata if configured.
 
-Ở HTTP, W3C Trace Context thường dùng header `traceparent`:
+Over HTTP, W3C Trace Context commonly uses the `traceparent` header:
 
 ```http
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ```
 
-Service gửi inject context vào request; service nhận extract context trước khi tạo server span. Nếu header bị proxy xóa, client không dùng instrumentation hoặc server không extract đúng format, trace có thể bị tách.
+The sending service injects context into the request; the receiving service extracts context before creating the server span. If a proxy strips headers, the client lacks instrumentation, or the server fails to extract the format properly, the trace can split.
 
-### 3.1. Cùng trace ID chưa đủ để chứng minh parent-child trực tiếp
+### 3.1. Sharing a Trace ID Does Not Prove Direct Parent-Child Linkage
 
-Hai span là parent-child trực tiếp khi:
+Two spans are direct parent and child when:
 
-1. Cùng `traceId`.
-2. `child.parentSpanId` bằng `parent.spanId`.
+1. They share the same `traceId`.
+2. `child.parentSpanId` equals `parent.spanId`.
 
-Nếu hai span chỉ có cùng trace ID nhưng cùng parent khác, chúng là sibling. Nếu downstream có trace ID mới, có thể context đã mất hoặc ứng dụng cố ý bắt đầu trace mới.
+If two spans share only a `traceId` with different parents, they are siblings. If downstream has a new trace ID, context may have been lost or the application intentionally started a new trace.
 
-### 3.2. Root span không phải lúc nào cũng là lỗi
+### 3.2. A Root Span Is Not Always an Error
 
-Một trace root hợp lệ có thể xuất hiện khi:
+A valid root trace can appear when:
 
-- Đây là request đầu tiên của trace.
-- Job được khởi chạy độc lập từ scheduler.
-- Một message được tạo từ hệ thống không truyền trace context.
-- Hệ thống cố ý tách trace và dùng span link để liên hệ công việc.
-- Context propagation không được kỳ vọng tại boundary đó.
+- It is the initial request of a trace.
+- A job starts independently from a scheduler.
+- A message originates from a system that does not propagate trace context.
+- The system intentionally splits traces and uses span links to connect work.
+- Context propagation is not expected at that boundary.
 
-Chỉ cảnh báo parent missing tại boundary mà kiến trúc quy định phải có parent context. Không cảnh báo mọi root span trên toàn hệ thống.
+Alert on missing parent context only at boundaries where architecture requires parent context. Do not alert on every root span system-wide.
 
-### 3.3. Async có thể dùng parent-child hoặc span link
+### 3.3. Async Can Use Parent-Child or Span Links
 
-Với `@Async` trong cùng request flow, ứng dụng thường muốn truyền context từ thread gửi sang executor để worker tạo span con. Với một workflow message/job độc lập hoặc xử lý bất đồng bộ kéo dài, có thể dùng trace mới và span link để liên hệ trace nguồn.
+For `@Async` within the same request flow, applications often propagate context from the submitting thread to the executor so the worker creates a child span. For independent message/job workflows or long-running async work, starting a new trace with a span link back to the source trace may be preferable.
 
-Alert rule phải dựa trên semantics đã chọn. Không ép mọi tác vụ bất đồng bộ phải có `parentSpanId` trực tiếp nếu thiết kế của hệ thống sử dụng span link hoặc detached trace.
+Alert rules must align with the chosen semantics. Do not force every async task to have a direct `parentSpanId` if your system design intentionally uses span links or detached traces.
 
-## 4. Những ranh giới dễ làm mất context
+## 4. Boundaries Prone to Context Loss
 
-### 4.1. HTTP client và server
+### 4.1. HTTP Clients and Servers
 
-Kiểm tra:
+Check:
 
-- Client có dùng builder/instrumentation được Spring Boot cấu hình không?
-- Trace propagation format ở hai service có tương thích không?
-- Reverse proxy/API gateway có giữ header `traceparent` hoặc B3 không?
-- Server có extract context trước khi tạo server span không?
+- Does the client use builders/instrumentation configured by Spring Boot?
+- Are trace propagation formats compatible across both services?
+- Does any reverse proxy/API gateway preserve `traceparent` or B3 headers?
+- Does the server extract context before creating the server span?
 
-Không tự tạo HTTP client bỏ qua builder auto-configured nếu dự án trông chờ tracing instrumentation tự động.
+Do not construct custom HTTP clients bypassing auto-configured builders if the project relies on automatic tracing instrumentation.
 
-### 4.2. `@Async` và thread pool
+### 4.2. `@Async` and Thread Pools
 
-Thread pool tái sử dụng thread. `ThreadLocal` trên request thread không tự chuyển sang executor thread. Với executor phù hợp, dùng `ContextPropagatingTaskDecorator`:
+Thread pools reuse threads. `ThreadLocal` values on the request thread do not automatically transfer to executor threads. For suitable executors, use `ContextPropagatingTaskDecorator`:
 
 ```java
 import org.springframework.core.task.support.ContextPropagatingTaskDecorator;
@@ -129,31 +129,31 @@ executor.setThreadNamePrefix("async-");
 executor.setTaskDecorator(new ContextPropagatingTaskDecorator());
 ```
 
-Gắn decorator vào đúng executor mà `@Async("...")` sử dụng. Nếu dùng Spring Boot auto-configured executor, kiểm tra property propagation có được hỗ trợ ở phiên bản Boot đang chạy.
+Attach the decorator to the exact executor referenced by `@Async("...")`. If using a Spring Boot auto-configured executor, check whether propagation properties are supported in your Boot version.
 
-### 4.3. Spring Modulith event listener
+### 4.3. Spring Modulith Event Listeners
 
-`@ApplicationModuleListener` có semantics bất đồng bộ và transaction riêng theo cấu hình Spring Modulith. Việc listener chạy sau commit không tự bảo đảm trace context của publisher đã được truyền. Kiểm tra executor/dispatcher và propagation mechanism thực tế.
+`@ApplicationModuleListener` has asynchronous semantics and its own transaction per Spring Modulith configuration. Running after commit does not automatically guarantee that the publisher's trace context is propagated. Verify the actual executor/dispatcher and propagation mechanism.
 
-Một event có thể được xử lý thành công nhưng listener span không nằm trong trace request gốc. Đây là vấn đề observability nếu thiết kế yêu cầu liên kết, nhưng không nhất thiết là lỗi nghiệp vụ.
+An event can be processed successfully while its listener span sits outside the original request trace. That is an observability issue if design requires linkage, though not necessarily a business failure.
 
-### 4.4. Message broker
+### 4.4. Message Brokers
 
-Khi publish message, trace context phải được inject vào message headers; consumer phải extract context trước khi tạo consumer span. Cơ chế cụ thể phụ thuộc Kafka, RabbitMQ, JMS hoặc integration được dùng.
+When publishing messages, trace context must be injected into message headers; consumers must extract context before creating consumer spans. Specific mechanisms depend on Kafka, RabbitMQ, JMS, or the integration used.
 
-Nếu message bị serialize nhưng headers không được truyền, consumer thường tạo trace mới. Nếu hệ thống dùng span link cho consumer, kiểm tra link thay vì chỉ kiểm tra parent ID.
+If payloads serialize while headers are dropped, consumers typically start new traces. If the system uses span links for consumers, check links instead of checking only parent IDs.
 
-### 4.5. Reactor và callback
+### 4.5. Reactor and Callbacks
 
-Reactor quản lý context qua Reactor `Context`; chuyển qua `ThreadLocal` cần cơ chế context propagation phù hợp. Callback tự tạo, `CompletableFuture`, scheduler hoặc executor ngoài Spring có thể không giữ context nếu không được bọc đúng cách.
+Reactor manages context via Reactor `Context`; bridging to `ThreadLocal` requires proper context propagation setup. Custom callbacks, `CompletableFuture`, schedulers, or external executors may drop context if not wrapped properly.
 
-## 5. Instrument metric cho context missing
+## 5. Instrumenting Metrics for Missing Context
 
-Trace backend không phải lúc nào cũng thuận tiện để tạo alert khi một boundary thiếu parent. Một cách rõ ràng là ghi một counter Micrometer tại boundary mà context được kỳ vọng.
+Trace backends are not always convenient for alerting when a boundary lacks a parent. A clear approach is recording a Micrometer counter at boundaries where context is expected.
 
-### 5.1. Tạo counter có tag giới hạn
+### 5.1. Creating Counters with Bounded Tags
 
-Ví dụ worker receipt phải nhận trace context từ request đã submit task:
+For example, the receipt worker must receive trace context from the request that submitted the task:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -170,7 +170,7 @@ class TraceContextDiagnostics {
     TraceContextDiagnostics(Tracer tracer, MeterRegistry registry) {
         this.tracer = tracer;
         this.missingReceiptContext = Counter.builder("app.observability.context.missing")
-                .description("Số lần thiếu trace context tại boundary cần propagation")
+                .description("Number of times trace context was missing at a boundary requiring propagation")
                 .tag("boundary", "receipt-worker")
                 .tag("expected", "present")
                 .register(registry);
@@ -184,22 +184,22 @@ class TraceContextDiagnostics {
 }
 ```
 
-Gọi check ở đầu worker:
+Invoke the check at the start of the worker:
 
 ```java
 @Async("contextAwareExecutor")
 public CompletableFuture<Void> sendReceipt(UUID orderId) {
     traceContextDiagnostics.checkReceiptWorkerContext();
-    // Thực hiện gửi receipt.
+    // Perform receipt sending.
     return CompletableFuture.completedFuture(null);
 }
 ```
 
-Đây là metric chẩn đoán tại một boundary cụ thể. Tùy tracer bridge và sampler, context không sampled vẫn có thể được biểu diễn bằng non-recording span thay vì `null`. Vì vậy, cần kiểm thử hành vi của implementation đang dùng; `currentSpan() == null` chỉ đo absence theo contract quan sát của boundary, không phải phép đo sampled flag.
+This is a diagnostic metric at a specific boundary. Depending on the tracer bridge and sampler, an unsampled context might be represented by a non-recording span rather than `null`. Therefore, test your specific implementation's behavior; `currentSpan() == null` only measures absence per the boundary's observation contract, not the sampled flag.
 
-Nếu cần kiểm tra sampled state, parent-child hoặc trace ID xuyên transport, dùng API/context phù hợp và synthetic integration test; không suy diễn từ `currentSpan() == null`.
+If you need to inspect sampled state, parent-child linkage, or trace IDs across transports, use appropriate context APIs and synthetic integration tests; do not infer them from `currentSpan() == null`.
 
-### 5.2. Metric name trên Prometheus
+### 5.2. Metric Name in Prometheus
 
 Micrometer meter:
 
@@ -207,17 +207,17 @@ Micrometer meter:
 app.observability.context.missing
 ```
 
-Khi xuất qua Prometheus registry, counter thường được chuẩn hóa thành:
+When exported through the Prometheus registry, the counter is typically normalized to:
 
 ```text
 app_observability_context_missing_total
 ```
 
-Tên thực tế cần xác nhận từ `/actuator/prometheus`, vì naming convention/registry có thể thay đổi.
+Verify the actual name from `/actuator/prometheus`, as naming conventions and registries can vary.
 
-### 5.3. Giữ cardinality thấp
+### 5.3. Keeping Cardinality Low
 
-Tag nên dùng các giá trị hữu hạn:
+Tags should use bounded sets of values:
 
 ```text
 boundary = receipt-worker | payment-client | order-event-consumer
@@ -225,85 +225,85 @@ expected = present
 service  = shop-service
 ```
 
-Không đưa các giá trị sau vào metric tag:
+Do not put these values into metric tags:
 
-- `traceId` hoặc `spanId`.
-- `orderId`, `userId`, email hoặc tenant ID không giới hạn.
-- URL có path parameter.
-- Exception message hoặc stack trace.
-- Tên class/method được tạo động từ dữ liệu đầu vào.
+- `traceId` or `spanId`.
+- Unbounded `orderId`, `userId`, email, or tenant ID.
+- URLs containing path parameters.
+- Exception messages or stack traces.
+- Dynamic class/method names derived from input data.
 
-Metric tag có cardinality cao có thể làm Prometheus và metrics backend tăng số time series nhanh chóng. Dữ liệu định danh một request nên nằm trong log/trace có kiểm soát, không phải label của counter.
+High-cardinality metric tags can rapidly multiply time series in Prometheus and metric backends. Per-request identifiers belong in controlled logs/traces, not counter labels.
 
-### 5.4. Không đếm context missing ở mọi nơi
+### 5.4. Do Not Count Missing Context Everywhere
 
-Chỉ tăng counter khi boundary có hợp đồng rõ ràng rằng context phải hiện diện. Ví dụ:
+Only increment the counter at boundaries with a clear contract requiring context. For example:
 
-- Async task được submit từ một request đang có trace.
-- HTTP client call được thực hiện trong một request đã instrument.
-- Consumer phải nhận trace header do producer nội bộ gửi.
+- An async task submitted from a traced request.
+- An HTTP client call made within an instrumented request.
+- A consumer expected to receive trace headers sent by an internal producer.
 
-Không tăng counter cho scheduler job root, cron task độc lập hoặc message consumer độc lập không có trace metadata nếu thiết kế không yêu cầu parent.
+Do not increment the counter for root scheduler jobs, standalone cron tasks, or independent message consumers without trace metadata when design does not require a parent.
 
-## 6. Kiểm tra trace bị đứt bằng synthetic probe
+## 6. Detecting Broken Traces with Synthetic Probes
 
-Metric context missing chỉ quan sát code path được instrument. Một synthetic probe có thể kiểm tra toàn bộ đường đi:
+Missing-context metrics only observe instrumented code paths. A synthetic probe can verify the entire path:
 
-1. Gửi request qua gateway/service nguồn.
-2. Đi qua một module bean boundary.
-3. Gọi downstream service hoặc enqueue message.
-4. Chờ worker/consumer hoàn tất.
-5. Truy vấn trace backend theo correlation marker của lần probe.
-6. Kiểm tra các span có cùng trace ID và quan hệ parent-child/span link đúng thiết kế.
+1. Send a request through the source gateway/service.
+2. Cross a module bean boundary.
+3. Call a downstream service or enqueue a message.
+4. Wait for the worker/consumer to finish.
+5. Query the trace backend using the probe's correlation marker.
+6. Verify that spans share the same trace ID and follow expected parent-child or span-link relationships.
 
-### 6.1. Những assertion nên có
+### 6.1. Assertions to Include
 
-| Assertion | Điều cần xác nhận |
+| Assertion | What to Verify |
 | --- | --- |
-| Root span tồn tại | Ingress instrumentation tạo span đầu vào |
-| Downstream server span có cùng trace ID | HTTP propagation hoạt động |
-| Parent ID đúng | Quan hệ parent-child trực tiếp đúng kỳ vọng |
-| Async worker có context hoặc link | Executor/event/message propagation đúng semantics |
-| Module entry span xuất hiện | Spring Modulith instrumentation bao phủ boundary đã thử |
-| Trace được export | SDK/Collector/backend tiếp nhận dữ liệu |
+| Root span exists | Ingress instrumentation created the entry span |
+| Downstream server span shares trace ID | HTTP propagation works |
+| Correct parent ID | Direct parent-child relationship matches expectation |
+| Async worker has context or link | Executor/event/message propagation matches semantics |
+| Module entry span appears | Spring Modulith instrumentation covers the tested boundary |
+| Trace exported | SDK/Collector/backend accepted the data |
 
-Không chỉ kiểm tra “có trace”. Hai trace độc lập vẫn có thể cùng xuất hiện cho một business flow mà không được liên kết.
+Do not check only "a trace exists." Two independent traces can still appear for a single business flow without being linked.
 
-### 6.2. Chọn correlation marker an toàn
+### 6.2. Choosing Safe Correlation Markers
 
-Để tìm trace của probe, dùng một marker không nhạy cảm và có thời hạn, ví dụ tên operation cố định hoặc test run ID trong log. Nếu cần gắn ID vào span, dùng attribute có kiểm soát và không dùng giá trị này làm Prometheus label.
+To locate probe traces, use a non-sensitive, time-bounded marker such as a fixed operation name or test run ID in logs. If you attach an ID to a span, use a controlled attribute and never expose it as a Prometheus label.
 
-Không đưa token, email, dữ liệu khách hàng hoặc nội dung message vào span attribute chỉ để synthetic test dễ tìm.
+Do not place tokens, emails, customer data, or message payloads into span attributes solely to make synthetic tests easy to find.
 
-### 6.3. Tần suất probe
+### 6.3. Probe Frequency
 
-Chọn tần suất đủ phát hiện lỗi mà không gây tải không cần thiết. Một probe mỗi vài phút cho mỗi môi trường thường dễ vận hành hơn việc tạo hàng trăm trace thử mỗi giây. Tần suất cụ thể phụ thuộc latency yêu cầu và chi phí backend.
+Choose a frequency sufficient to detect faults without causing unnecessary load. One probe every few minutes per environment is usually easier to operate than generating hundreds of test traces per second. Exact frequency depends on required detection latency and backend cost.
 
-Synthetic probe cần có timeout tổng thể và dọn dữ liệu thử. Nếu worker bất đồng bộ chậm, phân biệt probe timeout với trace context missing.
+Synthetic probes need an overall timeout and test-data cleanup. If an async worker is slow, distinguish probe timeout from missing trace context.
 
-## 7. Cảnh báo cho trace exporter và Collector
+## 7. Alerting for Trace Exporters and the Collector
 
-Một trace có thể bị mất sau khi context đã được truyền đúng. Cần alert riêng cho pipeline export.
+A trace can still be lost after context propagated properly. Maintain separate alerts for the export pipeline.
 
-### 7.1. Các tín hiệu nên theo dõi
+### 7.1. Signals to Track
 
-Tùy phiên bản OpenTelemetry SDK/Collector và cấu hình internal telemetry, các metric thường gặp gồm:
+Depending on the OpenTelemetry SDK/Collector version and internal telemetry settings, common metrics include:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| SDK span queue size/capacity | Số span đang chờ và sức chứa queue trong ứng dụng |
-| SDK dropped/processed/exported spans | Số span được xử lý, drop hoặc export theo định nghĩa của SDK |
-| Collector receiver accepted/refused spans | Span Collector nhận hoặc từ chối |
-| Collector processor dropped spans | Span bị processor loại |
-| Collector exporter send failed spans | Span export tới backend thất bại |
-| Collector exporter queue size/capacity | Áp lực queue ở exporter Collector |
-| Export duration | Thời gian gửi batch |
+| SDK span queue size/capacity | Queued spans and queue capacity inside the application |
+| SDK dropped/processed/exported spans | Spans processed, dropped, or exported per SDK definitions |
+| Collector receiver accepted/refused spans | Spans accepted or refused by the Collector |
+| Collector processor dropped spans | Spans dropped by processors |
+| Collector exporter send failed spans | Spans failing export to the backend |
+| Collector exporter queue size/capacity | Queue pressure on the Collector exporter |
+| Export duration | Time taken to send batches |
 
-Tên metric và label có thể đổi theo phiên bản Collector/SDK hoặc Prometheus naming convention. Trước khi tạo alert, đọc output metrics thực tế của Collector và ứng dụng.
+Metric names and labels can change across Collector/SDK versions or Prometheus naming conventions. Before creating alerts, inspect actual metrics output from both the Collector and application.
 
-### 7.2. Ví dụ metric Collector thường gặp
+### 7.2. Common Collector Metric Examples
 
-Một số bản OpenTelemetry Collector expose các metric như:
+Some OpenTelemetry Collector builds expose metrics such as:
 
 ```text
 otelcol_receiver_accepted_spans
@@ -314,13 +314,13 @@ otelcol_exporter_queue_size
 otelcol_exporter_queue_capacity
 ```
 
-Chỉ dùng các tên/label sau khi xác nhận chúng tồn tại trên endpoint telemetry của bản Collector đang triển khai. Một số metric có thể bị tắt, đổi tên hoặc không có trong bản phân phối đang dùng.
+Only use these names/labels after verifying they exist on the telemetry endpoint of your deployed Collector. Some metrics may be disabled, renamed, or absent in your distribution.
 
-## 8. Prometheus alert rules
+## 8. Prometheus Alert Rules
 
-Ví dụ sau giả định Prometheus scrape được metric Micrometer context guard và telemetry metrics của Collector. Đây là mẫu để điều chỉnh theo tên metric thực tế.
+The following examples assume Prometheus scrapes both the Micrometer context-guard metric and Collector telemetry metrics. Adapt these templates to your actual metric names.
 
-### 8.1. Cảnh báo context missing tại worker
+### 8.1. Alerting on Missing Context at a Worker
 
 ```yaml
 groups:
@@ -338,9 +338,9 @@ groups:
           runbook_url: "https://runbooks.example/trace-context-missing"
 ```
 
-Alert kích hoạt khi counter tăng trong cửa sổ 5 phút và tồn tại ít nhất 1 phút. Nếu boundary có tần suất rất thấp, cân nhắc bỏ `for` hoặc điều chỉnh cửa sổ để không làm trễ cảnh báo.
+The alert triggers when the counter rises within a 5-minute window and persists for at least 1 minute. If the boundary runs very infrequently, consider dropping `for` or tuning the window so alerts are not delayed.
 
-### 8.2. Cảnh báo Collector export failure
+### 8.2. Alerting on Collector Export Failures
 
 ```yaml
 groups:
@@ -357,9 +357,9 @@ groups:
           description: "Collector exporter has failed to send spans during the last five minutes."
 ```
 
-Metric name có thể khác ở bản Collector. Khi dùng exporter nhiều backend, nên thêm label exporter phù hợp để xác định đích bị lỗi.
+Metric names may vary by Collector version. When exporting to multiple backends, include the appropriate exporter label to identify which destination is failing.
 
-### 8.3. Cảnh báo queue gần đầy
+### 8.3. Alerting on Queue Nearly Full
 
 ```yaml
 groups:
@@ -379,9 +379,9 @@ groups:
           description: "Exporter queue usage is above 80 percent for five minutes."
 ```
 
-Nếu queue metric không được bật, dùng exporter metrics tương đương của phiên bản đang chạy. Khi queue gần đầy, xem throughput backend, retry, network và kích thước batch.
+If queue metrics are disabled, use equivalent exporter metrics for your running version. When the queue nears capacity, check backend throughput, retries, network, and batch size.
 
-### 8.4. Cảnh báo Collector từ chối spans
+### 8.4. Alerting When the Collector Refuses Spans
 
 ```yaml
 groups:
@@ -398,11 +398,11 @@ groups:
           description: "The Collector refused incoming spans; inspect receiver limits and memory pressure."
 ```
 
-### 8.5. Cảnh báo trace pipeline im lặng
+### 8.5. Alerting on Trace Pipeline Silence
 
-Không nên alert chỉ vì số span bằng 0: service có thể không có traffic, trace có thể bị sampling hoặc backend có độ trễ ingest. Cần kết hợp tín hiệu traffic với span metrics và một ngưỡng đủ lớn.
+Do not alert solely because span count equals 0: the service may have no traffic, traces may be sampled out, or the backend may have ingestion delay. Combine traffic signals with span metrics and a sufficient threshold.
 
-Ví dụ nếu đã cấu hình Collector spanmetrics connector và có HTTP request counter:
+For example, if the Collector spanmetrics connector is configured alongside an HTTP request counter:
 
 ```promql
 sum(rate(traces_spanmetrics_calls_total[10m])) == 0
@@ -410,13 +410,13 @@ and
 sum(rate(http_server_requests_seconds_count[10m])) > 1
 ```
 
-Đây là biểu thức minh họa. Tên metric spanmetrics phụ thuộc connector/exporter và naming convention; điều kiện traffic cần phù hợp với service. Với sampling thấp, điều chỉnh ngưỡng hoặc ưu tiên synthetic probe thay vì alert zero spans.
+This expression is illustrative. Exact spanmetrics names depend on connector/exporter and naming conventions; traffic thresholds must fit your service. With low sampling rates, adjust thresholds or prefer synthetic probes over zero-span alerts.
 
-## 9. Không dùng high-cardinality ID trong alert
+## 9. Do Not Use High-Cardinality IDs in Alerts
 
-Alert label được dùng để group, deduplicate và route notification. Nếu đưa `traceId`, `spanId`, `orderId` hoặc request ID vào label, mỗi sự kiện có thể tạo một alert instance mới.
+Alert labels are used to group, deduplicate, and route notifications. Putting `traceId`, `spanId`, `orderId`, or request IDs into labels can spawn a new alert instance for every event.
 
-Dùng label ổn định:
+Use stable labels:
 
 ```yaml
 labels:
@@ -426,131 +426,131 @@ labels:
   team: platform
 ```
 
-Đưa trace ID hoặc correlation ID vào annotation/log khi có giá trị điều tra và hệ thống có thể cung cấp an toàn. Không đưa dữ liệu cá nhân hoặc secret vào alert payload.
+Put trace IDs or correlation IDs in annotations/logs when helpful for investigation and safe to expose. Never place personal data or secrets into alert payloads.
 
-## 10. Severity và routing
+## 10. Severity and Routing
 
-Không phải mọi context missing đều có cùng mức độ nghiêm trọng.
+Not all missing-context incidents carry the same severity.
 
-| Mức | Ví dụ | Hành động |
+| Level | Example | Action |
 | --- | --- | --- |
-| Info | Synthetic probe thỉnh thoảng thất bại trong môi trường test | Ghi nhận và kiểm tra ở giờ làm việc |
-| Warning | Context missing tăng ở một async boundary nhưng nghiệp vụ vẫn chạy | Điều tra executor/propagation trong ca trực |
-| Critical | Nhiều service bị mất trace context đồng thời, làm mất khả năng điều tra sự cố đang diễn ra | Kích hoạt incident platform/observability |
-| Critical | Collector không export spans, queue gần đầy và drop đang tăng trên production | Ưu tiên khôi phục pipeline telemetry |
+| Info | Synthetic probe occasionally fails in test environment | Record and check during business hours |
+| Warning | Missing context rises at one async boundary while business logic still runs | Investigate executor/propagation during shift |
+| Critical | Multiple services lose trace context simultaneously, blinding active incident investigation | Trigger platform/observability incident |
+| Critical | Collector fails to export spans, queue nearly full, and drops rising in production | Prioritize restoring telemetry pipeline |
 
-Alert nên route theo ownership:
+Route alerts by ownership:
 
-- Application team nhận cảnh báo context missing tại boundary do họ sở hữu.
-- Platform/observability team nhận exporter/Collector/backend alert.
-- On-call service nhận cảnh báo business SLO riêng.
+- Application teams receive missing-context alerts for boundaries they own.
+- Platform/observability teams receive exporter/Collector/backend alerts.
+- Service on-call receives separate business SLO alerts.
 
-Không route mọi lỗi tracing về cùng một nhóm nếu quyền sở hữu và khả năng xử lý khác nhau.
+Do not route every tracing error to the same team when ownership and remediation capabilities differ.
 
-## 11. Phân biệt sampling với mất context
+## 11. Distinguishing Sampling from Lost Context
 
-Đây là lỗi chẩn đoán thường gặp.
+This is a common diagnostic pitfall.
 
-| Dấu hiệu | Sampling | Mất context |
+| Sign | Sampling | Lost Context |
 | --- | --- | --- |
-| Request vẫn chạy | Có | Có |
-| Span được tạo/record | Có thể bị sampler loại từ đầu | Có thể span vẫn được tạo nhưng thiếu parent |
-| Trace ID | Có thể không xuất hiện trong backend | Downstream có thể có trace ID mới |
-| Parent relationship | Các span được sample thường theo quyết định parent-based | Parent thiếu hoặc trace bị chia tại boundary |
-| Collector thấy span | Không nếu SDK drop trước export | Có thể thấy các span rời nhau |
-| Cách xác nhận | Sampler config, sampled flag và sampling metrics | Context guard, synthetic trace assertion, trace/span IDs |
+| Request still runs | Yes | Yes |
+| Span created/recorded | May be dropped upfront by sampler | Span may still be created without a parent |
+| Trace ID | May not appear in backend | Downstream may have a new trace ID |
+| Parent relationship | Sampled spans usually follow parent-based decision | Parent is missing or trace splits at boundary |
+| Collector sees span | No if SDK drops before export | May see disconnected spans |
+| How to verify | Sampler config, sampled flag, and sampling metrics | Context guard, synthetic trace assertion, trace/span IDs |
 
-Đặt sampling probability lên 100% trong một lần kiểm thử có kiểm soát có thể giúp loại trừ head sampling. Không giữ cấu hình 100% trong production nếu chưa đánh giá lưu lượng, chi phí và chính sách dữ liệu.
+Setting sampling probability to 100% during a controlled test helps rule out head sampling. Do not leave 100% sampling on in production without evaluating traffic, cost, and data policies.
 
-## 12. Runbook: khi alert ExpectedTraceContextMissing kích hoạt
+## 12. Runbook: When `ExpectedTraceContextMissing` Fires
 
-### Bước 1 — Xác định phạm vi
+### Step 1 — Determine Scope
 
-- Xem service, boundary và môi trường trong alert labels.
-- Xem thời điểm bắt đầu, số lần tăng counter và replica bị ảnh hưởng.
-- Kiểm tra có deploy/scale/restart hoặc thay đổi executor gần thời điểm đó không.
+- Check service, boundary, and environment in alert labels.
+- Check start time, counter increase rate, and affected replicas.
+- Check whether any deploy, scale, restart, or executor change occurred around that time.
 
-### Bước 2 — Xác nhận boundary có yêu cầu context
+### Step 2 — Verify Whether the Boundary Requires Context
 
-- Worker có được gọi từ request đang có trace không?
-- Có task nào chạy độc lập từ scheduler hoặc retry queue không?
-- Thiết kế dùng parent-child hay span link?
-- Có upstream message không truyền trace headers không?
+- Was the worker invoked from a traced request?
+- Are tasks also launched independently by a scheduler or retry queue?
+- Does the design use parent-child linkage or span links?
+- Are upstream messages arriving without trace headers?
 
-Nếu boundary không yêu cầu parent, sửa instrumentation/alert condition thay vì coi root span hợp lệ là lỗi.
+If the boundary does not require a parent, fix the instrumentation/alert condition instead of treating valid root spans as errors.
 
-### Bước 3 — Kiểm tra propagation mechanism
+### Step 3 — Inspect the Propagation Mechanism
 
-Với `@Async`:
+For `@Async`:
 
-- Xác nhận `@EnableAsync` và lời gọi qua Spring proxy.
-- Xác định executor thực sự được chọn bởi `@Async("...")`.
-- Kiểm tra `ContextPropagatingTaskDecorator` hoặc Boot property đúng phiên bản.
-- Kiểm tra task có bị chuyển qua executor thứ hai không.
+- Confirm `@EnableAsync` and that calls pass through the Spring proxy.
+- Identify which executor `@Async("...")` actually uses.
+- Check `ContextPropagatingTaskDecorator` or version-appropriate Boot properties.
+- Check whether the task hops onto a second executor.
 
-Với HTTP:
+For HTTP:
 
-- Kiểm tra `traceparent`/B3 có được gửi và nhận không.
-- Kiểm tra client builder/instrumentation và gateway headers.
-- Kiểm tra propagation format giữa các service.
+- Check whether `traceparent`/B3 headers are sent and received.
+- Check client builders/instrumentation and gateway header forwarding.
+- Check propagation format compatibility across services.
 
-Với messaging:
+For messaging:
 
-- Kiểm tra producer inject headers.
-- Kiểm tra broker có giữ headers.
-- Kiểm tra consumer extract context trước khi tạo span.
-- Kiểm tra semantics parent-child/span link.
+- Check whether the producer injects headers.
+- Check whether the broker preserves headers.
+- Check whether the consumer extracts context before creating spans.
+- Check parent-child vs. span-link semantics.
 
-### Bước 4 — Kiểm tra trace backend
+### Step 4 — Inspect the Trace Backend
 
-- Tìm trace theo service và khoảng thời gian.
-- So sánh `traceId` ở upstream/downstream nếu log có ghi.
-- Kiểm tra `parentSpanId` hoặc span link.
-- Xác nhận trace không bị sampling hoặc exporter drop.
+- Search traces by service and time window.
+- Compare `traceId` upstream vs. downstream if logged.
+- Check `parentSpanId` or span links.
+- Verify traces are not being sampled out or dropped by exporters.
 
-### Bước 5 — Kiểm tra Collector/exporter
+### Step 5 — Inspect the Collector/Exporter
 
-- Xem send failed, refused, dropped spans.
-- Xem exporter queue size/capacity và duration.
-- Kiểm tra DNS, TLS, authentication, endpoint và backend throttling.
-- Xem restart hoặc memory pressure của Collector.
+- Check send failed, refused, and dropped spans.
+- Check exporter queue size/capacity and duration.
+- Check DNS, TLS, authentication, endpoints, and backend throttling.
+- Check Collector restarts or memory pressure.
 
-### Bước 6 — Khôi phục và xác nhận
+### Step 6 — Recover and Verify
 
-- Sửa đúng boundary/executor/transport gây mất context.
-- Chạy synthetic probe hoặc integration test.
-- Xác nhận trace có quan hệ đúng trên backend.
-- Theo dõi counter missing không tăng thêm.
-- Ghi lại nguyên nhân và thay đổi cấu hình/code liên quan.
+- Fix the specific boundary/executor/transport losing context.
+- Run a synthetic probe or integration test.
+- Confirm traces link properly in the backend.
+- Verify the missing counter stops incrementing.
+- Document root cause and related config/code changes.
 
-## 13. Runbook: khi alert Collector export failure kích hoạt
+## 13. Runbook: When Collector Export Failure Alerts Fire
 
-1. Xác định exporter và backend đích bị lỗi.
-2. Kiểm tra Collector logs/status code và network/TLS.
-3. Kiểm tra queue size/capacity, retry và send duration.
-4. Kiểm tra backend ingestion limit, quota, rate limit và tình trạng dịch vụ.
-5. Khôi phục đường export hoặc scale Collector/backend theo tải.
-6. Theo dõi queue giảm và send failure ngừng tăng.
-7. Kiểm tra trace mới xuất hiện trên backend.
+1. Identify the failing exporter and destination backend.
+2. Inspect Collector logs/status codes and network/TLS health.
+3. Check queue size/capacity, retries, and send duration.
+4. Check backend ingestion limits, quotas, rate limits, and service status.
+5. Restore the export path or scale Collector/backend to match load.
+6. Monitor queue draining and send failures stopping.
+7. Confirm new traces appear in the backend.
 
-Không chỉ tăng queue hoặc timeout khi backend đang quá tải kéo dài. Queue trong RAM chỉ hấp thụ gián đoạn ngắn; tăng queue không sửa được throughput thấp hơn tốc độ sinh span.
+Do not merely increase queue size or timeouts while the backend suffers sustained overload. In-memory queues only absorb brief blips; larger queues cannot fix throughput lower than span generation rate.
 
-## 14. Thiết kế alert tránh false positive
+## 14. Designing Alerts to Avoid False Positives
 
-### 14.1. Chỉ cảnh báo tại boundary có kỳ vọng rõ ràng
+### 14.1. Alert Only at Boundaries with Clear Expectations
 
-Một consumer độc lập không có incoming trace là hợp lệ. Không dùng tỷ lệ root span toàn hệ thống làm cảnh báo context loss nếu ứng dụng có scheduler, batch jobs hoặc message consumers độc lập.
+An independent consumer lacking an incoming trace is valid. Do not use system-wide root-span ratios to alert on context loss if the application runs schedulers, batch jobs, or standalone message consumers.
 
-### 14.2. Dùng cửa sổ và ngưỡng phù hợp
+### 14.2. Use Appropriate Windows and Thresholds
 
-Counter tăng một lần có thể là lỗi thật nhưng cũng có thể là một task độc lập. Kết hợp:
+A single counter increment may be a real bug or an independent task. Combine:
 
-- Boundary cụ thể.
-- Số lần tăng trong cửa sổ thời gian.
-- Tỷ lệ missing trên tổng số task/request tại boundary.
-- Mức độ ảnh hưởng nghiệp vụ.
+- Specific boundary.
+- Increment count in the time window.
+- Missing ratio over total tasks/requests at that boundary.
+- Business impact level.
 
-Ví dụ ratio nếu có cả hai counter:
+Example ratio when both counters exist:
 
 ```promql
 sum(rate(app_observability_context_missing_total{boundary="receipt-worker"}[10m]))
@@ -559,116 +559,116 @@ clamp_min(sum(rate(app_async_tasks_total{boundary="receipt-worker"}[10m])), 0.00
 > 0.05
 ```
 
-Tên metric `app_async_tasks_total` là ví dụ; cần instrument task count và xác nhận Prometheus exposition. Ratio này chỉ có ý nghĩa nếu hai counter đo cùng một tập task.
+`app_async_tasks_total` is an example metric name; you must instrument task counts and verify Prometheus exposition. This ratio is only meaningful when both counters measure the exact same set of tasks.
 
-### 14.3. Im lặng không có nghĩa là khỏe
+### 14.3. Silence Does Not Mean Healthy
 
-Nếu context guard không được gọi do worker không chạy, counter missing có thể đứng yên. Cần theo dõi cả:
+If the context guard is never invoked because the worker is not running, the missing counter stays flat. Also monitor:
 
-- Số task được submit.
-- Số task hoàn tất/thất bại.
+- Tasks submitted.
+- Tasks completed/failed.
 - Synthetic probe success.
 - Collector exporter status.
 
-Không có metric mới trong lúc không có traffic không phải bằng chứng hệ thống khỏe. Synthetic probe giúp kiểm tra đường đi ngay cả khi traffic tự nhiên thấp.
+Zero new metrics during zero traffic do not prove system health. Synthetic probes help test the path even when natural traffic is low.
 
-### 14.4. Dùng `for` để giảm alert flapping
+### 14.4. Use `for` to Reduce Alert Flapping
 
-`for` yêu cầu biểu thức duy trì trạng thái đủ lâu trước khi alert firing. Dùng khoảng thời gian ngắn cho lỗi drop liên tục, dài hơn cho tín hiệu dao động. Không đặt `for` dài đến mức che giấu sự cố cần xử lý ngay.
+`for` requires the expression to stay true long enough before firing. Use shorter durations for continuous drops and longer durations for noisy signals. Do not set `for` so long that it hides incidents requiring immediate action.
 
-## 15. Kiểm tra rule và notification
+## 15. Testing Rules and Notifications
 
-Với Prometheus:
+For Prometheus:
 
 ```bash
 promtool check rules alerting-rules.yml
 ```
 
-Sau khi load rule:
+After loading rules:
 
-1. Kiểm tra trang Alerts của Prometheus.
-2. Kiểm tra trạng thái inactive/pending/firing.
-3. Kiểm tra Alertmanager nhận alert.
-4. Kiểm tra grouping, inhibition và route.
-5. Dùng test alert hoặc môi trường staging để xác nhận notification đến đúng team.
+1. Check the Prometheus Alerts page.
+2. Verify inactive/pending/firing transitions.
+3. Verify Alertmanager receives the alert.
+4. Verify grouping, inhibition, and routing.
+5. Use test alerts or staging to confirm notifications reach the right team.
 
-Không chỉ kiểm tra cú pháp YAML. Một rule có thể hợp lệ nhưng metric name sai, label không tồn tại hoặc biểu thức không bao giờ match.
+Do not only validate YAML syntax. A rule can be syntactically valid yet reference a wrong metric name, nonexistent label, or expression that never matches.
 
-### 15.1. Test điều kiện context missing
+### 15.1. Testing Missing-Context Conditions
 
-Trong môi trường test, gọi boundary có context guard mà không tạo current trace context. Xác nhận counter tăng đúng một lần. Sau đó gọi cùng boundary trong một request có trace context và xác nhận counter không tăng.
+In a test environment, invoke a guarded boundary without establishing a current trace context. Confirm the counter increments by one. Then invoke the same boundary inside a request with trace context and confirm the counter does not increment.
 
-Không tạo tình huống mất context trên production chỉ để thử alert. Dùng integration test hoặc staging có thể kiểm soát.
+Never induce context loss in production just to test an alert. Use integration tests or controlled staging.
 
-### 15.2. Test exporter failure
+### 15.2. Testing Exporter Failures
 
-Có thể dùng Collector/backend test trong staging để tạo lỗi export có kiểm soát, sau đó xác nhận:
+You can use a test Collector/backend in staging to induce controlled export failures, then confirm:
 
-- Collector send failure metric tăng.
-- Queue có xu hướng tăng nếu exporter không thoát batch.
-- Alert firing theo rule.
-- Notification được route đúng.
-- Khi backend phục hồi, queue giảm và alert resolve.
+- Collector send-failure metric rises.
+- Queue trends upward if the exporter cannot drain batches.
+- Alert fires per the rule.
+- Notification routes correctly.
+- Once the backend recovers, queue drains and the alert resolves.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Câu 1.** Một async worker tạo trace ID mới, nhưng nghiệp vụ hoàn tất thành công. Hãy nêu hai khả năng giải thích và cách xác định đó có phải lỗi không.
+**Q1.** An async worker generates a new trace ID, yet business logic succeeds. Give two possible explanations and how to determine whether it is a bug.
 
-**Câu 2.** Vì sao không nên đưa `traceId` vào tag của counter `app.observability.context.missing`?
+**Q2.** Why shouldn't `traceId` be added as a tag on the `app.observability.context.missing` counter?
 
-**Câu 3.** `tracer.currentSpan()` trả `null` trong worker. Có thể kết luận trace đã bị sampling drop không?
+**Q3.** `tracer.currentSpan()` returns `null` inside a worker. Can you conclude the trace was dropped by sampling?
 
-**Câu 4.** Counter context missing không tăng, nhưng synthetic probe không tìm thấy trace. Cần kiểm tra những lớp nào?
+**Q4.** The missing-context counter is flat, yet the synthetic probe cannot find the trace. Which layers should you inspect?
 
-**Câu 5.** Collector `otelcol_exporter_send_failed_spans` tăng và queue usage đạt 95%. Alert nào nên kích hoạt và team nào nên nhận?
+**Q5.** Collector `otelcol_exporter_send_failed_spans` increases and queue usage reaches 95%. Which alerts should fire and which team should receive them?
 
-**Câu 6.** Một message consumer độc lập tạo root span không có parent. Có nên tăng context missing counter không?
+**Q6.** An independent message consumer creates a root span with no parent. Should the missing-context counter increment?
 
-**Câu 7.** Trace có cùng `traceId` nhưng child span có `parentSpanId` trỏ tới span khác với parent dự kiến. Cần kiểm tra điều gì?
+**Q7.** Spans share the same `traceId`, yet a child span's `parentSpanId` points to a different span than expected. What should you inspect?
 
-**Câu 8.** Vì sao không nên alert khi tổng số trace trong backend bằng 0 mà không xét traffic và sampling?
+**Q8.** Why shouldn't you alert whenever total traces in the backend equal 0 without considering traffic and sampling?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. Có thể executor không propagate context; hoặc task được thiết kế thành trace mới/span link. Xác định hợp đồng tracing của boundary, kiểm tra trace ID/parent ID/link và context propagation.
-2. Mỗi trace ID tạo một time series riêng, làm cardinality tăng rất lớn. Đưa ID vào log/trace có kiểm soát, giữ metric tag ở boundary/service cố định.
-3. Không. Có thể context thực sự không tồn tại, boundary là root hợp lệ hoặc implementation tracer biểu diễn context không sampled theo cách khác. Kiểm tra sampled flag, tracer implementation và thiết kế boundary.
-4. Kiểm tra synthetic request, sampling, instrumentation, exporter/Collector, ingestion delay, backend query và tenant.
-5. Cảnh báo exporter failure và queue saturation; route cho platform/observability on-call, đồng thời đánh giá ảnh hưởng tới khả năng điều tra.
-6. Không nếu consumer được thiết kế độc lập và không có trace header kỳ vọng. Root span là hợp lệ.
-7. Kiểm tra scope nesting, async context capture, span links, instrumentation tự động và việc có span trung gian trong trace tree.
-8. Có thể không có traffic, sampling drop, ingestion delay hoặc backend query sai. Kết hợp request rate, sampling policy và synthetic probe.
+1. Either the executor does not propagate context, or the task is intentionally designed as a new trace/span link. Check the boundary's tracing contract, trace ID/parent ID/links, and context propagation setup.
+2. Every trace ID creates a separate time series, exploding cardinality. Put IDs into controlled logs/traces and keep metric tags pinned to fixed boundary/service values.
+3. No. Context might genuinely be missing, the boundary might be a valid root, or the tracer implementation may represent unsampled contexts differently. Check sampled flags, tracer implementation, and boundary design.
+4. Inspect the synthetic request, sampling, instrumentation, exporter/Collector, ingestion delay, backend query, and tenant.
+5. Export failure and queue saturation alerts; route to platform/observability on-call while assessing impact on incident debugging visibility.
+6. No, if the consumer is designed independently with no expected trace header. A root span is valid.
+7. Check scope nesting, async context capture, span links, automatic instrumentation, and whether an intermediate span exists in the trace tree.
+8. There may be zero traffic, sampling drops, ingestion delay, or wrong backend queries. Combine request rates, sampling policies, and synthetic probes.
 
-## 17. Checklist vận hành
+## 17. Operations Checklist
 
-- [ ] Đã định nghĩa boundary nào bắt buộc có trace context và boundary nào được phép là root.
-- [ ] Đã chọn parent-child hoặc span link cho async/message flow theo semantics rõ ràng.
-- [ ] Đã kiểm tra HTTP/message propagation headers và executor context propagation.
-- [ ] Đã instrument counter context missing với tag cardinality thấp.
-- [ ] Đã xác nhận hành vi `currentSpan()` với tracer bridge và sampler đang dùng.
-- [ ] Đã theo dõi SDK queue/drop và Collector accepted/refused/dropped/send-failed spans.
-- [ ] Đã có alert riêng cho context missing, exporter failure, queue saturation và telemetry silence.
-- [ ] Đã dùng traffic-aware condition hoặc synthetic probe để tránh false positive.
-- [ ] Đã loại trace ID, span ID, order ID và PII khỏi metric labels.
-- [ ] Alert có owner, severity, runbook URL và route rõ ràng.
-- [ ] Đã kiểm tra Prometheus rules bằng `promtool`.
-- [ ] Đã thử notification và alert resolution trong staging.
-- [ ] Đã xác nhận trace liên kết đúng trên backend sau khi sửa lỗi.
+- [ ] Defined which boundaries require trace context and which may legitimately start roots.
+- [ ] Selected parent-child vs. span-link semantics clearly for async/message flows.
+- [ ] Verified HTTP/message propagation headers and executor context propagation.
+- [ ] Instrumented missing-context counters with low-cardinality tags.
+- [ ] Verified `currentSpan()` behavior with the active tracer bridge and sampler.
+- [ ] Monitored SDK queues/drops and Collector accepted/refused/dropped/send-failed spans.
+- [ ] Configured separate alerts for missing context, exporter failure, queue saturation, and telemetry silence.
+- [ ] Used traffic-aware conditions or synthetic probes to avoid false positives.
+- [ ] Excluded trace IDs, span IDs, order IDs, and PII from metric labels.
+- [ ] Alerts include clear owner, severity, runbook URL, and routing.
+- [ ] Validated Prometheus rules with `promtool`.
+- [ ] Tested notifications and alert resolution in staging.
+- [ ] Confirmed traces link accurately in the backend after fixes.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-Cảnh báo mất context cần dựa trên hợp đồng tracing của từng boundary. `currentSpan()` không có giá trị ở một async worker chỉ là tín hiệu chẩn đoán; cần biết task có được kỳ vọng kế thừa context hay được thiết kế thành root/span link. Sampling, instrumentation, exporter và backend là các lớp riêng, không thể gộp thành một lỗi.
+Alerting on lost context must follow each boundary's tracing contract. Having `currentSpan()` return null in an async worker is only a diagnostic signal; you must know whether the task is expected to inherit context or start a root/span link. Sampling, instrumentation, exporters, and backends are separate layers that cannot be lumped into a single failure.
 
-Hãy dùng counter Micrometer có tag cardinality thấp để đo context missing tại boundary cần propagation, kết hợp synthetic trace probe để xác minh trace ID và quan hệ parent-child/span link. Theo dõi riêng SDK/Collector queue, refused/dropped spans và exporter failures. Alert nên có owner, severity và runbook cụ thể; không đưa trace ID hoặc dữ liệu cá nhân vào metric labels. Khi điều tra, đi lần lượt từ boundary, propagation, sampling, exporter đến Collector và backend.
+Use Micrometer counters with low-cardinality tags to measure missing context at boundaries requiring propagation, combined with synthetic trace probes to verify trace IDs and parent-child/span-link relationships. Monitor SDK/Collector queues, refused/dropped spans, and exporter failures separately. Alerts should carry explicit owners, severities, and runbooks; never place trace IDs or personal data in metric labels. When investigating, step methodically from boundary, propagation, sampling, and exporter through Collector and backend.
 
-### Tài liệu tham khảo
+### References
 
-- [Micrometer Tracing — Context Propagation](https://docs.micrometer.io/tracing/reference/): current span, scope và tích hợp tracing context.
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): tracing propagation, sampling và exporter configuration.
-- [Spring Framework — Context Propagation](https://docs.spring.io/spring-framework/reference/integration/observability.html): `ContextPropagatingTaskDecorator` và context qua executor.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module entry spans và event metrics.
-- [OpenTelemetry Collector — Internal Telemetry](https://opentelemetry.io/docs/collector/internal-telemetry/): Collector metrics/logs/traces và giám sát pipeline.
-- [OpenTelemetry — Trace Context](https://opentelemetry.io/docs/concepts/context-propagation/): inject/extract context qua process và service boundary.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): `traceparent`, trace ID, parent ID và trace flags.
-- [Prometheus — Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): biểu thức alert, `for`, labels và annotations.
-- [Prometheus — Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/): grouping, routing, inhibition và notification.
+- [Micrometer Tracing — Context Propagation](https://docs.micrometer.io/tracing/reference/): current spans, scopes, and tracing context integration.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): tracing propagation, sampling, and exporter configuration.
+- [Spring Framework — Context Propagation](https://docs.spring.io/spring-framework/reference/integration/observability.html): `ContextPropagatingTaskDecorator` and context across executors.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module entry spans and event metrics.
+- [OpenTelemetry Collector — Internal Telemetry](https://opentelemetry.io/docs/collector/internal-telemetry/): Collector metrics/logs/traces and pipeline monitoring.
+- [OpenTelemetry — Trace Context](https://opentelemetry.io/docs/concepts/context-propagation/): injecting/extracting context across process and service boundaries.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): `traceparent`, trace ID, parent ID, and trace flags.
+- [Prometheus — Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): alert expressions, `for`, labels, and annotations.
+- [Prometheus — Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/): grouping, routing, inhibition, and notifications.

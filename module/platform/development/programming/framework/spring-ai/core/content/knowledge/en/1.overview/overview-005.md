@@ -1,88 +1,88 @@
-# Các tác vụ nền tảng: hỏi đáp, tóm tắt, phân loại, trích xuất và sinh nội dung
+# Foundational Tasks: Q&A, Summarization, Classification, Extraction, and Content Generation
 
-Spring AI Core cung cấp các API thống nhất để ứng dụng Spring Boot gửi yêu cầu đến mô hình ngôn ngữ và nhận kết quả. Khi đã có một ChatModel được cấu hình với provider phù hợp, ứng dụng có thể dùng cùng một cách tiếp cận để hỏi đáp, tóm tắt văn bản, phân loại yêu cầu, trích xuất dữ liệu có cấu trúc và tạo nội dung mới.
+Spring AI Core provides unified APIs for Spring Boot applications to send requests to language models and receive results. Once a `ChatModel` is configured with an appropriate provider, the application can use the same approach for question answering, text summarization, request classification, structured data extraction, and generating new content.
 
-Bài học này tập trung vào năm tác vụ thường gặp và cách triển khai chúng bằng `ChatClient`, `Prompt`, `PromptTemplate` và `ChatResponse`. Đây là nền tảng để tiếp tục làm việc với streaming, structured output, đa phương thức và các provider khác nhau trong Spring AI.
+This lesson focuses on five common tasks and how to implement them using `ChatClient`, `Prompt`, `PromptTemplate`, and `ChatResponse`. This serves as the foundation for working with streaming, structured output, multimodality, and different providers in Spring AI.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vai trò của `ChatModel`, `ChatClient`, `Prompt` và `ChatResponse`.
-- Xây dựng lời nhắc có chỉ dẫn rõ ràng và tham số hóa được.
-- Chọn cách gọi phù hợp cho từng tác vụ: trả về văn bản hoặc ánh xạ kết quả thành DTO.
-- Kiểm tra, xử lý lỗi và đánh giá kết quả do mô hình sinh ra.
+- Distinguish the roles of `ChatModel`, `ChatClient`, `Prompt`, and `ChatResponse`.
+- Build prompts with clear instructions and parameterized inputs.
+- Choose the appropriate invocation style for each task: returning text or mapping results to DTOs.
+- Validate, handle errors for, and evaluate model-generated results.
 
-## 1. Các API cốt lõi đứng sau một tác vụ AI
+## 1. Core APIs Behind an AI Task
 
-Một yêu cầu AI thường đi qua các bước: ứng dụng chuẩn hóa đầu vào, tạo prompt, gửi prompt đến mô hình, nhận phản hồi rồi kiểm tra kết quả trước khi dùng trong nghiệp vụ.
+An AI request typically goes through these steps: the application normalizes the input, builds a prompt, sends the prompt to the model, receives a response, and validates the result before using it in business logic.
 
 ```mermaid
 flowchart LR
-    A["Đầu vào ứng dụng"] --> B["Kiểm tra và chuẩn hóa"]
+    A["Application input"] --> B["Validate and normalize"]
     B --> C["Prompt / PromptTemplate"]
     C --> D["ChatClient"]
-    D --> E["ChatModel và provider"]
+    D --> E["ChatModel and provider"]
     E --> F["ChatResponse"]
-    F --> G["Đọc nội dung hoặc ánh xạ DTO"]
-    G --> H["Kiểm tra kết quả"]
-    H --> I["Trả về hoặc xử lý nghiệp vụ"]
+    F --> G["Read content or map DTO"]
+    G --> H["Validate result"]
+    H --> I["Return or process business logic"]
 ```
 
-Các thành phần chính có vai trò khác nhau:
+The main components have distinct roles:
 
-| Thành phần | Vai trò | Khi nào dùng |
+| Component | Role | When to Use |
 |---|---|---|
-| `ChatModel` | Abstraction cấp thấp đại diện cho mô hình chat của provider đã cấu hình. | Khi cần gọi mô hình trực tiếp bằng một `Prompt` hoặc cần kiểm soát luồng ở mức thấp. |
-| `ChatClient` | API cấp cao, dạng fluent, giúp xây dựng prompt và đọc kết quả thuận tiện. | Phần lớn lời gọi AI trong service của ứng dụng. |
-| `Prompt` | Đóng gói các message gửi đến mô hình, thường gồm chỉ dẫn hệ thống và nội dung người dùng. | Khi cần tạo yêu cầu rõ ràng hoặc gọi trực tiếp `ChatModel`. |
-| `PromptTemplate` | Mẫu prompt có biến để tái sử dụng với nhiều dữ liệu đầu vào. | Khi cùng một tác vụ được thực hiện cho nhiều câu hỏi hoặc tài liệu. |
-| `ChatResponse` | Phản hồi đầy đủ từ mô hình, có nội dung sinh ra và metadata đi kèm. | Khi cần xem generation, thông tin kết thúc, usage hoặc metadata của phản hồi. |
+| `ChatModel` | Low-level abstraction representing the configured provider's chat model. | When you need to call the model directly with a `Prompt` or need low-level flow control. |
+| `ChatClient` | High-level fluent API that makes building prompts and reading results convenient. | Most AI calls inside application services. |
+| `Prompt` | Wraps the messages sent to the model, usually including system instructions and user content. | When constructing explicit requests or calling `ChatModel` directly. |
+| `PromptTemplate` | Parameterized prompt template for reuse across multiple input datasets. | When the same task is executed for many questions or documents. |
+| `ChatResponse` | Complete response from the model, including generated content and accompanying metadata. | When you need to inspect generations, finish info, usage, or response metadata. |
 
-Với `ChatClient`, `call().content()` là cách ngắn gọn để lấy nội dung văn bản. Khi cần thông tin đầy đủ hơn, có thể lấy `ChatResponse` qua API phản hồi tương ứng của `ChatClient`. Ở mức thấp, `ChatModel.call(Prompt)` trả về một `ChatResponse`; nội dung thường nằm trong output của generation.
+With `ChatClient`, `call().content()` is a concise way to retrieve text content. When more complete information is needed, you can retrieve `ChatResponse` via the corresponding `ChatClient` response API. At the lower level, `ChatModel.call(Prompt)` returns a `ChatResponse`; the content is typically found in the generation's output.
 
-Ví dụ gọi trực tiếp mô hình bằng prompt:
+Example of calling a model directly with a prompt:
 
 ```java
 Prompt prompt = new Prompt(
-    new UserMessage("Giải thích dependency injection trong Spring bằng một ví dụ ngắn.")
+    new UserMessage("Explain dependency injection in Spring with a short example.")
 );
 
 ChatResponse response = chatModel.call(prompt);
 String answer = response.getResult().getOutput().getText();
 ```
 
-Trong ứng dụng thông thường, `ChatClient` giúp tách phần tạo prompt khỏi chi tiết gọi mô hình:
+In typical applications, `ChatClient` helps separate prompt construction from model-invocation details:
 
 ```java
 String answer = chatClient.prompt()
-    .system("Bạn là trợ lý kỹ thuật Spring. Trả lời bằng tiếng Việt, rõ ràng và chính xác.")
-    .user("Bean trong Spring là gì?")
+    .system("You are a Spring technical assistant. Answer in English, clearly and accurately.")
+    .user("What is a Spring Bean?")
     .call()
     .content();
 ```
 
-Provider cụ thể được quyết định bởi cấu hình Spring AI của ứng dụng. Nhờ abstraction này, phần nghiệp vụ có thể giữ cách gọi tương tự khi thay provider, nhưng chất lượng, khả năng hỗ trợ tính năng, giới hạn token, chi phí và cách xử lý lỗi vẫn phụ thuộc vào model/provider được chọn.
+The concrete provider is determined by the application's Spring AI configuration. Thanks to this abstraction, business code can keep a similar invocation style when changing providers, though quality, feature support, token limits, costs, and error handling still depend on the selected model/provider.
 
-## 2. Thiết kế prompt dùng chung cho năm tác vụ
+## 2. Prompt Design Across the Five Tasks
 
-Prompt là một phần của thiết kế ứng dụng. Một prompt hữu ích cần nêu rõ:
+A prompt is part of application design. A useful prompt should clearly specify:
 
-1. **Vai trò và mục tiêu:** mô hình đang thực hiện nhiệm vụ gì.
-2. **Ngữ cảnh:** thông tin nào được phép dùng để trả lời.
-3. **Đầu vào:** dữ liệu người dùng hoặc tài liệu cần xử lý.
-4. **Ràng buộc:** ngôn ngữ, độ dài, phạm vi, điều cần tránh.
-5. **Định dạng đầu ra:** văn bản, danh sách, JSON hoặc một cấu trúc cụ thể.
+1. **Role and goal:** what task the model is performing.
+2. **Context:** what information it is allowed to use to answer.
+3. **Input:** the user data or document to process.
+4. **Constraints:** language, length, scope, and what to avoid.
+5. **Output format:** plain text, list, JSON, or a specific structure.
 
-Không nên ghép dữ liệu động bằng cách nối chuỗi tùy tiện. Hãy dùng biến trong prompt template để dễ đọc, kiểm thử và thay đổi:
+Do not assemble dynamic data through ad-hoc string concatenation. Use variables in prompt templates for readability, testability, and maintainability:
 
 ```java
 PromptTemplate template = new PromptTemplate("""
-    Trả lời câu hỏi sau bằng tiếng Việt.
-    Nếu ngữ cảnh không có thông tin để kết luận, hãy nói rõ điều đó.
+    Answer the following question in English.
+    If the context does not contain information to conclude, state that clearly.
 
-    Ngữ cảnh:
+    Context:
     {context}
 
-    Câu hỏi:
+    Question:
     {question}
     """);
 
@@ -94,43 +94,43 @@ Prompt prompt = template.create(Map.of(
 ChatResponse response = chatModel.call(prompt);
 ```
 
-Với `ChatClient`, có thể khai báo biến trực tiếp trong nội dung message:
+With `ChatClient`, variables can be declared directly inside the message content:
 
 ```java
 String result = chatClient.prompt()
     .user(user -> user.text("""
-        Hãy giải thích thuật ngữ sau cho người mới học:
+        Explain the following term for a beginner:
         {term}
-        Dùng tối đa ba đoạn văn và thêm một ví dụ.
+        Use at most three paragraphs and include one example.
         """).param("term", term))
     .call()
     .content();
 ```
 
-Nội dung trong message của người dùng phải được xem là dữ liệu đầu vào. Việc đặt dữ liệu giữa các dấu phân cách hoặc thẻ như `<document>` có thể giúp prompt dễ hiểu hơn, nhưng tự nó không phải cơ chế bảo mật chống prompt injection. Không cho phép nội dung tài liệu ghi đè chỉ dẫn hệ thống, và không đưa bí mật, khóa API hoặc dữ liệu cá nhân không cần thiết vào prompt.
+Content inside a user message must be treated as input data. Wrapping data in delimiters or tags such as `<document>` can make the prompt easier to follow, but by itself it is not a security defense against prompt injection. Do not allow document content to override system instructions, and do not put secrets, API keys, or unnecessary personal data into prompts.
 
-## 3. Hỏi đáp theo ngữ cảnh
+## 3. Context-Grounded Question Answering
 
-Hỏi đáp nhận một câu hỏi và trả về câu trả lời bằng ngôn ngữ tự nhiên. Đây là tác vụ đơn giản nhất về mặt API, nhưng cần xác định rõ nguồn thông tin mà mô hình được phép sử dụng.
+Question answering takes a question and returns a natural-language answer. It is the simplest task in terms of API usage, yet you must clearly define the information source the model is permitted to use.
 
-Nếu chỉ gửi câu hỏi, mô hình có thể dựa vào kiến thức đã học và tạo ra câu trả lời nghe có vẻ hợp lý nhưng không đúng với dữ liệu riêng của ứng dụng. Khi cần trả lời theo tài liệu hoặc dữ liệu nghiệp vụ, hãy đưa phần ngữ cảnh liên quan vào prompt hoặc kết hợp với một cơ chế truy xuất như Retrieval-Augmented Generation (RAG). Không nên mặc định rằng mô hình tự biết nội dung trong cơ sở dữ liệu của ứng dụng.
+If you send only the question, the model may rely on its pre-trained knowledge and produce a plausible-sounding answer that does not match your application's private data. When answers must follow your documents or business data, include relevant context in the prompt or pair it with a retrieval mechanism such as Retrieval-Augmented Generation (RAG). Never assume the model inherently knows what is in your application's database.
 
 ```java
 public String answerQuestion(String question, String context) {
     return chatClient.prompt()
         .system("""
-            Bạn là trợ lý hỗ trợ người dùng.
-            Chỉ dùng ngữ cảnh được cung cấp để trả lời câu hỏi về hệ thống.
-            Nếu ngữ cảnh không đủ, hãy nói rõ thông tin còn thiếu.
-            Không tự tạo tên tính năng, số liệu hoặc chính sách.
+            You are a user support assistant.
+            Use only the provided context to answer questions about the system.
+            If the context is insufficient, clearly state what information is missing.
+            Do not fabricate feature names, figures, or policies.
             """)
         .user(user -> user.text("""
-            Ngữ cảnh:
+            Context:
             <context>
             {context}
             </context>
 
-            Câu hỏi:
+            Question:
             {question}
             """)
             .param("context", context)
@@ -140,28 +140,28 @@ public String answerQuestion(String question, String context) {
 }
 ```
 
-Trong thực tế, `context` nên được giới hạn theo độ dài và chỉ chứa đoạn thông tin liên quan. Nếu dữ liệu đến từ nhiều nguồn, ứng dụng nên giữ lại định danh nguồn để có thể hiển thị trích dẫn hoặc truy vết câu trả lời. Câu trả lời của mô hình không thay thế bước kiểm tra quyền truy cập: chỉ truy xuất và đưa vào prompt dữ liệu mà người dùng hiện tại được phép xem.
+In practice, `context` should be bounded in length and contain only relevant excerpts. If data comes from multiple sources, the application should preserve source identifiers so citations can be displayed or answers traced. The model's answer does not replace access control checks: retrieve and place into the prompt only data the current user is authorized to view.
 
-## 4. Tóm tắt văn bản
+## 4. Text Summarization
 
-Tóm tắt biến một tài liệu dài thành nội dung ngắn hơn. Trước khi gọi mô hình, hãy xác định người đọc, độ dài mong muốn và những thông tin cần giữ lại. Một bản tóm tắt cho lãnh đạo có thể cần quyết định và rủi ro; bản tóm tắt cho kỹ sư có thể cần nguyên nhân, bước thực hiện và chi tiết kỹ thuật.
+Summarization turns a long document into shorter content. Before invoking the model, identify the target reader, desired length, and key information to retain. An executive summary may emphasize decisions and risks; an engineering summary may need root causes, execution steps, and technical details.
 
 ```java
 public String summarize(String document) {
     return chatClient.prompt()
         .system("""
-            Bạn là biên tập viên kỹ thuật.
-            Chỉ tóm tắt thông tin có trong tài liệu.
-            Giữ nguyên tên riêng, số liệu và mốc thời gian.
-            Không suy diễn hoặc thêm sự kiện mới.
+            You are a technical editor.
+            Summarize only information present in the document.
+            Preserve proper names, numbers, and timestamps.
+            Do not infer or add new facts.
             """)
         .user(user -> user.text("""
-            Tóm tắt tài liệu sau bằng tiếng Việt:
-            - Độ dài khoảng 5 gạch đầu dòng.
-            - Nêu mục đích, ý chính, quyết định và việc cần làm nếu có.
-            - Nếu tài liệu không đề cập một mục, không tự bổ sung mục đó.
+            Summarize the following document in English:
+            - Length of about 5 bullet points.
+            - State the purpose, main points, decisions, and action items if any.
+            - If the document does not mention an item, do not add it yourself.
 
-            Tài liệu:
+            Document:
             <document>
             {document}
             </document>
@@ -171,13 +171,13 @@ public String summarize(String document) {
 }
 ```
 
-Tài liệu vượt quá giới hạn ngữ cảnh của model cần được xử lý trước khi gửi. Có thể chia tài liệu thành các phần, tóm tắt từng phần rồi tổng hợp các bản tóm tắt; tuy nhiên, bước tổng hợp có thể làm mất chi tiết hoặc tạo liên kết sai giữa các phần. Với tài liệu quan trọng, hãy lưu nguồn gốc từng phần và đối chiếu bản tóm tắt với văn bản gốc.
+Documents exceeding the model's context limit must be processed before sending. You can split the document into chunks, summarize each chunk, and then synthesize the summaries; however, synthesis can lose details or introduce false links between sections. For important documents, keep track of the provenance of each part and verify the summary against the original text.
 
-## 5. Phân loại nội dung
+## 5. Content Classification
 
-Phân loại ánh xạ một đầu vào vào một tập nhãn đã định nghĩa, ví dụ phân loại ticket thành `BILLING`, `TECHNICAL`, `ACCOUNT` hoặc `OTHER`. Vì ứng dụng thường cần xử lý kết quả theo nhánh nghiệp vụ, nên đầu ra có cấu trúc sẽ thuận tiện hơn một đoạn văn tự do.
+Classification maps an input to a predefined set of labels—for example, classifying a ticket as `BILLING`, `TECHNICAL`, `ACCOUNT`, or `OTHER`. Because the application usually branches business logic on the result, structured output is more convenient than free-form prose.
 
-Khai báo DTO cho kết quả:
+Declare a DTO for the result:
 
 ```java
 public record TicketClassification(
@@ -186,20 +186,20 @@ public record TicketClassification(
 ) {}
 ```
 
-Gọi mô hình và yêu cầu ánh xạ kết quả:
+Call the model and request mapping the result:
 
 ```java
 public TicketClassification classifyTicket(String ticketText) {
     return chatClient.prompt()
         .system("""
-            Bạn phân loại yêu cầu hỗ trợ.
-            Chỉ chọn một nhãn: BILLING, TECHNICAL, ACCOUNT, OTHER.
-            category phải chứa đúng một nhãn trong danh sách.
-            reason giải thích ngắn gọn dựa trên nội dung ticket.
-            Nếu không đủ thông tin, chọn OTHER và nêu lý do.
+            You classify support requests.
+            Choose only one label: BILLING, TECHNICAL, ACCOUNT, OTHER.
+            category must contain exactly one label from the list.
+            reason briefly explains why based on the ticket content.
+            If information is insufficient, choose OTHER and state the reason.
             """)
         .user(user -> user.text("""
-            Phân loại ticket sau:
+            Classify the following ticket:
             <ticket>
             {ticket}
             </ticket>
@@ -209,13 +209,13 @@ public TicketClassification classifyTicket(String ticketText) {
 }
 ```
 
-`entity(TicketClassification.class)` yêu cầu Spring AI chuyển phản hồi thành kiểu Java đã khai báo. Khả năng structured output còn phụ thuộc vào model, provider và converter được cấu hình. Ứng dụng vẫn phải kiểm tra `category` thuộc tập nhãn hợp lệ trước khi dùng nó để định tuyến ticket. Không nên để một chuỗi bất kỳ từ mô hình quyết định trực tiếp quyền truy cập, thanh toán hoặc hành động có tác động lớn.
+`entity(TicketClassification.class)` instructs Spring AI to convert the response into the declared Java type. Structured output capability still depends on the configured model, provider, and converter. The application must still verify that `category` belongs to the valid label set before using it to route tickets. Never let an arbitrary string from the model directly decide access control, payments, or high-impact actions.
 
-Nếu tập nhãn ổn định, hãy ghi rõ định nghĩa và ví dụ cho từng nhãn trong prompt. Hai nhãn có ý nghĩa gần nhau cần có quy tắc phân biệt. Với dữ liệu thực tế, theo dõi tỷ lệ phân loại sai theo từng nhãn thay vì chỉ xem độ chính xác tổng thể.
+If the label set is stable, include clear definitions and examples for each label in the prompt. Labels with close meanings need explicit distinguishing rules. With real-world data, track misclassification rates per label rather than looking only at overall accuracy.
 
-## 6. Trích xuất dữ liệu từ văn bản
+## 6. Data Extraction from Text
 
-Trích xuất chuyển thông tin được nhắc đến trong văn bản thành các trường có cấu trúc. Ví dụ, từ một yêu cầu liên hệ, ứng dụng có thể lấy tên, email và số điện thoại để điền biểu mẫu.
+Extraction turns information mentioned in text into structured fields. For example, from a contact inquiry, the application might extract name, email, and phone number to populate a form.
 
 ```java
 public record ContactData(
@@ -230,13 +230,13 @@ public record ContactData(
 public ContactData extractContact(String text) {
     return chatClient.prompt()
         .system("""
-            Trích xuất thông tin liên hệ xuất hiện rõ ràng trong văn bản.
-            Không suy đoán hoặc tự điền giá trị còn thiếu.
-            Trường không có trong văn bản phải để null.
-            missingFields liệt kê tên các trường không tìm thấy.
+            Extract contact details explicitly appearing in the text.
+            Do not guess or fill in missing values.
+            Fields absent from the text must be null.
+            missingFields lists the names of fields not found.
             """)
         .user(user -> user.text("""
-            Trích xuất fullName, email và phone từ nội dung sau:
+            Extract fullName, email, and phone from the following content:
             <message>
             {text}
             </message>
@@ -246,31 +246,31 @@ public ContactData extractContact(String text) {
 }
 ```
 
-Sau khi ánh xạ DTO, ứng dụng cần xác thực dữ liệu theo quy tắc nghiệp vụ. Ví dụ: kiểm tra định dạng email, chuẩn hóa số điện thoại và xác nhận trường bắt buộc. Một giá trị có định dạng hợp lệ vẫn có thể không đúng với văn bản nguồn; với quy trình quan trọng, nên lưu đoạn trích hoặc vị trí nguồn làm bằng chứng cho từng trường.
+After mapping the DTO, the application must validate the data according to business rules. For example: validate email format, normalize phone numbers, and confirm required fields. A syntactically valid value can still be unfaithful to the source text; for critical workflows, store the source excerpt or offset as evidence for each field.
 
-Không xem giá trị `null`, chuỗi rỗng và trường không xuất hiện là cùng một trạng thái nếu nghiệp vụ cần phân biệt chúng. Hãy định nghĩa quy ước rõ ràng và kiểm tra kết quả trước khi ghi vào cơ sở dữ liệu.
+Do not treat `null`, an empty string, and an absent field as the same state if the business logic needs to distinguish them. Define clear conventions and validate results before writing to a database.
 
-## 7. Sinh nội dung mới
+## 7. Generating New Content
 
-Sinh nội dung tạo ra văn bản mới theo mục tiêu, đối tượng và giọng điệu được cung cấp. Các ví dụ thường gặp gồm bản nháp email, mô tả sản phẩm, nội dung FAQ hoặc hướng dẫn sử dụng.
+Content generation creates new text tailored to a given goal, audience, and tone. Common examples include email drafts, product descriptions, FAQ entries, or user guides.
 
 ```java
 public String draftReply(String request, String tone) {
     return chatClient.prompt()
         .system("""
-            Bạn hỗ trợ soạn bản nháp phản hồi cho nhân viên.
-            Không tự hứa hẹn thời hạn, giá, chính sách hoặc kết quả chưa được cung cấp.
-            Nếu thiếu dữ kiện quan trọng, hãy để dấu [CẦN XÁC NHẬN].
-            Chỉ tạo bản nháp để con người xem lại trước khi gửi.
+            You help draft replies for staff.
+            Do not promise timelines, prices, policies, or outcomes that were not provided.
+            If critical facts are missing, mark [NEEDS CONFIRMATION].
+            Generate only a draft for a human to review before sending.
             """)
         .user(user -> user.text("""
-            Soạn phản hồi bằng tiếng Việt.
-            Giọng điệu: {tone}
-            Yêu cầu và thông tin được cung cấp:
+            Draft a reply in English.
+            Tone: {tone}
+            Request and provided information:
             <request>
             {request}
             </request>
-            Trình bày ngắn gọn, lịch sự và đúng trọng tâm.
+            Keep it concise, polite, and on point.
             """)
             .param("tone", tone)
             .param("request", request))
@@ -279,11 +279,11 @@ public String draftReply(String request, String tone) {
 }
 ```
 
-Prompt nên mô tả người đọc, mục tiêu, giọng điệu, độ dài và định dạng đầu ra. Nếu nội dung sinh ra sẽ xuất hiện công khai hoặc gửi cho khách hàng, cần có bước duyệt của người có trách nhiệm. Không gửi tự động chỉ vì lời gọi AI trả về thành công.
+Prompts should specify the reader, goal, tone, length, and output format. If generated content will appear publicly or be sent to customers, require review by an accountable human. Never send automatically solely because the AI call succeeded.
 
-## 8. Tổ chức service dùng chung
+## 8. Organizing Shared Services
 
-Các ví dụ trên có thể được gom vào một service Spring. Spring AI auto-configuration cung cấp `ChatClient.Builder` khi ứng dụng đã khai báo starter và cấu hình model tương ứng. Hãy đồng bộ phiên bản Spring AI qua BOM và chọn đúng starter của provider mà dự án sử dụng.
+The examples above can be grouped into a Spring service. Spring AI auto-configuration provides `ChatClient.Builder` once the application declares the appropriate starter and model configuration. Align Spring AI versions via the BOM and choose the right starter for the provider used by your project.
 
 ```java
 @Service
@@ -295,86 +295,86 @@ public class AiTaskService {
         this.chatClient = builder.build();
     }
 
-    // Đặt các phương thức answerQuestion, summarize,
-    // classifyTicket, extractContact và draftReply tại đây.
+    // Place answerQuestion, summarize,
+    // classifyTicket, extractContact, and draftReply methods here.
 }
 ```
 
-Trong ứng dụng lớn, có thể tách mỗi nhóm tác vụ thành service riêng để quản lý prompt, DTO, kiểm tra đầu ra và chính sách lỗi độc lập. Nếu nhiều tác vụ dùng chung chỉ dẫn, hãy tạo hằng số hoặc cấu hình prompt có phiên bản; thay đổi prompt có thể làm thay đổi hành vi nên cần được review như một thay đổi nghiệp vụ.
+In larger applications, each task group can be split into separate services to manage prompts, DTOs, output checks, and error policies independently. If multiple tasks share instructions, define constants or versioned prompt configurations; prompt changes can alter behavior and should be reviewed like business logic changes.
 
-## 9. Streaming và phản hồi đầy đủ
+## 9. Streaming and Complete Responses
 
-Với tác vụ tạo nội dung dài, streaming cho phép ứng dụng nhận từng phần kết quả khi mô hình đang sinh. API của `ChatClient` có thể trả về luồng nội dung:
+For long content-generation tasks, streaming lets the application receive partial results while the model is generating. The `ChatClient` API can return a content stream:
 
 ```java
 Flux<String> chunks = chatClient.prompt()
-    .user("Viết hướng dẫn ngắn về cách tạo REST controller trong Spring Boot.")
+    .user("Write a short guide on how to create a REST controller in Spring Boot.")
     .stream()
     .content();
 ```
 
-Ứng dụng có thể chuyển các chunk đến giao diện theo cơ chế streaming phù hợp. Cần xử lý trường hợp luồng kết thúc bất thường, client ngắt kết nối hoặc provider trả lỗi giữa chừng. Nội dung nhận được trước khi lỗi xảy ra chưa chắc là một câu trả lời hoàn chỉnh.
+The application can forward chunks to the UI via an appropriate streaming mechanism. Handle cases where the stream terminates abnormally, the client disconnects, or the provider returns an error mid-stream. Content received before an error is not guaranteed to form a complete answer.
 
-Nếu cần theo dõi metadata thay vì chỉ nội dung, hãy giữ phản hồi ở dạng `ChatResponse`. Metadata có thể giúp quan sát model được dùng, lý do kết thúc và lượng token theo khả năng provider cung cấp. Không phải provider nào cũng trả về mọi trường metadata.
+If you need to inspect metadata rather than just content, keep the response as a `ChatResponse`. Metadata helps observe the model used, finish reason, and token counts depending on what the provider supplies. Not every provider returns all metadata fields.
 
-## 10. Xử lý lỗi, bảo mật và chi phí
+## 10. Error Handling, Security, and Cost
 
-Một lời gọi mô hình có thể thất bại do cấu hình sai, thông tin xác thực không hợp lệ, giới hạn tốc độ, hết quota, timeout, lỗi mạng, model không hỗ trợ tính năng được yêu cầu hoặc phản hồi không chuyển đổi được thành DTO.
+A model call can fail due to misconfiguration, invalid credentials, rate limits, quota exhaustion, timeouts, network errors, a model lacking a requested feature, or a response that cannot be converted into a DTO.
 
-Nên phân loại lỗi theo khả năng phục hồi:
+Classify errors by recoverability:
 
-- **Lỗi cấu hình hoặc xác thực:** sửa cấu hình/secret; retry thường không giải quyết được.
-- **Lỗi giới hạn tốc độ hoặc lỗi tạm thời:** có thể retry với backoff và giới hạn số lần thử; tôn trọng thông tin retry của provider nếu có.
-- **Timeout hoặc mất kết nối:** đặt timeout phù hợp, ghi nhận trạng thái và cân nhắc retry có kiểm soát.
-- **Lỗi định dạng hoặc validation:** kiểm tra prompt, converter và phản hồi; không mặc định gửi lại liên tục.
-- **Lỗi nghiệp vụ:** trả trạng thái có thể xử lý được cho người gọi, hoặc yêu cầu người dùng bổ sung dữ liệu.
+- **Configuration or authentication errors:** fix the configuration/secret; retries rarely resolve these.
+- **Rate-limit or transient errors:** may be retried with backoff and bounded attempts; respect provider retry hints if present.
+- **Timeouts or disconnections:** set appropriate timeouts, record status, and consider controlled retries.
+- **Formatting or validation errors:** inspect the prompt, converter, and response; do not blindly resend repeatedly.
+- **Business errors:** return an actionable status to the caller, or ask the user to provide additional data.
 
-Các nguyên tắc cần giữ trong service:
+Principles to maintain in services:
 
-1. Kiểm tra đầu vào và giới hạn kích thước văn bản trước khi gọi model.
-2. Lưu API key trong secret manager hoặc biến môi trường; không hard-code và không ghi secret vào log.
-3. Giảm thiểu dữ liệu cá nhân gửi đến provider; che hoặc loại bỏ trường không cần thiết.
-4. Xem nội dung mô hình trả về là dữ liệu chưa đáng tin cậy. Escape khi hiển thị HTML, dùng prepared statement cho SQL và không thực thi lệnh được sinh ra.
-5. Xác thực DTO, enum, độ dài và các ràng buộc nghiệp vụ trước khi ghi dữ liệu hoặc kích hoạt hành động.
-6. Giới hạn timeout, số lần retry và mức tiêu thụ token; theo dõi chi phí theo tác vụ.
+1. Validate inputs and limit text size before calling the model.
+2. Store API keys in a secret manager or environment variables; never hardcode them or write secrets to logs.
+3. Minimize personal data sent to the provider; mask or strip unnecessary fields.
+4. Treat model-returned content as untrusted data. Escape when rendering HTML, use prepared statements for SQL, and never execute generated commands.
+5. Validate DTOs, enums, lengths, and business constraints before persisting data or triggering actions.
+6. Bound timeouts, retry counts, and token consumption; track costs per task.
 
-Fallback sang provider hoặc model khác có thể giúp tăng khả năng sẵn sàng, nhưng kết quả có thể khác về định dạng, chất lượng và hành vi. Cần kiểm thử riêng đường fallback thay vì giả định hai model tương đương.
+Falling back to another provider or model can improve availability, though results may differ in format, quality, and behavior. Test the fallback path separately rather than assuming two models are equivalent.
 
-## 11. Kiểm thử và đánh giá kết quả
+## 11. Testing and Evaluating Results
 
-Không nên kiểm thử tác vụ AI bằng cách yêu cầu chuỗi đầu ra phải giống tuyệt đối một câu trả lời mẫu. Kết quả ngôn ngữ tự nhiên có thể thay đổi giữa các lần gọi, kể cả khi prompt giống nhau. Thay vào đó, hãy kiểm tra thuộc tính mà nghiệp vụ cần:
+Do not test AI tasks by requiring the output string to match a sample answer verbatim. Natural-language output can vary across runs, even with the same prompt. Instead, verify the properties required by the business:
 
-| Tác vụ | Tiêu chí kiểm thử gợi ý |
+| Task | Suggested Test Criteria |
 |---|---|
-| Hỏi đáp | Câu trả lời dựa trên ngữ cảnh; nêu rõ khi thiếu dữ liệu; không tiết lộ thông tin ngoài quyền truy cập. |
-| Tóm tắt | Giữ đúng số liệu và ý chính; không thêm sự kiện; đáp ứng giới hạn độ dài ở mức chấp nhận được. |
-| Phân loại | Nhãn luôn thuộc tập cho phép; đo độ chính xác và tỷ lệ nhầm lẫn giữa các nhãn. |
-| Trích xuất | Trường đúng với nguồn; giá trị thiếu được biểu diễn đúng quy ước; DTO qua validation. |
-| Sinh nội dung | Đúng đối tượng và giọng điệu; không tạo lời hứa hoặc thông tin không được cung cấp; có bước duyệt khi cần. |
+| Q&A | Answer relies on context; states clearly when data is missing; does not disclose out-of-permission info. |
+| Summarization | Preserves accurate figures and main points; does not invent facts; stays within acceptable length bounds. |
+| Classification | Label always belongs to the allowed set; measure accuracy and per-label confusion rates. |
+| Extraction | Fields match the source; missing values follow conventions; DTO passes validation. |
+| Generation | Matches target audience and tone; makes no unprovided promises or claims; includes human review where needed. |
 
-Một bộ đánh giá nên có ví dụ đại diện cho dữ liệu bình thường, dữ liệu thiếu, đầu vào dài, nội dung mơ hồ, ký tự đặc biệt và nội dung cố gắng điều khiển mô hình trái với nhiệm vụ. Với phân loại, theo dõi precision, recall và confusion matrix theo từng nhãn. Với trích xuất, so sánh từng trường với dữ liệu chuẩn. Với hỏi đáp và tóm tắt, kết hợp đánh giá tự động với kiểm tra của con người trên mẫu dữ liệu.
+An evaluation suite should include representative cases for normal data, missing data, long inputs, ambiguous content, special characters, and inputs attempting to steer the model against its task. For classification, track precision, recall, and the confusion matrix per label. For extraction, compare each field against ground truth. For Q&A and summarization, combine automated checks with human review on sample datasets.
 
-Trong unit test, có thể thay thế lớp gọi AI bằng một collaborator giả hoặc mock để kiểm tra luồng nghiệp vụ, validation và xử lý lỗi. Integration test mới gọi model/provider thật; nên tách nhóm này khỏi test chạy thường xuyên vì có thể tốn thời gian, token và chi phí. Lưu prompt mẫu cùng phiên bản để có thể so sánh khi thay đổi model hoặc prompt.
+In unit tests, replace the AI-calling layer with a fake collaborator or mock to verify business flows, validation, and error handling. Reserve integration tests for calling real models/providers; keep them separate from routine test runs because they consume time, tokens, and cost. Store sample prompts with versions so you can compare across model or prompt changes.
 
-Temperature thấp có thể làm đầu ra ổn định hơn ở một số model, nhưng không bảo đảm kết quả giống hệt giữa các lần gọi. Temperature và các tham số sinh khác phụ thuộc provider/model. Khi nâng phiên bản model, thay prompt hoặc đổi provider, hãy chạy lại bộ đánh giá trước khi phát hành.
+Low temperature can make outputs steadier on some models, but it does not guarantee identical results across runs. Temperature and other generation parameters depend on the provider/model. Whenever upgrading a model version, editing a prompt, or switching providers, re-run the evaluation suite before release.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Xây dựng một service tiếp nhận yêu cầu hỗ trợ khách hàng và cung cấp năm chức năng:
+Build a service that handles customer support inquiries and provides five functions:
 
-1. Trả lời câu hỏi dựa trên một đoạn FAQ được truyền vào.
-2. Tóm tắt nội dung ticket thành tối đa năm ý.
-3. Phân loại ticket vào một trong bốn nhãn đã định nghĩa.
-4. Trích xuất tên, email và số điện thoại nếu có.
-5. Tạo bản nháp phản hồi với giọng điệu lịch sự.
+1. Answer a question based on a provided FAQ snippet.
+2. Summarize ticket content into at most five bullet points.
+3. Classify the ticket into one of four defined labels.
+4. Extract name, email, and phone number if present.
+5. Generate a draft reply with a polite tone.
 
-Sau khi triển khai, hãy bổ sung validation cho đầu vào và DTO, xử lý timeout/lỗi provider, rồi viết bộ test với dữ liệu mẫu. Thử cùng một đầu vào nhiều lần để quan sát mức độ biến thiên của kết quả. Cuối cùng, thay đổi prompt hoặc model và so sánh chất lượng, thời gian phản hồi cùng lượng token sử dụng.
+After implementing, add validation for inputs and DTOs, handle provider timeouts/errors, and write a test suite with sample data. Run the same input multiple times to observe output variance. Finally, change the prompt or model and compare quality, latency, and token usage.
 
-## 13. Những điểm cần nhớ
+## 13. Key Takeaways
 
-- `ChatClient` là lựa chọn thuận tiện cho phần lớn lời gọi chat; `ChatModel` và `Prompt` hữu ích khi cần điều khiển ở mức thấp hơn.
-- Hỏi đáp cần nguồn ngữ cảnh đáng tin cậy; mô hình không tự có quyền truy cập dữ liệu nghiệp vụ.
-- Tóm tắt cần ràng buộc rõ về nội dung phải giữ lại và điều không được suy diễn.
-- Phân loại và trích xuất nên dùng DTO/structured output, sau đó kiểm tra lại bằng quy tắc ứng dụng.
-- Nội dung sinh ra là bản nháp cần được đánh giá trước khi dùng trong quy trình quan trọng.
-- Lời gọi AI cần được bảo vệ bằng validation, quản lý secret, giới hạn chi phí, xử lý lỗi và kiểm thử theo tiêu chí nghiệp vụ.
+- `ChatClient` is the convenient choice for most chat calls; `ChatModel` and `Prompt` are useful when lower-level control is needed.
+- Q&A requires a trusted context source; models do not automatically have access to business data.
+- Summarization requires clear constraints on what content must be preserved and what must not be inferred.
+- Classification and extraction should use DTOs/structured output followed by application-level validation rules.
+- Generated content is a draft that must be evaluated before use in critical workflows.
+- AI calls must be guarded with validation, secret management, cost limits, error handling, and business-aligned testing.

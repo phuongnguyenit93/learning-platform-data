@@ -1,35 +1,35 @@
-# Chọn hành vi khi repository hoặc kho vector không sẵn sàng
+# Choosing Behavior When the Repository or Vector Store Is Unavailable
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goals and Context
 
-Một trợ lý học Java tích hợp `ChatClient` với `MessageChatMemoryAdvisor` để nhớ những lượt chat gần đây và `QuestionAnswerAdvisor` để tìm kiến thức từ Vector Store. Người học hỏi: “Hãy tiếp tục từ ví dụ JDBC tôi vừa gửi và giải thích kết quả kiểm thử.” Đúng lúc đó, database chứa `ChatMemoryRepository` không phản hồi. Ở một yêu cầu khác, database lịch sử hoạt động nhưng kho vector lưu tài liệu Spring AI bị lỗi kết nối.
+A Java learning assistant integrates `ChatClient` with `MessageChatMemoryAdvisor` to recall recent turns and `QuestionAnswerAdvisor` to fetch knowledge from a Vector Store. The learner asks: "Continue from the JDBC example I just sent and explain the test results." At that exact moment, the database backing `ChatMemoryRepository` stops responding. On another request, history works fine, yet the Vector Store holding Spring AI documentation fails to connect.
 
-Ứng dụng có nên gửi câu hỏi đến model **mà không có lịch sử**, trả lỗi tạm thời, dùng cache, hay xếp hàng để xử lý sau? Câu trả lời phụ thuộc vào **nguồn dữ liệu bị lỗi, nghĩa vụ bảo toàn dữ liệu, mức độ phụ thuộc của câu hỏi vào nguồn đó và yêu cầu riêng tư**.
+Should the application send the question to the model **without history**, return a temporary error, serve from cache, or queue for later processing? The answer depends on **which data source failed, data durability obligations, how strongly the question relies on that source, and privacy requirements**.
 
-Bài thuộc chương **Hiệu năng và giám sát** của module **SPRING_AI_MEMORY_ADVISORS**, nơi quản lý ngữ cảnh hội thoại qua `ChatMemory`, `ChatMemoryRepository`, các Advisor gắn với `ChatClient`, giới hạn cửa sổ ngữ cảnh, Vector Store, chi phí và tính nhất quán.
+This lesson belongs to the **Performance and Monitoring** chapter of the **SPRING_AI_MEMORY_ADVISORS** module, which covers managing conversational context through `ChatMemory`, `ChatMemoryRepository`, `ChatClient` Advisors, context windows, Vector Stores, cost, and consistency.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt repository đọc lịch sử, repository ghi lịch sử, Vector Store truy xuất tri thức và Vector Store lưu ký ức ngữ nghĩa.
-2. Chọn giữa **fail closed**, **degraded/stateless mode** và **deferred write** theo chính sách nghiệp vụ.
-3. Không nhầm **không có lịch sử/tài liệu** với **không thể đọc lịch sử/tài liệu**.
-4. Không đánh dấu một lượt chat “đã lưu” khi việc ghi memory thực sự thất bại.
-5. Giới hạn timeout, retry và circuit breaker mà không vô tình nhân đôi model calls/tool side effects.
-6. Thiết kế đường xử lý khi Vector Store lỗi nhưng nguồn tri thức bắt buộc phải có dẫn chứng.
-7. Phân biệt cảnh báo “mất ngữ cảnh” với lời hứa “đã nhớ”, kiểm soát quyền và dữ liệu nhiều tenant.
-8. Xây dashboard cho `ChatClient`, repository, Vector Store, độ trễ, lỗi và tình trạng hồi phục.
-9. Kiểm thử tình huống hỏng trước/sau khi gọi model, streaming, cạnh tranh, reconnect và thao tác xóa.
+1. Distinguish history-reading repositories, history-writing repositories, knowledge-retrieval Vector Stores, and semantic-memory Vector Stores.
+2. Choose intentionally among **fail closed**, **degraded/stateless mode**, and **deferred write** based on business policy.
+3. Never confuse **no history/documents exist** with **unable to read history/documents**.
+4. Never mark a chat turn as "saved" when memory persistence actually failed.
+5. Configure bounded timeouts, retries, and circuit breakers without accidentally duplicating model calls or tool side effects.
+6. Design request handling when the Vector Store fails while citations from authoritative knowledge sources are mandatory.
+7. Separate "context lost" warnings from "remembered" promises, enforcing authorization and multi-tenant isolation.
+8. Build dashboards covering `ChatClient`, repositories, Vector Stores, latency, errors, and recovery progress.
+9. Test failures occurring before/after model calls, during streaming, under concurrency, during reconnects, and alongside deletions.
 
-> **Lưu ý phiên bản:** Trong Spring AI **2.1.0**, `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` được đánh dấu **deprecated**, hướng chuyển là **Session Memory**; `VectorStoreChatMemoryAdvisor` không bị deprecated. Bài sử dụng các API truyền thống vì chúng vẫn gặp trong ứng dụng hiện hữu, đồng thời đối chiếu cách xử lý với `SessionRepository`. Các chiến lược degraded/failover ở đây là **chính sách do ứng dụng thiết kế**, không phải tính năng tự động được mọi Advisor bảo đảm.
+> **Version note:** In Spring AI **2.1.0**, `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` are marked **deprecated** in favor of **Session Memory**; `VectorStoreChatMemoryAdvisor` is not deprecated. This lesson uses the legacy APIs because they remain common in existing applications, while cross-referencing `SessionRepository` behavior. The degraded/failover strategies presented here are **application-designed policies**, not automatic guarantees built into every Advisor.
 
-## 2. Phân biệt các phụ thuộc và điểm có thể lỗi
+## 2. Separating Dependencies and Failure Points
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng đã xác thực"] --> API["API: authorization + policy"]
-    API --> ROUTE{"Chế độ hoạt động được phép?"}
+    U["Authenticated user"] --> API["API: authorization + policy"]
+    API --> ROUTE{"Allowed operation mode?"}
     ROUTE --> MEM["ChatClient + Memory Advisor"]
-    ROUTE --> STATELESS["ChatClient không Memory Advisor"]
+    ROUTE --> STATELESS["ChatClient without Memory Advisor"]
     MEM --> REPO[("ChatMemoryRepository / SessionRepository")]
     MEM --> RAG["RAG Advisor / Semantic Memory"]
     RAG --> VECTOR[("Vector Store")]
@@ -41,160 +41,160 @@ flowchart TD
     MODEL --> OBS
 ~~~
 
-| Phụ thuộc | Hoạt động | Lỗi có thể xảy ra | Tác động |
+| Dependency | Operation | Possible Failures | Impact |
 |---|---|---|---|
-| `ChatMemoryRepository` | `findByConversationId` / `saveAll` | Timeout, pool hết kết nối, DB failover | Không đọc được history hoặc không ghi được turn mới |
-| `SessionRepository` | Đọc session events / append events | Timeout, xung đột phiên bản, DB không sẵn sàng | Không xác minh được view hoặc không commit được event |
-| `VectorStore` của RAG | `similaritySearch` | Endpoint lỗi, index không sẵn sàng, embedding lỗi | Không lấy được tài liệu cần chứng minh câu trả lời |
-| `VectorStore` của semantic memory | Tìm/ghi message dưới dạng Document | Query/add thất bại hoặc index chưa cập nhật | Không nhớ được dữ kiện xa, hoặc không lưu được ký ức |
-| `EmbeddingModel` | Tạo vector từ query/document | Quota, timeout, credential lỗi | Truy xuất/ingest vector có thể thất bại dù DB vẫn chạy |
-| `ChatModel` | Sinh phản hồi | Rate limit, streaming error, timeout | Không có câu trả lời đầy đủ, có thể vẫn phát sinh token |
-| Tool service | Tra cứu/thực hiện hành động | Lỗi API, partial side effect | Cần idempotency và chính sách riêng của công cụ |
+| `ChatMemoryRepository` | `findByConversationId` / `saveAll` | Timeouts, pool exhaustion, DB failover | Cannot read history or persist new turns |
+| `SessionRepository` | Read session events / append events | Timeouts, version conflicts, DB unavailable | Cannot verify view or commit events |
+| RAG `VectorStore` | `similaritySearch` | Endpoint outage, unready index, embedding failure | Cannot retrieve documents needed to ground answers |
+| Semantic-memory `VectorStore` | Search/write messages as Documents | Query/add failure or stale index | Cannot recall distant facts or persist new memories |
+| `EmbeddingModel` | Vectorize query/document | Quota, timeout, bad credentials | Vector retrieval/ingest fails even while DB stays up |
+| `ChatModel` | Generate response | Rate limits, streaming errors, timeouts | Incomplete reply; tokens may still be billed |
+| Tool service | Lookup/execute action | API errors, partial side effects | Requires idempotency and tool-specific policies |
 
-**Không quy mọi lỗi thành “Vector Store down”.** Một similarity search có thể thất bại vì embedding model, xác thực, index/schema, filter expression hoặc quyền tenant. Cũng không coi lỗi `IllegalArgumentException` vì thiếu conversation ID là lỗi hạ tầng có thể retry.
+**Do not blame every error on "Vector Store down".** A similarity search can fail due to the embedding model, authentication, index/schema issues, filter expressions, or tenant permissions. Likewise, do not treat an `IllegalArgumentException` from a missing conversation ID as a retryable infrastructure outage.
 
-### 2.1. Phân biệt bốn trạng thái truy xuất
+### 2.1. Distinguishing Four Retrieval States
 
 ~~~text
 FOUND:
-    Kho truy cập được, có dữ liệu phù hợp và caller có quyền.
+    Store is reachable, matching data exists, and caller is authorized.
 
 EMPTY:
-    Kho truy cập được, truy vấn hợp lệ nhưng không có dữ liệu phù hợp.
+    Store is reachable, query is valid, no matching data exists.
 
 UNAVAILABLE:
-    Chưa có câu trả lời tin cậy từ kho vì timeout/network/backend failure.
+    No reliable answer from store due to timeout/network/backend failure.
 
 FORBIDDEN:
-    Caller không được phép truy xuất hoặc conversation/source bị chặn.
+    Caller lacks permission or conversation/source is blocked.
 ~~~
 
-`EMPTY`, `UNAVAILABLE` và `FORBIDDEN` là **ba tình huống khác nhau**. Trả `List.of()` khi DB timeout sẽ biến sự cố thành “người dùng chưa từng trò chuyện”, khiến model có thể suy luận sai mà ứng dụng không phát hiện.
+`EMPTY`, `UNAVAILABLE`, and `FORBIDDEN` are **three distinct situations**. Returning `List.of()` when a DB times out turns an outage into "the user has never chatted before", causing the model to reason wrongly while the app remains oblivious.
 
-## 3. Ba chiến lược phải lựa chọn có chủ đích
+## 3. Three Strategies to Choose Intentionally
 
-### 3.1. Fail closed — từ chối hoặc tạm dừng yêu cầu
+### 3.1. Fail Closed — Reject or Pause the Request
 
-Không sinh câu trả lời khi không đọc được nguồn bắt buộc, hoặc không thể đáp ứng lời hứa lưu lịch sử.
+Do not generate an answer when a mandatory source cannot be read, or when history-saving guarantees cannot be met.
 
-**Phù hợp với:**
+**Appropriate when:**
 
-- Người dùng hỏi “Hãy làm đúng như quyết định trước đó” khi history không đọc được.
-- Trợ lý thực hiện công việc cần trạng thái giao dịch hoặc thông tin bảo mật.
-- Câu trả lời bắt buộc dựa trên chính sách nội bộ, phải có RAG evidence được phép.
-- Không có cách an toàn xác minh owner/tenant, phiên bản dữ liệu hay trạng thái `DELETING`.
-- Nghiệp vụ cam kết lượt chat **phải được lưu bền vững** mới tính là thành công.
+- The user asks "Proceed per our earlier decision" while history is unreadable.
+- The assistant performs work requiring transactional state or confidential context.
+- Answers must strictly rely on internal policy backed by authorized RAG evidence.
+- There is no safe way to verify owner/tenant, data version, or `DELETING` status.
+- Business rules promise a chat turn is **durably persisted** before counting as successful.
 
-**Hành vi:** trả `503 Service Unavailable` hoặc trạng thái phụ thuộc tương đương, kèm mã lỗi ổn định, thông điệp dễ hiểu và tùy chọn thử lại. Không log raw prompt. Không tự chèn lịch sử rỗng.
+**Behavior:** return `503 Service Unavailable` or an equivalent dependency status, with a stable error code, clear user message, and optional retry guidance. Never log raw prompts. Never silently substitute empty history.
 
-### 3.2. Degraded mode — trả lời hạn chế, công khai mất ngữ cảnh
+### 3.2. Degraded Mode — Constrained Reply, Explicitly Disclosing Missing Context
 
-Có thể trả lời **không dùng memory/RAG** khi tác vụ độc lập và không chứa yêu cầu cần thông tin cũ hoặc nguồn bắt buộc.
+You may answer **without memory/RAG** when the task is standalone and requires neither prior context nor mandatory sources.
 
-**Ví dụ phù hợp:** “Giải thích chung `@Bean` là gì?” trong chế độ học thử không lưu lịch sử, khi repository đang bảo trì.
+**Good example:** "Explain what `@Bean` does in general" in a no-history practice mode while the repository is under maintenance.
 
-Yêu cầu:
+Requirements:
 
-- Chính sách server xác nhận đây là tác vụ được phép chạy stateless.
-- Client biết rõ **cuộc trò chuyện hiện tại không được truy xuất/không được lưu**.
-- Dùng một `ChatClient` **không gắn Memory Advisor**, không chỉ đổi tham số `conversationId`.
-- Không tự phát biểu “theo lịch sử trước đây” hoặc tạo trích dẫn RAG không tồn tại.
-- Không dùng cache của user/tenant khác hoặc một bản history chưa xác minh quyền.
+- Server policy confirms the task is permitted to run statelessly.
+- The client explicitly understands **the current turn neither reads nor saves history**.
+- Use a separate `ChatClient` **with no Memory Advisor attached**, rather than merely swapping the `conversationId` parameter.
+- Never claim "based on your earlier history" or fabricate non-existent RAG citations.
+- Never use another user/tenant's cache or an unverified history copy.
 
-**Degraded** là một chế độ nghiệp vụ, không phải cách che lỗi bằng `catch(Exception)`.
+**Degraded** is an intentional business mode, not hiding errors with `catch(Exception)`.
 
-### 3.3. Deferred write — chấp nhận nghiệp vụ rồi ghi bù
+### 3.3. Deferred Write — Accept Business Turn and Backfill Later
 
-Áp dụng cho **dữ liệu phụ**, đặc biệt indexing semantic memory, khi nguồn sự thật đã được commit vào một kho bền vững khác và việc cập nhật vector có thể làm bất đồng bộ.
+Applies to **secondary data**, especially semantic-memory indexing, once the authoritative source of truth has committed to another durable store and vector updates can run asynchronously.
 
-Ví dụ: transcript có event ID và version đã được lưu, còn `VectorStore.add(...)` không sẵn sàng. Một outbox bền vững ghi `PENDING_INDEX`, worker replay khi backend phục hồi.
+Example: the transcript with an event ID and version is safely committed, while `VectorStore.add(...)` is unreachable. A durable outbox records `PENDING_INDEX`, and a worker replays it when the backend recovers.
 
-**Không được dùng deferred write như lý do trả lời “đã lưu bền vững” nếu ngay cả bản ghi nguồn/outbox cũng không commit được**.
+**Never use deferred write as an excuse to claim "durably saved" if even the primary source/outbox failed to commit.**
 
-## 4. Ma trận chọn hành vi theo mức độ phụ thuộc
+## 4. Behavior Selection Matrix by Dependency Level
 
-| Tình huống | Hành vi mặc định nên cân nhắc | Điều kiện/giới hạn |
+| Scenario | Recommended Default Behavior | Conditions/Limits |
 |---|---|---|
-| Repository **đọc** lỗi, câu hỏi phụ thuộc history | **Fail closed** | Không biến lỗi thành hội thoại mới |
-| Repository **đọc** lỗi, câu hỏi độc lập và user chấp nhận stateless | **Degrade có thông báo** | Không dùng lịch sử, không hứa lưu vào memory |
-| Repository **ghi** lỗi sau khi đã gọi model | **Báo chưa lưu/commit thất bại** | Không tự gọi lại model để “sửa” |
-| Repository **ghi** lỗi trước khi nhận request | **Từ chối hoặc chuyển sang chế độ stateless đã cho phép** | Readiness không bảo đảm những lệnh ghi về sau sẽ thành công |
-| RAG vector **đọc** lỗi, câu trả lời bắt buộc có tài liệu | **Fail closed / không đưa kết luận** | Không bịa evidence/citation |
-| RAG vector **đọc** lỗi, chỉ là bổ trợ | **Degrade có tuyên bố giới hạn** | Chỉ nói kiến thức tổng quan, không nêu như đã kiểm chứng từ tài liệu |
-| Vector semantic memory **tìm kiếm** lỗi | **Tạm ngừng ký ức dài hạn hoặc fail closed** | Tùy yêu cầu; không giả bộ nhớ được sở thích cũ |
-| Vector semantic memory **ghi** lỗi, có nguồn sự thật riêng | **Outbox bền vững + ghi bù** | Stable IDs, phân quyền, retry và trạng thái chưa index |
-| Lỗi authorization, filter tenant hoặc dữ liệu mâu thuẫn | **Fail closed** | Không phải transient error để fallback |
-| Không đọc được trạng thái `DELETING/DELETED` | **Fail closed** | Không dùng cache cũ rồi vô tình tái sinh conversation |
-| Tool thực hiện giao dịch bị timeout không rõ kết quả | **Reconcile; không retry mù** | Idempotency key và nguồn trạng thái của tool |
-| Cả repository và vector đều lỗi | **Fail closed**, trừ tính năng độc lập đã được phép | Không có điều kiện tạo câu trả lời dựa trên ký ức hay tài liệu |
+| Repository **read** fails, question depends on history | **Fail closed** | Never turn outages into brand-new conversations |
+| Repository **read** fails, question is standalone & stateless allowed | **Degrade with disclosure** | Use zero history; never promise memory persistence |
+| Repository **write** fails post-model-generation | **Report unsaved/commit failure** | Never automatically re-call the model to "fix" it |
+| Repository **write** fails before accepting request | **Reject or switch to permitted stateless mode** | Readiness alone does not guarantee future writes succeed |
+| RAG vector **read** fails, documents are mandatory | **Fail closed / withhold conclusion** | Never fabricate evidence/citations |
+| RAG vector **read** fails, supplementary only | **Degrade with explicit limitation** | Give general knowledge only; never imply doc verification |
+| Semantic memory vector **search** fails | **Pause long-term recall or fail closed** | Policy-dependent; never pretend to remember old preferences |
+| Semantic memory vector **write** fails with separate source of truth | **Durable outbox + backfill** | Stable IDs, authorization, retries, and unindexed status |
+| Authorization, tenant filter, or data corruption error | **Fail closed** | Not a transient error eligible for fallback |
+| Unable to read `DELETING/DELETED` status | **Fail closed** | Never serve stale cache and accidentally resurrect threads |
+| Transactional tool times out with uncertain result | **Reconcile; never blindly retry** | Idempotency keys and tool's authoritative state |
+| Both repository and vector store fail | **Fail closed**, unless standalone mode permitted | Zero basis to generate memory- or doc-grounded answers |
 
-**Đây là ma trận khuyến nghị**, không phải hành vi mặc định của Spring AI. Quyết định cuối phải dựa trên hợp đồng sản phẩm, classification dữ liệu, tuân thủ và sự đồng ý của người dùng khi cần.
+**This is a recommended decision matrix**, not Spring AI's built-in default behavior. Final decisions depend on product contracts, data classification, compliance, and user consent where applicable.
 
-## 5. Quy tắc nền tảng: fail safe nhưng không nói sai sự thật
+## 5. Foundational Rule: Fail Safely Without Lying
 
-Dù chọn phương án nào, cần giữ các bất biến:
+Whichever option you choose, uphold these invariants:
 
-1. **Authorization trước hết:** lỗi kho memory/vector không cho phép bỏ qua kiểm tra quyền tenant, conversation hoặc source.
-2. **“Không có” khác “không đọc được”:** giữ trạng thái lỗi rõ, không trả danh sách rỗng khi timeout.
-3. **Không hứa đã lưu khi chưa commit:** model trả lời được không chứng minh repository đã ghi thành công.
-4. **Không tạo trích dẫn giả:** RAG backend lỗi không cho phép model nói “theo tài liệu đã tìm thấy”.
-5. **Không tự tái chạy tool side effect:** retry một model turn có thể gửi lại email hoặc tạo giao dịch.
-6. **Không dùng shared in-memory fallback như durable storage:** RAM mất dữ liệu khi restart, khác dữ liệu có transaction/backup.
-7. **Không nới lỏng phân quyền vì hiệu năng:** không dùng bản cache của conversation khác hoặc filter vector mặc định rộng hơn.
-8. **Không làm mất trạng thái yêu cầu:** có attempt ID, mode thực thi và commit status để client hiểu chuyện gì xảy ra.
+1. **Authorization first:** memory/vector outages never permit bypassing tenant, conversation, or source checks.
+2. **"Empty" differs from "unreadable":** preserve explicit error states; never return empty lists on timeouts.
+3. **Never promise persistence before commit:** a model reply does not prove the repository succeeded.
+4. **Never invent citations:** a RAG outage never allows the model to say "according to the retrieved document".
+5. **Never replay tool side effects automatically:** retrying a whole model turn can send duplicate emails or double-charge transactions.
+6. **Never treat shared in-memory fallbacks as durable storage:** RAM vanishes on restarts and lacks transactions/backups.
+7. **Never relax authorization for availability:** never read another conversation's cache or widen vector filters.
+8. **Never lose request state:** track attempt IDs, execution modes, and commit statuses so clients know what occurred.
 
 ~~~mermaid
 flowchart TD
-    Q["Request + principal đã xác thực"] --> AUTH{"Authorization đầy đủ?"}
-    AUTH -->|Không| DENY["403/404 theo chính sách"]
-    AUTH -->|Có| TYPE{"Yêu cầu cần history/evidence?"}
-    TYPE --> MODE["Chính sách sản phẩm: STRICT / OPTIONAL"]
-    MODE --> HEALTH{"Repository / Vector Store sẵn sàng theo điều kiện cần?"}
-    HEALTH -->|Có| FULL["ChatClient memory/RAG path"]
-    HEALTH -->|Không| TYPE
-    TYPE -->|Bắt buộc| FAIL["503: phụ thuộc chưa sẵn sàng"]
-    TYPE -->|Không bắt buộc| OPT{"Degrade đã được phép?"}
-    OPT -->|Không| FAIL
-    OPT -->|Có| ALT["Stateless hoặc nguồn thay thế được kiểm chứng"]
-    FULL --> COMMIT{"Đã commit đúng cam kết?"}
-    COMMIT -->|Có| OK["Trả thành công có ghi trạng thái"]
-    COMMIT -->|Không| FAILSAVE["Báo chưa lưu, không chạy lại model mù"]
-    ALT --> DEG["Công khai chế độ suy giảm, không khẳng định có memory"]
+    Q["Request + authenticated principal"] --> AUTH{"Sufficient authorization?"}
+    AUTH -->|No| DENY["403/404 per policy"]
+    AUTH -->|Yes| TYPE{"Request needs history/evidence?"}
+    TYPE --> MODE["Product policy: STRICT / OPTIONAL"]
+    MODE --> HEALTH{"Repository / Vector Store available as required?"}
+    HEALTH -->|Yes| FULL["ChatClient memory/RAG path"]
+    HEALTH -->|No| TYPE
+    TYPE -->|Required| FAIL["503: dependency unavailable"]
+    TYPE -->|Optional| OPT{"Degradation permitted?"}
+    OPT -->|No| FAIL
+    OPT -->|Yes| ALT["Stateless or verified fallback source"]
+    FULL --> COMMIT{"Committed as promised?"}
+    COMMIT -->|Yes| OK["Return success with status"]
+    COMMIT -->|No| FAILSAVE["Report unsaved; never blindly re-run model"]
+    ALT --> DEG["Disclose degraded mode; never claim memory exists"]
 ~~~
 
-Sơ đồ diễn giải **các quyết định**; trên hệ thống thật, trạng thái dependency có thể thay đổi **sau** khi kiểm tra. Cổng thực thi vẫn phải bắt lỗi đúng nguồn và bảo toàn ngữ nghĩa khi một bước fail giữa chừng.
+This diagram illustrates **decision logic**; in real systems, dependency health can flip **after** a check passes. Execution gates must still catch errors from exact sources and preserve semantics when any mid-flight step fails.
 
-## 6. Khi ChatMemoryRepository đọc lịch sử bị lỗi
+## 6. When ChatMemoryRepository History Reads Fail
 
-Một Memory Advisor truyền thống dùng `ChatMemory` để lấy lịch sử của `conversationId` rồi bổ sung vào prompt. `MessageWindowChatMemory` có thể đọc qua `ChatMemoryRepository.findByConversationId(id)`.
+A traditional Memory Advisor uses `ChatMemory` to fetch history for `conversationId` and inject it into the prompt. `MessageWindowChatMemory` reads via `ChatMemoryRepository.findByConversationId(id)`.
 
-Nếu lần đọc thất bại:
+If the read fails:
 
-- Không nên trả `List.of()` như thể hội thoại mới bắt đầu.
-- Không tự chuyển sang `conversationId` khác hoặc `default`.
-- Nếu câu hỏi cần history, trả mã lỗi phụ thuộc chưa sẵn sàng.
-- Nếu chế độ stateless đã được phê duyệt, xử lý **theo đường ChatClient không có Advisor**, không dùng dữ liệu cũ không chắc quyền.
+- Never return `List.of()` as if the conversation just began.
+- Never silently switch to a different or `"default"` `conversationId`.
+- If the question requires history, return a dependency-unavailable error code.
+- If stateless mode is approved, route via a **`ChatClient` with no Advisor**, never stale data with uncertain permissions.
 
-### 6.1. Ví dụ nguy hiểm: repository giả lập “rỗng” khi lỗi
+### 6.1. Dangerous Anti-Pattern: Faking "Empty" on Read Errors
 
 ~~~java
-// KHÔNG NÊN: ví dụ anti-pattern, cố tình lược bỏ các method khác.
+// DO NOT USE: anti-pattern example; other methods omitted intentionally.
 @Override
 public List<Message> findByConversationId(String conversationId) {
     try {
         return delegate.findByConversationId(conversationId);
     }
     catch (RuntimeException ex) {
-        return List.of(); // Biến outage thành 'chưa từng nói gì'.
+        return List.of(); // Turns an outage into 'nothing was ever said'.
     }
 }
 ~~~
 
-Tác hại: người dùng hỏi “Theo hợp đồng ta đã thống nhất, bước tiếp theo là gì?”, model không thấy hợp đồng nhưng vẫn có thể trả một bước nghe hợp lý. Sự cố storage bị che khuất khỏi telemetry, không có cách phân biệt history rỗng với unavailable.
+Harm: the user asks "Per the contract we agreed on, what is the next step?", and the model sees no contract yet invents a plausible-sounding next step. Storage outages vanish from telemetry, leaving no way to separate empty history from unavailable storage.
 
-### 6.2. Thiết kế phân loại lỗi ở adapter
+### 6.2. Classifying Errors at the Adapter Boundary
 
-Nên phân loại ở **ranh giới hạ tầng**:
+Classify errors at the **infrastructure boundary**:
 
 ~~~text
 RepositoryAdapter.findByConversationId(id):
@@ -208,43 +208,43 @@ RepositoryAdapter.findByConversationId(id):
         raise the corresponding non-retryable error
 ~~~
 
-`MemoryDependencyUnavailable` là **loại lỗi do ứng dụng định nghĩa**, không phải exception mặc định của mọi Spring AI repository. Các implementation JDBC, Redis, MongoDB có thể ném các loại lỗi khác nhau; adapter chỉ chuyển đổi những lỗi hạ tầng đã xác định.
+`MemoryDependencyUnavailable` is an **application-defined error type**, not a built-in exception thrown by every Spring AI repository. JDBC, Redis, and MongoDB implementations throw different exceptions; the adapter translates only recognized infrastructure failures.
 
-**Đừng catch mọi `RuntimeException` và chuyển thành unavailable**: lỗi lập trình, filter tenant không hợp lệ hoặc dữ liệu bị hỏng cần được điều tra riêng và thường phải fail closed.
+**Never catch every `RuntimeException` and convert it into unavailable**: programming bugs, invalid tenant filters, or corrupt payloads require separate investigation and must usually fail closed.
 
-## 7. Khi repository ghi thất bại: nghiêm trọng hơn lỗi đọc
+## 7. When Repository Writes Fail: Worse Than Read Failures
 
-`ChatMemoryRepository.saveAll(conversationId, messages)` trong API truyền thống **thay thế danh sách message** của ID bằng danh sách mới. Đây không phải append nguyên tử có expectedVersion.
+`ChatMemoryRepository.saveAll(conversationId, messages)` in the legacy API **replaces the entire message list** for an ID with a new snapshot. It is not an atomic append guarded by `expectedVersion`.
 
-Có một tình huống khó:
+Consider a tricky case:
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant S as Chat Service
     participant A as Memory Advisor
     participant M as ChatModel
     participant R as ChatMemoryRepository
-    U->>S: 'Tiếp tục bài học'
-    S->>A: Đọc history
+    U->>S: 'Continue the lesson'
+    S->>A: Read history
     A->>R: findByConversationId
     R-->>A: History H
-    A->>M: H + câu hỏi
+    A->>M: H + question
     M-->>A: Assistant answer A
     A->>R: saveAll(H + user + A)
-    R--xA: Timeout / lỗi kết nối
-    Note over A,R: Có thể ghi chưa xong, hoặc đã commit nhưng mất ACK
-    A-->>S: Lỗi lưu memory
-    S-->>U: Trạng thái chưa xác nhận đã lưu
+    R--xA: Timeout / connection error
+    Note over A,R: Write may not have finished, or committed with lost ACK
+    A-->>S: Memory save error
+    S-->>U: Unconfirmed persistence status
 ~~~
 
-Nếu timeout **sau khi gửi lệnh ghi**, client có thể không biết transaction đã commit hay chưa. Không được tự khẳng định “chắc chắn chưa lưu” hay “chắc chắn đã lưu” chỉ từ exception; nên dùng trạng thái **UNKNOWN_COMMIT** và xác minh sau bằng transaction ID/event version nơi phù hợp.
+When a timeout hits **after sending the write**, the client cannot know whether the transaction committed. Never assert "definitely not saved" or "definitely saved" from the exception alone; use an **`UNKNOWN_COMMIT`** state and reconcile later via transaction ID/event version where supported.
 
-### 7.1. Không tự retry toàn bộ lượt để sửa lỗi ghi
+### 7.1. Never Retry the Entire Turn to Fix a Write Error
 
 ~~~java
-// Nguy hiểm: retry toàn bộ ChatClient call có thể gọi lại model
-// và thực thi tool side effects khi lỗi xảy ra sau khi sinh.
+// Dangerous: retrying entire ChatClient call may re-invoke model
+// and re-execute tool side effects when failure occurs post-generation.
 String result = retryTemplate.execute(ctx ->
     chatClient.prompt()
         .user(question)
@@ -255,76 +255,76 @@ String result = retryTemplate.execute(ctx ->
 );
 ~~~
 
-`retryTemplate` trong ví dụ là đối tượng retry do ứng dụng cấu hình. Vấn đề không nằm ở tên thư viện mà ở **phạm vi retry**: một lỗi repository ở cuối chuỗi làm model bị gọi lại, tốn token, tạo đáp án khác, thậm chí gọi lại tool ghi dữ liệu.
+`retryTemplate` here is an application-configured retry object. The issue is not the library name, but the **retry scope**: a repository failure at the tail end re-runs the model, burning tokens, altering the answer, and even re-invoking state-mutating tools.
 
-Hướng đúng:
+Right approach:
 
-1. Tạo `attemptId`/`requestId` cho mỗi user turn.
-2. Phân biệt lỗi **trước model** và lỗi **sau model**.
-3. Khi ghi không rõ trạng thái, đối chiếu repository/event log và attempt theo quyền trước khi tiếp tục.
-4. Nếu có kho sự kiện chính đã commit, phát một **write event bền vững** sang nơi đồng bộ.
-5. Nếu không có nguồn sự thật/outbox bền vững, **đừng hứa sẽ nhớ lại**.
-6. Lượt sau không dùng history cũ mà coi như đã bao gồm turn vừa thất bại.
+1. Assign an `attemptId`/`requestId` per user turn.
+2. Distinguish **pre-model** failures from **post-model** failures.
+3. On uncertain write outcomes, reconcile authorized repository/event logs and attempt state before proceeding.
+4. If a primary event store already committed, emit a **durable write event** for downstream synchronization.
+5. Without a durable source of truth/outbox, **never promise future recall**.
+6. Subsequent turns must not read stale history while assuming the failed turn succeeded.
 
-### 7.2. In-memory fallback có phù hợp không?
+### 7.2. Is an In-Memory Fallback Appropriate?
 
-`InMemoryChatMemoryRepository` thuận tiện cho demo nhưng dữ liệu nằm trong RAM và không tự được chia sẻ giữa các pod. Nếu chuyển sang RAM lúc DB outage rồi âm thầm gắn lại `conversationId` cũ:
+`InMemoryChatMemoryRepository` works well for demos, yet data lives in RAM and is not shared across pods. Switching to RAM during a DB outage while reusing the old `conversationId` causes:
 
-- Người dùng có thể thấy những phần lịch sử “biến mất” sau restart.
-- Hai pod có các bản history khác nhau.
-- Khi DB phục hồi, việc trộn dữ liệu dựa trên snapshot cũ có thể gây lost update.
-- DELETE một conversation tại DB chưa chắc xóa bản memory fallback.
+- Users seeing chunks of history "vanish" after pod restarts.
+- Two pods holding diverging histories.
+- Lost updates when the DB recovers and snapshots collide.
+- `DELETE` on the DB failing to purge RAM fallbacks.
 
-Chỉ dùng chế độ memory tạm **khi đó là hợp đồng sản phẩm tường minh**, tách phạm vi/ID, thời hạn sống và hành vi khôi phục rõ ràng. Đối với dữ liệu quan trọng, **fail closed** thường an toàn hơn.
+Use temporary memory **only when it is an explicit product contract** with isolated scopes/IDs, TTLs, and clear recovery semantics. For critical data, **fail closed** is usually safer.
 
-## 8. Khi Vector Store của RAG không trả lời
+## 8. When the RAG Vector Store Does Not Respond
 
-`QuestionAnswerAdvisor` truy vấn `VectorStore` để tìm `Document` rồi thêm evidence vào prompt của yêu cầu. Một request RAG có ít nhất ba kết quả:
+`QuestionAnswerAdvisor` queries `VectorStore` for `Document`s and injects evidence into the prompt. A RAG request has at least three outcomes:
 
-- **Có bằng chứng**: retrieval thành công và tìm được tài liệu phù hợp đã được phân quyền.
-- **Không có bằng chứng**: retrieval thành công nhưng không có tài liệu phù hợp.
-- **Không thể truy xuất**: vector DB, embedding model hoặc tầng truy vấn thất bại.
+- **Evidence found:** retrieval succeeded and returned authorized matching documents.
+- **No evidence:** retrieval succeeded, yet zero documents matched.
+- **Unable to retrieve:** vector DB, embedding model, or query layer failed.
 
-Không đồng nhất “RAG trống” với “RAG outage”. Với `RetrievalAugmentationAdvisor`, một số cấu hình có cơ chế xử lý empty context và có tùy chọn `allowEmptyContext(true)`; **đó là chính sách cho kết quả truy xuất rỗng, không phải bộ xử lý tự động mọi lỗi kết nối**.
+Never conflate "empty RAG" with "RAG outage". With `RetrievalAugmentationAdvisor`, some setups handle empty contexts via `allowEmptyContext(true)`; **that is a policy for empty search results, not an automatic handler for connection outages**.
 
-### 8.1. RAG bắt buộc có evidence
+### 8.1. Mandatory RAG Evidence
 
-Ví dụ trợ lý trả lời **quy định an toàn nội bộ của công ty**. Nếu index chưa sẵn sàng:
+Example: an assistant answering **internal company safety regulations**. When the index is unavailable:
 
-- Không sinh một câu trả lời “theo tài liệu công ty” dựa trên kiến thức phổ biến của model.
-- Trả lời rõ hệ thống **chưa thể xác minh bằng nguồn bắt buộc**.
-- Không tạo đường link/citation tưởng tượng.
-- Không đổi metadata filter sang truy vấn toàn index để “cố tìm thứ gì đó”.
+- Never generate a response claiming "per company docs" using the model's pretraining knowledge.
+- State clearly that the system **cannot verify against mandatory sources right now**.
+- Never fabricate links or citations.
+- Never drop metadata filters to scan the whole index just to "find something".
 
-### 8.2. RAG chỉ là bổ trợ
+### 8.2. Supplementary RAG Only
 
-Ví dụ trợ lý dạy lý thuyết Java cơ bản, tài liệu retrieval chỉ dùng làm ví dụ bổ sung:
+Example: an assistant teaching basic Java theory where retrieved docs merely add examples:
 
-- Có thể dùng `ChatClient` không có RAG Advisor để giải thích khái niệm chung.
-- Phải ghi rõ **chưa thể đối chiếu với tài liệu nội bộ**.
-- Tránh đưa ra kết luận đặc thù về công ty, dự án hoặc người dùng.
-- Không cố trả trích dẫn từ bản cache không còn quyền/phiên bản hợp lệ.
+- Route to a `ChatClient` without the RAG Advisor to explain general concepts.
+- Explicitly disclose that **internal documentation could not be consulted**.
+- Avoid making company-, project-, or user-specific claims.
+- Never serve citations from a cache lacking valid permissions or current revisions.
 
-Lựa chọn degrade thuộc **tầng ứng dụng**; không nên sửa `QuestionAnswerAdvisor` bằng một `catch` bỏ mọi lỗi vector rồi truyền tài liệu rỗng mà không báo trạng thái.
+Degradation decisions belong at the **application layer**; never patch `QuestionAnswerAdvisor` with a `catch` block swallowing vector errors and injecting empty documents silently.
 
-## 9. Semantic memory qua VectorStoreChatMemoryAdvisor
+## 9. Semantic Memory via VectorStoreChatMemoryAdvisor
 
-`VectorStoreChatMemoryAdvisor` khác `QuestionAnswerAdvisor`: nó **đọc các thông điệp hội thoại tương đồng**, thêm ký ức vào system message và **ghi user/assistant message vào Vector Store**. Vì vậy outage có thể xảy ra khi **đọc** hoặc khi **ghi**.
+`VectorStoreChatMemoryAdvisor` differs from `QuestionAnswerAdvisor`: it **reads similar conversation messages**, appends them to the system message, and **writes user/assistant messages to the Vector Store**. Hence outages can strike on **reads** or **writes**.
 
-| Hoạt động | Khi thất bại | Hướng hành xử |
+| Operation | On Failure | Recommended Handling |
 |---|---|---|
-| Truy xuất ký ức ngữ nghĩa | Không tìm được sở thích/sự kiện cũ | Với tác vụ cần nhớ: fail closed; tác vụ độc lập: chế độ không ký ức đã thông báo |
-| Ghi ký ức mới | Lượt sau có thể không nhớ câu vừa nói | Không báo “đã lưu ký ức”; ghi bù chỉ khi có nguồn sự thật bền vững |
-| Embedding query thất bại | Có thể lỗi dù Vector DB còn hoạt động | Quan sát dependency embedding riêng |
-| Index chậm hoặc eventual consistency | Ký ức mới chưa xuất hiện ngay | Đối chiếu nguồn transcript/session đã commit khi cần read-your-writes |
+| Semantic memory retrieval | Cannot recall past preferences/events | Memory-critical tasks: fail closed; standalone tasks: disclosed no-memory mode |
+| Writing new memory | Next turn may forget what was just said | Never report "memory saved"; backfill only from a durable source of truth |
+| Query embedding failure | Fails even while Vector DB is healthy | Monitor the embedding dependency separately |
+| Slow indexing or eventual consistency | Newly written memory not yet searchable | Fall back to committed transcript/session store when read-your-writes is required |
 
-**Không thay thế Vector Store bằng một repository ChatMemory rồi giả định hai cơ chế tương đương**: vector retrieval theo tương đồng, còn message window/session view theo thứ tự lượt. Thay đổi đường nhớ có thể làm model thấy nội dung khác, cần một chế độ được thiết kế và đánh giá riêng.
+**Never swap a `ChatMemory` repository for a Vector Store and assume equivalence**: vector retrieval matches by semantic similarity, whereas message windows/session views follow turn order. Switching memory paths alters what the model sees and requires a separately designed, evaluated mode.
 
-Cẩn trọng khi kết hợp cùng `MessageChatMemoryAdvisor`: cả hai nguồn có thể mang thông tin trùng ý. Trong degrade, tránh chuyển sang nguồn khác mà không kiểm tra phân quyền, độ mới và giới hạn token.
+Take care when pairing with `MessageChatMemoryAdvisor`: both sources may feed overlapping ideas. During degradation, never switch to another source without checking authorization, freshness, and token caps.
 
-## 10. Thiết kế hai ChatClient riêng để điều hướng có kiểm soát
+## 10. Designing Two Separate ChatClients for Controlled Routing
 
-Một cách dễ kiểm chứng là có **ChatClient bình thường** với Memory Advisor và **ChatClient stateless** không gắn Advisor. Cấu hình ví dụ với Spring AI 2.1 (API Chat Memory truyền thống):
+A clean, testable approach maintains a **normal `ChatClient`** with Memory Advisors and a **stateless `ChatClient`** with none. Example configuration with Spring AI 2.1 (legacy Chat Memory API):
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -349,13 +349,13 @@ public class ChatModesConfiguration {
 
     @Bean("statelessChatClient")
     ChatClient statelessChatClient(ChatModel chatModel) {
-        // Không có Memory Advisor, không tự đọc/ghi repository.
+        // No Memory Advisor; does not automatically read/write repository.
         return ChatClient.builder(chatModel).build();
     }
 }
 ~~~
 
-Ví dụ lớp service điều hướng theo policy:
+Example policy-driven routing service:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -374,13 +374,13 @@ public final class ConversationModeService {
                         String storageState) {}
 
     public interface Access {
-        // Actor đã được xác thực phía server.
+        // Actor already authenticated server-side.
         void requireWrite(String actorId, String conversationId);
     }
 
     public interface DependencyGate {
-        // Tín hiệu cho phép/không cho phép vào dependency hiện tại.
-        // KHÔNG bảo đảm lệnh sau đó sẽ thành công.
+        // Advisory signal indicating whether dependency path is currently allowed.
+        // Does NOT guarantee subsequent call succeeds.
         boolean memoryPathAvailable();
     }
 
@@ -412,12 +412,12 @@ public final class ConversationModeService {
             }
 
             String answer = stateless.prompt()
-                .system("Tra loi doc lap, khong gia vo biet lich su.")
+                .system("Answer independently; do not pretend to know conversation history.")
                 .user(question)
                 .call()
                 .content();
 
-            // Không ghi memory; không được nói 'đã lưu'.
+            // Does not write memory; never claim 'saved'.
             return new Reply(answer, "STATELESS_DEGRADED",
                 "NOT_STORED");
         }
@@ -435,24 +435,24 @@ public final class ConversationModeService {
 }
 ~~~
 
-**Điều kiện bắt buộc để hiểu ví dụ đúng:**
+**Essential conditions to interpret this example properly:**
 
-- `Access` và `DependencyGate` là interface do ứng dụng định nghĩa, **không phải tính năng Spring AI tự tạo**.
-- `Policy` phải đến từ **quy tắc server/nhu cầu được người dùng chấp nhận**, không được client tự chuyển từ `MEMORY_REQUIRED` thành `STATELESS_ALLOWED` để bỏ qua kiểm soát.
-- `memoryPathAvailable()` là tín hiệu **tư vấn trước request**, không phải bằng chứng backend sẽ sống tới cuối. Nếu `stateful.prompt().call()` lỗi **sau khi model đã sinh**, ứng dụng phải báo lỗi ghi/đối chiếu trạng thái, **không catch và tự chạy lại bằng stateless**.
-- Trạng thái `MEMORY_PATH_RETURNED_NOT_AUDITED` chỉ nói đường ChatClient có Advisor đã trả kết quả, **không phải bằng chứng đã lưu bền vững**. `ChatClient.content()` tự nó không chứng minh persistence đúng yêu cầu trong mọi topology; khi sản phẩm có cam kết lưu, ứng dụng cần ghi nhận/đối chiếu trạng thái commit tại điểm ghi trước khi báo thành công.
-- Câu trả lời `STATELESS_DEGRADED` nên được hiển thị rõ trên UI là **không sử dụng hoặc lưu lịch sử**. Không nối nó âm thầm vào một transcript chính thức rồi bảo đảm model nhớ ở lượt sau.
-- Stateless client ở đây **không có RAG, tool hoặc memory Advisor**; nếu cần một số Advisor khác, cấu hình allowlist riêng và kiểm tra quyền/nguồn.
+- `Access` and `DependencyGate` are application-defined interfaces, **not auto-provided Spring AI features**.
+- `Policy` must originate from **server rules/user-accepted terms**, never allowing the client to flip `MEMORY_REQUIRED` to `STATELESS_ALLOWED` to bypass controls.
+- `memoryPathAvailable()` is a **pre-request advisory check**, not a guarantee the backend survives to completion. If `stateful.prompt().call()` fails **after the model generates output**, report the write error/reconcile state—**never catch and silently re-run via stateless**.
+- `MEMORY_PATH_RETURNED_NOT_AUDITED` indicates only that the Advisor-equipped `ChatClient` path returned, **not proof of durable commit**. `ChatClient.content()` alone does not guarantee persistence across every topology; when persistence is promised, record/verify commit status at the write point before reporting success.
+- A `STATELESS_DEGRADED` reply should be clearly flagged in the UI as **not reading or saving history**. Never splice it silently into an official transcript claiming the model will remember it next turn.
+- The stateless client here **carries no RAG, tools, or memory Advisors**; if other Advisors are needed, configure an explicit allowlist and verify permissions/sources.
 
-Ví dụ minh họa cơ chế chọn đường; production cần attempt tracking, timeout, telemetry, lưu nguồn sự thật và handling khi write fail.
+This example demonstrates routing; production requires attempt tracking, timeouts, telemetry, source-of-truth persistence, and write-failure handling.
 
-## 11. Cổng truy xuất vector: giữ riêng EMPTY và UNAVAILABLE
+## 11. Vector Retrieval Gateway: Separating EMPTY and UNAVAILABLE
 
-Một thiết kế dễ kiểm thử là tách `VectorStore` khỏi quyết định sản phẩm. Lớp adapter truy xuất với **filter được tạo bởi server**, lớp chính sách quyết định có được trả lời khi không có evidence hay không.
+A testable design isolates `VectorStore` from product policy. An adapter searches with **server-built filters**, while a policy layer decides whether to answer without evidence.
 
-### 11.1. Truy vấn được giới hạn theo tenant
+### 11.1. Tenant-Scoped Search
 
-Ví dụ Java với `VectorStore` và `SearchRequest`:
+Java example using `VectorStore` and `SearchRequest`:
 
 ~~~java
 import java.util.List;
@@ -471,8 +471,8 @@ public final class TenantScopedVectorSearch {
     }
 
     public List<Document> search(String tenantId, String question) {
-        // tenantId phải đến từ Security principal đã xác thực,
-        // không phải tham số do model hoặc client tự khai.
+        // tenantId must come from an authenticated Security principal,
+        // never a model- or client-supplied parameter.
         var tenantFilter = new FilterExpressionBuilder()
             .eq("tenantId", tenantId)
             .build();
@@ -488,9 +488,9 @@ public final class TenantScopedVectorSearch {
 }
 ~~~
 
-Đoạn mã trên chỉ minh họa **truy vấn có phạm vi**; cần cấu hình index, EmbeddingModel và xác minh backend hỗ trợ lọc metadata tương ứng. Không có bộ lọc ở vector query thì lớp quyết định failover phía sau **không bù được lỗi phân quyền**.
+This snippet illustrates **scoped search** only; you must configure indexes, `EmbeddingModel`, and verify backend support for metadata filtering. Without vector-query filters, downstream failover logic **cannot compensate for an authorization breach**.
 
-### 11.2. Chọn hành vi sau khi adapter phân loại lỗi
+### 11.2. Deciding Action After Adapter Classifies Failures
 
 ~~~java
 import java.util.List;
@@ -522,12 +522,12 @@ public final class EvidencePolicy {
                 search.search(authenticatedTenantId, question);
 
             if (docs == null) {
-                // Null không phải là 'không tìm thấy'.
+                // Null does not mean 'not found'.
                 throw new IllegalStateException(
                     "VectorStore returned an invalid null result");
             }
 
-            // EMPTY là một trạng thái hợp lệ riêng.
+            // EMPTY is a distinct valid state.
             return new Result(List.copyOf(docs), false);
         }
         catch (VectorDependencyUnavailable ex) {
@@ -537,97 +537,97 @@ public final class EvidencePolicy {
                     "Required evidence is temporarily unavailable");
             }
 
-            // Không gắn nhãn 'không có tài liệu' cho kết quả này.
+            // Do not label this result 'no documents found'.
             return new Result(List.of(), true);
         }
     }
 }
 ~~~
 
-**Phần bắt lỗi là điểm tích hợp quan trọng:** `VectorDependencyUnavailable` là **kiểu lỗi do ứng dụng định nghĩa**, và `TenantScopedVectorSearch` minh họa phía trên **chưa chuyển đổi các lỗi backend** thành kiểu đó. Khi triển khai, đặt một adapter hạ tầng ở giữa để nhận diện chính xác connection/timeout/overload rồi bọc thành `VectorDependencyUnavailable`; không catch `RuntimeException` chung cho mọi lỗi. Lỗi filter, dữ liệu hỏng, authentication hoặc phân quyền phải được xử lý riêng, thường fail closed.
+**Error translation is a key integration seam:** `VectorDependencyUnavailable` is an **application-defined exception**, and `TenantScopedVectorSearch` above **does not yet translate backend exceptions** into it. In production, add an infrastructure adapter in between that catches known connection/timeout/overload exceptions and wraps them in `VectorDependencyUnavailable`—never catch generic `RuntimeException` for everything. Filter errors, corrupt data, auth errors, or permission failures must be handled separately and typically fail closed.
 
-Cũng cần xử lý `docs.isEmpty()`: nếu evidence là **bắt buộc**, không có kết quả truy xuất có thể khiến ứng dụng từ chối đưa ra kết luận vì **thiếu bằng chứng**; đó là quyết định khác với backend unavailable và có mã trạng thái/telemetry khác.
+Also handle `docs.isEmpty()`: if evidence is **required**, empty results should cause the app to decline answering due to **insufficient evidence**—a distinct decision from backend unavailability, carrying its own status code and telemetry.
 
-Nếu dùng `QuestionAnswerAdvisor` hoặc `RetrievalAugmentationAdvisor` để tự tìm kiếm, hãy thực thi chính sách **ở đúng tầng retrieval/Advisor** hoặc định tuyến sang `ChatClient` khác. **Đừng vừa tự search vừa để Advisor tự search lại** rồi tuyên bố đã áp dụng fallback trên lần truy xuất ấy.
+If using `QuestionAnswerAdvisor` or `RetrievalAugmentationAdvisor` for retrieval, enforce policy **inside the retrieval/Advisor layer** or route to another `ChatClient`. **Never search manually AND let the Advisor search again** while claiming fallback applied to that lookup.
 
-### 11.3. Khi lựa chọn nguồn thay thế
+### 11.3. Choosing Fallback Sources
 
-Nguồn thay thế có thể là bản snapshot tài liệu đã được ký/phiên bản hóa, cache được phân quyền hoặc một dịch vụ tìm kiếm khác có hợp đồng chứng cứ tương đương.
+Fallback sources can be signed/versioned document snapshots, access-controlled caches, or another search service sharing equivalent evidence guarantees.
 
-Phải xác minh:
+You must verify:
 
-- Caller còn quyền truy cập dữ liệu, kể cả khi ACL vừa thay đổi.
-- Dữ liệu không vượt `maxStaleness` phù hợp trường hợp sử dụng.
-- Có `sourceId`, `revision`, thời điểm cập nhật và cơ chế kiểm chứng nguồn.
-- Không dùng cache chung giữa các tenant/conversation.
-- Không gọi dữ liệu quá hạn là “chính sách hiện hành”.
+- Caller still holds access rights, even after recent ACL updates.
+- Data age does not exceed `maxStaleness` for the use case.
+- `sourceId`, `revision`, update timestamp, and provenance verification exist.
+- Zero shared caches across tenants/conversations.
+- Expired data is never labeled "current policy".
 
-Nếu không có các điều kiện đó, **từ chối an toàn** tốt hơn là suy diễn từ tài liệu cũ.
+Without these guarantees, **failing safely** beats reasoning from stale documents.
 
-## 12. Timeout, Retry, Circuit Breaker và Bulkhead
+## 12. Timeouts, Retries, Circuit Breakers, and Bulkheads
 
-Các cơ chế khả dụng thường đến từ **ứng dụng, driver, HTTP client hoặc thư viện resilience như Resilience4j**; không phải `MessageChatMemoryAdvisor` mặc định bảo đảm chúng.
+Resilience mechanisms usually come from the **application, drivers, HTTP clients, or libraries like Resilience4j**; `MessageChatMemoryAdvisor` does not supply them automatically.
 
-### 12.1. Timeout có giới hạn và ngân sách toàn lượt
+### 12.1. Bounded Timeouts and Full-Turn Budgets
 
-Đặt một deadline cho HTTP request, rồi chia ngân sách cho các bước:
+Set an HTTP request deadline and partition budgets across steps:
 
 ~~~text
-Tổng ngân sách minh họa: 8.000 ms
+Illustrative total budget: 8,000 ms
 
 Authorization             300 ms
 Repository read           600 ms
-Vector search            1.000 ms
-ChatModel                5.000 ms
+Vector search            1,000 ms
+ChatModel                5,000 ms
 Repository write          500 ms
 Buffer / overhead         600 ms
                         --------
-Tổng                    8.000 ms
+Total                    8,000 ms
 ~~~
 
-Các số trên chỉ là **ví dụ lập ngân sách**, không phải cấu hình mặc định. Trong thực tế phải dựa trên SLO, latency p95/p99 và thời gian model/tool.
+These figures are **budgeting examples**, not default settings. Base real budgets on SLOs, p95/p99 latency, and model/tool durations.
 
-Quy tắc:
+Rules:
 
-- Đặt connection/read/write timeout ở **driver hoặc network client thực**, không chỉ tại controller.
-- Khi dùng Reactor `timeout(...)`, upstream có thể nhận `cancel`, nhưng **không bảo đảm một JDBC call blocking đã dừng** hay provider đã ngừng tính phí.
-- Nếu request đã timeout, worker cũ vẫn có thể hoàn thành và ghi memory. Cần attempt/version/fencing để từ chối stale writer khi cần.
-- Không để hàng chục request chờ database vô hạn làm cạn connection pool, thread hoặc event loop.
+- Configure connect/read/write timeouts on the **actual driver or network client**, not solely at the controller.
+- Reactor `timeout(...)` sends `cancel` upstream, yet **does not guarantee a blocking JDBC call stopped** or the provider halted token billing.
+- Even after a request times out, an old worker may finish and write memory. Use attempt/version/fencing to reject stale writers where needed.
+- Never allow dozens of requests to block indefinitely on the database, exhausting connection pools, threads, or event loops.
 
-### 12.2. Chỉ retry những thao tác thực sự an toàn
+### 12.2. Retry Only Truly Safe Operations
 
-| Phép gọi | Có thể retry ngay? | Lưu ý |
+| Call | Safe to Retry Immediately? | Notes |
 |---|---|---|
-| Đọc history thuần túy | Có, giới hạn số lần | Chỉ với lỗi transient; deadline và jitter |
-| Vector similarity search | Có, giới hạn số lần | Không mở rộng filter; embedding cũng có chi phí |
-| Ghi `saveAll` khi đã có timeout | **Không mặc định** | Có thể đã commit; cần reconcile/version |
-| `VectorStore.add(...)` | Không mặc định | Có thể ghi một phần; phải có stable IDs/idempotency |
-| Session `appendEvent` cùng event ID ổn định | Có điều kiện | Kiểm chứng hợp đồng idempotent của backend |
-| Gọi toàn bộ `ChatClient.call()` | Không tự động | Model/tool/repository có side effects |
-| Đặt lịch, gửi email qua tool | Không nếu chưa có idempotency | Timeout không chứng minh chưa thực thi |
-| DELETE conversation | Chỉ với workflow được thiết kế idempotent | Cần trạng thái `DELETING` và chặn ghi muộn |
+| Pure history read | Yes, bounded retries | Transient errors only; respect deadline and jitter |
+| Vector similarity search | Yes, bounded retries | Never widen filters; embeddings also incur cost |
+| `saveAll` after timeout | **Not by default** | May have committed; requires reconciliation/versioning |
+| `VectorStore.add(...)` | Not by default | May partially write; needs stable IDs/idempotency |
+| Session `appendEvent` with stable event ID | Conditionally | Verify backend idempotency contract |
+| Entire `ChatClient.call()` | Not automatically | Model/tools/repository have side effects |
+| Scheduling/sending email via tool | Never without idempotency | Timeouts do not prove zero execution |
+| `DELETE` conversation | Only via idempotent workflow | Requires `DELETING` state and stale-writer blocking |
 
-Đối với các truy vấn đọc, có thể dùng **exponential backoff có jitter**, giới hạn 1–2 lần retry và dừng khi vượt deadline. Không retry lỗi quyền, sai schema, credential, filter hoặc dữ liệu không hợp lệ.
+For reads, use **exponential backoff with jitter**, cap at 1–2 retries, and stop at the deadline. Never retry permission, schema, credential, filter, or invalid-input errors.
 
-### 12.3. Circuit breaker
+### 12.3. Circuit Breakers
 
-Circuit breaker bảo vệ ứng dụng khi backend liên tục lỗi:
+A circuit breaker protects the application during sustained backend failures:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> CLOSED
-    CLOSED --> OPEN: Tỷ lệ lỗi qua ngưỡng
-    OPEN --> HALF_OPEN: Hết thời gian chờ
-    HALF_OPEN --> CLOSED: Probe thành công theo tiêu chí
-    HALF_OPEN --> OPEN: Probe thất bại
+    CLOSED --> OPEN: Failure rate above threshold
+    OPEN --> HALF_OPEN: Wait duration elapsed
+    HALF_OPEN --> CLOSED: Probe succeeds per criteria
+    HALF_OPEN --> OPEN: Probe fails
 ~~~
 
-- `CLOSED`: cho phép request đi tới backend.
-- `OPEN`: từ chối nhanh và chuyển sang chính sách fail/degrade đã xác định; **không trả dữ liệu giả**.
-- `HALF_OPEN`: chỉ cho vài probe để kiểm tra khôi phục.
-- Nên có breaker **riêng theo dependency và loại operation** như `memoryRead`, `vectorQuery` và `vectorWrite`; một hệ hỏng ở đường ghi không nhất thiết đồng nghĩa đường đọc không dùng được.
+- `CLOSED`: forwards requests to the backend.
+- `OPEN`: fails fast and triggers the defined fail/degrade policy; **never fabricates fake data**.
+- `HALF_OPEN`: permits a few probes to test recovery.
+- Maintain **separate breakers per dependency and operation kind** such as `memoryRead`, `vectorQuery`, and `vectorWrite`; a broken write path does not automatically mean reads are unusable.
 
-Ví dụ cấu hình **Resilience4j** minh họa, cần có starter tương thích nếu dùng thực:
+Illustrative **Resilience4j** config (requires compatible starter in practice):
 
 ~~~yaml
 resilience4j:
@@ -650,21 +650,21 @@ resilience4j:
         waitDuration: 150ms
 ~~~
 
-Các ngưỡng là **ví dụ để thảo luận**. Chỉ khai báo YAML chưa tự bọc `ChatMemoryRepository`/`VectorStore`: ứng dụng phải **gắn decorator, annotation hoặc programmatic wrapper** của thư viện. Cần đặt predicate lỗi rõ ràng để circuit breaker không tính `FORBIDDEN`/validation thành lỗi backend.
+Thresholds are **for discussion**. Writing YAML alone does not wrap `ChatMemoryRepository`/`VectorStore`: the app must attach **decorators, annotations, or programmatic wrappers**. Define clear failure predicates so circuit breakers never count `FORBIDDEN`/validation errors as backend outages.
 
-### 12.4. Bulkhead, rate limit và queue
+### 12.4. Bulkheads, Rate Limits, and Queues
 
-- **Bulkhead** giới hạn số request đang dùng backend để tránh cạn tài nguyên.
-- **Rate limit** kiểm soát tải theo actor/tenant, không dùng để bỏ qua authorization.
-- **Queue có trần** phù hợp với việc phải xử lý tuần tự theo conversation ID; queue không được tăng vô hạn khi backend down.
-- **Backpressure** cần thiết với streaming, nhưng không tự biến thao tác DB blocking thành non-blocking.
-- Khi circuit breaker mở, nên từ chối sớm hoặc degrade theo policy, không ép mọi request chờ deadline tối đa.
+- **Bulkheads** cap concurrent backend calls to prevent resource exhaustion.
+- **Rate limits** throttle load per actor/tenant, never bypassing authorization.
+- **Bounded queues** suit per-conversation serialization; queues must never grow unbounded during outages.
+- **Backpressure** matters for streaming, yet does not turn blocking DB I/O into non-blocking I/O.
+- When a circuit breaker opens, fail fast or degrade per policy rather than forcing every caller to wait until the full deadline.
 
-**Không chia một breaker duy nhất cho mọi conversation nếu lỗi thực ra chỉ thuộc một tenant hoặc một collection/index cụ thể**, nhưng cũng không tạo breaker/metric có cardinality vô hạn theo từng conversation ID.
+**Never share a single breaker across all conversations if errors affect only one tenant or collection/index**, yet never allocate infinite per-conversation breakers or metrics either.
 
-## 13. Khi nào có thể ghi bù Vector Store bằng Outbox?
+## 13. When Can Vector Store Writes Use an Outbox?
 
-Một cách tương đối an toàn để trì hoãn indexing là **transactional outbox**: commit dữ liệu nguồn và một công việc cần thực thi vào cùng transaction của kho bền vững.
+A relatively safe way to defer indexing is a **transactional outbox**: commit source data and an indexing job in the same durable-store transaction.
 
 ~~~mermaid
 sequenceDiagram
@@ -674,15 +674,15 @@ sequenceDiagram
     participant VS as VectorStore
     S->>DB: Transaction: save transcript/event + outbox
     DB-->>S: COMMITTED
-    S-->>S: Đánh dấu INDEX_PENDING
+    S-->>S: Mark INDEX_PENDING
     W->>DB: Claim pending job + idempotency key
     W->>VS: Add/upsert document
-    VS-->>W: ACK hoặc timeout
-    W->>DB: Mark indexed hoặc schedule retry
-    Note over W,VS: Nếu mất ACK, kiểm tra trước khi replay
+    VS-->>W: ACK or timeout
+    W->>DB: Mark indexed or schedule retry
+    Note over W,VS: If ACK lost, verify before replaying
 ~~~
 
-### 13.1. Nội dung tối thiểu một outbox job
+### 13.1. Minimum Outbox Job Schema
 
 ~~~text
 vector_index_outbox:
@@ -699,58 +699,58 @@ vector_index_outbox:
   last_error_code     String nullable
 ~~~
 
-Không nhất thiết lưu **toàn bộ raw text** trong outbox. Có thể lưu reference tới nguồn đã được phân quyền, rồi worker đọc dữ liệu và áp dụng policy trước embedding. Nếu phải lưu payload, mã hóa và áp dụng retention.
+You do not need to store **full raw text** inside the outbox. Store an authorized reference to the source record so the worker reads and applies policy right before embedding. If payloads are stored, encrypt them and enforce retention.
 
-### 13.2. Các điều kiện để replay không nhân đôi
+### 13.2. Conditions for Non-Duplicating Replay
 
-1. **ID ổn định:** cùng một sự kiện/index document có identity nhất quán.
-2. **Upsert thực sự được backend hỗ trợ:** `VectorStore.upsert(...)` trong Spring AI là khả năng tùy chọn; implementation mặc định có thể ném `UnsupportedOperationException`. Không thay thế bằng `add` rồi mặc định idempotent.
-3. **Kiểm tra revision:** không index lại phiên bản cũ sau khi nguồn đã đổi.
-4. **Tombstone/DELETE trước:** không hồi sinh embedding của conversation đã xóa.
-5. **Không bỏ qua phân quyền tenant:** worker cũng phải chọn đúng collection/filter.
-6. **Giới hạn retry, backoff, dead-letter và cảnh báo lag**.
-7. **Xử lý kết quả không chắc chắn:** timeout sau write có thể đã commit; nếu không có idempotent API, cần quy trình reconcile thay vì thêm bản sao.
+1. **Stable IDs:** the same event/document keeps a consistent identity.
+2. **Genuine backend upsert support:** `VectorStore.upsert(...)` in Spring AI is optional; default implementations may throw `UnsupportedOperationException`. Never call `add` assuming idempotency.
+3. **Revision checks:** never index an older revision after the source moved forward.
+4. **Tombstone/`DELETE` precedence:** never resurrect embeddings for a deleted conversation.
+5. **Preserve tenant isolation:** workers must apply exact collections/filters.
+6. **Bounded retries, backoff, dead-letter queues, and lag alerts.**
+7. **Handle uncertain outcomes:** post-write timeouts may have committed; without idempotent APIs, reconcile instead of duplicating records.
 
-**Outbox chỉ có ý nghĩa khi dữ liệu nguồn và job đã được commit bền vững.** Nếu nguồn sự thật chính cũng down, không thể tuyên bố “sẽ ghi bù” chỉ vì ứng dụng còn một queue RAM.
+**An outbox only works when both source data and the job commit durably.** If the primary source of truth is down, you cannot promise "we will backfill later" based on an in-RAM queue.
 
-## 14. Cache và nguồn thay thế: hữu ích nhưng có điều kiện
+## 14. Caches and Fallback Sources: Useful Under Strict Conditions
 
-Cache có thể giảm số lần truy xuất khi backend bận, nhưng cũng tạo rủi ro stale data và lộ quyền.
+Caches cut query volume during backend stress, yet introduce staleness and permission leakage risks.
 
-| Cache | Có thể dùng? | Điều kiện |
+| Cache | Usable? | Conditions |
 |---|---|---|
-| Tài liệu Java công khai, có version | Thường được | TTL, source revision và nguồn kiểm chứng |
-| Tài liệu nội bộ theo nhóm | Có điều kiện | Recheck ACL/tenant, encryption, TTL |
-| Lịch sử hội thoại của người dùng | Rất thận trọng | Quyền owner, trạng thái DELETE, consistency và phạm vi instance |
-| Quyết định hiện hành về quyền/hợp đồng | Thường không nên stale | Cần nguồn sự thật đáng tin, fail closed nếu không xác minh |
-| Embedding cache | Có thể | Version embedding model, không chia chéo tenant và policy |
-| Trạng thái “không có dữ liệu” | Có điều kiện | Không cache lỗi UNAVAILABLE thành EMPTY |
+| Public versioned Java docs | Usually yes | TTL, source revision, and provenance verification |
+| Team-scoped internal docs | Conditionally | Re-verify ACL/tenant, encryption, TTL |
+| User conversation history | Very cautiously | Owner ACLs, `DELETE` state, consistency, instance scope |
+| Active permissions/contracts | Usually avoid stale reads | Require authoritative source; fail closed if unverified |
+| Embedding cache | Yes | Embedding model version, no cross-tenant sharing, policy |
+| "No data found" status | Conditionally | Never cache `UNAVAILABLE` errors as `EMPTY` |
 
-**Không lưu cache chung dưới khóa `conversationId` do client cung cấp mà không kiểm tra quyền**. Nếu authorization backend không sẵn sàng, không dùng cache lịch sử như một đường bypass.
+**Never cache under a client-supplied `conversationId` key without verifying authorization**. If the authorization backend is down, never use a history cache as a bypass.
 
-Chiến lược `stale-while-revalidate` có thể phù hợp với tài liệu công khai, nhưng thường không phù hợp với dữ liệu người dùng vừa thay đổi hoặc quy định cần bản hiện hành. Nên đo `cache_age` và thể hiện chất lượng nguồn trong phản hồi.
+`stale-while-revalidate` can work for public docs, yet is usually unsafe for recently edited user data or current compliance rules. Measure `cache_age` and surface source freshness in responses.
 
-## 15. Streaming: lỗi xảy ra sau khi đã gửi chunk đầu
+## 15. Streaming: Errors Occurring After First Chunks Are Sent
 
-Với `ChatClient.stream().content()`, HTTP/SSE có thể đã gửi status 200 và vài event `delta` trước khi lỗi lưu memory hoặc vector write xuất hiện.
+With `ChatClient.stream().content()`, HTTP/SSE may already have sent status 200 and several `delta` events before a memory save or vector write fails.
 
 ~~~text
-Client nhận:  "Hãy tạo bean ChatMemory..."
-Client nhận:  "Sau đó đặt maxMessages..."
-Server:       Repository write timeout
-Client:       Đã thấy văn bản nhưng không biết đã lưu hay chưa
+Client receives: "Create a ChatMemory bean..."
+Client receives: "Then set maxMessages..."
+Server:          Repository write timeout
+Client:          Saw text but does not know whether it was saved
 ~~~
 
-Không thể luôn đổi HTTP 200 thành 503 **sau khi headers đã gửi**. Vì vậy cần một hợp đồng giao thức:
+You cannot flip HTTP 200 to 503 **after headers are flushed**. Therefore, define a protocol contract:
 
-- Mỗi generation có `attemptId` và state `STREAMING/COMPLETED/FAILED/CANCELLED/UNKNOWN_COMMIT`.
-- Chỉ phát event `done` khi **điều kiện hoàn tất theo nghiệp vụ** được xác minh; không chỉ vì nguồn token tạm dừng.
-- Nếu commit thất bại sau khi phát vài chunk, gửi event `error` được chuẩn hóa **nếu kết nối còn mở**; nếu đã ngắt, lưu trạng thái để client tra cứu lại.
-- Không coi `onErrorResume(... Flux.empty())` là xử lý lỗi an toàn: nó có thể tạo một completion giả.
-- `doFinally` nên dùng để metrics/cleanup nhẹ, không dùng làm nơi tự commit lại toàn bộ memory hoặc xóa conversation.
-- Cancel không hoàn tác tool side effects, token provider hoặc những ghi chép đã xảy ra.
+- Each generation tracks an `attemptId` and states `STREAMING/COMPLETED/FAILED/CANCELLED/UNKNOWN_COMMIT`.
+- Emit a `done` event only after **business completion rules** pass—not merely when token emission pauses.
+- If commit fails mid-stream, send a standardized `error` event **if the socket remains open**; if disconnected, persist status for client status polling.
+- Never treat `onErrorResume(... Flux.empty())` as safe error handling: it fabricates a silent completion.
+- Use `doFinally` for lightweight metrics/cleanup, never to re-commit full memory or delete conversations.
+- Cancelling does not undo tool side effects, provider token billing, or already-executed writes.
 
-### 15.1. Ví dụ quan sát tín hiệu mà không sửa stream
+### 15.1. Observing Signals Without Altering the Stream
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -766,53 +766,53 @@ Flux<String> chunks = chatClient.prompt()
     .doFinally(signal -> recordTerminalSignal(signal));
 ~~~
 
-`recordFailureCategory`, `recordCancellation` và `recordTerminalSignal` là các callback ứng dụng, không phải API Spring AI. Chúng không nên log raw prompt/chunks hoặc thực hiện DB blocking trên Netty event loop.
+`recordFailureCategory`, `recordCancellation`, and `recordTerminalSignal` are application callbacks, not Spring AI APIs. They must never log raw prompts/chunks or run blocking DB calls on Netty event loops.
 
-Nếu tầng nghiệp vụ cần phân biệt memory read fail và write fail **ở bên trong Advisor**, nên instrument adapter/repository và generation state rõ ràng, không cố suy ra vị trí lỗi từ `Flux` terminal signal đơn lẻ.
+If business logic must separate memory read failures from write failures **inside an Advisor**, instrument adapters/repositories and explicit generation state rather than guessing failure location from a single `Flux` terminal signal.
 
-## 16. Giám sát: biết hệ thống đang degrade hay mất dữ liệu
+## 16. Monitoring: Knowing When the System Degrades or Drops Data
 
-Spring AI hỗ trợ observability dựa trên Micrometer cho `ChatClient`, `ChatModel`, `EmbeddingModel` và `VectorStore`. Ví dụ tên observation:
+Spring AI provides Micrometer observability for `ChatClient`, `ChatModel`, `EmbeddingModel`, and `VectorStore`. Example observation names:
 
-- `gen_ai.chat.client.operation`: thời lượng ChatClient call/stream.
-- `gen_ai.client.operation`: thao tác của model provider.
-- `db.vector.client.operation`: truy vấn/thêm/xóa/upsert vector, khi backend được instrument.
+- `gen_ai.chat.client.operation`: `ChatClient` call/stream duration.
+- `gen_ai.client.operation`: model provider operation.
+- `db.vector.client.operation`: vector query/add/delete/upsert, when backend is instrumented.
 
-Theo cấu hình exporter, tên Prometheus có thể là `gen_ai_chat_client_operation_seconds_count`, `gen_ai_client_operation_seconds_count` và `db_vector_client_operation_seconds_count`.
+Depending on exporter settings, Prometheus series may appear as `gen_ai_chat_client_operation_seconds_count`, `gen_ai_client_operation_seconds_count`, and `db_vector_client_operation_seconds_count`.
 
-**Các metric built-in không tự nói “memory write đã commit đúng contract”**. Cần thêm chỉ số ở adapter/điểm điều phối nghiệp vụ.
+**Built-in metrics do not confirm "memory writes committed per contract"**. Add custom metrics at your adapters and business orchestration boundaries.
 
-### 16.1. Metrics cần có
+### 16.1. Essential Metrics
 
-| Metric gợi ý | Nhóm giá trị | Dùng để |
+| Suggested Metric | Value Group | Purpose |
 |---|---|---|
-| `app.memory.read.failures` | `reason=timeout/unavailable` | Phát hiện mất khả năng đọc history |
-| `app.memory.write.failures` | `reason=timeout/conflict` | Phát hiện commit lỗi/không chắc |
-| `app.vector.query.failures` | `reason=backend/embedding` | Phân biệt lỗi retrieval |
-| `app.vector.write.failures` | `reason=backend/index` | Phát hiện lỗi ingest semantic memory |
-| `app.chat.degraded.requests` | `mode=stateless/no_rag` | Đo số request giảm chất lượng |
-| `app.chat.rejected.requests` | `dependency=memory/vector` | Đo request fail closed |
-| `app.chat.unknown_commit` | Không có raw ID label | Theo dõi trạng thái cần reconcile |
-| `app.vector.outbox.pending` | Tổng số job | Biết backlog phải ghi bù |
-| `app.vector.outbox.age.seconds` | Lag | Biết ký ức ngữ nghĩa trễ bao lâu |
-| `app.dependency.circuit.state` | `closed/open/half_open` | Quan sát breaker và hồi phục |
-| `app.memory.operation.latency` | read/write | Thấy p95/p99 và nghẽn pool |
-| `app.chat.model.calls_per_turn` | Phân phối | Phát hiện retry gây nhân đôi model |
-| `app.chat.permission.denied` | Count | Phát hiện truy cập bị chặn |
+| `app.memory.read.failures` | `reason=timeout/unavailable` | Detect inability to read history |
+| `app.memory.write.failures` | `reason=timeout/conflict` | Detect failed/uncertain commits |
+| `app.vector.query.failures` | `reason=backend/embedding` | Isolate retrieval errors |
+| `app.vector.write.failures` | `reason=backend/index` | Detect semantic-memory ingestion failures |
+| `app.chat.degraded.requests` | `mode=stateless/no_rag` | Track degraded responses |
+| `app.chat.rejected.requests` | `dependency=memory/vector` | Track fail-closed rejections |
+| `app.chat.unknown_commit` | Zero raw ID labels | Track states needing reconciliation |
+| `app.vector.outbox.pending` | Job count | Track backfill backlog |
+| `app.vector.outbox.age.seconds` | Lag | Show semantic memory indexing delay |
+| `app.dependency.circuit.state` | `closed/open/half_open` | Monitor breakers and recovery |
+| `app.memory.operation.latency` | read/write | Spot p95/p99 spikes and pool contention |
+| `app.chat.model.calls_per_turn` | Distribution | Catch retries duplicating model calls |
+| `app.chat.permission.denied` | Count | Detect blocked unauthorized access |
 
-Đặt cảnh báo dựa trên **tỷ lệ lỗi + số lượng request + thời gian kéo dài**, không chỉ một lỗi đơn lẻ. Những ngưỡng dưới đây là ví dụ để thiết kế SLO:
+Base alerts on **error ratios + request volume + sustained duration**, never one isolated error. Thresholds below are SLO design examples:
 
 ~~~text
-ALERT: memory read errors > 2% trong 5 phút và >= 100 requests
-ALERT: memory write unknown-commit > 0 trong 5 phút
-ALERT: vector query availability < 99% trong 10 phút
-ALERT: outbox oldest pending > 15 phút
-ALERT: degraded mode kéo dài hơn cửa sổ bảo trì đã công bố
+ALERT: memory read errors > 2% in 5 minutes and >= 100 requests
+ALERT: memory write unknown-commit > 0 in 5 minutes
+ALERT: vector query availability < 99% in 10 minutes
+ALERT: outbox oldest pending > 15 minutes
+ALERT: degraded mode lasts longer than announced maintenance window
 ~~~
 
-Những ngưỡng này **không phải mặc định của Spring AI**; phải điều chỉnh theo criticality, traffic và tolerance của dịch vụ.
+These thresholds are **not Spring AI defaults**; tune them to service criticality, traffic, and risk tolerance.
 
-### 16.2. Ví dụ Micrometer counter tùy biến
+### 16.2. Custom Micrometer Counter Example
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -845,11 +845,11 @@ public final class MemoryFailureMetrics {
 }
 ~~~
 
-Mã trên chỉ tạo custom counters, chưa bao gồm logic bắt lỗi từ adapter. Không đưa `conversationId`, user ID, email, prompt hoặc exception message vào metric tags; chúng có thể gây **high cardinality** và rò rỉ.
+This snippet registers custom counters only, without adapter error-catching logic. Never pass `conversationId`, user IDs, emails, prompts, or exception messages into metric tags; they cause **high cardinality** and data leaks.
 
-### 16.3. Log có ích mà không rò dữ liệu
+### 16.3. Useful Logging Without Data Leakage
 
-Nên log:
+Prefer logging:
 
 ~~~text
 request_attempt=<opaque internal id>
@@ -861,85 +861,85 @@ error_code=DB_TIMEOUT
 mode=STATEFUL
 ~~~
 
-Đây là mẫu event/field, **không phải yêu cầu phải log ID người dùng**. Không log raw conversation ID, toàn bộ list messages, RAG documents, tool results hoặc stack trace chứa dữ liệu nhạy cảm. Nội dung prompt/completion trong Spring AI Observability mặc định không được bật để xuất; kiểm tra cả proxy/APM/custom logger.
+These are sample fields, **not a requirement to log user IDs**. Never log raw conversation IDs, full message lists, RAG documents, tool results, or stack traces carrying sensitive payloads. Prompt/completion logging in Spring AI Observability is disabled by default; audit proxies, APMs, and custom loggers as well.
 
-## 17. Phục hồi backend: tránh “đã healthy là lập tức chạy full”
+## 17. Backend Recovery: Avoid Instant Full-Traffic Jumps on "Healthy"
 
-Khôi phục service nên có một state machine vận hành rõ:
+Service recovery should follow an explicit operational state machine:
 
 ~~~text
 HEALTHY
    |
-   | lỗi tăng tới ngưỡng
+   | error rate hits threshold
    v
 DEGRADED_OR_OPEN
    |
-   | probe có giới hạn thành công
+   | bounded probes succeed
    v
 RECOVERING
    |
-   | xác minh dữ liệu và backlog ổn định
+   | data verified and backlog stabilized
    v
 HEALTHY
 ~~~
 
-Ở trạng thái `RECOVERING`:
+In the `RECOVERING` state:
 
-1. Kiểm tra connection pool, schema/index, embedding model và quyền truy cập.
-2. Đảm bảo authorization/tenant filters không bị bỏ qua trong quá trình bảo trì.
-3. Đối chiếu những lượt có `UNKNOWN_COMMIT`; đừng replay prompt đã gọi model khi chưa xác minh.
-4. Xử lý outbox theo thứ tự/version với rate limit; ưu tiên DELETE/tombstone.
-5. Đối chiếu tính nhất quán transcript–memory–vector; kiểm tra document không bị nhân đôi.
-6. Kiểm tra request của conversation đã xóa **không thể tạo lại dữ liệu** từ worker cũ.
-7. Cho phép một lượng nhỏ request bình thường trước khi mở traffic đầy đủ.
-8. Quan sát error rate, lag, p95/p99, phiên bản schema và quality của kết quả.
+1. Verify connection pools, schemas/indexes, embedding models, and permissions.
+2. Confirm authorization/tenant filters were not bypassed during maintenance.
+3. Reconcile `UNKNOWN_COMMIT` turns; never replay prompts that already called the model without checking first.
+4. Drain the outbox in version/order with rate limits; prioritize `DELETE`/tombstones.
+5. Reconcile transcript–memory–vector consistency; verify zero duplicate documents.
+6. Verify requests for deleted conversations **cannot resurrect data** from stale workers.
+7. Admit a small canary traffic slice before reopening full volume.
+8. Watch error rates, lag, p95/p99, schema versions, and answer quality.
 
-**Heartbeat thành công không chứng minh mọi operation đều hoạt động.** Có thể đọc DB thành công nhưng ghi bị từ chối, hoặc vector query được nhưng index dimension sai ở đường ingest.
+**A passing heartbeat does not prove every operation works.** A DB may succeed on reads yet fail writes, or vector queries may pass while ingestion fails on dimension mismatches.
 
-### Runbook sự cố cho on-call
+### On-Call Incident Runbook
 
-| Bước | Câu hỏi kiểm tra |
+| Step | Check Questions |
 |---|---|
-| Detect | Lỗi xuất phát từ repository, vector DB, embedding hay ChatModel? |
-| Scope | Bao nhiêu tenant, conversation, endpoint và operations bị ảnh hưởng? |
-| Protect | Có cần mở breaker, giới hạn tải, tạm dừng tool ghi hoặc từ chối yêu cầu không? |
-| Communicate | UI/API đã chỉ rõ degraded/unsaved cho người dùng chưa? |
-| Recover | Backend đã đọc **và ghi** được theo schema/ACL hiện tại chưa? |
-| Reconcile | Có pending outbox, UNKNOWN_COMMIT, duplicate hay stale index không? |
-| Verify | Synthetic probe và test phân quyền/consistency đã pass chưa? |
-| Close | Metrics/SLO ổn định, backlog về ngưỡng và bài học sự cố đã được ghi nhận chưa? |
+| Detect | Did failures originate from repository, vector DB, embeddings, or `ChatModel`? |
+| Scope | How many tenants, conversations, endpoints, and operations are impacted? |
+| Protect | Should breakers open, load shed, write tools pause, or requests fail closed? |
+| Communicate | Does UI/API clearly disclose degraded/unsaved status to users? |
+| Recover | Can the backend both read **and write** under current schemas/ACLs? |
+| Reconcile | Are there pending outbox items, `UNKNOWN_COMMIT`s, duplicates, or stale indexes? |
+| Verify | Did synthetic probes and authorization/consistency tests pass? |
+| Close | Have metrics/SLOs stabilized, backlogs drained, and post-mortem lessons been recorded? |
 
-Không đưa dữ liệu hội thoại thật vào báo cáo sự cố nếu không có quy trình được phê duyệt.
+Never include real conversation payloads in incident reports without an approved process.
 
-## 18. Kiểm thử bằng fault injection trước khi lên production
+## 18. Fault-Injection Testing Before Production
 
-Không cần tắt database thật của mọi người dùng để thử resilience; có thể dùng fake repository/vector gateway hoặc môi trường test cô lập.
+You do not need to shut down a live multi-user database to test resilience; use fake repositories/vector gateways or isolated test environments.
 
-### 18.1. Ma trận thử nghiệm
+### 18.1. Test Matrix
 
-| Trường hợp | Kỳ vọng tối thiểu |
+| Case | Minimum Expectation |
 |---|---|
-| Memory read trả empty hợp lệ | Hội thoại mới/không có dữ liệu, không báo outage |
-| Memory read timeout | Không biến thành lịch sử rỗng; policy strict báo 503 |
-| Memory write timeout **trước** commit | Không hứa đã lưu; attempt trạng thái rõ |
-| Memory write timeout **sau** commit | Không ghi trùng; reconcile `UNKNOWN_COMMIT` |
-| Vector query rỗng | Phân biệt no evidence với backend failure |
-| Vector query timeout, evidence required | Không sinh câu trả lời dựa trên nguồn không tồn tại |
-| Vector query timeout, evidence optional | Có thể degrade nhưng phải gắn thông báo và không có citation giả |
-| Embedding endpoint lỗi | Không quy tất cả thành vector DB down |
-| Filter tenant invalid/unauthorized | Fail closed; không retry hoặc mở rộng truy vấn |
-| Vector write thất bại, source commit OK | Outbox pending và replay idempotent khi phục hồi |
-| Vector write thất bại, không có durable source | Không cam kết sẽ đồng bộ sau |
-| Redis/DB phục hồi nhưng schema/index sai | Không coi hệ full healthy |
-| Circuit open | Phản hồi nhanh theo policy, không gọi backend quá mức |
-| Concurrent turns cùng conversation | Không lost update, không đảo thứ tự vô ý |
-| HTTP stream mất kết nối | Attempt state rõ, không sinh lại vô điều kiện |
-| DELETE đang chạy khi outbox replay | Không hồi sinh document của conversation đã xóa |
-| User B giả conversation ID của A | Không đọc được memory hay evidence của A |
+| Memory read returns valid empty | New conversation/no data; not reported as outage |
+| Memory read times out | Never turns into empty history; strict policy returns 503 |
+| Memory write times out **before** commit | Never promises persistence; attempt state clear |
+| Memory write times out **after** commit | No duplicate write; reconciles `UNKNOWN_COMMIT` |
+| Empty vector query | Separates zero evidence from backend outage |
+| Vector query times out, evidence required | Withholds conclusion instead of using non-existent sources |
+| Vector query times out, evidence optional | Can degrade with explicit notice and zero fake citations |
+| Embedding endpoint fails | Does not misclassify as vector DB down |
+| Invalid/unauthorized tenant filter | Fails closed; never retries or widens search |
+| Vector write fails, source commit succeeds | Outbox stays pending and replays idempotently on recovery |
+| Vector write fails, no durable source | Never promises future sync |
+| Redis/DB recovers with wrong schema/index | Not marked fully healthy |
+| Circuit open | Responds fast per policy without hammering backend |
+| Concurrent turns on same conversation | Zero lost updates or unintended reordering |
+| HTTP stream disconnects | Clear attempt state; never regenerates unconditionally |
+| `DELETE` runs while outbox replays | Never resurrects documents of deleted conversation |
+| User B spoofs A's conversation ID | Cannot read A's memory or evidence |
 
-### 18.2. Unit test chính sách tách biệt trạng thái
+### 18.2. Unit Testing State-Separated Policy
 
-Ví dụ kiểm tra chính sách thuần Java, **không phụ thuộc backend thật**:
+Pure Java policy test with **zero external backend dependencies**:
 
 ~~~java
 public final class DependencyDecision {
@@ -999,134 +999,131 @@ class DependencyDecisionTest {
 }
 ~~~
 
-**Lưu ý:** `NO_EVIDENCE` không có nghĩa được phép đưa ra kết luận. Tầng nghiệp vụ còn phải quy định: câu hỏi yêu cầu tài liệu bắt buộc thì **báo không đủ bằng chứng**, không sinh câu trả lời tưởng tượng; tác vụ độc lập mới có thể trả lời chung.
+**Note:** `NO_EVIDENCE` does not automatically grant permission to make claims. Business logic must still specify that questions requiring mandatory docs **report insufficient evidence** rather than inventing answers, while standalone tasks may answer generally.
 
-### 18.3. Integration test có trạng thái ghi
+### 18.3. Stateful Integration Tests
 
-- Fake `ChatMemoryRepository`: phương thức đọc lỗi, phương thức ghi lỗi hoặc ghi xong rồi ném timeout.
-- Fake `VectorStore`/adapter: truy vấn trả empty, trả Document, timeout, nhận sai filter.
-- Fake ChatModel có bộ đếm để chứng minh **không tự gọi lại** sau memory save failure.
-- Kiểm tra các message thực trong repository và event/attempt DB, không chỉ HTTP status.
-- Giả lập hai subscription vào cùng stream; đo số model calls và tác dụng phụ của tool.
-- Kiểm tra fallback mode không sử dụng Memory Advisor và không ghi vào conversation chính thức.
-- Thử race DELETE với outbox/index worker và các request đang chạy.
+- Fake `ChatMemoryRepository`: failing reads, failing writes, or throwing timeouts post-write.
+- Fake `VectorStore`/adapter: returning empty, returning Documents, timing out, rejecting bad filters.
+- Fake `ChatModel` with a call counter proving **zero automatic re-invocations** after memory save failure.
+- Inspect actual persisted messages in repository and event/attempt tables, not merely HTTP status codes.
+- Simulate double subscription on one stream; measure model call counts and tool side effects.
+- Verify fallback mode bypasses Memory Advisors and writes nothing to official conversations.
+- Race `DELETE` against outbox/index workers and active requests.
 
-Nếu dùng `StepVerifier` cho stream, kiểm tra riêng `onComplete`, `onError` và `cancel`; một fallback `onErrorResume` không được làm nhầm trạng thái commit sang thành công.
+When using `StepVerifier` for streams, test `onComplete`, `onError`, and `cancel` individually; an `onErrorResume` fallback must never disguise a failed commit as success.
 
-## 19. Các lỗi triển khai thường gặp
+## 19. Common Implementation Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Root Cause | Fix |
 |---|---|---|
-| DB down nhưng chatbot tự nói “cuộc trò chuyện mới” | Catch lỗi read và trả `List.of()` | Giữ `UNAVAILABLE`, fail closed hoặc stateless rõ ràng |
-| Model trả lời nhưng lượt sau không thấy câu đó | Memory write lỗi/timeout | Không hứa đã lưu, reconcile attempt |
-| Retry làm gửi email hai lần | Retry cả ChatClient/tool loop | Stable attempt và tool idempotency |
-| RAG outage mà model vẫn trích dẫn “tài liệu nội bộ” | Nuốt lỗi vector và dùng prompt gợi ý sai | Bắt buộc evidence thì fail closed |
-| RAG query rỗng bị xem như outage | Trộn EMPTY và UNAVAILABLE | Phân loại kết quả riêng |
-| Vector DB khỏe nhưng truy vấn vẫn lỗi | Embedding quota, schema hoặc filter | Quan sát các dependency/operation riêng |
-| Circuit breaker mở mãi | Không có half-open probes hoặc predicate sai | Probe có giới hạn, loại validation/403 khỏi failure |
-| Trả lời chậm vì retry quá nhiều | Thử lại liên tục trong deadline | Bounded retries, jitter, bulkhead |
-| Cache lấy dữ liệu user khác | Cache key/filter không gồm owner/tenant | Xác minh quyền và scope trước retrieval |
-| Chuyển sang RAM làm history rẽ nhánh | Mỗi instance giữ trạng thái khác nhau | Stateless có thông báo hoặc durable design |
-| Outbox replay tạo duplicate vector | `add` bị hiểu nhầm là idempotent | Stable IDs + upsert hỗ trợ hoặc reconcile |
-| DELETE rồi dữ liệu vector xuất hiện lại | Retry job cũ sau delete | Tombstone/revision check trước upsert |
-| Log chỉ có HTTP 200 nhưng user bảo bị lỗi | Stream error sau khi gửi headers | Attempt status + error event |
-| Lỗi quyền bị retry như outage | Catch quá rộng | Chặn/ghi nhận security error riêng |
-| p95 bình thường nhưng người dùng chờ rất lâu | Chỉ đo completed requests, không đo pending/active | Theo dõi in-flight/queue và p99 |
-| Báo healthy khi chỉ đọc được | Health probe không bao gồm write/index | Kiểm tra từng operation theo chính sách |
+| DB down yet chatbot says "new conversation" | Catching read errors and returning `List.of()` | Preserve `UNAVAILABLE`, fail closed, or use explicit stateless mode |
+| Model replies, yet next turn forgets it | Memory write failed/timed out | Never promise saved; reconcile attempts |
+| Retries send duplicate emails | Retrying entire `ChatClient`/tool loop | Stable attempts and tool idempotency |
+| RAG outage yet model cites "internal docs" | Swallowing vector errors with misleading prompts | Fail closed when evidence is mandatory |
+| Empty RAG query treated as outage | Conflating `EMPTY` and `UNAVAILABLE` | Classify retrieval outcomes explicitly |
+| Vector DB healthy yet queries fail | Embedding quota, schema, or filters | Monitor dependencies/operations individually |
+| Circuit breaker stays open forever | Missing half-open probes or faulty predicates | Bounded probes; exclude validation/403 from failures |
+| Slow replies from excessive retries | Retrying repeatedly inside deadline | Bounded retries, jitter, bulkheads |
+| Cache leaks another user's data | Cache key/filter missing owner/tenant | Verify authorization and scope pre-retrieval |
+| Switching to RAM splits history | Per-instance local state diverges | Disclosed stateless mode or durable design |
+| Outbox replay creates duplicate vectors | Assuming `add` is idempotent | Stable IDs + supported upsert or reconciliation |
+| Deleted vector data reappears | Stale job retries after `DELETE` | Tombstone/revision checks before upserting |
+| Logs show HTTP 200 while users see errors | Mid-stream error after headers flushed | Attempt status + error events |
+| Permission errors retried like outages | Overly broad `catch` blocks | Block/record security errors separately |
+| Healthy p95 while users wait ages | Measuring only completed requests, ignoring pending | Track in-flight/queued work and p99 |
+| Marked healthy when only reads work | Health probe skips write/index checks | Verify each operation per policy |
 
-## 20. Bài tập thực hành
+## 20. Hands-On Exercises
 
-### Bài A — Ma trận quyết định
+### Exercise A — Decision Matrix
 
-Chọn bốn tình huống: (1) user hỏi kiến thức Java độc lập, (2) user nhắc lại lời hứa trước đó, (3) user hỏi quy định nội bộ phải có trích dẫn, (4) user yêu cầu tiếp tục cuộc hội thoại đang xóa.
+Take four cases: (1) user asks a standalone Java question, (2) user references a prior commitment, (3) user asks internal policy requiring citations, (4) user tries to continue a conversation currently being deleted.
 
-Đối với mỗi tình huống, chọn `FAIL_CLOSED`, `DEGRADE` hoặc `DEFERRED_WRITE` khi repository hoặc Vector Store lỗi. Giải thích dựa trên quyền truy cập, dữ liệu bắt buộc và tính chính xác.
+For each case, choose `FAIL_CLOSED`, `DEGRADE`, or `DEFERRED_WRITE` when the repository or Vector Store fails. Justify based on access control, mandatory data, and accuracy.
 
-**Tiêu chí đạt:** không biến dữ liệu unavailable thành empty; không dùng stateless cho câu trả lời đòi hỏi history bắt buộc.
+**Pass criteria:** never turn unavailable data into empty; never use stateless mode for questions requiring mandatory history.
 
-### Bài B — ChatClient stateless fallback
+### Exercise B — Stateless ChatClient Fallback
 
-Tạo hai ChatClient theo mục 10. Giả lập repository read outage. Với tác vụ được phép stateless, gọi client không memory và hiển thị thông báo “không dùng/không lưu lịch sử”. Với tác vụ cần history, trả 503. Sau khi backend phục hồi, xác nhận lượt stateless không tự xuất hiện trong ChatMemory.
+Build the two `ChatClient`s from section 10. Simulate a repository read outage. For stateless-eligible tasks, invoke the memory-free client and display "history not read or saved". For history-dependent tasks, return 503. After recovery, confirm stateless turns never appear in `ChatMemory`.
 
-**Tiêu chí đạt:** không có đường gọi chung làm Advisor đọc/ghi repository khi đang degrade.
+**Pass criteria:** no shared path lets an Advisor read/write the repository while degraded.
 
-### Bài C — Ghi thành công nhưng ACK bị mất
+### Exercise C — Commit Succeeded, ACK Lost
 
-Fake repository ghi message vào RAM rồi ném một exception mô phỏng timeout. Ghi lại attempt ID, đối chiếu nội dung và xác nhận hệ thống **không gọi lại ChatModel**. So sánh với một fake repository thất bại trước khi ghi.
+Create a fake repository that writes messages to RAM and then throws a simulated timeout. Record the attempt ID, verify stored contents, and confirm the system **never re-invokes `ChatModel`**. Compare with a fake repository failing before writing.
 
-**Tiêu chí đạt:** phân biệt `COMMITTED`, `FAILED` và `UNKNOWN_COMMIT`; không báo sai rằng chưa lưu.
+**Pass criteria:** separate `COMMITTED`, `FAILED`, and `UNKNOWN_COMMIT`; never falsely report unsaved.
 
-### Bài D — RAG bắt buộc hoặc tùy chọn
+### Exercise D — Mandatory vs. Optional RAG
 
-Tạo một gateway retrieval trả `FOUND`, `EMPTY`, `UNAVAILABLE`. Dùng tài liệu được phân quyền và một câu hỏi cần citation. Với required evidence, không sinh kết luận nếu backend lỗi hoặc không có tài liệu; với optional evidence, có thể trả kiến thức chung nhưng nêu rõ chưa kiểm chứng từ tài liệu.
+Implement a retrieval gateway returning `FOUND`, `EMPTY`, `UNAVAILABLE`. Use authorized documents and a citation-required question. With required evidence, withhold conclusions if the backend fails or returns empty; with optional evidence, answer generally while disclosing docs were unavailable.
 
-**Tiêu chí đạt:** không bịa source ID, không nới rộng filter tenant và không gọi lại RAG Advisor khi đã lấy evidence bằng tay.
+**Pass criteria:** never invent source IDs, widen tenant filters, or invoke a RAG Advisor redundantly after manual retrieval.
 
-### Bài E — Circuit breaker và tải lớn
+### Exercise E — Circuit Breakers and Heavy Load
 
-Giả lập 50 request đồng thời, Vector Store trả timeout trong 10 giây. Dùng breaker theo `vectorQuery`, giới hạn bulkhead, 1–2 retry có backoff. Đo in-flight, thời lượng và request fail-fast.
+Simulate 50 concurrent requests while the Vector Store times out after 10 seconds. Apply a `vectorQuery` breaker, bulkhead limits, and 1–2 backed-off retries. Measure in-flight counts, durations, and fail-fast responses.
 
-**Tiêu chí đạt:** ứng dụng không cạn thread/connection; sau khi backend phục hồi, half-open probe và việc mở lại traffic diễn ra có kiểm soát.
+**Pass criteria:** threads/connections do not exhaust; upon recovery, half-open probes and traffic ramp-up proceed safely.
 
-### Bài F — Outbox semantic memory
+### Exercise F — Semantic Memory Outbox
 
-Ghi transcript/event đã được sanitize và một outbox job trong cùng transaction thử nghiệm. Cho Vector Store down, rồi phục hồi và replay. Thử replay trùng, phiên bản tài liệu cũ và DELETE conversation giữa lúc job còn pending.
+Persist a sanitized transcript/event and an outbox job in the same test transaction. Take the Vector Store down, bring it back up, and replay. Test duplicate replays, stale document revisions, and `DELETE` arriving while jobs stay pending.
 
-**Tiêu chí đạt:** chỉ index sự kiện hợp lệ một lần theo backend đã chọn; không hồi sinh dữ liệu đã xóa.
+**Pass criteria:** valid events index once per backend semantics; deleted data never resurrects.
 
-### Bài G — Dashboard và cảnh báo
+### Exercise G — Dashboards and Alerts
 
-Thiết kế dashboard gồm latency của ChatClient, repository read/write failures, vector query/write failures, số request degraded/rejected, unknown commits, circuit state và độ tuổi outbox. Tạo một cảnh báo dựa trên error ratio có cửa sổ thời gian và min requests.
+Design a dashboard displaying `ChatClient` latency, repository read/write failures, vector query/write failures, degraded/rejected counts, unknown commits, circuit states, and outbox age. Configure an alert based on windowed error ratios and minimum requests.
 
-**Tiêu chí đạt:** từ dashboard có thể biết **backend nào** đang gặp lỗi và người dùng nhận câu trả lời ở chế độ nào; không log PII/conversation ID raw.
+**Pass criteria:** the dashboard reveals **which backend** is failing and which mode users received, without logging PII or raw conversation IDs.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Khi `findByConversationId` timeout, tại sao không trả list rỗng?
-2. Khác nhau giữa fail closed và degraded stateless là gì?
-3. Tại sao Memory Advisor hiện hữu không tự chuyển sang stateless chỉ bằng việc bỏ `conversationId`?
-4. Lỗi saveAll sau khi model sinh xong có được retry toàn bộ ChatClient không?
-5. Làm sao phân biệt commit thất bại với commit thành công nhưng mất ACK?
-6. Kết quả similarity search rỗng khác Vector Store down như thế nào?
-7. Khi nào RAG evidence là điều kiện bắt buộc phải có?
-8. `VectorStoreChatMemoryAdvisor` khác `QuestionAnswerAdvisor` ở trách nhiệm ghi dữ liệu ra sao?
-9. Vì sao cần kiểm tra `EmbeddingModel` khi vector query lỗi?
-10. Circuit breaker có thay thế phân quyền và policy không?
-11. Timeout Reactor có bảo đảm JDBC blocking call đã dừng không?
-12. Vì sao không retry tool tạo giao dịch khi chưa có idempotency key?
-13. `VectorStore.upsert` có chắc được mọi backend hỗ trợ không?
-14. Outbox cần được commit như thế nào để có thể ghi bù?
-15. Vì sao cache history quá hạn có thể nguy hiểm hơn không trả lời?
-16. Khi SSE đã phát một phần câu trả lời, ứng dụng phải báo commit failure ra sao?
-17. Vì sao health probe đọc thành công chưa đủ xác nhận đường ghi?
-18. Những metric nào chỉ ra degrade kéo dài và pending index backlog?
+1. When `findByConversationId` times out, why must you not return an empty list?
+2. What distinguishes fail closed from degraded stateless mode?
+3. Why doesn't omitting `conversationId` make an existing Memory Advisor cleanly stateless?
+4. Should `saveAll` failures post-generation retry the entire `ChatClient` call?
+5. How do you distinguish a failed commit from a committed write with a lost ACK?
+6. How does an empty similarity search differ from a Vector Store outage?
+7. When is RAG evidence strictly mandatory?
+8. How does `VectorStoreChatMemoryAdvisor` differ from `QuestionAnswerAdvisor` in write responsibilities?
+9. Why inspect `EmbeddingModel` when vector queries fail?
+10. Do circuit breakers replace authorization and business policies?
+11. Does a Reactor timeout guarantee a blocking JDBC call has terminated?
+12. Why avoid retrying transactional tools without idempotency keys?
+13. Is `VectorStore.upsert` guaranteed to work across every backend?
+14. How must an outbox commit to support safe backfill?
+15. Why can a stale history cache be more dangerous than declining to answer?
+16. When SSE has already streamed partial output, how should an app report a commit failure?
+17. Why is a passing read-only health probe insufficient to validate the write path?
+18. Which metrics indicate prolonged degradation and pending indexing backlogs?
 
-## 21. Tổng kết
+## 21. Summary
 
-**Chọn hành vi khi repository hoặc kho vector không sẵn sàng** là quyết định về **đúng dữ liệu, quyền truy cập và độ tin cậy**, không chỉ là tối ưu hiệu năng.
+**Choosing behavior when repositories or vector stores are unavailable** is a decision about **data accuracy, access control, and reliability**, not merely performance tuning.
 
-- **Fail closed** khi cần history, evidence, authorization hoặc commit bền vững mà hệ thống không thể chứng minh điều kiện đã đạt.
-- **Degrade có thông báo** chỉ với tác vụ thật sự độc lập và đường ChatClient không sử dụng nguồn phụ thuộc bị lỗi; không được giả rằng model biết lịch sử hoặc đã kiểm chứng RAG.
-- **Deferred write** dùng khi nguồn sự thật và outbox đã commit, có idempotency/revision/DELETE handling và quy trình reconcile trước khi đồng bộ Vector Store.
-- **Retry, circuit breaker, timeout và bulkhead** phải đặt theo operation; không được retry vô điều kiện toàn bộ lời gọi LLM/tool/memory.
-- **Metrics và recovery** phải phân biệt đọc/ghi, empty/unavailable, backend/embedding, unknown commit, degraded mode, lag và quyền riêng tư.
+- **Fail closed** whenever history, evidence, authorization, or durable commits are mandatory and cannot be verified.
+- **Degrade with disclosure** strictly for standalone tasks routed through a `ChatClient` free of the failed dependency—never pretend the model knows history or verified RAG sources.
+- **Defer writes** only after durable source-of-truth and outbox commits, backed by idempotency, revision/deletion checks, and reconciliation before syncing Vector Stores.
+- **Retries, circuit breakers, timeouts, and bulkheads** must be scoped per operation—never blindly retry full LLM/tool/memory chains.
+- **Metrics and recovery** must distinguish reads/writes, empty/unavailable, backend/embeddings, unknown commits, degraded modes, lag, and privacy.
 
-Trong **SPRING_AI_MEMORY_ADVISORS**, `MessageChatMemoryAdvisor` và `VectorStoreChatMemoryAdvisor` hỗ trợ tích hợp bộ nhớ nhưng **không tự quyết định hợp đồng failover của ứng dụng**. Với Spring AI 2.1+, Session Memory đem đến event log và version-aware appends, nhưng vẫn cần chính sách khi backend không thể đọc/ghi.
+In **SPRING_AI_MEMORY_ADVISORS**, `MessageChatMemoryAdvisor` and `VectorStoreChatMemoryAdvisor` wire memory cleanly, yet **they do not decide your application's failover contract**. With Spring AI 2.1+, Session Memory brings event logs and version-aware appends, yet still requires explicit policies whenever backends cannot read or write.
 
-Nguyên tắc cuối cùng: **thà nói rõ “chưa thể truy cập hoặc lưu dữ liệu” hơn là trả một câu nghe hợp lý nhưng dựa trên lịch sử giả, nguồn không kiểm chứng hoặc lời hứa persistence không có thật**.
+Final principle: **it is better to state clearly "data cannot be accessed or saved right now" than to deliver a fluent answer built on fake history, unverified sources, or false persistence promises**.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): ChatMemoryRepository, MessageChatMemoryAdvisor, VectorStoreChatMemoryAdvisor và hướng Session Memory.
-- [Spring AI Reference — RAG](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): QuestionAnswerAdvisor, RetrievalAugmentationAdvisor, tìm kiếm và empty evidence.
-- [Spring AI Reference — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): VectorStore, embedding, metadata filter và khả năng upsert theo backend.
-- [Spring AI Reference — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): append-only log và active context view.
-- [Spring AI API — SessionRepository](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/session/SessionRepository.html): appendEvents với expectedVersion và event IDs.
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): ChatClient, ChatModel, Vector Store và metrics Micrometer.
-- [Spring AI Reference — Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): gọi `call()`, `stream()`, Advisor context và Conversation ID.
-- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool loop và tác động của Memory Advisor.
-- [Resilience4j User Guide](https://resilience4j.readme.io/docs): circuit breaker, retry, bulkhead, time limiter và cấu hình retry.
-- [Project Reactor — Flux API](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html): timeout, error/cancel, streaming lifecycle.
-
-
-
+- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemoryRepository`, `MessageChatMemoryAdvisor`, `VectorStoreChatMemoryAdvisor`, and Session Memory direction.
+- [Spring AI Reference — RAG](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): `QuestionAnswerAdvisor`, `RetrievalAugmentationAdvisor`, search, and empty evidence.
+- [Spring AI Reference — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `VectorStore`, embeddings, metadata filters, and per-backend upsert support.
+- [Spring AI Reference — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): append-only log and active context views.
+- [Spring AI API — SessionRepository](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/session/SessionRepository.html): `appendEvents` with `expectedVersion` and event IDs.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): `ChatClient`, `ChatModel`, Vector Store, and Micrometer metrics.
+- [Spring AI Reference — Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `call()`, `stream()`, Advisor context, and Conversation IDs.
+- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool loops and Memory Advisor interactions.
+- [Resilience4j User Guide](https://resilience4j.readme.io/docs): circuit breakers, retries, bulkheads, time limiters, and retry configuration.
+- [Project Reactor — Flux API](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html): timeouts, error/cancel handling, and streaming lifecycles.

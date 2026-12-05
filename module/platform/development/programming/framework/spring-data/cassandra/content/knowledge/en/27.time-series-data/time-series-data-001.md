@@ -1,73 +1,73 @@
-# Mẫu truy vấn sự kiện theo thiết bị, người dùng hoặc tenant
+# Event Query Patterns by Device, User, or Tenant
 
-Một hệ thống IoT hoặc SaaS đa tenant thường nhận nhiều sự kiện có cấu trúc tương tự: thiết bị báo trạng thái, người dùng thực hiện thao tác, backend phát sinh thông báo, hoặc một dịch vụ ghi audit log. Tuy nhiên, các màn hình lại đặt ra **ba câu hỏi khác nhau**:
+A multi-tenant IoT or SaaS system often receives many events with a similar structure: devices reporting status, users performing actions, backends generating notifications, or a service recording audit logs. However, screens ask **three different questions**:
 
-- “Trong 15 phút gần đây, **thiết bị D của tenant T** có những sự kiện gì?”
-- “Hiển thị 30 hoạt động mới nhất của **người dùng U trong tenant T**.”
-- “Hiển thị những sự kiện mới tiếp nhận của **toàn tenant T**, có thể đến từ hàng nghìn thiết bị và người dùng.”
+- “In the last 15 minutes, what events occurred for **device D of tenant T**?”
+- “Show the 30 latest activities of **user U in tenant T**.”
+- “Show the newly ingested events of **the entire tenant T**, which may come from thousands of devices and users.”
 
-Với **Apache Cassandra**, ba câu hỏi này hiếm khi được phục vụ hiệu quả bằng **một bảng chung rồi lọc tùy ý**. Cassandra tối ưu cho **query-first data modeling**: thiết kế partition key và clustering key từ truy vấn cần chạy; khi cần những đường đọc khác nhau, ứng dụng thường **ghi một event vào nhiều bảng read model**.
+With **Apache Cassandra**, these three questions are rarely served efficiently by **a single generic table with arbitrary filtering**. Cassandra is optimized for **query-first data modeling**: designing partition keys and clustering keys from the queries to run; when different read paths are needed, applications typically **write one event to multiple read model tables**.
 
-Trong **Spring Data Cassandra**, các bảng này có thể được ánh xạ bằng `@Table`, `@PrimaryKeyClass`, truy vấn qua `CassandraRepository`/`CassandraTemplate`, hoặc sử dụng prepared CQL của Java driver. Trọng tâm không phải một annotation đặc biệt cho “time series”, mà là **khóa phân vùng, bucket theo thời gian, thứ tự clustering, quyền truy cập tenant, giới hạn fan-out và tính nhất quán giữa các bản sao dữ liệu**.
+In **Spring Data Cassandra**, these tables can be mapped using `@Table`, `@PrimaryKeyClass`, queried via `CassandraRepository`/`CassandraTemplate`, or executed using Java driver prepared CQL. The focus is not a special annotation for “time series”, but **partition keys, time bucketing, clustering order, tenant access permissions, fan-out limits, and consistency across data copies**.
 
-Bài thuộc chương **Dữ liệu thời gian** của module **SPRING_DATA_CASSANDRA**, sử dụng ví dụ Java 17+, Spring Data Cassandra **4.5.x**, Apache Cassandra CQL và Java driver 4.x. Các khóa và dữ liệu là mẫu lab, không phải dữ liệu thực. Mục tiêu là giải thích cách xây các **mẫu truy vấn sự kiện theo thiết bị, người dùng hoặc tenant** có thể kiểm soát hiệu năng trong một hệ thống phân tán.
+This lesson belongs to the **Time-Series Data** chapter of the **SPRING_DATA_CASSANDRA** module, using Java 17+, Spring Data Cassandra **4.5.x**, Apache Cassandra CQL, and Java driver 4.x examples. Keys and data are lab samples, not real production data. The goal is to explain how to build **event query patterns by device, user, or tenant** with controllable performance in a distributed system.
 
-> **Quy ước:** `event_at` là thời điểm sự kiện xảy ra theo nguồn; `received_at` là thời điểm hệ thống tiếp nhận; `event_id` là ID ổn định của một event logic. Tất cả bucket được tính theo **UTC**, và ví dụ dùng `timestamp` + `uuid` để giữ nhiều event trùng mili-giây. Nếu ứng dụng có yêu cầu sắp xếp theo thời điểm tạo UUID hoặc thứ tự nghiệp vụ nghiêm ngặt, phải xem xét `timeuuid` hoặc sequence riêng; không tự suy ra từ `timestamp`.
+> **Convention:** `event_at` is the time the event occurred at the source; `received_at` is the time the system ingested it; `event_id` is the stable ID of a logical event. All buckets are computed in **UTC**, and examples use `timestamp` + `uuid` to retain multiple events sharing the same millisecond. If the application requires ordering by UUID creation time or strict business ordering, `timeuuid` or a dedicated sequence must be considered; do not infer it from `timestamp`.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Liệt kê các truy vấn quan trọng theo **device**, **user** và **tenant** trước khi tạo schema Cassandra.
-2. Thiết kế **`PRIMARY KEY ((tenant_id, device_id, event_day), event_at, event_id)`** để đọc dòng thời gian một thiết bị.
-3. Thiết kế bảng tương ứng theo **người dùng** mà không dùng `ALLOW FILTERING` trên bảng thiết bị.
-4. Giải thích vì sao feed toàn tenant có thể cần **bucket theo giờ và shard**, cũng như chi phí đọc nhiều shard.
-5. Chọn **event time** hoặc **ingest time** làm trục sắp xếp đúng yêu cầu.
-6. Viết CQL đọc **N sự kiện mới nhất**, đọc **khoảng `[start, end)`**, và tra cứu một event theo ID.
-7. Dùng composite partition key và clustering columns để tránh partition quá lớn và tránh ghi đè event cùng timestamp.
-8. Ánh xạ read model bằng Spring Data Cassandra và chạy `@Query`/`CassandraTemplate.select(...)`.
-9. Đọc giới hạn `LIMIT`, page size, paging state, multi-bucket và multi-shard đúng nghĩa.
-10. Giải thích sự khác biệt giữa **denormalization có chủ đích** và **transaction đa bảng có isolation**.
-11. Đảm bảo **tenant isolation ở cả khóa dữ liệu lẫn tầng authorization**.
-12. Đánh giá TTL, compaction, hot partition, retention, retry, duplicate và late events.
-13. Viết integration test chứng minh truy vấn thiết bị, người dùng và tenant không đọc nhầm dữ liệu.
+1. List the key queries by **device**, **user**, and **tenant** before creating a Cassandra schema.
+2. Design **`PRIMARY KEY ((tenant_id, device_id, event_day), event_at, event_id)`** to read a single device's timeline.
+3. Design the corresponding table by **user** without using `ALLOW FILTERING` on the device table.
+4. Explain why a tenant-wide feed may need **hourly bucketing and sharding**, as well as the cost of reading multiple shards.
+5. Choose **event time** or **ingest time** as the sorting axis based on requirements.
+6. Write CQL to read the **N latest events**, read a **range `[start, end)`**, and look up a single event by ID.
+7. Use composite partition keys and clustering columns to avoid oversized partitions and prevent overwriting events with identical timestamps.
+8. Map read models with Spring Data Cassandra and run `@Query`/`CassandraTemplate.select(...)`.
+9. Properly interpret `LIMIT`, page size, paging state, multi-bucket, and multi-shard constraints.
+10. Explain the difference between **intentional denormalization** and **multi-table transactions with isolation**.
+11. Enforce **tenant isolation at both data keys and the authorization layer**.
+12. Evaluate TTL, compaction, hot partitions, retention, retries, duplicates, and late events.
+13. Write integration tests proving that device, user, and tenant queries do not read the wrong data.
 
-## 2. Bắt đầu từ hợp đồng truy vấn
+## 2. Starting from the Query Contract
 
-Trước khi viết `CREATE TABLE`, hãy liệt kê truy vấn được API thực sự hỗ trợ:
+Before writing `CREATE TABLE`, list the queries that the API actually supports:
 
-| Mã | Câu hỏi của ứng dụng | Tham số bắt buộc | Thứ tự mong muốn |
+| Code | Application Question | Required Parameters | Desired Order |
 |---|---|---|---|
-| **Q1** | 50 event mới nhất của thiết bị | `tenantId`, `deviceId`, khoảng ngày | `event_at DESC` |
-| **Q2** | Event của thiết bị trong `[from, to)` | `tenantId`, `deviceId`, khoảng thời gian | `event_at DESC` |
-| **Q3** | 30 hoạt động gần đây của user | `tenantId`, `userId`, khoảng ngày | `event_at DESC` |
-| **Q4** | Timeline user trong một ngày | `tenantId`, `userId`, `day` | `event_at DESC` |
-| **Q5** | Các event vừa tiếp nhận của tenant | `tenantId`, các giờ gần nhất | `received_at DESC` |
-| **Q6** | Lấy chi tiết một event khi biết ID | `tenantId`, `eventId` | Không cần sắp thứ tự |
-| **Q7** | Dashboard toàn tenant theo loại event | `tenantId`, `eventType`, khoảng thời gian | Tùy nhu cầu; cần read model/index riêng nếu là hot query |
-| **Q8** | Tổng hợp 100 event mới nhất của 10.000 thiết bị | `tenantId`, tập thiết bị, thời gian | Global order; cần merge hoặc read model chuyên biệt |
+| **Q1** | 50 latest events of a device | `tenantId`, `deviceId`, date range | `event_at DESC` |
+| **Q2** | Device events in `[from, to)` | `tenantId`, `deviceId`, time range | `event_at DESC` |
+| **Q3** | 30 recent activities of a user | `tenantId`, `userId`, date range | `event_at DESC` |
+| **Q4** | User timeline in a single day | `tenantId`, `userId`, `day` | `event_at DESC` |
+| **Q5** | Newly ingested events of a tenant | `tenantId`, most recent hours | `received_at DESC` |
+| **Q6** | Get details of an event by ID | `tenantId`, `eventId` | No ordering needed |
+| **Q7** | Tenant-wide dashboard by event type | `tenantId`, `eventType`, time range | Depending on needs; requires separate read model/index if hot query |
+| **Q8** | Aggregate 100 latest events across 10,000 devices | `tenantId`, device set, time | Global order; requires merge or specialized read model |
 
-Ba bảng **theo thiết bị**, **theo người dùng**, **theo feed tenant** không phải lựa chọn dư thừa. Mỗi bảng phục vụ một **access pattern**.
+The three tables **by device**, **by user**, and **by tenant feed** are not redundant choices. Each table serves one **access pattern**.
 
-### 2.1. Ánh xạ query sang bảng
+### 2.1. Mapping Queries to Tables
 
 ```mermaid
 flowchart TD
-    E["Một event logic có tenantId, eventId, deviceId, userId"] --> D["events_by_device_day"]
-    E --> U["events_by_user_day (nếu có userId)"]
+    E["One logical event with tenantId, eventId, deviceId, userId"] --> D["events_by_device_day"]
+    E --> U["events_by_user_day (if userId is present)"]
     E --> T["events_by_tenant_hour_shard"]
     E --> I["events_by_id"]
-    D --> Q1["Q1/Q2: timeline theo thiết bị"]
-    U --> Q3["Q3/Q4: timeline theo người dùng"]
-    T --> Q5["Q5: feed toàn tenant"]
-    I --> Q6["Q6: tra cứu event ID"]
+    D --> Q1["Q1/Q2: timeline by device"]
+    U --> Q3["Q3/Q4: timeline by user"]
+    T --> Q5["Q5: tenant-wide feed"]
+    I --> Q6["Q6: event ID lookup"]
 ```
 
-**Read model** ở đây nghĩa là bảng phi chuẩn hóa phục vụ một cách đọc. Đó **không bắt buộc** là tính năng Cassandra `MATERIALIZED VIEW`. Ví dụ sẽ chủ động ghi nhiều bảng để dễ hiểu khóa và chiến lược consistency.
+**Read model** here means a denormalized table serving a specific read pattern. It is **not required** to be Cassandra's `MATERIALIZED VIEW` feature. The examples deliberately write to multiple tables to make keys and consistency strategies clear.
 
-### 2.2. Không có một bảng “event” vạn năng
+### 2.2. There Is No One-Size-Fits-All “event” Table
 
-Nếu lưu:
+If you store:
 
 ```sql
 CREATE TABLE events_bad (
@@ -80,10 +80,10 @@ CREATE TABLE events_bad (
 );
 ```
 
-thì truy vấn:
+then querying:
 
 ```sql
--- Không phù hợp primary key của events_bad:
+-- Does not match the primary key of events_bad:
 SELECT *
 FROM events_bad
 WHERE tenant_id = ?
@@ -91,64 +91,64 @@ WHERE tenant_id = ?
 ORDER BY event_at DESC;
 ```
 
-không trở thành query hiệu quả chỉ vì có cột `tenant_id`, `device_id` và `event_at`. Bảng này chỉ tối ưu **point lookup theo `event_id`**, không tối ưu timeline theo device/user.
+does not become an efficient query simply because columns `tenant_id`, `device_id`, and `event_at` exist. This table is only optimized for **point lookups by `event_id`**, not for device/user timelines.
 
-Thêm `ALLOW FILTERING` để chạy truy vấn trên phạm vi rộng thường biến vấn đề schema thành vấn đề latency, fan-out và tài nguyên. Secondary index/SAI có những use case hữu ích nhưng **không thay thế tự động thiết kế partition key + clustering order cho timeline thường xuyên được đọc**.
+Adding `ALLOW FILTERING` to run queries over wide ranges usually turns a schema problem into a latency, fan-out, and resource problem. Secondary indexes/SAI have useful use cases, but **they do not automatically replace partition key + clustering order design for frequently read timelines**.
 
-### 2.3. Thứ tự đọc phải được định nghĩa
+### 2.3. Read Order Must Be Defined
 
-Hai hệ thống có thể nhận cùng event nhưng yêu cầu thứ tự khác nhau:
+Two systems may receive the same event yet require different ordering:
 
-- **Device timeline:** event sensor đo lúc 08:00 có thể đến gateway lúc 08:10; API xếp theo **`event_at`**.
-- **Tenant activity feed:** UI hỏi “những gì hệ thống vừa tiếp nhận”, nên xếp theo **`received_at`**.
-- **Audit workflow nghiêm ngặt:** nếu yêu cầu A trước B bất kể đồng hồ host, phải có **sequence/offset authoritative**; `timestamp`/`timeuuid` chỉ có khả năng sắp theo thành phần thời gian và không sửa được clock skew.
+- **Device timeline:** a sensor event measured at 08:00 may reach the gateway at 08:10; the API sorts by **`event_at`**.
+- **Tenant activity feed:** the UI asks “what did the system just receive”, so it sorts by **`received_at`**.
+- **Strict audit workflow:** if A must precede B regardless of host clocks, an **authoritative sequence/offset** is required; `timestamp`/`timeuuid` can only sort by their time component and cannot fix clock skew.
 
-Trong bài, tất cả event được lưu thêm cả `event_at` và `received_at` để có thể phân tích độ trễ và tránh dùng nhầm một trục thời gian.
+In this lesson, all events store both `event_at` and `received_at` so latency can be analyzed and mixing up the two time axes is avoided.
 
-## 3. Ba quy tắc nền tảng của Cassandra
+## 3. Three Fundamental Rules of Cassandra
 
-### 3.1. Partition key quyết định đơn vị truy vấn hiệu quả
+### 3.1. The Partition Key Determines the Unit of Efficient Querying
 
-Ví dụ:
+For example:
 
 ```sql
 PRIMARY KEY ((tenant_id, device_id, event_day), event_at, event_id)
 ```
 
-Ba cột **`tenant_id`, `device_id`, `event_day`** cùng tạo **một composite partition key**. `event_at` và `event_id` là **clustering columns** sắp xếp row trong partition.
+The three columns **`tenant_id`, `device_id`, `event_day`** together form **one composite partition key**. `event_at` and `event_id` are **clustering columns** that order rows within a partition.
 
-Một query theo `device_id` mà bỏ `tenant_id`/`event_day` **không biết đầy đủ partition**, dù tên cột “device ID” có vẻ đủ trong logic nghiệp vụ.
+A query by `device_id` that omits `tenant_id`/`event_day` **does not know the full partition**, even if the column name “device ID” seems sufficient in business logic.
 
-### 3.2. Clustering giúp đọc theo thứ tự trong một partition
+### 3.2. Clustering Enables Ordered Reads Within One Partition
 
 ```sql
 WITH CLUSTERING ORDER BY (event_at DESC, event_id ASC)
 ```
 
-Nghĩa là khi đọc một partition:
+This means when reading one partition:
 
-1. Sự kiện có `event_at` **mới hơn đứng trước**.
-2. Nếu hai sự kiện cùng mili-giây, `event_id` quyết định thứ tự ổn định.
+1. Events with a **newer `event_at` come first**.
+2. If two events share the exact same millisecond, `event_id` determines a deterministic order.
 
-Cassandra không cấp một `ORDER BY event_at DESC` **toàn cluster** chỉ vì một số bảng dùng clustering DESC. Query xuyên nhiều partition phải **merge** hoặc dùng read model được thiết kế cho cách đọc đó.
+Cassandra does not provide a **cluster-wide** `ORDER BY event_at DESC` just because some tables use DESC clustering. Queries spanning multiple partitions must **merge** results or use a read model designed for that read pattern.
 
-### 3.3. Không có JOIN đa bảng như RDBMS
+### 3.3. No Multi-Table JOINs Like RDBMS
 
-Cassandra không hỗ trợ cách mô hình hóa “đọc bảng events rồi JOIN với users/devices để có dữ liệu hiển thị” theo SQL quan hệ thông thường. Thực tế thường là:
+Cassandra does not support the typical relational SQL pattern of “read the events table and JOIN with users/devices to get display fields”. In practice, you typically:
 
-- **Nhân bản những cột cần hiển thị** vào bảng read model.
-- Chỉ giữ những trường tương đối nhỏ, cần thiết; tránh copy payload rất lớn khắp nơi.
-- Chấp nhận và quản lý chi phí đồng bộ nhiều bảng khi cập nhật/xóa.
-- Nếu dữ liệu nhạy cảm cần xóa ở mọi bản sao, có kế hoạch xóa/retention cho **từng bảng**.
+- **Duplicate the columns needed for display** into the read model table.
+- Keep only relatively small, necessary fields; avoid copying huge payloads everywhere.
+- Accept and manage the cost of synchronizing multiple tables on updates/deletes.
+- If sensitive data must be deleted across every copy, maintain a deletion/retention plan for **each table**.
 
-Đây là **denormalization theo truy vấn**, không phải thất bại của thiết kế chuẩn hóa.
+This is **query-driven denormalization**, not a failure of normalized design.
 
-## 4. Chuẩn bị schema lab theo bốn đường truy vấn
+## 4. Preparing the Lab Schema for Four Query Paths
 
-### 4.1. Keyspace thử nghiệm
+### 4.1. Experimental Keyspace
 
 ```sql
--- Chỉ cho cluster lab một node.
+-- For a single-node lab cluster only.
 CREATE KEYSPACE IF NOT EXISTS sdc_event_lab
 WITH replication = {
     'class': 'SimpleStrategy',
@@ -156,9 +156,9 @@ WITH replication = {
 };
 ```
 
-Production nhiều node/datacenter cần `NetworkTopologyStrategy`, RF, consistency, TLS, authentication và repair policy phù hợp. Không dùng mẫu RF=1 làm production template.
+Multi-node/datacenter production requires `NetworkTopologyStrategy`, appropriate RF, consistency, TLS, authentication, and repair policies. Do not use the RF=1 example as a production template.
 
-### 4.2. Bảng sự kiện theo thiết bị
+### 4.2. Events by Device Table
 
 ```sql
 CREATE TABLE IF NOT EXISTS sdc_event_lab.events_by_device_day (
@@ -182,18 +182,18 @@ CREATE TABLE IF NOT EXISTS sdc_event_lab.events_by_device_day (
 );
 ```
 
-Các lựa chọn chủ đích:
+Intentional choices:
 
-- `tenant_id` đứng trong partition key để chia tách phạm vi dữ liệu tenant.
-- `device_id` đứng trong partition key để đọc một thiết bị mà không quét thiết bị khác.
-- `event_day` (UTC) giới hạn quy mô partition và hỗ trợ retention theo bucket.
-- `event_at timestamp` là clustering chính theo **thời điểm sự kiện**.
-- `event_id uuid` giúp giữ **hai event trùng millisecond** dưới hai row.
-- `user_id`, `event_type`, `received_at`, `payload` là regular columns, không phải khóa của query theo device.
+- `tenant_id` is in the partition key to isolate tenant data scope.
+- `device_id` is in the partition key to read one device without scanning other devices.
+- `event_day` (UTC) bounds partition size and supports bucket-based retention.
+- `event_at timestamp` is the primary clustering column by **event occurrence time**.
+- `event_id uuid` preserves **two events sharing the same millisecond** as two distinct rows.
+- `user_id`, `event_type`, `received_at`, `payload` are regular columns, not keys for the device query.
 
-**Không nhầm `event_id` của PK với version/lần sửa**. Một event logic phải giữ ID ổn định qua retry, nếu không sẽ bị nhân bản.
+**Do not confuse `event_id` in the PK with a version/revision**. A logical event must keep a stable ID across retries, otherwise it will be duplicated.
 
-### 4.3. Bảng sự kiện theo người dùng
+### 4.3. Events by User Table
 
 ```sql
 CREATE TABLE IF NOT EXISTS sdc_event_lab.events_by_user_day (
@@ -217,17 +217,17 @@ CREATE TABLE IF NOT EXISTS sdc_event_lab.events_by_user_day (
 );
 ```
 
-Đây là **một read model riêng**, không phải Cassandra tự sắp lại bảng thiết bị theo `user_id`.
+This is **a separate read model**, not Cassandra automatically re-sorting the device table by `user_id`.
 
-Bảng này phù hợp query “**user U làm những gì trong ngày D**”. Nếu event **không gắn user** (ví dụ heartbeat tự động của thiết bị), ứng dụng **không tạo row** ở bảng theo user; không dùng một UUID giả cho “mọi user không xác định” vì nó có thể tạo partition rất nóng.
+This table suits the query “**what did user U do on day D**”. If an event is **not associated with a user** (for example, an automated device heartbeat), the application **does not create a row** in the user table; do not use a dummy UUID for “all unknown users” as it can create a very hot partition.
 
-### 4.4. Bảng feed toàn tenant theo giờ và shard
+### 4.4. Tenant-Wide Feed Table by Hour and Shard
 
-Một tenant lớn có thể có hàng chục nghìn device. Nếu đặt tất cả event của tenant vào một partition duy nhất, nó sẽ thành **hot/wide partition**. Ta tạo read model có:
+A large tenant may have tens of thousands of devices. Putting all events of a tenant into a single partition creates a **hot/wide partition**. We create a read model with:
 
-- Bucket theo **giờ nhận**: `ingest_hour`, chuẩn hóa UTC về đầu giờ.
-- Shard `0..7` cho mỗi tenant/giờ.
-- Sắp theo `received_at DESC`, vì feed tenant hỏi “vừa nhận”.
+- Bucketing by **ingest hour**: `ingest_hour`, normalized in UTC to the start of the hour.
+- Shard `0..7` per tenant/hour.
+- Ordered by `received_at DESC`, because the tenant feed asks “newly received”.
 
 ```sql
 CREATE TABLE IF NOT EXISTS sdc_event_lab.events_by_tenant_hour_shard (
@@ -252,13 +252,13 @@ CREATE TABLE IF NOT EXISTS sdc_event_lab.events_by_tenant_hour_shard (
 );
 ```
 
-**Vì sao `shard` là một phần partition key?** Nó phân tán write/read trên nhiều partition logic trong cùng tenant và cùng giờ. Khi tìm “50 event mới nhất của tenant”, phải **đọc những shard liên quan rồi merge kết quả** ở ứng dụng. Shard làm tăng chi phí đọc, nên **không chọn 8 một cách máy móc**; số shard phụ thuộc tải tenant và mục tiêu fan-out.
+**Why is `shard` part of the partition key?** It distributes writes and reads across multiple logical partitions within the same tenant and hour. When finding “the 50 latest events of a tenant”, the application must **read the relevant shards and merge the results**. Sharding increases read cost, so **do not pick 8 mechanically**; the shard count depends on tenant load and fan-out targets.
 
-**Không bảo đảm thứ tự tenant toàn cầu** chỉ bằng cách đặt `tenant_id` và `received_at` vào schema. CQL chỉ sắp xếp **trong mỗi partition**, còn 8 shard là 8 partition.
+**Global tenant ordering is not guaranteed** merely by placing `tenant_id` and `received_at` in the schema. CQL only orders **within each partition**, and 8 shards are 8 partitions.
 
-### 4.5. Bảng tra cứu event theo ID
+### 4.5. Event Lookup by ID Table
 
-Nếu một API nhận `tenantId` và `eventId` nhưng không biết thiết bị/ngày, cần read model tra cứu điểm:
+If an API receives `tenantId` and `eventId` without knowing the device or day, a point-lookup read model is needed:
 
 ```sql
 CREATE TABLE IF NOT EXISTS sdc_event_lab.events_by_id (
@@ -274,26 +274,26 @@ CREATE TABLE IF NOT EXISTS sdc_event_lab.events_by_id (
 );
 ```
 
-Cặp `(tenant_id, event_id)` là **composite partition key**, nên mỗi event ID của tenant trỏ tới một partition riêng. Đây là trade-off **nhiều partition nhỏ để point lookup**, không phải bảng để quét timeline.
+The pair `(tenant_id, event_id)` is a **composite partition key**, so each event ID of a tenant maps to its own partition. This is a trade-off of **many small partitions for point lookups**, not a table for scanning timelines.
 
-Nếu không cần Q6, **đừng tạo bảng này chỉ vì mọi event phải có một bảng “gốc”**. Cassandra không bắt buộc một bảng canonical cho mọi mô hình nghiệp vụ; quyết định phụ thuộc query thật và nhu cầu đối soát.
+If Q6 is not needed, **do not create this table just because every event feels like it needs a “canonical” table**. Cassandra does not mandate a canonical table for every business model; the decision depends on actual queries and reconciliation needs.
 
-### 4.6. Tổng hợp bốn khóa
+### 4.6. Summary of the Four Keys
 
-| Bảng | Partition key | Clustering keys | Trục thời gian |
+| Table | Partition Key | Clustering Keys | Time Axis |
 |---|---|---|---|
 | `events_by_device_day` | `(tenant_id, device_id, event_day)` | `event_at DESC, event_id ASC` | **Event time** |
 | `events_by_user_day` | `(tenant_id, user_id, event_day)` | `event_at DESC, event_id ASC` | **Event time** |
 | `events_by_tenant_hour_shard` | `(tenant_id, ingest_hour, shard)` | `received_at DESC, event_id ASC` | **Ingest time** |
-| `events_by_id` | `(tenant_id, event_id)` | Không có | Point lookup |
+| `events_by_id` | `(tenant_id, event_id)` | None | Point lookup |
 
-Đây là **bốn bảng cho bốn truy vấn**, không phải bốn cách viết cùng một CQL SELECT.
+These are **four tables for four queries**, not four ways to write the same CQL SELECT.
 
-## 5. Ghi dữ liệu lab vào nhiều read model
+## 5. Writing Lab Data Across Multiple Read Models
 
-### 5.1. Một sự kiện logic
+### 5.1. One Logical Event
 
-Giả sử có event:
+Suppose we have an event:
 
 ```text
 tenant_id   = 11111111-1111-4111-8111-111111111111
@@ -303,14 +303,14 @@ event_id    = aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
 event_type  = USER_ACTION
 event_at    = 2026-11-25T09:15:00.123Z
 received_at = 2026-11-25T09:15:01.200Z
-event_day   = 2026-11-25        (theo event_at)
-ingest_hour = 2026-11-25T09:00:00Z (theo received_at)
-shard       = 3                 (giá trị ví dụ đã xác định)
+event_day   = 2026-11-25        (from event_at)
+ingest_hour = 2026-11-25T09:00:00Z (from received_at)
+shard       = 3                 (example deterministic value)
 ```
 
-Đây là **một sự kiện**, không phải bốn sự kiện riêng. Nó được nhân bản sang những bảng có đường đọc tương ứng.
+This is **one event**, not four separate events. It is replicated to the tables that correspond to its read paths.
 
-### 5.2. INSERT vào bảng theo thiết bị
+### 5.2. INSERT into the Device Table
 
 ```sql
 INSERT INTO sdc_event_lab.events_by_device_day
@@ -329,7 +329,7 @@ VALUES (
 );
 ```
 
-### 5.3. INSERT vào bảng theo user
+### 5.3. INSERT into the User Table
 
 ```sql
 INSERT INTO sdc_event_lab.events_by_user_day
@@ -348,7 +348,7 @@ VALUES (
 );
 ```
 
-### 5.4. INSERT vào feed tenant
+### 5.4. INSERT into the Tenant Feed
 
 ```sql
 INSERT INTO sdc_event_lab.events_by_tenant_hour_shard
@@ -368,7 +368,7 @@ VALUES (
 );
 ```
 
-### 5.5. INSERT vào bảng point lookup
+### 5.5. INSERT into the Point Lookup Table
 
 ```sql
 INSERT INTO sdc_event_lab.events_by_id
@@ -386,9 +386,9 @@ VALUES (
 );
 ```
 
-Bốn INSERT riêng lẻ minh họa mô hình. **Chúng không có transaction SQL đa bảng**. Nếu thao tác thứ ba thất bại thì hai bảng đầu có thể đã được ghi. Mục 14 sẽ bàn về retry, logged batch nhỏ và reconciliation.
+Four separate INSERTs illustrate the model. **They do not have multi-table SQL transactions**. If the third operation fails, the first two tables may already have been written. Section 14 covers retries, small logged batches, and reconciliation.
 
-### 5.6. Thêm event thứ hai cùng mili-giây
+### 5.6. Adding a Second Event in the Same Millisecond
 
 ```sql
 INSERT INTO sdc_event_lab.events_by_device_day
@@ -407,13 +407,13 @@ VALUES (
 );
 ```
 
-Hai event có **cùng `event_at`** nhưng khác `event_id`, nên sẽ có **hai row**. Nếu primary key chỉ có `event_at`, mutation sau có thể ghi đè giá trị của row trước.
+Both events have the **same `event_at`** but different `event_id` values, so there will be **two rows**. If the primary key only had `event_at`, the later mutation would overwrite the previous row's values.
 
-Bài lab chỉ seed event thứ hai vào **bảng thiết bị** để kiểm tra timestamp collision. Trong pipeline production, nếu đó là event hợp lệ cho user/tenant, phải ghi đầy đủ những read model được yêu cầu và theo dõi độ lệch giữa chúng.
+The lab only seeds the second event into the **device table** to verify timestamp collision. In a production pipeline, if it is a valid event for user/tenant, all required read models must be written and divergence across them monitored.
 
-## 6. Mẫu Q1: những sự kiện mới nhất của một thiết bị
+## 6. Pattern Q1: Latest Events of a Device
 
-### 6.1. Một ngày, một partition
+### 6.1. One Day, One Partition
 
 ```sql
 SELECT event_at, event_id, event_type, received_at, payload
@@ -424,11 +424,11 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 LIMIT 50;
 ```
 
-Query đã biết **toàn bộ partition key**. Vì schema đặt `event_at DESC`, những event mới hơn **đứng trước trong một partition**. `LIMIT 50` giới hạn số row của query.
+The query knows the **entire partition key**. Because the schema specifies `event_at DESC`, newer events **appear first within the partition**. `LIMIT 50` caps the number of rows returned by the query.
 
-Không cần `ALLOW FILTERING`, không cần sort một List hàng triệu row trong Java, và không cần index `event_at` riêng.
+No `ALLOW FILTERING` is needed, no sorting of a million-row `List` in Java is needed, and no separate index on `event_at` is required.
 
-### 6.2. Chỉ đọc trong một khoảng thời gian
+### 6.2. Reading Within a Time Range
 
 ```sql
 SELECT event_at, event_id, event_type, payload
@@ -441,43 +441,43 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 LIMIT 100;
 ```
 
-Đây là **khoảng nửa mở `[from, to)`**: bao gồm mốc bắt đầu và loại mốc kết thúc. Nó thuận tiện khi ghép nhiều cửa sổ liên tiếp và tránh đếm trùng event nằm đúng biên.
+This is a **half-open interval `[from, to)`**: inclusive of the start bound and exclusive of the end bound. It is convenient when chaining consecutive windows and avoids double-counting events falling right on the boundary.
 
-Đối với CQL `timestamp`, điều kiện dùng **độ phân giải mili-giây**. Nếu Java nhận `Instant` có nanosecond, phải chuẩn hóa cách làm tròn/cắt và kiểm thử tại biên.
+For CQL `timestamp`, conditions use **millisecond resolution**. If Java receives an `Instant` with nanoseconds, normalize the rounding/truncation rule and test boundary behavior.
 
-### 6.3. Vì sao chỉ WHERE device_id là sai?
+### 6.3. Why Only WHERE device_id Is Wrong
 
 ```sql
--- Sai access pattern đối với bảng này:
+-- Wrong access pattern for this table:
 SELECT *
 FROM sdc_event_lab.events_by_device_day
 WHERE device_id = 22222222-2222-4222-8222-222222222222;
 ```
 
-Vì partition key là **`(tenant_id, device_id, event_day)`**. Cassandra cần đủ giá trị để định tuyến read; không được suy ra `device_id` toàn cầu là duy nhất nếu schema/authorization yêu cầu tenant.
+Because the partition key is **`(tenant_id, device_id, event_day)`**. Cassandra needs all components to route the read; `device_id` cannot be assumed globally unique when the schema/authorization requires tenant scoping.
 
-Nếu API muốn “mọi event của device trong 90 ngày”, ứng dụng phải **xác định 90 buckets**, và **giới hạn số ngày/partition** được phép đọc trong một request. Nếu workload thường xuyên cần timeline không giới hạn, cần xem xét read model khác hoặc cơ chế export riêng.
+If an API wants “all events of a device over 90 days”, the application must **resolve the 90 buckets**, and **cap the number of days/partitions** allowed in a single request. If the workload frequently needs unbounded timelines, consider a different read model or a dedicated export mechanism.
 
-### 6.4. Truy vấn 50 sự kiện mới nhất qua nhiều ngày
+### 6.4. Querying the 50 Latest Events Across Multiple Days
 
-Nếu ngày hiện tại chỉ có 5 row, mà API cần 50:
+If the current day only has 5 rows, while the API needs 50:
 
-1. Đọc partition **ngày hiện tại** với `LIMIT 50`.
-2. Nếu có ít hơn 50, đọc **ngày trước** với số lượng còn thiếu.
-3. Lặp đến khi có đủ hoặc chạm **giới hạn số ngày**, ví dụ tối đa 7 ngày.
-4. Ghép kết quả theo `event_at DESC, event_id ASC`, có tính đến late events và timezone UTC.
+1. Read the **current day** partition with `LIMIT 50`.
+2. If fewer than 50 rows are returned, read the **previous day** for the remaining count.
+3. Repeat until enough rows are collected or the **day limit** is reached, e.g., at most 7 days.
+4. Merge results by `event_at DESC, event_id ASC`, accounting for late events and UTC timezone.
 
-**Không** phát một truy vấn không `WHERE` để Cassandra tự “tìm 50 event toàn bảng”. Đó là quét dữ liệu rộng không kiểm soát.
+**Do not** issue a query without a `WHERE` clause to let Cassandra “find 50 events across the whole table”. That is an uncontrolled wide scan.
 
-### 6.5. Device timeline không đồng nghĩa trạng thái hiện tại
+### 6.5. Device Timeline Is Not Current State
 
-Một bảng event time-series phục vụ **lịch sử**. Nếu UI cần “trạng thái ONLINE/OFFLINE hiện tại”, có thể cần **bảng trạng thái hiện tại theo device ID** riêng (latest-state read model), thay vì mỗi lần đọc lại hàng nghìn event và suy ra trạng thái.
+An event time-series table serves **history**. If the UI needs the “current ONLINE/OFFLINE status”, a dedicated **current-state table by device ID** (latest-state read model) may be needed, rather than reading thousands of events every time and deriving the state.
 
-Cần bảo đảm state update tuân thủ ordering/clock chính sách phù hợp; một event đến muộn không nên tự động ghi đè state hiện tại nếu business yêu cầu monotonic state.
+Ensure state updates follow appropriate ordering/clock policies; a late-arriving event should not automatically overwrite the current state if business rules require monotonic state.
 
-## 7. Mẫu Q2: sự kiện theo người dùng trong tenant
+## 7. Pattern Q2: Events by User Within a Tenant
 
-### 7.1. Đọc activity timeline
+### 7.1. Reading the Activity Timeline
 
 ```sql
 SELECT event_at, event_id, device_id, event_type, payload
@@ -488,82 +488,82 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 LIMIT 30;
 ```
 
-Chỉ khác truy vấn theo device ở **bảng** và **partition key**. Đây là lý do ứng dụng ghi một event có user vào read model `events_by_user_day` ngay từ ingest (hoặc cập nhật bằng pipeline projection).
+This differs from the device query only in the **table** and **partition key**. That is why the application writes a user-associated event into the `events_by_user_day` read model at ingest time (or updates it via a projection pipeline).
 
-**Không** chạy:
+**Do not** run:
 
 ```sql
--- Không phù hợp schema events_by_device_day:
+-- Does not match the events_by_device_day schema:
 SELECT *
 FROM sdc_event_lab.events_by_device_day
 WHERE user_id = 33333333-3333-4333-8333-333333333333;
 ```
 
-`user_id` ở bảng thiết bị là regular column. Nó không đủ để truy vấn timeline user theo partition. `ALLOW FILTERING` có thể khiến Cassandra phải bỏ qua lượng dữ liệu rất lớn.
+`user_id` in the device table is a regular column. It is not sufficient to query a user timeline by partition. `ALLOW FILTERING` can force Cassandra to discard huge amounts of data.
 
-### 7.2. Một người dùng dùng nhiều thiết bị
+### 7.2. One User Using Multiple Devices
 
-Giả sử user U dùng device A và B cùng ngày. Vì bảng `events_by_user_day` dùng `(tenant_id, user_id, event_day)`, event của A và B thuộc **cùng partition user/ngày**, giúp UI đọc timeline của user không cần fan-out theo từng device.
+Suppose user U uses devices A and B on the same day. Because `events_by_user_day` uses `(tenant_id, user_id, event_day)`, events from both A and B belong to the **same user/day partition**, allowing the UI to read the user's timeline without fanning out across individual devices.
 
-Đổi lại:
+In return:
 
-- User có tải cực cao có thể tạo **hot partition**.
-- Lưu event theo user cần nhận diện chính xác user tại thời điểm sự kiện.
-- Event ẩn danh hoặc background device có thể không có user.
-- Nếu cần lọc riêng theo device **trong user timeline** với tải lớn, có thể cần một read model cụ thể hơn.
+- An extremely high-volume user can create a **hot partition**.
+- Storing events by user requires accurately identifying the user at event time.
+- Anonymous or background device events may not have a user.
+- If filtering specifically by device **within a user timeline** is needed at high load, a more specialized read model may be required.
 
-### 7.3. Multi-tenant identity
+### 7.3. Multi-Tenant Identity
 
-`user_id` có thể trùng giữa các tenant, nhất là khi user ID do hệ thống bên ngoài cung cấp. **Không dùng mỗi `user_id` để làm partition key** nếu dữ liệu cần phân tách theo tenant.
+`user_id` may collide across tenants, especially when user IDs come from external systems. **Do not use `user_id` alone as the partition key** if data must be isolated per tenant.
 
-Ví dụ:
+For example:
 
 ```text
 Tenant A, User U -> partition (A, U, 2026-11-25)
 Tenant B, User U -> partition (B, U, 2026-11-25)
 ```
 
-Sự khác nhau này nằm trong khóa và query. Nhưng đó mới là **phân tách logical bằng schema**. Ứng dụng vẫn phải kiểm tra quyền tenant trước khi chạy SELECT.
+This separation exists in the key and query. However, that is only **logical separation via schema**. The application must still verify tenant authorization before executing SELECT.
 
-### 7.4. Event không có userId
+### 7.4. Events Without a userId
 
-Ví dụ `DEVICE_HEARTBEAT` không có user hợp lệ:
+For example, `DEVICE_HEARTBEAT` without a valid user:
 
-- Vẫn ghi vào `events_by_device_day`.
-- Vẫn ghi vào `events_by_tenant_hour_shard` nếu tenant feed cần.
-- **Không ghi** vào `events_by_user_day`.
+- Still write to `events_by_device_day`.
+- Still write to `events_by_tenant_hour_shard` if the tenant feed requires it.
+- **Do not write** to `events_by_user_day`.
 
-Không tạo “user `00000000-...`” gom mọi event không có user vào một partition, vì nó có thể thành điểm nóng và khiến business semantics sai.
+Do not create a “user `00000000-...`” grouping all userless events into one partition, as it can become a hotspot and distort business semantics.
 
-### 7.5. Theo user trong khoảng nhiều ngày
+### 7.5. By User Across Multiple Days
 
-Với query `[2026-11-24T23:30Z, 2026-11-25T00:30Z)`, event thuộc **hai partitions** theo `event_day`:
+For a query over `[2026-11-24T23:30Z, 2026-11-25T00:30Z)`, events belong to **two partitions** by `event_day`:
 
 ```text
 (tenant_id, user_id, 2026-11-24)
 (tenant_id, user_id, 2026-11-25)
 ```
 
-Ứng dụng chạy hai CQL query theo ngày rồi merge. Một `ORDER BY event_at DESC` không tự sắp đồng thời dữ liệu của cả hai partition.
+The application executes two CQL queries by day and merges them. A single `ORDER BY event_at DESC` does not simultaneously sort data across both partitions.
 
-## 8. Mẫu Q3: feed hoạt động theo toàn tenant
+## 8. Pattern Q3: Tenant-Wide Activity Feed
 
-### 8.1. Vì sao chỉ partition theo tenant_id dễ nguy hiểm?
+### 8.1. Why Partitioning Only by tenant_id Is Risky
 
-Một thiết kế đơn giản:
+A naive design:
 
 ```sql
--- Anti-pattern cho tenant có lưu lượng lớn:
+-- Anti-pattern for high-traffic tenants:
 PRIMARY KEY ((tenant_id), received_at, event_id)
 ```
 
-tạo **một partition ngày càng lớn cho mỗi tenant**, dễ thành hot partition theo số lượt ghi. Retention dài, nhiều sự kiện và đọc phạm vi lớn sẽ gây áp lực disk, SSTable, compaction, coordinator và repair.
+creates **an ever-growing partition per tenant**, which easily becomes a write hot partition. Long retention, high event volume, and wide range reads will strain disk, SSTables, compaction, coordinators, and repair.
 
-Bucket theo thời gian hạn chế chiều rộng, còn **sharding** phân tán tải của cùng tenant trong một bucket. Hai kỹ thuật giải quyết hai khía cạnh khác nhau.
+Time bucketing bounds partition width, while **sharding** spreads load for the same tenant within a bucket. The two techniques solve different aspects of scale.
 
-### 8.2. Bucket theo ingest hour
+### 8.2. Bucketing by Ingest Hour
 
-Schema đã chọn:
+Chosen schema:
 
 ```sql
 PRIMARY KEY (
@@ -573,20 +573,20 @@ PRIMARY KEY (
 )
 ```
 
-`ingest_hour` được tính từ **`received_at`**, làm tròn **xuống đầu giờ UTC**.
+`ingest_hour` is derived from **`received_at`**, truncated **down to the start of the UTC hour**.
 
-Ví dụ:
+For example:
 
 ```text
 received_at = 2026-11-25T09:15:01.200Z
 ingest_hour = 2026-11-25T09:00:00.000Z
 ```
 
-Không tính `ingest_hour` từ `event_at`, vì một sự kiện xảy ra hôm qua nhưng vừa được tiếp nhận sáng nay phải xuất hiện trong **feed “vừa nhận” của giờ hiện tại**.
+Do not compute `ingest_hour` from `event_at`, because an event that occurred yesterday but was ingested this morning must appear in the **current hour's “newly received” feed**.
 
-### 8.3. Shard là một quy tắc ổn định, không phải số random mỗi retry
+### 8.3. Shard Is a Deterministic Rule, Not a Random Number per Retry
 
-Giả sử có 8 shard (`0..7`). Một hàm mapping ổn định:
+Suppose there are 8 shards (`0..7`). A deterministic mapping function:
 
 ```java
 import java.util.UUID;
@@ -596,7 +596,7 @@ public final class TenantShard {
     public static short forEvent(UUID eventId, int shardCount) {
         if (eventId == null || shardCount <= 0 ||
             shardCount > Short.MAX_VALUE) {
-            throw new IllegalArgumentException("Shard config khong hop le");
+            throw new IllegalArgumentException("Invalid shard config");
         }
         return (short) Math.floorMod(
             eventId.hashCode(), shardCount
@@ -605,11 +605,11 @@ public final class TenantShard {
 }
 ```
 
-`UUID.hashCode()` được dùng minh họa để chọn shard ổn định cho **cùng một UUID**; mức phân phối thực tế phải được đo. Trong production, có thể dùng hash ổn định có đặc tính phân phối tốt hơn, nhưng **đừng đổi shard algorithm/shardCount tùy tiện**: event cũ có thể nằm ở shard khác, và reader phải biết cả cấu hình lịch sử.
+`UUID.hashCode()` is used here for illustration to select a deterministic shard for **the same UUID**; actual distribution should be measured. In production, a stable hash with better distribution characteristics can be used, but **do not change the shard algorithm/shardCount arbitrarily**: older events may reside in different shards, and readers must know historical configurations.
 
-**Không chọn shard bằng `new Random().nextInt(8)` ở mỗi retry**. Khi đó một event logic có thể được ghi vào nhiều partition khác nhau, gây duplicate khó đối soát.
+**Do not choose a shard with `new Random().nextInt(8)` on each retry**. Doing so can write one logical event to multiple different partitions, causing hard-to-reconcile duplicates.
 
-### 8.4. Query một shard của một giờ
+### 8.4. Querying One Shard of One Hour
 
 ```sql
 SELECT received_at, event_id, device_id, user_id,
@@ -621,51 +621,51 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 LIMIT 50;
 ```
 
-Đây là **một partition**: tenant + giờ + shard. CQL trả row theo `received_at DESC, event_id ASC` trong partition.
+This targets **one partition**: tenant + hour + shard. CQL returns rows ordered by `received_at DESC, event_id ASC` within the partition.
 
-### 8.5. Feed toàn tenant phải đọc nhiều shard rồi merge
+### 8.5. Tenant-Wide Feed Must Read Multiple Shards and Merge
 
-Để trả **50 event mới nhất toàn tenant của giờ 09:00**, ví dụ có 8 shard:
+To return the **50 latest tenant-wide events for hour 09:00**, assuming 8 shards:
 
-1. Đọc **8 partition** tương ứng `shard = 0..7`, mỗi query có `LIMIT 50`.
-2. Mỗi partition trả kết quả đã sort theo `received_at DESC` với tie-break `event_id ASC`.
-3. Ứng dụng **k-way merge** các chuỗi kết quả và lấy 50 event đầu, có tie-breaker nhất quán.
-4. Nếu giờ hiện tại chưa đủ 50, tiếp tục giờ trước, với **giới hạn số giờ**.
-5. Áp dụng timeout và giới hạn concurrency, thay vì gửi vô hạn query cho mọi shard/giờ.
+1. Read the **8 partitions** for `shard = 0..7`, each query with `LIMIT 50`.
+2. Each partition returns results already sorted by `received_at DESC` with tie-break `event_id ASC`.
+3. The application performs a **k-way merge** on the streams and takes the top 50 events using a consistent tie-breaker.
+4. If the current hour has fewer than 50, continue to the previous hour, up to a **maximum hour limit**.
+5. Enforce timeouts and concurrency limits instead of firing unbounded queries for all shards/hours.
 
 ```mermaid
 flowchart TD
-    R["GET /tenants/T/events?limit=50"] --> H["Chọn giờ UTC cần đọc"]
+    R["GET /tenants/T/events?limit=50"] --> H["Select UTC hours to read"]
     H --> S0["Query shard 0"]
     H --> S1["Query shard 1"]
     H --> S2["Query shard 2"]
     H --> S7["... shard 7"]
-    S0 --> M["Merge theo received_at DESC, event_id ASC"]
+    S0 --> M["Merge by received_at DESC, event_id ASC"]
     S1 --> M
     S2 --> M
     S7 --> M
-    M --> L["Trả tối đa 50 row"]
-    L --> P{"Đã đủ 50?"}
-    P -->|"Không"| H2["Đọc giờ trước nếu còn trong giới hạn"]
-    P -->|"Có"| Done["Hoàn thành"]
+    M --> L["Return up to 50 rows"]
+    L --> P{"Reached 50?"}
+    P -->|"No"| H2["Read previous hour if within limit"]
+    P -->|"Yes"| Done["Done"]
 ```
 
-**Lưu ý về ordering:** nếu tự merge/paginate ở Java, comparator cho `UUID` phải phù hợp với thứ tự được định nghĩa trong CQL, không mặc định rằng `java.util.UUID.compareTo` luôn đồng nhất với comparator của Cassandra cho mọi kiểu UUID. Với màn hình không cần thứ tự vật lý của event trùng millisecond, có thể định nghĩa một tie-breaker thống nhất trong API và thực hiện merge đúng theo contract đó.
+**Ordering note:** when merging/paginating in Java, the comparator for `UUID` must match the ordering defined in CQL—do not assume `java.util.UUID.compareTo` always matches Cassandra's comparator for every UUID type. For screens that do not depend on the physical tie-break order of same-millisecond events, define a consistent tie-breaker in the API and merge strictly according to that contract.
 
-### 8.6. Khi nào không nên shard?
+### 8.6. When Should You Not Shard?
 
-Nếu tenant chỉ có vài chục event/giờ, tám shard có thể tăng từ **1 lên 8 query** cho một feed mà chẳng giảm được tải đáng kể. Khi đó một partition theo `(tenant_id, ingest_hour)` có thể đơn giản hơn.
+If a tenant only has a few dozen events per hour, eight shards can increase a feed read from **1 to 8 queries** without meaningfully reducing load. In that case, a single partition by `(tenant_id, ingest_hour)` can be simpler.
 
-Nếu một tenant có hàng trăm nghìn event/phút, một giờ × tám shard có thể vẫn quá rộng/hot. Hãy cân nhắc bucket ngắn hơn hoặc nhiều shard hơn, nhưng phải dựa trên **mức ghi, row size, p95/p99 và chi phí đọc**.
+If a tenant has hundreds of thousands of events per minute, one hour × eight shards may still be too wide/hot. Consider shorter buckets or more shards, based on **write rate, row size, p95/p99, and read cost**.
 
-**Trade-off quan trọng:** càng nhiều shard, write càng phân tán; read feed toàn tenant càng phải fan-out và merge nhiều.
+**Key trade-off:** more shards spread writes further, but tenant-wide feed reads must fan out and merge across more partitions.
 
-### 8.7. Query theo event type ở tenant là một access pattern khác
+### 8.7. Querying by Event Type at the Tenant Level Is a Different Access Pattern
 
-Câu:
+This query:
 
 ```sql
--- event_type là regular column, không phải key của table này:
+-- event_type is a regular column, not a key of this table:
 SELECT *
 FROM sdc_event_lab.events_by_tenant_hour_shard
 WHERE tenant_id = ?
@@ -673,9 +673,9 @@ WHERE tenant_id = ?
 ORDER BY received_at DESC;
 ```
 
-không phải query được bảng hiện tại hỗ trợ hiệu quả; còn thiếu `ingest_hour` và `shard`.
+is not efficiently supported by the current table; `ingest_hour` and `shard` are also missing.
 
-Nếu `event_type` là filter thường xuyên của dashboard, có thể cân nhắc bảng riêng như:
+If `event_type` is a frequent dashboard filter, consider a dedicated table such as:
 
 ```sql
 CREATE TABLE IF NOT EXISTS sdc_event_lab.alerts_by_tenant_hour_shard (
@@ -697,9 +697,9 @@ CREATE TABLE IF NOT EXISTS sdc_event_lab.alerts_by_tenant_hour_shard (
 );
 ```
 
-Tác vụ ghi **chỉ đưa những event thực sự là ALERT** vào bảng này. Đây là **read model riêng có lọc trước lúc ghi**, không phải Cassandra tự “biến mọi regular column thành index”. Nếu cần tất cả loại event chọn động, phân tích SAI/secondary index hoặc một bảng theo `(tenant_id, event_type, bucket, shard)` với read fan-out phù hợp.
+The write path **only inserts events that are actually ALERTs** into this table. This is a **dedicated read model pre-filtered at write time**, not Cassandra automatically “turning every regular column into an index”. If all event types need to be dynamically selectable, evaluate SAI/secondary indexes or a table keyed by `(tenant_id, event_type, bucket, shard)` with appropriate read fan-out.
 
-## 9. Mẫu Q4: tra cứu một event theo tenant và ID
+## 9. Pattern Q4: Looking Up One Event by Tenant and ID
 
 ```sql
 SELECT event_id, device_id, user_id, event_at,
@@ -709,19 +709,19 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
   AND event_id = aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa;
 ```
 
-Với `PRIMARY KEY ((tenant_id, event_id))`, đây là point lookup đúng khóa.
+With `PRIMARY KEY ((tenant_id, event_id))`, this is a properly keyed point lookup.
 
-Không dùng `WHERE event_id = ...` rồi giả định tenant được Cassandra tự suy ra. Nếu ID là UUID toàn cục, schema vẫn quy định **tenant_id phải có** trong composite partition key.
+Do not use `WHERE event_id = ...` assuming Cassandra will infer the tenant automatically. Even if IDs are globally unique UUIDs, the schema mandates that **`tenant_id` must be present** in the composite partition key.
 
-Lợi ích phụ: API nhận `eventId` có thể tải từ bảng điểm, tìm metadata `device_id`/`event_at`, rồi khi cần kiểm tra/projection sang bảng timeline sẽ biết đủ khóa. Nhưng hai read model có thể **tạm thời không đồng bộ** nếu pipeline ghi một bảng trước bảng kia.
+Side benefit: an API receiving `eventId` can load metadata (`device_id`/`event_at`) from the point table and then know the full keys when inspecting or projecting to timeline tables. However, two read models may be **temporarily out of sync** if the pipeline writes one table before the other.
 
-## 10. Chuẩn hóa mốc thời gian và khóa trước khi ghi
+## 10. Normalizing Timestamps and Keys Before Writing
 
-### 10.1. Dùng UTC và millisecond
+### 10.1. Use UTC and Milliseconds
 
-CQL `timestamp` biểu diễn **millisecond từ Unix epoch**. Java `Instant` có thể mang nanosecond; khi lưu vào Cassandra, độ phân giải cao hơn millisecond không được bảo toàn.
+CQL `timestamp` represents **milliseconds since the Unix epoch**. Java `Instant` can carry nanoseconds; when stored in Cassandra, precision finer than milliseconds is not preserved.
 
-Vì vậy, chuẩn hóa khi tạo khóa:
+Therefore, normalize when constructing keys:
 
 ```java
 import java.time.Instant;
@@ -733,7 +733,7 @@ public final class TimeBuckets {
 
     public static Instant cqlTimestamp(Instant value) {
         if (value == null) {
-            throw new IllegalArgumentException("Instant bat buoc");
+            throw new IllegalArgumentException("Instant is required");
         }
         return value.truncatedTo(ChronoUnit.MILLIS);
     }
@@ -753,34 +753,34 @@ public final class TimeBuckets {
 }
 ```
 
-**Ranh giới quan trọng:** `event_day` luôn lấy từ `event_at`; `ingest_hour` lấy từ `received_at`. Không dùng timezone hệ điều hành/`LocalDate.now()` tùy tiện vì có thể tạo bucket sai khi qua nửa đêm UTC.
+**Critical boundary:** `event_day` is always derived from `event_at`; `ingest_hour` is derived from `received_at`. Do not arbitrarily use the OS timezone/`LocalDate.now()`, as it can produce wrong buckets across UTC midnight.
 
-### 10.2. Event ID phải ổn định khi retry
+### 10.2. Event ID Must Be Stable Across Retries
 
-Cassandra xem các row có **cùng tất cả thành phần primary key** là cùng row. Nếu retry tạo `UUID.randomUUID()` mới, một event logic trở thành hai row trong tất cả bảng timeline.
+Cassandra treats rows with the **same full primary key components** as the same row. If a retry generates a new `UUID.randomUUID()`, one logical event becomes two rows across all timeline tables.
 
-Quy tắc:
+Rules:
 
-- Nếu nguồn đã có event ID unique, **giữ nguyên ID**.
-- Nếu cần cấp ID, cấp **một lần** trước khi persist và lưu trong message/command khi retry.
-- Không tự tạo ID mới trong mỗi attempt của retry operator.
-- Với create-only semantics mạnh, cân nhắc CAS/`IF NOT EXISTS` tại nguồn idempotency; không trông chờ UUID ngẫu nhiên tự deduplicate.
+- If the source already provides a unique event ID, **preserve that ID**.
+- If an ID must be generated, generate it **once** before persisting and carry it in the message/command during retries.
+- Never generate a new ID inside each attempt of a retry operator.
+- For strict create-only semantics, consider CAS/`IF NOT EXISTS` at the idempotency source; do not rely on random UUIDs to deduplicate on their own.
 
-### 10.3. Late arrival là dữ liệu bình thường
+### 10.3. Late Arrival Is Normal Data
 
-Một sự kiện từ thiết bị xảy ra `2026-11-24T23:58Z` nhưng chỉ được nhận `2026-11-25T09:00Z`:
+A device event that occurred at `2026-11-24T23:58Z` but is only received at `2026-11-25T09:00Z`:
 
 ```text
-events_by_device_day   -> event_day = 2026-11-24
-events_by_user_day     -> event_day = 2026-11-24 (nếu có user)
+events_by_device_day        -> event_day = 2026-11-24
+events_by_user_day          -> event_day = 2026-11-24 (if user present)
 events_by_tenant_hour_shard -> ingest_hour = 2026-11-25T09:00Z
 ```
 
-Không “sửa” event_at thành giờ nhận chỉ để nó xuất hiện ở trang mới nhất của device timeline, vì như vậy làm sai semantic event time. Nếu UI cần cả hai thứ tự, giữ **hai read model hoặc hai trục dữ liệu** như trên.
+Do not “rewrite” `event_at` to the ingest time just to make it show up on the latest page of the device timeline, as doing so corrupts event-time semantics. If the UI needs both orders, keep **two read models or two time axes** as shown above.
 
-## 11. Spring Data Cassandra: ánh xạ bảng theo device
+## 11. Spring Data Cassandra: Mapping the Device Table
 
-### 11.1. Composite key `EventDeviceKey`
+### 11.1. Composite Key `EventDeviceKey`
 
 ```java
 import java.io.Serializable;
@@ -880,12 +880,12 @@ public class EventDeviceKey implements Serializable {
 }
 ```
 
-Với key này:
+With this key:
 
-- `tenant_id`/`device_id`/`event_day` là **ba phần của composite partition key**.
-- `event_at`/`event_id` là **clustering columns**.
-- `Ordering.DESCENDING/ASCENDING` phải tương thích **schema CQL thực**; annotation không tự làm migration primary key production.
-- `Instant` được lưu về **millisecond** khi map CQL timestamp. Chuẩn hóa trước khi tạo key để tránh so sánh Java object sai sau readback.
+- `tenant_id`/`device_id`/`event_day` are the **three parts of the composite partition key**.
+- `event_at`/`event_id` are **clustering columns**.
+- `Ordering.DESCENDING/ASCENDING` must match the **actual CQL schema**; annotations do not migrate production primary keys automatically.
+- `Instant` is stored at **millisecond** precision when mapped to a CQL timestamp. Normalize before creating the key to avoid mismatches in Java object comparisons after readback.
 
 ### 11.2. Entity `EventByDevice`
 
@@ -948,9 +948,9 @@ public class EventByDevice {
 }
 ```
 
-Entity này được map **đúng bảng theo device**. Để dùng `CassandraTemplate.insert` cho bảng user/tenant, cần các entity/key class riêng hoặc dùng **prepared CQL**. Không đổi tên `@Table` runtime một cách tùy tiện để tái sử dụng object cho tất cả bảng.
+This entity is mapped **specifically to the device table**. To use `CassandraTemplate.insert` for user/tenant tables, separate entity/key classes or **prepared CQL** are required. Do not arbitrarily override `@Table` names at runtime to reuse one object across all tables.
 
-### 11.3. Tạo entity với eventDay chính xác
+### 11.3. Building the Entity with Accurate eventDay
 
 ```java
 public EventByDevice forDevice(EventCommand command) {
@@ -977,11 +977,11 @@ public EventByDevice forDevice(EventCommand command) {
 }
 ```
 
-`EventCommand` ở ví dụ là DTO đầu vào được khai báo ở mục 13. Đây là **fragment** đặt trong service/factory. Không tạo `eventId` trong method chuyển entity nếu command đã mang stable ID — làm vậy sẽ phá idempotency.
+`EventCommand` in the example is the input DTO declared in Section 13. This is a **fragment** placed inside a service/factory. Do not generate `eventId` inside the entity conversion method if the command already carries a stable ID—doing so breaks idempotency.
 
-## 12. Repository và CassandraTemplate đọc timeline device
+## 12. Repository and CassandraTemplate for Reading Device Timelines
 
-### 12.1. Repository với @Query
+### 12.1. Repository with @Query
 
 ```java
 import java.time.Instant;
@@ -1016,11 +1016,11 @@ public interface EventByDeviceRepository
 }
 ```
 
-Đây là CQL **có bind markers** theo thứ tự, không ghép raw input vào query text. Tên table không kèm keyspace vì giả định Spring đã kết nối **`sdc_event_lab`** làm default keyspace.
+This is CQL **with positional bind markers**, without concatenating raw input into query text. The table name omits the keyspace assuming Spring is connected to **`sdc_event_lab`** as its default keyspace.
 
-Khi `findInWindow(...)` trả `List`, ứng dụng nên validate `limit` nhỏ và có upper bound, ví dụ `1..100`. Không gọi một query không `LIMIT` rồi materialize toàn bộ partition trong heap.
+When `findInWindow(...)` returns a `List`, the application should validate that `limit` is small and has an upper bound, such as `1..100`. Never issue an unbounded query without `LIMIT` and materialize an entire partition in the heap.
 
-### 12.2. Đọc bằng CassandraTemplate và Criteria
+### 12.2. Reading with CassandraTemplate and Criteria
 
 ```java
 import java.time.Instant;
@@ -1050,7 +1050,7 @@ public class EventDeviceReader {
     ) {
         if (!from.isBefore(to) || limit < 1 || limit > 100) {
             throw new IllegalArgumentException(
-                "Range/limit khong hop le"
+                "Invalid range or limit"
             );
         }
 
@@ -1067,24 +1067,24 @@ public class EventDeviceReader {
 }
 ```
 
-`Query.query(Criteria...)`, `gte(...)`/`lt(...)` và `limit(...)` là APIs của Spring Data Cassandra 4.5. **Hãy giữ kết quả của `limit(...)`** vì Query settings có semantics tạo Query mới. Đừng bỏ giá trị trả về rồi kỳ vọng limit tự được áp dụng.
+`Query.query(Criteria...)`, `gte(...)`/`lt(...)`, and `limit(...)` are Spring Data Cassandra 4.5 APIs. **Always capture the return value of `limit(...)`** because `Query` settings follow immutable builder semantics that return a new `Query`. Do not discard the return value and expect the limit to apply.
 
-### 12.3. Không sort tùy ý bằng Pageable
+### 12.3. Do Not Sort Arbitrarily with Pageable
 
-Với Cassandra, `Sort.by("eventType")` không làm server sort mọi sự kiện theo `event_type` nếu cột này không nằm trong clustering order. Chỉ dùng những thứ tự hợp lệ với schema, hoặc thiết kế read model theo tiêu chí mới.
+In Cassandra, `Sort.by("eventType")` does not make the server sort all events by `event_type` if that column is not part of the clustering order. Only use orderings valid for the schema, or design a read model for the new criteria.
 
-Trong bảng này, query mặc định đã trả `event_at DESC, event_id ASC`. `Sort`/`ORDER BY` tùy ý có thể gây lỗi CQL và/hoặc khiến code hiểu sai kết quả.
+In this table, queries already return `event_at DESC, event_id ASC` by default. Arbitrary `Sort`/`ORDER BY` clauses can cause CQL errors and/or cause code to misinterpret results.
 
-### 12.4. Repository khác CqlTemplate ở đâu?
+### 12.4. How Does Repository Differ from CqlTemplate?
 
-- Repository: nhận `EventByDevice` và tự map composite primary key.
-- `CassandraTemplate`: chọn query bằng `Criteria` nhưng vẫn dùng entity mapping.
-- `CqlTemplate`/driver: tự viết CQL, map `Row`/DTO và quản lý prepared statements.
-- Cả ba đều chạy trên **cùng Cassandra storage**; abstraction **không làm biến mất** chi phí quét nhiều partition, count, tombstone hoặc paging.
+- Repository: accepts `EventByDevice` and maps the composite primary key automatically.
+- `CassandraTemplate`: builds queries using `Criteria` while still using entity mapping.
+- `CqlTemplate`/driver: writes raw CQL, maps `Row`/DTOs manually, and manages prepared statements.
+- All three run on **the same Cassandra storage**; abstractions **do not eliminate** the cost of multi-partition scans, counts, tombstones, or paging.
 
-## 13. Luồng ingest: một event logic, nhiều bảng
+## 13. Ingest Flow: One Logical Event, Multiple Tables
 
-### 13.1. DTO đầu vào
+### 13.1. Input DTO
 
 ```java
 import java.time.Instant;
@@ -1102,15 +1102,15 @@ public record EventCommand(
 ) {}
 ```
 
-**Điều kiện dữ liệu:**
+**Data constraints:**
 
-- `tenantId`, `deviceId`, `eventId`, `eventType`, `eventAt`, `receivedAt` bắt buộc.
-- `userId` có thể **null**, khi event không thuộc một người dùng cụ thể.
-- `eventId` phải là **ID ổn định cho event logic**, có thể đến từ upstream.
-- `eventAt` có thể đến từ device, nên cần validate timestamp quá xa quá khứ/tương lai.
-- `receivedAt` nên được đặt theo clock ingestion đã kiểm soát, không tin hoàn toàn từ raw payload của client.
+- `tenantId`, `deviceId`, `eventId`, `eventType`, `eventAt`, `receivedAt` are required.
+- `userId` may be **null** when the event does not belong to a specific user.
+- `eventId` must be a **stable ID for the logical event**, possibly supplied by upstream.
+- `eventAt` may originate from a device, so timestamps too far in the past/future should be validated.
+- `receivedAt` should be set using a controlled ingestion clock, rather than fully trusting a client's raw payload.
 
-### 13.2. Sơ đồ fan-out ghi
+### 13.2. Write Fan-Out Diagram
 
 ```mermaid
 sequenceDiagram
@@ -1123,19 +1123,19 @@ sequenceDiagram
     API->>V: EventCommand
     V->>V: UTC normalize, shard, stable ID
     V->>D: INSERT by device/day
-    opt userId có giá trị
+    opt userId is present
         V->>U: INSERT by user/day
     end
     V->>T: INSERT by tenant/hour/shard
     V->>I: INSERT by tenant/eventId
-    Note over V,I: Các bảng độc lập về partition/read visibility
+    Note over V,I: Tables have independent partitions and read visibility
 ```
 
-Ghi nhiều bảng là **denormalization có chủ đích**, nhưng phải có chính sách retry/partial failure; không coi bốn lời gọi `INSERT` là transaction SQL.
+Writing to multiple tables is **intentional denormalization**, but requires a retry/partial-failure policy; do not treat four `INSERT` calls as an SQL transaction.
 
-### 13.3. Prepared INSERT vào tenant feed
+### 13.3. Prepared INSERT into the Tenant Feed
 
-Ví dụ code dùng Java driver để ghi read model tenant:
+Example code using the Java driver to write to the tenant read model:
 
 ```java
 import java.time.Instant;
@@ -1187,9 +1187,9 @@ public final class TenantFeedWriter {
 }
 ```
 
-**Lưu ý về cột tùy chọn:** nếu `userId` null, driver bind `null` cho regular column có semantics CQL riêng (có thể tạo tombstone ở một số đường ghi). Trong pipeline lớn, cân nhắc **UNSET** hoặc mutation bỏ cột không có giá trị, theo API driver và quy tắc schema, để không tạo tombstone không cần thiết. Việc bỏ `events_by_user_day` cho event không có user là bắt buộc về business, không đồng nghĩa mọi bảng còn lại phải loại bỏ cột user.
+**Note on optional columns:** if `userId` is null, binding `null` in the driver for a regular column has specific CQL semantics (it can create tombstones on some write paths). In high-volume pipelines, consider **UNSET** or a mutation omitting null columns, according to driver APIs and schema rules, to avoid unnecessary tombstones. Skipping `events_by_user_day` for userless events is required by business logic, though it does not mean every remaining table must drop the user column.
 
-### 13.4. Ghi bảng theo device bằng Spring Data
+### 13.4. Writing the Device Table with Spring Data
 
 ```java
 import org.springframework.data.cassandra.core.CassandraTemplate;
@@ -1225,30 +1225,30 @@ public final class DeviceEventWriter {
 }
 ```
 
-Đây là **một write** vào bảng theo device. Nếu gọi thêm writer theo user/tenant, mỗi lệnh có thể đã được áp dụng trước khi lệnh sau thất bại. `template.insert(...)` không tự phối hợp nhiều bảng thành transaction.
+This is **one write** into the device table. If additional writers for user/tenant are invoked, earlier commands may already be applied before a later command fails. `template.insert(...)` does not coordinate multiple tables into a transaction.
 
-### 13.5. Nếu user không tồn tại
+### 13.5. If User Is Absent
 
-Một ingest pipeline phải kiểm tra:
+An ingest pipeline must check:
 
 ```text
 if command.userId != null:
-    ghi events_by_user_day
+    write events_by_user_day
 else:
-    bỏ qua user projection
+    skip user projection
 
-luôn ghi device projection nếu device hợp lệ
-ghi tenant feed theo ingest hour/shard
-ghi point-lookup projection nếu API cần
+always write device projection if device is valid
+write tenant feed by ingest hour/shard
+write point-lookup projection if API needs it
 ```
 
-Đây là pseudocode. Không sinh user ID giả chỉ để “bảng theo user luôn có row”; nó vừa sai nghĩa vừa có nguy cơ hot partition.
+This is pseudocode. Do not invent a dummy user ID just so “the user table always has a row”; it is both semantically wrong and risks creating a hot partition.
 
-## 14. Tính nhất quán giữa các read model
+## 14. Consistency Across Read Models
 
-### 14.1. Một event, nhiều partition
+### 14.1. One Event, Multiple Partitions
 
-Ngay cả khi cả bốn bảng cùng lưu một event, đó là **nhiều table-partition**:
+Even when all four tables store the same event, they span **multiple table-partitions**:
 
 ```text
 Device table:  (T, D, event_day)
@@ -1257,58 +1257,58 @@ Tenant table:  (T, ingest_hour, shard)
 ID table:      (T, event_id)
 ```
 
-Vì vậy, người đọc có thể thấy event trong timeline device trước khi thấy nó trong feed tenant nếu ingestion thực hiện các writes riêng.
+Therefore, a reader may see the event in the device timeline before seeing it in the tenant feed if ingestion performs separate writes.
 
-### 14.2. LOGGED batch nhỏ có thể giúp eventual completion, không isolation đa bảng
+### 14.2. Small LOGGED Batches Can Help Eventual Completion, Not Multi-Table Isolation
 
-Khi thực sự cần **một nhóm ít mutation** liên quan cùng được hoàn tất, Cassandra **LOGGED batch** có batchlog để hỗ trợ eventual completion khi có sự cố. Tuy nhiên:
+When you genuinely need a **small group of related mutations** to complete together, a Cassandra **LOGGED batch** uses a batchlog to aid eventual completion upon failure. However:
 
-- **Không có snapshot isolation xuyên nhiều partition**.
-- Reader có thể tạm thấy bảng device mới mà bảng user cũ.
-- Batch lớn trải nhiều partition là anti-pattern, không phải bulk import accelerator.
-- Timeout không chứng minh batch chưa được áp dụng.
-- Không có transaction SQL đồng thời với Kafka, HTTP service hay payment.
+- **There is no snapshot isolation across multiple partitions**.
+- Readers may temporarily see the new device table while the user table still shows old state.
+- Large batches spanning many partitions are an anti-pattern, not a bulk import accelerator.
+- A timeout does not prove the batch was not applied.
+- There is no SQL transaction spanning Kafka, HTTP services, or payment systems.
 
-Nếu pipeline chấp nhận eventual consistency, một lựa chọn khác là **writes idempotent + retry + reconciliation**. Hãy chọn dựa trên SLA/invariant, không chỉ vì “muốn ít lượt gọi hơn”.
+If the pipeline tolerates eventual consistency, another option is **idempotent writes + retries + reconciliation**. Choose based on SLAs/invariants, not merely to “make fewer network calls”.
 
-### 14.3. Đối soát bằng event ID
+### 14.3. Reconciling by Event ID
 
-Mỗi projection đều lưu **`event_id` ổn định**, giúp hệ thống:
+Every projection stores the **stable `event_id`**, allowing the system to:
 
-1. Nhận diện một event từ upstream.
-2. Kiểm tra event có mặt trong từng read model không.
-3. Retry chính những projection còn thiếu.
-4. Tránh tự nhân bản event khi request được gửi lại.
-5. Giải quyết xóa/retention theo các bảng mà không dựa vào join.
+1. Identify a single event from upstream.
+2. Check whether the event is present in each read model.
+3. Retry only the missing projections.
+4. Avoid duplicating the event when a request is re-sent.
+5. Handle deletion/retention across tables without relying on joins.
 
-**Không dùng `COUNT(*)` toàn bảng để “đối soát mỗi phút”**. Với dữ liệu lớn, cần pipeline/checkpoint, sampling, event log hoặc reconciliation theo batch/time bucket.
+**Do not run full-table `COUNT(*)` to “reconcile every minute”**. At scale, use pipelines/checkpoints, sampling, event logs, or batch/time-bucket reconciliation.
 
-### 14.4. Cập nhật và xóa phải đi qua mọi view liên quan
+### 14.4. Updates and Deletes Must Touch All Relevant Views
 
-Một event đã bị xóa theo chính sách privacy/retention mà vẫn còn trong `events_by_user_day` là lỗi hệ thống. Cần:
+An event deleted under privacy/retention rules that still remains in `events_by_user_day` is a system bug. You must:
 
-- Lưu đủ khóa hoặc metadata để xóa **từng projection**.
-- Định nghĩa quyền và thời gian retention theo bảng.
-- Bảo vệ đồng bộ giữa các pipeline ingest/delete.
-- Giám sát lỗi projection và queue backlog.
-- Biết rằng `DELETE`/TTL tạo tombstone; bytes được thu hồi bởi compaction khi an toàn, không biến mất ngay.
+- Retain enough keys or metadata to delete from **each projection**.
+- Define permissions and retention periods per table.
+- Guard against races between ingest and delete pipelines.
+- Monitor projection errors and queue backlogs.
+- Remember that `DELETE`/TTL creates tombstones; bytes are reclaimed by compaction when safe, not immediately.
 
-## 15. Paging: một partition khác nhiều bucket hoặc shard
+## 15. Paging: One Partition vs. Multiple Buckets or Shards
 
-### 15.1. `LIMIT` khác page size
+### 15.1. `LIMIT` Differs from Page Size
 
-| Cơ chế | Ý nghĩa | Có tự chặn đọc toàn bộ không? |
+| Mechanism | Meaning | Automatically stops reading the rest? |
 |---|---|---|
-| CQL `LIMIT 50` | Giới hạn tối đa số row của **query đó** | Có, theo query |
-| Driver `setPageSize(50)` | Số row mục tiêu trong **một page** | Không, query có thể còn page sau |
-| Spring `CassandraPageRequest.first(50)` | Phân trang tiến về phía trước theo paging state | Không tự tạo snapshot dài hạn |
-| Query tiếp theo sang ngày/shard khác | Đọc **partition khác** | Phải merge và điều tiết riêng |
+| CQL `LIMIT 50` | Maximum number of rows for **that query** | Yes, per query |
+| Driver `setPageSize(50)` | Target number of rows per **single page** | No, the query may have subsequent pages |
+| Spring `CassandraPageRequest.first(50)` | Forward-only pagination using paging state | Does not create a long-lived snapshot |
+| Next query to another day/shard | Reads a **different partition** | Must merge and throttle separately |
 
-Một query đơn theo **device/day** dễ page hơn feed tenant cần **nhiều shard**. Cursor duy nhất của Cassandra áp dụng cho **một query cụ thể**, không phải tự động cho tám query khác nhau.
+A single query by **device/day** is easier to page than a tenant feed requiring **multiple shards**. A single Cassandra cursor applies to **one specific query**, not automatically across eight different queries.
 
-### 15.2. Spring Data CassandraPageRequest và Slice
+### 15.2. Spring Data CassandraPageRequest and Slice
 
-Ví dụ phương thức repository dùng paging thay vì tự giới hạn bằng `LIMIT`:
+Example repository method using paging instead of hardcoding `LIMIT`:
 
 ```java
 import java.time.LocalDate;
@@ -1356,39 +1356,39 @@ if (slice.hasNext()) {
 }
 ```
 
-`CassandraPageRequest` hỗ trợ **forward-only** pagination; không giả định có thể nhảy thẳng tới page 100 như SQL `OFFSET 2500`. `Slice` hữu ích vì không cần đếm toàn bộ số row, còn `Page` với total-count thường tốn kém trong Cassandra.
+`CassandraPageRequest` supports **forward-only** pagination; do not assume you can jump straight to page 100 like SQL `OFFSET 2500`. `Slice` is useful because it avoids counting total rows, whereas `Page` with total counts is usually expensive in Cassandra.
 
-### 15.3. Cursor qua nhiều ngày
+### 15.3. Cursor Across Multiple Days
 
-Nếu trả 25 event mới nhất của device từ nhiều day buckets, cursor nghiệp vụ cần biết:
+If returning the 25 latest events of a device across multiple day buckets, the business cursor needs to know:
 
 - `tenantId`, `deviceId`.
-- **`event_day` đang đọc**.
-- Paging state của query partition hiện tại hoặc **đủ clustering keys** để tiếp theo.
-- Giới hạn thời gian hoặc số ngày còn được quét.
-- Thông tin version của query/cấu hình nếu API có nhiều loại filter.
+- **The `event_day` currently being read**.
+- Paging state of the current partition query or **enough clustering keys** to resume.
+- Remaining time range or day scan budget.
+- Query/configuration version info if the API supports multiple filter types.
 
-Nếu dùng `event_at` làm cursor nhưng bỏ `event_id`, những event trùng millisecond có thể bị bỏ sót ở trang tiếp theo.
+If `event_at` is used as a cursor without `event_id`, same-millisecond events can be skipped on the next page.
 
-**Paging state không phải snapshot transaction**: late event, TTL, delete hoặc retry có thể làm dữ liệu các trang thay đổi.
+**Paging state is not a transactional snapshot**: late events, TTL expirations, deletes, or retries can shift results across pages.
 
-### 15.4. Cursor toàn tenant nhiều shard
+### 15.4. Multi-Shard Tenant-Wide Cursor
 
-Với 8 shard, một opaque cursor có thể cần **8 vị trí tiếp tục** cho giờ hiện tại, cộng vị trí giờ, tham số filter và chính sách k-way merge. Không thể gửi một Cassandra paging state của shard 3 rồi coi đó là vị trí tổng hợp của shard 0..7.
+With 8 shards, an opaque cursor may require **8 continuation positions** for the current hour, plus the hour position, filter parameters, and k-way merge state. You cannot send a single Cassandra paging state from shard 3 and treat it as the combined position of shards 0..7.
 
-Một thuật toán an toàn phải định nghĩa:
+A safe algorithm must define:
 
-1. Comparator thống nhất toàn feed.
-2. State của từng shard và các row chưa tiêu thụ.
-3. Cách chuyển sang giờ trước.
-4. Giới hạn số shard/giờ/page.
-5. Cách xử lý insert muộn và deduplication.
+1. A consistent feed-wide comparator.
+2. Per-shard state and unconsumed rows.
+3. How to transition to the previous hour.
+4. Limits on shards/hours/pages.
+5. How to handle late inserts and deduplication.
 
-Đó là một **thiết kế pagination ứng dụng**, không phải phần được Spring Data tự làm chỉ bằng `Pageable`.
+That is an **application-level pagination design**, not something Spring Data does automatically via `Pageable` alone.
 
-## 16. Tenant isolation: khóa dữ liệu không thay authorization
+## 16. Tenant Isolation: Data Keys Do Not Replace Authorization
 
-### 16.1. Partition key có tenant không có nghĩa tự bảo vệ quyền
+### 16.1. Having Tenant in the Partition Key Does Not Automatically Enforce Permissions
 
 CQL:
 
@@ -1396,31 +1396,31 @@ CQL:
 WHERE tenant_id = ?
 ```
 
-giúp định tuyến dữ liệu. Nhưng client có thể đưa `tenant_id` khác nếu API không xác thực quyền.
+routes the data. However, a client could pass a different `tenant_id` if the API does not authenticate and authorize access.
 
-Service phải lấy tenant scope từ **identity/security context đáng tin**, kiểm tra actor có quyền trên device/user của tenant và bind tenant đúng vào mọi query.
+The service must derive the tenant scope from a **trusted identity/security context**, verify the actor has permission on the tenant's device/user, and bind the verified tenant into every query.
 
-### 16.2. Những biện pháp cần áp dụng
+### 16.2. Measures to Enforce
 
-- **Authentication:** xác minh actor/service caller.
-- **Authorization:** kiểm tra actor được xem tenant, device và user.
-- **Query scoping:** luôn truyền `tenant_id` đúng scope vào partition key.
-- **Input validation:** giới hạn ngày, `LIMIT`, event type, shard/bucket, page size.
-- **Resource isolation:** rate limit, concurrency control và quota cho tenant lớn.
-- **Observability:** log truy vấn theo operation/tenant đã ẩn danh hóa phù hợp, không log payload nhạy cảm.
-- **Retention/deletion:** xóa đúng mọi bản sao của tenant theo chính sách dữ liệu.
+- **Authentication:** verify the actor/service caller.
+- **Authorization:** check that the actor may access the tenant, device, and user.
+- **Query scoping:** always bind the authorized `tenant_id` into the partition key.
+- **Input validation:** bound days, `LIMIT`, event types, shards/buckets, and page sizes.
+- **Resource isolation:** rate limits, concurrency controls, and quotas for large tenants.
+- **Observability:** log queries by operation/tenant with appropriate anonymization, never logging sensitive payloads.
+- **Retention/deletion:** delete every copy belonging to a tenant per data policy.
 
-### 16.3. Tránh tưởng rằng device ID là toàn cục
+### 16.3. Avoid Assuming Device IDs Are Globally Unique
 
-Có hệ thống cấp device ID trong phạm vi tenant, hoặc dữ liệu được nhập từ nhà cung cấp bên thứ ba. Nếu bỏ tenant khỏi khóa và authorization, một `device_id` có thể trùng hoặc bị đoán. Composite key `(tenant_id, device_id, bucket)` thể hiện scope nhưng **không thay** kiểm tra quan hệ giữa tenant và device.
+Some systems assign device IDs within a tenant scope, or ingest data from third-party vendors. Omitting tenant from keys and authorization allows a `device_id` to collide or be guessed. Composite keys `(tenant_id, device_id, bucket)` express scope, but **do not replace** verifying the tenant-device relationship.
 
-## 17. TTL và compaction cho dữ liệu sự kiện
+## 17. TTL and Compaction for Event Data
 
-### 17.1. Retention theo nghiệp vụ
+### 17.1. Business Retention
 
-Một yêu cầu phổ biến: giữ telemetry 30 ngày, activity theo user 90 ngày, audit tenant một năm. Nếu sao chép một event vào ba bảng, **retention có thể khác nhau**.
+A common requirement: keep telemetry for 30 days, user activity for 90 days, and tenant audits for one year. When replicating one event into three tables, **retention can differ per table**.
 
-Ví dụ tạo bảng **mới** chuyên cho telemetry 30 ngày:
+For example, creating a **new** table dedicated to 30-day telemetry:
 
 ```sql
 CREATE TABLE IF NOT EXISTS sdc_event_lab.telemetry_30d_by_device_day (
@@ -1442,184 +1442,184 @@ CREATE TABLE IF NOT EXISTS sdc_event_lab.telemetry_30d_by_device_day (
 AND default_time_to_live = 2592000;
 ```
 
-`2592000` giây = 30 ngày. CQL TTL tính trên các **giá trị được ghi** (và metadata expiration), không tự nói “tự xóa tất cả sự kiện có `event_at` trước thời điểm hiện tại trừ 30 ngày”.
+`2592000` seconds = 30 days. CQL TTL applies to **written values** (and expiration metadata); it does not mean “automatically delete all events with `event_at` older than now minus 30 days”.
 
-### 17.2. TTL tính từ lúc ghi không phải event_at
+### 17.2. TTL Is Measured from Write Time, Not event_at
 
-Một late event có `event_at` cách đây 29 ngày nhưng **vừa được ingest** sẽ thường bắt đầu TTL **từ write mới** nếu dùng `USING TTL`/default TTL. Khi đó nó có thể vẫn sống 30 ngày **kể từ khi ghi**, chứ không phải chỉ thêm một ngày tới mốc event+30.
+A late event whose `event_at` was 29 days ago but is **newly ingested** will normally start its TTL **from the new write** if `USING TTL`/default TTL is used. It may then stay alive for 30 days **from write time**, rather than just one more day until event+30.
 
-Nếu retention phải tính theo **thời điểm event** (absolute event age), ingestion cần tự tính hạn còn lại hoặc từ chối/đưa vào archive những event đã quá hạn. Với tính pháp lý/retention chặt, cần thiết kế riêng cho clock, timestamp validity và audit.
+If retention must follow **event time** (absolute event age), ingestion needs to calculate the remaining TTL itself or reject/archive already-expired events. For strict legal/retention compliance, design specifically around clocks, timestamp validity, and auditing.
 
-### 17.3. Tombstone và gc grace
+### 17.3. Tombstones and gc_grace
 
-Khi TTL hết, regular values bị xem là expired/tombstone, nhưng SSTable không được xóa vật lý ngay. `gc_grace_seconds` và compaction/repair liên quan việc dọn tombstone an toàn, **không kéo dài thời gian giá trị sống để SELECT**.
+When TTL expires, regular values are treated as expired/tombstones, but SSTables are not physically deleted immediately. `gc_grace_seconds` and compaction/repair govern safe tombstone cleanup; **they do not extend the time a value remains visible to SELECT**.
 
-Nhiều event ngắn hạn trong partition lớn có thể tạo áp lực tombstone và read latency. Đừng giảm `gc_grace_seconds` tùy tiện chỉ để thấy disk giảm, vì có nguy cơ dữ liệu cũ hồi sinh nếu replica offline/repair không phù hợp.
+Many short-lived events in large partitions can create tombstone pressure and read latency. Do not arbitrarily lower `gc_grace_seconds` just to reclaim disk space, as doing so risks resurrecting old data if replicas are offline or repairs do not run properly.
 
-### 17.4. TWCS và UCS
+### 17.4. TWCS and UCS
 
-**TimeWindowCompactionStrategy (TWCS)** thường có ích với workload time-series/TTL khi dữ liệu được ghi gần theo thời gian và hết hạn có trật tự. Nó tổ chức SSTable theo cửa sổ thời gian để dễ dọn những SSTable đã expired.
+**TimeWindowCompactionStrategy (TWCS)** is often helpful for time-series/TTL workloads when data is written close to chronological order and expires orderly. It groups SSTables into time windows so expired SSTables can be dropped cleanly.
 
-Tuy nhiên, tài liệu Cassandra 5.0 cũng nêu **UnifiedCompactionStrategy (UCS)** là lựa chọn chung khuyến nghị cho nhiều workload; không tự động chọn TWCS cho mọi bảng có `timestamp`.
+However, Cassandra 5.0 documentation also highlights **UnifiedCompactionStrategy (UCS)** as the recommended general-purpose choice for many workloads; do not blindly choose TWCS for every table containing a `timestamp`.
 
-Đặc biệt cẩn trọng:
+Be especially careful with:
 
-- **Late data/backfill** ghi thời gian cũ vào các SSTable mới.
-- Mixed TTL lengths hoặc dữ liệu không TTL.
-- Updates/deletes vào row cũ và SSTable overlap.
+- **Late data/backfills** writing old timestamps into new SSTables.
+- Mixed TTL lengths or non-TTL data.
+- Updates/deletes to older rows causing SSTable overlap.
 - Repair/clock behavior.
-- Sự khác nhau giữa **thời gian trong clustering key** và **write timestamp** dùng cho compaction.
+- The difference between **the timestamp in the clustering key** and **the write timestamp** used by compaction.
 
-Đánh giá bằng benchmark trên phiên bản Cassandra thực, không mặc định schema có `event_at` là đủ để compaction tối ưu.
+Evaluate with benchmarks on your actual Cassandra version; do not assume having `event_at` in the schema automatically makes compaction optimal.
 
-## 18. Hiệu năng: partition size, hot tenant và read fan-out
+## 18. Performance: Partition Size, Hot Tenants, and Read Fan-Out
 
-### 18.1. Ước lượng kích thước partition trước khi chọn bucket
+### 18.1. Estimate Partition Size Before Choosing a Bucket
 
-Giả sử một device ghi 100 event/giây. Trong một ngày:
+Suppose a device records 100 events/second. Over one day:
 
 ```text
-100 event/giây × 86.400 giây ≈ 8,64 triệu row/ngày
+100 events/second × 86,400 seconds ≈ 8.64 million rows/day
 ```
 
-Chừng đó row trong **một partition/day** có thể rất lớn, tùy kích thước row/SSTable. Có thể cân nhắc bucket theo giờ hoặc ngắn hơn.
+That many rows in **one partition/day** can be very large, depending on row/SSTable size. Hourly or shorter buckets should be considered.
 
-**Quy tắc định hướng của tài liệu Cassandra data modeling** thường nhắc nên giữ partition dưới khoảng 100.000 values và 100 MB, nhưng đây chỉ là **guideline**, không phải hard cap hoặc bảo đảm latency. Cần đo row width, workload, compaction, repair và thiết bị nóng nhất.
+**Cassandra data modeling documentation guidelines** often advise keeping partitions under roughly 100,000 values and 100 MB, though this is only a **guideline**, not a hard cap or latency guarantee. Measure row width, workload, compaction, repair, and the hottest device.
 
-### 18.2. Không tự chọn bucket một ngày
+### 18.2. Do Not Default to a One-Day Bucket
 
-| Bucket | Ưu điểm | Đánh đổi |
+| Bucket | Pros | Trade-Offs |
 |---|---|---|
-| 5 phút | Giới hạn partition ở thiết bị phát event rất dày | Query 24 giờ phải đọc tới 288 buckets |
-| Theo giờ | Partition nhỏ hơn ngày, dễ giới hạn hot writes | Query tuần có nhiều partitions |
-| Theo ngày | Dễ triển khai timeline 1–7 ngày | Thiết bị tải rất cao có thể thành wide partition |
-| Theo tháng | Ít partition cho query dài | Rủi ro partition quá rộng |
-| Theo ngày + shard | Phân tán writes mạnh hơn | Tăng fan-out và merge khi đọc device/user |
+| 5 minutes | Bounds partitions for very high-frequency devices | A 24-hour query must read up to 288 buckets |
+| Hourly | Smaller partitions than daily, easier to bound hot writes | Weekly queries span many partitions |
+| Daily | Easy to implement 1–7 day timelines | Very high-load devices can become wide partitions |
+| Monthly | Fewer partitions for long queries | High risk of oversized partitions |
+| Daily + shard | Stronger write distribution | Increases fan-out and merging on device/user reads |
 
-Không chỉ dựa vào “kích thước trung bình một tenant”: **tenant lớn nhất/thiết bị nóng nhất** quyết định điểm nghẽn.
+Do not rely solely on “average tenant size”: **the largest tenant/hottest device** determines the bottleneck.
 
-### 18.3. Một query đọc bao nhiêu partitions?
+### 18.3. How Many Partitions Does One Query Read?
 
-| Query | Bảng | Số partition tối thiểu theo thiết kế |
+| Query | Table | Minimum Partitions by Design |
 |---|---|---|
-| Device D, ngày X | `events_by_device_day` | **1** |
-| User U, ba ngày | `events_by_user_day` | **3** |
-| Tenant T, một giờ, 8 shard | `events_by_tenant_hour_shard` | **8** |
-| Tenant T, 24 giờ, 8 shard | `events_by_tenant_hour_shard` | **Tối đa 192** nếu quét mọi giờ/shard |
-| Event ID trong tenant | `events_by_id` | **1** |
+| Device D, day X | `events_by_device_day` | **1** |
+| User U, three days | `events_by_user_day` | **3** |
+| Tenant T, one hour, 8 shards | `events_by_tenant_hour_shard` | **8** |
+| Tenant T, 24 hours, 8 shards | `events_by_tenant_hour_shard` | **Up to 192** if scanning all hours/shards |
+| Event ID within tenant | `events_by_id` | **1** |
 
-Đếm partition là bước quan trọng trước khi tối ưu Java code hoặc thread pool. Với feed tenant, nếu request thường xuyên cần 24 giờ trên 8 shard, hãy cân nhắc read model/aggregation riêng hoặc giới hạn cửa sổ API.
+Counting partitions is a crucial step before tuning Java code or thread pools. For tenant feeds, if requests frequently need 24 hours across 8 shards, consider a dedicated read model/aggregation or cap the API time window.
 
-### 18.4. Shard Count không nên đổi mà không migrate
+### 18.4. Do Not Change Shard Count Without Migration
 
-Nếu dữ liệu cũ được ghi với 8 shard nhưng writer mới dùng 16, reader phải biết khoảng thời gian nào dùng policy nào; nếu không có thể bỏ sót shard cũ hoặc lãng phí query.
+If historical data was written with 8 shards while a new writer uses 16, readers must know which time window uses which policy; otherwise old shards may be missed or queries wasted.
 
-Khi thay `shardCount`, cần có:
+Changing `shardCount` requires:
 
-- Version của projection/schema hoặc config theo thời gian.
-- Kế hoạch dual-read/dual-write hoặc backfill.
-- Cursor pagination tương thích.
-- Metrics để phát hiện mất dữ liệu/duplicate.
-- Chính sách rollback.
+- Projection/schema versioning or time-based configuration.
+- A dual-read/dual-write or backfill plan.
+- Compatible pagination cursors.
+- Metrics to detect data loss/duplicates.
+- A rollback policy.
 
-Không dùng `shardCount` như một runtime knob tùy ý để “xử lý tải ngay” khi chưa giải quyết ảnh hưởng đến đọc.
+Do not treat `shardCount` as an arbitrary runtime knob to “fix load immediately” without addressing read impact.
 
-### 18.5. LIMIT không chữa mọi truy vấn quét rộng
+### 18.5. LIMIT Does Not Fix Every Wide-Scan Query
 
-`LIMIT 20` không tự ngăn toàn bộ chi phí tìm 20 row qua hàng nghìn partition không có filter khóa phù hợp. Cassandra có thể phải quét index/partitions/tombstone trước khi trả 20 row.
+`LIMIT 20` does not eliminate the cost of scanning thousands of partitions to find 20 rows without an appropriate key filter. Cassandra may have to scan indexes/partitions/tombstones before returning 20 rows.
 
-Muốn query rẻ, **định tuyến đúng partition + đọc clustering range** là yếu tố cơ bản; page size, `LIMIT` và caching chỉ giúp khi query đã hợp lý.
+To keep queries cheap, **routing to the right partition + reading a clustering range** is fundamental; page size, `LIMIT`, and caching only help once the query shape is sound.
 
-## 19. Consistency, concurrent writes và ordering
+## 19. Consistency, Concurrent Writes, and Ordering
 
-### 19.1. Consistency level
+### 19.1. Consistency Level
 
-Đọc/ghi Cassandra có thể chọn `LOCAL_ONE`, `LOCAL_QUORUM`, ... tùy replication topology và SLA. Ví dụ `LOCAL_QUORUM` trong production cần RF/datacenter phù hợp; không bê cấu hình RF=1 từ lab sang vận hành.
+Cassandra reads/writes can choose `LOCAL_ONE`, `LOCAL_QUORUM`, etc., depending on replication topology and SLAs. For example, `LOCAL_QUORUM` in production requires appropriate RF/datacenter configuration; do not copy RF=1 lab settings into operations.
 
-Consistency level giúp quy định mức phản hồi replica, nhưng **không biến nhiều SELECT trên nhiều bảng thành snapshot đa partition**.
+Consistency levels govern replica acknowledgment behavior, but **they do not turn multiple SELECTs across multiple tables into a multi-partition snapshot**.
 
-### 19.2. Event time không phải write timestamp
+### 19.2. Event Time Is Not Write Timestamp
 
-- `event_at`: dữ liệu nghiệp vụ, kiểu CQL `timestamp`, độ phân giải mili-giây.
-- `received_at`: thời điểm ingest, cũng là regular/clustering timestamp tùy bảng.
-- `WRITETIME(payload)`: metadata write timestamp của một cell sống, tính bằng microsecond.
-- `USING TIMESTAMP ...`: tùy chọn gắn write timestamp; **không thay đổi primary key/clustering order đã lưu**.
+- `event_at`: business data, CQL `timestamp` type, millisecond resolution.
+- `received_at`: ingest time, also a regular/clustering timestamp depending on the table.
+- `WRITETIME(payload)`: write timestamp metadata of a live cell, measured in microseconds.
+- `USING TIMESTAMP ...`: optional write timestamp override; **does not alter stored primary key/clustering order**.
 
-Vì vậy, event đến muộn vẫn có `event_at` trong bucket cũ, dù write timestamp là ngày hôm nay.
+Thus, a late-arriving event still has its `event_at` in an older bucket even though its write timestamp is today.
 
-### 19.3. Không có thứ tự toàn hệ thống chỉ với timestamp
+### 19.3. No System-Wide Total Order Using Timestamps Alone
 
-Hai device có thể bị clock lệch, hoặc hai service ingest sinh `received_at` gần nhau. Sort theo timestamps chỉ cho thứ tự **theo các giá trị lưu**, không phải thứ tự causal/global tuyệt đối.
+Two devices may experience clock skew, or two ingest services may generate nearly identical `received_at` values. Sorting by timestamps only yields an order **according to stored values**, not an absolute causal/global order.
 
-Nếu nghiệp vụ yêu cầu thứ tự một stream:
+If the business requires strict ordering within a stream:
 
-- Single writer/sequencer theo stream.
-- Offset/sequence từ nguồn đáng tin.
-- CAS/LWT nếu cần kiểm tra điều kiện.
-- Merge logic rõ ràng giữa các stream.
+- A single writer/sequencer per stream.
+- Offsets/sequences from a trusted source.
+- CAS/LWT if conditional checks are needed.
+- Explicit merge logic across streams.
 
-**Không nâng `event_id uuid v4` thành “số thứ tự thật”**. UUID tie-break giúp deterministic ordering khi timestamp bằng nhau, không phản ánh sự kiện nào xảy ra trước.
+**Do not promote `event_id uuid v4` into a “true sequence number”**. UUID tie-breaking provides deterministic ordering on equal timestamps; it does not reflect which event occurred first.
 
-### 19.4. Concurrent retry và last-write-wins
+### 19.4. Concurrent Retries and Last-Write-Wins
 
-Hai attempts cùng `event_id` nhưng payload khác nhau có thể ghi vào **cùng primary key**. Cassandra hòa giải các cell theo write timestamps; một kết quả write ack không đồng nghĩa sửa đổi đó thắng mọi write cạnh tranh.
+Two attempts with the same `event_id` but different payloads write to **the same primary key**. Cassandra reconciles cells by write timestamps; an acknowledged write does not guarantee that mutation beats all concurrent writes.
 
-Cần xác định event là **immutable** hay mutable. Nếu immutable, dùng deduplication/validation để không có hai payload trái nhau cho cùng event ID. Với update có điều kiện, dùng LWT/idempotency policy phù hợp, tránh âm thầm ghi đè lịch sử.
+Determine whether events are **immutable** or mutable. If immutable, use deduplication/validation so conflicting payloads cannot exist for the same event ID. For conditional updates, use appropriate LWT/idempotency policies rather than silently overwriting history.
 
-## 20. API design và quan sát production
+## 20. API Design and Production Observability
 
-### 20.1. Đề xuất HTTP endpoints
+### 20.1. Suggested HTTP Endpoints
 
-| Endpoint | Read model | Giới hạn cần validate |
+| Endpoint | Read Model | Limits to Validate |
 |---|---|---|
-| `GET /tenants/{t}/devices/{d}/events` | `events_by_device_day` | Ngày tối đa, limit, cursor |
+| `GET /tenants/{t}/devices/{d}/events` | `events_by_device_day` | Max days, limit, cursor |
 | `GET /tenants/{t}/users/{u}/events` | `events_by_user_day` | Tenant scope, day/window |
 | `GET /tenants/{t}/events` | `events_by_tenant_hour_shard` | Max hours, shards, limit, rate limit |
-| `GET /tenants/{t}/events/{id}` | `events_by_id` | Tenant + event ID quyền truy cập |
+| `GET /tenants/{t}/events/{id}` | `events_by_id` | Tenant + event ID access permission |
 
-Đây là gợi ý routing; production cần xác thực/ủy quyền và giao thức pagination cụ thể. Không trả `payload` nhạy cảm vào log hoặc API chỉ vì nó có mặt trong read model.
+These are routing suggestions; production requires concrete authentication/authorization and pagination protocols. Do not leak sensitive `payload` fields into logs or API responses just because they exist in the read model.
 
-### 20.2. Các metric nên theo dõi
+### 20.2. Metrics to Monitor
 
-- **p50/p95/p99** read latency cho device/user/tenant endpoints.
-- Số **table-partitions** thực sự chạm mỗi request.
-- Số rows/page, bytes/page và tổng row trả về.
-- Tỷ lệ query có `ALLOW FILTERING` không chủ đích.
-- Hot tenant/device, shard skew, largest partition.
-- Write throughput mỗi projection, retry/timeout và projection lag.
-- Event duplicates, late arrival, clock skew.
+- **p50/p95/p99** read latency for device/user/tenant endpoints.
+- Number of **table-partitions** actually touched per request.
+- Rows/page, bytes/page, and total rows returned.
+- Rate of queries using unintended `ALLOW FILTERING`.
+- Hot tenants/devices, shard skew, largest partition.
+- Write throughput per projection, retries/timeouts, and projection lag.
+- Event duplicates, late arrivals, clock skew.
 - Tombstones read, SSTable count, compaction/repair health.
-- Client/server timeouts và workload vượt giới hạn giờ/ngày.
+- Client/server timeouts and workloads exceeding hourly/daily limits.
 
-### 20.3. Logging không lộ dữ liệu
+### 20.3. Logging Without Leaking Data
 
-Theo dõi `tenantId`/`deviceId` có thể cần để debug, nhưng identifiers và payload có thể là dữ liệu nhạy cảm. Dùng correlation ID, masking/hash hoặc metric có cardinality kiểm soát; không tạo một metric label cho mọi UUID nếu hệ monitoring không chịu được cardinality rất cao.
+Tracking `tenantId`/`deviceId` may be needed for debugging, yet identifiers and payloads can be sensitive data. Use correlation IDs, masking/hashing, or cardinality-controlled metrics; do not create a metric label for every UUID if your monitoring system cannot handle very high cardinality.
 
-### 20.4. Sơ đồ lựa chọn nhanh
+### 20.4. Quick Decision Flowchart
 
 ```mermaid
 flowchart TD
-    Q["API muốn đọc event thế nào?"] --> D{"Theo một thiết bị?"}
-    D -->|"Có"| DV["Bảng by_device + event bucket"]
-    D -->|"Không"| U{"Theo một user?"}
-    U -->|"Có"| UV["Bảng by_user + event bucket"]
-    U -->|"Không"| T{"Theo toàn tenant?"}
-    T -->|"Có"| TV["Bảng by_tenant + ingest bucket"]
+    Q["How does the API want to read events?"] --> D{"By a single device?"}
+    D -->|"Yes"| DV["Table by_device + event bucket"]
+    D -->|"No"| U{"By a single user?"}
+    U -->|"Yes"| UV["Table by_user + event bucket"]
+    U -->|"No"| T{"Across entire tenant?"}
+    T -->|"Yes"| TV["Table by_tenant + ingest bucket"]
     TV --> S{"Hot tenant?"}
-    S -->|"Có"| SH["Thêm shard, đọc và merge có giới hạn"]
-    S -->|"Không"| NO["Bucket có thể đủ"]
-    T -->|"Không"| I{"Biết event ID?"}
-    I -->|"Có"| ID["Point lookup by (tenant,eventId)"]
-    I -->|"Không"| R["Xác định query mới, thiết kế read model phù hợp"]
+    S -->|"Yes"| SH["Add shards, read and merge with bounds"]
+    S -->|"No"| NO["Bucket alone may suffice"]
+    T -->|"No"| I{"Event ID known?"}
+    I -->|"Yes"| ID["Point lookup by (tenant,eventId)"]
+    I -->|"No"| R["Define new query, design matching read model"]
 ```
 
-## 21. Integration test: query theo đúng tenant/device/day
+## 21. Integration Test: Querying by Exact Tenant/Device/Day
 
-### 21.1. Điều kiện test
+### 21.1. Test Prerequisites
 
-Dùng Cassandra test cluster đã tạo `sdc_event_lab` và `events_by_device_day`. Spring Boot kết nối đúng keyspace; `@SpringBootTest` một mình **không tự chạy Cassandra server**. Có thể dùng Testcontainers hoặc cluster CI riêng.
+Use a Cassandra test cluster where `sdc_event_lab` and `events_by_device_day` have been created. Spring Boot connects to the right keyspace; `@SpringBootTest` alone **does not start a Cassandra server automatically**. Testcontainers or a dedicated CI cluster can be used.
 
-### 21.2. Test ba yêu cầu quan trọng
+### 21.2. Testing Three Key Requirements
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1697,9 +1697,9 @@ class EventDeviceQueryIT {
 }
 ```
 
-Test này chứng minh **partition scoping và clustering order trong một ngày** trên Cassandra thật. Nó **không chứng minh authorization**: service HTTP phải kiểm tra user có quyền tenant A, thay vì chỉ bind UUID.
+This test proves **partition scoping and clustering order within one day** against a real Cassandra instance. It **does not prove authorization**: the HTTP service must verify the user has permission for tenant A, rather than just binding a UUID.
 
-### 21.3. Test event trùng millisecond
+### 21.3. Testing Same-Millisecond Events
 
 ```java
 @Test
@@ -1735,93 +1735,93 @@ void twoEventsAtSameMillisecondHaveDistinctKeys() {
 }
 ```
 
-Đây là fragment test method thêm vào class có `repository` đã inject như mục 21.2. Không dựa vào thứ tự hai UUID v4 để suy ra event nào xảy ra sớm hơn khi timestamp bằng nhau.
+This is a test method fragment added to a class with `repository` injected as in Section 21.2. Do not rely on the ordering of two UUID v4 values to infer which event happened earlier when timestamps are equal.
 
-### 21.4. Test các read model khác
+### 21.4. Testing Other Read Models
 
-Trên test cluster, tạo đầy đủ ba/bốn bảng như mục 4, ghi cùng event với stable ID vào các view, rồi xác minh:
+On the test cluster, create all three/four tables from Section 4, write the same event with a stable ID to the views, and verify:
 
-- Query `events_by_user_day` trả event khi có user, không trả event khi user khác.
-- Query `events_by_tenant_hour_shard` chỉ thấy event trong **đúng shard và ingest hour**.
-- Query `events_by_id` theo tenant A không trả row nếu tra cùng ID ở tenant B.
-- Khi bỏ cố ý một projection, reconciliation phát hiện/khôi phục thiếu sót.
-- Query nhiều ngày/giờ có thể merge nhưng phải giới hạn fan-out.
-- TTL/clock late arrival không làm sai cách tính bucket.
+- Querying `events_by_user_day` returns events when a user exists, and none for another user.
+- Querying `events_by_tenant_hour_shard` only finds the event in **the exact shard and ingest hour**.
+- Querying `events_by_id` under tenant A returns no row when looking up the same ID under tenant B.
+- When intentionally skipping one projection, reconciliation detects and recovers the missing entry.
+- Multi-day/multi-hour queries can merge results while enforcing fan-out bounds.
+- TTL/late-arrival clocks do not corrupt bucket calculations.
 
-Mock repository có ích để kiểm thử business logic, nhưng **không chứng minh CQL partition, clustering, paging hoặc compaction**. Cần integration test trên Cassandra phù hợp.
+Mocking repositories is useful for testing business logic, but **does not verify CQL partitions, clustering, paging, or compaction**. Integration tests against an appropriate Cassandra instance are required.
 
-## 22. Troubleshooting: truy vấn event chậm hoặc trả sai
+## 22. Troubleshooting: Slow or Incorrect Event Queries
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Query theo device không chạy | Thiếu `tenant_id` hoặc `event_day` trong partition key | Truy vấn đủ khóa; viết multi-bucket query có giới hạn |
-| Query theo user phải `ALLOW FILTERING` | Dùng bảng theo device, `user_id` là regular column | Tạo/ghi bảng `events_by_user_day` |
-| Feed tenant chậm khi tenant lớn | Một partition tenant quá rộng/hot | Time buckets và shard, đo fan-out |
-| Đã shard nhưng feed vẫn sai thứ tự | Chỉ đọc một shard hoặc không merge | Đọc các shard liên quan và k-way merge |
-| Shard count tăng, thiếu event cũ | Đổi hash/shard policy không có migration | Version cấu hình, dual read/migration |
-| Event cùng timestamp bị mất | Không có `event_id` trong clustering key | Thêm tie-breaker qua schema mới/backfill |
-| Late event không hiện trong device timeline hôm nay | Bucket theo **event time** của hôm qua | Query đúng bucket/hỗ trợ late-event policy |
-| Late event không hiện trong tenant feed hiện tại | Bucket nhầm theo `event_at` | Tính ingest hour từ `received_at` |
-| Query ORDER BY toàn cluster bị từ chối | Clustering order chỉ trong partition | Bounded fan-out/merge hoặc read model mới |
-| `LIMIT 20` vẫn chậm | Read quét rộng hoặc nhiều tombstone | Sửa schema/partition và đo query plan |
-| `COUNT(*)` trên lịch sử gây timeout | Đếm nhiều row Cassandra | Pre-aggregation/read model riêng |
-| Retry tạo duplicate | Thay `event_id` trên mỗi attempt | Stable ID/idempotency |
-| Một event xuất hiện ở device nhưng không ở tenant | Projection write thất bại/lag | Retry và reconciliation; xem logged batch nhỏ nếu phù hợp |
-| Query theo tenant khác trả dữ liệu | API tin tenant từ request không kiểm tra quyền | Authorize tenant từ security context |
-| `CassandraPageRequest.of(10,25)` gây lỗi | Không thể nhảy tới page tùy ý khi thiếu paging state | Bắt đầu `first(25)` và đi tiếp theo cursor |
-| Cursor bỏ sót event cùng millisecond | Chỉ lưu `event_at`, thiếu `event_id` | Dùng đủ khóa clustering hoặc paging state |
-| Backfill có TTL “dài quá” | TTL tính từ write, không từ `event_at` | Tính retention remaining/archival policy |
-| Disk chưa giảm sau TTL | Tombstone/compaction/repair | Đo SSTable, gc grace, compaction; không tùy tiện ép xóa |
-| Cột payload quá lớn | Denormalize toàn payload vào nhiều bảng | Lưu metadata/summary hoặc reference phù hợp |
-| Hot device dù đã bucket ngày | Quá nhiều row/write trên cùng device/day | Bucket ngắn hơn hoặc strategy phân tán khác |
+| Device query fails to execute | Missing `tenant_id` or `event_day` in partition key | Query with full keys; write bounded multi-bucket queries |
+| User query requires `ALLOW FILTERING` | Using device table where `user_id` is a regular column | Create/write `events_by_user_day` table |
+| Tenant feed is slow for large tenants | Single tenant partition is too wide/hot | Time buckets and shards; measure fan-out |
+| Sharded feed still out of order | Reading only one shard or failing to merge | Read relevant shards and perform k-way merge |
+| Shard count increased, old events missing | Hash/shard policy changed without migration | Version configuration, dual read/migration |
+| Same-timestamp events lost | Missing `event_id` in clustering key | Add tie-breaker via new schema/backfill |
+| Late event missing from today's device timeline | Bucketed by yesterday's **event time** | Query the proper bucket/support late-event policy |
+| Late event missing from current tenant feed | Mistakenly bucketed by `event_at` | Derive ingest hour from `received_at` |
+| Cluster-wide ORDER BY query rejected | Clustering order applies only within a partition | Bounded fan-out/merge or new read model |
+| `LIMIT 20` is still slow | Wide scan or many tombstones | Fix schema/partitioning and inspect query plan |
+| `COUNT(*)` over history times out | Counting many rows in Cassandra | Pre-aggregation/dedicated read model |
+| Retries create duplicates | Regenerating `event_id` on every attempt | Stable ID/idempotency |
+| Event appears in device view but not tenant view | Projection write failed/lagged | Retry and reconciliation; consider small logged batch if appropriate |
+| Query for another tenant returns data | API trusts tenant from request without checking permissions | Authorize tenant from security context |
+| `CassandraPageRequest.of(10,25)` throws error | Cannot jump to arbitrary page without paging state | Start with `first(25)` and follow cursor |
+| Cursor skips same-millisecond events | Storing only `event_at`, missing `event_id` | Include full clustering keys or paging state |
+| Backfill has “too long” TTL | TTL starts at write time, not `event_at` | Compute remaining retention/archival policy |
+| Disk does not shrink after TTL | Tombstones/compaction/repair | Measure SSTables, gc grace, compaction; avoid arbitrary forced deletes |
+| Payload column is too large | Denormalizing full payloads across multiple tables | Store metadata/summaries or appropriate references |
+| Hot device despite daily bucketing | Too many rows/writes for one device/day | Shorter bucket or different distribution strategy |
 
-### 22.1. Checklist điều tra theo thứ tự
+### 22.1. Ordered Investigation Checklist
 
-1. Viết lại **truy vấn cần chạy**, kèm khóa tenant/device/user và thời gian.
-2. Đọc schema của **đúng bảng read model**.
-3. Xác định số **table-partitions** và clustering range đang đọc.
-4. Kiểm tra `event_at`/`received_at`/timezone và quy tắc bucket UTC.
-5. Kiểm tra query có `ALLOW FILTERING`/count/filter trên regular column không.
-6. Kiểm tra giới hạn `LIMIT`, page size, cursor và số bucket/shard.
-7. Đối chiếu stable `event_id` khi retry/duplicate.
-8. Kiểm tra projection lag giữa device/user/tenant/id tables.
-9. Kiểm tra tenant authorization, không chỉ CQL WHERE.
-10. Đo p95/p99, hot partitions, tombstones, compaction và RF/consistency.
-11. Nếu query mới liên tục xuất hiện, thiết kế **read model theo query**, không vá bằng quét toàn bảng.
+1. Restate the **query to execute**, including tenant/device/user keys and time range.
+2. Inspect the schema of **the exact read model table**.
+3. Count how many **table-partitions** and which clustering range are being read.
+4. Check `event_at`/`received_at`/timezone and UTC bucketing rules.
+5. Check whether the query uses `ALLOW FILTERING`, counts, or filters on regular columns.
+6. Check `LIMIT`, page size, cursor, and bucket/shard bounds.
+7. Verify stable `event_id` across retries/duplicates.
+8. Check projection lag across device/user/tenant/id tables.
+9. Verify tenant authorization, not just the CQL WHERE clause.
+10. Measure p95/p99, hot partitions, tombstones, compaction, and RF/consistency.
+11. If new queries keep appearing, design a **query-specific read model**, rather than patching with full-table scans.
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-### Bài 1 — Chọn bảng đúng
+### Exercise 1 — Choose the Right Table
 
-Một API cần **30 event gần đây của user U trong tenant T**, không cần biết user dùng thiết bị nào.
+An API needs the **30 recent events of user U in tenant T**, regardless of which device the user used.
 
-**Đáp án:** `events_by_user_day` theo khóa `(tenant_id, user_id, event_day)`; query từng day bucket có giới hạn. Không tìm user bằng `ALLOW FILTERING` trong `events_by_device_day`.
+**Answer:** `events_by_user_day` keyed by `(tenant_id, user_id, event_day)`; query day buckets with a bounded limit. Do not search for users with `ALLOW FILTERING` in `events_by_device_day`.
 
-### Bài 2 — Tính số partition
+### Exercise 2 — Count Partitions
 
-Một tenant feed có 8 shard/giờ, API hỏi tối đa 6 giờ gần nhất.
+A tenant feed has 8 shards/hour, and the API queries at most the last 6 hours.
 
-**Câu hỏi:** Nếu đọc tất cả shard của cả 6 giờ, tối đa bao nhiêu partition?
+**Question:** If all shards across all 6 hours are read, what is the maximum number of partitions?
 
-**Đáp án:** **48 partition**. Số này chưa kể retry/read consistency overhead; cần giới hạn concurrency và có thể dừng trước khi đủ kết quả.
+**Answer:** **48 partitions**. This excludes retry/read consistency overhead; limit concurrency and stop early once enough results are collected.
 
-### Bài 3 — Tách event time và ingest time
+### Exercise 3 — Separate Event Time and Ingest Time
 
-Event xảy ra lúc 20:00 hôm qua, hệ thống nhận lúc 09:00 hôm nay.
+An event occurred at 20:00 yesterday and was received by the system at 09:00 today.
 
-**Hỏi:** Dữ liệu nằm ở bucket nào của device timeline và tenant feed?
+**Question:** Which buckets store this data in the device timeline and the tenant feed?
 
-**Đáp án:** Device/user timeline → ngày theo `event_at` hôm qua. Tenant feed → giờ theo `received_at` hôm nay.
+**Answer:** Device/user timeline → yesterday's day by `event_at`. Tenant feed → today's hour by `received_at`.
 
-### Bài 4 — Vì sao cần event_id?
+### Exercise 4 — Why Is event_id Needed?
 
-Hai event của cùng device/day có `event_at` bằng `09:00:00.123Z`. Nếu primary key chỉ có `event_at`, hậu quả là gì?
+Two events for the same device/day both have `event_at` equal to `09:00:00.123Z`. If the primary key only contains `event_at`, what is the consequence?
 
-**Đáp án:** Cùng primary key nên có thể ghi đè/hòa giải thành một row; thêm stable `event_id` để giữ cả hai.
+**Answer:** Same primary key, so they overwrite/reconcile into a single row; add a stable `event_id` to preserve both.
 
-### Bài 5 — CQL đúng partition key
+### Exercise 5 — CQL with the Right Partition Key
 
-Viết CQL trả 20 event của device D, tenant T, ngày 25/11/2026 trong `[09:00,10:00)`.
+Write CQL returning 20 events for device D, tenant T, on 2026-11-25 in `[09:00, 10:00)`.
 
 ```sql
 SELECT event_at, event_id, event_type
@@ -1834,146 +1834,146 @@ WHERE tenant_id = ?
 LIMIT 20;
 ```
 
-**Ghi chú:** Dùng prepared/bind arguments thay vì nối CQL string trực tiếp. `?` ở đây là placeholders cho driver.
+**Note:** Use prepared/bound arguments instead of concatenating CQL strings directly. `?` here are driver placeholders.
 
-### Bài 6 — Tối ưu user feed
+### Exercise 6 — Optimizing the User Feed
 
-Một user có event từ 200 thiết bị. So sánh đọc 200 partitions theo device rồi merge với việc ghi `events_by_user_day`.
+A user has events from 200 devices. Compare reading 200 device partitions and merging versus writing `events_by_user_day`.
 
-**Đáp án định hướng:** Bảng user gom event theo user/day giúp read ít partitions hơn; đánh đổi là thêm write/duy trì read model và có thể hot user partition.
+**Guidance:** The user table groups events by user/day so reads touch far fewer partitions; the trade-off is extra writes/read-model maintenance and potential hot user partitions.
 
-### Bài 7 — Chọn bucket
+### Exercise 7 — Choosing a Bucket
 
-Một device ghi 200.000 event/ngày, payload trung bình 500 byte; API thường chỉ xem 15 phút mới nhất.
+A device writes 200,000 events/day with an average payload of 500 bytes; the API usually only views the latest 15 minutes.
 
-**Hỏi:** Có nên luôn giữ bucket ngày?
+**Question:** Should you always keep a daily bucket?
 
-**Gợi ý:** Ước lượng kích thước/partition và benchmark; có thể chọn bucket giờ hoặc nhỏ hơn. Đổi bucket tăng số partition của query dài ngày.
+**Hint:** Estimate partition size and benchmark; an hourly or smaller bucket may be better. Changing to smaller buckets increases partition count for multi-day queries.
 
-### Bài 8 — Tenant authorization
+### Exercise 8 — Tenant Authorization
 
-Nếu API nhận `tenantId` từ URL và bind vào CQL, điều đó đã ngăn user đọc tenant khác chưa?
+If an API accepts `tenantId` from the URL and binds it into CQL, does that already prevent a user from reading another tenant?
 
-**Đáp án:** Chưa. Phải authorize tenant từ identity/security context và kiểm tra quyền trên device/user.
+**Answer:** No. Tenant scope must be authorized from the identity/security context and permissions verified on the device/user.
 
-### Bài 9 — Shard không phải random retry
+### Exercise 9 — Sharding Is Not Random Retry
 
-Một event `E` được ghi tenant feed lần đầu ở shard 3. Khi retry, writer chọn shard 5.
+An event `E` is first written to the tenant feed in shard 3. On retry, the writer picks shard 5.
 
-**Hỏi:** Rủi ro gì?
+**Question:** What is the risk?
 
-**Đáp án:** Duplicate hoặc divergence ở hai partitions; shard phải được tính bằng quy tắc ổn định theo stable ID.
+**Answer:** Duplicates or divergence across two partitions; shards must be computed deterministically from a stable ID.
 
-### Bài 10 — Denormalization và partial failure
+### Exercise 10 — Denormalization and Partial Failure
 
-Pipeline ghi device projection thành công nhưng user projection timeout.
+The pipeline writes the device projection successfully, but the user projection times out.
 
-**Hỏi:** Có được thông báo “không có event nào được lưu” không?
+**Question:** Can you report “no event was saved”?
 
-**Đáp án:** Không chắc. Cần xác định contract và đối soát/ retry dựa trên event ID. Logged batch nhỏ có eventual completion nhưng không isolation đa bảng.
+**Answer:** Not reliably. Define the contract and run reconciliation/retries by event ID. Small logged batches offer eventual completion but not multi-table isolation.
 
-### Bài 11 — Paging khi trùng timestamp
+### Exercise 11 — Paging on Duplicate Timestamps
 
-Một trang dừng tại `event_at=09:00:00.123Z`, còn ba event cùng mốc chưa đọc.
+A page stops at `event_at=09:00:00.123Z`, with three more events at that exact timestamp unread.
 
-**Hỏi:** Chỉ dùng `event_at < lastTimestamp` cho trang kế tiếp có đúng không?
+**Question:** Is using only `event_at < lastTimestamp` for the next page correct?
 
-**Đáp án:** Không; bỏ sót event trùng millisecond. Cursor cần `event_id` hoặc paging state của query không đổi.
+**Answer:** No; it skips same-millisecond events. The cursor needs `event_id` or the paging state of an unchanged query.
 
-### Bài 12 — TTL và late arrival
+### Exercise 12 — TTL and Late Arrival
 
-Bảng có TTL mặc định 30 ngày. Một event xảy ra 29 ngày trước mới được insert hôm nay.
+A table has a default TTL of 30 days. An event that occurred 29 days ago is inserted today.
 
-**Hỏi:** Nó tự hết hạn vào ngày mai không?
+**Question:** Will it expire automatically tomorrow?
 
-**Đáp án:** Không chỉ vì event_at cũ. TTL thông thường tính theo write, nên ứng dụng cần retention policy theo event deadline nếu đó là hợp đồng.
+**Answer:** Not just because `event_at` is old. Standard TTL counts from write time, so the application needs an event-deadline retention policy if that is the contract.
 
-### Bài 13 — Test cross-tenant
+### Exercise 13 — Cross-Tenant Test
 
-Tạo cùng `deviceId` nhưng khác `tenantId`, rồi query device timeline của tenant A.
+Create the same `deviceId` under different `tenantId` values, then query tenant A's device timeline.
 
-**Kỳ vọng:** Không trả event của tenant B. Ngoài ra cần test tầng API từ chối actor của tenant B truy cập dữ liệu tenant A.
+**Expected:** No events from tenant B are returned. Also test at the API layer that an actor from tenant B is denied access to tenant A's data.
 
-### Bài 14 — Global feed và sorting
+### Exercise 14 — Global Feed and Sorting
 
-Vì sao CQL `ORDER BY received_at DESC` không trả top 50 event toàn tenant nếu feed có 8 shard?
+Why does CQL `ORDER BY received_at DESC` not return the top 50 tenant-wide events if the feed has 8 shards?
 
-**Đáp án:** Sorting chỉ trong partition; phải đọc các shard liên quan rồi merge hoặc tạo read model khác.
+**Answer:** Sorting only happens within each partition; relevant shards must be read and merged, or another read model built.
 
-### Bài 15 — Query theo event_type
+### Exercise 15 — Querying by event_type
 
-Bạn muốn truy vấn ALERT gần đây cho tenant T, và event_type là regular column.
+You want to query recent ALERTs for tenant T, and `event_type` is a regular column.
 
-**Hỏi:** Có nên thêm `ALLOW FILTERING` vào feed chính?
+**Question:** Should you add `ALLOW FILTERING` to the main feed?
 
-**Đáp án:** Không mặc định. Nếu là hot query, tạo bảng alert chuyên dụng hoặc bảng theo event type/tenant/bucket/shard và đo read/write trade-off.
+**Answer:** Not by default. If it is a hot query, create a dedicated alert table or a table keyed by event type/tenant/bucket/shard and measure read/write trade-offs.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-1. **Cassandra nên thiết kế schema từ điều gì?** Access pattern/query cần phục vụ.
-2. **Ba timeline chính của bài?** Device, user, tenant.
-3. **`events_by_device_day` partition key gồm gì?** `tenant_id, device_id, event_day`.
-4. **`events_by_user_day` partition key gồm gì?** `tenant_id, user_id, event_day`.
-5. **Vì sao tenant_id nằm trong composite key?** Định tuyến đúng scope dữ liệu, tránh trộn tenant logic.
-6. **Có đủ tenant_id trong WHERE thì đã authorize user chưa?** Chưa.
-7. **`event_at` dùng làm gì trong device/user timeline?** Clustering theo thời điểm sự kiện.
-8. **`received_at` dùng làm gì trong tenant feed?** Clustering theo lúc tiếp nhận.
-9. **CQL timestamp có độ phân giải gì?** Millisecond.
-10. **Vì sao thêm `event_id` sau `event_at`?** Phân biệt event trùng millisecond, có tie-breaker.
-11. **UUID v4 tie-break có bảo đảm causal order không?** Không.
-12. **Bucket theo giờ có tự chia write đều ra nhiều partition không?** Chia theo giờ, nhưng tenant nóng trong một giờ vẫn có thể hot; có thể thêm shard.
-13. **Sharding đổi lại điều gì?** Giảm hot partition, tăng read fan-out/merge.
-14. **Shard có nên đổi mỗi retry không?** Không; phải deterministic.
-15. **Nếu event không có userId, có ghi `events_by_user_day` không?** Không.
-16. **`LIMIT 50` có thay việc biết partition key không?** Không.
-17. **Page size 50 có là tổng limit 50 không?** Không.
-18. **CassandraPageRequest có nhảy tùy ý tới page 100 không?** Không khi thiếu paging state; forward-only.
-19. **`Slice` thường có lợi gì so với `Page`?** Không cần tổng count đắt đỏ.
-20. **Một paging state áp dụng được cho cả tám shard không?** Không.
-21. **Một CQL ORDER BY có sắp giữa hai day buckets không?** Không tự động.
-22. **Vì sao có nhiều bảng read model?** Mỗi truy vấn cần primary key/clustering phù hợp.
-23. **Ghi nhiều bảng có transaction SQL đa bảng không?** Không.
-24. **LOGGED batch có isolation đa partition không?** Không.
-25. **Nếu projection thiếu thì làm gì?** Retry/reconciliation theo stable event ID.
-26. **TTL tính theo event_at hay lúc ghi?** Thông thường theo lúc ghi và metadata TTL, không tự theo event_at.
-27. **Cassandra có JOIN nhiều read model như RDBMS không?** Không theo mô hình truy vấn CQL thông thường.
-28. **Muốn query tenant theo loại event thường xuyên nên làm gì?** Read model/index thích hợp, không quét mù.
-29. **CassandraTemplate có tự làm query sai partition nhanh hơn không?** Không.
-30. **Strict ordering đa writer có thể bảo đảm chỉ bằng timestamp không?** Không; cần authoritative sequence/ownership/CAS.
-31. **Điểm cần benchmark khi chọn bucket?** Row/bytes partition, hot key, fan-out, p95/p99, compaction.
-32. **Lỗi nguy hiểm khi retry?** Sinh event ID/shard mới tạo duplicate hoặc thay khóa.
-33. **Lỗi bảo mật nguy hiểm nhất?** Dùng tenantId từ client mà không xác minh quyền.
-34. **Read model theo ID tối ưu kiểu query nào?** Lookup khi biết tenantId + eventId.
-35. **Mục tiêu cuối cùng của query-first modeling?** Đọc ít partition nhất, có thứ tự/giới hạn phù hợp, với chi phí ghi/duy trì rõ ràng.
+1. **From what should a Cassandra schema be designed?** Access patterns / queries to serve.
+2. **What are the three main timelines in this lesson?** Device, user, tenant.
+3. **What is the partition key of `events_by_device_day`?** `tenant_id, device_id, event_day`.
+4. **What is the partition key of `events_by_user_day`?** `tenant_id, user_id, event_day`.
+5. **Why is `tenant_id` in the composite key?** To route data scope properly and avoid logically mixing tenants.
+6. **Is having `tenant_id` in WHERE enough to authorize the user?** No.
+7. **What is `event_at` used for in device/user timelines?** Clustering by event occurrence time.
+8. **What is `received_at` used for in the tenant feed?** Clustering by ingest time.
+9. **What resolution does CQL `timestamp` have?** Millisecond.
+10. **Why add `event_id` after `event_at`?** To distinguish same-millisecond events and provide a tie-breaker.
+11. **Does a UUID v4 tie-breaker guarantee causal order?** No.
+12. **Does hourly bucketing automatically spread writes across multiple partitions?** It splits by hour, but a hot tenant within one hour can still be hot; shards can be added.
+13. **What is the trade-off of sharding?** Reduces hot partitions, increases read fan-out/merging.
+14. **Should shard selection change on retries?** No; it must be deterministic.
+15. **If an event has no userId, should it be written to `events_by_user_day`?** No.
+16. **Does `LIMIT 50` replace knowing the partition key?** No.
+17. **Does a page size of 50 mean a total limit of 50?** No.
+18. **Can `CassandraPageRequest` jump arbitrarily to page 100?** Not without paging state; it is forward-only.
+19. **What advantage does `Slice` usually have over `Page`?** Avoids expensive total counts.
+20. **Does a single paging state apply across all eight shards?** No.
+21. **Does a single CQL ORDER BY sort across two day buckets?** Not automatically.
+22. **Why have multiple read model tables?** Each query needs an appropriate primary key/clustering order.
+23. **Do multi-table writes have multi-table SQL transactions?** No.
+24. **Does a LOGGED batch provide multi-partition isolation?** No.
+25. **What should you do if a projection is missing?** Retry/reconcile by stable event ID.
+26. **Is TTL measured from `event_at` or write time?** Usually from write time and TTL metadata, not automatically from `event_at`.
+27. **Does Cassandra JOIN multiple read models like an RDBMS?** No, not in standard CQL query patterns.
+28. **What should you do if tenant queries by event type are frequent?** Build an appropriate read model/index rather than blind scanning.
+29. **Does `CassandraTemplate` automatically make wrong-partition queries fast?** No.
+30. **Can strict multi-writer ordering be guaranteed by timestamps alone?** No; requires an authoritative sequence/ownership/CAS.
+31. **What should be benchmarked when choosing a bucket?** Partition rows/bytes, hot keys, fan-out, p95/p99, compaction.
+32. **What is a dangerous retry bug?** Generating a new event ID/shard, creating duplicates or altering keys.
+33. **What is the most dangerous security bug?** Trusting a client-supplied `tenantId` without verifying permissions.
+34. **Which query pattern does the ID read model optimize?** Lookup when `tenantId` + `eventId` are known.
+35. **What is the ultimate goal of query-first modeling?** Reading the fewest partitions possible with appropriate ordering/bounds and clear write/maintenance costs.
 
-## 25. Tổng kết
+## 25. Summary
 
-- **Một event có nhiều cách đọc**: theo device, user, tenant hoặc ID. Cassandra tối ưu bằng **bảng/read model phù hợp với từng query**, không phải một bảng bất kỳ rồi `ALLOW FILTERING`.
-- Theo **device**: `PRIMARY KEY ((tenant_id, device_id, event_day), event_at, event_id)`; đọc event time trong một partition/day.
-- Theo **user**: `PRIMARY KEY ((tenant_id, user_id, event_day), event_at, event_id)`; gom event của nhiều device do user tạo mà không cần quét bảng device.
-- Theo **tenant feed**: `PRIMARY KEY ((tenant_id, ingest_hour, shard), received_at, event_id)`; bucket giờ + shard có thể giảm hot partition nhưng **phải đọc/merge nhiều shard**.
-- Theo **event ID**: bảng `events_by_id` dùng composite key `(tenant_id, event_id)` cho point lookup.
-- **Phân biệt event time và ingest time**; bucket theo đúng nguồn thời gian. Event đến muộn có thể nằm ở bucket cũ của device/user nhưng ở feed tenant hiện tại.
-- **`timestamp` + `event_id`** giữ các event trùng mili-giây. ID phải **ổn định qua retry**, shard phải tính theo quy tắc ổn định.
-- **Spring Data Cassandra** hỗ trợ `@PrimaryKeyClass`/`@PrimaryKeyColumn`, repository `@Query`, `CassandraTemplate` và prepared CQL, nhưng không thay yêu cầu về partition key, paging và latency.
-- **Denormalization nhiều bảng** đòi hỏi idempotency, retry, reconciliation và kế hoạch xóa/retention. Logged batch nhỏ có thể hỗ trợ eventual completion nhưng không tạo isolation đa bảng.
-- **Tenant isolation** cần cả khóa có tenantId lẫn **authorization thật ở API**, không chỉ bind UUID vào WHERE.
-- **TTL, TWCS/UCS, time buckets, sharding, paging và consistency** phải được đánh giá theo workload; không có một cấu hình đúng cho mọi tenant/device.
-- **Truy vấn hiệu quả bắt đầu từ hợp đồng truy vấn**: biết partition, giới hạn thời gian, sắp theo clustering phù hợp và đo số partition/bytes thực tế.
+- **One event has multiple read paths**: by device, user, tenant, or ID. Cassandra optimizes via **tables/read models tailored to each query**, not a single arbitrary table with `ALLOW FILTERING`.
+- By **device**: `PRIMARY KEY ((tenant_id, device_id, event_day), event_at, event_id)`; reads event time within a partition/day.
+- By **user**: `PRIMARY KEY ((tenant_id, user_id, event_day), event_at, event_id)`; aggregates events across multiple devices for a user without scanning the device table.
+- By **tenant feed**: `PRIMARY KEY ((tenant_id, ingest_hour, shard), received_at, event_id)`; hourly buckets + shards mitigate hot partitions, though **multiple shards must be read and merged**.
+- By **event ID**: the `events_by_id` table uses composite key `(tenant_id, event_id)` for point lookups.
+- **Separate event time and ingest time**; bucket using the right timestamp source. Late-arriving events may belong to an older bucket in device/user timelines while appearing in the current tenant feed.
+- **`timestamp` + `event_id`** retains same-millisecond events. IDs must remain **stable across retries**, and shards must be computed deterministically.
+- **Spring Data Cassandra** supports `@PrimaryKeyClass`/`@PrimaryKeyColumn`, repository `@Query`, `CassandraTemplate`, and prepared CQL, without removing partition key, paging, and latency requirements.
+- **Multi-table denormalization** requires idempotency, retries, reconciliation, and deletion/retention plans. Small logged batches can help eventual completion without providing multi-table isolation.
+- **Tenant isolation** requires both tenantId in keys and **real API authorization**, not just binding a UUID in WHERE.
+- **TTL, TWCS/UCS, time buckets, sharding, paging, and consistency** must be evaluated per workload; there is no single configuration right for every tenant/device.
+- **Efficient querying starts from the query contract**: know the partition, bound the time range, match the clustering order, and measure actual partitions/bytes touched.
 
-## Tài liệu tham khảo
+## References
 
-1. [Apache Cassandra — Data Modeling: Introduction](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/intro.html): query-first modeling, denormalization, partition sizing và nguyên tắc giảm partition reads.
-2. [Apache Cassandra — Logical Data Modeling](https://cassandra.apache.org/doc/latest/cassandra/developing/data-modeling/data-modeling_logical.html): xác định một bảng/read model theo query và lựa chọn primary key.
-3. [Apache Cassandra — CQL Data Definition](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/ddl.html): partition key, clustering columns, `CLUSTERING ORDER BY` và giới hạn thứ tự.
-4. [Apache Cassandra — CQL Data Manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): `WHERE`, `ORDER BY`, `LIMIT`, `ALLOW FILTERING` và dữ liệu theo partition.
-5. [Spring Data Cassandra — Cassandra-specific Query Methods](https://docs.spring.io/spring-data/cassandra/reference/4.5/cassandra/repositories/query-methods.html): query theo repository, `Slice`, `Pageable`, `@Query` và giới hạn Cassandra.
-6. [Spring Data Cassandra 4.5 — CassandraPageRequest API](https://docs.spring.io/spring-data/cassandra/reference/4.5/api/java/org/springframework/data/cassandra/core/query/CassandraPageRequest.html): paging state và forward-only pagination.
-7. [Spring Data Cassandra 4.5 — Query API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/query/Query.html): `Query.query`, `limit`, `pageRequest` và Query settings.
-8. [Spring Data Cassandra — Persisting Entities/CassandraTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): `Criteria`, `Query`, `select` và entity mapping.
-9. [Spring Data Cassandra 4.5 — PrimaryKeyColumn API](https://docs.spring.io/spring-data/cassandra/reference/4.5/api/java/org/springframework/data/cassandra/core/mapping/PrimaryKeyColumn.html): `ordinal`, `PrimaryKeyType` và `Ordering`.
-10. [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): composite primary key, `@Table`/`@PrimaryKeyClass`.
-11. [Apache Cassandra — Time Window Compaction Strategy](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/compaction/twcs.html): time-series/TTL, expired SSTables và caveats với out-of-order data.
-12. [Apache Cassandra — Compaction Overview](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/compaction/overview.html): tombstones, TTL, grace và reclaim.
-13. [Apache Cassandra Java Driver 4.19 — Prepared Statements](https://apache.github.io/cassandra-java-driver/4.19.0/core/statements/prepared/): prepared CQL, typed bind arguments và reuse.
-14. [Apache Cassandra Java Driver 4.19 — Paging](https://apache.github.io/cassandra-java-driver/4.19.0/core/paging/): paging state/fetch size, hiệu quả và giới hạn snapshot.
+1. [Apache Cassandra — Data Modeling: Introduction](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/intro.html): query-first modeling, denormalization, partition sizing, and principles for minimizing partition reads.
+2. [Apache Cassandra — Logical Data Modeling](https://cassandra.apache.org/doc/latest/cassandra/developing/data-modeling/data-modeling_logical.html): defining one table/read model per query and choosing primary keys.
+3. [Apache Cassandra — CQL Data Definition](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/ddl.html): partition keys, clustering columns, `CLUSTERING ORDER BY`, and ordering constraints.
+4. [Apache Cassandra — CQL Data Manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): `WHERE`, `ORDER BY`, `LIMIT`, `ALLOW FILTERING`, and partition-scoped data access.
+5. [Spring Data Cassandra — Cassandra-specific Query Methods](https://docs.spring.io/spring-data/cassandra/reference/4.5/cassandra/repositories/query-methods.html): repository queries, `Slice`, `Pageable`, `@Query`, and Cassandra limitations.
+6. [Spring Data Cassandra 4.5 — CassandraPageRequest API](https://docs.spring.io/spring-data/cassandra/reference/4.5/api/java/org/springframework/data/cassandra/core/query/CassandraPageRequest.html): paging state and forward-only pagination.
+7. [Spring Data Cassandra 4.5 — Query API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/java/org/springframework/data/cassandra/core/query/Query.html): `Query.query`, `limit`, `pageRequest`, and Query settings.
+8. [Spring Data Cassandra — Persisting Entities/CassandraTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): `Criteria`, `Query`, `select`, and entity mapping.
+9. [Spring Data Cassandra 4.5 — PrimaryKeyColumn API](https://docs.spring.io/spring-data/cassandra/reference/4.5/api/java/org/springframework/data/cassandra/core/mapping/PrimaryKeyColumn.html): `ordinal`, `PrimaryKeyType`, and `Ordering`.
+10. [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): composite primary keys, `@Table`/`@PrimaryKeyClass`.
+11. [Apache Cassandra — Time Window Compaction Strategy](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/compaction/twcs.html): time-series/TTL, expired SSTables, and caveats with out-of-order data.
+12. [Apache Cassandra — Compaction Overview](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/compaction/overview.html): tombstones, TTL, grace, and space reclamation.
+13. [Apache Cassandra Java Driver 4.19 — Prepared Statements](https://apache.github.io/cassandra-java-driver/4.19.0/core/statements/prepared/): prepared CQL, typed bind arguments, and reuse.
+14. [Apache Cassandra Java Driver 4.19 — Paging](https://apache.github.io/cassandra-java-driver/4.19.0/core/paging/): paging state/fetch size, efficiency, and snapshot limitations.

@@ -1,270 +1,270 @@
-# Ghi nhận điểm chất lượng và trạng thái giám khảo riêng
+# Recording Quality Scores and Judge Status Separately
 
-> **Chương:** Quan sát tùy chỉnh
+> **Chapter:** Custom Observability
 >
-> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử luồng RAG hoặc gọi công cụ. Đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm chất lượng qua từng phiên bản prompt, model và pipeline.
+> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — evaluate Spring AI application quality using datasets, relevance criteria, fact checking, and testing RAG or tool-calling flows. Also measure metrics, traces, cost, and latency to identify causes of quality degradation across prompt, model, and pipeline versions.
 >
-> **Bối cảnh kỹ thuật:** Java 21, Spring Boot 4.2.x và Spring AI 2.1.x. Ví dụ dùng Micrometer MeterRegistry/Observation và cần đối chiếu API với dependency BOM thực tế.
+> **Technical context:** Java 21, Spring Boot 4.2.x, and Spring AI 2.1.x. Examples use Micrometer MeterRegistry/Observation; verify APIs against your actual dependency BOM.
 
-## 1. Vì sao phải ghi điểm chất lượng và trạng thái judge riêng?
+## 1. Why Must Quality Scores and Judge Status Be Recorded Separately?
 
-Một pipeline evaluation có thể gọi LLM judge để đánh giá relevance, factuality, groundedness hoặc citation correctness. Mỗi lần đánh giá tạo ra ít nhất ba loại thông tin khác nhau:
+An evaluation pipeline may call an LLM judge to assess relevance, factuality, groundedness, or citation correctness. Each evaluation produces at least three distinct types of information:
 
-1. **Quality score:** điểm số mà evaluator trả về cho câu trả lời hoặc một tiêu chí.
-2. **Case verdict:** kết luận nghiệp vụ dựa trên score và policy, chẳng hạn PASS, FAIL hoặc INCONCLUSIVE.
-3. **Judge execution status:** trạng thái thực thi của evaluator, chẳng hạn SUCCEEDED, TIMEOUT, PROVIDER_ERROR hoặc PARSE_ERROR.
+1. **Quality score:** the numeric score returned by the evaluator for an answer or a criterion.
+2. **Case verdict:** the business conclusion based on the score and policy, such as PASS, FAIL, or INCONCLUSIVE.
+3. **Judge execution status:** the execution outcome of the evaluator, such as SUCCEEDED, TIMEOUT, PROVIDER_ERROR, or PARSE_ERROR.
 
-Ba thông tin này không thể thay thế nhau.
+These three signals are not interchangeable.
 
-Ví dụ, judge gọi model thành công, parse được JSON và chấm relevance 0,42. Với threshold 0,70, case có verdict FAIL, nhưng judge execution vẫn SUCCEEDED. Nếu ghi FAIL như một judge error, dashboard sẽ báo sai rằng evaluator đang hỏng.
+For example, the judge calls the model successfully, parses the JSON, and assigns a relevance score of 0.42. With a threshold of 0.70, the case receives a FAIL verdict, yet the judge execution still SUCCEEDED. If you record FAIL as a judge error, dashboards will falsely report that the evaluator is broken.
 
-Ngược lại, judge timeout và không trả score. Không được ghi score bằng 0 vì điều đó biến lỗi hạ tầng thành bằng chứng câu trả lời kém chất lượng.
+Conversely, suppose the judge times out and returns no score. Never record the score as 0, because that turns an infrastructure failure into evidence of a poor answer.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tách quality score, case verdict và judge execution status.
-2. Chọn Counter, DistributionSummary, Timer và Gauge đúng mục đích.
-3. Chuẩn hóa score về scale có ý nghĩa và kiểm tra range.
-4. Ghi score distribution mà không tạo metric series theo từng case.
-5. Ghi judge status và duration độc lập với verdict.
-6. Phân biệt judge failure với answer failure.
-7. Xử lý retry, missing score và duplicate evaluation.
-8. Thiết kế tag vocabulary có cardinality thấp.
-9. Tạo dashboard theo score, status, coverage và latency.
-10. Kiểm thử custom metrics bằng SimpleMeterRegistry.
-11. Tích hợp custom metrics với Spring AI built-in observations.
-12. Đặt giới hạn bảo mật và retention cho evaluation telemetry.
+1. Separate quality score, case verdict, and judge execution status.
+2. Choose Counter, DistributionSummary, Timer, and Gauge for their intended purposes.
+3. Normalize scores onto a meaningful scale and validate their range.
+4. Record score distributions without creating per-case metric series.
+5. Record judge status and duration independently of verdict.
+6. Distinguish judge failures from answer failures.
+7. Handle retries, missing scores, and duplicate evaluations.
+8. Design a low-cardinality tag vocabulary.
+9. Build dashboards covering score, status, coverage, and latency.
+10. Test custom metrics using SimpleMeterRegistry.
+11. Integrate custom metrics with Spring AI built-in observations.
+12. Set security and retention boundaries for evaluation telemetry.
 
-## 2. Ba trục dữ liệu cần tách
+## 2. Three Data Axes to Separate
 
-| Dữ liệu | Trả lời câu hỏi | Ví dụ |
+| Data | Question it answers | Example |
 |---|---|---|
-| Quality score | Chất lượng answer được chấm bao nhiêu? | relevance = 0,82 |
-| Case verdict | Case có đạt policy không? | PASS |
-| Judge status | Evaluator có chạy và trả kết quả hợp lệ không? | SUCCEEDED |
+| Quality score | How good was the answer scored? | relevance = 0.82 |
+| Case verdict | Did the case meet policy? | PASS |
+| Judge status | Did the evaluator run and return a valid result? | SUCCEEDED |
 
-Một evaluation case có thể có các tổ hợp sau:
+An evaluation case can produce combinations such as:
 
-| Judge status | Score | Verdict | Ý nghĩa |
+| Judge status | Score | Verdict | Meaning |
 |---|---:|---|---|
-| SUCCEEDED | 0,95 | PASS | Judge chạy tốt, answer đạt |
-| SUCCEEDED | 0,42 | FAIL | Judge chạy tốt, answer không đạt |
-| SUCCEEDED | 0,65 | INCONCLUSIVE | Có score nhưng policy không cho kết luận |
-| TIMEOUT | Không có | Không có | Không thể đánh giá case |
-| PARSE_ERROR | Không có | Không có | Judge trả output không parse được |
-| SKIPPED | Không có | Không có | Case không thuộc phạm vi đánh giá |
+| SUCCEEDED | 0.95 | PASS | Judge ran well, answer passed |
+| SUCCEEDED | 0.42 | FAIL | Judge ran well, answer failed |
+| SUCCEEDED | 0.65 | INCONCLUSIVE | Score exists, but policy cannot conclude |
+| TIMEOUT | None | None | Could not evaluate the case |
+| PARSE_ERROR | None | None | Judge returned unparseable output |
+| SKIPPED | None | None | Case is outside evaluation scope |
 
-Không suy ra judge status từ verdict. Cũng không suy ra verdict từ status.
+Do not infer judge status from verdict. And do not infer verdict from judge status.
 
-## 3. Thiết kế metric schema trước khi viết code
+## 3. Designing the Metric Schema Before Writing Code
 
-Một schema đơn giản có thể gồm:
+A clean baseline schema can look like this:
 
-| Metric name | Instrument | Tags chính | Ý nghĩa |
+| Metric name | Instrument | Key tags | Meaning |
 |---|---|---|---|
-| app.ai.evaluation.score | DistributionSummary | workflow, metric, evaluator | Phân phối score hợp lệ |
-| app.ai.evaluation.verdicts | Counter | workflow, metric, evaluator, verdict | Số case PASS/FAIL/INCONCLUSIVE |
-| app.ai.judge.executions | Counter | workflow, evaluator, status | Số lần judge theo execution status |
-| app.ai.judge.duration | Timer | workflow, evaluator, status | Thời gian một judge attempt |
-| app.ai.evaluation.cases | Counter | workflow, state | Số case eligible/scored/skipped |
+| app.ai.evaluation.score | DistributionSummary | workflow, metric, evaluator | Distribution of valid scores |
+| app.ai.evaluation.verdicts | Counter | workflow, metric, evaluator, verdict | Count of PASS/FAIL/INCONCLUSIVE cases |
+| app.ai.judge.executions | Counter | workflow, evaluator, status | Judge attempts by execution status |
+| app.ai.judge.duration | Timer | workflow, evaluator, status | Duration of a single judge attempt |
+| app.ai.evaluation.cases | Counter | workflow, state | Count of eligible/scored/skipped cases |
 
-Metric names và tags phải ổn định qua các lần deploy. Không đưa case ID, run ID, user ID hoặc raw prompt thành metric tags.
+Metric names and tags must stay stable across deployments. Do not turn case ID, run ID, user ID, or raw prompts into metric tags.
 
-Các metric này phục vụ câu hỏi tổng hợp. Dữ liệu chi tiết theo từng case vẫn cần được lưu trong evaluation result store có thể truy vấn và audit.
+These metrics serve aggregate trend queries. Per-case detail still needs to be stored in a queryable, auditable evaluation result store.
 
-## 4. Chọn đúng Micrometer instrument
+## 4. Choosing the Right Micrometer Instrument
 
-| Instrument | Dùng khi | Ví dụ |
+| Instrument | Use when | Example |
 |---|---|---|
-| Counter | Đếm event tích lũy | Judge timeout count |
-| DistributionSummary | Ghi phân phối số đo không phải duration | Quality score 0..1 |
-| Timer | Ghi duration và count | Judge evaluation duration |
-| Gauge | Đo giá trị tức thời | Số evaluation jobs đang chờ |
+| Counter | Counting cumulative events | Judge timeout count |
+| DistributionSummary | Recording distribution of non-duration measurements | Quality score 0..1 |
+| Timer | Recording durations and counts | Judge evaluation duration |
+| Gauge | Measuring instantaneous values | Number of pending evaluation jobs |
 
-### Vì sao score dùng DistributionSummary?
+### Why Use DistributionSummary for Scores?
 
-Score là một phép đo số có phân phối. Ta thường cần biết:
-- có bao nhiêu score hợp lệ;
-- mean score;
-- tổng score;
-- histogram hoặc percentile;
-- tỷ lệ score nằm trong các bucket.
+A score is a numeric measurement with a distribution. We typically need to know:
+- how many valid scores were recorded;
+- the mean score;
+- the total score;
+- histograms or percentiles;
+- the proportion of scores falling into specific buckets.
 
-Counter chỉ đếm số lần, không giữ phân phối score. Timer dành cho duration. Gauge chỉ phản ánh giá trị tại thời điểm đọc và không phù hợp để lưu lịch sử từng case.
+Counter only counts occurrences and preserves no score distribution. Timer is for durations. Gauge reflects only the value at read time and is unsuitable for per-case history.
 
-Không tạo một Gauge cho mỗi case hoặc một meter có tag case ID.
+Do not create a Gauge per case or a meter tagged with case ID.
 
-## 5. Chuẩn hóa score và hướng tốt/xấu
+## 5. Normalizing Scores and Good/Bad Direction
 
-Evaluator có thể trả score theo nhiều thang:
-- 0 đến 1;
-- 1 đến 5;
-- 0 đến 100;
-- label ordinal như LOW/MEDIUM/HIGH.
+Evaluators may return scores on different scales:
+- 0 to 1;
+- 1 to 5;
+- 0 to 100;
+- ordinal labels such as LOW/MEDIUM/HIGH.
 
-Không trộn các thang đo trong cùng một metric series.
+Do not mix scales within the same metric series.
 
-Nếu raw score nằm trong khoảng [min, max], có thể chuẩn hóa:
+If a raw score lies in [min, max], it can be normalized as:
 
 \[
 s_{normalized}=\frac{s_{raw}-min}{max-min}
 \]
 
-Công thức này giả định score càng cao càng tốt. Với metric mà giá trị thấp mới tốt, cần định nghĩa transformation riêng và lưu rõ semantics. Không tự đảo chiều mọi score.
+This formula assumes higher scores are better. For metrics where lower values are better, define an explicit transformation and document its semantics. Do not blindly invert every score.
 
-Ví dụ:
-- relevance 0,82: cao hơn là tốt hơn;
-- hallucination rate 0,08: thấp hơn là tốt hơn;
-- latency 1,2 giây: thấp hơn là tốt hơn nhưng đây là duration, không phải quality score.
+Examples:
+- relevance 0.82: higher is better;
+- hallucination rate 0.08: lower is better;
+- latency 1.2 seconds: lower is better, but this is a duration, not a quality score.
 
-Tên metric phải nói rõ semantics. Không đặt tên chung là quality rồi trộn relevance, toxicity, latency và cost.
+Metric names must make semantics clear. Do not use a generic name like quality and mix relevance, toxicity, latency, and cost together.
 
-## 6. Phân biệt raw score, normalized score và verdict threshold
+## 6. Distinguishing Raw Score, Normalized Score, and Verdict Threshold
 
-Ba bước xử lý nên được lưu rõ:
+Three processing steps should be tracked explicitly:
 
-1. **Raw score:** giá trị nguyên bản từ evaluator, cùng schema/output version.
-2. **Normalized score:** giá trị đã quy về scale thống nhất theo metric definition.
-3. **Verdict:** kết quả áp dụng threshold/policy revision lên normalized score.
+1. **Raw score:** the original value from the evaluator, together with its schema/output version.
+2. **Normalized score:** the value mapped onto a unified scale per metric definition.
+3. **Verdict:** the result of applying a versioned threshold/policy to the normalized score.
 
-Ví dụ:
+Example:
 
 | Raw output | Normalized score | Policy | Verdict |
 |---:|---:|---|---|
-| 4,5 / 5 | 0,90 | threshold 0,80 | PASS |
-| 3,0 / 5 | 0,60 | threshold 0,80 | FAIL |
-| 4,0 / 5 | 0,80 | threshold 0,80 | PASS nếu rule là >= |
+| 4.5 / 5 | 0.90 | threshold 0.80 | PASS |
+| 3.0 / 5 | 0.60 | threshold 0.80 | FAIL |
+| 4.0 / 5 | 0.80 | threshold 0.80 | PASS if rule is >= |
 
-Boundary condition phải được định nghĩa rõ: dùng lớn hơn hay lớn hơn/bằng. Không thay threshold trong khi batch đang chạy mà không version hóa policy.
+Boundary conditions must be defined explicitly: strict greater-than or greater-than-or-equal. Do not change thresholds mid-batch without versioning the policy.
 
-Nếu score normalization hoặc rubric thay đổi, hãy tạo metric/policy revision phù hợp và giữ raw evaluation result để có thể audit.
+If score normalization or the rubric changes, create an appropriate metric/policy revision and preserve the raw evaluation result for auditing.
 
-## 7. Score distribution không phải verdict count
+## 7. Score Distribution Is Not Verdict Count
 
-Giả sử 1.000 case có score relevance:
-- mean = 0,84;
-- p50 = 0,90;
-- p90 = 0,98;
-- 70 case dưới threshold 0,70.
+Suppose 1,000 cases have relevance scores:
+- mean = 0.84;
+- p50 = 0.90;
+- p90 = 0.98;
+- 70 cases are below the 0.70 threshold.
 
-Mean score không cho biết trực tiếp số case PASS nếu threshold hoặc eligibility khác nhau. Verdict count cũng không cho biết phân phối score.
+The mean score does not directly tell you how many cases passed if thresholds or eligibility differ. Verdict counts alone also do not reveal the score distribution.
 
-Nên ghi cả:
+Record all of:
 - score distribution;
 - verdict count;
 - judge execution status;
 - eligible/scored counts.
 
-Không chỉ ghi mean score. Một distribution có hai cụm 0,2 và 0,95 có thể có mean khá cao nhưng vẫn tồn tại một nhóm case thất bại lớn.
+Do not record only the mean score. A bimodal distribution clustered at 0.2 and 0.95 can have a fairly high mean while hiding a large group of failing cases.
 
-Judge confidence cũng là một đại lượng khác với answer quality. Nếu judge trả confidence về mức chắc chắn của chính phán đoán, hãy ghi bằng metric riêng như app.ai.judge.confidence và định nghĩa cách calibration; không gộp confidence vào relevance/factuality score.
+Judge confidence is also a different quantity from answer quality. If the judge reports confidence in its own judgment, record it in a separate metric such as app.ai.judge.confidence and define how it is calibrated; do not merge confidence into relevance or factuality scores.
 
-## 8. Định nghĩa vocabulary cho judge execution status
+## 8. Defining a Vocabulary for Judge Execution Status
 
-Dùng enum có tập giá trị hữu hạn:
+Use an enum with a finite set of values:
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| SUCCEEDED | Judge trả output hợp lệ, parse và validate thành công |
-| INVALID_OUTPUT | Output không tuân thủ schema/contract |
-| PARSE_ERROR | Parser không thể đọc output |
-| TIMEOUT | Vượt deadline |
-| RATE_LIMITED | Provider từ chối do rate limit |
-| PROVIDER_ERROR | Lỗi từ provider hoặc transport |
-| CANCELLED | Execution bị hủy |
-| SKIPPED | Case bị bỏ qua theo eligibility policy |
+| SUCCEEDED | Judge returned valid output that parsed and validated successfully |
+| INVALID_OUTPUT | Output violated the schema/contract |
+| PARSE_ERROR | Parser could not read the output |
+| TIMEOUT | Deadline exceeded |
+| RATE_LIMITED | Provider rejected due to rate limit |
+| PROVIDER_ERROR | Provider or transport failure |
+| CANCELLED | Execution was cancelled |
+| SKIPPED | Case was skipped per eligibility policy |
 
-Phải thống nhất ranh giới giữa INVALID_OUTPUT và PARSE_ERROR. Ví dụ JSON parse được nhưng thiếu field score có thể là INVALID_OUTPUT; JSON syntax lỗi là PARSE_ERROR.
+Agree on a clear boundary between INVALID_OUTPUT and PARSE_ERROR. For example, valid JSON missing the score field can be INVALID_OUTPUT, while malformed JSON syntax is PARSE_ERROR.
 
-Không dùng exception message làm status. Message có thể thay đổi hoặc chứa dữ liệu nhạy cảm.
+Do not use exception messages as status values. Messages can vary and may contain sensitive data.
 
-## 9. Định nghĩa vocabulary cho case verdict
+## 9. Defining a Vocabulary for Case Verdicts
 
-Verdict mô tả kết quả đánh giá nội dung:
+Verdict describes the content evaluation result:
 
-- PASS: score và policy đáp ứng yêu cầu.
-- FAIL: score hoặc assertion vi phạm policy.
-- INCONCLUSIVE: có kết quả nhưng chưa thể kết luận theo rubric.
-- NOT_APPLICABLE: metric không áp dụng cho case theo contract.
+- PASS: score and policy requirements are satisfied.
+- FAIL: score or assertions violate policy.
+- INCONCLUSIVE: a result was produced, but the rubric cannot reach a conclusion.
+- NOT_APPLICABLE: the metric does not apply to this case under the contract.
 
-Nếu judge execution không thành công, verdict thường là không có kết quả, không phải FAIL. Có thể lưu verdict state là NOT_EVALUATED trong result store, nhưng không cộng nó vào PASS/FAIL denominator.
+If judge execution fails, there is usually no verdict, not FAIL. You may store a NOT_EVALUATED state in the result store, but do not include it in the PASS/FAIL denominator.
 
-Tách hai dimension này giúp dashboard phân biệt:
-- answer quality đang giảm;
-- evaluator đang mất khả năng đánh giá;
-- dataset eligibility đang thay đổi.
+Separating these two dimensions lets dashboards distinguish:
+- answer quality is degrading;
+- the evaluator is losing its ability to score;
+- dataset eligibility is shifting.
 
-## 10. Không ghi missing score thành zero
+## 10. Never Record Missing Scores as Zero
 
-Score bằng 0 là một kết quả có nghĩa nếu evaluator thực sự chấm 0. Missing score là không có phép đo.
+A score of 0 is a meaningful measurement when the evaluator genuinely scored 0. A missing score means no measurement exists.
 
-Các trường hợp missing:
+Missing score scenarios:
 - judge timeout;
 - provider error;
 - parse error;
 - invalid output;
 - case skipped;
-- metric không áp dụng;
-- pipeline bị hủy trước khi có verdict.
+- metric not applicable;
+- pipeline cancelled before producing a verdict.
 
-Nếu gán missing = 0, mean score sẽ giảm giả tạo và model bị phạt vì lỗi judge.
+Setting missing = 0 artificially drags down the mean score and penalizes the model for judge failures.
 
-Cách xử lý:
-- không gọi DistributionSummary.record khi score không hợp lệ hoặc không tồn tại;
-- tăng judge status counter;
-- tăng case state counter phù hợp;
-- báo score coverage riêng;
-- giữ nguyên missing reason trong evaluation result store.
+How to handle it:
+- do not call DistributionSummary.record when a score is invalid or absent;
+- increment the judge status counter;
+- increment the appropriate case state counter;
+- report score coverage separately;
+- preserve the missing reason in the evaluation result store.
 
-## 11. Score validity và range checks
+## 11. Score Validity and Range Checks
 
-Trước khi record score, xác minh:
-- giá trị không null;
-- hữu hạn, không phải NaN hoặc infinity;
-- nằm trong scale đã đăng ký;
-- metric ID thuộc allowlist;
-- evaluator output đã qua parser/schema validation;
-- case đủ điều kiện cho metric;
-- score không bị record lặp do retry/replay.
+Before recording a score, verify:
+- the value is not null;
+- it is finite (neither NaN nor infinity);
+- it lies within the registered scale;
+- the metric ID is in the allowlist;
+- evaluator output passed parser and schema validation;
+- the case is eligible for the metric;
+- the score is not double-recorded due to retry/replay.
 
-Ví dụ, nếu normalized score thuộc [0,1], giá trị 1,7 phải bị từ chối. Không clamp về 1,0 một cách âm thầm vì việc đó che lỗi normalization hoặc parser.
+For example, if normalized scores belong to [0,1], a value of 1.7 must be rejected. Do not silently clamp it to 1.0, as clamping hides normalization or parser bugs.
 
-Khi score invalid:
-- ghi INVALID_OUTPUT/PARSE_ERROR theo nguyên nhân;
-- không record score;
-- không tạo verdict PASS/FAIL;
-- giữ raw output reference ở result store có access control nếu cần điều tra.
+When a score is invalid:
+- record INVALID_OUTPUT/PARSE_ERROR according to cause;
+- do not record the score;
+- do not emit a PASS/FAIL verdict;
+- keep a raw output reference in the access-controlled result store if investigation is needed.
 
-## 12. Cardinality: không tạo series theo từng case hoặc run
+## 12. Cardinality: Never Create Series per Case or Run
 
-Các tag phù hợp thường là:
+Appropriate tags typically include:
 
-| Tag | Giá trị ví dụ | Phân loại |
+| Tag | Example values | Classification |
 |---|---|---|
 | workflow | support_answer, order_lookup | Low |
 | metric | relevance, groundedness, factuality | Low |
-| evaluator | llm_judge, rule_based | Low nếu allowlist |
+| evaluator | llm_judge, rule_based | Low if allowlisted |
 | status | succeeded, timeout, parse_error | Low |
 | verdict | pass, fail, inconclusive | Low |
 | environment | staging, prod | Low |
 
-Không dùng:
+Do not use:
 - case_id;
 - run_id;
 - request_id;
 - user_id;
 - prompt text;
 - document ID;
-- raw model name nếu model IDs thay đổi liên tục;
-- exception message.
+- raw model name if model IDs churn continuously;
+- exception messages.
 
-Dataset revision, prompt revision, rubric revision và provider request ID thường phù hợp hơn với trace attributes hoặc evaluation result store. Chỉ đưa chúng vào metric tags nếu tập giá trị thực sự được giới hạn và có cardinality budget được phê duyệt.
+Dataset revision, prompt revision, rubric revision, and provider request IDs generally belong in trace attributes or the evaluation result store. Only promote them to metric tags if their value set is genuinely bounded and has an approved cardinality budget.
 
-## 13. Đo score distribution bằng DistributionSummary
+## 13. Measuring Score Distributions with DistributionSummary
 
-Trước khi tạo meter, khai báo vocabulary đóng cho các tag. Ví dụ dưới đây dùng enum để caller không thể truyền case ID hoặc tên evaluator tùy ý vào metric labels.
+Before creating meters, declare a closed vocabulary for tags. The example below uses enums so callers cannot pass arbitrary case IDs or evaluator names into metric labels.
 
 ~~~java
 package com.example.ai.observability;
@@ -330,7 +330,7 @@ public final class EvaluationMetricTags {
 }
 ~~~
 
-Ví dụ ghi normalized relevance score:
+Example recording a normalized relevance score:
 
 ~~~java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -372,13 +372,13 @@ public final class EvaluationScoreMetrics {
 }
 ~~~
 
-SLO boundaries ở đây là ví dụ để tạo histogram buckets; chúng không phải ngưỡng chấp nhận mặc định. Dùng percentile histogram khi cần tổng hợp quantiles giữa nhiều instance; percentile tính cục bộ tại process không thể cộng hoặc lấy trung bình để ra percentile fleet-wide.
+The SLO boundaries here are examples for generating histogram buckets; they are not default acceptance thresholds. Use percentile histograms when aggregating quantiles across multiple instances; locally computed percentiles cannot be summed or averaged to obtain fleet-wide percentiles.
 
-Micrometer registry sẽ quản lý meter theo name và tag set. Với tập tag hữu hạn, các lần register cùng bộ tags sẽ dùng cùng meter.
+Micrometer's registry manages meters by name and tag set. With a finite tag set, repeated registrations with the same tags reuse the same meter.
 
-## 14. Đếm case verdict bằng Counter
+## 14. Counting Case Verdicts with Counter
 
-Verdict count là event tích lũy:
+Verdict counts are cumulative events:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -414,13 +414,13 @@ public final class VerdictMetrics {
 }
 ~~~
 
-Chỉ gọi phương thức này khi có verdict hợp lệ. Judge timeout không được ghi thành verdict FAIL.
+Call this method only when a valid verdict exists. A judge timeout must never be recorded as a FAIL verdict.
 
-Với verdict INCONCLUSIVE, hãy giữ một tag value riêng. Không ép mọi kết quả thành PASS/FAIL nếu rubric có trạng thái không kết luận.
+For INCONCLUSIVE verdicts, keep a dedicated tag value. Do not force every result into PASS/FAIL when the rubric defines an inconclusive state.
 
-## 15. Ghi judge status và duration bằng Counter/Timer
+## 15. Recording Judge Status and Duration with Counter/Timer
 
-Judge execution là một attempt độc lập. Mỗi attempt có status và elapsed duration:
+A judge execution is an independent attempt. Each attempt has a status and elapsed duration:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -467,13 +467,13 @@ public final class JudgeExecutionMetrics {
 }
 ~~~
 
-Timer ở đây đo toàn bộ judge attempt theo boundary đã chọn: chuẩn bị request, gọi judge, parse và validate output. Nếu Spring AI đã tạo observation cho provider model call, hãy giữ span đó làm child; custom Timer đo judge operation end-to-end có boundary rộng hơn.
+The Timer here measures the full judge attempt across your chosen boundary: preparing the request, calling the judge, parsing, and validating output. If Spring AI already emits an observation for the provider model call, keep that span as a child; the custom Timer measures the broader end-to-end judge operation.
 
-Không record duration âm. Nếu attempt bị timeout, elapsed time tới deadline vẫn có thể được record cùng status TIMEOUT.
+Do not record negative durations. If an attempt times out, the elapsed time up to the deadline can still be recorded with status TIMEOUT.
 
-## 16. Đếm judge attempts khác với đếm evaluation cases
+## 16. Counting Judge Attempts vs. Counting Evaluation Cases
 
-Một case có thể tạo nhiều judge attempts do retry:
+A single case can produce multiple judge attempts due to retries:
 
 ~~~text
 case-42
@@ -482,7 +482,7 @@ case-42
   attempt-3 -> SUCCEEDED -> score 0.82 -> PASS
 ~~~
 
-Khi đó:
+In this scenario:
 - judge executions = 3;
 - timeout count = 1;
 - provider error count = 1;
@@ -490,21 +490,21 @@ Khi đó:
 - final score count = 1;
 - final verdict count = 1.
 
-Không record score 0.82 ba lần. Score distribution đại diện cho kết quả được chấp nhận cuối cùng theo retry policy, không phải mọi attempt. Nếu muốn phân tích raw judge attempts, tạo metric riêng với semantics rõ ràng.
+Do not record the score 0.82 three times. The score distribution represents the final accepted outcome under your retry policy, not every intermediate attempt. If you want to analyze raw judge attempts, create a separate metric with clear semantics.
 
-Metrics là bộ đếm không idempotent. Nếu message được replay, cùng một Counter có thể tăng thêm lần nữa. Cần deduplicate ở pipeline/result store trước khi phát metric event hoặc chấp nhận semantics at-least-once và ghi rõ giới hạn.
+Metrics are non-idempotent counters. If messages are replayed, the same Counter can increment again. Deduplicate in the pipeline/result store before emitting metric events, or accept at-least-once semantics and document the limitation.
 
-## 17. Đếm coverage và trạng thái case
+## 17. Counting Coverage and Case States
 
-Một batch evaluation nên biết:
+An evaluation batch should track:
 - eligible cases;
-- cases đã được judge thành công;
-- cases có verdict;
+- successfully judged cases;
+- cases with a verdict;
 - skipped cases;
-- cases không có score;
-- duplicate/replayed result nếu pipeline có thể phát sinh.
+- cases without a score;
+- duplicate/replayed results if the pipeline can produce them.
 
-Có thể dùng Counter riêng:
+You can use a dedicated Counter:
 
 ~~~java
 Counter.builder("app.ai.evaluation.cases")
@@ -514,116 +514,116 @@ Counter.builder("app.ai.evaluation.cases")
         .increment();
 ~~~
 
-State phải thuộc vocabulary đóng: eligible, scored, skipped, judge_error, invalid_output hoặc inconclusive.
+State must come from a closed vocabulary: eligible, scored, skipped, judge_error, invalid_output, or inconclusive.
 
-Không tính coverage bằng cách lấy số judge executions chia eligible cases vì retries có thể làm tử số lớn hơn mẫu số. Coverage phải dựa trên số case ID unique có kết quả hợp lệ. Metric aggregate chỉ là telemetry; evaluation result store mới là nguồn sự thật để tính coverage chính xác theo run.
+Do not compute coverage by dividing judge executions by eligible cases, because retries can make the numerator larger than the denominator. Coverage must be based on unique case IDs with valid results. Aggregate metrics are telemetry; the evaluation result store is the source of truth for exact per-run coverage.
 
-## 18. Batch metrics và run-level report
+## 18. Batch Metrics and Run-Level Reports
 
-Metrics backend thường tổng hợp theo thời gian, trong khi evaluation report cần kết quả theo từng run.
+Metrics backends typically aggregate over time windows, whereas evaluation reports need results per run.
 
-Ví dụ report run:
+Example run report:
 
 | Field | Value |
 |---|---:|
-| Eligible cases | 1.000 |
+| Eligible cases | 1,000 |
 | Unique scored cases | 980 |
 | PASS | 900 |
 | FAIL | 80 |
 | INCONCLUSIVE | 0 |
-| Judge execution attempts | 1.030 |
+| Judge execution attempts | 1,030 |
 | Judge succeeded attempts | 995 |
 | Timeout attempts | 20 |
 | Parse error attempts | 15 |
 | Score coverage | 98% |
 
-Đừng cố nhét run ID vào metric tags để tạo báo cáo theo batch. Lưu run-level aggregates và per-case outcomes trong database/object store; metrics chỉ phản ánh xu hướng tổng hợp.
+Do not try to stuff run IDs into metric tags just to build batch reports. Store run-level aggregates and per-case outcomes in a database or object store; metrics should reflect aggregate trends.
 
-## 19. Judge reliability và answer quality trên dashboard
+## 19. Judge Reliability and Answer Quality on Dashboards
 
-Nên có hai nhóm dashboard riêng.
+Maintain two separate dashboard groups.
 
-### Judge health
+### Judge Health
 
-- judge execution count theo status;
+- judge execution count by status;
 - judge success rate;
-- timeout/rate-limit/provider-error/parse-error rate;
+- timeout/rate-limit/provider-error/parse-error rates;
 - judge duration p50/p95;
 - output schema invalid rate;
-- score coverage và freshness.
+- score coverage and freshness.
 
-### Answer quality
+### Answer Quality
 
-- score distribution theo metric;
-- verdict PASS/FAIL/INCONCLUSIVE;
-- score p50/p90 hoặc histogram buckets;
-- quality trend theo workflow;
+- score distribution by metric;
+- PASS/FAIL/INCONCLUSIVE verdicts;
+- score p50/p90 or histogram buckets;
+- quality trends by workflow;
 - eligible/scored case counts;
-- regression theo dataset/report slices.
+- regressions across dataset/report slices.
 
-Nếu judge success rate giảm, score coverage cũng có thể giảm. Không kết luận answer quality giảm chỉ từ số case được judge thành công. Kiểm tra measurement health trước khi diễn giải quality trend.
+If the judge success rate drops, score coverage may also drop. Never conclude that answer quality dropped based solely on the count of successfully judged cases. Check measurement health before interpreting quality trends.
 
-## 20. Alerting: cảnh báo đúng loại sự cố
+## 20. Alerting: Alert on the Right Kind of Incident
 
-| Alert | Signal | Ý nghĩa |
+| Alert | Signal | Meaning |
 |---|---|---|
-| Judge timeout spike | TIMEOUT rate tăng | Provider/network/deadline issue |
-| Judge parse error spike | PARSE_ERROR tăng | Prompt/schema/parser regression |
-| Judge success rate low | SUCCEEDED / attempts giảm | Evaluation service không ổn định |
-| Score coverage low | Unique scored / eligible giảm | Batch thiếu verdict |
-| Quality regression | Score/verdict thay đổi trên cùng benchmark | Answer quality có thể suy giảm |
-| Judge duration high | p95 judge duration vượt budget | Evaluation pipeline chậm |
-| No fresh evaluation | Không có run hợp lệ trong cửa sổ kỳ vọng | Pipeline bị dừng hoặc stale |
+| Judge timeout spike | TIMEOUT rate increases | Provider/network/deadline issue |
+| Judge parse error spike | PARSE_ERROR increases | Prompt/schema/parser regression |
+| Judge success rate low | SUCCEEDED / attempts decreases | Evaluation service instability |
+| Score coverage low | Unique scored / eligible decreases | Batch missing verdicts |
+| Quality regression | Score/verdict shifts on the same benchmark | Answer quality may have degraded |
+| Judge duration high | p95 judge duration exceeds budget | Evaluation pipeline slowdown |
+| No fresh evaluation | No valid run within expected window | Pipeline stopped or stale |
 
-Alert cho judge health không nên kích hoạt cùng action với quality regression. Judge outage cần khôi phục evaluator; quality regression cần điều tra model/prompt/retrieval/tool behavior.
+A judge-health alert should not trigger the same response as a quality regression. A judge outage requires restoring the evaluator; a quality regression requires investigating model, prompt, retrieval, or tool behavior.
 
-Với batch offline, alert theo run completion/freshness thường có ý nghĩa hơn alert theo từng phút.
+For offline batches, alerting on run completion/freshness is usually more meaningful than minute-by-minute alerts.
 
-## 21. Kết hợp với Spring AI Observation và tracing
+## 21. Integrating with Spring AI Observations and Tracing
 
-Spring AI có thể tạo observations cho ChatClient, ChatModel và các component được instrument. Những observations đó hữu ích để đo provider call, token usage và latency.
+Spring AI can emit observations for ChatClient, ChatModel, and other instrumented components. Those observations are useful for measuring provider calls, token usage, and latency.
 
-Custom evaluation metrics bổ sung domain semantics:
-- metric đang được chấm là relevance hay groundedness;
-- evaluator role là judge hay rule-based;
-- output có parse/validate thành công không;
-- case verdict là PASS/FAIL/INCONCLUSIVE;
+Custom evaluation metrics add domain semantics:
+- whether the metric being scored is relevance or groundedness;
+- whether the evaluator role is judge or rule-based;
+- whether output parsed and validated successfully;
+- whether the case verdict is PASS/FAIL/INCONCLUSIVE;
 - normalized score distribution.
 
-Không tạo thêm custom span trùng boundary provider call chỉ để ghi score. Có thể:
-- giữ Spring AI model observation cho lần gọi judge;
-- thêm business/evaluation case observation bao toàn bộ judge operation;
-- record DistributionSummary sau khi score hợp lệ;
-- record status Counter cho mỗi attempt;
-- lưu run/case reference trong trace hoặc result store theo policy.
+Do not create an extra custom span with the exact same provider-call boundary just to record a score. Instead:
+- keep the Spring AI model observation for the judge call;
+- add a business/evaluation case observation wrapping the entire judge operation;
+- record DistributionSummary once the score is valid;
+- record the status Counter for each attempt;
+- store run/case references in traces or the result store per policy.
 
-## 22. Bảo vệ dữ liệu và kiểm soát metric cardinality
+## 22. Protecting Data and Controlling Metric Cardinality
 
-Không đưa các trường sau vào metric tags hoặc span attributes nếu chưa có policy cụ thể:
-- raw prompt;
-- expected answer;
-- generated answer;
+Do not put the following fields into metric tags or span attributes without an explicit policy:
+- raw prompts;
+- expected answers;
+- generated answers;
 - retrieved document text;
 - user/account identifiers;
-- email, phone, address;
+- emails, phone numbers, addresses;
 - tool arguments;
-- API keys hoặc access tokens.
+- API keys or access tokens.
 
-Dùng tags có vocabulary hữu hạn. Dùng opaque reference cho trace drilldown khi cần, và lưu dữ liệu đầy đủ trong hệ thống có access control, retention và audit.
+Use tags with a finite vocabulary. Use opaque references for trace drilldown when needed, and store full data in a system with access control, retention, and audit logging.
 
-Metric tags không phải database. Tránh các tags sau:
+Metric tags are not a database. Avoid tags such as:
 - run_id;
 - case_id;
 - request_id;
 - document_id;
-- prompt hash nếu mỗi request tạo một hash;
-- exception message.
+- prompt hashes if every request produces a new hash;
+- exception messages.
 
-Dù hash đã che nội dung, mỗi hash vẫn có thể tạo một time series mới và có thể bị liên kết ngược bằng dictionary attack nếu không được thiết kế cẩn thận.
+Even if a hash obscures the content, each distinct hash still creates a new time series and can be reversed via dictionary attacks if not carefully designed.
 
-## 23. JUnit 5: kiểm tra score và judge metrics
+## 23. JUnit 5: Testing Score and Judge Metrics
 
-Dùng SimpleMeterRegistry để kiểm tra metric name, tags và số đo mà không cần Prometheus server.
+Use SimpleMeterRegistry to verify metric names, tags, and measurements without needing a Prometheus server.
 
 ### File JudgeMetricsRecorderTest.java
 
@@ -787,9 +787,9 @@ class JudgeMetricsRecorderTest {
 }
 ~~~
 
-Các class recorder ở các mục trước cần nằm trong package tương ứng. Đây là ví dụ hướng dẫn, chưa được compile hoặc chạy trong phạm vi viết bài; khi đưa vào project, thêm Micrometer Core và JUnit 5 theo BOM.
+The recorder classes from earlier sections belong in their corresponding package. These are instructional examples and were not compiled or executed within the scope of writing this guide; when adding them to a project, include Micrometer Core and JUnit 5 from your BOM.
 
-## 24. Quy trình ghi metrics cho một evaluation case
+## 24. Metric Recording Workflow for an Evaluation Case
 
 ~~~text
 Eligible case
@@ -829,58 +829,58 @@ Judge output valid?
             Record PASS / FAIL / INCONCLUSIVE
 ~~~
 
-Trình tự này giúp phân biệt execution health với answer quality. Trong hệ thống thực tế, persist result và publish metrics có thể không nằm trong một transaction chung; cần outbox/event processing hoặc cơ chế replay có deduplication để tránh mất hoặc đếm trùng metrics.
+This sequence separates execution health from answer quality. In real systems, persisting the result and publishing metrics may not share a single transaction; use an outbox/event-processing pattern or replay mechanism with deduplication to avoid losing or double-counting metrics.
 
-### Ví dụ case
+### Case Example
 
-- Case đủ điều kiện.
-- Judge attempt 1 timeout sau 5 giây.
-- Retry attempt 2 thành công sau 1,2 giây.
-- Output hợp lệ, relevance score = 0,82.
-- Threshold revision v3 là 0,80.
+- Eligible case.
+- Judge attempt 1 times out after 5 seconds.
+- Retry attempt 2 succeeds after 1.2 seconds.
+- Output is valid, relevance score = 0.82.
+- Threshold revision v3 is 0.80.
 - Verdict = PASS.
 
 Metrics:
 - judge executions: timeout +1, succeeded +1;
-- judge duration: record 5 giây và 1,2 giây;
-- score distribution: record 0,82 một lần;
+- judge duration: record 5 seconds and 1.2 seconds;
+- score distribution: record 0.82 once;
 - verdict count: PASS +1;
 - unique scored cases: +1.
 
-## 25. Checklist trước khi đưa score và judge metrics vào production
+## 25. Production Readiness Checklist for Score and Judge Metrics
 
-- [ ] Quality score, case verdict và judge status được tách riêng.
-- [ ] Score scale và hướng tốt/xấu được định nghĩa.
-- [ ] Raw score và normalized score không bị trộn lẫn.
-- [ ] Missing score không bị ghi thành zero.
-- [ ] Score được validate finite và range trước khi record.
-- [ ] DistributionSummary dùng cho score distribution.
-- [ ] Counter dùng cho verdict và judge status.
-- [ ] Timer dùng cho judge attempt duration.
-- [ ] Retry attempts không làm score distribution bị đếm trùng.
-- [ ] Judge failure không bị ghi thành answer FAIL.
-- [ ] INCONCLUSIVE và NOT_APPLICABLE có semantics rõ.
-- [ ] Metric names/tags có schema ổn định.
-- [ ] Không dùng case_id/run_id/request_id làm metric tags.
-- [ ] Dataset/prompt/rubric revisions được lưu trong report hoặc trace theo policy.
-- [ ] Score coverage dựa trên unique eligible cases.
-- [ ] Result store là nguồn sự thật cho run-level report.
-- [ ] Counter replay/delivery semantics được hiểu và xử lý.
-- [ ] Judge health và answer quality có dashboard/alert riêng.
-- [ ] Spring AI built-in observations không bị duplicate.
-- [ ] Raw prompts, answers, documents và secrets không xuất hiện trong telemetry.
-- [ ] Unit tests kiểm tra score range, tags, status và duration.
-- [ ] Integration tests xác minh exporter/histogram theo BOM thực tế.
+- [ ] Quality score, case verdict, and judge status are separated.
+- [ ] Score scale and good/bad direction are defined.
+- [ ] Raw scores and normalized scores are never mixed.
+- [ ] Missing scores are never recorded as zero.
+- [ ] Scores are validated as finite and in-range before recording.
+- [ ] DistributionSummary is used for score distributions.
+- [ ] Counter is used for verdicts and judge statuses.
+- [ ] Timer is used for judge attempt durations.
+- [ ] Retry attempts do not double-count score distributions.
+- [ ] Judge failures are never recorded as answer FAIL.
+- [ ] INCONCLUSIVE and NOT_APPLICABLE have clear semantics.
+- [ ] Metric names and tags follow a stable schema.
+- [ ] case_id, run_id, and request_id are not used as metric tags.
+- [ ] Dataset/prompt/rubric revisions are stored in reports or traces per policy.
+- [ ] Score coverage is computed from unique eligible cases.
+- [ ] The result store is the source of truth for run-level reports.
+- [ ] Counter replay/delivery semantics are understood and handled.
+- [ ] Judge health and answer quality have separate dashboards and alerts.
+- [ ] Spring AI built-in observations are not duplicated.
+- [ ] Raw prompts, answers, documents, and secrets never appear in telemetry.
+- [ ] Unit tests check score range, tags, status, and duration.
+- [ ] Integration tests verify exporters/histograms against the actual BOM.
 
-## Tài liệu tham khảo
+## References
 
-1. [Micrometer — Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html): ghi nhận phân phối các giá trị số.
-2. [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): đo duration, count và histogram.
-3. [Micrometer — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): đếm event tích lũy.
-4. [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): percentile histograms và SLO buckets.
-5. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer registry và metrics endpoint.
-6. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): built-in observations và token usage.
-7. [OpenTelemetry — Semantic Conventions for GenAI](https://opentelemetry.io/docs/specs/semconv/gen-ai/): model operation và token usage attributes.
-8. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): bảo vệ dữ liệu nhạy cảm trong telemetry.
+1. [Micrometer — Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html): recording distributions of numeric values.
+2. [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): measuring durations, counts, and histograms.
+3. [Micrometer — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): counting cumulative events.
+4. [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): percentile histograms and SLO buckets.
+5. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer registry and metrics endpoints.
+6. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): built-in observations and token usage.
+7. [OpenTelemetry — Semantic Conventions for GenAI](https://opentelemetry.io/docs/specs/semconv/gen-ai/): model operation and token usage attributes.
+8. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): protecting sensitive data in telemetry.
 
-> **Ghi nhớ:** Score cho biết chất lượng answer; verdict cho biết case có đạt policy; judge status cho biết evaluator có chạy thành công. Hãy ghi score bằng DistributionSummary, verdict/status bằng Counter, duration bằng Timer, giữ tag vocabulary hữu hạn và không biến lỗi judge thành score 0 hoặc answer FAIL.
+> **Key Takeaway:** Score tells you the answer's quality; verdict tells you whether the case met policy; judge status tells you whether the evaluator ran successfully. Record scores with DistributionSummary, verdicts/statuses with Counter, and durations with Timer, keep tag vocabularies finite, and never turn a judge failure into a score of 0 or an answer FAIL.
